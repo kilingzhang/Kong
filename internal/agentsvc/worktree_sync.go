@@ -175,40 +175,8 @@ func readGitHeadBranchDirect(dir string) (string, bool) {
 // HasActiveTurnInCheckout reports whether any session (active or archived) whose effective
 // Git checkout toplevel matches checkoutRoot's Git toplevel currently has an active turn or work.
 func (s *Service) HasActiveTurnInCheckout(checkoutRoot string) (agentproto.Session, bool) {
-	want := gitTopLevelFast(checkoutRoot)
-	if want == "" {
-		want = normalizeWorktreePathKey(checkoutRoot)
-	}
-	if want == "" {
-		return agentproto.Session{}, false
-	}
-	s.store.mu.RLock()
-	projects := make(map[string]string, len(s.store.projects))
-	for _, p := range s.store.projects {
-		projects[p.ID] = p.RootPath
-	}
-	sessions := make([]agentproto.Session, len(s.store.sessions))
-	for i := range s.store.sessions {
-		sessions[i] = agentproto.CloneSession(s.store.sessions[i])
-	}
-	s.store.mu.RUnlock()
-
-	for _, sess := range sessions {
-		if !sess.HasActiveWork() {
-			continue
-		}
-		cwd := strings.TrimSpace(sess.WorktreePath)
-		if cwd == "" {
-			cwd = strings.TrimSpace(projects[sess.ProjectID])
-		}
-		if cwd == "" {
-			continue
-		}
-		sessTop := gitTopLevelFast(cwd)
-		if sessTop == "" {
-			sessTop = normalizeWorktreePathKey(cwd)
-		}
-		if sessTop == want {
+	for _, sess := range s.sessionsInCheckout(checkoutRoot, true) {
+		if sess.HasActiveWork() {
 			return sess, true
 		}
 	}

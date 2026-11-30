@@ -154,7 +154,7 @@ func (a *Controller) renderAgentContextRingControl(c *ui.Context, args agentCont
 	effEngine := a.effectivePaneEngine(blk, pv)
 	if ctxBtn.Pressed() {
 		ctxBtn.Background(p.Pressed)
-		if !disableMotion {
+		if !disableMotion && !kit.UsesTouchControls(c) {
 			ctxBtn.Scale(0.96, 0.96)
 		}
 	} else if pv.ReqDeck.ContextPopoverOpen {

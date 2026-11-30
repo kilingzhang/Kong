@@ -501,6 +501,10 @@ func TestTrayPanelRenderArtifacts(t *testing.T) {
 		SocketPath:     "/tmp/office-mac/server.sock",
 		NetworkAddress: "macbook.tail1234.ts.net",
 	}
+	ctlA.TrayPanel.resources = &trayResourceMonitor{readout: trayResourceReadout{
+		app:    trayProcessReadout{cpu: "0.8%", memory: "122.6 MB"},
+		server: trayProcessReadout{cpu: "125.7%", memory: "83.1 MB"},
+	}}
 	rootTT := ui.NewTester(ctlA.TrayPanelView, TrayPanelWidth, TrayPanelRootHeight)
 	save("tray-root-en-light", rootTT)
 

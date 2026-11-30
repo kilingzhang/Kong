@@ -88,6 +88,7 @@ func (h *fakeChatHost) PhoneOnSessionList() bool                 { return false 
 func (h *fakeChatHost) CompactWorkspace() bool                   { return false }
 func (h *fakeChatHost) CompactSidebarOpen() bool                 { return false }
 func (h *fakeChatHost) IsDesktopPlatform() bool                  { return true }
+func (h *fakeChatHost) CreationModeEnabled() bool                { return false }
 func (h *fakeChatHost) IsCompanionBlock(blk *kit.UIBlock) bool   { return false }
 func (h *fakeChatHost) GitPanel() *gitpanel.Controller           { return nil }
 func (h *fakeChatHost) WireInspector() *wireinspector.Controller { return nil }

@@ -194,10 +194,21 @@ func (d *Driver) ReadSubagentThreadHeader(ctx context.Context, childThreadID str
 			explicitEffort = string(*th.ReasoningEffort)
 		}
 	} else {
-		resumeResp, rErr := proc.Client.Thread.Resume(ctx, protocol.ThreadResumeParams{
+		params := protocol.ThreadResumeParams{
 			ThreadID:     childThreadID,
 			ExcludeTurns: protocol.Ptr(true),
-		})
+		}
+		if d.svc != nil {
+			if sess, proj, _, found := d.svc.ResolveApprovalOwnerByThreadID(childThreadID); found {
+				if err := d.svc.CheckCreationPolicy(sess, proj); err != nil {
+					return agentsvc.SubagentThreadHeader{}, false
+				}
+				if instr, _ := d.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, sess.UserSelection); instr != "" {
+					params.DeveloperInstructions = &instr
+				}
+			}
+		}
+		resumeResp, rErr := proc.Client.Thread.Resume(ctx, params)
 		if rErr != nil {
 			return agentsvc.SubagentThreadHeader{}, false
 		}

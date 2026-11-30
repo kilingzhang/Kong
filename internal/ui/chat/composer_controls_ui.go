@@ -1,9 +1,9 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	companionui "kong/internal/ui/chat/companion"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
@@ -42,7 +42,6 @@ type composerRenderCtx struct {
 	ultraActive       bool
 	Running           bool
 	isDraft           bool
-	sideChatWidth     float32
 	DisableMotion     bool
 	hasPendingReq     bool
 	vpFlags           composerViewportFlags
@@ -118,7 +117,7 @@ func (a *Controller) renderComposerAttachButton(c *ui.Context, fc *composerRende
 		Label(tx.AgentAttachFiles()).Tooltip(tx.AgentAttachFiles())
 	if attachBtn.Pressed() {
 		attachBtn.Background(p.Pressed)
-		if !fc.DisableMotion {
+		if !fc.DisableMotion && !kit.UsesTouchControls(c) {
 			attachBtn.Scale(0.96, 0.96)
 		}
 	} else if attachBtn.Hovered() {
@@ -167,7 +166,7 @@ func (a *Controller) renderComposerTouchPlusButton(c *ui.Context, fc *composerRe
 	}
 	if kit.IsPhoneWorkspace(c) {
 		plusOpen := ui.Local(c.Root(), "composer-plus-open-"+blk.ID, func() bool { return false })
-		plusBtn.OnClick(func() {
+		kit.BindTouchClick(c, plusBtn, func() {
 			a.Host.TouchHapticSelection(c)
 			*plusOpen = !*plusOpen
 		})
@@ -278,7 +277,7 @@ func (a *Controller) renderComposerSuggestionChips(c *ui.Context, fc *composerRe
 		ui.Text(c, pillLabel).FontSize(pillFontSize).FontWeight(500).TextColor(pillTextCol).SingleLine()
 	})
 	suggested := fc.offeredSuggestion
-	acceptBtn.OnClick(func() {
+	kit.BindTouchClick(c, acceptBtn, func() {
 		a.Host.TouchHapticSelection(c)
 		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: suggested}
 		pv.CompFocus.ComposerHandle.Focus(c)
@@ -298,7 +297,7 @@ func (a *Controller) renderComposerSuggestionChips(c *ui.Context, fc *composerRe
 		}
 		kit.ApplyTouchPressScale(c, dismissBtn, 0.92, fc.DisableMotion)
 		dismissBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
-		dismissBtn.OnClick(func() {
+		kit.BindTouchClick(c, dismissBtn, func() {
 			a.Host.TouchHapticLight(c)
 			a.agentDismissPromptSuggestion(sessID, turnID)
 			a.Host.InvalidateAllWindows()
@@ -386,18 +385,6 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 		sendReady = sendBtn.AnimateTo("send-ready", kit.BoolToFloat(btnEnabled), ui.Animation{Duration: 150 * time.Millisecond, Ease: kit.MotionEaseOut})
 	}
 	liveBg := surf.SendDisabledBg.Mix(activeBg, sendReady)
-	if btnEnabled {
-		kit.ApplyInteractivePressScale(c, sendBtn, 0.94, 0.92, fc.DisableMotion)
-	}
-	if btnEnabled && !sendBtn.Pressed() && !fc.DisableMotion && !pv.LastSendAt.IsZero() {
-		ms := c.Now().Sub(pv.LastSendAt).Seconds() * 1000
-		if ms >= 0 && ms < 210 {
-			u := kit.MotionEaseBackOut(float32(ms / 210))
-			sc := 0.93 + 0.07*u
-			sendBtn.Scale(sc, sc)
-			c.AnimationFrame()
-		}
-	}
 	renderSendIcon := func() {
 		if showContinue {
 			kit.ApplyIconSwapTransition(c, kit.PlayIcon.StandardView(c, fg)).Translate(0.5, 0)
@@ -405,31 +392,29 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 			kit.ApplyIconSwapTransition(c, kit.AgentSendIcon.StandardView(c, fg))
 		}
 	}
-	if visualSize < actionHeight {
-		sendBtn.Children(func() {
-			circle := ui.Box(c).Size(visualSize, visualSize).Radius(visualSize / 2).Center().Background(liveBg)
-			if !btnEnabled {
-				if a.Host.Material() == 0 {
-					circle.Border(0.5, tones.CardBorder)
-				}
-			} else {
-				circle.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28))
-			}
-			circle.Children(renderSendIcon)
-		})
-	} else {
-		sendBtn.Background(liveBg)
+	sendBtn.Children(func() {
+		circle := ui.Box(c).Size(visualSize, visualSize).Radius(visualSize / 2).Center().Background(liveBg)
 		if !btnEnabled {
 			if a.Host.Material() == 0 {
-				sendBtn.Border(0.5, tones.CardBorder)
+				circle.Border(0.5, tones.CardBorder)
 			}
 		} else {
-			sendBtn.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28))
+			circle.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28))
+			kit.ApplyInteractivePressScaleTarget(c, sendBtn, circle, 0.94, 0.92, fc.DisableMotion)
+			if !sendBtn.Pressed() && !fc.DisableMotion && !pv.LastSendAt.IsZero() {
+				ms := c.Now().Sub(pv.LastSendAt).Seconds() * 1000
+				if ms >= 0 && ms < 210 {
+					u := kit.MotionEaseBackOut(float32(ms / 210))
+					sc := 0.93 + 0.07*u
+					circle.Scale(sc, sc)
+					c.AnimationFrame()
+				}
+			}
 		}
-		sendBtn.Children(renderSendIcon)
-	}
+		circle.Children(renderSendIcon)
+	})
 	continuePrompt := tx.AgentContinuePrompt()
-	sendBtn.OnClick(func() {
+	triggerSend := func() {
 		if !btnEnabled {
 			return
 		}
@@ -447,7 +432,8 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 			return
 		}
 		fc.fireSend(pv.Draft)
-	})
+	}
+	kit.BindTouchClickEnabled(c, sendBtn, btnEnabled, triggerSend)
 }
 
 func (a *Controller) configureComposerTextAreaSizing(c *ui.Context, fc *composerRenderCtx, inSlot, in ui.Element) {
@@ -772,10 +758,12 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 			pv.CompFocus.composerPtrSettled = true
 		}
 	})
-	inputBody.OnClick(func() {
-		pv.CompFocus.composerPtrSettled = true
-		pv.CompFocus.ComposerHandle.Focus(c)
-	})
+	if !a.Host.UseTouchUI(c) {
+		inputBody.OnClick(func() {
+			pv.CompFocus.composerPtrSettled = true
+			pv.CompFocus.ComposerHandle.Focus(c)
+		})
+	}
 	ref, sessionDropped := ui.Drop[AgentSessionReference](inputBody)
 	_, sessionOver := ui.DragOver[AgentSessionReference](inputBody)
 	dragOver := fileDragOver || sessionOver

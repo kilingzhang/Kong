@@ -39,7 +39,7 @@ func (ctrl *Controller) renderMcpURLRow(c *ui.Context, rc reqRenderCtx) {
 			bg = p.Hover
 		}
 		openBtn.Background(bg).Border(0.5, tones.CardBorder)
-		if openBtn.Pressed() && !disableMotion {
+		if openBtn.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
 			openBtn.Scale(0.96, 0.96)
 		}
 		openBtn.Children(func() {
@@ -125,7 +125,7 @@ func (ctrl *Controller) renderMcpBooleanField(c *ui.Context, rc reqRenderCtx, fi
 	} else {
 		toggleBtn.Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
 	}
-	if !submitting && toggleBtn.Pressed() && !disableMotion {
+	if !submitting && toggleBtn.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
 		toggleBtn.Scale(0.99, 0.99)
 	}
 	toggleBtn.Children(func() {
@@ -182,7 +182,7 @@ func (ctrl *Controller) renderMcpOptionField(c *ui.Context, rc reqRenderCtx, fie
 			} else {
 				optBtn.Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
 			}
-			if !submitting && optBtn.Pressed() && !disableMotion {
+			if !submitting && optBtn.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
 				optBtn.Scale(0.96, 0.96)
 			}
 			optBtn.Children(func() {
@@ -229,7 +229,7 @@ func (ctrl *Controller) renderMcpArrayField(c *ui.Context, rc reqRenderCtx, fiel
 			} else {
 				optBtn.Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
 			}
-			if !submitting && optBtn.Pressed() && !disableMotion {
+			if !submitting && optBtn.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
 				optBtn.Scale(0.96, 0.96)
 			}
 			optBtn.Children(func() {

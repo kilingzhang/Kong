@@ -49,7 +49,7 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 		t.Fatalf("ParsePairingCode failed: err=%v bundle=%+v", err, parsedBundle)
 	}
 
-	pairedRec, err := kongrpc.ExchangePairingBundle(ctx, parsedBundle, "iPad Pro")
+	pairedRec, err := kongrpc.ExchangePairingBundle(ctx, parsedBundle, "iPad Pro", nil)
 	if err != nil {
 		t.Fatalf("ExchangePairingBundle: %v", err)
 	}

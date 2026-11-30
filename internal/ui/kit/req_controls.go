@@ -188,7 +188,7 @@ func AgentReqActionButton(c *ui.Context, o AgentReqButtonOpts) ui.Element {
 			btn.Scale(0.96, 0.96)
 		}
 	}
-	btn.OnClick(func() {
+	BindTouchClickEnabled(c, btn, !disabled, func() {
 		if !disabled && onClick != nil {
 			switch {
 			case primary:
@@ -231,7 +231,7 @@ func AgentReqGhostButton(c *ui.Context, o AgentReqButtonOpts) ui.Element {
 			btn.Scale(0.96, 0.96)
 		}
 	}
-	btn.OnClick(func() {
+	BindTouchClickEnabled(c, btn, !disabled, func() {
 		if !disabled && onClick != nil {
 			PlayTouchHapticLight(c)
 			onClick()

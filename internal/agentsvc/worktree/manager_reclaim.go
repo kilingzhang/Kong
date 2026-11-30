@@ -265,11 +265,7 @@ func (m *Manager) Release(ctx context.Context, leaseID string, force bool) error
 		}
 
 		if err := RemoveLinkedWorktree(ctx, lease.ProjectRoot, lease.Path, force, m.runCmd); err != nil {
-			if !force {
-				return fmt.Errorf("git worktree remove %s: %w", lease.Path, err)
-			}
-			_ = os.RemoveAll(lease.Path)
-			_, _ = m.runCmd(ctx, lease.ProjectRoot, "git", "worktree", "prune")
+			return fmt.Errorf("git worktree remove %s: %w", lease.Path, err)
 		}
 	} else if lease.ProjectRoot != "" {
 		_, _ = m.runCmd(ctx, lease.ProjectRoot, "git", "worktree", "prune")

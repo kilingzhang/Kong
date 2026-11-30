@@ -52,8 +52,7 @@ type worktreeSettingsHolder interface {
 // ErrWorkspaceConflict is returned when an optimistic CAS workspace update detects a concurrent change.
 var ErrWorkspaceConflict = errors.New("session workspace changed concurrently")
 
-// UpdateSessionWorkspace updates worktree/branch fields on sessionID atomically with optional CAS checks.
-func (s *Store) UpdateSessionWorkspace(sessionID string, patch agentproto.SessionWorkspacePatch) (agentproto.Session, agentproto.IndexSnapshot, error) {
+func (s *Store) updateSessionWorkspace(sessionID string, patch agentproto.SessionWorkspacePatch, leasePath func(string) string) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -79,6 +78,20 @@ func (s *Store) UpdateSessionWorkspace(sessionID string, patch agentproto.Sessio
 
 	prev := agentproto.CloneSession(*target)
 	if patch.WorktreePath != nil {
+		previousPath := target.WorktreePath
+		if leasePath != nil && target.WorktreeLeaseID != "" {
+			if resolved := leasePath(target.WorktreeLeaseID); resolved != "" {
+				previousPath = resolved
+			}
+		}
+		if normalizeWorktreePathKey(previousPath) != normalizeWorktreePathKey(*patch.WorktreePath) {
+			if patch.WorktreeLeaseID == nil {
+				target.WorktreeLeaseID = ""
+			}
+			if patch.TaskFolderRoot == nil {
+				target.TaskFolderRoot = ""
+			}
+		}
 		target.WorktreePath = strings.TrimSpace(*patch.WorktreePath)
 	}
 	if patch.WorktreeLeaseID != nil {
@@ -165,7 +178,14 @@ func (s *Service) FindProject(projectID string) (agentproto.Project, bool) {
 
 // UpdateSessionWorkspace atomically updates a session's workspace/branch fields and broadcasts the index snapshot.
 func (s *Service) UpdateSessionWorkspace(sessionID string, patch agentproto.SessionWorkspacePatch) (agentproto.Session, agentproto.IndexSnapshot, error) {
-	sess, snap, err := s.store.UpdateSessionWorkspace(sessionID, patch)
+	sess, snap, err := s.store.updateSessionWorkspace(sessionID, patch, func(leaseID string) string {
+		if manager := s.Worktrees(); manager != nil {
+			if lease, ok := manager.Get(leaseID); ok {
+				return strings.TrimSpace(lease.Path)
+			}
+		}
+		return ""
+	})
 	if err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}

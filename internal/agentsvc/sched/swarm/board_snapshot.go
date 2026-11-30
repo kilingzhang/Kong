@@ -238,7 +238,7 @@ func deriveSnapshotLocked(sd *swarmData, runtimeLookup func(MemberRecord) Member
 		switch {
 		case rec.Killed || (rt.Found && rt.Status == "archived"):
 			derived = StatusKilled
-		case rt.Found && (rt.Status == "running" || rt.PendingCount > 0):
+		case rt.Found && (rt.Status == "running" || rt.ActiveWork || rt.PendingCount > 0):
 			derived = StatusWorking
 		case rec.Role == agentproto.SessionRoleCoordinator:
 			switch {

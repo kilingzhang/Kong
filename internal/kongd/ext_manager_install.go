@@ -253,13 +253,9 @@ func (m *ExtensionManager) resolveArtideckRelease(ctx context.Context, wantVersi
 		return artideckRelease{}, fmt.Errorf("upstream GitHub release lookup returned HTTP %d", resp.StatusCode)
 	}
 	var ghRel struct {
-		TagName    string `json:"tag_name"`
-		TarballURL string `json:"tarball_url"`
-		Assets     []struct {
-			Name   string `json:"name"`
-			URL    string `json:"browser_download_url"`
-			Digest string `json:"digest"`
-		} `json:"assets"`
+		TagName    string                `json:"tag_name"`
+		TarballURL string                `json:"tarball_url"`
+		Assets     []artideckBinaryAsset `json:"assets"`
 	}
 	if err := json.Unmarshal(body, &ghRel); err != nil || strings.TrimSpace(ghRel.TarballURL) == "" {
 		return artideckRelease{}, errors.New("invalid GitHub release metadata for Innei/artideck")
@@ -281,15 +277,14 @@ func (m *ExtensionManager) resolveArtideckRelease(ctx context.Context, wantVersi
 	if arch == "amd64" {
 		arch = "x64"
 	}
-	hookName := "ryugi-hook-" + runtime.GOOS + "-" + arch
-	for _, asset := range ghRel.Assets {
-		if asset.Name == hookName {
-			if isOfficialArtideckGitHubAPIBase(apiBase) &&
-				!isAllowedOfficialArtideckHookURL(asset.URL, upVer, hookName) {
-				return artideckRelease{}, errors.New("unexpected Artideck hook source")
+	platform := runtime.GOOS + "-" + arch
+	release.Hook = artideckPlatformAsset(ghRel.Assets, "hook", platform)
+	release.Daemon = artideckPlatformAsset(ghRel.Assets, "daemon", platform)
+	if isOfficialArtideckGitHubAPIBase(apiBase) {
+		for _, asset := range []artideckBinaryAsset{release.Hook, release.Daemon} {
+			if asset.Name != "" && !isAllowedOfficialArtideckAssetURL(asset.URL, upVer, asset.Name) {
+				return artideckRelease{}, fmt.Errorf("unexpected Artideck asset source for %s", asset.Name)
 			}
-			release.HookURL, release.HookSHA256 = asset.URL, asset.Digest
-			break
 		}
 	}
 	return release, nil
@@ -328,7 +323,7 @@ func (m *ExtensionManager) stageOfficialArtideckFromGitHub(
 		return kongrpc.ExtensionManifest{}, "", err
 	}
 	if fileExists(filepath.Join(unpackDir, "skills", "artifacts", "app", "hook-bin.sh")) {
-		if err := m.stageArtideckNativeHook(ctx, release, unpackDir); err != nil {
+		if err := m.stageArtideckBinary(ctx, release.Hook, filepath.Join(unpackDir, artideckNativeHookPath), "native hook"); err != nil {
 			return kongrpc.ExtensionManifest{}, "", err
 		}
 		for i := range mf.Hooks.Subscriptions {

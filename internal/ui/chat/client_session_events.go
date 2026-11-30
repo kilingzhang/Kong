@@ -329,6 +329,9 @@ func (a *Controller) applyAgentTurnStartedEvent(sv *SessionView, ev agentproto.S
 		if it.Status == "" || it.Status == "running" {
 			it.Status = "interrupted"
 		}
+		if sv.streamedReply.item == it {
+			sv.streamedReply.release()
+		}
 	}
 
 }
@@ -446,7 +449,7 @@ func (a *Controller) applyAgentStreamDeltaEvent(sv *SessionView, ev agentproto.S
 		if ev.Phase != "" {
 			ri.Phase = ev.Phase
 		}
-		ri.Text += ev.Delta
+		sv.streamedReply.append(ri, ev.Delta)
 
 	case "command_output_delta":
 		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "command")
@@ -512,6 +515,9 @@ func (a *Controller) applyAgentItemCompletedEvent(sv *SessionView, ev agentproto
 		}
 	}
 	ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, kind)
+	if sv.streamedReply.item == ri {
+		sv.streamedReply.release()
+	}
 	ri.Kind = kind
 	thoughtWasRunning := ri.Kind == "thought" && (!ri.Completed || ri.Status == "running")
 	a.recordAgentToolSettledDiag(sv, ev, ri)
@@ -567,6 +573,9 @@ func (a *Controller) applyAgentItemCompletedEvent(sv *SessionView, ev agentproto
 }
 
 func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto.SessionEvent) {
+	if it := sv.streamedReply.item; it != nil && (ev.TurnID == "" || it.TurnID == "" || it.TurnID == ev.TurnID) {
+		sv.streamedReply.release()
+	}
 	if a.isSessionDisplayedInAnyPane(ev.SessionID) {
 		ownerSID, _ := kit.SplitServerEntityID(ev.SessionID)
 		a.Host.ToolCards().InvalidateThumbFreshnessForServer(ownerSID)

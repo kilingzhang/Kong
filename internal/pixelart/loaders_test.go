@@ -179,19 +179,20 @@ func TestLoadersAnimateAndRespectDisableMotion(t *testing.T) {
 	p := testPixelPalette()
 	for _, kind := range SessionLoaders() {
 		t.Run(kind.String(), func(t *testing.T) {
-			// Motion enabled: schedules frames and renders distinct frames over time.
-			tt := ui.NewTester(func(c *ui.Context) {
+			// Motion enabled: repaint the animation without rebuilding the view.
+			builds := 0
+			tt := ui.NewTesterWith(func(c *ui.Context) {
+				builds++
 				ui.Box(c).Fill().Background(p.Canvas).Center().Children(func() {
 					RenderLoader(c, kind, 28, true, p, false)
 				})
-			}, 64, 64)
-			tt.Frame()
-			if kind != LoaderOrbit && !tt.FramePending() {
-				t.Fatalf("%v should schedule animation frames when motion is enabled", kind)
-			}
+			}, 64, 64, ui.TesterOptions{Now: time.Unix(0, 0)})
 			img1 := tt.Image()
+			initialBuilds := builds
 			tt.Advance(320 * time.Millisecond)
-			tt.Frame()
+			if builds != initialBuilds {
+				t.Fatalf("%v rebuilt the view %d times during animation", kind, builds-initialBuilds)
+			}
 			img2 := tt.Image()
 			if imagesEqual(img1, img2) {
 				t.Fatalf("%v produced identical frames after 320ms advance", kind)
@@ -202,6 +203,12 @@ func TestLoadersAnimateAndRespectDisableMotion(t *testing.T) {
 			tt.Frame()
 			if tt.FramePending() {
 				t.Fatalf("%v must schedule zero frames when window is hidden", kind)
+			}
+			tt.SetWindowHidden(false)
+			visible := tt.Image()
+			tt.Advance(320 * time.Millisecond)
+			if imagesEqual(visible, tt.Image()) {
+				t.Fatalf("%v did not resume after the window was shown", kind)
 			}
 
 			// Motion disabled: zero pending frames and identical static render.

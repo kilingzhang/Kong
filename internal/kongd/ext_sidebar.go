@@ -128,9 +128,7 @@ func (m *ExtensionManager) prepareArtideckSidebarHome(ctx context.Context, rec k
 	cmd := exec.CommandContext(ctx, node, filepath.Join(appDir, "ryugi.cjs"), "start", "--background", "--no-open", "--host", "127.0.0.1")
 	daemonctl.HideCmdWindow(cmd)
 	cmd.Dir = bootstrap
-	cmd.Env = slices.DeleteFunc(m.isolatedExtensionEnv("artideck", bundle, node, "", bootstrap, "timeline_card_only"), func(entry string) bool {
-		return strings.HasPrefix(entry, "KONG_SESSION_ID=")
-	})
+	cmd.Env = m.isolatedExtensionEnv("artideck", bundle, node, "", bootstrap, "timeline_card_only")
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("start the Artideck homepage: %w", err)
 	}

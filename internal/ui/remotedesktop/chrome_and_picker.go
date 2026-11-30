@@ -177,6 +177,7 @@ func (r *Controller) remoteDesktopRetryConnect() {
 	st.leaseInput.autoRecoverAttempts = 0
 	st.closeMenus()
 	stateDir := r.host.StateDir()
+	clientLabel := r.host.ClientLabelLookup()
 	r.syncRemoteDesktopNativeInteraction()
 	r.host.InvalidateAllWindows()
 	go func() {
@@ -193,7 +194,7 @@ func (r *Controller) remoteDesktopRetryConnect() {
 			cCancel()
 			oldClient.Close(context.Background())
 		}
-		r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir)
+		r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir, clientLabel)
 	}()
 }
 

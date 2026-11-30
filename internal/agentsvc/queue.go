@@ -111,6 +111,9 @@ func (s *Service) clearSessionQueue(sessionID string) {
 }
 
 func (s *Service) enqueueSchedulerWakeTurn(sessionID, prompt string, opts agentproto.TurnOptions) error {
+	if err := s.checkSessionCreationPolicy(sessionID); err != nil {
+		return err
+	}
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return ErrSessionNotFound
@@ -187,6 +190,9 @@ func (s *Service) isSessionBackendBusyForQueue(sessionID string) bool {
 // paused queued items already exist). If the session already settled to idle with an empty
 // queue before this call arrived, it starts the turn immediately so the message never stalls.
 func (s *Service) EnqueueTurn(ctx context.Context, opts agentproto.StartTurnOptions) (agentproto.EnqueueTurnResult, error) {
+	if err := s.checkSessionCreationPolicy(strings.TrimSpace(opts.SessionID)); err != nil {
+		return agentproto.EnqueueTurnResult{}, err
+	}
 	sessionID := strings.TrimSpace(opts.SessionID)
 	if sessionID == "" {
 		return agentproto.EnqueueTurnResult{}, ErrSessionNotFound
@@ -397,6 +403,9 @@ func (s *Service) MoveQueuedTurn(sessionID, queueID, targetID string, before boo
 // different engine, or starting a fresh turn if the active turn already finished).
 // On failure, the item is restored to its original queue slot so user input is never lost.
 func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string) (agentproto.SteerQueuedTurnResult, error) {
+	if err := s.checkSessionCreationPolicy(strings.TrimSpace(sessionID)); err != nil {
+		return agentproto.SteerQueuedTurnResult{}, err
+	}
 	sessionID = strings.TrimSpace(sessionID)
 	queueID = strings.TrimSpace(queueID)
 	if sessionID == "" {
@@ -491,6 +500,9 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 
 func (s *Service) drainNextQueuedTurn(sessionID string) {
 	if s == nil || sessionID == "" {
+		return
+	}
+	if err := s.checkSessionCreationPolicy(sessionID); err != nil {
 		return
 	}
 	sess, _, ok := s.store.FindSession(sessionID)

@@ -37,6 +37,18 @@ func TestSampleCurrentProcess(t *testing.T) {
 	t.Fatal("current process missing from the sample")
 }
 
+func TestSampleSingleProcess(t *testing.T) {
+	pid := os.Getpid()
+	process := SampleProcess(pid)
+	if process.PID != pid || process.Started <= 0 || !process.CPUAvailable ||
+		!process.FootprintAvailable || process.Footprint == 0 {
+		t.Fatalf("single process sample = %+v", process)
+	}
+	if invalid := SampleProcess(0); invalid != (Process{}) {
+		t.Fatalf("invalid process sample = %+v", invalid)
+	}
+}
+
 func TestWatchPressureCanStopRepeatedly(t *testing.T) {
 	stop, err := WatchPressure(func() {})
 	if err != nil {

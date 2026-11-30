@@ -1,7 +1,7 @@
 {
   "name": "Kong",
   "identifier": "app.kong",
-  "version": "0.2.42",
+  "version": "0.2.43",
   "out": "build",
   "urlSchemes": [
     "kong"
@@ -33,9 +33,9 @@
     "team": "SD58V5WA54",
     "distribution": "app-store",
     "provisioningProfile": "Kong TestFlight",
-    "buildNumber": "49",
+    "buildNumber": "50",
     "infoPlist": {
-      "CFBundleShortVersionString": "0.2.42",
+      "CFBundleShortVersionString": "0.2.43",
       "NSAppTransportSecurity": {
         "NSExceptionDomains": {
           "127.0.0.1": {
@@ -62,6 +62,7 @@
     "extensions": [
       {
         "path": "build/ios-extensions/KongLiveActivity.appex",
+        "simulatorPath": "build/ios-extensions-simulator/KongLiveActivity.appex",
         "provisioningProfile": "Kong Live Activity TestFlight"
       }
     ]

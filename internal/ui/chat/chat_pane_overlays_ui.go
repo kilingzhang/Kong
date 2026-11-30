@@ -28,7 +28,7 @@ func (a *Controller) renderDesktopChatFloatingPills(
 			TranslatePercent(-50, 0).Translate(0, (1-jumpProg)*16).
 			Opacity(jumpProg).IgnoreInput(!showJump).
 			Label(tx.AgentJumpToLatest())
-		if lane.InsetEnd > 0 && lane.Width > 0 {
+		if lane.OffCenter() && lane.Width > 0 {
 			jp.Left(lane.Left + lane.Width/2)
 		} else {
 			jp.LeftPercent(50)
@@ -64,7 +64,7 @@ func (a *Controller) renderDesktopChatFloatingPills(
 		if !disableMotion && jumpProg < 0.999 {
 			jumpScale = 0.92 + 0.08*jumpProg
 		}
-		if scale := pressScale * jumpScale; scale != 1 {
+		if scale := pressScale * jumpScale; scale != 1 && !(kit.UsesTouchControls(c) && pressScale < 1) {
 			jp.Scale(scale, scale)
 		}
 		jp.Children(func() {
@@ -121,7 +121,7 @@ func (a *Controller) renderDesktopChatFloatingPills(
 		if !a.Host.AgentMotionDisabled(c) {
 			chip.Transition(ui.ElementTransition{Width: true, Colors: true, Duration: 175 * time.Millisecond, Ease: kit.MotionEaseOut})
 		}
-		if lane.InsetEnd > 0 && lane.Width > 0 {
+		if lane.OffCenter() && lane.Width > 0 {
 			chip.Left(lane.Left + lane.Width/2)
 		} else {
 			chip.LeftPercent(50)

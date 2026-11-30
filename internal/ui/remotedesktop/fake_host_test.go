@@ -78,7 +78,10 @@ func (h *fakeHost) HostConnSnapshot(id string) (HostConnInfo, bool) {
 	c, ok := h.conns[id]
 	return c, ok
 }
-func (h *fakeHost) ClientLabel() string { return h.clientLabel }
+func (h *fakeHost) ClientLabelLookup() func(context.Context) string {
+	label := h.clientLabel
+	return func(context.Context) string { return label }
+}
 func (h *fakeHost) LocalNetSnapshot() meshconn.LocalNetSnapshot {
 	return meshconn.LocalNetSnapshot{HasAnyNetwork: true, HasLAN: true}
 }

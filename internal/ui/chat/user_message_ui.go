@@ -304,14 +304,14 @@ func (a *Controller) renderAgentTouchRunningActions(
 			Size(st.actionSize, st.actionSize).Radius(st.actionSize / 2).Center().Shrink(0).
 			Label(tx.AgentStop()).Tooltip(tx.AgentStop())
 		stopVisual := min(st.actionSize, float32(36))
-		if stopBtn.Pressed() && st.stopPressedScale > 0 {
-			stopBtn.Scale(st.stopPressedScale, st.stopPressedScale)
-		}
 		stopBtn.Children(func() {
 			stopCircle := ui.Box(c).Size(stopVisual, stopVisual).Radius(stopVisual/2).Center().
 				Background(p.DangerContainer).Border(0.75, p.Danger.Alpha(0.32))
 			if stopBtn.Pressed() {
 				stopCircle.Background(p.Danger.Alpha(0.24))
+				if st.stopPressedScale > 0 {
+					stopCircle.Scale(st.stopPressedScale, st.stopPressedScale)
+				}
 			} else if stopBtn.Hovered() {
 				stopCircle.Background(p.Danger.Alpha(0.18))
 			}
@@ -319,7 +319,7 @@ func (a *Controller) renderAgentTouchRunningActions(
 				kit.AgentStopIcon.StandardView(c, p.DangerOnContainer)
 			})
 		})
-		stopBtn.OnClick(func() {
+		kit.BindTouchClick(c, stopBtn, func() {
 			a.Host.TouchHapticWarning(c)
 			if onInterrupt != nil {
 				onInterrupt()
@@ -328,24 +328,29 @@ func (a *Controller) renderAgentTouchRunningActions(
 
 		if st.showSendToQueue {
 			queueBtn := ui.ButtonBase(c.Key("composer-queue-send-"+blk.ID)).
-				Height(st.actionSize).MinWidth(st.actionSize).Padding(0, pillPadX).Radius(st.actionSize/2).
-				Gap(5).Center().Shrink(0).
-				Background(p.Accent).InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28)).
-				Opacity(st.alpha).
+				Height(st.actionSize).MinWidth(st.actionSize).Radius(st.actionSize / 2).
+				Center().Shrink(0).
 				Label(st.primaryLabel).Tooltip(st.primaryTooltip)
-			if queueBtn.Pressed() {
-				queueBtn.Background(p.Accent.Alpha(0.85))
-				if st.sendPressedScale > 0 {
-					queueBtn.Scale(st.sendPressedScale, st.sendPressedScale)
-				}
-			} else if kit.TouchHover(c, queueBtn) {
-				queueBtn.Background(p.Accent.Alpha(0.92))
-			} else if st.scale != 1 {
-				queueBtn.Scale(st.scale, st.scale)
-			}
+			_, _, _ = queueBtn.PressedPointer()
 			queueBtn.Children(func() {
-				primaryIcon.StandardView(c, p.AccentOnSolid).Shrink(0)
-				ui.Text(c, st.primaryLabel).FontSize(13).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+				pill := ui.Row(c).Height(st.actionSize).MinWidth(st.actionSize).Padding(0, pillPadX).Radius(st.actionSize/2).
+					Gap(5).Center().
+					Background(p.Accent).InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28)).
+					Opacity(st.alpha)
+				if queueBtn.Pressed() {
+					pill.Background(p.Accent.Alpha(0.85))
+					if st.sendPressedScale > 0 {
+						pill.Scale(st.sendPressedScale, st.sendPressedScale)
+					}
+				} else if kit.TouchHover(c, queueBtn) {
+					pill.Background(p.Accent.Alpha(0.92))
+				} else if st.scale != 1 {
+					pill.Scale(st.scale, st.scale)
+				}
+				pill.Children(func() {
+					primaryIcon.StandardView(c, p.AccentOnSolid).Shrink(0)
+					ui.Text(c, st.primaryLabel).FontSize(13).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+				})
 			})
 			queueBtn.OnClick(func() {
 				a.Host.TouchHapticMedium(c)

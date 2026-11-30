@@ -397,7 +397,7 @@ func (a *Controller) renderModelEffortDrillControl(c *ui.Context, fc *modelEffor
 		Label(fc.shownModelName)
 	if modelDrillBtn.Pressed() {
 		modelDrillBtn.Background(p.Pressed)
-		if !fc.DisableMotion {
+		if !fc.DisableMotion && !kit.UsesTouchControls(c) {
 			modelDrillBtn.Scale(0.98, 0.98)
 		}
 	} else if modelDrillBtn.Hovered() {

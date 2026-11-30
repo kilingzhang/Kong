@@ -197,5 +197,19 @@ func (ctrl *Controller) ResolveChatLane(
 			inlineCard = &placement
 		}
 	}
-	return ResolveChatCanvasLayout(w, sidePad, maxChatW, inlineCard)
+	padding := sidePad
+	if ctrl.host != nil && ctrl.host.IsDesktopPlatform() {
+		gutter := min(w*0.05, kit.Metrics(true).ContentInset)
+		if inlineCard != nil {
+			// Keep the reading column usable at the inline card's minimum width.
+			gutter = min(gutter, inlineCard.X-CardClearance-MinChatWidth)
+		}
+		padding = max(sidePad, gutter)
+	}
+	lane := ResolveChatCanvasLayout(w, padding, maxChatW, inlineCard)
+	// The timeline and composer already apply their own base padding.
+	extra := padding - sidePad
+	lane.InsetStart += extra
+	lane.InsetEnd += extra
+	return lane
 }

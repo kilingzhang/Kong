@@ -122,7 +122,7 @@ func (s *Controller) renderSidebarSessionRenameRow(
 
 func (s *Controller) buildSidebarSessionRowElement(
 	c *ui.Context, rc *sidebarRowRenderCtx, fgBacking ui.Color, suppressClick func() bool,
-) ui.Element {
+) (ui.Element, ui.Element) {
 	p := rc.p
 	sess, proj := rc.sess, rc.proj
 	keyPrefix, title := rc.keyPrefix, rc.title
@@ -131,6 +131,10 @@ func (s *Controller) buildSidebarSessionRowElement(
 	activelyRunning, turnRunning := rc.work.activelyRunning, rc.work.turnRunning
 	sideTones := rc.sideTones
 
+	// press is the row's session button, the element that takes presses. Phone
+	// swipe drags attach to it so a mouse drag and a touch drag both reach the
+	// swipe tray instead of the button's click target.
+	var press ui.Element
 	row := ui.Column(c.Key(keyPrefix + "row-" + sess.ID)).MinHeight(rc.sessRowH).Radius(rc.sessRadius).MinWidth(0).Shrink(0)
 	if fgBacking.A > 0 {
 		row.Background(fgBacking)
@@ -140,7 +144,11 @@ func (s *Controller) buildSidebarSessionRowElement(
 		row.ScrollIntoView()
 	}
 	rowHovered := kit.TouchHover(c, row)
-	if rowHovered {
+	// Hover extras stay in the docked sidebar: the phone list is a full-width
+	// page with no room for the preview card, and its actions live in the
+	// swipe tray. The row still highlights under a mouse.
+	hoverExtras := rowHovered && !kit.IsPhoneWorkspace(c)
+	if hoverExtras {
 		s.shelves.HoveredSessionID = sess.ID
 		if s.shelves.SidebarHoverCardID != sess.ID {
 			s.shelves.SidebarHoverCardID = sess.ID
@@ -158,15 +166,14 @@ func (s *Controller) buildSidebarSessionRowElement(
 	rc.fgBacking = fgBacking
 	rc.frame = sidebarRowFrameFlags{
 		rowHovered: rowHovered,
-		showAction: rowHovered && !turnRunning,
+		showAction: hoverExtras && !turnRunning,
 	}
 	s.h.AttachAdaptiveContextMenuLazy(c, p, row, "session-actions-"+keyPrefix+sess.ID, title, func() []kit.ActionSheetItem {
 		return s.buildSidebarSessionMenuItems(c, rc)
 	})
 
 	row.Children(func() {
-		openSession := func() {
-			if suppressClick != nil && suppressClick() {
+		openSession := func() {			if suppressClick != nil && suppressClick() {
 				return
 			}
 			s.h.TouchHapticSelection(c)
@@ -207,7 +214,7 @@ func (s *Controller) buildSidebarSessionRowElement(
 		rc.titleWeight = titleWeight
 		rc.labelColor = labelColor
 		if compact {
-			s.renderCompactSidebarSessionRow(c, row, rc, openSession)
+			press = s.renderCompactSidebarSessionRow(c, row, rc, openSession)
 			return
 		}
 		branch := strings.TrimSpace(sess.Branch)
@@ -216,9 +223,9 @@ func (s *Controller) buildSidebarSessionRowElement(
 		} else if branch == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {
 			branch, _ = s.h.CachedGitBranchForProject(proj)
 		}
-		s.renderFullSidebarSessionRow(c, row, rc, branch, openSession)
+		press = s.renderFullSidebarSessionRow(c, row, rc, branch, openSession)
 	})
-	return row
+	return row, press
 }
 
 func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCtx) []kit.ActionSheetItem {
@@ -292,17 +299,17 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 		}
 		sessionMenuItems = append(sessionMenuItems,
 			kit.ActionSheetItem{
-				Label: unreadLbl,
-				Icon:  &unreadIc,
-				Run: func() {
-					s.h.ToggleSessionUnread(sess.ID)
-				},
-			},
-			kit.ActionSheetItem{
 				Label: settleLbl,
 				Icon:  &settleIc,
 				Run: func() {
 					s.h.ToggleSessionSettled(sess.ID)
+				},
+			},
+			kit.ActionSheetItem{
+				Label: unreadLbl,
+				Icon:  &unreadIc,
+				Run: func() {
+					s.h.ToggleSessionUnread(sess.ID)
 				},
 			},
 		)
@@ -468,7 +475,7 @@ func (s *Controller) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *si
 	}
 }
 
-func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, openSession func()) {
+func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, openSession func()) ui.Element {
 	t, p, m, tx := rc.t, rc.p, rc.m, rc.tx
 	sess, proj := rc.sess, rc.proj
 	keyPrefix, title, projLabel, projText, hostLabel := rc.keyPrefix, rc.title, rc.projLabel, rc.projText, rc.hostLabel
@@ -587,9 +594,10 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 	}
 	reopen.Children(func() { kit.AgentResetIcon.StandardView(c, sideTones.Section) })
 	reopen.OnClick(func() { s.h.SetSessionSettled(sess.ID, false) })
+	return btn
 }
 
-func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, branch string, openSession func()) {
+func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, branch string, openSession func()) ui.Element {
 	t, p, m, tx := rc.t, rc.p, rc.m, rc.tx
 	sess, proj := rc.sess, rc.proj
 	keyPrefix, title, projLabel, projText, hostLabel := rc.keyPrefix, rc.title, rc.projLabel, rc.projText, rc.hostLabel
@@ -756,6 +764,7 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 	}
 	styleSidebarRowSurface(row, btn.Pressed())
 	s.renderSidebarRowPinAndSettle(c, pinSlot, rc, rowPadV, rowPadH)
+	return btn
 }
 
 func (s *Controller) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRenderCtx, metaFontSize float32) {

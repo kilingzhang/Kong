@@ -19,7 +19,7 @@ type MobileFloatingPillOpts struct {
 // MobileLiquidGlassActive reports whether mobile floating chrome should render
 // with MyGo's GPU Liquid Glass material (plugins/glass) instead of opaque slabs.
 func MobileLiquidGlassActive(c *ui.Context, isDesktop, glassMaterial bool) bool {
-	if c == nil || isDesktop || !glassMaterial {
+	if c == nil || !glassMaterial || (isDesktop && !phoneControls(c)) {
 		return false
 	}
 	prefs := c.Preferences()

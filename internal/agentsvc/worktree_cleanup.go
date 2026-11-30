@@ -135,17 +135,14 @@ func (s *Service) AllWorktreeLeaseIDs() map[string]bool {
 	return out
 }
 
-// OccupantSessionIDs returns session IDs bound to worktreePath, optionally excluding sidechats.
-func (w *WorktreeCleanupService) OccupantSessionIDs(worktreePath string, excludeSidechats bool) []string {
+// OccupantSessionIDs returns all sessions occupying the actual checkout, including hidden children.
+func (w *WorktreeCleanupService) OccupantSessionIDs(worktreePath string, _ bool) []string {
 	if w == nil || w.svc == nil {
 		return nil
 	}
-	sessions := w.svc.store.ListSessionsByWorktreePath(worktreePath, true)
+	sessions := w.svc.sessionsInCheckout(worktreePath, true)
 	out := make([]string, 0, len(sessions))
 	for _, sess := range sessions {
-		if excludeSidechats && sess.IsHiddenChild() {
-			continue
-		}
 		out = append(out, sess.ID)
 	}
 	return out
@@ -183,18 +180,14 @@ func ShouldKeepWorktreeForDirtyRule(ctx context.Context, wtPath, keepWhen string
 	return false, ""
 }
 
-// ActiveOccupantSessionIDs returns active (non-archived) session IDs bound to worktreePath,
-// optionally excluding sidechats.
-func (w *WorktreeCleanupService) ActiveOccupantSessionIDs(worktreePath string, excludeSidechats bool) []string {
+// ActiveOccupantSessionIDs returns non-archived occupants of the actual checkout, including hidden children.
+func (w *WorktreeCleanupService) ActiveOccupantSessionIDs(worktreePath string, _ bool) []string {
 	if w == nil || w.svc == nil {
 		return nil
 	}
-	sessions := w.svc.store.ListSessionsByWorktreePath(worktreePath, false)
+	sessions := w.svc.sessionsInCheckout(worktreePath, false)
 	out := make([]string, 0, len(sessions))
 	for _, sess := range sessions {
-		if excludeSidechats && sess.IsHiddenChild() {
-			continue
-		}
 		out = append(out, sess.ID)
 	}
 	return out
@@ -572,6 +565,11 @@ func (w *WorktreeCleanupService) RemoveWorktree(ctx context.Context, wtPath, pro
 	if cleanPath == "" {
 		return fmt.Errorf("worktree_path is required")
 	}
+	if w != nil && w.svc != nil {
+		if occupant, busy := w.svc.HasActiveTurnInCheckout(cleanPath); busy {
+			return fmt.Errorf("worktree has active work in session %s", occupant.ID)
+		}
+	}
 	// If tracked by WorktreeManager, release via manager first.
 	if w != nil && w.svc != nil && w.svc.Worktrees() != nil {
 		normTarget := normalizeWorktreePathKey(cleanPath)
@@ -584,9 +582,7 @@ func (w *WorktreeCleanupService) RemoveWorktree(ctx context.Context, wtPath, pro
 		for _, pid := range projIDs {
 			for _, lease := range w.svc.Worktrees().ListByProject(pid) {
 				if normalizeWorktreePathKey(lease.Path) == normTarget {
-					if err := w.svc.Worktrees().Release(ctx, lease.ID, force); err == nil {
-						return nil
-					}
+					return w.svc.Worktrees().Release(ctx, lease.ID, force)
 				}
 			}
 		}
@@ -595,24 +591,17 @@ func (w *WorktreeCleanupService) RemoveWorktree(ctx context.Context, wtPath, pro
 	if repoDir == "" {
 		repoDir = filepath.Dir(cleanPath)
 	}
-	args := []string{"worktree", "remove"}
+	args := []string{"-c", "status.showUntrackedFiles=normal", "worktree", "remove"}
 	if force {
 		args = append(args, "--force")
 	}
-	args = append(args, cleanPath)
+	args = append(args, "--", cleanPath)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = repoDir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		if force {
-			_ = os.RemoveAll(cleanPath)
-			prune := exec.CommandContext(ctx, "git", "worktree", "prune")
-			prune.Dir = repoDir
-			_ = prune.Run()
-			return nil
-		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg != "" {
 			return fmt.Errorf("git worktree remove: %s", msg)

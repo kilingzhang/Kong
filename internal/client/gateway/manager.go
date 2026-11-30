@@ -7,6 +7,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/pathfmt"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -50,6 +51,7 @@ type Runtime struct {
 	ArchivedLoaded     map[string]bool
 	ArchivedLoading    map[string]bool
 	PairedClients      []kongproto.PairedClientSummary
+	PairedFetchSeq     uint64
 	BootstrapStore     *BootstrapGatewayStore
 	MobileConnector    any
 	ConnectorGatewayID string
@@ -293,6 +295,7 @@ func (g *Manager) ApplyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.Boot
 		}
 		g.host.SyncLiveActivityTokensToAllServers()
 	}
+	g.RefreshIngressPairedClientsAsync()
 	g.host.SyncKeepAlive()
 	g.host.InvalidateAllWindows()
 }
@@ -302,6 +305,10 @@ func (g *Manager) RefreshIngressPairedClientsAsync() {
 		return
 	}
 	gen := g.srv.Gen
+	g.rt.Mu.Lock()
+	g.rt.PairedFetchSeq++
+	seq := g.rt.PairedFetchSeq
+	g.rt.Mu.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
@@ -316,9 +323,14 @@ func (g *Manager) RefreshIngressPairedClientsAsync() {
 				return
 			}
 			g.rt.Mu.Lock()
-			g.rt.PairedClients = append([]kongproto.PairedClientSummary(nil), out.Clients...)
+			changed := g.rt.PairedFetchSeq == seq && !reflect.DeepEqual(g.rt.PairedClients, out.Clients)
+			if changed {
+				g.rt.PairedClients = out.Clients
+			}
 			g.rt.Mu.Unlock()
-			g.host.InvalidateAllWindows()
+			if changed {
+				g.host.InvalidateAllWindows()
+			}
 		})
 	}()
 }

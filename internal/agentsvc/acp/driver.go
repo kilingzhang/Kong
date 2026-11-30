@@ -162,6 +162,13 @@ func (d *Driver) resolveBackendSpec(ctx context.Context, cfg agentsvc.ProviderSe
 
 // OpenSession launches an ACP stdio session and initializes, opens, or forks the native thread.
 func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionConfig) (agentsvc.ProviderSession, error) {
+	if d.svc != nil {
+		if sess, proj, ok := d.svc.FindSessionByID(cfg.SessionID); ok {
+			if err := d.svc.CheckCreationPolicy(sess, proj); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

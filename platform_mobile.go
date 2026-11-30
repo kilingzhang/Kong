@@ -161,8 +161,7 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p kit.Palette) {
 }
 
 func (a *app) openSettings() {
-	a.settings.Nav.ShowCategories = a.viewport.IsCompactOrShort()
-	a.settings.Window.InWindowOpen = true
+	a.settingsCtrl().OpenInWindow()
 	a.invalidateAllWindows()
 }
 
@@ -181,28 +180,7 @@ func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.
 }
 
 func (a *app) bindFeedbackAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element) {
-	tx := a.msg()
-	fileIc := kit.FileDocIcon
-	photoIc := kit.FileImageIcon
-	cameraIc := kit.RDCameraIcon
-	items := []kit.ActionSheetItem{
-		{
-			Label: tx.AgentAttachPhotos(),
-			Icon:  &photoIc,
-			Run:   func() { a.feedbackPickImages(false) },
-		},
-		{
-			Label: tx.AgentAttachTakePhoto(),
-			Icon:  &cameraIc,
-			Run:   func() { a.feedbackPickImages(true) },
-		},
-		{
-			Label: tx.AgentAttachChooseFiles(),
-			Icon:  &fileIc,
-			Run:   func() { a.shell().OpenFeedbackFilePicker() },
-		},
-	}
-	a.wsCtrl().AttachAdaptiveMenuButton(c, p, btn, "feedback-attach-picker-sheet", tx.FeedbackAddAttachmentsAction(), items)
+	a.bindFeedbackAttachmentSheet(c, p, btn)
 }
 
 func (a *app) feedbackPickImages(camera bool) {

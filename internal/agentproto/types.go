@@ -646,6 +646,19 @@ func (s Session) ActiveThread() (ProviderThreadBinding, bool) {
 	return ProviderThreadBinding{}, false
 }
 
+// ActiveEngine returns the engine of the currently active provider thread, falling
+// back to the configured engine when no thread is bound.
+func (s Session) ActiveEngine() string {
+	if pt, ok := s.ActiveThread(); ok && strings.TrimSpace(pt.Driver) != "" {
+		return EngineForProfile(ExecutionProfile{
+			Driver:             pt.Driver,
+			ProviderInstanceID: pt.ProviderInstanceID,
+			ServerID:           pt.ServerID,
+		})
+	}
+	return s.EffectiveEngine()
+}
+
 // ActiveNativeThreadID returns the active native provider thread ID, or "" if unbound.
 func (s Session) ActiveNativeThreadID() string {
 	pt, ok := s.ActiveThread()

@@ -154,10 +154,14 @@ func newAgentShimmerBand(c *ui.Context, text string, fontSize float32, style Sty
 		return agentShimmerBand{}
 	}
 	total, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Features: "tnum"})
+	return agentShimmerBandAt(c.Now(), total, style)
+}
+
+func agentShimmerBandAt(now time.Time, total float32, style Style) agentShimmerBand {
 	if total < 1 {
 		return agentShimmerBand{}
 	}
-	nowNs := c.Now().UnixNano()
+	nowNs := now.UnixNano()
 	periodNs := int64(ShimmerPeriod)
 	rem := nowNs % periodNs
 	if rem < 0 {
@@ -441,41 +445,6 @@ func renderAgentBlurToken(c *ui.Context, oldText, newText string, st agentMorphT
 		}
 	})
 	return w
-}
-
-// renderCodexShimmerText sweeps a luminous band and soft optical glow across
-// the label. Each rune is a span whose color and shadow follow the band, so
-// the label stays one text layout.
-func renderAgentShimmerText(c *ui.Context, text string, fontSize float32, color ui.Color, style Style) {
-	band := newAgentShimmerBand(c, text, fontSize, style)
-	if !band.active {
-		ui.Text(c, text).FontSize(fontSize).TextColor(color).FontFeatures("tnum").SingleLine().Ellipsis("…").
-			Shrink(1).MinWidth(0)
-		return
-	}
-	runes := []rune(text)
-	spans := make([]ui.Span, 0, min(len(runes), 16))
-	x := float32(0)
-	for _, r := range runes {
-		s := string(r)
-		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: fontSize, Features: "tnum"})
-		xc := x + w/2
-		col := band.colorAt(xc, color)
-		sh := band.shadowAt(xc)
-		if n := len(spans); n > 0 && spans[n-1].Color == col && spans[n-1].Shadow == sh {
-			spans[n-1].Text += s
-		} else {
-			spans = append(spans, ui.Span{Text: s, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"})
-		}
-		x += w
-	}
-	rt := ui.RichText(c, spans...).SingleLine().Shrink(1).MinWidth(0)
-	if x > 460 {
-		rt.Ellipsis("…")
-	}
-	if !c.WindowHidden() {
-		c.AnimationFrame()
-	}
 }
 
 func ShimmerHighlight(dark bool, color ui.Color) ui.Color {

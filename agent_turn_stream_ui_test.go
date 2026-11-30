@@ -1193,8 +1193,9 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 		t.Fatalf("expected pinnedBottom to stay true when thread fits in viewport (MaxY=%.1f)", pv.Scroll.MaxY)
 	}
 
-	// Turn 2 starts: all 2 commands finished while turn still running ->
-	// collapsed group must NOT bounce a trailing "Working" line; expanding MUST show "Working".
+	// In minimal mode the live row stays in place between tools; only its
+	// expanded view needs a separate Working indicator.
+	a.prefs.Developer.MinimalStream = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-2"
 	sv.Items = append(sv.Items,
@@ -1434,5 +1435,82 @@ func TestAnsweredUserInputTimelineChronologicalPlacement(t *testing.T) {
 	settledAns, okAns := tt.Find("Minimal turn settled.")
 	if !okCard || !okAns || !(settledCard.Y < settledAns.Y) {
 		t.Fatalf("expected settled MinimalStream card above final answer, card=%v(%.1f) ans=%v(%.1f)", okCard, settledCard.Y, okAns, settledAns.Y)
+	}
+}
+
+func TestAnsweredUserInputTruncatedOlderTurnDoesNotStickToBottom(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("ask-truncated-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Truncated History Ask", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1100, 900)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+
+	// Hydrate a budget-trimmed session where turn-0 was truncated out,
+	// while AnsweredInputs still includes turn-0's resolved prompt.
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
+		Session:   sess,
+		LastSeq:   50,
+		Truncated: true,
+		Turns: []agentproto.HydrateTurn{{
+			TurnID: "turn-14",
+			Status: "completed",
+			Items: []agentproto.TurnItem{
+				{ID: "u-14", Kind: "user", Status: "completed", Text: "Verify CloudKit sync"},
+				{ID: "ans-14", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: "CloudKit sync verified on device."},
+			},
+		}},
+		AnsweredInputs: []agentproto.AnsweredInputRecord{{
+			ID:        "req-turn-0",
+			TurnID:    "turn-0",
+			ItemID:    "toolu-turn-0",
+			AtMs:      1700000000000,
+			Questions: []agentproto.PendingQuestion{{ID: "q1", Header: "MyGo push", Question: "Push MyGo commit now?"}},
+			Answers:   map[string][]string{"q1": {"Push and update go.mod"}},
+		}},
+	})
+	tt.Frame()
+
+	if !tt.HasText("CloudKit sync verified on device.") {
+		t.Fatalf("expected latest turn answer visible, texts=%v", tt.Texts())
+	}
+	if tt.HasText("Push MyGo commit now?") || tt.HasText("Push and update go.mod") {
+		t.Fatalf("answered question from truncated older turn-0 must not render at bottom of turn-14, texts=%v", tt.Texts())
+	}
+
+	// Once turn-0 is loaded into history, the answered card appears inline inside turn-0 above turn-14.
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	older := []*chat.AgentRenderItem{
+		{ID: "u-0", TurnID: "turn-0", Kind: "user", Completed: true, Status: "completed", Text: "Fix iOS magnifier"},
+		{ID: "ans-0", TurnID: "turn-0", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Pushed MyGo magnifier fix."},
+	}
+	sv.Items = append(older, sv.Items...)
+	sv.Truncated = false
+	sv.RebuildItemIndexes()
+	sv.ContentSeq++
+	tt.Frame()
+
+	cardNode, okCard := tt.Find("Push and update go.mod")
+	oldAnsNode, okOld := tt.Find("Pushed MyGo magnifier fix.")
+	newPromptNode, okNew := tt.Find("Verify CloudKit sync")
+	if !okCard || !okOld || !okNew {
+		t.Fatalf("expected turn-0 card inline after loading older history (card=%v oldAns=%v newPrompt=%v), texts=%v", okCard, okOld, okNew, tt.Texts())
+	}
+	if !(cardNode.Y < oldAnsNode.Y && oldAnsNode.Y < newPromptNode.Y) {
+		t.Fatalf("expected turn-0 card < turn-0 answer < turn-14 prompt, got cardY=%.1f oldAnsY=%.1f newPromptY=%.1f", cardNode.Y, oldAnsNode.Y, newPromptNode.Y)
 	}
 }

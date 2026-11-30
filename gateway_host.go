@@ -1,11 +1,12 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
+	chat "kong/internal/ui/chat"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -295,6 +296,20 @@ func (h *gatewayHost) EnsureCloudMeshNetSnapshot(ctx context.Context) (meshconn.
 func (h *gatewayHost) FetchCloudMeshPeerHosts(ctx context.Context) []applecloud.CloudNodeEntry {
 	return h.a.cloudMesh().FetchPeerHosts(ctx)
 }
+func (h *gatewayHost) SystemDeviceNameLookup() func(context.Context) string {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "ios" {
+		return nil
+	}
+	cloud := h.a.cloudMesh()
+	return func(ctx context.Context) string {
+		if service := cloud.EnsureService(); service != nil {
+			if name, err := service.DeviceName(ctx); err == nil {
+				return name
+			}
+		}
+		return ""
+	}
+}
 func (h *gatewayHost) PairPendingMobileURLIfAny() {
 	if pending := h.a.subsystems.pendingOpenURL; pending != "" {
 		h.a.subsystems.pendingOpenURL = ""
@@ -435,7 +450,9 @@ func (h *gatewayHost) FindSession(id string) (agentproto.Session, bool) {
 func (h *gatewayHost) FindProject(id string) (agentproto.Project, bool) {
 	return h.a.chatCtrl().AgentFindProject(id)
 }
-func (h *gatewayHost) ApplyAgentIndex(snap agentproto.IndexSnapshot) { h.a.chatCtrl().ApplyAgentIndex(snap) }
+func (h *gatewayHost) ApplyAgentIndex(snap agentproto.IndexSnapshot) {
+	h.a.chatCtrl().ApplyAgentIndex(snap)
+}
 func (h *gatewayHost) ApplyAgentSessionEvent(ev agentproto.SessionEvent) {
 	h.a.chatCtrl().ApplyAgentSessionEvent(ev)
 }
@@ -477,7 +494,9 @@ func (h *gatewayHost) ApplyProviderStatusSnapshot(sid string, snap agentproto.Pr
 func (h *gatewayHost) EnsureModelCatalogsForServerAsync(sid string) {
 	h.a.chatCtrl().EnsureModelCatalogsForServerAsync(sid)
 }
-func (h *gatewayHost) HasOpenPaneForServer(sid string) bool { return h.a.chatCtrl().HasOpenPaneForServer(sid) }
+func (h *gatewayHost) HasOpenPaneForServer(sid string) bool {
+	return h.a.chatCtrl().HasOpenPaneForServer(sid)
+}
 func (h *gatewayHost) OnAgentServerConnected(bootIndex agentproto.IndexSnapshot, sameEpoch bool) {
 	h.a.chatCtrl().OnAgentServerConnected(bootIndex, sameEpoch)
 }
@@ -543,7 +562,9 @@ func (h *gatewayHost) ApplyCodexBinaryState(st agentproto.ProviderBinaryState) {
 func (h *gatewayHost) CurrentCodexBinaryState() agentproto.ProviderBinaryState {
 	return h.a.settingsCtrl().CurrentCodexBinaryState()
 }
-func (h *gatewayHost) SetCodexBinaryReqBusy(busy bool) { h.a.chatCtrl().State.BinCodex.BinaryReqBusy = busy }
+func (h *gatewayHost) SetCodexBinaryReqBusy(busy bool) {
+	h.a.chatCtrl().State.BinCodex.BinaryReqBusy = busy
+}
 func (h *gatewayHost) ApplyAntigravityBinaryState(st agentproto.ProviderBinaryState) {
 	h.a.settingsCtrl().ApplyAntigravityBinaryState(st)
 }
@@ -553,7 +574,9 @@ func (h *gatewayHost) CurrentAntigravityBinaryState() agentproto.ProviderBinaryS
 func (h *gatewayHost) SetAntigravityBinaryReqBusy(busy bool) {
 	h.a.chatCtrl().State.BinExtA.AgyBinaryReqBusy = busy
 }
-func (h *gatewayHost) SetExtBinaryLoading(busy bool) { h.a.chatCtrl().State.BinExtA.ExtBinaryLoading = busy }
+func (h *gatewayHost) SetExtBinaryLoading(busy bool) {
+	h.a.chatCtrl().State.BinExtA.ExtBinaryLoading = busy
+}
 func (h *gatewayHost) RunAntigravityBinaryRPC(method string, payload any, timeout time.Duration) {
 	h.a.settingsCtrl().RunAntigravityBinaryRPC(method, payload, timeout)
 }

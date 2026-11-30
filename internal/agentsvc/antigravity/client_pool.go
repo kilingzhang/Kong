@@ -523,14 +523,14 @@ func antigravityAppendsSystemPrompt(initRes agyInitResult, runtimeVer string) bo
 	return flag
 }
 
-func buildAntigravitySessionMeta(initRes agyInitResult, runtimeVer string, sess agentproto.Session, stateDir, rootPath string) map[string]any {
+func buildAntigravitySessionMeta(initRes agyInitResult, runtimeVer, creationInstructions string) map[string]any {
 	agyMeta := map[string]any{}
 	normVer := initResultAgentVersion(initRes, runtimeVer)
 	if normVer != "" && agentsvc.CompareSemverStrings(normVer, "1.4.2") >= 0 && agentsvc.CompareSemverStrings(normVer, "1.4.5") <= 0 {
 		agyMeta["disabledTools"] = []string{"run_workflow"}
 	}
-	if sess.IsCreation() && antigravityAppendsSystemPrompt(initRes, runtimeVer) {
-		instr := strings.TrimSpace(agentsvc.BuildCreationDeveloperInstructions(stateDir, rootPath, os.Getenv("KONG_CREATION_HELPERS_DIR")))
+	if antigravityAppendsSystemPrompt(initRes, runtimeVer) {
+		instr := strings.TrimSpace(creationInstructions)
 		if instr != "" {
 			agyMeta["systemPrompt"] = map[string]any{"append": instr}
 		}

@@ -13,11 +13,18 @@ func (w *Controller) IsDesktopPlatform() bool {
 	return kit.PlatformDesktop
 }
 
-// usesPhoneSessionRoot reports whether this viewport uses a standalone full-screen
-// Session List root page instead of an overlay sidebar drawer (iOS/Android phone
-// layouts, matching T3 Code's compact mobile navigation stack).
+// UsesPhoneSessionRoot selects the same full-page session navigation on phones
+// and phone-width desktop windows. It says nothing about OS capabilities.
 func (w *Controller) UsesPhoneSessionRoot() bool {
-	return w != nil && !w.IsDesktopPlatform() && w.NavA.PhoneWorkspace
+	return w != nil && w.host.Viewport().PhoneLayout
+}
+
+// CanPopPhoneRoot reports whether a back gesture on the thread page returns to
+// the session list: the phone root is open, nothing overlays it, and no
+// secondary pane is there to leave first.
+func (w *Controller) CanPopPhoneRoot() bool {
+	return w != nil && w.UsesPhoneSessionRoot() && !w.NavA.PhoneOnSessionList &&
+		!w.CanPopCompactPane() && !w.host.OverlaysBlockingNavigation()
 }
 
 // enterPhoneThreadView navigates from the standalone mobile Session List page into
@@ -27,11 +34,9 @@ func (w *Controller) EnterPhoneThreadView() {
 		return
 	}
 	w.NavA.CompactSidebarOpen = false
-	if w.UsesPhoneSessionRoot() || !w.IsDesktopPlatform() {
-		w.NavA.PhoneOnSessionList = false
-		w.NavB.PhoneRootPopOffset = ui.Point{}
-		w.NavA.PhoneRootSkipAnim = false
-	}
+	w.NavA.PhoneOnSessionList = false
+	w.NavB.PhoneRootPopOffset = ui.Point{}
+	w.NavA.PhoneRootSkipAnim = false
 }
 
 // returnToPhoneSessionList pops from the active thread view back to the standalone
@@ -90,16 +95,11 @@ func (w *Controller) UpdateViewportProfile(c *ui.Context) kit.ViewportProfile {
 	}
 
 	desktop := w.IsDesktopPlatform()
-	touchTargets := !desktop || kit.UsesTouchControls(c) || (w != nil && w.NavB.TouchInputActive)
-	var compactShell bool
-	if !desktop {
-		// On iOS/Android/iPadOS keep shell classification strictly geometry-driven
-		// so Magic Keyboard connect/disconnect pointer changes never flip layouts.
+	// Use hardware input here, never the previous frame's phone controls.
+	// Leaving phone width with a mouse must immediately restore the desktop breakpoints.
+	compactShell := usableW > 0 && usableW < kit.CompactWorkspaceWidth
+	if !desktop || w.hasTouchInput(c) {
 		compactShell = usableW > 0 && (wClass != kit.ViewportWidthExpanded || hClass == kit.ViewportHeightShort)
-	} else if kit.UsesTouchControls(c) || (w != nil && w.NavB.TouchInputActive) {
-		compactShell = usableW > 0 && (wClass != kit.ViewportWidthExpanded || hClass == kit.ViewportHeightShort)
-	} else {
-		compactShell = usableW > 0 && usableW < kit.CompactWorkspaceWidth
 	}
 	singlePane := usableW > 0 && (wClass == kit.ViewportWidthCompact || hClass == kit.ViewportHeightShort)
 	slideOver := !singlePane && usableW > 0 && wClass == kit.ViewportWidthMedium
@@ -122,26 +122,38 @@ func (w *Controller) UpdateViewportProfile(c *ui.Context) kit.ViewportProfile {
 		CompactShell:       compactShell,
 		SinglePane:         singlePane,
 		SlideOverInspector: slideOver,
-		UseTouchTargets:    touchTargets,
+		PhoneLayout:        singlePane && (wClass == kit.ViewportWidthCompact || !desktop),
 		DockedComposer:     dockedComposer,
 	}
 	if w != nil {
+		prev := w.host.Viewport()
+		if prev.UsableW > 0 && prev.PhoneLayout != vp.PhoneLayout {
+			// Keep the visible page when resizing: an open drawer becomes the list;
+			// a visible conversation (including an unsent draft) stays on screen.
+			if vp.PhoneLayout {
+				w.NavA.PhoneOnSessionList = w.NavA.CompactSidebarOpen
+			} else {
+				w.NavA.CompactSidebarOpen = compactShell && w.NavA.PhoneOnSessionList
+			}
+			w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
+			w.NavB.CompactDrawerOpenOffset = ui.Point{}
+			w.NavB.CompactDrawerCloseOffset = ui.Point{}
+			w.NavB.PhoneRootPopOffset = ui.Point{}
+		}
 		w.host.SetViewport(vp)
 		w.NavA.PhoneWorkspace = singlePane
 		w.NavA.CompactWorkspace = compactShell
-		kit.SetMobileGlassContext(c, kit.MobileLiquidGlassActive(c, w.IsDesktopPlatform(), w.host.Material() == 0))
+		kit.SetWorkspacePresentation(c, vp.PhoneLayout, desktop, w.host.Material() == 0)
 	}
 	return vp
 }
 
+func (w *Controller) hasTouchInput(c *ui.Context) bool {
+	return kit.HasTouchPointer(c) || (w != nil && w.NavB.TouchInputActive)
+}
+
 func (w *Controller) UseTouchUI(c *ui.Context) bool {
-	if kit.UsesTouchControls(c) || (w != nil && w.NavB.TouchInputActive) {
-		return true
-	}
-	if c == nil && !w.IsDesktopPlatform() {
-		return true
-	}
-	return false
+	return kit.UsesTouchControls(c) || (w != nil && w.NavB.TouchInputActive) || (c == nil && !w.IsDesktopPlatform())
 }
 
 func (w *Controller) TouchControlSize(c *ui.Context, standard float32) float32 {
@@ -555,7 +567,7 @@ func (w *Controller) renderPhoneSessionListBack(c *ui.Context, p kit.Palette, bl
 	}
 	kit.ApplyTouchPressScale(c, backBtn, 0.92, kit.MotionDisabled(w.host.Motion(), c))
 	backBtn.Children(func() { kit.NavBackIcon.StandardView(c, backCol) })
-	backBtn.OnClick(func() {
+	kit.BindTouchClick(c, backBtn, func() {
 		w.TouchHapticLight(c)
 		w.NavA.PhoneRootSkipAnim = false
 		w.ReturnToPhoneSessionList(c)

@@ -162,13 +162,7 @@ func readSample(legacyRoots map[int]string, request samplingRequest) (SampleData
 		if request.diagnostic && symbols.processName(int32(process.PID), &name[0], uint32(len(name))) > 0 {
 			process.Name = path.Base(unix.ByteSliceToString(name[:]))
 		}
-		var usage processRusage
-		if symbols.processUsage(int32(process.PID), rusageInfoV0, &usage) == 0 {
-			process.Footprint = usage.footprint
-			process.FootprintAvailable = true
-			process.CPUNanos = symbols.timebase.nanoseconds(usage.userTime + usage.systemTime)
-			process.CPUAvailable = true
-		}
+		symbols.readProcessUsage(&process)
 		// Ignore processes that exited or whose PID changed owners between the
 		// table read and the per-process queries.
 		current, err := unix.SysctlKinfoProc("kern.proc.pid", process.PID)
@@ -183,6 +177,35 @@ func readSample(legacyRoots map[int]string, request samplingRequest) (SampleData
 		}
 	}
 	return data, nil
+}
+
+// SampleProcess reads CPU time and physical memory for a single macOS process.
+// Its identity is checked on both sides of the usage query.
+func SampleProcess(pid int) Process {
+	identity, err := ProcessIdentity(pid)
+	if err != nil || identity.PID == 0 {
+		return Process{}
+	}
+	symbols, err := loadSampler()
+	if err != nil {
+		return Process{}
+	}
+	process := Process{PID: pid, Started: identity.Started}
+	symbols.readProcessUsage(&process)
+	if current, err := ProcessIdentity(pid); err != nil || current != identity {
+		return Process{}
+	}
+	return process
+}
+
+func (symbols samplerSymbols) readProcessUsage(process *Process) {
+	var usage processRusage
+	if symbols.processUsage(int32(process.PID), rusageInfoV0, &usage) == 0 {
+		process.Footprint = usage.footprint
+		process.FootprintAvailable = true
+		process.CPUNanos = symbols.timebase.nanoseconds(usage.userTime + usage.systemTime)
+		process.CPUAvailable = true
+	}
 }
 
 func hostAgentFamilies(table []unix.KinfoProc, realUID uint32) []HostAgentFamily {

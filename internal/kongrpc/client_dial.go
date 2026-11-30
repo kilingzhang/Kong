@@ -2,6 +2,7 @@ package kongrpc
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"kong/internal/kongproto"
@@ -11,8 +12,13 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+// An app can open several connections to the same host. This value lets the
+// host show the running app once in its device list.
+var pairedAppInstanceID = sync.OnceValue(rand.Text)
 
 func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (err error) {
 	c.mu.Lock()
@@ -79,6 +85,10 @@ func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (e
 			Label:         opts.ClientLabel,
 			Actions:       opts.Actions,
 		},
+	}
+	if kind == "app" && opts.BearerToken != "" {
+		hello.ClientInfo.AppInstanceID = pairedAppInstanceID()
+		hello.PairingDevice = opts.PairingDevice
 	}
 	helloBytes, _ := json.Marshal(hello)
 	helloSentAt := time.Now()

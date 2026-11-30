@@ -10,8 +10,9 @@ package clientcache
 
 import (
 	"encoding/json"
-	"kong/internal/agentproto"
 	"sync"
+
+	"kong/internal/agentproto"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -64,7 +65,14 @@ var (
 
 func initZstd() {
 	zstdOnce.Do(func() {
-		zstdEnc, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
+		// Snapshot saves are already debounced. Reuse one encoder with a
+		// smaller history instead of retaining a large buffer per writer.
+		// Keep the decoder unchanged so it can still read older frames.
+		zstdEnc, _ = zstd.NewWriter(nil,
+			zstd.WithEncoderConcurrency(1),
+			zstd.WithWindowSize(4<<20),
+			zstd.WithLowerEncoderMem(true),
+		)
 		zstdDec, _ = zstd.NewReader(nil)
 	})
 }

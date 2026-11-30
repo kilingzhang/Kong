@@ -43,7 +43,7 @@ type deviceNodePairView struct {
 	onPair           func()
 	pairedClients    []kongproto.PairedClientSummary
 	selfPairedID     string
-	onRevokePaired   func(dev kongproto.PairedClientSummary, devLbl string)
+	onRevokePaired   func(devID string)
 	onSetDevicePerms func(devID string, view, ctrl bool)
 }
 
@@ -62,25 +62,15 @@ type deviceNodeTailscaleView struct {
 	onProbeP2P     func()
 }
 
-func (d *Controller) buildDeviceNodeView(c *ui.Context, tx locales.Messages, target string) deviceNodeView {
+func (d *Controller) buildDeviceNodeView(tx locales.Messages, target string) deviceNodeView {
 	sid := kit.NormalizeServerID(target)
 	if sid == localServerID {
-		return d.buildIngressDeviceNodeView(c, tx)
+		return d.buildIngressDeviceNodeView(tx)
 	}
 	return d.buildRemoteDeviceNodeView(tx, sid)
 }
 
-func (d *Controller) confirmResetSharedICloud(tx locales.Messages, devLbl string, apply func()) {
-	d.ConfirmServerAction(
-		tx.DevicesPairedReset()+" — "+devLbl,
-		tx.DevicesPairedResetICloudDetail(),
-		tx.DevicesPairedReset(),
-		apply,
-	)
-}
-
-func (d *Controller) buildIngressDeviceNodeView(c *ui.Context, tx locales.Messages) deviceNodeView {
-	text := func(key string) string { return locales.Catalog.Format(d.host.EffectiveLocale(c), "server"+key, nil) }
+func (d *Controller) buildIngressDeviceNodeView(tx locales.Messages) deviceNodeView {
 	s := d.host.LocalServerSnapshot()
 	hasBackend := d.host.HasControlBackendFor(localServerID)
 	isLocalUnix := d.host.CanOpenInLocalHostShell(localServerID)
@@ -134,27 +124,21 @@ func (d *Controller) buildIngressDeviceNodeView(c *ui.Context, tx locales.Messag
 			onPair:        d.CreateServerPairing,
 			pairedClients: paired,
 			selfPairedID:  selfPairedID,
-			onRevokePaired: func(dev kongproto.PairedClientSummary, devLbl string) {
-				apply := func() {
-					d.host.SetLocalServerErr(kit.ServerErrScopeServer, "")
-					d.host.RunServerOperation(func(ctx context.Context, client *kongrpc.Client) error {
-						remaining, err := client.RevokePairedClient(ctx, dev.ID)
-						if err != nil {
-							return err
-						}
-						mygo.RunOnMain(func() {
-							d.host.SetIngressPairedClients(remaining)
-							d.host.InvalidateAllWindows()
-						})
-						return nil
+			onRevokePaired: func(id string) {
+				d.host.SetLocalServerErr(kit.ServerErrScopeServer, "")
+				d.host.RunServerOperation(func(ctx context.Context, client *kongrpc.Client) error {
+					remaining, err := client.RevokePairedClient(ctx, id)
+					if err != nil {
+						return err
+					}
+					mygo.RunOnMain(func() {
+						d.host.SetIngressPairedClients(remaining)
+						d.host.InvalidateAllWindows()
 					})
-				}
-				if dev.IsSharedICloud() {
-					d.confirmResetSharedICloud(tx, devLbl, apply)
-					return
-				}
-				d.ConfirmServerAction(text("Revoke")+" — "+devLbl, tx.ServerRevokeConfirmDetail(devLbl), text("Revoke"), apply)
+					return nil
+				})
 			},
+			onSetDevicePerms: d.RemoteHostSetDevicePermissions,
 		},
 		tsView: deviceNodeTailscaleView{
 			tsSigningIn:    d.Tailscale.SigningIn,
@@ -164,7 +148,7 @@ func (d *Controller) buildIngressDeviceNodeView(c *ui.Context, tx locales.Messag
 			tsStatusDetail: tsDetail,
 			onTSSignIn:     d.OpenTailnetSignInSheet,
 			onTSSignOut: func() {
-				d.ConfirmServerAction(text("SignOutTitle"), text("SignOutDetail"), text("SignOutConfirm"), d.SignOutTailscale)
+				d.ConfirmServerAction(tx.ServerSignOutTitle(), tx.ServerSignOutDetail(), tx.ServerSignOutConfirm(), d.SignOutTailscale)
 			},
 			onTSReopen: d.ReopenTailscaleSignIn,
 			onTSCancel: d.CancelTailscaleSignIn,
@@ -229,14 +213,8 @@ func (d *Controller) buildRemoteDeviceNodeView(tx locales.Messages, sid string) 
 			onPair:        func() { d.host.RemoteServerCreatePairing(sid) },
 			pairedClients: st.PairedClients,
 			selfPairedID:  selfPairedID,
-			onRevokePaired: func(dev kongproto.PairedClientSummary, devLbl string) {
-				if dev.IsSharedICloud() {
-					d.confirmResetSharedICloud(tx, devLbl, func() {
-						d.host.RemoteServerRevokePairedClient(sid, dev.ID, true)
-					})
-					return
-				}
-				d.host.RemoteServerRevokePairedClient(sid, dev.ID, false)
+			onRevokePaired: func(id string) {
+				d.host.RemoteServerRevokePairedClient(sid, id, false)
 			},
 			onSetDevicePerms: func(devID string, view, ctrl bool) {
 				d.host.RemoteServerSetDevicePermissions(sid, devID, view, ctrl)
@@ -256,9 +234,9 @@ func (d *Controller) buildRemoteDeviceNodeView(tx locales.Messages, sid string) 
 				}
 			},
 			onTSCancel: func() { d.host.RemoteServerCancelTailscaleLogin(sid) },
-			p2pProbing:     st.P2PProbing,
-			p2pProbe:       st.P2PProbe,
-			onProbeP2P:     func() { d.host.RemoteServerProbeP2P(sid) },
+			p2pProbing: st.P2PProbing,
+			p2pProbe:   st.P2PProbe,
+			onProbeP2P: func() { d.host.RemoteServerProbeP2P(sid) },
 		},
 	}
 }
@@ -509,7 +487,7 @@ func (d *Controller) RenderDevicesSettings(c *ui.Context, p kit.Palette, card ui
 	}
 
 	tx := d.host.Tx(c)
-	m := d.buildDeviceNodeView(c, tx, target)
+	m := d.buildDeviceNodeView(tx, target)
 
 	switch d.host.SettingsSubpage() {
 	case "shared_desktop":
@@ -553,7 +531,7 @@ func (d *Controller) RenderDevicesSettings(c *ui.Context, p kit.Palette, card ui
 			})
 			kit.SettingsRule(c, p)
 		}
-		kit.SettingsDrillRow(c, "devices-open-paired-"+m.serverID, p, text("PairedDevices"), "", tx.DevicesPairedCountFmt(len(m.pairView.pairedClients)), func() {
+		kit.SettingsDrillRow(c, "devices-open-paired-"+m.serverID, p, tx.ServerPairedDevices(), "", tx.DevicesPairedCountFmt(pairedDeviceCount(m.pairView.pairedClients)), func() {
 			d.host.NavigateSettingsSubpage("paired_devices")
 		})
 		kit.SettingsRule(c, p)
@@ -569,124 +547,4 @@ func (d *Controller) RenderDevicesSettings(c *ui.Context, p kit.Palette, card ui
 		d.renderActiveIngressGatewaySection(c, p, card, false)
 	}
 	ui.Box(c).Height(8)
-}
-
-func (d *Controller) resolvePeerLabelByHostID(hostID string) string {
-	cleanID := strings.TrimSpace(hostID)
-	if cleanID == "" {
-		return ""
-	}
-	for _, n := range d.host.MeshNodesSnapshot() {
-		if strings.EqualFold(strings.TrimSpace(n.HostID), cleanID) && strings.TrimSpace(n.Label) != "" {
-			return strings.TrimSpace(n.Label)
-		}
-	}
-	for _, h := range d.host.RemoteHostsSnapshot() {
-		if strings.EqualFold(strings.TrimSpace(h.HostID), cleanID) && strings.TrimSpace(h.Label) != "" {
-			return strings.TrimSpace(h.Label)
-		}
-	}
-	return ""
-}
-
-func (d *Controller) pairedClientDisplayLabel(tx locales.Messages, device kongproto.PairedClientSummary) string {
-	if device.IsSharedICloud() {
-		return tx.RemoteHostICloudDevices()
-	}
-	raw := strings.TrimSpace(device.Label)
-	if strings.HasPrefix(strings.ToLower(raw), "kongd-peer:") {
-		hostID := strings.TrimSpace(raw[len("kongd-peer:"):])
-		if resolved := d.resolvePeerLabelByHostID(hostID); resolved != "" {
-			return resolved
-		}
-	}
-	if raw != "" {
-		return raw
-	}
-	return device.ID
-}
-
-func pairedClientSubtitle(tx locales.Messages, device kongproto.PairedClientSummary) string {
-	source := tx.DevicesPairedSourceManual()
-	switch {
-	case device.IsSharedICloud():
-		source = tx.DevicesPairedSourceICloudShared()
-	case strings.TrimSpace(device.ICloudPeerID) != "" || strings.EqualFold(strings.TrimSpace(device.Kind), "icloud"):
-		source = tx.DevicesPairedSourceICloudLegacy()
-	}
-	timePart := ""
-	switch {
-	case !device.LastSeenAt.IsZero():
-		timePart = tx.DevicesPairedLastUsedFmt(device.LastSeenAt.Local().Format("2006-01-02 15:04"))
-	case !device.CreatedAt.IsZero():
-		timePart = tx.DevicesPairedAddedFmt(device.CreatedAt.Local().Format("2006-01-02 15:04"))
-	}
-	if timePart == "" {
-		return source
-	}
-	return source + " · " + timePart
-}
-
-func (d *Controller) nodePairedDevicesSubpage(c *ui.Context, p kit.Palette, card ui.Color, m deviceNodeView) {
-	tx := d.host.Tx(c)
-	text := func(key string) string { return locales.Catalog.Format(d.host.EffectiveLocale(c), "server"+key, nil) }
-	rhText := func(key string) string { return locales.Catalog.Format(d.host.EffectiveLocale(c), "remoteHost"+key, nil) }
-
-	kit.SettingsCard(c, card, func() {
-		if len(m.pairView.pairedClients) == 0 {
-			ui.Row(c).FillWidth().Padding(14, 0).Children(func() {
-				ui.Text(c, tx.DevicesPairedCountFmt(0)).FontSize(12.5).TextColor(p.Muted)
-			})
-			return
-		}
-		for i, dev := range m.pairView.pairedClients {
-			device := dev
-			if i > 0 {
-				kit.SettingsRule(c, p)
-			}
-			lbl := d.pairedClientDisplayLabel(tx, device)
-			if m.pairView.selfPairedID != "" && device.ID == m.pairView.selfPairedID {
-				lbl = lbl + " · " + tx.SettingsRemoteThisDeviceBadge()
-			}
-			sub := pairedClientSubtitle(tx, device)
-			actionLabel := text("Revoke")
-			if device.IsSharedICloud() {
-				actionLabel = tx.DevicesPairedReset()
-			}
-			kit.SettingsRow(c, p, lbl, sub, func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					if d.host.TargetSupportsRemoteDesktop(m.serverID) {
-						if m.pairView.onSetDevicePerms == nil {
-							d.RenderRemoteHostDeviceControls(c, p, device)
-						} else {
-							viewVal := device.HostScreenView
-							ctrlVal := device.HostDesktopControl
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, rhText("AllowView")).FontSize(11.5).TextColor(p.Muted)
-								kit.SettingsSwitchKeyed(c.Key("node-paired-view-"+m.serverID+"-"+device.ID), &viewVal).
-									Disabled(m.disabled).
-									OnChange(func() {
-										m.pairView.onSetDevicePerms(device.ID, viewVal, ctrlVal && viewVal)
-									})
-							})
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, rhText("AllowControl")).FontSize(11.5).TextColor(p.Muted)
-								kit.SettingsSwitchKeyed(c.Key("node-paired-ctrl-"+m.serverID+"-"+device.ID), &ctrlVal).
-									Disabled(m.disabled).
-									OnChange(func() {
-										m.pairView.onSetDevicePerms(device.ID, viewVal || ctrlVal, ctrlVal)
-									})
-							})
-						}
-					}
-					kit.SettingsDangerButton(c, "server-revoke-paired-"+m.serverID+"-"+device.ID, p, actionLabel).
-						Disabled(m.disabled).
-						OnClick(func() {
-							m.pairView.onRevokePaired(device, lbl)
-						})
-				})
-			})
-		}
-	})
-	kit.SettingsFootnote(c, p, tx.DevicesPairedFootnote())
 }

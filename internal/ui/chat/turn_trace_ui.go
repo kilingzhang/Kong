@@ -2,10 +2,12 @@ package chat
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/agentchat"
 	"kong/internal/labelmotion"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -153,7 +155,6 @@ func syncSettledTurnTraceState(
 	sv *SessionView,
 	traceKey string,
 	seg AgentTurnSegment,
-	groups []AgentTimelineGroup,
 	disableMotion bool,
 ) (workedExpanded bool, glintProg float32) {
 	forceGroupsOpen := sv.Disclosures.ExpandedThoughts[traceKey]
@@ -161,27 +162,16 @@ func syncSettledTurnTraceState(
 	if sv.Disclosures.TraceWasRunning[traceKey] {
 		sv.Disclosures.TraceWasRunning[traceKey] = false
 		if !sv.Disclosures.TraceAutoInherited[traceKey] && !sv.Disclosures.WorkedFor[traceKey] {
-			userExpandedLive := false
-			if sv.TimelineGroups != nil {
-				if eph := sv.TimelineGroups[traceKey+":ephemeral"]; eph != nil && eph.Override > 0 {
-					userExpandedLive = true
-				}
-				if !userExpandedLive {
-					for _, g := range groups {
-						if gs := sv.TimelineGroups[traceKey+":think:"+g.Key]; gs != nil && gs.Override > 0 {
-							userExpandedLive = true
-							break
-						}
-					}
-				}
-			}
+			eph := sv.TimelineGroups[traceKey+":ephemeral"]
+			userExpandedLive := eph != nil && eph.Override > 0
 			if !userExpandedLive {
-				for _, it := range seg.TraceItems {
-					if it != nil && sv.isToolExpanded(it) {
-						userExpandedLive = true
-						break
+				userExpandedLive = slices.ContainsFunc(seg.TraceItems, func(it *AgentRenderItem) bool {
+					if it != nil && it.Kind == "thought" {
+						gs := sv.TimelineGroups[traceKey+":think:"+agentchat.ItemKey(it)]
+						return gs != nil && gs.Override > 0
 					}
-				}
+					return it != nil && sv.isToolExpanded(it)
+				})
 			}
 			if userExpandedLive {
 				if sv.Disclosures.WorkedFor == nil {
@@ -264,30 +254,9 @@ func (a *Controller) renderRunningTurnTrace(
 		return
 	}
 	col.Jump("worked-open-"+traceKey, 1)
-	anyGroupRunning := false
-	anyGroupExpanded := forceGroupsOpen
-	for _, g := range groups {
-		if g.Running {
-			anyGroupRunning = true
-		}
-		if !anyGroupExpanded && sv.TimelineGroups != nil {
-			if gs := sv.TimelineGroups[traceKey+":think:"+g.Key]; gs != nil && gs.Override > 0 {
-				anyGroupExpanded = true
-			}
-		}
-		if !anyGroupExpanded {
-			for _, it := range g.Items {
-				if it != nil && sv.isToolExpanded(it) {
-					anyGroupExpanded = true
-					break
-				}
-			}
-		}
-	}
 	col.Children(func() {
-		a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, false, 0)
-		showPostWork := !anyGroupRunning && (anyGroupExpanded || (len(groups) > 0 && groups[len(groups)-1].Kind == agentTimelineAnsweredInput))
-		if showPostWork {
+		a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, true, 0)
+		if !slices.ContainsFunc(groups, func(g AgentTimelineGroup) bool { return g.Running }) {
 			workCol := kit.AgentTraceLabelColor(t.Dark, p, false)
 			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
 				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -437,9 +406,8 @@ func (a *Controller) renderWorkedForDisclosure(
 	})
 }
 
-// renderCodexTurnTrace renders one turn's trace as compact single-line rows
-// while running (avoiding auto-expand/collapse height swings), then settles
-// smoothly into a "Worked for" summary once the final answer begins.
+// RenderAgentTurnTrace shows live steps in the selected timeline mode, then
+// settles the work into a disclosure when the final answer arrives.
 func (a *Controller) RenderAgentTurnTrace(c *ui.Context, tc AgentTimelineTraceCtx, sessionID string, seg AgentTurnSegment, sum AgentTurnTraceSummary) {
 	sv, traceKey := tc.Sv, tc.TraceKey
 	groups := sv.cachedTimelineGroupsFor(traceKey, seg)
@@ -456,7 +424,7 @@ func (a *Controller) RenderAgentTurnTrace(c *ui.Context, tc AgentTimelineTraceCt
 	if len(groups) == 0 {
 		return
 	}
-	workedExpanded, glintProg := syncSettledTurnTraceState(c, sv, traceKey, seg, groups, a.Host.AgentMotionDisabled(c))
+	workedExpanded, glintProg := syncSettledTurnTraceState(c, sv, traceKey, seg, a.Host.AgentMotionDisabled(c))
 
 	if len(groups) == 1 && groups[0].Kind == AgentTimelineThinking {
 		if groups[0].DurationMs <= 0 {

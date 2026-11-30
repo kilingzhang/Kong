@@ -20,9 +20,10 @@ import (
 	"time"
 )
 
-// BuildArtideckOverlayManifest constructs the official Kong ExtensionManifest for an upstream Innei/artideck version.
-// All upstream skills/*/SKILL.md files and LICENSE + Exhibit B remain untouched.
-func BuildArtideckOverlayManifest(upstreamVersion string) kongrpc.ExtensionManifest {
+const artideckBootstrapSkill = "skills/route/SKILL.md"
+
+// buildArtideckOverlayManifest constructs Kong's manifest without modifying upstream skills or license files.
+func buildArtideckOverlayManifest(upstreamVersion string) kongrpc.ExtensionManifest {
 	up := strings.TrimPrefix(strings.TrimSpace(upstreamVersion), "v")
 	ver := up
 	if !strings.Contains(ver, "-kong.") {
@@ -65,7 +66,7 @@ func BuildArtideckOverlayManifest(upstreamVersion string) kongrpc.ExtensionManif
 		},
 		Skills: &kongrpc.ExtensionSkillsSpec{
 			Root:           "skills",
-			BootstrapSkill: "skills/using-ryugi/SKILL.md",
+			BootstrapSkill: artideckBootstrapSkill,
 			ToolMapping:    "kong/kong-tools.md",
 			Profiles: map[string]kongrpc.ExtensionSkillProfile{
 				"full_workflow": {
@@ -238,6 +239,10 @@ if [ -r "${PLUGIN_ROOT}/kong/runtime-version" ]; then
   IFS= read -r RYUGI_ARTIFACTS_VERSION < "${PLUGIN_ROOT}/kong/runtime-version"
   export RYUGI_ARTIFACTS_VERSION
   export RYUGI_NO_UPDATE_CHECK=1
+  DAEMON="${PLUGIN_ROOT}/` + artideckNativeDaemonPath + `"
+  if [ -x "$DAEMON" ]; then
+    export RYUGI_DAEMON_BIN="$DAEMON"
+  fi
   if [ -n "${KONG_STATE_DIR:-}" ] && [ -x "${KONG_STATE_DIR}/bin/__kong_artideck_hook" ]; then
     export RYUGI_HOOK_BIN="${KONG_STATE_DIR}/bin/__kong_artideck_hook"
   elif [ -z "${RYUGI_HOOK_BIN:-}" ] && [ -x "${PLUGIN_ROOT}/hook/target/release/ryugi-hook" ]; then
@@ -279,8 +284,7 @@ exit "$EXIT_CODE"
 `
 }
 
-// RenderArtideckKongToolsMD returns the Kong multi-engine tool mapping document appended to
-// using-ryugi bootstrap per upstream docs/porting-to-a-new-harness.md.
+// RenderArtideckKongToolsMD returns the Kong tool mapping appended to the upstream bootstrap skill.
 func RenderArtideckKongToolsMD() string {
 	return `# Using Artideck in Kong (Tool Mapping Reference)
 
@@ -308,8 +312,8 @@ The ` + "`artideck`" + ` CLI is already installed on your ` + "`PATH`" + ` and i
 // ApplyArtideckOverlay writes Kong's official plugin.json, kong/artideck-wrapper.sh, and kong/kong-tools.md
 // onto an unpacked upstream Innei/artideck directory without modifying any upstream skill or license file.
 func ApplyArtideckOverlay(bundleDir, upstreamVersion string) (kongrpc.ExtensionManifest, error) {
-	if _, err := os.Stat(filepath.Join(bundleDir, "skills", "using-ryugi", "SKILL.md")); err != nil {
-		return kongrpc.ExtensionManifest{}, fmt.Errorf("upstream artideck skills/using-ryugi/SKILL.md not found: %w", err)
+	if !fileExists(filepath.Join(bundleDir, artideckBootstrapSkill)) {
+		return kongrpc.ExtensionManifest{}, errors.New("upstream Artideck bootstrap skill is missing")
 	}
 	if _, err := os.Stat(filepath.Join(bundleDir, "LICENSE")); err != nil {
 		return kongrpc.ExtensionManifest{}, fmt.Errorf("upstream artideck LICENSE file is required for attribution compliance: %w", err)
@@ -322,7 +326,7 @@ func ApplyArtideckOverlay(bundleDir, upstreamVersion string) (kongrpc.ExtensionM
 		return kongrpc.ExtensionManifest{}, errors.New("upstream Artideck version was not found")
 	}
 
-	mf := BuildArtideckOverlayManifest(upstreamVersion)
+	mf := buildArtideckOverlayManifest(upstreamVersion)
 	if err := mf.Validate(); err != nil {
 		return kongrpc.ExtensionManifest{}, err
 	}

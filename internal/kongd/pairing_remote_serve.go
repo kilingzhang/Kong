@@ -8,8 +8,10 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // setDesktopPermissions updates one paired device's remote-host permissions and
@@ -191,7 +193,7 @@ func (s *Server) handlePairing(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePairedClients(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		list, err := s.transports.pairing.list()
+		list, err := s.listPairedClients()
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -267,7 +269,7 @@ func (s *Server) handlePairedClients(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, status, map[string]string{"code": apiErr.Code, "error": apiErr.Message})
 			return
 		}
-		list, _ := s.transports.pairing.list()
+		list, _ := s.listPairedClients()
 		writeJSON(w, 200, map[string]any{"client": summary, "clients": list})
 	case http.MethodDelete:
 		var req struct {
@@ -283,18 +285,153 @@ func (s *Server) handlePairedClients(w http.ResponseWriter, r *http.Request) {
 		}
 		if removed {
 			s.onPairedClientRevoked(revokedCred)
-			s.disconnectPairedClient(req.ID)
-			if s.remoteHost != nil {
-				s.remoteHost.RevokePairedClient(req.ID)
-			}
+			s.deactivatePairedClient(revokedCred.ID)
 			s.mu.Lock()
 			s.broadcastAllLocked("pairing_changed", map[string]any{"revoked_id": req.ID})
 			s.mu.Unlock()
 		}
-		list, _ := s.transports.pairing.list()
+		list, _ := s.listPairedClients()
 		writeJSON(w, 200, map[string]any{"revoked": removed, "clients": list})
 	default:
 		http.Error(w, "method not allowed", 405)
+	}
+}
+
+func (s *Server) listPairedClients() ([]kongproto.PairedClientSummary, error) {
+	list, err := s.transports.pairing.list()
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range list {
+		if hasSharedICloudRoster(list[i]) {
+			list[i].ConnectedDevices = s.pairedDeviceConnectionsLocked(list[i].ID)
+		}
+	}
+	return list, nil
+}
+
+func hasSharedICloudRoster(summary kongproto.PairedClientSummary) bool {
+	// The label fallback in IsSharedICloud is for clients reading older responses.
+	return summary.Kind == "icloud" && summary.IsSharedICloud()
+}
+
+func pairedDeviceCredentialID(p kongproto.Principal, info *kongproto.ClientSelfInfo) string {
+	if p.PairedClientID == "" || !isPrincipalExternal(p) || info == nil {
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(info.Kind)) {
+	case "app", "browser":
+		return p.PairedClientID
+	default:
+		return ""
+	}
+}
+
+func boundedAppInstanceID(id string) string {
+	const maxAppInstanceIDBytes = 128
+	if len(id) > maxAppInstanceIDBytes || strings.ContainsFunc(id, unicode.IsControl) {
+		return ""
+	}
+	return strings.TrimSpace(id)
+}
+
+func pairedDeviceConnection(cl *clientState) kongproto.PairedDeviceConnection {
+	id := cl.ID
+	if cl.Info.AppInstanceID != "" {
+		id = "app:" + cl.Info.AppInstanceID
+	}
+	label := strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		default:
+			return r
+		}
+	}, cl.Info.Label)
+	platform := kongproto.PlatformSlugForGOOS(cl.Info.Platform)
+	switch platform {
+	case "macos", "ios", "android", "windows", "linux", "web":
+	default:
+		platform = ""
+	}
+	return kongproto.PairedDeviceConnection{ID: id, Label: visiblePairedDeviceLabel(label), Platform: platform}
+}
+
+func (s *Server) pairedDeviceConnectionsLocked(pairedID string) []kongproto.PairedDeviceConnection {
+	if pairedID == "" {
+		return nil
+	}
+	devices := make(map[string]kongproto.PairedDeviceConnection)
+	for _, cl := range s.clients {
+		if cl.ActiveConn == nil || pairedDeviceCredentialID(cl.Principal, cl.Info) != pairedID {
+			continue
+		}
+		device := pairedDeviceConnection(cl)
+		// Prefer nonempty metadata and break conflicts consistently across scans.
+		entry := devices[device.ID]
+		entry.ID = device.ID
+		if device.Label != "" && (entry.Label == "" || device.Label < entry.Label) {
+			entry.Label = device.Label
+		}
+		if device.Platform != "" && (entry.Platform == "" || device.Platform < entry.Platform) {
+			entry.Platform = device.Platform
+		}
+		devices[device.ID] = entry
+	}
+	list := make([]kongproto.PairedDeviceConnection, 0, len(devices))
+	for _, device := range devices {
+		list = append(list, device)
+	}
+	slices.SortFunc(list, func(a, b kongproto.PairedDeviceConnection) int {
+		return strings.Compare(a.ID, b.ID)
+	})
+	return list
+}
+
+func (s *Server) sharedICloudRosterIDLocked(pairedID string) string {
+	if pairedID == "" || s.transports.pairing == nil {
+		return ""
+	}
+	// Keep the server-to-pairing lock order used by management.
+	cred, ok := s.transports.pairing.pairedCredentialByID(pairedID)
+	if ok && cred.ID == pairedID && hasSharedICloudRoster(cred) {
+		return pairedID
+	}
+	return ""
+}
+
+func (s *Server) broadcastPairedDeviceConnectionsChangeLocked(pairedID string, before []kongproto.PairedDeviceConnection) {
+	if pairedID != "" && !slices.Equal(before, s.pairedDeviceConnectionsLocked(pairedID)) {
+		s.broadcastAllLocked("paired_device_connections_changed", nil)
+	}
+}
+
+func (s *Server) recordPairedDeviceHello(r *http.Request, pairedID string, hello kongproto.HelloMessage) {
+	if pairedID == "" || s.transports.pairing == nil || hello.ClientInfo == nil {
+		return
+	}
+	var key string
+	if hello.PairingDevice != nil && hello.ClientInfo.Kind == "app" {
+		if bearer, fromCookie := extractBearerOrSessionCookie(r); !fromCookie {
+			key = hello.PairingDevice.VerifiedKey(kongproto.PairingProofConnection, bearer)
+		}
+	}
+	label := observedPairedDeviceLabel(hello.ClientInfo)
+	if updated, labelChanged, err := s.transports.pairing.updatePairedDevice(pairedID, label, key); err == nil && labelChanged {
+		s.mu.Lock()
+		s.broadcastAllLocked("pairing_changed", map[string]any{"paired_client": updated})
+		s.mu.Unlock()
+	}
+}
+
+func (s *Server) deactivatePairedClient(id string) {
+	s.disconnectPairedClient(id)
+	if s.remoteHost != nil {
+		s.remoteHost.RevokePairedClient(id)
 	}
 }
 
@@ -428,11 +565,7 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	var req struct {
-		Token string `json:"token"`
-		PIN   string `json:"pin"`
-		Label string `json:"label"`
-	}
+	var req kongproto.PairExchangeInput
 	if !decodeManagement(w, r, &req) {
 		return
 	}
@@ -454,10 +587,19 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	token, summary, err := s.transports.pairing.exchangeSummary(secret, req.Label, "")
+	proofValue := r.Header.Get(kongproto.PairingDeviceHeader)
+	device := kongproto.ParsePairingDeviceHeader(proofValue)
+	if proofValue != "" && device == nil {
+		writeJSON(w, 400, map[string]string{"error": "Invalid pairing request."})
+		return
+	}
+	token, summary, replaced, err := s.transports.pairing.exchangeSummary(secret, req.Label, device)
 	if err != nil {
 		writeJSON(w, 403, map[string]string{"error": err.Error()})
 		return
+	}
+	for _, id := range replaced {
+		s.deactivatePairedClient(id)
 	}
 	s.mu.Lock()
 	card := s.currentHostCardLocked()

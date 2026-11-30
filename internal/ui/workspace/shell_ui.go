@@ -134,7 +134,8 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 			brandLeft := float32(16)
 			if phoneRoot {
 				brandLeft = 14
-			} else if w.IsDesktopPlatform() && (w.NavA.CompactWorkspace || w.host.InterfacePrefs().Layout == 1) && bar.Left > 0 {
+			}
+			if w.IsDesktopPlatform() && (w.NavA.CompactWorkspace || w.host.InterfacePrefs().Layout == 1) && bar.Left > 0 {
 				brandLeft = bar.Left + 8
 			}
 			brandH := w.TouchControlSize(c, 28)
@@ -165,7 +166,7 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 			if phoneRoot {
 				size := w.TouchControlSize(c, 44)
 				tx := w.host.Tx(c)
-				newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Absolute().Top((barHeight-size)/2).Right(10).
+				newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Absolute().Top((barHeight-size)/2).Right(max(10, float32(bar.Right)+4)).
 					Size(size, size).Radius(12).Center().Shrink(0).
 					Label(tx.SidebarNewChat()).Tooltip(tx.SidebarNewChat())
 				kit.ApplyTouchPressScale(c, newBtn, 0.92, kit.MotionDisabled(w.host.Motion(), c))

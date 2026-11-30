@@ -278,12 +278,22 @@ func (d *Driver) fetchThreadTurnsForHydrate(
 	}
 	readResp, err := proc.Client.Thread.Read(rpcCtx, readParams)
 	if err != nil && !d.IsThreadLoaded(threadID) {
+		if d.svc != nil {
+			if policyErr := d.svc.CheckCreationPolicy(sess, proj); policyErr != nil {
+				return out, fmt.Errorf("%v (resume blocked: %w)", err, policyErr)
+			}
+		}
 		sandbox, _, approval := protocolSandboxConfig(sess.RuntimeMode)
 		resumeParams := protocol.ThreadResumeParams{
 			ThreadID:       threadID,
 			Cwd:            protocol.Ptr(proj.RootPath),
 			ApprovalPolicy: &approval,
 			Sandbox:        &sandbox,
+		}
+		if d.svc != nil {
+			if instr, _ := d.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, sess.UserSelection); instr != "" {
+				resumeParams.DeveloperInstructions = &instr
+			}
 		}
 		if profile.UsePaginatedHydration {
 			resumeParams.ExcludeTurns = protocol.Ptr(true)

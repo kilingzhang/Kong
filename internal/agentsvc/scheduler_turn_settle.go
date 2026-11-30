@@ -660,17 +660,6 @@ func (s *Service) hasLiveProviderSession(sessionID string) bool {
 	return managed != nil && managed.ps != nil && managed.ps.Alive()
 }
 
-func (s *Service) liveProviderSessionHasBackgroundTasks(sessionID string) bool {
-	s.providers.providerMu.Lock()
-	managed := s.providers.providerSessions[sessionID]
-	s.providers.providerMu.Unlock()
-	if managed == nil || managed.ps == nil || !managed.ps.Alive() {
-		return false
-	}
-	guard, ok := managed.ps.(backgroundTaskGuardSession)
-	return ok && guard.HasRunningBackgroundTasks()
-}
-
 func (s *Service) closeLiveProviderSession(sessionID string) {
 	s.providers.providerMu.Lock()
 	managed := s.providers.providerSessions[sessionID]

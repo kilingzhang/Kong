@@ -407,15 +407,30 @@ func (s *Store) MovePinnedSession(sessionID string, delta int) (agentproto.Sessi
 	return agentproto.CloneSession(s.sessions[idx]), s.snapshotLocked(), nil
 }
 
-// FailRunningSessions marks any "running" sessions as error (e.g. if a provider process exits unexpectedly).
-func (s *Store) FailRunningSessions(errText string) (agentproto.IndexSnapshot, []agentproto.Session) {
+// FailSessions marks the given sessions as error (e.g. if their provider process exits unexpectedly).
+func (s *Store) FailSessions(sessionIDs []string, errText string) (agentproto.IndexSnapshot, []agentproto.Session) {
+	if len(sessionIDs) == 0 {
+		return s.snapshotLocked(), nil
+	}
+	wanted := make(map[string]struct{}, len(sessionIDs))
+	for _, id := range sessionIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			wanted[id] = struct{}{}
+		}
+	}
+	if len(wanted) == 0 {
+		return s.snapshotLocked(), nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	nowMs := s.now().UnixMilli()
 	var changed []agentproto.Session
 	for i := range s.sessions {
-		if s.sessions[i].ArchivedAt != nil || s.sessions[i].Status != "running" {
+		if s.sessions[i].ArchivedAt != nil {
+			continue
+		}
+		if _, ok := wanted[s.sessions[i].ID]; !ok {
 			continue
 		}
 		s.sessions[i].Status = "error"

@@ -53,12 +53,16 @@ func (sv *SessionView) projectAnsweredUserInputs(items []*AgentRenderItem) []*Ag
 	}
 	existingIDs := make(map[string]bool)
 	presentTurnIDs := make(map[string]bool)
+	itemTurnByID := make(map[string]string)
 	for _, it := range items {
 		if it == nil {
 			continue
 		}
 		if it.TurnID != "" {
 			presentTurnIDs[it.TurnID] = true
+			if it.ID != "" {
+				itemTurnByID[it.ID] = it.TurnID
+			}
 		}
 		if it.Kind == agentproto.TurnItemKindAnsweredInput {
 			markAnsweredInputItemSeen(existingIDs, it)
@@ -70,7 +74,13 @@ func (sv *SessionView) projectAnsweredUserInputs(items []*AgentRenderItem) []*Ag
 	}
 	var missing []pendingRec
 	for id, rec := range sv.Disclosures.AnsweredUserInputs {
-		if existingIDs[id] || rec.TurnID == "" || !presentTurnIDs[rec.TurnID] || len(rec.Questions) == 0 {
+		if existingIDs[id] || len(rec.Questions) == 0 {
+			continue
+		}
+		if rec.TurnID == "" && rec.ItemID != "" {
+			rec.TurnID = itemTurnByID[rec.ItemID]
+		}
+		if rec.TurnID == "" || !presentTurnIDs[rec.TurnID] {
 			continue
 		}
 		missing = append(missing, pendingRec{Id: id, rec: rec})

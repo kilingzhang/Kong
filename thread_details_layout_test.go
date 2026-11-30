@@ -91,6 +91,54 @@ func TestResolveThreadDetailsCardDensity(t *testing.T) {
 	}
 }
 
+func TestDesktopChatGuttersOnResize(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a, _, _, _, blk, sv := newMobileAdaptiveTestApp(t, true)
+	a.prefs.Interface.Scheme = 1
+	a.prefs.Interface.ThreadDetailsOpen = false
+	a.prefs.Interface.ContentMaxWidth = 840
+	exitCode := int32(1)
+	sv.Items[0].Text = "Check why the preview build failed."
+	sv.Items[1].Command = "pnpm --filter web exec vite build --config config/preview.ts --mode preview --outDir build/preview --emptyOutDir"
+	sv.Items[1].ExitCode = &exitCode
+	sv.Items[1].Status = "failed"
+	sv.Items[1].Output = "Missing config/preview.ts"
+	sv.Items[2].Text = "The preview build is missing its configuration file."
+	delete(sv.Disclosures.ExpandedTools, sv.Items[1].ID)
+	sv.RebuildItemIndexes()
+	sv.ContentSeq++
+
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	var window *ui.Context
+	tt := testpreview.NewTester(t, func(c *ui.Context) {
+		window = c
+		a.view(c)
+	}, 1360, 720)
+	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true})
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+	column, input := pv.MdLayout.ChatColHandle.Bounds(window), pv.CompFocus.ComposerHandle.Bounds(window)
+	if column.W != 840 || input.W <= 0 {
+		t.Fatalf("wide window reading column and input: %+v, %+v", column, input)
+	}
+	inputInset := input.X - column.X
+	for _, width := range []int{1080, 800} {
+		tt.SetSize(width, 720)
+		tt.Frame()
+		pane := blk.LeafHandle.Bounds(window)
+		column, input := pv.MdLayout.ChatColHandle.Bounds(window), pv.CompFocus.ComposerHandle.Bounds(window)
+		left, right := column.X-pane.X, pane.X+pane.W-column.X-column.W
+		want := min(float32(34), pane.W*0.05)
+		if math.Abs(float64(left-want)) > 1 || math.Abs(float64(right-want)) > 1 {
+			t.Errorf("window %d, pane %.1f: left/right gutters %.1f/%.1f, want %.1f", width, pane.W, left, right, want)
+		}
+		if math.Abs(float64(input.X-column.X-inputInset)) > 1 || math.Abs(float64(column.X+column.W-input.X-input.W-inputInset)) > 1 {
+			t.Errorf("window %d: composer input %+v no longer aligns with column %+v (inside padding %.1f)", width, input, column, inputInset)
+		}
+		saveWorkspaceSnapshot(t, tt, fmt.Sprintf("chat-gutters-%d", width))
+	}
+}
+
 func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("ZDOTDIR", t.TempDir())

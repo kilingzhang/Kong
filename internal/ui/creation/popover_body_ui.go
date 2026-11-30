@@ -145,10 +145,10 @@ func (u *Controller) renderPopoverHeaderSection(c *ui.Context, pc *creationPopov
 	}
 
 	if st.UpgradeFallbackReason != "" {
-		u.host.RenderNoticeBanner(c, p, "warning", tx.CreationFallbackNotice(st.UpgradeFallbackReason))
+		u.host.RenderNoticeBanner(c, p, "creation-upgrade-fallback", "warning", tx.CreationFallbackNotice(st.UpgradeFallbackReason))
 	}
 	if errText != "" {
-		u.host.RenderNoticeBanner(c, p, "error", errText)
+		u.host.RenderNoticeBanner(c, p, "creation-popover-error", "error", errText)
 	}
 
 	if st.NeedsAdaptationCount > 0 || st.UpgradedFromSlot != "" {

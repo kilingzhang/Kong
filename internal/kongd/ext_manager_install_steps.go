@@ -125,7 +125,8 @@ func (m *ExtensionManager) stageInstallSource(ctx context.Context, req extInstal
 					return extInstallStageResult{}, err
 				}
 			}
-			if !fileExists(filepath.Join(unpackDir, "plugin.json")) && fileExists(filepath.Join(unpackDir, "skills", "using-ryugi", "SKILL.md")) {
+			if !fileExists(filepath.Join(unpackDir, "plugin.json")) &&
+				fileExists(filepath.Join(unpackDir, "skills", "artifacts", "app", "ryugi.cjs")) {
 				if _, oErr := ApplyArtideckOverlay(unpackDir, in.Version); oErr != nil {
 					return extInstallStageResult{}, oErr
 				}

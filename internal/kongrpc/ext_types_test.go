@@ -26,7 +26,7 @@ func TestExtensionManifestValidation(t *testing.T) {
 		},
 		Skills: &ExtensionSkillsSpec{
 			Root:           "skills",
-			BootstrapSkill: "skills/using-ryugi/SKILL.md",
+			BootstrapSkill: "skills/route/SKILL.md",
 			ToolMapping:    "kong/kong-tools.md",
 			DefaultProfile: "full_workflow",
 		},

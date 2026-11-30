@@ -32,6 +32,11 @@ type ChatCanvasLane struct {
 	InsetEnd   float32
 }
 
+// OffCenter reports whether the reading column is shifted to clear a side panel.
+func (lane ChatCanvasLane) OffCenter() bool {
+	return lane.InsetStart != lane.InsetEnd
+}
+
 // SplitNode represents a binary split tree inside a WindowLayer.
 // Internal nodes specify Direction ("horizontal" | "vertical") and Percent (15..85).
 // Leaf nodes specify BlockID.

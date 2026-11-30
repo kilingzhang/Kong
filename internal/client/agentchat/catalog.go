@@ -65,8 +65,9 @@ func (c *ProviderCatalog) ApplyStatusSnapshot(serverID string, snap agentproto.P
 	c.mu.Unlock()
 }
 
-// Snapshot returns the recorded ProviderStatusSnapshot for (serverID, engine), if any.
-func (c *ProviderCatalog) Snapshot(serverID, engine string) (agentproto.ProviderStatusSnapshot, bool) {
+// storedSnapshot returns the catalog-owned data for internal reads. Entries
+// are replaced as a whole, and public accessors copy any mutable fields they return.
+func (c *ProviderCatalog) storedSnapshot(serverID, engine string) (agentproto.ProviderStatusSnapshot, bool) {
 	if c == nil {
 		return agentproto.ProviderStatusSnapshot{}, false
 	}
@@ -75,13 +76,18 @@ func (c *ProviderCatalog) Snapshot(serverID, engine string) (agentproto.Provider
 	c.mu.RLock()
 	entry, ok := c.entries[sid][eng]
 	c.mu.RUnlock()
+	return entry.Snapshot, ok
+}
+
+// Snapshot returns the recorded ProviderStatusSnapshot for (serverID, engine), if any.
+func (c *ProviderCatalog) Snapshot(serverID, engine string) (agentproto.ProviderStatusSnapshot, bool) {
+	out, ok := c.storedSnapshot(serverID, engine)
 	if !ok {
-		return agentproto.ProviderStatusSnapshot{}, false
+		return out, false
 	}
-	out := entry.Snapshot
-	out.Models = agentproto.CloneModelOptions(entry.Snapshot.Models)
-	out.SlashCommands = slices.Clone(entry.Snapshot.SlashCommands)
-	out.SupportedRuntimeModes = slices.Clone(entry.Snapshot.SupportedRuntimeModes)
+	out.Models = agentproto.CloneModelOptions(out.Models)
+	out.SlashCommands = slices.Clone(out.SlashCommands)
+	out.SupportedRuntimeModes = slices.Clone(out.SupportedRuntimeModes)
 	return out, true
 }
 
@@ -89,7 +95,7 @@ func (c *ProviderCatalog) Snapshot(serverID, engine string) (agentproto.Provider
 // falling back to agentproto.DefaultCapabilitiesForEngine when no explicit snapshot arrived yet.
 func (c *ProviderCatalog) Capabilities(serverID, engine string) agentproto.ProviderCapabilities {
 	eng := agentproto.NormalizeEngine(engine)
-	if snap, ok := c.Snapshot(serverID, eng); ok && snap.HasCapabilities {
+	if snap, ok := c.storedSnapshot(serverID, eng); ok && snap.HasCapabilities {
 		return snap.Capabilities
 	}
 	return agentproto.DefaultCapabilitiesForEngine(eng)
@@ -97,7 +103,7 @@ func (c *ProviderCatalog) Capabilities(serverID, engine string) agentproto.Provi
 
 // Models returns the cloned model catalog for (serverID, engine), if recorded.
 func (c *ProviderCatalog) Models(serverID, engine string) []agentproto.ModelOption {
-	snap, ok := c.Snapshot(serverID, engine)
+	snap, ok := c.storedSnapshot(serverID, engine)
 	if !ok || len(snap.Models) == 0 {
 		return nil
 	}
@@ -106,7 +112,7 @@ func (c *ProviderCatalog) Models(serverID, engine string) []agentproto.ModelOpti
 
 // SlashCommands returns cloned provider-advertised slash commands for (serverID, engine).
 func (c *ProviderCatalog) SlashCommands(serverID, engine string) []agentproto.ProviderSlashCommand {
-	snap, ok := c.Snapshot(serverID, engine)
+	snap, ok := c.storedSnapshot(serverID, engine)
 	if !ok || len(snap.SlashCommands) == 0 {
 		return nil
 	}
@@ -115,7 +121,7 @@ func (c *ProviderCatalog) SlashCommands(serverID, engine string) []agentproto.Pr
 
 // SupportedRuntimeModes returns cloned runtime modes advertised for (serverID, engine).
 func (c *ProviderCatalog) SupportedRuntimeModes(serverID, engine string) []string {
-	snap, ok := c.Snapshot(serverID, engine)
+	snap, ok := c.storedSnapshot(serverID, engine)
 	if !ok || len(snap.SupportedRuntimeModes) == 0 {
 		return nil
 	}
@@ -124,7 +130,12 @@ func (c *ProviderCatalog) SupportedRuntimeModes(serverID, engine string) []strin
 
 // FindModel resolves modelID (or the default model when empty) for (serverID, engine).
 func (c *ProviderCatalog) FindModel(serverID, engine, modelID string) (agentproto.ModelOption, bool) {
-	return agentproto.FindModelOption(c.Models(serverID, engine), modelID)
+	snap, _ := c.storedSnapshot(serverID, engine)
+	model, ok := agentproto.FindModelOption(snap.Models, modelID)
+	if !ok {
+		return agentproto.ModelOption{}, false
+	}
+	return agentproto.CloneModelOptions([]agentproto.ModelOption{model})[0], true
 }
 
 // SupportsFast reports whether (serverID, engine, modelID) permits fast/priority execution.

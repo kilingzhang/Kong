@@ -332,7 +332,7 @@ func ApplyPillButtonSurface(btn ui.Element, c *ui.Context, o PillButtonOpts) ui.
 	} else {
 		scale = btn.AnimateTo("pill-press", target, PillPressAnim)
 	}
-	if scale != 1 {
+	if scale != 1 && !UsesTouchControls(c) {
 		btn.Scale(scale, scale)
 	}
 	return btn

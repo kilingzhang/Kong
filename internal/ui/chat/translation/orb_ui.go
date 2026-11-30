@@ -80,7 +80,7 @@ func (ctrl *Controller) RenderSideOrb(c *ui.Context, opts SideOrbOpts) {
 	if !usedGlass {
 		orb.Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, kit.MapBoolFloat(opts.T.Dark, 0.34, 0.12)))
 	}
-	if orb.Pressed() && !disableMotion {
+	if orb.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
 		orb.Scale(0.93, 0.93)
 	}
 	orb.Children(func() {
@@ -102,7 +102,7 @@ func (ctrl *Controller) RenderSideOrb(c *ui.Context, opts SideOrbOpts) {
 				Background(dotCol).Border(1, opts.P.SurfaceRaised).IgnoreInput(true)
 		}
 	})
-	orb.OnClick(func() {
+	kit.BindTouchClick(c, orb, func() {
 		ctrl.host.TouchHapticLight(c)
 		opts.Pane.ScopeMenuOpen = !opts.Pane.ScopeMenuOpen
 		ctrl.host.InvalidateAllWindows()

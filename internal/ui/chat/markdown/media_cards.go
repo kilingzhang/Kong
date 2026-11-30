@@ -282,7 +282,7 @@ func (ctl *Controller) renderActiveVideoControls(c *ui.Context, m inlineVideoCar
 		if ready {
 			if playBtn.Pressed() {
 				playBtn.Background(p.Accent.Alpha(0.84))
-				if !disableMotion {
+				if !disableMotion && !kit.UsesTouchControls(c) {
 					playBtn.Scale(0.95, 0.95)
 				}
 			} else if playBtn.Hovered() {

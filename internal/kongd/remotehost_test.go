@@ -650,7 +650,7 @@ func TestPairedDeviceDesktopPermissionsDefaultOffAndToggle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, summary, err := p.exchangeSummary(info.Bundle.Token, "iPad", "")
+	tok, summary, _, err := p.exchangeSummary(info.Bundle.Token, "iPad", nil)
 	if err != nil {
 		t.Fatalf("exchange: %v", err)
 	}

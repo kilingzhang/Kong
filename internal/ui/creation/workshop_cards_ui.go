@@ -125,14 +125,14 @@ func (u *Controller) renderOverviewCard(c *ui.Context, vc creationWorkshopViewCt
 			msg = tx.CreationUpgradeBannerTitle(st.NeedsAdaptationCount)
 		}
 		kit.SettingsCardGap(c)
-		u.host.RenderNoticeBanner(c, p, "warning", msg)
+		u.host.RenderNoticeBanner(c, p, "creation-upgrade-notice", "warning", msg)
 	}
 	if u.ApplyErr != "" {
 		kit.SettingsCardGap(c)
-		u.host.RenderNoticeBanner(c, p, "error", u.ApplyErr)
+		u.host.RenderNoticeBanner(c, p, "creation-apply-error", "error", u.ApplyErr)
 	} else if u.LastErr != "" {
 		kit.SettingsCardGap(c)
-		u.host.RenderNoticeBanner(c, p, "error", u.LastErr)
+		u.host.RenderNoticeBanner(c, p, "creation-workshop-error", "error", u.LastErr)
 	}
 }
 

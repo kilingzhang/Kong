@@ -204,24 +204,20 @@ func RenderSessionLoader(c *ui.Context, sessionID string, size float32, dark boo
 // RenderMatrixRippleLoader renders a 7x7 LED pixel matrix with a continuous
 // Euclidean radial wave radiating from the center.
 func RenderMatrixRippleLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	const staticPhase = 0.34
-	phase := staticPhase
-	if !disableMotion && !c.Instant() {
-		nowNs := c.Now().UnixNano()
-		periodNs := int64(matrixRipplePeriod)
-		rem := nowNs % periodNs
-		if rem < 0 {
-			rem += periodNs
-		}
-		phase = float64(rem) / float64(periodNs)
-		if !c.WindowHidden() {
-			c.AnimationFrame()
-		}
-	}
-
-	levels, centerEnergy := matrixRippleLevels(phase)
+	animate := !disableMotion && !c.Instant() && !c.WindowHidden()
 	el := ui.Box(c).Size(size, size).Shrink(0).IgnoreInput(true).AccessHidden(true)
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
+		phase := 0.34
+		if animate {
+			periodNs := int64(matrixRipplePeriod)
+			rem := pt.Now().UnixNano() % periodNs
+			if rem < 0 {
+				rem += periodNs
+			}
+			phase = float64(rem) / float64(periodNs)
+			pt.AnimationFrame()
+		}
+		levels, centerEnergy := matrixRippleLevels(phase)
 		bloomStrength := float32(0.55) + 0.45*centerEnergy
 		if disableMotion {
 			bloomStrength = 0.45
@@ -235,24 +231,7 @@ func RenderMatrixRippleLoader(c *ui.Context, size float32, dark bool, p Palette,
 // orthogonal thought-walkers weave glowing trails while periodic central
 // synapse pulses radiate from the core.
 func RenderMatrixSynapseLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	const staticMs int64 = 1620
-	nowMs := staticMs
-	if !disableMotion && !c.Instant() {
-		nowMs = c.Now().UnixMilli()
-		if !c.WindowHidden() {
-			c.AnimationFrame()
-		}
-	}
-
-	levels, bx, by, bloomStrength := matrixSynapseLevels(nowMs)
-	if disableMotion {
-		bloomStrength *= 0.65
-	}
-	el := ui.Box(c).Size(size, size).Shrink(0).IgnoreInput(true).AccessHidden(true)
-	el.Draw(func(pt *ui.Painter, r ui.Rect) {
-		drawLEDMatrix7x7(pt, ledMatrixDrawSpec{r: r, levels: levels, dark: dark, p: p, bloomX: bx, bloomY: by, bloomStrength: bloomStrength})
-	})
-	return el
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 1620, matrixSynapseLevels)
 }
 
 func matrixRippleLevels(phase float64) (levels [7][7]float32, centerEnergy float32) {

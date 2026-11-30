@@ -98,7 +98,22 @@ func (s *Service) canAutoArchiveSettledSession(sessionID string, cutoffMs int64)
 	if s.hasActiveOrStartingTurn(sessionID) {
 		return false
 	}
-	return *sess.SettledAt <= cutoffMs
+	return *sess.SettledAt <= cutoffMs && !s.autoArchiveFamilyHasWork(sessionID)
+}
+
+func (s *Service) autoArchiveFamilyHasWork(sessionID string) bool {
+	ids := append(s.store.DescendantSessionIDs(sessionID), sessionID)
+	for _, id := range ids {
+		sess, _, ok := s.store.FindSession(id)
+		if !ok || sess.ArchivedAt != nil {
+			continue
+		}
+		if sess.HasActiveWork() || sess.AwaitingInput || sess.ResourcePaused() ||
+			s.pendingCountForSession(id) > 0 || s.hasActiveTurnOrWorkForSession(id) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) isClosed() bool {
@@ -167,7 +182,16 @@ func (s *Service) stopAutoArchiveTimer() {
 }
 
 func (s *Service) rescheduleAutoArchive() {
-	if s == nil {
+	if s == nil || s.store == nil {
+		return
+	}
+	s.rescheduleAutoArchiveSnapshot(s.withPendingCounts(s.store.Snapshot()))
+}
+
+// rescheduleAutoArchiveSnapshot re-arms the retention timer from an already enriched snapshot,
+// so index broadcasts do not take a second store snapshot just to refresh the timer.
+func (s *Service) rescheduleAutoArchiveSnapshot(snap agentproto.IndexSnapshot) {
+	if s == nil || s.store == nil {
 		return
 	}
 	if s.isClosed() {
@@ -180,10 +204,9 @@ func (s *Service) rescheduleAutoArchive() {
 		return
 	}
 
-	snap := s.withPendingCounts(s.store.Snapshot())
 	var earliestSettledMs int64
 	for _, sess := range snap.Sessions {
-		if !isAutoArchiveSettledCandidate(sess) {
+		if !isAutoArchiveSettledCandidate(sess) || s.autoArchiveFamilyHasWork(sess.ID) {
 			continue
 		}
 		if earliestSettledMs == 0 || *sess.SettledAt < earliestSettledMs {

@@ -2,7 +2,6 @@ package sidebar
 
 import (
 	"kong/internal/agentproto"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -61,14 +60,7 @@ type projectPickerRenderCtx struct {
 }
 
 func (s *Controller) collectProjectPickerHosts() ([]agentProjectPickerHost, int) {
-	allProjs := s.h.UserProjects()
-	if s.h.IsDesktopPlatform() && runtime.GOOS == "darwin" && !s.h.HasCreationProject() {
-		allProjs = append(allProjs, agentproto.Project{
-			ID:   agentproto.CreationVirtualProjectID,
-			Name: agentproto.CreationProjectName,
-			Meta: map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation},
-		})
-	}
+	allProjs := s.h.FilteredProjects("")
 
 	buckets := make(map[string]*agentProjectPickerHost)
 	remotes := s.h.RemoteHosts()

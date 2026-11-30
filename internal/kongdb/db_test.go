@@ -3,8 +3,10 @@
 package kongdb
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -165,5 +167,39 @@ func TestTranslationCacheRoundTripLRUAndClear(t *testing.T) {
 	cnt, err = db.CountTranslationCache()
 	if err != nil || cnt != 0 {
 		t.Fatalf("CountTranslationCache after clear = (%d, %v), want 0", cnt, err)
+	}
+}
+
+func TestBuildSQLiteDSNRootsWindowsDrivePaths(t *testing.T) {
+	cases := []struct {
+		name string
+		path string
+		want string
+	}{
+		{
+			name: "windows drive path",
+			path: "C:/Users/dev/AppData/Roaming/Kong/kong.db",
+			want: "file:///C:/Users/dev/AppData/Roaming/Kong/kong.db?",
+		},
+		{
+			name: "unix path",
+			path: "/Users/dev/Library/Application Support/Kong/kong.db",
+			want: "file:///Users/dev/Library/Application%20Support/Kong/kong.db?",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildSQLiteDSN(tc.path)
+			if !strings.HasPrefix(got, tc.want) {
+				t.Fatalf("buildSQLiteDSN(%q) = %q, want prefix %q", tc.path, got, tc.want)
+			}
+			parsed, err := url.Parse(got)
+			if err != nil {
+				t.Fatalf("parse %q: %v", got, err)
+			}
+			if parsed.Host != "" {
+				t.Fatalf("buildSQLiteDSN(%q) has URI authority %q; sqlite rejects drive letters as authorities", tc.path, parsed.Host)
+			}
+		})
 	}
 }

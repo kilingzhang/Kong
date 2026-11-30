@@ -280,7 +280,7 @@ func (a *Controller) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCt
 				item.Opacity(0.42).Tooltip(tx.ComposerPickerAgentLockedFmt(fc.activeAgentLabel))
 			} else if item.Pressed() {
 				item.Background(p.Pressed)
-				if !fc.DisableMotion {
+				if !fc.DisableMotion && !kit.UsesTouchControls(c) {
 					item.Scale(0.99, 0.99)
 				}
 			} else if isActive {

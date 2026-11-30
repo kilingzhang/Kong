@@ -80,6 +80,10 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 		a.renderChatPaneTopStrips(c, rc)
 		a.renderChatPaneTimelineViewport(c, rc)
 
+		if (sess.IsCreation() || proj.IsCreation()) && !a.creationEnabledForProject(sess.ProjectID) && !sess.HasActiveWork() {
+			a.RenderAgentNoticeBanner(c, p, "creation-disabled-"+sess.ID, "info", tx.CreationModeDisabled())
+			return
+		}
 		a.RenderAgentComposer(c, AgentComposerPaneArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Sess: sess, PaneW: paneW})
 		if pv != nil && !a.Host.Viewport().DockedComposer {
 			orbH := pv.ComposerH

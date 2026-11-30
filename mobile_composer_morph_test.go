@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	chat "kong/internal/ui/chat"
 	"kong/internal/ui/kit"
 )
 
@@ -148,4 +149,147 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	tt.SetDark(true)
 	advanceAndFrame(tt, 24*time.Millisecond, 12)
 	saveMobileRenderPNG(t, dir, "07-dark-subagent-scrolled-up", tt)
+}
+
+func TestMobileComposerSendTouchReliability(t *testing.T) {
+	setup := func(t *testing.T, draft string, running bool) (*app, *ui.Tester, *UIBlock, *chat.SessionView, ui.AccessInfo) {
+		t.Helper()
+		a, _, _, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
+		a.motion = int(kit.MotionSnappy)
+		a.prefs.Interface.Language = "zh-Hans"
+		a.setLanguage("zh-Hans")
+		a.chatCtrl().SwitchBlockSession(blk, sess.ID)
+		pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+		pv.Draft = draft
+		if running {
+			sv.Status = "running"
+			for i := range a.chatCtrl().State.Index.Sessions {
+				if a.chatCtrl().State.Index.Sessions[i].ID == sess.ID {
+					a.chatCtrl().State.Index.Sessions[i].Status = "running"
+				}
+			}
+		}
+		prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
+		tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: false})
+		// Simulate iPhone portrait with software keyboard open (safeBottom >= KeyboardIMEThreshold).
+		tt.SetInsets(59, 0, 336, 0)
+		tt.Frame()
+		tt.Frame()
+		tx := a.msg()
+		btnLabel := tx.AgentSend()
+		if running {
+			btnLabel = tx.AgentQueueButton()
+			if a.gwMgr().DefaultFollowUpSteer() {
+				btnLabel = tx.AgentSteerButton()
+			}
+		}
+		btn, ok := tt.AccessByRole(ui.RoleButton, btnLabel)
+		if !ok {
+			t.Fatalf("expected %q button visible in mobile composer", btnLabel)
+		}
+		return a, tt, blk, sv, btn
+	}
+
+	t.Run("edge_tap_does_not_miss_due_to_press_scale", func(t *testing.T) {
+		a, tt, blk, sv, btn := setup(t, "测试发送边缘点击", false)
+		pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+		before := len(sv.Items)
+		// Tap 0.8pt inside the right edge of the send button and hold long enough for 0.92 press scale.
+		x := btn.Bounds.X + btn.Bounds.W - 0.8
+		y := btn.Bounds.Y + btn.Bounds.H/2
+		tt.FingerDown(x, y)
+		advanceAndFrame(tt, 20*time.Millisecond, 5)
+		tt.FingerUp(x, y)
+		advanceAndFrame(tt, 20*time.Millisecond, 3)
+		if pv.Draft != "" || len(sv.Items) <= before {
+			t.Fatalf("expected edge tap on send button to submit message (draft=%q items=%d->%d bounds=%+v)", pv.Draft, before, len(sv.Items), btn.Bounds)
+		}
+	})
+
+	t.Run("thumb_drift_over_8pt_inside_button_still_sends", func(t *testing.T) {
+		a, tt, blk, sv, btn := setup(t, "测试拇指轻微滑动发送", false)
+		pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+		before := len(sv.Items)
+		x0 := btn.Bounds.X + btn.Bounds.W/2
+		y0 := btn.Bounds.Y + btn.Bounds.H/2
+		tt.FingerDown(x0, y0)
+		advanceAndFrame(tt, 20*time.Millisecond, 2)
+		// Drift 10pt upward/right while staying inside the button (crosses MyGo's 8pt touchSlop).
+		tt.FingerMove(x0+3, y0-10)
+		advanceAndFrame(tt, 20*time.Millisecond, 2)
+		tt.FingerUp(x0+3, y0-10)
+		advanceAndFrame(tt, 20*time.Millisecond, 3)
+		if pv.Draft != "" || len(sv.Items) <= before {
+			t.Fatalf("expected 10pt thumb drift inside send button to still submit (draft=%q items=%d->%d)", pv.Draft, before, len(sv.Items))
+		}
+	})
+
+	t.Run("thumb_roll_slightly_past_edge_on_lift_still_sends", func(t *testing.T) {
+		a, tt, blk, sv, btn := setup(t, "测试抬手微偏边缘发送", false)
+		pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+		before := len(sv.Items)
+		x0 := btn.Bounds.X + btn.Bounds.W - 4
+		y0 := btn.Bounds.Y + btn.Bounds.H/2
+		tt.FingerDown(x0, y0)
+		advanceAndFrame(tt, 20*time.Millisecond, 2)
+		// Roll 8pt right onto the card's right padding (4pt past button edge) before lifting.
+		tt.FingerMove(x0+8, y0+2)
+		advanceAndFrame(tt, 20*time.Millisecond, 1)
+		tt.FingerUp(x0+8, y0+2)
+		advanceAndFrame(tt, 20*time.Millisecond, 3)
+		if pv.Draft != "" || len(sv.Items) <= before {
+			t.Fatalf("expected slight roll past send button edge to still submit (draft=%q items=%d->%d)", pv.Draft, before, len(sv.Items))
+		}
+	})
+
+	t.Run("drag_far_away_cancels_send", func(t *testing.T) {
+		a, tt, blk, sv, btn := setup(t, "测试拖远取消发送", false)
+		pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+		before := len(sv.Items)
+		x0 := btn.Bounds.X + btn.Bounds.W/2
+		y0 := btn.Bounds.Y + btn.Bounds.H/2
+		tt.FingerDown(x0, y0)
+		advanceAndFrame(tt, 20*time.Millisecond, 2)
+		tt.FingerMove(x0-70, y0-70)
+		advanceAndFrame(tt, 20*time.Millisecond, 1)
+		tt.FingerUp(x0-70, y0-70)
+		advanceAndFrame(tt, 20*time.Millisecond, 3)
+		if pv.Draft == "" || len(sv.Items) != before {
+			t.Fatalf("expected dragging far away from send button to cancel send (draft=%q items=%d->%d)", pv.Draft, before, len(sv.Items))
+		}
+	})
+
+	t.Run("near_miss_in_card_padding_reaches_send_button", func(t *testing.T) {
+		a, tt, blk, sv, btn := setup(t, "测试边缘偏移吸附发送", false)
+		pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+		before := len(sv.Items)
+		// Tap 5pt to the right of the send button inside the card's right padding.
+		x := btn.Bounds.X + btn.Bounds.W + 5
+		y := btn.Bounds.Y + btn.Bounds.H/2
+		tt.FingerDown(x, y)
+		advanceAndFrame(tt, 20*time.Millisecond, 3)
+		tt.FingerUp(x, y)
+		advanceAndFrame(tt, 20*time.Millisecond, 3)
+		if pv.Draft != "" || len(sv.Items) <= before {
+			t.Fatalf("expected near-miss tap 5pt right of send button to reach send via aimTouch (draft=%q items=%d->%d)", pv.Draft, before, len(sv.Items))
+		}
+	})
+
+	t.Run("running_queue_button_survives_thumb_drift", func(t *testing.T) {
+		a, tt, blk, sv, btn := setup(t, "测试运行中排队按钮", true)
+		pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+		beforeItems := len(sv.Items)
+		beforeQueue := len(sv.Sched.QueuedTurns)
+		x0 := btn.Bounds.X + btn.Bounds.W/2
+		y0 := btn.Bounds.Y + btn.Bounds.H/2
+		tt.FingerDown(x0, y0)
+		advanceAndFrame(tt, 20*time.Millisecond, 2)
+		tt.FingerMove(x0+3, y0-10)
+		advanceAndFrame(tt, 20*time.Millisecond, 2)
+		tt.FingerUp(x0+3, y0-10)
+		advanceAndFrame(tt, 20*time.Millisecond, 3)
+		if pv.Draft != "" || (len(sv.Items) <= beforeItems && len(sv.Sched.QueuedTurns) <= beforeQueue) {
+			t.Fatalf("expected running queue/steer button to submit after 10pt thumb drift (draft=%q items=%d->%d queue=%d->%d)", pv.Draft, beforeItems, len(sv.Items), beforeQueue, len(sv.Sched.QueuedTurns))
+		}
+	})
 }

@@ -27,6 +27,9 @@ func (s *Service) SteerTurn(ctx context.Context, opts agentproto.StartTurnOption
 // interrupts and hands off to opts.Engine when steering across engines (steered == false),
 // or falls back to starting a new turn when idle (steered == false).
 func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTurnOptions) (agentproto.Session, string, bool, error) {
+	if err := s.checkSessionCreationPolicy(opts.SessionID); err != nil {
+		return agentproto.Session{}, "", false, err
+	}
 	trimmedPrompt := strings.TrimSpace(opts.Prompt)
 	_, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanSkills := normalizeSkillInputs(opts.Skills)
@@ -70,7 +73,7 @@ func (s *Service) steerCrossEngineTurn(ctx context.Context, sess agentproto.Sess
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if s.liveProviderSessionHasBackgroundTasks(sess.ID) {
+	if s.hasBackgroundWorkForSession(sess.ID, time.Now()) {
 		return agentproto.Session{}, "", false, errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
 	}
 
@@ -476,6 +479,9 @@ type compactableProviderSession interface {
 // CompactSession triggers thread context compaction for sessionID through the registered
 // ProviderDriver or live ProviderSession optional capability interface.
 func (s *Service) CompactSession(ctx context.Context, sessionID string) error {
+	if err := s.checkSessionCreationPolicy(sessionID); err != nil {
+		return err
+	}
 	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return ErrSessionNotFound
@@ -525,5 +531,8 @@ func (s *Service) clearActiveTurnIfMatch(sessionID, turnID string) {
 	s.turnRT.runtimeMu.Unlock()
 	if idle {
 		s.maybeRecycleDeferredDaemonAsync()
+	}
+	if cleared {
+		s.rescheduleAutoArchive()
 	}
 }

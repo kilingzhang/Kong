@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 )
 
 func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
@@ -182,5 +183,31 @@ func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 	}
 	if _, message, err := ws.ReadMessage(); err != nil || string(message) != "remote reply" {
 		t.Fatalf("unexpected gateway WebSocket reply %q (%v)", message, err)
+	}
+	assertRemoteArtideckPreviewDoesNotDiscover(ctx, t, srv, cli, input)
+}
+
+func assertRemoteArtideckPreviewDoesNotDiscover(ctx context.Context, t *testing.T, srv *Server, cli *kongrpc.Client, in kongrpc.PluginIssueViewTicketInput) {
+	t.Helper()
+	other, _, err := srv.agent.AddProject("Other registered project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Subpath = "document/not-in-this-session"
+	if err := os.MkdirAll(filepath.Join(other.RootPath, ".ryugi", "artifacts", in.Subpath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var out kongrpc.PluginIssueViewTicketOutput
+	if _, err := cli.Call(ctx, "plugin.view_ticket", in, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.ProjectRoot != in.ProjectRoot {
+		t.Fatal("a remote preview should not discover the document in another project")
+	}
+	in.ProjectRoot = other.RootPath
+	if _, err := cli.Call(ctx, "plugin.view_ticket", in, nil); err == nil {
+		t.Fatal("remote ticket accepted another registered project with the viewing session")
+	} else if apiErr, ok := err.(*kongproto.APIError); !ok || apiErr.Status != http.StatusForbidden {
+		t.Fatalf("expected a source access refusal, got %v", err)
 	}
 }

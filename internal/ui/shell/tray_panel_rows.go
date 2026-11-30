@@ -340,7 +340,8 @@ func (ctl *Controller) renderTrayPanelRootBody(
 				})
 		})
 
-		// Divider below Version metadata
+		ui.Box(c).Height(1).Shrink(0).Margin(4, 9).Background(dividerColor)
+		ctl.renderTrayResources(c, fc)
 		ui.Box(c).Height(1).Shrink(0).Margin(4, 9).Background(dividerColor)
 
 		// Zone 3a: Open Kong & Screensaver

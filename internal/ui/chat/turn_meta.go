@@ -577,7 +577,7 @@ func StyleTurnGhostAction(c *ui.Context, btn ui.Element, p kit.Palette, activeAc
 	} else {
 		pressScale = btn.AnimateTo("pill-press", pressTarget, kit.PillPressAnim)
 	}
-	if pressScale != 1 {
+	if pressScale != 1 && !kit.UsesTouchControls(c) {
 		btn.Scale(pressScale, pressScale)
 	}
 	return btn

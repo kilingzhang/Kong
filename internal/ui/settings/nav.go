@@ -31,6 +31,10 @@ type navRenderCtx struct {
 func (s *Controller) computeStackNav(c *ui.Context, rootRow ui.Element, stacked bool) (*StackNavState, float32) {
 	disableMotion := s.host.MotionDisabled(c) || c.Instant()
 	nav := ui.Local(c.Root(), "settings-stack-nav", func() StackNavState { return StackNavState{} })
+	if s.Nav.WasStacked != stacked {
+		*nav = StackNavState{}
+		s.Nav.WasStacked = stacked
+	}
 	if !stacked {
 		*nav = StackNavState{}
 	} else {
@@ -576,7 +580,7 @@ func (s *Controller) renderFloatingErrorBanner(c *ui.Context, sc *navRenderCtx, 
 			dismiss.Children(func() {
 				kit.CloseIcon.StandardView(c, p.Danger)
 			})
-			dismiss.OnClick(func() {
+			kit.BindTouchClick(c, dismiss, func() {
 				s.host.TouchHapticLight(c)
 				s.host.ClearSettingsError()
 				s.host.InvalidateAllWindows()
@@ -687,7 +691,6 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 			}
 			backBtn := ui.ButtonBase(c.Key("settings-stack-back")).
 				MinHeight(s.host.TouchControlSize(c, 36)).AlignItems(ui.Center).Shrink(0).Label(tx.NavBack())
-			kit.ApplyTouchPressScale(c, backBtn, 0.94, s.host.MotionDisabled(c))
 			backBtn.Children(func() {
 				pill := ui.Row(c).Height(32).Padding(0, 10, 0, 6).Radius(16).Gap(4).AlignItems(ui.Center)
 				if backBtn.Pressed() {
@@ -695,12 +698,13 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 				} else if kit.TouchHover(c, backBtn) {
 					pill.Background(p.Hover)
 				}
+				kit.ApplyInteractivePressScaleTarget(c, backBtn, pill, kit.DesktopPressScaleFromTouch(0.94), 0.94, s.host.MotionDisabled(c))
 				pill.Children(func() {
 					kit.NavBackIcon.StandardView(c, p.Accent)
 					ui.Text(c, backLabel).FontSize(14).FontWeight(500).TextColor(p.Accent).SingleLine().MaxWidth(110).Ellipsis("…")
 				})
 			})
-			backBtn.OnClick(func() {
+			kit.BindTouchClick(c, backBtn, func() {
 				s.host.TouchHapticLight(c)
 				s.navigateUp()
 				s.host.ShortcutSettingsDidNavigate()
@@ -718,7 +722,7 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 				ui.Text(c, titleText).FontSize(17).FontWeight(600).
 					TextColor(p.Text).SingleLine().Ellipsis("…").TextAlign(ui.Center)
 			})
-			titleBtn.OnClick(func() {
+			kit.BindTouchClick(c, titleBtn, func() {
 				catID := Categories[s.Nav.Selected].ID
 				target := s.categoryScrollState(catID)
 				if target == nil || (catID == "devices" && s.Nav.Subpage != "") {
@@ -757,12 +761,8 @@ func (s *Controller) RenderInWindow(c *ui.Context, p kit.Palette) {
 	}
 	tx := s.host.Tx(c)
 	vp := s.host.EnsureViewport(c)
-	phoneStack := vp.IsCompactOrShort()
+	phoneStack := vp.PhoneLayout
 	stacked := phoneStack || vp.UsableW < 680
-	if stacked && !s.Nav.WasStacked {
-		s.Nav.ShowCategories = true
-	}
-	s.Nav.WasStacked = stacked
 	_, density, _, _, _ := s.host.AppearanceMirrors()
 	m := kit.Metrics(*density == 1)
 	_, content, _, _, _, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
@@ -786,7 +786,11 @@ func (s *Controller) RenderInWindow(c *ui.Context, p kit.Palette) {
 		panel.Children(func() {
 			col := ui.Column(c).Fill()
 			if phoneStack {
-				col.Padding(vp.SafeTop, vp.SafeRight, 0, vp.SafeLeft)
+				top := vp.SafeTop
+				if s.host.PlatformDesktop() {
+					top = max(top, float32(c.TitleBar().Height))
+				}
+				col.Padding(top, vp.SafeRight, 0, vp.SafeLeft)
 			}
 			col.Children(func() {
 				s.renderInWindowHeader(c, col, hdrOpts)

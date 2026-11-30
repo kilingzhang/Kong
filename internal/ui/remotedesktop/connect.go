@@ -3,6 +3,7 @@ package remotedesktop
 import (
 	"context"
 	"errors"
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
@@ -62,7 +63,7 @@ func (r *Controller) startRemoteDesktopHostSession(rec kongproto.HostRecord, inS
 	}
 	r.bindRemoteDesktopLifecycle()
 	r.host.InvalidateAllWindows()
-	go r.remoteDesktopConnectAsync(gen, "", rec, r.host.StateDir())
+	go r.remoteDesktopConnectAsync(gen, "", rec, r.host.StateDir(), r.host.ClientLabelLookup())
 }
 
 func (r *Controller) bindRemoteDesktopLifecycle() {
@@ -255,7 +256,7 @@ func (r *Controller) closeRemoteDesktopWith(notifyHost, invalidate bool) {
 	}()
 }
 
-func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec kongproto.HostRecord, stateDir string) {
+func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec kongproto.HostRecord, stateDir string, clientLabel func(context.Context) string) {
 	rec = r.enrichRemoteDesktopHostRecord(rec)
 	if primaryEndpoint == "" {
 		primaryEndpoint = r.desktopEndpointFor(rec)
@@ -268,13 +269,16 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 		syncCancel()
 		rec = r.enrichRemoteDesktopHostRecord(rec)
 	}
-	client, err := dialRemoteDesktopControl(context.Background(), remoteDesktopDialOptions{
+	ctx := context.Background()
+	device, _ := gateway.PairingDeviceProof(kongproto.PairingProofConnection, rec.Token)
+	client, err := dialRemoteDesktopControl(ctx, remoteDesktopDialOptions{
 		Record:          rec,
 		PrimaryEndpoint: primaryEndpoint,
 		StateDir:        stateDir,
 		AllowSSH:        r.host.IsDesktopPlatform(),
 		LocalNet:        r.host.LocalNetSnapshot(),
-		ClientLabel:     r.host.ClientLabel(),
+		ClientLabel:     clientLabel(ctx),
+		PairingDevice:   device,
 		AskpassHandler:  r.host.AskpassHandlerForHost(rec.ID, rec.Label),
 		P2PDialFor:      r.host.P2PDialFor,
 	})

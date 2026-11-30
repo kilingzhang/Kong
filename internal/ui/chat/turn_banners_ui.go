@@ -1,10 +1,10 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -149,14 +149,48 @@ func (a *Controller) RenderAgentItemPullStatus(c *ui.Context, args AgentItemPull
 	})
 }
 
-func (a *Controller) RenderAgentNoticeBanner(c *ui.Context, p kit.Palette, status, msg string) {
-	tone := kit.ResolvePillTone(status, p)
-	banner := ui.Row(c).FillWidth().MinHeight(36).Padding(8, 12, 8, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
+type agentPillNotice struct {
+	key        string
+	status     string
+	message    string
+	occurrence string
+}
+
+func (a *Controller) RenderAgentNoticeBanner(c *ui.Context, p kit.Palette, key, status, msg string) {
+	a.renderAgentPillNotice(c, p, agentPillNotice{key: key, status: status, message: msg}, nil)
+}
+
+func (a *Controller) renderAgentPillNotice(c *ui.Context, p kit.Palette, notice agentPillNotice, renderActions func()) {
+	banner := ui.Row(c.Key(notice.key)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
+	dismiss := kit.NoticeDismissAction(banner, kit.FirstNonEmptyString(notice.occurrence, notice.message))
+	if dismiss == nil {
+		return
+	}
+	tone := kit.ResolvePillTone(notice.status, p)
 	kit.ApplyPillSurface(banner, c, p, 18, false, a.Host.Material() == 0)
 	banner.Children(func() {
 		kit.RenderPillStatusGlyph(c, "banner-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0).Selectable()
+		ui.Text(c, pathfmt.ShortenHomeInText(notice.message)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0).Selectable()
+		if renderActions != nil {
+			renderActions()
+		}
+		kit.NoticeCloseButton(c, p, a.Host.Tx(c).AgentDismissNotice(), p.Muted, dismiss)
 	})
+}
+
+func (a *Controller) renderAgentConnectionNotice(c *ui.Context, p kit.Palette, tx locales.Messages, serverID string) {
+	key := "chat-connection-notice-" + serverID
+	if serverID == gateway.LocalServerID {
+		if a.gwMgr.ServerConnectionLost() {
+			a.RenderAgentNoticeBanner(c, p, key, "warning", tx.AgentReconnectingGeneric())
+		}
+	} else if conn, ok := a.gwMgr.RemoteConnSnapshot(serverID); !ok || !conn.Connected {
+		msg := tx.AgentReconnectingGeneric()
+		if !conn.Connecting {
+			msg = tx.RemoteHostNotConnected(a.gwMgr.ServerLabel(serverID))
+		}
+		a.RenderAgentNoticeBanner(c, p, key, "warning", msg)
+	}
 }
 
 func (a *Controller) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
@@ -164,24 +198,22 @@ func (a *Controller) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette
 	binSt := a.Host.CurrentCodexBinaryState()
 	active := kit.BinaryPhaseActive(binSt.Phase)
 	if !hasControlBackend || (!binSt.CanInstallManaged && !active) {
-		a.RenderAgentNoticeBanner(c, p, "warning", tx.CodexStatusMissingBinary())
+		a.RenderAgentNoticeBanner(c, p, "codex-missing-bin-notice", "warning", tx.CodexStatusMissingBinary())
 		return
 	}
 
-	tone := kit.ResolvePillTone("warning", p)
 	msg := tx.CodexStatusMissingBinary()
+	occurrence := string(binSt.Phase)
 	if active {
 		msg = msg + " · " + kit.CodexBinStatusSummary(tx, binSt)
 	} else if errMsg := kit.CodexBinErrorMessage(tx, binSt); errMsg != "" && binSt.Phase == agentproto.BinaryPhaseFailed {
 		msg = errMsg
+		occurrence = errMsg
 	}
 
-	banner := ui.Row(c.Key("missing-bin-banner")).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
-	kit.ApplyPillSurface(banner, c, p, 18, false, a.Host.Material() == 0)
-	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "missing-bin-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0).Selectable()
-
+	a.renderAgentPillNotice(c, p, agentPillNotice{
+		key: "missing-bin-banner", status: "warning", message: msg, occurrence: occurrence,
+	}, func() {
 		if binSt.Phase == agentproto.BinaryPhaseDownloading || binSt.Phase == agentproto.BinaryPhaseUpdating {
 			cancelBtn := ui.ButtonBase(c.Key("codex-banner-cancel-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 				Background(p.Hover).Border(0.5, p.Border).
@@ -204,7 +236,7 @@ func (a *Controller) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette
 			Disabled(a.State.BinCodex.BinaryReqBusy || active)
 		if installBtn.Pressed() {
 			installBtn.Background(p.Accent.Alpha(0.85))
-			if !a.Host.AgentMotionDisabled(c) {
+			if !a.Host.AgentMotionDisabled(c) && !kit.UsesTouchControls(c) {
 				installBtn.Scale(0.96, 0.96)
 			}
 		}
@@ -249,7 +281,7 @@ func (a *Controller) renderAgentSessionLoading(c *ui.Context, p kit.Palette, ton
 }
 
 func (a *Controller) renderAgentTurnErrorBanner(c *ui.Context, tones kit.AgentTones, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, sessID string, sv *SessionView) {
-	if sv == nil || sv.TurnError == "" {
+	if sv == nil || !sv.HasVisibleTurnError() {
 		return
 	}
 	tone := kit.ResolvePillTone("error", p)
@@ -258,7 +290,8 @@ func (a *Controller) renderAgentTurnErrorBanner(c *ui.Context, tones kit.AgentTo
 		summary = tx.AgentSessionLoadFailed()
 	}
 	disableMotion := a.Host.AgentMotionDisabled(c)
-	copied := agentItemCopyState(c, sv, "__turn_error__")
+	copyItemID := "__turn_error__" + sv.LatestTurnID
+	copied := agentItemCopyState(c, sv, copyItemID)
 	canRetry := a.agentCanRetryTurnError(blk, sessID, sv)
 	verURL := kongproto.ValidateAntigravityVerificationURL(sv.TurnErrorActionURL)
 	blockID := ""
@@ -320,11 +353,17 @@ func (a *Controller) renderAgentTurnErrorBanner(c *ui.Context, tones kit.AgentTo
 			})
 			retryBtn.OnClick(func() { a.agentRetryTurnError(blockID, sessID) })
 		}
-		renderTurnCopyButton(c, agentTurnCopyOpts{
-			Tones: tones, P: p,
-			btnKey: "turn-err-copy-" + sessID, swapKey: "turn-err-copy-swap-" + sessID,
-			copyLabel: tx.AgentCopyError(), copiedLabel: tx.AgentCopiedError(), textToCopy: sv.TurnError,
-			copied: copied, DisableMotion: disableMotion, Sv: sv, ItemID: "__turn_error__",
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+			renderTurnCopyButton(c, agentTurnCopyOpts{
+				Tones: tones, P: p,
+				btnKey: "turn-err-copy-" + sessID, swapKey: "turn-err-copy-swap-" + sessID,
+				copyLabel: tx.AgentCopyError(), copiedLabel: tx.AgentCopiedError(), textToCopy: sv.TurnError,
+				copied: copied, DisableMotion: disableMotion, Sv: sv, ItemID: copyItemID,
+			})
+			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, func() {
+				sv.DismissTurnError()
+				a.Host.InvalidateAllWindows()
+			})
 		})
 	})
 }
@@ -413,6 +452,12 @@ func (a *Controller) RenderAgentClaudePoolCooldownBanner(c *ui.Context, tones ki
 	if rem <= 0 {
 		return
 	}
+	bannerKey := "claude-pool-cooldown-" + kit.FirstNonEmptyString(blk.SessionID, blk.ID)
+	banner := ui.Row(c.Key(bannerKey)).FillWidth().MinHeight(34).Padding(7, 12).Gap(9).AlignItems(ui.Center).MinWidth(0)
+	dismiss := kit.NoticeDismissAction(banner, resetAt.UnixMilli())
+	if dismiss == nil {
+		return
+	}
 	if !c.WindowHidden() {
 		if tick := claudeCountdownTickInterval(rem); tick > 0 {
 			c.After(tick)
@@ -420,13 +465,12 @@ func (a *Controller) RenderAgentClaudePoolCooldownBanner(c *ui.Context, tones ki
 	}
 	tone := kit.ResolvePillTone("warning", p)
 	disableMotion := a.Host.AgentMotionDisabled(c)
-	bannerKey := "claude-pool-cooldown-" + kit.FirstNonEmptyString(blk.SessionID, blk.ID)
-	banner := ui.Row(c.Key(bannerKey)).FillWidth().MinHeight(34).Padding(7, 12).Gap(9).AlignItems(ui.Center).MinWidth(0)
 	kit.ApplyPillSurface(banner, c, p, 17, false, a.Host.Material() == 0)
 	banner.Children(func() {
 		kit.RenderPillStatusGlyph(c, "claude-pool-glyph-"+kit.FirstNonEmptyString(blk.SessionID, blk.ID), tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, disableMotion)
 		ui.Text(c, tx.ClaudePoolCooldownFmt(FormatAgentWorkDuration(rem.Milliseconds()))).
 			FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(tone.TitleColor).Grow(1).MinWidth(0)
+		kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), p.Muted, dismiss)
 	})
 }
 

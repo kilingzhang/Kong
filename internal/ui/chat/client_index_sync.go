@@ -470,6 +470,9 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 		a.State.SidebarShelves.KeepActiveUnreadSessionID = ""
 	}
 	blk.SessionID = sessionID
+	if prevSessionID != sessionID {
+		a.Host.ToolCards().ReleaseColdImagePixels()
+	}
 	if sessionID != "" {
 		sid, _ := kit.SplitServerEntityID(sessionID)
 		blk.ServerID = sid

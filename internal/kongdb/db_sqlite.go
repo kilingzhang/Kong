@@ -124,9 +124,17 @@ func Open(dbPath string) (*DB, error) {
 }
 
 func buildSQLiteDSN(absPath string) string {
+	// SQLite reads everything between "file://" and the next slash as a URI
+	// authority, so a Windows drive path would become an invalid authority
+	// ("invalid uri authority: C:"). Always root the path: file:///C:/... on
+	// Windows, file:///Users/... on Unix.
+	p := filepath.ToSlash(absPath)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
 	u := url.URL{
 		Scheme: "file",
-		Path:   filepath.ToSlash(absPath),
+		Path:   p,
 		RawQuery: strings.Join([]string{
 			"_pragma=busy_timeout(5000)",
 			"_pragma=journal_mode(WAL)",
@@ -147,15 +155,25 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 	if _, err := tx.Exec(schemaV1DDL); err != nil {
 		return fmt.Errorf("kongdb: apply schema v1: %w", err)
 	}
-	if _, err := tx.Exec(
-		`INSERT OR IGNORE INTO schema_migrations (version, applied_at_ms) VALUES (?, ?)`,
-		CurrentSchemaVersion,
-		time.Now().UnixMilli(),
-	); err != nil {
-		return fmt.Errorf("kongdb: record schema migration: %w", err)
+	const recordMigration = `INSERT OR IGNORE INTO schema_migrations (version, applied_at_ms) VALUES (?, ?)`
+	now := time.Now().UnixMilli()
+	if _, err := tx.Exec(recordMigration, 1, now); err != nil {
+		return fmt.Errorf("kongdb: record schema v1: %w", err)
+	}
+	var version int
+	if err := tx.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
+		return fmt.Errorf("kongdb: check schema version: %w", err)
+	}
+	if version < 2 {
+		if _, err := tx.Exec(`ALTER TABLE paired_devices ADD COLUMN pairing_device_key TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("kongdb: apply schema v2: %w", err)
+		}
+		if _, err := tx.Exec(recordMigration, 2, now); err != nil {
+			return fmt.Errorf("kongdb: record schema v2: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("kongdb: commit schema v1: %w", err)
+		return fmt.Errorf("kongdb: commit schema: %w", err)
 	}
 	return nil
 }

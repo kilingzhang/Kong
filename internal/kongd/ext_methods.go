@@ -226,14 +226,14 @@ func (s *Server) registerExtensionRuntimeMethods() {
 			return out, nil
 		}
 		if in.PluginID == "artideck" && p.Kind != "anonymous" {
-			session, project, projectRoot, allowed := s.extMgr.resolveArtideckPreview(in, sameUserManagement(p) || p.Transport == "internal")
+			scope, allowed := s.extMgr.resolveArtideckPreview(in, isPrincipalLocal(p))
 			if !allowed {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "The artifact workspace must belong to the requested session or a registered project.")
 			}
-			in.ProjectRoot = projectRoot
-			if session.ID != "" {
-				if err := s.extMgr.prepareArtideckPreview(ctx, session, project, projectRoot, in.Subpath); err != nil {
-					return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, err.Error())
+			in.ProjectRoot = scope.root
+			if scope.projectID != "" {
+				if apiErr := s.extMgr.prepareArtideckPreview(ctx, scope, in.Subpath); apiErr != nil {
+					return nil, apiErr
 				}
 			}
 		}

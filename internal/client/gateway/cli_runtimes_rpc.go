@@ -375,7 +375,7 @@ func (g *Manager) RunExternalCLIBinaryRPC(driver, method string, payload any, ti
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			if _, rErr := g.CallServerNode(refCtx, LocalServerID, "provider.binary.Status", map[string]any{"driver": driver}, &refreshed); rErr == nil && refreshed.Driver != "" {
+			if _, rErr := g.CallServerNode(refCtx, LocalServerID, "provider.binary.status", map[string]any{"driver": driver}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 			refCancel()

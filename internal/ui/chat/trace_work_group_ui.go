@@ -222,11 +222,11 @@ func (a *Controller) renderAgentWorkItemsChronological(
 					}
 				}
 			}
-			a.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{stateKey: traceKey + ":subthink:" + agentchat.ItemKey(it), items: sub, Running: subRunning, DurationMs: subDur, forceOpen: forceOpen, glintProg: gp})
+			a.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{stateKey: traceKey + ":think:" + agentchat.ItemKey(it), items: sub, Running: subRunning, DurationMs: subDur, forceOpen: forceOpen, glintProg: gp})
 			i = j
 			continue
 		}
-		a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, glintProg: gp})
+		a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, glintProg: gp, showStepTimer: true})
 		i++
 	}
 }
@@ -351,18 +351,21 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 			a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: g.Items[0], glintProg: glintProg, showStepTimer: true})
 			return
 		}
-		a.renderAgentTimelineToolsGroup(c, tc, mdOpts, g, forceOpen, flattenTools, glintProg)
-		return
+		if flattenTools {
+			a.renderAgentWorkItemsChronological(c, tc, mdOpts, g.Items, forceOpen, glintProg)
+			return
+		}
+		a.renderAgentTimelineToolsGroup(c, tc, mdOpts, g, forceOpen, glintProg)
 	}
 }
 
-func (a *Controller) renderAgentTimelineToolsGroup(c *ui.Context, tc AgentTimelineTraceCtx, mdOpts *markdown.Options, g AgentTimelineGroup, forceOpen, flattenTools bool, glintProg float32) {
+func (a *Controller) renderAgentTimelineToolsGroup(c *ui.Context, tc AgentTimelineTraceCtx, mdOpts *markdown.Options, g AgentTimelineGroup, forceOpen bool, glintProg float32) {
 	t, p, tx := tc.T, tc.P, tc.Tx
 	pv, blockID, sv, projectRoot, traceKey := tc.Pv, tc.BlockID, tc.Sv, tc.ProjectRoot, tc.TraceKey
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	traceFont := a.Host.ScaledDocFont(13.5)
 	st := inspectAgentWorkGroup(g.Items)
-	if (flattenTools || st.toolCount == 1) && !g.Running {
+	if st.toolCount == 1 && !g.Running {
 		a.renderAgentWorkItemsChronological(c, tc, mdOpts, g.Items, forceOpen, glintProg)
 		return
 	}
@@ -373,7 +376,7 @@ func (a *Controller) renderAgentTimelineToolsGroup(c *ui.Context, tc AgentTimeli
 			break
 		}
 	}
-	stateKey := traceKey + ":think:" + g.Key
+	stateKey := traceKey + ":tools:" + g.Key
 	gs := sv.TimelineGroupState(stateKey)
 	expanded := AgentResolveGroupExpanded(gs, forceOpen || anyChildExpanded)
 	label := AgentToolGroupSummary(tx, projectRoot, g.Items)

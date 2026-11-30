@@ -4,16 +4,69 @@ package kongd
 
 import (
 	"context"
-	"kong/internal/agentproto"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
+
+// The provider can keep working after the stored turn has returned to idle.
+// No model process or timer is needed to move between those states in a test.
+type worktreeBackgroundDriver struct {
+	*scriptedMockDriver
+	sessionID string
+	state     atomic.Pointer[agentsvc.SessionBackgroundSnapshot]
+}
+
+func registerWorktreeBackground(srv *Server, sessionID string) *worktreeBackgroundDriver {
+	d := &worktreeBackgroundDriver{scriptedMockDriver: newScriptedMockDriver(agentproto.DriverCodex, nil), sessionID: sessionID}
+	srv.agent.RegisterDriver(d)
+	return d
+}
+
+func (d *worktreeBackgroundDriver) BackgroundStateForSession(id string, _ time.Time) agentsvc.SessionBackgroundSnapshot {
+	if st := d.state.Load(); id == d.sessionID && st != nil {
+		return *st
+	}
+	return agentsvc.SessionBackgroundSnapshot{}
+}
+
+func (d *worktreeBackgroundDriver) BackgroundStatesBySession() map[string]agentsvc.SessionBackgroundSnapshot {
+	if st := d.state.Load(); st != nil {
+		return map[string]agentsvc.SessionBackgroundSnapshot{d.sessionID: *st}
+	}
+	return nil
+}
+
+func (d *worktreeBackgroundDriver) HasBackgroundWorkForSession(id string, _ time.Time) bool {
+	return id == d.sessionID && d.state.Load() != nil
+}
+
+func (d *worktreeBackgroundDriver) ActiveSessions(now time.Time) []string {
+	if d.HasBackgroundWorkForSession(d.sessionID, now) {
+		return []string{d.sessionID}
+	}
+	return nil
+}
+
+func (*worktreeBackgroundDriver) EnsurePendingWakeupQueueWatcher(string) {}
+
+func checkWorktreeConflict(t *testing.T, method string, err error) {
+	t.Helper()
+	var apiErr *kongproto.APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != kongproto.ErrCodeConflict || apiErr.Status != 409 {
+		t.Errorf("%s: want busy conflict (409), got %v", method, err)
+	}
+}
 
 func runGitTest(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -104,29 +157,113 @@ func TestSharedCheckoutGuardBlocksBusyCheckout(t *testing.T) {
 	}
 	defer client.Close(ctx)
 
-	// Attempting fs.git_checkout on the repo root must be blocked (409 conflict) because
-	// a session inside the nested subdir of the same checkout is actively running.
-	var coOut kongrpc.FSGitCheckoutOutput
-	_, err = client.Call(ctx, "fs.git_checkout", kongrpc.FSGitCheckoutInput{
-		Path:   repo,
-		Branch: "other-branch",
-	}, &coOut)
-	if err == nil {
-		t.Fatalf("expected fs.git_checkout to be blocked while session turn is running")
+	checkout := kongrpc.FSGitCheckoutInput{Path: repo, Branch: "other-branch"}
+	_, err = client.Call(ctx, "fs.git_checkout", checkout, nil)
+	checkWorktreeConflict(t, "branch switch during turn", err)
+
+	if _, err := srv.agent.SetSessionStatusForTest(sess.ID, "idle"); err != nil {
+		t.Fatal(err)
+	}
+	driver := registerWorktreeBackground(srv, sess.ID)
+	wt := filepath.Join(t.TempDir(), "linked")
+	runGitTest(t, repo, "worktree", "add", "-b", "linked", wt, "main")
+	rebind := map[string]string{"session_id": sess.ID, "worktree_path": wt, "branch": "linked"}
+	for _, tc := range []struct {
+		name  string
+		state agentsvc.SessionBackgroundSnapshot
+	}{
+		{"background task", agentsvc.SessionBackgroundSnapshot{Count: 1}},
+		{"pending wakeup", agentsvc.SessionBackgroundSnapshot{WakeupPending: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			driver.state.Store(&tc.state)
+			if indexed, ok := srv.findActiveSession(sess.ID); !ok || !indexed.HasActiveWork() {
+				t.Fatalf("sidebar index does not show the session as busy")
+			}
+			_, err := client.Call(ctx, "fs.git_checkout", checkout, nil)
+			checkWorktreeConflict(t, "branch switch", err)
+			_, err = client.Call(ctx, "agent.worktree.rebind", rebind, nil)
+			checkWorktreeConflict(t, "session rebind", err)
+		})
+	}
+	if busy, ok := srv.agent.HasActiveTurnInCheckout(wt); ok {
+		t.Errorf("a different checkout is blocked by %s", busy.ID)
 	}
 
-	// Once session returns to idle, checkout succeeds.
-	if _, err := srv.agent.SetSessionStatusForTest(sess.ID, "idle"); err != nil {
-		t.Fatalf("SetSessionStatusForTest idle: %v", err)
+	driver.state.Store(nil)
+	if indexed, ok := srv.findActiveSession(sess.ID); !ok || indexed.HasActiveWork() {
+		t.Fatal("sidebar index does not show the session as idle after the wakeup cleared")
 	}
-	if _, err := client.Call(ctx, "fs.git_checkout", kongrpc.FSGitCheckoutInput{
-		Path:   repo,
-		Branch: "other-branch",
-	}, &coOut); err != nil {
-		t.Fatalf("expected fs.git_checkout to succeed when idle, got: %v", err)
+	var coOut kongrpc.FSGitCheckoutOutput
+	if _, err := client.Call(ctx, "fs.git_checkout", checkout, &coOut); err != nil || coOut.Branch != checkout.Branch {
+		t.Fatalf("branch switch after wakeup cleared: branch=%q, err=%v", coOut.Branch, err)
 	}
-	if coOut.Branch != "other-branch" {
-		t.Fatalf("expected checked out branch other-branch, got %q", coOut.Branch)
+	if _, err := client.Call(ctx, "agent.worktree.rebind", rebind, nil); err != nil {
+		t.Fatalf("rebind after wakeup cleared: %v", err)
+	}
+	if updated, _, ok := srv.agent.FindSession(sess.ID); !ok || updated.WorktreePath != wt {
+		t.Errorf("session was not rebound to %s: %q", wt, updated.WorktreePath)
+	}
+}
+
+// A plain commit leaves the checkout in place, while a feature-branch commit switches it.
+// Only the branch switch has to wait for work that is still using the checkout.
+func TestFeatureBranchCommitHonorsBusyCheckout(t *testing.T) {
+	srv, cfg := startWorktreeTestServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	repo := initTestGitRepo(t)
+	proj, _, err := srv.agent.AddProject("feature-commit", repo)
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Title: "Busy Session"})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	driver := registerWorktreeBackground(srv, sess.ID)
+	driver.state.Store(&agentsvc.SessionBackgroundSnapshot{WakeupPending: true})
+
+	client, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "feature-branch-test"})
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer client.Close(ctx)
+
+	if err := os.WriteFile(filepath.Join(repo, "plain.txt"), []byte("plain\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var plain kongrpc.FSGitActionOutput
+	if _, err := client.Call(ctx, "fs.git_action", kongrpc.FSGitActionInput{
+		Path: repo, Action: "commit", Message: "chore: plain commit", StageAll: true,
+	}, &plain); err != nil || plain.CommitSHA == "" {
+		t.Fatalf("plain commit should stay available while the checkout is busy: out=%+v err=%v", plain, err)
+	}
+	if branch := runGitTest(t, repo, "branch", "--show-current"); branch != "main" {
+		t.Fatalf("plain commit changed the branch to %q", branch)
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "feature.txt"), []byte("feature\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Call(ctx, "fs.git_action", kongrpc.FSGitActionInput{
+		Path: repo, Action: "commit", Message: "feat: switch branch", StageAll: true, FeatureBranch: true,
+	}, nil)
+	checkWorktreeConflict(t, "feature-branch commit during background work", err)
+	if branch := runGitTest(t, repo, "branch", "--show-current"); branch != "main" {
+		t.Fatalf("blocked feature-branch commit still switched to %q", branch)
+	}
+
+	driver.state.Store(nil)
+	var feature kongrpc.FSGitActionOutput
+	if _, err := client.Call(ctx, "fs.git_action", kongrpc.FSGitActionInput{
+		Path: repo, Action: "commit", Message: "feat: switch branch", StageAll: true, FeatureBranch: true,
+	}, &feature); err != nil || feature.Branch == "" || feature.Branch == "main" {
+		t.Fatalf("feature-branch commit after work cleared: out=%+v err=%v", feature, err)
+	}
+	if branch := runGitTest(t, repo, "branch", "--show-current"); branch != feature.Branch {
+		t.Fatalf("expected checkout on %q, got %q", feature.Branch, branch)
 	}
 }
 
@@ -163,13 +300,31 @@ func TestCheckoutPRWorktree(t *testing.T) {
 	}
 	defer client.Close(ctx)
 
-	var out kongrpc.FSGitCheckoutPROutput
-	if _, err := client.Call(ctx, "fs.git.checkout_pr", kongrpc.FSGitCheckoutPRInput{
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := srv.agent.WorktreeSettings()
+	settings.WorktreesDirectory = t.TempDir()
+	settings.Cleanup.WorktreeOnMerge = true
+	if _, err := srv.agent.UpdateWorktreeSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	driver := registerWorktreeBackground(srv, sess.ID)
+	in := kongrpc.FSGitCheckoutPRInput{
 		Path:           repo,
 		PRRef:          "https://github.com/acme/demo/pull/42",
 		CreateWorktree: true,
 		ProjectID:      proj.ID,
-	}, &out); err != nil {
+		SessionID:      sess.ID,
+	}
+	// The destination does not exist yet. Only the source session can block the move.
+	driver.state.Store(&agentsvc.SessionBackgroundSnapshot{WakeupPending: true})
+	_, err = client.Call(ctx, "fs.git.checkout_pr", in, nil)
+	checkWorktreeConflict(t, "move session to PR worktree", err)
+	driver.state.Store(nil)
+	var out kongrpc.FSGitCheckoutPROutput
+	if _, err := client.Call(ctx, "fs.git.checkout_pr", in, &out); err != nil {
 		t.Fatalf("fs.git.checkout_pr: %v", err)
 	}
 	if out.PRNumber != 42 || out.Branch != "pr/42" || out.WorktreePath == "" {
@@ -179,19 +334,44 @@ func TestCheckoutPRWorktree(t *testing.T) {
 		t.Fatalf("expected pr.txt in PR worktree: %v", err)
 	}
 
-	// Calling checkout_pr a second time reuses the existing worktree!
+	// A request without a session ID still has to protect the existing destination.
+	in.SessionID, in.PRRef = "", "#42"
+	driver.state.Store(&agentsvc.SessionBackgroundSnapshot{Count: 1})
+	_, err = client.Call(ctx, "fs.git.checkout_pr", in, nil)
+	checkWorktreeConflict(t, "reuse occupied PR worktree", err)
+	driver.state.Store(nil)
 	var out2 kongrpc.FSGitCheckoutPROutput
-	if _, err := client.Call(ctx, "fs.git.checkout_pr", kongrpc.FSGitCheckoutPRInput{
-		Path:           repo,
-		PRRef:          "#42",
-		CreateWorktree: true,
-		ProjectID:      proj.ID,
-	}, &out2); err != nil {
+	if _, err := client.Call(ctx, "fs.git.checkout_pr", in, &out2); err != nil {
 		t.Fatalf("second fs.git.checkout_pr: %v", err)
 	}
 	wantWT, _ := filepath.EvalSymlinks(out.WorktreePath)
 	gotWT, _ := filepath.EvalSymlinks(out2.WorktreePath)
 	if !out2.Reused || gotWT != wantWT {
 		t.Fatalf("expected second checkout_pr to reuse %s, got %+v", wantWT, out2)
+	}
+
+	// CreateWorktree=false still reuses the existing PR worktree, so the busy guard
+	// has to cover that worktree rather than the idle directory the caller passed in.
+	direct := in
+	direct.CreateWorktree = false
+	driver.state.Store(&agentsvc.SessionBackgroundSnapshot{Count: 1})
+	_, err = client.Call(ctx, "fs.git.checkout_pr", direct, nil)
+	checkWorktreeConflict(t, "direct PR checkout over a busy worktree", err)
+	driver.state.Store(nil)
+
+	cleanup := agentsvc.NewWorktreeCleanupService(srv.agent)
+	driver.state.Store(&agentsvc.SessionBackgroundSnapshot{WakeupPending: true})
+	if report := cleanup.OnPRMerged(ctx, proj.ID, out.Branch); len(report.Kept) != 1 || report.Kept[0].Path != out.WorktreePath || len(report.Removed) != 0 {
+		t.Fatalf("merge cleanup did not keep the busy worktree: %+v", report)
+	}
+	if _, err := os.Stat(filepath.Join(out.WorktreePath, "pr.txt")); err != nil {
+		t.Fatalf("busy worktree lost its files: %v", err)
+	}
+	driver.state.Store(nil)
+	if report := cleanup.OnPRMerged(ctx, proj.ID, out.Branch); len(report.Removed) != 1 || report.Removed[0].Path != out.WorktreePath {
+		t.Fatalf("merge cleanup did not remove the idle worktree: %+v", report)
+	}
+	if _, err := os.Stat(out.WorktreePath); !os.IsNotExist(err) {
+		t.Errorf("idle worktree still exists after merge cleanup: %v", err)
 	}
 }

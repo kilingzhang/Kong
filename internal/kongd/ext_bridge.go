@@ -135,7 +135,7 @@ func (m *ExtensionManager) SkillViewDirs(projectID, projectRoot string) []string
 	return dirs
 }
 
-// RunBeforeTurnStart injects once-per-session bootstrap skills (using-ryugi + kong-tools.md)
+// RunBeforeTurnStart injects the upstream bootstrap skill and Kong tool mapping once per session
 // and executes marker-gated before_turn_start hooks (selection-context.cjs) within strict timeout/byte caps.
 func (m *ExtensionManager) RunBeforeTurnStart(ctx context.Context, in agentsvc.ExtensionBeforeTurnInput) ([]agentsvc.ExtensionContextBlock, error) {
 	if m == nil || !m.hasActive.Load() {
@@ -165,7 +165,7 @@ func (m *ExtensionManager) RunBeforeTurnStart(ctx context.Context, in agentsvc.E
 	for _, it := range items {
 		curBundle := m.currentBundleDir(it.id)
 
-		// 1. Session bootstrap (e.g. using-ryugi/SKILL.md + kong/kong-tools.md), injected on
+		// 1. Session bootstrap, injected on
 		// first turn for bootstrap-enabled profiles and updated immediately whenever the
 		// user switches workflow mode mid-session.
 		if it.mf.Skills != nil && it.mf.Skills.BootstrapSkill != "" && slices.Contains(it.rec.GrantedPermissions, kongrpc.ExtPermHookBootstrap) {
@@ -354,7 +354,11 @@ func (m *ExtensionManager) buildProfileSwitchText(mf kongrpc.ExtensionManifest, 
 }
 
 func (m *ExtensionManager) buildBootstrapText(bundleDir string, mf kongrpc.ExtensionManifest) string {
-	rawSkill, err := os.ReadFile(filepath.Join(bundleDir, filepath.FromSlash(mf.Skills.BootstrapSkill)))
+	skillPath := mf.Skills.BootstrapSkill
+	if mf.ID == "artideck" {
+		skillPath = artideckBootstrapSkill
+	}
+	rawSkill, err := os.ReadFile(filepath.Join(bundleDir, filepath.FromSlash(skillPath)))
 	if err != nil {
 		return ""
 	}

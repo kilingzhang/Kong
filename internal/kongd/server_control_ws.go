@@ -69,12 +69,23 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 		_ = ws.CloseWithStatus(kongproto.WSClosePolicyViolation, err.Error())
 		return
 	}
+	if hello.ClientInfo != nil {
+		hello.ClientInfo.AppInstanceID = boundedAppInstanceID(hello.ClientInfo.AppInstanceID)
+	}
 
 	s.mu.Lock()
 	if s.lifecycle.stopping {
 		s.mu.Unlock()
 		_ = ws.CloseWithStatus(kongproto.WSCloseGoingAway, "server shutting down")
 		return
+	}
+	if p.PairedClientID != "" && s.transports.pairing != nil {
+		// A pairing can be replaced while this client is sending its hello.
+		if _, ok := s.transports.pairing.pairedCredentialByID(p.PairedClientID); !ok {
+			s.mu.Unlock()
+			_ = ws.CloseWithStatus(kongproto.WSClosePolicyViolation, "paired client revoked")
+			return
+		}
 	}
 
 	var cl *clientState
@@ -92,6 +103,12 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	pairedID := pairedDeviceCredentialID(p, hello.ClientInfo)
+	if pairedID == "" && cl != nil {
+		pairedID = pairedDeviceCredentialID(cl.Principal, cl.Info)
+	}
+	rosterID := s.sharedICloudRosterIDLocked(pairedID)
+	rosterBefore := s.pairedDeviceConnectionsLocked(rosterID)
 	newTok := randomHex(24)
 	if cl == nil {
 		cl = &clientState{
@@ -118,6 +135,7 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 	cc := newControlConn(ws, rev, p, cl, hello.Features...)
 	cc.logger = s.logger
 	cl.ActiveConn = cc
+	s.broadcastPairedDeviceConnectionsChangeLocked(rosterID, rosterBefore)
 	s.mu.Unlock()
 
 	if oldConn != nil && oldConn != cc {
@@ -154,15 +172,7 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 
-	if p.PairedClientID != "" && s.transports.pairing != nil && hello.ClientInfo != nil {
-		if obs := observedPairedDeviceLabel(hello.ClientInfo); obs != "" {
-			if updated, changed, err := s.transports.pairing.updateLabelIfGeneric(p.PairedClientID, obs); err == nil && changed {
-				s.mu.Lock()
-				s.broadcastAllLocked("pairing_changed", map[string]any{"paired_client": updated})
-				s.mu.Unlock()
-			}
-		}
-	}
+	s.recordPairedDeviceHello(r, p.PairedClientID, hello)
 
 	s.maybeWakeTailscaleAutoMeshForInboundPeer(p, hello.ClientInfo)
 
@@ -397,7 +407,10 @@ func (s *Server) onControlConnExit(cc *controlConn, cleanClose bool) {
 	if cl == nil || cl.ActiveConn != cc {
 		return
 	}
+	rosterID := s.sharedICloudRosterIDLocked(pairedDeviceCredentialID(cl.Principal, cl.Info))
+	rosterBefore := s.pairedDeviceConnectionsLocked(rosterID)
 	cl.ActiveConn = nil
+	s.broadcastPairedDeviceConnectionsChangeLocked(rosterID, rosterBefore)
 	s.failClientCommandsLocked(cl.ID)
 
 	if cleanClose {

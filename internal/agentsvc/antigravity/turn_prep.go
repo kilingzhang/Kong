@@ -6,7 +6,6 @@ import (
 	"context"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -139,6 +138,9 @@ func deriveAntigravityAutoTitle(
 func (d *Driver) prepareAntigravityContextualPrompt(
 	sess agentproto.Session, proj agentproto.Project, client *agyACPClient, in agyPromptPrepInput,
 ) (agyPromptPrepResult, error) {
+	if err := d.svc.CheckCreationPolicy(sess, proj); err != nil {
+		return agyPromptPrepResult{}, err
+	}
 	prompt, threadID, prevThreadID := in.prompt, in.threadID, in.prevThreadID
 	effModel, effEffort := in.effModel, in.effEffort
 	resolvedModel, resolvedEffort, effRuntime := in.resolvedModel, in.resolvedEffort, in.effRuntime
@@ -194,17 +196,16 @@ func (d *Driver) prepareAntigravityContextualPrompt(
 			}
 		}
 
-		creationFallbackNeeded := sess.IsCreation() && !antigravityAppendsSystemPrompt(client.initRes, client.runtimeVersion)
 		creationFallbackText := ""
-		if creationFallbackNeeded {
-			creationFallbackText = strings.TrimSpace(agentsvc.BuildCreationDeveloperInstructions(d.svc.StateDir(), proj.RootPath, os.Getenv("KONG_CREATION_HELPERS_DIR")))
+		if !antigravityAppendsSystemPrompt(client.initRes, client.runtimeVersion) {
+			creationFallbackText = strings.TrimSpace(d.svc.CreationInstructions(sess, proj))
 		}
 		// Match T3 Code t3AcpPromptWithInstructions: per-profile AppendPrompt is delivered via the
 		// simulated user wrapper (<kong_instructions> + <user_request>), NEVER via ACP systemPrompt.append.
 		curInstState := agyPromptInstructionState{
 			sandboxMode:      effRuntime,
 			hasMcp:           sessMeta.hasMcp,
-			creationFallback: creationFallbackNeeded && creationFallbackText != "",
+			creationFallback: creationFallbackText != "",
 			appendPrompt:     strings.TrimSpace(opts.AppendPrompt),
 		}
 		safeAppendContext := opts.AppendContext

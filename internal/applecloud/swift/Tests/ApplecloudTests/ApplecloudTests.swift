@@ -3,68 +3,134 @@ import XCTest
 @testable import Applecloud
 
 final class ApplecloudTests: XCTestCase {
-    func testZoneSyncEngineIncrementalPaginationPersistenceAndScopeReset() async throws {
+    private static func sampleRecord(hostID: String, label: String, updatedAtMs: Int64) -> CachedMeshNodeRecord {
+        CachedMeshNodeRecord(
+            hostID: hostID,
+            nodeCardJSON: #"{"version":1,"host_id":"\#(hostID)","label":"\#(label)"}"#,
+            accessToken: "tok-\(hostID)",
+            relaySecret: "",
+            updatedAtMs: updatedAtMs
+        )
+    }
+
+    func testFetchAllReplacesCacheWithCurrentSnapshot() async throws {
         let cacheURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ck-zone-sync-\(UUID().uuidString).plist")
+            .appendingPathComponent("ck-mesh-query-\(UUID().uuidString).plist")
         defer { try? FileManager.default.removeItem(at: cacheURL) }
 
-        let recA = CachedMeshNodeRecord(
-            hostID: "hostid:aaa",
-            nodeCardJSON: #"{"version":1,"host_id":"hostid:aaa","label":"Mac A"}"#,
-            accessToken: "tok-a",
-            relaySecret: "kong-relay://r:8443",
-            updatedAtMs: 1000
-        )
-        let recB = CachedMeshNodeRecord(
-            hostID: "hostid:bbb",
-            nodeCardJSON: #"{"version":1,"host_id":"hostid:bbb","label":"Mac B"}"#,
-            accessToken: "tok-b",
-            relaySecret: "",
-            updatedAtMs: 2000
-        )
-
-        var pageIdx = 0
-        let engine = CloudKitZoneSyncEngine(
+        let recA = Self.sampleRecord(hostID: "hostid:aaa", label: "Mac A", updatedAtMs: 1000)
+        let recB = Self.sampleRecord(hostID: "hostid:bbb", label: "Mac B", updatedAtMs: 2000)
+        let box = SnapshotBox(CloudKitMeshSnapshot(records: [recA.hostID: recA, recB.hostID: recB]))
+        let engine = CloudKitMeshSyncEngine(
             cacheURL: cacheURL,
             minFetchInterval: 0,
-            fetchPage: { _ in
-                pageIdx += 1
-                if pageIdx == 1 {
-                    return CloudKitZonePage(
-                        modifications: [recA.hostID: recA],
-                        deletions: [],
-                        changeTokenData: Data([0x01]),
-                        moreComing: true
-                    )
-                }
-                return CloudKitZonePage(
-                    modifications: [recB.hostID: recB],
-                    deletions: [],
-                    changeTokenData: Data([0x02]),
-                    moreComing: false
-                )
-            }
+            fetchSnapshot: { await box.get() }
         )
 
-        let all = try await engine.fetchAll(accountScope: "scope-1", forceRefresh: true)
-        XCTAssertEqual(all.count, 2)
-        XCTAssertEqual(all["hostid:aaa"], recA)
-        XCTAssertEqual(all["hostid:bbb"], recB)
+        let first = try await engine.fetchAll(accountScope: "scope-1", forceRefresh: true)
+        XCTAssertEqual(first, [recA.hostID: recA, recB.hostID: recB])
 
-        // Reload from persisted cache snapshot; switching accountScope clears previous records.
-        let reloaded = CloudKitZoneSyncEngine(
+        // A peer deleting its card makes it disappear because the query, not a
+        // change log, is the source of truth.
+        await box.set(CloudKitMeshSnapshot(records: [recA.hostID: recA]))
+        let second = try await engine.fetchAll(accountScope: "scope-1", forceRefresh: true)
+        XCTAssertEqual(second, [recA.hostID: recA])
+
+        // The replacement is persisted for offline display.
+        let reloaded = CloudKitMeshSyncEngine(
             cacheURL: cacheURL,
             minFetchInterval: 0,
-            fetchPage: { _ in
-                CloudKitZonePage(modifications: [:], deletions: [], changeTokenData: Data([0x03]), moreComing: false)
-            }
+            fetchSnapshot: { CloudKitMeshSnapshot(records: [:]) }
         )
-        let snapBefore = await reloaded.cachedStateForTesting()
-        XCTAssertEqual(snapBefore.accountScope, "scope-1")
-        XCTAssertEqual(snapBefore.records.count, 2)
+        let cached = await reloaded.cachedStateForTesting()
+        XCTAssertEqual(cached.accountScope, "scope-1")
+        XCTAssertEqual(cached.records, [recA.hostID: recA])
+    }
 
-        let afterSwitch = try await reloaded.fetchAll(accountScope: "scope-2", forceRefresh: true)
+    func testFetchAllScopeSwitchDropsPreviousAccountRecords() async throws {
+        let cacheURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ck-mesh-scope-\(UUID().uuidString).plist")
+        defer { try? FileManager.default.removeItem(at: cacheURL) }
+
+        let recA = Self.sampleRecord(hostID: "hostid:aaa", label: "Mac A", updatedAtMs: 1000)
+        let box = SnapshotBox(CloudKitMeshSnapshot(records: [recA.hostID: recA]))
+        let engine = CloudKitMeshSyncEngine(
+            cacheURL: cacheURL,
+            minFetchInterval: 0,
+            fetchSnapshot: { await box.get() }
+        )
+
+        _ = try await engine.fetchAll(accountScope: "scope-1", forceRefresh: true)
+        await box.set(CloudKitMeshSnapshot(records: [:]))
+        let afterSwitch = try await engine.fetchAll(accountScope: "scope-2", forceRefresh: true)
         XCTAssertTrue(afterSwitch.isEmpty)
+
+        let cached = await engine.cachedStateForTesting()
+        XCTAssertEqual(cached.accountScope, "scope-2")
+        XCTAssertTrue(cached.records.isEmpty)
+    }
+
+    func testFetchAllDeduplicatesConcurrentRefreshes() async throws {
+        let calls = CallCounter()
+        let engine = CloudKitMeshSyncEngine(
+            cacheURL: nil,
+            minFetchInterval: 0,
+            fetchSnapshot: {
+                await calls.increment()
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                return CloudKitMeshSnapshot(records: [:])
+            }
+        )
+
+        async let first = engine.fetchAll(accountScope: "scope-1", forceRefresh: true)
+        async let second = engine.fetchAll(accountScope: "scope-1", forceRefresh: true)
+        _ = try await (first, second)
+
+        let count = await calls.value
+        XCTAssertEqual(count, 1)
+    }
+
+    func testFetchAllSkipsQueryWithinFreshnessWindow() async throws {
+        let calls = CallCounter()
+        let engine = CloudKitMeshSyncEngine(
+            cacheURL: nil,
+            minFetchInterval: 60,
+            fetchSnapshot: {
+                await calls.increment()
+                return CloudKitMeshSnapshot(records: [:])
+            }
+        )
+
+        _ = try await engine.fetchAll(accountScope: "scope-1", forceRefresh: true)
+        _ = try await engine.fetchAll(accountScope: "scope-1")
+        let warm = await calls.value
+        XCTAssertEqual(warm, 1)
+
+        _ = try await engine.fetchAll(accountScope: "scope-1", forceRefresh: true)
+        let forced = await calls.value
+        XCTAssertEqual(forced, 2)
+    }
+
+    func testFetchAllTreatsMissingZoneAsEmptyRegistry() async throws {
+        let recA = Self.sampleRecord(hostID: "hostid:aaa", label: "Mac A", updatedAtMs: 1000)
+        let missing = CallCounter()
+        let engine = CloudKitMeshSyncEngine(
+            cacheURL: nil,
+            minFetchInterval: 0,
+            fetchSnapshot: {
+                if await missing.value > 0 {
+                    throw CloudKitMeshFetchError.zoneMissing
+                }
+                await missing.increment()
+                return CloudKitMeshSnapshot(records: [recA.hostID: recA])
+            }
+        )
+
+        let before = try await engine.fetchAll(accountScope: "scope-1", forceRefresh: true)
+        XCTAssertEqual(before, [recA.hostID: recA])
+
+        let after = try await engine.fetchAll(accountScope: "scope-1", forceRefresh: true)
+        XCTAssertTrue(after.isEmpty)
     }
 
     func testNetworkPathSignatureFiltersVirtualTunnelsAndIncludesLANSubnets() {
@@ -107,5 +173,29 @@ final class ApplecloudTests: XCTestCase {
         XCTAssertEqual(decoded?.accessToken, "secret-bearer-token")
         XCTAssertEqual(decoded?.relaySecret, "kong-relay://example:8443")
         XCTAssertEqual(decoded?.updatedAtMs, 1700000000123)
+    }
+}
+
+private actor CallCounter {
+    private(set) var value = 0
+
+    func increment() {
+        value += 1
+    }
+}
+
+private actor SnapshotBox {
+    private var snapshot: CloudKitMeshSnapshot
+
+    init(_ snapshot: CloudKitMeshSnapshot) {
+        self.snapshot = snapshot
+    }
+
+    func get() -> CloudKitMeshSnapshot {
+        snapshot
+    }
+
+    func set(_ snapshot: CloudKitMeshSnapshot) {
+        self.snapshot = snapshot
     }
 }

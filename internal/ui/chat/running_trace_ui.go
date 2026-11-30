@@ -401,15 +401,8 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 	traceFont := a.Host.ScaledDocFont(13.5)
 	ephemeralKey := traceKey + ":ephemeral"
 	ephGs := sv.TimelineGroupState(ephemeralKey)
-	anyChildExpanded := false
-	for _, it := range allWorkItems {
-		if it != nil && sv.isToolExpanded(it) {
-			anyChildExpanded = true
-			break
-		}
-	}
 	hasWorkItems := len(allWorkItems) > 0
-	ephExpanded := hasWorkItems && AgentResolveGroupExpanded(ephGs, anyChildExpanded)
+	ephExpanded := hasWorkItems && AgentResolveGroupExpanded(ephGs, false)
 	workStats := inspectAgentWorkGroup(allWorkItems)
 
 	ephLabel := tx.AgentWorkingLive()
@@ -482,6 +475,9 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 				}
 				labelmotion.RenderMorphLabel(c, "work-label-"+ephemeralKey, ephLabel, traceFont, color,
 					kit.AgentShimmerStyle(t.Dark, p, color, ephShimmer, disableMotion)).Shrink(1)
+				if stepsSuffix != "" {
+					ui.Text(c, stepsSuffix).FontSize(traceFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
+				}
 				if showLiveTimer && elapsedMs >= 1000 {
 					ui.Text(c, FormatAgentWorkDuration(elapsedMs)).FontSize(traceFont).
 						TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 0, 0, 3)

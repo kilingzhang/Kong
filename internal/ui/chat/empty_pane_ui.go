@@ -1,11 +1,11 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/locales"
 	"math"
@@ -32,7 +32,7 @@ func (a *Controller) renderAgentTurnMinimap(c *ui.Context, args agentTurnMinimap
 		return
 	}
 	gutterLeft := max(float32(10), (viewW-colMaxW)*0.25-6)
-	if lane.InsetEnd > 0 {
+	if lane.OffCenter() {
 		if lane.Left < 28 {
 			return
 		}
@@ -121,6 +121,10 @@ func (a *Controller) renderAgentTurnMinimap(c *ui.Context, args agentTurnMinimap
 func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneArgs) {
 	t, p, tones, tx, blk, pv, proj, sess, hasSession, paneW :=
 		args.T, args.P, args.Tones, args.Tx, args.Blk, args.Pv, args.Proj, args.Sess, args.hasSession, args.PaneW
+	if (proj.IsCreation() || sess.IsCreation()) && !a.creationEnabledForProject(proj.ID) {
+		a.RenderAgentNoticeBanner(c, p, "creation-disabled-"+proj.ID, "info", tx.CreationModeDisabled())
+		return
+	}
 	if !hasSession {
 		a.ensurePaneComposerDraftRestored(blk, pv, proj.ID)
 		a.syncDraftComposerSelection(blk, pv, proj.ID)
@@ -215,17 +219,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 				})
 			})
 
-			if paneSID == gateway.LocalServerID {
-				if a.gwMgr.ServerConnectionLost() {
-					a.RenderAgentNoticeBanner(c, p, "warning", tx.AgentReconnectingGeneric())
-				}
-			} else if conn, ok := a.gwMgr.RemoteConnSnapshot(paneSID); !ok || !conn.Connected {
-				if conn.Connecting {
-					a.RenderAgentNoticeBanner(c, p, "warning", tx.AgentReconnectingGeneric())
-				} else {
-					a.RenderAgentNoticeBanner(c, p, "warning", tx.RemoteHostNotConnected(a.gwMgr.ServerLabel(paneSID)))
-				}
-			}
+			a.renderAgentConnectionNotice(c, p, tx, paneSID)
 
 			// Composer Card + Bottom Context Metadata Strip (unified with active chat)
 			if pv != nil {
@@ -234,7 +228,11 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 					BlockID: blk.ID, SessionID: blk.SessionID, Draft: pv.Draft, Pane: &pv.TransUI,
 				})
 			}
-			a.RenderAgentUnifiedComposer(c, AgentUnifiedComposerArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: proj, HasProj: true, EffModel: effModel, ShownEffort: shownEffort, effSandbox: effSandbox, IsDraft: true, OnSubmit: submitPrompt})
+			a.RenderAgentUnifiedComposer(c, AgentUnifiedComposerArgs{
+				T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: proj, HasProj: true,
+				EffModel: effModel, ShownEffort: shownEffort, effSandbox: effSandbox,
+				IsDraft: true, columnWidth: heroLane.Width, OnSubmit: submitPrompt,
+			})
 		})
 
 		bottomSpacerMinH := float32(8)
@@ -439,7 +437,7 @@ func (a *Controller) RenderAgentEmptyPane(c *ui.Context, args AgentEmptyPaneArgs
 					switch {
 					case btn.Pressed():
 						btn.Background(p.Pressed.Mix(bg, 0.55)).Border(1, p.Accent.Alpha(0.65))
-						if !disableMotion {
+						if !disableMotion && !kit.UsesTouchControls(c) {
 							btn.Scale(0.985, 0.985)
 						}
 					case btn.Hovered() || dragOver:

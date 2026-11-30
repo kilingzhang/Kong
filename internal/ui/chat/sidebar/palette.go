@@ -2,7 +2,6 @@ package sidebar
 
 import (
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -179,7 +178,7 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 	addCmd("cmd-open-scheduled-tasks", tx.PaletteCmdScheduledTasks(), "", func() {
 		s.h.OpenScheduledTasks()
 	})
-	if s.h.IsDesktopPlatform() && runtime.GOOS == "darwin" {
+	if s.h.CreationModeEnabled() {
 		addCmd("cmd-creation-open", tx.ShortcutActionClientCreationOpen(), s.h.ShortcutDisplayFor("client.creation.open"), func() {
 			s.h.OpenCreationSession(false)
 		})

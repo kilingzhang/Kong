@@ -322,7 +322,7 @@ func (ctrl *Controller) RenderHeaderActions(c *ui.Context, args HeaderActionsArg
 			}
 			kit.ApplyTouchPressScale(c, btn, 0.92, disableMotion)
 			btn.Children(func() { icon.ActionView(c, tone) })
-			btn.OnClick(func() {
+			kit.BindTouchClick(c, btn, func() {
 				ctrl.host.TouchHapticSelection(c)
 				if onClick != nil {
 					onClick()
@@ -441,7 +441,6 @@ func (ctrl *Controller) renderNarrowSheetContent(c *ui.Context, args ctrlArgs, s
 			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		visBtn := ui.ButtonBase(c.Key("ws-sheet-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(btnSz / 2).Center().Shrink(0).
 			Label(tx.TdShowInThreadDetails()).Tooltip(tx.TdShowInThreadDetails())
-		kit.ApplyTouchPressScale(c, visBtn, 0.92, disableMotion)
 		visBtn.Children(func() {
 			pill := ui.Box(c).Size(36, 36).Radius(18).Center().Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
 			if st.MenusA.VisibilityMenuOpen {
@@ -451,9 +450,10 @@ func (ctrl *Controller) renderNarrowSheetContent(c *ui.Context, args ctrlArgs, s
 			} else if kit.TouchHover(c, visBtn) {
 				pill.Background(surf.RowHover)
 			}
+			kit.ApplyInteractivePressScaleTarget(c, visBtn, pill, kit.DesktopPressScaleFromTouch(0.92), 0.92, disableMotion)
 			pill.Children(func() { kit.TdSlidersIcon.StandardView(c, tones.Secondary) })
 		})
-		visBtn.OnClick(func() {
+		kit.BindTouchClick(c, visBtn, func() {
 			ctrl.host.TouchHapticSelection(c)
 			next := !st.MenusA.VisibilityMenuOpen
 			st.CloseAllMenus()
@@ -464,7 +464,6 @@ func (ctrl *Controller) renderNarrowSheetContent(c *ui.Context, args ctrlArgs, s
 		}
 		closeBtn := ui.ButtonBase(c.Key("ws-sheet-close-"+blk.ID)).Size(btnSz, btnSz).Radius(btnSz / 2).Center().Shrink(0).
 			Label(tx.LayoutClosePane())
-		kit.ApplyTouchPressScale(c, closeBtn, 0.92, disableMotion)
 		closeBtn.Children(func() {
 			pill := ui.Box(c).Size(36, 36).Radius(18).Center().Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
 			if closeBtn.Pressed() {
@@ -472,9 +471,10 @@ func (ctrl *Controller) renderNarrowSheetContent(c *ui.Context, args ctrlArgs, s
 			} else if kit.TouchHover(c, closeBtn) {
 				pill.Background(surf.RowHover)
 			}
+			kit.ApplyInteractivePressScaleTarget(c, closeBtn, pill, kit.DesktopPressScaleFromTouch(0.92), 0.92, disableMotion)
 			pill.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 		})
-		closeBtn.OnClick(func() {
+		kit.BindTouchClick(c, closeBtn, func() {
 			ctrl.host.TouchHapticLight(c)
 			st.CloseAllMenus()
 			st.Branch.WorkspacePopoverOpen = false

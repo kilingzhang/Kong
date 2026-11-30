@@ -171,6 +171,9 @@ func (s *Service) ResolveProfile(slotOrID string, parent agentproto.Session, aut
 
 // SpawnChildSession creates and persists an isolated Swarm worker or verifier child session.
 func (s *Service) SpawnChildSession(ctx context.Context, opts SpawnChildSessionOptions) (agentproto.Session, error) {
+	if err := s.checkSessionCreationPolicy(opts.ParentSessionID); err != nil {
+		return agentproto.Session{}, err
+	}
 	parent, _, ok := s.store.FindSession(opts.ParentSessionID)
 	if !ok {
 		return agentproto.Session{}, ErrSessionNotFound
@@ -191,6 +194,9 @@ func (s *Service) SpawnChildSession(ctx context.Context, opts SpawnChildSessionO
 
 // WakeSession starts or enqueues a continuation turn on sessionID with optional profile override and handoff context.
 func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
+	if err := s.checkSessionCreationPolicy(sessionID); err != nil {
+		return err
+	}
 	if ctx != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}

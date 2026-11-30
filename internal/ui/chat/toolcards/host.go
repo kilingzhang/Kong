@@ -113,9 +113,16 @@ func (ctrl *Controller) SeedThumb(keys []string, entry *ThumbEntry) {
 	if ctrl.thumbs == nil {
 		ctrl.thumbs = make(map[string]*ThumbEntry)
 	}
+	if entry.LastUsedAt.IsZero() {
+		entry.LastUsedAt = time.Now()
+	}
 	for _, k := range keys {
-		if k != "" {
-			ctrl.thumbs[k] = entry
+		if k == "" {
+			continue
 		}
+		if _, exists := ctrl.thumbs[k]; !exists {
+			ctrl.evictImageThumbCacheIfNeeded()
+		}
+		ctrl.thumbs[k] = entry
 	}
 }

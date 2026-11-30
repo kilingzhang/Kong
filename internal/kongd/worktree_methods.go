@@ -174,7 +174,7 @@ func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string,
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.WorktreePath) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id and worktree_path are required")
 		}
-		if sess, _, ok := s.agent.FindSession(in.SessionID); ok && sess.HasActiveWork() {
+		if s.agent.SessionHasActiveWork(in.SessionID) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, "cannot switch worktree while a turn is running")
 		}
 		wt := strings.TrimSpace(in.WorktreePath)

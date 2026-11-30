@@ -31,6 +31,9 @@ func (s *Service) ForkSession(ctx context.Context, opts agentproto.ForkSessionOp
 	if !ok {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
+	if err := s.CheckCreationPolicy(sess, proj); err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
 	if _, err := os.Stat(proj.RootPath); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, fmt.Errorf("project directory unavailable: %w", err)
 	}

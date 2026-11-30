@@ -233,9 +233,10 @@ func (ctrl *Controller) RenderOrphanDeleteModal(
 						targetWT := st.WorktreePath
 						targetRoot := st.ProjectRoot
 						act := st.Action
+						srvID := ctrl.orphanRemovalServerID(targetSID)
 						st.Open = false
 						runSessionAction(targetSID, act)
-						ctrl.RemoveWorktree(targetWT, targetRoot, true)
+						ctrl.RemoveWorktree(srvID, targetWT, targetRoot, true)
 					},
 				})
 			})
@@ -243,8 +244,17 @@ func (ctrl *Controller) RenderOrphanDeleteModal(
 	})
 }
 
-// RemoveWorktree deletes an orphan Git worktree directory via the local daemon RPC.
-func (ctrl *Controller) RemoveWorktree(wtPath, projectRoot string, force bool) {
+// orphanRemovalServerID resolves the server that owns a confirmed session's worktree.
+func (ctrl *Controller) orphanRemovalServerID(sessionID string) string {
+	srvID, _ := ctrl.host.SplitServerEntityID(sessionID)
+	if strings.TrimSpace(srvID) == "" {
+		return ctrl.host.LocalServerID()
+	}
+	return srvID
+}
+
+// RemoveWorktree deletes an orphan Git worktree directory on the server that owns it.
+func (ctrl *Controller) RemoveWorktree(serverID, wtPath, projectRoot string, force bool) {
 	if ctrl == nil {
 		return
 	}
@@ -252,11 +262,14 @@ func (ctrl *Controller) RemoveWorktree(wtPath, projectRoot string, force bool) {
 		ds.ActionHooks.OnRemoveWorktree(wtPath, force)
 		return
 	}
-	localID := ctrl.host.LocalServerID()
+	srvID := strings.TrimSpace(serverID)
+	if srvID == "" {
+		srvID = ctrl.host.LocalServerID()
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		err := ctrl.host.CallAgentRPCWithGeneration(ctx, localID, "worktree.remove", map[string]any{
+		err := ctrl.host.CallAgentRPCWithGeneration(ctx, srvID, "worktree.remove", map[string]any{
 			"worktree_path": wtPath,
 			"project_root":  projectRoot,
 			"force":         force,

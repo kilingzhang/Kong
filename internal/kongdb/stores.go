@@ -306,24 +306,27 @@ func upsertPairedDeviceTx(tx *sql.Tx, r PairedDeviceRow) error {
 	r.Kind = normalizePairedKind(r.Kind)
 	if r.Kind != "icloud" {
 		r.TokenPlaintext = ""
+	} else {
+		r.PairingDeviceKey = ""
 	}
 	_, err := tx.Exec(`
 		INSERT INTO paired_devices (
-			id, token_sha256, token_plaintext, kind, device_id, label,
+			id, token_sha256, token_plaintext, kind, device_id, pairing_device_key, label,
 			screen_view, desktop_control, authz_version, created_at_ms, last_seen_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			token_sha256 = excluded.token_sha256,
 			token_plaintext = excluded.token_plaintext,
 			kind = excluded.kind,
 			device_id = excluded.device_id,
+			pairing_device_key = excluded.pairing_device_key,
 			label = excluded.label,
 			screen_view = excluded.screen_view,
 			desktop_control = excluded.desktop_control,
 			authz_version = excluded.authz_version,
 			last_seen_at_ms = excluded.last_seen_at_ms
 	`,
-		r.ID, r.TokenSHA256, r.TokenPlaintext, r.Kind, r.DeviceID, r.Label,
+		r.ID, r.TokenSHA256, r.TokenPlaintext, r.Kind, r.DeviceID, r.PairingDeviceKey, r.Label,
 		boolToInt(r.ScreenView), boolToInt(r.DesktopControl), r.AuthzVersion,
 		r.CreatedAtMs, r.LastSeenAtMs,
 	)
@@ -335,7 +338,7 @@ func (db *DB) ListPairedDevices() ([]PairedDeviceRow, error) {
 		return nil, errors.New("kongdb: nil database handle")
 	}
 	rows, err := db.core.sqlDB.Query(`
-		SELECT id, token_sha256, token_plaintext, kind, device_id, label,
+		SELECT id, token_sha256, token_plaintext, kind, device_id, pairing_device_key, label,
 		       screen_view, desktop_control, authz_version, created_at_ms, last_seen_at_ms
 		FROM paired_devices
 		ORDER BY created_at_ms ASC, id ASC
@@ -350,7 +353,7 @@ func (db *DB) ListPairedDevices() ([]PairedDeviceRow, error) {
 		var r PairedDeviceRow
 		var sv, dc int
 		if err := rows.Scan(
-			&r.ID, &r.TokenSHA256, &r.TokenPlaintext, &r.Kind, &r.DeviceID, &r.Label,
+			&r.ID, &r.TokenSHA256, &r.TokenPlaintext, &r.Kind, &r.DeviceID, &r.PairingDeviceKey, &r.Label,
 			&sv, &dc, &r.AuthzVersion, &r.CreatedAtMs, &r.LastSeenAtMs,
 		); err != nil {
 			return nil, err

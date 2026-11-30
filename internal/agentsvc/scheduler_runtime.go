@@ -351,6 +351,7 @@ func (s *Service) releaseTurnSlot(sessionID string) {
 	s.sched.schedMu.Lock()
 	delete(s.sched.turnActiveBySess, sessionID)
 	s.sched.schedMu.Unlock()
+	s.rescheduleAutoArchive()
 }
 
 func (s *Service) releaseTurnSlotIfEpoch(sessionID string, epoch uint64) {
@@ -359,6 +360,7 @@ func (s *Service) releaseTurnSlotIfEpoch(sessionID string, epoch uint64) {
 		delete(s.sched.turnActiveBySess, sessionID)
 	}
 	s.sched.schedMu.Unlock()
+	s.rescheduleAutoArchive()
 }
 
 func (s *Service) clearTurnSlotState(sessionID string) {

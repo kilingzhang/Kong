@@ -41,6 +41,22 @@ func TestMaskAnsweredUserInputRedactsSecret(t *testing.T) {
 	}
 }
 
+func TestScanArtideckSkillAlias(t *testing.T) {
+	const route = "artideck:route"
+	skills := []agentproto.SkillMeta{
+		{Name: "artideck:artifacts", Enabled: true},
+		{Name: "artideck:using-adeck", Enabled: true},
+		{Name: "artideck:using-ryugi", Enabled: true},
+	}
+	if tokens := ScanSkillTokens("$artideck", skills); len(tokens) != 0 {
+		t.Fatalf("$artideck resolved without a route skill: %+v", tokens)
+	}
+	skills = append(skills, agentproto.SkillMeta{Name: route, Enabled: true})
+	if tokens := ScanSkillTokens("$artideck", skills); len(tokens) != 1 || tokens[0].Name != route {
+		t.Fatalf("$artideck resolved to %+v, want %s", tokens, route)
+	}
+}
+
 func TestScanSkillTokensAndSummarizeTurnError(t *testing.T) {
 	tokens := ScanSkillTokens("run $artideck:plan please", []agentproto.SkillMeta{
 		{Name: "artideck:plan", Enabled: true, Description: "Plan steps"},

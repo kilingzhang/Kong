@@ -68,7 +68,7 @@ func (g *Manager) SyncRemoteHostsFromLocalServer() {
 			})
 		}
 		var meshOut kongrpc.MeshNodesListOutput
-		if _, err := g.CallServerNode(ctx, LocalServerID, "mesh.Nodes.list", kongrpc.MeshNodesListInput{StatusOnly: true}, &meshOut); err == nil && len(meshOut.Nodes) > 0 {
+		if _, err := g.CallServerNode(ctx, LocalServerID, "mesh.nodes.list", kongrpc.MeshNodesListInput{StatusOnly: true}, &meshOut); err == nil && len(meshOut.Nodes) > 0 {
 			g.host.PostHubUIUpdate(func() {
 				g.ApplyMeshNodesSnapshot(meshOut.Nodes)
 				g.host.InvalidateAllWindows()
@@ -77,7 +77,7 @@ func (g *Manager) SyncRemoteHostsFromLocalServer() {
 	}()
 }
 
-// applyMeshNodesSnapshot ingests peer summaries from mesh.Nodes.list or
+// applyMeshNodesSnapshot ingests peer summaries from mesh.nodes.list or
 // mesh_nodes_changed events and refreshes remote session indices.
 func (g *Manager) ApplyMeshNodesSnapshot(nodes []kongrpc.MeshNodeSummary) {
 	g.ApplyMeshNodesSnapshotWithOptions(nodes, false)

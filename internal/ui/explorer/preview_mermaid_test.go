@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/ui/kit"
 )
 
@@ -214,5 +216,49 @@ func TestMermaidRenderCacheHits(t *testing.T) {
 	r2 := renderMermaidSVG(nil, code, false, pal, "", "")
 	if r1 == nil || r1.SVG == nil || r1 != r2 {
 		t.Fatalf("expected cached pointer reuse, got r1=%p r2=%p", r1, r2)
+	}
+}
+
+func TestMermaidCardRestoresDiagramAfterSourceView(t *testing.T) {
+	ex, host := newTestController()
+	const source = "```mermaid\ngraph LR\n A[Alpha] --> B[Beta]\n```"
+	opts := &markdown.Options{
+		Code: map[string]func(*ui.Context, *markdown.CodeBlockView){
+			"mermaid": func(c *ui.Context, b *markdown.CodeBlockView) {
+				ex.RenderMermaidBlock(c, kit.Colors(c.Theme().Dark), b)
+			},
+		},
+	}
+	shown := true
+	tt := ui.NewTester(func(c *ui.Context) {
+		if shown {
+			markdown.View(c, source, opts)
+		}
+	}, 800, 550)
+	const diagram = "Mermaid · Flowchart"
+	tt.Frame()
+	if _, ok := tt.Find(diagram); !ok {
+		t.Fatalf("diagram did not render: %v", tt.Texts())
+	}
+	if err := tt.Click(host.Msg().FilePreviewModeSource()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find(diagram); ok || !tt.HasText("A[Alpha]") {
+		t.Fatalf("the source view still showed the diagram or lost its text: %v", tt.Texts())
+	}
+	if err := tt.Click(host.Msg().FilePreviewModeRendered()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find(diagram); !ok {
+		t.Fatal("switching back did not restore the diagram")
+	}
+	shown = false
+	tt.Frame()
+	shown = true
+	tt.Frame()
+	if _, ok := tt.Find(diagram); !ok {
+		t.Fatal("reopening the card did not render the diagram")
 	}
 }

@@ -460,6 +460,7 @@ func (h *workspaceHost) RenderOrchestratorPaneBlock(c *ui.Context, t *ui.Theme, 
 	h.a.orchestrator().RenderPaneBlock(c, h.a.orchestratorPaneArgs(c, t, p, blk))
 }
 
+func (h *workspaceHost) CreationModeEnabled() bool        { return h.a.creationModeEnabled() }
 func (h *workspaceHost) CreationVirtualProjectID() string { return creationui.VirtualProjectID }
 func (h *workspaceHost) CreationHeaderState(creationW float32, showActions, isSingleInLayer bool) (any, bool) {
 	hl := creationui.ComputeHeaderLayout(creationW, showActions, isSingleInLayer, h.a.creation.EffectiveStatus().PendingReady)

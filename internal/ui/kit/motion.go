@@ -185,19 +185,32 @@ func AdaptiveDialogScrimAlpha(dark bool) float32 {
 	return 0.30
 }
 
-// applyInteractivePressScale gives pressable buttons and rows crisp Apple-style
+// ApplyInteractivePressScale gives pressable buttons and rows crisp Apple-style
 // tactile compression on pointer-down and a damped spring recovery on release
 // across BOTH macOS desktop and touch viewports, while keeping zero map lookups,
 // zero transform overhead, and zero animation frames at rest.
 func ApplyInteractivePressScale(c *ui.Context, el ui.Element, desktopScale, touchScale float32, disableMotion bool) {
+	ApplyInteractivePressScaleTarget(c, el, el, desktopScale, touchScale, disableMotion)
+}
+
+// ApplyInteractivePressScaleTarget drives press-scale animation from pressEl's
+// pressed state while applying the Scale transform to visualEl, keeping pressEl's
+// hit-test bounds unscaled so edge taps never miss on pointer-up.
+// When pressEl and visualEl are the same element on touch viewports, scaling is
+// skipped because shrinking the clickable node itself invalidates MyGo's
+// pointer-up hit test on rim taps and aimTouch near-miss landings.
+func ApplyInteractivePressScaleTarget(c *ui.Context, pressEl, visualEl ui.Element, desktopScale, touchScale float32, disableMotion bool) {
 	if c == nil || disableMotion || MotionContextDisabled(c) {
 		return
 	}
-	pressed := el.Pressed()
+	id := pressEl.ID()
+	if id == visualEl.ID() && UsesTouchControls(c) {
+		return
+	}
+	pressed := pressEl.Pressed()
 	active := ui.Local(c.Root(), touchPressActiveKey{}, func() map[uint64]struct{} {
 		return nil
 	})
-	id := el.ID()
 	if !pressed {
 		if len(*active) == 0 {
 			return
@@ -225,16 +238,90 @@ func ApplyInteractivePressScale(c *ui.Context, el ui.Element, desktopScale, touc
 		if !wasActive {
 			// Seed at rest (1.0) so pointer-down eases smoothly instead of
 			// snapping on the first AnimateTo call.
-			el.Jump("touch-press-scale", 1)
+			pressEl.Jump("touch-press-scale", 1)
 		}
 		target = pressedScale
 		anim = MotionPressDownAnim(mode)
 	}
-	sc := el.AnimateTo("touch-press-scale", target, anim)
+	sc := pressEl.AnimateTo("touch-press-scale", target, anim)
 	if sc < 0.9995 || sc > 1.0005 {
-		el.Scale(sc, sc)
+		visualEl.Scale(sc, sc)
 	} else if !pressed {
 		delete(*active, id)
+	}
+}
+
+type touchClickSlopState struct {
+	pressed          bool
+	pendingSlopClick bool
+}
+
+// BindTouchClick attaches onClick to a non-scrollable button with touch tap
+// stabilization: on touch viewports it keeps presses alive past MyGo's 8pt
+// touchSlop (which otherwise cancels presses into a no-op pan over fixed bars)
+// and accepts releases within an 18pt UIKit-style margin around the button,
+// while still letting ancestor Draggables cancel the press cleanly.
+// Do not use on buttons inside vertical/horizontal scroll containers or buttons
+// that rely on LongPressed/Menu.
+func BindTouchClick(c *ui.Context, btn ui.Element, onClick func()) {
+	BindTouchClickEnabled(c, btn, true, onClick)
+}
+
+// BindTouchClickEnabled is BindTouchClick gated by enabled.
+func BindTouchClickEnabled(c *ui.Context, btn ui.Element, enabled bool, onClick func()) {
+	if onClick == nil {
+		return
+	}
+	if !enabled || !UsesTouchControls(c) {
+		btn.OnClick(onClick)
+		return
+	}
+	const releaseSlop = float32(18)
+	slop := ui.Local(btn, "touch-click-slop", func() touchClickSlopState { return touchClickSlopState{} })
+	_, _, pressedNow := btn.PressedPointer()
+	b := btn.LayoutBounds()
+	bw, bh := b.W, b.H
+	btn.HandleInput(func(ev ui.InputEvent) bool {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			if ev.Button != 0 {
+				return false
+			}
+			slop.pressed = true
+			slop.pendingSlopClick = false
+			return true
+		case ui.InputPointerMove:
+			return slop.pressed
+		case ui.InputPointerUp:
+			if ev.Button != 0 {
+				return false
+			}
+			wasPressed := slop.pressed
+			slop.pressed = false
+			// Real PointerUp always clears rt.buttons (ev.Pressure == 0),
+			// whereas touch.cancelPress() from an ancestor Draggable or
+			// long-press fires while the finger is still down (ev.Pressure > 0).
+			if wasPressed && !ev.Canceled && ev.Pressure == 0 && bw > 0 && bh > 0 {
+				inside := ev.X >= 0 && ev.X <= bw && ev.Y >= 0 && ev.Y <= bh
+				withinSlop := ev.X >= -releaseSlop && ev.X <= bw+releaseSlop && ev.Y >= -releaseSlop && ev.Y <= bh+releaseSlop
+				if !inside && withinSlop {
+					slop.pendingSlopClick = true
+				}
+			}
+			return wasPressed
+		default:
+			return false
+		}
+	})
+	btn.OnClick(func() {
+		slop.pendingSlopClick = false
+		onClick()
+	})
+	if !pressedNow && slop.pendingSlopClick {
+		slop.pendingSlopClick = false
+		if !btn.Clicked() {
+			onClick()
+		}
 	}
 }
 

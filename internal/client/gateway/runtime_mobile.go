@@ -62,6 +62,7 @@ func (g *Manager) StartOrUpdateMobileHostConnector(manualRetry bool) {
 		return
 	}
 
+	clientLabel := g.RemoteClientLabelLookup()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		gw, ok := ResolveSelectedBootstrapGateway(ctx, store, g.host.FetchCloudMeshPeerHosts)
@@ -113,7 +114,7 @@ func (g *Manager) StartOrUpdateMobileHostConnector(manualRetry bool) {
 			Source:   gw.Source,
 			LocalNet: g.MobileLocalNetSnapshot,
 			DialEndpoint: func(dCtx context.Context, _, ep string) (*mobileConnectedSession, error) {
-				return g.DialMobileBootstrapEndpoint(dCtx, ep, store, gw, &hc)
+				return g.DialMobileBootstrapEndpoint(dCtx, ep, store, gw, &hc, clientLabel)
 			},
 			CloseConn: func(s *mobileConnectedSession) {
 				if s != nil && s.cli != nil {
@@ -233,6 +234,7 @@ func (g *Manager) DialMobileBootstrapEndpoint(
 	store *BootstrapGatewayStore,
 	gw BootstrapGateway,
 	hcPtr **meshconn.HostConnector[*mobileConnectedSession],
+	clientLabel func(context.Context) string,
 ) (*mobileConnectedSession, error) {
 	curGW := gw
 	for _, item := range store.List() {
@@ -256,6 +258,11 @@ func (g *Manager) DialMobileBootstrapEndpoint(
 	knownRev := g.rt.LocalAgentIndex.Revision
 	g.rt.Mu.RUnlock()
 	knownInst := strings.TrimSpace(g.srv.Status.InstanceID)
+	var device *kongproto.PairingDeviceProof
+	if curGW.Source != "icloud" {
+		// A legacy manual token can be associated with this app when it reconnects.
+		device, _ = PairingDeviceProof(kongproto.PairingProofConnection, rec.Token)
+	}
 	var dialedCli atomic.Pointer[kongrpc.Client]
 	cli, err := kongrpc.ConnectControl(dCtx, kongrpc.ClientOptions{
 		Endpoint:        ep,
@@ -264,7 +271,8 @@ func (g *Manager) DialMobileBootstrapEndpoint(
 		TLSFingerprint:  rec.TLSFingerprint,
 		IrohRelayURL:    rec.IrohRelayURL,
 		IrohDirectAddrs: slices.Clone(rec.IrohDirectAddrs),
-		ClientLabel:     g.RemoteClientLabel(),
+		ClientLabel:     clientLabel(dCtx),
+		PairingDevice:   device,
 		AgentIndexDelta: true,
 		Bootstrap: kongrpc.ClientBootstrapOptions{
 			OmitArchived:       true,

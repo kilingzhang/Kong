@@ -36,10 +36,18 @@ func ItemKey(it *RenderItem) string {
 	return it.UIKey
 }
 
+type turnErrorDismissal struct {
+	message string
+	turnID  string
+}
+
 // SetTurnError updates the turn error banner message and optional metadata on sv.
 func (sv *SessionCore) SetTurnError(msg, resetAt, actionURL string) {
 	if sv == nil {
 		return
+	}
+	if msg != "" && sv.dismissedTurnError.message != msg {
+		sv.dismissedTurnError = turnErrorDismissal{}
 	}
 	sv.TurnError = msg
 	sv.TurnErrorResetAt = strings.TrimSpace(resetAt)
@@ -51,9 +59,23 @@ func (sv *SessionCore) ClearTurnError() {
 	if sv == nil {
 		return
 	}
-	sv.TurnError = ""
-	sv.TurnErrorResetAt = ""
-	sv.TurnErrorActionURL = ""
+	sv.SetTurnError("", "", "")
+	sv.dismissedTurnError = turnErrorDismissal{}
+}
+
+// HasVisibleTurnError reports whether to show the current turn error as a banner.
+func (sv *SessionCore) HasVisibleTurnError() bool {
+	if sv == nil || sv.TurnError == "" {
+		return false
+	}
+	dismissed := sv.dismissedTurnError
+	return dismissed.message != sv.TurnError ||
+		(dismissed.turnID != "" && sv.LatestTurnID != "" && dismissed.turnID != sv.LatestTurnID)
+}
+
+// DismissTurnError hides the banner while retaining the underlying failure.
+func (sv *SessionCore) DismissTurnError() {
+	sv.dismissedTurnError = turnErrorDismissal{message: sv.TurnError, turnID: sv.LatestTurnID}
 }
 
 // IndexRenderItem registers it in sv's ID and (turnID, ID) lookup maps.
@@ -417,6 +439,12 @@ func buildSkillLookup(skills []agentproto.SkillMeta) map[string]agentproto.Skill
 		if _, exists := byName[extID]; exists {
 			continue
 		}
+		if extID == agentproto.ArtideckPluginID {
+			if route, ok := byName[extID+":route"]; ok {
+				byName[extID] = route
+			}
+			continue
+		}
 		if primary, ok := primaryExtensionSkill(extID, byExt[extID]); ok {
 			byName[extID] = primary
 		}
@@ -476,7 +504,7 @@ func primaryExtensionSkill(extID string, extSkills []agentproto.SkillMeta) (agen
 	wantUsing := "using-" + extID
 	for _, sk := range extSkills {
 		base := strings.ToLower(SkillBaseName(sk, extID))
-		if base == extID || base == wantUsing || (extID == "artideck" && base == "using-ryugi") {
+		if base == extID || base == wantUsing {
 			return sk, true
 		}
 	}

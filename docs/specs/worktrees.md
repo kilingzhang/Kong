@@ -24,6 +24,9 @@
 
 ## 3. Hard Invariants & Non-Goals
 
-- **Never silently discard uncommitted user edits**: Automatic archive/PR cleanup, orphan recovery, and cancellation rollback check dirty-tree status first and refuse unforced deletion when uncommitted changes exist.
+- **Busy sessions**: Switching a session's worktree, guarding a checkout, or removing a worktree uses the same rule as the sidebar: a running turn, a running background task, or a pending background wakeup. The protected directory is the checkout that work actually uses—worktree lease, explicit worktree path, or project root—and a running provider keeps protecting the directory it is executing in until a handoff takes effect. A busy session protects its own checkout, not other checkouts used by its parent or children.
+- **Owned worktree removal**: Archiving or deleting the last known occupant sends worktree removal to the server that owns the session, never unconditionally to the local server. Automatic cleanup resolves nested project roots to their real checkout and skips a worktree that still has occupants; every removal re-checks active work, and `force` is permission to discard configured untracked or ignored files, not permission to interrupt active work.
+- **Workspace-change coherence**: Rebinding a session to a different checkout updates its worktree path and lease together, so the next turn cannot drift back to the previous lease; unsaved user edits are still checked before any destructive change.
+- **Never silently discard uncommitted user edits**: Automatic archive/PR cleanup, orphan recovery, and cancellation rollback check dirty-tree status first and refuse unforced deletion when uncommitted changes exist. Ordinary commits and pushes remain available while a checkout is busy; only operations that switch or refresh the checkout wait.
 - **Event-driven branch and PR sync**: Branch and PR status refresh only on explicit Git actions, turn boundaries, window focus, or lightweight active-session `.git/worktrees/<name>/HEAD` file watches (suspended when hidden or idle; 0 background `git` polling loops).
 - **Non-Goals**: No non-Git VCS abstraction layer (`jj`, `hg`, `svn`).

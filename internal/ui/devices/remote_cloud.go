@@ -9,7 +9,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -19,7 +21,10 @@ import (
 func (d *Controller) SubmitPINPairing() {
 	st := &d.RemoteHosts
 	store := d.host.RemoteHostStore()
-	if store == nil || st.PinCloud.PinModalSaving || len(st.PinCloud.PinModalTarget.Endpoints) == 0 {
+	desktop := d.host.IsDesktopPlatform()
+	mobileStore := d.host.BootstrapStore()
+	if st.PinCloud.PinModalSaving || len(st.PinCloud.PinModalTarget.Endpoints) == 0 ||
+		(desktop && store == nil) || (!desktop && mobileStore == nil) {
 		return
 	}
 	digits := strings.TrimSpace(strings.ReplaceAll(st.PinCloud.PinModalInput, " ", ""))
@@ -30,22 +35,33 @@ func (d *Controller) SubmitPINPairing() {
 	st.PinCloud.PinModalErr = ""
 	d.host.InvalidateAllWindows()
 	target := st.PinCloud.PinModalTarget
-	label := d.host.RemoteClientLabel()
 	source := strings.ToLower(strings.TrimSpace(target.Source))
 	registryManaged := source == "lan"
+	clientLabel := d.host.RemoteClientLabelLookup()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		out, err := store.PairHost(ctx, kongproto.HostsPairInput{
-			Endpoint:            target.Endpoints[0],
-			TLSFingerprint:      target.TLSFingerprint,
-			PIN:                 digits,
-			Label:               label,
-			HostID:              target.HostID,
-			Source:              source,
-			TransportSelections: nil,
-			RegistryManaged:     registryManaged,
-		})
+		proof, err := gateway.PairingDeviceProof(kongproto.PairingProofExchange, digits)
+		var out kongproto.HostsPutOutput
+		var gwID string
+		if err == nil && !desktop {
+			var rec kongproto.HostRecord
+			rec, err = kongrpc.ExchangePairingPIN(ctx, target.Endpoints[0], target.TLSFingerprint, digits, clientLabel(ctx), proof)
+			if err == nil {
+				gwID, err = saveMobilePairedGateway(mobileStore, rec)
+			}
+		} else if err == nil {
+			out, err = store.PairHost(ctx, kongproto.HostsPairInput{
+				Endpoint:        target.Endpoints[0],
+				TLSFingerprint:  target.TLSFingerprint,
+				PIN:             digits,
+				Label:           clientLabel(ctx),
+				Device:          proof,
+				HostID:          target.HostID,
+				Source:          source,
+				RegistryManaged: registryManaged,
+			})
+		}
 		d.host.RunHubUIUpdate(func() {
 			st.PinCloud.PinModalSaving = false
 			if err != nil {
@@ -57,7 +73,11 @@ func (d *Controller) SubmitPINPairing() {
 			st.PinCloud.PinModalInput = ""
 			st.PinCloud.PinModalErr = ""
 			d.removeDiscoveredHost(target)
-			d.host.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
+			if desktop {
+				d.host.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
+			} else {
+				d.host.SwitchIngressGatewayAsync(gwID)
+			}
 		})
 	}()
 }

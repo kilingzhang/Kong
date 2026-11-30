@@ -35,7 +35,7 @@ const (
 	RPKindSideChat      = "side-chat"
 	RPKindWire          = "wire-inspector"
 
-	MainWindowMinWidth        = 480
+	MainWindowMinWidth        = 360
 	MainWindowAutoResizeFloor = 900
 	SidebarWidthRatioMax      = 0.30
 	SidebarWidthFloor         = 200
@@ -329,6 +329,7 @@ type Host interface {
 	FormatSubagentSessionTitle(sess agentproto.Session) string
 	SubagentProviderIcon(sess agentproto.Session) kit.IconRef
 
+	CreationModeEnabled() bool
 	CreationVirtualProjectID() string
 	CreationHeaderState(creationW float32, showActions, isSingleInLayer bool) (layout any, showStatusPill bool)
 	RenderCreationHeaderStatusPill(c *ui.Context, opts CreationHeaderStatusPillOpts)

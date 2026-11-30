@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -202,6 +203,7 @@ func (m *ExtensionManager) isolatedExtensionEnv(id, bundleDir, nodeBin, sessionI
 		set("AI_AGENT", "Kong")
 		set("KONG_ARTIDECK_WRAPPER_ACTIVE", "1")
 		set("RYUGI_ARTIFACTS_VERSION", artideckBundleRuntimeVersion(bundleDir))
+		set("RYUGI_DAEMON_BIN", artideckDaemonBin(bundleDir))
 		if hookHelper := filepath.Join(m.cfg.StateDir, "bin", extArtideckHookHelperName); fileExists(hookHelper) {
 			set("RYUGI_HOOK_BIN", hookHelper)
 			set("RYUGI_PLUGIN_ROOT", bundleDir)
@@ -217,7 +219,13 @@ func (m *ExtensionManager) isolatedExtensionEnv(id, bundleDir, nodeBin, sessionI
 	set("KONG_EXT_OPEN_MODE", openMode)
 	set("KONG_STATE_DIR", m.cfg.StateDir)
 	set("KONG_SERVER_SOCK", m.cfg.SocketPath)
-	set("KONG_SESSION_ID", sessionID)
+	if sessionID == "" {
+		env = slices.DeleteFunc(env, func(entry string) bool {
+			return strings.HasPrefix(entry, "KONG_SESSION_ID=")
+		})
+	} else {
+		set("KONG_SESSION_ID", sessionID)
+	}
 	set("KONG_PROJECT_ROOT", projectRoot)
 	return env
 }

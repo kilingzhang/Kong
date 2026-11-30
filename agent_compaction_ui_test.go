@@ -1,10 +1,16 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
-	"kong/internal/agentproto"
+	"context"
+	"encoding/json"
 	"math"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentproto"
+	chat "kong/internal/ui/chat"
 )
 
 func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
@@ -160,6 +166,88 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 		t.Fatalf("expected zh-Hans and en notices to share the same midline center: zhCenter=%.1f enCenter=%.1f",
 			doneNode.X+doneNode.W/2, doneEN.X+doneEN.W/2)
 	}
+}
+
+func TestAgentCompactionDismissesStalePrompt(t *testing.T) {
+	a := newApp()
+	gw := newFakeGateway("host:compaction")
+	gw.Handle("agent.session.compact", func(context.Context, string, json.RawMessage) (any, error) {
+		return nil, nil
+	})
+	a.setTestGateway(gw)
+	a.prefs.Interface.Language = "en"
+
+	const model = "claude-sonnet-4-6"
+	a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
+		Installed: true,
+		Probed:    true,
+		Models:    []agentproto.ModelOption{{ID: model}},
+	})
+	project := agentproto.Project{ID: "proj-stale-compact", Name: "demo", RootPath: t.TempDir()}
+	sess := agentproto.Session{
+		ID: "sess-stale-compact", ProjectID: project.ID, Title: "Stale compaction", Status: "idle",
+		UpdatedAt:     time.Now().Add(-2 * time.Hour).UnixMilli(),
+		UserSelection: agentproto.NewUserSelectionProfile(agentproto.EngineClaude, model, "", ""),
+	}
+	ctrl := a.chatCtrl()
+	ctrl.ApplyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{project}, Sessions: []agentproto.Session{sess}, Revision: 1})
+	ctrl.State.EnsureSessionView(sess.ID).Hydration.Hydrated = true
+	ctrl.BindActivePaneToSession(sess.ID)
+	emit := func(ev agentproto.SessionEvent) {
+		ev.SessionID = sess.ID
+		ctrl.ApplyAgentSessionEvent(ev)
+	}
+	updateTokens := func(current, lastInput int64) {
+		emit(agentproto.SessionEvent{Type: "token_usage_updated", TokenUsage: &agentproto.TokenUsageSnapshot{
+			InputTokens: 53_700_000, LastTurnTotalTokens: current, LastInputTokens: lastInput,
+		}})
+	}
+	updateTokens(204_000, 203_000)
+
+	tt := newTester(t, a)
+	tx := a.msg()
+	assertPrompt := func(stage string, visible bool) {
+		t.Helper()
+		tt.Frame()
+		if got := tt.HasText(tx.ClaudeBannerCompactAction()); got != visible {
+			t.Fatalf("%s: stale compaction prompt visible = %v, want %v; texts=%v", stage, got, visible, tt.Texts())
+		}
+	}
+	assertPrompt("stale large context", true)
+
+	emit(agentproto.SessionEvent{
+		Type: "item_started", TurnID: "auto-turn", ItemID: "auto-compact", Status: "running",
+		Item: &agentproto.TurnItem{ID: "auto-compact", Kind: "compaction", Status: "running"},
+	})
+	assertPrompt("automatic compaction started", false)
+	emit(agentproto.SessionEvent{
+		Type: "item_completed", TurnID: "auto-turn", ItemID: "auto-compact", Status: "completed",
+		Item: &agentproto.TurnItem{ID: "auto-compact", Kind: "compaction", Status: "completed", CompactedFromTokens: 204_000, CompactedToTokens: 21_700},
+	})
+	assertPrompt("automatic compaction completed before token update", false)
+	updateTokens(21_700, 0)
+
+	emit(agentproto.SessionEvent{Type: "item_completed", TurnID: "next-turn", ItemID: "next-prompt", Status: "user", Text: "Continue"})
+	assertPrompt("small context with large cumulative usage", false)
+	updateTokens(210_000, 0)
+	assertPrompt("new turn with stale large context", true)
+
+	click(t, tt, tx.AgentComposerPlaceholder())
+	tt.Type("/compact")
+	tt.Key(0, ui.KeyEnter)
+	if got := gw.CallCount("agent.session.compact"); got != 1 {
+		t.Fatalf("/compact sent %d compaction requests, want 1; texts=%v", got, tt.Texts())
+	}
+	assertPrompt("manual compaction requested before provider events", false)
+
+	ctrl.ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+		Session:    sess,
+		TokenUsage: &agentproto.TokenUsageSnapshot{LastTurnTotalTokens: 210_000, LastInputTokens: 210_000},
+		Turns: []agentproto.HydrateTurn{{TurnID: "manual-turn", Status: "completed", Items: []agentproto.TurnItem{
+			{ID: "manual-prompt", Kind: "user", Text: "/compact"},
+		}}},
+	}, true, false)
+	assertPrompt("reopened session with a recorded compact command", false)
 }
 
 func TestGroupAgentTurnSegmentsPreservesCommentaryPromotionBeforeCompaction(t *testing.T) {

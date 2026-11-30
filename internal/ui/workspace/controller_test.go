@@ -11,6 +11,7 @@ import (
 type fakeWorkspaceHost struct {
 	Host
 
+	viewport        kit.ViewportProfile
 	layout          *kit.WorkspaceLayout
 	sessions        map[string]agentproto.Session
 	projects        map[string]agentproto.Project
@@ -30,6 +31,7 @@ func newFakeWorkspaceHost() *fakeWorkspaceHost {
 	}
 }
 
+func (h *fakeWorkspaceHost) Viewport() kit.ViewportProfile     { return h.viewport }
 func (h *fakeWorkspaceHost) Layout() *kit.WorkspaceLayout      { return h.layout }
 func (h *fakeWorkspaceHost) SetLayout(wl *kit.WorkspaceLayout) { h.layout = wl }
 func (h *fakeWorkspaceHost) Msg() locales.Messages             { return locales.In("en") }
@@ -195,7 +197,7 @@ func TestPhoneSessionRootNavigationState(t *testing.T) {
 	ctrl := New(host)
 	nonDesktop := false
 	ctrl.NavB.PlatformDesktopOverride = &nonDesktop
-	ctrl.NavA.PhoneWorkspace = true
+	host.viewport.PhoneLayout = true
 	ctrl.NavA.PhoneOnSessionList = true
 	ctrl.NavA.CompactSidebarOpen = true
 

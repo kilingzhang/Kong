@@ -713,6 +713,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{})
 	tt.Frame()
 
+	// The live work disclosure belongs to the minimal timeline.
+	a.prefs.Developer.MinimalStream = true
 	sv.ActiveTurnID = "td-live"
 	sv.Items = append(sv.Items,
 		&chat.AgentRenderItem{ID: "lr1", TurnID: "td-live", Kind: "thought", Completed: false, Status: "running", ThoughtSummary: "Inspecting live stream downward anchor"},

@@ -19,6 +19,13 @@ const (
 type mermaidCardState struct {
 	showSource bool
 	cardHandle ui.Handle
+	raster     mermaidCardRaster
+}
+
+type mermaidCardRaster struct {
+	source        *mermaidRendered
+	width, height int
+	bitmap        *ui.Bitmap
 }
 
 type (
@@ -61,6 +68,7 @@ type mermaidDiagramBodyOpts struct {
 	previewTitle string
 	availW       float32
 	openLightbox func()
+	raster       *mermaidCardRaster
 }
 
 func (ex *Controller) renderMermaidDiagramBody(c *ui.Context, res *mermaidRendered, opts mermaidDiagramBodyOpts) {
@@ -83,7 +91,14 @@ func (ex *Controller) renderMermaidDiagramBody(c *ui.Context, res *mermaidRender
 	diagramSource := func(dispW, dispH float32) ui.ImageSource {
 		pw := max(1, min(4096, int(math.Round(float64(dispW*rasterScale)))))
 		ph := max(1, min(4096, int(math.Round(float64(dispH*rasterScale)))))
+		raster := opts.raster
+		if raster != nil && raster.source == res && raster.width == pw && raster.height == ph {
+			return raster.bitmap
+		}
 		if bm := res.RasterizedBitmap(pw, ph); bm != nil {
+			if raster != nil {
+				*raster = mermaidCardRaster{source: res, width: pw, height: ph, bitmap: bm}
+			}
 			return bm
 		}
 		return res.SVG
@@ -178,8 +193,10 @@ func (ex *Controller) renderMermaidBlock(c *ui.Context, p kit.Palette, b *markdo
 	card := ui.Column(c.Key(keyPrefix)).FillWidth().Radius(10).
 		Background(diagramBg).Border(0.5, p.Border).Clip()
 	st := ui.Local(card, "mermaid-card-state", func() mermaidCardState { return mermaidCardState{} })
+	var raster *mermaidCardRaster
 	if st != nil {
 		card.Bind(&st.cardHandle)
+		raster = &st.raster
 	}
 	showSource := st != nil && st.showSource
 	lastW := ui.Local(c.Root(), "mermaid-last-avail-w", func() float32 { return 0 })
@@ -246,13 +263,14 @@ func (ex *Controller) renderMermaidBlock(c *ui.Context, p kit.Palette, b *markdo
 		ui.Box(c).FillWidth().Height(0.5).Background(p.Border)
 
 		if showSource {
+			st.raster = mermaidCardRaster{}
 			ui.Column(c.Key(keyPrefix + "-src")).FillWidth().Background(p.SurfaceSubtle).Children(func() {
 				b.Body(c)
 			})
 			return
 		}
 		ex.renderMermaidDiagramBody(c, res, mermaidDiagramBodyOpts{
-			keyPrefix: keyPrefix, previewTitle: previewTitle, availW: availW, openLightbox: openLightbox,
+			keyPrefix: keyPrefix, previewTitle: previewTitle, availW: availW, openLightbox: openLightbox, raster: raster,
 		})
 	})
 }

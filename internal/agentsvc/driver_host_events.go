@@ -41,7 +41,6 @@ func (s *Service) OnCodexDaemonExited(errMsg, stderrTail string, cleanExit bool)
 	s.clearCachedCodexModels()
 	s.resetThreadToolConfigs()
 	s.clearAllSharedMCPAttachments()
-	s.cancelAllPendingRequests("cancelled")
 	s.invalidateSkillsCache()
 
 	if strings.TrimSpace(errMsg) == "" {
@@ -57,7 +56,14 @@ func (s *Service) OnCodexDaemonExited(errMsg, stderrTail string, cleanExit bool)
 	}
 	s.diagEvent("agent", "appserver.exit", exitFields)
 
-	snap, failed := s.store.FailRunningSessions(errMsg)
+	targetIDs := s.codexWorkSessionIDs(time.Now())
+	targetSet := make(map[string]struct{}, len(targetIDs))
+	for _, id := range targetIDs {
+		targetSet[id] = struct{}{}
+	}
+	s.cancelPendingRequestsForSessionSet(targetSet, "cancelled")
+
+	snap, failed := s.store.FailSessions(targetIDs, errMsg)
 	for _, sess := range failed {
 		turnID := s.activeTurn(sess.ID)
 		threadID := sess.ActiveNativeThreadID()
@@ -81,8 +87,8 @@ func (s *Service) OnCodexDaemonExited(errMsg, stderrTail string, cleanExit bool)
 			Status:    "failed",
 			Error:     errMsg,
 		})
+		s.resetRuntimeMapsForSession(sess.ID)
 	}
-	s.resetAllRuntimeMaps()
 	if len(failed) > 0 {
 		s.notifyIndexChanged(snap)
 	}
@@ -91,6 +97,32 @@ func (s *Service) OnCodexDaemonExited(errMsg, stderrTail string, cleanExit bool)
 			_ = s.failResourceProtection(r, "diagnosis_connection_closed", nil)
 		}
 	}
+}
+
+// codexWorkSessionIDs returns non-archived codex sessions that would lose work when the
+// shared codex app-server exits: running or starting turns, queued requests, and sessions
+// finishing background tasks or waiting on a post-task wakeup. Other engines stay untouched.
+func (s *Service) codexWorkSessionIDs(now time.Time) []string {
+	if s == nil || s.store == nil {
+		return nil
+	}
+	active := s.activeSessionIDs(now)
+	counts := s.pendingCountsBySession()
+	snap := s.store.Snapshot()
+	ids := make([]string, 0, 4)
+	for _, sess := range snap.Sessions {
+		if sess.ArchivedAt != nil || sess.ActiveEngine() != agentproto.EngineCodex {
+			continue
+		}
+		if sess.Status == "running" || s.isTurnActive(sess.ID) || counts[sess.ID].total > 0 {
+			ids = append(ids, sess.ID)
+			continue
+		}
+		if _, ok := active[sess.ID]; ok {
+			ids = append(ids, sess.ID)
+		}
+	}
+	return ids
 }
 
 // SteeredTurnMarkerInput configures local steer marker registration for server echo suppression.

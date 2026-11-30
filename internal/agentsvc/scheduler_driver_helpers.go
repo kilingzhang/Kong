@@ -28,6 +28,9 @@ func (s *Service) acquireManagedProviderSession(
 	toolsSig string,
 	existing *managedProviderSession,
 ) (*managedProviderSession, error) {
+	if err := s.CheckCreationPolicy(in.sess, in.proj); err != nil {
+		return nil, err
+	}
 	drv, sess, cwd, effProfile, effRuntime := in.drv, in.sess, in.cwd, in.effProfile, in.effRuntime
 	mcpEndpoint, mcpToken, visibleTools := in.mcpEndpoint, in.mcpToken, in.visibleTools
 	sessionID := sess.ID
@@ -36,10 +39,8 @@ func (s *Service) acquireManagedProviderSession(
 
 	openFreshOrResume := func(resumeID string) (*managedProviderSession, error) {
 		if existing != nil && existing.ps != nil {
-			if existing.ps.Alive() {
-				if guard, ok := existing.ps.(backgroundTaskGuardSession); ok && guard.HasRunningBackgroundTasks() {
-					return nil, errors.New("Claude is still running background agents or commands, and this model or setting change would end them. Wait for them to finish, or press Stop, then send the message again.")
-				}
+			if s.hasBackgroundWorkForSession(sessionID, time.Now()) {
+				return nil, errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
 			}
 			_ = existing.ps.Close()
 		}

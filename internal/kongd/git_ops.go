@@ -612,9 +612,8 @@ func mapWorktreesByBranch(ctx context.Context, root string) map[string]string {
 	return out
 }
 
-// GitCheckoutPR fetches a pull request ref and checks it out into a reused or new worktree
-// (or directly in the repo if CreateWorktree is false).
-func GitCheckoutPR(ctx context.Context, in kongrpc.FSGitCheckoutPRInput, wtMgr agentsvc.WorktreeManager) (kongrpc.FSGitCheckoutPROutput, error) {
+// checkoutPR checks the checkout it will actually refresh or switch, not the caller's starting directory.
+func (s *Server) checkoutPR(ctx context.Context, in kongrpc.FSGitCheckoutPRInput) (kongrpc.FSGitCheckoutPROutput, error) {
 	root, _, ok := findGitRepoRoot(ctx, in.Path)
 	if !ok {
 		return kongrpc.FSGitCheckoutPROutput{}, errors.New("not a git repository")
@@ -640,7 +639,10 @@ func GitCheckoutPR(ctx context.Context, in kongrpc.FSGitCheckoutPRInput, wtMgr a
 
 	// Reuse existing worktree if branch is already checked out in one.
 	wtByBranch := mapWorktreesByBranch(ctx, root)
-	if existingWT, exists := wtByBranch[branch]; exists && existingWT != "" {
+	if existingWT := wtByBranch[branch]; existingWT != "" {
+		if err := s.assertCheckoutIdle(ctx, existingWT); err != nil {
+			return kongrpc.FSGitCheckoutPROutput{}, err
+		}
 		refreshed, err := safeRefreshWorktreeToRef(ctx, existingWT, branch, remoteRef)
 		if err != nil {
 			return kongrpc.FSGitCheckoutPROutput{}, err
@@ -655,6 +657,9 @@ func GitCheckoutPR(ctx context.Context, in kongrpc.FSGitCheckoutPRInput, wtMgr a
 	}
 
 	if !in.CreateWorktree {
+		if err := s.assertCheckoutIdle(ctx, root); err != nil {
+			return kongrpc.FSGitCheckoutPROutput{}, err
+		}
 		if _, stderr, err := runGitWithTimeout(ctx, 20*time.Second, root, "", "checkout", "-B", branch, remoteRef); err != nil {
 			return kongrpc.FSGitCheckoutPROutput{}, fmt.Errorf("checkout PR #%d: %s", prNum, strings.TrimSpace(stderr))
 		}
@@ -665,8 +670,8 @@ func GitCheckoutPR(ctx context.Context, in kongrpc.FSGitCheckoutPRInput, wtMgr a
 		}, nil
 	}
 
-	if wtMgr != nil {
-		lease, err := wtMgr.Acquire(ctx, agentsvc.WorktreeAcquireOptions{
+	if s.agent != nil && s.agent.Worktrees() != nil {
+		lease, err := s.agent.Worktrees().Acquire(ctx, agentsvc.WorktreeAcquireOptions{
 			ProjectID:         strings.TrimSpace(in.ProjectID),
 			ProjectRoot:       root,
 			SessionID:         strings.TrimSpace(in.SessionID),

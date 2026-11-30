@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
@@ -41,12 +42,16 @@ func (r *Controller) pairRemoteDesktopPIN() {
 		}
 	}
 	stateDir := r.host.StateDir()
+	clientLabel := r.host.ClientLabelLookup()
 	r.host.InvalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		pairedRec, err := kongrpc.ExchangePairingPIN(ctx, endpoint, fingerprint, pin, r.host.ClientLabel())
-		var rec kongproto.HostRecord
+		proof, err := gateway.PairingDeviceProof(kongproto.PairingProofExchange, pin)
+		var pairedRec, rec kongproto.HostRecord
+		if err == nil {
+			pairedRec, err = kongrpc.ExchangePairingPIN(ctx, endpoint, fingerprint, pin, clientLabel(ctx), proof)
+		}
 		if err == nil {
 			rec = r.remoteHostRecord(recordID)
 			rec.Token = pairedRec.Token
@@ -74,7 +79,7 @@ func (r *Controller) pairRemoteDesktopPIN() {
 			st.phase = remoteDesktopConnecting
 		})
 		if err == nil {
-			go r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir)
+			go r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir, clientLabel)
 		}
 	}()
 }
@@ -95,12 +100,16 @@ func (r *Controller) pairRemoteDesktopCode() {
 	gen := st.gen
 	recordID := st.recordID
 	stateDir := r.host.StateDir()
+	clientLabel := r.host.ClientLabelLookup()
 	r.host.InvalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		pairedRec, err := kongrpc.ExchangePairingBundle(ctx, bundle, r.host.ClientLabel())
-		var rec kongproto.HostRecord
+		proof, err := gateway.PairingDeviceProof(kongproto.PairingProofExchange, bundle.Token)
+		var pairedRec, rec kongproto.HostRecord
+		if err == nil {
+			pairedRec, err = kongrpc.ExchangePairingBundle(ctx, bundle, clientLabel(ctx), proof)
+		}
 		if err == nil {
 			rec = r.remoteHostRecord(recordID)
 			rec.Token = pairedRec.Token
@@ -125,7 +134,7 @@ func (r *Controller) pairRemoteDesktopCode() {
 			st.phase = remoteDesktopConnecting
 		})
 		if err == nil {
-			go r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir)
+			go r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir, clientLabel)
 		}
 	}()
 }

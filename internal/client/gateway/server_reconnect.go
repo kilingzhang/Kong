@@ -267,7 +267,7 @@ func (g *Manager) PollServerStatus(gen uint64) {
 	if !g.host.IsTailscaleBusy() && !g.srv.Ops.Busy && g.srv.LastErr == "" {
 		// Healthy connected state relies on push events (server_settings_changed,
 		// network_changed, client_joined/left/changed) and WS keepalive; avoid
-		// periodic idle server.Status RPC polling.
+		// periodic idle server.status RPC polling.
 		return
 	}
 	seq := g.srv.PollSeq

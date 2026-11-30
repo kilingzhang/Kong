@@ -4,6 +4,7 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"kong/internal/agentproto"
 	"os"
 	"os/exec"
@@ -13,6 +14,27 @@ import (
 
 	"kong/internal/agentsvc"
 )
+
+func TestReleasePreservesCheckoutOnGitFailure(t *testing.T) {
+	path := t.TempDir()
+	lease := agentsvc.WorktreeLease{ID: "lease", Path: path, ProjectRoot: t.TempDir()}
+	gitError := errors.New("git removal refused")
+	manager := &Manager{
+		leases: map[string]agentsvc.WorktreeLease{lease.ID: lease},
+		runCmd: func(context.Context, string, string, ...string) ([]byte, error) {
+			return nil, gitError
+		},
+	}
+	if err := manager.Release(context.Background(), lease.ID, true); !errors.Is(err, gitError) {
+		t.Fatalf("release failure: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("checkout removed after Git failure: %v", err)
+	}
+	if _, ok := manager.Get(lease.ID); !ok {
+		t.Fatal("lease forgotten after Git failure")
+	}
+}
 
 func TestRemoveLinkedWorktreeUntrackedAndAnnexGuard(t *testing.T) {
 	tmp := t.TempDir()

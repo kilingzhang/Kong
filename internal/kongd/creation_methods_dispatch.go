@@ -189,11 +189,14 @@ func (s *Server) dispatchCreationMethod(ctx context.Context, p kongproto.Princip
 }
 
 func (s *Server) handleCreationStatus(ctx context.Context, isLocalOwner bool, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if len(payload) > 0 && string(payload) != "{}" && !isLocalOwner {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating creation bundle metadata requires a same-user Unix peer.")
+	}
+	if !s.creationModeEnabled() {
+		return marshalResp(s.buildCreationStatus())
+	}
 	var in creationBundleInfo
 	if len(payload) > 0 && string(payload) != "{}" {
-		if !isLocalOwner {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating creation bundle metadata requires a same-user Unix peer.")
-		}
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "invalid creation.status payload")
 		}
@@ -208,6 +211,9 @@ func (s *Server) handleCreationStatus(ctx context.Context, isLocalOwner bool, pa
 }
 
 func (s *Server) handleCreationOpenSession(ctx context.Context, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if apiErr := s.requireCreationMode(); apiErr != nil {
+		return nil, apiErr
+	}
 	var in struct {
 		creationBundleInfo
 		Title     string `json:"title"`
@@ -242,6 +248,9 @@ func (s *Server) handleCreationOpenSession(ctx context.Context, payload json.Raw
 }
 
 func (s *Server) handleCreationSourceSetup(payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if apiErr := s.requireCreationMode(); apiErr != nil {
+		return nil, apiErr
+	}
 	var in struct {
 		creationBundleInfo
 		Force bool `json:"force"`
@@ -315,6 +324,9 @@ func (s *Server) handleCreationSourceSetup(payload json.RawMessage) (json.RawMes
 }
 
 func (s *Server) handleCreationToolchainSetup(payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if apiErr := s.requireCreationMode(); apiErr != nil {
+		return nil, apiErr
+	}
 	var in creationBundleInfo
 	if len(payload) > 0 && string(payload) != "{}" {
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -408,6 +420,9 @@ func (s *Server) runCreationToolchainSetupWorker(tcCtx context.Context, cancel c
 }
 
 func (s *Server) handleCreationBuild(ctx context.Context, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if apiErr := s.requireCreationMode(); apiErr != nil {
+		return nil, apiErr
+	}
 	var in struct {
 		Title         string `json:"title"`
 		PromptSummary string `json:"prompt_summary"`
@@ -434,6 +449,9 @@ func (s *Server) handleCreationBuild(ctx context.Context, payload json.RawMessag
 }
 
 func (s *Server) handleCreationFeatureToggle(payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if apiErr := s.requireCreationMode(); apiErr != nil {
+		return nil, apiErr
+	}
 	var in struct {
 		FeatureID string `json:"feature_id"`
 		Enabled   bool   `json:"enabled"`
@@ -463,6 +481,9 @@ func (s *Server) handleCreationFeatureToggle(payload json.RawMessage) (json.RawM
 }
 
 func (s *Server) handleCreationVersionSave(payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if apiErr := s.requireCreationMode(); apiErr != nil {
+		return nil, apiErr
+	}
 	var in struct {
 		Name          string `json:"name"`
 		Description   string `json:"description"`
@@ -500,6 +521,9 @@ func (s *Server) handleCreationVersionSave(payload json.RawMessage) (json.RawMes
 }
 
 func (s *Server) handleCreationVersionRename(payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if apiErr := s.requireCreationMode(); apiErr != nil {
+		return nil, apiErr
+	}
 	var in struct {
 		VersionID string `json:"version_id"`
 		Name      string `json:"name"`
@@ -519,6 +543,9 @@ func (s *Server) handleCreationVersionRename(payload json.RawMessage) (json.RawM
 }
 
 func (s *Server) handleCreationVersionDelete(payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if apiErr := s.requireCreationMode(); apiErr != nil {
+		return nil, apiErr
+	}
 	var in struct {
 		VersionID string `json:"version_id"`
 	}
@@ -536,6 +563,9 @@ func (s *Server) handleCreationVersionDelete(payload json.RawMessage) (json.RawM
 }
 
 func (s *Server) handleCreationVersionCheckout(ctx context.Context, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if apiErr := s.requireCreationMode(); apiErr != nil {
+		return nil, apiErr
+	}
 	var in struct {
 		creationBundleInfo
 		VersionID   string `json:"version_id"`
@@ -599,6 +629,9 @@ func (s *Server) handleCreationVersionCheckout(ctx context.Context, payload json
 }
 
 func (s *Server) handleCreationVersionStageActivate(ctx context.Context, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if apiErr := s.requireCreationMode(); apiErr != nil {
+		return nil, apiErr
+	}
 	var in struct {
 		creationBundleInfo
 		VersionID string `json:"version_id"`
@@ -658,6 +691,9 @@ func (s *Server) handleCreationVersionStageActivate(ctx context.Context, payload
 }
 
 func (s *Server) handleCreationFeatureExportPatch(payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if apiErr := s.requireCreationMode(); apiErr != nil {
+		return nil, apiErr
+	}
 	var in struct {
 		FeatureID string `json:"feature_id"`
 		DestDir   string `json:"dest_dir"`
@@ -673,6 +709,9 @@ func (s *Server) handleCreationFeatureExportPatch(payload json.RawMessage) (json
 }
 
 func (s *Server) handleCreationMigrationAdapt(ctx context.Context, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if apiErr := s.requireCreationMode(); apiErr != nil {
+		return nil, apiErr
+	}
 	var in struct {
 		FeatureID string `json:"feature_id"`
 		AutoSend  bool   `json:"auto_send"`

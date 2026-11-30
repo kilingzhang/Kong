@@ -51,12 +51,7 @@ func RenderKongMark(c *ui.Context, size float32, dark bool, p Palette, anyRunnin
 	}
 	spec := tertiary.Mix(ui.RGB(245, 252, 255), 0.55)
 
-	pulse := false
-	if anyRunning && !disableMotion {
-		pulse = (c.Now().UnixMilli()/260)%2 == 1
-		c.After(260 * time.Millisecond)
-	}
-
+	animate := anyRunning && !disableMotion && !c.WindowHidden()
 	grid := [7]string{
 		"..AA..S",
 		".G...CS",
@@ -69,6 +64,12 @@ func RenderKongMark(c *ui.Context, size float32, dark bool, p Palette, anyRunnin
 
 	el := ui.Box(c).Size(size, size).Shrink(0)
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
+		pulse := false
+		if animate {
+			const interval = 260 * time.Millisecond
+			pulse = (pt.Now().UnixMilli()/interval.Milliseconds())%2 == 1
+			pt.After(interval)
+		}
 		cell := r.W / 7
 		px := max(float32(1), cell*0.86)
 		off := (cell - px) * 0.5
@@ -119,16 +120,15 @@ func RenderOrbitSpinner(c *ui.Context, size float32, dark bool, p Palette, disab
 		{2, 4}, {1, 3}, {0, 2}, {1, 1},
 	}
 
-	step := 0
-	if !disableMotion && !c.Instant() {
-		step = int((c.Now().UnixMilli() / 75) % 8)
-		if !c.WindowHidden() {
-			c.After(75 * time.Millisecond)
-		}
-	}
-
+	animate := !disableMotion && !c.Instant() && !c.WindowHidden()
 	el := ui.Box(c).Size(size, size).Shrink(0)
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
+		step := 0
+		if animate {
+			const interval = 75 * time.Millisecond
+			step = int((pt.Now().UnixMilli() / interval.Milliseconds()) % 8)
+			pt.After(interval)
+		}
 		cell := r.W / 5
 		px := max(float32(1.4), cell*0.86)
 		off := (cell - px) * 0.5
@@ -371,13 +371,15 @@ func RenderProgressRing(c *ui.Context, key string, size, pct float32, accent ui.
 }
 
 func RenderStateDot(c *ui.Context, size float32, base, hi ui.Color, busy, disableMotion bool) ui.Element {
-	pulseOn := false
-	if busy && !disableMotion {
-		pulseOn = (c.Now().UnixMilli()/240)%2 == 1
-		c.After(240 * time.Millisecond)
-	}
+	animate := busy && !disableMotion && !c.WindowHidden()
 	el := ui.Box(c).Size(size, size).Shrink(0)
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
+		pulseOn := false
+		if animate {
+			const interval = 240 * time.Millisecond
+			pulseOn = (pt.Now().UnixMilli()/interval.Milliseconds())%2 == 1
+			pt.After(interval)
+		}
 		cell := r.W / 3
 		px := max(float32(1.4), cell*0.86)
 		off := (cell - px) * 0.5

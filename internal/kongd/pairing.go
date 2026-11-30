@@ -64,9 +64,8 @@ type pairedCredential struct {
 	Kind       string    `json:"kind,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	LastSeenAt time.Time `json:"last_seen_at,omitempty"`
-	// PendingFirstUse is true for newly auto-minted iCloud peer credentials
-	// until that peer actually authenticates at least once. Never-used stale
-	// entries are auto-pruned so abandoned CloudKit requests cannot accumulate.
+	// PairingDeviceKey belongs only to a manual pairing and is not a bearer credential.
+	PairingDeviceKey string `json:"-"`
 
 	// Purpose is ""/"general" for connectivity-only credentials and
 	// "desktop" for independent per-device host credentials.
@@ -95,7 +94,6 @@ type pairingService struct {
 	pinHash     string
 	pinFailures int
 	expires     time.Time
-	purpose     string
 	credentials map[string]pairedCredential
 	loadErr     error
 }
@@ -158,6 +156,7 @@ func newPairingService(dir string) *pairingService {
 			cred.ICloudPeerID = r.DeviceID
 		} else {
 			cred.DesktopDeviceID = r.DeviceID
+			cred.PairingDeviceKey = r.PairingDeviceKey
 		}
 		p.credentials[r.TokenSHA256] = cred
 	}
@@ -198,17 +197,18 @@ func (p *pairingService) persistCredentialsLocked(icloudPlaintext map[string]str
 			lastSeenMs = c.LastSeenAt.UnixMilli()
 		}
 		rows = append(rows, kongdb.PairedDeviceRow{
-			ID:             c.ID,
-			TokenSHA256:    hash,
-			TokenPlaintext: plain,
-			Kind:           kind,
-			DeviceID:       deviceID,
-			Label:          c.Label,
-			ScreenView:     c.HostScreenView,
-			DesktopControl: c.HostDesktopControl,
-			AuthzVersion:   max(1, c.AuthzVersion),
-			CreatedAtMs:    c.CreatedAt.UnixMilli(),
-			LastSeenAtMs:   lastSeenMs,
+			ID:               c.ID,
+			TokenSHA256:      hash,
+			TokenPlaintext:   plain,
+			Kind:             kind,
+			DeviceID:         deviceID,
+			PairingDeviceKey: c.PairingDeviceKey,
+			Label:            c.Label,
+			ScreenView:       c.HostScreenView,
+			DesktopControl:   c.HostDesktopControl,
+			AuthzVersion:     max(1, c.AuthzVersion),
+			CreatedAtMs:      c.CreatedAt.UnixMilli(),
+			LastSeenAtMs:     lastSeenMs,
 		})
 	}
 	return p.db.ReplacePairedDevices(rows)
@@ -229,7 +229,6 @@ func (p *pairingService) clearChallengeLocked() {
 	p.pinHash = ""
 	p.pinFailures = 0
 	p.expires = time.Time{}
-	p.purpose = ""
 }
 
 func (p *pairingService) createWithNodeCard(card kongproto.HostCard, nodeCard *kongproto.NodeCard) (kongproto.PairingInfo, error) {
@@ -288,22 +287,12 @@ func (p *pairingService) createWithNodeCard(card kongproto.HostCard, nodeCard *k
 	p.pinHash = secretHash(pin)
 	p.pinFailures = 0
 	p.expires = time.Now().Add(10 * time.Minute)
-	p.purpose = ""
 	return kongproto.PairingInfo{
 		Code:      code,
 		PIN:       pin,
 		Bundle:    bundle,
 		ExpiresAt: p.expires,
 	}, nil
-}
-
-func normalizePairingPurpose(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", kongproto.PairingPurposeGeneral:
-		return ""
-	default:
-		return "invalid"
-	}
 }
 
 func (p *pairingService) cancel() {
@@ -314,16 +303,6 @@ func (p *pairingService) cancel() {
 
 func isInternalPeerLabel(label string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(label)), "kongd-peer:")
-}
-
-func isGenericPairedClientLabel(label string) bool {
-	switch strings.ToLower(strings.TrimSpace(label)) {
-	case "", "kong", "kong.app", "kong desktop", "kong mobile", "icloud mesh",
-		"kong-cli", "kong-update", "kong-stop", "kong-activation", "kongd-remote-driver":
-		return true
-	default:
-		return false
-	}
 }
 
 func truncatePairedLabel(raw string) string {
@@ -346,52 +325,57 @@ func observedPairedDeviceLabel(info *kongproto.ClientSelfInfo) string {
 	if info == nil || strings.EqualFold(strings.TrimSpace(info.Kind), "mesh_peer") {
 		return ""
 	}
-	lbl := truncatePairedLabel(info.Label)
-	if isGenericPairedClientLabel(lbl) || isInternalPeerLabel(lbl) {
-		return ""
-	}
-	return lbl
+	return visiblePairedDeviceLabel(info.Label)
 }
 
-func (p *pairingService) issueCredentialLocked(label, purpose, desktopDeviceID, icloudPeerID string, defaultRemoteView bool) (string, kongproto.PairedClientSummary, error) {
-	if len(label) > 128 {
-		return "", kongproto.PairedClientSummary{}, errors.New("Client label is too long.")
+func visiblePairedDeviceLabel(raw string) string {
+	label := truncatePairedLabel(raw)
+	if kongproto.IsGenericPairedClientLabel(label) || isInternalPeerLabel(label) {
+		return ""
 	}
+	return label
+}
+
+func (p *pairingService) issueCredentialLocked(cred pairedCredential) (string, kongproto.PairedClientSummary, []string, error) {
+	if len(cred.Label) > 128 {
+		return "", kongproto.PairedClientSummary{}, nil, errors.New("Client label is too long.")
+	}
+	var previous map[string]pairedCredential
+	if cred.Kind == "paired" && cred.PairingDeviceKey != "" {
+		previous = make(map[string]pairedCredential)
+		for hash, existing := range p.credentials {
+			if existing.Kind == "paired" && existing.PairingDeviceKey == cred.PairingDeviceKey {
+				previous[hash] = existing
+			}
+		}
+	}
+	if len(p.credentials)-len(previous) >= 128 {
+		return "", kongproto.PairedClientSummary{}, nil, errors.New("Too many paired clients.")
+	}
+	var replaced []string
+	for hash, existing := range previous {
+		delete(p.credentials, hash)
+		replaced = append(replaced, existing.ID)
+	}
+	cred.ID = randomHex(16)
+	cred.Label = strings.TrimSpace(cred.Label)
+	cred.CreatedAt = time.Now()
+	cred.AuthzVersion = 1
 	token := randomHex(32)
 	hash := secretHash(token)
-	if len(p.credentials) >= 128 {
-		return "", kongproto.PairedClientSummary{}, errors.New("Too many paired clients.")
-	}
-	kind := "paired"
-	if strings.TrimSpace(icloudPeerID) != "" || defaultRemoteView {
-		kind = "icloud"
-	}
-	cred := pairedCredential{
-		ID:                 randomHex(16),
-		Label:              strings.TrimSpace(label),
-		Kind:               kind,
-		CreatedAt:          time.Now(),
-		Purpose:            purpose,
-		HostScreenView:     defaultRemoteView,
-		HostDesktopControl: defaultRemoteView,
-		AuthzVersion:       1,
-	}
-	if strings.TrimSpace(desktopDeviceID) != "" {
-		cred.DesktopDeviceID = strings.TrimSpace(desktopDeviceID)
-	}
-	if strings.TrimSpace(icloudPeerID) != "" {
-		cred.ICloudPeerID = strings.TrimSpace(icloudPeerID)
-	}
 	p.credentials[hash] = cred
 	var plainMap map[string]string
-	if cred.ICloudPeerID != "" || defaultRemoteView {
+	if cred.Kind == "icloud" {
 		plainMap = map[string]string{cred.ID: token}
 	}
 	if err := p.persistCredentialsLocked(plainMap); err != nil {
 		delete(p.credentials, hash)
-		return "", kongproto.PairedClientSummary{}, err
+		for hash, existing := range previous {
+			p.credentials[hash] = existing
+		}
+		return "", kongproto.PairedClientSummary{}, nil, err
 	}
-	return token, summaryFromCredential(cred), nil
+	return token, summaryFromCredential(cred), replaced, nil
 }
 
 func summaryFromCredential(c pairedCredential) kongproto.PairedClientSummary {
@@ -416,7 +400,8 @@ func (p *pairingService) mint(label string) (string, kongproto.PairedClientSumma
 	if p.loadErr != nil {
 		return "", kongproto.PairedClientSummary{}, p.loadErr
 	}
-	return p.issueCredentialLocked(label, "", "", "", false)
+	token, summary, _, err := p.issueCredentialLocked(pairedCredential{Label: label, Kind: "paired"})
+	return token, summary, err
 }
 
 func (p *pairingService) pruneLegacyICloudPeersLocked() bool {
@@ -466,20 +451,22 @@ func (p *pairingService) ensureSharedICloudToken(label, existingID string) (stri
 			}
 		}
 	}
-	token, summary, err := p.issueCredentialLocked(label, kongproto.PairingPurposeGeneral, "", "", true)
+	token, summary, _, err := p.issueCredentialLocked(pairedCredential{
+		Label: label, Kind: "icloud", Purpose: kongproto.PairingPurposeGeneral,
+		HostScreenView: true, HostDesktopControl: true,
+	})
 	if err == nil && p.pruneLegacyICloudPeersLocked() {
 		_ = p.persistCredentialsLocked(map[string]string{summary.ID: token})
 	}
 	return token, summary, true, err
 }
 
-// updateLabelIfGeneric replaces a placeholder label (or refreshes a bound
-// iCloud peer's name) when the paired device connects and reports its real
-// device name in WebSocket hello.
-func (p *pairingService) updateLabelIfGeneric(id, label string) (kongproto.PairedClientSummary, bool, error) {
+// updatePairedDevice records a name and binds a legacy manual credential to a
+// device key only after that device has authenticated with the old credential.
+func (p *pairingService) updatePairedDevice(id, label, deviceKey string) (kongproto.PairedClientSummary, bool, error) {
 	id = strings.TrimSpace(id)
-	label = truncatePairedLabel(label)
-	if id == "" || isGenericPairedClientLabel(label) || isInternalPeerLabel(label) {
+	label = visiblePairedDeviceLabel(label)
+	if id == "" || (label == "" && deviceKey == "") {
 		return kongproto.PairedClientSummary{}, false, nil
 	}
 	p.mu.Lock()
@@ -494,20 +481,22 @@ func (p *pairingService) updateLabelIfGeneric(id, label string) (kongproto.Paire
 		if c.isSharedICloud() {
 			return summaryFromCredential(c), false, nil
 		}
-		if !isGenericPairedClientLabel(c.Label) && !isInternalPeerLabel(c.Label) && c.ICloudPeerID == "" {
-			return summaryFromCredential(c), false, nil
-		}
-		if c.Label == label {
-			return summaryFromCredential(c), false, nil
-		}
 		prev := c
-		c.Label = label
+		if label != "" && (visiblePairedDeviceLabel(c.Label) == "" || c.ICloudPeerID != "") {
+			c.Label = label
+		}
+		if c.Kind == "paired" && c.PairingDeviceKey == "" {
+			c.PairingDeviceKey = deviceKey
+		}
+		if c == prev {
+			return summaryFromCredential(c), false, nil
+		}
 		p.credentials[h] = c
 		if err := p.persistCredentialsLocked(nil); err != nil {
 			p.credentials[h] = prev
 			return kongproto.PairedClientSummary{}, false, err
 		}
-		return summaryFromCredential(c), true, nil
+		return summaryFromCredential(c), c.Label != prev.Label, nil
 	}
 	return kongproto.PairedClientSummary{}, false, nil
 }
@@ -539,26 +528,16 @@ func (p *pairingService) revokeAllICloud() ([]string, error) {
 	return ids, nil
 }
 
-func (p *pairingService) exchangeSummary(secret, label, purpose string) (string, kongproto.PairedClientSummary, error) {
+func (p *pairingService) exchangeSummary(secret, label string, device *kongproto.PairingDeviceProof) (string, kongproto.PairedClientSummary, []string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.loadErr != nil {
-		return "", kongproto.PairedClientSummary{}, p.loadErr
-	}
-	want := normalizePairingPurpose(purpose)
-	if want == "invalid" {
-		return "", kongproto.PairedClientSummary{}, errors.New("Unsupported pairing purpose.")
+		return "", kongproto.PairedClientSummary{}, nil, p.loadErr
 	}
 	secret = strings.TrimSpace(secret)
 	if (p.nonceHash == "" && p.pinHash == "") || time.Now().After(p.expires) {
 		p.clearChallengeLocked()
-		return "", kongproto.PairedClientSummary{}, errors.New("The pairing code is invalid or expired.")
-	}
-	// Both sides must agree on the purpose. A desktop invitation cannot be
-	// redeemed as a general credential (which old clients would store as a
-	// generic HostRecord.Token), and a general invitation cannot be upgraded.
-	if want != p.purpose {
-		return "", kongproto.PairedClientSummary{}, errors.New("This pairing invitation is for a different kind of client.")
+		return "", kongproto.PairedClientSummary{}, nil, errors.New("The pairing code is invalid or expired.")
 	}
 	h := secretHash(secret)
 	nonceMatch := p.nonceHash != "" && kongrpc.ValidPairingSecret(secret) && h == p.nonceHash
@@ -570,14 +549,18 @@ func (p *pairingService) exchangeSummary(secret, label, purpose string) (string,
 				p.clearChallengeLocked()
 			}
 		}
-		return "", kongproto.PairedClientSummary{}, errors.New("The pairing code is invalid or expired.")
+		return "", kongproto.PairedClientSummary{}, nil, errors.New("The pairing code is invalid or expired.")
 	}
-	token, summary, err := p.issueCredentialLocked(label, p.purpose, "", "", false)
+	key := device.VerifiedKey(kongproto.PairingProofExchange, secret)
+	if device != nil && key == "" {
+		return "", kongproto.PairedClientSummary{}, nil, errors.New("The pairing device proof is invalid.")
+	}
+	token, summary, replaced, err := p.issueCredentialLocked(pairedCredential{Label: label, Kind: "paired", PairingDeviceKey: key})
 	if err != nil {
-		return "", kongproto.PairedClientSummary{}, err
+		return "", kongproto.PairedClientSummary{}, nil, err
 	}
 	p.clearChallengeLocked()
-	return token, summary, nil
+	return token, summary, replaced, nil
 }
 
 // markAuthenticated authenticates a real peer request and lazily records

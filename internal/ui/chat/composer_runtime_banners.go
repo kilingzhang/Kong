@@ -1,8 +1,8 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"context"
+	"kong/internal/client/gateway"
 	"sort"
 	"strings"
 	"time"
@@ -282,12 +282,9 @@ func (a *Controller) renderClaudeComposerBanner(
 	}
 
 	if st.AuthStatus == agentproto.ClaudeAuthStatusUnauthenticated {
-		tone := kit.ResolvePillTone("warning", p)
-		banner := ui.Row(c.Key("claude-signin-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-		kit.ApplyPillSurface(banner, c, p, 18, false, a.Host.Material() == 0)
-		banner.Children(func() {
-			kit.RenderPillStatusGlyph(c, "claude-signin-glyph-"+blkKey, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
-			ui.Text(c, tx.ClaudeStatusAuthRequired()).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
+		a.renderAgentPillNotice(c, p, agentPillNotice{
+			key: "claude-signin-banner-" + blkKey + "-" + sid, status: "warning", message: tx.ClaudeStatusAuthRequired(),
+		}, func() {
 			signBtn := ui.ButtonBase(c.Key("claude-banner-signin-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 				Background(p.Accent).Label(tx.ClaudeBannerSignInAction())
 			signBtn.Children(func() {
@@ -312,7 +309,7 @@ func (a *Controller) renderClaudeComposerBanner(
 		pv := a.State.EnsurePaneView(blk.ID)
 		effModel, _, _, _ := a.AgentResolvePaneTurnOptions(blk, pv)
 		if reason := a.Host.ClaudeSendBlockReason(tx, sid, agentproto.EngineClaude, effModel); reason != "" {
-			a.RenderAgentNoticeBanner(c, p, "warning", reason)
+			a.RenderAgentNoticeBanner(c, p, "claude-send-blocked-"+sid, "warning", reason)
 			return
 		}
 		if blk.SessionID != "" && a.renderClaudeMCPAuthBanners(c, p, tx, sid, blkKey, blk.SessionID) {
@@ -326,17 +323,14 @@ func (a *Controller) renderClaudeComposerBanner(
 }
 
 func (a *Controller) renderClaudeMissingBinaryBanner(c *ui.Context, p kit.Palette, tx locales.Messages, blkKey string, binSt agentproto.ProviderBinaryState) {
-	tone := kit.ResolvePillTone("warning", p)
 	active := kit.BinaryPhaseActive(binSt.Phase)
 	msg := tx.ClaudeStatusMissingBinary()
 	if active && strings.TrimSpace(binSt.ProgressLine) != "" {
 		msg = msg + " · " + strings.TrimSpace(binSt.ProgressLine)
 	}
-	banner := ui.Row(c.Key("claude-missing-bin-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
-	kit.ApplyPillSurface(banner, c, p, 18, false, a.Host.Material() == 0)
-	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "claude-missing-bin-glyph-"+blkKey, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
+	a.renderAgentPillNotice(c, p, agentPillNotice{
+		key: "claude-missing-bin-banner-" + blkKey, status: "warning", message: msg, occurrence: string(binSt.Phase),
+	}, func() {
 		if !active {
 			instBtn := ui.ButtonBase(c.Key("claude-banner-install-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 				Background(p.Accent).Label(tx.ClaudeBannerInstallAction())
@@ -351,17 +345,15 @@ func (a *Controller) renderClaudeMissingBinaryBanner(c *ui.Context, p kit.Palett
 }
 
 func (a *Controller) renderClaudeWaitingAuthBanner(c *ui.Context, p kit.Palette, tx locales.Messages, sid, blkKey string, st agentproto.ClaudeStatus) {
-	tone := kit.ResolvePillTone("info", p)
 	services := c.Services()
 	msg := tx.ClaudeStatusStartingAuth()
 	if st.AuthState.Phase == agentproto.ClaudeAuthPhaseWaiting {
 		msg = tx.ClaudeStatusWaitingAuth()
 	}
-	banner := ui.Row(c.Key("claude-wait-auth-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-	kit.ApplyPillSurface(banner, c, p, 18, false, a.Host.Material() == 0)
-	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "claude-wait-auth-glyph-"+blkKey, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
-		ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
+	a.renderAgentPillNotice(c, p, agentPillNotice{
+		key: "claude-wait-auth-banner-" + blkKey + "-" + sid, status: "info", message: msg,
+		occurrence: string(st.AuthState.Phase) + "|" + st.AuthState.AuthorizationURL,
+	}, func() {
 		if authURL := strings.TrimSpace(st.AuthState.AuthorizationURL); authURL != "" {
 			openBtn := ui.ButtonBase(c.Key("claude-wait-open-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 				Background(p.Accent).Label(tx.AgyBannerOpenLinkAction())
@@ -518,18 +510,18 @@ func (a *Controller) renderClaudeStaleCompactionBanner(c *ui.Context, p kit.Pale
 		return
 	}
 	sv := a.State.Sessions[sessionID]
-	var ctxTok int64
-	if sv != nil && sv.TokenUsage != nil {
-		ctxTok = sv.TokenUsage.LastInputTokens
-		if ctxTok <= 0 {
-			ctxTok = sv.TokenUsage.InputTokens
-		}
+	if sv == nil || sv.Compacting {
+		return
 	}
+	ctxTok := agentSnapshotContextTokens(sv.TokenUsage)
 	if ctxTok < agentproto.ClaudeCompactionSuggestionMinTokens || sess.UpdatedAt <= 0 {
 		return
 	}
 	dismissedAt := a.State.ClaudePrompts.dismissedCompact[sessionID]
 	if dismissedAt == sess.UpdatedAt || time.Since(time.UnixMilli(sess.UpdatedAt)) < a.Host.ClaudePromptCacheTTL(st) {
+		return
+	}
+	if lastContextActionWasCompaction(sv.Items) {
 		return
 	}
 	tone := kit.ResolvePillTone("info", p)
@@ -601,7 +593,7 @@ func (a *Controller) renderRuntimeSetupBanners(
 				if a.State.ProviderStat.Daemon.CodexPath == "" {
 					a.renderCodexMissingBinaryBanner(c, p, tx)
 				} else if a.State.ProviderStat.Daemon.Account.RequiresOpenaiAuth && !a.State.ProviderStat.Daemon.Account.SignedIn {
-					a.RenderAgentNoticeBanner(c, p, "warning", tx.CodexStatusAuthRequired())
+					a.RenderAgentNoticeBanner(c, p, "codex-auth-required", "warning", tx.CodexStatusAuthRequired())
 				}
 			}
 			if a.State.ProviderStat.DaemonErr != "" {
@@ -619,7 +611,7 @@ func (a *Controller) renderRuntimeSetupBanners(
 		if sid == gateway.LocalServerID {
 			a.renderAntigravityMissingBinaryBanner(c, p, tx)
 		} else {
-			a.RenderAgentNoticeBanner(c, p, "warning", tx.AgyStatusMissingBinary())
+			a.RenderAgentNoticeBanner(c, p, "agy-missing-bin-"+sid, "warning", tx.AgyStatusMissingBinary())
 		}
 		return
 	}
@@ -633,14 +625,14 @@ func (a *Controller) renderRuntimeSetupBanners(
 		return
 	}
 	if agySt.Error != "" {
-		a.RenderAgentNoticeBanner(c, p, "warning", pathfmt.ShortenHomeInText(agySt.Error))
+		a.RenderAgentNoticeBanner(c, p, "agy-runtime-error-"+sid, "warning", agySt.Error)
 		return
 	}
 	if blk != nil {
 		pv := a.State.EnsurePaneView(blk.ID)
 		effModel, _, _, _ := a.AgentResolvePaneTurnOptions(blk, pv)
 		if reason := a.Host.AntigravitySendBlockReason(tx, sid, effEngine, effModel); reason != "" {
-			a.RenderAgentNoticeBanner(c, p, "warning", reason)
+			a.RenderAgentNoticeBanner(c, p, "agy-send-blocked-"+sid, "warning", reason)
 		}
 	}
 }
@@ -663,16 +655,12 @@ func secondaryCLILoginCommand(engine string) string {
 }
 
 func (a *Controller) renderSecondaryCLIAuthBanner(c *ui.Context, p kit.Palette, tx locales.Messages, serverID, engine string) {
-	tone := kit.ResolvePillTone("warning", p)
 	label := a.Host.EngineDisplayLabel(tx, engine)
 	cmd := secondaryCLILoginCommand(engine)
 	msg := tx.ExtCliAuthRequiredBannerFmt(label, cmd)
-	banner := ui.Row(c.Key("ext-cli-auth-banner-"+serverID+"-"+engine)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-	kit.ApplyPillSurface(banner, c, p, 18, false, a.Host.Material() == 0)
-	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "ext-cli-auth-glyph-"+engine, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
-
+	a.renderAgentPillNotice(c, p, agentPillNotice{
+		key: "ext-cli-auth-banner-" + serverID + "-" + engine, status: "warning", message: msg,
+	}, func() {
 		refreshBtn := ui.ButtonBase(c.Key("ext-cli-auth-refresh-"+serverID+"-"+engine)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerRefreshAction())
 		refreshBtn.Children(func() {
@@ -699,20 +687,18 @@ func (a *Controller) renderAntigravityMissingBinaryBanner(c *ui.Context, p kit.P
 	active := kit.BinaryPhaseActive(binSt.Phase)
 	hasControlBackend := a.gwMgr.HasControlBackendFor(gateway.LocalServerID)
 
-	tone := kit.ResolvePillTone("warning", p)
 	msg := tx.AgyStatusMissingBinary()
+	occurrence := string(binSt.Phase)
 	if active {
 		msg = msg + " · " + kit.AgyBinStatusSummary(tx, binSt)
 	} else if errMsg := kit.AgyBinErrorMessage(tx, binSt); errMsg != "" && binSt.Phase == agentproto.BinaryPhaseFailed {
 		msg = errMsg
+		occurrence = errMsg
 	}
 
-	banner := ui.Row(c.Key("agy-missing-bin-banner")).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
-	kit.ApplyPillSurface(banner, c, p, 18, false, a.Host.Material() == 0)
-	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "agy-missing-bin-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
-
+	a.renderAgentPillNotice(c, p, agentPillNotice{
+		key: "agy-missing-bin-banner", status: "warning", message: msg, occurrence: occurrence,
+	}, func() {
 		if binSt.Phase == agentproto.BinaryPhaseDownloading || binSt.Phase == agentproto.BinaryPhaseUpdating {
 			cancelBtn := ui.ButtonBase(c.Key("agy-banner-cancel-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 				Background(p.Hover).Border(0.5, p.Border).Label(tx.CodexBinCancelAction()).
@@ -751,17 +737,13 @@ func (a *Controller) renderAntigravityMissingBinaryBanner(c *ui.Context, p kit.P
 }
 
 func (a *Controller) renderAntigravitySignInBanner(c *ui.Context, p kit.Palette, tx locales.Messages, serverID string, st agentproto.AntigravityStatus) {
-	tone := kit.ResolvePillTone("warning", p)
-	banner := ui.Row(c.Key("agy-auth-req-banner-"+serverID)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-	kit.ApplyPillSurface(banner, c, p, 18, false, a.Host.Material() == 0)
-	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "agy-auth-req-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
-		msg := tx.AgyStatusAuthRequired()
-		if st.AuthState.Phase == agentproto.AntigravityAuthPhaseFailed && strings.TrimSpace(st.AuthState.Message) != "" {
-			msg = st.AuthState.Message
-		}
-		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
-
+	msg := tx.AgyStatusAuthRequired()
+	if st.AuthState.Phase == agentproto.AntigravityAuthPhaseFailed && strings.TrimSpace(st.AuthState.Message) != "" {
+		msg = st.AuthState.Message
+	}
+	a.renderAgentPillNotice(c, p, agentPillNotice{
+		key: "agy-auth-req-banner-" + serverID, status: "warning", message: msg,
+	}, func() {
 		signInBtn := ui.ButtonBase(c.Key("agy-banner-signin-btn-"+serverID)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Accent).Label(tx.AgyBannerSignInAction()).Disabled(a.State.ProviderStat.AgySettings.Busy)
 		signInBtn.Children(func() {
@@ -798,7 +780,11 @@ func (a *Controller) renderAntigravityWaitingAuthBanner(
 		blkKey = blk.ID
 	}
 
-	card := ui.Column(c.Key("agy-waiting-auth-card-"+blkKey)).FillWidth().Padding(8, 12).Gap(8).MinWidth(0)
+	card := ui.Column(c.Key("agy-waiting-auth-card-"+blkKey+"-"+serverID)).FillWidth().Padding(8, 12).Gap(8).MinWidth(0)
+	dismiss := kit.NoticeDismissAction(card, string(st.AuthState.Phase)+"|"+authURL)
+	if dismiss == nil {
+		return
+	}
 	kit.ApplyPillSurface(card, c, p, 14, false, a.Host.Material() == 0)
 	card.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
@@ -840,6 +826,7 @@ func (a *Controller) renderAntigravityWaitingAuthBanner(
 			cancelBtn.OnClick(func() {
 				a.Host.RunAntigravityAuthRPCForServer(serverID, "provider.auth.cancel", map[string]any{"driver": agentproto.EngineAntigravity}, 10*time.Second)
 			})
+			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), p.Muted, dismiss)
 		})
 
 		if st.AuthState.Phase == agentproto.AntigravityAuthPhaseWaiting {

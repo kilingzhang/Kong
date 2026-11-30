@@ -4,37 +4,38 @@
 package agentsvc
 
 import (
-	"encoding/json"
 	"kong/internal/agentproto"
 	"maps"
 	"slices"
 	"time"
 )
 
-func (s *Service) resetAllRuntimeMaps() {
+// resetRuntimeMapsForSession drops transient runtime, stream, and prompt-sample state
+// for one session after its provider turn is aborted. Other sessions keep their state.
+func (s *Service) resetRuntimeMapsForSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
 	s.turnRT.runtimeMu.Lock()
-	s.turnRT.activeTurnBySession = make(map[string]string)
-	s.turnRT.startingTurnBySession = make(map[string]*pendingTurnStart)
-	s.turnRT.turnStartedAt = make(map[turnKey]time.Time)
-	s.turnRT.thoughtStartedAt = make(map[itemKey]time.Time)
-	s.turnRT.liveFileChanges = make(map[itemKey][]agentproto.FileChangeMeta)
-	s.turnRT.runningCompactions = make(map[turnKey][]string)
-	s.turnRT.stepTimingBySession = make(map[string]*stepTimingState)
-	s.turnRT.turnDiffBySession = make(map[string]string)
-	s.turnRT.warningsBySession = make(map[string][]string)
-	s.turnRT.dismissedWarnBySess = make(map[string]map[string]bool)
-	s.turnRT.modelRerouteBySession = make(map[string]string)
-	cancelJobs := s.takeAllPromptSamplesLocked(true)
+	delete(s.turnRT.stepTimingBySession, sessionID)
+	delete(s.turnRT.turnDiffBySession, sessionID)
+	delete(s.turnRT.warningsBySession, sessionID)
+	delete(s.turnRT.dismissedWarnBySess, sessionID)
+	delete(s.turnRT.modelRerouteBySession, sessionID)
+	cancelJob := s.invalidatePromptSuggestionLocked(sessionID, true)
 	s.turnRT.runtimeMu.Unlock()
+
 	s.tokens.tokenMu.Lock()
-	s.tokens.speedBySession = make(map[string]*sessionSpeedTracker)
+	delete(s.tokens.speedBySession, sessionID)
 	s.tokens.tokenMu.Unlock()
+
 	s.streams.itemMetaMu.Lock()
-	s.streams.injectedDevItemsBySess = make(map[string][]json.RawMessage)
-	s.streams.awaitingContextRestore = make(map[string]bool)
+	delete(s.streams.injectedDevItemsBySess, sessionID)
+	delete(s.streams.awaitingContextRestore, sessionID)
 	s.streams.itemMetaMu.Unlock()
-	s.resetAllStreamState()
-	s.finishCancelPromptSamples(cancelJobs)
+
+	s.clearSessionStreamState(sessionID)
+	s.finishCancelPromptSample(cancelJob)
 }
 
 // itemStartsAtResponseEnd reports whether an item is created the moment the
@@ -73,6 +74,7 @@ func (s *Service) activeTurn(sessionID string) string {
 }
 
 func (s *Service) clearActiveTurn(sessionID string) string {
+	defer s.rescheduleAutoArchive()
 	s.turnRT.runtimeMu.Lock()
 	tid := s.turnRT.activeTurnBySession[sessionID]
 	delete(s.turnRT.activeTurnBySession, sessionID)
@@ -204,8 +206,10 @@ func (s *Service) notifyBackgroundWorkChanged() {
 }
 
 func (s *Service) notifyIndexChanged(snap agentproto.IndexSnapshot) {
+	enriched := s.withPendingCounts(snap)
+	s.rescheduleAutoArchiveSnapshot(enriched)
 	if s.callbacks.onIndexChanged != nil {
-		s.callbacks.onIndexChanged(s.withPendingCounts(snap))
+		s.callbacks.onIndexChanged(enriched)
 	}
 }
 

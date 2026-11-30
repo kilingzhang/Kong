@@ -608,16 +608,18 @@ func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 		wrongPIN = "111111"
 	}
 	for i := 0; i < 4; i++ {
-		if _, pErr := kongrpc.ExchangePairingPIN(ctxB, lanEP, fp, wrongPIN, "Client B"); pErr == nil {
+		if _, pErr := kongrpc.ExchangePairingPIN(ctxB, lanEP, fp, wrongPIN, "Client B", nil); pErr == nil {
 			t.Fatalf("attempt %d unexpectedly succeeded with wrong PIN", i+1)
 		}
 	}
-	// Correct PIN via hosts.pair RPC succeeds on attempt #5 and stores full HostRecord!
+	// Correct PIN via hosts.pair RPC succeeds on attempt #5 and stores the HostRecord.
+	deviceKey := newPairingDeviceTestKey(t)
 	put1, err := cliB.PairHost(ctxB, kongproto.HostsPairInput{
 		Endpoint:            lanEP,
 		TLSFingerprint:      fp,
 		PIN:                 pair1.PIN,
 		Label:               "Client B",
+		Device:              kongproto.SignPairingDevice(deviceKey, kongproto.PairingProofExchange, pair1.PIN),
 		HostID:              bootA.ServerStatus.HostID,
 		Source:              "lan",
 		TransportSelections: []string{"lan"},
@@ -641,14 +643,20 @@ func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 		t.Fatalf("CreatePairing 2: %v", err)
 	}
 	put2, err := cliB.PairHost(ctxB, kongproto.HostsPairInput{
-		Code:  pair2.Code,
-		Label: "Client B",
+		Code:   pair2.Code,
+		Label:  "Client B",
+		Device: kongproto.SignPairingDevice(deviceKey, kongproto.PairingProofExchange, pair2.Bundle.Token),
 	})
 	if err != nil {
 		t.Fatalf("PairHost Code: %v", err)
 	}
 	if len(put2.Hosts) != 1 || put2.Host.ID != put1.Host.ID {
 		t.Fatalf("expected re-pairing same HostID to update in-place without duplicates: len=%d id1=%s id2=%s", len(put2.Hosts), put1.Host.ID, put2.Host.ID)
+	}
+
+	pairedList, err := cliA.ListPairedClients(ctxA)
+	if err != nil || len(pairedList) != 1 || put2.Host.Token == "" || put1.Host.Token == put2.Host.Token {
+		t.Fatalf("expected only the new manual pairing on the receiving host: rows=%d, err=%v", len(pairedList), err)
 	}
 
 	// Verify 5 wrong PIN attempts invalidate BOTH the PIN and the pairing token immediately!
@@ -661,14 +669,14 @@ func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 		wrong3 = "111111"
 	}
 	for i := 0; i < 5; i++ {
-		if _, pErr := kongrpc.ExchangePairingPIN(ctxB, lanEP, fp, wrong3, "Attacker"); pErr == nil {
+		if _, pErr := kongrpc.ExchangePairingPIN(ctxB, lanEP, fp, wrong3, "Attacker", nil); pErr == nil {
 			t.Fatalf("miss %d unexpectedly succeeded", i+1)
 		}
 	}
-	if _, pErr := kongrpc.ExchangePairingPIN(ctxB, lanEP, fp, pair3.PIN, "Legit"); pErr == nil {
+	if _, pErr := kongrpc.ExchangePairingPIN(ctxB, lanEP, fp, pair3.PIN, "Legit", nil); pErr == nil {
 		t.Fatal("expected real PIN to be invalidated after 5 wrong attempts")
 	}
-	if _, bErr := kongrpc.ExchangePairingBundle(ctxB, pair3.Bundle, "Legit"); bErr == nil {
+	if _, bErr := kongrpc.ExchangePairingBundle(ctxB, pair3.Bundle, "Legit", nil); bErr == nil {
 		t.Fatal("expected bundle token to be invalidated after 5 wrong PIN attempts")
 	}
 }

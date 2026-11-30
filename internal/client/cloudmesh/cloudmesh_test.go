@@ -3,9 +3,12 @@ package cloudmesh
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"iter"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"kong/internal/applecloud"
 	"kong/internal/client/gateway"
@@ -97,6 +100,84 @@ func TestFetchPeerHostsPopulatesRegistryAndStore(t *testing.T) {
 	if list := store.List(); len(list) != 1 || list[0].ID != "icloud:hostid:peer-1" {
 		t.Fatalf("expected bootstrap store updated, got %+v", list)
 	}
+}
+
+func TestTriggerSyncRetriesAfterFailedCycle(t *testing.T) {
+	oldBackoff := syncRetryBackoff
+	syncRetryBackoff = [...]time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 30 * time.Millisecond}
+	defer func() { syncRetryBackoff = oldBackoff }()
+
+	backend := &flakyPeerBackend{failures: 1}
+	ctrl := NewController(&fakeCloudHost{})
+	ctrl.Backend = backend
+	ctrl.started = true
+	t.Cleanup(ctrl.StopRuntime)
+
+	ctrl.TriggerSync()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, _, _, lastErr := ctrl.StatusSnapshot(); lastErr == "" && backend.callCount() >= 2 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("expected a retried sync cycle to succeed, calls=%d", backend.callCount())
+}
+
+func TestTriggerSyncKeepsRetryingThroughLongCloudKitOutage(t *testing.T) {
+	oldBackoff := syncRetryBackoff
+	syncRetryBackoff = [...]time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 30 * time.Millisecond}
+	defer func() { syncRetryBackoff = oldBackoff }()
+
+	// A freshly installed app can see CloudKit stay unavailable for minutes while
+	// cloudd initializes; the retry chain must outlast the old three attempts.
+	backend := &flakyPeerBackend{failures: 6}
+	ctrl := NewController(&fakeCloudHost{})
+	ctrl.Backend = backend
+	ctrl.started = true
+	t.Cleanup(ctrl.StopRuntime)
+
+	ctrl.TriggerSync()
+
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, _, _, lastErr := ctrl.StatusSnapshot(); lastErr == "" && backend.callCount() >= 7 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("expected the retry chain to outlast a long outage, calls=%d", backend.callCount())
+}
+
+// flakyPeerBackend fails Status a fixed number of times before reporting an available account.
+type flakyPeerBackend struct {
+	mu       sync.Mutex
+	failures int
+	calls    int
+}
+
+func (b *flakyPeerBackend) Status(context.Context) (applecloud.AccountStatus, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls++
+	if b.failures > 0 {
+		b.failures--
+		return applecloud.AccountStatus{}, errors.New("cloudkit temporarily unavailable")
+	}
+	return applecloud.AccountStatus{State: "available", AccountScope: "acct-1"}, nil
+}
+func (b *flakyPeerBackend) DeviceName(context.Context) (string, error) { return "Test Phone", nil }
+func (b *flakyPeerBackend) FetchNodeCards(context.Context, string, bool) ([]applecloud.CloudNodeEntry, error) {
+	return nil, nil
+}
+func (b *flakyPeerBackend) WatchNetwork(context.Context) iter.Seq2[string, error] {
+	return func(func(string, error) bool) {}
+}
+func (b *flakyPeerBackend) callCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.calls
 }
 
 func TestSyncRelaySelectionIfNeeded(t *testing.T) {

@@ -104,7 +104,7 @@ type Host interface {
 	FindProject(id string) (agentproto.Project, bool)
 	FindSession(id string) (agentproto.Session, bool)
 	UserProjects() []agentproto.Project
-	HasCreationProject() bool
+	CreationModeEnabled() bool
 	FilteredProjects(query string) []agentproto.Project
 	ScopedFilterProjects() []agentproto.Project
 	MatchingSessions(query string) []agentproto.Session

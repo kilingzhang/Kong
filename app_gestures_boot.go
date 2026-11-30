@@ -100,9 +100,12 @@ func (a *app) resetContentHistorySwipe() {
 }
 
 func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputEvent) bool {
-	if a.wsCtrl().NavB.TouchInputActive || !a.wsCtrl().IsDesktopPlatform() || (c != nil && kit.UsesTouchControls(c)) {
+	if a.wsCtrl().NavB.TouchInputActive || !a.wsCtrl().IsDesktopPlatform() || kit.HasTouchPointer(c) {
 		return false
 	}
+	// At phone width the same two-finger back swipe leaves the conversation
+	// for the session list, as the edge drag and the Back button do.
+	phone := a.wsCtrl().UsesPhoneSessionRoot()
 	f := &a.prefs.Interface
 	if !f.Trackpad || ev.Kind != ui.InputScroll || !ev.Precise || ev.Mods != 0 {
 		return false
@@ -123,7 +126,7 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 		}
 		return false
 	}
-	if a.wsCtrl().IsCompactSidebarTrackpadSwipe(ev) {
+	if !phone && a.wsCtrl().IsCompactSidebarTrackpadSwipe(ev) {
 		return false
 	}
 	now := ev.Time
@@ -135,7 +138,7 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 	}
 	swipeDX := workspace.TrackpadSwipeDX(ev)
 	// Preserve the left-edge trackpad swipe to reopen a collapsed left sidebar.
-	if a.collapsed && f.Layout == 1 && f.Gesture != "Off" && ev.X < 48 && swipeDX < 0 && !a.chatCtrl().State.PaletteNav.SwipeLocked {
+	if !phone && a.collapsed && f.Layout == 1 && f.Gesture != "Off" && ev.X < 48 && swipeDX < 0 && !a.chatCtrl().State.PaletteNav.SwipeLocked {
 		return false
 	}
 	if a.chatCtrl().State.PaletteNav.SwipeIgnored {
@@ -166,7 +169,11 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 		if a.chatCtrl().State.PaletteNav.SwipeDist < 0 {
 			dir = -1
 		}
-		if !a.chatCtrl().CanNavigateHistory(dir) {
+		canGo := a.chatCtrl().CanNavigateHistory(dir)
+		if phone {
+			canGo = dir < 0 && a.wsCtrl().CanPopPhoneRoot()
+		}
+		if !canGo {
 			a.chatCtrl().State.PaletteNav.SwipeIgnored = true
 			a.chatCtrl().State.PaletteNav.SwipeDir = 0
 			a.chatCtrl().State.PaletteNav.SwipeDist = 0
@@ -180,7 +187,11 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 	const triggerDist = 80
 	if a.chatCtrl().State.PaletteNav.SwipeDir < 0 {
 		if a.chatCtrl().State.PaletteNav.SwipeDist <= -triggerDist {
-			a.chatCtrl().NavigateHistory(-1)
+			if phone {
+				a.wsCtrl().ReturnToPhoneSessionList(c)
+			} else {
+				a.chatCtrl().NavigateHistory(-1)
+			}
 			a.resetContentHistorySwipe()
 		}
 		return true
@@ -199,7 +210,12 @@ func (a *app) historySwipeOverlay(c *ui.Context, p kit.Palette) {
 	if a.chatCtrl().State.PaletteNav.SwipeDir == 0 || a.chatCtrl().State.PaletteNav.SwipeDist == 0 || time.Since(a.chatCtrl().State.PaletteNav.SwipeTime) > 280*time.Millisecond {
 		return
 	}
-	if !a.chatCtrl().CanNavigateHistory(a.chatCtrl().State.PaletteNav.SwipeDir) {
+	dir := a.chatCtrl().State.PaletteNav.SwipeDir
+	if a.wsCtrl().UsesPhoneSessionRoot() {
+		if dir > 0 || !a.wsCtrl().CanPopPhoneRoot() {
+			return
+		}
+	} else if !a.chatCtrl().CanNavigateHistory(dir) {
 		return
 	}
 	prog := min(float32(1), float32(math.Abs(float64(a.chatCtrl().State.PaletteNav.SwipeDist))/80))

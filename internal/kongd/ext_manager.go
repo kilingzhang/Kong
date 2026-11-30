@@ -284,8 +284,8 @@ func (m *ExtensionManager) migrateLegacyRyugiInstallLocked() {
 		_ = atomicSymlink(filepath.Join("versions", old.CurrentVersion), curDir)
 	}
 	upVer := firstNonEmptyExt(old.UpstreamVersion, upstreamArtideckBundleVersion(curDir))
-	if upVer != "" && fileExists(filepath.Join(curDir, "skills", "using-ryugi", "SKILL.md")) && fileExists(filepath.Join(curDir, "LICENSE")) {
-		mf := BuildArtideckOverlayManifest(upVer)
+	if upVer != "" && fileExists(filepath.Join(curDir, artideckBootstrapSkill)) && fileExists(filepath.Join(curDir, "LICENSE")) {
+		mf := buildArtideckOverlayManifest(upVer)
 		if old.CurrentVersion != "" {
 			mf.Version = old.CurrentVersion
 		}

@@ -496,8 +496,6 @@ func TestResolveAntigravitySessionMCPServersInjectsCtrlMCP(t *testing.T) {
 }
 
 func TestAntigravityAppendPromptUsesSimulatedUserInstructionsNotACPSystemPrompt(t *testing.T) {
-	sess := agentproto.Session{ID: "sess-agy-ap"}
-
 	// 1. Even when agy advertises _meta.antigravity.systemPrompt.append, non-Creation sessions
 	//    must NOT inject ExecutionProfile.AppendPrompt into real ACP _meta.antigravity.systemPrompt.append
 	//    (matching T3 Code t3AcpPromptWithInstructions).
@@ -507,7 +505,7 @@ func TestAntigravityAppendPromptUsesSimulatedUserInstructionsNotACPSystemPrompt(
 			"systemPrompt": map[string]any{"append": true},
 		},
 	}
-	meta := buildAntigravitySessionMeta(initAdv, "1.5.12", sess, t.TempDir(), t.TempDir())
+	meta := buildAntigravitySessionMeta(initAdv, "1.5.12", "")
 	if agyMeta, ok := meta["antigravity"].(map[string]any); ok {
 		if _, hasSP := agyMeta["systemPrompt"]; hasSP {
 			t.Fatalf("expected no _meta.antigravity.systemPrompt for regular session, got %+v", meta)

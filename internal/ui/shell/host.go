@@ -130,6 +130,7 @@ type TrayServerSnapshot struct {
 	IsLocalUnix    bool
 	Version        string
 	APIRevision    int
+	PID            int
 	StartedAt      time.Time
 	SocketPath     string
 	Endpoint       string

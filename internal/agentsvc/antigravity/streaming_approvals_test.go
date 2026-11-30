@@ -752,10 +752,11 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 
 	stateDir := t.TempDir()
 	svc, err := agentsvc.New(agentsvc.Options{
-		StateDir:       stateDir,
-		Version:        "test",
-		PurePATHOnly:   false,
-		KongCLIHomeDir: homeDir,
+		StateDir:            stateDir,
+		Version:             "test",
+		PurePATHOnly:        false,
+		KongCLIHomeDir:      homeDir,
+		CreationModeEnabled: func() bool { return true },
 	})
 	if err != nil {
 		t.Fatal(err)

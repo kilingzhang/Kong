@@ -46,11 +46,12 @@ func (c *stubGatewayClient) SupportsFeature(string) bool               { return 
 func (c *stubGatewayClient) Close(context.Context) error               { return nil }
 
 type stubGatewayHost struct {
-	desktop      bool
-	persist      bool
-	profileSync  *gateway.ProfileSync
-	invalidateCt int
-	refreshCt    int
+	systemDeviceName string
+	desktop          bool
+	persist          bool
+	profileSync      *gateway.ProfileSync
+	invalidateCt     int
+	refreshCt        int
 }
 
 func (h *stubGatewayHost) PostHubUIUpdate(fn func())                                         { fn() }
@@ -119,6 +120,10 @@ func (h *stubGatewayHost) EnsureCloudMeshNetSnapshot(context.Context) (meshconn.
 }
 func (h *stubGatewayHost) FetchCloudMeshPeerHosts(context.Context) []applecloud.CloudNodeEntry {
 	return nil
+}
+func (h *stubGatewayHost) SystemDeviceNameLookup() func(context.Context) string {
+	name := h.systemDeviceName
+	return func(context.Context) string { return name }
 }
 func (h *stubGatewayHost) PairPendingMobileURLIfAny()                                         {}
 func (h *stubGatewayHost) SyncRelaySelectionIfNeeded()                                        {}
@@ -195,6 +200,30 @@ func (h *stubGatewayHost) RunAntigravityBinaryRPC(string, any, time.Duration)   
 func (h *stubGatewayHost) RunOnCodexBinaryMain(fn func())                                       { fn() }
 func (h *stubGatewayHost) MirrorRemoteExternalCLIBinary(string, agentproto.ProviderBinaryState) {}
 func (h *stubGatewayHost) ProfileSync() *gateway.ProfileSync                                    { return h.profileSync }
+
+func TestRemoteClientLabelUsesTheConnectingDevice(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	p.Server.ClientLabel = "Kong Mobile"
+	host := &stubGatewayHost{systemDeviceName: "  Travel iPad  "}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostLabel: "Studio Mac"}},
+		Prefs: &p,
+		Host:  host,
+	})
+	if got := mgr.RemoteClientLabelLookup()(t.Context()); got != "Travel iPad" {
+		t.Fatalf("reported label = %q, want the system device name", got)
+	}
+	host.systemDeviceName = ""
+	if got := mgr.RemoteClientLabelLookup()(t.Context()); got != "" {
+		t.Fatalf("reported label = %q without a device name", got)
+	}
+	p.Server.ClientLabel = "Work tablet"
+	if got := mgr.RemoteClientLabelLookup()(t.Context()); got != "Work tablet" {
+		t.Fatalf("reported label = %q, want configured name", got)
+	}
+}
 
 func TestManagerGatewaySummaryNodeConfigAndFavorites(t *testing.T) {
 	rt := gateway.NewRuntime()

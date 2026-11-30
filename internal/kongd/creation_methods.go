@@ -460,7 +460,10 @@ func (s *Server) buildCreationStatusLocked() kongproto.StatusSnapshot {
 	repoDir := workshopslot.RepoDir(s.cfg.StateDir)
 	_, repoErr := os.Stat(filepath.Join(repoDir, "go.mod"))
 	repoReady := repoErr == nil
-	tc := creation.ResolveToolchain(s.cfg.StateDir)
+	var tc creation.ResolvedToolchain
+	if s.creationModeEnabled() {
+		tc = creation.ResolveToolchain(s.cfg.StateDir)
+	}
 
 	var baselineVer, baselineSHA string
 	if base, err := workshopslot.LoadActiveBaseline(s.cfg.StateDir); err == nil {

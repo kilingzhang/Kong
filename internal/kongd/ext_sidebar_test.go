@@ -128,7 +128,7 @@ func TestArtideckSidebarActionStartsManagedHubWithoutProject(t *testing.T) {
 	if _, _, found := m.ProbeNodeRuntime(context.Background()); !found {
 		t.Skip("Node.js is required to run the Artideck launcher test fixture")
 	}
-	manifest := BuildArtideckOverlayManifest("1.105.3")
+	manifest := buildArtideckOverlayManifest("1.120.0")
 	if actions := manifest.UI.SidebarActions; len(actions) != 1 || actions[0] != artideckSidebarHomeAction {
 		t.Fatalf("unexpected Artideck manifest actions: %+v", actions)
 	}
@@ -244,7 +244,7 @@ fs.writeFileSync(path.join(process.env.RYUGI_SERVER_HOME, 'projects.json'), JSON
 }
 
 func TestExtensionSidebarActionRejectsUnsafeSubpaths(t *testing.T) {
-	manifest := BuildArtideckOverlayManifest("1.105.3")
+	manifest := buildArtideckOverlayManifest("1.120.0")
 	for _, subpath := range []string{"/", "//example.com/", "../files", "library/../files", "library/%2e%2e/", "https://example.com", "page?key=1", "page#fragment", "board\\canvas"} {
 		t.Run(subpath, func(t *testing.T) {
 			manifest.UI.SidebarActions[0].Subpath = subpath

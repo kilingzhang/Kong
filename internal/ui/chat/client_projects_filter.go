@@ -10,7 +10,6 @@ import (
 	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -624,7 +623,7 @@ func (a *Controller) agentEnsureProjectRevealed(projectID string) {
 func (a *Controller) AgentPinnedSessions(serverID string) []agentproto.Session {
 	var list []agentproto.Session
 	for _, s := range a.State.Index.Sessions {
-		if s.PinnedAt == nil {
+		if s.PinnedAt == nil || a.creationHiddenSession(s) {
 			continue
 		}
 		if sid, _ := kit.SplitServerEntityID(s.ID); sid == serverID {
@@ -659,17 +658,24 @@ func (a *Controller) AgentFilteredProjects(query string) []agentproto.Project {
 		return strings.Contains(strings.ToLower(kit.ProjectDisplayName(a.Host.Msg(), proj)), q)
 	}
 	var out []agentproto.Project
+	hasLocalCreation := false
 	for _, proj := range a.AgentUserProjects() {
+		if proj.IsCreation() && isLocalAgentProjectID(proj.ID) {
+			hasLocalCreation = true
+		}
 		if matches(proj) {
 			out = append(out, proj)
 		}
+	}
+	if hasLocalCreation || !a.Host.CreationModeEnabled() {
+		return out
 	}
 	virtualCreation := agentproto.Project{
 		ID:   a.Host.CreationVirtualProjectID(),
 		Name: agentproto.CreationProjectName,
 		Meta: map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation},
 	}
-	if runtime.GOOS == "darwin" && !a.HasCreationProject() && matches(virtualCreation) {
+	if matches(virtualCreation) {
 		out = append(out, virtualCreation)
 	}
 	return out
@@ -709,7 +715,7 @@ func (a *Controller) AgentMatchingSessions(query string) []agentproto.Session {
 	}
 	var pinnedMatches, restMatches []agentproto.Session
 	for _, sess := range a.State.Index.Sessions {
-		if sess.IsHiddenChild() {
+		if sess.IsHiddenChild() || a.creationHiddenSession(sess) {
 			continue
 		}
 		idMatch := strings.Contains(strings.ToLower(sess.ID), q) || strings.Contains(strings.ToLower(sess.ActiveNativeThreadID()), q)
@@ -761,25 +767,22 @@ func (a *Controller) firstLocalUserProject(inScope func(string) bool) (agentprot
 			return proj, true
 		}
 	}
-	for _, proj := range userProjs {
-		if isLocalAgentProjectID(proj.ID) && (inScope == nil || inScope(proj.ID)) {
-			return proj, true
-		}
-	}
 	return agentproto.Project{}, false
 }
 
 func (a *Controller) AgentDefaultProject() (agentproto.Project, bool) {
 	if lastID := a.gwMgr.RememberedNewSessionProjectID(); lastID != "" {
-		if proj, ok := a.AgentFindProject(lastID); ok {
+		if proj, ok := a.AgentFindProject(lastID); ok && !proj.IsCreation() {
 			return proj, true
 		}
 	}
 	if proj, ok := a.firstLocalUserProject(nil); ok {
 		return proj, true
 	}
-	if userProjs := a.AgentUserProjects(); len(userProjs) > 0 {
-		return userProjs[0], true
+	for _, proj := range a.AgentUserProjects() {
+		if !proj.IsCreation() {
+			return proj, true
+		}
 	}
 	return agentproto.Project{}, false
 }
@@ -815,6 +818,9 @@ func (a *Controller) TriggerShortcutNewSession() {
 
 func (a *Controller) AgentPreferredNewSessionProject() (agentproto.Project, bool) {
 	inScope := func(projectID string) bool {
+		if proj, ok := a.AgentFindProject(projectID); ok && proj.IsCreation() && !a.creationEnabledForProject(projectID) {
+			return false
+		}
 		sid, _ := kit.SplitServerEntityID(projectID)
 		return a.AgentIsMachineInScope(sid) && a.agentIsProjectInScope(projectID)
 	}
@@ -879,7 +885,7 @@ func (a *Controller) AgentPreferredNewSessionProject() (agentproto.Project, bool
 		return proj, true
 	}
 
-	// Fallback when no local project is available in scope (e.g. remote-only or remote machine filter).
+	// Fall back to a regular project, never implicitly to the creation workspace.
 	if hasActiveTermProj {
 		return activeTermProj, true
 	}
@@ -894,7 +900,7 @@ func (a *Controller) AgentPreferredNewSessionProject() (agentproto.Project, bool
 		}
 	}
 	for _, proj := range a.AgentUserProjects() {
-		if inScope(proj.ID) {
+		if !proj.IsCreation() && inScope(proj.ID) {
 			return proj, true
 		}
 	}
@@ -912,13 +918,4 @@ func (a *Controller) AgentScopedFilterProjects() []agentproto.Project {
 		}
 	}
 	return out
-}
-
-func (a *Controller) HasCreationProject() bool {
-	for _, p := range a.State.Index.Projects {
-		if p.IsCreation() {
-			return true
-		}
-	}
-	return false
 }

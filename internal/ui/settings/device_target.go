@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"reflect"
 	"runtime"
 	"strings"
 	"time"
@@ -61,6 +62,7 @@ type RemoteDevServerConnState struct {
 	StatusLoading     bool
 	PairedLoaded      bool
 	PairedLoading     bool
+	PairedFetchSeq    uint64
 	PairedClients     []kongproto.PairedClientSummary
 	RemoteHostLoaded  bool
 	RemoteHostLoading bool
@@ -629,14 +631,16 @@ func (s *Controller) AcceptRemoteDeviceStatus(serverID string, status kongproto.
 func (s *Controller) RefreshRemoteDevicePairedClientsAsync(serverID string, force bool) {
 	gw := s.host.GWMgr()
 	st := s.RemoteDeviceSettings(serverID)
-	if gw == nil || st == nil || st.SrvConn.PairedLoading || (st.SrvConn.PairedLoaded && !force) {
+	if gw == nil || st == nil || !gw.HasControlBackendFor(serverID) {
 		return
 	}
-	if !gw.HasControlBackendFor(serverID) {
+	if !force && (st.SrvConn.PairedLoading || st.SrvConn.PairedLoaded) {
 		return
 	}
 	gen := gw.ServerGenFor(serverID)
 	st.SrvConn.PairedLoading = true
+	st.SrvConn.PairedFetchSeq++
+	seq := st.SrvConn.PairedFetchSeq
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
@@ -645,16 +649,18 @@ func (s *Controller) RefreshRemoteDevicePairedClientsAsync(serverID string, forc
 		}
 		_, err := gw.CallServerNode(ctx, serverID, "management.pairing.list", nil, &out)
 		gw.RunServerMain(func() {
-			if gw.ServerGenFor(serverID) != gen {
-				st.SrvConn.PairedLoading = false
+			if st.SrvConn.PairedFetchSeq != seq {
 				return
 			}
 			st.SrvConn.PairedLoading = false
-			if err == nil {
-				st.SrvConn.PairedClients = out.Clients
-				st.SrvConn.PairedLoaded = true
+			if err != nil || gw.ServerGenFor(serverID) != gen {
+				return
 			}
-			s.host.InvalidateAllWindows()
+			st.SrvConn.PairedLoaded = true
+			if !reflect.DeepEqual(st.SrvConn.PairedClients, out.Clients) {
+				st.SrvConn.PairedClients = out.Clients
+				s.host.InvalidateAllWindows()
+			}
 		})
 	}()
 }
@@ -884,7 +890,8 @@ func (s *Controller) ResetAllSettingsForTarget(target string, now time.Time) {
 	}
 	gw := s.host.GWMgr()
 	if gw != nil {
-		if nc, hasNC := gw.NodeConfigFor(kit.LocalServerID); hasNC && len(nc.Integrations.FavoriteModels) > 0 {
+		if nc, hasNC := gw.NodeConfigFor(kit.LocalServerID); hasNC && (nc.CreationModeEnabled || len(nc.Integrations.FavoriteModels) > 0) {
+			nc.CreationModeEnabled = false
 			nc.Integrations.FavoriteModels = nil
 			gw.StoreNodeConfig(kit.LocalServerID, nc)
 			if rt.PersistSettings && gw.Gateway() != nil {

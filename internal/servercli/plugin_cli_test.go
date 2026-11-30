@@ -101,7 +101,7 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	}
 	mustWrite("LICENSE", 0o644, "Artideck License 1.1\nCopyright (c) 2026 Innei\n")
 	mustWrite(".claude-plugin/plugin.json", 0o644, `{"name":"ryugi","version":"1.102.9"}`)
-	for _, sk := range []string{"using-ryugi", "artifacts", "artboard"} {
+	for _, sk := range []string{"route", "artifacts", "artboard"} {
 		mustWrite(filepath.Join("skills", sk, "SKILL.md"), 0o644, "---\nname: "+sk+"\ndescription: test\n---\n")
 	}
 	mustWrite("hooks/session-start", 0o755, "#!/bin/sh\nprintf '{}'\n")

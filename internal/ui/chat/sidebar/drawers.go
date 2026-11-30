@@ -535,7 +535,7 @@ func (s *Controller) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.
 			appBtn.Children(func() {
 				appIcon.StandardView(c, footerIconTone(kit.TouchHover(c, appBtn) || appBtn.Pressed()))
 			})
-			appBtn.OnClick(func() {
+			kit.BindTouchClick(c, appBtn, func() {
 				s.h.TouchHapticSelection(c)
 				if t.Dark {
 					s.h.SetPreferencesScheme(1)
@@ -553,8 +553,10 @@ func (s *Controller) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.
 		desktop := s.h.IsDesktopPlatform()
 		ui.Row(c.Key("sidebar-footer-right")).MinWidth(0).Gap(actionGap).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			if desktop {
-				s.h.RenderSidebarUpdateButton(c, t, p, tx)
 				s.h.DrainCreationMain()
+				if !phoneRoot {
+					s.h.RenderSidebarUpdateButton(c, t, p, tx)
+				}
 			}
 
 			feedbackOpen, hasPendingCrash := s.h.FeedbackState()
@@ -577,13 +579,13 @@ func (s *Controller) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.
 						Background(p.Warning).IgnoreInput(true)
 				}
 			})
-			fbBtn.OnClick(func() {
+			kit.BindTouchClick(c, fbBtn, func() {
 				s.h.TouchHapticSelection(c)
 				s.h.SetCompactSidebarOpen(false)
 				s.h.OpenFeedbackDialog(hasPendingCrash)
 			})
 
-			if desktop {
+			if desktop && !phoneRoot {
 				s.h.RenderSidebarExtensionActions(c, t, p, buttonSize, btnRadius, actionGap, disableMotion)
 			}
 
@@ -598,7 +600,7 @@ func (s *Controller) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.
 			usageBtn.Children(func() {
 				kit.UsageIcon.StandardView(c, footerIconTone(kit.TouchHover(c, usageBtn) || usageBtn.Pressed() || s.h.UsageOpen()))
 			})
-			usageBtn.OnClick(func() {
+			kit.BindTouchClick(c, usageBtn, func() {
 				s.h.TouchHapticSelection(c)
 				s.h.OpenUsageModal()
 			})
@@ -614,7 +616,7 @@ func (s *Controller) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.
 			cfgBtn.Children(func() {
 				kit.SettingsIcon.StandardView(c, footerIconTone(kit.TouchHover(c, cfgBtn) || cfgBtn.Pressed()))
 			})
-			cfgBtn.OnClick(func() {
+			kit.BindTouchClick(c, cfgBtn, func() {
 				s.h.TouchHapticSelection(c)
 				s.h.SetCompactSidebarOpen(false)
 				s.h.OpenSettings()

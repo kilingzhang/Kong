@@ -85,7 +85,7 @@ func TestPairingBundleEncodeParseAndMultiEndpointExchange(t *testing.T) {
 	}
 
 	// Dead first endpoint + live second endpoint should succeed cleanly and return enriched HostRecord.
-	rec, err := exchangePairingBundleWithClient(context.Background(), parsed, "Kong Mobile", live.Client())
+	rec, err := exchangePairingBundleWithClient(context.Background(), parsed, "Kong Mobile", nil, live.Client())
 	if err != nil {
 		t.Fatalf("exchangePairingBundleWithClient: %v", err)
 	}
@@ -99,12 +99,12 @@ func TestPairingBundleEncodeParseAndMultiEndpointExchange(t *testing.T) {
 	// Wrong token rejects cleanly with ErrPairingRejected.
 	bad := parsed
 	bad.Token = strings.Repeat("c", 64)
-	if _, err := exchangePairingBundleWithClient(context.Background(), bad, "Kong Mobile", live.Client()); !errors.Is(err, ErrPairingRejected) {
+	if _, err := exchangePairingBundleWithClient(context.Background(), bad, "Kong Mobile", nil, live.Client()); !errors.Is(err, ErrPairingRejected) {
 		t.Fatalf("expected ErrPairingRejected, got %v", err)
 	}
 
 	// PIN exchange succeeds as well.
-	pinRec, err := exchangePairingPINWithClient(context.Background(), live.URL, fp, "123456", "Kong Mobile", live.Client())
+	pinRec, err := exchangePairingPINWithClient(context.Background(), live.URL, fp, "123456", "Kong Mobile", nil, live.Client())
 	if err != nil || pinRec.Token != credential || pinRec.HostID != "host-studio-1" {
 		t.Fatalf("exchangePairingPINWithClient: rec=%+v err=%v", pinRec, err)
 	}
@@ -197,7 +197,7 @@ func TestExchangePairingBundleEarlyWinSkipsSlowEndpoint(t *testing.T) {
 		Endpoints: []string{fast.URL, slow.URL},
 		TLSFP:     fp,
 		Token:     nonce,
-	}, "Kong Mobile", fast.Client())
+	}, "Kong Mobile", nil, fast.Client())
 	if err != nil {
 		t.Fatalf("exchangePairingBundleWithClient: %v", err)
 	}

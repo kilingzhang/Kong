@@ -237,6 +237,13 @@ type SchedulerHost interface {
 	Worktrees() WorktreeManager
 }
 
+// SessionWorkHost is an optional SchedulerHost extension exposing the same live
+// background-work overlay as the session index, so schedulers do not treat a
+// session that is finishing background work or awaiting a wakeup as idle.
+type SessionWorkHost interface {
+	SessionHasActiveWork(sessionID string) bool
+}
+
 // InternalSteerHost is an optional SchedulerHost extension allowing built-in scheduler modules
 // (such as Orchestrator) to deliver hidden scheduler directives (e.g. [plan review due]) into a
 // live running turn without creating a visible user chat bubble.

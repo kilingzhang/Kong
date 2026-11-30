@@ -1,11 +1,11 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -424,10 +424,7 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 		}
 	}
 	lane := a.Host.ResolveTDChatLane(c, blk, paneW, sidePad, colMaxW)
-	sideChatWidth := float32(0)
-	if sess.IsSideChat() && a.Host.IsDesktopPlatform() && !a.Host.Viewport().DockedComposer {
-		sideChatWidth = lane.Width
-	}
+	sideChatRow := sess.IsSideChat() && a.Host.IsDesktopPlatform() && !a.Host.Viewport().DockedComposer
 	wrap := ui.Row(c.Key("composer-wrap-"+blk.ID)).Justify(ui.Center).Padding(padTop, sidePad+lane.InsetEnd, padBot, sidePad+lane.InsetStart).MinWidth(0)
 	if a.Host.Viewport().DockedComposer {
 		wrap.FillWidth().Shrink(0).PassThrough()
@@ -462,17 +459,7 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 					BlockID: blk.ID, SessionID: blk.SessionID, Draft: pv.Draft, Pane: &pv.TransUI,
 				})
 			}
-			if sessSID == gateway.LocalServerID {
-				if a.gwMgr.ServerConnectionLost() {
-					a.RenderAgentNoticeBanner(c, p, "warning", tx.AgentReconnectingGeneric())
-				}
-			} else if conn, ok := a.gwMgr.RemoteConnSnapshot(sessSID); !ok || !conn.Connected {
-				if conn.Connecting {
-					a.RenderAgentNoticeBanner(c, p, "warning", tx.AgentReconnectingGeneric())
-				} else {
-					a.RenderAgentNoticeBanner(c, p, "warning", tx.RemoteHostNotConnected(a.gwMgr.ServerLabel(sessSID)))
-				}
-			}
+			a.renderAgentConnectionNotice(c, p, tx, sessSID)
 			if sess.ID != "" && sess.BackgroundTaskCount > 0 && (sv == nil || sv.ActiveTurnID == "") {
 				a.renderAgentBackgroundTasksBanner(c, t, p, tx, blk.ID, sess)
 			} else if kit.SessionHasActiveTurnStall(sess) && sess.ID != "" {
@@ -487,7 +474,7 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 			a.RenderAgentUnifiedComposer(c, AgentUnifiedComposerArgs{
 				T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: proj, HasProj: hasProj,
 				EffModel: effModel, ShownEffort: shownEffort, effSandbox: effSandbox,
-				Running: running, IsDraft: false, sideChatWidth: sideChatWidth,
+				Running: running, IsDraft: false, columnWidth: lane.Width, sideChatRow: sideChatRow,
 				OnSubmit: func(text string) {
 					a.AgentSubmitOrSteer(blk.ID, AgentPrepareSubmitText(pv, text))
 				},
@@ -502,6 +489,15 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 // renderAgentBackgroundTasksBanner keeps finite background commands running
 // after a turn settled visible above the composer with a one-click stop action.
 func (a *Controller) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blkID string, sess agentproto.Session) {
+	row := ui.Row(c.Key("bg-tasks-banner-"+blkID+"-"+sess.ID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
+		AlignItems(ui.Center).Radius(10)
+	dismiss := kit.NoticeDismissAction(row, struct {
+		count        int
+		stalledSince int64
+	}{sess.BackgroundTaskCount, sess.BackgroundTaskStalledSinceMs})
+	if dismiss == nil {
+		return
+	}
 	statusColors := kit.SidebarSessionStatusColors(t.Dark)
 	stalled := sess.BackgroundTaskStalledSinceMs > 0
 	bgColor := p.InfoContainer.Alpha(0.72)
@@ -518,9 +514,7 @@ func (a *Controller) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme
 		textColor = p.WarningOnContainer
 		bannerText = tx.AgentBackgroundTasksNoOutput(sess.BackgroundTaskCount, kit.FormatSidebarDuration(tx, silentFor))
 	}
-	row := ui.Row(c.Key("bg-tasks-banner-"+blkID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
-		AlignItems(ui.Center).Radius(10).
-		Background(bgColor).Border(0.5, borderColor)
+	row.Background(bgColor).Border(0.5, borderColor)
 	row.Children(func() {
 		if stalled {
 			ui.Box(c).Size(7, 7).Radius(3.5).Background(statusColors.Pending).Shrink(0)
@@ -536,19 +530,27 @@ func (a *Controller) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme
 		a.renderAgentBannerActionButton(c, p, "bg-tasks-stop-"+blkID, tx.AgentStop(), textColor, func() {
 			a.AgentInterruptTurn(sess.ID)
 		})
+		kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), textColor, dismiss)
 	})
 }
 
 func (a *Controller) renderAgentTurnStallBanner(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blkID string, sess agentproto.Session) {
+	row := ui.Row(c.Key("turn-stall-banner-"+blkID+"-"+sess.ID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
+		AlignItems(ui.Center).Radius(10).
+		Background(p.WarningContainer.Alpha(0.82)).Border(0.5, p.Warning.Alpha(0.35))
+	dismiss := kit.NoticeDismissAction(row, struct {
+		since  int64
+		warned int64
+	}{sess.TurnStall.SinceMs, sess.TurnStall.WarnedAtMs})
+	if dismiss == nil {
+		return
+	}
 	if !c.WindowHidden() {
 		c.After(time.Minute)
 	}
 	statusColors := kit.SidebarSessionStatusColors(t.Dark)
 	textColor := p.WarningOnContainer
 	bannerText := FormatAgentTurnStallText(tx, c.Now(), sess.TurnStall)
-	row := ui.Row(c.Key("turn-stall-banner-"+blkID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
-		AlignItems(ui.Center).Radius(10).
-		Background(p.WarningContainer.Alpha(0.82)).Border(0.5, p.Warning.Alpha(0.35))
 	row.Children(func() {
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(statusColors.Pending).Shrink(0)
 		ui.Text(c, bannerText).FontSize(12).FontWeight(500).TextColor(textColor).Grow(1).MinWidth(0)
@@ -558,6 +560,7 @@ func (a *Controller) renderAgentTurnStallBanner(c *ui.Context, t *ui.Theme, p ki
 		a.renderAgentBannerActionButton(c, p, "turn-stall-stop-"+blkID, tx.AgentStop(), textColor, func() {
 			a.AgentInterruptTurn(sess.ID)
 		})
+		kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), textColor, dismiss)
 	})
 }
 

@@ -108,6 +108,10 @@ Set `ios.team` and `ios.provisioningProfile` in `mygo.json` to values that
 exist on your Mac before building iOS. `Kong TestFlight` is a local profile
 name, not a portable default. Revert machine-specific changes before committing.
 
+For the simulator, `script/build-ios-simulator.sh` builds the Live Activity
+extension for the simulator, then the app; its extra arguments go to
+`go tool mygo build`, as `-debug`.
+
 ### Xcode Cloud
 
 `Kong.xcodeproj` is a thin container for Xcode Cloud. Its `Kong` target only

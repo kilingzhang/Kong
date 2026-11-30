@@ -16,6 +16,11 @@ import (
 	"kong/internal/transport/meshconn"
 )
 
+// diagnosticRecorder is optionally implemented by hosts that append structured client diagnostics.
+type diagnosticRecorder interface {
+	RecordDiag(category, event string, fields map[string]any)
+}
+
 // Controller manages iCloud mesh peer discovery, account-status probing, and relay selection syncing.
 type Controller struct {
 	host            Host
@@ -26,11 +31,14 @@ type Controller struct {
 	watchCancel     context.CancelFunc
 	activeOff       func()
 	lastActiveWake  time.Time
+	retryTimer      *time.Timer
+	retrySeq        int
 	Status          applecloud.AccountStatus
 	accountScope    string
 	Syncing         bool
 	LastSyncAt      time.Time
 	LastErr         string
+	LastRawEntries  int
 	Registry        []CloudRegistryHost
 }
 
@@ -128,6 +136,9 @@ func (c *Controller) FetchPeerHosts(ctx context.Context) []applecloud.CloudNodeE
 		c.Mu.Unlock()
 		return nil
 	}
+	c.Mu.Lock()
+	c.LastRawEntries = len(entries)
+	c.Mu.Unlock()
 
 	reg, validEntries := c.ingestPeerEntries(store, localSelfCard, entries)
 	c.Mu.Lock()
@@ -310,6 +321,11 @@ func (c *Controller) StopRuntime() {
 	c.watchCancel = nil
 	activeOff := c.activeOff
 	c.activeOff = nil
+	if c.retryTimer != nil {
+		c.retryTimer.Stop()
+		c.retryTimer = nil
+	}
+	c.retrySeq++
 	c.Mu.Unlock()
 	if activeOff != nil {
 		activeOff()
@@ -339,7 +355,7 @@ func (c *Controller) SyncLocalServerAsync() {
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), CloudSyncTimeout)
 		defer cancel()
 		_ = cli.SyncICloudMesh(ctx)
 	}()
@@ -353,6 +369,14 @@ func (c *Controller) TriggerSyncAndPublish() {
 
 // TriggerSync runs a single-flight asynchronous iCloud status/peer refresh cycle.
 func (c *Controller) TriggerSync() {
+	c.triggerSync(0)
+}
+
+// triggerSync runs one refresh cycle and schedules a bounded retry after a failed
+// cycle. CloudKit reports networkUnavailable while cloudd is still starting, and a
+// launch-time failure would otherwise leave discovery idle until the next external
+// event (a push or another foreground transition) even though the device is online.
+func (c *Controller) triggerSync(attempt int) {
 	if c == nil || c.host == nil || c.host.AllowQuit() {
 		return
 	}
@@ -367,10 +391,12 @@ func (c *Controller) TriggerSync() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), CloudSyncTimeout)
 		hasReadyPeer := false
+		entryCount := 0
 		if desktop {
 			_ = c.RefreshStatus(ctx)
 		} else {
 			entries := c.FetchPeerHosts(ctx)
+			entryCount = len(entries)
 			for _, entry := range entries {
 				if strings.TrimSpace(entry.AccessToken) != "" {
 					hasReadyPeer = true
@@ -379,9 +405,30 @@ func (c *Controller) TriggerSync() {
 			}
 		}
 		cancel()
+		st, _, _, lastErr := c.StatusSnapshot()
+		c.Mu.Lock()
+		rawEntries := c.LastRawEntries
+		c.Mu.Unlock()
+		if rec, ok := c.host.(diagnosticRecorder); ok {
+			rec.RecordDiag("icloud", "mesh_sync", map[string]any{
+				"desktop":       desktop,
+				"state":         st.State,
+				"account_scope": st.AccountScope,
+				"detail":        st.Detail,
+				"raw_entries":   rawEntries,
+				"entries":       entryCount,
+				"ready_peer":    hasReadyPeer,
+				"error":         lastErr,
+			})
+		}
 		c.Mu.Lock()
 		c.Syncing = false
 		c.Mu.Unlock()
+		if lastErr != "" {
+			c.scheduleSyncRetry(attempt + 1)
+		} else {
+			c.clearSyncRetry()
+		}
 		c.host.PostUIUpdate(func() {
 			if !desktop {
 				c.host.UpdateMobileConnectorFromBootstrapStore()
@@ -392,6 +439,57 @@ func (c *Controller) TriggerSync() {
 			c.host.InvalidateAllWindows()
 		})
 	}()
+}
+
+// maxSyncRetries bounds the automatic retries after a failed refresh cycle.
+// The first three attempts use the fast backoff below; the tail keeps retrying at
+// the last interval. CloudKit reports networkUnavailable for minutes while cloudd
+// sets up a freshly installed app, and discovery must recover on its own instead
+// of waiting for an unrelated push or foreground transition, so the chain covers
+// roughly ten minutes and stops; a successful cycle clears it immediately.
+const maxSyncRetries = 12
+
+// syncRetryBackoff spaces out the bounded retries after a failed refresh cycle.
+var syncRetryBackoff = [...]time.Duration{5 * time.Second, 20 * time.Second, 60 * time.Second}
+
+// scheduleSyncRetry arms one bounded retry timer, replacing any pending retry.
+func (c *Controller) scheduleSyncRetry(attempt int) {
+	if attempt > maxSyncRetries {
+		return
+	}
+	c.Mu.Lock()
+	if !c.started || c.host == nil || c.host.AllowQuit() {
+		c.Mu.Unlock()
+		return
+	}
+	if c.retryTimer != nil {
+		c.retryTimer.Stop()
+	}
+	delay := syncRetryBackoff[min(attempt, len(syncRetryBackoff))-1]
+	c.retrySeq++
+	seq := c.retrySeq
+	c.retryTimer = time.AfterFunc(delay, func() {
+		c.Mu.Lock()
+		if c.retrySeq != seq || !c.started {
+			c.Mu.Unlock()
+			return
+		}
+		c.retryTimer = nil
+		c.Mu.Unlock()
+		c.triggerSync(attempt)
+	})
+	c.Mu.Unlock()
+}
+
+// clearSyncRetry cancels any pending retry timer.
+func (c *Controller) clearSyncRetry() {
+	c.Mu.Lock()
+	if c.retryTimer != nil {
+		c.retryTimer.Stop()
+		c.retryTimer = nil
+	}
+	c.retrySeq++
+	c.Mu.Unlock()
 }
 
 // RegistrySnapshot clones the current list of iCloud-discovered hosts.

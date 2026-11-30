@@ -57,7 +57,7 @@ func LeafAction(c *ui.Context, p Palette, tone ui.Color, key string, icon IconRe
 	}
 	ApplyTouchPressScale(c, b, 0.92, c.Preferences().ReduceMotion)
 	b.Children(func() { icon.ActionView(c, tone) })
-	b.OnClick(func() {
+	BindTouchClick(c, b, func() {
 		PlayTouchHapticSelection(c)
 		if action != nil {
 			action()
@@ -254,7 +254,7 @@ func StylePillControl(c *ui.Context, btn ui.Element, tone ui.Color, disabled, di
 		}
 	}
 
-	if totalScale := pressScale * appearScale; totalScale != 1 {
+	if totalScale := pressScale * appearScale; totalScale != 1 && !(UsesTouchControls(c) && pressScale < 1) {
 		btn.Scale(totalScale, totalScale)
 	}
 	return btn

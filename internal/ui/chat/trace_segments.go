@@ -55,9 +55,35 @@ func agentTurnSliceHasVisibleItems(slice []*AgentRenderItem) bool {
 	return false
 }
 
-func flushAgentTurnSegmentItems(curItems []*AgentRenderItem, curTurnID string) []AgentTurnSegment {
+// Some providers send progress notes as ordinary assistant text. Only treat an
+// unlabelled note as progress when the next item resumes foreground work. Keep
+// explicit answers, standalone reports and replies with their own attachments.
+func agentUnphasedNoteBeforeWork(it, next *AgentRenderItem) bool {
+	if it.Phase != "" || !it.Completed || it.DetailMeta.DetailTruncated ||
+		it.Citations != nil || len(it.Attachments) > 0 || len(it.Media) > 0 || next == nil || next.Background {
+		return false
+	}
+	switch next.Kind {
+	case "thought", "command", "file_change", "mcp_tool", "web_search", "image_view", "collab", "subagent":
+		return !AgentIsRichCommentary(it.Text)
+	}
+	return false
+}
+
+func flushAgentTurnSegmentItems(curItems []*AgentRenderItem, curTurnID string, active bool) []AgentTurnSegment {
 	if len(curItems) == 0 {
 		return nil
+	}
+	// Once work ends the last answer stays an answer, even if a tool result
+	// follows it. Never leave a completed exchange with only a folded trace.
+	lastAnswer := -1
+	if !active {
+		for i := len(curItems) - 1; i >= 0; i-- {
+			if it := curItems[i]; it != nil && it.Kind == "assistant" && it.Phase != "commentary" && strings.TrimSpace(it.Text) != "" {
+				lastAnswer = i
+				break
+			}
+		}
 	}
 	var out []AgentTurnSegment
 	var prefix []*AgentRenderItem
@@ -65,6 +91,9 @@ func flushAgentTurnSegmentItems(curItems []*AgentRenderItem, curTurnID string) [
 	for idx, it := range curItems {
 		isAns := it != nil && it.Kind == "assistant" && it.Phase != "commentary" &&
 			(strings.TrimSpace(it.Text) != "" || agentTurnItemRunning(it) || (!emittedAnswer && idx == len(curItems)-1))
+		if isAns && idx != lastAnswer && idx+1 < len(curItems) && agentUnphasedNoteBeforeWork(it, curItems[idx+1]) {
+			isAns = false
+		}
 		if isAns {
 			out = append(out, AgentTurnSegment{
 				TurnID:     curTurnID,
@@ -198,8 +227,8 @@ func GroupAgentTurnSegments(items []*AgentRenderItem, activeTurnID string) []Age
 	var curItems []*AgentRenderItem
 	curTurnID := ""
 
-	flush := func() {
-		if flushed := flushAgentTurnSegmentItems(curItems, curTurnID); len(flushed) > 0 {
+	flush := func(activeID string) {
+		if flushed := flushAgentTurnSegmentItems(curItems, curTurnID, activeID != "" && curTurnID == activeID); len(flushed) > 0 {
 			segs = append(segs, flushed...)
 		}
 		curItems = nil
@@ -211,7 +240,7 @@ func GroupAgentTurnSegments(items []*AgentRenderItem, activeTurnID string) []Age
 			continue
 		}
 		if it.Kind == "user" {
-			flush()
+			flush("")
 			segs = append(segs, AgentTurnSegment{
 				TurnID:   it.TurnID,
 				UserItem: it,
@@ -219,7 +248,7 @@ func GroupAgentTurnSegments(items []*AgentRenderItem, activeTurnID string) []Age
 			continue
 		}
 		if it.Kind == agentproto.TurnItemKindNotification {
-			flush()
+			flush("")
 			segs = append(segs, AgentTurnSegment{
 				TurnID:           it.TurnID,
 				NotificationItem: it,
@@ -227,7 +256,7 @@ func GroupAgentTurnSegments(items []*AgentRenderItem, activeTurnID string) []Age
 			continue
 		}
 		if it.Kind == "compaction" {
-			flush()
+			flush("")
 			if len(segs) > 0 {
 				prev := &segs[len(segs)-1]
 				if prev.CompactionItem != nil &&
@@ -250,14 +279,14 @@ func GroupAgentTurnSegments(items []*AgentRenderItem, activeTurnID string) []Age
 			continue
 		}
 		if len(curItems) > 0 && it.TurnID != "" && curTurnID != "" && it.TurnID != curTurnID {
-			flush()
+			flush("")
 		}
 		if curTurnID == "" && it.TurnID != "" {
 			curTurnID = it.TurnID
 		}
 		curItems = append(curItems, it)
 	}
-	flush()
+	flush(activeTurnID)
 
 	segs = markActiveAgentTurnSegment(segs, activeTurnID)
 	return promoteTrailingCommentaryReplies(segs, activeTurnID)
@@ -762,7 +791,7 @@ func agentAdvanceCollapsedTurnBookkeeping(sv *SessionView, turn []AgentTurnSegme
 				if seenAnswered[id] {
 					continue
 				}
-				if seg.TurnID == "" || rec.TurnID == seg.TurnID {
+				if rec.TurnID == seg.TurnID {
 					seenAnswered[id] = true
 				}
 			}

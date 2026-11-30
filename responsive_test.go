@@ -3,15 +3,17 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
+	"image"
 	"image/png"
 	"kong/internal/agentproto"
+	chat "kong/internal/ui/chat"
 	settingsui "kong/internal/ui/settings"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -45,12 +47,12 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	tt := ui.NewTesterWith(func(c *ui.Context) {
 		a.view(c)
 		workspace = a.wsCtrl().EnsureLayout().ActiveWindow().CanvasHandle.Bounds(c)
-	}, 390, 780, ui.TesterOptions{
+	}, kit.PhoneWorkspaceWidth, 780, ui.TesterOptions{
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
 	tt.Frame()
 	before := workspace
-	if before.W != 390 || a.wsCtrl().NavA.CompactSidebarOpen {
+	if before.W != kit.PhoneWorkspaceWidth || a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatalf("expected the compact workspace to occupy the full width, got %+v", before)
 	}
 	open, ok := tt.AccessByRole(ui.RoleButton, tx.ShowSidebar())
@@ -86,6 +88,14 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	if got := wl.Blocks[wl.ActiveWindow().FocusedBlockID].SessionID; a.wsCtrl().NavA.CompactSidebarOpen || got != sess.ID {
 		t.Fatalf("session selection did not close the drawer and activate the session: open=%v, session=%q", a.wsCtrl().NavA.CompactSidebarOpen, got)
 	}
+	// Crossing the phone breakpoint with a mouse keeps the conversation open
+	// but replaces the drawer toggle and its menus with phone navigation.
+	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true})
+	tt.SetSize(kit.PhoneWorkspaceWidth-1, 780)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.NavBack()); !ok {
+		t.Fatal("resizing an open desktop conversation to phone width lost its Back action")
+	}
 	overflow, ok := tt.Find(tx.LayoutPaneActions())
 	if !ok || overflow.W < kit.MinTouchTarget || overflow.H < kit.MinTouchTarget {
 		t.Fatalf("expected a touch-sized pane actions menu, got %+v", overflow)
@@ -106,7 +116,6 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.SetSize(700, 780)
 	tt.Scroll(12, 300, -36, 1)
 	tt.Scroll(12, 300, -36, 1)
@@ -118,6 +127,141 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	if a.wsCtrl().NavA.CompactWorkspace || workspace.W >= kit.CompactWorkspaceWidth {
 		t.Fatalf("wide window did not restore the docked sidebar: workspace=%+v", workspace)
 	}
+}
+
+func TestPhoneWidthDesktopSessionNavigation(t *testing.T) {
+	a, svc, proj, sess, blk, _ := newMobileAdaptiveTestApp(t, true)
+	if _, snap, err := svc.CreateSession(proj.ID, "Second session", "", ""); err != nil {
+		t.Fatal(err)
+	} else {
+		a.chatCtrl().ApplyAgentIndex(snap)
+	}
+	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	tx := a.msg()
+	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{
+		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true},
+	})
+	tt.SetTitleBar(ui.TitleBar{Left: 74, Height: 36})
+	tt.Frame()
+	listRow := func() ui.Rect {
+		t.Helper()
+		row, ok := tt.AccessByRole(ui.RoleButton, sess.Title)
+		r := row.Bounds
+		if !ok || r.W < 345 || r.H < kit.MinTouchTarget {
+			t.Fatalf("expected a full-page session row, got %+v (found=%v)", r, ok)
+		}
+		if _, ok := tt.AccessByRole(ui.RoleButton, tx.HideSidebar()); ok {
+			t.Fatal("phone session list still has a drawer close button")
+		}
+		return r
+	}
+	r := listRow()
+	// A mouse at phone width highlights the row it hovers, but the desktop
+	// preview card stays away: a full-width page has no room beside the row.
+	second, ok := tt.AccessByRole(ui.RoleButton, "Second session")
+	if !ok {
+		t.Fatal("expected the second phone session row")
+	}
+	before := tt.Image()
+	tt.Move(second.Bounds.X+second.Bounds.W-16, second.Bounds.Y+second.Bounds.H/2)
+	tt.Frame()
+	if n := changedPixels(before, tt.Image(), second.Bounds); n < 300 {
+		t.Fatalf("hovering a phone session row changed %d pixels, want a visible highlight", n)
+	}
+	tt.Advance(900 * time.Millisecond)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RolePopup, "Second session"); ok {
+		t.Fatal("the desktop hover card must not open on the phone session list")
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-phone-list", tt)
+	x, y := r.X+r.W/2, r.Y+r.H/2
+	tt.RightClickAt(x, y)
+	tt.Frame()
+	sheet, ok := tt.AccessByRole(ui.RoleDialog, sess.Title)
+	if !ok || sheet.Bounds.W != 390 || len(tt.Menu()) != 0 {
+		t.Fatalf("right-click should open the phone action sheet: %+v, native menu %v", sheet, tt.Menu())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Press(x, y)
+	tt.Move(x-45, y)
+	tt.Move(x-95, y)
+	tt.Release(x-95, y)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentArchiveSession()); !ok {
+		t.Fatal("dragging the row with a mouse did not reveal the phone swipe actions")
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-phone-swipe-open", tt)
+	tt.ClickAt(r.X+24, y) // first click closes the revealed actions
+	if err := tt.Click(sess.Title); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.NavBack()); !ok || a.wsCtrl().NavA.PhoneOnSessionList {
+		t.Fatal("selecting a session did not push the conversation page")
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-phone-thread", tt)
+	// Full screen has no traffic-light inset, so the back button sits against
+	// the left edge under the edge-back zone; its own presses must still land.
+	tt.SetTitleBar(ui.TitleBar{Height: 36})
+	tt.Frame()
+	back, ok := tt.AccessByRole(ui.RoleButton, tx.NavBack())
+	if !ok || back.Bounds.X > 8 {
+		t.Fatalf("expected the full-screen back button at the left edge, got %+v (found=%v)", back.Bounds, ok)
+	}
+	tt.ClickAt(back.Bounds.X+3, back.Bounds.Y+back.Bounds.H/2)
+	tt.Frame()
+	if !a.wsCtrl().NavA.PhoneOnSessionList {
+		t.Fatal("clicking the back button under the edge-back zone did not return to the session list")
+	}
+	tt.SetTitleBar(ui.TitleBar{Left: 74, Height: 36})
+	if err := tt.Click(sess.Title); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	// The same back gesture with a trackpad: two fingers swiping right.
+	tt.ScrollPhase(200, 420, -40, 0, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
+	tt.ScrollPhase(200, 420, -60, 0, ui.ScrollPhaseChanged, ui.ScrollPhaseNone)
+	tt.ScrollPhase(200, 420, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
+	tt.Frame()
+	if !a.wsCtrl().NavA.PhoneOnSessionList {
+		t.Fatal("a two-finger back swipe did not return to the session list")
+	}
+	if err := tt.Click(sess.Title); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	// The thread header keeps its phone action sheet on a mouse right click,
+	// which must not cost the header its window-drag region.
+	if hdrTitle, ok := tt.AccessByRole(ui.RoleButton, sess.Title); !ok {
+		t.Fatal("expected the phone thread header title")
+	} else {
+		tt.RightClickAt(hdrTitle.Bounds.X+hdrTitle.Bounds.W/2, hdrTitle.Bounds.Y+hdrTitle.Bounds.H/2)
+		tt.Frame()
+		if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); !ok {
+			t.Fatal("right-clicking the phone thread header did not open the pane actions sheet")
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+	}
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Draft = "Keep my draft"
+	tt.SetSize(980, 844)
+	tt.Frame()
+	if a.wsCtrl().UsesPhoneSessionRoot() || a.wsCtrl().NavA.CompactWorkspace {
+		t.Fatal("widening the window did not restore the docked workspace")
+	}
+	tt.SetSize(390, 844)
+	tt.Frame()
+	if a.wsCtrl().NavA.PhoneOnSessionList || blk.SessionID != sess.ID || pv.Draft != "Keep my draft" {
+		t.Fatal("resizing lost the selected conversation or its draft")
+	}
+	tt.Press(8, 350)
+	tt.Move(100, 351)
+	tt.Move(310, 352)
+	tt.Release(310, 352)
+	tt.Frame()
+	listRow()
 }
 
 func TestCoarsePointerComposerReturnsAndSubmits(t *testing.T) {
@@ -311,6 +455,23 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	if a.settings.ThemeEditor.InWindowOpen {
 		t.Fatal("expected Cancel to close in-window theme editor")
 	}
+}
+
+// changedPixels counts the pixels that differ inside r between two frames.
+func changedPixels(before, after image.Image, r ui.Rect) int {
+	n := 0
+	x0, y0 := max(0, int(r.X)), max(0, int(r.Y))
+	x1, y1 := min(after.Bounds().Dx(), int(r.X+r.W)), min(after.Bounds().Dy(), int(r.Y+r.H))
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			r1, g1, b1, a1 := before.At(x, y).RGBA()
+			r2, g2, b2, a2 := after.At(x, y).RGBA()
+			if r1 != r2 || g1 != g2 || b1 != b2 || a1 != a2 {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 func savePhoneSnapshotPNG(t *testing.T, dir, name string, tt *ui.Tester) {
@@ -526,7 +687,6 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	// 3. Narrow-screen settingsRow wraps wide controls onto a second line without squishing labels.
 	a.settings.Nav.Selected = settingsui.CategoryIndex("general")
 	a.settings.Nav.Subpage = ""
-	a.settings.Nav.WasStacked = true
 	a.settings.Nav.ShowCategories = false
 	a.settings.Window.InWindowOpen = true
 	ttSettings := ui.NewTesterWith(func(c *ui.Context) {

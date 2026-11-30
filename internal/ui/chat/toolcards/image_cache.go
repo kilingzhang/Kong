@@ -401,6 +401,24 @@ func (ctrl *Controller) InvalidateThumbFreshnessForPaths(serverID string, change
 	}
 }
 
+// ReleaseColdImagePixels drops large decoded buffers when changing sessions.
+// Decode-backed bitmaps keep their encoded input and any uploaded textures,
+// so the cached image can still be displayed offline.
+func (ctrl *Controller) ReleaseColdImagePixels() {
+	if ctrl == nil {
+		return
+	}
+	before := time.Now().Add(-2 * time.Second)
+	for _, entry := range ctrl.thumbs {
+		if entry == nil || !entry.LastUsedAt.Before(before) || int64(entry.W)*int64(entry.H) < 512*512 {
+			continue
+		}
+		if bitmap, ok := entry.Src.(*ui.Bitmap); ok && bitmap != nil {
+			bitmap.ReleasePixels()
+		}
+	}
+}
+
 func (ctrl *Controller) evictImageThumbCacheIfNeeded() {
 	if ctrl == nil || len(ctrl.thumbs) < maxThumbCacheEntries {
 		return

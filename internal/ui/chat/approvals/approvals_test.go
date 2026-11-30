@@ -1,12 +1,16 @@
 package approvals
 
 import (
+	"image/png"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -159,5 +163,182 @@ func TestBuildDynamicToolAnswersAndMcpValidation(t *testing.T) {
 	answers["count"] = []string{"5"}
 	if !isMcpFormValid(tx, req, draft) {
 		t.Fatalf("expected valid form once count=5 provided")
+	}
+}
+
+type answeredCardTestHost struct {
+	Host
+}
+
+func (answeredCardTestHost) MonoFontFamily() string            { return kit.DefaultMonoFont }
+func (answeredCardTestHost) ScaledDocFont(base float32) float32 { return base }
+func (answeredCardTestHost) ScaledCardMonoFont(b float32) float32 { return b }
+func (answeredCardTestHost) ShieldReadIcon() kit.IconRef       { return kit.AgentShieldReadIcon }
+
+func saveAnsweredCardPNG(t *testing.T, dir, name string, tester *ui.Tester) {
+	t.Helper()
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, tester.Image()); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRenderAnsweredInputCardVisuals(t *testing.T) {
+	ctrl := New(answeredCardTestHost{})
+	renderDir := os.Getenv("KONG_RENDER_DIR")
+
+	cases := []struct {
+		name   string
+		locale string
+		dark   bool
+		cards  []struct {
+			id  string
+			rec AnsweredUserInput
+		}
+		wantTexts []string
+	}{
+		{
+			name:   "answered-card-zh-light.png",
+			locale: "zh-Hans",
+			dark:   false,
+			cards: []struct {
+				id  string
+				rec AnsweredUserInput
+			}{
+				{
+					id: "zh-single",
+					rec: AnsweredUserInput{
+						Questions: []agentproto.PendingQuestion{{
+							ID:       "q1",
+							Question: "放大镜修复已在 MyGo 本地提交 (c4aa7609)，并在模拟器验证通过：长按拖动选中和拖动选择手柄时系统放大镜都持续跟随。要把它交付到 Kong，需要把这个提交推送到你的 mygo fork，然后提升 Kong 的 go.mod 版本。现在推送吗？",
+						}},
+						Answers: map[string][]string{"q1": {"推送并更新依赖（推荐）"}},
+					},
+				},
+				{
+					id: "zh-multi",
+					rec: AnsweredUserInput{
+						Questions: []agentproto.PendingQuestion{
+							{
+								ID:            "q1",
+								Header:        "发布范围",
+								Question:      "选择本次同步更新的目标环境（可多选）？",
+								IsMultiSelect: true,
+								Options: []agentproto.PendingQuestionOption{
+									{Label: "Staging 预发", Preview: "env=staging\nrollout=canary"},
+									{Label: "Production 生产"},
+								},
+							},
+							{
+								ID:       "q2",
+								Question: "API 访问令牌",
+								IsSecret: true,
+							},
+							{
+								ID:       "q3",
+								Question: "是否附加额外构建备注？",
+								Optional: true,
+							},
+						},
+						Answers: map[string][]string{
+							"q1": {"Staging 预发", "Production 生产"},
+							"q2": {"••••••"},
+						},
+					},
+				},
+				{
+					id: "zh-skipped",
+					rec: AnsweredUserInput{
+						Questions: []agentproto.PendingQuestion{{
+							ID:       "q1",
+							Question: "是否需要保留旧版兼容分支？",
+						}},
+						Answers: map[string][]string{},
+					},
+				},
+			},
+			wantTexts: []string{"已询问 1 个问题", "已回答", "推送并更新依赖（推荐）", "Staging 预发", "Production 生产", "••••••", "已跳过"},
+		},
+		{
+			name:   "answered-card-en-dark.png",
+			locale: "en",
+			dark:   true,
+			cards: []struct {
+				id  string
+				rec AnsweredUserInput
+			}{
+				{
+					id: "en-single",
+					rec: AnsweredUserInput{
+						Questions: []agentproto.PendingQuestion{{
+							ID:       "q1",
+							Question: "The magnifier fix is committed locally in MyGo (c4aa7609). Push to your fork and bump Kong's go.mod now?",
+						}},
+						Answers: map[string][]string{"q1": {"Push and update dependency (Recommended)"}},
+					},
+				},
+				{
+					id: "en-multi",
+					rec: AnsweredUserInput{
+						Questions: []agentproto.PendingQuestion{
+							{
+								ID:            "q1",
+								Header:        "Targets",
+								Question:      "Which environments should receive this release?",
+								IsMultiSelect: true,
+							},
+							{
+								ID:       "q2",
+								Question: "Release notes override (optional)",
+								Optional: true,
+							},
+						},
+						Answers: map[string][]string{
+							"q1": {"Staging", "Canary"},
+						},
+					},
+				},
+			},
+			wantTexts: []string{"Asked 1 question", "Answered", "Push and update dependency (Recommended)", "Staging", "Canary", "Skipped"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := locales.In(tc.locale)
+			tester := ui.NewTester(func(c *ui.Context) {
+				p := kit.Colors(c.Theme().Dark)
+				tones := kit.AgentChatTones(0, c.Theme(), p)
+				ui.Column(c).Fill().Background(p.Canvas).Padding(24).Gap(12).Children(func() {
+					ui.Column(c).MaxWidth(760).FillWidth().Gap(10).Children(func() {
+						ui.Text(c, "等待后台观察器返回结果。").FontSize(14).TextColor(p.Text)
+						for _, item := range tc.cards {
+							ctrl.RenderAnsweredInputCard(c, p, tones, tx, item.id, item.rec)
+						}
+					})
+				})
+			}, 840, 740)
+			tester.SetDark(tc.dark)
+			tester.Frame()
+			for _, want := range tc.wantTexts {
+				if !tester.HasText(want) {
+					t.Fatalf("missing expected text %q, got %v", want, tester.Texts())
+				}
+			}
+			saveAnsweredCardPNG(t, renderDir, tc.name, tester)
+		})
 	}
 }

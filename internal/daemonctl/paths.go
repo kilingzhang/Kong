@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"kong/internal/applecloud"
@@ -188,9 +189,28 @@ func ShouldUseEnvServerSelector(selector string) bool {
 	return true
 }
 
-// resolveDefaultServerExecutable prefers the bundled Helpers/kong binary
-// when running inside a split kong-host bundle and KONG_SERVER_BIN is unset.
+// ServerHelperExeName is the standalone server binary shipped next to the
+// Windows desktop app. Windows has no app bundle to nest a helper in, so
+// script/build-windows.sh places the ./cmd/kong build at the app root under
+// this name and the app stages it as its daemon.
+const ServerHelperExeName = "KongServer.exe"
+
+// ResolveDefaultServerExecutable prefers the bundled server binary over the
+// desktop executable: Contents/Helpers/kong inside a split kong-host bundle on
+// macOS, KongServer.exe next to the app on Windows. KONG_SERVER_BIN still wins
+// when set.
 func ResolveDefaultServerExecutable(exe string) string {
+	return resolveDefaultServerExecutable(runtime.GOOS, exe)
+}
+
+func resolveDefaultServerExecutable(goos, exe string) string {
+	if goos == "windows" {
+		helper := filepath.Join(filepath.Dir(exe), ServerHelperExeName)
+		if isRegularFile(helper) {
+			return helper
+		}
+		return exe
+	}
 	if filepath.Base(filepath.Dir(exe)) != "MacOS" {
 		return exe
 	}

@@ -404,6 +404,21 @@ func (s *Service) cancelAllPendingRequests(outcome string) {
 	s.cancelPendingWhere(outcome, true, func(agentproto.PendingRequest) bool { return true })
 }
 
+// cancelPendingRequestsForSessionSet cancels requests owned by the given sessions only,
+// keeping the shutdown-style AwaitingInput preservation for an engine process exit.
+func (s *Service) cancelPendingRequestsForSessionSet(sessionIDs map[string]struct{}, outcome string) {
+	if len(sessionIDs) == 0 {
+		return
+	}
+	s.cancelPendingWhere(outcome, true, func(r agentproto.PendingRequest) bool {
+		if _, ok := sessionIDs[r.SessionID]; ok {
+			return true
+		}
+		_, ok := sessionIDs[r.SubagentSessionID]
+		return ok
+	})
+}
+
 func (s *Service) cancelPendingWhere(outcome string, preserveAwaitingInput bool, pred func(agentproto.PendingRequest) bool) {
 	if outcome == "" {
 		outcome = "cancelled"

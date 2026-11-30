@@ -294,9 +294,17 @@ func (ctrl *Controller) RenderSideChatWaitingBanner(c *ui.Context, p kit.Palette
 	case len(waiting) > 1:
 		titleText = tx.AgentSideChatsWaitingMixed(len(waiting))
 	}
-	bar := ui.Row(c.Key("sidechat-waiting-banner-"+blockID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
+	bar := ui.Row(c.Key("sidechat-waiting-banner-"+blockID+"-"+sess.ID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
 		AlignItems(ui.Center).Radius(10).
 		Background(p.InfoContainer.Alpha(0.72)).Border(0.5, p.Info.Alpha(0.30))
+	dismiss := kit.NoticeDismissAction(bar, struct {
+		firstID   string
+		approvals int
+		waiting   int
+	}{first.ID, approvalCount, len(waiting)})
+	if dismiss == nil {
+		return
+	}
 	bar.Children(func() {
 		kit.InfoIcon.StandardView(c, p.Info).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -349,6 +357,7 @@ func (ctrl *Controller) RenderSideChatWaitingBanner(c *ui.Context, p kit.Palette
 			ctrl.OpenSideChatPane(first.ID, blockID)
 			c.Services().Invalidate()
 		})
+		kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), p.InfoOnContainer, dismiss)
 	})
 }
 
@@ -415,11 +424,16 @@ func (ctrl *Controller) RenderMergeBackNotice(c *ui.Context, p kit.Palette, tone
 	if sess.SideChat == nil || !sess.SideChat.MergeBackPending {
 		return
 	}
-	row := ui.Row(c.Key("sidechat-mergeback-"+blockID)).FillWidth().Height(28).Shrink(0).
+	row := ui.Row(c.Key("sidechat-mergeback-"+blockID+"-"+sess.ID)).FillWidth().MinHeight(28).Shrink(0).
 		Padding(0, 12).Gap(7).AlignItems(ui.Center)
+	dismiss := kit.NoticeDismissAction(row, sess.ID)
+	if dismiss == nil {
+		return
+	}
 	row.Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent).Shrink(0)
-		ui.Text(c, tx.AgentSideChatPendingMerge()).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+		ui.Text(c, tx.AgentSideChatPendingMerge()).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
 	})
 }
 

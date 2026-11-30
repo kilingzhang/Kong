@@ -51,7 +51,7 @@ type ViewportProfile struct {
 	CompactShell                   bool
 	SinglePane                     bool
 	SlideOverInspector             bool
-	UseTouchTargets                bool
+	PhoneLayout                    bool
 	DockedComposer                 bool
 }
 
@@ -72,18 +72,54 @@ func WindowsHasHoverMouse(prefs ui.Preferences) bool {
 		!prefs.NoAnyHover
 }
 
+// Presentation follows the workspace viewport, not the OS or the last pointer
+// event. Keep it on this window's root: a small tray or a separate settings
+// window must not inherit the main window's phone controls.
+type workspacePresentation struct{ phone, mobileGlass bool }
+type workspacePresentationKey struct{}
+
+func presentation(c *ui.Context) *workspacePresentation {
+	return ui.Local(c.Root(), workspacePresentationKey{}, func() workspacePresentation { return workspacePresentation{} })
+}
+
+func phoneControls(c *ui.Context) bool {
+	// Root-local values are available while building, not in later input callbacks.
+	st := presentation(c)
+	return st != nil && st.phone
+}
+
+func SetWorkspacePresentation(c *ui.Context, phone, desktop, glass bool) {
+	*presentation(c) = workspacePresentation{phone: phone, mobileGlass: (!desktop || phone) && glass}
+}
+
+func MobileGlassContextActive(c *ui.Context) bool {
+	if c == nil || !presentation(c).mobileGlass {
+		return false
+	}
+	prefs := c.Preferences()
+	return !prefs.ReduceTransparency && !prefs.HighContrast
+}
+
 func EffectiveNoHover(c *ui.Context) bool {
 	if c == nil {
 		return false
 	}
-	prefs := c.Preferences()
-	if WindowsHasHoverMouse(prefs) {
-		return false
+	if phoneControls(c) {
+		return true
 	}
-	return prefs.NoHover
+	prefs := c.Preferences()
+	return !WindowsHasHoverMouse(prefs) && prefs.NoHover
 }
 
 func UsesTouchControls(c *ui.Context) bool {
+	return c != nil && (HasTouchPointer(c) || phoneControls(c))
+}
+
+// HasTouchPointer identifies the actual input device for gestures and haptics.
+func HasTouchPointer(c *ui.Context) bool {
+	if c == nil {
+		return false
+	}
 	prefs := c.Preferences()
 	if WindowsHasHoverMouse(prefs) {
 		return false
@@ -140,34 +176,39 @@ const (
 	GestureSheetExpandThreshold = float32(44)
 	GestureHeaderSwipeStep      = float32(44)
 	GestureSettingsEdgeWidth    = float32(28)
+	// GestureMouseEdgeWidth is the mouse edge-back handle at phone width. A
+	// mouse press belongs to the element under the pointer, so unlike a touch
+	// pan this handle takes every press it covers; it stays inside the page's
+	// side margin, clear of the composer and the first characters of a line.
+	GestureMouseEdgeWidth = float32(20)
 )
 
 func PlayTouchHapticSelection(c *ui.Context) {
-	if !PlatformDesktop && c != nil && UsesTouchControls(c) {
+	if !PlatformDesktop && HasTouchPointer(c) {
 		mygo.Haptics.Selection()
 	}
 }
 
 func PlayTouchHapticLight(c *ui.Context) {
-	if !PlatformDesktop && c != nil && UsesTouchControls(c) {
+	if !PlatformDesktop && HasTouchPointer(c) {
 		mygo.Haptics.Light()
 	}
 }
 
 func PlayTouchHapticMedium(c *ui.Context) {
-	if !PlatformDesktop && c != nil && UsesTouchControls(c) {
+	if !PlatformDesktop && HasTouchPointer(c) {
 		mygo.Haptics.Medium()
 	}
 }
 
 func PlayTouchHapticSuccess(c *ui.Context) {
-	if !PlatformDesktop && c != nil && UsesTouchControls(c) {
+	if !PlatformDesktop && HasTouchPointer(c) {
 		mygo.Haptics.Success()
 	}
 }
 
 func PlayTouchHapticWarning(c *ui.Context) {
-	if !PlatformDesktop && c != nil && UsesTouchControls(c) {
+	if !PlatformDesktop && HasTouchPointer(c) {
 		mygo.Haptics.Warning()
 	}
 }
@@ -181,8 +222,11 @@ func MobileSheetAnim(c *ui.Context) ui.Animation {
 
 // touchHover reports hover only on non-touch pointers so mobile taps never
 // leave sticky hover highlights behind.
+// TouchHover reports hover feedback for an element. It follows the pointing
+// device, not the layout: a mouse or trackpad hovering a phone-width window
+// still gets hover highlights, while a touch screen has no hover at all.
 func TouchHover(c *ui.Context, el ui.Element) bool {
-	if c != nil && UsesTouchControls(c) {
+	if HasTouchPointer(c) {
 		return false
 	}
 	return el.Hovered()

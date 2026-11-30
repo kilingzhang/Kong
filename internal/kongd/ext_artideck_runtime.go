@@ -28,6 +28,8 @@ import (
 
 const (
 	artideckNativeHookPath        = "hook/target/release/ryugi-hook"
+	artideckNativeDaemonPath      = "kong/adeck-daemon"
+	artideckRuntimePackage        = "artideck"
 	artideckOfficialGitHubAPIBase = "https://api.github.com/repos/Innei/artideck"
 	artideckLegacyGitHubAPIBase   = "https://api.github.com/repos/Innei/ryugi"
 	artideckOfficialGitHubWebBase = "https://github.com/Innei/artideck"
@@ -36,8 +38,6 @@ const (
 
 var (
 	stableArtideckVersion       = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
-	artideckRuntimePackages     = []string{"artideck", "ryugi-artifacts"}
-	errArtideckRuntimeNotFound  = errors.New("artideck runtime package not found")
 	errArtideckUpdateBusy       = errors.New("Artideck is in use")
 	errArtideckUpdateSuperseded = errors.New("Artideck changed while checking for updates")
 )
@@ -52,14 +52,28 @@ func isAllowedOfficialArtideckTarballURL(tarballURL, upVer string) bool {
 		tarballURL == artideckLegacyGitHubAPIBase+suffix
 }
 
-func isAllowedOfficialArtideckHookURL(assetURL, upVer, hookName string) bool {
-	suffix := "/releases/download/v" + upVer + "/" + hookName
+func isAllowedOfficialArtideckAssetURL(assetURL, upVer, assetName string) bool {
+	suffix := "/releases/download/v" + upVer + "/" + assetName
 	return assetURL == artideckOfficialGitHubWebBase+suffix ||
 		assetURL == artideckLegacyGitHubWebBase+suffix
 }
 
-func isKnownArtideckRuntimePackage(name string) bool {
-	return slices.Contains(artideckRuntimePackages, name)
+func artideckPlatformAsset(assets []artideckBinaryAsset, kind, platform string) artideckBinaryAsset {
+	name := "adeck-" + kind + "-" + platform
+	for _, asset := range assets {
+		if asset.Name == name {
+			return asset
+		}
+	}
+	return artideckBinaryAsset{}
+}
+
+func artideckDaemonBin(bundleDir string) string {
+	path := filepath.Join(bundleDir, artideckNativeDaemonPath)
+	if fileExists(path) {
+		return path
+	}
+	return ""
 }
 
 func (m *ExtensionManager) latestArtideckRuntime(ctx context.Context) (artideckRuntimeRelease, error) {
@@ -68,35 +82,17 @@ func (m *ExtensionManager) latestArtideckRuntime(ctx context.Context) (artideckR
 	if registry == "" {
 		registry = officialRegistry
 	}
-	var lastErr error
-	for _, pkgName := range artideckRuntimePackages {
-		rel, err := m.fetchArtideckRuntimePackage(ctx, registry, officialRegistry, pkgName)
-		if err == nil {
-			return rel, nil
-		}
-		lastErr = err
-		if !errors.Is(err, errArtideckRuntimeNotFound) {
-			return artideckRuntimeRelease{}, err
-		}
-	}
-	return artideckRuntimeRelease{}, lastErr
-}
-
-func (m *ExtensionManager) fetchArtideckRuntimePackage(ctx context.Context, registry, officialRegistry, pkgName string) (artideckRuntimeRelease, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, registry+"/"+pkgName+"/latest", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, registry+"/"+artideckRuntimePackage+"/latest", nil)
 	if err != nil {
 		return artideckRuntimeRelease{}, err
 	}
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
-		return artideckRuntimeRelease{}, fmt.Errorf("look up %s: %w", pkgName, err)
+		return artideckRuntimeRelease{}, fmt.Errorf("look up %s: %w", artideckRuntimePackage, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return artideckRuntimeRelease{}, fmt.Errorf("%w: %s registry returned HTTP %d", errArtideckRuntimeNotFound, pkgName, resp.StatusCode)
-	}
 	if resp.StatusCode != http.StatusOK {
-		return artideckRuntimeRelease{}, fmt.Errorf("%s registry returned HTTP %d", pkgName, resp.StatusCode)
+		return artideckRuntimeRelease{}, fmt.Errorf("%s registry returned HTTP %d", artideckRuntimePackage, resp.StatusCode)
 	}
 	var release struct {
 		Name    string
@@ -107,22 +103,21 @@ func (m *ExtensionManager) fetchArtideckRuntimePackage(ctx context.Context, regi
 		}
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release); err != nil {
-		return artideckRuntimeRelease{}, fmt.Errorf("read %s release: %w", pkgName, err)
+		return artideckRuntimeRelease{}, fmt.Errorf("read %s release: %w", artideckRuntimePackage, err)
 	}
-	if release.Name != pkgName || !stableArtideckVersion.MatchString(release.Version) {
-		return artideckRuntimeRelease{}, fmt.Errorf("invalid %s release metadata", pkgName)
+	if release.Name != artideckRuntimePackage || !stableArtideckVersion.MatchString(release.Version) {
+		return artideckRuntimeRelease{}, fmt.Errorf("invalid %s release metadata", artideckRuntimePackage)
 	}
-	if registry == officialRegistry && release.Dist.Tarball != registry+"/"+pkgName+"/-/"+pkgName+"-"+release.Version+".tgz" {
-		return artideckRuntimeRelease{}, fmt.Errorf("unexpected %s tarball source", pkgName)
+	if registry == officialRegistry && release.Dist.Tarball != registry+"/"+artideckRuntimePackage+"/-/"+artideckRuntimePackage+"-"+release.Version+".tgz" {
+		return artideckRuntimeRelease{}, fmt.Errorf("unexpected %s tarball source", artideckRuntimePackage)
 	}
 	if _, err := artideckRuntimeDigest(release.Dist.Integrity); err != nil {
 		return artideckRuntimeRelease{}, err
 	}
 	return artideckRuntimeRelease{
-		PackageName: pkgName,
-		Version:     release.Version,
-		Integrity:   release.Dist.Integrity,
-		TarballURL:  release.Dist.Tarball,
+		Version:    release.Version,
+		Integrity:  release.Dist.Integrity,
+		TarballURL: release.Dist.Tarball,
 	}, nil
 }
 
@@ -159,7 +154,7 @@ func (m *ExtensionManager) pinLegacyArtideck(old kongrpc.ExtensionRecord) error 
 	}
 	version := latest.Version
 	var source string
-	for _, pkgName := range artideckRuntimePackages {
+	for _, pkgName := range []string{artideckRuntimePackage, "ryugi-artifacts"} {
 		cand := filepath.Join(releases, version, "node_modules", pkgName)
 		var pkg struct{ Name, Version string }
 		raw, err := os.ReadFile(filepath.Join(cand, "package.json"))
@@ -220,7 +215,7 @@ func pinArtideckRuntime(bundleDir, runtimeDir, version string) error {
 }
 
 func (m *ExtensionManager) prepareArtideckPair(ctx context.Context, mf kongrpc.ExtensionManifest, nodeBin string, req extInstallStageReq) (kongrpc.ExtensionManifest, string, bool, error) {
-	bundleDir, stageDir, old, in, artideckCtx := req.unpackDir, req.stageDir, req.prevRec, req.in, req.artideck
+	bundleDir, old, in, artideckCtx := req.unpackDir, req.prevRec, req.in, req.artideck
 	if !fileExists(filepath.Join(bundleDir, artideckNativeHookPath)) {
 		for _, rel := range []string{"hooks/selection-context.cjs", "hooks/flush-artifacts.cjs", "skills/artifacts/app/cmd-comment-watch.cjs"} {
 			if !fileExists(filepath.Join(bundleDir, filepath.FromSlash(rel))) {
@@ -247,7 +242,7 @@ func (m *ExtensionManager) prepareArtideckPair(ctx context.Context, mf kongrpc.E
 		return mf, release.Version, true, nil
 	}
 
-	if err := m.stageArtideckRuntime(ctx, *release, bundleDir, stageDir); err != nil {
+	if err := m.stageArtideckRuntime(ctx, *release, req); err != nil {
 		return mf, "", false, err
 	}
 	if err := m.verifyArtideckPair(ctx, bundleDir, nodeBin, release.Version); err != nil {
@@ -267,38 +262,33 @@ func writeArtideckPairManifest(bundleDir string, mf kongrpc.ExtensionManifest) e
 	return atomicWriteFile(filepath.Join(bundleDir, "plugin.json"), append(manifest, '\n'), 0644)
 }
 
-func (m *ExtensionManager) stageArtideckNativeHook(ctx context.Context, release artideckRelease, bundleDir string) error {
-	encoded, ok := strings.CutPrefix(release.HookSHA256, "sha256:")
+func (m *ExtensionManager) stageArtideckBinary(ctx context.Context, asset artideckBinaryAsset, path, component string) error {
+	encoded, ok := strings.CutPrefix(asset.Digest, "sha256:")
 	expected, err := hex.DecodeString(encoded)
-	if release.HookURL == "" || !ok || err != nil || len(expected) != sha256.Size {
-		return errors.New("verified Artideck native hook is unavailable for this platform")
+	if asset.URL == "" || !ok || err != nil || len(expected) != sha256.Size {
+		return fmt.Errorf("verified Artideck %s is unavailable for this platform", component)
 	}
-	path := filepath.Join(bundleDir, artideckNativeHookPath)
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		return errors.New("Artideck release already contains a native hook at the installation path")
+		return fmt.Errorf("Artideck release already contains a %s at the installation path", component)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	if err := m.downloadBoundedFile(ctx, release.HookURL, path, maxExtensionArchiveBytes); err != nil {
-		return fmt.Errorf("download Artideck native hook: %w", err)
+	if err := m.downloadBoundedFile(ctx, asset.URL, path, maxExtensionArchiveBytes); err != nil {
+		return fmt.Errorf("download Artideck %s: %w", component, err)
 	}
-	file, err := os.Open(path)
+	sum, err := sha256FileHex(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return err
+	if !strings.EqualFold(sum, encoded) {
+		return fmt.Errorf("Artideck %s integrity check failed", component)
 	}
-	if !slices.Equal(hash.Sum(nil), expected) {
-		return errors.New("Artideck native hook integrity check failed")
-	}
-	return file.Chmod(0755)
+	return os.Chmod(path, 0755)
 }
 
-func (m *ExtensionManager) stageArtideckRuntime(ctx context.Context, release artideckRuntimeRelease, bundleDir, stageDir string) error {
+func (m *ExtensionManager) stageArtideckRuntime(ctx context.Context, release artideckRuntimeRelease, req extInstallStageReq) error {
+	bundleDir, stageDir := req.unpackDir, req.stageDir
 	if !stableArtideckVersion.MatchString(release.Version) {
 		return errors.New("invalid Artideck runtime version")
 	}
@@ -329,12 +319,25 @@ func (m *ExtensionManager) stageArtideckRuntime(ctx context.Context, release art
 	if err := extractTarGzSafe(file, runtimeDir, true); err != nil {
 		return fmt.Errorf("extract Artideck runtime: %w", err)
 	}
-	var pkg struct{ Name, Version string }
+	var pkg struct{ Name, Version, DaemonSource string }
 	raw, err := os.ReadFile(filepath.Join(runtimeDir, "package.json"))
-	if err != nil || json.Unmarshal(raw, &pkg) != nil || pkg.Version != release.Version ||
-		(release.PackageName != "" && pkg.Name != release.PackageName) ||
-		(release.PackageName == "" && !isKnownArtideckRuntimePackage(pkg.Name)) {
+	if err != nil || json.Unmarshal(raw, &pkg) != nil || pkg.Name != artideckRuntimePackage || pkg.Version != release.Version {
 		return errors.New("Artideck runtime package metadata does not match the registry")
+	}
+	// Newer npm releases ship the JavaScript CLI but not the native canvas server.
+	// Pin its verified GitHub asset with the matching runtime before activating the bundle.
+	if pkg.DaemonSource != "" {
+		source := req.artideck.artideckRelease
+		if source == nil || source.Version != release.Version {
+			resolved, err := m.resolveArtideckRelease(ctx, release.Version)
+			if err != nil {
+				return err
+			}
+			source = &resolved
+		}
+		if err := m.stageArtideckBinary(ctx, source.Daemon, filepath.Join(bundleDir, artideckNativeDaemonPath), "native daemon"); err != nil {
+			return err
+		}
 	}
 	return pinArtideckRuntime(bundleDir, runtimeDir, release.Version)
 }
@@ -377,6 +380,9 @@ func (m *ExtensionManager) verifyArtideckPair(ctx context.Context, bundleDir, no
 			return errors.New("Artideck candidate could not start the expected native hook")
 		}
 		env = append(env, "RYUGI_HOOK_BIN="+hook)
+	}
+	if daemon := artideckDaemonBin(bundleDir); daemon != "" {
+		env = append(env, "RYUGI_DAEMON_BIN="+daemon)
 	}
 	launcher := filepath.Join(bundleDir, "skills", "artifacts", "app", "ryugi.cjs")
 	run := func(commandCtx context.Context, command string, args ...string) (json.RawMessage, error) {
@@ -451,10 +457,9 @@ func (m *ExtensionManager) verifyArtideckPair(ctx context.Context, bundleDir, no
 	return nil
 }
 
-// validArtideckNativeHookVersionOutput checks that ryugi-hook runs and prints a valid release version.
-// Upstream releases reuse unchanged ryugi-hook binaries from earlier tags, so the compiled-in
-// binary version may lag behind the Artideck bundle version even for an official paired release.
+// Upstream may reuse the same hook binary across releases, so its reported
+// version can be older than the source bundle even after the digest is verified.
 func validArtideckNativeHookVersionOutput(raw string) bool {
-	hookVer, ok := strings.CutPrefix(strings.TrimSpace(raw), "ryugi-hook ")
-	return ok && stableArtideckVersion.MatchString(hookVer)
+	version, ok := strings.CutPrefix(strings.TrimSpace(raw), "adeck-hook ")
+	return ok && stableArtideckVersion.MatchString(version)
 }

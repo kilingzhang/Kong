@@ -69,7 +69,7 @@ func SettingsHistoryButton(c *ui.Context, opts SettingsHistoryBtnOpts) {
 	} else {
 		pressScale = b.AnimateTo("pill-press", pressTarget, PillPressAnim)
 	}
-	if pressScale != 1 {
+	if pressScale != 1 && !UsesTouchControls(c) {
 		b.Scale(pressScale, pressScale)
 	}
 	color := p.Text

@@ -36,4 +36,5 @@
 ## 4. Hard Invariants & Non-Goals
 
 - **Zero idle sampling and zero monitoring subprocesses**: After the last active tool/turn exits, periodic process-table timers and the turn stall loop stop completely, leaving only the passive OS memory-pressure subscription.
+- **Live usage is separate from session budgets**: The macOS menu bar panel samples the local Kong and Kong Server processes directly, without children, only while the panel is visible. It does not start a server or send sampling RPCs.
 - **Idempotent recovery across restarts**: Pause state persists before diagnostic dispatch so daemon restarts never replay interrupted side-effecting commands.

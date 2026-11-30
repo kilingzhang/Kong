@@ -140,14 +140,13 @@ func (u *Controller) renderPopoverCollectionsSection(c *ui.Context, pc *creation
 	})
 }
 
-func (u *Controller) RenderSettings(c *ui.Context, p kit.Palette, card ui.Color, inWorkshopSubpage bool) {
+func (u *Controller) RenderSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := u.host.Tx(c)
-	if inWorkshopSubpage {
-		u.RenderWorkshopSubpage(c, p, card)
-		return
+	enabled := u.host.CreationModeEnabled()
+	var st kongproto.StatusSnapshot
+	if enabled {
+		st = u.EffectiveStatus()
 	}
-	u.ensureMaps()
-	st := u.EffectiveStatus()
 	activeCount := 0
 	for _, fp := range st.Features {
 		if fp.Enabled && fp.Status == kongproto.FeatureStatusActive {
@@ -170,6 +169,18 @@ func (u *Controller) RenderSettings(c *ui.Context, p kit.Palette, card ui.Color,
 	}
 	kit.SettingsHeading(c, p, tx.CreationDevCardTitle(), true)
 	kit.SettingsCard(c, card, func() {
+		kit.SettingsRow(c, p, tx.CreationModeEnable(), tx.CreationModeHint(), func() {
+			value := enabled
+			if u.pendingMode != nil {
+				value = *u.pendingMode
+			}
+			kit.SettingsSwitchKeyed(c.Key("creation-mode-enabled"), &value).Label(tx.CreationModeEnable()).
+				Disabled(u.pendingMode != nil).OnClick(func() { u.setModeEnabled(!enabled) })
+		})
+		if !enabled {
+			return
+		}
+		kit.SettingsRule(c, p)
 		kit.SettingsRow(c, p, tx.CreationActiveRuntimeRow(), creationSlotLabel(tx, st), func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				if st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory {
@@ -228,7 +239,7 @@ func (u *Controller) RenderSettings(c *ui.Context, p kit.Palette, card ui.Color,
 	})
 	if errNotice != "" {
 		ui.Row(c).FillWidth().Margin(10, 0, 0, 0).Children(func() {
-			u.host.RenderNoticeBanner(c, p, "error", errNotice)
+			u.host.RenderNoticeBanner(c, p, "creation-settings-error", "error", errNotice)
 		})
 	}
 }

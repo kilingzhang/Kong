@@ -40,6 +40,13 @@ type PairingInfo struct {
 	Purpose   string        `json:"purpose,omitempty"`
 }
 
+// PairExchangeInput is the body of POST /api/pair/exchange.
+type PairExchangeInput struct {
+	Token string `json:"token,omitempty"`
+	PIN   string `json:"pin,omitempty"`
+	Label string `json:"label"`
+}
+
 // PairExchangeResult is returned by POST /api/pair/exchange on successful pairing.
 type PairExchangeResult struct {
 	Card        NodeCard `json:"card"`
@@ -53,15 +60,16 @@ type PairExchangeResult struct {
 
 // HostsPairInput pairs with a remote Kong host using either a pairing code/bundle or an endpoint + 6-digit PIN.
 type HostsPairInput struct {
-	Code                string   `json:"code,omitempty"`
-	Endpoint            string   `json:"endpoint,omitempty"`
-	TLSFingerprint      string   `json:"tls_fingerprint,omitempty"`
-	PIN                 string   `json:"pin,omitempty"`
-	Label               string   `json:"label,omitempty"`
-	HostID              string   `json:"host_id,omitempty"`
-	Source              string   `json:"source,omitempty"`
-	TransportSelections []string `json:"transport_selections,omitempty"`
-	RegistryManaged     bool     `json:"registry_managed,omitempty"`
+	Code                string              `json:"code,omitempty"`
+	Endpoint            string              `json:"endpoint,omitempty"`
+	TLSFingerprint      string              `json:"tls_fingerprint,omitempty"`
+	PIN                 string              `json:"pin,omitempty"`
+	Label               string              `json:"label,omitempty"`
+	Device              *PairingDeviceProof `json:"device,omitempty"`
+	HostID              string              `json:"host_id,omitempty"`
+	Source              string              `json:"source,omitempty"`
+	TransportSelections []string            `json:"transport_selections,omitempty"`
+	RegistryManaged     bool                `json:"registry_managed,omitempty"`
 }
 
 // Pairing purposes. Paired devices share one unified identity and gain
@@ -71,19 +79,38 @@ const (
 	PairingPurposeICloud  = "icloud"
 )
 
+// PairedDeviceConnection describes a device currently using a shared iCloud credential.
+type PairedDeviceConnection struct {
+	ID       string `json:"id"`
+	Label    string `json:"label,omitempty"`
+	Platform string `json:"platform,omitempty"`
+}
+
 // PairedClientSummary describes a paired client credential stored on the server.
 type PairedClientSummary struct {
-	ID                 string    `json:"id"`
-	Label              string    `json:"label"`
-	Kind               string    `json:"kind,omitempty"`
-	CreatedAt          time.Time `json:"created_at"`
-	LastSeenAt         time.Time `json:"last_seen_at,omitempty"`
-	Purpose            string    `json:"purpose,omitempty"`
-	DesktopDeviceID    string    `json:"desktop_device_id,omitempty"`
-	ICloudPeerID       string    `json:"icloud_peer_id,omitempty"`
-	HostScreenView     bool      `json:"host_screen_view"`
-	HostDesktopControl bool      `json:"host_desktop_control"`
-	AuthzVersion       int       `json:"authz_version,omitempty"`
+	ID                 string                   `json:"id"`
+	Label              string                   `json:"label"`
+	Kind               string                   `json:"kind,omitempty"`
+	CreatedAt          time.Time                `json:"created_at"`
+	LastSeenAt         time.Time                `json:"last_seen_at,omitempty"`
+	Purpose            string                   `json:"purpose,omitempty"`
+	DesktopDeviceID    string                   `json:"desktop_device_id,omitempty"`
+	ICloudPeerID       string                   `json:"icloud_peer_id,omitempty"`
+	HostScreenView     bool                     `json:"host_screen_view"`
+	HostDesktopControl bool                     `json:"host_desktop_control"`
+	AuthzVersion       int                      `json:"authz_version,omitempty"`
+	ConnectedDevices   []PairedDeviceConnection `json:"connected_devices,omitempty"`
+}
+
+// IsGenericPairedClientLabel reports whether a label is a placeholder for a device name.
+func IsGenericPairedClientLabel(label string) bool {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "", "kong", "kong.app", "kong desktop", "kong mobile", "icloud mesh", "localhost",
+		"kong-cli", "kong-update", "kong-stop", "kong-activation", "kongd-remote-driver":
+		return true
+	default:
+		return false
+	}
 }
 
 // IsSharedICloud reports whether this entry is the host's single shared
@@ -93,8 +120,8 @@ func (s PairedClientSummary) IsSharedICloud() bool {
 	if strings.TrimSpace(s.ICloudPeerID) != "" {
 		return false
 	}
-	if strings.EqualFold(strings.TrimSpace(s.Kind), "icloud") {
-		return true
+	if kind := strings.TrimSpace(s.Kind); kind != "" {
+		return strings.EqualFold(kind, PairingPurposeICloud)
 	}
 	return strings.EqualFold(strings.TrimSpace(s.Label), "iCloud Mesh")
 }

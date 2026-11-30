@@ -161,6 +161,7 @@ type ShellAlertsPort interface {
 	QueueErrorToast(err error)
 	QueueToastID(id, kind, title, body string, timeout time.Duration)
 	CloseToastID(id string)
+	CreationModeEnabled() bool
 	CreationVirtualProjectID() string
 	OpenCreationSession(forceNew bool)
 }

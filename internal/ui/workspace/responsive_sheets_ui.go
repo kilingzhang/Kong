@@ -174,10 +174,29 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 				Snap:        ui.Nearest(ui.Point{}, ui.Point{X: dragW}),
 				Animation:   w.GestureNavAnim(c),
 			}
-			threadHost.Draggable(&w.NavB.PhoneRootPopOffset, dragOpts)
-			dragX = threadHost.DragOffset().X
-			if !threadHost.Dragging() && w.NavB.PhoneRootPopOffset.X >= dragW*0.5 &&
-				(disableMotion || !threadHost.Transitioning() || dragX >= dragW*0.92) {
+			// A touch pan picks threadHost itself through StartBounds, but a mouse
+			// press belongs to the child under the pointer, so it never reaches
+			// that Draggable. The mouse gets a left-edge strip that takes the
+			// press, stays anchored while it drags, and moves the thread with it.
+			// The strip takes every press it covers, so it stays below the header
+			// rows (back button, window drag) and inside the page margin.
+			dragSrc := threadHost
+			var edge ui.Element
+			if kit.HasTouchPointer(c) {
+				threadHost.Draggable(&w.NavB.PhoneRootPopOffset, dragOpts)
+			} else {
+				edgeTop := max(h, m.PaneHeaderHeight)
+				if w.NavA.CompactTogglePane == "" {
+					edgeTop += h
+				}
+				edge = ui.Box(c.Key("phone-thread-edge-back")).Absolute().Left(0).Top(edgeTop).Bottom(0).
+					Width(kit.GestureMouseEdgeWidth).ZIndex(3)
+				edge.Draggable(&w.NavB.PhoneRootPopOffset, dragOpts)
+				dragSrc = edge
+			}
+			dragX = dragSrc.DragOffset().X
+			if !dragSrc.Dragging() && w.NavB.PhoneRootPopOffset.X >= dragW*0.5 &&
+				(disableMotion || !dragSrc.Transitioning() || dragX >= dragW*0.92) {
 				w.NavA.PhoneRootSkipAnim = true
 				w.NavB.PhoneRootPopOffset = ui.Point{}
 				w.TouchHapticLight(c)
@@ -187,6 +206,10 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 			}
 			if dragX > 16 && vp.KeyboardOpen {
 				w.BlurFocusedInputs(c)
+			}
+			if edge.Valid() && dragX > 0 {
+				threadHost.Translate(dragX, 0)
+				edge.Translate(-dragX, 0)
 			}
 			popFrac = max(float32(0), min(float32(1), dragX/dragW))
 		}
@@ -218,7 +241,7 @@ func (w *Controller) renderPhonePaneBack(c *ui.Context, p kit.Palette, win *kit.
 	}
 	kit.ApplyTouchPressScale(c, backBtn, 0.92, kit.MotionDisabled(w.host.Motion(), c))
 	backBtn.Children(func() { kit.NavBackIcon.StandardView(c, backCol) })
-	backBtn.OnClick(func() {
+	kit.BindTouchClick(c, backBtn, func() {
 		w.TouchHapticLight(c)
 		win.FocusedBlockID = primaryID
 		if win.ZoomedBlockID != "" && win.ZoomedBlockID != primaryID {

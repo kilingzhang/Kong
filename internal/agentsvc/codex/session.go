@@ -141,6 +141,13 @@ func (s *Session) AttachMCP(_ context.Context, endpointURL, bearerToken string) 
 
 // StartTurn ensures the backing Codex thread is prepared and dispatches turn/start.
 func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
+	if s.driver.svc != nil {
+		if sess, proj, ok := s.driver.svc.FindSessionByID(s.sessionID); ok {
+			if err := s.driver.svc.CheckCreationPolicy(sess, proj); err != nil {
+				return "", err
+			}
+		}
+	}
 	proc, _, rootPID, err := s.driver.ensureProcess(ctx)
 	if err != nil {
 		return "", err
@@ -535,6 +542,16 @@ func (s *Session) InterruptTurn(ctx context.Context, turnID string) error {
 
 // ForkSession forks an existing Codex native thread.
 func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOptions) (string, error) {
+	var developerInstructions *string
+	if s.driver.svc != nil {
+		if sess, proj, ok := s.driver.svc.FindSessionByID(s.sessionID); ok {
+			if err := s.driver.svc.CheckCreationPolicy(sess, proj); err != nil {
+				return "", err
+			}
+			instructions, _ := s.driver.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, sess.UserSelection)
+			developerInstructions = protocol.Ptr(instructions)
+		}
+	}
 	proc, _, _, err := s.driver.ensureProcess(ctx)
 	if err != nil {
 		return "", err
@@ -548,9 +565,10 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	mode := firstNonEmpty(strings.TrimSpace(opts.RuntimeMode), s.runtimeMode)
 	sandboxMode, _, approvalPolicy := ProtocolPoliciesForRuntimeMode(mode)
 	params := protocol.ThreadForkParams{
-		ThreadID:       srcThreadID,
-		ApprovalPolicy: &approvalPolicy,
-		Sandbox:        &sandboxMode,
+		ThreadID:              srcThreadID,
+		DeveloperInstructions: developerInstructions,
+		ApprovalPolicy:        &approvalPolicy,
+		Sandbox:               &sandboxMode,
 	}
 	if strings.TrimSpace(opts.Cwd) != "" {
 		params.Cwd = protocol.Ptr(strings.TrimSpace(opts.Cwd))

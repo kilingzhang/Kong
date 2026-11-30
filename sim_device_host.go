@@ -70,6 +70,9 @@ func (h *cloudMeshHost) TriggerMobileAutoConnectIfNeeded() {
 	h.a.gwMgr().TriggerMobileAutoConnectIfNeeded()
 }
 func (h *cloudMeshHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
+func (h *cloudMeshHost) RecordDiag(category, event string, fields map[string]any) {
+	h.a.shell().RecordDiag(category, event, fields)
+}
 func (h *cloudMeshHost) EffectiveRelayURL() string {
 	if h.a.prefs.Network.RelaySource == prefs.RelaySourceCustom {
 		return strings.TrimSpace(h.a.prefs.Network.RelayURL)

@@ -3,8 +3,10 @@ package main
 import (
 	chat "kong/internal/ui/chat"
 	"context"
+	"errors"
 	"math"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	companionui "kong/internal/ui/chat/companion"
 	translationui "kong/internal/ui/chat/translation"
 	creationui "kong/internal/ui/creation"
@@ -42,6 +45,35 @@ func (h *creationHost) ServerGen() uint64        { return h.a.server.Gen }
 func (h *creationHost) ServerConnected() bool    { return h.a.server.Connected }
 func (h *creationHost) GatewayAvailable() bool   { return h.a.gateway() != nil }
 func (h *creationHost) RuntimeReady() bool       { return h.a.winLifecycle.runtimeReady }
+
+func (a *app) creationModeEnabled() bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	nc, ok := a.gwMgr().NodeConfigFor(localServerID)
+	return ok && nc.CreationModeEnabled
+}
+
+func (h *creationHost) CreationModeEnabled() bool { return h.a.creationModeEnabled() }
+
+func (h *creationHost) SetCreationModeEnabled(enabled bool, done func(error)) {
+	nc, ok := h.a.gwMgr().NodeConfigFor(localServerID)
+	if !ok || h.a.gateway() == nil {
+		done(errors.New(h.a.msg().SidebarNotConnected()))
+		return
+	}
+	nc.CreationModeEnabled = enabled
+	h.a.profileSync().PushNodeConfigAsync(localServerID, nc, nil, false, func(saved kongproto.NodeConfig, err error) {
+		if err == nil && saved.CreationModeEnabled != enabled {
+			err = errors.New(h.a.msg().CreationModeSaveFailed())
+		}
+		if err == nil && !enabled {
+			h.a.chatCtrl().ForgetDisabledCreationSelection()
+		}
+		done(err)
+	})
+}
+
 func (h *creationHost) WithMetalHUDLaunchEnv(env []string) []string {
 	return shellui.WithMetalHUDLaunchEnv(env, false)
 }
@@ -201,8 +233,8 @@ func (h *creationHost) ScaledCardMonoFont(base float32) float32 {
 	return h.a.scaledCardMonoFont(base)
 }
 
-func (h *creationHost) RenderNoticeBanner(c *ui.Context, p kit.Palette, status, msg string) {
-	h.a.chatCtrl().RenderAgentNoticeBanner(c, p, status, msg)
+func (h *creationHost) RenderNoticeBanner(c *ui.Context, p kit.Palette, key, status, msg string) {
+	h.a.chatCtrl().RenderAgentNoticeBanner(c, p, key, status, msg)
 }
 
 func (h *creationHost) StyleTrayFieldSurface(c *ui.Context, el ui.Element, dark bool, p kit.Palette) {

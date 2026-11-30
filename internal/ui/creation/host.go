@@ -36,6 +36,8 @@ type Host interface {
 	ServerGen() uint64
 	ServerConnected() bool
 	GatewayAvailable() bool
+	CreationModeEnabled() bool
+	SetCreationModeEnabled(enabled bool, done func(error))
 	RuntimeReady() bool
 	WithMetalHUDLaunchEnv(env []string) []string
 
@@ -69,7 +71,7 @@ type Host interface {
 	HD2DEnergyScale(c *ui.Context) float32
 	MonoFontFamily() string
 	ScaledCardMonoFont(base float32) float32
-	RenderNoticeBanner(c *ui.Context, p kit.Palette, status, msg string)
+	RenderNoticeBanner(c *ui.Context, p kit.Palette, key, status, msg string)
 	StyleTrayFieldSurface(c *ui.Context, el ui.Element, dark bool, p kit.Palette)
 	RenderPopoverActionButton(c *ui.Context, o PopoverButtonOpts)
 }

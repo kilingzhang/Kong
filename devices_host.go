@@ -89,7 +89,9 @@ func (h *devicesHost) OpenDeviceSettingsForHost(serverID, categoryID string) {
 func (h *devicesHost) RenderAdvancedSubpageRow(c *ui.Context, p kit.Palette, card ui.Color, categoryID, subpageID, summary string) {
 	h.a.settings.RenderAdvancedSubpageRow(c, p, card, categoryID, subpageID, summary)
 }
-func (h *devicesHost) EffectiveSettingsTarget() string { return h.a.settingsCtrl().EffectiveSettingsTarget() }
+func (h *devicesHost) EffectiveSettingsTarget() string {
+	return h.a.settingsCtrl().EffectiveSettingsTarget()
+}
 func (h *devicesHost) IsCurrentSettingsDevice(rec kongproto.HostRecord) bool {
 	return h.a.settingsCtrl().IsCurrentSettingsDevice(rec)
 }
@@ -109,10 +111,12 @@ func (h *devicesHost) CanPairServer() bool { return h.a.canPairServer() }
 func (h *devicesHost) HasControlBackendFor(serverID string) bool {
 	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
-func (h *devicesHost) HasIngressGatewayTarget() bool       { return h.a.gwMgr().HasIngressGatewayTarget() }
-func (h *devicesHost) ServerLabel(serverID string) string  { return h.a.gwMgr().ServerLabel(serverID) }
-func (h *devicesHost) LocalDeviceName() string             { return h.a.gwMgr().LocalDeviceName() }
-func (h *devicesHost) RemoteClientLabel() string           { return h.a.gwMgr().RemoteClientLabel() }
+func (h *devicesHost) HasIngressGatewayTarget() bool      { return h.a.gwMgr().HasIngressGatewayTarget() }
+func (h *devicesHost) ServerLabel(serverID string) string { return h.a.gwMgr().ServerLabel(serverID) }
+func (h *devicesHost) LocalDeviceName() string            { return h.a.gwMgr().LocalDeviceName() }
+func (h *devicesHost) RemoteClientLabelLookup() func(context.Context) string {
+	return h.a.gwMgr().RemoteClientLabelLookup()
+}
 func (h *devicesHost) ServerGenFor(serverID string) uint64 { return h.a.gwMgr().ServerGenFor(serverID) }
 
 func (h *devicesHost) LocalServerSnapshot() devicesui.LocalServerSnapshot {
@@ -473,7 +477,9 @@ func (h *devicesHost) RemoteServerCancelTailscaleLogin(serverID string) {
 func (h *devicesHost) RemoteServerLogoutTailscale(serverID string, confirmed bool) {
 	h.a.settingsCtrl().RemoteServerLogoutTailscale(serverID, confirmed)
 }
-func (h *devicesHost) RemoteServerProbeP2P(serverID string) { h.a.settingsCtrl().RemoteServerProbeP2P(serverID) }
+func (h *devicesHost) RemoteServerProbeP2P(serverID string) {
+	h.a.settingsCtrl().RemoteServerProbeP2P(serverID)
+}
 func (h *devicesHost) RemoteServerSetDevicePermissions(serverID, clientID string, view, control bool) {
 	h.a.settingsCtrl().RemoteServerSetDevicePermissions(serverID, clientID, view, control)
 }

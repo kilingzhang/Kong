@@ -582,13 +582,32 @@ func (g *Manager) LocalDeviceName() string {
 	return "Local"
 }
 
-func (g *Manager) RemoteClientLabel() string {
-	if g != nil {
-		if pref := strings.TrimSpace(g.prefs.Server.ClientLabel); !IsGenericClientLabel(pref) {
-			return pref
-		}
+// RemoteClientLabelLookup captures UI state for a background pairing or connection.
+func (g *Manager) RemoteClientLabelLookup() func(context.Context) string {
+	if label := strings.TrimSpace(g.prefs.Server.ClientLabel); !kongproto.IsGenericPairedClientLabel(label) {
+		return func(context.Context) string { return label }
 	}
-	return g.LocalDeviceName()
+	lookup := g.host.SystemDeviceNameLookup()
+	desktop := g.host.IsDesktopPlatform()
+	return func(ctx context.Context) string {
+		if lookup != nil {
+			nameCtx, cancel := context.WithTimeout(ctx, time.Second)
+			name := strings.TrimSpace(lookup(nameCtx))
+			cancel()
+			if !kongproto.IsGenericPairedClientLabel(name) {
+				return name
+			}
+		}
+		if !desktop {
+			return ""
+		}
+		hostname, _ := os.Hostname()
+		label := strings.TrimSuffix(strings.TrimSpace(hostname), ".local")
+		if kongproto.IsGenericPairedClientLabel(label) {
+			return ""
+		}
+		return label
+	}
 }
 
 func (g *Manager) RunHubUIUpdate(fn func()) {
@@ -769,7 +788,7 @@ func (g *Manager) PingRemoteHost(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		var stResp kongproto.ServerStatus
-		_, err := g.CallServerNode(ctx, sid, "server.Status", nil, &stResp)
+		_, err := g.CallServerNode(ctx, sid, "server.status", nil, &stResp)
 		rtt := time.Since(start).Milliseconds()
 		g.host.PostHubUIUpdate(func() {
 			g.rt.Mu.Lock()

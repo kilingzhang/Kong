@@ -93,7 +93,8 @@ type creationPopoverLocal struct {
 	openedAt time.Time
 }
 
-func creationHeaderCapsuleSurface(t *ui.Theme, p kit.Palette, surf kit.AgentSurfaceSpec, btn ui.Element, selected, disabled, disableMotion bool) {
+func creationHeaderCapsuleSurface(c *ui.Context, p kit.Palette, surf kit.AgentSurfaceSpec, btn ui.Element, selected, disabled, disableMotion bool) {
+	t := c.Theme()
 	baseBg := t.Text.Alpha(0.055)
 	if t.Dark {
 		baseBg = t.Text.Alpha(0.08)
@@ -130,7 +131,7 @@ func creationHeaderCapsuleSurface(t *ui.Theme, p kit.Palette, surf kit.AgentSurf
 		} else {
 			scale = btn.AnimateTo("pill-press", pressTarget, kit.PillPressAnim)
 		}
-		if scale != 1 {
+		if scale != 1 && !kit.UsesTouchControls(c) {
 			btn.Scale(scale, scale)
 		}
 	}
@@ -149,8 +150,8 @@ type creationHeaderBtnOpts struct {
 }
 
 func creationHeaderActionButton(c *ui.Context, o creationHeaderBtnOpts) {
-	t, p, surf, key, label, accentTint, disabled, disableMotion, onClick :=
-		o.t, o.p, o.surf, o.key, o.label, o.accentTint, o.disabled, o.disableMotion, o.onClick
+	p, surf, key, label, accentTint, disabled, disableMotion, onClick :=
+		o.p, o.surf, o.key, o.label, o.accentTint, o.disabled, o.disableMotion, o.onClick
 	btn := ui.ButtonBase(c.Key(key)).
 		Height(22).Padding(0, 9).Radius(11).
 		AlignItems(ui.Center).Justify(ui.Center).
@@ -161,7 +162,7 @@ func creationHeaderActionButton(c *ui.Context, o creationHeaderBtnOpts) {
 		btn.Border(0.5, p.Accent.Alpha(0.28))
 		textCol = p.AccentOnContainer
 	} else {
-		creationHeaderCapsuleSurface(t, p, surf, btn, false, disabled, disableMotion)
+		creationHeaderCapsuleSurface(c, p, surf, btn, false, disabled, disableMotion)
 	}
 	btn.Children(func() {
 		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(textCol).SingleLine()
@@ -197,7 +198,7 @@ func creationHeaderApplyButton(c *ui.Context, key string, p kit.Palette, label s
 		} else {
 			scale = btn.AnimateTo("pill-press", pressTarget, kit.PillPressAnim)
 		}
-		if scale != 1 {
+		if scale != 1 && !kit.UsesTouchControls(c) {
 			btn.Scale(scale, scale)
 		}
 	}
@@ -454,7 +455,7 @@ func (u *Controller) RenderHeaderStatusPill(c *ui.Context, args HeaderStatusPill
 			btn.Border(0.5, semanticBorder)
 		}
 	} else {
-		creationHeaderCapsuleSurface(t, p, surf, btn, *popOpen, false, disableMotion)
+		creationHeaderCapsuleSurface(c, p, surf, btn, *popOpen, false, disableMotion)
 	}
 
 	btn.Children(func() {

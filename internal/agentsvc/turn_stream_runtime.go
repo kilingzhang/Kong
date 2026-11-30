@@ -661,17 +661,6 @@ func (s *Service) clearSessionStreamState(sessionID string) {
 	s.streams.streamMu.Unlock()
 }
 
-func (s *Service) resetAllStreamState() {
-	s.streams.streamMu.Lock()
-	for _, st := range s.streams.streamBySession {
-		st.activeTurnID = ""
-		clear(st.liveItems)
-		st.liveOrder = nil
-		clear(st.reasoningPartIdx)
-	}
-	s.streams.streamMu.Unlock()
-}
-
 // noteReasoningContentChunk returns a leading separator if item/reasoning/textDelta moved to a new ContentIndex.
 func (s *Service) noteReasoningContentChunk(sessionID, turnID, itemID string, contentIndex int64) string {
 	if sessionID == "" || itemID == "" {

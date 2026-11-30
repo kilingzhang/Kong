@@ -347,14 +347,16 @@ func SettingsHeaderActionButton(c *ui.Context, key string, p Palette, label stri
 	}
 	b := ui.ButtonBase(c.Key(key)).Label(label).
 		MinHeight(MinTouchTarget).MinWidth(MinTouchTarget).Center().Shrink(0)
+	_, _, _ = b.PressedPointer()
 	fill := SettingsButtonFill(t, segmentColor, TouchHover(c, b), b.Pressed())
-	ApplyTouchPressScale(c, b, 0.94, c.Preferences().ReduceMotion)
 	if b.Clicked() {
 		PlayTouchHapticLight(c)
 	}
 	b.Children(func() {
-		ui.Row(c).Height(32).MinWidth(MinTouchTarget).Padding(0, 14).Radius(16).Center().
-			Background(fill).Border(0.75, t.Text.Alpha(.13)).Children(func() {
+		pill := ui.Row(c).Height(32).MinWidth(MinTouchTarget).Padding(0, 14).Radius(16).Center().
+			Background(fill).Border(0.75, t.Text.Alpha(.13))
+		ApplyInteractivePressScaleTarget(c, b, pill, DesktopPressScaleFromTouch(0.94), 0.94, c.Preferences().ReduceMotion)
+		pill.Children(func() {
 			ui.Text(c, label).FontSize(14).FontWeight(500).SingleLine().TextColor(p.Text)
 		})
 	})

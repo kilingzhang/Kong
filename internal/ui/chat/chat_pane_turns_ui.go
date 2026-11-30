@@ -1,12 +1,12 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
-	"kong/internal/pathfmt"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
+	"kong/internal/pathfmt"
 	companionui "kong/internal/ui/chat/companion"
 	outboxui "kong/internal/ui/chat/outbox"
 	worktreeui "kong/internal/ui/chat/worktree"
@@ -446,7 +446,7 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 			BlockID: blk.ID, Picker: &pv.WtPicker, Session: sess, Snap: wtSetupSnap,
 		})
 	}
-	if wtSetupSnap == nil && len(sv.Items) == 0 && !isWfSess && sv.TurnError == "" && sv.Hydration.RetryNotice == "" && !sv.Truncated && !hasMobileOutbox {
+	if wtSetupSnap == nil && len(sv.Items) == 0 && !isWfSess && !sv.HasVisibleTurnError() && sv.Hydration.RetryNotice == "" && !sv.Truncated && !hasMobileOutbox {
 		if sv.Hydration.Hydrating && !sv.Hydration.Hydrated {
 			a.renderAgentSessionLoading(c, p, tones, tx, sess.ID, sv)
 		} else {
@@ -470,7 +470,7 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 				ui.Text(c, emptyLabel).FontSize(13.5).TextColor(tones.Secondary).TextAlign(ui.Center)
 			})
 		}
-	} else if len(sv.Items) == 0 && sv.TurnError == "" && sv.Hydration.RetryNotice == "" && !hasMobileOutbox {
+	} else if len(sv.Items) == 0 && !sv.HasVisibleTurnError() && sv.Hydration.RetryNotice == "" && !hasMobileOutbox {
 		ui.Text(c, tx.AgentEmptySessionReady()).FontSize(13).TextColor(tones.Secondary)
 	}
 
@@ -508,11 +508,11 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 		renderAgentSystemNotice(c, "turn-interrupted-"+sess.ID, tx.AgentTurnInterrupted(), tones)
 	}
 	if sv.Hydration.RetryNotice != "" && sv.TurnError == "" {
-		renderAgentSystemNotice(c, "turn-retry-"+sess.ID, formatAgentReconnectNotice(tx, sv), tones)
+		a.renderAgentPillNotice(c, p, agentPillNotice{
+			key: "turn-retry-" + sess.ID, status: "info", message: formatAgentReconnectNotice(tx, sv), occurrence: sv.LatestTurnID,
+		}, nil)
 	}
-	if sv.TurnError != "" {
-		a.renderAgentTurnErrorBanner(c, tones, p, tx, blk, sess.ID, sv)
-	}
+	a.renderAgentTurnErrorBanner(c, tones, p, tx, blk, sess.ID, sv)
 	a.RenderAgentClaudePoolCooldownBanner(c, tones, p, tx, blk, pv, sv)
 }
 
@@ -792,4 +792,3 @@ func (a *Controller) renderChatPaneTurnSegments(
 	*st.segIdx = segIdx
 	*st.lastAssistantInterrupted = lastAssistantInterrupted
 }
-

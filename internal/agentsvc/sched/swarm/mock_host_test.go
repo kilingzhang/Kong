@@ -182,6 +182,7 @@ type mockSchedulerHost struct {
 	projects    map[string]agentproto.Project
 	sessions    map[string]agentproto.Session
 	archived    map[string]agentproto.Session
+	activeWork  map[string]bool
 	diffs       map[string]string
 	cmds        map[string][]agentproto.CommandSummary
 	files       map[string][]string
@@ -208,6 +209,7 @@ func newMockSchedulerHost(stateDir string) *mockSchedulerHost {
 		projects:    map[string]agentproto.Project{proj.ID: proj},
 		sessions:    make(map[string]agentproto.Session),
 		archived:    make(map[string]agentproto.Session),
+		activeWork:  make(map[string]bool),
 		diffs:       make(map[string]string),
 		cmds:        make(map[string][]agentproto.CommandSummary),
 		files:       make(map[string][]string),
@@ -233,6 +235,23 @@ func (h *mockSchedulerHost) AddRootSession(id string, profile agentproto.Executi
 }
 
 func (h *mockSchedulerHost) StateDir() string { return h.stateDir }
+
+// SessionHasActiveWork makes the mock satisfy agentsvc.SessionWorkHost.
+func (h *mockSchedulerHost) SessionHasActiveWork(sessionID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.activeWork[sessionID]
+}
+
+func (h *mockSchedulerHost) SetSessionActiveWork(sessionID string, active bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if active {
+		h.activeWork[sessionID] = true
+		return
+	}
+	delete(h.activeWork, sessionID)
+}
 
 func (h *mockSchedulerHost) FindSession(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	h.mu.Lock()

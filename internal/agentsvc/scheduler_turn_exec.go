@@ -350,6 +350,10 @@ func (s *Service) resolveTurnHandoffAndMCP(
 }
 
 func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions, slotEpoch uint64) (retSess agentproto.Session, retTurnID string, retErr error) {
+	if err := s.checkSessionCreationPolicy(sessionID); err != nil {
+		s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
+		return agentproto.Session{}, "", err
+	}
 	var finishExtensionInbox func(bool)
 	var clearPendingWake func()
 	if opts.SubagentWake != nil {
@@ -410,6 +414,9 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		s.clearInterruptedThreadMarker(sess.ActiveNativeThreadID())
 	}
 	if opts.FreshContext {
+		if s.hasBackgroundWorkForSession(sessionID, time.Now()) {
+			return sess, "", errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
+		}
 		s.closeLiveProviderSession(sessionID)
 		if updated, snap, uErr := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 			st.ActiveThreadRef = ""
@@ -446,7 +453,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		Cwd:         cwd,
 		RuntimeMode: setup.effRuntime,
 	})
-	if decision.Kind == TransitionCreateWithHandoff && s.liveProviderSessionHasBackgroundTasks(sessionID) {
+	if decision.Kind == TransitionCreateWithHandoff && s.hasBackgroundWorkForSession(sessionID, time.Now()) {
 		s.releaseTurnSlot(sessionID)
 		return sess, "", errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
 	}

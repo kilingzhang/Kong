@@ -16,7 +16,6 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/pathfmt"
 )
 
 func (s *Server) handleFSGitInfo(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
@@ -123,40 +122,23 @@ func (s *Server) handleFSGitCheckoutPR(ctx context.Context, _ kongproto.Principa
 	if err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
-	if sid := strings.TrimSpace(in.SessionID); sid != "" && s.agent != nil {
-		if sess, _, ok := s.agent.FindSession(sid); ok && sess.HasActiveWork() {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, "cannot switch session to PR worktree while a turn is running")
-		}
-	}
-	if !in.CreateWorktree {
-		if apiErr := s.assertCheckoutIdle(ctx, targetPath); apiErr != nil {
-			return nil, apiErr
-		}
-	} else if prNum, ok := pathfmt.ParsePRReference(in.PRRef); ok {
-		if root, _, isRepo := findGitRepoRoot(ctx, targetPath); isRepo {
-			if existingWT := mapWorktreesByBranch(ctx, root)[fmt.Sprintf("pr/%d", prNum)]; existingWT != "" {
-				if apiErr := s.assertCheckoutIdle(ctx, existingWT); apiErr != nil {
-					return nil, apiErr
-				}
-			}
-		}
+	if sid := strings.TrimSpace(in.SessionID); sid != "" && s.agent != nil && s.agent.SessionHasActiveWork(sid) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, "cannot switch session to PR worktree while a turn is running")
 	}
 	in.Path = targetPath
-	var wtMgr agentsvc.WorktreeManager
-	if s.agent != nil {
-		wtMgr = s.agent.Worktrees()
-	}
-	out, err := GitCheckoutPR(ctx, in, wtMgr)
+	out, err := s.checkoutPR(ctx, in)
 	if err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+		return nil, gitRPCError(err)
 	}
 	if sid := strings.TrimSpace(in.SessionID); sid != "" && s.agent != nil && out.WorktreePath != "" {
 		wt := out.WorktreePath
 		br := out.Branch
-		_, _, _ = s.agent.UpdateSessionWorkspace(sid, agentproto.SessionWorkspacePatch{
+		if _, _, err := s.agent.UpdateSessionWorkspace(sid, agentproto.SessionWorkspacePatch{
 			WorktreePath: &wt,
 			Branch:       &br,
-		})
+		}); err != nil {
+			return nil, mapAgentError(err)
+		}
 	}
 	return out, nil
 }
@@ -171,11 +153,25 @@ func (s *Server) handleFSGitAction(ctx context.Context, _ kongproto.Principal, p
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	in.Path = targetPath
+	// A feature-branch commit runs git checkout -b, so it needs the same busy guard as a branch switch.
+	action := strings.ToLower(strings.TrimSpace(in.Action))
+	if in.FeatureBranch && (action == "commit" || action == "commit_push") {
+		if apiErr := s.assertCheckoutIdle(ctx, targetPath); apiErr != nil {
+			return nil, apiErr
+		}
+	}
 	out, err := GitAction(ctx, in, nil)
 	if err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	return out, nil
+}
+
+func gitRPCError(err error) *kongproto.APIError {
+	if apiErr, ok := err.(*kongproto.APIError); ok {
+		return apiErr
+	}
+	return kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 }
 
 func (s *Server) handleFSGitPRs(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {

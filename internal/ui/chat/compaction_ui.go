@@ -25,6 +25,24 @@ func agentSnapshotContextTokens(u *agentproto.TokenUsageSnapshot) int64 {
 	return 0
 }
 
+// A compaction item or /compact prompt resolves the reminder until the next user prompt.
+func lastContextActionWasCompaction(items []*AgentRenderItem) bool {
+	for i := len(items) - 1; i >= 0; i-- {
+		item := items[i]
+		if item == nil {
+			continue
+		}
+		switch item.Kind {
+		case "compaction":
+			return true
+		case "user":
+			prompt := strings.TrimSpace(item.Text)
+			return prompt == "/compact" || strings.HasPrefix(prompt, "/compact ")
+		}
+	}
+	return false
+}
+
 func noteAgentClientCompactionRequested(sv *SessionView) {
 	if sv == nil {
 		return

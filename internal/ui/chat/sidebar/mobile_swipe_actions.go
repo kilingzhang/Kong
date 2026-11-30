@@ -172,13 +172,13 @@ func mobileSwipeOpaqueBacking(t *ui.Theme, p kit.Palette) ui.Color {
 }
 
 func (s *Controller) touchHapticMedium(c *ui.Context) {
-	if s != nil && s.h.RuntimeReady() && s.h.UseTouchUI(c) {
+	if s != nil && s.h.RuntimeReady() && kit.HasTouchPointer(c) {
 		mygo.Haptics.Medium()
 	}
 }
 
 func (s *Controller) touchHapticSuccess(c *ui.Context) {
-	if s != nil && s.h.RuntimeReady() && s.h.UseTouchUI(c) {
+	if s != nil && s.h.RuntimeReady() && kit.HasTouchPointer(c) {
 		mygo.Haptics.Success()
 	}
 }
@@ -229,16 +229,23 @@ func (s *Controller) stepMobileSwipeCollapseAnim(c *ui.Context, host ui.Element,
 	return false
 }
 
-func (s *Controller) stepMobileSwipeForegroundDrag(c *ui.Context, fg ui.Element, sc *mobileSwipeEvalCtx) (float32, bool, bool) {
+func (s *Controller) stepMobileSwipeForegroundDrag(c *ui.Context, fg, press ui.Element, sc *mobileSwipeEvalCtx) (float32, bool, bool) {
 	spec, listSt, rowSt := sc.spec, sc.listSt, sc.rowSt
 	measuredW, measuredH, actionsW, fullSwipeThresh := sc.measuredW, sc.measuredH, sc.actionsW, sc.fullSwipeThresh
 	scrollGate, isOpen, canFullSwipeSettle, disableMotion := sc.scrollGate, sc.isOpen, sc.canFullSwipeSettle, sc.disableMotion
 	beginCommit := sc.beginCommit
+	// The session button takes the press, so the drag must be attached to it:
+	// a draggable ancestor never receives a press that lands on a button.
+	dragEl := fg
+	dragOnPress := press.Valid()
+	if dragOnPress {
+		dragEl = press
+	}
 	var shownX float32
 	var dragging, transitioning bool
 	if rowSt.CommitAnim.Committing == "" && (!scrollGate || isOpen || rowSt.WasDragging || kit.AbsF(rowSt.Offset.X) > 0.5 || kit.AbsF(rowSt.LastShownX) > 0.5) {
 		startRect := ui.Rect{X: 0, Y: 0, W: max(measuredW, 2000), H: max(measuredH, 400)}
-		fg.Draggable(&rowSt.Offset, ui.DraggableOptions{
+		dragEl.Draggable(&rowSt.Offset, ui.DraggableOptions{
 			Axis:        ui.Horizontal,
 			Bounds:      &ui.Rect{X: -actionsW, W: actionsW},
 			StartBounds: &startRect,
@@ -266,11 +273,11 @@ func (s *Controller) stepMobileSwipeForegroundDrag(c *ui.Context, fg ui.Element,
 			},
 			Animation: s.mobileSwipeSnapAnim(c),
 		})
-		dragOff := fg.DragOffset()
+		dragOff := dragEl.DragOffset()
 		rawShownX := dragOff.X
 		shownX = rawShownX
-		dragging = fg.Dragging()
-		transitioning = fg.Transitioning()
+		dragging = dragEl.Dragging()
+		transitioning = dragEl.Transitioning()
 		if rawShownX > 0 {
 			if dragging && rowSt.DragStartX > -4 {
 				rowSt.HadRightDrag = true
@@ -280,9 +287,20 @@ func (s *Controller) stepMobileSwipeForegroundDrag(c *ui.Context, fg ui.Element,
 			} else {
 				shownX = 0
 			}
-			fg.Translate(shownX-rawShownX, 0)
 		} else if rawShownX <= 0.05 && !dragging {
 			rowSt.HadRightDrag = false
+		}
+		if dragOnPress {
+			// The session button carries the drag, so the framework moves the
+			// button alone. Move the whole foreground instead, and cancel the
+			// button's own drag: otherwise the row's opaque backing stays over
+			// the tray and hides the revealed actions.
+			if shownX != 0 || rawShownX != 0 {
+				fg.Translate(shownX, 0)
+				press.Translate(-rawShownX, 0)
+			}
+		} else if rawShownX > 0 {
+			fg.Translate(shownX-rawShownX, 0)
 		}
 		rowSt.LastShownX = shownX
 		if dragging {
@@ -512,7 +530,7 @@ func (s *Controller) mobileSwipeRowWrap(
 	p kit.Palette,
 	tx locales.Messages,
 	spec kit.MobileSwipeRowSpec,
-	buildRow func(host ui.Element, fgBacking ui.Color, suppressClick func() bool) ui.Element,
+	buildRow func(host ui.Element, fgBacking ui.Color, suppressClick func() bool) (row ui.Element, press ui.Element),
 ) {
 	listSt := kit.MobileSwipeListStateFor(c)
 	scrollGate := s.mobileSwipeScrollGateActive(c, listSt)
@@ -522,7 +540,7 @@ func (s *Controller) mobileSwipeRowWrap(
 		if _, active := listSt.ActiveRows[spec.RowKey]; !active {
 			host := ui.Box(c.Key(spec.RowKey + "-swipe-host")).FillWidth().Radius(spec.SessRadius).Shrink(0)
 			host.Children(func() {
-				buildRow(host, ui.Color{}, func() bool {
+				_, _ = buildRow(host, ui.Color{}, func() bool {
 					if listSt.OpenKey != "" && listSt.OpenKey != spec.RowKey {
 						listSt.OpenKey = ""
 						c.Invalidate()
@@ -622,10 +640,10 @@ func (s *Controller) mobileSwipeRowWrap(
 			}
 			return false
 		}
-		fg := buildRow(host, fgBg, suppressClick)
+		fg, press := buildRow(host, fgBg, suppressClick)
 		fg.ZIndex(1)
 
-		shownX, dragging, transitioning := s.stepMobileSwipeForegroundDrag(c, fg, sc)
+		shownX, dragging, transitioning := s.stepMobileSwipeForegroundDrag(c, fg, press, sc)
 		if kit.AbsF(shownX) > 0.5 || rowSt.CommitAnim.Committing != "" {
 			host.Clip()
 		}

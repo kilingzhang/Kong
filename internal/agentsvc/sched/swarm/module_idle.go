@@ -41,7 +41,7 @@ func (m *Module) HasPendingWork(s *agentproto.Session) bool {
 			continue
 		}
 		rt := m.memberRuntimeLookup(rec)
-		if rt.Found && (rt.Status == "running" || rt.PendingCount > 0) {
+		if rt.Found && (rt.Status == "running" || rt.ActiveWork || rt.PendingCount > 0) {
 			return true
 		}
 		if derived == StatusWorking {
@@ -103,7 +103,7 @@ func (m *Module) OnSessionIdle(ctx context.Context, s *agentproto.Session, outco
 			continue
 		}
 		rt := m.memberRuntimeLookup(rec)
-		if rt.Found && (rt.Status == "running" || rt.PendingCount > 0) {
+		if rt.Found && (rt.Status == "running" || rt.ActiveWork || rt.PendingCount > 0) {
 			// At least one member is still actively running or queued; no deadlock.
 			return nil
 		}
@@ -213,7 +213,7 @@ func (m *Module) tryWakeJustIdledMember(ctx context.Context, swarmID, sessionID 
 	}
 	selfDerived := derivedByName[strings.ToLower(selfMember.Name)].DerivedStatus
 	selfRT := m.memberRuntimeLookup(selfMember)
-	if selfDerived == StatusDone || (selfRT.Found && (selfRT.Status == "running" || selfRT.PendingCount != 0 || selfRT.Status == "error" || selfRT.Status == "archived")) {
+	if selfDerived == StatusDone || (selfRT.Found && (selfRT.Status == "running" || selfRT.ActiveWork || selfRT.PendingCount != 0 || selfRT.Status == "error" || selfRT.Status == "archived")) {
 		return false
 	}
 	unread, uErr := m.unreadWakeMessagesFor(swarmID, selfMember, selfRT.LastReadSeq)
@@ -252,6 +252,11 @@ func (m *Module) tryRecoverStalledSwarmMembers(ctx context.Context, in swarmIdle
 		if rt.Found && (rt.Status == "error" || rt.Status == "archived") {
 			continue
 		}
+		if rt.ActiveWork {
+			// The member is still finishing background work; waking it now would
+			// overlap a scheduled turn with work that is already in flight.
+			continue
+		}
 		unread, err := m.unreadWakeMessagesFor(in.swarmID, rec, rt.LastReadSeq)
 		if err != nil || len(unread) == 0 {
 			continue
@@ -280,6 +285,9 @@ func (m *Module) tryRecoverStalledSwarmMembers(ctx context.Context, in swarmIdle
 	// 2. Recoverable deadlock: all workers finished [done] without tagging @coordinator, and Coordinator is idle.
 	if in.allWorkersDone && in.coord != nil && !in.coordDone {
 		coordRT := m.memberRuntimeLookup(*in.coord)
+		if coordRT.ActiveWork {
+			return false
+		}
 		if !coordRT.Found || (coordRT.Status != "error" && coordRT.Status != "archived") {
 			var maxDoneSeq int64
 			for _, w := range in.activeWorkers {
@@ -327,9 +335,14 @@ func (m *Module) memberRuntimeLookup(rec MemberRecord) MemberRuntimeState {
 		lastRead = sess.Schedulers.Swarm.LastReadSeq
 	}
 	orcEnabled := sess.Schedulers.Orchestrator != nil && sess.Schedulers.Orchestrator.Enabled
+	activeWork := false
+	if workHost, ok := m.host.(agentsvc.SessionWorkHost); ok {
+		activeWork = workHost.SessionHasActiveWork(rec.SessionID)
+	}
 	return MemberRuntimeState{
 		Found:                true,
 		Status:               sess.Status,
+		ActiveWork:           activeWork,
 		PendingCount:         sess.PendingCount,
 		PendingApprovalCount: sess.PendingApprovalCount,
 		LastReadSeq:          lastRead,

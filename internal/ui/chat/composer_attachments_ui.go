@@ -1,11 +1,11 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -569,8 +569,15 @@ func (a *Controller) renderAgentComposerVoiceAndModalityNotices(
 			warnIcon = kit.AudioWaveIcon
 		}
 		modelLabel := a.Host.ModelDisplayLabelForEngine(tx, modSID, modEngine, effModel)
-		ui.Row(c.Key("modality-warn-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
-			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
+		banner := ui.Row(c.Key("modality-warn-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
+			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32))
+		dismiss := kit.NoticeDismissAction(banner, struct {
+			server, engine, model, modality string
+		}{modSID, modEngine, effModel, unsup})
+		if dismiss == nil {
+			return
+		}
+		banner.Children(func() {
 			warnIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
 			ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
 
@@ -600,6 +607,7 @@ func (a *Controller) renderAgentComposerVoiceAndModalityNotices(
 					a.agentSyncSessionSelectionIfEligible(blk, pv)
 				})
 			}
+			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), p.WarningOnContainer, dismiss)
 		})
 	}
 }
@@ -701,7 +709,7 @@ func (a *Controller) renderAgentVoiceRecordingBar(c *ui.Context, args AgentCompo
 	cancelBtn.Children(func() {
 		ui.Text(c, tx.AgentVoiceCancel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 	})
-	cancelBtn.OnClick(func() {
+	kit.BindTouchClick(c, cancelBtn, func() {
 		a.Host.TouchHapticLight(c)
 		a.Host.Voice().CancelVoiceRecord(blk.ID)
 	})
@@ -718,7 +726,7 @@ func (a *Controller) renderAgentVoiceRecordingBar(c *ui.Context, args AgentCompo
 	doneBtn.Children(func() {
 		ui.Text(c, tx.AgentVoiceDone()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 	})
-	doneBtn.OnClick(func() {
+	kit.BindTouchClick(c, doneBtn, func() {
 		a.Host.TouchHapticMedium(c)
 		a.Host.Voice().FinishVoiceRecord(blk.ID)
 	})

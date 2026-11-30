@@ -5,7 +5,6 @@ package agentsvc
 import (
 	"fmt"
 	"kong/internal/agentproto"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,10 +14,8 @@ import (
 
 func (s *Service) composeCodexDeveloperInstructions(sess agentproto.Session, proj agentproto.Project, plan TurnPlan, effProfile agentproto.ExecutionProfile) (string, bool) {
 	var parts []string
-	if sess.IsCreation() {
-		if base := strings.TrimSpace(BuildCreationDeveloperInstructions(s.stateDir, proj.RootPath, os.Getenv("KONG_CREATION_HELPERS_DIR"))); base != "" {
-			parts = append(parts, base)
-		}
+	if base := strings.TrimSpace(s.CreationInstructions(sess, proj)); base != "" {
+		parts = append(parts, base)
 	}
 	hasScheduled := false
 	var ctxBlocks []string

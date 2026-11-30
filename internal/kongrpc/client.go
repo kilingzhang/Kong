@@ -78,6 +78,7 @@ type ClientOptions struct {
 	TailnetDial            func(ctx context.Context, network, addr string) (net.Conn, error)
 	P2PDial                func(ctx context.Context) (meshconn.P2PDialResult, error)
 	ClientLabel            string
+	PairingDevice          *kongproto.PairingDeviceProof
 	ClientKind             string // "app", "cli", "agent"
 	Actions                []string
 	APIRevision            *int

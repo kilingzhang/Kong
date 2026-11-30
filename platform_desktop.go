@@ -16,21 +16,17 @@ type mobileQRScannerState struct{}
 func (*app) openMobileQRScanner()                             {}
 func (*app) closeMobileQRScanner()                            {}
 func (*app) renderPlatformQRScanner(*ui.Context, kit.Palette) {}
-func (*app) agentPickImages(string, bool)                     {}
-func (*app) feedbackPickImages(bool)                          {}
 func ensureMobilePhotosPermission(context.Context) bool       { return false }
 
 func (a *app) openSettings() {
 	a.gwMgr().RefreshServerStatus()
 	a.settingsCtrl().RefreshCodexBinaryStatusAsync()
 	a.settingsCtrl().RefreshAntigravityBinaryStatusAsync()
-	if !a.wsCtrl().IsDesktopPlatform() {
-		if a.viewport.IsCompactOrShort() {
-			a.settings.Nav.ShowCategories = true
-		} else {
-			a.settings.Nav.ShowCategories = false
+	if a.settings.Window.InWindowOpen || a.wsCtrl().UsesPhoneSessionRoot() || !a.wsCtrl().IsDesktopPlatform() {
+		if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
+			a.winLifecycle.settingsWin.Close()
 		}
-		a.settings.Window.InWindowOpen = true
+		a.settingsCtrl().OpenInWindow()
 		a.invalidateAllWindows()
 		return
 	}
@@ -86,14 +82,18 @@ func (a *app) renderPlatformSettings(c *ui.Context, p kit.Palette) {
 }
 
 func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
-	if !a.wsCtrl().IsDesktopPlatform() {
+	if a.wsCtrl().UsesPhoneSessionRoot() || !a.wsCtrl().IsDesktopPlatform() {
 		a.chatCtrl().BindMobileAttachmentPickerSheet(c, p, btn, blockID)
 		return
 	}
 	btn.OnClick(func() { a.chatCtrl().AgentOpenAttachmentPicker(blockID) })
 }
 
-func (a *app) bindFeedbackAttachmentPicker(_ *ui.Context, _ kit.Palette, btn ui.Element) {
+func (a *app) bindFeedbackAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element) {
+	if a.wsCtrl().UsesPhoneSessionRoot() || !a.wsCtrl().IsDesktopPlatform() {
+		a.bindFeedbackAttachmentSheet(c, p, btn)
+		return
+	}
 	btn.OnClick(func() { a.shell().OpenFeedbackFilePicker() })
 }
 

@@ -23,6 +23,11 @@ private let ckFieldKind = "kind"
 private let ckFieldPayload = "payload"
 private let ckKindNodeCard = "node_card"
 
+// Snapshot reads query the zone for every current node card in one paginated
+// request. The query relies on the Queryable index on `kind` deployed to the
+// Production schema, so it never touches the zone's change history and a cold
+// install converges immediately no matter how large that history is.
+
 struct CachedMeshNodeRecord: Codable, Sendable, Equatable {
     var hostID: String
     var nodeCardJSON: String
@@ -31,44 +36,41 @@ struct CachedMeshNodeRecord: Codable, Sendable, Equatable {
     var updatedAtMs: Int64
 }
 
-struct CloudKitZonePage: Sendable {
-    var modifications: [String: CachedMeshNodeRecord]
-    var deletions: [String]
-    var changeTokenData: Data?
-    var moreComing: Bool
-}
-
-enum CloudKitZoneFetchError: Error, Sendable {
-    case changeTokenExpired
-    case zoneMissing
-    case underlying(Error)
-}
-
-private struct CloudKitZoneCacheSnapshot: Codable, Sendable {
-    static let currentVersion = 2
-
-    var version: Int
-    var accountScope: String
-    var changeTokenData: Data?
+struct CloudKitMeshSnapshot: Sendable {
     var records: [String: CachedMeshNodeRecord]
 }
 
-// Incremental CloudKit zone sync engine with persisted CKServerChangeToken,
-// per-page checkpointing, stuck-token/max-page guards, in-flight deduplication,
-// short freshness window, and write-through coherence.
-actor CloudKitZoneSyncEngine {
-    static let defaultMaxPagesPerFetch = 24
+enum CloudKitMeshFetchError: Error, Sendable {
+    case zoneMissing
+}
+
+private struct CloudKitMeshCacheSnapshot: Codable, Sendable {
+    static let currentVersion = 3
+
+    var version: Int
+    var accountScope: String
+    var records: [String: CachedMeshNodeRecord]
+}
+
+// Peer-registry sync engine backed by a current-state CloudKit query.
+//
+// The registry holds one small node card per device, but a zone's change history
+// grows without bound: asking for changes since nil replays the zone's entire
+// retained history, which is mostly empty time slices and takes minutes on a
+// phone. A registry only needs the current cards, so every sync runs one query
+// over the zone and replaces the cached set; a card deleted on another device
+// disappears simply by not being returned. There is deliberately no change
+// token, page budget, or history walk here.
+actor CloudKitMeshSyncEngine {
     static let defaultMinFetchInterval: TimeInterval = 1.5
 
     private let cacheURL: URL?
-    private let maxPagesPerFetch: Int
     private let minFetchInterval: TimeInterval
     private let now: @Sendable () -> Date
-    private let fetchPage: @Sendable (Data?) async throws -> CloudKitZonePage
+    private let fetchSnapshot: @Sendable () async throws -> CloudKitMeshSnapshot
 
     private var loadedFromDisk = false
     private var accountScope = ""
-    private var changeTokenData: Data?
     private var records: [String: CachedMeshNodeRecord] = [:]
     private var lastFullSyncAt: Date?
 
@@ -78,16 +80,14 @@ actor CloudKitZoneSyncEngine {
 
     init(
         cacheURL: URL?,
-        maxPagesPerFetch: Int = CloudKitZoneSyncEngine.defaultMaxPagesPerFetch,
-        minFetchInterval: TimeInterval = CloudKitZoneSyncEngine.defaultMinFetchInterval,
+        minFetchInterval: TimeInterval = CloudKitMeshSyncEngine.defaultMinFetchInterval,
         now: @escaping @Sendable () -> Date = { Date() },
-        fetchPage: @escaping @Sendable (Data?) async throws -> CloudKitZonePage
+        fetchSnapshot: @escaping @Sendable () async throws -> CloudKitMeshSnapshot
     ) {
         self.cacheURL = cacheURL
-        self.maxPagesPerFetch = max(1, maxPagesPerFetch)
         self.minFetchInterval = max(0, minFetchInterval)
         self.now = now
-        self.fetchPage = fetchPage
+        self.fetchSnapshot = fetchSnapshot
     }
 
     func fetchAll(accountScope: String, forceRefresh: Bool = false) async throws -> [String: CachedMeshNodeRecord] {
@@ -163,9 +163,9 @@ actor CloudKitZoneSyncEngine {
         }
     }
 
-    func cachedStateForTesting() -> (accountScope: String, changeTokenData: Data?, records: [String: CachedMeshNodeRecord]) {
+    func cachedStateForTesting() -> (accountScope: String, records: [String: CachedMeshNodeRecord]) {
         loadFromDiskIfNeeded()
-        return (accountScope, changeTokenData, records)
+        return (accountScope, records)
     }
 
     private func cancelWaiter(_ id: UUID) {
@@ -182,7 +182,7 @@ actor CloudKitZoneSyncEngine {
     private func runInFlightFetch(scope: String) async {
         let result: Result<[String: CachedMeshNodeRecord], Error>
         do {
-            let fetched = try await performIncrementalFetch(scope: scope)
+            let fetched = try await performFetch(scope: scope)
             result = .success(fetched)
         } catch {
             result = .failure(error)
@@ -198,80 +198,29 @@ actor CloudKitZoneSyncEngine {
         }
     }
 
-    private func performIncrementalFetch(scope: String) async throws -> [String: CachedMeshNodeRecord] {
-        for attempt in 0..<2 {
-            var token = changeTokenData
-            var pagesFetched = 0
-            var dirty = false
-            var caughtUp = false
-
-            do {
-                while pagesFetched < maxPagesPerFetch {
-                    try Task.checkCancellation()
-                    let page = try await fetchPage(token)
-                    if !scope.isEmpty && !self.accountScope.isEmpty && self.accountScope != scope {
-                        throw CancellationError()
-                    }
-                    for (key, rec) in page.modifications {
-                        records[key] = rec
-                    }
-                    for key in page.deletions {
-                        records.removeValue(forKey: key)
-                    }
-                    let previousToken = token
-                    let nextToken = page.changeTokenData
-                    let tokenAdvanced = (nextToken != previousToken)
-                    if let nextToken {
-                        token = nextToken
-                        changeTokenData = nextToken
-                    }
-                    pagesFetched += 1
-                    dirty = true
-
-                    if !page.moreComing {
-                        caughtUp = true
-                        break
-                    }
-                    if !tokenAdvanced && page.modifications.isEmpty && page.deletions.isEmpty {
-                        break
-                    }
-                }
-                if dirty {
-                    persistToDisk()
-                }
-                if caughtUp {
-                    lastFullSyncAt = now()
-                }
-                return records
-            } catch CloudKitZoneFetchError.changeTokenExpired {
-                changeTokenData = nil
-                records.removeAll()
-                lastFullSyncAt = nil
-                persistToDisk()
-                if attempt == 0 {
-                    continue
-                }
-                throw CloudKitZoneFetchError.changeTokenExpired
-            } catch CloudKitZoneFetchError.zoneMissing {
-                changeTokenData = nil
-                records.removeAll()
-                lastFullSyncAt = nil
-                persistToDisk()
-                return [:]
-            } catch {
-                if dirty {
-                    persistToDisk()
-                }
-                throw error
+    private func performFetch(scope: String) async throws -> [String: CachedMeshNodeRecord] {
+        do {
+            try Task.checkCancellation()
+            let snapshot = try await fetchSnapshot()
+            try Task.checkCancellation()
+            if !scope.isEmpty && !self.accountScope.isEmpty && self.accountScope != scope {
+                throw CancellationError()
             }
+            records = snapshot.records
+            lastFullSyncAt = now()
+            persistToDisk()
+            return records
+        } catch CloudKitMeshFetchError.zoneMissing {
+            records.removeAll()
+            lastFullSyncAt = nil
+            persistToDisk()
+            return [:]
         }
-        return records
     }
 
     private func resetForScope(_ newScope: String) {
         inFlightTask?.cancel()
         accountScope = newScope
-        changeTokenData = nil
         records.removeAll()
         lastFullSyncAt = nil
         persistToDisk()
@@ -282,21 +231,19 @@ actor CloudKitZoneSyncEngine {
         loadedFromDisk = true
         guard let cacheURL,
               let raw = try? Data(contentsOf: cacheURL),
-              let snap = try? PropertyListDecoder().decode(CloudKitZoneCacheSnapshot.self, from: raw),
-              snap.version == CloudKitZoneCacheSnapshot.currentVersion else {
+              let snap = try? PropertyListDecoder().decode(CloudKitMeshCacheSnapshot.self, from: raw),
+              snap.version == CloudKitMeshCacheSnapshot.currentVersion else {
             return
         }
         accountScope = snap.accountScope
-        changeTokenData = snap.changeTokenData
         records = snap.records
     }
 
     private func persistToDisk() {
         guard let cacheURL else { return }
-        let snap = CloudKitZoneCacheSnapshot(
-            version: CloudKitZoneCacheSnapshot.currentVersion,
+        let snap = CloudKitMeshCacheSnapshot(
+            version: CloudKitMeshCacheSnapshot.currentVersion,
             accountScope: accountScope,
-            changeTokenData: changeTokenData,
             records: records
         )
         let encoder = PropertyListEncoder()
@@ -320,23 +267,13 @@ actor CloudKitZoneSyncEngine {
     }
 }
 
-private func defaultCloudKitZoneCacheURL() -> URL? {
+private func defaultCloudKitMeshCacheURL() -> URL? {
     guard let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
         return nil
     }
     return cachesDir
         .appendingPathComponent("app.kong", isDirectory: true)
-        .appendingPathComponent("cloudkit-mesh-zone-v2.plist", isDirectory: false)
-}
-
-private func archiveChangeToken(_ token: CKServerChangeToken?) -> Data? {
-    guard let token else { return nil }
-    return try? NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: true)
-}
-
-private func unarchiveChangeToken(_ data: Data?) -> CKServerChangeToken? {
-    guard let data else { return nil }
-    return try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: data)
+        .appendingPathComponent("cloudkit-mesh-zone-v3.plist", isDirectory: false)
 }
 
 func decodeMeshNodeRecord(_ record: CKRecord) -> CachedMeshNodeRecord? {
@@ -357,6 +294,47 @@ func decodeMeshNodeRecord(_ record: CKRecord) -> CachedMeshNodeRecord? {
     return decoded
 }
 
+// Current mesh membership, read without touching the zone's change history.
+// One paginated query returns every node card the zone holds right now, so a
+// cold client never replays retained history and a deleted card simply stops
+// matching. The query needs the Queryable index on `kind` that the Production
+// schema deploys alongside this code.
+func cloudKitMeshCurrentSnapshot(zoneID: CKRecordZone.ID) async throws -> CloudKitMeshSnapshot {
+    let db = CKContainer(identifier: kongContainerID).privateCloudDatabase
+    do {
+        let query = CKQuery(
+            recordType: ckMeshRecordType,
+            predicate: NSPredicate(format: "kind == %@", ckKindNodeCard)
+        )
+        var records: [String: CachedMeshNodeRecord] = [:]
+        var cursor: CKQueryOperation.Cursor?
+        var pages = 0
+        while pages < 50 {
+            try Task.checkCancellation()
+            let page: (
+                matchResults: [(CKRecord.ID, Result<CKRecord, Error>)],
+                queryCursor: CKQueryOperation.Cursor?
+            )
+            if let cursor {
+                page = try await db.records(continuingMatchFrom: cursor)
+            } else {
+                page = try await db.records(matching: query, inZoneWith: zoneID)
+            }
+            for (_, result) in page.matchResults {
+                if case .success(let record) = result, let decoded = decodeMeshNodeRecord(record) {
+                    records[decoded.hostID] = decoded
+                }
+            }
+            pages += 1
+            guard let next = page.queryCursor else { break }
+            cursor = next
+        }
+        return CloudKitMeshSnapshot(records: records)
+    } catch let ckErr as CKError where ckErr.code == .zoneNotFound || ckErr.code == .userDeletedZone {
+        throw CloudKitMeshFetchError.zoneMissing
+    }
+}
+
 // Single-table CloudKit Private Database store in custom zone "KongMesh".
 // Each server writes exactly one KongMeshItem record (recordName = host_id)
 // using the deployed Production schema fields (`kind` + `payload`).
@@ -369,48 +347,17 @@ private actor CloudKitMeshStore {
     )
     private var zoneEnsured = false
     private var subscriptionEnsured = false
-    private let syncEngine: CloudKitZoneSyncEngine
+    private let syncEngine: CloudKitMeshSyncEngine
 
     init() {
         let zoneID = CKRecordZone.ID(
             zoneName: ckMeshZoneName,
             ownerName: CKCurrentUserDefaultName
         )
-        self.syncEngine = CloudKitZoneSyncEngine(
-            cacheURL: defaultCloudKitZoneCacheURL(),
-            fetchPage: { tokenData in
-                let db = CKContainer(identifier: kongContainerID).privateCloudDatabase
-                let token = unarchiveChangeToken(tokenData)
-                do {
-                    let page = try await db.recordZoneChanges(
-                        inZoneWith: zoneID,
-                        since: token
-                    )
-                    var modifications: [String: CachedMeshNodeRecord] = [:]
-                    var deletions = page.deletions.map { $0.recordID.recordName }
-                    for (_, result) in page.modificationResultsByID {
-                        if case .success(let mod) = result {
-                            if let decoded = decodeMeshNodeRecord(mod.record) {
-                                modifications[decoded.hostID] = decoded
-                            } else {
-                                // Ignore/evict legacy non-node_card items if present in the zone.
-                                deletions.append(mod.record.recordID.recordName)
-                            }
-                        }
-                    }
-                    return CloudKitZonePage(
-                        modifications: modifications,
-                        deletions: deletions,
-                        changeTokenData: archiveChangeToken(page.changeToken),
-                        moreComing: page.moreComing
-                    )
-                } catch let ckErr as CKError where ckErr.code == .changeTokenExpired {
-                    throw CloudKitZoneFetchError.changeTokenExpired
-                } catch let ckErr as CKError where ckErr.code == .zoneNotFound || ckErr.code == .userDeletedZone {
-                    throw CloudKitZoneFetchError.zoneMissing
-                } catch {
-                    throw error
-                }
+        self.syncEngine = CloudKitMeshSyncEngine(
+            cacheURL: defaultCloudKitMeshCacheURL(),
+            fetchSnapshot: {
+                try await cloudKitMeshCurrentSnapshot(zoneID: zoneID)
             }
         )
     }
@@ -498,6 +445,7 @@ private actor CloudKitMeshStore {
         let clean = hostID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         let recordID = CKRecord.ID(recordName: clean, zoneID: zoneID)
+        var removed = false
         do {
             _ = try await privateDB().modifyRecords(
                 saving: [],
@@ -505,17 +453,22 @@ private actor CloudKitMeshStore {
                 savePolicy: .allKeys,
                 atomically: false
             )
+            removed = true
         } catch let ckErr as CKError where ckErr.code == .zoneNotFound || ckErr.code == .unknownItem {
-            await syncEngine.recordDelete(keys: [clean])
-            return
+            removed = true
+        } catch {
+            removed = false
         }
-        await syncEngine.recordDelete(keys: [clean])
+        if removed {
+            await syncEngine.recordDelete(keys: [clean])
+        }
     }
 
     func fetchAll(accountScope: String, forceRefresh: Bool = false) async throws -> [String: CachedMeshNodeRecord] {
-        let out = try await syncEngine.fetchAll(accountScope: accountScope, forceRefresh: forceRefresh)
-        zoneEnsured = true
-        return out
+        // The membership query needs the zone to exist; the ensure is cached
+        // after the first success in this process.
+        try? await ensureZone()
+        return try await syncEngine.fetchAll(accountScope: accountScope, forceRefresh: forceRefresh)
     }
 }
 
@@ -1344,11 +1297,7 @@ private func ubiquityAccountScope() -> String {
     return Data(SHA256.hash(data: Data("KongICloudAccountV1".utf8) + encoded)).hexString()
 }
 
-private func resolveAccountScope() async -> String {
-    let scope = ubiquityAccountScope()
-    if !scope.isEmpty {
-        return scope
-    }
+private func cloudKitAccountScope() async -> String {
     guard hasCloudKitContainerEntitlement() else {
         return ""
     }
@@ -1360,6 +1309,17 @@ private func resolveAccountScope() async -> String {
     } catch {
         return ""
     }
+}
+
+private func resolveAccountScope() async -> String {
+    // Prefer the CloudKit user record so every platform derives the same scope
+    // for the same account; the ubiquity token only backs platforms where the
+    // CloudKit identity is unavailable.
+    let ckScope = await cloudKitAccountScope()
+    if !ckScope.isEmpty {
+        return ckScope
+    }
+    return ubiquityAccountScope()
 }
 
 private extension Data {

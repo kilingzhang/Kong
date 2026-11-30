@@ -334,6 +334,56 @@ func (msgs Messages) TrayServerRunning() string {
 	return Catalog.Format(msgs.locale, "trayServerRunning", nil)
 }
 
+// TrayResourceTitle says "Local usage"
+// in the language the app shows.
+func TrayResourceTitle() string { return In(i18n.Locale()).TrayResourceTitle() }
+
+// TrayResourceTitle says "Local usage"
+// in the language of msgs.
+func (msgs Messages) TrayResourceTitle() string {
+	return Catalog.Format(msgs.locale, "trayResourceTitle", nil)
+}
+
+// TrayResourceCPU says "CPU"
+// in the language the app shows.
+func TrayResourceCPU() string { return In(i18n.Locale()).TrayResourceCPU() }
+
+// TrayResourceCPU says "CPU"
+// in the language of msgs.
+func (msgs Messages) TrayResourceCPU() string {
+	return Catalog.Format(msgs.locale, "trayResourceCPU", nil)
+}
+
+// TrayResourceCPUDetail says "Average over the last second. 100% equals one logical core."
+// in the language the app shows.
+func TrayResourceCPUDetail() string { return In(i18n.Locale()).TrayResourceCPUDetail() }
+
+// TrayResourceCPUDetail says "Average over the last second. 100% equals one logical core."
+// in the language of msgs.
+func (msgs Messages) TrayResourceCPUDetail() string {
+	return Catalog.Format(msgs.locale, "trayResourceCPUDetail", nil)
+}
+
+// TrayResourceMemory says "Memory"
+// in the language the app shows.
+func TrayResourceMemory() string { return In(i18n.Locale()).TrayResourceMemory() }
+
+// TrayResourceMemory says "Memory"
+// in the language of msgs.
+func (msgs Messages) TrayResourceMemory() string {
+	return Catalog.Format(msgs.locale, "trayResourceMemory", nil)
+}
+
+// TrayResourceMemoryDetail says "Physical memory used by this process."
+// in the language the app shows.
+func TrayResourceMemoryDetail() string { return In(i18n.Locale()).TrayResourceMemoryDetail() }
+
+// TrayResourceMemoryDetail says "Physical memory used by this process."
+// in the language of msgs.
+func (msgs Messages) TrayResourceMemoryDetail() string {
+	return Catalog.Format(msgs.locale, "trayResourceMemoryDetail", nil)
+}
+
 // SettingsSearchPlaceholder says "Search Settings"
 // in the language the app shows.
 func SettingsSearchPlaceholder() string { return In(i18n.Locale()).SettingsSearchPlaceholder() }
@@ -9584,6 +9634,46 @@ func (msgs Messages) CreationDevCardTitle() string {
 	return Catalog.Format(msgs.locale, "creationDevCardTitle", nil)
 }
 
+// CreationModeEnable says "Enable Creation Mode"
+// in the language the app shows.
+func CreationModeEnable() string { return In(i18n.Locale()).CreationModeEnable() }
+
+// CreationModeEnable says "Enable Creation Mode"
+// in the language of msgs.
+func (msgs Messages) CreationModeEnable() string {
+	return Catalog.Format(msgs.locale, "creationModeEnable", nil)
+}
+
+// CreationModeHint says "Customize the app in a dedicated chat. Regular chats never receive Creation Mode instructions."
+// in the language the app shows.
+func CreationModeHint() string { return In(i18n.Locale()).CreationModeHint() }
+
+// CreationModeHint says "Customize the app in a dedicated chat. Regular chats never receive Creation Mode instructions."
+// in the language of msgs.
+func (msgs Messages) CreationModeHint() string {
+	return Catalog.Format(msgs.locale, "creationModeHint", nil)
+}
+
+// CreationModeDisabled says "Enable Creation Mode in Settings to use this session."
+// in the language the app shows.
+func CreationModeDisabled() string { return In(i18n.Locale()).CreationModeDisabled() }
+
+// CreationModeDisabled says "Enable Creation Mode in Settings to use this session."
+// in the language of msgs.
+func (msgs Messages) CreationModeDisabled() string {
+	return Catalog.Format(msgs.locale, "creationModeDisabled", nil)
+}
+
+// CreationModeSaveFailed says "The server did not save the Creation Mode setting."
+// in the language the app shows.
+func CreationModeSaveFailed() string { return In(i18n.Locale()).CreationModeSaveFailed() }
+
+// CreationModeSaveFailed says "The server did not save the Creation Mode setting."
+// in the language of msgs.
+func (msgs Messages) CreationModeSaveFailed() string {
+	return Catalog.Format(msgs.locale, "creationModeSaveFailed", nil)
+}
+
 // CreationActiveRuntimeRow says "Active Build"
 // in the language the app shows.
 func CreationActiveRuntimeRow() string { return In(i18n.Locale()).CreationActiveRuntimeRow() }
@@ -15106,11 +15196,11 @@ func (msgs Messages) ExperimentalMinimalStreamTitle() string {
 	return Catalog.Format(msgs.locale, "experimentalMinimalStreamTitle", nil)
 }
 
-// ExperimentalMinimalStreamDesc says "While an answer is streaming, hide finished tool steps, fold earlier short progress notes, and keep one live status l…"
+// ExperimentalMinimalStreamDesc says "During a reply, show tool steps in one expandable status line and fold earlier progress notes. Turn this off to see e…"
 // in the language the app shows.
 func ExperimentalMinimalStreamDesc() string { return In(i18n.Locale()).ExperimentalMinimalStreamDesc() }
 
-// ExperimentalMinimalStreamDesc says "While an answer is streaming, hide finished tool steps, fold earlier short progress notes, and keep one live status l…"
+// ExperimentalMinimalStreamDesc says "During a reply, show tool steps in one expandable status line and fold earlier progress notes. Turn this off to see e…"
 // in the language of msgs.
 func (msgs Messages) ExperimentalMinimalStreamDesc() string {
 	return Catalog.Format(msgs.locale, "experimentalMinimalStreamDesc", nil)
@@ -25000,16 +25090,6 @@ func RemoteHostOpenSettings() string { return In(i18n.Locale()).RemoteHostOpenSe
 // in the language of msgs.
 func (msgs Messages) RemoteHostOpenSettings() string {
 	return Catalog.Format(msgs.locale, "remoteHostOpenSettings", nil)
-}
-
-// RemoteHostICloudDevices says "Your iCloud devices"
-// in the language the app shows.
-func RemoteHostICloudDevices() string { return In(i18n.Locale()).RemoteHostICloudDevices() }
-
-// RemoteHostICloudDevices says "Your iCloud devices"
-// in the language of msgs.
-func (msgs Messages) RemoteHostICloudDevices() string {
-	return Catalog.Format(msgs.locale, "remoteHostICloudDevices", nil)
 }
 
 // RemoteHostCurrentNodeBadge says "Current node"
@@ -38020,11 +38100,11 @@ func (msgs Messages) ServerHostID() string {
 	return Catalog.Format(msgs.locale, "serverHostID", nil)
 }
 
-// ServerPairedDevices says "Paired Web & Mobile Clients"
+// ServerPairedDevices says "Paired Devices"
 // in the language the app shows.
 func ServerPairedDevices() string { return In(i18n.Locale()).ServerPairedDevices() }
 
-// ServerPairedDevices says "Paired Web & Mobile Clients"
+// ServerPairedDevices says "Paired Devices"
 // in the language of msgs.
 func (msgs Messages) ServerPairedDevices() string {
 	return Catalog.Format(msgs.locale, "serverPairedDevices", nil)
@@ -38678,28 +38758,14 @@ func (msgs Messages) DevicesPairedCountFmt(count int) string {
 	return Catalog.Format(msgs.locale, "devicesPairedCountFmt", map[string]any{"count": count})
 }
 
-// DevicesPairedSourceICloudShared says "Shared via iCloud"
+// DevicesPairedSourceICloud says "Connected via iCloud"
 // in the language the app shows.
-func DevicesPairedSourceICloudShared() string {
-	return In(i18n.Locale()).DevicesPairedSourceICloudShared()
-}
+func DevicesPairedSourceICloud() string { return In(i18n.Locale()).DevicesPairedSourceICloud() }
 
-// DevicesPairedSourceICloudShared says "Shared via iCloud"
+// DevicesPairedSourceICloud says "Connected via iCloud"
 // in the language of msgs.
-func (msgs Messages) DevicesPairedSourceICloudShared() string {
-	return Catalog.Format(msgs.locale, "devicesPairedSourceICloudShared", nil)
-}
-
-// DevicesPairedSourceICloudLegacy says "iCloud"
-// in the language the app shows.
-func DevicesPairedSourceICloudLegacy() string {
-	return In(i18n.Locale()).DevicesPairedSourceICloudLegacy()
-}
-
-// DevicesPairedSourceICloudLegacy says "iCloud"
-// in the language of msgs.
-func (msgs Messages) DevicesPairedSourceICloudLegacy() string {
-	return Catalog.Format(msgs.locale, "devicesPairedSourceICloudLegacy", nil)
+func (msgs Messages) DevicesPairedSourceICloud() string {
+	return Catalog.Format(msgs.locale, "devicesPairedSourceICloud", nil)
 }
 
 // DevicesPairedSourceManual says "Paired manually"
@@ -38710,6 +38776,36 @@ func DevicesPairedSourceManual() string { return In(i18n.Locale()).DevicesPaired
 // in the language of msgs.
 func (msgs Messages) DevicesPairedSourceManual() string {
 	return Catalog.Format(msgs.locale, "devicesPairedSourceManual", nil)
+}
+
+// DevicesPairedEmpty says "No paired devices"
+// in the language the app shows.
+func DevicesPairedEmpty() string { return In(i18n.Locale()).DevicesPairedEmpty() }
+
+// DevicesPairedEmpty says "No paired devices"
+// in the language of msgs.
+func (msgs Messages) DevicesPairedEmpty() string {
+	return Catalog.Format(msgs.locale, "devicesPairedEmpty", nil)
+}
+
+// DevicesPairedUnnamed says "Unnamed device"
+// in the language the app shows.
+func DevicesPairedUnnamed() string { return In(i18n.Locale()).DevicesPairedUnnamed() }
+
+// DevicesPairedUnnamed says "Unnamed device"
+// in the language of msgs.
+func (msgs Messages) DevicesPairedUnnamed() string {
+	return Catalog.Format(msgs.locale, "devicesPairedUnnamed", nil)
+}
+
+// DevicesPairedUnnamedMobile says "Unnamed mobile device"
+// in the language the app shows.
+func DevicesPairedUnnamedMobile() string { return In(i18n.Locale()).DevicesPairedUnnamedMobile() }
+
+// DevicesPairedUnnamedMobile says "Unnamed mobile device"
+// in the language of msgs.
+func (msgs Messages) DevicesPairedUnnamedMobile() string {
+	return Catalog.Format(msgs.locale, "devicesPairedUnnamedMobile", nil)
 }
 
 // DevicesPairedLastUsedFmt says "Last used {time}"
@@ -38734,38 +38830,6 @@ func DevicesPairedAddedFmt(time_ string) string {
 // in the language of msgs.
 func (msgs Messages) DevicesPairedAddedFmt(time_ string) string {
 	return Catalog.Format(msgs.locale, "devicesPairedAddedFmt", map[string]any{"time": time_})
-}
-
-// DevicesPairedReset says "Reset"
-// in the language the app shows.
-func DevicesPairedReset() string { return In(i18n.Locale()).DevicesPairedReset() }
-
-// DevicesPairedReset says "Reset"
-// in the language of msgs.
-func (msgs Messages) DevicesPairedReset() string {
-	return Catalog.Format(msgs.locale, "devicesPairedReset", nil)
-}
-
-// DevicesPairedResetICloudDetail says "Reset the shared iCloud credential? Devices signed in to the same iCloud account will briefly disconnect and sync aut…"
-// in the language the app shows.
-func DevicesPairedResetICloudDetail() string {
-	return In(i18n.Locale()).DevicesPairedResetICloudDetail()
-}
-
-// DevicesPairedResetICloudDetail says "Reset the shared iCloud credential? Devices signed in to the same iCloud account will briefly disconnect and sync aut…"
-// in the language of msgs.
-func (msgs Messages) DevicesPairedResetICloudDetail() string {
-	return Catalog.Format(msgs.locale, "devicesPairedResetICloudDetail", nil)
-}
-
-// DevicesPairedFootnote says "Credentials allowed to connect to this host, including shared iCloud auto-mesh access and manually paired web or mobi…"
-// in the language the app shows.
-func DevicesPairedFootnote() string { return In(i18n.Locale()).DevicesPairedFootnote() }
-
-// DevicesPairedFootnote says "Credentials allowed to connect to this host, including shared iCloud auto-mesh access and manually paired web or mobi…"
-// in the language of msgs.
-func (msgs Messages) DevicesPairedFootnote() string {
-	return Catalog.Format(msgs.locale, "devicesPairedFootnote", nil)
 }
 
 // DevicesNetworkAdvancedHint says "LAN · P2P · Relays · Tailscale"

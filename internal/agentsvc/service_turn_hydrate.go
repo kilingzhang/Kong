@@ -15,6 +15,9 @@ import (
 
 // StartTurnWithOptions starts a turn with optional service tier, file/image/audio attachments, skills, and mentions.
 func (s *Service) StartTurnWithOptions(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) (agentproto.Session, string, error) {
+	if err := s.checkSessionCreationPolicy(sessionID); err != nil {
+		return agentproto.Session{}, "", err
+	}
 	if !s.resourceTurnAllowed(sessionID, opts.ResourceDiagnosticID) {
 		return agentproto.Session{}, "", agentproto.ErrResourcePaused
 	}

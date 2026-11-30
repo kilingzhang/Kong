@@ -296,7 +296,7 @@ func (s *Service) ResolveSessionContextForCwd(cwd string) agentproto.ResolveSess
 	if cleanCwd == "" {
 		return agentproto.ResolveSessionContextOutput{}
 	}
-	snap := s.store.Snapshot()
+	snap := s.withPendingCounts(s.store.Snapshot())
 	var matchedProj *agentproto.Project
 	for i := range snap.Projects {
 		p := &snap.Projects[i]
@@ -321,7 +321,7 @@ func (s *Service) ResolveSessionContextForCwd(cwd string) agentproto.ResolveSess
 		if sess.ProjectID != matchedProj.ID || sess.ArchivedAt != nil || sess.IsHiddenChild() {
 			continue
 		}
-		if sess.Status == "running" {
+		if sess.HasActiveWork() {
 			runningIDs = append(runningIDs, sess.ID)
 		} else if sess.UpdatedAt > recentUpdated {
 			recentUpdated = sess.UpdatedAt

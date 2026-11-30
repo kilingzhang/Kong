@@ -125,6 +125,7 @@ func (ctl *Controller) SyncTrayMenu() {
 		return
 	}
 	if runtime.GOOS == "darwin" {
+		ctl.syncTrayResources()
 		ctl.refreshTrayPanel()
 		return
 	}

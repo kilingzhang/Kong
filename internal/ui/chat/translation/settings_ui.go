@@ -667,5 +667,8 @@ func (c *Controller) RenderComposerErrorBar(ctx *ui.Context, opts ComposerErrorB
 			ps.FailedDraft = ""
 			c.host.SubmitOrSteer(blockID, d, ps.FailedSteer, true)
 		})
+		kit.NoticeCloseButton(ctx, p, tx.AgentDismissNotice(), p.Danger, func() {
+			ps.Err = ""
+		})
 	})
 }

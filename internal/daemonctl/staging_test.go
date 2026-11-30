@@ -533,21 +533,43 @@ func TestResolveConfigPrefersBundledKongServerInSplitHostApp(t *testing.T) {
 	if err := pathfmt.WriteFileAtomic(exe, []byte("host-bin"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if got := ResolveDefaultServerExecutable(exe); got != exe {
+	if got := resolveDefaultServerExecutable("darwin", exe); got != exe {
 		t.Fatalf("without libKongCore/kong: got %q, want %q", got, exe)
 	}
 	coreDylib := filepath.Join(contents, "Frameworks", "libKongCore.dylib")
 	if err := pathfmt.WriteFileAtomic(coreDylib, []byte("core-dylib"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if got := ResolveDefaultServerExecutable(exe); got != exe {
+	if got := resolveDefaultServerExecutable("darwin", exe); got != exe {
 		t.Fatalf("without Helpers/kong: got %q, want %q", got, exe)
 	}
 	serverBin := filepath.Join(contents, "Helpers", "kong")
 	if err := pathfmt.WriteFileAtomic(serverBin, []byte("server-bin"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if got := ResolveDefaultServerExecutable(exe); got != serverBin {
+	if got := resolveDefaultServerExecutable("darwin", exe); got != serverBin {
 		t.Fatalf("with split host bundle: got %q, want %q", got, serverBin)
+	}
+}
+
+func TestResolveDefaultServerExecutablePrefersBundledWindowsServer(t *testing.T) {
+	root := t.TempDir()
+	exe := filepath.Join(root, "Kong.exe")
+	if err := pathfmt.WriteFileAtomic(exe, []byte("desktop-bin"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveDefaultServerExecutable("windows", exe); got != exe {
+		t.Fatalf("without %s: got %q, want %q", ServerHelperExeName, got, exe)
+	}
+	helper := filepath.Join(root, ServerHelperExeName)
+	if err := pathfmt.WriteFileAtomic(helper, []byte("server-bin"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveDefaultServerExecutable("windows", exe); got != helper {
+		t.Fatalf("with bundled helper: got %q, want %q", got, helper)
+	}
+	// Linux and other platforms keep the desktop executable.
+	if got := resolveDefaultServerExecutable("linux", exe); got != exe {
+		t.Fatalf("linux: got %q, want %q", got, exe)
 	}
 }

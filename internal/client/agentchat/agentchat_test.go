@@ -92,6 +92,14 @@ func TestProviderCatalogCapabilitiesAndOverrides(t *testing.T) {
 	if !ok || mod.Model != "fake-1" {
 		t.Fatalf("FindModel default = (%+v, %v), want fake-1", mod, ok)
 	}
+	mod.ServiceTiers[0] = "default"
+	cat.Models("local", agentproto.EngineFake)[0].ServiceTiers[0] = "default"
+	cat.SlashCommands("local", agentproto.EngineFake)[0].Name = "changed"
+	cat.SupportedRuntimeModes("local", agentproto.EngineFake)[0] = "changed"
+	snap, ok := cat.Snapshot("local", agentproto.EngineFake)
+	if !ok || snap.Models[0].ServiceTiers[0] != "fast" || snap.SlashCommands[0].Name != "demo-all" || snap.SupportedRuntimeModes[0] != agentproto.RuntimeModeFullAccess {
+		t.Fatal("caller mutated the stored provider catalog")
+	}
 }
 
 func TestGatewayPortDispatch(t *testing.T) {

@@ -17,7 +17,11 @@ import (
 
 const (
 	// CloudSyncTimeout caps a single iCloud discovery/account-status refresh cycle.
-	CloudSyncTimeout = 25 * time.Second
+	// A cold cache must replay the zone's retained change history, which is mostly
+	// empty time-slice pages and takes a few minutes on a phone; the cap is sized so
+	// one such catch-up walk completes in a single cycle, while a warm sync still
+	// finishes in a single page.
+	CloudSyncTimeout = 300 * time.Second
 	// EnvAllowIsolatedICloud enables real CloudKit access under isolated StateDirs when set to "1".
 	EnvAllowIsolatedICloud = "KONG_ALLOW_ISOLATED_ICLOUD"
 )

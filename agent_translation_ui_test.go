@@ -154,8 +154,12 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	}
 	saveTranslationPreviewPNG(t, tt, "01-side-orb-popover-and-error")
 	pv.TransUI.ScopeMenuOpen = false
-	pv.TransUI.Err = ""
 	tt.Frame()
+	click(t, tt, tx.AgentDismissNotice())
+	tt.Frame()
+	if tt.HasText(tx.ChatTransRetry()) || pv.Draft != "帮我检查一下超时逻辑" {
+		t.Fatal("dismissing the translation error should hide the notice and preserve the draft")
+	}
 	saveTranslationPreviewPNG(t, tt, "01b-side-orb-resting")
 
 	a.translation().SetSessionOverride(sessID, false)

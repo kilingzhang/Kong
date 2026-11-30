@@ -200,7 +200,7 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 				Background(playBg).Label(playLabel).Tooltip(playLabel).Disabled(!ready)
 			if ready && playBtn.Pressed() {
 				playBtn.Background(p.Accent.Alpha(0.84))
-				if !disableMotion {
+				if !disableMotion && !kit.UsesTouchControls(c) {
 					playBtn.Scale(0.95, 0.95)
 				}
 			}

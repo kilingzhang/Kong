@@ -1,8 +1,8 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/gateway"
 	"kong/internal/client/voice"
 	"kong/internal/pixelart"
 	voiceui "kong/internal/ui/chat/voice"
@@ -70,7 +70,7 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 					kit.ZoomIcon.StandardView(c, expCol)
 				}
 			})
-			expBtn.OnClick(func() {
+			kit.BindTouchClick(c, expBtn, func() {
 				a.Host.TouchHapticSelection(c)
 				pv.CompFocus.ComposerExpanded = !pv.CompFocus.ComposerExpanded
 				if pv.CompFocus.ComposerExpanded {
@@ -91,7 +91,7 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 				Label(voiceLbl).Tooltip(voiceLbl)
 			if voiceBtn.Pressed() {
 				voiceBtn.Background(p.Pressed)
-				if !fc.DisableMotion {
+				if !fc.DisableMotion && !kit.UsesTouchControls(c) {
 					voiceBtn.Scale(0.96, 0.96)
 				}
 			} else if voiceBtn.Hovered() {
@@ -100,7 +100,7 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 			voiceBtn.Children(func() {
 				kit.MicIcon.StandardView(c, tones.Secondary)
 			})
-			voiceBtn.OnClick(func() {
+			kit.BindTouchClick(c, voiceBtn, func() {
 				if !a.Host.IsDesktopPlatform() {
 					a.Host.TouchHapticSelection(c)
 					a.Host.Voice().ToggleMobileVoice(blk.ID)
@@ -123,7 +123,7 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 			hideKB.Children(func() {
 				kit.RenderDisclosureChevron(c, 12, 1, 90, tones.Secondary)
 			})
-			hideKB.OnClick(func() {
+			kit.BindTouchClick(c, hideKB, func() {
 				a.Host.TouchHapticLight(c)
 				a.Host.BlurFocusedInputs(c)
 			})
@@ -148,6 +148,12 @@ func (a *Controller) renderComposerInputRow(
 		inputRowGap = 2
 	}
 	inputRow := ui.Row(c.Key("composer-input-row-" + blk.ID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(inputRowGap)
+	if a.Host.UseTouchUI(c) {
+		inputRow.OnClick(func() {
+			pv.CompFocus.composerPtrSettled = true
+			pv.CompFocus.ComposerHandle.Focus(c)
+		})
+	}
 	inputRow.Children(func() {
 		if fc.vpFlags.compactCapsuleInline && voiceDictating {
 			a.Host.Voice().RenderMobileDictationToolbar(c, voiceui.ToolbarArgs{Theme: t, Palette: p, Surf: surf, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, BarHeight: compactBtnSize, DisableMotion: fc.DisableMotion})
@@ -250,7 +256,7 @@ func (a *Controller) renderComposerInputRow(
 				voiceBtn.Children(func() {
 					kit.MicIcon.StandardView(c, tones.Secondary)
 				})
-				voiceBtn.OnClick(func() {
+				kit.BindTouchClick(c, voiceBtn, func() {
 					a.Host.TouchHapticSelection(c)
 					if !a.Host.IsDesktopPlatform() {
 						a.Host.Voice().ToggleMobileVoice(blk.ID)
@@ -269,7 +275,7 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 	t, p, tones, tx := args.T, args.P, args.Tones, args.Tx
 	blk, pv, proj, hasProj := args.Blk, args.Pv, args.Proj, args.HasProj
 	effModel, shownEffort, effSandbox := args.EffModel, args.ShownEffort, args.effSandbox
-	running, isDraft, sideChatWidth := args.Running, args.IsDraft, args.sideChatWidth
+	running, isDraft := args.Running, args.IsDraft
 	onSubmit, onInterrupt := args.OnSubmit, args.onInterrupt
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	touchTargets := kit.UsesTouchControls(c)
@@ -359,7 +365,7 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 		Blk: blk, Pv: pv, Sv: sv, Proj: proj, HasProj: hasProj,
 		effEngine: effEngine, EffModel: effModel, ShownEffort: shownEffort, effSandbox: effSandbox,
 		ultraPromptMode: ultraPromptMode, ultraActive: ultraActive,
-		Running: running, isDraft: isDraft, sideChatWidth: sideChatWidth,
+		Running: running, isDraft: isDraft,
 		DisableMotion: disableMotion, hasPendingReq: hasPendingReq,
 		vpFlags: composerViewportFlags{
 			touchTargets: touchTargets, shortKB: shortKB, compactKB: compactKB,
@@ -408,7 +414,11 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 				ctxMorph.Height(stripH).Opacity(stripAlpha).Clip()
 			}
 			ctxMorph.Children(func() {
-				a.renderAgentBottomContextStrip(c, agentBottomContextStripArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Sv: sv, Proj: proj, HasProj: hasProj, EffModel: effModel, ShownEffort: shownEffort, effSandbox: effSandbox, sideChatWidth: sideChatWidth})
+				a.renderAgentBottomContextStrip(c, agentBottomContextStripArgs{
+					T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Sv: sv, Proj: proj, HasProj: hasProj,
+					EffModel: effModel, ShownEffort: shownEffort, effSandbox: effSandbox,
+					columnWidth: args.columnWidth, sideChatRow: args.sideChatRow,
+				})
 			})
 		}
 		a.renderAgentCitationCommentEditor(c, AgentComposerDeckArgs{
@@ -435,7 +445,6 @@ type composerModelEffortControlArgs struct {
 	isFast        bool
 	compactDocked bool
 	compactSide   bool
-	sideChatRow   bool
 	DisableMotion bool
 }
 
@@ -443,7 +452,8 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 	t, p, tones, surf, tx := args.T, args.P, args.Tones, args.Surf, args.Tx
 	blk, pv, sv, metaSID := args.Blk, args.Pv, args.Sv, args.metaSID
 	effEngine, effModel, shownEffort := args.effEngine, args.EffModel, args.ShownEffort
-	compactDocked, compactSideChat, sideChatRow := args.compactDocked, args.compactSide, args.sideChatRow
+	compactDocked, compactSideChat := args.compactDocked, args.compactSide
+	desktopRow := !a.Host.Viewport().DockedComposer
 	disableMotion := args.DisableMotion
 
 	modelLabel := tx.AgentModelDefault()
@@ -509,12 +519,12 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 		combinedLabel = tx.SchedOrcCapsuleLabel()
 	}
 	meBtn.Label(combinedLabel).AccessSelected(pv.PickerUI.ModelPickerOpen || orchActive)
-	if sideChatRow {
+	if desktopRow {
 		meBtn.Tooltip(combinedLabel)
 	}
 	if meBtn.Pressed() {
 		meBtn.Background(p.Pressed)
-		if !disableMotion {
+		if !disableMotion && !kit.UsesTouchControls(c) {
 			meBtn.Scale(0.98, 0.98)
 		}
 	} else if pv.PickerUI.ModelPickerOpen {
@@ -552,7 +562,7 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				kit.RenderHD2DStaggeredText(c, pixelart.StaggeredTextSpec{Key: "composer-effort-lbl-" + blk.ID, PrevText: pv.prevRenderedEffort, Text: effortLabel, ChangedAt: pv.effortChangedAt, FontSize: 12, Weight: 400, Color: effCol, DisableMotion: disableMotion})
 			}
-			if sideChatRow {
+			if desktopRow {
 				ui.Row(c.Key("composer-effort-group-" + blk.ID)).Gap(meGap).AlignItems(ui.Center).Shrink(0).Children(renderEffort)
 			} else {
 				renderEffort()
@@ -594,7 +604,8 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBottomContextStripArgs) {
 	t, p, tones, tx := args.T, args.P, args.Tones, args.Tx
 	blk, pv, sv, proj, hasProj := args.Blk, args.Pv, args.Sv, args.Proj, args.HasProj
-	effModel, shownEffort, effSandbox, sideChatWidth := args.EffModel, args.ShownEffort, args.effSandbox, args.sideChatWidth
+	effModel, shownEffort, effSandbox := args.EffModel, args.ShownEffort, args.effSandbox
+	columnWidth, sideChatRow := args.columnWidth, args.sideChatRow
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	surf := a.Host.AgentSurfaces(t, p)
 	isFast := a.AgentPaneFastMode(pv)
@@ -606,38 +617,48 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 		}
 	}
 	showFolderSelect := !isSideChat && (hasProj || len(a.AgentUserProjects()) > 0 || a.gwMgr.HasRemoteHosts())
-	sideChatRow := sideChatWidth > 0
+	showBranch := (isRepo && branch != "") || len(proj.TrackedRepos) >= 2
 	// Reserve room for the model name before showing secondary labels in the side pane.
-	compactSideChat := sideChatRow && sideChatWidth < 390
-	iconOnlyBranch := sideChatRow && sideChatWidth < 280
+	compactSideChat := sideChatRow && columnWidth < 390
+	iconOnlyBranch := sideChatRow && columnWidth < 280
 
+	vp := a.Host.Viewport()
+	compactDocked := vp.DockedComposer && vp.IsCompact()
+	// In a tight desktop split, move the whole model/permissions/usage group,
+	// rather than leaving an individual button on another row.
+	const minSingleRowWidth = 420
+	const minGroupWidth = 320
+	stackGroups := !vp.DockedComposer && !sideChatRow && (showFolderSelect || showBranch) &&
+		columnWidth > 0 && columnWidth < minSingleRowWidth
+	// Below this width even one group may be too cramped. Keep its natural
+	// control widths and let the viewport scroll instead of squeezing buttons.
+	desktopOverflow := !vp.DockedComposer && columnWidth > 0 && columnWidth < minGroupWidth
 	metaChildren := func() {
-		compactDocked := a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompact()
 		metaCtrlH := a.composerMetaControlHeight(c)
 		leftGap := float32(0)
 		if compactDocked {
 			leftGap = 2
 		}
-		leftMeta := ui.Row(c.Key("composer-meta-left-" + blk.ID)).GapX(leftGap).GapY(2).
+		leftMeta := ui.Row(c.Key("composer-meta-left-" + blk.ID)).Gap(leftGap).
 			AlignItems(ui.Center).MinWidth(0).Shrink(1)
 		if sideChatRow {
 			leftMeta.Shrink(0)
-		} else if !a.Host.Viewport().DockedComposer {
-			leftMeta.Wrap()
+		} else if !vp.DockedComposer && !stackGroups {
+			leftMeta.Shrink(1.5)
 		}
 		leftMeta.Children(func() {
 			if showFolderSelect {
 				a.agentBottomProjectSelect(c.Key("composer-folder-"+blk.ID), t, p, tones, tx, &pv.ProjectPickerVal, proj)
 			}
-			if (isRepo && branch != "") || len(proj.TrackedRepos) >= 2 {
+			if showBranch {
 				if showFolderSelect && !compactDocked {
 					ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				}
 				canSwitchBranch := !isSideChat && !proj.IsCreation()
 				if canSwitchBranch {
 					availW := a.Host.TDChatPaneWidth(blk.ID)
-					if sideChatWidth > 0 {
-						availW = sideChatWidth
+					if sideChatRow {
+						availW = columnWidth
 					}
 					a.Host.WorktreeUI().RenderComposerControls(c, worktreeui.ControlsArgs{
 						Theme: t, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx,
@@ -674,15 +695,12 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 		if compactDocked {
 			rightGap = 2
 		}
-		rightMeta := ui.Row(c.Key("composer-meta-right-" + blk.ID)).GapX(rightGap).GapY(2).
+		rightMeta := ui.Row(c.Key("composer-meta-right-" + blk.ID)).Gap(rightGap).
 			AlignItems(ui.Center).Justify(ui.End).MinWidth(0)
-		if a.Host.Viewport().DockedComposer {
+		if vp.DockedComposer {
 			rightMeta.Shrink(0)
-		} else {
+		} else if sideChatRow {
 			rightMeta.Grow(1).Shrink(1)
-			if !sideChatRow {
-				rightMeta.Wrap()
-			}
 		}
 		rightMeta.Children(func() {
 			// Show the remembered model even before the daemon's model list
@@ -698,7 +716,7 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 				effEngine: effEngine, EffModel: effModel, ShownEffort: shownEffort,
 				metaCtrlH: metaCtrlH, isFast: isFast,
 				compactDocked: compactDocked, compactSide: compactSideChat,
-				sideChatRow: sideChatRow, DisableMotion: disableMotion,
+				DisableMotion: disableMotion,
 			})
 
 			sandbox := a.AgentSandboxSelect(c.Key("composer-sandbox-"+blk.ID), t, p, tones, tx, AgentSandboxSelectProps{
@@ -712,11 +730,11 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 					a.AgentRememberComposerSelection(blk, pv)
 				},
 			})
-			if !sideChatRow {
+			if vp.DockedComposer {
 				sandbox.Shrink(1)
 			}
 			a.renderAgentContextRingControl(c, agentContextRingArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Sv: sv, DisableMotion: disableMotion})
-			if a.Host.Viewport().KeyboardOpen || (!a.Host.IsDesktopPlatform() && pv.CompFocus.ComposerFocused) {
+			if a.Host.Viewport().KeyboardOpen || (pv.CompFocus.ComposerFocused && (a.Host.UsesPhoneSessionRoot() || !a.Host.IsDesktopPlatform())) {
 				kbH := metaCtrlH
 				kbW := kbH
 				if a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompact() {
@@ -741,23 +759,34 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 			}
 		})
 	}
-	if a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompact() {
-		metaScrollSt := ui.Local(c.Root(), "composer-meta-scroll-st-"+blk.ID, func() ui.ScrollState { return ui.ScrollState{} })
-		ms := ui.ScrollHorizontal(c.Key("composer-meta-scroll-"+blk.ID)).FillWidth().
-			TrackScroll(metaScrollSt).ScrollbarAxes(false, false)
-		kit.ApplyHorizontalScrollFadeMask(ms, metaScrollSt)
-		ms.Children(func() {
-			ui.Row(c.Key("composer-meta-"+blk.ID)).MinWidthPercent(100).Padding(0, 2).Gap(6).
-				Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(metaChildren)
-		})
+	renderMeta := func(row ui.Element) {
+		row.Padding(0, 2)
+		if stackGroups {
+			row.Column().Gap(2).AlignItems(ui.Stretch)
+		} else {
+			row.Gap(6).Justify(ui.SpaceBetween).AlignItems(ui.Center)
+		}
+		row.Children(metaChildren)
+	}
+	if compactDocked || desktopOverflow {
+		renderComposerMetaScroll(c, blk.ID, tones, compactDocked, renderMeta)
 		return
 	}
-	metaRow := ui.Row(c.Key("composer-meta-"+blk.ID)).FillWidth().Padding(0, 2).GapX(6).GapY(2).
-		Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0)
-	if !a.Host.Viewport().DockedComposer && !sideChatRow {
-		metaRow.Wrap()
+	renderMeta(ui.Row(c.Key("composer-meta-"+blk.ID)).FillWidth().MinWidth(0))
+}
+
+func renderComposerMetaScroll(c *ui.Context, blockID string, tones kit.AgentTones, compactDocked bool, renderMeta func(ui.Element)) {
+	scroll := ui.ScrollHorizontal(c.Key("composer-meta-scroll-"+blockID)).FillWidth().MinWidth(0)
+	if compactDocked {
+		st := ui.Local(c.Root(), "composer-meta-scroll-st-"+blockID, func() ui.ScrollState { return ui.ScrollState{} })
+		kit.ApplyHorizontalScrollFadeMask(scroll.TrackScroll(st).ScrollbarAxes(false, false), st)
+	} else {
+		style := kit.AgentReqScrollbarStyle(tones)
+		scroll.ScrollbarStyle(style).KeepScrollbars(true).Padding(0, 0, style.TrackWidth)
 	}
-	metaRow.Children(metaChildren)
+	scroll.Children(func() {
+		renderMeta(ui.Row(c.Key("composer-meta-"+blockID)).MinWidthPercent(100))
+	})
 }
 
 type ModelEffortPickerState struct {

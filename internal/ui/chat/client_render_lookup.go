@@ -172,11 +172,95 @@ func (s *FrontendState) EnsurePaneView(blockID string) *PaneView {
 	return pv
 }
 
+func (a *Controller) creationEnabledForProject(projectID string) bool {
+	sid, _ := kit.SplitServerEntityID(projectID)
+	nc, _ := a.gwMgr.NodeConfigFor(sid)
+	return nc.CreationModeEnabled
+}
+
 func (a *Controller) AgentUserProjects() []agentproto.Project {
-	out := make([]agentproto.Project, len(a.State.Index.Projects))
-	copy(out, a.State.Index.Projects)
+	out := make([]agentproto.Project, 0, len(a.State.Index.Projects))
+	for _, proj := range a.State.Index.Projects {
+		if !proj.IsCreation() || a.creationEnabledForProject(proj.ID) {
+			out = append(out, proj)
+		}
+	}
 	return out
 }
+
+// creationHiddenSession reports whether a session belongs to Creation Mode while
+// the owning node has the feature off. History stays intact; lists just omit it.
+func (a *Controller) creationHiddenSession(sess agentproto.Session) bool {
+	if a.creationEnabledForProject(sess.ProjectID) {
+		return false
+	}
+	if sess.IsCreation() {
+		return true
+	}
+	proj, ok := a.AgentFindProject(sess.ProjectID)
+	return ok && proj.IsCreation()
+}
+
+func (a *Controller) hasHiddenCreationSessions() bool {
+	for _, proj := range a.State.Index.Projects {
+		if proj.IsCreation() && !a.creationEnabledForProject(proj.ID) {
+			return true
+		}
+	}
+	for _, sess := range a.State.Index.Sessions {
+		if sess.IsCreation() && !a.creationEnabledForProject(sess.ProjectID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Controller) visibleAgentSessions(sessions []agentproto.Session) []agentproto.Session {
+	if !a.hasHiddenCreationSessions() {
+		return sessions
+	}
+	out := make([]agentproto.Session, 0, len(sessions))
+	for _, sess := range sessions {
+		if !a.creationHiddenSession(sess) {
+			out = append(out, sess)
+		}
+	}
+	return out
+}
+
+func (a *Controller) AgentVisibleSessions() []agentproto.Session {
+	return a.visibleAgentSessions(a.State.Index.Sessions)
+}
+
+func (a *Controller) AgentVisibleArchivedSessions() []agentproto.Session {
+	return a.visibleAgentSessions(a.State.Index.ArchivedSessions)
+}
+
+// ForgetDisabledCreationSelection drops sidebar and draft targets that point at a
+// Creation Mode workspace whose node has the feature off, so hiding the mode also
+// stops new chats and panes from quietly starting inside it.
+func (a *Controller) ForgetDisabledCreationSelection() {
+	changed := false
+	if id := a.State.SidebarSearch.SelectedProjectID; id != "" {
+		if proj, ok := a.AgentFindProject(id); ok && proj.IsCreation() && !a.creationEnabledForProject(id) {
+			a.State.SidebarSearch.SelectedProjectID = ""
+			changed = true
+		}
+	}
+	for _, pv := range a.State.Panes {
+		if pv == nil || pv.TargetProjectID == "" {
+			continue
+		}
+		if proj, ok := a.AgentFindProject(pv.TargetProjectID); ok && proj.IsCreation() && !a.creationEnabledForProject(pv.TargetProjectID) {
+			pv.TargetProjectID = ""
+			changed = true
+		}
+	}
+	if changed {
+		a.Host.InvalidateAllWindows()
+	}
+}
+
 
 func (a *Controller) ensureAgentLookupMaps() {
 	if a == nil {

@@ -37,13 +37,13 @@ func (a *Controller) AgentPaneProject(blk *kit.UIBlock) (agentproto.Project, boo
 	}
 	if blk != nil {
 		if pv := a.State.Panes[blk.ID]; pv != nil && pv.TargetProjectID != "" {
-			if proj, ok := a.AgentFindProject(pv.TargetProjectID); ok {
+			if proj, ok := a.AgentFindProject(pv.TargetProjectID); ok && (!proj.IsCreation() || a.creationEnabledForProject(proj.ID)) {
 				return proj, true
 			}
 		}
 	}
 	if a.State.SidebarSearch.SelectedProjectID != "" {
-		if proj, ok := a.AgentFindProject(a.State.SidebarSearch.SelectedProjectID); ok {
+		if proj, ok := a.AgentFindProject(a.State.SidebarSearch.SelectedProjectID); ok && (!proj.IsCreation() || a.creationEnabledForProject(proj.ID)) {
 			return proj, true
 		}
 	}

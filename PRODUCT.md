@@ -25,7 +25,7 @@ The current workbench is laying the foundation for this end state.
 3. **Diving into a single task on demand**
    For core architecture, tricky bugs, or UI polish, drill from the global view into the specific session (including remote terminal, Diff, and shared desktop), steer or switch models directly, and hand it back to Kong once things are on track.
 4. **Cross-engine collaboration and long-term personal customization**
-   Models from different providers hand off, run in parallel, and cross-verify each other; the client stays native, lightweight, resident without distraction, and continuously customizable to your workflow.
+   Models from different providers hand off, run in parallel, and cross-verify each other; the client stays native, lightweight, resident without distraction, and continuously customizable to your workflow. Creation Mode is off by default. Its instructions apply only in dedicated chats after you enable it on the Mac, and its projects and chats stay hidden until then.
 
 ## 3. Core Problems to Solve
 

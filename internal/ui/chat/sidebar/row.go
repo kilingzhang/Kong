@@ -128,7 +128,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 			hasPin: sess.PinnedAt != nil, hasFork: sess.Lineage.ForkedFromID != "",
 		},
 	}
-	buildSessionRow := func(fgBacking ui.Color, suppressClick func() bool) ui.Element {
+	buildSessionRow := func(fgBacking ui.Color, suppressClick func() bool) (ui.Element, ui.Element) {
 		return s.buildSidebarSessionRowElement(c, rc, fgBacking, suppressClick)
 	}
 	if s.h.UseTouchUI(c) {
@@ -140,7 +140,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 			SessRadius:  sessRadius,
 			ActionLabel: actionLabel,
 			ActionIcon:  actionIcon,
-		}, func(_ ui.Element, fgBacking ui.Color, suppressClick func() bool) ui.Element {
+		}, func(_ ui.Element, fgBacking ui.Color, suppressClick func() bool) (ui.Element, ui.Element) {
 			return buildSessionRow(fgBacking, suppressClick)
 		})
 		return

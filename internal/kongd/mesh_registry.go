@@ -62,7 +62,10 @@ type meshRegistrar struct {
 	retryC           <-chan time.Time
 }
 
-const defaultMeshOpTimeout = 25 * time.Second
+// defaultMeshOpTimeout bounds one registrar cycle. A cold CloudKit cache replays
+// the zone's retained history (mostly empty time-slice pages) before peer cards
+// appear, so one cycle must be allowed to walk that history to the head.
+const defaultMeshOpTimeout = 300 * time.Second
 
 func defaultMeshRetryBackoff(attempt int) time.Duration {
 	schedule := [...]time.Duration{

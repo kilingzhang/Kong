@@ -302,7 +302,7 @@ func (h *settingsHost) InvalidateAgentSkillsForServer(serverID string) {
 }
 
 func (h *settingsHost) RenderCreationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.creation.RenderSettings(c, p, card, h.a.settingsCtrl().Nav.Subpage == "creative_workshop")
+	h.a.creation.RenderSettings(c, p, card)
 }
 func (h *settingsHost) RenderCreationWorkshopSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.creation.RenderWorkshopSubpage(c, p, card)

@@ -310,12 +310,22 @@ func (d *Driver) ensureHistoryThread(ctx context.Context, proc *appserver.Proces
 	if resp, err := proc.Client.Thread.Read(ctx, protocol.ThreadReadParams{ThreadID: threadID}); err == nil {
 		return derefStr(resp.Thread.Path), nil
 	}
+	if d.svc != nil {
+		if err := d.svc.CheckCreationPolicy(sess, proj); err != nil {
+			return "", err
+		}
+	}
 	sandbox, _, approval := protocolSandboxConfig(sess.RuntimeMode)
 	params := protocol.ThreadResumeParams{
 		ThreadID:       threadID,
 		Cwd:            protocol.Ptr(proj.RootPath),
 		ApprovalPolicy: &approval,
 		Sandbox:        &sandbox,
+	}
+	if d.svc != nil {
+		if instr, _ := d.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, sess.UserSelection); instr != "" {
+			params.DeveloperInstructions = &instr
+		}
 	}
 	if d.ProtocolProfile().UsePaginatedHydration {
 		params.ExcludeTurns = protocol.Ptr(true)

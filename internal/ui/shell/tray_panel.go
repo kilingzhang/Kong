@@ -12,25 +12,27 @@ import (
 )
 
 const (
-	TrayPanelWidth        = 272
-	TrayPanelRootHeight   = 266
-	traySubmenuWidth      = 268
-	traySubmenuHeight     = 210
-	trayPanelCornerRadius = 11
-	trayPanelPadding      = 5
-	trayRowRadius         = 6
-	trayHeroRowHeight     = 48
-	trayVersionRowHeight  = 42
-	trayActionRowHeight   = 26
-	trayDividerHeight     = 9 // 4pt top margin + 1pt line + 4pt bottom margin
-	trayServerDividerY    = trayPanelPadding + trayHeroRowHeight
-	trayCopyFeedbackTTL   = 1600 * time.Millisecond
-	traySubmenuCloseGrace = 150 * time.Millisecond
+	TrayPanelWidth          = 272
+	TrayPanelRootHeight     = 2*trayPanelPadding + trayHeroRowHeight + trayVersionRowHeight + trayResourceBlockHeight + 5*trayDividerHeight + 5*trayActionRowHeight
+	traySubmenuWidth        = 268
+	traySubmenuHeight       = 210
+	trayPanelCornerRadius   = 11
+	trayPanelPadding        = 5
+	trayRowRadius           = 6
+	trayHeroRowHeight       = 48
+	trayVersionRowHeight    = 42
+	trayResourceBlockHeight = 62
+	trayActionRowHeight     = 26
+	trayDividerHeight       = 9 // 4pt top margin + 1pt line + 4pt bottom margin
+	trayServerDividerY      = trayPanelPadding + trayHeroRowHeight
+	trayCopyFeedbackTTL     = 1600 * time.Millisecond
+	traySubmenuCloseGrace   = 150 * time.Millisecond
 )
 
 type TrayPanelState struct {
 	win            *mygo.Window
 	subWin         *mygo.Window
+	resources      *trayResourceMonitor
 	gen            uint64
 	Selected       int
 	Keyboard       bool
@@ -127,6 +129,12 @@ func (ctl *Controller) toggleTrayPanel(tray *mygo.Tray, rootView func(*ui.Contex
 	})
 	ctl.TrayPanel.win = w
 	gen := ctl.TrayPanel.gen
+	w.OnShow(ctl.syncTrayResources)
+	w.OnHide(func() {
+		if ctl.TrayPanel.win == w {
+			ctl.stopTrayResources()
+		}
+	})
 	w.OnClosed(func() {
 		if sub := ctl.TrayPanel.subWin; sub != nil && ctl.TrayPanel.gen == gen {
 			ctl.TrayPanel.subWin = nil
@@ -135,6 +143,7 @@ func (ctl *Controller) toggleTrayPanel(tray *mygo.Tray, rootView func(*ui.Contex
 			}
 		}
 		if ctl.TrayPanel.win == w {
+			ctl.stopTrayResources()
 			ctl.TrayPanel.win = nil
 			ctl.TrayPanel.SubOpen = false
 			ctl.TrayPanel.SubKeyboard = false
@@ -142,9 +151,11 @@ func (ctl *Controller) toggleTrayPanel(tray *mygo.Tray, rootView func(*ui.Contex
 			ctl.TrayPanel.subCloseAt = time.Time{}
 		}
 	})
+	ctl.syncTrayResources()
 }
 
 func (ctl *Controller) CloseTrayPanel() {
+	ctl.stopTrayResources()
 	ctl.TrayPanel.gen++
 	ctl.TrayPanel.SubOpen = false
 	ctl.TrayPanel.SubKeyboard = false
@@ -447,13 +458,14 @@ func (ctl *Controller) TrayPanelView(c *ui.Context) {
 	}
 
 	selPos, selAlpha, pressAmt := ctl.renderTrayPanelRootBody(c, rootCol, st, fc, fullSpecs)
+	firstActionY := float32(trayPanelPadding + trayHeroRowHeight + trayVersionRowHeight + trayResourceBlockHeight + 3*trayDividerHeight)
 	fallbackY := []float32{
 		trayPanelPadding,
-		trayPanelPadding + trayHeroRowHeight + trayDividerHeight + trayVersionRowHeight + trayDividerHeight,
-		trayPanelPadding + trayHeroRowHeight + trayDividerHeight + trayVersionRowHeight + trayDividerHeight + trayActionRowHeight,
-		trayPanelPadding + trayHeroRowHeight + trayDividerHeight + trayVersionRowHeight + trayDividerHeight + 2*trayActionRowHeight + trayDividerHeight,
-		trayPanelPadding + trayHeroRowHeight + trayDividerHeight + trayVersionRowHeight + trayDividerHeight + 2*trayActionRowHeight + trayDividerHeight + trayActionRowHeight,
-		trayPanelPadding + trayHeroRowHeight + trayDividerHeight + trayVersionRowHeight + trayDividerHeight + 2*trayActionRowHeight + trayDividerHeight + 2*trayActionRowHeight + trayDividerHeight,
+		firstActionY,
+		firstActionY + trayActionRowHeight,
+		firstActionY + 2*trayActionRowHeight + trayDividerHeight,
+		firstActionY + 3*trayActionRowHeight + trayDividerHeight,
+		firstActionY + 4*trayActionRowHeight + 2*trayDividerHeight,
 	}
 	fallbackH := []float32{trayHeroRowHeight, trayActionRowHeight, trayActionRowHeight, trayActionRowHeight, trayActionRowHeight, trayActionRowHeight}
 	drawTraySelectionPill(c, rootCol, traySelectionPillOpts{

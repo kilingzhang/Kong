@@ -1,9 +1,9 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -441,38 +441,40 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 }
 
 type AgentUnifiedComposerArgs struct {
-	T             *ui.Theme
-	P             kit.Palette
-	Tones         kit.AgentTones
-	Tx            locales.Messages
-	Blk           *kit.UIBlock
-	Pv            *PaneView
-	Proj          agentproto.Project
-	EffModel      string
-	ShownEffort   string
-	effSandbox    string
-	sideChatWidth float32
-	HasProj       bool
-	Running       bool
-	IsDraft       bool
-	OnSubmit      func(string)
-	onInterrupt   func()
+	T           *ui.Theme
+	P           kit.Palette
+	Tones       kit.AgentTones
+	Tx          locales.Messages
+	Blk         *kit.UIBlock
+	Pv          *PaneView
+	Proj        agentproto.Project
+	EffModel    string
+	ShownEffort string
+	effSandbox  string
+	columnWidth float32
+	sideChatRow bool
+	HasProj     bool
+	Running     bool
+	IsDraft     bool
+	OnSubmit    func(string)
+	onInterrupt func()
 }
 
 type agentBottomContextStripArgs struct {
-	T             *ui.Theme
-	P             kit.Palette
-	Tones         kit.AgentTones
-	Tx            locales.Messages
-	Blk           *kit.UIBlock
-	Pv            *PaneView
-	Sv            *SessionView
-	Proj          agentproto.Project
-	EffModel      string
-	ShownEffort   string
-	effSandbox    string
-	sideChatWidth float32
-	HasProj       bool
+	T           *ui.Theme
+	P           kit.Palette
+	Tones       kit.AgentTones
+	Tx          locales.Messages
+	Blk         *kit.UIBlock
+	Pv          *PaneView
+	Sv          *SessionView
+	Proj        agentproto.Project
+	EffModel    string
+	ShownEffort string
+	effSandbox  string
+	columnWidth float32
+	sideChatRow bool
+	HasProj     bool
 }
 
 type agentComposerTriggerPopupArgs struct {

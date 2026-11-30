@@ -9,20 +9,18 @@ import (
 type matrixEvalFunc func(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32)
 
 func renderLEDMatrixLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool, staticMs int64, eval matrixEvalFunc) ui.Element {
-	nowMs := staticMs
-	if !disableMotion && !c.Instant() {
-		nowMs = c.Now().UnixMilli()
-		if !c.WindowHidden() {
-			c.AnimationFrame()
-		}
-	}
-
-	levels, bx, by, bloomStrength := eval(nowMs)
-	if disableMotion {
-		bloomStrength *= 0.65
-	}
+	animate := !disableMotion && !c.Instant() && !c.WindowHidden()
 	el := ui.Box(c).Size(size, size).Shrink(0).IgnoreInput(true).AccessHidden(true)
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
+		nowMs := staticMs
+		if animate {
+			nowMs = pt.Now().UnixMilli()
+			pt.AnimationFrame()
+		}
+		levels, bx, by, bloomStrength := eval(nowMs)
+		if disableMotion {
+			bloomStrength *= 0.65
+		}
 		drawLEDMatrix7x7(pt, ledMatrixDrawSpec{r: r, levels: levels, dark: dark, p: p, bloomX: bx, bloomY: by, bloomStrength: bloomStrength})
 	})
 	return el

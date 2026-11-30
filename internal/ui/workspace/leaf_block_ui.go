@@ -85,7 +85,7 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 		isCreationPane := false
 		isSideChatPane := false
 		var companionSess agentproto.Session
-				if blk.Kind == kit.BlockKindAgentChat {
+		if blk.Kind == kit.BlockKindAgentChat {
 			proj, _ := w.host.PaneProject(blk)
 			isCreationPane = proj.IsCreation()
 			if blk.SessionID != "" {
@@ -99,9 +99,7 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 					}
 				}
 			}
-			if isCreationPane {
-				
-			}
+			isCreationPane = isCreationPane && w.host.CreationModeEnabled()
 		}
 		if !isCreationPane {
 			if _, _, _, _, popOpen := w.host.ChatPaneUIState(blk.ID); popOpen != nil && *popOpen {

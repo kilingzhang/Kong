@@ -29,6 +29,9 @@ type agyOpenedSessionState struct {
 }
 
 func (d *Driver) ensureAntigravitySession(ctx context.Context, p antigravitySessionSetupParams) (threadID, resolvedModel, resolvedEffort string, err error) {
+	if err := d.svc.CheckCreationPolicy(p.sess, p.proj); err != nil {
+		return "", "", "", err
+	}
 	threadID = p.sess.NativeThreadIDForEngine(agentproto.EngineAntigravity)
 	if p.requireOriginal && threadID == "" {
 		return "", "", "", errors.New("original Antigravity session is unavailable")
@@ -41,7 +44,7 @@ func (d *Driver) ensureAntigravitySession(ctx context.Context, p antigravitySess
 		}
 	}
 	mcpServers := d.resolveAntigravitySessionMCPServers(ctx, p.client, p.sess, p.proj, p.mcpEndpoint, p.mcpToken)
-	meta := buildAntigravitySessionMeta(p.client.initRes, p.client.runtimeVersion, p.sess, d.svc.StateDir(), p.proj.RootPath)
+	meta := buildAntigravitySessionMeta(p.client.initRes, p.client.runtimeVersion, d.svc.CreationInstructions(p.sess, p.proj))
 
 	opened, err := d.openOrResumeAntigravityThread(ctx, p, meta, additionalDirs, mcpServers)
 	if err != nil {

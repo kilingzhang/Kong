@@ -29,6 +29,7 @@ type remoteDesktopDialOptions struct {
 	AllowSSH        bool
 	LocalNet        meshconn.LocalNetSnapshot
 	ClientLabel     string
+	PairingDevice   *kongproto.PairingDeviceProof
 	AskpassHandler  sshaskpass.PromptHandler
 	P2PDialFor      func(rec kongproto.HostRecord, ep string) func(context.Context) (meshconn.P2PDialResult, error)
 }
@@ -328,6 +329,7 @@ func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions
 				BearerToken:     bearerToken,
 				P2PDial:         p2pDial,
 				ClientLabel:     opts.ClientLabel,
+				PairingDevice:   opts.PairingDevice,
 				ClientKind:      "app",
 				AutoStart:       false,
 			})

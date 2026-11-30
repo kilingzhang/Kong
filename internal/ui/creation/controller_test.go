@@ -62,6 +62,7 @@ func TestHeaderLayoutAndXMLPlist(t *testing.T) {
 func TestControllerEventAndSlotSwitchHook(t *testing.T) {
 	h := newFakeHost()
 	h.stateDir = t.TempDir()
+	h.modeEnabled = true
 	c := New(h)
 
 	raw, _ := json.Marshal(kongproto.StatusSnapshot{

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
-	"os"
 	"strings"
 	"time"
 
@@ -28,6 +27,9 @@ func (d *Driver) ForkSession(
 ) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	if d.svc == nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, agentsvc.ErrUnsupportedCapability
+	}
+	if err := d.svc.CheckCreationPolicy(sess, proj); err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	effModel := strings.TrimSpace(opts.Model)
 	if effModel == "" {
@@ -72,8 +74,7 @@ func (d *Driver) ForkSession(
 		if opts.ExcludeTurns {
 			params.ExcludeTurns = protocol.Ptr(true)
 		}
-		if sess.IsCreation() {
-			instr := agentsvc.BuildCreationDeveloperInstructions(d.svc.StateDir(), proj.RootPath, os.Getenv("KONG_CREATION_HELPERS_DIR"))
+		if instr, _ := d.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, sess.UserSelection); instr != "" {
 			params.DeveloperInstructions = &instr
 		}
 		resp, err := proc.Client.Thread.Fork(rpcCtx, params)
@@ -120,6 +121,9 @@ func (d *Driver) ForkSession(
 func (d *Driver) CompactSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project) error {
 	if d.svc == nil {
 		return d.compactStandalone(ctx, sess)
+	}
+	if err := d.svc.CheckCreationPolicy(sess, proj); err != nil {
+		return err
 	}
 	proc, _, _, err := d.ensureProcess(ctx)
 	if err != nil {

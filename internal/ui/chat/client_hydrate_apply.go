@@ -528,6 +528,7 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 		}
 	}
 
+	sv.streamedReply.release()
 	sv.Items = ms.items
 	sv.ItemByID = ms.byID
 	sv.ItemByTurnAndID = ms.byTurnAndID

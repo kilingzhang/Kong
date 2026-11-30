@@ -14,7 +14,8 @@
 
 1. **GPU Liquid Glass & Touch-First Ergonomics**:
    - On iOS/iPadOS (`Vibrancy() == false`), chrome and floating clusters render through MyGo's GPU `plugins/glass` (`Glass`, `Group`, `ScrollEdge`, `Blur`) while following [DESIGN.md](../../DESIGN.md) theme palettes and `Off` / Reduce Motion rules.
-   - Below `760pt` width, the sidebar becomes an edge-swipeable overlay drawer; interactive touch targets maintain at least `44×44pt`.
+   - Phone-width workspaces on every platform use the same full-page session list, thread navigation, touch-sized controls and bottom sheets. A mouse click or drag operates those controls; right-click opens the same sheet as a long press. Resizing keeps the current conversation and draft. Intermediate widths can use a sidebar drawer.
+   - Window controls, permissions, software keyboards and device services still belong to the host OS. Changing window width never changes which server or store the app uses.
    - The mobile composer rests as a compact `44pt` reading capsule and morphs into the full multi-row input bay on focus; session rows support momentum-gated horizontal swipe actions (archive/settle/delete).
 2. **Durable Offline Outbox & Fast Reconnect**:
    - Prompts submitted while offline or mid-handoff enter a client outbox with optimistic timeline display, edit/cancel support, and idempotent drain upon `GatewayClient` reconnect (`reconnect_token` fast resume).

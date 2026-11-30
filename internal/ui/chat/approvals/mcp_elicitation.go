@@ -156,7 +156,7 @@ func (ctrl *Controller) renderUserInputOptionsList(c *ui.Context, rc reqRenderCt
 				} else {
 					kit.AgentTrayFieldSurface(rowBtn, dark, p, tones, rowBtn.Hovered(), rowBtn.Pressed())
 				}
-				if !submitting && rowBtn.Pressed() && !disableMotion {
+				if !submitting && rowBtn.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
 					rowBtn.Scale(0.96, 0.96)
 				}
 				rowBtn.Children(func() {
@@ -786,7 +786,7 @@ func (ctrl *Controller) renderMcpElicitationFooter(c *ui.Context, rc reqRenderCt
 				} else {
 					allowBtn.Background(p.Accent)
 				}
-				if allowBtn.Pressed() && !disableMotion {
+				if allowBtn.Pressed() && !disableMotion && !kit.UsesTouchControls(c) {
 					allowBtn.Scale(0.96, 0.96)
 				}
 			}

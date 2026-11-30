@@ -409,6 +409,7 @@ type SessionCore struct {
 	TurnError               string
 	TurnErrorResetAt        string
 	TurnErrorActionURL      string
+	dismissedTurnError      turnErrorDismissal
 	Interrupted             bool
 	Disclosures             SessionDisclosureCore
 	CopiedAt                time.Time

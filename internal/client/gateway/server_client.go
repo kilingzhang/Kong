@@ -394,6 +394,9 @@ func (g *Manager) HandleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEv
 			} else {
 				g.SyncRemoteHostsFromLocalServer()
 			}
+		case "paired_device_connections_changed":
+			g.RefreshIngressPairedClientsAsync()
+			return
 		case "pairing_changed", "paired_client_changed":
 			g.RefreshIngressPairedClientsAsync()
 			var pEv struct {

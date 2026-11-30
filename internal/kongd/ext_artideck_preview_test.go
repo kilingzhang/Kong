@@ -232,7 +232,7 @@ func TestArtideckAgentIsolationEnvAndSelectionRewrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeFile(filepath.Join(bundleDir, "skills", "using-ryugi", "SKILL.md"), "# using-ryugi\n")
+	writeFile(filepath.Join(bundleDir, "skills", "route", "SKILL.md"), "# route\n")
 	writeFile(filepath.Join(bundleDir, "skills", "artifacts", "app", "ryugi.cjs"), "// launcher\n")
 	writeFile(filepath.Join(bundleDir, "LICENSE"), "MIT\n")
 	if _, err := ApplyArtideckOverlay(bundleDir, "1.105.3"); err != nil {

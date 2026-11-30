@@ -1,9 +1,9 @@
 package main
 
 import (
-	"kong/internal/ui/workspace"
 	"context"
 	"fmt"
+	"kong/internal/ui/workspace"
 	"slices"
 	"strings"
 	"time"
@@ -54,7 +54,9 @@ func (h *remoteDesktopHost) HostConnSnapshot(hostID string) (remotedesktop.HostC
 	}, true
 }
 
-func (h *remoteDesktopHost) ClientLabel() string { return h.a.gwMgr().RemoteClientLabel() }
+func (h *remoteDesktopHost) ClientLabelLookup() func(context.Context) string {
+	return h.a.gwMgr().RemoteClientLabelLookup()
+}
 
 func (h *remoteDesktopHost) LocalNetSnapshot() meshconn.LocalNetSnapshot {
 	if h.a != nil && !h.a.wsCtrl().IsDesktopPlatform() {
@@ -202,8 +204,12 @@ func (h *remoteDesktopHost) DeferInvalidate() bool {
 }
 func (h *remoteDesktopHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
 func (h *remoteDesktopHost) BlurFocusedInputs(c *ui.Context) { h.a.wsCtrl().BlurFocusedInputs(c) }
-func (h *remoteDesktopHost) MarkVisibleActiveSessionRead()   { h.a.chatCtrl().MarkVisibleActiveSessionRead() }
-func (h *remoteDesktopHost) OpenSettingsCategory(id string)  { h.a.settingsCtrl().OpenSettingsCategory(id) }
+func (h *remoteDesktopHost) MarkVisibleActiveSessionRead() {
+	h.a.chatCtrl().MarkVisibleActiveSessionRead()
+}
+func (h *remoteDesktopHost) OpenSettingsCategory(id string) {
+	h.a.settingsCtrl().OpenSettingsCategory(id)
+}
 func (h *remoteDesktopHost) CloseInWindowSettings() {
 	if h.a.settings.Window.InWindowOpen {
 		h.a.settings.Window.InWindowOpen = false
@@ -456,15 +462,17 @@ func (h *shortcutsHost) OpenShortcutsSettings() {
 	h.a.settings.NavigateSubpage("shortcuts")
 	h.a.openSettings()
 }
-func (h *shortcutsHost) OpenUpdateSettings()             { h.a.shell().OpenUpdateSettings() }
-func (h *shortcutsHost) ToggleSidebar()                  { h.a.wsCtrl().ToggleSidebar() }
-func (h *shortcutsHost) FocusSidebarSearch() bool        { return h.a.chatCtrl().FocusSidebarSearch() }
-func (h *shortcutsHost) NavigateHistory(delta int) bool  { return h.a.chatCtrl().NavigateHistory(delta) }
-func (h *shortcutsHost) TriggerNewSession()              { h.a.chatCtrl().TriggerShortcutNewSession() }
-func (h *shortcutsHost) ToggleActiveOrSelectedPin() bool { return h.a.chatCtrl().ToggleActiveOrSelectedPin() }
-func (h *shortcutsHost) ToggleQuickPalette(cmd bool)     { h.a.sidebarUI().ToggleQuickPalette(cmd) }
-func (h *shortcutsHost) ToggleScreensaver()              { h.a.shell().ToggleScreensaver() }
-func (h *shortcutsHost) ToggleLayoutGuides()             { h.a.shell().ToggleLayoutGuides() }
+func (h *shortcutsHost) OpenUpdateSettings()            { h.a.shell().OpenUpdateSettings() }
+func (h *shortcutsHost) ToggleSidebar()                 { h.a.wsCtrl().ToggleSidebar() }
+func (h *shortcutsHost) FocusSidebarSearch() bool       { return h.a.chatCtrl().FocusSidebarSearch() }
+func (h *shortcutsHost) NavigateHistory(delta int) bool { return h.a.chatCtrl().NavigateHistory(delta) }
+func (h *shortcutsHost) TriggerNewSession()             { h.a.chatCtrl().TriggerShortcutNewSession() }
+func (h *shortcutsHost) ToggleActiveOrSelectedPin() bool {
+	return h.a.chatCtrl().ToggleActiveOrSelectedPin()
+}
+func (h *shortcutsHost) ToggleQuickPalette(cmd bool) { h.a.sidebarUI().ToggleQuickPalette(cmd) }
+func (h *shortcutsHost) ToggleScreensaver()          { h.a.shell().ToggleScreensaver() }
+func (h *shortcutsHost) ToggleLayoutGuides()         { h.a.shell().ToggleLayoutGuides() }
 func (h *shortcutsHost) CheckUpdatesInteractive(w *mygo.Window) {
 	h.a.shell().CheckForUpdatesInteractive(w)
 }
@@ -690,7 +698,9 @@ func (h *shortcutsHost) NewFloatingPane() {
 func (h *shortcutsHost) MinimizeFocusedFloating() bool {
 	return h.a.wsCtrl().EnsureLayout().MinimizeFocusedFloating()
 }
-func (h *shortcutsHost) MinimizeAllFloating() bool { return h.a.wsCtrl().EnsureLayout().MinimizeAllFloating() }
+func (h *shortcutsHost) MinimizeAllFloating() bool {
+	return h.a.wsCtrl().EnsureLayout().MinimizeAllFloating()
+}
 func (h *shortcutsHost) ZoomFocusedPane() bool {
 	wl := h.a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
@@ -712,9 +722,13 @@ func (h *shortcutsHost) ToggleRightPanel() bool {
 	h.a.wsCtrl().ToggleWorkspaceRightPanel(win.FocusedBlockID)
 	return true
 }
-func (h *shortcutsHost) CloseFocusedPane() bool    { return h.a.closeFocusedPane() }
-func (h *shortcutsHost) BalanceActiveWindow() bool { return h.a.wsCtrl().EnsureLayout().BalanceActiveWindow() }
-func (h *shortcutsHost) ApplyGoldenRatio() bool    { return h.a.wsCtrl().EnsureLayout().ApplyGoldenRatioActive() }
+func (h *shortcutsHost) CloseFocusedPane() bool { return h.a.closeFocusedPane() }
+func (h *shortcutsHost) BalanceActiveWindow() bool {
+	return h.a.wsCtrl().EnsureLayout().BalanceActiveWindow()
+}
+func (h *shortcutsHost) ApplyGoldenRatio() bool {
+	return h.a.wsCtrl().EnsureLayout().ApplyGoldenRatioActive()
+}
 
 func (h *shortcutsHost) CloseOtherPanes() bool {
 	a := h.a

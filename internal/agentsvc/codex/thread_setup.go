@@ -98,15 +98,15 @@ func (d *Driver) BeforeTurnPrepare(ctx context.Context, sess agentproto.Session,
 	if sess.NativeThreadIDForEngine(agentproto.EngineCodex) != "" {
 		return
 	}
+	_, proj, found := d.svc.FindSessionByID(sess.ID)
+	if !found || d.svc.CheckCreationPolicy(sess, proj) != nil {
+		return
+	}
 	proc, _, _, err := d.ensureProcess(ctx)
 	if err != nil || proc == nil || proc.Client == nil {
 		return
 	}
 	if err := d.ensureClientReady(ctx, proc); err != nil {
-		return
-	}
-	_, proj, found := d.svc.FindSessionByID(sess.ID)
-	if !found {
 		return
 	}
 	if cfg != nil && strings.TrimSpace(cfg.Cwd) != "" {
@@ -141,6 +141,11 @@ func (d *Driver) BeforeTurnPrepare(ctx context.Context, sess agentproto.Session,
 }
 
 func (d *Driver) ensureThreadForSessionWithMCP(ctx context.Context, p codexThreadEnsureParams) (string, string, string, error) {
+	if d.svc != nil {
+		if err := d.svc.CheckCreationPolicy(p.sess, p.proj); err != nil {
+			return "", "", "", err
+		}
+	}
 	shellEnv, toolSig := map[string]string(nil), ""
 	if d.svc != nil {
 		shellEnv, toolSig = d.svc.SessionToolConfig(p.sess.ID)

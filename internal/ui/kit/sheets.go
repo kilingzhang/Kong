@@ -7,31 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-type mobileGlassContextKey struct{}
-
-// setMobileGlassContext publishes the active frame's mobile Liquid Glass state
-// on the root context so package-level adaptive overlays (such as
-// phonePopoverOrSheet) can share the exact same policy without extra plumbing.
-func SetMobileGlassContext(c *ui.Context, active bool) {
-	if c == nil {
-		return
-	}
-	st := ui.Local(c.Root(), mobileGlassContextKey{}, func() bool { return false })
-	*st = active
-}
-
-func MobileGlassContextActive(c *ui.Context) bool {
-	if c == nil {
-		return false
-	}
-	prefs := c.Preferences()
-	if prefs.ReduceTransparency || prefs.HighContrast {
-		return false
-	}
-	st := ui.Local(c.Root(), mobileGlassContextKey{}, func() bool { return false })
-	return *st
-}
-
 // applyMobileSheetGlass applies Liquid Glass to mobile bottom sheets when
 // active, keeping strong theme-tinted readability over dimmed backdrops, and
 // falls back cleanly to an opaque surface otherwise.

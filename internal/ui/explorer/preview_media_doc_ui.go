@@ -293,7 +293,7 @@ func (ex *Controller) renderFilePreviewVideoControls(c *ui.Context, args filePre
 		if ready {
 			if playBtn.Pressed() {
 				playBtn.Background(p.Accent.Alpha(0.84))
-				if !disableMotion {
+				if !disableMotion && !kit.UsesTouchControls(c) {
 					playBtn.Scale(0.96, 0.96)
 				}
 			} else if playBtn.Hovered() {

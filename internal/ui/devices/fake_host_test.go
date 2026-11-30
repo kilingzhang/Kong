@@ -47,37 +47,37 @@ type fakeHost struct {
 	bootstrapStore    *gateway.BootstrapGatewayStore
 	meshProfileLoaded bool
 
-	fetchICloudFn       func(context.Context)
-	callNodeRawFn       func(context.Context, string, string, any) (json.RawMessage, error)
-	callServerNodeFn    func(context.Context, string, string, any, any) (uint64, error)
-	openExternalURLFn   func(string) error
-	applySettingsCount  int
-	connectCount        int
-	refreshCount        int
-	invalidateCount     int
-	preferencesSaved    int
-	pendingOpenURL      string
-	openedDesktopHosts  []string
-	openedProjects      [][2]string
-	lastToastTitle      string
-	lastToastBody       string
-	lastErrToast        error
+	fetchICloudFn      func(context.Context)
+	callNodeRawFn      func(context.Context, string, string, any) (json.RawMessage, error)
+	callServerNodeFn   func(context.Context, string, string, any, any) (uint64, error)
+	openExternalURLFn  func(string) error
+	applySettingsCount int
+	connectCount       int
+	refreshCount       int
+	invalidateCount    int
+	preferencesSaved   int
+	pendingOpenURL     string
+	openedDesktopHosts []string
+	openedProjects     [][2]string
+	lastToastTitle     string
+	lastToastBody      string
+	lastErrToast       error
 }
 
 func newFakeHost() *fakeHost {
 	p := prefs.Default()
 	return &fakeHost{
-		prefs:          &p,
-		desktop:        true,
-		locale:         "en",
-		motion:         kit.MotionOff,
-		target:         localServerID,
-		hasControl:     true,
-		canPair:        true,
-		remoteConns:    make(map[string]RemoteConnInfo),
-		remoteDevices:  make(map[string]RemoteDeviceSnapshot),
-		cloudSnap:      AppleCloudSnapshot{Status: applecloud.AccountStatus{State: "available"}},
-		localSnap:      LocalServerSnapshot{Ops: LocalServerOpsFlags{Connected: true}, DraftReady: true},
+		prefs:         &p,
+		desktop:       true,
+		locale:        "en",
+		motion:        kit.MotionOff,
+		target:        localServerID,
+		hasControl:    true,
+		canPair:       true,
+		remoteConns:   make(map[string]RemoteConnInfo),
+		remoteDevices: make(map[string]RemoteDeviceSnapshot),
+		cloudSnap:     AppleCloudSnapshot{Status: applecloud.AccountStatus{State: "available"}},
+		localSnap:     LocalServerSnapshot{Ops: LocalServerOpsFlags{Connected: true}, DraftReady: true},
 	}
 }
 
@@ -99,12 +99,12 @@ func (f *fakeHost) Msg() locales.Messages {
 func (f *fakeHost) Tx(c *ui.Context) locales.Messages {
 	return locales.In(f.EffectiveLocale(c))
 }
-func (f *fakeHost) MotionMode() kit.MotionMode          { return f.motion }
-func (f *fakeHost) MotionDisabled(*ui.Context) bool     { return f.motion == kit.MotionOff }
-func (f *fakeHost) DisclosureAnim(*ui.Context) ui.Animation { return ui.Animation{} }
-func (f *fakeHost) MonoFontFamily() string              { return "" }
+func (f *fakeHost) MotionMode() kit.MotionMode                           { return f.motion }
+func (f *fakeHost) MotionDisabled(*ui.Context) bool                      { return f.motion == kit.MotionOff }
+func (f *fakeHost) DisclosureAnim(*ui.Context) ui.Animation              { return ui.Animation{} }
+func (f *fakeHost) MonoFontFamily() string                               { return "" }
 func (f *fakeHost) TouchControlSize(_ *ui.Context, base float32) float32 { return base }
-func (f *fakeHost) TouchHapticSelection(*ui.Context)    {}
+func (f *fakeHost) TouchHapticSelection(*ui.Context)                     {}
 func (f *fakeHost) ConfigureAdaptiveDialog(_ *ui.Context, _ ui.Element, panel ui.Element, maxW float32) (bool, float32) {
 	panel.Width(maxW)
 	return false, maxW
@@ -115,20 +115,21 @@ func (f *fakeHost) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, opt
 func (f *fakeHost) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, kit.AdaptiveSheetGestureOpts) bool {
 	return false
 }
-func (f *fakeHost) InvalidateAllWindows()              { f.invalidateCount++ }
-func (f *fakeHost) RunHubUIUpdate(fn func())           { fn() }
-func (f *fakeHost) RunServerMain(fn func())            { fn() }
-func (f *fakeHost) RuntimeReady() bool                 { return false }
-func (f *fakeHost) FormatAppError(err error) string    { return err.Error() }
-func (f *fakeHost) QueueErrorToast(err error)          { f.lastErrToast = err }
-func (f *fakeHost) ActionBlockedToast(t, b string)     { f.lastToastTitle, f.lastToastBody = t, b }
-func (f *fakeHost) SetPendingOpenURL(raw string)       { f.pendingOpenURL = raw }
-func (f *fakeHost) SettingsSubpage() string            { return f.subpage }
-func (f *fakeHost) NavigateSettingsSubpage(sub string) { f.subpage = sub }
-func (f *fakeHost) ShowDevicesSettings()               {}
+func (f *fakeHost) InvalidateAllWindows()                    { f.invalidateCount++ }
+func (f *fakeHost) RunHubUIUpdate(fn func())                 { fn() }
+func (f *fakeHost) RunServerMain(fn func())                  { fn() }
+func (f *fakeHost) RuntimeReady() bool                       { return false }
+func (f *fakeHost) FormatAppError(err error) string          { return err.Error() }
+func (f *fakeHost) QueueErrorToast(err error)                { f.lastErrToast = err }
+func (f *fakeHost) ActionBlockedToast(t, b string)           { f.lastToastTitle, f.lastToastBody = t, b }
+func (f *fakeHost) SetPendingOpenURL(raw string)             { f.pendingOpenURL = raw }
+func (f *fakeHost) SettingsSubpage() string                  { return f.subpage }
+func (f *fakeHost) NavigateSettingsSubpage(sub string)       { f.subpage = sub }
+func (f *fakeHost) ShowDevicesSettings()                     {}
 func (f *fakeHost) OpenDeviceSettingsForHost(string, string) {}
-func (f *fakeHost) RenderAdvancedSubpageRow(*ui.Context, kit.Palette, ui.Color, string, string, string) {}
-func (f *fakeHost) EffectiveSettingsTarget() string    { return f.target }
+func (f *fakeHost) RenderAdvancedSubpageRow(*ui.Context, kit.Palette, ui.Color, string, string, string) {
+}
+func (f *fakeHost) EffectiveSettingsTarget() string { return f.target }
 func (f *fakeHost) IsCurrentSettingsDevice(rec kongproto.HostRecord) bool {
 	return rec.ID == f.target
 }
@@ -147,8 +148,10 @@ func (f *fakeHost) ServerLabel(serverID string) string {
 	}
 	return "Local Mac"
 }
-func (f *fakeHost) LocalDeviceName() string                  { return "Test Mac" }
-func (f *fakeHost) RemoteClientLabel() string                { return "Test Client" }
+func (f *fakeHost) LocalDeviceName() string { return "Test Mac" }
+func (f *fakeHost) RemoteClientLabelLookup() func(context.Context) string {
+	return func(context.Context) string { return "Test Client" }
+}
 func (f *fakeHost) ServerGenFor(string) uint64               { return f.localSnap.Gen }
 func (f *fakeHost) LocalServerSnapshot() LocalServerSnapshot { return f.localSnap }
 func (f *fakeHost) SetLocalServerDraft(next kongproto.ServerSettings, _ bool) {
@@ -158,26 +161,28 @@ func (f *fakeHost) SetLocalServerDraft(next kongproto.ServerSettings, _ bool) {
 func (f *fakeHost) UpdateLocalServerDraft(fn func(*kongproto.ServerSettings)) {
 	fn(&f.localSnap.Draft)
 }
-func (f *fakeHost) MarkLocalServerSettingsDirty()    {}
-func (f *fakeHost) ClearLocalServerSettingsQueue()   {}
-func (f *fakeHost) ClearLocalServerErr()             { f.localSnap.LastErr, f.localSnap.LastErrScope = "", "" }
-func (f *fakeHost) SetLocalServerErr(s, m string)    { f.localSnap.LastErrScope, f.localSnap.LastErr = s, m }
-func (f *fakeHost) SetLocalServerOpsBusy(busy bool)  { f.localSnap.Ops.Busy = busy }
-func (f *fakeHost) BumpLocalServerStatusSeq()        {}
+func (f *fakeHost) MarkLocalServerSettingsDirty()  {}
+func (f *fakeHost) ClearLocalServerSettingsQueue() {}
+func (f *fakeHost) ClearLocalServerErr()           { f.localSnap.LastErr, f.localSnap.LastErrScope = "", "" }
+func (f *fakeHost) SetLocalServerErr(s, m string) {
+	f.localSnap.LastErrScope, f.localSnap.LastErr = s, m
+}
+func (f *fakeHost) SetLocalServerOpsBusy(busy bool)          { f.localSnap.Ops.Busy = busy }
+func (f *fakeHost) BumpLocalServerStatusSeq()                {}
 func (f *fakeHost) ApplyLocalP2PProbeResult(p2p.ProbeResult) {}
 func (f *fakeHost) AcceptServerStatus(st kongproto.ServerStatus) {
 	f.localSnap.Status = st
 }
-func (f *fakeHost) ConnectServerAsync()        { f.connectCount++ }
-func (f *fakeHost) ConfirmStopServer()         {}
-func (f *fakeHost) ConfirmRestartServer()      {}
-func (f *fakeHost) RefreshServerStatus()       { f.refreshCount++ }
-func (f *fakeHost) ApplyServerSettings()       { f.applySettingsCount++ }
-func (f *fakeHost) FlushServerEdits()          {}
-func (f *fakeHost) OpenServerUpdatePrompt()    {}
+func (f *fakeHost) ConnectServerAsync()                                             { f.connectCount++ }
+func (f *fakeHost) ConfirmStopServer()                                              {}
+func (f *fakeHost) ConfirmRestartServer()                                           {}
+func (f *fakeHost) RefreshServerStatus()                                            { f.refreshCount++ }
+func (f *fakeHost) ApplyServerSettings()                                            { f.applySettingsCount++ }
+func (f *fakeHost) FlushServerEdits()                                               {}
+func (f *fakeHost) OpenServerUpdatePrompt()                                         {}
 func (f *fakeHost) RunServerOperation(func(context.Context, *kongrpc.Client) error) {}
-func (f *fakeHost) ActiveKongdClient() *kongrpc.Client { return nil }
-func (f *fakeHost) Gateway() gateway.Client            { return nil }
+func (f *fakeHost) ActiveKongdClient() *kongrpc.Client                              { return nil }
+func (f *fakeHost) Gateway() gateway.Client                                         { return nil }
 func (f *fakeHost) CallNodeRaw(ctx context.Context, target, method string, params any) (json.RawMessage, error) {
 	if f.callNodeRawFn != nil {
 		return f.callNodeRawFn(ctx, target, method, params)
@@ -193,8 +198,8 @@ func (f *fakeHost) CallServerNode(ctx context.Context, serverID, method string, 
 func (f *fakeHost) ActiveGatewaySummary() (string, string, string, int64, bool) {
 	return "", "", "", 0, f.localSnap.Ops.Connected
 }
-func (f *fakeHost) IngressPresence() PresenceView { return f.ingressPresence }
-func (f *fakeHost) IngressGatewayDisplayLabel() string { return "Local Mac" }
+func (f *fakeHost) IngressPresence() PresenceView                                    { return f.ingressPresence }
+func (f *fakeHost) IngressGatewayDisplayLabel() string                               { return "Local Mac" }
 func (f *fakeHost) IngressGatewayCandidates(locales.Messages) []IngressGatewayOption { return nil }
 func (f *fakeHost) IngressPairedClients() []kongproto.PairedClientSummary {
 	return slices.Clone(f.ingressClients)
@@ -205,17 +210,17 @@ func (f *fakeHost) SetIngressPairedClients(clients []kongproto.PairedClientSumma
 func (f *fakeHost) IngressSwitchState() (bool, bool, string) {
 	return f.ingressMenuOpen, f.ingressSwitching, f.ingressSwitchErr
 }
-func (f *fakeHost) IngressSwitchMenuOpenPtr() *bool { return &f.ingressMenuOpen }
-func (f *fakeHost) ToggleIngressSwitchMenuOpen()    { f.ingressMenuOpen = !f.ingressMenuOpen }
-func (f *fakeHost) ClearIngressSwitchErr()          { f.ingressSwitchErr = "" }
+func (f *fakeHost) IngressSwitchMenuOpenPtr() *bool  { return &f.ingressMenuOpen }
+func (f *fakeHost) ToggleIngressSwitchMenuOpen()     { f.ingressMenuOpen = !f.ingressMenuOpen }
+func (f *fakeHost) ClearIngressSwitchErr()           { f.ingressSwitchErr = "" }
 func (f *fakeHost) SwitchIngressGatewayAsync(string) {}
 func (f *fakeHost) FindAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bool) {
 	return gateway.BootstrapGateway{}, false
 }
-func (f *fakeHost) SyncTrayMenu()                       {}
+func (f *fakeHost) SyncTrayMenu()                                {}
 func (f *fakeHost) MeshNodesSnapshot() []kongrpc.MeshNodeSummary { return slices.Clone(f.meshNodes) }
 func (f *fakeHost) RemoteHostsSnapshot() []kongproto.HostRecord  { return slices.Clone(f.remoteHosts) }
-func (f *fakeHost) RemoteHostDiags() []string           { return nil }
+func (f *fakeHost) RemoteHostDiags() []string                    { return nil }
 func (f *fakeHost) RemoteConnSnapshot(serverID string) (RemoteConnInfo, bool) {
 	c, ok := f.remoteConns[serverID]
 	return c, ok
@@ -231,22 +236,22 @@ func (f *fakeHost) IsInsecureRemoteEndpoint(string) bool { return false }
 func (f *fakeHost) BuildInitialRouteStates([]string, kongproto.NetworkStatus) []RouteEndpointState {
 	return nil
 }
-func (f *fakeHost) RemoteHostStore() RemoteHostStore              { return f.hostStore }
+func (f *fakeHost) RemoteHostStore() RemoteHostStore               { return f.hostStore }
 func (f *fakeHost) BootstrapStore() *gateway.BootstrapGatewayStore { return f.bootstrapStore }
-func (f *fakeHost) MeshProfileLoaded() bool                       { return f.meshProfileLoaded }
+func (f *fakeHost) MeshProfileLoaded() bool                        { return f.meshProfileLoaded }
 func (f *fakeHost) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 	f.remoteHosts = slices.Clone(out.Hosts)
 }
-func (f *fakeHost) SyncRemoteHostsFromLocalServer()        {}
-func (f *fakeHost) RetryRemoteHostAsync(string)            {}
-func (f *fakeHost) RemoveRemoteHostAsync(kongproto.HostRecord) {}
+func (f *fakeHost) SyncRemoteHostsFromLocalServer()                     {}
+func (f *fakeHost) RetryRemoteHostAsync(string)                         {}
+func (f *fakeHost) RemoveRemoteHostAsync(kongproto.HostRecord)          {}
 func (f *fakeHost) ToggleRemoteHostDisabled(kongproto.HostRecord, bool) {}
-func (f *fakeHost) PingRemoteHost(string)                  {}
-func (f *fakeHost) PingAllEndpointsAsync(string)           {}
-func (f *fakeHost) PingSingleEndpointAsync(string, int)    {}
-func (f *fakeHost) MoveHostEndpoint(kongproto.HostRecord, int, int) {}
-func (f *fakeHost) InstallRemoteServerOverSSH(string, func(error)) {}
-func (f *fakeHost) StartOrUpdateMobileHostConnector(bool)  {}
+func (f *fakeHost) PingRemoteHost(string)                               {}
+func (f *fakeHost) PingAllEndpointsAsync(string)                        {}
+func (f *fakeHost) PingSingleEndpointAsync(string, int)                 {}
+func (f *fakeHost) MoveHostEndpoint(kongproto.HostRecord, int, int)     {}
+func (f *fakeHost) InstallRemoteServerOverSSH(string, func(error))      {}
+func (f *fakeHost) StartOrUpdateMobileHostConnector(bool)               {}
 func (f *fakeHost) AppleCloudStatusSnapshot() AppleCloudSnapshot {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -264,11 +269,11 @@ func (f *fakeHost) FetchICloudPeerHosts(ctx context.Context) {
 		f.fetchICloudFn(ctx)
 	}
 }
-func (f *fakeHost) TriggerCloudMeshSync()           {}
-func (f *fakeHost) TriggerCloudMeshSyncAndPublish() {}
-func (f *fakeHost) SyncLocalServerCloudMeshAsync()  {}
+func (f *fakeHost) TriggerCloudMeshSync()                           {}
+func (f *fakeHost) TriggerCloudMeshSyncAndPublish()                 {}
+func (f *fakeHost) SyncLocalServerCloudMeshAsync()                  {}
 func (f *fakeHost) MobileKeepAliveSnapshot() mobilekeepalive.Status { return f.keepAliveStatus }
-func (f *fakeHost) OpenMobileQRScanner()            {}
+func (f *fakeHost) OpenMobileQRScanner()                            {}
 func (f *fakeHost) OpenServerExternalURL(rawURL string) error {
 	if f.openExternalURLFn != nil {
 		return f.openExternalURLFn(rawURL)
@@ -280,20 +285,20 @@ func (f *fakeHost) RemoteDeviceSnapshot(serverID string) (RemoteDeviceSnapshot, 
 	s, ok := f.remoteDevices[serverID]
 	return s, ok
 }
-func (f *fakeHost) ClearRemoteDeviceErr(string) {}
-func (f *fakeHost) MarkRemoteDeviceSettingsDirty(string, kongproto.ServerSettings) {}
-func (f *fakeHost) ApplyRemoteServerSettings(string, kongproto.ServerSettings, bool) {}
-func (f *fakeHost) RefreshRemoteDeviceStatusAsync(string, bool) {}
-func (f *fakeHost) RefreshRemoteDevicePairedClientsAsync(string, bool) {}
-func (f *fakeHost) RefreshRemoteDeviceHostStatusAsync(string, bool) {}
-func (f *fakeHost) RefreshIngressPairedClientsAsync() {}
-func (f *fakeHost) RemoteServerCreatePairing(string) {}
-func (f *fakeHost) RemoteServerRevokePairedClient(string, string, bool) {}
+func (f *fakeHost) ClearRemoteDeviceErr(string)                                            {}
+func (f *fakeHost) MarkRemoteDeviceSettingsDirty(string, kongproto.ServerSettings)         {}
+func (f *fakeHost) ApplyRemoteServerSettings(string, kongproto.ServerSettings, bool)       {}
+func (f *fakeHost) RefreshRemoteDeviceStatusAsync(string, bool)                            {}
+func (f *fakeHost) RefreshRemoteDevicePairedClientsAsync(string, bool)                     {}
+func (f *fakeHost) RefreshRemoteDeviceHostStatusAsync(string, bool)                        {}
+func (f *fakeHost) RefreshIngressPairedClientsAsync()                                      {}
+func (f *fakeHost) RemoteServerCreatePairing(string)                                       {}
+func (f *fakeHost) RemoteServerRevokePairedClient(string, string, bool)                    {}
 func (f *fakeHost) RemoteServerSubmitTailnetSignIn(string, string, string, string, string) {}
-func (f *fakeHost) RemoteServerCancelTailscaleLogin(string)                               {}
-func (f *fakeHost) RemoteServerLogoutTailscale(string, bool) {}
-func (f *fakeHost) RemoteServerProbeP2P(string) {}
-func (f *fakeHost) RemoteServerSetDevicePermissions(string, string, bool, bool) {}
+func (f *fakeHost) RemoteServerCancelTailscaleLogin(string)                                {}
+func (f *fakeHost) RemoteServerLogoutTailscale(string, bool)                               {}
+func (f *fakeHost) RemoteServerProbeP2P(string)                                            {}
+func (f *fakeHost) RemoteServerSetDevicePermissions(string, string, bool, bool)            {}
 func (f *fakeHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 	f.openedDesktopHosts = append(f.openedDesktopHosts, rec.ID)
 }

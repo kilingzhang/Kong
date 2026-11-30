@@ -6,7 +6,7 @@ import "errors"
 const FileName = "kong.db"
 
 // CurrentSchemaVersion is the active kong.db schema migration version.
-const CurrentSchemaVersion = 1
+const CurrentSchemaVersion = 2
 
 // ErrUnsupported indicates SQLite server storage is unavailable on mobile client builds.
 var ErrUnsupported = errors.New("kongdb is unsupported on mobile client builds")
@@ -44,17 +44,18 @@ type PeerNodeRow struct {
 
 // PairedDeviceRow mirrors one row in paired_devices.
 type PairedDeviceRow struct {
-	ID             string
-	TokenSHA256    string
-	TokenPlaintext string
-	Kind           string // "icloud" | "paired"
-	DeviceID       string
-	Label          string
-	ScreenView     bool
-	DesktopControl bool
-	AuthzVersion   int
-	CreatedAtMs    int64
-	LastSeenAtMs   int64
+	ID               string
+	TokenSHA256      string
+	TokenPlaintext   string
+	Kind             string // "icloud" | "paired"
+	DeviceID         string
+	PairingDeviceKey string
+	Label            string
+	ScreenView       bool
+	DesktopControl   bool
+	AuthzVersion     int
+	CreatedAtMs      int64
+	LastSeenAtMs     int64
 }
 
 // ConfigRow mirrors one row in configs.

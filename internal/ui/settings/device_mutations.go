@@ -33,6 +33,11 @@ func (s *Controller) HandleRemoteDeviceSettingsEvent(serverID string, ev kongrpc
 			s.RefreshRemoteDeviceStatusAsync(serverID, true)
 		}
 		return true
+	case "paired_device_connections_changed":
+		if st.SrvConn.PairedLoaded || st.SrvConn.PairedLoading {
+			s.RefreshRemoteDevicePairedClientsAsync(serverID, true)
+		}
+		return false
 	case "pairing_changed", "paired_client_changed":
 		var pEv struct {
 			PairedClient kongproto.PairedClientSummary `json:"paired_client"`

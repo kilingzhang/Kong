@@ -18,6 +18,15 @@ import (
 
 // StartTurn sends an ACP `session/prompt` request and streams updates via OnEvent/OnStep.
 func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
+	var creationInstructions string
+	if s.driver.svc != nil {
+		if sess, proj, ok := s.driver.svc.FindSessionByID(s.sessionID); ok {
+			if err := s.driver.svc.CheckCreationPolicy(sess, proj); err != nil {
+				return "", err
+			}
+			creationInstructions = s.driver.svc.CreationInstructions(sess, proj)
+		}
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -85,6 +94,9 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	devInstr := strings.TrimSpace(req.DeveloperInstr)
 	if devInstr == "" {
 		devInstr = s.defaultDeveloperInstr
+	}
+	if creationInstructions != "" {
+		devInstr = strings.TrimSpace(creationInstructions + "\n\n" + devInstr)
 	}
 	includeDevInstr := ""
 	if devInstr != "" && !strings.HasPrefix(strings.TrimLeft(req.Prompt, " \t\r\n"), "/") && devInstr != s.deliveredDeveloperInstr {
@@ -237,6 +249,13 @@ func (s *Session) InterruptTurn(_ context.Context, _ string) error {
 
 // ForkSession invokes ACP `session/fork` for the current session head.
 func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOptions) (string, error) {
+	if s.driver.svc != nil {
+		if sess, proj, ok := s.driver.svc.FindSessionByID(s.sessionID); ok {
+			if err := s.driver.svc.CheckCreationPolicy(sess, proj); err != nil {
+				return "", err
+			}
+		}
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

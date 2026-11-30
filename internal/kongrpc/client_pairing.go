@@ -177,12 +177,19 @@ func ValidPairingPIN(pin string) bool {
 	return true
 }
 
-func postPairExchange(ctx context.Context, client *http.Client, endpoint string, body []byte) (kongproto.PairExchangeResult, int, error) {
+func postPairExchange(ctx context.Context, client *http.Client, endpoint string, body []byte, device *kongproto.PairingDeviceProof) (kongproto.PairExchangeResult, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/api/pair/exchange", bytes.NewReader(body))
 	if err != nil {
 		return kongproto.PairExchangeResult{}, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if device != nil {
+		proof := device.HeaderValue()
+		if proof == "" {
+			return kongproto.PairExchangeResult{}, 0, ErrPairingRejected
+		}
+		req.Header.Set(kongproto.PairingDeviceHeader, proof)
+	}
 	pairClient := *client
 	pairClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := pairClient.Do(req)
@@ -282,18 +289,15 @@ func buildPairedHostRecord(ex kongproto.PairExchangeResult, fallbackHostID, fall
 
 // ExchangePairingBundle dials the bundle's endpoints concurrently (250ms stagger) using the pinned SPKI fingerprint
 // and exchanges the bundle token for a long-lived HostRecord containing the server's latest HostCard.
-func ExchangePairingBundle(ctx context.Context, b kongproto.PairingBundle, clientLabel string) (kongproto.HostRecord, error) {
-	return exchangePairingBundleWithClient(ctx, b, clientLabel, nil)
+func ExchangePairingBundle(ctx context.Context, b kongproto.PairingBundle, clientLabel string, device *kongproto.PairingDeviceProof) (kongproto.HostRecord, error) {
+	return exchangePairingBundleWithClient(ctx, b, clientLabel, device, nil)
 }
 
-func exchangePairingBundleWithClient(ctx context.Context, b kongproto.PairingBundle, clientLabel string, customClient *http.Client) (kongproto.HostRecord, error) {
+func exchangePairingBundleWithClient(ctx context.Context, b kongproto.PairingBundle, clientLabel string, device *kongproto.PairingDeviceProof, customClient *http.Client) (kongproto.HostRecord, error) {
 	if len(b.Endpoints) == 0 || !ValidPairingSecret(b.Token) {
 		return kongproto.HostRecord{}, ErrInvalidPairing
 	}
-	body, err := json.Marshal(struct {
-		Token string `json:"token"`
-		Label string `json:"label"`
-	}{Token: b.Token, Label: strings.TrimSpace(clientLabel)})
+	body, err := json.Marshal(kongproto.PairExchangeInput{Token: b.Token, Label: strings.TrimSpace(clientLabel)})
 	if err != nil {
 		return kongproto.HostRecord{}, err
 	}
@@ -380,7 +384,7 @@ func exchangePairingBundleWithClient(ctx context.Context, b kongproto.PairingBun
 				hc = c
 				baseURL = resolvedURL
 			}
-			res, status, pErr := postPairExchange(attCtx, hc, baseURL, body)
+			res, status, pErr := postPairExchange(attCtx, hc, baseURL, body, device)
 			ch <- attemptOutcome{res: res, status: status, err: pErr}
 		}(ep)
 	}
@@ -410,11 +414,11 @@ collect:
 }
 
 // ExchangePairingPIN exchanges a 6-digit pairing PIN over a discovered/known endpoint with optional TLS SPKI pinning.
-func ExchangePairingPIN(ctx context.Context, endpoint, tlsFingerprint, pin, clientLabel string) (kongproto.HostRecord, error) {
-	return exchangePairingPINWithClient(ctx, endpoint, tlsFingerprint, pin, clientLabel, nil)
+func ExchangePairingPIN(ctx context.Context, endpoint, tlsFingerprint, pin, clientLabel string, device *kongproto.PairingDeviceProof) (kongproto.HostRecord, error) {
+	return exchangePairingPINWithClient(ctx, endpoint, tlsFingerprint, pin, clientLabel, device, nil)
 }
 
-func exchangePairingPINWithClient(ctx context.Context, endpoint, tlsFingerprint, pin, clientLabel string, customClient *http.Client) (kongproto.HostRecord, error) {
+func exchangePairingPINWithClient(ctx context.Context, endpoint, tlsFingerprint, pin, clientLabel string, device *kongproto.PairingDeviceProof, customClient *http.Client) (kongproto.HostRecord, error) {
 	ep := strings.TrimSpace(endpoint)
 	if err := kongproto.ValidateRemoteEndpoint(ep); err != nil {
 		return kongproto.HostRecord{}, err
@@ -425,10 +429,7 @@ func exchangePairingPINWithClient(ctx context.Context, endpoint, tlsFingerprint,
 	}
 	normFP, _ := kongproto.NormalizeTLSFingerprint(tlsFingerprint)
 
-	body, err := json.Marshal(struct {
-		PIN   string `json:"pin"`
-		Label string `json:"label"`
-	}{PIN: pin, Label: strings.TrimSpace(clientLabel)})
+	body, err := json.Marshal(kongproto.PairExchangeInput{PIN: pin, Label: strings.TrimSpace(clientLabel)})
 	if err != nil {
 		return kongproto.HostRecord{}, err
 	}
@@ -451,7 +452,7 @@ func exchangePairingPINWithClient(ctx context.Context, endpoint, tlsFingerprint,
 		hc = c
 		baseURL = resolvedURL
 	}
-	res, _, err := postPairExchange(attCtx, hc, baseURL, body)
+	res, _, err := postPairExchange(attCtx, hc, baseURL, body, device)
 	if err != nil {
 		return kongproto.HostRecord{}, err
 	}
@@ -475,9 +476,9 @@ func ExecuteHostsPairInput(ctx context.Context, in kongproto.HostsPairInput, def
 		if parseErr != nil {
 			return kongproto.HostRecord{}, parseErr
 		}
-		rec, err = ExchangePairingBundle(ctx, bundle, clientLabel)
+		rec, err = ExchangePairingBundle(ctx, bundle, clientLabel, in.Device)
 	} else {
-		rec, err = ExchangePairingPIN(ctx, in.Endpoint, in.TLSFingerprint, in.PIN, clientLabel)
+		rec, err = ExchangePairingPIN(ctx, in.Endpoint, in.TLSFingerprint, in.PIN, clientLabel, in.Device)
 	}
 	if err != nil {
 		return kongproto.HostRecord{}, err

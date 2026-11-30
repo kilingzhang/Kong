@@ -10,9 +10,13 @@ func (s *Controller) advancedSettings(c *ui.Context, p kit.Palette, card ui.Colo
 	tx := s.host.Tx(c)
 	target := s.EffectiveSettingsTarget()
 	creationSupported := target == kit.LocalServerID && s.host.TargetSupportsCreationMode(target)
-	if creationSupported && s.Nav.Subpage == "creative_workshop" {
-		s.host.RenderCreationWorkshopSubpage(c, p, card)
-		return
+	nc, _ := s.host.NodeConfigFor(target)
+	if s.Nav.Subpage == "creative_workshop" {
+		if creationSupported && nc.CreationModeEnabled {
+			s.host.RenderCreationWorkshopSubpage(c, p, card)
+			return
+		}
+		s.Nav.Subpage = ""
 	}
 	if s.Nav.Subpage == "system_advanced" {
 		s.host.RenderSystemDebugAdvancedSection(c, p, card)
@@ -35,7 +39,7 @@ func (s *Controller) advancedSettings(c *ui.Context, p kit.Palette, card ui.Colo
 	if target == kit.LocalServerID {
 		s.host.RenderPendingCrashBanner(c, p)
 	}
-	custom := prefs.DifferFromDefaults(*s.host.Prefs())
+	custom := prefs.DifferFromDefaults(*s.host.Prefs()) || (creationSupported && nc.CreationModeEnabled)
 	kit.SettingsCard(c, card, func() {
 		if target == kit.LocalServerID {
 			s.host.RenderLogsSummaryRows(c, p)

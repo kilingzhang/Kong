@@ -32,7 +32,7 @@ func Default() Preferences {
 	if runtime.GOOS == "darwin" {
 		clientLabel = "Kong.app"
 	} else if !PlatformDesktop {
-		clientLabel = "Kong Mobile"
+		clientLabel = ""
 	}
 	return Preferences{
 		Version:       1,

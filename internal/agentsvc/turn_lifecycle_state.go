@@ -29,6 +29,7 @@ func (s *Service) beginTurnStart(sessionID string, diagnosisIDs ...string) *pend
 }
 
 func (s *Service) abortTurnStart(sessionID string, p *pendingTurnStart) {
+	defer s.rescheduleAutoArchive()
 	s.turnRT.runtimeMu.Lock()
 	if s.turnRT.startingTurnBySession[sessionID] == p {
 		delete(s.turnRT.startingTurnBySession, sessionID)
@@ -46,6 +47,7 @@ func (s *Service) abortTurnStart(sessionID string, p *pendingTurnStart) {
 }
 
 func (s *Service) finishTurnStart(sessionID string, p *pendingTurnStart, turnID string) bool {
+	defer s.rescheduleAutoArchive()
 	s.turnRT.runtimeMu.Lock()
 	if s.turnRT.startingTurnBySession[sessionID] == p {
 		delete(s.turnRT.startingTurnBySession, sessionID)

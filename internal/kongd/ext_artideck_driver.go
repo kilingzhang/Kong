@@ -26,6 +26,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -63,7 +64,7 @@ func (d *artideckExtensionDriver) AgentEnv(rec kongrpc.ExtensionRecord) map[stri
 	}
 	dataDir := d.mgr.pluginDataDir("artideck")
 	rtDir := d.mgr.pluginRuntimeSocketDir("artideck")
-	return map[string]string{
+	env := map[string]string{
 		"RYUGI_SERVER_HOME":     filepath.Join(dataDir, "server"),
 		"RYUGI_RUNTIME_DIR":     rtDir,
 		"RYUGI_HOSTS_CONFIG":    filepath.Join(dataDir, "hosts.json"),
@@ -71,6 +72,10 @@ func (d *artideckExtensionDriver) AgentEnv(rec kongrpc.ExtensionRecord) map[stri
 		"RYUGI_NO_UPDATE_CHECK": "1",
 		"AI_AGENT":              "Kong",
 	}
+	if daemon := artideckDaemonBin(d.mgr.currentBundleDir(rec.ID)); daemon != "" {
+		env["RYUGI_DAEMON_BIN"] = daemon
+	}
+	return env
 }
 
 func (d *artideckExtensionDriver) OnReconcile(curDir string, rec *kongrpc.ExtensionRecord, mf *kongrpc.ExtensionManifest) bool {
@@ -537,98 +542,175 @@ func readArtideckServerInfoVerified(projectRoot string) (hubURL *url.URL, boardU
 	return nil, nil, "", errors.New("artideck server-info not found or inactive")
 }
 
-func (m *ExtensionManager) resolveArtideckPreview(in kongrpc.PluginIssueViewTicketInput, allowUnregistered bool) (agentproto.Session, agentproto.Project, string, bool) {
+// An owned preview can register its session for review events. A shared preview
+// prepares the source project, but does not change who receives its reviews.
+type artideckPreviewScope struct {
+	root      string
+	projectID string // empty for a ticket that needs no Hub preparation
+	owner     agentproto.Session
+}
+
+func (m *ExtensionManager) resolveArtideckPreview(in kongrpc.PluginIssueViewTicketInput, local bool) (artideckPreviewScope, bool) {
+	requested := strings.TrimSpace(in.ProjectRoot)
+	direct := artideckPreviewScope{root: requested}
+	if m.agent == nil {
+		return direct, local
+	}
 	sessionID := strings.TrimSpace(in.SessionID)
-	projectRoot := strings.TrimSpace(in.ProjectRoot)
-	if m.agent != nil {
-		if sessionID == "" {
-			if !allowUnregistered && projectRoot != "" {
-				for _, project := range m.agent.Index().Projects {
-					if filepath.Clean(project.RootPath) == filepath.Clean(projectRoot) {
-						return agentproto.Session{}, project, project.RootPath, true
-					}
-				}
-			}
-		} else if session, project, found := m.agent.FindSessionAny(sessionID); found {
-			worktree := session.WorktreePath
-			switch {
-			case worktree != "" && (projectRoot == "" || filepath.Clean(projectRoot) == filepath.Clean(worktree)):
-				return session, project, worktree, true
-			case projectRoot == "" || filepath.Clean(projectRoot) == filepath.Clean(project.RootPath):
-				if worktree != "" {
-					if (artideckArtifactExists(worktree, in.Subpath) || agentsvc.ResolveArtideckReviewRef(worktree, in.Subpath) != "") &&
-						!(artideckArtifactExists(project.RootPath, in.Subpath) || agentsvc.ResolveArtideckReviewRef(project.RootPath, in.Subpath) != "") {
-						return session, project, worktree, true
-					}
-					if _, _, _, err := m.readArtideckServerInfo(project.RootPath); err != nil {
-						if _, _, _, err := m.readArtideckServerInfo(worktree); err == nil {
-							return session, project, worktree, true
-						}
-					}
-				}
-				return session, project, project.RootPath, true
+	if sessionID == "" {
+		if !local && requested != "" {
+			if project := m.registeredArtideckPreviewProject(requested); project.ID != "" {
+				return artideckPreviewScope{root: project.RootPath}, true
 			}
 		}
+		return direct, local
 	}
-	return agentproto.Session{}, agentproto.Project{}, projectRoot, allowUnregistered
+	session, project, found := m.agent.FindSessionAny(sessionID)
+	if !found {
+		return direct, local
+	}
+	ref := strings.Trim(strings.TrimSpace(in.Subpath), "/")
+	kind, _, _ := strings.Cut(ref, "/")
+	canShare := local && (in.RouteKind == "" || strings.EqualFold(in.RouteKind, "hub")) &&
+		(kind == "document" || kind == "artboard") && strings.Count(ref, "/") == 1 && fs.ValidPath(ref)
+	worktree := session.WorktreePath
+	wantsWorktree := worktree != "" && (requested == "" || filepath.Clean(requested) == filepath.Clean(worktree))
+	if !wantsWorktree && requested != "" && filepath.Clean(requested) != filepath.Clean(project.RootPath) {
+		// The bridge sends back the ticket's root when it renews. Keep that
+		// registered source even if another project now contains the same ref.
+		if canShare {
+			if source := m.registeredArtideckPreviewProject(requested); source.ID != "" {
+				return artideckPreviewScope{root: source.RootPath, projectID: source.ID}, true
+			}
+		}
+		return direct, local
+	}
+
+	owned := artideckPreviewScope{root: project.RootPath, projectID: project.ID, owner: session}
+	if canShare {
+		primary, secondary := project.RootPath, worktree
+		if wantsWorktree {
+			primary, secondary = secondary, primary
+		}
+		if artideckArtifactExists(primary, ref) {
+			owned.root = primary
+			return owned, true
+		}
+		if artideckArtifactExists(secondary, ref) {
+			owned.root = secondary
+			return owned, true
+		}
+		if source := m.findArtideckPreviewSource(project.ID, ref); source.ID != "" {
+			return artideckPreviewScope{root: source.RootPath, projectID: source.ID}, true
+		}
+	}
+	if wantsWorktree || worktree != "" && m.preferArtideckPreviewWorktree(project.RootPath, worktree, ref, canShare) {
+		owned.root = worktree
+	}
+	return owned, true
 }
 
-func artideckArtifactExists(projectRoot, subpath string) bool {
-	subpath = strings.Trim(strings.TrimSpace(subpath), "/")
-	if strings.Count(subpath, "/") != 1 || !fs.ValidPath(subpath) || !filepath.IsLocal(filepath.FromSlash(subpath)) {
+func (m *ExtensionManager) registeredArtideckPreviewProject(root string) agentproto.Project {
+	for _, project := range m.agent.Index().Projects {
+		if filepath.Clean(project.RootPath) == filepath.Clean(root) {
+			return project
+		}
+	}
+	return agentproto.Project{}
+}
+
+func (m *ExtensionManager) findArtideckPreviewSource(viewerProjectID, ref string) agentproto.Project {
+	var source agentproto.Project
+	for _, project := range m.agent.Index().Projects {
+		if project.ID == viewerProjectID || agentsvc.ResolveArtideckReviewRef(project.RootPath, ref) == "" {
+			continue
+		}
+		if source.ID != "" {
+			return agentproto.Project{} // The link does not distinguish the two projects.
+		}
+		source = project
+	}
+	return source
+}
+
+func (m *ExtensionManager) preferArtideckPreviewWorktree(projectRoot, worktree, ref string, checkedArtifact bool) bool {
+	if !checkedArtifact && artideckArtifactExists(worktree, ref) && !artideckArtifactExists(projectRoot, ref) {
+		return true
+	}
+	if _, _, _, err := m.readArtideckServerInfo(projectRoot); err != nil {
+		_, _, _, err := m.readArtideckServerInfo(worktree)
+		return err == nil
+	}
+	return false
+}
+
+func artideckArtifactExists(projectRoot, ref string) bool {
+	if projectRoot == "" || strings.Count(ref, "/") != 1 || !fs.ValidPath(ref) || !filepath.IsLocal(filepath.FromSlash(ref)) {
 		return false
 	}
-	info, err := os.Stat(filepath.Join(projectRoot, ".ryugi", "artifacts", filepath.FromSlash(subpath)))
-	return err == nil && info.IsDir()
+	info, err := os.Stat(filepath.Join(projectRoot, ".ryugi", "artifacts", filepath.FromSlash(ref)))
+	return err == nil && info.IsDir() || agentsvc.ResolveArtideckReviewRef(projectRoot, ref) != ""
 }
 
-func (m *ExtensionManager) prepareArtideckPreview(ctx context.Context, session agentproto.Session, project agentproto.Project, projectRoot, subpath string) error {
+func (m *ExtensionManager) prepareArtideckPreview(ctx context.Context, scope artideckPreviewScope, subpath string) *kongproto.APIError {
 	release := m.acquirePluginUseRLock("artideck")
 	defer release()
 	m.mu.RLock()
 	rec := m.index.Items["artideck"]
 	m.mu.RUnlock()
-	if !rec.EffectiveEnabledForProject(project.ID) ||
+	if !rec.EffectiveEnabledForProject(scope.projectID) ||
 		!slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermServiceLocalHTTP) ||
 		!slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermFSProjectDotDirPfx+".ryugi") {
+		if scope.owner.ID == "" {
+			return kongproto.NewAPIError(kongproto.ErrCodeRefused, http.StatusForbidden, `extension "artideck" is not active`)
+		}
 		return nil
 	}
 	m.artideck.previewMu.Lock()
 	defer m.artideck.previewMu.Unlock()
+	if err := m.ensureArtideckPreviewHub(ctx, scope, rec); err != nil {
+		return kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, http.StatusServiceUnavailable, err.Error())
+	}
+	session := scope.owner
+	if session.ID == "" || session.ArchivedAt != nil || session.Status == "archived" ||
+		!slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermSessionReviewWake) {
+		return nil
+	}
+	if artifact := agentsvc.ResolveArtideckReviewRef(scope.root, subpath); artifact != "" {
+		if err := m.subscribeArtideckReview(ctx, session.ID, scope.root, artifact); err != nil {
+			return kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, http.StatusServiceUnavailable, err.Error())
+		}
+	}
+	m.EnsureSessionMonitors(session.ID, scope.projectID, scope.root)
+	return nil
+}
+
+func (m *ExtensionManager) ensureArtideckPreviewHub(ctx context.Context, scope artideckPreviewScope, rec kongrpc.ExtensionRecord) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !m.artideckPreviewRunning(ctx, projectRoot) {
-		node, _, available := m.ProbeNodeRuntime(ctx)
-		if !available {
-			return errors.New("Node.js is unavailable for the Artideck preview")
-		}
-		bundleDir := m.currentBundleDir("artideck")
-		appDir := filepath.Join(bundleDir, "skills", "artifacts", "app")
-		if !fileExists(filepath.Join(appDir, "cli.cjs")) && !slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermNetworkNPMRegistry) {
-			return errors.New("the Artideck launcher requires permission to access the npm registry")
-		}
-		launcher := filepath.Join(appDir, "ryugi.cjs")
-		cmd := exec.CommandContext(ctx, node, launcher, "start", "--background", "--no-open")
-		daemonctl.HideCmdWindow(cmd)
-		cmd.Dir = projectRoot
-		cmd.Env = m.isolatedExtensionEnv("artideck", bundleDir, node, session.ID, projectRoot, "timeline_card_only")
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("restore Artideck preview: %w", err)
-		}
-		if !m.artideckPreviewRunning(ctx, projectRoot) {
-			return errors.New("the Artideck preview did not become available")
-		}
+	if m.artideckPreviewRunning(ctx, scope.root) {
+		return nil
 	}
-	if session.ArchivedAt == nil && session.Status != "archived" {
-		if slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermSessionReviewWake) {
-			if artifact := agentsvc.ResolveArtideckReviewRef(projectRoot, subpath); artifact != "" {
-				if err := m.subscribeArtideckReview(ctx, session.ID, projectRoot, artifact); err != nil {
-					return err
-				}
-			}
-			m.EnsureSessionMonitors(session.ID, project.ID, projectRoot)
-		}
+	node, _, available := m.ProbeNodeRuntime(ctx)
+	if !available {
+		return errors.New("Node.js is unavailable for the Artideck preview")
+	}
+	bundleDir := m.currentBundleDir("artideck")
+	appDir := filepath.Join(bundleDir, "skills", "artifacts", "app")
+	if !fileExists(filepath.Join(appDir, "cli.cjs")) && !slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermNetworkNPMRegistry) {
+		return errors.New("the Artideck launcher requires permission to access the npm registry")
+	}
+	launcher := filepath.Join(appDir, "ryugi.cjs")
+	cmd := exec.CommandContext(ctx, node, launcher, "start", "--background", "--no-open")
+	daemonctl.HideCmdWindow(cmd)
+	cmd.Dir = scope.root
+	cmd.Env = m.isolatedExtensionEnv("artideck", bundleDir, node, scope.owner.ID, scope.root, "timeline_card_only")
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("restore Artideck preview: %w", err)
+	}
+	if !m.artideckPreviewRunning(ctx, scope.root) {
+		return errors.New("the Artideck preview did not become available")
 	}
 	return nil
 }

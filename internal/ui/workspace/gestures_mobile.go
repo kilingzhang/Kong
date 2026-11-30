@@ -8,31 +8,31 @@ import (
 )
 
 func (w *Controller) TouchHapticSelection(c *ui.Context) {
-	if w != nil && w.host.RuntimeReady() && w.UseTouchUI(c) {
+	if w != nil && w.host.RuntimeReady() && w.hasTouchInput(c) {
 		mygo.Haptics.Selection()
 	}
 }
 
 func (w *Controller) TouchHapticLight(c *ui.Context) {
-	if w != nil && w.host.RuntimeReady() && w.UseTouchUI(c) {
+	if w != nil && w.host.RuntimeReady() && w.hasTouchInput(c) {
 		mygo.Haptics.Light()
 	}
 }
 
 func (w *Controller) TouchHapticMedium(c *ui.Context) {
-	if w != nil && w.host.RuntimeReady() && w.UseTouchUI(c) {
+	if w != nil && w.host.RuntimeReady() && w.hasTouchInput(c) {
 		mygo.Haptics.Medium()
 	}
 }
 
 func (w *Controller) TouchHapticSuccess(c *ui.Context) {
-	if w != nil && w.host.RuntimeReady() && w.UseTouchUI(c) {
+	if w != nil && w.host.RuntimeReady() && w.hasTouchInput(c) {
 		mygo.Haptics.Success()
 	}
 }
 
 func (w *Controller) TouchHapticWarning(c *ui.Context) {
-	if w != nil && w.host.RuntimeReady() && w.UseTouchUI(c) {
+	if w != nil && w.host.RuntimeReady() && w.hasTouchInput(c) {
 		mygo.Haptics.Warning()
 	}
 }

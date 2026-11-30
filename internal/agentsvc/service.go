@@ -37,6 +37,8 @@ const (
 //
 //archlint:allow ARCH-STATE public service dependency-injection configuration
 type Options struct {
+	CreationModeEnabled func() bool
+
 	StateDir      string
 	DB            *kongdb.DB
 	Version       string
@@ -116,6 +118,8 @@ type pendingTurnStart struct {
 // Service manages Codex projects, sessions, lazy shared app-server lifecycle,
 // and real-time streamed turn events for kongd.
 type Service struct {
+	creationModeEnabled func() bool
+
 	db                 *kongdb.DB
 	store              *Store
 	stateDir           string
@@ -190,6 +194,8 @@ func New(opts Options) (*Service, error) {
 	}
 	configuredVer := strings.TrimSpace(opts.ServerVersion)
 	svc := &Service{
+		creationModeEnabled: opts.CreationModeEnabled,
+
 		db:                 db,
 		store:              store,
 		stateDir:           opts.StateDir,
@@ -450,6 +456,14 @@ func (s *Service) CreateSessionWithSandbox(projectID, title, model, effort, runt
 
 // CreateSessionWithOptions creates a new idle session with explicit role & runtime options.
 func (s *Service) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	proj, _ := s.store.FindProject(opts.ProjectID)
+	lineage := agentproto.SessionLineage{Role: strings.TrimSpace(opts.Role)}
+	if opts.Lineage != nil && opts.Lineage.Role != "" {
+		lineage = *opts.Lineage
+	}
+	if err := s.CheckCreationPolicy(agentproto.Session{Lineage: lineage}, proj); err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
 	sess, snap, err := s.store.CreateSessionWithOptions(opts)
 	if err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
@@ -463,8 +477,21 @@ func (s *Service) FindSession(sessionID string) (agentproto.Session, agentproto.
 	return s.store.FindSession(sessionID)
 }
 
+// SessionHasActiveWork checks one session using the same live background state as Index.
+func (s *Service) SessionHasActiveWork(sessionID string) bool {
+	sess, _, ok := s.store.FindSession(strings.TrimSpace(sessionID))
+	if !ok {
+		return false
+	}
+	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sess.ID))
+	return sess.HasActiveWork()
+}
+
 // EnsureCreationSession ensures the isolated Creation Mode system project and active creation session exist.
 func (s *Service) EnsureCreationSession(projectName, repoDir, title string, createNew bool) (agentproto.Project, agentproto.Session, agentproto.IndexSnapshot, error) {
+	if !s.creationEnabled() {
+		return agentproto.Project{}, agentproto.Session{}, agentproto.IndexSnapshot{}, ErrCreationModeDisabled
+	}
 	proj, snap, err := s.store.EnsureCreationProject(projectName, repoDir)
 	if err != nil {
 		return agentproto.Project{}, agentproto.Session{}, agentproto.IndexSnapshot{}, err
@@ -598,7 +625,6 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (agentpr
 	if strings.TrimSpace(sess.WorktreePath) != "" && !sess.IsHiddenChild() {
 		NewWorktreeCleanupService(s).OnSessionArchived(ctx, sess)
 	}
-	s.rescheduleAutoArchive()
 	snap = s.withPendingCounts(s.store.Snapshot())
 	s.notifyIndexChanged(snap)
 	return snap, nil

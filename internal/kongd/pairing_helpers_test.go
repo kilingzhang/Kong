@@ -7,7 +7,7 @@ func (p *pairingService) create(card kongproto.HostCard) (kongproto.PairingInfo,
 }
 
 func (p *pairingService) exchange(secret, label string) (string, error) {
-	tok, _, err := p.exchangeSummary(secret, label, "")
+	tok, _, _, err := p.exchangeSummary(secret, label, nil)
 	return tok, err
 }
 

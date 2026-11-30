@@ -102,6 +102,9 @@ func (s *session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if !ok {
 		return "", agentsvc.ErrSessionNotFound
 	}
+	if err := s.svc.CheckCreationPolicy(sess, proj); err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	if strings.TrimSpace(req.Model) != "" {
 		s.model = strings.TrimSpace(req.Model)

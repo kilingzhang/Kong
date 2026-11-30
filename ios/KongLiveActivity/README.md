@@ -19,4 +19,5 @@ This directory contains the iOS WidgetKit Live Activity extension rendering real
   ./script/build-ios-live-activity.sh --sdk iphoneos
   ```
 - `script/publish-ios-testflight.py` and `ci_scripts/build_ios_app.sh` invoke `script/build-ios-live-activity.sh` automatically before `go tool mygo build -platform ios`, embedding and signing `PlugIns/KongLiveActivity.appex` via `mygo.json`'s `ios.extensions`.
+- `script/build-ios-simulator.sh` builds the simulator `.appex` into `build/ios-extensions-simulator/`, which `mygo.json` names as the extension's `simulatorPath`, then runs `go tool mygo build -platform ios/simulator`. A device-built extension keeps the simulator from installing the app.
 - Regenerate `KongLiveActivity.xcodeproj` after editing `project.yml` with `xcodegen generate --spec ios/KongLiveActivity/project.yml`.

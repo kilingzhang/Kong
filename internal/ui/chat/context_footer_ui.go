@@ -6,7 +6,6 @@ import (
 	"kong/locales"
 	"strconv"
 
-	"kong/internal/pathfmt"
 	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/kit"
 )
@@ -124,7 +123,7 @@ func (a *Controller) renderAgentContextCompactAction(c *ui.Context, args agentCo
 		compactBtn.Background(tones.CardBg).Border(0.5, tones.CardBorder)
 	} else if compactBtn.Pressed() {
 		compactBtn.Background(p.Accent.Alpha(0.22)).Border(0.5, p.Accent.Alpha(0.45))
-		if !disableMotion {
+		if !disableMotion && !kit.UsesTouchControls(c) {
 			compactBtn.Scale(0.96, 0.96)
 		}
 	} else if compactBtn.Hovered() {
@@ -349,19 +348,15 @@ func (a *Controller) renderAgentContextFooter(c *ui.Context, args agentContextFo
 }
 
 func (a *Controller) renderAgentDaemonErrBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	tone := kit.ResolvePillTone("error", p)
-	banner := ui.Row(c.Key("daemon-err-banner")).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
-	kit.ApplyPillSurface(banner, c, p, 18, false, a.Host.Material() == 0)
-	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "daemon-err-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(a.State.ProviderStat.DaemonErr)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0).Selectable()
-
+	a.renderAgentPillNotice(c, p, agentPillNotice{
+		key: "daemon-err-banner", status: "error", message: a.State.ProviderStat.DaemonErr,
+	}, func() {
 		retryBtn := ui.ButtonBase(c.Key("daemon-err-retry")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Danger.Alpha(0.14)).Border(0.5, p.Danger.Alpha(0.35)).
 			Label(tx.AgentDaemonErrorRetry())
 		if retryBtn.Pressed() {
 			retryBtn.Background(p.Danger.Alpha(0.24))
-			if !a.Host.AgentMotionDisabled(c) {
+			if !a.Host.AgentMotionDisabled(c) && !kit.UsesTouchControls(c) {
 				retryBtn.Scale(0.96, 0.96)
 			}
 		} else if retryBtn.Hovered() {

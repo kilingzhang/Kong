@@ -18,6 +18,7 @@ type fakeHost struct {
 	serverGen        uint64
 	serverConnected  bool
 	gatewayAvail     bool
+	modeEnabled      bool
 	runtimeReady     bool
 	firstTitle       string
 	rpcHandler       func(ctx context.Context, method string, params, out any) error
@@ -51,6 +52,11 @@ func (f *fakeHost) ServerGen() uint64               { return f.serverGen }
 func (f *fakeHost) ServerConnected() bool           { return f.serverConnected }
 func (f *fakeHost) GatewayAvailable() bool          { return f.gatewayAvail }
 func (f *fakeHost) RuntimeReady() bool              { return f.runtimeReady }
+func (f *fakeHost) CreationModeEnabled() bool       { return f.modeEnabled }
+func (f *fakeHost) SetCreationModeEnabled(enabled bool, done func(error)) {
+	f.modeEnabled = enabled
+	done(nil)
+}
 func (f *fakeHost) WithMetalHUDLaunchEnv(e []string) []string {
 	return append(append([]string(nil), e...), "MTL_HUD_ENABLED=0")
 }
@@ -100,6 +106,6 @@ func (f *fakeHost) PillMotionDisabled(*ui.Context) bool     { return true }
 func (f *fakeHost) HD2DEnergyScale(*ui.Context) float32     { return 1 }
 func (f *fakeHost) MonoFontFamily() string                  { return "monospace" }
 func (f *fakeHost) ScaledCardMonoFont(base float32) float32 { return base }
-func (f *fakeHost) RenderNoticeBanner(*ui.Context, kit.Palette, string, string) {}
+func (f *fakeHost) RenderNoticeBanner(*ui.Context, kit.Palette, string, string, string) {}
 func (f *fakeHost) StyleTrayFieldSurface(*ui.Context, ui.Element, bool, kit.Palette) {}
 func (f *fakeHost) RenderPopoverActionButton(*ui.Context, PopoverButtonOpts)    {}

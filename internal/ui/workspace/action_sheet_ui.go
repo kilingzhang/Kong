@@ -1,9 +1,9 @@
 package workspace
 
 import (
-	"strconv"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"strconv"
 )
 
 func PopulateUIMenuFromActions(menu *ui.Menu, items []kit.ActionSheetItem) {
@@ -39,7 +39,7 @@ func (w *Controller) AttachAdaptiveContextMenuLazy(
 	if buildItems == nil {
 		return
 	}
-	if !kit.IsPhoneWorkspace(c) {
+	if !kit.IsPhoneWorkspace(c) || !w.UseTouchUI(c) {
 		el.ContextMenu(func(menu *ui.Menu) {
 			items := buildItems()
 			if len(items) == 0 {
@@ -50,22 +50,19 @@ func (w *Controller) AttachAdaptiveContextMenuLazy(
 		return
 	}
 	open := ui.Local(c.Root(), kit.PhoneActionSheetOpenKey{Key: key}, func() bool { return false })
-	if el.LongPressed() {
-		w.BlurFocusedInputs(c)
-		if listSt := kit.MobileSwipeListStateFor(c); listSt != nil && listSt.OpenKey != "" {
-			listSt.OpenKey = ""
-		}
-		*open = true
-		c.Invalidate()
-	}
-	if !w.UseTouchUI(c) {
-		el.ContextMenu(func(menu *ui.Menu) {
-			items := buildItems()
-			if len(items) == 0 {
-				return
-			}
-			PopulateUIMenuFromActions(menu, items)
-		})
+	// A mouse right click (or Control-click) opens the same sheet as a touch
+	// long press. The context-menu hook observes it because MyGo gives the
+	// press to the innermost clickable child, while the hook runs for the
+	// container the click lands in. It adds no native items, so no system
+	// menu appears.
+	el.ContextMenu(func(*ui.Menu) { w.openPhoneActionSheet(c, open) })
+	// LongPressed and RightClicked mark the element clickable, which takes the
+	// press from DragWindow: a phone-width window with a mouse must still move
+	// when its header's empty space is dragged. A mouse right click opens the
+	// sheet through the context-menu hook above, so the long-press path stays
+	// on touch pointers, where a header drag is never a window drag.
+	if kit.HasTouchPointer(c) && (el.LongPressed() || el.RightClicked()) {
+		w.openPhoneActionSheet(c, open)
 	}
 	if !*open {
 		if !kit.PhoneSheetShown(c, key) {
@@ -80,10 +77,17 @@ func (w *Controller) AttachAdaptiveContextMenuLazy(
 	w.RenderPhoneActionSheet(c, p, key, el, open, title, items)
 }
 
-// attachAdaptiveContextMenu attaches a native context menu on desktop/iPad and
-// unifies phone viewports onto Kong's bottom-anchored action sheet triggered by
-// long press (preserving mouse right-click fallback when a narrow desktop
-// window uses a fine pointer).
+// openPhoneActionSheet opens the bottom action sheet for key, closing any
+// revealed swipe actions and keyboard focus first.
+func (w *Controller) openPhoneActionSheet(c *ui.Context, open *bool) {
+	w.BlurFocusedInputs(c)
+	kit.MobileSwipeListStateFor(c).OpenKey = ""
+	*open = true
+	c.Invalidate()
+}
+
+// AttachAdaptiveContextMenu opens the same phone sheet for a touch long press
+// and a mouse right click. Larger workspaces keep their native context menu.
 func (w *Controller) AttachAdaptiveContextMenu(
 	c *ui.Context,
 	p kit.Palette,
@@ -94,27 +98,7 @@ func (w *Controller) AttachAdaptiveContextMenu(
 	if len(items) == 0 {
 		return
 	}
-	if !kit.IsPhoneWorkspace(c) {
-		el.ContextMenu(func(menu *ui.Menu) {
-			PopulateUIMenuFromActions(menu, items)
-		})
-		return
-	}
-	open := ui.Local(c.Root(), kit.PhoneActionSheetOpenKey{Key: key}, func() bool { return false })
-	if el.LongPressed() {
-		w.BlurFocusedInputs(c)
-		if listSt := kit.MobileSwipeListStateFor(c); listSt != nil && listSt.OpenKey != "" {
-			listSt.OpenKey = ""
-		}
-		*open = true
-		c.Invalidate()
-	}
-	if !w.UseTouchUI(c) {
-		el.ContextMenu(func(menu *ui.Menu) {
-			PopulateUIMenuFromActions(menu, items)
-		})
-	}
-	w.RenderPhoneActionSheet(c, p, key, el, open, title, items)
+	w.AttachAdaptiveContextMenuLazy(c, p, el, key, title, func() []kit.ActionSheetItem { return items })
 }
 
 // attachAdaptiveMenuButton attaches a native popup menu button on desktop/iPad
@@ -136,14 +120,13 @@ func (w *Controller) AttachAdaptiveMenuButton(
 		return
 	}
 	open := ui.Local(c.Root(), kit.PhoneActionSheetOpenKey{Key: key}, func() bool { return false })
-	btn.OnClick(func() {
+	kit.BindTouchClick(c, btn, func() {
 		w.TouchHapticSelection(c)
 		w.BlurFocusedInputs(c)
 		*open = !*open
 	})
 	w.RenderPhoneActionSheet(c, p, key, btn, open, title, items)
 }
-
 
 func (w *Controller) RenderPhoneActionSheet(
 	c *ui.Context,

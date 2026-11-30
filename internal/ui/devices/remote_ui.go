@@ -98,69 +98,71 @@ func (d *Controller) PairRemoteHostFromInput(raw string) {
 		}
 		return
 	}
-	label := d.host.RemoteClientLabel()
-	store := d.host.RemoteHostStore()
-	if store == nil {
-		if d.host.IsDesktopPlatform() {
+	if !d.host.IsDesktopPlatform() {
+		// A code scanned by the phone pairs the phone, not its current gateway.
+		if store := d.host.BootstrapStore(); store != nil {
+			d.pairMobileGateway(store, bundle)
+		} else {
 			d.host.SetPendingOpenURL(raw)
-			return
 		}
-		gwStore := d.host.BootstrapStore()
-		if gwStore == nil {
-			d.host.SetPendingOpenURL(raw)
-			return
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			rec, exErr := kongrpc.ExchangePairingBundle(ctx, bundle, label)
-			if exErr != nil {
-				d.host.RunHubUIUpdate(func() {
-					d.host.ActionBlockedToast(d.host.Msg().RemotePastePairing(), exErr.Error())
-				})
-				return
-			}
-			gwID := strings.TrimSpace(rec.ID)
-			if gwID == "" {
-				gwID = strings.TrimSpace(rec.HostID)
-			}
-			gw := gateway.BootstrapGateway{
-				ID:              gwID,
-				HostID:          strings.TrimSpace(rec.HostID),
-				Label:           strings.TrimSpace(rec.Label),
-				Endpoints:       append([]string(nil), rec.Endpoints...),
-				TLSFingerprint:  strings.TrimSpace(rec.TLSFingerprint),
-				IrohRelayURL:    strings.TrimSpace(rec.IrohRelayURL),
-				IrohDirectAddrs: append([]string(nil), rec.IrohDirectAddrs...),
-				Card:            rec.Card,
-				Source:          "paired",
-				Preferred:       true,
-				Token:           strings.TrimSpace(rec.Token),
-				RelayURL:        strings.TrimSpace(rec.RelayURL),
-			}
-			_ = gwStore.Put(gw)
-			_ = gwStore.SetSelectedGatewayID(gw.ID)
-			d.host.RunHubUIUpdate(func() {
-				d.host.SwitchIngressGatewayAsync(gw.ID)
-			})
-		}()
 		return
 	}
+	store := d.host.RemoteHostStore()
+	if store == nil {
+		d.host.SetPendingOpenURL(raw)
+		return
+	}
+	clientLabel := d.host.RemoteClientLabelLookup()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		out, pErr := store.PairHost(ctx, kongproto.HostsPairInput{
-			Code:  raw,
-			Label: label,
-		})
+		proof, err := gateway.PairingDeviceProof(kongproto.PairingProofExchange, bundle.Token)
+		var out kongproto.HostsPutOutput
+		if err == nil {
+			out, err = store.PairHost(ctx, kongproto.HostsPairInput{Code: raw, Label: clientLabel(ctx), Device: proof})
+		}
 		d.host.RunHubUIUpdate(func() {
-			if pErr != nil {
-				d.host.ActionBlockedToast(d.host.Msg().RemotePastePairing(), pErr.Error())
+			if err != nil {
+				d.host.ActionBlockedToast(d.host.Msg().RemotePastePairing(), err.Error())
 				return
 			}
 			d.host.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
 	}()
+}
+
+func (d *Controller) pairMobileGateway(store *gateway.BootstrapGatewayStore, bundle kongproto.PairingBundle) {
+	clientLabel := d.host.RemoteClientLabelLookup()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		proof, err := gateway.PairingDeviceProof(kongproto.PairingProofExchange, bundle.Token)
+		var gwID string
+		if err == nil {
+			var rec kongproto.HostRecord
+			rec, err = kongrpc.ExchangePairingBundle(ctx, bundle, clientLabel(ctx), proof)
+			if err == nil {
+				gwID, err = saveMobilePairedGateway(store, rec)
+			}
+		}
+		d.host.RunHubUIUpdate(func() {
+			if err != nil {
+				d.host.ActionBlockedToast(d.host.Msg().RemotePastePairing(), err.Error())
+				return
+			}
+			d.host.SwitchIngressGatewayAsync(gwID)
+		})
+	}()
+}
+
+func saveMobilePairedGateway(store *gateway.BootstrapGatewayStore, rec kongproto.HostRecord) (string, error) {
+	gwID := kit.FirstNonEmptyString(rec.ID, rec.HostID)
+	return gwID, store.Put(gateway.BootstrapGateway{
+		ID: gwID, HostID: rec.HostID, Label: rec.Label, Endpoints: rec.Endpoints,
+		TLSFingerprint: rec.TLSFingerprint, IrohRelayURL: rec.IrohRelayURL,
+		IrohDirectAddrs: rec.IrohDirectAddrs, Card: rec.Card, Source: "paired", Preferred: true,
+		Token: rec.Token, RelayURL: rec.RelayURL,
+	})
 }
 
 // OpenEditRemoteHostModal populates and opens the host editor dialog for rec.

@@ -33,7 +33,7 @@ while [ "$#" -gt 0 ]; do
       cat <<'EOF'
 Usage: script/build-windows.sh [--arch amd64|arm64|amd64,arm64] [--out DIR] [--skip-installer] [--skip-server]
 
-Builds the Windows Kong desktop app (Kong.exe + ghostty-vt.dll + Irohp2p.dll + Mfdec.dll + Winhost.dll),
+Builds the Windows Kong desktop app (Kong.exe + KongServer.exe + ghostty-vt.dll + Irohp2p.dll + Mfdec.dll + Winhost.dll),
 NSIS installer (kong-setup-<version>-<arch>.exe), signed update archive &
 manifest (when MYGO_UPDATER_PRIVATE_KEY or the default key file is available),
 and standalone Windows server tarball (kong-server-<version>-windows-<arch>.tar.gz).
@@ -193,6 +193,43 @@ if [ "$SKIP_INSTALLER" -eq 1 ]; then
   BUILD_ARGS+=(-skip-installer)
 fi
 
+# Windows has no app bundle to nest a server helper in, and the desktop entry
+# no longer carries the server CLI (see docs/specs/architecture-harness.md).
+# Ship ./cmd/kong next to Kong.exe as KongServer.exe, which daemonctl prefers
+# over the desktop executable. The file name must match
+# daemonctl.ServerHelperExeName. mygo packages resources/windows-<arch>/ into
+# the app, so the helper lands in the portable .zip, the NSIS installer, and
+# the update archive.
+for arch in ${ARCHES//,/ }; do
+  helper_dir="$REPO_ROOT/resources/windows-${arch}"
+  mkdir -p "$helper_dir"
+  echo "==> Building bundled Windows server helper for windows/${arch}"
+  CGO_ENABLED=0 GOOS=windows GOARCH="$arch" GOWORK=off \
+    go build -trimpath -ldflags "-s -w" -o "$helper_dir/KongServer.exe" ./cmd/kong
+  # Winhost.dll belongs to the server closure (remote desktop host), so it
+  # ships beside the helper and staging copies it into the version directory.
+  winhost_src=""
+  for cand in \
+    "$OUT_ROOT/windows-${arch}/Winhost.dll" \
+    "$REPO_ROOT/build/windows-${arch}/Winhost.dll" \
+    "$REPO_ROOT/.mygo/native/windows-${arch}/Winhost.dll"
+  do
+    if [ -f "$cand" ]; then
+      winhost_src="$cand"
+      break
+    fi
+  done
+  if [ -z "$winhost_src" ]; then
+    GOWORK=off go tool mygo native build -target "windows-${arch}" -lang rust internal/remotehost/winhost
+    winhost_src="$REPO_ROOT/.mygo/native/windows-${arch}/Winhost.dll"
+  fi
+  if [ ! -f "$winhost_src" ]; then
+    echo "error: Winhost.dll is missing for windows-${arch}" >&2
+    exit 1
+  fi
+  cp -L "$winhost_src" "$helper_dir/Winhost.dll"
+done
+
 echo "==> Building Kong desktop app for $PLATFORMS"
 GOWORK=off go tool mygo build "${BUILD_ARGS[@]}"
 
@@ -200,6 +237,10 @@ CFG_VERSION="$(python3 -c 'import json; print(json.load(open("mygo.json"))["vers
 for arch in ${ARCHES//,/ }; do
   win_dir="$OUT_ROOT/windows-${arch}"
   zip_path="$win_dir/Kong-${CFG_VERSION}-windows-${arch}.zip"
+  if [ -f "$win_dir/Kong.exe" ] && [ ! -f "$win_dir/KongServer.exe" ]; then
+    echo "error: $win_dir lacks KongServer.exe; without it the Windows app cannot start its server" >&2
+    exit 1
+  fi
   if [ -f "$win_dir/Kong.exe" ]; then
     echo "==> Packaging portable Windows archive $(basename "$zip_path")"
     rm -f "$zip_path"

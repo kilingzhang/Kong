@@ -196,7 +196,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 		"worktree_setup_changed", "worktree_settings_changed",
 		"agent_experimental_changed", "agent_archive_policy_changed",
 		"session_overlay_updated", "server_settings_changed",
-		"network_changed", "pairing_changed", "paired_client_changed",
+		"network_changed", "pairing_changed", "paired_client_changed", "paired_device_connections_changed",
 		"provider_binary_changed", "provider_status_changed", "kong_cli_changed":
 		h.server.mu.Lock()
 		h.server.broadcastNodeEventRawLocked(nodeID, ev.Type, ev.Data)

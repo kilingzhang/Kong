@@ -160,7 +160,6 @@ func (c *Controller) RenderMobileDictationToolbar(ctx *ui.Context, args ToolbarA
 		cancelBtn := ui.ButtonBase(ctx.Key("voice-dictate-cancel-"+blockID)).
 			Size(btnSize, btnSize).Radius(btnSize / 2).Center().Shrink(0).
 			Label(tx.AgentVoiceCancelDictation()).Tooltip(tx.AgentVoiceCancelDictation())
-		kit.ApplyTouchPressScale(ctx, cancelBtn, 0.92, disableMotion)
 		cancelBtn.Children(func() {
 			circle := ui.Box(ctx).Size(visualBtnSz, visualBtnSz).Radius(visualBtnSz/2).Center().
 				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
@@ -169,11 +168,12 @@ func (c *Controller) RenderMobileDictationToolbar(ctx *ui.Context, args ToolbarA
 			} else if cancelBtn.Hovered() {
 				circle.Background(surf.RowHover)
 			}
+			kit.ApplyInteractivePressScaleTarget(ctx, cancelBtn, circle, kit.DesktopPressScaleFromTouch(0.92), 0.92, disableMotion)
 			circle.Children(func() {
 				kit.CloseIcon.StandardView(ctx, tones.Secondary)
 			})
 		})
-		cancelBtn.OnClick(func() {
+		kit.BindTouchClick(ctx, cancelBtn, func() {
 			c.host.TouchHapticLight(ctx)
 			c.CancelVoiceDictation(blockID)
 		})
@@ -185,9 +185,6 @@ func (c *Controller) RenderMobileDictationToolbar(ctx *ui.Context, args ToolbarA
 			Size(btnSize, btnSize).Radius(btnSize / 2).Center().Shrink(0).
 			Label(tx.AgentVoiceConfirmDictation()).Tooltip(tx.AgentVoiceConfirmDictation()).
 			Disabled(busy)
-		if !busy {
-			kit.ApplyTouchPressScale(ctx, confirmBtn, 0.92, disableMotion)
-		}
 		confirmBtn.Children(func() {
 			circleBg := p.Accent
 			if busy {
@@ -199,6 +196,9 @@ func (c *Controller) RenderMobileDictationToolbar(ctx *ui.Context, args ToolbarA
 			}
 			circle := ui.Box(ctx).Size(visualBtnSz, visualBtnSz).Radius(visualBtnSz/2).Center().
 				Background(circleBg).InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.26))
+			if !busy {
+				kit.ApplyInteractivePressScaleTarget(ctx, confirmBtn, circle, kit.DesktopPressScaleFromTouch(0.92), 0.92, disableMotion)
+			}
 			circle.Children(func() {
 				if busy {
 					RenderBusySpinner(ctx, 15, p.AccentOnSolid, disableMotion)
@@ -207,7 +207,7 @@ func (c *Controller) RenderMobileDictationToolbar(ctx *ui.Context, args ToolbarA
 				}
 			})
 		})
-		confirmBtn.OnClick(func() {
+		kit.BindTouchClickEnabled(ctx, confirmBtn, !busy, func() {
 			if busy {
 				return
 			}
@@ -300,7 +300,7 @@ func (c *Controller) renderMobileVoicePillCollapsed(ctx *ui.Context, spec floati
 				FontFeatures("tnum").TextColor(spec.clockCol).SingleLine().Shrink(0)
 		}
 	})
-	expandBtn.OnClick(func() {
+	kit.BindTouchClick(ctx, expandBtn, func() {
 		c.host.TouchHapticSelection(ctx)
 		c.Dictation.FloatingExpanded = true
 		ctx.Invalidate()
@@ -321,7 +321,7 @@ func (c *Controller) renderMobileVoicePillErrorRow(ctx *ui.Context, spec floatin
 		retryBtn.Children(func() {
 			ui.Text(ctx, tx.AgentRetryAction()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 		})
-		retryBtn.OnClick(func() {
+		kit.BindTouchClick(ctx, retryBtn, func() {
 			c.host.TouchHapticSelection(ctx)
 			c.StartVoiceDictation(voiceBlockID)
 		})
@@ -334,7 +334,7 @@ func (c *Controller) renderMobileVoicePillErrorRow(ctx *ui.Context, spec floatin
 		setBtn.Children(func() {
 			ui.Text(ctx, tx.AgentVoiceOpenSettings()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 		})
-		setBtn.OnClick(func() {
+		kit.BindTouchClick(ctx, setBtn, func() {
 			c.host.TouchHapticSelection(ctx)
 			c.OpenVoiceSettings(errCode)
 		})
@@ -370,7 +370,7 @@ func (c *Controller) renderMobileVoicePillExpanded(ctx *ui.Context, spec floatin
 			Label(cancelLabel).Tooltip(cancelLabel)
 		kit.ApplyTouchPressScale(ctx, cancelBtn, 0.92, disableMotion)
 		cancelBtn.Children(func() { kit.CloseIcon.StandardView(ctx, tones.Secondary) })
-		cancelBtn.OnClick(func() {
+		kit.BindTouchClick(ctx, cancelBtn, func() {
 			c.host.TouchHapticLight(ctx)
 			switch {
 			case isError:
@@ -417,7 +417,7 @@ func (c *Controller) renderMobileVoicePillExpanded(ctx *ui.Context, spec floatin
 					FontFeatures("tnum").TextColor(spec.clockCol).SingleLine().Shrink(0)
 			}
 		})
-		returnBtn.OnClick(func() {
+		kit.BindTouchClick(ctx, returnBtn, func() {
 			c.host.TouchHapticSelection(ctx)
 			c.host.NavigateToVoiceBlock(voiceBlockID)
 		})
@@ -442,7 +442,7 @@ func (c *Controller) renderMobileVoicePillExpanded(ctx *ui.Context, spec floatin
 				kit.CheckIcon.StandardView(ctx, p.AccentOnSolid)
 			}
 		})
-		confirmBtn.OnClick(func() {
+		kit.BindTouchClickEnabled(ctx, confirmBtn, !isBusy, func() {
 			if isBusy {
 				return
 			}

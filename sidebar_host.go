@@ -57,9 +57,11 @@ func (h *sidebarHost) PreferencesChanged()             { h.a.preferencesChanged(
 
 func (h *sidebarHost) IndexRevision() uint64               { return h.a.chatCtrl().State.Index.Revision }
 func (h *sidebarHost) IndexProjects() []agentproto.Project { return h.a.chatCtrl().State.Index.Projects }
-func (h *sidebarHost) IndexSessions() []agentproto.Session { return h.a.chatCtrl().State.Index.Sessions }
+func (h *sidebarHost) IndexSessions() []agentproto.Session {
+	return h.a.chatCtrl().AgentVisibleSessions()
+}
 func (h *sidebarHost) IndexArchivedSessions() []agentproto.Session {
-	return h.a.chatCtrl().State.Index.ArchivedSessions
+	return h.a.chatCtrl().AgentVisibleArchivedSessions()
 }
 func (h *sidebarHost) ConfirmedOfflineRemoteHostsHash() uint64 {
 	return h.a.gwMgr().ConfirmedOfflineRemoteHostsHash()
@@ -71,7 +73,7 @@ func (h *sidebarHost) FindSession(id string) (agentproto.Session, bool) {
 	return h.a.chatCtrl().AgentFindSession(id)
 }
 func (h *sidebarHost) UserProjects() []agentproto.Project { return h.a.chatCtrl().AgentUserProjects() }
-func (h *sidebarHost) HasCreationProject() bool           { return h.a.chatCtrl().HasCreationProject() }
+func (h *sidebarHost) CreationModeEnabled() bool          { return h.a.creationModeEnabled() }
 func (h *sidebarHost) FilteredProjects(q string) []agentproto.Project {
 	return h.a.chatCtrl().AgentFilteredProjects(q)
 }

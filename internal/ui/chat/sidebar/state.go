@@ -138,6 +138,7 @@ type QuickPaletteCacheState struct {
 	valid          bool
 	query          string
 	preferCommands bool
+	creationEnabled bool
 	dark           bool
 	locale         string
 	indexRev       uint64

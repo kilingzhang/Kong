@@ -194,6 +194,7 @@ func (a *Controller) AgentForkSession(sessionID, lastTurnID string) {
 
 func (a *Controller) agentPrepareRehydrateReset(sessionID string) {
 	sv := a.State.EnsureSessionView(sessionID)
+	sv.streamedReply.release()
 	sv.Items = nil
 	sv.ItemByID = nil
 	sv.ItemByTurnAndID = nil

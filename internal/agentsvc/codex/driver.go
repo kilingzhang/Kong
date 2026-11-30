@@ -247,6 +247,13 @@ func (d *Driver) resolveSessionByIDOrThread(sessionID, threadID string) *Session
 
 // OpenSession opens, forks, or resumes a Codex native thread on the shared app-server.
 func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionConfig) (agentsvc.ProviderSession, error) {
+	if d.svc != nil {
+		if sess, proj, ok := d.svc.FindSessionByID(cfg.SessionID); ok {
+			if err := d.svc.CheckCreationPolicy(sess, proj); err != nil {
+				return nil, err
+			}
+		}
+	}
 	instID := firstNonEmpty(strings.TrimSpace(cfg.ProviderInstanceID), "codex:default")
 	mode := agentproto.NormalizeRuntimeMode(cfg.RuntimeMode)
 	if d.svc != nil {

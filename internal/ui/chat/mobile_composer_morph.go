@@ -9,7 +9,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/client/voice"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -322,7 +321,7 @@ func (a *Controller) renderMobileFloatingStatusCluster(c *ui.Context, timelineWr
 		MaxWidth(clusterMaxW).
 		TranslatePercent(-50, 0).Translate(0, (1-clusterOpacity)*12).
 		Opacity(clusterOpacity).PassThrough()
-	if lane.InsetEnd > 0 && lane.Width > 0 {
+	if lane.OffCenter() && lane.Width > 0 {
 		cluster.Left(lane.Left + lane.Width/2)
 	} else {
 		cluster.LeftPercent(50)
@@ -397,7 +396,7 @@ func (a *Controller) renderMobileFloatingStatusCluster(c *ui.Context, timelineWr
 			})
 		})
 		glideAnim := a.Host.AgentScrollGlideAnim()
-		jp.OnClick(func() {
+		kit.BindTouchClickEnabled(c, jp, showJump, func() {
 			a.Host.TouchHapticLight(c)
 			pv.Creating.PinnedBottom = true
 			pv.ScrollAnchor.HoldScrollFrames = 0
@@ -420,40 +419,6 @@ func (a *Controller) renderMobileFloatingStatusCluster(c *ui.Context, timelineWr
 		pv.Creating.pendingChipLabel = ""
 		pv.Creating.pendingChipError = false
 	}
-}
-
-func (a *Controller) BindMobileAttachmentPickerSheet(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
-	tx := a.Host.Msg()
-	photoIc := kit.FileImageIcon
-	cameraIc := kit.RDCameraIcon
-	fileIc := kit.FileDocIcon
-	items := []kit.ActionSheetItem{
-		{
-			Label: tx.AgentAttachPhotos(),
-			Icon:  &photoIc,
-			Run:   func() { a.Host.AgentPickImages(blockID, false) },
-		},
-		{
-			Label: tx.AgentAttachTakePhoto(),
-			Icon:  &cameraIc,
-			Run:   func() { a.Host.AgentPickImages(blockID, true) },
-		},
-		{
-			Label: tx.AgentAttachChooseFiles(),
-			Icon:  &fileIc,
-			Run:   func() { a.AgentOpenAttachmentPicker(blockID) },
-		},
-	}
-	if voice.Supported() {
-		voiceIc := kit.AudioWaveIcon
-		items = append(items, kit.ActionSheetItem{
-			Label:    tx.AgentVoiceAudioNote(),
-			Subtitle: tx.AgentVoiceAudioNoteSubtitle(),
-			Icon:     &voiceIc,
-			Run:      func() { a.Host.Voice().ToggleVoiceRecord(blockID) },
-		})
-	}
-	a.Host.AttachAdaptiveMenuButton(c, p, btn, "attach-picker-sheet-"+blockID, tx.AgentAttachFiles(), items)
 }
 
 func agentComposerSubmitKey(k ui.TextKey, touchControls bool) bool {

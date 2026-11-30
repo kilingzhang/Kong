@@ -23,6 +23,7 @@ func (s *Controller) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme,
 	if cache.valid &&
 		cache.query == query &&
 		cache.preferCommands == s.palette.PalettePreferCommands &&
+		cache.creationEnabled == s.h.CreationModeEnabled() &&
 		cache.dark == t.Dark &&
 		cache.locale == loc &&
 		cache.indexRev == s.h.IndexRevision() &&
@@ -40,6 +41,7 @@ func (s *Controller) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme,
 		valid:          true,
 		query:          query,
 		preferCommands: s.palette.PalettePreferCommands,
+		creationEnabled: s.h.CreationModeEnabled(),
 		dark:           t.Dark,
 		locale:         loc,
 		indexRev:       s.h.IndexRevision(),
@@ -157,7 +159,7 @@ func (s *Controller) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteR
 			}
 			kit.ApplyTouchPressScale(c, clr, 0.92, kit.MotionDisabled(s.h.Motion(), c))
 			clr.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
-			clr.OnClick(func() {
+			kit.BindTouchClick(c, clr, func() {
 				s.h.TouchHapticLight(c)
 				s.palette.PaletteQuery = ""
 				s.palette.PaletteHighlight = 0
@@ -182,7 +184,7 @@ func (s *Controller) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteR
 			}
 			kit.ApplyTouchPressScale(c, closeBtn, 0.92, kit.MotionDisabled(s.h.Motion(), c))
 			closeBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
-			closeBtn.OnClick(func() {
+			kit.BindTouchClick(c, closeBtn, func() {
 				s.h.TouchHapticLight(c)
 				s.CloseQuickPalette()
 			})
@@ -198,7 +200,7 @@ func (s *Controller) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteR
 				}
 				kit.ApplyTouchPressScale(c, closeBtn, 0.92, kit.MotionDisabled(s.h.Motion(), c))
 				closeBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
-				closeBtn.OnClick(func() {
+				kit.BindTouchClick(c, closeBtn, func() {
 					s.h.TouchHapticLight(c)
 					s.CloseQuickPalette()
 				})

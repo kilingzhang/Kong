@@ -247,6 +247,7 @@ type NodeConfig struct {
 	Revision            uint64                       `json:"revision"`
 	UpdatedAtUnixMs     int64                        `json:"updated_at_unix_ms,omitempty"`
 	OnboardingCompleted bool                         `json:"onboarding_completed,omitempty"`
+	CreationModeEnabled bool                         `json:"creation_mode_enabled,omitempty"`
 	Network             ServerSettings               `json:"network"`
 	Integrations        NodeIntegrationsConfig       `json:"integrations"`
 	Terminal            NodeTerminalConfig           `json:"terminal"`

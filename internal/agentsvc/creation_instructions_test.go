@@ -77,7 +77,8 @@ func TestCreationRolePersistenceAndDeveloperInstructions(t *testing.T) {
 	}
 
 	svc, err := agentsvc.New(agentsvc.Options{
-		StateDir: stateDir,
+		CreationModeEnabled: func() bool { return true },
+		StateDir:            stateDir,
 		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 			return tr, "/usr/local/bin/codex", nil
 		},

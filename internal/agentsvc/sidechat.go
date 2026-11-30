@@ -27,6 +27,9 @@ func sideChatFooter(parentSessionID string) string {
 
 // CreateSideChat opens a hidden side chat beside opts.ParentSessionID.
 func (s *Service) CreateSideChat(opts agentproto.CreateSideChatOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	if err := s.checkSessionCreationPolicy(strings.TrimSpace(opts.ParentSessionID)); err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
 	parentID := strings.TrimSpace(opts.ParentSessionID)
 	reject := func(stage string, parent agentproto.Session, err error) (agentproto.Session, agentproto.IndexSnapshot, error) {
 		s.diagOperationFailure("sidechat.create_failed", stage, agentproto.Session{

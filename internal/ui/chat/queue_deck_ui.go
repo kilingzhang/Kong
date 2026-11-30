@@ -640,7 +640,7 @@ func (a *Controller) renderDesktopQueuedTurnRowActions(c *ui.Context, args agent
 		if steerBtn.Pressed() {
 			steerBtn.Background(p.Accent)
 			fg = p.AccentOnSolid
-			if !disableMotion {
+			if !disableMotion && !kit.UsesTouchControls(c) {
 				steerBtn.Scale(0.96, 0.96)
 			}
 		} else if steerBtn.Hovered() {
@@ -672,7 +672,7 @@ func (a *Controller) renderDesktopQueuedTurnRowActions(c *ui.Context, args agent
 		if sendNowBtn.Pressed() {
 			sendNowBtn.Background(p.Accent)
 			fg = p.AccentOnSolid
-			if !disableMotion {
+			if !disableMotion && !kit.UsesTouchControls(c) {
 				sendNowBtn.Scale(0.96, 0.96)
 			}
 		} else if sendNowBtn.Hovered() {
@@ -701,7 +701,7 @@ func (a *Controller) renderDesktopQueuedTurnRowActions(c *ui.Context, args agent
 	if editBtn.Pressed() {
 		editBtn.Background(p.Pressed)
 		editCol = p.Text
-		if !disableMotion {
+		if !disableMotion && !kit.UsesTouchControls(c) {
 			editBtn.Scale(0.95, 0.95)
 		}
 	} else if editBtn.Hovered() {
@@ -726,7 +726,7 @@ func (a *Controller) renderDesktopQueuedTurnRowActions(c *ui.Context, args agent
 	if rmBtn.Pressed() {
 		rmBtn.Background(p.DangerContainer)
 		rmCol = p.DangerOnContainer
-		if !disableMotion {
+		if !disableMotion && !kit.UsesTouchControls(c) {
 			rmBtn.Scale(0.95, 0.95)
 		}
 	} else if rmBtn.Hovered() {

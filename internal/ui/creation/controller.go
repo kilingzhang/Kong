@@ -69,6 +69,7 @@ type Controller struct {
 	Loaded                  bool
 	Loading                 bool
 	statusReqSeq            uint64
+	pendingMode             *bool // Requested switch value until the node acknowledges it.
 	Opening                 bool
 	LastErr                 string
 	Applying                bool
@@ -344,6 +345,9 @@ func (u *Controller) HandleBootNotices() {
 }
 
 func (u *Controller) HandleEvent(raw json.RawMessage) {
+	if !u.host.CreationModeEnabled() {
+		return
+	}
 	var snap kongproto.StatusSnapshot
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		return
@@ -387,8 +391,33 @@ func (u *Controller) bundlePayload(includeBootReasons bool) map[string]any {
 	return payload
 }
 
+func (u *Controller) setModeEnabled(enabled bool) {
+	if u.pendingMode != nil || u.host.CreationModeEnabled() == enabled {
+		return
+	}
+	u.pendingMode = &enabled
+	u.host.SetCreationModeEnabled(enabled, func(err error) {
+		u.pendingMode = nil
+		if err != nil {
+			u.revealError(err.Error())
+			return
+		}
+		u.LastErr, u.ApplyErr = "", ""
+		if enabled {
+			u.RefreshStatus()
+		} else {
+			u.statusReqSeq++
+			u.Loaded, u.Loading = false, false
+			u.Status = kongproto.StatusSnapshot{}
+			u.PendingAdaptPrompt = ""
+			u.host.CloseCreationPopoverOnFocusedPane()
+		}
+		u.host.InvalidateAllWindows()
+	})
+}
+
 func (u *Controller) RefreshStatus() {
-	if !u.host.GatewayAvailable() {
+	if !u.host.CreationModeEnabled() || !u.host.GatewayAvailable() {
 		return
 	}
 	gen := u.host.ServerGen()
@@ -431,6 +460,10 @@ func (u *Controller) revealError(errMsg string) {
 }
 
 func (u *Controller) OpenSession(createNew bool) {
+	if !u.host.CreationModeEnabled() {
+		u.host.RevealErrorInSettings()
+		return
+	}
 	if u.Opening {
 		return
 	}
@@ -459,7 +492,7 @@ func (u *Controller) OpenSession(createNew bool) {
 		err := u.host.CallLocalNode(ctx, "creation.open_session", payload, &out)
 		u.runOnMain(func() {
 			u.Opening = false
-			if u.host.ServerGen() != gen {
+			if u.host.ServerGen() != gen || !u.host.CreationModeEnabled() {
 				u.host.InvalidateAllWindows()
 				return
 			}
@@ -484,6 +517,10 @@ func (u *Controller) OpenSession(createNew bool) {
 }
 
 func (u *Controller) OpenWorkshop() {
+	if !u.host.CreationModeEnabled() {
+		u.host.RevealErrorInSettings()
+		return
+	}
 	u.host.OpenWorkshopSettings()
 	if u.host.ServerConnected() {
 		u.RefreshStatus()

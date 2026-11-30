@@ -90,10 +90,10 @@ type sidebarHeaderActionsArgs struct {
 	spec           sidebarHeaderLayoutSpec
 }
 
-func (s *Controller) sidebarHeaderIconButtonTone(t *ui.Theme, p kit.Palette, surf kit.AgentSurfaceSpec, btn ui.Element, spec sidebarHeaderLayoutSpec, active bool) ui.Color {
+func (s *Controller) sidebarHeaderIconButtonTone(c *ui.Context, t *ui.Theme, p kit.Palette, surf kit.AgentSurfaceSpec, btn ui.Element, spec sidebarHeaderLayoutSpec, active bool) ui.Color {
 	if btn.Pressed() {
 		btn.Background(p.Pressed)
-		if !spec.disableMotion {
+		if !spec.disableMotion && !kit.UsesTouchControls(c) {
 			btn.Scale(0.95, 0.95)
 		}
 	} else if btn.Hovered() || active {
@@ -204,7 +204,7 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, args sidebarHead
 			clr.Children(func() {
 				kit.CloseIcon.StandardView(c, kit.SidebarChromeIconTone(s.h.Material(), t, p, clr.Hovered() || clr.Pressed()))
 			})
-			clr.OnClick(func() {
+			kit.BindTouchClick(c, clr, func() {
 				*s.searchQuery = ""
 				s.search.SearchHighlightIdx = 0
 				s.search.SearchHandle.Focus()
@@ -261,11 +261,11 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 			palBtn := ui.ButtonBase(c.Key("sidebar-quick-palette")).
 				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
 				Label(tx.PaletteTitle()).Tooltip(tx.PaletteTitle())
-			palTone := s.sidebarHeaderIconButtonTone(t, p, surf, palBtn, spec, false)
+			palTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, palBtn, spec, false)
 			palBtn.Children(func() {
 				kit.AgentBoltOutlineIcon.StandardView(c, palTone)
 			})
-			palBtn.OnClick(func() {
+			kit.BindTouchClick(c, palBtn, func() {
 				s.h.SetCompactSidebarOpen(false)
 				s.OpenQuickPalette(false)
 			})
@@ -302,11 +302,11 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 				Bind(&s.search.ProjectFilterBtnHandle).
 				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
 				Label(filterLabel).Tooltip(filterLabel)
-			filterIconTone := s.sidebarHeaderIconButtonTone(t, p, surf, filterBtn, spec, s.search.ProjectFilterOpen)
+			filterIconTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, filterBtn, spec, s.search.ProjectFilterOpen)
 			filterBtn.Children(func() {
 				s.renderSidebarFilterButtonContent(c, args, filterIconTone, machineFiltered)
 			})
-			filterBtn.OnClick(func() {
+			kit.BindTouchClick(c, filterBtn, func() {
 				next := !s.search.ProjectFilterOpen
 				s.search.ProjectFilterOpen = next
 				if next {
@@ -321,12 +321,12 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 			addBtn := ui.ButtonBase(c.Key("sidebar-add-project")).
 				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
 				Label(tx.AgentAddProject()).Tooltip(tx.AgentAddProject())
-			addTone := s.sidebarHeaderIconButtonTone(t, p, surf, addBtn, spec, false)
+			addTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, addBtn, spec, false)
 			kit.ApplyTouchPressScale(c, addBtn, 0.92, disableMotion)
 			addBtn.Children(func() {
 				kit.AgentFolderPlusIcon.StandardView(c, addTone)
 			})
-			addBtn.OnClick(func() {
+			kit.BindTouchClick(c, addBtn, func() {
 				s.h.TouchHapticSelection(c)
 				s.search.ProjectFilterOpen = false
 				s.h.OpenProjectPicker("")
@@ -375,7 +375,7 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 			newBtn := ui.ButtonBase(c.Key("sidebar-new-session")).
 				Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
 				Label(tx.SidebarNewChat()).Tooltip(newTip)
-			newTone := s.sidebarHeaderIconButtonTone(t, p, surf, newBtn, spec, false)
+			newTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, newBtn, spec, false)
 			newBtn.Children(func() {
 				kit.AgentSquarePenIcon.StandardView(c, newTone)
 			})

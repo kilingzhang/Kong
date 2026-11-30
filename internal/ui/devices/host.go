@@ -123,16 +123,16 @@ type RemoteConnStatusFlags struct {
 
 // OfflineStripOpts carries the chat pane styling needed to render the host offline banner.
 type OfflineStripOpts struct {
-	Palette     kit.Palette
-	Tx          locales.Messages
-	CardBorder  ui.Color
+	Palette       kit.Palette
+	Tx            locales.Messages
+	CardBorder    ui.Color
 	TextSecondary ui.Color
-	BlockID     string
-	ServerID    string
-	SidePad     float32
-	InsetStart  float32
-	InsetEnd    float32
-	ColMaxW     float32
+	BlockID       string
+	ServerID      string
+	SidePad       float32
+	InsetStart    float32
+	InsetEnd      float32
+	ColMaxW       float32
 }
 
 // IngressGatewayOption describes one selectable ingress gateway option on mobile.
@@ -207,7 +207,7 @@ type Host interface {
 	HasIngressGatewayTarget() bool
 	ServerLabel(serverID string) string
 	LocalDeviceName() string
-	RemoteClientLabel() string
+	RemoteClientLabelLookup() func(context.Context) string
 	ServerGenFor(serverID string) uint64
 
 	LocalServerSnapshot() LocalServerSnapshot
@@ -358,18 +358,18 @@ type TailscaleSignInState struct {
 	SignInOpen           bool
 	SignInTargetServerID string
 	SignInHostname       string
-	SignInTags        string
-	SignInTagInput    string
-	SignInControlURL  string
-	SignInAuthKeyOpen bool
-	SignInAuthKey     string
-	SignInErrKind     string
-	SignInCancel      context.CancelFunc
-	SigningIn         bool
-	SigningOut        bool
-	PendingAuthURL    string
-	BrowserOpenFailed bool
-	OpenExternalURL   func(string) error
+	SignInTags           string
+	SignInTagInput       string
+	SignInControlURL     string
+	SignInAuthKeyOpen    bool
+	SignInAuthKey        string
+	SignInErrKind        string
+	SignInCancel         context.CancelFunc
+	SigningIn            bool
+	SigningOut           bool
+	PendingAuthURL       string
+	BrowserOpenFailed    bool
+	OpenExternalURL      func(string) error
 }
 
 // RemoteHostUIState holds local macOS host TCC permissions & unlock settings state.

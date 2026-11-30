@@ -58,6 +58,7 @@ type SessionView struct {
 	ToolScrolls    map[string]*ui.ScrollState
 	TimelineGroups map[string]*AgentTimelineGroupState
 	SwarmBoard     *agentSwarmBoardView
+	streamedReply  streamedReply
 }
 
 func (sv *SessionView) core() *agentchat.SessionCore {

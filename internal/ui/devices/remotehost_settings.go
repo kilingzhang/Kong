@@ -183,9 +183,13 @@ func (d *Controller) RemoteHostSetDevicePermissions(clientID string, view, contr
 			"host_screen_view":     view,
 			"host_desktop_control": control,
 		}, nil)
-		if err == nil {
+		d.host.RunHubUIUpdate(func() {
+			if err != nil {
+				d.host.QueueErrorToast(err)
+				return
+			}
 			d.host.RefreshIngressPairedClientsAsync()
-		}
+		})
 	}()
 }
 
@@ -435,39 +439,6 @@ func (d *Controller) remoteHostUnlockPasswordModal(c *ui.Context, p kit.Palette)
 					Disabled(disabled || st.UnlockPassDraft == "").
 					OnClick(submit)
 			})
-		})
-	})
-}
-
-// RenderRemoteHostDeviceControls renders per-device screen-view and desktop-control switches.
-func (d *Controller) RenderRemoteHostDeviceControls(c *ui.Context, p kit.Palette, device kongproto.PairedClientSummary) {
-	text := func(key string) string {
-		return locales.Catalog.Format(d.host.EffectiveLocale(c), "remoteHost"+key, nil)
-	}
-	s := d.host.LocalServerSnapshot()
-	disabled := !s.Ops.Connected || s.Ops.Busy || s.Ops.Stopping
-	view := device.HostScreenView
-	control := device.HostDesktopControl
-	ui.Column(c).Gap(4).Shrink(0).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, text("AllowView")).FontSize(11.5).TextColor(p.Muted)
-			kit.SettingsSwitchKeyed(c.Key("remotehost-view-"+device.ID), &view).
-				Disabled(disabled).
-				OnChange(func() {
-					if !view {
-						d.RemoteHostSetDevicePermissions(device.ID, false, false)
-						return
-					}
-					d.RemoteHostSetDevicePermissions(device.ID, true, false)
-				})
-		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, text("AllowControl")).FontSize(11.5).TextColor(p.Muted)
-			kit.SettingsSwitchKeyed(c.Key("remotehost-control-"+device.ID), &control).
-				Disabled(disabled).
-				OnChange(func() {
-					d.RemoteHostSetDevicePermissions(device.ID, device.HostScreenView || control, control)
-				})
 		})
 	})
 }

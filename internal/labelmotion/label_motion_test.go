@@ -1,6 +1,7 @@
 package labelmotion
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -204,5 +205,49 @@ func TestShimmerBandLuminousGlowAndCalmBreath(t *testing.T) {
 	ttOff.Frame()
 	if ttOff.FramePending() {
 		t.Fatalf("RenderMorphLabel must not schedule frames when DisableMotion=true")
+	}
+}
+
+func TestShimmerRepaintsWithoutRebuilding(t *testing.T) {
+	builds := 0
+	reduceMotion := false
+	base := ui.RGBA(238, 240, 248, 0.54)
+	accent := ui.Hex("#e07a5f")
+	const label = "Working 处理中"
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		builds++
+		RenderMorphLabel(c, "running", label, 13.5, base, Style{
+			DisableMotion: reduceMotion,
+			Shimmer:       true,
+			Highlight:     AccentShimmerHighlight(true, base, ui.Hex("#eef0f8"), accent),
+			Glow:          AccentShimmerGlow(true, accent),
+		})
+	}, 240, 48, ui.TesterOptions{Now: time.Unix(0, 0)})
+	first := tt.Image()
+	initialBuilds := builds
+	tt.Advance(380 * time.Millisecond)
+	if builds != initialBuilds || bytes.Equal(first.Pix, tt.Image().Pix) {
+		t.Fatal("the shimmer should change pixels without rebuilding the label")
+	}
+	if texts := tt.Texts(); len(texts) != 1 || texts[0] != label {
+		t.Fatalf("text during shimmer = %q, want %q", texts, label)
+	}
+
+	tt.SetWindowHidden(true)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("the hidden label should stop requesting repaints")
+	}
+	tt.SetWindowHidden(false)
+	restored := tt.Image()
+	tt.Advance(380 * time.Millisecond)
+	if bytes.Equal(restored.Pix, tt.Image().Pix) {
+		t.Fatal("the shimmer should resume after the window is shown")
+	}
+
+	reduceMotion = true
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("the label should stop requesting repaints with motion disabled")
 	}
 }

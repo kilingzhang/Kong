@@ -272,23 +272,7 @@ func (a *Controller) renderAgentSessionNoticesBar(
 				kit.InfoIcon.StandardView(c, p.Info).Shrink(0)
 				ui.Text(c, tx.AgentModelReroutedFmt(reroute)).FontSize(12).FontWeight(500).
 					TextColor(p.InfoOnContainer).Grow(1).MinWidth(0)
-				dismissSz := float32(20)
-				if a.Host.UseTouchUI(c) {
-					dismissSz = 36
-				}
-				cls := ui.ButtonBase(c.Key("reroute-dismiss-"+sess.ID)).Size(dismissSz, dismissSz).Radius(6).Center().
-					Shrink(0).Label(tx.AgentDismissNotice()).Tooltip(tx.AgentDismissNotice())
-				if cls.Pressed() {
-					cls.Background(p.Pressed)
-				} else if kit.TouchHover(c, cls) {
-					cls.Background(p.Hover)
-				}
-				kit.ApplyTouchPressScale(c, cls, 0.92, a.Host.AgentMotionDisabled(c))
-				cls.Children(func() {
-					kit.CloseIcon.StandardView(c, p.InfoOnContainer)
-				})
-				cls.OnClick(func() {
-					a.Host.TouchHapticLight(c)
+				kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), p.InfoOnContainer, func() {
 					sv.ModelReroute = ""
 					a.Host.InvalidateAllWindows()
 				})
@@ -307,23 +291,7 @@ func (a *Controller) renderAgentSessionNoticesBar(
 				kit.StatusErrorIcon.StandardView(c, p.Warning).Shrink(0)
 				ui.Text(c, msg).FontSize(12).FontWeight(500).
 					TextColor(p.WarningOnContainer).Grow(1).MinWidth(0)
-				dismissSz := float32(20)
-				if a.Host.UseTouchUI(c) {
-					dismissSz = 36
-				}
-				cls := ui.ButtonBase(c.Key("warning-dismiss-"+sess.ID+"-"+strconv.Itoa(idx))).Size(dismissSz, dismissSz).Radius(6).Center().
-					Shrink(0).Label(tx.AgentDismissNotice()).Tooltip(tx.AgentDismissNotice())
-				if cls.Pressed() {
-					cls.Background(p.Pressed)
-				} else if kit.TouchHover(c, cls) {
-					cls.Background(p.Hover)
-				}
-				kit.ApplyTouchPressScale(c, cls, 0.92, a.Host.AgentMotionDisabled(c))
-				cls.Children(func() {
-					kit.CloseIcon.StandardView(c, p.WarningOnContainer)
-				})
-				cls.OnClick(func() {
-					a.Host.TouchHapticLight(c)
+				kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), p.WarningOnContainer, func() {
 					a.agentDismissAgentWarning(sess.ID, msg)
 				})
 			})

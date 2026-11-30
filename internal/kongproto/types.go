@@ -55,22 +55,24 @@ type ListenerInfo struct {
 
 type ClientSelfInfo struct {
 	RemoteControl bool     `json:"remote_control,omitempty"`
-	Kind          string   `json:"kind,omitempty"`     // "app", "cli", "agent", "other"
-	Platform      string   `json:"platform,omitempty"` // "macos", "linux", "windows", "web", "ios"
+	Kind          string   `json:"kind,omitempty"`     // "app", "browser", "cli", "agent", "other"
+	Platform      string   `json:"platform,omitempty"` // "macos", "linux", "windows", "web", "ios", "android"
 	Name          string   `json:"name,omitempty"`
 	Version       string   `json:"version,omitempty"`
 	Label         string   `json:"label,omitempty"`
 	Actions       []string `json:"actions,omitempty"`
+	AppInstanceID string   `json:"app_instance_id,omitempty"`
 }
 
 type HelloMessage struct {
-	Type           string          `json:"type"` // "hello"
-	Protocol       string          `json:"protocol"`
-	APIRevision    *int            `json:"api_revision,omitempty"`
-	APIMinRevision *int            `json:"api_min_revision,omitempty"`
-	ReconnectToken string          `json:"reconnect_token,omitempty"`
-	Features       []string        `json:"features,omitempty"`
-	ClientInfo     *ClientSelfInfo `json:"client_info,omitempty"`
+	Type           string              `json:"type"` // "hello"
+	Protocol       string              `json:"protocol"`
+	APIRevision    *int                `json:"api_revision,omitempty"`
+	APIMinRevision *int                `json:"api_min_revision,omitempty"`
+	ReconnectToken string              `json:"reconnect_token,omitempty"`
+	Features       []string            `json:"features,omitempty"`
+	ClientInfo     *ClientSelfInfo     `json:"client_info,omitempty"`
+	PairingDevice  *PairingDeviceProof `json:"pairing_device,omitempty"`
 }
 
 type ConnectionLimits struct {

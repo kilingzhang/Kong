@@ -26,6 +26,7 @@ func (s *Server) buildAgentServiceOptions(
 	exePath string,
 	recordResource func(resourcediag.Event),
 ) agentsvc.Options {
+	s.creationModeEnabled()
 	var markers *resourcediag.SessionMarkers
 	if s.protection != nil {
 		markers = s.protection.markers
@@ -35,6 +36,7 @@ func (s *Server) buildAgentServiceOptions(
 		sessionActivity = s.resources.SessionActivity
 	}
 	return agentsvc.Options{
+		CreationModeEnabled:     s.creationModeEnabled,
 		DB:                      db,
 		ResourceEvent:           recordResource,
 		ResourceMarkers:         markers,

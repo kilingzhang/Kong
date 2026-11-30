@@ -92,7 +92,7 @@ type HostTransportPort interface {
 	StateDir() string
 	RemoteHostsSnapshot() []kongproto.HostRecord
 	HostConnSnapshot(hostID string) (HostConnInfo, bool)
-	ClientLabel() string
+	ClientLabelLookup() func(context.Context) string
 	LocalNetSnapshot() meshconn.LocalNetSnapshot
 	FetchICloudPeerHosts(ctx context.Context)
 	AskpassHandlerForHost(hostID, label string) sshaskpass.PromptHandler

@@ -563,6 +563,65 @@ func TestHasPendingWorkForGoalGuardDeferredToSwarmWake(t *testing.T) {
 	}
 }
 
+func TestHasPendingWorkCountsIdleMemberBackgroundWork(t *testing.T) {
+	ctx := context.Background()
+	host := newMockSchedulerHost(t.TempDir())
+	mod := New(host)
+
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	swarmID, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Background work keeps coordinator awake"})
+	if err != nil {
+		t.Fatalf("StartCollaboration: %v", err)
+	}
+	res, err := mod.HandleManage(ctx, coord.ID, ManageArgs{
+		Action: "add", Name: "worker-1", Archetype: ArchetypeScopedEdit, Brief: "implement feature",
+	})
+	if err != nil {
+		t.Fatalf("add worker-1: %v", err)
+	}
+	wID := res.Added[0].SessionID
+	head, err := mod.board.HeadSeq(swarmID)
+	if err != nil {
+		t.Fatalf("HeadSeq: %v", err)
+	}
+	// The worker is idle with no unread board work; only background work remains.
+	if _, err := host.UpdateSession(wID, func(s *agentproto.Session) {
+		s.Status = "idle"
+		if s.Schedulers.Swarm != nil {
+			s.Schedulers.Swarm.LastReadSeq = head
+		}
+	}); err != nil {
+		t.Fatalf("UpdateSession: %v", err)
+	}
+	coordLive, _, _ := host.FindSession(coord.ID)
+	if mod.HasPendingWork(&coordLive) {
+		t.Fatal("expected HasPendingWork=false for an idle worker without background work")
+	}
+
+	host.SetSessionActiveWork(wID, true)
+	if !mod.HasPendingWork(&coordLive) {
+		t.Fatal("expected HasPendingWork=true while an idle worker finishes background work")
+	}
+	derived, err := mod.DeriveSnapshot(swarmID)
+	if err != nil {
+		t.Fatalf("DeriveSnapshot: %v", err)
+	}
+	workerStatus := ""
+	for _, member := range derived.Members {
+		if strings.EqualFold(member.Name, "worker-1") {
+			workerStatus = member.DerivedStatus
+		}
+	}
+	if workerStatus != StatusWorking {
+		t.Fatalf("worker derived status = %q, want %q while background work runs", workerStatus, StatusWorking)
+	}
+
+	host.SetSessionActiveWork(wID, false)
+	if mod.HasPendingWork(&coordLive) {
+		t.Fatal("expected HasPendingWork=false after background work clears")
+	}
+}
+
 func TestP4ZeroTokenDeadlockDetector(t *testing.T) {
 	ctx := context.Background()
 
