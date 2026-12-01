@@ -124,7 +124,7 @@ func (ex *Controller) renderFilePreviewBodyContent(c *ui.Context, args filePrevi
 	services := c.Services()
 	switch {
 	case fp.isShowingDiff():
-		ex.renderFilePreviewDiffView(c, t, p, tx, services, blockID, fp)
+		ex.renderFilePreviewDiffView(c, args, services)
 	case fp.loading:
 		ui.Column(c.Key("fp-loading-" + blockID)).Fill().Center().Gap(8).Children(func() {
 			kit.StatusWorkingIcon.StandardView(c, p.Accent)

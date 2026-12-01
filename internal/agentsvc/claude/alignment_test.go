@@ -840,3 +840,69 @@ func TestFinalizeResultFrameBenignTerminalReasonDoesNotFailTurn(t *testing.T) {
 	runCase("end_turn", "end_turn", "在。有什么需要我做的？", "completed")
 	runCase("model_error", "model_error", "", "failed")
 }
+
+func TestClaude1MReportedContextWindowAndSteeredDeferredThinking(t *testing.T) {
+	// #46029: custom gateway Claude model tagged [1m] learns reported window from stripped key,
+	// while non-Claude gateway models keeping [1m] still match verbatim.
+	sess := &Session{
+		model: "anthropic/claude-opus-5-5[1m]",
+	}
+	sess.mu.Lock()
+	cw := sess.resolveContextWindowLocked(map[string]int64{
+		"anthropic/claude-opus-5-5": 750_000,
+	})
+	sess.mu.Unlock()
+	if cw == nil || *cw != 750_000 {
+		t.Fatalf("expected stripped reported context window 750000 for custom [1m] model, got %v", cw)
+	}
+
+	// #42674: user question after leading <local-command-stdout> block is preserved for history & title.
+	cleaned, isBare := cleanClaudeTranscriptUserTextWithKind("<local-command-stdout>Exit code 0</local-command-stdout>\nExplain the startup crash")
+	if isBare || cleaned != "Explain the startup crash" {
+		t.Fatalf("cleanClaudeTranscriptUserTextWithKind = (%q, %v), want (%q, false)", cleaned, isBare, "Explain the startup crash")
+	}
+	if onlyOut, _ := cleanClaudeTranscriptUserTextWithKind("<local-command-stdout>Exit code 0</local-command-stdout>"); onlyOut != "" {
+		t.Fatalf("expected standalone local-command-stdout stripped to empty, got %q", onlyOut)
+	}
+
+	// #45599: steered-aborted segment closes buffered deferred thinking as interrupted instead of leaking.
+	var (
+		mu     sync.Mutex
+		events []agentproto.SessionEvent
+	)
+	streamSess := &Session{
+		sessionID:      "sess-steer-think",
+		nativeThreadID: "native-steer-think",
+		onEvent: func(ev agentproto.SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	}
+	streamSess.mu.Lock()
+	streamSess.turn.activeTurnID = "turn-steer-1"
+	streamSess.turn.wasSteered = true
+	streamSess.stream.deferredThinkingText = "half-baked thought before steer"
+	streamSess.finishSteeredAbortedSegmentLocked(&protocol.ResultFrame{
+		Subtype:        "success",
+		TerminalReason: "aborted_streaming",
+	}, nil)
+
+	streamSess.mu.Lock()
+	leakedDeferred := streamSess.stream.deferredThinkingText
+	streamSess.mu.Unlock()
+	if leakedDeferred != "" {
+		t.Fatalf("expected deferredThinkingText cleared on steered abort, got %q", leakedDeferred)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	sawInterruptedThought := false
+	for _, ev := range events {
+		if ev.Type == "item_completed" && ev.Item != nil && ev.Item.Kind == "thought" && ev.Item.Status == "interrupted" && strings.Contains(ev.Item.ThoughtText, "half-baked thought") {
+			sawInterruptedThought = true
+		}
+	}
+	if !sawInterruptedThought {
+		t.Fatalf("expected deferred thinking closed as interrupted on steered abort, got events=%+v", events)
+	}
+}

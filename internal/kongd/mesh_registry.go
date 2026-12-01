@@ -618,4 +618,3 @@ func (s *Server) persistICloudOptOutsLocked() {
 	sort.Strings(ids)
 	_ = s.db.PutConfigJSON(icloudAutoMeshConfigKey, 1, s.hostID, time.Now().UnixMilli(), ids)
 }
-

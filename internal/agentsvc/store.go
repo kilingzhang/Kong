@@ -3,16 +3,19 @@
 package agentsvc
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"kong/internal/agentproto"
-	"kong/internal/kongdb"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/agentproto"
+	"kong/internal/kongdb"
 )
 
 var (
@@ -29,6 +32,7 @@ type Store struct {
 	mu                   sync.RWMutex
 	db                   *kongdb.DB
 	closed               bool
+	fullSavePending      bool // Reconcile changes from a failed best-effort bulk save before the next write.
 	revision             uint64
 	projects             []agentproto.Project
 	sessions             []agentproto.Session
@@ -215,6 +219,9 @@ func (s *Store) loadLocked() error {
 				s.sessions[i].Lineage.Kind = agentproto.LineageKindRoot
 			}
 			changed = true
+		} else if s.sessions[i].Lineage.Kind == "sidechat_retained" {
+			s.sessions[i].Lineage.Kind = agentproto.LineageKindSideChatFleeting
+			changed = true
 		}
 		if creationProjIDs[s.sessions[i].ProjectID] && strings.TrimSpace(s.sessions[i].Lineage.Role) == "" {
 			s.sessions[i].Lineage.Role = agentproto.SessionRoleCreation
@@ -235,9 +242,89 @@ func (s *Store) loadLocked() error {
 		}
 	}
 	if changed {
-		_ = s.saveLocked()
+		s.fullSavePending = s.saveLocked() != nil
 	}
 	return nil
+}
+
+func (s *Store) agentStoreMetaLocked() kongdb.AgentStoreMeta {
+	return kongdb.AgentStoreMeta{
+		Revision:             s.revision,
+		DismissedWarnings:    s.dismissedWarnings,
+		BackgroundSessionIDs: s.backgroundSessionIDs,
+	}
+}
+
+func sessionRow(sess *agentproto.Session, idx int, background bool, nowMs int64) (kongdb.SessionRow, error) {
+	raw, err := json.Marshal(sess)
+	if err != nil {
+		return kongdb.SessionRow{}, fmt.Errorf("encode session %s: %w", sess.ID, err)
+	}
+	updatedAt := sess.UpdatedAt
+	if updatedAt <= 0 {
+		updatedAt = nowMs
+	}
+	return kongdb.SessionRow{
+		ID:          sess.ID,
+		ProjectID:   sess.ProjectID,
+		Provider:    agentproto.EngineForProfile(sess.UserSelection),
+		Status:      sess.Status,
+		Archived:    sess.ArchivedAt != nil,
+		Background:  background,
+		SortOrder:   idx,
+		DataJSON:    string(raw),
+		UpdatedAtMs: updatedAt,
+	}, nil
+}
+
+func (s *Store) saveSessionLocked(idx int) error {
+	return s.writeSessionLocked(idx, false)
+}
+
+func (s *Store) writeSessionLocked(idx int, insert bool) error {
+	if s.closed || s.fullSavePending {
+		return s.saveLocked()
+	}
+	if s.db == nil {
+		return nil
+	}
+	nowMs := s.now().UnixMilli()
+	sess := &s.sessions[idx]
+	row, err := sessionRow(sess, idx, slices.Contains(s.backgroundSessionIDs, sess.ID), nowMs)
+	if err != nil {
+		return err
+	}
+	return s.db.SaveAgentSession(row, s.agentStoreMetaLocked(), nowMs, insert)
+}
+
+func (s *Store) appendSessionLocked(sess agentproto.Session) error {
+	idx := len(s.sessions)
+	s.sessions = append(s.sessions, sess)
+	s.revision++
+	if err := s.writeSessionLocked(idx, true); err != nil {
+		s.sessions = s.sessions[:idx]
+		s.revision--
+		return err
+	}
+	return nil
+}
+
+func (s *Store) replaceSessionLocked(idx int, next agentproto.Session) error {
+	prev := s.sessions[idx]
+	s.sessions[idx] = next
+	s.revision++
+	var err error
+	if prev.ID == next.ID {
+		err = s.saveSessionLocked(idx)
+	} else {
+		// Identity changes require removing the old key as well as saving the new row.
+		err = s.saveLocked()
+	}
+	if err != nil {
+		s.sessions[idx] = prev
+		s.revision--
+	}
+	return err
 }
 
 func (s *Store) saveLocked() error {
@@ -275,26 +362,13 @@ func (s *Store) saveLocked() error {
 	}
 
 	sessRows := make([]kongdb.SessionRow, 0, len(s.sessions))
-	for i, sess := range s.sessions {
-		raw, err := json.Marshal(sess)
+	for i := range s.sessions {
+		sess := &s.sessions[i]
+		row, err := sessionRow(sess, i, bgSet[sess.ID], nowMs)
 		if err != nil {
-			return fmt.Errorf("encode session %s: %w", sess.ID, err)
+			return err
 		}
-		upd := sess.UpdatedAt
-		if upd <= 0 {
-			upd = nowMs
-		}
-		sessRows = append(sessRows, kongdb.SessionRow{
-			ID:          sess.ID,
-			ProjectID:   sess.ProjectID,
-			Provider:    agentproto.EngineForProfile(sess.UserSelection),
-			Status:      sess.Status,
-			Archived:    sess.ArchivedAt != nil,
-			Background:  bgSet[sess.ID],
-			SortOrder:   i,
-			DataJSON:    string(raw),
-			UpdatedAtMs: upd,
-		})
+		sessRows = append(sessRows, row)
 	}
 
 	profRows := make([]kongdb.ExecutionProfileRow, 0, len(s.profiles))
@@ -310,17 +384,17 @@ func (s *Store) saveLocked() error {
 		})
 	}
 
-	return s.db.SaveAgentStore(kongdb.AgentStoreState{
-		Meta: kongdb.AgentStoreMeta{
-			Revision:             s.revision,
-			DismissedWarnings:    s.dismissedWarnings,
-			BackgroundSessionIDs: s.backgroundSessionIDs,
-		},
+	if err := s.db.SaveAgentStore(kongdb.AgentStoreState{
+		Meta:        s.agentStoreMetaLocked(),
 		Projects:    projRows,
 		Sessions:    sessRows,
 		Profiles:    profRows,
 		UpdatedAtMs: nowMs,
-	})
+	}); err != nil {
+		return err
+	}
+	s.fullSavePending = false
+	return nil
 }
 
 // Close prevents further persistence after its service has stopped.
@@ -336,11 +410,18 @@ func (s *Store) Close() error {
 	return nil
 }
 
-// Snapshot returns a consistent copy of active projects, sessions, and custom profiles.
+// Snapshot returns a consistent copy of active projects, their sessions, and custom profiles.
 func (s *Store) Snapshot() agentproto.IndexSnapshot {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.snapshotLocked()
+}
+
+// snapshotActive returns the same index but omits archived sessions before cloning.
+func (s *Store) snapshotActive() agentproto.IndexSnapshot {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.buildSnapshotLocked(false)
 }
 
 // BumpRuntimeRevisionSnapshot advances the in-memory index revision for
@@ -354,6 +435,10 @@ func (s *Store) BumpRuntimeRevisionSnapshot() agentproto.IndexSnapshot {
 }
 
 func (s *Store) snapshotLocked() agentproto.IndexSnapshot {
+	return s.buildSnapshotLocked(true)
+}
+
+func (s *Store) buildSnapshotLocked(includeArchived bool) agentproto.IndexSnapshot {
 	projects := make([]agentproto.Project, 0, len(s.projects))
 	activeProjects := make(map[string]struct{}, len(s.projects))
 	for _, p := range s.projects {
@@ -379,40 +464,7 @@ func (s *Store) snapshotLocked() agentproto.IndexSnapshot {
 		return pi.ID < pj.ID
 	})
 
-	sessions := make([]agentproto.Session, 0, len(s.sessions))
-	var archivedSessions []agentproto.Session
-	for _, sess := range s.sessions {
-		if _, ok := activeProjects[sess.ProjectID]; !ok {
-			continue
-		}
-		if sess.ArchivedAt != nil {
-			archivedSessions = append(archivedSessions, agentproto.CloneSession(sess))
-			continue
-		}
-		sessions = append(sessions, agentproto.CloneSession(sess))
-	}
-	sort.SliceStable(sessions, func(i, j int) bool {
-		if sessions[i].UpdatedAt != sessions[j].UpdatedAt {
-			return sessions[i].UpdatedAt > sessions[j].UpdatedAt
-		}
-		return sessions[i].ID < sessions[j].ID
-	})
-	sort.SliceStable(archivedSessions, func(i, j int) bool {
-		var ai, aj int64
-		if archivedSessions[i].ArchivedAt != nil {
-			ai = *archivedSessions[i].ArchivedAt
-		}
-		if archivedSessions[j].ArchivedAt != nil {
-			aj = *archivedSessions[j].ArchivedAt
-		}
-		if ai != aj {
-			return ai > aj
-		}
-		if archivedSessions[i].UpdatedAt != archivedSessions[j].UpdatedAt {
-			return archivedSessions[i].UpdatedAt > archivedSessions[j].UpdatedAt
-		}
-		return archivedSessions[i].ID < archivedSessions[j].ID
-	})
+	sessions, archivedSessions := s.snapshotSessionsLocked(activeProjects, includeArchived)
 
 	var profiles []agentproto.ExecutionProfile
 	if len(s.profiles) > 0 {
@@ -429,6 +481,57 @@ func (s *Store) snapshotLocked() agentproto.IndexSnapshot {
 		Profiles:         profiles,
 		Revision:         s.revision,
 	}
+}
+
+// snapshotSessionsLocked sorts pointers under the store lock, then clones once
+// into exactly sized, independently owned active and archived slices.
+func (s *Store) snapshotSessionsLocked(activeProjects map[string]struct{}, includeArchived bool) ([]agentproto.Session, []agentproto.Session) {
+	var rows []*agentproto.Session
+	if includeArchived {
+		rows = make([]*agentproto.Session, 0, len(s.sessions))
+	}
+	activeCount := 0
+	for i := range s.sessions {
+		sess := &s.sessions[i]
+		if sess.ArchivedAt != nil && !includeArchived {
+			continue
+		}
+		if _, ok := activeProjects[sess.ProjectID]; !ok {
+			continue
+		}
+		rows = append(rows, sess)
+		if sess.ArchivedAt == nil {
+			activeCount++
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b *agentproto.Session) int {
+		if a.ArchivedAt != nil {
+			if b.ArchivedAt == nil {
+				return 1
+			}
+			if byArchive := cmp.Compare(*b.ArchivedAt, *a.ArchivedAt); byArchive != 0 {
+				return byArchive
+			}
+		} else if b.ArchivedAt != nil {
+			return -1
+		}
+		if byUpdate := cmp.Compare(b.UpdatedAt, a.UpdatedAt); byUpdate != 0 {
+			return byUpdate
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	sessions := make([]agentproto.Session, activeCount)
+	for i, sess := range rows[:activeCount] {
+		sessions[i] = agentproto.CloneSession(*sess)
+	}
+	var archived []agentproto.Session
+	if activeCount < len(rows) {
+		archived = make([]agentproto.Session, len(rows)-activeCount)
+		for i, sess := range rows[activeCount:] {
+			archived[i] = agentproto.CloneSession(*sess)
+		}
+	}
+	return sessions, archived
 }
 
 // AddProject registers a workspace folder or returns the existing active project for that path.
@@ -766,11 +869,7 @@ func (s *Store) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (
 		CreatedAt:       nowMs,
 		UpdatedAt:       nowMs,
 	}
-	s.sessions = append(s.sessions, sess)
-	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.sessions = s.sessions[:len(s.sessions)-1]
-		s.revision--
+	if err := s.appendSessionLocked(sess); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	return agentproto.CloneSession(sess), s.snapshotLocked(), nil

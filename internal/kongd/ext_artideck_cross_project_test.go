@@ -67,13 +67,15 @@ func TestArtideckViewTicketOpensOriginalAcrossProjects(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const diskDir = ".ryugi/artifacts/document/shared-plan"
+	const canonical = "document/shared-plan"
+	const diskDir = ".artideck/artifacts/" + canonical
 	const doc, asset = "<document>Original plan</document>", "Original asset"
 	write(source.RootPath, diskDir+"/.artifact-id", opaqueID+"\n")
 	write(source.RootPath, diskDir+"/doc.xml", doc)
 	write(source.RootPath, diskDir+"/asset.txt", asset)
 	otherRoot := t.TempDir()
-	write(otherRoot, diskDir+"/.artifact-id", opaqueID+"\n")
+	// A project that Artideck has yet to open still stores its files here.
+	write(otherRoot, ".ryugi/artifacts/document/shared-plan/.artifact-id", opaqueID+"\n")
 
 	var subscriptions atomic.Int32
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -91,24 +93,25 @@ func TestArtideckViewTicketOpensOriginalAcrossProjects(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
+		// The Artideck renderer reads content by canonical slug, even when the card ID is opaque.
 		switch r.URL.Path {
-		case "/" + subpath:
+		case "/" + canonical:
 			http.ServeFile(w, r, filepath.Join(root, diskDir, "doc.xml"))
-		case "/" + subpath + "/asset.txt":
+		case "/" + canonical + "/asset.txt":
 			http.ServeFile(w, r, filepath.Join(root, diskDir, "asset.txt"))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(hub.Close)
-	const serverInfo = ".ryugi/artifacts/.state/server-info"
+	const serverInfo = ".artideck/artifacts/.state/server-info"
 	info := fmt.Sprintf(`{"url":%q}`, hub.URL+"/?key=fixture-key")
-	write(viewer.RootPath, serverInfo, info) // The viewer's Hub is already running, but has no copy of the document.
+	write(viewer.RootPath, ".ryugi/artifacts/.state/server-info", info) // The viewer's Hub has no copy of the document.
 	write(srv.extMgr.currentBundleDir("artideck"), "skills/artifacts/app/cli.cjs", "// pinned test runtime")
 	write(srv.extMgr.currentBundleDir("artideck"), "skills/artifacts/app/ryugi.cjs", fmt.Sprintf(`
 const fs = require('node:fs');
 if (process.env.KONG_PROJECT_ROOT !== %q || process.env.KONG_SESSION_ID !== undefined) process.exit(1);
-fs.mkdirSync('.ryugi/artifacts/.state', {recursive: true});
+fs.mkdirSync('.artideck/artifacts/.state', {recursive: true});
 fs.writeFileSync(%q, %q);
 `, source.RootPath, serverInfo, info))
 
@@ -124,14 +127,15 @@ fs.writeFileSync(%q, %q);
 	request := kongrpc.PluginIssueViewTicketInput{
 		PluginID: "artideck", ProjectRoot: viewer.RootPath, SessionID: session.ID, RouteKind: "hub", Subpath: subpath,
 	}
-	issue := func(cli *kongrpc.Client, in kongrpc.PluginIssueViewTicketInput, wantRoot string) kongrpc.PluginIssueViewTicketOutput {
+	issue := func(in kongrpc.PluginIssueViewTicketInput, wantRoot, wantRef string) kongrpc.PluginIssueViewTicketOutput {
 		t.Helper()
 		var out kongrpc.PluginIssueViewTicketOutput
 		if _, err := cli.Call(ctx, "plugin.view_ticket", in, &out); err != nil {
 			t.Fatal(err)
 		}
-		if out.Ticket == "" || out.ProjectRoot != wantRoot || out.TargetPath != "/ext/artideck/hub/"+subpath {
-			t.Fatalf("preview selected %q at %q, want %q at %q", out.ProjectRoot, out.TargetPath, wantRoot, subpath)
+		wantTarget := "/ext/artideck/hub/" + wantRef
+		if out.Ticket == "" || out.ProjectRoot != wantRoot || out.TargetPath != wantTarget {
+			t.Fatalf("preview selected %q at %q, want %q at %q", out.ProjectRoot, out.TargetPath, wantRoot, wantTarget)
 		}
 		return out
 	}
@@ -156,18 +160,18 @@ fs.writeFileSync(%q, %q);
 		}
 	}
 
-	first := issue(cli, request, source.RootPath)
+	first := issue(request, source.RootPath, canonical)
 	fetch(first, "", doc)
 	fetch(first, "/asset.txt", asset)
 	addProject("Other source", otherRoot)
 	// Renewals carry the returned source root, even if the reference is now ambiguous.
 	renewal := request
 	renewal.ProjectRoot = first.ProjectRoot
-	fetch(issue(cli, renewal, source.RootPath), "", doc)
+	fetch(issue(renewal, source.RootPath, canonical), "", doc)
 	if got := subscriptions.Load(); got != 0 || srv.extMgr.HasSessionMonitor(session.ID) {
 		t.Fatalf("viewing a shared document attached the viewer to reviews: %d subscriptions", got)
 	}
-	issue(cli, request, viewer.RootPath) // A fresh ambiguous link must not pick either source.
+	issue(request, viewer.RootPath, subpath) // A fresh ambiguous link must not pick either source.
 
 	// An already running Hub must not bypass the source's per-project setting.
 	disabled := false

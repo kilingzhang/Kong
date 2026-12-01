@@ -425,6 +425,9 @@ func (h *sidebarHost) OpenWorkspaceBranchPopover(c *ui.Context, chatID string) {
 }
 func (h *sidebarHost) StartSideChat(chatID string)        { h.a.companion().StartSideChat(chatID, "") }
 func (h *sidebarHost) ShowActionBlockedToast(t, r string) { h.a.shell().ActionBlockedToast(t, r) }
+func (h *sidebarHost) QueueToast(kind, title, detail string) {
+	h.a.shell().QueueToast(kind, title, detail)
+}
 func (h *sidebarHost) ReopenOnboarding()                  { h.a.shell().ReopenOnboarding() }
 func (h *sidebarHost) StartScreensaver()                  { h.a.shell().StartScreensaver() }
 func (h *sidebarHost) RenderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {

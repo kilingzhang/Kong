@@ -10,6 +10,7 @@ import (
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/transport/netproxy"
 	"maps"
 	"net/url"
 	"os"
@@ -99,7 +100,7 @@ func isDefaultClaudeConfigDir(dir, home string) bool {
 // variables are never stripped!).
 func BuildClaudeProbeEnvWithConfigured(baseEnv []string, configuredEnv map[string]string, configDir, cwd string) []string {
 	if baseEnv == nil {
-		baseEnv = os.Environ()
+		baseEnv = netproxy.ApplySubprocessEnv(os.Environ())
 	}
 	isWin := runtime.GOOS == "windows"
 	normKey := func(k string) string {

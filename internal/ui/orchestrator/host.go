@@ -47,7 +47,7 @@ type Host interface {
 	EnsureSwarmBoardSplitOpen(chatBlockID, sessionID string) string
 	TriggerSwarmSetMode(sessionID, mode string)
 	TriggerSwarmStop(sessionID string)
-	TriggerSwarmPost(sessionID, text string)
+	TriggerSwarmPost(sessionID, text string, onDone func(error))
 	TriggerSwarmMemberKill(sessionID, name string)
 	TriggerSwarmMemberModel(sessionID, name, profileID string)
 	SwarmBoardJumpToSeq(sessionID string, seq int64)

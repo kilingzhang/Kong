@@ -15,6 +15,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/netproxy"
 	"kong/locales"
 )
 
@@ -761,6 +762,9 @@ func (g *Manager) StoreNodeConfig(nodeID string, nc kongproto.NodeConfig) {
 		st.NodeConfig = &cp
 	}
 	g.rt.Mu.Unlock()
+	if g.CanOpenInLocalHostShell(nodeID) {
+		netproxy.ApplyConfig(nc.Proxy)
+	}
 }
 
 func (g *Manager) ApplyServerDraftsSnapshot(serverID string, drafts map[string]agentproto.ComposerDraft) {

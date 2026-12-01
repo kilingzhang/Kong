@@ -584,6 +584,9 @@ func (s *Session) armIdleTimer() {
 		go func() { _ = proc.Close() }()
 		return
 	}
+	if s.runningBackgroundTaskCountLocked() > 0 {
+		s.rearmBgWatchdogLocked(time.Now())
+	}
 	timeout := s.driver.idleTimeout
 	s.procState.idleTimer = time.AfterFunc(timeout, s.onIdleTimeout)
 	s.mu.Unlock()
@@ -622,11 +625,7 @@ func (s *Session) onIdleTimeout() {
 	pinStart := s.procState.idlePinStartedAt
 	s.mu.Unlock()
 
-	if hasNativeBg {
-		s.armIdleTimer()
-		return
-	}
-	if guard != nil && guard() {
+	if hasNativeBg || (guard != nil && guard()) {
 		now := time.Now()
 		s.mu.Lock()
 		if s.procState.idlePinStartedAt.IsZero() {
@@ -646,12 +645,25 @@ func (s *Session) onIdleTimeout() {
 		return
 	}
 	proc := s.proc
+	nativeID := s.nativeThreadID
+	hadBgTasks := s.runningBackgroundTaskCountLocked() > 0 || s.clearPendingWakeupLocked()
+	tails := s.clearBackgroundTasksLocked()
 	s.proc = nil
 	s.procState.idleExited = true
 	s.procState.idleTimer = nil
 	s.procState.idlePinStartedAt = time.Time{}
 	s.mu.Unlock()
 
+	drainDetachedTaskTails(tails)
+	s.finalizeRunningSubagentsOnExit(nativeID, true)
+	if hadBgTasks {
+		s.emitEvent(agentproto.SessionEvent{
+			Type:                "background_tasks_changed",
+			SessionID:           s.sessionID,
+			ThreadID:            nativeID,
+			BackgroundTaskCount: 0,
+		})
+	}
 	_ = proc.Close()
 }
 
@@ -699,8 +711,12 @@ func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 	s.tasks.toolUseToTaskID = nil
 	s.tasks.foregroundTasks = nil
 	s.tasks.activeBgTasks = nil
+	s.tasks.bgTaskStartedAt = nil
+	s.tasks.bgTaskLastActivityAt = nil
+	s.tasks.bgTaskExtendedUntil = time.Time{}
 	s.tasks.monitorTasks = nil
 	s.tasks.scheduledWakeups = nil
+	s.stopBgWatchdogLocked()
 	s.turn.pendingSteers = nil
 	s.turn.announcedLimits = nil
 	s.turn.rejectedRateLimits = nil

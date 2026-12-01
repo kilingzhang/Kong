@@ -9,12 +9,14 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
-	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"kong/internal/agentproto"
+	"kong/internal/pathfmt"
 )
 
 var artideckReviewRef = regexp.MustCompile(`^(artboard|document)/[a-z0-9][a-z0-9-]*$`)
@@ -109,14 +111,18 @@ func readArtideckArtifactOpaqueID(workspace, ref string) string {
 		return ""
 	}
 	defer root.Close()
-	return readArtideckArtifactOpaqueIDInRoot(root, ref)
+	return readArtideckArtifactOpaqueIDInRoot(root, artideckArtifactsRelDir(workspace), ref)
 }
 
-func readArtideckArtifactOpaqueIDInRoot(root *os.Root, ref string) string {
+func artideckArtifactsRelDir(workspace string) string {
+	return filepath.Join(pathfmt.ArtideckWorkspaceDotDir(workspace), "artifacts")
+}
+
+func readArtideckArtifactOpaqueIDInRoot(root *os.Root, artifactsDir, ref string) string {
 	if !artideckReviewRef.MatchString(ref) {
 		return ""
 	}
-	f, err := root.Open(filepath.Join(".ryugi", "artifacts", filepath.FromSlash(ref), ".artifact-id"))
+	f, err := root.Open(filepath.Join(artifactsDir, filepath.FromSlash(ref), ".artifact-id"))
 	if err != nil {
 		return ""
 	}
@@ -142,7 +148,7 @@ func readArtideckDocumentTitle(workspace, ref string) string {
 		return ""
 	}
 	defer root.Close()
-	f, err := root.Open(filepath.Join(".ryugi", "artifacts", filepath.FromSlash(ref), "doc.xml"))
+	f, err := root.Open(filepath.Join(artideckArtifactsRelDir(workspace), filepath.FromSlash(ref), "doc.xml"))
 	if err != nil {
 		return ""
 	}
@@ -312,7 +318,8 @@ func ResolveArtideckReviewRef(workspace, ref string) string {
 		return ""
 	}
 	defer root.Close()
-	kindPath := filepath.Join(".ryugi", "artifacts", kind)
+	artifactsDir := artideckArtifactsRelDir(workspace)
+	kindPath := filepath.Join(artifactsDir, kind)
 	if artideckReviewRef.MatchString(ref) {
 		if info, err := root.Stat(filepath.Join(kindPath, id)); err == nil && info.IsDir() {
 			return ref
@@ -330,7 +337,7 @@ func ResolveArtideckReviewRef(workspace, ref string) string {
 	var match string
 	for _, name := range names {
 		candidate := kind + "/" + name
-		if readArtideckArtifactOpaqueIDInRoot(root, candidate) == id {
+		if readArtideckArtifactOpaqueIDInRoot(root, artifactsDir, candidate) == id {
 			if match != "" {
 				return ""
 			}
@@ -355,8 +362,9 @@ func artideckReviewReopened(card *agentproto.ArtifactCardMeta) bool {
 		return false
 	}
 	defer root.Close()
+	artifactsDir := artideckArtifactsRelDir(card.ProjectRoot)
 	read := func(relativePath string, dst any) bool {
-		file, err := root.Open(filepath.Join(".ryugi", "artifacts", relativePath))
+		file, err := root.Open(filepath.Join(artifactsDir, relativePath))
 		if err != nil {
 			return false
 		}
@@ -415,7 +423,7 @@ func artideckReviewReopened(card *agentproto.ArtifactCardMeta) bool {
 		if len(submitted) == 0 {
 			return false
 		}
-		file, err := root.Open(filepath.Join(".ryugi", "artifacts", ref, "doc.xml"))
+		file, err := root.Open(filepath.Join(artifactsDir, ref, "doc.xml"))
 		if err != nil {
 			return false
 		}

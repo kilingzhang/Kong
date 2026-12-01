@@ -205,6 +205,9 @@ func (m *Manager) readFallbackCodexRolloutLimits() []kongproto.ProviderAccountLi
 				} else if mins >= 7*24*60 {
 					kind = kongproto.LimitWindowWeekly
 					label = "Weekly"
+				} else if mins >= 24*60 {
+					kind = kongproto.LimitWindowDaily
+					label = "Daily"
 				}
 				var resetsAt string
 				if w.ResetsAt > 0 {

@@ -639,9 +639,6 @@ func (w *Controller) BlockTitle(tx locales.Messages, blk *kit.UIBlock) string {
 				return w.host.FormatSubagentSessionTitle(sess)
 			}
 			if sess.IsSideChat() {
-				if sess.IsRetainedSideChat() {
-					return tx.AgentSideChatBranch()
-				}
 				return tx.AgentSideChatFleeting()
 			}
 			return tx.AgentUntitledSession()

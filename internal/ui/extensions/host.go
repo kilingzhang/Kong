@@ -25,6 +25,14 @@ type ArtifactPreview struct {
 	AnchorBlockID string
 	ServerID      string
 	Card          agentproto.ArtifactCardMeta
+	viewQuery     string
+}
+
+func (p *ArtifactPreview) artifactSubpath() string {
+	if p.Card.Kind == "library" {
+		return ""
+	}
+	return p.Card.Kind + "/" + p.Card.Slug
 }
 
 // SameArtifact reports whether two previews address the same extension artifact.
@@ -136,6 +144,7 @@ type Host interface {
 	RunServerMain(fn func())
 	InvalidateAllWindows()
 	RuntimeReady() bool
+	IsDarkTheme() bool
 	IsDesktopPlatform() bool
 	UseTouchUI(c *ui.Context) bool
 	MotionDisabled(c *ui.Context) bool
@@ -148,6 +157,7 @@ type Host interface {
 	TouchHapticSelection(c *ui.Context)
 	DismissCompactSidebar()
 	QueueErrorToast(title, body string)
+	OpenExternalURL(rawURL string)
 
 	CanOpenInLocalHostShell(serverID string) bool
 	SyncWindowFullScreenSpace(w *mygo.Window)
@@ -173,6 +183,8 @@ type Host interface {
 
 	HasControlBackendFor(serverID string) bool
 	CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error)
+	CaptureServerNodeCall(serverID string) func(context.Context, string, any, any) (uint64, error)
+	ExtensionCatalogForServer(serverID string) (installed []kongrpc.ExtensionStatusInfo, loaded bool)
 	HasGateway() bool
 	CallGatewayLocal(ctx context.Context, method string, params, out any) (uint64, error)
 	MainWindow() *mygo.Window

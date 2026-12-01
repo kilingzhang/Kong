@@ -49,64 +49,39 @@ func (ex *Controller) bindFilePreviewDiffContextMenu(c *ui.Context, sc ui.Elemen
 	})
 }
 
-func (ex *Controller) ensureFilePreviewDiffSpans(t *ui.Theme, p kit.Palette, tones kit.PreviewTones, fp *filePreviewPane) {
-	if fp.diffView.diffSpansCache != nil &&
-		fp.diffView.diffSpansDark == t.Dark &&
-		fp.diffView.diffSpansRows == len(fp.diffView.diffRows) &&
-		fp.diffView.diffSpansRaw == fp.diffView.diffRaw &&
-		fp.diffView.diffSpansPath == fp.path {
-		return
+type diffWrapMetrics struct {
+	windowW, windowH, paneW, textSize, metaSize float32
+	font                                        string
+}
+
+type diffHighlightBand struct {
+	top, bottom, origin float32
+	hasLayout           bool
+}
+
+func (b diffHighlightBand) includes(row int, bounds ui.Rect) bool {
+	if b.hasLayout && bounds.H > 0 {
+		y := bounds.Y - b.origin
+		return y+bounds.H >= b.top && y <= b.bottom
 	}
-	edTheme := kit.AppEditorTheme(t, p)
-	lang := editor.LanguageFor(filepath.Base(fp.path))
-	cache := make([][]ui.Span, len(fp.diffView.diffRows))
-	var lexState uint64
-	var lastKind string
-	for idx, r := range fp.diffView.diffRows {
-		if r.Kind == "hunk" {
-			lexState = 0
-			lastKind = "hunk"
-			continue
-		}
-		var prefixCol, baseTextCol ui.Color
-		switch r.Kind {
-		case "add":
-			prefixCol = p.Success
-			baseTextCol = p.Text
-			if lastKind == "del" {
-				lexState = 0
-			}
-		case "del":
-			prefixCol = p.Danger
-			baseTextCol = p.Text.Mix(p.Danger, 0.2)
-			lexState = 0
-		default:
-			baseTextCol = tones.Secondary
-		}
-		lastKind = r.Kind
-		if len(r.Raw) > 0 && (r.Kind == "add" || r.Kind == "del" || r.Raw[0] == ' ') {
-			prefix := r.Raw[:1]
-			code := r.Raw[1:]
-			var codeSpans []ui.Span
-			if r.Kind == "del" {
-				codeSpans, _ = kit.TokenizeLine(lang, edTheme, 0, code, baseTextCol)
-			} else {
-				codeSpans, lexState = kit.TokenizeLine(lang, edTheme, lexState, code, baseTextCol)
-			}
-			if len(codeSpans) == 1 && code == "" {
-				codeSpans = nil
-			}
-			allSpans := make([]ui.Span, 1+len(codeSpans))
-			allSpans[0] = ui.Span{Text: prefix, Color: prefixCol, Weight: 600}
-			copy(allSpans[1:], codeSpans)
-			cache[idx] = allSpans
-		}
+	// Before the first layout, use padding as a lower bound on row height
+	// near the top. A restored offset uses the next frame's measured rows.
+	return b.top <= 0 && float32(row)*(2*diffRowTopInset) <= b.bottom
+}
+
+func (last *diffWrapMetrics) highlightBand(c *ui.Context, spec filePreviewDiffRowSpec, list ui.Element, paneW float32) diffHighlightBand {
+	windowW, viewH := c.Size()
+	metrics := diffWrapMetrics{windowW, viewH, paneW, spec.diffTextFont, spec.diffMetaFont, spec.monoFont}
+	if *last != metrics {
+		*last = metrics
+		// Use the previous row positions during reflow, then update the
+		// band once the new layout settles. Keep row IDs and selection.
+		c.AnimationFrame()
 	}
-	fp.diffView.diffSpansCache = cache
-	fp.diffView.diffSpansDark = t.Dark
-	fp.diffView.diffSpansRows = len(fp.diffView.diffRows)
-	fp.diffView.diffSpansRaw = fp.diffView.diffRaw
-	fp.diffView.diffSpansPath = fp.path
+	bounds := list.LayoutBounds()
+	y := spec.fp.diffView.diffScroll.Y
+	overscan := max(float32(300), viewH*0.6)
+	return diffHighlightBand{top: y - overscan, bottom: y + viewH + overscan, origin: bounds.Y, hasLayout: bounds.H > 0}
 }
 
 type filePreviewDiffRowSpec struct {
@@ -119,92 +94,120 @@ type filePreviewDiffRowSpec struct {
 	diffMetaFont float32
 	gutterW      float32
 	gutterColW   float32
+	wrapBand     diffHighlightBand
+	addBar       func(*ui.Painter, ui.Rect)
+	delBar       func(*ui.Painter, ui.Rect)
+}
+
+const (
+	diffRowBarWidth = 2.5
+	diffRowTopInset = 1.5
+	diffGutterGap   = 4
+)
+
+func diffRowBar(direction ui.Direction, color ui.Color) func(*ui.Painter, ui.Rect) {
+	return func(p *ui.Painter, r ui.Rect) {
+		if direction == ui.RightToLeft {
+			r.X += r.W - diffRowBarWidth
+		}
+		r.W = diffRowBarWidth
+		p.Fill(r, color, 0)
+	}
 }
 
 func renderFilePreviewDiffRow(c *ui.Context, spec filePreviewDiffRowSpec, rowIdx int) ui.Element {
 	fp, p, tones, ct := spec.fp, spec.p, spec.tones, spec.ct
-	r := fp.diffView.diffRows[rowIdx]
+	v := &fp.diffView
+	r := &v.diffRows[rowIdx]
+	rowEl := ui.Row(c.Key(r))
 	if r.Kind == "hunk" {
-		return ui.Row(c).Padding(4, 12).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
+		return rowEl.Padding(4, 12).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
 			ui.Text(c, r.Raw).Font(spec.monoFont).FontSize(spec.diffMetaFont).TextColor(tones.Tertiary).
 				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 		})
 	}
 
-	var rowBg, barCol, baseTextCol ui.Color
+	textColor := tones.Secondary
 	switch r.Kind {
 	case "add":
-		rowBg = ct.AddBg
-		barCol = ct.AddBar
-		baseTextCol = p.Text
+		rowEl.Background(ct.AddBg).Draw(spec.addBar)
+		textColor = p.Text
 	case "del":
-		rowBg = ct.DelBg
-		barCol = ct.DelBar
-		baseTextCol = p.Text.Mix(p.Danger, 0.2)
-	default:
-		baseTextCol = tones.Secondary
+		rowEl.Background(ct.DelBg).Draw(spec.delBar)
+		textColor = p.Text.Mix(p.Danger, 0.2)
 	}
 
-	rowEl := ui.Row(c).FillWidth().AlignItems(ui.Stretch)
+	const innerLeft, innerRight, codeGap = 8, 14, 8
+	left, right := float32(innerLeft), float32(innerRight)
+	gutterStart := float32(diffRowBarWidth + innerLeft)
+	if c.Direction() == ui.RightToLeft {
+		gutterStart = diffRowBarWidth + innerRight
+		right = gutterStart
+		if v.diffHasHunks {
+			right += spec.gutterW + codeGap
+		}
+	} else {
+		left = gutterStart
+		if v.diffHasHunks {
+			left += spec.gutterW + codeGap
+		}
+	}
+	rowEl.FillWidth().AlignItems(ui.Start).Padding(diffRowTopInset, right, diffRowTopInset, left)
 	if fp.softWrap {
 		rowEl.MinWidth(0)
 	}
-	if rowBg.A > 0 {
-		rowEl.Background(rowBg)
-	}
-	rowEl.Children(func() {
-		if barCol.A > 0 {
-			ui.Box(c).Width(2.5).Shrink(0).Background(barCol)
-		} else {
-			ui.Box(c).Width(2.5).Shrink(0)
-		}
-
-		inner := ui.Row(c).Padding(1.5, 14, 1.5, 8).Gap(8).AlignItems(ui.Start).Grow(1)
+	nearViewport := !fp.softWrap || spec.wrapBand.includes(rowIdx, rowEl.LayoutBounds())
+	return rowEl.Children(func() {
+		var spans []ui.Span
 		if fp.softWrap {
-			inner.MinWidth(0)
+			spans = v.highlights.wrappedSpans(v.diffRows, rowIdx, nearViewport)
+		} else {
+			spans = v.highlights.spans(v.diffRows, rowIdx)
 		}
-		inner.Children(func() {
-			if fp.diffView.diffHasHunks {
-				oldStr, newStr := "", ""
-				if r.OldLine > 0 {
-					oldStr = strconv.Itoa(r.OldLine)
-				}
-				if r.NewLine > 0 {
-					newStr = strconv.Itoa(r.NewLine)
-				}
-				ui.Row(c).Width(spec.gutterW).Gap(4).Shrink(0).Children(func() {
-					ui.Text(c, oldStr).Font(spec.monoFont).FontSize(spec.diffMetaFont).TextColor(tones.Tertiary).
-						FontFeatures("tnum").TextAlign(ui.End).SingleLine().Width(spec.gutterColW).Unselectable()
-					ui.Text(c, newStr).Font(spec.monoFont).FontSize(spec.diffMetaFont).TextColor(tones.Tertiary).
-						FontFeatures("tnum").TextAlign(ui.End).SingleLine().Width(spec.gutterColW).Unselectable()
-				})
+		var txt ui.Element
+		if len(spans) > 0 {
+			txt = ui.RichText(c, spans...)
+		} else {
+			display := r.Raw
+			if display == "" {
+				display = " "
 			}
-
-			if rowIdx < len(fp.diffView.diffSpansCache) && len(fp.diffView.diffSpansCache[rowIdx]) > 0 {
-				rt := ui.RichText(c, fp.diffView.diffSpansCache[rowIdx]...).Font(spec.monoFont).FontSize(spec.diffTextFont)
-				if fp.softWrap {
-					rt.MinWidth(0).Grow(1)
-				} else {
-					rt.SingleLine().Shrink(0)
-				}
-			} else {
-				display := r.Raw
-				if display == "" {
-					display = " "
-				}
-				txt := ui.Text(c, display).Font(spec.monoFont).FontSize(spec.diffTextFont).TextColor(baseTextCol)
-				if fp.softWrap {
-					txt.MinWidth(0).Grow(1)
-				} else {
-					txt.SingleLine().Shrink(0)
-				}
-			}
-		})
+			txt = ui.Text(c, display)
+		}
+		txt.Font(spec.monoFont).FontSize(spec.diffTextFont).TextColor(textColor)
+		if fp.softWrap {
+			txt.MinWidth(0).Grow(1)
+		} else {
+			txt.SingleLine().Shrink(0)
+		}
+		// Text stays mounted and in order for cross-row selection. Gutters
+		// do not affect the wrap geometry and only need widgets near the view.
+		if v.diffHasHunks && nearViewport {
+			renderDiffGutter(c, spec, rowIdx, gutterStart)
+		}
 	})
-	return rowEl
 }
 
-func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, services ui.Services, blockID string, fp *filePreviewPane) {
+func renderDiffGutter(c *ui.Context, spec filePreviewDiffRowSpec, rowIdx int, start float32) {
+	v := &spec.fp.diffView
+	r, labels := &v.diffRows[rowIdx], &v.gutter[rowIdx]
+	if labels.old == "" && r.OldLine > 0 {
+		labels.old = strconv.Itoa(r.OldLine)
+	}
+	if labels.new == "" && r.NewLine > 0 {
+		labels.new = strconv.Itoa(r.NewLine)
+	}
+	for i, label := range [2]string{labels.old, labels.new} {
+		if label != "" {
+			ui.Text(c.Key(i), label).Absolute().Start(start + float32(i)*(spec.gutterColW+diffGutterGap)).Top(diffRowTopInset).
+				Font(spec.monoFont).FontSize(spec.diffMetaFont).TextColor(spec.tones.Tertiary).
+				FontFeatures("tnum").TextAlign(ui.End).SingleLine().Width(spec.gutterColW).Unselectable()
+		}
+	}
+}
+
+func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewViewArgs, services ui.Services) {
+	t, p, tx, blockID, fp := args.t, args.p, args.tx, args.blockID, args.fp
 	if len(fp.diffView.diffRows) == 0 {
 		body := tx.FilePreviewEmptyDiffBody()
 		if fp.diffView.diffMovePath != "" {
@@ -221,7 +224,8 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p ki
 
 	digits := max(2, len(strconv.Itoa(fp.diffView.diffMaxLine)))
 	gutterColW := float32(digits)*7.4 + 6
-	gutterW := gutterColW*2 + 4
+	gutterW := gutterColW*2 + diffGutterGap
+	direction := c.Direction()
 
 	scrollWrap := ui.Box(c.Key("fp-diff-wrap-" + blockID)).Grow(1).MinHeight(0).MinWidth(0)
 	scrollWrap.Children(func() {
@@ -237,16 +241,16 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p ki
 			monoFont := ex.host.MonoFontFamily()
 			diffTextFont := ex.host.ScaledCardMonoFont(12)
 			diffMetaFont := ex.host.ScaledCardMonoFont(11)
-			ex.ensureFilePreviewDiffSpans(t, p, tones, fp)
+			fp.diffView.highlights.prepare(fp.path, fp.diffView.diffRows, t, p, tones)
 
-			listCol := ui.Column(c.Key("fp-diff-list-"+blockID)).Padding(6, 0).MinWidthPercent(100).Selectable()
+			listCol := ui.Column(c.Key(fp.diffView.revision)).Padding(6, 0).MinWidthPercent(100).Selectable()
 			ex.host.AttachPanelSelectable(c, blockID, kit.TextSelectionSource{Kind: "diff", FilePath: fp.path}, listCol)
 			if fp.softWrap {
 				listCol.FillWidth().MinWidth(0)
 			}
 			scViewH := sc.LayoutBounds().H
 			if scViewH <= 0 {
-				scViewH = scrollWrap.LayoutBounds().H
+				_, scViewH = c.Size()
 			}
 			rowH := fp.diffView.diffRowH
 			if rowH < 16 {
@@ -256,8 +260,15 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p ki
 				p: p, tones: tones, ct: ct, fp: fp,
 				monoFont: monoFont, diffTextFont: diffTextFont, diffMetaFont: diffMetaFont,
 				gutterW: gutterW, gutterColW: gutterColW,
+				addBar: diffRowBar(direction, ct.AddBar), delBar: diffRowBar(direction, ct.DelBar),
 			}
+			lastWrap := ui.Local(listCol, "diff-wrap-metrics", func() diffWrapMetrics { return diffWrapMetrics{} })
 			listCol.Children(func() {
+				if fp.softWrap {
+					spec.wrapBand = lastWrap.highlightBand(c, spec, listCol, args.paneW)
+				} else {
+					*lastWrap = diffWrapMetrics{}
+				}
 				sectionY := float32(6)
 				if fp.diffView.diffMovePath != "" {
 					relMove := kit.FirstNonEmptyString(kit.RelPath(fp.projectRoot, fp.diffView.diffMovePath), fp.diffView.diffMovePath)

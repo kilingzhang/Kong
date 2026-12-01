@@ -32,6 +32,8 @@ var (
 	_ agentsvc.CustomConnAntigravityDriver = (*Driver)(nil)
 	_ agentsvc.ResourceAbortDriver         = (*Driver)(nil)
 	_ agentsvc.SessionLifecycleObserver    = (*Driver)(nil)
+	_ agentsvc.CachedUsageLimitsProvider   = (*Driver)(nil)
+	_ agentsvc.UsageLimitsProber           = (*Driver)(nil)
 )
 
 // Options configures an Antigravity ACP ProviderDriver.

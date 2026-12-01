@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,13 +13,35 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"kong/internal/agentproto"
 )
 
-// UpdateSession mutates an existing active session atomically under lock.
+// UpdateSession mutates an existing active session and returns the updated index.
 func (s *Store) UpdateSession(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	sess, err := s.updateSessionLocked(sessionID, fn)
+	if err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
+	return sess, s.snapshotLocked(), nil
+}
+
+// updateSession commits a session change and returns its exact revision without cloning the index.
+func (s *Store) updateSession(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	sess, err := s.updateSessionLocked(sessionID, fn)
+	if err != nil {
+		return agentproto.Session{}, 0, err
+	}
+	return sess, s.revision, nil
+}
+
+func (s *Store) updateSessionLocked(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, error) {
 	idx := -1
 	for i := range s.sessions {
 		if s.sessions[i].ID == sessionID && s.sessions[i].ArchivedAt == nil {
@@ -29,21 +50,16 @@ func (s *Store) UpdateSession(sessionID string, fn func(*agentproto.Session)) (a
 		}
 	}
 	if idx < 0 {
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
+		return agentproto.Session{}, ErrSessionNotFound
 	}
 
-	prev := agentproto.CloneSession(s.sessions[idx])
-	next := agentproto.CloneSession(prev)
+	next := agentproto.CloneSession(s.sessions[idx])
 	fn(&next)
 	next.UpdatedAt = s.now().UnixMilli()
-	s.sessions[idx] = next
-	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.sessions[idx] = prev
-		s.revision--
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	if err := s.replaceSessionLocked(idx, next); err != nil {
+		return agentproto.Session{}, err
 	}
-	return agentproto.CloneSession(next), s.snapshotLocked(), nil
+	return agentproto.CloneSession(next), nil
 }
 
 const pinOrderDigits = "abcdefghijklmnopqrstuvwxyz"
@@ -166,7 +182,7 @@ func (s *Store) activePinnedSessionsLocked() []agentproto.Session {
 		if _, ok := activeProj[sess.ProjectID]; !ok {
 			continue
 		}
-		pinned = append(pinned, agentproto.CloneSession(sess))
+		pinned = append(pinned, sess) // Only read under the store lock.
 	}
 	sort.SliceStable(pinned, func(i, j int) bool {
 		return agentproto.ComparePinnedSessions(pinned[i], pinned[j]) < 0
@@ -190,51 +206,67 @@ func (s *Store) SetSessionPinned(sessionID string, pinned bool) (agentproto.Sess
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 
-	prevSessions := agentproto.CloneSessions(s.sessions)
+	next := s.sessions[idx]
 	nowMs := s.now().UnixMilli()
+	var prevSessions []agentproto.Session
 	if pinned {
-		if s.sessions[idx].PinnedAt != nil {
-			return agentproto.CloneSession(s.sessions[idx]), s.snapshotLocked(), nil
+		if next.PinnedAt != nil {
+			return agentproto.CloneSession(next), s.snapshotLocked(), nil
 		}
 		curPinned := s.activePinnedSessionsLocked()
 		lastKey := ""
 		if len(curPinned) > 0 {
 			lastKey = curPinned[len(curPinned)-1].PinOrderKey
 		}
-		nextKey := PinOrderKeyBetween(lastKey, "")
-		if nextKey == "" {
+		next.PinOrderKey = PinOrderKeyBetween(lastKey, "")
+		if next.PinOrderKey == "" {
+			// Legacy keys may require rebalancing multiple sessions together.
+			prevSessions = slices.Clone(s.sessions)
 			keys := generateSpreadPinOrderKeys(len(curPinned) + 1)
-			byID := make(map[string]string, len(curPinned))
-			for i, ps := range curPinned {
-				byID[ps.ID] = keys[i]
-			}
-			for i := range s.sessions {
-				if k, ok := byID[s.sessions[i].ID]; ok {
-					s.sessions[i].PinOrderKey = k
-				}
-			}
-			nextKey = keys[len(keys)-1]
+			s.replacePinOrderKeysLocked(curPinned, keys)
+			next.PinOrderKey = keys[len(keys)-1]
 		}
-		s.sessions[idx].PinnedAt = &nowMs
-		s.sessions[idx].PinOrderKey = nextKey
-		s.sessions[idx].SettledAt = nil
-		s.sessions[idx].UpdatedAt = nowMs
+		next.PinnedAt = &nowMs
+		next.SettledAt = nil
 	} else {
-		if s.sessions[idx].PinnedAt == nil && s.sessions[idx].PinOrderKey == "" {
-			return agentproto.CloneSession(s.sessions[idx]), s.snapshotLocked(), nil
+		if next.PinnedAt == nil && next.PinOrderKey == "" {
+			return agentproto.CloneSession(next), s.snapshotLocked(), nil
 		}
-		s.sessions[idx].PinnedAt = nil
-		s.sessions[idx].PinOrderKey = ""
-		s.sessions[idx].UpdatedAt = nowMs
+		next.PinnedAt = nil
+		next.PinOrderKey = ""
 	}
+	next.UpdatedAt = nowMs
 
+	if err := s.savePinnedSessionLocked(idx, next, prevSessions); err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
+	return agentproto.CloneSession(next), s.snapshotLocked(), nil
+}
+
+func (s *Store) savePinnedSessionLocked(idx int, next agentproto.Session, prevSessions []agentproto.Session) error {
+	if prevSessions == nil {
+		return s.replaceSessionLocked(idx, next)
+	}
+	s.sessions[idx] = next
 	s.revision++
 	if err := s.saveLocked(); err != nil {
 		s.sessions = prevSessions
 		s.revision--
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+		return err
 	}
-	return agentproto.CloneSession(s.sessions[idx]), s.snapshotLocked(), nil
+	return nil
+}
+
+func (s *Store) replacePinOrderKeysLocked(ordered []agentproto.Session, keys []string) {
+	byID := make(map[string]string, len(ordered))
+	for i, sess := range ordered {
+		byID[sess.ID] = keys[i]
+	}
+	for i := range s.sessions {
+		if key, ok := byID[s.sessions[i].ID]; ok {
+			s.sessions[i].PinOrderKey = key
+		}
+	}
 }
 
 // SetSessionSettled marks or clears the lightweight settled state of an active session.
@@ -253,34 +285,30 @@ func (s *Store) SetSessionSettled(sessionID string, settled bool) (agentproto.Se
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 
-	prevSessions := agentproto.CloneSessions(s.sessions)
+	next := s.sessions[idx]
 	nowMs := s.now().UnixMilli()
 	if settled {
-		if s.sessions[idx].SettledAt != nil && s.sessions[idx].PinnedAt == nil && !s.sessions[idx].HasUnread {
-			return agentproto.CloneSession(s.sessions[idx]), s.snapshotLocked(), nil
+		if next.SettledAt != nil && next.PinnedAt == nil && !next.HasUnread {
+			return agentproto.CloneSession(next), s.snapshotLocked(), nil
 		}
-		s.sessions[idx].SettledAt = &nowMs
+		next.SettledAt = &nowMs
 		lastSettled := nowMs
-		s.sessions[idx].LastSettledAt = &lastSettled
-		s.sessions[idx].PinnedAt = nil
-		s.sessions[idx].PinOrderKey = ""
-		s.sessions[idx].ClearUnread()
-		s.sessions[idx].UpdatedAt = nowMs
+		next.LastSettledAt = &lastSettled
+		next.PinnedAt = nil
+		next.PinOrderKey = ""
+		next.ClearUnread()
 	} else {
-		if s.sessions[idx].SettledAt == nil {
-			return agentproto.CloneSession(s.sessions[idx]), s.snapshotLocked(), nil
+		if next.SettledAt == nil {
+			return agentproto.CloneSession(next), s.snapshotLocked(), nil
 		}
-		s.sessions[idx].SettledAt = nil
-		s.sessions[idx].UpdatedAt = nowMs
+		next.SettledAt = nil
 	}
+	next.UpdatedAt = nowMs
 
-	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.sessions = prevSessions
-		s.revision--
+	if err := s.replaceSessionLocked(idx, next); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
-	return agentproto.CloneSession(s.sessions[idx]), s.snapshotLocked(), nil
+	return agentproto.CloneSession(next), s.snapshotLocked(), nil
 }
 
 // SetSessionScheduledTaskID marks an active session with the originating scheduled task ID.
@@ -305,12 +333,9 @@ func (s *Store) SetSessionScheduledTaskID(sessionID, taskID string) (agentproto.
 	if s.sessions[idx].ScheduledTaskID == taskID {
 		return s.snapshotLocked(), false, nil
 	}
-	prev := s.sessions[idx].ScheduledTaskID
-	s.sessions[idx].ScheduledTaskID = taskID
-	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.sessions[idx].ScheduledTaskID = prev
-		s.revision--
+	next := s.sessions[idx]
+	next.ScheduledTaskID = taskID
+	if err := s.replaceSessionLocked(idx, next); err != nil {
 		return agentproto.IndexSnapshot{}, false, err
 	}
 	return s.snapshotLocked(), true, nil
@@ -357,7 +382,6 @@ func (s *Store) MovePinnedSession(sessionID string, delta int) (agentproto.Sessi
 		return agentproto.CloneSession(s.sessions[idx]), s.snapshotLocked(), nil
 	}
 
-	prevSessions := agentproto.CloneSessions(s.sessions)
 	moved := curPinned[pos]
 	without := append(append([]agentproto.Session(nil), curPinned[:pos]...), curPinned[pos+1:]...)
 	reordered := make([]agentproto.Session, 0, len(curPinned))
@@ -378,39 +402,26 @@ func (s *Store) MovePinnedSession(sessionID string, delta int) (agentproto.Sessi
 	if canUseNeighbors {
 		newKey = PinOrderKeyBetween(beforeKey, afterKey)
 	}
-	nowMs := s.now().UnixMilli()
-	if newKey != "" {
-		s.sessions[idx].PinOrderKey = newKey
-		s.sessions[idx].UpdatedAt = nowMs
-	} else {
+	var prevSessions []agentproto.Session
+	if newKey == "" {
+		prevSessions = slices.Clone(s.sessions)
 		keys := generateSpreadPinOrderKeys(len(reordered))
-		byID := make(map[string]string, len(reordered))
-		for i, ps := range reordered {
-			byID[ps.ID] = keys[i]
-		}
-		for i := range s.sessions {
-			if k, ok := byID[s.sessions[i].ID]; ok {
-				s.sessions[i].PinOrderKey = k
-				if s.sessions[i].ID == sessionID {
-					s.sessions[i].UpdatedAt = nowMs
-				}
-			}
-		}
+		s.replacePinOrderKeysLocked(reordered, keys)
+		newKey = keys[target]
 	}
-
-	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.sessions = prevSessions
-		s.revision--
+	next := s.sessions[idx]
+	next.PinOrderKey = newKey
+	next.UpdatedAt = s.now().UnixMilli()
+	if err := s.savePinnedSessionLocked(idx, next, prevSessions); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
-	return agentproto.CloneSession(s.sessions[idx]), s.snapshotLocked(), nil
+	return agentproto.CloneSession(next), s.snapshotLocked(), nil
 }
 
 // FailSessions marks the given sessions as error (e.g. if their provider process exits unexpectedly).
 func (s *Store) FailSessions(sessionIDs []string, errText string) (agentproto.IndexSnapshot, []agentproto.Session) {
 	if len(sessionIDs) == 0 {
-		return s.snapshotLocked(), nil
+		return s.Snapshot(), nil
 	}
 	wanted := make(map[string]struct{}, len(sessionIDs))
 	for _, id := range sessionIDs {
@@ -419,7 +430,7 @@ func (s *Store) FailSessions(sessionIDs []string, errText string) (agentproto.In
 		}
 	}
 	if len(wanted) == 0 {
-		return s.snapshotLocked(), nil
+		return s.Snapshot(), nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -454,7 +465,7 @@ func (s *Store) FailSessions(sessionIDs []string, errText string) (agentproto.In
 		return s.snapshotLocked(), nil
 	}
 	s.revision++
-	_ = s.saveLocked()
+	s.fullSavePending = s.saveLocked() != nil
 	return s.snapshotLocked(), changed
 }
 
@@ -467,12 +478,33 @@ func (s *Store) setBackgroundSessionIDs(ids []string) error {
 		return nil
 	}
 	prev := s.backgroundSessionIDs
-	s.backgroundSessionIDs = ids
-	if err := s.saveLocked(); err != nil {
+	s.backgroundSessionIDs = slices.Clone(ids)
+	if err := s.saveBackgroundSessionIDsLocked(prev); err != nil {
 		s.backgroundSessionIDs = prev
 		return err
 	}
 	return nil
+}
+
+func (s *Store) saveBackgroundSessionIDsLocked(prev []string) error {
+	if s.closed || s.fullSavePending {
+		return s.saveLocked()
+	}
+	if s.db == nil {
+		return nil
+	}
+	var started, finished []string
+	for _, id := range s.backgroundSessionIDs {
+		if _, found := slices.BinarySearch(prev, id); !found {
+			started = append(started, id)
+		}
+	}
+	for _, id := range prev {
+		if _, found := slices.BinarySearch(s.backgroundSessionIDs, id); !found {
+			finished = append(finished, id)
+		}
+	}
+	return s.db.SaveAgentStoreBackground(s.agentStoreMetaLocked(), s.now().UnixMilli(), started, finished)
 }
 
 // RecoverRunningSessions interrupts foreground turns and unfinished background work from the previous process.
@@ -511,7 +543,7 @@ func (s *Store) RecoverRunningSessions() ([]agentproto.Session, agentproto.Index
 	}
 	s.backgroundSessionIDs = nil
 	s.revision++
-	_ = s.saveLocked()
+	s.fullSavePending = s.saveLocked() != nil
 	return changed, s.snapshotLocked()
 }
 
@@ -604,6 +636,7 @@ func cloneProject(p agentproto.Project) agentproto.Project {
 	} else {
 		p.Scripts = append([]agentproto.ProjectScript(nil), p.Scripts...)
 	}
+	p.TrackedRepos = slices.Clone(p.TrackedRepos)
 	return p
 }
 
@@ -703,11 +736,7 @@ func (s *Store) CreateForkedSession(src agentproto.Session, newThreadID, title, 
 	if strings.TrimSpace(newThreadID) != "" {
 		forked.BindProviderThread(sel.Driver, sel.ProviderInstanceID, sel.ServerID, newThreadID, nowMs)
 	}
-	s.sessions = append(s.sessions, forked)
-	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.sessions = s.sessions[:len(s.sessions)-1]
-		s.revision--
+	if err := s.appendSessionLocked(forked); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	return agentproto.CloneSession(forked), s.snapshotLocked(), nil
@@ -761,11 +790,7 @@ func (s *Store) CreateSideChatSession(parent agentproto.Session, title, model, e
 		CreatedAt:       nowMs,
 		UpdatedAt:       nowMs,
 	}
-	s.sessions = append(s.sessions, sideChat)
-	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.sessions = s.sessions[:len(s.sessions)-1]
-		s.revision--
+	if err := s.appendSessionLocked(sideChat); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	return agentproto.CloneSession(sideChat), s.snapshotLocked(), nil

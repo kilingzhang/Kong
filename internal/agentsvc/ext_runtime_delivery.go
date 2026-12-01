@@ -9,12 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"kong/internal/agentproto"
 )
 
 type extDeliveryTarget struct {
@@ -731,7 +732,7 @@ func splitArtifactRef(raw string) (kind string, slug string) {
 }
 
 func discoverNewestArtideckArtifact(projectRoot string) (kind string, slug string) {
-	artRoot := filepath.Join(projectRoot, ".ryugi", "artifacts")
+	artRoot := filepath.Join(projectRoot, artideckArtifactsRelDir(projectRoot))
 	var bestMod time.Time
 	for _, k := range []string{"artboard", "document", "whiteboard", "html", "slides", "verify", "storyboard"} {
 		entries, err := os.ReadDir(filepath.Join(artRoot, k))

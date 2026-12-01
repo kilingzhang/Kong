@@ -1,14 +1,15 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
-	"kong/internal/client/gateway"
-	"kong/internal/pathfmt"
 	"context"
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	"kong/internal/client/gateway"
+	"kong/internal/kongproto"
+	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 	"math"
 	"strings"
 	"time"
@@ -243,23 +244,24 @@ func (a *Controller) FinishSubmittedTurnOnMain(o SubmittedTurnOutcome) {
 }
 
 type createSessionTurnPlan struct {
-	req               AgentTurnSubmitRequest
-	sid               string
-	gen               uint64
-	effEngine         string
-	initTitle         string
-	providerPrompt    string
-	ctxWindow         string
-	AlwaysThinking    *bool
-	Ultracode         bool
-	atomicInitialTurn bool
-	launchStrategy    *agentproto.WorkspaceStrategy
-	atts              []string
-	cleanMedia        []agentproto.MediaInput
-	cleanSkills       []agentproto.SkillInput
-	cleanMentions     []agentproto.MentionInput
-	clearCreatingPane func() *AgentRenderItem
-	restoreOnError    func()
+	deviceRequirements *kongproto.DeviceRequirements
+	req                AgentTurnSubmitRequest
+	sid                string
+	gen                uint64
+	effEngine          string
+	initTitle          string
+	providerPrompt     string
+	ctxWindow          string
+	AlwaysThinking     *bool
+	Ultracode          bool
+	atomicInitialTurn  bool
+	launchStrategy     *agentproto.WorkspaceStrategy
+	atts               []string
+	cleanMedia         []agentproto.MediaInput
+	cleanSkills        []agentproto.SkillInput
+	cleanMentions      []agentproto.MentionInput
+	clearCreatingPane  func() *AgentRenderItem
+	restoreOnError     func()
 }
 
 func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
@@ -377,6 +379,9 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 		atts: atts, cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
 		clearCreatingPane: clearCreatingPane, restoreOnError: restoreOnError,
 	}
+	if pv != nil {
+		plan.deviceRequirements = agentproto.CloneDeviceRequirements(pv.DevicePlacement.Requirements)
+	}
 	a.gwMgr.RunAgentRPC(func() {
 		a.runCreateSessionAndTurnRPC(plan)
 	})
@@ -411,6 +416,9 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 	gen := plan.gen
 	if err == nil {
 		params := map[string]any{"project_id": req.ProjectID, "attach": true}
+		if plan.deviceRequirements != nil {
+			params["device_requirements"] = plan.deviceRequirements
+		}
 		if plan.launchStrategy != nil {
 			params["workspace_strategy"] = plan.launchStrategy
 		}
@@ -464,7 +472,10 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		handedOpt := plan.clearCreatingPane()
 		if err != nil {
 			plan.restoreOnError()
-			if msg, isTransErr := translationui.SendErrorMessage(err); isTransErr {
+			var apiErr *kongproto.APIError
+			if errors.As(err, &apiErr) && apiErr.Code == kongproto.ErrCodeNoMatchingDevice {
+				a.State.EnsurePaneView(req.BlockID).DevicePlacement.NoMatch = true
+			} else if msg, isTransErr := translationui.SendErrorMessage(err); isTransErr {
 				a.Host.RecordComposerTranslationSendFailure(req.BlockID, req.Prompt, false, msg)
 			} else {
 				a.State.ProviderStat.DaemonErr = a.gwMgr.FormatAppError(err)
@@ -489,6 +500,13 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 			Session: out.Session, Index: out.Index, AlreadyAttached: out.Attached,
 			LastSeq: out.LastSeq, PrebuiltOpt: handedOpt, TurnStarted: turnStarted, StartedTurnID: out.TurnID,
 		})
+		if plan.deviceRequirements != nil {
+			executionSID := kit.ExecutionDeviceServerID(out.Session)
+			a.Host.QueueToast("success", a.Host.Msg().DevicePlacementTitle(), a.gwMgr.ServerLabel(executionSID))
+		}
+		if pane := a.State.Panes[req.BlockID]; pane != nil {
+			pane.DevicePlacement = kit.DevicePlacementState{}
+		}
 	})
 }
 

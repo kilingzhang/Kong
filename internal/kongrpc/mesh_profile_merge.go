@@ -364,6 +364,17 @@ func NormalizeNodeConfig(c *kongproto.NodeConfig) {
 		c.Translation.BaseURL = kongproto.DefaultTranslateBaseURL
 	}
 	c.Translation.Model = strings.TrimSpace(c.Translation.Model)
+
+	switch strings.ToLower(strings.TrimSpace(c.Proxy.Mode)) {
+	case kongproto.ProxyModeOff:
+		c.Proxy.Mode = kongproto.ProxyModeOff
+	case kongproto.ProxyModeManual:
+		c.Proxy.Mode = kongproto.ProxyModeManual
+	default:
+		c.Proxy.Mode = kongproto.ProxyModeSystem
+	}
+	c.Proxy.URL = strings.TrimSpace(c.Proxy.URL)
+	c.Proxy.NoProxy = strings.TrimSpace(c.Proxy.NoProxy)
 }
 
 func meshProfileWins(candidate, current kongproto.MeshProfile) bool {

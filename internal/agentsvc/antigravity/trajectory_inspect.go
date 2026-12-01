@@ -174,11 +174,13 @@ func isAntigravityInternalRetryErrorPayload(raw []byte) bool {
 
 // AntigravityConversationState summarizes foreground execution state observed in an Antigravity trajectory DB.
 type AntigravityConversationState struct {
-	Known           bool
-	Busy            bool
-	WaitingApproval bool
-	Failed          bool
-	MaxStepIdx      int64
+	Known               bool
+	Busy                bool
+	WaitingApproval     bool
+	Failed              bool
+	Killed              bool
+	HasCompletedPlanner bool
+	MaxStepIdx          int64
 }
 
 // InspectAntigravityConversationState inspects steps added after afterStepIdx in an Antigravity
@@ -216,13 +218,13 @@ func InspectAntigravityConversationState(dbPath string, afterStepIdx int64) Anti
 	}
 	db, err := sqlitero.Open(dbPath)
 	if err != nil {
-		return AntigravityConversationState{MaxStepIdx: -1}
+		return applyAntigravitySummaryRunState(dbPath, afterStepIdx, AntigravityConversationState{MaxStepIdx: -1})
 	}
 	defer db.Close()
 
 	tbl, ok := db.Table("steps")
 	if !ok {
-		return AntigravityConversationState{MaxStepIdx: -1}
+		return applyAntigravitySummaryRunState(dbPath, afterStepIdx, AntigravityConversationState{MaxStepIdx: -1})
 	}
 	idxCol, hasIdx := tbl.ColIndex["idx"]
 	typeCol, hasType := tbl.ColIndex["step_type"]
@@ -241,6 +243,7 @@ func InspectAntigravityConversationState(dbPath string, afterStepIdx int64) Anti
 	sawAnyAfter := false
 	anyActivePlanner := false
 	maxPlannerIdx := int64(-1)
+	maxPlannerCompleted := false
 	maxPlannerHasTools := false
 	maxSystemIdx := int64(-1)
 	maxActiveStepIdx := int64(-1)
@@ -298,6 +301,7 @@ func InspectAntigravityConversationState(dbPath string, afterStepIdx int64) Anti
 				}
 				if idx >= maxPlannerIdx {
 					maxPlannerIdx = idx
+					maxPlannerCompleted = !isAntigravityActiveStepStatus(status)
 					maxPlannerHasTools = false
 					if hasPayload && payloadCol < len(serialSizes) && serialSizes[payloadCol] <= agyMaxInvokeStepBytes {
 						return true
@@ -340,7 +344,7 @@ func InspectAntigravityConversationState(dbPath string, afterStepIdx int64) Anti
 		},
 	)
 	if err != nil || !sawAnyAfter {
-		return AntigravityConversationState{MaxStepIdx: -1}
+		return applyAntigravitySummaryRunState(dbPath, afterStepIdx, AntigravityConversationState{MaxStepIdx: -1})
 	}
 	res := AntigravityConversationState{
 		Known:      true,
@@ -349,7 +353,7 @@ func InspectAntigravityConversationState(dbPath string, afterStepIdx int64) Anti
 	if maxErrorIdx > maxPlannerIdx && maxErrorIdx >= maxActiveStepIdx {
 		if maxErrorRetrying {
 			res.Busy = true
-			return res
+			return applyAntigravitySummaryRunState(dbPath, afterStepIdx, res)
 		}
 		res.Failed = true
 		return res
@@ -359,6 +363,47 @@ func InspectAntigravityConversationState(dbPath string, afterStepIdx int64) Anti
 	}
 	if anyActivePlanner || maxPlannerIdx < 0 || maxSystemIdx > maxPlannerIdx || maxActiveStepIdx > maxPlannerIdx || maxPlannerHasTools {
 		res.Busy = true
+	}
+	res.HasCompletedPlanner = maxPlannerIdx >= 0 && maxPlannerCompleted && !maxPlannerHasTools
+	return applyAntigravitySummaryRunState(dbPath, afterStepIdx, res)
+}
+
+func applyAntigravitySummaryRunState(dbPath string, afterStepIdx int64, res AntigravityConversationState) AntigravityConversationState {
+	if res.Known && !res.Busy {
+		return res
+	}
+	if !res.Known && afterStepIdx >= 0 {
+		return res
+	}
+	sum := lookupAntigravityConversationSummaryRunState(dbPath)
+	if !sum.Found {
+		return res
+	}
+	if !res.Known {
+		if sum.Killed {
+			return AntigravityConversationState{
+				Known:      true,
+				Killed:     true,
+				MaxStepIdx: sum.StepCount - 1,
+			}
+		}
+		return res
+	}
+	// Only trust summary IDLE/killed once summary step_count covers the latest trajectory step
+	// so a newly started turn is never misclassified by a stale pre-turn summary row.
+	if res.MaxStepIdx >= 0 && sum.StepCount < res.MaxStepIdx+1 {
+		return res
+	}
+	if sum.Killed {
+		res.Busy = false
+		res.WaitingApproval = false
+		res.Failed = false
+		res.Killed = true
+		return res
+	}
+	if strings.EqualFold(sum.Status, "CASCADE_RUN_STATUS_IDLE") && !sum.NotFullyIdle {
+		res.Busy = false
+		res.WaitingApproval = false
 	}
 	return res
 }
@@ -371,6 +416,13 @@ func InspectAntigravityConversationState(dbPath string, afterStepIdx int64) Anti
 func InspectAntigravityConversationBusy(dbPath string, afterStepIdx int64) (bool, bool) {
 	st := InspectAntigravityConversationState(dbPath, afterStepIdx)
 	return st.Busy, st.Known
+}
+
+// InspectAntigravitySilentTurnFinished reports whether steps after afterStepIdx in dbPath already
+// ended in a completed final PLANNER_RESPONSE with no tool calls and no trailing error (#44294).
+func InspectAntigravitySilentTurnFinished(dbPath string, afterStepIdx int64) bool {
+	st := InspectAntigravityConversationState(dbPath, afterStepIdx)
+	return st.Known && !st.Busy && !st.Failed && !st.Killed && !st.WaitingApproval && st.HasCompletedPlanner
 }
 
 // InspectAntigravityBackgroundTaskLogs scans steps after afterStepIdx in dbPath and returns a map
@@ -482,6 +534,7 @@ func InspectAntigravityRunningBackgroundTools(dbPath string, afterStepIdx int64)
 	prefixMax := max(idxCol, statusCol)
 	fullMax := max(prefixMax, max(metaCol, taskCol))
 	var out map[string]bool
+	maxSeenIdx := int64(-1)
 
 	_ = db.ScanTableFiltered(
 		tbl.RootPage,
@@ -492,6 +545,9 @@ func InspectAntigravityRunningBackgroundTools(dbPath string, afterStepIdx int64)
 			idx, valid := antigravityStepIdxFromCols(prefix, idxCol, tbl.RowidAliasCol, rowID)
 			if !valid || idx <= afterStepIdx {
 				return false
+			}
+			if idx > maxSeenIdx {
+				maxSeenIdx = idx
 			}
 			if statusCol >= len(prefix) {
 				return false
@@ -528,6 +584,13 @@ func InspectAntigravityRunningBackgroundTools(dbPath string, afterStepIdx int64)
 			return nil
 		},
 	)
+	if len(out) > 0 {
+		if sum := lookupAntigravityConversationSummaryRunState(dbPath); sum.Found && (maxSeenIdx < 0 || sum.StepCount >= maxSeenIdx+1) {
+			if sum.Killed || (strings.EqualFold(sum.Status, "CASCADE_RUN_STATUS_IDLE") && !sum.NotFullyIdle) {
+				return nil
+			}
+		}
+	}
 	return out
 }
 

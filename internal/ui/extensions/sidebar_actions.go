@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 )
@@ -13,7 +14,8 @@ var sidebarGlyphs = map[string]kit.IconRef{
 	"ryugi":    {SVG: kit.SVG("artideck-mark.svg")},
 }
 
-func sidebarIcon(name string) kit.IconRef {
+// SidebarActionIcon resolves the icon for a registered extension sidebar action.
+func SidebarActionIcon(name string) kit.IconRef {
 	if icon, ok := sidebarGlyphs[name]; ok {
 		return icon
 	}
@@ -23,14 +25,28 @@ func sidebarIcon(name string) kit.IconRef {
 	return kit.IconRef{Symbol: name, Weight: sfsymbols.Medium, SVG: kit.ExtensionIcon.SVG}
 }
 
+// SurfaceIcon returns the extension-specific tab icon for page when applicable.
+func SurfaceIcon(page *PageSurface) (kit.IconRef, bool) {
+	if page == nil {
+		return kit.IconRef{}, false
+	}
+	if page.SidebarAction != nil {
+		return SidebarActionIcon(page.SidebarAction.Icon), true
+	}
+	if page.ExtensionPreview != nil && agentproto.IsArtideckPluginID(page.ExtensionPreview.Card.PluginID) {
+		return SidebarActionIcon("artideck"), true
+	}
+	return kit.IconRef{}, false
+}
+
 // SidebarActionEntry pairs a plugin ID with one registered sidebar action.
 type SidebarActionEntry struct {
 	PluginID string
 	Action   kongrpc.ExtensionSidebarAction
 }
 
-// RenderSidebarActions renders the horizontally scrollable strip of enabled extension footer actions.
-func (c *Controller) RenderSidebarActions(uc *ui.Context, t *ui.Theme, p kit.Palette, size, radius, gap float32, disableMotion bool) {
+// EnabledSidebarActions returns all registered sidebar actions for currently enabled extensions.
+func (c *Controller) EnabledSidebarActions() []SidebarActionEntry {
 	var actions []SidebarActionEntry
 	for _, ext := range c.extensions {
 		if !ext.Record.Enabled || ext.Manifest == nil || ext.Manifest.UI == nil {
@@ -40,6 +56,12 @@ func (c *Controller) RenderSidebarActions(uc *ui.Context, t *ui.Theme, p kit.Pal
 			actions = append(actions, SidebarActionEntry{PluginID: ext.Record.ID, Action: action})
 		}
 	}
+	return actions
+}
+
+// RenderSidebarActions renders the horizontally scrollable strip of enabled extension footer actions.
+func (c *Controller) RenderSidebarActions(uc *ui.Context, t *ui.Theme, p kit.Palette, size, radius, gap float32, disableMotion bool) {
+	actions := c.EnabledSidebarActions()
 	if len(actions) == 0 {
 		return
 	}
@@ -62,7 +84,7 @@ func (c *Controller) RenderSidebarActions(uc *ui.Context, t *ui.Theme, p kit.Pal
 				}
 				kit.ApplyTouchPressScale(uc, btn, 0.92, disableMotion)
 				btn.Children(func() {
-					sidebarIcon(action.Icon).StandardView(uc, c.host.SidebarChromeIconTone(t, p, hovered || pressed))
+					SidebarActionIcon(action.Icon).StandardView(uc, c.host.SidebarChromeIconTone(t, p, hovered || pressed))
 				})
 				btn.OnClick(func() {
 					c.host.TouchHapticSelection(uc)

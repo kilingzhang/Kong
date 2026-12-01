@@ -192,16 +192,27 @@ func TestMobileFilePreviewDiffTokenCacheReuse(t *testing.T) {
 	fp := ex.previews["fp-1"]
 	fp.softWrap = false
 	tt.Frame()
-	if len(fp.diffView.diffSpansCache) == 0 {
-		t.Fatalf("expected file preview diffSpansCache to be populated")
+	cache := fp.diffView.highlights.entries
+	if len(cache) == 0 || len(cache[1].spans) == 0 {
+		t.Fatal("the first code row should be highlighted")
 	}
-	firstSlicePtr := &fp.diffView.diffSpansCache[0]
-	fp.diffView.diffScroll.Y = fp.diffView.diffScroll.MaxY * 0.5
-	tt.Advance(16 * time.Millisecond)
+	if cache[100].spans != nil {
+		t.Fatal("an offscreen row was highlighted")
+	}
+	firstSpan := &cache[1].spans[0]
+	fp.diffView.diffScroll.Y = 100
 	tt.Frame()
-	if &fp.diffView.diffSpansCache[0] != firstSlicePtr {
-		t.Fatalf("expected file preview diffSpansCache to be reused across scroll frames")
+	if got := fp.diffView.highlights.entries[1].spans; len(got) == 0 || &got[0] != firstSpan {
+		t.Fatal("the same row was highlighted again during a small scroll")
 	}
+	fp.diffView.diffScroll.Y = fp.diffView.diffScroll.MaxY * 0.5
+	tt.Frame()
+	for _, entry := range cache {
+		if entry.row > 200 && len(entry.spans) > 0 {
+			return
+		}
+	}
+	t.Fatal("jumping to another part of the diff did not highlight new rows")
 }
 
 func TestFilePreviewDiffTrackScrollInternals(t *testing.T) {
@@ -259,6 +270,10 @@ func TestFilePreviewDiffTrackScrollInternals(t *testing.T) {
 	tt.Frame()
 	if fp.diffView.diffScroll.X <= 5 {
 		t.Fatalf("expected horizontal wheel on unwrapped diff to increase ScrollX, X=%.1f MaxX=%.1f", fp.diffView.diffScroll.X, fp.diffView.diffScroll.MaxX)
+	}
+	testClick(t, tt, h.Msg().AgentCopyDiff())
+	if copied := tt.Clipboard(); copied != diffText {
+		t.Fatalf("Copy Diff copied %d of %d bytes", len(copied), len(diffText))
 	}
 	testClick(t, tt, h.Msg().FilePreviewToggleWrap())
 	tt.Frame()

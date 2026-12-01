@@ -239,6 +239,29 @@ type MeshComposerPrefs struct {
 	Projects      map[string]MeshComposerProjectSelection `json:"projects,omitempty"`
 }
 
+const (
+	ProxyModeSystem = "system"
+	ProxyModeOff    = "off"
+	ProxyModeManual = "manual"
+)
+
+// NodeProxyConfig configures outbound HTTP/HTTPS/SOCKS proxy behavior for one
+// Kong node and its spawned extension/agent subprocesses.
+type NodeProxyConfig struct {
+	Mode    string `json:"mode,omitempty"`     // "system" (default), "off", "manual"
+	URL     string `json:"url,omitempty"`      // manual proxy URL (http://, https://, socks5://, socks5h://)
+	NoProxy string `json:"no_proxy,omitempty"` // optional comma-separated bypass hosts/CIDRs
+}
+
+// ProxyStatus describes the live effective outbound proxy state on a Kong node.
+type ProxyStatus struct {
+	Mode     string `json:"mode"`
+	Active   bool   `json:"active"`
+	Source   string `json:"source,omitempty"`    // "system", "env", "manual", "off", "none"
+	ProxyURL string `json:"proxy_url,omitempty"` // redacted effective proxy URL (no credentials)
+	Error    string `json:"error,omitempty"`
+}
+
 // NodeConfig holds strictly machine-local environment, listener, binary path,
 // and local service backend configuration for one kongd node. It is NEVER
 // replicated across peers.
@@ -249,6 +272,7 @@ type NodeConfig struct {
 	OnboardingCompleted bool                         `json:"onboarding_completed,omitempty"`
 	CreationModeEnabled bool                         `json:"creation_mode_enabled,omitempty"`
 	Network             ServerSettings               `json:"network"`
+	Proxy               NodeProxyConfig              `json:"proxy"`
 	Integrations        NodeIntegrationsConfig       `json:"integrations"`
 	Terminal            NodeTerminalConfig           `json:"terminal"`
 	Translation         NodeTranslationServiceConfig `json:"translation"`
@@ -438,6 +462,9 @@ func DefaultNodeConfig(network ServerSettings) NodeConfig {
 	return NodeConfig{
 		Version: 2,
 		Network: network,
+		Proxy: NodeProxyConfig{
+			Mode: ProxyModeSystem,
+		},
 		Integrations: NodeIntegrationsConfig{
 			AutoUpdateEngines:         false,
 			RuntimeUpdatePolicy:       "check",

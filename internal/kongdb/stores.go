@@ -562,24 +562,9 @@ func (db *DB) LoadAgentStore() (AgentStoreState, error) {
 	return st, epRows.Err()
 }
 
+// SaveAgentStore replaces the complete agent store in one transaction.
 func (db *DB) SaveAgentStore(st AgentStoreState) error {
-	nowMs := st.UpdatedAtMs
-	if nowMs <= 0 {
-		nowMs = time.Now().UnixMilli()
-	}
-	metaBytes, err := json.Marshal(st.Meta)
-	if err != nil {
-		return err
-	}
-	return db.withWriteTx(func(tx *sql.Tx) error {
-		if err := putConfigTx(tx, ConfigRow{
-			Key:         agentStoreMetaConfigKey,
-			Revision:    int64(max(uint64(1), st.Meta.Revision)),
-			UpdatedAtMs: nowMs,
-			ValueJSON:   string(metaBytes),
-		}); err != nil {
-			return err
-		}
+	return db.withAgentStoreWrite(st.Meta, st.UpdatedAtMs, func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM projects`); err != nil {
 			return err
 		}
@@ -614,6 +599,76 @@ func (db *DB) SaveAgentStore(st AgentStoreState) error {
 			}
 		}
 		return nil
+	})
+}
+
+// SaveAgentSession inserts or updates one session and commits its metadata in the same transaction.
+// Insertions append to the persisted order; updates do not move existing rows.
+func (db *DB) SaveAgentSession(r SessionRow, meta AgentStoreMeta, updatedAtMs int64, insert bool) error {
+	return db.withAgentStoreWrite(meta, updatedAtMs, func(tx *sql.Tx) error {
+		if insert {
+			_, err := tx.Exec(`
+				INSERT INTO sessions (id, project_id, provider, status, archived, background, sort_order, data_json, updated_at_ms)
+				SELECT ?, ?, ?, ?, ?, ?, COALESCE(MAX(sort_order) + 1, 0), ?, ? FROM sessions
+			`, r.ID, r.ProjectID, r.Provider, r.Status, boolToInt(r.Archived), boolToInt(r.Background), r.DataJSON, r.UpdatedAtMs)
+			return err
+		}
+		res, err := tx.Exec(`
+			UPDATE sessions SET project_id = ?, provider = ?, status = ?, archived = ?, background = ?, data_json = ?, updated_at_ms = ?
+			WHERE id = ?
+		`, r.ProjectID, r.Provider, r.Status, boolToInt(r.Archived), boolToInt(r.Background), r.DataJSON, r.UpdatedAtMs, r.ID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return sql.ErrNoRows
+		}
+		return nil
+	})
+}
+
+// DeleteAgentSession removes one session and updates the metadata without renumbering other rows.
+func (db *DB) DeleteAgentSession(id string, meta AgentStoreMeta, updatedAtMs int64) error {
+	return db.withAgentStoreWrite(meta, updatedAtMs, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE FROM sessions WHERE id = ?`, id)
+		return err
+	})
+}
+
+// SaveAgentStoreBackground persists recovery metadata and updates only the changed background flags.
+func (db *DB) SaveAgentStoreBackground(meta AgentStoreMeta, updatedAtMs int64, started, finished []string) error {
+	return db.withAgentStoreWrite(meta, updatedAtMs, func(tx *sql.Tx) error {
+		for _, id := range started {
+			if _, err := tx.Exec(`UPDATE sessions SET background = 1 WHERE id = ?`, id); err != nil {
+				return err
+			}
+		}
+		for _, id := range finished {
+			if _, err := tx.Exec(`UPDATE sessions SET background = 0 WHERE id = ?`, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (db *DB) withAgentStoreWrite(meta AgentStoreMeta, updatedAtMs int64, write func(*sql.Tx) error) error {
+	metaBytes, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	return db.withWriteTx(func(tx *sql.Tx) error {
+		if err := write(tx); err != nil {
+			return err
+		}
+		return putConfigTx(tx, ConfigRow{
+			Key:         agentStoreMetaConfigKey,
+			Revision:    int64(max(uint64(1), meta.Revision)),
+			UpdatedAtMs: updatedAtMs,
+			ValueJSON:   string(metaBytes),
+		})
 	})
 }
 

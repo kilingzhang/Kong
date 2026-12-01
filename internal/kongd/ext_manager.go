@@ -15,6 +15,7 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/netproxy"
 	"log"
 	"net/http"
 	"os"
@@ -86,8 +87,52 @@ type ExtensionManager struct {
 	rtHooks                  extRuntimeHooksState
 }
 
+type ctxMutex struct {
+	mu     sync.Mutex
+	locked bool
+	waitCh chan struct{}
+}
+
+func (m *ctxMutex) LockContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for {
+		m.mu.Lock()
+		if !m.locked {
+			m.locked = true
+			m.mu.Unlock()
+			return nil
+		}
+		ch := m.waitCh
+		if ch == nil {
+			ch = make(chan struct{})
+			m.waitCh = ch
+		}
+		m.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ch:
+		}
+	}
+}
+
+func (m *ctxMutex) Unlock() {
+	m.mu.Lock()
+	m.locked = false
+	if m.waitCh != nil {
+		close(m.waitCh)
+		m.waitCh = nil
+	}
+	m.mu.Unlock()
+}
+
 type extLifecycleProbeState struct {
-	lifecycleMu  sync.Mutex
+	lifecycleMu  ctxMutex
 	nodeProbeMu  sync.Mutex
 	nodeProbeAt  time.Time
 	nodeProbeBin string
@@ -116,7 +161,7 @@ func NewExtensionManager(opts ExtensionManagerOptions) (*ExtensionManager, error
 	}
 	hc := opts.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Timeout: 90 * time.Second}
+		hc = &http.Client{Transport: netproxy.NewOutboundTransport()}
 	}
 	m := &ExtensionManager{
 		cfg:             opts.Config,
@@ -228,7 +273,11 @@ func (m *ExtensionManager) ReconcileOnStartup() error {
 	}
 	m.refreshActiveFlagLocked()
 	_ = m.rebuildClaudeViewsLocked()
-	return m.saveIndexLocked()
+	if err := m.saveIndexLocked(); err != nil {
+		return err
+	}
+	m.refreshArtideckLANLocked()
+	return nil
 }
 
 // migrateLegacyRyugiInstallLocked moves an existing local "ryugi" plugin record
@@ -647,7 +696,13 @@ func (m *ExtensionManager) statusInfoLocked(id string, rec kongrpc.ExtensionReco
 	if id == "artideck" {
 		out.RuntimeVersion = rec.RuntimeVersion
 		out.UpdateState = m.artideck.updateState
+		out.UpdatePhase = m.artideck.updatePhase
+		out.UpdateTargetVersion = m.artideck.updateTargetVersion
 		out.UpdateError = m.artideck.updateError
+		if rec.Source == "official_catalog" {
+			status := m.artideck.lan.status
+			out.ArtideckLAN = &status
+		}
 	}
 	return out
 }

@@ -5,6 +5,7 @@ package antigravity
 import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/resourcediag"
 	"strings"
 	"time"
 )
@@ -19,16 +20,47 @@ type agyWatcherTickState struct {
 	interval     time.Duration
 	waitingSince map[string]time.Time
 	waitingStep  map[string]int64
+	progressStep map[string]int64
+	progressAt   map[string]time.Time
+}
+
+type agyWatcherEvalResult struct {
+	itemChanged  bool
+	indexDirty   bool
+	stallSinceMs int64
+	stallState   *agentproto.SessionStallState
 }
 
 func (d *Driver) evaluateAntigravityWatcherChildren(
 	ts agyWatcherTickState,
 	itemSnapshot *agentproto.TurnItem,
-	startedAt, now time.Time,
-) (itemChanged, indexDirty bool) {
+	startedAt, extendedUntil, now time.Time,
+) agyWatcherEvalResult {
+	var res agyWatcherEvalResult
 	nowMs := now.UnixMilli()
 	hardTimedOut := agyDetachedCommandMaxDuration > 0 && now.Sub(startedAt) >= agyDetachedCommandMaxDuration
+	extended := !extendedUntil.IsZero() && now.Before(extendedUntil)
+	act, actOK := d.svc.SessionResourceActivity(ts.sessionID)
+	warnAfter, stallTimeout, stallKind := agyDetachedStallPolicyFn(act, actOK)
 	swarmMembers, _ := InspectAntigravitySwarmMembers(ts.dbPath)
+	inboxReports := InspectAntigravityParentInboxReports(ts.dbPath)
+
+	// Rebind any unbound placeholder subagent entries from DB before settling them.
+	hasUnbound := false
+	for i := range itemSnapshot.Subagents {
+		if !agentproto.IsSubagentSettledStatus(itemSnapshot.Subagents[i].Status) && strings.TrimSpace(itemSnapshot.Subagents[i].ThreadID) == "" {
+			hasUnbound = true
+			break
+		}
+	}
+	if hasUnbound && ts.dbPath != "" {
+		if launches := inspectAntigravityAllSubagentLaunches(ts.dbPath, ts.preStepIdx, []string{ts.toolCallID}); len(launches) > 0 {
+			if d.bindAntigravitySubagentLaunches(itemSnapshot, startedAt.UnixMilli(), agentproto.SubagentStatusRunning, launches, make(map[string]bool)) {
+				res.itemChanged = true
+				res.indexDirty = true
+			}
+		}
+	}
 
 	for i := range itemSnapshot.Subagents {
 		sub := &itemSnapshot.Subagents[i]
@@ -37,10 +69,18 @@ func (d *Driver) evaluateAntigravityWatcherChildren(
 		}
 		childID := strings.TrimSpace(sub.ThreadID)
 		if childID == "" {
+			childStart := startedAt
+			if sub.StartedAtMs > 0 {
+				childStart = time.UnixMilli(sub.StartedAtMs)
+			}
 			if hardTimedOut {
 				sub.Status = agentproto.SubagentStatusFailed
 				sub.CompletedAtMs = nowMs
-				itemChanged = true
+				res.itemChanged = true
+			} else if agyDetachedSubagentSpawnGrace <= 0 || now.Sub(childStart) >= agyDetachedSubagentSpawnGrace {
+				sub.Status = agentproto.SubagentStatusCompleted
+				sub.CompletedAtMs = nowMs
+				res.itemChanged = true
 			}
 			continue
 		}
@@ -53,26 +93,24 @@ func (d *Driver) evaluateAntigravityWatcherChildren(
 				}
 			}
 			d.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, itemSnapshot.StartedAtMs, sub)
-			itemChanged = true
-			indexDirty = true
+			res.itemChanged = true
+			res.indexDirty = true
 			continue
 		}
-		if settledSwarm, swarmSt := applyAntigravitySwarmMemberSettlement(swarmMembers, sub, nowMs); settledSwarm {
-			delete(ts.waitingSince, childID)
-			delete(ts.waitingStep, childID)
-			sub.Status = swarmSt
-			if sub.Result == "" {
-				if resText := d.summarizeAntigravitySubagentTranscript(childID); resText != "" {
-					sub.Result = resText
-				}
-			}
-			d.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, itemSnapshot.StartedAtMs, sub)
-			itemChanged = true
-			indexDirty = true
+		if d.settleAntigravityWatcherChildFromInboxOrSwarm(agyWatcherChildSettleInput{
+			ts: ts, itemSnapshot: itemSnapshot, sub: sub, childID: childID,
+			swarmMembers: swarmMembers, inboxReports: inboxReports, nowMs: nowMs,
+		}, &res) {
 			continue
 		}
 
 		childDB := antigravitySiblingDBPath(ts.dbPath, childID)
+		if sub.Model == "" && childDB != "" {
+			if execModel := ReadAntigravityExecutedModel(childDB); execModel != "" {
+				sub.Model = execModel
+				res.itemChanged = true
+			}
+		}
 		st := inspectAntigravityConversationStateFn(childDB, -1)
 		if !st.Known {
 			childStart := startedAt
@@ -90,30 +128,30 @@ func (d *Driver) evaluateAntigravityWatcherChildren(
 				}
 			}
 			d.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, itemSnapshot.StartedAtMs, sub)
-			itemChanged = true
-			indexDirty = true
+			res.itemChanged = true
+			res.indexDirty = true
 			continue
 		}
 
 		if !st.Busy {
 			delete(ts.waitingSince, childID)
 			delete(ts.waitingStep, childID)
-			nextStatus := agentproto.SubagentStatusCompleted
-			if st.Failed {
-				nextStatus = agentproto.SubagentStatusFailed
-			}
-			sub.Status = nextStatus
+			delete(ts.progressStep, childID)
+			delete(ts.progressAt, childID)
+			sub.Status = antigravitySettledSubagentStatus(st)
 			sub.CompletedAtMs = nowMs
 			if resText := d.summarizeAntigravitySubagentTranscript(childID); resText != "" {
 				sub.Result = resText
 			}
 			d.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, itemSnapshot.StartedAtMs, sub)
-			itemChanged = true
-			indexDirty = true
+			res.itemChanged = true
+			res.indexDirty = true
 			continue
 		}
 
 		if st.WaitingApproval {
+			delete(ts.progressStep, childID)
+			delete(ts.progressAt, childID)
 			prevStep, seen := ts.waitingStep[childID]
 			if !seen || prevStep != st.MaxStepIdx {
 				ts.waitingStep[childID] = st.MaxStepIdx
@@ -122,36 +160,158 @@ func (d *Driver) evaluateAntigravityWatcherChildren(
 			if now.Sub(ts.waitingSince[childID]) >= agyDetachedSubagentWaitingGrace && sub.Status != agentproto.SubagentStatusWaiting {
 				sub.Status = agentproto.SubagentStatusWaiting
 				d.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, itemSnapshot.StartedAtMs, sub)
-				itemChanged = true
-				indexDirty = true
+				res.itemChanged = true
+				res.indexDirty = true
 			}
-		} else {
-			delete(ts.waitingSince, childID)
-			delete(ts.waitingStep, childID)
-			if sub.Status == agentproto.SubagentStatusWaiting {
-				sub.Status = agentproto.SubagentStatusRunning
-				d.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, itemSnapshot.StartedAtMs, sub)
-				itemChanged = true
-				indexDirty = true
-			}
+			continue
 		}
+
+		delete(ts.waitingSince, childID)
+		delete(ts.waitingStep, childID)
+		if sub.Status == agentproto.SubagentStatusWaiting {
+			sub.Status = agentproto.SubagentStatusRunning
+			d.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, itemSnapshot.StartedAtMs, sub)
+			res.itemChanged = true
+			res.indexDirty = true
+		}
+		d.evaluateAntigravityWatcherChildStall(agyWatcherChildStallInput{
+			ts: ts, itemSnapshot: itemSnapshot, sub: sub, childID: childID,
+			maxStepIdx: st.MaxStepIdx, extended: extended,
+			warnAfter: warnAfter, stallTimeout: stallTimeout, stallKind: stallKind,
+			act: act, actOK: actOK, now: now,
+		}, &res)
 	}
 
 	aggStatus, _, _ := computeAggregateAntigravitySubagentStatus(itemSnapshot.Subagents)
 	if itemSnapshot.Status != aggStatus {
 		itemSnapshot.Status = aggStatus
-		itemChanged = true
+		res.itemChanged = true
 	}
-	return itemChanged, indexDirty
+	return res
+}
+
+type agyWatcherChildSettleInput struct {
+	ts           agyWatcherTickState
+	itemSnapshot *agentproto.TurnItem
+	sub          *agentproto.SubagentStateMeta
+	childID      string
+	swarmMembers map[string]AntigravitySwarmMember
+	inboxReports map[string]AntigravityInboxChildReport
+	nowMs        int64
+}
+
+func (d *Driver) settleAntigravityWatcherChildFromInboxOrSwarm(in agyWatcherChildSettleInput, res *agyWatcherEvalResult) bool {
+	ts, itemSnapshot, sub, childID, nowMs := in.ts, in.itemSnapshot, in.sub, in.childID, in.nowMs
+	var nextStatus string
+	if settledSwarm, swarmSt := applyAntigravitySwarmMemberSettlement(in.swarmMembers, sub, nowMs); settledSwarm {
+		nextStatus = swarmSt
+	} else if rep, ok := in.inboxReports[childID]; ok && rep.Reported {
+		if rep.Errored {
+			nextStatus = agentproto.SubagentStatusFailed
+		} else {
+			nextStatus = agentproto.SubagentStatusCompleted
+		}
+	} else {
+		return false
+	}
+	delete(ts.waitingSince, childID)
+	delete(ts.waitingStep, childID)
+	delete(ts.progressStep, childID)
+	delete(ts.progressAt, childID)
+	sub.Status = nextStatus
+	if sub.CompletedAtMs <= 0 {
+		sub.CompletedAtMs = nowMs
+	}
+	if sub.Model == "" {
+		if execModel := ReadAntigravityExecutedModel(antigravitySiblingDBPath(ts.dbPath, childID)); execModel != "" {
+			sub.Model = execModel
+		}
+	}
+	if sub.Result == "" {
+		if resText := d.summarizeAntigravitySubagentTranscript(childID); resText != "" {
+			sub.Result = resText
+		}
+	}
+	d.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, itemSnapshot.StartedAtMs, sub)
+	res.itemChanged = true
+	res.indexDirty = true
+	return true
+}
+
+type agyWatcherChildStallInput struct {
+	ts           agyWatcherTickState
+	itemSnapshot *agentproto.TurnItem
+	sub          *agentproto.SubagentStateMeta
+	childID      string
+	maxStepIdx   int64
+	extended     bool
+	warnAfter    time.Duration
+	stallTimeout time.Duration
+	stallKind    string
+	act          resourcediag.SessionActivity
+	actOK        bool
+	now          time.Time
+}
+
+func (d *Driver) evaluateAntigravityWatcherChildStall(in agyWatcherChildStallInput, res *agyWatcherEvalResult) {
+	ts, itemSnapshot, sub, childID, now := in.ts, in.itemSnapshot, in.sub, in.childID, in.now
+	prevProgStep, seenProg := ts.progressStep[childID]
+	if !seenProg || in.maxStepIdx > prevProgStep || in.extended {
+		ts.progressStep[childID] = in.maxStepIdx
+		ts.progressAt[childID] = now
+		return
+	}
+	lastProg := ts.progressAt[childID]
+	silentFor := now.Sub(lastProg)
+	subTitle := strings.TrimSpace(agentsvc.FirstNonEmptyString(sub.Title, sub.Role, itemSnapshot.Text))
+	if in.stallTimeout > 0 && silentFor >= in.stallTimeout {
+		nowMs := now.UnixMilli()
+		reason := agentsvc.FormatDetachedStallTimeoutReason(
+			agentsvc.BuildSessionStallState(in.stallKind, lastProg, now, lastProg.Add(in.stallTimeout), subTitle, in.act, in.actOK),
+			in.stallTimeout,
+		)
+		d.svc.EmitSchedulerEventWithID(ts.sessionID, agentsvc.NewEntityID("stall"), agentproto.SchedulerEventMeta{
+			Module:       "turn_stall",
+			EventKind:    "stall_timeout",
+			TargetTurnID: ts.turnID,
+			ReasonCode:   in.stallKind,
+			Title:        "Auto-stopped stalled background subagent",
+			Detail:       reason,
+			CreatedAtMs:  nowMs,
+		})
+		sub.Status = agentproto.SubagentStatusFailed
+		sub.CompletedAtMs = nowMs
+		if sub.Result == "" {
+			sub.Result = reason
+		}
+		d.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, itemSnapshot.StartedAtMs, sub)
+		res.itemChanged = true
+		res.indexDirty = true
+		return
+	}
+	if in.warnAfter > 0 && silentFor >= in.warnAfter {
+		var timeoutAt time.Time
+		if in.stallTimeout > 0 {
+			timeoutAt = lastProg.Add(in.stallTimeout)
+		}
+		cand := agentsvc.BuildSessionStallState(in.stallKind, lastProg, now, timeoutAt, subTitle, in.act, in.actOK)
+		res.stallState = agentsvc.PickEarlierSessionStall(res.stallState, cand)
+		if sinceMs := lastProg.UnixMilli(); sinceMs > 0 && (res.stallSinceMs == 0 || sinceMs < res.stallSinceMs) {
+			res.stallSinceMs = sinceMs
+		}
+	}
 }
 
 type agyActiveSubagentUpdateArgs struct {
 	itemSnapshot  agentproto.TurnItem
 	prevStalledMs int64
+	prevStall     *agentproto.SessionStallState
 	now           time.Time
 	allWaiting    bool
 	itemChanged   bool
 	indexDirty    bool
+	stallSinceMs  int64
+	stallState    *agentproto.SessionStallState
 }
 
 func (d *Driver) emitActiveAntigravitySubagentUpdate(
@@ -161,18 +321,29 @@ func (d *Driver) emitActiveAntigravitySubagentUpdate(
 ) (bool, time.Duration) {
 	wantInterval := ts.interval
 	nowMs := args.now.UnixMilli()
-	nextStalledMs := int64(0)
+	nextStalledMs := args.stallSinceMs
+	nextStall := args.stallState
 	if args.allWaiting {
 		if args.prevStalledMs > 0 {
 			nextStalledMs = args.prevStalledMs
 		} else {
 			nextStalledMs = nowMs
 		}
+		nextStall = nil
 		if backoff := agyDetachedSubagentBackoffInterval; backoff > ts.interval {
 			wantInterval = backoff
 		}
+	} else if nextStalledMs > 0 {
+		if backoff := agyDetachedSubagentBackoffInterval; backoff > ts.interval {
+			wantInterval = backoff
+		}
+		if nextStall != nil && nextStall.TimeoutAtMs > 0 {
+			if rem := time.Duration(nextStall.TimeoutAtMs-nowMs) * time.Millisecond; rem > 0 && rem < wantInterval {
+				wantInterval = max(rem, 10*time.Millisecond)
+			}
+		}
 	}
-	stallChanged := nextStalledMs != args.prevStalledMs
+	stallChanged := nextStalledMs != args.prevStalledMs || !agentsvc.EqualSessionStallState(nextStall, args.prevStall)
 	if !args.itemChanged && !stallChanged {
 		return true, wantInterval
 	}
@@ -190,6 +361,7 @@ func (d *Driver) emitActiveAntigravitySubagentUpdate(
 	}
 	ref.item = agentsvc.CloneTurnItem(args.itemSnapshot)
 	ref.stalledSinceMs = nextStalledMs
+	ref.stallState = agentproto.CloneSessionStallState(nextStall)
 	if args.itemChanged {
 		ref.lastOutputAt = args.now
 	}
@@ -255,7 +427,7 @@ func (d *Driver) settleAntigravityDetachedSubagent(
 		curTS := d.agy.rt.activeTurns[ts.threadID]
 		if curTS != nil && curTS.isOutOfTurn {
 			activeOutOfTurn = curTS
-		} else if curTS == nil && !ref.isDaemon && ts.sessionID != "" && agyOutOfTurnWakeupGrace > 0 {
+		} else if curTS == nil && !ref.isDaemon && ts.sessionID != "" && agyOutOfTurnWakeupGrace > 0 && itemSnapshot.Status != agentproto.SubagentStatusInterrupted {
 			if d.agy.rt.loadedSessions == nil {
 				d.agy.rt.loadedSessions = make(map[string]agyLoadedSessionMeta)
 			}

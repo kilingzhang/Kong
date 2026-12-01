@@ -2,6 +2,7 @@ package agentproto
 
 import (
 	"errors"
+	"kong/internal/kongproto"
 	"slices"
 	"strings"
 )
@@ -157,23 +158,24 @@ const (
 
 // CreateSessionOptions configures creation of a Schema v2 multi-engine session.
 type CreateSessionOptions struct {
-	ProjectID       string
-	Title           string
-	TitleAuto       bool
-	Model           string
-	ReasoningEffort string
-	ServiceTier     string
-	ContextWindow   string
-	AlwaysThinking  *bool
-	Ultracode       bool
-	RuntimeMode     string
-	Engine          string
-	UserSelection   *ExecutionProfile
-	Lineage         *SessionLineage
-	Role            string
-	WorktreeLeaseID string
-	WorktreePath    string
-	ScheduledTaskID string
+	DeviceRequirements *kongproto.DeviceRequirements
+	ProjectID          string
+	Title              string
+	TitleAuto          bool
+	Model              string
+	ReasoningEffort    string
+	ServiceTier        string
+	ContextWindow      string
+	AlwaysThinking     *bool
+	Ultracode          bool
+	RuntimeMode        string
+	Engine             string
+	UserSelection      *ExecutionProfile
+	Lineage            *SessionLineage
+	Role               string
+	WorktreeLeaseID    string
+	WorktreePath       string
+	ScheduledTaskID    string
 }
 
 // ErrRequestNotFound indicates a referenced pending interactive request no longer exists.

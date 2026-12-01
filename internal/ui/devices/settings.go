@@ -514,6 +514,8 @@ func (d *Controller) RenderDevicesSettings(c *ui.Context, p kit.Palette, card ui
 
 	text := func(key string) string { return locales.Catalog.Format(d.host.EffectiveLocale(c), "server"+key, nil) }
 	d.renderDevicesPrimaryNodeCard(c, p, card, tx, m, text)
+	d.renderDeviceProxyCard(c, p, card, tx, m)
+	d.renderDeviceAttributes(c, p, card, tx, m)
 	if !m.isLocalUnix {
 		kit.SettingsFootnote(c, p, tx.SettingsRemoteServerLifecycleHint(m.heading))
 	}

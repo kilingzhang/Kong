@@ -312,15 +312,19 @@ func (s *Controller) renderWebhookEditorFields(c *ui.Context, p kit.Palette, tx 
 				readOnly := addr
 				kit.SettingsTextField(c, "sched-ed-wh-url", &readOnly, tx.SchedTaskWebhookURL(), "", 0).
 					Grow(1).MinWidth(0).Disabled(true)
-				copied := time.Now().Before(d.WebhookCopiedEnd)
+				now := time.Now()
+				copied := now.Before(d.WebhookCopiedEnd)
 				copyLabel := tx.SchedTaskWebhookCopyAction()
 				if copied {
 					copyLabel = tx.SchedTaskWebhookCopiedAction()
+					c.After(d.WebhookCopiedEnd.Sub(now))
 				}
 				services := c.Services()
 				kit.SettingsButton(c, "sched-ed-wh-copy", p, copyLabel).OnClick(func() {
 					services.WriteClipboard(addr)
 					d.WebhookCopiedEnd = time.Now().Add(2 * time.Second)
+					s.host.QueueToast("success", tx.ServerCopied(), "")
+					c.Invalidate()
 				})
 				if d.EditingID != "" {
 					kit.SettingsButton(c, "sched-ed-wh-rotate", p, tx.SchedTaskWebhookRotateAction()).
@@ -456,24 +460,31 @@ func (s *Controller) submitScheduledTaskEditor(tx locales.Messages) {
 	st := &s.SchedTasks
 	d := &st.EditorUI.Draft
 	st.EditorUI.EditorErr = ""
+	fail := func(msg string) {
+		st.EditorUI.EditorErr = msg
+		st.EditorUI.EditorScroll.Y = 0
+		s.host.InvalidateAllWindows()
+	}
 
 	title := strings.TrimSpace(d.Title)
 	if title == "" {
-		st.EditorUI.EditorErr = tx.SchedTaskErrTitleRequired()
+		fail(tx.SchedTaskErrTitleRequired())
 		return
 	}
 	prompt := strings.TrimSpace(d.Prompt)
 	if prompt == "" {
-		st.EditorUI.EditorErr = tx.SchedTaskErrPromptRequired()
+		fail(tx.SchedTaskErrPromptRequired())
 		return
 	}
 	if strings.TrimSpace(d.ProjectID) == "" {
-		st.EditorUI.EditorErr = tx.SchedTaskErrProjectRequired()
+		fail(tx.SchedTaskErrProjectRequired())
 		return
 	}
 
 	ws, ok := s.buildScheduledTaskWorkspaceStrategy(tx, d)
 	if !ok {
+		st.EditorUI.EditorScroll.Y = 0
+		s.host.InvalidateAllWindows()
 		return
 	}
 
@@ -482,7 +493,7 @@ func (s *Controller) submitScheduledTaskEditor(tx locales.Messages) {
 	case agentproto.ScheduleTypeFixedTime:
 		h, minute, ok := agentproto.ParseTimeOfDay(d.TimeOfDay)
 		if !ok {
-			st.EditorUI.EditorErr = tx.SchedTaskErrTimeInvalid()
+			fail(tx.SchedTaskErrTimeInvalid())
 			return
 		}
 		var days []int
@@ -512,7 +523,7 @@ func (s *Controller) submitScheduledTaskEditor(tx locales.Messages) {
 			}
 		}
 		if err != nil {
-			st.EditorUI.EditorErr = tx.SchedTaskErrOnceInvalid()
+			fail(tx.SchedTaskErrOnceInvalid())
 			return
 		}
 		runAtISO := agentproto.FormatScheduledISO(runAt)
@@ -529,7 +540,7 @@ func (s *Controller) submitScheduledTaskEditor(tx locales.Messages) {
 	case agentproto.ScheduleTypeInterval:
 		mins, err := strconv.ParseFloat(strings.TrimSpace(d.IntervalMinutes), 64)
 		if err != nil || math.IsNaN(mins) || mins < 1 {
-			st.EditorUI.EditorErr = tx.SchedTaskErrIntervalInvalid()
+			fail(tx.SchedTaskErrIntervalInvalid())
 			return
 		}
 		sched = agentproto.ScheduledTaskUpsertSchedule{
@@ -545,7 +556,7 @@ func (s *Controller) submitScheduledTaskEditor(tx locales.Messages) {
 		if sv := strings.TrimSpace(d.MaxAgeMinutes); sv != "" {
 			v, err := strconv.Atoi(sv)
 			if err != nil || v < 1 || v > agentproto.MaxWebhookDeliveryAgeMinutes {
-				st.EditorUI.EditorErr = tx.SchedTaskErrMaxAgeInvalid()
+				fail(tx.SchedTaskErrMaxAgeInvalid())
 				return
 			}
 			sched.MaxDeliveryAgeMinutes = &v
@@ -566,7 +577,7 @@ func (s *Controller) submitScheduledTaskEditor(tx locales.Messages) {
 		if sv := strings.TrimSpace(d.CoalesceWindow); sv != "" {
 			v, err := strconv.Atoi(sv)
 			if err != nil || v < agentproto.MinWebhookCoalesceWindowSeconds || v > agentproto.MaxWebhookCoalesceWindowSeconds {
-				st.EditorUI.EditorErr = tx.SchedTaskErrCoalesceWinInvalid()
+				fail(tx.SchedTaskErrCoalesceWinInvalid())
 				return
 			}
 			win = v
@@ -629,23 +640,25 @@ func (s *Controller) saveScheduledTaskUpsert(title, prompt string, ws agentproto
 	st := &s.SchedTasks
 	d := &st.EditorUI.Draft
 	input := agentproto.ScheduledTaskUpsertInput{
-		ID:                d.EditingID,
-		RequireExisting:   d.EditingID != "",
-		Title:             title,
-		Prompt:            prompt,
-		Enabled:           d.Enabled,
-		Schedule:          sched,
-		ProjectID:         d.ProjectID,
-		SessionID:         d.SessionID,
-		UnbindSession:     d.SessionID == "" && d.SavedSessionID != "",
-		ThreadMode:        d.ThreadMode,
-		WorkspaceStrategy: ws,
-		Engine:            d.Engine,
-		Model:             d.Model,
-		ReasoningEffort:   d.Effort,
-		ServiceTier:       d.ServiceTier,
-		RuntimeMode:       d.RuntimeMode,
-		CreationSource:    "desktop",
+		UseDefaultDevice:   d.EditingID != "" && d.DevicePlacement.Requirements == nil,
+		DeviceRequirements: agentproto.CloneDeviceRequirements(d.DevicePlacement.Requirements),
+		ID:                 d.EditingID,
+		RequireExisting:    d.EditingID != "",
+		Title:              title,
+		Prompt:             prompt,
+		Enabled:            d.Enabled,
+		Schedule:           sched,
+		ProjectID:          d.ProjectID,
+		SessionID:          d.SessionID,
+		UnbindSession:      d.SessionID == "" && d.SavedSessionID != "",
+		ThreadMode:         d.ThreadMode,
+		WorkspaceStrategy:  ws,
+		Engine:             d.Engine,
+		Model:              d.Model,
+		ReasoningEffort:    d.Effort,
+		ServiceTier:        d.ServiceTier,
+		RuntimeMode:        d.RuntimeMode,
+		CreationSource:     "desktop",
 	}
 	if !s.host.PlatformDesktop() {
 		input.CreationSource = "mobile"

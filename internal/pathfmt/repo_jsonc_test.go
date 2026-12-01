@@ -47,3 +47,27 @@ func TestMainCheckoutRootWorktree(t *testing.T) {
 		t.Fatal("CanonicalHomePath returned empty")
 	}
 }
+
+func TestMainCheckoutRootWorktreePreservesUnicodeWhitespace(t *testing.T) {
+	tmp := t.TempDir()
+	mainRoot := filepath.Join(tmp, "repo\u00a0name")
+	gitCommon := filepath.Join(mainRoot, ".git")
+	worktreeMeta := filepath.Join(gitCommon, "worktrees", "wt\u3000")
+	if err := os.MkdirAll(worktreeMeta, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wtRoot := filepath.Join(tmp, "wt-unicode")
+	if err := os.MkdirAll(wtRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktreeMeta, "commondir"), []byte("../..\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+worktreeMeta+"\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := MainCheckoutRoot(wtRoot); got != mainRoot {
+		t.Fatalf("MainCheckoutRoot(unicode worktree) = %q, want %q", got, mainRoot)
+	}
+}

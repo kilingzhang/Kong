@@ -483,6 +483,7 @@ func (h *gitPanelHost) SendReviewCommentsToAgent(c *ui.Context, blockID, formatt
 		}
 	}
 	if targetChat == nil {
+		h.a.shell().QueueToast("error", h.a.msg().GitReviewSendToAgent(), h.a.msg().WireInspectorEmptyNoThread())
 		return false
 	}
 	pv := h.a.chatCtrl().State.EnsurePaneView(targetChat.ID)

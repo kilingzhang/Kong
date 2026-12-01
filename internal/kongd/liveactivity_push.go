@@ -357,7 +357,7 @@ func (p *liveActivityPusher) Register(in kongrpc.LiveActivityRegisterInput) erro
 	p.mu.Unlock()
 
 	if !hasSnap && p.server.agent != nil {
-		p.NotifyIndex(p.server.agent.Index())
+		p.NotifyIndex(p.server.agent.ActiveIndex())
 	} else {
 		p.scheduleLockedCheck(false)
 	}
@@ -447,14 +447,21 @@ func (p *liveActivityPusher) NotifyIndex(snap agentproto.IndexSnapshot) {
 		return
 	}
 	p.mu.Lock()
-	p.lastSnap = snap
-	p.hasSnap = true
+	accepted := p.rememberIndexLocked(snap)
 	noDevices := len(p.devices) == 0 || p.closed
 	p.mu.Unlock()
-	if noDevices {
-		return
+	if accepted && !noDevices {
+		p.scheduleLockedCheck(false)
 	}
-	p.scheduleLockedCheck(false)
+}
+
+func (p *liveActivityPusher) rememberIndexLocked(snap agentproto.IndexSnapshot) bool {
+	if snap.Revision > 0 && snap.Revision < p.lastSnap.Revision {
+		return false
+	}
+	p.lastSnap = agentproto.IndexSnapshot{Revision: snap.Revision, Projects: snap.Projects, Sessions: snap.Sessions}
+	p.hasSnap = true
+	return true
 }
 
 // NotifySessionEvent reacts only to high-level lifecycle transitions (never
@@ -479,10 +486,9 @@ func (p *liveActivityPusher) NotifySessionEvent(ev agentproto.SessionEvent) {
 		return
 	}
 	if p.server.agent != nil {
-		snap := p.server.agent.Index()
+		snap := p.server.agent.ActiveIndex()
 		p.mu.Lock()
-		p.lastSnap = snap
-		p.hasSnap = true
+		p.rememberIndexLocked(snap)
 		p.mu.Unlock()
 	}
 	p.scheduleLockedCheck(immediate)

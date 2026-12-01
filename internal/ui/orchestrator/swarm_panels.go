@@ -275,6 +275,9 @@ func (ctrl *Controller) renderSwarmMessageLog(c *ui.Context, args swarmBoardPane
 						}
 					})
 				}
+				if st.PendingJumpSeq > 0 {
+					st.PendingJumpSeq = 0
+				}
 				if vb.HasMore {
 					moreBtn := kit.SettingsButton(c, "swarm-load-more-"+blockID, p, tx.SwarmBoardLoadMore())
 					moreBtn.OnClick(func() {
@@ -293,6 +296,7 @@ func (ctrl *Controller) renderSwarmMessageLog(c *ui.Context, args swarmBoardPane
 				ui.Text(c, tx.SwarmBoardJumpLatest()).FontSize(11).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 			})
 			jp.OnClick(func() {
+				st.PendingJumpSeq = 0
 				st.PinnedBottom = true
 				st.HighlightSeq = 0
 				st.Scroll.Y = math.MaxFloat32

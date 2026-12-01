@@ -32,13 +32,14 @@ func (v Semver) AtLeast(major, minor, patch int) bool {
 
 // CodexProtocolProfile controls protocol version gating for a connected app-server process.
 type CodexProtocolProfile struct {
-	Version                  Semver
-	Mode                     string
-	UseThreadRevert          bool
-	UsePaginatedHydration    bool
-	AcceptLegacyApprovals    bool
-	AcceptLegacyNotifs       bool
-	SupportsPromptSuggestion bool
+	Version                           Semver
+	Mode                              string
+	UseThreadRevert                   bool
+	UsePaginatedHydration             bool
+	AcceptLegacyApprovals             bool
+	AcceptLegacyNotifs                bool
+	SupportsPromptSuggestion          bool
+	PreservesDevInstrAcrossCompaction bool
 }
 
 // ParseCodexServerVersion extracts a semver from the initialize userAgent

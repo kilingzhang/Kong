@@ -46,7 +46,6 @@ func renderAntigravityAuthCredentialFields(
 					Disabled(busy || !hasControlBackend || strings.TrimSpace(form.APIKeyDraft) == "")
 				saveKeyBtn.OnClick(func() {
 					key := strings.TrimSpace(form.APIKeyDraft)
-					form.APIKeyDraft = ""
 					runTargetAgy("provider.auth.configure", map[string]any{
 						"driver": agentproto.EngineAntigravity,
 						"config": agentproto.AntigravityAuthConfig{
@@ -130,6 +129,7 @@ type antigravityAccountActionProps struct {
 	busy              bool
 	hasControlBackend bool
 	runTargetAgy      func(method string, payload any, timeout time.Duration, invalidate bool)
+	onCopied          func()
 }
 
 func antigravityAccountStatusDisplay(tx locales.Messages, p kit.Palette, st agentproto.AntigravityStatus) (string, ui.Color, bool) {
@@ -164,7 +164,12 @@ func renderAntigravityAccountStatusActions(c *ui.Context, p kit.Palette, tx loca
 				kit.SettingsPrimaryButton(c, "agy-acct-open-url", p, tx.AgyBannerOpenLinkAction()).
 					OnClick(func() { services.OpenURL(props.authURL) })
 				kit.SettingsButton(c, "agy-acct-copy-url", p, tx.AgyBannerCopyLinkAction()).
-					OnClick(func() { services.WriteClipboard(props.authURL) })
+					OnClick(func() {
+						services.WriteClipboard(props.authURL)
+						if props.onCopied != nil {
+							props.onCopied()
+						}
+					})
 			}
 			kit.SettingsButton(c, "agy-acct-cancel-login", p, tx.CodexBinCancelAction()).
 				OnClick(func() {
@@ -290,6 +295,7 @@ func (s *Controller) antigravityAccountSettingsSection(c *ui.Context, p kit.Pale
 			renderAntigravityAccountStatusActions(c, p, tx, antigravityAccountActionProps{
 				st: st, authURL: authURL, waiting: waiting, needsKey: needsKey,
 				busy: busy, hasControlBackend: hasControlBackend, runTargetAgy: runTargetAgy,
+				onCopied: func() { s.host.QueueToast("success", tx.ServerCopied(), "") },
 			})
 		})
 

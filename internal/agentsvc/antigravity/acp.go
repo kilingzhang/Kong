@@ -116,6 +116,7 @@ type agyInitResult struct {
 				ACP   any `json:"acp"`
 			} `json:"mcp,omitempty"`
 		} `json:"session,omitempty"`
+		Meta map[string]any `json:"_meta,omitempty"`
 	} `json:"capabilities,omitempty"`
 	AgentInfo struct {
 		Name    string `json:"name"`
@@ -375,7 +376,7 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 	initCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	clientInfo := antigravityClientInfoForRuntime(c.runtimeVersion, opts.ClientVersion)
+	clientInfo := antigravityClientInfo(opts.ClientVersion)
 	readTextFile := opts.ClientFileReads && normalizeAntigravityVersionString(c.runtimeVersion) != "1.4.5"
 	elicitationCap := map[string]any{
 		"form": map[string]any{},
@@ -415,6 +416,11 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 	if initRes.Info != nil && initRes.AgentInfo.Name == "" {
 		c.initRes.AgentInfo.Name = initRes.Info.Name
 		c.initRes.AgentInfo.Version = initRes.Info.Version
+	}
+	if initRes.Capabilities != nil {
+		if len(initRes.Capabilities.Meta) > 0 && len(c.initRes.AgentCapabilities.Meta) == 0 {
+			c.initRes.AgentCapabilities.Meta = initRes.Capabilities.Meta
+		}
 	}
 	if initRes.Capabilities != nil && initRes.Capabilities.Session != nil {
 		sessCap := initRes.Capabilities.Session
@@ -457,6 +463,10 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 		c.runtimeVersion = v
 	} else if pipes.ServerVersion != "" {
 		c.runtimeVersion = pipes.ServerVersion
+	}
+	if err := validateAntigravityRuntimeVersion(c.runtimeVersion); err != nil {
+		_ = c.Close()
+		return nil, err
 	}
 	return c, nil
 }
@@ -515,17 +525,29 @@ func antigravityClientInfo(clientVer string) map[string]any {
 	}
 }
 
-// antigravityClientInfoForRuntime matches T3 Code AntigravityAcpSupport.antigravityClientInfo:
-// releases before 1.5.1 offer non-Gemini models only to allowlisted clients such as Zed.
-func antigravityClientInfoForRuntime(runtimeVer, clientVer string) map[string]any {
+// validateAntigravityRuntimeVersion rejects runtimes below 1.5.1 (including 1.5.0),
+// which only serve allowlisted editors and must not be bypassed by impersonating another client.
+func validateAntigravityRuntimeVersion(runtimeVer string) error {
 	norm := normalizeAntigravityVersionString(runtimeVer)
-	if sv, ok := agentproto.ParseSemverToken(norm); ok && sv.AtLeast(1, 5, 1) {
-		return antigravityClientInfo(clientVer)
+	if norm == "" {
+		return nil
 	}
-	return map[string]any{
-		"name":    "zed",
-		"version": "0.0.0",
+	sv, ok := agentproto.ParseSemverToken(norm)
+	if !ok || !sv.Known {
+		return nil
 	}
+	if !sv.AtLeast(1, 5, 1) {
+		return antigravityIncompatibleVersionError(sv.Raw)
+	}
+	return nil
+}
+
+func antigravityIncompatibleVersionError(version string) error {
+	v := strings.TrimSpace(version)
+	if v == "" {
+		v = "1.5.0"
+	}
+	return fmt.Errorf("Antigravity %s only serves allowlisted editors, not Kong. Update Antigravity CLI to 1.5.1 or newer, then retry.", v)
 }
 
 func writeAntigravityBrowserCaptureScript(tmpDir string) (string, error) {

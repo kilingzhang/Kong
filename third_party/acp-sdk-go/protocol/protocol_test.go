@@ -217,3 +217,131 @@ func TestBackendsUsageBlocksAndInteractions(t *testing.T) {
 		t.Fatalf("elicitation resp = %+v", resp)
 	}
 }
+
+func TestElicitationSchemaCoercionAndCompanionOther(t *testing.T) {
+	schema := json.RawMessage(`{
+		"type": "object",
+		"required": ["mode"],
+		"properties": {
+			"mode": {
+				"title": "Mode",
+				"oneOf": [
+					{"const": "", "title": ""},
+					{"const": "fast", "title": "Fast"}
+				]
+			},
+			"framework": {
+				"title": "Framework",
+				"enum": ["react", "vue"]
+			},
+			"framework_other": {
+				"type": "string",
+				"title": "Other framework"
+			},
+			"note": {
+				"type": "string",
+				"minLength": 1
+			},
+			"confirm": {
+				"type": "boolean"
+			},
+			"retries": {
+				"type": "integer"
+			},
+			"ratio": {
+				"type": "number"
+			}
+		}
+	}`)
+	qs := BuildElicitationQuestions("elic-1", "Fill form", schema)
+	if len(qs) != 6 {
+		t.Fatalf("expected companion framework_other folded into framework (6 questions), got %d: %+v", len(qs), qs)
+	}
+	byID := make(map[string]ElicitationQuestion, len(qs))
+	for _, q := range qs {
+		byID[q.ID] = q
+	}
+	if modeQ := byID["mode"]; len(modeQ.Options) != 2 || modeQ.Options[0]["value"] != "" || modeQ.Options[0]["label"] != `""` {
+		t.Fatalf("empty const/title option = %+v", modeQ.Options)
+	}
+	if fwQ := byID["framework"]; !fwQ.AllowOther {
+		t.Fatalf("expected framework AllowOther=true, got %+v", fwQ)
+	}
+
+	resp := BuildElicitationResponseWithSchema("accept", map[string][]string{
+		"mode":      {""},
+		"framework": {"svelte"},
+		"note":      {"   "},
+		"confirm":   {"true"},
+		"retries":   {"3"},
+		"ratio":     {""},
+	}, schema)
+	content := resp["content"].(map[string]any)
+	if content["mode"] != "" {
+		t.Fatalf("mode = %#v, want empty string", content["mode"])
+	}
+	if _, exists := content["framework"]; exists {
+		t.Fatalf("expected custom answer routed to framework_other without framework, got %+v", content)
+	}
+	if content["framework_other"] != "svelte" {
+		t.Fatalf("framework_other = %#v", content["framework_other"])
+	}
+	if _, exists := content["note"]; exists {
+		t.Fatalf("blank optional minLength string should be omitted, got %+v", content)
+	}
+	if content["confirm"] != true {
+		t.Fatalf("confirm = %#v, want bool true", content["confirm"])
+	}
+	if content["retries"] != int64(3) {
+		t.Fatalf("retries = %#v, want int64(3)", content["retries"])
+	}
+	if _, exists := content["ratio"]; exists {
+		t.Fatalf("blank optional number should be omitted, got %+v", content)
+	}
+}
+
+func TestToolContentAndEmptyConfigOptionChoice(t *testing.T) {
+	ev, err := DecodeSessionNotification(SessionNotification{
+		SessionID: "sess-1",
+		Update: json.RawMessage(`{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId": "tc-9",
+			"status": "completed",
+			"rawInput": {"command": ["go", "test", "./..."]},
+			"content": [
+				{"type": "content", "content": {"type": "text", "text": "PASS"}}
+			]
+		}`),
+	})
+	if err != nil {
+		t.Fatalf("DecodeSessionNotification: %v", err)
+	}
+	tc := ev.(ToolCallUpdate)
+	if cmd, _ := ParseToolRawInput(tc.RawInput); cmd != "go test ./..." {
+		t.Fatalf("ParseToolRawInput array command = %q", cmd)
+	}
+	if text := ExtractToolContentText(tc.Content); text != "PASS" {
+		t.Fatalf("ExtractToolContentText = %q, want PASS", text)
+	}
+	if out, _, _ := ParseToolRawOutput(tc.Content); out != "PASS" {
+		t.Fatalf("ParseToolRawOutput wrapped content = %q, want PASS", out)
+	}
+
+	opt := ConfigOption{
+		ID:       "thought_level",
+		Category: "thought_level",
+		Options:  json.RawMessage(`[{"value":"","name":"Default"},{"value":"high","name":"High"}]`),
+	}
+	choices := opt.Choices()
+	if len(choices) != 2 || choices[0].Value != "" || choices[0].Name != "Default" {
+		t.Fatalf("Choices() = %+v", choices)
+	}
+	models := ExtractModels(SessionResult{ConfigOptions: []ConfigOption{{
+		ID:       "model",
+		Category: "model",
+		Options:  json.RawMessage(`[{"value":"","name":"Default"},{"value":"m1","name":"Model 1"}]`),
+	}}})
+	if len(models) != 1 || models[0].ID != "m1" {
+		t.Fatalf("ExtractModels should skip empty model id, got %+v", models)
+	}
+}

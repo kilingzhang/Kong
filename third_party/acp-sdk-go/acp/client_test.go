@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kilingzhang/acp-sdk-go/protocol"
 	"github.com/kilingzhang/acp-sdk-go/transport"
@@ -176,5 +178,41 @@ func TestClientHandshakeMethodsSubscribeAndDrain(t *testing.T) {
 	defer mu.Unlock()
 	if len(seenMethods) < 7 {
 		t.Fatalf("expected recorded RPC calls, got %v", seenMethods)
+	}
+}
+
+func TestClientPrefersProcessExitStderrOverBrokenPipe(t *testing.T) {
+	factory := func(_ context.Context, _ transport.SpawnSpec) (transport.StdioPipes, error) {
+		serverIn, clientOut := io.Pipe()
+		clientIn, serverOut := io.Pipe()
+		_ = serverIn.Close()
+		_ = serverOut.Close()
+		return transport.StdioPipes{
+			PID:    99,
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("fatal: auth token expired")),
+			Wait:   func() error { return errors.New("exit status 1") },
+			Kill:   func() error { return nil },
+		}, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := StartClient(ctx, ClientOptions{
+		Spec:    transport.SpawnSpec{Backend: "kimi"},
+		Factory: factory,
+	})
+	if err == nil {
+		t.Fatal("expected StartClient to fail when child exits immediately")
+	}
+	if !strings.Contains(err.Error(), "auth token expired") {
+		t.Fatalf("expected stderr diagnostic in error, got: %v", err)
+	}
+
+	buf := newStderrBuffer(10)
+	_, _ = buf.Write([]byte("prefix你好世界"))
+	if got := buf.String(); !utf8.ValidString(got) {
+		t.Fatalf("stderrBuffer truncated mid-rune: %q", got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"sort"
 	"strings"
 )
@@ -68,6 +69,7 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 		ProjectID       string `json:"project_id"`
 		IncludeArchived bool   `json:"include_archived"`
 		Lineage         string `json:"lineage"`
+		LinkedTo        string `json:"linked_to"`
 		Limit           int    `json:"limit"`
 	}
 	if len(rawArgs) > 0 {
@@ -87,6 +89,10 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 	if lineage == "" {
 		lineage = "all"
 	}
+	linkedAnchor := strings.TrimSpace(in.LinkedTo)
+	if strings.EqualFold(linkedAnchor, "self") {
+		linkedAnchor = strings.TrimSpace(callerSessionID)
+	}
 	limit := in.Limit
 	if limit <= 0 {
 		limit = 20
@@ -96,9 +102,16 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 	}
 
 	snap := s.Index()
+	var linkedSet map[string]bool
+	if linkedAnchor != "" {
+		linkedSet = sessionsLinkedFamily(snap.Sessions, linkedAnchor)
+	}
 	filtered := make([]agentproto.Session, 0, len(snap.Sessions))
 	for _, sess := range snap.Sessions {
 		if sess.IsHiddenChild() {
+			continue
+		}
+		if linkedSet != nil && !linkedSet[sess.ID] {
 			continue
 		}
 		if projectFilter != "" && sess.ProjectID != projectFilter {
@@ -153,20 +166,27 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 	})
 }
 
-// HandleSessionReadMCP implements `session_read` / `kong session read`, supporting summary, messages, and activity views.
+// HandleSessionReadMCP implements `session_read` / `kong session read`, supporting summary, messages, activity, and export views.
 func (s *Service) HandleSessionReadMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
-	var req ThreadReadRequest
+	var in struct {
+		ThreadReadRequest
+		Format string `json:"format"`
+	}
 	if len(rawArgs) > 0 {
-		if err := json.Unmarshal(rawArgs, &req); err != nil {
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
 			return nil, fmt.Errorf("invalid session_read arguments: %w", err)
 		}
 	}
+	req := in.ThreadReadRequest
 	caller, targetID, err := s.resolveCallerAndTarget(callerSessionID, req.ThreadID)
 	if err != nil {
 		return nil, err
 	}
 	if caller != nil && strings.TrimSpace(caller.Lineage.ParentSessionID) != "" && !s.canSessionReadThread(*caller, targetID) {
 		return nil, fmt.Errorf("%w (%s)", ErrThreadReadDenied, targetID)
+	}
+	if strings.EqualFold(strings.TrimSpace(req.View), "export") {
+		return s.ExportSessionTranscript(ctx, targetID, in.Format)
 	}
 	if strings.EqualFold(strings.TrimSpace(req.View), "summary") {
 		target, proj, ok := s.store.FindSessionAny(targetID)
@@ -189,6 +209,7 @@ func (s *Service) HandleSessionReadMCP(ctx context.Context, callerSessionID stri
 			"branch":            target.Branch,
 			"archived":          target.ArchivedAt != nil || target.Status == "archived",
 			"message_count":     target.MessageCount,
+			"token_usage":       s.TokenUsageForSession(target.ID),
 			"parent_session_id": target.Lineage.ParentSessionID,
 			"forked_from_id":    target.Lineage.ForkedFromID,
 			"updated_at_ms":     target.UpdatedAt,
@@ -311,22 +332,27 @@ func extractSearchSnippet(text string, matchByteIdx, queryLen int) string {
 }
 
 type sessionStartMCPInput struct {
-	Prompt          string `json:"prompt"`
-	Title           string `json:"title"`
-	ProjectID       string `json:"project_id"`
-	Context         string `json:"context"` // "fresh" | "fork"
-	SourceSessionID string `json:"source_session_id"`
-	Background      string `json:"background"`
-	Model           string `json:"model"`
-	ReasoningEffort string `json:"reasoning_effort"`
-	RuntimeMode     string `json:"runtime_mode"`
-	UseWorktree     bool   `json:"use_worktree"`
-	SourceBranch    string `json:"source_branch"`
-	BranchName      string `json:"branch_name"`
-	ServerID        string `json:"server_id"`
-	Proposal        bool   `json:"proposal"`
-	TLDR            string `json:"tldr"`
-	ProposalID      string `json:"proposal_id"`
+	Prompt             string                        `json:"prompt"`
+	Title              string                        `json:"title"`
+	ProjectID          string                        `json:"project_id"`
+	Context            string                        `json:"context"` // "fresh" | "fork"
+	SourceSessionID    string                        `json:"source_session_id"`
+	Background         string                        `json:"background"`
+	Model              string                        `json:"model"`
+	ReasoningEffort    string                        `json:"reasoning_effort"`
+	RuntimeMode        string                        `json:"runtime_mode"`
+	UseWorktree        bool                          `json:"use_worktree"`
+	SourceBranch       string                        `json:"source_branch"`
+	BranchName         string                        `json:"branch_name"`
+	ServerID           string                        `json:"server_id"`
+	DeviceRequirements *kongproto.DeviceRequirements `json:"device_requirements"`
+	WakeWhenDone       bool                          `json:"wake_when_done"`
+	Proposal           bool                          `json:"proposal"`
+	Offer              bool                          `json:"offer"`
+	TLDR               string                        `json:"tldr"`
+	ProposalID         string                        `json:"proposal_id"`
+	Dismiss            bool                          `json:"dismiss"`
+	DismissReason      string                        `json:"dismiss_reason"`
 }
 
 // HandleSessionStartMCP implements `session_start` / `kong session start`.
@@ -336,7 +362,18 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 		return nil, fmt.Errorf("invalid session_start arguments: %w", err)
 	}
 	if pid := strings.TrimSpace(in.ProposalID); pid != "" {
-		meta, created, err := s.StartSessionProposal(ctx, pid)
+		if in.Dismiss {
+			meta, err := s.DismissSessionProposalWithReason(pid, in.DismissReason)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(map[string]any{
+				"proposal_id":    meta.ProposalID,
+				"status":         meta.Status,
+				"dismiss_reason": meta.DismissReason,
+			})
+		}
+		meta, created, err := s.StartSessionProposalWithPrompt(ctx, pid, in.Prompt)
 		if err != nil {
 			return nil, err
 		}
@@ -346,10 +383,14 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 			"session_id":  created.ID,
 			"title":       created.Title,
 			"project_id":  created.ProjectID,
+			"server_id":   created.UserSelection.ServerID,
 		})
 	}
-	if strings.TrimSpace(in.Prompt) == "" {
+	if !in.Offer && strings.TrimSpace(in.Prompt) == "" {
 		return nil, errors.New("prompt is required")
+	}
+	if in.Offer && strings.TrimSpace(in.Title) == "" && strings.TrimSpace(in.Prompt) == "" {
+		return nil, errors.New("title is required when offer=true")
 	}
 
 	caller, _, err := s.resolveCallerAndTarget(callerSessionID, "self")
@@ -375,22 +416,25 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 		return nil, errors.New("project_id is required")
 	}
 
-	if in.Proposal {
+	if in.Proposal || in.Offer {
 		meta, err := s.CreateSessionProposal(callerSessionID, agentproto.SessionProposalMeta{
-			ProjectID:       projectID,
-			Title:           in.Title,
-			TLDR:            in.TLDR,
-			Prompt:          in.Prompt,
-			Context:         in.Context,
-			SourceSessionID: in.SourceSessionID,
-			Background:      in.Background,
-			Model:           in.Model,
-			ReasoningEffort: in.ReasoningEffort,
-			RuntimeMode:     in.RuntimeMode,
-			UseWorktree:     in.UseWorktree,
-			SourceBranch:    in.SourceBranch,
-			BranchName:      in.BranchName,
-			ServerID:        in.ServerID,
+			ProjectID:          projectID,
+			Title:              in.Title,
+			TLDR:               in.TLDR,
+			Prompt:             in.Prompt,
+			Context:            in.Context,
+			SourceSessionID:    in.SourceSessionID,
+			Background:         in.Background,
+			Model:              in.Model,
+			ReasoningEffort:    in.ReasoningEffort,
+			RuntimeMode:        in.RuntimeMode,
+			UseWorktree:        in.UseWorktree,
+			SourceBranch:       in.SourceBranch,
+			BranchName:         in.BranchName,
+			ServerID:           in.ServerID,
+			DeviceRequirements: in.DeviceRequirements,
+			WakeWhenDone:       in.WakeWhenDone,
+			Offer:              in.Offer,
 		})
 		if err != nil {
 			return nil, err
@@ -398,6 +442,7 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 		return json.Marshal(map[string]any{
 			"proposal_id": meta.ProposalID,
 			"status":      meta.Status,
+			"offer":       meta.Offer,
 			"title":       meta.Title,
 			"tldr":        meta.TLDR,
 			"project_id":  meta.ProjectID,
@@ -409,12 +454,13 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 		return nil, err
 	}
 	return json.Marshal(map[string]any{
-		"session_id":   created.ID,
-		"project_id":   created.ProjectID,
-		"title":        created.Title,
-		"status":       created.Status,
-		"runtime_mode": agentproto.NormalizeRuntimeMode(created.RuntimeMode),
-		"server_id":    created.UserSelection.ServerID,
+		"session_id":     created.ID,
+		"project_id":     created.ProjectID,
+		"title":          created.Title,
+		"status":         created.Status,
+		"runtime_mode":   agentproto.NormalizeRuntimeMode(created.RuntimeMode),
+		"server_id":      created.UserSelection.ServerID,
+		"wake_when_done": in.WakeWhenDone && strings.TrimSpace(callerSessionID) != "",
 	})
 }
 
@@ -465,6 +511,16 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 	if bg := strings.TrimSpace(in.Background); bg != "" {
 		promptText = fmt.Sprintf("Background:\n%s\n\nTask:\n%s", bg, promptText)
 	}
+	if promptText != "" && caller != nil && !agentproto.IsSystemEventPrompt(promptText) {
+		promptText = agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
+			Kind:            agentproto.TurnItemSourceSessionHandoff,
+			Status:          agentproto.SubagentStatusCompleted,
+			Title:           firstNonEmptyString(strings.TrimSpace(in.Title), caller.Title),
+			SourceSessionID: caller.ID,
+			Detail:          strings.TrimSpace(caller.Title),
+			Body:            promptText,
+		})
+	}
 
 	var sess agentproto.Session
 	var err error
@@ -488,12 +544,13 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 		}
 	} else {
 		createOpts := agentproto.CreateSessionOptions{
-			ProjectID:       projectID,
-			Title:           strings.TrimSpace(in.Title),
-			Engine:          engine,
-			Model:           model,
-			ReasoningEffort: effort,
-			RuntimeMode:     runtimeMode,
+			ProjectID:          projectID,
+			Title:              strings.TrimSpace(in.Title),
+			Engine:             engine,
+			Model:              model,
+			ReasoningEffort:    effort,
+			RuntimeMode:        runtimeMode,
+			DeviceRequirements: agentproto.CloneDeviceRequirements(in.DeviceRequirements),
 		}
 		if sid := strings.TrimSpace(in.ServerID); sid != "" {
 			createOpts.UserSelection = &agentproto.ExecutionProfile{
@@ -521,14 +578,20 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 			if lErr != nil {
 				return agentproto.Session{}, lErr
 			}
+			if in.WakeWhenDone && strings.TrimSpace(callerSessionID) != "" {
+				s.registerSessionWakeOnDone(launched.ID, callerSessionID, launched.Title)
+			}
 			return launched, nil
 		}
-		sess, _, err = s.CreateSessionWithOptions(createOpts)
+		sess, _, err = s.CreateSessionWithContext(ctx, createOpts)
 		if err != nil {
 			return agentproto.Session{}, err
 		}
 	}
 
+	if in.WakeWhenDone && strings.TrimSpace(callerSessionID) != "" {
+		s.registerSessionWakeOnDone(sess.ID, callerSessionID, sess.Title)
+	}
 	if promptText != "" {
 		_, _ = s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
 			SessionID:       sess.ID,
@@ -577,9 +640,20 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 		if strings.TrimSpace(in.Prompt) == "" {
 			return nil, errors.New("prompt is required when action is \"message\"")
 		}
+		sentPrompt := strings.TrimSpace(in.Prompt)
+		if caller != nil && caller.ID != targetID && !agentproto.IsSystemEventPrompt(sentPrompt) {
+			sentPrompt = agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
+				Kind:            agentproto.TurnItemSourceSessionMessage,
+				Status:          agentproto.SubagentStatusCompleted,
+				Title:           firstNonEmptyString(strings.TrimSpace(caller.Title), caller.ID),
+				SourceSessionID: caller.ID,
+				Detail:          strings.TrimSpace(caller.Title),
+				Body:            sentPrompt,
+			})
+		}
 		res, err := s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
 			SessionID: targetID,
-			Prompt:    strings.TrimSpace(in.Prompt),
+			Prompt:    sentPrompt,
 			Priority:  in.Priority,
 		})
 		if err != nil {
@@ -600,11 +674,13 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 // HandleSessionHandoffMCP implements `session_handoff` / `kong session handoff`.
 func (s *Service) HandleSessionHandoffMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
 	var in struct {
-		Title         string `json:"title"`
-		RemainingPlan string `json:"remaining_plan"`
-		Context       string `json:"context"` // "fork" (default) | "fresh"
-		UseWorktree   bool   `json:"use_worktree"`
-		ServerID      string `json:"server_id"`
+		Title              string                        `json:"title"`
+		RemainingPlan      string                        `json:"remaining_plan"`
+		Context            string                        `json:"context"` // "fork" (default) | "fresh"
+		UseWorktree        bool                          `json:"use_worktree"`
+		ServerID           string                        `json:"server_id"`
+		DeviceRequirements *kongproto.DeviceRequirements `json:"device_requirements"`
+		WakeWhenDone       bool                          `json:"wake_when_done"`
 	}
 	if err := json.Unmarshal(rawArgs, &in); err != nil {
 		return nil, fmt.Errorf("invalid session_handoff arguments: %w", err)
@@ -621,21 +697,25 @@ func (s *Service) HandleSessionHandoffMCP(ctx context.Context, callerSessionID s
 	}
 	prompt := fmt.Sprintf("Handoff from previous session:\n\n%s", strings.TrimSpace(in.RemainingPlan))
 	created, err := s.executeSessionStart(ctx, callerSessionID, sessionStartMCPInput{
-		Title:           strings.TrimSpace(in.Title),
-		Prompt:          prompt,
-		Context:         ctxMode,
-		SourceSessionID: "self",
-		UseWorktree:     in.UseWorktree,
-		ServerID:        in.ServerID,
+		Title:              strings.TrimSpace(in.Title),
+		Prompt:             prompt,
+		Context:            ctxMode,
+		SourceSessionID:    "self",
+		UseWorktree:        in.UseWorktree,
+		ServerID:           in.ServerID,
+		DeviceRequirements: in.DeviceRequirements,
+		WakeWhenDone:       in.WakeWhenDone,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return json.Marshal(map[string]any{
-		"session_id": created.ID,
-		"title":      created.Title,
-		"context":    ctxMode,
-		"status":     created.Status,
+		"session_id":     created.ID,
+		"title":          created.Title,
+		"context":        ctxMode,
+		"status":         created.Status,
+		"server_id":      created.UserSelection.ServerID,
+		"wake_when_done": in.WakeWhenDone && strings.TrimSpace(callerSessionID) != "",
 	})
 }
 
@@ -646,6 +726,7 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 		Title           *string `json:"title"`
 		Archived        *bool   `json:"archived"`
 		PromoteSidechat *bool   `json:"promote_sidechat"`
+		ClearContext    *bool   `json:"clear_context"`
 		Model           *string `json:"model"`
 		ReasoningEffort *string `json:"reasoning_effort"`
 		ServiceTier     *string `json:"service_tier"`
@@ -726,8 +807,17 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 		}
 		target = updated
 	}
+	contextCleared := false
+	if in.ClearContext != nil && *in.ClearContext {
+		updated, cErr := s.ClearSessionContext(ctx, targetID)
+		if cErr != nil {
+			return nil, cErr
+		}
+		target = updated
+		contextCleared = true
+	}
 	if in.PromoteSidechat != nil && *in.PromoteSidechat {
-		updated, _, pErr := s.PromoteSideChat(targetID)
+		updated, _, pErr := s.PromoteSideChat(ctx, targetID)
 		if pErr != nil {
 			return nil, pErr
 		}
@@ -759,6 +849,7 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 		"service_tier":     target.UserSelection.ServiceTier,
 		"runtime_mode":     agentproto.NormalizeRuntimeMode(target.RuntimeMode),
 		"lineage_kind":     target.Lineage.Kind,
+		"context_cleared":  contextCleared,
 	})
 }
 

@@ -109,12 +109,19 @@ func (ex *Controller) openFilePreviewGitDiff(fp *filePreviewPane) {
 	info := fp.git
 	path := fp.path
 	sid := kit.NormalizeServerID(fp.serverID)
+	gen, revision := fp.loadGen, fp.diffView.revision
 	apply := func(diff, kind string, err error) {
+		if fp.loadGen != gen {
+			return
+		}
 		fp.gitDiffLoading = false
+		if fp.diffView.revision != revision {
+			ex.host.InvalidateAllWindows()
+			return
+		}
 		if err != nil {
-			// The badge is the control that started the load, so its tooltip is
-			// where the reason belongs when the diff cannot be shown.
 			fp.gitDiffErr = err.Error()
+			ex.host.QueueToast("error", err.Error(), "")
 			ex.host.InvalidateAllWindows()
 			return
 		}
@@ -127,6 +134,8 @@ func (ex *Controller) openFilePreviewGitDiff(fp *filePreviewPane) {
 				PreferDiff: true,
 			}, true)
 			fp.diffView.diffViewMode = true
+		} else {
+			ex.host.QueueToast("info", ex.host.Msg().GitChangesCleanTitle(), "")
 		}
 		ex.host.InvalidateAllWindows()
 	}

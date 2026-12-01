@@ -519,11 +519,8 @@ func resolveAntigravityTargetMode(runtimeMode string, available []string) string
 			}
 		}
 	case agentproto.RuntimeModeAuto:
-		for _, cand := range []string{"auto", "default"} {
-			if m := find(cand); m != "" {
-				return m
-			}
-		}
+		// Never silently downgrade Auto to default/Supervised (#40906).
+		return "auto"
 	case agentproto.RuntimeModeWorkspaceWrite:
 		for _, cand := range []string{"auto_edit", "accept-edits", "default"} {
 			if m := find(cand); m != "" {
@@ -674,16 +671,17 @@ func antigravityModelsEqual(a, b []agentproto.ModelOption) bool {
 }
 
 type antigravitySessionSetupParams struct {
-	client          *agyACPClient
-	sess            agentproto.Session
-	proj            agentproto.Project
-	wantModel       string
-	wantEffort      string
-	wantRuntimeMode string
-	mcpEndpoint     string
-	mcpToken        string
-	toolsSig        string
-	requireOriginal bool
+	client              *agyACPClient
+	sess                agentproto.Session
+	proj                agentproto.Project
+	wantModel           string
+	wantEffort          string
+	wantRuntimeMode     string
+	wantSkipPermissions bool
+	mcpEndpoint         string
+	mcpToken            string
+	toolsSig            string
+	requireOriginal     bool
 }
 
 func (d *Driver) beginAntigravitySessionLoad(threadID string) {

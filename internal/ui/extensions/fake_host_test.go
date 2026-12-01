@@ -18,12 +18,15 @@ import (
 
 type fakeHost struct {
 	mu               sync.Mutex
-	desktop          bool
-	runtimeReady     bool
-	minimized        bool
-	locale           string
+	desktop            bool
+	darkTheme          bool
+	runtimeReady       bool
+	minimized          bool
+	locale             string
+	openedExternalURLs []string
 	hasBackend       map[string]bool
 	hasGateway       bool
+	catalogs         map[string][]kongrpc.ExtensionStatusInfo
 	blockExists      map[string]bool
 	blockSession     map[string]string
 	blockServer      map[string]string
@@ -72,6 +75,7 @@ func (f *fakeHost) PostUIUpdate(fn func()) {
 func (f *fakeHost) RunServerMain(fn func()) { fn() }
 func (f *fakeHost) InvalidateAllWindows()   { f.invalidated++ }
 func (f *fakeHost) RuntimeReady() bool      { return f.runtimeReady }
+func (f *fakeHost) IsDarkTheme() bool       { return f.darkTheme }
 func (f *fakeHost) IsDesktopPlatform() bool { return f.desktop }
 func (f *fakeHost) UseTouchUI(*ui.Context) bool {
 	return !f.desktop
@@ -105,6 +109,11 @@ func (f *fakeHost) TouchHapticSelection(*ui.Context) {}
 func (f *fakeHost) DismissCompactSidebar()           {}
 func (f *fakeHost) QueueErrorToast(title, body string) {
 	f.toasts = append(f.toasts, [2]string{title, body})
+}
+func (f *fakeHost) OpenExternalURL(rawURL string) {
+	f.mu.Lock()
+	f.openedExternalURLs = append(f.openedExternalURLs, rawURL)
+	f.mu.Unlock()
 }
 func (f *fakeHost) CanOpenInLocalHostShell(serverID string) bool {
 	return kit.NormalizeServerID(serverID) == kit.LocalServerID
@@ -176,6 +185,18 @@ func (f *fakeHost) CallServerNode(ctx context.Context, serverID, method string, 
 		}
 	}
 	return 1, nil
+}
+func (f *fakeHost) CaptureServerNodeCall(serverID string) func(context.Context, string, any, any) (uint64, error) {
+	if !f.HasControlBackendFor(serverID) {
+		return nil
+	}
+	return func(ctx context.Context, method string, params, out any) (uint64, error) {
+		return f.CallServerNode(ctx, serverID, method, params, out)
+	}
+}
+func (f *fakeHost) ExtensionCatalogForServer(serverID string) ([]kongrpc.ExtensionStatusInfo, bool) {
+	installed, loaded := f.catalogs[serverID]
+	return installed, loaded
 }
 func (f *fakeHost) HasGateway() bool { return f.hasGateway }
 func (f *fakeHost) CallGatewayLocal(context.Context, string, any, any) (uint64, error) {

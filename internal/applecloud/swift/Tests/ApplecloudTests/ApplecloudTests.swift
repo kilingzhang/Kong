@@ -133,21 +133,21 @@ final class ApplecloudTests: XCTestCase {
         XCTAssertTrue(after.isEmpty)
     }
 
-    func testNetworkPathSignatureFiltersVirtualTunnelsAndIncludesLANSubnets() {
+    func testNetworkPathSignatureFiltersVirtualTunnelsAndIncludesFullLANAddresses() {
         let sig1 = networkPathSignature(
             status: "satisfied",
             interfaces: [("en0", "wifi"), ("utun4", "other")],
-            subnetTokens: ["en0:192.168.1"]
+            addressTokens: ["en0:192.168.1.10/24"]
         )
         let sig2 = networkPathSignature(
             status: "satisfied",
             interfaces: [("en0", "wifi"), ("utun9", "other")],
-            subnetTokens: ["en0:192.168.1"]
+            addressTokens: ["en0:192.168.1.10/24"]
         )
         let sig3 = networkPathSignature(
             status: "satisfied",
             interfaces: [("en0", "wifi")],
-            subnetTokens: ["en0:192.168.50"]
+            addressTokens: ["en0:192.168.1.11/24"]
         )
         XCTAssertEqual(sig1, sig2)
         XCTAssertNotEqual(sig1, sig3)

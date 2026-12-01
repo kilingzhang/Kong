@@ -348,9 +348,13 @@ func (s *Controller) RunClaudeRPCForServer(serverID, method string, payload any,
 			form.Busy = false
 			if err != nil {
 				form.FeedbackErr = err.Error()
-			}
-			if err == nil {
+				s.host.QueueToast("error", err.Error(), "")
+			} else {
 				s.ApplyClaudeStatus(sid, st)
+				if method == "provider.configure" {
+					form.FeedbackMsg = s.host.Msg().ClaudeAccountSaveAction()
+					s.host.QueueToast("success", s.host.Msg().ClaudeAccountSaveAction(), "")
+				}
 			}
 			s.host.InvalidateAllWindows()
 		}

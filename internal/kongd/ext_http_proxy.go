@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -88,7 +87,7 @@ func (s *Server) handleExtHTTP(w http.ResponseWriter, r *http.Request) {
 	if projRoot == "" && !entry.sidebarAction && s.agent != nil {
 		snap := s.agent.Index()
 		for _, pr := range snap.Projects {
-			if fileExists(filepath.Join(pr.RootPath, ".ryugi", "artifacts", ".state", "server-info")) {
+			if fileExists(artideckProjectServerInfoPath(pr.RootPath)) {
 				projRoot = pr.RootPath
 				break
 			}
@@ -116,21 +115,7 @@ func (s *Server) handleExtHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	backendOrigin := "http://127.0.0.1:" + upstream.Port()
 	prepareHeaders := func(req *http.Request) {
-		req.Header.Del("Cookie")
-		req.Header.Del("Authorization")
-		req.Header.Del("X-Kong-Ext-Ticket")
-		req.Header.Del("X-Kong-Ext-Hub-Origin")
-		req.Header.Del("X-Kong-Ext-Board-Origin")
-		if viewOrigin != "" && req.Header.Get("Origin") == viewOrigin {
-			req.Header.Set("Origin", backendOrigin)
-		}
-		if ref := req.Header.Get("Referer"); viewOrigin != "" && strings.HasPrefix(ref, viewOrigin+"/") {
-			req.Header.Set("Referer", backendOrigin+strings.TrimPrefix(ref, viewOrigin))
-		}
-		req.Header.Del("X-Ryugi-Project")
-		if projRoot != "" {
-			req.Header.Set("X-Ryugi-Project", url.QueryEscape(projRoot))
-		}
+		prepareArtideckProxyHeaders(req, viewOrigin, backendOrigin, projRoot)
 	}
 
 	// Hardened headers isolating the proxied response.
@@ -189,6 +174,21 @@ func (s *Server) handleExtHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	rp.ServeHTTP(w, r)
+}
+
+func prepareArtideckProxyHeaders(req *http.Request, viewOrigin, backendOrigin, projectRoot string) {
+	for _, name := range []string{"Cookie", "Authorization", "X-Kong-Ext-Ticket", "X-Kong-Ext-Hub-Origin", "X-Kong-Ext-Board-Origin", "X-Ryugi-Project"} {
+		req.Header.Del(name)
+	}
+	if viewOrigin != "" && req.Header.Get("Origin") == viewOrigin {
+		req.Header.Set("Origin", backendOrigin)
+	}
+	if ref := req.Header.Get("Referer"); viewOrigin != "" && strings.HasPrefix(ref, viewOrigin+"/") {
+		req.Header.Set("Referer", backendOrigin+strings.TrimPrefix(ref, viewOrigin))
+	}
+	if projectRoot != "" {
+		req.Header.Set("X-Ryugi-Project", artideckLANProjectHeader(projectRoot))
+	}
 }
 
 func extLoopbackOrigin(raw string) string {

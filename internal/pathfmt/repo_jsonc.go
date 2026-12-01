@@ -55,15 +55,7 @@ func MainCheckoutRoot(cwd string) string {
 			if rErr != nil {
 				return ""
 			}
-			gitDir := ""
-			for _, ln := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
-				t := strings.TrimSpace(ln)
-				const prefix = "gitdir:"
-				if len(t) >= len(prefix) && strings.EqualFold(t[:len(prefix)], prefix) {
-					gitDir = strings.TrimSpace(t[len(prefix):])
-					break
-				}
-			}
+			gitDir := parseGitfileTarget(string(raw))
 			if gitDir == "" {
 				return ""
 			}
@@ -72,7 +64,7 @@ func MainCheckoutRoot(cwd string) string {
 			}
 			commonDir := gitDir
 			if cdRaw, cErr := os.ReadFile(filepath.Join(gitDir, "commondir")); cErr == nil {
-				cd := strings.TrimSpace(string(cdRaw))
+				cd := trimGitPointerValue(string(cdRaw))
 				if cd != "" {
 					if !filepath.IsAbs(cd) {
 						commonDir = filepath.Clean(filepath.Join(gitDir, cd))
@@ -96,6 +88,28 @@ func MainCheckoutRoot(cwd string) string {
 		}
 		cur = parent
 	}
+}
+
+// parseGitfileTarget extracts the `gitdir:` target from a linked worktree `.git` pointer
+// without stripping Unicode whitespace characters (such as U+00A0 or U+3000) that may be
+// part of directory names (#44860).
+func parseGitfileTarget(raw string) string {
+	for _, ln := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		t := strings.TrimLeft(strings.TrimRight(ln, "\r"), " \t")
+		const prefix = "gitdir:"
+		if len(t) >= len(prefix) && strings.EqualFold(t[:len(prefix)], prefix) {
+			return strings.TrimLeft(t[len(prefix):], " \t")
+		}
+	}
+	return ""
+}
+
+func trimGitPointerValue(raw string) string {
+	line := strings.ReplaceAll(raw, "\r\n", "\n")
+	if idx := strings.IndexByte(line, '\n'); idx >= 0 {
+		line = line[:idx]
+	}
+	return strings.Trim(strings.TrimRight(line, "\r"), " \t")
 }
 
 // StripJSONC strips a UTF-8 BOM, // line comments, /* */ block comments, and trailing commas

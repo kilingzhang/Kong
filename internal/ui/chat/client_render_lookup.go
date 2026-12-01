@@ -1,11 +1,11 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
-	"kong/internal/client/gateway"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
+	"kong/internal/ui/kit"
 	"strings"
 	"time"
 )
@@ -260,7 +260,6 @@ func (a *Controller) ForgetDisabledCreationSelection() {
 		a.Host.InvalidateAllWindows()
 	}
 }
-
 
 func (a *Controller) ensureAgentLookupMaps() {
 	if a == nil {
@@ -614,6 +613,7 @@ func (a *Controller) ReconcileAgentServerConnected(bootIndex agentproto.IndexSna
 		a.ensureModelCatalogsForOpenPanes()
 	}
 	a.SyncAgentAttachments()
+	a.pruneDetachedSessionHistory(detachedHistoryBudget)
 	if !sameEpoch {
 		a.AgentAutoContinueRestartedSessions(gateway.LocalServerID)
 	}

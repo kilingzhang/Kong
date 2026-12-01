@@ -14,9 +14,22 @@ import (
 	"strings"
 )
 
-const agyMaxSwarmWorkers = 64
+const (
+	agyMaxSwarmWorkers        = 64
+	agyTranscriptTailByteCap  = 512 * 1024
+)
 
-var agySwarmWorkerRoleRe = regexp.MustCompile(`^Swarm Worker \((.+)\)$`)
+var (
+	agySwarmWorkerRoleRe     = regexp.MustCompile(`^Swarm Worker \((.+)\)$`)
+	agySubagentErrorNoticeRe = regexp.MustCompile(`^The subagent [^\r\n]+? with id "([A-Za-z0-9-]{1,64})" encountered an error and has either stopped or failed to start execution:`)
+)
+
+// AntigravityInboxChildReport summarizes whether a child conversation has reported back to
+// the parent inbox via send_message, a system idle notice (#45102), or a system error notice (#45769).
+type AntigravityInboxChildReport struct {
+	Reported bool
+	Errored  bool
+}
 
 // AntigravitySwarmMember describes a worker entry persisted under .system_generated/swarm/members.json.
 type AntigravitySwarmMember struct {
@@ -52,6 +65,127 @@ func AntigravityBrainRootFromDBPath(dbPath string) (string, string, bool) {
 		return "", "", false
 	}
 	return filepath.Dir(convDir), convID, true
+}
+
+// InspectAntigravityParentInboxReports reads <profileRoot>/brain/<rootID>/.system_generated/inbox/<rootID>.json
+// and indexes child conversations that reported via send_message, a system "has gone idle" notice
+// (naming the child in sourceMetadata.conversationId, #45102), or a system error notice with no
+// sourceMetadata (naming the child in content, #45769).
+func InspectAntigravityParentInboxReports(dbPath string) map[string]AntigravityInboxChildReport {
+	profileRoot, rootID, ok := AntigravityBrainRootFromDBPath(dbPath)
+	if !ok {
+		return nil
+	}
+	inboxPath := filepath.Join(profileRoot, "brain", rootID, ".system_generated", "inbox", rootID+".json")
+	info, err := os.Stat(inboxPath)
+	if err != nil || info.IsDir() || info.Size() > agyMaxInvokeStepBytes {
+		return nil
+	}
+	raw, err := os.ReadFile(inboxPath)
+	if err != nil {
+		return nil
+	}
+	var messages []struct {
+		Sender         string `json:"sender"`
+		Content        string `json:"content"`
+		SourceMetadata *struct {
+			ConversationID string `json:"conversationId"`
+		} `json:"sourceMetadata"`
+	}
+	if json.Unmarshal(raw, &messages) != nil || len(messages) == 0 {
+		return nil
+	}
+	out := make(map[string]AntigravityInboxChildReport, len(messages))
+	for _, msg := range messages {
+		sender := strings.TrimSpace(msg.Sender)
+		if sender == "" {
+			continue
+		}
+		if sender != "system" {
+			if agySafeConvIDRe.MatchString(sender) {
+				cur := out[sender]
+				cur.Reported = true
+				out[sender] = cur
+			}
+			continue
+		}
+		if msg.SourceMetadata != nil {
+			if cid := strings.TrimSpace(msg.SourceMetadata.ConversationID); agySafeConvIDRe.MatchString(cid) {
+				cur := out[cid]
+				cur.Reported = true
+				out[cid] = cur
+				continue
+			}
+		}
+		if m := agySubagentErrorNoticeRe.FindStringSubmatch(strings.TrimSpace(msg.Content)); len(m) == 2 {
+			cid := strings.TrimSpace(m[1])
+			if agySafeConvIDRe.MatchString(cid) {
+				out[cid] = AntigravityInboxChildReport{Reported: true, Errored: true}
+			}
+		}
+	}
+	return out
+}
+
+// ReadAntigravityExecutedModel returns the model named on the latest PLANNER_RESPONSE since the
+// last USER_INPUT in <profileRoot>/brain/<convID>/.system_generated/logs/transcript.jsonl (#44189).
+func ReadAntigravityExecutedModel(dbPath string) string {
+	profileRoot, convID, ok := AntigravityBrainRootFromDBPath(dbPath)
+	if !ok {
+		return ""
+	}
+	transcriptPath := filepath.Join(profileRoot, "brain", convID, ".system_generated", "logs", "transcript.jsonl")
+	f, err := os.Open(transcriptPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() || info.Size() <= 0 {
+		return ""
+	}
+	start := max(int64(0), info.Size()-agyTranscriptTailByteCap)
+	buf := make([]byte, info.Size()-start)
+	n, err := f.ReadAt(buf, start)
+	if n <= 0 {
+		return ""
+	}
+	lines := strings.Split(string(buf[:n]), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var step struct {
+			Type  string `json:"type"`
+			Model string `json:"model"`
+		}
+		if json.Unmarshal([]byte(line), &step) != nil {
+			continue
+		}
+		if step.Type == "USER_INPUT" {
+			return ""
+		}
+		if step.Type == "PLANNER_RESPONSE" {
+			if m := strings.TrimSpace(step.Model); m != "" {
+				return m
+			}
+		}
+	}
+	return ""
+}
+
+// NormalizeAntigravityCatalogModelSlug strips trailing thinking-effort suffixes (such as
+// `-minimal`, `-low`, `-medium`, `-high`, `-max`, `-xhigh`) for analytics/catalog grouping (#44212).
+func NormalizeAntigravityCatalogModelSlug(modelID string) string {
+	trimmed := strings.TrimSpace(modelID)
+	lower := strings.ToLower(trimmed)
+	for _, suf := range []string{"-minimal", "-low", "-medium", "-high", "-max", "-xhigh"} {
+		if strings.HasSuffix(lower, suf) && len(trimmed) > len(suf) {
+			return trimmed[:len(trimmed)-len(suf)]
+		}
+	}
+	return trimmed
 }
 
 // InspectAntigravitySwarmMembers reads <profileRoot>/brain/<convID>/.system_generated/swarm/members.json

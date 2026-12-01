@@ -1,11 +1,11 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
 	"cmp"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
+	"kong/internal/ui/kit"
 	"reflect"
 	"slices"
 	"strings"
@@ -136,6 +136,9 @@ func (a *Controller) syncSessionMetaFromHydrate(sv *SessionView, res agentproto.
 	if supplemental || (!force && len(res.Turns) == 0 && len(sv.Items) > 0) {
 		// Preserve locally streamed/optimistic items if backend hasn't flushed turn to disk yet,
 		// or when server confirmed via IncrementalPrefixTurns that cached turns are already identical.
+		if !fromDiskCache && incrementalNoChange && sv.historyRetention.source == sessionHistoryDiskOnly {
+			sv.historyRetention.source = sessionHistoryLive
+		}
 		if attachChanged {
 			sv.ContentSeq++
 		}
@@ -478,8 +481,15 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 		return
 	}
 	sv := a.State.EnsureSessionView(res.Session.ID)
+	if fromDiskCache {
+		if sv.historyRetention.source != sessionHistoryEvicted {
+			sv.historyRetention.source = sessionHistoryDiskOnly
+		}
+	} else {
+		defer a.pruneHistoryAfterSessionWork(res.Session.ID)
+	}
 	beforeItems := len(sv.Items)
-	wasHydrated := sv.Hydration.Hydrated
+	wasHydrated := sv.Hydration.Hydrated && sv.historyRetention.source != sessionHistoryEvicted
 	prevLastSeq := sv.LastSeq
 	diskOverwrite := !fromDiskCache && sv.Hydration.DiskCacheOnly
 	staleSnapshot := !force && !fromDiskCache && !diskOverwrite && res.LastSeq > 0 && res.LastSeq < prevLastSeq
@@ -545,11 +555,13 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 	agentchat.RecomputeBackgroundRunningTools(sv.core())
 	agentchat.FinalizeStaleTurnItemsForSession(sv.core(), res.Session)
 	if force {
+		sv.historyRetention.paged = false
 		sv.resetRenderCaches()
 		a.resetSessionPaneRenderCaches(res.Session.ID)
 	}
 	sv.ContentSeq++
 	if !fromDiskCache {
+		sv.historyRetention.source = sessionHistoryLive
 		if staleSnapshot {
 			// Cold view received live events (res.LastSeq, prevLastSeq] while its
 			// initial hydrate snapshot was in flight. Anchor sv.LastSeq to what
@@ -678,6 +690,7 @@ func (sv *SessionView) mergeSupplementalHistory(entries []agentproto.Supplementa
 			existing.Text, existing.Status = it.Text, it.Status
 			existing.ArtifactCard, existing.ExtensionEvent = it.ArtifactCard.Clone(), it.ExtensionEvent.Clone()
 			existing.SessionProposal = it.SessionProposal.Clone()
+			sv.UpdatePendingBackgroundCommand(existing)
 			changed = true
 			continue
 		}
@@ -745,12 +758,3 @@ func firstAgentTurnID(turns []agentproto.HydrateTurn) string {
 	}
 	return ""
 }
-
-func (sv *SessionView) RebuildItemIndexes() {
-	sv.ItemByID = make(map[string]*AgentRenderItem, len(sv.Items))
-	sv.ItemByTurnAndID = make(map[string]*AgentRenderItem, len(sv.Items))
-	for _, ri := range sv.Items {
-		sv.IndexRenderItem(ri)
-	}
-}
-

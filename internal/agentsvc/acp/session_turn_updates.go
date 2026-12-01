@@ -18,7 +18,6 @@ func (s *Session) handleSessionToolCallUpdate(tc protocol.ToolCallUpdate, turnID
 	if toolCallID == "" {
 		return
 	}
-	s.flushOpenStreamItem(nativeID, turnID)
 	status := strings.ToLower(strings.TrimSpace(tc.Status))
 	isTerminal := status == "completed" || status == "failed" || status == "error"
 
@@ -30,6 +29,12 @@ func (s *Session) handleSessionToolCallUpdate(tc protocol.ToolCallUpdate, turnID
 		s.inFlightTools = make(map[string]inFlightACPTool)
 	}
 	meta, hasMeta := s.inFlightTools[toolCallID]
+	shouldFlushOpen := !hasMeta && !s.hasOpenAssistantCodeBlockLocked()
+	var flushedEv agentproto.SessionEvent
+	var hasFlushed bool
+	if shouldFlushOpen {
+		flushedEv, hasFlushed = s.closeOpenStreamLocked(nativeID, turnID, "completed")
+	}
 	if !hasMeta {
 		meta = inFlightACPTool{
 			ItemKind:    "mcp_tool",
@@ -78,8 +83,14 @@ func (s *Session) handleSessionToolCallUpdate(tc protocol.ToolCallUpdate, turnID
 		s.inFlightTools[toolCallID] = meta
 	}
 	s.mu.Unlock()
+	if hasFlushed {
+		s.emitEvent(flushedEv)
+	}
 
 	output, stderrText, explicitExit := protocol.ParseToolRawOutput(tc.RawOutput)
+	if output == "" && len(tc.Content) > 0 {
+		output = protocol.ExtractToolContentText(tc.Content)
+	}
 	var exitCode *int32
 	var stderrTail string
 	evType := "item_started"
@@ -157,7 +168,7 @@ func (s *Session) handleSessionToolCallUpdate(tc protocol.ToolCallUpdate, turnID
 	}
 }
 
-func (s *Session) handleSessionUsageUpdate(u protocol.UsageUpdate, turnID, nativeID string) {
+func (s *Session) handleSessionUsageUpdate(u protocol.UsageUpdate, turnID, lastTurnID, nativeID string) {
 	used := u.Used
 	if used <= 0 {
 		used = u.UsedTokens
@@ -196,21 +207,32 @@ func (s *Session) handleSessionUsageUpdate(u protocol.UsageUpdate, turnID, nativ
 		w := s.lastContextWindow
 		ctxWin = &w
 	}
-	s.turnHasUsageUpdate = true
-	s.turnSawCompaction = false
-	s.turnUsageUpdateSnap.TotalTokens = max(s.turnUsageUpdateSnap.TotalTokens, used)
-	if hasBreakdown {
-		s.turnUsageUpdateSnap.InputTokens = max(s.turnUsageUpdateSnap.InputTokens, inTok)
-		s.turnUsageUpdateSnap.CachedInputTokens = max(s.turnUsageUpdateSnap.CachedInputTokens, cachedTok)
-		s.turnUsageUpdateSnap.OutputTokens = max(s.turnUsageUpdateSnap.OutputTokens, outTok)
-		s.turnUsageUpdateSnap.ReasoningOutputTokens = max(s.turnUsageUpdateSnap.ReasoningOutputTokens, reasonTok)
-	}
-	cum := agentproto.TokenUsageSnapshot{
-		TotalTokens:           s.cumUsage.TotalTokens + s.turnUsageUpdateSnap.TotalTokens,
-		InputTokens:           s.cumUsage.InputTokens + s.turnUsageUpdateSnap.InputTokens,
-		CachedInputTokens:     s.cumUsage.CachedInputTokens + s.turnUsageUpdateSnap.CachedInputTokens,
-		OutputTokens:          s.cumUsage.OutputTokens + s.turnUsageUpdateSnap.OutputTokens,
-		ReasoningOutputTokens: s.cumUsage.ReasoningOutputTokens + s.turnUsageUpdateSnap.ReasoningOutputTokens,
+	var cum agentproto.TokenUsageSnapshot
+	evTurnID := turnID
+	if turnID != "" {
+		s.turnHasUsageUpdate = true
+		s.turnSawCompaction = false
+		s.turnUsageUpdateSnap.TotalTokens = max(s.turnUsageUpdateSnap.TotalTokens, used)
+		if hasBreakdown {
+			s.turnUsageUpdateSnap.InputTokens = max(s.turnUsageUpdateSnap.InputTokens, inTok)
+			s.turnUsageUpdateSnap.CachedInputTokens = max(s.turnUsageUpdateSnap.CachedInputTokens, cachedTok)
+			s.turnUsageUpdateSnap.OutputTokens = max(s.turnUsageUpdateSnap.OutputTokens, outTok)
+			s.turnUsageUpdateSnap.ReasoningOutputTokens = max(s.turnUsageUpdateSnap.ReasoningOutputTokens, reasonTok)
+		}
+		cum = agentproto.TokenUsageSnapshot{
+			TotalTokens:           s.cumUsage.TotalTokens + s.turnUsageUpdateSnap.TotalTokens,
+			InputTokens:           s.cumUsage.InputTokens + s.turnUsageUpdateSnap.InputTokens,
+			CachedInputTokens:     s.cumUsage.CachedInputTokens + s.turnUsageUpdateSnap.CachedInputTokens,
+			OutputTokens:          s.cumUsage.OutputTokens + s.turnUsageUpdateSnap.OutputTokens,
+			ReasoningOutputTokens: s.cumUsage.ReasoningOutputTokens + s.turnUsageUpdateSnap.ReasoningOutputTokens,
+		}
+	} else {
+		// Post-turn usage update (e.g. Kimi reporting context size after prompt settles, #40220).
+		evTurnID = lastTurnID
+		cum = s.cumUsage
+		if cum.TotalTokens < used {
+			cum.TotalTokens = used
+		}
 	}
 	s.mu.Unlock()
 
@@ -233,10 +255,10 @@ func (s *Session) handleSessionUsageUpdate(u protocol.UsageUpdate, turnID, nativ
 		Type:       "token_usage_updated",
 		SessionID:  s.sessionID,
 		ThreadID:   nativeID,
-		TurnID:     turnID,
+		TurnID:     evTurnID,
 		TokenUsage: snap,
 	})
-	if used > 0 {
+	if turnID != "" && used > 0 {
 		s.emitStep(agentsvc.StepEvent{
 			TurnID:      turnID,
 			Kind:        agentsvc.StepKindTokenUsage,

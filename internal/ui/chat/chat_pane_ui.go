@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/prefs"
 	companionui "kong/internal/ui/chat/companion"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
@@ -99,20 +100,46 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 	})
 }
 
+func (a *Controller) turnHeightsTranslationSig() uint8 {
+	if a == nil || a.prefs == nil {
+		return 0
+	}
+	tp := &a.prefs.Translation
+	var sig uint8
+	if tp.Enabled {
+		sig |= 1 << 0
+	}
+	if tp.LearningEnabled {
+		sig |= 1 << 1
+	}
+	if tp.LearningExpanded {
+		sig |= 1 << 2
+	}
+	switch tp.ReadingMode {
+	case prefs.TranslationModeChinese:
+		sig |= 1 << 3
+	case prefs.TranslationModeEnglish:
+		sig |= 2 << 3
+	}
+	return sig
+}
+
 func (a *Controller) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *PaneView, colMaxW float32) {
 	fontSz, lineHt, touchMode := a.Host.ContentFontSize(), a.Host.ProseLineHeight(), kit.UsesTouchControls(c)
 	if !a.Host.IsDesktopPlatform() {
 		touchMode = true
 	}
+	transSig := a.turnHeightsTranslationSig()
 	if math.Abs(float64(colMaxW-pv.MdLayout.turnHeightsW)) > 0.5 ||
 		pv.MdLayout.turnHeightsFontSize != fontSz ||
 		pv.MdLayout.turnHeightsLineHeight != lineHt ||
+		pv.MdLayout.turnHeightsTransSig != transSig ||
 		pv.MdLayout.turnHeightsTouch != touchMode {
-		clear(pv.MdLayout.TurnHeights)
-		clear(pv.MdLayout.turnHeightSegCounts)
+		pv.MdLayout.clearTurnHeightCache()
 		pv.MdLayout.turnHeightsW = colMaxW
 		pv.MdLayout.turnHeightsFontSize = fontSz
 		pv.MdLayout.turnHeightsLineHeight = lineHt
+		pv.MdLayout.turnHeightsTransSig = transSig
 		pv.MdLayout.turnHeightsTouch = touchMode
 	}
 }

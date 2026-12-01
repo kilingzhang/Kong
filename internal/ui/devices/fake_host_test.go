@@ -62,6 +62,8 @@ type fakeHost struct {
 	lastToastTitle     string
 	lastToastBody      string
 	lastErrToast       error
+	nodeConfigs        map[string]kongproto.NodeConfig
+	savedProxies       []kongproto.NodeProxyConfig
 }
 
 func newFakeHost() *fakeHost {
@@ -195,6 +197,17 @@ func (f *fakeHost) CallServerNode(ctx context.Context, serverID, method string, 
 	}
 	return 1, nil
 }
+
+func (f *fakeHost) AcceptDeviceNodeCard(serverID string, card kongproto.NodeCard) {
+	if serverID == localServerID {
+		f.localSnap.Status.NodeCard = &card
+	}
+	for index := range f.meshNodes {
+		if f.meshNodes[index].ID == serverID {
+			f.meshNodes[index].NodeCard = &card
+		}
+	}
+}
 func (f *fakeHost) ActiveGatewaySummary() (string, string, string, int64, bool) {
 	return "", "", "", 0, f.localSnap.Ops.Connected
 }
@@ -305,4 +318,21 @@ func (f *fakeHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 func (f *fakeHost) RenderRemoteNodeSharedDesktopSubpage(*ui.Context, kit.Palette, ui.Color, string) {}
 func (f *fakeHost) AddRemoteProjectAndOpen(serverID, remotePath string) {
 	f.openedProjects = append(f.openedProjects, [2]string{serverID, remotePath})
+}
+func (f *fakeHost) NodeConfigFor(serverID string) (kongproto.NodeConfig, bool) {
+	if f.nodeConfigs != nil {
+		if nc, ok := f.nodeConfigs[serverID]; ok {
+			return nc, true
+		}
+	}
+	return kongproto.DefaultNodeConfig(kongproto.ServerSettings{}), false
+}
+func (f *fakeHost) SaveNodeProxyConfig(serverID string, cfg kongproto.NodeProxyConfig, _ func(error)) {
+	if f.nodeConfigs == nil {
+		f.nodeConfigs = make(map[string]kongproto.NodeConfig)
+	}
+	nc, _ := f.NodeConfigFor(serverID)
+	nc.Proxy = cfg
+	f.nodeConfigs[serverID] = nc
+	f.savedProxies = append(f.savedProxies, cfg)
 }

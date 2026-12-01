@@ -14,17 +14,19 @@ const (
 func BuildProtocolProfile(v agentproto.Semver) agentproto.CodexProtocolProfile {
 	modern := !v.Known || v.AtLeast(0, 115, 0)
 	promptSuggestion := !v.Known || v.AtLeast(0, 165, 0)
+	preservesDevInstr := v.Known && v.AtLeast(0, 171, 0)
 	mode := ProtocolModeLegacy
 	if modern {
 		mode = ProtocolModeV2
 	}
 	return agentproto.CodexProtocolProfile{
-		Version:                  v,
-		Mode:                     mode,
-		UseThreadRevert:          modern,
-		UsePaginatedHydration:    modern,
-		AcceptLegacyApprovals:    !modern,
-		AcceptLegacyNotifs:       !modern,
-		SupportsPromptSuggestion: promptSuggestion,
+		Version:                           v,
+		Mode:                              mode,
+		UseThreadRevert:                   modern,
+		UsePaginatedHydration:             modern,
+		AcceptLegacyApprovals:             !modern,
+		AcceptLegacyNotifs:                !modern,
+		SupportsPromptSuggestion:          promptSuggestion,
+		PreservesDevInstrAcrossCompaction: preservesDevInstr,
 	}
 }

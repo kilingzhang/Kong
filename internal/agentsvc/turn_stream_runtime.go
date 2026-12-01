@@ -3,29 +3,34 @@
 package agentsvc
 
 import (
+	"container/list"
 	"kong/internal/agentproto"
+	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 )
 
 const (
 	maxReplayEvents        = 2048
-	maxReplayBytes         = 2 * 1024 * 1024
+	maxReplayBytes         = 2 << 20
+	maxReplayCacheBytes    = 16 << 20
 	maxTurnDiffBytes       = 256 * 1024
 	maxAnsweredInputBySess = 64
 )
 
 type liveStreamItem struct {
-	turnID string
-	item   agentproto.TurnItem
+	turnID      string
+	item        agentproto.TurnItem
+	text        strings.Builder
+	summary     strings.Builder
+	thoughtText strings.Builder
 }
 
 type sessionStreamState struct {
 	lastSeq           uint64
-	evictedSeq        uint64
-	ring              []agentproto.SessionEvent
-	ringBytes         int
+	replay            sessionReplay
 	activeTurnID      string
 	activeTurnStartMs int64
 	liveItems         map[string]*liveStreamItem
@@ -33,6 +38,32 @@ type sessionStreamState struct {
 	turnPlans         map[string]agentproto.TurnItem
 	reasoningPartIdx  map[string]int64
 }
+
+// streamReplayCache is owned by streamMu. Only sessions with cached entries
+// participate in eviction, in order of their most recent replay write.
+type streamReplayCache struct {
+	recent list.List
+	bytes  int
+}
+
+type sessionReplay struct {
+	slots        []replayEntry
+	head         int
+	count        int
+	payloadBytes int
+	evictedSeq   uint64
+	node         *list.Element
+}
+
+type replayEntry struct {
+	event        agentproto.SessionEvent
+	payloadBytes int
+}
+
+const (
+	replaySlotBytes = int(unsafe.Sizeof(replayEntry{}))
+	replayNodeBytes = int(unsafe.Sizeof(list.Element{}))
+)
 
 func streamItemMapKey(turnID, itemID string) string {
 	return turnID + "\x00" + itemID
@@ -122,26 +153,140 @@ func cloneSessionEventForReplay(ev agentproto.SessionEvent) agentproto.SessionEv
 	return cp
 }
 
-func approxSessionEventBytes(ev agentproto.SessionEvent) int {
-	sz := 160 + len(ev.Type) + len(ev.SessionID) + len(ev.ThreadID) + len(ev.TurnID) +
-		len(ev.ItemID) + len(ev.Delta) + len(ev.Text) + len(ev.WarningKey) + len(ev.ThoughtSummary) +
-		len(ev.ThoughtText) + len(ev.Error) + len(ev.RawEvent)
-	if ev.Item != nil {
-		sz += 128 + len(ev.Item.Text) + len(ev.Item.ThoughtSummary) + len(ev.Item.ThoughtText) +
-			len(ev.Item.Command) + len(ev.Item.Output) + len(ev.Item.Query)
-		for _, ch := range ev.Item.Changes {
-			sz += 48 + len(ch.Path) + len(ch.Diff)
-		}
+func replayPayloadBytes(ev *agentproto.SessionEvent) int {
+	if ev.Item != nil || cap(ev.TurnItems) > 0 || cap(ev.QueuedTurns) > 0 || ev.Request != nil ||
+		ev.TokenUsage != nil || ev.Goal != nil || ev.SchedulerEvent != nil || ev.SessionEventExtensions != (agentproto.SessionEventExtensions{}) {
+		return replayReferencedBytes(reflect.ValueOf(ev).Elem())
 	}
-	for i := range ev.TurnItems {
-		ti := &ev.TurnItems[i]
-		sz += 128 + len(ti.Text) + len(ti.ThoughtSummary) + len(ti.ThoughtText) +
-			len(ti.Command) + len(ti.Output) + len(ti.Query)
-		for _, ch := range ti.Changes {
-			sz += 48 + len(ch.Path) + len(ch.Diff)
+	// Plain deltas only need the sizes of their top-level fields.
+	return len(ev.Type) + len(ev.SessionID) + len(ev.ThreadID) + len(ev.TurnID) + len(ev.ItemID) + len(ev.Phase) +
+		len(ev.Delta) + len(ev.Text) + len(ev.ThoughtSummary) + len(ev.ThoughtText) + len(ev.Status) + len(ev.Title) + len(ev.Error) +
+		len(ev.WarningKey) + len(ev.VerificationURL) + len(ev.ResetAt) + len(ev.RequestID) + len(ev.RequestKind) +
+		len(ev.Outcome) + len(ev.HandlerAttribution) + cap(ev.RawEvent)
+}
+
+// replayReferencedBytes estimates storage reachable from an event's exported
+// payload fields. The caller accounts for the inline event separately.
+func replayReferencedBytes(v reflect.Value) int {
+	switch v.Kind() {
+	case reflect.String:
+		return v.Len()
+	case reflect.Pointer:
+		if v.IsNil() {
+			return 0
 		}
+		elem := v.Elem()
+		return int(elem.Type().Size()) + replayReferencedBytes(elem)
+	case reflect.Struct:
+		size := 0
+		for i := 0; i < v.NumField() && size <= maxReplayBytes; i++ {
+			if field := v.Field(i); field.CanInterface() {
+				size += replayReferencedBytes(field)
+			}
+		}
+		return size
+	case reflect.Slice:
+		size := v.Cap() * int(v.Type().Elem().Size())
+		if v.Type().Elem().Kind() != reflect.Uint8 {
+			for i := 0; i < v.Len() && size <= maxReplayBytes; i++ {
+				size += replayReferencedBytes(v.Index(i))
+			}
+		}
+		return size
+	case reflect.Map:
+		if v.IsNil() {
+			return 0
+		}
+		// Include spare slots and bucket overhead in the map estimate.
+		size := 64 + 2*v.Len()*int(v.Type().Key().Size()+v.Type().Elem().Size()+1)
+		for iter := v.MapRange(); size <= maxReplayBytes && iter.Next(); {
+			size += replayReferencedBytes(iter.Key()) + replayReferencedBytes(iter.Value())
+		}
+		return size
+	default:
+		return 0
 	}
-	return sz
+}
+
+func (r *sessionReplay) sizeBytes() int {
+	if len(r.slots) == 0 {
+		return 0
+	}
+	return len(r.slots)*replaySlotBytes + replayNodeBytes + r.payloadBytes
+}
+
+func (r *sessionReplay) dropOldest() {
+	oldest := &r.slots[r.head]
+	r.evictedSeq = oldest.event.Seq
+	r.payloadBytes -= oldest.payloadBytes
+	*oldest = replayEntry{}
+	r.head = (r.head + 1) % len(r.slots)
+	r.count--
+}
+
+// makeRoom enforces the session limits before the new event is stored.
+func (r *sessionReplay) makeRoom(payloadBytes int) {
+	for r.count > 0 && (r.count == maxReplayEvents || r.sizeBytes()+payloadBytes > maxReplayBytes) {
+		r.dropOldest()
+	}
+	maxSlots := (maxReplayBytes - replayNodeBytes - r.payloadBytes - payloadBytes) / replaySlotBytes
+	if len(r.slots) > maxSlots {
+		// Even the empty backing array no longer fits alongside this event.
+		r.slots = nil
+		r.head = 0
+	}
+	if r.count < len(r.slots) {
+		return
+	}
+	if r.count == maxSlots {
+		r.dropOldest()
+		return
+	}
+	slots := make([]replayEntry, min(maxReplayEvents, maxSlots, max(4, 2*len(r.slots))))
+	copied := copy(slots, r.slots[r.head:])
+	copy(slots[copied:], r.slots[:r.head])
+	r.slots, r.head = slots, 0
+}
+
+func (c *streamReplayCache) record(r *sessionReplay, ev agentproto.SessionEvent) {
+	payloadBytes := replayPayloadBytes(&ev)
+	if payloadBytes > maxReplayBytes-replaySlotBytes-replayNodeBytes {
+		// An event too large for replay leaves a gap. Older entries cannot
+		// bridge it, but the event was already applied to the live state.
+		c.remove(r)
+		r.evictedSeq = ev.Seq
+		return
+	}
+	before := r.sizeBytes()
+	r.makeRoom(payloadBytes)
+	entry := cloneSessionEventForReplay(ev)
+	if ev.ChunkTotal > 1 {
+		// Split deltas share the batch's backing string. An individual replay
+		// entry must not pin the rest of a batch after sibling chunks are evicted.
+		entry.Delta = strings.Clone(entry.Delta)
+	}
+	r.slots[(r.head+r.count)%len(r.slots)] = replayEntry{event: entry, payloadBytes: payloadBytes}
+	r.count++
+	r.payloadBytes += payloadBytes
+	if r.node == nil {
+		r.node = c.recent.PushBack(r)
+	} else {
+		c.recent.MoveToBack(r.node)
+	}
+	c.bytes += r.sizeBytes() - before
+	for c.bytes > maxReplayCacheBytes {
+		c.remove(c.recent.Front().Value.(*sessionReplay))
+	}
+}
+
+func (c *streamReplayCache) remove(r *sessionReplay) {
+	if r.node == nil {
+		return
+	}
+	c.bytes -= r.sizeBytes()
+	c.recent.Remove(r.node)
+	last := r.slots[(r.head+r.count-1)%len(r.slots)].event.Seq
+	*r = sessionReplay{evictedSeq: last}
 }
 
 func truncateHeadTailUTF8Bytes(s string, maxBytes int) string {
@@ -218,6 +363,71 @@ func (st *sessionStreamState) upsertLiveItemLocked(turnID, itemID string) *liveS
 	return li
 }
 
+const liveTextTruncationMarker = "\n…"
+
+// appendLiveText keeps published strings immutable as the builder grows. On
+// overflow it applies truncateUTF8Bytes' cut and trim to the two inputs without
+// first joining them. Reusing a previous prefix also keeps saturated items cheap.
+func appendLiveText(dst *string, buf *strings.Builder, delta string, maxBytes int) {
+	prefix := *dst
+	marker := ""
+	if maxBytes > 0 && len(delta) > maxBytes-len(prefix) {
+		cut := maxBytes
+		for cut > 0 {
+			var next byte
+			if cut < len(prefix) {
+				next = prefix[cut]
+			} else {
+				next = delta[cut-len(prefix)]
+			}
+			if utf8.RuneStart(next) {
+				break
+			}
+			cut--
+		}
+		delta = strings.TrimRight(delta[:max(0, cut-len(prefix))], " \t\r\n")
+		if delta == "" {
+			prefix = strings.TrimRight(prefix[:min(cut, len(prefix))], " \t\r\n")
+		}
+		marker = liveTextTruncationMarker
+	}
+	if delta == "" && marker == "" {
+		return
+	}
+
+	// A trim can restore a shorter view of the builder, for example after a
+	// reasoning paragraph separator temporarily took a summary over its limit.
+	buffered := buf.String()
+	if buf.Len() == 0 {
+		buffered = *dst
+	}
+	if len(buffered) > len(prefix) {
+		if rest, ok := strings.CutPrefix(buffered[len(prefix):], delta); ok && strings.HasPrefix(rest, marker) {
+			*dst = buffered[:len(prefix)+len(delta)+len(marker)]
+			return
+		}
+		buf.Reset()
+	}
+	if buf.Len() == 0 {
+		if prefix == "" && marker == "" {
+			*dst = delta
+			return
+		}
+		buf.Grow(len(prefix) + len(delta) + len(marker))
+		buf.WriteString(prefix)
+	}
+	buf.WriteString(delta)
+	buf.WriteString(marker)
+	*dst = buf.String()
+}
+
+func (li *liveStreamItem) replaceItem(item agentproto.TurnItem) {
+	li.text.Reset()
+	li.summary.Reset()
+	li.thoughtText.Reset()
+	li.item = item
+}
+
 func (st *sessionStreamState) noteLiveEventLocked(ev agentproto.SessionEvent) {
 	turnID := ev.TurnID
 	if turnID == "" {
@@ -247,7 +457,7 @@ func (st *sessionStreamState) noteLiveEventLocked(ev agentproto.SessionEvent) {
 					li.item.Kind = "assistant"
 				}
 			}
-			li.item.Text = truncateUTF8Bytes(li.item.Text+ev.Delta, maxHydrateItemTextBytes)
+			appendLiveText(&li.item.Text, &li.text, ev.Delta, maxHydrateItemTextBytes)
 		}
 	case "plan_delta":
 		if li := st.upsertLiveItemLocked(turnID, ev.ItemID); li != nil {
@@ -255,24 +465,24 @@ func (st *sessionStreamState) noteLiveEventLocked(ev agentproto.SessionEvent) {
 			if li.item.Source == "" {
 				li.item.Source = "proposed"
 			}
-			li.item.Text = truncateUTF8Bytes(li.item.Text+ev.Delta, maxHydrateItemTextBytes)
+			appendLiveText(&li.item.Text, &li.text, ev.Delta, maxHydrateItemTextBytes)
 		}
 	case "reasoning_summary_part":
 		if li := st.upsertLiveItemLocked(turnID, ev.ItemID); li != nil {
 			li.item.Kind = "thought"
 			if li.item.ThoughtSummary != "" && !strings.HasSuffix(li.item.ThoughtSummary, "\n\n") {
-				li.item.ThoughtSummary += "\n\n"
+				appendLiveText(&li.item.ThoughtSummary, &li.summary, "\n\n", 0)
 			}
 		}
 	case "reasoning_summary_delta":
 		if li := st.upsertLiveItemLocked(turnID, ev.ItemID); li != nil {
 			li.item.Kind = "thought"
-			li.item.ThoughtSummary = truncateUTF8Bytes(li.item.ThoughtSummary+ev.Delta, maxHydrateItemTextBytes)
+			appendLiveText(&li.item.ThoughtSummary, &li.summary, ev.Delta, maxHydrateItemTextBytes)
 		}
 	case "reasoning_text_delta":
 		if li := st.upsertLiveItemLocked(turnID, ev.ItemID); li != nil {
 			li.item.Kind = "thought"
-			li.item.ThoughtText = truncateUTF8Bytes(li.item.ThoughtText+ev.Delta, maxHydrateItemTextBytes)
+			appendLiveText(&li.item.ThoughtText, &li.thoughtText, ev.Delta, maxHydrateItemTextBytes)
 		}
 	case "command_output_delta":
 		if ev.TurnID != "" && (st.activeTurnID == "" || ev.TurnID != st.activeTurnID) {
@@ -316,7 +526,7 @@ func (st *sessionStreamState) noteLiveEventLocked(ev agentproto.SessionEvent) {
 			st.turnPlans[turnID] = planCopy
 			if planCopy.ID != "" {
 				if li := st.upsertLiveItemLocked(turnID, planCopy.ID); li != nil {
-					li.item = cloneTurnItem(planCopy)
+					li.replaceItem(cloneTurnItem(planCopy))
 				}
 			}
 		}
@@ -351,26 +561,27 @@ func (st *sessionStreamState) noteLiveItemStartedLocked(ev agentproto.SessionEve
 	if ev.Type == "subagent_updated" && agentproto.IsSubagentSettledStatus(prev.Status) && agentproto.IsSubagentActiveStatus(ev.Item.Status) && ev.Item.StartedAtMs <= prev.StartedAtMs {
 		return
 	}
-	li.item = cloneTurnItem(*ev.Item)
-	if li.item.StartedAtMs <= 0 {
+	next := cloneTurnItem(*ev.Item)
+	if next.StartedAtMs <= 0 {
 		if prev.StartedAtMs > 0 {
-			li.item.StartedAtMs = prev.StartedAtMs
+			next.StartedAtMs = prev.StartedAtMs
 		} else {
-			li.item.StartedAtMs = time.Now().UnixMilli()
+			next.StartedAtMs = time.Now().UnixMilli()
 		}
 	}
-	if li.item.Text == "" && prev.Text != "" {
-		li.item.Text = prev.Text
+	if next.Text == "" {
+		next.Text = prev.Text
 	}
-	if li.item.ThoughtSummary == "" && prev.ThoughtSummary != "" {
-		li.item.ThoughtSummary = prev.ThoughtSummary
+	if next.ThoughtSummary == "" {
+		next.ThoughtSummary = prev.ThoughtSummary
 	}
-	if li.item.ThoughtText == "" && prev.ThoughtText != "" {
-		li.item.ThoughtText = prev.ThoughtText
+	if next.ThoughtText == "" {
+		next.ThoughtText = prev.ThoughtText
 	}
-	if li.item.Output == "" && prev.Output != "" {
-		li.item.Output = prev.Output
+	if next.Output == "" {
+		next.Output = prev.Output
 	}
+	li.replaceItem(next)
 }
 
 func (st *sessionStreamState) noteLiveItemCompletedLocked(ev agentproto.SessionEvent, turnID string) {
@@ -413,7 +624,7 @@ func (st *sessionStreamState) noteLiveItemCompletedLocked(ev agentproto.SessionE
 			next.Output = prev.Output
 		}
 	}
-	li.item = next
+	li.replaceItem(next)
 }
 
 func (st *sessionStreamState) noteLiveTurnCompletedLocked(ev agentproto.SessionEvent) {
@@ -486,21 +697,7 @@ func (s *Service) deliverSessionEvent(ev agentproto.SessionEvent) {
 		st.lastSeq++
 		ev.Seq = st.lastSeq
 		st.noteLiveEventLocked(ev)
-
-		entry := cloneSessionEventForReplay(ev)
-		entryBytes := approxSessionEventBytes(entry)
-		st.ring = append(st.ring, entry)
-		st.ringBytes += entryBytes
-		for len(st.ring) > maxReplayEvents || (len(st.ring) > 1 && st.ringBytes > maxReplayBytes) {
-			oldest := st.ring[0]
-			st.evictedSeq = oldest.Seq
-			st.ringBytes -= approxSessionEventBytes(oldest)
-			st.ring[0] = agentproto.SessionEvent{}
-			st.ring = st.ring[1:]
-		}
-		if st.ringBytes < 0 {
-			st.ringBytes = 0
-		}
+		s.streams.replay.record(&st.replay, ev)
 		s.streams.streamMu.Unlock()
 	}
 
@@ -637,17 +834,17 @@ func (s *Service) ReplayCommittedEventsSince(sessionID string, afterSeq uint64) 
 		}
 		return nil, 0, false
 	}
-	if afterSeq > st.lastSeq || afterSeq < st.evictedSeq {
+	r := &st.replay
+	if afterSeq > st.lastSeq || afterSeq < r.evictedSeq {
 		return nil, st.lastSeq, false
 	}
 	if afterSeq == st.lastSeq {
 		return nil, st.lastSeq, true
 	}
-	out := make([]agentproto.SessionEvent, 0, len(st.ring))
-	for _, ev := range st.ring {
-		if ev.Seq > afterSeq {
-			out = append(out, cloneSessionEventForReplay(ev))
-		}
+	out := make([]agentproto.SessionEvent, st.lastSeq-afterSeq)
+	start := r.head + int(afterSeq-r.evictedSeq)
+	for i := range out {
+		out[i] = cloneSessionEventForReplay(r.slots[(start+i)%len(r.slots)].event)
 	}
 	return out, st.lastSeq, true
 }
@@ -657,7 +854,10 @@ func (s *Service) clearSessionStreamState(sessionID string) {
 		return
 	}
 	s.streams.streamMu.Lock()
-	delete(s.streams.streamBySession, sessionID)
+	if st := s.streams.streamBySession[sessionID]; st != nil {
+		s.streams.replay.remove(&st.replay)
+		delete(s.streams.streamBySession, sessionID)
+	}
 	s.streams.streamMu.Unlock()
 }
 

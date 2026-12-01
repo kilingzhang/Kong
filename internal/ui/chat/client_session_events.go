@@ -1,10 +1,10 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/ui/kit"
 	"strings"
 	"time"
 )
@@ -329,6 +329,7 @@ func (a *Controller) applyAgentTurnStartedEvent(sv *SessionView, ev agentproto.S
 		if it.Status == "" || it.Status == "running" {
 			it.Status = "interrupted"
 		}
+		sv.UpdatePendingBackgroundCommand(it)
 		if sv.streamedReply.item == it {
 			sv.streamedReply.release()
 		}
@@ -357,6 +358,7 @@ func (a *Controller) applyAgentItemStartedEvent(sv *SessionView, ev agentproto.S
 			}
 			ri.Status = "completed"
 			ri.Completed = true
+			sv.UpdatePendingBackgroundCommand(ri)
 		}
 		return
 	}
@@ -387,6 +389,7 @@ func (a *Controller) applyAgentItemStartedEvent(sv *SessionView, ev agentproto.S
 		ri.Status = "running"
 		ri.Completed = false
 	}
+	sv.UpdatePendingBackgroundCommand(ri)
 	if ri.Kind == "compaction" {
 		sv.Compacting = false
 		noteAgentClientCompactionStarted(sv, ri)
@@ -422,6 +425,7 @@ func (a *Controller) applyAgentStreamDeltaEvent(sv *SessionView, ev agentproto.S
 			ri.Status = nextStatus
 		}
 		ri.Completed = agentproto.IsSubagentSettledStatus(ri.Status)
+		sv.UpdatePendingBackgroundCommand(ri)
 
 	case "reasoning_summary_part":
 		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "thought")
@@ -443,8 +447,9 @@ func (a *Controller) applyAgentStreamDeltaEvent(sv *SessionView, ev agentproto.S
 			kind = "commentary"
 		}
 		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, kind)
-		if ev.Status == "commentary" {
-			ri.Kind = "commentary"
+		if ev.Status == "commentary" && ri.Kind != kind {
+			ri.Kind = kind
+			sv.UpdatePendingBackgroundCommand(ri)
 		}
 		if ev.Phase != "" {
 			ri.Phase = ev.Phase
@@ -493,6 +498,7 @@ func (a *Controller) applyAgentStreamDeltaEvent(sv *SessionView, ev agentproto.S
 			ri.Completed = true
 			ri.Status = "completed"
 		}
+		sv.UpdatePendingBackgroundCommand(ri)
 
 	case "mcp_progress":
 		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "mcp_tool")
@@ -548,6 +554,7 @@ func (a *Controller) applyAgentItemCompletedEvent(sv *SessionView, ev agentproto
 	} else if ri.Kind != agentproto.TurnItemKindNotification || ri.Status == "" || ri.Status == "running" {
 		ri.Status = "completed"
 	}
+	sv.UpdatePendingBackgroundCommand(ri)
 	if ri.Kind == "compaction" {
 		sv.Compacting = false
 		noteAgentClientCompactionCompleted(sv, ri)
@@ -588,9 +595,15 @@ func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto
 	}
 	sv.Compacting = false
 	if ev.TurnID != "" && ev.DurationMs > 0 {
+		if sv.Disclosures.TurnDurationMs == nil {
+			sv.Disclosures.TurnDurationMs = make(map[string]int64)
+		}
 		sv.Disclosures.TurnDurationMs[ev.TurnID] = ev.DurationMs
 	}
 	if ev.TurnID != "" {
+		if sv.Disclosures.TurnCompletedAtMs == nil {
+			sv.Disclosures.TurnCompletedAtMs = make(map[string]int64)
+		}
 		completedAtMs := ev.CompletedAtMs
 		if completedAtMs <= 0 {
 			completedAtMs = time.Now().UnixMilli()
@@ -664,6 +677,7 @@ func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto
 						it.Status = "completed"
 					}
 				}
+				sv.UpdatePendingBackgroundCommand(it)
 				if it.Kind == "compaction" {
 					noteAgentClientCompactionCompleted(sv, it)
 				}
@@ -691,6 +705,7 @@ func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto
 	if a.State.ReplayingEvents == 0 {
 		a.refreshGitStateAfterTurn(ev.SessionID)
 	}
+	a.pruneHistoryAfterSessionWork(ev.SessionID)
 
 }
 

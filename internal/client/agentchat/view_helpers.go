@@ -78,11 +78,12 @@ func (sv *SessionCore) DismissTurnError() {
 	sv.dismissedTurnError = turnErrorDismissal{message: sv.TurnError, turnID: sv.LatestTurnID}
 }
 
-// IndexRenderItem registers it in sv's ID and (turnID, ID) lookup maps.
+// IndexRenderItem registers it in sv's lookup maps and running command index.
 func (sv *SessionCore) IndexRenderItem(it *RenderItem) {
 	if sv == nil || it == nil {
 		return
 	}
+	sv.UpdatePendingBackgroundCommand(it)
 	if it.ID == "" {
 		_ = ItemKey(it)
 		return
@@ -108,10 +109,35 @@ func (sv *SessionCore) IndexRenderItem(it *RenderItem) {
 	sv.ItemByTurnAndID[TurnItemMapKey("", it.ID)] = it
 }
 
+// RebuildItemIndexes reindexes a timeline after older history is inserted.
+func (sv *SessionCore) RebuildItemIndexes() {
+	sv.pendingBackgroundCommands = pendingBackgroundCommands{}
+	sv.ItemByID = make(map[string]*RenderItem, len(sv.Items))
+	sv.ItemByTurnAndID = make(map[string]*RenderItem, len(sv.Items))
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
+	}
+}
+
+// ResetTimelineItems drops the timeline and all of its item indexes together.
+func (sv *SessionCore) ResetTimelineItems() {
+	sv.Items = nil
+	sv.ItemByID = nil
+	sv.ItemByTurnAndID = nil
+	sv.pendingBackgroundCommands = pendingBackgroundCommands{}
+}
+
 // UnindexRenderItemID removes entries for itemID (and optional turnID) from sv's indexes.
 func (sv *SessionCore) UnindexRenderItemID(turnID, itemID string) {
 	if sv == nil || itemID == "" {
 		return
+	}
+	if p := &sv.pendingBackgroundCommands; len(p.turnOf) > 0 {
+		if it := sv.LookupRenderItem(turnID, itemID); it != nil {
+			if prev, ok := p.turnOf[it]; ok {
+				p.remove(it, prev)
+			}
+		}
 	}
 	if sv.ItemByID != nil {
 		delete(sv.ItemByID, itemID)

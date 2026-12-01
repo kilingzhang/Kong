@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"kong/internal/client/gateway"
 	"sort"
 	"strings"
@@ -112,7 +113,7 @@ func (a *Controller) startClaudeMCPAuthForServer(serverID, sessionID, serverName
 	}
 
 	if !a.gwMgr.HasControlBackendFor(sid) {
-		finish("", nil)
+		finish("", errors.New(a.Host.Msg().ServerDisconnected()))
 		return
 	}
 	driver := a.mcpDriverForSession(sessionID)
@@ -165,7 +166,7 @@ func (a *Controller) submitClaudeMCPOAuthCallbackForServer(serverID, sessionID, 
 	}
 
 	if !a.gwMgr.HasControlBackendFor(sid) {
-		finish(nil)
+		finish(errors.New(a.Host.Msg().ServerDisconnected()))
 		return
 	}
 	driver := a.mcpDriverForSession(sessionID)
@@ -209,7 +210,7 @@ func (a *Controller) reconnectClaudeMCPServerForServer(serverID, sessionID, serv
 		a.Host.RunOnCodexBinaryMain(apply)
 	}
 	if !a.gwMgr.HasControlBackendFor(sid) {
-		finish(nil)
+		finish(errors.New(a.Host.Msg().ServerDisconnected()))
 		return
 	}
 	driver := a.mcpDriverForSession(sessionID)
@@ -232,6 +233,7 @@ func (a *Controller) StopClaudeTaskForSession(blockID, taskID string) {
 	}
 	sid, rawSessionID := kit.SplitServerEntityID(blk.SessionID)
 	if !a.gwMgr.HasControlBackendFor(sid) {
+		a.Host.QueueToast("error", a.Host.Msg().ServerDisconnected(), "")
 		return
 	}
 	driver := agentproto.EngineClaude
@@ -243,7 +245,12 @@ func (a *Controller) StopClaudeTaskForSession(blockID, taskID string) {
 	a.gwMgr.RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_ = a.chatPort().StopTask(ctx, sid, driver, rawSessionID, taskID)
+		if err := a.chatPort().StopTask(ctx, sid, driver, rawSessionID, taskID); err != nil {
+			a.AgentRunMain(func() {
+				a.Host.QueueErrorToast(err)
+				a.Host.InvalidateAllWindows()
+			})
+		}
 	})
 }
 

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"kong/internal/transport/netproxy"
 	"kong/internal/transport/p2p"
 )
 
@@ -21,7 +22,6 @@ const (
 	irohProxyProbeTimeout    = 2500 * time.Millisecond
 	irohDirectTieBreakBias   = 15 * time.Millisecond
 	irohProxyCacheTTL        = 10 * time.Second
-	sysIrohProxyCacheTTL     = 15 * time.Second
 	irohHighRelayLatencyMs   = 250
 	irohMaxRelayProbeTargets = 8
 )
@@ -44,7 +44,6 @@ var (
 	adaptiveIrohProxyCacheMu sync.Mutex
 	//archlint:allow ARCH-GLOBAL-MAP bounded TTL cache of probed relay proxy URLs
 	adaptiveIrohProxyCache = map[string]adaptiveIrohProxyCacheEntry{}
-	sysIrohProxyCache      sysIrohProxyCacheEntry
 )
 
 type adaptiveIrohProxyCacheEntry struct {
@@ -52,17 +51,11 @@ type adaptiveIrohProxyCacheEntry struct {
 	expiresAt time.Time
 }
 
-type sysIrohProxyCacheEntry struct {
-	proxies   []string
-	expiresAt time.Time
-	loaded    bool
-}
-
 func InvalidateAdaptiveIrohProxyCache() {
 	adaptiveIrohProxyCacheMu.Lock()
 	clear(adaptiveIrohProxyCache)
-	sysIrohProxyCache = sysIrohProxyCacheEntry{}
 	adaptiveIrohProxyCacheMu.Unlock()
+	netproxy.InvalidateSystemCache()
 }
 
 var defaultIrohRelayProbeTargets = []string{
@@ -163,54 +156,21 @@ func discoverEnvIrohProxies() []string {
 	return out
 }
 
-func cachedSystemIrohProxies() []string {
-	now := time.Now()
-	adaptiveIrohProxyCacheMu.Lock()
-	if sysIrohProxyCache.loaded && now.Before(sysIrohProxyCache.expiresAt) {
-		cached := append([]string(nil), sysIrohProxyCache.proxies...)
-		adaptiveIrohProxyCacheMu.Unlock()
-		return cached
-	}
-	adaptiveIrohProxyCacheMu.Unlock()
-
-	sysProxies := discoverSystemIrohProxies()
-	adaptiveIrohProxyCacheMu.Lock()
-	sysIrohProxyCache = sysIrohProxyCacheEntry{
-		proxies:   append([]string(nil), sysProxies...),
-		expiresAt: time.Now().Add(sysIrohProxyCacheTTL),
-		loaded:    true,
-	}
-	adaptiveIrohProxyCacheMu.Unlock()
-	return sysProxies
-}
-
-// discoverIrohProxyCandidates merges environment and OS system HTTP(S) proxy
-// settings into a deduplicated candidate list.
+// discoverIrohProxyCandidates returns HTTP(S) proxy candidates permitted by
+// Kong's active global proxy policy (off -> none, manual -> manual HTTP(S) URL,
+// system -> environment + OS system proxies).
 func discoverIrohProxyCandidates() []string {
-	envProxies := discoverEnvIrohProxies()
-	sysProxies := cachedSystemIrohProxies()
-	out := make([]string, 0, len(envProxies)+len(sysProxies))
-	seen := make(map[string]struct{}, len(envProxies)+len(sysProxies))
-	for _, list := range [][]string{envProxies, sysProxies} {
-		for _, raw := range list {
-			norm := normalizeHTTPProxyURL(raw)
-			if norm == "" {
-				continue
-			}
-			if _, dup := seen[norm]; dup {
-				continue
-			}
-			seen[norm] = struct{}{}
-			out = append(out, norm)
-		}
-	}
-	return out
+	return netproxy.ActiveHTTPProxyCandidates()
 }
 
 // resolveAdaptiveIrohProxy races direct access against any discovered local/env
 // HTTP(S) proxy against the active Iroh relay targets, picking whichever route
 // is reachable and fastest. Returns "" to use direct access.
 func ResolveAdaptiveIrohProxy(ctx context.Context, customRelayURL string, disableDefaultRelays bool) string {
+	proxyCfg := netproxy.CurrentConfig()
+	if proxyCfg.Mode == kongproto.ProxyModeOff {
+		return ""
+	}
 	targets := ParseIrohRelayProbeTargets(customRelayURL, disableDefaultRelays)
 	if len(targets) == 0 {
 		return ""
@@ -221,6 +181,9 @@ func ResolveAdaptiveIrohProxy(ctx context.Context, customRelayURL string, disabl
 	}
 	envProxies := discoverEnvIrohProxies()
 	cacheKey := strings.Join(targets, "|") + "::" + strings.Join(envProxies, "|")
+	if proxyCfg.Mode != kongproto.ProxyModeSystem {
+		cacheKey += "::" + proxyCfg.Mode + ":" + proxyCfg.URL
+	}
 	now := time.Now()
 	adaptiveIrohProxyCacheMu.Lock()
 	if entry, ok := adaptiveIrohProxyCache[cacheKey]; ok && now.Before(entry.expiresAt) {

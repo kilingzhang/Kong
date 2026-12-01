@@ -64,7 +64,7 @@ type Host interface {
 
 	HasGateway() bool
 	CallNodeWorkspacePortsList(ctx context.Context, sid, root string) ([]LocalDevServerEntry, error)
-	CallNodeWorkspacePortStop(ctx context.Context, sid, root string, pid int)
+	CallNodeWorkspacePortStop(ctx context.Context, sid, root string, pid int) error
 	GitSummaryForServer(sid, root, base string, force bool) (kongrpc.FSGitSummaryOutput, bool, string)
 	FetchGitBranchesForServer(sid, root string, onDone func(kongrpc.FSGitBranchesOutput, error))
 	CheckoutGitBranchForServer(sid string, in kongrpc.FSGitCheckoutInput, onDone func(kongrpc.FSGitCheckoutOutput, error))

@@ -312,7 +312,12 @@ func (ctrl *Controller) RenderSwarmBoardBlock(c *ui.Context, args SwarmBoardBloc
 					kit.SettingsButton(c, "swarm-seq-go-"+args.BlockID, p, tx.SwarmBoardJumpSeqAction()).OnClick(func() {
 						raw := strings.TrimPrefix(strings.TrimSpace(st.JumpSeqInput), "#")
 						if seq, err := strconv.ParseInt(raw, 10, 64); err == nil && seq > 0 {
-							ctrl.host.SwarmBoardJumpToSeq(args.SessionID, seq)
+							for _, msg := range vb.Messages {
+								if msg.Seq == seq {
+									ctrl.host.SwarmBoardJumpToSeq(args.SessionID, seq)
+									break
+								}
+							}
 						}
 					})
 				})
@@ -365,7 +370,11 @@ func (ctrl *Controller) RenderSwarmBoardBlock(c *ui.Context, args SwarmBoardBloc
 				if strings.TrimSpace(st.PostDraft) != "" {
 					draft := st.PostDraft
 					st.PostDraft = ""
-					ctrl.host.TriggerSwarmPost(args.SessionID, draft)
+					ctrl.host.TriggerSwarmPost(args.SessionID, draft, func(err error) {
+						if err != nil && strings.TrimSpace(st.PostDraft) == "" {
+							st.PostDraft = draft
+						}
+					})
 				}
 			})
 		})

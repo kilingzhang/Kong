@@ -156,8 +156,10 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 				return
 			}
 			if s.flushDeferredBackgroundUnread(sessionID) {
+				s.triggerSessionWakeOnDone(sessionID, "completed", "")
 				return
 			}
+			s.triggerSessionWakeOnDone(sessionID, "completed", "")
 		}
 		s.notifyBackgroundWorkChanged()
 		return
@@ -359,6 +361,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	if hasBgWork {
 		return
 	}
+	s.triggerSessionWakeOnDone(sessionID, status, outcome.AssistantText)
 	s.scheduleTurnSettled(sessionID, outcome, promptToRetry, willDrainQueue)
 }
 

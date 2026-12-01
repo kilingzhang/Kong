@@ -67,6 +67,10 @@ type fakeHost struct {
 	extBin        gateway.ExtCLIBinState
 	toasts        []string
 	openedURLs    []string
+
+	artideckLANEdits   []kongrpc.ArtideckLANConfig
+	artideckLANCopies  int
+	artideckLANPending bool
 }
 
 func newFakeHost() *fakeHost {
@@ -451,6 +455,17 @@ func (f *fakeHost) KongCLIStatusForServer(serverID string) KongCLIStatusSnapshot
 func (f *fakeHost) RefreshKongCLIStatusAsync(_ string, _ bool)      {}
 func (f *fakeHost) RunKongCLIRPC(_, _ string)                       {}
 func (f *fakeHost) ConfigureTargetExtensionSetting(_, _, _ string)  {}
+func (f *fakeHost) ConfigureTargetArtideckLAN(enabled bool, network string) {
+	f.artideckLANEdits = append(f.artideckLANEdits, kongrpc.ArtideckLANConfig{Enabled: enabled, Network: network})
+}
+func (f *fakeHost) CopyTargetArtideckLANLink()             { f.artideckLANCopies++ }
+func (f *fakeHost) IssueTargetArtideckLANLink(onDone func(string, error)) {
+	f.artideckLANCopies++
+	if onDone != nil {
+		onDone("http://192.168.1.20:3456/?kong_artideck_access=testtoken", nil)
+	}
+}
+func (f *fakeHost) ArtideckLANActionPending(_ string) bool { return f.artideckLANPending }
 func (f *fakeHost) NotificationPermission() (string, string, error) {
 	return f.notifPerm, f.notifProblem, f.notifErr
 }

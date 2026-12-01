@@ -364,6 +364,10 @@ type Host interface {
 
 	// Extensions / Artideck
 	ConfigureTargetExtensionSetting(pluginID, key, value string)
+	ConfigureTargetArtideckLAN(enabled bool, network string)
+	CopyTargetArtideckLANLink()
+	IssueTargetArtideckLANLink(onDone func(url string, err error))
+	ArtideckLANActionPending(serverID string) bool
 
 	// Notifications
 	NotificationPermission() (state, problem string, err error)

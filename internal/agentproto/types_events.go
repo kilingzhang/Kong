@@ -8,9 +8,10 @@ import (
 
 // Canonical TurnItem kind and source identifiers emitted across streaming and hydration.
 const (
-	TurnItemKindNotification   = "notification"
-	TurnItemKindAnsweredInput  = "answered_input"
-	TurnItemSourceSubagentWake = "subagent_wake"
+	TurnItemKindNotification      = "notification"
+	TurnItemKindAnsweredInput     = "answered_input"
+	TurnItemSourceSubagentWake    = "subagent_wake"
+	TurnItemSourceWorktreeHandoff = "worktree_handoff"
 )
 
 // AnsweredInputTurnItemID returns the canonical TurnItem.ID for an answered PendingRequestUserInput card.

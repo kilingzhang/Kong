@@ -24,6 +24,7 @@ type sessionProposalStore struct {
 	mu          sync.RWMutex
 	byID        map[string]agentproto.SessionProposalMeta
 	bySessionID map[string][]string
+	wakeByChild map[string]sessionWakeTarget
 }
 
 func (s *Service) proposalStore() *sessionProposalStore {
@@ -33,6 +34,7 @@ func (s *Service) proposalStore() *sessionProposalStore {
 		s.sched.proposals = &sessionProposalStore{
 			byID:        make(map[string]agentproto.SessionProposalMeta),
 			bySessionID: make(map[string][]string),
+			wakeByChild: make(map[string]sessionWakeTarget),
 		}
 	}
 	return s.sched.proposals
@@ -92,7 +94,12 @@ func (s *Service) CreateSessionProposal(callerSessionID string, meta agentproto.
 	meta.Title = strings.TrimSpace(meta.Title)
 	meta.TLDR = strings.TrimSpace(meta.TLDR)
 	meta.Prompt = strings.TrimSpace(meta.Prompt)
-	if meta.Prompt == "" {
+	meta.DeviceRequirements = agentproto.CloneDeviceRequirements(meta.DeviceRequirements)
+	if meta.Offer {
+		if meta.Title == "" && meta.Prompt == "" {
+			return agentproto.SessionProposalMeta{}, errors.New("title is required for a session offer")
+		}
+	} else if meta.Prompt == "" {
 		return agentproto.SessionProposalMeta{}, errors.New("prompt is required for a session proposal")
 	}
 	if meta.Title == "" {
@@ -157,6 +164,11 @@ func (s *Service) LookupSessionProposal(proposalID string) (agentproto.SessionPr
 
 // StartSessionProposal launches a pending proposed session and updates its timeline card to started.
 func (s *Service) StartSessionProposal(ctx context.Context, proposalID string) (agentproto.SessionProposalMeta, agentproto.Session, error) {
+	return s.StartSessionProposalWithPrompt(ctx, proposalID, "")
+}
+
+// StartSessionProposalWithPrompt launches a pending proposal or accepted offer, optionally supplying a prompt override.
+func (s *Service) StartSessionProposalWithPrompt(ctx context.Context, proposalID, promptOverride string) (agentproto.SessionProposalMeta, agentproto.Session, error) {
 	id := strings.TrimSpace(proposalID)
 	if id == "" {
 		return agentproto.SessionProposalMeta{}, agentproto.Session{}, ErrSessionProposalNotFound
@@ -181,20 +193,30 @@ func (s *Service) StartSessionProposal(ctx context.Context, proposalID string) (
 	}
 	ps.mu.Unlock()
 
+	effectivePrompt := strings.TrimSpace(promptOverride)
+	if effectivePrompt == "" {
+		effectivePrompt = strings.TrimSpace(meta.Prompt)
+	}
+	if effectivePrompt == "" {
+		effectivePrompt = strings.TrimSpace(meta.Title)
+	}
+
 	created, err := s.executeSessionStart(ctx, meta.CallerSessionID, sessionStartMCPInput{
-		Prompt:          meta.Prompt,
-		Title:           meta.Title,
-		ProjectID:       meta.ProjectID,
-		Context:         meta.Context,
-		SourceSessionID: meta.SourceSessionID,
-		Background:      meta.Background,
-		Model:           meta.Model,
-		ReasoningEffort: meta.ReasoningEffort,
-		RuntimeMode:     meta.RuntimeMode,
-		UseWorktree:     meta.UseWorktree,
-		SourceBranch:    meta.SourceBranch,
-		BranchName:      meta.BranchName,
-		ServerID:        meta.ServerID,
+		Prompt:             effectivePrompt,
+		Title:              meta.Title,
+		ProjectID:          meta.ProjectID,
+		Context:            meta.Context,
+		SourceSessionID:    meta.SourceSessionID,
+		Background:         meta.Background,
+		Model:              meta.Model,
+		ReasoningEffort:    meta.ReasoningEffort,
+		RuntimeMode:        meta.RuntimeMode,
+		UseWorktree:        meta.UseWorktree,
+		SourceBranch:       meta.SourceBranch,
+		BranchName:         meta.BranchName,
+		ServerID:           meta.ServerID,
+		DeviceRequirements: meta.DeviceRequirements,
+		WakeWhenDone:       meta.WakeWhenDone,
 	})
 	if err != nil {
 		return agentproto.SessionProposalMeta{}, agentproto.Session{}, err
@@ -202,6 +224,9 @@ func (s *Service) StartSessionProposal(ctx context.Context, proposalID string) (
 
 	ps.mu.Lock()
 	meta = ps.byID[id]
+	if strings.TrimSpace(meta.Prompt) == "" {
+		meta.Prompt = effectivePrompt
+	}
 	meta.Status = agentproto.SessionProposalStarted
 	meta.CreatedSessionID = created.ID
 	meta.UpdatedAtMs = s.currentTime().UnixMilli()
@@ -214,6 +239,11 @@ func (s *Service) StartSessionProposal(ctx context.Context, proposalID string) (
 
 // DismissSessionProposal marks a pending proposal dismissed and updates its timeline card.
 func (s *Service) DismissSessionProposal(proposalID string) (agentproto.SessionProposalMeta, error) {
+	return s.DismissSessionProposalWithReason(proposalID, "")
+}
+
+// DismissSessionProposalWithReason marks a pending proposal dismissed with an optional reason.
+func (s *Service) DismissSessionProposalWithReason(proposalID, reason string) (agentproto.SessionProposalMeta, error) {
 	id := strings.TrimSpace(proposalID)
 	if id == "" {
 		return agentproto.SessionProposalMeta{}, ErrSessionProposalNotFound
@@ -230,6 +260,9 @@ func (s *Service) DismissSessionProposal(proposalID string) (agentproto.SessionP
 		return meta, nil
 	}
 	meta.Status = agentproto.SessionProposalDismissed
+	if r := strings.TrimSpace(reason); r != "" {
+		meta.DismissReason = r
+	}
 	meta.UpdatedAtMs = s.currentTime().UnixMilli()
 	ps.byID[id] = meta
 	ps.mu.Unlock()

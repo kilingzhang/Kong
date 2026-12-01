@@ -477,6 +477,10 @@ func (a *Controller) renderAgentSessionGoalCompletionFooter(
 }
 
 func (a *Controller) TriggerAgentGoalPause(sessionID string, sv *SessionView) {
+	if !a.HasAttachedServerForSession(sessionID) {
+		a.Host.QueueToast("error", a.Host.Msg().ServerDisconnected(), "")
+		return
+	}
 	var prev *agentproto.GoalState
 	if sv != nil && sv.Goal != nil {
 		prev = sv.Goal.Clone()
@@ -486,18 +490,16 @@ func (a *Controller) TriggerAgentGoalPause(sessionID string, sv *SessionView) {
 		sv.ContentSeq++
 		a.Host.InvalidateAllWindows()
 	}
-	if a.HasAttachedServerForSession(sessionID) {
-		a.agentGoalPause(sessionID, "user_paused", func(_ AgentGoalActionResult, err error) {
-			if err != nil {
-				if sv != nil {
-					sv.Goal = prev
-					sv.ContentSeq++
-					a.Host.InvalidateAllWindows()
-				}
-				a.Host.QueueToast("error", err.Error(), "")
+	a.agentGoalPause(sessionID, "user_paused", func(_ AgentGoalActionResult, err error) {
+		if err != nil {
+			if sv != nil {
+				sv.Goal = prev
+				sv.ContentSeq++
+				a.Host.InvalidateAllWindows()
 			}
-		})
-	}
+			a.Host.QueueToast("error", err.Error(), "")
+		}
+	})
 }
 
 func (a *Controller) TriggerAgentGoalResume(blockID, sessionID string, sv *SessionView) {

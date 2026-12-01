@@ -14,6 +14,7 @@ import (
 )
 
 type agyOpenedSessionState struct {
+	client         *agyACPClient
 	threadID       string
 	cfgOpts        []agyConfigOption
 	modesCurrent   string
@@ -28,13 +29,13 @@ type agyOpenedSessionState struct {
 	availModes     []string
 }
 
-func (d *Driver) ensureAntigravitySession(ctx context.Context, p antigravitySessionSetupParams) (threadID, resolvedModel, resolvedEffort string, err error) {
+func (d *Driver) ensureAntigravitySession(ctx context.Context, p antigravitySessionSetupParams) (threadID, resolvedModel, resolvedEffort string, resolvedClient *agyACPClient, err error) {
 	if err := d.svc.CheckCreationPolicy(p.sess, p.proj); err != nil {
-		return "", "", "", err
+		return "", "", "", nil, err
 	}
 	threadID = p.sess.NativeThreadIDForEngine(agentproto.EngineAntigravity)
 	if p.requireOriginal && threadID == "" {
-		return "", "", "", errors.New("original Antigravity session is unavailable")
+		return "", "", "", nil, errors.New("original Antigravity session is unavailable")
 	}
 
 	var additionalDirs []string
@@ -48,11 +49,18 @@ func (d *Driver) ensureAntigravitySession(ctx context.Context, p antigravitySess
 
 	opened, err := d.openOrResumeAntigravityThread(ctx, p, meta, additionalDirs, mcpServers)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", nil, err
 	}
-	d.applyOpenedAntigravityModelEffortAndMode(ctx, p.client, p, &opened)
+	activeClient := opened.client
+	if activeClient == nil {
+		activeClient = p.client
+	}
+	p.client = activeClient
+	if err := d.applyOpenedAntigravityModelEffortAndMode(ctx, activeClient, p, &opened); err != nil {
+		return "", "", "", nil, err
+	}
 	d.commitLoadedAntigravitySessionMeta(p, mcpServers, opened)
-	return opened.threadID, opened.resolvedModel, opened.resolvedEffort, nil
+	return opened.threadID, opened.resolvedModel, opened.resolvedEffort, activeClient, nil
 }
 
 func (d *Driver) openOrResumeAntigravityThread(ctx context.Context, p antigravitySessionSetupParams, meta map[string]any, additionalDirs []string, mcpServers []map[string]any) (agyOpenedSessionState, error) {
@@ -71,6 +79,7 @@ func (d *Driver) openOrResumeAntigravityThread(ctx context.Context, p antigravit
 	}
 
 	st := agyOpenedSessionState{
+		client:        p.client,
 		threadID:      threadID,
 		loadedMeta:    loadedMeta,
 		alreadyLoaded: alreadyLoaded,
@@ -111,11 +120,30 @@ func (d *Driver) openOrResumeAntigravityThread(ctx context.Context, p antigravit
 			if p.requireOriginal {
 				return agyOpenedSessionState{}, rErr
 			}
+			// If session/resume or session/load crashed the ACP process (e.g. oversized history line),
+			// detach the dead process and respawn a fresh client before creating a new native thread (#46058).
+			targetClient := p.client
+			freshMCP := mcpServers
+			freshMeta := meta
+			if isAntigravityTransportDisconnectError(rErr) || p.client.isClosed() {
+				d.agy.rt.mu.Lock()
+				d.detachAntigravityClientLocked(p.client)
+				d.agy.rt.mu.Unlock()
+				_ = p.client.Close()
+				reborn, spawnErr := d.ensureAntigravityClientForMode(ctx, p.proj.RootPath, p.wantSkipPermissions)
+				if spawnErr != nil {
+					return agyOpenedSessionState{}, rErr
+				}
+				targetClient = reborn
+				freshMCP = d.resolveAntigravitySessionMCPServers(ctx, targetClient, p.sess, p.proj, p.mcpEndpoint, p.mcpToken)
+				freshMeta = buildAntigravitySessionMeta(targetClient.initRes, targetClient.runtimeVersion, d.svc.CreationInstructions(p.sess, p.proj))
+			}
 			// If external/stale thread cannot be resumed, start a fresh native thread and carry local history digest.
-			freshRes, fErr := p.client.SessionNew(ctx, p.proj.RootPath, additionalDirs, mcpServers, meta)
+			freshRes, fErr := targetClient.SessionNew(ctx, p.proj.RootPath, additionalDirs, freshMCP, freshMeta)
 			if fErr != nil {
 				return agyOpenedSessionState{}, rErr
 			}
+			st.client = targetClient
 			st.threadID = strings.TrimSpace(freshRes.SessionID)
 			st.cfgOpts = freshRes.ConfigOptions
 			extractModes(freshRes)
@@ -141,7 +169,7 @@ func (d *Driver) openOrResumeAntigravityThread(ctx context.Context, p antigravit
 	return st, nil
 }
 
-func (d *Driver) applyOpenedAntigravityModelEffortAndMode(ctx context.Context, client *agyACPClient, p antigravitySessionSetupParams, st *agyOpenedSessionState) {
+func (d *Driver) applyOpenedAntigravityModelEffortAndMode(ctx context.Context, client *agyACPClient, p antigravitySessionSetupParams, st *agyOpenedSessionState) error {
 	_, _, cfgAvail := modeConfigFromOptions(st.cfgOpts)
 	observedModes := cfgAvail
 	if len(observedModes) == 0 {
@@ -201,15 +229,23 @@ func (d *Driver) applyOpenedAntigravityModelEffortAndMode(ctx context.Context, c
 	}
 	st.resolvedEffort = agentsvc.FirstNonEmptyString(curDefEffort, targetEffort)
 
-	// Sync native Antigravity session permission mode (yolo / auto_edit / default) to match Kong's RuntimeMode.
+	// Sync native Antigravity session permission mode (yolo / auto_edit / auto / default) to match Kong's RuntimeMode.
 	modeOptID, cfgCurMode, cfgAvailModes := modeConfigFromOptions(st.cfgOpts)
 	st.availModes = cfgAvailModes
 	if len(st.availModes) == 0 {
 		st.availModes = st.modesAvail
 	}
 	st.curMode = agentsvc.FirstNonEmptyString(cfgCurMode, st.modesCurrent)
+	wantAuto := agentproto.NormalizeRuntimeMode(p.wantRuntimeMode) == agentproto.RuntimeModeAuto
 	targetMode := resolveAntigravityTargetMode(p.wantRuntimeMode, st.availModes)
+	if wantAuto {
+		targetMode = "auto"
+		if len(st.availModes) > 0 && !containsFold(st.availModes, "auto") {
+			return errors.New(`The agent does not offer its "auto" mode in this session. Choose another permission mode, then retry.`)
+		}
+	}
 	if targetMode != "" && !strings.EqualFold(targetMode, st.curMode) {
+		var modeErr error
 		if modeOptID != "" {
 			if setModeRes, mErr := client.SessionSetConfigOption(ctx, st.threadID, modeOptID, targetMode); mErr == nil {
 				st.curMode = targetMode
@@ -219,14 +255,24 @@ func (d *Driver) applyOpenedAntigravityModelEffortAndMode(ctx context.Context, c
 			} else if len(st.modesAvail) > 0 {
 				if mErr2 := client.SessionSetMode(ctx, st.threadID, targetMode); mErr2 == nil {
 					st.curMode = targetMode
+				} else {
+					modeErr = mErr2
 				}
+			} else {
+				modeErr = mErr
 			}
-		} else if len(st.modesAvail) > 0 {
+		} else if len(st.modesAvail) > 0 || wantAuto {
 			if mErr := client.SessionSetMode(ctx, st.threadID, targetMode); mErr == nil {
 				st.curMode = targetMode
+			} else {
+				modeErr = mErr
 			}
 		}
+		if wantAuto && modeErr != nil {
+			return errors.New(`The agent does not offer its "auto" mode in this session. Choose another permission mode, then retry.`)
+		}
 	}
+	return nil
 }
 
 func (d *Driver) commitLoadedAntigravitySessionMeta(p antigravitySessionSetupParams, mcpServers []map[string]any, st agyOpenedSessionState) {
@@ -313,4 +359,28 @@ func isAntigravitySessionNotFoundError(err error) bool {
 		return false
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "session not found")
+}
+
+func isAntigravityHeldPromptRefusalError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "waiting for a permission or question answer")
+}
+
+func isAntigravityTransportDisconnectError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var rpcErr *agyRPCError
+	return !errors.As(err, &rpcErr)
+}
+
+func containsFold(items []string, target string) bool {
+	for _, it := range items {
+		if strings.EqualFold(strings.TrimSpace(it), target) {
+			return true
+		}
+	}
+	return false
 }

@@ -250,6 +250,41 @@ if [ -r "${PLUGIN_ROOT}/kong/runtime-version" ]; then
   fi
 fi
 
+configure_managed_browser() {
+  case "$SUBCMD" in
+    ''|start|open|browse|-*) ;;
+    *) [ -d "$SUBCMD" ] || return 0 ;;
+  esac
+  explicit_open=0
+  artifact=0
+  foreground=0
+  for arg in "$@"; do
+    case "$arg" in
+      --) break ;;
+      --no-open|--help|-h|--version|-v) return 0 ;;
+      --open) explicit_open=1 ;;
+      --artifact|--artifact=*) artifact=1 ;;
+      --foreground) foreground=1 ;;
+    esac
+  done
+  # Keep the upstream opener (including macOS tab focus) when LAN access is off.
+  "$ARTIDECK_OPEN_HELPER" --enabled || return 0
+  export ARTIFACTS_OPEN_CMD="$ARTIDECK_OPEN_HELPER"
+  if [ "$SUBCMD" = start ] && [ "$explicit_open" -eq 1 ] && [ "$artifact" -eq 1 ] && [ "$foreground" -eq 0 ]; then
+    # Artideck only calls openCmd on a new mount. Schedule one open after a
+    # successful explicit background start so reused mounts open too.
+    export ARTIFACTS_OPEN_CMD=/usr/bin/true
+    OPEN_AFTER_START=1
+  fi
+}
+
+ARTIDECK_OPEN_HELPER="${KONG_STATE_DIR:-}/bin/` + extArtideckOpenHelperName + `"
+OPEN_AFTER_START=0
+if [ "$OPEN_MODE" = external_browser ] && [ -n "${KONG_EXT_DATA_DIR:-}" ] &&
+   [ -n "${KONG_STATE_DIR:-}" ] && [ -r "${PLUGIN_ROOT}/kong/runtime-version" ] && [ -x "$ARTIDECK_OPEN_HELPER" ]; then
+  configure_managed_browser "$@"
+fi
+
 run_artideck() {
   if [ "$INJECT_NO_OPEN" -eq 1 ]; then
     sub="$1"
@@ -278,6 +313,10 @@ if [ "$EXIT_CODE" -eq 0 ] && [ -n "${KONG_STATE_DIR:-}" ] && [ -x "${KONG_STATE_
       "${KONG_STATE_DIR}/bin/kong" plugin notify-artifact --plugin artideck --cwd "$TARGET_DIR" -- "$@" >/dev/null 2>&1 &
       ;;
   esac
+fi
+
+if [ "$EXIT_CODE" -eq 0 ] && [ "$OPEN_AFTER_START" -eq 1 ]; then
+  "$ARTIDECK_OPEN_HELPER" --after-start -- "$@" || true
 fi
 
 exit "$EXIT_CODE"

@@ -135,8 +135,7 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 		pv.MdLayout.HasChatSelection = false
 		pv.ScrollAnchor.ScrollMoving = false
 		pv.ScrollAnchor.LastRenderedScrollY = pv.Scroll.Y
-		clear(pv.MdLayout.TurnHeights)
-		clear(pv.MdLayout.turnHeightSegCounts)
+		pv.MdLayout.clearTurnHeightCache()
 	} else {
 		if pv.ScrollAnchor.StreamRevealFrames > 0 {
 			pv.ScrollAnchor.StreamRevealFrames--
@@ -378,6 +377,10 @@ func (a *Controller) bindChatPaneScrollViewport(c *ui.Context, scroll ui.Element
 		if r.H > 0 {
 			pv.ScrollAnchor.LastViewportH = r.H
 		}
+		if prevMaxY > 0 && math.Abs(float64(sc.MaxY-prevMaxY)) > 0.5 {
+			// Let already-live turns capture updated LayoutBounds before any new collapse.
+			pv.MdLayout.turnCollapseDefer = 1
+		}
 		pv.ScrollAnchor.LastMaxY = sc.MaxY
 		if pv.ScrollAnchor.prependAnchor {
 			if !sc.Active() {
@@ -516,6 +519,104 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 	a.RenderAgentClaudePoolCooldownBanner(c, tones, p, tx, blk, pv, sv)
 }
 
+const (
+	turnVirtLiveUnmeasured uint8 = 0
+	turnVirtLiveMeasured   uint8 = 1
+	turnVirtCollapsed      uint8 = 2
+)
+
+type displayTurnLoopState struct {
+	bandTop           float32
+	bandBot           float32
+	collapseTop       float32
+	collapseBot       float32
+	estY              float32
+	keepEdges         int
+	totalTurns        int
+	canCollapse       bool
+	deferLiveCollapse bool
+	estYValid         bool
+}
+
+func shouldCollapseDisplayTurn(
+	pv *PaneView, sv *SessionView, turn []AgentTurnSegment,
+	key string, turnIdx int, st *displayTurnLoopState,
+) (float32, bool) {
+	if !st.canCollapse || !st.estYValid || turnIdx < st.keepEdges || turnIdx >= st.totalTurns-st.keepEdges {
+		return 0, false
+	}
+	cachedH := pv.MdLayout.TurnHeights[key]
+	if cachedH <= 0 || pv.MdLayout.turnHeightSegCounts[key] != len(turn) || !agentDisplayTurnSettled(sv, turn) {
+		return 0, false
+	}
+	switch pv.MdLayout.turnVirtState[key] {
+	case turnVirtCollapsed:
+		return cachedH, st.estY+cachedH < st.bandTop || st.estY > st.bandBot
+	case turnVirtLiveMeasured:
+		if st.deferLiveCollapse {
+			return 0, false
+		}
+		return cachedH, st.estY+cachedH < st.collapseTop || st.estY > st.collapseBot
+	default:
+		// Newly expanded or unmeasured live turns stay mounted until laid out.
+		return 0, false
+	}
+}
+
+func recordLiveDisplayTurnHeight(
+	pv *PaneView, key string, segCount int, prevState uint8,
+	turnCol ui.Element, st *displayTurnLoopState,
+) {
+	if pv.MdLayout.TurnHeights == nil {
+		n := max(8, st.totalTurns)
+		pv.MdLayout.TurnHeights = make(map[string]float32, n)
+		pv.MdLayout.turnHeightSegCounts = make(map[string]int, n)
+		pv.MdLayout.turnVirtState = make(map[string]uint8, n)
+	} else if pv.MdLayout.turnVirtState == nil {
+		pv.MdLayout.turnVirtState = make(map[string]uint8, len(pv.MdLayout.TurnHeights))
+	}
+	if prevState == turnVirtCollapsed {
+		// On the expansion frame LayoutBounds still holds no live measurement for turnCol;
+		// wait one frame so turnCol settles before updating TurnHeights.
+		pv.MdLayout.turnHeightSegCounts[key] = segCount
+		pv.MdLayout.turnVirtState[key] = turnVirtLiveUnmeasured
+		if prevH := pv.MdLayout.TurnHeights[key]; prevH > 0 {
+			st.estY += prevH + 26
+		} else {
+			st.estYValid = false
+		}
+		return
+	}
+	bH := turnCol.LayoutBounds().H
+	if bH <= 0 {
+		bH = turnCol.Bounds().H
+	}
+	if pv.MdLayout.turnHeightSegCounts[key] != segCount {
+		pv.MdLayout.turnHeightSegCounts[key] = segCount
+		pv.MdLayout.turnVirtState[key] = turnVirtLiveUnmeasured
+		if bH > 0 {
+			st.estY += bH + 26
+		} else if prevH := pv.MdLayout.TurnHeights[key]; prevH > 0 {
+			st.estY += prevH + 26
+		} else {
+			st.estYValid = false
+		}
+		return
+	}
+	if bH > 0 {
+		pv.MdLayout.TurnHeights[key] = bH
+		pv.MdLayout.turnHeightSegCounts[key] = segCount
+		pv.MdLayout.turnVirtState[key] = turnVirtLiveMeasured
+		st.estY += bH + 26
+	} else if prevH := pv.MdLayout.TurnHeights[key]; prevH > 0 {
+		pv.MdLayout.turnVirtState[key] = turnVirtLiveUnmeasured
+		st.estY += prevH + 26
+	} else {
+		pv.MdLayout.turnVirtState[key] = turnVirtLiveUnmeasured
+		st.estYValid = false
+	}
+}
+
 func (a *Controller) renderChatPaneDisplayTurns(
 	c *ui.Context, rc *chatPaneRenderCtx,
 	displayTurns [][]AgentTurnSegment, effectiveActiveTurnID string,
@@ -558,16 +659,33 @@ func (a *Controller) renderChatPaneDisplayTurns(
 		}
 		bandTop := effectiveScrollY - overscan
 		bandBot := effectiveScrollY + viewH + overscan
-		canCollapseOffscreen := len(displayTurns) > collapseMinTurns &&
-			pv.ScrollAnchor.LastMaxY > 0 &&
-			!pv.MdLayout.HasChatSelection &&
-			pv.Citations.citationPendingReveal == nil &&
-			pv.Citations.CitationHighlight.MessageID == "" &&
-			!pendingArtideckReveal &&
-			!pv.ScrollAnchor.prependAnchor &&
-			!sessionChanged
-		estY := float32(18)
-		estYValid := true
+		collapseHysteresis := max(float32(240), viewH*0.25)
+		contentChanged := pv.ScrollAnchor.LastContentSeq != sv.ContentSeq
+		deferLiveCollapse := pv.MdLayout.turnCollapseDefer > 0 || contentChanged || rc.flags.holdingDisclosure
+		if contentChanged || rc.flags.holdingDisclosure {
+			pv.MdLayout.turnCollapseDefer = 1
+		} else if pv.MdLayout.turnCollapseDefer > 0 {
+			pv.MdLayout.turnCollapseDefer--
+		}
+		loopSt := displayTurnLoopState{
+			bandTop:     bandTop,
+			bandBot:     bandBot,
+			collapseTop: bandTop - collapseHysteresis,
+			collapseBot: bandBot + collapseHysteresis,
+			estY:        18,
+			keepEdges:   keepEdges,
+			totalTurns:  len(displayTurns),
+			canCollapse: len(displayTurns) > collapseMinTurns &&
+				pv.ScrollAnchor.LastMaxY > 0 &&
+				!pv.MdLayout.HasChatSelection &&
+				pv.Citations.citationPendingReveal == nil &&
+				pv.Citations.CitationHighlight.MessageID == "" &&
+				!pendingArtideckReveal &&
+				!pv.ScrollAnchor.prependAnchor &&
+				!sessionChanged,
+			deferLiveCollapse: deferLiveCollapse,
+			estYValid:         true,
+		}
 		computeMinimap := pv != nil && !a.Host.UseTouchUI(c)
 		if pv != nil {
 			pv.turnMinimapY = pv.turnMinimapY[:0]
@@ -587,24 +705,24 @@ func (a *Controller) renderChatPaneDisplayTurns(
 					seenTurnKeys[turnGroupKey] = 1
 				}
 				if computeMinimap {
-					turnY := estY
-					if !estYValid {
+					turnY := loopSt.estY
+					if !loopSt.estYValid {
 						turnY = float32(turnIdx) * 180
 					}
 					pv.turnMinimapY = append(pv.turnMinimapY, turnY)
 				}
-				isLatestTurn := turnIdx == len(displayTurns)-1
-				if canCollapseOffscreen && estYValid && turnIdx >= keepEdges && turnIdx < len(displayTurns)-keepEdges {
-					if cachedH := pv.MdLayout.TurnHeights[turnGroupKey]; cachedH > 0 &&
-						pv.MdLayout.turnHeightSegCounts[turnGroupKey] == len(turn) &&
-						agentDisplayTurnSettled(sv, turn) &&
-						(estY+cachedH < bandTop || estY > bandBot) {
-						ui.Box(c.Key("turn-grp-" + turnGroupKey)).FillWidth().Height(cachedH).Shrink(0)
-						agentAdvanceCollapsedTurnBookkeeping(sv, turn, seenTraceKeys, &segIdx, seenAnswered)
-						estY += cachedH + 26
-						continue
+				prevState := pv.MdLayout.turnVirtState[turnGroupKey]
+				if cachedH, collapse := shouldCollapseDisplayTurn(pv, sv, turn, turnGroupKey, turnIdx, &loopSt); collapse {
+					ui.Box(c.Key("turn-ph-" + turnGroupKey)).FillWidth().Height(cachedH).Shrink(0)
+					if pv.MdLayout.turnVirtState == nil {
+						pv.MdLayout.turnVirtState = make(map[string]uint8, len(displayTurns))
 					}
+					pv.MdLayout.turnVirtState[turnGroupKey] = turnVirtCollapsed
+					agentAdvanceCollapsedTurnBookkeeping(sv, turn, seenTraceKeys, &segIdx, seenAnswered)
+					loopSt.estY += cachedH + 26
+					continue
 				}
+				isLatestTurn := turnIdx == len(displayTurns)-1
 				rawTerminalAnswerKey := AgentTerminalAnswerKey(turn)
 				latestTurnActive := isLatestTurn && (sess.HasActiveWork() || (sv.Status == "running" && (sv.ActiveTurnID == "" || agentTurnContainsID(turn, sv.ActiveTurnID))))
 				terminalAnswerKey := rawTerminalAnswerKey
@@ -644,23 +762,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 						lastAssistantInterrupted: &lastAssistantInterrupted,
 					})
 				})
-				bH := turnCol.LayoutBounds().H
-				if bH <= 0 {
-					bH = turnCol.Bounds().H
-				}
-				if bH > 0 {
-					if pv.MdLayout.TurnHeights == nil {
-						pv.MdLayout.TurnHeights = make(map[string]float32, len(displayTurns))
-						pv.MdLayout.turnHeightSegCounts = make(map[string]int, len(displayTurns))
-					}
-					pv.MdLayout.TurnHeights[turnGroupKey] = bH
-					pv.MdLayout.turnHeightSegCounts[turnGroupKey] = len(turn)
-					estY += bH + 26
-				} else if prevH := pv.MdLayout.TurnHeights[turnGroupKey]; prevH > 0 {
-					estY += prevH + 26
-				} else {
-					estYValid = false
-				}
+				recordLiveDisplayTurnHeight(pv, turnGroupKey, len(turn), prevState, turnCol, &loopSt)
 			}
 		})
 	}
@@ -737,9 +839,14 @@ func (a *Controller) renderChatPaneTurnSegments(
 			continue
 		}
 		if seg.NotificationItem != nil {
+			ownerSID, _ := kit.SplitServerEntityID(sess.ID)
+			targetBlockID := blk.ID
 			a.Host.Companion().RenderNotificationRow(c, companionui.NotificationRowArgs{
 				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
 				BlockID: blk.ID, Item: ToCompanionRenderItem(seg.NotificationItem),
+				OnOpenSession: func(targetSessionID string) {
+					a.BindWorkspaceSession(kit.QualifyServerEntityID(ownerSID, targetSessionID), targetBlockID)
+				},
 			})
 			continue
 		}

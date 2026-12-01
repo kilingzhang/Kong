@@ -3,7 +3,10 @@
 package codex
 
 import (
+	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"strings"
 	"testing"
 
@@ -89,5 +92,50 @@ func TestConvertThreadItemEnrichedToolMetadata(t *testing.T) {
 	})
 	if !ok || collabItem.Query != "gpt-5.4" || collabItem.Text != "Review auth changes" || !strings.Contains(collabItem.Output, "reviewer: completed — Reviewed 2 files cleanly") {
 		t.Fatalf("unexpected collab conversion: %+v", collabItem)
+	}
+}
+
+func TestConvertTurnsMarksInterruptedPartialPlanAndReply(t *testing.T) {
+	started := int64(1000)
+	completed := int64(1500)
+	turns := convertTurns([]protocol.Turn{
+		{
+			ID:     "turn-int-1",
+			Status: protocol.TurnStatusInterrupted,
+			Items: []protocol.ThreadItemWrapper{
+				{Value: &protocol.PlanThreadItem{ID: "plan-partial", Text: "# Draft", StartedAtMs: &started}},
+				{Value: &protocol.AgentMessageThreadItem{ID: "msg-partial", Text: "cut off", StartedAtMs: &started}},
+				{Value: &protocol.AgentMessageThreadItem{ID: "msg-done", Text: "finished earlier", StartedAtMs: &started, CompletedAtMs: &completed}},
+			},
+		},
+	})
+	if len(turns) != 1 || len(turns[0].Items) != 3 {
+		t.Fatalf("unexpected converted turns: %+v", turns)
+	}
+	if turns[0].Items[0].Status != "interrupted" {
+		t.Fatalf("partial plan status = %q, want interrupted", turns[0].Items[0].Status)
+	}
+	if turns[0].Items[1].Status != "interrupted" {
+		t.Fatalf("cut-off assistant reply status = %q, want interrupted", turns[0].Items[1].Status)
+	}
+	if turns[0].Items[2].Status != "completed" {
+		t.Fatalf("completed assistant reply status = %q, want completed", turns[0].Items[2].Status)
+	}
+}
+
+func TestBuildTurnStartParamsUsesCatalogDefaultEffortWhenUnset(t *testing.T) {
+	drv := &Driver{}
+	drv.setCachedModels([]agentproto.ModelOption{
+		{ID: "gpt-5.4", Model: "gpt-5.4", DefaultReasoningEffort: "high"},
+	})
+	sess := &Session{driver: drv}
+	params, _, _ := sess.buildTurnStartParams(context.Background(), turnStartParamsInput{
+		req:      agentsvc.ProviderTurnRequest{Prompt: "hello"},
+		threadID: "thr-1",
+		effModel: "gpt-5.4",
+		effMode:  agentproto.RuntimeModeWorkspaceWrite,
+	})
+	if params.Effort == nil || *params.Effort != protocol.ReasoningEffortHigh {
+		t.Fatalf("expected catalog default effort high when unset, got %v", params.Effort)
 	}
 }

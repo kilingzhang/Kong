@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kilingzhang/acp-sdk-go/protocol"
 	"github.com/kilingzhang/acp-sdk-go/transport"
@@ -62,7 +63,11 @@ func (b *stderrBuffer) Write(p []byte) (int, error) {
 	defer b.mu.Unlock()
 	b.buf = append(b.buf, p...)
 	if len(b.buf) > b.max {
-		b.buf = append([]byte(nil), b.buf[len(b.buf)-b.max:]...)
+		tail := b.buf[len(b.buf)-b.max:]
+		for len(tail) > 0 && !utf8.RuneStart(tail[0]) {
+			tail = tail[1:]
+		}
+		b.buf = append([]byte(nil), tail...)
 	}
 	return len(p), nil
 }
@@ -483,6 +488,18 @@ func (c *Client) callWithSentHook(ctx context.Context, method string, params any
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
+		// A broken pipe can win the race against the child exit that explains it (#40426).
+		select {
+		case <-c.doneCh:
+			c.mu.Lock()
+			exitErr := c.closeErr
+			c.mu.Unlock()
+			if exitErr != nil {
+				return exitErr
+			}
+		case <-time.After(250 * time.Millisecond):
+		case <-ctx.Done():
+		}
 		return err
 	}
 	if onSent != nil {
@@ -645,8 +662,23 @@ func (c *Client) runNotifLoop() {
 func (c *Client) readStdoutLoop() {
 	var exitErr error
 	defer func() {
+		if c.pipes.Wait != nil {
+			if waitErr := c.pipes.Wait(); waitErr != nil {
+				exitErr = waitErr
+			}
+		}
+		if stderrMsg := c.stderrTail.String(); stderrMsg != "" {
+			if exitErr != nil {
+				exitErr = fmt.Errorf("%w (%s)", exitErr, firstLine(stderrMsg))
+			} else {
+				exitErr = fmt.Errorf("ACP process exited (%s)", firstLine(stderrMsg))
+			}
+		}
 		c.mu.Lock()
 		c.closed = true
+		if c.closeErr == nil && exitErr != nil {
+			c.closeErr = exitErr
+		}
 		subs := c.subs
 		c.subs = make(map[uint64]chan protocol.SessionUpdateEvent)
 		c.mu.Unlock()
@@ -657,9 +689,6 @@ func (c *Client) readStdoutLoop() {
 			close(sub)
 		}
 		c.failAllPending(exitErr)
-		if c.pipes.Wait != nil {
-			_ = c.pipes.Wait()
-		}
 		close(c.doneCh)
 		if c.onDisconnected != nil {
 			c.onDisconnected(exitErr)

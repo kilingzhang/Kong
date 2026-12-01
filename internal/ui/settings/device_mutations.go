@@ -293,6 +293,8 @@ func (s *Controller) RemoteServerSubmitTailnetSignIn(serverID, normHost, normTag
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
 				st.FormState.Busy = false
+				st.FormState.SigningIn = false
+				s.host.InvalidateAllWindows()
 				return
 			}
 			st.FormState.Busy = false
@@ -376,6 +378,9 @@ func (s *Controller) RemoteServerLogoutTailscale(serverID string, confirmed bool
 		_, stErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &latest)
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
+				st.FormState.Busy = false
+				st.FormState.SigningOut = false
+				s.host.InvalidateAllWindows()
 				return
 			}
 			st.FormState.Busy = false
@@ -418,6 +423,7 @@ func (s *Controller) RemoteServerCreatePairing(serverID string) {
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
 				st.FormState.Busy = false
+				s.host.InvalidateAllWindows()
 				return
 			}
 			st.FormState.Busy = false
@@ -461,6 +467,7 @@ func (s *Controller) RemoteServerRevokePairedClient(serverID, pairedID string, c
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
 				st.FormState.Busy = false
+				s.host.InvalidateAllWindows()
 				return
 			}
 			st.FormState.Busy = false
@@ -504,6 +511,7 @@ func (s *Controller) RemoteServerSetDevicePermissions(serverID, clientID string,
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
 				st.FormState.Busy = false
+				s.host.InvalidateAllWindows()
 				return
 			}
 			st.FormState.Busy = false
@@ -602,6 +610,9 @@ func (s *Controller) RemoteServerProbeP2P(serverID string) {
 			st.P2PProbing = false
 			if err == nil {
 				st.P2PProbe = res
+			} else {
+				st.LastErr = err.Error()
+				s.host.QueueToast("error", err.Error(), "")
 			}
 			s.host.InvalidateAllWindows()
 		})

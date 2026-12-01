@@ -54,7 +54,9 @@ func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in kongrp
 	}
 	id := agentproto.CanonicalArtideckPluginID(in.PluginID)
 	if id == "artideck" {
-		m.nodeProbe.lifecycleMu.Lock()
+		if err := m.nodeProbe.lifecycleMu.LockContext(ctx); err != nil {
+			return empty, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, err.Error())
+		}
 		defer m.nodeProbe.lifecycleMu.Unlock()
 		release := m.acquirePluginUseRLock(id)
 		defer release()
@@ -110,11 +112,11 @@ func (m *ExtensionManager) prepareArtideckSidebarHome(ctx context.Context, rec k
 	// Artideck serves its global library from a mounted project. Supply a private
 	// empty workspace when there is no mount and omit it from the library lists.
 	bootstrap := m.artideckHomepageBootstrapDir()
-	if err := os.MkdirAll(filepath.Join(bootstrap, ".ryugi", "artifacts"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(bootstrap, ".artideck", "artifacts"), 0700); err != nil {
 		return fmt.Errorf("create the Artideck homepage bootstrap directory: %w", err)
 	}
 	if running {
-		return m.registerArtideckHomepageBootstrap(ctx, bootstrap)
+		return m.registerArtideckHubProject(ctx, bootstrap)
 	}
 	node, _, available := m.ProbeNodeRuntime(ctx)
 	if !available {
@@ -142,7 +144,7 @@ func (m *ExtensionManager) artideckHomepageBootstrapDir() string {
 	return filepath.Join(m.pluginDataDir("artideck"), "homepage-bootstrap")
 }
 
-func (m *ExtensionManager) registerArtideckHomepageBootstrap(ctx context.Context, project string) error {
+func (m *ExtensionManager) registerArtideckHubProject(ctx context.Context, project string) error {
 	hub, _, _, err := m.readArtideckServerInfo("")
 	if err != nil {
 		return err

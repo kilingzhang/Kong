@@ -52,7 +52,7 @@ func classifyAntigravityCompatibility(sv agentproto.Semver) (compat, mode string
 	if sv.Major >= 2 {
 		return "legacy", "acp"
 	}
-	if sv.AtLeast(1, 5, 0) {
+	if sv.AtLeast(1, 5, 1) {
 		return "supported", "acp"
 	}
 	return "legacy", "acp"
@@ -414,14 +414,12 @@ func probeAntigravityVersionOnce(ctx context.Context, execPath, harnessPath, cli
 		}
 		defer os.RemoveAll(tmpDir)
 		geminiHome := filepath.Join(tmpDir, "gemini")
-		runTmp := filepath.Join(tmpDir, "tmp")
 		_ = os.MkdirAll(geminiHome, 0700)
-		_ = os.MkdirAll(runTmp, 0700)
 
 		pCtx, cancel := context.WithTimeout(ctx, antigravityVersionProbeTimeout)
 		cmd := exec.CommandContext(pCtx, execPath, "--version")
 		agentsvc.HideExecCmdWindow(cmd)
-		cmd.Env = buildIsolatedAntigravityEnv(baseEnv, geminiHome, runTmp, "")
+		cmd.Env = buildIsolatedAntigravityEnv(baseEnv, geminiHome, "")
 		var out bytes.Buffer
 		cmd.Stdout = &out
 		cmd.Stderr = &out
@@ -605,6 +603,9 @@ func (d *Driver) buildAntigravityBinaryStateLocked(ctx context.Context) agentpro
 	if !active.Valid && active.ErrorKind != "" && errKind == "" && !d.isAgyPhaseActiveLocked() {
 		errKind = active.ErrorKind
 		errDetail = active.ErrorDetail
+	} else if active.Valid && active.Compatibility == "legacy" && errKind == "" && !d.isAgyPhaseActiveLocked() {
+		errKind = "incompatible_version"
+		errDetail = antigravityIncompatibleVersionError(active.VersionRaw).Error()
 	}
 
 	totalBytes := d.agy.bin.totalBytes

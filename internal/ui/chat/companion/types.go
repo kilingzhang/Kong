@@ -61,6 +61,9 @@ type RenderItem struct {
 	TurnID        string
 	Source        string
 	Text          string
+	Query         string
+	Output        string
+	Cwd           string
 	Status        string
 	StartedAtMs   int64
 	CompletedAtMs int64
@@ -154,10 +157,11 @@ type WorkflowLineageRowArgs struct {
 
 // NotificationRowArgs configures wake-notification rows in the timeline.
 type NotificationRowArgs struct {
-	Theme   *ui.Theme
-	Palette kit.Palette
-	Tones   kit.AgentTones
-	Tx      locales.Messages
-	BlockID string
-	Item    *RenderItem
+	Theme         *ui.Theme
+	Palette       kit.Palette
+	Tones         kit.AgentTones
+	Tx            locales.Messages
+	BlockID       string
+	Item          *RenderItem
+	OnOpenSession func(sessionID string)
 }

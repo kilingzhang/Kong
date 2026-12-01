@@ -11,12 +11,15 @@ type ExtensionStatusInfo struct {
 	Manifest       *ExtensionManifest      `json:"manifest,omitempty"`
 	ServiceRunning bool                    `json:"service_running,omitempty"`
 	ActiveWatchers int                     `json:"active_watchers,omitempty"`
-	RuntimeVersion string                  `json:"runtime_version,omitempty"`
-	UpdateState    string                  `json:"update_state,omitempty"`
-	UpdateError    string                  `json:"update_error,omitempty"`
+	RuntimeVersion      string                  `json:"runtime_version,omitempty"`
+	UpdateState         string                  `json:"update_state,omitempty"`
+	UpdatePhase         string                  `json:"update_phase,omitempty"`
+	UpdateTargetVersion string                  `json:"update_target_version,omitempty"`
+	UpdateError         string                  `json:"update_error,omitempty"`
 	NodeAvailable  bool                    `json:"node_available,omitempty"`
 	NodeVersion    string                  `json:"node_version,omitempty"`
 	SettingsSchema []ExtensionSettingField `json:"settings_schema,omitempty"`
+	ArtideckLAN    *ArtideckLANStatus      `json:"artideck_lan,omitempty"`
 }
 
 // --- Plugin / Extension Control RPC Models ---
@@ -72,6 +75,52 @@ type PluginConfigureInput struct {
 	ProjectID       string                    `json:"project_id,omitempty"`
 	ProjectOverride *ExtensionProjectOverride `json:"project_override,omitempty"`
 	ClearProject    bool                      `json:"clear_project,omitempty"`
+	ArtideckLAN     *ArtideckLANConfig        `json:"artideck_lan,omitempty"`
+}
+
+type ArtideckLANConfig struct {
+	Enabled bool   `json:"enabled"`
+	Network string `json:"network,omitempty"`
+}
+
+type ArtideckLANNetwork struct {
+	ID        string `json:"id"`
+	Interface string `json:"interface"`
+	IP        string `json:"ip"`
+	Subnet    string `json:"subnet"`
+}
+
+type ArtideckLANState string
+
+const (
+	ArtideckLANOff           ArtideckLANState = "off"
+	ArtideckLANReady         ArtideckLANState = "ready"
+	ArtideckLANNoNetwork     ArtideckLANState = "no_network"
+	ArtideckLANSelectNetwork ArtideckLANState = "select_network"
+	ArtideckLANUnavailable   ArtideckLANState = "unavailable"
+	ArtideckLANBindFailed    ArtideckLANState = "bind_failed"
+	ArtideckLANInactive      ArtideckLANState = "inactive"
+)
+
+type ArtideckLANStatus struct {
+	Enabled   bool                 `json:"enabled"`
+	Networks  []ArtideckLANNetwork `json:"networks,omitempty"`
+	Selection string               `json:"selection,omitempty"`
+	URL       string               `json:"url,omitempty"`
+	State     ArtideckLANState     `json:"state"`
+}
+
+// ArtideckLANLinkInput identifies an artifact to open, or the library when Subpath is empty.
+// It uses the same source and session rules as a view ticket.
+type ArtideckLANLinkInput struct {
+	ProjectRoot string `json:"project_root,omitempty"`
+	SessionID   string `json:"session_id,omitempty"`
+	Subpath     string `json:"subpath,omitempty"`
+	ViewQuery   string `json:"view_query,omitempty"`
+}
+
+type ArtideckLANLinkOutput struct {
+	URL string `json:"url"`
 }
 
 type PluginDoctorInput struct {
@@ -107,6 +156,11 @@ type PluginIssueViewTicketInput struct {
 	RouteKind       string `json:"route_kind,omitempty"` // "hub" | "board"
 	Subpath         string `json:"subpath,omitempty"`
 	SidebarActionID string `json:"sidebar_action_id,omitempty"`
+}
+
+type PluginRevokeViewTicketInput struct {
+	PluginID string `json:"plugin_id"`
+	Ticket   string `json:"ticket"`
 }
 
 type PluginIssueViewTicketOutput struct {

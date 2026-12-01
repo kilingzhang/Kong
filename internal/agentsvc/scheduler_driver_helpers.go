@@ -199,7 +199,7 @@ func (s *Service) prepareDriverTurnPromptAndTitle(
 	}
 	if sess.IsSideChat() && (sess.SideChat == nil || (!sess.SideChat.ContextDelivered && strings.TrimSpace(sess.SideChat.ContextFraming) == "" && strings.TrimSpace(sess.SideChat.ContextDigest) == "")) {
 		framing, full := s.buildSideChatContext(ctx, sess)
-		if updatedSC, _, uErr := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
+		if updatedSC, _, uErr := s.store.updateSession(sessionID, func(st *agentproto.Session) {
 			sc := st.EnsureSideChatState()
 			sc.ContextFraming = framing
 			sc.ContextDigest = full
@@ -258,7 +258,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 	turnStartedAt := s.resolveTurnStartedAt(sessionID, opts.IsSchedulerTurn, nowMs)
 	nativeThreadID := strings.TrimSpace(managed.ps.NativeThreadID())
 
-	updated, snap, uErr := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
+	updated, uErr := s.updateTurnSession(sessionID, func(st *agentproto.Session) {
 		if nativeThreadID != "" {
 			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID, nativeThreadID, nowMs)
 		}
@@ -290,9 +290,6 @@ func (s *Service) persistAndDispatchDriverTurn(
 	if uErr != nil {
 		return agentproto.Session{}, "", uErr
 	}
-	updated.PendingCount = s.pendingCountForSession(sessionID)
-	s.notifyIndexChanged(s.withPendingCounts(snap))
-
 	s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn, opts.ResourceDiagnosticID)
 	s.setTurnTrackingUserInput(sessionID, cleanInput.attachments, cleanInput.media, cleanInput.skills, cleanInput.mentions, turnStartedAt)
 	s.setTurnTrackingSubagentWake(sessionID, cleanInput.isSubagentWake)
@@ -397,7 +394,7 @@ func (s *Service) recordDispatchedDriverTurn(
 	turnStartedAt int64,
 ) agentproto.Session {
 	isSlashCmd := isNativeSlashCommandPrompt(prep.reqPrompt)
-	finalSess, turnSnap, err := s.store.UpdateSession(in.sess.ID, func(st *agentproto.Session) {
+	finalSess, err := s.updateTurnSession(in.sess.ID, func(st *agentproto.Session) {
 		st.MessageCount++
 		if !isSlashCmd && in.handoff != nil {
 			st.PendingHandoff = nil
@@ -439,9 +436,7 @@ func (s *Service) recordDispatchedDriverTurn(
 		}
 	})
 	if err == nil {
-		finalSess.PendingCount = s.pendingCountForSession(in.sess.ID)
 		updated = finalSess
-		s.notifyIndexChanged(s.withPendingCounts(turnSnap))
 	}
 	return updated
 }

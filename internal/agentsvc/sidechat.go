@@ -84,8 +84,9 @@ func (s *Service) DescendantSessionIDs(parentID string) []string {
 	return s.store.DescendantSessionIDs(parentID)
 }
 
-// PromoteSideChat turns a fleeting side chat into a kept branch in place.
-func (s *Service) PromoteSideChat(sessionID string) (agentproto.Session, agentproto.IndexSnapshot, error) {
+// PromoteSideChat detaches a side chat into a standalone top-level session in place,
+// preserving the same session ID and history while recording ForkedFromID for lineage.
+func (s *Service) PromoteSideChat(ctx context.Context, sessionID string) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
@@ -93,17 +94,41 @@ func (s *Service) PromoteSideChat(sessionID string) (agentproto.Session, agentpr
 	if !sess.IsSideChat() {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("session is not a side chat")
 	}
+	var seededFraming, seededDigest string
+	if sess.ActiveNativeThreadID() == "" &&
+		(sess.SideChat == nil || (!sess.SideChat.ContextDelivered && strings.TrimSpace(sess.SideChat.ContextDigest) == "")) {
+		seededFraming, seededDigest = s.buildSideChatContext(ctx, sess)
+	}
 	updated, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
-		st.Lineage.Kind = agentproto.LineageKindSideChatRetained
+		parentID := strings.TrimSpace(st.Lineage.ParentSessionID)
+		st.Lineage.Kind = agentproto.LineageKindRoot
+		st.Lineage.ParentSessionID = ""
+		if parentID != "" && strings.TrimSpace(st.Lineage.ForkedFromID) == "" {
+			st.Lineage.ForkedFromID = parentID
+		}
+		if st.SideChat != nil {
+			st.SideChat.ForkPending = false
+		}
+		if seededDigest != "" {
+			sc := st.EnsureSideChatState()
+			sc.ContextFraming = seededFraming
+			sc.ContextDigest = seededDigest
+			sc.ForkPending = false
+		}
 	})
 	if err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
+	if s.diag != nil {
+		s.diagEvent("agent", "sidechat.promoted", map[string]any{
+			"session_id": updated.ID, "forked_from_id": updated.Lineage.ForkedFromID,
+		})
 	}
 	s.notifyIndexChanged(snap)
 	return updated, s.withPendingCounts(snap), nil
 }
 
-// CloseSideChat deletes an unused, unretained side chat. Other side chats stay available under their parent.
+// CloseSideChat deletes an unused side chat. Side chats with messages stay available under their parent.
 func (s *Service) CloseSideChat(ctx context.Context, sessionID string) (agentproto.IndexSnapshot, bool, error) {
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
@@ -113,7 +138,7 @@ func (s *Service) CloseSideChat(ctx context.Context, sessionID string) (agentpro
 	if sess.SideChat != nil {
 		ownTurnCount = len(sess.SideChat.OwnTurnIDs)
 	}
-	if !sess.IsSideChat() || sess.IsRetainedSideChat() || sess.MessageCount > 0 || ownTurnCount > 0 || sess.Status == "running" || s.hasBackgroundWorkForSession(sessionID, time.Now()) {
+	if !sess.IsSideChat() || sess.MessageCount > 0 || ownTurnCount > 0 || sess.Status == "running" || s.hasBackgroundWorkForSession(sessionID, time.Now()) {
 		return agentproto.IndexSnapshot{}, false, nil
 	}
 	snap, err := s.DeleteSession(ctx, sessionID)

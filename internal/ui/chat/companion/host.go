@@ -123,6 +123,7 @@ type Host interface {
 	DeleteSession(sessionID string)
 	RecordMutationAgentIndex(serverID string, snap *agentproto.IndexSnapshot)
 	ApplySideChatClose(serverID, sessionID string, snap *agentproto.IndexSnapshot, deleted bool)
+	ApplySideChatPromote(serverID, sessionID string, snap *agentproto.IndexSnapshot, rehydrate bool)
 
 	BlockByID(blockID string) (BlockRef, bool)
 	FindBlockIncludingHidden(blockID string) (BlockRef, bool)
@@ -157,6 +158,8 @@ type Host interface {
 
 	SideChatDeleteConfirm() *SideChatDeleteConfirm
 	BeginPendingSideChatOp(parentSessionID string) (opKey string, ok bool)
+	BeginPendingAction(kind, sessionID string, timeout time.Duration) (opKey string, ok bool)
+	IsPendingAction(c *ui.Context, kind, sessionID string) bool
 	FinishPendingOp(opKey string)
 	PanePickerOverrides(blockID string) (model, effort, sandbox string)
 	ResolvePaneTurnOptions(blockID string) (model, effort, sandbox, serviceTier string)
@@ -228,7 +231,8 @@ type Host interface {
 
 // Controller manages sidechat lifecycle, companion tabs, subagent rows, workflows, and wake notifications.
 type Controller struct {
-	host Host
+	host          Host
+	notifExpanded map[string]bool
 }
 
 // NewController creates a companion UI controller backed by host.

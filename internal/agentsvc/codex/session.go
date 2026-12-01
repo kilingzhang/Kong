@@ -361,7 +361,13 @@ func (s *Session) buildTurnStartParams(rpcCtx context.Context, in turnStartParam
 	if in.effModel != "" {
 		params.Model = protocol.Ptr(in.effModel)
 	}
-	if re := normalizeCodexEffort(in.effEffort); re != nil {
+	effortToSend := strings.TrimSpace(in.effEffort)
+	if effortToSend == "" && in.effModel != "" && s.driver != nil {
+		// Without an explicit effort, Codex falls back to config.toml which may name an
+		// effort the chosen model rejects (#45953). Send the catalog default when known.
+		effortToSend = s.driver.defaultReasoningEffortForModel(in.effModel)
+	}
+	if re := normalizeCodexEffort(effortToSend); re != nil {
 		params.Effort = re
 	}
 	appliedFast := false

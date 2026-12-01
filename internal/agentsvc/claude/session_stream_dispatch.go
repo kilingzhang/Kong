@@ -227,6 +227,7 @@ func (s *Session) Close() error {
 	}
 	s.closed = true
 	s.stopIdleTimerLocked()
+	s.stopBgWatchdogLocked()
 	s.stopRetryBudgetTimerLocked()
 	s.clearPendingWakeupLocked()
 	tails := s.detachAllTaskTailsLocked()

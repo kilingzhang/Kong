@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/locales"
 	"slices"
@@ -378,7 +379,7 @@ func agentToolStepMonoTarget(projectRoot string, item *AgentRenderItem) string {
 			return kit.FirstNonEmptyString(kit.RelPath(projectRoot, ch.Path), kit.RelPath(projectRoot, ch.MovePath))
 		}
 	case "mcp_tool":
-		if _, isSched := ScheduledTaskMCPToolLabel(locales.In(""), item.ToolName, false); isSched {
+		if _, isCtrl := NormalizeControlMCPToolName(item.ToolServer, item.ToolName); isCtrl {
 			return ""
 		}
 		name := strings.TrimSpace(item.ToolName)
@@ -519,8 +520,8 @@ func AgentToolStepLabel(tx locales.Messages, projectRoot string, item *AgentRend
 		return tx.AgentToolFilesChanged(len(item.Changes))
 
 	case "mcp_tool":
-		if schedLabel, ok := ScheduledTaskMCPToolLabel(tx, item.ToolName, running); ok {
-			return schedLabel
+		if ctrlLabel, ok := ControlMCPToolStepLabel(tx, item, running); ok {
+			return ctrlLabel
 		}
 		name := strings.TrimSpace(item.ToolName)
 		if item.ToolServer != "" && name != "" {
@@ -737,6 +738,21 @@ func agentAllocateTraceKey(seg AgentTurnSegment, curIdx int, seenTraceKeys map[s
 	return traceKey
 }
 
+func agentRenderItemSettled(it *AgentRenderItem) bool {
+	if it == nil {
+		return true
+	}
+	if !it.Completed || it.Status == "running" || it.DetailMeta.DetailLoading {
+		return false
+	}
+	for _, ov := range it.ExtensionOverlays {
+		if ov != nil && gateway.TransientOverlayStatus(ov.Status) {
+			return false
+		}
+	}
+	return true
+}
+
 func agentDisplayTurnSettled(sv *SessionView, turn []AgentTurnSegment) bool {
 	if sv != nil && (len(sv.Disclosures.TraceCompletedAt) > 0 || sv.Disclosures.CopiedItemID != "") {
 		return false
@@ -747,7 +763,7 @@ func agentDisplayTurnSettled(sv *SessionView, turn []AgentTurnSegment) bool {
 		}
 		if seg.UserItem != nil {
 			it := seg.UserItem
-			if !it.Completed || it.Status == "running" || it.Optimistic {
+			if !agentRenderItemSettled(it) || it.Optimistic {
 				return false
 			}
 			if sv != nil && agentUserMessageMeasureCandidate(it.Text) {
@@ -757,17 +773,13 @@ func agentDisplayTurnSettled(sv *SessionView, turn []AgentTurnSegment) bool {
 				}
 			}
 		}
-		if seg.CompactionItem != nil && (!seg.CompactionItem.Completed || seg.CompactionItem.Status == "running") {
-			return false
-		}
-		if seg.NotificationItem != nil && (!seg.NotificationItem.Completed || seg.NotificationItem.Status == "running") {
-			return false
-		}
-		if seg.AnswerItem != nil && (!seg.AnswerItem.Completed || seg.AnswerItem.Status == "running") {
+		if !agentRenderItemSettled(seg.CompactionItem) ||
+			!agentRenderItemSettled(seg.NotificationItem) ||
+			!agentRenderItemSettled(seg.AnswerItem) {
 			return false
 		}
 		for _, it := range seg.TraceItems {
-			if it != nil && (!it.Completed || it.Status == "running") {
+			if !agentRenderItemSettled(it) {
 				return false
 			}
 		}

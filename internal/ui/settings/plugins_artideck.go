@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/skip2/go-qrcode"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 const (
@@ -243,6 +245,7 @@ func (s *Controller) artideckPluginSubpage(c *ui.Context, p kit.Palette, card ui
 		entry:          entry,
 		installed:      installed,
 		previewSID:     snap.PreviewSID,
+		busy:           snap.BusyID != "",
 		doctorPluginID: snap.DoctorPluginID,
 		doctorChecks:   snap.DoctorChecks,
 	})
@@ -252,6 +255,7 @@ type artideckAdvancedCardState struct {
 	entry          kongrpc.OfficialCatalogEntry
 	installed      kongrpc.ExtensionStatusInfo
 	previewSID     string
+	busy           bool
 	doctorPluginID string
 	doctorChecks   []kongrpc.PluginDoctorCheck
 }
@@ -300,6 +304,8 @@ func (s *Controller) artideckPluginAdvancedCard(c *ui.Context, p kit.Palette, ca
 				})
 			})
 
+			s.artideckLANSettings(c, p, previewSID, installed.ArtideckLAN, st.busy)
+
 			ui.Row(c.Key("ext-actions-"+entry.ID)).FillWidth().Padding(4, 0, 0, 0).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				srcBtn := kit.SettingsButton(c, "ext-src-btn-"+entry.ID, p, tx.ExtOpenUpstreamRepo())
 				srcBtn.OnClick(func() {
@@ -331,6 +337,175 @@ func (s *Controller) artideckPluginAdvancedCard(c *ui.Context, p kit.Palette, ca
 	})
 }
 
+type artideckLANPickerState struct {
+	serverID  string
+	serverGen uint64
+	open      bool
+}
+
+type artideckLANQRState struct {
+	serverID string
+	baseURL  string
+	linkURL  string
+	bitmap   *ui.Bitmap
+	open     bool
+}
+
+func (s *Controller) artideckLANSettings(c *ui.Context, p kit.Palette, serverID string, lan *kongrpc.ArtideckLANStatus, extensionBusy bool) {
+	pending := s.host.ArtideckLANActionPending(serverID)
+	busy := extensionBusy || pending
+	picker := &s.artideckLANPicker
+	if picker.open && (lan == nil || lan.Enabled || len(lan.Networks) < 2 || busy ||
+		picker.serverID != serverID || picker.serverGen != s.host.ServerGenFor(serverID)) {
+		*picker = artideckLANPickerState{}
+	}
+	if lan == nil {
+		return
+	}
+
+	tx := s.host.Tx(c)
+	kit.SettingsRule(c, p)
+	ui.Column(c.Key("ext-artideck-lan-" + serverID)).FillWidth().Gap(4).Children(func() {
+		drafting := picker.open
+		kit.SettingsRow(c, p, tx.ExtArtideckLANAccess(), tx.ExtArtideckLANDescription(), func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if pending {
+					kit.RenderPixelOrbitSpinner(c, 13, c.Theme().Dark, p, s.host.MotionDisabled(c))
+				}
+				checked := lan.Enabled
+				kit.SettingsSwitchKeyed(c.Key("ext-artideck-lan-switch"), &checked).
+					Label(tx.ExtArtideckLANAccess()).Busy(pending).Disabled(busy).OnChange(func() {
+					switch {
+					case !checked:
+						s.host.ConfigureTargetArtideckLAN(false, "")
+					case len(lan.Networks) == 0:
+						s.host.QueueToast("info", tx.ExtArtideckLANAccess(), tx.ExtArtideckLANNoNetwork())
+					case len(lan.Networks) == 1:
+						s.host.ConfigureTargetArtideckLAN(true, lan.Networks[0].ID)
+					case drafting:
+						*picker = artideckLANPickerState{}
+					default:
+						*picker = artideckLANPickerState{serverID: serverID, serverGen: s.host.ServerGenFor(serverID), open: true}
+					}
+				})
+			})
+		})
+		if drafting || (lan.Enabled && len(lan.Networks) != 0) {
+			s.artideckLANNetworkPicker(c, p, lan, busy, drafting)
+		}
+		s.artideckLANResult(c, p, serverID, lan, busy)
+	})
+	kit.SettingsRule(c, p)
+}
+
+func (s *Controller) artideckLANNetworkPicker(c *ui.Context, p kit.Palette, lan *kongrpc.ArtideckLANStatus, busy, drafting bool) {
+	tx := s.host.Tx(c)
+	kit.SettingsRow(c, p, tx.ExtArtideckLANNetwork(), "", func() {
+		options := make([]kit.SelectOption, 0, len(lan.Networks))
+		selected := ""
+		chosenLabel := tx.ExtArtideckLANChooseNetwork()
+		for _, network := range lan.Networks {
+			label := tx.ExtArtideckLANNetworkOption(network.Interface, network.IP, network.Subnet)
+			options = append(options, kit.SelectOption{Value: network.ID, Label: label})
+			if lan.Enabled && network.ID == lan.Selection {
+				selected, chosenLabel = network.ID, label
+			}
+		}
+		cfg := kit.SettingsSelectOptions{Placeholder: tx.ExtArtideckLANChooseNetwork()}
+		if drafting {
+			cfg.Open = &s.artideckLANPicker.open
+		}
+		sel := kit.SettingsSelect(c.Key("ext-artideck-lan-network"), &selected, options, cfg).
+			Label(tx.ExtArtideckLANNetwork()).Value(chosenLabel).MinWidth(192).Disabled(busy)
+		if drafting {
+			sel.AutoFocus()
+		}
+		sel.OnChange(func() {
+			if selected != "" {
+				s.artideckLANPicker = artideckLANPickerState{}
+				s.host.ConfigureTargetArtideckLAN(true, selected)
+			}
+		})
+	})
+}
+
+func (s *Controller) artideckLANResult(c *ui.Context, p kit.Palette, serverID string, lan *kongrpc.ArtideckLANStatus, busy bool) {
+	tx := s.host.Tx(c)
+	qr := &s.artideckLANQR
+	if qr.open && (!lan.Enabled || lan.State != kongrpc.ArtideckLANReady || lan.URL == "" || qr.serverID != serverID || qr.baseURL != lan.URL) {
+		*qr = artideckLANQRState{}
+	}
+	if lan.Enabled && lan.State == kongrpc.ArtideckLANReady && lan.URL != "" {
+		issueQR := func() {
+			s.host.IssueTargetArtideckLANLink(func(link string, err error) {
+				if err != nil || link == "" {
+					return
+				}
+				code, qErr := qrcode.New(link, qrcode.Medium)
+				if qErr != nil {
+					return
+				}
+				*qr = artideckLANQRState{
+					serverID: serverID,
+					baseURL:  lan.URL,
+					linkURL:  link,
+					bitmap:   ui.NewBitmap(code.Image(320)),
+					open:     true,
+				}
+				s.host.InvalidateAllWindows()
+			})
+		}
+		kit.SettingsRow(c, p, tx.ExtArtideckLANAddress(), lan.URL, func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				qrBtn := kit.SettingsButton(c, "ext-artideck-lan-qr", p, tx.ExtArtideckLANQRCode()).
+					Tooltip(tx.ExtArtideckLANLinkExpires()).Disabled(busy).OnClick(func() {
+					if qr.open {
+						qr.open = false
+						s.host.InvalidateAllWindows()
+						return
+					}
+					issueQR()
+				})
+				if qr.open && qr.bitmap != nil {
+					pop := ui.Popover(c, qrBtn, &qr.open, func() {
+						ui.Column(c).AlignItems(ui.Center).Gap(8).Children(func() {
+							ui.Box(c).Padding(8).Radius(8).Background(ui.Hex("#ffffff")).Children(func() {
+								ui.Image(c, qr.bitmap).Size(172, 172)
+							})
+							ui.Text(c, tx.ExtArtideckLANQRHint()).FontSize(11.5).TextColor(p.Muted).TextAlign(ui.Center)
+							kit.SettingsButton(c, "ext-artideck-lan-qr-refresh", p, tx.ExtArtideckLANQRRefresh()).
+								Disabled(busy).OnClick(issueQR)
+						})
+					})
+					pop.Label(tx.ExtArtideckLANQRCode()).Width(224).Padding(12).
+						AttachTo(qrBtn, ui.AnchorTop, ui.AnchorBottom).AttachEdgeMargin(0).Margin(0, 0, 8, 0)
+				}
+				kit.SettingsButton(c, "ext-artideck-lan-copy", p, tx.ExtArtideckLANCopyLink()).
+					Tooltip(tx.ExtArtideckLANLinkExpires()).Disabled(busy).OnClick(s.host.CopyTargetArtideckLANLink)
+			})
+		})
+		ui.Text(c, tx.ExtArtideckLANAddressHint()).FontSize(11.5).TextColor(p.Muted)
+		return
+	}
+	var note string
+	color := p.Muted
+	switch {
+	case lan.State == kongrpc.ArtideckLANUnavailable, lan.State == kongrpc.ArtideckLANNoNetwork && lan.Enabled && lan.Selection != "":
+		note, color = tx.ExtArtideckLANUnavailable(), p.Warning
+	case !lan.Enabled && len(lan.Networks) == 0, lan.State == kongrpc.ArtideckLANNoNetwork:
+		note = tx.ExtArtideckLANNoNetwork()
+	case lan.State == kongrpc.ArtideckLANBindFailed:
+		note, color = tx.ExtArtideckLANBindFailed(), p.Warning
+	case lan.State == kongrpc.ArtideckLANInactive:
+		note = tx.ExtArtideckLANInactive()
+	case lan.State == kongrpc.ArtideckLANReady:
+		note = tx.ExtArtideckLANNotReady()
+	}
+	if note != "" {
+		ui.Text(c, note).FontSize(11.5).TextColor(color)
+	}
+}
+
 func (s *Controller) artideckUpdateSettingsRow(c *ui.Context, p kit.Palette, installed kongrpc.ExtensionStatusInfo, busy, manualCheck, forceUpdating bool) {
 	tx := s.host.Tx(c)
 	state := installed.UpdateState
@@ -351,7 +526,7 @@ func (s *Controller) artideckUpdateSettingsRow(c *ui.Context, p kit.Palette, ins
 	case "checking":
 		status = tx.UpdatesStatusChecking()
 	case "applying":
-		status = tx.ExtArtideckUpdateApplying()
+		status = artideckApplyingStatusText(tx, installed)
 	case "current":
 		status = tx.UpdatesStatusUpToDate()
 	case "waiting_for_idle":
@@ -411,4 +586,29 @@ func (s *Controller) artideckUpdateSettingsRow(c *ui.Context, p kit.Palette, ins
 			}
 		})
 	})
+}
+
+func artideckApplyingStatusText(tx locales.Messages, installed kongrpc.ExtensionStatusInfo) string {
+	var base string
+	switch installed.UpdatePhase {
+	case "downloading_bundle":
+		base = tx.ExtArtideckUpdateDownloadingBundle()
+	case "downloading_runtime":
+		base = tx.ExtArtideckUpdateDownloadingRuntime()
+	case "verifying":
+		base = tx.ExtArtideckUpdateVerifying()
+	case "activating":
+		base = tx.ExtArtideckUpdateActivating()
+	default:
+		base = tx.ExtArtideckUpdateApplying()
+	}
+	target := strings.TrimSpace(installed.UpdateTargetVersion)
+	if target == "" {
+		return base
+	}
+	cur := strings.TrimSpace(installed.RuntimeVersion)
+	if cur != "" && cur != target {
+		return fmt.Sprintf("%s (v%s → v%s)", base, cur, target)
+	}
+	return fmt.Sprintf("%s (v%s)", base, target)
 }

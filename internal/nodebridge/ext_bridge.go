@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -85,17 +86,7 @@ func LocalePreloadScript(appLocale string) string {
   };
   if (typeof Navigator !== "undefined") patch(Navigator.prototype);
   if (typeof navigator !== "undefined") patch(navigator);
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID !== "function" && typeof crypto.getRandomValues === "function") {
-    try {
-      crypto.randomUUID = () => {
-        const b = crypto.getRandomValues(new Uint8Array(16));
-        b[6] = (b[6] & 0x0f) | 0x40;
-        b[8] = (b[8] & 0x3f) | 0x80;
-        const h = Array.from(b, (v) => v.toString(16).padStart(2, "0")).join("");
-        return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
-      };
-    } catch (_) {}
-  }
+  %s
   const injectImmersiveCSS = () => {
     try {
       if (typeof document === "undefined" || document.getElementById("kong-ext-immersive")) return;
@@ -111,7 +102,7 @@ func LocalePreloadScript(appLocale string) string {
   if (typeof document !== "undefined" && document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", injectImmersiveCSS, { once: true });
   }
-})();`, tag, strings.Join(quoted, ", "))
+})();`, tag, strings.Join(quoted, ", "), kongproto.ArtideckRandomUUIDScript)
 }
 
 // AcceptLanguageHeader returns the configured Accept-Language header for extension views.
@@ -222,11 +213,8 @@ func (b *Bridge) ensureExtOriginURLInternal(
 		serverID = localServerID
 	}
 	route, subpath := request.RouteKind, request.Subpath
-	scope := firstNonEmptyString(ticket.ProjectRoot, request.ProjectRoot)
-	if request.SidebarActionID != "" {
-		// The server resolves the registered action. Keep its renewal request independent
-		// of the active session, and its origins separate from workspace previews.
-		scope = "action:" + request.SidebarActionID
+	// Navigate to the server-resolved route, but keep the original request for renewal.
+	if ticket.TargetPath != "" || request.SidebarActionID != "" {
 		prefix := "/ext/" + request.PluginID + "/"
 		switch {
 		case strings.HasPrefix(ticket.TargetPath, prefix+"hub/"):
@@ -234,8 +222,13 @@ func (b *Bridge) ensureExtOriginURLInternal(
 		case strings.HasPrefix(ticket.TargetPath, prefix+"board/"):
 			route, subpath = "board", strings.TrimPrefix(ticket.TargetPath, prefix+"board/")
 		default:
-			return "", fmt.Errorf("invalid extension action target %q", ticket.TargetPath)
+			return "", fmt.Errorf("invalid extension view target %q", ticket.TargetPath)
 		}
+	}
+	scope := firstNonEmptyString(ticket.ProjectRoot, request.ProjectRoot)
+	if request.SidebarActionID != "" {
+		// Registered actions have separate origins and do not depend on the active session.
+		scope = "action:" + request.SidebarActionID
 	} else {
 		request.ProjectRoot = scope
 	}
@@ -452,8 +445,9 @@ func ViewOrigin(rawURL string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-// CloseExtOrigin closes any extension loopback listener bound to origin.
-func (b *Bridge) CloseExtOrigin(origin string) {
+// CloseExtOrigin closes any extension loopback listener bound to origin and
+// returns its (serverID, pluginID, ticket) so callers can revoke the ticket promptly.
+func (b *Bridge) CloseExtOrigin(origin string) (serverID, pluginID, ticket string) {
 	b.mu.Lock()
 	var closing *extLoopbackInstance
 	for key, inst := range b.extInstances {
@@ -465,8 +459,13 @@ func (b *Bridge) CloseExtOrigin(origin string) {
 	}
 	b.mu.Unlock()
 	if closing != nil {
+		serverID, pluginID = closing.serverID, closing.pluginID
+		if acc := closing.access.Load(); acc != nil {
+			ticket = acc.ticket.Ticket
+		}
 		closing.close()
 	}
+	return serverID, pluginID, ticket
 }
 
 func (b *Bridge) closeExtPlugin(serverID, pluginID string) {

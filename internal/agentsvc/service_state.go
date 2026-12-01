@@ -103,6 +103,7 @@ type itemStreamState struct {
 	answeredInputsBySess       map[string][]agentproto.AnsweredInputRecord
 	streamMu                   sync.Mutex
 	streamBySession            map[string]*sessionStreamState
+	replay                     streamReplayCache
 }
 
 type turnQueueState struct {
@@ -165,6 +166,7 @@ type worktreeServiceState struct {
 
 type serviceEventCallbacks struct {
 	onIndexChanged          func(agentproto.IndexSnapshot)
+	onSessionIndexChanged   func(agentproto.Session, uint64) bool
 	onSessionArchived       func(sessionID string)
 	onSessionEvent          func(agentproto.SessionEvent)
 	onTitleEvent            func(agentproto.TitleEvent)

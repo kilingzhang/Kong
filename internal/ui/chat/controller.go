@@ -16,6 +16,7 @@ type Controller struct {
 	State            FrontendState
 	PanelSelections  map[string]*PanelSelectionState
 	SelectionActions ChatSelectionActionRegistry
+	historyPins      map[string]struct{}
 }
 
 // New constructs a chat Controller wired to its platform/shell host and runtime.

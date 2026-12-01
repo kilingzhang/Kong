@@ -673,7 +673,7 @@ func applyAntigravityElicitationAnswer(pf *agyParsedFormField, rawAns []string, 
 			content[pf.id] = chosen
 		}
 		if len(custom) > 0 && pf.companionID != "" {
-			content[pf.companionID] = strings.Join(custom, ", ")
+			content[pf.companionID] = strings.Join(custom, "\n")
 		}
 	case "multiChoice":
 		var selected []string
@@ -695,7 +695,7 @@ func applyAntigravityElicitationAnswer(pf *agyParsedFormField, rawAns []string, 
 			content[pf.id] = selected
 		}
 		if len(custom) > 0 && pf.companionID != "" {
-			content[pf.companionID] = strings.Join(custom, ", ")
+			content[pf.companionID] = strings.Join(custom, "\n")
 		}
 	}
 	return nil

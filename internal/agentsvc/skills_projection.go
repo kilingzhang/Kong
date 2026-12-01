@@ -155,7 +155,8 @@ func (s *Service) listLocalAndAntigravitySkills(projectRoot string) []agentproto
 		projID, projRoot := s.matchProjectForCwd(projectRoot)
 		sources = b.EnabledSkillDirs(projID, projRoot)
 	}
-	return toSkillMetas(customizations.ScanAntigravitySkills(
+	return toSkillMetas(customizations.ScanAntigravitySkillsWithProfile(
+		s.AntigravityProfileRootDir(),
 		projectRoot,
 		s.userHomeDir(),
 		s.envProbes.purePATHOnly,

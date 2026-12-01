@@ -221,6 +221,7 @@ type Host interface {
 	BumpLocalServerStatusSeq()
 	ApplyLocalP2PProbeResult(res p2p.ProbeResult)
 	AcceptServerStatus(st kongproto.ServerStatus)
+	AcceptDeviceNodeCard(serverID string, card kongproto.NodeCard)
 	ConnectServerAsync()
 	ConfirmStopServer()
 	ConfirmRestartServer()
@@ -300,6 +301,8 @@ type Host interface {
 	OpenRemoteDesktopForHost(rec kongproto.HostRecord)
 	RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string)
 	AddRemoteProjectAndOpen(serverID, remotePath string)
+	NodeConfigFor(serverID string) (kongproto.NodeConfig, bool)
+	SaveNodeProxyConfig(serverID string, cfg kongproto.NodeProxyConfig, onError func(error))
 }
 
 // ConfirmDialogState holds generic destructive action confirmation modal state.

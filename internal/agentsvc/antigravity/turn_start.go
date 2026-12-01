@@ -108,14 +108,18 @@ func (d *Driver) startAntigravityTurn(ctx context.Context, req antigravityTurnSt
 
 	rpcCtx, cancel := context.WithTimeout(ctx, agentsvc.TurnRPCWaitTimeout())
 	prevThreadID := sess.NativeThreadIDForEngine(agentproto.EngineAntigravity)
-	threadID, resolvedModel, resolvedEffort, err := d.ensureAntigravitySession(rpcCtx, antigravitySessionSetupParams{
+	threadID, resolvedModel, resolvedEffort, resolvedClient, err := d.ensureAntigravitySession(rpcCtx, antigravitySessionSetupParams{
 		client: client, sess: sess, proj: proj, wantModel: effModel, wantEffort: effEffort, wantRuntimeMode: effRuntime,
+		wantSkipPermissions: wantSkipPermissions,
 		mcpEndpoint: mcpEndpoint, mcpToken: mcpToken, toolsSig: toolsSig, requireOriginal: opts.ResourceDiagnosticID != "",
 	})
 	cancel()
 	if err != nil {
 		d.recordAntigravityStartError(sess.ID, err)
 		return agentproto.Session{}, "", err
+	}
+	if resolvedClient != nil {
+		client = resolvedClient
 	}
 	if mcpEndpoint != "" && mcpToken != "" {
 		d.svc.RecordSharedMCPAttachment(sess.ID, threadID, mcpEndpoint, mcpToken, toolsSig)
@@ -230,6 +234,9 @@ func newAntigravityPromptCancelFunc(
 }
 
 func (d *Driver) steerAntigravityTurnNonDestructive(ctx context.Context, sess agentproto.Session, ts *agyActiveTurnState, opts agentproto.StartTurnOptions) (agentproto.Session, string, error) {
+	if d.svc.PendingCountForSession(sess.ID) > 0 {
+		return agentproto.Session{}, "", errors.New("cannot steer while waiting for a permission or question answer; answer it or stop the turn first")
+	}
 	cleanAttachments, cleanMedia := agentsvc.NormalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanMedia = d.svc.PrepareSessionMediaForSend(sess.ID, cleanMedia)
 	cleanAttachments = agentsvc.SyncAttachmentsFromMedia(cleanMedia)
@@ -295,7 +302,8 @@ func (d *Driver) steerAntigravityTurnNonDestructive(ctx context.Context, sess ag
 	ts.cancelRequested.Store(false)
 	ts.inactivityTimedOut.Store(false)
 	newGen := ts.ctrl.steerGen.Add(1)
-	ts.touchActivity()
+	// Preserve the inactivity deadline across steers on silent turns (#45928);
+	// only real provider ACP activity extends lastActivityNano.
 
 	userCopy := agentsvc.CloneTurnItem(userItem)
 	d.svc.EmitSessionEvent(agentproto.SessionEvent{

@@ -207,7 +207,7 @@ func (s *Service) notifyBackgroundWorkChanged() {
 
 func (s *Service) notifyIndexChanged(snap agentproto.IndexSnapshot) {
 	enriched := s.withPendingCounts(snap)
-	s.rescheduleAutoArchiveSnapshot(enriched)
+	s.rescheduleAutoArchiveSessions(enriched.Sessions)
 	if s.callbacks.onIndexChanged != nil {
 		s.callbacks.onIndexChanged(enriched)
 	}

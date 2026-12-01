@@ -33,21 +33,13 @@ func (ctrl *Controller) RenderSideChatHeader(c *ui.Context, args HeaderArgs) {
 			badge.Transition(ui.ElementTransition{Width: true, Duration: 170 * time.Millisecond, Ease: kit.MotionEaseOut})
 		}
 		badge.Children(func() {
-			label := tx.AgentSideChatFleeting()
-			if sess.IsRetainedSideChat() {
-				label = tx.AgentSideChatBranch()
-			}
-			ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+			ui.Text(c, tx.AgentSideChatFleeting()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
 		})
 
 		if !inRightPanel {
 			title := strings.TrimSpace(sess.Title)
 			if title == "" {
-				if sess.IsRetainedSideChat() {
-					title = tx.AgentSideChatBranch()
-				} else {
-					title = tx.AgentSideChatFleeting()
-				}
+				title = tx.AgentSideChatFleeting()
 			}
 			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).
 				SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(title)
@@ -91,36 +83,35 @@ func (ctrl *Controller) renderSideChatHeaderActions(c *ui.Context, args HeaderAr
 			})
 		}
 
-		if !sess.IsRetainedSideChat() {
-			promoteDisabled := sess.ID == ""
-			promote := ui.ButtonBase(c.Key("sidechat-promote-"+blockID)).
-				Size(btnSize, btnSize).Radius(8).Center().Shrink(0).Label(tx.AgentSideChatPromote()).
-				Tooltip(tx.AgentSideChatPromoteHint()).
-				Disabled(promoteDisabled)
-			if !promoteDisabled {
-				if promote.Pressed() {
-					promote.Background(p.Pressed)
-				} else if kit.TouchHover(c, promote) {
-					promote.Background(p.Hover)
-				}
-				kit.ApplyTouchPressScale(c, promote, 0.92, disableMotion)
+		promotePending := sess.ID != "" && ctrl.host.IsPendingAction(c, "sidechat_promote", sess.ID)
+		promoteDisabled := sess.ID == "" || promotePending
+		promote := ui.ButtonBase(c.Key("sidechat-promote-"+blockID)).
+			Size(btnSize, btnSize).Radius(8).Center().Shrink(0).Label(tx.AgentSideChatPromote()).
+			Tooltip(tx.AgentSideChatPromoteHint()).
+			Disabled(promoteDisabled)
+		if !promoteDisabled {
+			if promote.Pressed() {
+				promote.Background(p.Pressed)
+			} else if kit.TouchHover(c, promote) {
+				promote.Background(p.Hover)
 			}
-			promote.Children(func() {
-				color := headerActionTone
-				if promoteDisabled {
-					color = tones.Tertiary.Alpha(0.55)
-				}
-				kit.AgentForkIcon.ActionView(c, color)
-			})
-			promote.OnClick(func() {
-				if promoteDisabled {
-					return
-				}
-				ctrl.host.TouchHapticMedium(c)
-				ctrl.PromoteSideChat(sess.ID)
-				c.Services().Invalidate()
-			})
+			kit.ApplyTouchPressScale(c, promote, 0.92, disableMotion)
 		}
+		promote.Children(func() {
+			color := headerActionTone
+			if promoteDisabled {
+				color = tones.Tertiary.Alpha(0.55)
+			}
+			kit.AgentForkIcon.ActionView(c, color)
+		})
+		promote.OnClick(func() {
+			if promoteDisabled {
+				return
+			}
+			ctrl.host.TouchHapticMedium(c)
+			ctrl.PromoteSideChat(sess.ID)
+			c.Services().Invalidate()
+		})
 
 		bringBackReason := ""
 		sideSnap := ctrl.host.SessionViewSnapshot(sess.ID)
@@ -137,12 +128,14 @@ func (ctrl *Controller) renderSideChatHeaderActions(c *ui.Context, args HeaderAr
 		} else if sideBusy || !hasFinishedReply {
 			bringBackReason = tx.AgentSideChatBringBackEmpty()
 		}
+		bringBackPending := sess.ID != "" && ctrl.host.IsPendingAction(c, "sidechat_merge_back", sess.ID)
+		bringBackDisabled := bringBackReason != "" || bringBackPending
 		bringBack := ui.ButtonBase(c.Key("sidechat-bringback-"+blockID)).
 			Size(btnSize, btnSize).Radius(8).Center().Shrink(0).
 			Label(tx.AgentSideChatBringBack()).
 			Tooltip(firstNonEmptyString(bringBackReason, tx.AgentSideChatBringBackHint())).
-			Disabled(bringBackReason != "")
-		if bringBackReason == "" {
+			Disabled(bringBackDisabled)
+		if !bringBackDisabled {
 			if bringBack.Pressed() {
 				bringBack.Background(p.Pressed)
 			} else if kit.TouchHover(c, bringBack) {
@@ -152,13 +145,13 @@ func (ctrl *Controller) renderSideChatHeaderActions(c *ui.Context, args HeaderAr
 		}
 		bringBack.Children(func() {
 			color := headerActionTone
-			if bringBackReason != "" {
+			if bringBackDisabled {
 				color = tones.Tertiary.Alpha(0.55)
 			}
-			kit.AddIcon.ActionView(c, color)
+			kit.ImgEditUndoIcon.ActionView(c, color)
 		})
 		bringBack.OnClick(func() {
-			if bringBackReason != "" {
+			if bringBackDisabled {
 				return
 			}
 			ctrl.host.TouchHapticSuccess(c)

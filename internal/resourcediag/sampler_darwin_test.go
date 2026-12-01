@@ -4,12 +4,53 @@ package resourcediag
 
 import (
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+func BenchmarkProtectionSample(b *testing.B) {
+	b.Run("NoRoots", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			data, err := sampleOwned(samplingRequest{})
+			if err != nil || data.Live != nil {
+				b.Fatalf("idle sample unexpectedly read the process table: %v", err)
+			}
+		}
+	})
+	b.Run("SleepingRoot", func(b *testing.B) {
+		child := exec.Command("/bin/sleep", "60")
+		if err := child.Start(); err != nil {
+			b.Fatal(err)
+		}
+		b.Cleanup(func() {
+			_ = child.Process.Kill()
+			_ = child.Wait()
+		})
+		id, err := ProcessIdentity(child.Process.Pid)
+		if err != nil || id.Started <= 0 {
+			b.Fatalf("sleep identity: %+v, %v", id, err)
+		}
+		request := samplingRequest{withTable: true, roots: map[int]Event{
+			id.PID: {PID: id.PID, Started: id.Started, SessionID: "sleeping", Group: "terminal"},
+		}}
+		b.ReportAllocs()
+		var processes int
+		for b.Loop() {
+			data, err := sampleOwned(request)
+			if err != nil || len(data.Processes) != 1 || data.Processes[0].PID != id.PID ||
+				data.Processes[0].SessionID != "sleeping" || !data.Processes[0].CPUAvailable || !data.Processes[0].FootprintAvailable {
+				b.Fatalf("sleep root not measured: %+v, %v", data.Processes, err)
+			}
+			processes = len(data.Live)
+		}
+		b.ReportMetric(float64(processes), "host-pids")
+	})
+}
 
 func TestSampleCurrentProcess(t *testing.T) {
 	pid := os.Getpid()

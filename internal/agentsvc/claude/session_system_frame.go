@@ -222,6 +222,11 @@ func (s *Session) handleBackgroundTasksChangedFrame(turnID, nativeID string, tas
 	s.tasks.activeBgTasks = nextBg
 	s.tasks.monitorTasks = nextMonitors
 	s.tasks.scheduledWakeups = nextWakeups
+	now := time.Now()
+	for tid := range nextBg {
+		s.recordBgTaskStartedLocked(tid, now)
+	}
+	s.pruneBgTaskTimestampsLocked()
 	var closedWaiters []chan struct{}
 	for tid, waiter := range s.tasks.stopTaskWaiters {
 		if _, stillRunning := nextBg[tid]; !stillRunning {
@@ -237,7 +242,10 @@ func (s *Session) handleBackgroundTasksChangedFrame(turnID, nativeID string, tas
 	} else if prevBgCount > 0 && s.turn.activeTurnID == "" {
 		s.armPendingWakeupLocked()
 	}
-	wakeupPending := nextBgCount == 0 && s.turn.activeTurnID == "" && s.hasPendingWakeupLocked(time.Now())
+	if s.turn.activeTurnID == "" {
+		s.rearmBgWatchdogLocked(now)
+	}
+	wakeupPending := nextBgCount == 0 && s.turn.activeTurnID == "" && s.hasPendingWakeupLocked(now)
 	s.mu.Unlock()
 	for _, waiter := range closedWaiters {
 		close(waiter)
@@ -334,6 +342,7 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 			s.tasks.activeBgTasks = make(map[string]string)
 		}
 		s.tasks.activeBgTasks[taskID] = strings.TrimSpace(ts.Description)
+		s.recordBgTaskStartedLocked(taskID, time.Now())
 		if isMonitorTask {
 			if s.tasks.monitorTasks == nil {
 				s.tasks.monitorTasks = make(map[string]bool)
@@ -345,6 +354,9 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 				s.tasks.scheduledWakeups = make(map[string]bool)
 			}
 			s.tasks.scheduledWakeups[taskID] = true
+		}
+		if s.turn.activeTurnID == "" {
+			s.rearmBgWatchdogLocked(time.Now())
 		}
 	} else {
 		if s.tasks.foregroundTasks == nil {
@@ -429,6 +441,7 @@ func (s *Session) startForegroundBashTaskTail(turnID, taskID, toolUseID, rawSess
 }
 
 func (s *Session) handleTaskProgressFrame(turnID, nativeID string, tp protocol.TaskProgressFrame) {
+	s.noteBgTaskActivity(tp.TaskID, time.Now())
 	effTurn, handled := s.onClaudeTaskProgressSubagent(tp, nativeID, turnID)
 	if handled {
 		return
@@ -478,6 +491,7 @@ func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, tn protoc
 	delete(s.tasks.foregroundTasks, tid)
 	delete(s.tasks.monitorTasks, tid)
 	delete(s.tasks.scheduledWakeups, tid)
+	s.pruneBgTaskTimestampsLocked()
 	waiter := s.tasks.stopTaskWaiters[tid]
 	delete(s.tasks.stopTaskWaiters, tid)
 	nextBgCount := s.runningBackgroundTaskCountLocked()
@@ -486,6 +500,9 @@ func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, tn protoc
 		s.clearPendingWakeupLocked()
 	} else if prevBgCount > 0 && s.turn.activeTurnID == "" {
 		s.armPendingWakeupLocked()
+	}
+	if s.turn.activeTurnID == "" {
+		s.rearmBgWatchdogLocked(time.Now())
 	}
 	wakeupPending := nextBgCount == 0 && s.turn.activeTurnID == "" && s.hasPendingWakeupLocked(time.Now())
 	s.mu.Unlock()

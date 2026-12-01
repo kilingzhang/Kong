@@ -25,9 +25,9 @@ type ImagePreviewState struct {
 	Zoom             float32
 	Scroll           ui.ScrollState
 	GIFPlayer        *ui.VideoPlayer
-	cancelGIF        func()
-	CancelFullRes    func()
-	UpgradingFullRes bool
+	cancelGIF        context.CancelFunc
+	cancelFullRes    context.CancelFunc
+	ownsFullRes      bool
 	EditTarget       *EditTarget
 }
 
@@ -36,9 +36,7 @@ func (ctr *Controller) OpenImagePreview(opts ImagePreviewOpenOpts) {
 	if ctr == nil {
 		return
 	}
-	if ctr.ImagePreview.Src != nil {
-		ctr.CloseImagePreview()
-	}
+	ctr.ImagePreview.release()
 	ctr.ImagePreview = ImagePreviewState{
 		Open:             true,
 		InSettingsWindow: opts.InSettingsWindow,
@@ -51,7 +49,52 @@ func (ctr *Controller) OpenImagePreview(opts ImagePreviewOpenOpts) {
 		EditTarget:       opts.EditTarget,
 	}
 	if len(opts.GIFData) != 0 {
-		ctr.LoadImagePreviewGIF(opts.GIFData)
+		ctr.loadImagePreviewGIF(opts.GIFData)
+	}
+	if opts.LoadFullRes != nil && opts.Src != nil {
+		ctr.loadImagePreviewFullResolution(opts.LoadFullRes)
+	}
+	ctr.invalidateAll()
+}
+
+func (ctr *Controller) loadImagePreviewFullResolution(load func(context.Context) (ui.ImageSource, int64, []byte)) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ctr.ImagePreview.cancelFullRes = cancel
+	work := func(runOnMain func(func())) {
+		src, size, gifData := load(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		runOnMain(func() { ctr.applyImagePreviewFullResolution(ctx, src, size, gifData) })
+	}
+	if ctr.host != nil && ctr.host.IsRuntimeReady() {
+		go work(mygo.RunOnMain)
+	} else {
+		work(func(fn func()) { fn() })
+	}
+}
+
+func (ctr *Controller) applyImagePreviewFullResolution(ctx context.Context, src ui.ImageSource, size int64, gifData []byte) {
+	st := &ctr.ImagePreview
+	if ctx.Err() != nil || !st.Open {
+		return
+	}
+	st.cancelFullRes()
+	st.cancelFullRes = nil
+	if src == nil {
+		return
+	}
+	st.Src = src
+	st.ownsFullRes = true
+	if st.GIFPlayer == nil {
+		w, h := ui.ImageSize(src)
+		st.Width, st.Height = int(w+0.5), int(h+0.5)
+	}
+	if size > 0 {
+		st.Size = size
+	}
+	if len(gifData) > 0 {
+		ctr.loadImagePreviewGIF(gifData)
 	}
 	ctr.invalidateAll()
 }
@@ -77,13 +120,14 @@ func newImagePreviewGIFPlayer(data []byte) *ui.VideoPlayer {
 	return player
 }
 
-// LoadImagePreviewGIF decodes multi-frame GIF bytes and attaches a looping player to the active preview.
-func (ctr *Controller) LoadImagePreviewGIF(data []byte) {
-	if ctr == nil {
+// loadImagePreviewGIF attaches at most one looping GIF player per preview.
+func (ctr *Controller) loadImagePreviewGIF(data []byte) {
+	st := &ctr.ImagePreview
+	if st.cancelGIF != nil || st.GIFPlayer != nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	ctr.ImagePreview.cancelGIF = cancel
+	st.cancelGIF = cancel
 	publish := func(player *ui.VideoPlayer) {
 		if ctx.Err() != nil {
 			if player != nil {
@@ -115,9 +159,14 @@ func (ctr *Controller) CloseImagePreview() {
 	if ctr == nil {
 		return
 	}
-	st := &ctr.ImagePreview
-	if st.CancelFullRes != nil {
-		st.CancelFullRes()
+	ctr.ImagePreview.release()
+	ctr.ImagePreview = ImagePreviewState{}
+	ctr.invalidateAll()
+}
+
+func (st *ImagePreviewState) release() {
+	if st.cancelFullRes != nil {
+		st.cancelFullRes()
 	}
 	if st.cancelGIF != nil {
 		st.cancelGIF()
@@ -125,8 +174,13 @@ func (ctr *Controller) CloseImagePreview() {
 	if st.GIFPlayer != nil {
 		st.GIFPlayer.Close()
 	}
-	ctr.ImagePreview = ImagePreviewState{}
-	ctr.invalidateAll()
+	if st.ownsFullRes {
+		// The renderer can still hold the last painted frame. Let it keep
+		// its texture without also retaining the decoded original and mips.
+		if bitmap, ok := st.Src.(*ui.Bitmap); ok && bitmap != nil {
+			bitmap.ReleasePixels()
+		}
+	}
 }
 
 type imagePreviewGeometry struct {

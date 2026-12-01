@@ -90,11 +90,7 @@ func (ctrl *Controller) RenderCompanionTabStrip(c *ui.Context, args CompanionTab
 			if tabSess.IsSubagent() {
 				label = FormatSubagentSessionTitle(tabSess)
 			} else if label == "" {
-				if tabSess.IsRetainedSideChat() {
-					label = tx.AgentSideChatBranch()
-				} else {
-					label = tx.AgentSideChatFleeting()
-				}
+				label = tx.AgentSideChatFleeting()
 			}
 			tabRow := ui.Row(c.Key("companion-tab-"+blk.ID+"-"+tabID)).Height(22).Padding(0, 4, 0, 7).
 				Radius(6).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0)

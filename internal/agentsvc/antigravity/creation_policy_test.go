@@ -71,7 +71,7 @@ func TestAntigravityCreationPolicyBlocksSessionOpen(t *testing.T) {
 				if threadID != "" {
 					sess.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", threadID, 0)
 				}
-				_, _, _, err := driver.ensureAntigravitySession(context.Background(), antigravitySessionSetupParams{sess: sess, proj: proj})
+				_, _, _, _, err := driver.ensureAntigravitySession(context.Background(), antigravitySessionSetupParams{sess: sess, proj: proj})
 				if !errors.Is(err, agentsvc.ErrCreationModeDisabled) {
 					t.Fatalf("open policy error = %v", err)
 				}

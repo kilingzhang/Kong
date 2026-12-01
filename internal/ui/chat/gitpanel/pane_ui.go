@@ -33,10 +33,12 @@ func (c *Controller) RenderBlock(ctx *ui.Context, t *ui.Theme, p kit.Palette, m 
 		sum, loading, errMsg := c.host.GitSummary(gp.ServerID, gp.RootPath, gp.BaseRef, false)
 		gp.SummaryLoading = loading
 		if !loading {
-			gp.HasLoaded = true
-			gp.Summary = sum
 			gp.SummaryErr = errMsg
-			c.syncSelection(blockID, gp)
+			if errMsg == "" {
+				gp.HasLoaded = true
+				gp.Summary = sum
+				c.syncSelection(blockID, gp)
+			}
 		}
 	}
 
@@ -79,6 +81,18 @@ func (c *Controller) RenderBlock(ctx *ui.Context, t *ui.Theme, p kit.Palette, m 
 		if !gp.Summary.IsRepo {
 			kit.RenderFilePreviewEmptyCard(ctx, p, kit.AgentBranchIcon, tx.WorkspaceNotGitRepo(), "", nil)
 			return
+		}
+		if gp.SummaryErr != "" {
+			ui.Row(ctx.Key("changes-summary-err-banner-"+blockID)).FillWidth().Padding(6, 12).Gap(8).
+				AlignItems(ui.Center).Background(p.Danger.Alpha(0.10)).
+				BorderWidth(0, 0, 0.5, 0).BorderColor(p.Danger.Alpha(0.30)).Shrink(0).Children(func() {
+				kit.StatusErrorIcon.StandardView(ctx, p.Danger).Shrink(0)
+				ui.Text(ctx, pathfmt.ShortenHomeInText(gp.SummaryErr)).FontSize(11.5).TextColor(p.Danger).
+					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				kit.SettingsButton(ctx, "changes-summary-banner-retry-"+blockID, p, tx.RemoteRetry()).OnClick(func() {
+					c.RefreshPane(blockID, true)
+				})
+			})
 		}
 
 		rc := &renderCtx{

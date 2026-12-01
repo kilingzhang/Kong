@@ -184,7 +184,7 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 		}
 		side := reply.Session
 		if side.ID == "" || side.Lineage.ParentSessionID != parent.ID || !side.IsSideChat() ||
-			side.SideChat == nil || !side.SideChat.ForkPending || side.IsRetainedSideChat() || !slices.ContainsFunc(reply.Index.Sessions, func(session agentproto.Session) bool {
+			side.SideChat == nil || !side.SideChat.ForkPending || !slices.ContainsFunc(reply.Index.Sessions, func(session agentproto.Session) bool {
 			return session.ID == side.ID
 		}) {
 			t.Fatalf("unexpected created side chat: %+v", reply)
@@ -206,15 +206,6 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 		t.Fatalf("merge-back while running returned %v", apiErr)
 	}
 	transport.emitNotify(ctx, "turn/completed", map[string]any{"threadId": "side-thread", "turn": completedTurn})
-	var promoted sessionReply
-	if apiErr := call("agent.sidechat.promote", "session_id", side.ID, &promoted); apiErr != nil {
-		t.Fatal(apiErr)
-	}
-	if promoted.Session.ID != side.ID || promoted.Session.ActiveNativeThreadID() != "side-thread" ||
-		promoted.Session.Lineage.ParentSessionID != parent.ID || !promoted.Session.IsRetainedSideChat() || promoted.Session.MessageCount != 1 {
-		t.Fatalf("promotion did not retain the existing side chat: %+v", promoted.Session)
-	}
-
 	var merged sessionReply
 	if apiErr := call("agent.sidechat.merge_back", "session_id", side.ID, &merged); apiErr != nil {
 		t.Fatal(apiErr)
@@ -229,6 +220,22 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 	}
 	if apiErr := call("agent.sidechat.merge_back", "session_id", side.ID, nil); apiErr != nil {
 		t.Fatalf("refreshing same-side merge-back returned %v", apiErr)
+	}
+
+	var promoted sessionReply
+	if apiErr := call("agent.sidechat.promote", "session_id", side.ID, &promoted); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if promoted.Session.ID != side.ID || promoted.Session.ActiveNativeThreadID() != "side-thread" ||
+		promoted.Session.IsSideChat() || promoted.Session.IsHiddenChild() ||
+		promoted.Session.Lineage.Kind != agentproto.LineageKindRoot ||
+		promoted.Session.Lineage.ParentSessionID != "" ||
+		promoted.Session.Lineage.ForkedFromID != parent.ID ||
+		promoted.Session.MessageCount != 1 {
+		t.Fatalf("promotion did not detach side chat into standalone session in place: %+v", promoted.Session)
+	}
+	if apiErr := call("agent.sidechat.merge_back", "session_id", side.ID, nil); apiErr == nil || apiErr.Code != kongproto.ErrCodeBadRequest {
+		t.Fatalf("merge-back after promoting to standalone session returned %v", apiErr)
 	}
 
 	unused := createSide()
@@ -270,14 +277,20 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 	if apiErr := call("agent.session.delete", "session_id", parent.ID, &deleted); apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	if len(deleted.Index.Sessions) != 1 || deleted.Index.Sessions[0].ID != other.ID {
-		t.Fatalf("parent deletion left cascading sessions: %+v", deleted.Index.Sessions)
+	remainingIDs := make([]string, 0, len(deleted.Index.Sessions))
+	for _, s := range deleted.Index.Sessions {
+		remainingIDs = append(remainingIDs, s.ID)
 	}
-	if len(server.agentSubState.agentSubs) != 1 || len(server.agentSubState.agentSubs[other.ID]) != 1 || len(server.agentSubState.connSubs[peer]) != 1 {
-		t.Fatalf("parent deletion left cascading subscriptions: %+v %+v", server.agentSubState.agentSubs, server.agentSubState.connSubs)
+	if len(remainingIDs) != 2 || !slices.Contains(remainingIDs, side.ID) || !slices.Contains(remainingIDs, other.ID) {
+		t.Fatalf("parent deletion should keep promoted standalone %s and unrelated %s, got %+v", side.ID, other.ID, deleted.Index.Sessions)
 	}
-	if terminals := server.terms.List(); len(terminals) != 1 || terminals[0].AgentSessionID != other.ID {
-		t.Fatalf("parent deletion left cascading terminals: %+v", terminals)
+	if len(server.agentSubState.agentSubs) != 2 || len(server.agentSubState.agentSubs[side.ID]) != 1 || len(server.agentSubState.agentSubs[other.ID]) != 1 || len(server.agentSubState.connSubs[peer]) != 2 {
+		t.Fatalf("parent deletion left unexpected subscriptions: %+v %+v", server.agentSubState.agentSubs, server.agentSubState.connSubs)
+	}
+	if terminals := server.terms.List(); len(terminals) != 2 ||
+		!slices.ContainsFunc(terminals, func(info kongproto.SessionInfo) bool { return info.AgentSessionID == side.ID }) ||
+		!slices.ContainsFunc(terminals, func(info kongproto.SessionInfo) bool { return info.AgentSessionID == other.ID }) {
+		t.Fatalf("parent deletion left unexpected terminals: %+v", terminals)
 	}
 }
 
@@ -1160,6 +1173,64 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 	if gotBatches != 1 || gotBatchEvents == 0 || gotSinglesDuringReplay != 0 {
 		t.Fatalf("expected 1 batched replay frame and 0 per-event frames, got batches=%d batchEvents=%d singles=%d",
 			gotBatches, gotBatchEvents, gotSinglesDuringReplay)
+	}
+}
+
+func TestAgentSessionAttachHydratesAfterReplayEviction(t *testing.T) {
+	var server Server
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir(), OnSessionEvent: server.emitAgentSessionEvent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	server.agent = svc
+	proj, _, err := svc.AddProject("Replay", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineFake})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const turnID = "in-flight"
+	svc.EmitSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: turnID})
+	delta := agentproto.SessionEvent{Type: "agent_delta", SessionID: sess.ID, TurnID: turnID, ItemID: "answer", Delta: "正在写"}
+	svc.EmitSessionEvent(delta)
+
+	// Fill the daemon budget through other sessions, leaving the active turn
+	// running while its replay is evicted.
+	payload := strings.Repeat("x", 1<<20)
+	for i := range 20 {
+		svc.EmitSessionEvent(agentproto.SessionEvent{Type: "warning", SessionID: fmt.Sprintf("other-%d", i), Title: payload})
+	}
+	attach := func(afterSeq uint64) agentproto.HydrateResult {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"session_id": sess.ID, "after_seq": afterSeq})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, apiErr := server.dispatchAgentSessionHydrateMethod(t.Context(), nil, "agent.session.attach", body)
+		if apiErr != nil {
+			t.Fatal(apiErr)
+		}
+		var res agentproto.HydrateResult
+		if err := json.Unmarshal(raw, &res); err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	hydrated := attach(0)
+	if hydrated.Replayed || hydrated.LastSeq != 2 || hydrated.ActiveTurnID != turnID ||
+		len(hydrated.Turns) != 1 || len(hydrated.Turns[0].Items) != 1 || hydrated.Turns[0].Items[0].Text != delta.Delta {
+		t.Fatalf("stale cursor did not hydrate the active turn: %+v", hydrated)
+	}
+	delta.Delta = "完了"
+	svc.EmitSessionEvent(delta)
+	replayed := attach(hydrated.LastSeq)
+	if !replayed.Replayed || replayed.LastSeq != 3 || len(replayed.ReplayedEvents) != 1 ||
+		replayed.ReplayedEvents[0].Seq != 3 || replayed.ReplayedEvents[0].Delta != delta.Delta {
+		t.Fatalf("current cursor did not replay the next delta: %+v", replayed)
 	}
 }
 

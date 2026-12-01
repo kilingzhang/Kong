@@ -1,7 +1,6 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
 	"strings"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	chat "kong/internal/ui/chat"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
@@ -50,6 +50,7 @@ func (a *app) renderInWindowSettings(c *ui.Context, p kit.Palette) {
 type settingsHost struct {
 	a                  *app
 	modelEffortSliders map[string]*chat.AgentEffortSliderState
+	artideckLANPending map[string]bool
 }
 
 func (h *settingsHost) GWMgr() *gateway.Manager { return h.a.gwMgr() }
@@ -688,12 +689,6 @@ func (h *settingsHost) RunKongCLIRPC(serverID, method string) {
 	h.a.gwMgr().RunKongCLIRPCForServer(serverID, method)
 }
 
-// Extensions / Artideck
-
-func (h *settingsHost) ConfigureTargetExtensionSetting(pluginID, key, value string) {
-	h.a.subsystems.extUI.ConfigureTargetSetting(pluginID, key, value)
-}
-
 func (h *settingsHost) NotificationPermission() (string, string, error) {
 	return h.a.shell().NotificationPermission()
 }
@@ -806,7 +801,14 @@ func (h *settingsHost) SaveWorktreeSettingsChangeForServer(serverID string, next
 	h.a.worktreeUI().SaveSettingsChangeForServer(serverID, next)
 }
 func (h *settingsHost) FetchWorktreeSettingsForServer(serverID string) {
-	h.a.worktreeUI().FetchSettingsForServer(serverID, nil)
+	h.a.settings.Worktrees.FetchErr = ""
+	h.a.worktreeUI().FetchSettingsForServer(serverID, func(_ agentproto.WorktreeSettings, err error) {
+		if err != nil {
+			h.a.settings.Worktrees.FetchErr = err.Error()
+		} else {
+			h.a.settings.Worktrees.FetchErr = ""
+		}
+	})
 }
 func (h *settingsHost) HasWorktreeSettingsSaveHook() bool {
 	hooks := h.a.chatCtrl().State.WtPrefsA.ActionHooks

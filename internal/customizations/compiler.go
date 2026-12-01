@@ -10,7 +10,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"unicode/utf8"
 )
 
 // SkillEntry describes a discovered skill across universal `.agents/`, vendor directories, or extensions.
@@ -79,41 +78,9 @@ func ParseSkillFrontmatter(content, fallbackName string) (name, description stri
 	return strings.TrimSpace(name), strings.TrimSpace(description)
 }
 
-// ScanSkillDirectory scans `<dir>/<entry>/SKILL.md` one level deep.
+// ScanSkillDirectory scans `<dir>/<entry>/SKILL.md` one level deep, skipping symlink loops safely.
 func ScanSkillDirectory(dir, scope string) []SkillEntry {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var out []SkillEntry
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		skillPath := filepath.Join(dir, entry.Name(), "SKILL.md")
-		raw, rErr := os.ReadFile(skillPath)
-		if rErr != nil {
-			continue
-		}
-		name, desc := ParseSkillFrontmatter(string(raw), entry.Name())
-		if name == "" {
-			continue
-		}
-		shortDesc := desc
-		if utf8.RuneCountInString(shortDesc) > 100 {
-			runes := []rune(shortDesc)
-			shortDesc = strings.TrimSpace(string(runes[:99])) + "…"
-		}
-		out = append(out, SkillEntry{
-			Name:             name,
-			Description:      desc,
-			ShortDescription: shortDesc,
-			Path:             skillPath,
-			Scope:            scope,
-			Enabled:          true,
-		})
-	}
-	return out
+	return scanSkillTargetSafe(dir, scope, nil, make(map[string]bool))
 }
 
 // ScanUniversalAgentsSkills scans repo `<cwd>/.agents/skills`, `<cwd>/.agent/skills`,
@@ -177,53 +144,7 @@ func FilterExtensionSkills(sources []ExtensionSkillSource) []SkillEntry {
 // ScanAntigravitySkills resolves skills visible to an Antigravity session in projectRoot
 // following Antigravity's customization precedence plus `~/.agents/skills` and active extensions.
 func ScanAntigravitySkills(projectRoot, homeDir string, purePATHOnly bool, extSources []ExtensionSkillSource) []SkillEntry {
-	type dirSpec struct {
-		dir   string
-		scope string
-	}
-	var dirs []dirSpec
-	cleanHome := strings.TrimSpace(homeDir)
-	cleanProj := strings.TrimSpace(projectRoot)
-	if cleanHome != "" && !purePATHOnly {
-		dirs = append(dirs, dirSpec{dir: filepath.Join(cleanHome, ".gemini", "config", "skills"), scope: "user"})
-	}
-	if cleanProj != "" {
-		dirs = append(dirs, dirSpec{dir: filepath.Join(cleanProj, ".gemini", "skills"), scope: "repo"})
-	}
-	if cleanHome != "" && !purePATHOnly {
-		dirs = append(dirs, dirSpec{dir: filepath.Join(cleanHome, ".gemini", "antigravity-cli", "skills"), scope: "user"})
-	}
-	if cleanProj != "" {
-		dirs = append(dirs,
-			dirSpec{dir: filepath.Join(cleanProj, ".agents", "skills"), scope: "repo"},
-			dirSpec{dir: filepath.Join(cleanProj, ".agent", "skills"), scope: "repo"},
-		)
-	}
-	if cleanHome != "" && !purePATHOnly {
-		dirs = append(dirs, dirSpec{dir: filepath.Join(cleanHome, ".agents", "skills"), scope: "user"})
-	}
-
-	seen := make(map[string]bool)
-	var out []SkillEntry
-	for _, spec := range dirs {
-		for _, sk := range ScanSkillDirectory(spec.dir, spec.scope) {
-			key := strings.ToLower(sk.Name)
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			out = append(out, sk)
-		}
-	}
-	for _, esk := range FilterExtensionSkills(extSources) {
-		key := strings.ToLower(esk.Name)
-		if !seen[key] {
-			seen[key] = true
-			out = append(out, esk)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
+	return ScanAntigravitySkillsWithProfile("", projectRoot, homeDir, purePATHOnly, extSources)
 }
 
 // DiscoverUniversalRules returns ordered `.agents` rule files (`AGENTS.md` and `.agents/rules/*.md`)

@@ -889,3 +889,209 @@ func TestScrollFeelStreamingRevealDoesNotBounceOrBlockUnpin(t *testing.T) {
 	t.Run("assistant_markdown_stream", runScrollFeelAssistantStreamCheck)
 	t.Run("three_inputs_unpin_during_active_reveal", runScrollFeelUnpinDuringActiveRevealCheck)
 }
+
+func setupVirtualizationBoundaryApp(t *testing.T, winW, winH int) (*app, string, *chat.SessionView, *chat.PaneView, *testpreview.Tester) {
+	t.Helper()
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("Virt-Stability", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Virtualization Convergence", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(winW, winH)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv, pv := seedLongScrollSession(t, a, sess.ID, h.repoDir, 14)
+
+	// Make turn 11 tall and ensure turn 12 + 13 exceed (vpH + overscan) at winH
+	// so turn 11 collapses cleanly during warmup.
+	for _, it := range sv.Items {
+		switch it.ID {
+		case "a-11":
+			it.Text += "\n\n" + strings.Repeat("Boundary turn prose paragraph adding deterministic vertical height to reproduce stale placeholder deltas cleanly.\n\n", 8)
+		case "a-12":
+			it.Text += "\n\n" + strings.Repeat("Lower turn filler paragraph pushing turn 11 just past overscan at tight viewport height.\n\n", 10)
+		}
+	}
+	sv.ContentSeq++
+	pv.Creating.PinnedBottom = true
+	pv.Scroll.Y = 1e9
+	for range 4 {
+		tt.Frame()
+	}
+	return a, sess.ID, sv, pv, tt
+}
+
+func runStaleHeightBoundaryPinnedCheck(t *testing.T, delta float32) {
+	t.Helper()
+	const smallWinH = 520
+	_, _, sv, pv, tt := setupVirtualizationBoundaryApp(t, 1120, smallWinH)
+	const key11 = "u-u-11"
+	actualH11 := pv.MdLayout.TurnHeights[key11]
+	if actualH11 < 350 {
+		t.Fatalf("expected tall measured turn 11 height, got %.1f", actualH11)
+	}
+
+	var a12 *chat.AgentRenderItem
+	for _, it := range sv.Items {
+		if it.ID == "a-12" {
+			a12 = it
+			break
+		}
+	}
+	if a12 == nil {
+		t.Fatal("missing a-12 item")
+	}
+	// Grow turn 12 just past smallWinH's (viewH + overscan + hysteresis) so turn 11 collapses cleanly.
+	for step := 0; tt.HasText("Turn 11 answer") && step < 12; step++ {
+		a12.Text += "\n\nBoundary filler paragraph adding deterministic height below turn 11 so turn 11 moves past collapse hysteresis."
+		sv.ContentSeq++
+		for range 3 {
+			tt.Frame()
+		}
+	}
+	if tt.HasText("Turn 11 answer") {
+		t.Fatalf("expected turn 11 collapsed offscreen at winH=%d (MaxY=%.1f)", smallWinH, pv.Scroll.MaxY)
+	}
+
+	staleH := max(float32(48), actualH11+delta)
+	pv.MdLayout.TurnHeights[key11] = staleH
+	// Expand viewport height while keeping width constant so colMaxW stays identical
+	// and turn 11 enters [bandTop, bandBot] while pinned at bottom.
+	const expandH = 1000
+	tt.SetSize(1120, expandH)
+
+	type sample struct {
+		y, maxY, cached float32
+		pinned          bool
+		mounted         bool
+	}
+	samples := make([]sample, 12)
+	for i := range samples {
+		tt.Frame()
+		samples[i] = sample{
+			y:       pv.Scroll.Y,
+			maxY:    pv.Scroll.MaxY,
+			cached:  pv.MdLayout.TurnHeights[key11],
+			pinned:  pv.Creating.PinnedBottom,
+			mounted: tt.HasText("Turn 11 answer"),
+		}
+	}
+	if !samples[len(samples)-1].mounted {
+		t.Fatalf("expected turn 11 to remain mounted after viewport growth (winH %d -> %d); samples=%+v", smallWinH, expandH, samples)
+	}
+	if math.Abs(float64(samples[2].cached-actualH11)) > 2.0 {
+		t.Fatalf("expected TurnHeights[%q] to converge to %.1f within 3 frames, got %.1f (samples=%+v)", key11, actualH11, samples[2].cached, samples)
+	}
+	for i := 3; i < len(samples); i++ {
+		if !samples[i].pinned {
+			t.Fatalf("frame %d lost PinnedBottom: %+v", i, samples[i])
+		}
+		if dMax := math.Abs(float64(samples[i].maxY - samples[3].maxY)); dMax > 0.5 {
+			t.Fatalf("frame %d MaxY oscillated by %.2fpx (samples=%+v)", i, dMax, samples)
+		}
+		if dY := math.Abs(float64(samples[i].y - samples[3].y)); dY > 0.5 {
+			t.Fatalf("frame %d Scroll.Y oscillated by %.2fpx (samples=%+v)", i, dY, samples)
+		}
+	}
+}
+
+func TestScrollFeelVirtualizationStaleHeightConvergesWithoutFlicker(t *testing.T) {
+	t.Run("stale_smaller_height_pinned_bottom", func(t *testing.T) {
+		runStaleHeightBoundaryPinnedCheck(t, -360)
+	})
+
+	t.Run("stale_larger_height_pinned_bottom", func(t *testing.T) {
+		runStaleHeightBoundaryPinnedCheck(t, +360)
+	})
+
+	t.Run("translation_toggle_refreshes_turn_heights", func(t *testing.T) {
+		a, sessID, sv, pv, tt := setupVirtualizationBoundaryApp(t, 1120, 760)
+		for _, it := range sv.Items {
+			if it.Kind != "assistant" {
+				continue
+			}
+			zh := strings.Repeat("这是用于验证双语切换后立即刷新缓存高度并平稳贴底的中文对照译文段落。\n\n", 3)
+			a.translation().ApplyExtensionOverlayEvent(chat.NewSessionOverlayTarget(sv, sessID), agentproto.SessionEvent{
+				SessionID: sessID, ItemID: it.ID, Type: agentproto.SessionEventExtensionOverlay,
+				Overlay: &agentproto.TurnItemOverlay{
+					PluginID: translationui.PluginID, Kind: "assistant_translation",
+					Status: "ready", Translated: zh, ReadingText: zh,
+				},
+			})
+		}
+		for range 3 {
+			tt.Frame()
+		}
+		oldH12 := pv.MdLayout.TurnHeights["u-u-12"]
+		if oldH12 <= 0 {
+			t.Fatalf("expected positive measured height for turn 12, got %.1f", oldH12)
+		}
+
+		a.prefs.Translation.Enabled = true
+		a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
+		for range 4 {
+			tt.Frame()
+		}
+		newH12 := pv.MdLayout.TurnHeights["u-u-12"]
+		if newH12 <= oldH12+20 {
+			t.Fatalf("expected bilingual translation toggle to refresh TurnHeights[u-u-12] upward: old=%.1f new=%.1f", oldH12, newH12)
+		}
+		baseMaxY := pv.Scroll.MaxY
+		baseY := pv.Scroll.Y
+		for i := range 8 {
+			tt.Frame()
+			if !pv.Creating.PinnedBottom {
+				t.Fatalf("frame %d lost PinnedBottom after translation toggle", i)
+			}
+			if dMax := math.Abs(float64(pv.Scroll.MaxY - baseMaxY)); dMax > 0.5 {
+				t.Fatalf("frame %d MaxY drifted by %.2fpx after translation toggle", i, dMax)
+			}
+			if dY := math.Abs(float64(pv.Scroll.Y - baseY)); dY > 0.5 {
+				t.Fatalf("frame %d Scroll.Y drifted by %.2fpx after translation toggle", i, dY)
+			}
+		}
+	})
+
+	t.Run("boundary_hysteresis_no_thrashing", func(t *testing.T) {
+		_, _, _, pv, tt := setupVirtualizationBoundaryApp(t, 1120, 760)
+		pv.Creating.PinnedBottom = false
+		expandY := float32(-1)
+		for y := pv.Scroll.MaxY; y >= 0; y -= 40 {
+			pv.Scroll.Y = y
+			tt.Frame()
+			tt.Frame()
+			if tt.HasText("Turn 08 answer") {
+				expandY = y
+				break
+			}
+		}
+		if expandY < 0 {
+			t.Fatal("failed to find scroll position where collapsed turn 08 expands")
+		}
+		baseMaxY := pv.Scroll.MaxY
+		for i := range 10 {
+			if i%2 == 0 {
+				pv.Scroll.Y = min(pv.Scroll.MaxY, expandY+30)
+			} else {
+				pv.Scroll.Y = max(0, expandY-30)
+			}
+			tt.Frame()
+			if dMax := math.Abs(float64(pv.Scroll.MaxY - baseMaxY)); dMax > 0.5 {
+				t.Fatalf("boundary oscillation iteration %d changed MaxY by %.2fpx (%.1f vs %.1f)", i, dMax, pv.Scroll.MaxY, baseMaxY)
+			}
+		}
+	})
+}

@@ -44,6 +44,7 @@ type agyAsyncSubagentFinalizeArgs struct {
 	preserveBackground bool
 	terminalToolStatus string
 	swarmMembers       map[string]AntigravitySwarmMember
+	inboxReports       map[string]AntigravityInboxChildReport
 	now                time.Time
 	nowMs              int64
 }
@@ -70,12 +71,26 @@ func (d *Driver) reconcileAntigravityAsyncSubagentsLocked(args agyAsyncSubagentF
 				continue
 			}
 			wasSettled := agentproto.IsSubagentSettledStatus(sub.Status)
+			childDB := antigravitySiblingDBPath(ts.dbPath, childID)
+			if strings.TrimSpace(sub.Model) == "" && childDB != "" {
+				if execModel := ReadAntigravityExecutedModel(childDB); execModel != "" {
+					sub.Model = execModel
+					childChanged = true
+				}
+			}
 			if settledSwarm, swarmSt := applyAntigravitySwarmMemberSettlement(args.swarmMembers, sub, nowMs); settledSwarm {
 				if d.settleAntigravitySubagentEntry(sub, childID, swarmSt, nowMs, true, wasSettled) {
 					childChanged = true
 				}
+			} else if rep, ok := args.inboxReports[childID]; ok && rep.Reported {
+				nextSubStatus := agentproto.SubagentStatusCompleted
+				if rep.Errored {
+					nextSubStatus = agentproto.SubagentStatusFailed
+				}
+				if d.settleAntigravitySubagentEntry(sub, childID, nextSubStatus, nowMs, true, wasSettled) {
+					childChanged = true
+				}
 			} else {
-				childDB := antigravitySiblingDBPath(ts.dbPath, childID)
 				st := inspectAntigravityConversationStateFn(childDB, -1)
 				if st.Known && st.Busy {
 					anyChildActive = true
@@ -85,10 +100,7 @@ func (d *Driver) reconcileAntigravityAsyncSubagentsLocked(args agyAsyncSubagentF
 						childChanged = true
 					}
 				} else if st.Known && !st.Busy {
-					nextSubStatus := agentproto.SubagentStatusCompleted
-					if st.Failed {
-						nextSubStatus = agentproto.SubagentStatusFailed
-					}
+					nextSubStatus := antigravitySettledSubagentStatus(st)
 					if d.settleAntigravitySubagentEntry(sub, childID, nextSubStatus, nowMs, true, wasSettled) {
 						childChanged = true
 					}
@@ -217,7 +229,7 @@ func (d *Driver) reconcileAntigravityAsyncSubagentsLocked(args agyAsyncSubagentF
 }
 
 func (d *Driver) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes agyPromptResult, promptErr error, preserveBackground bool) ([]*agyDetachedToolRef, []string, bool) {
-	subagentLaunches, swarmMembers, runningBgTools, convBusy, convBusyKnown := d.inspectAntigravityTurnFinalizeState(ts, preserveBackground)
+	subagentLaunches, swarmMembers, inboxReports, runningBgTools, convBusy, convBusyKnown := d.inspectAntigravityTurnFinalizeState(ts, preserveBackground)
 
 	ts.mu.Lock()
 	var eventsToEmit []agentproto.SessionEvent
@@ -264,7 +276,7 @@ func (d *Driver) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes 
 		if it.Kind == "subagent" && hasAntigravityAsyncChildThreads(*it) {
 			evts, detRef, settled := d.reconcileAntigravityAsyncSubagentsLocked(agyAsyncSubagentFinalizeArgs{
 				ts: ts, it: it, subagentBound: subagentBound, preserveBackground: preserveBackground,
-				terminalToolStatus: terminalToolStatus, swarmMembers: swarmMembers, now: now, nowMs: nowMs,
+				terminalToolStatus: terminalToolStatus, swarmMembers: swarmMembers, inboxReports: inboxReports, now: now, nowMs: nowMs,
 			})
 			eventsToEmit = append(eventsToEmit, evts...)
 			if detRef != nil {
@@ -302,13 +314,14 @@ func (d *Driver) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes 
 func (d *Driver) inspectAntigravityTurnFinalizeState(ts *agyActiveTurnState, preserveBackground bool) (
 	subagentLaunches []AntigravitySubagentLaunch,
 	swarmMembers map[string]AntigravitySwarmMember,
+	inboxReports map[string]AntigravityInboxChildReport,
 	runningBgTools map[string]bool,
 	convBusy bool,
 	convBusyKnown bool,
 ) {
 	// Enrich any invoke_subagent / swarm items from the trajectory DB & brain state before closing items.
 	if ts.dbPath == "" {
-		return nil, nil, nil, false, false
+		return nil, nil, nil, nil, false, false
 	}
 	var subIDs []string
 	ts.mu.Lock()
@@ -320,11 +333,12 @@ func (d *Driver) inspectAntigravityTurnFinalizeState(ts *agyActiveTurnState, pre
 	ts.mu.Unlock()
 	subagentLaunches = inspectAntigravityAllSubagentLaunches(ts.dbPath, ts.preStepIdx, subIDs)
 	swarmMembers, _ = InspectAntigravitySwarmMembers(ts.dbPath)
+	inboxReports = InspectAntigravityParentInboxReports(ts.dbPath)
 	if preserveBackground {
 		convBusy, convBusyKnown = inspectAntigravityConversationBusyFn(ts.dbPath, ts.preStepIdx)
 		runningBgTools = inspectAntigravityRunningBackgroundToolsFn(ts.dbPath, ts.preStepIdx)
 	}
-	return subagentLaunches, swarmMembers, runningBgTools, convBusy, convBusyKnown
+	return subagentLaunches, swarmMembers, inboxReports, runningBgTools, convBusy, convBusyKnown
 }
 
 func buildAntigravityDetachedToolRefLocked(ts *agyActiveTurnState, it *agentproto.TurnItem, now time.Time) *agyDetachedToolRef {

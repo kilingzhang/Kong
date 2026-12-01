@@ -150,11 +150,12 @@ func completedTurnSummaries(res replayHarnessResult) []string {
 }
 
 func TestClaudeSleepTimerAndGitPushHookAlignment(t *testing.T) {
-	if !protocol.IsSleepTimerCommand("sleep 30") || !protocol.IsSleepTimerCommand("sleep 1.5s") {
-		t.Fatal("expected pure sleep commands to be recognized as sleep timers")
+	if !protocol.IsSleepTimerCommand("sleep 30") || !protocol.IsSleepTimerCommand("sleep 1.5s") ||
+		!protocol.IsSleepTimerCommand("sleep .5m; date") || !protocol.IsSleepTimerCommand("sleep 1m 30s && printf done") {
+		t.Fatal("expected pure and benign-report sleep commands to be recognized as sleep timers")
 	}
-	if protocol.IsSleepTimerCommand("sleep 5 && echo done") || protocol.IsSleepTimerCommand("echo hello") {
-		t.Fatal("expected compound or non-sleep commands not to be treated as sleep timers")
+	if protocol.IsSleepTimerCommand("sleep 5 && rm -rf /tmp/x") || protocol.IsSleepTimerCommand("echo hello") {
+		t.Fatal("expected non-report compound or non-sleep commands not to be treated as sleep timers")
 	}
 
 	repoDir := t.TempDir()

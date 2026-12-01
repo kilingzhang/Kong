@@ -1,13 +1,18 @@
 package extensions
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/agentproto"
+	"kong/internal/kongrpc"
 	"kong/internal/nodebridge"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -57,7 +62,7 @@ func (c *Controller) handleRightPanelBrowserRenderProcessGone(s *PageSurface, wv
 	}
 	s.BrowserView = nil
 	if s.ExtensionPreview != nil {
-		if s.BrowserCrashRecoveries < 1 {
+		if s.BrowserCrashRecoveries < 2 {
 			s.BrowserCrashRecoveries++
 			if s.InlineArtideck != nil && !c.InlineArtideckCanFinish(s.InlineArtideck, s.ExtensionPreview) {
 				s.BrowserURL = ""
@@ -71,7 +76,7 @@ func (c *Controller) handleRightPanelBrowserRenderProcessGone(s *PageSurface, wv
 		c.InvalidateSurface(s)
 		return
 	}
-	if s.BrowserCrashRecoveries < 1 && s.BrowserURL != "" {
+	if s.BrowserCrashRecoveries < 2 && s.BrowserURL != "" {
 		s.BrowserCrashRecoveries++
 		c.NavigateRightPanelBrowser(s, s.BrowserURL)
 		c.InvalidateSurface(s)
@@ -160,7 +165,11 @@ func (c *Controller) NavigateRightPanelBrowser(s *PageSurface, rawURL string) {
 				pageOpts.PreloadScript = nodebridge.LocalePreloadScript(extLocaleTag)
 				pageOpts.PreloadAllFrames = true
 			}
-			wv, wErr := host.NewWebView(mygo.WebViewOptions{BackgroundColor: "#ffffff", Page: pageOpts})
+			bgColor := "#ffffff"
+			if c.host.IsDarkTheme() {
+				bgColor = "#141414"
+			}
+			wv, wErr := host.NewWebView(mygo.WebViewOptions{BackgroundColor: bgColor, Page: pageOpts})
 			if wErr != nil {
 				s.BrowserErr = wErr.Error()
 				return
@@ -182,7 +191,7 @@ func (c *Controller) NavigateRightPanelBrowser(s *PageSurface, rawURL string) {
 				c.handleRightPanelBrowserRenderProcessGone(s, wv, reason)
 			})
 			wv.Page().OnPageTitleUpdated(func(ev *mygo.TitleEvent) {
-				if s.BrowserView != wv || s.ExtensionPreview == nil || ev == nil {
+				if s.BrowserView != wv || s.ExtensionPreview == nil || s.SidebarAction != nil || ev == nil {
 					return
 				}
 				title := strings.TrimSpace(ev.Title)
@@ -249,6 +258,93 @@ func (c *Controller) ReloadRightPanelBrowser(s *PageSurface) {
 	c.NavigateRightPanelBrowser(s, s.BrowserURL)
 }
 
+func (s *PageSurface) currentExtensionURL() string {
+	if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
+		pageURL := strings.TrimSpace(s.BrowserView.Page().URL())
+		if origin := nodebridge.ViewOrigin(s.BrowserURL); origin != "" && nodebridge.ViewOrigin(pageURL) == origin {
+			return pageURL
+		}
+	}
+	return s.BrowserURL
+}
+
+func (c *Controller) openRightPanelInExternalBrowser(page *PageSurface, services ui.Services) {
+	if !c.host.RuntimeReady() || page == nil || page.BrowserURL == "" {
+		return
+	}
+	fallbackURL, preview := page.BrowserURL, page.ExtensionPreview
+	c.openArtideckArtifactExternal(preview, page.currentExtensionURL(), fallbackURL, func() bool {
+		return page.ExtensionPreview == preview && page.BrowserURL == fallbackURL
+	}, services.OpenURL)
+}
+
+func (c *Controller) openArtideckArtifactExternal(
+	preview *ArtifactPreview, currentURL, fallbackURL string, stillValid func() bool, openURL func(string),
+) {
+	if openURL == nil {
+		openURL = c.host.OpenExternalURL
+	}
+	if preview == nil || agentproto.CanonicalArtideckPluginID(preview.Card.PluginID) != agentproto.ArtideckPluginID || preview.ServerID == "" {
+		if fallbackURL != "" {
+			openURL(fallbackURL)
+		}
+		return
+	}
+	installed, loaded := c.host.ExtensionCatalogForServer(preview.ServerID)
+	lan := artideckLANStatus(installed)
+	known, enabled := loaded || lan != nil, lan != nil && lan.Enabled
+	if known && !enabled {
+		if fallbackURL != "" {
+			openURL(fallbackURL)
+		}
+		return
+	}
+	finish := func(rawURL string, err error) {
+		if stillValid != nil && !stillValid() {
+			return
+		}
+		if err != nil {
+			c.host.QueueErrorToast(c.host.Messages().RpBrowserOpenExternal(), err.Error())
+			c.host.InvalidateAllWindows()
+			return
+		}
+		if target := kit.FirstNonEmptyString(rawURL, fallbackURL); target != "" {
+			openURL(target)
+		}
+	}
+	call := c.host.CaptureServerNodeCall(preview.ServerID)
+	if call == nil {
+		if enabled {
+			finish("", errors.New(c.host.Messages().RpBrowserConnectionUnavailable()))
+		} else {
+			finish("", nil)
+		}
+		return
+	}
+	request := kongrpc.ArtideckLANLinkInput{
+		ProjectRoot: preview.Card.ProjectRoot, SessionID: preview.Card.SessionID,
+		Subpath: preview.artifactSubpath(), ViewQuery: artideckViewQuery(currentURL),
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if !known {
+			// A remote catalog may be unknown until visiting that host's settings.
+			var snap kongrpc.PluginCatalogOutput
+			if _, err := call(ctx, "plugin.catalog", nil, &snap); err == nil {
+				status := artideckLANStatus(snap.Extensions)
+				enabled = status != nil && status.Enabled
+			}
+		}
+		var out kongrpc.ArtideckLANLinkOutput
+		var err error
+		if enabled {
+			_, err = call(ctx, "plugin.artideck_lan_link", request, &out)
+		}
+		c.host.PostUIUpdate(func() { finish(out.URL, err) })
+	}()
+}
+
 // RightPanelBrowserRenderOpts parameterizes rendering a browser/extension tab in the right panel.
 type RightPanelBrowserRenderOpts struct {
 	Theme          *ui.Theme
@@ -271,7 +367,7 @@ func (c *Controller) RenderRightPanelBrowserSurface(uc *ui.Context, page *PageSu
 		return
 	}
 	t, p, tx := opts.Theme, opts.Palette, opts.Tx
-	if page.InlineArtideck != nil {
+	if page.InlineArtideck != nil || page.SidebarAction != nil {
 		ui.Column(uc).Grow(1).FillWidth().MinHeight(0).Children(func() {
 			c.RenderPage(uc, t, p, tx, page, true)
 		})
@@ -334,12 +430,8 @@ func (c *Controller) RenderRightPanelBrowserSurface(uc *ui.Context, page *PageSu
 			extBtn.Children(func() {
 				kit.ExternalOpenIcon.ActionView(uc, opts.SecondaryTone)
 			})
-			extBtn.OnClick(func() {
-				if c.host.RuntimeReady() {
-					dest := page.BrowserURL
-					go func() { _ = mygo.Shell.OpenExternal(dest) }()
-				}
-			})
+			services := uc.Services()
+			extBtn.OnClick(func() { c.openRightPanelInExternalBrowser(page, services) })
 		}
 	})
 	if opts.HeaderHairline.A > 0 {

@@ -10,6 +10,7 @@ import (
 	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -245,13 +246,17 @@ func isPrivateLANIPv4(ip net.IP) bool {
 	}
 }
 
-func enumerateLANIPv4s() []net.IP {
+type lanIPv4Address struct {
+	iface  string
+	prefix netip.Prefix // address plus the interface's prefix length
+}
+
+func lanIPv4Inventory() []lanIPv4Address {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
-	var ips []net.IP
-	seen := make(map[string]struct{})
+	var addresses []lanIPv4Address
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagPointToPoint != 0 {
 			continue
@@ -265,21 +270,32 @@ func enumerateLANIPv4s() []net.IP {
 		}
 		for _, raw := range ifAddrs {
 			var ip net.IP
+			bits := 32
 			switch v := raw.(type) {
 			case *net.IPNet:
 				ip = v.IP
+				bits, _ = v.Mask.Size()
 			case *net.IPAddr:
 				ip = v.IP
 			}
-			if !isPrivateLANIPv4(ip) || meshconn.IsVirtualBridgeIPv4(ip) {
+			if bits < 1 || bits > 32 || !isPrivateLANIPv4(ip) || meshconn.IsVirtualBridgeIPv4(ip) {
 				continue
 			}
-			ip4 := ip.To4()
-			key := ip4.String()
-			if _, ok := seen[key]; !ok {
-				seen[key] = struct{}{}
-				ips = append(ips, ip4)
-			}
+			addr, _ := netip.AddrFromSlice(ip.To4())
+			addresses = append(addresses, lanIPv4Address{iface.Name, netip.PrefixFrom(addr, bits)})
+		}
+	}
+	return addresses
+}
+
+func enumerateLANIPv4s() []net.IP {
+	var ips []net.IP
+	seen := make(map[netip.Addr]struct{})
+	for _, entry := range lanIPv4Inventory() {
+		ip := entry.prefix.Addr()
+		if _, ok := seen[ip]; !ok {
+			seen[ip] = struct{}{}
+			ips = append(ips, ip.AsSlice())
 		}
 	}
 	sort.Slice(ips, func(i, j int) bool { return ips[i].String() < ips[j].String() })

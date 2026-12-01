@@ -176,6 +176,10 @@ func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderC
 		topBar.DragWindow()
 	}
 	topBar.Children(func() {
+		if (len(rc.rp.Surfaces) > 0 || showBackBtn) && rc.surf.HeaderHairline.A > 0 {
+			ui.Box(c.Key("rp-topbar-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).
+				Background(rc.surf.HeaderHairline).IgnoreInput(true)
+		}
 		if showBackBtn {
 			w.renderPhonePaneBack(c, p, win, backPrimaryID, blk.ID)
 		}
@@ -289,6 +293,11 @@ func (w *Controller) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRende
 					}
 				}
 				tabIcon := RightPanelSurfaceIcon(surfItem.Kind, surfItem.FilePath)
+				if surfItem.Kind == RPKindBrowser && surfItem.Page != nil {
+					if extIcon, ok := w.host.ExtSurfaceIcon(surfItem.Page); ok {
+						tabIcon = extIcon
+					}
+				}
 				tabFg := tones.Secondary
 				if isActive {
 					tabFg = p.Text
@@ -413,7 +422,10 @@ func (w *Controller) attachRightPanelTabContextMenu(
 			kit.ActionSheetItem{
 				Label: tx.RpTabCopyPath(),
 				Icon:  &copyIc,
-				Run:   func() { c.Services().WriteClipboard(filePath) },
+				Run: func() {
+					c.Services().WriteClipboard(filePath)
+					w.host.QueueToast("success", tx.ServerCopied(), "")
+				},
 			},
 			kit.ActionSheetItem{Separator: true},
 		)
@@ -535,7 +547,11 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 						if item.tooltip != "" {
 							tip = item.tooltip
 						}
-						row.Tooltip(tip + " (" + item.shortcut + ")")
+						if item.shortcut != "" {
+							row.Tooltip(tip + " (" + item.shortcut + ")")
+						} else {
+							row.Tooltip(tip)
+						}
 					}
 					if item.available {
 						if row.Pressed() {
@@ -564,7 +580,7 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 							item.icon.StandardView(c, icTone).Shrink(0)
 							ui.Text(c, item.label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						}
-						if !touch && !sheet {
+						if !touch && !sheet && item.shortcut != "" {
 							renderRightPanelKbdBadge(c, surf, tones, item.shortcut, item.available)
 						}
 					})
@@ -641,7 +657,7 @@ func (w *Controller) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRe
 			})
 		}
 
-		if activeTopSurf != nil && activeTopSurf.Kind == RPKindBrowser && activeTopSurf.Page != nil && w.host.ExtHasInlineArtideck(activeTopSurf.Page) {
+		if activeTopSurf != nil && activeTopSurf.Kind == RPKindBrowser && activeTopSurf.Page != nil && w.host.ExtUsesEmbeddedPageChrome(activeTopSurf.Page) {
 			artideckPage := activeTopSurf.Page
 			refreshing := w.host.ExtBrowserRefreshing(artideckPage)
 			reloadBtn := ui.ButtonBase(c.Key("rp-artideck-reload-"+activeTopSurf.ID)).Size(hdrBtnSize, hdrBtnSize).Radius(8).Center().Shrink(0).
@@ -773,7 +789,7 @@ func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanel
 								item.icon.StandardView(c, icTone).Shrink(0)
 								ui.Text(c, item.label).FontSize(13.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							}
-							if !touch {
+							if !touch && item.shortcut != "" {
 								renderRightPanelKbdBadge(c, surf, tones, item.shortcut, item.available)
 							}
 						})

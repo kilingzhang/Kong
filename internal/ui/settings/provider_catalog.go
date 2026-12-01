@@ -408,6 +408,9 @@ func (s *Controller) RunAntigravityAuthRPCForServer(serverID, method string, pay
 			} else {
 				form.FeedbackErr = ""
 				form.CallbackURL = ""
+				if method == "provider.auth.configure" {
+					form.APIKeyDraft = ""
+				}
 				s.host.ApplyAntigravityStatus(sid, st)
 			}
 			s.host.InvalidateAllWindows()

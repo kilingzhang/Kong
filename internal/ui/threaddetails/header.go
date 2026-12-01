@@ -79,9 +79,12 @@ func (ctrl *Controller) StopWorkspaceDevServer(blockID string, pid int) {
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		ctrl.host.CallNodeWorkspacePortStop(ctx, sid, cleanRoot, pid)
+		err := ctrl.host.CallNodeWorkspacePortStop(ctx, sid, cleanRoot, pid)
 		cancel()
 		ctrl.host.PostHubUIUpdate(func() {
+			if err != nil {
+				ctrl.host.QueueErrorToast(err)
+			}
 			ctrl.localServersCache.CheckedAt = time.Time{}
 			ctrl.host.InvalidateAllWindows()
 		})
@@ -220,6 +223,7 @@ func (ctrl *Controller) requestWorkspaceCommitMessage(blockID string, st PaneSta
 		return
 	}
 	st.Commit.GitMsgGenLoading = true
+	st.Commit.GitErr = ""
 	ctrl.host.ExecGitActionForServer(sid, kongrpc.FSGitActionInput{
 		Path:   root,
 		Action: "generate_message",
@@ -229,12 +233,17 @@ func (ctrl *Controller) requestWorkspaceCommitMessage(blockID string, st PaneSta
 			return
 		}
 		cur.Commit.GitMsgGenLoading = false
-		if err == nil && strings.TrimSpace(out.GeneratedMessage) != "" && !cur.Commit.GitMsgDirty {
+		if err != nil {
+			cur.Commit.GitErr = err.Error()
+			ctrl.host.QueueErrorToast(err)
+		} else if strings.TrimSpace(out.GeneratedMessage) != "" && !cur.Commit.GitMsgDirty {
 			cur.Commit.GitMsg = strings.TrimSpace(out.GeneratedMessage)
 			if cur.Commit.GitActionMode == "create_pr" && strings.TrimSpace(cur.Commit.PRTitle) == "" {
 				firstLine, _, _ := strings.Cut(cur.Commit.GitMsg, "\n")
 				cur.Commit.PRTitle = strings.TrimSpace(firstLine)
 			}
+		} else if strings.TrimSpace(out.GeneratedMessage) == "" && !cur.Commit.GitMsgDirty {
+			cur.Commit.GitErr = ctrl.host.Messages().GitChangesCleanTitle()
 		}
 		ctrl.host.InvalidateAllWindows()
 	})

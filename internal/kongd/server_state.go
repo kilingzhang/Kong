@@ -37,6 +37,7 @@ type meshOptOutState struct {
 }
 
 type meshSyncState struct {
+	device                  deviceInventoryState
 	meshBackend             meshRegistrarBackend
 	meshRegistrar           *meshRegistrar
 	tailscaleMesh           *tailscaleMeshSync

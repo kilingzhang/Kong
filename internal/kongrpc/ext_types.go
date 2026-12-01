@@ -727,6 +727,7 @@ type ExtensionRecord struct {
 	GrantedPermissions []string                            `json:"granted_permissions,omitempty"`
 	Settings           map[string]string                   `json:"settings,omitempty"`
 	ProjectOverrides   map[string]ExtensionProjectOverride `json:"project_overrides,omitempty"`
+	ArtideckLAN        *ArtideckLANConfig                  `json:"artideck_lan,omitempty"`
 	InstalledAt        time.Time                           `json:"installed_at"`
 	UpdatedAt          time.Time                           `json:"updated_at"`
 	LastError          string                              `json:"last_error,omitempty"`

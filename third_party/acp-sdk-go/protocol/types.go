@@ -139,7 +139,7 @@ func (o ConfigOption) Choices() []ConfigChoice {
 		if _, hasVal := entry["value"]; hasVal {
 			var c ConfigChoice
 			b, _ := json.Marshal(entry)
-			if json.Unmarshal(b, &c) == nil && strings.TrimSpace(c.Value) != "" {
+			if json.Unmarshal(b, &c) == nil && (strings.TrimSpace(c.Value) != "" || strings.TrimSpace(c.Name) != "") {
 				out = append(out, c)
 			}
 			continue
@@ -148,7 +148,7 @@ func (o ConfigOption) Choices() []ConfigChoice {
 			var nested []ConfigChoice
 			if json.Unmarshal(nestedRaw, &nested) == nil {
 				for _, c := range nested {
-					if strings.TrimSpace(c.Value) != "" {
+					if strings.TrimSpace(c.Value) != "" || strings.TrimSpace(c.Name) != "" {
 						out = append(out, c)
 					}
 				}
@@ -264,6 +264,9 @@ func ExtractModels(res SessionResult) []ExtractedModel {
 			continue
 		}
 		for _, ch := range opt.Choices() {
+			if strings.TrimSpace(ch.Value) == "" {
+				continue
+			}
 			name := strings.TrimSpace(ch.Name)
 			if name == "" {
 				name = ch.Value

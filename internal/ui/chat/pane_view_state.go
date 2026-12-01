@@ -232,6 +232,7 @@ func AgentRecordAnsweredUserInput(sv *SessionView, req agentproto.PendingRequest
 				existing.Completed = true
 				existing.CompletedAtMs = atMs
 				existing.AnsweredInput = agentchat.CloneAnsweredInputRecord(&recCopy)
+				sv.UpdatePendingBackgroundCommand(existing)
 			} else {
 				ri := &AgentRenderItem{
 					ID:            itemID,
@@ -289,15 +290,26 @@ type paneMarkdownLayoutCache struct {
 	chatSelectionText     string
 	TurnHeights           map[string]float32
 	turnHeightSegCounts   map[string]int
+	turnVirtState         map[string]uint8
 	turnHeightsW          float32
 	turnHeightsFontSize   float32
 	turnHeightsLineHeight float32
-	turnHeightsDiscSeq    uint64
-	turnHeightsToggleSig  int
+	turnHeightsTransSig   uint8
+	turnCollapseDefer     uint8
 	turnHeightsTouch      bool
 	seenTurnKeys          map[string]int
 	seenTraceKeys         map[string]int
 	seenAnswered          map[string]bool
+}
+
+func (m *paneMarkdownLayoutCache) clearTurnHeightCache() {
+	if m == nil {
+		return
+	}
+	clear(m.TurnHeights)
+	clear(m.turnHeightSegCounts)
+	clear(m.turnVirtState)
+	m.turnCollapseDefer = 0
 }
 
 type paneCitationState struct {

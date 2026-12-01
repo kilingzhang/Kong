@@ -1,9 +1,9 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"context"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"strings"
 	"time"
 
@@ -114,9 +114,11 @@ func (a *Controller) AgentRehydrateSessionWithReset(sessionID string, resetBefor
 	}
 	sid, _ := kit.SplitServerEntityID(sessionID)
 	gen := a.gwMgr.ServerGenFor(sid)
+	sv := a.State.EnsureSessionView(sessionID)
+	sv.historyRetention.pullsInFlight++
 	var knownTurns []agentproto.KnownTurnFingerprint
 	if !resetBeforeApply {
-		knownTurns = BuildKnownTurnFingerprints(a.State.EnsureSessionView(sessionID))
+		knownTurns = BuildKnownTurnFingerprints(sv)
 	}
 	a.gwMgr.RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -127,7 +129,21 @@ func (a *Controller) AgentRehydrateSessionWithReset(sessionID string, resetBefor
 			KnownTurns: knownTurns,
 		})
 		a.Host.RunOnCodexBinaryMain(func() {
-			if a.gwMgr.ServerGenFor(sid) != gen || err != nil {
+			view := a.State.Sessions[sessionID]
+			if view != sv {
+				return
+			}
+			view.historyRetention.pullsInFlight--
+			if a.gwMgr.ServerGenFor(sid) != gen {
+				return
+			}
+			// This RPC subscribes too. When there is no desired attachment,
+			// wait for the unsubscribe before discarding any hydrated rows.
+			if !a.State.Attached[sessionID] && !a.gwMgr.IsInlineTestGateway() {
+				view.historyRetention.unconfirmedDetach = gen + 1
+				defer a.agentDetachSession(sessionID)
+			}
+			if err != nil {
 				return
 			}
 			if resetBeforeApply {
@@ -195,9 +211,8 @@ func (a *Controller) AgentForkSession(sessionID, lastTurnID string) {
 func (a *Controller) agentPrepareRehydrateReset(sessionID string) {
 	sv := a.State.EnsureSessionView(sessionID)
 	sv.streamedReply.release()
-	sv.Items = nil
-	sv.ItemByID = nil
-	sv.ItemByTurnAndID = nil
+	sv.ResetTimelineItems()
+	sv.historyRetention.paged = false
 	sv.OlderPull.TurnOmitted = nil
 	sv.Disclosures.AnsweredUserInputs = nil
 	sv.TurnDiff = ""
@@ -245,6 +260,7 @@ func (a *Controller) agentRollbackSession(sessionID string, numTurns uint32) {
 			}
 			if err != nil {
 				a.State.EnsureSessionView(sessionID).SetTurnError(err.Error(), "", "")
+				a.ShowAgentActionFailure(sessionID, err.Error())
 				a.Host.InvalidateAllWindows()
 				return
 			}

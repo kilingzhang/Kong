@@ -4,10 +4,7 @@ package agentsvc
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"kong/internal/agentproto"
-	"os"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -183,49 +180,8 @@ func (s *Service) dispatchScheduledTaskRun(ctx context.Context, task agentproto.
 		return "", "", ErrProjectNotFound
 	}
 
-	var leaseID string
-	var worktreePath string
-	ws := agentproto.NormalizeScheduledTaskWorkspaceStrategy(task.WorkspaceStrategy)
-	switch ws.Type {
-	case agentproto.ScheduledWorkspaceExistingWorktree:
-		if strings.TrimSpace(ws.WorktreePath) == "" {
-			return "", "", errors.New("checkout path is required")
-		}
-		if _, statErr := os.Stat(ws.WorktreePath); statErr != nil {
-			return "", "", fmt.Errorf("checkout path unavailable: %w", statErr)
-		}
-		worktreePath = ws.WorktreePath
-	case agentproto.ScheduledWorkspaceWorktree:
-		if wt := s.Worktrees(); wt != nil && !s.isNonGitOrSystemProject(task.ProjectID) {
-			lease, leaseErr := wt.Acquire(ctx, WorktreeAcquireOptions{
-				ProjectID:       proj.ID,
-				ProjectRoot:     proj.RootPath,
-				BaseRef:         strings.TrimSpace(ws.BaseRef),
-				StartFromOrigin: ws.StartFromOrigin,
-				MemberName:      "sched",
-			})
-			if leaseErr == nil {
-				leaseID = lease.ID
-			}
-		}
-	}
-
-	sess, _, createErr := s.CreateSessionWithOptions(agentproto.CreateSessionOptions{
-		ProjectID:       proj.ID,
-		Title:           task.Title,
-		Engine:          task.Engine,
-		Model:           task.Model,
-		ReasoningEffort: task.ReasoningEffort,
-		ServiceTier:     task.ServiceTier,
-		RuntimeMode:     task.RuntimeMode,
-		WorktreeLeaseID: leaseID,
-		WorktreePath:    worktreePath,
-		ScheduledTaskID: task.ID,
-	})
+	sess, createErr := s.createScheduledTaskSession(ctx, task, proj)
 	if createErr != nil {
-		if leaseID != "" {
-			_ = s.ReleaseWorktree(ctx, leaseID, true)
-		}
 		return "", "", createErr
 	}
 
@@ -395,7 +351,7 @@ func (s *Service) DecorateTurnItemAttribution(sessionID, turnID string, item *ag
 	if s == nil || item == nil || item.Kind != "user" {
 		return
 	}
-	if item.Phase != "steer" && s.normalizeSubagentWakeTurnItem(sessionID, turnID, item) {
+	if item.Phase != "steer" && (s.normalizeSubagentWakeTurnItem(sessionID, turnID, item) || normalizeWorktreeHandoffTurnItem(item) || normalizeSystemEventTurnItem(item)) {
 		return
 	}
 	if s.schedTasks == nil {
@@ -431,7 +387,7 @@ func (s *Service) DecorateTurnItemAttribution(sessionID, turnID string, item *ag
 
 // DecorateHydrateResultAttribution stamps persisted scheduled-task & fresh-context metadata onto hydrated user turns.
 func (s *Service) DecorateHydrateResultAttribution(res *agentproto.HydrateResult) {
-	if s == nil || s.schedTasks == nil || res == nil || len(res.Turns) == 0 {
+	if s == nil || res == nil || len(res.Turns) == 0 {
 		return
 	}
 	sessionID := strings.TrimSpace(res.Session.ID)
@@ -440,9 +396,6 @@ func (s *Service) DecorateHydrateResultAttribution(res *agentproto.HydrateResult
 	}
 	for ti := range res.Turns {
 		turn := &res.Turns[ti]
-		if turn.TurnID == "" {
-			continue
-		}
 		for ii := range turn.Items {
 			if turn.Items[ii].Kind == "user" && turn.Items[ii].Phase != "steer" {
 				s.DecorateTurnItemAttribution(sessionID, turn.TurnID, &turn.Items[ii])

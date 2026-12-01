@@ -427,6 +427,7 @@ func (d *Driver) logout(ctx context.Context) (agentproto.AntigravityStatus, erro
 	}
 	if acpDir := d.antigravityACPDataDir(); acpDir != "" {
 		_ = os.Remove(filepath.Join(acpDir, "acp_token.json"))
+		_ = os.Remove(filepath.Join(acpDir, "antigravity-oauth-token"))
 	}
 	return d.maybeBroadcastAntigravityStatus(ctx), nil
 }
@@ -455,7 +456,7 @@ func (d *Driver) invokeDisposableAntigravityLogout(ctx context.Context, authCfg 
 	}
 	defer os.RemoveAll(tmpCwd)
 
-	spec, cleanupTmp, err := d.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, tmpCwd, false)
+	spec, cleanupTmp, err := d.prepareAntigravityHelperSpawnSpec(exePath, baseEnv, authCfg, tmpCwd)
 	if err != nil {
 		release()
 		return
@@ -533,7 +534,7 @@ func (d *Driver) refreshModels(ctx context.Context) (agentproto.AntigravityStatu
 	}
 	defer os.RemoveAll(probeCwd)
 
-	spec, cleanupTmp, err := d.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, probeCwd, false)
+	spec, cleanupTmp, err := d.prepareAntigravityHelperSpawnSpec(exePath, baseEnv, authCfg, probeCwd)
 	if err != nil {
 		release()
 		d.agy.rt.mu.Lock()
@@ -584,6 +585,11 @@ func (d *Driver) refreshModels(ctx context.Context) (agentproto.AntigravityStatu
 	}
 
 	models, slash, probeSessID := d.discoverModelsOnDisposableClient(refreshCtx, client, probeCwd)
+	if client.SupportsQuota() && isAntigravitySubscriptionMethod(authCfg.Method) {
+		if lim, ok := d.probeAntigravityQuotaViaClient(refreshCtx, client, authCfg.Method, authRes.TierName(), true); ok {
+			d.recordCachedAntigravityQuota(lim)
+		}
+	}
 	runtimeVer := client.runtimeVersion
 	// Close the disposable ACP process BEFORE deleting its temporary session SQLite files, matching T3 Code.
 	_ = client.Close()

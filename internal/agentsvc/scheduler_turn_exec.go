@@ -173,6 +173,11 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 		}
 		effProfile = agentproto.NormalizeExecutionProfile(effProfile)
 	}
+	effProfile = preserveTaskDevice(sess, effProfile)
+	if plan.ProfileOverride != nil && sess.UserSelection.DeviceRequirements != nil {
+		override := effProfile.Clone()
+		plan.ProfileOverride = &override
+	}
 	return turnSetupPlanResult{
 		sess:                  sess,
 		proj:                  proj,

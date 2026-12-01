@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"image/color"
 	"image/png"
@@ -432,7 +434,10 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 	h, a, tt, proj, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	_ = h
+	gw := a.setTestAgentService(h.svc)
+	gw.Handle("agent.swarm.mode", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		return map[string]any{"ok": true}, nil
+	})
 	tt.SetSize(1280, 800)
 	a.motion = int(kit.MotionOff)
 

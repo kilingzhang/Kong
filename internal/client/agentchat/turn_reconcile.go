@@ -100,44 +100,16 @@ func ItemBackgroundRunning(it *RenderItem) bool {
 	if it.Kind == "subagent" {
 		return agentproto.IsSubagentActiveStatus(it.Status)
 	}
-	if it.Kind != "command" || !it.Background {
-		return false
-	}
-	if it.Completed {
-		return false
-	}
-	return it.Status == "" || it.Status == "running"
+	return it.Background && isRunningCommand(it)
 }
 
-// MarkBackgroundRunningTools flags still-running commands of turnID as background
-// once the model has moved on to a later step.
-func MarkBackgroundRunningTools(sv *SessionCore, turnID string) bool {
-	if sv == nil {
-		return false
-	}
-	changed := false
-	for _, it := range sv.Items {
-		if it == nil || it.Background || it.Kind != "command" || it.Completed {
-			continue
-		}
-		if it.Status != "" && it.Status != "running" {
-			continue
-		}
-		if turnID != "" && it.TurnID != "" && it.TurnID != turnID {
-			continue
-		}
-		it.Background = true
-		changed = true
-	}
-	return changed
-}
-
-// RecomputeBackgroundRunningTools rebuilds the Background flag from chronological
-// item order after hydration.
+// RecomputeBackgroundRunningTools rebuilds the Background flag and the index of
+// commands awaiting a model step from chronological item order after hydration.
 func RecomputeBackgroundRunningTools(sv *SessionCore) {
 	if sv == nil {
 		return
 	}
+	sv.pendingBackgroundCommands = pendingBackgroundCommands{}
 	seenModel := make(map[string]bool)
 	for i := len(sv.Items) - 1; i >= 0; i-- {
 		it := sv.Items[i]
@@ -148,8 +120,11 @@ func RecomputeBackgroundRunningTools(sv *SessionCore) {
 			seenModel[it.TurnID] = true
 			continue
 		}
-		if it.Kind == "command" && !it.Completed && (it.Status == "" || it.Status == "running") && seenModel[it.TurnID] {
-			it.Background = true
+		if isRunningCommand(it) {
+			if seenModel[it.TurnID] {
+				it.Background = true
+			}
+			sv.UpdatePendingBackgroundCommand(it)
 		}
 	}
 }
@@ -247,6 +222,7 @@ func FinalizeStaleTurnItemsWithBg(sv *SessionCore, sessionStatus string, preserv
 		if it.Status == "" || it.Status == "running" {
 			it.Status = itemStatus
 		}
+		sv.UpdatePendingBackgroundCommand(it)
 		if len(sv.DiagStaleTools) > 0 {
 			delete(sv.DiagStaleTools, it.ID)
 		}
@@ -372,6 +348,7 @@ func MergeCompletedTurnItem(sv *SessionCore, ev agentproto.SessionEvent, ti agen
 	}
 	mergeCompletedTurnAttachments(existing, ti)
 	ApplyPendingItemApproval(sv, existing)
+	sv.UpdatePendingBackgroundCommand(existing)
 }
 
 func mergeCompletedTurnToolMeta(existing *RenderItem, ti agentproto.TurnItem) {

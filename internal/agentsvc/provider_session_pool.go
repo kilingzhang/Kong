@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
@@ -21,6 +22,14 @@ type backgroundWakeupPendingSession interface {
 	HasPendingBackgroundWakeup() bool
 }
 
+type backgroundTaskStallSession interface {
+	BackgroundTaskStallState() (int64, *agentproto.SessionStallState)
+}
+
+type backgroundTaskExtendSession interface {
+	ExtendBackgroundTasks(now time.Time, dur time.Duration) bool
+}
+
 func providerSessionBackgroundState(ps ProviderSession) SessionBackgroundSnapshot {
 	if ps == nil {
 		return SessionBackgroundSnapshot{}
@@ -33,6 +42,11 @@ func providerSessionBackgroundState(ps ProviderSession) SessionBackgroundSnapsho
 	}
 	if wp, ok := ps.(backgroundWakeupPendingSession); ok && wp.HasPendingBackgroundWakeup() {
 		st.WakeupPending = true
+	}
+	if st.Count > 0 {
+		if ss, ok := ps.(backgroundTaskStallSession); ok {
+			st.StalledSinceMs, st.Stall = ss.BackgroundTaskStallState()
+		}
 	}
 	return st
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -394,7 +395,7 @@ func (w *Controller) buildRightPanelLauncherOptions(tx locales.Messages, rpID st
 		}
 	}
 
-	return []rpLauncherOption{
+	options := []rpLauncherOption{
 		{
 			kind:      RPKindBrowser,
 			label:     tx.RpSurfaceBrowser(),
@@ -473,7 +474,7 @@ func (w *Controller) buildRightPanelLauncherOptions(tx locales.Messages, rpID st
 			shortcut:       "S",
 			icon:           kit.RpSideChatIcon,
 			available:      sideAvail,
-			disabledReason: tx.RpDisabledSideChat(),
+			disabledReason: sideReason,
 			run:            func() { w.OpenRightPanelSurface(anchorID, RPKindSideChat, "") },
 		},
 		{
@@ -487,6 +488,24 @@ func (w *Controller) buildRightPanelLauncherOptions(tx locales.Messages, rpID st
 			run:            func() { w.OpenRightPanelSurface(anchorID, RPKindWire, wireSessID) },
 		},
 	}
+	if w.host.CanOpenInLocalHostShell(kit.LocalServerID) {
+		for _, act := range w.host.ExtEnabledSidebarActions() {
+			pluginID, actionID := act.PluginID, act.ActionID
+			shortcut := ""
+			if agentproto.IsArtideckPluginID(pluginID) && actionID == "home" {
+				shortcut = "A"
+			}
+			options = append(options, rpLauncherOption{
+				kind:      "ext:" + pluginID + ":" + actionID,
+				label:     act.Label,
+				shortcut:  shortcut,
+				icon:      act.Icon,
+				available: true,
+				run:       func() { w.OpenRightPanelExtensionAction(anchorID, pluginID, actionID) },
+			})
+		}
+	}
+	return options
 }
 
 func renderRightPanelKbdBadge(c *ui.Context, surf kit.AgentSurfaceSpec, tones kit.AgentTones, text string, enabled bool) {

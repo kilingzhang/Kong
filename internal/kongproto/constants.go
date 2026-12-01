@@ -60,6 +60,7 @@ const (
 	ErrCodeTimeout           = "timeout"
 	ErrCodeInternal          = "internal"
 	ErrCodeTranslationFailed = "translation_failed"
+	ErrCodeNoMatchingDevice  = "no_matching_device"
 )
 
 // PrincipalTier classifies post-admission business permissions into strictly two tiers.

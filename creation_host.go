@@ -781,6 +781,13 @@ func (h *companionHost) BeginPendingSideChatOp(parentSessionID string) (string, 
 	key := chat.AgentPendingOpKey(chat.AgentPendingSideChat, parentSessionID)
 	return key, h.a.chatCtrl().BeginAgentPendingOp(key, companionui.SideChatOpTimeout, "")
 }
+func (h *companionHost) BeginPendingAction(kind, sessionID string, timeout time.Duration) (string, bool) {
+	key := kind + ":" + sessionID
+	return key, h.a.chatCtrl().BeginAgentPendingOp(key, timeout, "")
+}
+func (h *companionHost) IsPendingAction(c *ui.Context, kind, sessionID string) bool {
+	return h.a.chatCtrl().AgentPendingOpActive(c, kind+":"+sessionID)
+}
 func (h *companionHost) FinishPendingOp(opKey string) { h.a.chatCtrl().FinishAgentPendingOp(opKey) }
 func (h *companionHost) PanePickerOverrides(blockID string) (model, effort, sandbox string) {
 	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {

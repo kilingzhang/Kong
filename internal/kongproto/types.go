@@ -305,6 +305,7 @@ type ServerStatus struct {
 	ControlLeases int               `json:"control_leases"`
 	Capabilities  *NodeCapabilities `json:"capabilities,omitempty"`
 	NodeCard      *NodeCard         `json:"node_card,omitempty"`
+	Proxy         *ProxyStatus      `json:"proxy,omitempty"`
 }
 
 type StateSnapshot struct {

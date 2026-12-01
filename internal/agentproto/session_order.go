@@ -56,6 +56,7 @@ func CloneSession(s Session) Session {
 	s.ProviderThreads = slices.Clone(s.ProviderThreads)
 	s.Schedulers = s.Schedulers.Clone()
 	s.ResourceProtection = s.ResourceProtection.Clone()
+	s.TurnStall = CloneSessionStallState(s.TurnStall)
 	if s.PendingHandoff != nil {
 		cp := *s.PendingHandoff
 		s.PendingHandoff = &cp
@@ -75,6 +76,10 @@ func CloneSession(s Session) Session {
 	if s.SettledAt != nil {
 		v := *s.SettledAt
 		s.SettledAt = &v
+	}
+	if s.LastSettledAt != nil {
+		v := *s.LastSettledAt
+		s.LastSettledAt = &v
 	}
 	if s.ArchivedAt != nil {
 		v := *s.ArchivedAt

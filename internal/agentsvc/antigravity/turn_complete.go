@@ -52,12 +52,21 @@ func (d *Driver) classifyAntigravityTurnOutcome(
 		res.turnStatus = "interrupted"
 		res.promptErr = context.Canceled
 	case res.inactivityTimedOut:
-		res.turnStatus = "failed"
-		res.sessionStatus = "error"
-		if _, customReason, ok := d.svc.ConsumeTimeoutReason(ts.sessionID, ts.turnID); ok && customReason != "" {
-			res.errMsg = customReason
+		// Check trajectory DB before failing: if agy already wrote a completed final reply
+		// without answering session/prompt, finalize as completed while still recycling the
+		// unresponsive process (#44294).
+		if inspectAntigravitySilentTurnFinishedFn(ts.dbPath, ts.preStepIdx) {
+			res.turnStatus = "completed"
+			res.sessionStatus = "idle"
+			res.promptErr = nil
 		} else {
-			res.errMsg = fmt.Sprintf("Antigravity turn timed out after %v of inactivity.", agyPromptInactivityTimeout)
+			res.turnStatus = "failed"
+			res.sessionStatus = "error"
+			if _, customReason, ok := d.svc.ConsumeTimeoutReason(ts.sessionID, ts.turnID); ok && customReason != "" {
+				res.errMsg = customReason
+			} else {
+				res.errMsg = fmt.Sprintf("Antigravity turn timed out after %v of inactivity.", agyPromptInactivityTimeout)
+			}
 		}
 	case promptRes.StopReason == "cancelled" || errors.Is(promptErr, context.Canceled):
 		res.turnStatus = "interrupted"
@@ -80,6 +89,18 @@ func (d *Driver) classifyAntigravityTurnOutcome(
 			if meta, ok := d.agy.rt.loadedSessions[ts.threadID]; ok && (meta.client == ts.client || meta.client == nil) {
 				delete(d.agy.rt.loadedSessions, ts.threadID)
 			}
+			d.agy.rt.mu.Unlock()
+		} else if isAntigravityHeldPromptRefusalError(promptErr) && ts.threadID != "" {
+			// agy refused this prompt because an earlier prompt is still held waiting on an
+			// unanswered permission or question (#42375). Keep Stop available so the user can
+			// issue session/cancel without killing the runtime process.
+			d.agy.rt.mu.Lock()
+			if d.agy.rt.loadedSessions == nil {
+				d.agy.rt.loadedSessions = make(map[string]agyLoadedSessionMeta)
+			}
+			meta := d.agy.rt.loadedSessions[ts.threadID]
+			meta.heldPromptSessionID = ts.sessionID
+			d.agy.rt.loadedSessions[ts.threadID] = meta
 			d.agy.rt.mu.Unlock()
 		}
 	default:
@@ -347,10 +368,13 @@ func (d *Driver) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPr
 		d.ensureAntigravityPendingWakeupWatcher(ts.sessionID)
 	}
 
+	execModel := ReadAntigravityExecutedModel(ts.dbPath)
 	d.svc.DiagEvent("antigravity", "turn.completed", map[string]any{
 		"session_id": ts.sessionID, "thread_id": ts.threadID, "turn_id": ts.turnID,
 		"status": turnStatus, "duration_ms": elapsedMs, "items": len(finalItems),
-		"out_of_turn": ts.isOutOfTurn, "detached_tools": len(detachedRefs), "error": redact.Line(errMsg),
+		"out_of_turn": ts.isOutOfTurn, "detached_tools": len(detachedRefs),
+		"executed_model": NormalizeAntigravityCatalogModelSlug(execModel),
+		"error": redact.Line(errMsg),
 	})
 
 	if superseded || out.restartInterrupted {
@@ -425,7 +449,7 @@ func (d *Driver) buildAntigravityPostTurnOutcome(ts *agyActiveTurnState, in agyO
 	}
 	tr := d.svc.TakeTurnTracking(ts.sessionID)
 	agyOutcome := d.svc.BuildTurnOutcome(ts.sessionID, ts.turnID, in.out.turnStatus, in.out.errMsg, in.elapsedMs, tr, in.sess)
-	if in.out.inactivityTimedOut {
+	if in.out.inactivityTimedOut && in.out.turnStatus != "completed" {
 		agyOutcome.IsTransientFault = true
 	}
 	if in.out.inspectedOutcome != nil {
@@ -481,6 +505,19 @@ func (d *Driver) dispatchAntigravityPostTurn(args antigravityPostTurnArgs) {
 		// (such as Goal transient-fault recovery or Failover) so the next turn starts cleanly
 		// without terminating unrelated sessions sharing the same ACP process.
 		d.recycleAntigravityClientIf(ts.client, ts.threadID)
+	} else if args.turnStatus == "completed" && ts.client != nil && ts.client.SupportsQuota() {
+		go func(c *agyACPClient) {
+			d.agy.rt.mu.Lock()
+			method := d.agy.auth.persisted.Method
+			acct := d.computeAntigravityAccountLocked()
+			d.agy.rt.mu.Unlock()
+			if !isAntigravitySubscriptionMethod(method) {
+				return
+			}
+			if lim, ok := d.probeAntigravityQuotaViaClient(context.Background(), c, method, acct.AccountLabel, false); ok {
+				d.recordCachedAntigravityQuota(lim)
+			}
+		}(ts.client)
 	}
 	if d.svc.NotifyCrossEngineSteerSettled(ts.sessionID) {
 		d.svc.InvalidatePromptSuggestion(ts.sessionID)

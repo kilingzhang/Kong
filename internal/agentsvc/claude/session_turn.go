@@ -461,6 +461,7 @@ func (s *Session) applyClaudeTurnSelectionAndPerm(ctx context.Context, proc *cla
 
 func (s *Session) resetClaudeTurnStateLocked(reqTurnIDHint string) (turnID, nativeID, promptUUID string, tails []*activeTaskTail, budget *protocol.AttachmentBudget) {
 	s.stopIdleTimerLocked()
+	s.stopBgWatchdogLocked()
 	s.stopRetryBudgetTimerLocked()
 	s.stopUnansweredTimerLocked()
 	s.clearPendingWakeupLocked()

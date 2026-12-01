@@ -51,4 +51,11 @@ func TestSubagentAndWorkflowHelpers(t *testing.T) {
 	if got := FormatSubagentDisplayTitle(agentproto.SubagentStateMeta{Role: "Reviewer"}, nil); got == "" {
 		t.Fatalf("expected non-empty display title")
 	}
+
+	if got := WorktreeHandoffNotificationLabel(tx, &RenderItem{Source: agentproto.TurnItemSourceWorktreeHandoff, Text: "feat/mcp"}); got != tx.WtHandoffContinuedBranchFmt("feat/mcp") {
+		t.Fatalf("unexpected branch handoff label %q", got)
+	}
+	if got := WorktreeHandoffNotificationLabel(tx, &RenderItem{Source: agentproto.TurnItemSourceWorktreeHandoff}); got != tx.WtHandoffContinued() {
+		t.Fatalf("unexpected default handoff label %q", got)
+	}
 }

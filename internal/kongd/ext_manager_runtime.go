@@ -56,7 +56,9 @@ func (m *ExtensionManager) extensionLocalServer() string {
 	return "local"
 }
 
-// materializeExtensionRuntimeLocked writes <StateDir>/bin shims, __kong_ext_open, and hosts.json.
+const extArtideckOpenHelperName = "__kong_artideck_open"
+
+// materializeExtensionRuntimeLocked writes CLI shims, runtime helpers, and hosts.json.
 func (m *ExtensionManager) materializeExtensionRuntimeLocked(id string, rec kongrpc.ExtensionRecord, mf kongrpc.ExtensionManifest) error {
 	dataDir := m.pluginDataDir(id)
 	for _, sub := range []string{"", "data", "cache", "server", "logs"} {
@@ -104,6 +106,13 @@ func (m *ExtensionManager) materializeExtensionRuntimeLocked(id string, rec kong
 		hookVersion := firstNonEmptyExt(rec.RuntimeVersion, rec.UpstreamVersion, mf.UpstreamVersion, "1.111.1")
 		hookScript := renderArtideckHookHelperScript(deliveryCommand[0], m.cfg.StateDir, m.extensionLocalServer(), hookVersion)
 		_ = atomicWriteFile(hookHelperPath, []byte(hookScript), 0755)
+		if isManagedArtideck(rec) {
+			openScript := fmt.Sprintf("#!/bin/sh\n%sartideck\nexec %s plugin artideck-open --state-dir %s --server %s \"$@\" >/dev/null 2>&1\n",
+				extShimMarkerPrefix, shellQuoteSingle(deliveryCommand[0]), shellQuoteSingle(m.cfg.StateDir), shellQuoteSingle(m.extensionLocalServer()))
+			if err := atomicWriteFile(filepath.Join(binDir, extArtideckOpenHelperName), []byte(openScript), 0755); err != nil {
+				return err
+			}
+		}
 	}
 
 	// Write <StateDir>/bin/<cmd> shims for CLI commands declared in manifest.
@@ -319,7 +328,9 @@ func (m *ExtensionManager) rebuildClaudeViewsLocked() error {
 
 // SetEnabled enables or disables an installed extension atomically.
 func (m *ExtensionManager) SetEnabled(ctx context.Context, id string, enabled bool) (kongrpc.ExtensionStatusInfo, error) {
-	m.nodeProbe.lifecycleMu.Lock()
+	if err := m.nodeProbe.lifecycleMu.LockContext(ctx); err != nil {
+		return kongrpc.ExtensionStatusInfo{}, err
+	}
 	defer m.nodeProbe.lifecycleMu.Unlock()
 	id = strings.TrimSpace(id)
 	m.mu.Lock()
@@ -367,6 +378,9 @@ func (m *ExtensionManager) SetEnabled(ctx context.Context, id string, enabled bo
 	m.index.Items[id] = rec
 	m.refreshActiveFlagLocked()
 	_ = m.rebuildClaudeViewsLocked()
+	if id == "artideck" {
+		m.refreshArtideckLANLocked()
+	}
 	if err := m.saveIndexLocked(); err != nil {
 		m.mu.Unlock()
 		return kongrpc.ExtensionStatusInfo{}, err
@@ -380,10 +394,18 @@ func (m *ExtensionManager) SetEnabled(ctx context.Context, id string, enabled bo
 
 // Configure updates global settings or project-level overrides for an installed extension.
 func (m *ExtensionManager) Configure(ctx context.Context, in kongrpc.PluginConfigureInput) (kongrpc.ExtensionStatusInfo, error) {
-	m.nodeProbe.lifecycleMu.Lock()
+	if err := m.nodeProbe.lifecycleMu.LockContext(ctx); err != nil {
+		return kongrpc.ExtensionStatusInfo{}, err
+	}
 	defer m.nodeProbe.lifecycleMu.Unlock()
+	if in.ArtideckLAN != nil {
+		return m.configureArtideckLAN(ctx, in)
+	}
 	id := strings.TrimSpace(in.ID)
 	_, nodeVer, nodeOK := m.ProbeNodeRuntime(ctx)
+	if err := ctx.Err(); err != nil {
+		return kongrpc.ExtensionStatusInfo{}, err
+	}
 
 	m.mu.Lock()
 	rec, ok := m.index.Items[id]
@@ -430,7 +452,9 @@ func (m *ExtensionManager) Configure(ctx context.Context, in kongrpc.PluginConfi
 // Uninstall performs the strict 5-step zero-residue teardown:
 // fence traffic -> unmount shims/skills/views -> stop Hub & watcher PGIDs -> wipe bundle (+ data on purge).
 func (m *ExtensionManager) Uninstall(ctx context.Context, in kongrpc.PluginUninstallInput) (kongrpc.PluginUninstallOutput, error) {
-	m.nodeProbe.lifecycleMu.Lock()
+	if err := m.nodeProbe.lifecycleMu.LockContext(ctx); err != nil {
+		return kongrpc.PluginUninstallOutput{}, err
+	}
 	defer m.nodeProbe.lifecycleMu.Unlock()
 	id := strings.TrimSpace(in.ID)
 	m.mu.Lock()
@@ -443,6 +467,9 @@ func (m *ExtensionManager) Uninstall(ctx context.Context, in kongrpc.PluginUnins
 	rec.Enabled = false
 	rec.State = kongrpc.ExtStateDeactivating
 	m.index.Items[id] = rec
+	if id == "artideck" {
+		m.refreshArtideckLANLocked()
+	}
 	m.refreshActiveFlagLocked()
 	m.removePluginShimsLocked(id, mf)
 	_ = m.rebuildClaudeViewsLocked()
@@ -499,14 +526,16 @@ func (m *ExtensionManager) ShutdownAll(ctx context.Context) {
 		return
 	}
 	m.extensionSocketTransport.CloseIdleConnections()
-	m.mu.RLock()
+	m.mu.Lock()
+	m.artideck.lan.closed = true
+	m.closeArtideckLANLocked()
 	ids := make([]string, 0, len(m.index.Items))
 	mfs := make(map[string]*kongrpc.ExtensionManifest, len(m.manifests))
 	for id := range m.index.Items {
 		ids = append(ids, id)
 		mfs[id] = m.manifests[id]
 	}
-	m.mu.RUnlock()
+	m.mu.Unlock()
 
 	for _, id := range ids {
 		_, _ = m.stopExtensionProcesses(ctx, id, mfs[id])

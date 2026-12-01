@@ -461,6 +461,7 @@ func (s *Controller) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p kit.Pal
 				te.Draft = prefs.CloneTheme(te.Original)
 				te.SyncColors()
 				s.host.RefreshMain()
+				s.host.InvalidateSettingsWindow()
 			})
 			ui.Box(c).Grow(1)
 			kit.SettingsButton(c, "theme-cancel", p, tx.ThemeEditorCancel()).MinHeight(btnMinH).OnClick(s.CloseThemeEditor)

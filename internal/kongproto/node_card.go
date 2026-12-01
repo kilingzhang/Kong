@@ -101,6 +101,8 @@ type NodeCard struct {
 	Platform     string              `json:"platform"`
 	TLSFP        string              `json:"tls_fp"`
 	MachineSlot  string              `json:"machine_slot,omitempty"`
+	Hardware     *DeviceHardware     `json:"hardware,omitempty"`
+	Labels       []string            `json:"labels,omitempty"`
 	Capabilities NodeCapabilities    `json:"capabilities"`
 	Channels     NodeChannelManifest `json:"channels"`
 	Presence     NodePresence        `json:"presence,omitempty"`
@@ -188,6 +190,11 @@ func (c NodeCard) Normalized() NodeCard {
 		out.TLSFP = strings.TrimSpace(out.TLSFP)
 	}
 	out.MachineSlot = strings.ToLower(strings.TrimSpace(out.MachineSlot))
+	out.Labels = NormalizeDeviceLabels(out.Labels)
+	if out.Hardware != nil {
+		hardware := *out.Hardware
+		out.Hardware = &hardware
+	}
 	if out.Capabilities.SupportsRemoteDesktop || out.Capabilities.RemoteDesktopEnabled {
 		out.Capabilities.SupportsRemoteDesktop = true
 		out.Capabilities.RemoteDesktopEnabled = true

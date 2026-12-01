@@ -12,6 +12,7 @@ import (
 	"kong/internal/client/gateway"
 	companionui "kong/internal/ui/chat/companion"
 	settingsui "kong/internal/ui/settings"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -125,7 +126,7 @@ func TestSideChatPaneRendersToolbar(t *testing.T) {
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Frame()
 
-	for _, label := range []string{"Side chat", "Parent thread", "Bring back", "Delete side chat", "Keep as branch"} {
+	for _, label := range []string{"Side chat", "Parent thread", "Bring back", "Delete side chat", a.msg().AgentSideChatPromote()} {
 		if !tt.HasText(label) {
 			t.Fatalf("missing side chat toolbar label %q", label)
 		}
@@ -161,14 +162,21 @@ func TestSideChatPaneRendersToolbar(t *testing.T) {
 		writeRender(t, dir, "side-chat-bring-back.png", tt)
 	}
 	if err := tt.Click(a.msg().AgentSideChatPromote()); err != nil {
-		t.Fatalf("click promote to branch: %v", err)
+		t.Fatalf("click promote to standalone thread: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText(a.msg().AgentSideChatBranch()) {
-		t.Fatal("promoting side chat inside Right Panel did not update badge to Branch")
+	promoted, ok := a.chatCtrl().AgentFindSession(side.ID)
+	if !ok || promoted.IsSideChat() || promoted.IsHiddenChild() || promoted.Lineage.ForkedFromID != parent.ID {
+		t.Fatalf("promoting side chat should detach into standalone session: ok=%v sess=%+v", ok, promoted)
+	}
+	if _, _, _, _, subInRP := a.wsCtrl().FindRightPanelSideChat(side.ID); subInRP != nil {
+		t.Fatal("promoted side chat should close its Right Panel tab")
+	}
+	if focused := wl.Blocks[wl.ActiveWindow().FocusedBlockID]; focused == nil || focused.SessionID != side.ID {
+		t.Fatalf("promoting side chat should open it in the main pane, got %+v", focused)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSideChatPromote()); ok {
-		t.Fatal("promote button should hide after side chat becomes a branch")
+		t.Fatal("promote button should disappear after side chat becomes a standalone thread")
 	}
 }
 
@@ -240,14 +248,6 @@ func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
 		{ID: "side-answer", TurnID: turnID, Kind: "assistant", Text: "Side answer", Completed: true, Status: "completed"},
 	}
 	tt := newTester(t, a)
-	tt.Frame()
-	requireButtonByAccessOrText(t, tt, a.msg().AgentTurnForkAction())
-
-	_, snap, err := h.svc.PromoteSideChat(side.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.chatCtrl().ApplyAgentIndex(snap)
 	tt.Frame()
 	fork := requireButtonByAccessOrText(t, tt, a.msg().AgentTurnForkAction())
 	tt.ClickAt(fork.X+fork.W/2, fork.Y+fork.H/2)
@@ -662,7 +662,7 @@ func TestSideChatToolbarFitsNarrowWindow(t *testing.T) {
 	tt := testpreview.NewTester(t, a.view, 1024, 740)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Frame()
-	for _, label := range []string{"Bring back", "Delete side chat", "Keep as branch"} {
+	for _, label := range []string{"Bring back", "Delete side chat", a.msg().AgentSideChatPromote()} {
 		if !tt.HasText(label) {
 			t.Fatalf("missing narrow toolbar label %q", label)
 		}
@@ -1456,5 +1456,157 @@ func TestDraftSideChatReuseEscDismissAndReopen(t *testing.T) {
 	}
 	if len(a.companion().SideChatsFor(parent.ID)) != 0 {
 		t.Fatal("reopening draft side chat must not create a real backend session")
+	}
+}
+
+func TestRightPanelTopBarAlignsWithSidebarAndChatHeader(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, snap, err := h.svc.AddProject("AlignTest", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Deployment latency"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	if id := a.companion().OpenSideChatPane(side.ID, parentBlock.ID); id == "" {
+		t.Fatal("side chat pane was not created")
+	}
+
+	tt := testpreview.NewTester(t, a.view, 1280, 740)
+	tx := a.msg()
+
+	checkAlignment := func(barH float32, label string) {
+		t.Helper()
+		tt.SetTitleBar(ui.TitleBar{Height: barH, Left: 74, Bottom: 32})
+		tt.Frame()
+
+		hideBtn, ok := tt.AccessByRole(ui.RoleButton, tx.HideSidebar())
+		if !ok {
+			t.Fatalf("[%s] missing sidebar toggle %q", label, tx.HideSidebar())
+		}
+		chatMenuBtn, ok := tt.AccessByRole(ui.RoleButton, tx.WorkspaceMenuTooltip())
+		if !ok {
+			t.Fatalf("[%s] missing center chat header menu button %q", label, tx.WorkspaceMenuTooltip())
+		}
+		rpTabBtn, ok := tt.AccessByRole(ui.RoleButton, side.Title)
+		if !ok {
+			t.Fatalf("[%s] missing Right Panel tab button %q", label, side.Title)
+		}
+		rpCloseBtn, ok := tt.AccessByRole(ui.RoleButton, tx.WorkspaceToggleChangesTooltip())
+		if !ok {
+			t.Fatalf("[%s] missing Right Panel close button %q", label, tx.WorkspaceToggleChangesTooltip())
+		}
+
+		centerY := func(r ui.Rect) float32 { return r.Y + r.H/2 }
+		expectedCY := barH / 2
+		for name, rect := range map[string]ui.Rect{
+			"sidebarToggle": hideBtn.Bounds,
+			"chatMenuBtn":   chatMenuBtn.Bounds,
+			"rpTabBtn":      rpTabBtn.Bounds,
+			"rpCloseBtn":    rpCloseBtn.Bounds,
+		} {
+			cy := centerY(rect)
+			if math.Abs(float64(cy-expectedCY)) > 1.0 {
+				t.Fatalf("[%s] %s centerY=%.2f, want %.2f (bounds=%+v)", label, name, cy, expectedCY, rect)
+			}
+		}
+		if math.Abs(float64(rpCloseBtn.Bounds.Y-chatMenuBtn.Bounds.Y)) > 0.5 {
+			t.Fatalf("[%s] Right Panel action Y=%.2f != center chat action Y=%.2f (rp=%+v chat=%+v)",
+				label, rpCloseBtn.Bounds.Y, chatMenuBtn.Bounds.Y, rpCloseBtn.Bounds, chatMenuBtn.Bounds)
+		}
+	}
+
+	checkAlignment(defaultTitleBarHeight, "bar36")
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "right-panel-topbar-alignment.png", tt)
+	}
+	checkAlignment(44, "bar44")
+
+	a.prefs.Interface.HeaderBehavior = "Show on hover"
+	checkAlignment(defaultTitleBarHeight, "hover-header-bar36")
+}
+
+func TestPromoteSideChatMovesToMainPaneAndSidebar(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, snap, err := h.svc.AddProject("PromoteTest", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Promoted side thread"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	if id := a.companion().OpenSideChatPane(side.ID, parentBlock.ID); id == "" {
+		t.Fatal("side chat pane was not created")
+	}
+	sideView := a.chatCtrl().State.EnsureSessionView(side.ID)
+	sideView.Hydration.Hydrated = true
+	sideView.Items = []*chat.AgentRenderItem{
+		{ID: "u1", TurnID: "turn-1", Kind: "user", Text: "Quick question", Completed: true},
+		{ID: "a1", TurnID: "turn-1", Kind: "assistant", Text: "Quick answer", Completed: true, Status: "completed"},
+	}
+
+	tt := testpreview.NewTester(t, a.view, 1280, 740)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+
+	promoteBtn := requireButtonByAccessOrText(t, tt, a.msg().AgentSideChatPromote())
+	tt.ClickAt(promoteBtn.X+promoteBtn.W/2, promoteBtn.Y+promoteBtn.H/2)
+	tt.Frame()
+
+	promoted, ok := a.chatCtrl().AgentFindSession(side.ID)
+	if !ok || promoted.IsSideChat() || promoted.IsHiddenChild() ||
+		promoted.Lineage.Kind != agentproto.LineageKindRoot ||
+		promoted.Lineage.ParentSessionID != "" ||
+		promoted.Lineage.ForkedFromID != parent.ID {
+		t.Fatalf("expected side chat to be promoted in place to standalone session, got ok=%v sess=%+v", ok, promoted)
+	}
+	if _, _, _, _, subInRP := a.wsCtrl().FindRightPanelSideChat(side.ID); subInRP != nil {
+		t.Fatal("promoted side chat should be removed from Right Panel")
+	}
+	focused := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
+	if focused == nil || focused.SessionID != side.ID {
+		t.Fatalf("expected active main pane to switch to promoted session %q, got %+v", side.ID, focused)
+	}
+	requireButtonByAccessOrText(t, tt, a.msg().AgentForkedFrom()+" "+parent.Title)
+	if !tt.HasText(side.Title) {
+		t.Fatalf("expected promoted session title %q to appear in UI/sidebar", side.Title)
 	}
 }

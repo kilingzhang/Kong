@@ -14,6 +14,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/netproxy"
 )
 
 type pendingPerformEntry struct {
@@ -46,6 +47,7 @@ func (s *Server) statusLocked(caller *kongproto.Principal) kongproto.ServerStatu
 	viewers, leases := s.remoteHost.Busy()
 	card := s.currentNodeCardLocked()
 	caps := card.Capabilities
+	proxySt := netproxy.EffectiveStatus()
 	return kongproto.ServerStatus{
 		APIRevision:     kongproto.CurrentAPIRevision,
 		HostID:          s.hostID,
@@ -77,6 +79,7 @@ func (s *Server) statusLocked(caller *kongproto.Principal) kongproto.ServerStatu
 		ControlLeases: leases,
 		Capabilities:  &caps,
 		NodeCard:      &card,
+		Proxy:         &proxySt,
 	}
 }
 
@@ -136,62 +139,6 @@ func (s *Server) broadcastAllLocked(evType string, payload any) {
 			raw, _ = json.Marshal(payload)
 		}
 		cl.ActiveConn.enqueueEvent(evType, raw)
-	}
-}
-
-func (s *Server) broadcastAgentIndexLocked(wireSnap agentproto.IndexSnapshot) {
-	var delta agentproto.IndexDelta
-	hasDelta := false
-	if s.agentSubState.hasLastWireIndex {
-		if wireSnap.Revision > 0 && wireSnap.Revision < s.agentSubState.lastWireMaxRev {
-			return
-		}
-		var changed bool
-		delta, changed = agentproto.ComputeIndexDelta(s.agentSubState.lastWireIndex, wireSnap)
-		if !changed {
-			if wireSnap.Revision > s.agentSubState.lastWireMaxRev {
-				s.agentSubState.lastWireMaxRev = wireSnap.Revision
-			}
-			s.agentSubState.deltaRing.advanceNoOp(wireSnap.Revision)
-			return
-		}
-		if wireSnap.Revision <= s.agentSubState.lastWireMaxRev {
-			s.agentSubState.deltaRing.reset(0)
-			hasDelta = false
-		} else {
-			if s.agentSubState.lastWireMaxRev > delta.BaseRevision {
-				delta.BaseMaxRevision = s.agentSubState.lastWireMaxRev
-			}
-			hasDelta = true
-			s.agentSubState.deltaRing.record(delta)
-		}
-	} else {
-		s.agentSubState.deltaRing.reset(wireSnap.Revision)
-	}
-	s.agentSubState.lastWireIndex = wireSnap
-	if wireSnap.Revision >= s.agentSubState.lastWireMaxRev {
-		s.agentSubState.lastWireMaxRev = wireSnap.Revision
-	}
-	s.agentSubState.hasLastWireIndex = true
-
-	var rawDelta json.RawMessage
-	var rawSnap json.RawMessage
-	for _, cl := range s.clients {
-		cc := cl.ActiveConn
-		if cc == nil {
-			continue
-		}
-		if hasDelta && cc.supportsFeature(kongproto.FeatureAgentIndexDelta) {
-			if rawDelta == nil {
-				rawDelta, _ = json.Marshal(delta)
-			}
-			cc.enqueueEvent("agent_index_delta", rawDelta)
-			continue
-		}
-		if rawSnap == nil {
-			rawSnap, _ = json.Marshal(wireSnap)
-		}
-		cc.enqueueEvent("agent_index_changed", rawSnap)
 	}
 }
 
@@ -296,8 +243,13 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 			extSnap.Catalog = kongrpc.BuiltInExtensionCatalog()
 		}
 	}
-	agentIndex := s.agent.Index()
 	omitArch := in.OmitArchived || isMeshPeer
+	var agentIndex agentproto.IndexSnapshot
+	if omitArch {
+		agentIndex = s.agent.ActiveIndex()
+	} else {
+		agentIndex = s.agent.Index()
+	}
 	var indexUnchanged bool
 	var indexDeltas []agentproto.IndexDelta
 	if in.KnownIndexRevision > 0 &&
@@ -313,9 +265,6 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 			indexDeltas = deltas
 			agentIndex = agentproto.IndexSnapshot{}
 		}
-	}
-	if !indexUnchanged && len(indexDeltas) == 0 && omitArch {
-		agentIndex.ArchivedSessions = nil
 	}
 	var drafts map[string]agentproto.ComposerDraft
 	var meshProf *kongproto.MeshProfile
@@ -464,6 +413,20 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongprot
 		return s.handleClientReply(cc, payload)
 	}
 
+	// Check custom Go methods registered via Server.RegisterMethod before
+	// legacy prefix routers so modular handlers (e.g. agent.session.*_proposal)
+	// are never shadowed by prefix catch-alls.
+	s.mu.Lock()
+	goEntry, hasGo := s.goMethods[method]
+	s.mu.Unlock()
+	if hasGo {
+		res, apiErr := goEntry.handler(ctx, p, payload)
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		return marshalResp(res)
+	}
+
 	if strings.HasPrefix(method, "agent.") {
 		return s.dispatchAgentMethod(ctx, cc, method, payload)
 	}
@@ -478,18 +441,6 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongprot
 	}
 	if strings.HasPrefix(method, "creation.") {
 		return s.dispatchCreationMethod(ctx, p, method, payload)
-	}
-
-	// Check custom Go methods registered via Server.RegisterMethod.
-	s.mu.Lock()
-	goEntry, hasGo := s.goMethods[method]
-	s.mu.Unlock()
-	if hasGo {
-		res, apiErr := goEntry.handler(ctx, p, payload)
-		if apiErr != nil {
-			return nil, apiErr
-		}
-		return marshalResp(res)
 	}
 
 	return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))

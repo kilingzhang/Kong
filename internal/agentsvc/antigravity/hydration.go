@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
@@ -30,9 +31,10 @@ func (d *Driver) interruptAntigravityTurn(ctx context.Context, sess agentproto.S
 		d.agy.rt.loadedSessions = make(map[string]agyLoadedSessionMeta)
 	}
 	meta := d.agy.rt.loadedSessions[threadID]
-	hadPendingWakeup := meta.pendingWakeupSessionID != ""
+	hadPendingWakeup := meta.pendingWakeupSessionID != "" || meta.heldPromptSessionID != ""
 	meta.suppressOutOfTurnUntil = time.Now().Add(3 * time.Second)
 	meta.clearPendingWakeup()
+	meta.heldPromptSessionID = ""
 	d.agy.rt.loadedSessions[threadID] = meta
 	d.agy.rt.mu.Unlock()
 
@@ -63,6 +65,9 @@ func (d *Driver) interruptAntigravityTurn(ctx context.Context, sess agentproto.S
 }
 
 func (d *Driver) steerAntigravityTurn(ctx context.Context, sess agentproto.Session, opts agentproto.StartTurnOptions) (agentproto.Session, string, bool, error) {
+	if d.svc.PendingCountForSession(sess.ID) > 0 {
+		return agentproto.Session{}, "", false, errors.New("cannot steer while waiting for a permission or question answer; answer it or stop the turn first")
+	}
 	d.svc.ResetSchedulerLoopCount(sess.ID)
 	threadID := sess.ActiveNativeThreadID()
 	d.agy.rt.mu.Lock()

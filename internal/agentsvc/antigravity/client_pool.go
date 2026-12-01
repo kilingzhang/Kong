@@ -239,7 +239,11 @@ func (d *Driver) spawnAntigravityClientForSlot(ctx context.Context, authCfg pers
 		}
 	}
 
-	spec, cleanupTmp, err := d.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, wantDir, skipPerms)
+	slotName := "antigravity-acp"
+	if !skipPerms {
+		slotName = "antigravity-acp-restricted"
+	}
+	spec, cleanupTmp, err := d.prepareAntigravitySpawnSpecWithSlot(exePath, baseEnv, authCfg, wantDir, skipPerms, slotName)
 	if err != nil {
 		release()
 		return nil, err

@@ -50,6 +50,28 @@ func (d *Driver) setCachedModels(models []agentproto.ModelOption) {
 	}
 }
 
+func (d *Driver) defaultReasoningEffortForModel(modelID string) string {
+	target := strings.TrimSpace(modelID)
+	if target == "" {
+		return ""
+	}
+	if d.svc != nil {
+		models, _, _, _ := d.svc.CachedCodexCatalogSnapshot()
+		if len(models) > 0 {
+			if m, ok := agentproto.FindModelOption(models, target); ok {
+				return strings.TrimSpace(m.DefaultReasoningEffort)
+			}
+		}
+	}
+	d.mu.RLock()
+	cached := agentproto.CloneModelOptions(d.catalog.cachedModels)
+	d.mu.RUnlock()
+	if m, ok := agentproto.FindModelOption(cached, target); ok {
+		return strings.TrimSpace(m.DefaultReasoningEffort)
+	}
+	return ""
+}
+
 func (d *Driver) agentModelSupportsFast(ctx context.Context, proc *appserver.Process, modelID string) bool {
 	if d.svc != nil {
 		models, _, _, _ := d.svc.CachedCodexCatalogSnapshot()

@@ -242,9 +242,11 @@ func (m *ExtensionManager) prepareArtideckPair(ctx context.Context, mf kongrpc.E
 		return mf, release.Version, true, nil
 	}
 
+	m.setArtideckUpdateProgress("downloading_runtime", release.Version)
 	if err := m.stageArtideckRuntime(ctx, *release, req); err != nil {
 		return mf, "", false, err
 	}
+	m.setArtideckUpdateProgress("verifying", release.Version)
 	if err := m.verifyArtideckPair(ctx, bundleDir, nodeBin, release.Version); err != nil {
 		return mf, "", false, err
 	}
@@ -419,7 +421,7 @@ func (m *ExtensionManager) verifyArtideckPair(ctx context.Context, bundleDir, no
 		_, _ = run(stopCtx, "stop", "stop")
 	}()
 	const artifact = "document/kong-update-check"
-	docPath := filepath.Join(tempRoot, ".ryugi", "artifacts", "document", "kong-update-check", "doc.xml")
+	docPath := filepath.Join(tempRoot, ".artideck", "artifacts", "document", "kong-update-check", "doc.xml")
 	if err := os.MkdirAll(filepath.Dir(docPath), 0700); err != nil {
 		return err
 	}

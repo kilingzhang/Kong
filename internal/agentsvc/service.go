@@ -37,6 +37,7 @@ const (
 //
 //archlint:allow ARCH-STATE public service dependency-injection configuration
 type Options struct {
+	SelectTaskDevice    func(context.Context, kongproto.DeviceRequirements, string) (string, error)
 	CreationModeEnabled func() bool
 
 	StateDir      string
@@ -46,9 +47,12 @@ type Options struct {
 	// ServerSocketPath and ServerEndpoint let managed children reach the
 	// server instance that spawned them, even when it was started by hand
 	// with an isolated state directory instead of inheriting KONG_SERVER*.
-	ServerSocketPath                string
-	ServerEndpoint                  string
-	OnIndexChanged                  func(agentproto.IndexSnapshot)
+	ServerSocketPath string
+	ServerEndpoint   string
+	OnIndexChanged   func(agentproto.IndexSnapshot)
+	// OnSessionIndexChanged handles a committed update to one active session.
+	// Return false to request a full index, for example after a revision gap.
+	OnSessionIndexChanged           func(agentproto.Session, uint64) bool
 	OnSessionArchived               func(sessionID string)
 	OnSessionEvent                  func(agentproto.SessionEvent)
 	OnTitleEvent                    func(agentproto.TitleEvent)
@@ -118,6 +122,7 @@ type pendingTurnStart struct {
 // Service manages Codex projects, sessions, lazy shared app-server lifecycle,
 // and real-time streamed turn events for kongd.
 type Service struct {
+	selectTaskDevice    func(context.Context, kongproto.DeviceRequirements, string) (string, error)
 	creationModeEnabled func() bool
 
 	db                 *kongdb.DB
@@ -194,6 +199,7 @@ func New(opts Options) (*Service, error) {
 	}
 	configuredVer := strings.TrimSpace(opts.ServerVersion)
 	svc := &Service{
+		selectTaskDevice:    opts.SelectTaskDevice,
 		creationModeEnabled: opts.CreationModeEnabled,
 
 		db:                 db,
@@ -218,6 +224,7 @@ func New(opts Options) (*Service, error) {
 		profiles:           NewProfileRegistry(store.Profiles()...),
 		callbacks: serviceEventCallbacks{
 			onIndexChanged:          opts.OnIndexChanged,
+			onSessionIndexChanged:   opts.OnSessionIndexChanged,
 			onSessionArchived:       opts.OnSessionArchived,
 			onSessionEvent:          opts.OnSessionEvent,
 			onTitleEvent:            opts.OnTitleEvent,
@@ -337,9 +344,14 @@ func New(opts Options) (*Service, error) {
 	return svc, nil
 }
 
-// Index returns the current active project and session snapshot.
+// Index returns the current projects and sessions, including archived sessions.
 func (s *Service) Index() agentproto.IndexSnapshot {
 	return s.withPendingCounts(s.store.Snapshot())
+}
+
+// ActiveIndex excludes archived sessions without building the archive list.
+func (s *Service) ActiveIndex() agentproto.IndexSnapshot {
+	return s.withPendingCounts(s.store.snapshotActive())
 }
 
 // AddProject registers a workspace directory in the local project index.
@@ -456,12 +468,21 @@ func (s *Service) CreateSessionWithSandbox(projectID, title, model, effort, runt
 
 // CreateSessionWithOptions creates a new idle session with explicit role & runtime options.
 func (s *Service) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	return s.CreateSessionWithContext(context.Background(), opts)
+}
+
+func (s *Service) CreateSessionWithContext(ctx context.Context, opts agentproto.CreateSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	proj, _ := s.store.FindProject(opts.ProjectID)
 	lineage := agentproto.SessionLineage{Role: strings.TrimSpace(opts.Role)}
 	if opts.Lineage != nil && opts.Lineage.Role != "" {
 		lineage = *opts.Lineage
 	}
 	if err := s.CheckCreationPolicy(agentproto.Session{Lineage: lineage}, proj); err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
+	var err error
+	opts, err = s.selectSessionDevice(ctx, opts, proj)
+	if err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	sess, snap, err := s.store.CreateSessionWithOptions(opts)

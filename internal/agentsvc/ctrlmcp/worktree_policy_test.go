@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"strings"
 	"testing"
 )
 
@@ -46,11 +47,19 @@ func TestControlMCPWorktreeExposurePolicy(t *testing.T) {
 	}
 	tools := gw.VisibleTools(localGit)
 	names := map[string]bool{}
+	var handoffDesc agentproto.ToolDescriptor
 	for _, td := range tools {
 		names[td.Name] = true
+		if td.Name == ToolWorktreeHandoff {
+			handoffDesc = td
+		}
 	}
 	if !names[ToolWorktreeStatus] || !names[ToolWorktreeHandoff] {
 		t.Fatalf("expected worktree_status and worktree_handoff, got %+v", tools)
+	}
+	if !strings.Contains(handoffDesc.Description, "Leave continuation_prompt empty") ||
+		!strings.Contains(string(handoffDesc.InputSchema), "Leave empty when the user only asked to create or switch to a worktree") {
+		t.Fatalf("expected handoff schema/description to guard continuation_prompt, got desc=%q schema=%s", handoffDesc.Description, string(handoffDesc.InputSchema))
 	}
 
 	// 4. Verify CallTool succeeds for ordinary local Git session (does NOT return capability_denied!).

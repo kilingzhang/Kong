@@ -9,7 +9,6 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/kongproto"
-	"os"
 	"runtime"
 	"strings"
 )
@@ -36,6 +35,14 @@ func (s *Server) registerSessionCapabilityHandlers() {
 	_ = gw.SetToolHandler(ctrlmcp.ToolSessionList, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := svc.HandleSessionListMCP(ctx, caller.SessionID, args)
 		return res, mapSessionCapErr(ctrlmcp.ToolSessionList, err)
+	})
+
+	_ = gw.SetToolHandler(ctrlmcp.ToolSessionRead, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		res, err := svc.HandleSessionReadMCP(ctx, caller.SessionID, args)
+		if err != nil {
+			return nil, mapSessionCapErr(ctrlmcp.ToolSessionRead, err)
+		}
+		return s.attachUsageLimitsIfRequested(ctx, args, res), nil
 	})
 
 	_ = gw.SetToolHandler(ctrlmcp.ToolSessionSearch, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
@@ -80,42 +87,56 @@ func (s *Server) registerSessionCapabilityHandlers() {
 }
 
 type sessionTargetInfo struct {
-	ServerID          string `json:"server_id"`
-	Label             string `json:"label"`
-	Local             bool   `json:"local"`
-	Online            bool   `json:"online"`
-	OS                string `json:"os,omitempty"`
-	Arch              string `json:"arch,omitempty"`
-	ActiveTurns       int    `json:"active_turns"`
-	ProjectAccessible *bool  `json:"project_accessible,omitempty"`
+	ServerID             string                    `json:"server_id"`
+	Label                string                    `json:"label"`
+	Local                bool                      `json:"local"`
+	Online               bool                      `json:"online"`
+	OS                   string                    `json:"os,omitempty"`
+	Arch                 string                    `json:"arch,omitempty"`
+	Hardware             *kongproto.DeviceHardware `json:"hardware,omitempty"`
+	Labels               []string                  `json:"labels,omitempty"`
+	ActiveTurns          int                       `json:"active_turns"`
+	AvailableMemoryBytes uint64                    `json:"available_memory_bytes,omitempty"`
+	FreeDiskBytes        uint64                    `json:"free_disk_bytes,omitempty"`
+	ProjectAccessible    *bool                     `json:"project_accessible,omitempty"`
 }
 
 func (s *Server) handleSessionTargetsCapability(projectRoot string) (json.RawMessage, error) {
 	s.mu.Lock()
 	hostID := s.hostID
 	hostLabel := s.currentHostLabelLocked()
+	localCard := s.currentNodeCardLocked()
 	s.mu.Unlock()
 
-	activeTurns := 0
-	if s.agent != nil {
-		activeTurns = s.agent.ActiveTurnCount()
-	}
+	resources := s.localDeviceResources(projectRoot)
 	var accessible *bool
 	if projectRoot != "" {
-		info, err := os.Stat(projectRoot)
-		ok := err == nil && info.IsDir()
+		ok := resources.WorkspaceAvailable
 		accessible = &ok
 	}
 
+	localOS := runtime.GOOS
+	localArch := runtime.GOARCH
+	if localCard.Capabilities.OS != "" {
+		localOS = localCard.Capabilities.OS
+	}
+	if localCard.Capabilities.Arch != "" {
+		localArch = localCard.Capabilities.Arch
+	}
+
 	targets := []sessionTargetInfo{{
-		ServerID:          hostID,
-		Label:             hostLabel,
-		Local:             true,
-		Online:            true,
-		OS:                runtime.GOOS,
-		Arch:              runtime.GOARCH,
-		ActiveTurns:       activeTurns,
-		ProjectAccessible: accessible,
+		ServerID:             hostID,
+		Label:                hostLabel,
+		Local:                true,
+		Online:               true,
+		OS:                   localOS,
+		Arch:                 localArch,
+		Hardware:             localCard.Hardware,
+		Labels:               localCard.Labels,
+		ActiveTurns:          resources.ActiveTurns,
+		AvailableMemoryBytes: resources.AvailableMemoryBytes,
+		FreeDiskBytes:        resources.FreeDiskBytes,
+		ProjectAccessible:    accessible,
 	}}
 
 	if s.transports.peerHub != nil {
@@ -127,18 +148,51 @@ func (s *Server) handleSessionTargetsCapability(projectRoot string) (json.RawMes
 			if peerID == "" || peerID == targets[0].ServerID || peer.IsLocalMachine {
 				continue
 			}
-			targets = append(targets, sessionTargetInfo{
+			info := sessionTargetInfo{
 				ServerID: peerID,
 				Label:    peer.Label,
 				Local:    false,
 				Online:   peer.Online,
-			})
+			}
+			if peer.NodeCard != nil {
+				info.OS = peer.NodeCard.Capabilities.OS
+				info.Arch = peer.NodeCard.Capabilities.Arch
+				info.Hardware = peer.NodeCard.Hardware
+				info.Labels = peer.NodeCard.Labels
+			} else if peer.Capabilities != nil {
+				info.OS = peer.Capabilities.OS
+				info.Arch = peer.Capabilities.Arch
+			}
+			targets = append(targets, info)
 		}
 	}
 
 	return json.Marshal(map[string]any{
 		"targets": targets,
 	})
+}
+
+func (s *Server) attachUsageLimitsIfRequested(ctx context.Context, rawArgs, rawResp json.RawMessage) json.RawMessage {
+	if s.usage == nil || len(rawArgs) == 0 || len(rawResp) == 0 {
+		return rawResp
+	}
+	var in struct {
+		View          string `json:"view"`
+		IncludeLimits bool   `json:"include_limits"`
+	}
+	if json.Unmarshal(rawArgs, &in) != nil || !in.IncludeLimits || !strings.EqualFold(strings.TrimSpace(in.View), "summary") {
+		return rawResp
+	}
+	var payload map[string]any
+	if json.Unmarshal(rawResp, &payload) != nil || payload == nil {
+		return rawResp
+	}
+	payload["account_limits"] = s.usage.Limits(ctx, false)
+	enriched, err := json.Marshal(payload)
+	if err != nil {
+		return rawResp
+	}
+	return enriched
 }
 
 func (s *Server) registerSessionProposalRPCs() {

@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/locales"
 )
 
 func firstPositiveInt64(vals ...int64) int64 {
@@ -16,7 +17,70 @@ func firstPositiveInt64(vals ...int64) int64 {
 	return 0
 }
 
-// RenderNotificationRow draws a system-initiated wake notification (such as subagent completion).
+// WorktreeHandoffNotificationLabel returns the localized display text for a worktree handoff notification.
+func WorktreeHandoffNotificationLabel(tx locales.Messages, it *RenderItem) string {
+	branch := ""
+	if it != nil {
+		branch = strings.TrimSpace(it.Text)
+	}
+	if branch != "" {
+		return tx.WtHandoffContinuedBranchFmt(branch)
+	}
+	return tx.WtHandoffContinued()
+}
+
+// SystemEventNotificationLabel returns the localized display headline and tooltip for a system notification item.
+func SystemEventNotificationLabel(tx locales.Messages, it *RenderItem) (label, badge, tooltip string) {
+	if it == nil {
+		return "", "", ""
+	}
+	title := strings.TrimSpace(it.Text)
+	detail := strings.TrimSpace(it.Cwd)
+	status := strings.ToLower(strings.TrimSpace(it.Status))
+	switch it.Source {
+	case agentproto.TurnItemSourceWorktreeHandoff:
+		return WorktreeHandoffNotificationLabel(tx, it), "", detail
+	case agentproto.TurnItemSourceSessionWake:
+		subject := firstNonEmptyString(title, strings.TrimSpace(it.Query))
+		if status == agentproto.SubagentStatusFailed {
+			return tx.SysNotifSessionWakeFailedFmt(subject), "", detail
+		}
+		return tx.SysNotifSessionWakeDoneFmt(subject), "", detail
+	case agentproto.TurnItemSourceSessionHandoff:
+		subject := firstNonEmptyString(detail, title, strings.TrimSpace(it.Query))
+		return tx.SysNotifSessionHandoffFmt(subject), "", title
+	case agentproto.TurnItemSourceSessionMessage:
+		subject := firstNonEmptyString(title, detail, strings.TrimSpace(it.Query))
+		return tx.SysNotifSessionMessageFmt(subject), "", ""
+	case agentproto.TurnItemSourceExtensionEvent:
+		src := firstNonEmptyString(detail, "Extension")
+		if title != "" {
+			return tx.SysNotifExtensionEventFmt(src) + " · " + title, "", detail
+		}
+		return tx.SysNotifExtensionEventFmt(src), "", detail
+	case agentproto.TurnItemSourceSchedulerRelay:
+		switch strings.ToLower(detail) {
+		case "swarm":
+			if title != "" {
+				return tx.SysNotifSchedulerSwarm() + " · " + title, "", ""
+			}
+			return tx.SysNotifSchedulerSwarm(), "", ""
+		case "orchestrator":
+			if title != "" {
+				return tx.SysNotifSchedulerPlan() + " · " + title, "", ""
+			}
+			return tx.SysNotifSchedulerPlan(), "", ""
+		case "goal":
+			return tx.SysNotifSchedulerGoal(), "", title
+		}
+	}
+	if title == "" {
+		return SubagentStatusLabel(tx, firstNonEmptyString(status, agentproto.SubagentStatusCompleted)), "", detail
+	}
+	return title, detail, detail
+}
+
+// RenderNotificationRow draws a system-initiated wake or event notification in the timeline.
 func (ctrl *Controller) RenderNotificationRow(c *ui.Context, args NotificationRowArgs) {
 	if ctrl == nil || args.Item == nil {
 		return
@@ -27,23 +91,84 @@ func (ctrl *Controller) RenderNotificationRow(c *ui.Context, args NotificationRo
 		return
 	}
 	status := firstNonEmptyString(it.Status, agentproto.SubagentStatusCompleted)
-	label := strings.TrimSpace(it.Text)
-	if label == "" {
-		label = SubagentStatusLabel(tx, status)
-	}
+	label, badge, tooltip := SystemEventNotificationLabel(tx, it)
+	bodyText := strings.TrimSpace(it.Output)
+	linkedSessionID := strings.TrimSpace(it.Query)
+	canOpenSession := linkedSessionID != "" && args.OnOpenSession != nil
+	hasBody := bodyText != ""
+
 	tsMs := firstPositiveInt64(it.CompletedAtMs, it.StartedAtMs, it.SentAtMs)
-	timeLabel := ctrl.host.FormatSentTime(tsMs, c.Now())
+	timeLabel := ""
+	if ctrl.host != nil {
+		timeLabel = ctrl.host.FormatSentTime(tsMs, c.Now())
+	}
+	docFont12 := float32(12)
+	docFont11 := float32(11)
+	if ctrl.host != nil {
+		docFont12 = ctrl.host.ScaledDocFont(12)
+		docFont11 = ctrl.host.ScaledDocFont(11)
+	}
 	key := firstNonEmptyString(it.ItemKey, "notif")
-	row := ui.Row(c.Key("generic-notif-"+key)).FillWidth().MinWidth(0).
-		Radius(8).Padding(6, 10).Gap(8).AlignItems(ui.Center).
+	expanded := hasBody && ctrl.notifExpanded != nil && ctrl.notifExpanded[key]
+
+	col := ui.Column(c.Key("generic-notif-"+key)).FillWidth().MinWidth(0).
+		Radius(8).Padding(6, 10).Gap(6).
 		Background(tones.CardBg.Alpha(0.45)).Border(0.5, tones.CardBorder)
-	row.Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, status)).Shrink(0)
-		ui.Text(c, label).FontSize(ctrl.host.ScaledDocFont(12)).TextColor(tones.Secondary).
-			SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-		if timeLabel != "" {
-			ui.Text(c, timeLabel).FontSize(ctrl.host.ScaledDocFont(11)).FontFeatures("tnum").
-				TextColor(tones.Tertiary).SingleLine().Shrink(0)
+	if tooltip != "" {
+		col.Tooltip(tooltip)
+	}
+	col.Children(func() {
+		ui.Row(c.Key("generic-notif-hdr-"+key)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, status)).Shrink(0)
+			ui.Text(c, label).FontSize(docFont12).TextColor(tones.Secondary).
+				SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+			if badge != "" {
+				ui.Box(c).Padding(1, 6).Radius(99).Background(p.Hover).Shrink(0).Children(func() {
+					ui.Text(c, badge).FontSize(docFont11).TextColor(tones.Tertiary).SingleLine()
+				})
+			}
+			if canOpenSession {
+				openBtn := ui.ButtonBase(c.Key("notif-open-"+key)).Padding(2, 7).Radius(6).
+					Background(p.Accent.Alpha(0.12)).Label(tx.SysNotifOpenSession()).Shrink(0)
+				openBtn.Children(func() {
+					ui.Text(c, tx.SysNotifOpenSession()).FontSize(docFont11).FontWeight(500).TextColor(p.Accent).SingleLine()
+				})
+				target := linkedSessionID
+				onOpen := args.OnOpenSession
+				openBtn.OnClick(func() {
+					onOpen(target)
+					c.Services().Invalidate()
+				})
+			}
+			if hasBody {
+				toggleLabel := tx.SysNotifShowDetails()
+				if expanded {
+					toggleLabel = tx.SysNotifHideDetails()
+				}
+				detBtn := ui.ButtonBase(c.Key("notif-det-"+key)).Padding(2, 6).Radius(6).
+					Background(p.Hover).Label(toggleLabel).Shrink(0)
+				detBtn.Children(func() {
+					ui.Text(c, toggleLabel).FontSize(docFont11).TextColor(tones.Secondary).SingleLine()
+				})
+				k := key
+				detBtn.OnClick(func() {
+					if ctrl.notifExpanded == nil {
+						ctrl.notifExpanded = make(map[string]bool)
+					}
+					ctrl.notifExpanded[k] = !ctrl.notifExpanded[k]
+					c.Services().Invalidate()
+				})
+			}
+			if timeLabel != "" {
+				ui.Text(c, timeLabel).FontSize(docFont11).FontFeatures("tnum").
+					TextColor(tones.Tertiary).SingleLine().Shrink(0)
+			}
+		})
+		if expanded {
+			ui.Box(c.Key("notif-body-"+key)).FillWidth().MinWidth(0).Padding(6, 8).Radius(6).
+				Background(p.Canvas.Alpha(0.6)).Border(0.5, tones.CardBorder).Children(func() {
+				ui.Text(c, bodyText).FontSize(docFont11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+			})
 		}
 	})
 }

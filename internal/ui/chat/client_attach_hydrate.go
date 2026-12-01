@@ -1,14 +1,14 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
-	"kong/internal/pathfmt"
 	"context"
 	"errors"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"strings"
 	"time"
@@ -268,6 +268,10 @@ func (a *Controller) hasInFlightRemoteAttachForServer(ownerSID, excludeSessionID
 
 func (a *Controller) SyncAgentAttachments() {
 	wl := a.Host.EnsureLayout()
+	pinsReleased := a.syncWorkspaceHistoryPins(wl)
+	if pinsReleased {
+		defer a.pruneDetachedSessionHistory(detachedHistoryBudget)
+	}
 	desired := make(map[string]struct{})
 	for _, blk := range wl.Blocks {
 		if blk != nil && blk.SessionID != "" {
@@ -278,13 +282,18 @@ func (a *Controller) SyncAgentAttachments() {
 	}
 
 	if a.gwMgr.IsInlineTestGateway() {
+		detached := false
 		for sid := range a.State.Attached {
 			if _, need := desired[sid]; !need {
 				sv := a.State.EnsureSessionView(sid)
 				sv.StopDetachTimer()
 				delete(a.State.Attached, sid)
 				sv.Hydration.AttachSeq++
+				detached = true
 			}
+		}
+		if detached && !pinsReleased {
+			defer a.pruneDetachedSessionHistory(detachedHistoryBudget)
 		}
 		now := time.Now()
 		for sid := range desired {
@@ -296,7 +305,7 @@ func (a *Controller) SyncAgentAttachments() {
 				continue
 			}
 			a.State.Attached[sid] = true
-			if !sv.Hydration.Hydrated || sv.Hydration.NeedsHydrate {
+			if sv.needsHistoryHydrate() {
 				if hyd, _, err := a.chatPort().AttachSession(context.Background(), ownerSID, agentchat.AttachRequest{
 					SessionID: sid,
 					Hydrate:   true,
@@ -356,7 +365,7 @@ func (a *Controller) SyncAgentAttachments() {
 		}
 		a.State.Attached[sid] = true
 		sv.Hydration.AttachSeq++
-		hydrate := !sv.Hydration.Hydrated || sv.Hydration.NeedsHydrate
+		hydrate := sv.needsHistoryHydrate()
 		if a.Host.RuntimeReady() && ownerSID != gateway.LocalServerID && hydrate && a.hasInFlightRemoteAttachForServer(ownerSID, sid) {
 			sessionID := sid
 			seq := sv.Hydration.AttachSeq
@@ -373,7 +382,7 @@ func (a *Controller) SyncAgentAttachments() {
 					if a.gwMgr.ServerGenFor(ownerSID) != gen || !a.State.Attached[sessionID] || view.Hydration.AttachSeq != seq {
 						return
 					}
-					a.AgentAttachSession(sessionID, !view.Hydration.Hydrated || view.Hydration.NeedsHydrate)
+					a.AgentAttachSession(sessionID, view.needsHistoryHydrate())
 				})
 			})
 			continue
@@ -391,28 +400,34 @@ func (a *Controller) agentDetachSession(sessionID string) {
 		return
 	}
 	sv := a.State.EnsureSessionView(sessionID)
+	gen := a.gwMgr.ServerGenFor(ownerSID)
+	sv.historyRetention.unconfirmedDetach = gen + 1
 	if sv.Hydration.AttachInFlight {
 		return
 	}
 	sv.Hydration.AttachInFlight = true
 	sv.Hydration.AttachOp++
 	op := sv.Hydration.AttachOp
-	gen := a.gwMgr.ServerGenFor(ownerSID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		_, _ = a.gwMgr.CallAgentRPC(ctx, ownerSID, "agent.session.detach", map[string]any{"session_id": sessionID}, nil)
+		_, err := a.gwMgr.CallAgentRPC(ctx, ownerSID, "agent.session.detach", map[string]any{"session_id": sessionID}, nil)
 		a.Host.PostHubUIUpdate(func() {
-			view := a.State.EnsureSessionView(sessionID)
-			if view.Hydration.AttachOp != op {
+			view := a.State.Sessions[sessionID]
+			if view == nil || view.Hydration.AttachOp != op {
 				return
 			}
 			view.Hydration.AttachInFlight = false
 			if a.gwMgr.ServerGenFor(ownerSID) != gen {
 				return
 			}
+			if err == nil {
+				view.historyRetention.unconfirmedDetach = 0
+			}
 			if a.State.Attached[sessionID] {
-				a.AgentAttachSession(sessionID, !view.Hydration.Hydrated || view.Hydration.NeedsHydrate)
+				a.AgentAttachSession(sessionID, view.needsHistoryHydrate())
+			} else if err == nil {
+				a.pruneDetachedSessionHistory(detachedHistoryBudget)
 			}
 		})
 	}()
@@ -438,6 +453,9 @@ func (a *Controller) AgentAttachSession(sessionID string, hydrate bool) {
 	sv.Hydration.AttachOp++
 	op := sv.Hydration.AttachOp
 	seq := sv.Hydration.AttachSeq
+	// A disk placeholder after memory eviction must not turn this into a
+	// replay-only attach based on a potentially older disk snapshot.
+	hydrate = hydrate || sv.historyRetention.source == sessionHistoryEvicted
 	hasAfterSeq := !hydrate && sv.Hydration.Hydrated
 	afterSeq := sv.LastSeq
 	knownTurns := BuildKnownTurnFingerprints(sv)
@@ -529,6 +547,10 @@ func (a *Controller) AgentAttachSession(sessionID string, hydrate bool) {
 					}
 					return
 				}
+				if hasAfterSeq && res.Replayed && view.historyRetention.source == sessionHistoryDiskOnly {
+					// The current owner has confirmed the disk cursor and replayed its tail.
+					view.historyRetention.source = sessionHistoryLive
+				}
 				attachChanged := a.ApplyAgentAttachResult(sessionID, res)
 				if attachChanged || replayedAny || wasHydrateError {
 					a.Host.InvalidateAllWindows()
@@ -541,7 +563,7 @@ func (a *Controller) AgentAttachSession(sessionID string, hydrate bool) {
 				a.agentDetachSession(sessionID)
 				return
 			}
-			if view.Hydration.AttachSeq != seq && (!view.Hydration.Hydrated || view.Hydration.NeedsHydrate) {
+			if view.Hydration.AttachSeq != seq && view.needsHistoryHydrate() {
 				a.AgentAttachSession(sessionID, true)
 			}
 		})
@@ -618,7 +640,7 @@ func (a *Controller) AgentAttachFailed(sessionID string, hydrate bool, err error
 				a.Host.InvalidateAllWindows()
 				return
 			}
-			a.AgentAttachSession(sessionID, hydrate || !view.Hydration.Hydrated || view.Hydration.NeedsHydrate)
+			a.AgentAttachSession(sessionID, hydrate || view.needsHistoryHydrate())
 		})
 	})
 }
@@ -823,8 +845,7 @@ func (a *Controller) resetSessionPaneRenderCaches(sessionID string) {
 		if !matches {
 			continue
 		}
-		clear(pv.MdLayout.TurnHeights)
-		clear(pv.MdLayout.turnHeightSegCounts)
+		pv.MdLayout.clearTurnHeightCache()
 		clear(pv.MdLayout.CodeLinkCache)
 		pv.MdLayout.mdOptsKeyLight = AgentMdOptsKey{}
 		pv.MdLayout.mdOptsKeyDark = AgentMdOptsKey{}

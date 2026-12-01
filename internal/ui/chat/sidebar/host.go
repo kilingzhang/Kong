@@ -193,6 +193,7 @@ type Host interface {
 	OpenWorkspaceBranchPopover(c *ui.Context, chatID string)
 	StartSideChat(chatID string)
 	ShowActionBlockedToast(title, reason string)
+	QueueToast(kind, title, detail string)
 	ReopenOnboarding()
 	StartScreensaver()
 	RenderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages)

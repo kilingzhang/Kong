@@ -83,7 +83,7 @@ func convertTurnsWithLimits(turns []protocol.Turn, textCap, outputCap int) []age
 				(rawIdx == lastItemIdx || threadItemHasUnfinishedStart(wrapped.Value)) {
 				ti.Status = "running"
 			} else if (t.Status == protocol.TurnStatusFailed || t.Status == protocol.TurnStatusInterrupted) &&
-				ti.Kind == "compaction" && threadItemHasUnfinishedStart(wrapped.Value) {
+				ti.Status == "completed" && threadItemHasUnfinishedStart(wrapped.Value) {
 				ti.Status = compactionTerminalStatusFromTurn(t.Status)
 			}
 			ht.Items = append(ht.Items, ti)

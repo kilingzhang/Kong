@@ -205,7 +205,7 @@ func (w *Controller) PruneStaleRightPanelSideChats() {
 					continue
 				}
 				sess, ok := w.host.FindSession(sub.SessionID)
-				if !ok || sess.ArchivedAt != nil {
+				if !ok || sess.ArchivedAt != nil || !sess.IsSideChat() {
 					stale = append(stale, s.ID)
 				}
 			}
@@ -358,7 +358,7 @@ func (w *Controller) pruneHiddenRightPanel(ownerKey string) {
 			continue
 		}
 		sess, found := w.host.FindSession(sub.SessionID)
-		if !found || sess.ArchivedAt != nil || (hasParent && parentID != "" && w.host.RootCompanionParentID(sess.ID) != parentID) {
+		if !found || sess.ArchivedAt != nil || !sess.IsSideChat() || (hasParent && parentID != "" && w.host.RootCompanionParentID(sess.ID) != parentID) {
 			stale = append(stale, s.ID)
 		}
 	}

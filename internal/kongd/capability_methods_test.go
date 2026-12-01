@@ -43,3 +43,44 @@ func TestCapabilityListAndInvokeRPC(t *testing.T) {
 		t.Fatalf("expected 404 for unknown capability, got %+v", apiErr)
 	}
 }
+
+func TestSessionTargetsEnrichedHardwareAndResources(t *testing.T) {
+	srv := &Server{
+		hostID: "host-local",
+	}
+	dir := t.TempDir()
+	raw, err := srv.handleSessionTargetsCapability(dir)
+	if err != nil {
+		t.Fatalf("handleSessionTargetsCapability: %v", err)
+	}
+	var out struct {
+		Targets []sessionTargetInfo `json:"targets"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || len(out.Targets) != 1 {
+		t.Fatalf("unexpected targets output: %s (%v)", string(raw), err)
+	}
+	if !out.Targets[0].Local || out.Targets[0].ProjectAccessible == nil || !*out.Targets[0].ProjectAccessible {
+		t.Fatalf("expected local target with accessible project dir, got %+v", out.Targets[0])
+	}
+}
+
+func TestDispatchRegisteredAgentProposalRPCs(t *testing.T) {
+	srv := &Server{
+		goMethods: make(map[string]goMethodEntry),
+	}
+	srv.registerSessionProposalRPCs()
+
+	local := kongproto.Principal{Transport: "internal"}
+	cc := &controlConn{principal: local}
+	for _, method := range []string{"agent.session.start_proposal", "agent.session.dismiss_proposal"} {
+		_, apiErr := srv.dispatchMethod(context.Background(), cc, local, method, json.RawMessage(`{"proposal_id":"prop-missing"}`))
+		if apiErr == nil {
+			t.Fatalf("%s unexpectedly succeeded without agent service", method)
+		}
+		// Must reach the registered Go handler (503 unavailable) rather than being
+		// swallowed by the legacy "agent." prefix router with 404 method_not_found.
+		if apiErr.Code == kongproto.ErrCodeMethodNotFound {
+			t.Fatalf("%s was shadowed by agent.* prefix dispatch: %+v", method, apiErr)
+		}
+	}
+}

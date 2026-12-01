@@ -90,3 +90,53 @@ func TestCodexDaemonExitScopesFailureToCodexSessions(t *testing.T) {
 		t.Fatal("codex daemon exit cleared another engine's runtime state")
 	}
 }
+
+func TestStderrTailUTF8AndFormatExcerpt(t *testing.T) {
+	tail := NewStderrTail(10)
+	// Prefix + multi-byte emoji ("🚀" = 4 bytes) overflowing the 10-byte circular buffer
+	// must never leave leading UTF-8 continuation bytes.
+	_, _ = tail.Write([]byte("abcdef🚀ghij"))
+	got := tail.Tail()
+	for i := 0; i < len(got); i++ {
+		if got[i] >= 0x80 && got[i] < 0xC0 {
+			t.Fatalf("leading/orphan UTF-8 continuation byte in %q", got)
+		}
+		break
+	}
+
+	rustPanic := strings.Join([]string{
+		"thread 'main' panicked at codex-rs/core/src/lib.rs:42:9:",
+		"assertion failed: token_limit > 0",
+		"note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
+	}, "\n")
+	excerpt := FormatStderrExcerpt(rustPanic, 512)
+	if !strings.Contains(excerpt, "panicked at codex-rs/core/src/lib.rs:42:9:") || !strings.Contains(excerpt, "assertion failed: token_limit > 0") {
+		t.Fatalf("expected Rust panic location + cause in excerpt, got %q", excerpt)
+	}
+	if strings.Contains(excerpt, "RUST_BACKTRACE") {
+		t.Fatalf("expected trailing RUST_BACKTRACE note skipped, got %q", excerpt)
+	}
+
+	// Truncation must preserve UTF-8 rune boundaries around multi-byte emoji.
+	longEmoji := strings.Repeat("🔥", 20)
+	trunc := FormatStderrExcerpt(longEmoji, 8)
+	if !strings.HasSuffix(trunc, "…") || len([]rune(trunc)) != 8 {
+		t.Fatalf("expected 8-rune UTF-8 excerpt ending with ellipsis, got %q (%d runes)", trunc, len([]rune(trunc)))
+	}
+}
+
+func TestCodexDailyRateLimitWindowAndEmptyAddDiff(t *testing.T) {
+	wins := limitsDataToWindows(CodexRateLimitsData{
+		HasSnapshot: true,
+		Primary:     &CodexRateLimitWindowData{UsedPercent: 35, WindowDurationMins: 24 * 60},
+		Secondary:   &CodexRateLimitWindowData{UsedPercent: 10, WindowDurationMins: 7 * 24 * 60},
+	})
+	if len(wins) != 2 || wins[0].Kind != "daily" || wins[0].Label != "Daily" {
+		t.Fatalf("expected 24h Codex window labeled Daily, got %+v", wins)
+	}
+
+	diff, add, del, _ := NormalizeFileChangeDiffWithLimit("add", "--- /dev/null\n+++ b/empty.txt\n", false, 4096)
+	if add != 0 || del != 0 || strings.Contains(diff, "@@ -0,0 +1,1 @@") {
+		t.Fatalf("expected empty added file header-only diff without phantom hunk, got add=%d del=%d diff=%q", add, del, diff)
+	}
+}

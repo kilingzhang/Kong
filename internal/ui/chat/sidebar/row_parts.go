@@ -339,6 +339,7 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 			Icon:  &copyMenuIc,
 			Run: func() {
 				services.WriteClipboard(rootPath)
+				s.h.QueueToast("success", tx.ServerCopied(), "")
 			},
 		})
 	}
@@ -348,6 +349,7 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 			Icon:  &copyMenuIc,
 			Run: func() {
 				services.WriteClipboard(copyID)
+				s.h.QueueToast("success", tx.ServerCopied(), "")
 			},
 		})
 	}

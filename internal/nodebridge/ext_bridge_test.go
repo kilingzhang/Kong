@@ -43,6 +43,27 @@ func TestCloseExtServerPluginKeepsOtherHosts(t *testing.T) {
 	conn.Close()
 }
 
+func TestArtideckPreviewUsesResolvedTarget(t *testing.T) {
+	var bridge nodebridge.Bridge
+	t.Cleanup(func() { bridge.CloseExtPlugin("") })
+	request := kongrpc.PluginIssueViewTicketInput{
+		PluginID: "artideck", ProjectRoot: "/viewer", RouteKind: "hub", Subpath: "document/opaqueID",
+	}
+	ticket := kongrpc.PluginIssueViewTicketOutput{
+		ProjectRoot: "/source", TargetPath: "/ext/artideck/hub/document/shared-plan", Ticket: "test-ticket",
+	}
+	rawURL, err := bridge.EnsureExtOriginURL(func(string) *kongrpc.Client { return nil }, "local", request, ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u, err := url.Parse(rawURL); err != nil || u.Path != "/document/shared-plan" {
+		t.Fatalf("preview opened %q instead of the document slug", rawURL)
+	}
+	if !bridge.HasExtInstance([3]string{"local", "artideck", "/source"}) {
+		t.Fatal("preview did not use the source workspace's origin")
+	}
+}
+
 func TestBrowserLocaleMappingAndPreloadScript(t *testing.T) {
 	for _, tc := range []struct {
 		in         string

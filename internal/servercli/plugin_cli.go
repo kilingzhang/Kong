@@ -11,14 +11,20 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"kong/internal/agentproto"
+	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
+	"kong/internal/agentproto"
 	"kong/internal/daemonctl"
 	"kong/internal/kongd"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 )
 
 func dispatchPluginSubcommands(target cliTarget, args []string) int {
@@ -141,6 +147,8 @@ func dispatchPluginSubcommands(target cliTarget, args []string) int {
 		return runPluginNotifyArtifactCLI(target, args[1:])
 	case "notify-url":
 		return runPluginNotifyURLCLI(target, args[1:])
+	case "artideck-open":
+		return runArtideckOpenCLI(args[1:])
 	case "pack":
 		return runPluginPackCLI(args[1:])
 	case "-h", "--help", "help":
@@ -463,6 +471,146 @@ func runPluginNotifyURLCLI(target cliTarget, args []string) int {
 		"project_root":       projectRoot,
 	}, &out)
 	return 0
+}
+
+// runArtideckOpenCLI is private to the managed wrapper and Artideck's openCmd hook.
+// Both the RPC result and browser diagnostics may contain the one-time link.
+func runArtideckOpenCLI(args []string) int {
+	fs := flag.NewFlagSet("plugin artideck-open", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	stateDir := fs.String("state-dir", "", "owning state directory")
+	server := fs.String("server", "local", "owning Unix control endpoint")
+	enabled := fs.Bool("enabled", false, "check if Artideck LAN access is enabled")
+	afterStart := fs.Bool("after-start", false, "open an explicitly requested artifact after start")
+	if err := fs.Parse(args); err != nil || !filepath.IsAbs(*stateDir) {
+		return 2
+	}
+	cfg := daemonctl.Config{StateDir: *stateDir}
+	if *server != "local" {
+		socket, err := kongproto.ParseUnixEndpoint(*server)
+		if err != nil || !filepath.IsAbs(socket) {
+			return 2
+		}
+		cfg.Endpoint = *server
+	}
+
+	localURL := strings.TrimSpace(fs.Arg(0))
+	var in kongrpc.ArtideckLANLinkInput
+	if !*enabled {
+		if *afterStart {
+			localURL = artideckStartedBrowserURL(fs.Args())
+		}
+		kind, id, ok := kongproto.ParseArtideckArtifactURLInternal(localURL, true)
+		if !ok {
+			return 2
+		}
+		if kind != "library" {
+			in.Subpath = kind + "/" + id
+		}
+		u, _ := url.Parse(localURL)
+		view := u.Query()
+		view.Del("key")
+		in.ViewQuery = view.Encode()
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	client, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "kong-cli", ClientKind: "cli"})
+	if err != nil {
+		return 1
+	}
+	defer client.Close(ctx)
+	if *enabled {
+		var status kongrpc.ExtensionStatusInfo
+		_, err := client.Call(ctx, "plugin.status", map[string]string{"id": "artideck"}, &status)
+		if err != nil || status.ArtideckLAN == nil || !status.ArtideckLAN.Enabled {
+			return 1
+		}
+		return 0
+	}
+
+	var out kongrpc.ArtideckLANLinkOutput
+	if _, err := client.Call(ctx, "plugin.artideck_lan_link", in, &out); err != nil {
+		return 1
+	}
+	if out.URL != "" {
+		u, err := url.Parse(out.URL)
+		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			return 1
+		}
+		localURL = out.URL
+	}
+	opener := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		opener = "open"
+	}
+	if err := exec.CommandContext(ctx, opener, localURL).Run(); err != nil {
+		return 1
+	}
+	return 0
+}
+
+func artideckStartedBrowserURL(argv []string) string {
+	cwd, _ := os.Getwd()
+	project, kind, slug := parseArtideckNotifyArgv(cwd, argv)
+	ref := kind + "/" + slug
+	if _, _, ok := kongproto.ParseArtideckArtifactPath("/" + ref); !ok {
+		return ""
+	}
+	project = artideckStartWorkspace(project)
+	if project == "" || !filepath.IsAbs(os.Getenv("RYUGI_SERVER_HOME")) {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(os.Getenv("RYUGI_SERVER_HOME"), "server-info"))
+	var info struct{ URL string }
+	if err != nil || json.Unmarshal(raw, &info) != nil {
+		return ""
+	}
+	artifactRoot, err := os.OpenRoot(filepath.Join(project, pathfmt.ArtideckWorkspaceDotDir(project), "artifacts"))
+	if err != nil {
+		return ""
+	}
+	defer artifactRoot.Close()
+	idFile := filepath.Join(ref, ".artifact-id")
+	if stat, err := artifactRoot.Stat(idFile); err != nil || !stat.Mode().IsRegular() || stat.Size() > 128 {
+		return ""
+	}
+	id, err := artifactRoot.ReadFile(idFile)
+	u, parseErr := url.Parse(info.URL)
+	if err != nil || parseErr != nil {
+		return ""
+	}
+	u.Path, u.RawPath = "/"+kind+"/"+strings.TrimSpace(string(id)), ""
+	return u.String()
+}
+
+// Artideck prefers the nearest workspace with artifacts inside a Git checkout.
+func artideckStartWorkspace(dir string) string {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil {
+		return ""
+	}
+	home, _ := os.UserHomeDir()
+	home, _ = filepath.EvalSymlinks(home)
+	var nearest string
+	for current := dir; filepath.Dir(current) != current; current = filepath.Dir(current) {
+		if nearest == "" {
+			if info, err := os.Stat(filepath.Join(current, pathfmt.ArtideckWorkspaceDotDir(current), "artifacts")); err == nil && info.IsDir() {
+				nearest = current
+			}
+		}
+		if _, err := os.Stat(filepath.Join(current, ".git")); err == nil && (current != home || current == dir) {
+			if nearest != "" {
+				return nearest
+			}
+			return current
+		}
+	}
+	return dir
 }
 
 func runPluginPackCLI(args []string) int {

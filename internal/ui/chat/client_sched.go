@@ -1,11 +1,11 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
-	"kong/internal/client/gateway"
 	"context"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
+	"kong/internal/ui/kit"
 	"slices"
 	"sort"
 	"strings"
@@ -108,6 +108,7 @@ func (a *Controller) ApplyAgentSchedulerEvent(sv *SessionView, ev agentproto.Ses
 		existing.Output = meta.Detail
 		existing.Completed = true
 		existing.Status = "completed"
+		sv.UpdatePendingBackgroundCommand(existing)
 		sv.ContentSeq++
 		return
 	}
@@ -152,6 +153,7 @@ func (a *Controller) applyAgentExtensionTimelineEvent(sv *SessionView, ev agentp
 		existing.ExtensionEvent = it.ExtensionEvent.Clone()
 		existing.SessionProposal = it.SessionProposal.Clone()
 		existing.Completed = true
+		sv.UpdatePendingBackgroundCommand(existing)
 		sv.ContentSeq++
 		return
 	}
@@ -185,8 +187,8 @@ func (a *Controller) applyAgentExtensionTimelineEvent(sv *SessionView, ev agentp
 	installed := a.Host.InstalledExtensions()
 	if serverID != gateway.LocalServerID {
 		if a.Host.HasRemoteDeviceSettings(serverID) {
-		installed = a.Host.RemoteInstalledExtensions(serverID)
-	}
+			installed = a.Host.RemoteInstalledExtensions(serverID)
+		}
 	}
 	a.Host.AutoOpenIncomingArtifact(blk.ID, serverID, *card, installed)
 }
@@ -291,6 +293,8 @@ func (a *Controller) RequestSwarmBoardDeltaOnce(sessionID, swarmID string, after
 		if err != nil {
 			sv.Sched.SwarmDeltaLastAfterSeq = prevAfterSeq
 			sv.Sched.SwarmDeltaRequestedZero = prevZero
+			a.Host.QueueErrorToast(err)
+			a.Host.InvalidateAllWindows()
 		}
 	})
 }
@@ -376,8 +380,8 @@ func (a *Controller) AgentUpsertProfile(serverID string, profile agentproto.Exec
 					if sid == gateway.LocalServerID {
 						a.State.Profiles = out.Index.Profiles
 					} else {
-					a.Host.SetRemoteExecutionProfiles(sid, out.Index.Profiles)
-				}
+						a.Host.SetRemoteExecutionProfiles(sid, out.Index.Profiles)
+					}
 				}
 				a.gwMgr.RecordMutationAgentIndex(sid, out.Index)
 				a.Host.InvalidateAllWindows()
@@ -741,165 +745,4 @@ func (a *Controller) agentSwarmMemberModel(sessionID, name, profileID, model, ef
 			}
 		})
 	})
-}
-
-func (a *Controller) TriggerOrchestratorEnable(sessionID string, sv *SessionView, plannerSlot, executorSlot string) {
-	if strings.TrimSpace(plannerSlot) == "" {
-		plannerSlot = agentproto.ProfileSlotPlanner
-	}
-	if strings.TrimSpace(executorSlot) == "" {
-		executorSlot = agentproto.ProfileSlotExecutor
-	}
-	if sv != nil {
-		phase := "plan"
-		if sv.Orchestrator != nil && sv.Orchestrator.Enabled && strings.TrimSpace(sv.Orchestrator.Phase) != "" {
-			phase = sv.Orchestrator.Phase
-		}
-		sv.Orchestrator = &agentproto.OrchestratorState{
-			Enabled: true, Phase: phase, PlannerSlot: plannerSlot, ExecutorSlot: executorSlot,
-		}
-		if !strings.EqualFold(phase, "execute") {
-			sv.Sched.OrchestratorSoftGateNotice = ""
-		}
-		sv.ContentSeq++
-		a.Host.InvalidateAllWindows()
-	}
-	if a.HasAttachedServerForSession(sessionID) {
-		a.agentOrchestratorEnable(sessionID, plannerSlot, executorSlot, nil)
-	}
-}
-
-func (a *Controller) TriggerOrchestratorDisable(sessionID string, sv *SessionView) {
-	if sv != nil {
-		sv.Orchestrator = nil
-		sv.Sched.OrchestratorSoftGateNotice = ""
-		sv.ContentSeq++
-		a.Host.InvalidateAllWindows()
-	}
-	if a.HasAttachedServerForSession(sessionID) {
-		a.agentOrchestratorDisable(sessionID, nil)
-	}
-}
-
-func (a *Controller) TriggerOrchestratorForceReview(sessionID string, sv *SessionView) {
-	if sv != nil {
-		if sv.Orchestrator == nil {
-			sv.Orchestrator = &agentproto.OrchestratorState{
-				Enabled: true, Phase: "plan_review", PlannerSlot: agentproto.ProfileSlotPlanner, ExecutorSlot: agentproto.ProfileSlotExecutor,
-			}
-		} else {
-			cp := sv.Orchestrator.Clone()
-			cp.Phase = "plan_review"
-			sv.Orchestrator = cp
-		}
-		sv.Sched.OrchestratorSoftGateNotice = a.Host.Msg().SchedOrcSoftGateBanner()
-		sv.ContentSeq++
-		a.Host.InvalidateAllWindows()
-	}
-	if a.HasAttachedServerForSession(sessionID) {
-		a.agentOrchestratorForceReview(sessionID, nil)
-	}
-}
-
-func (a *Controller) TriggerSwarmSetMode(sessionID, mode string) {
-	if strings.ToLower(strings.TrimSpace(mode)) == "strict" {
-		mode = "strict"
-	} else {
-		mode = "adaptive"
-	}
-	sv := a.State.EnsureSessionView(sessionID)
-	if sv.SwarmBoard != nil {
-		if sv.SwarmBoard.Plan == nil {
-			sv.SwarmBoard.Plan = &agentproto.SwarmPlan{}
-		}
-		sv.SwarmBoard.Plan.Mode = mode
-		sv.ContentSeq++
-		a.Host.InvalidateAllWindows()
-	}
-	if a.HasAttachedServerForSession(sessionID) {
-		a.agentSwarmSetMode(sessionID, mode, nil)
-	}
-}
-
-func (a *Controller) TriggerSwarmStop(sessionID string) {
-	sv := a.State.EnsureSessionView(sessionID)
-	if sv.SwarmBoard != nil {
-		sv.SwarmBoard = nil
-		sv.ContentSeq++
-	}
-	wl := a.Host.EnsureLayout()
-	for _, win := range wl.Windows {
-		if sb := a.Host.FindSwarmBoardBlockInWindow(win, sessionID); sb != nil {
-			wl.CloseBlock(sb.ID)
-		}
-	}
-	a.Host.InvalidateAllWindows()
-	if a.HasAttachedServerForSession(sessionID) {
-		a.agentSwarmStop(sessionID, nil)
-	}
-}
-
-func (a *Controller) TriggerSwarmPost(sessionID, text string) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return
-	}
-	if a.HasAttachedServerForSession(sessionID) {
-		a.agentSwarmPost(sessionID, text, nil)
-		return
-	}
-	sv := a.State.EnsureSessionView(sessionID)
-	if sv.SwarmBoard == nil {
-		return
-	}
-	nextSeq := sv.SwarmBoard.LastSeq + 1
-	a.ApplyAgentSwarmBoardDelta(sessionID, agentproto.SwarmBoardDelta{
-		SwarmID: sv.SwarmBoard.SwarmID,
-		LastSeq: nextSeq,
-		Messages: []agentproto.SwarmBoardMessage{{
-			Seq: nextSeq, SwarmID: sv.SwarmBoard.SwarmID, Sender: "user", Kind: "message", Text: text, CreatedAtMs: time.Now().UnixMilli(),
-		}},
-	})
-	a.Host.InvalidateAllWindows()
-}
-
-func (a *Controller) TriggerSwarmMemberKill(sessionID, name string) {
-	sv := a.State.EnsureSessionView(sessionID)
-	if sv.SwarmBoard != nil {
-		for i := range sv.SwarmBoard.Members {
-			if sv.SwarmBoard.Members[i].Name == name {
-				sv.SwarmBoard.Members[i].DerivedStatus = "killed"
-				break
-			}
-		}
-		sv.ContentSeq++
-		a.Host.InvalidateAllWindows()
-	}
-	if a.HasAttachedServerForSession(sessionID) {
-		a.agentSwarmMemberKill(sessionID, name, nil)
-	}
-}
-
-func (a *Controller) TriggerSwarmMemberModel(sessionID, name, profileID string) {
-	sv := a.State.EnsureSessionView(sessionID)
-	var picked agentproto.ExecutionProfile
-	for _, prof := range a.Host.ExecutionProfilesList() {
-		if prof.ID == profileID {
-			picked = prof
-			break
-		}
-	}
-	if sv.SwarmBoard != nil && picked.ID != "" {
-		for i := range sv.SwarmBoard.Members {
-			if sv.SwarmBoard.Members[i].Name == name {
-				sv.SwarmBoard.Members[i].Profile = picked.Clone()
-				break
-			}
-		}
-		sv.ContentSeq++
-		a.Host.InvalidateAllWindows()
-	}
-	if a.HasAttachedServerForSession(sessionID) {
-		a.agentSwarmMemberModel(sessionID, name, profileID, picked.Model, picked.Effort, nil)
-	}
 }

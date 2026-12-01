@@ -152,10 +152,34 @@ func (m *ExtensionManager) setArtideckUpdateStatus(state, detail string) {
 	if !isManagedArtideck(m.index.Items["artideck"]) {
 		state, detail = "", ""
 	}
-	changed := m.artideck.updateState != state || m.artideck.updateError != detail
+	nextPhase, nextTarget := m.artideck.updatePhase, m.artideck.updateTargetVersion
+	if state != "applying" {
+		nextPhase, nextTarget = "", ""
+	}
+	changed := m.artideck.updateState != state || m.artideck.updateError != detail ||
+		m.artideck.updatePhase != nextPhase || m.artideck.updateTargetVersion != nextTarget
 	m.artideck.updateState, m.artideck.updateError = state, detail
+	m.artideck.updatePhase, m.artideck.updateTargetVersion = nextPhase, nextTarget
 	m.mu.Unlock()
 	m.artideck.waitingForIdle.Store(state == "waiting_for_idle")
+	if changed {
+		m.notifyChanged(false)
+	}
+}
+
+func (m *ExtensionManager) setArtideckUpdateProgress(phase, targetVersion string) {
+	m.mu.Lock()
+	if !isManagedArtideck(m.index.Items["artideck"]) || m.artideck.updateState != "applying" {
+		m.mu.Unlock()
+		return
+	}
+	nextTarget := m.artideck.updateTargetVersion
+	if targetVersion != "" {
+		nextTarget = targetVersion
+	}
+	changed := m.artideck.updatePhase != phase || m.artideck.updateTargetVersion != nextTarget
+	m.artideck.updatePhase, m.artideck.updateTargetVersion = phase, nextTarget
+	m.mu.Unlock()
 	if changed {
 		m.notifyChanged(false)
 	}
@@ -205,6 +229,11 @@ func (m *ExtensionManager) checkArtideckUpdate(ctx context.Context, agent *agent
 	}
 
 	m.setArtideckUpdateStatus("applying", "")
+	targetVersion := runtime.Version
+	if targetVersion == "" {
+		targetVersion = release.Version
+	}
+	m.setArtideckUpdateProgress("downloading_bundle", targetVersion)
 	_, err = m.installWithArtideck(ctx, kongrpc.PluginInstallInput{
 		ID: "artideck",
 	}, pluginArtideckInstallCtx{

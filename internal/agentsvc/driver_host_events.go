@@ -46,10 +46,17 @@ func (s *Service) OnCodexDaemonExited(errMsg, stderrTail string, cleanExit bool)
 	if strings.TrimSpace(errMsg) == "" {
 		errMsg = "codex app-server exited"
 	}
+	excerpt := FormatStderrExcerpt(stderrTail, defaultStderrExcerptMaxRunes)
+	if excerpt != "" && !strings.Contains(errMsg, excerpt) {
+		errMsg = errMsg + " (" + excerpt + ")"
+	}
 	exitFields := map[string]any{
 		"was_current": true,
 		"clean":       cleanExit,
 		"error":       redact.Line(errMsg),
+	}
+	if excerpt != "" {
+		exitFields["stderr_excerpt"] = redact.Line(excerpt)
 	}
 	if tail := strings.TrimSpace(stderrTail); tail != "" {
 		exitFields["stderr_tail"] = redact.Line(truncateUTF8Bytes(tail, 4096))

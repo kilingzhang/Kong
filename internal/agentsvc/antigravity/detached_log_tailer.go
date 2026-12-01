@@ -208,6 +208,12 @@ func (d *Driver) pollAntigravityDetachedLogOnce(st *agyDetachedLogTailState) (bo
 	if !keepGoing {
 		return false, wantInterval
 	}
+	if !readNewBytes && st.dbPath != "" {
+		if stepStatus, settled := inspectAntigravityToolStepStatusFn(st.dbPath, st.preStepIdx, st.toolCallID, !isDaemon); settled {
+			d.settleAntigravityDetachedToolFromDB(st.ref, stepStatus)
+			return false, wantInterval
+		}
+	}
 	if isDaemon {
 		return true, wantInterval
 	}
@@ -348,6 +354,54 @@ func (d *Driver) evaluateAntigravityDetachedLogStall(in agyDetachedLogStallInput
 		}
 	}
 	return true, wantInterval
+}
+
+func (d *Driver) settleAntigravityDetachedToolFromDB(ref *agyDetachedToolRef, status string) {
+	if ref == nil {
+		return
+	}
+	d.agy.rt.mu.Lock()
+	byTool := d.agy.rt.detachedTools[ref.threadID]
+	if byTool == nil || byTool[ref.toolCallID] != ref {
+		d.agy.rt.mu.Unlock()
+		return
+	}
+	prev := agentsvc.CloneTurnItem(ref.item)
+	merged := agentsvc.CloneTurnItem(ref.item)
+	sessionID := ref.sessionID
+	threadID := ref.threadID
+	turnID := ref.turnID
+	dbPath := ref.dbPath
+	preStepIdx := ref.preStepIdx
+	toolCallID := ref.toolCallID
+	isDaemon := ref.isDaemon
+	d.agy.rt.mu.Unlock()
+
+	nowMs := time.Now().UnixMilli()
+	merged.Status = status
+	if merged.CompletedAtMs <= 0 {
+		merged.CompletedAtMs = nowMs
+	}
+	if merged.DurationMs <= 0 {
+		merged.DurationMs = d.svc.TakeThoughtDurationMs(sessionID, turnID, merged.ID)
+		if merged.DurationMs <= 0 && merged.StartedAtMs > 0 && nowMs > merged.StartedAtMs {
+			merged.DurationMs = nowMs - merged.StartedAtMs
+		}
+	}
+	d.commitAntigravityDetachedUpdate(agyDetachedUpdateCommitArgs{
+		threadID:   threadID,
+		sessionID:  sessionID,
+		turnID:     turnID,
+		dbPath:     dbPath,
+		preStepIdx: preStepIdx,
+		toolCallID: toolCallID,
+		ref:        ref,
+		prev:       prev,
+		merged:     merged,
+		settled:    true,
+		isDaemon:   isDaemon,
+	})
+	d.emitAntigravityDetachedToolEvents(ref, sessionID, threadID, turnID, prev, merged, true)
 }
 
 // sanitizeAntigravityTaskLogDelta normalizes raw PTY task logs into clean UTF-8 lines,

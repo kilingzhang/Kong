@@ -2,6 +2,7 @@ package agentproto
 
 import (
 	"fmt"
+	"kong/internal/kongproto"
 	"slices"
 	"strings"
 )
@@ -132,7 +133,6 @@ const (
 const (
 	LineageKindRoot             = "root"
 	LineageKindSideChatFleeting = "sidechat_fleeting"
-	LineageKindSideChatRetained = "sidechat_retained"
 	LineageKindSwarmChild       = "swarm_child"
 	LineageKindSubagent         = "subagent"
 )
@@ -182,24 +182,26 @@ func RuntimeModeToCodexPolicies(mode string) (sandboxMode, approvalPolicy string
 // ExecutionProfile binds a logical slot to a concrete provider account, host, model, effort,
 // service tier, skills, and quota failover list. RuntimeMode always inherits from the parent session.
 type ExecutionProfile struct {
-	ID                 string   `json:"id"`                     // "inherit" | "planner" | "executor" | "verifier" | "researcher" | custom ID
-	ProviderInstanceID string   `json:"provider_instance_id"`   // e.g. "codex:default" | "claude:work" | "acp:kimi"
-	Driver             string   `json:"driver"`                 // "codex" | "claude" | "acp" | "remote"
-	ServerID           string   `json:"server_id,omitempty"`    // ""/"local" or remote host ID e.g. "host:linux-gpu"
-	Model              string   `json:"model"`                  // e.g. "claude-opus-5-5" | "gpt-5.3-codex-spark"
-	Effort             string   `json:"effort,omitempty"`       // "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultrathink"
-	ServiceTier        string   `json:"service_tier,omitempty"` // "standard" | "fast"
-	ContextWindow      string   `json:"context_window,omitempty"`
-	AlwaysThinking     *bool    `json:"always_thinking,omitempty"`
-	Ultracode          bool     `json:"ultracode,omitempty"`
-	DefaultSkills      []string `json:"default_skills,omitempty"`
-	AppendPrompt       string   `json:"append_prompt,omitempty"`
-	PreferHeteroAuthor bool     `json:"prefer_hetero_author,omitempty"` // verifier prefers a different vendor than the author under review
-	FailoverChain      []string `json:"failover_chain,omitempty"`       // fallback profile IDs on 429 limits or transient outages
+	DeviceRequirements *kongproto.DeviceRequirements `json:"device_requirements,omitempty"`
+	ID                 string                        `json:"id"`                     // "inherit" | "planner" | "executor" | "verifier" | "researcher" | custom ID
+	ProviderInstanceID string                        `json:"provider_instance_id"`   // e.g. "codex:default" | "claude:work" | "acp:kimi"
+	Driver             string                        `json:"driver"`                 // "codex" | "claude" | "acp" | "remote"
+	ServerID           string                        `json:"server_id,omitempty"`    // ""/"local" or remote host ID e.g. "host:linux-gpu"
+	Model              string                        `json:"model"`                  // e.g. "claude-opus-5-5" | "gpt-5.3-codex-spark"
+	Effort             string                        `json:"effort,omitempty"`       // "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultrathink"
+	ServiceTier        string                        `json:"service_tier,omitempty"` // "standard" | "fast"
+	ContextWindow      string                        `json:"context_window,omitempty"`
+	AlwaysThinking     *bool                         `json:"always_thinking,omitempty"`
+	Ultracode          bool                          `json:"ultracode,omitempty"`
+	DefaultSkills      []string                      `json:"default_skills,omitempty"`
+	AppendPrompt       string                        `json:"append_prompt,omitempty"`
+	PreferHeteroAuthor bool                          `json:"prefer_hetero_author,omitempty"` // verifier prefers a different vendor than the author under review
+	FailoverChain      []string                      `json:"failover_chain,omitempty"`       // fallback profile IDs on 429 limits or transient outages
 }
 
 // Clone returns a deep copy of ExecutionProfile.
 func (p ExecutionProfile) Clone() ExecutionProfile {
+	p.DeviceRequirements = CloneDeviceRequirements(p.DeviceRequirements)
 	p.DefaultSkills = slices.Clone(p.DefaultSkills)
 	p.FailoverChain = slices.Clone(p.FailoverChain)
 	if p.AlwaysThinking != nil {
@@ -287,7 +289,7 @@ func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
 type SessionLineage struct {
 	ParentSessionID string `json:"parent_session_id,omitempty"`
 	ForkedFromID    string `json:"forked_from_id,omitempty"`
-	Kind            string `json:"kind"` // "root" | "sidechat_fleeting" | "sidechat_retained" | "swarm_child" | "subagent"
+	Kind            string `json:"kind"` // "root" | "sidechat_fleeting" | "swarm_child" | "subagent"
 	SwarmID         string `json:"swarm_id,omitempty"`
 	Role            string `json:"role,omitempty"` // "coordinator" | "worker" | "verifier" | "creation"
 }
@@ -857,14 +859,9 @@ func (s Session) IsCreation() bool {
 	return s.Lineage.Role == SessionRoleCreation
 }
 
-// IsSideChat reports whether the session is a fleeting or retained side chat.
+// IsSideChat reports whether the session is a side chat attached to a parent session.
 func (s Session) IsSideChat() bool {
-	return s.Lineage.Kind == LineageKindSideChatFleeting || s.Lineage.Kind == LineageKindSideChatRetained
-}
-
-// IsRetainedSideChat reports whether the session is a promoted/retained side chat branch.
-func (s Session) IsRetainedSideChat() bool {
-	return s.Lineage.Kind == LineageKindSideChatRetained
+	return s.Lineage.Kind == LineageKindSideChatFleeting
 }
 
 // IsSwarmChild reports whether the session is a child worker spawned by Swarm.

@@ -493,7 +493,7 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 		s.checkpointBackgroundWork(false)
 	}
 	nowMs := time.Now().UnixMilli()
-	if _, snap, err := s.store.UpdateSession(cfg.sessionID, func(st *agentproto.Session) {
+	_, _ = s.updateTurnSession(cfg.sessionID, func(st *agentproto.Session) {
 		if holdRunning {
 			st.Status = "running"
 			if st.TurnStartedAt == nil {
@@ -538,9 +538,7 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 		if cfg.markSideChat && st.IsSideChat() && cfg.turnID != "" {
 			st.EnsureSideChatState().CompletedTurnID = cfg.turnID
 		}
-	}); err == nil {
-		s.notifyIndexChanged(s.withPendingCounts(snap))
-	}
+	})
 }
 
 // beginPostTurnSettlement commits turn-end store state while keeping Status="running"

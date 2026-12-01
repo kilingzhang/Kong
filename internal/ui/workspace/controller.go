@@ -141,15 +141,25 @@ type ClosedSideChatDraftSnapshot struct {
 
 // ClosedRightPanelTab records closed right-panel tab metadata for Cmd+Shift+T reopen.
 type ClosedRightPanelTab struct {
-	Kind       string
-	Title      string
-	Arg        string
-	FilePath   string
-	PRNumber   int
-	BrowserURL string
-	Device     any
-	ExtPreview any
-	DraftSide  *ClosedSideChatDraftSnapshot
+	Kind        string
+	Title       string
+	Arg         string
+	FilePath    string
+	PRNumber    int
+	BrowserURL  string
+	Device      any
+	ExtPreview  any
+	ExtPluginID string
+	ExtActionID string
+	DraftSide   *ClosedSideChatDraftSnapshot
+}
+
+// RightPanelExtensionAction describes an enabled extension sidebar action offered in the right-panel launcher.
+type RightPanelExtensionAction struct {
+	PluginID string
+	ActionID string
+	Label    string
+	Icon     kit.IconRef
 }
 
 type rightPanelTabDrag struct {
@@ -185,6 +195,7 @@ type RightPanelBlockOpts struct {
 	Met                kit.UIMetrics
 	FadeContent        bool
 	ContentPaneW       float32
+	HeaderHeight       float32
 	ReserveTitleBarRgt bool
 }
 
@@ -306,6 +317,7 @@ type Host interface {
 	PrimaryChatBlockInWindow(win *kit.WorkspaceWindow) *kit.UIBlock
 	MarkVisibleActiveSessionRead()
 	SyncAgentAttachments()
+	QueueToast(kind, title, detail string)
 	DeletePaneBlock(blockID string)
 	OpenProjectPicker(blockID string)
 	OpenRemoteProjectPicker(serverID, blockID string)
@@ -399,12 +411,17 @@ type Host interface {
 	ExtResolvedTabTitle(page any, currentTitle string) string
 	ExtSamePreview(page, extPreview any) bool
 	ExtInlineArtideckRightPanelID(page any) string
-	ExtHasInlineArtideck(page any) bool
+	ExtUsesEmbeddedPageChrome(page any) bool
 	ExtBrowserRefreshing(page any) bool
 	ExtSetPreview(page, extPreview any)
 	ExtExtractBrowserInfo(page any) (browserURL string, extPreview any)
 	ExtSyncSurfaceTitle(s *RightPanelSurface)
 	ExtRenderBrowserSurface(c *ui.Context, pageAny any, opts ExtBrowserRenderOpts) any
+	ExtEnabledSidebarActions() []RightPanelExtensionAction
+	ExtMatchesSidebarAction(page any, pluginID, actionID string) bool
+	ExtSidebarActionOf(page any) (pluginID, actionID string, ok bool)
+	ExtCreateSidebarActionPage(anchorBlockID, pluginID, actionID string) any
+	ExtSurfaceIcon(page any) (kit.IconRef, bool)
 
 	SimDevDetachView(devView *any)
 	SimDevEnsureLoaded(sid string)

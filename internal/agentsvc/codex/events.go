@@ -653,7 +653,9 @@ func (d *Driver) onItemCompleted(n protocol.ItemCompletedNotification) {
 	if ti.Kind == "compaction" {
 		d.svc.UnmarkCompactionItemRunning(sess.ID, n.TurnID, ti.ID)
 		d.svc.NoteCompactionItemCompleted(sess.ID, &ti)
-		d.svc.NoteCompactionContextRestoreNeeded(sess.ID)
+		if !d.ProtocolProfile().PreservesDevInstrAcrossCompaction {
+			d.svc.NoteCompactionContextRestoreNeeded(sess.ID)
+		}
 	}
 	d.svc.DiagEvent("agent", "item.completed", map[string]any{
 		"session_id":  sess.ID,

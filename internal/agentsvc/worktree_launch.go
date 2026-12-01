@@ -105,7 +105,7 @@ func (s *Store) updateSessionWorkspace(sessionID string, patch agentproto.Sessio
 	}
 	target.UpdatedAt = s.now().UnixMilli()
 	s.revision++
-	if err := s.saveLocked(); err != nil {
+	if err := s.saveSessionLocked(idx); err != nil {
 		s.sessions[idx] = prev
 		s.revision--
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
@@ -241,16 +241,41 @@ func (s *Service) LaunchSessionWithWorkspace(ctx context.Context, opts agentprot
 	}
 
 	createOpts := opts.Create
+	if strategy.Type == agentproto.WorkspaceStrategyExistingWorktree && automaticTaskSelection(createOpts) && strings.TrimSpace(strategy.WorktreePath) == "" {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("checkout path is required")
+	}
+	var preparedLease *WorktreeLease
+	if strategy.Type == agentproto.WorkspaceStrategyWorktree && automaticTaskSelection(createOpts) {
+		var err error
+		createOpts, preparedLease, err = s.prepareTaskWorktree(ctx, createOpts, strategy)
+		if err != nil {
+			return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+		}
+		strategy.Type = agentproto.WorkspaceStrategyExistingWorktree
+		strategy.WorktreePath = preparedLease.Path
+		strategy.Branch = preparedLease.Branch
+	}
 	if strategy.Type == agentproto.WorkspaceStrategyExistingWorktree && strings.TrimSpace(strategy.WorktreePath) != "" {
 		createOpts.WorktreePath = strings.TrimSpace(strategy.WorktreePath)
 	}
-	sess, snap, err := s.CreateSessionWithOptions(createOpts)
+	sess, snap, err := s.CreateSessionWithContext(ctx, createOpts)
 	if err != nil {
+		if preparedLease != nil {
+			_ = s.ReleaseWorktree(ctx, preparedLease.ID, true)
+		}
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	proj, ok := s.store.FindProject(sess.ProjectID)
 	if !ok {
 		return sess, snap, ErrProjectNotFound
+	}
+	if preparedLease != nil {
+		st := &worktreeLaunchState{sessionID: sess.ID, projectID: proj.ID, projectRoot: proj.RootPath, strategy: opts.Strategy}
+		s.wt.worktreeSetupTracker.Begin(WorktreeSetupBeginInput{SessionID: sess.ID, Branch: preparedLease.Branch, Stages: []string{agentproto.WorktreeSetupStageSetupScript}})
+		if !s.runWorktreeSetupScriptStage(ctx, st, proj, preparedLease.Path, preparedLease.Branch) {
+			return sess, snap, errors.New("task worktree setup failed")
+		}
+		s.wt.worktreeSetupTracker.Finish(sess.ID, agentproto.WorktreeSetupPhaseDone, "")
 	}
 
 	switch strategy.Type {

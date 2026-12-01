@@ -64,6 +64,9 @@ func (s *Session) finishSteeredAbortedSegmentLocked(res *protocol.ResultFrame, l
 			s.usage.steeredFallbackText = txt
 		}
 	}
+	deferredThinking := s.stream.deferredThinkingText
+	s.stream.deferredThinkingText = ""
+	s.stream.streamPromotedThinking = ""
 	turnID := s.turn.activeTurnID
 	nativeID := s.nativeThreadID
 	s.stream.streamedThinking = false
@@ -76,6 +79,9 @@ func (s *Session) finishSteeredAbortedSegmentLocked(res *protocol.ResultFrame, l
 	s.usage.stepStartedAt = time.Time{}
 	s.usage.stepMeasured = false
 	s.mu.Unlock()
+	if strings.TrimSpace(deferredThinking) != "" {
+		s.streamTextChunk(nativeID, turnID, "thought", "reasoning_text_delta", deferredThinking)
+	}
 	s.flushOpenStreamItemWithStatus(nativeID, turnID, "interrupted")
 }
 

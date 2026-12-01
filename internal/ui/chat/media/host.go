@@ -1,6 +1,7 @@
 package media
 
 import (
+	"context"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -21,12 +22,15 @@ type EditTarget struct {
 
 // ImagePreviewOpenOpts configures opening the workspace image lightbox.
 type ImagePreviewOpenOpts struct {
-	Label            string
-	Src              ui.ImageSource
-	Width            int
-	Height           int
-	Size             int64
-	GIFData          []byte
+	Label   string
+	Src     ui.ImageSource
+	Width   int
+	Height  int
+	Size    int64
+	GIFData []byte
+	// LoadFullRes supplies a preview-owned original after showing Src.
+	// It must not return a shared cached image. A nil source keeps Src.
+	LoadFullRes      func(context.Context) (src ui.ImageSource, size int64, gifData []byte)
 	EditTarget       *EditTarget
 	InSettingsWindow bool
 }

@@ -6,9 +6,11 @@ import (
 
 	_ "kong/internal/fdlimit"
 	"kong/internal/servercli"
+	"kong/internal/transport/netproxy"
 )
 
 func main() {
+	netproxy.InstallDefaultTransport()
 	if handled, code := servercli.Run(os.Args); handled {
 		os.Exit(code)
 	}

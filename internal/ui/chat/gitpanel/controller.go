@@ -164,10 +164,12 @@ func (c *Controller) RefreshPane(blockID string, force bool) {
 	sum, loading, errMsg := c.host.GitSummary(gp.ServerID, gp.RootPath, gp.BaseRef, force)
 	gp.SummaryLoading = loading
 	if !loading {
-		gp.HasLoaded = true
-		gp.Summary = sum
 		gp.SummaryErr = errMsg
-		c.syncSelection(blockID, gp)
+		if errMsg == "" {
+			gp.HasLoaded = true
+			gp.Summary = sum
+			c.syncSelection(blockID, gp)
+		}
 	} else if sum.Root != "" {
 		gp.Summary = sum
 	}

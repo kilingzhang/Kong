@@ -160,6 +160,10 @@ func (s *Session) StopTask(ctx context.Context, taskID string) error {
 	}
 	delete(s.tasks.monitorTasks, tid)
 	delete(s.tasks.scheduledWakeups, tid)
+	s.pruneBgTaskTimestampsLocked()
+	if s.turn.activeTurnID == "" {
+		s.rearmBgWatchdogLocked(time.Now())
+	}
 	nextBgCount := s.runningBackgroundTaskCountLocked()
 	hasActiveSub := s.tasks.subagents[tid] != nil && agentproto.IsSubagentActiveStatus(s.tasks.subagents[tid].status)
 	s.mu.Unlock()
@@ -259,10 +263,14 @@ func (s *Session) stopAllBackgroundTasks(ctx context.Context) error {
 
 func (s *Session) clearBackgroundTasksLocked() []*activeTaskTail {
 	s.tasks.activeBgTasks = nil
+	s.tasks.bgTaskStartedAt = nil
+	s.tasks.bgTaskLastActivityAt = nil
+	s.tasks.bgTaskExtendedUntil = time.Time{}
 	s.tasks.monitorTasks = nil
 	s.tasks.scheduledWakeups = nil
 	s.tasks.inFlightSubagents = nil
 	s.tasks.toolUseToTaskID = nil
+	s.stopBgWatchdogLocked()
 	s.clearPendingWakeupLocked()
 	return s.detachAllTaskTailsLocked()
 }

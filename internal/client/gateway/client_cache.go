@@ -350,13 +350,17 @@ func (g *Manager) ScheduleClientCacheSaveSession(sessionID string) {
 func (g *Manager) FlushClientCacheSaveSessionOnMain(sessionID string) {
 	g.rt.Cache.Mu.Lock()
 	st := g.rt.Cache.Store
-	delete(g.rt.Cache.SessionTimers, sessionID)
+	timer := g.rt.Cache.SessionTimers[sessionID]
+	if timer != nil {
+		timer.Stop()
+		delete(g.rt.Cache.SessionTimers, sessionID)
+	}
 	g.rt.Cache.Mu.Unlock()
 	if st == nil {
 		return
 	}
 	sv := g.host.LookupSessionCore(sessionID)
-	if sv == nil || !sv.Hydration.Hydrated || len(sv.Items) == 0 {
+	if sv == nil || !sv.Hydration.Hydrated || len(sv.Items) == 0 || (timer == nil && !sv.CacheDirty) {
 		return
 	}
 	sess, ok := g.host.FindSession(sessionID)

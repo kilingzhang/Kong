@@ -4,6 +4,7 @@ package antigravity
 
 import (
 	"encoding/json"
+	"errors"
 	"kong/internal/sqlitero"
 	"net/url"
 	"os"
@@ -340,4 +341,199 @@ func uriOrPathToFilePath(raw string) string {
 		return ""
 	}
 	return filepath.Clean(raw)
+}
+
+type antigravitySummaryRunState struct {
+	Found        bool
+	StepCount    int64
+	Status       string
+	NotFullyIdle bool
+	Killed       bool
+}
+
+var errAntigravitySummaryFound = errors.New("antigravity summary found")
+
+func lookupAntigravityConversationSummaryRunState(dbPath string) antigravitySummaryRunState {
+	cleanPath := strings.TrimSpace(dbPath)
+	if cleanPath == "" {
+		return antigravitySummaryRunState{}
+	}
+	convDir := filepath.Dir(cleanPath)
+	if filepath.Base(convDir) != "conversations" {
+		return antigravitySummaryRunState{}
+	}
+	base := filepath.Base(cleanPath)
+	if !strings.HasSuffix(base, ".db") {
+		return antigravitySummaryRunState{}
+	}
+	convID := strings.TrimSuffix(base, ".db")
+	if !isSafeAntigravityThreadID(convID) {
+		return antigravitySummaryRunState{}
+	}
+
+	sumDB := filepath.Join(filepath.Dir(convDir), "conversation_summaries.db")
+	db, err := sqlitero.Open(sumDB)
+	if err != nil {
+		return antigravitySummaryRunState{}
+	}
+	defer db.Close()
+
+	tbl, ok := db.Table("conversation_summaries")
+	if !ok {
+		return antigravitySummaryRunState{}
+	}
+	idCol, hasID := tbl.ColIndex["conversation_id"]
+	if !hasID {
+		return antigravitySummaryRunState{}
+	}
+	stepCountCol := colOrNeg1(tbl.ColIndex, "step_count")
+	statusCol := colOrNeg1(tbl.ColIndex, "status")
+	notFullyIdleCol := colOrNeg1(tbl.ColIndex, "not_fully_idle")
+	killedCol := colOrNeg1(tbl.ColIndex, "killed")
+
+	fullMax := idCol
+	for _, c := range []int{stepCountCol, statusCol, notFullyIdleCol, killedCol} {
+		if c > fullMax {
+			fullMax = c
+		}
+	}
+
+	var out antigravitySummaryRunState
+	err = db.ScanTableFiltered(
+		tbl.RootPage,
+		idCol,
+		fullMax,
+		tbl.RowidAliasCol,
+		func(_ int64, prefix []sqlitero.Value, _ []int) bool {
+			return textAtCol(prefix, idCol) == convID
+		},
+		func(_ int64, cols []sqlitero.Value) error {
+			stepCount := int64(0)
+			if stepCountCol >= 0 && stepCountCol < len(cols) {
+				stepCount, _ = cols[stepCountCol].Int64()
+			}
+			out = antigravitySummaryRunState{
+				Found:        true,
+				StepCount:    stepCount,
+				Status:       strings.TrimSpace(textAtCol(cols, statusCol)),
+				NotFullyIdle: boolAtCol(cols, notFullyIdleCol),
+				Killed:       boolAtCol(cols, killedCol),
+			}
+			return errAntigravitySummaryFound
+		},
+	)
+	if err != nil && !errors.Is(err, errAntigravitySummaryFound) {
+		return antigravitySummaryRunState{}
+	}
+	return out
+}
+
+func boolAtCol(cols []sqlitero.Value, idx int) bool {
+	if idx < 0 || idx >= len(cols) || cols[idx].IsNull() {
+		return false
+	}
+	if n, ok := cols[idx].Int64(); ok {
+		return n != 0
+	}
+	s := strings.TrimSpace(textAtCol(cols, idx))
+	return strings.EqualFold(s, "true") || s == "1"
+}
+
+func antigravityToolStepStatusString(stepStatus int64) string {
+	switch stepStatus {
+	case 3:
+		return "completed"
+	case 4:
+		return "failed"
+	default:
+		return "interrupted"
+	}
+}
+
+// InspectAntigravityToolStepStatus checks whether toolCallID in dbPath (added after afterStepIdx)
+// has transitioned to a terminal step status, or (when allowSummaryIdle is true) whether the
+// conversation summary DB already reports the conversation killed or fully idle.
+func InspectAntigravityToolStepStatus(dbPath string, afterStepIdx int64, toolCallID string, allowSummaryIdle bool) (string, bool) {
+	wantID := strings.TrimSpace(toolCallID)
+	if strings.TrimSpace(dbPath) == "" || wantID == "" {
+		return "", false
+	}
+	db, err := sqlitero.Open(dbPath)
+	if err != nil {
+		if allowSummaryIdle {
+			if sum := lookupAntigravityConversationSummaryRunState(dbPath); sum.Found && sum.Killed {
+				return "interrupted", true
+			}
+		}
+		return "", false
+	}
+	defer db.Close()
+
+	tbl, ok := db.Table("steps")
+	if !ok {
+		return "", false
+	}
+	idxCol, hasIdx := tbl.ColIndex["idx"]
+	statusCol, hasStatus := tbl.ColIndex["status"]
+	metaCol, hasMeta := tbl.ColIndex["metadata"]
+	if !hasIdx || !hasStatus || !hasMeta {
+		return "", false
+	}
+
+	prefixMax := max(idxCol, statusCol)
+	fullMax := max(prefixMax, metaCol)
+	maxSeenIdx := int64(-1)
+	matched := false
+	matchedStatus := int64(0)
+
+	_ = db.ScanTableFiltered(
+		tbl.RootPage,
+		prefixMax,
+		fullMax,
+		tbl.RowidAliasCol,
+		func(rowID int64, prefix []sqlitero.Value, serialSizes []int) bool {
+			idx, valid := antigravityStepIdxFromCols(prefix, idxCol, tbl.RowidAliasCol, rowID)
+			if !valid || idx <= afterStepIdx {
+				return false
+			}
+			if idx > maxSeenIdx {
+				maxSeenIdx = idx
+			}
+			if metaCol >= len(serialSizes) || serialSizes[metaCol] <= 0 || serialSizes[metaCol] > agyMaxInvokeStepBytes {
+				return false
+			}
+			return true
+		},
+		func(_ int64, cols []sqlitero.Value) error {
+			if statusCol >= len(cols) || metaCol >= len(cols) {
+				return nil
+			}
+			metaRaw, okMeta := cols[metaCol].Blob()
+			if !okMeta || len(metaRaw) == 0 {
+				return nil
+			}
+			if extractAntigravityToolCallIDFromMeta(metaRaw) != wantID {
+				return nil
+			}
+			if st, ok := cols[statusCol].Int64(); ok {
+				matched = true
+				matchedStatus = st
+			}
+			return nil
+		},
+	)
+	if matched && !isAntigravityActiveStepStatus(matchedStatus) {
+		return antigravityToolStepStatusString(matchedStatus), true
+	}
+	if allowSummaryIdle {
+		if sum := lookupAntigravityConversationSummaryRunState(dbPath); sum.Found && (maxSeenIdx < 0 || sum.StepCount >= maxSeenIdx+1) {
+			if sum.Killed {
+				return "interrupted", true
+			}
+			if strings.EqualFold(sum.Status, "CASCADE_RUN_STATUS_IDLE") && !sum.NotFullyIdle {
+				return "completed", true
+			}
+		}
+	}
+	return "", false
 }

@@ -174,7 +174,7 @@ func (s *Service) SpawnChildSession(ctx context.Context, opts SpawnChildSessionO
 	if err := s.checkSessionCreationPolicy(opts.ParentSessionID); err != nil {
 		return agentproto.Session{}, err
 	}
-	parent, _, ok := s.store.FindSession(opts.ParentSessionID)
+	parent, project, ok := s.store.FindSession(opts.ParentSessionID)
 	if !ok {
 		return agentproto.Session{}, ErrSessionNotFound
 	}
@@ -183,6 +183,17 @@ func (s *Service) SpawnChildSession(ctx context.Context, opts SpawnChildSessionO
 		if err == nil {
 			opts.Profile = resolved
 		}
+	}
+	selected, err := s.selectSessionDevice(ctx, agentproto.CreateSessionOptions{
+		ProjectID:       parent.ProjectID,
+		UserSelection:   &opts.Profile,
+		WorktreeLeaseID: opts.WorktreeLeaseID,
+	}, project)
+	if err != nil {
+		return agentproto.Session{}, err
+	}
+	if selected.UserSelection != nil {
+		opts.Profile = selected.UserSelection.Clone()
 	}
 	child, snap, err := s.store.CreateSwarmChildSession(parent, opts)
 	if err != nil {

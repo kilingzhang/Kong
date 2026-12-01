@@ -217,7 +217,11 @@ func (a *Controller) AgentSetProjectPinned(projectID string, pinned bool) {
 			"pinned":     pinned,
 		}, &out)
 		a.AgentRunMain(func() {
-			if a.gwMgr.ServerGenFor(sid) != gen || err != nil {
+			if a.gwMgr.ServerGenFor(sid) != gen {
+				return
+			}
+			if err != nil {
+				a.Host.QueueErrorToast(err)
 				return
 			}
 			a.gwMgr.RecordMutationAgentIndex(sid, out.Index)
@@ -283,7 +287,11 @@ func (a *Controller) AgentSetSessionPinned(sessionID string, pinned bool) {
 			"pinned":     pinned,
 		}, &out)
 		a.AgentRunMain(func() {
-			if a.gwMgr.ServerGenFor(sid) != gen || err != nil {
+			if a.gwMgr.ServerGenFor(sid) != gen {
+				return
+			}
+			if err != nil {
+				a.Host.QueueErrorToast(err)
 				return
 			}
 			a.gwMgr.RecordMutationAgentIndex(sid, out.Index)
@@ -363,6 +371,7 @@ func (a *Controller) AgentSetSessionSettled(sessionID string, settled bool) {
 					a.Host.MobileRuntime().SyncLiveActivity()
 					a.Host.InvalidateAllWindows()
 				}
+				a.Host.QueueErrorToast(err)
 				return
 			}
 			a.gwMgr.RecordMutationAgentIndex(sid, out.Index)
@@ -397,7 +406,11 @@ func (a *Controller) AgentMovePinnedSession(sessionID string, delta int) {
 			"delta":      delta,
 		}, &out)
 		a.AgentRunMain(func() {
-			if a.gwMgr.ServerGenFor(sid) != gen || err != nil {
+			if a.gwMgr.ServerGenFor(sid) != gen {
+				return
+			}
+			if err != nil {
+				a.Host.QueueErrorToast(err)
 				return
 			}
 			a.gwMgr.RecordMutationAgentIndex(sid, out.Index)

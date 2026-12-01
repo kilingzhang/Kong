@@ -429,7 +429,8 @@ func (h *workspaceHost) PrimaryChatBlockInWindow(win *kit.WorkspaceWindow) *kit.
 	return h.a.chatCtrl().PrimaryChatBlockInWindow(win)
 }
 func (h *workspaceHost) MarkVisibleActiveSessionRead()            { h.a.chatCtrl().MarkVisibleActiveSessionRead() }
-func (h *workspaceHost) SyncAgentAttachments()                    { h.a.chatCtrl().SyncAgentAttachments() }
+func (h *workspaceHost) SyncAgentAttachments()               { h.a.chatCtrl().SyncAgentAttachments() }
+func (h *workspaceHost) QueueToast(kind, title, detail string) { h.a.shell().QueueToast(kind, title, detail) }
 func (h *workspaceHost) DeletePaneBlock(blockID string)           { h.a.deletePaneBlock(blockID) }
 func (h *workspaceHost) OpenProjectPicker(blockID string)         { h.a.chatCtrl().AgentOpenProjectPicker(blockID) }
 func (h *workspaceHost) OpenRemoteProjectPicker(sid, id string)   { h.a.openRemoteProjectPicker(sid, id) }

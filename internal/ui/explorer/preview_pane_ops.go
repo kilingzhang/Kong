@@ -117,19 +117,7 @@ func (fp *filePreviewPane) isShowingDiff() bool {
 }
 
 func (fp *filePreviewPane) clearDiff() {
-	fp.diffView.diffRaw = ""
-	fp.diffView.diffKind = ""
-	fp.diffView.diffMovePath = ""
-	fp.diffView.diffAdditions = 0
-	fp.diffView.diffDeletions = 0
-	fp.diffView.diffRows = nil
-	fp.diffView.diffHasHunks = false
-	fp.diffView.diffMaxLine = 0
-	fp.diffView.diffCopyText = ""
-	fp.diffView.diffHasPayload = false
-	fp.diffView.diffViewMode = false
-	fp.diffView.diffScroll = ui.ScrollState{}
-	fp.diffView.diffCopiedAt = time.Time{}
+	fp.diffView = fpDiffViewState{revision: fp.diffView.revision + 1}
 }
 
 func (fp *filePreviewPane) applyTargetDiff(target kit.FilePreviewTarget, resetScroll bool) {
@@ -137,49 +125,39 @@ func (fp *filePreviewPane) applyTargetDiff(target kit.FilePreviewTarget, resetSc
 		fp.clearDiff()
 		return
 	}
-	meta := agentproto.FileChangeMeta{
-		Path:      target.Path,
-		Kind:      target.DiffKind,
-		MovePath:  target.DiffMovePath,
-		Additions: target.DiffAdditions,
-		Deletions: target.DiffDeletions,
-		Diff:      target.Diff,
-	}
-	rows, hasHunks, adds, dels := kit.ParseFileChangeDiffRows(meta)
-	maxLn := 0
-	copyLines := make([]string, 0, len(rows))
-	for _, r := range rows {
-		if r.OldLine > maxLn {
-			maxLn = r.OldLine
+	kind, move := strings.TrimSpace(target.DiffKind), strings.TrimSpace(target.DiffMovePath)
+	v := &fp.diffView
+	if resetScroll || !v.diffHasPayload || target.Path != fp.path ||
+		v.diffRaw != target.Diff || v.diffKind != kind || v.diffMovePath != move {
+		scroll, rowHeight := v.diffScroll, v.diffRowH
+		fp.clearDiff()
+		if !resetScroll {
+			v.diffScroll, v.diffRowH = scroll, rowHeight
 		}
-		if r.NewLine > maxLn {
-			maxLn = r.NewLine
+
+		meta := agentproto.FileChangeMeta{Path: target.Path, Kind: kind, MovePath: move, Diff: target.Diff}
+		v.diffRows, v.diffHasHunks, v.parsedAdditions, v.parsedDeletions = kit.ParseFileChangeDiffRows(meta)
+		if v.diffHasHunks {
+			v.gutter = make([]diffGutterLabels, len(v.diffRows))
 		}
-		copyLines = append(copyLines, r.Raw)
-	}
-	copyText := strings.Join(copyLines, "\n")
-	if copyText == "" {
-		copyText = strings.TrimSpace(target.Diff)
-	}
-	effAdd, effDel := target.DiffAdditions, target.DiffDeletions
-	if effAdd == 0 && effDel == 0 {
-		effAdd, effDel = adds, dels
+		copyLines := make([]string, 0, len(v.diffRows))
+		for _, r := range v.diffRows {
+			v.diffMaxLine = max(v.diffMaxLine, r.OldLine, r.NewLine)
+			copyLines = append(copyLines, r.Raw)
+		}
+		v.diffCopyText = strings.Join(copyLines, "\n")
+		if v.diffCopyText == "" {
+			v.diffCopyText = strings.TrimSpace(target.Diff)
+		}
+		v.diffRaw, v.diffKind, v.diffMovePath = target.Diff, kind, move
+		v.diffHasPayload = true
 	}
 
-	fp.diffView.diffRaw = target.Diff
-	fp.diffView.diffKind = strings.TrimSpace(target.DiffKind)
-	fp.diffView.diffMovePath = strings.TrimSpace(target.DiffMovePath)
-	fp.diffView.diffAdditions = effAdd
-	fp.diffView.diffDeletions = effDel
-	fp.diffView.diffRows = rows
-	fp.diffView.diffHasHunks = hasHunks
-	fp.diffView.diffMaxLine = maxLn
-	fp.diffView.diffCopyText = copyText
-	fp.diffView.diffHasPayload = true
-	fp.diffView.diffViewMode = true
-	if resetScroll {
-		fp.diffView.diffScroll = ui.ScrollState{}
+	v.diffAdditions, v.diffDeletions = target.DiffAdditions, target.DiffDeletions
+	if v.diffAdditions == 0 && v.diffDeletions == 0 {
+		v.diffAdditions, v.diffDeletions = v.parsedAdditions, v.parsedDeletions
 	}
+	v.diffViewMode = true
 }
 
 func (fp *filePreviewPane) cancelPendingLoad() {

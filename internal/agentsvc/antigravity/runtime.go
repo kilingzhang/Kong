@@ -39,14 +39,16 @@ var (
 	agyDetachedSubagentBackoffInterval         = 4 * time.Second
 	agyDetachedSubagentSpawnGrace              = 15 * time.Second
 	agyDetachedSubagentWaitingGrace            = 4 * time.Second
-	agyDetachedCommandMaxDuration              = 2 * time.Hour
+	agyDetachedCommandMaxDuration              = 45 * time.Minute
 	agyPromptCancelGrace                       = 5 * time.Second
 	agyAutoResumeBackoff                       = 1 * time.Second
 	inspectAntigravityTurnOutcomeFn            = InspectAntigravityTurnOutcome
 	inspectAntigravityConversationBusyFn       = InspectAntigravityConversationBusy
 	inspectAntigravityConversationStateFn      = InspectAntigravityConversationState
+	inspectAntigravitySilentTurnFinishedFn     = InspectAntigravitySilentTurnFinished
 	inspectAntigravityBackgroundTaskLogsFn     = InspectAntigravityBackgroundTaskLogs
 	inspectAntigravityRunningBackgroundToolsFn = InspectAntigravityRunningBackgroundTools
+	inspectAntigravityToolStepStatusFn         = InspectAntigravityToolStepStatus
 	inspectAntigravitySubagentRecordsFn        = InspectAntigravitySubagentRecords
 )
 
@@ -107,6 +109,7 @@ type agyLoadedSessionMeta struct {
 	pendingWakeupStepIdx   int64
 	pendingWakeupWatching  bool
 	pendingWakeupWatchSeq  uint64
+	heldPromptSessionID    string
 	lastKnownStepIdx       int64
 }
 
@@ -410,7 +413,7 @@ func (d *Driver) hasAntigravityLocalActivityLocked(sessionID string, now time.Ti
 		}
 	}
 	for _, meta := range d.agy.rt.loadedSessions {
-		if meta.pendingWakeupSessionID == sessionID && now.Before(meta.pendingWakeupUntil) {
+		if (meta.pendingWakeupSessionID == sessionID && now.Before(meta.pendingWakeupUntil)) || meta.heldPromptSessionID == sessionID {
 			return true
 		}
 	}
@@ -524,6 +527,10 @@ func (d *Driver) hasAntigravityBackgroundWorkForSession(sessionID string, now ti
 		}
 	}
 	for tid, meta := range d.agy.rt.loadedSessions {
+		if meta.heldPromptSessionID == sessionID {
+			d.agy.rt.mu.Unlock()
+			return true
+		}
 		if meta.pendingWakeupSessionID != sessionID {
 			continue
 		}
@@ -756,6 +763,10 @@ func (d *Driver) hasAntigravityBackgroundWork(now time.Time) bool {
 		}
 	}
 	for tid, meta := range d.agy.rt.loadedSessions {
+		if meta.heldPromptSessionID != "" {
+			d.agy.rt.mu.Unlock()
+			return true
+		}
 		if meta.pendingWakeupSessionID == "" {
 			continue
 		}

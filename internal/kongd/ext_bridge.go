@@ -221,7 +221,11 @@ func (m *ExtensionManager) RunBeforeTurnStart(ctx context.Context, in agentsvc.E
 				continue
 			}
 			if sub.WakeService == "when_marker_present" && it.mf.Hooks.ProjectActiveMarker != "" {
-				if projRoot == "" || !fileExists(filepath.Join(projRoot, filepath.FromSlash(it.mf.Hooks.ProjectActiveMarker))) {
+				marker := filepath.Join(projRoot, filepath.FromSlash(it.mf.Hooks.ProjectActiveMarker))
+				if projRoot != "" && it.id == "artideck" {
+					marker = artideckProjectServerInfoPath(projRoot)
+				}
+				if projRoot == "" || !fileExists(marker) {
 					m.recordSelectionContextChanged(in.SessionID, it.id, "")
 					continue
 				}

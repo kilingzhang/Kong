@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	"sort"
 	"strings"
 	"time"
 
@@ -121,6 +122,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 			turnCancel()
 			s.mu.Lock()
 			if s.activeTurnID == turnID {
+				s.lastTurnID = turnID
 				s.activeTurnID = ""
 				s.activeTurnCancel = nil
 				s.activeTurnDone = nil
@@ -140,7 +142,6 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 			sentCh <- err
 		}
 
-		s.flushOpenStreamItem(nativeID, turnID)
 		s.finalizeTurnResult(nativeID, turnID, res, err)
 	}()
 
@@ -157,6 +158,28 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 }
 
 func (s *Session) finalizeTurnResult(nativeID, turnID string, res protocol.PromptResult, err error) {
+	status := "completed"
+	errText := ""
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			status = "interrupted"
+		} else {
+			status = "failed"
+			errText = err.Error()
+		}
+	} else if strings.EqualFold(strings.TrimSpace(res.StopReason), "cancelled") {
+		status = "interrupted"
+	}
+
+	itemStatus := "completed"
+	if status != "completed" {
+		itemStatus = status
+	}
+	s.flushOpenStreamItemWithStatus(nativeID, turnID, itemStatus)
+	if status != "completed" {
+		s.closeUnfinishedInFlightTools(nativeID, turnID, status)
+	}
+
 	if res.Usage != nil && (res.Usage.InputTokens > 0 || res.Usage.OutputTokens > 0 || res.Usage.CachedReadTokens > 0 || res.Usage.TotalTokens > 0) {
 		s.recordPromptUsage(nativeID, turnID, res.Usage)
 		s.mu.Lock()
@@ -181,18 +204,6 @@ func (s *Session) finalizeTurnResult(nativeID, turnID string, res protocol.Promp
 		s.mu.Unlock()
 	}
 
-	status := "completed"
-	errText := ""
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			status = "interrupted"
-		} else {
-			status = "failed"
-			errText = err.Error()
-		}
-	} else if strings.EqualFold(strings.TrimSpace(res.StopReason), "cancelled") {
-		status = "interrupted"
-	}
 	s.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: s.sessionID,
@@ -201,6 +212,59 @@ func (s *Session) finalizeTurnResult(nativeID, turnID string, res protocol.Promp
 		Status:    status,
 		Error:     errText,
 	})
+}
+
+func (s *Session) closeUnfinishedInFlightTools(nativeID, turnID, finalStatus string) {
+	s.mu.Lock()
+	if len(s.inFlightTools) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	type openTool struct {
+		id   string
+		meta inFlightACPTool
+	}
+	unfinished := make([]openTool, 0, len(s.inFlightTools))
+	for id, meta := range s.inFlightTools {
+		unfinished = append(unfinished, openTool{id: id, meta: meta})
+	}
+	s.inFlightTools = nil
+	s.mu.Unlock()
+
+	sort.Slice(unfinished, func(i, j int) bool {
+		if unfinished[i].meta.StartedAtMs != unfinished[j].meta.StartedAtMs {
+			return unfinished[i].meta.StartedAtMs < unfinished[j].meta.StartedAtMs
+		}
+		return unfinished[i].id < unfinished[j].id
+	})
+	nowMs := time.Now().UnixMilli()
+	for _, entry := range unfinished {
+		var durMs int64
+		if entry.meta.StartedAtMs > 0 && nowMs > entry.meta.StartedAtMs {
+			durMs = nowMs - entry.meta.StartedAtMs
+		}
+		item := &agentproto.TurnItem{
+			ID:            entry.id,
+			Kind:          entry.meta.ItemKind,
+			ToolName:      entry.meta.ToolName,
+			Command:       entry.meta.Command,
+			Cwd:           entry.meta.Cwd,
+			Status:        finalStatus,
+			StartedAtMs:   entry.meta.StartedAtMs,
+			CompletedAtMs: nowMs,
+			DurationMs:    durMs,
+		}
+		s.emitEvent(agentproto.SessionEvent{
+			Type:       "item_completed",
+			SessionID:  s.sessionID,
+			ThreadID:   nativeID,
+			TurnID:     turnID,
+			ItemID:     entry.id,
+			Status:     finalStatus,
+			DurationMs: durMs,
+			Item:       item,
+		})
+	}
 }
 
 // SteerTurn interrupts an in-flight turn (if any) via `session/cancel` and starts the steered prompt.
@@ -327,8 +391,12 @@ func (s *Session) Close() error {
 	return nil
 }
 
-func (s *Session) handleDisconnected(_ error) {
+func (s *Session) handleDisconnected(gen uint64, _ error) {
 	s.mu.Lock()
+	if gen != s.clientGen {
+		s.mu.Unlock()
+		return
+	}
 	s.alive = false
 	s.stopIdleTimerLocked()
 	cancel := s.activeTurnCancel
@@ -378,7 +446,7 @@ func (s *Session) handleElicitationRequest(ctx context.Context, req protocol.Eli
 	if err != nil {
 		return map[string]any{"action": "cancel"}, nil
 	}
-	return protocol.BuildElicitationResponse(dec.Action, dec.Answers), nil
+	return protocol.BuildElicitationResponseWithSchema(dec.Action, dec.Answers, req.RequestedSchema), nil
 }
 
 func (s *Session) handlePermissionRequest(ctx context.Context, req protocol.PermissionRequest) (any, error) {
@@ -439,22 +507,27 @@ func (s *Session) handlePermissionRequest(ctx context.Context, req protocol.Perm
 func (s *Session) handleSessionUpdate(ev protocol.SessionUpdateEvent) {
 	s.mu.Lock()
 	turnID := s.activeTurnID
+	lastTurnID := s.lastTurnID
 	nativeID := s.nativeThreadID
 	s.mu.Unlock()
 
 	switch u := ev.(type) {
 	case protocol.ThoughtChunkUpdate:
-		if u.Text != "" {
+		// Ignore late post-turn updates and session/load history replays (#40629, #40328).
+		if turnID != "" && u.Text != "" {
 			s.streamTextChunk(nativeID, turnID, "thought", "reasoning_text_delta", u.Text)
 		}
 	case protocol.MessageChunkUpdate:
-		if u.Text != "" {
+		if turnID != "" && u.Text != "" {
 			s.streamTextChunk(nativeID, turnID, "assistant", "agent_delta", u.Text)
 		}
 	case protocol.ToolCallUpdate:
-		s.handleSessionToolCallUpdate(u, turnID, nativeID)
+		if turnID != "" {
+			s.handleSessionToolCallUpdate(u, turnID, nativeID)
+		}
 	case protocol.UsageUpdate:
-		s.handleSessionUsageUpdate(u, turnID, nativeID)
+		// Persist context usage even when reported after a turn ends (e.g. Kimi, #40220).
+		s.handleSessionUsageUpdate(u, turnID, lastTurnID, nativeID)
 	case protocol.ConfigOptionUpdate:
 		if len(u.ConfigOptions) > 0 {
 			s.mu.Lock()
@@ -473,6 +546,8 @@ func (s *Session) handleSessionUpdate(ev protocol.SessionUpdateEvent) {
 		s.driver.discoveredCommands["acp:"+s.backend] = u.Commands
 		s.driver.mu.Unlock()
 	case protocol.PlanUpdate:
-		s.handleSessionPlanUpdate(u, turnID, nativeID)
+		if turnID != "" {
+			s.handleSessionPlanUpdate(u, turnID, nativeID)
+		}
 	}
 }

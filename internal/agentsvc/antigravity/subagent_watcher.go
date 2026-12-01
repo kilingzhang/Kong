@@ -110,6 +110,16 @@ func (d *Driver) syncAntigravitySubagentSessions(
 	return anyCreated, anyChanged
 }
 
+func antigravitySettledSubagentStatus(st AntigravityConversationState) string {
+	if st.Killed {
+		return agentproto.SubagentStatusInterrupted
+	}
+	if st.Failed {
+		return agentproto.SubagentStatusFailed
+	}
+	return agentproto.SubagentStatusCompleted
+}
+
 func computeAggregateAntigravitySubagentStatus(subs []agentproto.SubagentStateMeta) (status string, anyActive bool, allWaiting bool) {
 	if len(subs) == 0 {
 		return agentproto.SubagentStatusCompleted, false, false
@@ -171,6 +181,8 @@ func (d *Driver) startAntigravityDetachedSubagentWatcher(ref *agyDetachedToolRef
 		interval:     interval,
 		waitingSince: make(map[string]time.Time),
 		waitingStep:  make(map[string]int64),
+		progressStep: make(map[string]int64),
+		progressAt:   make(map[string]time.Time),
 	}
 	d.agy.rt.mu.Unlock()
 
@@ -180,12 +192,15 @@ func (d *Driver) startAntigravityDetachedSubagentWatcher(ref *agyDetachedToolRef
 			d.agy.rt.mu.Lock()
 			stillActive := d.agy.rt.detachedTools[ts.threadID] != nil && d.agy.rt.detachedTools[ts.threadID][ts.toolCallID] == ref
 			var itemSnapshot agentproto.TurnItem
-			var startedAt time.Time
+			var startedAt, extendedUntil time.Time
 			var prevStalledMs int64
+			var prevStall *agentproto.SessionStallState
 			if stillActive {
 				itemSnapshot = agentsvc.CloneTurnItem(ref.item)
 				startedAt = ref.startedAt
+				extendedUntil = ref.extendedUntil
 				prevStalledMs = ref.stalledSinceMs
+				prevStall = agentproto.CloneSessionStallState(ref.stallState)
 			}
 			d.agy.rt.mu.Unlock()
 			if !stillActive {
@@ -201,12 +216,13 @@ func (d *Driver) startAntigravityDetachedSubagentWatcher(ref *agyDetachedToolRef
 				}
 			}
 
-			itemChanged, indexDirty := d.evaluateAntigravityWatcherChildren(ts, &itemSnapshot, startedAt, now)
+			eval := d.evaluateAntigravityWatcherChildren(ts, &itemSnapshot, startedAt, extendedUntil, now)
 			_, anyActive, allWaiting := computeAggregateAntigravitySubagentStatus(itemSnapshot.Subagents)
 			if anyActive {
 				return d.emitActiveAntigravitySubagentUpdate(ref, ts, agyActiveSubagentUpdateArgs{
-					itemSnapshot: itemSnapshot, prevStalledMs: prevStalledMs, now: now,
-					allWaiting: allWaiting, itemChanged: itemChanged, indexDirty: indexDirty,
+					itemSnapshot: itemSnapshot, prevStalledMs: prevStalledMs, prevStall: prevStall, now: now,
+					allWaiting: allWaiting, itemChanged: eval.itemChanged, indexDirty: eval.indexDirty,
+					stallSinceMs: eval.stallSinceMs, stallState: eval.stallState,
 				})
 			}
 			d.settleAntigravityDetachedSubagent(ref, ts, itemSnapshot, now)
@@ -264,6 +280,7 @@ func (d *Driver) reconcileAntigravitySubagentFromDB(
 		return false
 	}
 	swarmMembers, _ := InspectAntigravitySwarmMembers(dbPath)
+	inboxReports := InspectAntigravityParentInboxReports(dbPath)
 	now := time.Now()
 	nowMs := now.UnixMilli()
 	anyActive := false
@@ -272,6 +289,12 @@ func (d *Driver) reconcileAntigravitySubagentFromDB(
 		childID := strings.TrimSpace(sub.ThreadID)
 		if childID == "" {
 			continue
+		}
+		childDB := antigravitySiblingDBPath(dbPath, childID)
+		if strings.TrimSpace(sub.Model) == "" && childDB != "" {
+			if execModel := ReadAntigravityExecutedModel(childDB); execModel != "" {
+				sub.Model = execModel
+			}
 		}
 		if sub.Status == agentproto.SubagentStatusFailed || sub.Status == agentproto.SubagentStatusInterrupted || sub.Status == "declined" {
 			continue
@@ -285,14 +308,25 @@ func (d *Driver) reconcileAntigravitySubagentFromDB(
 			}
 			continue
 		}
-		childDB := antigravitySiblingDBPath(dbPath, childID)
-		st := inspectAntigravityConversationStateFn(childDB, -1)
-		if st.Known && !st.Busy {
-			if st.Failed {
+		if rep, ok := inboxReports[childID]; ok && rep.Reported {
+			if rep.Errored {
 				sub.Status = agentproto.SubagentStatusFailed
 			} else {
 				sub.Status = agentproto.SubagentStatusCompleted
 			}
+			if sub.CompletedAtMs <= 0 {
+				sub.CompletedAtMs = nowMs
+			}
+			if sub.Result == "" {
+				if resText := d.summarizeAntigravitySubagentTranscript(childID); resText != "" {
+					sub.Result = resText
+				}
+			}
+			continue
+		}
+		st := inspectAntigravityConversationStateFn(childDB, -1)
+		if st.Known && !st.Busy {
+			sub.Status = antigravitySettledSubagentStatus(st)
 			if sub.CompletedAtMs <= 0 {
 				sub.CompletedAtMs = nowMs
 			}

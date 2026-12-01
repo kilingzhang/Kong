@@ -102,6 +102,10 @@ func TestParseCodexServerVersionAndProfile(t *testing.T) {
 			if prof.SupportsPromptSuggestion != tc.wantPromptSuggest {
 				t.Fatalf("BuildProtocolProfile SupportsPromptSuggestion=%v, want %v", prof.SupportsPromptSuggestion, tc.wantPromptSuggest)
 			}
+			wantPreserves := sv.Known && sv.AtLeast(0, 171, 0)
+			if prof.PreservesDevInstrAcrossCompaction != wantPreserves {
+				t.Fatalf("BuildProtocolProfile PreservesDevInstrAcrossCompaction=%v, want %v", prof.PreservesDevInstrAcrossCompaction, wantPreserves)
+			}
 			initParams := BuildInitializeParams("0.2.2", sv)
 			if tc.wantMode == agentsvc.ProtocolModeV2 {
 				if initParams.Capabilities == nil || !initParams.Capabilities.ExperimentalAPI || !initParams.Capabilities.RequestAttestation {

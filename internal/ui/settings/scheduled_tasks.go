@@ -19,6 +19,7 @@ type WebhookFilterDraft struct {
 }
 
 type ScheduledTaskDraft struct {
+	DevicePlacement   kit.DevicePlacementState
 	EditingID         string
 	ServerID          string
 	Title             string
@@ -235,8 +236,13 @@ func scheduledTaskToDraft(serverID string, task agentproto.ScheduledTask) Schedu
 	}
 
 	ws := agentproto.NormalizeScheduledTaskWorkspaceStrategy(task.WorkspaceStrategy)
+	requirements := task.DeviceRequirements
+	if requirements == nil && task.UserSelection != nil {
+		requirements = task.UserSelection.DeviceRequirements
+	}
 	d := ScheduledTaskDraft{
 		EditingID:         task.ID,
+		DevicePlacement:   kit.DevicePlacementState{Requirements: agentproto.CloneDeviceRequirements(requirements)},
 		ServerID:          kit.NormalizeServerID(serverID),
 		Title:             task.Title,
 		Prompt:            task.Prompt,
@@ -537,6 +543,15 @@ func (s *Controller) renderScheduledTaskRow(
 				promptPreview = promptPreview[:160] + "…"
 			}
 			ui.Text(c, promptPreview).FontSize(12).TextColor(p.Muted).MaxLines(2)
+			if task.DeviceRequirements != nil {
+				deviceLabel := tx.DevicePlacementAutomatic()
+				if task.SessionID != "" {
+					if session, ok := s.host.FindSessionAny(kit.QualifyServerEntityID(serverID, task.SessionID)); ok {
+						deviceLabel = s.SettingsTargetLabel(tx, kit.ExecutionDeviceServerID(session))
+					}
+				}
+				ui.Text(c, tx.DevicePlacementTitle()+": "+deviceLabel).FontSize(11.5).TextColor(p.Muted)
+			}
 
 			ui.Row(c).FillWidth().Wrap().GapX(8).GapY(4).AlignItems(ui.Center).Children(func() {
 				schedText := kit.FormatScheduledTaskScheduleLabel(tx, task.Schedule, timeZone)

@@ -9,6 +9,7 @@ import (
 	"kong/internal/client/prefs"
 	_ "kong/internal/fdlimit"
 	"kong/internal/nodebridge"
+	"kong/internal/transport/netproxy"
 	chat "kong/internal/ui/chat"
 	"kong/internal/ui/chat/gitpanel"
 	mediaui "kong/internal/ui/chat/media"
@@ -113,6 +114,7 @@ type app struct {
 }
 
 func newApp() *app {
+	netproxy.InstallDefaultTransport()
 	a := &app{
 		material:     1,
 		paneStyle:    1,

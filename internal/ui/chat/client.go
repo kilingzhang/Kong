@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"kong/internal/pathfmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -9,6 +8,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/cosmos"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	toolcards "kong/internal/ui/chat/toolcards"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
@@ -55,10 +55,11 @@ type agentPendingItemApproval = agentchat.PendingItemApproval
 
 type SessionView struct {
 	agentchat.SessionCore
-	ToolScrolls    map[string]*ui.ScrollState
-	TimelineGroups map[string]*AgentTimelineGroupState
-	SwarmBoard     *agentSwarmBoardView
-	streamedReply  streamedReply
+	ToolScrolls      map[string]*ui.ScrollState
+	TimelineGroups   map[string]*AgentTimelineGroupState
+	SwarmBoard       *agentSwarmBoardView
+	streamedReply    streamedReply
+	historyRetention sessionHistoryRetention
 }
 
 func (sv *SessionView) core() *agentchat.SessionCore {
@@ -108,6 +109,7 @@ type agentRuntimeModeLimitEntry struct {
 
 type PaneView struct {
 	Draft                    string
+	DevicePlacement          kit.DevicePlacementState
 	Scroll                   ui.ScrollState
 	ComposerH                float32
 	ScrollAnchor             paneScrollAnchorState

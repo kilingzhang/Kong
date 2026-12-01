@@ -370,6 +370,9 @@ func (a *Controller) agentRevealCitation(c *ui.Context, blk *kit.UIBlock, pv *Pa
 		pv.Citations.citationPendingReveal = &cit
 		pv.Citations.citationPendingRevealAlt = altCopy
 		a.SwitchBlockSessionWithDraftProject(blk, cit.ThreadID, "")
+		a.RecordWorkspaceNav()
+		a.SyncAgentAttachments()
+		a.Host.InvalidateAllWindows()
 		c.Invalidate()
 		return
 	}

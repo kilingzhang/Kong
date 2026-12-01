@@ -19,7 +19,7 @@ The current workbench is laying the foundation for this end state.
 ## 2. Core Scenarios
 
 1. **At your desk, driving multiple parallel tracks**
-   Advance multiple tasks across repositories, machines, and engines simultaneously. Glance at the live-updated global progress or drop a new thought to Kong without opening a dozen individual sessions to assign work one by one.
+   Advance multiple tasks across repositories, machines, and engines simultaneously. Glance at the live-updated global progress or drop a new thought to Kong without opening a dozen individual sessions to assign work one by one. Tasks run on this device by default. You can choose another device you own or ask Kong to pick one by hardware, available resources, and custom labels. For example, a build can request a Mac labeled `ios-build` with enough free memory.
 2. **Away from desk and checking in anytime (meetings, commuting, off work, sleeping)**
    Tasks keep moving while you are away, with background workers digesting each output and refreshing the latest status. Open Kong on your phone/iPad on the go, or sit back down at your desk to see current progress and the decision queue immediately—no waiting for ad-hoc summaries.
 3. **Diving into a single task on demand**

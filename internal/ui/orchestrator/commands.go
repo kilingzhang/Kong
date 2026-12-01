@@ -161,7 +161,7 @@ func (ctrl *Controller) HandleSwarmCommand(blockID, sessionID, action, argText, 
 	case "status", "open":
 		ctrl.host.EnsureSwarmBoardSplitOpen(blockID, sessionID)
 	case "post":
-		ctrl.host.TriggerSwarmPost(sessionID, argText)
+		ctrl.host.TriggerSwarmPost(sessionID, argText, nil)
 	case "start":
 		if mode == "" {
 			mode = "adaptive"

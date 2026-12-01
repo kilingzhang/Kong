@@ -205,6 +205,7 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (agentpro
 	s.clearSessionTurnDiff(sessionID)
 	s.clearSessionWarnings(sessionID)
 	s.clearSessionStreamState(sessionID)
+	s.clearSessionWakeWatcher(sessionID)
 	s.deletePersistedSchedulerEvents(sessionID)
 	s.cleanupSessionMediaDir(sessionID)
 

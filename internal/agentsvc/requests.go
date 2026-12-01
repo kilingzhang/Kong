@@ -107,15 +107,23 @@ func (s *Service) pendingCountsBySession() map[string]sessionPendingCounts {
 }
 
 func (s *Service) pendingCountForSession(sessionID string) int {
+	return s.pendingCountsForSession(sessionID).total
+}
+
+func (s *Service) pendingCountsForSession(sessionID string) sessionPendingCounts {
+	var count sessionPendingCounts
 	if sessionID == "" {
-		return 0
+		return count
 	}
 	s.reqs.reqMu.Lock()
 	defer s.reqs.reqMu.Unlock()
-	count := 0
 	for _, entry := range s.reqs.pendingReqs {
-		if entry.req.SessionID == sessionID {
-			count++
+		if entry.req.SessionID != sessionID {
+			continue
+		}
+		count.total++
+		if entry.req.Kind != agentproto.PendingRequestUserInput {
+			count.approvals++
 		}
 	}
 	return count
@@ -155,15 +163,23 @@ func (s *Service) applySessionBackgroundState(sess *agentproto.Session, state se
 }
 
 func (s *Service) withPendingCounts(snap agentproto.IndexSnapshot) agentproto.IndexSnapshot {
+	s.enrichIndexSessions(snap.Sessions)
+	return snap
+}
+
+func (s *Service) enrichIndexSessions(sessions []agentproto.Session) {
+	if len(sessions) == 0 {
+		return
+	}
 	counts := s.pendingCountsBySession()
 	bgStates := s.backgroundTaskStatesBySession()
-	for i := range snap.Sessions {
-		count := counts[snap.Sessions[i].ID]
-		snap.Sessions[i].PendingCount = count.total
-		snap.Sessions[i].PendingApprovalCount = count.approvals
-		s.applySessionBackgroundState(&snap.Sessions[i], bgStates[snap.Sessions[i].ID])
+	for i := range sessions {
+		sess := &sessions[i]
+		count := counts[sess.ID]
+		sess.PendingCount = count.total
+		sess.PendingApprovalCount = count.approvals
+		s.applySessionBackgroundState(sess, bgStates[sess.ID])
 	}
-	return snap
 }
 
 // PendingRequests returns a snapshot of currently active blocking requests for sessionID.

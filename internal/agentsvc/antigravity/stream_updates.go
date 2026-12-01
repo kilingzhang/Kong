@@ -8,10 +8,40 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
+
+var agyConversationUUIDRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// antigravityChildToolSessionID detects `agy acp` forwarded child-session tool call IDs
+// (`<childConversationUuid>:<toolCallId>`) distinct from rootSessionID (#46160).
+func antigravityChildToolSessionID(toolCallID, rootSessionID string) (string, bool) {
+	prefix, suffix, ok := strings.Cut(toolCallID, ":")
+	if !ok || prefix == "" || strings.TrimSpace(suffix) == "" {
+		return "", false
+	}
+	if !agyConversationUUIDRe.MatchString(prefix) {
+		return "", false
+	}
+	if strings.EqualFold(prefix, strings.TrimSpace(rootSessionID)) {
+		return "", false
+	}
+	return prefix, true
+}
+
+func isAntigravityForwardedChildToolUpdate(raw json.RawMessage, rootSessionID string) bool {
+	var head struct {
+		ToolCallID string `json:"toolCallId"`
+	}
+	if json.Unmarshal(raw, &head) != nil {
+		return false
+	}
+	_, ok := antigravityChildToolSessionID(head.ToolCallID, rootSessionID)
+	return ok
+}
 
 func (d *Driver) handleAntigravitySessionUpdate(notif agySessionNotification) {
 	var base struct {
@@ -92,14 +122,20 @@ func (d *Driver) handleAntigravitySessionUpdate(notif agySessionNotification) {
 		if json.Unmarshal(notif.Update, &u) == nil && (u.Used > 0 || u.Size > 0) {
 			d.applyAntigravityUsageUpdate(ts, u.Used, u.Size)
 		}
+		d.reconcileAntigravityMidTurnSubagents(ts)
 	}
 
 	if ts.isOutOfTurn {
 		ts.mu.Lock()
 		switch base.SessionUpdate {
-		case "agent_thought_chunk", "tool_call", "tool_call_update":
+		case "agent_thought_chunk":
 			ts.sawAssistantAfterTool = false
 			ts.sawUsageAfterAssistant = false
+		case "tool_call", "tool_call_update":
+			if !isAntigravityForwardedChildToolUpdate(notif.Update, notif.SessionID) {
+				ts.sawAssistantAfterTool = false
+				ts.sawUsageAfterAssistant = false
+			}
 		case "agent_message_chunk":
 			ts.sawAssistantAfterTool = true
 		case "usage_update":
@@ -347,14 +383,19 @@ func (d *Driver) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.Ra
 
 	sanitizeAntigravityToolUpdatePayload(&u)
 
-	if d.handleAntigravityUpdateStepsPlanUpdate(ts, u) {
+	_, isChildTool := antigravityChildToolSessionID(u.ToolCallID, ts.threadID)
+	if !isChildTool && d.handleAntigravityUpdateStepsPlanUpdate(ts, u) {
 		return
 	}
 
 	ts.mu.Lock()
 	var preClose *agentproto.SessionEvent
-	if ev, ok := d.closeOpenAntigravityStreamItemLocked(ts); ok {
-		preClose = &ev
+	// Forwarded background child tool updates (<childUUID>:<toolCallId>) must not split
+	// the parent session's active streaming Markdown or reasoning segment (#46160).
+	if !isChildTool {
+		if ev, ok := d.closeOpenAntigravityStreamItemLocked(ts); ok {
+			preClose = &ev
+		}
 	}
 
 	idx, exists := ts.toolIdxByID[u.ToolCallID]
@@ -429,7 +470,9 @@ func (d *Driver) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.Ra
 	if merged.Kind == "file_change" && len(merged.Changes) > 0 {
 		d.svc.SetLiveFileChanges(ts.sessionID, ts.turnID, merged.ID, merged.Changes)
 	}
-	d.reconcileAntigravityLiveSubagentUpdate(ts, idx, &merged, &settled)
+	if !isChildTool {
+		d.reconcileAntigravityLiveSubagentUpdate(ts, idx, &merged, &settled)
+	}
 
 	cp := agentsvc.CloneTurnItem(merged)
 	d.emitAntigravityToolUpdateEvents(ts, prev, cp, exists, settled)
@@ -444,6 +487,109 @@ func (d *Driver) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.Ra
 				Text:      capped,
 			})
 		}
+	}
+}
+
+// reconcileAntigravityMidTurnSubagents checks active async subagent items whenever a reply
+// segment ends (usage_update) so children that already reported back, went idle, errored, or were
+// killed stop showing as running mid-turn (#44099, #45102, #45769).
+func (d *Driver) reconcileAntigravityMidTurnSubagents(ts *agyActiveTurnState) {
+	if ts == nil || ts.dbPath == "" {
+		return
+	}
+	ts.mu.Lock()
+	var activeIdxs []int
+	for i := range ts.items {
+		it := ts.items[i]
+		if it.Kind == "subagent" && hasAntigravityAsyncChildThreads(it) && (it.Status == "running" || it.Status == "inProgress" || it.Status == "pending") {
+			activeIdxs = append(activeIdxs, i)
+		}
+	}
+	ts.mu.Unlock()
+	if len(activeIdxs) == 0 {
+		return
+	}
+	swarmMembers, _ := InspectAntigravitySwarmMembers(ts.dbPath)
+	inboxReports := InspectAntigravityParentInboxReports(ts.dbPath)
+	nowMs := time.Now().UnixMilli()
+
+	var events []agentproto.SessionEvent
+	anyIndexDirty := false
+	ts.mu.Lock()
+	for _, idx := range activeIdxs {
+		if idx < 0 || idx >= len(ts.items) {
+			continue
+		}
+		it := &ts.items[idx]
+		itemChanged := false
+		for j := range it.Subagents {
+			sub := &it.Subagents[j]
+			if agentproto.IsSubagentSettledStatus(sub.Status) {
+				continue
+			}
+			childID := strings.TrimSpace(sub.ThreadID)
+			if childID == "" {
+				continue
+			}
+			childDB := antigravitySiblingDBPath(ts.dbPath, childID)
+			if strings.TrimSpace(sub.Model) == "" && childDB != "" {
+				if execModel := ReadAntigravityExecutedModel(childDB); execModel != "" {
+					sub.Model = execModel
+					itemChanged = true
+				}
+			}
+			var settledStatus string
+			if settledSwarm, swarmSt := applyAntigravitySwarmMemberSettlement(swarmMembers, sub, nowMs); settledSwarm {
+				settledStatus = swarmSt
+			} else if rep, ok := inboxReports[childID]; ok && rep.Reported {
+				if rep.Errored {
+					settledStatus = agentproto.SubagentStatusFailed
+				} else {
+					settledStatus = agentproto.SubagentStatusCompleted
+				}
+			} else if st := inspectAntigravityConversationStateFn(childDB, -1); st.Known && !st.Busy {
+				settledStatus = antigravitySettledSubagentStatus(st)
+			}
+			if settledStatus == "" {
+				continue
+			}
+			if d.settleAntigravitySubagentEntry(sub, childID, settledStatus, nowMs, true, false) {
+				itemChanged = true
+			}
+			if _, changed := d.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, ts.startedAtMs, sub); changed {
+				anyIndexDirty = true
+			}
+		}
+		if !itemChanged {
+			continue
+		}
+		aggStatus, anyActive, _ := computeAggregateAntigravitySubagentStatus(it.Subagents)
+		it.Status = aggStatus
+		if !anyActive && it.CompletedAtMs <= 0 {
+			it.CompletedAtMs = nowMs
+			if it.DurationMs <= 0 && it.StartedAtMs > 0 && nowMs > it.StartedAtMs {
+				it.DurationMs = nowMs - it.StartedAtMs
+			}
+		}
+		cp := agentsvc.CloneTurnItem(*it)
+		events = append(events, agentproto.SessionEvent{
+			Type:       "subagent_updated",
+			SessionID:  ts.sessionID,
+			ThreadID:   ts.threadID,
+			TurnID:     ts.turnID,
+			ItemID:     cp.ID,
+			Status:     cp.Status,
+			Text:       cp.Text,
+			DurationMs: cp.DurationMs,
+			Item:       &cp,
+		})
+	}
+	ts.mu.Unlock()
+	for _, ev := range events {
+		d.svc.EmitSessionEvent(ev)
+	}
+	if anyIndexDirty {
+		d.svc.NotifyIndexChanged(d.svc.Store().BumpRuntimeRevisionSnapshot())
 	}
 }
 

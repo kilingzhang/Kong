@@ -4,8 +4,11 @@ package antigravity
 
 import (
 	"context"
+	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/resourcediag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1106,5 +1109,473 @@ func TestAntigravityOutOfTurnCompletedWhileBusyArmsPendingWakeupAndProjectsRunni
 	idx2 := svc.Index()
 	if len(idx2.Sessions) != 1 || idx2.Sessions[0].Status != "running" {
 		t.Fatalf("expected projected Status=running after out-of-turn armed pendingWakeup, got %+v", idx2.Sessions)
+	}
+}
+
+func TestInspectAntigravityConversationState_SummaryKilledAndIdleOverridesToolBusy(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 CLI not available")
+	}
+	if agyDetachedCommandMaxDuration != 45*time.Minute {
+		t.Fatalf("agyDetachedCommandMaxDuration = %v, want 45m", agyDetachedCommandMaxDuration)
+	}
+
+	root := t.TempDir()
+	convDir := filepath.Join(root, "conversations")
+	if err := os.MkdirAll(convDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	convID := "eabf37eb-72d1-4a16-97d1-ee25e056fa9e"
+	childDB := filepath.Join(convDir, convID+".db")
+	sumDB := filepath.Join(root, "conversation_summaries.db")
+
+	plannerWithTool := encodeTestProtoFieldBytes(
+		agyProtoPlannerResponse,
+		encodeTestProtoFieldBytes(agyProtoPlannerToolCalls, []byte("tc-1")),
+	)
+	sqlSteps := fmt.Sprintf(
+		"CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, step_payload BLOB);\n"+
+			"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (0, %d, 3, X'%x');\n"+
+			"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (1, 132, 3, X'');\n",
+		agyPlannerResponseStepType, plannerWithTool,
+	)
+	if out, err := exec.Command("sqlite3", childDB, sqlSteps).CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 childDB: %v (%s)", err, string(out))
+	}
+
+	// Without conversation_summaries.db, a trailing tool-calling planner step remains Busy.
+	st := InspectAntigravityConversationState(childDB, -1)
+	if !st.Known || !st.Busy || st.Killed || st.MaxStepIdx != 1 {
+		t.Fatalf("without summary DB: got %+v, want Known=true Busy=true Killed=false MaxStepIdx=1", st)
+	}
+
+	writeSummary := func(stepCount int, status string, notFullyIdle, killed int) {
+		t.Helper()
+		q := fmt.Sprintf(
+			"PRAGMA journal_mode=WAL;\n"+
+				"CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, step_count INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT '', not_fully_idle NUMERIC NOT NULL DEFAULT 0, killed NUMERIC NOT NULL DEFAULT 0);\n"+
+				"INSERT OR REPLACE INTO conversation_summaries (conversation_id, step_count, status, not_fully_idle, killed) VALUES ('%s', %d, '%s', %d, %d);\n",
+			convID, stepCount, status, notFullyIdle, killed,
+		)
+		if out, err := exec.Command("sqlite3", sumDB, q).CombinedOutput(); err != nil {
+			t.Fatalf("sqlite3 sumDB: %v (%s)", err, string(out))
+		}
+	}
+
+	// Still running in summary DB -> stays Busy.
+	writeSummary(2, "CASCADE_RUN_STATUS_RUNNING", 1, 0)
+	if got := InspectAntigravityConversationState(childDB, -1); !got.Known || !got.Busy || got.Killed {
+		t.Fatalf("running summary: got %+v, want Busy=true Killed=false", got)
+	}
+
+	// Stale summary DB (step_count < MaxStepIdx+1) must NOT override a newer step as idle.
+	writeSummary(1, "CASCADE_RUN_STATUS_IDLE", 0, 0)
+	if got := InspectAntigravityConversationState(childDB, -1); !got.Known || !got.Busy || got.Killed {
+		t.Fatalf("stale idle summary: got %+v, want Busy=true", got)
+	}
+
+	// Killed in summary DB covering latest step -> settles as Killed (interrupted) and not Busy.
+	writeSummary(2, "CASCADE_RUN_STATUS_IDLE", 0, 1)
+	if got := InspectAntigravityConversationState(childDB, -1); !got.Known || got.Busy || !got.Killed || got.Failed {
+		t.Fatalf("killed summary: got %+v, want Known=true Busy=false Killed=true Failed=false", got)
+	}
+
+	// Cleanly IDLE (not_fully_idle=0, not killed) covering latest step -> settles as not Busy.
+	writeSummary(2, "CASCADE_RUN_STATUS_IDLE", 0, 0)
+	if got := InspectAntigravityConversationState(childDB, -1); !got.Known || got.Busy || got.Killed || got.Failed {
+		t.Fatalf("idle summary: got %+v, want Known=true Busy=false Killed=false Failed=false", got)
+	}
+
+	// Killed before writing any steps to childDB -> still recognized as Known & Killed.
+	missingDB := filepath.Join(convDir, "11111111-2222-3333-4444-555555555555.db")
+	qMissing := "INSERT OR REPLACE INTO conversation_summaries (conversation_id, step_count, status, not_fully_idle, killed) VALUES ('11111111-2222-3333-4444-555555555555', 0, 'CASCADE_RUN_STATUS_IDLE', 0, 1);\n"
+	if out, err := exec.Command("sqlite3", sumDB, qMissing).CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 sumDB missing: %v (%s)", err, string(out))
+	}
+	if got := InspectAntigravityConversationState(missingDB, -1); !got.Known || got.Busy || !got.Killed {
+		t.Fatalf("killed before child DB exists: got %+v, want Known=true Busy=false Killed=true", got)
+	}
+}
+
+func TestAntigravityDetachedSubagentWatcherSettlesKilledSubagentImmediately(t *testing.T) {
+	prevPoll := agyDetachedSubagentPollInterval
+	prevStateFn := inspectAntigravityConversationStateFn
+	prevWakeupGrace := agyOutOfTurnWakeupGrace
+	agyDetachedSubagentPollInterval = 20 * time.Millisecond
+	agyOutOfTurnWakeupGrace = 5 * time.Second
+	t.Cleanup(func() {
+		agyDetachedSubagentPollInterval = prevPoll
+		inspectAntigravityConversationStateFn = prevStateFn
+		agyOutOfTurnWakeupGrace = prevWakeupGrace
+	})
+
+	var killed atomic.Bool
+	inspectAntigravityConversationStateFn = func(dbPath string, _ int64) AntigravityConversationState {
+		if strings.Contains(dbPath, "child-killed-1") {
+			if killed.Load() {
+				return AntigravityConversationState{Known: true, Busy: false, Killed: true, MaxStepIdx: 117}
+			}
+			return AntigravityConversationState{Known: true, Busy: true, MaxStepIdx: 117}
+		}
+		return AntigravityConversationState{MaxStepIdx: -1}
+	}
+
+	peer := newMockACPPeer(t)
+	var evMu sync.Mutex
+	var lastSubEv *agentproto.SessionEvent
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev agentproto.SessionEvent) {
+		if ev.Type == "subagent_updated" && ev.ItemID == "call_killed_sub_1" {
+			cp := ev
+			evMu.Lock()
+			lastSubEv = &cp
+			evMu.Unlock()
+		}
+	})
+	drv := mustAgyDriver(t, svc)
+
+	proj, _, err := svc.AddProject("KilledSubagentRepo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentSess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    agentproto.EngineAntigravity,
+		Model:     "gemini-4-carbon",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nowMs := time.Now().UnixMilli()
+	subItem := agentproto.TurnItem{
+		ID:          "call_killed_sub_1",
+		Kind:        "subagent",
+		ToolName:    "invoke_subagent",
+		Text:        "Kong Remote Desktop Auditor",
+		Status:      "running",
+		StartedAtMs: nowMs,
+		Subagents: []agentproto.SubagentStateMeta{{
+			SubagentID:  "antigravity:child-killed-1",
+			ThreadID:    "child-killed-1",
+			Role:        "Kong Remote Desktop Auditor",
+			Title:       "Kong Remote Desktop Auditor",
+			Origin:      agentproto.SubagentOriginProviderNative,
+			Status:      agentproto.SubagentStatusRunning,
+			StartedAtMs: nowMs,
+		}},
+	}
+	drv.syncAntigravitySubagentSessions(parentSess.ID, "parent-killed-thread", "turn-killed-1", nowMs, &subItem)
+	childSessID := subItem.Subagents[0].SessionID
+	if childSessID == "" {
+		t.Fatal("expected child subagent session ID to be created")
+	}
+
+	ref := &agyDetachedToolRef{
+		sessionID:     parentSess.ID,
+		threadID:      "parent-killed-thread",
+		turnID:        "turn-killed-1",
+		toolCallID:    subItem.ID,
+		dbPath:        filepath.Join(t.TempDir(), "conversations", "parent-killed-thread.db"),
+		preStepIdx:    10,
+		asyncSubagent: true,
+		startedAt:     time.Now(),
+		lastOutputAt:  time.Now(),
+		item:          subItem,
+	}
+	drv.agy.rt.mu.Lock()
+	if drv.agy.rt.client == nil {
+		drv.agy.rt.client = &agyACPClient{}
+		t.Cleanup(func() {
+			drv.agy.rt.mu.Lock()
+			drv.agy.rt.client = nil
+			drv.agy.rt.mu.Unlock()
+		})
+	}
+	if drv.agy.rt.detachedTools == nil {
+		drv.agy.rt.detachedTools = make(map[string]map[string]*agyDetachedToolRef)
+	}
+	drv.agy.rt.detachedTools[ref.threadID] = map[string]*agyDetachedToolRef{ref.toolCallID: ref}
+	drv.agy.rt.mu.Unlock()
+	drv.startAntigravityDetachedSubagentWatcher(ref)
+
+	if bg := drv.BackgroundStateForSession(parentSess.ID, time.Now()); bg.Count != 1 {
+		t.Fatalf("expected active background Count=1 before kill, got %+v", bg)
+	}
+
+	killed.Store(true)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		bg := drv.BackgroundStateForSession(parentSess.ID, time.Now())
+		if bg.Count == 0 && !bg.WakeupPending {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	bg := drv.BackgroundStateForSession(parentSess.ID, time.Now())
+	if bg.Count != 0 || bg.WakeupPending {
+		t.Fatalf("expected killed subagent to clear background state immediately without pending wakeup, got %+v", bg)
+	}
+	childSess, _, found := svc.Store().FindSession(childSessID)
+	if !found || childSess.ProviderSubagent == nil || childSess.ProviderSubagent.Status != agentproto.SubagentStatusInterrupted {
+		t.Fatalf("expected child subagent session status=interrupted, got found=%v sess=%+v", found, childSess)
+	}
+	evMu.Lock()
+	gotEv := lastSubEv
+	evMu.Unlock()
+	if gotEv == nil || gotEv.Status != agentproto.SubagentStatusInterrupted {
+		t.Fatalf("expected subagent_updated event status=interrupted, got %+v", gotEv)
+	}
+}
+
+func TestInspectAntigravityToolStepStatusAndDetachedCommandFallback(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 CLI not available")
+	}
+
+	root := t.TempDir()
+	convDir := filepath.Join(root, "conversations")
+	if err := os.MkdirAll(convDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	convID := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	dbPath := filepath.Join(convDir, convID+".db")
+	sumDB := filepath.Join(root, "conversation_summaries.db")
+
+	toolMeta := encodeTestProtoFieldBytes(
+		agyProtoMetaToolCall,
+		encodeTestProtoFieldBytes(1, []byte("call_bg_cmd_1")),
+	)
+	taskDetails := []byte("task-log-placeholder")
+	sqlInit := fmt.Sprintf(
+		"CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, metadata BLOB, task_details BLOB);\n"+
+			"INSERT INTO steps (idx, step_type, status, metadata, task_details) VALUES (1, 132, 2, X'%x', X'%x');\n",
+		toolMeta, taskDetails,
+	)
+	if out, err := exec.Command("sqlite3", dbPath, sqlInit).CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 init: %v (%s)", err, string(out))
+	}
+
+	// Active step without summary DB -> running and not settled.
+	if running := InspectAntigravityRunningBackgroundTools(dbPath, 0); !running["call_bg_cmd_1"] {
+		t.Fatalf("expected call_bg_cmd_1 running, got %+v", running)
+	}
+	if _, settled := InspectAntigravityToolStepStatus(dbPath, 0, "call_bg_cmd_1", true); settled {
+		t.Fatal("expected active step without summary DB not settled")
+	}
+
+	// Summary DB reports killed=1 -> RunningBackgroundTools returns nil and ToolStepStatus returns interrupted.
+	qKilled := fmt.Sprintf(
+		"PRAGMA journal_mode=WAL;\n"+
+			"CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, step_count INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT '', not_fully_idle NUMERIC NOT NULL DEFAULT 0, killed NUMERIC NOT NULL DEFAULT 0);\n"+
+			"INSERT OR REPLACE INTO conversation_summaries (conversation_id, step_count, status, not_fully_idle, killed) VALUES ('%s', 2, 'CASCADE_RUN_STATUS_IDLE', 0, 1);\n",
+		convID,
+	)
+	if out, err := exec.Command("sqlite3", sumDB, qKilled).CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 sumDB: %v (%s)", err, string(out))
+	}
+	if running := InspectAntigravityRunningBackgroundTools(dbPath, 0); len(running) != 0 {
+		t.Fatalf("expected killed conversation to report no running bg tools, got %+v", running)
+	}
+	if st, settled := InspectAntigravityToolStepStatus(dbPath, 0, "call_bg_cmd_1", true); !settled || st != "interrupted" {
+		t.Fatalf("expected interrupted from killed summary, got (%q, %v)", st, settled)
+	}
+	// Daemon commands (allowSummaryIdle=false) must not be settled solely by summary IDLE.
+	if _, settled := InspectAntigravityToolStepStatus(dbPath, 0, "call_bg_cmd_1", false); settled {
+		t.Fatal("expected allowSummaryIdle=false to ignore summary kill/idle for active step")
+	}
+
+	// Explicit step transition to DONE (3) settles even when allowSummaryIdle=false.
+	if out, err := exec.Command("sqlite3", dbPath, "UPDATE steps SET status = 3 WHERE idx = 1;").CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 update: %v (%s)", err, string(out))
+	}
+	if st, settled := InspectAntigravityToolStepStatus(dbPath, 0, "call_bg_cmd_1", false); !settled || st != "completed" {
+		t.Fatalf("expected completed from step status=3, got (%q, %v)", st, settled)
+	}
+
+	// Verify detached log tailer settles via DB fallback and skips pendingWakeup on interrupted.
+	prevStepFn := inspectAntigravityToolStepStatusFn
+	prevWakeup := agyOutOfTurnWakeupGrace
+	agyOutOfTurnWakeupGrace = 5 * time.Second
+	inspectAntigravityToolStepStatusFn = func(string, int64, string, bool) (string, bool) {
+		return "interrupted", true
+	}
+	t.Cleanup(func() {
+		inspectAntigravityToolStepStatusFn = prevStepFn
+		agyOutOfTurnWakeupGrace = prevWakeup
+	})
+
+	peer := newMockACPPeer(t)
+	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
+	drv := mustAgyDriver(t, svc)
+	proj, _, err := svc.AddProject("DetachedCmdFallbackRepo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    agentproto.EngineAntigravity,
+		Model:     "gemini-4-carbon",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := &agyDetachedToolRef{
+		sessionID:    sess.ID,
+		threadID:     "cmd-fallback-thread",
+		turnID:       "turn-cmd-1",
+		toolCallID:   "call_bg_cmd_1",
+		dbPath:       dbPath,
+		preStepIdx:   0,
+		startedAt:    time.Now(),
+		lastOutputAt: time.Now(),
+		item:         agentproto.TurnItem{ID: "call_bg_cmd_1", Kind: "command", Status: "running", Command: "sleep 999"},
+	}
+	drv.agy.rt.mu.Lock()
+	if drv.agy.rt.client == nil {
+		drv.agy.rt.client = &agyACPClient{}
+		t.Cleanup(func() {
+			drv.agy.rt.mu.Lock()
+			drv.agy.rt.client = nil
+			drv.agy.rt.mu.Unlock()
+		})
+	}
+	drv.agy.rt.detachedTools = map[string]map[string]*agyDetachedToolRef{
+		ref.threadID: {ref.toolCallID: ref},
+	}
+	drv.agy.rt.mu.Unlock()
+
+	keepGoing, _ := drv.pollAntigravityDetachedLogOnce(&agyDetachedLogTailState{
+		ref: ref, sessionID: ref.sessionID, threadID: ref.threadID, turnID: ref.turnID,
+		toolCallID: ref.toolCallID, dbPath: ref.dbPath, preStepIdx: ref.preStepIdx, interval: time.Second,
+	})
+	if keepGoing {
+		t.Fatal("expected pollAntigravityDetachedLogOnce to stop after DB settlement")
+	}
+	if bg := drv.BackgroundStateForSession(sess.ID, time.Now()); bg.Count != 0 || bg.WakeupPending {
+		t.Fatalf("expected interrupted detached command to clear bg count without pending wakeup, got %+v", bg)
+	}
+}
+
+func TestAntigravityDetachedSubagentWatcherStallWarningAndUnboundSettle(t *testing.T) {
+	prevPoll := agyDetachedSubagentPollInterval
+	prevStateFn := inspectAntigravityConversationStateFn
+	prevStallFn := agyDetachedStallPolicyFn
+	prevGrace := agyDetachedSubagentSpawnGrace
+	agyDetachedSubagentPollInterval = 20 * time.Millisecond
+	agyDetachedSubagentSpawnGrace = 30 * time.Millisecond
+	agyDetachedStallPolicyFn = func(resourcediag.SessionActivity, bool) (time.Duration, time.Duration, string) {
+		return 40 * time.Millisecond, 250 * time.Millisecond, agentproto.StallKindSilentOutput
+	}
+	inspectAntigravityConversationStateFn = func(dbPath string, _ int64) AntigravityConversationState {
+		if strings.Contains(dbPath, "child-stalled-1") {
+			return AntigravityConversationState{Known: true, Busy: true, MaxStepIdx: 12}
+		}
+		return AntigravityConversationState{MaxStepIdx: -1}
+	}
+	t.Cleanup(func() {
+		agyDetachedSubagentPollInterval = prevPoll
+		inspectAntigravityConversationStateFn = prevStateFn
+		agyDetachedStallPolicyFn = prevStallFn
+		agyDetachedSubagentSpawnGrace = prevGrace
+	})
+
+	peer := newMockACPPeer(t)
+	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
+	drv := mustAgyDriver(t, svc)
+	proj, _, err := svc.AddProject("SubagentStallRepo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentSess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    agentproto.EngineAntigravity,
+		Model:     "gemini-4-carbon",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	nowMs := now.UnixMilli()
+	subItem := agentproto.TurnItem{
+		ID:          "call_stalled_sub_1",
+		Kind:        "subagent",
+		ToolName:    "invoke_subagent",
+		Text:        "Stalled Researcher",
+		Status:      "running",
+		StartedAtMs: nowMs,
+		Subagents: []agentproto.SubagentStateMeta{{
+			SubagentID:  "antigravity:child-stalled-1",
+			ThreadID:    "child-stalled-1",
+			Role:        "Stalled Researcher",
+			Title:       "Stalled Researcher",
+			Origin:      agentproto.SubagentOriginProviderNative,
+			Status:      agentproto.SubagentStatusRunning,
+			StartedAtMs: nowMs,
+		}},
+	}
+	ref := &agyDetachedToolRef{
+		sessionID: parentSess.ID, threadID: "parent-stall-thread", turnID: "turn-stall-1",
+		toolCallID: subItem.ID, dbPath: filepath.Join(t.TempDir(), "conversations", "parent-stall-thread.db"),
+		asyncSubagent: true, startedAt: now, lastOutputAt: now, item: subItem,
+	}
+	drv.agy.rt.mu.Lock()
+	if drv.agy.rt.client == nil {
+		drv.agy.rt.client = &agyACPClient{}
+		t.Cleanup(func() {
+			drv.agy.rt.mu.Lock()
+			drv.agy.rt.client = nil
+			drv.agy.rt.mu.Unlock()
+		})
+	}
+	drv.agy.rt.detachedTools = map[string]map[string]*agyDetachedToolRef{
+		ref.threadID: {ref.toolCallID: ref},
+	}
+	drv.agy.rt.mu.Unlock()
+	drv.startAntigravityDetachedSubagentWatcher(ref)
+
+	// Wait for stall warning to surface before timeout.
+	deadline := time.Now().Add(2 * time.Second)
+	var warned bool
+	for time.Now().Before(deadline) {
+		bg := drv.BackgroundStateForSession(parentSess.ID, time.Now())
+		if bg.StalledSinceMs > 0 && bg.Stall != nil {
+			warned = true
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !warned {
+		t.Fatal("expected stalled detached subagent to surface stall warning")
+	}
+
+	// Wait for stall timeout to auto-settle the stalled subagent.
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		bg := drv.BackgroundStateForSession(parentSess.ID, time.Now())
+		if bg.Count == 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if bg := drv.BackgroundStateForSession(parentSess.ID, time.Now()); bg.Count != 0 {
+		t.Fatalf("expected stalled detached subagent to auto-stop, got %+v", bg)
+	}
+
+	// Unbound subagent (empty ThreadID) must settle after spawn grace instead of waiting 45m.
+	unboundItem := agentproto.TurnItem{
+		ID: "call_unbound_1", Kind: "subagent", Status: "running",
+		StartedAtMs: time.Now().Add(-time.Second).UnixMilli(),
+		Subagents:   []agentproto.SubagentStateMeta{{Role: "Orphan", Status: agentproto.SubagentStatusRunning, StartedAtMs: time.Now().Add(-time.Second).UnixMilli()}},
+	}
+	ts := agyWatcherTickState{
+		sessionID: parentSess.ID, threadID: "parent-stall-thread", turnID: "turn-stall-1",
+		toolCallID: unboundItem.ID, waitingSince: map[string]time.Time{}, waitingStep: map[string]int64{},
+		progressStep: map[string]int64{}, progressAt: map[string]time.Time{},
+	}
+	drv.evaluateAntigravityWatcherChildren(ts, &unboundItem, time.Now().Add(-time.Second), time.Time{}, time.Now())
+	if unboundItem.Status != agentproto.SubagentStatusCompleted {
+		t.Fatalf("expected unbound subagent past spawn grace to settle completed, got %q", unboundItem.Status)
 	}
 }

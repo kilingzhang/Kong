@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/transport/netproxy"
 	"net/http"
 	"os"
 	"os/exec"
@@ -55,7 +56,7 @@ func (s *Service) BuildBaseEnvironment(ctx context.Context) (env []string, merge
 func (s *Service) buildBaseEnvironment(ctx context.Context) (env []string, mergedPath string) {
 	if s.envProbes.purePATHOnly {
 		mergedPath = s.withManagedBinPath(os.Getenv("PATH"))
-		return replaceOrSetEnv(os.Environ(), "PATH", mergedPath), mergedPath
+		return netproxy.ApplySubprocessEnv(replaceOrSetEnv(os.Environ(), "PATH", mergedPath)), mergedPath
 	}
 	s.envProbes.shellProbeMu.Lock()
 	probed := s.envProbes.shellProbed
@@ -80,7 +81,7 @@ func (s *Service) buildBaseEnvironment(ctx context.Context) (env []string, merge
 	mergedPath, env = buildMergedPathEnv(ctx, os.Getenv, os.Environ, os.UserHomeDir, shellFn)
 	mergedPath = s.withManagedBinPath(mergedPath)
 	env = replaceOrSetEnv(env, "PATH", mergedPath)
-	return s.withServerEnv(env), mergedPath
+	return netproxy.ApplySubprocessEnv(s.withServerEnv(env)), mergedPath
 }
 
 // withServerEnv points processes this service spawns at the Kong server that

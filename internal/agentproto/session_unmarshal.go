@@ -31,6 +31,9 @@ func normalizeWireSession(sess *Session) {
 		default:
 			sess.Lineage.Kind = LineageKindRoot
 		}
+	} else if sess.Lineage.Kind == "sidechat_retained" {
+		// Legacy persisted/remote retained sidechats normalize to standard sidechats so they can be promoted in place.
+		sess.Lineage.Kind = LineageKindSideChatFleeting
 	}
 	sess.RuntimeMode = NormalizeRuntimeMode(sess.RuntimeMode)
 	if sess.ProviderThreads == nil {

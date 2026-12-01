@@ -15,7 +15,7 @@ func TestAutoArchiveDefersHiddenFamilyUntilWorkClears(t *testing.T) {
 			child := createArchiveFamilySession(t, svc, project.ID, parent.ID, agentproto.LineageKindSideChatFleeting)
 			grandchild, provider := newLifecycleSession(t, svc, driver, project)
 			_, _, err := svc.store.UpdateSession(grandchild.ID, func(st *agentproto.Session) {
-				st.Lineage = agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatRetained, ParentSessionID: child.ID}
+				st.Lineage = agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: child.ID}
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -179,7 +179,7 @@ func TestAutoArchiveLeavesForkIndependentAndExplicitArchiveUnchanged(t *testing.
 		parent := createArchiveFamilySession(t, svc, project.ID, "", agentproto.LineageKindRoot)
 		child, provider := newLifecycleSession(t, svc, driver, project)
 		if _, _, err := svc.store.UpdateSession(child.ID, func(st *agentproto.Session) {
-			st.Lineage = agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatRetained, ParentSessionID: parent.ID}
+			st.Lineage = agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: parent.ID}
 		}); err != nil {
 			t.Fatal(err)
 		}

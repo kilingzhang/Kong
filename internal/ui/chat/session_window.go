@@ -54,7 +54,7 @@ func (sv *SessionView) recordHydrateTurnMeta(t agentproto.HydrateTurn) {
 // buildKnownTurnFingerprints summarizes completed turns already in memory so
 // agent.session.attach can omit unchanged historical turns on re-hydration.
 func BuildKnownTurnFingerprints(sv *SessionView) []agentproto.KnownTurnFingerprint {
-	if sv == nil || len(sv.Items) == 0 {
+	if sv == nil || len(sv.Items) == 0 || sv.historyRetention.source == sessionHistoryEvicted {
 		return nil
 	}
 	type turnAcc struct {

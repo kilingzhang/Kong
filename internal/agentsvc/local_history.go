@@ -225,6 +225,11 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 		if it.ID != "" {
 			existingIDs[it.ID] = true
 		}
+		if it.Kind == agentproto.TurnItemKindNotification &&
+			(it.Source == agentproto.TurnItemSourceSubagentWake || it.Source == agentproto.TurnItemSourceWorktreeHandoff) {
+			hasPrimaryUser = true
+			continue
+		}
 		if it.Kind != "user" {
 			continue
 		}
@@ -255,6 +260,7 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 		if trackedUser.StartedAtMs <= 0 {
 			trackedUser.StartedAtMs = completedTurn.StartedAtMs
 		}
+		s.DecorateTurnItemAttribution(sessionID, completedTurn.TurnID, &trackedUser)
 		completedTurn.Items = append([]agentproto.TurnItem{trackedUser}, completedTurn.Items...)
 		existingIDs[trackedUser.ID] = true
 	}

@@ -64,11 +64,7 @@ func (s *Store) CreateSwarmChildSession(parent agentproto.Session, opts SpawnChi
 		CreatedAt:       nowMs,
 		UpdatedAt:       nowMs,
 	}
-	s.sessions = append(s.sessions, child)
-	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.sessions = s.sessions[:len(s.sessions)-1]
-		s.revision--
+	if err := s.appendSessionLocked(child); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	return agentproto.CloneSession(child), s.snapshotLocked(), nil
@@ -266,7 +262,7 @@ func (s *Store) UpsertSubagentSession(opts agentproto.UpsertSubagentSessionOptio
 	nowMs := s.now().UnixMilli()
 	parentThreadID := strings.TrimSpace(opts.ParentThreadID)
 	if existingIdx >= 0 {
-		prev := agentproto.CloneSession(s.sessions[existingIdx])
+		prev := s.sessions[existingIdx]
 		next := agentproto.CloneSession(prev)
 		applySubagentSessionUpdateFields(&next, subagentUpsertParams{
 			parent:         parent,
@@ -277,14 +273,10 @@ func (s *Store) UpsertSubagentSession(opts agentproto.UpsertSubagentSessionOptio
 			nowMs:          nowMs,
 		})
 		if !subagentSessionChanged(prev, next) {
-			return prev, s.snapshotLocked(), false, nil
+			return agentproto.CloneSession(prev), s.snapshotLocked(), false, nil
 		}
 		next.UpdatedAt = nowMs
-		s.sessions[existingIdx] = next
-		s.revision++
-		if err := s.saveLocked(); err != nil {
-			s.sessions[existingIdx] = prev
-			s.revision--
+		if err := s.replaceSessionLocked(existingIdx, next); err != nil {
 			return agentproto.Session{}, agentproto.IndexSnapshot{}, false, err
 		}
 		return agentproto.CloneSession(next), s.snapshotLocked(), true, nil
@@ -298,11 +290,7 @@ func (s *Store) UpsertSubagentSession(opts agentproto.UpsertSubagentSessionOptio
 		parentThreadID: parentThreadID,
 		nowMs:          nowMs,
 	})
-	s.sessions = append(s.sessions, sess)
-	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.sessions = s.sessions[:len(s.sessions)-1]
-		s.revision--
+	if err := s.appendSessionLocked(sess); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, false, err
 	}
 	return agentproto.CloneSession(sess), s.snapshotLocked(), true, nil
@@ -559,20 +547,16 @@ func (s *Store) UnarchiveSession(sessionID string) (agentproto.Session, agentpro
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 
-	prev := agentproto.CloneSession(s.sessions[idx])
-	nowMs := s.now().UnixMilli()
-	s.sessions[idx].ArchivedAt = nil
-	if s.sessions[idx].Status == "archived" || s.sessions[idx].Status == "" {
-		s.sessions[idx].Status = "idle"
+	next := s.sessions[idx]
+	next.ArchivedAt = nil
+	if next.Status == "archived" || next.Status == "" {
+		next.Status = "idle"
 	}
-	s.sessions[idx].UpdatedAt = nowMs
-	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.sessions[idx] = prev
-		s.revision--
+	next.UpdatedAt = s.now().UnixMilli()
+	if err := s.replaceSessionLocked(idx, next); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
-	return agentproto.CloneSession(s.sessions[idx]), s.snapshotLocked(), nil
+	return agentproto.CloneSession(next), s.snapshotLocked(), nil
 }
 
 // DeleteSession permanently removes a session record from the store.
@@ -591,16 +575,21 @@ func (s *Store) DeleteSession(sessionID string) (agentproto.Session, agentproto.
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 
-	deleted := agentproto.CloneSession(s.sessions[idx])
-	prevSessions := agentproto.CloneSessions(s.sessions)
-	s.sessions = append(s.sessions[:idx], s.sessions[idx+1:]...)
+	deleted := s.sessions[idx]
+	s.sessions = slices.Delete(s.sessions, idx, idx+1)
 	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.sessions = prevSessions
+	var err error
+	if s.closed || s.fullSavePending {
+		err = s.saveLocked()
+	} else if s.db != nil {
+		err = s.db.DeleteAgentSession(deleted.ID, s.agentStoreMetaLocked(), s.now().UnixMilli())
+	}
+	if err != nil {
+		s.sessions = slices.Insert(s.sessions, idx, deleted)
 		s.revision--
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
-	return deleted, s.snapshotLocked(), nil
+	return agentproto.CloneSession(deleted), s.snapshotLocked(), nil
 }
 
 // UpdateSessionAny mutates an active or archived session atomically under lock.
@@ -619,19 +608,14 @@ func (s *Store) UpdateSessionAny(sessionID string, touchUpdatedAt bool, fn func(
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, false, ErrSessionNotFound
 	}
 
-	prev := agentproto.CloneSession(s.sessions[idx])
-	next := agentproto.CloneSession(prev)
+	next := agentproto.CloneSession(s.sessions[idx])
 	if !fn(&next) {
-		return agentproto.CloneSession(prev), s.snapshotLocked(), false, nil
+		return agentproto.CloneSession(s.sessions[idx]), s.snapshotLocked(), false, nil
 	}
 	if touchUpdatedAt {
 		next.UpdatedAt = s.now().UnixMilli()
 	}
-	s.sessions[idx] = next
-	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.sessions[idx] = prev
-		s.revision--
+	if err := s.replaceSessionLocked(idx, next); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, false, err
 	}
 	return agentproto.CloneSession(next), s.snapshotLocked(), true, nil
@@ -671,43 +655,40 @@ func (s *Store) ImportExternalThreadWithEngine(projID string, rec agentproto.Thr
 		if !s.sessions[i].HasNativeThreadID(threadID) || s.sessions[i].EffectiveEngine() != normEngine {
 			continue
 		}
-		prev := agentproto.CloneSession(s.sessions[i])
+		next := s.sessions[i]
 		changed := false
 		if title := strings.TrimSpace(rec.Title); title != "" &&
-			(s.sessions[i].Title == "" || (s.sessions[i].TitleAuto && !rec.TitleAuto)) {
-			s.sessions[i].Title = title
-			s.sessions[i].TitleAuto = rec.TitleAuto
+			(next.Title == "" || (next.TitleAuto && !rec.TitleAuto)) {
+			next.Title = title
+			next.TitleAuto = rec.TitleAuto
 			changed = true
 		}
-		if rec.UpdatedAtMs > s.sessions[i].UpdatedAt {
-			s.sessions[i].UpdatedAt = rec.UpdatedAtMs
+		if rec.UpdatedAtMs > next.UpdatedAt {
+			next.UpdatedAt = rec.UpdatedAtMs
 			changed = true
 		}
-		if rec.Archived && s.sessions[i].ArchivedAt == nil {
+		if rec.Archived && next.ArchivedAt == nil {
 			ts := nowMs
 			if rec.UpdatedAtMs > 0 {
 				ts = rec.UpdatedAtMs
 			}
-			s.sessions[i].ArchivedAt = &ts
-			s.sessions[i].Status = "archived"
+			next.ArchivedAt = &ts
+			next.Status = "archived"
 			changed = true
-		} else if !rec.Archived && s.sessions[i].ArchivedAt != nil {
-			s.sessions[i].ArchivedAt = nil
-			if s.sessions[i].Status == "archived" || s.sessions[i].Status == "" {
-				s.sessions[i].Status = "idle"
+		} else if !rec.Archived && next.ArchivedAt != nil {
+			next.ArchivedAt = nil
+			if next.Status == "archived" || next.Status == "" {
+				next.Status = "idle"
 			}
 			changed = true
 		}
 		if !changed {
-			return agentproto.CloneSession(s.sessions[i]), false, nil
+			return agentproto.CloneSession(next), false, nil
 		}
-		s.revision++
-		if err := s.saveLocked(); err != nil {
-			s.sessions[i] = prev
-			s.revision--
+		if err := s.replaceSessionLocked(i, next); err != nil {
 			return agentproto.Session{}, false, err
 		}
-		return agentproto.CloneSession(s.sessions[i]), true, nil
+		return agentproto.CloneSession(next), true, nil
 	}
 
 	createdAt := rec.CreatedAtMs

@@ -28,7 +28,7 @@ import (
 	"kong/internal/resourcediag"
 )
 
-var artideckWatchArtifactRef = regexp.MustCompile(`^(?:document|artboard|whiteboard|slides|storyboard|preview)/[a-z0-9][a-z0-9-]*$`)
+var artideckWatchArtifactRef = regexp.MustCompile(`^(?:document|artboard|whiteboard|slides|storyboard|preview|verify|html|report)/[a-z0-9][a-z0-9-]*$`)
 
 // artideckWatchHub maintains lightweight in-process Unix socket subscriptions to the
 // local Artideck Hub inside kongd and dispatches comment/choice/answer events directly
@@ -177,7 +177,7 @@ func (m *ExtensionManager) StopSessionMonitors(sessionID string) {
 			}
 		}
 	}
-	if endedProjRoot != "" && m.hasActive.Load() && fileExists(filepath.Join(endedProjRoot, ".ryugi", "artifacts", ".state", "server-info")) {
+	if endedProjRoot != "" && m.hasActive.Load() && fileExists(artideckProjectServerInfoPath(endedProjRoot)) {
 		go m.postArtideckAgentEvent(endedProjRoot, map[string]any{
 			"host":    "kong",
 			"session": sid,

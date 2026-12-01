@@ -3,8 +3,10 @@
 package agentsvc
 
 import (
+	"cmp"
 	"context"
 	"kong/internal/agentproto"
+	"slices"
 	"time"
 )
 
@@ -147,9 +149,8 @@ func (s *Service) SweepExpiredSettledSessions(ctx context.Context) int {
 	nowMs := s.currentTime().UnixMilli()
 	cutoffMs := nowMs - retention.Milliseconds()
 
-	snap := s.withPendingCounts(s.store.Snapshot())
 	var dueIDs []string
-	for _, sess := range snap.Sessions {
+	for _, sess := range s.autoArchiveCandidates() {
 		if isAutoArchiveSettledCandidate(sess) && *sess.SettledAt <= cutoffMs {
 			dueIDs = append(dueIDs, sess.ID)
 		}
@@ -185,12 +186,43 @@ func (s *Service) rescheduleAutoArchive() {
 	if s == nil || s.store == nil {
 		return
 	}
-	s.rescheduleAutoArchiveSnapshot(s.withPendingCounts(s.store.Snapshot()))
+	s.rescheduleAutoArchiveSessions(s.autoArchiveCandidates())
 }
 
-// rescheduleAutoArchiveSnapshot re-arms the retention timer from an already enriched snapshot,
-// so index broadcasts do not take a second store snapshot just to refresh the timer.
-func (s *Service) rescheduleAutoArchiveSnapshot(snap agentproto.IndexSnapshot) {
+func (s *Service) autoArchiveCandidates() []agentproto.Session {
+	sessions := s.store.settledSessionsForAutoArchive()
+	s.enrichIndexSessions(sessions)
+	return sessions
+}
+
+// settledSessionsForAutoArchive copies only rows that could arm the timer. Turn
+// updates do not need to clone, sort, or project history from archived sessions.
+func (s *Store) settledSessionsForAutoArchive() []agentproto.Session {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var sessions []agentproto.Session
+	for i := range s.sessions {
+		sess := &s.sessions[i]
+		if sess.SettledAt == nil || sess.ArchivedAt != nil {
+			continue
+		}
+		for j := range s.projects {
+			proj := &s.projects[j]
+			if proj.ID == sess.ProjectID && proj.ArchivedAt == nil {
+				sessions = append(sessions, agentproto.CloneSession(*sess))
+				break
+			}
+		}
+	}
+	slices.SortFunc(sessions, func(a, b agentproto.Session) int {
+		return cmp.Or(cmp.Compare(b.UpdatedAt, a.UpdatedAt), cmp.Compare(a.ID, b.ID))
+	})
+	return sessions
+}
+
+// rescheduleAutoArchiveSessions re-arms the retention timer from already enriched
+// sessions, so full index broadcasts do not need a second Store read.
+func (s *Service) rescheduleAutoArchiveSessions(sessions []agentproto.Session) {
 	if s == nil || s.store == nil {
 		return
 	}
@@ -205,7 +237,7 @@ func (s *Service) rescheduleAutoArchiveSnapshot(snap agentproto.IndexSnapshot) {
 	}
 
 	var earliestSettledMs int64
-	for _, sess := range snap.Sessions {
+	for _, sess := range sessions {
 		if !isAutoArchiveSettledCandidate(sess) || s.autoArchiveFamilyHasWork(sess.ID) {
 			continue
 		}

@@ -48,6 +48,7 @@ func (a *Controller) agentLoadOlderSession(sessionID string) {
 		}, &res)
 		finish := func() {
 			view := a.State.EnsureSessionView(sessionID)
+			defer a.pruneHistoryAfterSessionWork(sessionID)
 			view.OlderPull.OlderBusy = false
 			if a.gwMgr.ServerGenFor(ownerSID) != gen {
 				a.Host.InvalidateAllWindows()
@@ -135,6 +136,7 @@ func (a *Controller) ApplyAgentOlderTurns(sessionID string, res agentproto.Older
 	}
 	sv.Truncated = res.HasMore
 	sv.OlderPull.OlderDeferredActiveTurnID = ""
+	sv.historyRetention.paged = true
 	sv.Items = append(added, sv.Items...)
 	sv.RebuildItemIndexes()
 	sv.ContentSeq++
@@ -226,6 +228,7 @@ func (a *Controller) agentLoadTurnItems(sessionID, turnID string) {
 	beforeItemID := om.BeforeItemID
 	om.Busy = true
 	om.Error = false
+	sv.historyRetention.pullsInFlight++
 	sv.ContentSeq++
 	a.Host.InvalidateAllWindows()
 	gen := a.gwMgr.ServerGenFor(ownerSID)
@@ -240,6 +243,8 @@ func (a *Controller) agentLoadTurnItems(sessionID, turnID string) {
 		}, &res)
 		finish := func() {
 			view := a.State.EnsureSessionView(sessionID)
+			view.historyRetention.pullsInFlight = max(0, view.historyRetention.pullsInFlight-1)
+			defer a.pruneHistoryAfterSessionWork(sessionID)
 			curOm := view.OlderPull.TurnOmitted[turnID]
 			if curOm != nil {
 				curOm.Busy = false
@@ -360,6 +365,7 @@ func (a *Controller) applyAgentTurnItems(sessionID, turnID, requestedBeforeID st
 	merged = append(merged, sv.Items[:insertIdx]...)
 	merged = append(merged, added...)
 	merged = append(merged, sv.Items[insertIdx:]...)
+	sv.historyRetention.paged = true
 	sv.Items = merged
 	sv.RebuildItemIndexes()
 	sv.ContentSeq++
@@ -442,6 +448,7 @@ func (a *Controller) agentStartItemDetailPull(sessionID, turnID, itemID string, 
 		}
 		finish := func() {
 			view := a.State.EnsureSessionView(sessionID)
+			defer a.pruneHistoryAfterSessionWork(sessionID)
 			view.OlderPull.ActiveItemPulls = max(0, view.OlderPull.ActiveItemPulls-1)
 			cur := view.LookupRenderItem(effTurnID, itemID)
 			if cur != nil {

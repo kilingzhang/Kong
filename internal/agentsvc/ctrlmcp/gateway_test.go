@@ -801,13 +801,6 @@ func TestUnboundSwarmAndNonRootGoalCompleteRestrictions(t *testing.T) {
 			},
 		},
 		{
-			ID:      "sess-sidechat-retained",
-			Lineage: agentproto.SessionLineage{ParentSessionID: "root-1", Kind: agentproto.LineageKindSideChatRetained},
-			Schedulers: agentproto.SessionSchedulers{
-				Goal: &agentproto.GoalState{Status: "active"},
-			},
-		},
-		{
 			ID:               "sess-subagent",
 			Lineage:          agentproto.SessionLineage{ParentSessionID: "root-1", Kind: agentproto.LineageKindSubagent},
 			ProviderSubagent: &agentproto.ProviderSubagentMeta{Origin: agentproto.SubagentOriginAppOwned},

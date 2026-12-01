@@ -726,6 +726,15 @@ func (h *companionHost) ApplySideChatClose(serverID, sessionID string, snap *age
 	h.a.chatCtrl().PruneStaleBlockSessions()
 	h.a.invalidateAllWindows()
 }
+func (h *companionHost) ApplySideChatPromote(serverID, sessionID string, snap *agentproto.IndexSnapshot, rehydrate bool) {
+	h.a.gwMgr().RecordMutationAgentIndex(serverID, snap)
+	h.a.chatCtrl().PruneStaleBlockSessions()
+	h.a.chatCtrl().BindActivePaneToSession(sessionID)
+	if rehydrate {
+		h.a.chatCtrl().AgentRehydrateSessionWithReset(sessionID, false)
+	}
+	h.a.invalidateAllWindows()
+}
 
 func (h *companionHost) BlockByID(blockID string) (companionui.BlockRef, bool) {
 	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]

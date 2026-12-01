@@ -378,6 +378,16 @@ func (ctrl *Controller) SaveSettingsChangeForServer(serverID string, next agentp
 	if ds.SettingsByServer == nil {
 		ds.SettingsByServer = make(map[string]*agentproto.WorktreeSettings)
 	}
+	var prevServer *agentproto.WorktreeSettings
+	if cur := ds.SettingsByServer[target]; cur != nil {
+		prevCopy := *cur
+		prevServer = &prevCopy
+	}
+	var prevLocal *agentproto.WorktreeSettings
+	if target == localID && ds.Settings != nil {
+		prevCopy := *ds.Settings
+		prevLocal = &prevCopy
+	}
 	ds.SettingsByServer[target] = &cp
 	if target == localID {
 		localCopy := cp
@@ -387,5 +397,17 @@ func (ctrl *Controller) SaveSettingsChangeForServer(serverID string, next agentp
 		ds.ActionHooks.OnSettingsSaved(cp)
 		return
 	}
-	ctrl.UpdateSettingsForServer(target, cp, nil)
+	ctrl.UpdateSettingsForServer(target, cp, func(_ agentproto.WorktreeSettings, err error) {
+		if err != nil {
+			if prevServer != nil {
+				ds.SettingsByServer[target] = prevServer
+			} else {
+				delete(ds.SettingsByServer, target)
+			}
+			if target == localID {
+				ds.Settings = prevLocal
+			}
+			ctrl.host.QueueErrorToast(err)
+		}
+	})
 }

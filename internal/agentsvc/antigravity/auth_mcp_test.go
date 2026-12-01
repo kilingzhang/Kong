@@ -576,28 +576,19 @@ type agyMockSettledModule struct {
 	consumedOnce bool
 }
 
-func TestAntigravityClientInfoForRuntime(t *testing.T) {
-	for _, tc := range []struct {
-		runtimeVer string
-		wantName   string
-	}{
-		{"", "zed"},
-		{"unknown", "zed"},
-		{"1.4.5", "zed"},
-		{"1.5.0", "zed"},
-		{"1.5.1", "kong"},
-		{"1.5.11-mock", "kong"},
-		{"2.0.0", "kong"},
-	} {
-		got := antigravityClientInfoForRuntime(tc.runtimeVer, "0.2.13")
-		if got["name"] != tc.wantName {
-			t.Fatalf("antigravityClientInfoForRuntime(%q) = %+v, want name %q", tc.runtimeVer, got, tc.wantName)
+func TestAntigravityClientInfoAndVersionGate(t *testing.T) {
+	got := antigravityClientInfo("0.2.13")
+	if got["name"] != "kong" || got["title"] != "Kong" || got["version"] != "0.2.13" {
+		t.Fatalf("antigravityClientInfo = %+v, want kong/Kong/0.2.13", got)
+	}
+	for _, rejected := range []string{"1.4.5", "1.5.0", "v1.5.0", "agy_acp_server_1.5.0"} {
+		if err := validateAntigravityRuntimeVersion(rejected); err == nil {
+			t.Fatalf("validateAntigravityRuntimeVersion(%q) = nil, want incompatible error", rejected)
 		}
-		if tc.wantName == "zed" && got["version"] != "0.0.0" {
-			t.Fatalf("expected zed version 0.0.0 for %q, got %+v", tc.runtimeVer, got)
-		}
-		if tc.wantName == "kong" && got["version"] != "0.2.13" {
-			t.Fatalf("expected kong version 0.2.13 for %q, got %+v", tc.runtimeVer, got)
+	}
+	for _, allowed := range []string{"", "unknown", "1.5.1", "v1.5.1", "1.5.16", "1.5.20-mock"} {
+		if err := validateAntigravityRuntimeVersion(allowed); err != nil {
+			t.Fatalf("validateAntigravityRuntimeVersion(%q) = %v, want nil", allowed, err)
 		}
 	}
 }

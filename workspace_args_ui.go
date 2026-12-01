@@ -208,8 +208,9 @@ func (h *threadDetailsHost) CallNodeWorkspacePortsList(ctx context.Context, sid,
 	}
 	return found, nil
 }
-func (h *threadDetailsHost) CallNodeWorkspacePortStop(ctx context.Context, sid, root string, pid int) {
-	_, _, _ = h.a.gwMgr().CallNodeRaw(ctx, sid, "workspace.ports.stop", kongrpc.WorkspacePortStopInput{RootPath: root, PID: pid})
+func (h *threadDetailsHost) CallNodeWorkspacePortStop(ctx context.Context, sid, root string, pid int) error {
+	_, _, err := h.a.gwMgr().CallNodeRaw(ctx, sid, "workspace.ports.stop", kongrpc.WorkspacePortStopInput{RootPath: root, PID: pid})
+	return err
 }
 func (h *threadDetailsHost) GitSummaryForServer(sid, root, base string, force bool) (kongrpc.FSGitSummaryOutput, bool, string) {
 	return h.a.chatCtrl().AgentGitSummaryForServer(sid, root, base, force)
@@ -253,7 +254,7 @@ func (h *threadDetailsHost) OpenRightPanelSurface(blockID, kind, target string) 
 	h.a.wsCtrl().OpenRightPanelSurface(blockID, kind, target)
 }
 func (h *threadDetailsHost) SwitchBlockSession(blockID, sessionID string) {
-	h.a.chatCtrl().SwitchBlockSession(h.a.wsCtrl().EnsureLayout().Blocks[blockID], sessionID)
+	h.a.chatCtrl().BindWorkspaceSession(sessionID, blockID)
 }
 func (h *threadDetailsHost) OpenSubagentPane(subID, parentBlockID string) {
 	h.a.companion().OpenSubagentPane(subID, parentBlockID)

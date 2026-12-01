@@ -35,10 +35,14 @@ type processRusage struct {
 }
 
 type hostVMStatistics struct {
-	_       [14]uint64 // VM page counts through compression counters
-	swapIn  uint64
-	swapOut uint64
-	_       [3]uint64 // Compressor, throttled, external, internal and uncompressed totals
+	free     uint32
+	_        uint32 // Active pages
+	inactive uint32
+	_        uint32     // Wired pages
+	_        [12]uint64 // Zero fills through compressions
+	swapIn   uint64
+	swapOut  uint64
+	_        [3]uint64 // Compressor, throttled, external, internal and uncompressed totals
 }
 
 type machTimebase struct {
@@ -100,6 +104,21 @@ var loadSampler = sync.OnceValues(func() (samplerSymbols, error) {
 	return symbols, nil
 })
 
+// AvailableMemoryBytes estimates immediately available RAM from free and inactive
+// pages. The kernel already includes speculative pages in the free count.
+func AvailableMemoryBytes() uint64 {
+	symbols, err := loadSampler()
+	if err != nil {
+		return 0
+	}
+	var stats hostVMStatistics
+	count := uint32(unsafe.Sizeof(stats) / 4)
+	if symbols.hostStats(symbols.hostPort, hostVMInfo64, &stats, &count) != 0 || count < 4 {
+		return 0
+	}
+	return (uint64(stats.free) + uint64(stats.inactive)) * uint64(os.Getpagesize())
+}
+
 func sampleTracked(roots map[int]string, retained map[int]Process) (SampleData, error) {
 	return readSample(roots, samplingRequest{retained: retained, withTable: len(roots) > 0 || len(retained) > 0, diagnostic: true})
 }
@@ -135,16 +154,18 @@ func readSample(legacyRoots map[int]string, request samplingRequest) (SampleData
 	}
 	data.Live = make(map[int]int64, len(table))
 	processes := make([]Process, 0, len(table))
-	for _, item := range table {
-		pid, started := int(item.Proc.P_pid), processStart(item)
+	for i := range table {
+		item := &table[i]
+		pid, started := int(item.Proc.P_pid), processStart(*item)
 		if pid > 0 {
 			data.Live[pid] = started
 		}
 		if pid > 0 && started > 0 {
-			processes = append(processes, Process{
-				PID: pid, PPID: int(item.Eproc.Ppid), Started: started,
-				Name: unix.ByteSliceToString(item.Proc.P_comm[:]),
-			})
+			process := Process{PID: pid, PPID: int(item.Eproc.Ppid), Started: started}
+			if request.diagnostic {
+				process.Name = unix.ByteSliceToString(item.Proc.P_comm[:])
+			}
+			processes = append(processes, process)
 		}
 	}
 	var attributed []Process
@@ -167,6 +188,9 @@ func readSample(legacyRoots map[int]string, request samplingRequest) (SampleData
 		// table read and the per-process queries.
 		current, err := unix.SysctlKinfoProc("kern.proc.pid", process.PID)
 		if err == nil && processStart(*current) == process.Started {
+			if process.Name == "" {
+				process.Name = unix.ByteSliceToString(current.Proc.P_comm[:])
+			}
 			data.Processes = append(data.Processes, process)
 		} else if process.SessionID != "" {
 			// Retain the table identity as unknown for this reading, so a

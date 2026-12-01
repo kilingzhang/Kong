@@ -1,10 +1,10 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	"kong/internal/client/gateway"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"net/url"
@@ -456,6 +456,7 @@ func (a *Controller) applyAgentCompacted(sv *SessionView, ev agentproto.SessionE
 		copyTurnItemMeta(ri, ev.Item)
 		ri.Completed = true
 		ri.Status = "completed"
+		sv.UpdatePendingBackgroundCommand(ri)
 		noteAgentClientCompactionCompleted(sv, ri)
 		changed = true
 	}
@@ -531,6 +532,7 @@ func (a *Controller) ApplyAgentUserEventItem(sv *SessionView, ev agentproto.Sess
 			existing.Optimistic = false
 			existing.Completed = true
 			existing.Status = "completed"
+			sv.UpdatePendingBackgroundCommand(existing)
 			return true
 		}
 	}

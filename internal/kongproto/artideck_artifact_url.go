@@ -30,15 +30,29 @@ func ParseArtideckArtifactURLInternal(raw string, allowCustomPort bool) (kind, s
 			return "", "", false
 		}
 	}
-	if u.Path == "" || u.Path == "/" {
+	return ParseArtideckArtifactPath(u.Path)
+}
+
+// ParseArtideckLANArtifactURL recognizes a link only at the Artideck browser
+// origin announced by the same host. It never accepts a private IP by itself.
+func ParseArtideckLANArtifactURL(raw, activeOrigin string) (kind, slug string, ok bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || activeOrigin == "" || u.Scheme != "http" || u.User != nil || "http://"+u.Host != activeOrigin {
+		return "", "", false
+	}
+	return ParseArtideckArtifactPath(u.Path)
+}
+
+func ParseArtideckArtifactPath(path string) (kind, slug string, ok bool) {
+	if path == "" || path == "/" {
 		return "library", "library", true
 	}
-	kind, slug, ok = strings.Cut(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), "/"), "/")
+	kind, slug, ok = strings.Cut(strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/"), "/")
 	if !ok || slug == "" || slug == "." || slug == ".." {
 		return "", "", false
 	}
 	switch kind {
-	case "artboard", "document", "whiteboard", "html", "slides", "verify", "storyboard", "preview":
+	case "artboard", "document", "whiteboard", "html", "slides", "verify", "storyboard", "preview", "report":
 	default:
 		return "", "", false
 	}

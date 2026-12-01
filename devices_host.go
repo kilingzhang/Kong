@@ -186,6 +186,13 @@ func (h *devicesHost) ApplyLocalP2PProbeResult(res p2p.ProbeResult) {
 func (h *devicesHost) AcceptServerStatus(st kongproto.ServerStatus) {
 	h.a.gwMgr().AcceptServerStatus(st)
 }
+
+func (h *devicesHost) AcceptDeviceNodeCard(serverID string, card kongproto.NodeCard) {
+	h.a.gwMgr().ApplyDeviceNodeCard(serverID, card)
+	if device := h.a.settingsCtrl().RemoteDeviceSettings(serverID); device != nil {
+		device.Status.NodeCard = &card
+	}
+}
 func (h *devicesHost) ConnectServerAsync()     { h.a.gwMgr().ConnectServerAsync() }
 func (h *devicesHost) ConfirmStopServer()      { h.a.gwMgr().ConfirmStopServer() }
 func (h *devicesHost) ConfirmRestartServer()   { h.a.gwMgr().ConfirmRestartServer() }
@@ -800,4 +807,43 @@ func (a *app) addRemoteProjectForBlock(serverID, remotePath, bindBlockID string)
 			apply()
 		}
 	}()
+}
+
+func (h *devicesHost) NodeConfigFor(serverID string) (kongproto.NodeConfig, bool) {
+	return h.a.gwMgr().NodeConfigFor(serverID)
+}
+
+func (h *devicesHost) SaveNodeProxyConfig(serverID string, cfg kongproto.NodeProxyConfig, onError func(error)) {
+	sid := kit.NormalizeServerID(serverID)
+	prev, _ := h.a.gwMgr().NodeConfigFor(sid)
+	next := prev
+	next.Proxy = cfg
+	h.a.gwMgr().StoreNodeConfig(sid, next)
+	h.a.invalidateAllWindows()
+	h.a.profileSync().PushNodeConfigAsync(sid, next, nil, false, func(saved kongproto.NodeConfig, err error) {
+		apply := func() {
+			if err != nil {
+				h.a.gwMgr().StoreNodeConfig(sid, prev)
+				if onError != nil {
+					onError(err)
+				} else {
+					h.a.shell().QueueErrorToast(err)
+				}
+				h.a.invalidateAllWindows()
+				return
+			}
+			h.a.gwMgr().StoreNodeConfig(sid, saved)
+			if sid == localServerID {
+				h.a.gwMgr().RefreshServerStatus()
+			} else {
+				h.a.settingsCtrl().RefreshRemoteDeviceStatusAsync(sid, true)
+			}
+			h.a.invalidateAllWindows()
+		}
+		if h.a.winLifecycle.runtimeReady {
+			mygo.RunOnMain(apply)
+		} else {
+			apply()
+		}
+	})
 }

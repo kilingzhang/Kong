@@ -370,7 +370,7 @@ func (s *Server) dispatchAgentSidechatForkMethod(ctx context.Context, method str
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
 		}
-		sess, snap, err := s.agent.PromoteSideChat(in.SessionID)
+		sess, snap, err := s.agent.PromoteSideChat(ctx, in.SessionID)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}

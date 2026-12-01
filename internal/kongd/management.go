@@ -620,6 +620,9 @@ func (s *Server) onOSNetworkChanged() {
 	if mdns != nil {
 		mdns.RejoinMulticast()
 	}
+	if s.extMgr != nil {
+		s.extMgr.refreshArtideckLAN()
+	}
 	s.reconcileDirectAndAddresses()
 	s.wakeTailscaleAutoMesh()
 }

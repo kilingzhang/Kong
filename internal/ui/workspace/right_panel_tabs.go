@@ -31,6 +31,27 @@ func (w *Controller) OpenRightPanelSurfaceWithPreview(anchorBlockID string, kind
 	return w.OpenRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg, preview, nil)
 }
 
+func (w *Controller) OpenRightPanelExtensionAction(anchorBlockID, pluginID, actionID string) string {
+	rpID := w.EnsureWorkspaceRightPanelOpen(anchorBlockID)
+	if rpID == "" {
+		return ""
+	}
+	rp := w.EnsureRightPanelPane(rpID)
+	for _, existing := range rp.Surfaces {
+		if existing.Kind == RPKindBrowser && existing.Page != nil && w.host.ExtMatchesSidebarAction(existing.Page, pluginID, actionID) {
+			rp.ActiveSurfaceID = existing.ID
+			rp.RevealSurfaceID = existing.ID
+			w.host.InvalidateAllWindows()
+			return existing.ID
+		}
+	}
+	page := w.host.ExtCreateSidebarActionPage(anchorBlockID, pluginID, actionID)
+	if page == nil {
+		return ""
+	}
+	return w.OpenRightPanelSurfaceInPane(rpID, anchorBlockID, RPKindBrowser, "", nil, page)
+}
+
 func (w *Controller) OpenRightPanelBrowserSurface(anchorBlockID string, page any) string {
 	if existingRPID := w.host.ExtInlineArtideckRightPanelID(page); existingRPID != "" {
 		if rp := w.RightPanels[existingRPID]; rp != nil {
@@ -95,7 +116,7 @@ func (w *Controller) tryReuseRightPanelSurface(wl *kit.WorkspaceLayout, rp *Righ
 				w.host.ExtDestroyPageResources(existing.Page)
 				existing.Page = args.page
 				w.host.ExtSyncSurfaceTitle(existing)
-			} else if args.page == nil && !w.host.ExtHasInlineArtideck(existing.Page) && !w.host.ExtBrowserRefreshing(existing.Page) {
+			} else if args.page == nil && !w.host.ExtUsesEmbeddedPageChrome(existing.Page) && !w.host.ExtBrowserRefreshing(existing.Page) {
 				w.host.ExtSetPreview(existing.Page, args.preview)
 				w.host.ExtNavigateBrowser(existing.Page, args.arg)
 				w.host.ExtSyncSurfaceTitle(existing)
@@ -616,10 +637,15 @@ func (w *Controller) recordClosedRightPanelTab(rpID string, s *RightPanelSurface
 	switch s.Kind {
 	case RPKindBrowser:
 		if s.Page != nil {
-			bURL, extPrev := w.host.ExtExtractBrowserInfo(s.Page)
-			entry.BrowserURL = bURL
-			entry.Arg = bURL
-			entry.ExtPreview = extPrev
+			if pluginID, actionID, ok := w.host.ExtSidebarActionOf(s.Page); ok {
+				entry.ExtPluginID = pluginID
+				entry.ExtActionID = actionID
+			} else {
+				bURL, extPrev := w.host.ExtExtractBrowserInfo(s.Page)
+				entry.BrowserURL = bURL
+				entry.Arg = bURL
+				entry.ExtPreview = extPrev
+			}
 		}
 	case RPKindFile:
 		if strings.TrimSpace(s.FilePath) == "" {
@@ -756,7 +782,9 @@ func (w *Controller) ReopenLastClosedRightPanelTab(anchorBlockID string) bool {
 				reopenedID = w.OpenRightPanelSurface(anchorBlk.ID, RPKindDevice, "")
 			}
 		case RPKindBrowser:
-			if entry.ExtPreview != nil {
+			if entry.ExtPluginID != "" && entry.ExtActionID != "" {
+				reopenedID = w.OpenRightPanelExtensionAction(anchorBlk.ID, entry.ExtPluginID, entry.ExtActionID)
+			} else if entry.ExtPreview != nil {
 				reopenedID = w.OpenRightPanelSurfaceWithPreview(anchorBlk.ID, RPKindBrowser, entry.BrowserURL, entry.ExtPreview)
 			} else {
 				reopenedID = w.OpenRightPanelSurface(anchorBlk.ID, RPKindBrowser, entry.BrowserURL)
@@ -781,7 +809,7 @@ func (w *Controller) ReopenLastClosedRightPanelTab(anchorBlockID string) bool {
 				}
 			} else if entry.Arg != "" {
 				sess, ok := w.host.FindSession(entry.Arg)
-				if !ok || sess.ArchivedAt != nil {
+				if !ok || sess.ArchivedAt != nil || !sess.IsSideChat() {
 					continue
 				}
 				reopenedID = w.OpenRightPanelSurface(anchorBlk.ID, RPKindSideChat, entry.Arg)

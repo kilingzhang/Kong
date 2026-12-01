@@ -38,9 +38,10 @@ func newAntigravityState(opts Options) antigravityState {
 // antigravityState groups all Antigravity-specific binary, auth, and ACP runtime state
 // previously flattened directly onto Service.
 type antigravityState struct {
-	bin  antigravityBinaryState
-	auth antigravityAuthState
-	rt   antigravityClientRuntime
+	bin   antigravityBinaryState
+	auth  antigravityAuthState
+	rt    antigravityClientRuntime
+	quota antigravityQuotaState
 }
 
 type antigravityBinaryState struct {

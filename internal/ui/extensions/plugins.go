@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -371,12 +372,8 @@ func (c *Controller) RefreshPreviewLocales() {
 		if s.BrowserURL == "" || s.ExtensionLocale == localeTag {
 			return
 		}
-		targetURL := s.BrowserURL
+		targetURL := s.currentExtensionURL()
 		if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
-			if pageURL := strings.TrimSpace(s.BrowserView.Page().URL()); pageURL != "" &&
-				nodebridge.ViewOrigin(pageURL) == nodebridge.ViewOrigin(s.BrowserURL) {
-				targetURL = pageURL
-			}
 			s.BrowserView.Destroy()
 			s.BrowserView = nil
 		}
@@ -430,11 +427,42 @@ func (c *Controller) ReleaseViewOrigin(rawURL string) {
 	c.host.CloseExtOrigin(origin)
 }
 
+func artideckLANStatus(installed []kongrpc.ExtensionStatusInfo) *kongrpc.ArtideckLANStatus {
+	for _, ext := range installed {
+		if ext.Record.ID == agentproto.ArtideckPluginID {
+			return ext.ArtideckLAN
+		}
+	}
+	return nil
+}
+
+func artideckViewQuery(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return ""
+	}
+	query, view := u.Query(), make(url.Values)
+	for _, key := range []string{"page", "view", "focus"} {
+		if value := query.Get(key); value != "" {
+			view.Set(key, value)
+		}
+	}
+	return view.Encode()
+}
+
 // OpenArtifactLink resolves a markdown Artideck artifact link and opens it inline or in preview.
 func (c *Controller) OpenArtifactLink(blockID, serverID, dest string) bool {
 	kind, slug, ok := kongproto.ParseArtideckArtifactURL(dest)
 	if !ok {
-		return false
+		installed, _ := c.host.ExtensionCatalogForServer(serverID)
+		lan := artideckLANStatus(installed)
+		if lan == nil || !lan.Enabled || lan.State != kongrpc.ArtideckLANReady {
+			return false
+		}
+		kind, slug, ok = kongproto.ParseArtideckLANArtifactURL(dest, lan.URL)
+		if !ok {
+			return false
+		}
 	}
 	card := agentproto.ArtifactCardMeta{
 		PluginID: agentproto.ArtideckPluginID,
@@ -442,9 +470,14 @@ func (c *Controller) OpenArtifactLink(blockID, serverID, dest string) bool {
 		Slug:     slug,
 		Title:    kind + " / " + slug,
 	}
-	if !c.OpenInlineArtideckArtifact(blockID, serverID, card) {
-		c.OpenArtifactPreview(blockID, serverID, card)
+	// A link to a specific view gets its own preview so the location applies at load.
+	viewQuery := artideckViewQuery(dest)
+	if viewQuery == "" && c.OpenInlineArtideckArtifact(blockID, serverID, card) {
+		return true
 	}
+	preview := c.ArtifactPreviewFor(blockID, serverID, card)
+	preview.viewQuery = viewQuery
+	c.openArtifactPreview(preview)
 	return true
 }
 
@@ -485,37 +518,69 @@ func (c *Controller) ArtifactPreviewFor(anchorBlockID, serverID string, card age
 
 // OpenArtifactPreview opens an artifact preview in the right panel (desktop) or fullscreen (mobile).
 func (c *Controller) OpenArtifactPreview(anchorBlockID, serverID string, card agentproto.ArtifactCardMeta) {
-	preview := c.ArtifactPreviewFor(anchorBlockID, serverID, card)
+	c.openArtifactPreview(c.ArtifactPreviewFor(anchorBlockID, serverID, card))
+}
+
+func (c *Controller) openArtifactPreview(preview *ArtifactPreview) {
 	if c.host.IsDesktopPlatform() {
 		c.LoadArtifactPreview(preview, nil)
 		return
 	}
 	tab := c.MobilePreview
-	if tab == nil || !tab.ExtensionPreview.SameArtifact(preview) {
+	if tab == nil || !tab.ExtensionPreview.SameArtifact(preview) || tab.ExtensionPreview.viewQuery != preview.viewQuery {
 		c.CloseMobilePreview()
-		tab = &PageSurface{Title: card.Title, ExtensionPreview: preview}
+		tab = &PageSurface{Title: preview.Card.Title, ExtensionPreview: preview}
 		c.MobilePreview = tab
 	}
 	c.LoadArtifactPreview(tab.ExtensionPreview, tab)
 }
 
+func (p *ArtifactPreview) browserURL(bridgeURL string) (string, error) {
+	if p.viewQuery == "" {
+		return bridgeURL, nil
+	}
+	u, err := url.Parse(bridgeURL)
+	if err != nil {
+		return "", err
+	}
+	query := u.Query()
+	view, _ := url.ParseQuery(p.viewQuery)
+	for key, values := range view {
+		query[key] = values
+	}
+	u.RawQuery = query.Encode()
+	return u.String(), nil
+}
+
 // AutoOpenIncomingArtifact opens newly arrived artifact cards automatically when
-// the plugin's effective open_mode setting is "right_panel" and the block is visible.
+// the plugin's effective open_mode setting is "right_panel", or opens a remote
+// LAN link in the local external browser when open_mode is "external_browser"
+// and the remote host has Artideck LAN Access enabled.
 func (c *Controller) AutoOpenIncomingArtifact(blockID, serverID string, card agentproto.ArtifactCardMeta, installed []kongrpc.ExtensionStatusInfo) {
 	cardPluginID := agentproto.CanonicalArtideckPluginID(card.PluginID)
 	for _, ext := range installed {
-		if agentproto.CanonicalArtideckPluginID(ext.Record.ID) != cardPluginID ||
-			ext.Record.EffectiveSetting(card.ProjectID, "open_mode", "timeline_card_only") != "right_panel" {
+		if agentproto.CanonicalArtideckPluginID(ext.Record.ID) != cardPluginID {
 			continue
 		}
-		if !IsInlineArtideckArtifact(&card) {
-			c.OpenArtifactPreview(blockID, serverID, card)
+		switch ext.Record.EffectiveSetting(card.ProjectID, "open_mode", "timeline_card_only") {
+		case "right_panel":
+			if !IsInlineArtideckArtifact(&card) {
+				c.OpenArtifactPreview(blockID, serverID, card)
+				return
+			}
+			preview := c.ArtifactPreviewFor(blockID, serverID, card)
+			page := c.EnsureInlineArtideckPreview(preview, c.InlineArtideckArtifactKey(preview))
+			c.PresentInlineArtideckPreview(blockID, page)
+			return
+		case "external_browser":
+			if cardPluginID == agentproto.ArtideckPluginID &&
+				kit.NormalizeServerID(serverID) != kit.LocalServerID &&
+				ext.ArtideckLAN != nil && ext.ArtideckLAN.Enabled {
+				preview := c.ArtifactPreviewFor(blockID, serverID, card)
+				c.openArtideckArtifactExternal(preview, "", "", nil, c.host.OpenExternalURL)
+			}
 			return
 		}
-		preview := c.ArtifactPreviewFor(blockID, serverID, card)
-		page := c.EnsureInlineArtideckPreview(preview, c.InlineArtideckArtifactKey(preview))
-		c.PresentInlineArtideckPreview(blockID, page)
-		return
 	}
 }
 
@@ -545,12 +610,10 @@ func (c *Controller) LoadArtifactPreview(preview *ArtifactPreview, tab *PageSurf
 		c.InvalidateSurface(tab)
 	}
 	request := kongrpc.PluginIssueViewTicketInput{
-		PluginID: card.PluginID, ProjectRoot: card.ProjectRoot, SessionID: card.SessionID, RouteKind: "hub",
+		PluginID: card.PluginID, ProjectRoot: card.ProjectRoot, SessionID: card.SessionID, RouteKind: "hub", Subpath: preview.artifactSubpath(),
 	}
 	if tab != nil && tab.SidebarAction != nil {
 		request = kongrpc.PluginIssueViewTicketInput{PluginID: card.PluginID, SidebarActionID: tab.SidebarAction.ID}
-	} else if card.Kind != "library" {
-		request.Subpath = card.Kind + "/" + card.Slug
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -576,6 +639,9 @@ func (c *Controller) LoadArtifactPreview(preview *ArtifactPreview, tab *PageSurf
 			if err == nil {
 				c.host.SetBridgeLocale(c.host.CurrentLocale())
 				bridgeURL, err = c.host.EnsureExtURL(serverID, request, ticketOut)
+				if err == nil {
+					bridgeURL, err = preview.browserURL(bridgeURL)
+				}
 			}
 			if tab != nil {
 				wantLocale, _, _ := nodebridge.BrowserLocale(c.host.CurrentLocale())

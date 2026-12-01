@@ -39,6 +39,9 @@ func (d *Driver) BackgroundStateForSession(sessionID string, now time.Time) agen
 			}
 		}
 		for tid, meta := range d.agy.rt.loadedSessions {
+			if meta.heldPromptSessionID == sessionID {
+				st.WakeupPending = true
+			}
 			if meta.pendingWakeupSessionID != sessionID {
 				continue
 			}
@@ -99,6 +102,14 @@ func (d *Driver) BackgroundStatesBySession() map[string]agentsvc.SessionBackgrou
 			}
 		}
 		for tid, meta := range d.agy.rt.loadedSessions {
+			if meta.heldPromptSessionID != "" {
+				if states == nil {
+					states = make(map[string]agentsvc.SessionBackgroundSnapshot, 1)
+				}
+				cur := states[meta.heldPromptSessionID]
+				cur.WakeupPending = true
+				states[meta.heldPromptSessionID] = cur
+			}
 			sid := meta.pendingWakeupSessionID
 			if sid == "" {
 				continue
@@ -171,6 +182,9 @@ func (d *Driver) ActiveSessions(now time.Time) []string {
 			}
 		}
 		for tid, meta := range d.agy.rt.loadedSessions {
+			if meta.heldPromptSessionID != "" {
+				addSession(meta.heldPromptSessionID)
+			}
 			if meta.pendingWakeupSessionID == "" {
 				continue
 			}

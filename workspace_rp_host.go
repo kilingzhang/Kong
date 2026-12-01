@@ -199,9 +199,40 @@ func (h *workspaceHost) ExtInlineArtideckRightPanelID(pageAny any) string {
 	}
 	return ""
 }
-func (h *workspaceHost) ExtHasInlineArtideck(pageAny any) bool {
+func (h *workspaceHost) ExtUsesEmbeddedPageChrome(pageAny any) bool {
 	page, _ := pageAny.(*extensionsui.PageSurface)
-	return page != nil && page.InlineArtideck != nil
+	return page != nil && (page.InlineArtideck != nil || page.SidebarAction != nil)
+}
+func (h *workspaceHost) ExtEnabledSidebarActions() []workspace.RightPanelExtensionAction {
+	entries := h.a.subsystems.extUI.EnabledSidebarActions()
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]workspace.RightPanelExtensionAction, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, workspace.RightPanelExtensionAction{
+			PluginID: entry.PluginID,
+			ActionID: entry.Action.ID,
+			Label:    entry.Action.Label,
+			Icon:     extensionsui.SidebarActionIcon(entry.Action.Icon),
+		})
+	}
+	return out
+}
+func (h *workspaceHost) ExtMatchesSidebarAction(pageAny any, pluginID, actionID string) bool {
+	page, _ := pageAny.(*extensionsui.PageSurface)
+	return extensionsui.MatchesSidebarAction(page, pluginID, actionID)
+}
+func (h *workspaceHost) ExtSidebarActionOf(pageAny any) (string, string, bool) {
+	page, _ := pageAny.(*extensionsui.PageSurface)
+	return extensionsui.SidebarActionOf(page)
+}
+func (h *workspaceHost) ExtCreateSidebarActionPage(anchorBlockID, pluginID, actionID string) any {
+	return h.a.subsystems.extUI.CreateSidebarActionPage(anchorBlockID, pluginID, actionID)
+}
+func (h *workspaceHost) ExtSurfaceIcon(pageAny any) (kit.IconRef, bool) {
+	page, _ := pageAny.(*extensionsui.PageSurface)
+	return extensionsui.SurfaceIcon(page)
 }
 func (h *workspaceHost) ExtBrowserRefreshing(pageAny any) bool {
 	page, _ := pageAny.(*extensionsui.PageSurface)

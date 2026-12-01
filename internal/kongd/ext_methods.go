@@ -209,6 +209,40 @@ func (s *Server) registerExtensionLifecycleMethods() {
 }
 
 func (s *Server) registerExtensionRuntimeMethods() {
+	s.RegisterMethod("plugin.artideck_lan_link", "Issue a one-time Artideck browser link on the selected LAN", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+		if !canManageExtensions(p) {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "An authenticated Kong owner is required to issue an Artideck link.")
+		}
+		if s.extMgr == nil {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotSupported, 501, "extension manager unavailable")
+		}
+		var in kongrpc.ArtideckLANLinkInput
+		if len(payload) > 0 && json.Unmarshal(payload, &in) != nil {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "invalid Artideck link request")
+		}
+		out, err := s.extMgr.issueArtideckLANLink(ctx, in, isPrincipalLocal(p))
+		if err != nil {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, err.Error())
+		}
+		return out, nil
+	})
+
+	s.RegisterMethod("plugin.revoke_view_ticket", "Revoke an active isolated view ticket when its preview surface closes", false, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+		if p.Kind == "anonymous" && !s.cfg.AllowAnonymous {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Authentication required.")
+		}
+		var in kongrpc.PluginRevokeViewTicketInput
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.PluginID) == "" || strings.TrimSpace(in.Ticket) == "" {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "plugin_id and ticket are required")
+		}
+		id := agentproto.CanonicalArtideckPluginID(in.PluginID)
+		revoked := s.extMgr.RevokeViewTicket(id, in.Ticket)
+		if revoked && id == "artideck" && s.extMgr.IsWaitingForArtideckUpdate() {
+			s.signalArtideckIdle()
+		}
+		return map[string]bool{"revoked": revoked}, nil
+	})
+
 	s.RegisterMethod("plugin.view_ticket", "Issue a short-lived isolated view ticket for /ext/<plugin-id>/*", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if p.Kind == "anonymous" && !s.cfg.AllowAnonymous {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Authentication required.")
@@ -231,6 +265,9 @@ func (s *Server) registerExtensionRuntimeMethods() {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "The artifact workspace must belong to the requested session or a registered project.")
 			}
 			in.ProjectRoot = scope.root
+			if scope.artifact != "" {
+				in.Subpath = scope.artifact
+			}
 			if scope.projectID != "" {
 				if apiErr := s.extMgr.prepareArtideckPreview(ctx, scope, in.Subpath); apiErr != nil {
 					return nil, apiErr
@@ -304,6 +341,12 @@ func (s *Server) registerExtensionRuntimeMethods() {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		kind, slug, ok := kongproto.ParseArtideckArtifactURLInternal(in.URL, true)
+		if !ok && s.extMgr != nil {
+			s.extMgr.mu.RLock()
+			origin := s.extMgr.artideck.lan.status.URL
+			s.extMgr.mu.RUnlock()
+			kind, slug, ok = kongproto.ParseArtideckLANArtifactURL(in.URL, origin)
+		}
 		if !ok {
 			return map[string]any{"captured": false}, nil
 		}

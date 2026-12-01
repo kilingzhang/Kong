@@ -16,6 +16,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/resourcediag"
 	"kong/internal/termsvc"
+	"kong/internal/transport/netproxy"
 	"kong/internal/usagesvc"
 	"log"
 	"net/http"
@@ -434,7 +435,13 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		_ = db.Close()
 		return nil, err
 	}
+	netproxy.InstallDefaultTransport()
+	netproxy.ApplyConfig(s.RedactedNodeConfig().Proxy)
 	s.pruneObsoletePreSQLiteFiles()
+	if err := s.initDeviceInventory(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	s.resources = resourcediag.New(resolved.StateDir, s.localResourceUIPIDs, func(err error) {
 		logger.Printf("resource diagnostics: %v", err)
 	})

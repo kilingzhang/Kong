@@ -459,6 +459,9 @@ func (s *Service) ExtendTurnStall(sessionID string, d time.Duration) error {
 			extendedDetached = ins.ExtendDetachedTools(sid, now, d)
 		}
 	}
+	if ext, ok := s.activeProviderSession(sid).(backgroundTaskExtendSession); ok && ext.ExtendBackgroundTasks(now, d) {
+		extendedDetached = true
+	}
 
 	if extendedMonitor || extendedDetached {
 		s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())

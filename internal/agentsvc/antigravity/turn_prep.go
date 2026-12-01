@@ -93,9 +93,10 @@ func (d *Driver) ensureAntigravitySideChatSeed(ctx context.Context, sess agentpr
 
 func (d *Driver) supersedeAntigravityOutOfTurn(ctx context.Context, threadID string) {
 	d.agy.rt.mu.Lock()
-	if meta, ok := d.agy.rt.loadedSessions[threadID]; ok && (!meta.suppressOutOfTurnUntil.IsZero() || meta.pendingWakeupSessionID != "" || !meta.pendingWakeupUntil.IsZero()) {
+	if meta, ok := d.agy.rt.loadedSessions[threadID]; ok && (!meta.suppressOutOfTurnUntil.IsZero() || meta.pendingWakeupSessionID != "" || !meta.pendingWakeupUntil.IsZero() || meta.heldPromptSessionID != "") {
 		meta.suppressOutOfTurnUntil = time.Time{}
 		meta.clearPendingWakeup()
+		meta.heldPromptSessionID = ""
 		d.agy.rt.loadedSessions[threadID] = meta
 	}
 	activeOutOfTurn := d.agy.rt.activeTurns[threadID]

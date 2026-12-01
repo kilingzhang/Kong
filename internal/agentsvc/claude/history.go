@@ -35,8 +35,12 @@ const (
 
 var (
 	claudeUIOutputTagRE    = regexp.MustCompile(`(?s)<(?:task-notification|local-command-stdout|local-command-stderr|local-command-caveat|bash-stdout|bash-stderr|system-reminder)>.*?</(?:task-notification|local-command-stdout|local-command-stderr|local-command-caveat|bash-stdout|bash-stderr|system-reminder)>`)
+	claudeLeadingUIBlockRE = regexp.MustCompile(`(?s)^<(local-command-stdout|local-command-stderr|local-command-caveat|bash-stdout|bash-stderr|task-notification|system-reminder)>`)
+	claudeBashStderrJoinRE = regexp.MustCompile(`(?s)</bash-stdout>\s*<bash-stderr>`)
 	claudeBashInputStartRE = regexp.MustCompile(`(?s)^\s*<bash-input>\s*(.*?)\s*</bash-input>\s*$`)
-	claudeCmdNameStartRE   = regexp.MustCompile(`(?s)^\s*(?:<command-message>.*?</command-message>\s*)?<command-name>\s*(.*?)\s*</command-name>`)
+	claudeCmdBlockTagRE    = regexp.MustCompile(`(?s)^<command-(name|message|args)>`)
+	claudeCmdNameRE        = regexp.MustCompile(`(?s)<command-name>\s*(.*?)\s*</command-name>`)
+	claudeCmdMessageRE     = regexp.MustCompile(`(?s)<command-message>\s*(.*?)\s*</command-message>`)
 	claudeCmdArgsRE        = regexp.MustCompile(`(?s)<command-args>\s*(.*?)\s*</command-args>`)
 	claudeUUIDRE           = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
@@ -111,28 +115,81 @@ func isClaudeSyntheticModel(model string) bool {
 	return strings.EqualFold(strings.TrimSpace(model), "<synthetic>")
 }
 
-// cleanClaudeTranscriptUserText strips Claude CLI UI wrappers (<task-notification>, <local-command-*>,
-// <bash-stdout/stderr>) and converts anchored <bash-input> / <command-name> into readable !cmd / /cmd forms
-// (matching T3 Code AgentSessionScanner.ts). Also reports whether the text was a bare slash command.
+func leadingClaudeBlockEnd(text string, openRE *regexp.Regexp) int {
+	pos := 0
+	for pos < len(text) {
+		loc := openRE.FindStringSubmatchIndex(text[pos:])
+		if len(loc) < 4 || loc[0] != 0 {
+			break
+		}
+		tag := text[pos+loc[2] : pos+loc[3]]
+		closeTag := "</" + tag + ">"
+		if openRE == claudeCmdBlockTagRE {
+			closeTag = "</command-" + tag + ">"
+		}
+		afterOpen := pos + loc[1]
+		closeRel := strings.Index(text[afterOpen:], closeTag)
+		if closeRel < 0 {
+			break
+		}
+		pos = afterOpen + closeRel + len(closeTag)
+		for pos < len(text) && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r' || text[pos] == '\n') {
+			pos++
+		}
+	}
+	return pos
+}
+
+func isClaudeShellOutputEnvelope(text string) bool {
+	if strings.HasPrefix(text, "<bash-stderr>") {
+		return strings.HasSuffix(text, "</bash-stderr>")
+	}
+	if !strings.HasPrefix(text, "<bash-stdout>") {
+		return false
+	}
+	return strings.HasSuffix(text, "</bash-stdout>") ||
+		(strings.HasSuffix(text, "</bash-stderr>") && claudeBashStderrJoinRE.MatchString(text))
+}
+
+// cleanClaudeTranscriptUserTextWithKind strips Claude CLI UI wrappers (<task-notification>, <local-command-*>,
+// <bash-stdout/stderr>) while preserving user prose after leading output blocks (#42674), and converts
+// anchored <bash-input> / <command-name> into readable !cmd / /cmd forms.
 func cleanClaudeTranscriptUserTextWithKind(raw string) (cleaned string, isBareCommand bool) {
 	s := strings.TrimSpace(raw)
-	if s == "" {
+	if s == "" || isClaudeInterruptedUserText(s) {
 		return "", false
 	}
-	if m := claudeBashInputStartRE.FindStringSubmatch(s); len(m) == 2 {
+	outputEnd := leadingClaudeBlockEnd(s, claudeLeadingUIBlockRE)
+	if outputEnd == len(s) || isClaudeShellOutputEnvelope(s) {
+		return "", false
+	}
+	rem := strings.TrimSpace(s[outputEnd:])
+	if rem == "" || isClaudeInterruptedUserText(rem) {
+		return "", false
+	}
+	if m := claudeBashInputStartRE.FindStringSubmatch(rem); len(m) == 2 {
 		cmd := strings.TrimSpace(m[1])
 		if cmd != "" {
 			return "!" + cmd, false
 		}
 	}
-	if m := claudeCmdNameStartRE.FindStringSubmatch(s); len(m) == 2 {
-		name := strings.TrimSpace(m[1])
+	if (strings.HasPrefix(rem, "<command-name>") || strings.HasPrefix(rem, "<command-message>")) &&
+		leadingClaudeBlockEnd(rem, claudeCmdBlockTagRE) == len(rem) {
+		name := ""
+		if m := claudeCmdNameRE.FindStringSubmatch(rem); len(m) == 2 {
+			name = strings.TrimSpace(m[1])
+		}
+		if name == "" {
+			if m := claudeCmdMessageRE.FindStringSubmatch(rem); len(m) == 2 {
+				name = strings.TrimSpace(m[1])
+			}
+		}
 		if name != "" {
 			if !strings.HasPrefix(name, "/") {
 				name = "/" + name
 			}
 			args := ""
-			if am := claudeCmdArgsRE.FindStringSubmatch(s); len(am) == 2 {
+			if am := claudeCmdArgsRE.FindStringSubmatch(rem); len(am) == 2 {
 				args = strings.TrimSpace(am[1])
 			}
 			if args != "" {
@@ -141,7 +198,7 @@ func cleanClaudeTranscriptUserTextWithKind(raw string) (cleaned string, isBareCo
 			return name, true
 		}
 	}
-	out := strings.TrimSpace(claudeUIOutputTagRE.ReplaceAllString(s, ""))
+	out := strings.TrimSpace(claudeUIOutputTagRE.ReplaceAllString(rem, ""))
 	if strings.HasPrefix(out, "/") && !strings.ContainsAny(out, " \t\n\r") {
 		return out, true
 	}

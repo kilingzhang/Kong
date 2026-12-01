@@ -304,10 +304,20 @@ func TestAntigravityThinkingLevelsTextAttachmentsAndDriverCaps(t *testing.T) {
 		t.Fatalf("authoritative catalog update should adopt reported default, got %q", authMerged[0].DefaultReasoningEffort)
 	}
 
-	// 2. #42545: AGY_CLI_DISABLE_AUTO_UPDATE=true is always set.
-	envList := buildIsolatedAntigravityEnv([]string{"PATH=/usr/bin"}, "/tmp/gem", "/tmp/tmp", "")
+	// 2. #42545 / #41982 / #45979: AGY_CLI_DISABLE_AUTO_UPDATE=true and AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
+	// are always set, and host TMPDIR is inherited rather than overwritten with a per-session folder.
+	envList := buildIsolatedAntigravityEnv([]string{"PATH=/usr/bin", "TMPDIR=/host/tmp", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=0"}, "/tmp/gem", "")
 	if !slices.Contains(envList, "AGY_CLI_DISABLE_AUTO_UPDATE=true") {
 		t.Fatalf("expected AGY_CLI_DISABLE_AUTO_UPDATE=true in isolated env, got %v", envList)
+	}
+	if !slices.Contains(envList, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1") {
+		t.Fatalf("expected AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 in isolated env, got %v", envList)
+	}
+	if slices.Contains(envList, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=0") {
+		t.Fatalf("expected ambient AGY_CLI_FORCE_FILE_TOKEN_STORAGE scrubbed, got %v", envList)
+	}
+	if !slices.Contains(envList, "TMPDIR=/host/tmp") {
+		t.Fatalf("expected host TMPDIR preserved, got %v", envList)
 	}
 
 	// 3. #39456 & #42594: UTF-16LE/BE BOM decode and invalid/binary fallback.

@@ -106,7 +106,7 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 				*popOpen = false
 			}
 		}
-		if isTiled || !isSingleInLayer || isSideChatPane {
+		if blk.Kind != kit.BlockKindRightPanel && (isTiled || !isSingleInLayer || isSideChatPane) {
 			w.RenderLeafHeaderArea(c, &leafHeaderCtx{
 				t: t, p: p, m: m, tx: tx,
 				wl: wl, win: win, layer: layer, blk: blk,
@@ -147,7 +147,15 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 		case kit.BlockKindGitChanges:
 			w.host.GitPanelRenderBlock(c, t, p, m, blk.ID, fadeContent, contentPaneW)
 		case kit.BlockKindRightPanel:
-			w.RenderRightPanelBlock(c, blk, RightPanelBlockOpts{Theme: t, Pal: p, Met: m, FadeContent: fadeContent, ContentPaneW: contentPaneW, ReserveTitleBarRgt: isTiled && isTopRow && isTopRight})
+			rpHdrH := w.TouchControlSize(c, m.PaneHeaderHeight)
+			if isTiled && isTopRow && (w.NavA.CompactWorkspace || w.host.InterfacePrefs().Layout != 0) {
+				rpHdrH = max(rpHdrH, h)
+			}
+			w.RenderRightPanelBlock(c, blk, RightPanelBlockOpts{
+				Theme: t, Pal: p, Met: m, FadeContent: fadeContent,
+				ContentPaneW: contentPaneW, HeaderHeight: rpHdrH,
+				ReserveTitleBarRgt: isTiled && isTopRow && isTopRight,
+			})
 		default:
 			w.host.RenderAgentChatBlock(c, t, p, m, blk, fadeContent, contentPaneW)
 		}

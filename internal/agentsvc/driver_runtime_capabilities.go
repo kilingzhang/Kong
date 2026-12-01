@@ -217,6 +217,11 @@ type CachedUsageLimitsProvider interface {
 	CachedUsageLimits() []kongproto.ProviderAccountLimits
 }
 
+// UsageLimitsProber supplies official live provider account usage windows on demand (e.g. Antigravity).
+type UsageLimitsProber interface {
+	ProbeUsageLimits(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits
+}
+
 // InstanceConfigDirResolver exposes per-instance config directories stored by a provider driver.
 type InstanceConfigDirResolver interface {
 	ResolveConfigDirForInstance(instanceID string) string

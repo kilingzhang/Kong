@@ -131,21 +131,33 @@ func TestCloseSideChatDeletesOnlyUnused(t *testing.T) {
 	}
 }
 
-func TestCloseSideChatKeepsEmptyPromotedBranch(t *testing.T) {
+func TestPromoteSideChatDetachesToStandaloneSession(t *testing.T) {
 	svc, _, parent := newSideChatTestService(t)
 	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.PromoteSideChat(side.ID); err != nil {
+	promoted, _, err := svc.PromoteSideChat(context.Background(), side.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, deleted, err := svc.CloseSideChat(context.Background(), side.ID); err != nil || deleted {
-		t.Fatalf("promoted side chat should stay: deleted=%v err=%v", deleted, err)
+	if promoted.ID != side.ID || promoted.IsSideChat() || promoted.IsHiddenChild() ||
+		promoted.Lineage.Kind != agentproto.LineageKindRoot ||
+		promoted.Lineage.ParentSessionID != "" ||
+		promoted.Lineage.ForkedFromID != parent.ID {
+		t.Fatalf("promoted side chat did not detach cleanly in place: %+v", promoted)
 	}
-	retained, _, ok := svc.TestStore().FindSessionAny(side.ID)
-	if !ok || retained.Lineage.Kind != agentproto.LineageKindSideChatRetained || retained.Lineage.ParentSessionID != parent.ID || retained.ActiveNativeThreadID() != "" {
-		t.Fatalf("empty promoted side chat lost its state: %+v", retained)
+	if promoted.SideChat == nil || promoted.SideChat.ForkPending || promoted.SideChat.ContextDigest == "" {
+		t.Fatalf("empty promoted side chat should clear ForkPending and seed parent context digest: %+v", promoted.SideChat)
+	}
+	if _, deleted, err := svc.CloseSideChat(context.Background(), side.ID); err != nil || deleted {
+		t.Fatalf("promoted session should not be deleted by CloseSideChat: deleted=%v err=%v", deleted, err)
+	}
+	if _, err := svc.DeleteSession(context.Background(), parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := svc.TestStore().FindSessionAny(side.ID); !ok {
+		t.Fatalf("promoted standalone session should survive parent deletion")
 	}
 }
 
@@ -811,12 +823,12 @@ func TestLegacyNativeSideChatRecoversOwnTurns(t *testing.T) {
 
 func TestForkSideChatAtTurnCreatesStandaloneSession(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		retained bool
-		prefix   string
+		name             string
+		forkedFromParent bool
+		prefix           string
 	}{
 		{name: "fleeting with digest", prefix: "Side chat context with the parent's latest activity"},
-		{name: "retained with native history", retained: true, prefix: agentsvc.TestSideChatFraming},
+		{name: "sidechat with native history", forkedFromParent: true, prefix: agentsvc.TestSideChatFraming},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const sourceThread, forkThread, turnID = "side-thread", "standalone-fork", "side-first-turn"
@@ -864,14 +876,11 @@ func TestForkSideChatAtTurnCreatesStandaloneSession(t *testing.T) {
 			}
 			if _, _, err := svc.TestStore().UpdateSession(side.ID, func(st *agentproto.Session) {
 				st.SetActiveNativeThreadID(sourceThread)
-				if tc.retained {
-					st.Lineage.Kind = agentproto.LineageKindSideChatRetained
-				}
 				sc := st.EnsureSideChatState()
 				sc.ForkPending = false
-				sc.ForkedFromParent = tc.retained
+				sc.ForkedFromParent = tc.forkedFromParent
 				sc.ContextDelivered = true
-				if !tc.retained {
+				if !tc.forkedFromParent {
 					sc.ContextDigest = tc.prefix
 				}
 			}); err != nil {

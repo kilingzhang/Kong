@@ -79,24 +79,26 @@ type fpMediaViewState struct {
 	entranceAt      time.Time
 }
 
+type diffGutterLabels struct{ old, new string }
+
 type fpDiffViewState struct {
-	diffRaw        string
-	diffKind       string
-	diffMovePath   string
-	diffAdditions  int
-	diffDeletions  int
-	diffRows       []kit.DiffRow
-	diffHasHunks   bool
-	diffMaxLine    int
-	diffCopyText   string
-	diffHasPayload bool
-	diffViewMode   bool
-	diffScroll     ui.ScrollState
-	diffCopiedAt   time.Time
-	diffRowH       float32
-	diffSpansDark  bool
-	diffSpansRows  int
-	diffSpansRaw   string
-	diffSpansPath  string
-	diffSpansCache [][]ui.Span
+	diffRaw         string
+	diffKind        string
+	diffMovePath    string
+	diffAdditions   int
+	diffDeletions   int
+	parsedAdditions int
+	parsedDeletions int
+	diffRows        []kit.DiffRow
+	gutter          []diffGutterLabels
+	diffHasHunks    bool
+	diffMaxLine     int
+	diffCopyText    string
+	diffHasPayload  bool
+	diffViewMode    bool
+	diffScroll      ui.ScrollState
+	diffCopiedAt    time.Time
+	diffRowH        float32
+	revision        uint64
+	highlights      diffHighlights
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/kilingzhang/claude-sdk-go/settings"
 	"kong/internal/agentsvc"
+	"kong/internal/transport/netproxy"
 )
 
 const (
@@ -180,7 +181,7 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 			baseEnv = d.baseEnv
 		}
 		if baseEnv == nil {
-			baseEnv = os.Environ()
+			baseEnv = netproxy.ApplySubprocessEnv(os.Environ())
 		}
 	}
 

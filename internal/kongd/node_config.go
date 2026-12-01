@@ -13,6 +13,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/translate"
 	"kong/internal/transport/meshconn"
+	"kong/internal/transport/netproxy"
 )
 
 const (
@@ -215,6 +216,13 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 		}
 		incoming.Translation.BaseURL = normURL
 	}
+	if strings.EqualFold(strings.TrimSpace(incoming.Proxy.Mode), kongproto.ProxyModeManual) && strings.TrimSpace(incoming.Proxy.URL) != "" {
+		normProxyURL, err := netproxy.ValidateManualURL(incoming.Proxy.URL)
+		if err != nil {
+			return kongproto.NodeConfig{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+		}
+		incoming.Proxy.URL = normProxyURL
+	}
 
 	// Preserve existing network settings if caller sent zero-value Network block.
 	if strings.TrimSpace(incoming.Network.Hostname) == "" && strings.TrimSpace(incoming.Network.ControlURL) == "" {
@@ -274,6 +282,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 		s.docs.configMu.Unlock()
 		return cur, nil
 	}
+	proxyChanged := cur.Proxy != incoming.Proxy
 	incoming.Revision = cur.Revision + 1
 	incoming.UpdatedAtUnixMs = time.Now().UnixMilli()
 	if err := s.saveNodeConfigLocked(incoming); err != nil {
@@ -281,6 +290,14 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 		return kongproto.NodeConfig{}, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
 	}
 	s.docs.configMu.Unlock()
+
+	if proxyChanged {
+		netproxy.ApplyConfig(incoming.Proxy)
+		meshconn.InvalidateAdaptiveIrohProxyCache()
+		if s.transports.p2p != nil {
+			s.transports.p2p.NotifyNetworkChanged()
+		}
+	}
 
 	// Keep Server.settings synchronized with NodeConfig.Network and apply live side effects.
 	s.mu.Lock()
@@ -309,7 +326,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 
 	s.mu.Lock()
 	s.broadcastAllLocked("node_config_changed", incoming)
-	if netChanged {
+	if netChanged || proxyChanged {
 		s.broadcastAllLocked("server_settings_changed", s.statusLocked(nil))
 	}
 	s.mu.Unlock()

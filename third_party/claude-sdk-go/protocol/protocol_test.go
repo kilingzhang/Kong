@@ -40,12 +40,33 @@ func TestWritesUpdatesAsThinking(t *testing.T) {
 }
 
 func TestIsSleepTimerCommand(t *testing.T) {
-	for _, cmd := range []string{"sleep 5", "sleep 2.5m", "start-sleep -Seconds 10", "timeout 30", "timeout /t 10"} {
+	for _, cmd := range []string{
+		"sleep 5",
+		"sleep 2.5m",
+		"sleep .5m",
+		"sleep .5m; date",
+		"sleep '.5m' && echo ok",
+		"sleep 1m 30s && printf done",
+		"sleep 0.01s 0.02s && printf done",
+		"sleep \"$DELAY\" && true",
+		"sleep $((60*2)) && :",
+		"start-sleep -Seconds 10",
+		"timeout 30",
+		"timeout /t 10",
+	} {
 		if !IsSleepTimerCommand(cmd) {
 			t.Fatalf("expected %q to be detected as sleep command", cmd)
 		}
 	}
-	for _, cmd := range []string{"", "sleep 5 && echo hi", "sleep foo", "echo sleep 5", "sleep 1 2"} {
+	for _, cmd := range []string{
+		"",
+		"sleep .",
+		"sleep foo",
+		"echo sleep 5",
+		"sleep 5 && rm -rf /tmp/x",
+		"sleep 5 && echo ok && rm -rf /tmp/x",
+		"sleep 5 | cat",
+	} {
 		if IsSleepTimerCommand(cmd) {
 			t.Fatalf("expected %q NOT to be detected as pure sleep command", cmd)
 		}

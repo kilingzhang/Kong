@@ -30,8 +30,6 @@ func (m *ExtensionManager) Install(ctx context.Context, in kongrpc.PluginInstall
 }
 
 func (m *ExtensionManager) installWithArtideck(ctx context.Context, in kongrpc.PluginInstallInput, artideckCtx pluginArtideckInstallCtx) (kongrpc.PluginInstallOutput, error) {
-	m.nodeProbe.lifecycleMu.Lock()
-	defer m.nodeProbe.lifecycleMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return kongrpc.PluginInstallOutput{}, err
 	}
@@ -58,19 +56,10 @@ func (m *ExtensionManager) installWithArtideck(ctx context.Context, in kongrpc.P
 		return kongrpc.PluginInstallOutput{}, err
 	}
 
-	// Determine existing version if already installed (for downgrade check & permission diff).
-	m.mu.RLock()
-	var prevRec *kongrpc.ExtensionRecord
-	if targetID != "" {
-		if existing, ok := m.index.Items[targetID]; ok {
-			cp := existing
-			prevRec = &cp
-		}
-	}
-	m.mu.RUnlock()
-	if old := artideckCtx.artideckPrevious; old != nil && (prevRec == nil || !prevRec.Enabled ||
-		prevRec.Source != "official_catalog" || prevRec.CurrentVersion != old.CurrentVersion ||
-		prevRec.RuntimeVersion != old.RuntimeVersion || !prevRec.UpdatedAt.Equal(old.UpdatedAt)) {
+	// Stage downloads and candidate verification in the isolated staging directory
+	// without holding lifecycleMu so concurrent Configure/Enable/LAN calls stay responsive.
+	prevRec := m.snapshotExtensionRecord(targetID)
+	if artideckUpdateSuperseded(artideckCtx.artideckPrevious, prevRec) {
 		return kongrpc.PluginInstallOutput{}, errArtideckUpdateSuperseded
 	}
 
@@ -83,17 +72,67 @@ func (m *ExtensionManager) installWithArtideck(ctx context.Context, in kongrpc.P
 	}
 	req.prevRec = staged.prevRec
 
-	prep, early, release, err := m.prepareAndLockExtensionInstall(ctx, req, &staged)
-	if release != nil {
-		defer release()
-	}
+	prep, early, err := m.stageExtensionInstall(ctx, req, &staged)
 	if err != nil {
 		return kongrpc.PluginInstallOutput{}, err
 	}
 	if early != nil {
 		return *early, nil
 	}
-	return m.commitAndPersistExtensionInstall(ctx, req, staged, prep)
+
+	out, verDest, err := m.lockAndCommitExtensionInstall(ctx, req, staged, prep)
+	if err != nil {
+		return kongrpc.PluginInstallOutput{}, err
+	}
+	if verDest != "" && !prep.managedArtideck && !req.in.SkipPrewarm && staged.mf.ID == "artideck" && prep.nodeBin != "" {
+		if err := m.prewarmArtideckArtifacts(ctx, verDest, prep.nodeBin); err == nil {
+			out.Prewarmed = true
+		} else {
+			m.logger.Printf("extmgr: artideck prewarm note (will retry on first invocation): %v", err)
+		}
+	}
+	return out, nil
+}
+
+func (m *ExtensionManager) snapshotExtensionRecord(id string) *kongrpc.ExtensionRecord {
+	if id == "" {
+		return nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if existing, ok := m.index.Items[id]; ok {
+		cp := existing
+		return &cp
+	}
+	return nil
+}
+
+func (m *ExtensionManager) lockAndCommitExtensionInstall(
+	ctx context.Context,
+	req extInstallStageReq,
+	staged extInstallStageResult,
+	prep extInstallPrepared,
+) (kongrpc.PluginInstallOutput, string, error) {
+	if err := m.nodeProbe.lifecycleMu.LockContext(ctx); err != nil {
+		return kongrpc.PluginInstallOutput{}, "", err
+	}
+	defer m.nodeProbe.lifecycleMu.Unlock()
+
+	early, release, err := m.revalidateAndLockExtensionCommit(ctx, &req, &staged, &prep)
+	if release != nil {
+		defer release()
+	}
+	if err != nil {
+		return kongrpc.PluginInstallOutput{}, "", err
+	}
+	if early != nil {
+		return *early, "", nil
+	}
+	out, err := m.commitAndPersistExtensionInstall(ctx, req, staged, prep)
+	if err != nil {
+		return kongrpc.PluginInstallOutput{}, "", err
+	}
+	return out, m.versionBundleDir(staged.mf.ID, staged.mf.Version), nil
 }
 
 func (m *ExtensionManager) prewarmArtideckArtifacts(ctx context.Context, bundleDir, nodeBin string) error {

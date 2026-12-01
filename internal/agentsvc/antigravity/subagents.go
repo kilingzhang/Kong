@@ -208,7 +208,8 @@ func (d *Driver) commitAntigravityDetachedUpdate(in agyDetachedUpdateCommitArgs)
 		curTS := d.agy.rt.activeTurns[in.threadID]
 		if curTS != nil && curTS.isOutOfTurn {
 			activeOutOfTurn = curTS
-		} else if curTS == nil && !in.isDaemon && in.sessionID != "" && agyOutOfTurnWakeupGrace > 0 {
+		} else if curTS == nil && !in.isDaemon && in.sessionID != "" && agyOutOfTurnWakeupGrace > 0 &&
+			in.merged.Status != "interrupted" && in.merged.Status != "declined" {
 			if d.agy.rt.loadedSessions == nil {
 				d.agy.rt.loadedSessions = make(map[string]agyLoadedSessionMeta)
 			}

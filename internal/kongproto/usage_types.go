@@ -322,6 +322,7 @@ type LimitWindowKind string
 
 const (
 	LimitWindowSession LimitWindowKind = "session"
+	LimitWindowDaily   LimitWindowKind = "daily"
 	LimitWindowWeekly  LimitWindowKind = "weekly"
 	LimitWindowMonthly LimitWindowKind = "monthly"
 	LimitWindowOther   LimitWindowKind = "other"

@@ -11,6 +11,7 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/netproxy"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -227,7 +228,7 @@ func (m *ExtensionManager) isolatedExtensionEnv(id, bundleDir, nodeBin, sessionI
 		set("KONG_SESSION_ID", sessionID)
 	}
 	set("KONG_PROJECT_ROOT", projectRoot)
-	return env
+	return netproxy.ApplySubprocessEnv(env)
 }
 
 // Doctor runs self-diagnostics across one or all installed extensions.
@@ -402,6 +403,24 @@ func (m *ExtensionManager) revokeViewTicketsForPlugin(pluginID string) {
 		}
 	}
 	m.ticketMu.Unlock()
+}
+
+// RevokeViewTicket removes a single view ticket immediately when its preview closes
+// so idle checks (such as Artideck background updates) do not wait for ticket TTL expiry.
+func (m *ExtensionManager) RevokeViewTicket(pluginID, tok string) bool {
+	pluginID = strings.TrimSpace(pluginID)
+	tok = strings.TrimSpace(tok)
+	if pluginID == "" || tok == "" {
+		return false
+	}
+	m.ticketMu.Lock()
+	entry, ok := m.tickets[tok]
+	revoked := ok && entry.pluginID == pluginID
+	if revoked {
+		delete(m.tickets, tok)
+	}
+	m.ticketMu.Unlock()
+	return revoked
 }
 
 func (m *ExtensionManager) clearBootstrappedPlugin(pluginID string) {

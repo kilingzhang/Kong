@@ -68,6 +68,9 @@ type paneOverflowAction struct {
 }
 
 func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
+	if hc == nil || hc.blk == nil || hc.blk.Kind == kit.BlockKindRightPanel {
+		return
+	}
 	t, p, m, tx := hc.t, hc.p, hc.m, hc.tx
 	wl, win, layer, blk := hc.wl, hc.win, hc.layer, hc.blk
 	isTiled, isTopLeft, isTopRight := hc.geo.isTiled, hc.geo.isTopLeft, hc.geo.isTopRight
@@ -138,7 +141,7 @@ func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 		isRegularAgentChat:    isRegularAgentChat,
 		wsPopoverOpen:         wsPopoverOpen,
 	}
-	headerVisible := blk.Kind != kit.BlockKindRightPanel && (isSideChatPane || isCreationPane || wsPopoverOpen || w.host.InterfacePrefs().HeaderBehavior == "Always show" || (w.host.InterfacePrefs().HeaderBehavior == "Show on hover" && (noHover || hovered || (func() bool { _, _, _, _, pop := w.host.ChatPaneUIState(blk.ID); return pop != nil && *pop }()))))
+	headerVisible := isSideChatPane || isCreationPane || wsPopoverOpen || w.host.InterfacePrefs().HeaderBehavior == "Always show" || (w.host.InterfacePrefs().HeaderBehavior == "Show on hover" && (noHover || hovered || (func() bool { _, _, _, _, pop := w.host.ChatPaneUIState(blk.ID); return pop != nil && *pop }())))
 	if !headerVisible {
 		if isTiled {
 			ui.Box(c).Height(10).Shrink(0).DragWindow()

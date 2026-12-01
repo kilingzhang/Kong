@@ -177,13 +177,24 @@ type phoneSelectSheetState struct {
 	lastSelOpen bool
 }
 
-// settingsSelect draws a cohesive pop-up button with an embedded chevron badge
+// SettingsSelectOptions lets a caller show a placeholder for an empty selection
+// and open or dismiss the same picker from another control.
+type SettingsSelectOptions struct {
+	Placeholder string
+	Open        *bool
+}
+
+// SettingsSelect draws a cohesive pop-up button with an embedded chevron badge
 // and checkmark-aligned menu options. On phone viewports it opens a native-feeling
 // spring bottom sheet while preserving SelectBase's RolePopUpButton & OnChange contract.
-func SettingsSelect(c *ui.Context, selected *string, options []SelectOption) ui.Element {
+func SettingsSelect(c *ui.Context, selected *string, options []SelectOption, opts ...SettingsSelectOptions) ui.Element {
+	var cfg SettingsSelectOptions
+	if len(opts) > 0 {
+		cfg = opts[0]
+	}
 	t := c.Theme()
 	_, _, _, _, selectedColor, _, segmentColor, popupColor := SettingsSurfacesFor(t)
-	sel := ui.SelectBase(c, selected)
+	sel := ui.SelectBaseOpen(c, selected, cfg.Open)
 	b := sel.Trigger
 	if b.Changed() {
 		PlayTouchHapticSelection(c)
@@ -210,6 +221,9 @@ func SettingsSelect(c *ui.Context, selected *string, options []SelectOption) ui.
 		TextColor(t.Text).Justify(ui.SpaceBetween).MinWidth(132)
 	ApplyTouchPressScale(c, b, 0.97, c.Preferences().ReduceMotion)
 	shownLabel := *selected
+	if shownLabel == "" {
+		shownLabel = cfg.Placeholder
+	}
 	for _, opt := range options {
 		if opt.Value == *selected {
 			shownLabel = opt.Label
@@ -260,6 +274,9 @@ func SettingsSelect(c *ui.Context, selected *string, options []SelectOption) ui.
 		})
 		if !st.sheetOpen && sel.Open() {
 			sel.SetOpen(false)
+		}
+		if !sel.Open() {
+			st.sheetOpen = false
 		}
 		st.lastSelOpen = sel.Open()
 		return b

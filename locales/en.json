@@ -1,6 +1,39 @@
 {
   "@@locale": "en",
   "appName": "Kong",
+  "deviceAttributesTitle": "Device attributes",
+  "deviceAttributesUnavailable": "Device information is not available yet. Connect to this device to refresh it.",
+  "deviceAttributesUnknown": "Not reported",
+  "deviceAttributeOS": "Operating system",
+  "deviceAttributeArch": "Architecture",
+  "deviceAttributeModel": "Model",
+  "deviceAttributeChip": "Chip",
+  "deviceAttributeGPU": "GPU",
+  "deviceAttributeCPUCores": "CPU cores",
+  "deviceAttributeMemory": "Memory",
+  "deviceLabelsTitle": "Device labels",
+  "deviceLabelsHint": "Labels are shared with your connected devices. Add one label at a time.",
+  "deviceLabelsEmpty": "No labels yet",
+  "deviceLabelsNew": "New label",
+  "deviceLabelsAdd": "Add label",
+  "deviceLabelsRemove": "Remove label",
+  "deviceLabelsSave": "Save labels",
+  "deviceLabelsCancel": "Discard changes",
+  "deviceLabelsSaving": "Saving labels…",
+  "devicePlacementTitle": "Execution device",
+  "devicePlacementThisDevice": "This device",
+  "devicePlacementAutomatic": "Choose automatically",
+  "devicePlacementKeepHost": "Uses the device selected for this project. Automatic selection is off.",
+  "devicePlacementHint": "Only devices that meet all your requirements and can open the project are eligible.",
+  "devicePlacementNoMatch": "No online device meets these requirements and can open the project. Adjust the requirements or connect a matching device, then try again.",
+  "devicePlacementHardware": "Hardware and storage",
+  "devicePlacementAnyValue": "Any",
+  "devicePlacementMinCores": "Minimum CPU cores",
+  "devicePlacementMinDisk": "Minimum free disk space",
+  "devicePlacementNoLabels": "Add labels in a device’s settings to select them here.",
+  "devicePlacementMinMemory": "Minimum memory",
+  "devicePlacementMinAvailableMemory": "Minimum available memory",
+  "devicePlacementAny": "No minimum",
   "navWorkspace": "Workspace",
   "settingsEllipsis": "Settings…",
   "settingsTitle": "Settings",
@@ -473,7 +506,7 @@
       }
     }
   },
-  "searchKeywordsDevices": "devices network server tailscale lan wifi mdns icloud remote hosts pairing qr pin routes ssh agent askpass known_hosts background keepalive heartbeat shared desktop screen recording accessibility iroh relay",
+  "searchKeywordsDevices": "devices network server tailscale lan wifi mdns icloud remote hosts pairing qr pin routes ssh agent askpass known_hosts background keepalive heartbeat shared desktop screen recording accessibility iroh relay attributes model chip gpu cpu memory labels automatic placement proxy socks http system proxy manual proxy",
   "resourceProtectionSettingsTitle": "Session Resource Protection",
   "resourceProtectionSettingsSummary": "Set CPU and memory budgets for sessions running on this device.",
   "resourceProtectionSettingsOffline": "Connect to this device to view resource protection settings.",
@@ -2558,7 +2591,6 @@
   "agentSlashRollbackDesc": "Roll back the last turn",
   "agentSlashGoalDesc": "Set a goal the agent keeps working toward until it is done. Add an objective, or pause, resume, clear.",
   "agentSideChatFleeting": "Side chat",
-  "agentSideChatBranch": "Branch",
   "agentSideChatParentHint": "Open the main thread",
   "agentSideChatParentMissing": "Main thread unavailable",
   "agentSideChatBringBack": "Bring back",
@@ -2577,8 +2609,9 @@
   },
   "agentSideChatDeleteConfirmBody": "This permanently clears its conversation history.",
   "agentSideChatDeleteConfirmAction": "Delete",
-  "agentSideChatPromote": "Keep as branch",
-  "agentSideChatPromoteHint": "Keeps this side chat as a branch instead of a fleeting one.",
+  "agentSideChatPromote": "Move to standalone thread",
+  "agentSideChatPromoteHint": "Turns this side chat into a standalone thread in the sidebar and opens it in the main pane.",
+  "agentSideChatPromoteDone": "Moved to a standalone thread.",
   "agentSideChatStarting": "Starting side chat…",
   "agentSideChatCannotNest": "Side chats cannot start side chats.",
   "agentSideChatNeedsParentMessage": "Send the main thread's first message before opening a side chat.",
@@ -5681,6 +5714,10 @@
   "extArtideckUpdateDisabled": "Enable Artideck to check for updates",
   "extArtideckUpdateWaiting": "Waiting for Artideck activity to finish before updating",
   "extArtideckUpdateApplying": "Installing update…",
+  "extArtideckUpdateDownloadingBundle": "Downloading Artideck bundle…",
+  "extArtideckUpdateDownloadingRuntime": "Downloading Artideck runtime…",
+  "extArtideckUpdateVerifying": "Verifying Artideck runtime…",
+  "extArtideckUpdateActivating": "Activating Artideck update…",
   "extArtideckUpdateInstalled": "Update installed",
   "extArtideckUpdateFailed": "Update failed",
   "extWorkflowModeLabel": "Workflow Mode",
@@ -5692,6 +5729,41 @@
   "extOpenModeCardOnly": "Preview in the Conversation",
   "extOpenModeRightPanel": "Open Automatically in Right Panel",
   "extOpenModeExternalBrowser": "Open in External Browser",
+  "extArtideckLANAccess": "LAN Access",
+  "extArtideckLANDescription": "Open Artideck in a browser on the same network. HTTP is not encrypted. Enable only on a network you trust.",
+  "extArtideckLANNetwork": "Network",
+  "extArtideckLANNetworkOption": "{interfaceName} · {ip} ({subnet})",
+  "@extArtideckLANNetworkOption": {
+    "placeholders": {
+      "interfaceName": {
+        "type": "String"
+      },
+      "ip": {
+        "type": "String"
+      },
+      "subnet": {
+        "type": "String"
+      }
+    }
+  },
+  "extArtideckLANChooseNetwork": "Choose a network…",
+  "extArtideckLANNoNetwork": "No local network with a private IPv4 address is available on this device.",
+  "extArtideckLANUnavailable": "The selected network is no longer available.",
+  "extArtideckLANBindFailed": "Artideck could not start LAN Access on this network. Choose another network or turn LAN Access off and back on.",
+  "extArtideckLANInactive": "LAN Access is paused while Artideck is inactive.",
+  "extArtideckLANAddress": "LAN address",
+  "extArtideckLANAddressHint": "Direct access to the base address is blocked. Use QR Code or Copy LAN link to issue a one-time link.",
+  "extArtideckLANCopyLink": "Copy LAN link",
+  "extArtideckLANQRCode": "QR Code",
+  "extArtideckLANQRHint": "Scan with a phone or tablet on the same network. One-use link expires in 10 minutes.",
+  "extArtideckLANQRRefresh": "New QR Code",
+  "extArtideckLANLinkCopied": "LAN link copied",
+  "extArtideckLANLinkExpires": "Use this link soon. It can only be opened once.",
+  "extArtideckLANConfigureFailed": "Could not change LAN Access",
+  "extArtideckLANCopyFailed": "Could not copy a LAN link",
+  "extArtideckLANNotReady": "LAN Access is not ready on this device.",
+  "extArtideckLANLinkInvalid": "This link or session has expired. Copy a new Artideck LAN link in Kong.",
+  "extArtideckLANLibraryEmpty": "There are no Artideck artifacts in the available projects.",
   "extOpenUpstreamRepo": "GitHub (Innei/artideck)",
   "extRunDiagnostics": "Diagnostics",
   "extUninstall": "Uninstall",
@@ -6478,6 +6550,15 @@
   },
   "wtOrphanDeleteConfirm": "Delete worktree",
   "wtOrphanDeleteKeep": "Keep worktree",
+  "wtHandoffContinued": "Switched to worktree and continued",
+  "wtHandoffContinuedBranchFmt": "Switched to worktree ({branch}) and continued",
+  "@wtHandoffContinuedBranchFmt": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
   "catWorktrees": "Worktrees",
   "wtSetScopeLabel": "Scope",
   "wtSetDirLabel": "Worktrees directory",
@@ -6553,7 +6634,7 @@
   "catTools": "Plugins & Tools",
   "searchKeywordsAgents": "agents coding agents cli runtime binary codex claude antigravity agy cursor opencode grok pi kimi install update uninstall account profile login auth role slots planner executor verifier researcher orchestrator",
   "searchKeywordsSessions": "sessions workspaces follow-up queue steer running send voice microphone built-in archive archived threads auto-archive settled 3d 7d 30d restore delete import history sync worktree git branch cleanup resource protection cpu memory budget auto continue restart hide warnings prompt suggestions minimal stream",
-  "searchKeywordsTools": "plugins tools extensions artideck ryugi phrase translate translation bilingual mobile devices simulator ios android emulator device hub agent-device ssh host kong cli path terminal shell zsh bash powershell font size line height cursor blink option alt copy right click scrollback exit",
+  "searchKeywordsTools": "plugins tools extensions artideck lan access local network private ip subnet network interface ryugi phrase translate translation bilingual mobile devices simulator ios android emulator device hub agent-device ssh host kong cli path terminal shell zsh bash powershell font size line height cursor blink option alt copy right click scrollback exit",
   "resourceDiagnosticCPUReading": "CPU {used}% (limit {limit}%; 100% = one logical core)",
   "@resourceDiagnosticCPUReading": {
     "placeholders": {
@@ -7254,5 +7335,197 @@
   "sessionProposalStarted": "Started",
   "sessionProposalDismissed": "Dismissed",
   "sessionProposalOpen": "Open session",
-  "sessionProposalWorktree": "Worktree"
+  "sessionProposalWorktree": "Worktree",
+  "proxySettingsTitle": "Proxy Settings",
+  "proxyModeOff": "No proxy",
+  "proxyModeSystem": "System proxy",
+  "proxyModeManual": "Manual",
+  "proxyStatusEnabled": "Enabled",
+  "proxyStatusDisabled": "Off",
+  "proxyStatusUsingFmt": "Using {url}",
+  "@proxyStatusUsingFmt": {
+    "placeholders": {
+      "url": {
+        "type": "String"
+      }
+    }
+  },
+  "proxyStatusSystemDirect": "No system proxy detected. Requests connect directly.",
+  "proxyStatusOffDetail": "All outbound requests and Agent subprocesses connect directly.",
+  "proxyStatusManualEmpty": "Enter a proxy URL to enable manual proxy.",
+  "proxyManualURLLabel": "Proxy URL",
+  "proxyManualURLPlaceholder": "http://127.0.0.1:7890 or socks5://127.0.0.1:1080",
+  "proxyManualNoProxyLabel": "Bypass hosts",
+  "proxyManualNoProxyDesc": "Comma-separated hosts or CIDRs that connect directly. Localhost and private LAN addresses are always bypassed.",
+  "proxyManualSave": "Save",
+  "sysNotifSessionWakeDoneFmt": "Session “{title}” completed",
+  "@sysNotifSessionWakeDoneFmt": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sysNotifSessionWakeFailedFmt": "Session “{title}” failed",
+  "@sysNotifSessionWakeFailedFmt": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sysNotifSessionHandoffFmt": "Handed off from “{title}”",
+  "@sysNotifSessionHandoffFmt": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sysNotifSessionMessageFmt": "Message from “{title}”",
+  "@sysNotifSessionMessageFmt": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sysNotifExtensionEventFmt": "Feedback from {source}",
+  "@sysNotifExtensionEventFmt": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "sysNotifSchedulerSwarm": "Swarm board update",
+  "sysNotifSchedulerPlan": "Plan review handoff",
+  "sysNotifSchedulerGoal": "Goal auto-continuation",
+  "sysNotifOpenSession": "Open session",
+  "sysNotifShowDetails": "Details",
+  "sysNotifHideDetails": "Hide",
+  "ctrlMcpSessionListRunning": "Listing sessions",
+  "ctrlMcpSessionListDone": "Listed sessions",
+  "ctrlMcpSessionListCountFmt": "Listed {count} sessions",
+  "@ctrlMcpSessionListCountFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "ctrlMcpSessionReadRunning": "Reading session",
+  "ctrlMcpSessionReadDone": "Read session",
+  "ctrlMcpSessionExportDone": "Exported transcript",
+  "ctrlMcpSessionSearchRunning": "Searching sessions",
+  "ctrlMcpSessionSearchDone": "Searched sessions",
+  "ctrlMcpSessionSearchHitsFmt": "Found {count} matching sessions",
+  "@ctrlMcpSessionSearchHitsFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "ctrlMcpSessionTargetsRunning": "Checking execution devices",
+  "ctrlMcpSessionTargetsDone": "Checked execution devices",
+  "ctrlMcpSessionTargetsCountFmt": "Checked {count} execution devices",
+  "@ctrlMcpSessionTargetsCountFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "ctrlMcpSessionStartRunning": "Starting session",
+  "ctrlMcpSessionStartDone": "Started session",
+  "ctrlMcpSessionStartNamedFmt": "Started session “{title}”",
+  "@ctrlMcpSessionStartNamedFmt": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "ctrlMcpSessionProposeDone": "Suggested a new session",
+  "ctrlMcpSessionDismissDone": "Dismissed session suggestion",
+  "ctrlMcpSessionSendRunning": "Messaging session",
+  "ctrlMcpSessionSendDone": "Sent message to session",
+  "ctrlMcpSessionStopDone": "Stopped session turn",
+  "ctrlMcpSessionHandoffRunning": "Handing off to new session",
+  "ctrlMcpSessionHandoffDone": "Handed off to new session",
+  "ctrlMcpSessionHandoffNamedFmt": "Handed off to “{title}”",
+  "@ctrlMcpSessionHandoffNamedFmt": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "ctrlMcpSessionUpdateRunning": "Updating session",
+  "ctrlMcpSessionUpdateDone": "Updated session",
+  "ctrlMcpSessionClearDone": "Cleared session context",
+  "ctrlMcpSessionDeleteRunning": "Deleting sessions",
+  "ctrlMcpSessionDeleteDone": "Deleted sessions",
+  "ctrlMcpSessionDeleteCountFmt": "Deleted {count} session(s)",
+  "@ctrlMcpSessionDeleteCountFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "ctrlMcpWorktreeStatusRunning": "Checking worktree status",
+  "ctrlMcpWorktreeStatusDone": "Checked worktree status",
+  "ctrlMcpWorktreeHandoffRunning": "Switching to worktree",
+  "ctrlMcpWorktreeHandoffDone": "Switched to worktree",
+  "ctrlMcpDeviceListRunning": "Listing devices",
+  "ctrlMcpDeviceListDone": "Listed devices",
+  "ctrlMcpDeviceOpenRunning": "Opening device",
+  "ctrlMcpDeviceOpenDone": "Opened device",
+  "ctrlMcpDeviceShotRunning": "Capturing device screenshot",
+  "ctrlMcpDeviceShotDone": "Captured device screenshot",
+  "ctrlMcpDeviceCloseRunning": "Closing device",
+  "ctrlMcpDeviceCloseDone": "Closed device",
+  "ctrlMcpSwarmManageRunning": "Updating Swarm",
+  "ctrlMcpSwarmManageDone": "Updated Swarm",
+  "ctrlMcpSwarmPostRunning": "Posting to Swarm board",
+  "ctrlMcpSwarmPostDone": "Posted to Swarm board",
+  "ctrlMcpSwarmBoardRunning": "Reading Swarm board",
+  "ctrlMcpSwarmBoardDone": "Read Swarm board",
+  "ctrlMcpSwarmWaitRunning": "Waiting for Swarm updates",
+  "ctrlMcpSwarmWaitDone": "Resumed from Swarm wait",
+  "ctrlMcpPlanExitRunning": "Finalizing plan",
+  "ctrlMcpPlanExitDone": "Finalized plan",
+  "ctrlMcpPlanEnterRunning": "Returning to plan review",
+  "ctrlMcpPlanEnterDone": "Returned to plan review",
+  "ctrlMcpGoalCompleteRunning": "Completing goal",
+  "ctrlMcpGoalCompleteDone": "Marked goal complete",
+  "ctrlMcpCopyTranscript": "Copy transcript",
+  "ctrlMcpCopied": "Copied",
+  "sessionProposalOfferBadge": "Session offer",
+  "sessionProposalWakeBadge": "Notify when done",
+  "sessionProposalAutoDeviceBadge": "Auto device",
+  "ctrlConfirmDeleteSessionsTitleFmt": "Delete {count} session(s) permanently?",
+  "@ctrlConfirmDeleteSessionsTitleFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "ctrlConfirmDeleteSessionsButton": "Delete permanently",
+  "ctrlConfirmDeleteWorktreeWarn": "Force removal of attached dirty worktrees",
+  "ctrlConfirmDeleteScheduleTitle": "Delete scheduled task?",
+  "ctrlConfirmDeleteScheduleButton": "Delete task",
+  "ctrlConfirmRaiseModeTitle": "Raise session permission mode?",
+  "ctrlConfirmRaiseModeButton": "Allow higher mode",
+  "ctrlConfirmTargetModeFmt": "Requested mode: {mode}",
+  "@ctrlConfirmTargetModeFmt": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  }
 }

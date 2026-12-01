@@ -26,6 +26,7 @@ type WorktreesUIState struct {
 	Draft             WorktreesDraftState
 	Hydrated          bool
 	Loading           bool
+	FetchErr          string
 	CleanupBusy       bool
 	LastCleanupReport *agentproto.WorktreeCleanupReport
 }
@@ -410,13 +411,24 @@ func (s *Controller) worktreesAdvancedSection(c *ui.Context, p kit.Palette, card
 		draft.ScopeProjectID = ""
 		s.Worktrees.LastCleanupReport = nil
 		s.Worktrees.Hydrated = false
+		s.Worktrees.FetchErr = ""
 		draft.DirInited = false
 		draft.PrefixInited = false
 		draft.InstrInited = false
 	}
 
-	if !s.Worktrees.Hydrated && !s.Worktrees.Loading && !s.host.HasWorktreeSettingsSaveHook() {
+	if !s.Worktrees.Hydrated && !s.Worktrees.Loading && s.Worktrees.FetchErr == "" && !s.host.HasWorktreeSettingsSaveHook() {
 		s.host.FetchWorktreeSettingsForServer(target)
+	}
+	if s.Worktrees.FetchErr != "" {
+		ui.Row(c.Key("wt-settings-fetch-err")).FillWidth().Padding(8, 12).Radius(8).Gap(8).AlignItems(ui.Center).
+			Background(p.Danger.Alpha(0.10)).Border(1, p.Danger.Alpha(0.30)).Children(func() {
+			ui.Text(c, s.Worktrees.FetchErr).FontSize(12).TextColor(p.Danger).Grow(1).MinWidth(0)
+			kit.SettingsButton(c, "wt-settings-fetch-retry", p, tx.RemoteRetry()).OnClick(func() {
+				s.Worktrees.FetchErr = ""
+				s.host.FetchWorktreeSettingsForServer(target)
+			})
+		})
 	}
 
 	cur := s.host.CurrentWorktreeSettingsForServer(target)

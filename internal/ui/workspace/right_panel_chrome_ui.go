@@ -67,7 +67,10 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 	if w.host.Material() == 0 && w.host.InterfacePrefs().GlassPanes {
 		headerActionTone = p.Text.Alpha(kit.ChromeFaintAlpha)
 	}
-	hdrHeight := w.TouchControlSize(c, m.PaneHeaderHeight)
+	hdrHeight := opts.HeaderHeight
+	if hdrHeight <= 0 {
+		hdrHeight = w.TouchControlSize(c, m.PaneHeaderHeight)
+	}
 	showBackBtn, backPrimaryID := w.resolveRightPanelPhoneBack(win, blk.ID)
 	rc := &rightPanelRenderCtx{
 		t: t, p: p, m: m, tx: tx, tones: tones, surf: surf,
@@ -87,9 +90,6 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 	}
 	rootCol.Children(func() {
 		w.renderRightPanelTopBar(c, rc)
-		if (len(rp.Surfaces) > 0 || showBackBtn) && surf.HeaderHairline.A > 0 {
-			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
-		}
 		if rp.ActiveSurfaceID == "" {
 			w.renderRightPanelEmptyLauncher(c, rc)
 			return

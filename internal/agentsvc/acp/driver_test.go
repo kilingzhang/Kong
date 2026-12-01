@@ -1363,3 +1363,285 @@ func TestACPUsageUpdateAccumulationAcrossTurnsAndCompaction(t *testing.T) {
 		t.Fatalf("expected compaction to reset lastUsedTokens=0, got %d", leftUsed)
 	}
 }
+
+func TestACPMarkdownCodeFenceNotSplitByToolCallAndContentFallback(t *testing.T) {
+	factory := func(_ context.Context, _ SpawnSpec) (StdioPipes, error) {
+		serverIn, clientOut := io.Pipe()
+		clientIn, serverOut := io.Pipe()
+		go func() {
+			defer serverOut.Close()
+			defer serverIn.Close()
+			enc := json.NewEncoder(serverOut)
+			sc := bufio.NewScanner(serverIn)
+			for sc.Scan() {
+				var req map[string]any
+				if json.Unmarshal(sc.Bytes(), &req) != nil {
+					continue
+				}
+				id := req["id"]
+				switch req["method"] {
+				case "initialize":
+					_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+				case "session/new":
+					_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": "native-md"}})
+				case "session/prompt":
+					for _, u := range []map[string]any{
+						{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Here is code:\n```go\nfmt.Println("}},
+						{"sessionUpdate": "tool_call", "toolCallId": "tc-1", "title": "Read file", "kind": "read", "status": "in_progress"},
+						{"sessionUpdate": "tool_call_update", "toolCallId": "tc-1", "status": "completed", "content": []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": "file body"}}}},
+						{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "\"ok\")\n```"}},
+					} {
+						_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "native-md", "update": u}})
+					}
+					_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+				}
+			}
+		}()
+		return StdioPipes{
+			Stdin: clientOut, Stdout: clientIn, Stderr: io.NopCloser(strings.NewReader("")),
+			Wait: func() error { return nil },
+			Kill: func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{TransportFactory: factory})
+	defer drv.Close()
+	var mu sync.Mutex
+	var completedMsgs []string
+	var toolOutput string
+	done := make(chan struct{}, 1)
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID: "sess-md", ProviderInstanceID: "acp:kimi", Cwd: t.TempDir(), RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
+			mu.Lock()
+			if ev.Type == "item_completed" && ev.Item != nil {
+				switch {
+				case ev.Item.Kind == "assistant":
+					completedMsgs = append(completedMsgs, ev.Item.Text)
+				case ev.Item.ID == "tc-1":
+					toolOutput = ev.Item.Output
+				}
+			}
+			mu.Unlock()
+			if ev.Type == "turn_completed" {
+				done <- struct{}{}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: "show code"}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for turn_completed")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(completedMsgs) != 1 || !strings.Contains(completedMsgs[0], "fmt.Println(\"ok\")\n```") {
+		t.Fatalf("expected single unbroken assistant message across open code fence, got %#v", completedMsgs)
+	}
+	if toolOutput != "file body" {
+		t.Fatalf("expected tool content fallback output %q, got %q", "file body", toolOutput)
+	}
+}
+
+func TestACPCancelledTurnClosesInFlightToolsAndPostTurnFiltering(t *testing.T) {
+	sendPostTurn := make(chan struct{}, 1)
+	factory := func(_ context.Context, _ SpawnSpec) (StdioPipes, error) {
+		serverIn, clientOut := io.Pipe()
+		clientIn, serverOut := io.Pipe()
+		go func() {
+			defer serverOut.Close()
+			defer serverIn.Close()
+			enc := json.NewEncoder(serverOut)
+			sc := bufio.NewScanner(serverIn)
+			for sc.Scan() {
+				var req map[string]any
+				if json.Unmarshal(sc.Bytes(), &req) != nil {
+					continue
+				}
+				id := req["id"]
+				switch req["method"] {
+				case "initialize":
+					_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+				case "session/new":
+					_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": "native-cancel"}})
+				case "session/prompt":
+					_ = enc.Encode(map[string]any{
+						"jsonrpc": "2.0", "method": "session/update",
+						"params": map[string]any{"sessionId": "native-cancel", "update": map[string]any{
+							"sessionUpdate": "tool_call", "toolCallId": "tc-open", "title": "Long cmd", "kind": "execute", "status": "in_progress",
+						}},
+					})
+					_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "cancelled"}})
+					<-sendPostTurn
+					_ = enc.Encode(map[string]any{
+						"jsonrpc": "2.0", "method": "session/update",
+						"params": map[string]any{"sessionId": "native-cancel", "update": map[string]any{
+							"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "stale replay"},
+						}},
+					})
+					_ = enc.Encode(map[string]any{
+						"jsonrpc": "2.0", "method": "session/update",
+						"params": map[string]any{"sessionId": "native-cancel", "update": map[string]any{
+							"sessionUpdate": "usage_update", "used": 4200, "size": 64000,
+						}},
+					})
+				}
+			}
+		}()
+		return StdioPipes{
+			Stdin: clientOut, Stdout: clientIn, Stderr: io.NopCloser(strings.NewReader("")),
+			Wait: func() error { return nil },
+			Kill: func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{TransportFactory: factory})
+	defer drv.Close()
+	var mu sync.Mutex
+	var closedToolStatus string
+	var staleDeltaSeen bool
+	usageDone := make(chan *agentproto.TokenUsageSnapshot, 1)
+	turnDone := make(chan struct{}, 1)
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID: "sess-cancel", ProviderInstanceID: "acp:kimi", Cwd: t.TempDir(), RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
+			mu.Lock()
+			if ev.Type == "item_completed" && ev.Item != nil && ev.Item.ID == "tc-open" {
+				closedToolStatus = ev.Item.Status
+			}
+			if ev.Type == "item_delta" && strings.Contains(ev.Delta, "stale replay") {
+				staleDeltaSeen = true
+			}
+			mu.Unlock()
+			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
+				cp := *ev.TokenUsage
+				usageDone <- &cp
+			}
+			if ev.Type == "turn_completed" {
+				turnDone <- struct{}{}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: "run"}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	select {
+	case <-turnDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for cancelled turn")
+	}
+	sendPostTurn <- struct{}{}
+	select {
+	case snap := <-usageDone:
+		if snap.LastTurnTotalTokens != 4200 || snap.ModelContextWindow == nil || *snap.ModelContextWindow != 64000 {
+			t.Fatalf("unexpected post-turn usage snapshot: %+v", snap)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for post-turn usage_update")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if closedToolStatus != "interrupted" {
+		t.Fatalf("unfinished tool status = %q, want interrupted", closedToolStatus)
+	}
+	if staleDeltaSeen {
+		t.Fatal("stale post-turn agent_message_chunk should be ignored when no turn is active")
+	}
+}
+
+func TestACPResumeCrashRecoveryAndModelSwitchWarning(t *testing.T) {
+	var spawns int
+	factory := func(_ context.Context, _ SpawnSpec) (StdioPipes, error) {
+		spawns++
+		attempt := spawns
+		serverIn, clientOut := io.Pipe()
+		clientIn, serverOut := io.Pipe()
+		go func() {
+			defer serverOut.Close()
+			defer serverIn.Close()
+			enc := json.NewEncoder(serverOut)
+			sc := bufio.NewScanner(serverIn)
+			for sc.Scan() {
+				var req map[string]any
+				if json.Unmarshal(sc.Bytes(), &req) != nil {
+					continue
+				}
+				id := req["id"]
+				switch req["method"] {
+				case "initialize":
+					_ = enc.Encode(map[string]any{
+						"jsonrpc": "2.0", "id": id,
+						"result": map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true}},
+					})
+				case "session/load":
+					if attempt == 1 {
+						return // Simulate child crash during session/load.
+					}
+				case "session/new":
+					_ = enc.Encode(map[string]any{
+						"jsonrpc": "2.0", "id": id,
+						"result": map[string]any{"sessionId": "fresh-native", "models": map[string]any{"currentModelId": "default-m"}},
+					})
+				case "session/set_model":
+					_ = enc.Encode(map[string]any{
+						"jsonrpc": "2.0", "id": id,
+						"error": map[string]any{"code": -32000, "message": "model unavailable"},
+					})
+				}
+			}
+		}()
+		return StdioPipes{
+			Stdin: clientOut, Stdout: clientIn, Stderr: io.NopCloser(strings.NewReader("")),
+			Wait: func() error {
+				if attempt == 1 {
+					return io.ErrUnexpectedEOF
+				}
+				return nil
+			},
+			Kill: func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{TransportFactory: factory})
+	defer drv.Close()
+	var mu sync.Mutex
+	var warningMsg string
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID: "sess-recover", ProviderInstanceID: "acp:kimi", Cwd: t.TempDir(),
+		ResumeNativeThreadID: "stale-native-id", Profile: agentproto.ExecutionProfile{Model: "bad-model"}, RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
+			if ev.Type == "warning" {
+				mu.Lock()
+				warningMsg = ev.Text
+				mu.Unlock()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession should recover after resume crash and model switch refusal: %v", err)
+	}
+	defer sess.Close()
+	if spawns != 2 {
+		t.Fatalf("expected 2 spawns (crash + fresh recovery), got %d", spawns)
+	}
+	if sess.NativeThreadID() != "fresh-native" {
+		t.Fatalf("NativeThreadID = %q, want fresh-native", sess.NativeThreadID())
+	}
+	mu.Lock()
+	gotWarn := warningMsg
+	mu.Unlock()
+	if !strings.Contains(gotWarn, "model unavailable") {
+		t.Fatalf("expected warning about refused model switch, got %q", gotWarn)
+	}
+}

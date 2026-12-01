@@ -30,6 +30,64 @@ func (c *Controller) ActionRegistered(pluginID string, action kongrpc.ExtensionS
 		slices.Contains(ext.Manifest.UI.SidebarActions, action)
 }
 
+// FindSidebarAction looks up a registered sidebar action for an enabled extension.
+func (c *Controller) FindSidebarAction(pluginID, actionID string) (kongrpc.ExtensionSidebarAction, bool) {
+	ext, ok := c.InstalledByID(pluginID)
+	if !ok || !ext.Record.Enabled || ext.Manifest == nil || ext.Manifest.UI == nil {
+		return kongrpc.ExtensionSidebarAction{}, false
+	}
+	for _, action := range ext.Manifest.UI.SidebarActions {
+		if action.ID == actionID {
+			return action, true
+		}
+	}
+	return kongrpc.ExtensionSidebarAction{}, false
+}
+
+// CreateSidebarActionPage creates and starts loading an embedded right-panel page for a registered sidebar action.
+func (c *Controller) CreateSidebarActionPage(anchorBlockID, pluginID, actionID string) *PageSurface {
+	if !c.host.CanOpenInLocalHostShell(kit.LocalServerID) {
+		return nil
+	}
+	action, ok := c.FindSidebarAction(pluginID, actionID)
+	if !ok {
+		return nil
+	}
+	actionCopy := action
+	preview := &ArtifactPreview{
+		AnchorBlockID: anchorBlockID,
+		ServerID:      kit.LocalServerID,
+		Card: agentproto.ArtifactCardMeta{
+			PluginID: pluginID,
+			Kind:     "library",
+			Slug:     action.ID,
+			Title:    action.Label,
+		},
+	}
+	page := &PageSurface{
+		Title:            action.Label,
+		RelPath:          "ext:" + pluginID,
+		SidebarAction:    &actionCopy,
+		ExtensionPreview: preview,
+	}
+	c.LoadArtifactPreview(preview, page)
+	return page
+}
+
+// MatchesSidebarAction reports whether page hosts the given extension sidebar action.
+func MatchesSidebarAction(page *PageSurface, pluginID, actionID string) bool {
+	pid, aid, ok := SidebarActionOf(page)
+	return ok && pid == pluginID && aid == actionID
+}
+
+// SidebarActionOf returns the plugin and action IDs when page hosts a sidebar action.
+func SidebarActionOf(page *PageSurface) (pluginID, actionID string, ok bool) {
+	if page == nil || page.SidebarAction == nil || page.ExtensionPreview == nil {
+		return "", "", false
+	}
+	return page.ExtensionPreview.Card.PluginID, page.SidebarAction.ID, true
+}
+
 // OpenActionWindow focuses or creates a standalone window for a registered sidebar action.
 func (c *Controller) OpenActionWindow(pluginID string, action kongrpc.ExtensionSidebarAction) {
 	if !c.host.CanOpenInLocalHostShell(kit.LocalServerID) || !c.ActionRegistered(pluginID, action) {

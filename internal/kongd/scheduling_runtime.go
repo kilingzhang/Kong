@@ -252,18 +252,6 @@ func registerBuiltInControlTools(
 		return res, err
 	})
 
-	_ = gw.SetToolHandler(ctrlmcp.ToolSessionRead, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		res, err := svc.HandleSessionReadMCP(ctx, caller.SessionID, args)
-		if errors.Is(err, agentsvc.ErrThreadReadDenied) || errors.Is(err, agentsvc.ErrCapabilityDenied) {
-			return nil, &ctrlmcp.GatewayError{
-				Code:    ctrlmcp.ErrCodeCapabilityDenied,
-				Message: err.Error(),
-				Tool:    ctrlmcp.ToolSessionRead,
-			}
-		}
-		return res, err
-	})
-
 	_ = gw.SetToolHandler(ctrlmcp.ToolWorktreeStatus, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return svc.HandleWorktreeStatusMCP(ctx, caller.SessionID, args)
 	})
@@ -308,7 +296,7 @@ func registerBuiltInControlTools(
 		Risk:          agentproto.CapabilityRiskWrite,
 		CLIExposed:    true,
 		Description:   "Create or partially update a scheduled task (fixed_time, once, interval, or webhook). Omit scheduled_task_id to create; pass it to update only given fields (enabled=false pauses).",
-		InputSchema:   json.RawMessage(`{"type":"object","properties":{"scheduled_task_id":{"type":"string"},"project_id":{"type":"string"},"title":{"type":"string"},"prompt":{"type":"string"},"enabled":{"type":"boolean"},"bind_to_current_session":{"type":"boolean"},"fresh_session":{"type":"boolean"},"client_request_id":{"type":"string"},"schedule":{"type":"object","properties":{"type":{"type":"string","enum":["fixed_time","once","interval","webhook"]},"time_of_day":{"type":"string"},"weekdays":{"type":"array","items":{"type":"integer","minimum":0,"maximum":6}},"run_at":{"type":"string"},"every_ms":{"type":"integer","minimum":60000}},"required":["type"]}}}`),
+		InputSchema:   scheduledTaskDeviceSchema(json.RawMessage(`{"type":"object","properties":{"scheduled_task_id":{"type":"string"},"project_id":{"type":"string"},"title":{"type":"string"},"prompt":{"type":"string"},"enabled":{"type":"boolean"},"bind_to_current_session":{"type":"boolean"},"fresh_session":{"type":"boolean"},"client_request_id":{"type":"string"},"schedule":{"type":"object","properties":{"type":{"type":"string","enum":["fixed_time","once","interval","webhook"]},"time_of_day":{"type":"string"},"weekdays":{"type":"array","items":{"type":"integer","minimum":0,"maximum":6}},"run_at":{"type":"string"},"every_ms":{"type":"integer","minimum":60000}},"required":["type"]}}}`)),
 		ExposeToModel: exposeScheduledTaskTools,
 		TargetCheck:   ctrlmcp.TargetCallerSelf,
 	}, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {

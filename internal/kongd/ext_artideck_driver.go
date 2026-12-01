@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"kong/internal/agentproto"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,10 +23,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 )
 
 // artideckRuntimeState encapsulates Artideck-specific concurrency locks, update status,
@@ -38,9 +39,12 @@ type artideckRuntimeState struct {
 	manualUpdate   atomic.Bool
 	forceUpdate    atomic.Bool
 	waitingForIdle atomic.Bool
-	updateState    string // guarded by ExtensionManager.mu
-	updateError    string // guarded by ExtensionManager.mu
+	updateState         string // guarded by ExtensionManager.mu
+	updatePhase         string // guarded by ExtensionManager.mu
+	updateTargetVersion string // guarded by ExtensionManager.mu
+	updateError         string // guarded by ExtensionManager.mu
 	watch          *artideckWatchHub
+	lan            artideckLANState
 }
 
 type artideckExtensionDriver struct {
@@ -108,17 +112,18 @@ func (d *artideckExtensionDriver) OnBeforeTurn(_ context.Context, rec kongrpc.Ex
 		return
 	}
 	ownedRefs := d.mgr.sessionArtifactRefs(in.SessionID, "artideck")
-	// Upstream hooks/session-start starts the local Hub silently when a project has
-	// published cloud docs (.ryugi/config.json) so cloud comments can reach the session.
+	dotDir := filepath.Join(projRoot, pathfmt.ArtideckWorkspaceDotDir(projRoot))
+	serverInfo := filepath.Join(dotDir, "artifacts", ".state", "server-info")
+	// Start the Hub for published documents so cloud comments reach the session.
 	if slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermServiceLocalHTTP) &&
-		fileExists(filepath.Join(projRoot, ".ryugi", "config.json")) &&
-		!fileExists(filepath.Join(projRoot, ".ryugi", "artifacts", ".state", "server-info")) {
+		fileExists(filepath.Join(dotDir, "config.json")) &&
+		!fileExists(serverInfo) {
 		d.maybeStartCloudProject(projRoot, bundleDir, rec, in.SessionID)
 	}
 	// Report turn start to an already-active Artideck Hub for sessions owning artifacts (0 subprocesses).
 	if len(ownedRefs) > 0 &&
 		slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermHookObserveSteps) &&
-		fileExists(filepath.Join(projRoot, ".ryugi", "artifacts", ".state", "server-info")) {
+		fileExists(serverInfo) {
 		go d.mgr.postArtideckAgentEvent(projRoot, map[string]any{
 			"host":    "kong",
 			"session": in.SessionID,
@@ -185,8 +190,7 @@ func (d *artideckExtensionDriver) OnTurnSettled(_ kongrpc.ExtensionRecord, mf *k
 	if mf == nil || len(d.mgr.sessionArtifactRefs(in.SessionID, "artideck")) == 0 {
 		return
 	}
-	infoFile := filepath.Join(projRoot, ".ryugi", "artifacts", ".state", "server-info")
-	if !fileExists(infoFile) {
+	if !fileExists(artideckProjectServerInfoPath(projRoot)) {
 		return
 	}
 	turnEvent := "Stop"
@@ -230,7 +234,7 @@ func (d *artideckExtensionDriver) maybeStartCloudProject(projRoot, bundleDir str
 	go func() {
 		release := d.mgr.acquirePluginUseRLock("artideck")
 		defer release()
-		if !d.mgr.hasActive.Load() || fileExists(filepath.Join(cleanRoot, ".ryugi", "artifacts", ".state", "server-info")) {
+		if !d.mgr.hasActive.Load() || fileExists(artideckProjectServerInfoPath(cleanRoot)) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -256,7 +260,7 @@ func hasArtideckSelectionOrOwnedReminders(projRoot, bundleDir string, ownedRefs 
 		!fileExists(filepath.Join(bundleDir, artideckNativeHookPath)) {
 		return true
 	}
-	stateRoot := filepath.Join(projRoot, ".ryugi", "artifacts", ".state")
+	stateRoot := filepath.Dir(artideckProjectServerInfoPath(projRoot))
 	if fileExists(filepath.Join(stateRoot, "auto-publish.json")) {
 		return true
 	}
@@ -521,7 +525,7 @@ func artideckManagedProjectRegistered(serverDir, projectRoot string) bool {
 
 // readArtideckServerInfo prefers Kong's own managed Artideck Hub (under RYUGI_SERVER_HOME)
 // when it is alive and owns projectRoot, preventing external Artideck CLIs of a different
-// version from overwriting <projectRoot>/.ryugi/artifacts/.state/server-info mid-session.
+// version from overwriting the project's server-info file mid-session.
 func (m *ExtensionManager) readArtideckServerInfo(projectRoot string) (hubURL *url.URL, boardURL *url.URL, key string, err error) {
 	if m != nil {
 		serverDir := filepath.Join(m.pluginDataDir("artideck"), "server")
@@ -533,9 +537,13 @@ func (m *ExtensionManager) readArtideckServerInfo(projectRoot string) (hubURL *u
 	return readArtideckServerInfoVerified(projectRoot)
 }
 
+func artideckProjectServerInfoPath(projectRoot string) string {
+	return filepath.Join(projectRoot, pathfmt.ArtideckWorkspaceDotDir(projectRoot), "artifacts", ".state", "server-info")
+}
+
 func readArtideckServerInfoVerified(projectRoot string) (hubURL *url.URL, boardURL *url.URL, key string, err error) {
 	if strings.TrimSpace(projectRoot) != "" {
-		if hu, bu, k, _, pErr := parseArtideckServerInfoFile(filepath.Join(projectRoot, ".ryugi", "artifacts", ".state", "server-info")); pErr == nil {
+		if hu, bu, k, _, pErr := parseArtideckServerInfoFile(artideckProjectServerInfoPath(projectRoot)); pErr == nil {
 			return hu, bu, k, nil
 		}
 	}
@@ -547,6 +555,7 @@ func readArtideckServerInfoVerified(projectRoot string) (hubURL *url.URL, boardU
 type artideckPreviewScope struct {
 	root      string
 	projectID string // empty for a ticket that needs no Hub preparation
+	artifact  string // canonical Hub route, when the reference resolves
 	owner     agentproto.Session
 }
 
@@ -571,8 +580,9 @@ func (m *ExtensionManager) resolveArtideckPreview(in kongrpc.PluginIssueViewTick
 	}
 	ref := strings.Trim(strings.TrimSpace(in.Subpath), "/")
 	kind, _, _ := strings.Cut(ref, "/")
-	canShare := local && (in.RouteKind == "" || strings.EqualFold(in.RouteKind, "hub")) &&
+	isHubArtifact := (in.RouteKind == "" || strings.EqualFold(in.RouteKind, "hub")) &&
 		(kind == "document" || kind == "artboard") && strings.Count(ref, "/") == 1 && fs.ValidPath(ref)
+	canShare := local && isHubArtifact
 	worktree := session.WorktreePath
 	wantsWorktree := worktree != "" && (requested == "" || filepath.Clean(requested) == filepath.Clean(worktree))
 	if !wantsWorktree && requested != "" && filepath.Clean(requested) != filepath.Clean(project.RootPath) {
@@ -580,7 +590,10 @@ func (m *ExtensionManager) resolveArtideckPreview(in kongrpc.PluginIssueViewTick
 		// registered source even if another project now contains the same ref.
 		if canShare {
 			if source := m.registeredArtideckPreviewProject(requested); source.ID != "" {
-				return artideckPreviewScope{root: source.RootPath, projectID: source.ID}, true
+				return artideckPreviewScope{
+					root: source.RootPath, projectID: source.ID,
+					artifact: agentsvc.ResolveArtideckReviewRef(source.RootPath, ref),
+				}, true
 			}
 		}
 		return direct, local
@@ -592,20 +605,24 @@ func (m *ExtensionManager) resolveArtideckPreview(in kongrpc.PluginIssueViewTick
 		if wantsWorktree {
 			primary, secondary = secondary, primary
 		}
-		if artideckArtifactExists(primary, ref) {
-			owned.root = primary
-			return owned, true
+		for _, root := range []string{primary, secondary} {
+			if root == "" {
+				continue
+			}
+			if artifact := agentsvc.ResolveArtideckReviewRef(root, ref); artifact != "" {
+				owned.root, owned.artifact = root, artifact
+				return owned, true
+			}
 		}
-		if artideckArtifactExists(secondary, ref) {
-			owned.root = secondary
-			return owned, true
-		}
-		if source := m.findArtideckPreviewSource(project.ID, ref); source.ID != "" {
-			return artideckPreviewScope{root: source.RootPath, projectID: source.ID}, true
+		if source := m.findArtideckPreviewSource(project.ID, ref); source.projectID != "" {
+			return source, true
 		}
 	}
 	if wantsWorktree || worktree != "" && m.preferArtideckPreviewWorktree(project.RootPath, worktree, ref, canShare) {
 		owned.root = worktree
+	}
+	if isHubArtifact && !canShare {
+		owned.artifact = agentsvc.ResolveArtideckReviewRef(owned.root, ref)
 	}
 	return owned, true
 }
@@ -619,16 +636,20 @@ func (m *ExtensionManager) registeredArtideckPreviewProject(root string) agentpr
 	return agentproto.Project{}
 }
 
-func (m *ExtensionManager) findArtideckPreviewSource(viewerProjectID, ref string) agentproto.Project {
-	var source agentproto.Project
+func (m *ExtensionManager) findArtideckPreviewSource(viewerProjectID, ref string) artideckPreviewScope {
+	var source artideckPreviewScope
 	for _, project := range m.agent.Index().Projects {
-		if project.ID == viewerProjectID || agentsvc.ResolveArtideckReviewRef(project.RootPath, ref) == "" {
+		if project.ID == viewerProjectID {
 			continue
 		}
-		if source.ID != "" {
-			return agentproto.Project{} // The link does not distinguish the two projects.
+		artifact := agentsvc.ResolveArtideckReviewRef(project.RootPath, ref)
+		if artifact == "" {
+			continue
 		}
-		source = project
+		if source.projectID != "" {
+			return artideckPreviewScope{} // The link does not distinguish the two projects.
+		}
+		source = artideckPreviewScope{root: project.RootPath, projectID: project.ID, artifact: artifact}
 	}
 	return source
 }
@@ -648,7 +669,7 @@ func artideckArtifactExists(projectRoot, ref string) bool {
 	if projectRoot == "" || strings.Count(ref, "/") != 1 || !fs.ValidPath(ref) || !filepath.IsLocal(filepath.FromSlash(ref)) {
 		return false
 	}
-	info, err := os.Stat(filepath.Join(projectRoot, ".ryugi", "artifacts", filepath.FromSlash(ref)))
+	info, err := os.Stat(filepath.Join(projectRoot, pathfmt.ArtideckWorkspaceDotDir(projectRoot), "artifacts", filepath.FromSlash(ref)))
 	return err == nil && info.IsDir() || agentsvc.ResolveArtideckReviewRef(projectRoot, ref) != ""
 }
 

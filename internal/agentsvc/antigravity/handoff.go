@@ -31,10 +31,12 @@ func (d *Driver) sampleThreadHandoff(
 			return "", fmt.Errorf("antigravity client unavailable: %w", err)
 		}
 	}
-	if _, _, _, err := d.ensureAntigravitySession(ctx, antigravitySessionSetupParams{
+	if _, _, _, resolvedClient, err := d.ensureAntigravitySession(ctx, antigravitySessionSetupParams{
 		client: client, sess: sess, proj: proj,
 	}); err != nil {
 		return "", err
+	} else if resolvedClient != nil {
+		client = resolvedClient
 	}
 	var (
 		mu  sync.Mutex

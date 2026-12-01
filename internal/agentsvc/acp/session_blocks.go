@@ -89,17 +89,127 @@ func (s *Session) streamTextChunk(nativeID, turnID, itemKind, deltaType, delta s
 }
 
 func (s *Session) flushOpenStreamItem(nativeID, turnID string) {
+	s.flushOpenStreamItemWithStatus(nativeID, turnID, "completed")
+}
+
+func (s *Session) flushOpenStreamItemWithStatus(nativeID, turnID, finalStatus string) {
 	s.mu.Lock()
-	ev, ok := s.closeOpenStreamLocked(nativeID, turnID)
+	ev, ok := s.closeOpenStreamLocked(nativeID, turnID, finalStatus)
 	s.mu.Unlock()
 	if ok {
 		s.emitEvent(ev)
 	}
 }
 
-func (s *Session) closeOpenStreamLocked(nativeID, turnID string) (agentproto.SessionEvent, bool) {
-	ev, _, ok := s.stream.Close(s.sessionID, nativeID, turnID, "completed")
+func (s *Session) closeOpenStreamLocked(nativeID, turnID, finalStatus string) (agentproto.SessionEvent, bool) {
+	ev, _, ok := s.stream.Close(s.sessionID, nativeID, turnID, finalStatus)
 	return ev, ok
+}
+
+func (s *Session) hasOpenAssistantCodeBlockLocked() bool {
+	return s.stream.Kind == "assistant" && acpTextEndsInsideCode(s.stream.Text)
+}
+
+// acpTextEndsInsideCode reports whether streaming ACP assistant text currently ends
+// inside an unclosed fenced code block or inline backtick span (#44638).
+func acpTextEndsInsideCode(text string) bool {
+	if text == "" {
+		return false
+	}
+	var fenceChar byte
+	fenceLen := 0
+	inlineTicks := 0
+
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if fenceChar != 0 {
+			if closeChar, closeLen, isClose := parseMarkdownFenceClose(line); isClose && closeChar == fenceChar && closeLen >= fenceLen {
+				fenceChar = 0
+				fenceLen = 0
+				inlineTicks = 0
+			}
+			continue
+		}
+		if openChar, openLen, isOpen := parseMarkdownFenceOpen(line); isOpen {
+			fenceChar = openChar
+			fenceLen = openLen
+			inlineTicks = 0
+			continue
+		}
+		if strings.TrimSpace(line) == "" {
+			inlineTicks = 0
+			continue
+		}
+		for i := 0; i < len(line); {
+			ch := line[i]
+			if inlineTicks == 0 && ch == '\\' {
+				i += 2
+				continue
+			}
+			if ch != '`' {
+				i++
+				continue
+			}
+			end := i + 1
+			for end < len(line) && line[end] == '`' {
+				end++
+			}
+			runLen := end - i
+			if inlineTicks == 0 {
+				inlineTicks = runLen
+			} else if runLen == inlineTicks {
+				inlineTicks = 0
+			}
+			i = end
+		}
+	}
+	return fenceChar != 0 || inlineTicks > 0
+}
+
+func parseMarkdownFenceOpen(line string) (byte, int, bool) {
+	i := 0
+	for i < len(line) && i < 3 && line[i] == ' ' {
+		i++
+	}
+	if i >= len(line) || (line[i] != '`' && line[i] != '~') {
+		return 0, 0, false
+	}
+	ch := line[i]
+	start := i
+	for i < len(line) && line[i] == ch {
+		i++
+	}
+	n := i - start
+	if n < 3 {
+		return 0, 0, false
+	}
+	info := line[i:]
+	if ch == '`' && strings.ContainsRune(info, '`') {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func parseMarkdownFenceClose(line string) (byte, int, bool) {
+	i := 0
+	for i < len(line) && i < 3 && line[i] == ' ' {
+		i++
+	}
+	if i >= len(line) || (line[i] != '`' && line[i] != '~') {
+		return 0, 0, false
+	}
+	ch := line[i]
+	start := i
+	for i < len(line) && line[i] == ch {
+		i++
+	}
+	n := i - start
+	if n < 3 {
+		return 0, 0, false
+	}
+	if strings.Trim(line[i:], " \t") != "" {
+		return 0, 0, false
+	}
+	return ch, n, true
 }
 
 func (s *Session) emitEvent(ev agentproto.SessionEvent) {

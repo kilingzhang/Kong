@@ -291,17 +291,25 @@ func (a *Controller) renderCollapsedMobileQueueBar(c *ui.Context, args agentQueu
 			quickLabel := tx.AgentSteerButton()
 			quickTooltip := tx.AgentSteerTooltip()
 			quickKey := "queued-steer-" + blk.ID + "-" + firstID
+			quickDisabled := closing
 			if !running {
 				quickLabel = tx.AgentQueueSendNowButton()
 				quickTooltip = tx.AgentQueueSendNowTooltip()
 				quickKey = "queued-send-now-" + blk.ID + "-" + firstID
+			} else if items[0].FreshContext {
+				quickDisabled = true
+				quickTooltip = tx.SchedTaskFreshSteerDisabledTooltip()
 			}
 			quickBtn := ui.ButtonBase(c.Key(quickKey)).
 				Height(quickH).Padding(0, 12).Radius(quickH / 2).Center().Shrink(0).
-				Label(quickLabel).Tooltip(quickTooltip).Disabled(closing)
+				Label(quickLabel).Tooltip(quickTooltip).Disabled(quickDisabled)
 			quickBtn.KeepFocus()
 			fg := p.Accent
-			if quickBtn.Pressed() {
+			if quickDisabled {
+				quickBtn.Background(p.Accent.Alpha(kit.MapBoolFloat(t.Dark, 0.08, 0.06))).
+					Border(0.75, p.Accent.Alpha(0.22))
+				fg = tones.Tertiary
+			} else if quickBtn.Pressed() {
 				quickBtn.Background(p.Accent)
 				fg = p.AccentOnSolid
 			} else if kit.TouchHover(c, quickBtn) {
@@ -311,12 +319,14 @@ func (a *Controller) renderCollapsedMobileQueueBar(c *ui.Context, args agentQueu
 				quickBtn.Background(p.Accent.Alpha(kit.MapBoolFloat(t.Dark, 0.18, 0.12))).
 					Border(0.75, p.Accent.Alpha(0.42))
 			}
-			kit.ApplyTouchPressScale(c, quickBtn, 0.95, disableMotion)
+			if !quickDisabled {
+				kit.ApplyTouchPressScale(c, quickBtn, 0.95, disableMotion)
+			}
 			quickBtn.Children(func() {
 				ui.Text(c, quickLabel).FontSize(12).FontWeight(600).TextColor(fg).SingleLine()
 			})
 			quickBtn.OnClick(func() {
-				if closing {
+				if quickDisabled {
 					return
 				}
 				a.Host.TouchHapticMedium(c)

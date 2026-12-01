@@ -75,11 +75,16 @@ func kindForDurationMins(mins int64) kongproto.LimitWindowKind {
 	if mins >= agentWeekMins {
 		return kongproto.LimitWindowWeekly
 	}
+	if mins >= 24*60 {
+		return kongproto.LimitWindowDaily
+	}
 	return kongproto.LimitWindowSession
 }
 
 func labelForWindowKind(kind kongproto.LimitWindowKind) string {
 	switch kind {
+	case kongproto.LimitWindowDaily:
+		return "Daily"
 	case kongproto.LimitWindowWeekly:
 		return "Weekly"
 	case kongproto.LimitWindowMonthly:

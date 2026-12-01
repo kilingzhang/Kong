@@ -10,16 +10,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"kong/internal/agentproto"
+	"net"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"kong/internal/agentproto"
 	"kong/internal/daemonctl"
 	"kong/internal/kongd"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -77,6 +81,207 @@ func runServerCLIWithIO(t *testing.T, stdinText string, args ...string) (int, st
 		t.Fatalf("expected servercli.Run(%v) to match", args)
 	}
 	return code, outBuf.String(), errBuf.String()
+}
+
+func TestManagedArtideckBrowserOpen(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("managed browser opens use a POSIX shell")
+	}
+	const id = "07aE3DkLxXeMR5zjsngqU"
+	const hub = "http://127.0.0.1:28419"
+	const artifact = hub + "/document/" + id + "?key=local-key"
+	const libraryURL = "http://192.0.2.2:9234/?kong_artideck_access=synthetic"
+	const lanURL = "http://192.0.2.2:9234/document/" + id + "?kong_artideck_access=synthetic"
+	for _, tc := range []struct {
+		name, mode, callback, wantURL, linkURL, wantView, cliCode string
+		args, methods                                             []string
+		enabled, unready                                          bool
+	}{
+		{name: "artifact", callback: artifact + "&view=review", wantURL: lanURL, linkURL: lanURL, wantView: "view=review", args: []string{"start", "--artifact=document/demo"}, methods: []string{"plugin.status", "plugin.artideck_lan_link"}, enabled: true},
+		{name: "library", callback: hub + "/?key=local-key", wantURL: libraryURL, linkURL: libraryURL, methods: []string{"plugin.status", "plugin.artideck_lan_link"}, enabled: true},
+		{name: "off", callback: artifact, wantURL: artifact, args: []string{"start"}, methods: []string{"plugin.status"}},
+		{name: "turned off while starting", callback: artifact, wantURL: artifact, args: []string{"start"}, methods: []string{"plugin.status", "plugin.artideck_lan_link"}, enabled: true},
+		{name: "unready", callback: artifact, args: []string{"start"}, methods: []string{"plugin.status", "plugin.artideck_lan_link"}, enabled: true, unready: true},
+		{name: "explicit open on a reused mount", wantURL: lanURL, linkURL: lanURL, args: []string{"start", "--open", "--project-dir", "nested workspace", "--artifact", "document/demo"}, methods: []string{"plugin.status", "plugin.artideck_lan_link"}, enabled: true},
+		{name: "explicit open on a fresh mount", callback: artifact, wantURL: lanURL, linkURL: lanURL, args: []string{"start", "--open", "--artifact=document/demo"}, methods: []string{"plugin.status", "plugin.artideck_lan_link"}, enabled: true},
+		{name: "failed explicit start", cliCode: "47", args: []string{"start", "--open", "--artifact=document/demo"}, methods: []string{"plugin.status"}, enabled: true},
+		{name: "no open", args: []string{"start", "--no-open"}, enabled: true},
+		{name: "timeline only", mode: "timeline_card_only", args: []string{"start"}, enabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, err := os.MkdirTemp("/tmp", "kong-artideck-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(state) })
+			socket := filepath.Join(state, "control.sock")
+			requests := make(chan kongproto.RequestMessage, 8)
+			startArtideckOpenTestControl(t, socket, func(req kongproto.RequestMessage) (any, *kongproto.APIError) {
+				requests <- req
+				if req.Method == "plugin.status" {
+					return kongrpc.ExtensionStatusInfo{ArtideckLAN: &kongrpc.ArtideckLANStatus{Enabled: tc.enabled}}, nil
+				}
+				if tc.unready {
+					return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, "LAN is unavailable")
+				}
+				return kongrpc.ArtideckLANLinkOutput{URL: tc.linkURL}, nil
+			})
+
+			root := t.TempDir()
+			bin := filepath.Join(state, "bin")
+			dataDir := filepath.Join(state, "extension data")
+			bundle := filepath.Join(root, "bundle")
+			project := filepath.Join(root, "project")
+			write := func(path string, mode os.FileMode, data string) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(data), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wrapper := filepath.Join(bundle, "kong", "artideck-wrapper.sh")
+			write(wrapper, 0700, kongd.RenderArtideckWrapperScript())
+			write(filepath.Join(bundle, "kong", "runtime-version"), 0600, "1.120.2\n")
+			write(filepath.Join(bundle, "skills", "artifacts", "app", "ryugi.cjs"), 0600, "")
+			write(filepath.Join(bundle, "skills", "artifacts", "app", "cli.cjs"), 0600, "")
+			write(filepath.Join(project, ".git"), 0600, "synthetic git marker")
+			write(filepath.Join(project, "nested workspace", ".keep"), 0600, "")
+			write(filepath.Join(project, ".artideck", "artifacts", "document", "demo", ".artifact-id"), 0600, id+"\n")
+			write(filepath.Join(dataDir, "server", "server-info"), 0600, `{"url":"`+hub+`/?key=local-key"}`)
+			write(filepath.Join(bin, "__kong_artideck_open"), 0700, `#!/bin/sh
+exec "$ARTIDECK_TEST_BINARY" -test.run='^TestArtideckOpenCLIHelper$' -- plugin artideck-open --state-dir "$KONG_STATE_DIR" --server "$ARTIDECK_TEST_ENDPOINT" "$@"
+`)
+			browser := `#!/bin/sh
+printf '%s\n' "$1" >> "$ARTIDECK_TEST_OPENED"
+printf 'opener output: %s\n' "$1"
+printf 'opener diagnostic: %s\n' "$1" >&2
+`
+			write(filepath.Join(bin, "open"), 0700, browser)
+			write(filepath.Join(bin, "xdg-open"), 0700, browser)
+			node := filepath.Join(bin, "node")
+			write(node, 0700, `#!/bin/sh
+shift
+printf '%s\n' "${BROWSER:-}" "$@" > "$ARTIDECK_TEST_ARGV"
+if [ -n "$ARTIDECK_TEST_CALLBACK" ]; then
+  "$ARTIFACTS_OPEN_CMD" "$ARTIDECK_TEST_CALLBACK" >/dev/null 2>&1
+fi
+printf 'cli stdout\n'
+printf 'cli stderr\n' >&2
+exit "${ARTIDECK_TEST_EXIT:-0}"
+`)
+			binary, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			mode := tc.mode
+			if mode == "" {
+				mode = "external_browser"
+			}
+			opened, argv := filepath.Join(root, "opened"), filepath.Join(root, "argv")
+			write(opened, 0600, "")
+			write(filepath.Join(bin, "__kong_ext_open"), 0700, "#!/bin/sh\nexit 0\n")
+			cmd := exec.CommandContext(t.Context(), wrapper, tc.args...)
+			cmd.Dir = project
+			cmd.Env = []string{
+				"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + root,
+				"KONG_STATE_DIR=" + state, "KONG_SERVER=tcp://127.0.0.1:1", "KONG_SERVER_SOCK=" + filepath.Join(state, "wrong.sock"),
+				"KONG_EXT_DATA_DIR=" + dataDir, "KONG_EXT_OPEN_MODE=" + mode, "KONG_EXT_NODE_BIN=" + node,
+				"ARTIFACTS_OPEN_CMD=" + filepath.Join(bin, "open"),
+				"ARTIDECK_TEST_BINARY=" + binary, "ARTIDECK_TEST_ENDPOINT=" + kongproto.UnixEndpoint(socket), "ARTIDECK_TEST_OPENED=" + opened,
+				"ARTIDECK_TEST_ARGV=" + argv, "ARTIDECK_TEST_CALLBACK=" + tc.callback, "ARTIDECK_TEST_EXIT=" + tc.cliCode,
+			}
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err = cmd.Run()
+			if cmd.ProcessState == nil || (tc.cliCode == "" && err != nil) || (tc.cliCode != "" && fmt.Sprint(cmd.ProcessState.ExitCode()) != tc.cliCode) {
+				t.Fatalf("CLI status: %v", err)
+			}
+			if stdout.String() != "cli stdout\n" || stderr.String() != "cli stderr\n" {
+				t.Fatal("Artideck streams changed or contained opener output")
+			}
+			data, err := os.ReadFile(opened)
+			if err != nil || strings.TrimSuffix(string(data), "\n") != tc.wantURL {
+				t.Fatalf("browser received the wrong URL or call count: %v", err)
+			}
+			if tc.mode == "timeline_card_only" {
+				data, err := os.ReadFile(argv)
+				if err != nil || string(data) != filepath.Join(bin, "__kong_ext_open")+"\nstart\n--no-open\n" {
+					t.Fatalf("timeline browser mode changed: %s (%v)", data, err)
+				}
+			}
+			for _, want := range tc.methods {
+				select {
+				case req := <-requests:
+					if req.Method != want {
+						t.Fatalf("got method %s, want %s", req.Method, want)
+					}
+					if req.Method == "plugin.artideck_lan_link" {
+						var in kongrpc.ArtideckLANLinkInput
+						ref := "document/" + id
+						if tc.name == "library" {
+							ref = ""
+						}
+						if err := json.Unmarshal(req.Payload, &in); err != nil || in != (kongrpc.ArtideckLANLinkInput{Subpath: ref, ViewQuery: tc.wantView}) {
+							t.Fatal("link request did not preserve only the expected artifact and view")
+						}
+					}
+				default:
+					t.Fatalf("missing %s RPC", want)
+				}
+			}
+			if len(requests) != 0 {
+				t.Fatalf("unexpected %s RPC", (<-requests).Method)
+			}
+		})
+	}
+}
+
+func startArtideckOpenTestControl(t *testing.T, socket string, reply func(kongproto.RequestMessage) (any, *kongproto.APIError)) {
+	t.Helper()
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpServer := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{AllowedSubprotocols: []string{kongproto.ControlProtocol}})
+		if err != nil {
+			return
+		}
+		defer ws.ForceClose()
+		_ = ws.SetReadDeadline(time.Now().Add(3 * time.Second))
+		if _, _, err := ws.ReadMessage(); err != nil {
+			return
+		}
+		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
+			Type: "welcome", Protocol: kongproto.ControlProtocol, APIRevision: kongproto.CurrentAPIRevision,
+			Client: &kongproto.WelcomeClient{ID: "artideck-test"},
+		})
+		if ws.WriteText(welcome) != nil {
+			return
+		}
+		_, raw, err := ws.ReadMessage()
+		var req kongproto.RequestMessage
+		if err != nil || json.Unmarshal(raw, &req) != nil {
+			return
+		}
+		payload, apiErr := reply(req)
+		raw, _ = json.Marshal(payload)
+		response, _ := json.Marshal(kongproto.ResponseMessage{Type: "response", ID: req.ID, Payload: raw, Error: apiErr})
+		_ = ws.WriteText(response)
+	})}
+	go func() { _ = httpServer.Serve(listener) }()
+	t.Cleanup(func() { _ = httpServer.Close() })
+}
+
+func TestArtideckOpenCLIHelper(t *testing.T) {
+	for i, arg := range os.Args {
+		if arg == "--" && os.Getenv("ARTIDECK_TEST_ENDPOINT") != "" {
+			_, code := Run(append([]string{"kong"}, os.Args[i+1:]...))
+			os.Exit(code)
+		}
+	}
 }
 
 func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {

@@ -192,6 +192,7 @@ type WindowState struct {
 
 type ScopeState struct {
 	TargetServerID       string
+	TargetRevision       uint64
 	HeaderTargetMenuOpen bool
 }
 
@@ -241,6 +242,8 @@ type Controller struct {
 	RemoteDevices          map[string]*RemoteDeviceSettingsState
 	BinarySettingsScroll   ui.ScrollState
 	ConfirmExtUninstallID  string
+	artideckLANPicker      artideckLANPickerState
+	artideckLANQR          artideckLANQRState
 }
 
 func New(host Host) *Controller {
@@ -288,6 +291,8 @@ func (s *Controller) ClearTransientDialogs() {
 	s.CLIRuntimes.ExtConfirmOpen = false
 	s.CLIRuntimes.ExtConfirmDriver = ""
 	s.ConfirmExtUninstallID = ""
+	s.artideckLANPicker = artideckLANPickerState{}
+	s.artideckLANQR = artideckLANQRState{}
 }
 
 func (s *Controller) InvalidateArchiveCache() {

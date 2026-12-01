@@ -47,6 +47,10 @@ func DetachedStallPolicy(act resourcediag.SessionActivity, actOK bool) (warnAfte
 	return detachedStallPolicy(act, actOK)
 }
 
+func SessionResourceActivityZero() resourcediag.SessionActivity {
+	return resourcediag.SessionActivity{}
+}
+
 func NormalizeSpeedModel(model string) string { return normalizeSpeedModel(model) }
 
 func AllSchedulersNil(s *agentproto.Session) bool { return allSchedulersNil(s) }

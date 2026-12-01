@@ -83,12 +83,12 @@ func normalizeFileChangeDiffWithLimit(kind, raw string, rawIsPlainContent bool, 
 	if !rawIsPlainContent && isUnifiedDiffText(clean, kind) {
 		add, del = countDiffLines(clean)
 		hasHunk := strings.HasPrefix(clean, "@@ ") || strings.Contains(clean, "\n@@ ")
-		if !hasHunk {
+		if !hasHunk && (add > 0 || del > 0) {
 			body := strings.TrimSuffix(clean, "\n")
 			if kind == "add" {
-				clean = fmt.Sprintf("@@ -0,0 +1,%d @@\n%s", max(1, add), body)
+				clean = fmt.Sprintf("@@ -0,0 +1,%d @@\n%s", add, body)
 			} else {
-				clean = fmt.Sprintf("@@ -1,%d +0,0 @@\n%s", max(1, del), body)
+				clean = fmt.Sprintf("@@ -1,%d +0,0 @@\n%s", del, body)
 			}
 		}
 		return truncateUTF8Bytes(clean, diffCap), add, del, diffCap > 0 && len(clean) > diffCap
@@ -528,6 +528,9 @@ func DeriveSessionTitle(prompt string) string {
 }
 
 func deriveSessionTitle(prompt string) string {
+	if ev, ok := agentproto.ParseSystemEventPrompt(prompt); ok {
+		return capSessionTitle(strings.TrimSpace(ev.Title))
+	}
 	firstLine := prompt
 	if idx := strings.IndexAny(firstLine, "\r\n"); idx >= 0 {
 		firstLine = firstLine[:idx]

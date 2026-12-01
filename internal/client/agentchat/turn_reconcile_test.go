@@ -89,6 +89,91 @@ func TestSettleOvertakenThoughtsAndBackgroundTools(t *testing.T) {
 	}
 }
 
+func TestMarkBackgroundRunningToolsScopesCommandsAndTracksChanges(t *testing.T) {
+	sv := &SessionCore{}
+	newCommand := func(id, turn string) *RenderItem {
+		it := &RenderItem{ID: id, TurnID: turn, Kind: "command", Status: "running"}
+		sv.Items = append(sv.Items, it)
+		sv.IndexRenderItem(it)
+		return it
+	}
+	current := newCommand("cmd", "current")
+	// Item IDs can repeat across turns. The index must retain both commands.
+	other := newCommand("cmd", "other")
+	unscoped := newCommand("unscoped", "")
+	unscoped.Status = ""
+	sv.UpdatePendingBackgroundCommand(unscoped)
+	moved := newCommand("moved", "")
+	moved.TurnID = "other"
+	sv.IndexRenderItem(moved)
+	settled := newCommand("settled", "current")
+	MergeCompletedTurnItem(sv, agentproto.SessionEvent{TurnID: "current"}, agentproto.TurnItem{Kind: "command", Status: "completed"}, settled)
+	if !MarkBackgroundRunningTools(sv, "current") || !current.Background || !unscoped.Background ||
+		other.Background || moved.Background || settled.Background {
+		t.Fatal("promotion must affect only matching/unscoped running commands")
+	}
+	if MarkBackgroundRunningTools(sv, "current") {
+		t.Fatal("after promotion this turn has no work, even with commands in other turns")
+	}
+	if !MarkBackgroundRunningTools(sv, "") || !other.Background || !moved.Background {
+		t.Fatal("a step with no turn ID should promote the remaining commands")
+	}
+	removed := newCommand("removed", "current")
+	sv.UnindexRenderItemID(removed.TurnID, removed.ID)
+	sv.Items = sv.Items[:len(sv.Items)-1]
+	if MarkBackgroundRunningTools(sv, "") || removed.Background {
+		t.Fatal("a removed command must no longer be a promotion candidate")
+	}
+}
+
+func TestRecomputeBackgroundRunningToolsRebuildsAfterHydrate(t *testing.T) {
+	prev := &RenderItem{ID: "previous", TurnID: "turn", Kind: "command", Status: "running"}
+	sv := &SessionCore{Items: []*RenderItem{prev}}
+	sv.IndexRenderItem(prev)
+	before := &RenderItem{ID: "before", TurnID: "turn", Kind: "command", Status: "running"}
+	after := &RenderItem{ID: "after", TurnID: "turn", Kind: "command", Status: "running"}
+	sv.Items = []*RenderItem{before, {Kind: "thought", TurnID: "turn"}, after}
+	RecomputeBackgroundRunningTools(sv)
+	if !before.Background || after.Background || prev.Background {
+		t.Fatal("hydrate should only promote commands before a later step in their turn")
+	}
+	if !MarkBackgroundRunningTools(sv, "turn") || !after.Background || prev.Background {
+		t.Fatal("the next step should promote the hydrated tail, not old pointers")
+	}
+	if MarkBackgroundRunningTools(sv, "turn") {
+		t.Fatal("all candidates have been promoted")
+	}
+}
+
+func BenchmarkMarkBackgroundRunningTools(b *testing.B) {
+	for _, count := range []int{1000, 10000} {
+		for _, withCommand := range []bool{false, true} {
+			b.Run(fmt.Sprintf("%d/command=%t", count, withCommand), func(b *testing.B) {
+				sv := &SessionCore{}
+				for range count {
+					sv.Items = append(sv.Items, &RenderItem{TurnID: "old", Kind: "assistant", Completed: true})
+				}
+				cmd := &RenderItem{ID: "cmd", TurnID: "current", Kind: "command", Status: "running"}
+				if withCommand {
+					sv.Items = append(sv.Items, cmd)
+					sv.IndexRenderItem(cmd)
+				}
+				b.ReportAllocs()
+				i := 0
+				for b.Loop() {
+					// One new command followed by model deltas that must not re-mark it.
+					if withCommand && i%32 == 0 {
+						cmd.Background = false
+						sv.IndexRenderItem(cmd)
+					}
+					MarkBackgroundRunningTools(sv, "current")
+					i++
+				}
+			})
+		}
+	}
+}
+
 func TestTextPreferencePreservesComposerCitationsAndFullText(t *testing.T) {
 	full := "line1\nline2\nline3\nline4"
 	trunc := "line1\n…"

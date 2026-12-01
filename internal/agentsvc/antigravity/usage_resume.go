@@ -226,7 +226,7 @@ func readAntigravityDBTokenUsage(dbPath string) (latest agentproto.TokenUsageSna
 				lastStepIdx = u.StepIdx
 			}
 		}
-		stepModel := agentsvc.NormalizeSpeedModel(u.Model)
+		stepModel := agentsvc.NormalizeSpeedModel(NormalizeAntigravityCatalogModelSlug(u.Model))
 		if u.DurationNs > 0 {
 			speed.RecordStep(stepModel, outTok, time.Duration(u.DurationNs), u.IsCompaction || u.IsImageGen)
 		} else {
@@ -259,6 +259,11 @@ func readAntigravityDBTokenUsage(dbPath string) (latest agentproto.TokenUsageSna
 	}
 	chosen.TokensPerSecond = speed.DisplayRate()
 	chosen.SpeedModel = speed.Model()
+	if chosen.SpeedModel == "" {
+		if execModel := ReadAntigravityExecutedModel(dbPath); execModel != "" {
+			chosen.SpeedModel = agentsvc.NormalizeSpeedModel(NormalizeAntigravityCatalogModelSlug(execModel))
+		}
+	}
 	return *chosen, cumulative, stepCount, lastStepIdx, hasStepIdx, latestWasCompaction, true
 }
 
@@ -462,6 +467,11 @@ func (d *Driver) reconcileAntigravityTurnTokenUsage(ts *agyActiveTurnState, prom
 			cand.LastCachedInputTokens = cachedTok
 			cand.LastOutputTokens = outTok
 			cand.LastReasoningOutputTokens = reasonTok
+		}
+		if cand.SpeedModel == "" {
+			if execModel := ReadAntigravityExecutedModel(ts.dbPath); execModel != "" {
+				cand.SpeedModel = agentsvc.NormalizeSpeedModel(NormalizeAntigravityCatalogModelSlug(execModel))
+			}
 		}
 		return cand, true
 	})

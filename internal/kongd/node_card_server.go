@@ -132,6 +132,8 @@ func (s *Server) currentNodeCardLocked() kongproto.NodeCard {
 		Platform:     kongproto.PlatformSlugForGOOS(runtime.GOOS),
 		TLSFP:        s.network.TLSFingerprint,
 		MachineSlot:  s.machineSlot,
+		Hardware:     s.meshSync.device.hardware,
+		Labels:       s.meshSync.device.labels,
 		Capabilities: capVal,
 		Channels: kongproto.NodeChannelManifest{
 			LAN: kongproto.LANChannelInfo{

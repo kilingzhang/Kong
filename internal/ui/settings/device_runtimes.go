@@ -424,22 +424,36 @@ func (s *Controller) configureRemoteRuntimePolicies(remoteIDs []string, policy s
 	}
 
 	s.FanOutDeviceMutationTimeout(remoteIDs, 20*time.Second, func(ctx context.Context, sid string) error {
+		reportErr := func(err error) error {
+			if err != nil {
+				gw.RunServerMain(func() {
+					s.host.QueueToast("error", err.Error(), "")
+					s.host.InvalidateAllWindows()
+				})
+			}
+			return err
+		}
 		if !gw.HasControlBackendFor(sid) {
-			return fmt.Errorf("offline")
+			return reportErr(fmt.Errorf("offline"))
 		}
 		snap := snaps[sid]
 		var cOut agentproto.ProviderBinaryState
 		if _, err := gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineCodex, "config": snap.codex}, &cOut); err != nil {
-			return err
+			return reportErr(err)
 		}
 		var aOut agentproto.ProviderBinaryState
-		_, _ = gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineAntigravity, "config": snap.agy}, &aOut)
+		_, agyErr := gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineAntigravity, "config": snap.agy}, &aOut)
 		var extMap map[string]agentproto.ProviderBinaryState
-		_, _ = gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{
+		_, extErr := gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{
 			"driver":               "*",
 			"update_policy":        policy,
 			"check_interval_hours": intervalHours,
 		}, &extMap)
+		if agyErr != nil {
+			_ = reportErr(agyErr)
+		} else if extErr != nil {
+			_ = reportErr(extErr)
+		}
 		gw.RunServerMain(func() {
 			if r := s.RemoteDeviceSettings(sid); r != nil {
 				if cOut.Driver != "" {

@@ -675,6 +675,16 @@ func (c *agyACPClient) failAllPending(err error) {
 	}
 }
 
+func (c *agyACPClient) isClosed() bool {
+	if c == nil {
+		return true
+	}
+	c.mu.Lock()
+	closed := c.closed
+	c.mu.Unlock()
+	return closed
+}
+
 func (c *agyACPClient) Close() error {
 	c.mu.Lock()
 	alreadyClosed := c.closed

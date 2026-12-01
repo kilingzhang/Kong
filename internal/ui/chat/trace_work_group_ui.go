@@ -917,6 +917,9 @@ func (a *Controller) renderAgentTraceToolStepHeader(c *ui.Context, args AgentTra
 				OnConfirm: func() { a.StopClaudeTaskForSession(blockID, item.ID) },
 			})
 		}
+		if item.Kind == "mcp_tool" {
+			a.renderControlMCPStepActions(c, p, tones, tx, blockID, itemKey, item)
+		}
 		if hasDetail {
 			TrackAgentDisclosureAnchor(pv, "step:"+itemKey, btn)
 			btn.OnClick(func() {

@@ -39,7 +39,19 @@ func (h *extHost) PostUIUpdate(fn func()) {
 
 func (h *extHost) RunServerMain(fn func()) { h.a.gwMgr().RunServerMain(fn) }
 func (h *extHost) InvalidateAllWindows()   { h.a.invalidateAllWindows() }
-func (h *extHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
+func (h *extHost) RuntimeReady() bool { return h.a.winLifecycle.runtimeReady }
+func (h *extHost) IsDarkTheme() bool {
+	if h.a.prefs.Interface.Scheme == 1 {
+		return false
+	}
+	if h.a.prefs.Interface.Scheme == 2 {
+		return true
+	}
+	if h.a.subsystems.themes.AppliedTheme != nil {
+		return h.a.subsystems.themes.AppliedTheme.Dark
+	}
+	return false
+}
 func (h *extHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *extHost) UseTouchUI(c *ui.Context) bool {
 	return h.a.wsCtrl().UseTouchUI(c)
@@ -65,6 +77,11 @@ func (h *extHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHaptic
 func (h *extHost) DismissCompactSidebar()             { h.a.wsCtrl().NavA.CompactSidebarOpen = false }
 func (h *extHost) QueueErrorToast(title, body string) {
 	h.a.shell().QueueToast("error", title, body)
+}
+func (h *extHost) OpenExternalURL(rawURL string) {
+	if h.a.winLifecycle.runtimeReady && rawURL != "" {
+		go func() { _ = mygo.Shell.OpenExternal(rawURL) }()
+	}
 }
 
 func (h *extHost) CanOpenInLocalHostShell(serverID string) bool {
@@ -238,6 +255,34 @@ func (h *extHost) HasControlBackendFor(serverID string) bool {
 func (h *extHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
 	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
 }
+func (h *extHost) CaptureServerNodeCall(serverID string) func(context.Context, string, any, any) (uint64, error) {
+	gw := h.a.gwMgr()
+	// Bind the call to this connection before the mobile ingress alias can change.
+	if cli := gw.Gateway(); cli != nil {
+		nodeID := gw.TargetNodeID(serverID)
+		return func(ctx context.Context, method string, params, out any) (uint64, error) {
+			return cli.CallNode(ctx, nodeID, method, params, out)
+		}
+	}
+	if cli := gw.ServerClientFor(serverID); cli != nil {
+		return cli.Call
+	}
+	return nil
+}
+func (h *extHost) ExtensionCatalogForServer(serverID string) ([]kongrpc.ExtensionStatusInfo, bool) {
+	sid := strings.TrimSpace(serverID)
+	if sid == "" {
+		return nil, false
+	}
+	if h.a.gwMgr().TargetNodeID(sid) == "" {
+		snap := h.a.subsystems.extUI.CatalogSnapshot()
+		return snap.Installed, snap.Loaded
+	}
+	if st := h.a.settingsCtrl().RemoteDevices[sid]; st != nil {
+		return st.ExtCatalogState.Extensions, st.ExtCatalogState.ExtLoaded
+	}
+	return nil, false
+}
 func (h *extHost) HasGateway() bool { return h.a.gateway() != nil }
 func (h *extHost) CallGatewayLocal(ctx context.Context, method string, params, out any) (uint64, error) {
 	gw := h.a.gateway()
@@ -264,7 +309,24 @@ func (h *extHost) SetBridgeLocale(locale string) { h.a.nodeBridge.SetLocale(loca
 func (h *extHost) CloseExtServerPlugin(serverID, pluginID string) {
 	h.a.nodeBridge.CloseExtServerPlugin(serverID, pluginID)
 }
-func (h *extHost) CloseExtOrigin(origin string) { h.a.nodeBridge.CloseExtOrigin(origin) }
+func (h *extHost) CloseExtOrigin(origin string) {
+	serverID, pluginID, ticket := h.a.nodeBridge.CloseExtOrigin(origin)
+	if ticket == "" || pluginID == "" {
+		return
+	}
+	call := h.CaptureServerNodeCall(serverID)
+	if call == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, _ = call(ctx, "plugin.revoke_view_ticket", kongrpc.PluginRevokeViewTicketInput{
+			PluginID: pluginID,
+			Ticket:   ticket,
+		}, nil)
+	}()
+}
 func (h *extHost) InvalidateAgentSkillsForServer(serverID string) {
 	h.a.chatCtrl().InvalidateAgentSkillsForServer(serverID)
 }
@@ -661,8 +723,8 @@ func (h *orchestratorHost) TriggerSwarmSetMode(sessionID, mode string) {
 	h.a.chatCtrl().TriggerSwarmSetMode(sessionID, mode)
 }
 func (h *orchestratorHost) TriggerSwarmStop(sessionID string) { h.a.chatCtrl().TriggerSwarmStop(sessionID) }
-func (h *orchestratorHost) TriggerSwarmPost(sessionID, text string) {
-	h.a.chatCtrl().TriggerSwarmPost(sessionID, text)
+func (h *orchestratorHost) TriggerSwarmPost(sessionID, text string, onDone func(error)) {
+	h.a.chatCtrl().TriggerSwarmPost(sessionID, text, onDone)
 }
 func (h *orchestratorHost) TriggerSwarmMemberKill(sessionID, name string) {
 	h.a.chatCtrl().TriggerSwarmMemberKill(sessionID, name)
@@ -679,9 +741,11 @@ func (h *orchestratorHost) RequestSwarmBoardDeltaOnce(sessionID, swarmID string,
 func (h *orchestratorHost) StartSwarm(blockID, sessionID, goal, mode string) {
 	if h.a.chatCtrl().HasAttachedServerForSession(sessionID) {
 		h.a.chatCtrl().AgentSwarmStart(sessionID, goal, mode, func(_ chat.AgentSwarmStartResult, err error) {
-			if err == nil {
-				h.a.ensureSwarmBoardSplitOpen(blockID, sessionID)
+			if err != nil {
+				h.a.shell().QueueErrorToast(err)
+				return
 			}
+			h.a.ensureSwarmBoardSplitOpen(blockID, sessionID)
 		})
 		return
 	}

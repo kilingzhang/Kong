@@ -16,6 +16,14 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 	_, _, cardColor, searchBg, _, _, _, _ := kit.SettingsSurfacesFor(t)
 	st := &s.SchedTasks
 	d := &st.EditorUI.Draft
+	d.DevicePlacement.SelectHost(d.ServerID)
+	hostLabel := ""
+	if kit.NormalizeServerID(d.ServerID) != kit.LocalServerID {
+		hostLabel = s.SettingsTargetLabel(tx, d.ServerID)
+	}
+	kit.RenderDevicePlacement(c, "sched-ed-placement", p, tx, &d.DevicePlacement, kit.DevicePlacementOptions{
+		HostLabel: hostLabel, Cards: s.host.GWMgr().DeviceNodeCards, Disabled: st.EditorUI.EditorSaving,
+	})
 	serverIDs := s.host.ScheduledTasksServerIDs()
 	if curSID := kit.NormalizeServerID(d.ServerID); curSID != "" && !slices.Contains(serverIDs, curSID) {
 		serverIDs = append(serverIDs, curSID)
@@ -29,6 +37,7 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 			sel := kit.SettingsSelect(c.Key("sched-ed-server"), &d.ServerID, srvOpts).
 				Label(tx.SchedTaskFieldServer()).FillWidth().Disabled(d.EditingID != "" || st.EditorUI.EditorSaving)
 			sel.OnChange(func() {
+				d.DevicePlacement.SelectHost(d.ServerID)
 				projs := s.host.ProjectsOnServer(d.ServerID)
 				d.ProjectID = ""
 				if len(projs) > 0 {

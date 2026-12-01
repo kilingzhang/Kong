@@ -36,6 +36,7 @@ func (s *Server) buildAgentServiceOptions(
 		sessionActivity = s.resources.SessionActivity
 	}
 	return agentsvc.Options{
+		SelectTaskDevice:        s.selectTaskDevice,
 		CreationModeEnabled:     s.creationModeEnabled,
 		DB:                      db,
 		ResourceEvent:           recordResource,
@@ -47,18 +48,8 @@ func (s *Server) buildAgentServiceOptions(
 		ServerEndpoint:          resolved.Endpoint,
 		Version:                 kongproto.Version,
 		CodexTransportFactory:   s.deps.CodexTransportFactory,
-		OnIndexChanged: func(snap agentproto.IndexSnapshot) {
-			wireSnap := agentproto.ProjectIndexForWire(snap)
-			s.mu.Lock()
-			s.broadcastAgentIndexLocked(wireSnap)
-			s.mu.Unlock()
-			if s.transports.liveActivity != nil {
-				s.transports.liveActivity.NotifyIndex(wireSnap)
-			}
-			if s.extMgr != nil && s.extMgr.IsWaitingForArtideckUpdate() && s.agent != nil && s.agent.ActiveTurnCount() == 0 {
-				s.signalArtideckIdle()
-			}
-		},
+		OnIndexChanged:          s.publishAgentIndex,
+		OnSessionIndexChanged:   s.publishAgentSessionIndex,
 		OnSessionArchived: func(sessionID string) {
 			s.dropSessionSubscribers(sessionID)
 			if s.terms != nil {
@@ -171,8 +162,8 @@ func (s *Server) initUsageAndTerminalServices(
 		},
 		LimitsProvider: func(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
 			list := []kongproto.ProviderAccountLimits{agentSvc.UsageLimits(ctx, refresh)}
-			if cached := agentSvc.CachedDriverUsageLimits(); len(cached) > 0 {
-				list = append(list, cached...)
+			if probed := agentSvc.ProbeDriverUsageLimits(ctx, refresh); len(probed) > 0 {
+				list = append(list, probed...)
 			}
 			return list
 		},

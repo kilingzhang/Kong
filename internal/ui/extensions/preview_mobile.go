@@ -1,6 +1,8 @@
 package extensions
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 )
@@ -47,6 +49,11 @@ func (c *Controller) RenderMobilePreview(uc *ui.Context, t *ui.Theme, p kit.Pale
 				}
 				back.Children(func() { kit.BackIcon.StandardView(uc, p.Text) })
 				back.OnClick(c.CloseMobilePreview)
+				if title := strings.TrimSpace(tab.Title); title != "" {
+					ui.Box(uc).Size(0.5, 18).Shrink(0).Background(p.Border)
+					ui.Text(uc, title).Padding(0, 10).MaxWidth(160).FontSize(12).FontWeight(600).
+						TextColor(p.Text).SingleLine().Ellipsis("…")
+				}
 				ui.Box(uc).Size(0.5, 18).Shrink(0).Background(p.Border)
 				reload := ui.ButtonBase(uc.Key("mobile-extension-preview-refresh")).Size(38, 38).Shrink(0).Center().
 					Label(tx.RpBrowserReload()).Disabled(tab.BrowserRefreshing)
@@ -55,6 +62,17 @@ func (c *Controller) RenderMobilePreview(uc *ui.Context, t *ui.Theme, p kit.Pale
 				}
 				reload.Children(func() { kit.RefreshIcon.ActionView(uc, p.Muted) })
 				reload.OnClick(func() { c.host.ReloadBrowserPage(tab) })
+				if tab.BrowserURL != "" {
+					ui.Box(uc).Size(0.5, 18).Shrink(0).Background(p.Border)
+					extBtn := ui.ButtonBase(uc.Key("mobile-extension-preview-external")).Size(38, 38).Shrink(0).Center().
+						Label(tx.RpBrowserOpenExternal())
+					if kit.TouchHover(uc, extBtn) {
+						extBtn.Background(p.Hover)
+					}
+					extBtn.Children(func() { kit.ExternalOpenIcon.ActionView(uc, p.Muted) })
+					services := uc.Services()
+					extBtn.OnClick(func() { c.openRightPanelInExternalBrowser(tab, services) })
+				}
 			})
 		})
 	})

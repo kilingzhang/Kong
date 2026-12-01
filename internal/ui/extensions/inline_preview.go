@@ -436,6 +436,12 @@ func (c *Controller) RenderInlineArtideckArtifact(uc *ui.Context, opts InlineArt
 						key: keyBase + "-refresh", label: tx.RpBrowserReload(), icon: kit.RefreshIcon, size: actionSize,
 						disabled: page.Surface.BrowserRefreshing, click: func() { c.host.ReloadBrowserPage(page.Surface) },
 					})
+					services := uc.Services()
+					renderArtideckHeaderButton(uc, p, artideckHeaderButton{
+						key: keyBase + "-external", label: tx.RpBrowserOpenExternal(), icon: kit.ExternalOpenIcon, size: actionSize,
+						disabled: page.Surface.BrowserURL == "",
+						click:    func() { c.openRightPanelInExternalBrowser(page.Surface, services) },
+					})
 				}
 				renderArtideckHeaderButton(uc, p, artideckHeaderButton{
 					key: keyBase + "-larger", label: tx.ExtArtifactOpenLargerPreview(), icon: kit.ZoomIcon, size: actionSize,

@@ -20,6 +20,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/resourcediag"
+	"kong/internal/transport/netproxy"
 )
 
 const (
@@ -88,8 +89,11 @@ func spawnProcessPipes(spec SpawnSpec) (StdioPipes, error) {
 	if strings.TrimSpace(spec.Dir) != "" {
 		cmd.Dir = spec.Dir
 	}
+	baseEnv := netproxy.ApplySubprocessEnv(os.Environ())
 	if len(spec.Env) > 0 {
-		cmd.Env = append(os.Environ(), spec.Env...)
+		cmd.Env = append(baseEnv, spec.Env...)
+	} else {
+		cmd.Env = baseEnv
 	}
 	setProcessGroup(cmd)
 

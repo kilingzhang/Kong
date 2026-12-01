@@ -675,7 +675,7 @@ func resolveLinuxCABundlePath(baseEnv []string) string {
 	return ""
 }
 
-func buildIsolatedAntigravityEnv(baseEnv []string, geminiHome, tmpDir, harnessPath string) []string {
+func buildIsolatedAntigravityEnv(baseEnv []string, geminiHome, harnessPath string) []string {
 	out := make([]string, 0, len(baseEnv)+9)
 	for _, kv := range baseEnv {
 		k, _, _ := strings.Cut(kv, "=")
@@ -696,17 +696,12 @@ func buildIsolatedAntigravityEnv(baseEnv []string, geminiHome, tmpDir, harnessPa
 	out = append(out,
 		"GEMINI_HOME="+geminiHome,
 		"AGY_ACP_FORCE_FILE_STORAGE=1",
+		"AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1",
 		"AGY_CLI_DISABLE_AUTO_UPDATE=true",
 		"BROWSER="+browserSuppress,
 		"PYTHONUNBUFFERED=1",
 		"ELECTRON_RUN_AS_NODE=1",
 	)
-	if runtime.GOOS == "windows" {
-		out = agentsvc.ReplaceOrSetEnv(out, "TEMP", tmpDir)
-		out = agentsvc.ReplaceOrSetEnv(out, "TMP", tmpDir)
-	} else {
-		out = agentsvc.ReplaceOrSetEnv(out, "TMPDIR", tmpDir)
-	}
 	if harnessPath != "" {
 		out = append(out, "ANTIGRAVITY_HARNESS_PATH="+harnessPath)
 	}
@@ -747,8 +742,7 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 
 	geminiHome := filepath.Join(verifyDir, "gemini")
 	acpDir := filepath.Join(geminiHome, "antigravity-acp")
-	tmpDir := filepath.Join(verifyDir, "tmp")
-	for _, d := range []string{geminiHome, acpDir, tmpDir} {
+	for _, d := range []string{geminiHome, acpDir} {
 		if err := os.MkdirAll(d, 0700); err != nil {
 			return nil, "", err
 		}
@@ -764,7 +758,7 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 	cmd := exec.CommandContext(ctx, exePath, args...)
 	agentsvc.HideExecCmdWindow(cmd)
 	cmd.Dir = verifyDir
-	cmd.Env = buildIsolatedAntigravityEnv(baseEnv, geminiHome, tmpDir, harnessPath)
+	cmd.Env = buildIsolatedAntigravityEnv(baseEnv, geminiHome, harnessPath)
 	// A runtime child can inherit stderr and keep its copy goroutine alive.
 	cmd.WaitDelay = time.Second
 

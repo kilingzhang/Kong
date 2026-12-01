@@ -229,33 +229,32 @@ func WritesUpdatesAsThinking(model string) bool {
 	return major > 5 || (major == 5 && minor >= 1)
 }
 
-// IsSleepTimerCommand reports whether a shell command is a pure sleep/delay timer (`sleep`,
-// `start-sleep`, `timeout`) that may produce a delayed wakeup turn.
+var (
+	claudeSleepTimerStartRE  = regexp.MustCompile(`^[ \t\n]*sleep(?:[ \t]+(?:(?:\.?\d[\w.]*|\$\(\([\d\s+*/%-]+\)\)|\$\{\w+(?::?[-=]\d[\w.]*)?\}|\$\w+)|"(?:\.?\d[\w.]*|\$\(\([\d\s+*/%-]+\)\)|\$\{\w+(?::?[-=]\d[\w.]*)?\}|\$\w+)"|'\.?\d[\w.]*'))+[ \t]*(?:$|;|&&|\n)`)
+	claudeSleepTimerReportRE = regexp.MustCompile(`^[ \t]*(?:$|(?:date|echo|printf|true|:)(?:[ \t]|$))`)
+)
+
+// IsSleepTimerCommand reports whether a shell command is a sleep/delay timer (`sleep`,
+// `start-sleep`, `timeout`), including multi-duration GNU sleep (`sleep 1m 30s`),
+// leading-dot fractional durations (`sleep .5m`), quoted operands, and optional benign
+// trailing report commands (`; date`, `&& printf done`).
 func IsSleepTimerCommand(raw string) bool {
-	cmd := strings.TrimSpace(raw)
-	if cmd == "" {
-		return false
+	if m := claudeSleepTimerStartRE.FindStringIndex(raw); m != nil {
+		rest := strings.TrimRight(raw[m[1]:], "\r\n")
+		if strings.ContainsAny(rest, ";|&`\n\r") || strings.Contains(rest, "$(") {
+			return false
+		}
+		return claudeSleepTimerReportRE.MatchString(rest)
 	}
-	if strings.ContainsAny(cmd, ";|&`\n") {
+	cmd := strings.TrimSpace(raw)
+	if cmd == "" || strings.ContainsAny(cmd, ";|&`\n") {
 		return false
 	}
 	fields := strings.Fields(cmd)
 	if len(fields) < 2 {
 		return false
 	}
-	head := strings.ToLower(fields[0])
-	switch head {
-	case "sleep":
-		arg := strings.TrimRight(strings.ToLower(fields[1]), "smhd")
-		if arg == "" {
-			return false
-		}
-		for _, r := range arg {
-			if (r < '0' || r > '9') && r != '.' {
-				return false
-			}
-		}
-		return len(fields) == 2
+	switch strings.ToLower(fields[0]) {
 	case "start-sleep":
 		return true
 	case "timeout":

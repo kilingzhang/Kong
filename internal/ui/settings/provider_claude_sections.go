@@ -346,9 +346,14 @@ func (s *Controller) claudeAccountAdvancedSection(c *ui.Context, p kit.Palette, 
 		next.CustomModels = parseClaudeCustomModelsText(form.CustomModels)
 		next.Env = parseClaudeEnvText(form.EnvText)
 		if rawWin := strings.TrimSpace(form.AutoCompactStr); rawWin != "" {
-			if n, err := strconv.ParseInt(rawWin, 10, 64); err == nil && n > 0 {
-				next.AutoCompactWindow = n
+			n, err := strconv.ParseInt(rawWin, 10, 64)
+			if err != nil || n <= 0 {
+				form.FeedbackErr = tx.ClaudeAccountAutoCompactTitle() + ": " + rawWin
+				s.host.QueueToast("error", form.FeedbackErr, "")
+				s.host.InvalidateAllWindows()
+				return
 			}
+			next.AutoCompactWindow = n
 		} else {
 			next.AutoCompactWindow = 0
 		}
@@ -409,7 +414,12 @@ func (s *Controller) claudeAccountAdvancedSection(c *ui.Context, p kit.Palette, 
 		})
 
 		kit.SettingsRule(c, p)
-		ui.Row(c).FillWidth().Padding(9, 0).Justify(ui.End).Children(func() {
+		ui.Row(c).FillWidth().Padding(9, 0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+			if form.FeedbackErr != "" {
+				ui.Text(c, form.FeedbackErr).FontSize(11.5).TextColor(p.Danger).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			} else if form.FeedbackMsg != "" {
+				ui.Text(c, form.FeedbackMsg).FontSize(11.5).TextColor(p.Success).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			}
 			kit.SettingsPrimaryButton(c, "claude-settings-advanced-save", p, tx.ClaudeAccountSaveAction()).
 				Disabled(busy || !hasControlBackend).
 				OnClick(saveCfg)

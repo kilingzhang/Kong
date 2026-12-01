@@ -1,0 +1,115 @@
+package chat
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/client/agentchat"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
+	tx := locales.In("zh-Hans")
+
+	cases := []struct {
+		name    string
+		item    *AgentRenderItem
+		running bool
+		want    string
+	}{
+		{
+			name: "session_list with count",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "mcp__kong-ctrlmcp__session_list",
+				Completed: true, Output: `{"sessions":[],"total":12}`,
+			},
+			want: tx.CtrlMcpSessionListCountFmt(12),
+		},
+		{
+			name: "session_start named",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "session_start",
+				Completed: true, Output: `{"session_id":"sess-new-1","title":"Fix Parser"}`,
+			},
+			want: tx.CtrlMcpSessionStartNamedFmt("Fix Parser"),
+		},
+		{
+			name: "session_read export",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "session_read",
+				Completed: true, Query: `{"view":"export","format":"markdown"}`, Output: `{"transcript":"# Demo"}`,
+			},
+			want: tx.CtrlMcpSessionExportDone(),
+		},
+		{
+			name: "session_update clear context",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "session_update",
+				Completed: true, Query: `{"clear_context":true}`, Output: `{"context_cleared":true}`,
+			},
+			want: tx.CtrlMcpSessionClearDone(),
+		},
+		{
+			name: "worktree_handoff running",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "worktree_handoff",
+				Completed: false,
+			},
+			running: true,
+			want:    tx.CtrlMcpWorktreeHandoffRunning(),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := ControlMCPToolStepLabel(tx, tc.item, tc.running)
+			if !ok || got != tc.want {
+				t.Fatalf("ControlMCPToolStepLabel = (%q, %v), want (%q, true)", got, ok, tc.want)
+			}
+		})
+	}
+
+	// Verify inline action pills ("Open session" and "Copy transcript") click cleanly.
+	var openedID, copiedText string
+	startItem := &agentchat.RenderItem{
+		Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "session_start",
+		Completed: true, Output: `{"session_id":"sess-created-7","title":"Fix Parser"}`,
+	}
+	exportItem := &agentchat.RenderItem{
+		Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "session_read",
+		Completed: true, Query: `{"view":"export"}`, Output: `{"transcript":"# Exported\nhello"}`,
+	}
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		tones := kit.AgentChatTones(0, c.Theme(), p)
+		ui.Column(c.Key("ctrlmcp-actions-harness")).Fill().Padding(12).Gap(8).Background(p.Canvas).Children(func() {
+			ui.Row(c.Key("row-start")).AlignItems(ui.Center).Children(func() {
+				RenderControlMCPStepActions(c, ControlMCPStepActionsOpts{
+					Palette: p, Tones: tones, Tx: tx, ItemKey: "st1", Item: startItem,
+					OnOpenSession: func(sid string) { openedID = sid },
+				})
+			})
+			ui.Row(c.Key("row-export")).AlignItems(ui.Center).Children(func() {
+				RenderControlMCPStepActions(c, ControlMCPStepActionsOpts{
+					Palette: p, Tones: tones, Tx: tx, ItemKey: "ex1", Item: exportItem,
+					OnCopyText: func(txt string) { copiedText = txt },
+				})
+			})
+		})
+	}, 420, 140)
+	tester.Frame()
+
+	if err := tester.Click(tx.SysNotifOpenSession()); err != nil {
+		t.Fatalf("click Open session pill failed: %v", err)
+	}
+	if openedID != "sess-created-7" {
+		t.Fatalf("expected openedID=sess-created-7, got %q", openedID)
+	}
+	if err := tester.Click(tx.CtrlMcpCopyTranscript()); err != nil {
+		t.Fatalf("click Copy transcript pill failed: %v", err)
+	}
+	if copiedText != "# Exported\nhello" {
+		t.Fatalf("expected exported transcript copied, got %q", copiedText)
+	}
+}

@@ -2,6 +2,7 @@ package agentproto
 
 import (
 	"fmt"
+	"kong/internal/kongproto"
 	"regexp"
 	"slices"
 	"strconv"
@@ -157,30 +158,32 @@ type ScheduledTaskWebhookEndpoint struct {
 
 // ScheduledTask is the read model synced to desktop, mobile, and CLI clients.
 type ScheduledTask struct {
-	ID                string                         `json:"id"`
-	Title             string                         `json:"title"`
-	Prompt            string                         `json:"prompt"`
-	Enabled           bool                           `json:"enabled"`
-	Schedule          ScheduledTaskSchedule          `json:"schedule"`
-	ProjectID         string                         `json:"project_id"`
-	SessionID         string                         `json:"session_id,omitempty"`
-	ThreadMode        string                         `json:"thread_mode"` // "new_thread" | "continue" | "fresh_session"
-	WorkspaceStrategy ScheduledTaskWorkspaceStrategy `json:"workspace_strategy"`
-	Engine            string                         `json:"engine,omitempty"`
-	Model             string                         `json:"model,omitempty"`
-	ReasoningEffort   string                         `json:"reasoning_effort,omitempty"`
-	ServiceTier       string                         `json:"service_tier,omitempty"`
-	RuntimeMode       string                         `json:"runtime_mode"`
-	CreatedBy         string                         `json:"created_by,omitempty"`      // "user" | "agent"
-	CreationSource    string                         `json:"creation_source,omitempty"` // "desktop" | "mobile" | "mcp" | "cli"
-	CreatedAt         string                         `json:"created_at"`
-	UpdatedAt         string                         `json:"updated_at"`
-	NextRunAt         string                         `json:"next_run_at,omitempty"`
-	LastRunAt         string                         `json:"last_run_at,omitempty"`
-	LastRunStatus     string                         `json:"last_run_status"` // "never" | "running" | "succeeded" | "failed"
-	LastRunError      string                         `json:"last_run_error,omitempty"`
-	RunCount          int                            `json:"run_count"`
-	Webhook           *ScheduledTaskWebhookEndpoint  `json:"webhook,omitempty"`
+	DeviceRequirements *kongproto.DeviceRequirements  `json:"device_requirements,omitempty"`
+	UserSelection      *ExecutionProfile              `json:"user_selection,omitempty"`
+	ID                 string                         `json:"id"`
+	Title              string                         `json:"title"`
+	Prompt             string                         `json:"prompt"`
+	Enabled            bool                           `json:"enabled"`
+	Schedule           ScheduledTaskSchedule          `json:"schedule"`
+	ProjectID          string                         `json:"project_id"`
+	SessionID          string                         `json:"session_id,omitempty"`
+	ThreadMode         string                         `json:"thread_mode"` // "new_thread" | "continue" | "fresh_session"
+	WorkspaceStrategy  ScheduledTaskWorkspaceStrategy `json:"workspace_strategy"`
+	Engine             string                         `json:"engine,omitempty"`
+	Model              string                         `json:"model,omitempty"`
+	ReasoningEffort    string                         `json:"reasoning_effort,omitempty"`
+	ServiceTier        string                         `json:"service_tier,omitempty"`
+	RuntimeMode        string                         `json:"runtime_mode"`
+	CreatedBy          string                         `json:"created_by,omitempty"`      // "user" | "agent"
+	CreationSource     string                         `json:"creation_source,omitempty"` // "desktop" | "mobile" | "mcp" | "cli"
+	CreatedAt          string                         `json:"created_at"`
+	UpdatedAt          string                         `json:"updated_at"`
+	NextRunAt          string                         `json:"next_run_at,omitempty"`
+	LastRunAt          string                         `json:"last_run_at,omitempty"`
+	LastRunStatus      string                         `json:"last_run_status"` // "never" | "running" | "succeeded" | "failed"
+	LastRunError       string                         `json:"last_run_error,omitempty"`
+	RunCount           int                            `json:"run_count"`
+	Webhook            *ScheduledTaskWebhookEndpoint  `json:"webhook,omitempty"`
 }
 
 // ScheduledTaskListResult is returned by list and broadcast on changes.
@@ -191,25 +194,28 @@ type ScheduledTaskListResult struct {
 
 // ScheduledTaskUpsertInput creates or updates a scheduled task.
 type ScheduledTaskUpsertInput struct {
-	ID                string                         `json:"id,omitempty"`
-	RequireExisting   bool                           `json:"require_existing,omitempty"`
-	CommandID         string                         `json:"command_id,omitempty"`
-	Title             string                         `json:"title"`
-	Prompt            string                         `json:"prompt"`
-	Enabled           bool                           `json:"enabled"`
-	Schedule          ScheduledTaskUpsertSchedule    `json:"schedule"`
-	ProjectID         string                         `json:"project_id"`
-	SessionID         string                         `json:"session_id,omitempty"`
-	UnbindSession     bool                           `json:"unbind_session,omitempty"`
-	ThreadMode        string                         `json:"thread_mode,omitempty"`
-	WorkspaceStrategy ScheduledTaskWorkspaceStrategy `json:"workspace_strategy"`
-	Engine            string                         `json:"engine,omitempty"`
-	Model             string                         `json:"model,omitempty"`
-	ReasoningEffort   string                         `json:"reasoning_effort,omitempty"`
-	ServiceTier       string                         `json:"service_tier,omitempty"`
-	RuntimeMode       string                         `json:"runtime_mode,omitempty"`
-	CreatedBy         string                         `json:"created_by,omitempty"`
-	CreationSource    string                         `json:"creation_source,omitempty"`
+	DeviceRequirements *kongproto.DeviceRequirements  `json:"device_requirements,omitempty"`
+	UseDefaultDevice   bool                           `json:"use_default_device,omitempty"`
+	UserSelection      *ExecutionProfile              `json:"user_selection,omitempty"`
+	ID                 string                         `json:"id,omitempty"`
+	RequireExisting    bool                           `json:"require_existing,omitempty"`
+	CommandID          string                         `json:"command_id,omitempty"`
+	Title              string                         `json:"title"`
+	Prompt             string                         `json:"prompt"`
+	Enabled            bool                           `json:"enabled"`
+	Schedule           ScheduledTaskUpsertSchedule    `json:"schedule"`
+	ProjectID          string                         `json:"project_id"`
+	SessionID          string                         `json:"session_id,omitempty"`
+	UnbindSession      bool                           `json:"unbind_session,omitempty"`
+	ThreadMode         string                         `json:"thread_mode,omitempty"`
+	WorkspaceStrategy  ScheduledTaskWorkspaceStrategy `json:"workspace_strategy"`
+	Engine             string                         `json:"engine,omitempty"`
+	Model              string                         `json:"model,omitempty"`
+	ReasoningEffort    string                         `json:"reasoning_effort,omitempty"`
+	ServiceTier        string                         `json:"service_tier,omitempty"`
+	RuntimeMode        string                         `json:"runtime_mode,omitempty"`
+	CreatedBy          string                         `json:"created_by,omitempty"`
+	CreationSource     string                         `json:"creation_source,omitempty"`
 }
 
 // ScheduledTaskSetEnabledInput toggles a task's enabled state.
@@ -302,6 +308,11 @@ type ScheduledTaskDeleteWebhookDeliveriesResult struct {
 // Clone returns a deep copy of ScheduledTask.
 func (t ScheduledTask) Clone() ScheduledTask {
 	cp := t
+	cp.DeviceRequirements = CloneDeviceRequirements(t.DeviceRequirements)
+	if t.UserSelection != nil {
+		profile := t.UserSelection.Clone()
+		cp.UserSelection = &profile
+	}
 	cp.Schedule = t.Schedule.Clone()
 	if t.Webhook != nil {
 		w := *t.Webhook

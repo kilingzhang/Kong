@@ -57,9 +57,10 @@ var (
 		"CLOUDSDK_CORE_PROJECT":          true,
 		"AGY_ACP_CCPA_PROJECT":           true,
 		"AGY_ACP_ENABLE_OAUTH":           true,
-		"GEMINI_HOME":                    true,
-		"AGY_ACP_FORCE_FILE_STORAGE":     true,
-		"ANTIGRAVITY_HARNESS_PATH":       true,
+		"GEMINI_HOME":                       true,
+		"AGY_ACP_FORCE_FILE_STORAGE":        true,
+		"AGY_CLI_FORCE_FILE_TOKEN_STORAGE":  true,
+		"ANTIGRAVITY_HARNESS_PATH":          true,
 		"BROWSER":                        true,
 		"PYTHONUNBUFFERED":               true,
 		"ELECTRON_RUN_AS_NODE":           true,
@@ -158,7 +159,7 @@ func antigravityHostTarget() (target, exeName, format string, ok bool) {
 }
 
 // ParseOfficialAntigravityManifest validates Google's official Antigravity CLI updater manifest
-// against the exact target platform, semver >= 1.5.0, SHA-512 digest, and GCS bucket layout.
+// against the exact target platform, semver >= 1.5.1, SHA-512 digest, and GCS bucket layout.
 func ParseOfficialAntigravityManifest(body []byte, goos, goarch string, musl bool) (*agentproto.AntigravityReleaseAsset, bool) {
 	target, folder, file, exeName, format, ok := antigravityTargetSpec(goos, goarch, musl)
 	if !ok {
@@ -177,7 +178,7 @@ func ParseOfficialAntigravityManifest(body []byte, goos, goarch string, musl boo
 		return nil, false
 	}
 	sv, ok := agentproto.ParseSemverToken(ver)
-	if !ok || !sv.AtLeast(1, 5, 0) {
+	if !ok || !sv.AtLeast(1, 5, 1) {
 		return nil, false
 	}
 	sha := strings.TrimSpace(doc.SHA512)
@@ -463,6 +464,9 @@ func (d *Driver) AcquireAntigravityBinary(ctx context.Context) (executablePath s
 			return "", baseEnv, func() {}, errors.New(active.ErrorDetail)
 		}
 		return "", baseEnv, func() {}, errors.New("antigravity CLI (agy) not found")
+	}
+	if active.Compatibility == "legacy" {
+		return "", baseEnv, func() {}, antigravityIncompatibleVersionError(active.VersionRaw)
 	}
 
 	leaseDir := active.PackageRoot

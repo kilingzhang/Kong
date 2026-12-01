@@ -481,7 +481,7 @@ func (s *Controller) SelectSettingsTargetDevice(targetID string) {
 		s.Scope.HeaderTargetMenuOpen = false
 		return
 	}
-	s.Scope.TargetServerID = targetID
+	s.setSettingsTarget(targetID)
 	s.Scope.HeaderTargetMenuOpen = false
 	s.ClearTransientDialogs()
 	s.host.CancelShortcutRecording()
@@ -492,9 +492,18 @@ func (s *Controller) SelectSettingsTargetDevice(targetID string) {
 	s.host.InvalidateAllWindows()
 }
 
+func (s *Controller) setSettingsTarget(serverID string) {
+	if s.Scope.TargetServerID != serverID {
+		s.Scope.TargetServerID = serverID
+		s.Scope.TargetRevision++
+		s.artideckLANPicker = artideckLANPickerState{}
+		s.artideckLANQR = artideckLANQRState{}
+	}
+}
+
 func (s *Controller) OpenDeviceSettingsForHost(serverID string, categoryID string) {
 	if serverID != "" {
-		s.Scope.TargetServerID = serverID
+		s.setSettingsTarget(serverID)
 	}
 	if categoryID != "" {
 		s.Navigate(CategoryIndex(categoryID))

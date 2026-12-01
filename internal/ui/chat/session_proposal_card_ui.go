@@ -40,6 +40,9 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 		status = agentproto.SessionProposalPending
 	}
 	badgeText := tx.SessionProposalBadge()
+	if prop.Offer {
+		badgeText = tx.SessionProposalOfferBadge()
+	}
 	badgeColor := p.Accent
 	badgeBg := p.Accent.Alpha(0.12)
 	switch status {
@@ -67,6 +70,11 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 			if tldr := strings.TrimSpace(prop.TLDR); tldr != "" {
 				ui.Text(c.Key(keyBase+"-tldr"), tldr).FontSize(12).TextColor(tones.Secondary)
 			}
+			if status == agentproto.SessionProposalDismissed {
+				if reason := strings.TrimSpace(prop.DismissReason); reason != "" {
+					ui.Text(c.Key(keyBase+"-dismiss-reason"), reason).FontSize(11).TextColor(tones.Secondary)
+				}
+			}
 
 			var metaChips []string
 			if prop.UseWorktree {
@@ -81,6 +89,15 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 			}
 			if srv := strings.TrimSpace(prop.ServerID); srv != "" {
 				metaChips = append(metaChips, srv)
+			} else if prop.DeviceRequirements != nil {
+				label := tx.SessionProposalAutoDeviceBadge()
+				if len(prop.DeviceRequirements.Labels) > 0 {
+					label += ": " + strings.Join(prop.DeviceRequirements.Labels, ", ")
+				}
+				metaChips = append(metaChips, label)
+			}
+			if prop.WakeWhenDone {
+				metaChips = append(metaChips, tx.SessionProposalWakeBadge())
 			}
 			if len(metaChips) > 0 {
 				ui.Row(c.Key(keyBase + "-meta")).Gap(6).AlignItems(ui.Center).Children(func() {

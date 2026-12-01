@@ -2,16 +2,22 @@ package toolcards
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"errors"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func TestColdImageCanReopenFromCache(t *testing.T) {
@@ -60,6 +66,91 @@ func TestColdImageCanReopenFromCache(t *testing.T) {
 	}
 	if !bytes.Equal(preview, frame(160)) || !bytes.Equal(fullSize, frame(640)) {
 		t.Fatal("reopened image differs from the original preview or full-resolution view")
+	}
+}
+
+type imageCacheTestHost struct {
+	Host
+	cacheDir     string
+	runtimeReady bool
+	read         func(context.Context) ([]byte, error)
+}
+
+func (h *imageCacheTestHost) UsesGatewayFS(string) bool            { return true }
+func (h *imageCacheTestHost) HasControlBackendFor(string) bool     { return h.read != nil }
+func (h *imageCacheTestHost) ActiveGatewayClient() *kongrpc.Client { return nil }
+func (h *imageCacheTestHost) TargetNodeID(string) string           { return "node" }
+func (h *imageCacheTestHost) RemoteMediaCacheRoot() string         { return h.cacheDir }
+func (h *imageCacheTestHost) RuntimeReady() bool                   { return h.runtimeReady }
+func (h *imageCacheTestHost) ReadNodeFileBytes(ctx context.Context, _, _ string, _ int64) ([]byte, int64, bool, error) {
+	data, err := h.read(ctx)
+	return data, int64(len(data)), false, err
+}
+
+func TestRemoteImageThumbBoundsOriginalAndReopensOffline(t *testing.T) {
+	const sid = "device"
+	path := filepath.Join(t.TempDir(), "image.png")
+	width, height := 2*remoteImagePreviewMaxDim, remoteImagePreviewMaxDim
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, width, height))); err != nil {
+		t.Fatal(err)
+	}
+	host := &imageCacheTestHost{
+		cacheDir: t.TempDir(),
+		read:     func(context.Context) ([]byte, error) { return encoded.Bytes(), nil },
+	}
+	ctrl := NewController(host)
+	checkDimensions := func(entry *ThumbEntry) {
+		t.Helper()
+		if entry == nil || !entry.OK || !entry.IsPreview || entry.W != width/2 || entry.H != height/2 || entry.OrigW != width || entry.OrigH != height {
+			t.Fatalf("expected a display-sized source with original dimensions, got %+v", entry)
+		}
+		if w, h := ui.ImageSize(entry.Src); int(w) != entry.W || int(h) != entry.H {
+			t.Fatalf("thumbnail still owns a %.0fx%.0f source", w, h)
+		}
+	}
+	checkDimensions(ctrl.LoadImageThumbForServer(sid, path))
+	ctrl.writeRemoteImageDiskCache(sid, path, encoded.Bytes())
+
+	// Simulate reopening after cache eviction with no gateway connection.
+	host.read = nil
+	host.runtimeReady = true
+	ctrl = NewController(host)
+	rd := ctrl.readThumbCandidates(sid, true, true, false, true, []string{path})
+	if !rd.found || rd.remotePath != path {
+		t.Fatal("offline attachment could not recover its cached bytes")
+	}
+	offline := decodeThumbBytes(rd.ext, rd.data, rd.totalSize, rd.hash, remoteImagePreviewMaxDim)
+	checkDimensions(&offline)
+
+	// An unsent composer attachment can have its own local file at the same path.
+	local := []byte("local attachment")
+	if err := os.WriteFile(path, local, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rd = ctrl.readThumbCandidates(sid, true, true, false, true, []string{path})
+	if !rd.found || rd.remotePath != "" || !bytes.Equal(rd.data, local) {
+		t.Fatal("offline cache masked an unsent local attachment")
+	}
+}
+
+func TestImagePreviewRemoteReadCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	reads := 0
+	host := &imageCacheTestHost{read: func(readCtx context.Context) ([]byte, error) {
+		reads++
+		cancel()
+		return nil, readCtx.Err()
+	}}
+	ctrl := NewController(host)
+	for range 2 {
+		if _, err := ctrl.ReadNodeImagePreviewBytes(ctx, "device", "/image.png", kit.FilePreviewMaxImageSize, false); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected cancellation to reach the image read, got %v", err)
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("cancelled request started another read, got %d calls", reads)
 	}
 }
 

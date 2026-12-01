@@ -447,14 +447,26 @@ func (s *Session) PromptCacheTTLMs() int64 {
 // resolveContextWindowLocked resolves context capacity preferring the current frame's
 // modelUsage, then explicit 200K/1M selection, cached windows, and catalog defaults.
 func (s *Session) resolveContextWindowLocked(reportedWindows map[string]int64) *int64 {
-	lookupReported := func(key string) int64 {
-		if key == "" {
+	lookupWindow := func(windows map[string]int64, key string) int64 {
+		trimmed := strings.TrimSpace(key)
+		if trimmed == "" || len(windows) == 0 {
 			return 0
 		}
-		return reportedWindows[key]
+		if w := windows[trimmed]; w > 0 {
+			return w
+		}
+		// Claude Code drops trailing `[1m]` from Claude model IDs in result.modelUsage
+		// (e.g. `anthropic/claude-opus-5-5[1m]` -> `anthropic/claude-opus-5-5`), while
+		// non-Claude gateway models keep the suffix (#46029).
+		if stripped := stripClaudeContextWindowSuffix(trimmed); stripped != "" && stripped != trimmed {
+			if w := windows[stripped]; w > 0 {
+				return w
+			}
+		}
+		return 0
 	}
 	for _, key := range []string{s.model, s.procState.startedWithModel} {
-		if w := lookupReported(key); w > 0 {
+		if w := lookupWindow(reportedWindows, key); w > 0 {
 			v := w
 			return &v
 		}
@@ -474,6 +486,10 @@ func (s *Session) resolveContextWindowLocked(reportedWindows map[string]int64) *
 	}
 
 	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(s.model)), "[1m]") {
+		if w := lookupWindow(s.usage.contextWindows, s.model); w > 0 {
+			v := w
+			return &v
+		}
 		v := int64(1_000_000)
 		return &v
 	}
@@ -487,11 +503,9 @@ func (s *Session) resolveContextWindowLocked(reportedWindows map[string]int64) *
 	}
 
 	for _, key := range []string{s.model, s.procState.startedWithModel} {
-		if key != "" {
-			if w := s.usage.contextWindows[key]; w > 0 {
-				v := w
-				return &v
-			}
+		if w := lookupWindow(s.usage.contextWindows, key); w > 0 {
+			v := w
+			return &v
 		}
 	}
 	var cachedMatched int64

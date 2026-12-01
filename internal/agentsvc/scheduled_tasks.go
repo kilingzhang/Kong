@@ -446,6 +446,14 @@ func (s *Service) UpsertScheduledTask(ctx context.Context, input agentproto.Sche
 	if s == nil || s.schedTasks == nil {
 		return agentproto.ScheduledTask{}, errors.New("scheduled task service unavailable")
 	}
+	if input.DeviceRequirements != nil {
+		if input.UseDefaultDevice {
+			return agentproto.ScheduledTask{}, errors.New("use_default_device and device_requirements cannot be combined")
+		}
+		if err := input.DeviceRequirements.Validate(); err != nil {
+			return agentproto.ScheduledTask{}, err
+		}
+	}
 	title := strings.TrimSpace(input.Title)
 	if title == "" {
 		return agentproto.ScheduledTask{}, errors.New("task title is required")
@@ -632,28 +640,36 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) agentproto.Schedu
 	}
 
 	task := agentproto.ScheduledTask{
-		ID:                opts.taskID,
-		Title:             opts.title,
-		Prompt:            opts.prompt,
-		Enabled:           opts.input.Enabled,
-		Schedule:          opts.schedule,
-		ProjectID:         opts.projectID,
-		SessionID:         opts.sessionID,
-		ThreadMode:        opts.threadMode,
-		WorkspaceStrategy: opts.ws,
-		Engine:            strings.TrimSpace(opts.input.Engine),
-		Model:             strings.TrimSpace(opts.input.Model),
-		ReasoningEffort:   strings.TrimSpace(opts.input.ReasoningEffort),
-		ServiceTier:       strings.TrimSpace(opts.input.ServiceTier),
-		RuntimeMode:       agentproto.NormalizeRuntimeMode(opts.input.RuntimeMode),
-		CreatedBy:         createdBy,
-		CreationSource:    creationSource,
-		CreatedAt:         opts.nowISO,
-		UpdatedAt:         opts.nowISO,
-		NextRunAt:         opts.nextRunISO,
-		LastRunStatus:     agentproto.ScheduledRunStatusNever,
+		DeviceRequirements: agentproto.CloneDeviceRequirements(opts.input.DeviceRequirements),
+		UserSelection:      opts.input.UserSelection,
+		ID:                 opts.taskID,
+		Title:              opts.title,
+		Prompt:             opts.prompt,
+		Enabled:            opts.input.Enabled,
+		Schedule:           opts.schedule,
+		ProjectID:          opts.projectID,
+		SessionID:          opts.sessionID,
+		ThreadMode:         opts.threadMode,
+		WorkspaceStrategy:  opts.ws,
+		Engine:             strings.TrimSpace(opts.input.Engine),
+		Model:              strings.TrimSpace(opts.input.Model),
+		ReasoningEffort:    strings.TrimSpace(opts.input.ReasoningEffort),
+		ServiceTier:        strings.TrimSpace(opts.input.ServiceTier),
+		RuntimeMode:        agentproto.NormalizeRuntimeMode(opts.input.RuntimeMode),
+		CreatedBy:          createdBy,
+		CreationSource:     creationSource,
+		CreatedAt:          opts.nowISO,
+		UpdatedAt:          opts.nowISO,
+		NextRunAt:          opts.nextRunISO,
+		LastRunStatus:      agentproto.ScheduledRunStatusNever,
 	}
 	if opts.existing != nil {
+		if task.DeviceRequirements == nil {
+			task.DeviceRequirements = agentproto.CloneDeviceRequirements(opts.existing.DeviceRequirements)
+		}
+		if task.UserSelection == nil {
+			task.UserSelection = opts.existing.UserSelection
+		}
 		task.CreatedAt = opts.existing.CreatedAt
 		task.LastRunAt = opts.existing.LastRunAt
 		task.LastRunStatus = opts.existing.LastRunStatus
@@ -661,6 +677,13 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) agentproto.Schedu
 		task.RunCount = opts.existing.RunCount
 		if task.Engine == "" {
 			task.Engine = opts.existing.Engine
+		}
+	}
+	task = task.Clone()
+	if opts.input.UseDefaultDevice {
+		task.DeviceRequirements = nil
+		if task.UserSelection != nil {
+			task.UserSelection.DeviceRequirements = nil
 		}
 	}
 	return task

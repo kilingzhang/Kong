@@ -738,6 +738,33 @@ func (s *Service) ActiveProviderSession(sessionID string) ProviderSession {
 	return s.activeProviderSession(sessionID)
 }
 
+// ProbeDriverUsageLimits collects usage windows across registered drivers, invoking on-demand
+// official probes for drivers implementing UsageLimitsProber and cached snapshots for others.
+func (s *Service) ProbeDriverUsageLimits(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
+	if s == nil {
+		return nil
+	}
+	s.hooks.hookMu.RLock()
+	drivers := make([]ProviderDriver, 0, len(s.hooks.drivers))
+	for _, drv := range s.hooks.drivers {
+		if drv != nil {
+			drivers = append(drivers, drv)
+		}
+	}
+	s.hooks.hookMu.RUnlock()
+	var out []kongproto.ProviderAccountLimits
+	for _, drv := range drivers {
+		if p, ok := drv.(UsageLimitsProber); ok {
+			out = append(out, p.ProbeUsageLimits(ctx, refresh)...)
+			continue
+		}
+		if p, ok := drv.(CachedUsageLimitsProvider); ok {
+			out = append(out, p.CachedUsageLimits()...)
+		}
+	}
+	return out
+}
+
 // CachedDriverUsageLimits collects all cached/synthetic usage windows exposed by registered drivers.
 func (s *Service) CachedDriverUsageLimits() []kongproto.ProviderAccountLimits {
 	if s == nil {

@@ -108,7 +108,29 @@ func setupMultiHostProjectPickerTestApp(t *testing.T, lang string) (*app, *agent
 	return a, svc
 }
 
-func assertPopupContainsAllChildren(t *testing.T, a *app, tt *testpreview.Tester, winW, winH float32, trigger ui.AccessInfo) ui.Rect {
+func sameAccessPlacement(a, b ui.AccessInfo) bool {
+	const tolerance float32 = 0.5
+	near := func(x, y float32) bool {
+		if x > y {
+			return x-y <= tolerance
+		}
+		return y-x <= tolerance
+	}
+	return a.Role == b.Role && a.Name == b.Name &&
+		near(a.Bounds.X, b.Bounds.X) && near(a.Bounds.Y, b.Bounds.Y) &&
+		near(a.Bounds.W, b.Bounds.W) && near(a.Bounds.H, b.Bounds.H)
+}
+
+func isBackgroundAccess(info ui.AccessInfo, background []ui.AccessInfo) bool {
+	for _, previous := range background {
+		if sameAccessPlacement(info, previous) {
+			return true
+		}
+	}
+	return false
+}
+
+func assertPopupContainsAllChildren(t *testing.T, a *app, tt *testpreview.Tester, winW, winH float32, trigger ui.AccessInfo, background []ui.AccessInfo) ui.Rect {
 	t.Helper()
 	var popup ui.AccessInfo
 	found := false
@@ -149,6 +171,12 @@ func assertPopupContainsAllChildren(t *testing.T, a *app, tt *testpreview.Tester
 		if b.W <= 0 || b.H <= 0 {
 			continue
 		}
+		// Controls behind the popup stay in the accessibility tree. Only
+		// inspect elements that appeared with the popup, not background
+		// controls the overlay covers.
+		if isBackgroundAccess(info, background) {
+			continue
+		}
 		cx := b.X + b.W/2
 		cy := b.Y + b.H/2
 		if cx >= pb.X && cx <= pb.X+pb.W && cy >= pb.Y && cy <= pb.Y+pb.H {
@@ -172,10 +200,11 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing composer project trigger, texts=%v", tt.Texts())
 	}
+	background := tt.AccessAll()
 	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
 	tt.Frame()
 
-	pb := assertPopupContainsAllChildren(t, a, tt, 1360, 840, trigger)
+	pb := assertPopupContainsAllChildren(t, a, tt, 1360, 840, trigger, background)
 	// Footer stays pinned inside the card without stacking N remote open-folder rows.
 	footerBounds, ok := findInPopup(tt, ui.RoleButton, tx.AgentAddProject())
 	if !ok {
@@ -197,7 +226,7 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	// Dark theme check + snapshot.
 	tt.SetDark(true)
 	tt.Frame()
-	assertPopupContainsAllChildren(t, a, tt, 1360, 840, trigger)
+	assertPopupContainsAllChildren(t, a, tt, 1360, 840, trigger, background)
 	saveProjectPickerTestPNG(t, tt, "project-picker-multihost-zh-dark.png")
 	tt.SetDark(false)
 	tt.Frame()
@@ -209,7 +238,7 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	}
 	tt.ClickAt(magicRail.X+magicRail.W/2, magicRail.Y+magicRail.H/2)
 	tt.Frame()
-	pbScoped := assertPopupContainsAllChildren(t, a, tt, 1360, 840, trigger)
+	pbScoped := assertPopupContainsAllChildren(t, a, tt, 1360, 840, trigger, background)
 	if !tt.HasText(tx.RemoteOpenFolderOnHost("build-pc")) {
 		t.Fatalf("expected scoped footer %q, texts=%v", tx.RemoteOpenFolderOnHost("build-pc"), tt.Texts())
 	}
@@ -246,9 +275,10 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing updated project trigger, texts=%v", tt.Texts())
 	}
+	background = tt.AccessAll()
 	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
 	tt.Frame()
-	pbTight := assertPopupContainsAllChildren(t, a, tt, 980, 560, trigger)
+	pbTight := assertPopupContainsAllChildren(t, a, tt, 980, 560, trigger, background)
 	// Wheel scroll inside the project list must stay scrolled (no ScrollIntoView fight).
 	if r, ok := findInPopup(tt, ui.RoleOption, "dune"); ok && r.H > 1 {
 		t.Fatalf("expected dune to start offscreen in tight window, got bounds=%+v", r)
@@ -256,7 +286,7 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	tt.Scroll(pbTight.X+pbTight.W-40, pbTight.Y+pbTight.H/2, 0, 800)
 	tt.Frame()
 	tt.Frame()
-	assertPopupContainsAllChildren(t, a, tt, 980, 560, trigger)
+	assertPopupContainsAllChildren(t, a, tt, 980, 560, trigger, background)
 	if r, ok := findInPopup(tt, ui.RoleOption, "dune"); !ok || r.H < 20 {
 		t.Fatalf("expected dune visible after wheel scrolling project list, ok=%v bounds=%+v", ok, r)
 	}
@@ -328,9 +358,10 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing single-host trigger %q, texts=%v", p1.Name, tt.Texts())
 	}
+	background := tt.AccessAll()
 	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
 	tt.Frame()
-	assertPopupContainsAllChildren(t, a, tt, 1100, 760, trigger)
+	assertPopupContainsAllChildren(t, a, tt, 1100, 760, trigger, background)
 	if tt.HasText(tx.SidebarMachines()) {
 		t.Fatal("single-host desktop picker should not show multi-host machine rail")
 	}

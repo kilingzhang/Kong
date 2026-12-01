@@ -335,7 +335,7 @@ func planCapacityWeight(driver ProviderKind, planType string, kind LimitWindowKi
 	p := strings.ToLower(strings.TrimSpace(planType))
 	switch driver {
 	case ProviderCodex:
-		if kind != LimitWindowSession && kind != LimitWindowWeekly {
+		if kind != LimitWindowSession && kind != LimitWindowDaily && kind != LimitWindowWeekly {
 			return 0, false
 		}
 		switch {
@@ -406,12 +406,14 @@ func displayPoolWindows(driver ProviderKind, accs []HostLimitAccount, windows []
 		switch k {
 		case LimitWindowSession:
 			return 0
-		case LimitWindowWeekly:
+		case LimitWindowDaily:
 			return 1
-		case LimitWindowMonthly:
+		case LimitWindowWeekly:
 			return 2
-		default:
+		case LimitWindowMonthly:
 			return 3
+		default:
+			return 4
 		}
 	}
 	switch driver {

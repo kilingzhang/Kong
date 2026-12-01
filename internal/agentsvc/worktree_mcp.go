@@ -15,6 +15,109 @@ import (
 	"time"
 )
 
+const (
+	worktreeHandoffOpenTag  = "<kong_worktree_handoff>"
+	worktreeHandoffCloseTag = "</kong_worktree_handoff>"
+)
+
+func sanitizeWorktreeHandoffField(v string) string {
+	v = strings.ReplaceAll(v, "\r", " ")
+	v = strings.ReplaceAll(v, "\n", " ")
+	return strings.TrimSpace(v)
+}
+
+// FormatWorktreeHandoffPrompt wraps an automatic worktree handoff continuation prompt
+// in a structured envelope so live streaming and provider-history hydration normalize it
+// into a system notification instead of rendering a user message bubble.
+func FormatWorktreeHandoffPrompt(branch, worktreePath, continuationPrompt string) string {
+	body := strings.TrimSpace(continuationPrompt)
+	var b strings.Builder
+	b.WriteString(worktreeHandoffOpenTag)
+	b.WriteByte('\n')
+	if br := sanitizeWorktreeHandoffField(branch); br != "" {
+		b.WriteString("branch: ")
+		b.WriteString(br)
+		b.WriteByte('\n')
+	}
+	if wt := sanitizeWorktreeHandoffField(worktreePath); wt != "" {
+		b.WriteString("path: ")
+		b.WriteString(wt)
+		b.WriteByte('\n')
+	}
+	b.WriteByte('\n')
+	b.WriteString(body)
+	b.WriteByte('\n')
+	b.WriteString(worktreeHandoffCloseTag)
+	return b.String()
+}
+
+// ParseWorktreeHandoffPrompt parses Kong's structured worktree handoff continuation prompt.
+// Returns ok=false unless both opening and closing tags match strictly.
+func ParseWorktreeHandoffPrompt(text string) (branch, worktreePath, continuation string, ok bool) {
+	norm := strings.ReplaceAll(text, "\r\n", "\n")
+	trimmed := strings.TrimSpace(norm)
+	if !strings.HasPrefix(trimmed, worktreeHandoffOpenTag+"\n") {
+		return "", "", "", false
+	}
+	inner, hasClose := strings.CutSuffix(strings.TrimPrefix(trimmed, worktreeHandoffOpenTag+"\n"), "\n"+worktreeHandoffCloseTag)
+	if !hasClose {
+		return "", "", "", false
+	}
+	var header, body string
+	if strings.HasPrefix(inner, "\n") {
+		body = strings.TrimPrefix(inner, "\n")
+	} else {
+		var hasSep bool
+		header, body, hasSep = strings.Cut(inner, "\n\n")
+		if !hasSep {
+			return "", "", "", false
+		}
+	}
+	if header != "" {
+		for _, line := range strings.Split(header, "\n") {
+			line = strings.TrimSpace(line)
+			switch {
+			case strings.HasPrefix(line, "branch:"):
+				branch = strings.TrimSpace(strings.TrimPrefix(line, "branch:"))
+			case strings.HasPrefix(line, "path:"):
+				worktreePath = strings.TrimSpace(strings.TrimPrefix(line, "path:"))
+			default:
+				return "", "", "", false
+			}
+		}
+	}
+	return branch, worktreePath, strings.TrimSpace(body), true
+}
+
+func normalizeWorktreeHandoffTurnItem(ti *agentproto.TurnItem) bool {
+	if ti == nil || ti.Kind != "user" || ti.Phase == "steer" {
+		return false
+	}
+	branch, worktreePath, _, matched := ParseWorktreeHandoffPrompt(ti.Text)
+	if !matched {
+		cleaned := agentproto.StripHandoffContext(ti.Text)
+		if cleaned != ti.Text {
+			branch, worktreePath, _, matched = ParseWorktreeHandoffPrompt(cleaned)
+		}
+	}
+	if !matched {
+		return false
+	}
+	ti.Kind = agentproto.TurnItemKindNotification
+	ti.Source = agentproto.TurnItemSourceWorktreeHandoff
+	ti.Phase = ""
+	ti.Status = agentproto.SubagentStatusCompleted
+	ti.Text = branch
+	if worktreePath != "" {
+		ti.Cwd = worktreePath
+	}
+	ti.Attachments = nil
+	ti.Media = nil
+	ti.Skills = nil
+	ti.Mentions = nil
+	return true
+}
+
 // WorktreeMCPStatusResult is returned by worktree_status.
 type WorktreeMCPStatusResult struct {
 	InWorktree     bool     `json:"in_worktree"`
@@ -281,7 +384,8 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 	contPrompt := strings.TrimSpace(args.ContinuationPrompt)
 	contScheduled := contPrompt != ""
 	if contScheduled {
-		go func(targetSID, prompt string) {
+		wrappedPrompt := FormatWorktreeHandoffPrompt(wtBranch, wtPath, contPrompt)
+		go func(targetSID, prompt, titleSeed string) {
 			// Give the tool result a moment to flush cleanly to the active turn, then interrupt
 			// any still-running old-cwd turn before dispatching the continuation turn in the new worktree.
 			time.Sleep(50 * time.Millisecond)
@@ -292,8 +396,19 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 					time.Sleep(25 * time.Millisecond)
 				}
 			}
-			_ = s.dispatchWorktreeInitialTurn(context.Background(), targetSID, prompt, agentproto.TurnOptions{})
-		}(sid, contPrompt)
+			_ = s.dispatchWorktreeInitialTurn(context.Background(), targetSID, prompt, agentproto.TurnOptions{
+				IsSchedulerTurn:   true,
+				SkipTranslation:   true,
+				FallbackTitleSeed: titleSeed,
+			})
+		}(sid, wrappedPrompt, contPrompt)
+	}
+
+	msg := fmt.Sprintf("Session moved to isolated worktree %s on branch %s.", wtPath, wtBranch)
+	if contScheduled {
+		msg += " A continuation turn has been scheduled in the new worktree; stop this turn now so work resumes in the new workspace."
+	} else {
+		msg += " This turn's process still runs in the previous directory. Confirm the new worktree path and branch to the user and finish this turn without editing files; the user's next message will run in the new worktree."
 	}
 
 	res := WorktreeMCPHandoffResult{
@@ -301,7 +416,7 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 		WorktreePath:          wtPath,
 		Branch:                wtBranch,
 		ContinuationScheduled: contScheduled,
-		Message:               fmt.Sprintf("Session moved to isolated worktree %s on branch %s.", wtPath, wtBranch),
+		Message:               msg,
 	}
 	return json.Marshal(res)
 }

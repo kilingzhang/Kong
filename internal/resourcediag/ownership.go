@@ -6,11 +6,9 @@ package resourcediag
 func attributeOwnedProcesses(table []Process, roots map[int]Event, retained map[int]Process,
 	discover func([]Process, map[int]Event) map[int]MarkerOwnership) []Process {
 	verified := make(map[int]Event, len(roots))
-	children := make(map[int][]int, len(table))
 	present := make(map[int]int, len(table))
 	for index, p := range table {
 		present[p.PID] = index
-		children[p.PPID] = append(children[p.PPID], index)
 		if root, ok := roots[p.PID]; ok && root.Started == p.Started {
 			verified[p.PID] = root
 		}
@@ -19,10 +17,23 @@ func attributeOwnedProcesses(table []Process, roots map[int]Event, retained map[
 	if discover != nil {
 		markers = discover(table, verified)
 	}
-	queue := make([]int, 0, len(table))
-	for index, p := range table {
+	// One flat adjacency table avoids allocating a child slice per parent on
+	// every sample. Links are index + 1 so zero means absent.
+	type links struct{ parent, firstChild, nextSibling int }
+	tree := make([]links, len(table))
+	for index := len(table) - 1; index >= 0; index-- {
+		p := &table[index]
 		parent, exists := present[p.PPID]
-		if !exists || table[parent].Started > p.Started || p.PPID == p.PID {
+		if !exists || table[parent].Started > p.Started || parent == index {
+			continue
+		}
+		tree[index].parent = parent + 1
+		tree[index].nextSibling = tree[parent].firstChild
+		tree[parent].firstChild = index + 1
+	}
+	queue := make([]int, 0, len(table))
+	for index := range tree {
+		if tree[index].parent == 0 {
 			queue = append(queue, index)
 		}
 	}
@@ -30,14 +41,11 @@ func attributeOwnedProcesses(table []Process, roots map[int]Event, retained map[
 	for head := 0; head < len(queue); head++ {
 		index := queue[head]
 		p := table[index]
-		for _, child := range children[p.PID] {
-			if child != index && table[child].Started >= p.Started {
-				queue = append(queue, child)
-			}
+		for child := tree[index].firstChild; child != 0; child = tree[child-1].nextSibling {
+			queue = append(queue, child-1)
 		}
-		parent, hasParent := present[p.PPID]
-		if hasParent && table[parent].Started <= p.Started && parent != index {
-			inheritOwnership(&p, table[parent])
+		if parent := tree[index].parent; parent != 0 {
+			inheritOwnership(&p, table[parent-1])
 		}
 		root, registered := verified[p.PID]
 		if registered {

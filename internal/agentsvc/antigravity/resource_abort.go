@@ -71,14 +71,15 @@ func (d *Driver) VerifyThreadResumable(ctx context.Context, sess agentproto.Sess
 	if err != nil {
 		return err
 	}
-	_, _, _, err = d.ensureAntigravitySession(ctx, antigravitySessionSetupParams{
-		client:          client,
-		sess:            sess,
-		proj:            proj,
-		wantModel:       sess.UserSelection.Model,
-		wantEffort:      sess.UserSelection.Effort,
-		wantRuntimeMode: mode,
-		requireOriginal: true,
+	_, _, _, _, err = d.ensureAntigravitySession(ctx, antigravitySessionSetupParams{
+		client:              client,
+		sess:                sess,
+		proj:                proj,
+		wantModel:           sess.UserSelection.Model,
+		wantEffort:          sess.UserSelection.Effort,
+		wantRuntimeMode:     mode,
+		wantSkipPermissions: mode == agentproto.RuntimeModeFullAccess && agentsvc.AllSchedulersNil(&sess),
+		requireOriginal:     true,
 	})
 	return err
 }

@@ -361,6 +361,7 @@ func (s *Controller) buildProjectFilterContextMenu(
 				Icon:  &copyPathIc,
 				Run: func() {
 					services.WriteClipboard(rootPath)
+					s.h.QueueToast("success", tx.ServerCopied(), "")
 				},
 			})
 		}

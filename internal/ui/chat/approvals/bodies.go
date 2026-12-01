@@ -54,6 +54,9 @@ func (ctrl *Controller) renderPendingRequestCard(
 		hdrTitle = tx.AgentReqFileChangeTitle()
 	case agentproto.PendingRequestPermissions:
 		hdrTitle = tx.AgentReqPermissionsTitle()
+		if title, ok := controlMCPConfirmationTitle(tx, req); ok {
+			hdrTitle = title
+		}
 	case agentproto.PendingRequestUserInput:
 		hdrTitle = tx.AgentReqUserInputTitle()
 	case agentproto.PendingRequestDynamicToolCall:
@@ -159,7 +162,11 @@ func (ctrl *Controller) renderPendingRequestCard(
 		case agentproto.PendingRequestFileChange:
 			ctrl.renderFileChangeApprovalBody(c, rc)
 		case agentproto.PendingRequestPermissions:
-			ctrl.renderPermissionsApprovalBody(c, rc)
+			if isControlMCPConfirmation(req) {
+				ctrl.renderControlMCPConfirmBody(c, rc)
+			} else {
+				ctrl.renderPermissionsApprovalBody(c, rc)
+			}
 		case agentproto.PendingRequestUserInput:
 			ctrl.renderUserInputBody(c, rc)
 		case agentproto.PendingRequestDynamicToolCall:

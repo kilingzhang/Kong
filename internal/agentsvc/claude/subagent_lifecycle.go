@@ -637,6 +637,10 @@ func (s *Session) onClaudeSubagentToolResultSettle(toolUseID string, isError boo
 	delete(s.tasks.toolUseToTaskID, tuID)
 	delete(s.tasks.foregroundTasks, resolvedID)
 	delete(s.tasks.activeBgTasks, resolvedID)
+	s.pruneBgTaskTimestampsLocked()
+	if s.turn.activeTurnID == "" {
+		s.rearmBgWatchdogLocked(time.Now())
+	}
 	s.mu.Unlock()
 }
 

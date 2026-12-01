@@ -569,13 +569,16 @@ func (s *Server) emitAgentSessionEvent(ev agentproto.SessionEvent) {
 		s.emitDirtyCheckedSwarmBoardDelta(ev.SessionID, *ev.SwarmDelta)
 		return
 	}
+	s.agentSubState.agentSubMu.RLock()
+	defer s.agentSubState.agentSubMu.RUnlock()
+	peers := s.agentSubState.agentSubs[ev.SessionID]
+	if len(peers) == 0 {
+		return
+	}
 	raw, err := json.Marshal(ev)
 	if err != nil {
 		return
 	}
-	s.agentSubState.agentSubMu.RLock()
-	defer s.agentSubState.agentSubMu.RUnlock()
-	peers := s.agentSubState.agentSubs[ev.SessionID]
 	for cc := range peers {
 		cc.enqueueEvent("agent_session_event", raw)
 	}

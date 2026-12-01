@@ -65,6 +65,7 @@ type ToolCallUpdate struct {
 	Status     string
 	RawInput   json.RawMessage
 	RawOutput  json.RawMessage
+	Content    json.RawMessage
 	Locations  []ToolLocation
 }
 
@@ -80,24 +81,113 @@ func (u ToolCallUpdate) UpdateKind() string {
 }
 
 // ParseToolRawInput extracts command string and cwd from a tool call `rawInput` JSON payload.
+// Supports both string and string-array `command` representations.
 func ParseToolRawInput(raw json.RawMessage) (command, cwd string) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return "", ""
 	}
 	var obj struct {
-		Command string `json:"command"`
-		Cmd     string `json:"cmd"`
-		Cwd     string `json:"cwd"`
+		Command json.RawMessage `json:"command"`
+		Cmd     json.RawMessage `json:"cmd"`
+		Cwd     string          `json:"cwd"`
 	}
 	if json.Unmarshal(trimmed, &obj) != nil {
 		return "", ""
 	}
-	cmd := strings.TrimSpace(obj.Command)
+	decodeCmd := func(r json.RawMessage) string {
+		b := bytes.TrimSpace(r)
+		if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+			return ""
+		}
+		if b[0] == '"' {
+			var s string
+			if json.Unmarshal(b, &s) == nil {
+				return strings.TrimSpace(s)
+			}
+		}
+		if b[0] == '[' {
+			var argv []string
+			if json.Unmarshal(b, &argv) == nil && len(argv) > 0 {
+				return strings.TrimSpace(strings.Join(argv, " "))
+			}
+		}
+		return ""
+	}
+	cmd := decodeCmd(obj.Command)
 	if cmd == "" {
-		cmd = strings.TrimSpace(obj.Cmd)
+		cmd = decodeCmd(obj.Cmd)
 	}
 	return cmd, strings.TrimSpace(obj.Cwd)
+}
+
+// ExtractToolContentText extracts readable text from ACP tool call `content` entries,
+// unwrapping ACP's `{type: "content", content: {type: "text", text: "..."}}` envelope (#45236).
+func ExtractToolContentText(raw json.RawMessage) string {
+	return extractToolContentTextDepth(raw, 0)
+}
+
+func extractToolContentTextDepth(raw json.RawMessage, depth int) string {
+	if depth > 4 {
+		return ""
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	if trimmed[0] == '[' {
+		var items []json.RawMessage
+		if json.Unmarshal(trimmed, &items) != nil {
+			return ""
+		}
+		parts := make([]string, 0, len(items))
+		for _, item := range items {
+			if t := extractToolContentTextDepth(item, depth+1); t != "" {
+				parts = append(parts, t)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	if trimmed[0] != '{' {
+		return ""
+	}
+	var blk struct {
+		Type     string          `json:"type"`
+		Text     string          `json:"text"`
+		URI      string          `json:"uri"`
+		Content  json.RawMessage `json:"content"`
+		Resource *struct {
+			Text string `json:"text"`
+			URI  string `json:"uri"`
+		} `json:"resource"`
+	}
+	if json.Unmarshal(trimmed, &blk) != nil {
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(blk.Type)) {
+	case "text":
+		return blk.Text
+	case "content":
+		return extractToolContentTextDepth(blk.Content, depth+1)
+	case "resource_link":
+		return strings.TrimSpace(blk.URI)
+	case "resource":
+		if blk.Resource != nil {
+			if blk.Resource.Text != "" {
+				return blk.Resource.Text
+			}
+			return strings.TrimSpace(blk.Resource.URI)
+		}
+	case "image":
+		return "[image]"
+	default:
+		if len(blk.Content) > 0 {
+			if t := extractToolContentTextDepth(blk.Content, depth+1); t != "" {
+				return t
+			}
+		}
+	}
+	return ""
 }
 
 // ParseToolRawOutput extracts output text, stderr text, and optional exit code from `rawOutput`.
@@ -112,14 +202,21 @@ func ParseToolRawOutput(raw json.RawMessage) (output, stderr string, exitCode *i
 			return s, "", nil
 		}
 	}
+	if trimmed[0] == '[' {
+		if extracted := ExtractToolContentText(trimmed); extracted != "" {
+			return extracted, "", nil
+		}
+		return string(trimmed), "", nil
+	}
 	if trimmed[0] == '{' {
 		var obj struct {
-			Output   string `json:"output"`
-			Text     string `json:"text"`
-			Stdout   string `json:"stdout"`
-			Stderr   string `json:"stderr"`
-			ExitCode *int32 `json:"exitCode"`
-			ExitSnk  *int32 `json:"exit_code"`
+			Output   string          `json:"output"`
+			Text     string          `json:"text"`
+			Stdout   string          `json:"stdout"`
+			Stderr   string          `json:"stderr"`
+			Content  json.RawMessage `json:"content"`
+			ExitCode *int32          `json:"exitCode"`
+			ExitSnk  *int32          `json:"exit_code"`
 		}
 		if json.Unmarshal(trimmed, &obj) == nil {
 			ec := obj.ExitCode
@@ -139,6 +236,12 @@ func ParseToolRawOutput(raw json.RawMessage) (output, stderr string, exitCode *i
 				case obj.Stderr != "":
 					out = obj.Stderr
 				}
+			}
+			if out == "" && len(obj.Content) > 0 {
+				out = ExtractToolContentText(obj.Content)
+			}
+			if out == "" {
+				out = ExtractToolContentText(trimmed)
 			}
 			if out == "" {
 				out = string(trimmed)
@@ -341,6 +444,7 @@ func DecodeSessionUpdate(sessionID string, raw json.RawMessage) (SessionUpdateEv
 			Status     string          `json:"status"`
 			RawInput   json.RawMessage `json:"rawInput"`
 			RawOutput  json.RawMessage `json:"rawOutput"`
+			Content    json.RawMessage `json:"content"`
 			Locations  []ToolLocation  `json:"locations"`
 		}
 		if err := json.Unmarshal(raw, &tc); err != nil {
@@ -355,6 +459,7 @@ func DecodeSessionUpdate(sessionID string, raw json.RawMessage) (SessionUpdateEv
 			Status:     tc.Status,
 			RawInput:   append(json.RawMessage(nil), tc.RawInput...),
 			RawOutput:  append(json.RawMessage(nil), tc.RawOutput...),
+			Content:    append(json.RawMessage(nil), tc.Content...),
 			Locations:  tc.Locations,
 		}, nil
 	case "usage_update":

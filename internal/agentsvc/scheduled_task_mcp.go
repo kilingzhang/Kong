@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"strings"
 )
 
@@ -27,32 +28,36 @@ func runtimeModeRank(mode string) int {
 }
 
 type mcpScheduledTaskSummary struct {
-	ScheduledTaskID  string                           `json:"scheduled_task_id"`
-	Title            string                           `json:"title"`
-	Prompt           string                           `json:"prompt"`
-	Enabled          bool                             `json:"enabled"`
-	ProjectID        string                           `json:"project_id"`
-	BoundSessionID   string                           `json:"bound_session_id,omitempty"`
-	ThreadMode       string                           `json:"thread_mode"`
-	Schedule         agentproto.ScheduledTaskSchedule `json:"schedule"`
-	NextRunAt        string                           `json:"next_run_at,omitempty"`
-	LastRunStatus    string                           `json:"last_run_status"`
-	WebhookURL       string                           `json:"webhook_url,omitempty"`
-	WebhookSignature string                           `json:"webhook_signature,omitempty"`
+	DeviceRequirements *kongproto.DeviceRequirements    `json:"device_requirements,omitempty"`
+	UserSelection      *agentproto.ExecutionProfile     `json:"user_selection,omitempty"`
+	ScheduledTaskID    string                           `json:"scheduled_task_id"`
+	Title              string                           `json:"title"`
+	Prompt             string                           `json:"prompt"`
+	Enabled            bool                             `json:"enabled"`
+	ProjectID          string                           `json:"project_id"`
+	BoundSessionID     string                           `json:"bound_session_id,omitempty"`
+	ThreadMode         string                           `json:"thread_mode"`
+	Schedule           agentproto.ScheduledTaskSchedule `json:"schedule"`
+	NextRunAt          string                           `json:"next_run_at,omitempty"`
+	LastRunStatus      string                           `json:"last_run_status"`
+	WebhookURL         string                           `json:"webhook_url,omitempty"`
+	WebhookSignature   string                           `json:"webhook_signature,omitempty"`
 }
 
 func summarizeScheduledTaskForMCP(task agentproto.ScheduledTask, includeWebhookURL bool) mcpScheduledTaskSummary {
 	out := mcpScheduledTaskSummary{
-		ScheduledTaskID: task.ID,
-		Title:           task.Title,
-		Prompt:          task.Prompt,
-		Enabled:         task.Enabled,
-		ProjectID:       task.ProjectID,
-		BoundSessionID:  task.SessionID,
-		ThreadMode:      agentproto.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID),
-		Schedule:        task.Schedule,
-		NextRunAt:       task.NextRunAt,
-		LastRunStatus:   task.LastRunStatus,
+		DeviceRequirements: agentproto.CloneDeviceRequirements(task.DeviceRequirements),
+		UserSelection:      task.Clone().UserSelection,
+		ScheduledTaskID:    task.ID,
+		Title:              task.Title,
+		Prompt:             task.Prompt,
+		Enabled:            task.Enabled,
+		ProjectID:          task.ProjectID,
+		BoundSessionID:     task.SessionID,
+		ThreadMode:         agentproto.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID),
+		Schedule:           task.Schedule,
+		NextRunAt:          task.NextRunAt,
+		LastRunStatus:      task.LastRunStatus,
 	}
 	if task.Webhook != nil {
 		if task.Webhook.HasSecret {
@@ -87,6 +92,8 @@ func (s *Service) checkScheduledTaskCallerLimits(caller agentproto.Session, task
 }
 
 type scheduleTaskMCPInput struct {
+	UseDefaultDevice     bool                                    `json:"use_default_device"`
+	DeviceRequirements   *kongproto.DeviceRequirements           `json:"device_requirements"`
 	ScheduledTaskID      string                                  `json:"scheduled_task_id"`
 	ProjectID            string                                  `json:"project_id"`
 	Title                string                                  `json:"title"`
@@ -212,24 +219,27 @@ func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, caller age
 	}
 
 	updated, err := s.UpsertScheduledTask(ctx, agentproto.ScheduledTaskUpsertInput{
-		ID:                existing.ID,
-		RequireExisting:   true,
-		Title:             title,
-		Prompt:            prompt,
-		Enabled:           enabled,
-		Schedule:          sched,
-		ProjectID:         existing.ProjectID,
-		SessionID:         sessionID,
-		UnbindSession:     unbind,
-		ThreadMode:        threadMode,
-		WorkspaceStrategy: existing.WorkspaceStrategy,
-		Engine:            existing.Engine,
-		Model:             existing.Model,
-		ReasoningEffort:   existing.ReasoningEffort,
-		ServiceTier:       existing.ServiceTier,
-		RuntimeMode:       existing.RuntimeMode,
-		CreatedBy:         existing.CreatedBy,
-		CreationSource:    existing.CreationSource,
+		UseDefaultDevice:   in.UseDefaultDevice,
+		DeviceRequirements: in.DeviceRequirements,
+		UserSelection:      existing.UserSelection,
+		ID:                 existing.ID,
+		RequireExisting:    true,
+		Title:              title,
+		Prompt:             prompt,
+		Enabled:            enabled,
+		Schedule:           sched,
+		ProjectID:          existing.ProjectID,
+		SessionID:          sessionID,
+		UnbindSession:      unbind,
+		ThreadMode:         threadMode,
+		WorkspaceStrategy:  existing.WorkspaceStrategy,
+		Engine:             existing.Engine,
+		Model:              existing.Model,
+		ReasoningEffort:    existing.ReasoningEffort,
+		ServiceTier:        existing.ServiceTier,
+		RuntimeMode:        existing.RuntimeMode,
+		CreatedBy:          existing.CreatedBy,
+		CreationSource:     existing.CreationSource,
 	})
 	if err != nil {
 		return nil, err
@@ -292,22 +302,24 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller age
 	}
 
 	created, err := s.UpsertScheduledTask(ctx, agentproto.ScheduledTaskUpsertInput{
-		CommandID:         cmdID,
-		Title:             title,
-		Prompt:            strings.TrimSpace(in.Prompt),
-		Enabled:           enabled,
-		Schedule:          *in.Schedule,
-		ProjectID:         projectID,
-		SessionID:         sessionID,
-		ThreadMode:        threadMode,
-		WorkspaceStrategy: ws,
-		Engine:            caller.EffectiveEngine(),
-		Model:             caller.UserSelection.Model,
-		ReasoningEffort:   caller.UserSelection.Effort,
-		ServiceTier:       caller.UserSelection.ServiceTier,
-		RuntimeMode:       agentproto.NormalizeRuntimeMode(caller.RuntimeMode),
-		CreatedBy:         "agent",
-		CreationSource:    "mcp",
+		UseDefaultDevice:   in.UseDefaultDevice,
+		DeviceRequirements: in.DeviceRequirements,
+		CommandID:          cmdID,
+		Title:              title,
+		Prompt:             strings.TrimSpace(in.Prompt),
+		Enabled:            enabled,
+		Schedule:           *in.Schedule,
+		ProjectID:          projectID,
+		SessionID:          sessionID,
+		ThreadMode:         threadMode,
+		WorkspaceStrategy:  ws,
+		Engine:             caller.EffectiveEngine(),
+		Model:              caller.UserSelection.Model,
+		ReasoningEffort:    caller.UserSelection.Effort,
+		ServiceTier:        caller.UserSelection.ServiceTier,
+		RuntimeMode:        agentproto.NormalizeRuntimeMode(caller.RuntimeMode),
+		CreatedBy:          "agent",
+		CreationSource:     "mcp",
 	})
 	if err != nil {
 		return nil, err

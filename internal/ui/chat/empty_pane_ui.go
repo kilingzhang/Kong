@@ -220,6 +220,16 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 			})
 
 			a.renderAgentConnectionNotice(c, p, tx, paneSID)
+			if pv != nil && !hasSession {
+				pv.DevicePlacement.SelectHost(paneSID)
+				hostLabel := ""
+				if paneSID != kit.LocalServerID {
+					hostLabel = a.gwMgr.ServerLabel(paneSID)
+				}
+				kit.RenderDevicePlacement(c, "new-session-placement-"+blk.ID, p, tx, &pv.DevicePlacement, kit.DevicePlacementOptions{
+					HostLabel: hostLabel, Cards: a.gwMgr.DeviceNodeCards, Disabled: pv.Creating.CreatingSession,
+				})
+			}
 
 			// Composer Card + Bottom Context Metadata Strip (unified with active chat)
 			if pv != nil {

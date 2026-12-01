@@ -103,6 +103,7 @@ func (d *Driver) clearAntigravityAccountMetadataLocked() string {
 	d.agy.rt.cachedModels = nil
 	d.agy.rt.slashCommands = nil
 	d.agy.rt.supportedRuntimeModes = nil
+	d.clearCachedAntigravityQuota()
 	d.svc.DeleteConfigKey(antigravityModelsCacheKey)
 	return ""
 }
@@ -177,6 +178,10 @@ func retireAntigravityTempLeftovers(tempRoot string) {
 }
 
 func (d *Driver) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, auth persistedAntigravityAuth, cwd string, skipPermissions bool) (agentproto.AntigravitySpawnSpec, func(), error) {
+	return d.prepareAntigravitySpawnSpecWithSlot(exePath, baseEnv, auth, cwd, skipPermissions, "antigravity-acp")
+}
+
+func (d *Driver) prepareAntigravitySpawnSpecWithSlot(exePath string, baseEnv []string, auth persistedAntigravityAuth, cwd string, skipPermissions bool, appDataDirName string) (agentproto.AntigravitySpawnSpec, func(), error) {
 	profileDir := d.svc.AntigravityProfileRootDir()
 	ownsProfileTmp := false
 	if profileDir == "" {
@@ -187,26 +192,30 @@ func (d *Driver) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, a
 		profileDir = tmpBase
 		ownsProfileTmp = true
 	}
-	acpDir := filepath.Join(profileDir, "antigravity-acp")
+	baseACPDir := filepath.Join(profileDir, "antigravity-acp")
+	if strings.TrimSpace(appDataDirName) == "" || runtime.GOOS == "windows" {
+		appDataDirName = "antigravity-acp"
+	}
+	acpDir := filepath.Join(profileDir, appDataDirName)
 	tempRoot := d.antigravityRuntimeTempRootDir()
 	if tempRoot == "" {
-		tempRoot = filepath.Join(acpDir, "tmp")
+		tempRoot = filepath.Join(baseACPDir, "tmp")
 	}
 
 	retireAntigravityTempLeftovers(tempRoot)
-	for _, d := range []string{profileDir, acpDir, filepath.Join(acpDir, "conversations"), tempRoot} {
-		if err := os.MkdirAll(d, 0700); err != nil {
+	for _, dir := range []string{profileDir, baseACPDir, filepath.Join(baseACPDir, "conversations"), filepath.Join(baseACPDir, "brain"), acpDir, tempRoot} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
 			if ownsProfileTmp {
 				_ = os.RemoveAll(profileDir)
 			}
 			return agentproto.AntigravitySpawnSpec{}, nil, err
 		}
 		if runtime.GOOS != "windows" {
-			_ = os.Chmod(d, 0700)
+			_ = os.Chmod(dir, 0700)
 		}
 	}
 
-	// One temp directory per process so cleanup never deletes files another running session still reads.
+	// One temp directory per process for browser shims (host TMPDIR is left untouched for spawned apps).
 	runTmpDir, err := os.MkdirTemp(tempRoot, "run-")
 	if err != nil {
 		if ownsProfileTmp {
@@ -222,29 +231,17 @@ func (d *Driver) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, a
 	}
 
 	method := agentproto.NormalizeAntigravityAuthMethod(auth.Method)
-	// Match T3 Code antigravityProfileSettings: write only `auth.type` and optional `gcp.{project,location}`.
-	type profileAuthBlock struct {
-		Type string `json:"type"`
-	}
-	type profileGCPBlock struct {
-		Project  string `json:"project,omitempty"`
-		Location string `json:"location,omitempty"`
-	}
-	type profileSettingsDoc struct {
-		Auth profileAuthBlock `json:"auth"`
-		GCP  *profileGCPBlock `json:"gcp,omitempty"`
-	}
-	settingsDoc := profileSettingsDoc{
-		Auth: profileAuthBlock{Type: method},
-	}
-	if p, loc := strings.TrimSpace(auth.GCPProject), strings.TrimSpace(auth.GCPLocation); p != "" || loc != "" {
-		settingsDoc.GCP = &profileGCPBlock{
-			Project:  p,
-			Location: loc,
+	// Merge only Kong-owned keys (`auth`, `gcp`) into settings.json so user-managed rules
+	// (such as permissions.allow/ask/deny) survive across launches.
+	writeAntigravityProfileSettings(filepath.Join(baseACPDir, "settings.json"), method, auth.GCPProject, auth.GCPLocation)
+	if acpDir != baseACPDir {
+		// Isolate jetbox_summaries_store per permission class while sharing auth files,
+		// conversations/, and brain/ with the canonical antigravity-acp directory.
+		reconcileAntigravitySkillLink(filepath.Join(baseACPDir, "conversations"), filepath.Join(acpDir, "conversations"))
+		reconcileAntigravitySkillLink(filepath.Join(baseACPDir, "brain"), filepath.Join(acpDir, "brain"))
+		for _, name := range []string{"settings.json", "acp_token.json", "antigravity-oauth-token"} {
+			linkOrCopyAntigravityAuthFile(filepath.Join(baseACPDir, name), filepath.Join(acpDir, name))
 		}
-	}
-	if settingsBytes, mErr := json.Marshal(settingsDoc); mErr == nil {
-		_ = agentsvc.WriteAtomicSecretFile(filepath.Join(acpDir, "settings.json"), append(settingsBytes, '\n'))
 	}
 
 	// Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills/plugins from ~/.gemini
@@ -273,7 +270,7 @@ func (d *Driver) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, a
 		return agentproto.AntigravitySpawnSpec{}, nil, err
 	}
 
-	env := buildIsolatedAntigravityEnv(baseEnv, profileDir, runTmpDir, "")
+	env := buildIsolatedAntigravityEnv(baseEnv, profileDir, "")
 	env = agentsvc.ReplaceOrSetEnv(env, "BROWSER", browserScript)
 	// Match T3 Code antigravityEnvironment: put GCP project/location only in settings.json;
 	// never inject GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION, or AGY_ACP_CCPA_PROJECT into env.
@@ -293,7 +290,7 @@ func (d *Driver) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, a
 		spawnDir = profileDir
 	}
 
-	args := []string{"acp", "--gemini-dir", profileDir, "--app-data-dir", "antigravity-acp"}
+	args := []string{"acp", "--gemini-dir", profileDir, "--app-data-dir", appDataDirName}
 	if skipPermissions {
 		args = append(args, "--dangerously-skip-permissions")
 	}
@@ -302,11 +299,157 @@ func (d *Driver) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, a
 		Args:            args,
 		Dir:             spawnDir,
 		ProfileDir:      profileDir,
-		ACPDir:          acpDir,
+		ACPDir:          baseACPDir,
 		TmpDir:          runTmpDir,
 		Env:             env,
 		SkipPermissions: skipPermissions,
 	}, cleanupTmp, nil
+}
+
+func antigravityHelperProfileDir(profileDir string) string {
+	clean := filepath.Clean(strings.TrimSpace(profileDir))
+	if clean == "" || clean == "." {
+		return ""
+	}
+	return clean + "-helper"
+}
+
+func linkOrCopyAntigravityAuthFile(src, dst string) {
+	info, err := os.Stat(src)
+	if err != nil || info.IsDir() {
+		return
+	}
+	_ = os.Remove(dst)
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(src, dst); err == nil {
+			return
+		}
+	}
+	copyFileAtomic600(src, dst)
+}
+
+// prepareAntigravityHelperSpawnSpec prepares an auth-only `<profile>-helper` profile with an empty
+// `config/` directory (no hooks, plugins, or external MCP servers) and an ephemeral
+// `--app-data-dir disposable/<slot>` so helper processes (model refresh, quota probes, logout)
+// never trigger user hooks/MCP OAuth or scan live sessions' restart summaries.
+func (d *Driver) prepareAntigravityHelperSpawnSpec(exePath string, baseEnv []string, auth persistedAntigravityAuth, cwd string) (agentproto.AntigravitySpawnSpec, func(), error) {
+	profileDir := d.svc.AntigravityProfileRootDir()
+	ownsProfileTmp := false
+	if profileDir == "" {
+		tmpBase, err := os.MkdirTemp("", "kong-agy-profile-*")
+		if err != nil {
+			return agentproto.AntigravitySpawnSpec{}, nil, err
+		}
+		profileDir = tmpBase
+		ownsProfileTmp = true
+	}
+	realACPDir := filepath.Join(profileDir, "antigravity-acp")
+	helperRoot := antigravityHelperProfileDir(profileDir)
+	helperConfigDir := filepath.Join(helperRoot, "config")
+	disposableBase := filepath.Join(helperRoot, "disposable")
+
+	for _, dir := range []string{profileDir, realACPDir, helperRoot, helperConfigDir, disposableBase} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			if ownsProfileTmp {
+				_ = os.RemoveAll(profileDir)
+				_ = os.RemoveAll(helperRoot)
+			}
+			return agentproto.AntigravitySpawnSpec{}, nil, err
+		}
+		if runtime.GOOS != "windows" {
+			_ = os.Chmod(dir, 0700)
+		}
+	}
+
+	method := agentproto.NormalizeAntigravityAuthMethod(auth.Method)
+	writeAntigravityProfileSettings(filepath.Join(realACPDir, "settings.json"), method, auth.GCPProject, auth.GCPLocation)
+
+	slotDir, err := os.MkdirTemp(disposableBase, "slot-")
+	if err != nil {
+		if ownsProfileTmp {
+			_ = os.RemoveAll(profileDir)
+			_ = os.RemoveAll(helperRoot)
+		}
+		return agentproto.AntigravitySpawnSpec{}, nil, err
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(slotDir, 0700)
+	}
+	if err := os.MkdirAll(filepath.Join(slotDir, "conversations"), 0700); err != nil {
+		_ = os.RemoveAll(slotDir)
+		if ownsProfileTmp {
+			_ = os.RemoveAll(profileDir)
+			_ = os.RemoveAll(helperRoot)
+		}
+		return agentproto.AntigravitySpawnSpec{}, nil, err
+	}
+	for _, name := range []string{"settings.json", "acp_token.json", "antigravity-oauth-token"} {
+		linkOrCopyAntigravityAuthFile(filepath.Join(realACPDir, name), filepath.Join(slotDir, name))
+	}
+
+	cleanup := func() {
+		_ = os.RemoveAll(slotDir)
+		if ownsProfileTmp {
+			_ = os.RemoveAll(profileDir)
+			_ = os.RemoveAll(helperRoot)
+		}
+	}
+
+	env := buildIsolatedAntigravityEnv(baseEnv, helperRoot, "")
+	switch method {
+	case agentproto.AntigravityAuthGeminiAPIKey:
+		if key := strings.TrimSpace(auth.APIKey); key != "" {
+			env = agentsvc.ReplaceOrSetEnv(env, "GEMINI_API_KEY", key)
+		}
+	case agentproto.AntigravityAuthAgentPlatform:
+		if key := strings.TrimSpace(auth.APIKey); key != "" {
+			env = agentsvc.ReplaceOrSetEnv(env, "GOOGLE_API_KEY", key)
+		}
+	}
+
+	spawnDir := strings.TrimSpace(cwd)
+	if spawnDir == "" {
+		spawnDir = helperRoot
+	}
+	appDataRel := filepath.ToSlash(filepath.Join("disposable", filepath.Base(slotDir)))
+	args := []string{"acp", "--gemini-dir", helperRoot, "--app-data-dir", appDataRel}
+	return agentproto.AntigravitySpawnSpec{
+		ExecutablePath: exePath,
+		Args:           args,
+		Dir:            spawnDir,
+		ProfileDir:     helperRoot,
+		ACPDir:         slotDir,
+		TmpDir:         slotDir,
+		Env:            env,
+	}, cleanup, nil
+}
+
+func writeAntigravityProfileSettings(settingsPath, method, gcpProject, gcpLocation string) {
+	doc := make(map[string]any)
+	if existing, err := os.ReadFile(settingsPath); err == nil && len(existing) > 0 {
+		var parsed map[string]any
+		if json.Unmarshal(existing, &parsed) == nil && parsed != nil {
+			doc = parsed
+		}
+	}
+	doc["auth"] = map[string]any{"type": method}
+	p := strings.TrimSpace(gcpProject)
+	loc := strings.TrimSpace(gcpLocation)
+	if p != "" || loc != "" {
+		gcp := make(map[string]any, 2)
+		if p != "" {
+			gcp["project"] = p
+		}
+		if loc != "" {
+			gcp["location"] = loc
+		}
+		doc["gcp"] = gcp
+	} else {
+		delete(doc, "gcp")
+	}
+	if settingsBytes, mErr := json.Marshal(doc); mErr == nil {
+		_ = agentsvc.WriteAtomicSecretFile(settingsPath, append(settingsBytes, '\n'))
+	}
 }
 
 func reconcileAntigravitySkillLink(targetDir, linkPath string) {
@@ -412,9 +555,14 @@ func (d *Driver) computeAntigravityAccountLocked() agentproto.AccountStatus {
 		tokenLabel := ""
 		hasOwnTokenFile := false
 		if acpDir != "" && !d.agy.auth.persisted.ExplicitLoggedOut {
-			// Match T3 Code strictly: read only Kong's own profile acp_token.json; never copy external tokens.
+			// Read only Kong's own profile token files; never copy external tokens.
 			tokenPath := filepath.Join(acpDir, "acp_token.json")
 			hasOwnTokenFile, tokenLabel = hasValidAntigravityTokenFile(tokenPath)
+			if !hasOwnTokenFile {
+				if st, err := os.Stat(filepath.Join(acpDir, "antigravity-oauth-token")); err == nil && !st.IsDir() && st.Size() > 0 {
+					hasOwnTokenFile = true
+				}
+			}
 		}
 		// Native Go `agy` CLI (1.5.12+) stores OAuth credentials in OS keyring instead of acp_token.json,
 		// so also honor confirmed sign-in state recorded after `authenticate` succeeded.
@@ -487,7 +635,7 @@ func (d *Driver) antigravityStatus(ctx context.Context) agentproto.AntigravitySt
 		supportedModes = append([]string(nil), d.agy.rt.supportedRuntimeModes[authCfg.Method]...)
 	}
 	errStr := d.agy.auth.lastErr
-	if errStr == "" && !installed && binState.ErrorDetail != "" {
+	if errStr == "" && (!installed || binState.Compatibility == "legacy") && binState.ErrorDetail != "" {
 		errStr = binState.ErrorDetail
 	}
 	d.agy.rt.mu.Unlock()

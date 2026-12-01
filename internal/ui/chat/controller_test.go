@@ -266,6 +266,37 @@ func TestControllerEventStreamTurnLifecycleAndBackgroundReconcile(t *testing.T) 
 	}
 }
 
+func TestControllerReplayPromotesCommandsWithoutStartEvents(t *testing.T) {
+	ctrl, _ := newTestChatController(newFakeChatHost())
+	const sessionID = "replayed"
+	ctrl.ApplyAgentReplayedEvents([]agentproto.SessionEvent{
+		{Seq: 1, SessionID: sessionID, Type: "command_output_delta", ItemID: "scoped", Delta: "part 1"},
+		{Seq: 2, SessionID: sessionID, Type: "command_output_delta", ItemID: "scoped", TurnID: "other", Delta: " part 2"},
+		{Seq: 3, SessionID: sessionID, Type: "command_output_delta", ItemID: "unscoped", Delta: "still running"},
+		{Seq: 4, SessionID: sessionID, Type: "reasoning_text_delta", ItemID: "thought", TurnID: "current", Delta: "next step"},
+	})
+	sv := ctrl.State.Sessions[sessionID]
+	scoped := sv.LookupRenderItem("other", "scoped")
+	unscoped := sv.LookupRenderItem("", "unscoped")
+	if scoped == nil || scoped.TurnID != "other" || scoped.Output != "part 1 part 2" || scoped.Background {
+		t.Fatalf("command output lost its scope, output, or foreground status: %+v", scoped)
+	}
+	if unscoped == nil || !agentchat.ItemBackgroundRunning(unscoped) {
+		t.Fatal("a model delta should promote a running command without a turn ID or start event")
+	}
+
+	ctrl.ApplyAgentReplayedEvents([]agentproto.SessionEvent{
+		{Seq: 5, SessionID: sessionID, Type: "agent_delta", ItemID: "answer", Delta: "continuing"},
+	})
+	if !agentchat.ItemBackgroundRunning(scoped) {
+		t.Fatal("a model delta without a turn ID should promote a running command from any turn")
+	}
+	if len(sv.Items) != 4 || sv.Items[0] != scoped || sv.Items[1] != unscoped ||
+		sv.Items[2].ID != "thought" || sv.Items[3].ID != "answer" {
+		t.Fatal("replay changed the order of command and model steps")
+	}
+}
+
 func TestAgentPaneFastModeAndExternalURLValidation(t *testing.T) {
 	host := newFakeChatHost()
 	ctrl, p := newTestChatController(host)

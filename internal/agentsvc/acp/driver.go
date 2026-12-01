@@ -211,24 +211,41 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		alive:                 true,
 	}
 
-	client, err := acpSDK.StartClient(ctx, acpSDK.ClientOptions{
-		Spec: spec,
-		WrapWait: func(pid int, wait func() error) func() error {
-			return agentsvc.TrackResourceProcess(cfg.ResourceEvent, spec.Backend, cfg.SessionID, pid, wait)
-		},
-		ClientName:     "kong",
-		ClientTitle:    "Kong",
-		ClientVersion:  d.clientVer,
-		Factory:        d.factory,
-		OnUpdate:       s.handleSessionUpdate,
-		OnPermission:   s.handlePermissionRequest,
-		OnElicitation:  s.handleElicitationRequest,
-		OnDisconnected: s.handleDisconnected,
-	})
+	startClient := func() (*acpSDK.Client, error) {
+		s.mu.Lock()
+		s.clientGen++
+		gen := s.clientGen
+		s.alive = true
+		s.mu.Unlock()
+		c, err := acpSDK.StartClient(ctx, acpSDK.ClientOptions{
+			Spec: spec,
+			WrapWait: func(pid int, wait func() error) func() error {
+				return agentsvc.TrackResourceProcess(cfg.ResourceEvent, spec.Backend, cfg.SessionID, pid, wait)
+			},
+			ClientName:    "kong",
+			ClientTitle:   "Kong",
+			ClientVersion: d.clientVer,
+			Factory:       d.factory,
+			OnUpdate:      s.handleSessionUpdate,
+			OnPermission:  s.handlePermissionRequest,
+			OnElicitation: s.handleElicitationRequest,
+			OnDisconnected: func(discErr error) {
+				s.handleDisconnected(gen, discErr)
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		s.client = c
+		s.alive = c.Alive()
+		s.mu.Unlock()
+		return c, nil
+	}
+	client, err := startClient()
 	if err != nil {
 		return nil, err
 	}
-	s.client = client
 
 	mcpServers := s.currentMCPServersLocked()
 
@@ -236,6 +253,17 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	defer cancel()
 
 	res, err := d.openACPThread(rpcCtx, cfg, s, client, mcpServers)
+	if err != nil && strings.TrimSpace(cfg.ResumeNativeThreadID) != "" && strings.TrimSpace(cfg.ForkFromNativeThreadID) == "" && !client.Alive() {
+		// If session/resume or session/load kills the agent process, respawn cleanly
+		// and open a fresh session rather than wedging the thread (#46058).
+		freshClient, spawnErr := startClient()
+		if spawnErr == nil {
+			client = freshClient
+			freshCfg := cfg
+			freshCfg.ResumeNativeThreadID = ""
+			res, err = d.openACPThread(rpcCtx, freshCfg, s, client, s.currentMCPServersLocked())
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -346,6 +374,17 @@ func (d *Driver) configureOpenedACPSession(ctx, rpcCtx context.Context, cfg agen
 			applyEffort = reqEffort
 		}
 		if err := s.SwitchModelInSession(ctx, applyModel, applyEffort, s.serviceTier); err != nil && !protocol.IsMethodNotFound(err) {
+			var rpcErr *protocol.RPCError
+			if client.Alive() && errors.As(err, &rpcErr) {
+				// Keep the native session usable when the agent refuses a model/option selection (#41652).
+				s.emitEvent(agentproto.SessionEvent{
+					Type:      "warning",
+					SessionID: s.sessionID,
+					ThreadID:  strings.TrimSpace(res.SessionID),
+					Text:      fmt.Sprintf("ACP (%s) kept active model %q (%v)", s.backend, serverModel, err),
+				})
+				return nil
+			}
 			_ = s.Close()
 			return err
 		}
@@ -434,8 +473,10 @@ type Session struct {
 	effortConfigID          string
 	tierConfigID            string
 	alive                   bool
+	clientGen               uint64
 	idleTimer               *time.Timer
 	activeTurnID            string
+	lastTurnID              string
 	activeTurnCancel        context.CancelFunc
 	activeTurnDone          chan struct{}
 	itemSeq                 int64

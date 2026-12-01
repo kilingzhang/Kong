@@ -1,10 +1,10 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
 	"crypto/sha256"
 	"errors"
+	chat "kong/internal/ui/chat"
 	"os"
 	"path/filepath"
 	"strings"
@@ -274,8 +274,7 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *chat.AgentThumbEntr
 		iw, ih := ui.ImageSize(thumb.Src)
 		w, h = int(iw+0.5), int(ih+0.5)
 	}
-	ctr := a.media()
-	ctr.OpenImagePreview(mediaui.ImagePreviewOpenOpts{
+	opts := mediaui.ImagePreviewOpenOpts{
 		Label:      label,
 		Src:        thumb.Src,
 		Width:      w,
@@ -283,70 +282,39 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *chat.AgentThumbEntr
 		Size:       thumb.Size,
 		GIFData:    thumb.GIFData,
 		EditTarget: editTarget,
-	})
-	if !thumb.IsPreview || !a.winLifecycle.runtimeReady || thumb.RemoteSID == "" || thumb.RemotePath == "" {
-		return
 	}
-	if !a.gwMgr().HasControlBackendFor(thumb.RemoteSID) {
-		return
+	if thumb.IsPreview {
+		sid, remotePath := thumb.RemoteSID, thumb.RemotePath
+		if gifData := thumb.GIFData; len(gifData) > 0 {
+			// The thumbnail already has the encoded original of a passthrough GIF.
+			if w > thumb.W || h > thumb.H {
+				opts.LoadFullRes = func(ctx context.Context) (ui.ImageSource, int64, []byte) {
+					if ctx.Err() != nil {
+						return nil, 0, nil
+					}
+					src, err := ui.DecodeBitmap(gifData)
+					if err != nil {
+						return nil, 0, nil
+					}
+					return src, 0, nil
+				}
+			}
+		} else if a.winLifecycle.runtimeReady && sid != "" && remotePath != "" && a.gwMgr().HasControlBackendFor(sid) {
+			cards := a.toolCards()
+			opts.LoadFullRes = func(ctx context.Context) (ui.ImageSource, int64, []byte) {
+				res, err := cards.ReadNodeImagePreviewBytes(ctx, sid, remotePath, kit.FilePreviewMaxImageSize, false)
+				if err != nil || ctx.Err() != nil || len(res.Data) == 0 || res.Truncated || res.TotalSize > kit.FilePreviewMaxImageSize {
+					return nil, 0, nil
+				}
+				src, err := decodeMarkdownImageBytes(filepath.Ext(remotePath), res.Data)
+				if err != nil {
+					return nil, 0, nil
+				}
+				return src, res.TotalSize, kit.ImagePreviewGIFData(res.Data)
+			}
+		}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	previewSrc := thumb.Src
-	ctr.ImagePreview.CancelFullRes = cancel
-	ctr.ImagePreview.UpgradingFullRes = true
-	sid, remotePath := thumb.RemoteSID, thumb.RemotePath
-	go func() {
-		res, err := a.toolCards().ReadNodeImagePreviewBytes(sid, remotePath, kit.FilePreviewMaxImageSize, false)
-		if err != nil || ctx.Err() != nil || len(res.Data) == 0 || res.Truncated {
-			mygo.RunOnMain(func() {
-				if ctr.ImagePreview.Src == previewSrc {
-					ctr.ImagePreview.UpgradingFullRes = false
-					a.invalidateAllWindows()
-				}
-			})
-			return
-		}
-		fullSrc, decErr := decodeMarkdownImageBytes(filepath.Ext(remotePath), res.Data)
-		if decErr != nil || fullSrc == nil || ctx.Err() != nil {
-			mygo.RunOnMain(func() {
-				if ctr.ImagePreview.Src == previewSrc {
-					ctr.ImagePreview.UpgradingFullRes = false
-					a.invalidateAllWindows()
-				}
-			})
-			return
-		}
-		fw, fh := ui.ImageSize(fullSrc)
-		fullGIF := kit.ImagePreviewGIFData(res.Data)
-		mygo.RunOnMain(func() {
-			if ctx.Err() != nil {
-				return
-			}
-			if thumb.RemoteSID == sid && thumb.RemotePath == remotePath {
-				thumb.Src = fullSrc
-				thumb.IsPreview = false
-				thumb.W = int(fw + 0.5)
-				thumb.H = int(fh + 0.5)
-				thumb.OrigW = thumb.W
-				thumb.OrigH = thumb.H
-				thumb.Size = res.TotalSize
-				thumb.GIFData = fullGIF
-			}
-			if ctr.ImagePreview.Open && ctr.ImagePreview.Src == previewSrc {
-				ctr.ImagePreview.Src = fullSrc
-				ctr.ImagePreview.Width = int(fw + 0.5)
-				ctr.ImagePreview.Height = int(fh + 0.5)
-				if res.TotalSize > 0 {
-					ctr.ImagePreview.Size = res.TotalSize
-				}
-				ctr.ImagePreview.UpgradingFullRes = false
-				if len(fullGIF) > 0 && ctr.ImagePreview.GIFPlayer == nil {
-					ctr.LoadImagePreviewGIF(fullGIF)
-				}
-				a.invalidateAllWindows()
-			}
-		})
-	}()
+	a.media().OpenImagePreview(opts)
 }
 
 // agentPreviewMedia opens the preview that fits an attachment.
@@ -358,14 +326,7 @@ func (a *app) agentPreviewMediaAt(location chat.UserMessageLocation, m agentprot
 	switch m.Kind {
 	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
 		if thumb := a.toolCards().LoadImageThumbForServer(location.ServerID, chat.AgentMediaItemSource(m)); thumb != nil && thumb.OK && thumb.Src != nil {
-			a.media().OpenImagePreview(mediaui.ImagePreviewOpenOpts{
-				Label:   label,
-				Src:     thumb.Src,
-				Width:   thumb.W,
-				Height:  thumb.H,
-				Size:    thumb.Size,
-				GIFData: thumb.GIFData,
-			})
+			a.openImagePreviewFromThumb(label, thumb, nil)
 			return
 		}
 	case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
@@ -390,15 +351,7 @@ func (a *app) agentPreviewComposerMedia(blockID, projectRoot string, mediaIdx in
 				ServerID: location.ServerID,
 				Media:    m,
 			}
-			a.media().OpenImagePreview(mediaui.ImagePreviewOpenOpts{
-				Label:      label,
-				Src:        thumb.Src,
-				Width:      thumb.W,
-				Height:     thumb.H,
-				Size:       thumb.Size,
-				GIFData:    thumb.GIFData,
-				EditTarget: target,
-			})
+			a.openImagePreviewFromThumb(label, thumb, target)
 			return
 		}
 	}

@@ -703,20 +703,20 @@ func isTransientVirtualInterfaceName(_ name: String) -> Bool {
     return false
 }
 
-func networkPathSignature(status: String, interfaces: [(String, String)], subnetTokens: [String] = []) -> String {
+func networkPathSignature(status: String, interfaces: [(String, String)], addressTokens: [String] = []) -> String {
     let physical = interfaces
         .filter { !isTransientVirtualInterfaceName($0.0) }
         .map { "\($0.0):\($0.1)" }
         .sorted()
         .joined(separator: ",")
-    let subnets = subnetTokens.sorted().joined(separator: ",")
-    if subnets.isEmpty {
+    let addresses = addressTokens.sorted().joined(separator: ",")
+    if addresses.isEmpty {
         return "\(status)|\(physical)"
     }
-    return "\(status)|\(physical)|\(subnets)"
+    return "\(status)|\(physical)|\(addresses)"
 }
 
-private func inspectSystemInterfaceSubnets() -> (hasTailscale: Bool, lanSubnets: [String]) {
+private func inspectSystemInterfaceAddresses() -> (hasTailscale: Bool, lanAddresses: [String]) {
     var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
     guard getifaddrs(&ifaddrPtr) == 0, let first = ifaddrPtr else {
         return (false, [])
@@ -724,7 +724,7 @@ private func inspectSystemInterfaceSubnets() -> (hasTailscale: Bool, lanSubnets:
     defer { freeifaddrs(first) }
 
     var hasTailscale = false
-    var lanSubnets = Set<String>()
+    var lanAddresses = Set<String>()
     var cur: UnsafeMutablePointer<ifaddrs>? = first
     while let entry = cur?.pointee {
         defer { cur = entry.ifa_next }
@@ -752,22 +752,25 @@ private func inspectSystemInterfaceSubnets() -> (hasTailscale: Bool, lanSubnets:
                 || (b0 == 172 && b1 >= 16 && b1 <= 31)
                 || (b0 == 192 && b1 == 168 && b2 != 64 && b2 != 65)
             if isRFC1918 {
-                lanSubnets.insert("\(name):\(b0).\(b1).\(b2)")
+                let mask = entry.ifa_netmask.map { ptr in
+                    ptr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+                } ?? 0
+                lanAddresses.insert("\(name):\(ip)/\(mask)")
             }
         }
     }
-    return (hasTailscale, Array(lanSubnets))
+    return (hasTailscale, Array(lanAddresses))
 }
 
 private func snapshotFromNWPath(_ path: NWPath) -> LocalNetSnapshot {
     let hasAny = (path.status == .satisfied)
     let hasLANInterface = path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet)
-    let (hasTS, lanSubnets) = inspectSystemInterfaceSubnets()
+    let (hasTS, lanAddresses) = inspectSystemInterfaceAddresses()
     let ifaces = path.availableInterfaces.map { ($0.name, "\($0.type)") }
-    let sig = networkPathSignature(status: "\(path.status)", interfaces: ifaces, subnetTokens: lanSubnets)
+    let sig = networkPathSignature(status: "\(path.status)", interfaces: ifaces, addressTokens: lanAddresses)
     return LocalNetSnapshot(
         hasAnyNetwork: hasAny,
-        hasLAN: hasAny && (hasLANInterface || !lanSubnets.isEmpty),
+        hasLAN: hasAny && (hasLANInterface || !lanAddresses.isEmpty),
         tailscaleReady: hasAny && hasTS,
         pathSignature: sig
     )

@@ -90,6 +90,13 @@ type claudeTaskTrackerState struct {
 	recentForkParents       map[string]*claudeSubagentRecord // forked-command-<skill> -> settled subagent card until turn end
 	foregroundTasks         map[string]bool                  // taskID -> true (reconciled on turn end)
 	activeBgTasks           map[string]string                // taskID -> description (ONLY genuinely backgrounded commands/subagents/monitors/wakeups)
+	bgTaskStartedAt         map[string]time.Time
+	bgTaskLastActivityAt    map[string]time.Time
+	bgTaskExtendedUntil     time.Time
+	bgTaskStalledSinceMs    int64
+	bgTaskStall             *agentproto.SessionStallState
+	bgWatchdogTimer         *time.Timer
+	bgWatchdogGen           uint64
 	monitorTasks            map[string]bool
 	scheduledWakeups        map[string]bool
 	stopTaskWaiters         map[string]chan struct{}

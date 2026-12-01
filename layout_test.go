@@ -1,9 +1,12 @@
 package main
 
 import (
-	"kong/internal/ui/kit"
 	"kong/internal/client/prefs"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"kong/internal/testpreview"
@@ -673,5 +676,116 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 
 	if len(win.Layers) != 1 {
 		t.Fatalf("expected closing split floating layer to dismiss entire floating window, got %d layers", len(win.Layers))
+	}
+}
+
+func TestRightPanelArtideckLauncherEntry(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	chatID := win.FocusedBlockID
+	rpID := a.wsCtrl().EnsureWorkspaceRightPanelOpen(chatID)
+	if rpID == "" {
+		t.Fatal("expected right panel to open")
+	}
+
+	tt := testpreview.NewTester(t, a.view, 1280, 740)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Artideck"); ok {
+		t.Fatal("did not expect Artideck entry before plugin is enabled")
+	}
+
+	// Enable Artideck plugin with its standard home sidebar action.
+	ext := kongrpc.ExtensionStatusInfo{
+		Record: kongrpc.ExtensionRecord{ID: "artideck", Enabled: true},
+		Manifest: &kongrpc.ExtensionManifest{
+			ID: "artideck",
+			UI: &kongrpc.ExtensionUISpec{
+				SidebarActions: []kongrpc.ExtensionSidebarAction{
+					{ID: "home", Label: "Artideck", Icon: "artideck", RouteKind: "hub"},
+				},
+			},
+		},
+	}
+	a.subsystems.extUI.ApplySnapshot([]kongrpc.ExtensionStatusInfo{ext}, nil)
+	tt.Frame()
+	if renderDir := os.Getenv("KONG_RENDER_DIR"); renderDir != "" {
+		savePhoneSnapshotPNG(t, renderDir, "rp-artideck-launcher", tt.Tester)
+	}
+
+	// Find the Artideck button inside the right panel (right half of the 1280px window).
+	var launchBtn ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == "Artideck" && info.Bounds.X > 400 {
+			launchBtn = info
+			break
+		}
+	}
+	if launchBtn.Name == "" {
+		t.Fatalf("expected Artideck button in right-panel launcher")
+	}
+	if !tt.HasText("A") {
+		t.Fatalf("expected shortcut badge 'A' in right-panel launcher")
+	}
+
+	// Click Artideck in the right-panel launcher: opens an Artideck tab inside the right panel.
+	tt.ClickAt(launchBtn.Bounds.X+launchBtn.Bounds.W/2, launchBtn.Bounds.Y+launchBtn.Bounds.H/2)
+	tt.Frame()
+	if renderDir := os.Getenv("KONG_RENDER_DIR"); renderDir != "" {
+		savePhoneSnapshotPNG(t, renderDir, "rp-artideck-tab", tt.Tester)
+	}
+
+	rp := a.wsCtrl().RightPanels[rpID]
+	if rp == nil || len(rp.Surfaces) != 1 {
+		t.Fatalf("expected 1 right-panel surface after clicking Artideck, got %+v", rp)
+	}
+	surf := rp.Surfaces[0]
+	if surf.Kind != rpKindBrowser || surf.Title != "Artideck" || surf.RelPath != "ext:artideck" {
+		t.Fatalf("unexpected Artideck right-panel surface: kind=%q title=%q rel=%q", surf.Kind, surf.Title, surf.RelPath)
+	}
+	tx := a.msg()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RpBrowserReload()); !ok {
+		t.Fatalf("expected top-bar Reload button for Artideck right-panel tab")
+	}
+
+	// Opening Artideck again via the right-panel helper activates the existing tab without duplicating it.
+	secondID := a.wsCtrl().OpenRightPanelExtensionAction(chatID, "artideck", "home")
+	if secondID != surf.ID || len(rp.Surfaces) != 1 {
+		t.Fatalf("expected existing Artideck tab %q to be reused, got %q len=%d", surf.ID, secondID, len(rp.Surfaces))
+	}
+
+	// Closing and reopening restores the Artideck tab cleanly.
+	a.wsCtrl().CloseRightPanelSurface(rpID, rp, surf.ID)
+	tt.Frame()
+	if !a.wsCtrl().ReopenLastClosedRightPanelTab(chatID) {
+		t.Fatal("expected ReopenLastClosedRightPanelTab to reopen Artideck")
+	}
+	tt.Frame()
+	reopenedRPBlock := a.wsCtrl().FindOwnedRightPanelBlock(win, wl.Blocks[chatID])
+	if reopenedRPBlock == nil {
+		t.Fatal("expected right panel block after reopening closed Artideck tab")
+	}
+	reopenedRP := a.wsCtrl().RightPanels[reopenedRPBlock.ID]
+	if reopenedRP == nil || len(reopenedRP.Surfaces) != 1 || reopenedRP.Surfaces[0].Title != "Artideck" {
+		t.Fatalf("expected reopened Artideck tab, got %+v", reopenedRP)
+	}
+
+	// Disabling Artideck closes the right-panel tab and hides the launcher entry.
+	ext.Record.Enabled = false
+	a.subsystems.extUI.ApplySnapshot([]kongrpc.ExtensionStatusInfo{ext}, nil)
+	tt.Frame()
+	if len(reopenedRP.Surfaces) != 0 {
+		t.Fatalf("expected disabling Artideck to close its right-panel tab, got %d surfaces", len(reopenedRP.Surfaces))
+	}
+	a.wsCtrl().EnsureWorkspaceRightPanelOpen(chatID)
+	tt.Frame()
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == "Artideck" && info.Bounds.X > 400 {
+			t.Fatal("expected Artideck entry to disappear from right-panel launcher after disable")
+		}
 	}
 }

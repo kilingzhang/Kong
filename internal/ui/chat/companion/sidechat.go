@@ -216,11 +216,7 @@ func (ctrl *Controller) RequestDeleteSideChat(sess agentproto.Session) {
 	tx := ctrl.host.Msg()
 	title := strings.TrimSpace(sess.Title)
 	if title == "" {
-		if sess.IsRetainedSideChat() {
-			title = tx.AgentSideChatBranch()
-		} else {
-			title = tx.AgentSideChatFleeting()
-		}
+		title = tx.AgentSideChatFleeting()
 	}
 	st := ctrl.host.SideChatDeleteConfirm()
 	*st = SideChatDeleteConfirm{
@@ -505,7 +501,7 @@ func (ctrl *Controller) PruneSideChatTabs(blockID string) bool {
 	index := slices.Index(blk.SideChatTabs, blk.SessionID)
 	kept := slices.DeleteFunc(slices.Clone(blk.SideChatTabs), func(id string) bool {
 		sess, found := ctrl.host.FindSession(id)
-		return !found || sess.ArchivedAt != nil
+		return !found || sess.ArchivedAt != nil || !sess.IsHiddenChild()
 	})
 	if len(kept) == len(blk.SideChatTabs) {
 		return false
@@ -552,9 +548,13 @@ func (ctrl *Controller) DiscardUnusedSideChat(sessionID string) {
 	})
 }
 
-// PromoteSideChat promotes a fleeting sidechat to a persistent branch session in place.
+// PromoteSideChat detaches a sidechat into a standalone top-level session in place and opens it in the main pane.
 func (ctrl *Controller) PromoteSideChat(sessionID string) {
 	if ctrl == nil || sessionID == "" {
+		return
+	}
+	opKey, ok := ctrl.host.BeginPendingAction("sidechat_promote", sessionID, 12*time.Second)
+	if !ok {
 		return
 	}
 	sid, _ := ctrl.host.SplitServerEntityID(sessionID)
@@ -568,6 +568,7 @@ func (ctrl *Controller) PromoteSideChat(sessionID string) {
 		}
 		err := ctrl.host.CallAgentRPC(ctx, sid, "agent.sidechat.promote", map[string]any{"session_id": sessionID}, &out)
 		ctrl.host.RunMain(func() {
+			ctrl.host.FinishPendingOp(opKey)
 			if ctrl.host.ServerGenFor(sid) != gen {
 				return
 			}
@@ -575,9 +576,13 @@ func (ctrl *Controller) PromoteSideChat(sessionID string) {
 				ctrl.host.QueueErrorToast(err)
 				return
 			}
-			ctrl.host.RecordMutationAgentIndex(sid, out.Index)
-			ctrl.host.InvalidateAllWindows()
-			_ = out.Session
+			promotedID := out.Session.ID
+			if promotedID == "" {
+				promotedID = sessionID
+			}
+			rehydrate := out.Session.SideChat != nil && out.Session.SideChat.ForkedFromParent
+			ctrl.host.ApplySideChatPromote(sid, promotedID, out.Index, rehydrate)
+			ctrl.host.QueueToast("success", ctrl.host.Msg().AgentSideChatPromoteDone(), "")
 		})
 	})
 }
@@ -585,6 +590,10 @@ func (ctrl *Controller) PromoteSideChat(sessionID string) {
 // MergeBackSideChat stages the sidechat delta onto its parent session's next turn.
 func (ctrl *Controller) MergeBackSideChat(sessionID string) {
 	if ctrl == nil || sessionID == "" {
+		return
+	}
+	opKey, ok := ctrl.host.BeginPendingAction("sidechat_merge_back", sessionID, 30*time.Second)
+	if !ok {
 		return
 	}
 	sid, _ := ctrl.host.SplitServerEntityID(sessionID)
@@ -598,6 +607,7 @@ func (ctrl *Controller) MergeBackSideChat(sessionID string) {
 		}
 		err := ctrl.host.CallAgentRPC(ctx, sid, "agent.sidechat.merge_back", map[string]any{"session_id": sessionID}, &out)
 		ctrl.host.RunMain(func() {
+			ctrl.host.FinishPendingOp(opKey)
 			if ctrl.host.ServerGenFor(sid) != gen {
 				return
 			}
