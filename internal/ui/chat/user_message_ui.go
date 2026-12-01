@@ -521,27 +521,22 @@ func ScheduledTaskMCPToolLabel(tx locales.Messages, rawToolName string, running 
 		}
 	}
 	switch name {
-	case "schedule_task":
+	case "schedule_save":
 		if running {
 			return tx.SchedTaskMcpScheduleRunning(), true
 		}
 		return tx.SchedTaskMcpScheduleDone(), true
-	case "update_scheduled_task":
-		if running {
-			return tx.SchedTaskMcpUpdateRunning(), true
-		}
-		return tx.SchedTaskMcpUpdateDone(), true
-	case "list_scheduled_tasks":
+	case "schedule_list":
 		if running {
 			return tx.SchedTaskMcpListRunning(), true
 		}
 		return tx.SchedTaskMcpListDone(), true
-	case "delete_scheduled_task":
+	case "schedule_delete":
 		if running {
 			return tx.SchedTaskMcpDeleteRunning(), true
 		}
 		return tx.SchedTaskMcpDeleteDone(), true
-	case "run_scheduled_task_now":
+	case "schedule_run":
 		if running {
 			return tx.SchedTaskMcpRunRunning(), true
 		}

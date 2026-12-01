@@ -752,14 +752,17 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 		t.Fatalf("expected 0 hook calls in default single-model mode, got before=%d approval=%d step=%d settled=%d",
 			spy.beforeCount.Load(), spy.approvalCount.Load(), spy.stepCount.Load(), spy.settledCount.Load())
 	}
-	if ep := srv.Scheduling().Gateway.EndpointURL(); ep != "" {
-		t.Fatalf("expected lazy ctrlmcp HTTP listener NOT started in default mode, got %q", ep)
+	visible := toolNames(srv.Scheduling().Gateway.VisibleTools(&sess))
+	for _, name := range visible {
+		if name == "goal_complete" || name == "plan_exit" || name == "plan_enter" || strings.HasPrefix(name, "swarm_") {
+			t.Fatalf("unexpected scheduler-mode tool %q in default single-model session: %v", name, visible)
+		}
 	}
-	if tools := srv.Scheduling().Gateway.VisibleTools(&sess); len(tools) != 0 {
-		t.Fatalf("expected 0 visible control tools in default mode, got %v", toolNames(tools))
+	if len(visible) == 0 {
+		t.Fatalf("expected root session to expose baseline capability tools in default mode")
 	}
-	if opens := codexDrv.OpenConfigs(); len(opens) != 1 || opens[0].MCPEndpointURL != "" || opens[0].MCPBearerToken != "" {
-		t.Fatalf("expected zero MCP credentials attached in default mode, got %+v", opens)
+	if opens := codexDrv.OpenConfigs(); len(opens) != 1 || opens[0].MCPBearerToken == "" {
+		t.Fatalf("expected lazy MCP credentials attached for baseline capability tools, got %+v", opens)
 	}
 
 	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
@@ -851,7 +854,7 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 			}
 
 			_, _ = postControlMCP(t, mcpURL, mcpTok, "tools/call", map[string]any{
-				"name":      ctrlmcp.ToolSwarmPostMessage,
+				"name":      ctrlmcp.ToolSwarmPost,
 				"arguments": map[string]any{"text": "@coordinator [done] Verified edits and tests pass."},
 			})
 			verifierPostedOnce.Do(func() { close(verifierPosted) })
@@ -945,7 +948,7 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 		}
 		mcpURL, mcpTok := ps.MCPCredentials()
 		_, _ = postControlMCP(t, mcpURL, mcpTok, "tools/call", map[string]any{
-			"name":      ctrlmcp.ToolSwarmPostMessage,
+			"name":      ctrlmcp.ToolSwarmPost,
 			"arguments": map[string]any{"text": "@coordinator [done] Feature implemented cleanly."},
 		})
 		ps.CompleteTurn(turnID, "completed", "edit-1 done", "")
@@ -1134,7 +1137,7 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 		{"worker killing peer it did not spawn", ctrlmcp.ToolSwarmManage, map[string]any{"action": "kill", "name": "verifier-1"}},
 		{"worker setting swarm title", ctrlmcp.ToolSwarmManage, map[string]any{"action": "title", "title": "hijacked"}},
 		{"worker ending swarm", ctrlmcp.ToolSwarmManage, map[string]any{"action": "end"}},
-		{"worker posting to another swarm", ctrlmcp.ToolSwarmPostMessage, map[string]any{"swarm_id": "other-swarm", "text": "spoof"}},
+		{"worker posting to another swarm", ctrlmcp.ToolSwarmPost, map[string]any{"swarm_id": "other-swarm", "text": "spoof"}},
 	}
 	for _, tc := range unauthorizedCalls {
 		_, body := postControlMCP(t, editMCPURL, editMCPTok, "tools/call", map[string]any{

@@ -572,7 +572,7 @@ func BuildAgentTimelineGroups(items []*AgentRenderItem) []AgentTimelineGroup {
 				Running:    false,
 				DurationMs: it.DurationMs,
 			})
-		case agentproto.TurnItemKindExtensionArtifact, agentproto.TurnItemKindExtensionEvent:
+		case agentproto.TurnItemKindExtensionArtifact, agentproto.TurnItemKindExtensionEvent, agentproto.TurnItemKindSessionProposal:
 			flushSpan()
 			flushSubagents()
 			groups = append(groups, AgentTimelineGroup{

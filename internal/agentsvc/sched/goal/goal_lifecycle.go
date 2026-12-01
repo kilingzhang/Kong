@@ -264,7 +264,7 @@ func (m *Module) HandleGoalComplete(ctx context.Context, callerSessionID string,
 			return
 		}
 		if isOrchestratorExecuting(s) {
-			deniedErr = fmt.Errorf("%w: goal_complete cannot be called during orchestrator execute phase; hand back to planner via orc_enter_plan_mode", ErrCapabilityDenied)
+			deniedErr = fmt.Errorf("%w: goal_complete cannot be called during orchestrator execute phase; hand back to planner via plan_enter", ErrCapabilityDenied)
 			return
 		}
 		s.Schedulers.Goal.Status = StatusCompleted
@@ -489,7 +489,7 @@ func (m *Module) routeToOrchestratorReview(s *agentproto.Session, outcome agents
 	}
 	handoff := agentsvc.BuildHandoffBundle(
 		"exec_to_review",
-		fmt.Sprintf("Review current diffs and verification results against the active goal (%s). Call goal_complete if verified, or start the next plan wave via orc_exit_plan_mode.", s.Schedulers.Goal.Objective),
+		fmt.Sprintf("Review current diffs and verification results against the active goal (%s). Call goal_complete if verified, or start the next plan wave via plan_exit.", s.Schedulers.Goal.Objective),
 		unifiedDiff,
 		recentCmds,
 		touchedFiles,
@@ -584,7 +584,7 @@ func formatGoalContract(s *agentproto.Session, g *agentproto.GoalState, now time
 		fmt.Fprintf(&b, "turn: %d\n", g.UsedTurns)
 	}
 	if isOrchestratorExecuting(s) {
-		b.WriteString("completion: Hand verified work back to planner via orc_enter_plan_mode; only planner may call goal_complete.\n")
+		b.WriteString("completion: Hand verified work back to planner via plan_enter; only planner may call goal_complete.\n")
 	} else {
 		b.WriteString("completion: Call goal_complete({summary, evidence}) only once the objective is fully satisfied and verified with concrete evidence.\n")
 	}
@@ -661,13 +661,13 @@ func buildGoalTransientRetryPrompt(g *agentproto.GoalState, reason string, now t
 func buildGoalPlanReviewPrompt(g *agentproto.GoalState, now time.Time) string {
 	if goalHasBudgetLimit(g) {
 		return fmt.Sprintf(
-			"Goal review required (%s). Remaining budget: %s. Audit the latest diffs and verification outputs. If every requirement is verified, call goal_complete({summary, evidence}); otherwise refine the plan and call orc_exit_plan_mode({plan}) for the next execution wave.",
+			"Goal review required (%s). Remaining budget: %s. Audit the latest diffs and verification outputs. If every requirement is verified, call goal_complete({summary, evidence}); otherwise refine the plan and call plan_exit({plan}) for the next execution wave.",
 			g.Objective,
 			formatRemainingBudget(g, now),
 		)
 	}
 	return fmt.Sprintf(
-		"Goal review required (%s). Audit the latest diffs and verification outputs. If every requirement is verified, call goal_complete({summary, evidence}); otherwise refine the plan and call orc_exit_plan_mode({plan}) for the next execution wave.",
+		"Goal review required (%s). Audit the latest diffs and verification outputs. If every requirement is verified, call goal_complete({summary, evidence}); otherwise refine the plan and call plan_exit({plan}) for the next execution wave.",
 		g.Objective,
 	)
 }

@@ -24,8 +24,8 @@ const (
 	PhasePlanReview = "plan_review"
 
 	// Symmetrical Orchestrator phase transition control tools.
-	ToolExitPlanMode  = "orc_exit_plan_mode"
-	ToolEnterPlanMode = "orc_enter_plan_mode"
+	ToolExitPlanMode  = "plan_exit"
+	ToolEnterPlanMode = "plan_enter"
 
 	// PlanReviewDueMarker marks soft-gated ordered handback instructions.
 	PlanReviewDueMarker = "[plan review due]"
@@ -104,13 +104,13 @@ func WithClock(now func() time.Time) Option {
 	}
 }
 
-// ExitPlanModeArgs is the JSON argument payload for orc_exit_plan_mode({plan, handoff?}).
+// ExitPlanModeArgs is the JSON argument payload for plan_exit({plan, handoff?}).
 type ExitPlanModeArgs struct {
 	Plan    string `json:"plan"`
 	Handoff string `json:"handoff,omitempty"`
 }
 
-// EnterPlanModeArgs is the JSON argument payload for orc_enter_plan_mode({reason, handoff?}).
+// EnterPlanModeArgs is the JSON argument payload for plan_enter({reason, handoff?}).
 type EnterPlanModeArgs struct {
 	Reason  string `json:"reason"`
 	Handoff string `json:"handoff,omitempty"`
@@ -254,7 +254,7 @@ func (m *Module) SoftGateNotice(sessionID string) (active bool, notice string) {
 	return true, st.softGateNotice
 }
 
-// ExitPlanModeDescriptor returns the MCP/Codex descriptor for orc_exit_plan_mode({plan, handoff?}).
+// ExitPlanModeDescriptor returns the MCP/Codex descriptor for plan_exit({plan, handoff?}).
 func ExitPlanModeDescriptor() agentproto.ToolDescriptor {
 	return agentproto.ToolDescriptor{
 		Name:        ToolExitPlanMode,
@@ -263,7 +263,7 @@ func ExitPlanModeDescriptor() agentproto.ToolDescriptor {
 	}
 }
 
-// EnterPlanModeDescriptor returns the MCP/Codex descriptor for orc_enter_plan_mode({reason, handoff?}).
+// EnterPlanModeDescriptor returns the MCP/Codex descriptor for plan_enter({reason, handoff?}).
 func EnterPlanModeDescriptor() agentproto.ToolDescriptor {
 	return agentproto.ToolDescriptor{
 		Name:        ToolEnterPlanMode,
@@ -280,7 +280,7 @@ func ToolDescriptors() []agentproto.ToolDescriptor {
 	}
 }
 
-// ExposeExitPlanMode reports whether orc_exit_plan_mode should be exposed to the model on sess.
+// ExposeExitPlanMode reports whether plan_exit should be exposed to the model on sess.
 func ExposeExitPlanMode(sess *agentproto.Session) bool {
 	if !isOrchestratorActive(sess) {
 		return false
@@ -289,7 +289,7 @@ func ExposeExitPlanMode(sess *agentproto.Session) bool {
 	return phase == PhasePlan || phase == PhasePlanReview
 }
 
-// ExposeEnterPlanMode reports whether orc_enter_plan_mode should be exposed to the model on sess.
+// ExposeEnterPlanMode reports whether plan_enter should be exposed to the model on sess.
 func ExposeEnterPlanMode(sess *agentproto.Session) bool {
 	if !isOrchestratorActive(sess) {
 		return false
@@ -434,7 +434,7 @@ func (m *Module) Disable(s *agentproto.Session) error {
 }
 
 // ForceReview requests an ordered planner review without hard-killing running subprocesses.
-// During execute, it engages the [plan review due] soft gate (GateToolsUntil(["orc_enter_plan_mode"])).
+// During execute, it engages the [plan review due] soft gate (GateToolsUntil(["plan_enter"])).
 func (m *Module) ForceReview(s *agentproto.Session) error {
 	if s == nil {
 		return errors.New("session is nil")
@@ -472,7 +472,7 @@ func (m *Module) ForceReview(s *agentproto.Session) error {
 }
 
 // NotifyUserInterjection handles a mid-run user follow-up message during execution by engaging
-// the [plan review due] soft gate (GateToolsUntil(["orc_enter_plan_mode"])) instead of hard-killing subprocesses.
+// the [plan review due] soft gate (GateToolsUntil(["plan_enter"])) instead of hard-killing subprocesses.
 func (m *Module) NotifyUserInterjection(sessionID, text string) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {

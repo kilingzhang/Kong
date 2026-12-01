@@ -748,11 +748,30 @@ func TestScheduledTaskMCPHandlersAndPrivilegeGuard(t *testing.T) {
 		t.Fatalf("expected permission denied for read-only delete of full-access task, got %v", err)
 	}
 
-	// 4. Full-access caller can pause and delete its own task.
+	// 4. Full-access caller can pause and delete its own task (delete requires confirmation).
 	if _, err := svc.HandleScheduleTaskMCP(context.Background(), fullSess.ID, []byte(`{"scheduled_task_id":"`+createdID+`","enabled":false}`)); err != nil {
 		t.Fatalf("pause via MCP: %v", err)
 	}
-	if _, err := svc.HandleDeleteScheduledTaskMCP(context.Background(), fullSess.ID, []byte(`{"scheduled_task_id":"`+createdID+`"}`)); err != nil {
+	delDone := make(chan error, 1)
+	go func() {
+		_, delErr := svc.HandleDeleteScheduledTaskMCP(context.Background(), fullSess.ID, []byte(`{"scheduled_task_id":"`+createdID+`"}`))
+		delDone <- delErr
+	}()
+	var delReqID string
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		if reqs := svc.PendingRequests(fullSess.ID); len(reqs) > 0 {
+			delReqID = reqs[0].ID
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if delReqID == "" {
+		t.Fatal("expected confirmation PendingRequest for schedule_delete")
+	}
+	if err := svc.RespondRequest(context.Background(), fullSess.ID, delReqID, agentproto.RequestDecision{Action: "accept"}); err != nil {
+		t.Fatalf("approve schedule_delete: %v", err)
+	}
+	if err := <-delDone; err != nil {
 		t.Fatalf("delete via MCP: %v", err)
 	}
 	if len(svc.ListScheduledTasks().Tasks) != 0 {
@@ -887,7 +906,7 @@ func TestScheduledTaskUpdateMCPNoResurrectAttributionAndFreshSteerGuard(t *testi
 		t.Fatalf("CreateSession: %v", err)
 	}
 
-	// 1. Create a task, update via HandleUpdateScheduledTaskMCP, then delete & verify update never resurrects.
+	// 1. Create a task, update via HandleScheduleTaskMCP, then delete & verify update never resurrects.
 	task, err := svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
 		Title:             "CI Sweep",
 		Prompt:            "Check build",
@@ -899,17 +918,17 @@ func TestScheduledTaskUpdateMCPNoResurrectAttributionAndFreshSteerGuard(t *testi
 	if err != nil {
 		t.Fatalf("UpsertScheduledTask: %v", err)
 	}
-	if _, err := svc.HandleUpdateScheduledTaskMCP(context.Background(), sess.ID, []byte(`{"scheduled_task_id":"`+task.ID+`","title":"CI Sweep v2"}`)); err != nil {
-		t.Fatalf("HandleUpdateScheduledTaskMCP: %v", err)
+	if _, err := svc.HandleScheduleTaskMCP(context.Background(), sess.ID, []byte(`{"scheduled_task_id":"`+task.ID+`","title":"CI Sweep v2"}`)); err != nil {
+		t.Fatalf("HandleScheduleTaskMCP: %v", err)
 	}
 	if err := svc.DeleteScheduledTask(task.ID); err != nil {
 		t.Fatalf("DeleteScheduledTask: %v", err)
 	}
-	if _, err := svc.HandleUpdateScheduledTaskMCP(context.Background(), sess.ID, []byte(`{"scheduled_task_id":"`+task.ID+`","enabled":false}`)); !errors.Is(err, ErrScheduledTaskNotFound) {
+	if _, err := svc.HandleScheduleTaskMCP(context.Background(), sess.ID, []byte(`{"scheduled_task_id":"`+task.ID+`","enabled":false}`)); !errors.Is(err, ErrScheduledTaskNotFound) {
 		t.Fatalf("expected ErrScheduledTaskNotFound for deleted task, got %v", err)
 	}
 	if len(svc.ListScheduledTasks().Tasks) != 0 {
-		t.Fatal("deleted task must not be resurrected by update_scheduled_task")
+		t.Fatal("deleted task must not be resurrected by schedule_save")
 	}
 
 	// 2. Pausing a webhook task cancels pending coalesced deliveries and releases replay key.

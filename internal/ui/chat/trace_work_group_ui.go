@@ -320,6 +320,28 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 					Palette: p, CardBorder: tones.CardBorder, Secondary: tones.Secondary,
 					Tx: tx, BlockID: blockID, ItemKey: agentchat.ItemKey(g.Items[0]), Event: g.Items[0].ExtensionEvent,
 				})
+			case agentproto.TurnItemKindSessionProposal:
+				sessID := ""
+				if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
+					sessID = blk.SessionID
+				}
+				ownerSID, _ := kit.SplitServerEntityID(sessID)
+				RenderSessionProposalCard(c, SessionProposalCardOpts{
+					Palette:  p,
+					Tones:    kit.AgentTones(tones),
+					Tx:       tx,
+					ItemKey:  agentchat.ItemKey(g.Items[0]),
+					Proposal: g.Items[0].SessionProposal,
+					OnStart: func(proposalID string) {
+						a.AgentStartSessionProposal(sessID, proposalID, blockID)
+					},
+					OnDismiss: func(proposalID string) {
+						a.AgentDismissSessionProposal(sessID, proposalID)
+					},
+					OnOpenSession: func(sessionID string) {
+						a.BindWorkspaceSession(kit.QualifyServerEntityID(ownerSID, sessionID), blockID)
+					},
+				})
 			default:
 				a.Host.ToolCards().RenderSchedulerEventCard(c, toolcards.SchedulerEventCardArgs{
 					T: t, P: p, Tones: tones, Tx: tx,

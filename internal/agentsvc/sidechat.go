@@ -22,7 +22,7 @@ func sideChatDigestHeader() string {
 }
 
 func sideChatFooter(parentSessionID string) string {
-	return fmt.Sprintf("The parent session is %s. Use the main thread's history above as context, or call kong_thread_read({threadId:%q,view:\"activity\"}) to inspect the main thread's live state or omitted items.", parentSessionID, parentSessionID)
+	return fmt.Sprintf("The parent session is %s. Use the main thread's history above as context, or call session_read({session_id:%q,view:\"activity\"}) to inspect the main thread's live state or omitted items.", parentSessionID, parentSessionID)
 }
 
 // CreateSideChat opens a hidden side chat beside opts.ParentSessionID.

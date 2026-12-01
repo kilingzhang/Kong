@@ -331,7 +331,7 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 			}, nil
 		}
 		if _, isCtrl := BuiltInControlToolBaseName(req.ToolName); isCtrl {
-			// Kong's own control MCP tools (goal_complete, orc_*, swarm_*, kong_thread_read)
+			// Kong's own control MCP tools (goal_complete, orc_*, swarm_*, session_read)
 			// are already gated by ctrlmcp lock-held capability policy and HookChain; never
 			// block autonomous runs with a user permission modal in workspace-write/default mode.
 			return agentproto.RequestDecision{Action: "accept"}, nil

@@ -52,6 +52,7 @@ type TurnItem struct {
 	Citations           *MemoryCitationMeta         `json:"citations,omitempty"`
 	Subagents           []SubagentStateMeta         `json:"subagents,omitempty"`
 	SchedulerEvent      *SchedulerEventMeta         `json:"scheduler_event,omitempty"`
+	SessionProposal     *SessionProposalMeta        `json:"session_proposal,omitempty"`
 	ArtifactCard        *ArtifactCardMeta           `json:"artifact_card,omitempty"`
 	ExtensionEvent      *ExtensionEventMeta         `json:"extension_event,omitempty"`
 	AnsweredInput       *AnsweredInputRecord        `json:"answered_input,omitempty"`

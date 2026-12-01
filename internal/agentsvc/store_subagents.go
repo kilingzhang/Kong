@@ -780,7 +780,7 @@ func (s *Store) SetSubagentWakeTurnID(childSessionID, wakeTurnID string) (agentp
 	})
 }
 
-// SetOpeningThreadReadTool records or clears the transient in-memory kong_thread_read override
+// SetOpeningThreadReadTool records or clears the transient in-memory session_read override
 // while a native provider thread is being opened or resumed (zero disk I/O).
 func (s *Store) SetOpeningThreadReadTool(sessionID string, attached *bool) {
 	sid := strings.TrimSpace(sessionID)

@@ -544,7 +544,7 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
 	}
 
-	// Merge freshest cursor values from host store in case swarm_read_board ran during the turn.
+	// Merge freshest cursor values from host store in case swarm_board ran during the turn.
 	lastReadSeq := binding.LastReadSeq
 	lastBlockedSeq := binding.LastParkBlockedSeq
 	if m.host != nil {

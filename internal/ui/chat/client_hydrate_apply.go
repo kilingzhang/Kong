@@ -634,6 +634,7 @@ func AgentRenderItemFromHydrate(t agentproto.HydrateTurn, it agentproto.TurnItem
 		ApprovalOutcome:    it.ApprovalOutcome,
 		HandlerAttribution: it.HandlerAttribution,
 		SchedulerEvent:     agentchat.CloneSchedulerEventMeta(it.SchedulerEvent),
+		SessionProposal:    it.SessionProposal.Clone(),
 		ArtifactCard:       it.ArtifactCard.Clone(),
 		ExtensionEvent:     it.ExtensionEvent.Clone(),
 		AnsweredInput:      agentchat.CloneAnsweredInputRecord(it.AnsweredInput),
@@ -660,7 +661,7 @@ func (sv *SessionView) mergeSupplementalHistory(entries []agentproto.Supplementa
 	var added []*AgentRenderItem
 	for _, entry := range entries {
 		it := entry.Item
-		if it.ID == "" || (it.ArtifactCard == nil && it.ExtensionEvent == nil) {
+		if it.ID == "" || (it.ArtifactCard == nil && it.ExtensionEvent == nil && it.SessionProposal == nil) {
 			continue
 		}
 		if existing := sv.LookupRenderItem("", it.ID); existing != nil {
@@ -669,11 +670,14 @@ func (sv *SessionView) mergeSupplementalHistory(entries []agentproto.Supplementa
 				continue
 			}
 			if existing.Text == it.Text && existing.Status == it.Status &&
-				reflect.DeepEqual(existing.ArtifactCard, it.ArtifactCard) && reflect.DeepEqual(existing.ExtensionEvent, it.ExtensionEvent) {
+				reflect.DeepEqual(existing.ArtifactCard, it.ArtifactCard) &&
+				reflect.DeepEqual(existing.ExtensionEvent, it.ExtensionEvent) &&
+				reflect.DeepEqual(existing.SessionProposal, it.SessionProposal) {
 				continue
 			}
 			existing.Text, existing.Status = it.Text, it.Status
 			existing.ArtifactCard, existing.ExtensionEvent = it.ArtifactCard.Clone(), it.ExtensionEvent.Clone()
+			existing.SessionProposal = it.SessionProposal.Clone()
 			changed = true
 			continue
 		}

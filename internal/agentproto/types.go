@@ -873,7 +873,7 @@ func (s Session) IsSwarmChild() bool {
 }
 
 // SessionAlwaysNeedsThreadReadTool reports whether the session's lineage or portable side-chat
-// context requires `kong_thread_read` from Turn 1 across every native thread.
+// context requires `session_read` from Turn 1 across every native thread.
 func (s Session) SessionAlwaysNeedsThreadReadTool() bool {
 	if s.IsSideChat() {
 		return true
@@ -888,7 +888,7 @@ func (s Session) SessionAlwaysNeedsThreadReadTool() bool {
 }
 
 // NeedsThreadReadTool reports whether the active/opening native thread should expose the lazy
-// `kong_thread_read` MCP tool. Tool exposure is pinned per native thread at thread creation time
+// `session_read` MCP tool. Tool exposure is pinned per native thread at thread creation time
 // (via ProviderThreadBinding.ThreadReadToolAttached) so resuming an existing thread never mutates
 // its MCP tool catalog or invalidates its prompt KV cache.
 func (s Session) NeedsThreadReadTool() bool {

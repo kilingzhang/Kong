@@ -27,6 +27,24 @@ func toolNames(tools []agentproto.ToolDescriptor) []string {
 	return out
 }
 
+func rootSessionTools() []string {
+	return []string{
+		ToolSessionList,
+		ToolSessionRead,
+		ToolSessionSearch,
+		ToolSessionTargets,
+		ToolSessionStart,
+		ToolSessionSend,
+		ToolSessionHandoff,
+		ToolSessionUpdate,
+		ToolSessionDelete,
+	}
+}
+
+func withRootSessionTools(prefix ...string) []string {
+	return append(prefix, rootSessionTools()...)
+}
+
 func TestDynamicExposeToModelMatrix(t *testing.T) {
 	gw, err := NewGateway(Options{DisableHTTP: true})
 	if err != nil {
@@ -34,17 +52,27 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 	}
 	defer func() { _ = gw.Close() }()
 
-	// 1. Default single-model (all 3 Scheduler pointers nil): 0 tools, AttachSession returns empty (no attachment).
+	// 1. Default single-model root session exposes baseline session_* tools only (0 mode-specific scheduler tools).
 	defaultSess := &agentproto.Session{ID: "sess-default"}
-	if got := toolNames(gw.VisibleTools(defaultSess)); len(got) != 0 {
-		t.Fatalf("default session expected 0 tools, got %v", got)
+	if got := toolNames(gw.VisibleTools(defaultSess)); !slices.Equal(got, rootSessionTools()) {
+		t.Fatalf("default root session expected %v, got %v", rootSessionTools(), got)
 	}
-	ep, tok, err := gw.AttachSession(defaultSess)
+
+	// Hidden child without schedulers or thread-read gets 0 tools and skips MCP attachment.
+	hiddenChild := &agentproto.Session{
+		ID:               "sess-hidden-child",
+		Lineage:          agentproto.SessionLineage{ParentSessionID: "sess-default", Kind: agentproto.LineageKindSubagent},
+		ProviderSubagent: &agentproto.ProviderSubagentMeta{Origin: agentproto.SubagentOriginAppOwned},
+	}
+	if got := toolNames(gw.VisibleTools(hiddenChild)); len(got) != 0 {
+		t.Fatalf("hidden child expected 0 tools, got %v", got)
+	}
+	ep, tok, err := gw.AttachSession(hiddenChild)
 	if err != nil || ep != "" || tok != "" {
-		t.Fatalf("default session expected no MCP attachment, got ep=%q tok=%q err=%v", ep, tok, err)
+		t.Fatalf("hidden child expected no MCP attachment, got ep=%q tok=%q err=%v", ep, tok, err)
 	}
 	if gw.TokenRegistry().ActiveHashCount() != 0 {
-		t.Fatalf("default session must not mint tokens, got %d", gw.TokenRegistry().ActiveHashCount())
+		t.Fatalf("hidden child must not mint tokens, got %d", gw.TokenRegistry().ActiveHashCount())
 	}
 
 	// 2. Goal solo (active vs paused).
@@ -54,8 +82,8 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 			Goal: &agentproto.GoalState{Status: "active", Objective: "finish"},
 		},
 	}
-	if got := toolNames(gw.VisibleTools(goalSolo)); !slices.Equal(got, []string{ToolGoalComplete}) {
-		t.Fatalf("goal solo expected [%s], got %v", ToolGoalComplete, got)
+	if got := toolNames(gw.VisibleTools(goalSolo)); !slices.Equal(got, withRootSessionTools(ToolGoalComplete)) {
+		t.Fatalf("goal solo expected %v, got %v", withRootSessionTools(ToolGoalComplete), got)
 	}
 	goalPaused := &agentproto.Session{
 		ID: "sess-goal-paused",
@@ -63,11 +91,11 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 			Goal: &agentproto.GoalState{Status: "paused", Objective: "finish"},
 		},
 	}
-	if got := toolNames(gw.VisibleTools(goalPaused)); len(got) != 0 {
-		t.Fatalf("paused goal expected 0 tools, got %v", got)
+	if got := toolNames(gw.VisibleTools(goalPaused)); !slices.Equal(got, rootSessionTools()) {
+		t.Fatalf("paused goal expected only baseline session tools %v, got %v", rootSessionTools(), got)
 	}
 
-	// 3. Orchestrator solo: plan / plan_review -> orc_exit_plan_mode; execute -> orc_enter_plan_mode.
+	// 3. Orchestrator solo: plan / plan_review -> plan_exit; execute -> plan_enter.
 	for _, phase := range []string{"plan", "plan_review"} {
 		orcPlan := &agentproto.Session{
 			ID: "sess-orc-" + phase,
@@ -75,8 +103,8 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 				Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: phase},
 			},
 		}
-		if got := toolNames(gw.VisibleTools(orcPlan)); !slices.Equal(got, []string{ToolOrcExitPlanMode}) {
-			t.Fatalf("orchestrator %s expected [%s], got %v", phase, ToolOrcExitPlanMode, got)
+		if got := toolNames(gw.VisibleTools(orcPlan)); !slices.Equal(got, withRootSessionTools(ToolPlanExit)) {
+			t.Fatalf("orchestrator %s expected %v, got %v", phase, withRootSessionTools(ToolPlanExit), got)
 		}
 	}
 	orcExec := &agentproto.Session{
@@ -85,13 +113,13 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
 		},
 	}
-	if got := toolNames(gw.VisibleTools(orcExec)); !slices.Equal(got, []string{ToolOrcEnterPlanMode}) {
-		t.Fatalf("orchestrator execute expected [%s], got %v", ToolOrcEnterPlanMode, got)
+	if got := toolNames(gw.VisibleTools(orcExec)); !slices.Equal(got, withRootSessionTools(ToolPlanEnter)) {
+		t.Fatalf("orchestrator execute expected %v, got %v", withRootSessionTools(ToolPlanEnter), got)
 	}
 
 	// 4. Goal + Orchestrator:
-	//    plan / plan_review -> goal_complete + orc_exit_plan_mode
-	//    execute -> ONLY orc_enter_plan_mode (goal_complete hidden so Executor cannot bypass Planner!)
+	//    plan / plan_review -> goal_complete + plan_exit (+ baseline session tools)
+	//    execute -> ONLY plan_enter (+ baseline session tools; goal_complete hidden so Executor cannot bypass Planner!)
 	for _, phase := range []string{"plan", "plan_review"} {
 		goalOrcPlan := &agentproto.Session{
 			ID: "sess-go-" + phase,
@@ -100,7 +128,7 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 				Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: phase},
 			},
 		}
-		want := []string{ToolGoalComplete, ToolOrcExitPlanMode}
+		want := withRootSessionTools(ToolGoalComplete, ToolPlanExit)
 		if got := toolNames(gw.VisibleTools(goalOrcPlan)); !slices.Equal(got, want) {
 			t.Fatalf("goal+orc %s expected %v, got %v", phase, want, got)
 		}
@@ -112,8 +140,8 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
 		},
 	}
-	if got := toolNames(gw.VisibleTools(goalOrcExec)); !slices.Equal(got, []string{ToolOrcEnterPlanMode}) {
-		t.Fatalf("goal+orc execute MUST hide goal_complete and expose only [%s], got %v", ToolOrcEnterPlanMode, got)
+	if got := toolNames(gw.VisibleTools(goalOrcExec)); !slices.Equal(got, withRootSessionTools(ToolPlanEnter)) {
+		t.Fatalf("goal+orc execute MUST hide goal_complete and expose %v, got %v", withRootSessionTools(ToolPlanEnter), got)
 	}
 
 	// 5. Swarm Coordinator (+ Goal + optional Orchestrator passthrough).
@@ -127,7 +155,7 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 		},
 	}
 	coordTools := gw.VisibleTools(coordSess)
-	wantCoord := []string{ToolGoalComplete, ToolSwarmManage, ToolSwarmPostMessage, ToolSwarmReadBoard, ToolSwarmWait}
+	wantCoord := withRootSessionTools(ToolGoalComplete, ToolSwarmManage, ToolSwarmPost, ToolSwarmBoard, ToolSwarmWait)
 	if got := toolNames(coordTools); !slices.Equal(got, wantCoord) {
 		t.Fatalf("coordinator expected %v, got %v", wantCoord, got)
 	}
@@ -155,7 +183,7 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 		},
 	}
 	workerTools := gw.VisibleTools(workerExec)
-	wantWorker := []string{ToolOrcEnterPlanMode, ToolSwarmManage, ToolSwarmPostMessage, ToolSwarmReadBoard, ToolSwarmWait}
+	wantWorker := []string{ToolPlanEnter, ToolSwarmManage, ToolSwarmPost, ToolSwarmBoard, ToolSwarmWait}
 	if got := toolNames(workerTools); !slices.Equal(got, wantWorker) {
 		t.Fatalf("worker expected %v (never goal_complete), got %v", wantWorker, got)
 	}
@@ -292,7 +320,7 @@ func TestHTTPMCPProtocolSoftGateAndSSENotifications(t *testing.T) {
 	}
 	defer func() { _ = gw.Close() }()
 
-	if err := gw.SetToolHandler(ToolOrcEnterPlanMode, func(_ context.Context, caller CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+	if err := gw.SetToolHandler(ToolPlanEnter, func(_ context.Context, caller CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return json.Marshal(map[string]string{
 			"caller": caller.SessionID,
 			"ok":     "true",
@@ -348,17 +376,17 @@ func TestHTTPMCPProtocolSoftGateAndSSENotifications(t *testing.T) {
 		}
 	}()
 
-	// 3. tools/list in plan phase: goal_complete + orc_exit_plan_mode.
+	// 3. tools/list in plan phase: goal_complete + plan_exit.
 	status, body = postMCP(t, ep, tok, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
-	if status != http.StatusOK || !strings.Contains(body, `"goal_complete"`) || !strings.Contains(body, `"orc_exit_plan_mode"`) {
+	if status != http.StatusOK || !strings.Contains(body, `"goal_complete"`) || !strings.Contains(body, `"plan_exit"`) {
 		t.Fatalf("tools/list in plan phase unexpected: status=%d body=%s", status, body)
 	}
 
-	// 4. Flip phase live to execute + engage soft gate ["orc_enter_plan_mode"].
+	// 4. Flip phase live to execute + engage soft gate ["plan_enter"].
 	sessMu.Lock()
 	liveSess.Schedulers.Orchestrator.Phase = "execute"
 	sessMu.Unlock()
-	gw.GateToolsUntil(liveSess.ID, []string{ToolOrcEnterPlanMode})
+	gw.GateToolsUntil(liveSess.ID, []string{ToolPlanEnter})
 
 	select {
 	case msg := <-sseLines:
@@ -372,20 +400,20 @@ func TestHTTPMCPProtocolSoftGateAndSSENotifications(t *testing.T) {
 		t.Fatalf("expected OnToolsChanged callback fired, got %d", callbackCount.Load())
 	}
 
-	// 5. Verify IsToolGated: blocks bash, allows orc_enter_plan_mode, NEVER blocks AskUserQuestion.
+	// 5. Verify IsToolGated: blocks bash, allows plan_enter, NEVER blocks AskUserQuestion.
 	if gated, _ := gw.IsToolGated(liveSess.ID, "bash"); !gated {
 		t.Fatal("expected bash to be soft-gated")
 	}
-	if gated, _ := gw.IsToolGated(liveSess.ID, ToolOrcEnterPlanMode); gated {
-		t.Fatal("expected orc_enter_plan_mode to be permitted by soft gate")
+	if gated, _ := gw.IsToolGated(liveSess.ID, ToolPlanEnter); gated {
+		t.Fatal("expected plan_enter to be permitted by soft gate")
 	}
 	if gated, _ := gw.IsToolGated(liveSess.ID, "AskUserQuestion"); gated {
 		t.Fatal("AskUserQuestion must NEVER be soft-gated")
 	}
 
-	// 6. tools/list now exposes ONLY orc_enter_plan_mode.
+	// 6. tools/list now exposes ONLY plan_enter.
 	status, body = postMCP(t, ep, tok, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
-	if status != http.StatusOK || !strings.Contains(body, `"orc_enter_plan_mode"`) || strings.Contains(body, `"goal_complete"`) {
+	if status != http.StatusOK || !strings.Contains(body, `"plan_enter"`) || strings.Contains(body, `"goal_complete"`) {
 		t.Fatalf("tools/list in execute+soft-gate unexpected: status=%d body=%s", status, body)
 	}
 
@@ -403,10 +431,10 @@ func TestHTTPMCPProtocolSoftGateAndSSENotifications(t *testing.T) {
 		t.Fatalf("expected CallTool tool_gated refusal for gated tool, got %v", err)
 	}
 
-	// 9. Calling allowed orc_enter_plan_mode succeeds via HTTP /mcp.
-	status, body = postMCP(t, ep, tok, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"orc_enter_plan_mode","arguments":{"reason":"2 test failures"}}}`)
+	// 9. Calling allowed plan_enter succeeds via HTTP /mcp.
+	status, body = postMCP(t, ep, tok, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"plan_enter","arguments":{"reason":"2 test failures"}}}`)
 	if status != http.StatusOK || !strings.Contains(body, `"isError":false`) || !strings.Contains(body, `sess-http`) {
-		t.Fatalf("expected orc_enter_plan_mode to succeed, got status=%d body=%s", status, body)
+		t.Fatalf("expected plan_enter to succeed, got status=%d body=%s", status, body)
 	}
 
 	// 10. ClearToolGate lifts gate and sends another tools/list_changed notification.
@@ -515,7 +543,7 @@ func TestTargetCheckAuthorizationAndForgedIdentityRejection(t *testing.T) {
 		lastCaller = caller
 		return json.RawMessage(`{"ok":true}`), nil
 	}
-	for _, tool := range []string{ToolSwarmManage, ToolSwarmPostMessage, ToolSwarmReadBoard, ToolSwarmWait} {
+	for _, tool := range []string{ToolSwarmManage, ToolSwarmPost, ToolSwarmBoard, ToolSwarmWait} {
 		if err := gw.SetToolHandler(tool, okHandler); err != nil {
 			t.Fatalf("SetToolHandler(%s): %v", tool, err)
 		}
@@ -583,12 +611,12 @@ func TestTargetCheckAuthorizationAndForgedIdentityRejection(t *testing.T) {
 	}
 
 	// 7. Cross-Swarm board write attempt -> capability_denied.
-	if _, err := gw.CallTool(context.Background(), worker1Sess.ID, ToolSwarmPostMessage, json.RawMessage(`{"swarm_id":"sw-other","text":"leak"}`)); !IsCapabilityDenied(err) {
+	if _, err := gw.CallTool(context.Background(), worker1Sess.ID, ToolSwarmPost, json.RawMessage(`{"swarm_id":"sw-other","text":"leak"}`)); !IsCapabilityDenied(err) {
 		t.Fatalf("cross-swarm post must be capability_denied, got %v", err)
 	}
 
-	// 8. Killed Swarm member cannot invoke swarm_post_message or swarm_wait -> capability_denied.
-	if _, err := gw.CallTool(context.Background(), killedWorkerSess.ID, ToolSwarmPostMessage, json.RawMessage(`{"text":"zombie"}`)); !IsCapabilityDenied(err) {
+	// 8. Killed Swarm member cannot invoke swarm_post or swarm_wait -> capability_denied.
+	if _, err := gw.CallTool(context.Background(), killedWorkerSess.ID, ToolSwarmPost, json.RawMessage(`{"text":"zombie"}`)); !IsCapabilityDenied(err) {
 		t.Fatalf("killed member post must be capability_denied, got %v", err)
 	}
 	if _, err := gw.CallTool(context.Background(), killedWorkerSess.ID, ToolSwarmWait, json.RawMessage(`{"since":1}`)); !IsCapabilityDenied(err) {
@@ -632,12 +660,12 @@ func TestGatewayConcurrentRaceSafety(t *testing.T) {
 	}
 	defer func() { _ = gw.Close() }()
 
-	if err := gw.SetToolHandler(ToolOrcExitPlanMode, func(_ context.Context, _ CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
+	if err := gw.SetToolHandler(ToolPlanExit, func(_ context.Context, _ CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"ok":true}`), nil
 	}); err != nil {
 		t.Fatalf("SetToolHandler: %v", err)
 	}
-	if err := gw.SetToolHandler(ToolOrcEnterPlanMode, func(_ context.Context, _ CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
+	if err := gw.SetToolHandler(ToolPlanEnter, func(_ context.Context, _ CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"ok":true}`), nil
 	}); err != nil {
 		t.Fatalf("SetToolHandler: %v", err)
@@ -670,7 +698,7 @@ func TestGatewayConcurrentRaceSafety(t *testing.T) {
 					phaseMu.Lock()
 					phase = "execute"
 					phaseMu.Unlock()
-					gw.GateToolsUntil(baseSess.ID, []string{ToolOrcEnterPlanMode})
+					gw.GateToolsUntil(baseSess.ID, []string{ToolPlanEnter})
 				} else {
 					phaseMu.Lock()
 					phase = "plan"
@@ -755,8 +783,8 @@ func TestUnboundSwarmAndNonRootGoalCompleteRestrictions(t *testing.T) {
 			Swarm:        &agentproto.SwarmBinding{}, // empty SwarmID
 		},
 	}
-	if got := toolNames(gw.VisibleTools(unboundSwarmExec)); !slices.Equal(got, []string{ToolOrcEnterPlanMode}) {
-		t.Fatalf("unbound SwarmBinding in execute phase must expose ONLY [%s], got %v", ToolOrcEnterPlanMode, got)
+	if got := toolNames(gw.VisibleTools(unboundSwarmExec)); !slices.Equal(got, withRootSessionTools(ToolPlanEnter)) {
+		t.Fatalf("unbound SwarmBinding in execute phase must expose %v, got %v", withRootSessionTools(ToolPlanEnter), got)
 	}
 	_, _, _ = gw.AttachSession(unboundSwarmExec)
 	if _, err := gw.CallTool(context.Background(), unboundSwarmExec.ID, ToolGoalComplete, json.RawMessage(`{"summary":"x","evidence":"y"}`)); !IsCapabilityDenied(err) {
@@ -801,8 +829,8 @@ func TestUnboundSwarmAndNonRootGoalCompleteRestrictions(t *testing.T) {
 			t.Fatalf("non-root session %s must not expose goal_complete, got %v", child.ID, got)
 		}
 		if child.IsSideChat() {
-			if !slices.Equal(got, []string{ToolThreadRead}) {
-				t.Fatalf("sidechat session %s expected [%s], got %v", child.ID, ToolThreadRead, got)
+			if !slices.Equal(got, []string{ToolSessionRead}) {
+				t.Fatalf("sidechat session %s expected [%s], got %v", child.ID, ToolSessionRead, got)
 			}
 		} else if len(got) != 0 {
 			t.Fatalf("non-root session %s expected 0 tools, got %v", child.ID, got)
@@ -850,10 +878,10 @@ func TestRegisterToolPreservesBuiltInTargetCheckOnCustomExpose(t *testing.T) {
 	}
 	defer func() { _ = gw.Close() }()
 
-	// Regression #2: Registering built-in ToolSwarmPostMessage with a custom ExposeToModel
+	// Regression #2: Registering built-in ToolSwarmPost with a custom ExposeToModel
 	// and omitted (zero-value) TargetCheck MUST preserve TargetSwarmMember, not downgrade to TargetCallerSelf.
 	if err := gw.RegisterTool(ToolDecl{
-		Name: ToolSwarmPostMessage,
+		Name: ToolSwarmPost,
 		ExposeToModel: func(sess *agentproto.Session) bool {
 			return sess != nil && sess.Schedulers.Swarm != nil
 		},
@@ -866,13 +894,13 @@ func TestRegisterToolPreservesBuiltInTargetCheckOnCustomExpose(t *testing.T) {
 	_, _, _ = gw.AttachSession(killedSess)
 	_, _, _ = gw.AttachSession(activeSess)
 
-	if _, err := gw.CallTool(context.Background(), killedSess.ID, ToolSwarmPostMessage, json.RawMessage(`{"text":"hi"}`)); !IsCapabilityDenied(err) {
+	if _, err := gw.CallTool(context.Background(), killedSess.ID, ToolSwarmPost, json.RawMessage(`{"text":"hi"}`)); !IsCapabilityDenied(err) {
 		t.Fatalf("killed member must be rejected by preserved TargetSwarmMember, got %v", err)
 	}
-	if _, err := gw.CallTool(context.Background(), activeSess.ID, ToolSwarmPostMessage, json.RawMessage(`{"swarm_id":"sw-other","text":"leak"}`)); !IsCapabilityDenied(err) {
+	if _, err := gw.CallTool(context.Background(), activeSess.ID, ToolSwarmPost, json.RawMessage(`{"swarm_id":"sw-other","text":"leak"}`)); !IsCapabilityDenied(err) {
 		t.Fatalf("cross-swarm post must be rejected by preserved TargetSwarmMember, got %v", err)
 	}
-	if _, err := gw.CallTool(context.Background(), activeSess.ID, ToolSwarmPostMessage, json.RawMessage(`{"text":"hello"}`)); err != nil {
+	if _, err := gw.CallTool(context.Background(), activeSess.ID, ToolSwarmPost, json.RawMessage(`{"text":"hello"}`)); err != nil {
 		t.Fatalf("active member same-swarm post should succeed, got %v", err)
 	}
 }
@@ -940,16 +968,21 @@ func TestLazyHTTPStartsOnlyOnActiveSchedulerAttach(t *testing.T) {
 		t.Fatalf("expected empty EndpointURL before any active scheduler attaches, got %q", ep)
 	}
 
-	// Default single-model session must NOT start the HTTP listener.
-	ep, tok, err := gw.AttachSession(&agentproto.Session{ID: "sess-default"})
+	// Ineligible hidden subagent session must NOT start the HTTP listener.
+	hidden := &agentproto.Session{
+		ID:               "sess-hidden",
+		Lineage:          agentproto.SessionLineage{ParentSessionID: "root", Kind: agentproto.LineageKindSubagent},
+		ProviderSubagent: &agentproto.ProviderSubagentMeta{Origin: agentproto.SubagentOriginAppOwned},
+	}
+	ep, tok, err := gw.AttachSession(hidden)
 	if err != nil {
-		t.Fatalf("AttachSession(default): %v", err)
+		t.Fatalf("AttachSession(hidden): %v", err)
 	}
 	if ep != "" || tok != "" {
-		t.Fatalf("expected empty endpoint/token for default session, got (%q, %q)", ep, tok)
+		t.Fatalf("expected empty endpoint/token for ineligible hidden session, got (%q, %q)", ep, tok)
 	}
 	if got := gw.EndpointURL(); got != "" {
-		t.Fatalf("default session must not start lazy HTTP listener, got %q", got)
+		t.Fatalf("ineligible session must not start lazy HTTP listener, got %q", got)
 	}
 
 	// Active scheduler session starts the HTTP listener lazily and serves /mcp.

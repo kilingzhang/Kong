@@ -306,6 +306,8 @@ func agentTraceItemHasBody(it *AgentRenderItem) bool {
 		return it.ArtifactCard != nil
 	case agentproto.TurnItemKindExtensionEvent:
 		return it.ExtensionEvent != nil
+	case agentproto.TurnItemKindSessionProposal:
+		return it.SessionProposal != nil
 	case agentproto.TurnItemKindAnsweredInput:
 		return it.AnsweredInput != nil && len(it.AnsweredInput.Questions) > 0
 	case "command", "file_change", "mcp_tool", "web_search", "image_view", "collab", "subagent",

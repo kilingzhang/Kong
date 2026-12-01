@@ -14,19 +14,23 @@ import (
 // Canonical built-in control tool names exposed by the dynamically scoped gateway.
 const (
 	ToolGoalComplete     = "goal_complete"
-	ToolOrcExitPlanMode  = "orc_exit_plan_mode"
-	ToolOrcEnterPlanMode = "orc_enter_plan_mode"
+	ToolPlanExit         = "plan_exit"
+	ToolPlanEnter        = "plan_enter"
 	ToolSwarmManage      = "swarm_manage"
-	ToolSwarmPostMessage = "swarm_post_message"
-	ToolSwarmReadBoard   = "swarm_read_board"
+	ToolSwarmPost        = "swarm_post"
+	ToolSwarmBoard       = "swarm_board"
 	ToolSwarmWait        = "swarm_wait"
-	ToolThreadRead       = "kong_thread_read"
-	ToolWorktreeStatus   = "kong_worktree_status"
-	ToolWorktreeHandoff  = "kong_worktree_handoff"
+	ToolSessionRead      = "session_read"
+	ToolWorktreeStatus   = "worktree_status"
+	ToolWorktreeHandoff  = "worktree_handoff"
 	ToolDeviceList       = "device_list"
 	ToolDeviceOpen       = "device_open"
 	ToolDeviceScreenshot = "device_screenshot"
 	ToolDeviceClose      = "device_close"
+	ToolScheduleList     = "schedule_list"
+	ToolScheduleSave     = "schedule_save"
+	ToolScheduleRun      = "schedule_run"
+	ToolScheduleDelete   = "schedule_delete"
 )
 
 // Machine-readable gateway error codes.
@@ -83,6 +87,8 @@ func (e *GatewayError) Is(target error) bool {
 		return e.Code == ErrCodeHandlerNotRegistered
 	case ErrUnauthorized:
 		return e.Code == ErrCodeUnauthorized
+	case ErrConfirmationRequired:
+		return e.Code == ErrCodeConfirmationRequired
 	default:
 		return false
 	}
@@ -111,7 +117,7 @@ type TargetCheck int
 
 const (
 	// TargetCallerSelf allows modifying only the caller's own state
-	// (e.g. orc_exit_plan_mode, orc_enter_plan_mode, goal_complete, swarm_wait).
+	// (e.g. plan_exit, plan_enter, goal_complete, swarm_wait).
 	TargetCallerSelf TargetCheck = iota
 	// TargetSwarmMember requires the caller to be an active non-killed member of the target Swarm.
 	TargetSwarmMember
@@ -123,6 +129,8 @@ const (
 	// TargetLineageRead allows read-only access to the caller's own session or sessions within its
 	// fork/sidechat lineage (enforced by the tool handler under store lookup).
 	TargetLineageRead
+	// TargetSessionCapability enforces unified session-domain read/write/confirm policy against liveSess.
+	TargetSessionCapability
 )
 
 // CallerIdentity is resolved strictly from the authenticated Bearer Token SHA-256 hash
@@ -140,7 +148,11 @@ type ToolHandler func(ctx context.Context, caller CallerIdentity, args json.RawM
 // ToolDecl describes a dynamically scoped control tool registered on the gateway.
 type ToolDecl struct {
 	Name          string
+	Domain        string
+	Action        string
 	Description   string
+	Risk          agentproto.CapabilityRisk
+	CLIExposed    bool
 	InputSchema   json.RawMessage
 	ExposeToModel func(sess *agentproto.Session) bool
 	TargetCheck   TargetCheck
@@ -148,6 +160,9 @@ type ToolDecl struct {
 	// ResolveTargetCheck optionally refines TargetCheck from call arguments (for example,
 	// swarm_manage actions: status/models/add vs model/kill vs title/end).
 	ResolveTargetCheck func(args json.RawMessage) TargetCheck
+	// ResolveRisk optionally refines Risk from live session state and arguments (for example,
+	// session_update escalating to confirm when raising runtime_mode).
+	ResolveRisk func(sess *agentproto.Session, args json.RawMessage) agentproto.CapabilityRisk
 	// DescribeForSession optionally narrows the description and JSON schema exposed to a specific
 	// session role (for example, hiding Coordinator-only swarm_manage actions from Workers).
 	DescribeForSession func(sess *agentproto.Session) (description string, inputSchema json.RawMessage)
@@ -207,48 +222,68 @@ var (
 
 	schemaSwarmWait = json.RawMessage(`{"type":"object","properties":{"since":{"type":"integer","minimum":0},"mentions_only":{"type":"boolean"}},"required":["since"]}`)
 
-	schemaThreadRead = json.RawMessage(`{"type":"object","properties":{"threadId":{"type":"string","description":"Target session ID to read (defaults to caller session)."},"itemId":{"type":"string","description":"Specific omitted item ID to read in full (supports textOffset paging)."},"textOffset":{"type":"integer","minimum":0,"description":"Unicode character offset for continuing long item text."},"view":{"type":"string","enum":["messages","activity"],"description":"messages (default) or activity (all historical items)."},"afterPosition":{"type":"integer","minimum":-1,"description":"Read forward after this position (-1 starts from the beginning)."},"beforePosition":{"type":"integer","minimum":0,"description":"Read older items before this position (newest-first)."},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Max items per page (default 20, max 100)."},"maxCharsPerItem":{"type":"integer","minimum":1,"maximum":20000,"description":"Max characters per item (default 4000, max 20000)."}}}`)
+	schemaSessionRead = json.RawMessage(`{"type":"object","properties":{"session_id":{"type":"string","description":"Target session ID to read (defaults to \"self\")."},"item_id":{"type":"string","description":"Specific omitted item ID to read in full (supports text_offset paging)."},"text_offset":{"type":"integer","minimum":0,"description":"Unicode character offset for continuing long item text."},"view":{"type":"string","enum":["summary","messages","activity"],"description":"summary (metadata and usage), messages (default), or activity (all historical items)."},"after_position":{"type":"integer","minimum":-1,"description":"Read forward after this position (-1 starts from the beginning)."},"before_position":{"type":"integer","minimum":0,"description":"Read older items before this position (newest-first)."},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Max items per page (default 20, max 100)."},"max_chars_per_item":{"type":"integer","minimum":1,"maximum":20000,"description":"Max characters per item (default 4000, max 20000)."}}}`)
 
-	schemaWorktreeStatus = json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)
+	schemaWorktreeStatus = json.RawMessage(`{"type":"object","properties":{"session_id":{"type":"string","description":"Target session ID (defaults to \"self\")."}},"additionalProperties":false}`)
 
 	schemaWorktreeHandoff = json.RawMessage(`{"type":"object","properties":{"branch":{"type":"string","description":"Optional target branch name for the new worktree."},"base_ref":{"type":"string","description":"Optional base branch or ref to branch from."},"start_from_origin":{"type":"boolean","description":"Fetch and base on origin before creating the worktree."},"run_setup_script":{"type":"boolean","description":"Run the project's configured worktree setup script after creating the worktree (default true)."},"continuation_prompt":{"type":"string","description":"Follow-up prompt to automatically continue work inside the newly created worktree."},"repositories":{"type":"array","items":{"type":"string"},"description":"Optional subset of tracked repository relative paths for multi-repo task folders."}},"additionalProperties":false}`)
 
-	schemaDeviceList = json.RawMessage(`{"type":"object","properties":{"hostId":{"type":"string","description":"Limit to one device host. Defaults to all hosts."}},"additionalProperties":false}`)
+	schemaDeviceList = json.RawMessage(`{"type":"object","properties":{"host_id":{"type":"string","description":"Limit to one device host. Defaults to all hosts."}},"additionalProperties":false}`)
 
-	schemaDeviceOpen = json.RawMessage(`{"type":"object","properties":{"deviceId":{"type":"string","description":"Device id from device_list. Default: the booted or last used device."},"platform":{"type":"string","enum":["ios","android"],"description":"Needed with no deviceId when both platforms exist."},"hostId":{"type":"string","description":"Host from device_list. Default local."}},"additionalProperties":false}`)
+	schemaDeviceOpen = json.RawMessage(`{"type":"object","properties":{"device_id":{"type":"string","description":"Device id from device_list. Default: the booted or last used device."},"platform":{"type":"string","enum":["ios","android"],"description":"Needed with no device_id when both platforms exist."},"host_id":{"type":"string","description":"Host from device_list. Default local."}},"additionalProperties":false}`)
 
-	schemaDeviceTarget = json.RawMessage(`{"type":"object","properties":{"deviceId":{"type":"string","description":"Device. Default: the last one opened here."},"hostId":{"type":"string","description":"Optional device host id."}},"additionalProperties":false}`)
+	schemaDeviceTarget = json.RawMessage(`{"type":"object","properties":{"device_id":{"type":"string","description":"Device. Default: the last one opened here."},"host_id":{"type":"string","description":"Optional device host id."}},"additionalProperties":false}`)
 
-	schemaDeviceClose = json.RawMessage(`{"type":"object","properties":{"deviceId":{"type":"string","description":"Device to close. None: close all here."},"hostId":{"type":"string","description":"Optional device host id."},"shutdown":{"type":"boolean","description":"Also turn it off. Default false."}},"additionalProperties":false}`)
+	schemaDeviceClose = json.RawMessage(`{"type":"object","properties":{"device_id":{"type":"string","description":"Device to close. None: close all here."},"host_id":{"type":"string","description":"Optional device host id."},"shutdown":{"type":"boolean","description":"Also turn it off. Default false."}},"additionalProperties":false}`)
 )
 
-// BuiltInToolDecls returns the canonical 7 dynamically scoped scheduling control tool declarations.
+// BuiltInToolDecls returns the canonical built-in control tool declarations.
 func BuiltInToolDecls() []ToolDecl {
+	return allBuiltInToolDecls()
+}
+
+func builtInCoreToolDecls() []ToolDecl {
 	return []ToolDecl{
 		{
 			Name:          ToolGoalComplete,
+			Domain:        "goal",
+			Action:        "complete",
 			Description:   "Mark the active root session Goal complete after verifying all criteria with concrete evidence.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    false,
 			InputSchema:   schemaGoalComplete,
 			ExposeToModel: exposeGoalComplete,
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
-			Name:          ToolOrcExitPlanMode,
+			Name:          ToolPlanExit,
+			Domain:        "plan",
+			Action:        "exit",
 			Description:   "Finalize the current plan and transition the Orchestrator from planning to execution.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    false,
 			InputSchema:   schemaOrcExitPlanMode,
 			ExposeToModel: exposeOrcExitPlanMode,
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
-			Name:          ToolOrcEnterPlanMode,
+			Name:          ToolPlanEnter,
+			Domain:        "plan",
+			Action:        "enter",
 			Description:   "Hand control from executor back to planner review with a concise reason.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    false,
 			InputSchema:   schemaOrcEnterPlanMode,
 			ExposeToModel: exposeOrcEnterPlanMode,
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
 			Name:               ToolSwarmManage,
+			Domain:             "swarm",
+			Action:             "manage",
 			Description:        "Manage Swarm members, models, and collaboration lifecycle.",
+			Risk:               agentproto.CapabilityRiskWrite,
+			CLIExposed:         true,
 			InputSchema:        schemaSwarmManageCoordinator,
 			ExposeToModel:      exposeSwarmTool,
 			TargetCheck:        TargetSwarmMember,
@@ -256,76 +291,110 @@ func BuiltInToolDecls() []ToolDecl {
 			DescribeForSession: describeSwarmManageForSession,
 		},
 		{
-			Name:          ToolSwarmPostMessage,
+			Name:          ToolSwarmPost,
+			Domain:        "swarm",
+			Action:        "post",
 			Description:   "Post a message to the shared Swarm message board.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    true,
 			InputSchema:   schemaSwarmPostMessage,
 			ExposeToModel: exposeSwarmTool,
 			TargetCheck:   TargetSwarmMember,
 		},
 		{
-			Name:          ToolSwarmReadBoard,
+			Name:          ToolSwarmBoard,
+			Domain:        "swarm",
+			Action:        "board",
 			Description:   "Read messages or roster status from the shared Swarm message board.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    true,
 			InputSchema:   schemaSwarmReadBoard,
 			ExposeToModel: exposeSwarmTool,
 			TargetCheck:   TargetSwarmMember,
 		},
 		{
 			Name:          ToolSwarmWait,
+			Domain:        "swarm",
+			Action:        "wait",
 			Description:   "Sleep at zero token cost until a relevant Swarm message arrives.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    false,
 			InputSchema:   schemaSwarmWait,
 			ExposeToModel: exposeSwarmTool,
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
-			Name:          ToolThreadRead,
-			Description:   "Read a session's history by threadId (caller or its fork/sidechat lineage). View 'messages' (default) or 'activity' (all items). Recover omitted handoff items with itemId and page long text with textOffset=nextTextOffset until null.",
-			InputSchema:   schemaThreadRead,
-			ExposeToModel: exposeThreadRead,
-			TargetCheck:   TargetLineageRead,
-		},
-		{
 			Name:          ToolWorktreeStatus,
+			Domain:        "worktree",
+			Action:        "status",
 			Description:   "Inspect whether the current session is in a local Git checkout or an isolated worktree, its branch, dirty files, and whether it can hand off into a worktree.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    true,
 			InputSchema:   schemaWorktreeStatus,
 			ExposeToModel: func(*agentproto.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
 			Name:          ToolWorktreeHandoff,
+			Domain:        "worktree",
+			Action:        "handoff",
 			Description:   "Move the current local Git session into a newly created isolated Git worktree and optionally continue with a follow-up prompt in the new worktree.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    true,
 			InputSchema:   schemaWorktreeHandoff,
 			ExposeToModel: func(*agentproto.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
 			Name:          ToolDeviceList,
-			Description:   "List iOS Simulators and Android Emulators on every device host, what each host can run, and what is open in this thread's Device panel. Call before device_open when you do not know a device id.",
+			Domain:        "device",
+			Action:        "list",
+			Description:   "List iOS Simulators and Android Emulators on every device host, what each host can run, and what is open in this session's Device panel. Call before device_open when you do not know a device id.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    true,
 			InputSchema:   schemaDeviceList,
 			ExposeToModel: func(*agentproto.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
 			Name:          ToolDeviceOpen,
-			Description:   "Open a simulator or emulator for this thread. Pass deviceId and hostId from device_list. Boots it if needed and shows it in the user's Device panel. Returns the agent-device CLI call pinned to that device. Drive the device with that CLI.",
+			Domain:        "device",
+			Action:        "open",
+			Description:   "Open a simulator or emulator for this session. Pass device_id and host_id from device_list. Boots it if needed and shows it in the user's Device panel. Returns the agent-device CLI call pinned to that device. Drive the device with that CLI.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    true,
 			InputSchema:   schemaDeviceOpen,
 			ExposeToModel: func(*agentproto.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
 			Name:          ToolDeviceScreenshot,
+			Domain:        "device",
+			Action:        "screenshot",
 			Description:   "Get a PNG of an open device's screen. For taps and text, use the agent-device CLI.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    true,
 			InputSchema:   schemaDeviceTarget,
 			ExposeToModel: func(*agentproto.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
 			Name:          ToolDeviceClose,
-			Description:   "Remove a device from this thread's Device panel. shutdown=true also turns it off.",
+			Domain:        "device",
+			Action:        "close",
+			Description:   "Remove a device from this session's Device panel. shutdown=true also turns it off.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    true,
 			InputSchema:   schemaDeviceClose,
 			ExposeToModel: func(*agentproto.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
 		},
 	}
+}
+
+func allBuiltInToolDecls() []ToolDecl {
+	base := builtInCoreToolDecls()
+	return append(base, builtInSessionToolDecls()...)
 }
 
 func builtInDeclByName(name string) (ToolDecl, bool) {
@@ -488,7 +557,7 @@ func exposeGoalComplete(sess *agentproto.Session) bool {
 	return true
 }
 
-// exposeOrcExitPlanMode exposes orc_exit_plan_mode during Orchestrator plan/plan_review
+// exposeOrcExitPlanMode exposes plan_exit during Orchestrator plan/plan_review
 // (except on Swarm Coordinator where CoordinatorPassthrough runs planner directly).
 func exposeOrcExitPlanMode(sess *agentproto.Session) bool {
 	if !isOrchestratorActive(sess) {
@@ -501,7 +570,7 @@ func exposeOrcExitPlanMode(sess *agentproto.Session) bool {
 	return phase == "plan" || phase == "plan_review"
 }
 
-// exposeOrcEnterPlanMode exposes orc_enter_plan_mode during Orchestrator execute
+// exposeOrcEnterPlanMode exposes plan_enter during Orchestrator execute
 // (except on Swarm Coordinator where CoordinatorPassthrough runs planner directly).
 func exposeOrcEnterPlanMode(sess *agentproto.Session) bool {
 	if !isOrchestratorActive(sess) {
@@ -568,6 +637,7 @@ func resolveSwarmManageTargetCheck(raw json.RawMessage) TargetCheck {
 func checkTargetAccess(
 	targetCheck TargetCheck,
 	toolName string,
+	risk agentproto.CapabilityRisk,
 	caller CallerIdentity,
 	liveSess *agentproto.Session,
 	rawArgs json.RawMessage,
@@ -705,6 +775,9 @@ func checkTargetAccess(
 			return capabilityDenied(toolName, "thread history reading is not exposed for this session")
 		}
 		return nil
+
+	case TargetSessionCapability:
+		return checkSessionCapabilityAccess(toolName, risk, liveSess)
 
 	default:
 		return capabilityDenied(toolName, "unknown target authorization policy")

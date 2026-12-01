@@ -39263,3 +39263,73 @@ func MobileSwitchOnlineGatewayFmt(host string) string {
 func (msgs Messages) MobileSwitchOnlineGatewayFmt(host string) string {
 	return Catalog.Format(msgs.locale, "mobileSwitchOnlineGatewayFmt", map[string]any{"host": host})
 }
+
+// SessionProposalBadge says "Suggested session"
+// in the language the app shows.
+func SessionProposalBadge() string { return In(i18n.Locale()).SessionProposalBadge() }
+
+// SessionProposalBadge says "Suggested session"
+// in the language of msgs.
+func (msgs Messages) SessionProposalBadge() string {
+	return Catalog.Format(msgs.locale, "sessionProposalBadge", nil)
+}
+
+// SessionProposalStart says "Start session"
+// in the language the app shows.
+func SessionProposalStart() string { return In(i18n.Locale()).SessionProposalStart() }
+
+// SessionProposalStart says "Start session"
+// in the language of msgs.
+func (msgs Messages) SessionProposalStart() string {
+	return Catalog.Format(msgs.locale, "sessionProposalStart", nil)
+}
+
+// SessionProposalDismiss says "Dismiss"
+// in the language the app shows.
+func SessionProposalDismiss() string { return In(i18n.Locale()).SessionProposalDismiss() }
+
+// SessionProposalDismiss says "Dismiss"
+// in the language of msgs.
+func (msgs Messages) SessionProposalDismiss() string {
+	return Catalog.Format(msgs.locale, "sessionProposalDismiss", nil)
+}
+
+// SessionProposalStarted says "Started"
+// in the language the app shows.
+func SessionProposalStarted() string { return In(i18n.Locale()).SessionProposalStarted() }
+
+// SessionProposalStarted says "Started"
+// in the language of msgs.
+func (msgs Messages) SessionProposalStarted() string {
+	return Catalog.Format(msgs.locale, "sessionProposalStarted", nil)
+}
+
+// SessionProposalDismissed says "Dismissed"
+// in the language the app shows.
+func SessionProposalDismissed() string { return In(i18n.Locale()).SessionProposalDismissed() }
+
+// SessionProposalDismissed says "Dismissed"
+// in the language of msgs.
+func (msgs Messages) SessionProposalDismissed() string {
+	return Catalog.Format(msgs.locale, "sessionProposalDismissed", nil)
+}
+
+// SessionProposalOpen says "Open session"
+// in the language the app shows.
+func SessionProposalOpen() string { return In(i18n.Locale()).SessionProposalOpen() }
+
+// SessionProposalOpen says "Open session"
+// in the language of msgs.
+func (msgs Messages) SessionProposalOpen() string {
+	return Catalog.Format(msgs.locale, "sessionProposalOpen", nil)
+}
+
+// SessionProposalWorktree says "Worktree"
+// in the language the app shows.
+func SessionProposalWorktree() string { return In(i18n.Locale()).SessionProposalWorktree() }
+
+// SessionProposalWorktree says "Worktree"
+// in the language of msgs.
+func (msgs Messages) SessionProposalWorktree() string {
+	return Catalog.Format(msgs.locale, "sessionProposalWorktree", nil)
+}

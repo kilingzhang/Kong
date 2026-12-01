@@ -327,10 +327,10 @@ func TestPureQADirectAnswerZeroExtraSwitches(t *testing.T) {
 		t.Fatalf("expected planner profile override in plan phase, got %+v", plan.ProfileOverride)
 	}
 	if !ExposeExitPlanMode(&sess) || ExposeEnterPlanMode(&sess) {
-		t.Fatal("expected only orc_exit_plan_mode exposed in plan phase")
+		t.Fatal("expected only plan_exit exposed in plan phase")
 	}
 
-	// Planner answers pure Q&A without calling orc_exit_plan_mode.
+	// Planner answers pure Q&A without calling plan_exit.
 	act, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
 		TurnID:        "t-qa",
 		Status:        "completed",
@@ -361,10 +361,10 @@ func TestPlanExecuteReviewRelayAndBoundedHandoff(t *testing.T) {
 
 	// Wrong-phase enter_plan_mode rejected in plan phase.
 	if _, err := mod.HandleEnterPlanMode(ctx, sess.ID, json.RawMessage(`{"reason":"too early"}`)); !errors.Is(err, ErrCapabilityDenied) {
-		t.Fatalf("expected capability_denied for orc_enter_plan_mode in plan phase, got %v", err)
+		t.Fatalf("expected capability_denied for plan_enter in plan phase, got %v", err)
 	}
 
-	// Planner invokes orc_exit_plan_mode({plan}).
+	// Planner invokes plan_exit({plan}).
 	ackRaw, err := mod.HandleExitPlanMode(ctx, sess.ID, json.RawMessage(`{"plan":"1. Add parser\n2. Run go test -race"}`))
 	if err != nil {
 		t.Fatalf("HandleExitPlanMode: %v", err)
@@ -408,7 +408,7 @@ func TestPlanExecuteReviewRelayAndBoundedHandoff(t *testing.T) {
 
 	// Wrong-phase exit_plan_mode rejected in execute phase.
 	if _, err := mod.HandleExitPlanMode(ctx, sess.ID, json.RawMessage(`{"plan":"illegal"}`)); !errors.Is(err, ErrCapabilityDenied) {
-		t.Fatalf("expected capability_denied for orc_exit_plan_mode in execute phase, got %v", err)
+		t.Fatalf("expected capability_denied for plan_exit in execute phase, got %v", err)
 	}
 
 	// Simulate oversized diff (>64 KiB) and oversized stderr (>8 KiB) to verify HandoffBundle bounding.
@@ -418,7 +418,7 @@ func TestPlanExecuteReviewRelayAndBoundedHandoff(t *testing.T) {
 	}
 	host.touched[sess.ID] = []string{"parser.go"}
 
-	// Executor invokes orc_enter_plan_mode({reason}) -> P2 flips to plan_review with bounded handoff & reset counters.
+	// Executor invokes plan_enter({reason}) -> P2 flips to plan_review with bounded handoff & reset counters.
 	_ = mod.OnStepObserved(ctx, &stored, agentsvc.StepEvent{ItemID: "step-1", Kind: agentsvc.StepKindFileChange})
 	if stored.Schedulers.Orchestrator.InvocationsSinceHandoff != 1 {
 		t.Fatalf("expected InvocationsSinceHandoff=1, got %d", stored.Schedulers.Orchestrator.InvocationsSinceHandoff)
@@ -514,7 +514,7 @@ func TestTwoFailureRuleAndSoftGateApprovalEnforcement(t *testing.T) {
 	}
 	allowed, gwGated := host.gw.allowedTools(sess.ID)
 	if !gwGated || !slices.Equal(allowed, []string{ToolEnterPlanMode}) {
-		t.Fatalf("expected gateway GateToolsUntil([orc_enter_plan_mode]), got gated=%v allowed=%v", gwGated, allowed)
+		t.Fatalf("expected gateway GateToolsUntil([plan_enter]), got gated=%v allowed=%v", gwGated, allowed)
 	}
 
 	// Verify two_failure_escalation event emitted and subprocess was NOT hard-killed.
@@ -542,10 +542,10 @@ func TestTwoFailureRuleAndSoftGateApprovalEnforcement(t *testing.T) {
 		t.Fatalf("expected ApprovalDeny for shell command under soft gate, got %+v", denyCmd)
 	}
 
-	// OnApprovalRequest MUST allow orc_enter_plan_mode AND MUST NEVER deny IsUserInput (AskUserQuestion)!
+	// OnApprovalRequest MUST allow plan_enter AND MUST NEVER deny IsUserInput (AskUserQuestion)!
 	allowEnter, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentproto.PendingRequestDynamicToolCall, ToolName: ToolEnterPlanMode})
 	if allowEnter.Action != agentsvc.ApprovalPassThrough {
-		t.Fatalf("expected orc_enter_plan_mode allowed under soft gate, got %+v", allowEnter)
+		t.Fatalf("expected plan_enter allowed under soft gate, got %+v", allowEnter)
 	}
 	allowAsk, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentproto.PendingRequestUserInput, ToolName: "AskUserQuestion", IsUserInput: true})
 	if allowAsk.Action != agentsvc.ApprovalPassThrough {
@@ -643,7 +643,7 @@ func TestCadenceAndUserInterjectionSoftGateWithoutHardKill(t *testing.T) {
 		}
 		allowed, gwGated := host.gw.allowedTools(sess.ID)
 		if !gwGated || !slices.Equal(allowed, []string{ToolEnterPlanMode}) {
-			t.Fatalf("expected GateToolsUntil([orc_enter_plan_mode]), got gated=%v allowed=%v", gwGated, allowed)
+			t.Fatalf("expected GateToolsUntil([plan_enter]), got gated=%v allowed=%v", gwGated, allowed)
 		}
 
 		// BeforeTurnStart while still gated propagates AllowedTools and [plan review due].
@@ -651,7 +651,7 @@ func TestCadenceAndUserInterjectionSoftGateWithoutHardKill(t *testing.T) {
 		tp := &agentsvc.TurnPlan{}
 		_ = mod.BeforeTurnStart(ctx, &cur, tp)
 		if !slices.Equal(tp.AllowedTools, []string{ToolEnterPlanMode}) {
-			t.Fatalf("expected AllowedTools=[orc_enter_plan_mode], got %v", tp.AllowedTools)
+			t.Fatalf("expected AllowedTools=[plan_enter], got %v", tp.AllowedTools)
 		}
 		if !strings.Contains(strings.Join(tp.AppendContext, "\n"), PlanReviewDueMarker) {
 			t.Fatalf("expected [plan review due] in AppendContext: %v", tp.AppendContext)
@@ -815,7 +815,7 @@ func TestInterruptedPendingSignalClearedAndSoftGateAutoHandback(t *testing.T) {
 	host.putSession(sess)
 	_ = mod.Enable(&sess, "", "")
 
-	// Planner calls orc_exit_plan_mode, then user interrupts the turn -> pending transition must be discarded.
+	// Planner calls plan_exit, then user interrupts the turn -> pending transition must be discarded.
 	if _, err := mod.HandleExitPlanMode(ctx, sess.ID, json.RawMessage(`{"plan":"Aborted plan"}`)); err != nil {
 		t.Fatalf("HandleExitPlanMode: %v", err)
 	}
@@ -823,7 +823,7 @@ func TestInterruptedPendingSignalClearedAndSoftGateAutoHandback(t *testing.T) {
 	if err != nil || actInt.Kind != agentsvc.SettledLetRest {
 		t.Fatalf("expected SettledLetRest on interrupted turn, got %+v err=%v", actInt, err)
 	}
-	// Subsequent Q&A turn without calling orc_exit_plan_mode must NOT fire the stale aborted plan.
+	// Subsequent Q&A turn without calling plan_exit must NOT fire the stale aborted plan.
 	actQA, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t2", Status: "completed", AssistantText: "Just answering."})
 	if err != nil || actQA.Kind != agentsvc.SettledLetRest {
 		t.Fatalf("stale pending transition leaked after interrupt: got %+v err=%v", actQA, err)
@@ -948,7 +948,7 @@ func TestOrchestratorAuditRegressionsCmdItemDedupAndPreserveTwoFailureGate(t *te
 func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("plan_review settles without orc_exit_plan_mode resets cleanly to plan", func(t *testing.T) {
+	t.Run("plan_review settles without plan_exit resets cleanly to plan", func(t *testing.T) {
 		host := newMockHost()
 		mod := New(host)
 		sess := newRootSession("s-review-reset")
@@ -1004,7 +1004,7 @@ func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *
 		}
 		revActionCtx := strings.Join(actRev.UserTurnContext, "\n")
 		if !strings.Contains(revActionCtx, "<report>") ||
-			!strings.Contains(revActionCtx, "STOP without calling orc_exit_plan_mode") {
+			!strings.Contains(revActionCtx, "STOP without calling plan_exit") {
 			t.Fatalf("expected user-interjection plan_review UserTurnContext with <report> and explicit dialogue stop rule, got:\n%s", revActionCtx)
 		}
 		if strings.Contains(revActionCtx, "attached unified diff") {
@@ -1025,11 +1025,11 @@ func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *
 		}
 		revCtx := strings.Join(revPlan.UserTurnContext, "\n")
 		if !strings.Contains(revCtx, "Prioritize conversing with the user") ||
-			!strings.Contains(revCtx, "STOP without calling orc_exit_plan_mode") {
+			!strings.Contains(revCtx, "STOP without calling plan_exit") {
 			t.Fatalf("expected user-dialogue priority guidance in plan_review UserTurnContext, got:\n%s", revCtx)
 		}
 
-		// Planner answers directly and stops without calling orc_exit_plan_mode -> must reset back to PhasePlan!
+		// Planner answers directly and stops without calling plan_exit -> must reset back to PhasePlan!
 		restAct, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{
 			TurnID: "t2",
 			Status: "completed",
@@ -1222,7 +1222,7 @@ func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *
 			t.Fatalf("expected plan role block re-injected after compaction, got %v", tp3.AppendContext)
 		}
 
-		// 3) Closing window tightening: after orc_exit_plan_mode is recorded, further approvals are denied
+		// 3) Closing window tightening: after plan_exit is recorded, further approvals are denied
 		//    and control tools are gated until OnTurnSettled transitions phase.
 		if _, err := mod.HandleExitPlanMode(ctx, healed.ID, json.RawMessage(`{"plan":"1. Edit core\n2. Run tests"}`)); err != nil {
 			t.Fatalf("HandleExitPlanMode: %v", err)

@@ -1,0 +1,129 @@
+package servercli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"kong/internal/agentproto"
+	"strings"
+	"testing"
+)
+
+func TestParseCapabilityCLIArgsAndHelp(t *testing.T) {
+	schema := json.RawMessage(`{
+		"type":"object",
+		"properties":{
+			"session_ids":{"type":"array","items":{"type":"string"},"description":"Sessions to delete"},
+			"force_worktree_cleanup":{"type":"boolean","description":"Force cleanup"},
+			"limit":{"type":"integer","description":"Max items"},
+			"reason":{"type":"string","description":"Why"}
+		},
+		"required":["session_ids"]
+	}`)
+
+	parsed, err := parseCapabilityCLIArgs(schema, []string{
+		"--session-ids", "s1,s2",
+		"--session-ids", "s3",
+		"--force-worktree-cleanup",
+		"--limit", "10",
+		"--reason", "cleanup",
+		"--yes",
+	})
+	if err != nil {
+		t.Fatalf("parseCapabilityCLIArgs: %v", err)
+	}
+	if !parsed.yes {
+		t.Fatal("expected --yes parsed")
+	}
+	if parsed.args["limit"] != int64(10) {
+		t.Fatalf("expected limit=10, got %#v", parsed.args["limit"])
+	}
+	if parsed.args["force_worktree_cleanup"] != true {
+		t.Fatalf("expected bool true, got %#v", parsed.args["force_worktree_cleanup"])
+	}
+	ids, ok := parsed.args["session_ids"].([]string)
+	if !ok || len(ids) != 3 || ids[0] != "s1" || ids[2] != "s3" {
+		t.Fatalf("unexpected session_ids: %#v", parsed.args["session_ids"])
+	}
+
+	var buf bytes.Buffer
+	formatActionHelp(&buf, agentproto.CapabilityDescriptor{
+		Name:        "session_delete",
+		Domain:      "session",
+		Action:      "delete",
+		Risk:        agentproto.CapabilityRiskConfirm,
+		Description: "Delete sessions",
+		InputSchema: schema,
+	})
+	if !strings.Contains(buf.String(), "--session-ids*") || !strings.Contains(buf.String(), "Risk: confirm") {
+		t.Fatalf("unexpected help output:\n%s", buf.String())
+	}
+}
+
+type fakeCapBackend struct {
+	caps   []agentproto.CapabilityDescriptor
+	called agentproto.CapabilityInvokeRequest
+}
+
+func (f *fakeCapBackend) List(_ context.Context, _ agentproto.CapabilityListRequest) ([]agentproto.CapabilityDescriptor, error) {
+	return f.caps, nil
+}
+
+func (f *fakeCapBackend) Invoke(_ context.Context, req agentproto.CapabilityInvokeRequest) (agentproto.CapabilityInvokeResult, error) {
+	f.called = req
+	return agentproto.CapabilityInvokeResult{
+		Name:   req.Name,
+		Domain: "session",
+		Action: "list",
+		Risk:   agentproto.CapabilityRiskRead,
+		Result: json.RawMessage(`{"sessions":[],"total":0}`),
+	}, nil
+}
+
+func TestStdioCapabilityMCPServer(t *testing.T) {
+	backend := &fakeCapBackend{
+		caps: []agentproto.CapabilityDescriptor{{
+			Name:        "session_list",
+			Domain:      "session",
+			Action:      "list",
+			Description: "List sessions",
+			Risk:        agentproto.CapabilityRiskRead,
+			CLIExposed:  true,
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer"}}}`),
+		}},
+	}
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_list","arguments":{"limit":5}}}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	if err := runStdioCapabilityMCPServer(context.Background(), backend, "sess-1", strings.NewReader(input), &out); err != nil {
+		t.Fatalf("runStdioCapabilityMCPServer: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 JSON-RPC responses, got %d:\n%s", len(lines), out.String())
+	}
+	if !strings.Contains(lines[1], `"session_list"`) {
+		t.Fatalf("tools/list missing session_list: %s", lines[1])
+	}
+	if backend.called.Name != "session_list" || backend.called.SessionID != "sess-1" {
+		t.Fatalf("unexpected invoke request: %+v", backend.called)
+	}
+	var callResp struct {
+		Result struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(lines[2]), &callResp); err != nil {
+		t.Fatalf("unmarshal tools/call response: %v (%s)", err, lines[2])
+	}
+	if len(callResp.Result.Content) == 0 || !strings.Contains(callResp.Result.Content[0].Text, `"total":0`) {
+		t.Fatalf("tools/call missing result payload: %s", lines[2])
+	}
+}

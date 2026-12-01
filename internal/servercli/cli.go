@@ -61,8 +61,11 @@ func parseLeadingGlobalFlags(args []string) (cliTarget, []string, bool) {
 }
 
 func isCLIGroup(cmd string) bool {
+	if isCapabilityCLIDomain(cmd) {
+		return true
+	}
 	switch cmd {
-	case "server", "api", "plugin", "hosts", "relay", "inspect", "creation", "update", "state", "__internal":
+	case "server", "api", "mcp", "plugin", "hosts", "relay", "inspect", "creation", "update", "state", "__internal":
 		return true
 	default:
 		return false
@@ -94,10 +97,14 @@ func Run(args []string) (bool, int) {
 	switch rest[0] {
 	case "__internal":
 		return true, dispatchInternalGroup(rest[1:])
+	case "mcp":
+		return true, dispatchMCPGroup(target, rest[1:])
 	case "server":
 		return true, dispatchServerGroup(target, rest[1:])
 	case "api":
 		return true, dispatchAPIGroup(target, rest[1:])
+	case "session", "schedule", "worktree", "device", "swarm":
+		return true, dispatchCapabilityDomainGroup(target, rest[0], rest[1:])
 	case "plugin":
 		return true, dispatchPluginGroup(target, rest[1:])
 	case "hosts":

@@ -521,7 +521,7 @@ func TestHookChainOnTurnSettledP2SkipsP3AndP4(t *testing.T) {
 
 	act, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{
 		Status:        "completed",
-		ControlSignal: "orc_exit_plan_mode",
+		ControlSignal: "plan_exit",
 	})
 	if err != nil {
 		t.Fatalf("RunOnTurnSettled: %v", err)

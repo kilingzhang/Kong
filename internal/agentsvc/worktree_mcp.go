@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// WorktreeMCPStatusResult is returned by kong_worktree_status.
+// WorktreeMCPStatusResult is returned by worktree_status.
 type WorktreeMCPStatusResult struct {
 	InWorktree     bool     `json:"in_worktree"`
 	WorktreePath   string   `json:"worktree_path,omitempty"`
@@ -28,7 +28,7 @@ type WorktreeMCPStatusResult struct {
 	Reason         string   `json:"reason,omitempty"`
 }
 
-// WorktreeMCPHandoffArgs is the JSON input accepted by kong_worktree_handoff.
+// WorktreeMCPHandoffArgs is the JSON input accepted by worktree_handoff.
 type WorktreeMCPHandoffArgs struct {
 	Branch             string   `json:"branch,omitempty"`
 	BaseRef            string   `json:"base_ref,omitempty"`
@@ -38,7 +38,7 @@ type WorktreeMCPHandoffArgs struct {
 	Repositories       []string `json:"repositories,omitempty"`
 }
 
-// WorktreeMCPHandoffResult is returned by kong_worktree_handoff.
+// WorktreeMCPHandoffResult is returned by worktree_handoff.
 type WorktreeMCPHandoffResult struct {
 	OK                    bool   `json:"ok"`
 	WorktreePath          string `json:"worktree_path,omitempty"`
@@ -48,8 +48,8 @@ type WorktreeMCPHandoffResult struct {
 	Message               string `json:"message,omitempty"`
 }
 
-// IsSessionEligibleForWorktreeMCP reports whether sess should expose kong_worktree_status
-// and kong_worktree_handoff by default. Only ordinary local Git sessions NOT yet in a
+// IsSessionEligibleForWorktreeMCP reports whether sess should expose worktree_status
+// and worktree_handoff by default. Only ordinary local Git sessions NOT yet in a
 // worktree expose them; non-Git, sidechat/subagent, archived, and already-in-worktree
 // sessions expose 0 worktree MCP tools and incur 0 loopback HTTP overhead.
 func (s *Service) IsSessionEligibleForWorktreeMCP(sess *agentproto.Session) bool {
@@ -93,7 +93,7 @@ func hasLocalGitDirFast(dir string) bool {
 	return false
 }
 
-// HandleWorktreeStatusMCP implements the kong_worktree_status control MCP tool.
+// HandleWorktreeStatusMCP implements the worktree_status control MCP tool.
 func (s *Service) HandleWorktreeStatusMCP(ctx context.Context, sessionID string, _ json.RawMessage) (json.RawMessage, error) {
 	sess, proj, ok := s.FindSessionAny(sessionID)
 	if !ok {
@@ -146,7 +146,7 @@ func (s *Service) HandleWorktreeStatusMCP(ctx context.Context, sessionID string,
 	return json.Marshal(res)
 }
 
-// HandleWorktreeHandoffMCP implements kong_worktree_handoff: creates an isolated worktree
+// HandleWorktreeHandoffMCP implements worktree_handoff: creates an isolated worktree
 // for sessionID, atomically rebinds the session with CAS (rolling back on conflict), runs
 // any configured RunOnWorktreeCreate script, hides worktree MCP tools, and dispatches
 // continuation_prompt in the new worktree via TransitionCreateWithHandoff.
@@ -158,7 +158,7 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 	var args WorktreeMCPHandoffArgs
 	if len(rawArgs) > 0 {
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
-			return nil, fmt.Errorf("invalid kong_worktree_handoff arguments: %w", err)
+			return nil, fmt.Errorf("invalid worktree_handoff arguments: %w", err)
 		}
 	}
 

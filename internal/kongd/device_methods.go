@@ -148,7 +148,7 @@ func (s *Server) registerDeviceMCPHandlers() {
 
 	_ = gw.SetToolHandler(ctrlmcp.ToolDeviceList, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		var in struct {
-			HostID string `json:"hostId"`
+			HostID string `json:"host_id"`
 		}
 		_ = json.Unmarshal(args, &in)
 		st, err := s.devices.List(ctx, kongproto.ListInput{})
@@ -189,8 +189,8 @@ func (s *Server) registerDeviceMCPHandlers() {
 			statuses = fStatuses
 		}
 		type openRef struct {
-			HostID   string `json:"hostId"`
-			DeviceID string `json:"deviceId"`
+			HostID   string `json:"host_id"`
+			DeviceID string `json:"device_id"`
 		}
 		open := []openRef{}
 		for _, sess := range st.Sessions {
@@ -208,9 +208,9 @@ func (s *Server) registerDeviceMCPHandlers() {
 
 	_ = gw.SetToolHandler(ctrlmcp.ToolDeviceOpen, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		var in struct {
-			DeviceID string             `json:"deviceId"`
+			DeviceID string             `json:"device_id"`
 			Platform kongproto.Platform `json:"platform"`
-			HostID   string             `json:"hostId"`
+			HostID   string             `json:"host_id"`
 		}
 		_ = json.Unmarshal(args, &in)
 		res, err := s.devices.AgentOpen(ctx, caller.SessionID, in.HostID, in.DeviceID, in.Platform)
@@ -222,8 +222,8 @@ func (s *Server) registerDeviceMCPHandlers() {
 
 	_ = gw.SetToolHandler(ctrlmcp.ToolDeviceScreenshot, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		var in struct {
-			DeviceID string `json:"deviceId"`
-			HostID   string `json:"hostId"`
+			DeviceID string `json:"device_id"`
+			HostID   string `json:"host_id"`
 		}
 		_ = json.Unmarshal(args, &in)
 		sessions := s.devices.SessionsForThread(caller.SessionID)
@@ -244,9 +244,9 @@ func (s *Server) registerDeviceMCPHandlers() {
 			}
 		}
 		if target == nil {
-			msg := "No device is open in this thread. Call device_open first."
+			msg := "No device is open in this session. Call device_open first."
 			if in.DeviceID != "" {
-				msg = "Device " + in.DeviceID + " is not open in this thread. Call device_open first."
+				msg = "Device " + in.DeviceID + " is not open in this session. Call device_open first."
 			}
 			return nil, &ctrlmcp.GatewayError{
 				Code:    "device_not_open",
@@ -274,8 +274,8 @@ func (s *Server) registerDeviceMCPHandlers() {
 
 	_ = gw.SetToolHandler(ctrlmcp.ToolDeviceClose, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		var in struct {
-			DeviceID string `json:"deviceId"`
-			HostID   string `json:"hostId"`
+			DeviceID string `json:"device_id"`
+			HostID   string `json:"host_id"`
 			Shutdown bool   `json:"shutdown"`
 		}
 		_ = json.Unmarshal(args, &in)

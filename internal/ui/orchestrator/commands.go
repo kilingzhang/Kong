@@ -325,8 +325,8 @@ func isInternalPromptLeak(raw string) bool {
 	}
 	return strings.Contains(lower, "[plan review due]") ||
 		strings.Contains(lower, "reached review cadence") ||
-		strings.Contains(lower, "orc_enter_plan_mode") ||
-		strings.Contains(lower, "orc_exit_plan_mode") ||
+		strings.Contains(lower, "plan_enter") ||
+		strings.Contains(lower, "plan_exit") ||
 		strings.Contains(lower, "handing back to planner") ||
 		lower == "execution review requested"
 }

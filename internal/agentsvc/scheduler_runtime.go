@@ -127,8 +127,8 @@ func (s *Service) maxSchedulerContinuations() int {
 	return limit
 }
 
-// RecordControlSignal records an internal control tool invocation (goal_complete, orc_exit_plan_mode,
-// orc_enter_plan_mode, swarm_wait) onto the active turn outcome tracker so OnTurnSettled receives it.
+// RecordControlSignal records an internal control tool invocation (goal_complete, plan_exit,
+// plan_enter, swarm_wait) onto the active turn outcome tracker so OnTurnSettled receives it.
 func (s *Service) RecordControlSignal(sessionID, toolName string, args json.RawMessage) {
 	sid := strings.TrimSpace(sessionID)
 	name := strings.TrimSpace(toolName)

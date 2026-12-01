@@ -420,7 +420,7 @@ func normalizeMentionInputs(raw []agentproto.MentionInput) []agentproto.MentionI
 
 // orchestratorExecuteSteerDirective wraps a mid-execution user steer prompt with an immediate
 // handback instruction on the wire so the running Executor stops working on the superseded plan
-// and hands back via orc_enter_plan_mode, while keeping UI bubbles clean (opts.Prompt unchanged).
+// and hands back via plan_enter, while keeping UI bubbles clean (opts.Prompt unchanged).
 func orchestratorExecuteSteerDirective(sess agentproto.Session, userPrompt string) string {
 	orc := sess.Schedulers.Orchestrator
 	if orc == nil || !orc.Enabled || !strings.EqualFold(strings.TrimSpace(orc.Phase), "execute") {
@@ -430,7 +430,7 @@ func orchestratorExecuteSteerDirective(sess agentproto.Session, userPrompt strin
 		return userPrompt
 	}
 	return schedulerContextOpenTag + "\n" +
-		"[plan review due] The user sent the message below while you were working. Every user message is handled by the planner, so do not answer or act on the message yourself. Do not call any other tool first; call orc_enter_plan_mode now with a concise status report as its reason (which plan steps are done, what verifications ran and showed, and what remains).\n" +
+		"[plan review due] The user sent the message below while you were working. Every user message is handled by the planner, so do not answer or act on the message yourself. Do not call any other tool first; call plan_enter now with a concise status report as its reason (which plan steps are done, what verifications ran and showed, and what remains).\n" +
 		schedulerContextCloseTag + "\n\n" + userPrompt
 }
 

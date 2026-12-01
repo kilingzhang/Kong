@@ -359,7 +359,7 @@ func buildHandoffCoverage(strategy, sourceSessionID string, fromTurn, toTurn int
 		fmt.Sprintf("Source item range: %s through %s.", firstItem, lastItem),
 	}
 	if includeThreadReadHint {
-		lines = append(lines, fmt.Sprintf("Recover an omitted item only when the request needs it, with kong_thread_read({threadId:%q,view:\"activity\",itemId:\"<omitted item ID>\",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Turn/item IDs identify historical activity; no foreign tool calls are replayed.", sess))
+		lines = append(lines, fmt.Sprintf("Recover an omitted item only when the request needs it, with session_read({session_id:%q,view:\"activity\",item_id:\"<omitted item ID>\",max_chars_per_item:4000}); continue long text with text_offset=nextTextOffset until null. Items included below need no read. Turn/item IDs identify historical activity; no foreign tool calls are replayed.", sess))
 	} else {
 		lines = append(lines, "Items included below summarize turns that ran on another provider while this thread was inactive. Turn/item IDs identify historical activity; no foreign tool calls are replayed.")
 	}

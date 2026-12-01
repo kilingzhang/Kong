@@ -57,7 +57,7 @@ const (
 	DefaultRateLimitMax    = 20
 	DefaultRateLimitWindow = 10 * time.Second
 
-	// DefaultReadLimit and MaxReadLimit bound swarm_read_board page sizes.
+	// DefaultReadLimit and MaxReadLimit bound swarm_board page sizes.
 	DefaultReadLimit = 20
 	MaxReadLimit     = 200
 
@@ -75,8 +75,8 @@ const (
 // Swarm control tool names exposed via MCPGateway.
 const (
 	ToolSwarmManage      = "swarm_manage"
-	ToolSwarmPostMessage = "swarm_post_message"
-	ToolSwarmReadBoard   = "swarm_read_board"
+	ToolSwarmPost = "swarm_post"
+	ToolSwarmBoard   = "swarm_board"
 	ToolSwarmWait        = "swarm_wait"
 )
 
@@ -222,25 +222,25 @@ type ManageResult struct {
 	Ended   bool                           `json:"ended,omitempty"`
 }
 
-// PostMessageArgs defines JSON arguments for swarm_post_message.
+// PostMessageArgs defines JSON arguments for swarm_post.
 type PostMessageArgs struct {
 	Text string `json:"text"`
 }
 
-// PostMessageResult is the JSON payload returned by swarm_post_message.
+// PostMessageResult is the JSON payload returned by swarm_post.
 type PostMessageResult struct {
 	Message agentproto.SwarmBoardMessage `json:"message"`
 	Woken   []string                     `json:"woken,omitempty"`
 }
 
-// ReadBoardArgs defines JSON arguments for swarm_read_board.
+// ReadBoardArgs defines JSON arguments for swarm_board.
 type ReadBoardArgs struct {
 	Since int64   `json:"since,omitempty"`
 	Limit int     `json:"limit,omitempty"`
 	Seqs  []int64 `json:"seqs,omitempty"`
 }
 
-// ReadBoardResult is the JSON payload returned by swarm_read_board.
+// ReadBoardResult is the JSON payload returned by swarm_board.
 type ReadBoardResult struct {
 	SwarmID     string                         `json:"swarm_id"`
 	Messages    []agentproto.SwarmBoardMessage `json:"messages"`
@@ -273,12 +273,12 @@ func ToolDescriptors() []agentproto.ToolDescriptor {
 			InputSchema: json.RawMessage(`{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["add","status","models","model","kill","title","end","plan","mode"]},"name":{"type":"string"},"brief":{"type":"string"},"archetype":{"type":"string","enum":["research","scoped_edit","complex_module","verify"]},"mode":{"type":"string","enum":["auto","adaptive","strict"]},"workspace":{"type":"string","enum":["inherit","share","branch"]},"profile":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"author":{"type":"string"},"fork":{"type":"string"},"n":{"type":"integer"},"tasks":{"type":"array","items":{"type":"string"}},"channels":{"type":"array","items":{"type":"string"}},"title":{"type":"string"}}}`),
 		},
 		{
-			Name:        ToolSwarmPostMessage,
+			Name:        ToolSwarmPost,
 			Description: "Post a message to the shared Swarm message board. Mentions (@name, @prefix, @all, @#channel) wake recipients.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["text"],"properties":{"text":{"type":"string"}}}`),
 		},
 		{
-			Name:        ToolSwarmReadBoard,
+			Name:        ToolSwarmBoard,
 			Description: "Read messages from the shared Swarm message board using since cursor, limit, or explicit seqs.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"since":{"type":"integer"},"limit":{"type":"integer"},"seqs":{"type":"array","items":{"type":"integer"}}}}`),
 		},

@@ -1,0 +1,213 @@
+//go:build !ios && !android
+
+package ctrlmcp
+
+import (
+	"encoding/json"
+	"kong/internal/agentproto"
+	"strings"
+)
+
+// Canonical Session-domain control tool names.
+const (
+	ToolSessionList    = "session_list"
+	ToolSessionSearch  = "session_search"
+	ToolSessionTargets = "session_targets"
+	ToolSessionStart   = "session_start"
+	ToolSessionSend    = "session_send"
+	ToolSessionHandoff = "session_handoff"
+	ToolSessionUpdate  = "session_update"
+	ToolSessionDelete  = "session_delete"
+)
+
+var (
+	schemaSessionList = json.RawMessage(`{"type":"object","properties":{"project_id":{"type":"string","description":"Optional project ID filter (omit for current project; pass \"*\" for all projects)."},"include_archived":{"type":"boolean","description":"Include archived sessions (default false)."},"lineage":{"type":"string","enum":["all","root","children"],"description":"Filter by session lineage (default \"all\")."},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Maximum sessions to return (default 20, max 100)."}},"additionalProperties":false}`)
+
+	schemaSessionSearch = json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"Case-insensitive search query matched against session titles and persisted transcript text."},"project_id":{"type":"string","description":"Optional project ID filter (omit for all visible projects)."},"include_archived":{"type":"boolean","description":"Include archived sessions (default false)."},"limit":{"type":"integer","minimum":1,"maximum":50,"description":"Maximum matching sessions to return (default 20, max 50)."}},"required":["query"],"additionalProperties":false}`)
+
+	schemaSessionTargets = json.RawMessage(`{"type":"object","properties":{"project_root":{"type":"string","description":"Optional project directory path to check local workspace accessibility."}},"additionalProperties":false}`)
+
+	schemaSessionStart = json.RawMessage(`{"type":"object","properties":{"prompt":{"type":"string","description":"Initial user prompt for the new session (required unless starting an existing proposal_id)."},"title":{"type":"string","description":"Short descriptive title for the new session."},"project_id":{"type":"string","description":"Target project ID (defaults to caller's project)."},"context":{"type":"string","enum":["fresh","fork"],"description":"fresh (default) starts clean; fork inherits history from source_session_id."},"source_session_id":{"type":"string","description":"Source session to fork when context is \"fork\" (defaults to \"self\")."},"background":{"type":"string","description":"Optional background context prepended to a fresh session's initial prompt."},"model":{"type":"string","description":"Optional model override."},"reasoning_effort":{"type":"string","description":"Optional reasoning effort override."},"runtime_mode":{"type":"string","enum":["read-only","workspace-write","auto","full-access"],"description":"Optional permission mode (must not exceed caller's own runtime_mode)."},"use_worktree":{"type":"boolean","description":"Run the new session in an isolated Git worktree."},"source_branch":{"type":"string","description":"Optional base branch for a new worktree."},"branch_name":{"type":"string","description":"Optional branch name for a new worktree."},"server_id":{"type":"string","description":"Optional execution device server ID (defaults to local)."},"proposal":{"type":"boolean","description":"When true, emit an interactive proposed-session card for user approval instead of starting immediately."},"tldr":{"type":"string","description":"One or two plain sentences shown on the proposal card when proposal=true."},"proposal_id":{"type":"string","description":"Start a previously created pending proposal by ID."}},"additionalProperties":false}`)
+
+	schemaSessionSend = json.RawMessage(`{"type":"object","properties":{"session_id":{"type":"string","description":"Target session ID."},"action":{"type":"string","enum":["message","stop"],"description":"message (default) enqueues a prompt; stop interrupts the active turn."},"prompt":{"type":"string","description":"Prompt text to enqueue when action is \"message\"."},"priority":{"type":"boolean","description":"Enqueue ahead of normal queued turns."}},"required":["session_id"],"additionalProperties":false}`)
+
+	schemaSessionHandoff = json.RawMessage(`{"type":"object","properties":{"title":{"type":"string","description":"Short title naming the handed-off task."},"remaining_plan":{"type":"string","description":"Remaining steps, target files, and verification criteria for the new session."},"context":{"type":"string","enum":["fork","fresh"],"description":"fork (default) inherits current history; fresh starts clean."},"use_worktree":{"type":"boolean","description":"Run the handed-off session in an isolated Git worktree."},"server_id":{"type":"string","description":"Optional execution device server ID."}},"required":["title","remaining_plan"],"additionalProperties":false}`)
+
+	schemaSessionUpdate = json.RawMessage(`{"type":"object","properties":{"session_id":{"type":"string","description":"Target session ID (defaults to \"self\")."},"title":{"type":"string","description":"New session title."},"archived":{"type":"boolean","description":"true to archive, false to unarchive."},"promote_sidechat":{"type":"boolean","description":"When true, promote a sidechat in place into a top-level root session."},"model":{"type":"string","description":"Model override (omitted preserves current value)."},"reasoning_effort":{"type":"string","description":"Reasoning effort override (omitted preserves current value)."},"service_tier":{"type":"string","enum":["standard","fast"],"description":"Service tier override (omitted preserves current value)."},"runtime_mode":{"type":"string","enum":["read-only","workspace-write","auto","full-access"],"description":"Permission mode update. Raising permissions requires explicit confirmation."}},"additionalProperties":false}`)
+
+	schemaSessionDelete = json.RawMessage(`{"type":"object","properties":{"session_ids":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":25,"description":"One to 25 session IDs to delete permanently."},"force_worktree_cleanup":{"type":"boolean","description":"Also remove attached worktrees if dirty (default false)."},"reason":{"type":"string","description":"Short human-readable reason shown in the confirmation prompt."}},"required":["session_ids"],"additionalProperties":false}`)
+)
+
+func exposeRootSessionCapability(sess *agentproto.Session) bool {
+	return sess != nil && !sess.IsHiddenChild() && strings.TrimSpace(sess.Lineage.ParentSessionID) == ""
+}
+
+func exposeSessionRead(sess *agentproto.Session) bool {
+	return exposeRootSessionCapability(sess) || exposeThreadRead(sess)
+}
+
+func sessionRuntimeModeRank(mode string) int {
+	switch agentproto.NormalizeRuntimeMode(mode) {
+	case agentproto.RuntimeModeReadOnly:
+		return 0
+	case agentproto.RuntimeModeWorkspaceWrite:
+		return 1
+	case agentproto.RuntimeModeAuto:
+		return 2
+	default:
+		return 3 // full-access
+	}
+}
+
+func resolveSessionUpdateRisk(liveSess *agentproto.Session, rawArgs json.RawMessage) agentproto.CapabilityRisk {
+	var in struct {
+		RuntimeMode string `json:"runtime_mode"`
+	}
+	if len(rawArgs) == 0 || json.Unmarshal(rawArgs, &in) != nil {
+		return agentproto.CapabilityRiskWrite
+	}
+	wantMode := strings.TrimSpace(in.RuntimeMode)
+	if wantMode == "" {
+		return agentproto.CapabilityRiskWrite
+	}
+	if liveSess == nil {
+		if sessionRuntimeModeRank(wantMode) > sessionRuntimeModeRank(agentproto.RuntimeModeReadOnly) {
+			return agentproto.CapabilityRiskConfirm
+		}
+		return agentproto.CapabilityRiskWrite
+	}
+	if sessionRuntimeModeRank(wantMode) > sessionRuntimeModeRank(liveSess.RuntimeMode) {
+		return agentproto.CapabilityRiskConfirm
+	}
+	return agentproto.CapabilityRiskWrite
+}
+
+func checkSessionCapabilityAccess(toolName string, risk agentproto.CapabilityRisk, liveSess *agentproto.Session) error {
+	if liveSess == nil {
+		return capabilityDenied(toolName, "caller session not found")
+	}
+	if risk == agentproto.CapabilityRiskRead {
+		if toolName == ToolSessionRead {
+			if !exposeSessionRead(liveSess) {
+				return capabilityDenied(toolName, "session history reading is not exposed for this session")
+			}
+			return nil
+		}
+		if !exposeRootSessionCapability(liveSess) {
+			return capabilityDenied(toolName, "session capability is restricted to root sessions")
+		}
+		return nil
+	}
+	if isNonRootChild(liveSess) {
+		return capabilityDenied(toolName, "cross-session write capabilities are restricted to root sessions")
+	}
+	if agentproto.NormalizeRuntimeMode(liveSess.RuntimeMode) == agentproto.RuntimeModeReadOnly {
+		return capabilityDenied(toolName, "write capability is not permitted in read-only runtime mode")
+	}
+	return nil
+}
+
+func builtInSessionToolDecls() []ToolDecl {
+	return []ToolDecl{
+		{
+			Name:          ToolSessionList,
+			Domain:        "session",
+			Action:        "list",
+			Description:   "List sessions in the current project or across all projects, returning ID, title, status, model, device, and timestamps.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    true,
+			InputSchema:   schemaSessionList,
+			ExposeToModel: exposeRootSessionCapability,
+			TargetCheck:   TargetSessionCapability,
+		},
+		{
+			Name:          ToolSessionRead,
+			Domain:        "session",
+			Action:        "read",
+			Description:   "Read a session's summary or history by session_id (defaults to \"self\"). View 'summary', 'messages' (default), or 'activity' (all items). Recover omitted handoff items with item_id and page long text with text_offset=nextTextOffset until null.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    true,
+			InputSchema:   schemaSessionRead,
+			ExposeToModel: exposeSessionRead,
+			TargetCheck:   TargetSessionCapability,
+		},
+		{
+			Name:          ToolSessionSearch,
+			Domain:        "session",
+			Action:        "search",
+			Description:   "Search across sessions by title and persisted transcript text, returning matching sessions and snippets.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    true,
+			InputSchema:   schemaSessionSearch,
+			ExposeToModel: exposeRootSessionCapability,
+			TargetCheck:   TargetSessionCapability,
+		},
+		{
+			Name:          ToolSessionTargets,
+			Domain:        "session",
+			Action:        "targets",
+			Description:   "List available execution devices, hardware attributes, active turn counts, and local project path accessibility.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    true,
+			InputSchema:   schemaSessionTargets,
+			ExposeToModel: exposeRootSessionCapability,
+			TargetCheck:   TargetSessionCapability,
+		},
+		{
+			Name:          ToolSessionStart,
+			Domain:        "session",
+			Action:        "start",
+			Description:   "Start a new fresh or forked session, or emit an interactive proposal card (proposal=true) waiting for user approval. Permission mode cannot exceed caller's mode.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    true,
+			InputSchema:   schemaSessionStart,
+			ExposeToModel: exposeRootSessionCapability,
+			TargetCheck:   TargetSessionCapability,
+		},
+		{
+			Name:          ToolSessionSend,
+			Domain:        "session",
+			Action:        "send",
+			Description:   "Send a message to a target session (action=\"message\") or stop its active turn (action=\"stop\").",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    true,
+			InputSchema:   schemaSessionSend,
+			ExposeToModel: exposeRootSessionCapability,
+			TargetCheck:   TargetSessionCapability,
+		},
+		{
+			Name:          ToolSessionHandoff,
+			Domain:        "session",
+			Action:        "handoff",
+			Description:   "Hand off a remaining plan into a newly started forked or fresh session.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    true,
+			InputSchema:   schemaSessionHandoff,
+			ExposeToModel: exposeRootSessionCapability,
+			TargetCheck:   TargetSessionCapability,
+		},
+		{
+			Name:          ToolSessionUpdate,
+			Domain:        "session",
+			Action:        "update",
+			Description:   "Patch session metadata or settings (title, archived, promote_sidechat, model, reasoning_effort, service_tier, runtime_mode). Omitted fields stay unchanged; raising runtime_mode requires confirmation.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    true,
+			InputSchema:   schemaSessionUpdate,
+			ExposeToModel: exposeRootSessionCapability,
+			TargetCheck:   TargetSessionCapability,
+			ResolveRisk:   resolveSessionUpdateRisk,
+		},
+		{
+			Name:          ToolSessionDelete,
+			Domain:        "session",
+			Action:        "delete",
+			Description:   "Permanently delete 1 to 25 sessions. Always requires explicit user confirmation.",
+			Risk:          agentproto.CapabilityRiskConfirm,
+			CLIExposed:    true,
+			InputSchema:   schemaSessionDelete,
+			ExposeToModel: exposeRootSessionCapability,
+			TargetCheck:   TargetSessionCapability,
+		},
+	}
+}

@@ -114,7 +114,8 @@ func TestDeviceMCPToolsAndLazyHTTPZeroToolsInvariant(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. With DeviceEligible=false and LazyHTTP=true, zero tools are visible and zero HTTP sockets are bound.
+	// 1. With DeviceEligible=false and LazyHTTP=true, root session exposes no device_* tools,
+	// and an ineligible hidden subagent exposes zero tools and binds zero HTTP sockets.
 	gw, err := ctrlmcp.NewGateway(ctrlmcp.Options{
 		LazyHTTP:       true,
 		DeviceEligible: func(*agentproto.Session) bool { return false },
@@ -123,10 +124,19 @@ func TestDeviceMCPToolsAndLazyHTTPZeroToolsInvariant(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = gw.Close() })
-	if tools := gw.VisibleTools(&sess); len(tools) != 0 {
-		t.Fatalf("expected zero MCP tools when device access is disabled, got %+v", tools)
+	for _, td := range gw.VisibleTools(&sess) {
+		if strings.HasPrefix(td.Name, "device_") {
+			t.Fatalf("expected no device_* MCP tools when device access is disabled, got %q", td.Name)
+		}
 	}
-	endpoint, _, err := gw.AttachSession(&sess)
+	hiddenSess := agentproto.Session{
+		ID:      "sess-hidden-sub",
+		Lineage: agentproto.SessionLineage{Kind: "subagent", ParentSessionID: sess.ID},
+	}
+	if tools := gw.VisibleTools(&hiddenSess); len(tools) != 0 {
+		t.Fatalf("expected zero MCP tools for ineligible hidden subagent, got %+v", tools)
+	}
+	endpoint, _, err := gw.AttachSession(&hiddenSess)
 	if err != nil {
 		t.Fatalf("AttachSession failed: %v", err)
 	}
@@ -151,8 +161,14 @@ func TestDeviceMCPToolsAndLazyHTTPZeroToolsInvariant(t *testing.T) {
 		t.Fatalf("SetToolHandler failed: %v", err)
 	}
 	vis := gw.VisibleTools(&sess)
-	if len(vis) < 4 {
-		t.Fatalf("expected 4 device tools when DeviceEligible=true, got %+v", vis)
+	deviceCount := 0
+	for _, td := range vis {
+		if strings.HasPrefix(td.Name, "device_") {
+			deviceCount++
+		}
+	}
+	if deviceCount != 4 {
+		t.Fatalf("expected 4 device_* tools when DeviceEligible=true, got %d (%+v)", deviceCount, vis)
 	}
 
 	endpoint, token, err := gw.AttachSession(&sess)
@@ -160,7 +176,7 @@ func TestDeviceMCPToolsAndLazyHTTPZeroToolsInvariant(t *testing.T) {
 		t.Fatalf("AttachSession with device tools enabled failed: endpoint=%q err=%v", endpoint, err)
 	}
 
-	rpcBody := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"device_screenshot","arguments":{"deviceId":"SIM-1"}}}`
+	rpcBody := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"device_screenshot","arguments":{"device_id":"SIM-1"}}}`
 	httpReq, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, endpoint, strings.NewReader(rpcBody))
 	httpReq.Header.Set("Authorization", "Bearer "+token)
 	httpReq.Header.Set("Content-Type", "application/json")

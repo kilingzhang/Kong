@@ -1,0 +1,212 @@
+package chat
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+// SessionProposalCardOpts configures rendering a session_start(proposal=true) timeline card.
+type SessionProposalCardOpts struct {
+	Palette       kit.Palette
+	Tones         kit.AgentTones
+	Tx            locales.Messages
+	ItemKey       string
+	Proposal      *agentproto.SessionProposalMeta
+	OnStart       func(proposalID string)
+	OnDismiss     func(proposalID string)
+	OnOpenSession func(sessionID string)
+}
+
+// RenderSessionProposalCard renders a proposed-session card in pending, started, or dismissed state.
+func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
+	prop := opts.Proposal
+	if prop == nil {
+		return
+	}
+	p := opts.Palette
+	tones := opts.Tones
+	tx := opts.Tx
+	keyBase := "session-proposal-" + kit.FirstNonEmptyString(prop.ProposalID, opts.ItemKey)
+
+	status := strings.ToLower(strings.TrimSpace(prop.Status))
+	if status == "" {
+		status = agentproto.SessionProposalPending
+	}
+	badgeText := tx.SessionProposalBadge()
+	badgeColor := p.Accent
+	badgeBg := p.Accent.Alpha(0.12)
+	switch status {
+	case agentproto.SessionProposalStarted:
+		badgeText = tx.SessionProposalStarted()
+		badgeColor = p.Success
+		badgeBg = p.Success.Alpha(0.12)
+	case agentproto.SessionProposalDismissed:
+		badgeText = tx.SessionProposalDismissed()
+		badgeColor = tones.Secondary
+		badgeBg = p.Hover
+	}
+
+	ui.Box(c.Key(keyBase+"-wrap")).FillWidth().MinWidth(0).Shrink(0).Padding(2, 0).Children(func() {
+		ui.Column(c.Key(keyBase)).FillWidth().MinWidth(0).Shrink(0).Padding(10, 12).Gap(6).Radius(10).
+			Background(p.SurfaceRaised).Border(1, tones.CardBorder).Children(func() {
+			ui.Row(c.Key(keyBase + "-hdr")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Text(c.Key(keyBase+"-title"), kit.FirstNonEmptyString(prop.Title, tx.SessionProposalBadge())).
+					FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
+				ui.Box(c.Key(keyBase+"-badge")).Padding(2, 7).Radius(999).Background(badgeBg).Shrink(0).Children(func() {
+					ui.Text(c.Key(keyBase+"-badge-txt"), badgeText).FontSize(11).FontWeight(500).TextColor(badgeColor).SingleLine()
+				})
+			})
+
+			if tldr := strings.TrimSpace(prop.TLDR); tldr != "" {
+				ui.Text(c.Key(keyBase+"-tldr"), tldr).FontSize(12).TextColor(tones.Secondary)
+			}
+
+			var metaChips []string
+			if prop.UseWorktree {
+				label := tx.SessionProposalWorktree()
+				if b := strings.TrimSpace(prop.BranchName); b != "" {
+					label += ": " + b
+				}
+				metaChips = append(metaChips, label)
+			}
+			if root := strings.TrimSpace(prop.ProjectRoot); root != "" {
+				metaChips = append(metaChips, filepath.Base(root))
+			}
+			if srv := strings.TrimSpace(prop.ServerID); srv != "" {
+				metaChips = append(metaChips, srv)
+			}
+			if len(metaChips) > 0 {
+				ui.Row(c.Key(keyBase + "-meta")).Gap(6).AlignItems(ui.Center).Children(func() {
+					for i, chip := range metaChips {
+						idx := string(rune('0' + i))
+						ui.Box(c.Key(keyBase+"-chip-"+idx)).Padding(2, 6).Radius(6).
+							Background(p.Hover).Shrink(0).Children(func() {
+							ui.Text(c.Key(keyBase+"-chip-txt-"+idx), chip).FontSize(11).TextColor(tones.Secondary).SingleLine()
+						})
+					}
+				})
+			}
+
+			switch status {
+			case agentproto.SessionProposalPending:
+				ui.Row(c.Key(keyBase + "-acts")).Gap(8).AlignItems(ui.Center).Margin(2, 0, 0, 0).Children(func() {
+					startBtn := ui.ButtonBase(c.Key(keyBase+"-start")).Padding(5, 10).Radius(7).
+						Background(p.Accent).Label(tx.SessionProposalStart())
+					startBtn.Children(func() {
+						ui.Text(c.Key(keyBase+"-start-txt"), tx.SessionProposalStart()).
+							FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+					})
+					if opts.OnStart != nil {
+						pid := prop.ProposalID
+						onStart := opts.OnStart
+						startBtn.OnClick(func() {
+							onStart(pid)
+						})
+					}
+
+					dismissBtn := ui.ButtonBase(c.Key(keyBase+"-dismiss")).Padding(5, 10).Radius(7).
+						Background(p.Hover).Label(tx.SessionProposalDismiss())
+					dismissBtn.Children(func() {
+						ui.Text(c.Key(keyBase+"-dismiss-txt"), tx.SessionProposalDismiss()).
+							FontSize(12).TextColor(tones.Secondary).SingleLine()
+					})
+					if opts.OnDismiss != nil {
+						pid := prop.ProposalID
+						onDismiss := opts.OnDismiss
+						dismissBtn.OnClick(func() {
+							onDismiss(pid)
+						})
+					}
+				})
+			case agentproto.SessionProposalStarted:
+				if createdID := strings.TrimSpace(prop.CreatedSessionID); createdID != "" {
+					ui.Row(c.Key(keyBase + "-started-acts")).Gap(8).AlignItems(ui.Center).Margin(2, 0, 0, 0).Children(func() {
+						openBtn := ui.ButtonBase(c.Key(keyBase+"-open")).Padding(5, 10).Radius(7).
+							Background(p.Hover).Label(tx.SessionProposalOpen())
+						openBtn.Children(func() {
+							ui.Text(c.Key(keyBase+"-open-txt"), tx.SessionProposalOpen()).
+								FontSize(12).FontWeight(500).TextColor(p.Accent).SingleLine()
+						})
+						if opts.OnOpenSession != nil {
+							sid := createdID
+							onOpen := opts.OnOpenSession
+							openBtn.OnClick(func() {
+								onOpen(sid)
+							})
+						}
+					})
+				}
+			}
+		})
+	})
+}
+
+// AgentStartSessionProposal starts a pending session proposal on kongd and opens the created session.
+func (a *Controller) AgentStartSessionProposal(callerSessionID, proposalID, blockID string) {
+	pid := strings.TrimSpace(proposalID)
+	if pid == "" {
+		return
+	}
+	sid, _ := kit.SplitServerEntityID(callerSessionID)
+	a.gwMgr.EnsureServerReadyForAction(sid)
+	gen := a.gwMgr.ServerGenFor(sid)
+	a.gwMgr.RunAgentRPC(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var out struct {
+			Proposal agentproto.SessionProposalMeta `json:"proposal"`
+			Session  agentproto.Session             `json:"session"`
+		}
+		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.session.start_proposal", map[string]any{
+			"proposal_id": pid,
+		}, &out)
+		a.AgentRunMain(func() {
+			if a.gwMgr.ServerGenFor(sid) != gen {
+				return
+			}
+			if err != nil {
+				a.Host.QueueErrorToast(err)
+				return
+			}
+			if createdID := strings.TrimSpace(out.Session.ID); createdID != "" {
+				a.BindWorkspaceSession(kit.QualifyServerEntityID(sid, createdID), blockID)
+			}
+			a.Host.InvalidateAllWindows()
+		})
+	})
+}
+
+// AgentDismissSessionProposal marks a pending session proposal dismissed on kongd.
+func (a *Controller) AgentDismissSessionProposal(callerSessionID, proposalID string) {
+	pid := strings.TrimSpace(proposalID)
+	if pid == "" {
+		return
+	}
+	sid, _ := kit.SplitServerEntityID(callerSessionID)
+	a.gwMgr.EnsureServerReadyForAction(sid)
+	gen := a.gwMgr.ServerGenFor(sid)
+	a.gwMgr.RunAgentRPC(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.session.dismiss_proposal", map[string]any{
+			"proposal_id": pid,
+		}, nil)
+		a.AgentRunMain(func() {
+			if a.gwMgr.ServerGenFor(sid) != gen {
+				return
+			}
+			if err != nil {
+				a.Host.QueueErrorToast(err)
+				return
+			}
+			a.Host.InvalidateAllWindows()
+		})
+	})
+}

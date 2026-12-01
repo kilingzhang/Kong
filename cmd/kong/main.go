@@ -12,6 +12,6 @@ func main() {
 	if handled, code := servercli.Run(os.Args); handled {
 		os.Exit(code)
 	}
-	fmt.Fprintln(os.Stderr, "Usage: kong [-S <host|endpoint>] <server|hosts|api|plugin|login-server|relay|creation|update|state|inspect> [args]")
+	fmt.Fprintln(os.Stderr, "Usage: kong [-S <host|endpoint>] <session|schedule|worktree|device|swarm|mcp|server|hosts|api|plugin|relay|creation|update|inspect> [args]")
 	os.Exit(2)
 }

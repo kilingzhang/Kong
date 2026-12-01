@@ -1,0 +1,833 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"kong/internal/agentproto"
+	"sort"
+	"strings"
+)
+
+type sessionListEntry struct {
+	SessionID       string `json:"session_id"`
+	ProjectID       string `json:"project_id"`
+	Title           string `json:"title"`
+	Status          string `json:"status"`
+	Engine          string `json:"engine"`
+	Model           string `json:"model,omitempty"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	RuntimeMode     string `json:"runtime_mode"`
+	ServerID        string `json:"server_id,omitempty"`
+	LineageKind     string `json:"lineage_kind,omitempty"`
+	ParentSessionID string `json:"parent_session_id,omitempty"`
+	WorktreePath    string `json:"worktree_path,omitempty"`
+	Branch          string `json:"branch,omitempty"`
+	Archived        bool   `json:"archived"`
+	UpdatedAtMs     int64  `json:"updated_at_ms"`
+}
+
+func sessionRankFull(mode string) int {
+	switch agentproto.NormalizeRuntimeMode(mode) {
+	case agentproto.RuntimeModeReadOnly:
+		return 0
+	case agentproto.RuntimeModeWorkspaceWrite:
+		return 1
+	case agentproto.RuntimeModeAuto:
+		return 2
+	default:
+		return 3
+	}
+}
+
+func (s *Service) resolveCallerAndTarget(callerSessionID, requestedTarget string) (caller *agentproto.Session, targetID string, err error) {
+	cid := strings.TrimSpace(callerSessionID)
+	if cid != "" {
+		c, _, ok := s.store.FindSessionAny(cid)
+		if !ok {
+			return nil, "", ErrSessionNotFound
+		}
+		caller = &c
+	}
+	tid := strings.TrimSpace(requestedTarget)
+	if tid == "" || strings.EqualFold(tid, "self") {
+		if caller == nil {
+			return nil, "", errors.New("session_id is required when invoking outside a session")
+		}
+		tid = caller.ID
+	}
+	return caller, tid, nil
+}
+
+// HandleSessionListMCP implements `session_list` / `kong session list`.
+func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	var in struct {
+		ProjectID       string `json:"project_id"`
+		IncludeArchived bool   `json:"include_archived"`
+		Lineage         string `json:"lineage"`
+		Limit           int    `json:"limit"`
+	}
+	if len(rawArgs) > 0 {
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return nil, fmt.Errorf("invalid session_list arguments: %w", err)
+		}
+	}
+	projectFilter := strings.TrimSpace(in.ProjectID)
+	if projectFilter == "*" {
+		projectFilter = ""
+	} else if projectFilter == "" && strings.TrimSpace(callerSessionID) != "" {
+		if caller, _, ok := s.store.FindSessionAny(strings.TrimSpace(callerSessionID)); ok {
+			projectFilter = caller.ProjectID
+		}
+	}
+	lineage := strings.ToLower(strings.TrimSpace(in.Lineage))
+	if lineage == "" {
+		lineage = "all"
+	}
+	limit := in.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	snap := s.Index()
+	filtered := make([]agentproto.Session, 0, len(snap.Sessions))
+	for _, sess := range snap.Sessions {
+		if sess.IsHiddenChild() {
+			continue
+		}
+		if projectFilter != "" && sess.ProjectID != projectFilter {
+			continue
+		}
+		isArchived := sess.ArchivedAt != nil || sess.Status == "archived"
+		if isArchived && !in.IncludeArchived {
+			continue
+		}
+		switch lineage {
+		case "root":
+			if strings.TrimSpace(sess.Lineage.ParentSessionID) != "" {
+				continue
+			}
+		case "children":
+			if strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
+				continue
+			}
+		}
+		filtered = append(filtered, sess)
+	}
+	sort.Slice(filtered, func(i, j int) bool {
+		return filtered[i].UpdatedAt > filtered[j].UpdatedAt
+	})
+	total := len(filtered)
+	if len(filtered) > limit {
+		filtered = filtered[:limit]
+	}
+	out := make([]sessionListEntry, 0, len(filtered))
+	for _, sess := range filtered {
+		out = append(out, sessionListEntry{
+			SessionID:       sess.ID,
+			ProjectID:       sess.ProjectID,
+			Title:           sess.Title,
+			Status:          sess.Status,
+			Engine:          sess.EffectiveEngine(),
+			Model:           sess.UserSelection.Model,
+			ReasoningEffort: sess.UserSelection.Effort,
+			RuntimeMode:     agentproto.NormalizeRuntimeMode(sess.RuntimeMode),
+			ServerID:        sess.UserSelection.ServerID,
+			LineageKind:     sess.Lineage.Kind,
+			ParentSessionID: sess.Lineage.ParentSessionID,
+			WorktreePath:    sess.WorktreePath,
+			Branch:          sess.Branch,
+			Archived:        sess.ArchivedAt != nil || sess.Status == "archived",
+			UpdatedAtMs:     sess.UpdatedAt,
+		})
+	}
+	return json.Marshal(map[string]any{
+		"sessions": out,
+		"total":    total,
+	})
+}
+
+// HandleSessionReadMCP implements `session_read` / `kong session read`, supporting summary, messages, and activity views.
+func (s *Service) HandleSessionReadMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	var req ThreadReadRequest
+	if len(rawArgs) > 0 {
+		if err := json.Unmarshal(rawArgs, &req); err != nil {
+			return nil, fmt.Errorf("invalid session_read arguments: %w", err)
+		}
+	}
+	caller, targetID, err := s.resolveCallerAndTarget(callerSessionID, req.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	if caller != nil && strings.TrimSpace(caller.Lineage.ParentSessionID) != "" && !s.canSessionReadThread(*caller, targetID) {
+		return nil, fmt.Errorf("%w (%s)", ErrThreadReadDenied, targetID)
+	}
+	if strings.EqualFold(strings.TrimSpace(req.View), "summary") {
+		target, proj, ok := s.store.FindSessionAny(targetID)
+		if !ok {
+			return nil, ErrSessionNotFound
+		}
+		return json.Marshal(map[string]any{
+			"session_id":        target.ID,
+			"project_id":        target.ProjectID,
+			"project_root":      proj.RootPath,
+			"title":             target.Title,
+			"status":            target.Status,
+			"engine":            target.EffectiveEngine(),
+			"model":             target.UserSelection.Model,
+			"reasoning_effort":  target.UserSelection.Effort,
+			"service_tier":      target.UserSelection.ServiceTier,
+			"runtime_mode":      agentproto.NormalizeRuntimeMode(target.RuntimeMode),
+			"server_id":         target.UserSelection.ServerID,
+			"worktree_path":     target.WorktreePath,
+			"branch":            target.Branch,
+			"archived":          target.ArchivedAt != nil || target.Status == "archived",
+			"message_count":     target.MessageCount,
+			"parent_session_id": target.Lineage.ParentSessionID,
+			"forked_from_id":    target.Lineage.ForkedFromID,
+			"updated_at_ms":     target.UpdatedAt,
+		})
+	}
+	req.ThreadID = targetID
+	res, err := s.ReadThreadHistory(ctx, callerSessionID, req)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(res)
+}
+
+type sessionSearchHit struct {
+	SessionID   string   `json:"session_id"`
+	ProjectID   string   `json:"project_id"`
+	Title       string   `json:"title"`
+	Status      string   `json:"status"`
+	Archived    bool     `json:"archived"`
+	UpdatedAtMs int64    `json:"updated_at_ms"`
+	Snippets    []string `json:"snippets,omitempty"`
+}
+
+// HandleSessionSearchMCP implements `session_search` / `kong session search`.
+func (s *Service) HandleSessionSearchMCP(ctx context.Context, _ string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	var in struct {
+		Query           string `json:"query"`
+		ProjectID       string `json:"project_id"`
+		IncludeArchived bool   `json:"include_archived"`
+		Limit           int    `json:"limit"`
+	}
+	if err := json.Unmarshal(rawArgs, &in); err != nil {
+		return nil, fmt.Errorf("invalid session_search arguments: %w", err)
+	}
+	query := strings.TrimSpace(in.Query)
+	if query == "" {
+		return nil, errors.New("query is required")
+	}
+	lowerQuery := strings.ToLower(query)
+	limit := in.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	projectFilter := strings.TrimSpace(in.ProjectID)
+	snap := s.Index()
+	sessions := append([]agentproto.Session(nil), snap.Sessions...)
+	sort.Slice(sessions, func(i, j int) bool {
+		return sessions[i].UpdatedAt > sessions[j].UpdatedAt
+	})
+
+	hits := make([]sessionSearchHit, 0, limit)
+	for _, sess := range sessions {
+		if sess.IsHiddenChild() {
+			continue
+		}
+		if projectFilter != "" && sess.ProjectID != projectFilter {
+			continue
+		}
+		isArchived := sess.ArchivedAt != nil || sess.Status == "archived"
+		if isArchived && !in.IncludeArchived {
+			continue
+		}
+		matched := strings.Contains(strings.ToLower(sess.Title), lowerQuery)
+		var snippets []string
+		turns, _ := s.loadTurnsForThreadRead(ctx, sess)
+		for _, msg := range HistoricalMessagesFromTurns(sess.ID, turns) {
+			if msg.Text == "" {
+				continue
+			}
+			idx := strings.Index(strings.ToLower(msg.Text), lowerQuery)
+			if idx < 0 {
+				continue
+			}
+			matched = true
+			if len(snippets) < 2 {
+				snippets = append(snippets, extractSearchSnippet(msg.Text, idx, len(query)))
+			}
+		}
+		if matched {
+			hits = append(hits, sessionSearchHit{
+				SessionID:   sess.ID,
+				ProjectID:   sess.ProjectID,
+				Title:       sess.Title,
+				Status:      sess.Status,
+				Archived:    isArchived,
+				UpdatedAtMs: sess.UpdatedAt,
+				Snippets:    snippets,
+			})
+			if len(hits) >= limit {
+				break
+			}
+		}
+	}
+	return json.Marshal(map[string]any{
+		"query": query,
+		"hits":  hits,
+	})
+}
+
+func extractSearchSnippet(text string, matchByteIdx, queryLen int) string {
+	start := matchByteIdx - 60
+	if start < 0 {
+		start = 0
+	}
+	end := matchByteIdx + queryLen + 100
+	if end > len(text) {
+		end = len(text)
+	}
+	snippet := strings.TrimSpace(strings.ReplaceAll(text[start:end], "\n", " "))
+	if start > 0 {
+		snippet = "..." + snippet
+	}
+	if end < len(text) {
+		snippet += "..."
+	}
+	return snippet
+}
+
+type sessionStartMCPInput struct {
+	Prompt          string `json:"prompt"`
+	Title           string `json:"title"`
+	ProjectID       string `json:"project_id"`
+	Context         string `json:"context"` // "fresh" | "fork"
+	SourceSessionID string `json:"source_session_id"`
+	Background      string `json:"background"`
+	Model           string `json:"model"`
+	ReasoningEffort string `json:"reasoning_effort"`
+	RuntimeMode     string `json:"runtime_mode"`
+	UseWorktree     bool   `json:"use_worktree"`
+	SourceBranch    string `json:"source_branch"`
+	BranchName      string `json:"branch_name"`
+	ServerID        string `json:"server_id"`
+	Proposal        bool   `json:"proposal"`
+	TLDR            string `json:"tldr"`
+	ProposalID      string `json:"proposal_id"`
+}
+
+// HandleSessionStartMCP implements `session_start` / `kong session start`.
+func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	var in sessionStartMCPInput
+	if err := json.Unmarshal(rawArgs, &in); err != nil {
+		return nil, fmt.Errorf("invalid session_start arguments: %w", err)
+	}
+	if pid := strings.TrimSpace(in.ProposalID); pid != "" {
+		meta, created, err := s.StartSessionProposal(ctx, pid)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]any{
+			"proposal_id": meta.ProposalID,
+			"status":      meta.Status,
+			"session_id":  created.ID,
+			"title":       created.Title,
+			"project_id":  created.ProjectID,
+		})
+	}
+	if strings.TrimSpace(in.Prompt) == "" {
+		return nil, errors.New("prompt is required")
+	}
+
+	caller, _, err := s.resolveCallerAndTarget(callerSessionID, "self")
+	if callerSessionID != "" && err != nil {
+		return nil, err
+	}
+	if caller != nil {
+		if err := enforceWriteModeForStart(*caller, in.RuntimeMode); err != nil {
+			return nil, err
+		}
+	}
+
+	projectID := strings.TrimSpace(in.ProjectID)
+	if projectID == "" && caller != nil {
+		projectID = caller.ProjectID
+	}
+	if projectID == "" {
+		if snap := s.Index(); len(snap.Projects) > 0 {
+			projectID = snap.Projects[0].ID
+		}
+	}
+	if projectID == "" {
+		return nil, errors.New("project_id is required")
+	}
+
+	if in.Proposal {
+		meta, err := s.CreateSessionProposal(callerSessionID, agentproto.SessionProposalMeta{
+			ProjectID:       projectID,
+			Title:           in.Title,
+			TLDR:            in.TLDR,
+			Prompt:          in.Prompt,
+			Context:         in.Context,
+			SourceSessionID: in.SourceSessionID,
+			Background:      in.Background,
+			Model:           in.Model,
+			ReasoningEffort: in.ReasoningEffort,
+			RuntimeMode:     in.RuntimeMode,
+			UseWorktree:     in.UseWorktree,
+			SourceBranch:    in.SourceBranch,
+			BranchName:      in.BranchName,
+			ServerID:        in.ServerID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]any{
+			"proposal_id": meta.ProposalID,
+			"status":      meta.Status,
+			"title":       meta.Title,
+			"tldr":        meta.TLDR,
+			"project_id":  meta.ProjectID,
+		})
+	}
+
+	created, err := s.executeSessionStart(ctx, callerSessionID, in)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{
+		"session_id":   created.ID,
+		"project_id":   created.ProjectID,
+		"title":        created.Title,
+		"status":       created.Status,
+		"runtime_mode": agentproto.NormalizeRuntimeMode(created.RuntimeMode),
+		"server_id":    created.UserSelection.ServerID,
+	})
+}
+
+func enforceWriteModeForStart(caller agentproto.Session, requestedMode string) error {
+	if sessionRankFull(caller.RuntimeMode) <= sessionRankFull(agentproto.RuntimeModeReadOnly) {
+		return fmt.Errorf("%w: cannot start sessions from a read-only session", ErrCapabilityDenied)
+	}
+	if strings.TrimSpace(requestedMode) != "" && sessionRankFull(requestedMode) > sessionRankFull(caller.RuntimeMode) {
+		return fmt.Errorf("%w: requested runtime_mode %q exceeds caller mode %q", ErrCapabilityDenied, requestedMode, caller.RuntimeMode)
+	}
+	return nil
+}
+
+func (s *Service) executeSessionStart(ctx context.Context, callerSessionID string, in sessionStartMCPInput) (agentproto.Session, error) {
+	var caller *agentproto.Session
+	if cid := strings.TrimSpace(callerSessionID); cid != "" {
+		if c, _, ok := s.store.FindSessionAny(cid); ok {
+			caller = &c
+		}
+	}
+	projectID := strings.TrimSpace(in.ProjectID)
+	if projectID == "" && caller != nil {
+		projectID = caller.ProjectID
+	}
+	if projectID == "" {
+		if snap := s.Index(); len(snap.Projects) > 0 {
+			projectID = snap.Projects[0].ID
+		}
+	}
+	runtimeMode := strings.TrimSpace(in.RuntimeMode)
+	if runtimeMode == "" && caller != nil {
+		runtimeMode = agentproto.NormalizeRuntimeMode(caller.RuntimeMode)
+	}
+	model := strings.TrimSpace(in.Model)
+	effort := strings.TrimSpace(in.ReasoningEffort)
+	engine := ""
+	if caller != nil {
+		engine = caller.EffectiveEngine()
+		if model == "" {
+			model = caller.UserSelection.Model
+		}
+		if effort == "" {
+			effort = caller.UserSelection.Effort
+		}
+	}
+
+	promptText := strings.TrimSpace(in.Prompt)
+	if bg := strings.TrimSpace(in.Background); bg != "" {
+		promptText = fmt.Sprintf("Background:\n%s\n\nTask:\n%s", bg, promptText)
+	}
+
+	var sess agentproto.Session
+	var err error
+	if strings.EqualFold(strings.TrimSpace(in.Context), "fork") {
+		srcID := strings.TrimSpace(in.SourceSessionID)
+		if srcID == "" || strings.EqualFold(srcID, "self") {
+			if caller == nil {
+				return agentproto.Session{}, errors.New("source_session_id is required for fork outside a session")
+			}
+			srcID = caller.ID
+		}
+		sess, _, err = s.ForkSession(ctx, agentproto.ForkSessionOptions{
+			SessionID:       srcID,
+			Title:           strings.TrimSpace(in.Title),
+			Model:           model,
+			ReasoningEffort: effort,
+			RuntimeMode:     runtimeMode,
+		})
+		if err != nil {
+			return agentproto.Session{}, err
+		}
+	} else {
+		createOpts := agentproto.CreateSessionOptions{
+			ProjectID:       projectID,
+			Title:           strings.TrimSpace(in.Title),
+			Engine:          engine,
+			Model:           model,
+			ReasoningEffort: effort,
+			RuntimeMode:     runtimeMode,
+		}
+		if sid := strings.TrimSpace(in.ServerID); sid != "" {
+			createOpts.UserSelection = &agentproto.ExecutionProfile{
+				ServerID: sid,
+				Model:    model,
+				Effort:   effort,
+			}
+		}
+		if in.UseWorktree {
+			launched, _, lErr := s.LaunchSessionWithWorkspace(ctx, agentproto.LaunchSessionWithWorkspaceOptions{
+				Create: createOpts,
+				Strategy: agentproto.WorkspaceStrategy{
+					Type:    "worktree",
+					BaseRef: strings.TrimSpace(in.SourceBranch),
+					Branch:  strings.TrimSpace(in.BranchName),
+				},
+				InitialPrompt: promptText,
+				InitialTurnOpts: agentproto.TurnOptions{
+					Engine:          engine,
+					Model:           model,
+					ReasoningEffort: effort,
+					RuntimeMode:     runtimeMode,
+				},
+			})
+			if lErr != nil {
+				return agentproto.Session{}, lErr
+			}
+			return launched, nil
+		}
+		sess, _, err = s.CreateSessionWithOptions(createOpts)
+		if err != nil {
+			return agentproto.Session{}, err
+		}
+	}
+
+	if promptText != "" {
+		_, _ = s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
+			SessionID:       sess.ID,
+			Prompt:          promptText,
+			Engine:          engine,
+			Model:           model,
+			ReasoningEffort: effort,
+			RuntimeMode:     runtimeMode,
+		})
+	}
+	if latest, _, ok := s.store.FindSessionAny(sess.ID); ok {
+		return latest, nil
+	}
+	return sess, nil
+}
+
+// HandleSessionSendMCP implements `session_send` / `kong session send`.
+func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	var in struct {
+		SessionID string `json:"session_id"`
+		Action    string `json:"action"` // "message" | "stop"
+		Prompt    string `json:"prompt"`
+		Priority  bool   `json:"priority"`
+	}
+	if err := json.Unmarshal(rawArgs, &in); err != nil {
+		return nil, fmt.Errorf("invalid session_send arguments: %w", err)
+	}
+	caller, targetID, err := s.resolveCallerAndTarget(callerSessionID, in.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	if caller != nil && sessionRankFull(caller.RuntimeMode) <= sessionRankFull(agentproto.RuntimeModeReadOnly) {
+		return nil, fmt.Errorf("%w: session_send is not permitted in read-only mode", ErrCapabilityDenied)
+	}
+	action := strings.ToLower(strings.TrimSpace(in.Action))
+	if action == "" {
+		action = "message"
+	}
+	switch action {
+	case "stop":
+		if err := s.InterruptTurn(ctx, targetID); err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]any{"session_id": targetID, "action": "stop", "ok": true})
+	case "message":
+		if strings.TrimSpace(in.Prompt) == "" {
+			return nil, errors.New("prompt is required when action is \"message\"")
+		}
+		res, err := s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
+			SessionID: targetID,
+			Prompt:    strings.TrimSpace(in.Prompt),
+			Priority:  in.Priority,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]any{
+			"session_id": targetID,
+			"action":     "message",
+			"dispatched": res.Dispatched,
+			"turn_id":    res.TurnID,
+			"queue_len":  len(res.QueuedTurns),
+		})
+	default:
+		return nil, fmt.Errorf("unsupported session_send action %q (expected message or stop)", action)
+	}
+}
+
+// HandleSessionHandoffMCP implements `session_handoff` / `kong session handoff`.
+func (s *Service) HandleSessionHandoffMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	var in struct {
+		Title         string `json:"title"`
+		RemainingPlan string `json:"remaining_plan"`
+		Context       string `json:"context"` // "fork" (default) | "fresh"
+		UseWorktree   bool   `json:"use_worktree"`
+		ServerID      string `json:"server_id"`
+	}
+	if err := json.Unmarshal(rawArgs, &in); err != nil {
+		return nil, fmt.Errorf("invalid session_handoff arguments: %w", err)
+	}
+	if strings.TrimSpace(in.Title) == "" || strings.TrimSpace(in.RemainingPlan) == "" {
+		return nil, errors.New("title and remaining_plan are required")
+	}
+	ctxMode := strings.ToLower(strings.TrimSpace(in.Context))
+	if ctxMode == "" {
+		ctxMode = "fork"
+	}
+	if callerSessionID == "" && ctxMode == "fork" {
+		ctxMode = "fresh"
+	}
+	prompt := fmt.Sprintf("Handoff from previous session:\n\n%s", strings.TrimSpace(in.RemainingPlan))
+	created, err := s.executeSessionStart(ctx, callerSessionID, sessionStartMCPInput{
+		Title:           strings.TrimSpace(in.Title),
+		Prompt:          prompt,
+		Context:         ctxMode,
+		SourceSessionID: "self",
+		UseWorktree:     in.UseWorktree,
+		ServerID:        in.ServerID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{
+		"session_id": created.ID,
+		"title":      created.Title,
+		"context":    ctxMode,
+		"status":     created.Status,
+	})
+}
+
+// HandleSessionUpdateMCP implements `session_update` / `kong session update` with strict patch semantics.
+func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	var in struct {
+		SessionID       string  `json:"session_id"`
+		Title           *string `json:"title"`
+		Archived        *bool   `json:"archived"`
+		PromoteSidechat *bool   `json:"promote_sidechat"`
+		Model           *string `json:"model"`
+		ReasoningEffort *string `json:"reasoning_effort"`
+		ServiceTier     *string `json:"service_tier"`
+		RuntimeMode     *string `json:"runtime_mode"`
+	}
+	if err := json.Unmarshal(rawArgs, &in); err != nil {
+		return nil, fmt.Errorf("invalid session_update arguments: %w", err)
+	}
+	caller, targetID, err := s.resolveCallerAndTarget(callerSessionID, in.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	if caller != nil && sessionRankFull(caller.RuntimeMode) <= sessionRankFull(agentproto.RuntimeModeReadOnly) {
+		return nil, fmt.Errorf("%w: session_update is not permitted in read-only mode", ErrCapabilityDenied)
+	}
+	target, _, ok := s.store.FindSessionAny(targetID)
+	if !ok {
+		return nil, ErrSessionNotFound
+	}
+
+	if in.RuntimeMode != nil {
+		wantMode := agentproto.NormalizeRuntimeMode(*in.RuntimeMode)
+		if sessionRankFull(wantMode) > sessionRankFull(target.RuntimeMode) {
+			approved, cErr := s.RequestCapabilityConfirmation(
+				ctx,
+				callerSessionID,
+				"session_update",
+				fmt.Sprintf("Raise permission mode on session %q (%s -> %s)", target.Title, agentproto.NormalizeRuntimeMode(target.RuntimeMode), wantMode),
+				string(rawArgs),
+			)
+			if cErr != nil {
+				return nil, cErr
+			}
+			if !approved {
+				return nil, fmt.Errorf("%w: user declined raising runtime_mode to %q", ErrCapabilityDenied, wantMode)
+			}
+		}
+		updated, snap, changed, uErr := s.store.UpdateSessionAny(targetID, false, func(st *agentproto.Session) bool {
+			if agentproto.NormalizeRuntimeMode(st.RuntimeMode) == wantMode {
+				return false
+			}
+			st.RuntimeMode = wantMode
+			return true
+		})
+		if uErr != nil {
+			return nil, uErr
+		}
+		if changed {
+			s.notifyIndexChanged(snap)
+		}
+		target = updated
+	}
+
+	if in.Title != nil && strings.TrimSpace(*in.Title) != "" {
+		updated, _, rErr := s.RenameSession(ctx, targetID, strings.TrimSpace(*in.Title))
+		if rErr != nil {
+			return nil, rErr
+		}
+		target = updated
+	}
+	if in.Model != nil || in.ReasoningEffort != nil || in.ServiceTier != nil {
+		// Patch semantics: preserve existing values for omitted fields.
+		nextModel := target.UserSelection.Model
+		if in.Model != nil {
+			nextModel = strings.TrimSpace(*in.Model)
+		}
+		nextEffort := target.UserSelection.Effort
+		if in.ReasoningEffort != nil {
+			nextEffort = strings.TrimSpace(*in.ReasoningEffort)
+		}
+		nextTier := target.UserSelection.ServiceTier
+		if in.ServiceTier != nil {
+			nextTier = strings.TrimSpace(*in.ServiceTier)
+		}
+		updated, _, sErr := s.SetSessionSelection(targetID, target.EffectiveEngine(), nextModel, nextEffort, nextTier)
+		if sErr != nil {
+			return nil, sErr
+		}
+		target = updated
+	}
+	if in.PromoteSidechat != nil && *in.PromoteSidechat {
+		updated, _, pErr := s.PromoteSideChat(targetID)
+		if pErr != nil {
+			return nil, pErr
+		}
+		target = updated
+	}
+	if in.Archived != nil {
+		if *in.Archived {
+			if _, aErr := s.ArchiveSession(ctx, targetID); aErr != nil {
+				return nil, aErr
+			}
+		} else {
+			updated, _, uErr := s.UnarchiveSession(ctx, targetID)
+			if uErr != nil {
+				return nil, uErr
+			}
+			target = updated
+		}
+		if latest, _, found := s.store.FindSessionAny(targetID); found {
+			target = latest
+		}
+	}
+
+	return json.Marshal(map[string]any{
+		"session_id":       target.ID,
+		"title":            target.Title,
+		"archived":         target.ArchivedAt != nil || target.Status == "archived",
+		"model":            target.UserSelection.Model,
+		"reasoning_effort": target.UserSelection.Effort,
+		"service_tier":     target.UserSelection.ServiceTier,
+		"runtime_mode":     agentproto.NormalizeRuntimeMode(target.RuntimeMode),
+		"lineage_kind":     target.Lineage.Kind,
+	})
+}
+
+// HandleSessionDeleteMCP implements `session_delete` / `kong session delete` with mandatory confirmation.
+func (s *Service) HandleSessionDeleteMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	var in struct {
+		SessionIDs           []string `json:"session_ids"`
+		ForceWorktreeCleanup bool     `json:"force_worktree_cleanup"`
+		Reason               string   `json:"reason"`
+	}
+	if err := json.Unmarshal(rawArgs, &in); err != nil {
+		return nil, fmt.Errorf("invalid session_delete arguments: %w", err)
+	}
+	if len(in.SessionIDs) == 0 || len(in.SessionIDs) > 25 {
+		return nil, errors.New("session_ids must contain between 1 and 25 session IDs")
+	}
+	if cid := strings.TrimSpace(callerSessionID); cid != "" {
+		caller, _, ok := s.store.FindSessionAny(cid)
+		if !ok {
+			return nil, ErrSessionNotFound
+		}
+		if sessionRankFull(caller.RuntimeMode) <= sessionRankFull(agentproto.RuntimeModeReadOnly) {
+			return nil, fmt.Errorf("%w: session_delete is not permitted in read-only mode", ErrCapabilityDenied)
+		}
+	}
+
+	targets := make([]string, 0, len(in.SessionIDs))
+	seen := make(map[string]bool, len(in.SessionIDs))
+	for _, raw := range in.SessionIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		if strings.EqualFold(id, "self") && callerSessionID != "" {
+			id = strings.TrimSpace(callerSessionID)
+		}
+		seen[id] = true
+		targets = append(targets, id)
+	}
+	if len(targets) == 0 {
+		return nil, errors.New("at least one non-empty session_id is required")
+	}
+
+	reason := strings.TrimSpace(in.Reason)
+	if reason == "" {
+		reason = fmt.Sprintf("Delete %d session(s): %s", len(targets), strings.Join(targets, ", "))
+	} else {
+		reason = fmt.Sprintf("Delete %d session(s): %s", len(targets), reason)
+	}
+	approved, err := s.RequestCapabilityConfirmation(ctx, callerSessionID, "session_delete", reason, string(rawArgs))
+	if err != nil {
+		return nil, err
+	}
+	if !approved {
+		return nil, fmt.Errorf("%w: user declined session_delete", ErrCapabilityDenied)
+	}
+
+	deleted := make([]string, 0, len(targets))
+	for _, id := range targets {
+		if _, dErr := s.DeleteSession(ctx, id); dErr != nil {
+			if errors.Is(dErr, ErrSessionNotFound) {
+				continue
+			}
+			return nil, dErr
+		}
+		deleted = append(deleted, id)
+	}
+	return json.Marshal(map[string]any{
+		"deleted": deleted,
+		"count":   len(deleted),
+	})
+}

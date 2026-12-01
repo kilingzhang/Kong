@@ -42,7 +42,7 @@ type Options struct {
 	WithAuthLock func(sessionID string, fn func() error) error
 	// OnToolsChanged is invoked whenever NotifyToolsChanged fires for a session.
 	OnToolsChanged func(sessionID string)
-	// WorktreeEligible reports whether a session should expose kong_worktree_status / kong_worktree_handoff.
+	// WorktreeEligible reports whether a session should expose worktree_status / worktree_handoff.
 	WorktreeEligible func(sess *agentproto.Session) bool
 	// DeviceEligible reports whether a session should expose device_list / device_open / device_screenshot / device_close.
 	DeviceEligible func(sess *agentproto.Session) bool
@@ -138,6 +138,7 @@ func NewGateway(opts Options) (*Gateway, error) {
 				return g.isDeviceEligible(sess)
 			}
 		}
+		decl = normalizeToolDecl(decl)
 		g.tools[decl.Name] = &registeredTool{decl: decl}
 		g.toolOrder = append(g.toolOrder, decl.Name)
 	}
@@ -222,6 +223,18 @@ func (g *Gateway) RegisterTool(decl ToolDecl, handler ToolHandler) error {
 	decl.Name = name
 
 	if builtin, ok := builtInDeclByName(name); ok {
+		if decl.Domain == "" {
+			decl.Domain = builtin.Domain
+		}
+		if decl.Action == "" {
+			decl.Action = builtin.Action
+		}
+		if !decl.Risk.IsValid() {
+			decl.Risk = builtin.Risk
+		}
+		if !decl.CLIExposed {
+			decl.CLIExposed = builtin.CLIExposed
+		}
 		if decl.Description == "" {
 			decl.Description = builtin.Description
 		}
@@ -237,10 +250,14 @@ func (g *Gateway) RegisterTool(decl ToolDecl, handler ToolHandler) error {
 		if decl.ResolveTargetCheck == nil {
 			decl.ResolveTargetCheck = builtin.ResolveTargetCheck
 		}
+		if decl.ResolveRisk == nil {
+			decl.ResolveRisk = builtin.ResolveRisk
+		}
 		if decl.DescribeForSession == nil {
 			decl.DescribeForSession = builtin.DescribeForSession
 		}
 	}
+	decl = normalizeToolDecl(decl)
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -321,7 +338,26 @@ func (g *Gateway) isWorktreeEligible(sess *agentproto.Session) bool {
 }
 
 func (g *Gateway) hasAnyToolsForSession(sess *agentproto.Session) bool {
-	return hasControlOrHistoryTools(sess) || g.isWorktreeEligible(sess) || g.isDeviceEligible(sess)
+	if sess == nil {
+		return false
+	}
+	if hasControlOrHistoryTools(sess) || g.isWorktreeEligible(sess) || g.isDeviceEligible(sess) {
+		return true
+	}
+	g.mu.RLock()
+	decls := make([]ToolDecl, 0, len(g.tools))
+	for _, entry := range g.tools {
+		if entry != nil {
+			decls = append(decls, entry.decl)
+		}
+	}
+	g.mu.RUnlock()
+	for _, decl := range decls {
+		if decl.ExposeToModel != nil && decl.ExposeToModel(sess) {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *Gateway) AttachSession(sess *agentproto.Session) (string, string, error) {
@@ -722,7 +758,11 @@ func (g *Gateway) executeToolCall(
 		if decl.ResolveTargetCheck != nil {
 			effectiveCheck = decl.ResolveTargetCheck(args)
 		}
-		if err := checkTargetAccess(effectiveCheck, name, caller, liveSess, args, swarmAuth); err != nil {
+		effectiveRisk := agentproto.NormalizeCapabilityRisk(decl.Risk)
+		if decl.ResolveRisk != nil {
+			effectiveRisk = agentproto.NormalizeCapabilityRisk(decl.ResolveRisk(liveSess, args))
+		}
+		if err := checkTargetAccess(effectiveCheck, name, effectiveRisk, caller, liveSess, args, swarmAuth); err != nil {
 			return err
 		}
 

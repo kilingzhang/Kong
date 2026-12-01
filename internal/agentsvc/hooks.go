@@ -35,7 +35,7 @@ type TurnPlan struct {
 	AppendContext       []string                     // injected hidden context blocks (delivered via developerInstructions on Codex, user turn on Claude/ACP)
 	UserTurnContext     []string                     // single-turn hidden context delivered in user turn input across all providers (keeps Codex developerInstructions stable for prompt caching)
 	PromptPrefix        string
-	AllowedTools        []string // optional soft-gate narrowing (e.g. ["orc_enter_plan_mode"])
+	AllowedTools        []string // optional soft-gate narrowing (e.g. ["plan_enter"])
 	IsSchedulerTurn     bool     // true for automatic scheduler continuations; false for user-initiated turns
 	AbortReason         string
 	AbortAsPaused       bool
@@ -128,7 +128,7 @@ type TurnOutcome struct {
 	DurationMs       int64                       `json:"duration_ms,omitempty"`
 	ActiveProfile    agentproto.ExecutionProfile `json:"active_profile"`
 	GoalCompleted    bool                        `json:"goal_complete_called,omitempty"`
-	ControlSignal    string                      `json:"control_signal,omitempty"` // "orc_exit_plan_mode" | "orc_enter_plan_mode" | "swarm_wait" | "goal_complete"
+	ControlSignal    string                      `json:"control_signal,omitempty"` // "plan_exit" | "plan_enter" | "swarm_wait" | "goal_complete"
 	ControlPayload   json.RawMessage             `json:"control_payload,omitempty"`
 	SwarmHasPending  bool                        `json:"swarm_has_pending,omitempty"`
 	ErrorText        string                      `json:"error_text,omitempty"`

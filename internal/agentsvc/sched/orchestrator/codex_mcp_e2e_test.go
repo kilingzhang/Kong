@@ -105,7 +105,7 @@ func extractCtrlMCPFromConfig(raw any) (url, authHeader string, ok bool) {
 }
 
 // TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff exercises the real
-// startCodexTurn -> thread/start & thread/resume -> real HTTP ctrlmcp -> orc_exit_plan_mode ->
+// startCodexTurn -> thread/start & thread/resume -> real HTTP ctrlmcp -> plan_exit ->
 // OnTurnSettled -> phase_handoff -> Executor turn/start path end-to-end without mocking ProviderDriver.
 func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing.T) {
 	tmp := t.TempDir()
@@ -198,15 +198,15 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 						toolsRaw, _ := listRes["tools"].([]any)
 						foundExit := false
 						for _, item := range toolsRaw {
-							if tm, _ := item.(map[string]any); tm["name"] == "orc_exit_plan_mode" {
+							if tm, _ := item.(map[string]any); tm["name"] == "plan_exit" {
 								foundExit = true
 							}
 						}
 						if !foundExit {
-							t.Errorf("expected orc_exit_plan_mode in ctrlmcp tools/list during plan phase, got %+v", toolsRaw)
+							t.Errorf("expected plan_exit in ctrlmcp tools/list during plan phase, got %+v", toolsRaw)
 						}
 						callRealCtrlMCP(t, ep, auth, "tools/call", map[string]any{
-							"name": "orc_exit_plan_mode",
+							"name": "plan_exit",
 							"arguments": map[string]any{
 								"plan": "1. Fix Codex MCP injection\n2. Verify E2E handoff",
 							},
@@ -222,14 +222,14 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 						execTools, _ := execList["tools"].([]any)
 						foundEnter, foundExit := false, false
 						for _, item := range execTools {
-							if tm, _ := item.(map[string]any); tm["name"] == "orc_enter_plan_mode" {
+							if tm, _ := item.(map[string]any); tm["name"] == "plan_enter" {
 								foundEnter = true
-							} else if tm["name"] == "orc_exit_plan_mode" {
+							} else if tm["name"] == "plan_exit" {
 								foundExit = true
 							}
 						}
 						if !foundEnter || foundExit {
-							t.Errorf("expected execute phase tools/list to expose orc_enter_plan_mode and hide orc_exit_plan_mode, got %+v", execTools)
+							t.Errorf("expected execute phase tools/list to expose plan_enter and hide plan_exit, got %+v", execTools)
 						}
 					}
 				}
@@ -307,17 +307,17 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	hc.Register(mgr)
 	svc.SetHookChain(hc)
 
-	_ = gw.SetToolHandler(ctrlmcp.ToolOrcExitPlanMode, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+	_ = gw.SetToolHandler(ctrlmcp.ToolPlanExit, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := mgr.HandleExitPlanMode(ctx, caller.SessionID, args)
 		if err == nil {
-			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolOrcExitPlanMode, args)
+			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolPlanExit, args)
 		}
 		return res, err
 	})
-	_ = gw.SetToolHandler(ctrlmcp.ToolOrcEnterPlanMode, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+	_ = gw.SetToolHandler(ctrlmcp.ToolPlanEnter, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := mgr.HandleEnterPlanMode(ctx, caller.SessionID, args)
 		if err == nil {
-			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolOrcEnterPlanMode, args)
+			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolPlanEnter, args)
 		}
 		return res, err
 	})
@@ -336,11 +336,16 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	}
 	time.Sleep(80 * time.Millisecond)
 	mu.Lock()
-	if _, _, hasMCP := extractCtrlMCPFromConfig(threadStarts[0]["config"]); hasMCP {
+	if _, _, hasMCP := extractCtrlMCPFromConfig(threadStarts[0]["config"]); !hasMCP {
 		mu.Unlock()
-		t.Fatalf("expected no kong-ctrlmcp on default single-model thread/start, got %+v", threadStarts[0]["config"])
+		t.Fatalf("expected kong-ctrlmcp on default root thread/start for baseline session/schedule tools, got %+v", threadStarts[0]["config"])
 	}
 	mu.Unlock()
+	for _, td := range gw.VisibleTools(&plainSess) {
+		if td.Name == ctrlmcp.ToolPlanExit || td.Name == ctrlmcp.ToolPlanEnter {
+			t.Fatalf("plain session should not expose orchestrator tool %s", td.Name)
+		}
+	}
 
 	orchSess, _, err := svc.CreateSession(proj.ID, "Orch", "auto/deepseek-v4.1-flash", "high")
 	if err != nil {
@@ -606,7 +611,7 @@ func (s *fakeCrossAgentSession) StartTurn(_ context.Context, req agentsvc.Provid
 
 // TestOrchestratorCrossAgentPropagatesAgentAuthoredHandoff verifies Scenario A:
 // when Planner and Executor run on DIFFERENT agent runtimes (e.g. Claude -> Codex),
-// BeforeTurnStart instructs Planner to populate `handoff`, and orc_exit_plan_mode({plan, handoff})
+// BeforeTurnStart instructs Planner to populate `handoff`, and plan_exit({plan, handoff})
 // delivers the Planner-authored structured handoff directly into Executor's HandoffBundle!
 func TestOrchestratorCrossAgentPropagatesAgentAuthoredHandoff(t *testing.T) {
 	tmp := t.TempDir()

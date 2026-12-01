@@ -23,19 +23,19 @@ const (
 // ErrThreadReadDenied is returned when a caller requests a session outside its readable lineage.
 var ErrThreadReadDenied = errors.New("capability_denied: caller cannot read target thread outside its lineage")
 
-// ThreadReadRequest mirrors T3 Code OrchestratorMcpThreadReadInput for `kong_thread_read`.
+// ThreadReadRequest defines the canonical snake_case input for `session_read`.
 type ThreadReadRequest struct {
-	ThreadID        string `json:"threadId"`
-	ItemID          string `json:"itemId,omitempty"`
-	TextOffset      int    `json:"textOffset,omitempty"`
-	View            string `json:"view,omitempty"` // "messages" (default) | "activity"
-	AfterPosition   *int   `json:"afterPosition,omitempty"`
-	BeforePosition  *int   `json:"beforePosition,omitempty"`
+	ThreadID        string `json:"session_id"`
+	ItemID          string `json:"item_id,omitempty"`
+	TextOffset      int    `json:"text_offset,omitempty"`
+	View            string `json:"view,omitempty"` // "summary" | "messages" (default) | "activity"
+	AfterPosition   *int   `json:"after_position,omitempty"`
+	BeforePosition  *int   `json:"before_position,omitempty"`
 	Limit           int    `json:"limit,omitempty"`
-	MaxCharsPerItem int    `json:"maxCharsPerItem,omitempty"`
+	MaxCharsPerItem int    `json:"max_chars_per_item,omitempty"`
 }
 
-// ThreadReadSummary describes the target session returned by `kong_thread_read`.
+// ThreadReadSummary describes the target session returned by `session_read`.
 type ThreadReadSummary struct {
 	ThreadID       string `json:"threadId"`
 	ProjectID      string `json:"projectId"`
@@ -48,7 +48,7 @@ type ThreadReadSummary struct {
 	ItemCount      int    `json:"itemCount"`
 }
 
-// ThreadReadItem is one paginated timeline entry returned by `kong_thread_read`.
+// ThreadReadItem is one paginated timeline entry returned by `session_read`.
 type ThreadReadItem struct {
 	Position       int    `json:"position"`
 	SourceThreadID string `json:"sourceThreadId"`
@@ -62,7 +62,7 @@ type ThreadReadItem struct {
 	NextTextOffset *int   `json:"nextTextOffset"`
 }
 
-// ThreadReadResult mirrors T3 Code OrchestratorMcpThreadReadResult for `kong_thread_read`.
+// ThreadReadResult mirrors T3 Code OrchestratorMcpThreadReadResult for `session_read`.
 type ThreadReadResult struct {
 	Thread          ThreadReadSummary `json:"thread"`
 	Items           []ThreadReadItem  `json:"items"`
@@ -76,23 +76,25 @@ type threadReadIndexedMsg struct {
 	msg HistoricalMessage
 }
 
-// ReadThreadHistory implements T3 Code-aligned `kong_thread_read` for recovering omitted handoff
+// ReadThreadHistory implements T3 Code-aligned `session_read` for recovering omitted handoff
 // items by itemId/textOffset or paginating conversation history within a strict MCP response budget.
 func (s *Service) ReadThreadHistory(ctx context.Context, callerSessionID string, req ThreadReadRequest) (ThreadReadResult, error) {
 	callerID := strings.TrimSpace(callerSessionID)
-	if callerID == "" {
-		return ThreadReadResult{}, ErrThreadReadDenied
-	}
-	caller, _, ok := s.store.FindSessionAny(callerID)
-	if !ok {
-		return ThreadReadResult{}, ErrSessionNotFound
-	}
 	targetID := strings.TrimSpace(req.ThreadID)
-	if targetID == "" {
-		targetID = callerID
-	}
-	if !s.canSessionReadThread(caller, targetID) {
-		return ThreadReadResult{}, fmt.Errorf("%w (%s)", ErrThreadReadDenied, targetID)
+	if callerID != "" {
+		caller, _, ok := s.store.FindSessionAny(callerID)
+		if !ok {
+			return ThreadReadResult{}, ErrSessionNotFound
+		}
+		if targetID == "" || strings.EqualFold(targetID, "self") {
+			targetID = callerID
+		}
+		// Non-root child sessions remain restricted to their own lineage; root sessions may inspect any visible session.
+		if strings.TrimSpace(caller.Lineage.ParentSessionID) != "" && !s.canSessionReadThread(caller, targetID) {
+			return ThreadReadResult{}, fmt.Errorf("%w (%s)", ErrThreadReadDenied, targetID)
+		}
+	} else if targetID == "" || strings.EqualFold(targetID, "self") {
+		return ThreadReadResult{}, ErrThreadReadDenied
 	}
 	target, _, ok := s.store.FindSessionAny(targetID)
 	if !ok {
@@ -419,7 +421,7 @@ func (s *Service) HandleThreadReadMCP(ctx context.Context, callerSessionID strin
 	var req ThreadReadRequest
 	if len(strings.TrimSpace(string(rawArgs))) > 0 {
 		if err := json.Unmarshal(rawArgs, &req); err != nil {
-			return nil, fmt.Errorf("invalid kong_thread_read arguments: %w", err)
+			return nil, fmt.Errorf("invalid session_read arguments: %w", err)
 		}
 	}
 	res, err := s.ReadThreadHistory(ctx, callerSessionID, req)

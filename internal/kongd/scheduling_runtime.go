@@ -216,18 +216,18 @@ func registerBuiltInControlTools(
 		return res, err
 	})
 
-	_ = gw.SetToolHandler(ctrlmcp.ToolOrcExitPlanMode, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+	_ = gw.SetToolHandler(ctrlmcp.ToolPlanExit, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := orcMod.HandleExitPlanMode(ctx, caller.SessionID, args)
 		if err == nil {
-			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolOrcExitPlanMode, args)
+			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolPlanExit, args)
 		}
 		return res, err
 	})
 
-	_ = gw.SetToolHandler(ctrlmcp.ToolOrcEnterPlanMode, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+	_ = gw.SetToolHandler(ctrlmcp.ToolPlanEnter, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := orcMod.HandleEnterPlanMode(ctx, caller.SessionID, args)
 		if err == nil {
-			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolOrcEnterPlanMode, args)
+			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolPlanEnter, args)
 		}
 		return res, err
 	})
@@ -236,12 +236,12 @@ func registerBuiltInControlTools(
 		return swarmMod.HandleToolCall(ctx, caller.SessionID, ctrlmcp.ToolSwarmManage, args)
 	})
 
-	_ = gw.SetToolHandler(ctrlmcp.ToolSwarmPostMessage, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		return swarmMod.HandleToolCall(ctx, caller.SessionID, ctrlmcp.ToolSwarmPostMessage, args)
+	_ = gw.SetToolHandler(ctrlmcp.ToolSwarmPost, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return swarmMod.HandleToolCall(ctx, caller.SessionID, ctrlmcp.ToolSwarmPost, args)
 	})
 
-	_ = gw.SetToolHandler(ctrlmcp.ToolSwarmReadBoard, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		return swarmMod.HandleToolCall(ctx, caller.SessionID, ctrlmcp.ToolSwarmReadBoard, args)
+	_ = gw.SetToolHandler(ctrlmcp.ToolSwarmBoard, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return swarmMod.HandleToolCall(ctx, caller.SessionID, ctrlmcp.ToolSwarmBoard, args)
 	})
 
 	_ = gw.SetToolHandler(ctrlmcp.ToolSwarmWait, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
@@ -252,13 +252,13 @@ func registerBuiltInControlTools(
 		return res, err
 	})
 
-	_ = gw.SetToolHandler(ctrlmcp.ToolThreadRead, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		res, err := svc.HandleThreadReadMCP(ctx, caller.SessionID, args)
-		if errors.Is(err, agentsvc.ErrThreadReadDenied) {
+	_ = gw.SetToolHandler(ctrlmcp.ToolSessionRead, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		res, err := svc.HandleSessionReadMCP(ctx, caller.SessionID, args)
+		if errors.Is(err, agentsvc.ErrThreadReadDenied) || errors.Is(err, agentsvc.ErrCapabilityDenied) {
 			return nil, &ctrlmcp.GatewayError{
 				Code:    ctrlmcp.ErrCodeCapabilityDenied,
 				Message: err.Error(),
-				Tool:    ctrlmcp.ToolThreadRead,
+				Tool:    ctrlmcp.ToolSessionRead,
 			}
 		}
 		return res, err
@@ -273,12 +273,7 @@ func registerBuiltInControlTools(
 	})
 
 	exposeScheduledTaskTools := func(sess *agentproto.Session) bool {
-		if sess == nil || sess.IsHiddenChild() || strings.TrimSpace(sess.Lineage.ParentSessionID) != "" {
-			return false
-		}
-		// Keep default single-model sessions at zero MCP attachments (LazyHTTP invariant);
-		// expose scheduled task tools when an active scheduler is already attached on this root session.
-		return sess.Schedulers.Goal != nil || sess.Schedulers.Orchestrator != nil || sess.Schedulers.Swarm != nil
+		return sess != nil && !sess.IsHiddenChild() && strings.TrimSpace(sess.Lineage.ParentSessionID) == ""
 	}
 	mapSchedMCPErr := func(toolName string, err error) error {
 		if errors.Is(err, agentsvc.ErrScheduledTaskPermissionDenied) {
@@ -292,58 +287,63 @@ func registerBuiltInControlTools(
 	}
 
 	_ = gw.RegisterTool(ctrlmcp.ToolDecl{
-		Name:          "schedule_task",
-		Description:   "Create scheduled work that runs with no turn active, from prompt and schedule (fixed_time, once, interval, or webhook). Pass scheduled_task_id to update only given fields; enabled=false pauses.",
-		InputSchema:   json.RawMessage(`{"type":"object","properties":{"scheduled_task_id":{"type":"string"},"project_id":{"type":"string"},"title":{"type":"string"},"prompt":{"type":"string"},"enabled":{"type":"boolean"},"bind_to_current_thread":{"type":"boolean"},"fresh_session":{"type":"boolean"},"client_request_id":{"type":"string"},"schedule":{"type":"object","properties":{"type":{"type":"string","enum":["fixed_time","once","interval","webhook"]},"time_of_day":{"type":"string"},"weekdays":{"type":"array","items":{"type":"integer","minimum":0,"maximum":6}},"run_at":{"type":"string"},"every_ms":{"type":"integer","minimum":60000}},"required":["type"]}}}`),
-		ExposeToModel: exposeScheduledTaskTools,
-		TargetCheck:   ctrlmcp.TargetCallerSelf,
-	}, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		res, err := svc.HandleScheduleTaskMCP(ctx, caller.SessionID, args)
-		return res, mapSchedMCPErr("schedule_task", err)
-	})
-
-	_ = gw.RegisterTool(ctrlmcp.ToolDecl{
-		Name:          "update_scheduled_task",
-		Description:   "Update an existing scheduled task by scheduled_task_id; only provided fields change (enabled=false pauses). Never recreates a deleted task.",
-		InputSchema:   json.RawMessage(`{"type":"object","properties":{"scheduled_task_id":{"type":"string"},"title":{"type":"string"},"prompt":{"type":"string"},"enabled":{"type":"boolean"},"bind_to_current_thread":{"type":"boolean"},"fresh_session":{"type":"boolean"},"schedule":{"type":"object","properties":{"type":{"type":"string","enum":["fixed_time","once","interval","webhook"]},"time_of_day":{"type":"string"},"weekdays":{"type":"array","items":{"type":"integer","minimum":0,"maximum":6}},"run_at":{"type":"string"},"every_ms":{"type":"integer","minimum":60000}},"required":["type"]}},"required":["scheduled_task_id"]}`),
-		ExposeToModel: exposeScheduledTaskTools,
-		TargetCheck:   ctrlmcp.TargetCallerSelf,
-	}, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		res, err := svc.HandleUpdateScheduledTaskMCP(ctx, caller.SessionID, args)
-		return res, mapSchedMCPErr("update_scheduled_task", err)
-	})
-
-	_ = gw.RegisterTool(ctrlmcp.ToolDecl{
-		Name:          "list_scheduled_tasks",
-		Description:   "List scheduled tasks. Omit project_id for this thread's project. Pass a scheduled_task_id to schedule_task or delete_scheduled_task.",
+		Name:          ctrlmcp.ToolScheduleList,
+		Domain:        "schedule",
+		Action:        "list",
+		Risk:          agentproto.CapabilityRiskRead,
+		CLIExposed:    true,
+		Description:   "List scheduled tasks. Omit project_id for this session's project. Pass a scheduled_task_id to inspect a single task.",
 		InputSchema:   json.RawMessage(`{"type":"object","properties":{"project_id":{"type":"string"},"scheduled_task_id":{"type":"string"}}}`),
 		ExposeToModel: exposeScheduledTaskTools,
 		TargetCheck:   ctrlmcp.TargetCallerSelf,
 	}, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := svc.HandleListScheduledTasksMCP(ctx, caller.SessionID, args)
-		return res, mapSchedMCPErr("list_scheduled_tasks", err)
+		return res, mapSchedMCPErr(ctrlmcp.ToolScheduleList, err)
 	})
 
 	_ = gw.RegisterTool(ctrlmcp.ToolDecl{
-		Name:          "delete_scheduled_task",
-		Description:   "Delete one scheduled task by scheduled_task_id. It stops at once. To pause instead, use schedule_task with enabled=false.",
-		InputSchema:   json.RawMessage(`{"type":"object","properties":{"scheduled_task_id":{"type":"string"}},"required":["scheduled_task_id"]}`),
+		Name:          ctrlmcp.ToolScheduleSave,
+		Domain:        "schedule",
+		Action:        "save",
+		Risk:          agentproto.CapabilityRiskWrite,
+		CLIExposed:    true,
+		Description:   "Create or partially update a scheduled task (fixed_time, once, interval, or webhook). Omit scheduled_task_id to create; pass it to update only given fields (enabled=false pauses).",
+		InputSchema:   json.RawMessage(`{"type":"object","properties":{"scheduled_task_id":{"type":"string"},"project_id":{"type":"string"},"title":{"type":"string"},"prompt":{"type":"string"},"enabled":{"type":"boolean"},"bind_to_current_session":{"type":"boolean"},"fresh_session":{"type":"boolean"},"client_request_id":{"type":"string"},"schedule":{"type":"object","properties":{"type":{"type":"string","enum":["fixed_time","once","interval","webhook"]},"time_of_day":{"type":"string"},"weekdays":{"type":"array","items":{"type":"integer","minimum":0,"maximum":6}},"run_at":{"type":"string"},"every_ms":{"type":"integer","minimum":60000}},"required":["type"]}}}`),
 		ExposeToModel: exposeScheduledTaskTools,
 		TargetCheck:   ctrlmcp.TargetCallerSelf,
 	}, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		res, err := svc.HandleDeleteScheduledTaskMCP(ctx, caller.SessionID, args)
-		return res, mapSchedMCPErr("delete_scheduled_task", err)
+		res, err := svc.HandleScheduleTaskMCP(ctx, caller.SessionID, args)
+		return res, mapSchedMCPErr(ctrlmcp.ToolScheduleSave, err)
 	})
 
 	_ = gw.RegisterTool(ctrlmcp.ToolDecl{
-		Name:          "run_scheduled_task_now",
+		Name:          ctrlmcp.ToolScheduleRun,
+		Domain:        "schedule",
+		Action:        "run",
+		Risk:          agentproto.CapabilityRiskWrite,
+		CLIExposed:    true,
 		Description:   "Run one timed scheduled task now. Needs workspace-write or full-access caller permissions. Returns its session_id and run status.",
 		InputSchema:   json.RawMessage(`{"type":"object","properties":{"scheduled_task_id":{"type":"string"}},"required":["scheduled_task_id"]}`),
 		ExposeToModel: exposeScheduledTaskTools,
 		TargetCheck:   ctrlmcp.TargetCallerSelf,
 	}, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := svc.HandleRunScheduledTaskNowMCP(ctx, caller.SessionID, args)
-		return res, mapSchedMCPErr("run_scheduled_task_now", err)
+		return res, mapSchedMCPErr(ctrlmcp.ToolScheduleRun, err)
+	})
+
+	_ = gw.RegisterTool(ctrlmcp.ToolDecl{
+		Name:          ctrlmcp.ToolScheduleDelete,
+		Domain:        "schedule",
+		Action:        "delete",
+		Risk:          agentproto.CapabilityRiskConfirm,
+		CLIExposed:    true,
+		Description:   "Delete one scheduled task by scheduled_task_id. It stops at once. To pause instead, use schedule_save with enabled=false.",
+		InputSchema:   json.RawMessage(`{"type":"object","properties":{"scheduled_task_id":{"type":"string"}},"required":["scheduled_task_id"]}`),
+		ExposeToModel: exposeScheduledTaskTools,
+		TargetCheck:   ctrlmcp.TargetCallerSelf,
+	}, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		res, err := svc.HandleDeleteScheduledTaskMCP(ctx, caller.SessionID, args)
+		return res, mapSchedMCPErr(ctrlmcp.ToolScheduleDelete, err)
 	})
 }
 

@@ -226,7 +226,7 @@ func (s *Service) resolveTurnHandoffAndMCP(
 		prevEngine != targetEngine &&
 		(sess.MessageCount > 0 || len(sess.ProviderThreads) > 0)
 
-	// Pin kong_thread_read exposure per native thread at thread creation time so resuming an
+	// Pin session_read exposure per native thread at thread creation time so resuming an
 	// existing thread (in Orchestration mode or manual A -> B -> A switching) never mutates its
 	// MCP tool catalog or invalidates its prompt KV cache mid-thread.
 	targetNeedsThreadRead := sess.SessionAlwaysNeedsThreadReadTool()
@@ -291,10 +291,9 @@ func (s *Service) resolveTurnHandoffAndMCP(
 		handoff = nil
 	}
 
-	// Lazily attach MCPGateway ONLY when schedulers are active OR the target thread has
-	// kong_thread_read pinned on. On session reuse / in-session model switch, preserve the live
-	// Bearer token via TouchSession so long-lived ACP mcp-bridge / Claude HTTP clients never get
-	// HTTP 401 from token revocation on Turn 2+.
+	// Lazily attach MCPGateway whenever the session has at least one visible capability tool.
+	// On session reuse / in-session model switch, preserve the live Bearer token via TouchToken
+	// so long-lived ACP mcp-bridge / Claude HTTP clients never get HTTP 401 on Turn 2+.
 	var (
 		mcpEndpoint  string
 		mcpToken     string
@@ -302,36 +301,34 @@ func (s *Service) resolveTurnHandoffAndMCP(
 	)
 	mcpSess := sess
 	mcpSess.OpeningThreadReadTool = &wantTR
-	if !allSchedulersNil(&mcpSess) || mcpSess.NeedsThreadReadTool() {
-		if gw := s.Gateway(); gw != nil {
-			visibleTools = gw.VisibleTools(&mcpSess)
-			if len(visibleTools) > 0 {
-				reused := false
-				if reuseEP, reuseTok, ok := s.liveAttachedMCP(sessionID); ok {
-					if tokenToucher, ok := gw.(mcpTokenToucher); ok {
-						if tokenToucher.TouchToken(sessionID, reuseTok, &mcpSess) {
-							mcpEndpoint = reuseEP
-							mcpToken = reuseTok
-							reused = true
-						}
-					} else if decision.Kind != TransitionCreateWithHandoff {
+	if gw := s.Gateway(); gw != nil {
+		visibleTools = gw.VisibleTools(&mcpSess)
+		if len(visibleTools) > 0 {
+			reused := false
+			if reuseEP, reuseTok, ok := s.liveAttachedMCP(sessionID); ok {
+				if tokenToucher, ok := gw.(mcpTokenToucher); ok {
+					if tokenToucher.TouchToken(sessionID, reuseTok, &mcpSess) {
 						mcpEndpoint = reuseEP
 						mcpToken = reuseTok
-						if toucher, ok := gw.(mcpSessionToucher); ok {
-							toucher.TouchSession(sessionID)
-						}
 						reused = true
 					}
-				}
-				if !reused {
-					ep, tok, err := gw.AttachSession(&mcpSess)
-					if err != nil {
-						return turnHandoffAndMCPResult{sess: sess}, fmt.Errorf("attach control mcp gateway: %w", err)
+				} else if decision.Kind != TransitionCreateWithHandoff {
+					mcpEndpoint = reuseEP
+					mcpToken = reuseTok
+					if toucher, ok := gw.(mcpSessionToucher); ok {
+						toucher.TouchSession(sessionID)
 					}
-					mcpEndpoint = ep
-					mcpToken = tok
-					s.recordSessionMCPToken(sessionID, ep, tok)
+					reused = true
 				}
+			}
+			if !reused {
+				ep, tok, err := gw.AttachSession(&mcpSess)
+				if err != nil {
+					return turnHandoffAndMCPResult{sess: sess}, fmt.Errorf("attach control mcp gateway: %w", err)
+				}
+				mcpEndpoint = ep
+				mcpToken = tok
+				s.recordSessionMCPToken(sessionID, ep, tok)
 			}
 		}
 	}
@@ -635,13 +632,31 @@ func BuiltInControlToolBaseName(raw string) (string, bool) {
 	canonical := func(s string) (string, bool) {
 		switch s {
 		case "goal_complete",
-			"orc_exit_plan_mode",
-			"orc_enter_plan_mode",
+			"plan_exit",
+			"plan_enter",
 			"swarm_manage",
-			"swarm_post_message",
-			"swarm_read_board",
+			"swarm_post",
+			"swarm_board",
 			"swarm_wait",
-			"kong_thread_read":
+			"session_list",
+			"session_read",
+			"session_search",
+			"session_targets",
+			"session_start",
+			"session_send",
+			"session_handoff",
+			"session_update",
+			"session_delete",
+			"worktree_status",
+			"worktree_handoff",
+			"schedule_list",
+			"schedule_save",
+			"schedule_run",
+			"schedule_delete",
+			"device_list",
+			"device_open",
+			"device_screenshot",
+			"device_close":
 			return s, true
 		default:
 			return "", false
@@ -669,7 +684,15 @@ func BuiltInControlToolBaseName(raw string) (string, bool) {
 
 func isBuiltInControlToolName(name string) bool {
 	base, ok := BuiltInControlToolBaseName(name)
-	return ok && base != "kong_thread_read"
+	if !ok {
+		return false
+	}
+	switch base {
+	case "goal_complete", "plan_exit", "plan_enter", "swarm_manage", "swarm_post", "swarm_board", "swarm_wait":
+		return true
+	default:
+		return false
+	}
 }
 
 func firstNonNilBool(a, b *bool) *bool {

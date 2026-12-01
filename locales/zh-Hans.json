@@ -4706,5 +4706,12 @@
   "chatHostSleepingBannerFmt": "{host} 休眠中 · 正在浏览缓存记录",
   "chatHostOfflineBannerFmt": "{host} 已离线 · 正在浏览缓存记录",
   "chatHostRestartingBannerFmt": "{host} 正在重启…",
-  "mobileSwitchOnlineGatewayFmt": "切换到 {host}"
+  "mobileSwitchOnlineGatewayFmt": "切换到 {host}",
+  "sessionProposalBadge": "建议新会话",
+  "sessionProposalStart": "启动会话",
+  "sessionProposalDismiss": "忽略",
+  "sessionProposalStarted": "已启动",
+  "sessionProposalDismissed": "已忽略",
+  "sessionProposalOpen": "打开会话",
+  "sessionProposalWorktree": "工作树"
 }

@@ -92,7 +92,7 @@ func (m *Module) transitionToExecute(s *agentproto.Session, fromPhase, planText,
 	goalActive := hasActiveGoal(s)
 	nextPrompt := "Execute the approved plan and verify your changes."
 	if goalActive {
-		nextPrompt = "Execute the approved plan, verify your changes, and hand back via orc_enter_plan_mode when complete."
+		nextPrompt = "Execute the approved plan, verify your changes, and hand back via plan_enter when complete."
 	}
 
 	return agentsvc.SettledAction{
@@ -437,8 +437,8 @@ func isInternalOrchestratorMarkerText(s string) bool {
 	lower := strings.ToLower(strings.TrimSpace(s))
 	return strings.Contains(lower, "[plan review due]") ||
 		strings.Contains(lower, "reached review cadence") ||
-		strings.Contains(lower, "orc_enter_plan_mode") ||
-		strings.Contains(lower, "orc_exit_plan_mode") ||
+		strings.Contains(lower, "plan_enter") ||
+		strings.Contains(lower, "plan_exit") ||
 		lower == "execution review requested"
 }
 
@@ -495,12 +495,12 @@ func (m *Module) isCrossAgentSlotPair(s agentproto.Session, orc *agentproto.Orch
 func formatPlannerInitialContextForSession(crossAgent bool) string {
 	var b strings.Builder
 	b.WriteString("<orchestrator_role phase=\"plan\">\n")
-	b.WriteString("Plan mode is on: this turn runs on the planner (read-only). Editing tools are refused until orc_exit_plan_mode is called.\n")
-	b.WriteString("- If the user asks a question, raises a design concern, or wants to discuss options before changing code, answer directly and stop without calling orc_exit_plan_mode. This overrides any default instruction to keep going until a prior task is complete.\n")
-	b.WriteString("- For a clear, well-scoped task ready to implement, write a concise plan and call orc_exit_plan_mode({plan}) to hand off execution to the executor.\n")
-	b.WriteString("- For a complex task, inspect read-only first, align on the design, and call orc_exit_plan_mode({plan}) when ready to implement. Do not carry out the plan yourself; that is the executor's job.\n")
+	b.WriteString("Plan mode is on: this turn runs on the planner (read-only). Editing tools are refused until plan_exit is called.\n")
+	b.WriteString("- If the user asks a question, raises a design concern, or wants to discuss options before changing code, answer directly and stop without calling plan_exit. This overrides any default instruction to keep going until a prior task is complete.\n")
+	b.WriteString("- For a clear, well-scoped task ready to implement, write a concise plan and call plan_exit({plan}) to hand off execution to the executor.\n")
+	b.WriteString("- For a complex task, inspect read-only first, align on the design, and call plan_exit({plan}) when ready to implement. Do not carry out the plan yourself; that is the executor's job.\n")
 	if crossAgent {
-		b.WriteString("- Cross-agent handoff is active (executor runs in a separate agent session with no shared conversation memory): populate `handoff` in orc_exit_plan_mode({plan, handoff}) with a concise 10-20 line structured brief (Goal, Key Decisions & Constraints, Target Files & Key Symbols, Verification Commands, Risks) so the executor starts immediately without re-reading the codebase.\n")
+		b.WriteString("- Cross-agent handoff is active (executor runs in a separate agent session with no shared conversation memory): populate `handoff` in plan_exit({plan, handoff}) with a concise 10-20 line structured brief (Goal, Key Decisions & Constraints, Target Files & Key Symbols, Verification Commands, Risks) so the executor starts immediately without re-reading the codebase.\n")
 	}
 	b.WriteString("</orchestrator_role>")
 	return b.String()
@@ -509,7 +509,7 @@ func formatPlannerInitialContextForSession(crossAgent bool) string {
 func formatPlannerReviewContextForSession(crossAgent bool, handbackReason SoftGateReason) string {
 	var b strings.Builder
 	b.WriteString("<orchestrator_role phase=\"plan_review\">\n")
-	b.WriteString("[plan review] Plan mode is on: this turn runs on the planner (read-only). Editing tools are refused until orc_exit_plan_mode is called.\n")
+	b.WriteString("[plan review] Plan mode is on: this turn runs on the planner (read-only). Editing tools are refused until plan_exit is called.\n")
 	if crossAgent {
 		b.WriteString("Review the execution so far against the plan using the attached handoff bundle (unified diff, recent command outputs, and any user follow-ups); read files or run read-only observing commands if you need to check.\n")
 	} else {
@@ -517,18 +517,18 @@ func formatPlannerReviewContextForSession(crossAgent bool, handbackReason SoftGa
 	}
 	if handbackReason == SoftGateUserInterjection {
 		b.WriteString("This handback was triggered because the user sent a message mid-execution. Prioritize conversing with the user:\n")
-		b.WriteString("- User asked a question, challenged a design choice, requested an explanation, or did NOT explicitly ask to resume execution right away: answer the user directly and STOP without calling orc_exit_plan_mode so the user can reply and continue discussing with you. Even if the prior plan is incomplete, stopping for user dialogue takes priority over any default instruction not to stop early.\n")
-		b.WriteString("- User explicitly instructed concrete changes and asked to continue implementing now: hand back with orc_exit_plan_mode({plan}) containing the updated remaining steps (including anything to undo).\n")
+		b.WriteString("- User asked a question, challenged a design choice, requested an explanation, or did NOT explicitly ask to resume execution right away: answer the user directly and STOP without calling plan_exit so the user can reply and continue discussing with you. Even if the prior plan is incomplete, stopping for user dialogue takes priority over any default instruction not to stop early.\n")
+		b.WriteString("- User explicitly instructed concrete changes and asked to continue implementing now: hand back with plan_exit({plan}) containing the updated remaining steps (including anything to undo).\n")
 		b.WriteString("- The task is complete and verified (call goal_complete if an active goal is verified), or the user asked to stop: report to the user and stop.\n")
 	} else {
 		b.WriteString("Then do exactly one of:\n")
-		b.WriteString("- Execution is on track and no user decision is needed: hand back with orc_exit_plan_mode({plan}) and the remaining steps (it can be short), noting what is already done so the executor picks up where it left off.\n")
-		b.WriteString("- Execution has drifted or the plan was wrong: hand back with orc_exit_plan_mode({plan}) and a revised plan that says what to undo, what to do instead, and how to verify it.\n")
-		b.WriteString("- The user sent a question/discussion topic, a product/design decision needs user confirmation, the task is complete and verified (calling goal_complete if an active goal is verified), or the user asked to stop: reply directly to the user and STOP without calling orc_exit_plan_mode.\n")
+		b.WriteString("- Execution is on track and no user decision is needed: hand back with plan_exit({plan}) and the remaining steps (it can be short), noting what is already done so the executor picks up where it left off.\n")
+		b.WriteString("- Execution has drifted or the plan was wrong: hand back with plan_exit({plan}) and a revised plan that says what to undo, what to do instead, and how to verify it.\n")
+		b.WriteString("- The user sent a question/discussion topic, a product/design decision needs user confirmation, the task is complete and verified (calling goal_complete if an active goal is verified), or the user asked to stop: reply directly to the user and STOP without calling plan_exit.\n")
 	}
 	b.WriteString("Do not carry out the plan yourself; that is the executor's job.\n")
 	if crossAgent {
-		b.WriteString("If starting a next execution wave, populate `handoff` in orc_exit_plan_mode({plan, handoff}) with a concise 10-20 line working-set brief for the separate executor agent.\n")
+		b.WriteString("If starting a next execution wave, populate `handoff` in plan_exit({plan, handoff}) with a concise 10-20 line working-set brief for the separate executor agent.\n")
 	}
 	b.WriteString("</orchestrator_role>")
 	return b.String()
@@ -540,21 +540,21 @@ func hasActiveGoal(s *agentproto.Session) bool {
 
 func formatExecutorPlanContextForSession(activePlan string, goalActive, crossAgent bool) string {
 	var b strings.Builder
-	b.WriteString("Plan mode is off: this turn runs on the executor. Carry out the plan below now, without re-planning it. Hand back with orc_enter_plan_mode as soon as a step fails twice, the plan assumed something that is not so, or you would have to decide something the plan did not — do not improvise past the plan.\n")
+	b.WriteString("Plan mode is off: this turn runs on the executor. Carry out the plan below now, without re-planning it. Hand back with plan_enter as soon as a step fails twice, the plan assumed something that is not so, or you would have to decide something the plan did not — do not improvise past the plan.\n")
 	b.WriteString("<plan>\n")
 	b.WriteString(strings.TrimSpace(activePlan))
 	b.WriteString("\n</plan>\n")
 	b.WriteString(PlanNonEscalationNotice)
 	b.WriteString("\n\nExecution discipline:\n")
 	b.WriteString("- Batch related file edits first, then run targeted package builds/tests; reuse passing results on unchanged packages instead of re-running full-repo builds after each edit.\n")
-	b.WriteString("- Two-failure rule: on the 1st failure of a verification command, diagnose and attempt one fix. On a 2nd consecutive failure of the same command, do NOT attempt a 3rd fix—call orc_enter_plan_mode({reason}) immediately.\n")
+	b.WriteString("- Two-failure rule: on the 1st failure of a verification command, diagnose and attempt one fix. On a 2nd consecutive failure of the same command, do NOT attempt a 3rd fix—call plan_enter({reason}) immediately.\n")
 	if goalActive {
-		b.WriteString("- An outer Goal is active: when work is finished, blocked, or [plan review due] is active, report completed steps, checks run, and remaining work, then call orc_enter_plan_mode({reason}) so planner can verify and call goal_complete.")
+		b.WriteString("- An outer Goal is active: when work is finished, blocked, or [plan review due] is active, report completed steps, checks run, and remaining work, then call plan_enter({reason}) so planner can verify and call goal_complete.")
 	} else {
-		b.WriteString("- Only call orc_enter_plan_mode({reason}) if blocked, if the plan needs architectural revision, or if [plan review due] is active. When all planned changes and targeted checks pass cleanly, conclude directly without calling orc_enter_plan_mode.")
+		b.WriteString("- Only call plan_enter({reason}) if blocked, if the plan needs architectural revision, or if [plan review due] is active. When all planned changes and targeted checks pass cleanly, conclude directly without calling plan_enter.")
 	}
 	if crossAgent {
-		b.WriteString("\n- Cross-agent handoff is active (planner runs in a separate agent session with no shared conversation memory): whenever calling orc_enter_plan_mode({reason, handoff}), populate `handoff` with a concise 10-20 line structured brief (Goal, Completed Changes, Modified Files & Key Functions, Verification Results, Remaining Blockers & Exact Next Step).")
+		b.WriteString("\n- Cross-agent handoff is active (planner runs in a separate agent session with no shared conversation memory): whenever calling plan_enter({reason, handoff}), populate `handoff` with a concise 10-20 line structured brief (Goal, Completed Changes, Modified Files & Key Functions, Verification Results, Remaining Blockers & Exact Next Step).")
 	}
 	return b.String()
 }
@@ -584,11 +584,11 @@ func buildPlanReviewPrompt(reason string, userQueuedDelta []string, handbackReas
 		}
 	}
 	if handbackReason == SoftGateUserInterjection {
-		b.WriteString("\n\nAddress the user's message directly. If the user is asking a question, discussing design, or has not explicitly asked to resume implementation now, reply directly and STOP without calling orc_exit_plan_mode so the user can continue talking with you. Only call orc_exit_plan_mode({plan}) if the user explicitly asked to continue implementing immediately.")
+		b.WriteString("\n\nAddress the user's message directly. If the user is asking a question, discussing design, or has not explicitly asked to resume implementation now, reply directly and STOP without calling plan_exit so the user can continue talking with you. Only call plan_exit({plan}) if the user explicitly asked to continue implementing immediately.")
 	} else if crossAgent {
-		b.WriteString("\n\nReview the attached handoff bundle and report, then either hand back with orc_exit_plan_mode({plan}) (remaining steps or revised plan with what to undo) or reply directly to the user and stop.")
+		b.WriteString("\n\nReview the attached handoff bundle and report, then either hand back with plan_exit({plan}) (remaining steps or revised plan with what to undo) or reply directly to the user and stop.")
 	} else {
-		b.WriteString("\n\nReview the report (read files or run read-only observing commands if needed), then either hand back with orc_exit_plan_mode({plan}) (remaining steps or revised plan with what to undo) or reply directly to the user and stop.")
+		b.WriteString("\n\nReview the report (read files or run read-only observing commands if needed), then either hand back with plan_exit({plan}) (remaining steps or revised plan with what to undo) or reply directly to the user and stop.")
 	}
 	return b.String()
 }

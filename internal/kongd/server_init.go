@@ -215,6 +215,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 		newFuncServerModule("p2p", func(srv *Server) error { srv.registerP2PMethods(); return nil }, nil),
 		newFuncServerModule("config", func(srv *Server) error { srv.registerConfigMethods(); return nil }, nil),
 		newFuncServerModule("drafts", func(srv *Server) error { srv.registerDraftMethods(); return nil }, nil),
+		newFuncServerModule("capabilities", func(srv *Server) error { srv.registerCapabilityMethods(); srv.registerSessionCapabilityHandlers(); return nil }, nil),
 	} {
 		_ = s.RegisterModule(mod)
 	}

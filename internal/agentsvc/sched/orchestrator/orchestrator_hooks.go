@@ -67,7 +67,7 @@ func (m *Module) clearStaleExecutionSoftGate(sessionID string) {
 	}
 }
 
-// OnApprovalRequest synchronously denies gated non-orc_enter_plan_mode tools during active soft-gate windows
+// OnApprovalRequest synchronously denies gated non-plan_enter tools during active soft-gate windows
 // and wrong-phase orchestrator control tools, while NEVER denying req.IsUserInput == true (AskUserQuestion).
 func (m *Module) OnApprovalRequest(ctx context.Context, s *agentproto.Session, req agentsvc.ApprovalRequest) (agentsvc.ApprovalDecision, error) {
 	_ = ctx
@@ -112,7 +112,7 @@ func (m *Module) OnApprovalRequest(ctx context.Context, s *agentproto.Session, r
 		if req.Kind == agentproto.PendingRequestFileChange || len(req.Changes) > 0 {
 			return agentsvc.ApprovalDecision{
 				Action:    agentsvc.ApprovalDeny,
-				Reason:    "Plan mode is read-only: finish the plan and call orc_exit_plan_mode before editing the workspace.",
+				Reason:    "Plan mode is read-only: finish the plan and call plan_exit before editing the workspace.",
 				HandledBy: ModuleID,
 			}, nil
 		}
@@ -158,7 +158,7 @@ func (m *Module) OnApprovalRequest(ctx context.Context, s *agentproto.Session, r
 
 // OnStepObserved tracks InvocationsSinceHandoff and consecutive failures of the same verification command:
 //   - 1st failure: executor may self-fix.
-//   - 2nd consecutive failure of the same command: enforces mandatory handback via GateToolsUntil(["orc_enter_plan_mode"]).
+//   - 2nd consecutive failure of the same command: enforces mandatory handback via GateToolsUntil(["plan_enter"]).
 //   - Reaching ReviewCadence: engages [plan review due] soft gate without killing running subprocesses.
 type executeStepEscalationOpts struct {
 	triggerTwoFailure   bool
@@ -424,9 +424,9 @@ func (m *Module) emitExecuteStepEscalation(s *agentproto.Session, orc *agentprot
 }
 
 // OnTurnSettled implements P2 TierIntraTurnPhase handoffs:
-//   - orc_exit_plan_mode({plan}) in plan/plan_review -> persist ActivePlan, flip to execute, return executor SettledContinueTurn.
-//   - orc_enter_plan_mode({reason}) in execute (or active soft gate completion) -> flip to plan_review, return planner SettledContinueTurn with bounded HandoffBundle.
-//   - Pure Q&A in plan/plan_review (no orc_exit_plan_mode) -> return SettledLetRest (0 extra switches).
+//   - plan_exit({plan}) in plan/plan_review -> persist ActivePlan, flip to execute, return executor SettledContinueTurn.
+//   - plan_enter({reason}) in execute (or active soft gate completion) -> flip to plan_review, return planner SettledContinueTurn with bounded HandoffBundle.
+//   - Pure Q&A in plan/plan_review (no plan_exit) -> return SettledLetRest (0 extra switches).
 func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	_ = ctx
 	if !isOrchestratorActive(s) {
@@ -496,8 +496,8 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 
 	default:
 		// Reset phase back to plan when solo Orchestrator (no active Goal) settles without a phase handoff:
-		// - execute finished (completed or failed) without orc_enter_plan_mode or soft gate; or
-		// - plan_review finished (completed or failed) without calling orc_exit_plan_mode.
+		// - execute finished (completed or failed) without plan_enter or soft gate; or
+		// - plan_review finished (completed or failed) without calling plan_exit.
 		status := strings.ToLower(strings.TrimSpace(outcome.Status))
 		if (phase == PhaseExecute || phase == PhasePlanReview) && (status == "completed" || status == "failed") && !hasActiveGoal(s) {
 			m.resetPhaseToPlan(s)
@@ -534,7 +534,7 @@ func (m *Module) resetPhaseToPlan(s *agentproto.Session) {
 	}
 }
 
-// HandleExitPlanMode validates and records orc_exit_plan_mode({plan}) during plan/plan_review.
+// HandleExitPlanMode validates and records plan_exit({plan}) during plan/plan_review.
 func (m *Module) HandleExitPlanMode(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
 	_ = ctx
 	if m.host == nil {
@@ -589,7 +589,7 @@ func (m *Module) HandleExitPlanMode(ctx context.Context, callerSessionID string,
 	})
 }
 
-// HandleEnterPlanMode validates and records orc_enter_plan_mode({reason}) during execute.
+// HandleEnterPlanMode validates and records plan_enter({reason}) during execute.
 func (m *Module) HandleEnterPlanMode(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
 	_ = ctx
 	if m.host == nil {

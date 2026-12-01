@@ -344,12 +344,12 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 		Module: "orchestrator", EventKind: "phase_handoff", ReasonCode: "execute_to_review",
 		FromPhase: "execute", ToPhase: "plan_review",
 		Title:       "Handoff to planner review",
-		Detail:      "[plan review due] Reached review cadence (12/12 invocations since handoff). Finish reporting completed steps, checks run, and remaining work, then call orc_enter_plan_mode.",
+		Detail:      "[plan review due] Reached review cadence (12/12 invocations since handoff). Finish reporting completed steps, checks run, and remaining work, then call plan_enter.",
 		CreatedAtMs: 1795104240000,
 	})
 	a.ensureOrchestratorPaneUIState(sess.ID).ActiveTab = 1
 	tt.Frame()
-	if _, ok := tt.Find("orc_enter_plan_mode"); ok {
+	if _, ok := tt.Find("plan_enter"); ok {
 		t.Fatalf("expected internal English prompt marker never to leak into Handoff Log UI")
 	}
 	saveSchedulingRenderSnapshot(t, tt, "03f-orchestrator-handoff-log-zh")

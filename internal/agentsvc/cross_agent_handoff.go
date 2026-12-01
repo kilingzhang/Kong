@@ -29,7 +29,7 @@ Do NOT call any tools, run commands, or edit files. Reply ONLY with the handoff 
 )
 
 // SetWarmHandoffEnabled toggles optional synchronous LLM warm-cache handoff sampling on cross-agent switches.
-// Default is false (T3 Code-aligned zero-latency deterministic budgeted portable history + kong_thread_read).
+// Default is false (T3 Code-aligned zero-latency deterministic budgeted portable history + session_read).
 func (s *Service) SetWarmHandoffEnabled(enabled bool) {
 	if s == nil {
 		return

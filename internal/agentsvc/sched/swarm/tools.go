@@ -30,11 +30,11 @@ func (m *Module) HandleToolCall(ctx context.Context, callerSessionID, toolName s
 		}
 		return json.Marshal(res)
 
-	case ToolSwarmPostMessage:
+	case ToolSwarmPost:
 		var args PostMessageArgs
 		if len(rawArgs) > 0 {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
-				return nil, fmt.Errorf("%w: decode %s args: %v", ErrInvalidArgument, ToolSwarmPostMessage, err)
+				return nil, fmt.Errorf("%w: decode %s args: %v", ErrInvalidArgument, ToolSwarmPost, err)
 			}
 		}
 		res, err := m.HandlePostMessage(ctx, callerSessionID, args)
@@ -43,11 +43,11 @@ func (m *Module) HandleToolCall(ctx context.Context, callerSessionID, toolName s
 		}
 		return json.Marshal(res)
 
-	case ToolSwarmReadBoard:
+	case ToolSwarmBoard:
 		var args ReadBoardArgs
 		if len(rawArgs) > 0 {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
-				return nil, fmt.Errorf("%w: decode %s args: %v", ErrInvalidArgument, ToolSwarmReadBoard, err)
+				return nil, fmt.Errorf("%w: decode %s args: %v", ErrInvalidArgument, ToolSwarmBoard, err)
 			}
 		}
 		res, err := m.HandleReadBoard(ctx, callerSessionID, args)

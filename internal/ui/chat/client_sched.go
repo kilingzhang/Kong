@@ -150,22 +150,24 @@ func (a *Controller) applyAgentExtensionTimelineEvent(sv *SessionView, ev agentp
 		existing.Status = it.Status
 		existing.ArtifactCard = it.ArtifactCard.Clone()
 		existing.ExtensionEvent = it.ExtensionEvent.Clone()
+		existing.SessionProposal = it.SessionProposal.Clone()
 		existing.Completed = true
 		sv.ContentSeq++
 		return
 	}
 	ri := &AgentRenderItem{
-		ID:             itemID,
-		TurnID:         turnID,
-		Kind:           it.Kind,
-		Source:         it.Source,
-		Text:           it.Text,
-		Status:         "completed",
-		StartedAtMs:    it.StartedAtMs,
-		CompletedAtMs:  it.CompletedAtMs,
-		Completed:      true,
-		ArtifactCard:   it.ArtifactCard.Clone(),
-		ExtensionEvent: it.ExtensionEvent.Clone(),
+		ID:              itemID,
+		TurnID:          turnID,
+		Kind:            it.Kind,
+		Source:          it.Source,
+		Text:            it.Text,
+		Status:          "completed",
+		StartedAtMs:     it.StartedAtMs,
+		CompletedAtMs:   it.CompletedAtMs,
+		Completed:       true,
+		ArtifactCard:    it.ArtifactCard.Clone(),
+		ExtensionEvent:  it.ExtensionEvent.Clone(),
+		SessionProposal: it.SessionProposal.Clone(),
 	}
 	sv.Items = append(sv.Items, ri)
 	sv.IndexRenderItem(ri)

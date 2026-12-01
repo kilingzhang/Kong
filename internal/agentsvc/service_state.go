@@ -81,6 +81,7 @@ type schedCoordinatorState struct {
 	schedWG                sync.WaitGroup
 	schedEventsMu          sync.Mutex
 	schedEventsBySess      map[string][]persistedSchedulerEvent
+	proposals              *sessionProposalStore
 }
 
 type tokenTelemetryState struct {

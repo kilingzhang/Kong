@@ -476,7 +476,7 @@ func TestParkGuardIdempotencyAndUnreadMentions(t *testing.T) {
 		t.Fatalf("expected idempotent SettledLetRest on repeat #2, got %+v", act2)
 	}
 
-	// New mention #3 arrives, but worker calls swarm_read_board before settling -> no false block!
+	// New mention #3 arrives, but worker calls swarm_board before settling -> no false block!
 	_, err = mod.HandlePostMessage(ctx, coord.ID, PostMessageArgs{Text: "@worker-1 one more check"})
 	if err != nil {
 		t.Fatalf("post #3: %v", err)
@@ -803,7 +803,7 @@ func TestToolDescriptorsReadSeqsAndMidSwarmOrchestratorDisable(t *testing.T) {
 		t.Fatalf("expected CoordinatorPassthrough cleared after user disabled Orchestrator, got binding=%+v plan=%+v", coordLive.Schedulers.Swarm, plan)
 	}
 
-	// Verify swarm_read_board with explicit seqs does not skip unread intermediate seqs.
+	// Verify swarm_board with explicit seqs does not skip unread intermediate seqs.
 	_, _ = mod.HandlePostMessage(ctx, coord.ID, PostMessageArgs{Text: "msg 1"})
 	_, _ = mod.HandlePostMessage(ctx, coord.ID, PostMessageArgs{Text: "msg 2"})
 	_, _ = mod.HandlePostMessage(ctx, coord.ID, PostMessageArgs{Text: "msg 3"})
@@ -833,7 +833,7 @@ func TestStrictOwnershipAndCapabilityDenied(t *testing.T) {
 	mod := New(host)
 
 	outsider := host.AddRootSession("sess-outsider", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
-	if _, err := mod.HandleToolCall(ctx, outsider.ID, ToolSwarmReadBoard, json.RawMessage(`{}`)); !errors.Is(err, ErrCapabilityDenied) {
+	if _, err := mod.HandleToolCall(ctx, outsider.ID, ToolSwarmBoard, json.RawMessage(`{}`)); !errors.Is(err, ErrCapabilityDenied) {
 		t.Fatalf("expected outsider read_board capability_denied, got %v", err)
 	}
 

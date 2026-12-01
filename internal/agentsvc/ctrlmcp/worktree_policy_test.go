@@ -22,28 +22,25 @@ func TestControlMCPWorktreeExposurePolicy(t *testing.T) {
 	}
 	defer gw.Close()
 
-	// 1. Non-Git session: 0 tools, 0 HTTP sockets started.
+	// 1. Non-Git root session exposes baseline session_* tools but NEVER worktree_* tools.
 	nonGit := &agentproto.Session{ID: "sess-nongit"}
-	ep, tok, err := gw.AttachSession(nonGit)
-	if err != nil || ep != "" || tok != "" {
-		t.Fatalf("expected non-Git session to skip MCP attachment, got ep=%q tok=%q err=%v", ep, tok, err)
-	}
-	if gw.EndpointURL() != "" {
-		t.Fatalf("expected lazy HTTP server NOT started for non-Git session")
-	}
-	if tools := gw.VisibleTools(nonGit); len(tools) != 0 {
-		t.Fatalf("expected 0 tools for non-Git session, got %v", tools)
+	for _, td := range gw.VisibleTools(nonGit) {
+		if td.Name == ToolWorktreeStatus || td.Name == ToolWorktreeHandoff {
+			t.Fatalf("expected no worktree tools for non-Git session, got %q", td.Name)
+		}
 	}
 
 	// 2. Already-in-worktree session: 0 worktree tools.
 	inWT := &agentproto.Session{ID: "sess-local-git", WorktreePath: "/tmp/wt/demo"}
-	if tools := gw.VisibleTools(inWT); len(tools) != 0 {
-		t.Fatalf("expected 0 tools for already-in-worktree session, got %v", tools)
+	for _, td := range gw.VisibleTools(inWT) {
+		if td.Name == ToolWorktreeStatus || td.Name == ToolWorktreeHandoff {
+			t.Fatalf("expected no worktree tools for already-in-worktree session, got %q", td.Name)
+		}
 	}
 
-	// 3. Ordinary local Git non-worktree session: exposes kong_worktree_status & kong_worktree_handoff.
+	// 3. Ordinary local Git non-worktree session: exposes worktree_status & worktree_handoff.
 	localGit := &agentproto.Session{ID: "sess-local-git"}
-	ep, tok, err = gw.AttachSession(localGit)
+	ep, tok, err := gw.AttachSession(localGit)
 	if err != nil || ep == "" || tok == "" {
 		t.Fatalf("expected local Git session to attach ctrlmcp, got ep=%q tok=%q err=%v", ep, tok, err)
 	}
@@ -52,8 +49,8 @@ func TestControlMCPWorktreeExposurePolicy(t *testing.T) {
 	for _, td := range tools {
 		names[td.Name] = true
 	}
-	if !names[ToolWorktreeStatus] || !names[ToolWorktreeHandoff] || len(tools) != 2 {
-		t.Fatalf("expected exactly kong_worktree_status and kong_worktree_handoff, got %+v", tools)
+	if !names[ToolWorktreeStatus] || !names[ToolWorktreeHandoff] {
+		t.Fatalf("expected worktree_status and worktree_handoff, got %+v", tools)
 	}
 
 	// 4. Verify CallTool succeeds for ordinary local Git session (does NOT return capability_denied!).

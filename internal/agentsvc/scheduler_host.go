@@ -509,6 +509,7 @@ func boundSchedulerEventHistory(records []persistedSchedulerEvent) []persistedSc
 func keepExtensionHistory(rec persistedSchedulerEvent) bool {
 	item := rec.Item
 	return item != nil && (item.ArtifactCard != nil ||
+		item.SessionProposal != nil ||
 		item.ExtensionEvent != nil && (item.ExtensionEvent.Withdrawal != nil ||
 			item.ExtensionEvent.Artifact != nil && item.ExtensionEvent.Artifact.Feedback != nil))
 }

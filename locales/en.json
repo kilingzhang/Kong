@@ -7247,5 +7247,12 @@
         "type": "String"
       }
     }
-  }
+  },
+  "sessionProposalBadge": "Suggested session",
+  "sessionProposalStart": "Start session",
+  "sessionProposalDismiss": "Dismiss",
+  "sessionProposalStarted": "Started",
+  "sessionProposalDismissed": "Dismissed",
+  "sessionProposalOpen": "Open session",
+  "sessionProposalWorktree": "Worktree"
 }

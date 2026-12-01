@@ -20,7 +20,7 @@
    - New worktree sessions stream progress across `Fetch -> Checkout -> Submodules -> Setup Script -> Start Agent`.
    - Users can **Cancel** at any stage (rolling back the created directory and restoring the composer draft) or choose **Work locally** to run immediately in the main checkout.
 4. **Mid-Session Workspace Handoff**:
-   - Switching an existing session into a worktree—via the branch picker or the built-in MCP tools (`kong_worktree_status`, `kong_worktree_handoff`, injected only for local Git sessions not yet inside a worktree)—uses `TransitionCreateWithHandoff` so all engines preserve one continuous Kong session.
+   - Switching an existing session into a worktree—via the branch picker or the built-in MCP tools (`worktree_status`, `worktree_handoff`, injected only for local Git sessions not yet inside a worktree)—uses `TransitionCreateWithHandoff` so all engines preserve one continuous Kong session.
 
 ## 3. Hard Invariants & Non-Goals
 
