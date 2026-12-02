@@ -1,0 +1,215 @@
+package workspace
+
+import (
+	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+// RenderPhoneSplitOverviewSheet presents the proportional 2D SplitNode diagram
+// of the active desktop workspace along with 1-tap vertical companion split controls.
+func (w *Controller) RenderPhoneSplitOverviewSheet(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
+	if w == nil || c == nil {
+		return
+	}
+	const sheetKey = "phone-split-overview-sheet"
+	sync, active := w.beginPhoneModalSheet(c, sheetKey, kit.PhoneModalSplitOverview)
+	if !active {
+		return
+	}
+	tx := w.host.Tx(c)
+	surf := w.host.AgentSurfaces(t, p)
+	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
+
+	closeSheet := func() {
+		w.PhoneShell.ActiveModal = kit.PhoneModalNone
+		sync.open = false
+		sync.prevWant = false
+		kit.ClearPhoneModalUnderlayProgress(c, sheetKey)
+	}
+
+	kit.PhonePopoverOrSheet(c, ui.Element{}, kit.PhonePopoverSheetOpts{
+		Key:       sheetKey,
+		Open:      &sync.open,
+		Title:     tx.MobileSplitOverviewTitle(),
+		SheetBg:   surf.PopoverBg,
+		BorderCol: surf.PopoverBorder,
+	}, func(_ ui.Element, _ bool) {
+		wl := w.EnsureLayout()
+		win := wl.ActiveWindow()
+		var tiled *kit.WindowLayer
+		if win != nil {
+			for _, layer := range win.Layers {
+				if layer != nil && layer.Kind == kit.LayerKindTiled && layer.Layout != nil {
+					tiled = layer
+					break
+				}
+			}
+		}
+
+		ui.Column(c.Key("phone-split-overview-hdr")).FillWidth().Padding(0, 2).Gap(3).Shrink(0).Children(func() {
+			ui.Text(c, tx.MobileSplitOverviewTitle()).FontSize(16).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Text(c, tx.MobileSplitOverviewDesc()).FontSize(12).TextColor(p.Muted)
+		})
+
+		ui.Box(c.Key("phone-split-overview-map")).FillWidth().Height(188).Padding(8).Radius(14).
+			Background(p.SurfaceSubtle).Border(0.5, p.Border).Shrink(0).Children(func() {
+			if win != nil && tiled != nil && tiled.Layout != nil {
+				w.renderPhoneSplitMiniTree(c, p, tx, wl, win, tiled.Layout, closeSheet)
+			}
+		})
+
+		w.renderPhoneSplitQuickPins(c, p, tx, disableMotion, closeSheet)
+	})
+
+	w.endPhoneModalSheet(c, sheetKey, sync, kit.PhoneModalSplitOverview)
+}
+
+func (w *Controller) renderPhoneSplitMiniTree(
+	c *ui.Context,
+	p kit.Palette,
+	tx locales.Messages,
+	wl *kit.WorkspaceLayout,
+	win *kit.WorkspaceWindow,
+	node *kit.SplitNode,
+	closeSheet func(),
+) {
+	if node == nil {
+		return
+	}
+	if node.BlockID != "" {
+		blk := wl.Blocks[node.BlockID]
+		title := node.BlockID
+		icon := kit.WorkspaceIcon
+		if blk != nil {
+			title = w.BlockTitle(tx, blk)
+			icon = w.BlockIcon(blk)
+		}
+		focused := win.FocusedBlockID == node.BlockID
+		leafBtn := ui.ButtonBase(c.Key("phone-split-mini-leaf-"+node.BlockID)).
+			Fill().Radius(10).Padding(6).Center().Clip().
+			Role(ui.RoleButton).Label(title).AccessSelected(focused)
+		fg := p.Text
+		iconCol := p.Muted
+		if focused {
+			leafBtn.Background(p.AccentContainer).Border(1.5, p.Accent)
+			fg = p.AccentOnContainer
+			iconCol = p.Accent
+		} else {
+			leafBtn.Background(p.Pane).Border(1, p.Border)
+			if leafBtn.Pressed() {
+				leafBtn.Background(p.Pressed)
+			}
+		}
+		leafBtn.Children(func() {
+			ui.Column(c).FillWidth().Center().Gap(4).Children(func() {
+				icon.StandardView(c, iconCol)
+				weight := 500
+				if focused {
+					weight = 600
+				}
+				ui.Text(c, title).FontSize(11.5).FontWeight(weight).TextColor(fg).
+					SingleLine().Ellipsis("…").MaxWidthPercent(100)
+			})
+		})
+		targetID := node.BlockID
+		kit.BindTouchClick(c, leafBtn, func() {
+			w.focusPhoneSplitLeaf(c, wl, win, targetID)
+			closeSheet()
+		})
+		return
+	}
+
+	pct := node.Percent
+	if pct <= 0 {
+		pct = 50
+	} else if pct < 15 {
+		pct = 15
+	} else if pct > 85 {
+		pct = 85
+	}
+
+	if node.Direction == "vertical" {
+		ui.Column(c.Key("phone-split-mini-v-"+node.ID)).Fill().Gap(6).Children(func() {
+			ui.Box(c).FillWidth().Grow(pct).Basis(0).MinHeight(0).Children(func() {
+				w.renderPhoneSplitMiniTree(c, p, tx, wl, win, node.First, closeSheet)
+			})
+			ui.Box(c).FillWidth().Grow(100-pct).Basis(0).MinHeight(0).Children(func() {
+				w.renderPhoneSplitMiniTree(c, p, tx, wl, win, node.Second, closeSheet)
+			})
+		})
+		return
+	}
+	ui.Row(c.Key("phone-split-mini-h-"+node.ID)).Fill().Gap(6).Children(func() {
+		ui.Box(c).FillHeight().Grow(pct).Basis(0).MinWidth(0).Children(func() {
+			w.renderPhoneSplitMiniTree(c, p, tx, wl, win, node.First, closeSheet)
+		})
+		ui.Box(c).FillHeight().Grow(100-pct).Basis(0).MinWidth(0).Children(func() {
+			w.renderPhoneSplitMiniTree(c, p, tx, wl, win, node.Second, closeSheet)
+		})
+	})
+}
+
+func (w *Controller) renderPhoneSplitQuickPins(
+	c *ui.Context,
+	p kit.Palette,
+	tx locales.Messages,
+	disableMotion bool,
+	closeSheet func(),
+) {
+	type quickPin struct {
+		key   string
+		label string
+		icon  kit.IconRef
+		kind  kit.MobileVerticalSplitKind
+	}
+	pins := []quickPin{
+		{key: "term", label: tx.MobileVSplitTerminal(), icon: kit.TerminalIcon, kind: kit.MobileVSplitTerminal},
+		{key: "diff", label: tx.MobileVSplitDiff(), icon: kit.DiffIcon, kind: kit.MobileVSplitDiff},
+		{key: "remote", label: tx.MobileVSplitRemote(), icon: kit.WSRemoteDesktopIcon, kind: kit.MobileVSplitRemote},
+		{key: "close", label: tx.MobileVSplitCloseTop(), icon: kit.CloseIcon, kind: kit.MobileVSplitNone},
+	}
+
+	ui.Row(c.Key("phone-split-overview-pins")).FillWidth().Gap(8).Wrap().Shrink(0).Padding(2, 0, 4, 0).Children(func() {
+		for _, entry := range pins {
+			pin := entry
+			active := pin.kind != kit.MobileVSplitNone && w.PhoneShell.SplitTopKind == pin.kind
+			disabled := pin.kind == kit.MobileVSplitNone && w.PhoneShell.SplitTopKind == kit.MobileVSplitNone
+			btn := ui.ButtonBase(c.Key("phone-split-pin-"+pin.key)).
+				Height(36).Padding(0, 12).Radius(10).Gap(6).
+				AlignItems(ui.Center).Shrink(0).
+				Role(ui.RoleButton).Label(pin.label).AccessSelected(active).Disabled(disabled)
+			fg := p.Text
+			if active {
+				btn.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.45))
+				fg = p.AccentOnContainer
+			} else if disabled {
+				btn.Background(p.SurfaceSubtle).Border(0.5, p.Border).Opacity(0.45)
+				fg = p.Tertiary
+			} else {
+				btn.Background(p.SurfaceSubtle).Border(0.5, p.Border)
+				if btn.Pressed() {
+					btn.Background(p.Pressed)
+				}
+			}
+			if !disabled {
+				kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
+			}
+			btn.Children(func() {
+				pin.icon.StandardView(c, fg).Shrink(0)
+				ui.Text(c, pin.label).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
+			})
+			if !disabled {
+				kit.BindTouchClick(c, btn, func() {
+					w.TouchHapticSelection(c)
+					if pin.kind != kit.MobileVSplitNone && w.PhoneShell.SplitTopPct <= 0 {
+						w.PhoneShell.SplitTopPct = 0.42
+					}
+					w.PhoneShell.SplitTopKind = pin.kind
+					closeSheet()
+					c.Services().Invalidate()
+				})
+			}
+		}
+	})
+}

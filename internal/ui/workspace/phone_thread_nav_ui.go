@@ -1,0 +1,494 @@
+package workspace
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+type phoneThreadNavMeta struct {
+	tiledLayer *kit.WindowLayer
+	menuLayer  *kit.WindowLayer
+	chatBlk    *kit.UIBlock
+	menuBlk    *kit.UIBlock
+	tiledIDs   []string
+	sessTitle  string
+	subtitle   string
+	wsCount    int
+}
+
+// RenderPhoneThreadNavBar renders the iOS 26 phone thread navigation bar with back
+// navigation, pending count beacon, a two-line context-menu title, a workspace
+// summary pill, and an overflow menu button.
+func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *ui.Theme, p kit.Palette, m kit.UIMetrics, h float32) {
+	if w == nil || c == nil {
+		return
+	}
+	tx := w.host.Tx(c)
+	wl := w.EnsureLayout()
+	win := wl.ActiveWindow()
+	if win == nil {
+		return
+	}
+	meta := w.resolvePhoneThreadNavMeta(tx, wl, win)
+	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
+	navH := max(h, float32(48))
+	leftPad := max(float32(4), float32(bar.Left)+4)
+	rightPad := max(float32(8), float32(bar.Right)+8)
+
+	navRow := ui.Row(c.Key("phone-thread-nav-bar")).FillWidth().Height(navH).Shrink(0).
+		Padding(0, rightPad, 0, leftPad).Gap(4).AlignItems(ui.Center)
+	if w.IsDesktopPlatform() {
+		navRow.DragWindow()
+	}
+	navRow.Children(func() {
+		ui.Box(c.Key("phone-thread-nav-hairline")).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).
+			Background(p.Border.Alpha(0.65)).IgnoreInput(true)
+
+		w.renderPhoneThreadNavBackButton(c, p, tx, disableMotion)
+		w.renderPhoneThreadNavTitleButton(c, p, tx, wl, win, meta, disableMotion)
+		w.renderPhoneThreadNavRightControls(c, p, tx, wl, win, meta, disableMotion)
+	})
+}
+
+func (w *Controller) resolvePhoneThreadNavMeta(tx locales.Messages, wl *kit.WorkspaceLayout, win *kit.WorkspaceWindow) phoneThreadNavMeta {
+	var meta phoneThreadNavMeta
+	for _, layer := range win.Layers {
+		if layer != nil && layer.Kind == kit.LayerKindTiled {
+			meta.tiledLayer = layer
+			if layer.Layout != nil {
+				kit.CollectLeafBlockIDs(layer.Layout, &meta.tiledIDs)
+			}
+			break
+		}
+	}
+	meta.menuLayer = meta.tiledLayer
+	if meta.menuLayer == nil && len(win.Layers) > 0 {
+		meta.menuLayer = win.Layers[0]
+	}
+
+	meta.chatBlk = w.ResolveWorkspaceChatBlock(win, win.FocusedBlockID)
+	if meta.chatBlk == nil && meta.tiledLayer != nil {
+		if pid := w.PhonePrimaryBlockID(win, meta.tiledLayer); pid != "" {
+			meta.chatBlk = wl.Blocks[pid]
+		}
+	}
+	if meta.chatBlk == nil {
+		meta.chatBlk = wl.Blocks[win.FocusedBlockID]
+	}
+	meta.menuBlk = meta.chatBlk
+	if meta.menuBlk == nil {
+		meta.menuBlk = wl.Blocks[win.FocusedBlockID]
+	}
+	if meta.menuBlk == nil && len(meta.tiledIDs) > 0 {
+		meta.menuBlk = wl.Blocks[meta.tiledIDs[0]]
+	}
+
+	var sess agentproto.Session
+	hasSess := false
+	if meta.chatBlk != nil && meta.chatBlk.SessionID != "" {
+		sess, hasSess = w.host.FindSession(meta.chatBlk.SessionID)
+	}
+	meta.sessTitle = w.resolvePhoneThreadNavTitle(tx, wl, win, meta.chatBlk, sess, hasSess)
+
+	sid, rootPath, proj, hasProj := w.AgentBlockEffectiveServerAndRoot(meta.chatBlk)
+	if hasSess {
+		if s := kit.AgentSessionServerID(sess); s != "" {
+			sid = s
+		}
+	}
+	hostLbl := strings.TrimSpace(w.host.MobileServerLabel(sid))
+	if hostLbl == "" && hasProj {
+		hostLbl = strings.TrimSpace(proj.Name)
+	}
+
+	var gitSum kongrpc.FSGitSummaryOutput
+	gitErr := ""
+	if rootPath != "" {
+		gitSum, _, gitErr = w.host.GitSummary(sid, rootPath, "HEAD", false)
+	}
+	branch := ""
+	if hasSess {
+		branch = strings.TrimSpace(sess.Branch)
+	}
+	if branch == "" && gitErr == "" {
+		branch = strings.TrimSpace(gitSum.Branch)
+	}
+	engineLbl := ""
+	if hasSess {
+		if eng := strings.TrimSpace(sess.EffectiveEngine()); eng != "" {
+			engineLbl = strings.TrimSpace(w.host.MobileEngineDisplayLabel(tx, eng))
+		}
+	}
+
+	parts := make([]string, 0, 3)
+	for _, part := range []string{hostLbl, branch, engineLbl} {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	meta.subtitle = strings.Join(parts, " · ")
+
+	changedFiles := 0
+	if gitErr == "" {
+		changedFiles = max(gitSum.ChangedFiles, len(gitSum.Files))
+	}
+	sidechatCount := 0
+	if meta.chatBlk != nil && meta.chatBlk.SessionID != "" {
+		sidechatCount = len(w.host.MobileSideChatsFor(meta.chatBlk.SessionID))
+	}
+	liveTerminalCount := w.countPhoneOwnedTerminals(win, meta.chatBlk)
+	meta.wsCount = changedFiles + sidechatCount + liveTerminalCount
+	return meta
+}
+
+func (w *Controller) resolvePhoneThreadNavTitle(
+	tx locales.Messages,
+	wl *kit.WorkspaceLayout,
+	win *kit.WorkspaceWindow,
+	chatBlk *kit.UIBlock,
+	sess agentproto.Session,
+	hasSess bool,
+) string {
+	if hasSess && strings.TrimSpace(sess.Title) != "" {
+		return strings.TrimSpace(sess.Title)
+	}
+	if hasSess && chatBlk != nil {
+		return w.BlockTitle(tx, chatBlk)
+	}
+	if w.CanPopCompactPane() {
+		if focused := wl.Blocks[win.FocusedBlockID]; focused != nil {
+			return w.BlockTitle(tx, focused)
+		}
+	}
+	if chatBlk != nil {
+		if chatBlk.Kind == kit.BlockKindAgentChat {
+			return tx.AgentUntitledSession()
+		}
+		return w.BlockTitle(tx, chatBlk)
+	}
+	return tx.AgentPaneTitle()
+}
+
+func (w *Controller) countPhoneOwnedTerminals(win *kit.WorkspaceWindow, chatBlk *kit.UIBlock) int {
+	if w == nil || win == nil {
+		return 0
+	}
+	wl := w.EnsureLayout()
+	seen := make(map[string]struct{})
+	singleChat := w.CountPrimaryChatBlocksInWindow(win) <= 1
+	var chatSessID string
+	if chatBlk != nil {
+		chatSessID = chatBlk.SessionID
+	}
+	for _, layer := range win.Layers {
+		if layer == nil || layer.Layout == nil {
+			continue
+		}
+		var ids []string
+		kit.CollectLeafBlockIDs(layer.Layout, &ids)
+		for _, id := range ids {
+			blk := wl.Blocks[id]
+			if blk == nil || blk.Kind != kit.BlockKindTerminal {
+				continue
+			}
+			if chatBlk == nil || singleChat {
+				seen[blk.ID] = struct{}{}
+				continue
+			}
+			if owned, _ := w.BlockBelongsToChatSlot(win, blk, chatBlk, chatSessID, singleChat); owned {
+				seen[blk.ID] = struct{}{}
+			}
+		}
+	}
+	if rpBlk := w.FindOwnedRightPanelBlock(win, chatBlk); rpBlk != nil {
+		if rp := w.RightPanels[rpBlk.ID]; rp != nil {
+			for _, s := range rp.Surfaces {
+				if s != nil && s.Kind == RPKindTerminal {
+					key := s.SubBlockID
+					if key == "" {
+						key = "rp:" + s.ID
+					}
+					seen[key] = struct{}{}
+				}
+			}
+		}
+	}
+	for id, blk := range wl.Blocks {
+		if blk == nil || blk.Kind != kit.BlockKindTerminal {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		if ownerWin := wl.WindowContainingBlock(id); ownerWin != nil && ownerWin != win {
+			continue
+		}
+		if chatBlk == nil {
+			if blk.OwnerSessionID == "" && blk.OwnerChatBlockID == "" {
+				seen[id] = struct{}{}
+			}
+			continue
+		}
+		if owned, _ := w.BlockBelongsToChatSlot(win, blk, chatBlk, chatSessID, singleChat); owned {
+			seen[id] = struct{}{}
+		}
+	}
+	return len(seen)
+}
+
+func (w *Controller) renderPhoneThreadNavBackButton(c *ui.Context, p kit.Palette, tx locales.Messages, disableMotion bool) {
+	backSize := w.TouchControlSize(c, 32)
+	backBtn := ui.ButtonBase(c.Key("phone-thread-nav-back")).
+		Size(backSize, backSize).Shrink(0).Radius(10).Center().
+		Role(ui.RoleButton).Label(tx.NavBack()).Tooltip(tx.NavBack())
+	backCol := p.Text.Alpha(0.86)
+	if backBtn.Pressed() {
+		backBtn.Background(p.Pressed)
+		backCol = p.Text
+	} else if kit.TouchHover(c, backBtn) {
+		backBtn.Background(p.Hover)
+		backCol = p.Text
+	}
+	kit.ApplyTouchPressScale(c, backBtn, 0.92, disableMotion)
+	pending := w.host.MobileTotalPendingCount() > 0
+	backBtn.Children(func() {
+		kit.NavBackIcon.StandardView(c, backCol)
+		if pending {
+			ui.Box(c.Key("phone-thread-nav-back-dot")).Absolute().Top(6).Right(6).
+				Size(7, 7).Radius(3.5).Background(p.Accent).IgnoreInput(true)
+		}
+	})
+	kit.BindTouchClick(c, backBtn, func() {
+		w.TouchHapticLight(c)
+		if w.CanPopCompactPane() {
+			w.PopToPrimaryPane()
+			c.Services().Invalidate()
+			return
+		}
+		w.NavA.PhoneRootSkipAnim = false
+		w.ReturnToPhoneSessionList(c)
+	})
+}
+
+func (w *Controller) renderPhoneThreadNavTitleButton(
+	c *ui.Context,
+	p kit.Palette,
+	tx locales.Messages,
+	wl *kit.WorkspaceLayout,
+	win *kit.WorkspaceWindow,
+	meta phoneThreadNavMeta,
+	disableMotion bool,
+) {
+	blkKey := win.ID
+	if meta.menuBlk != nil {
+		blkKey = meta.menuBlk.ID
+	}
+	titleBtn := ui.ButtonBase(c.Key("phone-thread-nav-title-"+blkKey)).
+		Grow(1).Shrink(1).MinWidth(0).MinHeight(38).Padding(2, 6).Radius(8).
+		Center().Role(ui.RoleButton).Label(meta.sessTitle)
+	if titleBtn.Pressed() {
+		titleBtn.Background(p.Pressed)
+	} else if kit.TouchHover(c, titleBtn) {
+		titleBtn.Background(p.Hover)
+	}
+	kit.ApplyTouchPressScale(c, titleBtn, 0.97, disableMotion)
+	titleBtn.Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(1).AlignItems(ui.Center).Clip().Children(func() {
+			ui.Text(c, meta.sessTitle).FontSize(14.5).FontWeight(600).TextColor(p.Text).
+				SingleLine().Ellipsis("…").MaxWidthPercent(100)
+			if meta.subtitle != "" {
+				ui.Text(c, meta.subtitle).FontSize(11).TextColor(p.Muted).
+					SingleLine().Ellipsis("…").MaxWidthPercent(100)
+			}
+		})
+	})
+	if meta.menuLayer != nil && meta.menuBlk != nil {
+		w.AttachAgentHeaderContextMenu(c, titleBtn, AgentHeaderContextMenuArgs{
+			Pal: p, Tx: tx, Layout: wl, Win: win, Layer: meta.menuLayer,
+			Blk: meta.menuBlk, IsTiled: true, IsSingleInLayer: len(meta.tiledIDs) <= 1,
+		})
+	}
+	titleBtn.OnClick(func() {
+		w.TouchHapticSelection(c)
+		w.host.OpenQuickPalette(false)
+		c.Services().Invalidate()
+	})
+}
+
+func (w *Controller) renderPhoneThreadNavRightControls(
+	c *ui.Context,
+	p kit.Palette,
+	tx locales.Messages,
+	wl *kit.WorkspaceLayout,
+	win *kit.WorkspaceWindow,
+	meta phoneThreadNavMeta,
+	disableMotion bool,
+) {
+	wsLabel := tx.MobileWorkspacePill()
+	if meta.wsCount > 0 {
+		wsLabel = tx.MobileWorkspacePillCount(meta.wsCount)
+	}
+	wsOpen := w.PhoneShell.ActiveModal == kit.PhoneModalWorkspace
+	pill := ui.ButtonBase(c.Key("phone-thread-nav-ws")).
+		Height(32).Padding(0, 11).Radius(16).Gap(4).Center().Shrink(0).
+		Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.28)).
+		Role(ui.RoleButton).Label(wsLabel).AccessSelected(wsOpen)
+	if pill.Pressed() {
+		pill.Background(p.AccentContainer.Mix(p.Text, 0.08))
+	}
+	kit.ApplyTouchPressScale(c, pill, 0.94, disableMotion)
+	pill.Children(func() {
+		ui.Text(c, wsLabel).FontSize(12.5).FontWeight(600).TextColor(p.AccentOnContainer).
+			FontFeatures("tnum").SingleLine()
+	})
+	kit.BindTouchClick(c, pill, func() {
+		w.TouchHapticSelection(c)
+		w.BlurFocusedInputs(c)
+		if w.PhoneShell.ActiveModal == kit.PhoneModalWorkspace {
+			w.PhoneShell.ActiveModal = kit.PhoneModalNone
+		} else {
+			w.PhoneShell.ActiveModal = kit.PhoneModalWorkspace
+		}
+		c.Services().Invalidate()
+	})
+
+	blkKey := win.ID
+	if meta.menuBlk != nil {
+		blkKey = meta.menuBlk.ID
+	}
+	moreSize := w.TouchControlSize(c, 30)
+	moreBtn := ui.ButtonBase(c.Key("phone-thread-nav-more-"+blkKey)).
+		Size(moreSize, moreSize).Radius(9).Center().Shrink(0).
+		Role(ui.RoleButton).Label(tx.LayoutPaneActions()).Tooltip(tx.LayoutPaneActions())
+	moreTone := p.Muted
+	if moreBtn.Pressed() {
+		moreBtn.Background(p.Pressed)
+		moreTone = p.Text
+	} else if kit.TouchHover(c, moreBtn) {
+		moreBtn.Background(p.Hover)
+		moreTone = p.Text
+	}
+	kit.ApplyTouchPressScale(c, moreBtn, 0.92, disableMotion)
+	moreBtn.Children(func() {
+		(kit.IconRef{Symbol: "ellipsis"}).StandardView(c, moreTone)
+	})
+	items := w.buildPhoneNavOverflowActions(tx, wl, win, meta.menuLayer, meta.menuBlk, len(meta.tiledIDs) <= 1)
+	w.AttachAdaptiveMenuButton(c, p, moreBtn, "phone-thread-more-"+blkKey, tx.LayoutPaneActions(), items)
+}
+
+func (w *Controller) buildPhoneNavOverflowActions(
+	tx locales.Messages,
+	wl *kit.WorkspaceLayout,
+	win *kit.WorkspaceWindow,
+	layer *kit.WindowLayer,
+	blk *kit.UIBlock,
+	isSingleInLayer bool,
+) []kit.ActionSheetItem {
+	var items []kit.ActionSheetItem
+	if wl != nil && win != nil && layer != nil && blk != nil {
+		peerSplitPct := float32(50)
+		if w.host.InterfacePrefs().GoldenSplits {
+			peerSplitPct = kit.GoldenSplitPct
+		}
+		items = append(items,
+			kit.ActionSheetItem{
+				Label: tx.LayoutSplitH(),
+				Run: func() {
+					wl.SplitBlockWithPercent(blk.ID, "horizontal", kit.BlockKindAgentChat, peerSplitPct)
+					if w.host.InterfacePrefs().AutoBalance && !w.host.InterfacePrefs().GoldenSplits {
+						kit.BalanceSplitTree(layer.Layout)
+					}
+					w.host.RecordWorkspaceNav()
+				},
+			},
+			kit.ActionSheetItem{
+				Label: tx.LayoutSplitV(),
+				Run: func() {
+					wl.SplitBlockWithPercent(blk.ID, "vertical", kit.BlockKindAgentChat, peerSplitPct)
+					if w.host.InterfacePrefs().AutoBalance && !w.host.InterfacePrefs().GoldenSplits {
+						kit.BalanceSplitTree(layer.Layout)
+					}
+					w.host.RecordWorkspaceNav()
+				},
+			},
+			kit.ActionSheetItem{
+				Label: tx.LayoutSplitTerminal(),
+				Run: func() {
+					newID := wl.SplitBlockWithPercent(blk.ID, "horizontal", kit.BlockKindTerminal, kit.GoldenSplitPct)
+					if newID != "" {
+						w.host.InitTerminalBlockDefaults(wl.Blocks[newID], blk)
+						w.host.TerminalMarkPendingFocus(newID, false)
+					}
+					w.host.RecordWorkspaceNav()
+				},
+			},
+			kit.ActionSheetItem{
+				Label: tx.LayoutSplitExplorer(),
+				Run:   func() { w.host.OpenExplorerInWorkspace(blk.ID, "") },
+			},
+		)
+		if blk.SessionID != "" {
+			if w.host.SideChatDisabledReason(tx, blk.ID) == "" {
+				items = append(items, kit.ActionSheetItem{
+					Label: tx.AgentSideChatNew(),
+					Run:   func() { w.host.StartSideChat(blk.ID, "") },
+				})
+			}
+			if w.host.SessionHasSwarmBoard(blk.SessionID) {
+				items = append(items, kit.ActionSheetItem{
+					Label: tx.SwarmBoardOpenTooltip(),
+					Run:   func() { w.host.EnsureSwarmBoardSplitOpen(blk.ID, blk.SessionID) },
+				})
+			}
+			items = append(items, kit.ActionSheetItem{
+				Label: tx.WorkspaceForceRefreshTooltip(),
+				Run:   func() { w.host.ForceRefreshSession(blk.SessionID) },
+			})
+		}
+		if layer.Kind == kit.LayerKindTiled {
+			items = append(items, kit.ActionSheetItem{
+				Label: tx.LayoutAddFloat(),
+				Run:   func() { w.FloatBlockToNewLayer(wl, blk) },
+			})
+		}
+		if !isSingleInLayer {
+			items = append(items, kit.ActionSheetItem{
+				Label: tx.LayoutSwapNext(),
+				Run:   func() { wl.SwapWithNext(blk.ID) },
+			})
+		}
+		zoomLabel := tx.LayoutZoom()
+		if win.ZoomedBlockID == blk.ID {
+			zoomLabel = tx.LayoutUnzoom()
+		}
+		if !isSingleInLayer || win.ZoomedBlockID == blk.ID {
+			items = append(items, kit.ActionSheetItem{
+				Label: zoomLabel,
+				Run:   func() { wl.ToggleZoom(blk.ID) },
+			})
+		}
+		if !(layer.Kind == kit.LayerKindTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1) {
+			closeIc := kit.CloseIcon
+			items = append(items, kit.ActionSheetItem{
+				Label:       tx.LayoutClosePane(),
+				Icon:        &closeIc,
+				Destructive: true,
+				Run: func() {
+					wl.CloseBlock(blk.ID)
+					w.host.SyncAgentAttachments()
+					w.host.RecordWorkspaceNav()
+				},
+			})
+		}
+	}
+	items = append(items, kit.ActionSheetItem{
+		Label: tx.PaletteTitle(),
+		Run:   func() { w.host.OpenQuickPalette(false) },
+	})
+	return items
+}
