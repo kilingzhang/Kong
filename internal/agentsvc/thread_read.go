@@ -20,8 +20,8 @@ const (
 	threadReadResponseOverheadPad = 512
 )
 
-// ErrThreadReadDenied is returned when a caller requests a session outside its readable lineage.
-var ErrThreadReadDenied = errors.New("capability_denied: caller cannot read target thread outside its lineage")
+// ErrThreadReadDenied is returned when session_read is invoked outside a session without a target session_id.
+var ErrThreadReadDenied = errors.New("capability_denied: target session_id is required when invoking session_read outside a session")
 
 // ThreadReadRequest defines the canonical snake_case input for `session_read`.
 type ThreadReadRequest struct {
@@ -82,16 +82,12 @@ func (s *Service) ReadThreadHistory(ctx context.Context, callerSessionID string,
 	callerID := strings.TrimSpace(callerSessionID)
 	targetID := strings.TrimSpace(req.ThreadID)
 	if callerID != "" {
-		caller, _, ok := s.store.FindSessionAny(callerID)
+		_, _, ok := s.store.FindSessionAny(callerID)
 		if !ok {
 			return ThreadReadResult{}, ErrSessionNotFound
 		}
 		if targetID == "" || strings.EqualFold(targetID, "self") {
 			targetID = callerID
-		}
-		// Non-root child sessions remain restricted to their own lineage; root sessions may inspect any visible session.
-		if strings.TrimSpace(caller.Lineage.ParentSessionID) != "" && !s.canSessionReadThread(caller, targetID) {
-			return ThreadReadResult{}, fmt.Errorf("%w (%s)", ErrThreadReadDenied, targetID)
 		}
 	} else if targetID == "" || strings.EqualFold(targetID, "self") {
 		return ThreadReadResult{}, ErrThreadReadDenied
@@ -358,43 +354,6 @@ func buildThreadReadItem(pos int, msg HistoricalMessage, textOffset, maxChars in
 		TextTruncated:  truncated,
 		NextTextOffset: nextOffset,
 	}
-}
-
-// canSessionReadThread enforces lineage-scoped read access: a session may read itself,
-// any ancestor along its ForkedFromID / ParentSessionID chain, or any direct child session.
-func (s *Service) canSessionReadThread(caller agentproto.Session, targetID string) bool {
-	if caller.ID == targetID {
-		return true
-	}
-	seen := map[string]bool{caller.ID: true}
-	queue := make([]string, 0, 4)
-	enqueue := func(id string) {
-		id = strings.TrimSpace(id)
-		if id != "" && !seen[id] {
-			seen[id] = true
-			queue = append(queue, id)
-		}
-	}
-	enqueue(caller.Lineage.ForkedFromID)
-	enqueue(caller.Lineage.ParentSessionID)
-	for len(queue) > 0 {
-		curID := queue[0]
-		queue = queue[1:]
-		if curID == targetID {
-			return true
-		}
-		if cur, _, ok := s.store.FindSessionAny(curID); ok {
-			enqueue(cur.Lineage.ForkedFromID)
-			enqueue(cur.Lineage.ParentSessionID)
-		}
-	}
-	if target, _, ok := s.store.FindSessionAny(targetID); ok {
-		if strings.TrimSpace(target.Lineage.ParentSessionID) == caller.ID ||
-			strings.TrimSpace(target.Lineage.ForkedFromID) == caller.ID {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Service) loadTurnsForThreadRead(ctx context.Context, target agentproto.Session) ([]agentproto.HydrateTurn, error) {

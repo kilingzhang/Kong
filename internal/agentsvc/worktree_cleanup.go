@@ -246,12 +246,18 @@ func (w *WorktreeCleanupService) OnSessionArchived(ctx context.Context, archived
 // OnSessionDeleted runs the worktreeOnDelete rule after a session is permanently deleted
 // (fallback if the worktree was kept on archive or not yet removed).
 func (w *WorktreeCleanupService) OnSessionDeleted(ctx context.Context, deleted agentproto.Session) agentproto.WorktreeCleanupReport {
+	return w.OnSessionDeletedWithOptions(ctx, deleted, false)
+}
+
+// OnSessionDeletedWithOptions deletes the session's unshared worktree after permanent deletion.
+// When force is true, project archive/dirty-keep rules are bypassed so forced cleanup deletes dirty worktrees.
+func (w *WorktreeCleanupService) OnSessionDeletedWithOptions(ctx context.Context, deleted agentproto.Session, force bool) agentproto.WorktreeCleanupReport {
 	var report agentproto.WorktreeCleanupReport
 	if w == nil || w.svc == nil || strings.TrimSpace(deleted.WorktreePath) == "" {
 		return report
 	}
 	resolved := w.svc.ResolveWorktreeSettings(deleted.ProjectID)
-	if !resolved.Cleanup.WorktreeOnDelete {
+	if !force && !resolved.Cleanup.WorktreeOnDelete {
 		return report
 	}
 	if len(w.OccupantSessionIDs(deleted.WorktreePath, true)) > 0 {
@@ -263,14 +269,16 @@ func (w *WorktreeCleanupService) OnSessionDeleted(ctx context.Context, deleted a
 		})
 		return report
 	}
-	if keep, reason := ShouldKeepWorktreeForDirtyRule(ctx, deleted.WorktreePath, resolved.Cleanup.WorktreeKeepWhen); keep {
-		report.Kept = append(report.Kept, agentproto.WorktreeCleanupEntry{
-			Path:      deleted.WorktreePath,
-			ProjectID: deleted.ProjectID,
-			Branch:    deleted.Branch,
-			Reason:    "dirty:" + reason,
-		})
-		return report
+	if !force {
+		if keep, reason := ShouldKeepWorktreeForDirtyRule(ctx, deleted.WorktreePath, resolved.Cleanup.WorktreeKeepWhen); keep {
+			report.Kept = append(report.Kept, agentproto.WorktreeCleanupEntry{
+				Path:      deleted.WorktreePath,
+				ProjectID: deleted.ProjectID,
+				Branch:    deleted.Branch,
+				Reason:    "dirty:" + reason,
+			})
+			return report
+		}
 	}
 	projRoot := ""
 	if proj, ok := w.svc.store.FindProject(deleted.ProjectID); ok {
@@ -280,11 +288,15 @@ func (w *WorktreeCleanupService) OnSessionDeleted(ctx context.Context, deleted a
 		report.Errors = append(report.Errors, err.Error())
 		return report
 	}
+	reason := "on_delete"
+	if force {
+		reason = "forced_on_delete"
+	}
 	report.Removed = append(report.Removed, agentproto.WorktreeCleanupEntry{
 		Path:      deleted.WorktreePath,
 		ProjectID: deleted.ProjectID,
 		Branch:    deleted.Branch,
-		Reason:    "on_delete",
+		Reason:    reason,
 	})
 	return report
 }

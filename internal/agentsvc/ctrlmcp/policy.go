@@ -332,7 +332,7 @@ func builtInCoreToolDecls() []ToolDecl {
 			CLIExposed:    true,
 			InputSchema:   schemaWorktreeStatus,
 			ExposeToModel: func(*agentproto.Session) bool { return false },
-			TargetCheck:   TargetCallerSelf,
+			TargetCheck:   TargetSessionCapability,
 		},
 		{
 			Name:          ToolWorktreeHandoff,
@@ -655,10 +655,10 @@ func checkTargetAccess(
 
 	switch targetCheck {
 	case TargetCallerSelf:
-		if args.SessionID != "" && args.SessionID != caller.SessionID {
+		if args.SessionID != "" && !strings.EqualFold(args.SessionID, "self") && args.SessionID != caller.SessionID {
 			return capabilityDenied(toolName, "cannot target another session from a caller-self tool")
 		}
-		if args.TargetSessionID != "" && args.TargetSessionID != caller.SessionID {
+		if args.TargetSessionID != "" && !strings.EqualFold(args.TargetSessionID, "self") && args.TargetSessionID != caller.SessionID {
 			return capabilityDenied(toolName, "cannot target another session from a caller-self tool")
 		}
 		if toolName == ToolSwarmWait {
@@ -777,7 +777,7 @@ func checkTargetAccess(
 		return nil
 
 	case TargetSessionCapability:
-		return checkSessionCapabilityAccess(toolName, risk, liveSess)
+		return checkSessionCapabilityAccess(toolName, risk, liveSess, rawArgs)
 
 	default:
 		return capabilityDenied(toolName, "unknown target authorization policy")

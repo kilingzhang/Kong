@@ -34,6 +34,15 @@ func (s *Service) registerSessionWakeOnDone(childSessionID, parentSessionID, chi
 		childTitle:      strings.TrimSpace(childTitle),
 	}
 	ps.mu.Unlock()
+	if s.store != nil {
+		_, _, _, _ = s.store.UpdateSessionAny(cid, false, func(st *agentproto.Session) bool {
+			if st.Lineage.WakeParentSessionID == pid {
+				return false
+			}
+			st.Lineage.WakeParentSessionID = pid
+			return true
+		})
+	}
 }
 
 func (s *Service) clearSessionWakeWatcher(sessionID string) {
@@ -50,6 +59,27 @@ func (s *Service) clearSessionWakeWatcher(sessionID string) {
 		}
 	}
 	ps.mu.Unlock()
+	if s.store != nil {
+		_, _, _, _ = s.store.UpdateSessionAny(sid, false, func(st *agentproto.Session) bool {
+			if st.Lineage.WakeParentSessionID == "" {
+				return false
+			}
+			st.Lineage.WakeParentSessionID = ""
+			return true
+		})
+		snap := s.store.Snapshot()
+		for _, sess := range snap.Sessions {
+			if strings.TrimSpace(sess.Lineage.WakeParentSessionID) == sid {
+				_, _, _, _ = s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+					if st.Lineage.WakeParentSessionID != sid {
+						return false
+					}
+					st.Lineage.WakeParentSessionID = ""
+					return true
+				})
+			}
+		}
+	}
 }
 
 // triggerSessionWakeOnDone pops any one-shot wake_when_done watcher registered for childSessionID
@@ -66,7 +96,25 @@ func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText s
 		delete(ps.wakeByChild, cid)
 	}
 	ps.mu.Unlock()
-	if !ok || target.parentSessionID == "" {
+	persistedParentID := ""
+	if s.store != nil {
+		_, _, _, _ = s.store.UpdateSessionAny(cid, false, func(st *agentproto.Session) bool {
+			p := strings.TrimSpace(st.Lineage.WakeParentSessionID)
+			if p == "" {
+				return false
+			}
+			persistedParentID = p
+			st.Lineage.WakeParentSessionID = ""
+			return true
+		})
+	}
+	if !ok {
+		if persistedParentID == "" || persistedParentID == cid {
+			return
+		}
+		target = sessionWakeTarget{parentSessionID: persistedParentID}
+	}
+	if target.parentSessionID == "" {
 		return
 	}
 	parent, _, exists := s.store.FindSession(target.parentSessionID)
@@ -265,4 +313,34 @@ func sessionsLinkedFamily(sessions []agentproto.Session, anchorID string) map[st
 		}
 	}
 	return visited
+}
+
+func (s *Service) launchForkedSessionInWorktree(
+	_ context.Context,
+	forked agentproto.Session,
+	branchName, sourceBranch, initialPrompt string,
+	turnOpts agentproto.TurnOptions,
+) (agentproto.Session, error) {
+	proj, ok := s.store.FindProject(forked.ProjectID)
+	if !ok {
+		return forked, ErrProjectNotFound
+	}
+	snap := s.Index()
+	if strings.TrimSpace(forked.WorktreePath) != "" || strings.TrimSpace(forked.WorktreeLeaseID) != "" {
+		empty := ""
+		var err error
+		forked, snap, err = s.UpdateSessionWorkspace(forked.ID, agentproto.SessionWorkspacePatch{
+			WorktreePath:    &empty,
+			WorktreeLeaseID: &empty,
+		})
+		if err != nil {
+			return forked, err
+		}
+	}
+	launched, _, err := s.beginAsyncWorktreeSetup(forked, snap, proj, agentproto.WorkspaceStrategy{
+		Type:    agentproto.WorkspaceStrategyWorktree,
+		BaseRef: strings.TrimSpace(sourceBranch),
+		Branch:  strings.TrimSpace(branchName),
+	}, initialPrompt, turnOpts)
+	return launched, err
 }

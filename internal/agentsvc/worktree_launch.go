@@ -310,41 +310,52 @@ func (s *Service) LaunchSessionWithWorkspace(ctx context.Context, opts agentprot
 		return sess, snap, nil
 
 	case agentproto.WorkspaceStrategyWorktree:
-		if s.Worktrees() == nil {
-			return sess, snap, errors.New("worktree manager is unavailable")
-		}
-		prepCtx, cancel := context.WithCancel(context.Background())
-		st := &worktreeLaunchState{
-			sessionID:       sess.ID,
-			projectID:       proj.ID,
-			projectRoot:     proj.RootPath,
-			strategy:        strategy,
-			initialPrompt:   opts.InitialPrompt,
-			initialTurnOpts: opts.InitialTurnOpts,
-			cancelFn:        cancel,
-			doneCh:          make(chan struct{}),
-		}
-		s.wt.worktreeLaunchMu.Lock()
-		if s.wt.worktreeLaunches == nil {
-			s.wt.worktreeLaunches = make(map[string]*worktreeLaunchState)
-		}
-		s.wt.worktreeLaunches[sess.ID] = st
-		s.wt.worktreeLaunchMu.Unlock()
-
-		s.wt.worktreeSetupTracker.Begin(WorktreeSetupBeginInput{
-			SessionID: sess.ID,
-			Branch:    strings.TrimSpace(strategy.Branch),
-			BaseRef:   strings.TrimSpace(strategy.BaseRef),
-			Stages:    agentproto.WorktreeSetupStageOrder,
-			Cancel:    cancel,
-		})
-
-		go s.runAsyncWorktreeSetup(prepCtx, st, proj)
-		return sess, snap, nil
+		return s.beginAsyncWorktreeSetup(sess, snap, proj, strategy, opts.InitialPrompt, opts.InitialTurnOpts)
 
 	default:
 		return sess, snap, fmt.Errorf("unsupported workspace strategy %q", strategy.Type)
 	}
+}
+
+func (s *Service) beginAsyncWorktreeSetup(
+	sess agentproto.Session,
+	snap agentproto.IndexSnapshot,
+	proj agentproto.Project,
+	strategy agentproto.WorkspaceStrategy,
+	initialPrompt string,
+	initialTurnOpts agentproto.TurnOptions,
+) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	if s.Worktrees() == nil {
+		return sess, snap, errors.New("worktree manager is unavailable")
+	}
+	prepCtx, cancel := context.WithCancel(context.Background())
+	st := &worktreeLaunchState{
+		sessionID:       sess.ID,
+		projectID:       proj.ID,
+		projectRoot:     proj.RootPath,
+		strategy:        strategy,
+		initialPrompt:   initialPrompt,
+		initialTurnOpts: initialTurnOpts,
+		cancelFn:        cancel,
+		doneCh:          make(chan struct{}),
+	}
+	s.wt.worktreeLaunchMu.Lock()
+	if s.wt.worktreeLaunches == nil {
+		s.wt.worktreeLaunches = make(map[string]*worktreeLaunchState)
+	}
+	s.wt.worktreeLaunches[sess.ID] = st
+	s.wt.worktreeLaunchMu.Unlock()
+
+	s.wt.worktreeSetupTracker.Begin(WorktreeSetupBeginInput{
+		SessionID: sess.ID,
+		Branch:    strings.TrimSpace(strategy.Branch),
+		BaseRef:   strings.TrimSpace(strategy.BaseRef),
+		Stages:    agentproto.WorktreeSetupStageOrder,
+		Cancel:    cancel,
+	})
+
+	go s.runAsyncWorktreeSetup(prepCtx, st, proj)
+	return sess, snap, nil
 }
 
 func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchState, proj agentproto.Project) {

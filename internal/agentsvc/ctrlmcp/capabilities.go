@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"slices"
 	"strings"
 )
@@ -184,13 +185,17 @@ func (g *Gateway) InvokeCapability(ctx context.Context, req agentproto.Capabilit
 	if decl.ResolveRisk != nil {
 		risk = agentproto.NormalizeCapabilityRisk(decl.ResolveRisk(liveSess, args))
 	}
-	if risk == agentproto.CapabilityRiskConfirm && !req.Confirmed {
-		return agentproto.CapabilityInvokeResult{}, confirmationRequired(decl.Name, fmt.Sprintf("capability %q requires explicit confirmation (--yes)", decl.Name))
-	}
-
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if risk == agentproto.CapabilityRiskConfirm {
+		if req.Confirmed {
+			ctx = agentsvc.WithPreconfirmedCapability(ctx)
+		} else if liveSess == nil {
+			return agentproto.CapabilityInvokeResult{}, confirmationRequired(decl.Name, fmt.Sprintf("capability %q requires explicit confirmation (--yes)", decl.Name))
+		}
+	}
+
 	caller := CallerIdentity{SessionID: sid}
 	if liveSess != nil {
 		caller = buildCallerIdentity(sid, liveSess)

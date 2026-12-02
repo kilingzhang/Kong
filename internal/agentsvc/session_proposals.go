@@ -22,8 +22,10 @@ var (
 
 type sessionProposalStore struct {
 	mu          sync.RWMutex
+	hydrated    bool
 	byID        map[string]agentproto.SessionProposalMeta
 	bySessionID map[string][]string
+	starting    map[string]bool
 	wakeByChild map[string]sessionWakeTarget
 }
 
@@ -34,10 +36,71 @@ func (s *Service) proposalStore() *sessionProposalStore {
 		s.sched.proposals = &sessionProposalStore{
 			byID:        make(map[string]agentproto.SessionProposalMeta),
 			bySessionID: make(map[string][]string),
+			starting:    make(map[string]bool),
 			wakeByChild: make(map[string]sessionWakeTarget),
 		}
 	}
 	return s.sched.proposals
+}
+
+func (s *Service) ensureProposalsHydrated() {
+	ps := s.proposalStore()
+	ps.mu.RLock()
+	already := ps.hydrated
+	ps.mu.RUnlock()
+	if already {
+		return
+	}
+
+	type recoveredProposal struct {
+		callerID string
+		turnID   string
+		meta     agentproto.SessionProposalMeta
+	}
+	var recovered []recoveredProposal
+	if s.store != nil {
+		snap := s.store.Snapshot()
+		all := make([]agentproto.Session, 0, len(snap.Sessions)+len(snap.ArchivedSessions))
+		all = append(all, snap.Sessions...)
+		all = append(all, snap.ArchivedSessions...)
+		for _, sess := range all {
+			for _, rec := range s.loadPersistedSchedulerEvents(sess.ID) {
+				if rec.Item == nil || rec.Item.SessionProposal == nil {
+					continue
+				}
+				cp := *rec.Item.SessionProposal.Clone()
+				if strings.TrimSpace(cp.ProposalID) == "" {
+					continue
+				}
+				if strings.TrimSpace(cp.CallerSessionID) == "" {
+					cp.CallerSessionID = sess.ID
+				}
+				if strings.TrimSpace(cp.TurnID) == "" {
+					cp.TurnID = strings.TrimSpace(firstNonEmptyString(rec.TurnID, rec.Meta.TargetTurnID))
+				}
+				recovered = append(recovered, recoveredProposal{
+					callerID: sess.ID,
+					turnID:   cp.TurnID,
+					meta:     cp,
+				})
+			}
+		}
+	}
+
+	ps.mu.Lock()
+	if !ps.hydrated {
+		for _, item := range recovered {
+			m := item.meta
+			if _, exists := ps.byID[m.ProposalID]; !exists {
+				ps.byID[m.ProposalID] = m
+				if m.CallerSessionID != "" {
+					ps.bySessionID[m.CallerSessionID] = append(ps.bySessionID[m.CallerSessionID], m.ProposalID)
+				}
+			}
+		}
+		ps.hydrated = true
+	}
+	ps.mu.Unlock()
 }
 
 func generateProposalID() string {
@@ -46,12 +109,31 @@ func generateProposalID() string {
 	return "prop-" + hex.EncodeToString(raw[:])
 }
 
+type preconfirmedCapKey struct{}
+
+// WithPreconfirmedCapability marks ctx as already explicitly confirmed by an operator (e.g. CLI --yes or interactive y/N).
+func WithPreconfirmedCapability(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, preconfirmedCapKey{}, true)
+}
+
+// IsCapabilityPreconfirmed reports whether ctx carries an explicit capability confirmation marker.
+func IsCapabilityPreconfirmed(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	ok, _ := ctx.Value(preconfirmedCapKey{}).(bool)
+	return ok
+}
+
 // RequestCapabilityConfirmation pauses an active MCP session tool call behind Kong's standard
 // PendingRequestPermissions approval card until the user explicitly approves or declines.
-// CLI callers (empty callerSessionID) are already gated by Gateway.InvokeCapability (--yes).
+// CLI callers (empty callerSessionID or preconfirmed ctx) skip duplicate GUI confirmation prompts.
 func (s *Service) RequestCapabilityConfirmation(ctx context.Context, callerSessionID, toolName, reason, argsSummary string) (bool, error) {
 	sid := strings.TrimSpace(callerSessionID)
-	if sid == "" {
+	if sid == "" || IsCapabilityPreconfirmed(ctx) {
 		return true, nil
 	}
 	sess, _, ok := s.store.FindSessionAny(sid)
@@ -86,11 +168,15 @@ func (s *Service) RequestCapabilityConfirmation(ctx context.Context, callerSessi
 
 // CreateSessionProposal records a pending proposed session card and emits a timeline item on callerSessionID.
 func (s *Service) CreateSessionProposal(callerSessionID string, meta agentproto.SessionProposalMeta) (agentproto.SessionProposalMeta, error) {
+	s.ensureProposalsHydrated()
 	nowMs := s.currentTime().UnixMilli()
 	if strings.TrimSpace(meta.ProposalID) == "" {
 		meta.ProposalID = generateProposalID()
 	}
 	meta.CallerSessionID = strings.TrimSpace(callerSessionID)
+	if strings.TrimSpace(meta.TurnID) == "" && meta.CallerSessionID != "" {
+		meta.TurnID = s.activeTurnIDForSession(meta.CallerSessionID)
+	}
 	meta.Title = strings.TrimSpace(meta.Title)
 	meta.TLDR = strings.TrimSpace(meta.TLDR)
 	meta.Prompt = strings.TrimSpace(meta.Prompt)
@@ -136,6 +222,7 @@ func (s *Service) ProposalsForSession(sessionID string) []agentproto.SessionProp
 	if sid == "" {
 		return nil
 	}
+	s.ensureProposalsHydrated()
 	ps := s.proposalStore()
 	ps.mu.RLock()
 	ids := ps.bySessionID[sid]
@@ -155,6 +242,7 @@ func (s *Service) LookupSessionProposal(proposalID string) (agentproto.SessionPr
 	if id == "" {
 		return agentproto.SessionProposalMeta{}, false
 	}
+	s.ensureProposalsHydrated()
 	ps := s.proposalStore()
 	ps.mu.RLock()
 	m, ok := ps.byID[id]
@@ -173,6 +261,7 @@ func (s *Service) StartSessionProposalWithPrompt(ctx context.Context, proposalID
 	if id == "" {
 		return agentproto.SessionProposalMeta{}, agentproto.Session{}, ErrSessionProposalNotFound
 	}
+	s.ensureProposalsHydrated()
 	ps := s.proposalStore()
 	ps.mu.Lock()
 	meta, ok := ps.byID[id]
@@ -191,14 +280,33 @@ func (s *Service) StartSessionProposalWithPrompt(ctx context.Context, proposalID
 		ps.mu.Unlock()
 		return agentproto.SessionProposalMeta{}, agentproto.Session{}, errors.New("session proposal was dismissed")
 	}
+	if ps.starting[id] {
+		ps.mu.Unlock()
+		return agentproto.SessionProposalMeta{}, agentproto.Session{}, errors.New("session proposal is already starting")
+	}
+	if ps.starting == nil {
+		ps.starting = make(map[string]bool)
+	}
+	ps.starting[id] = true
 	ps.mu.Unlock()
+	defer func() {
+		ps.mu.Lock()
+		delete(ps.starting, id)
+		ps.mu.Unlock()
+	}()
 
 	effectivePrompt := strings.TrimSpace(promptOverride)
 	if effectivePrompt == "" {
 		effectivePrompt = strings.TrimSpace(meta.Prompt)
 	}
 	if effectivePrompt == "" {
-		effectivePrompt = strings.TrimSpace(meta.Title)
+		title := strings.TrimSpace(meta.Title)
+		tldr := strings.TrimSpace(meta.TLDR)
+		if title != "" && tldr != "" {
+			effectivePrompt = title + "\n\n" + tldr
+		} else {
+			effectivePrompt = firstNonEmptyString(title, tldr)
+		}
 	}
 
 	created, err := s.executeSessionStart(ctx, meta.CallerSessionID, sessionStartMCPInput{
@@ -227,6 +335,9 @@ func (s *Service) StartSessionProposalWithPrompt(ctx context.Context, proposalID
 	if strings.TrimSpace(meta.Prompt) == "" {
 		meta.Prompt = effectivePrompt
 	}
+	if strings.TrimSpace(meta.ServerID) == "" && strings.TrimSpace(created.UserSelection.ServerID) != "" {
+		meta.ServerID = strings.TrimSpace(created.UserSelection.ServerID)
+	}
 	meta.Status = agentproto.SessionProposalStarted
 	meta.CreatedSessionID = created.ID
 	meta.UpdatedAtMs = s.currentTime().UnixMilli()
@@ -248,6 +359,7 @@ func (s *Service) DismissSessionProposalWithReason(proposalID, reason string) (a
 	if id == "" {
 		return agentproto.SessionProposalMeta{}, ErrSessionProposalNotFound
 	}
+	s.ensureProposalsHydrated()
 	ps := s.proposalStore()
 	ps.mu.Lock()
 	meta, ok := ps.byID[id]
@@ -305,6 +417,10 @@ func (s *Service) persistSessionProposalItem(sessionID, turnID string, item agen
 	replaced := false
 	for i := range list {
 		if list[i].ID == rec.ID {
+			if prevTurn := strings.TrimSpace(list[i].TurnID); prevTurn != "" && !strings.HasPrefix(prevTurn, "proposal-") {
+				rec.TurnID = prevTurn
+				rec.Meta.TargetTurnID = prevTurn
+			}
 			list[i] = rec
 			replaced = true
 			break
@@ -330,10 +446,11 @@ func (s *Service) emitSessionProposalItem(meta agentproto.SessionProposalMeta, i
 		CompletedAtMs:   meta.UpdatedAtMs,
 		SessionProposal: &cp,
 	}
-	turnID := s.activeTurnIDForSession(meta.CallerSessionID)
-	if turnID == "" {
-		turnID = fmt.Sprintf("proposal-%s", meta.ProposalID)
-	}
+	turnID := firstNonEmptyString(
+		strings.TrimSpace(meta.TurnID),
+		s.activeTurnIDForSession(meta.CallerSessionID),
+		fmt.Sprintf("proposal-%s", meta.ProposalID),
+	)
 	s.persistSessionProposalItem(meta.CallerSessionID, turnID, item)
 	s.emitEvent(agentproto.SessionEvent{
 		Type:      agentproto.SessionEventSessionProposal,

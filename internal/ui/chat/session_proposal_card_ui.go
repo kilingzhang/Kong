@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,9 +20,18 @@ type SessionProposalCardOpts struct {
 	Tx            locales.Messages
 	ItemKey       string
 	Proposal      *agentproto.SessionProposalMeta
+	BusyAction    string // "" | "starting" | "dismissing"
 	OnStart       func(proposalID string)
 	OnDismiss     func(proposalID string)
 	OnOpenSession func(sessionID string)
+}
+
+// SessionProposalBusyAction returns the in-flight card action ("starting" | "dismissing") if any.
+func (a *Controller) SessionProposalBusyAction(prop *agentproto.SessionProposalMeta) string {
+	if a == nil || prop == nil || a.proposalBusy == nil {
+		return ""
+	}
+	return a.proposalBusy[strings.TrimSpace(prop.ProposalID)]
 }
 
 // RenderSessionProposalCard renders a proposed-session card in pending, started, or dismissed state.
@@ -102,7 +112,7 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 			if len(metaChips) > 0 {
 				ui.Row(c.Key(keyBase + "-meta")).Gap(6).AlignItems(ui.Center).Children(func() {
 					for i, chip := range metaChips {
-						idx := string(rune('0' + i))
+						idx := strconv.Itoa(i)
 						ui.Box(c.Key(keyBase+"-chip-"+idx)).Padding(2, 6).Radius(6).
 							Background(p.Hover).Shrink(0).Children(func() {
 							ui.Text(c.Key(keyBase+"-chip-txt-"+idx), chip).FontSize(11).TextColor(tones.Secondary).SingleLine()
@@ -113,14 +123,29 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 
 			switch status {
 			case agentproto.SessionProposalPending:
+				busy := opts.BusyAction != ""
+				startLabel := tx.SessionProposalStart()
+				startBg := p.Accent
+				startFg := p.AccentOnSolid
+				if opts.BusyAction == "starting" {
+					startLabel = tx.SessionProposalStarting()
+					startBg = p.Hover
+					startFg = tones.Secondary
+				} else if busy {
+					startBg = p.Accent.Alpha(0.45)
+				}
+				dismissBg := p.Hover
+				if busy {
+					dismissBg = p.Hover.Alpha(0.5)
+				}
 				ui.Row(c.Key(keyBase + "-acts")).Gap(8).AlignItems(ui.Center).Margin(2, 0, 0, 0).Children(func() {
 					startBtn := ui.ButtonBase(c.Key(keyBase+"-start")).Padding(5, 10).Radius(7).
-						Background(p.Accent).Label(tx.SessionProposalStart())
+						Background(startBg).Label(startLabel)
 					startBtn.Children(func() {
-						ui.Text(c.Key(keyBase+"-start-txt"), tx.SessionProposalStart()).
-							FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+						ui.Text(c.Key(keyBase+"-start-txt"), startLabel).
+							FontSize(12).FontWeight(500).TextColor(startFg).SingleLine()
 					})
-					if opts.OnStart != nil {
+					if !busy && opts.OnStart != nil {
 						pid := prop.ProposalID
 						onStart := opts.OnStart
 						startBtn.OnClick(func() {
@@ -129,12 +154,12 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 					}
 
 					dismissBtn := ui.ButtonBase(c.Key(keyBase+"-dismiss")).Padding(5, 10).Radius(7).
-						Background(p.Hover).Label(tx.SessionProposalDismiss())
+						Background(dismissBg).Label(tx.SessionProposalDismiss())
 					dismissBtn.Children(func() {
 						ui.Text(c.Key(keyBase+"-dismiss-txt"), tx.SessionProposalDismiss()).
 							FontSize(12).TextColor(tones.Secondary).SingleLine()
 					})
-					if opts.OnDismiss != nil {
+					if !busy && opts.OnDismiss != nil {
 						pid := prop.ProposalID
 						onDismiss := opts.OnDismiss
 						dismissBtn.OnClick(func() {
@@ -171,6 +196,14 @@ func (a *Controller) AgentStartSessionProposal(callerSessionID, proposalID, bloc
 	if pid == "" {
 		return
 	}
+	if a.proposalBusy == nil {
+		a.proposalBusy = make(map[string]string)
+	}
+	if a.proposalBusy[pid] != "" {
+		return
+	}
+	a.proposalBusy[pid] = "starting"
+	a.Host.InvalidateAllWindows()
 	sid, _ := kit.SplitServerEntityID(callerSessionID)
 	a.gwMgr.EnsureServerReadyForAction(sid)
 	gen := a.gwMgr.ServerGenFor(sid)
@@ -185,15 +218,19 @@ func (a *Controller) AgentStartSessionProposal(callerSessionID, proposalID, bloc
 			"proposal_id": pid,
 		}, &out)
 		a.AgentRunMain(func() {
+			delete(a.proposalBusy, pid)
 			if a.gwMgr.ServerGenFor(sid) != gen {
+				a.Host.InvalidateAllWindows()
 				return
 			}
 			if err != nil {
 				a.Host.QueueErrorToast(err)
+				a.Host.InvalidateAllWindows()
 				return
 			}
 			if createdID := strings.TrimSpace(out.Session.ID); createdID != "" {
-				a.BindWorkspaceSession(kit.QualifyServerEntityID(sid, createdID), blockID)
+				targetSrv := kit.FirstNonEmptyString(strings.TrimSpace(out.Session.UserSelection.ServerID), sid)
+				a.BindWorkspaceSession(kit.QualifyServerEntityID(targetSrv, createdID), blockID)
 			}
 			a.Host.InvalidateAllWindows()
 		})
@@ -206,6 +243,14 @@ func (a *Controller) AgentDismissSessionProposal(callerSessionID, proposalID str
 	if pid == "" {
 		return
 	}
+	if a.proposalBusy == nil {
+		a.proposalBusy = make(map[string]string)
+	}
+	if a.proposalBusy[pid] != "" {
+		return
+	}
+	a.proposalBusy[pid] = "dismissing"
+	a.Host.InvalidateAllWindows()
 	sid, _ := kit.SplitServerEntityID(callerSessionID)
 	a.gwMgr.EnsureServerReadyForAction(sid)
 	gen := a.gwMgr.ServerGenFor(sid)
@@ -216,11 +261,14 @@ func (a *Controller) AgentDismissSessionProposal(callerSessionID, proposalID str
 			"proposal_id": pid,
 		}, nil)
 		a.AgentRunMain(func() {
+			delete(a.proposalBusy, pid)
 			if a.gwMgr.ServerGenFor(sid) != gen {
+				a.Host.InvalidateAllWindows()
 				return
 			}
 			if err != nil {
 				a.Host.QueueErrorToast(err)
+				a.Host.InvalidateAllWindows()
 				return
 			}
 			a.Host.InvalidateAllWindows()

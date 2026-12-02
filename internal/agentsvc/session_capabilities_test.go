@@ -8,9 +8,13 @@ import (
 	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestSessionCapabilitiesLifecycleAndGuards(t *testing.T) {
@@ -354,5 +358,302 @@ func TestSessionCapabilitiesAlignedFeatures(t *testing.T) {
 	reloaded, _, ok := svc.FindSession(rootSess.ID)
 	if !ok || reloaded.ActiveThreadRef != "" || len(reloaded.ProviderThreads) != 0 {
 		t.Fatalf("expected cleared provider thread bindings, got %+v", reloaded)
+	}
+}
+
+func TestSessionCapabilitiesForkWorktreeAndForcedDelete(t *testing.T) {
+	root, linked := checkoutTestRepo(t)
+	service := newCheckoutTestService(t)
+	src, proj := checkoutTestSession(t, service, root)
+	manager := &checkoutTestManager{leases: map[string]WorktreeLease{
+		"lease": {ID: "lease", ProjectID: proj.ID, Path: linked, Branch: "feat/handoff-wt"},
+	}}
+	service.SetWorktrees(manager)
+
+	raw, err := service.HandleSessionHandoffMCP(context.Background(), src.ID, json.RawMessage(`{"title":"Handoff WT","remaining_plan":"Fix parser","use_worktree":true}`))
+	if err != nil {
+		t.Fatalf("session_handoff(use_worktree=true): %v", err)
+	}
+	var handed struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal(raw, &handed); err != nil || handed.SessionID == "" {
+		t.Fatalf("unexpected handoff result: %s (%v)", string(raw), err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	var wtPath string
+	for time.Now().Before(deadline) {
+		if s, _, ok := service.FindSession(handed.SessionID); ok && s.WorktreePath == linked {
+			wtPath = s.WorktreePath
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if wtPath != linked {
+		t.Fatalf("expected forked handoff session attached to worktree %q, got %q", linked, wtPath)
+	}
+
+	// Dirty worktree is still forcibly removed when force_worktree_cleanup=true.
+	if err := os.WriteFile(linked+"/dirty.txt", []byte("dirty\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	delCtx := WithPreconfirmedCapability(context.Background())
+	raw, err = service.HandleSessionDeleteMCP(delCtx, src.ID, json.RawMessage(`{"session_ids":["`+handed.SessionID+`"],"force_worktree_cleanup":true,"reason":"cleanup"}`))
+	if err != nil || !strings.Contains(string(raw), `"count":1`) {
+		t.Fatalf("forced session_delete failed: raw=%s err=%v", string(raw), err)
+	}
+	if !slices.Contains(manager.releases, "lease") {
+		t.Fatalf("expected forced worktree lease release, got releases=%v", manager.releases)
+	}
+}
+
+func TestSessionCapabilitiesSystemEventsAndSearchUTF8(t *testing.T) {
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("agentsvc.New: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	handoffPrompt := agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
+		Kind:            agentproto.TurnItemSourceSessionHandoff,
+		Status:          "completed",
+		Title:           "中文工作树任务",
+		SourceSessionID: "sess-parent",
+		Detail:          "父会话",
+		Body:            strings.Repeat("排查中文编码边界和任务上下文摘要。", 12),
+	})
+	relayPrompt := agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
+		Kind:  agentproto.TurnItemSourceSchedulerRelay,
+		Title: "Goal continuation",
+		Body:  "Internal relay step",
+	})
+
+	turns := []agentproto.HydrateTurn{
+		{
+			TurnID: "turn-1",
+			Status: "completed",
+			Items: []agentproto.TurnItem{
+				{
+					ID: "n-handoff", Kind: agentproto.TurnItemKindNotification, Source: agentproto.TurnItemSourceSessionHandoff,
+					Text: "中文工作树任务", Output: strings.Repeat("详细中文通知内容用于历史回放与展开详情验证。", 20),
+				},
+				{
+					ID: "n-relay", Kind: agentproto.TurnItemKindNotification, Source: agentproto.TurnItemSourceSchedulerRelay,
+					Text: "Goal continuation", Output: "Internal relay",
+				},
+				{ID: "u-raw-handoff", Kind: "user", Text: handoffPrompt},
+				{ID: "u-raw-relay", Kind: "user", Text: relayPrompt},
+			},
+		},
+	}
+
+	msgs := HistoricalMessagesFromTurns("sess-1", turns)
+	if len(msgs) != 2 {
+		t.Fatalf("expected 2 non-relay historical messages, got %d: %+v", len(msgs), msgs)
+	}
+	if !strings.Contains(msgs[0].Text, "详细中文通知内容") || !strings.Contains(msgs[1].Text, "排查中文编码边界") {
+		t.Fatalf("unexpected historical texts: %+v", msgs)
+	}
+
+	shrinkTurnTraceFields(turns[0].Items, 128, 0, 0, 0)
+	if turns[0].Items[0].Output == "" {
+		t.Fatal("expected TurnItemKindNotification Output preserved even when outputLimit=0")
+	}
+
+	snip := extractSearchSnippet(strings.Repeat("中文检索测试片段", 20), 65, 6)
+	if !utf8.ValidString(snip) {
+		t.Fatalf("extractSearchSnippet split multi-byte UTF-8 rune: %q", snip)
+	}
+}
+
+func TestSessionCapabilitiesReadOnlyAndPersistence(t *testing.T) {
+	stateDir := t.TempDir()
+	svc, err := New(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("agentsvc.New: %v", err)
+	}
+	proj, _, err := svc.AddProject("PersistProj", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	roSess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID:   proj.ID,
+		Title:       "RO Caller",
+		RuntimeMode: agentproto.RuntimeModeReadOnly,
+	})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	// Read-only session can propose an offer card (defaults runtime_mode to workspace-write),
+	// cannot self-accept it via proposal_id, and can request workspace-write elevation with confirmation.
+	raw, err := svc.HandleSessionStartMCP(context.Background(), roSess.ID, json.RawMessage(`{"offer":true,"title":"Split benchmark","tldr":"Run benchmark on isolated branch?"}`))
+	if err != nil {
+		t.Fatalf("read-only offer failed: %v", err)
+	}
+	var offerRes struct {
+		ProposalID string `json:"proposal_id"`
+	}
+	_ = json.Unmarshal(raw, &offerRes)
+	if _, err := svc.HandleSessionStartMCP(context.Background(), roSess.ID, json.RawMessage(`{"proposal_id":"`+offerRes.ProposalID+`"}`)); !errors.Is(err, ErrCapabilityDenied) {
+		t.Fatalf("expected capability_denied when read-only caller starts own proposal, got %v", err)
+	}
+
+	// Approve read-only -> workspace-write elevation via PendingRequestPermissions card.
+	doneCh := make(chan error, 1)
+	go func() {
+		_, upErr := svc.HandleSessionUpdateMCP(context.Background(), roSess.ID, json.RawMessage(`{"runtime_mode":"workspace-write"}`))
+		doneCh <- upErr
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if reqs := svc.PendingRequests(roSess.ID); len(reqs) == 1 {
+			if err := svc.RespondRequest(context.Background(), roSess.ID, reqs[0].ID, agentproto.RequestDecision{Action: "accept"}); err != nil {
+				t.Fatalf("RespondRequest: %v", err)
+			}
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := <-doneCh; err != nil {
+		t.Fatalf("read-only elevation failed: %v", err)
+	}
+
+	// Persist wake_when_done on a child session across service restart.
+	childRes, err := svc.HandleSessionStartMCP(context.Background(), roSess.ID, json.RawMessage(`{"title":"Persisted Child","prompt":"Do work","wake_when_done":true}`))
+	if err != nil {
+		t.Fatalf("start child: %v", err)
+	}
+	var startedChild struct {
+		SessionID string `json:"session_id"`
+	}
+	_ = json.Unmarshal(childRes, &startedChild)
+	_ = svc.Close()
+
+	svc2, err := New(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("reopen agentsvc: %v", err)
+	}
+	defer func() { _ = svc2.Close() }()
+
+	// Proposal rehydrates across restart and offer uses Title + TLDR fallback prompt.
+	meta, created, err := svc2.StartSessionProposal(context.Background(), offerRes.ProposalID)
+	if err != nil || meta.Status != agentproto.SessionProposalStarted || created.ID == "" {
+		t.Fatalf("StartSessionProposal after restart failed: meta=%+v err=%v", meta, err)
+	}
+	if !strings.Contains(meta.Prompt, "Run benchmark on isolated branch?") {
+		t.Fatalf("expected TLDR fallback prompt preserved on offer launch, got %q", meta.Prompt)
+	}
+
+	// wake_when_done triggers one-shot parent wake after restart and clears WakeParentSessionID.
+	svc2.triggerSessionWakeOnDone(startedChild.SessionID, "completed", "Done after restart")
+	childAfter, _, ok := svc2.FindSession(startedChild.SessionID)
+	if !ok || childAfter.Lineage.WakeParentSessionID != "" {
+		t.Fatalf("expected WakeParentSessionID cleared after trigger, got %+v", childAfter.Lineage)
+	}
+}
+
+func TestSessionCapabilitiesRelaxedAccess(t *testing.T) {
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("agentsvc.New: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	repoRoot := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repoRoot, ".git"), 0o755); err != nil {
+		t.Fatalf("mkdir .git: %v", err)
+	}
+	proj, _, err := svc.AddProject("RelaxedProj", repoRoot)
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+
+	unrelatedRoot, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID:   proj.ID,
+		Title:       "Unrelated Audit Thread",
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+	})
+	if err != nil {
+		t.Fatalf("CreateSession unrelated: %v", err)
+	}
+	sidechat, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID:   proj.ID,
+		Title:       "Quick Sidechat",
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+		Lineage: &agentproto.SessionLineage{
+			ParentSessionID: "different-parent",
+			Kind:            agentproto.LineageKindSideChatFleeting,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSession sidechat: %v", err)
+	}
+	roOther, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID:   proj.ID,
+		Title:       "ReadOnly Peer",
+		RuntimeMode: agentproto.RuntimeModeReadOnly,
+	})
+	if err != nil {
+		t.Fatalf("CreateSession roOther: %v", err)
+	}
+	inWT, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID:    proj.ID,
+		Title:        "InWorktree",
+		RuntimeMode:  agentproto.RuntimeModeWorkspaceWrite,
+		WorktreePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("CreateSession inWT: %v", err)
+	}
+
+	ctx := context.Background()
+	// 1. Sidechat can list, search, and read an unrelated session without lineage denial.
+	if rawList, err := svc.HandleSessionListMCP(ctx, sidechat.ID, json.RawMessage(`{"limit":10}`)); err != nil || !strings.Contains(string(rawList), unrelatedRoot.ID) {
+		t.Fatalf("sidechat session_list failed: err=%v raw=%s", err, string(rawList))
+	}
+	if rawSearch, err := svc.HandleSessionSearchMCP(ctx, sidechat.ID, json.RawMessage(`{"query":"Unrelated Audit"}`)); err != nil || !strings.Contains(string(rawSearch), unrelatedRoot.ID) {
+		t.Fatalf("sidechat session_search failed: err=%v raw=%s", err, string(rawSearch))
+	}
+	if rawRead, err := svc.HandleSessionReadMCP(ctx, sidechat.ID, json.RawMessage(`{"session_id":"`+unrelatedRoot.ID+`","view":"messages"}`)); err != nil || !strings.Contains(string(rawRead), unrelatedRoot.ID) {
+		t.Fatalf("sidechat cross-session session_read failed: err=%v raw=%s", err, string(rawRead))
+	}
+
+	// 2. Peer workspace-write session can accept another session's proposal_id,
+	// while read-only peer still gets capability_denied on direct launch (but can dismiss).
+	makeOffer := func(title string) string {
+		raw, err := svc.HandleSessionStartMCP(ctx, inWT.ID, json.RawMessage(`{"offer":true,"title":"`+title+`"}`))
+		if err != nil {
+			t.Fatalf("makeOffer(%s): %v", title, err)
+		}
+		var res struct {
+			ProposalID string `json:"proposal_id"`
+		}
+		_ = json.Unmarshal(raw, &res)
+		return res.ProposalID
+	}
+	propA := makeOffer("Cross-session Accept")
+	propB := makeOffer("Cross-session Dismiss")
+	if _, err := svc.HandleSessionStartMCP(ctx, roOther.ID, json.RawMessage(`{"proposal_id":"`+propA+`"}`)); !errors.Is(err, ErrCapabilityDenied) {
+		t.Fatalf("expected capability_denied when read-only peer launches proposal, got %v", err)
+	}
+	if rawStarted, err := svc.HandleSessionStartMCP(ctx, unrelatedRoot.ID, json.RawMessage(`{"proposal_id":"`+propA+`","prompt":"Run from peer"}`)); err != nil || !strings.Contains(string(rawStarted), `"started"`) {
+		t.Fatalf("expected peer root session to launch proposal_id: err=%v raw=%s", err, string(rawStarted))
+	}
+	if rawDismissed, err := svc.HandleSessionStartMCP(ctx, roOther.ID, json.RawMessage(`{"proposal_id":"`+propB+`","dismiss":true,"dismiss_reason":"done"}`)); err != nil || !strings.Contains(string(rawDismissed), `"dismissed"`) {
+		t.Fatalf("expected peer session to dismiss proposal_id: err=%v raw=%s", err, string(rawDismissed))
+	}
+
+	// 3. In-worktree Git session stays eligible for worktree_status and supports target session_id.
+	if !svc.IsSessionEligibleForWorktreeMCP(&inWT) {
+		t.Fatal("expected IsSessionEligibleForWorktreeMCP=true for active local Git session in worktree")
+	}
+	rawWT, err := svc.HandleWorktreeStatusMCP(ctx, "", json.RawMessage(`{"session_id":"`+inWT.ID+`"}`))
+	if err != nil {
+		t.Fatalf("HandleWorktreeStatusMCP CLI mode failed: %v", err)
+	}
+	var wtRes WorktreeMCPStatusResult
+	if err := json.Unmarshal(rawWT, &wtRes); err != nil || !wtRes.InWorktree || !wtRes.IsGitRepo || wtRes.CanHandoff || wtRes.Reason != "already_in_worktree" {
+		t.Fatalf("unexpected worktree_status result for inWT: %+v (err=%v)", wtRes, err)
 	}
 }

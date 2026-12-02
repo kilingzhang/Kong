@@ -327,11 +327,12 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 				}
 				ownerSID, _ := kit.SplitServerEntityID(sessID)
 				RenderSessionProposalCard(c, SessionProposalCardOpts{
-					Palette:  p,
-					Tones:    kit.AgentTones(tones),
-					Tx:       tx,
-					ItemKey:  agentchat.ItemKey(g.Items[0]),
-					Proposal: g.Items[0].SessionProposal,
+					Palette:    p,
+					Tones:      kit.AgentTones(tones),
+					Tx:         tx,
+					ItemKey:    agentchat.ItemKey(g.Items[0]),
+					Proposal:   g.Items[0].SessionProposal,
+					BusyAction: a.SessionProposalBusyAction(g.Items[0].SessionProposal),
 					OnStart: func(proposalID string) {
 						a.AgentStartSessionProposal(sessID, proposalID, blockID)
 					},
@@ -339,7 +340,13 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 						a.AgentDismissSessionProposal(sessID, proposalID)
 					},
 					OnOpenSession: func(sessionID string) {
-						a.BindWorkspaceSession(kit.QualifyServerEntityID(ownerSID, sessionID), blockID)
+						targetSrv := ownerSID
+						if g.Items[0].SessionProposal != nil {
+							if s := strings.TrimSpace(g.Items[0].SessionProposal.ServerID); s != "" {
+								targetSrv = s
+							}
+						}
+						a.BindWorkspaceSession(kit.QualifyServerEntityID(targetSrv, sessionID), blockID)
 					},
 				})
 			default:

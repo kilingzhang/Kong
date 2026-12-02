@@ -179,8 +179,14 @@ func (s *Service) UnarchiveSession(ctx context.Context, sessionID string) (agent
 
 // DeleteSession permanently deletes a session locally and invokes Thread.Delete upstream.
 func (s *Service) DeleteSession(ctx context.Context, sessionID string) (agentproto.IndexSnapshot, error) {
+	return s.DeleteSessionWithOptions(ctx, sessionID, false)
+}
+
+// DeleteSessionWithOptions permanently deletes a session locally, optionally forcing removal of
+// unshared dirty worktrees before invoking Thread.Delete upstream.
+func (s *Service) DeleteSessionWithOptions(ctx context.Context, sessionID string, forceWorktreeCleanup bool) (agentproto.IndexSnapshot, error) {
 	for _, childID := range s.store.ChildSessionIDs(sessionID) {
-		if _, err := s.DeleteSession(ctx, childID); err != nil && !errors.Is(err, ErrSessionNotFound) {
+		if _, err := s.DeleteSessionWithOptions(ctx, childID, forceWorktreeCleanup); err != nil && !errors.Is(err, ErrSessionNotFound) {
 			return agentproto.IndexSnapshot{}, err
 		}
 	}
@@ -214,7 +220,7 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (agentpro
 		return agentproto.IndexSnapshot{}, err
 	}
 	if strings.TrimSpace(sess.WorktreePath) != "" && !sess.IsHiddenChild() {
-		NewWorktreeCleanupService(s).OnSessionDeleted(ctx, sess)
+		NewWorktreeCleanupService(s).OnSessionDeletedWithOptions(ctx, sess, forceWorktreeCleanup)
 	}
 	if s.resourceMarkers != nil {
 		s.resourceMarkers.ForgetSession(sessionID)

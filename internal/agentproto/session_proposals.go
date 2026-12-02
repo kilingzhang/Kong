@@ -29,6 +29,7 @@ func SessionProposalTurnItemID(proposalID string) string {
 type SessionProposalMeta struct {
 	ProposalID         string                        `json:"proposal_id"`
 	CallerSessionID    string                        `json:"caller_session_id,omitempty"`
+	TurnID             string                        `json:"turn_id,omitempty"`
 	ProjectID          string                        `json:"project_id,omitempty"`
 	ProjectRoot        string                        `json:"project_root,omitempty"`
 	Title              string                        `json:"title"`

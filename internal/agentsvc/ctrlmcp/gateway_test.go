@@ -183,7 +183,7 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 		},
 	}
 	workerTools := gw.VisibleTools(workerExec)
-	wantWorker := []string{ToolPlanEnter, ToolSwarmManage, ToolSwarmPost, ToolSwarmBoard, ToolSwarmWait}
+	wantWorker := []string{ToolPlanEnter, ToolSwarmManage, ToolSwarmPost, ToolSwarmBoard, ToolSwarmWait, ToolSessionList, ToolSessionRead, ToolSessionSearch}
 	if got := toolNames(workerTools); !slices.Equal(got, wantWorker) {
 		t.Fatalf("worker expected %v (never goal_complete), got %v", wantWorker, got)
 	}
@@ -822,8 +822,9 @@ func TestUnboundSwarmAndNonRootGoalCompleteRestrictions(t *testing.T) {
 			t.Fatalf("non-root session %s must not expose goal_complete, got %v", child.ID, got)
 		}
 		if child.IsSideChat() {
-			if !slices.Equal(got, []string{ToolSessionRead}) {
-				t.Fatalf("sidechat session %s expected [%s], got %v", child.ID, ToolSessionRead, got)
+			wantSidechat := []string{ToolSessionList, ToolSessionRead, ToolSessionSearch}
+			if !slices.Equal(got, wantSidechat) {
+				t.Fatalf("sidechat session %s expected %v, got %v", child.ID, wantSidechat, got)
 			}
 		} else if len(got) != 0 {
 			t.Fatalf("non-root session %s expected 0 tools, got %v", child.ID, got)

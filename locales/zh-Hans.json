@@ -4770,6 +4770,7 @@
   "mobileSwitchOnlineGatewayFmt": "切换到 {host}",
   "sessionProposalBadge": "建议新会话",
   "sessionProposalStart": "启动会话",
+  "sessionProposalStarting": "启动中…",
   "sessionProposalDismiss": "忽略",
   "sessionProposalStarted": "已启动",
   "sessionProposalDismissed": "已忽略",

@@ -10,29 +10,11 @@ import (
 	"kong/locales"
 )
 
-// NormalizeControlMCPToolName strips MCP server prefixes and returns the canonical
-// built-in <domain>_<action> tool name when the step targets kong-ctrlmcp.
-func NormalizeControlMCPToolName(rawServer, rawToolName string) (string, bool) {
-	server := strings.ToLower(strings.TrimSpace(rawServer))
-	name := strings.ToLower(strings.TrimSpace(rawToolName))
-	if name == "" {
-		return "", false
-	}
-	stripped := false
-	for _, pfx := range []string{"mcp__kong-ctrlmcp__", "kong-ctrlmcp:", "kong-ctrlmcp/", "kong-ctrlmcp."} {
-		if strings.HasPrefix(name, pfx) {
-			name = strings.TrimPrefix(name, pfx)
-			stripped = true
-			break
-		}
-	}
-	if !stripped && strings.HasPrefix(name, "mcp_kong-ctrlmcp_") {
-		name = strings.TrimPrefix(name, "mcp_kong-ctrlmcp_")
-		stripped = true
-	}
-	if !stripped && server != "" && server != "kong-ctrlmcp" {
-		return "", false
-	}
+func isKongCtrlMCPServer(server string) bool {
+	return server == "kong-ctrlmcp" || server == "kong" || strings.HasPrefix(server, "kong-ctrlmcp_")
+}
+
+func canonicalControlMCPToolName(name string) (string, bool) {
 	switch name {
 	case "session_list", "session_read", "session_search", "session_targets",
 		"session_start", "session_send", "session_handoff", "session_update", "session_delete",
@@ -45,6 +27,43 @@ func NormalizeControlMCPToolName(rawServer, rawToolName string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// NormalizeControlMCPToolName strips MCP server prefixes and returns the canonical
+// built-in <domain>_<action> tool name when the step targets kong-ctrlmcp.
+func NormalizeControlMCPToolName(rawServer, rawToolName string) (string, bool) {
+	server := strings.ToLower(strings.TrimSpace(rawServer))
+	name := strings.ToLower(strings.TrimSpace(rawToolName))
+	if name == "" {
+		return "", false
+	}
+	stripped := false
+	for _, pfx := range []string{"mcp__kong__", "mcp__kong-ctrlmcp__", "kong-ctrlmcp:", "kong-ctrlmcp/", "kong-ctrlmcp."} {
+		if strings.HasPrefix(name, pfx) {
+			name = strings.TrimPrefix(name, pfx)
+			stripped = true
+			break
+		}
+	}
+	if !stripped && strings.HasPrefix(name, "mcp_kong-ctrlmcp_") {
+		rest := strings.TrimPrefix(name, "mcp_kong-ctrlmcp_")
+		if canon, ok := canonicalControlMCPToolName(rest); ok {
+			name = canon
+			stripped = true
+		} else if idx := strings.IndexByte(rest, '_'); idx > 0 && idx+1 < len(rest) {
+			if canon, ok := canonicalControlMCPToolName(rest[idx+1:]); ok {
+				name = canon
+				stripped = true
+			}
+		}
+		if !stripped {
+			return "", false
+		}
+	}
+	if !stripped && server != "" && !isKongCtrlMCPServer(server) {
+		return "", false
+	}
+	return canonicalControlMCPToolName(name)
 }
 
 func unwrapControlMCPPayload(raw string) []byte {
@@ -299,6 +318,9 @@ func ControlMCPStepActions(item *AgentRenderItem) (openSessionID, copyTranscript
 	switch name {
 	case "session_start", "session_handoff", "session_send", "schedule_run":
 		if sid := jsonMapString(out, "session_id"); sid != "" {
+			if srv := jsonMapString(out, "server_id"); srv != "" && !strings.HasPrefix(sid, "@") {
+				sid = kit.QualifyServerEntityID(srv, sid)
+			}
 			return sid, ""
 		}
 	case "session_read":
@@ -376,6 +398,10 @@ func (a *Controller) renderControlMCPStepActions(
 		ItemKey: itemKey,
 		Item:    item,
 		OnOpenSession: func(targetSessionID string) {
+			if strings.HasPrefix(strings.TrimSpace(targetSessionID), "@") {
+				a.BindWorkspaceSession(targetSessionID, blockID)
+				return
+			}
 			a.BindWorkspaceSession(kit.QualifyServerEntityID(ownerSID, targetSessionID), blockID)
 		},
 		OnCopyText: func(text string) {

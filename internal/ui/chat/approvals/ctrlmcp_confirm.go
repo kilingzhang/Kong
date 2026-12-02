@@ -11,20 +11,61 @@ import (
 	"kong/locales"
 )
 
-func isControlMCPConfirmation(req agentproto.PendingRequest) bool {
-	if req.Kind != agentproto.PendingRequestPermissions {
-		return false
-	}
-	if !strings.EqualFold(strings.TrimSpace(req.ServerName), "kong-ctrlmcp") &&
-		!strings.EqualFold(strings.TrimSpace(req.ToolNamespace), "kong-ctrlmcp") {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(req.ToolName)) {
+func isConfirmCtrlMCPNamespace(raw string) bool {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	return s == "kong-ctrlmcp" || s == "kong" || strings.HasPrefix(s, "kong-ctrlmcp_")
+}
+
+func isCanonicalConfirmControlTool(name string) bool {
+	switch name {
 	case "session_delete", "schedule_delete", "session_update":
 		return true
 	default:
 		return false
 	}
+}
+
+func normalizeConfirmControlTool(rawServer, rawNamespace, rawTool string) (string, bool) {
+	name := strings.ToLower(strings.TrimSpace(rawTool))
+	if name == "" {
+		return "", false
+	}
+	stripped := false
+	for _, pfx := range []string{"mcp__kong__", "mcp__kong-ctrlmcp__", "kong-ctrlmcp:", "kong-ctrlmcp/", "kong-ctrlmcp."} {
+		if strings.HasPrefix(name, pfx) {
+			name = strings.TrimPrefix(name, pfx)
+			stripped = true
+			break
+		}
+	}
+	if !stripped && strings.HasPrefix(name, "mcp_kong-ctrlmcp_") {
+		rest := strings.TrimPrefix(name, "mcp_kong-ctrlmcp_")
+		if isCanonicalConfirmControlTool(rest) {
+			name = rest
+			stripped = true
+		} else if idx := strings.IndexByte(rest, '_'); idx > 0 && idx+1 < len(rest) && isCanonicalConfirmControlTool(rest[idx+1:]) {
+			name = rest[idx+1:]
+			stripped = true
+		}
+		if !stripped {
+			return "", false
+		}
+	}
+	if !stripped && !isConfirmCtrlMCPNamespace(rawServer) && !isConfirmCtrlMCPNamespace(rawNamespace) {
+		return "", false
+	}
+	if !isCanonicalConfirmControlTool(name) {
+		return "", false
+	}
+	return name, true
+}
+
+func isControlMCPConfirmation(req agentproto.PendingRequest) bool {
+	if req.Kind != agentproto.PendingRequestPermissions {
+		return false
+	}
+	_, ok := normalizeConfirmControlTool(req.ServerName, req.ToolNamespace, req.ToolName)
+	return ok
 }
 
 func parseControlMCPConfirmArgs(raw string) map[string]any {
@@ -57,11 +98,15 @@ func confirmArgStringSlice(m map[string]any, key string) []string {
 }
 
 func controlMCPConfirmationTitle(tx locales.Messages, req agentproto.PendingRequest) (string, bool) {
-	if !isControlMCPConfirmation(req) {
+	if req.Kind != agentproto.PendingRequestPermissions {
+		return "", false
+	}
+	toolName, ok := normalizeConfirmControlTool(req.ServerName, req.ToolNamespace, req.ToolName)
+	if !ok {
 		return "", false
 	}
 	args := parseControlMCPConfirmArgs(req.ToolArguments)
-	switch strings.ToLower(strings.TrimSpace(req.ToolName)) {
+	switch toolName {
 	case "session_delete":
 		n := len(confirmArgStringSlice(args, "session_ids"))
 		if n <= 0 {
@@ -80,7 +125,10 @@ func controlMCPConfirmationTitle(tx locales.Messages, req agentproto.PendingRequ
 func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderCtx) {
 	dark, p, tones, surf, tx, st, req, sessionID, submitting, disableMotion :=
 		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
-	toolName := strings.ToLower(strings.TrimSpace(req.ToolName))
+	toolName, ok := normalizeConfirmControlTool(req.ServerName, req.ToolNamespace, req.ToolName)
+	if !ok {
+		toolName = strings.ToLower(strings.TrimSpace(req.ToolName))
+	}
 	args := parseControlMCPConfirmArgs(req.ToolArguments)
 	monoFont := ctrl.host.MonoFontFamily()
 	monoSmall := ctrl.host.ScaledCardMonoFont(11)

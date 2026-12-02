@@ -287,11 +287,12 @@ func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
 
 // SessionLineage describes parent/fork/swarm ownership and kind for a Schema v2 Session.
 type SessionLineage struct {
-	ParentSessionID string `json:"parent_session_id,omitempty"`
-	ForkedFromID    string `json:"forked_from_id,omitempty"`
-	Kind            string `json:"kind"` // "root" | "sidechat_fleeting" | "swarm_child" | "subagent"
-	SwarmID         string `json:"swarm_id,omitempty"`
-	Role            string `json:"role,omitempty"` // "coordinator" | "worker" | "verifier" | "creation"
+	ParentSessionID     string `json:"parent_session_id,omitempty"`
+	ForkedFromID        string `json:"forked_from_id,omitempty"`
+	WakeParentSessionID string `json:"wake_parent_session_id,omitempty"`
+	Kind                string `json:"kind"` // "root" | "sidechat_fleeting" | "swarm_child" | "subagent"
+	SwarmID             string `json:"swarm_id,omitempty"`
+	Role                string `json:"role,omitempty"` // "coordinator" | "worker" | "verifier" | "creation"
 }
 
 // SideChatState consolidates side-chat branching and parent merge-back fields on a Session.

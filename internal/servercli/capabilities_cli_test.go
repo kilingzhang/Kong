@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"kong/internal/agentproto"
+	"os"
 	"strings"
 	"testing"
 )
@@ -125,5 +128,33 @@ func TestStdioCapabilityMCPServer(t *testing.T) {
 	}
 	if len(callResp.Result.Content) == 0 || !strings.Contains(callResp.Result.Content[0].Text, `"total":0`) {
 		t.Fatalf("tools/call missing result payload: %s", lines[2])
+	}
+}
+
+func TestInvokeWithDynamicConfirmRetry(t *testing.T) {
+	calls := 0
+	var errBuf bytes.Buffer
+	raw, err := invokeWithDynamicConfirm(
+		context.Background(),
+		func(_ context.Context, req agentproto.CapabilityInvokeRequest) (json.RawMessage, error) {
+			calls++
+			if !req.Confirmed {
+				return nil, errors.New(`confirmation_required (session_update): capability "session_update" requires explicit confirmation (--yes)`)
+			}
+			return json.RawMessage(`{"runtime_mode":"full-access"}`), nil
+		},
+		agentproto.CapabilityInvokeRequest{Name: "session_update", Domain: "session", Action: "update"},
+		"Confirm `kong session update`?",
+		nil,
+		&errBuf,
+		func(prompt string, _ *os.File, _ io.Writer) (bool, error) {
+			if !strings.Contains(prompt, "session update") {
+				t.Fatalf("unexpected confirm prompt: %q", prompt)
+			}
+			return true, nil
+		},
+	)
+	if err != nil || calls != 2 || !strings.Contains(string(raw), "full-access") {
+		t.Fatalf("expected dynamic confirm retry success, calls=%d raw=%s err=%v", calls, string(raw), err)
 	}
 }

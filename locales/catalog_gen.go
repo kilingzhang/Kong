@@ -39904,6 +39904,16 @@ func (msgs Messages) SessionProposalStart() string {
 	return Catalog.Format(msgs.locale, "sessionProposalStart", nil)
 }
 
+// SessionProposalStarting says "Starting…"
+// in the language the app shows.
+func SessionProposalStarting() string { return In(i18n.Locale()).SessionProposalStarting() }
+
+// SessionProposalStarting says "Starting…"
+// in the language of msgs.
+func (msgs Messages) SessionProposalStarting() string {
+	return Catalog.Format(msgs.locale, "sessionProposalStarting", nil)
+}
+
 // SessionProposalDismiss says "Dismiss"
 // in the language the app shows.
 func SessionProposalDismiss() string { return In(i18n.Locale()).SessionProposalDismiss() }

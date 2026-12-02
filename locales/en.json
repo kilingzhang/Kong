@@ -7331,6 +7331,7 @@
   },
   "sessionProposalBadge": "Suggested session",
   "sessionProposalStart": "Start session",
+  "sessionProposalStarting": "Starting…",
   "sessionProposalDismiss": "Dismiss",
   "sessionProposalStarted": "Started",
   "sessionProposalDismissed": "Dismissed",

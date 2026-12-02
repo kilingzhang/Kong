@@ -227,6 +227,8 @@ func markExpandableItemDetails(items []agentproto.TurnItem) {
 	}
 }
 
+const maxNotificationBodyBytes = 4096
+
 // shrinkTurnTraceFields tightens collapsed tool/thought detail payloads while
 // leaving user prompts, assistant answers, commentary, plans, and compaction
 // dividers untouched.
@@ -240,6 +242,21 @@ func shrinkTurnTraceFields(items []agentproto.TurnItem, traceLimit, outputLimit,
 			}
 		}
 		if isPrimaryTurnProseKind(it.Kind) {
+			continue
+		}
+		if it.Kind == agentproto.TurnItemKindNotification {
+			titleLimit := 512
+			if traceLimit > 0 {
+				titleLimit = max(256, traceLimit)
+			}
+			if len(it.Text) > titleLimit {
+				it.Text = truncateUTF8Bytes(it.Text, titleLimit)
+				it.DetailTruncated = true
+			}
+			if len(it.Output) > maxNotificationBodyBytes {
+				it.Output = truncateUTF8Bytes(it.Output, maxNotificationBodyBytes)
+				it.DetailTruncated = true
+			}
 			continue
 		}
 		if len(it.Text) > traceLimit {

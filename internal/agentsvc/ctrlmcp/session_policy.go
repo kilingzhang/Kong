@@ -44,8 +44,11 @@ func exposeRootSessionCapability(sess *agentproto.Session) bool {
 	return sess != nil && !sess.IsHiddenChild() && strings.TrimSpace(sess.Lineage.ParentSessionID) == ""
 }
 
-func exposeSessionRead(sess *agentproto.Session) bool {
-	return exposeRootSessionCapability(sess) || exposeThreadRead(sess)
+func exposeSessionReadCapability(sess *agentproto.Session) bool {
+	if sess == nil {
+		return false
+	}
+	return exposeRootSessionCapability(sess) || sess.IsSideChat() || isSwarmActive(sess) || exposeThreadRead(sess)
 }
 
 func sessionRuntimeModeRank(mode string) int {
@@ -62,7 +65,12 @@ func sessionRuntimeModeRank(mode string) int {
 }
 
 func resolveSessionUpdateRisk(liveSess *agentproto.Session, rawArgs json.RawMessage) agentproto.CapabilityRisk {
+	return resolveSessionUpdateRiskWithLookup(liveSess, rawArgs, nil)
+}
+
+func resolveSessionUpdateRiskWithLookup(callerSess *agentproto.Session, rawArgs json.RawMessage, lookup func(string) (*agentproto.Session, bool)) agentproto.CapabilityRisk {
 	var in struct {
+		SessionID   string `json:"session_id"`
 		RuntimeMode string `json:"runtime_mode"`
 	}
 	if len(rawArgs) == 0 || json.Unmarshal(rawArgs, &in) != nil {
@@ -72,25 +80,53 @@ func resolveSessionUpdateRisk(liveSess *agentproto.Session, rawArgs json.RawMess
 	if wantMode == "" {
 		return agentproto.CapabilityRiskWrite
 	}
-	if liveSess == nil {
+	targetSess := callerSess
+	if tid := strings.TrimSpace(in.SessionID); tid != "" && !strings.EqualFold(tid, "self") && lookup != nil {
+		if found, ok := lookup(tid); ok && found != nil {
+			targetSess = found
+		} else {
+			targetSess = nil
+		}
+	}
+	if targetSess == nil {
 		if sessionRuntimeModeRank(wantMode) > sessionRuntimeModeRank(agentproto.RuntimeModeReadOnly) {
 			return agentproto.CapabilityRiskConfirm
 		}
 		return agentproto.CapabilityRiskWrite
 	}
-	if sessionRuntimeModeRank(wantMode) > sessionRuntimeModeRank(liveSess.RuntimeMode) {
+	if sessionRuntimeModeRank(wantMode) > sessionRuntimeModeRank(targetSess.RuntimeMode) {
 		return agentproto.CapabilityRiskConfirm
 	}
 	return agentproto.CapabilityRiskWrite
 }
 
-func checkSessionCapabilityAccess(toolName string, risk agentproto.CapabilityRisk, liveSess *agentproto.Session) error {
+func isProposalOrDismissStartArgs(rawArgs json.RawMessage) bool {
+	if len(rawArgs) == 0 {
+		return false
+	}
+	var in struct {
+		Proposal   bool   `json:"proposal"`
+		Offer      bool   `json:"offer"`
+		ProposalID string `json:"proposal_id"`
+		Dismiss    bool   `json:"dismiss"`
+	}
+	if json.Unmarshal(rawArgs, &in) != nil {
+		return false
+	}
+	if strings.TrimSpace(in.ProposalID) != "" {
+		return in.Dismiss
+	}
+	return in.Proposal || in.Offer
+}
+
+func checkSessionCapabilityAccess(toolName string, risk agentproto.CapabilityRisk, liveSess *agentproto.Session, args json.RawMessage) error {
 	if liveSess == nil {
 		return capabilityDenied(toolName, "caller session not found")
 	}
 	if risk == agentproto.CapabilityRiskRead {
-		if toolName == ToolSessionRead {
-			if !exposeSessionRead(liveSess) {
+		switch toolName {
+		case ToolSessionList, ToolSessionRead, ToolSessionSearch, ToolWorktreeStatus:
+			if !exposeSessionReadCapability(liveSess) {
 				return capabilityDenied(toolName, "session history reading is not exposed for this session")
 			}
 			return nil
@@ -104,6 +140,12 @@ func checkSessionCapabilityAccess(toolName string, risk agentproto.CapabilityRis
 		return capabilityDenied(toolName, "cross-session write capabilities are restricted to root sessions")
 	}
 	if agentproto.NormalizeRuntimeMode(liveSess.RuntimeMode) == agentproto.RuntimeModeReadOnly {
+		if toolName == ToolSessionUpdate && risk == agentproto.CapabilityRiskConfirm {
+			return nil
+		}
+		if toolName == ToolSessionStart && isProposalOrDismissStartArgs(args) {
+			return nil
+		}
 		return capabilityDenied(toolName, "write capability is not permitted in read-only runtime mode")
 	}
 	return nil
@@ -119,7 +161,7 @@ func builtInSessionToolDecls() []ToolDecl {
 			Risk:          agentproto.CapabilityRiskRead,
 			CLIExposed:    true,
 			InputSchema:   schemaSessionList,
-			ExposeToModel: exposeRootSessionCapability,
+			ExposeToModel: exposeSessionReadCapability,
 			TargetCheck:   TargetSessionCapability,
 		},
 		{
@@ -130,7 +172,7 @@ func builtInSessionToolDecls() []ToolDecl {
 			Risk:          agentproto.CapabilityRiskRead,
 			CLIExposed:    true,
 			InputSchema:   schemaSessionRead,
-			ExposeToModel: exposeSessionRead,
+			ExposeToModel: exposeSessionReadCapability,
 			TargetCheck:   TargetSessionCapability,
 		},
 		{
@@ -141,7 +183,7 @@ func builtInSessionToolDecls() []ToolDecl {
 			Risk:          agentproto.CapabilityRiskRead,
 			CLIExposed:    true,
 			InputSchema:   schemaSessionSearch,
-			ExposeToModel: exposeRootSessionCapability,
+			ExposeToModel: exposeSessionReadCapability,
 			TargetCheck:   TargetSessionCapability,
 		},
 		{

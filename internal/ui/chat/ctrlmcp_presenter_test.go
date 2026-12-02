@@ -59,6 +59,22 @@ func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 			running: true,
 			want:    tx.CtrlMcpWorktreeHandoffRunning(),
 		},
+		{
+			name: "antigravity hashed tool name and server",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp_34d5132d", ToolName: "mcp_kong-ctrlmcp_34d5132d_session_list",
+				Completed: true, Output: `{"sessions":[],"total":5}`,
+			},
+			want: tx.CtrlMcpSessionListCountFmt(5),
+		},
+		{
+			name: "antigravity mcp fallback server with hashed start tool",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "mcp", ToolName: "mcp_kong-ctrlmcp_a1b2c3d4_session_start",
+				Completed: true, Output: `{"session_id":"sess-ag-1","title":"Remote Task"}`,
+			},
+			want: tx.CtrlMcpSessionStartNamedFmt("Remote Task"),
+		},
 	}
 
 	for _, tc := range cases {
@@ -68,6 +84,14 @@ func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 				t.Fatalf("ControlMCPToolStepLabel = (%q, %v), want (%q, true)", got, ok, tc.want)
 			}
 		})
+	}
+
+	remoteItem := &agentchat.RenderItem{
+		Kind: "mcp_tool", ToolServer: "kong-ctrlmcp_34d5132d", ToolName: "mcp_kong-ctrlmcp_34d5132d_session_start",
+		Completed: true, Output: `{"session_id":"sess-remote-1","server_id":"hostid:peer-2"}`,
+	}
+	if gotID, _ := ControlMCPStepActions(remoteItem); gotID != kit.QualifyServerEntityID("hostid:peer-2", "sess-remote-1") {
+		t.Fatalf("expected server-qualified remote session id, got %q", gotID)
 	}
 
 	// Verify inline action pills ("Open session" and "Copy transcript") click cleanly.

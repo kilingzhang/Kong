@@ -161,7 +161,7 @@ func runStdioCapabilityMCPServer(ctx context.Context, backend capabilityRPCBacke
 						writeResp(req.ID, nil, map[string]any{"code": -32602, "message": "tool name is required"})
 						continue
 					}
-					callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+					callCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 					res, err := backend.Invoke(callCtx, agentproto.CapabilityInvokeRequest{
 						Name:      strings.TrimSpace(params.Name),
 						SessionID: sessionID,

@@ -207,6 +207,19 @@ func HistoricalMessagesFromTurns(sessionID string, turns []agentproto.HydrateTur
 	return out
 }
 
+func formatSystemEventForHistory(title, body string) string {
+	t := strings.TrimSpace(title)
+	b := strings.TrimSpace(body)
+	switch {
+	case t != "" && b != "" && t != b:
+		return "[" + t + "]\n" + b
+	case t != "":
+		return t
+	default:
+		return b
+	}
+}
+
 func historicalMessageFromItem(sessionID, turnID, turnStatus string, itemIdx int, item agentproto.TurnItem) (HistoricalMessage, bool) {
 	role := "assistant"
 	var text string
@@ -214,6 +227,23 @@ func historicalMessageFromItem(sessionID, turnID, turnStatus string, itemIdx int
 	case "user":
 		role = "user"
 		text = strings.TrimSpace(agentproto.StripPortableContextHandoffPrefix(agentproto.StripHandoffContext(item.Text)))
+		if ev, ok := agentproto.ParseSystemEventPrompt(text); ok {
+			if ev.Kind == agentproto.TurnItemSourceSchedulerRelay {
+				return HistoricalMessage{}, false
+			}
+			text = formatSystemEventForHistory(firstNonEmptyString(ev.Title, ev.Detail), ev.Body)
+		}
+	case agentproto.TurnItemKindNotification:
+		switch item.Source {
+		case agentproto.TurnItemSourceSessionHandoff,
+			agentproto.TurnItemSourceSessionMessage,
+			agentproto.TurnItemSourceSessionWake,
+			agentproto.TurnItemSourceExtensionEvent:
+			role = "user"
+			text = formatSystemEventForHistory(item.Text, item.Output)
+		default:
+			return HistoricalMessage{}, false
+		}
 	case "assistant", "commentary":
 		text = strings.TrimSpace(item.Text)
 	case "command":

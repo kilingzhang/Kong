@@ -104,4 +104,26 @@ func TestSessionProposalCardStatesAndClicks(t *testing.T) {
 			}
 		}
 	}
+
+	var busyClicks int
+	busyTester := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		tones := kit.AgentChatTones(0, c.Theme(), p)
+		RenderSessionProposalCard(c, SessionProposalCardOpts{
+			Palette: p, Tones: tones, Tx: tx, ItemKey: "busy",
+			Proposal:   pending,
+			BusyAction: "starting",
+			OnStart:    func(string) { busyClicks++ },
+			OnDismiss:  func(string) { busyClicks++ },
+		})
+	}, 640, 180)
+	busyTester.Frame()
+	if !busyTester.HasText(tx.SessionProposalStarting()) {
+		t.Fatalf("expected %q while starting, got %v", tx.SessionProposalStarting(), busyTester.Texts())
+	}
+	_ = busyTester.Click(tx.SessionProposalStarting())
+	_ = busyTester.Click(tx.SessionProposalDismiss())
+	if busyClicks != 0 {
+		t.Fatalf("expected zero clicks while proposal action busy, got %d", busyClicks)
+	}
 }

@@ -113,4 +113,13 @@ func TestControlMCPSemanticConfirmationCards(t *testing.T) {
 		}
 		_ = f.Close()
 	}
+
+	hashedReq := agentproto.PendingRequest{
+		Kind:       agentproto.PendingRequestPermissions,
+		ServerName: "kong-ctrlmcp_34d5132d",
+		ToolName:   "mcp_kong-ctrlmcp_34d5132d_schedule_delete",
+	}
+	if title, ok := controlMCPConfirmationTitle(tx, hashedReq); !ok || title != tx.CtrlConfirmDeleteScheduleTitle() {
+		t.Fatalf("expected hashed Antigravity schedule_delete confirmation title, got (%q, %v)", title, ok)
+	}
 }

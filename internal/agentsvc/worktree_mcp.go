@@ -152,17 +152,14 @@ type WorktreeMCPHandoffResult struct {
 }
 
 // IsSessionEligibleForWorktreeMCP reports whether sess should expose worktree_status
-// and worktree_handoff by default. Only ordinary local Git sessions NOT yet in a
-// worktree expose them; non-Git, sidechat/subagent, archived, and already-in-worktree
-// sessions expose 0 worktree MCP tools and incur 0 loopback HTTP overhead.
+// (and worktree_handoff before entering a worktree). Only active local non-hidden Git
+// sessions expose worktree tools; non-Git, sidechat/subagent, and archived sessions
+// expose 0 worktree MCP tools and incur 0 loopback HTTP overhead.
 func (s *Service) IsSessionEligibleForWorktreeMCP(sess *agentproto.Session) bool {
 	if s == nil || sess == nil {
 		return false
 	}
 	if sess.ArchivedAt != nil || sess.Status == "archived" {
-		return false
-	}
-	if strings.TrimSpace(sess.WorktreePath) != "" {
 		return false
 	}
 	if sess.IsHiddenChild() || sess.IsCreation() {
@@ -197,8 +194,20 @@ func hasLocalGitDirFast(dir string) bool {
 }
 
 // HandleWorktreeStatusMCP implements the worktree_status control MCP tool.
-func (s *Service) HandleWorktreeStatusMCP(ctx context.Context, sessionID string, _ json.RawMessage) (json.RawMessage, error) {
-	sess, proj, ok := s.FindSessionAny(sessionID)
+func (s *Service) HandleWorktreeStatusMCP(ctx context.Context, sessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	var in struct {
+		SessionID string `json:"session_id"`
+	}
+	if len(strings.TrimSpace(string(rawArgs))) > 0 {
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return nil, fmt.Errorf("invalid worktree_status arguments: %w", err)
+		}
+	}
+	_, targetID, err := s.resolveCallerAndTarget(sessionID, in.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	sess, proj, ok := s.FindSessionAny(targetID)
 	if !ok {
 		return nil, ErrSessionNotFound
 	}

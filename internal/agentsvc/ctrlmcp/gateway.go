@@ -129,13 +129,25 @@ func NewGateway(opts Options) (*Gateway, error) {
 	}
 
 	for _, decl := range BuiltInToolDecls() {
-		if (decl.Name == ToolWorktreeStatus || decl.Name == ToolWorktreeHandoff) && opts.WorktreeEligible != nil {
+		if opts.WorktreeEligible != nil {
 			eligibleFn := opts.WorktreeEligible
-			decl.ExposeToModel = eligibleFn
+			switch decl.Name {
+			case ToolWorktreeStatus:
+				decl.ExposeToModel = eligibleFn
+			case ToolWorktreeHandoff:
+				decl.ExposeToModel = func(sess *agentproto.Session) bool {
+					return sess != nil && strings.TrimSpace(sess.WorktreePath) == "" && eligibleFn(sess)
+				}
+			}
 		}
 		if isDeviceToolName(decl.Name) {
 			decl.ExposeToModel = func(sess *agentproto.Session) bool {
 				return g.isDeviceEligible(sess)
+			}
+		}
+		if decl.Name == ToolSessionUpdate {
+			decl.ResolveRisk = func(sess *agentproto.Session, args json.RawMessage) agentproto.CapabilityRisk {
+				return resolveSessionUpdateRiskWithLookup(sess, args, g.resolveLiveSession)
 			}
 		}
 		decl = normalizeToolDecl(decl)
@@ -318,7 +330,7 @@ func isDeviceToolName(name string) bool {
 }
 
 func (g *Gateway) isDeviceEligible(sess *agentproto.Session) bool {
-	if g == nil || sess == nil || sess.IsHiddenChild() {
+	if g == nil || sess == nil || sess.IsSideChat() {
 		return false
 	}
 	g.mu.RLock()

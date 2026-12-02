@@ -11,6 +11,7 @@ import (
 	"kong/internal/kongproto"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 type sessionListEntry struct {
@@ -178,12 +179,9 @@ func (s *Service) HandleSessionReadMCP(ctx context.Context, callerSessionID stri
 		}
 	}
 	req := in.ThreadReadRequest
-	caller, targetID, err := s.resolveCallerAndTarget(callerSessionID, req.ThreadID)
+	_, targetID, err := s.resolveCallerAndTarget(callerSessionID, req.ThreadID)
 	if err != nil {
 		return nil, err
-	}
-	if caller != nil && strings.TrimSpace(caller.Lineage.ParentSessionID) != "" && !s.canSessionReadThread(*caller, targetID) {
-		return nil, fmt.Errorf("%w (%s)", ErrThreadReadDenied, targetID)
 	}
 	if strings.EqualFold(strings.TrimSpace(req.View), "export") {
 		return s.ExportSessionTranscript(ctx, targetID, in.Format)
@@ -317,9 +315,15 @@ func extractSearchSnippet(text string, matchByteIdx, queryLen int) string {
 	if start < 0 {
 		start = 0
 	}
+	for start > 0 && start < len(text) && !utf8.RuneStart(text[start]) {
+		start--
+	}
 	end := matchByteIdx + queryLen + 100
 	if end > len(text) {
 		end = len(text)
+	}
+	for end > start && end < len(text) && !utf8.RuneStart(text[end]) {
+		end--
 	}
 	snippet := strings.TrimSpace(strings.ReplaceAll(text[start:end], "\n", " "))
 	if start > 0 {
@@ -361,7 +365,15 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 	if err := json.Unmarshal(rawArgs, &in); err != nil {
 		return nil, fmt.Errorf("invalid session_start arguments: %w", err)
 	}
+	caller, _, err := s.resolveCallerAndTarget(callerSessionID, "self")
+	if callerSessionID != "" && err != nil {
+		return nil, err
+	}
 	if pid := strings.TrimSpace(in.ProposalID); pid != "" {
+		meta, ok := s.LookupSessionProposal(pid)
+		if !ok {
+			return nil, ErrSessionProposalNotFound
+		}
 		if in.Dismiss {
 			meta, err := s.DismissSessionProposalWithReason(pid, in.DismissReason)
 			if err != nil {
@@ -372,6 +384,11 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 				"status":         meta.Status,
 				"dismiss_reason": meta.DismissReason,
 			})
+		}
+		if caller != nil {
+			if err := enforceWriteModeForStart(*caller, meta.RuntimeMode); err != nil {
+				return nil, err
+			}
 		}
 		meta, created, err := s.StartSessionProposalWithPrompt(ctx, pid, in.Prompt)
 		if err != nil {
@@ -393,16 +410,6 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 		return nil, errors.New("title is required when offer=true")
 	}
 
-	caller, _, err := s.resolveCallerAndTarget(callerSessionID, "self")
-	if callerSessionID != "" && err != nil {
-		return nil, err
-	}
-	if caller != nil {
-		if err := enforceWriteModeForStart(*caller, in.RuntimeMode); err != nil {
-			return nil, err
-		}
-	}
-
 	projectID := strings.TrimSpace(in.ProjectID)
 	if projectID == "" && caller != nil {
 		projectID = caller.ProjectID
@@ -417,6 +424,19 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 	}
 
 	if in.Proposal || in.Offer {
+		if caller != nil {
+			if sessionRankFull(caller.RuntimeMode) > sessionRankFull(agentproto.RuntimeModeReadOnly) {
+				if strings.TrimSpace(in.RuntimeMode) != "" && sessionRankFull(in.RuntimeMode) > sessionRankFull(caller.RuntimeMode) {
+					return nil, fmt.Errorf("%w: requested runtime_mode %q exceeds caller mode %q", ErrCapabilityDenied, in.RuntimeMode, caller.RuntimeMode)
+				}
+			} else {
+				if strings.TrimSpace(in.RuntimeMode) == "" {
+					in.RuntimeMode = agentproto.RuntimeModeWorkspaceWrite
+				} else if sessionRankFull(in.RuntimeMode) > sessionRankFull(agentproto.RuntimeModeWorkspaceWrite) {
+					return nil, fmt.Errorf("%w: requested runtime_mode %q exceeds proposal limit for read-only mode", ErrCapabilityDenied, in.RuntimeMode)
+				}
+			}
+		}
 		meta, err := s.CreateSessionProposal(callerSessionID, agentproto.SessionProposalMeta{
 			ProjectID:          projectID,
 			Title:              in.Title,
@@ -447,6 +467,11 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 			"tldr":        meta.TLDR,
 			"project_id":  meta.ProjectID,
 		})
+	}
+	if caller != nil {
+		if err := enforceWriteModeForStart(*caller, in.RuntimeMode); err != nil {
+			return nil, err
+		}
 	}
 
 	created, err := s.executeSessionStart(ctx, callerSessionID, in)
@@ -541,6 +566,17 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 		})
 		if err != nil {
 			return agentproto.Session{}, err
+		}
+		if in.UseWorktree {
+			if in.WakeWhenDone && strings.TrimSpace(callerSessionID) != "" {
+				s.registerSessionWakeOnDone(sess.ID, callerSessionID, sess.Title)
+			}
+			return s.launchForkedSessionInWorktree(ctx, sess, in.BranchName, in.SourceBranch, promptText, agentproto.TurnOptions{
+				Engine:          engine,
+				Model:           model,
+				ReasoningEffort: effort,
+				RuntimeMode:     runtimeMode,
+			})
 		}
 	} else {
 		createOpts := agentproto.CreateSessionOptions{
@@ -739,12 +775,16 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 	if err != nil {
 		return nil, err
 	}
-	if caller != nil && sessionRankFull(caller.RuntimeMode) <= sessionRankFull(agentproto.RuntimeModeReadOnly) {
-		return nil, fmt.Errorf("%w: session_update is not permitted in read-only mode", ErrCapabilityDenied)
-	}
 	target, _, ok := s.store.FindSessionAny(targetID)
 	if !ok {
 		return nil, ErrSessionNotFound
+	}
+	if caller != nil && sessionRankFull(caller.RuntimeMode) <= sessionRankFull(agentproto.RuntimeModeReadOnly) {
+		isElevatingMode := callerSessionID != "" && in.RuntimeMode != nil &&
+			sessionRankFull(agentproto.NormalizeRuntimeMode(*in.RuntimeMode)) > sessionRankFull(target.RuntimeMode)
+		if !isElevatingMode {
+			return nil, fmt.Errorf("%w: session_update is not permitted in read-only mode", ErrCapabilityDenied)
+		}
 	}
 
 	if in.RuntimeMode != nil {
@@ -909,7 +949,7 @@ func (s *Service) HandleSessionDeleteMCP(ctx context.Context, callerSessionID st
 
 	deleted := make([]string, 0, len(targets))
 	for _, id := range targets {
-		if _, dErr := s.DeleteSession(ctx, id); dErr != nil {
+		if _, dErr := s.DeleteSessionWithOptions(ctx, id, in.ForceWorktreeCleanup); dErr != nil {
 			if errors.Is(dErr, ErrSessionNotFound) {
 				continue
 			}

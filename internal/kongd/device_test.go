@@ -170,6 +170,24 @@ func TestDeviceMCPToolsAndLazyHTTPZeroToolsInvariant(t *testing.T) {
 	if deviceCount != 4 {
 		t.Fatalf("expected 4 device_* tools when DeviceEligible=true, got %d (%+v)", deviceCount, vis)
 	}
+	subDeviceCount := 0
+	for _, td := range gw.VisibleTools(&hiddenSess) {
+		if strings.HasPrefix(td.Name, "device_") {
+			subDeviceCount++
+		}
+	}
+	if subDeviceCount != 4 {
+		t.Fatalf("expected 4 device_* tools on subagent when DeviceEligible=true, got %d", subDeviceCount)
+	}
+	sidechatSess := agentproto.Session{
+		ID:      "sess-sidechat-dev",
+		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: sess.ID},
+	}
+	for _, td := range gw.VisibleTools(&sidechatSess) {
+		if strings.HasPrefix(td.Name, "device_") {
+			t.Fatalf("expected no device_* tools on fleeting sidechat, got %q", td.Name)
+		}
+	}
 
 	endpoint, token, err := gw.AttachSession(&sess)
 	if err != nil || endpoint == "" || token == "" {

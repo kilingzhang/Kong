@@ -124,7 +124,73 @@ func dispatchCapabilityDomainGroup(target cliTarget, domain string, args []strin
 		Confirmed: confirmed,
 		Args:      rawArgs,
 	}
-	return callControlWithTarget(stateDir, serverFlag, "capability.invoke", req)
+	return invokeCapabilityCLIWithDynamicConfirm(stateDir, serverFlag, *matched, req, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func invokeCapabilityCLIWithDynamicConfirm(
+	stateDir, serverSelector string,
+	capDesc agentproto.CapabilityDescriptor,
+	req agentproto.CapabilityInvokeRequest,
+	in *os.File,
+	out, errOut io.Writer,
+) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+
+	candidates, err := resolveClientCandidates(stateDir, serverSelector)
+	if err != nil {
+		fmt.Fprintf(errOut, "resolve target: %v\n", err)
+		return 1
+	}
+	c, _, err := connectControlCandidates(ctx, candidates)
+	if err != nil {
+		fmt.Fprintf(errOut, "connect failed: %v\n", err)
+		return 1
+	}
+	defer c.Close(ctx)
+
+	prompt := fmt.Sprintf("Confirm `kong %s %s`?", capDesc.Domain, capDesc.Action)
+	raw, err := invokeWithDynamicConfirm(ctx, func(callCtx context.Context, r agentproto.CapabilityInvokeRequest) (json.RawMessage, error) {
+		return c.CallRaw(callCtx, "capability.invoke", r)
+	}, req, prompt, in, errOut, confirmDestructiveCLI)
+	if err != nil {
+		fmt.Fprintf(errOut, "%v\n", err)
+		return 1
+	}
+
+	var pretty any
+	if json.Unmarshal(raw, &pretty) == nil {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(pretty)
+	} else {
+		fmt.Fprintln(out, string(raw))
+	}
+	return 0
+}
+
+func invokeWithDynamicConfirm(
+	ctx context.Context,
+	call func(context.Context, agentproto.CapabilityInvokeRequest) (json.RawMessage, error),
+	req agentproto.CapabilityInvokeRequest,
+	promptText string,
+	in *os.File,
+	errOut io.Writer,
+	confirmFn func(string, *os.File, io.Writer) (bool, error),
+) (json.RawMessage, error) {
+	raw, err := call(ctx, req)
+	if err != nil && !req.Confirmed && strings.Contains(strings.ToLower(err.Error()), "confirmation") {
+		ok, pErr := confirmFn(promptText, in, errOut)
+		if pErr != nil {
+			return nil, pErr
+		}
+		if !ok {
+			return nil, errors.New("Aborted.")
+		}
+		req.Confirmed = true
+		return call(ctx, req)
+	}
+	return raw, err
 }
 
 func scanTargetFlags(defaultServer string, args []string) (stateDir, server string) {
