@@ -7,6 +7,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+	"kong/internal/remoteview"
 	"kong/internal/ui/kit"
 )
 
@@ -440,5 +442,197 @@ func TestRemoteDesktopMobilePairingStageClosableAndNoTextInputAutoFocus(t *testi
 	tt.Frame()
 	if r.IsOpen() {
 		t.Fatal("expected Close button in mobile App Mode pairing stage to dismiss Remote Desktop")
+	}
+}
+
+func TestRemoteDesktopTelemetryHUDCompactExpandedAndThresholds(t *testing.T) {
+	r, h := newTestController(t)
+	h.lang = "zh-Hans"
+	h.desktop = true
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = 1
+	st.label = "Mac Studio"
+	st.phase = remoteDesktopStreaming
+	st.sessionID = "rhs_hud"
+	st.leaseID = "lease_hud"
+	st.codec = kongproto.RemoteHostCodecHEVC
+	st.decoder.transportName = "iroh_rtp"
+	st.decoder.irohPathKind = "direct"
+	st.decoder.frameW, st.decoder.frameH = 1920, 1080
+	st.viewportHUD.streamConnectedAt = time.Now().Add(-65 * time.Second)
+	st.viewportHUD.shownFPS = 60
+	st.viewportHUD.hasRTT = true
+	st.viewportHUD.rttUs = 14_000
+	st.viewportHUD.rttMs = 14
+	st.viewportHUD.decodeMs = 2.4
+	st.viewportHUD.bitrateBps = 12_500_000
+	st.viewportHUD.frameLatencyMs = 22.4
+	st.viewportHUD.link = rdHUDLinkTelemetry{
+		capDelayMs:        1.5,
+		encodeDelayMs:     3.2,
+		pacerDelayMs:      0.8,
+		halfRTTMs:         7.0,
+		assemblyDelayMs:   1.5,
+		decodeRenderMs:    8.4,
+		rawLossPct:        3.5,
+		effectiveLossPct:  0.0,
+		fecRecoveredPkts:  12,
+		nackRecoveredPkts: 2,
+		fecOverheadPct:    10.0,
+		targetBitrateBps:  16_000_000,
+		targetFPS:         60,
+		targetScale:       1.0,
+	}
+	st.unlockUI.showDebugHUD = true
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		r.remoteDesktopWindowView(c)
+	}, 1240, 780)
+	tt.Frame()
+	for _, want := range []string{
+		"00:01:05", "QUIC P2P", "22.4 ms", "1.5 / 3.2 / 0.8 ms", "7.0 / 1.5 / 8.4 ms",
+		"3.5% → 0.0%", "+10.0% · 12/2", "16.0 Mbps · 60fps · 100%",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("expanded HUD missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+	saveRemoteHostSnapshot(t, tt, "remote-desktop-hud-expanded")
+
+	// Click HUD surface to toggle to Compact 8-line Corner HUD.
+	tt.Click(h.Msg().RemoteDesktopHUDCollapseTip())
+	tt.Frame()
+	if st.viewportHUD.hudMode != rdHUDModeCompact {
+		t.Fatalf("expected hudMode=%q after click, got %q", rdHUDModeCompact, st.viewportHUD.hudMode)
+	}
+	for _, want := range []string{"00:01:05", "QUIC P2P", "60 fps", "12.5 Mbps", "14 ms", "22 ms frm.", "0.0% loss", "1080P"} {
+		if !tt.HasText(want) {
+			t.Fatalf("compact 8-line HUD missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+	if tt.HasText("1.5 / 3.2 / 0.8 ms") {
+		t.Fatalf("compact HUD must hide expanded breakdown; texts=%v", tt.Texts())
+	}
+	saveRemoteHostSnapshot(t, tt, "remote-desktop-hud-compact")
+
+	// Verify QUIC Relay / WSS, Kbps, and 2K/4K resolution tier mapping.
+	st.decoder.irohPathKind = "relay"
+	st.decoder.frameW, st.decoder.frameH = 2560, 1440
+	st.viewportHUD.bitrateBps = 850_000
+	tt.Frame()
+	for _, want := range []string{"QUIC Relay", "850 Kbps", "2K"} {
+		if !tt.HasText(want) {
+			t.Fatalf("compact relay/2K HUD missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+
+	st.decoder.transportName = "ws_frames"
+	st.decoder.frameW, st.decoder.frameH = 3840, 2160
+	tt.Frame()
+	for _, want := range []string{"WSS", "4K"} {
+		if !tt.HasText(want) {
+			t.Fatalf("compact WSS/4K HUD missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+
+	// Click Compact HUD to switch back to Expanded HUD.
+	tt.Click(h.Msg().RemoteDesktopHUDExpandTip())
+	tt.Frame()
+	if st.viewportHUD.hudMode != rdHUDModeExpanded {
+		t.Fatalf("expected hudMode=%q after second click, got %q", rdHUDModeExpanded, st.viewportHUD.hudMode)
+	}
+}
+
+func TestRemoteDesktopPrivacyLabelsLocalizedAndMiniMonitorToggle(t *testing.T) {
+	r, h := newTestController(t)
+	h.lang = "zh-Hans"
+	h.desktop = true
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = 1
+	st.label = "Mac mini"
+	st.phase = remoteDesktopStreaming
+	st.sessionID = "rhs_mm"
+	st.leaseID = "lease_mm"
+	st.stream = &kongrpc.RemoteHostStream{}
+	st.decoder.targetFPS = 120
+	st.decoder.frameW, st.decoder.frameH = 1920, 1080
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.displays = []kongproto.RemoteHostDisplay{{ID: 1, Name: "Studio Display", Width: 1920, Height: 1080}}
+
+	ps := r.privacyUIState()
+	ps.menuOpen = true
+	tt := ui.NewTester(func(c *ui.Context) {
+		r.remoteDesktopWindowView(c)
+	}, 1240, 780)
+	tt.Frame()
+	for _, want := range []string{"被控端防窥", "关闭防窥", "防窥遮罩", "熄灭物理屏幕", "静音被控端扬声器"} {
+		if !tt.HasText(want) {
+			t.Fatalf("privacy popover missing localized zh-Hans label %q; texts=%v", want, tt.Texts())
+		}
+	}
+	for _, raw := range []string{"curtain", "screen_off"} {
+		if tt.HasText(raw) {
+			t.Fatalf("privacy popover leaked raw fallback %q; texts=%v", raw, tt.Texts())
+		}
+	}
+	ps.menuOpen = false
+
+	// Toggle Mini Monitor via toolbar button.
+	tt.Click(h.Msg().RemoteDesktopMiniMonitor())
+	tt.Frame()
+	if !st.appLib.miniMonitor.active || !st.decoder.userViewOnly || st.leaseID != "" {
+		t.Fatalf("mini monitor state mismatch: active=%v viewOnly=%v lease=%q", st.appLib.miniMonitor.active, st.decoder.userViewOnly, st.leaseID)
+	}
+	if st.decoder.targetFPS < 15 || st.decoder.targetFPS > 30 {
+		t.Fatalf("mini monitor fps = %d, want in [15, 30]", st.decoder.targetFPS)
+	}
+	for _, want := range []string{h.Msg().RemoteDesktopMiniMonitorBadge(), h.Msg().RemoteDesktopMiniMonitorExit()} {
+		if !tt.HasText(want) {
+			t.Fatalf("mini monitor compact header missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+
+	// Restore full window via Mini Monitor exit button.
+	tt.Click(h.Msg().RemoteDesktopMiniMonitorExit())
+	tt.Frame()
+	if st.appLib.miniMonitor.active || st.decoder.userViewOnly || st.decoder.targetFPS != 120 {
+		t.Fatalf("expected mini monitor exit to restore state: active=%v viewOnly=%v fps=%d", st.appLib.miniMonitor.active, st.decoder.userViewOnly, st.decoder.targetFPS)
+	}
+}
+
+func TestRemoteDesktopTelemetryCollectionRespectsDebugHUDFlag(t *testing.T) {
+	var timing remoteview.StageTelemetryTracker
+	timing.RecordRender(3.0, 1.0)
+	sampleOff := collectRDTelemetrySample(rdReadLoopHandle{stageTiming: &timing}, false, false)
+	if sampleOff.hasStats || sampleOff.hasStage {
+		t.Fatalf("expected zero telemetry polling when HUD is off, got %+v", sampleOff)
+	}
+	sampleOn := collectRDTelemetrySample(rdReadLoopHandle{stageTiming: &timing}, true, true)
+	if !sampleOn.hasStage || sampleOn.stage.DecodeMs != 3.0 || sampleOn.stage.RenderMs != 1.0 {
+		t.Fatalf("expected StageTelemetryTracker snapshot when debugHUD is on, got %+v", sampleOn.stage)
+	}
+
+	var st remoteDesktopState
+	st.viewportHUD.rttUs = 20_000 // ½RTT = 10ms
+	sampleOn.srvTel = kongproto.RemoteHostStreamTelemetry{
+		CaptureDelayUs:   2_000,
+		EncodeDelayUs:    4_000,
+		PacerDelayUs:     1_000,
+		FECOverheadPct:   12.5,
+		TargetBitrateBps: 8_000_000,
+		TargetFPS:        45,
+		TargetScale:      0.75,
+	}
+	sampleOn.pipeTiming = kongproto.RemoteHostPipelineTiming{AssemblyDelayUs: 1_500}
+	sampleOn.netStats = kongproto.RemoteHostReceiverNetStats{RawLossPct: 4.0, EffectiveLossPct: 0.2, FECRecoveredPkts: 9}
+	applyRDDebugTelemetry(&st, sampleOn)
+	// 2.0 + 4.0 + 1.0 + 10.0 + 1.5 + 4.0 = 22.5 ms
+	if st.viewportHUD.frameLatencyMs < 22.49 || st.viewportHUD.frameLatencyMs > 22.51 {
+		t.Fatalf("frameLatencyMs = %v, want 22.5", st.viewportHUD.frameLatencyMs)
+	}
+	if st.viewportHUD.link.rawLossPct != 4.0 || st.viewportHUD.link.effectiveLossPct != 0.2 || st.viewportHUD.link.targetFPS != 45 {
+		t.Fatalf("unexpected link telemetry: %+v", st.viewportHUD.link)
 	}
 }

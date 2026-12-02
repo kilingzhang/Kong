@@ -26,7 +26,7 @@ const (
 
 const (
 	remoteHostPendingTTL     = 15 * time.Second
-	remoteHostReconnectGrace = 5 * time.Second
+	remoteHostReconnectGrace = 30 * time.Second
 	remoteHostLeaseIdle      = 30 * time.Second
 	remoteHostMaxPerSubject  = 4
 	remoteHostMaxSessions    = 16
@@ -57,6 +57,12 @@ type remoteHostSession struct {
 	viewer *remoteHostViewer
 }
 
+type remoteHostStreamLimit struct {
+	bps    int
+	maxFPS int
+	scale  float64
+}
+
 // remoteHostEncoder is a shared native capture/encode resource.
 type remoteHostEncoder struct {
 	key            string
@@ -65,9 +71,14 @@ type remoteHostEncoder struct {
 	avcc           []byte
 	width          int
 	height         int
-	subs           map[*remoteHostViewer]struct{}
-	viewerBitrates map[*remoteHostViewer]int
-	lastBitrate    int
+	subs             map[*remoteHostViewer]struct{}
+	viewerBitrates   map[*remoteHostViewer]int
+	viewerLimits     map[*remoteHostViewer]remoteHostStreamLimit
+	viewerPrefLimits map[*remoteHostViewer]remoteHostStreamLimit
+	lastBitrate      int
+	lastMaxFPS     int
+	lastScale      float64
+	lastLimitAt    time.Time
 	cancel         context.CancelFunc
 	started        bool
 	lastDrop       int64
@@ -181,6 +192,7 @@ func NewRemoteHostManager(opts RemoteHostManagerOptions) (*RemoteHostManager, er
 		// on display sleep.
 		go m.loadUnlockPasswordCached(context.Background())
 	}
+	m.initPrivacyGuard()
 	return m, nil
 }
 

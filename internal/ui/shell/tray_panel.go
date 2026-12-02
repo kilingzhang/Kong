@@ -117,7 +117,7 @@ func (ctl *Controller) toggleTrayPanel(tray *mygo.Tray, rootView func(*ui.Contex
 		Placement:    mygo.PlacementBottom,
 		Gap:          4,
 		Width:        TrayPanelWidth,
-		Height:       TrayPanelRootHeight,
+		Height:       TrayPanelRootHeight + ctl.trayRemoteDesktopExtraHeight(),
 		MinWidth:     TrayPanelWidth,
 		MaxWidth:     TrayPanelWidth,
 		FitContent:   true,
@@ -177,6 +177,10 @@ func (ctl *Controller) CloseTrayPanel() {
 
 func (ctl *Controller) refreshTrayPanel() {
 	if w := ctl.TrayPanel.win; w != nil && !w.IsDestroyed() {
+		wantH := TrayPanelRootHeight + ctl.trayRemoteDesktopExtraHeight()
+		if _, curH := w.Size(); curH != wantH {
+			w.SetSize(TrayPanelWidth, wantH)
+		}
 		w.Invalidate()
 	}
 	if sub := ctl.TrayPanel.subWin; sub != nil && !sub.IsDestroyed() {
@@ -458,7 +462,7 @@ func (ctl *Controller) TrayPanelView(c *ui.Context) {
 	}
 
 	selPos, selAlpha, pressAmt := ctl.renderTrayPanelRootBody(c, rootCol, st, fc, fullSpecs)
-	firstActionY := float32(trayPanelPadding + trayHeroRowHeight + trayVersionRowHeight + trayResourceBlockHeight + 3*trayDividerHeight)
+	firstActionY := float32(trayPanelPadding + trayHeroRowHeight + trayVersionRowHeight + trayResourceBlockHeight + 3*trayDividerHeight + ctl.trayRemoteDesktopExtraHeight())
 	fallbackY := []float32{
 		trayPanelPadding,
 		firstActionY,

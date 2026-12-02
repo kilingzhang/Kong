@@ -55,6 +55,8 @@ type RemoteHostStream struct {
 	reasm             *remotertp.RemoteHostFrameReassembler
 	frames            chan kongproto.RemoteHostFrame
 	dropWaitIDR       atomic.Bool
+	telemetryEnabled  atomic.Bool
+	lastTelemetry     kongproto.RemoteHostStreamTelemetry
 	done              chan struct{}
 	once              sync.Once
 	inputSender       RemoteHostInputSender
@@ -258,14 +260,38 @@ func (s *RemoteHostStream) OnPongMicros(fn func(rttUs int64)) {
 	s.mu.Unlock()
 }
 
+// SetTelemetryEnabled toggles piggybacked host telemetry requests on stream.ping.
+func (s *RemoteHostStream) SetTelemetryEnabled(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.telemetryEnabled.Store(enabled)
+}
+
 // Ping sends a lightweight timestamped ping to measure true stream RTT.
 func (s *RemoteHostStream) Ping(nowMs int64) error {
+	if s == nil {
+		return ErrRemoteHostStreamEnded
+	}
+	return s.ping(nowMs, s.telemetryEnabled.Load())
+}
+
+// PingWithTelemetry sends stream.ping explicitly requesting host telemetry on pong.
+func (s *RemoteHostStream) PingWithTelemetry(nowMs int64) error {
+	return s.ping(nowMs, true)
+}
+
+func (s *RemoteHostStream) ping(nowMs int64, telemetry bool) error {
 	if s == nil || s.ws == nil {
 		return ErrRemoteHostStreamEnded
 	}
-	raw, _ := json.Marshal(map[string]any{
+	msg := map[string]any{
 		"type": "stream.ping", "session_id": s.sessionID, "t": nowMs,
-	})
+	}
+	if telemetry {
+		msg["telemetry"] = true
+	}
+	raw, _ := json.Marshal(msg)
 	s.wsWriteMu.Lock()
 	defer s.wsWriteMu.Unlock()
 	return s.ws.WriteText(raw)
@@ -307,6 +333,24 @@ func (s *RemoteHostStream) SetClipboard(leaseID, text string) error {
 func (s *RemoteHostStream) RequestClipboard() error {
 	raw, _ := json.Marshal(map[string]string{
 		"type": "clipboard.get", "session_id": s.sessionID,
+	})
+	s.wsWriteMu.Lock()
+	defer s.wsWriteMu.Unlock()
+	return s.ws.WriteText(raw)
+}
+
+// SetStreamLimits dynamically updates encoder FPS, bitrate, and capture scale
+// caps for this viewer session without restarting capture.
+func (s *RemoteHostStream) SetStreamLimits(maxFPS, maxBitrateBps int, scale float64) error {
+	if s == nil || s.ws == nil {
+		return ErrRemoteHostStreamEnded
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"type":            "stream.limits",
+		"session_id":      s.sessionID,
+		"max_fps":         maxFPS,
+		"max_bitrate_bps": maxBitrateBps,
+		"scale":           scale,
 	})
 	s.wsWriteMu.Lock()
 	defer s.wsWriteMu.Unlock()
@@ -387,6 +431,16 @@ func (s *RemoteHostStream) wsReadLoop() {
 					}
 				}
 			case "stream.pong":
+				if _, hasTel := msg["telemetry"]; hasTel {
+					var env struct {
+						Telemetry *kongproto.RemoteHostStreamTelemetry `json:"telemetry"`
+					}
+					if json.Unmarshal(payload, &env) == nil && env.Telemetry != nil {
+						s.mu.Lock()
+						s.lastTelemetry = *env.Telemetry
+						s.mu.Unlock()
+					}
+				}
 				if tf, ok := msg["t"].(float64); ok && tf > 0 {
 					sent := int64(tf)
 					var rttUs int64
@@ -776,6 +830,30 @@ func (s *RemoteHostStream) PipelineTiming() kongproto.RemoteHostPipelineTiming {
 		return rtpRecv.LatestTiming()
 	}
 	return kongproto.RemoteHostPipelineTiming{}
+}
+
+// ServerTelemetry returns the latest host-side telemetry piggybacked on stream.pong.
+func (s *RemoteHostStream) ServerTelemetry() kongproto.RemoteHostStreamTelemetry {
+	if s == nil {
+		return kongproto.RemoteHostStreamTelemetry{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastTelemetry
+}
+
+// NetworkStats returns the 2-second sliding-window receiver RTP loss and recovery stats.
+func (s *RemoteHostStream) NetworkStats() kongproto.RemoteHostReceiverNetStats {
+	if s == nil {
+		return kongproto.RemoteHostReceiverNetStats{}
+	}
+	s.mu.Lock()
+	rtpRecv := s.rtp
+	s.mu.Unlock()
+	if rtpRecv != nil {
+		return rtpRecv.NetworkStats()
+	}
+	return kongproto.RemoteHostReceiverNetStats{}
 }
 
 // UpdateRTT informs the RTP reassembler of the latest measured network RTT so

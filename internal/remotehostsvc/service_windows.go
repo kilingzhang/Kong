@@ -74,13 +74,15 @@ func (w *winHostAdapter) Capture(ctx context.Context, encoderID string, opts rem
 				return
 			}
 			converted := remotehost.Frame{
-				Data:      frame.Data,
-				Codec:     remotehost.Codec(frame.Codec),
-				Keyframe:  frame.Keyframe,
-				Width:     frame.Width,
-				Height:    frame.Height,
-				PTSMicros: frame.PTSMicros,
-				AVCC:      frame.AVCC,
+				Data:           frame.Data,
+				Codec:          remotehost.Codec(frame.Codec),
+				Keyframe:       frame.Keyframe,
+				Width:          frame.Width,
+				Height:         frame.Height,
+				PTSMicros:      frame.PTSMicros,
+				AVCC:           frame.AVCC,
+				CaptureDelayUs: frame.CaptureDelayUs,
+				EncodeDelayUs:  frame.EncodeDelayUs,
 			}
 			if !yield(converted, nil) {
 				return
@@ -95,6 +97,19 @@ func (w *winHostAdapter) RequestKeyframe(ctx context.Context, encoderID string) 
 
 func (w *winHostAdapter) SetBitrate(ctx context.Context, encoderID string, bps int) error {
 	return w.svc.SetBitrate(ctx, encoderID, bps)
+}
+
+func (w *winHostAdapter) SetStreamLimits(ctx context.Context, encoderID string, bps, maxFPS int, scale float64) error {
+	return w.svc.SetStreamLimits(ctx, encoderID, bps, maxFPS, scale)
+}
+
+func (w *winHostAdapter) SetPrivacyMode(ctx context.Context, mode string) (remotehost.PrivacyState, error) {
+	st, err := w.svc.SetPrivacyMode(ctx, mode)
+	return remotehost.PrivacyState(st), err
+}
+
+func (w *winHostAdapter) SetHostAudioMute(ctx context.Context, muted bool) error {
+	return w.svc.SetHostAudioMute(ctx, muted)
 }
 
 func (w *winHostAdapter) VerifyPeerProcess(ctx context.Context, pid int, bundleID, teamID string) (bool, error) {

@@ -344,6 +344,10 @@ func (ctl *Controller) renderTrayPanelRootBody(
 		ctl.renderTrayResources(c, fc)
 		ui.Box(c).Height(1).Shrink(0).Margin(4, 9).Background(dividerColor)
 
+		if ctl.renderTrayRemoteDesktops(c, fc) {
+			ui.Box(c).Height(1).Shrink(0).Margin(4, 9).Background(dividerColor)
+		}
+
 		// Zone 3a: Open Kong & Screensaver
 		makeFullRow(1)
 		makeFullRow(2)

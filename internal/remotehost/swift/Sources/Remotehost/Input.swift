@@ -145,10 +145,21 @@ private struct PressedButton {
     let point: CGPoint
 }
 
+private struct HeldKeyState {
+    var pid: pid_t
+    var lastUptimeNs: UInt64
+    var lastSeq: UInt64
+    var isModifier: Bool
+}
+
 final class InputController: @unchecked Sendable {
+    private static let heldKeyWatchdogNs: UInt64 = 800_000_000
     private let source = CGEventSource(stateID: .hidSystemState)
     private let lock = NSLock()
-    private var keys: [CGKeyCode: pid_t] = [:]
+    private let watchdogQueue = DispatchQueue(label: "kong.remotehost.input.watchdog", qos: .userInteractive)
+    private var heldKeys: [CGKeyCode: HeldKeyState] = [:]
+    private var watchdogItem: DispatchWorkItem?
+    private var watchdogDeadlineNs: UInt64 = 0
     private var activeModifierCodes: Set<CGKeyCode> = []
     private var buttons: [MouseButton: PressedButton] = [:]
     private var closed = false
@@ -275,12 +286,17 @@ final class InputController: @unchecked Sendable {
     }
 
     private func releaseLocked() {
-        for (key, pid) in keys {
+        watchdogItem?.cancel()
+        watchdogItem = nil
+        watchdogDeadlineNs = 0
+        for (key, held) in heldKeys {
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { continue }
-            if modifierFlag(for: key) != nil {
+            if held.isModifier {
                 event.type = .flagsChanged
+            } else {
+                event.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
             }
-            release(event, to: pid)
+            release(event, to: held.pid)
         }
         for (button, press) in buttons {
             let point = CGEvent(source: nil)?.location ?? press.point
@@ -288,9 +304,58 @@ final class InputController: @unchecked Sendable {
                                       mouseButton: button.button) else { continue }
             release(event, to: press.pid)
         }
-        keys.removeAll()
+        heldKeys.removeAll()
         activeModifierCodes.removeAll()
         buttons.removeAll()
+    }
+
+    private func armWatchdogLocked() {
+        var earliest: UInt64 = 0
+        for state in heldKeys.values where !state.isModifier {
+            let deadline = state.lastUptimeNs &+ Self.heldKeyWatchdogNs
+            if earliest == 0 || deadline < earliest {
+                earliest = deadline
+            }
+        }
+        guard earliest > 0 else {
+            watchdogItem?.cancel()
+            watchdogItem = nil
+            watchdogDeadlineNs = 0
+            return
+        }
+        if watchdogItem != nil && earliest >= watchdogDeadlineNs {
+            return
+        }
+        watchdogItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.expireHeldKeys()
+        }
+        watchdogItem = item
+        watchdogDeadlineNs = earliest
+        watchdogQueue.asyncAfter(deadline: DispatchTime(uptimeNanoseconds: earliest), execute: item)
+    }
+
+    private func expireHeldKeys() {
+        lock.withLock {
+            guard !closed else { return }
+            let nowNs = DispatchTime.now().uptimeNanoseconds
+            var expired: [(CGKeyCode, HeldKeyState)] = []
+            for (code, state) in heldKeys where !state.isModifier {
+                if nowNs >= state.lastUptimeNs &+ Self.heldKeyWatchdogNs {
+                    expired.append((code, state))
+                }
+            }
+            for (code, state) in expired {
+                heldKeys.removeValue(forKey: code)
+                if let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) {
+                    event.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+                    release(event, to: state.pid)
+                }
+            }
+            watchdogItem = nil
+            watchdogDeadlineNs = 0
+            armWatchdogLocked()
+        }
     }
 
     private func release(_ event: CGEvent, to pid: pid_t) {
@@ -455,21 +520,56 @@ final class InputController: @unchecked Sendable {
               let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else {
             throw RemotehostError.targetReadOnly
         }
+        let nowNs = DispatchTime.now().uptimeNanoseconds
         if modifierFlag(for: code) != nil {
             if down {
+                if let existing = heldKeys[code] {
+                    if input.seq != 0 && existing.lastSeq > 0 && input.seq <= existing.lastSeq {
+                        return
+                    }
+                    if !input.`repeat` {
+                        heldKeys[code]?.lastUptimeNs = nowNs
+                        if input.seq != 0 { heldKeys[code]?.lastSeq = input.seq }
+                        return
+                    }
+                }
                 activeModifierCodes.insert(code)
-                keys[code] = pid
+                heldKeys[code] = HeldKeyState(pid: pid, lastUptimeNs: nowNs, lastSeq: input.seq, isModifier: true)
             } else {
+                if input.seq != 0, let existing = heldKeys[code], existing.lastSeq > 0, input.seq < existing.lastSeq {
+                    return
+                }
                 activeModifierCodes.remove(code)
-                keys.removeValue(forKey: code)
+                heldKeys.removeValue(forKey: code)
             }
             event.type = .flagsChanged
             event.flags = try combinedFlags(input.modifiers)
             event.post(tap: .cghidEventTap)
             return
         }
+        if down {
+            if let existing = heldKeys[code] {
+                if input.seq != 0 && existing.lastSeq > 0 && input.seq <= existing.lastSeq {
+                    return
+                }
+                if !input.`repeat` {
+                    heldKeys[code]?.lastUptimeNs = nowNs
+                    if input.seq != 0 { heldKeys[code]?.lastSeq = input.seq }
+                    armWatchdogLocked()
+                    return
+                }
+            }
+            heldKeys[code] = HeldKeyState(pid: pid, lastUptimeNs: nowNs, lastSeq: input.seq, isModifier: false)
+            event.setIntegerValueField(.keyboardEventAutorepeat, value: input.`repeat` ? 1 : 0)
+        } else {
+            if input.seq != 0, let existing = heldKeys[code], existing.lastSeq > 0, input.seq < existing.lastSeq {
+                return
+            }
+            heldKeys.removeValue(forKey: code)
+            event.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        }
+        armWatchdogLocked()
         event.flags = try combinedFlags(input.modifiers)
-        if down { keys[code] = pid } else { keys.removeValue(forKey: code) }
         event.post(tap: .cghidEventTap)
     }
 

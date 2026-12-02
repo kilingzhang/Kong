@@ -128,7 +128,7 @@ func HasTouchPointer(c *ui.Context) bool {
 }
 
 func PlatformCmdKeyText(macText, nonDarwinText string) string {
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
 		return macText
 	}
 	return nonDarwinText

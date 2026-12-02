@@ -135,8 +135,11 @@ func ApplyMeshAuxiliaryToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 	}
 	dst.RemoteDesktop = RemoteDesktopPreferences{
 		QuickInputs:   qis,
-		HiddenToolbar: append([]string(nil), mp.RemoteDesktop.HiddenToolbar...),
-		MaxFPS:        mp.RemoteDesktop.MaxFPS,
+		HiddenToolbar:         append([]string(nil), mp.RemoteDesktop.HiddenToolbar...),
+		MaxFPS:                mp.RemoteDesktop.MaxFPS,
+		CloseWindowAction:     mp.RemoteDesktop.CloseWindowAction,
+		KeepBackgroundFullFPS: mp.RemoteDesktop.KeepBackgroundFullFPS,
+		AutoPiPOnMinimize:     mp.RemoteDesktop.AutoPiPOnMinimize,
 	}
 
 	dst.Archive.AutoArchiveSettledAfter = mp.Archive.AutoArchiveSettledAfter
@@ -339,8 +342,11 @@ func auxiliaryPrefsToMeshProfile(p Preferences, out *kongproto.MeshProfile) {
 	}
 	out.RemoteDesktop = kongproto.MeshRemoteDesktopConfig{
 		QuickInputs:   qis,
-		HiddenToolbar: append([]string(nil), p.RemoteDesktop.HiddenToolbar...),
-		MaxFPS:        p.RemoteDesktop.MaxFPS,
+		HiddenToolbar:         append([]string(nil), p.RemoteDesktop.HiddenToolbar...),
+		MaxFPS:                p.RemoteDesktop.MaxFPS,
+		CloseWindowAction:     p.RemoteDesktop.CloseWindowAction,
+		KeepBackgroundFullFPS: p.RemoteDesktop.KeepBackgroundFullFPS,
+		AutoPiPOnMinimize:     p.RemoteDesktop.AutoPiPOnMinimize,
 	}
 	out.Archive = kongproto.MeshArchiveConfig{
 		AutoArchiveSettledAfter: p.Archive.AutoArchiveSettledAfter,

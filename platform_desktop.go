@@ -125,10 +125,22 @@ func (a *app) openRemoteDesktopWindow(title string) bool {
 		Page:                 mygo.PageOptions{DevTools: mygo.DevToolsEnabled},
 	})
 	a.winLifecycle.desktopWin = w
+	w.OnClose(func(e *mygo.CloseEvent) {
+		if a.winLifecycle.desktopWin == w && a.remoteDesktop().HandleDedicatedWindowCloseRequest() {
+			e.PreventDefault()
+		}
+	})
+	w.OnMinimize(func() {
+		if a.winLifecycle.desktopWin == w {
+			a.remoteDesktop().HandleDedicatedWindowMinimize()
+		}
+	})
 	w.OnClosed(func() {
 		if a.winLifecycle.desktopWin == w {
 			a.winLifecycle.desktopWin = nil
-			a.remoteDesktop().Close(true)
+			if a.remoteDesktop().IsOpen() {
+				a.remoteDesktop().Close(true)
+			}
 		}
 	})
 	w.Focus()

@@ -45,8 +45,9 @@ type fakeHost struct {
 		mods ui.Modifiers
 		key  ui.Key
 	}
-	onRefresh func()
-	onPrefs   func()
+	residentRD []TrayRemoteDesktopItem
+	onRefresh  func()
+	onPrefs    func()
 }
 
 func newFakeHost() *fakeHost {
@@ -200,9 +201,13 @@ func (f *fakeHost) LocalServerActiveTurns() int              { return 0 }
 func (f *fakeHost) MarkServerUpdateFailed()                  {}
 func (f *fakeHost) StopServerForUpdate(bool)                 {}
 func (f *fakeHost) RefreshServerStatus()                     {}
-func (f *fakeHost) OpenUsageFromTray()                       {}
-func (f *fakeHost) OpenSettingsFromTray()                  {}
-func (f *fakeHost) QuitFromTray()                          {}
+func (f *fakeHost) OpenUsageFromTray()                               {}
+func (f *fakeHost) OpenSettingsFromTray()                            {}
+func (f *fakeHost) QuitFromTray()                                    {}
+func (f *fakeHost) ResidentRemoteDesktops() []TrayRemoteDesktopItem  { return f.residentRD }
+func (f *fakeHost) FocusRemoteDesktopSession(string)                 {}
+func (f *fakeHost) ToggleRemoteDesktopPiP(string)                    {}
+func (f *fakeHost) DisconnectRemoteDesktopSession(string)            {}
 func (f *fakeHost) ClientDataDirFallback() string          { return "" }
 func (f *fakeHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
 	dark := c.Theme().Dark

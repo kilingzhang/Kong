@@ -120,9 +120,12 @@ type RDQuickInput struct {
 }
 
 type RemoteDesktopPreferences struct {
-	QuickInputs   []RDQuickInput `json:"quickInputs,omitempty"`
-	HiddenToolbar []string       `json:"hiddenToolbar,omitempty"`
-	MaxFPS        int            `json:"maxFPS,omitempty"`
+	QuickInputs           []RDQuickInput `json:"quickInputs,omitempty"`
+	HiddenToolbar         []string       `json:"hiddenToolbar,omitempty"`
+	MaxFPS                int            `json:"maxFPS,omitempty"`
+	CloseWindowAction     string         `json:"closeWindowAction,omitempty"`
+	KeepBackgroundFullFPS bool           `json:"keepBackgroundFullFPS,omitempty"`
+	AutoPiPOnMinimize     bool           `json:"autoPiPOnMinimize,omitempty"`
 }
 
 func normalizeRemoteDesktopMaxFPS(fps int) int {
@@ -134,11 +137,24 @@ func normalizeRemoteDesktopMaxFPS(fps int) int {
 	}
 }
 
+// NormalizeRemoteDesktopCloseAction canonicalizes close-window behavior ("", "pip", or "disconnect").
+func NormalizeRemoteDesktopCloseAction(action string) string {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "pip":
+		return "pip"
+	case "disconnect":
+		return "disconnect"
+	default:
+		return ""
+	}
+}
+
 func (p *RemoteDesktopPreferences) Normalize() {
 	if p == nil {
 		return
 	}
 	p.MaxFPS = normalizeRemoteDesktopMaxFPS(p.MaxFPS)
+	p.CloseWindowAction = NormalizeRemoteDesktopCloseAction(p.CloseWindowAction)
 	if len(p.QuickInputs) > 0 {
 		clean := make([]RDQuickInput, 0, len(p.QuickInputs))
 		seen := make(map[string]bool, len(p.QuickInputs))

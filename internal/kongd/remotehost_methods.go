@@ -58,6 +58,15 @@ func (s *Server) registerRemoteHostMethods() {
 	register("remotehost.device.set_permissions", true, s.remoteHostDeviceSetPermissions)
 	register("remotehost.stop_all", true, s.remoteHostStopAll)
 	register("remotehost.audit.list", false, s.remoteHostAuditList)
+	register("remotehost.privacy.status", false, s.remoteHostPrivacyStatus)
+	register("remotehost.privacy.set", true, s.remoteHostPrivacySet)
+	register("remotehost.audio.host_mute", true, s.remoteHostAudioHostMute)
+	register("portfwd.ticket", true, s.portfwdTicket)
+	register("portfwd.list", false, s.portfwdList)
+	register("portfwd.open", true, s.portfwdOpen)
+	register("portfwd.close", true, s.portfwdClose)
+	register("remotehost.doctor", false, s.remoteHostDoctor)
+	register("mesh.wol.wake", true, s.meshWOLWake)
 }
 
 func (s *Server) remoteHostSubjectOf(p kongproto.Principal) remoteHostSubject {

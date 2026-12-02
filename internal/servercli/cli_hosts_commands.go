@@ -636,6 +636,8 @@ func dispatchInternalGroup(args []string) int {
 		})
 		<-ctx.Done()
 		return 0
+	case "privacy-guard":
+		return runPrivacyGuardCommand(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown __internal subcommand %q\n", args[0])
 		return 2

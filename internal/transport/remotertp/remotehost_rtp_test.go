@@ -1079,3 +1079,165 @@ drainResumed:
 		t.Fatal("expected FEC datagrams to resume once FECSuppressed is cleared")
 	}
 }
+
+func TestRemoteHostRTPReceiverNetworkStatsFECRecoveryAndWrap(t *testing.T) {
+	srvConn, cliConn := newPipeDgramPair(nil)
+	defer srvConn.Close()
+	defer cliConn.Close()
+
+	cliHub := newTestDgramHub(cliConn)
+	defer cliHub.Close()
+
+	var now atomic.Int64
+	t0 := time.Unix(1_700_001_000, 0)
+	now.Store(t0.UnixNano())
+
+	const ssrc = uint32(0x42424242)
+	recv, err := NewRemoteHostRTPReceiver(RemoteHostRTPReceiverConfig{
+		SessionID:  "s-netstats-fec",
+		Codec:      kongproto.RemoteHostCodecH264,
+		Hub:        cliHub,
+		SessionTag: 0x99887766,
+		SSRC:       ssrc,
+	})
+	if err != nil {
+		t.Fatalf("NewRemoteHostRTPReceiver: %v", err)
+	}
+	defer recv.Close()
+	recv.nowFn = func() time.Time { return time.Unix(0, now.Load()) }
+
+	// Build 40 packets wrapping cleanly across 65535 -> 0 and drop 2 (5% raw loss),
+	// recovering both dropped packets via GF(256) Cauchy FEC parity packets.
+	baseSeq := uint16(65528)
+	dropped := map[uint16]bool{
+		65535: true,
+		15:    true,
+	}
+	var fecGroup [][]byte
+	var fecBase uint16
+	for i := 0; i < 40; i++ {
+		seq := baseSeq + uint16(i)
+		pkt := rtp.Packet{
+			Header: rtp.Header{
+				Version:        2,
+				PayloadType:    RemoteHostPayloadTypeH264,
+				SequenceNumber: seq,
+				Timestamp:      90000 + uint32(i/4)*3000,
+				SSRC:           ssrc,
+				Marker:         i%4 == 3,
+			},
+			Payload: []byte{0x65, byte(i), 0xaa, 0xbb},
+		}
+		raw, mErr := pkt.Marshal()
+		if mErr != nil {
+			t.Fatalf("marshal rtp: %v", mErr)
+		}
+		if len(fecGroup) == 0 {
+			fecBase = seq
+		}
+		fecGroup = append(fecGroup, raw)
+		if !dropped[seq] {
+			recv.processDatagram(kongproto.IrohDgramKindRTP, raw)
+		}
+		if len(fecGroup) == 4 {
+			if fecPkt := encodeRemoteHostCauchyFECPacket(fecBase, 0, fecGroup); len(fecPkt) > 0 {
+				recv.processDatagram(kongproto.IrohDgramKindFEC, fecPkt)
+			}
+			fecGroup = fecGroup[:0]
+		}
+	}
+
+	stats := recv.NetworkStats()
+	if stats.WindowPackets != 40 {
+		t.Fatalf("WindowPackets = %d, want 40", stats.WindowPackets)
+	}
+	if stats.FECRecoveredPkts != 2 {
+		t.Fatalf("FECRecoveredPkts = %d, want 2", stats.FECRecoveredPkts)
+	}
+	if stats.RawLossPct < 4.9 || stats.RawLossPct > 5.1 {
+		t.Fatalf("RawLossPct = %.2f, want ~5.0", stats.RawLossPct)
+	}
+	if stats.EffectiveLossPct != 0 {
+		t.Fatalf("EffectiveLossPct = %.2f, want 0", stats.EffectiveLossPct)
+	}
+
+	// Advancing past the 2s sliding window expires older slots cleanly.
+	now.Store(t0.Add(2500 * time.Millisecond).UnixNano())
+	expired := recv.NetworkStats()
+	if expired.WindowPackets != 0 {
+		t.Fatalf("expected 2s window pruning to expire old packets, got %+v", expired)
+	}
+}
+
+func TestRemoteHostRTPReceiverNetworkStatsNACKRecovery(t *testing.T) {
+	var rtpSeen atomic.Int32
+	dropOnce := func(raw []byte) bool {
+		if len(raw) > kongproto.IrohDgramHeaderSize && raw[0] == kongproto.IrohDgramMagic && raw[1] == kongproto.IrohDgramKindRTP {
+			if rtpSeen.Add(1) == 2 {
+				return true
+			}
+		}
+		return false
+	}
+
+	srvConn, cliConn := newPipeDgramPair(dropOnce)
+	defer srvConn.Close()
+	defer cliConn.Close()
+
+	srvHub := newTestDgramHub(srvConn)
+	cliHub := newTestDgramHub(cliConn)
+	defer srvHub.Close()
+	defer cliHub.Close()
+
+	sender, err := NewRemoteHostRTPSender(RemoteHostRTPSenderConfig{
+		SessionID:  "s-netstats-nack",
+		Codec:      kongproto.RemoteHostCodecH264,
+		Hub:        srvHub,
+		SessionTag: 0x55667788,
+		SSRC:       0x99aabbcc,
+	})
+	if err != nil {
+		t.Fatalf("NewRemoteHostRTPSender: %v", err)
+	}
+	defer sender.Close()
+
+	recv, err := NewRemoteHostRTPReceiver(RemoteHostRTPReceiverConfig{
+		SessionID:   "s-netstats-nack",
+		Codec:       kongproto.RemoteHostCodecH264,
+		Hub:         cliHub,
+		SessionTag:  sender.sessionTag,
+		SSRC:        sender.ssrc,
+		PayloadType: sender.pt,
+	})
+	if err != nil {
+		t.Fatalf("NewRemoteHostRTPReceiver: %v", err)
+	}
+	defer recv.Close()
+
+	want := makeH264IDRFrame(4500)
+	if err := sender.SendFrame(kongproto.RemoteHostFrame{
+		Data:      want,
+		Codec:     kongproto.RemoteHostCodecH264,
+		Keyframe:  true,
+		PTSMicros: 100_000,
+	}); err != nil {
+		t.Fatalf("SendFrame: %v", err)
+	}
+
+	select {
+	case got := <-recv.Frames():
+		if !bytes.Equal(got.Data, want) {
+			t.Fatalf("recovered frame mismatch: got %d want %d", len(got.Data), len(want))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for NACK-recovered frame")
+	}
+
+	stats := recv.NetworkStats()
+	if stats.NACKRecoveredPkts == 0 || stats.RawLossPct <= 0 {
+		t.Fatalf("expected NACK recovery recorded in NetworkStats, got %+v", stats)
+	}
+	if stats.EffectiveLossPct != 0 {
+		t.Fatalf("EffectiveLossPct = %.2f, want 0 after NACK recovery", stats.EffectiveLossPct)
+	}
+}

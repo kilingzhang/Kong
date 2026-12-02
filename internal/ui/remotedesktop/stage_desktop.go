@@ -61,6 +61,15 @@ func (r *Controller) remoteDesktopDesktopStageMode(c *ui.Context, args rdDesktop
 	controlling := st.phase == remoteDesktopStreaming && st.leaseID != ""
 	r.syncRemoteDesktopNativeInteraction()
 
+	if st.appLib.miniMonitor.active {
+		r.renderRDFloatingPiPStage(c, args, ch, st)
+		return
+	}
+
+	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyW, func() {
+		r.DisconnectSession(st.connMeta.sessionKey, true)
+	})
+
 	// Never hijack Escape while actively controlling the remote Mac.
 	// In embedded split-pane mode, Escape only dismisses open popovers without tearing down the tab.
 	if !controlling {
@@ -397,14 +406,25 @@ func (r *Controller) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette,
 					r.remoteDesktopToggleChroma444()
 				})
 			}
+			renderPopSwitch("rd-info-bg-fullfps", tx.RemoteDesktopKeepBackgroundFullFPS(), r.host.KeepBackgroundFullFPS(), func() {
+				r.host.SetKeepBackgroundFullFPS(!r.host.KeepBackgroundFullFPS())
+				r.applySessionResidencyTier(st)
+				r.host.InvalidateAllWindows()
+			})
 
 			// Collapsible Customize Toolbar section.
 			r.renderDesktopInfoToolbarCustomize(c, ch, tx, st, renderPopSwitch)
 
 			ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
 
-			// Quick recovery actions.
+			// Quick recovery & native PiP actions.
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
+				if runtime.GOOS == "darwin" && st.codec.IsVideo() && st.phase == remoteDesktopStreaming {
+					r.rdPopActionBtn(c, "rd-native-pip-btn", ch, tx.RemoteDesktopSystemPiP(), st.svc == nil, func() {
+						st.menusA.infoMenuOpen = false
+						r.remoteDesktopStartPiP()
+					})
+				}
 				r.rdPopActionBtn(c, "rd-info-keyframe", ch, tx.RemoteDesktopKeyframeRefresh(), st.stream == nil, func() {
 					if st.stream != nil {
 						stream := st.stream

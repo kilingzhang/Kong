@@ -1,16 +1,19 @@
-use crate::mygo::{Codec, Frame};
+use crate::mygo::{Codec, Error, Frame};
 use crate::win_wic::ensure_com;
+use std::ffi::c_void;
 use std::mem::ManuallyDrop;
+use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use windows::core::{BOOL, GUID, HRESULT, Interface, IUnknown_Vtbl};
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX,
+    eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDevice_Vtbl, IMMDeviceEnumerator,
+    MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX,
 };
 use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFSample, IMFTransform, MFCreateMediaType, MFCreateMemoryBuffer,
@@ -304,6 +307,8 @@ fn run_audio_loop(stop: &AtomicBool, tx: &SyncSender<Frame>, start_time: Instant
                         height: CHANNELS as i64,
                         pts_micros: pts,
                         avcc: Vec::new(),
+                        capture_delay_us: 0,
+                        encode_delay_us: 0,
                     };
                     match tx.try_send(frame) {
                         Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
@@ -320,5 +325,135 @@ fn run_audio_loop(stop: &AtomicBool, tx: &SyncSender<Frame>, start_time: Instant
         let _ = client.Stop();
         let _ = aac_mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
         CoUninitialize();
+    }
+}
+
+// {5CDF2C82-841E-4546-9722-0CF74078229A}
+const IID_IAUDIO_ENDPOINT_VOLUME: GUID = GUID::from_u128(0x5cdf2c82_841e_4546_9722_0cf74078229a);
+
+#[repr(C)]
+struct RawAudioEndpointVolumeVtbl {
+    base__: IUnknown_Vtbl,
+    register_control_change_notify: unsafe extern "system" fn(*mut c_void, *mut c_void) -> HRESULT,
+    unregister_control_change_notify:
+        unsafe extern "system" fn(*mut c_void, *mut c_void) -> HRESULT,
+    get_channel_count: unsafe extern "system" fn(*mut c_void, *mut u32) -> HRESULT,
+    set_master_volume_level: unsafe extern "system" fn(*mut c_void, f32, *const GUID) -> HRESULT,
+    set_master_volume_level_scalar:
+        unsafe extern "system" fn(*mut c_void, f32, *const GUID) -> HRESULT,
+    get_master_volume_level: unsafe extern "system" fn(*mut c_void, *mut f32) -> HRESULT,
+    get_master_volume_level_scalar: unsafe extern "system" fn(*mut c_void, *mut f32) -> HRESULT,
+    set_channel_volume_level:
+        unsafe extern "system" fn(*mut c_void, u32, f32, *const GUID) -> HRESULT,
+    set_channel_volume_level_scalar:
+        unsafe extern "system" fn(*mut c_void, u32, f32, *const GUID) -> HRESULT,
+    get_channel_volume_level: unsafe extern "system" fn(*mut c_void, u32, *mut f32) -> HRESULT,
+    get_channel_volume_level_scalar:
+        unsafe extern "system" fn(*mut c_void, u32, *mut f32) -> HRESULT,
+    set_mute: unsafe extern "system" fn(*mut c_void, BOOL, *const GUID) -> HRESULT,
+    get_mute: unsafe extern "system" fn(*mut c_void, *mut BOOL) -> HRESULT,
+}
+
+struct EndpointVolumeGuard(*mut c_void);
+
+impl Drop for EndpointVolumeGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                let vtbl = *(self.0 as *const *const RawAudioEndpointVolumeVtbl);
+                ((*vtbl).base__.Release)(self.0);
+            }
+        }
+    }
+}
+
+impl EndpointVolumeGuard {
+    fn get_mute(&self) -> Result<bool, Error> {
+        let mut muted = BOOL(0);
+        let hr = unsafe {
+            let vtbl = *(self.0 as *const *const RawAudioEndpointVolumeVtbl);
+            ((*vtbl).get_mute)(self.0, &mut muted)
+        };
+        if hr.is_err() {
+            return Err(Error::other(format!(
+                "IAudioEndpointVolume::GetMute: {hr:?}"
+            )));
+        }
+        Ok(muted.as_bool())
+    }
+
+    fn set_mute(&self, muted: bool) -> Result<(), Error> {
+        let hr = unsafe {
+            let vtbl = *(self.0 as *const *const RawAudioEndpointVolumeVtbl);
+            ((*vtbl).set_mute)(self.0, BOOL::from(muted), ptr::null())
+        };
+        if hr.is_err() {
+            return Err(Error::other(format!(
+                "IAudioEndpointVolume::SetMute: {hr:?}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+static SAVED_HOST_MUTE_STATE: Mutex<Option<bool>> = Mutex::new(None);
+
+fn open_default_render_endpoint_volume() -> Result<EndpointVolumeGuard, Error> {
+    ensure_com();
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)
+                .map_err(|e| Error::other(format!("MMDeviceEnumerator: {e}")))?;
+        let device = enumerator
+            .GetDefaultAudioEndpoint(eRender, eConsole)
+            .map_err(|e| Error::other(format!("GetDefaultAudioEndpoint: {e}")))?;
+        let mut raw_ep: *mut c_void = ptr::null_mut();
+        let dev_raw = device.as_raw();
+        let dev_vtbl: &IMMDevice_Vtbl = Interface::vtable(&device);
+        let hr = (dev_vtbl.Activate)(
+            dev_raw,
+            &IID_IAUDIO_ENDPOINT_VOLUME,
+            CLSCTX_INPROC_SERVER,
+            ptr::null(),
+            &mut raw_ep,
+        );
+        if hr.is_err() || raw_ep.is_null() {
+            return Err(Error::other(format!(
+                "IMMDevice::Activate(IAudioEndpointVolume): {hr:?}"
+            )));
+        }
+        Ok(EndpointVolumeGuard(raw_ep))
+    }
+}
+
+pub fn set_host_output_mute(muted: bool) -> Result<(), Error> {
+    let ep = open_default_render_endpoint_volume()?;
+    let mut saved = SAVED_HOST_MUTE_STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if muted {
+        if saved.is_none() {
+            let prev = ep.get_mute()?;
+            *saved = Some(prev);
+        }
+        ep.set_mute(true)?;
+    } else {
+        let restore_val = saved.take().unwrap_or(false);
+        ep.set_mute(restore_val)?;
+    }
+    Ok(())
+}
+
+pub fn is_host_output_muted() -> bool {
+    let saved = SAVED_HOST_MUTE_STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if saved.is_some() {
+        return true;
+    }
+    drop(saved);
+    match open_default_render_endpoint_volume() {
+        Ok(ep) => ep.get_mute().unwrap_or(false),
+        Err(_) => false,
     }
 }

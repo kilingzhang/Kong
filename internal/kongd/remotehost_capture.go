@@ -69,6 +69,7 @@ func (m *RemoteHostManager) StartCapture(ctx context.Context, subj remoteHostSub
 		}
 		return total, owned
 	}
+	reclaimedOld := false
 	total, owned := countSessions()
 	if owned >= remoteHostMaxPerSubject || total >= remoteHostMaxSessions {
 		// Reclaim disconnected reconnecting sessions owned by this subject so
@@ -83,6 +84,7 @@ func (m *RemoteHostManager) StartCapture(ctx context.Context, subj remoteHostSub
 		}
 		if oldest != nil {
 			m.closeSessionLocked(oldest, "replaced")
+			reclaimedOld = true
 			total, owned = countSessions()
 		}
 	}
@@ -134,6 +136,9 @@ func (m *RemoteHostManager) StartCapture(ctx context.Context, subj remoteHostSub
 	}
 	m.mu.Unlock()
 	m.postStateChange()
+	if reclaimedOld {
+		m.reconcilePrivacyOnSessionChange()
+	}
 	return out, nil
 }
 
@@ -150,6 +155,7 @@ func (m *RemoteHostManager) StopCapture(subj remoteHostSubject, sessionID string
 		return kongproto.RemoteHostAPIError(kongproto.ErrCodeInvalidTicket, "This session belongs to another device.")
 	}
 	wasRemote := s.owner.isPairedDevice()
+	hadEmptyLease := m.sessionHasEmptyLeaseLocked(s)
 	m.closeSessionLocked(s, "stopped")
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
 		Event: "capture.stop", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
@@ -157,6 +163,10 @@ func (m *RemoteHostManager) StopCapture(subj remoteHostSubject, sessionID string
 	})
 	m.mu.Unlock()
 	m.postStateChange()
+	if hadEmptyLease {
+		m.ensureBackendInputReleased()
+	}
+	m.reconcilePrivacyOnSessionChange()
 	m.maybeAutoLockOnDisconnect(wasRemote)
 	return nil
 }
@@ -325,6 +335,7 @@ func (m *RemoteHostManager) AttachViewer(s *remoteHostViewer) error {
 	})
 	m.mu.Unlock()
 	m.syncIndicator()
+	m.reconcilePrivacyOnSessionChange()
 	if needKeyframe {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -346,6 +357,7 @@ func (m *RemoteHostManager) DetachViewer(s *remoteHostViewer) {
 	}
 	viewer := sess.viewer
 	sess.viewer = nil
+	hadEmptyLease := m.sessionHasEmptyLeaseLocked(sess)
 	m.releaseLeaseForSessionLocked(sess, "disconnected")
 	m.dropViewerEncoderLocked(sess, viewer)
 	if sess.mode == kongproto.RemoteHostCaptureSnapshot {
@@ -358,6 +370,10 @@ func (m *RemoteHostManager) DetachViewer(s *remoteHostViewer) {
 	wasRemote := sess.owner.isPairedDevice() && sess.mode != kongproto.RemoteHostCaptureSnapshot
 	m.mu.Unlock()
 	m.postStateChange()
+	if hadEmptyLease {
+		m.ensureBackendInputReleased()
+	}
+	m.reconcilePrivacyOnSessionChange()
 	m.maybeAutoLockOnDisconnect(wasRemote)
 }
 
@@ -369,6 +385,8 @@ func (m *RemoteHostManager) dropViewerEncoderLocked(sess *remoteHostSession, vie
 	if viewer != nil {
 		delete(enc.subs, viewer)
 		delete(enc.viewerBitrates, viewer)
+		delete(enc.viewerLimits, viewer)
+		delete(enc.viewerPrefLimits, viewer)
 	}
 	enc.refs--
 	if enc.refs <= 0 {
@@ -378,20 +396,45 @@ func (m *RemoteHostManager) dropViewerEncoderLocked(sess *remoteHostSession, vie
 		delete(m.encoders, sess.encoderKey)
 		return
 	}
-	target := 0
-	for _, vBps := range enc.viewerBitrates {
-		if vBps > 0 && (target == 0 || vBps < target) {
-			target = vBps
-		}
+	targetBps, targetFPS, targetScale := remoteHostAggregateLimitsLocked(enc)
+	if targetBps == 0 && enc.lastBitrate > 0 {
+		targetBps = remotertp.RemoteHostBitrateMaxBps
 	}
-	if target > 0 && target != enc.lastBitrate {
-		enc.lastBitrate = target
-		key := sess.encoderKey
-		if setter, ok := m.env.Backend.(remoteHostBitrateSetter); ok {
+	changedBps := targetBps > 0 && targetBps != enc.lastBitrate
+	changedLimit := (targetFPS > 0 && targetFPS != enc.lastMaxFPS) || (targetScale > 0 && targetScale != enc.lastScale)
+	if !changedBps && !changedLimit {
+		return
+	}
+	if targetBps > 0 {
+		enc.lastBitrate = targetBps
+	}
+	if changedLimit {
+		if targetFPS > 0 {
+			enc.lastMaxFPS = targetFPS
+		}
+		if targetScale > 0 {
+			enc.lastScale = targetScale
+		}
+		enc.lastLimitAt = m.now()
+	}
+	key := sess.encoderKey
+	backend := m.env.Backend
+	if targetFPS > 0 && targetScale > 0 {
+		if setter, ok := backend.(kongproto.RemoteHostStreamLimitsSetter); ok {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer cancel()
-				_ = setter.SetBitrate(ctx, key, target)
+				_ = setter.SetStreamLimits(ctx, key, targetBps, targetFPS, targetScale)
+			}()
+			return
+		}
+	}
+	if targetBps > 0 {
+		if setter, ok := backend.(remoteHostBitrateSetter); ok {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = setter.SetBitrate(ctx, key, targetBps)
 			}()
 		}
 	}
@@ -454,6 +497,7 @@ func (m *RemoteHostManager) Reap() {
 	m.mu.Unlock()
 	if changed {
 		m.postStateChange()
+		m.reconcilePrivacyOnSessionChange()
 	}
 }
 
@@ -659,6 +703,148 @@ func (m *RemoteHostManager) SetBitrate(ctx context.Context, sessionID string, bp
 		return setter.SetBitrate(ctx, key, target)
 	}
 	return nil
+}
+
+// SetStreamLimits applies GCC+budget bitrate, max FPS, and capture scale limits
+// for one session. When multiple viewers share an encoder, each dimension uses
+// the conservative minimum across active viewers, debounced by 8% bitrate and 2s
+// FPS/scale intervals.
+func (m *RemoteHostManager) SetStreamLimits(ctx context.Context, sessionID string, dec remotertp.StreamProtectionDecision) error {
+	bps := dec.VideoBitrateBps
+	if bps < remotertp.RemoteHostRelayBitrateMinBps {
+		bps = remotertp.RemoteHostRelayBitrateMinBps
+	}
+	if bps > remotertp.RemoteHostBitrateMaxBps {
+		bps = remotertp.RemoteHostBitrateMaxBps
+	}
+	scale := dec.TargetScale
+	if scale <= 0 || scale > 1.0 {
+		scale = 1.0
+	} else if scale < 0.25 {
+		scale = 0.25
+	}
+
+	m.mu.Lock()
+	sess := m.sessions[sessionID]
+	if sess == nil || sess.viewer == nil {
+		m.mu.Unlock()
+		return nil
+	}
+	enc := m.encoders[sess.encoderKey]
+	if enc == nil {
+		m.mu.Unlock()
+		return nil
+	}
+	maxFPS := dec.TargetMaxFPS
+	if maxFPS <= 0 {
+		maxFPS = enc.opts.FPS
+		if maxFPS <= 0 {
+			maxFPS = 60
+		}
+	}
+	if maxFPS >= 60 && enc.opts.FPS > 60 && dec.CongestionState != "congested" {
+		maxFPS = enc.opts.FPS
+	} else if enc.opts.FPS > 0 && maxFPS > enc.opts.FPS {
+		maxFPS = enc.opts.FPS
+	}
+	if maxFPS < 5 {
+		maxFPS = 5
+	}
+
+	if enc.viewerBitrates == nil {
+		enc.viewerBitrates = make(map[*remoteHostViewer]int)
+	}
+	if enc.viewerLimits == nil {
+		enc.viewerLimits = make(map[*remoteHostViewer]remoteHostStreamLimit)
+	}
+	now := m.now()
+	committed := remoteHostStreamLimit{bps: bps, maxFPS: maxFPS, scale: scale}
+	if prev, hadPrev := enc.viewerLimits[sess.viewer]; hadPrev {
+		if !remoteHostBitrateDelta8Pct(prev.bps, bps) && !remoteHostBitrateDelta8Pct(enc.lastBitrate, bps) {
+			committed.bps = prev.bps
+		}
+		if !enc.lastLimitAt.IsZero() && now.Sub(enc.lastLimitAt) < 2*time.Second {
+			committed.maxFPS = prev.maxFPS
+			committed.scale = prev.scale
+		}
+	}
+	enc.viewerBitrates[sess.viewer] = committed.bps
+	enc.viewerLimits[sess.viewer] = committed
+	targetBps, targetFPS, targetScale := remoteHostAggregateLimitsLocked(enc)
+
+	bpsChanged := enc.lastBitrate == 0 || (targetBps > 0 && remoteHostBitrateDelta8Pct(enc.lastBitrate, targetBps))
+	scaleDiff := targetScale - enc.lastScale
+	if scaleDiff < 0 {
+		scaleDiff = -scaleDiff
+	}
+	fpsScaleChanged := enc.lastLimitAt.IsZero() ||
+		((targetFPS != enc.lastMaxFPS || scaleDiff >= 0.01) && now.Sub(enc.lastLimitAt) >= 2*time.Second)
+
+	if !bpsChanged && !fpsScaleChanged {
+		m.mu.Unlock()
+		return nil
+	}
+	if bpsChanged && targetBps > 0 {
+		enc.lastBitrate = targetBps
+	}
+	if fpsScaleChanged {
+		enc.lastMaxFPS = targetFPS
+		enc.lastScale = targetScale
+		enc.lastLimitAt = now
+	}
+	applyBps := enc.lastBitrate
+	if applyBps == 0 {
+		applyBps = targetBps
+	}
+	applyFPS := enc.lastMaxFPS
+	if applyFPS == 0 {
+		applyFPS = targetFPS
+	}
+	applyScale := enc.lastScale
+	if applyScale == 0 {
+		applyScale = targetScale
+	}
+	key := sess.encoderKey
+	backend := m.env.Backend
+	m.mu.Unlock()
+
+	if setter, ok := backend.(kongproto.RemoteHostStreamLimitsSetter); ok {
+		return setter.SetStreamLimits(ctx, key, applyBps, applyFPS, applyScale)
+	}
+	if setter, ok := backend.(remoteHostBitrateSetter); ok && bpsChanged {
+		return setter.SetBitrate(ctx, key, applyBps)
+	}
+	return nil
+}
+
+func remoteHostBitrateDelta8Pct(base, next int) bool {
+	if base <= 0 {
+		return next > 0
+	}
+	diff := next - base
+	if diff < 0 {
+		diff = -diff
+	}
+	return diff*100 >= base*8
+}
+
+func (m *RemoteHostManager) sessionHasEmptyLeaseLocked(sess *remoteHostSession) bool {
+	if sess == nil || sess.leaseID == "" {
+		return false
+	}
+	lease := m.leases[sess.leaseID]
+	return lease == nil || (len(lease.pressedKeys) == 0 && len(lease.pressedButtons) == 0)
+}
+
+func (m *RemoteHostManager) ensureBackendInputReleased() {
+	m.inputMu.Lock()
+	defer m.inputMu.Unlock()
+	m.mu.Lock()
+	backend := m.env.Backend
+	m.mu.Unlock()
+	if releaser, ok := backend.(interface{ ReleaseInput() error }); ok {
+		_ = releaser.ReleaseInput()
+	}
 }
 
 // GetClipboard reads the host pasteboard text for an authenticated viewer

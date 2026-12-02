@@ -1,14 +1,19 @@
 package remotedesktop
 
 import (
+	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"weak"
 )
 
 type rdDesktopStageArgs struct {
@@ -43,6 +48,16 @@ func (r *Controller) renderRDDesktopInfoAndTarget(
 	hostTitle := st.label
 	if hostTitle == "" {
 		hostTitle = tx.RemoteDesktopTitle()
+	}
+	if st.appLib.miniMonitor.active {
+		ui.Row(c.Key("rd-mini-host-pill")).Height(24).Padding(0, 8).Radius(12).AlignItems(ui.Center).
+			Background(ch.pillBg).Border(0.5, ch.pillBorder).Shrink(1).MinWidth(0).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(dotColor).Shrink(0)
+				ui.Text(c, hostTitle).FontSize(12).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().MaxWidth(130).Ellipsis("…")
+			})
+		})
+		return
 	}
 	infoAnchor = ui.ButtonBase(c.Key("rd-info-btn")).
 		Height(26).Padding(0, 9).Radius(13).Center().Shrink(1).MinWidth(0).
@@ -122,6 +137,26 @@ func (r *Controller) renderRDDesktopInfoAndTarget(
 	return infoAnchor, hasInfo, targetAnchor, hasTarget
 }
 
+func (r *Controller) renderRDMiniMonitorActions(c *ui.Context, ch rdChromePalette, tx locales.Messages) {
+	ui.Box(c.Key("rd-mini-monitor-badge")).Height(24).Padding(0, 8).Radius(12).Center().Shrink(0).
+		Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
+		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			kit.RDEyeIcon.StandardView(c, ch.info)
+			ui.Text(c, tx.RemoteDesktopMiniMonitorBadge()).FontSize(11).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+			ui.Text(c, fmt.Sprintf("· %dfps", rdMiniMonitorFPS)).FontSize(10.5).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine()
+		})
+	})
+	exitBtn := ui.ButtonBase(c.Key("rd-mini-monitor-btn")).
+		Height(24).Padding(0, 9).Radius(12).Center().Shrink(0).
+		Background(ch.accent).Label(tx.RemoteDesktopMiniMonitorExit()).Tooltip(tx.RemoteDesktopMiniMonitorExit()).AccessSelected(true)
+	exitBtn.Children(func() {
+		ui.Text(c, tx.RemoteDesktopMiniMonitorExit()).FontSize(11).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+	})
+	exitBtn.OnClick(func() {
+		r.remoteDesktopToggleMiniMonitor()
+	})
+}
+
 func (r *Controller) renderRDDesktopStreamActions(
 	c *ui.Context,
 	ch rdChromePalette,
@@ -129,6 +164,10 @@ func (r *Controller) renderRDDesktopStreamActions(
 	tx locales.Messages,
 	controlling bool,
 ) (clipAnchor ui.Element, hasClip bool, cmdAnchor ui.Element, hasCmd bool) {
+	if st.appLib.miniMonitor.active {
+		r.renderRDMiniMonitorActions(c, ch, tx)
+		return
+	}
 	if st.target.Kind == "window" {
 		ui.Box(c).Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
 			Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
@@ -239,6 +278,10 @@ func (r *Controller) renderRDDesktopStreamActions(
 		}})
 	}
 
+	if !r.host.IsToolbarItemHidden("privacy") && st.target.Kind == "display" {
+		r.renderRDDesktopPrivacyControl(c, ch, st, tx)
+	}
+
 	if !r.host.IsToolbarItemHidden("clipboard") {
 		clipAnchor = r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-clip-btn", ch: ch, icon: kit.RDClipboardIcon, tip: tx.RemoteDesktopClipboard(), active: st.menusA.clipMenuOpen, onClick: func() {
 			next := !st.menusA.clipMenuOpen
@@ -259,12 +302,22 @@ func (r *Controller) renderRDDesktopStreamActions(
 		hasCmd = true
 	}
 
+	if !r.host.IsToolbarItemHidden("mini_monitor") {
+		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-mini-monitor-btn", ch: ch, icon: kit.RDPiPIcon, tip: tx.RemoteDesktopMiniMonitor(), active: st.appLib.miniMonitor.active, onClick: func() {
+			r.remoteDesktopToggleMiniMonitor()
+		}})
+	}
+
 	if !r.host.IsToolbarItemHidden("debug") {
 		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-debug-hud-btn", ch: ch, icon: kit.RDGaugeIcon, tip: tx.RemoteDesktopDebugPanel(), active: st.unlockUI.showDebugHUD, onClick: func() {
 			st.unlockUI.showDebugHUD = !st.unlockUI.showDebugHUD
-			if st.unlockUI.showDebugHUD && st.stream != nil {
-				s := st.stream
-				go func() { _ = s.Ping(time.Now().UnixMicro()) }()
+			st.syncTelemetryFlags()
+			if st.stream != nil {
+				st.stream.SetTelemetryEnabled(st.unlockUI.showDebugHUD)
+				if st.unlockUI.showDebugHUD {
+					s := st.stream
+					go func() { _ = s.Ping(time.Now().UnixMicro()) }()
+				}
 			}
 			r.host.InvalidateAllWindows()
 		}})
@@ -274,6 +327,10 @@ func (r *Controller) renderRDDesktopStreamActions(
 
 func (r *Controller) renderRDDesktopWindowButtons(c *ui.Context, args rdDesktopStageArgs, ch rdChromePalette) {
 	tx := args.tx
+	st := r.remoteDesktopState()
+	if st.appLib.miniMonitor.active && args.nativeWindow {
+		return
+	}
 	if args.nativeWindow {
 		if r.host.WorkspaceAnchorBlockID() != "" {
 			r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-dock-sidebar-btn", ch: ch, icon: kit.WSChangesPanelIcon, tip: tx.RemoteDesktopDockInSidebar(), onClick: func() {
@@ -289,13 +346,286 @@ func (r *Controller) renderRDDesktopWindowButtons(c *ui.Context, args rdDesktopS
 		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-fullscreen-btn", ch: ch, icon: fsIcon, tip: fsTip, onClick: func() {
 			r.host.ToggleDedicatedFullScreen()
 		}})
+		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-disconnect-btn", ch: ch, icon: kit.CloseIcon, tip: tx.RemoteDesktopDisconnect(), dangerHover: true, onClick: func() {
+			r.DisconnectSession(st.connMeta.sessionKey, true)
+		}})
 		return
 	}
 	if args.embedded {
 		if args.popOut != nil {
 			r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-popout-btn", ch: ch, icon: kit.ExternalOpenIcon, tip: tx.RemoteDesktopPopOutWindow(), onClick: args.popOut})
 		}
+		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-disconnect-btn", ch: ch, icon: kit.CloseIcon, tip: tx.RemoteDesktopDisconnect(), dangerHover: true, onClick: func() {
+			r.DisconnectSession(st.connMeta.sessionKey, true)
+		}})
 		return
 	}
 	r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "remote-desktop-close", ch: ch, icon: kit.CloseIcon, tip: tx.RemoteDesktopClose(), dangerHover: true, onClick: args.closePanel})
+}
+
+type rdPrivacyUIState struct {
+	mu               sync.Mutex
+	menuOpen         bool
+	loading          bool
+	mode             kongproto.RemoteHostPrivacyMode
+	hostMuted        bool
+	supportedModes   []kongproto.RemoteHostPrivacyMode
+	fetchedForClient *kongrpc.Client
+	fetchedSessionID string
+}
+
+var (
+	rdPrivacyStateMu sync.Mutex
+	//archlint:allow ARCH-GLOBAL-MAP per-controller privacy UI state bound to Controller lifetime with weak.Pointer cleanup
+	rdPrivacyStateByCtrl = make(map[weak.Pointer[Controller]]*rdPrivacyUIState)
+)
+
+func (r *Controller) privacyUIState() *rdPrivacyUIState {
+	wp := weak.Make(r)
+	rdPrivacyStateMu.Lock()
+	ps := rdPrivacyStateByCtrl[wp]
+	if ps == nil {
+		ps = &rdPrivacyUIState{
+			mode: kongproto.RemoteHostPrivacyOff,
+			supportedModes: []kongproto.RemoteHostPrivacyMode{
+				kongproto.RemoteHostPrivacyOff,
+				kongproto.RemoteHostPrivacyCurtain,
+				kongproto.RemoteHostPrivacyScreenOff,
+			},
+		}
+		rdPrivacyStateByCtrl[wp] = ps
+		runtime.AddCleanup(r, evictRDPrivacyUIState, wp)
+	}
+	rdPrivacyStateMu.Unlock()
+	return ps
+}
+
+func evictRDPrivacyUIState(wp weak.Pointer[Controller]) {
+	rdPrivacyStateMu.Lock()
+	delete(rdPrivacyStateByCtrl, wp)
+	rdPrivacyStateMu.Unlock()
+}
+
+func (r *Controller) renderRDDesktopPrivacyControl(
+	c *ui.Context,
+	ch rdChromePalette,
+	st *remoteDesktopState,
+	tx locales.Messages,
+) {
+	ps := r.privacyUIState()
+	if st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen {
+		ps.menuOpen = false
+	}
+
+	ps.mu.Lock()
+	needFetch := st.phase == remoteDesktopStreaming && st.client != nil &&
+		(ps.fetchedForClient != st.client || ps.fetchedSessionID != st.sessionID)
+	if needFetch {
+		ps.fetchedForClient = st.client
+		ps.fetchedSessionID = st.sessionID
+	}
+	active := (ps.mode != "" && ps.mode != kongproto.RemoteHostPrivacyOff) || ps.hostMuted
+	ps.mu.Unlock()
+
+	if needFetch {
+		r.remoteDesktopRefreshPrivacyStatus()
+	}
+
+	title := tx.RemoteDesktopPrivacyTitle()
+	anchor := r.rdChromeIconBtn(c, rdChromeIconBtnOpts{
+		key:    "rd-privacy-btn",
+		ch:     ch,
+		icon:   kit.RDEyeIcon,
+		tip:    title,
+		active: active || ps.menuOpen,
+		onClick: func() {
+			next := !ps.menuOpen
+			st.closeMenus()
+			ps.menuOpen = next
+			if next {
+				r.remoteDesktopRefreshPrivacyStatus()
+			}
+			r.host.InvalidateAllWindows()
+		},
+	})
+	r.renderDesktopPrivacyPopover(c, ch, tx, ps, anchor)
+}
+
+func (r *Controller) renderDesktopPrivacyPopover(
+	c *ui.Context,
+	ch rdChromePalette,
+	tx locales.Messages,
+	ps *rdPrivacyUIState,
+	anchor ui.Element,
+) {
+	ps.mu.Lock()
+	curMode := ps.mode
+	hostMuted := ps.hostMuted
+	loading := ps.loading
+	supported := append([]kongproto.RemoteHostPrivacyMode(nil), ps.supportedModes...)
+	ps.mu.Unlock()
+
+	title := tx.RemoteDesktopPrivacyTitle()
+	st := r.remoteDesktopState()
+	canMutate := st.client != nil && !loading
+
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
+		Key:       "rd-privacy-sheet",
+		Open:      &ps.menuOpen,
+		Title:     title,
+		SheetBg:   ch.popBg,
+		BorderCol: ch.popBorder,
+	}, func(_ ui.Element, _ bool) {
+		ui.Column(c).Width(220).Padding(8, 10).Gap(6).Children(func() {
+			ui.Text(c, title).FontSize(11).FontWeight(600).TextColor(ch.fgMuted)
+			modes := supported
+			if len(modes) == 0 {
+				modes = []kongproto.RemoteHostPrivacyMode{
+					kongproto.RemoteHostPrivacyOff,
+					kongproto.RemoteHostPrivacyCurtain,
+					kongproto.RemoteHostPrivacyScreenOff,
+				}
+			}
+			for _, m := range modes {
+				mode := m
+				lbl := rdPrivacyModeLabel(tx, mode)
+				selected := curMode == mode || (curMode == "" && mode == kongproto.RemoteHostPrivacyOff)
+				btn := ui.ButtonBase(c.Key("rd-privacy-mode-"+string(mode))).
+					FillWidth().Height(28).Padding(0, 8).Radius(6).
+					AlignItems(ui.Center).AccessSelected(selected).Disabled(!canMutate)
+				if selected {
+					btn.Background(ch.accent)
+				} else if btn.Hovered() {
+					btn.Background(ch.pillHover)
+				} else {
+					btn.Background(ch.pillBg)
+				}
+				fg := ch.fgPrimary
+				if selected {
+					fg = ui.Hex("#FFFFFF")
+				}
+				btn.Children(func() {
+					ui.Text(c, lbl).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+				})
+				btn.OnClick(func() {
+					ps.menuOpen = false
+					r.remoteDesktopSetPrivacyMode(mode)
+				})
+			}
+
+			muteLbl := tx.RemoteDesktopHostAudioMute()
+			if hostMuted {
+				muteLbl = tx.RemoteDesktopHostAudioUnmute()
+			}
+			muteBtn := ui.ButtonBase(c.Key("rd-privacy-host-mute")).
+				FillWidth().Height(28).Padding(0, 8).Radius(6).
+				AlignItems(ui.Center).AccessSelected(hostMuted).Disabled(!canMutate)
+			if hostMuted {
+				muteBtn.Background(ch.accent)
+			} else if muteBtn.Hovered() {
+				muteBtn.Background(ch.pillHover)
+			} else {
+				muteBtn.Background(ch.pillBg)
+			}
+			muteFg := ch.fgPrimary
+			if hostMuted {
+				muteFg = ui.Hex("#FFFFFF")
+			}
+			muteBtn.Children(func() {
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					icon := kit.RDAudioOnIcon
+					if hostMuted {
+						icon = kit.RDAudioOffIcon
+					}
+					icon.StandardView(c, muteFg)
+					ui.Text(c, muteLbl).FontSize(11.5).FontWeight(500).TextColor(muteFg).SingleLine().Ellipsis("…")
+				})
+			})
+			muteBtn.OnClick(func() {
+				r.remoteDesktopSetHostAudioMute(!hostMuted)
+			})
+		})
+	})
+}
+
+func rdPrivacyModeLabel(tx locales.Messages, mode kongproto.RemoteHostPrivacyMode) string {
+	switch mode {
+	case kongproto.RemoteHostPrivacyCurtain:
+		return tx.RemoteDesktopPrivacyCurtain()
+	case kongproto.RemoteHostPrivacyScreenOff:
+		return tx.RemoteDesktopPrivacyScreenOff()
+	default:
+		return tx.RemoteDesktopPrivacyOff()
+	}
+}
+
+func (r *Controller) remoteDesktopRefreshPrivacyStatus() {
+	st := r.remoteDesktopState()
+	client := st.client
+	if client == nil {
+		return
+	}
+	ps := r.privacyUIState()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		var res kongproto.RemoteHostPrivacyState
+		if _, err := client.Call(ctx, "remotehost.privacy.status", map[string]any{}, &res); err != nil {
+			return
+		}
+		r.applyPrivacyUIResult(ps, res)
+	}()
+}
+
+func (r *Controller) remoteDesktopSetPrivacyMode(mode kongproto.RemoteHostPrivacyMode) {
+	r.callPrivacyRPC("remotehost.privacy.set", map[string]any{"mode": mode})
+}
+
+func (r *Controller) remoteDesktopSetHostAudioMute(muted bool) {
+	r.callPrivacyRPC("remotehost.audio.host_mute", map[string]any{"muted": muted})
+}
+
+func (r *Controller) callPrivacyRPC(method string, payload map[string]any) {
+	st := r.remoteDesktopState()
+	client := st.client
+	if client == nil {
+		return
+	}
+	ps := r.privacyUIState()
+	ps.mu.Lock()
+	ps.loading = true
+	ps.mu.Unlock()
+	r.host.InvalidateAllWindows()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var res kongproto.RemoteHostPrivacyState
+		_, err := client.Call(ctx, method, payload, &res)
+		ps.mu.Lock()
+		ps.loading = false
+		ps.mu.Unlock()
+		if err != nil {
+			r.host.InvalidateAllWindows()
+			return
+		}
+		r.applyPrivacyUIResult(ps, res)
+	}()
+}
+
+func (r *Controller) applyPrivacyUIResult(ps *rdPrivacyUIState, res kongproto.RemoteHostPrivacyState) {
+	mode := res.Mode
+	if mode == "" {
+		mode = kongproto.RemoteHostPrivacyOff
+	}
+	ps.mu.Lock()
+	changed := ps.mode != mode || ps.hostMuted != res.HostMuted || len(res.SupportedModes) != len(ps.supportedModes)
+	ps.mode = mode
+	ps.hostMuted = res.HostMuted
+	if len(res.SupportedModes) > 0 {
+		ps.supportedModes = append([]kongproto.RemoteHostPrivacyMode(nil), res.SupportedModes...)
+	}
+	ps.mu.Unlock()
+	if changed {
+		r.host.InvalidateAllWindows()
+	}
 }

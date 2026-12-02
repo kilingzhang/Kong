@@ -100,7 +100,7 @@ func (ctl *Controller) TrayMenu() *mygo.Menu {
 	if ctl.Screensaver.Open {
 		screensaverLabel = m.TrayExitScreensaver()
 	}
-	return mygo.NewMenu([]*mygo.MenuItem{
+	items := []*mygo.MenuItem{
 		{ID: "tray-server-status", Label: m.ServerTitle(), Subtitle: subtitle, Icon: icon, Submenu: submenu},
 		mygo.Separator(),
 		{ID: "tray-version", Label: "Kong " + ctl.AppVersion(), Subtitle: "Kong Server " + version, ToolTip: m.ServerCopyVersions(), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(versionInfo) }},
@@ -108,16 +108,20 @@ func (ctl *Controller) TrayMenu() *mygo.Menu {
 		{ID: "tray-open", Label: m.TrayOpenKong(), Click: func(*mygo.MenuItem, *mygo.Window) { ctl.host.OpenMainWindow() }},
 		{ID: "tray-screensaver", Label: screensaverLabel, Checked: ctl.Screensaver.Open, Accelerator: ctl.host.ShortcutMenuAccelerator("client.screensaver"), Click: func(*mygo.MenuItem, *mygo.Window) { ctl.ToggleScreensaver() }},
 		{ID: "tray-usage", Label: m.MenuUsage(), Accelerator: ctl.host.ShortcutMenuAccelerator("client.usage.open"), Click: func(*mygo.MenuItem, *mygo.Window) { ctl.host.OpenUsageFromTray() }},
+	}
+	items = ctl.appendTrayRemoteDesktopMenuItems(items, m)
+	items = append(items,
 		mygo.Separator(),
-		{ID: "tray-check-updates", Label: updateLabel, Accelerator: ctl.host.ShortcutMenuAccelerator("client.update.check"), Click: func(*mygo.MenuItem, *mygo.Window) { ctl.TriggerTrayUpdateAction() }},
-		{ID: "tray-send-feedback", Label: m.MenuSendFeedback(), Click: func(*mygo.MenuItem, *mygo.Window) {
+		&mygo.MenuItem{ID: "tray-check-updates", Label: updateLabel, Accelerator: ctl.host.ShortcutMenuAccelerator("client.update.check"), Click: func(*mygo.MenuItem, *mygo.Window) { ctl.TriggerTrayUpdateAction() }},
+		&mygo.MenuItem{ID: "tray-send-feedback", Label: m.MenuSendFeedback(), Click: func(*mygo.MenuItem, *mygo.Window) {
 			ctl.host.OpenMainWindow()
 			ctl.OpenFeedbackDialogWithTrigger(ctl.Feedback.Capture.PendingCrash != nil, false, "tray")
 		}},
-		{ID: "tray-settings", Label: m.SettingsEllipsis(), Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) { ctl.host.OpenSettingsFromTray() }},
+		&mygo.MenuItem{ID: "tray-settings", Label: m.SettingsEllipsis(), Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) { ctl.host.OpenSettingsFromTray() }},
 		mygo.Separator(),
-		{ID: "tray-quit", Label: m.TrayQuitKong(), Accelerator: "CmdOrCtrl+Q", Click: func(*mygo.MenuItem, *mygo.Window) { ctl.host.QuitFromTray() }},
-	})
+		&mygo.MenuItem{ID: "tray-quit", Label: m.TrayQuitKong(), Accelerator: "CmdOrCtrl+Q", Click: func(*mygo.MenuItem, *mygo.Window) { ctl.host.QuitFromTray() }},
+	)
+	return mygo.NewMenu(items)
 }
 
 func (ctl *Controller) SyncTrayMenu() {

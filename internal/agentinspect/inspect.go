@@ -45,6 +45,8 @@ func Run(ctx context.Context, args []string) error {
 		return runStore(rest)
 	case "logs":
 		return runLogs(ctx, rest)
+	case "remotehost":
+		return runRemoteHost(ctx, rest)
 	case "help", "-h", "--help":
 		printUsage(os.Stdout)
 		return nil
@@ -63,6 +65,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  kong inspect config [--state-dir DIR] [--key KEY|--category NAME|--search QUERY]")
 	fmt.Fprintln(w, "  kong inspect store [--state-dir DIR] [--kind sessions|projects|schema] [--project ID] [--status S] [--limit N]")
 	fmt.Fprintln(w, "  kong inspect logs [--state-dir DIR] [--source client|server|build|all] [--list|--tail N|--id ID]")
+	fmt.Fprintln(w, "  kong inspect remotehost [--state-dir DIR] [--json]")
 }
 
 func resolveStateDir(explicit string) (daemonctl.Config, error) {

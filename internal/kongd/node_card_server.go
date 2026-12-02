@@ -5,8 +5,10 @@ package kongd
 import (
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
+	"net"
 	"os"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -148,6 +150,7 @@ func (s *Server) currentNodeCardLocked() kongproto.NodeCard {
 			P2P:   p2pInfo,
 			Relay: relayInfo,
 		},
+		WOLTargets: collectLocalWOLTargets(),
 		Presence: kongproto.NodePresence{
 			State:          pState,
 			Epoch:          instanceID,
@@ -176,4 +179,103 @@ func (s *Server) broadcastNodeCardIfChangedLocked() {
 		return
 	}
 	s.broadcastAllLocked("node_card_changed", card)
+}
+
+type wolInterfaceInfo struct {
+	Name         string
+	Flags        net.Flags
+	HardwareAddr net.HardwareAddr
+	Addrs        []net.Addr
+}
+
+func collectLocalWOLTargets() []kongproto.WOLTarget {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	samples := make([]wolInterfaceInfo, 0, len(ifaces))
+	for _, ifc := range ifaces {
+		addrs, addrErr := ifc.Addrs()
+		if addrErr != nil {
+			continue
+		}
+		samples = append(samples, wolInterfaceInfo{
+			Name:         ifc.Name,
+			Flags:        ifc.Flags,
+			HardwareAddr: ifc.HardwareAddr,
+			Addrs:        addrs,
+		})
+	}
+	return wolTargetsFromInterfaces(samples)
+}
+
+func wolTargetsFromInterfaces(ifaces []wolInterfaceInfo) []kongproto.WOLTarget {
+	var out []kongproto.WOLTarget
+	seen := make(map[string]struct{})
+	appendTarget := func(mac, bcast, ifcName string) {
+		key := mac + "|" + bcast + "|" + ifcName
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, kongproto.WOLTarget{
+			MAC:       mac,
+			Broadcast: bcast,
+			Interface: ifcName,
+		})
+	}
+
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 || ifc.Flags&net.FlagPointToPoint != 0 {
+			continue
+		}
+		name := strings.TrimSpace(ifc.Name)
+		if kongproto.IsVirtualOrNonLANInterface(name) {
+			continue
+		}
+		mac, err := parseWOLMAC(ifc.HardwareAddr.String())
+		if err != nil {
+			continue
+		}
+		macStr := mac.String()
+		for _, raw := range ifc.Addrs {
+			ipnet, ok := raw.(*net.IPNet)
+			if !ok || ipnet == nil {
+				continue
+			}
+			ip4 := ipnet.IP.To4()
+			mask := net.IP(ipnet.Mask).To4()
+			if ip4 == nil || len(mask) != 4 {
+				continue
+			}
+			if ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || ip4.IsMulticast() || ip4.IsUnspecified() ||
+				isTailscaleIP(ip4) || meshconn.IsVirtualBridgeIPv4(ip4) {
+				continue
+			}
+			ones, bits := ipnet.Mask.Size()
+			if bits != 32 || ones <= 0 || ones >= 31 {
+				continue
+			}
+			bcast := make(net.IP, 4)
+			for i := 0; i < 4; i++ {
+				bcast[i] = ip4[i] | ^mask[i]
+			}
+			appendTarget(macStr, bcast.String(), name)
+			appendTarget(macStr, net.IPv4bcast.String(), name)
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Interface != out[j].Interface {
+			return out[i].Interface < out[j].Interface
+		}
+		if out[i].MAC != out[j].MAC {
+			return out[i].MAC < out[j].MAC
+		}
+		return out[i].Broadcast < out[j].Broadcast
+	})
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

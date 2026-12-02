@@ -16,21 +16,48 @@ import (
 
 func (r *Controller) startRemoteDesktopHostSession(rec kongproto.HostRecord, inSettings bool, embeddedRPBlockID, embeddedSurfID string, openWindow bool) {
 	rec = r.enrichRemoteDesktopHostRecord(rec)
-	st := r.remoteDesktopState()
+	st, key, alreadyOpen := r.activatePoolKey(rec)
+	if alreadyOpen && (st.phase == remoteDesktopConnecting || st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) {
+		if embeddedRPBlockID == "" && st.connMeta.embeddedRPBlockID != "" && st.connMeta.embeddedSurfaceID != "" {
+			r.host.DetachEmbeddedTab(st.connMeta.embeddedRPBlockID, st.connMeta.embeddedSurfaceID)
+		}
+		st.connMeta.openInSettings = inSettings
+		st.connMeta.embeddedRPBlockID = embeddedRPBlockID
+		st.connMeta.embeddedSurfaceID = embeddedSurfID
+		st.pickerOpen = false
+		st.connMeta.pickerTargetBlockID = ""
+		st.residency.parkedInBackground = false
+		if openWindow {
+			_ = r.host.OpenDedicatedWindow(r.WindowTitle())
+			if dw := r.host.DedicatedWindow(); dw != nil && !dw.IsDestroyed() {
+				dw.Show()
+				dw.Focus()
+			}
+		}
+		r.bindRemoteDesktopLifecycle()
+		r.applySessionResidencyTier(st)
+		r.syncRemoteDesktopNativeInteraction()
+		r.NotifyNetworkOrHostReady(st.hostID)
+		r.host.InvalidateAllWindows()
+		return
+	}
 	if embeddedRPBlockID == "" && st.connMeta.embeddedRPBlockID != "" && st.connMeta.embeddedSurfaceID != "" {
 		r.host.DetachEmbeddedTab(st.connMeta.embeddedRPBlockID, st.connMeta.embeddedSurfaceID)
 	}
-	// Preserve the target embedded tab during reset so closeRemoteDesktopKeepWindow doesn't remove it.
 	st.connMeta.embeddedRPBlockID = ""
 	st.connMeta.embeddedSurfaceID = ""
-	r.closeRemoteDesktopKeepWindow(false)
+	r.disconnectSessionWith(st, false, false)
+	st, key, _ = r.activatePoolKey(rec)
+	gen := r.allocateGen()
+	st.gen = gen
+	st.connMeta.sessionKey = key
 	st.open = true
 	st.connMeta.openInSettings = inSettings
 	st.pickerOpen = false
 	st.connMeta.pickerTargetBlockID = ""
 	st.connMeta.embeddedRPBlockID = embeddedRPBlockID
 	st.connMeta.embeddedSurfaceID = embeddedSurfID
-	st.gen++
+	st.residency = rdResidencyState{}
 	st.hostID = rec.HostID
 	if st.hostID == "" {
 		st.hostID = rec.ID
@@ -55,7 +82,10 @@ func (r *Controller) startRemoteDesktopHostSession(rec kongproto.HostRecord, inS
 	st.cursorClip.cursorNX, st.cursorClip.cursorNY = 0.5, 0.5
 	st.zoom, st.softKB.panX, st.softKB.panY = 1, 0, 0
 	st.viewportHUD.scaleActual = false
-	gen := st.gen
+	st.viewportHUD.hudMode = ""
+	st.viewportHUD.resetTelemetry()
+	st.appLib.miniMonitor = rdMiniMonitorState{}
+	st.cursorClip.touch.reset()
 	if openWindow {
 		// On desktop, open a dedicated native resizable & full-screenable OS window
 		// just like Apple Screen Sharing / Parsec / Jump Desktop.
@@ -68,7 +98,7 @@ func (r *Controller) startRemoteDesktopHostSession(rec kongproto.HostRecord, inS
 
 func (r *Controller) bindRemoteDesktopLifecycle() {
 	st := r.remoteDesktopState()
-	r.unbindRemoteDesktopLifecycle()
+	r.unbindSessionLifecycle(st)
 	w := r.remoteDesktopWindow()
 	if w == nil {
 		return
@@ -83,24 +113,51 @@ func (r *Controller) bindRemoteDesktopLifecycle() {
 			cur.cursorClip.pointerLock.release()
 			cur.viewportHUD.pointerLocked = false
 			cur.viewportHUD.pointerLockHintUntil = time.Time{}
-			// Keep desktop streams live across focus shifts (dedicated window,
-			// embedded split pane, and settings dialog); only pause on hide or
-			// mobile background so resizing/blurring never drops the stream.
+			// Keep mobile/desktop streams resident across focus shifts; when mobile
+			// goes to background, downgrade tier (or keep PiP tier if armed/active)
+			// instead of tearing down capture.
 			if !r.host.IsDesktopPlatform() {
-				r.pauseRemoteDesktop(true)
+				if !cur.appShot.pipActive && !cur.avDisplay.pipArmed {
+					cur.residency.parkedInBackground = true
+				}
+				r.applySessionResidencyTier(cur)
 			}
 		}),
 		w.OnHide(func() {
+			cur := r.remoteDesktopState()
 			r.releaseRemoteDesktopPointerLock()
-			r.pauseRemoteDesktop(true)
+			if !cur.appShot.pipActive && !cur.appLib.miniMonitor.active {
+				cur.residency.parkedInBackground = true
+			}
+			r.applySessionResidencyTier(cur)
 		}),
-		w.OnFocus(func() { r.resumeRemoteDesktop() }),
-		w.OnShow(func() { r.resumeRemoteDesktop() }),
+		w.OnFocus(func() {
+			cur := r.remoteDesktopState()
+			cur.residency.parkedInBackground = false
+			cur.residency.occluded = false
+			r.resumeRemoteDesktop()
+			r.applySessionResidencyTier(cur)
+			r.NotifyNetworkOrHostReady(cur.hostID)
+		}),
+		w.OnShow(func() {
+			cur := r.remoteDesktopState()
+			cur.residency.parkedInBackground = false
+			cur.residency.occluded = false
+			r.resumeRemoteDesktop()
+			r.applySessionResidencyTier(cur)
+			r.NotifyNetworkOrHostReady(cur.hostID)
+		}),
 	)
 }
 
 func (r *Controller) unbindRemoteDesktopLifecycle() {
-	st := r.remoteDesktopState()
+	r.unbindSessionLifecycle(r.remoteDesktopState())
+}
+
+func (r *Controller) unbindSessionLifecycle(st *remoteDesktopState) {
+	if st == nil {
+		return
+	}
 	for _, off := range st.softKB.windowOff {
 		if off != nil {
 			off()
@@ -109,83 +166,22 @@ func (r *Controller) unbindRemoteDesktopLifecycle() {
 	st.softKB.windowOff = nil
 }
 
-// pauseRemoteDesktop stops pixels and input when Kong leaves the foreground or
-// the desktop window is hidden, releasing control cleanly.
-func (r *Controller) pauseRemoteDesktop(forBackground bool) {
-	st := r.remoteDesktopState()
-	if !st.open || st.phase != remoteDesktopStreaming {
-		return
-	}
-	// Keep the live video stream running when iOS Picture-in-Picture is armed
-	// or active so the floating PiP window stays live while switching apps.
-	if forBackground && runtime.GOOS == "ios" && (st.appShot.pipActive || st.avDisplay.pipArmed) {
-		return
-	}
-	if !st.softKB.pausedAt.IsZero() {
-		return
-	}
-	st.softKB.pausedAt = time.Now()
-	st.softKB.pausedForBackground = forBackground
-	sessionID := st.sessionID
-	leaseID := st.leaseID
-	stream := st.stream
-	svc := st.svc
-	client := st.client
-	st.stream = nil
-	st.svc = nil
-	st.surface = nil
-	st.decoder.videoBitmap = nil
-	st.decoder.jpeg = nil
-	st.leaseID = ""
-	st.sessionID = ""
-	st.cursorClip.pointerLock.release()
-	st.viewportHUD.pointerLocked = false
-	st.viewportHUD.pointerLockHintUntil = time.Time{}
-	st.phase = remoteDesktopReady
-	closeRemoteHostStreamAsync(stream)
-	if svc != nil {
-		if st.decoder.audioSvc != nil {
-			st.decoder.audioSvc.Store(nil)
-		}
-		_ = svc.SetAudioEnabled(false)
-		_ = svc.SetVisible(false)
-		_ = svc.Reset()
-		_ = svc.Close()
-	}
-	st.decoder.svcVisible = false
-	st.decoder.decoderConfigured = false
-	st.decoder.hasDecodedFrame = false
-	r.host.InvalidateAllWindows()
-	if client == nil || sessionID == "" {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if leaseID != "" {
-			_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{
-				"session_id": sessionID,
-				"lease_id":   leaseID,
-			}, nil)
-		}
-		_, _ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
-	}()
-}
-
-// resumeRemoteDesktop reopens the live stream whenever the occluded or
-// backgrounded remote desktop window returns to the foreground.
+// resumeRemoteDesktop restores the session from background residency to full active tier.
 func (r *Controller) resumeRemoteDesktop() {
 	st := r.remoteDesktopState()
-	if !st.open || st.softKB.pausedAt.IsZero() || !st.softKB.pausedForBackground {
+	if !st.open {
 		return
 	}
 	st.softKB.pausedAt = time.Time{}
 	st.softKB.pausedForBackground = false
-	if !st.targetValid() || st.client == nil {
-		r.host.InvalidateAllWindows()
-		return
+	st.residency.parkedInBackground = false
+	st.residency.occluded = false
+	if st.residency.reconnecting {
+		r.NotifyNetworkOrHostReady(st.hostID)
 	}
-	r.startRemoteDesktopTarget(st.target, false)
+	r.applySessionResidencyTier(st)
+	r.syncRemoteDesktopNativeInteraction()
+	r.host.InvalidateAllWindows()
 }
 
 func (st *remoteDesktopState) targetValid() bool {
@@ -199,61 +195,14 @@ func (st *remoteDesktopState) targetValid() bool {
 }
 
 func (r *Controller) closeRemoteDesktop(notifyHost bool) {
-	r.closeRemoteDesktopWith(notifyHost, true)
+	st := r.remoteDesktopState()
+	r.disconnectSessionWith(st, notifyHost, true)
 	r.host.CloseDedicatedWindow()
 	r.host.MarkVisibleActiveSessionRead()
 }
 
-func (r *Controller) closeRemoteDesktopKeepWindow(notifyHost bool) {
-	r.closeRemoteDesktopWith(notifyHost, true)
-}
-
 func (r *Controller) closeRemoteDesktopWith(notifyHost, invalidate bool) {
-	st := r.remoteDesktopState()
-	if !st.needsCleanup() {
-		return
-	}
-	sessionID := st.sessionID
-	leaseID := st.leaseID
-	virtualDispID := st.avDisplay.virtualDisplayID
-	restoreWins := st.appLib.appModeUsed
-	client := st.client
-	prevRPID := st.connMeta.embeddedRPBlockID
-	prevSurfID := st.connMeta.embeddedSurfaceID
-	shouldNotify := notifyHost && client != nil && (sessionID != "" || virtualDispID != 0 || restoreWins)
-	st.softKB.pausedAt = time.Time{}
-	r.unbindRemoteDesktopLifecycle()
-	st.teardownLocalWith(!shouldNotify)
-	st.reset()
-	if prevRPID != "" && prevSurfID != "" {
-		r.host.DetachEmbeddedTab(prevRPID, prevSurfID)
-	}
-	if invalidate {
-		r.host.InvalidateAllWindows()
-	}
-	if !shouldNotify {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		defer client.Close(ctx)
-		if leaseID != "" && sessionID != "" {
-			_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{
-				"session_id": sessionID,
-				"lease_id":   leaseID,
-			}, nil)
-		}
-		if sessionID != "" {
-			_, _ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
-		}
-		if restoreWins {
-			_, _ = client.Call(ctx, "remotehost.window.restore", map[string]any{}, nil)
-		}
-		if virtualDispID != 0 {
-			_, _ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
-		}
-	}()
+	r.disconnectSessionWith(r.remoteDesktopState(), notifyHost, invalidate)
 }
 
 func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec kongproto.HostRecord, stateDir string, clientLabel func(context.Context) string) {
@@ -284,12 +233,14 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 	})
 	if errors.Is(err, errRemoteDesktopNoEncryptedRoute) {
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+			st.residency.reconnecting = false
 			st.phase = remoteDesktopNeedsEncryption
 		})
 		return
 	}
 	if errors.Is(err, errRemoteDesktopNeedsPairing) {
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+			st.residency.reconnecting = false
 			st.phase = remoteDesktopNeedsPairing
 		})
 		return
@@ -297,19 +248,15 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	if err != nil {
-		phase, detail := remoteDesktopPhaseForError(err)
-		if phase == remoteDesktopError && remoteDesktopLooksUnauthorized(err) {
-			phase = remoteDesktopNeedsPairing
-		}
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-			st.phase = phase
-			st.detail = detail
+			r.scheduleSessionReconnect(st, err)
 		})
 		return
 	}
 	if !client.SupportsFeature(kongproto.FeatureRemoteHostV1) {
 		client.Close(context.Background())
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+			st.residency.reconnecting = false
 			st.phase = remoteDesktopUnsupported
 		})
 		return
@@ -318,6 +265,11 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 	if !ok {
 		client.Close(context.Background())
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+			if failPhase == remoteDesktopError {
+				r.scheduleSessionReconnect(st, errors.New(failDetail))
+				return
+			}
+			st.residency.reconnecting = false
 			st.phase = failPhase
 			if failDetail != "" {
 				st.detail = failDetail
@@ -413,15 +365,18 @@ func remoteDesktopCaptureOptionsForQuality(client *kongrpc.Client, target kongpr
 // startRemoteDesktopTarget stops the previous capture before starting the new
 // one, so switching displays or quality never leaves an orphan stream running.
 func (r *Controller) startRemoteDesktopTarget(target kongproto.RemoteHostTarget, snapshot bool) {
-	st := r.remoteDesktopState()
-	if !st.open || st.client == nil {
+	r.startRemoteDesktopTargetSession(r.remoteDesktopState(), target, snapshot)
+}
+
+func (r *Controller) startRemoteDesktopTargetSession(st *remoteDesktopState, target kongproto.RemoteHostTarget, snapshot bool) {
+	if st == nil || !st.open || st.client == nil {
 		return
 	}
 	gen := st.gen
 	client := st.client
 	oldSession := st.sessionID
 	oldLease := st.leaseID
-	hadFrame := st.phase == remoteDesktopStreaming && (st.decoder.jpeg != nil || st.surface != nil || st.decoder.videoBitmap != nil)
+	hadFrame := (st.phase == remoteDesktopStreaming || st.residency.reconnecting) && (st.decoder.jpeg != nil || st.surface != nil || st.decoder.videoBitmap != nil)
 	closeRemoteHostStreamAsync(st.stream)
 	if !hadFrame {
 		if st.svc != nil {
@@ -436,7 +391,7 @@ func (r *Controller) startRemoteDesktopTarget(target kongproto.RemoteHostTarget,
 		st.decoder.jpeg = nil
 		st.phase = remoteDesktopConnecting
 		st.switching = false
-	} else {
+	} else if !st.residency.reconnecting {
 		// Keep the previous frame subtly dimmed underneath while switching
 		// display or quality so there is never a jarring black flash.
 		st.switching = true
@@ -457,9 +412,16 @@ func (r *Controller) startRemoteDesktopTarget(target kongproto.RemoteHostTarget,
 	}
 	effFPS := remoteDesktopEffectiveMaxFPS(st.decoder.targetFPS)
 	st.decoder.targetFPS = effFPS
-	r.invalidateRemoteDesktopWindow()
+	if r.isActiveSession(st) {
+		r.invalidateRemoteDesktopWindow()
+	} else {
+		r.host.InvalidateAllWindows()
+	}
 
 	opts := remoteDesktopCaptureOptionsForQuality(client, target, quality, effFPS, preferJPEG)
+	if st.appLib.miniMonitor.active && opts.Mode == kongproto.RemoteHostCaptureLive {
+		opts.FPS = rdMiniMonitorFPS
+	}
 	if opts.Mode == kongproto.RemoteHostCaptureLive && target.Kind == "display" {
 		// Suppress baked-in cursor in live display video so macOS uses native
 		// 120Hz NSCursor / CursorOverlayLayer and iOS uses CursorOverlayLayer +
@@ -534,17 +496,9 @@ type remoteHostStreamAttachParams struct {
 func (r *Controller) handleRemoteDesktopStartFailure(gen uint64, client *kongrpc.Client, snapshot bool, err error) {
 	r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 		st.busy = false
-		if !snapshot && !remoteDesktopErrorIsTerminal(err) && st.targetValid() {
-			if delay, ok := st.nextAutoRecoverDelay(); ok {
-				if st.surface != nil || st.decoder.videoBitmap != nil || st.decoder.jpeg != nil {
-					st.switching = true
-				} else {
-					st.phase = remoteDesktopConnecting
-				}
-				st.detail = ""
-				go r.remoteDesktopAutoRecoverAsync(gen, client, delay)
-				return
-			}
+		if !snapshot && st.targetValid() {
+			r.scheduleSessionReconnect(st, err)
+			return
 		}
 		phase, detail := remoteDesktopPhaseForError(err)
 		st.switching = false
@@ -571,8 +525,8 @@ func (r *Controller) attachRemoteHostStream(p remoteHostStreamAttachParams) {
 	})
 	stream.OnCursorState(func(cs kongproto.RemoteHostCursorState) {
 		r.host.PostHubUIUpdate(func() {
-			st := r.remoteDesktopState()
-			if !st.open || st.gen != gen || st.stream != stream {
+			st := r.sessionByGen(gen)
+			if st == nil || !st.open || st.gen != gen || st.stream != stream {
 				return
 			}
 			shapeChanged := cs.Shape != "" && st.cursorClip.cursorShape != cs.Shape
@@ -582,7 +536,7 @@ func (r *Controller) attachRemoteHostStream(p remoteHostStreamAttachParams) {
 			if st.svc != nil {
 				_ = st.svc.SetRemoteCursor(cs.X, cs.Y, cs.Shape, cs.Visible)
 			}
-			if shapeChanged {
+			if shapeChanged && r.isActiveSession(st) {
 				r.syncRemoteDesktopNativeInteraction()
 				r.invalidateRemoteDesktopWindow()
 			}
@@ -622,8 +576,8 @@ func (r *Controller) attachRemoteHostStream(p remoteHostStreamAttachParams) {
 	})
 	stream.OnPongMicros(func(rttUs int64) {
 		r.host.PostHubUIUpdate(func() {
-			st := r.remoteDesktopState()
-			if !st.open || st.gen != gen || st.stream != stream || !st.unlockUI.showDebugHUD {
+			st := r.sessionByGen(gen)
+			if st == nil || !st.open || st.gen != gen || st.stream != stream || !st.unlockUI.showDebugHUD {
 				return
 			}
 			rttMs := (rttUs + 500) / 1000
@@ -631,7 +585,10 @@ func (r *Controller) attachRemoteHostStream(p remoteHostStreamAttachParams) {
 				st.viewportHUD.hasRTT = true
 				st.viewportHUD.rttUs = rttUs
 				st.viewportHUD.rttMs = rttMs
-				r.invalidateRemoteDesktopWindow()
+				st.viewportHUD.recomputeFrameLatency()
+				if r.isActiveSession(st) {
+					r.invalidateRemoteDesktopWindow()
+				}
 			}
 		})
 	})
@@ -644,7 +601,7 @@ func (r *Controller) attachRemoteHostStream(p remoteHostStreamAttachParams) {
 				st.localLeaseClear()
 				// If an older server released control due to idle timeout,
 				// immediately re-acquire so control is never interrupted.
-				if reason != "revoked" && r.remoteDesktopCanAutoAcquire(st) && !st.leaseInput.acquiringLease && !st.busy {
+				if reason != "revoked" && r.isActiveSession(st) && r.remoteDesktopCanAutoAcquire(st) && !st.leaseInput.acquiringLease && !st.busy {
 					r.remoteDesktopAcquireControl()
 				}
 			}
@@ -664,9 +621,16 @@ func (r *Controller) attachRemoteHostStream(p remoteHostStreamAttachParams) {
 		}
 	}
 	r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+		wasReconnecting := st.residency.reconnecting
 		st.busy = false
 		st.switching = false
 		st.leaseInput.autoRecoverAttempts = 0
+		st.residency.reconnecting = false
+		st.residency.reconnectAttempt = 0
+		st.residency.reconnectSeq++
+		st.residency.reconnectNextAt = time.Time{}
+		st.residency.lastDisconnectErr = ""
+		st.residency.tierApplied = false
 		st.leaseInput.lastSessionID = sessionID
 		if st.svc != nil {
 			_ = st.svc.Reset()
@@ -685,15 +649,22 @@ func (r *Controller) attachRemoteHostStream(p remoteHostStreamAttachParams) {
 		st.decoder.transportName = initialTransport
 		st.decoder.irohPathKind = initialPathKind
 		st.cursorClip.cursorShape = ""
-		st.zoom, st.softKB.panX, st.softKB.panY = 1, 0, 0
-		st.viewportHUD.scaleActual = false
+		st.cursorClip.touch.reset()
+		if !snapshot && st.viewportHUD.streamConnectedAt.IsZero() {
+			st.viewportHUD.streamConnectedAt = time.Now()
+		}
+		if !wasReconnecting {
+			st.zoom, st.softKB.panX, st.softKB.panY = 1, 0, 0
+			st.viewportHUD.scaleActual = false
+		}
 		st.phase = remoteDesktopStreaming
 		st.softKB.pausedAt = time.Time{}
-		st.cursorClip.canvasPendingFocus = true
-		// Auto-acquire control like Parsec / Apple Screen Sharing when the
-		// host already granted control AND Accessibility is ready, and the
-		// user hasn't explicitly opted into View-Only mode.
-		if !snapshot && st.target.Kind == "display" && st.status.RemoteDesktopControl && st.status.AccessibilityReady && !st.decoder.userViewOnly &&
+		st.cursorClip.canvasPendingFocus = r.isActiveSession(st) && !st.residency.parkedInBackground
+		r.applySessionResidencyTier(st)
+		// Auto-acquire control like Parsec / Apple Screen Sharing when active in foreground
+		// and Accessibility is ready, unless View-Only is active.
+		if !snapshot && r.isActiveSession(st) && !st.residency.parkedInBackground &&
+			st.target.Kind == "display" && st.status.RemoteDesktopControl && st.status.AccessibilityReady && !st.decoder.userViewOnly &&
 			st.leaseID == "" && !st.busy {
 			r.remoteDesktopAcquireControl()
 		}
@@ -720,107 +691,4 @@ func remoteDesktopErrorIsTerminal(err error) bool {
 		}
 	}
 	return false
-}
-
-const rdMaxAutoRecoverAttempts = 6
-
-func (st *remoteDesktopState) nextAutoRecoverDelay() (time.Duration, bool) {
-	if st.leaseInput.autoRecoverAttempts >= rdMaxAutoRecoverAttempts {
-		return 0, false
-	}
-	st.leaseInput.lastAutoRecoverAt = time.Now()
-	st.leaseInput.autoRecoverAttempts++
-	switch {
-	case st.leaseInput.autoRecoverAttempts <= 1:
-		return 350 * time.Millisecond, true
-	case st.leaseInput.autoRecoverAttempts == 2:
-		return 800 * time.Millisecond, true
-	case st.leaseInput.autoRecoverAttempts == 3:
-		return 1500 * time.Millisecond, true
-	default:
-		return 3 * time.Second, true
-	}
-}
-
-func (r *Controller) remoteDesktopAutoRecoverAsync(gen uint64, client *kongrpc.Client, delay time.Duration) {
-	if delay <= 0 {
-		delay = 350 * time.Millisecond
-	}
-	time.Sleep(delay)
-	pCtx, pCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	var probe kongproto.RemoteHostStatus
-	_, pErr := client.Call(pCtx, "remotehost.status", map[string]any{}, &probe)
-	pCancel()
-
-	var (
-		prevSessionID  string
-		prevCodec      kongproto.RemoteHostCodec
-		prevFPS        int
-		target         kongproto.RemoteHostTarget
-		audioSvcPtr    *atomic.Pointer[remoteview.Service]
-		telemetryFlags *atomic.Uint32
-		canReattach    bool
-	)
-	doneCh := make(chan struct{})
-	r.host.RunHubUIUpdate(func() {
-		defer close(doneCh)
-		st := r.remoteDesktopState()
-		if !st.open || st.gen != gen || st.stream != nil || st.busy || pErr != nil || st.client != client || !st.targetValid() {
-			return
-		}
-		if st.leaseInput.lastSessionID != "" && !st.decoder.preferJPEG {
-			canReattach = true
-			prevSessionID = st.leaseInput.lastSessionID
-			prevCodec = st.codec
-			prevFPS = st.decoder.streamFPS
-			target = st.target
-			if st.decoder.audioSvc == nil {
-				st.decoder.audioSvc = &atomic.Pointer[remoteview.Service]{}
-			}
-			audioSvcPtr = st.decoder.audioSvc
-			telemetryFlags = st.ensureTelemetryFlags()
-		}
-	})
-	<-doneCh
-
-	if canReattach {
-		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
-		var tRes struct {
-			Ticket string `json:"ticket"`
-		}
-		_, tErr := client.Call(rCtx, "remotehost.ticket", map[string]any{"session_id": prevSessionID}, &tRes)
-		if tErr == nil && tRes.Ticket != "" {
-			if stream, dErr := client.DialHostStream(rCtx, prevSessionID, tRes.Ticket); dErr == nil {
-				rCancel()
-				r.attachRemoteHostStream(remoteHostStreamAttachParams{
-					gen:            gen,
-					client:         client,
-					stream:         stream,
-					sessionID:      prevSessionID,
-					codec:          prevCodec,
-					streamFPS:      prevFPS,
-					audioSvcPtr:    audioSvcPtr,
-					telemetryFlags: telemetryFlags,
-					target:         target,
-				})
-				return
-			}
-		}
-		rCancel()
-	}
-
-	r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-		if st.stream != nil || st.busy {
-			return
-		}
-		if canReattach {
-			st.leaseInput.lastSessionID = ""
-		}
-		if pErr == nil && st.client == client && st.targetValid() {
-			st.status = probe
-			r.startRemoteDesktopTarget(st.target, false)
-			return
-		}
-		r.remoteDesktopRetryConnect()
-	})
 }

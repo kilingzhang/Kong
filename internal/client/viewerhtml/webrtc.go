@@ -1,6 +1,41 @@
 package viewerhtml
 
 const deviceViewerWebRTCAndInputHTML = `    const isCurrent = () => !stopped && generation === gen && videoGen === fg && peer === cur;
+    let disconnectTimer = null;
+    const clearDisconnectTimer = () => {
+      if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; }
+    };
+    cur.cleanup = clearDisconnectTimer;
+    const onPeerDrop = (reason) => {
+      clearDisconnectTimer();
+      if (!isCurrent()) return;
+      closePeer();
+      connecting(reason);
+      scheduleRetry("video", () => void startWebRtc(settings));
+    };
+    const handlePeerState = () => {
+      if (!isCurrent()) return;
+      const cs = conn.connectionState;
+      const is = conn.iceConnectionState;
+      if (cs === "failed" || cs === "closed" || is === "failed" || is === "closed") {
+        onPeerDrop("WebRTC " + (cs === "failed" || cs === "closed" ? cs : is));
+        return;
+      }
+      if (cs === "disconnected" || is === "disconnected") {
+        if (!disconnectTimer) {
+          disconnectTimer = setTimeout(() => {
+            disconnectTimer = null;
+            onPeerDrop("WebRTC disconnected");
+          }, 3000);
+        }
+        return;
+      }
+      if (cs === "connected" || is === "connected" || is === "completed") {
+        clearDisconnectTimer();
+      }
+    };
+    conn.onconnectionstatechange = handlePeerState;
+    conn.oniceconnectionstatechange = handlePeerState;
     const present = () => {
       if (!isCurrent()) return;
       if (video.videoWidth > 0 && video.videoHeight > 0) paint(video, video.videoWidth, video.videoHeight);
@@ -180,7 +215,7 @@ const deviceViewerWebRTCAndInputHTML = `    const isCurrent = () => !stopped && 
   async function connectIosInput() {
     if (stopped) return;
     const gen = generation;
-    await primeIosHelper(gen);
+    if (!mjpegMode) await primeIosHelper(gen);
     if (stopped || generation !== gen) return;
     const ws = new WebSocket(hubWs("/helper/ws?device=" + encDev));
     ws.binaryType = "arraybuffer";
@@ -193,6 +228,7 @@ const deviceViewerWebRTCAndInputHTML = `    const isCurrent = () => !stopped && 
       if (bytes.length < 1) return;
       if (bytes[0] === IOS_TAG_INPUT_ADMITTED) {
         iosAdmitted = true;
+        resetRetry("input");
         setInputState(!iosInputUnavailable);
         return;
       }
@@ -221,6 +257,7 @@ const deviceViewerWebRTCAndInputHTML = `    const isCurrent = () => !stopped && 
           layoutFrame();
           updateDuoControlsUI();
           if (cfg.supportsPhysicalOrientation && prev && cfg.screenId !== prev.screenId && !mjpegMode && webCodecsOK) {
+            videoAbortReason = "";
             videoAbort?.abort();
             videoAbort = null;
             closeDecoder();
@@ -255,6 +292,7 @@ const deviceViewerWebRTCAndInputHTML = `    const isCurrent = () => !stopped && 
     const fg = ++videoGen;
     ws.onopen = () => {
       if (stopped || socket !== ws) return;
+      resetRetry("input");
       if (!inputOnly) connecting();
       setInputState(true);
     };
@@ -265,9 +303,8 @@ const deviceViewerWebRTCAndInputHTML = `    const isCurrent = () => !stopped && 
           const msg = JSON.parse(ev.data);
           if (msg && msg.type === "video-session") {
             closeDecoder();
-            configuring = false;
             connecting();
-            requestKeyframe();
+            requestKeyframe(true);
           }
         } catch {}
         return;
@@ -283,15 +320,15 @@ const deviceViewerWebRTCAndInputHTML = `    const isCurrent = () => !stopped && 
         const ep = decoderEpoch;
         const isCurrent = () => !stopped && socket === ws;
         configureDecoder({ codec: avcCodecString(scanned.sps) }, isCurrent, fg).then((ok) => {
+          if (socket === ws && ep === decoderEpoch) configuring = false;
           if (!isCurrent() || ep !== decoderEpoch) return;
-          configuring = false;
           awaitingKeyframe = true;
-          if (ok) requestKeyframe();
+          if (ok) requestKeyframe(true);
         });
         return;
       }
       if (!videoDecoder || videoDecoder.state !== "configured") {
-        if (!isKey) requestKeyframe();
+        if (!isKey) requestKeyframe(false);
         return;
       }
       decodeChunk(isKey, pkt.data, pkt.timestamp);
@@ -427,6 +464,11 @@ const deviceViewerWebRTCAndInputHTML = `    const isCurrent = () => !stopped && 
     generation++;
     mjpegMode = false;
     configuring = false;
+    iosBehindEvents = [];
+    videoAbortReason = "";
+    lastKeyframeReqMs = -Infinity;
+    resetRetry();
+    clearKeyframeRecovery();
     canvas.classList.remove("hidden");
     mjpegImg.classList.add("hidden");
     connecting();
@@ -445,8 +487,12 @@ const deviceViewerWebRTCAndInputHTML = `    const isCurrent = () => !stopped && 
     generation++;
     videoGen++;
     clearFrameTimer();
+    clearKeyframeRecovery();
     Object.values(retryTimers).forEach(clearTimeout);
     retryTimers = {};
+    resetRetry();
+    lastKeyframeReqMs = -Infinity;
+    videoAbortReason = "";
     videoAbort?.abort();
     videoAbort = null;
     closePeer();

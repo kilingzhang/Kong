@@ -518,6 +518,38 @@ func (h *shellHost) OpenSettingsFromTray() {
 	h.a.openSettings()
 }
 func (h *shellHost) QuitFromTray()                 { h.a.quitFromTray() }
+func (h *shellHost) ResidentRemoteDesktops() []shellui.TrayRemoteDesktopItem {
+	src := h.a.remoteDesktop().ResidentSessions()
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]shellui.TrayRemoteDesktopItem, len(src))
+	for i, s := range src {
+		out[i] = shellui.TrayRemoteDesktopItem{
+			Key:              s.Key,
+			Label:            s.Label,
+			Phase:            s.Phase,
+			Tier:             s.Tier,
+			Controlling:      s.Controlling,
+			ReconnectAttempt: s.ReconnectAttempt,
+			Active:           s.Active,
+			PiP:              s.PiP,
+		}
+	}
+	return out
+}
+func (h *shellHost) FocusRemoteDesktopSession(key string) {
+	h.a.remoteDesktop().FocusSession(key)
+	h.a.shell().CloseTrayPanel()
+}
+func (h *shellHost) ToggleRemoteDesktopPiP(key string) {
+	h.a.remoteDesktop().ToggleFloatingPiPForSession(key)
+	h.a.shell().CloseTrayPanel()
+}
+func (h *shellHost) DisconnectRemoteDesktopSession(key string) {
+	h.a.remoteDesktop().DisconnectSession(key, true)
+	h.a.shell().SyncTrayMenu()
+}
 func (h *shellHost) ClientDataDirFallback() string { return gateway.ClientDataDir() }
 func (h *shellHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
 	return h.a.applyTheme(c)
@@ -699,7 +731,10 @@ func (h *mobileRuntimeHost) ActiveRemoteHostConnectionCount() int {
 }
 func (h *mobileRuntimeHost) ActiveKongdClient() *kongrpc.Client { return h.a.activeKongdClient() }
 func (h *mobileRuntimeHost) TriggerCloudMeshSync()              { h.a.cloudMesh().TriggerSync() }
-func (h *mobileRuntimeHost) NotifyNetworkPathChanged()          { h.a.gwMgr().NotifyNetworkPathChanged() }
+func (h *mobileRuntimeHost) NotifyNetworkPathChanged() {
+	h.a.gwMgr().NotifyNetworkPathChanged()
+	h.a.remoteDesktop().NotifyNetworkOrHostReady("")
+}
 func (h *mobileRuntimeHost) DrainMobileOutboxForAllConnected() {
 	h.a.outbox().DrainForAllConnected()
 }

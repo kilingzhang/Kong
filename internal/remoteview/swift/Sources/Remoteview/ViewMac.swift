@@ -94,6 +94,10 @@ final class RemoteSurface: NativeView, Surface {
         63: (.function, NSEvent.ModifierFlags.function.rawValue),
     ]
 
+    private var pipBridge: MacPiPBridge?
+    var onPiPActiveChanged: ((Bool) -> Void)?
+    var isPiPActive: Bool { pipBridge?.isActive == true }
+
     init() {
         super.init(frame: .zero)
         display.videoGravity = .resize
@@ -214,11 +218,32 @@ final class RemoteSurface: NativeView, Surface {
         }
     }
 
-    func setPiPEnabled(_ enabled: Bool) {
-        _ = enabled
+    private func ensurePiPBridge() -> MacPiPBridge {
+        if let pipBridge { return pipBridge }
+        let bridge = MacPiPBridge(display: display)
+        bridge.onActiveChanged = { [weak self] active in
+            guard let self else { return }
+            self.syncFastDisplayState()
+            if !active && self.surfaceVisible {
+                self.replayLastSampleIfNeeded(forceFlush: false)
+            }
+            self.emitState(kind: "pip", active: active)
+            self.onPiPActiveChanged?(active)
+        }
+        bridge.onRestoreRequested = { [weak self] in
+            self?.emitState(kind: "pip_restore", active: true)
+        }
+        pipBridge = bridge
+        return bridge
     }
 
-    func startPiP() {}
+    func setPiPEnabled(_ enabled: Bool) {
+        ensurePiPBridge().setEnabled(enabled)
+    }
+
+    func startPiP() {
+        ensurePiPBridge().start()
+    }
 
     func focusSurface() {
         guard let window else { return }
@@ -231,7 +256,15 @@ final class RemoteSurface: NativeView, Surface {
     func setSurfaceVisible(_ visible: Bool) {
         surfaceVisible = visible
         if !visible {
-            clear()
+            if isPiPActive {
+                resetLocalIMEBuffer(discardMarked: true)
+                releaseAllLocalInputs(notifyHost: false)
+                setPointerLocked(false)
+                setSymbolicHotKeysSuspended(false)
+                syncFastDisplayState()
+            } else {
+                clear()
+            }
         } else {
             syncFastDisplayState()
             replayLastSampleIfNeeded(forceFlush: false)
@@ -260,13 +293,16 @@ final class RemoteSurface: NativeView, Surface {
     }
 
     func close() {
+        onPiPActiveChanged = nil
+        pipBridge?.stop()
+        pipBridge = nil
         clear()
         cleanupCaptureAndWindow()
         inputHandler = nil
     }
 
     private var isDrawableNow: Bool {
-        surfaceVisible && window != nil && !isHiddenOrHasHiddenAncestor && bounds.width > 0.5 && bounds.height > 0.5
+        isPiPActive || (surfaceVisible && window != nil && !isHiddenOrHasHiddenAncestor && bounds.width > 0.5 && bounds.height > 0.5)
     }
 
     private func syncFastDisplayState() {

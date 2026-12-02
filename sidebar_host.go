@@ -416,7 +416,36 @@ func (h *sidebarHost) OpenScheduledTasks()               { h.a.scheduledTasks().
 func (h *sidebarHost) OpenCreationSession(forceNew bool) { h.a.creation.OpenSession(forceNew) }
 func (h *sidebarHost) OpenCreationWorkshop()             { h.a.creation.OpenWorkshop() }
 func (h *sidebarHost) DrainCreationMain()                { h.a.creation.DrainMain() }
-func (h *sidebarHost) OpenRemoteDesktop(chatID string)   { h.a.remoteDesktop().OpenForBlock(chatID) }
+func (h *sidebarHost) OpenRemoteDesktop(chatID string) { h.a.remoteDesktop().OpenForBlock(chatID) }
+func (h *sidebarHost) ResidentRemoteDesktops() []sidebarui.ResidentRemoteDesktopItem {
+	src := h.a.remoteDesktop().ResidentSessions()
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]sidebarui.ResidentRemoteDesktopItem, len(src))
+	for i, s := range src {
+		out[i] = sidebarui.ResidentRemoteDesktopItem{
+			Key:              s.Key,
+			Label:            s.Label,
+			Phase:            s.Phase,
+			Tier:             s.Tier,
+			Controlling:      s.Controlling,
+			ReconnectAttempt: s.ReconnectAttempt,
+			Active:           s.Active,
+			PiP:              s.PiP,
+		}
+	}
+	return out
+}
+func (h *sidebarHost) FocusRemoteDesktopSession(key string) {
+	h.a.remoteDesktop().FocusSession(key)
+}
+func (h *sidebarHost) ToggleRemoteDesktopPiP(key string) {
+	h.a.remoteDesktop().ToggleFloatingPiPForSession(key)
+}
+func (h *sidebarHost) DisconnectRemoteDesktopSession(key string) {
+	h.a.remoteDesktop().DisconnectSession(key, true)
+}
 func (h *sidebarHost) OpenWorkspaceGitAction(c *ui.Context, chatID, action string) {
 	h.a.threadDetails().OpenWorkspaceGitAction(c, chatID, action)
 }

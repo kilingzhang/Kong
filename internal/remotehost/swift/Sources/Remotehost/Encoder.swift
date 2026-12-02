@@ -15,15 +15,17 @@ final class JPEGEncoder {
 
     init(quality: Double) { self.quality = quality }
 
-    func encode(_ pixels: CVPixelBuffer, time: CMTime) throws -> Frame {
+    func encode(_ pixels: CVPixelBuffer, time: CMTime, captureDelayUs: Int64 = 0) throws -> Frame {
+        let startUs = Int64(DispatchTime.now().uptimeNanoseconds / 1000)
         let image = CIImage(cvPixelBuffer: pixels)
         guard let rendered = context.createCGImage(image, from: image.extent) else {
             throw EncodingError.invalidFrame
         }
-        return try encode(rendered, time: time)
+        return try encode(rendered, time: time, captureDelayUs: captureDelayUs, encodeStartUs: startUs)
     }
 
-    func encode(_ image: CGImage, time: CMTime) throws -> Frame {
+    func encode(_ image: CGImage, time: CMTime, captureDelayUs: Int64 = 0, encodeStartUs: Int64? = nil) throws -> Frame {
+        let startUs = encodeStartUs ?? Int64(DispatchTime.now().uptimeNanoseconds / 1000)
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw EncodingError.invalidFrame
@@ -31,8 +33,10 @@ final class JPEGEncoder {
         let value = quality.isFinite && quality > 0 ? min(quality, 1) : 0.8
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: value] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw EncodingError.invalidFrame }
+        let encodeDelayUs = max(1, Int64(DispatchTime.now().uptimeNanoseconds / 1000) - startUs)
         return Frame(data: data as Data, codec: .codecJPEG, keyframe: true,
-                     width: image.width, height: image.height, ptsMicros: micros(time))
+                     width: image.width, height: image.height, ptsMicros: micros(time),
+                     avcc: Data(), captureDelayUs: captureDelayUs, encodeDelayUs: encodeDelayUs)
     }
 }
 
@@ -421,6 +425,7 @@ final class VideoEncoder: @unchecked Sendable {
         _ pixels: CVPixelBuffer,
         time: CMTime,
         forceKeyframe: Bool,
+        captureDelayUs: Int64 = 0,
         onResult: @escaping @Sendable (Result<Frame?, Error>) -> Void
     ) async {
         guard await gate.acquire() else { return }
@@ -428,6 +433,7 @@ final class VideoEncoder: @unchecked Sendable {
         let activeCodec = self.codec
         let flushSync = !self.isHardware
         let gateRef = self.gate
+        let encodeStartUs = Int64(DispatchTime.now().uptimeNanoseconds / 1000)
         let finishOnce: @Sendable (Result<Frame?, Error>) -> Void = { result in
             guard once.tryFire() else { return }
             onResult(result)
@@ -447,7 +453,10 @@ final class VideoEncoder: @unchecked Sendable {
                 finishOnce(.success(nil))
                 return
             }
-            finishOnce(Result { try Self.frame(sample, codec: activeCodec) })
+            let encodeDelayUs = max(1, Int64(DispatchTime.now().uptimeNanoseconds / 1000) - encodeStartUs)
+            finishOnce(Result {
+                try Self.frame(sample, codec: activeCodec, captureDelayUs: captureDelayUs, encodeDelayUs: encodeDelayUs)
+            })
         }
         if status != noErr {
             finishOnce(.failure(EncodingError.videoToolbox(status)))
@@ -468,9 +477,10 @@ final class VideoEncoder: @unchecked Sendable {
         gate.cancel()
     }
 
-    func encode(_ pixels: CVPixelBuffer, time: CMTime, forceKeyframe: Bool) async throws -> Frame? {
+    func encode(_ pixels: CVPixelBuffer, time: CMTime, forceKeyframe: Bool, captureDelayUs: Int64 = 0) async throws -> Frame? {
         let activeCodec = self.codec
         let flushSync = !self.isHardware
+        let encodeStartUs = Int64(DispatchTime.now().uptimeNanoseconds / 1000)
         return try await withCheckedThrowingContinuation { continuation in
             let completion = FrameCompletion(continuation)
             let properties = forceKeyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
@@ -487,7 +497,10 @@ final class VideoEncoder: @unchecked Sendable {
                     completion.finish(.success(nil))
                     return
                 }
-                completion.finish(Result { try Self.frame(sample, codec: activeCodec) })
+                let encodeDelayUs = max(1, Int64(DispatchTime.now().uptimeNanoseconds / 1000) - encodeStartUs)
+                completion.finish(Result {
+                    try Self.frame(sample, codec: activeCodec, captureDelayUs: captureDelayUs, encodeDelayUs: encodeDelayUs)
+                })
             }
             if status != noErr {
                 completion.finish(.failure(EncodingError.videoToolbox(status)))
@@ -503,7 +516,12 @@ final class VideoEncoder: @unchecked Sendable {
         }
     }
 
-    private static func frame(_ sample: CMSampleBuffer, codec: Codec) throws -> Frame {
+    private static func frame(
+        _ sample: CMSampleBuffer,
+        codec: Codec,
+        captureDelayUs: Int64,
+        encodeDelayUs: Int64
+    ) throws -> Frame {
         guard let buffer = sample.dataBuffer, let format = sample.formatDescription else {
             throw EncodingError.invalidFrame
         }
@@ -523,7 +541,9 @@ final class VideoEncoder: @unchecked Sendable {
             width: Int(dimensions.width),
             height: Int(dimensions.height),
             ptsMicros: micros(sample.presentationTimeStamp),
-            avcc: keyframe ? try decoderConfiguration(format, codec: codec) : Data()
+            avcc: keyframe ? try decoderConfiguration(format, codec: codec) : Data(),
+            captureDelayUs: captureDelayUs,
+            encodeDelayUs: encodeDelayUs
         )
     }
 

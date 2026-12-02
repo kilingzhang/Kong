@@ -200,9 +200,12 @@ type MeshRDQuickInput struct {
 }
 
 type MeshRemoteDesktopConfig struct {
-	QuickInputs   []MeshRDQuickInput `json:"quick_inputs,omitempty"`
-	HiddenToolbar []string           `json:"hidden_toolbar,omitempty"`
-	MaxFPS        int                `json:"max_fps,omitempty"`
+	QuickInputs           []MeshRDQuickInput `json:"quick_inputs,omitempty"`
+	HiddenToolbar         []string           `json:"hidden_toolbar,omitempty"`
+	MaxFPS                int                `json:"max_fps,omitempty"`
+	CloseWindowAction     string             `json:"close_window_action,omitempty"`
+	KeepBackgroundFullFPS bool               `json:"keep_background_full_fps,omitempty"`
+	AutoPiPOnMinimize     bool               `json:"auto_pip_on_minimize,omitempty"`
 }
 
 type MeshArchiveConfig struct {

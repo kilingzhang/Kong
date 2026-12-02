@@ -165,27 +165,25 @@ func TestRemoteDesktopReleaseEventsUseKeyTableNames(t *testing.T) {
 	}
 }
 
-func TestPauseRemoteDesktopClearsSessionSynchronously(t *testing.T) {
+func TestParkActiveToBackgroundKeepsSessionAliveSynchronously(t *testing.T) {
 	r, _ := newTestController(t)
 	st := r.remoteDesktopState()
 	st.open = true
 	st.gen = 1
+	st.connMeta.sessionKey = "host-old"
 	st.phase = remoteDesktopStreaming
 	st.sessionID = "session-old"
 	st.leaseID = "lease-old"
 	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
-	r.pauseRemoteDesktop(true)
-	if st.sessionID != "" {
-		t.Fatalf("session id survived pause: %q", st.sessionID)
+	r.ParkActiveToBackground()
+	if st.sessionID != "session-old" {
+		t.Fatalf("session id should stay alive in background, got %q", st.sessionID)
 	}
-	if st.leaseID != "" {
-		t.Fatalf("lease survived pause: %q", st.leaseID)
+	if !st.residency.parkedInBackground || !st.open {
+		t.Fatalf("expected parked background residency keeping open=true: parked=%v open=%v", st.residency.parkedInBackground, st.open)
 	}
-	if st.phase != remoteDesktopReady {
-		t.Fatalf("phase = %v, want ready", st.phase)
-	}
-	if st.softKB.pausedAt.IsZero() || !st.softKB.pausedForBackground {
-		t.Fatalf("pause was not recorded: %+v", st)
+	if st.phase != remoteDesktopStreaming {
+		t.Fatalf("phase = %v, want streaming", st.phase)
 	}
 }
 
@@ -428,12 +426,16 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 		t.Fatalf("expected codec + fps pill after first decoded frame; texts=%v", tt.Texts())
 	}
 
-	r.pauseRemoteDesktop(true)
-	if svc.closed != 1 {
-		t.Fatalf("pauseRemoteDesktop closed = %d, want 1", svc.closed)
+	r.ParkActiveToBackground()
+	if svc.closed != 0 || svc.visible {
+		t.Fatalf("ParkActiveToBackground closed=%d visible=%v, want closed=0 visible=false", svc.closed, svc.visible)
 	}
-	if st.decoder.hasDecodedFrame || st.decoder.decoderConfigured {
-		t.Fatalf("pauseRemoteDesktop left decode state set: has=%v cfg=%v", st.decoder.hasDecodedFrame, st.decoder.decoderConfigured)
+	if !st.decoder.hasDecodedFrame || !st.decoder.decoderConfigured {
+		t.Fatalf("ParkActiveToBackground should retain decoded state: has=%v cfg=%v", st.decoder.hasDecodedFrame, st.decoder.decoderConfigured)
+	}
+	r.DisconnectSession(st.connMeta.sessionKey, true)
+	if svc.closed != 1 {
+		t.Fatalf("DisconnectSession closed = %d, want 1", svc.closed)
 	}
 }
 

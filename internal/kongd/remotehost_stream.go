@@ -57,6 +57,9 @@ type remoteHostViewer struct {
 	lastClipCount   int64
 	lastInputErrLog time.Time
 	lastKeyframeReq time.Time
+	lastDec         remotertp.StreamProtectionDecision
+	lastCaptureUs   int64
+	lastEncodeUs    int64
 	fastMove        viewerFastMoveQueue
 }
 
@@ -130,6 +133,12 @@ func (v *remoteHostViewer) SendFrame(frame kongproto.RemoteHostFrame) {
 		return
 	}
 	v.mu.Lock()
+	if frame.Timing.CaptureDelayUs > 0 {
+		v.lastCaptureUs = frame.Timing.CaptureDelayUs
+	}
+	if frame.Timing.EncodeDelayUs > 0 {
+		v.lastEncodeUs = frame.Timing.EncodeDelayUs
+	}
 	if v.waitIDR && frame.Codec.IsVideo() && !frame.Keyframe {
 		v.mu.Unlock()
 		return
@@ -521,24 +530,39 @@ func (v *remoteHostViewer) readLoop() {
 			continue
 		}
 		var msg struct {
-			Type        string                           `json:"type"`
-			SessionID   string                           `json:"session_id"`
-			LeaseID     string                           `json:"lease_id"`
-			Seq         int64                            `json:"seq"`
-			T           int64                            `json:"t"`
-			Text        string                           `json:"text"`
-			ImagePNGB64 string                           `json:"image_png_b64"`
-			Events      []kongproto.RemoteHostInputEvent `json:"events"`
+			Type          string                           `json:"type"`
+			SessionID     string                           `json:"session_id"`
+			LeaseID       string                           `json:"lease_id"`
+			Seq           int64                            `json:"seq"`
+			T             int64                            `json:"t"`
+			Telemetry     bool                             `json:"telemetry"`
+			MaxFPS        int                              `json:"max_fps"`
+			MaxBitrateBps int                              `json:"max_bitrate_bps"`
+			Scale         float64                          `json:"scale"`
+			Text          string                           `json:"text"`
+			ImagePNGB64   string                           `json:"image_png_b64"`
+			Events        []kongproto.RemoteHostInputEvent `json:"events"`
 		}
 		if json.Unmarshal(payload, &msg) != nil {
 			continue
 		}
 		switch msg.Type {
 		case "stream.ping":
-			out, _ := json.Marshal(map[string]any{
+			pong := map[string]any{
 				"type": "stream.pong", "session_id": v.sessionID, "t": msg.T,
-			})
+			}
+			if msg.Telemetry {
+				pong["telemetry"] = v.telemetrySnapshot()
+			}
+			out, _ := json.Marshal(pong)
 			_ = v.writeText(out)
+		case "stream.limits":
+			if msg.SessionID != v.sessionID {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = v.mgr.SetViewerPreferenceLimits(ctx, v.sessionID, msg.MaxFPS, msg.MaxBitrateBps, msg.Scale)
+			cancel()
 		case "stream.request_keyframe":
 			if msg.SessionID != v.sessionID {
 				continue
@@ -764,10 +788,11 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 					InitialBitrate: initialBitrate,
 					IsRelay:        isRelay,
 					OnPLI:          viewer.requestKeyframe,
-					OnBitrate: func(bps int) {
+					OnAdapt: func(dec remotertp.StreamProtectionDecision) {
+						viewer.setLastDecision(dec)
 						ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 						defer cancel()
-						_ = mgr.SetBitrate(ctx, sessionID, bps)
+						_ = mgr.SetStreamLimits(ctx, sessionID, dec)
 					},
 					OnInput: func(payload []byte) {
 						seq, ev, ok := remotertp.DecodeFastMouseMoveDatagram(payload)
@@ -809,6 +834,45 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 	mgr.DetachViewer(viewer)
 }
 
+func (v *remoteHostViewer) setLastDecision(dec remotertp.StreamProtectionDecision) {
+	if v == nil {
+		return
+	}
+	v.mu.Lock()
+	v.lastDec = dec
+	v.mu.Unlock()
+}
+
+func (v *remoteHostViewer) telemetrySnapshot() kongproto.RemoteHostStreamTelemetry {
+	if v == nil {
+		return kongproto.RemoteHostStreamTelemetry{}
+	}
+	v.mu.Lock()
+	dec := v.lastDec
+	capUs := v.lastCaptureUs
+	encUs := v.lastEncodeUs
+	rtpSender := v.rtp
+	v.mu.Unlock()
+	if rtpSender != nil {
+		snap := rtpSender.TelemetrySnapshot(dec)
+		if snap.CaptureDelayUs == 0 && capUs > 0 {
+			snap.CaptureDelayUs = capUs
+		}
+		if snap.EncodeDelayUs == 0 && encUs > 0 {
+			snap.EncodeDelayUs = encUs
+		}
+		return snap
+	}
+	return kongproto.RemoteHostStreamTelemetry{
+		CaptureDelayUs:   capUs,
+		EncodeDelayUs:    encUs,
+		TargetBitrateBps: int64(dec.VideoBitrateBps),
+		TargetFPS:        dec.TargetMaxFPS,
+		TargetScale:      dec.TargetScale,
+		CongestionState:  dec.CongestionState,
+	}
+}
+
 func writeAPIError(w http.ResponseWriter, err error) {
 	if apiErr, ok := err.(*kongproto.APIError); ok {
 		writeJSON(w, apiErr.Status, map[string]any{
@@ -817,4 +881,113 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		return
 	}
 	writeJSON(w, 500, map[string]any{"code": kongproto.ErrCodeInternal, "message": err.Error()})
+}
+
+func remoteHostAggregateLimitsLocked(enc *remoteHostEncoder) (bps, maxFPS int, scale float64) {
+	for _, limitMap := range [2]map[*remoteHostViewer]remoteHostStreamLimit{enc.viewerLimits, enc.viewerPrefLimits} {
+		for _, lim := range limitMap {
+			if lim.bps > 0 && (bps == 0 || lim.bps < bps) {
+				bps = lim.bps
+			}
+			if lim.maxFPS > 0 && (maxFPS == 0 || lim.maxFPS < maxFPS) {
+				maxFPS = lim.maxFPS
+			}
+			if lim.scale > 0 && (scale == 0 || lim.scale < scale) {
+				scale = lim.scale
+			}
+		}
+	}
+	for _, vBps := range enc.viewerBitrates {
+		if vBps > 0 && (bps == 0 || vBps < bps) {
+			bps = vBps
+		}
+	}
+	if maxFPS == 0 {
+		maxFPS = enc.opts.FPS
+	}
+	if scale == 0 {
+		scale = 1.0
+	}
+	return bps, maxFPS, scale
+}
+
+func remoteHostClampLimit(maxFPS, maxBitrateBps int, scale float64, encoderFPS int) (int, int, float64) {
+	if maxFPS > 0 {
+		if maxFPS < 5 {
+			maxFPS = 5
+		}
+		if encoderFPS > 0 && maxFPS > encoderFPS {
+			maxFPS = encoderFPS
+		}
+	} else {
+		maxFPS = 0
+	}
+	if maxBitrateBps > 0 {
+		maxBitrateBps = min(max(maxBitrateBps, remotertp.RemoteHostRelayBitrateMinBps), remotertp.RemoteHostBitrateMaxBps)
+	} else {
+		maxBitrateBps = 0
+	}
+	if scale > 0 {
+		scale = min(max(scale, 0.25), 1.0)
+	} else {
+		scale = 0
+	}
+	return maxFPS, maxBitrateBps, scale
+}
+
+// SetViewerPreferenceLimits applies explicit client residency-tier caps (e.g.
+// active, PiP, or background) immediately without the 2s network debounce.
+// Passing zero for any limit clears that preference constraint.
+func (m *RemoteHostManager) SetViewerPreferenceLimits(ctx context.Context, sessionID string, maxFPS, maxBitrateBps int, scale float64) error {
+	m.mu.Lock()
+	sess := m.sessions[sessionID]
+	if sess == nil || sess.viewer == nil {
+		m.mu.Unlock()
+		return nil
+	}
+	enc := m.encoders[sess.encoderKey]
+	if enc == nil {
+		m.mu.Unlock()
+		return nil
+	}
+	maxFPS, maxBitrateBps, scale = remoteHostClampLimit(maxFPS, maxBitrateBps, scale, enc.opts.FPS)
+	if maxFPS == 0 && maxBitrateBps == 0 && scale == 0 {
+		delete(enc.viewerPrefLimits, sess.viewer)
+	} else {
+		if enc.viewerPrefLimits == nil {
+			enc.viewerPrefLimits = make(map[*remoteHostViewer]remoteHostStreamLimit)
+		}
+		enc.viewerPrefLimits[sess.viewer] = remoteHostStreamLimit{
+			bps:    maxBitrateBps,
+			maxFPS: maxFPS,
+			scale:  scale,
+		}
+	}
+	applyBps, applyFPS, applyScale := remoteHostAggregateLimitsLocked(enc)
+	if applyBps == 0 && enc.lastBitrate > 0 {
+		applyBps = remotertp.RemoteHostBitrateMaxBps
+	}
+	if applyBps == enc.lastBitrate && applyFPS == enc.lastMaxFPS && applyScale == enc.lastScale {
+		m.mu.Unlock()
+		return nil
+	}
+	if applyBps > 0 {
+		enc.lastBitrate = applyBps
+	}
+	enc.lastMaxFPS = applyFPS
+	enc.lastScale = applyScale
+	enc.lastLimitAt = m.now()
+	key := sess.encoderKey
+	backend := m.env.Backend
+	m.mu.Unlock()
+
+	if setter, ok := backend.(kongproto.RemoteHostStreamLimitsSetter); ok {
+		return setter.SetStreamLimits(ctx, key, applyBps, applyFPS, applyScale)
+	}
+	if applyBps > 0 {
+		if setter, ok := backend.(remoteHostBitrateSetter); ok {
+			return setter.SetBitrate(ctx, key, applyBps)
+		}
+	}
+	return nil
 }

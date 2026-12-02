@@ -18,6 +18,9 @@ type Service interface {
 	Capture(ctx context.Context, encoderID string, opts CaptureOptions) iter.Seq2[Frame, error]
 	RequestKeyframe(ctx context.Context, encoderID string) error
 	SetBitrate(ctx context.Context, encoderID string, bps int) error
+	SetStreamLimits(ctx context.Context, encoderID string, bps, maxFPS int, scale float64) error
+	SetPrivacyMode(ctx context.Context, mode string) (PrivacyState, error)
+	SetHostAudioMute(ctx context.Context, muted bool) error
 	VerifyPeerProcess(ctx context.Context, pid int, bundleID, teamID string) (bool, error)
 	SendInput(ctx context.Context, events []InputEvent) error
 	ReleaseInput() error

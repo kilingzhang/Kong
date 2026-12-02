@@ -34,12 +34,14 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			ui.Column(c.Key("sidebar-no-projects")).Grow(1).Padding(6, 10).Children(func() {
 				ui.Text(c, tx.AgentNoProjectsHint()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Section)
 			})
+			s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
 			s.renderAgentSidebarFooter(c, t, p, tones, tx)
 			return
 		}
 
 		if strings.TrimSpace(*s.searchQuery) != "" {
 			s.renderAgentSidebarSearchResults(c, t, p, m, tx, activeSessionID)
+			s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
 			s.renderAgentSidebarFooter(c, t, p, tones, tx)
 			return
 		}
@@ -139,6 +141,7 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			}
 			s.renderAgentSidebarHoverCard(c, t, p, tx, previews.hover)
 		})
+		s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
 		s.renderAgentSidebarFooter(c, t, p, tones, tx)
 	})
 }

@@ -39,6 +39,18 @@ func TestRemoteDesktopPreferencesToolbarAndQuickInputs(t *testing.T) {
 	if rd.QuickInputs[1].ID != "qi-2x" {
 		t.Fatalf("expected collision-free ID qi-2x, got %q", rd.QuickInputs[1].ID)
 	}
+
+	rd.MaxFPS = 75
+	rd.CloseWindowAction = " PIP "
+	rd.Normalize()
+	if rd.MaxFPS != 0 || rd.CloseWindowAction != "pip" {
+		t.Fatalf("unexpected Normalize output: %+v", rd)
+	}
+	rd.CloseWindowAction = "background"
+	rd.Normalize()
+	if rd.CloseWindowAction != "" {
+		t.Fatalf("background action should normalize to empty default, got %q", rd.CloseWindowAction)
+	}
 }
 
 func TestComposerPreferencesProjectSelectionAndMeshFallback(t *testing.T) {

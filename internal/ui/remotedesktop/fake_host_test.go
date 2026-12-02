@@ -49,9 +49,13 @@ type fakeHost struct {
 	embeddedSurfID  string
 	embeddedVisible bool
 	embeddedFocused bool
-	openSettingsCat string
-	persisted       []kongproto.HostRecord
-	hubUpdates      atomic.Int32
+	openSettingsCat       string
+	persisted             []kongproto.HostRecord
+	hubUpdates            atomic.Int32
+	closeWindowAction     string
+	keepBackgroundFullFPS bool
+	autoPiPOnMinimize     bool
+	toasts                []string
 }
 
 func newTestController(t *testing.T) (*Controller, *fakeHost) {
@@ -205,6 +209,13 @@ func (h *fakeHost) RemoveQuickInput(id string) {
 }
 func (h *fakeHost) IsToolbarItemHidden(id string) bool { return h.hiddenToolbar[id] }
 func (h *fakeHost) ToggleToolbarItemHidden(id string)  { h.hiddenToolbar[id] = !h.hiddenToolbar[id] }
+func (h *fakeHost) QueueToast(_ string, title, body string) {
+	h.toasts = append(h.toasts, title+"|"+body)
+}
+func (h *fakeHost) CloseWindowAction() string          { return h.closeWindowAction }
+func (h *fakeHost) KeepBackgroundFullFPS() bool        { return h.keepBackgroundFullFPS }
+func (h *fakeHost) SetKeepBackgroundFullFPS(v bool)    { h.keepBackgroundFullFPS = v }
+func (h *fakeHost) AutoPiPOnMinimize() bool            { return h.autoPiPOnMinimize }
 
 type fakeRemoteSurface struct{ h uintptr }
 

@@ -12,6 +12,7 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
     private let decoderLock = NSLock()
     private var decoder: VideoDecoder?
     private var visible = false
+    private var pipActive = false
     private var closed = false
 
     private let displayLock = NSLock()
@@ -41,6 +42,11 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
             surface.setFrameSize(width: w, height: h)
         }
         surface.setSurfaceVisible(decoderLock.withLock { visible })
+        #if os(macOS)
+        surface.onPiPActiveChanged = { [weak self] active in
+            self?.handlePiPActiveChanged(active)
+        }
+        #endif
         view = surface
         surfaceLock.withLock { fastSurface = surface }
         return surface
@@ -147,7 +153,7 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
     func decode(data: Data, keyframe: Bool, ptsMicros: Int64) throws {
         let start = CACurrentMediaTime()
         let decodedResult: (sample: CMSampleBuffer?, width: Int, height: Int)? = try decoderLock.withLock {
-            guard !closed, visible else {
+            guard !closed, visible || pipActive else {
                 telemetry.recordDrop()
                 return nil
             }
@@ -193,11 +199,30 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
     }
 
     @MainActor func setVisible(visible: Bool) {
-        view?.setSurfaceVisible(visible && !closed)
-        if !visible { audioPlayer.setEnabled(false) }
+        let nextVisible = visible && !closed
+        #if os(macOS)
+        let keepPiP = view?.isPiPActive == true
+        #else
+        let keepPiP = false
+        #endif
+        view?.setSurfaceVisible(nextVisible)
+        if !nextVisible && !keepPiP { audioPlayer.setEnabled(false) }
         decoderLock.withLock {
-            self.visible = visible && !closed
-            if !self.visible { clearDecoder() }
+            self.visible = nextVisible
+            self.pipActive = keepPiP
+            if !self.visible && !self.pipActive { clearDecoder() }
+        }
+    }
+
+    @MainActor private func handlePiPActiveChanged(_ active: Bool) {
+        let stillVisible = decoderLock.withLock { () -> Bool in
+            self.pipActive = active
+            if !active && !self.visible { clearDecoder() }
+            return self.visible
+        }
+        if !active && !stillVisible && !closed {
+            audioPlayer.setEnabled(false)
+            view?.setSurfaceVisible(false)
         }
     }
 

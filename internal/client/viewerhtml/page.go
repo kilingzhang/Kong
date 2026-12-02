@@ -376,7 +376,14 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
   const SEMU_MAGIC = 0x53454d55;
   const SEMU_HEADER_BYTES = 16;
   const SEMU_FLAG_KEY = 1;
-  const SOFT_DECODE_QUEUE = 8;
+  const SOFT_DECODE_QUEUE = 24;
+  const HARD_DECODE_QUEUE = 64;
+  const KEYFRAME_RECOVERY_MS = 4000;
+  const BEHIND_WINDOW_MS = 30000;
+  const MAX_BEHIND_BEFORE_MJPEG = 3;
+  const KEYFRAME_REQ_COOLDOWN_MS = 500;
+  const RETRY_BASE_MS = 1000;
+  const RETRY_MAX_MS = 15000;
   const FRAME_DURATION_US = 16667;
   const IOS_ORIENTATIONS = ["portrait", "landscape_left", "portrait_upside_down", "landscape_right"];
   const HID_USAGE = {
@@ -491,13 +498,20 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
   let iosAdmitted = false;
   let iosInputUnavailable = false;
   let videoAbort = null;
+  let videoAbortReason = "";
+  let keyframeRecoveryTimer = null;
+  let iosBehindEvents = [];
+  const codecSupportCache = new Map();
   let peer = null;
   let firstFrame = false;
   let frameTimer = null;
   let retryTimers = {};
+  let retryAttempts = {};
+  let lastKeyframeReqMs = -Infinity;
   let lastHomePress = -Infinity;
   const webCodecsOK = typeof VideoDecoder !== "undefined" && typeof EncodedVideoChunk !== "undefined";
 
+  function resetRetry(key) { if (key) delete retryAttempts[key]; else retryAttempts = {}; }
   function clearFrameTimer() { if (frameTimer) { clearTimeout(frameTimer); frameTimer = null; } }
   function connecting(detail) {
     firstFrame = false;
@@ -510,6 +524,7 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
     if (firstFrame) return;
     firstFrame = true;
     clearFrameTimer();
+    resetRetry("video");
     setStatus("streaming");
   }
   function paint(source, w, h) {
@@ -528,15 +543,53 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
     frameReceived();
     if (!isIOS && androidFold && androidFold.supported) updateAndroidFoldUI();
   }
+  function clearKeyframeRecovery() {
+    if (keyframeRecoveryTimer) {
+      clearTimeout(keyframeRecoveryTimer);
+      keyframeRecoveryTimer = null;
+    }
+  }
   function closeDecoder() {
     decoderEpoch++;
+    configuring = false;
+    clearKeyframeRecovery();
     try { videoDecoder?.close(); } catch {}
     videoDecoder = null;
     awaitingKeyframe = true;
   }
+  function abortIosBehind() {
+    if (!videoAbort || videoAbort.signal.aborted) return;
+    videoAbortReason = "behind";
+    videoAbort.abort();
+    closeDecoder();
+  }
+  function armKeyframeRecovery() {
+    if (stopped || keyframeRecoveryTimer) return;
+    if (isIOS) {
+      const ac = videoAbort;
+      keyframeRecoveryTimer = setTimeout(() => {
+        keyframeRecoveryTimer = null;
+        if (!stopped && isIOS && awaitingKeyframe && videoAbort === ac) {
+          abortIosBehind();
+        }
+      }, KEYFRAME_RECOVERY_MS);
+      return;
+    }
+    const ws = socket;
+    const fg = videoGen;
+    keyframeRecoveryTimer = setTimeout(() => {
+      keyframeRecoveryTimer = null;
+      if (!stopped && !isIOS && awaitingKeyframe && socket === ws && videoGen === fg) {
+        recoverDecoder();
+      }
+    }, KEYFRAME_RECOVERY_MS);
+  }
   function scheduleRetry(key, fn) {
     if (stopped || retryTimers[key]) return;
-    retryTimers[key] = setTimeout(() => { delete retryTimers[key]; fn(); }, 1000);
+    const attempt = retryAttempts[key] || 0;
+    retryAttempts[key] = attempt + 1;
+    const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * Math.pow(2, Math.min(attempt, 4)));
+    retryTimers[key] = setTimeout(() => { delete retryTimers[key]; fn(); }, delay);
   }
   function fail(detail) {
     if (stopped) return;
@@ -548,6 +601,7 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
     if (stopped || mjpegMode || !isIOS) return;
     mjpegMode = true;
     applyChassisMode();
+    videoAbortReason = "";
     videoAbort?.abort();
     videoAbort = null;
     closeDecoder();
@@ -564,17 +618,19 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
     };
     pollMjpeg();
   }
-  function requestKeyframe() {
-    if (!isIOS && socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "reset-video", ack: false }));
-    }
+  function requestKeyframe(force) {
+    if (isIOS || !socket || socket.readyState !== WebSocket.OPEN) return;
+    const now = Date.now();
+    if (!force && now - lastKeyframeReqMs < KEYFRAME_REQ_COOLDOWN_MS) return;
+    lastKeyframeReqMs = now;
+    socket.send(JSON.stringify({ type: "reset-video", ack: false }));
   }
   function recoverDecoder() {
     if (isIOS) fallBackToMjpeg();
     else {
       closeDecoder();
       connecting("Video decoder restarted.");
-      requestKeyframe();
+      requestKeyframe(true);
     }
   }
   function makeDecoder(fg) {
@@ -594,35 +650,78 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
     });
     return dec;
   }
+  function decoderConfigKey(cfg) {
+    let key = cfg.codec || "";
+    if (cfg.description && cfg.description.length) {
+      const bytes = cfg.description instanceof Uint8Array ? cfg.description : new Uint8Array(cfg.description);
+      key += ":";
+      for (let i = 0; i < bytes.length; i++) {
+        key += bytes[i].toString(16).padStart(2, "0");
+      }
+    }
+    return key;
+  }
+  async function probeDecoderSupport(base) {
+    const hwCfg = { ...base, hardwareAcceleration: "prefer-hardware" };
+    const hwSup = await VideoDecoder.isConfigSupported(hwCfg).catch(() => ({ supported: false }));
+    if (hwSup && hwSup.supported) return "prefer-hardware";
+    const swSup = await VideoDecoder.isConfigSupported(base).catch(() => ({ supported: false }));
+    return (swSup && swSup.supported) ? "no-preference" : "unsupported";
+  }
   async function configureDecoder(cfg, isCurrent, fg) {
     const epoch = decoderEpoch;
-    const full = { ...cfg, optimizeForLatency: true };
-    const sup = await VideoDecoder.isConfigSupported(full).catch(() => ({ supported: false }));
+    const base = { ...cfg, optimizeForLatency: true };
+    const key = decoderConfigKey(cfg);
+    let mode = codecSupportCache.get(key);
+    if (!mode) {
+      mode = await probeDecoderSupport(base);
+      if (codecSupportCache.size >= 32) codecSupportCache.clear();
+      codecSupportCache.set(key, mode);
+    }
     if (!isCurrent() || epoch !== decoderEpoch) return false;
-    if (!sup.supported) {
+    if (mode === "unsupported") {
       if (!isIOS) fail("Browser cannot decode " + cfg.codec);
       return false;
     }
+    const chosen = mode === "prefer-hardware" ? { ...base, hardwareAcceleration: "prefer-hardware" } : base;
     try {
       if (!videoDecoder || videoDecoder.state === "closed") videoDecoder = makeDecoder(fg);
-      videoDecoder.configure(full);
+      videoDecoder.configure(chosen);
       return true;
     } catch (e) {
+      if (mode === "prefer-hardware") {
+        try {
+          if (!videoDecoder || videoDecoder.state === "closed") videoDecoder = makeDecoder(fg);
+          videoDecoder.configure(base);
+          codecSupportCache.set(key, "no-preference");
+          return true;
+        } catch (e2) {
+          if (!isIOS) fail("Video decoder error: " + e2.message);
+          return false;
+        }
+      }
       if (!isIOS) fail("Video decoder error: " + e.message);
       return false;
     }
   }
   function decodeChunk(isKey, data, pts) {
     if (!videoDecoder || videoDecoder.state !== "configured") return;
+    const q = videoDecoder.decodeQueueSize;
+    if (q > HARD_DECODE_QUEUE) {
+      if (!isIOS) { recoverDecoder(); return; }
+      abortIosBehind();
+      return;
+    }
+    if (q > SOFT_DECODE_QUEUE) {
+      awaitingKeyframe = true;
+      armKeyframeRecovery();
+      if (!isIOS) requestKeyframe(false);
+      return;
+    }
     if (awaitingKeyframe) {
       if (!isKey) return;
       awaitingKeyframe = false;
-    }
-    if (videoDecoder.decodeQueueSize > SOFT_DECODE_QUEUE) {
-      if (!isIOS) { recoverDecoder(); return; }
-      videoAbort?.abort();
-      closeDecoder();
-      return;
+      clearKeyframeRecovery();
     }
     try {
       videoDecoder.decode(new EncodedVideoChunk({
@@ -632,6 +731,37 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
       }));
       ts += FRAME_DURATION_US;
     } catch { recoverDecoder(); }
+  }
+
+  function trimIosBurst(chunks) {
+    if (chunks.length <= 1) return chunks;
+    let lastKeyIdx = -1;
+    let videoCount = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      const t = chunks[i].type;
+      if (t === "keyframe" || t === "delta") {
+        videoCount++;
+        if (t === "keyframe") lastKeyIdx = i;
+      }
+    }
+    if (lastKeyIdx <= 0) return chunks;
+    const behind = awaitingKeyframe || (videoDecoder && videoDecoder.decodeQueueSize > 4) || videoCount > SOFT_DECODE_QUEUE;
+    if (!behind) return chunks;
+    let latestDesc = null;
+    let latestSeed = null;
+    const out = [];
+    for (let i = 0; i < lastKeyIdx; i++) {
+      const ch = chunks[i];
+      if (ch.type === "description") latestDesc = ch;
+      else if (ch.type === "seed") latestSeed = ch;
+      else if (ch.type === "end") out.push(ch);
+    }
+    if (latestSeed) out.push(latestSeed);
+    if (latestDesc) out.push(latestDesc);
+    for (let i = lastKeyIdx; i < chunks.length; i++) {
+      out.push(chunks[i]);
+    }
+    return out;
   }
 
   async function primeIosHelper(gen) {
@@ -650,6 +780,7 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
     const demux = new AvccDemuxer();
     const ac = new AbortController();
     videoAbort = ac;
+    videoAbortReason = "";
     const isCurrent = () => !stopped && generation === gen && videoGen === fg && videoAbort === ac;
     let detail;
     try {
@@ -659,6 +790,7 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
         const body = await resp.json().catch(() => null);
         if (body && body.error === "stream_transport_locked" && body.transport === "webrtc") {
           videoAbort = null;
+          videoAbortReason = "";
           void startWebRtc({ transport: "webrtc" });
           return;
         }
@@ -666,12 +798,18 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
       if (!resp.ok || !resp.body) throw new Error("stream HTTP " + resp.status);
       const reader = resp.body.getReader();
       for (;;) {
-        const timer = setTimeout(() => { if (isCurrent()) { detail = "Video stalled. Reconnecting…"; ac.abort(); } }, 15000);
+        const timer = setTimeout(() => {
+          if (isCurrent()) {
+            videoAbortReason = "stalled";
+            detail = "Video stalled. Reconnecting…";
+            ac.abort();
+          }
+        }, 15000);
         let res;
         try { res = await reader.read(); } finally { clearTimeout(timer); }
         if (!isCurrent()) return;
         if (res.done) break;
-        for (const chunk of demux.push(res.value)) {
+        for (const chunk of trimIosBurst(demux.push(res.value))) {
           if (ac.signal.aborted) break;
           if (chunk.type === "seed") {
             createImageBitmap(new Blob([chunk.payload], { type: "image/jpeg" })).then((bmp) => {
@@ -679,9 +817,11 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
               finally { bmp.close(); }
             }).catch(() => {});
           } else if (chunk.type === "description") {
+            clearKeyframeRecovery();
             awaitingKeyframe = true;
             const ok = await configureDecoder({ codec: avcCodecString(chunk.payload), description: chunk.payload }, isCurrent, fg);
             if (!isCurrent()) return;
+            if (ac.signal.aborted) { await reader.cancel().catch(() => {}); break; }
             if (!ok) { await reader.cancel().catch(() => {}); fallBackToMjpeg(); return; }
           } else if (chunk.type === "keyframe" || chunk.type === "delta") {
             decodeChunk(chunk.type === "keyframe", chunk.payload);
@@ -690,14 +830,30 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
             return;
           }
         }
+        if (ac.signal.aborted) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
       }
     } catch (e) {
       if (!isCurrent()) return;
-      detail = detail || (ac.signal.aborted ? "Video decoder fell behind. Reconnecting…" : e.message);
+      detail = detail || (videoAbortReason === "behind" || ac.signal.aborted ? "Video decoder fell behind. Reconnecting…" : e.message);
     }
     if (isCurrent()) {
+      const wasBehind = videoAbortReason === "behind";
       videoAbort = null;
+      videoAbortReason = "";
       closeDecoder();
+      if (wasBehind) {
+        const now = Date.now();
+        iosBehindEvents = iosBehindEvents.filter((t) => now - t < BEHIND_WINDOW_MS);
+        iosBehindEvents.push(now);
+        if (iosBehindEvents.length >= MAX_BEHIND_BEFORE_MJPEG) {
+          fallBackToMjpeg();
+          return;
+        }
+        detail = detail || "Video decoder fell behind. Reconnecting…";
+      }
       connecting(detail);
       scheduleRetry("video", () => void readIosVideo());
     }
@@ -707,6 +863,7 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
     if (!peer) return;
     const cur = peer;
     peer = null;
+    try { cur.cleanup?.(); } catch {}
     try { cur.conn.close(); } catch {}
     cur.video.srcObject = null;
     cur.video.remove();

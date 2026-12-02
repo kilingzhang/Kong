@@ -150,3 +150,11 @@ type Service interface {
 	Stats() FrameStats
 	Close() error
 }
+
+// ReferenceDecoder is optionally implemented by Surfaces that can decode a
+// reference access unit without presenting it, allowing high-FPS catch-up
+// batches to preserve H.264/HEVC reference chains while displaying only the
+// newest frame.
+type ReferenceDecoder interface {
+	DecodeReference(data []byte, keyframe bool, ptsMicros int64) error
+}

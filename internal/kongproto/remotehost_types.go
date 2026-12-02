@@ -293,6 +293,8 @@ type RemoteHostInputEvent struct {
 	KeyCode     int      `json:"key_code,omitempty"`     // raw macOS CGKeyCode (0..255)
 	Precise     bool     `json:"precise,omitempty"`      // continuous trackpad/pixel scroll vs discrete wheel
 	ScrollPhase string   `json:"scroll_phase,omitempty"` // began, changed, ended, cancelled, momentum
+	Seq         uint64   `json:"seq,omitempty"`
+	Repeat      bool     `json:"repeat,omitempty"`
 }
 
 // RemoteHostSessionSummary is a capture session as listed by remotehost.capture.list.
@@ -316,6 +318,9 @@ type RemoteHostSettings struct {
 	AutoUnlockEnabled    bool                            `json:"auto_unlock_enabled,omitempty"`
 	AutoLockOnDisconnect bool                            `json:"auto_lock_on_disconnect,omitempty"`
 	KeepAwake            bool                            `json:"keep_awake,omitempty"`
+	PrivacyAutoMode      RemoteHostPrivacyMode           `json:"privacy_auto_mode,omitempty"`
+	MuteHostOnRemote     bool                            `json:"mute_host_on_remote,omitempty"`
+	PortForwardAllowLAN  bool                            `json:"port_forward_allow_lan,omitempty"`
 	MaxSessionMinutes    int                             `json:"max_session_minutes"`
 	AuditRetentionDays   int                             `json:"audit_retention_days"`
 	PromptedIdentities   map[string]RemoteHostPromptInfo `json:"prompted_identities,omitempty"`
@@ -428,4 +433,96 @@ type RemoteHostStartResult struct {
 	FPS       int                   `json:"fps"`
 	Reused    bool                  `json:"reused"`
 	Mode      RemoteHostCaptureMode `json:"mode"`
+}
+
+// RemoteHostPrivacyMode controls host screen privacy curtain / monitor off state.
+type RemoteHostPrivacyMode string
+
+const (
+	RemoteHostPrivacyOff       RemoteHostPrivacyMode = "off"
+	RemoteHostPrivacyCurtain   RemoteHostPrivacyMode = "curtain"
+	RemoteHostPrivacyScreenOff RemoteHostPrivacyMode = "screen_off"
+)
+
+// RemoteHostPrivacyState describes active privacy mode, host speaker mute, and guard status.
+type RemoteHostPrivacyState struct {
+	Mode           RemoteHostPrivacyMode   `json:"mode"`
+	HostMuted      bool                    `json:"host_muted"`
+	GuardActive    bool                    `json:"guard_active"`
+	GuardPID       int                     `json:"guard_pid,omitempty"`
+	SupportedModes []RemoteHostPrivacyMode `json:"supported_modes,omitempty"`
+}
+
+// PortForwardSpec defines one local-to-remote TCP port forwarding rule.
+type PortForwardSpec struct {
+	RuleID     string `json:"rule_id"`
+	LocalBind  string `json:"local_bind,omitempty"`
+	TargetHost string `json:"target_host"`
+	TargetPort int    `json:"target_port"`
+	NodeID     string `json:"node_id,omitempty"`
+}
+
+// PortForwardTicket is a short-lived one-time tunnel authorization ticket.
+type PortForwardTicket struct {
+	Ticket      string `json:"ticket"`
+	TargetHost  string `json:"target_host"`
+	TargetPort  int    `json:"target_port"`
+	ExpiresAtMs int64  `json:"expires_at_ms"`
+}
+
+// PortForwardRuleStatus reports one active TCP port forwarding listener rule.
+type PortForwardRuleStatus struct {
+	RuleID        string `json:"rule_id"`
+	LocalAddr     string `json:"local_addr"`
+	TargetHost    string `json:"target_host"`
+	TargetPort    int    `json:"target_port"`
+	NodeID        string `json:"node_id,omitempty"`
+	ActiveStreams int    `json:"active_streams"`
+	TotalStreams  uint64 `json:"total_streams"`
+}
+
+// RemoteHostStreamTelemetry carries host-side pipeline timings and congestion target state
+// piggybacked optionally on stream.pong when diagnostic HUD monitoring is active.
+type RemoteHostStreamTelemetry struct {
+	CaptureDelayUs   int64   `json:"capture_delay_us,omitempty"`
+	EncodeDelayUs    int64   `json:"encode_delay_us,omitempty"`
+	PacerDelayUs     int64   `json:"pacer_delay_us,omitempty"`
+	SenderLossPct    float64 `json:"sender_loss_pct,omitempty"`
+	FECOverheadPct   float64 `json:"fec_overhead_pct,omitempty"`
+	TargetBitrateBps int64   `json:"target_bitrate_bps,omitempty"`
+	TargetFPS        int     `json:"target_fps,omitempty"`
+	TargetScale      float64 `json:"target_scale,omitempty"`
+	CongestionState  string  `json:"congestion_state,omitempty"`
+}
+
+// RemoteHostReceiverNetStats reports sliding-window RTP loss and FEC/NACK recovery counts.
+type RemoteHostReceiverNetStats struct {
+	RawLossPct        float64 `json:"raw_loss_pct"`
+	EffectiveLossPct  float64 `json:"effective_loss_pct"`
+	FECRecoveredPkts  uint64  `json:"fec_recovered_pkts"`
+	NACKRecoveredPkts uint64  `json:"nack_recovered_pkts"`
+	WindowPackets     uint64  `json:"window_packets"`
+}
+
+// RemoteHostCapabilities describes hardware video/display capabilities reported in doctor output.
+type RemoteHostCapabilities struct {
+	HEVC           bool `json:"supports_hevc"`
+	Chroma444      bool `json:"supports_chroma_444"`
+	HDR            bool `json:"supports_hdr"`
+	ZeroCopy       bool `json:"supports_zero_copy"`
+	VirtualDisplay bool `json:"supports_virtual_display"`
+}
+
+// RemoteHostDoctorReport is the redacted diagnostic report for remotehost.doctor and kong inspect remotehost.
+type RemoteHostDoctorReport struct {
+	Platform         string                  `json:"platform"`
+	Backend          string                  `json:"backend"`
+	Permissions      map[string]string       `json:"permissions"`
+	HardwareEncoder  string                  `json:"hardware_encoder"`
+	Capabilities     RemoteHostCapabilities  `json:"capabilities"`
+	PrivacyModes     []RemoteHostPrivacyMode `json:"privacy_modes"`
+	PortForwardReady bool                    `json:"port_forward_ready"`
+	GuardHealthy     bool                    `json:"guard_healthy"`
+	ActiveSessions   int                     `json:"active_sessions"`
+	ActiveLeases     int                     `json:"active_leases"`
 }

@@ -93,6 +93,7 @@ type Host interface {
 	Msg() locales.Messages
 	TransportBadgeText(tx locales.Messages, kind string) string
 	InvalidateAgentCodeLinkCachesForServer(serverID string)
+	NotifyRemoteDesktopNetworkOrHostReady(hostID string)
 
 	SyncTrayMenu()
 	SyncUIDispatchEvidence()

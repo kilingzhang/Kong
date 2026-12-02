@@ -1,0 +1,360 @@
+package remotedesktop
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
+)
+
+func canonicalSessionKey(rec kongproto.HostRecord) string {
+	return kit.FirstNonEmptyString(
+		strings.TrimSpace(rec.ID),
+		strings.TrimSpace(rec.HostID),
+		strings.TrimSpace(rec.Label),
+	)
+}
+
+func (r *Controller) ensurePool() {
+	if r.sessions == nil {
+		r.sessions = make(map[string]*remoteDesktopState)
+	}
+}
+
+func (r *Controller) allocateGen() uint64 {
+	r.nextGen++
+	return r.nextGen
+}
+
+func (r *Controller) isActiveSession(st *remoteDesktopState) bool {
+	if r == nil || st == nil {
+		return false
+	}
+	if r.activeKey != "" && r.sessions != nil && r.sessions[r.activeKey] == st {
+		return true
+	}
+	return st == &r.idle && r.activeKey == ""
+}
+
+func (r *Controller) sessionByKey(key string) *remoteDesktopState {
+	if r == nil || r.sessions == nil {
+		return nil
+	}
+	return r.sessions[strings.TrimSpace(key)]
+}
+
+func (r *Controller) sessionByGen(gen uint64) *remoteDesktopState {
+	if r == nil || gen == 0 {
+		return nil
+	}
+	for _, st := range r.sessions {
+		if st != nil && st.gen == gen {
+			return st
+		}
+	}
+	if r.idle.open && r.idle.gen == gen {
+		return &r.idle
+	}
+	return nil
+}
+
+func (r *Controller) findSessionForRecord(rec kongproto.HostRecord) (*remoteDesktopState, string) {
+	if r == nil || r.sessions == nil {
+		return nil, ""
+	}
+	key := canonicalSessionKey(rec)
+	if key != "" {
+		if st := r.sessions[key]; st != nil && st.open {
+			return st, key
+		}
+	}
+	recID := strings.TrimSpace(rec.ID)
+	hostID := strings.TrimSpace(rec.HostID)
+	for k, st := range r.sessions {
+		if st == nil || !st.open {
+			continue
+		}
+		if (recID != "" && st.recordID == recID) || (hostID != "" && st.hostID == hostID) {
+			return st, k
+		}
+	}
+	return nil, ""
+}
+
+func (r *Controller) activatePoolKey(rec kongproto.HostRecord) (*remoteDesktopState, string, bool) {
+	r.ensurePool()
+	if existing, existKey, ok := r.reusePoolMatch(rec); ok {
+		return existing, existKey, true
+	}
+	key := canonicalSessionKey(rec)
+	if key == "" {
+		key = "host"
+	}
+	if r.activeKey != "" && r.activeKey != key {
+		r.parkActiveSessionForSwitch()
+	}
+	st := r.sessions[key]
+	if st == nil {
+		st = &remoteDesktopState{}
+		r.sessions[key] = st
+		r.appendSessionOrder(key)
+	}
+	st.connMeta.sessionKey = key
+	r.activeKey = key
+	return st, key, false
+}
+
+func (r *Controller) reusePoolMatch(rec kongproto.HostRecord) (*remoteDesktopState, string, bool) {
+	existing, existKey := r.findSessionForRecord(rec)
+	if existing == nil || !existing.open {
+		return nil, "", false
+	}
+	if r.activeKey != "" && r.activeKey != existKey {
+		r.parkActiveSessionForSwitch()
+	}
+	r.activeKey = existKey
+	existing.connMeta.sessionKey = existKey
+	return existing, existKey, true
+}
+
+func (r *Controller) appendSessionOrder(key string) {
+	for _, k := range r.sessionOrder {
+		if k == key {
+			return
+		}
+	}
+	r.sessionOrder = append(r.sessionOrder, key)
+}
+
+func (r *Controller) removeSessionFromPool(key string) {
+	if r.sessions != nil {
+		delete(r.sessions, key)
+	}
+	out := r.sessionOrder[:0]
+	for _, k := range r.sessionOrder {
+		if k != key {
+			out = append(out, k)
+		}
+	}
+	r.sessionOrder = out
+	if r.activeKey == key {
+		r.activeKey = ""
+	}
+}
+
+func (r *Controller) parkActiveSessionForSwitch() {
+	cur := r.remoteDesktopState()
+	if cur == nil || !cur.open || cur == &r.idle {
+		return
+	}
+	if cur.leaseID != "" && len(cur.softKB.modifiers) > 0 {
+		releaseRemoteKeys(cur.client, cur.sessionID, cur.leaseID, cur.softKB.modifiers, cur.target.DisplayID)
+	}
+	cur.cursorClip.pointerLock.release()
+	cur.viewportHUD.pointerLocked = false
+	cur.viewportHUD.pointerLockHintUntil = time.Time{}
+	if cur.appLib.miniMonitor.active {
+		r.exitRDFloatingPiPStateOnly(cur)
+	}
+	r.unbindSessionLifecycle(cur)
+	cur.residency.parkedInBackground = true
+	r.applySessionResidencyTier(cur)
+}
+
+// ResidentSessions returns a snapshot of all live, connecting, or reconnecting
+// Remote Desktop sessions in deterministic open order.
+func (r *Controller) ResidentSessions() []ResidentSessionSummary {
+	if r == nil || len(r.sessions) == 0 {
+		return nil
+	}
+	out := make([]ResidentSessionSummary, 0, len(r.sessionOrder))
+	seen := make(map[string]bool, len(r.sessionOrder))
+	collect := func(key string, st *remoteDesktopState) {
+		if st == nil || !st.open {
+			return
+		}
+		phase := "live"
+		switch {
+		case st.residency.reconnecting:
+			phase = "reconnecting"
+		case st.phase == remoteDesktopConnecting || st.phase == remoteDesktopReady:
+			phase = "connecting"
+		}
+		lbl := strings.TrimSpace(st.label)
+		if lbl == "" {
+			lbl = kit.FirstNonEmptyString(st.hostID, st.recordID, key)
+		}
+		tier := st.residency.tier
+		if !st.residency.tierApplied {
+			tier = r.desiredSessionResidencyTier(st)
+		}
+		out = append(out, ResidentSessionSummary{
+			Key:              key,
+			HostID:           st.hostID,
+			RecordID:         st.recordID,
+			Label:            lbl,
+			Phase:            phase,
+			Tier:             tier.String(),
+			Controlling:      st.leaseID != "" && st.phase == remoteDesktopStreaming,
+			ReconnectAttempt: st.residency.reconnectAttempt,
+			Active:           r.isActiveSession(st) && !st.residency.parkedInBackground,
+			PiP:              st.appLib.miniMonitor.active || st.appShot.pipActive,
+		})
+	}
+	for _, key := range r.sessionOrder {
+		seen[key] = true
+		collect(key, r.sessions[key])
+	}
+	for key, st := range r.sessions {
+		if !seen[key] {
+			collect(key, st)
+		}
+	}
+	return out
+}
+
+// FocusSession brings a backgrounded or pooled Remote Desktop session back into
+// the foreground window and switches it to active streaming limits.
+func (r *Controller) FocusSession(key string) {
+	if r == nil {
+		return
+	}
+	st := r.sessionByKey(key)
+	if st == nil || !st.open {
+		return
+	}
+	if r.activeKey != key {
+		r.parkActiveSessionForSwitch()
+		r.activeKey = key
+	}
+	r.restoreSessionVisibility(st)
+}
+
+// ToggleFloatingPiPForSession focuses key (if needed) and toggles Floating PiP.
+func (r *Controller) ToggleFloatingPiPForSession(key string) {
+	if r == nil {
+		return
+	}
+	st := r.sessionByKey(key)
+	if st == nil || !st.open {
+		return
+	}
+	if r.activeKey == key && st.appLib.miniMonitor.active {
+		r.exitRDMiniMonitor(st)
+		r.host.InvalidateAllWindows()
+		return
+	}
+	r.FocusSession(key)
+	r.enterRDMiniMonitor(st)
+	r.host.InvalidateAllWindows()
+}
+
+// DisconnectSession explicitly tears down one pooled Remote Desktop session,
+// notifies the remote host to release control & stop capture, and closes the
+// dedicated window if it was active.
+func (r *Controller) DisconnectSession(key string, notifyHost bool) {
+	if r == nil {
+		return
+	}
+	st := r.sessionByKey(key)
+	if st == nil {
+		if key == "" || key == r.activeKey {
+			r.closeRemoteDesktop(notifyHost)
+		}
+		return
+	}
+	wasActive := r.isActiveSession(st)
+	r.disconnectSessionWith(st, notifyHost, true)
+	if wasActive {
+		r.host.CloseDedicatedWindow()
+		r.host.MarkVisibleActiveSessionRead()
+	}
+}
+
+// CloseAll explicitly disconnects every active or backgrounded Remote Desktop session.
+func (r *Controller) CloseAll(notifyHost bool) {
+	if r == nil {
+		return
+	}
+	keys := make([]string, 0, len(r.sessions))
+	for key := range r.sessions {
+		keys = append(keys, key)
+	}
+	for _, key := range keys {
+		if st := r.sessions[key]; st != nil {
+			r.disconnectSessionWith(st, notifyHost, false)
+		}
+	}
+	if r.idle.needsCleanup() {
+		r.disconnectSessionWith(&r.idle, notifyHost, false)
+	}
+	r.activeKey = ""
+	r.host.CloseDedicatedWindow()
+	r.host.InvalidateAllWindows()
+}
+
+func (r *Controller) disconnectSessionWith(st *remoteDesktopState, notifyHost, invalidate bool) {
+	if st == nil {
+		return
+	}
+	key := st.connMeta.sessionKey
+	if !st.needsCleanup() {
+		if key != "" {
+			r.removeSessionFromPool(key)
+		}
+		return
+	}
+	sessionID := st.sessionID
+	leaseID := st.leaseID
+	virtualDispID := st.avDisplay.virtualDisplayID
+	restoreWins := st.appLib.appModeUsed
+	client := st.client
+	prevRPID := st.connMeta.embeddedRPBlockID
+	prevSurfID := st.connMeta.embeddedSurfaceID
+	shouldNotify := notifyHost && client != nil && (sessionID != "" || virtualDispID != 0 || restoreWins)
+	st.softKB.pausedAt = time.Time{}
+	if r.isActiveSession(st) {
+		r.unbindRemoteDesktopLifecycle()
+	} else {
+		r.unbindSessionLifecycle(st)
+	}
+	st.teardownLocalWith(!shouldNotify)
+	st.reset()
+	if key != "" {
+		r.removeSessionFromPool(key)
+	}
+	if prevRPID != "" && prevSurfID != "" {
+		r.host.DetachEmbeddedTab(prevRPID, prevSurfID)
+	}
+	if invalidate {
+		r.host.InvalidateAllWindows()
+	}
+	if !shouldNotify {
+		return
+	}
+	go releaseAndStopRemoteSession(client, sessionID, leaseID, virtualDispID, restoreWins)
+}
+
+func releaseAndStopRemoteSession(client *kongrpc.Client, sessionID, leaseID string, virtualDispID uint32, restoreWins bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	defer client.Close(ctx)
+	if leaseID != "" && sessionID != "" {
+		_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{
+			"session_id": sessionID,
+			"lease_id":   leaseID,
+		}, nil)
+	}
+	if sessionID != "" {
+		_, _ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
+	}
+	if restoreWins {
+		_, _ = client.Call(ctx, "remotehost.window.restore", map[string]any{}, nil)
+	}
+	if virtualDispID != 0 {
+		_, _ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
+	}
+}

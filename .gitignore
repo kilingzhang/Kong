@@ -10,6 +10,7 @@
 *.so
 *.dylib
 mygo_windows_*.syso
+**/rust/target/
 
 # Go test & coverage artifacts
 *.test

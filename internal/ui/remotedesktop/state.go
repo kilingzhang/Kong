@@ -10,6 +10,7 @@ import (
 )
 
 type rdConnTargetState struct {
+	sessionKey          string
 	openInSettings      bool
 	pickerTargetBlockID string
 	embeddedRPBlockID   string
@@ -85,6 +86,7 @@ type rdCursorClipboardState struct {
 	clipboardSyncDisabled bool
 	localIME              bool
 	dropHover             bool
+	touch                 rdTouchGestureState
 }
 
 type rdPopoverMenusState struct {
@@ -109,6 +111,32 @@ type rdUnlockModalState struct {
 	fnKeysOpen      bool
 }
 
+const (
+	rdHUDModeExpanded = "expanded"
+	rdHUDModeCompact  = "compact"
+	rdMiniMonitorFPS  = 24
+)
+
+type rdHUDLinkTelemetry struct {
+	capDelayMs        float64
+	encodeDelayMs     float64
+	pacerDelayMs      float64
+	halfRTTMs         float64
+	assemblyDelayMs   float64
+	decodeRenderMs    float64
+	rawLossPct        float64
+	effectiveLossPct  float64
+	fecRecoveredPkts  uint64
+	nackRecoveredPkts uint64
+	windowPackets     uint64
+	senderLossPct     float64
+	fecOverheadPct    float64
+	targetBitrateBps  int64
+	targetFPS         int
+	targetScale       float64
+	congestionState   string
+}
+
 type rdViewportTelemetryState struct {
 	scaleActual          bool
 	zoomMode             bool
@@ -119,16 +147,85 @@ type rdViewportTelemetryState struct {
 	lastCanvasH          float32
 	nativeLetterLeft     float32
 	nativeLetterTop      float32
+	hudMode              string
+	streamConnectedAt    time.Time
 	frameDecoded         int64
 	frameDrops           int64
 	rttMs                int64
 	rttUs                int64
 	hasRTT               bool
 	decodeMs             float64
+	frameLatencyMs       float64
 	bitrateBps           float64
 	shownFPS             float64
 	stutters             int64
 	stutterTimeline      []float64
+	link                 rdHUDLinkTelemetry
+}
+
+func (v *rdViewportTelemetryState) recomputeFrameLatency() {
+	if v == nil {
+		return
+	}
+	rttUs := v.rttUs
+	if rttUs <= 0 && v.rttMs > 0 {
+		rttUs = v.rttMs * 1000
+	}
+	v.link.halfRTTMs = float64(rttUs) / 2000.0
+	if v.link.decodeRenderMs <= 0 && v.decodeMs > 0 {
+		v.link.decodeRenderMs = v.decodeMs
+	}
+	v.frameLatencyMs = v.link.capDelayMs + v.link.encodeDelayMs + v.link.pacerDelayMs +
+		v.link.halfRTTMs + v.link.assemblyDelayMs + v.link.decodeRenderMs
+}
+
+func (v *rdViewportTelemetryState) effectiveFrameLatencyMs() float64 {
+	if v == nil {
+		return 0
+	}
+	if v.frameLatencyMs > 0 {
+		return v.frameLatencyMs
+	}
+	halfRTT := v.link.halfRTTMs
+	if halfRTT <= 0 {
+		if v.rttUs > 0 {
+			halfRTT = float64(v.rttUs) / 2000.0
+		} else if v.rttMs > 0 {
+			halfRTT = float64(v.rttMs) / 2.0
+		}
+	}
+	decRnd := v.link.decodeRenderMs
+	if decRnd <= 0 && v.decodeMs > 0 {
+		decRnd = v.decodeMs
+	}
+	return v.link.capDelayMs + v.link.encodeDelayMs + v.link.pacerDelayMs +
+		halfRTT + v.link.assemblyDelayMs + decRnd
+}
+
+func (v *rdViewportTelemetryState) resetTelemetry() {
+	if v == nil {
+		return
+	}
+	v.streamConnectedAt = time.Time{}
+	v.frameDecoded, v.frameDrops = 0, 0
+	v.rttMs, v.rttUs, v.hasRTT = 0, 0, false
+	v.decodeMs = 0
+	v.frameLatencyMs = 0
+	v.bitrateBps = 0
+	v.shownFPS = 0
+	v.stutters = 0
+	v.stutterTimeline = nil
+	v.link = rdHUDLinkTelemetry{}
+}
+
+type rdMiniMonitorState struct {
+	active           bool
+	savedViewMode    string
+	savedUserView    bool
+	savedFPS         int
+	savedW           int
+	savedH           int
+	savedAlwaysOnTop bool
 }
 
 type rdAVVirtualDisplayState struct {
@@ -166,6 +263,7 @@ type rdAppLibraryState struct {
 	appForgetGen      uint64              // incremented on optimistic close/quit/reset to discard stale in-flight refreshes
 	appRefreshRunning bool                // true while App Mode background refresh/verify loop is active
 	appsLoaded        bool                // true once first App Library refresh finishes (distinguishes Loading vs Empty)
+	miniMonitor       rdMiniMonitorState
 }
 
 type rdAppStageState struct {
@@ -250,4 +348,56 @@ type rdSoftKeyboardState struct {
 	pausedForBackground bool
 	windowOff           []func()
 	telemetryFlags      *atomic.Uint32
+}
+
+type rdResidencyTier int
+
+const (
+	rdTierActive rdResidencyTier = iota
+	rdTierPiP
+	rdTierBackground
+)
+
+func (t rdResidencyTier) String() string {
+	switch t {
+	case rdTierPiP:
+		return "pip"
+	case rdTierBackground:
+		return "background"
+	default:
+		return "active"
+	}
+}
+
+type rdResidencyState struct {
+	tier               rdResidencyTier
+	appliedTier        rdResidencyTier
+	appliedFPS         int
+	appliedBps         int
+	appliedScale       float64
+	tierApplied        bool
+	parkedInBackground bool
+	occluded           bool
+	closeToastShown    bool
+	reconnecting       bool
+	reconnectAttempt   int
+	reconnectSeq       uint64
+	reconnectNextAt    time.Time
+	reconnectWake      chan struct{}
+	lastDisconnectErr  string
+}
+
+// ResidentSessionSummary describes one live or reconnecting Remote Desktop
+// session held in Controller's multi-host pool for Sidebar and Tray UI.
+type ResidentSessionSummary struct {
+	Key              string
+	HostID           string
+	RecordID         string
+	Label            string
+	Phase            string // "live" | "reconnecting" | "connecting"
+	Tier             string // "active" | "pip" | "background"
+	Controlling      bool
+	ReconnectAttempt int
+	Active           bool
+	PiP              bool
 }

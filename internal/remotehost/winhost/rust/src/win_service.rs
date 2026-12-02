@@ -1,6 +1,6 @@
 use crate::mygo::{
     AppEntry, CaptureOptions, ClipboardSnapshot, Context, CursorState, Display, DisplayMode, Error,
-    Frame, Info, InputEvent, SecurityState, Service, Stream, Window, WindowPlacement,
+    Frame, Info, InputEvent, PrivacyState, SecurityState, Service, Stream, Window, WindowPlacement,
 };
 use crate::win_capture::start_capture_stream;
 use crate::win_clipboard::ClipboardManager;
@@ -79,6 +79,27 @@ impl Service for WinHostService {
         Ok(())
     }
 
+    fn set_stream_limits(
+        &self,
+        _ctx: &Context,
+        encoder_id: String,
+        bps: i64,
+        max_fps: i64,
+        scale: f64,
+    ) -> Result<(), Error> {
+        self.encoders
+            .set_stream_limits(&encoder_id, bps, max_fps, scale);
+        Ok(())
+    }
+
+    fn set_privacy_mode(&self, _ctx: &Context, mode: String) -> Result<PrivacyState, Error> {
+        crate::win_privacy::set_privacy_mode(&mode)
+    }
+
+    fn set_host_audio_mute(&self, _ctx: &Context, muted: bool) -> Result<(), Error> {
+        crate::win_privacy::set_host_audio_mute(muted)
+    }
+
     fn verify_peer_process(
         &self,
         _ctx: &Context,
@@ -143,15 +164,15 @@ impl Service for WinHostService {
     fn ensure_virtual_display(
         &self,
         _ctx: &Context,
-        _width: i64,
-        _height: i64,
-        _hidpi: bool,
+        width: i64,
+        height: i64,
+        hidpi: bool,
     ) -> Result<Display, Error> {
-        Err(Error::Unsupported)
+        crate::win_virtual_display::ensure_virtual_display(width, height, hidpi)
     }
 
     fn destroy_virtual_display(&self, _ctx: &Context) -> Result<(), Error> {
-        Ok(())
+        crate::win_virtual_display::destroy_virtual_display()
     }
 
     fn apps(&self, _ctx: &Context) -> Result<Vec<AppEntry>, Error> {

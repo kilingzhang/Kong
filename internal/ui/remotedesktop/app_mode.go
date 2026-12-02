@@ -843,3 +843,23 @@ func (r *Controller) remoteDesktopReturnToPlaced() {
 	}
 	r.remoteDesktopFocusAppWindow(*st.appLib.activeAppWindow)
 }
+
+func (r *Controller) remoteDesktopToggleMiniMonitor() {
+	st := r.remoteDesktopState()
+	if !st.open {
+		return
+	}
+	if !st.appLib.miniMonitor.active {
+		r.enterRDMiniMonitor(st)
+		return
+	}
+	r.exitRDMiniMonitor(st)
+}
+
+func (r *Controller) enterRDMiniMonitor(st *remoteDesktopState) {
+	r.enterRDFloatingPiP(st)
+}
+
+func (r *Controller) exitRDMiniMonitor(st *remoteDesktopState) {
+	r.exitRDFloatingPiP(st)
+}

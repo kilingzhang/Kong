@@ -1,0 +1,62 @@
+// Package linuxhost bridges native Linux screen capture (X11/Xvfb and Wayland
+// Portal/PipeWire), input injection (XTest, libei EIS, and /dev/uinput), audio
+// capture, clipboard, display modes, and logind/PAM unlock via MyGo.
+// Active spec: docs/specs/remote-desktop-and-permissions.md
+package linuxhost
+
+import (
+	"context"
+	"iter"
+
+	"github.com/egoist/mygo/native"
+)
+
+//mygo:native
+type Service interface {
+	Info(ctx context.Context) (Info, error)
+	Displays(ctx context.Context) ([]Display, error)
+	Windows(ctx context.Context) ([]Window, error)
+	Capture(ctx context.Context, encoderID string, opts CaptureOptions) iter.Seq2[Frame, error]
+	RequestKeyframe(ctx context.Context, encoderID string) error
+	SetBitrate(ctx context.Context, encoderID string, bps int) error
+	SetStreamLimits(ctx context.Context, encoderID string, bps, maxFPS int, scale float64) error
+	SetPrivacyMode(ctx context.Context, mode string) (PrivacyState, error)
+	SetHostAudioMute(ctx context.Context, muted bool) error
+	VerifyPeerProcess(ctx context.Context, pid int, bundleID, teamID string) (bool, error)
+	SendInput(ctx context.Context, events []InputEvent) error
+	ReleaseInput() error
+	GetClipboard(ctx context.Context, lastChangeCount int64) (ClipboardSnapshot, error)
+	SetClipboard(ctx context.Context, text string) error
+	SetClipboardImage(ctx context.Context, png []byte) error
+	CursorShape(ctx context.Context) (string, error)
+	CursorState(ctx context.Context, displayID uint32) (CursorState, error)
+	DisplayModes(ctx context.Context, displayID uint32) ([]DisplayMode, error)
+	SetDisplayMode(ctx context.Context, displayID uint32, width, height int, hidpi bool) error
+	RestoreDisplayModes(ctx context.Context) error
+	EnsureVirtualDisplay(ctx context.Context, width, height int, hidpi bool) (Display, error)
+	DestroyVirtualDisplay(ctx context.Context) error
+	Apps(ctx context.Context) ([]AppEntry, error)
+	OpenApp(ctx context.Context, bundleID, path string) error
+	FocusWindow(ctx context.Context, pid int, windowID, displayID uint32, fit bool) (WindowPlacement, error)
+	WindowAction(ctx context.Context, pid int, windowID uint32, action string) error
+	WindowSnapshot(ctx context.Context, windowID uint32) ([]byte, error)
+	RestoreWindows(ctx context.Context) error
+	SetStateDir(ctx context.Context, dir string) error
+	SetKeepAwake(ctx context.Context, enabled bool) error
+	SaveUnlockPassword(ctx context.Context, account, password string) error
+	LoadUnlockPassword(ctx context.Context, account string) (string, error)
+	DeleteUnlockPassword(ctx context.Context, account string) error
+	UnlockWithPassword(ctx context.Context, password string) error
+	LockScreen(ctx context.Context) error
+	Security(ctx context.Context) (SecurityState, error)
+	Close() error
+}
+
+var (
+	ErrPermissionRequired = native.NewError("permission_required")
+	ErrPermissionDenied   = native.NewError("permission_denied")
+	ErrScreenLocked       = native.NewError("screen_locked")
+	ErrSecureInputActive  = native.NewError("secure_input_active")
+	ErrTargetReadOnly     = native.NewError("target_read_only")
+	ErrTargetNotFound     = native.NewError("target_not_found")
+)

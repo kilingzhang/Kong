@@ -15,9 +15,69 @@
 //! physical NIC, bypassing `utun` completely while keeping LAN and loopback
 //! sockets untouched.
 
-use std::net::Ipv4Addr;
-#[cfg(not(target_os = "macos"))]
-use std::net::SocketAddr;
+use std::collections::HashSet;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+/// Excludes virtual container, tunnel, bridge, and loopback interfaces across
+/// Linux and macOS (matching `kongproto.IsVirtualOrNonLANInterface`).
+pub(crate) fn is_virtual_iface_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return true;
+    }
+    for prefix in [
+        "docker", "br-", "veth", "virbr", "zt", "tailscale", "wg", "cni", "flannel", "podman",
+        "tun", "tap", "lo", "utun", "awdl", "llw", "bridge", "ap", "gif", "stf", "anpi",
+        "pdp_ip", "ipsec", "ppp", "vmnet", "vmenet", "feth", "cali", "cilium", "kube",
+        "wireguard", "vboxnet", "vmware", "vethernet", "colima", "orb",
+    ] {
+        if lower.starts_with(prefix) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_link_local_addr(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_link_local(),
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+    }
+}
+
+/// Filters candidate `DirectAddrs` using observed `(interface_name, ip)` pairs
+/// so Linux container/bridge/tunnel NICs (`docker`, `br-`, `veth`, `virbr`,
+/// `zt`, `tailscale`, `wg`, `cni`, `flannel`, `podman`, `tun`, `tap`, `lo`, `utun`)
+/// are not broadcast to peers, while preserving physical LAN and public QAD IPs.
+pub(crate) fn filter_direct_addrs_with_ifaces(
+    addrs: &[SocketAddr],
+    ifaces: &[(String, IpAddr)],
+) -> Vec<SocketAddr> {
+    let mut physical_ips: HashSet<IpAddr> = HashSet::new();
+    let mut virtual_ips: HashSet<IpAddr> = HashSet::new();
+    for (name, ip) in ifaces {
+        if is_virtual_iface_name(name) {
+            virtual_ips.insert(*ip);
+        } else {
+            physical_ips.insert(*ip);
+        }
+    }
+
+    addrs
+        .iter()
+        .copied()
+        .filter(|sa| {
+            let ip = sa.ip();
+            if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || is_link_local_addr(&ip) {
+                return false;
+            }
+            if virtual_ips.contains(&ip) && !physical_ips.contains(&ip) {
+                return false;
+            }
+            true
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PhysicalIface {
@@ -95,15 +155,7 @@ mod macos {
     }
 
     fn is_virtual_iface_name(name: &str) -> bool {
-        for prefix in [
-            "lo", "utun", "awdl", "llw", "bridge", "ap", "gif", "stf", "anpi", "pdp_ip", "ipsec",
-            "ppp", "vmnet", "vmenet", "feth",
-        ] {
-            if name.starts_with(prefix) {
-                return true;
-            }
-        }
-        false
+        super::is_virtual_iface_name(name)
     }
 
     pub(super) fn prefix_len_from_mask(mask: Ipv4Addr) -> u8 {
@@ -505,24 +557,114 @@ mod macos {
 pub(crate) use macos::{detect_fake_ip_tun_plan, detect_local_ipv4_mtu, pin_bound_udp_sockets};
 
 #[cfg(target_os = "linux")]
-pub(crate) fn detect_local_ipv4_mtu(_plan: Option<&PhysicalBypassPlan>) -> Option<u16> {
-    let Ok(entries) = std::fs::read_dir("/sys/class/net") else {
-        return None;
-    };
-    let mut best: Option<u16> = None;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        let lower = name.to_ascii_lowercase();
-        if ["lo", "docker", "br-", "veth", "virbr", "tailscale", "wg", "tun", "tap", "utun"]
-            .iter()
-            .any(|p| lower.starts_with(p))
-        {
-            continue;
+mod linux_ifaces {
+    use std::ffi::{c_char, c_int, c_void, CStr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    const AF_INET: u16 = 2;
+    const AF_INET6: u16 = 10;
+    const IFF_UP: u32 = 0x1;
+    const IFF_RUNNING: u32 = 0x40;
+
+    #[repr(C)]
+    struct SockAddr {
+        sa_family: u16,
+        sa_data: [u8; 14],
+    }
+
+    #[repr(C)]
+    struct SockAddrIn {
+        sin_family: u16,
+        sin_port: u16,
+        sin_addr: [u8; 4],
+        sin_zero: [u8; 8],
+    }
+
+    #[repr(C)]
+    struct SockAddrIn6 {
+        sin6_family: u16,
+        sin6_port: u16,
+        sin6_flowinfo: u32,
+        sin6_addr: [u8; 16],
+        sin6_scope_id: u32,
+    }
+
+    #[repr(C)]
+    struct IfAddrs {
+        ifa_next: *mut IfAddrs,
+        ifa_name: *mut c_char,
+        ifa_flags: u32,
+        ifa_addr: *mut SockAddr,
+        ifa_netmask: *mut SockAddr,
+        ifa_ifu: *mut c_void,
+        ifa_data: *mut c_void,
+    }
+
+    extern "C" {
+        fn getifaddrs(ifap: *mut *mut IfAddrs) -> c_int;
+        fn freeifaddrs(ifa: *mut IfAddrs);
+    }
+
+    pub(super) fn enumerate_iface_ips() -> Vec<(String, IpAddr)> {
+        let mut out = Vec::new();
+        let mut ifap: *mut IfAddrs = std::ptr::null_mut();
+        if unsafe { getifaddrs(&mut ifap) } != 0 || ifap.is_null() {
+            return out;
         }
-        let Ok(state) = std::fs::read_to_string(format!("/sys/class/net/{name}/operstate")) else {
-            continue;
-        };
-        if state.trim() != "up" {
+        unsafe {
+            let mut cur = ifap;
+            while !cur.is_null() {
+                let ifa = &*cur;
+                cur = ifa.ifa_next;
+                if (ifa.ifa_flags & IFF_UP) == 0 || (ifa.ifa_flags & IFF_RUNNING) == 0 {
+                    continue;
+                }
+                if ifa.ifa_name.is_null() || ifa.ifa_addr.is_null() {
+                    continue;
+                }
+                let Ok(name) = CStr::from_ptr(ifa.ifa_name).to_str() else {
+                    continue;
+                };
+                match (*ifa.ifa_addr).sa_family {
+                    AF_INET => {
+                        let sa = &*(ifa.ifa_addr.cast::<SockAddrIn>());
+                        out.push((name.to_string(), IpAddr::V4(Ipv4Addr::from(sa.sin_addr))));
+                    }
+                    AF_INET6 => {
+                        let sa6 = &*(ifa.ifa_addr.cast::<SockAddrIn6>());
+                        out.push((name.to_string(), IpAddr::V6(Ipv6Addr::from(sa6.sin6_addr))));
+                    }
+                    _ => {}
+                }
+            }
+            freeifaddrs(ifap);
+        }
+        out
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn filter_direct_addrs(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
+    let ifaces = linux_ifaces::enumerate_iface_ips();
+    let filtered = filter_direct_addrs_with_ifaces(addrs, &ifaces);
+    if !filtered.is_empty() {
+        return filtered;
+    }
+    // Keep loopback-only fallback when running in an offline test container with no non-lo NICs.
+    addrs.iter().copied().filter(|sa| sa.ip().is_loopback()).collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn filter_direct_addrs(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
+    addrs.to_vec()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn detect_local_ipv4_mtu(_plan: Option<&PhysicalBypassPlan>) -> Option<u16> {
+    let ifaces = linux_ifaces::enumerate_iface_ips();
+    let mut best: Option<u16> = None;
+    for (name, ip) in ifaces {
+        if ip.is_loopback() || is_virtual_iface_name(&name) {
             continue;
         }
         let Ok(raw) = std::fs::read_to_string(format!("/sys/class/net/{name}/mtu")) else {
@@ -582,6 +724,65 @@ mod tests {
         assert!(!is_fake_ip_v4(Ipv4Addr::new(198, 20, 0, 1)));
         assert!(!is_fake_ip_v4(Ipv4Addr::new(192, 168, 1, 1)));
         assert!(!is_fake_ip_v4(Ipv4Addr::new(120, 230, 136, 30)));
+    }
+
+    #[test]
+    fn test_linux_virtual_nic_filtering_in_direct_addrs() {
+        for vnic in [
+            "docker0", "br-0123abcd", "veth1a2b3c", "virbr0", "zt0", "tailscale0",
+            "wg0", "cni0", "flannel.1", "podman0", "tun0", "tap0", "lo", "utun3",
+        ] {
+            assert!(is_virtual_iface_name(vnic), "expected {vnic} to be filtered as virtual NIC");
+        }
+        for pnic in ["eth0", "enp3s0", "eno1", "wlan0", "wlp2s0", "en0"] {
+            assert!(!is_virtual_iface_name(pnic), "expected {pnic} to be kept as physical NIC");
+        }
+
+        let ifaces = vec![
+            ("eth0".to_string(), IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50))),
+            ("docker0".to_string(), IpAddr::V4(Ipv4Addr::new(172, 17, 0, 1))),
+            ("br-88aa".to_string(), IpAddr::V4(Ipv4Addr::new(172, 18, 0, 1))),
+            ("veth99".to_string(), IpAddr::V4(Ipv4Addr::new(172, 19, 0, 2))),
+            ("virbr0".to_string(), IpAddr::V4(Ipv4Addr::new(192, 168, 122, 1))),
+            ("zt0".to_string(), IpAddr::V4(Ipv4Addr::new(10, 147, 20, 5))),
+            ("tailscale0".to_string(), IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1))),
+            ("wg0".to_string(), IpAddr::V4(Ipv4Addr::new(10, 8, 0, 1))),
+            ("cni0".to_string(), IpAddr::V4(Ipv4Addr::new(10, 244, 0, 1))),
+            ("flannel.1".to_string(), IpAddr::V4(Ipv4Addr::new(10, 244, 1, 0))),
+            ("podman0".to_string(), IpAddr::V4(Ipv4Addr::new(10, 88, 0, 1))),
+            ("tun0".to_string(), IpAddr::V4(Ipv4Addr::new(10, 99, 0, 1))),
+            ("tap0".to_string(), IpAddr::V4(Ipv4Addr::new(10, 98, 0, 1))),
+            ("lo".to_string(), IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            ("utun3".to_string(), IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1))),
+        ];
+
+        let raw = vec![
+            "192.168.1.50:41234".parse().unwrap(),
+            "203.0.113.10:41234".parse().unwrap(), // QAD reflexive public IP
+            "172.17.0.1:41234".parse().unwrap(),   // docker0
+            "172.18.0.1:41234".parse().unwrap(),   // br-
+            "172.19.0.2:41234".parse().unwrap(),   // veth
+            "192.168.122.1:41234".parse().unwrap(),// virbr0
+            "10.147.20.5:41234".parse().unwrap(),  // zt0
+            "100.64.0.1:41234".parse().unwrap(),   // tailscale0
+            "10.8.0.1:41234".parse().unwrap(),     // wg0
+            "10.244.0.1:41234".parse().unwrap(),   // cni0
+            "10.244.1.0:41234".parse().unwrap(),   // flannel.1
+            "10.88.0.1:41234".parse().unwrap(),    // podman0
+            "10.99.0.1:41234".parse().unwrap(),    // tun0
+            "10.98.0.1:41234".parse().unwrap(),    // tap0
+            "127.0.0.1:41234".parse().unwrap(),    // lo
+            "198.18.0.1:41234".parse().unwrap(),   // utun3
+        ];
+
+        let filtered = filter_direct_addrs_with_ifaces(&raw, &ifaces);
+        assert_eq!(
+            filtered,
+            vec![
+                "192.168.1.50:41234".parse().unwrap(),
+                "203.0.113.10:41234".parse().unwrap(),
+            ]
+        );
     }
 
     #[cfg(target_os = "macos")]

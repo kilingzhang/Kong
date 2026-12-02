@@ -407,14 +407,18 @@ func TestRemoteHostReconnectGrace(t *testing.T) {
 	}
 	env.mgr.DetachViewer(viewer)
 	if _, _, err := env.mgr.IssueTicket(a, res.SessionID); err != nil {
-		t.Fatalf("a live disconnect keeps a 5 second reconnect window: %v", err)
+		t.Fatalf("a live disconnect keeps a 30 second reconnect window: %v", err)
 	}
-	env.clock.Advance(6 * time.Second)
+	env.clock.Advance(15 * time.Second)
+	if _, _, err := env.mgr.IssueTicket(a, res.SessionID); err != nil {
+		t.Fatalf("expected reconnect window still active at 15s: %v", err)
+	}
+	env.clock.Advance(16 * time.Second)
 	if _, err := env.mgr.CaptureList(a); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := env.mgr.IssueTicket(a, res.SessionID); err == nil {
-		t.Fatal("the reconnect window must expire")
+		t.Fatal("the reconnect window must expire after 30s")
 	}
 }
 

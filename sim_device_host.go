@@ -62,7 +62,10 @@ func (h *cloudMeshHost) PostUIUpdate(fn func())             { h.a.postHubUIUpdat
 func (h *cloudMeshHost) OnConnectionWake(reason string) {
 	h.a.mobileRuntime().OnConnectionWake(reason)
 }
-func (h *cloudMeshHost) NotifyNetworkPathChanged() { h.a.gwMgr().NotifyNetworkPathChanged() }
+func (h *cloudMeshHost) NotifyNetworkPathChanged() {
+	h.a.gwMgr().NotifyNetworkPathChanged()
+	h.a.remoteDesktop().NotifyNetworkOrHostReady("")
+}
 func (h *cloudMeshHost) UpdateMobileConnectorFromBootstrapStore() {
 	h.a.gwMgr().UpdateMobileConnectorFromBootstrapStore()
 }

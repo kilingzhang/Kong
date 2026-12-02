@@ -14,7 +14,9 @@ final class FrameTelemetry: @unchecked Sendable {
     private var decoded: Int64 = 0
     private var dropped: Int64 = 0
     private var stutters: Int64 = 0
+    private var skippedPresents: Int64 = 0
     private var decodeMsAvg: Double = 0
+    private var renderMsAvg: Double = 0
 
     // Rolling 1-second FPS & bitrate window
     private var windowStart: CFTimeInterval = 0
@@ -89,6 +91,31 @@ final class FrameTelemetry: @unchecked Sendable {
         lock.withLock { dropped += 1 }
     }
 
+    func recordDecodeOnly(decodeDurationMs: Double) {
+        lock.withLock {
+            skippedPresents += 1
+            if decodeMsAvg == 0 {
+                decodeMsAvg = decodeDurationMs
+            } else {
+                decodeMsAvg = decodeMsAvg * 0.85 + decodeDurationMs * 0.15
+            }
+        }
+    }
+
+    func recordRender(durationMs: Double) {
+        lock.withLock {
+            if renderMsAvg == 0 {
+                renderMsAvg = durationMs
+            } else {
+                renderMsAvg = renderMsAvg * 0.85 + durationMs * 0.15
+            }
+        }
+    }
+
+    func currentRenderMs() -> Double {
+        lock.withLock { renderMsAvg }
+    }
+
     func reset() {
         lock.withLock {
             windowStart = 0
@@ -101,7 +128,9 @@ final class FrameTelemetry: @unchecked Sendable {
             hasLastPTS = false
             bucketStart = 0
             stutters = 0
+            skippedPresents = 0
             decodeMsAvg = 0
+            renderMsAvg = 0
             buckets = Array(repeating: 0, count: Self.bucketCount)
         }
     }

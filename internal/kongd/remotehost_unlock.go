@@ -360,6 +360,7 @@ func (m *RemoteHostManager) LockScreen(ctx context.Context, subj remoteHostSubje
 	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
 		return err
 	}
+	m.restorePrivacyBeforeLock()
 	m.mu.Lock()
 	backend := m.env.Backend
 	m.mu.Unlock()
@@ -379,6 +380,7 @@ func (m *RemoteHostManager) LockScreen(ctx context.Context, subj remoteHostSubje
 // maybeAutoLockOnDisconnect locks the Mac when the last remote paired-device
 // session ends and AutoLockOnDisconnect is enabled (UU Remote "远程结束后自动锁屏").
 func (m *RemoteHostManager) maybeAutoLockOnDisconnect(wasRemote bool) {
+	m.reconcilePrivacyOnSessionChange()
 	if !wasRemote {
 		return
 	}
@@ -395,6 +397,7 @@ func (m *RemoteHostManager) maybeAutoLockOnDisconnect(wasRemote bool) {
 	}
 	backend := m.env.Backend
 	m.mu.Unlock()
+	m.restorePrivacyBeforeLock()
 	if lb, ok := backend.(remoteHostLockScreenBackend); ok && lb != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		_ = lb.LockScreen(ctx)

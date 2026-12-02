@@ -315,6 +315,7 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 
 func isAllowedMeshProxyPath(p string) bool {
 	return strings.HasPrefix(p, "/api/node/loopback/") ||
+		p == "/api/portfwd/tunnel" ||
 		strings.HasPrefix(p, "/ext/") ||
 		strings.HasPrefix(p, "/api/device-hub/") ||
 		p == "/api/data" ||

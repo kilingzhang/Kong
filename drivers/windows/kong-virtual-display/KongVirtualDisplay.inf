@@ -1,0 +1,73 @@
+;
+; KongVirtualDisplay.inf
+; UMDF2 Indirect Display Driver (IddCx 1.4+) for Kong headless virtual displays
+;
+
+[Version]
+PnpLockDown=1
+Signature="$Windows NT$"
+ClassGUID = {4D36E968-E325-11CE-BFC1-08002BE10318}
+Class = Display
+ClassVer = 2.0
+Provider=%ManufacturerName%
+CatalogFile=KongVirtualDisplay.cat
+DriverVer=
+
+[Manufacturer]
+%ManufacturerName%=Kong,NT$ARCH$.10.0...18362
+
+[Kong.NT$ARCH$.10.0...18362]
+%DeviceName%=KongVdd_Install, Root\KongVirtualDisplay
+%DeviceName%=KongVdd_Install, KongVirtualDisplay
+
+[SourceDisksFiles]
+KongVirtualDisplay.dll=1
+
+[SourceDisksNames]
+1 = %DiskName%
+
+; =================== UMDF Device ==================================
+
+[KongVdd_Install.NT]
+Include=WUDFRD.inf
+Needs=WUDFRD.NT
+CopyFiles=UMDriverCopy
+
+[KongVdd_Install.NT.hw]
+Include=WUDFRD.inf
+Needs=WUDFRD.NT.HW
+AddReg=KongVdd_HardwareDeviceSettings
+
+[KongVdd_HardwareDeviceSettings]
+HKR,, "UpperFilters", %REG_MULTI_SZ%, "IndirectKmd"
+HKR, "WUDF", "DeviceGroupId", %REG_SZ%, "KongVirtualDisplayGroup"
+
+[KongVdd_Install.NT.Services]
+Include=WUDFRD.inf
+Needs=WUDFRD.NT.Services
+
+[KongVdd_Install.NT.Wdf]
+UmdfService=KongVirtualDisplay,KongVdd_DriverInstall
+UmdfServiceOrder=KongVirtualDisplay
+UmdfKernelModeClientPolicy = AllowKernelModeClients
+
+[KongVdd_DriverInstall]
+UmdfLibraryVersion=$UMDFVERSION$
+ServiceBinary=%12%\UMDF\KongVirtualDisplay.dll
+UmdfExtensions = IddCx0102
+
+[DestinationDirs]
+UMDriverCopy=12,UMDF
+
+[UMDriverCopy]
+KongVirtualDisplay.dll
+
+; =================== Generic ==================================
+
+[Strings]
+ManufacturerName="Kong"
+DiskName = "Kong Virtual Display Installation Disk"
+DeviceName="Kong Virtual Display Adapter"
+
+REG_MULTI_SZ = 0x00010000
+REG_SZ       = 0x00000000

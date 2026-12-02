@@ -13,6 +13,7 @@ final class HostService: Service, @unchecked Sendable {
     let input = InputController()
     let virtualDisplay = VirtualDisplayManager()
     let workspace = AppWorkspaceManager()
+    let privacy = PrivacyController()
     private let keepAwake = KeepAwakeAssertion()
     private let displayModeLock = NSLock()
     private var savedDisplayModes: [CGDirectDisplayID: CGDisplayMode] = [:]
@@ -125,6 +126,18 @@ final class HostService: Service, @unchecked Sendable {
 
     func setBitrate(encoderID: String, bps: Int) async throws {
         captures.setBitrate(encoderID, bps: bps)
+    }
+
+    func setStreamLimits(encoderID: String, bps: Int, maxFPS: Int, scale: Double) async throws {
+        captures.setStreamLimits(encoderID, bps: bps, maxFPS: maxFPS, scale: scale)
+    }
+
+    func setPrivacyMode(mode: String) async throws -> PrivacyState {
+        try await privacy.setMode(mode)
+    }
+
+    func setHostAudioMute(muted: Bool) async throws {
+        try privacy.setHostAudioMute(muted)
     }
 
     func sendInput(events: [InputEvent]) async throws { try input.send(events) }

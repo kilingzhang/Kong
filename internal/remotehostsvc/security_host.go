@@ -1,4 +1,4 @@
-//go:build (darwin || windows) && !ios && !android
+//go:build (darwin || windows || linux) && !ios && !android
 
 package remotehostsvc
 

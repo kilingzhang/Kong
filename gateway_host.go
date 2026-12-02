@@ -178,6 +178,9 @@ func (h *gatewayHost) TransportBadgeText(tx locales.Messages, kind string) strin
 func (h *gatewayHost) InvalidateAgentCodeLinkCachesForServer(sid string) {
 	h.a.chatCtrl().InvalidateCodeLinkCachesForServer(sid)
 }
+func (h *gatewayHost) NotifyRemoteDesktopNetworkOrHostReady(hostID string) {
+	h.a.remoteDesktop().NotifyNetworkOrHostReady(hostID)
+}
 
 func (h *gatewayHost) SetWorkspaceSection(section string) error {
 	if section != sectionWorkspace && section != sectionAppearance {

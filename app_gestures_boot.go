@@ -357,6 +357,10 @@ func (a *app) writeCanaryReportAndQuit() {
 
 func (a *app) closeAllWindows() {
 	for _, w := range mygo.Windows() {
+		if !a.allowQuit && w == a.winLifecycle.desktopWin && a.remoteDesktop().IsOpen() {
+			a.remoteDesktop().ParkActiveToBackground()
+			continue
+		}
 		w.Close()
 	}
 }
@@ -403,6 +407,7 @@ func (a *app) configureLifecycle() {
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		a.chatCtrl().FlushComposerDraftsNow()
+		a.remoteDesktop().CloseAll(true)
 		a.voice().CloseSpeechRuntime()
 		a.shell().StopUpdaterRuntime()
 		a.cloudMesh().StopRuntime()

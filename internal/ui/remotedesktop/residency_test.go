@@ -1,0 +1,380 @@
+package remotedesktop
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+)
+
+func dialMockStreamSession(t *testing.T) (*kongrpc.Client, *kongrpc.RemoteHostStream, <-chan map[string]any) {
+	t.Helper()
+	streamMsgs := make(chan map[string]any, 32)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/host/stream") {
+			ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
+				AllowedSubprotocols: []string{kongproto.RemoteHostProtocol},
+			})
+			if err != nil {
+				return
+			}
+			defer ws.ForceClose()
+			for {
+				op, raw, err := ws.ReadMessage()
+				if err != nil {
+					return
+				}
+				if op != kongrpc.WsOpText {
+					continue
+				}
+				var m map[string]any
+				if json.Unmarshal(raw, &m) == nil {
+					select {
+					case streamMsgs <- m:
+					default:
+					}
+				}
+			}
+		}
+		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
+			AllowedSubprotocols: []string{kongproto.ControlProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer ws.ForceClose()
+		if _, _, err := ws.ReadMessage(); err != nil {
+			return
+		}
+		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
+			Type:        "welcome",
+			Protocol:    kongproto.ControlProtocol,
+			APIRevision: kongproto.CurrentAPIRevision,
+			Features:    []string{kongproto.FeatureRemoteHostV1},
+			Client:      &kongproto.WelcomeClient{ID: "mock-client"},
+		})
+		if err := ws.WriteText(welcome); err != nil {
+			return
+		}
+		for {
+			op, raw, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			if op != kongrpc.WsOpText {
+				continue
+			}
+			var req kongproto.RequestMessage
+			if json.Unmarshal(raw, &req) != nil || req.ID == "" {
+				continue
+			}
+			resp, _ := json.Marshal(kongproto.ResponseMessage{
+				Type:    "response",
+				ID:      req.ID,
+				Payload: json.RawMessage(`{}`),
+			})
+			_ = ws.WriteText(resp)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Endpoint:  "ws://" + addr,
+		AutoStart: false,
+		CustomDial: func(dCtx context.Context) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(dCtx, "tcp", addr)
+		},
+	})
+	if err != nil {
+		t.Fatalf("ConnectControl: %v", err)
+	}
+	t.Cleanup(func() { cli.Close(context.Background()) })
+
+	stream, err := cli.DialHostStream(ctx, "rhs-test", "tkt-test")
+	if err != nil {
+		t.Fatalf("DialHostStream: %v", err)
+	}
+	t.Cleanup(func() { _ = stream.Close() })
+	return cli, stream, streamMsgs
+}
+
+func waitStreamLimitMsg(t *testing.T, ch <-chan map[string]any, wantType string) map[string]any {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case m := <-ch:
+			if m["type"] == wantType {
+				return m
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for %q on stream", wantType)
+			return nil
+		}
+	}
+}
+
+func TestResidencyBackgroundTierCloseAndPrefs(t *testing.T) {
+	r, h := newTestController(t)
+	cli, stream, streamMsgs := dialMockStreamSession(t)
+	svc := &fakeRemoteViewService{surf: fakeRemoteSurface{h: 11}}
+
+	st, _, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-1", HostID: "host-1", Label: "Mac Studio"})
+	st.open = true
+	st.gen = r.allocateGen()
+	st.hostID = "host-1"
+	st.recordID = "rec-1"
+	st.label = "Mac Studio"
+	st.phase = remoteDesktopStreaming
+	st.client = cli
+	st.stream = stream
+	st.sessionID = "rhs-test"
+	st.svc = svc
+	st.surface = svc.surf
+	st.decoder.svcVisible = true
+	st.decoder.targetFPS = 120
+	st.avDisplay.audioEnabled = true
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.softKB.modifiers = map[string]bool{}
+
+	// 1. Default close action parks session in background + sends 5fps/1.2Mbps/0.5x + shows one-time toast.
+	if prevented := r.HandleDedicatedWindowCloseRequest(); !prevented {
+		t.Fatal("default close window action must prevent destroy and park in background")
+	}
+	if !st.open || !st.residency.parkedInBackground || len(r.ResidentSessions()) != 1 {
+		t.Fatalf("expected session resident in background: open=%v parked=%v sessions=%+v", st.open, st.residency.parkedInBackground, r.ResidentSessions())
+	}
+	if len(h.toasts) != 1 {
+		t.Fatalf("expected 1 background toast on first close, got %d (%v)", len(h.toasts), h.toasts)
+	}
+	lim := waitStreamLimitMsg(t, streamMsgs, "stream.limits")
+	if lim["max_fps"] != float64(5) || lim["max_bitrate_bps"] != float64(1_200_000) || lim["scale"] != 0.5 {
+		t.Fatalf("unexpected background stream.limits: %+v", lim)
+	}
+
+	// Second close keeps background silently without spamming toast.
+	if prevented := r.HandleDedicatedWindowCloseRequest(); !prevented {
+		t.Fatal("second close should still park")
+	}
+	if len(h.toasts) != 1 {
+		t.Fatalf("expected no duplicate background toast, got %d", len(h.toasts))
+	}
+
+	// 2. FocusSession restores full active limits + requests keyframe.
+	r.FocusSession(st.connMeta.sessionKey)
+	if st.residency.parkedInBackground {
+		t.Fatal("FocusSession did not unpark session")
+	}
+	lim = waitStreamLimitMsg(t, streamMsgs, "stream.limits")
+	if lim["max_fps"] != float64(0) || lim["max_bitrate_bps"] != float64(0) || lim["scale"] != float64(0) {
+		t.Fatalf("unexpected active stream.limits: %+v", lim)
+	}
+	_ = waitStreamLimitMsg(t, streamMsgs, "stream.request_keyframe")
+
+	// 3. KeepBackgroundFullFPS keeps 0 limits even when parked in background.
+	h.keepBackgroundFullFPS = true
+	if !r.HandleDedicatedWindowCloseRequest() {
+		t.Fatal("expected close to park")
+	}
+	lim = waitStreamLimitMsg(t, streamMsgs, "stream.limits")
+	if lim["max_fps"] != float64(0) || lim["max_bitrate_bps"] != float64(0) || lim["scale"] != float64(0) {
+		t.Fatalf("KeepBackgroundFullFPS wire limits = %+v, want zeros", lim)
+	}
+	if got := r.desiredSessionResidencyTier(st); got != rdTierBackground {
+		t.Fatalf("desired tier = %v, want background", got)
+	}
+	if fps, bps, scale := r.effectiveLimitsForTier(rdTierBackground); fps != 0 || bps != 0 || scale != 0 {
+		t.Fatalf("KeepBackgroundFullFPS limits = (%d,%d,%v), want (0,0,0)", fps, bps, scale)
+	}
+
+	// 4. CloseWindowAction="pip" enters Floating PiP and pushes 24fps/4Mbps/0.75x.
+	r.FocusSession(st.connMeta.sessionKey)
+	_ = waitStreamLimitMsg(t, streamMsgs, "stream.limits")
+	_ = waitStreamLimitMsg(t, streamMsgs, "stream.request_keyframe")
+	h.closeWindowAction = "pip"
+	if !r.HandleDedicatedWindowCloseRequest() {
+		t.Fatal("pip close action must prevent destroy")
+	}
+	if !st.appLib.miniMonitor.active {
+		t.Fatal("expected Floating PiP active on close action pip")
+	}
+	lim = waitStreamLimitMsg(t, streamMsgs, "stream.limits")
+	if lim["max_fps"] != float64(24) || lim["max_bitrate_bps"] != float64(4_000_000) || lim["scale"] != 0.75 {
+		t.Fatalf("unexpected PiP stream.limits: %+v", lim)
+	}
+
+	// 5. CloseWindowAction="disconnect" actually closes session.
+	h.closeWindowAction = "disconnect"
+	if r.HandleDedicatedWindowCloseRequest() {
+		t.Fatal("disconnect close action must allow closing window")
+	}
+	if len(r.ResidentSessions()) != 0 {
+		t.Fatalf("expected 0 resident sessions after disconnect, got %+v", r.ResidentSessions())
+	}
+}
+
+func TestResidencyInfiniteReconnectAndWakeup(t *testing.T) {
+	r, _ := newTestController(t)
+	st, key, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-rec", HostID: "host-rec", Label: "Mac mini"})
+	st.open = true
+	st.gen = r.allocateGen()
+	st.connMeta.sessionKey = key
+	st.hostID = "host-rec"
+	st.recordID = "rec-rec"
+	st.phase = remoteDesktopStreaming
+	st.decoder.videoBitmap = makeMockRemoteMacScreen(160, 100)
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+
+	// Simulate 10 consecutive transient errors: backoff caps at 15s and NEVER gives up.
+	var delays []time.Duration
+	for i := 1; i <= 10; i++ {
+		st.residency.reconnectSeq++ // cancel previous wait goroutine
+		r.scheduleSessionReconnect(st, errors.New("dial tcp: connection refused"))
+		if !st.residency.reconnecting || st.residency.reconnectAttempt != i {
+			t.Fatalf("attempt %d: reconnecting=%v count=%d", i, st.residency.reconnecting, st.residency.reconnectAttempt)
+		}
+		if st.decoder.videoBitmap == nil {
+			t.Fatalf("attempt %d: last decoded bitmap cleared during transient reconnect", i)
+		}
+		delays = append(delays, rdReconnectBackoff(i))
+	}
+	if delays[0] != 300*time.Millisecond || delays[6] != 15*time.Second || delays[9] != 15*time.Second {
+		t.Fatalf("unexpected backoff progression: %v", delays)
+	}
+
+	// Replace wakeCh after loop iterations so earlier wait goroutines cannot race-consume the signal.
+	wakeCh := make(chan struct{}, 1)
+	st.residency.reconnectWake = wakeCh
+	r.NotifyNetworkOrHostReady("other-host")
+	select {
+	case <-wakeCh:
+		t.Fatal("NotifyNetworkOrHostReady should not wake non-matching host")
+	default:
+	}
+	r.NotifyNetworkOrHostReady("host-rec")
+	select {
+	case <-wakeCh:
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("NotifyNetworkOrHostReady did not signal reconnectWake")
+	}
+
+	// Terminal error clears reconnecting state immediately.
+	r.scheduleSessionReconnect(st, kongproto.RemoteHostAPIError(kongproto.ErrCodeRemoteDisabled, "disabled"))
+	if st.residency.reconnecting || st.phase != remoteDesktopRemoteDisabled {
+		t.Fatalf("expected terminal error to stop reconnect: reconnecting=%v phase=%v", st.residency.reconnecting, st.phase)
+	}
+}
+
+func TestMultiHostSessionPoolIsolation(t *testing.T) {
+	r, _ := newTestController(t)
+
+	stA, keyA, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-a", HostID: "host-a", Label: "MacBook A"})
+	stA.open = true
+	stA.gen = r.allocateGen()
+	stA.hostID = "host-a"
+	stA.recordID = "rec-a"
+	stA.label = "MacBook A"
+	stA.phase = remoteDesktopStreaming
+	stA.sessionID = "sess-a"
+	stA.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+
+	stB, keyB, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-b", HostID: "host-b", Label: "Mac Studio B"})
+	stB.open = true
+	stB.gen = r.allocateGen()
+	stB.hostID = "host-b"
+	stB.recordID = "rec-b"
+	stB.label = "Mac Studio B"
+	stB.phase = remoteDesktopStreaming
+	stB.sessionID = "sess-b"
+	stB.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+
+	if !stA.residency.parkedInBackground || r.activeKey != keyB {
+		t.Fatalf("expected host A parked in background and host B active: parkedA=%v active=%q", stA.residency.parkedInBackground, r.activeKey)
+	}
+	list := r.ResidentSessions()
+	if len(list) != 2 || list[0].Key != keyA || list[1].Key != keyB || list[0].Active || !list[1].Active {
+		t.Fatalf("unexpected ResidentSessions: %+v", list)
+	}
+
+	// Switch back to Host A: A becomes active without closing B.
+	r.FocusSession(keyA)
+	if r.activeKey != keyA || stA.residency.parkedInBackground || !stB.residency.parkedInBackground {
+		t.Fatalf("FocusSession(%q) failed: active=%q parkedA=%v parkedB=%v", keyA, r.activeKey, stA.residency.parkedInBackground, stB.residency.parkedInBackground)
+	}
+
+	// Disconnect B only -> A remains live.
+	r.DisconnectSession(keyB, false)
+	list = r.ResidentSessions()
+	if len(list) != 1 || list[0].Key != keyA || !stA.open {
+		t.Fatalf("expected only Host A remaining after disconnecting B: %+v", list)
+	}
+
+	// CloseAll clears remaining sessions.
+	r.CloseAll(false)
+	if len(r.ResidentSessions()) != 0 {
+		t.Fatalf("expected 0 sessions after CloseAll, got %+v", r.ResidentSessions())
+	}
+}
+
+func TestFloatingPiPAndReconnectingPillRenderSnapshots(t *testing.T) {
+	r, h := newTestController(t)
+	h.lang = "zh-Hans"
+	st, key, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-pip", HostID: "host-pip", Label: "Studio M4"})
+	st.open = true
+	st.gen = r.allocateGen()
+	st.connMeta.sessionKey = key
+	st.hostID = "host-pip"
+	st.recordID = "rec-pip"
+	st.label = "Studio M4"
+	st.phase = remoteDesktopStreaming
+	st.sessionID = "rhs-pip"
+	st.codec = kongproto.RemoteHostCodecHEVC
+	st.decoder.measuredFPS = 24
+	st.decoder.frameW, st.decoder.frameH = 1920, 1080
+	st.decoder.videoBitmap = makeMockRemoteMacScreen(640, 360)
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.residency.reconnecting = true
+	st.residency.reconnectAttempt = 3
+	st.softKB.modifiers = map[string]bool{}
+
+	// 1. Desktop stage with Reconnecting pill + explicit disconnect icon.
+	ttDesktop := ui.NewTester(func(c *ui.Context) {
+		r.remoteDesktopWindowView(c)
+	}, 960, 600)
+	ttDesktop.Frame()
+	if !ttDesktop.HasText("正在重连（第 3 次）…") || !ttDesktop.HasText("立即重试") || !ttDesktop.HasText("断开连接") {
+		t.Fatalf("desktop reconnecting pill missing localized controls; texts=%v", ttDesktop.Texts())
+	}
+	saveRemoteHostSnapshot(t, ttDesktop, "rd-desktop-reconnecting-pill")
+
+	// 2. Floating PiP stage (400x225 aspect size) + micro-bar + non-overlapping Reconnecting pill.
+	w, pipH := rdFloatingPiPTargetSize(1920, 1080)
+	if w != 400 || pipH != 225 {
+		t.Fatalf("rdFloatingPiPTargetSize(1920,1080) = (%d,%d), want (400,225)", w, pipH)
+	}
+	r.enterRDMiniMonitor(st)
+	ttPiP := ui.NewTester(func(c *ui.Context) {
+		r.remoteDesktopWindowView(c)
+	}, w, pipH)
+	ttPiP.Move(200, 110)
+	ttPiP.Frame()
+	for _, want := range []string{"Studio M4", h.Msg().RemoteDesktopMiniMonitorBadge(), h.Msg().RemoteDesktopMiniMonitorExit(), "正在重连（第 3 次）…"} {
+		if !ttPiP.HasText(want) {
+			t.Fatalf("floating PiP missing %q; texts=%v", want, ttPiP.Texts())
+		}
+	}
+	saveRemoteHostSnapshot(t, ttPiP, "rd-floating-pip-reconnecting")
+}

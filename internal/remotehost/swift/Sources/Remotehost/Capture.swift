@@ -55,20 +55,23 @@ private struct CaptureKey: Hashable {
 private struct ResolvedCapture {
     let key: CaptureKey
     let filter: SCContentFilter
+    let curtainWindowID: UInt32
 
-    func configuration() -> SCStreamConfiguration {
+    func configuration(maxFPS: Int? = nil, scale: Double = 1.0) -> SCStreamConfiguration {
+        let effectiveScale = scale > 0 ? min(1.0, max(0.25, scale)) : 1.0
+        let effectiveFPS = key.fps == 1 ? 1 : max(1, min(key.fps, maxFPS ?? key.fps))
         let configuration = SCStreamConfiguration()
-        configuration.width = key.width
-        configuration.height = key.height
+        configuration.width = max(2, (Int(Double(key.width) * effectiveScale) / 2) * 2)
+        configuration.height = max(2, (Int(Double(key.height) * effectiveScale) / 2) * 2)
         // Add ~4% headroom margin for high-FPS capture (60/120/144Hz) so displays
         // never beat-slip against an exact 1/fps ceiling and halve their frame rate.
-        if key.fps >= 30 {
-            let headroom = max(3000, key.fps * 40)
-            configuration.minimumFrameInterval = CMTime(value: 1000, timescale: CMTimeScale(key.fps * 1000 + headroom))
+        if effectiveFPS >= 30 {
+            let headroom = max(3000, effectiveFPS * 40)
+            configuration.minimumFrameInterval = CMTime(value: 1000, timescale: CMTimeScale(effectiveFPS * 1000 + headroom))
         } else {
-            configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(key.fps))
+            configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(effectiveFPS))
         }
-        configuration.queueDepth = key.fps > 60 ? 4 : 3
+        configuration.queueDepth = effectiveFPS > 60 ? 4 : 3
         configuration.showsCursor = key.showCursor
         configuration.capturesAudio = key.captureAudio
         if key.captureAudio {
@@ -90,7 +93,33 @@ private struct ResolvedCapture {
         return configuration
     }
 
-    static func resolve(_ opts: CaptureOptions) async throws -> Self {
+    static func displayFilter(
+        display: SCDisplay,
+        content: SCShareableContent,
+        excludeKong: Bool,
+        curtainWindowID: UInt32
+    ) -> (SCContentFilter, [pid_t]) {
+        let excluded = excludeKong ? content.applications.filter(isKong) : []
+        let excludedPIDs = excluded.map(\.processID).sorted()
+        if curtainWindowID != 0,
+           let curtainWin = content.windows.first(where: { $0.windowID == curtainWindowID }) {
+            if !excludeKong {
+                return (SCContentFilter(display: display, excludingWindows: [curtainWin]), excludedPIDs)
+            }
+            let pidSet = Set(excludedPIDs)
+            if !pidSet.contains(curtainWin.owningApplication?.processID ?? 0) {
+                var excludedWins = content.windows.filter { win in
+                    guard let app = win.owningApplication else { return false }
+                    return pidSet.contains(app.processID)
+                }
+                excludedWins.append(curtainWin)
+                return (SCContentFilter(display: display, excludingWindows: excludedWins), excludedPIDs)
+            }
+        }
+        return (SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: []), excludedPIDs)
+    }
+
+    static func resolve(_ opts: CaptureOptions, curtainWindowID: UInt32 = 0) async throws -> Self {
         wakeDisplayIfNeeded()
         let content = try await shareableContent()
         try Task.checkCancellation()
@@ -104,9 +133,12 @@ private struct ResolvedCapture {
             guard let display = content.displays.first(where: { $0.displayID == opts.target.displayID }) else {
                 throw RemotehostError.targetNotFound
             }
-            let excluded = opts.excludeKong ? content.applications.filter(isKong) : []
-            excludedPIDs = excluded.map(\.processID).sorted()
-            filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
+            (filter, excludedPIDs) = Self.displayFilter(
+                display: display,
+                content: content,
+                excludeKong: opts.excludeKong,
+                curtainWindowID: curtainWindowID
+            )
             bounds = display.frame
             scale = CGFloat(CGDisplayPixelsWide(display.displayID)) / max(bounds.width, 1)
             target = CaptureTarget(kind: "display", displayID: display.displayID, windowID: 0, pid: 0)
@@ -140,7 +172,7 @@ private struct ResolvedCapture {
 
         let width = bounds.width * max(scale, 1)
         let height = bounds.height * max(scale, 1)
-        let limit = opts.mode == .captureSnapshot ? 2048 : 2560
+        let limit = opts.mode == .captureSnapshot ? 2048 : 3840
         let maxWidth = CGFloat(opts.maxWidth > 0 ? min(opts.maxWidth, limit) : limit)
         let maxHeight = CGFloat(opts.maxHeight > 0 ? min(opts.maxHeight, limit) : limit)
         guard maxWidth >= 2, maxHeight >= 2 else { throw RemotehostError.targetNotFound }
@@ -158,13 +190,15 @@ private struct ResolvedCapture {
                 excludedPIDs: excludedPIDs,
                 bounds: bounds
             ),
-            filter: filter
+            filter: filter,
+            curtainWindowID: curtainWindowID
         )
     }
 }
 
 private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    typealias VideoContinuation = AsyncThrowingStream<(CVPixelBuffer, CMTime), Error>.Continuation
+    typealias CapturedSample = (CVPixelBuffer, CMTime, Int64)
+    typealias VideoContinuation = AsyncThrowingStream<CapturedSample, Error>.Continuation
     typealias AudioHandler = @Sendable (CMSampleBuffer) -> Void
 
     private let lock = NSLock()
@@ -172,16 +206,21 @@ private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private let audioQueue = DispatchQueue(label: "kong.remotehost.audio", qos: .userInitiated)
     private var videoSubs: [UUID: VideoContinuation] = [:]
     private var audioSubs: [UUID: AudioHandler] = [:]
-    private var lastFrame: (CVPixelBuffer, CMTime)?
+    private var lastFrame: CapturedSample?
     private var failure: Error?
     private var stopped: CheckedContinuation<Void, Never>?
     private var lastDesktopCheck: CFAbsoluteTime = 0
     private var activeStream: SCStream?
     private var activeOpts: CaptureOptions?
+    private var baseResolved: ResolvedCapture?
     private var targetDisplayID: CGDirectDisplayID = 0
+    private var currentLimitMaxFPS: Int = 0
+    private var currentLimitScale: Double = 1.0
+    private var currentCurtainWindowID: UInt32 = 0
+    private var limitGeneration: UInt64 = 0
 
     func add(_ id: UUID, video: VideoContinuation, audio: AudioHandler?) -> Bool {
-        let seed: (CVPixelBuffer, CMTime)? = lock.withLock {
+        let seed: CapturedSample? = lock.withLock {
             guard failure == nil else { return nil }
             videoSubs[id] = video
             if let audio {
@@ -189,8 +228,9 @@ private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @u
             }
             if let prev = lastFrame {
                 let ts = nextMonotonicPTS(after: prev.1)
-                lastFrame = (prev.0, ts)
-                return (prev.0, ts)
+                let nowUs = Int64(DispatchTime.now().uptimeNanoseconds / 1000)
+                lastFrame = (prev.0, ts, nowUs)
+                return (prev.0, ts, nowUs)
             }
             return nil
         }
@@ -202,11 +242,12 @@ private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @u
     }
 
     func replayLastFrame(to id: UUID) {
-        let item: (VideoContinuation, (CVPixelBuffer, CMTime))? = lock.withLock {
+        let item: (VideoContinuation, CapturedSample)? = lock.withLock {
             guard failure == nil, let watcher = videoSubs[id], let prev = lastFrame else { return nil }
             let ts = nextMonotonicPTS(after: prev.1)
-            lastFrame = (prev.0, ts)
-            return (watcher, (prev.0, ts))
+            let nowUs = Int64(DispatchTime.now().uptimeNanoseconds / 1000)
+            lastFrame = (prev.0, ts, nowUs)
+            return (watcher, (prev.0, ts, nowUs))
         }
         if let (watcher, frame) = item {
             watcher.yield(frame)
@@ -238,10 +279,17 @@ private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @u
     func start(_ resolved: ResolvedCapture, opts: CaptureOptions) {
         lock.withLock {
             activeOpts = opts
+            baseResolved = resolved
             targetDisplayID = resolved.key.target.kind == "display" ? resolved.key.target.displayID : 0
+            currentLimitMaxFPS = resolved.key.fps
+            currentLimitScale = 1.0
+            currentCurtainWindowID = resolved.curtainWindowID
         }
         Task { [self] in
-            let stream = SCStream(filter: resolved.filter, configuration: resolved.configuration(), delegate: self)
+            let initialCfg = lock.withLock {
+                resolved.configuration(maxFPS: currentLimitMaxFPS, scale: currentLimitScale)
+            }
+            let stream = SCStream(filter: resolved.filter, configuration: initialCfg, delegate: self)
             lock.withLock { activeStream = stream }
             do {
                 try checkActive()
@@ -264,16 +312,71 @@ private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @u
     /// virtual-display resize so viewers receive the new resolution
     /// without tearing down the capture stream or losing their control lease.
     func reconfigureIfMatchingDisplay(_ displayID: CGDirectDisplayID) async {
-        let snapshot: (SCStream, CaptureOptions)? = lock.withLock {
+        let snapshot: (SCStream, CaptureOptions, Int, Double, UInt32)? = lock.withLock {
             guard failure == nil,
                   targetDisplayID == displayID,
                   let stream = activeStream,
                   let opts = activeOpts else { return nil }
-            return (stream, opts)
+            return (stream, opts, currentLimitMaxFPS, currentLimitScale, currentCurtainWindowID)
         }
-        guard let (stream, opts) = snapshot else { return }
-        guard let next = try? await ResolvedCapture.resolve(opts) else { return }
-        try? await stream.updateConfiguration(next.configuration())
+        guard let (stream, opts, limitFPS, limitScale, curtainID) = snapshot else { return }
+        guard let next = try? await ResolvedCapture.resolve(opts, curtainWindowID: curtainID) else { return }
+        lock.withLock { baseResolved = next }
+        try? await stream.updateConfiguration(next.configuration(maxFPS: limitFPS, scale: limitScale))
+    }
+
+    /// Hot-updates FPS cap and resolution scale via SCStream.updateConfiguration
+    /// without tearing down the running capture stream. Scale changes trigger
+    /// reconfiguration only on >= 0.1 delta to avoid churn.
+    func updateStreamLimits(maxFPS: Int, scale: Double) {
+        let clampedScale = scale > 0 ? min(1.0, max(0.25, scale)) : 1.0
+        let update: (SCStream, SCStreamConfiguration, UInt64)? = lock.withLock {
+            guard failure == nil, let resolved = baseResolved else { return nil }
+            let baseFPS = max(1, resolved.key.fps)
+            let clampedFPS = min(max(maxFPS > 0 ? maxFPS : baseFPS, 5), baseFPS)
+            let nextScale = abs(clampedScale - currentLimitScale) >= 0.1 ? clampedScale : currentLimitScale
+            if clampedFPS == currentLimitMaxFPS && nextScale == currentLimitScale {
+                return nil
+            }
+            currentLimitMaxFPS = clampedFPS
+            currentLimitScale = nextScale
+            limitGeneration += 1
+            guard let stream = activeStream else { return nil }
+            return (stream, resolved.configuration(maxFPS: clampedFPS, scale: nextScale), limitGeneration)
+        }
+        guard let (stream, cfg, gen) = update else { return }
+        Task { [weak self] in
+            guard let self, self.lock.withLock({ self.failure == nil && self.limitGeneration == gen }) else { return }
+            try? await stream.updateConfiguration(cfg)
+        }
+    }
+
+    func updatePrivacyCurtain(windowID: UInt32) async {
+        let snapshot: (SCStream, CaptureOptions, CGDirectDisplayID)? = lock.withLock {
+            guard failure == nil,
+                  targetDisplayID != 0,
+                  let stream = activeStream,
+                  let opts = activeOpts else {
+                currentCurtainWindowID = windowID
+                return nil
+            }
+            if windowID == currentCurtainWindowID {
+                return nil
+            }
+            currentCurtainWindowID = windowID
+            return (stream, opts, targetDisplayID)
+        }
+        guard let (stream, opts, displayID) = snapshot,
+              let content = try? await shareableContent(),
+              let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
+        let latestWID = lock.withLock { currentCurtainWindowID }
+        let (filter, _) = ResolvedCapture.displayFilter(
+            display: display,
+            content: content,
+            excludeKong: opts.excludeKong,
+            curtainWindowID: latestWID
+        )
+        try? await stream.updateContentFilter(filter)
     }
 
     private func untilStopped() async {
@@ -326,7 +429,16 @@ private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @u
            lock.withLock({ lastFrame != nil }) {
             return
         }
-        let value = (pixels, sample.presentationTimeStamp)
+        let nowUs = Int64(DispatchTime.now().uptimeNanoseconds / 1000)
+        let hostNow = CMClockGetTime(CMClockGetHostTimeClock())
+        var captureBaselineUs: Int64 = 0
+        if sample.presentationTimeStamp.isNumeric && hostNow.isNumeric {
+            let deltaSec = CMTimeGetSeconds(CMTimeSubtract(hostNow, sample.presentationTimeStamp))
+            if deltaSec.isFinite && deltaSec >= 0 && deltaSec <= 0.25 {
+                captureBaselineUs = Int64(deltaSec * 1_000_000)
+            }
+        }
+        let value: CapturedSample = (pixels, sample.presentationTimeStamp, nowUs - captureBaselineUs)
         let watchers = lock.withLock { () -> [VideoContinuation] in
             lastFrame = value
             return Array(videoSubs.values)
@@ -354,14 +466,46 @@ final class CaptureSources: @unchecked Sendable {
     private let lock = NSLock()
     private var sources: [CaptureKey: ScreenSource] = [:]
     private var encoders: [String: EncoderControl] = [:]
+    private var encoderSources: [String: ScreenSource] = [:]
     private var closed = false
+    private var curtainWindowID: UInt32 = 0
+    private var curtainObserver: NSObjectProtocol?
+
+    init() {
+        curtainObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("KongPrivacyCurtainChanged"),
+            object: nil,
+            queue: nil
+        ) { [weak self] note in
+            let wid = (note.userInfo?["windowID"] as? UInt32)
+                ?? (note.userInfo?["windowID"] as? NSNumber)?.uint32Value
+                ?? 0
+            self?.handlePrivacyCurtainChanged(windowID: wid)
+        }
+    }
+
+    func currentCurtainWindowID() -> UInt32 {
+        lock.withLock { curtainWindowID }
+    }
+
+    private func handlePrivacyCurtainChanged(windowID: UInt32) {
+        let active = lock.withLock { () -> [ScreenSource] in
+            curtainWindowID = windowID
+            return Array(sources.values)
+        }
+        Task { [active] in
+            for source in active {
+                await source.updatePrivacyCurtain(windowID: windowID)
+            }
+        }
+    }
 
     fileprivate func samples(
         _ resolved: ResolvedCapture,
         opts: CaptureOptions,
         onAudio: ScreenSource.AudioHandler? = nil
-    ) throws -> (AsyncThrowingStream<(CVPixelBuffer, CMTime), Error>, ScreenSource, @Sendable () -> Void, () -> Void) {
-        let (samples, continuation) = AsyncThrowingStream<(CVPixelBuffer, CMTime), Error>.makeStream(bufferingPolicy: .bufferingNewest(2))
+    ) throws -> (AsyncThrowingStream<ScreenSource.CapturedSample, Error>, ScreenSource, @Sendable () -> Void, () -> Void) {
+        let (samples, continuation) = AsyncThrowingStream<ScreenSource.CapturedSample, Error>.makeStream(bufferingPolicy: .bufferingNewest(2))
         let key = resolved.key
         let id = UUID()
         let source = try lock.withLock {
@@ -402,9 +546,25 @@ final class CaptureSources: @unchecked Sendable {
         }
     }
 
+    fileprivate func bindSource(_ id: String, _ source: ScreenSource) {
+        lock.withLock {
+            guard !closed else { return }
+            encoderSources[id] = source
+        }
+    }
+
+    fileprivate func unbindSource(_ id: String, _ source: ScreenSource) {
+        lock.withLock {
+            if encoderSources[id] === source { encoderSources.removeValue(forKey: id) }
+        }
+    }
+
     fileprivate func unregister(_ id: String, _ control: EncoderControl) {
         lock.withLock {
-            if encoders[id] === control { encoders.removeValue(forKey: id) }
+            if encoders[id] === control {
+                encoders.removeValue(forKey: id)
+                encoderSources.removeValue(forKey: id)
+            }
         }
     }
 
@@ -416,13 +576,27 @@ final class CaptureSources: @unchecked Sendable {
         lock.withLock { encoders[id]?.setBitrate(bps) }
     }
 
+    func setStreamLimits(_ id: String, bps: Int, maxFPS: Int, scale: Double) {
+        if bps > 0 {
+            setBitrate(id, bps: bps)
+        }
+        let source = lock.withLock { encoderSources[id] }
+        source?.updateStreamLimits(maxFPS: maxFPS, scale: scale)
+    }
+
     func close() {
-        let stopping = lock.withLock {
+        let (stopping, observer) = lock.withLock { () -> ([ScreenSource], NSObjectProtocol?) in
             closed = true
             let stopping = Array(sources.values)
+            let obs = curtainObserver
+            curtainObserver = nil
             sources.removeAll()
             encoders.removeAll()
-            return stopping
+            encoderSources.removeAll()
+            return (stopping, obs)
+        }
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
         }
         for source in stopping { source.stop() }
     }
@@ -495,15 +669,17 @@ extension HostService {
                         control.attach(nil)
                         captures.unregister(encoderID, control)
                     }
-                    let resolved = try await ResolvedCapture.resolve(opts)
+                    let resolved = try await ResolvedCapture.resolve(opts, curtainWindowID: captures.currentCurtainWindowID())
                     let jpeg = JPEGEncoder(quality: opts.quality)
                     if #available(macOS 14, *), opts.mode == .captureSnapshot {
                         try checkDesktop()
+                        let capStartUs = Int64(DispatchTime.now().uptimeNanoseconds / 1000)
                         let image = try await SCScreenshotManager.captureImage(
                             contentFilter: resolved.filter, configuration: resolved.configuration())
+                        let capDelayUs = max(1, Int64(DispatchTime.now().uptimeNanoseconds / 1000) - capStartUs)
                         try Task.checkCancellation()
                         try checkDesktop()
-                        continuation.yield(try jpeg.encode(image, time: .invalid))
+                        continuation.yield(try jpeg.encode(image, time: .invalid, captureDelayUs: capDelayUs))
                     } else {
                         let audioEncoder = resolved.key.captureAudio ? AudioEncoder() : nil
                         let onAudio: ScreenSource.AudioHandler? = audioEncoder.map { enc in
@@ -514,7 +690,9 @@ extension HostService {
                             }
                         }
                         let (samples, source, replay, detach) = try captures.samples(resolved, opts: opts, onAudio: onAudio)
+                        captures.bindSource(encoderID, source)
                         defer {
+                            captures.unbindSource(encoderID, source)
                             control.setKeyframeWake(nil)
                             detach()
                         }
@@ -531,10 +709,12 @@ extension HostService {
                         }
                         let emitter = VideoPipelineEmitter(continuation: continuation, initialNeedsKeyframe: encoder != nil)
                         defer { encoder?.cancelPipeline() }
-                        for try await (pixelBuffer, time) in samples {
+                        for try await (pixelBuffer, time, capturedAtUs) in samples {
                             try Task.checkCancellation()
                             try source.checkActive()
                             guard try emitter.checkState() else { break }
+                            let nowUs = Int64(DispatchTime.now().uptimeNanoseconds / 1000)
+                            let captureDelayUs = capturedAtUs > 0 ? max(1, nowUs - capturedAtUs) : 0
                             if isVideo {
                                 let pw = CVPixelBufferGetWidth(pixelBuffer) & ~1
                                 let ph = CVPixelBufferGetHeight(pixelBuffer) & ~1
@@ -556,12 +736,12 @@ extension HostService {
                                 guard let activeEnc = encoder else { continue }
                                 let forceKF = control.takeKeyframe() || emitter.shouldForceKeyframe()
                                 await activeEnc.submitPipelined(
-                                    pixelBuffer, time: time, forceKeyframe: forceKF
+                                    pixelBuffer, time: time, forceKeyframe: forceKF, captureDelayUs: captureDelayUs
                                 ) { result in
                                     emitter.handleEncoded(result)
                                 }
                             } else {
-                                let frame = try jpeg.encode(pixelBuffer, time: time)
+                                let frame = try jpeg.encode(pixelBuffer, time: time, captureDelayUs: captureDelayUs)
                                 try Task.checkCancellation()
                                 try source.checkActive()
                                 let result = continuation.yield(frame)

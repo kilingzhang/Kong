@@ -1,0 +1,23 @@
+[package]
+name = "linuxhost"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = []
+portal = []
+wayland = []
+nvenc = []
+vaapi = []
+c-shims = []
+
+[dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+strip = "none"

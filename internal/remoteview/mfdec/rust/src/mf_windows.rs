@@ -465,16 +465,36 @@ impl MftState {
     }
 
     unsafe fn drain_output(&mut self, out_buf: &mut Buffer) -> Result<Option<FrameInfo>, Error> {
+        self.drain_output_with_present(Some(out_buf))
+    }
+
+    #[allow(dead_code)]
+    unsafe fn drain_output_skip_present(&mut self) -> Result<Option<FrameInfo>, Error> {
+        self.drain_output_with_present(None)
+    }
+
+    unsafe fn drain_output_with_present(&mut self, mut out_buf: Option<&mut Buffer>) -> Result<Option<FrameInfo>, Error> {
         if let Some(sample) = self.pending_sample.take() {
-            match self.write_nv12_sample(&sample, out_buf) {
-                Ok(info) => return Ok(Some(info)),
-                Err(err) => {
-                    if let Error::Module(MfdecError::BufferTooSmall) = err {
-                        self.pending_sample = Some(sample);
+            if let Some(buf) = out_buf.as_deref_mut() {
+                match self.write_nv12_sample(&sample, buf) {
+                    Ok(info) => return Ok(Some(info)),
+                    Err(err) => {
+                        if let Error::Module(MfdecError::BufferTooSmall) = err {
+                            self.pending_sample = Some(sample);
+                        }
+                        return Err(err);
                     }
-                    return Err(err);
                 }
             }
+            return Ok(Some(FrameInfo {
+                width: self.meta.visible_w as i64,
+                height: self.meta.visible_h as i64,
+                stride: 0,
+                uv_offset: 0,
+                total_size: 0,
+                full_range: self.meta.full_range,
+                matrix: self.meta.matrix,
+            }));
         }
 
         loop {
@@ -509,7 +529,19 @@ impl MftState {
                     let Some(sample) = sample_out.or(caller_sample) else {
                         return Ok(None);
                     };
-                    match self.write_nv12_sample(&sample, out_buf) {
+                    let Some(buf) = out_buf.as_deref_mut() else {
+                        self.need_keyframe = false;
+                        return Ok(Some(FrameInfo {
+                            width: self.meta.visible_w as i64,
+                            height: self.meta.visible_h as i64,
+                            stride: 0,
+                            uv_offset: 0,
+                            total_size: 0,
+                            full_range: self.meta.full_range,
+                            matrix: self.meta.matrix,
+                        }));
+                    };
+                    match self.write_nv12_sample(&sample, buf) {
                         Ok(info) => {
                             self.need_keyframe = false;
                             return Ok(Some(info));
@@ -530,11 +562,18 @@ impl MftState {
                 Err(err) if err.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => {
                     return Ok(None);
                 }
-                Err(err) => {
-                    return Err(Error::other(format!("ProcessOutput: {err}")));
+                Err(_) => {
+                    self.recover_need_keyframe();
+                    return Err(MfdecError::KeyframeRequired.into());
                 }
             }
         }
+    }
+
+    unsafe fn recover_need_keyframe(&mut self) {
+        self.need_keyframe = true;
+        self.pending_sample = None;
+        let _ = self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
     }
 }
 
@@ -781,15 +820,16 @@ impl Decoder for WindowsMfDecoder {
             if let Err(err) = state.mft.ProcessInput(0, &in_sample, 0) {
                 if err.code() == MF_E_NOTACCEPTING {
                     let drained = state.drain_output(&mut out_buf)?;
-                    state
-                        .mft
-                        .ProcessInput(0, &in_sample, 0)
-                        .map_err(|e| Error::other(format!("ProcessInput(retry): {e}")))?;
+                    if state.mft.ProcessInput(0, &in_sample, 0).is_err() {
+                        state.recover_need_keyframe();
+                        return Err(MfdecError::KeyframeRequired.into());
+                    }
                     if let Some(info) = drained {
                         return Ok(info);
                     }
                 } else {
-                    return Err(Error::other(format!("ProcessInput: {err}")));
+                    state.recover_need_keyframe();
+                    return Err(MfdecError::KeyframeRequired.into());
                 }
             }
 
@@ -810,10 +850,8 @@ impl Decoder for WindowsMfDecoder {
             .lock()
             .map_err(|_| Error::other("mfdec mutex poisoned"))?;
         if let Some(state) = guard.as_mut() {
-            state.need_keyframe = true;
-            state.pending_sample = None;
             unsafe {
-                let _ = state.mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+                state.recover_need_keyframe();
             }
         }
         Ok(())

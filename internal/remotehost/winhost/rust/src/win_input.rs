@@ -1,8 +1,10 @@
 use crate::mygo::{Error, InputEvent, WinhostError};
 use crate::win_displays::find_monitor;
 use crate::win_system::check_not_own_server_window;
-use std::collections::HashSet;
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -59,9 +61,97 @@ impl MouseBtn {
     }
 }
 
+pub(crate) const STUCK_KEY_TIMEOUT_MS: u64 = 800;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HeldKeyInfo {
+    pub extended: bool,
+    pub modifier: bool,
+    pub last_down_at: Instant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyTransition {
+    EmitPress,
+    IgnoreDuplicate,
+    EmitRelease,
+}
+
+#[derive(Default)]
+pub(crate) struct KeyHoldTracker {
+    held: HashMap<u16, HeldKeyInfo>,
+}
+
+impl KeyHoldTracker {
+    pub fn on_key_event(
+        &mut self,
+        vk: u16,
+        extended: bool,
+        modifier: bool,
+        down: bool,
+        repeat: bool,
+        now: Instant,
+    ) -> KeyTransition {
+        if down {
+            if let Some(entry) = self.held.get_mut(&vk) {
+                if !repeat {
+                    return KeyTransition::IgnoreDuplicate;
+                }
+                entry.extended = extended;
+                entry.last_down_at = now;
+                return KeyTransition::EmitPress;
+            }
+            self.held.insert(
+                vk,
+                HeldKeyInfo {
+                    extended,
+                    modifier,
+                    last_down_at: now,
+                },
+            );
+            KeyTransition::EmitPress
+        } else {
+            self.held.remove(&vk);
+            KeyTransition::EmitRelease
+        }
+    }
+
+    pub fn is_held(&self, vk: u16) -> bool {
+        self.held.contains_key(&vk)
+    }
+
+    pub fn next_stuck_deadline(&self, timeout: Duration) -> Option<Instant> {
+        self.held
+            .values()
+            .filter(|info| !info.modifier)
+            .map(|info| info.last_down_at + timeout)
+            .min()
+    }
+
+    pub fn expire_stuck(&mut self, now: Instant, timeout: Duration) -> Vec<(u16, bool)> {
+        let mut expired = Vec::new();
+        self.held.retain(|&vk, info| {
+            if !info.modifier && now.saturating_duration_since(info.last_down_at) >= timeout {
+                expired.push((vk, info.extended));
+                false
+            } else {
+                true
+            }
+        });
+        expired
+    }
+
+    pub fn drain_all(&mut self) -> Vec<(u16, bool)> {
+        self.held
+            .drain()
+            .map(|(vk, info)| (vk, info.extended))
+            .collect()
+    }
+}
+
 #[derive(Default)]
 struct InputState {
-    held_keys: HashSet<u16>,
+    key_tracker: KeyHoldTracker,
     held_buttons: HashSet<MouseBtn>,
     closed: bool,
     scroll_rem_x: f64,
@@ -69,13 +159,24 @@ struct InputState {
 }
 
 pub struct InputController {
-    state: Mutex<InputState>,
+    shared: Arc<(Mutex<InputState>, Condvar)>,
+    watchdog: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Default for InputController {
     fn default() -> Self {
         Self {
-            state: Mutex::new(InputState::default()),
+            shared: Arc::new((Mutex::new(InputState::default()), Condvar::new())),
+            watchdog: Mutex::new(None),
+        }
+    }
+}
+
+impl Drop for InputController {
+    fn drop(&mut self) {
+        self.close();
+        if let Some(handle) = self.watchdog.lock().unwrap().take() {
+            let _ = handle.join();
         }
     }
 }
@@ -367,12 +468,57 @@ fn dispatch_inputs(inputs: &[INPUT]) {
 }
 
 impl InputController {
+    fn ensure_watchdog_started(&self) {
+        let mut slot = self.watchdog.lock().unwrap();
+        if slot.is_some() {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        let timeout = Duration::from_millis(STUCK_KEY_TIMEOUT_MS);
+        let handle = std::thread::Builder::new()
+            .name("winhost-key-watchdog".to_string())
+            .spawn(move || {
+                let (lock, cvar) = &*shared;
+                let mut state = lock.lock().unwrap();
+                loop {
+                    if state.closed {
+                        break;
+                    }
+                    let Some(deadline) = state.key_tracker.next_stuck_deadline(timeout) else {
+                        state = cvar.wait(state).unwrap();
+                        continue;
+                    };
+                    let now = Instant::now();
+                    if now < deadline {
+                        let (next_state, _) = cvar.wait_timeout(state, deadline - now).unwrap();
+                        state = next_state;
+                        continue;
+                    }
+                    let expired = state.key_tracker.expire_stuck(now, timeout);
+                    if expired.is_empty() {
+                        continue;
+                    }
+                    let batch: Vec<INPUT> = expired
+                        .into_iter()
+                        .map(|(vk, ext)| make_key_input(VIRTUAL_KEY(vk), ext, false))
+                        .collect();
+                    drop(state);
+                    dispatch_inputs(&batch);
+                    state = lock.lock().unwrap();
+                }
+            })
+            .ok();
+        *slot = handle;
+    }
+
     pub fn send(&self, events: Vec<InputEvent>) -> Result<(), Error> {
-        let mut state = self.state.lock().unwrap();
+        let (lock, cvar) = &*self.shared;
+        let mut state = lock.lock().unwrap();
         if state.closed {
             return Err(Error::other("input controller closed"));
         }
         let mut batch: Vec<INPUT> = Vec::with_capacity(events.len() * 2);
+        let mut need_watchdog = false;
 
         for ev in events {
             match ev.kind.as_str() {
@@ -463,35 +609,54 @@ impl InputController {
                     let Some((vk, extended)) = spec else {
                         continue;
                     };
-                    if is_modifier_vk(vk.0) {
-                        if down {
-                            state.held_keys.insert(vk.0);
-                        } else {
-                            state.held_keys.remove(&vk.0);
-                        }
-                        batch.push(make_key_input(vk, extended, down));
-                    } else {
-                        let mut transient_mods = Vec::new();
-                        if down {
-                            for m in &ev.modifiers {
-                                if let Some((mvk, mext)) = modifier_vk(m) {
-                                    if !state.held_keys.contains(&mvk.0) {
-                                        transient_mods.push((mvk, mext));
-                                    }
-                                }
+                    let now = Instant::now();
+                    let modifier = is_modifier_vk(vk.0);
+                    if modifier {
+                        match state.key_tracker.on_key_event(
+                            vk.0,
+                            extended,
+                            true,
+                            down,
+                            ev.repeat,
+                            now,
+                        ) {
+                            KeyTransition::IgnoreDuplicate => continue,
+                            KeyTransition::EmitPress | KeyTransition::EmitRelease => {
+                                batch.push(make_key_input(vk, extended, down));
                             }
                         }
-                        for &(mvk, mext) in &transient_mods {
-                            batch.push(make_key_input(mvk, mext, true));
-                        }
-                        if down {
-                            state.held_keys.insert(vk.0);
-                        } else {
-                            state.held_keys.remove(&vk.0);
-                        }
-                        batch.push(make_key_input(vk, extended, down));
-                        for &(mvk, mext) in transient_mods.iter().rev() {
-                            batch.push(make_key_input(mvk, mext, false));
+                    } else {
+                        let transition = state.key_tracker.on_key_event(
+                            vk.0,
+                            extended,
+                            false,
+                            down,
+                            ev.repeat,
+                            now,
+                        );
+                        match transition {
+                            KeyTransition::IgnoreDuplicate => continue,
+                            KeyTransition::EmitPress => {
+                                let mut transient_mods = Vec::new();
+                                for m in &ev.modifiers {
+                                    if let Some((mvk, mext)) = modifier_vk(m) {
+                                        if !state.key_tracker.is_held(mvk.0) {
+                                            transient_mods.push((mvk, mext));
+                                        }
+                                    }
+                                }
+                                for &(mvk, mext) in &transient_mods {
+                                    batch.push(make_key_input(mvk, mext, true));
+                                }
+                                batch.push(make_key_input(vk, extended, true));
+                                for &(mvk, mext) in transient_mods.iter().rev() {
+                                    batch.push(make_key_input(mvk, mext, false));
+                                }
+                                need_watchdog = true;
+                            }
+                            KeyTransition::EmitRelease => {
+                                batch.push(make_key_input(vk, extended, false));
+                            }
                         }
                     }
                 }
@@ -529,36 +694,118 @@ impl InputController {
                 _ => {}
             }
         }
+        drop(state);
         dispatch_inputs(&batch);
+        if need_watchdog {
+            self.ensure_watchdog_started();
+            cvar.notify_one();
+        }
         Ok(())
     }
 
     pub fn release(&self) -> Result<(), Error> {
-        let mut state = self.state.lock().unwrap();
-        release_locked(&mut state);
+        let (lock, cvar) = &*self.shared;
+        let batch = {
+            let mut state = lock.lock().unwrap();
+            take_release_inputs(&mut state)
+        };
+        cvar.notify_one();
+        dispatch_inputs(&batch);
         Ok(())
     }
 
     pub fn close(&self) {
-        let mut state = self.state.lock().unwrap();
-        state.closed = true;
-        release_locked(&mut state);
+        let (lock, cvar) = &*self.shared;
+        let batch = {
+            let mut state = lock.lock().unwrap();
+            state.closed = true;
+            take_release_inputs(&mut state)
+        };
+        cvar.notify_all();
+        dispatch_inputs(&batch);
     }
 }
 
-fn release_locked(state: &mut InputState) {
+fn take_release_inputs(state: &mut InputState) -> Vec<INPUT> {
     let mut batch = Vec::new();
-    for &vk_raw in &state.held_keys {
-        let ext = matches!(
-            VIRTUAL_KEY(vk_raw),
-            VK_LWIN | VK_DELETE | VK_HOME | VK_END | VK_PRIOR | VK_NEXT | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN
-        );
+    for (vk_raw, ext) in state.key_tracker.drain_all() {
         batch.push(make_key_input(VIRTUAL_KEY(vk_raw), ext, false));
     }
     for &btn in &state.held_buttons {
         batch.push(make_mouse_input(0, 0, 0, btn.up_flag()));
     }
-    state.held_keys.clear();
     state.held_buttons.clear();
-    dispatch_inputs(&batch);
+    batch
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anti_repeat_blocks_duplicate_non_repeat_key_down_and_allows_repeat() {
+        let mut tracker = KeyHoldTracker::default();
+        let t0 = Instant::now();
+
+        assert_eq!(
+            tracker.on_key_event(0x41, false, false, true, false, t0),
+            KeyTransition::EmitPress
+        );
+        assert!(tracker.is_held(0x41));
+
+        // Duplicate key_down with repeat=false must be suppressed and not refresh timestamp.
+        let t1 = t0 + Duration::from_millis(500);
+        assert_eq!(
+            tracker.on_key_event(0x41, false, false, true, false, t1),
+            KeyTransition::IgnoreDuplicate
+        );
+        assert_eq!(
+            tracker.next_stuck_deadline(Duration::from_millis(STUCK_KEY_TIMEOUT_MS)),
+            Some(t0 + Duration::from_millis(STUCK_KEY_TIMEOUT_MS))
+        );
+
+        // Legitimate repeat=true refreshes the stuck-key timestamp and emits press.
+        let t2 = t0 + Duration::from_millis(600);
+        assert_eq!(
+            tracker.on_key_event(0x41, false, false, true, true, t2),
+            KeyTransition::EmitPress
+        );
+        assert_eq!(
+            tracker.next_stuck_deadline(Duration::from_millis(STUCK_KEY_TIMEOUT_MS)),
+            Some(t2 + Duration::from_millis(STUCK_KEY_TIMEOUT_MS))
+        );
+
+        assert_eq!(
+            tracker.on_key_event(0x41, false, false, false, false, t2),
+            KeyTransition::EmitRelease
+        );
+        assert!(!tracker.is_held(0x41));
+    }
+
+    #[test]
+    fn stuck_key_watchdog_expires_non_modifiers_at_800ms_and_keeps_modifiers() {
+        let mut tracker = KeyHoldTracker::default();
+        let t0 = Instant::now();
+        let timeout = Duration::from_millis(STUCK_KEY_TIMEOUT_MS);
+
+        assert_eq!(
+            tracker.on_key_event(0x57, false, false, true, false, t0), // 'W'
+            KeyTransition::EmitPress
+        );
+        assert_eq!(
+            tracker.on_key_event(0xA0, false, true, true, false, t0), // LSHIFT modifier
+            KeyTransition::EmitPress
+        );
+
+        assert!(tracker
+            .expire_stuck(t0 + Duration::from_millis(799), timeout)
+            .is_empty());
+        let expired = tracker.expire_stuck(t0 + Duration::from_millis(800), timeout);
+        assert_eq!(expired, vec![(0x57, false)]);
+        assert!(!tracker.is_held(0x57));
+        assert!(tracker.is_held(0xA0));
+
+        let remaining = tracker.drain_all();
+        assert_eq!(remaining, vec![(0xA0, false)]);
+    }
 }

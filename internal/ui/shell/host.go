@@ -403,6 +403,10 @@ type Host interface {
 	OpenUsageFromTray()
 	OpenSettingsFromTray()
 	QuitFromTray()
+	ResidentRemoteDesktops() []TrayRemoteDesktopItem
+	FocusRemoteDesktopSession(key string)
+	ToggleRemoteDesktopPiP(key string)
+	DisconnectRemoteDesktopSession(key string)
 
 	ClientDataDirFallback() string
 	ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics)

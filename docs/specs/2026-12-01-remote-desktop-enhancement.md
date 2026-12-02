@@ -139,12 +139,12 @@ flowchart LR
 | 轨道 | 独占修改的现有文件 | 独占新增的文件 / 目录 | 只读依赖（不得修改） |
 | --- | --- | --- | --- |
 | **Track 0**（前置冻结） | [remotehost_types.go](../../internal/kongproto/remotehost_types.go)、[remotehost_contract.go](../../internal/kongproto/remotehost_contract.go)、[layers.go](../../internal/archlint/layers.go)、[remotehost_manager.go](../../internal/kongd/remotehost_manager.go)、[remotehost_methods.go](../../internal/kongd/remotehost_methods.go)、[cli.go](../../internal/servercli/cli.go)（仅注册命令入口） | `internal/transport/portfwd/doc.go`、`internal/remotehost/linuxhost/linuxhost.go`（空接口与桩） | 全仓现有实现 |
-| **Track A**（P0 流控与高刷/输入） | [remotehost_budget_cc.go](../../internal/transport/remotertp/remotehost_budget_cc.go)、[remotehost_fec_gf256.go](../../internal/transport/remotertp/remotehost_fec_gf256.go)、[remotehost_rtp_media.go](../../internal/transport/remotertp/remotehost_rtp_media.go)、[remotehost_stream.go](../../internal/kongd/remotehost_stream.go)、[remotehost_capture.go](../../internal/kongd/remotehost_capture.go)、[Capture.swift](../../internal/remotehost/swift/Sources/Remotehost/Capture.swift)、[Encoder.swift](../../internal/remotehost/swift/Sources/Remotehost/Encoder.swift)、[Input.swift](../../internal/remotehost/swift/Sources/Remotehost/Input.swift)、[Decoder.swift](../../internal/remoteview/swift/Sources/Remoteview/Decoder.swift)、[mf_windows.rs](../../internal/remoteview/mfdec/rust/src/mf_windows.rs)、[stream_frames.go](../../internal/ui/remotedesktop/stream_frames.go) | `internal/ui/remotedesktop/stream_frames_test.go` | Track 0 冻结接口 |
+| **Track A**（P0 流控、高刷解码、遥测与输入） | [remotehost_budget_cc.go](../../internal/transport/remotertp/remotehost_budget_cc.go)、[remotehost_fec_gf256.go](../../internal/transport/remotertp/remotehost_fec_gf256.go)、[remotehost_rtp_media.go](../../internal/transport/remotertp/remotehost_rtp_media.go)、[remotehost_rtp_frames.go](../../internal/transport/remotertp/remotehost_rtp_frames.go)、[client_remotehost.go](../../internal/kongrpc/client_remotehost.go)、[remotehost_stream.go](../../internal/kongd/remotehost_stream.go)、[remotehost_capture.go](../../internal/kongd/remotehost_capture.go)、[Capture.swift](../../internal/remotehost/swift/Sources/Remotehost/Capture.swift)、[Encoder.swift](../../internal/remotehost/swift/Sources/Remotehost/Encoder.swift)、[Input.swift](../../internal/remotehost/swift/Sources/Remotehost/Input.swift)、[Decoder.swift](../../internal/remoteview/swift/Sources/Remoteview/Decoder.swift)、[mf_windows.rs](../../internal/remoteview/mfdec/rust/src/mf_windows.rs)、[stream_frames.go](../../internal/ui/remotedesktop/stream_frames.go) | `internal/ui/remotedesktop/stream_frames_test.go` | Track 0 冻结接口 |
 | **Track B**（P1 Windows 零拷贝与虚拟屏驱动） | [winhost.go](../../internal/remotehost/winhost/winhost.go)、[win_capture.rs](../../internal/remotehost/winhost/rust/src/win_capture.rs)、[win_encoder.rs](../../internal/remotehost/winhost/rust/src/win_encoder.rs)、[win_input.rs](../../internal/remotehost/winhost/rust/src/win_input.rs)、[build-windows.sh](../../script/build-windows.sh)（仅用于 NSIS 安装包集成已签名的 `IddCx` 驱动产物） | `internal/remotehost/winhost/rust/src/win_nvenc.rs`、`internal/remotehost/winhost/rust/src/win_virtual_display.rs`、`internal/remotehost/winhost/rust/src/win_d3d_vpp.rs`、`drivers/windows/kong-virtual-display/**`、`script/build-win-vdd.ps1` | Track 0 冻结接口 |
 | **Track C**（P1 TCP 端口映射） | [node_proxy.go](../../internal/kongd/node_proxy.go)（仅导出 `isAllowedMeshProxyPath` 条目）、[pairing_remote_serve.go](../../internal/kongd/pairing_remote_serve.go)（仅挂 `/api/portfwd/tunnel` 路由） | `internal/transport/portfwd/*`、`internal/kongd/portfwd_methods.go`、`internal/kongrpc/portfwd.go`、`internal/servercli/portfwd_cli.go` | [p2p_listener.go](../../internal/kongd/p2p_listener.go)、[client_quic.go](../../internal/kongrpc/client_quic.go) |
 | **Track D**（P1 Linux 被控端） | [backend.go](../../internal/remotehostsvc/backend.go)（构建标签拓展至 `linux`）、[backend_stub.go](../../internal/remotehostsvc/backend_stub.go)、[net_helpers.go](../../internal/kongproto/net_helpers.go)、[host_connector.go](../../internal/transport/meshconn/host_connector.go) | `internal/remotehost/linuxhost/**`、`internal/remotehostsvc/service_linux.go` | [remotehost_types.go](../../internal/kongproto/remotehost_types.go) |
 | **Track E**（P1 隐私防窥与 Guard） | [remotehost_unlock.go](../../internal/kongd/remotehost_unlock.go)、[remotehost_audio](../../internal/remotehost/swift/Sources/Remotehost/AudioEncoder.swift)、[win_audio.rs](../../internal/remotehost/winhost/rust/src/win_audio.rs)、[stage_controls.go](../../internal/ui/remotedesktop/stage_controls.go) | `internal/remotehostsvc/privacy_guard.go`、`internal/servercli/privacy_guard_cmd.go`、`internal/remotehost/swift/Sources/Remotehost/PrivacyScreen.swift`、`internal/remotehost/winhost/rust/src/win_privacy.rs` | Track 0 隐私枚举与 RPC |
-| **Track F**（P2 诊断/WOL/小窗/手势） | [inspect.go](../../internal/agentinspect/inspect.go)、[app_mode.go](../../internal/ui/remotedesktop/app_mode.go)、[stream_input.go](../../internal/ui/remotedesktop/stream_input.go) | `internal/agentinspect/remotehost.go`、`internal/servercli/remote_cli.go`、`internal/kongd/wol_methods.go`、`internal/ui/remotedesktop/touch_gesture.go` | Track A–E 产出接口 |
+| **Track F**（P2 诊断/HUD/WOL/小窗/手势） | [inspect.go](../../internal/agentinspect/inspect.go)、[app_mode.go](../../internal/ui/remotedesktop/app_mode.go)、[stream_input.go](../../internal/ui/remotedesktop/stream_input.go)、[canvas_hud.go](../../internal/ui/remotedesktop/canvas_hud.go)、[state.go](../../internal/ui/remotedesktop/state.go)、[connect.go](../../internal/ui/remotedesktop/connect.go)、[chrome_and_picker.go](../../internal/ui/remotedesktop/chrome_and_picker.go)（Wave 2 在 Track A 合入后顺带在 [stream_frames.go](../../internal/ui/remotedesktop/stream_frames.go) 接通 HUD 遥测读取） | `internal/agentinspect/remotehost.go`、`internal/servercli/remote_cli.go`、`internal/kongd/wol_methods.go`、`internal/ui/remotedesktop/touch_gesture.go` | Track A–E 产出接口 |
 
 ### 3.3 Track 0 冻结共享契约定义
 
@@ -227,6 +227,29 @@ type RemoteHostDoctorReport struct {
     ActiveSessions     int                     `json:"active_sessions"`
     ActiveLeases       int                     `json:"active_leases"`
 }
+
+// 6. Track A & Track F 实时链路与端到端帧延迟遥测契约（internal/kongproto/remotehost_types.go）
+// 仅在客户端开启监控面板并发起 stream.ping 时按需捎带于 stream.pong.telemetry；HUD 关闭时零额外发包。
+type RemoteHostStreamTelemetry struct {
+    CaptureDelayUs   int64   `json:"capture_delay_us,omitempty"`
+    EncodeDelayUs    int64   `json:"encode_delay_us,omitempty"`
+    PacerDelayUs     int64   `json:"pacer_delay_us,omitempty"`
+    SenderLossPct    float64 `json:"sender_loss_pct,omitempty"`
+    FECOverheadPct   float64 `json:"fec_overhead_pct,omitempty"`
+    TargetBitrateBps int64   `json:"target_bitrate_bps,omitempty"`
+    TargetFPS        int     `json:"target_fps,omitempty"`
+    TargetScale      float64 `json:"target_scale,omitempty"`
+    CongestionState  string  `json:"congestion_state,omitempty"`
+}
+
+// 接收端 2 秒滑动窗口 RTP 丢包与 FEC/NACK 恢复统计（由 RemoteHostRTPReceiver 计算，RemoteHostStream.NetworkStats() 暴露）
+type RemoteHostReceiverNetStats struct {
+    RawLossPct        float64 `json:"raw_loss_pct"`       // 网络层原始丢包率（FEC/NACK 修复前）
+    EffectiveLossPct  float64 `json:"effective_loss_pct"` // 修复后实际残余丢包率
+    FECRecoveredPkts  uint64  `json:"fec_recovered_pkts"`
+    NACKRecoveredPkts uint64  `json:"nack_recovered_pkts"`
+    WindowPackets     uint64  `json:"window_packets"`
+}
 ```
 
 **Track 0 新增/扩展 RPC 方法总表**：
@@ -282,10 +305,17 @@ type RemoteHostDoctorReport struct {
    - Windows [win_input.rs](../../internal/remotehost/winhost/rust/src/win_input.rs)：若 `held_keys` 已包含该扫描码且 `ev.repeat == false`，忽略重复下压；
    - 两端与 `RemoteHostManager` 租约层共同维护 `held_keys` 时间戳表，单键持续按下超过 `800ms` 未收到 `key_up` 或心跳续期时（非刻意长按修饰键或收到控制端断连/租约释放），自动补发合成 `key_up`。
 
+4. **实时链路丢包与 6 段端到端帧耗时采集（无跨机时钟误差、无额外发包）**
+   - **补齐 6 段帧耗时（复用现有 `RemoteHostPipelineTiming`）**：macOS（Track A）、Windows（Track B）、Linux（Track D）原生后端各自写入单帧 `CaptureDelayUs` 与 `EncodeDelayUs`；`RemoteHostRTPSender` 写入发送排队/平滑延迟 `PacerDelayUs`；[remotehost_rtp_frames.go](../../internal/transport/remotertp/remotehost_rtp_frames.go) 保留接收组帧 `AssemblyDelayUs`；`remoteview` 写入客户端解码与呈递 `DecodeDelayUs`、`RenderDelayUs`。
+   - **无时钟偏差计算端到端帧延迟（`frm.`）**：不依赖两台主机系统时钟同步，统一按分段累加公式估算 `FrameLatencyMs = (CaptureDelayUs + EncodeDelayUs + PacerDelayUs)/1000 + RTT/2 + (AssemblyDelayUs + DecodeDelayUs + RenderDelayUs)/1000`。
+   - **2 秒滑动窗口 RTP 丢包统计**：在 `RemoteHostRTPReceiver` 中按 16-bit 序号回绕安全统计 2 秒滑窗内期望包数、网络原始丢失率 `RawLossPct`、FEC/NACK 修复包数与修复后残余丢失率 `EffectiveLossPct`，由 [client_remotehost.go](../../internal/kongrpc/client_remotehost.go) `RemoteHostStream.NetworkStats()` 对上层暴露。
+   - **零额外报文捎带回传**：[remotehost_stream.go](../../internal/kongd/remotehost_stream.go) 仅在 `stream.ping`（HUD 开启时 `1Hz` 触发，HUD 关闭时 `0` 触发）请求遥测时，把 `RemoteHostStreamTelemetry` 可选挂在既有 `stream.pong` 的 `telemetry` 字段中回传，不引入独立周期推送。
+
 ### 4.3 Track A 验收标准
 - `remotehost_budget_cc_test.go` 覆盖：600 kbps 持续拥塞下探至 `5 fps`、`brokenBitrateBps` 90% 上限止步、60s 无丢包突破试探、多观看端取最小限制值。
 - `stream_frames_test.go` 模拟 144Hz 压缩帧输入配合 60Hz 呈递与偶发 15ms 渲染卡顿：`0` 次参考链断裂、`0` 次非预期 IDR 请求。
 - 高 RTT 输入单测：连续发送重复 `key_down(repeat=false)` 仅注入一次物理下压，断连/释放租约 100% 清空 `held_keys`。
+- 丢包与遥测单测：在 `RemoteHostRTPReceiver` 注入模拟 5% 随机丢包并启用 FEC 恢复，验证 2 秒滑窗统计出 `RawLossPct ≈ 5%`、`EffectiveLossPct ≈ 0%`，且 `stream.ping`/`stream.pong` 能完整回传 `RemoteHostStreamTelemetry`。
 
 ---
 
@@ -522,6 +552,13 @@ stateDiagram-v2
      - 单指按下停顿超过 `450ms` 后再移动：进入左键拖拽框选模式；
      - 短按轻触：正常左键点击。
 
+### 9.4 实时性能监控角标与全链路诊断 HUD（紧凑 / 展开双形态）
+
+- **会话时长与链路标签**：在 [state.go](../../internal/ui/remotedesktop/state.go) `rdViewportTelemetryState` 与 [connect.go](../../internal/ui/remotedesktop/connect.go) 记录流连接建立时间 `streamConnectedAt`，输出 `HH:MM:SS` 会话时长；扩展 [chrome_and_picker.go](../../internal/ui/remotedesktop/chrome_and_picker.go) 链路摘要，按实际传输与路径区分 `QUIC P2P`、`QUIC Relay` 与 `WSS`。
+- **紧凑模式（8 行角落浮动 HUD）**：在 [canvas_hud.go](../../internal/ui/remotedesktop/canvas_hud.go) 基于等宽数字字体（`FontFeatures("tnum")`）渲染紧凑半透明 HUD，依次展示：`HH:MM:SS`、`QUIC P2P/Relay/WSS`、`fps`、`Kbps/Mbps`、`RTT ms`、`frm. ms`（全链路帧延迟）、`% loss`（修复后残余丢包率）与 `1080P/2K/4K` 分辨率档位，并按阈值分级着琥珀/红色（`RTT >= 45ms / 100ms`、`frm. >= 60ms / 120ms`、`loss > 0.5% / 2%`、`fps < 20`）。
+- **展开模式（一键切换全链路诊断面板）**：点击紧凑 HUD 切换展开为完整 `renderRDDebugHUD` 诊断面板，在既有 `DecodeMs`、Scale、Input/Lease、Decoded/Dropped/Stutters 与 40 柱 `StutterTimeline` 基础上，新增 6 段 `frm.` 分项耗时（`Cap / Enc / Pace / ½RTT / Asm / Dec+Rnd`）、原始丢包率与 FEC/NACK 恢复率及冗余比例，以及当前自适应上限（`TargetBps / TargetFPS / TargetScale`）。
+- **零空闲开销与多语言约束**：保持受 `rdTelemetryFlagDebugHUD` 开关控制，HUD 关闭时 `0` 轮询、`0` `stream.ping`、`0` 背景重绘；同步补充 `locales/*.json` 文案并执行 `go tool mygo i18n check .` 与 `go tool mygo generate .`。
+
 ---
 
 ## 10. 集成顺序、验证清单与风险登记
@@ -533,7 +570,7 @@ stateDiagram-v2
 | **Wave 0** | Track 0 | `go tool mygo vet .`、`go run ./script/archlint`、`./script/test.sh ./internal/kongproto ./internal/kongd` | 无需 |
 | **Wave 1** | Track A, Track C, Track E | 仅跑受影响包单测（`remotertp`、`portfwd`、`kongd`、`ui/remotedesktop`）+ Swift `swift test` / Rust `cargo test` | **Track A**：`cua-pool with-lease --kind vm` 验证弱网限速下掉帧平滑度、120Hz 呈递不卡顿、4K 画面清晰度；**Track E**：验证真实桌面防窥切换与 `kill -9` 强杀后 Guard `<= 1s` 自动恢复。 |
 | **Wave 2** | Track B, Track D | Windows Rust `cargo test`、`./script/test.sh ./internal/remotehost/winhost` 与 `script/build-win-vdd.ps1` 驱动构建验证；Linux Rust `cargo test` & `go test ./internal/remotehost/linuxhost` | **Track B**：Windows 实机/VM DXGI 零拷贝 4K60 压测、Windows `IddCx` 驱动签名安装与无物理屏建屏推流；**Track D**：同波次合并验收 Ubuntu X11/Xvfb 及 GNOME/KDE Wayland 实机画面、EIS 分数缩放点击、logind 锁屏与 PAM 解锁。 |
-| **Wave 3** | Track F | `./script/test.sh ./internal/agentinspect ./internal/servercli ./internal/ui/remotedesktop` | `cua-pool` 验证小窗置顶及移动端触控滑动滚动手势。 |
+| **Wave 3** | Track F | `./script/test.sh ./internal/agentinspect ./internal/servercli ./internal/ui/remotedesktop`、`go tool mygo i18n check .`、`go tool mygo generate .` 与 HUD 渲染单测（`TestRemoteDesktopFullParityHUDAndFourStateModifiersAndPrefs` 及紧凑/展开 HUD 测试，含 `KONG_RENDER_DIR` 截图校验） | `cua-pool` 验证小窗置顶、紧凑/展开 HUD 切换及移动端触控滑动滚动手势。 |
 
 > 说明：凡修改服务端代码（`archlint.IsServerDomainPackage` 返回 `true` 的包），按 [AGENTS.md](../../AGENTS.md) 安装到 `/Applications/Kong.app` 时须走 `./script/build-creation-bundle.sh` 正式 Developer ID 签名与 `kong update install`，由 `KongServerDomainSHA256` 比对控制按需重启。
 

@@ -115,6 +115,7 @@ type RemoteHostRTPSender struct {
 
 	onPLI     func()
 	onBitrate func(bps int)
+	onAdapt   func(dec StreamProtectionDecision)
 	onInput   func(payload []byte)
 
 	inRTCP     chan []byte
@@ -138,6 +139,8 @@ type RemoteHostRTPSender struct {
 	budget         *remoteHostProtectionBudgetController
 	sentInWindow   int
 	nackInWindow   int
+	lastCaptureUs  int64
+	lastEncodeUs   int64
 	lastPacerUs    int64
 }
 
@@ -152,6 +155,7 @@ type RemoteHostRTPSenderConfig struct {
 	IsRelay        bool
 	OnPLI          func()
 	OnBitrate      func(bps int)
+	OnAdapt        func(dec StreamProtectionDecision)
 	OnInput        func(payload []byte)
 }
 
@@ -219,7 +223,7 @@ func NewRemoteHostRTPSender(cfg RemoteHostRTPSenderConfig) (*RemoteHostRTPSender
 	}
 	ccFactory.OnNewPeerConnection(func(_ string, estimator cc.BandwidthEstimator) {
 		bwe = estimator
-		if cfg.OnBitrate != nil {
+		if cfg.OnBitrate != nil || cfg.OnAdapt != nil {
 			estimator.OnTargetBitrateChange(func(bps int) {
 				if senderRef != nil {
 					senderRef.applyGCCBitrate(bps)
@@ -228,7 +232,18 @@ func NewRemoteHostRTPSender(cfg RemoteHostRTPSenderConfig) (*RemoteHostRTPSender
 				if cfg.IsRelay && bps > remoteHostRelayBitrateMaxBps {
 					bps = remoteHostRelayBitrateMaxBps
 				}
-				cfg.OnBitrate(bps)
+				if cfg.OnAdapt != nil {
+					scale, fps := remoteHostAdaptiveLadder(bps)
+					cfg.OnAdapt(StreamProtectionDecision{
+						VideoBitrateBps: bps,
+						CongestionState: "normal",
+						TargetScale:     scale,
+						TargetMaxFPS:    fps,
+					})
+				}
+				if cfg.OnBitrate != nil {
+					cfg.OnBitrate(bps)
+				}
 			})
 		}
 	})
@@ -272,6 +287,7 @@ func NewRemoteHostRTPSender(cfg RemoteHostRTPSenderConfig) (*RemoteHostRTPSender
 		estimator:     bwe,
 		onPLI:         cfg.OnPLI,
 		onBitrate:     cfg.OnBitrate,
+		onAdapt:       cfg.OnAdapt,
 		onInput:       cfg.OnInput,
 		inRTCP:        make(chan []byte, 64),
 		closed:        make(chan struct{}),
@@ -282,7 +298,12 @@ func NewRemoteHostRTPSender(cfg RemoteHostRTPSenderConfig) (*RemoteHostRTPSender
 		budget:        NewRemoteHostProtectionBudgetController(initBps, RemoteHostRelayBitrateMinBps, RemoteHostBitrateMaxBps),
 	}
 	senderRef = s
+	s.attachHubTransport(chain, info)
+	go s.rtcpLoop()
+	return s, nil
+}
 
+func (s *RemoteHostRTPSender) attachHubTransport(chain interceptor.Interceptor, info *interceptor.StreamInfo) {
 	baseRTPWriter := interceptor.RTPWriterFunc(func(header *rtp.Header, payload []byte, _ interceptor.Attributes) (int, error) {
 		pkt := rtp.Packet{Header: *header, Payload: payload}
 		raw, mErr := pkt.Marshal()
@@ -342,9 +363,6 @@ func NewRemoteHostRTPSender(cfg RemoteHostRTPSenderConfig) (*RemoteHostRTPSender
 		default:
 		}
 	})
-
-	go s.rtcpLoop()
-	return s, nil
 }
 
 func (s *RemoteHostRTPSender) rtcpLoop() {
@@ -417,6 +435,13 @@ func (s *RemoteHostRTPSender) recordNACKLoss(nackPkt *rtcp.TransportLayerNack) {
 		totalBps = s.estimator.GetTargetBitrate()
 	}
 	dec := budget.Observe(totalBps, lossRatio, rttMs, relayNow, time.Now())
+	if s.onAdapt != nil {
+		outDec := dec
+		if relayNow && outDec.VideoBitrateBps > remoteHostRelayBitrateMaxBps {
+			outDec.VideoBitrateBps = remoteHostRelayBitrateMaxBps
+		}
+		s.onAdapt(outDec)
+	}
 	if s.onBitrate != nil && dec.VideoBitrateBps > 0 {
 		outBps := dec.VideoBitrateBps
 		if relayNow && outBps > remoteHostRelayBitrateMaxBps {
@@ -427,7 +452,7 @@ func (s *RemoteHostRTPSender) recordNACKLoss(nackPkt *rtcp.TransportLayerNack) {
 }
 
 func (s *RemoteHostRTPSender) applyGCCBitrate(totalBps int) {
-	if s == nil || s.onBitrate == nil {
+	if s == nil || (s.onBitrate == nil && s.onAdapt == nil) {
 		return
 	}
 	s.mu.Lock()
@@ -442,6 +467,8 @@ func (s *RemoteHostRTPSender) applyGCCBitrate(totalBps int) {
 	s.mu.Unlock()
 
 	outBps := totalBps
+	var hasDec bool
+	var outDec StreamProtectionDecision
 	if budget != nil {
 		lossRatio := 0.0
 		if sent >= 8 {
@@ -458,15 +485,22 @@ func (s *RemoteHostRTPSender) applyGCCBitrate(totalBps int) {
 				rttMs = float64(piRTT)
 			}
 		}
-		dec := budget.Observe(totalBps, lossRatio, rttMs, relayNow, time.Now())
-		if dec.VideoBitrateBps > 0 {
-			outBps = dec.VideoBitrateBps
+		outDec = budget.Observe(totalBps, lossRatio, rttMs, relayNow, time.Now())
+		hasDec = true
+		if outDec.VideoBitrateBps > 0 {
+			outBps = outDec.VideoBitrateBps
 		}
 	}
 	if relayNow && outBps > remoteHostRelayBitrateMaxBps {
 		outBps = remoteHostRelayBitrateMaxBps
 	}
-	s.onBitrate(outBps)
+	if hasDec && s.onAdapt != nil {
+		outDec.VideoBitrateBps = outBps
+		s.onAdapt(outDec)
+	}
+	if s.onBitrate != nil {
+		s.onBitrate(outBps)
+	}
 }
 
 func (s *RemoteHostRTPSender) enableFECFor(d time.Duration) {
@@ -537,9 +571,7 @@ func (s *RemoteHostRTPSender) refreshPathState(now time.Time) {
 	s.mu.Unlock()
 	if upgradedToDirect && budget != nil {
 		dec := budget.ResetForPathUpgrade(directInitialBitrateForRTT(piRTT), float64(piRTT), now)
-		if s.onBitrate != nil && dec.VideoBitrateBps > 0 {
-			s.onBitrate(dec.VideoBitrateBps)
-		}
+		s.emitAdaptDecision(dec, false)
 		return
 	}
 	if budget != nil && sent > 0 {
@@ -549,21 +581,92 @@ func (s *RemoteHostRTPSender) refreshPathState(now time.Time) {
 			totalBps = s.estimator.GetTargetBitrate()
 		}
 		dec := budget.Observe(totalBps, lossRatio, float64(piRTT), relayNow, now)
-		if s.onBitrate != nil && dec.VideoBitrateBps > 0 {
-			bps := dec.VideoBitrateBps
-			if relayNow && bps > remoteHostRelayBitrateMaxBps {
-				bps = remoteHostRelayBitrateMaxBps
-			}
-			s.onBitrate(bps)
+		s.emitAdaptDecision(dec, relayNow)
+	} else if prev != relayNow && s.estimator != nil {
+		if bps := s.estimator.GetTargetBitrate(); bps > 0 {
+			scale, fps := remoteHostAdaptiveLadder(bps)
+			s.emitAdaptDecision(StreamProtectionDecision{
+				VideoBitrateBps: bps,
+				CongestionState: "normal",
+				TargetScale:     scale,
+				TargetMaxFPS:    fps,
+			}, relayNow)
 		}
-	} else if prev != relayNow && s.onBitrate != nil && s.estimator != nil {
-		bps := s.estimator.GetTargetBitrate()
-		if bps > 0 {
-			if relayNow && bps > remoteHostRelayBitrateMaxBps {
-				bps = remoteHostRelayBitrateMaxBps
-			}
-			s.onBitrate(bps)
+	}
+}
+
+func (s *RemoteHostRTPSender) emitAdaptDecision(dec StreamProtectionDecision, relayNow bool) {
+	if dec.VideoBitrateBps <= 0 {
+		return
+	}
+	bps := dec.VideoBitrateBps
+	if relayNow && bps > remoteHostRelayBitrateMaxBps {
+		bps = remoteHostRelayBitrateMaxBps
+	}
+	if s.onAdapt != nil {
+		out := dec
+		out.VideoBitrateBps = bps
+		s.onAdapt(out)
+	}
+	if s.onBitrate != nil {
+		s.onBitrate(bps)
+	}
+}
+
+// TelemetrySnapshot combines the sender's latest frame pipeline timings with
+// the active stream protection decision for optional telemetry piggybacking.
+func (s *RemoteHostRTPSender) TelemetrySnapshot(dec StreamProtectionDecision) kongproto.RemoteHostStreamTelemetry {
+	if s == nil {
+		return kongproto.RemoteHostStreamTelemetry{}
+	}
+	s.mu.Lock()
+	captureUs := s.lastCaptureUs
+	encodeUs := s.lastEncodeUs
+	pacerUs := s.lastPacerUs
+	relayNow := s.isRelay
+	budget := s.budget
+	sent := s.sentInWindow
+	nacks := s.nackInWindow
+	s.mu.Unlock()
+
+	if dec.VideoBitrateBps <= 0 && budget != nil {
+		dec = budget.Last()
+	}
+	if dec.VideoBitrateBps <= 0 && s.estimator != nil {
+		if estBps := s.estimator.GetTargetBitrate(); estBps > 0 {
+			dec.VideoBitrateBps = estBps
+			dec.TargetScale, dec.TargetMaxFPS = remoteHostAdaptiveLadder(estBps)
 		}
+	}
+	if relayNow && dec.VideoBitrateBps > remoteHostRelayBitrateMaxBps {
+		dec.VideoBitrateBps = remoteHostRelayBitrateMaxBps
+	}
+
+	var senderLossPct float64
+	if budget != nil {
+		senderLossPct = budget.LastLossRatio() * 100.0
+	}
+	if senderLossPct == 0 && sent > 0 && nacks > 0 {
+		senderLossPct = float64(nacks) * 100.0 / float64(sent)
+	}
+	var fecOverheadPct float64
+	if totalAlloc := dec.VideoBitrateBps + dec.FECBitrateBps; totalAlloc > 0 && dec.FECBitrateBps > 0 {
+		fecOverheadPct = float64(dec.FECBitrateBps) * 100.0 / float64(totalAlloc)
+	}
+	state := dec.CongestionState
+	if state == "" {
+		state = "normal"
+	}
+	return kongproto.RemoteHostStreamTelemetry{
+		CaptureDelayUs:   captureUs,
+		EncodeDelayUs:    encodeUs,
+		PacerDelayUs:     pacerUs,
+		SenderLossPct:    senderLossPct,
+		FECOverheadPct:   fecOverheadPct,
+		TargetBitrateBps: int64(dec.VideoBitrateBps),
+		TargetFPS:        dec.TargetMaxFPS,
+		TargetScale:      dec.TargetScale,
+		CongestionState:  state,
 	}
 }
 

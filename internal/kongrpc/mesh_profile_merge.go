@@ -212,6 +212,14 @@ func normalizeMeshProfileUsageAndNetwork(p *kongproto.MeshProfile) {
 	default:
 		p.RemoteDesktop.MaxFPS = 0
 	}
+	switch strings.ToLower(strings.TrimSpace(p.RemoteDesktop.CloseWindowAction)) {
+	case "pip", "disconnect":
+		p.RemoteDesktop.CloseWindowAction = strings.ToLower(strings.TrimSpace(p.RemoteDesktop.CloseWindowAction))
+	case "background", "":
+		p.RemoteDesktop.CloseWindowAction = ""
+	default:
+		p.RemoteDesktop.CloseWindowAction = ""
+	}
 
 	// Archive
 	p.Archive.AutoArchiveSettledAfter = agentproto.NormalizeAutoArchiveSettledAfter(p.Archive.AutoArchiveSettledAfter)

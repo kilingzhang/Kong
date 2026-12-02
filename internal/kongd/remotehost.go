@@ -40,7 +40,7 @@ var remoteHostPresets = map[string]remoteHostPreset{
 	"thumbnail": {Name: "thumbnail", MaxWidth: 480, MaxHeight: 480, FPS: 2, Codec: kongproto.RemoteHostCodecJPEG},
 	"snapshot":  {Name: "snapshot", MaxWidth: 2048, MaxHeight: 2048, FPS: 1, Codec: kongproto.RemoteHostCodecJPEG},
 	"standard":  {Name: "standard", MaxWidth: 1920, MaxHeight: 1920, FPS: 144, Codec: kongproto.RemoteHostCodecH264},
-	"high":      {Name: "high", MaxWidth: 2560, MaxHeight: 2560, FPS: 144, Codec: kongproto.RemoteHostCodecHEVC},
+	"high":      {Name: "high", MaxWidth: 3840, MaxHeight: 3840, FPS: 144, Codec: kongproto.RemoteHostCodecHEVC},
 }
 
 // remoteHostResolvePreset picks a tier from an explicit name or the requested mode.

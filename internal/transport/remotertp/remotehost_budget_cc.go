@@ -31,13 +31,14 @@ type budgetSample struct {
 }
 
 const (
-	remoteHostFECSuppressHoldDur    = 8 * time.Second
-	remoteHostFECResumeHeadroom     = 4 * time.Second
-	remoteHostDirectCleanRecoverDur = 6 * time.Second
-	remoteHostDirectRecoveryCeiling = 12_000_000
-	RemoteHostBurstSizeMin          = 2
-	remoteHostBurstSizeDefault      = 8
-	remoteHostBurstSizeMax          = 16
+	remoteHostFECSuppressHoldDur     = 8 * time.Second
+	remoteHostFECResumeHeadroom      = 4 * time.Second
+	remoteHostRecoveryCleanWindow    = 60 * time.Second
+	remoteHostDirectCleanRecoverDur  = 6 * time.Second
+	remoteHostDirectRecoveryCeiling  = 12_000_000
+	RemoteHostBurstSizeMin           = 2
+	remoteHostBurstSizeDefault       = 8
+	remoteHostBurstSizeMax           = 16
 )
 
 // remoteHostProtectionBudgetController pairs a sliding-window Pearson pressure
@@ -54,7 +55,10 @@ type remoteHostProtectionBudgetController struct {
 	maxVideoBps      int
 	congestedSince   time.Time
 	healthySince     time.Time
+	atFloorSince     time.Time
+	normalSince      time.Time
 	directCleanSince time.Time
+	brokenBitrateBps int
 	directBoostBps   int
 	fecSuppressed    bool
 	burstSize        int
@@ -243,6 +247,7 @@ func (c *remoteHostProtectionBudgetController) Observe(
 	if effectiveTotal > c.maxVideoBps {
 		effectiveTotal = c.maxVideoBps
 	}
+	effectiveTotal = c.applyRecoveryCeilingLocked(state, rttInflation, effectiveTotal, now)
 	effectiveTotal = c.applyDirectHeadroomLocked(state, isRelay, lossRatio, rttInflation, effectiveTotal, now)
 
 	fecBps := int(float64(effectiveTotal) * fecShare)
@@ -251,6 +256,7 @@ func (c *remoteHostProtectionBudgetController) Observe(
 		videoBps = c.minVideoBps
 	}
 	scale, maxFPS := remoteHostAdaptiveLadder(videoBps)
+	maxFPS = c.applyCongestedFloorLocked(state, videoBps, maxFPS, now)
 
 	dec := StreamProtectionDecision{
 		VideoBitrateBps: videoBps,
@@ -266,6 +272,72 @@ func (c *remoteHostProtectionBudgetController) Observe(
 	}
 	c.last = dec
 	return dec
+}
+
+// applyRecoveryCeilingLocked records the breaking rate when entering
+// congestion and holds post-congestion recovery at 90% of brokenBitrateBps,
+// probing upward once per 60s clean normal window.
+func (c *remoteHostProtectionBudgetController) applyRecoveryCeilingLocked(
+	state string,
+	rttInflation float64,
+	effectiveTotal int,
+	now time.Time,
+) int {
+	if state == "congested" {
+		c.normalSince = time.Time{}
+		if c.last.CongestionState != "congested" || c.brokenBitrateBps == 0 {
+			c.brokenBitrateBps = effectiveTotal
+		}
+		return effectiveTotal
+	}
+	if c.brokenBitrateBps <= 0 {
+		c.normalSince = time.Time{}
+		return effectiveTotal
+	}
+	if state == "normal" && rttInflation < 8.0 {
+		if c.normalSince.IsZero() {
+			c.normalSince = now
+		}
+	} else {
+		c.normalSince = time.Time{}
+	}
+	ceiling := max(c.minVideoBps, min(c.maxVideoBps, (c.brokenBitrateBps*90)/100))
+	if effectiveTotal > ceiling && !c.normalSince.IsZero() && now.Sub(c.normalSince) >= remoteHostRecoveryCleanWindow {
+		c.brokenBitrateBps += max(c.brokenBitrateBps/5, 300_000)
+		ceiling = max(c.minVideoBps, min(c.maxVideoBps, (c.brokenBitrateBps*90)/100))
+		if ceiling >= c.maxVideoBps {
+			c.brokenBitrateBps = 0
+			c.normalSince = time.Time{}
+			return effectiveTotal
+		}
+		c.normalSince = now
+	}
+	if effectiveTotal > ceiling {
+		return ceiling
+	}
+	return effectiveTotal
+}
+
+// applyCongestedFloorLocked steps FPS down through [20, 12, 8, 5] every 3s
+// when stuck at minVideoBps under congestion.
+func (c *remoteHostProtectionBudgetController) applyCongestedFloorLocked(
+	state string,
+	videoBps int,
+	maxFPS int,
+	now time.Time,
+) int {
+	if state != "congested" || videoBps > c.minVideoBps {
+		c.atFloorSince = time.Time{}
+		return maxFPS
+	}
+	if c.atFloorSince.IsZero() {
+		c.atFloorSince = now
+	}
+	floorFPS := remoteHostCongestedFloorFPS(now.Sub(c.atFloorSince))
+	if floorFPS < maxFPS {
+		return floorFPS
+	}
+	return maxFPS
 }
 
 // ResetForPathUpgrade clears relay-era congestion memory and seeds fresh direct
@@ -293,7 +365,10 @@ func (c *remoteHostProtectionBudgetController) ResetForPathUpgrade(
 	c.totalBps = target
 	c.congestedSince = time.Time{}
 	c.healthySince = time.Time{}
+	c.atFloorSince = time.Time{}
+	c.normalSince = time.Time{}
 	c.directCleanSince = now
+	c.brokenBitrateBps = 0
 	c.directBoostBps = target
 	c.fecSuppressed = false
 	c.burstSize = remoteHostBurstSizeDefault
@@ -326,7 +401,7 @@ func (c *remoteHostProtectionBudgetController) applyDirectHeadroomLocked(
 	effectiveTotal int,
 	now time.Time,
 ) int {
-	if isRelay || state != "normal" || lossRatio >= 0.015 {
+	if isRelay || state != "normal" || lossRatio >= 0.015 || c.brokenBitrateBps > 0 {
 		c.directBoostBps = 0
 		c.directCleanSince = time.Time{}
 		return effectiveTotal

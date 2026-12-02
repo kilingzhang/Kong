@@ -229,6 +229,9 @@ func (h *remoteDesktopHost) IsDedicatedFullScreen() bool {
 func (h *remoteDesktopHost) ResizeDedicatedWindowToAspect(frameW, frameH int) {
 	h.a.resizeRemoteDesktopWindowToAspect(frameW, frameH)
 }
+func (h *remoteDesktopHost) QueueToast(kind, title, body string) {
+	h.a.shell().QueueToast(kind, title, body)
+}
 
 func (h *remoteDesktopHost) BindAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, cfg remotedesktop.AdaptiveDialogConfig) (bool, float32, bool) {
 	sheet, bodyMaxH := h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, cfg.MaxWidth)
@@ -410,6 +413,22 @@ func (h *remoteDesktopHost) ToggleToolbarItemHidden(id string) {
 	if h.a.prefs.RemoteDesktop.ToggleToolbarItemHidden(id) {
 		h.a.preferencesChanged()
 	}
+}
+func (h *remoteDesktopHost) CloseWindowAction() string {
+	return prefs.NormalizeRemoteDesktopCloseAction(h.a.prefs.RemoteDesktop.CloseWindowAction)
+}
+func (h *remoteDesktopHost) KeepBackgroundFullFPS() bool {
+	return h.a.prefs.RemoteDesktop.KeepBackgroundFullFPS
+}
+func (h *remoteDesktopHost) SetKeepBackgroundFullFPS(enabled bool) {
+	if h.a.prefs.RemoteDesktop.KeepBackgroundFullFPS == enabled {
+		return
+	}
+	h.a.prefs.RemoteDesktop.KeepBackgroundFullFPS = enabled
+	h.a.preferencesChanged()
+}
+func (h *remoteDesktopHost) AutoPiPOnMinimize() bool {
+	return h.a.prefs.RemoteDesktop.AutoPiPOnMinimize
 }
 
 func (a *app) shortcuts() *shortcutsui.Controller {

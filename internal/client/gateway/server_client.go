@@ -282,6 +282,7 @@ func (g *Manager) ConnectServerAsync() {
 			g.AcceptServerStatus(boot.ServerStatus)
 			g.srv.LastErr = ""
 			g.FinishLocalConnectWait(client)
+			g.host.NotifyRemoteDesktopNetworkOrHostReady("")
 			g.host.RecordDiag("server", "connected", map[string]any{
 				"server_id":    LocalServerID,
 				"client_id":    boot.ClientID,

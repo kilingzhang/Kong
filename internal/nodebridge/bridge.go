@@ -349,7 +349,21 @@ func (b *Bridge) newLoopbackHandler(inst *loopbackPortProxy, gateway GatewayProv
 		upPath := upstreamPathForClient(cli, inst.nodeID, innerPath)
 
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-			proxyClientWebSocket(w, r, cli, upPath, r.URL.RawQuery, "X-Kong-Loopback-Ticket", ticket)
+			proxyNodeWebSocket(w, r, nodeWSProxyRequest{
+				Client:       cli,
+				DialTimeout:  8 * time.Second,
+				DialErrMsg:   "gateway dial failed",
+				UpstreamHost: "localhost",
+				UpstreamPath: upPath,
+				RawQuery:     r.URL.RawQuery,
+				TicketHeader: "X-Kong-Loopback-Ticket",
+				Ticket:       ticket,
+				OnHandshake: func(statusCode int) {
+					if statusCode == http.StatusUnauthorized {
+						inst.invalidateTicket(ticket)
+					}
+				},
+			})
 			return
 		}
 
@@ -370,7 +384,7 @@ func (b *Bridge) newLoopbackHandler(inst *loopbackPortProxy, gateway GatewayProv
 			},
 			ModifyResponse: func(resp *http.Response) error {
 				if resp.StatusCode == http.StatusUnauthorized {
-					inst.ticket.Store(nil)
+					inst.invalidateTicket(ticket)
 				}
 				return nil
 			},
@@ -459,7 +473,21 @@ func (b *Bridge) newDeviceHandler(inst *deviceLoopbackProxy, gateway GatewayProv
 			q.Del("kong_device_ticket")
 			upPath := upstreamPathForClient(cli, inst.nodeID, cleanPath)
 			if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-				proxyClientWebSocket(w, r, cli, upPath, q.Encode(), "X-Kong-Device-Ticket", ticket)
+				proxyNodeWebSocket(w, r, nodeWSProxyRequest{
+					Client:       cli,
+					DialTimeout:  8 * time.Second,
+					DialErrMsg:   "gateway dial failed",
+					UpstreamHost: "localhost",
+					UpstreamPath: upPath,
+					RawQuery:     q.Encode(),
+					TicketHeader: "X-Kong-Device-Ticket",
+					Ticket:       ticket,
+					OnHandshake: func(statusCode int) {
+						if statusCode == http.StatusUnauthorized {
+							inst.invalidateTicket(ticket)
+						}
+					},
+				})
 				return
 			}
 			rp := &httputil.ReverseProxy{
@@ -477,7 +505,7 @@ func (b *Bridge) newDeviceHandler(inst *deviceLoopbackProxy, gateway GatewayProv
 				},
 				ModifyResponse: func(resp *http.Response) error {
 					if resp.StatusCode == http.StatusUnauthorized {
-						inst.ticket.Store(nil)
+						inst.invalidateTicket(ticket)
 					}
 					return nil
 				},
@@ -491,19 +519,50 @@ func (b *Bridge) newDeviceHandler(inst *deviceLoopbackProxy, gateway GatewayProv
 	})
 }
 
-func proxyClientWebSocket(w http.ResponseWriter, r *http.Request, cli *kongrpc.Client, upPath, rawQuery, ticketHeader, ticket string) {
+func (inst *loopbackPortProxy) invalidateTicket(bad string) {
+	cur := inst.ticket.Load()
+	if cur != nil && (bad == "" || cur.Ticket == bad) {
+		inst.ticket.CompareAndSwap(cur, nil)
+	}
+}
+
+func (inst *deviceLoopbackProxy) invalidateTicket(bad string) {
+	cur := inst.ticket.Load()
+	if cur != nil && (bad == "" || cur.Ticket == bad) {
+		inst.ticket.CompareAndSwap(cur, nil)
+	}
+}
+
+type nodeWSProxyRequest struct {
+	Client         *kongrpc.Client
+	DialTimeout    time.Duration
+	DialErrMsg     string
+	UpstreamHost   string
+	UpstreamPath   string
+	RawQuery       string
+	TicketHeader   string
+	Ticket         string
+	AcceptLanguage string
+	OnHandshake    func(statusCode int)
+}
+
+func proxyNodeWebSocket(w http.ResponseWriter, r *http.Request, req nodeWSProxyRequest) {
 	kongrpc.ProxyRawWebSocket(w, r, kongrpc.RawWebSocketProxyOptions{
-		Dial:           cli.DialRaw,
-		DialTimeout:    8 * time.Second,
-		DialErrMsg:     "gateway dial failed",
-		UpstreamHost:   "localhost",
-		UpstreamPath:   upPath,
-		RawQuery:       rawQuery,
-		RelayHandshake: true,
+		Dial:                req.Client.DialRaw,
+		DialTimeout:         req.DialTimeout,
+		DialErrMsg:          req.DialErrMsg,
+		UpstreamHost:        req.UpstreamHost,
+		UpstreamPath:        req.UpstreamPath,
+		RawQuery:            req.RawQuery,
+		RelayHandshake:      true,
+		OnHandshakeResponse: req.OnHandshake,
 		PrepareHeaders: func(hdr http.Header) {
-			cli.PrepareExtensionHTTPRequest(&http.Request{Header: hdr})
-			if ticketHeader != "" && ticket != "" {
-				hdr.Set(ticketHeader, ticket)
+			req.Client.PrepareExtensionHTTPRequest(&http.Request{Header: hdr})
+			if req.TicketHeader != "" && req.Ticket != "" {
+				hdr.Set(req.TicketHeader, req.Ticket)
+			}
+			if req.AcceptLanguage != "" {
+				hdr.Set("Accept-Language", req.AcceptLanguage)
 			}
 		},
 	})

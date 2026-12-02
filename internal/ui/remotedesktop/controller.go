@@ -18,13 +18,20 @@ import (
 
 // Controller owns the interactive Remote Desktop stage, transport lifecycle, and input state.
 type Controller struct {
-	host Host
-	st   remoteDesktopState
+	host         Host
+	sessions     map[string]*remoteDesktopState
+	sessionOrder []string
+	activeKey    string
+	idle         remoteDesktopState
+	nextGen      uint64
 }
 
 // New constructs a Remote Desktop feature controller backed by the given shell Host.
 func New(host Host) *Controller {
-	return &Controller{host: host}
+	return &Controller{
+		host:     host,
+		sessions: make(map[string]*remoteDesktopState),
+	}
 }
 
 // remoteDesktopPhase is what the shared desktop stage is doing right now.
@@ -114,6 +121,7 @@ type remoteDesktopState struct {
 	appStage       rdAppStageState
 	appShot        rdAppScreenshotState
 	softKB         rdSoftKeyboardState
+	residency      rdResidencyState
 	zoom           float64
 }
 
@@ -127,6 +135,13 @@ func (st *remoteDesktopState) ensureTelemetryFlags() *atomic.Uint32 {
 		st.softKB.telemetryFlags = &atomic.Uint32{}
 	}
 	return st.softKB.telemetryFlags
+}
+
+func (st *remoteDesktopState) ensureAudioSvcPtr() *atomic.Pointer[remoteview.Service] {
+	if st.decoder.audioSvc == nil {
+		st.decoder.audioSvc = &atomic.Pointer[remoteview.Service]{}
+	}
+	return st.decoder.audioSvc
 }
 
 func (st *remoteDesktopState) syncTelemetryFlags() {
@@ -304,18 +319,30 @@ func remoteDesktopLetterbox(viewW, viewH float32, frameW, frameH int) (x, y, w, 
 }
 
 func (r *Controller) remoteDesktopState() *remoteDesktopState {
-	return &r.st
+	if r == nil {
+		return &remoteDesktopState{}
+	}
+	if r.activeKey != "" && r.sessions != nil {
+		if st := r.sessions[r.activeKey]; st != nil {
+			return st
+		}
+	}
+	return &r.idle
 }
 
 func (r *Controller) remoteDesktopApply(gen uint64, fn func(*remoteDesktopState)) {
 	r.host.PostHubUIUpdate(func() {
-		st := r.remoteDesktopState()
-		if !st.open || st.gen != gen {
+		st := r.sessionByGen(gen)
+		if st == nil || !st.open || st.gen != gen {
 			return
 		}
 		fn(st)
-		r.syncRemoteDesktopNativeInteraction()
-		r.invalidateRemoteDesktopWindow()
+		if r.isActiveSession(st) {
+			r.syncRemoteDesktopNativeInteraction()
+			r.invalidateRemoteDesktopWindow()
+		} else {
+			r.host.InvalidateAllWindows()
+		}
 	})
 }
 
@@ -519,20 +546,28 @@ func (r *Controller) openRemoteDesktopHostEmbedded(rec kongproto.HostRecord, anc
 		r.openRemoteDesktopHostInWindow(rec, false)
 		return ""
 	}
-	st := r.remoteDesktopState()
-	if st.connMeta.embeddedRPBlockID != "" && st.connMeta.embeddedRPBlockID != rpID && st.connMeta.embeddedSurfaceID != "" {
-		r.detachEmbeddedRemoteDesktopTab(st.connMeta.embeddedRPBlockID, st.connMeta.embeddedSurfaceID)
-	}
-
-	// Reuse the live stream when re-selecting the same already-open embedded host.
-	if st.open && st.connMeta.embeddedRPBlockID == rpID && st.connMeta.embeddedSurfaceID == surfID &&
-		(st.recordID == rec.ID || (rec.HostID != "" && st.hostID == rec.HostID)) &&
-		(st.phase == remoteDesktopConnecting || st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) {
-		st.pickerOpen = false
-		st.connMeta.pickerTargetBlockID = ""
-		r.syncRemoteDesktopNativeInteraction()
-		r.host.InvalidateAllWindows()
-		return surfID
+	if existing, existKey, ok := r.reusePoolMatch(rec); ok {
+		prevRP := existing.connMeta.embeddedRPBlockID
+		prevSurf := existing.connMeta.embeddedSurfaceID
+		if prevRP != "" && prevRP != rpID && prevSurf != "" {
+			r.detachEmbeddedRemoteDesktopTab(prevRP, prevSurf)
+		}
+		if existing.appLib.miniMonitor.active {
+			r.exitRDFloatingPiPStateOnly(existing)
+		}
+		existing.connMeta.sessionKey = existKey
+		existing.connMeta.embeddedRPBlockID = rpID
+		existing.connMeta.embeddedSurfaceID = surfID
+		existing.connMeta.pickerTargetBlockID = ""
+		existing.pickerOpen = false
+		existing.residency.parkedInBackground = false
+		if existing.phase == remoteDesktopConnecting || existing.phase == remoteDesktopStreaming || existing.phase == remoteDesktopReady {
+			r.host.CloseDedicatedWindow()
+			r.applySessionResidencyTier(existing)
+			r.syncRemoteDesktopNativeInteraction()
+			r.host.InvalidateAllWindows()
+			return surfID
+		}
 	}
 
 	r.host.CloseDedicatedWindow()
@@ -598,8 +633,8 @@ func (r *Controller) openRemoteDesktopHostInWindow(rec kongproto.HostRecord, inS
 // WindowTitle returns the localized OS window title for the active Remote Desktop session.
 func (r *Controller) WindowTitle() string {
 	title := r.host.Msg().RemoteDesktopTitle()
-	if r != nil && r.st.label != "" {
-		title = r.st.label + " — " + title
+	if st := r.remoteDesktopState(); r != nil && st.label != "" {
+		title = st.label + " — " + title
 	}
 	return title
 }
@@ -609,16 +644,17 @@ func (r *Controller) WindowView(c *ui.Context) { r.remoteDesktopWindowView(c) }
 
 // RenderGlobalOverlays syncs native interaction and renders modal/picker dialogs when not in a dedicated window.
 func (r *Controller) RenderGlobalOverlays(c *ui.Context, p kit.Palette, bothOpen, inSettingsWindow bool) {
+	st := r.remoteDesktopState()
 	dw := r.host.DedicatedWindow()
 	hasDedicatedWin := dw != nil && !dw.IsDestroyed()
-	isEmbedded := r.st.connMeta.embeddedRPBlockID != ""
-	if !inSettingsWindow && r.st.open && isEmbedded {
+	isEmbedded := st.connMeta.embeddedRPBlockID != ""
+	if !inSettingsWindow && st.open && isEmbedded {
 		r.syncRemoteDesktopNativeInteraction()
 	}
-	renderDesktopHere := !bothOpen || (r.st.connMeta.openInSettings == inSettingsWindow)
+	renderDesktopHere := !bothOpen || (st.connMeta.openInSettings == inSettingsWindow)
 	if renderDesktopHere {
 		r.remoteDesktopHostPickerDialog(c, p)
-		if !hasDedicatedWin && !isEmbedded {
+		if !hasDedicatedWin && !isEmbedded && !st.residency.parkedInBackground {
 			r.remoteDesktopDialog(c, p)
 		}
 	}
@@ -636,21 +672,25 @@ func (r *Controller) RenderEmbeddedSurface(c *ui.Context, opts EmbeddedSurfaceOp
 	if opts.SetTitle != nil && strings.TrimSpace(st.label) != "" {
 		opts.SetTitle(strings.TrimSpace(st.label))
 	}
-	if !st.softKB.pausedAt.IsZero() && st.softKB.pausedForBackground {
+	if st.residency.parkedInBackground || (!st.softKB.pausedAt.IsZero() && st.softKB.pausedForBackground) {
+		st.residency.parkedInBackground = false
 		r.resumeRemoteDesktop()
+		r.applySessionResidencyTier(st)
 	}
 	r.remoteDesktopEmbeddedStage(c, opts.Palette, opts.Tx, opts.ContentPaneW, opts.OnClose, opts.OnPopOut)
 	return true
 }
 
-func (r *Controller) IsOpen() bool       { return r != nil && r.st.open }
-func (r *Controller) RecordID() string   { return r.st.recordID }
-func (r *Controller) IsPickerOpen() bool { return r != nil && r.st.pickerOpen }
+func (r *Controller) IsOpen() bool       { return r != nil && r.remoteDesktopState().open }
+func (r *Controller) RecordID() string   { return r.remoteDesktopState().recordID }
+func (r *Controller) IsPickerOpen() bool { return r != nil && r.remoteDesktopState().pickerOpen }
 func (r *Controller) IsEmbeddedAt(rpID, surfID string) bool {
-	return r.IsOpen() && r.st.connMeta.embeddedRPBlockID == rpID && r.st.connMeta.embeddedSurfaceID == surfID
+	st := r.remoteDesktopState()
+	return r.IsOpen() && st.connMeta.embeddedRPBlockID == rpID && st.connMeta.embeddedSurfaceID == surfID
 }
 func (r *Controller) IsEmbeddedFocused() bool {
-	return r.isEmbeddedRemoteDesktopVisible() && !r.IsPickerOpen() && r.host.IsEmbeddedTabFocused(r.st.connMeta.embeddedRPBlockID)
+	st := r.remoteDesktopState()
+	return r.isEmbeddedRemoteDesktopVisible() && !r.IsPickerOpen() && r.host.IsEmbeddedTabFocused(st.connMeta.embeddedRPBlockID)
 }
 func (r *Controller) CanQuickOpen(blockID string) bool { return r.canQuickOpenRemoteDesktop(blockID) }
 func (r *Controller) IsActiveForBlock(blockID string) bool {
@@ -676,17 +716,22 @@ func (r *Controller) IsCoveringMainWindow() bool {
 	if !r.IsOpen() {
 		return false
 	}
+	st := r.remoteDesktopState()
+	if st.residency.parkedInBackground {
+		return false
+	}
 	dw := r.host.DedicatedWindow()
 	hasDedicatedRDWin := dw != nil && !dw.IsDestroyed()
 	sw := r.host.SettingsWindow()
-	inSettingsRDWin := r.st.connMeta.openInSettings && sw != nil && !sw.IsDestroyed()
-	return !hasDedicatedRDWin && !inSettingsRDWin && r.st.connMeta.embeddedRPBlockID == ""
+	inSettingsRDWin := st.connMeta.openInSettings && sw != nil && !sw.IsDestroyed()
+	return !hasDedicatedRDWin && !inSettingsRDWin && st.connMeta.embeddedRPBlockID == ""
 }
 
 // EmbeddedTitle returns the live connected host label when the Right Panel tab owns this session.
 func (r *Controller) EmbeddedTitle(rpID, surfID string) (string, bool) {
-	if r.IsEmbeddedAt(rpID, surfID) && strings.TrimSpace(r.st.label) != "" {
-		return strings.TrimSpace(r.st.label), true
+	st := r.remoteDesktopState()
+	if r.IsEmbeddedAt(rpID, surfID) && strings.TrimSpace(st.label) != "" {
+		return strings.TrimSpace(st.label), true
 	}
 	return "", false
 }
@@ -694,7 +739,7 @@ func (r *Controller) EmbeddedTitle(rpID, surfID string) (string, bool) {
 // EmbeddedHostArg returns the persisted host ID/record ID when the Right Panel tab owns this session.
 func (r *Controller) EmbeddedHostArg(rpID, surfID string) string {
 	if r.IsEmbeddedAt(rpID, surfID) {
-		return kit.FirstNonEmptyString(r.RecordID(), r.st.hostID)
+		return kit.FirstNonEmptyString(r.RecordID(), r.remoteDesktopState().hostID)
 	}
 	return ""
 }
@@ -714,14 +759,16 @@ func (r *Controller) OnEmbeddedTabActivated(rpID, surfID string) {
 	if !r.IsEmbeddedAt(rpID, surfID) {
 		return
 	}
+	st.residency.parkedInBackground = false
 	if !st.softKB.pausedAt.IsZero() && st.softKB.pausedForBackground {
 		r.resumeRemoteDesktop()
 	}
+	r.applySessionResidencyTier(st)
 	st.cursorClip.canvasPendingFocus = true
 	r.syncRemoteDesktopNativeInteraction()
 }
 
-// OnEmbeddedTabDeactivated releases held sticky modifier keys when another Right Panel tab activates.
+// OnEmbeddedTabDeactivated releases held sticky modifier keys and switches stream to background tier when another Right Panel tab activates.
 func (r *Controller) OnEmbeddedTabDeactivated(rpID, surfID string) {
 	st := r.remoteDesktopState()
 	if !r.IsEmbeddedAt(rpID, surfID) {
@@ -730,6 +777,8 @@ func (r *Controller) OnEmbeddedTabDeactivated(rpID, surfID string) {
 	if st.leaseID != "" && len(st.softKB.modifiers) > 0 {
 		releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.softKB.modifiers, st.target.DisplayID)
 	}
+	st.residency.parkedInBackground = true
+	r.applySessionResidencyTier(st)
 	r.syncRemoteDesktopNativeInteraction()
 }
 
@@ -738,12 +787,13 @@ func (r *Controller) CloseIfEmbedded(rpID, surfID string, notifyHost bool) {
 	if !r.IsEmbeddedAt(rpID, surfID) {
 		return
 	}
-	r.st.connMeta.embeddedRPBlockID = ""
-	r.st.connMeta.embeddedSurfaceID = ""
+	st := r.remoteDesktopState()
+	st.connMeta.embeddedRPBlockID = ""
+	st.connMeta.embeddedSurfaceID = ""
 	r.closeRemoteDesktop(notifyHost)
 }
 
-// PauseIfEmbedded releases held keys and pauses capture when its Right Panel pane hides or parks.
+// PauseIfEmbedded releases held keys and downgrades the embedded stream to background residency when its Right Panel pane hides.
 func (r *Controller) PauseIfEmbedded(rpID, surfID string) {
 	st := r.remoteDesktopState()
 	if !r.IsEmbeddedAt(rpID, surfID) {
@@ -752,6 +802,7 @@ func (r *Controller) PauseIfEmbedded(rpID, surfID string) {
 	if st.leaseID != "" && len(st.softKB.modifiers) > 0 {
 		releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.softKB.modifiers, st.target.DisplayID)
 	}
-	r.pauseRemoteDesktop(true)
+	st.residency.parkedInBackground = true
+	r.applySessionResidencyTier(st)
 	r.syncRemoteDesktopNativeInteraction()
 }

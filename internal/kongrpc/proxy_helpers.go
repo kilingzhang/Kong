@@ -73,6 +73,8 @@ type RawWebSocketProxyOptions struct {
 	PrepareHeaders func(http.Header)
 	// RelayHandshake reads the upstream HTTP 101/error response before hijacking the client.
 	RelayHandshake bool
+	// OnHandshakeResponse runs with the upstream HTTP status code when RelayHandshake is set.
+	OnHandshakeResponse func(statusCode int)
 }
 
 // ProxyRawWebSocket hijacks an incoming HTTP WebSocket upgrade request and pipes
@@ -134,6 +136,22 @@ func ProxyRawWebSocket(w http.ResponseWriter, r *http.Request, opts RawWebSocket
 		resp, err := http.ReadResponse(upReader, r)
 		if err != nil {
 			http.Error(w, "upstream handshake read failed", http.StatusBadGateway)
+			return
+		}
+		if opts.OnHandshakeResponse != nil {
+			opts.OnHandshakeResponse(resp.StatusCode)
+		}
+		if resp.StatusCode != http.StatusSwitchingProtocols {
+			for k, vals := range resp.Header {
+				for _, v := range vals {
+					w.Header().Add(k, v)
+				}
+			}
+			w.WriteHeader(resp.StatusCode)
+			if resp.Body != nil {
+				_, _ = io.Copy(w, resp.Body)
+				_ = resp.Body.Close()
+			}
 			return
 		}
 

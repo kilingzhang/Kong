@@ -566,3 +566,56 @@ func TestTrayPanelSubmenuDisablesLocalActionsWhenNotLocalUnix(t *testing.T) {
 		t.Fatalf("expected tray-sub-toggle and tray-sub-restart disabled when !IsLocalUnix, got %+v", disabledByKey)
 	}
 }
+
+func TestTrayPanelResidentRemoteDesktopSection(t *testing.T) {
+	ctl, fh := newTrayTestController("zh-Hans", kit.MotionOff)
+	fh.serverSnap = TrayServerSnapshot{Connected: true, Running: true, Version: kongproto.Version, APIRevision: 2}
+	if extra := ctl.trayRemoteDesktopExtraHeight(); extra != 0 {
+		t.Fatalf("expected 0 extra height when no resident remote desktops, got %d", extra)
+	}
+	if menu := ctl.TrayMenu(); menu != nil {
+		for _, it := range menu.Items() {
+			if strings.HasPrefix(it.ID, "tray-rd-") {
+				t.Fatalf("unexpected tray-rd menu item when empty: %+v", it)
+			}
+		}
+	}
+
+	fh.residentRD = []TrayRemoteDesktopItem{
+		{Key: "mac-studio", Label: "Mac Studio M4", Phase: "live", Tier: "background", Active: false},
+		{Key: "mac-mini", Label: "Mac mini", Phase: "reconnecting", Tier: "pip", ReconnectAttempt: 2, PiP: true},
+	}
+	wantExtra := trayRDHeaderHeight + 2*trayRDRowHeight + trayDividerHeight
+	if got := ctl.trayRemoteDesktopExtraHeight(); got != wantExtra {
+		t.Fatalf("trayRemoteDesktopExtraHeight = %d, want %d", got, wantExtra)
+	}
+	var rdMenuFound int
+	for _, it := range ctl.TrayMenu().Items() {
+		if strings.HasPrefix(it.ID, "tray-rd-") {
+			rdMenuFound++
+		}
+	}
+	if rdMenuFound != 2 {
+		t.Fatalf("expected 2 tray-rd menu items, got %d", rdMenuFound)
+	}
+
+	totalH := TrayPanelRootHeight + wantExtra
+	tt := testpreview.NewTester(t, ctl.TrayPanelView, TrayPanelWidth, totalH)
+	for _, want := range []string{"远程操控", "Mac Studio M4", "后台", "Mac mini", "重连中 #2", "Kong Server", "打开 Kong", "退出 Kong"} {
+		if !tt.HasText(want) {
+			t.Fatalf("tray panel missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+	quitBtn, ok := tt.AccessByRole(ui.RoleButton, "退出 Kong")
+	if !ok || quitBtn.Bounds.Y+quitBtn.Bounds.H > float32(totalH) {
+		t.Fatalf("Quit Kong button out of bounds: ok=%v bounds=%+v totalH=%v", ok, quitBtn.Bounds, totalH)
+	}
+
+	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
+		_ = os.MkdirAll(dir, 0o755)
+		if f, err := os.Create(filepath.Join(dir, "tray-panel-resident-rd.png")); err == nil {
+			_ = png.Encode(f, tt.Image())
+			_ = f.Close()
+		}
+	}
+}

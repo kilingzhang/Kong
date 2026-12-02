@@ -20,6 +20,19 @@ type RemoteHostBackend interface {
 	Close() error
 }
 
+// RemoteHostStreamLimitsSetter is implemented by backends that support hot
+// adjustment of bitrate, FPS cap, and capture scale without recreating streams.
+type RemoteHostStreamLimitsSetter interface {
+	SetStreamLimits(ctx context.Context, encoderID string, bps, maxFPS int, scale float64) error
+}
+
+// RemoteHostPrivacyBackend is implemented by native hosts that support local
+// curtain/screen-off privacy modes and host speaker mute while streaming.
+type RemoteHostPrivacyBackend interface {
+	SetPrivacyMode(ctx context.Context, mode RemoteHostPrivacyMode) (RemoteHostPrivacyState, error)
+	SetHostAudioMute(ctx context.Context, muted bool) error
+}
+
 // RemoteHostPermissionChecker checks and drives macOS privacy prompts from inside
 // the server process. Implementations must never prompt on a passive check.
 type RemoteHostPermissionChecker interface {

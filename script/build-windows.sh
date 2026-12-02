@@ -91,9 +91,13 @@ done
 BUILD_ARGS=(-platform "$PLATFORMS" -o "$OUT_ROOT")
 NSIS_SHIM_DIR=""
 NSIS_TMPDIR=""
+VDD_SHIM_DIR=""
 cleanup_nsis() {
   if [ -n "$NSIS_SHIM_DIR" ]; then
     rm -rf "$NSIS_SHIM_DIR"
+  fi
+  if [ -n "$VDD_SHIM_DIR" ]; then
+    rm -rf "$VDD_SHIM_DIR"
   fi
   if [ -n "$NSIS_TMPDIR" ]; then
     rm -rf "$NSIS_TMPDIR"
@@ -189,6 +193,102 @@ SHIM
     SKIP_INSTALLER=1
   fi
 fi
+
+# Package prebuilt signed KongVirtualDisplay driver artifacts when present;
+# skip cleanly with a clear notice when building without Windows CI driver artifacts.
+HAS_ANY_VDD_DRIVER=0
+for arch in ${ARCHES//,/ }; do
+  helper_dir="$REPO_ROOT/resources/windows-${arch}"
+  vdd_dist="$REPO_ROOT/drivers/windows/kong-virtual-display/dist/${arch}"
+  vdd_stage="$helper_dir/drivers/kong-virtual-display"
+  rm -rf "$vdd_stage"
+  if [ -s "$vdd_dist/KongVirtualDisplay.dll" ] \
+    && [ -s "$vdd_dist/KongVirtualDisplay.inf" ] \
+    && [ -s "$vdd_dist/KongVirtualDisplay.cat" ]
+  then
+    echo "==> Packaging prebuilt signed KongVirtualDisplay driver for windows/${arch}"
+    mkdir -p "$vdd_stage"
+    cp -L "$vdd_dist/KongVirtualDisplay.dll" "$vdd_stage/KongVirtualDisplay.dll"
+    cp -L "$vdd_dist/KongVirtualDisplay.inf" "$vdd_stage/KongVirtualDisplay.inf"
+    cp -L "$vdd_dist/KongVirtualDisplay.cat" "$vdd_stage/KongVirtualDisplay.cat"
+    HAS_ANY_VDD_DRIVER=1
+  else
+    echo "notice: prebuilt signed KongVirtualDisplay driver artifacts missing under drivers/windows/kong-virtual-display/dist/${arch}; skipping virtual display driver copy for windows/${arch}"
+  fi
+done
+
+if [ "$SKIP_INSTALLER" -eq 0 ] && [ "$HAS_ANY_VDD_DRIVER" -eq 1 ]; then
+  # Wrap whichever makensis will execute (Docker shim or host makensis) so generated
+  # installers register/remove KongVirtualDisplay.inf via pnputil when driver files are staged.
+  underlying_makensis=""
+  if command -v makensis >/dev/null 2>&1; then
+    underlying_makensis="$(command -v makensis)"
+  elif [ -f "${ProgramFiles:-}/NSIS/makensis.exe" ]; then
+    underlying_makensis="${ProgramFiles}/NSIS/makensis.exe"
+  elif [ -f "${ProgramFiles:-} (x86)/NSIS/makensis.exe" ]; then
+    underlying_makensis="${ProgramFiles} (x86)/NSIS/makensis.exe"
+  fi
+  if [ -n "$underlying_makensis" ]; then
+    VDD_SHIM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kong-vdd-nsis-shim.XXXXXX")"
+    {
+      echo '#!/usr/bin/env bash'
+      echo 'set -euo pipefail'
+      printf 'REAL_MAKENSIS=%q\n' "$underlying_makensis"
+      cat <<'WRAP'
+for arg in "$@"; do
+  if [ "${arg##*.}" = "nsi" ] && [ -f "$arg" ]; then
+    python3 - "$arg" <<'PY'
+import sys
+
+nsi_path = sys.argv[1]
+with open(nsi_path, "r", encoding="utf-8-sig") as f:
+    src = f.read()
+
+if ("KongVirtualDisplay" in src or "drivers\\kong-virtual-display" in src or "/drivers" in src or "\\drivers" in src) and "pnputil.exe" not in src:
+    install_hook = """  ; Install Kong Virtual Display UMDF2 IddCx driver when staged
+  IfFileExists "$INSTDIR\\drivers\\kong-virtual-display\\KongVirtualDisplay.inf" 0 vdd_install_done
+    StrCpy $R0 "$SYSDIR\\pnputil.exe"
+    IfFileExists "$WINDIR\\Sysnative\\pnputil.exe" 0 vdd_install_pnp_ready
+      StrCpy $R0 "$WINDIR\\Sysnative\\pnputil.exe"
+    vdd_install_pnp_ready:
+    ClearErrors
+    ExecWait '"$R0" /add-driver "$INSTDIR\\drivers\\kong-virtual-display\\KongVirtualDisplay.inf" /install' $0
+    IntCmp $0 0 vdd_install_done
+    IntCmp $0 3010 vdd_install_done
+    IfSilent vdd_install_done
+    ExecShell "runas" '"$R0"' '/add-driver "$INSTDIR\\drivers\\kong-virtual-display\\KongVirtualDisplay.inf" /install' SW_HIDE
+  vdd_install_done:
+"""
+    uninstall_hook = """  ; Uninstall Kong Virtual Display UMDF2 driver package if present
+  IfFileExists "$INSTDIR\\drivers\\kong-virtual-display\\KongVirtualDisplay.inf" 0 vdd_uninst_done
+    StrCpy $R0 "$SYSDIR\\pnputil.exe"
+    IfFileExists "$WINDIR\\Sysnative\\pnputil.exe" 0 vdd_uninst_pnp_ready
+      StrCpy $R0 "$WINDIR\\Sysnative\\pnputil.exe"
+    vdd_uninst_pnp_ready:
+    ClearErrors
+    ExecWait '"$R0" /delete-driver "$INSTDIR\\drivers\\kong-virtual-display\\KongVirtualDisplay.inf" /uninstall /force' $0
+    IntCmp $0 0 vdd_uninst_done
+    IfSilent vdd_uninst_done
+    ExecShell "runas" '"$R0"' '/delete-driver "$INSTDIR\\drivers\\kong-virtual-display\\KongVirtualDisplay.inf" /uninstall /force' SW_HIDE
+  vdd_uninst_done:
+"""
+    if "SectionEnd" in src:
+        src = src.replace("SectionEnd", install_hook + "SectionEnd", 1)
+    if 'RMDir /r "$INSTDIR"' in src:
+        src = src.replace('RMDir /r "$INSTDIR"', uninstall_hook + '  RMDir /r "$INSTDIR"', 1)
+    with open(nsi_path, "w", encoding="utf-8-sig") as f:
+        f.write(src)
+PY
+  fi
+done
+exec "$REAL_MAKENSIS" "$@"
+WRAP
+    } >"$VDD_SHIM_DIR/makensis"
+    chmod +x "$VDD_SHIM_DIR/makensis"
+    export PATH="$VDD_SHIM_DIR:$PATH"
+  fi
+fi
+
 if [ "$SKIP_INSTALLER" -eq 1 ]; then
   BUILD_ARGS+=(-skip-installer)
 fi

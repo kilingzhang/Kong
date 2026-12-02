@@ -284,7 +284,7 @@ func (b *Bridge) ensureExtOriginURLInternal(
 // including a POST, is sent upstream exactly once.
 func (inst *extLoopbackInstance) ticketForRequest(ctx context.Context, cli *kongrpc.Client) (string, error) {
 	fresh := func(access *extViewAccess) bool {
-		return access.ticket.ExpiresAtMs == 0 || time.Now().Add(5*time.Second).UnixMilli() < access.ticket.ExpiresAtMs
+		return access != nil && access.ticket.Ticket != "" && (access.ticket.ExpiresAtMs == 0 || time.Now().Add(5*time.Second).UnixMilli() < access.ticket.ExpiresAtMs)
 	}
 	if access := inst.access.Load(); fresh(access) {
 		return access.ticket.Ticket, nil
@@ -377,7 +377,21 @@ func (b *Bridge) newExtOriginHandler(
 		r.Header.Set("X-Kong-Ext-Board-Origin", inst.boardURL)
 
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-			forwardExtWebSocket(w, r, cli, extPath, q.Encode(), ticket, b.AcceptLanguageHeader())
+			proxyNodeWebSocket(w, r, nodeWSProxyRequest{
+				Client:         cli,
+				DialTimeout:    5 * time.Second,
+				DialErrMsg:     "dial remote kongd failed",
+				UpstreamPath:   extPath,
+				RawQuery:       q.Encode(),
+				TicketHeader:   "X-Kong-Ext-Ticket",
+				Ticket:         ticket,
+				AcceptLanguage: b.AcceptLanguageHeader(),
+				OnHandshake: func(statusCode int) {
+					if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
+						inst.invalidateTicket(ticket)
+					}
+				},
+			})
 			return
 		}
 
@@ -397,30 +411,29 @@ func (b *Bridge) newExtOriginHandler(
 				}
 			},
 		}
+		rp.ModifyResponse = func(resp *http.Response) error {
+			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+				inst.invalidateTicket(ticket)
+			}
+			return nil
+		}
 		rp.ServeHTTP(w, r)
 	})
 }
 
-func forwardExtWebSocket(
-	w http.ResponseWriter,
-	r *http.Request,
-	cli *kongrpc.Client,
-	extPath, rawQuery, ticket, acceptLang string,
-) {
-	kongrpc.ProxyRawWebSocket(w, r, kongrpc.RawWebSocketProxyOptions{
-		Dial:         cli.DialRaw,
-		DialTimeout:  5 * time.Second,
-		DialErrMsg:   "dial remote kongd failed",
-		UpstreamPath: extPath,
-		RawQuery:     rawQuery,
-		PrepareHeaders: func(hdr http.Header) {
-			cli.PrepareExtensionHTTPRequest(&http.Request{Header: hdr})
-			hdr.Set("X-Kong-Ext-Ticket", ticket)
-			if acceptLang != "" {
-				hdr.Set("Accept-Language", acceptLang)
-			}
-		},
-	})
+func (inst *extLoopbackInstance) invalidateTicket(bad string) {
+	for {
+		cur := inst.access.Load()
+		if cur == nil || cur.ticket.Ticket == "" || (bad != "" && cur.ticket.Ticket != bad) {
+			return
+		}
+		cleared := *cur
+		cleared.ticket.Ticket = ""
+		cleared.ticket.ExpiresAtMs = 0
+		if inst.access.CompareAndSwap(cur, &cleared) {
+			return
+		}
+	}
 }
 
 // CloseExtPlugin tears down all extension loopback listeners for pluginID (or all when empty).

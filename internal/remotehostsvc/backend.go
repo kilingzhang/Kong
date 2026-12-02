@@ -1,4 +1,4 @@
-//go:build (darwin || windows) && !ios && !android
+//go:build (darwin || windows || linux) && !ios && !android
 
 package remotehostsvc
 
@@ -44,7 +44,11 @@ type subscriber struct {
 	needsKeyframe bool
 }
 
-var _ kongproto.RemoteHostBackend = (*backend)(nil)
+var (
+	_ kongproto.RemoteHostBackend            = (*backend)(nil)
+	_ kongproto.RemoteHostStreamLimitsSetter = (*backend)(nil)
+	_ kongproto.RemoteHostPrivacyBackend     = (*backend)(nil)
+)
 
 func New() (kongproto.RemoteHostBackend, error) {
 	service, err := newPlatformService()
@@ -212,6 +216,10 @@ func (b *backend) runOutput(ctx context.Context, opts remotehost.CaptureOptions,
 		value := kongproto.RemoteHostFrame{
 			Data: frame.Data, Codec: kongproto.RemoteHostCodec(frame.Codec), Keyframe: frame.Keyframe,
 			Width: frame.Width, Height: frame.Height, PTSMicros: frame.PTSMicros, AVCC: frame.AVCC,
+			Timing: kongproto.RemoteHostPipelineTiming{
+				CaptureDelayUs: frame.CaptureDelayUs,
+				EncodeDelayUs:  frame.EncodeDelayUs,
+			},
 		}
 		needIDR := false
 		b.mu.Lock()
@@ -345,6 +353,46 @@ func (b *backend) SetBitrate(ctx context.Context, encoderID string, bps int) err
 		}
 	}
 	return nil
+}
+
+func (b *backend) SetStreamLimits(ctx context.Context, encoderID string, bps, maxFPS int, scale float64) error {
+	b.mu.Lock()
+	var ids []string
+	for _, out := range b.outputs {
+		for sub := range out.subscribers {
+			if sub.id == encoderID {
+				ids = append(ids, out.id)
+				break
+			}
+		}
+	}
+	b.mu.Unlock()
+	for _, id := range ids {
+		if err := b.service.SetStreamLimits(ctx, id, bps, maxFPS, scale); err != nil {
+			return backendError(err)
+		}
+	}
+	return nil
+}
+
+func (b *backend) SetPrivacyMode(ctx context.Context, mode kongproto.RemoteHostPrivacyMode) (kongproto.RemoteHostPrivacyState, error) {
+	st, err := b.service.SetPrivacyMode(ctx, string(mode))
+	if err != nil {
+		return kongproto.RemoteHostPrivacyState{}, backendError(err)
+	}
+	modes := make([]kongproto.RemoteHostPrivacyMode, 0, len(st.SupportedModes))
+	for _, m := range st.SupportedModes {
+		modes = append(modes, kongproto.RemoteHostPrivacyMode(m))
+	}
+	return kongproto.RemoteHostPrivacyState{
+		Mode:           kongproto.RemoteHostPrivacyMode(st.Mode),
+		HostMuted:      st.HostMuted,
+		SupportedModes: modes,
+	}, nil
+}
+
+func (b *backend) SetHostAudioMute(ctx context.Context, muted bool) error {
+	return backendError(b.service.SetHostAudioMute(ctx, muted))
 }
 
 func (b *backend) VerifyPeerProcess(ctx context.Context, pid int, bundleID, teamID string) (bool, error) {

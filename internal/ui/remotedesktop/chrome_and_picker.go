@@ -123,7 +123,7 @@ func (r *Controller) remoteDesktopTelemetrySummary(tx locales.Messages) string {
 	return strings.Join(parts, " · ")
 }
 
-func (r *Controller) remoteDesktopRouteSummary(tx locales.Messages) string {
+func (r *Controller) remoteDesktopTransportKind() string {
 	st := r.remoteDesktopState()
 	if st.decoder.transportName == "iroh_rtp" {
 		pathKind := st.decoder.irohPathKind
@@ -134,29 +134,54 @@ func (r *Controller) remoteDesktopRouteSummary(tx locales.Messages) string {
 		}
 		switch pathKind {
 		case "direct":
-			return tx.RemoteDesktopRouteDirect()
+			return "quic_p2p"
 		case "relay":
-			return tx.RemoteDesktopRouteRelay()
+			return "quic_relay"
 		}
 		// Fallback when PathKind is unavailable (e.g. headless unit tests):
 		// high measured RTT (>= 120ms) indicates relay; otherwise check endpoint.
 		if st.viewportHUD.hasRTT && st.viewportHUD.rttUs >= 120_000 {
-			return tx.RemoteDesktopRouteRelay()
+			return "quic_relay"
 		}
 		if conn, ok := r.host.HostConnSnapshot(st.recordID); ok && strings.Contains(strings.ToLower(conn.ActiveEndpoint), "p2p://") {
 			if conn.IrohPathKind == "relay" {
-				return tx.RemoteDesktopRouteRelay()
+				return "quic_relay"
 			}
-			return tx.RemoteDesktopRouteDirect()
+			return "quic_p2p"
 		}
-		return tx.RemoteDesktopRouteRelay()
+		return "quic_relay"
 	}
-	return tx.RemoteDesktopRouteWS()
+	return "wss"
+}
+
+func (r *Controller) remoteDesktopRouteSummary(tx locales.Messages) string {
+	switch r.remoteDesktopTransportKind() {
+	case "quic_p2p":
+		return tx.RemoteDesktopRouteDirect()
+	case "quic_relay":
+		return tx.RemoteDesktopRouteRelay()
+	default:
+		return tx.RemoteDesktopRouteWS()
+	}
+}
+
+func (r *Controller) remoteDesktopHUDTransportLabel() string {
+	switch r.remoteDesktopTransportKind() {
+	case "quic_p2p":
+		return "QUIC P2P"
+	case "quic_relay":
+		return "QUIC Relay"
+	default:
+		return "WSS"
+	}
 }
 
 func (r *Controller) remoteDesktopRetryConnect() {
-	st := r.remoteDesktopState()
-	if !st.open {
+	r.remoteDesktopRetryConnectSession(r.remoteDesktopState())
+}
+
+func (r *Controller) remoteDesktopRetryConnectSession(st *remoteDesktopState) {
+	if st == nil || !st.open {
 		return
 	}
 	rec := r.remoteHostRecord(st.recordID)
@@ -167,7 +192,7 @@ func (r *Controller) remoteDesktopRetryConnect() {
 	st.softKB.pausedAt = time.Time{}
 	st.softKB.pausedForBackground = false
 	st.teardownLocal()
-	st.gen++
+	st.gen = r.allocateGen()
 	gen := st.gen
 	st.phase = remoteDesktopConnecting
 	st.detail = ""
@@ -175,10 +200,19 @@ func (r *Controller) remoteDesktopRetryConnect() {
 	st.busy = false
 	st.switching = false
 	st.leaseInput.autoRecoverAttempts = 0
+	st.residency.reconnecting = false
+	st.residency.reconnectAttempt = 0
+	st.residency.reconnectSeq++
+	st.residency.lastDisconnectErr = ""
+	st.residency.tierApplied = false
+	st.viewportHUD.resetTelemetry()
+	st.cursorClip.touch.reset()
 	st.closeMenus()
 	stateDir := r.host.StateDir()
 	clientLabel := r.host.ClientLabelLookup()
-	r.syncRemoteDesktopNativeInteraction()
+	if r.isActiveSession(st) {
+		r.syncRemoteDesktopNativeInteraction()
+	}
 	r.host.InvalidateAllWindows()
 	go func() {
 		if oldClient != nil {

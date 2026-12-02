@@ -67,7 +67,7 @@ final class VideoDecoder {
         needsIDR = true
     }
 
-    func decode(_ data: Data, keyframe: Bool, ptsMicros: Int64) throws -> (image: CVPixelBuffer, sample: CMSampleBuffer?, width: Int, height: Int) {
+    func decode(_ data: Data, keyframe: Bool, ptsMicros: Int64, present: Bool = true) throws -> (image: CVPixelBuffer, sample: CMSampleBuffer?, width: Int, height: Int) {
         // The media protocol bounds the reassembled frame at 4 MiB.
         guard (5...4 * 1_024 * 1_024).contains(data.count) else {
             throw RemoteviewError.keyframeRequired
@@ -96,7 +96,7 @@ final class VideoDecoder {
         needsIDR = false
         let w = CVPixelBufferGetWidth(image)
         let h = CVPixelBufferGetHeight(image)
-        let displaySample = makeDisplaySample(image, width: w, height: h, ptsMicros: ptsMicros)
+        let displaySample = present ? makeDisplaySample(image, width: w, height: h, ptsMicros: ptsMicros) : nil
         return (image, displaySample, w, h)
     }
 

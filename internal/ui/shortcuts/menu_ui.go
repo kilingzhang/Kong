@@ -138,7 +138,7 @@ func (s *Controller) RenderSettings(c *ui.Context, p kit.Palette, card ui.Color)
 			}
 		})
 		intro := tx.ShortcutsIntro()
-		if runtime.GOOS != "darwin" {
+		if runtime.GOOS != "darwin" && runtime.GOOS != "ios" {
 			intro = tx.ShortcutsIntroCtrl()
 		}
 		kit.SettingsFootnote(c, p, intro)

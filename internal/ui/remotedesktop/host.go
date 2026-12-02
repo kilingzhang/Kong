@@ -126,6 +126,7 @@ type ShellWindowPort interface {
 	ToggleDedicatedFullScreen()
 	IsDedicatedFullScreen() bool
 	ResizeDedicatedWindowToAspect(frameW, frameH int)
+	QueueToast(kind, title, body string)
 	BindAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, cfg AdaptiveDialogConfig) (sheet bool, bodyMaxH float32, dismissed bool)
 }
 
@@ -152,6 +153,10 @@ type PrefsAndLocalePort interface {
 	RemoveQuickInput(id string)
 	IsToolbarItemHidden(id string) bool
 	ToggleToolbarItemHidden(id string)
+	CloseWindowAction() string
+	KeepBackgroundFullFPS() bool
+	SetKeepBackgroundFullFPS(enabled bool)
+	AutoPiPOnMinimize() bool
 }
 
 // Host is the complete shell port required by the Remote Desktop UI feature controller.

@@ -105,8 +105,16 @@ type NodeCard struct {
 	Labels       []string            `json:"labels,omitempty"`
 	Capabilities NodeCapabilities    `json:"capabilities"`
 	Channels     NodeChannelManifest `json:"channels"`
+	WOLTargets   []WOLTarget         `json:"wol_targets,omitempty"`
 	Presence     NodePresence        `json:"presence,omitempty"`
 	UpdatedAtMs  int64               `json:"updated_at_ms"`
+}
+
+// WOLTarget identifies one physical LAN interface eligible for same-subnet Wake-on-LAN.
+type WOLTarget struct {
+	MAC       string `json:"mac"`
+	Broadcast string `json:"broadcast"`
+	Interface string `json:"interface,omitempty"`
 }
 
 // NodeCapabilities describes what server-side features a node supports so clients render matching controls.

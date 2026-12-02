@@ -87,7 +87,7 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 					st.target = defaultTarget
 				}
 				if st.targetValid() && st.stream == nil && !st.busy {
-					r.startRemoteDesktopTarget(st.target, false)
+					r.startRemoteDesktopTargetSession(st, st.target, false)
 				}
 			}
 			r.remoteDesktopOpenAppLibrary(st)
@@ -97,7 +97,7 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 			st.target = defaultTarget
 		}
 		if st.targetValid() && st.stream == nil && !st.busy {
-			r.startRemoteDesktopTarget(st.target, false)
+			r.startRemoteDesktopTargetSession(st, st.target, false)
 		}
 		if !r.host.IsDesktopPlatform() {
 			r.remoteDesktopRefreshAppLibrary()

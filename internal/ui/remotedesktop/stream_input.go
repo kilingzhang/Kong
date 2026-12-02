@@ -23,14 +23,16 @@ func (r *Controller) remoteDesktopReadLoop(gen uint64, client *kongrpc.Client, s
 	loopDone := make(chan struct{})
 	defer close(loopDone)
 	var frameCounter atomic.Int64
+	var stageTiming remoteview.StageTelemetryTracker
 	h := rdReadLoopHandle{
 		gen: gen, client: client, stream: stream,
-		activeSvcPtr: activeSvcPtr, telemetryFlags: telemetryFlags, snapshot: snapshot,
+		activeSvcPtr: activeSvcPtr, telemetryFlags: telemetryFlags, stageTiming: &stageTiming, snapshot: snapshot,
 	}
 	r.startRDTelemetryTicker(h, loopDone, &frameCounter)
 
 	var keyframeMisses atomic.Int32
 	decodeQ, decodeDone := startRDDecodeWorker(stream, &keyframeMisses)
+	decodeQ <- rdDecodeJob{timing: &stageTiming}
 	defer func() {
 		close(decodeQ)
 		<-decodeDone
@@ -118,11 +120,11 @@ func (r *Controller) ensureRemoteDesktopVideoService(st *remoteDesktopState) err
 				}
 				r.host.PostHubUIUpdate(func() {
 					pendingPresent.Store(false)
-					cur := r.remoteDesktopState()
-					if !cur.open || cur.gen != gen || cur.svc != svc {
+					cur := r.sessionByGen(gen)
+					if cur == nil || !cur.open || cur.gen != gen || cur.svc != svc {
 						return
 					}
-					if r.presentRemoteDesktopSinkFrame(cur, sink) {
+					if r.presentRemoteDesktopSinkFrame(cur, sink) && r.isActiveSession(cur) {
 						r.invalidateRemoteDesktopWindow()
 					}
 				})
@@ -206,6 +208,9 @@ func (r *Controller) applyRemoteDesktopFrame(st *remoteDesktopState, client *kon
 		r.presentRemoteDesktopSinkFrame(st, sink)
 	}
 	st.decoder.hasDecodedFrame = true
+	if !st.decoder.preferJPEG && st.stream != nil && st.viewportHUD.streamConnectedAt.IsZero() {
+		st.viewportHUD.streamConnectedAt = time.Now()
+	}
 	if st.detail != "" && st.detail != "control_lease_conflict" && st.detail != "accessibility_required" && st.detail != "needs_restart" && st.detail != "window" {
 		st.detail = ""
 	}
@@ -226,6 +231,9 @@ func (r *Controller) presentRemoteDesktopSinkFrame(st *remoteDesktopState, sink 
 	}
 	st.decoder.frameW, st.decoder.frameH = w, h
 	st.decoder.hasDecodedFrame = true
+	if !st.decoder.preferJPEG && st.stream != nil && st.viewportHUD.streamConnectedAt.IsZero() {
+		st.viewportHUD.streamConnectedAt = time.Now()
+	}
 	if st.detail != "" && st.detail != "control_lease_conflict" && st.detail != "accessibility_required" && st.detail != "needs_restart" && st.detail != "window" {
 		st.detail = ""
 	}
@@ -302,7 +310,10 @@ func (r *Controller) syncRemoteDesktopNativeInteraction() {
 	st.syncTelemetryFlags()
 	embeddedUnfocused := r.isEmbeddedRemoteDesktop() && !r.IsEmbeddedFocused()
 	activelyControlling := st.phase == remoteDesktopStreaming && st.leaseID != "" && st.target.Kind == "display"
-	canAutoAcquire := r.remoteDesktopCanAutoAcquire(st)
+	if !activelyControlling && st.cursorClip.touch.phase != rdTouchPhaseIdle {
+		st.cursorClip.touch.reset()
+	}
+	canAutoAcquire := r.remoteDesktopCanAutoAcquire(st) && !st.appLib.miniMonitor.active
 	isAppMode := r.remoteDesktopIsAppMode(st)
 	chromeBlocking := st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen || st.menusA.mobileSheetOpen || st.unlockUI.unlockModalOpen || embeddedUnfocused || (isAppMode && st.appLib.appModeHome)
 	pointerLockDesired := st.viewportHUD.pointerLockDesired && !embeddedUnfocused && !(isAppMode && st.appLib.appModeHome)
@@ -404,8 +415,11 @@ func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen 
 	case "pip":
 		if st.appShot.pipActive != act.Active {
 			st.appShot.pipActive = act.Active
+			r.applySessionResidencyTier(st)
 			r.invalidateRemoteDesktopWindow()
 		}
+	case "pip_restore":
+		r.FocusSession(st.connMeta.sessionKey)
 	case "pointer_lock":
 		if st.viewportHUD.pointerLocked != act.Active {
 			st.viewportHUD.pointerLocked = act.Active
@@ -438,17 +452,19 @@ func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen 
 			go func() {
 				time.Sleep(1500 * time.Millisecond)
 				r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-					if cur.appShot.occluded && cur.appShot.occlusionGen == occGen {
-						r.pauseRemoteDesktop(true)
+					if cur.appShot.occluded && cur.appShot.occlusionGen == occGen && !cur.appShot.pipActive && !cur.appLib.miniMonitor.active {
+						cur.residency.occluded = true
+						r.applySessionResidencyTier(cur)
 					}
 				})
 			}()
 		} else {
 			st.appShot.occluded = false
-			r.resumeRemoteDesktop()
+			st.residency.occluded = false
+			r.applySessionResidencyTier(st)
 		}
 	case "aspect_size":
-		if !st.appShot.aspectSized && act.ViewWidth > 0 && act.ViewHeight > 0 {
+		if r.isActiveSession(st) && !st.appShot.aspectSized && act.ViewWidth > 0 && act.ViewHeight > 0 {
 			st.appShot.aspectSized = true
 			r.host.ResizeDedicatedWindowToAspect(int(act.ViewWidth), int(act.ViewHeight))
 		}
@@ -524,6 +540,10 @@ func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen 
 func (r *Controller) handleRemoteDesktopPointerOrKeyAction(st *remoteDesktopState, act remoteview.InputAction) {
 	switch act.Kind {
 	case "mouse_move", "mouse_down", "mouse_up", "scroll":
+		if act.Kind == "mouse_down" && act.Clicks >= 2 && st.appLib.miniMonitor.active && st.leaseID == "" {
+			r.exitRDFloatingPiP(st)
+			return
+		}
 		if st.target.Kind != "display" {
 			return
 		}
@@ -590,8 +610,8 @@ func (r *Controller) handleRemoteDesktopPointerOrKeyAction(st *remoteDesktopStat
 
 func (r *Controller) bindRemoteDesktopNativeInput(gen uint64, svc remoteview.Service) {
 	_ = svc.OnInput(func(act remoteview.InputAction) {
-		st := r.remoteDesktopState()
-		if !st.open || st.gen != gen || st.svc != svc {
+		st := r.sessionByGen(gen)
+		if st == nil || !st.open || st.gen != gen || st.svc != svc {
 			return
 		}
 		if act.Kind == "viewport" {
@@ -680,6 +700,11 @@ func (r *Controller) remoteDesktopReleaseControl() {
 	if !st.open || st.client == nil || st.sessionID == "" || st.leaseID == "" {
 		return
 	}
+	if cancelled := st.cursorClip.touch.cancel(rdTouchPointArgs{
+		nx: st.cursorClip.cursorNX, ny: st.cursorClip.cursorNY, displayID: st.target.DisplayID,
+	}); len(cancelled) > 0 {
+		r.sendRemoteDesktopInput(cancelled)
+	}
 	st.decoder.userViewOnly = true
 	st.leaseInput.pendingInputs = nil
 	st.leaseInput.pendingClipboardSync = false
@@ -703,4 +728,112 @@ func (r *Controller) remoteDesktopReleaseControl() {
 			st.detail = ""
 		})
 	}()
+}
+
+func (r *Controller) remoteDesktopToggleTouchDragMode() string {
+	st := r.remoteDesktopState()
+	if cancelled := st.cursorClip.touch.cancel(rdTouchPointArgs{
+		nx: st.cursorClip.cursorNX, ny: st.cursorClip.cursorNY, displayID: st.target.DisplayID,
+	}); len(cancelled) > 0 {
+		r.sendRemoteDesktopInput(cancelled)
+	}
+	mode := st.cursorClip.touch.toggleMode()
+	st.leaseInput.pressActive = false
+	st.leaseInput.pressDragged = false
+	st.appStage.pressAppScroll = false
+	r.host.InvalidateAllWindows()
+	return mode
+}
+
+func (r *Controller) remoteDesktopHandleTouchInput(ev ui.InputEvent, view ui.Rect) bool {
+	if ev.Pointer != ui.PointerTouch {
+		return false
+	}
+	st := r.remoteDesktopState()
+	if st.phase != remoteDesktopStreaming || st.stream == nil || st.target.Kind != "display" {
+		return false
+	}
+	if st.cursorClip.trackpadMode || st.viewportHUD.zoomMode || st.leaseID == "" {
+		return false
+	}
+	if ev.Kind != ui.InputPointerDown && ev.Kind != ui.InputPointerMove && ev.Kind != ui.InputPointerUp {
+		return false
+	}
+	vp := rdViewportTransform{
+		view: view, frameW: st.decoder.frameW, frameH: st.decoder.frameH,
+		zoom: max(1.0, st.zoom), panX: st.softKB.panX, panY: st.softKB.panY,
+	}
+	mods := remoteDesktopEventModifiers(st, ev.Mods)
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		nx, ny, ok := remoteDesktopNormalizedPointWithViewport(ev.X, ev.Y, vp)
+		if !ok {
+			return false
+		}
+		st.cursorClip.cursorNX, st.cursorClip.cursorNY = nx, ny
+		st.leaseInput.pressActive = true
+		st.leaseInput.pressTouch = true
+		st.leaseInput.pressX, st.leaseInput.pressY = ev.X, ev.Y
+		st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
+		st.leaseInput.pressNX, st.leaseInput.pressNY = nx, ny
+		st.leaseInput.pressAt = ev.Time
+		st.leaseInput.pressDragged = false
+		st.cursorClip.touch.begin(rdTouchPointArgs{
+			x: ev.X, y: ev.Y, nx: nx, ny: ny,
+			displayID: st.target.DisplayID, clicks: max(1, ev.Clicks), mods: mods, now: ev.Time,
+		})
+		return true
+	case ui.InputPointerMove:
+		if st.cursorClip.touch.phase == rdTouchPhaseIdle {
+			return false
+		}
+		nx, ny, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, vp)
+		if !ok {
+			return true
+		}
+		st.cursorClip.cursorNX, st.cursorClip.cursorNY = nx, ny
+		st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
+		events := st.cursorClip.touch.move(rdTouchPointArgs{
+			x: ev.X, y: ev.Y, nx: nx, ny: ny,
+			displayID: st.target.DisplayID, mods: mods, now: ev.Time,
+		})
+		if st.cursorClip.touch.phase != rdTouchPhasePending {
+			st.leaseInput.pressDragged = true
+			st.appStage.pressAppScroll = st.cursorClip.touch.phase == rdTouchPhaseScroll
+		}
+		if len(events) > 0 {
+			r.sendRemoteDesktopInput(events)
+		}
+		return true
+	case ui.InputPointerUp:
+		if st.cursorClip.touch.phase == rdTouchPhaseIdle {
+			return false
+		}
+		nx, ny, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, vp)
+		if !ok {
+			nx, ny = st.cursorClip.cursorNX, st.cursorClip.cursorNY
+		}
+		st.leaseInput.pressActive = false
+		st.leaseInput.pressDragged = false
+		st.appStage.pressAppScroll = false
+		events := st.cursorClip.touch.end(rdTouchPointArgs{
+			x: ev.X, y: ev.Y, nx: nx, ny: ny,
+			displayID: st.target.DisplayID, mods: mods, now: ev.Time,
+		})
+		if len(events) > 0 {
+			hasMouseUp := false
+			for _, item := range events {
+				if item.Kind == "mouse_up" {
+					hasMouseUp = true
+					st.leaseInput.lastClickAt = time.Now()
+				}
+			}
+			r.sendRemoteDesktopInput(events)
+			if hasMouseUp {
+				r.remoteDesktopConsumeStickyModifiers()
+			}
+		}
+		return true
+	}
+	return false
 }

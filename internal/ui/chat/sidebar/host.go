@@ -189,6 +189,10 @@ type Host interface {
 	OpenCreationWorkshop()
 	DrainCreationMain()
 	OpenRemoteDesktop(chatID string)
+	ResidentRemoteDesktops() []ResidentRemoteDesktopItem
+	FocusRemoteDesktopSession(key string)
+	ToggleRemoteDesktopPiP(key string)
+	DisconnectRemoteDesktopSession(key string)
 	OpenWorkspaceGitAction(c *ui.Context, chatID, action string)
 	OpenWorkspaceBranchPopover(c *ui.Context, chatID string)
 	StartSideChat(chatID string)

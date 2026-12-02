@@ -2,6 +2,7 @@ package remotertp
 
 import (
 	"encoding/binary"
+	"time"
 )
 
 // GF(256) Cauchy Matrix Forward Error Correction (RFC 8681 style).
@@ -183,6 +184,21 @@ func remoteHostAdaptiveLadder(targetBitrateBps int) (scale float64, maxFPS int) 
 	default:
 		return 0.55, 20
 	}
+}
+
+var remoteHostCongestedFloorLadder = [4]int{20, 12, 8, 5}
+
+// remoteHostCongestedFloorFPS steps FPS down through [20, 12, 8, 5] every 3s
+// when stuck at minVideoBps under link congestion to keep input responsive.
+func remoteHostCongestedFloorFPS(atFloorFor time.Duration) int {
+	if atFloorFor <= 0 {
+		return remoteHostCongestedFloorLadder[0]
+	}
+	step := int(atFloorFor / (3 * time.Second))
+	if step >= len(remoteHostCongestedFloorLadder) {
+		step = len(remoteHostCongestedFloorLadder) - 1
+	}
+	return remoteHostCongestedFloorLadder[step]
 }
 
 // encodeRemoteHostAudioDatagram packs one encoded audio frame (e.g. 48 kHz AAC-LC)

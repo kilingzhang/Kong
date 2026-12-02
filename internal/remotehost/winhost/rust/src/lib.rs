@@ -10,15 +10,23 @@ mod win_clipboard;
 #[cfg(target_os = "windows")]
 mod win_cursor;
 #[cfg(target_os = "windows")]
+mod win_d3d_vpp;
+#[cfg(target_os = "windows")]
 mod win_displays;
 #[cfg(target_os = "windows")]
 mod win_encoder;
 #[cfg(target_os = "windows")]
 mod win_input;
 #[cfg(target_os = "windows")]
+mod win_nvenc;
+#[cfg(target_os = "windows")]
+mod win_privacy;
+#[cfg(target_os = "windows")]
 mod win_service;
 #[cfg(target_os = "windows")]
 mod win_system;
+#[cfg(target_os = "windows")]
+mod win_virtual_display;
 #[cfg(target_os = "windows")]
 mod win_wic;
 #[cfg(target_os = "windows")]

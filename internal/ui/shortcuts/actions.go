@@ -38,7 +38,7 @@ var Actions = func() []Action {
 
 // DefaultKeyForOS returns the platform-appropriate default key binding for action.
 func DefaultKeyForOS(action Action, goos string) string {
-	if goos != "darwin" {
+	if goos != "darwin" && goos != "ios" {
 		switch action.ID {
 		case "client.window.fullscreen.toggle":
 			return "f11"
@@ -251,7 +251,7 @@ func DisplayForOS(key, goos string) string {
 	}
 	var b strings.Builder
 	b.Grow(16)
-	if goos != "darwin" {
+	if goos != "darwin" && goos != "ios" {
 		if mods&shortcutModCmd != 0 || mods&shortcutModCtrl != 0 {
 			b.WriteString("Ctrl+")
 		}

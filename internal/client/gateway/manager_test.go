@@ -79,6 +79,7 @@ func (h *stubGatewayHost) LocalSettingsTargetLabel(locales.Messages) string     
 func (h *stubGatewayHost) Msg() locales.Messages                                             { return locales.In("en") }
 func (h *stubGatewayHost) TransportBadgeText(locales.Messages, string) string                { return "TCP" }
 func (h *stubGatewayHost) InvalidateAgentCodeLinkCachesForServer(string)                     {}
+func (h *stubGatewayHost) NotifyRemoteDesktopNetworkOrHostReady(string)                      {}
 func (h *stubGatewayHost) SyncTrayMenu()                                                     {}
 func (h *stubGatewayHost) SyncUIDispatchEvidence()                                           {}
 func (h *stubGatewayHost) RecordDiag(string, string, map[string]any)                         {}

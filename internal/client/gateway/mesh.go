@@ -768,6 +768,7 @@ func (g *Manager) NotifyNetworkPathChanged() {
 		notifier.NotifyNetworkChanged()
 	}
 	g.SyncRemoteHostsFromLocalServer()
+	g.host.NotifyRemoteDesktopNetworkOrHostReady("")
 }
 
 func (g *Manager) PingRemoteHost(serverID string) {
@@ -805,6 +806,9 @@ func (g *Manager) PingRemoteHost(serverID string) {
 			}
 			g.rt.Mu.Unlock()
 			g.host.InvalidateAllWindows()
+			if err == nil {
+				g.host.NotifyRemoteDesktopNetworkOrHostReady(sid)
+			}
 		})
 	}()
 }

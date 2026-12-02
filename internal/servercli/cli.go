@@ -65,7 +65,7 @@ func isCLIGroup(cmd string) bool {
 		return true
 	}
 	switch cmd {
-	case "server", "api", "mcp", "plugin", "hosts", "relay", "inspect", "creation", "update", "state", "__internal":
+	case "server", "api", "mcp", "plugin", "hosts", "relay", "inspect", "remote", "creation", "update", "state", "__internal":
 		return true
 	default:
 		return false
@@ -124,6 +124,8 @@ func Run(args []string) (bool, int) {
 			return true, 1
 		}
 		return true, 0
+	case "remote":
+		return true, dispatchRemoteGroup(target, rest[1:])
 	case "creation":
 		if err := creation.RunCLI(context.Background(), rest[1:]); err != nil {
 			if errors.Is(err, creation.ErrCLIUsage) {

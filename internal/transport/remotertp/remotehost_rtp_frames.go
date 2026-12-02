@@ -47,11 +47,11 @@ func (s *RemoteHostRTPSender) SendFrame(frame kongproto.RemoteHostFrame) error {
 		s.seq += uint16(len(payloads))
 		s.mu.Unlock()
 
-		// AIMD micro-burst pacer: skip inter-batch sleeps for normal direct
-		// P-frames under 24 packets (~28 KB) so 60fps LAN/direct frames never
-		// suffer OS timer jitter (1-3ms per time.Sleep). For keyframes, large
-		// bursts, relay, or congested links, cap sleep count (<= 4 batches) and
-		// bound total elapsed pacing wall time to the target window.
+		// AIMD micro-burst pacer: keep LAN (<25ms) P-frames under 24 packets at
+		// zero-sleep so local 60fps never pays OS timer jitter. On WAN direct
+		// links (>=25ms RTT), smooth medium P-frames (>=10 packets) into 2-4
+		// short batches so ISP buffers do not drop micro-bursts and trigger GCC
+		// backoff. Cap sleep count (<= 4 batches) and bound elapsed wall time.
 		batchSize := remoteHostBurstSizeDefault
 		baseWindowMs := 4
 		congState := "normal"
@@ -132,6 +132,12 @@ func (s *RemoteHostRTPSender) SendFrame(frame kongproto.RemoteHostFrame) error {
 		}
 		s.mu.Lock()
 		s.sentInWindow += len(payloads)
+		if frame.Timing.CaptureDelayUs > 0 {
+			s.lastCaptureUs = frame.Timing.CaptureDelayUs
+		}
+		if frame.Timing.EncodeDelayUs > 0 {
+			s.lastEncodeUs = frame.Timing.EncodeDelayUs
+		}
 		s.lastPacerUs = time.Since(paceStart).Microseconds()
 		s.mu.Unlock()
 		if !shrank {
@@ -222,6 +228,8 @@ type RemoteHostRTPReceiver struct {
 	lastPLISent  time.Time
 	firstPktAt   map[uint32]time.Time
 	latestTiming kongproto.RemoteHostPipelineTiming
+	netStats     *remoteHostReceiverNetTracker
+	nowFn        func() time.Time
 }
 
 type RemoteHostRTPReceiverConfig struct {
@@ -292,7 +300,14 @@ func NewRemoteHostRTPReceiver(cfg RemoteHostRTPReceiverConfig) (*RemoteHostRTPRe
 		width:       cfg.Width,
 		height:      cfg.Height,
 		firstPktAt:  make(map[uint32]time.Time),
+		nowFn:       time.Now,
 	}
+	r.netStats = newRemoteHostReceiverNetTracker(cfg.SSRC, func() time.Time {
+		if r.nowFn != nil {
+			return r.nowFn()
+		}
+		return time.Now()
+	})
 
 	baseRTCPWriter := interceptor.RTCPWriterFunc(func(pkts []rtcp.Packet, _ interceptor.Attributes) (int, error) {
 		raw, mErr := rtcp.Marshal(pkts)
@@ -301,6 +316,13 @@ func NewRemoteHostRTPReceiver(cfg RemoteHostRTPReceiverConfig) (*RemoteHostRTPRe
 		}
 		if sErr := r.hub.Send(r.sessionTag, kongproto.IrohDgramKindRTCP, raw); sErr != nil {
 			return 0, sErr
+		}
+		for _, p := range pkts {
+			if nackPkt, ok := p.(*rtcp.TransportLayerNack); ok {
+				for _, pair := range nackPkt.Nacks {
+					r.netStats.recordNACK(pair.PacketList())
+				}
+			}
 		}
 		return len(raw), nil
 	})
@@ -404,10 +426,17 @@ func (r *RemoteHostRTPReceiver) processDatagram(kind byte, payload []byte) {
 		}
 		if len(payload) >= 12 {
 			seq := binary.BigEndian.Uint16(payload[2:4])
+			ssrc := binary.BigEndian.Uint32(payload[8:12])
+			if r.netStats != nil && (r.ssrc == 0 || ssrc == r.ssrc) {
+				r.netStats.recordRTP(seq)
+			}
 			r.fecMu.Lock()
 			recovered := r.fecDec.RecordRTP(seq, payload)
 			r.fecMu.Unlock()
 			for _, rec := range recovered {
+				if r.netStats != nil && len(rec) >= 12 {
+					r.netStats.recordFEC(binary.BigEndian.Uint16(rec[2:4]))
+				}
 				select {
 				case r.inRTP <- rec:
 				default:
@@ -419,6 +448,9 @@ func (r *RemoteHostRTPReceiver) processDatagram(kind byte, payload []byte) {
 		recovered := r.fecDec.PushFEC(payload)
 		r.fecMu.Unlock()
 		for _, rec := range recovered {
+			if r.netStats != nil && len(rec) >= 12 {
+				r.netStats.recordFEC(binary.BigEndian.Uint16(rec[2:4]))
+			}
 			select {
 			case r.inRTP <- rec:
 			default:
@@ -586,6 +618,197 @@ func (r *RemoteHostRTPReceiver) SendPLI() error {
 
 func (r *RemoteHostRTPReceiver) Frames() <-chan kongproto.RemoteHostFrame {
 	return r.frames
+}
+
+// NetworkStats returns the 2-second sliding-window RTP loss and FEC/NACK recovery
+// counters maintained by the receiver.
+func (r *RemoteHostRTPReceiver) NetworkStats() kongproto.RemoteHostReceiverNetStats {
+	if r == nil || r.netStats == nil {
+		return kongproto.RemoteHostReceiverNetStats{}
+	}
+	return r.netStats.stats()
+}
+
+const remoteHostNetStatsWindow = 2 * time.Second
+
+type receiverPktStatus uint8
+
+const (
+	pktMissing receiverPktStatus = iota
+	pktReceived
+	pktFECRecovered
+	pktNACKRecovered
+)
+
+type receiverPktSlot struct {
+	status receiverPktStatus
+	nacked bool
+	at     time.Time
+}
+
+type remoteHostReceiverNetTracker struct {
+	mu        sync.Mutex
+	nowFn     func() time.Time
+	hasWindow bool
+	headSeq   uint16
+	tailSeq   uint16
+	slots     []receiverPktSlot
+}
+
+func newRemoteHostReceiverNetTracker(_ uint32, nowFn func() time.Time) *remoteHostReceiverNetTracker {
+	return &remoteHostReceiverNetTracker{nowFn: nowFn}
+}
+
+func (t *remoteHostReceiverNetTracker) now() time.Time {
+	if t.nowFn != nil {
+		return t.nowFn()
+	}
+	return time.Now()
+}
+
+func (t *remoteHostReceiverNetTracker) pruneLocked(now time.Time) {
+	cutoff := now.Add(-remoteHostNetStatsWindow)
+	drop := 0
+	for drop < len(t.slots) && t.slots[drop].at.Before(cutoff) {
+		drop++
+	}
+	if drop == 0 {
+		return
+	}
+	if drop >= len(t.slots) {
+		t.slots = t.slots[:0]
+		t.hasWindow = false
+		return
+	}
+	copy(t.slots, t.slots[drop:])
+	t.slots = t.slots[:len(t.slots)-drop]
+	t.headSeq += uint16(drop)
+}
+
+func (t *remoteHostReceiverNetTracker) slotIndexForWriteLocked(seq uint16, now time.Time) (int, bool) {
+	if !t.hasWindow {
+		t.headSeq = seq
+		t.tailSeq = seq
+		t.hasWindow = true
+		t.slots = append(t.slots[:0], receiverPktSlot{status: pktMissing, at: now})
+		return 0, true
+	}
+	if seqBefore(seq, t.headSeq) {
+		back := int(t.headSeq - seq)
+		if back <= 64 && len(t.slots)+back <= 8192 && (len(t.slots) == 0 || now.Sub(t.slots[0].at) < 1500*time.Millisecond) {
+			prevLen := len(t.slots)
+			t.slots = append(t.slots, make([]receiverPktSlot, back)...)
+			copy(t.slots[back:], t.slots[:prevLen])
+			for i := 0; i < back; i++ {
+				t.slots[i] = receiverPktSlot{status: pktMissing, at: now}
+			}
+			t.headSeq = seq
+			return 0, true
+		}
+		return -1, false
+	}
+	if seqBefore(t.tailSeq, seq) {
+		delta := int(seq - t.tailSeq)
+		if delta > 8192 {
+			t.headSeq = seq
+			t.tailSeq = seq
+			t.slots = append(t.slots[:0], receiverPktSlot{status: pktMissing, at: now})
+			return 0, true
+		}
+		for i := 0; i < delta; i++ {
+			t.slots = append(t.slots, receiverPktSlot{status: pktMissing, at: now})
+		}
+		t.tailSeq = seq
+	}
+	idx := int(seq - t.headSeq)
+	if idx < 0 || idx >= len(t.slots) {
+		return -1, false
+	}
+	return idx, true
+}
+
+func (t *remoteHostReceiverNetTracker) recordRTP(seq uint16) {
+	now := t.now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.pruneLocked(now)
+	idx, ok := t.slotIndexForWriteLocked(seq, now)
+	if !ok {
+		return
+	}
+	slot := &t.slots[idx]
+	if slot.status == pktMissing {
+		if slot.nacked {
+			slot.status = pktNACKRecovered
+		} else {
+			slot.status = pktReceived
+		}
+		slot.at = now
+	}
+}
+
+func (t *remoteHostReceiverNetTracker) recordFEC(seq uint16) {
+	now := t.now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.pruneLocked(now)
+	idx, ok := t.slotIndexForWriteLocked(seq, now)
+	if !ok {
+		return
+	}
+	slot := &t.slots[idx]
+	if slot.status == pktMissing {
+		slot.status = pktFECRecovered
+		slot.at = now
+	}
+}
+
+func (t *remoteHostReceiverNetTracker) recordNACK(seqs []uint16) {
+	if len(seqs) == 0 {
+		return
+	}
+	now := t.now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.pruneLocked(now)
+	for _, seq := range seqs {
+		if idx, ok := t.slotIndexForWriteLocked(seq, now); ok {
+			t.slots[idx].nacked = true
+		}
+	}
+}
+
+func (t *remoteHostReceiverNetTracker) stats() kongproto.RemoteHostReceiverNetStats {
+	now := t.now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.pruneLocked(now)
+	n := len(t.slots)
+	if n == 0 {
+		return kongproto.RemoteHostReceiverNetStats{}
+	}
+	var rawLost, missing, fecRec, nackRec uint64
+	for _, s := range t.slots {
+		switch s.status {
+		case pktMissing:
+			rawLost++
+			missing++
+		case pktFECRecovered:
+			rawLost++
+			fecRec++
+		case pktNACKRecovered:
+			rawLost++
+			nackRec++
+		}
+	}
+	win := uint64(n)
+	return kongproto.RemoteHostReceiverNetStats{
+		RawLossPct:        float64(rawLost) * 100.0 / float64(win),
+		EffectiveLossPct:  float64(missing) * 100.0 / float64(win),
+		FECRecoveredPkts:  fecRec,
+		NACKRecoveredPkts: nackRec,
+		WindowPackets:     win,
+	}
 }
 
 func (r *RemoteHostRTPReceiver) Close() {

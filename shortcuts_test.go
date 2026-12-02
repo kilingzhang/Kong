@@ -675,6 +675,21 @@ func TestWindowsShortcutDefaultsAvoidCtrlConflicts(t *testing.T) {
 	if got := shortcutsui.DefaultKeyForOS(ss, "darwin"); got != "ctrl+cmd+s" {
 		t.Fatalf("darwin screensaver default = %q, want ctrl+cmd+s", got)
 	}
+	if got := shortcutsui.DefaultKeyForOS(fs, "ios"); got != "ctrl+cmd+f" {
+		t.Fatalf("ios fullscreen default = %q, want ctrl+cmd+f", got)
+	}
+	if got := shortcutsui.DefaultKeyForOS(ss, "ios"); got != "ctrl+cmd+s" {
+		t.Fatalf("ios screensaver default = %q, want ctrl+cmd+s", got)
+	}
+	if got := shortcutsui.DefaultKeyForOS(ins, "ios"); got != ins.Default {
+		t.Fatalf("ios insert_path default = %q, want %q", got, ins.Default)
+	}
+	if disp := shortcutsui.DisplayForOS("cmd+k", "ios"); disp != "⌘K" {
+		t.Fatalf("ios cmd+k display = %q, want ⌘K", disp)
+	}
+	if disp := shortcutsui.DisplayForOS("ctrl+cmd+f", "ios"); disp != "⌃⌘F" {
+		t.Fatalf("ios ctrl+cmd+f display = %q, want ⌃⌘F", disp)
+	}
 
 	winFS := shortcutsui.DefaultKeyForOS(fs, "windows")
 	winSS := shortcutsui.DefaultKeyForOS(ss, "windows")

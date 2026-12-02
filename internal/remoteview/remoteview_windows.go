@@ -225,7 +225,10 @@ func (s *winService) Decode(data []byte, keyframe bool, ptsMicros int64) error {
 	annexB, isIDR, err := ConvertLengthPrefixedToAnnexB(s.annexBBuf[:0], s.codec, s.paramSets, data)
 	if err != nil {
 		s.telemetry.recordDrop()
-		return err
+		if s.dec != nil {
+			_ = s.dec.Reset()
+		}
+		return ErrKeyframeRequired
 	}
 	s.annexBBuf = annexB
 	kf := keyframe || isIDR

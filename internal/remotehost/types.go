@@ -94,13 +94,21 @@ type CaptureOptions struct {
 }
 
 type Frame struct {
-	Data      []byte
-	Codec     Codec
-	Keyframe  bool
-	Width     int
-	Height    int
-	PTSMicros int64
-	AVCC      []byte
+	Data           []byte
+	Codec          Codec
+	Keyframe       bool
+	Width          int
+	Height         int
+	PTSMicros      int64
+	AVCC           []byte
+	CaptureDelayUs int64
+	EncodeDelayUs  int64
+}
+
+type PrivacyState struct {
+	Mode           string
+	HostMuted      bool
+	SupportedModes []string
 }
 
 // SecurityState reports whether the interactive desktop is currently usable
@@ -152,6 +160,8 @@ type InputEvent struct {
 	KeyCode     int
 	Precise     bool
 	ScrollPhase string
+	Seq         uint64
+	Repeat      bool
 }
 
 type AppEntry struct {

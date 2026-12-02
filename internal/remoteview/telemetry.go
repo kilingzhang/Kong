@@ -12,12 +12,76 @@ const (
 	telemetryMaxTimelineBarMs = 200.0
 )
 
+// StageTelemetrySnapshot holds smoothed decode/present latency and catch-up counts.
+type StageTelemetrySnapshot struct {
+	DecodeMs        float64
+	RenderMs        float64
+	SkippedPresents int64
+}
+
+// StageTelemetryTracker tracks decode-only reference steps and final presentation timings.
+type StageTelemetryTracker struct {
+	mu              sync.Mutex
+	decodeMsAvg     float64
+	renderMsAvg     float64
+	skippedPresents int64
+}
+
+// RecordDecodeOnly records latency for a catch-up reference decode whose presentation was skipped.
+func (s *StageTelemetryTracker) RecordDecodeOnly(decodeDurationMs float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.skippedPresents++
+	if s.decodeMsAvg == 0 {
+		s.decodeMsAvg = decodeDurationMs
+	} else {
+		s.decodeMsAvg = s.decodeMsAvg*0.85 + decodeDurationMs*0.15
+	}
+}
+
+// RecordRender records presentation duration alongside frame decode timing.
+func (s *StageTelemetryTracker) RecordRender(decodeDurationMs, renderDurationMs float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.decodeMsAvg == 0 {
+		s.decodeMsAvg = decodeDurationMs
+	} else {
+		s.decodeMsAvg = s.decodeMsAvg*0.85 + decodeDurationMs*0.15
+	}
+	if s.renderMsAvg == 0 {
+		s.renderMsAvg = renderDurationMs
+	} else {
+		s.renderMsAvg = s.renderMsAvg*0.85 + renderDurationMs*0.15
+	}
+}
+
+// Reset clears smoothed decode/render stage counters.
+func (s *StageTelemetryTracker) Reset() {
+	s.mu.Lock()
+	s.decodeMsAvg = 0
+	s.renderMsAvg = 0
+	s.skippedPresents = 0
+	s.mu.Unlock()
+}
+
+// Snapshot returns a consistent copy of the stage telemetry counters.
+func (s *StageTelemetryTracker) Snapshot() StageTelemetrySnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return StageTelemetrySnapshot{
+		DecodeMs:        s.decodeMsAvg,
+		RenderMs:        s.renderMsAvg,
+		SkippedPresents: s.skippedPresents,
+	}
+}
+
 type frameTelemetry struct {
 	mu           sync.Mutex
 	decoded      int64
 	dropped      int64
 	stutters     int64
 	decodeMsAvg  float64
+	stage        StageTelemetryTracker
 	windowStart  time.Time
 	windowFrames int
 	windowBytes  int64
@@ -56,6 +120,7 @@ func (t *frameTelemetry) recordFrame(byteCount int, decodeDurationMs float64, pt
 	} else {
 		t.decodeMsAvg = t.decodeMsAvg*0.85 + decodeDurationMs*0.15
 	}
+	t.stage.RecordRender(decodeDurationMs, 0)
 
 	if t.windowStart.IsZero() {
 		t.windowStart = now
@@ -133,6 +198,7 @@ func (t *frameTelemetry) reset() {
 	t.bucketStart = time.Time{}
 	t.stutters = 0
 	t.decodeMsAvg = 0
+	t.stage.Reset()
 	if len(t.buckets) != telemetryBucketCount {
 		t.buckets = make([]float64, telemetryBucketCount)
 	} else {

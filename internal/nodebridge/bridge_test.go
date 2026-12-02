@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -249,5 +250,168 @@ func TestNodeBridgeEndToEndLoopbackWSAndMediaCleanup(t *testing.T) {
 	bridge.CloseAll()
 	if bridge.ActiveListenerCount() != 0 {
 		t.Fatalf("expected 0 active listeners after CloseAll, got %d", bridge.ActiveListenerCount())
+	}
+}
+
+func dialBridgeWSUpgrade(t *testing.T, addr, reqPath string) (*http.Response, net.Conn, *bufio.Reader) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial %s: %v", addr, err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	req := "GET " + reqPath + " HTTP/1.1\r\n" +
+		"Host: " + addr + "\r\n" +
+		"Connection: Upgrade\r\n" +
+		"Upgrade: websocket\r\n" +
+		"Sec-WebSocket-Version: 13\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+	if _, err := io.WriteString(conn, req); err != nil {
+		conn.Close()
+		t.Fatalf("write WS upgrade request: %v", err)
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet})
+	if err != nil {
+		conn.Close()
+		t.Fatalf("read WS upgrade response: %v", err)
+	}
+	return resp, conn, br
+}
+
+func TestLoopbackPortProxyWS401InvalidatesTicket(t *testing.T) {
+	_, cli, _ := startBridgeTestKongd(t)
+
+	devApp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+			msg, _ := rw.ReadString('\n')
+			_, _ = io.WriteString(conn, "echo:"+msg)
+			return
+		}
+		_, _ = fmt.Fprint(w, "ok")
+	}))
+	defer devApp.Close()
+	_, pStr, _ := net.SplitHostPort(strings.TrimPrefix(devApp.URL, "http://"))
+	devPort, _ := strconv.Atoi(pStr)
+
+	var b nodebridge.Bridge
+	t.Cleanup(b.CloseAll)
+	gateway := func() *kongrpc.Client { return cli }
+
+	localURL, err := b.EnsureLoopbackPortURL(gateway, "", devPort, "/hmr")
+	if err != nil {
+		t.Fatalf("EnsureLoopbackPortURL: %v", err)
+	}
+	u, err := url.Parse(localURL)
+	if err != nil {
+		t.Fatalf("parse URL %q: %v", localURL, err)
+	}
+
+	// Warm up a valid cached ticket through WebSocket upgrade.
+	resp1, conn1, br1 := dialBridgeWSUpgrade(t, u.Host, "/hmr")
+	if resp1.StatusCode != http.StatusSwitchingProtocols {
+		conn1.Close()
+		t.Fatalf("expected initial 101, got %d", resp1.StatusCode)
+	}
+	_, _ = io.WriteString(conn1, "hello\n")
+	line, err := br1.ReadString('\n')
+	conn1.Close()
+	if err != nil || line != "echo:hello\n" {
+		t.Fatalf("unexpected initial WS echo %q err=%v", line, err)
+	}
+
+	origTicket := b.LoopbackTicketForTest("", devPort)
+	if origTicket == "" {
+		t.Fatalf("expected cached loopback ticket after initial upgrade")
+	}
+	b.InvalidateLoopbackTicketForTest("", devPort, "different-ticket")
+	if got := b.LoopbackTicketForTest("", devPort); got != origTicket {
+		t.Fatalf("InvalidateLoopbackTicketForTest cleared non-matching ticket: got %q want %q", got, origTicket)
+	}
+
+	// Inject a stale unexpired ticket so upstream kongd rejects the WS handshake with 401.
+	b.SetLoopbackTicketForTest("", devPort, "stale-lb-ticket", time.Now().Add(time.Hour).UnixMilli())
+	resp2, conn2, _ := dialBridgeWSUpgrade(t, u.Host, "/hmr")
+	resp2.Body.Close()
+	conn2.Close()
+	if resp2.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on stale loopback WS ticket, got %d", resp2.StatusCode)
+	}
+	if got := b.LoopbackTicketForTest("", devPort); got != "" {
+		t.Fatalf("expected cached loopback ticket cleared after WS 401, still have %q", got)
+	}
+
+	// Next WS upgrade automatically renews a valid ticket and succeeds.
+	resp3, conn3, br3 := dialBridgeWSUpgrade(t, u.Host, "/hmr")
+	defer conn3.Close()
+	if resp3.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("expected 101 after renewal, got %d", resp3.StatusCode)
+	}
+	_, _ = io.WriteString(conn3, "renewed\n")
+	line3, err := br3.ReadString('\n')
+	if err != nil || line3 != "echo:renewed\n" {
+		t.Fatalf("unexpected renewed WS echo %q err=%v", line3, err)
+	}
+	if cur := b.LoopbackTicketForTest("", devPort); cur == "" || cur == "stale-lb-ticket" {
+		t.Fatalf("expected renewed valid loopback ticket, got %q", cur)
+	}
+}
+
+func TestDeviceLoopbackProxyWS401InvalidatesTicket(t *testing.T) {
+	_, cli, _ := startBridgeTestKongd(t)
+
+	var b nodebridge.Bridge
+	t.Cleanup(b.CloseAll)
+	gateway := func() *kongrpc.Client { return cli }
+
+	viewerURL, err := b.EnsureDeviceViewerURL(gateway, nodebridge.DeviceViewerParams{
+		DeviceID: "SIM-1",
+		Platform: kongproto.PlatformIOS,
+		Name:     "Test iPhone",
+	})
+	if err != nil {
+		t.Fatalf("EnsureDeviceViewerURL: %v", err)
+	}
+	u, err := url.Parse(viewerURL)
+	if err != nil {
+		t.Fatalf("parse URL %q: %v", viewerURL, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	origTicket, err := b.EnsureDeviceTicketForTest(ctx, cli, "")
+	if err != nil || origTicket == "" {
+		t.Fatalf("initial EnsureDeviceTicketForTest failed: ticket=%q err=%v", origTicket, err)
+	}
+	b.InvalidateDeviceTicketForTest("", "different-device-ticket")
+	if got := b.DeviceTicketForTest(""); got != origTicket {
+		t.Fatalf("InvalidateDeviceTicketForTest cleared non-matching device ticket: got %q want %q", got, origTicket)
+	}
+
+	// Overwrite with an unexpired stale ticket and send a WS upgrade through /api/device-hub/*.
+	b.SetDeviceTicketForTest("", "stale-device-ticket", time.Now().Add(time.Hour).UnixMilli())
+	resp, conn, _ := dialBridgeWSUpgrade(t, u.Host, kongproto.HubRoutePrefix+"/vendor/serve-sim/helper/ws?device=SIM-1")
+	resp.Body.Close()
+	conn.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on stale device WS ticket, got %d", resp.StatusCode)
+	}
+	if got := b.DeviceTicketForTest(""); got != "" {
+		t.Fatalf("expected cached device ticket cleared after WS 401, still have %q", got)
+	}
+
+	renewed, err := b.EnsureDeviceTicketForTest(ctx, cli, "")
+	if err != nil || renewed == "" || renewed == "stale-device-ticket" {
+		t.Fatalf("expected renewed device ticket, got %q err=%v", renewed, err)
 	}
 }

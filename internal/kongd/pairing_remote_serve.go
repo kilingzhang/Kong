@@ -750,6 +750,10 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 				s.handleNodeLoopbackHTTP(w, r)
 				return
 			}
+			if r.URL.Path == "/api/portfwd/tunnel" {
+				s.handlePortfwdTunnelHTTP(w, r)
+				return
+			}
 			if strings.HasPrefix(r.URL.Path, "/api/mesh/node/") {
 				s.handleMeshNodeProxyHTTP(w, r)
 				return

@@ -5366,6 +5366,30 @@
   "remoteDesktopWindowSpotFullScreen": "Full Screen",
   "remoteDesktopWindowSpotHidden": "Hidden",
   "remoteDesktopWindowSpotOther": "Other screen",
+  "remoteDesktopPrivacyTitle": "Host privacy",
+  "remoteDesktopPrivacyOff": "Privacy off",
+  "remoteDesktopPrivacyCurtain": "Privacy curtain",
+  "remoteDesktopPrivacyScreenOff": "Turn off host screen",
+  "remoteDesktopHostAudioMute": "Mute host speakers",
+  "remoteDesktopHostAudioUnmute": "Unmute host speakers",
+  "remoteDesktopHUDCompact": "Compact",
+  "remoteDesktopHUDExpand": "Details",
+  "remoteDesktopHUDCollapseTip": "Switch to compact HUD",
+  "remoteDesktopHUDExpandTip": "Expand performance details",
+  "remoteDesktopHUDDuration": "Session",
+  "remoteDesktopHUDFrameLatency": "Frame latency",
+  "remoteDesktopHUDStageSend": "Cap / Enc / Pace",
+  "remoteDesktopHUDStageRecv": "½RTT / Asm / Dec+Rnd",
+  "remoteDesktopHUDLoss": "Loss (raw → eff)",
+  "remoteDesktopHUDFEC": "FEC / NACK",
+  "remoteDesktopHUDAdaptive": "Adaptive cap",
+  "remoteDesktopMiniMonitor": "Mini monitor",
+  "remoteDesktopMiniMonitorExit": "Restore window",
+  "remoteDesktopMiniMonitorBadge": "Monitor · Read-only",
+  "remoteDesktopTouchAntiDrag": "Slide to scroll · Hold to drag",
+  "remoteDesktopTouchClassicDrag": "Classic left-drag",
+  "remoteDesktopTouchModeAntiShort": "Scroll gesture",
+  "remoteDesktopTouchModeClassicShort": "Drag gesture",
   "agySendBlockRefreshModels": "Refresh Antigravity models in Settings before sending.",
   "agySendBlockModelUnavailable": "That Antigravity model is no longer available. Choose another model.",
   "agySlashProviderCommandDesc": "Run Antigravity command",
@@ -7528,5 +7552,26 @@
         "type": "String"
       }
     }
-  }
+  },
+  "remoteDesktopDisconnect": "Disconnect",
+  "remoteDesktopReconnectingAttempt": "Reconnecting (#{attempt})…",
+  "@remoteDesktopReconnectingAttempt": {
+    "placeholders": {
+      "attempt": {
+        "type": "String"
+      }
+    }
+  },
+  "remoteDesktopRetryNow": "Retry now",
+  "remoteDesktopSystemPiP": "System PiP",
+  "remoteDesktopKeepBackgroundFullFPS": "Keep full frame rate in background",
+  "remoteDesktopToastBackgroundedTitle": "Remote desktop stayed live in background",
+  "remoteDesktopToastBackgroundedDetail": "Restore or disconnect anytime from the sidebar or menu bar.",
+  "remoteDesktopPipTempControl": "Control",
+  "remoteDesktopPipViewOnly": "Watch",
+  "remoteDesktopStatusBackground": "Background",
+  "remoteDesktopStatusPiP": "PiP",
+  "remoteDesktopStatusLive": "Live",
+  "remoteDesktopStatusReconnecting": "Reconnecting",
+  "remoteDesktopResidentSection": "Remote Desktop"
 }

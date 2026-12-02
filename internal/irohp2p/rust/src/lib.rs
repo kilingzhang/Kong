@@ -32,16 +32,6 @@ const ACCEPT_QUEUE_CAPACITY: usize = 32;
 const INCOMING_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const ACCEPT_ENQUEUE_TIMEOUT: Duration = Duration::from_secs(5);
 
-fn build_adaptive_mtu_discovery_config(local_iface_mtu: Option<u16>) -> MtuDiscoveryConfig {
-    let upper = tun_bypass::adaptive_quic_mtu_upper_bound(local_iface_mtu);
-    let mut cfg = MtuDiscoveryConfig::default();
-    cfg.upper_bound(upper)
-        .minimum_change(16)
-        .black_hole_cooldown(Duration::from_secs(20))
-        .interval(Duration::from_secs(300));
-    cfg
-}
-
 static TOKIO_RT: OnceLock<Result<Runtime, String>> = OnceLock::new();
 
 fn tokio_rt() -> Result<&'static Runtime, Error> {
@@ -117,6 +107,16 @@ fn parse_custom_relay_entry(raw: &str) -> Result<(RelayUrl, Option<String>), Err
         .parse::<RelayUrl>()
         .map_err(|e| Error::other(format!("invalid iroh relay URL {raw:?}: {e}")))?;
     Ok((relay_url, auth_token))
+}
+
+fn build_adaptive_mtu_discovery_config(local_iface_mtu: Option<u16>) -> MtuDiscoveryConfig {
+    let upper = tun_bypass::adaptive_quic_mtu_upper_bound(local_iface_mtu);
+    let mut cfg = MtuDiscoveryConfig::default();
+    cfg.upper_bound(upper)
+        .minimum_change(16)
+        .black_hole_cooldown(Duration::from_secs(20))
+        .interval(Duration::from_secs(300));
+    cfg
 }
 
 fn build_relay_mode(
@@ -196,7 +196,11 @@ fn endpoint_info(ep: &IrohEndpoint) -> EndpointInfo {
             }
         }
     }
-    let direct_addrs = addr.ip_addrs().map(|a| a.to_string()).collect();
+    let raw_addrs: Vec<SocketAddr> = addr.ip_addrs().copied().collect();
+    let direct_addrs = tun_bypass::filter_direct_addrs(&raw_addrs)
+        .into_iter()
+        .map(|a| a.to_string())
+        .collect();
     EndpointInfo {
         endpoint_id: ep.id().to_string(),
         relay_url,

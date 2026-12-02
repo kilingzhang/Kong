@@ -27736,6 +27736,250 @@ func (msgs Messages) RemoteDesktopWindowSpotOther() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopWindowSpotOther", nil)
 }
 
+// RemoteDesktopPrivacyTitle says "Host privacy"
+// in the language the app shows.
+func RemoteDesktopPrivacyTitle() string { return In(i18n.Locale()).RemoteDesktopPrivacyTitle() }
+
+// RemoteDesktopPrivacyTitle says "Host privacy"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPrivacyTitle() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPrivacyTitle", nil)
+}
+
+// RemoteDesktopPrivacyOff says "Privacy off"
+// in the language the app shows.
+func RemoteDesktopPrivacyOff() string { return In(i18n.Locale()).RemoteDesktopPrivacyOff() }
+
+// RemoteDesktopPrivacyOff says "Privacy off"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPrivacyOff() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPrivacyOff", nil)
+}
+
+// RemoteDesktopPrivacyCurtain says "Privacy curtain"
+// in the language the app shows.
+func RemoteDesktopPrivacyCurtain() string { return In(i18n.Locale()).RemoteDesktopPrivacyCurtain() }
+
+// RemoteDesktopPrivacyCurtain says "Privacy curtain"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPrivacyCurtain() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPrivacyCurtain", nil)
+}
+
+// RemoteDesktopPrivacyScreenOff says "Turn off host screen"
+// in the language the app shows.
+func RemoteDesktopPrivacyScreenOff() string { return In(i18n.Locale()).RemoteDesktopPrivacyScreenOff() }
+
+// RemoteDesktopPrivacyScreenOff says "Turn off host screen"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPrivacyScreenOff() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPrivacyScreenOff", nil)
+}
+
+// RemoteDesktopHostAudioMute says "Mute host speakers"
+// in the language the app shows.
+func RemoteDesktopHostAudioMute() string { return In(i18n.Locale()).RemoteDesktopHostAudioMute() }
+
+// RemoteDesktopHostAudioMute says "Mute host speakers"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopHostAudioMute() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopHostAudioMute", nil)
+}
+
+// RemoteDesktopHostAudioUnmute says "Unmute host speakers"
+// in the language the app shows.
+func RemoteDesktopHostAudioUnmute() string { return In(i18n.Locale()).RemoteDesktopHostAudioUnmute() }
+
+// RemoteDesktopHostAudioUnmute says "Unmute host speakers"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopHostAudioUnmute() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopHostAudioUnmute", nil)
+}
+
+// RemoteDesktopHUDCompact says "Compact"
+// in the language the app shows.
+func RemoteDesktopHUDCompact() string { return In(i18n.Locale()).RemoteDesktopHUDCompact() }
+
+// RemoteDesktopHUDCompact says "Compact"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopHUDCompact() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopHUDCompact", nil)
+}
+
+// RemoteDesktopHUDExpand says "Details"
+// in the language the app shows.
+func RemoteDesktopHUDExpand() string { return In(i18n.Locale()).RemoteDesktopHUDExpand() }
+
+// RemoteDesktopHUDExpand says "Details"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopHUDExpand() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopHUDExpand", nil)
+}
+
+// RemoteDesktopHUDCollapseTip says "Switch to compact HUD"
+// in the language the app shows.
+func RemoteDesktopHUDCollapseTip() string { return In(i18n.Locale()).RemoteDesktopHUDCollapseTip() }
+
+// RemoteDesktopHUDCollapseTip says "Switch to compact HUD"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopHUDCollapseTip() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopHUDCollapseTip", nil)
+}
+
+// RemoteDesktopHUDExpandTip says "Expand performance details"
+// in the language the app shows.
+func RemoteDesktopHUDExpandTip() string { return In(i18n.Locale()).RemoteDesktopHUDExpandTip() }
+
+// RemoteDesktopHUDExpandTip says "Expand performance details"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopHUDExpandTip() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopHUDExpandTip", nil)
+}
+
+// RemoteDesktopHUDDuration says "Session"
+// in the language the app shows.
+func RemoteDesktopHUDDuration() string { return In(i18n.Locale()).RemoteDesktopHUDDuration() }
+
+// RemoteDesktopHUDDuration says "Session"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopHUDDuration() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopHUDDuration", nil)
+}
+
+// RemoteDesktopHUDFrameLatency says "Frame latency"
+// in the language the app shows.
+func RemoteDesktopHUDFrameLatency() string { return In(i18n.Locale()).RemoteDesktopHUDFrameLatency() }
+
+// RemoteDesktopHUDFrameLatency says "Frame latency"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopHUDFrameLatency() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopHUDFrameLatency", nil)
+}
+
+// RemoteDesktopHUDStageSend says "Cap / Enc / Pace"
+// in the language the app shows.
+func RemoteDesktopHUDStageSend() string { return In(i18n.Locale()).RemoteDesktopHUDStageSend() }
+
+// RemoteDesktopHUDStageSend says "Cap / Enc / Pace"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopHUDStageSend() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopHUDStageSend", nil)
+}
+
+// RemoteDesktopHUDStageRecv says "½RTT / Asm / Dec+Rnd"
+// in the language the app shows.
+func RemoteDesktopHUDStageRecv() string { return In(i18n.Locale()).RemoteDesktopHUDStageRecv() }
+
+// RemoteDesktopHUDStageRecv says "½RTT / Asm / Dec+Rnd"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopHUDStageRecv() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopHUDStageRecv", nil)
+}
+
+// RemoteDesktopHUDLoss says "Loss (raw → eff)"
+// in the language the app shows.
+func RemoteDesktopHUDLoss() string { return In(i18n.Locale()).RemoteDesktopHUDLoss() }
+
+// RemoteDesktopHUDLoss says "Loss (raw → eff)"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopHUDLoss() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopHUDLoss", nil)
+}
+
+// RemoteDesktopHUDFEC says "FEC / NACK"
+// in the language the app shows.
+func RemoteDesktopHUDFEC() string { return In(i18n.Locale()).RemoteDesktopHUDFEC() }
+
+// RemoteDesktopHUDFEC says "FEC / NACK"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopHUDFEC() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopHUDFEC", nil)
+}
+
+// RemoteDesktopHUDAdaptive says "Adaptive cap"
+// in the language the app shows.
+func RemoteDesktopHUDAdaptive() string { return In(i18n.Locale()).RemoteDesktopHUDAdaptive() }
+
+// RemoteDesktopHUDAdaptive says "Adaptive cap"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopHUDAdaptive() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopHUDAdaptive", nil)
+}
+
+// RemoteDesktopMiniMonitor says "Mini monitor"
+// in the language the app shows.
+func RemoteDesktopMiniMonitor() string { return In(i18n.Locale()).RemoteDesktopMiniMonitor() }
+
+// RemoteDesktopMiniMonitor says "Mini monitor"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopMiniMonitor() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopMiniMonitor", nil)
+}
+
+// RemoteDesktopMiniMonitorExit says "Restore window"
+// in the language the app shows.
+func RemoteDesktopMiniMonitorExit() string { return In(i18n.Locale()).RemoteDesktopMiniMonitorExit() }
+
+// RemoteDesktopMiniMonitorExit says "Restore window"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopMiniMonitorExit() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopMiniMonitorExit", nil)
+}
+
+// RemoteDesktopMiniMonitorBadge says "Monitor · Read-only"
+// in the language the app shows.
+func RemoteDesktopMiniMonitorBadge() string { return In(i18n.Locale()).RemoteDesktopMiniMonitorBadge() }
+
+// RemoteDesktopMiniMonitorBadge says "Monitor · Read-only"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopMiniMonitorBadge() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopMiniMonitorBadge", nil)
+}
+
+// RemoteDesktopTouchAntiDrag says "Slide to scroll · Hold to drag"
+// in the language the app shows.
+func RemoteDesktopTouchAntiDrag() string { return In(i18n.Locale()).RemoteDesktopTouchAntiDrag() }
+
+// RemoteDesktopTouchAntiDrag says "Slide to scroll · Hold to drag"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopTouchAntiDrag() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopTouchAntiDrag", nil)
+}
+
+// RemoteDesktopTouchClassicDrag says "Classic left-drag"
+// in the language the app shows.
+func RemoteDesktopTouchClassicDrag() string { return In(i18n.Locale()).RemoteDesktopTouchClassicDrag() }
+
+// RemoteDesktopTouchClassicDrag says "Classic left-drag"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopTouchClassicDrag() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopTouchClassicDrag", nil)
+}
+
+// RemoteDesktopTouchModeAntiShort says "Scroll gesture"
+// in the language the app shows.
+func RemoteDesktopTouchModeAntiShort() string {
+	return In(i18n.Locale()).RemoteDesktopTouchModeAntiShort()
+}
+
+// RemoteDesktopTouchModeAntiShort says "Scroll gesture"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopTouchModeAntiShort() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopTouchModeAntiShort", nil)
+}
+
+// RemoteDesktopTouchModeClassicShort says "Drag gesture"
+// in the language the app shows.
+func RemoteDesktopTouchModeClassicShort() string {
+	return In(i18n.Locale()).RemoteDesktopTouchModeClassicShort()
+}
+
+// RemoteDesktopTouchModeClassicShort says "Drag gesture"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopTouchModeClassicShort() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopTouchModeClassicShort", nil)
+}
+
 // AgySendBlockRefreshModels says "Refresh Antigravity models in Settings before sending."
 // in the language the app shows.
 func AgySendBlockRefreshModels() string { return In(i18n.Locale()).AgySendBlockRefreshModels() }
@@ -40936,4 +41180,154 @@ func CtrlConfirmTargetModeFmt(mode string) string {
 // in the language of msgs.
 func (msgs Messages) CtrlConfirmTargetModeFmt(mode string) string {
 	return Catalog.Format(msgs.locale, "ctrlConfirmTargetModeFmt", map[string]any{"mode": mode})
+}
+
+// RemoteDesktopDisconnect says "Disconnect"
+// in the language the app shows.
+func RemoteDesktopDisconnect() string { return In(i18n.Locale()).RemoteDesktopDisconnect() }
+
+// RemoteDesktopDisconnect says "Disconnect"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopDisconnect() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopDisconnect", nil)
+}
+
+// RemoteDesktopReconnectingAttempt says "Reconnecting (#{attempt})…"
+// in the language the app shows.
+func RemoteDesktopReconnectingAttempt(attempt string) string {
+	return In(i18n.Locale()).RemoteDesktopReconnectingAttempt(attempt)
+}
+
+// RemoteDesktopReconnectingAttempt says "Reconnecting (#{attempt})…"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopReconnectingAttempt(attempt string) string {
+	return Catalog.Format(msgs.locale, "remoteDesktopReconnectingAttempt", map[string]any{"attempt": attempt})
+}
+
+// RemoteDesktopRetryNow says "Retry now"
+// in the language the app shows.
+func RemoteDesktopRetryNow() string { return In(i18n.Locale()).RemoteDesktopRetryNow() }
+
+// RemoteDesktopRetryNow says "Retry now"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopRetryNow() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopRetryNow", nil)
+}
+
+// RemoteDesktopSystemPiP says "System PiP"
+// in the language the app shows.
+func RemoteDesktopSystemPiP() string { return In(i18n.Locale()).RemoteDesktopSystemPiP() }
+
+// RemoteDesktopSystemPiP says "System PiP"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopSystemPiP() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopSystemPiP", nil)
+}
+
+// RemoteDesktopKeepBackgroundFullFPS says "Keep full frame rate in background"
+// in the language the app shows.
+func RemoteDesktopKeepBackgroundFullFPS() string {
+	return In(i18n.Locale()).RemoteDesktopKeepBackgroundFullFPS()
+}
+
+// RemoteDesktopKeepBackgroundFullFPS says "Keep full frame rate in background"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopKeepBackgroundFullFPS() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopKeepBackgroundFullFPS", nil)
+}
+
+// RemoteDesktopToastBackgroundedTitle says "Remote desktop stayed live in background"
+// in the language the app shows.
+func RemoteDesktopToastBackgroundedTitle() string {
+	return In(i18n.Locale()).RemoteDesktopToastBackgroundedTitle()
+}
+
+// RemoteDesktopToastBackgroundedTitle says "Remote desktop stayed live in background"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopToastBackgroundedTitle() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopToastBackgroundedTitle", nil)
+}
+
+// RemoteDesktopToastBackgroundedDetail says "Restore or disconnect anytime from the sidebar or menu bar."
+// in the language the app shows.
+func RemoteDesktopToastBackgroundedDetail() string {
+	return In(i18n.Locale()).RemoteDesktopToastBackgroundedDetail()
+}
+
+// RemoteDesktopToastBackgroundedDetail says "Restore or disconnect anytime from the sidebar or menu bar."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopToastBackgroundedDetail() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopToastBackgroundedDetail", nil)
+}
+
+// RemoteDesktopPipTempControl says "Control"
+// in the language the app shows.
+func RemoteDesktopPipTempControl() string { return In(i18n.Locale()).RemoteDesktopPipTempControl() }
+
+// RemoteDesktopPipTempControl says "Control"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPipTempControl() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPipTempControl", nil)
+}
+
+// RemoteDesktopPipViewOnly says "Watch"
+// in the language the app shows.
+func RemoteDesktopPipViewOnly() string { return In(i18n.Locale()).RemoteDesktopPipViewOnly() }
+
+// RemoteDesktopPipViewOnly says "Watch"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPipViewOnly() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPipViewOnly", nil)
+}
+
+// RemoteDesktopStatusBackground says "Background"
+// in the language the app shows.
+func RemoteDesktopStatusBackground() string { return In(i18n.Locale()).RemoteDesktopStatusBackground() }
+
+// RemoteDesktopStatusBackground says "Background"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopStatusBackground() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopStatusBackground", nil)
+}
+
+// RemoteDesktopStatusPiP says "PiP"
+// in the language the app shows.
+func RemoteDesktopStatusPiP() string { return In(i18n.Locale()).RemoteDesktopStatusPiP() }
+
+// RemoteDesktopStatusPiP says "PiP"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopStatusPiP() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopStatusPiP", nil)
+}
+
+// RemoteDesktopStatusLive says "Live"
+// in the language the app shows.
+func RemoteDesktopStatusLive() string { return In(i18n.Locale()).RemoteDesktopStatusLive() }
+
+// RemoteDesktopStatusLive says "Live"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopStatusLive() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopStatusLive", nil)
+}
+
+// RemoteDesktopStatusReconnecting says "Reconnecting"
+// in the language the app shows.
+func RemoteDesktopStatusReconnecting() string {
+	return In(i18n.Locale()).RemoteDesktopStatusReconnecting()
+}
+
+// RemoteDesktopStatusReconnecting says "Reconnecting"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopStatusReconnecting() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopStatusReconnecting", nil)
+}
+
+// RemoteDesktopResidentSection says "Remote Desktop"
+// in the language the app shows.
+func RemoteDesktopResidentSection() string { return In(i18n.Locale()).RemoteDesktopResidentSection() }
+
+// RemoteDesktopResidentSection says "Remote Desktop"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopResidentSection() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopResidentSection", nil)
 }

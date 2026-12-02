@@ -1,4 +1,5 @@
 import AudioToolbox
+import CoreAudio
 import CoreMedia
 import Foundation
 
@@ -208,7 +209,9 @@ final class AudioEncoder: @unchecked Sendable {
                         width: Int(Self.sampleRate),
                         height: Int(Self.channels),
                         ptsMicros: packetPTS,
-                        avcc: Data()
+                        avcc: Data(),
+                        captureDelayUs: 0,
+                        encodeDelayUs: 0
                     ))
                 }
             }
@@ -266,5 +269,197 @@ final class AudioEncoder: @unchecked Sendable {
         let size = Int(packetDesc.mDataByteSize)
         guard start >= 0, start + size <= outBytes.count else { return nil }
         return Data(outBytes[start..<(start + size)])
+    }
+}
+
+/// Saves and restores physical macOS default output device mute/volume so remote
+/// desktop audio continues streaming while host speakers stay silent.
+final class HostAudioMuteController: @unchecked Sendable {
+    private let lock = NSLock()
+    private var applied = false
+    private var savedDeviceID = AudioDeviceID(kAudioObjectUnknown)
+    private var usedMuteProperty = false
+    private var prevMuteValue: UInt32 = 0
+    private var usedVolumeProperty = false
+    private var prevVolumeValue: Float32 = 1.0
+
+    var isMuted: Bool {
+        lock.lock()
+        let active = applied
+        lock.unlock()
+        if active {
+            return true
+        }
+        guard let dev = defaultOutputDeviceID() else { return false }
+        if let m = readDeviceMute(dev) {
+            return m != 0
+        }
+        if let v = readDeviceVolume(dev) {
+            return v <= 0.001
+        }
+        return false
+    }
+
+    func setHostMuted(_ muted: Bool) throws {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if muted {
+            if applied {
+                return
+            }
+            guard let dev = defaultOutputDeviceID(), dev != AudioDeviceID(kAudioObjectUnknown) else {
+                throw NSError(
+                    domain: "KongHostAudio",
+                    code: Int(kAudioHardwareUnspecifiedError),
+                    userInfo: [NSLocalizedDescriptionKey: "No default CoreAudio output device"]
+                )
+            }
+            savedDeviceID = dev
+            usedMuteProperty = false
+            usedVolumeProperty = false
+
+            if isMuteSettable(dev) {
+                prevMuteValue = readDeviceMute(dev) ?? 0
+                if setDeviceMute(dev, muted: 1) {
+                    usedMuteProperty = true
+                    applied = true
+                    return
+                }
+            }
+            if isVolumeSettable(dev) {
+                prevVolumeValue = readDeviceVolume(dev) ?? 1.0
+                if setDeviceVolume(dev, volume: 0.0) {
+                    usedVolumeProperty = true
+                    applied = true
+                    return
+                }
+            }
+            throw NSError(
+                domain: "KongHostAudio",
+                code: Int(kAudioHardwareUnsupportedOperationError),
+                userInfo: [NSLocalizedDescriptionKey: "Default CoreAudio output device does not allow mute or volume control"]
+            )
+        }
+
+        // Unmute / restore path: idempotent even after fresh guard startup (applied == false).
+        let targetDev = savedDeviceID != AudioDeviceID(kAudioObjectUnknown)
+            ? savedDeviceID
+            : (defaultOutputDeviceID() ?? AudioDeviceID(kAudioObjectUnknown))
+        defer {
+            applied = false
+            savedDeviceID = AudioDeviceID(kAudioObjectUnknown)
+            usedMuteProperty = false
+            usedVolumeProperty = false
+        }
+        guard targetDev != AudioDeviceID(kAudioObjectUnknown) else {
+            return
+        }
+        if applied {
+            if usedMuteProperty {
+                _ = setDeviceMute(targetDev, muted: prevMuteValue)
+            }
+            if usedVolumeProperty {
+                _ = setDeviceVolume(targetDev, volume: prevVolumeValue)
+            }
+            return
+        }
+        if isMuteSettable(targetDev), readDeviceMute(targetDev) == 1 {
+            _ = setDeviceMute(targetDev, muted: 0)
+        }
+        if isVolumeSettable(targetDev), let v = readDeviceVolume(targetDev), v <= 0.001 {
+            _ = setDeviceVolume(targetDev, volume: 0.5)
+        }
+    }
+
+    private func defaultOutputDeviceID() -> AudioDeviceID? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var dev = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &addr,
+            0,
+            nil,
+            &size,
+            &dev
+        )
+        return status == noErr ? dev : nil
+    }
+
+    private func isMuteSettable(_ dev: AudioDeviceID) -> Bool {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyMute,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(dev, &addr) else { return false }
+        var settable: DarwinBoolean = false
+        guard AudioObjectIsPropertySettable(dev, &addr, &settable) == noErr else { return false }
+        return settable.boolValue
+    }
+
+    private func readDeviceMute(_ dev: AudioDeviceID) -> UInt32? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyMute,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(dev, &addr) else { return nil }
+        var muted: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        let status = AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, &muted)
+        return status == noErr ? muted : nil
+    }
+
+    private func setDeviceMute(_ dev: AudioDeviceID, muted: UInt32) -> Bool {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyMute,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var value = muted
+        let size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectSetPropertyData(dev, &addr, 0, nil, size, &value) == noErr
+    }
+
+    private func isVolumeSettable(_ dev: AudioDeviceID) -> Bool {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(dev, &addr) else { return false }
+        var settable: DarwinBoolean = false
+        guard AudioObjectIsPropertySettable(dev, &addr, &settable) == noErr else { return false }
+        return settable.boolValue
+    }
+
+    private func readDeviceVolume(_ dev: AudioDeviceID) -> Float32? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(dev, &addr) else { return nil }
+        var vol: Float32 = 0
+        var size = UInt32(MemoryLayout<Float32>.size)
+        let status = AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, &vol)
+        return status == noErr ? vol : nil
+    }
+
+    private func setDeviceVolume(_ dev: AudioDeviceID, volume: Float32) -> Bool {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var value = min(max(volume, 0.0), 1.0)
+        let size = UInt32(MemoryLayout<Float32>.size)
+        return AudioObjectSetPropertyData(dev, &addr, 0, nil, size, &value) == noErr
     }
 }
