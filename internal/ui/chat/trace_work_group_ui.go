@@ -28,16 +28,25 @@ func agentAnyItemDetailTruncated(items []*AgentRenderItem) *AgentRenderItem {
 }
 
 type AgentTimelineTraceCtx struct {
-	T           *ui.Theme
-	P           kit.Palette
-	Tones       kit.AgentTones
-	Tx          locales.Messages
-	Pv          *PaneView
-	BlockID     string
-	Sv          *SessionView
-	ProjectRoot string
-	TraceKey    string
+	T                  *ui.Theme
+	P                  kit.Palette
+	Tones              kit.AgentTones
+	Tx                 locales.Messages
+	Pv                 *PaneView
+	BlockID            string
+	Sv                 *SessionView
+	ProjectRoot        string
+	TraceKey           string
+	AutoOpenThoughtKey string
 }
+
+type agentThoughtOpenMode uint8
+
+const (
+	agentThoughtOpenDefault agentThoughtOpenMode = iota
+	agentThoughtOpenAutoCompact
+	agentThoughtOpenFull
+)
 
 type agentThoughtDisclosureSpec struct {
 	stateKey   string
@@ -45,7 +54,7 @@ type agentThoughtDisclosureSpec struct {
 	DurationMs int64
 	glintProg  float32
 	Running    bool
-	forceOpen  bool
+	openMode   agentThoughtOpenMode
 }
 
 type agentTimelineBodySpec struct {
@@ -61,7 +70,7 @@ func (a *Controller) renderAgentThoughtDisclosure(
 ) {
 	t, p, tones, tx := tc.T, tc.P, tc.Tones, tc.Tx
 	pv, blockID, sv, projectRoot := tc.Pv, tc.BlockID, tc.Sv, tc.ProjectRoot
-	stateKey, items, running, durationMs, forceOpen, glintProg := spec.stateKey, spec.items, spec.Running, spec.DurationMs, spec.forceOpen, spec.glintProg
+	stateKey, items, running, durationMs, openMode, glintProg := spec.stateKey, spec.items, spec.Running, spec.DurationMs, spec.openMode, spec.glintProg
 	_ = projectRoot
 	_ = glintProg
 	disableMotion := a.Host.AgentMotionDisabled(c)
@@ -70,7 +79,11 @@ func (a *Controller) renderAgentThoughtDisclosure(
 	truncItem := agentAnyItemDetailTruncated(items)
 	hasBody := body != "" || truncItem != nil
 	gs := sv.TimelineGroupState(stateKey)
-	expanded := AgentResolveGroupExpanded(gs, forceOpen) && hasBody
+	expanded := AgentResolveGroupExpanded(gs, openMode != agentThoughtOpenDefault) && hasBody
+	maxH := float32(200)
+	if openMode == agentThoughtOpenAutoCompact && gs.Override <= 0 {
+		maxH = agentLiveThoughtMaxHeight
+	}
 	sessID := ""
 	if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
 		sessID = blk.SessionID
@@ -155,24 +168,8 @@ func (a *Controller) renderAgentThoughtDisclosure(
 			}
 		})
 		if hasBody && (expanded || rowProg > 0.005) {
-			a.renderAgentTimelineBody(c, tc, agentTimelineBodySpec{stateKey: stateKey, prog: rowProg, Expanded: expanded, maxHeight: 200, follow: running}, func() {
-				if body != "" {
-					if running {
-						reveal := mdOpts.Reveal
-						mdOpts.Reveal = agentStreamReveal
-						if disableMotion {
-							mdOpts.Reveal = agentInstantReveal
-						}
-						thMd := workbench.RenderMarkdown(c, body, mdOpts, true)
-						if pv != nil && !NoteChatStreamReveal(pv, thMd) {
-							pv.Creating.streamingActive = true
-						}
-						mdOpts.Reveal = reveal
-					} else {
-						thMd := workbench.RenderMarkdown(c, body, mdOpts, false)
-						NoteChatStreamReveal(pv, thMd)
-					}
-				}
+			a.renderAgentTimelineBody(c, tc, agentTimelineBodySpec{stateKey: stateKey, prog: rowProg, Expanded: expanded, maxHeight: maxH, follow: running}, func() {
+				a.renderAgentQuietThoughtMarkdown(c, tc, mdOpts, body, running)
 				if truncItem != nil {
 					a.RenderAgentItemPullStatus(c, AgentItemPullStatusArgs{T: t, P: p, Tones: tones, Tx: tx, SessionID: sessID, Sv: sv, Item: truncItem, Key: "thought-pull-" + stateKey})
 				}
@@ -222,7 +219,13 @@ func (a *Controller) renderAgentWorkItemsChronological(
 					}
 				}
 			}
-			a.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{stateKey: traceKey + ":think:" + agentchat.ItemKey(it), items: sub, Running: subRunning, DurationMs: subDur, forceOpen: forceOpen, glintProg: gp})
+			mode := agentThoughtOpenDefault
+			if forceOpen {
+				mode = agentThoughtOpenFull
+			} else if tc.AutoOpenThoughtKey != "" && agentchat.ItemKey(it) == tc.AutoOpenThoughtKey {
+				mode = agentThoughtOpenAutoCompact
+			}
+			a.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{stateKey: traceKey + ":think:" + agentchat.ItemKey(it), items: sub, Running: subRunning, DurationMs: subDur, openMode: mode, glintProg: gp})
 			i = j
 			continue
 		}
@@ -296,7 +299,13 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 		})
 		return
 	case AgentTimelineThinking:
-		a.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{stateKey: traceKey + ":think:" + g.Key, items: g.Items, Running: g.Running, DurationMs: g.DurationMs, forceOpen: forceOpen, glintProg: glintProg})
+		mode := agentThoughtOpenDefault
+		if forceOpen {
+			mode = agentThoughtOpenFull
+		} else if tc.AutoOpenThoughtKey != "" && g.Key == tc.AutoOpenThoughtKey {
+			mode = agentThoughtOpenAutoCompact
+		}
+		a.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{stateKey: traceKey + ":think:" + g.Key, items: g.Items, Running: g.Running, DurationMs: g.DurationMs, openMode: mode, glintProg: glintProg})
 		return
 	case agentTimelineSubagents:
 		a.Host.Companion().RenderSubagentGroup(c, companionui.SubagentGroupArgs{
@@ -547,6 +556,11 @@ func (a *Controller) renderAgentTimelineBody(c *ui.Context, tc AgentTimelineTrac
 	clip.Children(func() {
 		inner = ui.Column(c.Key("timeline-body-"+stateKey)).FillWidth().MinWidth(0).Shrink(0).
 			Padding(3, 0, 4, 16).Gap(1)
+		inner.Draw(func(pt *ui.Painter, r ui.Rect) {
+			if r.H > 6 {
+				pt.Fill(ui.Rect{X: r.X + 5, Y: r.Y + 3, W: 1, H: r.H - 6}, tones.Rail, 0.5)
+			}
+		})
 		inner.Translate(0, (1-prog)*-4)
 		inner.Opacity(max(0, min(1, prog)))
 		inner.Children(func() {
@@ -558,11 +572,12 @@ func (a *Controller) renderAgentTimelineBody(c *ui.Context, tc AgentTimelineTrac
 			if gs.Scroll == nil {
 				gs.Scroll = &ui.ScrollState{}
 			}
-			if !gs.followPrimed {
-				gs.followPrimed = true
-				gs.PinnedBottom = follow
-			}
+			settleSnap := !follow && gs.followPhase == 1
 			if follow {
+				if gs.followPhase != 1 {
+					gs.followPhase = 1
+					gs.PinnedBottom = gs.Scroll.MaxY <= 1 || gs.Scroll.MaxY-gs.Scroll.Y <= 1
+				}
 				if !gs.Scroll.Scrolling() && gs.Scroll.MaxY > 0 {
 					distFromBottom := gs.Scroll.MaxY - gs.Scroll.Y
 					if gs.PinnedBottom && distFromBottom > 1 {
@@ -574,12 +589,17 @@ func (a *Controller) renderAgentTimelineBody(c *ui.Context, tc AgentTimelineTrac
 				if gs.PinnedBottom && !gs.Scroll.Scrolling() {
 					gs.Scroll.Y = gs.Scroll.MaxY
 				}
+			} else {
+				gs.followPhase = 2
+				if settleSnap && gs.PinnedBottom && !gs.Scroll.Scrolling() {
+					gs.Scroll.Y = gs.Scroll.MaxY
+				}
 			}
 			sc := ui.Scroll(c.Key("timeline-scroll-"+stateKey)).FillWidth().MinWidth(0).
 				MaxHeight(maxHeight).TrackScroll(gs.Scroll).
 				ScrollbarAxes(false, true).ScrollbarStyle(kit.AgentReqScrollbarStyle(tones))
 			sc.Draw(func(_ *ui.Painter, _ ui.Rect) {
-				if follow && gs.PinnedBottom && !gs.Scroll.Scrolling() && gs.Scroll.MaxY > gs.Scroll.Y+0.5 {
+				if (follow || settleSnap) && gs.PinnedBottom && !gs.Scroll.Scrolling() && gs.Scroll.MaxY > gs.Scroll.Y+0.5 {
 					gs.Scroll.Y = gs.Scroll.MaxY
 					c.Invalidate()
 				}

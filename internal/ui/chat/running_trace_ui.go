@@ -2,10 +2,13 @@ package chat
 
 import (
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/client/agentchat"
 	"kong/internal/labelmotion"
 	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/kit"
+	"kong/internal/workbench"
+	"kong/locales"
 	"strconv"
 	"strings"
 	"time"
@@ -192,6 +195,95 @@ func agentMinimalTurnElapsedMs(c *ui.Context, args agentMinimalTraceArgs) int64 
 	return elapsedMs
 }
 
+func (a *Controller) renderAgentQuietThoughtMarkdown(
+	c *ui.Context, tc AgentTimelineTraceCtx, mdOpts *markdown.Options, body string, streaming bool,
+) {
+	if body == "" || mdOpts == nil {
+		return
+	}
+	origTheme := mdOpts.Theme
+	origReveal := mdOpts.Reveal
+	if origTheme != nil {
+		quiet := *origTheme
+		quiet.FontSize = max(11.5, a.Host.ScaledDocFont(12.0))
+		quiet.LineHeight = max(1.38, a.Host.ProseLineHeight()-0.14)
+		quiet.Text = tc.Tones.Secondary.Mix(tc.Tones.Tertiary, 0.55)
+		quiet.Strong = tc.Tones.Secondary
+		quiet.Code = tc.Tones.Secondary.Mix(tc.Tones.Tertiary, 0.25)
+		quiet.BlockSpacing = 0.34
+		quiet.ItemSpacing = 0.16
+		mdOpts.Theme = &quiet
+	}
+	if streaming {
+		mdOpts.Reveal = agentStreamReveal
+		if a.Host.AgentMotionDisabled(c) {
+			mdOpts.Reveal = agentInstantReveal
+		}
+	}
+	thMd := workbench.RenderMarkdown(c, body, mdOpts, streaming)
+	if streaming {
+		if tc.Pv != nil && !NoteChatStreamReveal(tc.Pv, thMd) {
+			tc.Pv.Creating.streamingActive = true
+		}
+	} else {
+		NoteChatStreamReveal(tc.Pv, thMd)
+	}
+	mdOpts.Reveal = origReveal
+	mdOpts.Theme = origTheme
+}
+
+func (a *Controller) renderAgentMinimalLiveThought(
+	c *ui.Context, tc AgentTimelineTraceCtx, mdOpts *markdown.Options, lt agentLiveThoughtSpan,
+) {
+	stateKey := tc.TraceKey + ":think:" + lt.key
+	gs := tc.Sv.TimelineGroupState(stateKey)
+	if gs.Override < 0 {
+		return
+	}
+	body := agentThoughtGroupBody(lt.items)
+	truncItem := agentAnyItemDetailTruncated(lt.items)
+	if body == "" && truncItem == nil {
+		return
+	}
+	sessID := ""
+	if blk := a.Host.EnsureLayout().Blocks[tc.BlockID]; blk != nil {
+		sessID = blk.SessionID
+	}
+	if truncItem != nil && sessID != "" {
+		for _, it := range lt.items {
+			if it != nil && it.DetailMeta.DetailTruncated && !it.DetailMeta.DetailLoading && !it.DetailMeta.DetailError {
+				a.agentPullItemDetailDeferred(sessID, it.TurnID, it.ID)
+			}
+		}
+	}
+	a.renderAgentTimelineBody(c, tc, agentTimelineBodySpec{
+		stateKey: stateKey, prog: 1, Expanded: true,
+		maxHeight: agentLiveThoughtMaxHeight, follow: lt.running,
+	}, func() {
+		a.renderAgentQuietThoughtMarkdown(c, tc, mdOpts, body, lt.running)
+		if truncItem != nil {
+			a.RenderAgentItemPullStatus(c, AgentItemPullStatusArgs{
+				T: tc.T, P: tc.P, Tones: tc.Tones, Tx: tc.Tx,
+				SessionID: sessID, Sv: tc.Sv, Item: truncItem, Key: "thought-pull-" + stateKey,
+			})
+		}
+	})
+}
+
+func (a *Controller) renderAgentMinimalWorkingRow(
+	c *ui.Context, blockID, traceKey string, t *ui.Theme, p kit.Palette, tx locales.Messages,
+) {
+	disableMotion := a.Host.AgentMotionDisabled(c)
+	traceFont := a.Host.ScaledDocFont(13.5)
+	workCol := kit.AgentTraceLabelColor(t.Dark, p, false)
+	ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
+		MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
+		RenderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), traceFont, t.Dark, p, disableMotion)
+		labelmotion.RenderMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol,
+			kit.AgentShimmerStyle(t.Dark, p, workCol, true, disableMotion)).Shrink(1)
+	})
+}
+
 func (a *Controller) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTraceArgs) {
 	t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, seg, groups :=
 		args.T, args.P, args.Tones, args.Tx, args.Pv, args.BlockID, args.Sv, args.ProjectRoot, args.TraceKey, args.Seg, args.Groups
@@ -241,7 +333,11 @@ func (a *Controller) renderAgentMinimalRunningTrace(c *ui.Context, args agentMin
 		allWorkItems = append(allWorkItems, g.Items...)
 	}
 
-	tcLive := AgentTimelineTraceCtx{T: t, P: p, Tones: tones, Tx: tx, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, TraceKey: traceKey}
+	tcLive := AgentTimelineTraceCtx{
+		T: t, P: p, Tones: tones, Tx: tx, Pv: pv,
+		BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, TraceKey: traceKey,
+		AutoOpenThoughtKey: args.liveThought.key,
+	}
 	for _, sg := range leadingSchedulerEvents {
 		a.RenderAgentTimelineGroup(c, tcLive, sg, false, false, 0)
 	}
@@ -254,21 +350,6 @@ func (a *Controller) renderAgentMinimalRunningTrace(c *ui.Context, args agentMin
 			break
 		}
 	}
-	var liveThoughtItems []*AgentRenderItem
-	if activeTool == nil && len(groups) > 0 {
-		lastG := groups[len(groups)-1]
-		if lastG.Running {
-			switch lastG.Kind {
-			case AgentTimelineThinking:
-				liveThoughtItems = lastG.Items
-			case AgentTimelineTools:
-				lastSt := inspectAgentWorkGroup(lastG.Items)
-				if lastSt.activeTool == nil && lastSt.runningTailThought != nil {
-					liveThoughtItems = []*AgentRenderItem{lastSt.runningTailThought}
-				}
-			}
-		}
-	}
 	var sessTurnStartMs int64
 	if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
 		if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.HasActiveWork() && sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
@@ -278,7 +359,7 @@ func (a *Controller) renderAgentMinimalRunningTrace(c *ui.Context, args agentMin
 	elapsedArgs := args
 	elapsedArgs.gs = sv.TimelineGroupState(traceKey + ":turn-clock")
 	elapsedArgs.sessTurnStart = sessTurnStartMs
-	elapsedArgs.tick = len(foldedTextGroups) > 0 || activeTool != nil || len(liveThoughtItems) > 0
+	elapsedArgs.tick = len(foldedTextGroups) > 0 || activeTool != nil || args.liveThought.running
 	elapsedMs := agentMinimalTurnElapsedMs(c, elapsedArgs)
 	if elapsedMs > 0 {
 		if sv.Disclosures.TraceLiveElapsedMs == nil {
@@ -305,8 +386,11 @@ func (a *Controller) renderAgentMinimalRunningTrace(c *ui.Context, args agentMin
 		a.RenderAgentTimelineGroup(c, tcLive, sg, false, false, 0)
 	}
 
+	if len(args.liveThought.items) > 0 {
+		a.renderAgentMinimalLiveThought(c, tcLive, mdOpts, args.liveThought)
+	}
 	ephExpanded, ephProg := a.renderAgentMinimalWorkGroup(c, args, agentMinimalWorkRenderArgs{
-		allWorkItems: allWorkItems, liveThoughtItems: liveThoughtItems,
+		allWorkItems: allWorkItems, liveThought: args.liveThought,
 		activeTool: activeTool, mdOpts: mdOpts, elapsedMs: elapsedMs,
 	})
 	if !ephExpanded && ephProg <= 0.005 {
@@ -395,47 +479,40 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 ) (bool, float32) {
 	t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey :=
 		args.T, args.P, args.Tones, args.Tx, args.Pv, args.BlockID, args.Sv, args.ProjectRoot, args.TraceKey
-	allWorkItems, liveThoughtItems, activeTool, mdOpts, elapsedMs :=
-		wk.allWorkItems, wk.liveThoughtItems, wk.activeTool, wk.mdOpts, wk.elapsedMs
+	allWorkItems, liveThought, activeTool, mdOpts, elapsedMs :=
+		wk.allWorkItems, wk.liveThought, wk.activeTool, wk.mdOpts, wk.elapsedMs
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	traceFont := a.Host.ScaledDocFont(13.5)
 	ephemeralKey := traceKey + ":ephemeral"
 	ephGs := sv.TimelineGroupState(ephemeralKey)
-	hasWorkItems := len(allWorkItems) > 0
-	ephExpanded := hasWorkItems && AgentResolveGroupExpanded(ephGs, false)
 	workStats := inspectAgentWorkGroup(allWorkItems)
+	canExpand := workStats.toolCount > 0 || workStats.thoughtSpans > 1
+	ephExpanded := canExpand && AgentResolveGroupExpanded(ephGs, false)
 
 	ephLabel := tx.AgentWorkingLive()
 	ephShimmer := true
 	showLiveTimer := false
 	showPostWorkWorking := false
-	showingLiveThought := false
 	switch {
 	case activeTool != nil:
 		if current := AgentToolStepLabel(tx, projectRoot, activeTool); strings.TrimSpace(current) != "" {
 			ephLabel = current
 		}
 		showLiveTimer = true
-	case len(liveThoughtItems) > 0:
-		activeID := agentchat.ItemKey(liveThoughtItems[len(liveThoughtItems)-1])
-		thinkRawMs := AgentLiveThinkingRawElapsedMs(c, ephGs, activeID, liveThoughtItems)
-		if thinkRawMs < 1000 && workStats.toolCount > 0 {
-			if thinkRawMs > 0 && !c.WindowHidden() {
-				c.After(time.Duration(1000-thinkRawMs) * time.Millisecond)
-			}
-			ephLabel = AgentToolGroupSummary(tx, projectRoot, allWorkItems)
-			ephShimmer = !ephExpanded
-			showPostWorkWorking = ephExpanded
+	case liveThought.running:
+		rawMs := AgentLiveThinkingRawElapsedMs(c, ephGs, liveThought.activeID, liveThought.items)
+		if rawMs < 1000 {
+			ephLabel = tx.AgentThinkingBare()
 		} else {
-			showingLiveThought = true
-			if thinkRawMs < 1000 {
-				ephLabel = tx.AgentThinkingBare()
-			} else {
-				ephLabel = tx.AgentThinkingFor(FormatAgentWorkDuration(thinkRawMs))
-			}
+			ephLabel = tx.AgentThinkingFor(FormatAgentWorkDuration(rawMs))
 		}
+		ephShimmer = !ephExpanded
+		showPostWorkWorking = ephExpanded
 	case workStats.toolCount > 0:
 		ephLabel = AgentToolGroupSummary(tx, projectRoot, allWorkItems)
+		ephShimmer = !ephExpanded
+		showPostWorkWorking = ephExpanded
+	default:
 		ephShimmer = !ephExpanded
 		showPostWorkWorking = ephExpanded
 	}
@@ -459,7 +536,7 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 			if pv != nil && ((ephExpanded && ephProg < 0.999) || (!ephExpanded && ephProg > 0.005)) {
 				pv.ScrollAnchor.DisclosureAnimating = true
 			}
-			if hasWorkItems {
+			if canExpand {
 				if ephRow.Pressed() {
 					ephRow.Background(p.Pressed)
 				} else if ephRow.Hovered() {
@@ -467,7 +544,7 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 				}
 			}
 			ephRow.Children(func() {
-				activeRow := hasWorkItems && (ephRow.Hovered() || ephRow.Pressed())
+				activeRow := canExpand && (ephRow.Hovered() || ephRow.Pressed())
 				color := kit.AgentTraceLabelColor(t.Dark, p, activeRow)
 				metaCol := kit.AgentTraceMetaColor(t.Dark, p, activeRow)
 				if ephShimmer {
@@ -482,7 +559,7 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 					ui.Text(c, FormatAgentWorkDuration(elapsedMs)).FontSize(traceFont).
 						TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 0, 0, 3)
 				}
-				if !ephExpanded && workStats.hasFailed && !showingLiveThought {
+				if !ephExpanded && workStats.hasFailed {
 					failBadge := tx.AgentToolFailed()
 					if workStats.failedCount == 1 && workStats.failedExitCode != nil {
 						failBadge = tx.AgentToolExitCode(strconv.Itoa(int(*workStats.failedExitCode)))
@@ -491,11 +568,11 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 						ui.Text(c, failBadge).FontSize(10).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
 					})
 				}
-				if hasWorkItems {
+				if canExpand {
 					kit.RenderAgentTraceChevron(c, ephProg*90, metaCol)
 				}
 			})
-			if hasWorkItems {
+			if canExpand {
 				ephRow.OnClick(func() {
 					ArmAgentDisclosureAnchor(pv, "timeline-row:"+ephemeralKey, ephRow, disableMotion)
 					next := !ephExpanded
@@ -514,20 +591,17 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 				})
 			}
 		})
-		if hasWorkItems && (ephExpanded || ephProg > 0.005) {
-			tcEph := AgentTimelineTraceCtx{T: t, P: p, Tones: tones, Tx: tx, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, TraceKey: traceKey}
+		if canExpand && (ephExpanded || ephProg > 0.005) {
+			tcEph := AgentTimelineTraceCtx{
+				T: t, P: p, Tones: tones, Tx: tx, Pv: pv,
+				BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, TraceKey: traceKey,
+			}
 			a.renderAgentTimelineBody(c, tcEph, agentTimelineBodySpec{stateKey: ephemeralKey, prog: ephProg, Expanded: ephExpanded}, func() {
 				a.renderAgentWorkItemsChronological(c, tcEph, mdOpts, allWorkItems, false, 0)
 			})
 		}
 		if showPostWorkWorking {
-			workCol := kit.AgentTraceLabelColor(t.Dark, p, false)
-			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
-				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
-				RenderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), traceFont, t.Dark, p, disableMotion)
-				labelmotion.RenderMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol,
-					kit.AgentShimmerStyle(t.Dark, p, workCol, true, disableMotion)).Shrink(1)
-			})
+			a.renderAgentMinimalWorkingRow(c, blockID, traceKey, t, p, tx)
 		}
 	})
 	return ephExpanded, ephProg
@@ -545,6 +619,7 @@ func (a *Controller) renderAgentTimelineGroups(c *ui.Context, tc AgentTimelineTr
 
 type agentWorkGroupStats struct {
 	toolCount          int
+	thoughtSpans       int
 	hasFailed          bool
 	failedExitCode     *int32
 	failedCount        int
@@ -555,10 +630,19 @@ type agentWorkGroupStats struct {
 
 func inspectAgentWorkGroup(items []*AgentRenderItem) agentWorkGroupStats {
 	var st agentWorkGroupStats
+	inThought := false
 	for _, it := range items {
-		if it == nil || it.Kind == "thought" {
+		if it == nil {
 			continue
 		}
+		if it.Kind == "thought" {
+			if !inThought && agentThoughtHasRenderableContent(it) {
+				st.thoughtSpans++
+				inThought = true
+			}
+			continue
+		}
+		inThought = false
 		st.toolCount++
 		st.lastTool = it
 		if !(it.Kind == "plan" && it.Source != "proposed") && (!it.Completed || it.Status == "running") {

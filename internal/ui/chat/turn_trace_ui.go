@@ -2,8 +2,10 @@ package chat
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/labelmotion"
+	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -11,6 +13,115 @@ import (
 	"strings"
 	"time"
 )
+
+const agentLiveThoughtMaxHeight float32 = 84
+
+type agentLiveThoughtSpan struct {
+	key        string
+	activeID   string
+	items      []*AgentRenderItem
+	durationMs int64
+	running    bool
+}
+
+func agentThoughtHasRenderableContent(it *AgentRenderItem) bool {
+	if it == nil || it.Kind != "thought" {
+		return false
+	}
+	return strings.TrimSpace(it.ThoughtSummary) != "" ||
+		strings.TrimSpace(it.ThoughtText) != "" ||
+		it.DetailMeta.DetailTruncated
+}
+
+func agentItemSupersedesLiveThought(it *AgentRenderItem) bool {
+	if it == nil {
+		return false
+	}
+	switch it.Kind {
+	case "commentary", "assistant":
+		return strings.TrimSpace(it.Text) != "" || it.DetailMeta.DetailTruncated
+	case "plan":
+		return strings.TrimSpace(it.Text) != "" || it.DetailMeta.DetailTruncated
+	case "scheduler_event":
+		return !toolcards.IsSuppressedGoalTimelineEvent(ToToolCardItem(it))
+	case agentproto.TurnItemKindExtensionArtifact:
+		return it.ArtifactCard != nil
+	case agentproto.TurnItemKindExtensionEvent:
+		return it.ExtensionEvent != nil
+	case agentproto.TurnItemKindSessionProposal:
+		return it.SessionProposal != nil
+	case agentproto.TurnItemKindAnsweredInput:
+		return it.AnsweredInput != nil && len(it.AnsweredInput.Questions) > 0
+	}
+	return false
+}
+
+// latestLiveThoughtSpan returns the turn's latest contiguous non-empty thought
+// span if no subsequent inline prose or milestone card has superseded it.
+func latestLiveThoughtSpan(items []*AgentRenderItem) agentLiveThoughtSpan {
+	lastStart, lastEnd := -1, -1
+	curStart := -1
+	for i, it := range items {
+		if it == nil {
+			continue
+		}
+		if it.Kind == "thought" {
+			if agentThoughtHasRenderableContent(it) {
+				if curStart < 0 {
+					curStart = i
+				}
+				lastStart, lastEnd = curStart, i+1
+			}
+			continue
+		}
+		curStart = -1
+	}
+	if lastStart < 0 {
+		return agentLiveThoughtSpan{}
+	}
+	hasLaterItem := false
+	for m := lastEnd; m < len(items); m++ {
+		it := items[m]
+		if it == nil {
+			continue
+		}
+		hasLaterItem = true
+		if agentItemSupersedesLiveThought(it) {
+			return agentLiveThoughtSpan{}
+		}
+	}
+	var span []*AgentRenderItem
+	var durationMs int64
+	var fallbackMs int64
+	anyRunning := false
+	for _, it := range items[lastStart:lastEnd] {
+		if !agentThoughtHasRenderableContent(it) {
+			continue
+		}
+		span = append(span, it)
+		if !it.Completed || it.Status == "running" {
+			anyRunning = true
+		}
+		if it.DurationMs > 0 {
+			durationMs += it.DurationMs
+		} else if it.StartedAtMs > 0 && it.CompletedAtMs > it.StartedAtMs {
+			fallbackMs += it.CompletedAtMs - it.StartedAtMs
+		}
+	}
+	if len(span) == 0 {
+		return agentLiveThoughtSpan{}
+	}
+	if durationMs <= 0 {
+		durationMs = fallbackMs
+	}
+	return agentLiveThoughtSpan{
+		key:        agentchat.ItemKey(span[0]),
+		activeID:   agentchat.ItemKey(span[len(span)-1]),
+		items:      span,
+		durationMs: durationMs,
+		running:    anyRunning && !hasLaterItem,
+	}
+}
 
 func AgentToolGroupCounts(items []*AgentRenderItem) (reads, commands, edits int) {
 	seenRead := make(map[string]bool)
@@ -242,6 +353,8 @@ func (a *Controller) renderRunningTurnTrace(
 	}
 	col := ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0)
 	forceGroupsOpen := sv.Disclosures.ExpandedThoughts[traceKey]
+	liveThought := latestLiveThoughtSpan(seg.TraceItems)
+	tc.AutoOpenThoughtKey = liveThought.key
 	if a.prefs.Developer.MinimalStream && !forceGroupsOpen {
 		col.Jump("worked-open-"+traceKey, 0)
 		col.Children(func() {
@@ -249,6 +362,7 @@ func (a *Controller) renderRunningTurnTrace(
 				T: t, P: p, Tones: tc.Tones, Tx: tx, Pv: pv,
 				BlockID: blockID, Sv: sv, ProjectRoot: tc.ProjectRoot,
 				TraceKey: traceKey, Seg: seg, Sum: sum, Groups: groups,
+				liveThought: liveThought,
 			})
 		})
 		return

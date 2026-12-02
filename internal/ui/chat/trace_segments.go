@@ -29,15 +29,16 @@ const (
 type AgentTimelineGroup = agentchat.TimelineGroup
 
 type AgentTimelineGroupState struct {
-	// override is 0 for automatic (collapsed while running, collapsed when
-	// finished), 1 for a user-expanded group, and -1 for a user-collapsed
-	// group. The user choice wins until the session is reloaded.
+	// Override is 0 for automatic (auto-open only while this group is the turn's
+	// latest unsuperseded live thinking span; collapsed otherwise), 1 for a
+	// user-expanded group, and -1 for a user-collapsed group. The user choice
+	// wins until the session is reloaded.
 	Override     int8
 	activeItemID string
 	started      time.Time
 	nextTick     time.Time
 	Scroll       *ui.ScrollState
-	followPrimed bool
+	followPhase  uint8 // 0 = unprimed, 1 = following, 2 = settled
 	PinnedBottom bool
 }
 

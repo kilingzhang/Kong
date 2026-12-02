@@ -202,15 +202,16 @@ type agentMinimalTraceArgs struct {
 	Seg           AgentTurnSegment
 	Sum           AgentTurnTraceSummary
 	Groups        []AgentTimelineGroup
+	liveThought   agentLiveThoughtSpan
 	tick          bool
 }
 
 type agentMinimalWorkRenderArgs struct {
-	allWorkItems     []*AgentRenderItem
-	liveThoughtItems []*AgentRenderItem
-	activeTool       *AgentRenderItem
-	mdOpts           *markdown.Options
-	elapsedMs        int64
+	allWorkItems []*AgentRenderItem
+	liveThought  agentLiveThoughtSpan
+	activeTool   *AgentRenderItem
+	mdOpts       *markdown.Options
+	elapsedMs    int64
 }
 
 type citationToolbarArgs struct {
