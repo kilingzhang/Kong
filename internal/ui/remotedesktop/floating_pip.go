@@ -25,18 +25,40 @@ func rdFloatingPiPTargetSize(frameW, frameH int) (int, int) {
 }
 
 func (r *Controller) enterRDFloatingPiP(st *remoteDesktopState) {
-	if st == nil || !st.open {
+	if r == nil || st == nil || !st.open || st.appLib.miniMonitor.active {
 		return
 	}
-	if st.appLib.miniMonitor.active {
-		return
-	}
-	// If currently docked in Right Panel, pop out cleanly without restarting capture.
-	if st.connMeta.embeddedRPBlockID != "" && r.host.IsDesktopPlatform() {
-		r.popOutRemoteDesktopToWindow()
+	st.residency.parkedInBackground = false
+	// If currently docked in Right Panel, pop out cleanly on desktop or detach on mobile.
+	if st.connMeta.embeddedRPBlockID != "" {
+		if r.host.IsDesktopPlatform() && !r.host.PhoneWorkspace() {
+			r.popOutRemoteDesktopToWindow()
+		} else {
+			prevRP := st.connMeta.embeddedRPBlockID
+			prevSurf := st.connMeta.embeddedSurfaceID
+			st.connMeta.embeddedRPBlockID = ""
+			st.connMeta.embeddedSurfaceID = ""
+			if prevRP != "" && prevSurf != "" {
+				r.detachEmbeddedRemoteDesktopTab(prevRP, prevSurf)
+			}
+		}
 	}
 
-	st.appLib.miniMonitor.savedViewMode = st.appLib.viewMode
+	if st.softKB.keyboardOpen {
+		st.softKB.keyboardOpen = false
+		st.softKB.kbFocusBind = false
+		st.softKB.kbPendingFocus = false
+		if st.svc != nil && st.codec.IsVideo() {
+			_ = st.svc.SetKeyboardVisible(false)
+		}
+	}
+	remoteDesktopDismissAppScreenshot(st)
+
+	savedMode := st.appLib.viewMode
+	if savedMode == "" {
+		savedMode = r.remoteDesktopDefaultViewMode(nil)
+	}
+	st.appLib.miniMonitor.savedViewMode = savedMode
 	st.appLib.miniMonitor.savedUserView = st.decoder.userViewOnly
 	st.appLib.miniMonitor.savedFPS = st.decoder.targetFPS
 	st.appLib.miniMonitor.active = true
@@ -54,7 +76,7 @@ func (r *Controller) enterRDFloatingPiP(st *remoteDesktopState) {
 		st.localLeaseClear()
 	}
 
-	if r.host.IsDesktopPlatform() && r.isActiveSession(st) {
+	if r.host.IsDesktopPlatform() && !r.host.PhoneWorkspace() && r.isActiveSession(st) {
 		if dw := r.host.DedicatedWindow(); dw != nil && !dw.IsDestroyed() {
 			st.appLib.miniMonitor.savedW, st.appLib.miniMonitor.savedH = dw.Size()
 			st.appLib.miniMonitor.savedAlwaysOnTop = dw.IsAlwaysOnTop()
@@ -69,6 +91,7 @@ func (r *Controller) enterRDFloatingPiP(st *remoteDesktopState) {
 	// Zero-flash tier downgrade: push 24fps/4Mbps/0.75x over WebSocket without restarting capture.
 	r.applySessionResidencyTier(st)
 	r.syncRemoteDesktopNativeInteraction()
+	r.host.MarkVisibleActiveSessionRead()
 	r.host.InvalidateAllWindows()
 }
 
@@ -84,7 +107,7 @@ func (r *Controller) exitRDFloatingPiPStateOnly(st *remoteDesktopState) {
 	} else {
 		st.decoder.targetFPS = remoteDesktopEffectiveMaxFPS(r.host.MaxFPS())
 	}
-	if r.host.IsDesktopPlatform() {
+	if r.host.IsDesktopPlatform() && !r.host.PhoneWorkspace() {
 		if dw := r.host.DedicatedWindow(); dw != nil && !dw.IsDestroyed() {
 			dw.SetMinimumSize(680, 440)
 			dw.SetAlwaysOnTop(saved.savedAlwaysOnTop)
@@ -97,14 +120,18 @@ func (r *Controller) exitRDFloatingPiPStateOnly(st *remoteDesktopState) {
 }
 
 func (r *Controller) exitRDFloatingPiP(st *remoteDesktopState) {
-	if st == nil || !st.appLib.miniMonitor.active {
+	if r == nil || st == nil || !st.appLib.miniMonitor.active {
 		return
 	}
+	st.residency.parkedInBackground = false
 	savedUserView := st.appLib.miniMonitor.savedUserView
 	r.exitRDFloatingPiPStateOnly(st)
 	r.applySessionResidencyTier(st)
 	if !savedUserView && st.leaseID == "" && r.remoteDesktopCanAutoAcquire(st) && st.stream != nil {
 		r.remoteDesktopAcquireControl()
+	}
+	if r.remoteDesktopIsAppMode(st) {
+		r.remoteDesktopEnsureAppLibraryRefreshLoop()
 	}
 	r.syncRemoteDesktopNativeInteraction()
 	r.host.InvalidateAllWindows()
