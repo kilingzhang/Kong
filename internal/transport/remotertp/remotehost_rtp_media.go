@@ -127,6 +127,7 @@ type RemoteHostRTPSender struct {
 	lastTS         uint32
 	hasLast        bool
 	isRelay        bool
+	lastPathRTTMs  int64
 	lastPathCheck  time.Time
 	maxPayload     int
 	fecActiveUntil time.Time
@@ -158,11 +159,14 @@ var errRemoteHostPMTUShrank = errors.New("remotehost rtp sender: path MTU shrank
 
 func computeRemoteHostRTPMTU(maxPayload int) (uint16, int) {
 	// Reserve 24 bytes for RTP fixed header + TWCC one-byte header extension
-	// plus remoteHostFECHeaderSize (6 bytes) so XOR parity packets over full-MTU
-	// RTP packets ALWAYS fit inside QUIC MaxDatagramSize without silent drops.
+	// plus remoteHostFECHeaderSize (6 bytes) so XOR/Cauchy parity packets over
+	// full-MTU RTP packets ALWAYS fit inside QUIC MaxDatagramSize without silent
+	// drops. Scale dynamically with QUIC DPLPMTUD up to remoteHostRTPMaxMTU so
+	// clean 1454-1500B direct/LAN paths emit fewer packets per frame while
+	// restricted 1200B/relay paths stay safely bounded.
 	mtu := maxPayload - (24 + RemoteHostFECHeaderSize)
-	if mtu > remoteHostRTPDefaultMTU {
-		mtu = remoteHostRTPDefaultMTU
+	if mtu > remoteHostRTPMaxMTU {
+		mtu = remoteHostRTPMaxMTU
 	}
 	if mtu < 256 {
 		mtu = 256
@@ -251,6 +255,10 @@ func NewRemoteHostRTPSender(cfg RemoteHostRTPSenderConfig) (*RemoteHostRTPSender
 		return nil, err
 	}
 
+	var initRTTMs int64
+	if piRTT, _, ok := hubDatagramPathInfo(cfg.Hub); ok && piRTT > 0 {
+		initRTTMs = piRTT
+	}
 	s := &RemoteHostRTPSender{
 		hub:           cfg.Hub,
 		sessionTag:    cfg.SessionTag,
@@ -268,6 +276,7 @@ func NewRemoteHostRTPSender(cfg RemoteHostRTPSenderConfig) (*RemoteHostRTPSender
 		inRTCP:        make(chan []byte, 64),
 		closed:        make(chan struct{}),
 		isRelay:       cfg.IsRelay,
+		lastPathRTTMs: initRTTMs,
 		lastPathCheck: time.Now(),
 		maxPayload:    maxPayload,
 		budget:        NewRemoteHostProtectionBudgetController(initBps, RemoteHostRelayBitrateMinBps, RemoteHostBitrateMaxBps),
@@ -469,11 +478,19 @@ func (s *RemoteHostRTPSender) enableFECFor(d time.Duration) {
 	s.mu.Unlock()
 }
 
-func (s *RemoteHostRTPSender) isRelayActive() bool {
+func (s *RemoteHostRTPSender) pathState() (isRelay bool, rttMs int64) {
 	s.mu.Lock()
-	v := s.isRelay
+	isRelay = s.isRelay
+	rttMs = s.lastPathRTTMs
 	s.mu.Unlock()
-	return v
+	return isRelay, rttMs
+}
+
+func directInitialBitrateForRTT(rttMs int64) int {
+	if rttMs >= 60 {
+		return 8_000_000
+	}
+	return remoteHostBitrateInitialBps
 }
 
 func (s *RemoteHostRTPSender) refreshPathState(now time.Time) {
@@ -504,15 +521,27 @@ func (s *RemoteHostRTPSender) refreshPathState(now time.Time) {
 	s.mu.Lock()
 	prev := s.isRelay
 	s.isRelay = relayNow
+	if piRTT > 0 {
+		s.lastPathRTTMs = piRTT
+	}
 	sent := s.sentInWindow
 	nacks := s.nackInWindow
 	s.sentInWindow = 0
 	s.nackInWindow = 0
 	budget := s.budget
-	if !relayNow && prev && time.Now().After(s.fecActiveUntil) {
+	upgradedToDirect := prev && !relayNow
+	if upgradedToDirect {
+		s.fecActiveUntil = time.Time{}
 		s.fecGroup = s.fecGroup[:0]
 	}
 	s.mu.Unlock()
+	if upgradedToDirect && budget != nil {
+		dec := budget.ResetForPathUpgrade(directInitialBitrateForRTT(piRTT), float64(piRTT), now)
+		if s.onBitrate != nil && dec.VideoBitrateBps > 0 {
+			s.onBitrate(dec.VideoBitrateBps)
+		}
+		return
+	}
 	if budget != nil && sent > 0 {
 		lossRatio := float64(nacks) / float64(sent)
 		totalBps := 0

@@ -67,10 +67,14 @@ func (s *RemoteHostRTPSender) SendFrame(frame kongproto.RemoteHostFrame) error {
 				congState = dec.CongestionState
 			}
 		}
-		relayNow := s.isRelayActive()
+		relayNow, pathRTTMs := s.pathState()
+		wanDirect := !relayNow && pathRTTMs >= 25
+		if wanDirect && batchSize > 5 {
+			batchSize = 5
+		}
 		paceInterval := time.Duration(0)
 		maxPaceWindow := time.Duration(0)
-		shouldPace := frame.Keyframe || relayNow || congState != "normal" || len(payloads) >= 24
+		shouldPace := frame.Keyframe || relayNow || congState != "normal" || len(payloads) >= 24 || (wanDirect && len(payloads) >= 10)
 		if shouldPace && len(payloads) >= batchSize*2 {
 			// Cap to at most 4 sleep batches per frame so macOS/iOS timer
 			// overshoots cannot turn a 4ms window into a 20ms+ stall.

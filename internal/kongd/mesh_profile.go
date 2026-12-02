@@ -228,10 +228,13 @@ func (s *Server) MergeIncomingMeshProfile(incoming kongproto.MeshProfile) (kongp
 	}
 	s.docs.configMu.Unlock()
 
-	s.applyMeshProfileSideEffects(merged)
+	// Broadcast mesh_profile_changed before applying side effects so connected
+	// clients update their in-memory MeshProfile (including IrohRelays) before
+	// receiving node_config_changed / server_settings_changed.
 	s.mu.Lock()
 	s.broadcastAllLocked("mesh_profile_changed", merged)
 	s.mu.Unlock()
+	s.applyMeshProfileSideEffects(merged)
 	return merged, true, nil
 }
 
@@ -312,10 +315,10 @@ func (s *Server) registerConfigMethods() {
 		}
 		s.docs.configMu.Unlock()
 
-		s.applyMeshProfileSideEffects(next)
 		s.mu.Lock()
 		s.broadcastAllLocked("mesh_profile_changed", next)
 		s.mu.Unlock()
+		s.applyMeshProfileSideEffects(next)
 		if s.docs.onMeshProfileUpdated != nil {
 			s.docs.onMeshProfileUpdated(next)
 		}

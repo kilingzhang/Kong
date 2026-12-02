@@ -19,7 +19,7 @@ const (
 	RemoteHostRTPMaxFrameWaitCap = 1500 * time.Millisecond
 	RemoteHostRTPMinBuckets      = 6
 	RemoteHostRTPMaxBucketsCap   = 64
-	remoteHostRTPDefaultMTU      = 1180
+	remoteHostRTPMaxMTU          = 1380
 	RemoteHostRTPMinDatagramMTU  = 512
 	remoteHostFECGroupSize       = 4
 	RemoteHostFECHeaderSize      = 6

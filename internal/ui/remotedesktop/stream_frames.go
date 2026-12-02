@@ -155,7 +155,7 @@ func (r *Controller) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan 
 }
 
 func startRDDecodeWorker(stream *kongrpc.RemoteHostStream, keyframeMisses *atomic.Int32) (chan rdDecodeJob, <-chan struct{}) {
-	decodeQ := make(chan rdDecodeJob, 4)
+	decodeQ := make(chan rdDecodeJob, 8)
 	decodeDone := make(chan struct{})
 	go func() {
 		defer close(decodeDone)

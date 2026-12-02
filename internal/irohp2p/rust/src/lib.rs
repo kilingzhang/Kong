@@ -19,6 +19,7 @@ use iroh::{
 };
 use mygo::*;
 use noq_proto::congestion::Bbr3Config;
+use noq_proto::MtuDiscoveryConfig;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -30,6 +31,16 @@ const MAX_CONCURRENT_HANDSHAKES: usize = 64;
 const ACCEPT_QUEUE_CAPACITY: usize = 32;
 const INCOMING_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const ACCEPT_ENQUEUE_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn build_adaptive_mtu_discovery_config(local_iface_mtu: Option<u16>) -> MtuDiscoveryConfig {
+    let upper = tun_bypass::adaptive_quic_mtu_upper_bound(local_iface_mtu);
+    let mut cfg = MtuDiscoveryConfig::default();
+    cfg.upper_bound(upper)
+        .minimum_change(16)
+        .black_hole_cooldown(Duration::from_secs(20))
+        .interval(Duration::from_secs(300));
+    cfg
+}
 
 static TOKIO_RT: OnceLock<Result<Runtime, String>> = OnceLock::new();
 
@@ -442,14 +453,23 @@ impl Endpoint for NativeEndpoint {
             // Tune QUIC for real-time desktop media + high-BDP mesh transfers + mobile/CN NATs:
             // - BBRv3 prevents single datagram losses on high-RTT links from
             //   collapsing cwnd (unlike default loss-based Cubic).
+            // - Adaptive RFC 8899 DPLPMTUD starts safely at 1200B and binary-searches
+            //   up to the local NIC ceiling (<=1452B) with 16B precision and 20s black-hole
+            //   recovery so LAN 1500B, IPoE 1454B, PPPoE 1492B, and VPN/cellular 1280B
+            //   each converge automatically without hardcoding a single MTU.
             // - 15s keep-alive keeps domestic ISP/corporate NAT UDP mappings alive before
             //   30-60s session table expiry; 45s max idle timeout cleans up truly dead peers.
             // - 4 MiB datagram send/recv buffers prevent 150 KB+ HEVC / 4:4:4 IDR
             //   keyframes from overflowing and dropping packets inside QUIC.
             // - 8 MiB stream_receive_window / 32 MiB send_window sustain full wire
             //   speed even across 300-400ms relays.
+            let local_mtu = tun_bypass::detect_local_ipv4_mtu(active_bypass_plan.as_ref());
+            let mtu_discovery = build_adaptive_mtu_discovery_config(local_mtu);
             let transport_cfg = QuicTransportConfig::builder()
                 .congestion_controller_factory(Arc::new(Bbr3Config::default()))
+                .initial_mtu(tun_bypass::QUIC_MIN_MTU)
+                .min_mtu(tun_bypass::QUIC_MIN_MTU)
+                .mtu_discovery_config(Some(mtu_discovery))
                 .keep_alive_interval(Duration::from_secs(15))
                 .max_idle_timeout(Some(
                     Duration::from_secs(45)

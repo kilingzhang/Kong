@@ -314,15 +314,27 @@ func hostsCheckCommand(target cliTarget, args []string) int {
 			targets = append(targets, kongproto.HostRecord{Label: sel, Endpoints: []string{sel}})
 		}
 	} else if target.serverSelector != "" {
-		endpoint, token, sshAgent, rErr := kongd.ResolveHostSelector(resolvedLocal.StateDir, target.serverSelector)
-		if rErr != nil {
-			fmt.Fprintf(os.Stderr, "%v\n", rErr)
-			return 1
+		sel := strings.TrimSpace(target.serverSelector)
+		matched := false
+		for _, r := range records {
+			if r.ID == sel || strings.EqualFold(r.Label, sel) || slices.Contains(r.Endpoints, sel) ||
+				(strings.TrimSpace(r.HostID) != "" && strings.EqualFold(strings.TrimSpace(r.HostID), sel)) {
+				targets = append(targets, r)
+				matched = true
+				break
+			}
 		}
-		if endpoint == "" {
-			endpoint = target.serverSelector
+		if !matched {
+			endpoint, token, sshAgent, rErr := kongd.ResolveHostSelector(resolvedLocal.StateDir, target.serverSelector)
+			if rErr != nil {
+				fmt.Fprintf(os.Stderr, "%v\n", rErr)
+				return 1
+			}
+			if endpoint == "" {
+				endpoint = target.serverSelector
+			}
+			targets = append(targets, kongproto.HostRecord{Label: target.serverSelector, Endpoints: []string{endpoint}, Token: token, SSHAgent: sshAgent})
 		}
-		targets = append(targets, kongproto.HostRecord{Label: target.serverSelector, Endpoints: []string{endpoint}, Token: token, SSHAgent: sshAgent})
 	} else {
 		targets = records
 	}
@@ -348,15 +360,19 @@ func hostsCheckCommand(target cliTarget, args []string) int {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		c, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-			Config:         daemonctl.Config{StateDir: resolvedLocal.StateDir},
-			Endpoint:       ep,
-			HostLabel:      h.Label,
-			SSHAgent:       h.SSHAgent,
-			AskpassHandler: askpass,
-			ClientLabel:    "kong-hosts-check",
-			ClientKind:     "cli",
-			BearerToken:    h.Token,
-			AutoStart:      false,
+			Config:          daemonctl.Config{StateDir: resolvedLocal.StateDir},
+			Endpoint:        ep,
+			HostLabel:       h.Label,
+			SSHAgent:        h.SSHAgent,
+			AskpassHandler:  askpass,
+			ClientLabel:     "kong-hosts-check",
+			ClientKind:      "cli",
+			BearerToken:     h.Token,
+			RelayURL:        h.RelayURL,
+			TLSFingerprint:  h.TLSFingerprint,
+			IrohRelayURL:    h.IrohRelayURL,
+			IrohDirectAddrs: h.IrohDirectAddrs,
+			AutoStart:       false,
 		})
 		if err != nil {
 			cancel()

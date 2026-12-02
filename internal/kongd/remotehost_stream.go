@@ -726,8 +726,12 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 		if hub := meshconn.IrohDatagramHubFromContext(r.Context()); hub != nil {
 			if maxPayload := hub.MaxPayloadSize(); maxPayload >= remotertp.RemoteHostRTPMinDatagramMTU {
 				isRelay := false
+				initialBitrate := 0
 				if pi, ok := hub.PathInfo(); ok {
-					isRelay = pi.PathKind == "relay" || pi.RTTMs >= 100
+					isRelay = pi.PathKind == "relay"
+					if !isRelay && pi.RTTMs >= 60 {
+						initialBitrate = 8_000_000
+					}
 				}
 				fastMoveCh := make(chan remoteHostFastMove, 1)
 				viewer.fastMove.fastMoveMu.Lock()
@@ -752,13 +756,14 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 					}
 				}()
 				rtpSender, rErr := remotertp.NewRemoteHostRTPSender(remotertp.RemoteHostRTPSenderConfig{
-					SessionID:  sessionID,
-					Codec:      kongproto.RemoteHostCodec(cfg.Codec),
-					Hub:        hub,
-					SessionTag: clientSessionTag,
-					MaxPayload: maxPayload,
-					IsRelay:    isRelay,
-					OnPLI:      viewer.requestKeyframe,
+					SessionID:      sessionID,
+					Codec:          kongproto.RemoteHostCodec(cfg.Codec),
+					Hub:            hub,
+					SessionTag:     clientSessionTag,
+					MaxPayload:     maxPayload,
+					InitialBitrate: initialBitrate,
+					IsRelay:        isRelay,
+					OnPLI:          viewer.requestKeyframe,
 					OnBitrate: func(bps int) {
 						ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 						defer cancel()

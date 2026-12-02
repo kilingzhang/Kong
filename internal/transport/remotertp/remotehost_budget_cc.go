@@ -31,11 +31,13 @@ type budgetSample struct {
 }
 
 const (
-	remoteHostFECSuppressHoldDur = 8 * time.Second
-	remoteHostFECResumeHeadroom  = 4 * time.Second
-	RemoteHostBurstSizeMin       = 2
-	remoteHostBurstSizeDefault   = 8
-	remoteHostBurstSizeMax       = 16
+	remoteHostFECSuppressHoldDur    = 8 * time.Second
+	remoteHostFECResumeHeadroom     = 4 * time.Second
+	remoteHostDirectCleanRecoverDur = 6 * time.Second
+	remoteHostDirectRecoveryCeiling = 12_000_000
+	RemoteHostBurstSizeMin          = 2
+	remoteHostBurstSizeDefault      = 8
+	remoteHostBurstSizeMax          = 16
 )
 
 // remoteHostProtectionBudgetController pairs a sliding-window Pearson pressure
@@ -43,18 +45,20 @@ const (
 // video/FEC budget allocator, sustained-overuse FEC suppression, and AIMD
 // adaptive burst sizing.
 type remoteHostProtectionBudgetController struct {
-	mu             sync.Mutex
-	samples        []budgetSample
-	maxSamples     int
-	minRTTMs       float64
-	totalBps       int
-	minVideoBps    int
-	maxVideoBps    int
-	congestedSince time.Time
-	healthySince   time.Time
-	fecSuppressed  bool
-	burstSize      int
-	last           StreamProtectionDecision
+	mu               sync.Mutex
+	samples          []budgetSample
+	maxSamples       int
+	minRTTMs         float64
+	totalBps         int
+	minVideoBps      int
+	maxVideoBps      int
+	congestedSince   time.Time
+	healthySince     time.Time
+	directCleanSince time.Time
+	directBoostBps   int
+	fecSuppressed    bool
+	burstSize        int
+	last             StreamProtectionDecision
 }
 
 func NewRemoteHostProtectionBudgetController(initialBps, minBps, maxBps int) *remoteHostProtectionBudgetController {
@@ -239,6 +243,7 @@ func (c *remoteHostProtectionBudgetController) Observe(
 	if effectiveTotal > c.maxVideoBps {
 		effectiveTotal = c.maxVideoBps
 	}
+	effectiveTotal = c.applyDirectHeadroomLocked(state, isRelay, lossRatio, rttInflation, effectiveTotal, now)
 
 	fecBps := int(float64(effectiveTotal) * fecShare)
 	videoBps := effectiveTotal - fecBps
@@ -261,6 +266,92 @@ func (c *remoteHostProtectionBudgetController) Observe(
 	}
 	c.last = dec
 	return dec
+}
+
+// ResetForPathUpgrade clears relay-era congestion memory and seeds fresh direct
+// bitrate headroom when Iroh upgrades an active session from relay to direct P2P.
+func (c *remoteHostProtectionBudgetController) ResetForPathUpgrade(
+	newInitialBps int,
+	rttMs float64,
+	now time.Time,
+) StreamProtectionDecision {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	target := newInitialBps
+	if target < c.minVideoBps {
+		target = c.minVideoBps
+	}
+	if target > c.maxVideoBps {
+		target = c.maxVideoBps
+	}
+	c.samples = c.samples[:0]
+	c.minRTTMs = rttMs
+	c.totalBps = target
+	c.congestedSince = time.Time{}
+	c.healthySince = time.Time{}
+	c.directCleanSince = now
+	c.directBoostBps = target
+	c.fecSuppressed = false
+	c.burstSize = remoteHostBurstSizeDefault
+
+	scale, maxFPS := remoteHostAdaptiveLadder(target)
+	dec := StreamProtectionDecision{
+		VideoBitrateBps: target,
+		FECBitrateBps:   0,
+		FECParityRows:   0,
+		FECSuppressed:   false,
+		BurstSize:       c.burstSize,
+		PacingWindowMs:  4,
+		CongestionState: "normal",
+		TargetScale:     scale,
+		TargetMaxFPS:    maxFPS,
+	}
+	c.last = dec
+	return dec
+}
+
+// applyDirectHeadroomLocked prevents a healthy direct P2P desktop stream from
+// remaining pinned at a low Pion GCC estimate after a relay->direct upgrade or
+// a calm static screen (where GCC's 1.5*receivedRate cap traps bitrate near the
+// floor). Any real loss or congestion clears the boost immediately.
+func (c *remoteHostProtectionBudgetController) applyDirectHeadroomLocked(
+	state string,
+	isRelay bool,
+	lossRatio float64,
+	rttInflation float64,
+	effectiveTotal int,
+	now time.Time,
+) int {
+	if isRelay || state != "normal" || lossRatio >= 0.015 {
+		c.directBoostBps = 0
+		c.directCleanSince = time.Time{}
+		return effectiveTotal
+	}
+	if c.directBoostBps > 0 && effectiveTotal >= c.directBoostBps {
+		c.directBoostBps = 0
+	}
+	base := effectiveTotal
+	if c.directBoostBps > base {
+		base = min(c.maxVideoBps, c.directBoostBps)
+	}
+	ceiling := min(c.maxVideoBps, remoteHostDirectRecoveryCeiling)
+	if lossRatio == 0 && rttInflation < 8.0 && base < ceiling {
+		if c.directCleanSince.IsZero() {
+			c.directCleanSince = now
+		} else if now.Sub(c.directCleanSince) >= remoteHostDirectCleanRecoverDur {
+			next := min(ceiling, max((base*3)/2, base+1_500_000))
+			c.directBoostBps = next
+			c.directCleanSince = now
+			return next
+		}
+	} else {
+		c.directCleanSince = time.Time{}
+	}
+	return base
 }
 
 func (c *remoteHostProtectionBudgetController) Last() StreamProtectionDecision {

@@ -33,6 +33,27 @@ pub(crate) struct PhysicalBypassPlan {
     pub secondary: Vec<PhysicalIface>,
 }
 
+pub(crate) const QUIC_MIN_MTU: u16 = 1200;
+pub(crate) const QUIC_DEFAULT_UPPER_BOUND: u16 = 1452;
+const IPV4_UDP_HEADER_BYTES: u16 = 28;
+
+/// Computes an adaptive QUIC DPLPMTUD upper bound (UDP payload size) from the
+/// active local interface MTU when known:
+/// - Standard 1500B Ethernet/Wi-Fi or unknown -> 1452B (fits IPv4 & IPv6 1500B)
+/// - Tunnel/VPN/cellular interfaces (e.g. 1420B LTE, 1280B WireGuard) ->
+///   clamped to `iface_mtu - 28` so probes never exceed the local link ceiling,
+///   while RFC 8899 DPLPMTUD still discovers downstream ISP bottlenecks (such as
+///   1454B IPv4-over-IPv6 / IPoE or 1492B PPPoE) per-path automatically.
+pub(crate) fn adaptive_quic_mtu_upper_bound(local_iface_mtu: Option<u16>) -> u16 {
+    let Some(mtu) = local_iface_mtu else {
+        return QUIC_DEFAULT_UPPER_BOUND;
+    };
+    if mtu <= QUIC_MIN_MTU + IPV4_UDP_HEADER_BYTES {
+        return QUIC_MIN_MTU;
+    }
+    (mtu - IPV4_UDP_HEADER_BYTES).clamp(QUIC_MIN_MTU, QUIC_DEFAULT_UPPER_BOUND)
+}
+
 pub(crate) fn is_fake_ip_v4(ip: Ipv4Addr) -> bool {
     let octets = ip.octets();
     octets[0] == 198 && (octets[1] == 18 || octets[1] == 19)
@@ -394,6 +415,71 @@ mod macos {
         pinned
     }
 
+    pub(crate) fn detect_local_ipv4_mtu(plan: Option<&PhysicalBypassPlan>) -> Option<u16> {
+        let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
+        if unsafe { libc::getifaddrs(&mut ifap) } != 0 || ifap.is_null() {
+            return None;
+        }
+        let mut link_mtus: HashMap<String, u16> = HashMap::new();
+        let mut active_v4_ifaces: Vec<String> = Vec::new();
+        unsafe {
+            let mut cur = ifap;
+            while !cur.is_null() {
+                let ifa = &*cur;
+                cur = ifa.ifa_next;
+                let flags = ifa.ifa_flags as i32;
+                if (flags & libc::IFF_UP) == 0
+                    || (flags & libc::IFF_RUNNING) == 0
+                    || (flags & libc::IFF_LOOPBACK) != 0
+                {
+                    continue;
+                }
+                if ifa.ifa_addr.is_null() || ifa.ifa_name.is_null() {
+                    continue;
+                }
+                let Ok(name) = CStr::from_ptr(ifa.ifa_name).to_str() else {
+                    continue;
+                };
+                if is_virtual_iface_name(name) {
+                    continue;
+                }
+                let family = i32::from((*ifa.ifa_addr).sa_family);
+                if family == libc::AF_LINK && !ifa.ifa_data.is_null() {
+                    let data = &*(ifa.ifa_data.cast::<libc::if_data>());
+                    let mtu = data.ifi_mtu;
+                    if (576..=65535).contains(&mtu) {
+                        link_mtus.insert(name.to_string(), mtu as u16);
+                    }
+                } else if family == libc::AF_INET {
+                    let sin = &*(ifa.ifa_addr.cast::<libc::sockaddr_in>());
+                    let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
+                    if !is_fake_ip_v4(ip)
+                        && !ip.is_loopback()
+                        && !ip.is_link_local()
+                        && !ip.is_unspecified()
+                        && !is_cgnat_v4(ip)
+                        && !active_v4_ifaces.iter().any(|n| n == name)
+                    {
+                        active_v4_ifaces.push(name.to_string());
+                    }
+                }
+            }
+            libc::freeifaddrs(ifap);
+        }
+        if let Some(p) = plan {
+            if let Some(&mtu) = link_mtus.get(&p.primary.name) {
+                return Some(mtu);
+            }
+        }
+        active_v4_ifaces.sort_by(|a, b| iface_sort_key(a).cmp(&iface_sort_key(b)));
+        for name in active_v4_ifaces {
+            if let Some(&mtu) = link_mtus.get(&name) {
+                return Some(mtu);
+            }
+        }
+        None
+    }
+
     #[cfg(test)]
     pub(super) fn get_bound_if_for_socket(sock: &std::net::UdpSocket) -> u32 {
         let mut idx: u32 = 0;
@@ -416,7 +502,48 @@ mod macos {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{detect_fake_ip_tun_plan, pin_bound_udp_sockets};
+pub(crate) use macos::{detect_fake_ip_tun_plan, detect_local_ipv4_mtu, pin_bound_udp_sockets};
+
+#[cfg(target_os = "linux")]
+pub(crate) fn detect_local_ipv4_mtu(_plan: Option<&PhysicalBypassPlan>) -> Option<u16> {
+    let Ok(entries) = std::fs::read_dir("/sys/class/net") else {
+        return None;
+    };
+    let mut best: Option<u16> = None;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let lower = name.to_ascii_lowercase();
+        if ["lo", "docker", "br-", "veth", "virbr", "tailscale", "wg", "tun", "tap", "utun"]
+            .iter()
+            .any(|p| lower.starts_with(p))
+        {
+            continue;
+        }
+        let Ok(state) = std::fs::read_to_string(format!("/sys/class/net/{name}/operstate")) else {
+            continue;
+        };
+        if state.trim() != "up" {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(format!("/sys/class/net/{name}/mtu")) else {
+            continue;
+        };
+        if let Ok(mtu) = raw.trim().parse::<u16>() {
+            if mtu >= 576 {
+                best = Some(match best {
+                    Some(prev) => prev.min(mtu),
+                    None => mtu,
+                });
+            }
+        }
+    }
+    best
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn detect_local_ipv4_mtu(_plan: Option<&PhysicalBypassPlan>) -> Option<u16> {
+    None
+}
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn detect_fake_ip_tun_plan() -> Option<PhysicalBypassPlan> {
@@ -434,6 +561,19 @@ pub(crate) fn pin_bound_udp_sockets(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_adaptive_quic_mtu_upper_bound() {
+        assert_eq!(adaptive_quic_mtu_upper_bound(None), 1452);
+        assert_eq!(adaptive_quic_mtu_upper_bound(Some(1500)), 1452);
+        assert_eq!(adaptive_quic_mtu_upper_bound(Some(9000)), 1452);
+        assert_eq!(adaptive_quic_mtu_upper_bound(Some(1492)), 1452);
+        assert_eq!(adaptive_quic_mtu_upper_bound(Some(1454)), 1426);
+        assert_eq!(adaptive_quic_mtu_upper_bound(Some(1420)), 1392);
+        assert_eq!(adaptive_quic_mtu_upper_bound(Some(1280)), 1252);
+        assert_eq!(adaptive_quic_mtu_upper_bound(Some(1220)), 1200);
+        assert_eq!(adaptive_quic_mtu_upper_bound(Some(576)), 1200);
+    }
 
     #[test]
     fn test_is_fake_ip_v4() {
