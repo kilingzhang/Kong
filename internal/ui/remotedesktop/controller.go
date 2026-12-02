@@ -655,7 +655,11 @@ func (r *Controller) RenderGlobalOverlays(c *ui.Context, p kit.Palette, bothOpen
 	if renderDesktopHere {
 		r.remoteDesktopHostPickerDialog(c, p)
 		if !hasDedicatedWin && !isEmbedded && !st.residency.parkedInBackground {
-			r.remoteDesktopDialog(c, p)
+			if st.open && st.appLib.miniMonitor.active && (!r.host.IsDesktopPlatform() || r.host.PhoneWorkspace()) {
+				r.RenderMobileInThreadPiPOverlay(c, p)
+			} else {
+				r.remoteDesktopDialog(c, p)
+			}
 		}
 	}
 }
@@ -717,7 +721,7 @@ func (r *Controller) IsCoveringMainWindow() bool {
 		return false
 	}
 	st := r.remoteDesktopState()
-	if st.residency.parkedInBackground {
+	if st.residency.parkedInBackground || st.appLib.miniMonitor.active {
 		return false
 	}
 	dw := r.host.DedicatedWindow()

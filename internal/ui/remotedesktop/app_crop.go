@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"image"
+	"image/color"
 	"image/draw"
 	"image/png"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -430,6 +432,96 @@ func (r *Controller) remoteDesktopFinishAppCrop() {
 	r.host.InvalidateAllWindows()
 }
 
+func encodeImageToPNGBytes(img image.Image) []byte {
+	if img == nil {
+		return nil
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil
+	}
+	return buf.Bytes()
+}
+
+func rdSyntheticFramePNG(w, h int) []byte {
+	if w <= 0 || h <= 0 {
+		w, h = 160, 100
+	}
+	if w > 320 {
+		h = max(20, h*320/w)
+		w = 320
+	}
+	if h > 320 {
+		w = max(32, w*320/h)
+		h = 320
+	}
+	w = max(32, w)
+	h = max(20, h)
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	bg := color.RGBA{R: 20, G: 26, B: 38, A: 255}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, bg)
+		}
+	}
+	return encodeImageToPNGBytes(img)
+}
+
+func rdEncodeCurrentFramePNG(st *remoteDesktopState) []byte {
+	if st == nil {
+		return nil
+	}
+	if len(st.appShot.appShotPNG) > 0 {
+		return append([]byte(nil), st.appShot.appShotPNG...)
+	}
+	if pngBytes := encodeImageToPNGBytes(st.appShot.appShotImg); len(pngBytes) > 0 {
+		return pngBytes
+	}
+	var w, h int
+	switch {
+	case st.decoder.videoBitmap != nil:
+		w, h = st.decoder.videoBitmap.Size()
+	case st.decoder.jpeg != nil:
+		w, h = st.decoder.jpeg.Size()
+	case st.appShot.appShotBmp != nil:
+		w, h = st.appShot.appShotBmp.Size()
+	default:
+		w, h = st.decoder.frameW, st.decoder.frameH
+	}
+	return rdSyntheticFramePNG(w, h)
+}
+
+func rdActiveSnapshotTitle(st *remoteDesktopState, tx locales.Messages) string {
+	if st != nil && st.appLib.activeAppWindow != nil {
+		if lbl := remoteDesktopWindowLabel(*st.appLib.activeAppWindow, ""); lbl != "" {
+			return lbl
+		}
+	}
+	if st != nil && strings.TrimSpace(st.label) != "" {
+		return strings.TrimSpace(st.label)
+	}
+	return tx.RemoteDesktopTitle()
+}
+
+func (r *Controller) dispatchAppSnapshotToAgent(st *remoteDesktopState, tx locales.Messages, fromCrop bool) {
+	if r == nil || st == nil {
+		return
+	}
+	var pngBytes []byte
+	if fromCrop && st.appShot.appShotImg != nil {
+		if cropped, err := rdCropPNG(st.appShot.appShotImg, st.appShot.appShotCropRect); err == nil && len(cropped) > 0 {
+			pngBytes = cropped
+		}
+	}
+	if len(pngBytes) == 0 {
+		pngBytes = rdEncodeCurrentFramePNG(st)
+	}
+	winTitle := rdActiveSnapshotTitle(st, tx)
+	remoteDesktopDismissAppScreenshot(st)
+	r.host.SendSnapshotToActiveSession(pngBytes, winTitle)
+	r.enterRDFloatingPiP(st)
+}
+
 type rdSnugOverlayArgs struct {
 	p          kit.Palette
 	ch         rdChromePalette
@@ -444,8 +536,8 @@ type rdSnugOverlayArgs struct {
 // renderRDSnugScreenshotOverlays renders Snug's floating screenshot thumbnail
 // (above left of Home Bar), 3s result pill, or full-screen 8-handle CropView.
 func (r *Controller) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOverlayArgs) {
-	p, tx, safeBottom, safeLeft :=
-		args.p, args.tx, args.safeBottom, args.safeLeft
+	p, tx, safeRight, safeBottom, safeLeft :=
+		args.p, args.tx, args.safeRight, args.safeBottom, args.safeLeft
 	st := r.remoteDesktopState()
 	if st.appShot.appShotCropping && st.appShot.appShotBmp != nil {
 		args.st = st
@@ -454,31 +546,51 @@ func (r *Controller) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOv
 	}
 	botOffset := max(float32(52), safeBottom+48)
 	if st.appShot.appShotBmp != nil {
-		// Snug ScreenshotThumbnail: floating dark rounded card above left of Home Bar (5s).
-		thumbBtn := ui.ButtonBase(c.Key("rd-snug-shot-thumb")).Absolute().
-			Left(max(12, safeLeft+12)).Bottom(botOffset).
-			Padding(8, 12, 8, 8).Radius(14).
+		leftInset := max(float32(12), safeLeft+12)
+		rightInset := max(float32(12), safeRight+12)
+		viewW, _ := c.Size()
+		// Snug ScreenshotThumbnail: floating dark rounded card above left of Home Bar (5s)
+		// paired with a 1-tap Send to Agent action that dispatches the PNG and enters PiP.
+		card := ui.Row(c.Key("rd-snug-shot-card")).Absolute().
+			Left(leftInset).Bottom(botOffset).
+			Padding(6, 8, 6, 6).Gap(8).Radius(14).AlignItems(ui.Center).
 			Background(ui.RGBA(18, 20, 26, 0.88)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
-			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.5)).
-			Label(tx.RemoteDesktopAppSnapshotTapToCrop())
-		thumbBtn.Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(44, 44).Radius(8).Clip().Background(ui.Hex("#000000")).Shrink(0).Children(func() {
-					ui.Image(c, st.appShot.appShotBmp).Fill().Fit(ui.Cover)
-				})
-				ui.Column(c).Gap(2).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, tx.RemoteDesktopAppSnapshotCopied()).FontSize(13).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
-					ui.Text(c, tx.RemoteDesktopAppSnapshotTapToCrop()).FontSize(11.5).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.5))
+		if viewW > 0 {
+			card.MaxWidth(max(float32(220), viewW-leftInset-rightInset))
+		}
+		card.Children(func() {
+			thumbBtn := ui.ButtonBase(c.Key("rd-snug-shot-thumb")).Shrink(1).MinWidth(0).Padding(2, 4).Radius(10).
+				Label(tx.RemoteDesktopAppSnapshotTapToCrop())
+			thumbBtn.Children(func() {
+				ui.Row(c).Shrink(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(44, 44).Radius(8).Clip().Background(ui.Hex("#000000")).Shrink(0).Children(func() {
+						ui.Image(c, st.appShot.appShotBmp).Fill().Fit(ui.Cover)
+					})
+					ui.Column(c).Shrink(1).MinWidth(0).Gap(2).AlignItems(ui.Start).Children(func() {
+						ui.Text(c, tx.RemoteDesktopAppSnapshotCopied()).FontSize(13).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine().Ellipsis("…")
+						ui.Text(c, tx.RemoteDesktopAppSnapshotTapToCrop()).FontSize(11.5).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine().Ellipsis("…")
+					})
 				})
 			})
-		})
-		thumbBtn.OnClick(func() {
-			kit.PlayTouchHapticSelection(c)
-			st.appShot.appShotGen++ // stop 5s auto-expire while cropping
-			st.appShot.appShotCropping = true
-			st.appShot.appShotCropRect = rdCropRect{X: 0, Y: 0, W: 1, H: 1}
-			st.appShot.appShotDragHandle = rdCropHandleNone
-			r.host.InvalidateAllWindows()
+			thumbBtn.OnClick(func() {
+				kit.PlayTouchHapticSelection(c)
+				st.appShot.appShotGen++ // stop 5s auto-expire while cropping
+				st.appShot.appShotCropping = true
+				st.appShot.appShotCropRect = rdCropRect{X: 0, Y: 0, W: 1, H: 1}
+				st.appShot.appShotDragHandle = rdCropHandleNone
+				r.host.InvalidateAllWindows()
+			})
+
+			sendBtn := ui.ButtonBase(c.Key("rd-snug-shot-send-agent")).Height(34).Padding(0, 12).Radius(10).
+				Center().Shrink(0).Background(p.Accent).Label(tx.MobileRDSnapshotSendToAgent())
+			sendBtn.Children(func() {
+				ui.Text(c, tx.MobileRDSnapshotSendToAgent()).FontSize(12.5).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+			})
+			sendBtn.OnClick(func() {
+				kit.PlayTouchHapticSelection(c)
+				r.dispatchAppSnapshotToAgent(st, tx, false)
+			})
 		})
 		return
 	}
@@ -596,10 +708,10 @@ func (r *Controller) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs)
 		ui.Box(c).Absolute().Left(sx-1).Top(sy+(sh-tickV)/2).Size(thick, tickV).Radius(1.5).Background(white)
 		ui.Box(c).Absolute().Left(sx+sw-thick+1).Top(sy+(sh-tickV)/2).Size(thick, tickV).Radius(1.5).Background(white)
 
-		// Top bar: Cancel (left) and Done (right).
+		// Top bar: Cancel (left), Done & Send to Agent (right).
 		ui.Row(c.Key("rd-crop-topbar")).Absolute().Left(0).Right(0).Top(0).Height(topBarH).
 			Padding(max(8, safeTop+4), max(16, safeRight+16), 4, max(16, safeLeft+16)).
-			AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
+			Gap(8).AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
 			cancelBtn := ui.ButtonBase(c.Key("rd-crop-cancel")).Height(36).Padding(0, 12).Radius(10).Center().
 				Label(tx.RemoteDesktopAppConfirmCancel())
 			cancelBtn.Children(func() {
@@ -615,14 +727,25 @@ func (r *Controller) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs)
 
 			ui.Box(c).Grow(1)
 
-			doneBtn := ui.ButtonBase(c.Key("rd-crop-done")).Height(36).Padding(0, 14).Radius(10).Center().
-				Background(p.Accent).Label(tx.RemoteDesktopAppSnapshotCropDone())
+			doneBtn := ui.ButtonBase(c.Key("rd-crop-done")).Height(36).Padding(0, 12).Radius(10).Center().
+				Background(ui.RGBA(255, 255, 255, 0.18)).Border(0.5, ui.RGBA(255, 255, 255, 0.24)).
+				Label(tx.RemoteDesktopAppSnapshotCropDone())
 			doneBtn.Children(func() {
-				ui.Text(c, tx.RemoteDesktopAppSnapshotCropDone()).FontSize(15).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+				ui.Text(c, tx.RemoteDesktopAppSnapshotCropDone()).FontSize(14).FontWeight(600).TextColor(white).SingleLine()
 			})
 			doneBtn.OnClick(func() {
 				kit.PlayTouchHapticSelection(c)
 				r.remoteDesktopFinishAppCrop()
+			})
+
+			sendBtn := ui.ButtonBase(c.Key("rd-crop-send-agent")).Height(36).Padding(0, 14).Radius(10).Center().
+				Background(p.Accent).Label(tx.MobileRDSnapshotSendToAgent())
+			sendBtn.Children(func() {
+				ui.Text(c, tx.MobileRDSnapshotSendToAgent()).FontSize(14).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+			})
+			sendBtn.OnClick(func() {
+				kit.PlayTouchHapticSelection(c)
+				r.dispatchAppSnapshotToAgent(st, tx, true)
 			})
 		})
 	})

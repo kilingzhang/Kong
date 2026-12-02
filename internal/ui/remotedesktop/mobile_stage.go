@@ -312,21 +312,28 @@ func (r *Controller) remoteDesktopMobileStage(c *ui.Context, p kit.Palette, tx l
 					r.renderRDLockScreenBanner(c, ch, tx, max(float32(58), top+52))
 				}
 
+				// 2a-bis. Floating Return-to-Chat / Agent-Replied capsule for instant PiP shrink.
+				r.renderMobileReturnToChatPill(c, rdMobileReturnPillArgs{
+					p: p, ch: ch, tx: tx,
+					dockMode: dockMode, isAppMode: isAppMode,
+					safeTop: top, safeRight: right, safeLeft: left, letterY: letterY,
+				})
+
 				// 2b. Snug App Library full-screen home overlay (covers the mobile stage cleanly
 				// when in App Mode Home or while BusyView is placing/adjusting a window).
 				if isAppMode && st.appLib.appModeHome && (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) {
 					r.renderRDAppLibrary(c, p, ch, tx, true)
 				}
 
-				// 2c. Snug Lossless Screenshot floating thumbnail / notice above Home Bar &
-				// full-screen interactive 8-handle CropView overlay.
-				if isAppMode && !st.appLib.appModeHome && !st.menusA.mobileSheetOpen && (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) {
-					r.renderRDSnugScreenshotOverlays(c, rdSnugOverlayArgs{p: p, ch: ch, tx: tx, safeTop: top, safeRight: right, safeBottom: bottom, safeLeft: left})
+				// 3. Floating Ergonomic Thumb Controls (hidden while keyboard, sheet, screenshot, or App Library home is up).
+				if st.phase == remoteDesktopStreaming && !st.softKB.keyboardOpen && !st.menusA.mobileSheetOpen && !(isAppMode && st.appLib.appModeHome) && !st.appShot.appShotCropping && st.appShot.appShotBmp == nil {
+					r.renderRDMobileFloatingThumbControls(c, st, bodyOpts)
 				}
 
-				// 3. Floating Ergonomic Thumb Controls (hidden while keyboard, sheet, or App Library home is up).
-				if st.phase == remoteDesktopStreaming && !st.softKB.keyboardOpen && !st.menusA.mobileSheetOpen && !(isAppMode && st.appLib.appModeHome) {
-					r.renderRDMobileFloatingThumbControls(c, st, bodyOpts)
+				// 4. Snug Lossless Screenshot floating thumbnail / notice above Home Bar &
+				// full-screen interactive 8-handle CropView overlay (above thumb controls).
+				if isAppMode && !st.appLib.appModeHome && !st.menusA.mobileSheetOpen && (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) {
+					r.renderRDSnugScreenshotOverlays(c, rdSnugOverlayArgs{p: p, ch: ch, tx: tx, safeTop: top, safeRight: right, safeBottom: bottom, safeLeft: left})
 				}
 			})
 
