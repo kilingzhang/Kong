@@ -7573,5 +7573,74 @@
   "remoteDesktopStatusPiP": "PiP",
   "remoteDesktopStatusLive": "Live",
   "remoteDesktopStatusReconnecting": "Reconnecting",
-  "remoteDesktopResidentSection": "Remote Desktop"
+  "remoteDesktopResidentSection": "Remote Desktop",
+  "mobileTabPulse": "Pulse",
+  "mobileTabSessions": "Sessions",
+  "mobileTabNodes": "Nodes",
+  "mobileNewTaskOrb": "New Task",
+  "mobilePulseHeading": "Needs Confirmation",
+  "mobilePulseRunningHeading": "Running Live",
+  "mobilePulseEmptyTitle": "All Clear",
+  "mobilePulseEmptyDesc": "Running tasks and command confirmations across your devices appear here.",
+  "mobilePulseApprove": "Approve",
+  "mobilePulseReject": "Reject",
+  "mobilePulseOpenThread": "Open Thread",
+  "mobileFilterAll": "All",
+  "mobileFilterRunning": "Running",
+  "mobileFilterApproval": "Confirm",
+  "mobileFilterSettled": "Settled",
+  "mobileNodesTitle": "Devices & Nodes",
+  "mobileNodesPairScan": "Pair Host",
+  "mobileNodesSnugControl": "App Mode",
+  "mobileNodesDesktopControl": "Desktop",
+  "mobileNodesInPiP": "In PiP",
+  "mobileNodesEmptyHint": "Pair a Mac or Linux host to run tasks and control apps remotely.",
+  "mobileNodesRunningCountFmt": "{count} running",
+  "@mobileNodesRunningCountFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mobileNewTaskTitle": "New Task",
+  "mobileNewTaskProject": "Project & Host",
+  "mobileNewTaskWorktree": "Isolated Git Worktree",
+  "mobileNewTaskWorktreeDesc": "Run on a clean branch without touching local working files",
+  "mobileNewTaskEngine": "Engine",
+  "mobileNewTaskPromptPlaceholder": "Describe the task to start immediately…",
+  "mobileNewTaskStart": "Start Task",
+  "mobileWorkspacePill": "Workspace",
+  "mobileWorkspacePillCount": "Workspace · {count}",
+  "@mobileWorkspacePillCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mobileWSTabDiff": "Diff",
+  "mobileWSTabTerminal": "Terminal",
+  "mobileWSTabFiles": "Files",
+  "mobileWSTabSideChat": "Sidechat",
+  "mobileSideChatEmpty": "Ask a quick side question without interrupting the main turn.",
+  "mobileSideChatInputPlaceholder": "Ask in sidechat…",
+  "mobileSideChatPromote": "Promote to Session",
+  "mobileSideChatSend": "Send",
+  "mobileSplitOverviewTitle": "Synced Desktop Split",
+  "mobileSplitOverviewDesc": "Tap any pane to focus, or pin Terminal, Diff, or Desktop above the chat.",
+  "mobileVSplitPinTop": "Pin Top Split",
+  "mobileVSplitCloseTop": "Close Top Split",
+  "mobileVSplitTerminal": "Top Terminal",
+  "mobileVSplitDiff": "Top Diff",
+  "mobileVSplitRemote": "Top Desktop",
+  "mobileRDPiPSendSnap": "Snap to Chat",
+  "mobileRDPiPExpand": "Full Screen",
+  "mobileRDPiPClose": "Minimize",
+  "mobileRDReturnAgentReplied": "Agent replied · Shrink to PiP",
+  "mobileRDReturnBackToPiP": "Shrink to PiP & return to chat",
+  "mobileRDSnapshotSendToAgent": "Send to Agent",
+  "mobileRDSnapshotSentToast": "Snapshot attached to active chat",
+  "mobileAppearancePresetGridHeading": "Signature Themes",
+  "mobileAppearanceMoreThemes": "All Themes"
 }

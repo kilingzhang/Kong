@@ -3,6 +3,7 @@ package workspace
 import (
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -79,6 +80,39 @@ func (h *fakeWorkspaceHost) TerminalMarkPendingFocus(blockID string, userInitiat
 	h.terminalFocused = append(h.terminalFocused, blockID)
 }
 func (h *fakeWorkspaceHost) RootCompanionParentID(sessionID string) string { return "" }
+func (h *fakeWorkspaceHost) MobilePendingApprovalItems(locales.Messages) []kit.MobileApprovalCardItem {
+	return nil
+}
+func (h *fakeWorkspaceHost) MobileTotalPendingCount() int { return 0 }
+func (h *fakeWorkspaceHost) MobileRespondApproval(string, string, agentproto.RequestDecision) {}
+func (h *fakeWorkspaceHost) MobileHostCards(locales.Messages) []kit.MobileHostCardItem {
+	return nil
+}
+func (h *fakeWorkspaceHost) MobileResidentRemoteDesktops() []kit.MobileResidentRDInfo { return nil }
+func (h *fakeWorkspaceHost) MobileOpenRemoteDesktopHost(string, string)               {}
+func (h *fakeWorkspaceHost) MobileToggleRemoteDesktopPiP(string)                      {}
+func (h *fakeWorkspaceHost) MobileDisconnectRemoteDesktop(string)                     {}
+func (h *fakeWorkspaceHost) MobileOpenPairHostEntry()                                 {}
+func (h *fakeWorkspaceHost) MobileUserProjects() []agentproto.Project                 { return nil }
+func (h *fakeWorkspaceHost) MobileVisibleSessions() []agentproto.Session              { return nil }
+func (h *fakeWorkspaceHost) MobileServerLabel(serverID string) string                 { return serverID }
+func (h *fakeWorkspaceHost) MobileEngineDisplayLabel(_ locales.Messages, engine string) string {
+	return engine
+}
+func (h *fakeWorkspaceHost) MobileAvailableEngines(locales.Messages, string) []kit.MobileEngineOption {
+	return nil
+}
+func (h *fakeWorkspaceHost) MobileOpenSessionInThread(string) {}
+func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, string, string, bool) string {
+	return ""
+}
+func (h *fakeWorkspaceHost) MobileSideChatsFor(string) []agentproto.Session { return nil }
+func (h *fakeWorkspaceHost) MobileStartSideChatWithPrompt(string, string)    {}
+func (h *fakeWorkspaceHost) MobilePromoteSideChat(string)                    {}
+func (h *fakeWorkspaceHost) MobileToggleAppearance(*ui.Context)              {}
+func (h *fakeWorkspaceHost) RDRenderCompactStage(*ui.Context, kit.Palette, float32, float32) bool {
+	return false
+}
 
 func TestToggleWorkspaceTerminalSplitOpensAndClosesOwnedTerminal(t *testing.T) {
 	host := newFakeWorkspaceHost()

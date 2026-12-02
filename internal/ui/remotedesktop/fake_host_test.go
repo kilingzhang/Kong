@@ -56,6 +56,10 @@ type fakeHost struct {
 	keepBackgroundFullFPS bool
 	autoPiPOnMinimize     bool
 	toasts                []string
+	replyNoticeLabel      string
+	replyNoticeSessionID  string
+	sentSnapshots         [][]byte
+	sentSnapshotTitles    []string
 }
 
 func newTestController(t *testing.T) (*Controller, *fakeHost) {
@@ -216,6 +220,17 @@ func (h *fakeHost) CloseWindowAction() string          { return h.closeWindowAct
 func (h *fakeHost) KeepBackgroundFullFPS() bool        { return h.keepBackgroundFullFPS }
 func (h *fakeHost) SetKeepBackgroundFullFPS(v bool)    { h.keepBackgroundFullFPS = v }
 func (h *fakeHost) AutoPiPOnMinimize() bool            { return h.autoPiPOnMinimize }
+func (h *fakeHost) ActiveSessionReplyNotice(locales.Messages) (string, string, bool) {
+	return h.replyNoticeLabel, h.replyNoticeSessionID, h.replyNoticeLabel != ""
+}
+func (h *fakeHost) SendSnapshotToActiveSession(pngBytes []byte, windowTitle string) bool {
+	if len(pngBytes) == 0 {
+		return false
+	}
+	h.sentSnapshots = append(h.sentSnapshots, append([]byte(nil), pngBytes...))
+	h.sentSnapshotTitles = append(h.sentSnapshotTitles, windowTitle)
+	return true
+}
 
 type fakeRemoteSurface struct{ h uintptr }
 

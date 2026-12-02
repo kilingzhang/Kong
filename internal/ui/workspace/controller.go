@@ -57,6 +57,34 @@ type CompactPhoneState struct {
 	CompactTouchStartAt       time.Time
 }
 
+// NewMobileTaskDraft holds transient form inputs for the phone New Cross-Device Task sheet.
+type NewMobileTaskDraft struct {
+	ProjectID   string
+	Branch      string
+	Engine      string
+	Prompt      string
+	UseWorktree bool
+}
+
+// PhoneShellState holds the phone root tab, modal sheet, vertical split, and scroll states.
+type PhoneShellState struct {
+	Tab               kit.PhoneRootTab
+	ActiveModal       kit.PhoneModalKind
+	WorkspaceSheetTab kit.PhoneWorkspaceSheetTab
+	SplitTopKind      kit.MobileVerticalSplitKind
+	SplitTopPct       float32
+	SplitDividerDrag  ui.Point
+	PulseScroll       ui.ScrollState
+	NodesScroll       ui.ScrollState
+	SplitRailScroll   ui.ScrollState
+	NewTask           NewMobileTaskDraft
+	AuxDiffBlockID    string
+	AuxFilesBlockID   string
+	SideChatDraft     string
+	TabAutoSeeded     bool
+	EnteredFromPulse  bool
+}
+
 // CompactOffsetsState holds active gesture drag offsets and slide-over inspector tracking state.
 type CompactOffsetsState struct {
 	CompactSwipePopping       bool
@@ -452,6 +480,28 @@ type Host interface {
 	RDEmbeddedHostArg(rpID, surfID string) string
 	RDPauseIfEmbedded(rpID, surfID string)
 	RDCloseIfEmbedded(rpID, surfID string, release bool)
+
+	MobilePendingApprovalItems(tx locales.Messages) []kit.MobileApprovalCardItem
+	MobileTotalPendingCount() int
+	MobileRespondApproval(sessionID, requestID string, decision agentproto.RequestDecision)
+	MobileHostCards(tx locales.Messages) []kit.MobileHostCardItem
+	MobileResidentRemoteDesktops() []kit.MobileResidentRDInfo
+	MobileOpenRemoteDesktopHost(hostID string, viewMode string)
+	MobileToggleRemoteDesktopPiP(sessionKey string)
+	MobileDisconnectRemoteDesktop(sessionKey string)
+	MobileOpenPairHostEntry()
+	MobileUserProjects() []agentproto.Project
+	MobileVisibleSessions() []agentproto.Session
+	MobileServerLabel(serverID string) string
+	MobileEngineDisplayLabel(tx locales.Messages, engine string) string
+	MobileAvailableEngines(tx locales.Messages, projectID string) []kit.MobileEngineOption
+	MobileOpenSessionInThread(sessionID string)
+	MobileCreateCrossDeviceSession(projectID, branch, engine, prompt string, useWorktree bool) string
+	MobileSideChatsFor(parentSessionID string) []agentproto.Session
+	MobileStartSideChatWithPrompt(chatBlockID, prompt string)
+	MobilePromoteSideChat(sessionID string)
+	MobileToggleAppearance(c *ui.Context)
+	RDRenderCompactStage(c *ui.Context, p kit.Palette, availW, availH float32) bool
 }
 
 // Controller manages workspace layout chrome, panes, splits, right panel tabs, and responsive navigation.
@@ -460,6 +510,7 @@ type Controller struct {
 
 	NavA                 CompactPhoneState
 	NavB                 CompactOffsetsState
+	PhoneShell           PhoneShellState
 	SidebarDrag          SidebarDragState
 	RightPanels          map[string]*RightPanelPane
 	HiddenRightPanels    map[string]*HiddenRightPanel

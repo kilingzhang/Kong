@@ -863,3 +863,81 @@ func (r *Controller) enterRDMiniMonitor(st *remoteDesktopState) {
 func (r *Controller) exitRDMiniMonitor(st *remoteDesktopState) {
 	r.exitRDFloatingPiP(st)
 }
+
+// OpenHostWithViewMode connects to rec and applies an initial "app" or "desktop" view mode.
+//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
+func (r *Controller) OpenHostWithViewMode(rec kongproto.HostRecord, viewMode string) {
+	if r == nil {
+		return
+	}
+	r.OpenHost(rec)
+	if viewMode != rdViewModeApp && viewMode != rdViewModeDesktop {
+		return
+	}
+	st := r.remoteDesktopState()
+	st.appLib.viewMode = viewMode
+	if viewMode == rdViewModeApp {
+		if st.appLib.appTab == "" {
+			st.appLib.appTab = "running"
+		}
+		st.cursorClip.trackpadMode = false
+		r.remoteDesktopOpenAppLibrary(st)
+	} else {
+		st.appLib.appModeHome = false
+		st.cursorClip.trackpadMode = !r.host.IsDesktopPlatform()
+	}
+	r.syncRemoteDesktopNativeInteraction()
+	r.host.InvalidateAllWindows()
+}
+
+// RenderCompactStage renders a compact embedded Remote Desktop stream for phone vertical split panes.
+//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
+func (r *Controller) RenderCompactStage(c *ui.Context, p kit.Palette, availW, availH float32) bool {
+	if r == nil || !r.IsOpen() {
+		return false
+	}
+	st := r.remoteDesktopState()
+	tx := r.host.Tx(c)
+	ch := remoteDesktopChrome(p)
+	bindRemoteDesktopClipboardServices(st, c.Services())
+	hostLbl := kit.DisplayHostLabel(st.label)
+	if hostLbl == "" {
+		hostLbl = tx.RemoteDesktopTitle()
+	}
+	ui.Column(c.Key("rd-compact-stage")).Fill().Background(ch.stageBg).Clip().Children(func() {
+		ui.Row(c.Key("rd-compact-bar")).FillWidth().Height(28).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+			Background(ch.barBg).BorderWidth(0, 0, 0.5, 0).BorderColor(ch.pillBorder).Children(func() {
+			dot := ch.emerald
+			if st.residency.reconnecting {
+				dot = ch.amber
+			} else if st.phase != remoteDesktopStreaming {
+				dot = ch.accent
+			}
+			ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
+			ui.Text(c, hostLbl).FontSize(11.5).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().Grow(1).Ellipsis("…")
+			expBtn := ui.ButtonBase(c.Key("rd-compact-expand")).Height(22).Padding(0, 8).Radius(11).
+				Background(ch.pillBg).Center().Label(tx.MobileRDPiPExpand())
+			expBtn.Children(func() {
+				ui.Text(c, tx.MobileRDPiPExpand()).FontSize(10.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+			})
+			expBtn.OnClick(func() {
+				kit.PlayTouchHapticSelection(c)
+				if st.appLib.miniMonitor.active {
+					r.exitRDFloatingPiP(st)
+				}
+				r.FocusSession(st.connMeta.sessionKey)
+			})
+		})
+		ui.Box(c.Key("rd-compact-video")).Grow(1).FillWidth().MinHeight(0).Children(func() {
+			if st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady {
+				r.renderRDVideoCanvas(c, p, ch, tx, false)
+			} else {
+				ui.Column(c).Fill().Center().Padding(12).Children(func() {
+					ui.Text(c, kit.FirstNonEmptyString(st.detail, tx.RemoteDesktopStatusReconnecting())).
+						FontSize(12).TextColor(ch.fgMuted).SingleLine().Ellipsis("…")
+				})
+			}
+		})
+	})
+	return true
+}

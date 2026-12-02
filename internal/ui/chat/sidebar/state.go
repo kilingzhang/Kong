@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 )
 
 // SearchState owns sidebar search, inline rename, project filter, and machine filter state.
@@ -36,6 +37,7 @@ type SearchState struct {
 	// ProjectFilterShown scrolls the highlighted row into view as the highlight moves to it.
 	ProjectFilterShown      string
 	ProjectFilterShownQuery string
+	PhoneStatusFilter       kit.PhoneSessionFilter
 }
 
 // ResetProjectFilterSearch clears the project-filter query and keyboard highlight.

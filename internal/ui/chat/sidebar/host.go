@@ -78,6 +78,7 @@ type Host interface {
 	IsDesktopPlatform() bool
 	UseTouchUI(c *ui.Context) bool
 	UsesPhoneSessionRoot() bool
+	PhoneBottomDockActive() bool
 	PhoneWorkspace() bool
 	TouchControlSize(c *ui.Context, desktop float32) float32
 	TouchHapticLight(c *ui.Context)

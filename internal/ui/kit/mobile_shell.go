@@ -1,0 +1,201 @@
+package kit
+
+import (
+	"strconv"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// PhoneRootTab selects the active top-level phone home tab in the bottom dock.
+type PhoneRootTab uint8
+
+const (
+	// PhoneTabSessions is 0 so phone roots with zero pending approvals open on Sessions by default.
+	PhoneTabSessions PhoneRootTab = iota
+	PhoneTabPulse
+	PhoneTabNodes
+)
+
+// PhoneModalKind identifies mutually exclusive phone modal sheets.
+type PhoneModalKind uint8
+
+const (
+	PhoneModalNone PhoneModalKind = iota
+	PhoneModalWorkspace
+	PhoneModalNewTask
+	PhoneModalSplitOverview
+)
+
+// PhoneSessionFilter selects the active phone Sessions status filter pill.
+type PhoneSessionFilter uint8
+
+const (
+	PhoneFilterAll PhoneSessionFilter = iota
+	PhoneFilterRunning
+	PhoneFilterApproval
+	PhoneFilterSettled
+)
+
+// PhoneWorkspaceSheetTab identifies the active segment in the phone Workspace sheet.
+type PhoneWorkspaceSheetTab uint8
+
+const (
+	PhoneWSDiff PhoneWorkspaceSheetTab = iota
+	PhoneWSTerminal
+	PhoneWSFiles
+	PhoneWSSideChat
+)
+
+// MobileVerticalSplitKind selects which companion pane sits above chat in vertical split mode.
+type MobileVerticalSplitKind uint8
+
+const (
+	MobileVSplitNone MobileVerticalSplitKind = iota
+	MobileVSplitTerminal
+	MobileVSplitDiff
+	MobileVSplitRemote
+)
+
+// MobileApprovalCardItem summarizes one pending approval request across connected hosts for PhonePulseTab.
+type MobileApprovalCardItem struct {
+	SessionID      string
+	SessionTitle   string
+	HostLabel      string
+	Branch         string
+	Engine         string
+	RequestID      string
+	Kind           string
+	Title          string
+	Summary        string
+	CommandPreview string
+	RiskDanger     bool
+	QueueLen       int
+}
+
+// MobileHostCardItem summarizes one local or mesh peer host for PhoneNodesTab.
+type MobileHostCardItem struct {
+	ID             string
+	HostID         string
+	Label          string
+	Platform       string
+	Chip           string
+	MemoryLabel    string
+	TransportLabel string
+	Online         bool
+	Connecting     bool
+	IsLocal        bool
+	RDActive       bool
+	RunningCount   int
+}
+
+// MobileResidentRDInfo mirrors active remote desktop residency state for workspace/nodes UI without lateral imports.
+type MobileResidentRDInfo struct {
+	Key              string
+	HostID           string
+	Label            string
+	Phase            string
+	Tier             string
+	Controlling      bool
+	Active           bool
+	PiP              bool
+	ReconnectAttempt int
+}
+
+// MobileEngineOption describes a selectable execution engine in the mobile New Task sheet.
+type MobileEngineOption struct {
+	ID        string
+	Label     string
+	Installed bool
+}
+
+type phoneModalUnderlayKey struct{}
+
+type phoneModalUnderlayEntry struct {
+	key  string
+	prog float32
+}
+
+type phoneModalUnderlayState struct {
+	entries []phoneModalUnderlayEntry
+}
+
+//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
+func SetPhoneModalUnderlayProgress(c *ui.Context, key string, prog float32) {
+	if c == nil || key == "" {
+		return
+	}
+	if prog <= 0.001 {
+		ClearPhoneModalUnderlayProgress(c, key)
+		return
+	}
+	if prog > 1 {
+		prog = 1
+	}
+	st := ui.Local(c.Root(), phoneModalUnderlayKey{}, func() phoneModalUnderlayState {
+		return phoneModalUnderlayState{}
+	})
+	for i := range st.entries {
+		if st.entries[i].key == key {
+			st.entries[i].prog = prog
+			return
+		}
+	}
+	st.entries = append(st.entries, phoneModalUnderlayEntry{key: key, prog: prog})
+}
+
+//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
+func ClearPhoneModalUnderlayProgress(c *ui.Context, key string) {
+	if c == nil || key == "" {
+		return
+	}
+	st := ui.Local(c.Root(), phoneModalUnderlayKey{}, func() phoneModalUnderlayState {
+		return phoneModalUnderlayState{}
+	})
+	out := st.entries[:0]
+	for _, entry := range st.entries {
+		if entry.key != key {
+			out = append(out, entry)
+		}
+	}
+	st.entries = out
+}
+
+//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
+func MaxPhoneModalUnderlayProgress(c *ui.Context) float32 {
+	if c == nil {
+		return 0
+	}
+	st := ui.Local(c.Root(), phoneModalUnderlayKey{}, func() phoneModalUnderlayState {
+		return phoneModalUnderlayState{}
+	})
+	var best float32
+	for _, entry := range st.entries {
+		if entry.prog > best {
+			best = entry.prog
+		}
+	}
+	return max(float32(0), min(float32(1), best))
+}
+
+//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
+func ApplyCupertinoUnderlayTransform(c *ui.Context, el ui.Element, prog float32) {
+	if !el.Valid() || prog <= 0.005 || MotionContextDisabled(c) {
+		return
+	}
+	if prog > 1 {
+		prog = 1
+	}
+	scale := 1 - 0.055*prog
+	el.Scale(scale, scale).Translate(0, -6*prog).Radius(18*prog).Clip()
+}
+
+//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
+func MobileBadgeCountText(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if n > 99 {
+		return "99+"
+	}
+	return strconv.Itoa(n)
+}

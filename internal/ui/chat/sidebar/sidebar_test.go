@@ -42,6 +42,7 @@ func (h *testHost) FocusRemoteDesktopSession(key string)                { h.focu
 func (h *testHost) ToggleRemoteDesktopPiP(key string)                   { h.pipped = append(h.pipped, key) }
 func (h *testHost) DisconnectRemoteDesktopSession(key string)           { h.disced = append(h.disced, key) }
 func (h *testHost) UsesPhoneSessionRoot() bool                          { return false }
+func (h *testHost) PhoneBottomDockActive() bool                         { return false }
 
 func TestBucketsSplitsAndCachesSessions(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)

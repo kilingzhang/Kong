@@ -41331,3 +41331,563 @@ func RemoteDesktopResidentSection() string { return In(i18n.Locale()).RemoteDesk
 func (msgs Messages) RemoteDesktopResidentSection() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopResidentSection", nil)
 }
+
+// MobileTabPulse says "Pulse"
+// in the language the app shows.
+func MobileTabPulse() string { return In(i18n.Locale()).MobileTabPulse() }
+
+// MobileTabPulse says "Pulse"
+// in the language of msgs.
+func (msgs Messages) MobileTabPulse() string {
+	return Catalog.Format(msgs.locale, "mobileTabPulse", nil)
+}
+
+// MobileTabSessions says "Sessions"
+// in the language the app shows.
+func MobileTabSessions() string { return In(i18n.Locale()).MobileTabSessions() }
+
+// MobileTabSessions says "Sessions"
+// in the language of msgs.
+func (msgs Messages) MobileTabSessions() string {
+	return Catalog.Format(msgs.locale, "mobileTabSessions", nil)
+}
+
+// MobileTabNodes says "Nodes"
+// in the language the app shows.
+func MobileTabNodes() string { return In(i18n.Locale()).MobileTabNodes() }
+
+// MobileTabNodes says "Nodes"
+// in the language of msgs.
+func (msgs Messages) MobileTabNodes() string {
+	return Catalog.Format(msgs.locale, "mobileTabNodes", nil)
+}
+
+// MobileNewTaskOrb says "New Task"
+// in the language the app shows.
+func MobileNewTaskOrb() string { return In(i18n.Locale()).MobileNewTaskOrb() }
+
+// MobileNewTaskOrb says "New Task"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskOrb() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskOrb", nil)
+}
+
+// MobilePulseHeading says "Needs Confirmation"
+// in the language the app shows.
+func MobilePulseHeading() string { return In(i18n.Locale()).MobilePulseHeading() }
+
+// MobilePulseHeading says "Needs Confirmation"
+// in the language of msgs.
+func (msgs Messages) MobilePulseHeading() string {
+	return Catalog.Format(msgs.locale, "mobilePulseHeading", nil)
+}
+
+// MobilePulseRunningHeading says "Running Live"
+// in the language the app shows.
+func MobilePulseRunningHeading() string { return In(i18n.Locale()).MobilePulseRunningHeading() }
+
+// MobilePulseRunningHeading says "Running Live"
+// in the language of msgs.
+func (msgs Messages) MobilePulseRunningHeading() string {
+	return Catalog.Format(msgs.locale, "mobilePulseRunningHeading", nil)
+}
+
+// MobilePulseEmptyTitle says "All Clear"
+// in the language the app shows.
+func MobilePulseEmptyTitle() string { return In(i18n.Locale()).MobilePulseEmptyTitle() }
+
+// MobilePulseEmptyTitle says "All Clear"
+// in the language of msgs.
+func (msgs Messages) MobilePulseEmptyTitle() string {
+	return Catalog.Format(msgs.locale, "mobilePulseEmptyTitle", nil)
+}
+
+// MobilePulseEmptyDesc says "Running tasks and command confirmations across your devices appear here."
+// in the language the app shows.
+func MobilePulseEmptyDesc() string { return In(i18n.Locale()).MobilePulseEmptyDesc() }
+
+// MobilePulseEmptyDesc says "Running tasks and command confirmations across your devices appear here."
+// in the language of msgs.
+func (msgs Messages) MobilePulseEmptyDesc() string {
+	return Catalog.Format(msgs.locale, "mobilePulseEmptyDesc", nil)
+}
+
+// MobilePulseApprove says "Approve"
+// in the language the app shows.
+func MobilePulseApprove() string { return In(i18n.Locale()).MobilePulseApprove() }
+
+// MobilePulseApprove says "Approve"
+// in the language of msgs.
+func (msgs Messages) MobilePulseApprove() string {
+	return Catalog.Format(msgs.locale, "mobilePulseApprove", nil)
+}
+
+// MobilePulseReject says "Reject"
+// in the language the app shows.
+func MobilePulseReject() string { return In(i18n.Locale()).MobilePulseReject() }
+
+// MobilePulseReject says "Reject"
+// in the language of msgs.
+func (msgs Messages) MobilePulseReject() string {
+	return Catalog.Format(msgs.locale, "mobilePulseReject", nil)
+}
+
+// MobilePulseOpenThread says "Open Thread"
+// in the language the app shows.
+func MobilePulseOpenThread() string { return In(i18n.Locale()).MobilePulseOpenThread() }
+
+// MobilePulseOpenThread says "Open Thread"
+// in the language of msgs.
+func (msgs Messages) MobilePulseOpenThread() string {
+	return Catalog.Format(msgs.locale, "mobilePulseOpenThread", nil)
+}
+
+// MobileFilterAll says "All"
+// in the language the app shows.
+func MobileFilterAll() string { return In(i18n.Locale()).MobileFilterAll() }
+
+// MobileFilterAll says "All"
+// in the language of msgs.
+func (msgs Messages) MobileFilterAll() string {
+	return Catalog.Format(msgs.locale, "mobileFilterAll", nil)
+}
+
+// MobileFilterRunning says "Running"
+// in the language the app shows.
+func MobileFilterRunning() string { return In(i18n.Locale()).MobileFilterRunning() }
+
+// MobileFilterRunning says "Running"
+// in the language of msgs.
+func (msgs Messages) MobileFilterRunning() string {
+	return Catalog.Format(msgs.locale, "mobileFilterRunning", nil)
+}
+
+// MobileFilterApproval says "Confirm"
+// in the language the app shows.
+func MobileFilterApproval() string { return In(i18n.Locale()).MobileFilterApproval() }
+
+// MobileFilterApproval says "Confirm"
+// in the language of msgs.
+func (msgs Messages) MobileFilterApproval() string {
+	return Catalog.Format(msgs.locale, "mobileFilterApproval", nil)
+}
+
+// MobileFilterSettled says "Settled"
+// in the language the app shows.
+func MobileFilterSettled() string { return In(i18n.Locale()).MobileFilterSettled() }
+
+// MobileFilterSettled says "Settled"
+// in the language of msgs.
+func (msgs Messages) MobileFilterSettled() string {
+	return Catalog.Format(msgs.locale, "mobileFilterSettled", nil)
+}
+
+// MobileNodesTitle says "Devices & Nodes"
+// in the language the app shows.
+func MobileNodesTitle() string { return In(i18n.Locale()).MobileNodesTitle() }
+
+// MobileNodesTitle says "Devices & Nodes"
+// in the language of msgs.
+func (msgs Messages) MobileNodesTitle() string {
+	return Catalog.Format(msgs.locale, "mobileNodesTitle", nil)
+}
+
+// MobileNodesPairScan says "Pair Host"
+// in the language the app shows.
+func MobileNodesPairScan() string { return In(i18n.Locale()).MobileNodesPairScan() }
+
+// MobileNodesPairScan says "Pair Host"
+// in the language of msgs.
+func (msgs Messages) MobileNodesPairScan() string {
+	return Catalog.Format(msgs.locale, "mobileNodesPairScan", nil)
+}
+
+// MobileNodesSnugControl says "App Mode"
+// in the language the app shows.
+func MobileNodesSnugControl() string { return In(i18n.Locale()).MobileNodesSnugControl() }
+
+// MobileNodesSnugControl says "App Mode"
+// in the language of msgs.
+func (msgs Messages) MobileNodesSnugControl() string {
+	return Catalog.Format(msgs.locale, "mobileNodesSnugControl", nil)
+}
+
+// MobileNodesDesktopControl says "Desktop"
+// in the language the app shows.
+func MobileNodesDesktopControl() string { return In(i18n.Locale()).MobileNodesDesktopControl() }
+
+// MobileNodesDesktopControl says "Desktop"
+// in the language of msgs.
+func (msgs Messages) MobileNodesDesktopControl() string {
+	return Catalog.Format(msgs.locale, "mobileNodesDesktopControl", nil)
+}
+
+// MobileNodesInPiP says "In PiP"
+// in the language the app shows.
+func MobileNodesInPiP() string { return In(i18n.Locale()).MobileNodesInPiP() }
+
+// MobileNodesInPiP says "In PiP"
+// in the language of msgs.
+func (msgs Messages) MobileNodesInPiP() string {
+	return Catalog.Format(msgs.locale, "mobileNodesInPiP", nil)
+}
+
+// MobileNodesEmptyHint says "Pair a Mac or Linux host to run tasks and control apps remotely."
+// in the language the app shows.
+func MobileNodesEmptyHint() string { return In(i18n.Locale()).MobileNodesEmptyHint() }
+
+// MobileNodesEmptyHint says "Pair a Mac or Linux host to run tasks and control apps remotely."
+// in the language of msgs.
+func (msgs Messages) MobileNodesEmptyHint() string {
+	return Catalog.Format(msgs.locale, "mobileNodesEmptyHint", nil)
+}
+
+// MobileNodesRunningCountFmt says "{count} running"
+// in the language the app shows.
+func MobileNodesRunningCountFmt(count int) string {
+	return In(i18n.Locale()).MobileNodesRunningCountFmt(count)
+}
+
+// MobileNodesRunningCountFmt says "{count} running"
+// in the language of msgs.
+func (msgs Messages) MobileNodesRunningCountFmt(count int) string {
+	return Catalog.Format(msgs.locale, "mobileNodesRunningCountFmt", map[string]any{"count": count})
+}
+
+// MobileNewTaskTitle says "New Task"
+// in the language the app shows.
+func MobileNewTaskTitle() string { return In(i18n.Locale()).MobileNewTaskTitle() }
+
+// MobileNewTaskTitle says "New Task"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskTitle() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskTitle", nil)
+}
+
+// MobileNewTaskProject says "Project & Host"
+// in the language the app shows.
+func MobileNewTaskProject() string { return In(i18n.Locale()).MobileNewTaskProject() }
+
+// MobileNewTaskProject says "Project & Host"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskProject() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskProject", nil)
+}
+
+// MobileNewTaskWorktree says "Isolated Git Worktree"
+// in the language the app shows.
+func MobileNewTaskWorktree() string { return In(i18n.Locale()).MobileNewTaskWorktree() }
+
+// MobileNewTaskWorktree says "Isolated Git Worktree"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskWorktree() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskWorktree", nil)
+}
+
+// MobileNewTaskWorktreeDesc says "Run on a clean branch without touching local working files"
+// in the language the app shows.
+func MobileNewTaskWorktreeDesc() string { return In(i18n.Locale()).MobileNewTaskWorktreeDesc() }
+
+// MobileNewTaskWorktreeDesc says "Run on a clean branch without touching local working files"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskWorktreeDesc() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskWorktreeDesc", nil)
+}
+
+// MobileNewTaskEngine says "Engine"
+// in the language the app shows.
+func MobileNewTaskEngine() string { return In(i18n.Locale()).MobileNewTaskEngine() }
+
+// MobileNewTaskEngine says "Engine"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskEngine() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskEngine", nil)
+}
+
+// MobileNewTaskPromptPlaceholder says "Describe the task to start immediately…"
+// in the language the app shows.
+func MobileNewTaskPromptPlaceholder() string {
+	return In(i18n.Locale()).MobileNewTaskPromptPlaceholder()
+}
+
+// MobileNewTaskPromptPlaceholder says "Describe the task to start immediately…"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskPromptPlaceholder() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskPromptPlaceholder", nil)
+}
+
+// MobileNewTaskStart says "Start Task"
+// in the language the app shows.
+func MobileNewTaskStart() string { return In(i18n.Locale()).MobileNewTaskStart() }
+
+// MobileNewTaskStart says "Start Task"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskStart() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskStart", nil)
+}
+
+// MobileWorkspacePill says "Workspace"
+// in the language the app shows.
+func MobileWorkspacePill() string { return In(i18n.Locale()).MobileWorkspacePill() }
+
+// MobileWorkspacePill says "Workspace"
+// in the language of msgs.
+func (msgs Messages) MobileWorkspacePill() string {
+	return Catalog.Format(msgs.locale, "mobileWorkspacePill", nil)
+}
+
+// MobileWorkspacePillCount says "Workspace · {count}"
+// in the language the app shows.
+func MobileWorkspacePillCount(count int) string {
+	return In(i18n.Locale()).MobileWorkspacePillCount(count)
+}
+
+// MobileWorkspacePillCount says "Workspace · {count}"
+// in the language of msgs.
+func (msgs Messages) MobileWorkspacePillCount(count int) string {
+	return Catalog.Format(msgs.locale, "mobileWorkspacePillCount", map[string]any{"count": count})
+}
+
+// MobileWSTabDiff says "Diff"
+// in the language the app shows.
+func MobileWSTabDiff() string { return In(i18n.Locale()).MobileWSTabDiff() }
+
+// MobileWSTabDiff says "Diff"
+// in the language of msgs.
+func (msgs Messages) MobileWSTabDiff() string {
+	return Catalog.Format(msgs.locale, "mobileWSTabDiff", nil)
+}
+
+// MobileWSTabTerminal says "Terminal"
+// in the language the app shows.
+func MobileWSTabTerminal() string { return In(i18n.Locale()).MobileWSTabTerminal() }
+
+// MobileWSTabTerminal says "Terminal"
+// in the language of msgs.
+func (msgs Messages) MobileWSTabTerminal() string {
+	return Catalog.Format(msgs.locale, "mobileWSTabTerminal", nil)
+}
+
+// MobileWSTabFiles says "Files"
+// in the language the app shows.
+func MobileWSTabFiles() string { return In(i18n.Locale()).MobileWSTabFiles() }
+
+// MobileWSTabFiles says "Files"
+// in the language of msgs.
+func (msgs Messages) MobileWSTabFiles() string {
+	return Catalog.Format(msgs.locale, "mobileWSTabFiles", nil)
+}
+
+// MobileWSTabSideChat says "Sidechat"
+// in the language the app shows.
+func MobileWSTabSideChat() string { return In(i18n.Locale()).MobileWSTabSideChat() }
+
+// MobileWSTabSideChat says "Sidechat"
+// in the language of msgs.
+func (msgs Messages) MobileWSTabSideChat() string {
+	return Catalog.Format(msgs.locale, "mobileWSTabSideChat", nil)
+}
+
+// MobileSideChatEmpty says "Ask a quick side question without interrupting the main turn."
+// in the language the app shows.
+func MobileSideChatEmpty() string { return In(i18n.Locale()).MobileSideChatEmpty() }
+
+// MobileSideChatEmpty says "Ask a quick side question without interrupting the main turn."
+// in the language of msgs.
+func (msgs Messages) MobileSideChatEmpty() string {
+	return Catalog.Format(msgs.locale, "mobileSideChatEmpty", nil)
+}
+
+// MobileSideChatInputPlaceholder says "Ask in sidechat…"
+// in the language the app shows.
+func MobileSideChatInputPlaceholder() string {
+	return In(i18n.Locale()).MobileSideChatInputPlaceholder()
+}
+
+// MobileSideChatInputPlaceholder says "Ask in sidechat…"
+// in the language of msgs.
+func (msgs Messages) MobileSideChatInputPlaceholder() string {
+	return Catalog.Format(msgs.locale, "mobileSideChatInputPlaceholder", nil)
+}
+
+// MobileSideChatPromote says "Promote to Session"
+// in the language the app shows.
+func MobileSideChatPromote() string { return In(i18n.Locale()).MobileSideChatPromote() }
+
+// MobileSideChatPromote says "Promote to Session"
+// in the language of msgs.
+func (msgs Messages) MobileSideChatPromote() string {
+	return Catalog.Format(msgs.locale, "mobileSideChatPromote", nil)
+}
+
+// MobileSideChatSend says "Send"
+// in the language the app shows.
+func MobileSideChatSend() string { return In(i18n.Locale()).MobileSideChatSend() }
+
+// MobileSideChatSend says "Send"
+// in the language of msgs.
+func (msgs Messages) MobileSideChatSend() string {
+	return Catalog.Format(msgs.locale, "mobileSideChatSend", nil)
+}
+
+// MobileSplitOverviewTitle says "Synced Desktop Split"
+// in the language the app shows.
+func MobileSplitOverviewTitle() string { return In(i18n.Locale()).MobileSplitOverviewTitle() }
+
+// MobileSplitOverviewTitle says "Synced Desktop Split"
+// in the language of msgs.
+func (msgs Messages) MobileSplitOverviewTitle() string {
+	return Catalog.Format(msgs.locale, "mobileSplitOverviewTitle", nil)
+}
+
+// MobileSplitOverviewDesc says "Tap any pane to focus, or pin Terminal, Diff, or Desktop above the chat."
+// in the language the app shows.
+func MobileSplitOverviewDesc() string { return In(i18n.Locale()).MobileSplitOverviewDesc() }
+
+// MobileSplitOverviewDesc says "Tap any pane to focus, or pin Terminal, Diff, or Desktop above the chat."
+// in the language of msgs.
+func (msgs Messages) MobileSplitOverviewDesc() string {
+	return Catalog.Format(msgs.locale, "mobileSplitOverviewDesc", nil)
+}
+
+// MobileVSplitPinTop says "Pin Top Split"
+// in the language the app shows.
+func MobileVSplitPinTop() string { return In(i18n.Locale()).MobileVSplitPinTop() }
+
+// MobileVSplitPinTop says "Pin Top Split"
+// in the language of msgs.
+func (msgs Messages) MobileVSplitPinTop() string {
+	return Catalog.Format(msgs.locale, "mobileVSplitPinTop", nil)
+}
+
+// MobileVSplitCloseTop says "Close Top Split"
+// in the language the app shows.
+func MobileVSplitCloseTop() string { return In(i18n.Locale()).MobileVSplitCloseTop() }
+
+// MobileVSplitCloseTop says "Close Top Split"
+// in the language of msgs.
+func (msgs Messages) MobileVSplitCloseTop() string {
+	return Catalog.Format(msgs.locale, "mobileVSplitCloseTop", nil)
+}
+
+// MobileVSplitTerminal says "Top Terminal"
+// in the language the app shows.
+func MobileVSplitTerminal() string { return In(i18n.Locale()).MobileVSplitTerminal() }
+
+// MobileVSplitTerminal says "Top Terminal"
+// in the language of msgs.
+func (msgs Messages) MobileVSplitTerminal() string {
+	return Catalog.Format(msgs.locale, "mobileVSplitTerminal", nil)
+}
+
+// MobileVSplitDiff says "Top Diff"
+// in the language the app shows.
+func MobileVSplitDiff() string { return In(i18n.Locale()).MobileVSplitDiff() }
+
+// MobileVSplitDiff says "Top Diff"
+// in the language of msgs.
+func (msgs Messages) MobileVSplitDiff() string {
+	return Catalog.Format(msgs.locale, "mobileVSplitDiff", nil)
+}
+
+// MobileVSplitRemote says "Top Desktop"
+// in the language the app shows.
+func MobileVSplitRemote() string { return In(i18n.Locale()).MobileVSplitRemote() }
+
+// MobileVSplitRemote says "Top Desktop"
+// in the language of msgs.
+func (msgs Messages) MobileVSplitRemote() string {
+	return Catalog.Format(msgs.locale, "mobileVSplitRemote", nil)
+}
+
+// MobileRDPiPSendSnap says "Snap to Chat"
+// in the language the app shows.
+func MobileRDPiPSendSnap() string { return In(i18n.Locale()).MobileRDPiPSendSnap() }
+
+// MobileRDPiPSendSnap says "Snap to Chat"
+// in the language of msgs.
+func (msgs Messages) MobileRDPiPSendSnap() string {
+	return Catalog.Format(msgs.locale, "mobileRDPiPSendSnap", nil)
+}
+
+// MobileRDPiPExpand says "Full Screen"
+// in the language the app shows.
+func MobileRDPiPExpand() string { return In(i18n.Locale()).MobileRDPiPExpand() }
+
+// MobileRDPiPExpand says "Full Screen"
+// in the language of msgs.
+func (msgs Messages) MobileRDPiPExpand() string {
+	return Catalog.Format(msgs.locale, "mobileRDPiPExpand", nil)
+}
+
+// MobileRDPiPClose says "Minimize"
+// in the language the app shows.
+func MobileRDPiPClose() string { return In(i18n.Locale()).MobileRDPiPClose() }
+
+// MobileRDPiPClose says "Minimize"
+// in the language of msgs.
+func (msgs Messages) MobileRDPiPClose() string {
+	return Catalog.Format(msgs.locale, "mobileRDPiPClose", nil)
+}
+
+// MobileRDReturnAgentReplied says "Agent replied · Shrink to PiP"
+// in the language the app shows.
+func MobileRDReturnAgentReplied() string { return In(i18n.Locale()).MobileRDReturnAgentReplied() }
+
+// MobileRDReturnAgentReplied says "Agent replied · Shrink to PiP"
+// in the language of msgs.
+func (msgs Messages) MobileRDReturnAgentReplied() string {
+	return Catalog.Format(msgs.locale, "mobileRDReturnAgentReplied", nil)
+}
+
+// MobileRDReturnBackToPiP says "Shrink to PiP & return to chat"
+// in the language the app shows.
+func MobileRDReturnBackToPiP() string { return In(i18n.Locale()).MobileRDReturnBackToPiP() }
+
+// MobileRDReturnBackToPiP says "Shrink to PiP & return to chat"
+// in the language of msgs.
+func (msgs Messages) MobileRDReturnBackToPiP() string {
+	return Catalog.Format(msgs.locale, "mobileRDReturnBackToPiP", nil)
+}
+
+// MobileRDSnapshotSendToAgent says "Send to Agent"
+// in the language the app shows.
+func MobileRDSnapshotSendToAgent() string { return In(i18n.Locale()).MobileRDSnapshotSendToAgent() }
+
+// MobileRDSnapshotSendToAgent says "Send to Agent"
+// in the language of msgs.
+func (msgs Messages) MobileRDSnapshotSendToAgent() string {
+	return Catalog.Format(msgs.locale, "mobileRDSnapshotSendToAgent", nil)
+}
+
+// MobileRDSnapshotSentToast says "Snapshot attached to active chat"
+// in the language the app shows.
+func MobileRDSnapshotSentToast() string { return In(i18n.Locale()).MobileRDSnapshotSentToast() }
+
+// MobileRDSnapshotSentToast says "Snapshot attached to active chat"
+// in the language of msgs.
+func (msgs Messages) MobileRDSnapshotSentToast() string {
+	return Catalog.Format(msgs.locale, "mobileRDSnapshotSentToast", nil)
+}
+
+// MobileAppearancePresetGridHeading says "Signature Themes"
+// in the language the app shows.
+func MobileAppearancePresetGridHeading() string {
+	return In(i18n.Locale()).MobileAppearancePresetGridHeading()
+}
+
+// MobileAppearancePresetGridHeading says "Signature Themes"
+// in the language of msgs.
+func (msgs Messages) MobileAppearancePresetGridHeading() string {
+	return Catalog.Format(msgs.locale, "mobileAppearancePresetGridHeading", nil)
+}
+
+// MobileAppearanceMoreThemes says "All Themes"
+// in the language the app shows.
+func MobileAppearanceMoreThemes() string { return In(i18n.Locale()).MobileAppearanceMoreThemes() }
+
+// MobileAppearanceMoreThemes says "All Themes"
+// in the language of msgs.
+func (msgs Messages) MobileAppearanceMoreThemes() string {
+	return Catalog.Format(msgs.locale, "mobileAppearanceMoreThemes", nil)
+}

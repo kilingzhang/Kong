@@ -32,6 +32,7 @@ func (h *sidebarHost) EffectiveLocale(c *ui.Context) string { return h.a.effecti
 func (h *sidebarHost) IsDesktopPlatform() bool              { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *sidebarHost) UseTouchUI(c *ui.Context) bool        { return h.a.wsCtrl().UseTouchUI(c) }
 func (h *sidebarHost) UsesPhoneSessionRoot() bool           { return h.a.wsCtrl().UsesPhoneSessionRoot() }
+func (h *sidebarHost) PhoneBottomDockActive() bool          { return h.a.wsCtrl().UsesPhoneSessionRoot() }
 func (h *sidebarHost) PhoneWorkspace() bool                 { return h.a.wsCtrl().NavA.PhoneWorkspace }
 func (h *sidebarHost) TouchControlSize(c *ui.Context, d float32) float32 {
 	return h.a.wsCtrl().TouchControlSize(c, d)

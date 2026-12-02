@@ -128,6 +128,8 @@ type ShellWindowPort interface {
 	ResizeDedicatedWindowToAspect(frameW, frameH int)
 	QueueToast(kind, title, body string)
 	BindAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, cfg AdaptiveDialogConfig) (sheet bool, bodyMaxH float32, dismissed bool)
+	ActiveSessionReplyNotice(tx locales.Messages) (label string, sessionID string, active bool)
+	SendSnapshotToActiveSession(pngBytes []byte, windowTitle string) bool
 }
 
 // EmbeddedPanelPort coordinates embedding Remote Desktop inside the workspace Right Panel.
