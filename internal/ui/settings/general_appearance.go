@@ -161,9 +161,17 @@ func (s *Controller) appearanceSettings(c *ui.Context, p kit.Palette, card ui.Co
 		return
 	}
 
+	mobileGrid := s.usesMobileAppearanceGrid(c)
+	schemeGap := float32(12)
+	schemePreviewH := float32(0)
+	if mobileGrid {
+		schemeGap = 8
+		schemePreviewH = 56
+	}
+
 	kit.SettingsCard(c, card, func() {
 		ui.Column(c).Padding(12, 0, 12, 0).Gap(10).FillWidth().Children(func() {
-			ui.Row(c).Gap(12).FillWidth().Children(func() {
+			ui.Row(c).Gap(schemeGap).FillWidth().Children(func() {
 				schemes := []struct{ key, label string }{
 					{"scheme-auto", tx.SchemeAuto()},
 					{"scheme-light", tx.SchemeLight()},
@@ -173,6 +181,7 @@ func (s *Controller) appearanceSettings(c *ui.Context, p kit.Palette, card ui.Co
 					schemeIdx := i
 					s.AppearanceChoice(c, p, AppearanceChoiceOpts{
 						Key: opt.key, Label: opt.label, Selected: f.Scheme == schemeIdx,
+						PreviewHeight: schemePreviewH,
 						Action: func() {
 							f.Scheme = schemeIdx
 							switch schemeIdx {
@@ -192,12 +201,21 @@ func (s *Controller) appearanceSettings(c *ui.Context, p kit.Palette, card ui.Co
 		})
 	})
 
-	s.themesSingleStripSection(c, p, card)
+	if mobileGrid {
+		s.renderMobilePresetThemeGrid(c, p, card)
+		s.renderMobileMoreThemesSection(c, p, card)
+	} else {
+		s.themesSingleStripSection(c, p, card)
+	}
 
+	sliderW := float32(160)
+	if mobileGrid {
+		sliderW = 136
+	}
 	kit.SettingsCardGap(c)
 	kit.SettingsCard(c, card, func() {
 		kit.SettingsRow(c, p, tx.InterfaceTextSize(), "", func() {
-			ui.StepSlider(c.Key("interface-font-size"), &f.FontSize, 12, 20, 1).Width(160).Label(tx.InterfaceTextSize()).OnChange(onChange)
+			ui.StepSlider(c.Key("interface-font-size"), &f.FontSize, 12, 20, 1).Width(sliderW).Label(tx.InterfaceTextSize()).OnChange(onChange)
 			ui.Text(c, fmt.Sprintf("%.0f", s.host.ContentFontSizeFloat())).Width(48).TextAlign(ui.End).FontSize(12.5).FontFeatures("tnum").TextColor(p.Muted)
 		})
 	})

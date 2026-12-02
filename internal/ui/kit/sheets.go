@@ -72,6 +72,7 @@ type phoneSheetOverlayFrame struct {
 func PhonePopoverOrSheet(c *ui.Context, anchor ui.Element, opts PhonePopoverSheetOpts, build func(panel ui.Element, sheet bool)) {
 	key, open, onOpenSheet := opts.Key, opts.Open, opts.OnOpenSheet
 	if !IsPhoneWorkspace(c) {
+		ClearPhoneModalUnderlayProgress(c, key)
 		winW, winH := c.Size()
 		top, right, bottom, left := c.SafeArea()
 		ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
@@ -89,12 +90,14 @@ func PhonePopoverOrSheet(c *ui.Context, anchor ui.Element, opts PhonePopoverShee
 	disableMotion := MotionContextDisabled(c)
 	if !isOpen {
 		if !st.shown {
+			ClearPhoneModalUnderlayProgress(c, key)
 			st.offset = ui.Point{}
 			st.prevOpen = false
 			st.opened = false
 			return
 		}
 		if disableMotion {
+			ClearPhoneModalUnderlayProgress(c, key)
 			st.shown = false
 			st.opened = false
 			st.prevOpen = false
@@ -191,6 +194,7 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 			st.opened = false
 			PlayTouchHapticLight(c)
 			if disableMotion {
+				ClearPhoneModalUnderlayProgress(c, key)
 				st.shown = false
 				st.offset = ui.Point{}
 				c.Invalidate()
@@ -233,6 +237,7 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 				st.opened = false
 				PlayTouchHapticLight(c)
 				if disableMotion {
+					ClearPhoneModalUnderlayProgress(c, key)
 					st.shown = false
 					st.offset = ui.Point{}
 					backdrop.Background(ui.RGBA(0, 0, 0, 0))
@@ -254,11 +259,21 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 				panel.MaxHeightPercent(stretchedPct)
 			}
 			if !isOpen && !born && (!panel.Transitioning() || shown.Y >= closedY-2) {
+				ClearPhoneModalUnderlayProgress(c, key)
 				st.shown = false
 				st.opened = false
 				st.offset = ui.Point{}
 				c.Invalidate()
 				return
+			}
+			prog := max(float32(0), min(float32(1), 1-dragFrac))
+			if (!isOpen && disableMotion) || !st.shown {
+				prog = 0
+			}
+			if prog <= 0 {
+				ClearPhoneModalUnderlayProgress(c, key)
+			} else {
+				SetPhoneModalUnderlayProgress(c, key, prog)
 			}
 			panel.Children(func() {
 				grab := ui.ButtonBase(c.Key(key + "-grabber")).FillWidth().Height(22).

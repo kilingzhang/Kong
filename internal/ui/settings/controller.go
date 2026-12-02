@@ -496,6 +496,9 @@ func (s *Controller) renderContent(c *ui.Context, p kit.Palette, m kit.UIMetrics
 		}
 		s.renderDetailColumn(c, sc, underlayWrap, hasUnderlay)
 	})
+	if stacked {
+		kit.ApplyCupertinoUnderlayTransform(c, rootRow, kit.MaxPhoneModalUnderlayProgress(c))
+	}
 }
 
 func (s *Controller) renderOverlays(c *ui.Context, p kit.Palette) {
