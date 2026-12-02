@@ -29,25 +29,36 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 	}
 	ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).Padding(topPadding, bodyPadH, 6, bodyPadH).Gap(bodyGap).Children(func() {
 		s.renderAgentSidebarHeader(c, t, p, m, tx)
+		s.renderMobileStatusFilterPills(c, t, p, tx)
 
 		if !s.h.HasRemoteHosts() && len(s.h.IndexProjects()) == 0 {
 			ui.Column(c.Key("sidebar-no-projects")).Grow(1).Padding(6, 10).Children(func() {
 				ui.Text(c, tx.AgentNoProjectsHint()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Section)
 			})
-			s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
-			s.renderAgentSidebarFooter(c, t, p, tones, tx)
+			if !s.h.PhoneBottomDockActive() {
+				s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
+				s.renderAgentSidebarFooter(c, t, p, tones, tx)
+			}
 			return
 		}
 
 		if strings.TrimSpace(*s.searchQuery) != "" {
 			s.renderAgentSidebarSearchResults(c, t, p, m, tx, activeSessionID)
-			s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
-			s.renderAgentSidebarFooter(c, t, p, tones, tx)
+			if !s.h.PhoneBottomDockActive() {
+				s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
+				s.renderAgentSidebarFooter(c, t, p, tones, tx)
+			}
 			return
 		}
 
 		working, pinned, recents, scheduled, older, settled, _ := s.Buckets(c.Now())
 		recents = s.KeepActiveSidebarRecent(activeSessionID, recents)
+		statusFiltered := phoneRoot && s.search.PhoneStatusFilter != kit.PhoneFilterAll
+		if statusFiltered {
+			pinned, recents, working, scheduled, older, settled = s.filterPhoneSessionBuckets(
+				s.search.PhoneStatusFilter, pinned, recents, working, scheduled, older, settled,
+			)
+		}
 		listWrap := ui.Box(c.Key("sidebar-projects-wrap")).Grow(1).MinHeight(0).MinWidth(0)
 		listWrap.Children(func() {
 			list := agentSidebarScroll(c, "sidebar-projects-scroll", &s.shelves.SidebarListScroll)
@@ -62,12 +73,21 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			} else if *lastSidebarH > 0 {
 				viewportH = *lastSidebarH
 			} else if _, winH := c.Size(); winH > topPadding+110 {
-				viewportH = winH - topPadding - 110
+				hdrOffset := float32(110)
+				if phoneRoot {
+					hdrOffset = 152
+				}
+				if winH > topPadding+hdrOffset {
+					viewportH = winH - topPadding - hdrOffset
+				}
 			}
 			scrollY := s.shelves.SidebarListScroll.Y
 			listPadBottom := float32(0)
 			if kit.UsesTouchControls(c) {
 				listPadBottom = 10
+			}
+			if s.h.PhoneBottomDockActive() {
+				listPadBottom += 72 + s.h.Viewport().HWBottom
 			}
 			list.Children(func() {
 				ui.Column(c.Key("sidebar-session-lists")).MinHeight(viewportH).MinWidth(0).Padding(0, 0, listPadBottom, 0).Gap(listGap).Shrink(0).Children(func() {
@@ -97,6 +117,18 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 						curY += hdrH + float32(len(recents))*(rowH+shelfGap) + listGap
 					}
 					ui.Spacer(c)
+					if statusFiltered {
+						s.renderPhoneFilteredShelves(c, phoneFilteredShelvesArgs{
+							baseSec:   baseSec,
+							working:   working,
+							scheduled: scheduled,
+							older:     older,
+							settled:   settled,
+							curY:      curY,
+							listGap:   listGap,
+						})
+						return
+					}
 					drawerHdrH := s.h.TouchControlSize(c, RowHeight)
 					if len(working) > 0 {
 						sec := baseSec
@@ -141,8 +173,10 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			}
 			s.renderAgentSidebarHoverCard(c, t, p, tx, previews.hover)
 		})
-		s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
-		s.renderAgentSidebarFooter(c, t, p, tones, tx)
+		if !s.h.PhoneBottomDockActive() {
+			s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
+			s.renderAgentSidebarFooter(c, t, p, tones, tx)
+		}
 	})
 }
 

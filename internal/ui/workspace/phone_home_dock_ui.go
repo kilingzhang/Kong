@@ -1,0 +1,217 @@
+package workspace
+
+import (
+	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+type phoneDockTabSpec struct {
+	key   string
+	tab   kit.PhoneRootTab
+	label string
+	icon  kit.IconRef
+	badge string
+}
+
+// RenderPhoneHomePage renders the 3-tab phone root home page with its bottom
+// Liquid Glass dock, floating New Task orb, and modal task sheet.
+func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) ui.Element {
+	tx := w.host.Tx(c)
+	vp := w.host.Viewport()
+	_, _, safeBottom, _ := c.SafeArea()
+	kbOpen := vp.KeyboardOpen || safeBottom >= kit.KeyboardIMEThreshold
+	hwBottom := vp.HWBottom
+	if !kbOpen && safeBottom > hwBottom {
+		hwBottom = safeBottom
+	}
+
+	pending := w.host.MobileTotalPendingCount()
+	if !w.PhoneShell.TabAutoSeeded {
+		w.PhoneShell.TabAutoSeeded = true
+		if w.PhoneShell.Tab == kit.PhoneTabSessions && pending > 0 {
+			w.PhoneShell.Tab = kit.PhoneTabPulse
+		}
+	}
+
+	_, activeSurface, _, _ := w.host.MainSurfaces(t, p)
+	bg := activeSurface
+	if bg.A < 255 {
+		bg = p.Canvas
+	}
+	bg.A = 255
+
+	headerH := max(barHeight, float32(54))
+	root := ui.Column(c.Key("phone-home-root")).Absolute().Fill().Background(bg).Clip()
+	root.Children(func() {
+		body := ui.Column(c.Key("phone-home-body")).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
+		kit.ApplyCupertinoUnderlayTransform(c, body, kit.MaxPhoneModalUnderlayProgress(c))
+		body.Children(func() {
+			switch w.PhoneShell.Tab {
+			case kit.PhoneTabPulse:
+				w.RenderPhonePulseTab(c, t, p, m, headerH)
+			case kit.PhoneTabNodes:
+				w.RenderPhoneNodesTab(c, t, p, m, headerH)
+			default:
+				w.Sidebar(c, t, p, m, headerH)
+			}
+		})
+
+		if !kbOpen {
+			w.renderPhoneHomeDock(c, t, p, tx, pending, hwBottom)
+		}
+		w.RenderPhoneNewTaskSheet(c, t, p, m)
+	})
+	return root
+}
+
+func (w *Controller) renderPhoneHomeDock(
+	c *ui.Context,
+	t *ui.Theme,
+	p kit.Palette,
+	tx locales.Messages,
+	pending int,
+	hwBottom float32,
+) {
+	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
+	bottomOffset := max(float32(10), hwBottom+6)
+	dock := ui.Row(c.Key("phone-home-dock")).Absolute().Left(16).Right(16).Bottom(bottomOffset).
+		Height(52).Gap(10).AlignItems(ui.Center).ZIndex(12).PassThrough()
+	dock.Children(func() {
+		pill := ui.Row(c.Key("phone-home-dock-pill")).Grow(1).MinWidth(0).Height(52).
+			Radius(26).Padding(4).Gap(2).AlignItems(ui.Center)
+		kit.ApplyMobileFloatingPillGlass(c, pill, kit.MobileFloatingPillOpts{
+			Palette:       p,
+			Radius:        26,
+			Interactive:   true,
+			Desktop:       w.IsDesktopPlatform(),
+			GlassMaterial: w.host.Material() == 0,
+		})
+
+		tabs := [3]phoneDockTabSpec{
+			{
+				key:   "phone-dock-tab-pulse",
+				tab:   kit.PhoneTabPulse,
+				label: tx.MobileTabPulse(),
+				icon:  kit.MobilePulseIcon,
+				badge: kit.MobileBadgeCountText(pending),
+			},
+			{
+				key:   "phone-dock-tab-sessions",
+				tab:   kit.PhoneTabSessions,
+				label: tx.MobileTabSessions(),
+				icon:  kit.MobileSessionsIcon,
+			},
+			{
+				key:   "phone-dock-tab-nodes",
+				tab:   kit.PhoneTabNodes,
+				label: tx.MobileTabNodes(),
+				icon:  kit.MobileNodesIcon,
+			},
+		}
+
+		pill.Children(func() {
+			for _, spec := range tabs {
+				w.renderPhoneHomeDockTab(c, t, p, spec, disableMotion)
+			}
+		})
+
+		w.renderPhoneNewTaskOrb(c, p, tx, disableMotion)
+	})
+}
+
+func (w *Controller) renderPhoneHomeDockTab(
+	c *ui.Context,
+	t *ui.Theme,
+	p kit.Palette,
+	spec phoneDockTabSpec,
+	disableMotion bool,
+) {
+	active := w.PhoneShell.Tab == spec.tab
+	btn := ui.ButtonBase(c.Key(spec.key)).Grow(1).MinWidth(kit.MinTouchTarget).Height(44).
+		Radius(22).Center().Role(ui.RoleTab).AccessSelected(active).Label(spec.label)
+
+	fg := p.Text.Mix(p.Muted, 0.42)
+	if active {
+		selBg := p.AccentContainer
+		if selBg.A == 0 {
+			selBg = p.SurfaceRaised
+		}
+		if t.Dark && selBg.A > 0 {
+			selBg = selBg.Alpha(0.92)
+		}
+		btn.Background(selBg).Border(0.5, p.Accent.Alpha(0.24))
+		fg = p.Accent
+	} else if btn.Pressed() {
+		btn.Background(p.Pressed)
+		fg = p.Text
+	} else if kit.TouchHover(c, btn) {
+		btn.Background(p.Hover)
+		fg = p.Text
+	}
+	kit.ApplyTouchPressScale(c, btn, 0.94, disableMotion)
+
+	btn.Children(func() {
+		ui.Column(c).Center().Gap(2).Children(func() {
+			ui.Box(c).Size(22, 18).Center().Children(func() {
+				spec.icon.StandardView(c, fg)
+				if spec.badge != "" {
+					badgeBg := p.Danger
+					if badgeBg.A == 0 {
+						badgeBg = ui.Hex("#ef4444")
+					}
+					ui.Box(c.Key(spec.key+"-badge")).Absolute().Top(-3).Right(-10).
+						MinWidth(16).Height(15).Padding(0, 4).Radius(7.5).Center().
+						Background(badgeBg).IgnoreInput(true).Children(func() {
+						ui.Text(c, spec.badge).FontSize(9.5).FontWeight(700).FontFeatures("tnum").
+							TextColor(ui.Hex("#ffffff")).SingleLine()
+					})
+				}
+			})
+			ui.Text(c, spec.label).FontSize(11).FontWeight(600).TextColor(fg).SingleLine()
+		})
+	})
+
+	kit.BindTouchClick(c, btn, func() {
+		w.TouchHapticSelection(c)
+		w.PhoneShell.Tab = spec.tab
+	})
+}
+
+func (w *Controller) renderPhoneNewTaskOrb(c *ui.Context, p kit.Palette, tx locales.Messages, disableMotion bool) {
+	label := tx.MobileNewTaskOrb()
+	orb := ui.ButtonBase(c.Key("phone-dock-new-task-orb")).Size(52, 52).Shrink(0).
+		Radius(26).Center().Label(label).Tooltip(label)
+
+	topCol := p.Accent.Mix(ui.Hex("#ffffff"), 0.14)
+	botCol := p.Accent
+	if orb.Pressed() {
+		topCol = p.Accent
+		botCol = p.Accent.Mix(ui.Hex("#000000"), 0.14)
+	} else if kit.TouchHover(c, orb) {
+		topCol = p.Accent.Mix(ui.Hex("#ffffff"), 0.22)
+		botCol = p.Accent.Mix(ui.Hex("#ffffff"), 0.05)
+	}
+	orb.LinearGradient(ui.LinearGradient{
+		Angle: 180,
+		Stops: []ui.GradientStop{
+			{Color: topCol, At: 0},
+			{Color: botCol, At: 1},
+		},
+	}).Border(1, p.Accent.Mix(ui.Hex("#ffffff"), 0.26)).
+		Shadow(0, 6, 18, 0, p.Accent.Alpha(0.36))
+	kit.ApplyTouchPressScale(c, orb, 0.92, disableMotion)
+
+	fg := p.AccentOnSolid
+	if fg.A == 0 {
+		fg = ui.Hex("#ffffff")
+	}
+	orb.Children(func() {
+		kit.NewTabIcon.DrawView(c, 20, fg, 0, true)
+	})
+	kit.BindTouchClick(c, orb, func() {
+		w.BlurFocusedInputs(c)
+		w.TouchHapticSelection(c)
+		w.PhoneShell.ActiveModal = kit.PhoneModalNewTask
+	})
+}
