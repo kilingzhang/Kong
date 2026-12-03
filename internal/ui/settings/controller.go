@@ -468,6 +468,9 @@ func (s *Controller) renderContent(c *ui.Context, p kit.Palette, m kit.UIMetrics
 		inWindow: inWindow, stacked: stacked,
 	}
 
+	if stacked {
+		kit.ResetPhoneModalUnderlayProgress(c)
+	}
 	rootRow.Children(func() {
 		if !stacked || s.Nav.ShowCategories {
 			catEl := s.renderCategorySidebar(c, sc, "", true)

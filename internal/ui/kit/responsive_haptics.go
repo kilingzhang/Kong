@@ -90,6 +90,7 @@ func phoneControls(c *ui.Context) bool {
 
 func SetWorkspacePresentation(c *ui.Context, phone, desktop, glass bool) {
 	*presentation(c) = workspacePresentation{phone: phone, mobileGlass: (!desktop || phone) && glass}
+	ResetPhoneModalUnderlayProgress(c)
 }
 
 func MobileGlassContextActive(c *ui.Context) bool {

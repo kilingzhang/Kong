@@ -119,6 +119,16 @@ type phoneModalUnderlayState struct {
 	entries []phoneModalUnderlayEntry
 }
 
+func ResetPhoneModalUnderlayProgress(c *ui.Context) {
+	if c == nil {
+		return
+	}
+	st := ui.Local(c.Root(), phoneModalUnderlayKey{}, func() phoneModalUnderlayState {
+		return phoneModalUnderlayState{}
+	})
+	st.entries = st.entries[:0]
+}
+
 func SetPhoneModalUnderlayProgress(c *ui.Context, key string, prog float32) {
 	if c == nil || key == "" {
 		return

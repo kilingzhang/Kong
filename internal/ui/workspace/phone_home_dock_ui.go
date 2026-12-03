@@ -46,18 +46,13 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 		headerH = max(barHeight, kit.PhoneTopBarRowHeight)
 	}
 	bleedTop, bleedRight, bleedBottom, bleedLeft := kit.PhoneShellBleedInsets(vp)
-	underlayProg := kit.MaxPhoneModalUnderlayProgress(c)
 
 	root := ui.Column(c.Key("phone-home-root")).Absolute().
 		Top(-bleedTop).Right(-bleedRight).Bottom(-bleedBottom).Left(-bleedLeft).
 		Background(bg).Clip()
 	root.Children(func() {
+		kit.ResetPhoneModalUnderlayProgress(c)
 		body := ui.Column(c.Key("phone-home-body")).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
-		if underlayProg > 0.005 {
-			root.Background(ui.Hex("#000000"))
-			body.Background(bg)
-			kit.ApplyCupertinoUnderlayTransform(c, body, underlayProg)
-		}
 		body.Children(func() {
 			switch w.PhoneShell.Tab {
 			case kit.PhoneTabPulse:
@@ -73,6 +68,11 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 			w.renderPhoneHomeDock(c, t, p, tx, pending, vp, hwBottom)
 		}
 		w.RenderPhoneNewTaskSheet(c, t, p, m)
+		if underlayProg := kit.MaxPhoneModalUnderlayProgress(c); underlayProg > 0.005 {
+			root.Background(ui.Hex("#000000"))
+			body.Background(bg)
+			kit.ApplyCupertinoUnderlayTransform(c, body, underlayProg)
+		}
 	})
 	return root
 }

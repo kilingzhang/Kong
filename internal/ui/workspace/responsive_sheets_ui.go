@@ -113,14 +113,9 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 	}
 	renderThreadChromeAndContent := func(host ui.Element) {
 		host.Children(func() {
-			underlayProg := kit.MaxPhoneModalUnderlayProgress(c)
+			kit.ResetPhoneModalUnderlayProgress(c)
 			threadBody := ui.Column(c.Key("phone-thread-body")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).
 				Padding(0, vp.SafeRight, threadBotPad, vp.SafeLeft)
-			if underlayProg > 0.005 {
-				host.Background(ui.Hex("#000000"))
-				threadBody.Background(threadBg)
-				kit.ApplyCupertinoUnderlayTransform(c, threadBody, underlayProg)
-			}
 			threadBody.Children(func() {
 				w.RenderPhoneThreadNavBar(c, bar, t, p, m, h)
 				w.RenderPhoneSplitPaneRail(c, t, p, m)
@@ -129,6 +124,11 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 			})
 			w.RenderPhoneWorkspaceSheet(c, t, p, m)
 			w.RenderPhoneSplitOverviewSheet(c, t, p, m)
+			if underlayProg := kit.MaxPhoneModalUnderlayProgress(c); underlayProg > 0.005 {
+				host.Background(ui.Hex("#000000"))
+				threadBody.Background(threadBg)
+				kit.ApplyCupertinoUnderlayTransform(c, threadBody, underlayProg)
+			}
 		})
 	}
 

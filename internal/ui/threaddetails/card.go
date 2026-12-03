@@ -215,7 +215,7 @@ func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
 					st.CloseAllMenus()
 					st.MenusA.VisibilityMenuOpen = next
 				})
-				if st.MenusA.VisibilityMenuOpen {
+				if st.MenusA.VisibilityMenuOpen || kit.PhoneSheetShown(c, "td-vis-pop-"+blk.ID) {
 					ctrl.renderVisibilityPopover(c, cArgs, chooseBtn)
 				}
 			})

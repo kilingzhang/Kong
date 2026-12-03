@@ -53,7 +53,7 @@ func (ctrl *Controller) renderRunContextRow(c *ui.Context, args ctrlArgs) {
 		}})
 	}
 
-	if menuOpen {
+	if menuOpen || kit.PhoneSheetShown(c, "td-env-pop-"+blk.ID) {
 		ctrl.renderRunContextPopover(c, args, envBtn, proj, root)
 	}
 }
@@ -206,7 +206,7 @@ func (ctrl *Controller) renderOpenInRow(c *ui.Context, args ctrlArgs) {
 		})
 	})
 
-	if menuOpen {
+	if menuOpen || kit.PhoneSheetShown(c, "td-openin-pop-"+blk.ID) {
 		kit.AnchoredPopover(c, "td-openin-pop-"+blk.ID, splitWrap, &st.MenusA.OpenInMenuOpen, 228, surf, func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				curDefault := ctrl.host.SelectedOpenInApp().ID
@@ -367,7 +367,7 @@ func (ctrl *Controller) renderScriptsRow(c *ui.Context, args ctrlArgs) {
 		})
 	})
 
-	if menuOpen {
+	if menuOpen || kit.PhoneSheetShown(c, "td-scripts-pop-"+blk.ID) {
 		ctrl.renderScriptsPopover(c, args, splitWrap, allScripts)
 	}
 }
@@ -502,7 +502,7 @@ func (ctrl *Controller) renderBranchRow(c *ui.Context, args ctrlArgs) {
 		}
 	})
 
-	if menuOpen {
+	if menuOpen || kit.PhoneSheetShown(c, "td-branch-pop-"+blk.ID) {
 		ctrl.renderBranchPickerPopover(c, args, branchBtn)
 	}
 }

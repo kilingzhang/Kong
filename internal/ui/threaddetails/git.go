@@ -572,7 +572,7 @@ func (ctrl *Controller) renderGitActionsRow(c *ui.Context, args ctrlArgs) {
 		})
 	})
 
-	if menuOpen {
+	if menuOpen || kit.PhoneSheetShown(c, "td-git-actions-pop-"+blk.ID) {
 		ctrl.renderGitActionsPopover(c, args, splitWrap, runDirectGitOp)
 	}
 }

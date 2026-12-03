@@ -346,10 +346,10 @@ func (ctrl *Controller) RenderComposerControls(c *ui.Context, args ControlsArgs)
 		}
 	})
 
-	if ps.ModeMenuOpen {
+	if ps.ModeMenuOpen || kit.PhoneSheetShown(c, "composer-wt-mode-menu-"+blockID) {
 		ctrl.renderWorktreeModePopover(c, modeBtn, args, strat)
 	}
-	if ps.BaseMenuOpen && hasBaseBtn {
+	if (ps.BaseMenuOpen || kit.PhoneSheetShown(c, "composer-wt-base-menu-"+blockID)) && hasBaseBtn {
 		ctrl.renderWorktreeBasePopover(c, baseBtn, args, strat, baseBranch)
 	}
 }

@@ -251,3 +251,48 @@ func TestPhonePopoverOrSheetUnderlayProgress(t *testing.T) {
 		t.Fatalf("expected immediate underlay progress 0 after close with motion off, got shown=%v prog=%v", sheetShown, lastProg)
 	}
 }
+
+func TestPhonePopoverOrSheetUnmountedCallerClearsUnderlay(t *testing.T) {
+	t.Parallel()
+	open := true
+	mountSheet := true
+	var lastProg float32
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		kit.SetWorkspacePresentation(c, true, false, false)
+		kit.SetMotionContext(c, kit.MotionSnappy)
+		p := kit.Colors(c.Theme().Dark)
+		root := ui.Column(c.Key("sheet-unmount-test-root")).Fill().Padding(24).Children(func() {
+			anchor := ui.ButtonBase(c.Key("open-unmount-sheet-btn")).Size(140, 44).Label("Open Sheet")
+			if mountSheet {
+				kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
+					Key:       "test-unmount-sheet",
+					Open:      &open,
+					Title:     "Unmount Sheet",
+					SheetBg:   p.SurfaceRaised,
+					BorderCol: p.Border,
+				}, func(panel ui.Element, sheet bool) {
+					ui.Box(c).FillWidth().Height(220).Children(func() {
+						ui.Text(c, "Sheet Content")
+					})
+				})
+			}
+		})
+		lastProg = kit.MaxPhoneModalUnderlayProgress(c)
+		kit.ApplyCupertinoUnderlayTransform(c, root, lastProg)
+	}, 390, 844, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
+
+	for i := 0; i < 30; i++ {
+		tt.Advance(25 * time.Millisecond)
+		tt.Frame()
+	}
+	if lastProg < 0.95 {
+		t.Fatalf("expected underlay progress ~1 while mounted sheet open, got %v", lastProg)
+	}
+
+	mountSheet = false
+	tt.Frame()
+	if lastProg != 0 {
+		t.Fatalf("expected underlay progress to reset immediately to 0 when caller unmounts, got %v", lastProg)
+	}
+}

@@ -194,9 +194,10 @@ func (s *Controller) RenderProjectPickerPopover(
 	if !*props.Open {
 		st.wasOpen = false
 		st.scrolledToActive = false
-		return
-	}
-	if !st.wasOpen {
+		if !kit.PhoneSheetShown(c, props.KeyID) {
+			return
+		}
+	} else if !st.wasOpen {
 		st.wasOpen = true
 		st.query = ""
 		st.scopeServerID = ""

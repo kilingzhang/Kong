@@ -35,11 +35,6 @@ func (w *Controller) beginPhoneModalSheet(c *ui.Context, key string, modalKind k
 		kit.ClearPhoneModalUnderlayProgress(c, key)
 		return sync, false
 	}
-	if sync.open {
-		kit.SetPhoneModalUnderlayProgress(c, key, 1)
-	} else {
-		kit.ClearPhoneModalUnderlayProgress(c, key)
-	}
 	return sync, true
 }
 

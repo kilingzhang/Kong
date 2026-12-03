@@ -83,7 +83,7 @@ func (ctrl *Controller) RenderComposerReposControl(c *ui.Context, vc PopoverCtrl
 		}
 	})
 
-	if ps.ReposMenuOpen {
+	if ps.ReposMenuOpen || kit.PhoneSheetShown(c, "composer-wt-repos-menu-"+blockID) {
 		kit.AnchoredPopover(c, "composer-wt-repos-menu-"+blockID, reposBtn, &ps.ReposMenuOpen, 280, surf, func() {
 			ui.Text(c, tx.WtReposMenuTitle()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 6)
 			if len(proj.TrackedRepos) > 8 {

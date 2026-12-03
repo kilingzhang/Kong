@@ -537,7 +537,7 @@ func (ctrl *Controller) renderNarrowDesktopPopover(c *ui.Context, args ctrlArgs,
 					st.CloseAllMenus()
 					st.MenusA.VisibilityMenuOpen = next
 				})
-				if st.MenusA.VisibilityMenuOpen {
+				if st.MenusA.VisibilityMenuOpen || kit.PhoneSheetShown(c, "td-vis-pop-"+blk.ID) {
 					ctrl.renderVisibilityPopover(c, ctrlArgs{p: p, tones: tones, surf: surf, tx: tx, blk: blk, st: st}, visBtn)
 				}
 			})

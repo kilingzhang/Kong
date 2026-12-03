@@ -20,11 +20,6 @@ func (w *Controller) RenderPhoneNewTaskSheet(c *ui.Context, t *ui.Theme, p kit.P
 		kit.ClearPhoneModalUnderlayProgress(c, phoneNewTaskSheetKey)
 		return
 	}
-	if isOpen {
-		kit.SetPhoneModalUnderlayProgress(c, phoneNewTaskSheetKey, 1)
-	} else {
-		kit.ClearPhoneModalUnderlayProgress(c, phoneNewTaskSheetKey)
-	}
 
 	tx := w.host.Tx(c)
 	surf := w.host.AgentSurfaces(t, p)
