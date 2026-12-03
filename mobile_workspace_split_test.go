@@ -472,3 +472,77 @@ func TestMobileWorkspaceSplitVerticalCompanionPinDragAndClose(t *testing.T) {
 		t.Fatal("expected vertical companion split hidden after closing")
 	}
 }
+
+func TestMobileWorkspaceSplitMotionPinHandoffNoPanic(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+
+	a, svc, proj, _, _, _ := newMobileAdaptiveTestApp(t, false)
+	t.Cleanup(a.term.Shutdown)
+	a.motion = 0
+	a.prefs.Interface.Motion = 0
+	gw := a.setTestAgentService(svc)
+	setupWT2GatewayGitAndFS(t, a, gw, proj.RootPath, "main", 2)
+	tx := a.msg()
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		renderWT2PhoneHarness(a, c)
+	}, 500, 678, ui.TesterOptions{
+		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: false},
+	})
+	tt.SetTitleBar(ui.TitleBar{Height: 36})
+	tt.Frame()
+
+	for _, tc := range []struct {
+		tab        kit.PhoneWorkspaceSheetTab
+		wantSplit  kit.MobileVerticalSplitKind
+		otherLabel string
+		backLabel  string
+	}{
+		{tab: kit.PhoneWSTerminal, wantSplit: kit.MobileVSplitTerminal, otherLabel: tx.MobileWSTabDiff(), backLabel: tx.MobileWSTabTerminal()},
+		{tab: kit.PhoneWSDiff, wantSplit: kit.MobileVSplitDiff, otherLabel: tx.MobileWSTabTerminal(), backLabel: tx.MobileWSTabDiff()},
+	} {
+		a.wsCtrl().PhoneShell.SplitTopKind = kit.MobileVSplitNone
+		a.wsCtrl().PhoneShell.WorkspaceSheetTab = tc.tab
+		a.wsCtrl().PhoneShell.ActiveModal = kit.PhoneModalWorkspace
+		for i := 0; i < 6; i++ {
+			tt.Advance(32 * time.Millisecond)
+			tt.Frame()
+		}
+		if err := tt.Click(tx.MobileVSplitPinTop()); err != nil {
+			t.Fatalf("tab=%v click MobileVSplitPinTop: %v", tc.tab, err)
+		}
+		for i := 0; i < 12; i++ {
+			tt.Advance(32 * time.Millisecond)
+			tt.Frame()
+		}
+		if a.wsCtrl().PhoneShell.SplitTopKind != tc.wantSplit {
+			t.Fatalf("tab=%v expected SplitTopKind=%v, got %v", tc.tab, tc.wantSplit, a.wsCtrl().PhoneShell.SplitTopKind)
+		}
+
+		// Re-opening the same sheet tab while the split is pinned must also keep a single owner.
+		a.wsCtrl().PhoneShell.ActiveModal = kit.PhoneModalWorkspace
+		for i := 0; i < 8; i++ {
+			tt.Advance(32 * time.Millisecond)
+			tt.Frame()
+		}
+		if err := tt.Click(tc.otherLabel); err != nil {
+			t.Fatalf("tab=%v click other tab %q: %v", tc.tab, tc.otherLabel, err)
+		}
+		for i := 0; i < 4; i++ {
+			tt.Advance(32 * time.Millisecond)
+			tt.Frame()
+		}
+		if err := tt.Click(tc.backLabel); err != nil {
+			t.Fatalf("tab=%v click back tab %q: %v", tc.tab, tc.backLabel, err)
+		}
+		for i := 0; i < 4; i++ {
+			tt.Advance(32 * time.Millisecond)
+			tt.Frame()
+		}
+		a.wsCtrl().PhoneShell.ActiveModal = kit.PhoneModalNone
+		for i := 0; i < 8; i++ {
+			tt.Advance(32 * time.Millisecond)
+			tt.Frame()
+		}
+	}
+}

@@ -93,6 +93,7 @@ func (w *Controller) RenderPhoneWorkspaceSheet(c *ui.Context, t *ui.Theme, p kit
 			chatBlk = w.host.PrimaryChatBlockInWindow(win)
 		}
 
+		bodyTab := w.PhoneShell.WorkspaceSheetTab
 		w.renderPhoneWorkspaceSheetHeader(c, p, tx, disableMotion, closeSheet)
 
 		winW, winH := c.Size()
@@ -106,9 +107,14 @@ func (w *Controller) RenderPhoneWorkspaceSheet(c *ui.Context, t *ui.Theme, p kit
 		bodyH := min(max(float32(300), winH*0.54), max(float32(300), winH-top-bottom-150))
 
 		ui.Column(c.Key("phone-ws-body")).FillWidth().Height(bodyH).MinWidth(0).MinHeight(0).Clip().Children(func() {
-			switch w.PhoneShell.WorkspaceSheetTab {
+			switch bodyTab {
 			case kit.PhoneWSTerminal:
-				if termBlk := w.ensurePhoneTerminalBlock(win, chatBlk); termBlk != nil {
+				if !sync.open && w.PhoneShell.SplitTopKind == kit.MobileVSplitTerminal {
+					ui.Box(c.Key("phone-ws-term-handoff")).Fill()
+				} else if termBlk := w.ensurePhoneTerminalBlock(win, chatBlk); termBlk != nil {
+					if win != nil && chatBlk != nil && win.FocusedBlockID == termBlk.ID {
+						win.FocusedBlockID = chatBlk.ID
+					}
 					w.host.TerminalRenderBlock(c, t, p, m, termBlk, false)
 				}
 			case kit.PhoneWSFiles:
@@ -116,7 +122,12 @@ func (w *Controller) RenderPhoneWorkspaceSheet(c *ui.Context, t *ui.Theme, p kit
 			case kit.PhoneWSSideChat:
 				w.renderPhoneWorkspaceSideChatTab(c, p, tx, chatBlk, closeSheet)
 			default:
-				if diffBlk := w.ensurePhoneDiffBlock(win, chatBlk); diffBlk != nil {
+				if !sync.open && w.PhoneShell.SplitTopKind == kit.MobileVSplitDiff {
+					ui.Box(c.Key("phone-ws-diff-handoff")).Fill()
+				} else if diffBlk := w.ensurePhoneDiffBlock(win, chatBlk); diffBlk != nil {
+					if win != nil && chatBlk != nil && win.FocusedBlockID == diffBlk.ID {
+						win.FocusedBlockID = chatBlk.ID
+					}
 					w.host.GitPanelRenderBlock(c, t, p, m, diffBlk.ID, false, paneW)
 				}
 			}
@@ -192,8 +203,19 @@ func (w *Controller) renderPhoneWorkspaceSheetHeader(
 		tx.MobileWSTabSideChat(),
 	)
 	if segIdx >= 0 && segIdx <= 3 {
-		w.PhoneShell.WorkspaceSheetTab = kit.PhoneWorkspaceSheetTab(segIdx)
+		if nextTab := kit.PhoneWorkspaceSheetTab(segIdx); nextTab != w.PhoneShell.WorkspaceSheetTab {
+			w.PhoneShell.WorkspaceSheetTab = nextTab
+			c.Services().Invalidate()
+		}
 	}
+}
+
+func (w *Controller) phoneSheetOwnsCompanionKind(kind kit.MobileVerticalSplitKind) bool {
+	if w == nil || w.PhoneShell.ActiveModal != kit.PhoneModalWorkspace {
+		return false
+	}
+	return (kind == kit.MobileVSplitTerminal && w.PhoneShell.WorkspaceSheetTab == kit.PhoneWSTerminal) ||
+		(kind == kit.MobileVSplitDiff && w.PhoneShell.WorkspaceSheetTab == kit.PhoneWSDiff)
 }
 
 func (w *Controller) phoneWorkspacePinAction() (target kit.MobileVerticalSplitKind, alreadyPinned bool) {

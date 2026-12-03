@@ -74,13 +74,23 @@ func (w *Controller) RenderPhoneVerticalCompanionSplit(c *ui.Context, t *ui.Them
 		w.renderPhoneVSplitHeader(c, p, tx, disableMotion)
 
 		ui.Column(c.Key("phone-vsplit-body")).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Clip().Children(func() {
+			if w.phoneSheetOwnsCompanionKind(w.PhoneShell.SplitTopKind) {
+				ui.Box(c.Key("phone-vsplit-sheet-yield")).Fill()
+				return
+			}
 			switch w.PhoneShell.SplitTopKind {
 			case kit.MobileVSplitTerminal:
 				if termBlk := w.ensurePhoneTerminalBlock(win, chatBlk); termBlk != nil {
+					if win != nil && chatBlk != nil && win.FocusedBlockID == termBlk.ID {
+						win.FocusedBlockID = chatBlk.ID
+					}
 					w.host.TerminalRenderBlock(c, t, p, m, termBlk, false)
 				}
 			case kit.MobileVSplitDiff:
 				if diffBlk := w.ensurePhoneDiffBlock(win, chatBlk); diffBlk != nil {
+					if win != nil && chatBlk != nil && win.FocusedBlockID == diffBlk.ID {
+						win.FocusedBlockID = chatBlk.ID
+					}
 					w.host.GitPanelRenderBlock(c, t, p, m, diffBlk.ID, false, effW)
 				}
 			case kit.MobileVSplitRemote:
