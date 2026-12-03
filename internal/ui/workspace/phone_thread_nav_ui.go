@@ -59,6 +59,33 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 		w.renderPhoneThreadNavTitleButton(c, p, tx, wl, win, meta, disableMotion)
 		w.renderPhoneThreadNavRightControls(c, p, tx, wl, win, meta, disableMotion)
 	})
+	if w.phoneThreadDetailsBlock(meta.menuBlk) {
+		w.host.ThreadDetailsRenderPopoverSheet(c, t, p, tx, meta.menuBlk, navRow)
+	}
+}
+
+// phoneThreadDetailsBlock reports whether blk is a regular agent chat pane whose
+// ThreadDetails sheet belongs to the thread header. Phone tiled panes skip the
+// leaf header, so the thread nav bar renders that sheet instead.
+func (w *Controller) phoneThreadDetailsBlock(blk *kit.UIBlock) bool {
+	if w == nil || blk == nil || blk.Kind != kit.BlockKindAgentChat {
+		return false
+	}
+	proj, _ := w.host.PaneProject(blk)
+	if proj.IsCreation() && w.host.CreationModeEnabled() {
+		return false
+	}
+	if blk.SessionID != "" {
+		if sess, ok := w.host.FindSession(blk.SessionID); ok {
+			if sess.IsCreation() && w.host.CreationModeEnabled() {
+				return false
+			}
+			if sess.IsHiddenChild() {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (w *Controller) resolvePhoneThreadNavMeta(tx locales.Messages, wl *kit.WorkspaceLayout, win *kit.WorkspaceWindow) phoneThreadNavMeta {

@@ -653,6 +653,20 @@ func TestMobileSplitPaneRailAndOverflowCloseSecondaryTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	// Close Pane is the last destructive action in the scrollable pane sheet. Scroll
+	// the sheet until it has a visible area before tapping it.
+	if sheet, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); ok {
+		cx := sheet.Bounds.X + sheet.Bounds.W/2
+		cy := sheet.Bounds.Y + sheet.Bounds.H/2
+		for i := 0; i < 6; i++ {
+			info, found := tt.AccessByRole(ui.RoleButton, tx.LayoutClosePane())
+			if found && info.Bounds.W > 0 && info.Bounds.H > 0 {
+				break
+			}
+			tt.Scroll(cx, cy, 0, 600)
+			tt.Frame()
+		}
+	}
 	if err := tt.Click(tx.LayoutClosePane()); err != nil {
 		t.Fatal(err)
 	}
