@@ -27,37 +27,56 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 	pendingTotal := max(len(approvals), w.host.MobileTotalPendingCount())
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 
-	ui.Column(c.Key("phone-pulse-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
-		w.renderPhonePulseTopBar(c, t, p, tx, barHeight, pendingTotal, disableMotion)
+	topInset := kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
+	rowH := kit.PhoneTopBarRowHeight
+	if w.IsDesktopPlatform() {
+		rowH = max(barHeight, kit.PhoneTopBarRowHeight)
+	}
+	totalTopH := topInset + rowH
+	padBottom := kit.PhoneDockScrollPadBottom(hwBottom, vp.KeyboardOpen)
+	emptyMinH := max(float32(240), vp.WindowH-totalTopH-padBottom-20)
 
-		ui.Box(c.Key("phone-pulse-scroll-wrap")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
-			scroll := ui.Scroll(c.Key("phone-pulse-scroll")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).
-				TrackScroll(&w.PhoneShell.PulseScroll).ScrollbarAxes(false, true)
-			scroll.Children(func() {
-				padBottom := float32(76) + hwBottom
-				ui.Column(c.Key("phone-pulse-content")).FillWidth().MinWidth(0).
-					Padding(8, 14, padBottom, 14).Gap(14).Children(func() {
-					if len(approvals) == 0 && len(running) == 0 {
-						w.renderPhonePulseEmpty(c, t, p, tx)
-						return
+	ui.Box(c.Key("phone-pulse-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
+		scroll := ui.Scroll(c.Key("phone-pulse-scroll")).Absolute().Fill().
+			TrackScroll(&w.PhoneShell.PulseScroll).ScrollbarAxes(false, true)
+		scroll.Children(func() {
+			ui.Column(c.Key("phone-pulse-content")).FillWidth().MinWidth(0).
+				Padding(totalTopH+4, 14+vp.SafeRight, padBottom, 14+vp.SafeLeft).Gap(12).Children(func() {
+				if len(approvals) == 0 && len(running) == 0 {
+					w.renderPhonePulseEmpty(c, t, p, tx, emptyMinH)
+					return
+				}
+				if len(approvals) > 0 {
+					w.renderPhonePulseSectionHeader(c, p, "phone-pulse-pending-hdr", tx.MobilePulseHeading(), len(approvals), true)
+					for i, item := range approvals {
+						w.renderPhonePulseApprovalCard(c, t, p, tx, i, item, disableMotion)
 					}
-					if len(approvals) > 0 {
-						w.renderPhonePulseSectionHeader(c, p, "phone-pulse-pending-hdr", tx.MobilePulseHeading(), len(approvals), true)
-						for i, item := range approvals {
-							w.renderPhonePulseApprovalCard(c, t, p, tx, i, item, disableMotion)
-						}
+				}
+				if len(running) > 0 {
+					w.renderPhonePulseSectionHeader(c, p, "phone-pulse-running-hdr", tx.MobilePulseRunningHeading(), len(running), false)
+					for _, sess := range running {
+						w.renderPhonePulseRunningRow(c, t, p, m, tx, sess, disableMotion)
 					}
-					if len(running) > 0 {
-						w.renderPhonePulseSectionHeader(c, p, "phone-pulse-running-hdr", tx.MobilePulseRunningHeading(), len(running), false)
-						for _, sess := range running {
-							w.renderPhonePulseRunningRow(c, t, p, m, tx, sess, disableMotion)
-						}
-					}
-				})
+				}
 			})
-			kit.RenderMobileTopScrollEdge(c, "phone-pulse-top-edge", p.Canvas, 16, w.IsDesktopPlatform(), w.host.Material() == 0)
+		})
+
+		w.renderPhonePulseTopBar(c, phonePulseTopBarArgs{
+			t: t, p: p, tx: tx, vp: vp, topInset: topInset, rowH: rowH,
+			pendingTotal: pendingTotal, disableMotion: disableMotion,
 		})
 	})
+}
+
+type phonePulseTopBarArgs struct {
+	t             *ui.Theme
+	p             kit.Palette
+	tx            locales.Messages
+	vp            kit.ViewportProfile
+	topInset      float32
+	rowH          float32
+	pendingTotal  int
+	disableMotion bool
 }
 
 func (w *Controller) phonePulseRunningSessions() []agentproto.Session {
@@ -71,19 +90,20 @@ func (w *Controller) phonePulseRunningSessions() []agentproto.Session {
 	return running
 }
 
-func (w *Controller) renderPhonePulseTopBar(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	tx locales.Messages,
-	barHeight float32,
-	pendingTotal int,
-	disableMotion bool,
-) {
-	topH := max(barHeight, float32(54))
+func (w *Controller) renderPhonePulseTopBar(c *ui.Context, args phonePulseTopBarArgs) {
+	t, p, tx, vp := args.t, args.p, args.tx, args.vp
+	topInset, rowH, pendingTotal, disableMotion := args.topInset, args.rowH, args.pendingTotal, args.disableMotion
+	totalTopH := topInset + rowH
 	btnSize := w.TouchControlSize(c, 44)
-	bar := ui.Row(c.Key("phone-pulse-topbar")).FillWidth().Height(topH).Shrink(0).
-		Padding(0, 14).Gap(8).AlignItems(ui.Center)
+	bar := ui.Row(c.Key("phone-pulse-topbar")).Absolute().Top(0).Left(0).Right(0).
+		Height(totalTopH).Padding(topInset, 14+vp.SafeRight, 0, 14+vp.SafeLeft).
+		Gap(8).AlignItems(ui.Center).ZIndex(6)
+	scrolled := w.PhoneShell.PulseScroll.Y > 4
+	if scrolled {
+		topBg := p.Canvas
+		topBg.A = 255
+		kit.ApplyMobileOverlayPaneGlass(c, bar, topBg, w.IsDesktopPlatform(), w.host.Material() == 0)
+	}
 	bar.Children(func() {
 		ui.Text(c, tx.MobileTabPulse()).FontSize(20).FontWeight(700).TextColor(p.Text).SingleLine()
 		if pendingTotal > 0 {
@@ -140,16 +160,16 @@ func (w *Controller) renderPhonePulseTopBar(
 			w.host.OpenSettings()
 		})
 
-		if w.PhoneShell.PulseScroll.Y > 4 {
+		if scrolled {
 			ui.Box(c.Key("phone-pulse-topbar-hairline")).Absolute().Left(0).Right(0).Bottom(0).
 				Height(0.5).Background(p.Border.Alpha(0.65)).IgnoreInput(true)
 		}
 	})
 }
 
-func (w *Controller) renderPhonePulseEmpty(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
-	ui.Column(c.Key("phone-pulse-empty")).FillWidth().MinHeight(300).Center().
-		Padding(28, 20).Gap(10).Children(func() {
+func (w *Controller) renderPhonePulseEmpty(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, minH float32) {
+	ui.Column(c.Key("phone-pulse-empty")).FillWidth().MinHeight(max(float32(240), minH)).Center().
+		Padding(20, 20).Gap(10).Children(func() {
 		kit.RenderPixelPlanetBadge(c, 36, t.Dark, p)
 		ui.Text(c, tx.MobilePulseEmptyTitle()).FontSize(16).FontWeight(600).
 			TextColor(p.Text).TextAlign(ui.Center)

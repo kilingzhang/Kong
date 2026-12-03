@@ -48,14 +48,10 @@ func newMobileHomeTestApp(t *testing.T) (*app, *FakeGateway, *ui.Tester, locales
 	a.wsCtrl().ReturnToPhoneSessionList(nil)
 
 	tt := ui.NewTesterWith(func(c *ui.Context) {
-		tTheme, pal, met := a.applyTheme(c)
+		_, pal, _ := a.applyTheme(c)
 		a.wsCtrl().UpdateViewportProfile(c)
 		if a.settings.Window.InWindowOpen {
 			a.renderInWindowSettings(c, pal)
-			return
-		}
-		if a.wsCtrl().UsesPhoneSessionRoot() && a.wsCtrl().NavA.PhoneOnSessionList {
-			a.wsCtrl().RenderPhoneHomePage(c, tTheme, pal, met, 54)
 			return
 		}
 		a.view(c)
@@ -155,7 +151,26 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 		if !ok || node.Bounds.W < kit.MinTouchTarget || node.Bounds.H < kit.MinTouchTarget {
 			t.Fatalf("dock tab %q touch target invalid: found=%v bounds=%+v", lbl, ok, node.Bounds)
 		}
+		if lbl == tx.MobileTabPulse() {
+			bottomY := node.Bounds.Y + node.Bounds.H
+			if bottomY < 812 || bottomY > 834 {
+				t.Fatalf("expected bottom dock snug above home indicator (812..834 on 844pt viewport), got bottomY=%.1f bounds=%+v", bottomY, node.Bounds)
+			}
+		}
 	}
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
+	a.winLifecycle.fullScreen = true
+	tt.Frame()
+	if brand, ok := tt.Find("Kong"); ok {
+		if search, okSearch := tt.AccessByRole(ui.RoleTextField, tx.SidebarSearchPlaceholder()); okSearch {
+			if gap := search.Bounds.Y - (brand.Y + brand.H); gap > 16 {
+				t.Fatalf("expected no macOS traffic-light spacer below Kong header on mobile fullscreen, got gap=%.1f (brand=%+v search=%+v)", gap, brand, search.Bounds)
+			}
+		}
+	}
+	a.winLifecycle.fullScreen = false
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	tt.Frame()
 	orb, ok := tt.AccessByRole(ui.RoleButton, tx.MobileNewTaskOrb())
 	if !ok || orb.Bounds.W < kit.MinTouchTarget || orb.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("new task orb touch target invalid: found=%v bounds=%+v", ok, orb.Bounds)

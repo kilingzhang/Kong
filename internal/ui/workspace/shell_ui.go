@@ -105,6 +105,9 @@ func (w *Controller) RenderContentSlot(c *ui.Context, t *ui.Theme, p kit.Palette
 func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) {
 	m.FontSize = float32(w.host.InterfacePrefs().SidebarText)
 	phoneRoot := w.UsesPhoneSessionRoot()
+	vp := w.host.Viewport()
+	topInset := float32(0)
+	rowH := barHeight
 	sidebarSurface, activeSurface, _, _ := w.host.MainSurfaces(t, p)
 	side := ui.Column(c).FillWidth().FillHeight().MinHeight(0)
 	if phoneRoot {
@@ -116,7 +119,12 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 		}
 		bg.A = 255
 		side.Background(bg)
-		barHeight = max(barHeight, 54)
+		topInset = kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
+		rowH = max(barHeight, kit.PhoneTopBarRowHeight)
+		if !w.IsDesktopPlatform() {
+			rowH = kit.PhoneTopBarRowHeight
+		}
+		barHeight = topInset + rowH
 	} else if sidebarSurface.A > 0 {
 		// Over the native material the sidebar is a translucent step, not a
 		// fill, so the desktop keeps showing through it.
@@ -132,14 +140,16 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 			// lights, so the sidebar header starts with search.
 			bar := c.TitleBar()
 			brandLeft := float32(16)
+			brandTop := max(0, (barHeight-w.TouchControlSize(c, 28))/2)
 			if phoneRoot {
-				brandLeft = 14
+				brandLeft = 14 + vp.SafeLeft
+				brandTop = topInset + max(0, (rowH-w.TouchControlSize(c, 28))/2)
 			}
 			if w.IsDesktopPlatform() && (w.NavA.CompactWorkspace || w.host.InterfacePrefs().Layout == 1) && bar.Left > 0 {
 				brandLeft = bar.Left + 8
 			}
 			brandH := w.TouchControlSize(c, 28)
-			brand := ui.ButtonBase(c.Key("sidebar-brand-row")).Absolute().Left(brandLeft).Top(max(0, (barHeight-brandH)/2)).
+			brand := ui.ButtonBase(c.Key("sidebar-brand-row")).Absolute().Left(brandLeft).Top(brandTop).
 				Height(brandH).Padding(0, 6, 0, 0).Radius(8).Gap(func() float32 {
 				if phoneRoot {
 					return 8
@@ -166,7 +176,7 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 			if phoneRoot {
 				size := w.TouchControlSize(c, 44)
 				tx := w.host.Tx(c)
-				newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Absolute().Top((barHeight-size)/2).Right(max(10, float32(bar.Right)+4)).
+				newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Absolute().Top(topInset+(rowH-size)/2).Right(max(10, vp.SafeRight+float32(bar.Right)+4)).
 					Size(size, size).Radius(12).Center().Shrink(0).
 					Label(tx.SidebarNewChat()).Tooltip(tx.SidebarNewChat())
 				kit.ApplyTouchPressScale(c, newBtn, 0.92, kit.MotionDisabled(w.host.Motion(), c))
@@ -176,7 +186,7 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 					pillBg = p.Accent.Alpha(0.24)
 				}
 				newBtn.Children(func() {
-					ui.Box(c).Size(36, 36).Radius(11).Center().Background(pillBg).Children(func() {
+					ui.Box(c).Size(34, 34).Radius(10).Center().Background(pillBg).Children(func() {
 						kit.AgentSquarePenIcon.StandardView(c, iconCol)
 					})
 				})
@@ -240,7 +250,9 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 			}
 		})
 		topPadding := float32(2)
-		if w.host.FullScreen() {
+		if phoneRoot {
+			topPadding = 0
+		} else if w.IsDesktopPlatform() && w.host.FullScreen() {
 			// Keep the search header below the revealed native traffic-light capsule in macOS full screen.
 			topPadding = 30
 		}
@@ -534,7 +546,7 @@ func (w *Controller) EnsureMainWindow() *mygo.Window {
 		log.Printf("Configure native window chrome: %v", err)
 	}
 	w.host.SyncMetalHUD(win)
-	w.host.SetFullScreen(win.IsFullScreen())
+	w.host.SetFullScreen(w.IsDesktopPlatform() && win.IsFullScreen())
 	w.host.SetWindowMinimized(win.IsMinimized())
 	w.host.SetWindowUnfocused(!win.IsFocused())
 	win.OnBlur(func() {
@@ -555,8 +567,10 @@ func (w *Controller) EnsureMainWindow() *mygo.Window {
 		win.Invalidate()
 	})
 	win.OnEnterFullScreen(func() {
-		w.host.SetFullScreen(true)
-		w.host.OnSettingsLeftFullScreen(true)
+		w.host.SetFullScreen(w.IsDesktopPlatform())
+		if w.IsDesktopPlatform() {
+			w.host.OnSettingsLeftFullScreen(true)
+		}
 		win.Invalidate()
 	})
 	win.OnLeaveFullScreen(func() {

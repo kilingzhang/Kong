@@ -179,7 +179,7 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 	ui.Overlay(c, func() {
 		imeOpen := bottom >= KeyboardIMEThreshold
 		backdropBottom := float32(0)
-		panelPadBottom := max(float32(14), bottom+8)
+		panelPadBottom := max(float32(14), bottom-8)
 		if imeOpen {
 			backdropBottom = bottom
 			panelPadBottom = 12
@@ -187,7 +187,7 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 		backdrop := ui.Box(c.Key(key+"-backdrop")).Absolute().Top(0).Right(0).Bottom(0).Left(0).
 			Modal().IgnoreInput(!isOpen).
 			AlignItems(ui.Stretch).Justify(ui.End).
-			Padding(max(24, top+12), right, backdropBottom, left)
+			Padding(max(20, top+4), right, backdropBottom, left)
 		if isOpen && (backdrop.Clicked() || backdrop.OverlayShortcut(0, ui.KeyEscape)) {
 			*open = false
 			st.prevOpen = false

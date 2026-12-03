@@ -185,7 +185,11 @@ func (s *Controller) renderCategorySidebar(c *ui.Context, sc *navRenderCtx, keyS
 		listPadTop, listPadX, listPadBot := float32(4), float32(10), float32(14)
 		rowPadX, rowRadius, iconSz := float32(10), float32(8), float32(22)
 		if stacked {
-			listPadTop, listPadX, listPadBot = 8, 16, max(float32(20), s.host.Viewport().SafeBottom+14)
+			navBot := s.host.Viewport().SafeBottom + 14
+			if !s.host.Viewport().KeyboardOpen {
+				navBot = max(float32(18), s.host.Viewport().HWBottom-4)
+			}
+			listPadTop, listPadX, listPadBot = 8, 16, max(float32(20), navBot)
 			rowPadX, rowRadius, iconSz = 14, 0, 26
 		}
 		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
@@ -427,7 +431,11 @@ func (s *Controller) renderDetailColumn(c *ui.Context, sc *navRenderCtx, underla
 		bodyPadX, bodyPadBot := float32(24), float32(34)
 		if stacked {
 			bodyPadX = 16
-			bodyPadBot = max(bodyPadBot, s.host.Viewport().SafeBottom+20)
+			botPad := s.host.Viewport().SafeBottom + 20
+			if !s.host.Viewport().KeyboardOpen {
+				botPad = max(float32(20), s.host.Viewport().HWBottom+2)
+			}
+			bodyPadBot = max(bodyPadBot, botPad)
 		}
 		scroller.Children(func() {
 			ui.Column(c).FillWidth().Padding(18, bodyPadX, bodyPadBot, bodyPadX).AlignItems(ui.Center).Children(func() {
@@ -786,7 +794,7 @@ func (s *Controller) RenderInWindow(c *ui.Context, p kit.Palette) {
 		panel.Children(func() {
 			col := ui.Column(c).Fill()
 			if phoneStack {
-				top := vp.SafeTop
+				top := kit.PhoneTopSafeInset(vp, s.host.PlatformDesktop())
 				if s.host.PlatformDesktop() {
 					top = max(top, float32(c.TitleBar().Height))
 				}

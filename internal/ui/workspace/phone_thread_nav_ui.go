@@ -36,12 +36,18 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 	}
 	meta := w.resolvePhoneThreadNavMeta(tx, wl, win)
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
-	navH := max(h, float32(48))
-	leftPad := max(float32(4), float32(bar.Left)+4)
-	rightPad := max(float32(8), float32(bar.Right)+8)
+	vp := w.host.Viewport()
+	topInset := kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
+	rowH := max(h, kit.PhoneTopBarRowHeight)
+	if vp.IsShort() && vp.KeyboardOpen {
+		rowH = min(rowH, float32(36))
+	}
+	navH := topInset + rowH
+	leftPad := max(float32(4), max(vp.SafeLeft, float32(bar.Left))+4)
+	rightPad := max(float32(8), max(vp.SafeRight, float32(bar.Right))+8)
 
 	navRow := ui.Row(c.Key("phone-thread-nav-bar")).FillWidth().Height(navH).Shrink(0).
-		Padding(0, rightPad, 0, leftPad).Gap(4).AlignItems(ui.Center)
+		Padding(topInset, rightPad, 0, leftPad).Gap(4).AlignItems(ui.Center)
 	if w.IsDesktopPlatform() {
 		navRow.DragWindow()
 	}

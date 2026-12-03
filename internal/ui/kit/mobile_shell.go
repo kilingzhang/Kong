@@ -185,6 +185,53 @@ func ApplyCupertinoUnderlayTransform(c *ui.Context, el ui.Element, prog float32)
 	el.Scale(scale, scale).Translate(0, -6*prog).Radius(18*prog).Clip()
 }
 
+const (
+	PhoneTopBarRowHeight float32 = 44
+	PhoneDockHeight      float32 = 52
+)
+
+// PhoneShellBleedInsets returns how far a full-bleed phone root page inside
+// shell (which MyGo's root already pads by SafeArea) expands outward to reach
+// the physical display edges, stopping at the keyboard top when an IME is open.
+func PhoneShellBleedInsets(vp ViewportProfile) (top, right, bottom, left float32) {
+	bot := float32(0)
+	if !vp.KeyboardOpen && vp.HWBottom > 0 {
+		bot = vp.HWBottom
+	}
+	return max(0, vp.SafeTop), max(0, vp.SafeRight), bot, max(0, vp.SafeLeft)
+}
+
+// PhoneTopSafeInset returns adaptive top clearance from physical Y=0 for
+// compact 44pt phone headers. Dynamic Island devices report SafeTop ~= 59-62pt;
+// pulling the centered 44pt row up by 10pt snugs the title naturally beneath
+// the island while keeping SafeTop < 50 devices intact.
+func PhoneTopSafeInset(vp ViewportProfile, desktop bool) float32 {
+	if desktop || vp.SafeTop < 50 {
+		return max(float32(0), vp.SafeTop)
+	}
+	return vp.SafeTop - 10
+}
+
+// PhoneDockBottomOffset returns the distance from the physical bottom edge of
+// the screen to the floating Liquid Glass home dock pill (20pt on 34pt Home
+// Indicator iPhones, 12pt when hwBottom == 0).
+func PhoneDockBottomOffset(hwBottom float32) float32 {
+	if hwBottom <= 0 {
+		return 12
+	}
+	return max(float32(14), hwBottom-14)
+}
+
+// PhoneDockScrollPadBottom returns bottom scroll content padding behind the
+// floating home dock so resting shelves clear the dock while scrolled items
+// glide underneath it to the screen edge.
+func PhoneDockScrollPadBottom(hwBottom float32, keyboardOpen bool) float32 {
+	if keyboardOpen {
+		return 12
+	}
+	return PhoneDockBottomOffset(hwBottom) + PhoneDockHeight + 16
+}
+
 func MobileBadgeCountText(n int) string {
 	if n <= 0 {
 		return ""

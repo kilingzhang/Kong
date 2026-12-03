@@ -99,11 +99,23 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 	}
 	threadBg.A = 255
 
-	navBarH := max(h, float32(48))
+	bleedTop, bleedRight, bleedBottom, bleedLeft := kit.PhoneShellBleedInsets(vp)
+	topInset := kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
+	navBarH := max(h, kit.PhoneTopBarRowHeight)
+	if vp.IsShort() && vp.KeyboardOpen {
+		navBarH = min(navBarH, float32(36))
+	}
+	navTotalH := topInset + navBarH
+	vsplitAvailH := max(float32(240), vp.UsableH+bleedTop+bleedBottom-navTotalH)
+	threadBotPad := float32(0)
+	if !vp.KeyboardOpen && vp.HWBottom > 0 {
+		threadBotPad = max(float32(0), vp.HWBottom-6)
+	}
 	renderThreadChromeAndContent := func(host ui.Element) {
 		host.Children(func() {
 			underlayProg := kit.MaxPhoneModalUnderlayProgress(c)
-			threadBody := ui.Column(c.Key("phone-thread-body")).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
+			threadBody := ui.Column(c.Key("phone-thread-body")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).
+				Padding(0, vp.SafeRight, threadBotPad, vp.SafeLeft)
 			if underlayProg > 0.005 {
 				host.Background(ui.Hex("#000000"))
 				threadBody.Background(threadBg)
@@ -112,7 +124,7 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 			threadBody.Children(func() {
 				w.RenderPhoneThreadNavBar(c, bar, t, p, m, h)
 				w.RenderPhoneSplitPaneRail(c, t, p, m)
-				w.RenderPhoneVerticalCompanionSplit(c, t, p, m, windowW, max(float32(240), vp.UsableH-navBarH))
+				w.RenderPhoneVerticalCompanionSplit(c, t, p, m, windowW, vsplitAvailH)
 				w.RenderContentSlot(c, t, p, m, h, 1)
 			})
 			w.RenderPhoneWorkspaceSheet(c, t, p, m)
@@ -139,23 +151,11 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 		// Cache both translating pages into GPU bitmaps so 120Hz spring slides
 		// move two textures instead of re-rasterizing both screens every frame.
 		if nav.animating {
-			edgeSep := p.Border.Alpha(0.75)
-			underlay := w.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0).
-				Cache().Translate(-windowW*0.22*rootPos, 0)
-			if nav.pushing {
-				underlay.IgnoreInput(true)
-			}
-			ui.Box(c.Key("phone-root-scrim")).Absolute().Fill().ZIndex(1).
-				Background(ui.RGBA(0, 0, 0, 0.16*rootPos)).IgnoreInput(true)
-			threadHost := ui.Column(c.Key("phone-thread-host")).Absolute().Fill().ZIndex(2).
-				Background(threadBg).Clip().Cache().
-				BorderWidth(0, 0, 0, 0.5).BorderColor(edgeSep).
-				Translate(windowW*(1-rootPos), 0).
-				Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24*rootPos))
-			if !nav.pushing {
-				threadHost.IgnoreInput(true)
-			}
-			renderThreadChromeAndContent(threadHost)
+			w.renderPhoneRootTransition(c, phoneRootTransitionArgs{
+				t: t, p: p, m: m, h: h, windowW: windowW, rootPos: rootPos, pushing: nav.pushing,
+				bleedTop: bleedTop, bleedRight: bleedRight, bleedBottom: bleedBottom, bleedLeft: bleedLeft,
+				threadBg: threadBg, renderThread: renderThreadChromeAndContent,
+			})
 			return
 		}
 
@@ -163,7 +163,8 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 		// Attach left-edge Draggable directly on threadHost (via StartBounds) rather than
 		// a ZIndex overlay so taps, vertical scrolling, and long-press text selection at
 		// the start of every line pass through unobstructed.
-		threadHost := ui.Column(c.Key("phone-thread-host")).Absolute().Fill().ZIndex(2).
+		threadHost := ui.Column(c.Key("phone-thread-host")).Absolute().
+			Top(-bleedTop).Right(-bleedRight).Bottom(-bleedBottom).Left(-bleedLeft).ZIndex(2).
 			Background(threadBg).Clip()
 		var dragX, popFrac float32
 		if allowEdgePop {
@@ -172,7 +173,7 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 				Axis:        ui.Horizontal,
 				Bounds:      &ui.Rect{W: dragW},
 				Rigid:       true,
-				StartBounds: &ui.Rect{X: 0, Y: navBarH, W: 28, H: 100000},
+				StartBounds: &ui.Rect{X: 0, Y: navTotalH, W: 28 + vp.SafeLeft, H: 100000},
 				Snap:        ui.Nearest(ui.Point{}, ui.Point{X: dragW}),
 				Animation:   w.GestureNavAnim(c),
 			}
@@ -187,8 +188,9 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 			if kit.HasTouchPointer(c) {
 				threadHost.Draggable(&w.NavB.PhoneRootPopOffset, dragOpts)
 			} else {
-				edgeTop := navBarH
-				edge = ui.Box(c.Key("phone-thread-edge-back")).Absolute().Left(0).Top(edgeTop).Bottom(0).
+				edgeTop := navTotalH - bleedTop
+				edge = ui.Box(c.Key("phone-thread-edge-back")).Absolute().
+					Left(-bleedLeft).Top(edgeTop).Bottom(-bleedBottom).
 					Width(kit.GestureMouseEdgeWidth).ZIndex(3)
 				edge.Draggable(&w.NavB.PhoneRootPopOffset, dragOpts)
 				dragSrc = edge
@@ -215,13 +217,52 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 		if popFrac > 0.005 {
 			w.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0).
 				Cache().Translate(-windowW*0.22*(1-popFrac), 0).IgnoreInput(true)
-			ui.Box(c.Key("phone-root-scrim")).Absolute().Fill().ZIndex(1).
+			ui.Box(c.Key("phone-root-scrim")).Absolute().
+				Top(-bleedTop).Right(-bleedRight).Bottom(-bleedBottom).Left(-bleedLeft).ZIndex(1).
 				Background(ui.RGBA(0, 0, 0, 0.16*(1-popFrac))).IgnoreInput(true)
 			threadHost.Cache().BorderWidth(0, 0, 0, 0.5).BorderColor(p.Border.Alpha(0.75)).
 				Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24*(1-popFrac)))
 		}
 		renderThreadChromeAndContent(threadHost)
 	})
+}
+
+type phoneRootTransitionArgs struct {
+	t            *ui.Theme
+	p            kit.Palette
+	m            kit.UIMetrics
+	h            float32
+	windowW      float32
+	rootPos      float32
+	pushing      bool
+	bleedTop     float32
+	bleedRight   float32
+	bleedBottom  float32
+	bleedLeft    float32
+	threadBg     ui.Color
+	renderThread func(ui.Element)
+}
+
+func (w *Controller) renderPhoneRootTransition(c *ui.Context, tr phoneRootTransitionArgs) {
+	edgeSep := tr.p.Border.Alpha(0.75)
+	underlay := w.renderPhoneSessionListPage(c, tr.t, tr.p, tr.m, tr.h).ZIndex(0).
+		Cache().Translate(-tr.windowW*0.22*tr.rootPos, 0)
+	if tr.pushing {
+		underlay.IgnoreInput(true)
+	}
+	ui.Box(c.Key("phone-root-scrim")).Absolute().
+		Top(-tr.bleedTop).Right(-tr.bleedRight).Bottom(-tr.bleedBottom).Left(-tr.bleedLeft).ZIndex(1).
+		Background(ui.RGBA(0, 0, 0, 0.16*tr.rootPos)).IgnoreInput(true)
+	threadHost := ui.Column(c.Key("phone-thread-host")).Absolute().
+		Top(-tr.bleedTop).Right(-tr.bleedRight).Bottom(-tr.bleedBottom).Left(-tr.bleedLeft).ZIndex(2).
+		Background(tr.threadBg).Clip().Cache().
+		BorderWidth(0, 0, 0, 0.5).BorderColor(edgeSep).
+		Translate(tr.windowW*(1-tr.rootPos), 0).
+		Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24*tr.rootPos))
+	if !tr.pushing {
+		threadHost.IgnoreInput(true)
+	}
+	tr.renderThread(threadHost)
 }
 
 func (w *Controller) renderPhonePaneBack(c *ui.Context, p kit.Palette, win *kit.WorkspaceWindow, primaryID, blockID string) {

@@ -32,32 +32,36 @@ func (w *Controller) RenderPhoneNodesTab(c *ui.Context, t *ui.Theme, p kit.Palet
 		}
 	}
 
-	ui.Column(c.Key("phone-nodes-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
-		w.renderPhoneNodesTopBar(c, p, tx, barHeight, disableMotion)
+	topInset := kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
+	rowH := kit.PhoneTopBarRowHeight
+	if w.IsDesktopPlatform() {
+		rowH = max(barHeight, kit.PhoneTopBarRowHeight)
+	}
+	totalTopH := topInset + rowH
+	padBottom := kit.PhoneDockScrollPadBottom(hwBottom, vp.KeyboardOpen)
 
-		ui.Box(c.Key("phone-nodes-scroll-wrap")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
-			scroll := ui.Scroll(c.Key("phone-nodes-scroll")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).
-				TrackScroll(&w.PhoneShell.NodesScroll).ScrollbarAxes(false, true)
-			scroll.Children(func() {
-				padBottom := float32(76) + hwBottom
-				ui.Column(c.Key("phone-nodes-content")).FillWidth().MinWidth(0).
-					Padding(8, 14, padBottom, 14).Gap(14).Children(func() {
-					if len(residents) > 0 {
-						w.renderPhoneNodesSectionTitle(c, p, "phone-nodes-rd-hdr", tx.RemoteDesktopResidentSection(), len(residents))
-						for i, rd := range residents {
-							w.renderPhoneNodesResidentCard(c, p, tx, i, rd, disableMotion)
-						}
+	ui.Box(c.Key("phone-nodes-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
+		scroll := ui.Scroll(c.Key("phone-nodes-scroll")).Absolute().Fill().
+			TrackScroll(&w.PhoneShell.NodesScroll).ScrollbarAxes(false, true)
+		scroll.Children(func() {
+			ui.Column(c.Key("phone-nodes-content")).FillWidth().MinWidth(0).
+				Padding(totalTopH+4, 14+vp.SafeRight, padBottom, 14+vp.SafeLeft).Gap(12).Children(func() {
+				if len(residents) > 0 {
+					w.renderPhoneNodesSectionTitle(c, p, "phone-nodes-rd-hdr", tx.RemoteDesktopResidentSection(), len(residents))
+					for i, rd := range residents {
+						w.renderPhoneNodesResidentCard(c, p, tx, i, rd, disableMotion)
 					}
-					for i, card := range cards {
-						w.renderPhoneNodesHostCard(c, p, tx, i, card, disableMotion)
-					}
-					if !hasRemote {
-						w.renderPhoneNodesEmptyHint(c, p, tx)
-					}
-				})
+				}
+				for i, card := range cards {
+					w.renderPhoneNodesHostCard(c, p, tx, i, card, disableMotion)
+				}
+				if !hasRemote {
+					w.renderPhoneNodesEmptyHint(c, p, tx)
+				}
 			})
-			kit.RenderMobileTopScrollEdge(c, "phone-nodes-top-edge", p.Canvas, 16, w.IsDesktopPlatform(), w.host.Material() == 0)
 		})
+
+		w.renderPhoneNodesTopBar(c, p, tx, vp, topInset, rowH, disableMotion)
 	})
 }
 
@@ -65,13 +69,22 @@ func (w *Controller) renderPhoneNodesTopBar(
 	c *ui.Context,
 	p kit.Palette,
 	tx locales.Messages,
-	barHeight float32,
+	vp kit.ViewportProfile,
+	topInset float32,
+	rowH float32,
 	disableMotion bool,
 ) {
-	topH := max(barHeight, float32(54))
+	totalTopH := topInset + rowH
 	pairLabel := tx.MobileNodesPairScan()
-	bar := ui.Row(c.Key("phone-nodes-topbar")).FillWidth().Height(topH).Shrink(0).
-		Padding(0, 14).Gap(8).AlignItems(ui.Center)
+	bar := ui.Row(c.Key("phone-nodes-topbar")).Absolute().Top(0).Left(0).Right(0).
+		Height(totalTopH).Padding(topInset, 14+vp.SafeRight, 0, 14+vp.SafeLeft).
+		Gap(8).AlignItems(ui.Center).ZIndex(6)
+	scrolled := w.PhoneShell.NodesScroll.Y > 4
+	if scrolled {
+		topBg := p.Canvas
+		topBg.A = 255
+		kit.ApplyMobileOverlayPaneGlass(c, bar, topBg, w.IsDesktopPlatform(), w.host.Material() == 0)
+	}
 	bar.Children(func() {
 		ui.Text(c, tx.MobileNodesTitle()).FontSize(20).FontWeight(700).TextColor(p.Text).SingleLine()
 		ui.Spacer(c)
@@ -96,7 +109,7 @@ func (w *Controller) renderPhoneNodesTopBar(
 			w.host.MobileOpenPairHostEntry()
 		})
 
-		if w.PhoneShell.NodesScroll.Y > 4 {
+		if scrolled {
 			ui.Box(c.Key("phone-nodes-topbar-hairline")).Absolute().Left(0).Right(0).Bottom(0).
 				Height(0.5).Background(p.Border.Alpha(0.65)).IgnoreInput(true)
 		}

@@ -19,15 +19,18 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 	s.shelves.HoveredProjectID = ""
 
 	phoneRoot := s.h.UsesPhoneSessionRoot()
-	bodyPadH := float32(8)
+	bodyPadLeft, bodyPadRight, bodyPadBottom := float32(8), float32(8), float32(6)
 	bodyGap := float32(2)
 	listGap := float32(1)
 	if phoneRoot {
-		bodyPadH = 14
-		bodyGap = 8
+		vp := s.h.Viewport()
+		bodyPadLeft = 14 + vp.SafeLeft
+		bodyPadRight = 14 + vp.SafeRight
+		bodyPadBottom = 0
+		bodyGap = 6
 		listGap = 4
 	}
-	ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).Padding(topPadding, bodyPadH, 6, bodyPadH).Gap(bodyGap).Children(func() {
+	ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).Padding(topPadding, bodyPadRight, bodyPadBottom, bodyPadLeft).Gap(bodyGap).Children(func() {
 		s.renderAgentSidebarHeader(c, t, p, m, tx)
 		s.renderMobileStatusFilterPills(c, t, p, tx)
 
@@ -75,7 +78,10 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			} else if _, winH := c.Size(); winH > topPadding+110 {
 				hdrOffset := float32(110)
 				if phoneRoot {
-					hdrOffset = 152
+					hdrOffset = 148
+					if s.h.PhoneBottomDockActive() {
+						hdrOffset += kit.PhoneTopSafeInset(s.h.Viewport(), s.h.IsDesktopPlatform())
+					}
 				}
 				if winH > topPadding+hdrOffset {
 					viewportH = winH - topPadding - hdrOffset
@@ -87,7 +93,8 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 				listPadBottom = 10
 			}
 			if s.h.PhoneBottomDockActive() {
-				listPadBottom += 72 + s.h.Viewport().HWBottom
+				vp := s.h.Viewport()
+				listPadBottom = kit.PhoneDockScrollPadBottom(vp.HWBottom, vp.KeyboardOpen)
 			}
 			list.Children(func() {
 				ui.Column(c.Key("sidebar-session-lists")).MinHeight(viewportH).MinWidth(0).Padding(0, 0, listPadBottom, 0).Gap(listGap).Shrink(0).Children(func() {

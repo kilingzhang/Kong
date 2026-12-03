@@ -41,11 +41,23 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 	}
 	bg.A = 255
 
-	headerH := max(barHeight, float32(54))
-	root := ui.Column(c.Key("phone-home-root")).Absolute().Fill().Background(bg).Clip()
+	headerH := kit.PhoneTopBarRowHeight
+	if w.IsDesktopPlatform() {
+		headerH = max(barHeight, kit.PhoneTopBarRowHeight)
+	}
+	bleedTop, bleedRight, bleedBottom, bleedLeft := kit.PhoneShellBleedInsets(vp)
+	underlayProg := kit.MaxPhoneModalUnderlayProgress(c)
+
+	root := ui.Column(c.Key("phone-home-root")).Absolute().
+		Top(-bleedTop).Right(-bleedRight).Bottom(-bleedBottom).Left(-bleedLeft).
+		Background(bg).Clip()
 	root.Children(func() {
 		body := ui.Column(c.Key("phone-home-body")).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
-		kit.ApplyCupertinoUnderlayTransform(c, body, kit.MaxPhoneModalUnderlayProgress(c))
+		if underlayProg > 0.005 {
+			root.Background(ui.Hex("#000000"))
+			body.Background(bg)
+			kit.ApplyCupertinoUnderlayTransform(c, body, underlayProg)
+		}
 		body.Children(func() {
 			switch w.PhoneShell.Tab {
 			case kit.PhoneTabPulse:
@@ -58,7 +70,7 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 		})
 
 		if !kbOpen {
-			w.renderPhoneHomeDock(c, t, p, tx, pending, hwBottom)
+			w.renderPhoneHomeDock(c, t, p, tx, pending, vp, hwBottom)
 		}
 		w.RenderPhoneNewTaskSheet(c, t, p, m)
 	})
@@ -71,12 +83,13 @@ func (w *Controller) renderPhoneHomeDock(
 	p kit.Palette,
 	tx locales.Messages,
 	pending int,
+	vp kit.ViewportProfile,
 	hwBottom float32,
 ) {
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
-	bottomOffset := max(float32(10), hwBottom+6)
-	dock := ui.Row(c.Key("phone-home-dock")).Absolute().Left(16).Right(16).Bottom(bottomOffset).
-		Height(52).Gap(10).AlignItems(ui.Center).ZIndex(12).PassThrough()
+	bottomOffset := kit.PhoneDockBottomOffset(hwBottom)
+	dock := ui.Row(c.Key("phone-home-dock")).Absolute().Left(16+vp.SafeLeft).Right(16+vp.SafeRight).Bottom(bottomOffset).
+		Height(kit.PhoneDockHeight).Gap(10).AlignItems(ui.Center).ZIndex(12).PassThrough()
 	dock.Children(func() {
 		pill := ui.Row(c.Key("phone-home-dock-pill")).Grow(1).MinWidth(0).Height(52).
 			Radius(26).Padding(4).Gap(2).AlignItems(ui.Center)
