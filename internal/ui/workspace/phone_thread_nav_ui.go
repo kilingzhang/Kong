@@ -390,6 +390,33 @@ func (w *Controller) buildPhoneNavOverflowActions(
 	isSingleInLayer bool,
 ) []kit.ActionSheetItem {
 	var items []kit.ActionSheetItem
+	if w.NavA.PhoneWorkspace && !isSingleInLayer && layer != nil && layer.Layout != nil && wl != nil && win != nil {
+		var paneIDs []string
+		kit.CollectLeafBlockIDs(layer.Layout, &paneIDs)
+		focusedID := win.FocusedBlockID
+		for _, pid := range paneIDs {
+			targetID := pid
+			targetBlk := wl.Blocks[targetID]
+			if targetBlk == nil {
+				continue
+			}
+			lbl := w.BlockTitle(tx, targetBlk)
+			if targetID == focusedID {
+				lbl = "✓ " + lbl
+			}
+			items = append(items, kit.ActionSheetItem{
+				Label: lbl,
+				Run: func() {
+					win.FocusedBlockID = targetID
+					if win.ZoomedBlockID != "" && win.ZoomedBlockID != targetID {
+						win.ZoomedBlockID = ""
+					}
+					w.host.RecordWorkspaceNav()
+					w.host.InvalidateAllWindows()
+				},
+			})
+		}
+	}
 	if wl != nil && win != nil && layer != nil && blk != nil {
 		peerSplitPct := float32(50)
 		if w.host.InterfacePrefs().GoldenSplits {

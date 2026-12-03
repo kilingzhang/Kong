@@ -24,7 +24,8 @@ func (w *Controller) UsesPhoneSessionRoot() bool {
 // secondary pane is there to leave first.
 func (w *Controller) CanPopPhoneRoot() bool {
 	return w != nil && w.UsesPhoneSessionRoot() && !w.NavA.PhoneOnSessionList &&
-		!w.CanPopCompactPane() && !w.host.OverlaysBlockingNavigation()
+		!w.CanPopCompactPane() && w.PhoneShell.ActiveModal == kit.PhoneModalNone &&
+		!w.host.OverlaysBlockingNavigation()
 }
 
 // enterPhoneThreadView navigates from the standalone mobile Session List page into
@@ -32,6 +33,9 @@ func (w *Controller) CanPopPhoneRoot() bool {
 func (w *Controller) EnterPhoneThreadView() {
 	if w == nil {
 		return
+	}
+	if w.NavA.PhoneOnSessionList {
+		w.PhoneShell.ActiveModal = kit.PhoneModalNone
 	}
 	w.NavA.CompactSidebarOpen = false
 	w.NavA.PhoneOnSessionList = false
@@ -51,6 +55,11 @@ func (w *Controller) ReturnToPhoneSessionList(c *ui.Context) {
 	w.NavA.CompactSidebarOpen = false
 	w.NavB.PhoneRootPopOffset = ui.Point{}
 	w.NavA.PhoneOnSessionList = true
+	w.PhoneShell.ActiveModal = kit.PhoneModalNone
+	if w.PhoneShell.EnteredFromPulse {
+		w.PhoneShell.Tab = kit.PhoneTabPulse
+		w.PhoneShell.EnteredFromPulse = false
+	}
 	if c != nil {
 		c.Invalidate()
 	} else {

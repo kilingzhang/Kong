@@ -164,6 +164,12 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 		t.Fatalf("expected dangerous command preview inside Pulse approval card; texts=%v", tt.Texts())
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-pulse", tt)
+	darkPrevScheme := a.prefs.Interface.Scheme
+	a.prefs.Interface.Scheme = 2
+	tt.Frame()
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-pulse-dark", tt)
+	a.prefs.Interface.Scheme = darkPrevScheme
+	tt.Frame()
 
 	// Switch dock tabs and verify state transitions.
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabSessions())

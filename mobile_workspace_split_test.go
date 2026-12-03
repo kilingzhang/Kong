@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -207,6 +208,7 @@ func TestMobileWorkspaceSplitThreadNavBarAndWorkspaceSheet(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt2-phone-workspace-diff-light", tt)
 	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalWorkspace {
 		t.Fatalf("expected ActiveModal=PhoneModalWorkspace, got %v", a.wsCtrl().PhoneShell.ActiveModal)
 	}
@@ -342,6 +344,7 @@ func TestMobileWorkspaceSplitSyncedRailAndOverviewMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt2-phone-split-overview-light", tt)
 	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalSplitOverview {
 		t.Fatalf("expected ActiveModal=PhoneModalSplitOverview, got %v", a.wsCtrl().PhoneShell.ActiveModal)
 	}
@@ -443,6 +446,9 @@ func TestMobileWorkspaceSplitVerticalCompanionPinDragAndClose(t *testing.T) {
 		t.Fatalf("expected upward drag to clamp SplitTopPct at 0.30, got %.3f", got)
 	}
 
+	a.wsCtrl().PhoneShell.SplitTopKind = kit.MobileVSplitDiff
+	tt.Frame()
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt2-phone-vsplit-diff-light", tt)
 	a.wsCtrl().PhoneShell.SplitTopKind = kit.MobileVSplitTerminal
 	tt.Frame()
 	if !tt.HasText(tx.MobileVSplitTerminal()) {

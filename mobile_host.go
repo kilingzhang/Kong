@@ -56,7 +56,6 @@ func (h *workspaceHost) MobilePendingApprovalItems(tx locales.Messages) []kit.Mo
 	return out
 }
 
-//archlint:keep Phase 0 contract called by MobilePendingApprovalItems across package boundary
 func describeMobilePendingRequest(tx locales.Messages, req agentproto.PendingRequest) (title, summary, cmdPreview string, danger bool) {
 	title = tx.AgentReqCommandTitle()
 	switch req.Kind {
@@ -440,7 +439,14 @@ func (h *workspaceHost) MobileStartSideChatWithPrompt(chatBlockID, prompt string
 	if h == nil || h.a == nil || chatBlockID == "" {
 		return
 	}
+	wsCtrl := h.a.wsCtrl()
+	prevModal := wsCtrl.PhoneShell.ActiveModal
+	prevTab := wsCtrl.PhoneShell.WorkspaceSheetTab
 	h.a.companion().StartSideChat(chatBlockID, prompt)
+	if prevModal == kit.PhoneModalWorkspace {
+		wsCtrl.PhoneShell.ActiveModal = kit.PhoneModalWorkspace
+		wsCtrl.PhoneShell.WorkspaceSheetTab = prevTab
+	}
 }
 
 func (h *workspaceHost) MobilePromoteSideChat(sessionID string) {

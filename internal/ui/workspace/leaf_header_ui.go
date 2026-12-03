@@ -71,6 +71,9 @@ func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 	if hc == nil || hc.blk == nil || hc.blk.Kind == kit.BlockKindRightPanel {
 		return
 	}
+	if w.UsesPhoneSessionRoot() && !w.NavA.PhoneOnSessionList && hc.geo.isTiled && !hc.vis.isCreationPane && !hc.vis.isSideChatPane {
+		return
+	}
 	t, p, m, tx := hc.t, hc.p, hc.m, hc.tx
 	wl, win, layer, blk := hc.wl, hc.win, hc.layer, hc.blk
 	isTiled, isTopLeft, isTopRight := hc.geo.isTiled, hc.geo.isTopLeft, hc.geo.isTopRight

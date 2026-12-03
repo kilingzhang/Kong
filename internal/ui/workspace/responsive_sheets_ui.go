@@ -44,11 +44,7 @@ type phoneRootNavState struct {
 }
 
 func (w *Controller) renderPhoneSessionListPage(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) ui.Element {
-	page := ui.Column(c.Key("phone-session-list-page")).Absolute().Fill().Clip()
-	page.Children(func() {
-		w.Sidebar(c, t, p, m, max(barHeight, 54))
-	})
-	return page
+	return w.RenderPhoneHomePage(c, t, p, m, barHeight)
 }
 
 func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, shell ui.Element, args PhoneRootNavArgs) {
@@ -96,27 +92,33 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 		}
 	}
 
-	renderThreadChromeAndContent := func(host ui.Element) {
-		host.Children(func() {
-			if w.NavA.CompactTogglePane == "" {
-				chrome := ui.Row(c.Key("compact-chrome")).FillWidth().Height(h).Shrink(0).
-					Padding(0, 8, 0, max(8, float32(bar.Left)+8)).AlignItems(ui.Center)
-				chrome.Children(func() {
-					if !w.RenderPhoneCompactChromeBack(c, p) {
-						w.renderPhoneSessionListBack(c, p, "chrome")
-					}
-				})
-			}
-			w.RenderContentSlot(c, t, p, m, h, 1)
-		})
-	}
-
 	_, activeSurface, _, _ := w.host.MainSurfaces(t, p)
 	threadBg := activeSurface
 	if threadBg.A < 255 {
 		threadBg = p.Canvas
 	}
 	threadBg.A = 255
+
+	navBarH := max(h, float32(48))
+	renderThreadChromeAndContent := func(host ui.Element) {
+		host.Children(func() {
+			underlayProg := kit.MaxPhoneModalUnderlayProgress(c)
+			threadBody := ui.Column(c.Key("phone-thread-body")).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
+			if underlayProg > 0.005 {
+				host.Background(ui.Hex("#000000"))
+				threadBody.Background(threadBg)
+				kit.ApplyCupertinoUnderlayTransform(c, threadBody, underlayProg)
+			}
+			threadBody.Children(func() {
+				w.RenderPhoneThreadNavBar(c, bar, t, p, m, h)
+				w.RenderPhoneSplitPaneRail(c, t, p, m)
+				w.RenderPhoneVerticalCompanionSplit(c, t, p, m, windowW, max(float32(240), vp.UsableH-navBarH))
+				w.RenderContentSlot(c, t, p, m, h, 1)
+			})
+			w.RenderPhoneWorkspaceSheet(c, t, p, m)
+			w.RenderPhoneSplitOverviewSheet(c, t, p, m)
+		})
+	}
 
 	shell.Children(func() {
 		// At rest on Level 0 (Session List root page): zero workspace rendering overhead.
@@ -128,7 +130,7 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 
 		// Live 1:1 left-edge swipe-back from Level 1 (Thread) to Level 0 (Session List).
 		allowEdgePop := !w.NavA.PhoneOnSessionList && !nav.animating && w.UseTouchUI(c) &&
-			!w.CanPopCompactPane() && !w.host.OverlaysBlockingNavigation()
+			!w.CanPopCompactPane() && w.PhoneShell.ActiveModal == kit.PhoneModalNone && !w.host.OverlaysBlockingNavigation()
 		if !allowEdgePop {
 			w.NavB.PhoneRootPopOffset = ui.Point{}
 		}
@@ -170,7 +172,7 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 				Axis:        ui.Horizontal,
 				Bounds:      &ui.Rect{W: dragW},
 				Rigid:       true,
-				StartBounds: &ui.Rect{X: 0, Y: h, W: 28, H: 100000},
+				StartBounds: &ui.Rect{X: 0, Y: navBarH, W: 28, H: 100000},
 				Snap:        ui.Nearest(ui.Point{}, ui.Point{X: dragW}),
 				Animation:   w.GestureNavAnim(c),
 			}
@@ -185,10 +187,7 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 			if kit.HasTouchPointer(c) {
 				threadHost.Draggable(&w.NavB.PhoneRootPopOffset, dragOpts)
 			} else {
-				edgeTop := max(h, m.PaneHeaderHeight)
-				if w.NavA.CompactTogglePane == "" {
-					edgeTop += h
-				}
+				edgeTop := navBarH
 				edge = ui.Box(c.Key("phone-thread-edge-back")).Absolute().Left(0).Top(edgeTop).Bottom(0).
 					Width(kit.GestureMouseEdgeWidth).ZIndex(3)
 				edge.Draggable(&w.NavB.PhoneRootPopOffset, dragOpts)

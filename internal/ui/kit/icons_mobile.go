@@ -6,7 +6,6 @@ import (
 )
 
 var (
-	//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
 	MobilePulseIcon = IconRef{
 		Symbol: "waveform.path.ecg",
 		Weight: sfsymbols.Medium,
@@ -16,7 +15,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
 	MobileSessionsIcon = IconRef{
 		Symbol: "bubble.left.and.bubble.right",
 		Weight: sfsymbols.Medium,
@@ -27,7 +25,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
 	MobileNodesIcon = IconRef{
 		Symbol: "desktopcomputer",
 		Weight: sfsymbols.Medium,
@@ -38,7 +35,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
 	MobileGridOverviewIcon = IconRef{
 		Symbol: "square.grid.2x2",
 		Weight: sfsymbols.Medium,
@@ -51,7 +47,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
 	MobileCameraSnapIcon = IconRef{
 		Symbol: "camera.viewfinder",
 		Weight: sfsymbols.Medium,
@@ -62,7 +57,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
 	MobileSplitVerticalIcon = IconRef{
 		Symbol: "rectangle.split.1x2",
 		Weight: sfsymbols.Medium,

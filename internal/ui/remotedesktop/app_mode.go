@@ -865,7 +865,6 @@ func (r *Controller) exitRDMiniMonitor(st *remoteDesktopState) {
 }
 
 // OpenHostWithViewMode connects to rec and applies an initial "app" or "desktop" view mode.
-//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
 func (r *Controller) OpenHostWithViewMode(rec kongproto.HostRecord, viewMode string) {
 	if r == nil {
 		return
@@ -891,7 +890,6 @@ func (r *Controller) OpenHostWithViewMode(rec kongproto.HostRecord, viewMode str
 }
 
 // RenderCompactStage renders a compact embedded Remote Desktop stream for phone vertical split panes.
-//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
 func (r *Controller) RenderCompactStage(c *ui.Context, p kit.Palette, availW, availH float32) bool {
 	if r == nil || !r.IsOpen() {
 		return false

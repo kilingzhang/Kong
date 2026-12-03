@@ -119,7 +119,6 @@ type phoneModalUnderlayState struct {
 	entries []phoneModalUnderlayEntry
 }
 
-//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
 func SetPhoneModalUnderlayProgress(c *ui.Context, key string, prog float32) {
 	if c == nil || key == "" {
 		return
@@ -143,7 +142,6 @@ func SetPhoneModalUnderlayProgress(c *ui.Context, key string, prog float32) {
 	st.entries = append(st.entries, phoneModalUnderlayEntry{key: key, prog: prog})
 }
 
-//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
 func ClearPhoneModalUnderlayProgress(c *ui.Context, key string) {
 	if c == nil || key == "" {
 		return
@@ -160,7 +158,6 @@ func ClearPhoneModalUnderlayProgress(c *ui.Context, key string) {
 	st.entries = out
 }
 
-//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
 func MaxPhoneModalUnderlayProgress(c *ui.Context) float32 {
 	if c == nil {
 		return 0
@@ -177,7 +174,6 @@ func MaxPhoneModalUnderlayProgress(c *ui.Context) float32 {
 	return max(float32(0), min(float32(1), best))
 }
 
-//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
 func ApplyCupertinoUnderlayTransform(c *ui.Context, el ui.Element, prog float32) {
 	if !el.Valid() || prog <= 0.005 || MotionContextDisabled(c) {
 		return
@@ -189,7 +185,6 @@ func ApplyCupertinoUnderlayTransform(c *ui.Context, el ui.Element, prog float32)
 	el.Scale(scale, scale).Translate(0, -6*prog).Radius(18*prog).Clip()
 }
 
-//archlint:keep Phase 0 contract for parallel worktree callers; remove in Phase 2
 func MobileBadgeCountText(n int) string {
 	if n <= 0 {
 		return ""
