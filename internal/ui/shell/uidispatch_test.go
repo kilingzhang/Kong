@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestUIDispatchFIFOOrderAndBatchCoalescing(t *testing.T) {
@@ -82,5 +84,37 @@ func TestActionBlockedToastSetsTitleAndReason(t *testing.T) {
 	ctl.ActionBlockedToast("Action", "")
 	if len(ctl.Toasts.Pending) != 1 {
 		t.Fatal("empty reason must not queue blocked toast")
+	}
+}
+
+func TestQueueToastSpecPreservesActionAndDeduplicatesID(t *testing.T) {
+	t.Parallel()
+	fh := newFakeHost()
+	ctl := New(fh)
+	called := 0
+	ctl.QueueToastSpec(ui.Toast{
+		ID:       "settle-undo",
+		Type:     "success",
+		Title:    "First",
+		Action:   "Undo",
+		OnAction: func() { called++ },
+	})
+	ctl.QueueToastSpec(ui.Toast{
+		ID:       "settle-undo",
+		Type:     "success",
+		Title:    "Second",
+		Action:   "Undo",
+		OnAction: func() { called++ },
+	})
+	if len(ctl.Toasts.Pending) != 1 {
+		t.Fatalf("expected deduplicated pending toast, got %d", len(ctl.Toasts.Pending))
+	}
+	got := ctl.Toasts.Pending[0]
+	if got.Title != "Second" || got.Action != "Undo" || got.OnAction == nil {
+		t.Fatalf("unexpected queued toast spec: %+v", got)
+	}
+	got.OnAction()
+	if called != 1 {
+		t.Fatalf("expected OnAction called once, got %d", called)
 	}
 }

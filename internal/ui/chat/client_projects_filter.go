@@ -68,6 +68,9 @@ func (a *Controller) connectedProjectPickerServer(targetBlockID string) string {
 	if sid != gateway.LocalServerID && a.gwMgr.HasControlBackendFor(sid) {
 		return sid
 	}
+	if !a.Host.IsDesktopPlatform() && a.gwMgr.HasControlBackendFor(gateway.LocalServerID) {
+		return gateway.LocalServerID
+	}
 	for _, host := range a.gwMgr.RemoteHostsSnapshot() {
 		if !host.Disabled && a.gwMgr.HasControlBackendFor(host.ID) {
 			return host.ID
@@ -326,89 +329,6 @@ func (a *Controller) AgentSetSessionPinned(sessionID string, pinned bool) {
 func (a *Controller) AgentToggleSessionPin(sessionID string) {
 	if sess, ok := a.AgentFindSession(sessionID); ok {
 		a.AgentSetSessionPinned(sessionID, sess.PinnedAt == nil)
-	}
-}
-
-func (a *Controller) AgentSetSessionSettled(sessionID string, settled bool) {
-	if sessionID == "" {
-		return
-	}
-	sid, _ := kit.SplitServerEntityID(sessionID)
-	applyLocal := func() (found bool, prevSettled, prevPinned *int64, prevPinOrder string, prevUnread bool, prevAckedKey string) {
-		nowMs := time.Now().UnixMilli()
-		a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
-			if !found {
-				found = true
-				prevSettled = s.SettledAt
-				prevPinned = s.PinnedAt
-				prevPinOrder = s.PinOrderKey
-				prevUnread = s.HasUnread
-				prevAckedKey = s.AckedUnreadKey
-			}
-			if settled {
-				t := nowMs
-				s.SettledAt = &t
-				s.PinnedAt = nil
-				s.PinOrderKey = ""
-				s.ClearUnread()
-			} else {
-				s.SettledAt = nil
-			}
-			return true
-		})
-		return found, prevSettled, prevPinned, prevPinOrder, prevUnread, prevAckedKey
-	}
-	found, prevSettled, prevPinned, prevPinOrder, prevUnread, prevAckedKey := applyLocal()
-	if settled && a.State.SidebarShelves.KeepActiveUnreadSessionID == sessionID {
-		a.State.SidebarShelves.KeepActiveUnreadSessionID = ""
-	}
-	if found {
-		a.Host.MobileRuntime().SyncLiveActivity()
-		a.Host.InvalidateAllWindows()
-	}
-	gen := a.gwMgr.ServerGenFor(sid)
-	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		var out struct {
-			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
-		}
-		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.session.settle", map[string]any{
-			"session_id": sessionID,
-			"settled":    settled,
-		}, &out)
-		a.AgentRunMain(func() {
-			if a.gwMgr.ServerGenFor(sid) != gen {
-				return
-			}
-			if err != nil {
-				if found {
-					a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
-						s.SettledAt = prevSettled
-						s.PinnedAt = prevPinned
-						s.PinOrderKey = prevPinOrder
-						s.HasUnread = prevUnread
-						s.AckedUnreadKey = prevAckedKey
-						return true
-					})
-					a.Host.MobileRuntime().SyncLiveActivity()
-					a.Host.InvalidateAllWindows()
-				}
-				a.Host.QueueErrorToast(err)
-				return
-			}
-			a.gwMgr.RecordMutationAgentIndex(sid, out.Index)
-			if settled {
-				a.agentUnbindSessionPanes(sessionID)
-			}
-			a.Host.InvalidateAllWindows()
-		})
-	})
-}
-
-func (a *Controller) AgentToggleSessionSettled(sessionID string) {
-	if sess, ok := a.AgentFindSession(sessionID); ok {
-		a.AgentSetSessionSettled(sessionID, sess.SettledAt == nil)
 	}
 }
 

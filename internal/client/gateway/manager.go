@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
-	"kong/internal/client/agentchat"
 	"kong/internal/pathfmt"
 	"reflect"
 	"sort"
@@ -111,9 +110,11 @@ func (g *Manager) SetActiveGateway(gw Client, gatewayID, label, route string, rt
 		return
 	}
 	nextID := strings.TrimSpace(gatewayID)
+	switched := false
 	g.rt.Mu.Lock()
 	if nextID != "" && g.rt.ActiveGatewayID != "" && nextID != g.rt.ActiveGatewayID {
-		g.profileSync().ResetOnGatewaySwitch()
+		switched = true
+		clear(g.rt.NodeConfigs)
 	}
 	g.rt.Client = gw
 	g.rt.ActiveGatewayID = nextID
@@ -121,6 +122,9 @@ func (g *Manager) SetActiveGateway(gw Client, gatewayID, label, route string, rt
 	g.rt.ActiveGatewayRoute = strings.TrimSpace(route)
 	g.rt.ActiveGatewayRTTMs = rttMs
 	g.rt.Mu.Unlock()
+	if switched {
+		g.profileSync().ResetOnGatewaySwitch()
+	}
 }
 
 // updateActiveGatewayRTT updates the live RTT display when the active gateway
@@ -251,6 +255,9 @@ func (g *Manager) ApplyConnectedGateway(gw Client, boot kongrpc.BootstrapOutput,
 		g.SyncRemoteHostsFromLocalServer()
 	}
 	g.RefreshIngressPairedClientsAsync()
+	g.FlushServerEdits()
+	g.profileSync().FlushPending()
+	g.host.OnGatewayConnectedFlush()
 	if !g.host.IsDesktopPlatform() {
 		if !sameEpoch {
 			g.host.ResetLiveActivitySyncState()
@@ -297,6 +304,9 @@ func (g *Manager) ApplyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.Boot
 		g.host.SyncLiveActivityTokensToAllServers()
 	}
 	g.RefreshIngressPairedClientsAsync()
+	g.FlushServerEdits()
+	g.profileSync().FlushPending()
+	g.host.OnGatewayConnectedFlush()
 	g.host.SyncKeepAlive()
 	g.host.InvalidateAllWindows()
 }
@@ -334,6 +344,95 @@ func (g *Manager) RefreshIngressPairedClientsAsync() {
 			}
 		})
 	}()
+}
+
+func (g *Manager) BootstrapStore() *BootstrapGatewayStore {
+	if g == nil {
+		return nil
+	}
+	g.rt.Mu.RLock()
+	defer g.rt.Mu.RUnlock()
+	return g.rt.BootstrapStore
+}
+
+// ActiveIngressHostID returns the canonical host or gateway ID for the active ingress server.
+func (g *Manager) ActiveIngressHostID() string {
+	if g == nil {
+		return ""
+	}
+	if gw := g.Gateway(); gw != nil {
+		if hid := strings.TrimSpace(gw.HostID()); hid != "" {
+			return hid
+		}
+	}
+	if hid := strings.TrimSpace(g.srv.Status.HostID); hid != "" {
+		return hid
+	}
+	g.rt.Mu.RLock()
+	activeID := strings.TrimSpace(g.rt.ActiveGatewayID)
+	store := g.rt.BootstrapStore
+	g.rt.Mu.RUnlock()
+	if store != nil {
+		sel := pathfmt.FirstNonEmptyString(activeID, strings.TrimSpace(store.SelectedGatewayID()))
+		if sel != "" {
+			for _, rec := range store.List() {
+				if strings.EqualFold(strings.TrimSpace(rec.ID), sel) ||
+					(rec.HostID != "" && strings.EqualFold(strings.TrimSpace(rec.HostID), sel)) {
+					return pathfmt.FirstNonEmptyString(strings.TrimSpace(rec.HostID), strings.TrimSpace(rec.ID))
+				}
+			}
+		}
+	}
+	return activeID
+}
+
+// MatchesIngressHostID reports whether a persisted gateway host ID belongs to the current ingress server.
+func (g *Manager) MatchesIngressHostID(saved string) bool {
+	saved = strings.TrimSpace(saved)
+	if saved == "" {
+		// Entries queued before a host ID was known stay usable; the outbox
+		// cannot attribute them to a different host.
+		return true
+	}
+	if g == nil {
+		return false
+	}
+	active := g.ActiveIngressHostID()
+	if active == "" {
+		// Cold start before any gateway is connected: keep persisted entries
+		// instead of hiding them until the first connection resolves a host.
+		return true
+	}
+	if strings.EqualFold(saved, active) || strings.EqualFold(saved, strings.TrimSpace(g.srv.Status.HostID)) {
+		return true
+	}
+	if gw := g.Gateway(); gw != nil {
+		if hid := strings.TrimSpace(gw.HostID()); hid != "" && strings.EqualFold(saved, hid) {
+			return true
+		}
+	}
+	g.rt.Mu.RLock()
+	activeID := strings.TrimSpace(g.rt.ActiveGatewayID)
+	store := g.rt.BootstrapStore
+	g.rt.Mu.RUnlock()
+	if activeID != "" && strings.EqualFold(saved, activeID) {
+		return true
+	}
+	if store != nil {
+		sel := pathfmt.FirstNonEmptyString(activeID, strings.TrimSpace(store.SelectedGatewayID()))
+		if sel != "" {
+			for _, rec := range store.List() {
+				if strings.EqualFold(strings.TrimSpace(rec.ID), sel) ||
+					(rec.HostID != "" && strings.EqualFold(strings.TrimSpace(rec.HostID), sel)) {
+					if strings.EqualFold(saved, strings.TrimSpace(rec.ID)) ||
+						(rec.HostID != "" && strings.EqualFold(saved, strings.TrimSpace(rec.HostID))) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // activeGatewaySummary returns the active ingress gateway metadata for Settings UI display.
@@ -780,68 +879,6 @@ func (g *Manager) StoreNodeConfig(nodeID string, nc kongproto.NodeConfig) {
 	g.rt.Mu.Unlock()
 	if g.CanOpenInLocalHostShell(nodeID) {
 		netproxy.ApplyConfig(nc.Proxy)
-	}
-}
-
-func (g *Manager) ApplyServerDraftsSnapshot(serverID string, drafts map[string]agentproto.ComposerDraft) {
-	if g == nil || len(drafts) == 0 {
-		return
-	}
-	sid := pathfmt.NormalizeServerID(serverID)
-	st := g.host.ComposerDraftsState()
-	st.WriteMu.Lock()
-	defer st.WriteMu.Unlock()
-	st.Loaded = true
-	if st.Entries == nil {
-		st.Entries = make(map[string]agentchat.PersistedDraft, len(drafts))
-	}
-	for k, d := range drafts {
-		qKey := agentchat.QualifyComposerDraftKey(sid, k)
-		if _, pending := st.PendingKeys[qKey]; pending || st.InFlightKeys[qKey] > 0 {
-			continue
-		}
-		if d.UpdatedAtMs > 0 {
-			if localAt := st.LastLocalAtMs[qKey]; localAt > 0 && d.UpdatedAtMs < localAt {
-				continue
-			}
-			if existing, ok := st.Entries[qKey]; ok && existing.UpdatedAtMs > d.UpdatedAtMs {
-				continue
-			}
-		}
-		qSess := strings.TrimSpace(d.SessionID)
-		if sid != LocalServerID && qSess != "" {
-			qSess = pathfmt.QualifyServerEntityID(sid, qSess)
-		}
-		qProj := strings.TrimSpace(d.ProjectID)
-		if sid != LocalServerID && qProj != "" {
-			qProj = pathfmt.QualifyServerEntityID(sid, qProj)
-		}
-		st.Entries[qKey] = agentchat.PersistedDraft{
-			Key:                      qKey,
-			SessionID:                qSess,
-			ProjectID:                qProj,
-			Draft:                    d.Draft,
-			EngineOverride:           d.EngineOverride,
-			ModelOverride:            d.ModelOverride,
-			EffortOverride:           d.EffortOverride,
-			SandboxOverride:          d.SandboxOverride,
-			ContextWindowOverride:    d.ContextWindowOverride,
-			AlwaysThinkingOverride:   d.AlwaysThinkingOverride,
-			UltracodeOverride:        d.UltracodeOverride,
-			ProviderInstanceOverride: d.ProviderInstanceOverride,
-			Attachments:              append([]string(nil), d.Attachments...),
-			Media:                    append([]agentproto.MediaInput(nil), d.Media...),
-			SelectedSkills:           append([]agentproto.SkillInput(nil), d.SelectedSkills...),
-			Mentions:                 append([]agentproto.MentionInput(nil), d.Mentions...),
-			ReqActiveID:              d.ReqActiveID,
-			ReqQuestionIdx:           d.ReqQuestionIdx,
-			ReqScopeSession:          d.ReqScopeSession,
-			ReqDraftAnswers:          d.ReqDraftAnswers,
-			ReqOtherSelected:         d.ReqOtherSelected,
-			ReqOtherText:             d.ReqOtherText,
-			ReqMultiSelect:           d.ReqMultiSelect,
-			UpdatedAtMs:              d.UpdatedAtMs,
-		}
 	}
 }
 

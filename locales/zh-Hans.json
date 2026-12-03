@@ -785,6 +785,62 @@
   "agentReopenSession": "重新打开",
   "agentMarkSessionUnread": "标为未读",
   "agentMarkSessionRead": "标为已读",
+  "agentMarkFamilyRead": "全部标为已读",
+  "agentSettledFamilyToast": "{count, plural, other {已完结 # 个会话}}",
+  "@agentSettledFamilyToast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentUndoAction": "撤销",
+  "agentArchiveFamilyTitle": "{count, plural, other {归档父会话和 # 个子会话？}}",
+  "@agentArchiveFamilyTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentArchiveFamilyDetail": "{count, plural, other {将同时归档该组下的 # 个子会话，并关闭关联终端。}}",
+  "@agentArchiveFamilyDetail": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentArchiveFamilyDetailRunning": "{count, plural, other {将同时归档该组下的 # 个子会话（其中 {running} 个仍在运行），并关闭关联终端。}}",
+  "@agentArchiveFamilyDetailRunning": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "running": {
+        "type": "int"
+      }
+    }
+  },
+  "agentArchiveFamilyWorktreeNote": "没有其他会话使用 {path}，可选择保留或从磁盘删除。",
+  "@agentArchiveFamilyWorktreeNote": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "agentArchiveFamilyWorktreesNote": "{count, plural, other {# 个 Worktree 将不再被任何活跃会话使用，可选择保留或从磁盘删除。}}",
+  "@agentArchiveFamilyWorktreesNote": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentArchiveFamilyConfirm": "全部归档",
+  "agentArchiveFamilyKeepWorktrees": "归档并保留",
+  "agentArchiveFamilyDeleteWorktrees": "归档并删除 Worktree",
   "agentSettledEmpty": "暂无已完结会话",
   "agentModelPickerLabel": "选择模型与推理强度",
   "agentModelSearchPlaceholder": "搜索模型…",
@@ -1551,6 +1607,27 @@
   },
   "archiveDeleteCancelAction": "取消",
   "archiveDeleteConfirmAction": "永久删除",
+  "archiveRestoreFamilyTitleNamed": "{count, plural, other {同时取消归档“{title}”和 # 个子会话？}}",
+  "@archiveRestoreFamilyTitleNamed": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "archiveRestoreFamilyDetail": "{count, plural, other {该会话下还有 # 个已归档的子会话，是否连同子会话一起取消归档？}}",
+  "@archiveRestoreFamilyDetail": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "archiveRestoreOnlyThisAction": "仅此会话",
+  "archiveRestoreFamilyAction": "全部取消归档",
   "agentUnreadBadgeTooltip": "有未读更新",
   "agentUnreadErrorBadgeTooltip": "有未读报错",
   "agentReqDynamicToolTitle": "动态工具调用请求",
@@ -4953,21 +5030,6 @@
   "mobileNewTaskStart": "立即开始",
   "mobileWorkspacePill": "工作区",
   "mobileWorkspacePillCount": "工作区 · {count}",
-  "mobileWSTabDiff": "变更",
-  "mobileWSTabTerminal": "终端",
-  "mobileWSTabFiles": "文件",
-  "mobileWSTabSideChat": "闪念",
-  "mobileSideChatEmpty": "不打断主对话，随时追问当前代码或上下文。",
-  "mobileSideChatInputPlaceholder": "输入闪念追问…",
-  "mobileSideChatPromote": "转为独立会话",
-  "mobileSideChatSend": "发送",
-  "mobileSplitOverviewTitle": "桌面分屏布局",
-  "mobileSplitOverviewDesc": "点击任意分屏直接切换，或将终端、变更、远程桌面固定在对话上方同屏查看。",
-  "mobileVSplitPinTop": "上方同屏",
-  "mobileVSplitCloseTop": "关闭同屏",
-  "mobileVSplitTerminal": "上方终端",
-  "mobileVSplitDiff": "上方变更",
-  "mobileVSplitRemote": "上方桌面",
   "mobileRDPiPSendSnap": "传图",
   "mobileRDPiPExpand": "全屏",
   "mobileRDPiPClose": "收起",

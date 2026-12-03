@@ -19,6 +19,18 @@ import (
 // HandleRemoteDeviceSettingsEvent keeps cached remote device settings fresh on
 // live server push events without polling.
 func (s *Controller) HandleRemoteDeviceSettingsEvent(serverID string, ev kongrpc.SequencedEvent) bool {
+	switch ev.Type {
+	case "worktree_settings_changed":
+		var ws agentproto.WorktreeSettings
+		if json.Unmarshal(ev.Data, &ws) == nil {
+			s.host.ApplyRemoteWorktreeSettings(serverID, ws)
+			return true
+		}
+		return false
+	case "agent_archive_policy_changed":
+		s.InvalidateArchiveCache()
+		return true
+	}
 	if s.RemoteDevices == nil {
 		return false
 	}
@@ -105,6 +117,18 @@ func (s *Controller) HandleRemoteDeviceSettingsEvent(serverID string, ev kongrpc
 			}
 			return true
 		}
+	case "kong_cli_changed":
+		var cli agentproto.KongCLICommandState
+		if json.Unmarshal(ev.Data, &cli) == nil {
+			st.ExtKongBins.KongCLI = cli
+			st.ExtKongBins.KongCLILoaded = true
+			st.ExtKongBins.KongCLILoading = false
+			st.ExtKongBins.KongCLIReqBusy = false
+			st.ExtKongBins.KongCLIErrFallback = ""
+			return true
+		}
+	case "agent_experimental_changed":
+		return true
 	case "mesh_profile_changed":
 		var mp kongproto.MeshProfile
 		if json.Unmarshal(ev.Data, &mp) == nil {

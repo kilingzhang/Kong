@@ -38,6 +38,7 @@ type fakeHost struct {
 	projects      []agentproto.Project
 	archived      []agentproto.Session
 	active        []agentproto.Session
+	groups        map[string]string
 	wtSettings    agentproto.WorktreeSettings
 	notifPerm     string
 	notifProblem  string
@@ -192,7 +193,9 @@ func (f *fakeHost) EnsureRemoteHostStatus(_ bool)                       {}
 func (f *fakeHost) NotePairedClientConnected(_, _ string)               {}
 func (f *fakeHost) OpenDeviceConfirmModal(_, _, _ string, _ func())     {}
 func (f *fakeHost) ShowDevicePairingModal(_ string, _ kongproto.PairingInfo, _ *ui.Bitmap) {}
-func (f *fakeHost) ApplyServerMeshProfileLive(_ kongproto.MeshProfile)  {}
+func (f *fakeHost) ApplyServerMeshProfileLive(_ kongproto.MeshProfile) {}
+func (f *fakeHost) ApplyRemoteWorktreeSettings(_ string, _ agentproto.WorktreeSettings) {
+}
 func (f *fakeHost) RefreshLocalExtensionCatalogAsync()                  {}
 func (f *fakeHost) LocalExtensionCatalogSnapshot() ExtensionCatalogSnapshot {
 	return f.extSnap
@@ -249,6 +252,8 @@ func (f *fakeHost) RefreshAgentArchivePolicyAsync()               {}
 func (f *fakeHost) RefreshAgentExperimentalStatusAsync()          {}
 func (f *fakeHost) EnsureNodeConfigLoadedAsync(_ string, _ bool)  {}
 func (f *fakeHost) PushNodeConfigAsync(_ string, _ kongproto.NodeConfig) {}
+func (f *fakeHost) MutateNodeConfigAsync(_ string, _ func(*kongproto.NodeConfig)) {
+}
 func (f *fakeHost) CodexStatusForServer(_ string) (agentproto.DaemonStatus, bool) {
 	return agentproto.DaemonStatus{}, false
 }
@@ -506,6 +511,9 @@ func (f *fakeHost) SessionCopyID(sess agentproto.Session) string { return sess.I
 func (f *fakeHost) AttachContextMenuLazy(_ *ui.Context, _ kit.Palette, _ ui.Element, _, _ string, _ func() []ContextActionItem) {
 }
 func (f *fakeHost) RenderProjectMonogram(_ *ui.Context, _ ProjectMonogramOpts) {}
+func (f *fakeHost) ActiveSessionsAndGroups() ([]agentproto.Session, map[string]string) {
+	return f.active, f.groups
+}
 func (f *fakeHost) UnarchiveSessions(ids []string)                             { f.unarchivedIDs = append(f.unarchivedIDs, ids...) }
 func (f *fakeHost) OpenArchivedSession(sessionID string, afterDone func()) {
 	f.openedSession = sessionID

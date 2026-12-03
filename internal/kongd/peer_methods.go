@@ -39,8 +39,12 @@ func (s *Server) registerPeerMethods() {
 		if err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
 		}
-		if changed && !in.Forwarded && s.transports.peerHub != nil {
-			s.transports.peerHub.BroadcastMeshProfile(merged)
+		if changed && s.transports.peerHub != nil && in.Hops < maxMeshProfileSyncHops {
+			exclude := strings.TrimSpace(in.SenderHostID)
+			if exclude == "" {
+				exclude = strings.TrimSpace(p.PairedClientID)
+			}
+			s.transports.peerHub.BroadcastMeshProfileExcept(merged, exclude, in.Hops)
 		}
 		return kongrpc.MeshProfileSyncOutput{Profile: merged, Changed: changed}, nil
 	})

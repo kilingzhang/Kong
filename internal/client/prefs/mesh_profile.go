@@ -40,6 +40,7 @@ func ApplyMeshInterfaceToPrefs(dst *Preferences, src kongproto.MeshInterfaceConf
 		Language:                      src.Language,
 		Scheme:                        src.Scheme,
 		Material:                      src.Material,
+		MobileMaterial:                CloneIntPtr(src.MobileMaterial),
 		Density:                       src.Density,
 		Motion:                        src.Motion,
 		StreamHaptics:                 src.StreamHaptics,
@@ -205,6 +206,7 @@ func ApplyMeshProfileToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 		LightID:       mp.Themes.LightID,
 		DarkID:        mp.Themes.DarkID,
 		Custom:        customThemes,
+		DeletedIDs:    maps.Clone(mp.Themes.DeletedIDs),
 	}
 
 	var fileBindings []ShortcutBinding
@@ -250,6 +252,7 @@ func interfacePrefsToMeshConfig(src InterfacePreferences) kongproto.MeshInterfac
 		Language:                      src.Language,
 		Scheme:                        src.Scheme,
 		Material:                      src.Material,
+		MobileMaterial:                CloneIntPtr(src.MobileMaterial),
 		Density:                       src.Density,
 		Motion:                        src.Motion,
 		StreamHaptics:                 src.StreamHaptics,
@@ -397,12 +400,32 @@ func PrefsToMeshProfile(p Preferences, base kongproto.MeshProfile) kongproto.Mes
 		out.Version = 2
 	}
 	out.Interface = interfacePrefsToMeshConfig(p.Interface)
+	out.Interface.SidebarSessionGroupsUpdatedAtMs = base.Interface.SidebarSessionGroupsUpdatedAtMs
 
 	custom := make([]kongproto.MeshCustomTheme, 0, len(p.Themes.Custom))
+	presentCustom := make(map[string]bool, len(p.Themes.Custom))
 	for _, th := range p.Themes.Custom {
+		if th.ID != "" {
+			presentCustom[th.ID] = true
+		}
 		if raw, err := json.Marshal(th); err == nil {
 			custom = append(custom, kongproto.MeshCustomTheme{ID: th.ID, Data: raw})
 		}
+	}
+	mergedDeleted := maps.Clone(base.Themes.DeletedIDs)
+	for id, ts := range p.Themes.DeletedIDs {
+		if ts > 0 && ts > mergedDeleted[id] {
+			if mergedDeleted == nil {
+				mergedDeleted = make(map[string]int64)
+			}
+			mergedDeleted[id] = ts
+		}
+	}
+	for id := range presentCustom {
+		delete(mergedDeleted, id)
+	}
+	if len(mergedDeleted) == 0 {
+		mergedDeleted = nil
 	}
 	out.Themes = kongproto.MeshThemesConfig{
 		LightExtended: p.Themes.LightExtended,
@@ -410,7 +433,7 @@ func PrefsToMeshProfile(p Preferences, base kongproto.MeshProfile) kongproto.Mes
 		LightID:       p.Themes.LightID,
 		DarkID:        p.Themes.DarkID,
 		Custom:        custom,
-		DeletedIDs:    maps.Clone(base.Themes.DeletedIDs),
+		DeletedIDs:    mergedDeleted,
 	}
 
 	fb := make([]kongproto.MeshShortcutBinding, 0, len(p.Shortcuts.FileBindings))
@@ -441,6 +464,8 @@ func PrefsToMeshProfile(p Preferences, base kongproto.MeshProfile) kongproto.Mes
 	}
 
 	auxiliaryPrefsToMeshProfile(p, &out)
+	out.Translation.UpdatedAtMs = base.Translation.UpdatedAtMs
+	out.RemoteDesktop.UpdatedAtMs = base.RemoteDesktop.UpdatedAtMs
 	kongrpc.NormalizeMeshProfile(&out)
 	return out
 }
@@ -450,6 +475,9 @@ func MeshProfilesVisuallyEqual(a, b kongproto.MeshProfile) bool {
 	a.Revision, b.Revision = 0, 0
 	a.UpdatedAtUnixMs, b.UpdatedAtUnixMs = 0, 0
 	a.OriginHostID, b.OriginHostID = "", ""
+	a.Interface.SidebarSessionGroupsUpdatedAtMs, b.Interface.SidebarSessionGroupsUpdatedAtMs = 0, 0
+	a.Translation.UpdatedAtMs, b.Translation.UpdatedAtMs = 0, 0
+	a.RemoteDesktop.UpdatedAtMs, b.RemoteDesktop.UpdatedAtMs = 0, 0
 	ab, errA := json.Marshal(a)
 	bb, errB := json.Marshal(b)
 	return errA == nil && errB == nil && bytes.Equal(ab, bb)

@@ -78,6 +78,7 @@ func NormalizeAll(p *Preferences) {
 // and per-project composer memory are not settings, so they are ignored.
 func DifferFromDefaults(p Preferences) bool {
 	p.Themes.Custom = nil
+	p.Themes.DeletedIDs = nil
 	p.Interface.OnboardingCompleted = false
 	p.Interface.SidebarSessionGroups = nil
 	p.Updates.SkippedVersion = ""
@@ -85,6 +86,9 @@ func DifferFromDefaults(p Preferences) bool {
 	p.Composer.LastProjectID = ""
 	p.Composer.Projects = nil
 	p.Developer.LastReportedCrashKey = ""
+	// Relay refresh timestamps record when relays were last fetched, not a
+	// user setting; ResetAllSettingsForTarget stamps it while resetting.
+	p.Network.IrohRelaysUpdatedAtUnix = 0
 	p.Server = Default().Server
 	p.Network.Normalize()
 	if p.Network.RelaySource == "" {
@@ -93,10 +97,12 @@ func DifferFromDefaults(p Preferences) bool {
 	}
 	want := Default()
 	want.Themes.Custom = nil
+	want.Themes.DeletedIDs = nil
 	want.Interface.OnboardingCompleted = false
 	want.Interface.SidebarSessionGroups = nil
 	want.Composer.LastProjectID = ""
 	want.Composer.Projects = nil
+	want.Network.IrohRelaysUpdatedAtUnix = 0
 	NormalizeAll(&want)
 	want.Network.RelaySource = RelaySourceOff
 	NormalizeAll(&p)

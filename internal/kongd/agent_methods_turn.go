@@ -452,23 +452,52 @@ func (s *Server) dispatchAgentSidechatForkMethod(ctx context.Context, method str
 		return marshalResp(hyd)
 
 	case "agent.session.unarchive":
-		var in struct {
-			SessionID string `json:"session_id"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		sess, snap, err := s.agent.UnarchiveSession(ctx, in.SessionID)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(map[string]any{
-			"session": sess,
-			"index":   snap,
-		})
+		return s.handleAgentSessionUnarchive(ctx, payload)
 	default:
 		return nil, errAgentMethodUnhandled
 	}
+}
+
+func (s *Server) handleAgentSessionUnarchive(ctx context.Context, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	var in struct {
+		SessionID  string   `json:"session_id"`
+		SessionIDs []string `json:"session_ids,omitempty"`
+	}
+	if err := json.Unmarshal(payload, &in); err != nil {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+	}
+	primaryID := strings.TrimSpace(in.SessionID)
+	if len(in.SessionIDs) > 0 {
+		targetIDs := normalizeBatchSessionIDs(primaryID, in.SessionIDs)
+		if len(targetIDs) == 0 {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sessions, snap, err := s.agent.UnarchiveSessions(ctx, targetIDs)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		unarchivedIDs := make([]string, 0, len(sessions))
+		for i := range sessions {
+			unarchivedIDs = append(unarchivedIDs, sessions[i].ID)
+		}
+		return marshalResp(map[string]any{
+			"session":        sessions[0],
+			"unarchived_ids": unarchivedIDs,
+			"index":          snap,
+		})
+	}
+	if primaryID == "" {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+	}
+	sess, snap, err := s.agent.UnarchiveSession(ctx, primaryID)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	return marshalResp(map[string]any{
+		"session":        sess,
+		"unarchived_ids": []string{sess.ID},
+		"index":          snap,
+	})
 }
 
 func (s *Server) dispatchAgentSessionMutationMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {

@@ -9,6 +9,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 )
 
@@ -89,7 +90,6 @@ func (s *Controller) ApplyCodexBinaryState(st agentproto.ProviderBinaryState) {
 		if st.Config.CheckIntervalHours > 0 {
 			prefDoc.Integrations.RuntimeCheckIntervalHours = st.Config.CheckIntervalHours
 		}
-		s.host.PreferencesChanged()
 	}
 
 	if wasLoaded && ((st.Phase == agentproto.BinaryPhaseSucceeded && prev.Phase != agentproto.BinaryPhaseSucceeded) ||
@@ -265,7 +265,6 @@ func (s *Controller) ApplyAntigravityBinaryState(st agentproto.ProviderBinarySta
 		if st.Config.Channel != "" {
 			prefDoc.Integrations.AntigravityChannel = st.Config.Channel
 		}
-		s.host.PreferencesChanged()
 	}
 }
 
@@ -346,25 +345,24 @@ func (s *Controller) SyncLocalIntegrationsNodeConfig() {
 	if s == nil || gw == nil || !gw.HasControlBackendFor(kit.LocalServerID) {
 		return
 	}
-	nc, _ := gw.NodeConfigFor(kit.LocalServerID)
 	ip := s.host.Prefs().Integrations
-	nc.Integrations.AgentMode = ip.AgentMode
-	nc.Integrations.CodexBinaryPath = ip.CodexBinaryPath
-	nc.Integrations.AgentChannel = ip.AgentChannel
-	nc.Integrations.AntigravityMode = ip.AntigravityMode
-	nc.Integrations.AntigravityBinaryPath = ip.AntigravityBinaryPath
-	nc.Integrations.AntigravityChannel = ip.AntigravityChannel
-	nc.Integrations.AutoUpdateEngines = ip.AutoUpdateEngines
-	nc.Integrations.RuntimeUpdatePolicy = ip.RuntimeUpdatePolicy
-	nc.Integrations.RuntimeCheckIntervalHours = ip.RuntimeCheckIntervalHours
-	nc.Integrations.ClaudeBinaryPath = ip.ClaudeBinaryPath
-	nc.Integrations.CursorBinaryPath = ip.CursorBinaryPath
-	nc.Integrations.OpenCodeBinaryPath = ip.OpenCodeBinaryPath
-	nc.Integrations.GrokBinaryPath = ip.GrokBinaryPath
-	nc.Integrations.PiBinaryPath = ip.PiBinaryPath
-	nc.Integrations.KimiBinaryPath = ip.KimiBinaryPath
-	gw.StoreNodeConfig(kit.LocalServerID, nc)
-	s.host.PushNodeConfigAsync(kit.LocalServerID, nc)
+	s.host.MutateNodeConfigAsync(kit.LocalServerID, func(nc *kongproto.NodeConfig) {
+		nc.Integrations.AgentMode = ip.AgentMode
+		nc.Integrations.CodexBinaryPath = ip.CodexBinaryPath
+		nc.Integrations.AgentChannel = ip.AgentChannel
+		nc.Integrations.AntigravityMode = ip.AntigravityMode
+		nc.Integrations.AntigravityBinaryPath = ip.AntigravityBinaryPath
+		nc.Integrations.AntigravityChannel = ip.AntigravityChannel
+		nc.Integrations.AutoUpdateEngines = ip.AutoUpdateEngines
+		nc.Integrations.RuntimeUpdatePolicy = ip.RuntimeUpdatePolicy
+		nc.Integrations.RuntimeCheckIntervalHours = ip.RuntimeCheckIntervalHours
+		nc.Integrations.ClaudeBinaryPath = ip.ClaudeBinaryPath
+		nc.Integrations.CursorBinaryPath = ip.CursorBinaryPath
+		nc.Integrations.OpenCodeBinaryPath = ip.OpenCodeBinaryPath
+		nc.Integrations.GrokBinaryPath = ip.GrokBinaryPath
+		nc.Integrations.PiBinaryPath = ip.PiBinaryPath
+		nc.Integrations.KimiBinaryPath = ip.KimiBinaryPath
+	})
 }
 
 func (s *Controller) ConfigureAntigravityBinaryConfig(cfg agentproto.ProviderBinaryConfig) {

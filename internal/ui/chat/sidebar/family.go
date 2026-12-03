@@ -7,16 +7,12 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-// SessionFamily groups a visible parent session with its grouped visible child sessions.
-type SessionFamily struct {
-	Parent   agentproto.Session
-	Children []agentproto.Session
-}
+// SessionFamily aliases agentproto.SessionFamily for sidebar callers.
+type SessionFamily = agentproto.SessionFamily
 
 // FamilyStatusSummary summarizes child session states for the sidebar folder toggle bar.
 type FamilyStatusSummary struct {
@@ -65,112 +61,6 @@ func familyContainsSession(fam SessionFamily, sessionID string) bool {
 		}
 	}
 	return false
-}
-
-func stepParentID(cur agentproto.Session, overrides map[string]string, rawToFullID map[string]string) string {
-	if cur.IsHiddenChild() {
-		if pid := strings.TrimSpace(cur.Lineage.ParentSessionID); pid != "" && pid != cur.ID {
-			return pid
-		}
-		return cur.SidebarGroupParentID()
-	}
-	rawCur := rawSessionID(cur.ID)
-	if ov, hasOv := overrides[rawCur]; hasOv {
-		ov = strings.TrimSpace(ov)
-		if ov == "" || ov == kongproto.SidebarSessionGroupDetached {
-			return ""
-		}
-		rawTarget := rawSessionID(ov)
-		if rawTarget == "" || rawTarget == rawCur {
-			return ""
-		}
-		if fullID, ok := rawToFullID[rawTarget]; ok && fullID != cur.ID {
-			return fullID
-		}
-		return ""
-	}
-	return cur.SidebarGroupParentID()
-}
-
-func buildFamiliesForPool(pool []agentproto.Session, allByID map[string]agentproto.Session, overrides map[string]string, detachPinnedChild bool) []SessionFamily {
-	if len(pool) == 0 {
-		return nil
-	}
-	inPool := make(map[string]agentproto.Session, len(pool))
-	rawToFullID := make(map[string]string, len(allByID))
-	for id, sess := range allByID {
-		raw := rawSessionID(id)
-		if raw == "" {
-			continue
-		}
-		if existingID, ok := rawToFullID[raw]; ok {
-			if existing := allByID[existingID]; !existing.IsHiddenChild() && sess.IsHiddenChild() {
-				continue
-			}
-		}
-		rawToFullID[raw] = id
-	}
-	for _, sess := range pool {
-		inPool[sess.ID] = sess
-		if raw := rawSessionID(sess.ID); raw != "" {
-			rawToFullID[raw] = sess.ID
-		}
-	}
-	resolveRoot := func(sess agentproto.Session) string {
-		path := []string{sess.ID}
-		visited := map[string]bool{sess.ID: true}
-		cur := sess
-		for {
-			pid := stepParentID(cur, overrides, rawToFullID)
-			if pid == "" || visited[pid] {
-				break
-			}
-			visited[pid] = true
-			if _, ok := inPool[pid]; ok {
-				path = append(path, pid)
-			}
-			parentSess, ok := allByID[pid]
-			if !ok {
-				break
-			}
-			cur = parentSess
-		}
-		rootID := path[len(path)-1]
-		if detachPinnedChild && inPool[rootID].PinnedAt == nil {
-			for i := len(path) - 2; i >= 0; i-- {
-				if inPool[path[i]].PinnedAt != nil {
-					return path[i]
-				}
-			}
-		}
-		return rootID
-	}
-
-	rootIDs := make([]string, 0, len(pool))
-	byRoot := make(map[string]*SessionFamily, len(pool))
-	ensureRoot := func(rootSess agentproto.Session) *SessionFamily {
-		if fam, ok := byRoot[rootSess.ID]; ok {
-			return fam
-		}
-		fam := &SessionFamily{Parent: rootSess}
-		byRoot[rootSess.ID] = fam
-		rootIDs = append(rootIDs, rootSess.ID)
-		return fam
-	}
-
-	for _, sess := range pool {
-		rootID := resolveRoot(sess)
-		fam := ensureRoot(inPool[rootID])
-		if rootID != sess.ID {
-			fam.Children = append(fam.Children, sess)
-		}
-	}
-
-	out := make([]SessionFamily, 0, len(rootIDs))
-	for _, rid := range rootIDs {
-		out = append(out, *byRoot[rid])
-	}
-	return out
 }
 
 func (s *Controller) childSortTier(sess agentproto.Session) int {
@@ -302,8 +192,8 @@ func (s *Controller) ShelfFamilyBucketsFull() (working, pinned, recents, schedul
 	}
 
 	overrides := s.h.SidebarSessionGroups()
-	activeFamilies := buildFamiliesForPool(activePool, allByID, overrides, true)
-	settled = buildFamiliesForPool(settledPool, allByID, overrides, false)
+	activeFamilies := agentproto.BuildSessionFamilies(activePool, allByID, overrides, true)
+	settled = agentproto.BuildSessionFamilies(settledPool, allByID, overrides, false)
 
 	metricsByRoot := make(map[string]familyBucketMetrics, len(activeFamilies)+len(settled))
 	for i := range activeFamilies {

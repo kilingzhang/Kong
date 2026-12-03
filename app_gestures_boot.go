@@ -9,6 +9,7 @@ import (
 	"kong/internal/client/hostsys"
 	"kong/internal/client/prefs"
 	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	"kong/internal/workshopslot"
@@ -406,7 +407,7 @@ func (a *app) configureLifecycle() {
 		a.allowQuit = false
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
-		a.chatCtrl().FlushComposerDraftsNow()
+		a.chatCtrl().FlushComposerDraftsSync(1500 * time.Millisecond)
 		a.remoteDesktop().CloseAll(true)
 		a.voice().CloseSpeechRuntime()
 		a.shell().StopUpdaterRuntime()
@@ -431,7 +432,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		mygo.App.SetPath(mygo.PathUserData, opts.CanaryUserDataDir)
 	}
 	a := newApp()
-	defer a.chatCtrl().FlushComposerDraftsNow()
+	defer a.chatCtrl().FlushComposerDraftsSync(1500 * time.Millisecond)
 	defer a.shell().CloseDiagnostics()
 	defer a.term.Shutdown()
 	defer a.mobileRuntime().StopLiveActivityRuntime()
@@ -547,7 +548,7 @@ func main() {
 func (a *app) loadPreferences() error {
 	p := prefs.Default()
 	a.prefs = p
-	a.material = p.Interface.Material
+	a.material = p.Interface.EffectiveMaterial(kit.PlatformDesktop)
 	a.density = p.Interface.Density
 	a.paneStyle = 1 - a.density
 	a.motion = p.Interface.Motion
@@ -576,8 +577,40 @@ func applyNativeAppearance(scheme int, current mygo.ThemeSource, apply func(mygo
 	}
 }
 
+func (a *app) syncTrayIconForAppearance() {
+	if a.winLifecycle.runtimeReady && kit.PlatformDesktop {
+		wantTray := a.prefs.Interface.IconLocation != "Dock only"
+		if a.shell().AppIcon.Current == nil || a.shell().AppIcon.Current.Palette != a.shell().ActiveAppIconPalette() || wantTray != (a.shell().AppIcon.Tray != nil) {
+			a.shell().UpdateAppIcon()
+		}
+	} else if a.shell().AppIcon.Current != nil {
+		a.shell().RefreshThemedAppIcon()
+	}
+}
+
+func (a *app) syncLocalNodeClientStateIfChanged() {
+	if a == nil || !a.persistSettings || !kit.PlatformDesktop || a.gateway() == nil {
+		return
+	}
+	nc, ok := a.gwMgr().NodeConfigFor(localServerID)
+	if !ok {
+		return
+	}
+	want := kongproto.NodeClientStateConfig{
+		SkippedVersion:       strings.TrimSpace(a.prefs.Updates.SkippedVersion),
+		LastCheckedAt:        strings.TrimSpace(a.prefs.Updates.LastCheckedAt),
+		LastReportedCrashKey: strings.TrimSpace(a.prefs.Developer.LastReportedCrashKey),
+	}
+	if nc.ClientState == want {
+		return
+	}
+	a.profileSync().MutateNodeConfigAsync(localServerID, func(cur *kongproto.NodeConfig) {
+		cur.ClientState = want
+	}, nil, false, nil)
+}
+
 func (a *app) preferencesChanged() {
-	a.prefs.Interface.Material = a.material
+	a.prefs.Interface.SetEffectiveMaterial(kit.PlatformDesktop, a.material)
 	a.prefs.Interface.Density = a.density
 	a.paneStyle = 1 - a.density
 	a.prefs.Interface.Motion = a.motion
@@ -588,20 +621,20 @@ func (a *app) preferencesChanged() {
 	if a.winLifecycle.runtimeReady && mygo.App.IsReady() {
 		a.syncNativeAppearance()
 	}
-	if a.winLifecycle.runtimeReady && kit.PlatformDesktop {
-		wantTray := a.prefs.Interface.IconLocation != "Dock only"
-		if a.shell().AppIcon.Current == nil || a.shell().AppIcon.Current.Palette != a.shell().ActiveAppIconPalette() || wantTray != (a.shell().AppIcon.Tray != nil) {
-			a.shell().UpdateAppIcon()
-		}
-	} else if a.shell().AppIcon.Current != nil {
-		a.shell().RefreshThemedAppIcon()
-	}
+	a.syncTrayIconForAppearance()
 	a.term.ApplySettingsLive()
 	a.mobileRuntime().SyncKeepAlive()
 	a.shell().SyncDiagnosticsCollection()
 	a.shell().SyncMetalHUDWindows()
 	if a.persistSettings {
 		a.profileSync().PushMeshProfileAsync()
+		if !kit.PlatformDesktop {
+			if bs := a.gwMgr().BootstrapStore(); bs != nil {
+				_ = bs.SetBackgroundKeepAlive(a.prefs.Network.BackgroundKeepAlive)
+			}
+		} else {
+			a.syncLocalNodeClientStateIfChanged()
+		}
 	}
 	a.refreshMain()
 	if a.winLifecycle.settingsWin != nil {

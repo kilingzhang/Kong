@@ -421,6 +421,59 @@ func TestCreateSidebarActionPageAndEmbeddedRender(t *testing.T) {
 	}
 }
 
+func TestCreateSidebarActionPageRemoteHostOnMobile(t *testing.T) {
+	fh := newFakeHost()
+	fh.desktop = false
+	fh.hasBackend["@mac-studio"] = true
+	fh.blockExists["blk-remote"] = true
+	fh.blockServer["blk-remote"] = "@mac-studio"
+	updates := make(chan func(), 4)
+	fh.postUIFn = func(fn func()) { updates <- fn }
+	var gotServerID string
+	var gotReq kongrpc.PluginIssueViewTicketInput
+	fh.callNodeFn = func(_ context.Context, serverID, method string, params any, out any) (uint64, error) {
+		gotServerID = serverID
+		if method == "plugin.view_ticket" {
+			gotReq, _ = params.(kongrpc.PluginIssueViewTicketInput)
+			if dst, ok := out.(*kongrpc.PluginIssueViewTicketOutput); ok {
+				dst.Ticket = "tok-remote-home"
+			}
+		}
+		return 1, nil
+	}
+	action := kongrpc.ExtensionSidebarAction{ID: "home", Label: "Artideck", Icon: "artideck", RouteKind: "hub"}
+	fh.catalogs = map[string][]kongrpc.ExtensionStatusInfo{
+		"@mac-studio": {
+			{
+				Record:   kongrpc.ExtensionRecord{ID: "artideck", Enabled: true},
+				Manifest: &kongrpc.ExtensionManifest{ID: "artideck", UI: &kongrpc.ExtensionUISpec{SidebarActions: []kongrpc.ExtensionSidebarAction{action}}},
+			},
+		},
+	}
+
+	ctrl := New(fh)
+	if localActs := ctrl.EnabledSidebarActionsForServer(kit.LocalServerID); len(localActs) != 0 {
+		t.Fatalf("expected no local sidebar actions, got %+v", localActs)
+	}
+	remoteActs := ctrl.EnabledSidebarActionsForServer("@mac-studio")
+	if len(remoteActs) != 1 || remoteActs[0].PluginID != "artideck" || remoteActs[0].Action.ID != "home" {
+		t.Fatalf("expected remote Artideck sidebar action, got %+v", remoteActs)
+	}
+	page := ctrl.CreateSidebarActionPage("blk-remote", "artideck", "home")
+	if page == nil || page.ExtensionPreview == nil || page.ExtensionPreview.ServerID != "@mac-studio" {
+		t.Fatalf("expected remote sidebar action page for @mac-studio, got %+v", page)
+	}
+	select {
+	case update := <-updates:
+		update()
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing remote view ticket result")
+	}
+	if gotServerID != "@mac-studio" || gotReq != (kongrpc.PluginIssueViewTicketInput{PluginID: "artideck", SidebarActionID: "home"}) {
+		t.Fatalf("unexpected remote view ticket call: server=%q req=%+v", gotServerID, gotReq)
+	}
+}
+
 func TestAutoOpenIncomingArtifactRemoteExternalBrowser(t *testing.T) {
 	fh := newFakeHost()
 	fh.runtimeReady = true

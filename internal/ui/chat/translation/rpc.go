@@ -18,16 +18,24 @@ func (c *Controller) CommitNodeConfig(target string, mutate func(*kongproto.Node
 	if c == nil || c.host == nil || mutate == nil {
 		return
 	}
-	nc, _ := c.host.NodeConfigFor(target)
-	mutate(&nc.Translation)
-	c.host.StoreNodeConfig(target, nc)
-	if normalizeServerID(target) == localServerID {
+	if nc, ok := c.host.NodeConfigFor(target); ok && normalizeServerID(target) == localServerID {
+		nextTr := nc.Translation
+		mutate(&nextTr)
 		if tp := c.host.Prefs(); tp != nil {
-			tp.BaseURL = nc.Translation.BaseURL
-			tp.Model = nc.Translation.Model
+			tp.BaseURL = nextTr.BaseURL
+			tp.Model = nextTr.Model
 		}
 	}
-	c.host.PushNodeConfigAsync(target, nc, nil, false, nil)
+	c.host.MutateNodeConfigAsync(target, func(nc *kongproto.NodeConfig) {
+		mutate(&nc.Translation)
+	}, nil, false, func(out kongproto.NodeConfig, err error) {
+		if err == nil && normalizeServerID(target) == localServerID {
+			if tp := c.host.Prefs(); tp != nil {
+				tp.BaseURL = out.Translation.BaseURL
+				tp.Model = out.Translation.Model
+			}
+		}
+	})
 }
 
 // LoadAPIKeyAsync refreshes the redacted HasAPIKey badge from the selected node's NodeConfig.
@@ -61,14 +69,9 @@ func (c *Controller) SaveAPIKeyAsync(raw string) {
 	}
 	target := c.host.EffectiveSettingsTarget()
 	val := strings.TrimSpace(raw)
-	nc, _ := c.host.NodeConfigFor(target)
 	c.Mu.Lock()
-	if base := strings.TrimSpace(c.BaseURLDraft); base != "" {
-		nc.Translation.BaseURL = base
-	}
-	if mod := strings.TrimSpace(c.ModelDraft); mod != "" {
-		nc.Translation.Model = mod
-	}
+	base := strings.TrimSpace(c.BaseURLDraft)
+	mod := strings.TrimSpace(c.ModelDraft)
 	c.Mu.Unlock()
 
 	var keyPtr *string
@@ -77,9 +80,18 @@ func (c *Controller) SaveAPIKeyAsync(raw string) {
 		clearKey = true
 	} else {
 		keyPtr = &val
-		nc.Translation.Enabled = true
 	}
-	c.host.PushNodeConfigAsync(target, nc, keyPtr, clearKey, func(out kongproto.NodeConfig, err error) {
+	c.host.MutateNodeConfigAsync(target, func(nc *kongproto.NodeConfig) {
+		if base != "" {
+			nc.Translation.BaseURL = base
+		}
+		if mod != "" {
+			nc.Translation.Model = mod
+		}
+		if !clearKey {
+			nc.Translation.Enabled = true
+		}
+	}, keyPtr, clearKey, func(out kongproto.NodeConfig, err error) {
 		c.Mu.Lock()
 		if err != nil {
 			c.APIKeyErr = err.Error()

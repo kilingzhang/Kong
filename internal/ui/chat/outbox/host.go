@@ -13,6 +13,7 @@ const localServerID = "local"
 // Entry represents a durably persisted offline composer message queued for a session.
 type Entry struct {
 	ID              string                    `json:"id"`
+	GatewayHostID   string                    `json:"gatewayHostId,omitempty"`
 	SessionID       string                    `json:"sessionId"`
 	ServerID        string                    `json:"serverId"`
 	BlockID         string                    `json:"blockId,omitempty"`
@@ -64,6 +65,8 @@ type Host interface {
 	IsDesktopPlatform() bool
 	RuntimeReady() bool
 	AgentStateDir() string
+	ActiveGatewayHostID() string
+	MatchesGatewayHostID(saved string) bool
 	HasControlBackendFor(serverID string) bool
 	BumpSessionContentSeq(sessionID string)
 	InvalidateAllWindows()

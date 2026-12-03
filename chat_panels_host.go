@@ -531,7 +531,11 @@ type outboxHost struct {
 
 func (h *outboxHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *outboxHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
-func (h *outboxHost) AgentStateDir() string   { return h.a.chatCtrl().AgentStateDir() }
+func (h *outboxHost) AgentStateDir() string       { return h.a.chatCtrl().AgentStateDir() }
+func (h *outboxHost) ActiveGatewayHostID() string { return h.a.gwMgr().ActiveIngressHostID() }
+func (h *outboxHost) MatchesGatewayHostID(saved string) bool {
+	return h.a.gwMgr().MatchesIngressHostID(saved)
+}
 func (h *outboxHost) HasControlBackendFor(serverID string) bool {
 	return h.a.gwMgr().HasControlBackendFor(serverID)
 }

@@ -34,7 +34,12 @@ type testHost struct {
 	pending      map[string]int
 	groups       map[string]string
 	unpinnedIDs  []string
-	menuBuilders map[string]func() []kit.ActionSheetItem
+	unreadCalls  []struct {
+		id     string
+		unread bool
+	}
+	unreadToggles []string
+	menuBuilders  map[string]func() []kit.ActionSheetItem
 	shelvesRef   *ShelfState
 	rdItems      []ResidentRemoteDesktopItem
 	focused      []string
@@ -175,6 +180,15 @@ func (h *testHost) AttachAdaptiveContextMenuLazy(_ *ui.Context, _ kit.Palette, _
 		h.menuBuilders = make(map[string]func() []kit.ActionSheetItem)
 	}
 	h.menuBuilders[key] = build
+}
+func (h *testHost) SetSessionUnread(sessionID string, unread bool) {
+	h.unreadCalls = append(h.unreadCalls, struct {
+		id     string
+		unread bool
+	}{id: sessionID, unread: unread})
+}
+func (h *testHost) ToggleSessionUnread(sessionID string) {
+	h.unreadToggles = append(h.unreadToggles, sessionID)
 }
 func (h *testHost) SessionViewInfo(sessionID string) SessionViewInfo {
 	return SessionViewInfo{PendingRequests: h.pending[sessionID]}
@@ -804,5 +818,83 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 	tt.Frame()
 	if _, exists := host.groups["sess-remote"]; exists {
 		t.Fatalf("expected context menu removal to clear sess-remote group, got %+v", host.groups)
+	}
+}
+
+func TestSidebarFamilyMenuMarkAllRead(t *testing.T) {
+	now := time.Now()
+	recentMs := now.Add(-10 * time.Minute).UnixMilli()
+	host := &testHost{
+		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
+		sessions: []agentproto.Session{
+			{ID: "p-read", ProjectID: "proj-1", Title: "Read Parent", Status: "idle", UpdatedAt: recentMs},
+			{ID: "c-unread", ProjectID: "proj-1", Title: "Unread Child", Status: "idle", HasUnread: true, UpdatedAt: recentMs, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "p-read"}},
+			{ID: "p-run", ProjectID: "proj-1", Title: "Running Parent", Status: "running", UpdatedAt: recentMs},
+			{ID: "c-run-unread", ProjectID: "proj-1", Title: "Running Child Unread", Status: "idle", HasUnread: true, UpdatedAt: recentMs, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "p-run"}},
+			{ID: "stand-read", ProjectID: "proj-1", Title: "Standalone Read", Status: "idle", UpdatedAt: recentMs},
+		},
+	}
+	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &ShelfState{
+		WorkingExpanded: true,
+		FamilyExpanded:  map[string]bool{"p-read": true, "p-run": true},
+	}, &PaletteState{}, new(string))
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		tTheme := &ui.Theme{Dark: false}
+		p := kit.Colors(false)
+		m := kit.Metrics(false)
+		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
+			ctrl.RenderBody(c, tTheme, p, m, 10)
+		})
+	}, 288, 760)
+	tt.Frame()
+
+	tx := locales.In("zh-Hans")
+	findMenuFor := func(suffix string, wantChild bool) []kit.ActionSheetItem {
+		for k, b := range host.menuBuilders {
+			if strings.HasSuffix(k, suffix) && strings.Contains(k, "child-") == wantChild {
+				return b()
+			}
+		}
+		t.Fatalf("missing menu builder for %s (child=%v); keys=%v", suffix, wantChild, slices.Collect(maps.Keys(host.menuBuilders)))
+		return nil
+	}
+	findItem := func(items []kit.ActionSheetItem, label string) (kit.ActionSheetItem, bool) {
+		for _, it := range items {
+			if it.Label == label {
+				return it, true
+			}
+		}
+		return kit.ActionSheetItem{}, false
+	}
+
+	readParentMenu := findMenuFor("-p-read", false)
+	markAllItem, ok := findItem(readParentMenu, tx.AgentMarkFamilyRead())
+	if !ok {
+		t.Fatalf("expected %q on read parent with unread child, got %v", tx.AgentMarkFamilyRead(), readParentMenu)
+	}
+	if _, hasUnreadSelf := findItem(readParentMenu, tx.AgentMarkSessionUnread()); !hasUnreadSelf {
+		t.Fatalf("expected %q alongside Mark Family Read for read parent", tx.AgentMarkSessionUnread())
+	}
+	markAllItem.Run()
+	if len(host.unreadCalls) != 1 || host.unreadCalls[0].id != "p-read" || host.unreadCalls[0].unread {
+		t.Fatalf("unexpected unreadCalls after Mark Family Read: %+v", host.unreadCalls)
+	}
+
+	runParentMenu := findMenuFor("-p-run", false)
+	if _, ok := findItem(runParentMenu, tx.AgentMarkFamilyRead()); !ok {
+		t.Fatalf("expected %q on running parent with unread grouped child, got %v", tx.AgentMarkFamilyRead(), runParentMenu)
+	}
+	if _, ok := findItem(runParentMenu, tx.AgentSettleSession()); ok {
+		t.Fatal("running parent menu must not offer settle")
+	}
+
+	childMenu := findMenuFor("-c-unread", true)
+	if _, ok := findItem(childMenu, tx.AgentMarkFamilyRead()); ok {
+		t.Fatalf("child menu must not offer %q", tx.AgentMarkFamilyRead())
+	}
+	standaloneMenu := findMenuFor("-stand-read", false)
+	if _, ok := findItem(standaloneMenu, tx.AgentMarkFamilyRead()); ok {
+		t.Fatalf("standalone menu must not offer %q", tx.AgentMarkFamilyRead())
 	}
 }

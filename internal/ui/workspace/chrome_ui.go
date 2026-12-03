@@ -382,6 +382,20 @@ func (w *Controller) WorkspaceLayoutView(c *ui.Context, t *ui.Theme, p kit.Palet
 				w.ensureSecondaryInspectorVisible(win, tiledIDs, primaryID)
 				singleVisibleID = primaryID
 			}
+			if w.UsesPhoneSessionRoot() && len(tiledIDs) > 1 && singleVisibleID != "" {
+				if visBlk := wl.Blocks[singleVisibleID]; visBlk != nil && visBlk.Kind == kit.BlockKindRightPanel {
+					if primaryID != "" && wl.Blocks[primaryID] != nil && wl.Blocks[primaryID].Kind != kit.BlockKindRightPanel {
+						singleVisibleID = primaryID
+					} else {
+						for _, id := range tiledIDs {
+							if cand := wl.Blocks[id]; cand != nil && cand.Kind != kit.BlockKindRightPanel {
+								singleVisibleID = id
+								break
+							}
+						}
+					}
+				}
+			}
 			topRightEdge := w.host.InterfacePrefs().Layout != 2 || shown <= 0.01
 			spec := leafPaneRenderSpec{
 				t: t, p: p, m: m, wl: wl, win: win, layer: tiled,
@@ -507,7 +521,11 @@ func (w *Controller) renderFloatingLayer(c *ui.Context, args FloatingLayerRender
 
 	if w.host.Material() == 0 && w.host.InterfacePrefs().GlassPanes {
 		surf := w.host.AgentSurfaces(t, p)
-		box.Material(glass.Glass{Tint: surf.PopoverBg.Alpha(0.84), Clarity: 0.15})
+		if w.IsDesktopPlatform() {
+			box.Material(glass.Glass{Tint: surf.PopoverBg.Alpha(0.84), Clarity: 0.15})
+		} else {
+			box.Background(surf.PopoverBg.Alpha(0.95))
+		}
 	} else {
 		box.Background(p.Pane)
 	}

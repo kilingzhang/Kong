@@ -115,8 +115,8 @@ func (h *profileSyncHost) NodeConfigFor(id string) (kongproto.NodeConfig, bool) 
 func (h *profileSyncHost) HasControlBackendFor(id string) bool {
 	return h.a.gwMgr().HasControlBackendFor(id)
 }
-func (h *profileSyncHost) OnFavoriteModelsUpdated(favs []string) {
-	h.a.prefs.Interface.FavoriteModels = favs
+func (h *profileSyncHost) OnLocalNodeConfigUpdated(nc kongproto.NodeConfig) {
+	gateway.ApplyLocalNodeConfigToPrefs(&h.a.prefs, nc)
 }
 func (h *profileSyncHost) InvalidateSettingsAndAllWindows() {
 	h.a.invalidateSettingsViews()
@@ -124,7 +124,7 @@ func (h *profileSyncHost) InvalidateSettingsAndAllWindows() {
 }
 func (h *profileSyncHost) OnMeshProfileAppliedLive(_ kongproto.MeshProfile) {
 	a := h.a
-	a.material = a.prefs.Interface.Material
+	a.material = a.prefs.Interface.EffectiveMaterial(kit.PlatformDesktop)
 	a.density = a.prefs.Interface.Density
 	a.paneStyle = 1 - a.density
 	a.motion = a.prefs.Interface.Motion
@@ -134,6 +134,8 @@ func (h *profileSyncHost) OnMeshProfileAppliedLive(_ kongproto.MeshProfile) {
 	if a.winLifecycle.runtimeReady && mygo.App.IsReady() {
 		a.syncNativeAppearance()
 	}
+	a.syncTrayIconForAppearance()
+	a.applyLanguageChange(a.prefs.Interface.Language)
 	a.term.ApplySettingsLive()
 	a.subsystems.devices.ApplyPersonalIrohRelaysToClient()
 	a.shell().SyncDiagnosticsCollection()
@@ -782,6 +784,9 @@ func (h *worktreeHost) FindSessionAny(sessionID string) (agentproto.Session, boo
 func (h *worktreeHost) AllSessions() ([]agentproto.Session, []agentproto.Session) {
 	return h.a.chatCtrl().State.Index.Sessions, h.a.chatCtrl().State.Index.ArchivedSessions
 }
+func (h *worktreeHost) SidebarSessionGroups() map[string]string {
+	return h.a.chatCtrl().AgentSidebarSessionGroups()
+}
 func (h *worktreeHost) FindProject(projectID string) (agentproto.Project, bool) {
 	return h.a.chatCtrl().AgentFindProject(projectID)
 }
@@ -871,6 +876,9 @@ func (h *worktreeHost) ActivateOrOpenTerminalByID(terminalID string) {
 	}
 }
 func (h *worktreeHost) ArchiveSession(sessionID string) { h.a.chatCtrl().AgentArchiveSession(sessionID) }
+func (h *worktreeHost) ArchiveSessions(sessionIDs []string) {
+	h.a.chatCtrl().AgentArchiveSessions(sessionIDs)
+}
 func (h *worktreeHost) DeleteSession(sessionID string) {
 	h.a.chatCtrl().AgentDeleteSessionWithResult(sessionID, nil)
 }

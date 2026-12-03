@@ -271,44 +271,174 @@ func (s *Store) replacePinOrderKeysLocked(ordered []agentproto.Session, keys []s
 
 // SetSessionSettled marks or clears the lightweight settled state of an active session.
 func (s *Store) SetSessionSettled(sessionID string, settled bool) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	sessions, snap, err := s.SetSessionsSettled([]string{sessionID}, settled)
+	if err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
+	return sessions[0], snap, nil
+}
+
+type sessionMutationUndo struct {
+	idx  int
+	prev agentproto.Session
+	next agentproto.Session
+}
+
+func dedupeNonEmptyIDs(sessionIDs []string) []string {
+	uniqueIDs := make([]string, 0, len(sessionIDs))
+	for _, rawID := range sessionIDs {
+		if id := strings.TrimSpace(rawID); id != "" && !slices.Contains(uniqueIDs, id) {
+			uniqueIDs = append(uniqueIDs, id)
+		}
+	}
+	return uniqueIDs
+}
+
+func (s *Store) findActiveSessionIndicesLocked(uniqueIDs []string) (map[string]int, bool) {
+	posByID := make(map[string]int, len(uniqueIDs))
+	for _, id := range uniqueIDs {
+		posByID[id] = -1
+	}
+	for i := range s.sessions {
+		if s.sessions[i].ArchivedAt != nil {
+			continue
+		}
+		if _, want := posByID[s.sessions[i].ID]; want {
+			posByID[s.sessions[i].ID] = i
+		}
+	}
+	return posByID, len(uniqueIDs) > 0 && posByID[uniqueIDs[0]] >= 0
+}
+
+func (s *Store) commitSessionMutationsLocked(changed []sessionMutationUndo) error {
+	switch len(changed) {
+	case 0:
+		return nil
+	case 1:
+		return s.replaceSessionLocked(changed[0].idx, changed[0].next)
+	default:
+		for _, ch := range changed {
+			s.sessions[ch.idx] = ch.next
+		}
+		s.revision++
+		if err := s.saveLocked(); err != nil {
+			for _, ch := range changed {
+				s.sessions[ch.idx] = ch.prev
+			}
+			s.revision--
+			return err
+		}
+		return nil
+	}
+}
+
+// SetSessionsSettled atomically marks or clears settled state across all matching active sessions.
+// The first session ID is required and must refer to an active session; missing or archived
+// secondary IDs are skipped cleanly.
+func (s *Store) SetSessionsSettled(sessionIDs []string, settled bool) ([]agentproto.Session, agentproto.IndexSnapshot, error) {
+	uniqueIDs := dedupeNonEmptyIDs(sessionIDs)
+	if len(uniqueIDs) == 0 {
+		return nil, agentproto.IndexSnapshot{}, ErrSessionNotFound
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	idx := -1
-	for i := range s.sessions {
-		if s.sessions[i].ID == sessionID && s.sessions[i].ArchivedAt == nil {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
+	posByID, ok := s.findActiveSessionIndicesLocked(uniqueIDs)
+	if !ok {
+		return nil, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 
-	next := s.sessions[idx]
 	nowMs := s.now().UnixMilli()
-	if settled {
-		if next.SettledAt != nil && next.PinnedAt == nil && !next.HasUnread {
-			return agentproto.CloneSession(next), s.snapshotLocked(), nil
+	matchedIndices := make([]int, 0, len(uniqueIDs))
+	var changed []sessionMutationUndo
+	for _, id := range uniqueIDs {
+		idx := posByID[id]
+		if idx < 0 {
+			continue
 		}
-		next.SettledAt = &nowMs
-		lastSettled := nowMs
-		next.LastSettledAt = &lastSettled
-		next.PinnedAt = nil
-		next.PinOrderKey = ""
-		next.ClearUnread()
-	} else {
-		if next.SettledAt == nil {
-			return agentproto.CloneSession(next), s.snapshotLocked(), nil
+		matchedIndices = append(matchedIndices, idx)
+		prev := s.sessions[idx]
+		next := prev
+		if settled {
+			if next.SettledAt != nil && next.PinnedAt == nil && !next.HasUnread {
+				continue
+			}
+			settledMs := nowMs
+			lastSettledMs := nowMs
+			next.SettledAt = &settledMs
+			next.LastSettledAt = &lastSettledMs
+			next.PinnedAt = nil
+			next.PinOrderKey = ""
+			next.ClearUnread()
+		} else {
+			if next.SettledAt == nil {
+				continue
+			}
+			next.SettledAt = nil
 		}
-		next.SettledAt = nil
+		next.UpdatedAt = nowMs
+		changed = append(changed, sessionMutationUndo{idx: idx, prev: prev, next: next})
 	}
-	next.UpdatedAt = nowMs
 
-	if err := s.replaceSessionLocked(idx, next); err != nil {
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	if err := s.commitSessionMutationsLocked(changed); err != nil {
+		return nil, agentproto.IndexSnapshot{}, err
 	}
-	return agentproto.CloneSession(next), s.snapshotLocked(), nil
+
+	out := make([]agentproto.Session, 0, len(matchedIndices))
+	for _, idx := range matchedIndices {
+		out = append(out, agentproto.CloneSession(s.sessions[idx]))
+	}
+	return out, s.snapshotLocked(), nil
+}
+
+// ClearSessionsUnread atomically clears unread state across all matching active sessions.
+// The first session ID is required and must refer to an active session; missing or archived
+// secondary IDs are skipped cleanly.
+func (s *Store) ClearSessionsUnread(sessionIDs []string) ([]agentproto.Session, agentproto.IndexSnapshot, error) {
+	sessions, snap, _, err := s.clearSessionsUnread(sessionIDs)
+	return sessions, snap, err
+}
+
+func (s *Store) clearSessionsUnread(sessionIDs []string) ([]agentproto.Session, agentproto.IndexSnapshot, bool, error) {
+	uniqueIDs := dedupeNonEmptyIDs(sessionIDs)
+	if len(uniqueIDs) == 0 {
+		return nil, agentproto.IndexSnapshot{}, false, ErrSessionNotFound
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	posByID, ok := s.findActiveSessionIndicesLocked(uniqueIDs)
+	if !ok {
+		return nil, agentproto.IndexSnapshot{}, false, ErrSessionNotFound
+	}
+
+	matchedIndices := make([]int, 0, len(uniqueIDs))
+	var changed []sessionMutationUndo
+	for _, id := range uniqueIDs {
+		idx := posByID[id]
+		if idx < 0 {
+			continue
+		}
+		matchedIndices = append(matchedIndices, idx)
+		prev := s.sessions[idx]
+		next := prev
+		if !next.ClearUnread() {
+			continue
+		}
+		changed = append(changed, sessionMutationUndo{idx: idx, prev: prev, next: next})
+	}
+
+	if err := s.commitSessionMutationsLocked(changed); err != nil {
+		return nil, agentproto.IndexSnapshot{}, false, err
+	}
+
+	out := make([]agentproto.Session, 0, len(matchedIndices))
+	for _, idx := range matchedIndices {
+		out = append(out, agentproto.CloneSession(s.sessions[idx]))
+	}
+	return out, s.snapshotLocked(), len(changed) > 0, nil
 }
 
 // SetSessionScheduledTaskID marks an active session with the originating scheduled task ID.

@@ -471,12 +471,11 @@ func (s *Controller) configureRemoteRuntimePolicies(remoteIDs []string, policy s
 						s.MirrorRemoteExternalCLIBinary(sid, b)
 					}
 				}
-				if nc, ok := gw.NodeConfigFor(sid); ok {
+				s.host.MutateNodeConfigAsync(sid, func(nc *kongproto.NodeConfig) {
 					nc.Integrations.RuntimeUpdatePolicy = policy
 					nc.Integrations.RuntimeCheckIntervalHours = intervalHours
 					nc.Integrations.AutoUpdateEngines = autoUpdate
-					s.host.PushNodeConfigAsync(sid, nc)
-				}
+				})
 			}
 			s.host.InvalidateAllWindows()
 		})

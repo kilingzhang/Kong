@@ -2,6 +2,7 @@ package outbox
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -11,15 +12,24 @@ import (
 )
 
 type fakeOutboxHost struct {
-	stateDir       string
-	offline        bool
-	restoredPrompt string
-	invalidations  int
+	stateDir        string
+	offline         bool
+	activeGatewayID string
+	restoredPrompt  string
+	invalidations   int
 }
 
 func (h *fakeOutboxHost) IsDesktopPlatform() bool                  { return false }
 func (h *fakeOutboxHost) RuntimeReady() bool                       { return false }
 func (h *fakeOutboxHost) AgentStateDir() string                    { return h.stateDir }
+func (h *fakeOutboxHost) ActiveGatewayHostID() string              { return h.activeGatewayID }
+func (h *fakeOutboxHost) MatchesGatewayHostID(saved string) bool {
+	saved = strings.TrimSpace(saved)
+	if saved == "" || strings.TrimSpace(h.activeGatewayID) == "" {
+		return true
+	}
+	return strings.EqualFold(saved, h.activeGatewayID)
+}
 func (h *fakeOutboxHost) HasControlBackendFor(string) bool         { return !h.offline }
 func (h *fakeOutboxHost) BumpSessionContentSeq(string)             {}
 func (h *fakeOutboxHost) InvalidateAllWindows()                    { h.invalidations++ }
@@ -85,4 +95,39 @@ func TestOutboxPersistenceEditAndRetryDrain(t *testing.T) {
 	}
 
 	_ = locales.In("en")
+}
+
+func TestOutboxGatewayHostIsolation(t *testing.T) {
+	dir := t.TempDir()
+	host := &fakeOutboxHost{stateDir: dir, activeGatewayID: "gw-a"}
+	ctrl := NewController(host)
+
+	e := ctrl.Enqueue(EnqueueRequest{SessionID: "sess-1", BlockID: "b-1", Prompt: "msg-a"})
+	if e.GatewayHostID != "gw-a" {
+		t.Fatalf("GatewayHostID = %q, want gw-a", e.GatewayHostID)
+	}
+
+	var drained []string
+	ctrl.TestSendHook = func(entry Entry) error {
+		drained = append(drained, entry.Prompt)
+		return nil
+	}
+
+	host.activeGatewayID = "gw-b"
+	if got := ctrl.EntriesForSession("sess-1"); len(got) != 0 {
+		t.Fatalf("expected gw-a entry hidden under gw-b, got %+v", got)
+	}
+	ctrl.DrainForServer(localServerID)
+	if len(drained) != 0 {
+		t.Fatalf("expected no dispatch under gw-b, got %v", drained)
+	}
+
+	host.activeGatewayID = "gw-a"
+	if got := ctrl.EntriesForSession("sess-1"); len(got) != 1 || got[0].ID != e.ID {
+		t.Fatalf("expected entry restored under gw-a, got %+v", got)
+	}
+	ctrl.DrainForServer(localServerID)
+	if len(drained) != 1 || drained[0] != "msg-a" {
+		t.Fatalf("expected msg-a dispatched under gw-a, got %v", drained)
+	}
 }

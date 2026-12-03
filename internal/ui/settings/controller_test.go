@@ -3,9 +3,12 @@ package settings
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -128,4 +131,43 @@ func TestControllerHeadlessRenderAllCategories(t *testing.T) {
 	}
 	ctrl.Window.InWindowOpen = true
 	tt.Frame()
+}
+
+func TestResetAllSettingsForTargetHygiene(t *testing.T) {
+	host := newFakeHost()
+	host.desktop = false
+	host.material = 1
+	host.motion = int(kit.MotionOff)
+	host.motionSeg = kit.MotionToSegmentIndex(kit.MotionOff)
+	host.prefs.Interface.Language = "ja"
+	host.prefs.Interface.Density = 1
+	host.prefs.Interface.Motion = int(kit.MotionOff)
+	host.prefs.Themes.DeletedIDs = map[string]int64{"retired-theme": 12345}
+	host.prefs.Network.RelaySource = prefs.RelaySourceCustom
+	host.prefs.Network.RelayURL = "https://relay.example"
+
+	now := time.Unix(1760000000, 0)
+	ctrl := New(host)
+
+	// Resetting a remote host must leave local MeshProfile prefs intact.
+	ctrl.ResetAllSettingsForTarget("remote-1", now)
+	if host.prefs.Interface.Language != "ja" || host.prefs.Network.RelayURL != "https://relay.example" {
+		t.Fatalf("remote target reset modified local prefs: lang=%q relay=%q", host.prefs.Interface.Language, host.prefs.Network.RelayURL)
+	}
+
+	// Resetting local keeps DeletedIDs tombstones, stamps relay timestamp, updates *motSeg,
+	// and sets mobile EffectiveMaterial (Liquid Glass = 0).
+	ctrl.ResetAllSettingsForTarget(kit.LocalServerID, now)
+	if host.prefs.Themes.DeletedIDs["retired-theme"] != 12345 {
+		t.Fatalf("expected Themes.DeletedIDs preserved across reset, got %+v", host.prefs.Themes.DeletedIDs)
+	}
+	if host.prefs.Network.IrohRelaysUpdatedAtUnix != now.Unix() {
+		t.Fatalf("expected IrohRelaysUpdatedAtUnix=%d, got %d", now.Unix(), host.prefs.Network.IrohRelaysUpdatedAtUnix)
+	}
+	if host.material != 0 {
+		t.Fatalf("expected mobile EffectiveMaterial=0 after reset, got %d", host.material)
+	}
+	if wantSeg := kit.MotionToSegmentIndex(kit.MotionMode(host.prefs.Interface.Motion)); host.motionSeg != wantSeg {
+		t.Fatalf("expected motionSeg=%d, got %d", wantSeg, host.motionSeg)
+	}
 }

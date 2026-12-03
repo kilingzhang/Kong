@@ -9,11 +9,25 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
+	"slices"
 	"strings"
 	"time"
 )
 
 var errAgentMethodUnhandled = &kongproto.APIError{Code: "__unhandled__"}
+
+func normalizeBatchSessionIDs(primary string, list []string) []string {
+	var out []string
+	if id := strings.TrimSpace(primary); id != "" {
+		out = append(out, id)
+	}
+	for _, rawID := range list {
+		if id := strings.TrimSpace(rawID); id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
 
 func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	if s.agent == nil {
@@ -480,24 +494,7 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *control
 		})
 
 	case "agent.session.archive":
-		var in struct {
-			SessionID string `json:"session_id"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		snap, err := s.agent.ArchiveSession(ctx, in.SessionID)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		s.dropSessionSubscribers(in.SessionID)
-		if s.terms != nil {
-			s.terms.CloseByAgentSession(in.SessionID)
-		}
-		if s.extMgr != nil {
-			s.extMgr.StopSessionMonitors(in.SessionID)
-		}
-		return marshalResp(map[string]any{"index": snap})
+		return s.handleAgentSessionArchive(ctx, payload)
 
 	case "agent.session.pin":
 		var in struct {
@@ -517,45 +514,10 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *control
 		})
 
 	case "agent.session.settle":
-		var in struct {
-			SessionID string `json:"session_id"`
-			Settled   bool   `json:"settled"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		sess, snap, err := s.agent.SetSessionSettled(in.SessionID, in.Settled)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		if in.Settled && s.extMgr != nil {
-			s.extMgr.StopSessionMonitors(in.SessionID)
-		}
-		return marshalResp(map[string]any{
-			"session": sess,
-			"index":   snap,
-		})
+		return s.handleAgentSessionSettle(ctx, payload)
 
 	case "agent.session.unread":
-		var in struct {
-			SessionID string `json:"session_id"`
-			Unread    bool   `json:"unread"`
-			OmitIndex bool   `json:"omit_index,omitempty"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		sess, snap, err := s.agent.SetSessionUnread(in.SessionID, in.Unread)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		if in.OmitIndex {
-			return marshalResp(map[string]any{"session": sess})
-		}
-		return marshalResp(map[string]any{
-			"session": sess,
-			"index":   snap,
-		})
+		return s.handleAgentSessionUnread(payload)
 
 	case "agent.session.pin_move":
 		var in struct {
@@ -576,6 +538,164 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *control
 	default:
 		return nil, errAgentMethodUnhandled
 	}
+}
+
+func (s *Server) handleAgentSessionArchive(ctx context.Context, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	var in struct {
+		SessionID  string   `json:"session_id"`
+		SessionIDs []string `json:"session_ids,omitempty"`
+	}
+	if err := json.Unmarshal(payload, &in); err != nil {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+	}
+	primaryID := strings.TrimSpace(in.SessionID)
+	var targetIDs []string
+	if len(in.SessionIDs) == 0 {
+		if primaryID == "" {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+		}
+		targetIDs = agentproto.ResolveSessionFamilyArchiveIDs(
+			s.agent.Index().Sessions,
+			s.MeshProfileSnapshot().Interface.SidebarSessionGroups,
+			primaryID,
+		)
+	} else {
+		targetIDs = normalizeBatchSessionIDs(primaryID, in.SessionIDs)
+		if len(targetIDs) == 0 {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+		}
+	}
+	descByID := make(map[string][]string, len(targetIDs))
+	for _, id := range targetIDs {
+		descByID[id] = s.agent.DescendantSessionIDs(id)
+	}
+	archivedIDs, snap, err := s.agent.ArchiveSessions(ctx, targetIDs)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	for _, id := range archivedIDs {
+		for _, descID := range descByID[id] {
+			s.dropSessionSubscribers(descID)
+			if s.terms != nil {
+				s.terms.CloseByAgentSession(descID)
+			}
+			if s.extMgr != nil {
+				s.extMgr.StopSessionMonitors(descID)
+			}
+		}
+		s.dropSessionSubscribers(id)
+		if s.terms != nil {
+			s.terms.CloseByAgentSession(id)
+		}
+		if s.extMgr != nil {
+			s.extMgr.StopSessionMonitors(id)
+		}
+	}
+	return marshalResp(map[string]any{
+		"archived_ids": archivedIDs,
+		"index":        snap,
+	})
+}
+
+func (s *Server) handleAgentSessionSettle(ctx context.Context, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	var in struct {
+		SessionID  string   `json:"session_id"`
+		SessionIDs []string `json:"session_ids,omitempty"`
+		Settled    bool     `json:"settled"`
+	}
+	if err := json.Unmarshal(payload, &in); err != nil {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+	}
+	primaryID := strings.TrimSpace(in.SessionID)
+	var targetIDs []string
+	if len(in.SessionIDs) == 0 {
+		if primaryID == "" {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if in.Settled {
+			targetIDs = agentproto.ResolveSessionFamilySettleIDs(
+				s.agent.Index().Sessions,
+				s.MeshProfileSnapshot().Interface.SidebarSessionGroups,
+				primaryID,
+			)
+		} else {
+			targetIDs = []string{primaryID}
+		}
+	} else {
+		targetIDs = normalizeBatchSessionIDs(primaryID, in.SessionIDs)
+		if len(targetIDs) == 0 {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+		}
+	}
+	sessions, snap, err := s.agent.SetSessionsSettled(targetIDs, in.Settled)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	settledIDs := make([]string, 0, len(sessions))
+	for i := range sessions {
+		settledIDs = append(settledIDs, sessions[i].ID)
+		if in.Settled && s.extMgr != nil {
+			s.extMgr.StopSessionMonitors(sessions[i].ID)
+		}
+	}
+	_ = ctx
+	return marshalResp(map[string]any{
+		"session":     sessions[0],
+		"settled_ids": settledIDs,
+		"index":       snap,
+	})
+}
+
+func (s *Server) handleAgentSessionUnread(payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	var in struct {
+		SessionID  string   `json:"session_id"`
+		SessionIDs []string `json:"session_ids,omitempty"`
+		Unread     bool     `json:"unread"`
+		OmitIndex  bool     `json:"omit_index,omitempty"`
+	}
+	if err := json.Unmarshal(payload, &in); err != nil {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+	}
+	primaryID := strings.TrimSpace(in.SessionID)
+	if !in.Unread && len(in.SessionIDs) > 0 {
+		targetIDs := normalizeBatchSessionIDs(primaryID, in.SessionIDs)
+		if len(targetIDs) == 0 {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sessions, snap, err := s.agent.ClearSessionsUnread(targetIDs)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		updatedIDs := make([]string, 0, len(sessions))
+		for i := range sessions {
+			updatedIDs = append(updatedIDs, sessions[i].ID)
+		}
+		if in.OmitIndex {
+			return marshalResp(map[string]any{
+				"session":     sessions[0],
+				"updated_ids": updatedIDs,
+			})
+		}
+		return marshalResp(map[string]any{
+			"session":     sessions[0],
+			"updated_ids": updatedIDs,
+			"index":       snap,
+		})
+	}
+	if primaryID == "" {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+	}
+	sess, snap, err := s.agent.SetSessionUnread(primaryID, in.Unread)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	if in.OmitIndex {
+		return marshalResp(map[string]any{"session": sess})
+	}
+	return marshalResp(map[string]any{
+		"session": sess,
+		"index":   snap,
+	})
 }
 
 func overlayStoreHasNewerThanKnown(overlays *OverlayStore, sessionID string, known []agentproto.KnownTurnFingerprint) bool {

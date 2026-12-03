@@ -56,6 +56,8 @@ type stubGatewayHost struct {
 	desktop          bool
 	persist          bool
 	profileSync      *gateway.ProfileSync
+	draftsState      *agentchat.ComposerDraftsState
+	projects         map[string]agentproto.Project
 	invalidateCt     int
 	refreshCt        int
 	reattachCalls    []stubReattachCall
@@ -164,7 +166,12 @@ func (h *stubGatewayHost) EnsureSessionCore(string) *agentchat.SessionCore {
 func (h *stubGatewayHost) FindSession(string) (agentproto.Session, bool) {
 	return agentproto.Session{}, false
 }
-func (h *stubGatewayHost) FindProject(string) (agentproto.Project, bool) {
+func (h *stubGatewayHost) FindProject(id string) (agentproto.Project, bool) {
+	if h != nil && h.projects != nil {
+		if p, ok := h.projects[id]; ok {
+			return p, true
+		}
+	}
 	return agentproto.Project{}, false
 }
 func (h *stubGatewayHost) ApplyAgentIndex(agentproto.IndexSnapshot)       {}
@@ -183,6 +190,9 @@ func (h *stubGatewayHost) PruneStaleBlockSessions()                             
 func (h *stubGatewayHost) InvalidateAgentSkillsForServer(string)                                   {}
 func (h *stubGatewayHost) HandleServerDraftChangedEvent(string, json.RawMessage)                   {}
 func (h *stubGatewayHost) ComposerDraftsState() *agentchat.ComposerDraftsState {
+	if h != nil && h.draftsState != nil {
+		return h.draftsState
+	}
 	return &agentchat.ComposerDraftsState{}
 }
 func (h *stubGatewayHost) ApplyProviderStatusSnapshot(string, agentproto.ProviderStatusSnapshot) bool {
@@ -216,7 +226,10 @@ func (h *stubGatewayHost) SetExtBinaryLoading(bool)                             
 func (h *stubGatewayHost) RunAntigravityBinaryRPC(string, any, time.Duration)                   {}
 func (h *stubGatewayHost) RunOnCodexBinaryMain(fn func())                                       { fn() }
 func (h *stubGatewayHost) MirrorRemoteExternalCLIBinary(string, agentproto.ProviderBinaryState) {}
-func (h *stubGatewayHost) ProfileSync() *gateway.ProfileSync                                    { return h.profileSync }
+func (h *stubGatewayHost) ResetUsageForGatewaySwitch()                                         {}
+func (h *stubGatewayHost) OnGatewayConnectedFlush()                                            {}
+func (h *stubGatewayHost) OnRemoteServerOnlineFlush(string)                                    {}
+func (h *stubGatewayHost) ProfileSync() *gateway.ProfileSync                                   { return h.profileSync }
 
 func TestRemoteClientLabelUsesTheConnectingDevice(t *testing.T) {
 	rt := gateway.NewRuntime()
@@ -302,7 +315,11 @@ func (h *managerProfileSyncHost) NodeConfigFor(string) (kongproto.NodeConfig, bo
 	return kongproto.NodeConfig{}, false
 }
 func (h *managerProfileSyncHost) HasControlBackendFor(string) bool                  { return true }
-func (h *managerProfileSyncHost) OnFavoriteModelsUpdated([]string)                  {}
+func (h *managerProfileSyncHost) OnLocalNodeConfigUpdated(nc kongproto.NodeConfig) {
+	if h.prefs != nil {
+		gateway.ApplyLocalNodeConfigToPrefs(h.prefs, nc)
+	}
+}
 func (h *managerProfileSyncHost) OnMeshProfileAppliedLive(kongproto.MeshProfile)    {}
 func (h *managerProfileSyncHost) InvalidateSettingsAndAllWindows()                  {}
 
@@ -523,5 +540,153 @@ func TestHandleMeshNodeEventAgentIndexChangedPrunesAndGuardsStaleRevision(t *tes
 	rt.Mu.RUnlock()
 	if gotRev != 10 {
 		t.Fatalf("expected peer revision to remain 10, got %d", gotRev)
+	}
+}
+
+func TestApplyMeshNodesSnapshotWithNodeConfigNoDeadlock(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	cli := &stubGatewayClient{hostID: "hostid:gw", connected: true}
+	rt.Client = cli
+	host := &stubGatewayHost{desktop: true}
+	ps := gateway.NewProfileSync(&managerProfileSyncHost{gw: cli, prefs: &p})
+	host.profileSync = ps
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Prefs: &p,
+		Host:  host,
+	})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{{
+			ID:     "peer-1",
+			HostID: "hostid:peer1",
+			Label:  "Peer One",
+			Online: true,
+			NodeConfig: &kongproto.NodeConfig{
+				Translation: kongproto.NodeTranslationServiceConfig{
+					Enabled: true,
+					Model:   "gpt-test",
+				},
+			},
+		}})
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ApplyMeshNodesSnapshot deadlocked while storing NodeConfig")
+	}
+
+	nc, ok := mgr.NodeConfigFor("peer-1")
+	if !ok || !nc.Translation.Enabled || nc.Translation.Model != "gpt-test" {
+		t.Fatalf("unexpected stored NodeConfig: ok=%v nc=%+v", ok, nc)
+	}
+}
+
+func TestCrossHostPreferredScriptAndRememberedProject(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	cli := &stubGatewayClient{hostID: "hostid:mac-self", connected: true}
+	rt.Client = cli
+	rt.Hosts = []kongproto.HostRecord{{ID: "peer-a", Label: "Peer A"}}
+	host := &stubGatewayHost{
+		desktop: true,
+		projects: map[string]agentproto.Project{
+			"local-proj":          {ID: "local-proj", Name: "Local"},
+			"@peer-a/remote-proj": {ID: "@peer-a/remote-proj", Name: "Remote"},
+		},
+	}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Prefs: &p,
+		Host:  host,
+	})
+
+	p.Interface.PreferredScriptByProject = map[string]string{
+		"raw-peer":                  "scr-raw",
+		"@hostid:mac-self/local-proj": "scr-local",
+	}
+	if got := mgr.PreferredProjectScriptID("@peer-a/raw-peer"); got != "scr-raw" {
+		t.Fatalf("remote->raw PreferredProjectScriptID = %q, want scr-raw", got)
+	}
+	host.projects["raw-peer"] = agentproto.Project{ID: "raw-peer"}
+	if got := mgr.PreferredProjectScriptID("@peer-a/raw-peer"); got != "" {
+		t.Fatalf("expected collision to suppress remote->raw script fallback, got %q", got)
+	}
+	if got := mgr.PreferredProjectScriptID("local-proj"); got != "scr-local" {
+		t.Fatalf("local->qualified PreferredProjectScriptID = %q, want scr-local", got)
+	}
+
+	p.Composer.LastProjectID = "@hostid:mac-self/local-proj"
+	if got := mgr.RememberedNewSessionProjectID(); got != "local-proj" {
+		t.Fatalf("qualified->local RememberedNewSessionProjectID = %q, want local-proj", got)
+	}
+	p.Composer.LastProjectID = "remote-proj"
+	if got := mgr.RememberedNewSessionProjectID(); got != "@peer-a/remote-proj" {
+		t.Fatalf("raw->remote RememberedNewSessionProjectID = %q, want @peer-a/remote-proj", got)
+	}
+}
+
+func TestApplyServerDraftsSnapshotOwnerScopedPrune(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	drafts := &agentchat.ComposerDraftsState{
+		Loaded: true,
+		Entries: map[string]agentchat.PersistedDraft{
+			"sess:local-1":          {Key: "sess:local-1", SessionID: "local-1", Draft: "local"},
+			"sess:@peer-a/p1":       {Key: "sess:@peer-a/p1", SessionID: "@peer-a/p1", Draft: "stale"},
+			"sess:@peer-a/pending":  {Key: "sess:@peer-a/pending", SessionID: "@peer-a/pending", Draft: "pending"},
+			"sess:@peer-a/inflight": {Key: "sess:@peer-a/inflight", SessionID: "@peer-a/inflight", Draft: "inflight"},
+			"sess:@peer-a/kept":     {Key: "sess:@peer-a/kept", SessionID: "@peer-a/kept", Draft: "old"},
+			"sess:@peer-b/b1":       {Key: "sess:@peer-b/b1", SessionID: "@peer-b/b1", Draft: "peer-b"},
+		},
+		PendingKeys:  map[string]bool{"sess:@peer-a/pending": true},
+		InFlightKeys: map[string]int{"sess:@peer-a/inflight": 1},
+	}
+	host := &stubGatewayHost{desktop: true, draftsState: drafts}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Prefs: &p,
+		Host:  host,
+	})
+
+	// Single update must not prune sibling keys.
+	mgr.ApplyServerDraftUpdate("peer-a", "sess:other", agentproto.ComposerDraft{
+		Key: "sess:other", SessionID: "other", Draft: "live", UpdatedAtMs: 50,
+	})
+	if _, ok := drafts.Entries["sess:@peer-a/p1"]; !ok {
+		t.Fatal("ApplyServerDraftUpdate must not prune sibling keys")
+	}
+
+	// Owner-scoped snapshot prunes stale peer-a keys but spares pending/in-flight, local, and peer-b.
+	mgr.ApplyServerDraftsSnapshot("peer-a", map[string]agentproto.ComposerDraft{
+		"sess:kept": {Key: "sess:kept", SessionID: "kept", Draft: "fresh", UpdatedAtMs: 60},
+	})
+	if _, ok := drafts.Entries["sess:@peer-a/p1"]; ok {
+		t.Fatal("expected stale peer-a draft to be pruned")
+	}
+	if _, ok := drafts.Entries["sess:@peer-a/other"]; ok {
+		t.Fatal("expected omitted peer-a draft to be pruned")
+	}
+	for _, keep := range []string{"sess:local-1", "sess:@peer-a/pending", "sess:@peer-a/inflight", "sess:@peer-b/b1"} {
+		if _, ok := drafts.Entries[keep]; !ok {
+			t.Fatalf("expected %q to be preserved", keep)
+		}
+	}
+	if drafts.Entries["sess:@peer-a/kept"].Draft != "fresh" {
+		t.Fatalf("expected kept draft updated, got %+v", drafts.Entries["sess:@peer-a/kept"])
+	}
+
+	// Authoritative empty map prunes peer-b, whereas nil map (StatusOnly/legacy) is a no-op.
+	mgr.ApplyServerDraftsSnapshot("peer-b", map[string]agentproto.ComposerDraft{})
+	if _, ok := drafts.Entries["sess:@peer-b/b1"]; ok {
+		t.Fatal("expected empty non-nil snapshot to prune peer-b drafts")
+	}
+	mgr.ApplyServerDraftsSnapshot(gateway.LocalServerID, nil)
+	if _, ok := drafts.Entries["sess:local-1"]; !ok {
+		t.Fatal("expected nil snapshot to preserve existing local drafts")
 	}
 }

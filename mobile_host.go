@@ -570,27 +570,6 @@ func (h *workspaceHost) MobileSideChatsFor(parentSessionID string) []agentproto.
 	return h.a.companion().SideChatsFor(parentSessionID)
 }
 
-func (h *workspaceHost) MobileStartSideChatWithPrompt(chatBlockID, prompt string) {
-	if h == nil || h.a == nil || chatBlockID == "" {
-		return
-	}
-	wsCtrl := h.a.wsCtrl()
-	prevModal := wsCtrl.PhoneShell.ActiveModal
-	prevTab := wsCtrl.PhoneShell.WorkspaceSheetTab
-	h.a.companion().StartSideChat(chatBlockID, prompt)
-	if prevModal == kit.PhoneModalWorkspace {
-		wsCtrl.PhoneShell.ActiveModal = kit.PhoneModalWorkspace
-		wsCtrl.PhoneShell.WorkspaceSheetTab = prevTab
-	}
-}
-
-func (h *workspaceHost) MobilePromoteSideChat(sessionID string) {
-	if h == nil || h.a == nil || sessionID == "" {
-		return
-	}
-	h.a.companion().PromoteSideChat(sessionID)
-}
-
 func (h *workspaceHost) MobileToggleAppearance(c *ui.Context) {
 	if h == nil || h.a == nil {
 		return
@@ -601,13 +580,6 @@ func (h *workspaceHost) MobileToggleAppearance(c *ui.Context) {
 		h.a.prefs.Interface.Scheme = 2
 	}
 	h.a.preferencesChanged()
-}
-
-func (h *workspaceHost) RDRenderCompactStage(c *ui.Context, p kit.Palette, availW, availH float32) bool {
-	if h == nil || h.a == nil {
-		return false
-	}
-	return h.a.remoteDesktop().RenderCompactStage(c, p, availW, availH)
 }
 
 func (h *remoteDesktopHost) ActiveSessionReplyNotice(tx locales.Messages) (string, string, bool) {

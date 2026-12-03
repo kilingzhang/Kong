@@ -111,11 +111,9 @@ func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, strin
 	return ""
 }
 func (h *fakeWorkspaceHost) MobileSideChatsFor(string) []agentproto.Session { return nil }
-func (h *fakeWorkspaceHost) MobileStartSideChatWithPrompt(string, string)    {}
-func (h *fakeWorkspaceHost) MobilePromoteSideChat(string)                    {}
 func (h *fakeWorkspaceHost) MobileToggleAppearance(*ui.Context)              {}
-func (h *fakeWorkspaceHost) RDRenderCompactStage(*ui.Context, kit.Palette, float32, float32) bool {
-	return false
+func (h *fakeWorkspaceHost) ExtEnabledSidebarActions(string) []RightPanelExtensionAction {
+	return nil
 }
 
 func TestToggleWorkspaceTerminalSplitOpensAndClosesOwnedTerminal(t *testing.T) {

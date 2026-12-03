@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
@@ -22,7 +21,7 @@ type ProfileSyncHost interface {
 	StoreNodeConfig(nodeID string, nc kongproto.NodeConfig)
 	NodeConfigFor(serverID string) (kongproto.NodeConfig, bool)
 	HasControlBackendFor(serverID string) bool
-	OnFavoriteModelsUpdated(favs []string)
+	OnLocalNodeConfigUpdated(nc kongproto.NodeConfig)
 	OnMeshProfileAppliedLive(mp kongproto.MeshProfile)
 	InvalidateSettingsAndAllWindows()
 }
@@ -33,14 +32,29 @@ type ProfileSync struct {
 	mu            sync.RWMutex
 	meshProfile   kongproto.MeshProfile
 	serverProfile kongproto.MeshProfile
+	gatewayGen    uint64
 	loaded        bool
 	pushing       bool
 	pending       bool
+	dirty         bool
+	nodeQueue     *nodeConfigQueue
 }
 
 // NewProfileSync constructs a ProfileSync controller backed by host.
 func NewProfileSync(host ProfileSyncHost) *ProfileSync {
-	return &ProfileSync{host: host}
+	return &ProfileSync{
+		host:      host,
+		nodeQueue: newNodeConfigQueue(),
+	}
+}
+
+func (s *ProfileSync) currentGatewayGen() uint64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.gatewayGen
 }
 
 // Loaded reports whether a server MeshProfile has been hydrated.
@@ -70,21 +84,54 @@ func (s *ProfileSync) ResetOnGatewaySwitch() {
 	}
 	s.mu.Lock()
 	s.loaded = false
+	s.pushing = false
 	s.pending = false
+	s.dirty = false
+	s.meshProfile = kongproto.MeshProfile{}
 	s.serverProfile = kongproto.MeshProfile{}
+	s.gatewayGen++
+	nq := s.nodeQueue
 	s.mu.Unlock()
+	if nq != nil {
+		nq.reset()
+	}
 }
 
 // ApplyServerLive projects an authoritative MeshProfile pushed by the server onto
-// in-memory prefs and live UI state without echoing config.mesh.set back.
+// in-memory prefs and live UI state, reconciling pending offline edits when dirty.
 func (s *ProfileSync) ApplyServerLive(mp kongproto.MeshProfile) {
 	if s == nil || s.host == nil {
 		return
 	}
 	kongrpc.NormalizeMeshProfile(&mp)
 	s.mu.Lock()
-	if mp.Revision > s.serverProfile.Revision || !s.loaded {
+	prevServerBase := s.serverProfile
+	if !s.loaded || mp.Revision > s.serverProfile.Revision ||
+		(mp.Revision == s.serverProfile.Revision && !prefs.MeshProfilesVisuallyEqual(s.serverProfile, mp)) {
 		s.serverProfile = mp
+	}
+	if s.dirty && s.loaded {
+		var basePtr *kongproto.MeshProfile
+		if prevServerBase.Version != 0 {
+			cp := prevServerBase
+			basePtr = &cp
+		}
+		reconciled := kongrpc.ReconcileClientMeshProfileSet(mp, basePtr, s.meshProfile)
+		kongrpc.NormalizeMeshProfile(&reconciled)
+		s.meshProfile = reconciled
+		alreadySynced := prefs.MeshProfilesVisuallyEqual(mp, reconciled)
+		if alreadySynced {
+			s.dirty = false
+		}
+		s.mu.Unlock()
+		if p := s.host.Prefs(); p != nil {
+			prefs.ApplyMeshProfileToPrefs(p, reconciled)
+		}
+		s.host.OnMeshProfileAppliedLive(reconciled)
+		if !alreadySynced {
+			s.FlushPending()
+		}
+		return
 	}
 	if s.loaded && prefs.MeshProfilesVisuallyEqual(s.meshProfile, mp) && mp.Revision <= s.meshProfile.Revision {
 		s.mu.Unlock()
@@ -101,15 +148,12 @@ func (s *ProfileSync) ApplyServerLive(mp kongproto.MeshProfile) {
 }
 
 // PushMeshProfileAsync persists personal preference changes to the ingress gateway
-// via config.mesh.set (dirty-checked; zero local disk writes).
+// via config.mesh.set, marking dirty if offline or if an RPC fails so reconnect retries.
 func (s *ProfileSync) PushMeshProfileAsync() {
 	if s == nil || s.host == nil {
 		return
 	}
 	gw := s.host.Gateway()
-	if gw == nil {
-		return
-	}
 	p := s.host.Prefs()
 	if p == nil {
 		return
@@ -118,6 +162,7 @@ func (s *ProfileSync) PushMeshProfileAsync() {
 	loaded := s.loaded
 	base := s.meshProfile
 	serverBase := s.serverProfile
+	dirty := s.dirty
 	s.mu.RUnlock()
 	if !loaded {
 		return
@@ -127,7 +172,7 @@ func (s *ProfileSync) PushMeshProfileAsync() {
 	}
 
 	next := prefs.PrefsToMeshProfile(*p, base)
-	if prefs.MeshProfilesVisuallyEqual(base, next) {
+	if !dirty && prefs.MeshProfilesVisuallyEqual(base, next) {
 		return
 	}
 	inline := s.host.IsInlineTestGateway()
@@ -137,10 +182,16 @@ func (s *ProfileSync) PushMeshProfileAsync() {
 		s.serverProfile = base
 	}
 	s.loaded = true
+	s.dirty = true
+	if gw == nil {
+		s.mu.Unlock()
+		return
+	}
 	if inline {
 		reqBase := s.serverProfile
+		gen := s.gatewayGen
 		s.mu.Unlock()
-		s.pushMeshProfileInline(gw, next, reqBase)
+		s.pushMeshProfileInline(gw, next, reqBase, gen)
 		return
 	}
 	if s.pushing {
@@ -157,25 +208,97 @@ func (s *ProfileSync) PushMeshProfileAsync() {
 	})
 }
 
-func (s *ProfileSync) pushMeshProfileInline(gw Client, next, reqBase kongproto.MeshProfile) {
+// FlushPending pushes any unacknowledged local MeshProfile edits after reconnecting.
+func (s *ProfileSync) FlushPending() {
+	if s == nil || s.host == nil {
+		return
+	}
+	gw := s.host.Gateway()
+	if gw == nil {
+		return
+	}
+	inline := s.host.IsInlineTestGateway()
+	s.mu.Lock()
+	if !s.loaded || !s.dirty || s.pushing {
+		s.mu.Unlock()
+		return
+	}
+	if inline {
+		next := s.meshProfile
+		reqBase := s.serverProfile
+		if reqBase.Version == 0 {
+			reqBase = next
+		}
+		gen := s.gatewayGen
+		s.mu.Unlock()
+		s.pushMeshProfileInline(gw, next, reqBase, gen)
+		return
+	}
+	s.pushing = true
+	s.pending = false
+	s.mu.Unlock()
+
+	s.host.RunAgentRPC(func() {
+		s.drainMeshProfileQueue()
+	})
+}
+
+func (s *ProfileSync) applyReconciledServerProfile(pushed, out kongproto.MeshProfile, gen uint64) {
+	if s == nil || s.host == nil {
+		return
+	}
+	kongrpc.NormalizeMeshProfile(&out)
+	s.mu.Lock()
+	if s.gatewayGen != gen || !s.loaded || s.pushing || s.pending {
+		s.mu.Unlock()
+		return
+	}
+	if out.Revision < s.serverProfile.Revision {
+		s.mu.Unlock()
+		return
+	}
+	if !prefs.MeshProfilesVisuallyEqual(s.meshProfile, pushed) {
+		s.mu.Unlock()
+		return
+	}
+	s.serverProfile = out
+	s.meshProfile = out
+	s.dirty = false
+	s.mu.Unlock()
+
+	if p := s.host.Prefs(); p != nil {
+		prefs.ApplyMeshProfileToPrefs(p, out)
+	}
+	s.host.OnMeshProfileAppliedLive(out)
+}
+
+func (s *ProfileSync) pushMeshProfileInline(gw Client, next, reqBase kongproto.MeshProfile, gen uint64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	var out kongproto.MeshProfile
 	if _, err := gw.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": next, "base": reqBase}, &out); err != nil {
 		return
 	}
+	kongrpc.NormalizeMeshProfile(&out)
 	s.mu.Lock()
+	if s.gatewayGen != gen {
+		s.mu.Unlock()
+		return
+	}
 	if out.Revision >= s.serverProfile.Revision {
 		s.serverProfile = out
 	}
 	reconciledOther := !prefs.MeshProfilesVisuallyEqual(next, out)
-	if prefs.MeshProfilesVisuallyEqual(next, s.meshProfile) && out.Revision >= s.meshProfile.Revision {
-		s.meshProfile = out
-		s.loaded = true
+	if !reconciledOther && prefs.MeshProfilesVisuallyEqual(next, s.meshProfile) {
+		s.dirty = false
+		if out.Revision >= s.meshProfile.Revision {
+			s.meshProfile = out
+			s.loaded = true
+		}
 	}
 	s.mu.Unlock()
 	if reconciledOther {
-		s.ApplyServerLive(out)
+		s.applyReconciledServerProfile(next, out, gen)
 	}
 }
 
@@ -183,6 +306,7 @@ func (s *ProfileSync) drainMeshProfileQueue() {
 	for {
 		curGW := s.host.Gateway()
 		s.mu.Lock()
+		gen := s.gatewayGen
 		if curGW == nil || !s.loaded {
 			s.pushing = false
 			s.pending = false
@@ -204,18 +328,27 @@ func (s *ProfileSync) drainMeshProfileQueue() {
 
 		var syncOut *kongproto.MeshProfile
 		s.mu.Lock()
+		if s.gatewayGen != gen {
+			s.pushing = false
+			s.pending = false
+			s.mu.Unlock()
+			return
+		}
 		if err == nil {
+			kongrpc.NormalizeMeshProfile(&out)
 			if out.Revision >= s.serverProfile.Revision {
 				s.serverProfile = out
 			}
 			if !s.pending {
-				if out.Revision >= s.meshProfile.Revision {
-					s.meshProfile = out
-					s.loaded = true
-				}
 				if !prefs.MeshProfilesVisuallyEqual(profile, out) {
 					copied := out
 					syncOut = &copied
+				} else if prefs.MeshProfilesVisuallyEqual(profile, s.meshProfile) {
+					s.dirty = false
+					if out.Revision >= s.meshProfile.Revision {
+						s.meshProfile = out
+						s.loaded = true
+					}
 				}
 			}
 		}
@@ -223,123 +356,14 @@ func (s *ProfileSync) drainMeshProfileQueue() {
 			s.pushing = false
 			s.mu.Unlock()
 			if syncOut != nil {
+				pushed := profile
 				applied := *syncOut
 				s.host.PostUIUpdate(func() {
-					s.ApplyServerLive(applied)
+					s.applyReconciledServerProfile(pushed, applied, gen)
 				})
 			}
 			return
 		}
 		s.mu.Unlock()
 	}
-}
-
-// PushNodeConfigAsync updates machine-local NodeConfig on target nodeID via config.node.set.
-func (s *ProfileSync) PushNodeConfigAsync(nodeID string, nc kongproto.NodeConfig, apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error)) {
-	if s == nil || s.host == nil {
-		return
-	}
-	gw := s.host.Gateway()
-	if gw == nil {
-		if onDone != nil {
-			onDone(nc, context.Canceled)
-		}
-		return
-	}
-	target := s.host.TargetNodeID(nodeID)
-	payload := map[string]any{"config": nc}
-	if apiKey != nil && strings.TrimSpace(*apiKey) != "" {
-		payload["translation_api_key"] = strings.TrimSpace(*apiKey)
-	}
-	if clearAPIKey {
-		payload["clear_translation_api_key"] = true
-	}
-	s.host.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		var out kongproto.NodeConfig
-		_, err := gw.CallNode(ctx, target, "config.node.set", payload, &out)
-		if err == nil {
-			if len(nc.Integrations.FavoriteModels) > 0 && len(out.Integrations.FavoriteModels) == 0 {
-				out.Integrations.FavoriteModels = append([]string(nil), nc.Integrations.FavoriteModels...)
-			}
-			s.host.StoreNodeConfig(nodeID, out)
-		}
-		if err == nil && target == "" {
-			favs := append([]string(nil), out.Integrations.FavoriteModels...)
-			s.host.PostUIUpdate(func() {
-				s.host.OnFavoriteModelsUpdated(favs)
-				if onDone != nil {
-					onDone(out, nil)
-				}
-			})
-			return
-		}
-		if onDone != nil {
-			s.host.PostUIUpdate(func() {
-				onDone(out, err)
-			})
-		}
-	})
-}
-
-// FetchNodeConfigAsync fetches authoritative NodeConfig for target nodeID via config.node.get.
-func (s *ProfileSync) FetchNodeConfigAsync(nodeID string, onDone func(kongproto.NodeConfig, error)) {
-	if s == nil || s.host == nil {
-		return
-	}
-	gw := s.host.Gateway()
-	if gw == nil {
-		return
-	}
-	target := s.host.TargetNodeID(nodeID)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
-		var out kongproto.NodeConfig
-		_, err := gw.CallNode(ctx, target, "config.node.get", struct{}{}, &out)
-		if err == nil {
-			s.host.StoreNodeConfig(nodeID, out)
-		}
-		if err == nil && target == "" {
-			favs := append([]string(nil), out.Integrations.FavoriteModels...)
-			s.host.PostUIUpdate(func() {
-				s.host.OnFavoriteModelsUpdated(favs)
-				if onDone != nil {
-					onDone(out, nil)
-				}
-			})
-			return
-		}
-		if onDone != nil {
-			s.host.PostUIUpdate(func() {
-				onDone(out, err)
-			})
-		}
-	}()
-}
-
-// EnsureNodeConfigLoadedAsync fetches serverID's NodeConfig when missing or forced.
-func (s *ProfileSync) EnsureNodeConfigLoadedAsync(serverID string, force bool) {
-	if s == nil || s.host == nil {
-		return
-	}
-	sid := strings.TrimSpace(serverID)
-	if sid == "" {
-		sid = LocalServerID
-	}
-	if !s.host.HasControlBackendFor(sid) {
-		return
-	}
-	if !force {
-		if _, ok := s.host.NodeConfigFor(sid); ok {
-			return
-		}
-	}
-	s.FetchNodeConfigAsync(sid, func(_ kongproto.NodeConfig, err error) {
-		if err != nil {
-			return
-		}
-		s.host.InvalidateSettingsAndAllWindows()
-	})
 }

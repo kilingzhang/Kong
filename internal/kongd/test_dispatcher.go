@@ -118,9 +118,17 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		d.mu.Lock()
-		next := kongrpc.ReconcileClientMeshProfileSet(d.meshProfile, in.Base, in.Profile)
-		next.Revision = d.meshProfile.Revision + 1
-		d.meshProfile = next
+		cur := d.meshProfile
+		next := kongrpc.ReconcileClientMeshProfileSet(cur, in.Base, in.Profile)
+		nowMs := time.Now().UnixMilli()
+		applyMeshProfileCommitMetadata(cur, &next, nowMs)
+		if !meshProfileContentEqual(cur, next) {
+			next.Revision = cur.Revision + 1
+			next.UpdatedAtUnixMs = nowMs
+			d.meshProfile = next
+		} else {
+			next = cur
+		}
 		d.mu.Unlock()
 		d.srv.applyMeshProfileSideEffects(next)
 		raw, apiErr = marshalResp(next)

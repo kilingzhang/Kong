@@ -94,7 +94,6 @@ func (w *Controller) renderPhonePulseTopBar(c *ui.Context, args phonePulseTopBar
 	t, p, tx, vp := args.t, args.p, args.tx, args.vp
 	topInset, rowH, pendingTotal, disableMotion := args.topInset, args.rowH, args.pendingTotal, args.disableMotion
 	totalTopH := topInset + rowH
-	btnSize := w.TouchControlSize(c, 44)
 	bar := ui.Row(c.Key("phone-pulse-topbar")).Absolute().Top(0).Left(0).Right(0).
 		Height(totalTopH).Padding(topInset, 14+vp.SafeRight, 0, 14+vp.SafeLeft).
 		Gap(8).AlignItems(ui.Center).ZIndex(6)
@@ -120,50 +119,62 @@ func (w *Controller) renderPhonePulseTopBar(c *ui.Context, args phonePulseTopBar
 		}
 		ui.Spacer(c)
 
-		themeBtn := ui.ButtonBase(c.Key("phone-pulse-theme-toggle")).Size(btnSize, btnSize).
-			Radius(12).Center().Shrink(0).
-			Label(tx.SidebarToggleAppearance()).Tooltip(tx.SidebarToggleAppearance())
-		themeFg := p.Muted
-		if themeBtn.Pressed() {
-			themeBtn.Background(p.Pressed)
-			themeFg = p.Text
-		} else if kit.TouchHover(c, themeBtn) {
-			themeBtn.Background(p.Hover)
-			themeFg = p.Text
-		}
-		kit.ApplyTouchPressScale(c, themeBtn, 0.92, disableMotion)
-		themeIcon := kit.AgentMoonIcon
-		if t.Dark {
-			themeIcon = kit.AgentSunIcon
-		}
-		themeBtn.Children(func() { themeIcon.StandardView(c, themeFg) })
-		kit.BindTouchClick(c, themeBtn, func() {
-			w.TouchHapticSelection(c)
-			w.host.MobileToggleAppearance(c)
-		})
-
-		cfgBtn := ui.ButtonBase(c.Key("phone-pulse-settings-btn")).Size(btnSize, btnSize).
-			Radius(12).Center().Shrink(0).
-			Label(tx.SidebarOpenSettings()).Tooltip(tx.SidebarOpenSettings())
-		cfgFg := p.Muted
-		if cfgBtn.Pressed() {
-			cfgBtn.Background(p.Pressed)
-			cfgFg = p.Text
-		} else if kit.TouchHover(c, cfgBtn) {
-			cfgBtn.Background(p.Hover)
-			cfgFg = p.Text
-		}
-		kit.ApplyTouchPressScale(c, cfgBtn, 0.92, disableMotion)
-		cfgBtn.Children(func() { kit.SettingsIcon.StandardView(c, cfgFg) })
-		kit.BindTouchClick(c, cfgBtn, func() {
-			w.TouchHapticSelection(c)
-			w.host.OpenSettings()
-		})
+		w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-pulse", disableMotion)
 
 		if scrolled {
 			ui.Box(c.Key("phone-pulse-topbar-hairline")).Absolute().Left(0).Right(0).Bottom(0).
 				Height(0.5).Background(p.Border.Alpha(0.65)).IgnoreInput(true)
 		}
+	})
+}
+
+func (w *Controller) renderPhoneHomeTopBarUtilities(
+	c *ui.Context,
+	t *ui.Theme,
+	p kit.Palette,
+	tx locales.Messages,
+	keyPrefix string,
+	disableMotion bool,
+) {
+	btnSize := w.TouchControlSize(c, 44)
+	themeBtn := ui.ButtonBase(c.Key(keyPrefix+"-theme-toggle")).Size(btnSize, btnSize).
+		Radius(12).Center().Shrink(0).
+		Label(tx.SidebarToggleAppearance()).Tooltip(tx.SidebarToggleAppearance())
+	themeFg := p.Muted
+	if themeBtn.Pressed() {
+		themeBtn.Background(p.Pressed)
+		themeFg = p.Text
+	} else if kit.TouchHover(c, themeBtn) {
+		themeBtn.Background(p.Hover)
+		themeFg = p.Text
+	}
+	kit.ApplyTouchPressScale(c, themeBtn, 0.92, disableMotion)
+	themeIcon := kit.AgentMoonIcon
+	if t.Dark {
+		themeIcon = kit.AgentSunIcon
+	}
+	themeBtn.Children(func() { themeIcon.StandardView(c, themeFg) })
+	kit.BindTouchClick(c, themeBtn, func() {
+		w.TouchHapticSelection(c)
+		w.host.MobileToggleAppearance(c)
+	})
+
+	cfgBtn := ui.ButtonBase(c.Key(keyPrefix+"-settings-btn")).Size(btnSize, btnSize).
+		Radius(12).Center().Shrink(0).
+		Label(tx.SidebarOpenSettings()).Tooltip(tx.SidebarOpenSettings())
+	cfgFg := p.Muted
+	if cfgBtn.Pressed() {
+		cfgBtn.Background(p.Pressed)
+		cfgFg = p.Text
+	} else if kit.TouchHover(c, cfgBtn) {
+		cfgBtn.Background(p.Hover)
+		cfgFg = p.Text
+	}
+	kit.ApplyTouchPressScale(c, cfgBtn, 0.92, disableMotion)
+	cfgBtn.Children(func() { kit.SettingsIcon.StandardView(c, cfgFg) })
+	kit.BindTouchClick(c, cfgBtn, func() {
+		w.TouchHapticSelection(c)
+		w.host.OpenSettings()
 	})
 }
 

@@ -355,6 +355,7 @@ func (ctl *Controller) runUpdateCheck(manual bool) {
 			ctl.Updater.OpCancel = nil
 			ctl.Updater.LastCheck = now
 			upPrefs.LastCheckedAt = now.Format(time.RFC3339)
+			ctl.host.PreferencesChanged()
 
 			if err != nil {
 				ctl.Updater.Phase = UpdatePhaseError

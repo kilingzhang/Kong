@@ -33,9 +33,13 @@ func (g *Manager) StartServerRuntime() {
 		store := NewBootstrapGatewayStore(filepath.Join(dir, BootstrapGatewaysFileName), nil)
 		_ = store.Load()
 		_, _ = MigrateLegacyMobileFiles(dir, store)
+		keepAlive := store.BackgroundKeepAlive()
 		g.rt.Mu.Lock()
 		g.rt.BootstrapStore = store
 		g.rt.Mu.Unlock()
+		if g.prefs != nil {
+			g.prefs.Network.BackgroundKeepAlive = keepAlive
+		}
 	}
 	g.InitClientCache()
 	g.host.MaybeOpenOnboardingAfterBootstrap(true)
@@ -68,6 +72,7 @@ func (g *Manager) prepareMobileIngressConnectOnMain(gw BootstrapGateway, switche
 			g.srv.Status = kongproto.ServerStatus{}
 			g.rt.Mu.Lock()
 			g.rt.Nodes = make(map[string]*MeshNodeState)
+			clear(g.rt.NodeConfigs)
 			g.rt.Hosts = nil
 			g.rt.HostsHash = ""
 			g.rt.LocalAgentIndex = agentproto.IndexSnapshot{}
@@ -87,6 +92,8 @@ func (g *Manager) prepareMobileIngressConnectOnMain(gw BootstrapGateway, switche
 					_ = old.Close(context.Background())
 				}(oldGW)
 			}
+			g.profileSync().ResetOnGatewaySwitch()
+			g.host.ResetUsageForGatewaySwitch()
 			g.host.OnAgentServerDisconnected()
 			g.host.OnTerminalsServerDisconnected()
 			g.RebuildMergedAgentIndex()
@@ -389,7 +396,7 @@ func (g *Manager) DialMobileBootstrapEndpoint(
 		ClientKind: "app",
 		P2PDial:    g.HostTransportDialer(rec, ep),
 		OnEvent: func(ev kongrpc.SequencedEvent) {
-			g.HandleGatewaySequencedEvent(g.srv.Gen, ev)
+			g.HandleGatewayClientEvent(dialedCli.Load(), ev)
 		},
 		OnRTT: func(rttMs int) {
 			mine := dialedCli.Load()

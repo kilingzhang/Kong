@@ -108,17 +108,10 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 	vp := w.host.Viewport()
 	topInset := float32(0)
 	rowH := barHeight
-	sidebarSurface, activeSurface, _, _ := w.host.MainSurfaces(t, p)
+	sidebarSurface, _, _, _ := w.host.MainSurfaces(t, p)
 	side := ui.Column(c).FillWidth().FillHeight().MinHeight(0)
 	if phoneRoot {
-		// On phones the session list is the full-screen root page rather than an
-		// adjacent sidebar pane, so match the active canvas seamlessly edge-to-edge.
-		bg := activeSurface
-		if bg.A < 255 {
-			bg = p.Canvas
-		}
-		bg.A = 255
-		side.Background(bg)
+		// phone-home-root already paints the active canvas edge-to-edge underneath Sidebar.
 		topInset = kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
 		rowH = max(barHeight, kit.PhoneTopBarRowHeight)
 		if !w.IsDesktopPlatform() {
@@ -176,24 +169,10 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 			if phoneRoot {
 				size := w.TouchControlSize(c, 44)
 				tx := w.host.Tx(c)
-				newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Absolute().Top(topInset+(rowH-size)/2).Right(max(10, vp.SafeRight+float32(bar.Right)+4)).
-					Size(size, size).Radius(12).Center().Shrink(0).
-					Label(tx.SidebarNewChat()).Tooltip(tx.SidebarNewChat())
-				kit.ApplyTouchPressScale(c, newBtn, 0.92, kit.MotionDisabled(w.host.Motion(), c))
-				pillBg := p.Accent.Alpha(0.14)
-				iconCol := p.Accent
-				if newBtn.Pressed() {
-					pillBg = p.Accent.Alpha(0.24)
-				}
-				newBtn.Children(func() {
-					ui.Box(c).Size(34, 34).Radius(10).Center().Background(pillBg).Children(func() {
-						kit.AgentSquarePenIcon.StandardView(c, iconCol)
-					})
-				})
-				newBtn.OnClick(func() {
-					w.TouchHapticSelection(c)
-					w.host.SetProjectFilterOpen(false)
-					w.host.TriggerShortcutNewSession()
+				ui.Row(c.Key("phone-sessions-top-actions")).Absolute().
+					Top(topInset+(rowH-size)/2).Right(max(10, vp.SafeRight+float32(bar.Right)+4)).
+					Gap(4).AlignItems(ui.Center).Children(func() {
+					w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-sessions", kit.MotionDisabled(w.host.Motion(), c))
 				})
 				if w.host.SidebarListScrollY() > 4 {
 					ui.Box(c.Key("phone-root-nav-hairline")).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).

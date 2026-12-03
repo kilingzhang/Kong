@@ -161,6 +161,7 @@ type ShellAlertsPort interface {
 	ActionBlockedToast(title, reason string)
 	QueueErrorToast(err error)
 	QueueToastID(id, kind, title, body string, timeout time.Duration)
+	QueueToastSpec(t ui.Toast)
 	CloseToastID(id string)
 	CreationModeEnabled() bool
 	CreationVirtualProjectID() string

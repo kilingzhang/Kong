@@ -228,13 +228,23 @@ func (w *Controller) PopToPrimaryPane() bool {
 		if primaryID == "" {
 			return false
 		}
+		prevID := win.FocusedBlockID
 		win.FocusedBlockID = primaryID
 		if win.ZoomedBlockID != "" && win.ZoomedBlockID != primaryID {
 			win.ZoomedBlockID = ""
 		}
+		if w.UsesPhoneSessionRoot() && prevID != "" && prevID != primaryID {
+			if prevBlk := wl.Blocks[prevID]; prevBlk != nil && prevBlk.Kind == kit.BlockKindRightPanel {
+				rp := w.RightPanels[prevID]
+				if rp == nil || len(rp.Surfaces) == 0 {
+					w.CloseEmptyRightPanel(prevID)
+				}
+			}
+		}
 		if w.host.Viewport().SlideOverInspector {
 			w.SetSlideOverInspectorOpen(win, false)
 		}
+		w.host.SyncAgentAttachments()
 		w.host.RecordWorkspaceNav()
 		return true
 	}

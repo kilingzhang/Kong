@@ -39,11 +39,12 @@ type ThemeSource struct {
 
 // ThemePreferences is serializable independently of the application window state.
 type ThemePreferences struct {
-	LightExtended bool       `json:"lightExtended"`
-	DarkExtended  bool       `json:"darkExtended"`
-	LightID       string     `json:"lightID"`
-	DarkID        string     `json:"darkID"`
-	Custom        []AppTheme `json:"custom,omitempty"`
+	LightExtended bool             `json:"lightExtended"`
+	DarkExtended  bool             `json:"darkExtended"`
+	LightID       string           `json:"lightID"`
+	DarkID        string           `json:"darkID"`
+	Custom        []AppTheme       `json:"custom,omitempty"`
+	DeletedIDs    map[string]int64 `json:"deletedIDs,omitempty"`
 }
 
 func DefaultThemePreferences() ThemePreferences {

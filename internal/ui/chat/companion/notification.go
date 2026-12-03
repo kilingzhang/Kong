@@ -1,6 +1,7 @@
 package companion
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -85,11 +86,53 @@ func (ctrl *Controller) RenderNotificationRow(c *ui.Context, args NotificationRo
 	if ctrl == nil || args.Item == nil {
 		return
 	}
-	it, p, tones, tx := args.Item, args.Palette, args.Tones, args.Tx
+	it, tones := args.Item, args.Tones
 	if it.Source == agentproto.TurnItemSourceSubagentWake || len(it.Subagents) > 0 {
 		ctrl.renderSubagentNotificationRow(c, args)
 		return
 	}
+	tsMs := firstPositiveInt64(it.CompletedAtMs, it.StartedAtMs, it.SentAtMs)
+	timeLabel := ""
+	if ctrl.host != nil {
+		timeLabel = ctrl.host.FormatSentTime(tsMs, c.Now())
+	}
+	key := firstNonEmptyString(it.ItemKey, "notif")
+	if len(it.SystemEvents) > 1 {
+		ui.Column(c.Key("generic-notif-batch-"+key)).FillWidth().MinWidth(0).
+			Radius(8).Padding(6, 10).Gap(5).
+			Background(tones.CardBg.Alpha(0.45)).Border(0.5, tones.CardBorder).Children(func() {
+			for idx, ev := range it.SystemEvents {
+				entryKey := key + "-" + strconv.Itoa(idx)
+				entryItem := &RenderItem{
+					ItemKey: entryKey,
+					Source:  ev.Kind,
+					Status:  firstNonEmptyString(ev.Status, agentproto.SubagentStatusCompleted),
+					Text:    ev.Title,
+					Query:   ev.SourceSessionID,
+					Cwd:     ev.Detail,
+					Output:  ev.Body,
+				}
+				rowTime := ""
+				if idx == 0 {
+					rowTime = timeLabel
+				}
+				ctrl.renderSystemNotificationEntry(c, args, entryKey, entryItem, rowTime, true)
+			}
+		})
+		return
+	}
+	ctrl.renderSystemNotificationEntry(c, args, key, it, timeLabel, false)
+}
+
+func (ctrl *Controller) renderSystemNotificationEntry(
+	c *ui.Context,
+	args NotificationRowArgs,
+	key string,
+	it *RenderItem,
+	timeLabel string,
+	nested bool,
+) {
+	p, tones, tx := args.Palette, args.Tones, args.Tx
 	status := firstNonEmptyString(it.Status, agentproto.SubagentStatusCompleted)
 	label, badge, tooltip := SystemEventNotificationLabel(tx, it)
 	bodyText := strings.TrimSpace(it.Output)
@@ -97,23 +140,23 @@ func (ctrl *Controller) RenderNotificationRow(c *ui.Context, args NotificationRo
 	canOpenSession := linkedSessionID != "" && args.OnOpenSession != nil
 	hasBody := bodyText != ""
 
-	tsMs := firstPositiveInt64(it.CompletedAtMs, it.StartedAtMs, it.SentAtMs)
-	timeLabel := ""
-	if ctrl.host != nil {
-		timeLabel = ctrl.host.FormatSentTime(tsMs, c.Now())
-	}
 	docFont12 := float32(12)
 	docFont11 := float32(11)
 	if ctrl.host != nil {
 		docFont12 = ctrl.host.ScaledDocFont(12)
 		docFont11 = ctrl.host.ScaledDocFont(11)
 	}
-	key := firstNonEmptyString(it.ItemKey, "notif")
 	expanded := hasBody && ctrl.notifExpanded != nil && ctrl.notifExpanded[key]
 
+	bgAlpha := float32(0.45)
+	padY, padX, gap, radius := float32(6), float32(10), float32(6), float32(8)
+	if nested {
+		bgAlpha = 0.62
+		padY, padX, gap, radius = 5, 8, 5, 7
+	}
 	col := ui.Column(c.Key("generic-notif-"+key)).FillWidth().MinWidth(0).
-		Radius(8).Padding(6, 10).Gap(6).
-		Background(tones.CardBg.Alpha(0.45)).Border(0.5, tones.CardBorder)
+		Radius(radius).Padding(padY, padX).Gap(gap).
+		Background(tones.CardBg.Alpha(bgAlpha)).Border(0.5, tones.CardBorder)
 	if tooltip != "" {
 		col.Tooltip(tooltip)
 	}

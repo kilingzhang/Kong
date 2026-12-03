@@ -45,6 +45,7 @@ type MeshInterfaceConfig struct {
 	Language        string  `json:"language"`
 	Scheme          int     `json:"scheme"`
 	Material        int     `json:"material"`
+	MobileMaterial  *int    `json:"mobile_material,omitempty"`
 	Density         int     `json:"density"`
 	Motion          int     `json:"motion"`
 	StreamHaptics   bool    `json:"stream_haptics"`
@@ -100,6 +101,7 @@ type MeshInterfaceConfig struct {
 	ThreadDetailsItems            map[string]bool   `json:"thread_details_items,omitempty"`
 	PreferredScriptByProject      map[string]string `json:"preferred_script_by_project,omitempty"`
 	SidebarSessionGroups          map[string]string `json:"sidebar_session_groups,omitempty"`
+	SidebarSessionGroupsUpdatedAtMs int64           `json:"sidebar_session_groups_updated_at_ms,omitempty"`
 }
 
 // MeshCustomTheme carries a full serialized AppTheme keyed by ID so kongd can
@@ -211,6 +213,7 @@ type MeshRemoteDesktopConfig struct {
 	CloseWindowAction     string             `json:"close_window_action,omitempty"`
 	KeepBackgroundFullFPS bool               `json:"keep_background_full_fps,omitempty"`
 	AutoPiPOnMinimize     bool               `json:"auto_pip_on_minimize,omitempty"`
+	UpdatedAtMs           int64              `json:"updated_at_ms,omitempty"`
 }
 
 type MeshArchiveConfig struct {
@@ -230,6 +233,7 @@ type MeshTranslationPrefs struct {
 	LearningExpanded bool            `json:"learning_expanded,omitempty"`
 	AgentOverrides   map[string]bool `json:"agent_overrides,omitempty"`
 	SessionOverrides map[string]bool `json:"session_overrides,omitempty"`
+	UpdatedAtMs      int64           `json:"updated_at_ms,omitempty"`
 }
 
 type MeshComposerProjectSelection struct {
@@ -270,6 +274,14 @@ type ProxyStatus struct {
 	Error    string `json:"error,omitempty"`
 }
 
+// NodeClientStateConfig holds machine-local UI client metadata such as update
+// prompt suppression and crash report dedup state so it survives restarts.
+type NodeClientStateConfig struct {
+	SkippedVersion       string `json:"skipped_version,omitempty"`
+	LastCheckedAt        string `json:"last_checked_at,omitempty"`
+	LastReportedCrashKey string `json:"last_reported_crash_key,omitempty"`
+}
+
 // NodeConfig holds strictly machine-local environment, listener, binary path,
 // and local service backend configuration for one kongd node. It is NEVER
 // replicated across peers.
@@ -284,6 +296,7 @@ type NodeConfig struct {
 	Integrations        NodeIntegrationsConfig       `json:"integrations"`
 	Terminal            NodeTerminalConfig           `json:"terminal"`
 	Translation         NodeTranslationServiceConfig `json:"translation"`
+	ClientState         NodeClientStateConfig        `json:"client_state,omitempty"`
 }
 
 type NodeIntegrationsConfig struct {

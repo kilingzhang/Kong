@@ -362,6 +362,9 @@ func mergePrevIntoHydratedRenderItem(ri, prev *AgentRenderItem, itemKind string)
 	if ri.Kind == agentproto.TurnItemKindNotification && len(ri.Subagents) == 0 && len(prev.Subagents) > 0 {
 		ri.Subagents = agentchat.CloneSubagents(prev.Subagents)
 	}
+	if ri.Kind == agentproto.TurnItemKindNotification && len(ri.SystemEvents) == 0 && len(prev.SystemEvents) > 0 {
+		ri.SystemEvents = agentproto.ClonePendingSystemEventSlice(prev.SystemEvents)
+	}
 	if ri.AnsweredInput == nil && prev.AnsweredInput != nil {
 		ri.AnsweredInput = agentchat.CloneAnsweredInputRecord(prev.AnsweredInput)
 	}
@@ -663,6 +666,7 @@ func AgentRenderItemFromHydrate(t agentproto.HydrateTurn, it agentproto.TurnItem
 		Mentions:           agentchat.CloneMentions(it.Mentions),
 		Citations:          agentchat.CloneCitations(it.Citations),
 		Subagents:          agentchat.CloneSubagents(it.Subagents),
+		SystemEvents:       agentproto.ClonePendingSystemEventSlice(it.SystemEvents),
 		ApprovalOutcome:    it.ApprovalOutcome,
 		HandlerAttribution: it.HandlerAttribution,
 		SchedulerEvent:     agentchat.CloneSchedulerEventMeta(it.SchedulerEvent),

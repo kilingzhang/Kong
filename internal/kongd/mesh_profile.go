@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -103,18 +104,78 @@ func (s *Server) MeshProfileSnapshot() kongproto.MeshProfile {
 	return s.loadMeshProfileLocked()
 }
 
-func meshProfileContentEqual(a, b kongproto.MeshProfile) bool {
-	a.Revision, b.Revision = 0, 0
-	a.UpdatedAtUnixMs, b.UpdatedAtUnixMs = 0, 0
-	a.OriginHostID, b.OriginHostID = "", ""
+func meshSectionContentEqual(a, b any) bool {
 	ab, errA := json.Marshal(a)
 	bb, errB := json.Marshal(b)
 	return errA == nil && errB == nil && bytes.Equal(ab, bb)
 }
 
+func meshProfileContentEqual(a, b kongproto.MeshProfile) bool {
+	a.Revision, b.Revision = 0, 0
+	a.UpdatedAtUnixMs, b.UpdatedAtUnixMs = 0, 0
+	a.OriginHostID, b.OriginHostID = "", ""
+	a.Interface.SidebarSessionGroupsUpdatedAtMs, b.Interface.SidebarSessionGroupsUpdatedAtMs = 0, 0
+	a.Translation.UpdatedAtMs, b.Translation.UpdatedAtMs = 0, 0
+	a.RemoteDesktop.UpdatedAtMs, b.RemoteDesktop.UpdatedAtMs = 0, 0
+	ab, errA := json.Marshal(a)
+	bb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(ab, bb)
+}
+
+func applyMeshProfileCommitMetadata(cur kongproto.MeshProfile, next *kongproto.MeshProfile, nowMs int64) {
+	if next == nil {
+		return
+	}
+	next.Interface.SidebarSessionGroupsUpdatedAtMs = cur.Interface.SidebarSessionGroupsUpdatedAtMs
+	if !maps.Equal(cur.Interface.SidebarSessionGroups, next.Interface.SidebarSessionGroups) {
+		next.Interface.SidebarSessionGroupsUpdatedAtMs = max(nowMs, cur.Interface.SidebarSessionGroupsUpdatedAtMs+1)
+	}
+	curTr, nextTr := cur.Translation, next.Translation
+	curTr.UpdatedAtMs, nextTr.UpdatedAtMs = 0, 0
+	next.Translation.UpdatedAtMs = cur.Translation.UpdatedAtMs
+	if !meshSectionContentEqual(curTr, nextTr) {
+		next.Translation.UpdatedAtMs = max(nowMs, cur.Translation.UpdatedAtMs+1)
+	}
+	curRD, nextRD := cur.RemoteDesktop, next.RemoteDesktop
+	curRD.UpdatedAtMs, nextRD.UpdatedAtMs = 0, 0
+	next.RemoteDesktop.UpdatedAtMs = cur.RemoteDesktop.UpdatedAtMs
+	if !meshSectionContentEqual(curRD, nextRD) {
+		next.RemoteDesktop.UpdatedAtMs = max(nowMs, cur.RemoteDesktop.UpdatedAtMs+1)
+	}
+	curIDs := make(map[string]bool, len(cur.Themes.Custom))
+	for _, th := range cur.Themes.Custom {
+		if th.ID != "" {
+			curIDs[th.ID] = true
+		}
+	}
+	nextIDs := make(map[string]bool, len(next.Themes.Custom))
+	for _, th := range next.Themes.Custom {
+		if th.ID != "" {
+			nextIDs[th.ID] = true
+		}
+	}
+	for id := range nextIDs {
+		if next.Themes.DeletedIDs != nil {
+			delete(next.Themes.DeletedIDs, id)
+		}
+	}
+	for id := range curIDs {
+		if !nextIDs[id] && next.Themes.DeletedIDs[id] == 0 {
+			if next.Themes.DeletedIDs == nil {
+				next.Themes.DeletedIDs = make(map[string]int64)
+			}
+			next.Themes.DeletedIDs[id] = nowMs
+		}
+	}
+	if len(next.Themes.DeletedIDs) == 0 {
+		next.Themes.DeletedIDs = nil
+	}
+}
+
 func (s *Server) applyMeshProfileSideEffects(p kongproto.MeshProfile) {
 	if s.agent != nil {
 		s.agent.SetPromptSuggestionsEnabled(p.Developer.PromptSuggestions)
+		s.agent.SetSidebarSessionGroups(p.Interface.SidebarSessionGroups)
 		s.agent.ConfigureArchivePolicy(context.Background(), agentproto.ArchivePolicyConfig{
 			SettledAfter: p.Archive.AutoArchiveSettledAfter,
 		})
@@ -302,12 +363,14 @@ func (s *Server) registerConfigMethods() {
 		s.docs.configMu.Lock()
 		cur := s.loadMeshProfileLocked()
 		next := kongrpc.ReconcileClientMeshProfileSet(cur, in.Base, in.Profile)
+		nowMs := time.Now().UnixMilli()
+		applyMeshProfileCommitMetadata(cur, &next, nowMs)
 		if meshProfileContentEqual(cur, next) {
 			s.docs.configMu.Unlock()
 			return cur, nil
 		}
 		next.Revision = cur.Revision + 1
-		next.UpdatedAtUnixMs = time.Now().UnixMilli()
+		next.UpdatedAtUnixMs = nowMs
 		next.OriginHostID = s.hostID
 		if err := s.saveMeshProfileLocked(next); err != nil {
 			s.docs.configMu.Unlock()

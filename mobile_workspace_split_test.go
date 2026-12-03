@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,32 +16,30 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/workspace"
 )
 
 func renderWT2PhoneHarness(a *app, c *ui.Context) {
 	a.prefs.Interface.HeaderBehavior = "Hidden"
 	a.prefs.Interface.ThreadDetailsOpen = false
 	theme, palette, met := a.applyTheme(c)
-	a.wsCtrl().UpdateViewportProfile(c)
+	vp := a.wsCtrl().UpdateViewportProfile(c)
 	bar := c.TitleBar()
-	if a.wsCtrl().NavA.PhoneOnSessionList {
-		ui.Column(c.Key("wt2-list-page")).Fill().Background(palette.Canvas).Children(func() {
-			a.wsCtrl().Sidebar(c, theme, palette, met, max(bar.Height, 54))
-		})
-		return
+	if !a.wsCtrl().IsDesktopPlatform() {
+		bar = ui.TitleBar{}
 	}
-	_, winH := c.Size()
-	ui.Column(c.Key("wt2-thread-page")).Fill().Background(palette.Canvas).Children(func() {
-		a.wsCtrl().RenderPhoneThreadNavBar(c, bar, theme, palette, met, bar.Height)
-		a.wsCtrl().RenderPhoneSplitPaneRail(c, theme, palette, met)
-		a.wsCtrl().RenderPhoneVerticalCompanionSplit(c, theme, palette, met, 390, max(float32(360), winH-90))
-		ui.Box(c.Key("wt2-content")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-			a.wsCtrl().WorkspaceLayoutView(c, theme, palette, met, 0, 1)
-		})
+	h := a.wsCtrl().TouchControlSize(c, max(float32(bar.Height), met.PaneHeaderHeight))
+	shell := ui.Box(c.Key("wt2-phone-shell")).Fill()
+	a.wsCtrl().RenderPhoneRootNavigationStack(c, bar, shell, workspace.PhoneRootNavArgs{
+		Theme:   theme,
+		Pal:     palette,
+		Met:     met,
+		VP:      vp,
+		WindowW: vp.WindowW,
+		H:       h,
 	})
-	a.wsCtrl().RenderPhoneWorkspaceSheet(c, theme, palette, met)
-	a.wsCtrl().RenderPhoneSplitOverviewSheet(c, theme, palette, met)
 }
 
 func setupWT2GatewayGitAndFS(t *testing.T, a *app, gw *FakeGateway, root, branch string, changed int) {
@@ -108,24 +107,18 @@ func setupWT2GatewayGitAndFS(t *testing.T, a *app, gw *FakeGateway, root, branch
 	}
 }
 
-func findOverviewMiniLeafBounds(tt *ui.Tester, dlgBounds ui.Rect, label string) (ui.Rect, bool) {
-	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleButton && info.Name == label &&
-			info.Bounds.Y >= dlgBounds.Y && info.Bounds.H >= 36 {
-			return info.Bounds, true
-		}
-	}
-	return ui.Rect{}, false
-}
-
-func TestMobileWorkspaceSplitThreadNavBarAndWorkspaceSheet(t *testing.T) {
+func TestMobileWorkspaceFullScreenPageAndAllSideSplitSurfaces(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 
-	a, svc, proj, sess, _, sv := newMobileAdaptiveTestApp(t, false)
+	a, svc, proj, sess, chatBlk, sv := newMobileAdaptiveTestApp(t, false)
 	t.Cleanup(a.term.Shutdown)
 	gw := a.setTestAgentService(svc)
 	setupWT2GatewayGitAndFS(t, a, gw, proj.RootPath, "feat/wt2-branch", 2)
 
+	readmePath := filepath.Join(proj.RootPath, "README.md")
+	if err := os.WriteFile(readmePath, []byte("# Kong Workspace\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	side, snap, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{
 		ParentSessionID: sess.ID,
 		Title:           "Side question",
@@ -139,9 +132,8 @@ func TestMobileWorkspaceSplitThreadNavBarAndWorkspaceSheet(t *testing.T) {
 	tt := ui.NewTesterWith(func(c *ui.Context) {
 		renderWT2PhoneHarness(a, c)
 	}, 390, 844, ui.TesterOptions{
-		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true},
+		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
-	tt.SetTitleBar(ui.TitleBar{Height: 36})
 	tt.Frame()
 
 	back, ok := tt.AccessByRole(ui.RoleButton, tx.NavBack())
@@ -177,11 +169,9 @@ func TestMobileWorkspaceSplitThreadNavBarAndWorkspaceSheet(t *testing.T) {
 
 	tt.RightClickAt(hdrTitle.Bounds.X+hdrTitle.Bounds.W/2, hdrTitle.Bounds.Y+hdrTitle.Bounds.H/2)
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); !ok {
-		t.Fatal("right-clicking thread nav title button did not open LayoutPaneActions sheet")
+	if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); ok {
+		t.Fatal("right-clicking thread nav title button must not open desktop split LayoutPaneActions sheet on mobile")
 	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
 
 	overflow, ok := tt.AccessByRole(ui.RoleButton, tx.LayoutPaneActions())
 	if !ok || overflow.Bounds.W < kit.MinTouchTarget || overflow.Bounds.H < kit.MinTouchTarget {
@@ -194,13 +184,37 @@ func TestMobileWorkspaceSplitThreadNavBarAndWorkspaceSheet(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); !ok {
 		t.Fatal("clicking overflow button did not open LayoutPaneActions sheet")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.LayoutSplitH()); !ok {
-		t.Fatal("expected LayoutSplitH inside overflow pane actions sheet")
+	for _, removed := range []string{
+		tx.LayoutSplitH(),
+		tx.LayoutSplitV(),
+		tx.LayoutSplitTerminal(),
+		tx.LayoutSplitExplorer(),
+		tx.LayoutAddFloat(),
+		tx.LayoutSwapNext(),
+		tx.LayoutZoom(),
+	} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, removed); ok {
+			t.Fatalf("desktop split action %q must not appear inside mobile overflow pane actions sheet", removed)
+		}
+	}
+	for _, want := range []string{tx.AgentSideChatNew(), tx.WorkspaceForceRefreshTooltip(), tx.PaletteTitle()} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, want); !ok {
+			t.Fatalf("expected %q inside mobile overflow pane actions sheet (texts=%v)", want, tt.Texts())
+		}
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
-	wsPillLabel := tx.MobileWorkspacePillCount(3)
+	// Verify zh-Hans workspace pill reflects actual open workspace tab count (0 initially even with git changes).
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.Frame()
+	if !tt.HasText("工作区") || tt.HasText("工作区 · 3") || tt.HasText("工作区 · 2") {
+		t.Fatalf("expected plain zh-Hans workspace pill when 0 tabs open, texts=%v", tt.Texts())
+	}
+	a.prefs.Interface.Language = "en"
+	tt.Frame()
+
+	wsPillLabel := tx.MobileWorkspacePill()
 	if _, ok := tt.AccessByRole(ui.RoleButton, wsPillLabel); !ok {
 		t.Fatalf("expected workspace pill %q (texts=%v)", wsPillLabel, tt.Texts())
 	}
@@ -208,72 +222,212 @@ func TestMobileWorkspaceSplitThreadNavBarAndWorkspaceSheet(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt2-phone-workspace-diff-light", tt)
-	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalWorkspace {
-		t.Fatalf("expected ActiveModal=PhoneModalWorkspace, got %v", a.wsCtrl().PhoneShell.ActiveModal)
-	}
-	if _, ok := tt.AccessByRole(ui.RoleDialog, tx.MobileWorkspacePill()); !ok {
-		t.Fatal("expected Workspace modal dialog to open")
-	}
-	if a.wsCtrl().PhoneShell.AuxDiffBlockID == "" {
-		t.Fatal("expected PhoneWSDiff tab to lazily initialize AuxDiffBlockID")
-	}
-
-	if err := tt.Click(tx.MobileWSTabTerminal()); err != nil {
-		t.Fatal(err)
-	}
 	tt.Frame()
-	if a.wsCtrl().PhoneShell.WorkspaceSheetTab != kit.PhoneWSTerminal {
-		t.Fatalf("expected WorkspaceSheetTab=PhoneWSTerminal, got %v", a.wsCtrl().PhoneShell.WorkspaceSheetTab)
-	}
+
 	wl := a.wsCtrl().EnsureLayout()
-	hasTerm := false
-	for _, candidate := range wl.Blocks {
-		if candidate != nil && candidate.Kind == kit.BlockKindTerminal {
-			hasTerm = true
-			break
+	win := wl.ActiveWindow()
+	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk)
+	if rpBlk == nil || win.FocusedBlockID != rpBlk.ID {
+		t.Fatalf("expected owned RightPanel focused on full-screen Workspace page, rpBlk=%v focused=%q", rpBlk, win.FocusedBlockID)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, wsPillLabel); ok {
+		t.Fatal("Thread nav workspace pill must be hidden while standalone full-screen Workspace page is open")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.WorkspaceToggleChangesTooltip()); ok {
+		t.Fatal("desktop sidebar toggle button rp-close-panel must not render inside full-screen phone Workspace top bar")
+	}
+	if backBtn, ok := tt.AccessByRole(ui.RoleButton, tx.NavBack()); !ok || backBtn.Bounds.W < kit.MinTouchTarget || backBtn.Bounds.H < kit.MinTouchTarget {
+		t.Fatalf("expected touch-sized Back button on full-screen Workspace page, got ok=%v %+v", ok, backBtn)
+	}
+	if !tt.HasText(strconv.Itoa(2)) {
+		t.Fatalf("expected changed-file count badge %q on empty Workspace Launcher Diff entry (texts=%v)", "2", tt.Texts())
+	}
+	for _, want := range []string{
+		tx.RpSurfaceBrowser(),
+		tx.RpSurfaceTerminal(),
+		tx.RpSurfaceFiles(),
+		tx.RpSurfaceDiff(),
+		tx.RpSurfaceSideChat(),
+		tx.RpSurfaceWireInspector(),
+		"Side question",
+	} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, want); !ok {
+			t.Fatalf("expected launcher entry %q on full-screen Workspace page (texts=%v)", want, tt.Texts())
 		}
 	}
-	if !hasTerm {
-		t.Fatal("expected PhoneWSTerminal tab to lazily create a terminal block")
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt2-phone-workspace-launcher-light", tt)
+
+	// Backing out from an empty Workspace launcher closes the empty RightPanel cleanly without showing any split rail.
+	if err := tt.Click(tx.NavBack()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if win.FocusedBlockID != chatBlk.ID || a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk) != nil {
+		t.Fatalf("expected Back from empty launcher to close RightPanel and return to chat, focused=%q rp=%v",
+			win.FocusedBlockID, a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk))
 	}
 
-	if err := tt.Click(tx.MobileWSTabFiles()); err != nil {
+	// Re-open full-screen Workspace page and exercise Diff, Browser, Terminal, Files -> File Preview, Sidechat & Promote.
+	if err := tt.Click(wsPillLabel); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.wsCtrl().PhoneShell.WorkspaceSheetTab != kit.PhoneWSFiles || a.wsCtrl().PhoneShell.AuxFilesBlockID == "" {
-		t.Fatalf("expected PhoneWSFiles active with AuxFilesBlockID, tab=%v id=%q",
-			a.wsCtrl().PhoneShell.WorkspaceSheetTab, a.wsCtrl().PhoneShell.AuxFilesBlockID)
+	rpBlk = a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk)
+	if rpBlk == nil {
+		t.Fatal("expected RightPanel reopened")
 	}
-	if filesBlk := wl.Blocks[a.wsCtrl().PhoneShell.AuxFilesBlockID]; filesBlk == nil || filesBlk.ExplorerRoot != proj.RootPath {
-		t.Fatalf("expected explorer block bound to project root %q, got %+v", proj.RootPath, filesBlk)
+	rp := a.wsCtrl().RightPanels[rpBlk.ID]
+
+	if err := tt.Click(tx.RpSurfaceDiff()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(rp.Surfaces) != 1 || rp.Surfaces[0].Kind != workspace.RPKindDiff {
+		t.Fatalf("expected Diff surface opened, got %+v", rp.Surfaces)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.WorkspaceToggleChangesTooltip()); ok {
+		t.Fatal("rp-close-panel must remain omitted on populated full-screen phone Workspace top bar")
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt2-phone-workspace-diff-light", tt)
+
+	// Open "+" Add Surface sheet and verify side-split entries, diff count badge, and Browser opening.
+	if err := tt.Click(tx.RpAddSurfaceTooltip()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !rp.AddMenuOpen {
+		t.Fatal("expected Add Surface sheet open after tapping +")
+	}
+	if !tt.HasText("2") {
+		t.Fatalf("expected diff count badge in Add Surface sheet, texts=%v", tt.Texts())
+	}
+	for _, want := range []string{tx.RpSurfaceBrowser(), tx.RpSurfaceTerminal(), tx.RpSurfaceFiles(), tx.RpSurfaceWireInspector(), "Side question"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, want); !ok {
+			t.Fatalf("expected %q inside Add Surface sheet (texts=%v)", want, tt.Texts())
+		}
+	}
+	if err := tt.Click(tx.RpSurfaceBrowser()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if rp.AddMenuOpen || len(rp.Surfaces) != 2 || rp.Surfaces[1].Kind != workspace.RPKindBrowser {
+		t.Fatalf("expected Browser tab opened and Add sheet closed, addOpen=%v surfs=%+v", rp.AddMenuOpen, rp.Surfaces)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.NavForward()); ok {
+		t.Fatal("disabled Forward button must stay hidden in mobile Browser bar")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RpBrowserGo()); !ok {
+		t.Fatalf("expected Browser Go button on empty mobile Browser tab (texts=%v)", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt2-phone-workspace-browser-light", tt)
+
+	// Verify responsive mobile URL bar collapses Go into Reload + Open External when loaded and draft matches, and switches back when draft is edited.
+	browserPage, ok := rp.Surfaces[1].Page.(*extensionsui.PageSurface)
+	if !ok || browserPage == nil {
+		t.Fatalf("expected Browser PageSurface on tab, got %T", rp.Surfaces[1].Page)
+	}
+	browserPage.BrowserURL = "http://localhost:3000"
+	browserPage.BrowserDraft = browserPage.BrowserURL
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RpBrowserGo()); ok {
+		t.Fatal("expected Go button to collapse into Reload when URL is committed and unfocused")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RpBrowserReload()); !ok {
+		t.Fatalf("expected Reload button when Browser URL is loaded (texts=%v)", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RpBrowserOpenExternal()); !ok {
+		t.Fatalf("expected Open External button in mobile Browser bar (texts=%v)", tt.Texts())
+	}
+	browserPage.BrowserDraft = "https://example.com"
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RpBrowserGo()); !ok {
+		t.Fatal("expected Go button to reappear when URL draft differs from loaded URL")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RpBrowserReload()); ok {
+		t.Fatal("expected Reload button to yield to Go when URL draft is edited")
+	}
+	browserPage.BrowserDraft = browserPage.BrowserURL
+	tt.Frame()
+
+	// Open Terminal tab.
+	if err := tt.Click(tx.RpAddSurfaceTooltip()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(tx.RpSurfaceTerminal()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(rp.Surfaces) != 3 || rp.Surfaces[2].Kind != workspace.RPKindTerminal {
+		t.Fatalf("expected Terminal tab opened, got %+v", rp.Surfaces)
 	}
 
-	if err := tt.Click(tx.MobileWSTabSideChat()); err != nil {
+	// Open Files tab, then open a File Preview tab inside the same RightPanel.
+	if err := tt.Click(tx.RpAddSurfaceTooltip()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("Side question") {
-		t.Fatalf("expected existing sidechat title in PhoneWSSideChat tab, texts=%v", tt.Texts())
-	}
-	if err := tt.Click(tx.MobileSideChatInputPlaceholder()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Type("Quick follow up")
-	tt.Frame()
-	if a.wsCtrl().PhoneShell.SideChatDraft != "Quick follow up" {
-		t.Fatalf("expected SideChatDraft updated, got %q", a.wsCtrl().PhoneShell.SideChatDraft)
-	}
-	if err := tt.Click(tx.MobileSideChatSend()); err != nil {
+	if err := tt.Click(tx.RpSurfaceFiles()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.wsCtrl().PhoneShell.SideChatDraft != "" {
-		t.Fatalf("expected SideChatDraft cleared on send, got %q", a.wsCtrl().PhoneShell.SideChatDraft)
+	if len(rp.Surfaces) != 4 || rp.Surfaces[3].Kind != workspace.RPKindFiles {
+		t.Fatalf("expected Files tab opened, got %+v", rp.Surfaces)
+	}
+	a.explorer().OpenFilePreviewFromBlock(rp.Surfaces[3].SubBlockID, proj.RootPath, kit.FilePreviewTarget{Path: readmePath})
+	tt.Frame()
+	if len(rp.Surfaces) != 5 || rp.Surfaces[4].Kind != workspace.RPKindFile {
+		t.Fatalf("expected File Preview tab opened inside RightPanel, got %+v", rp.Surfaces)
 	}
 
-	if err := tt.Click(tx.MobileSideChatPromote()); err != nil {
+	// Close the File tab and verify Reopen Closed Tab inside "+" Add Surface sheet restores it.
+	fileSurfID := rp.Surfaces[4].ID
+	a.wsCtrl().CloseRightPanelSurface(rpBlk.ID, rp, fileSurfID)
+	tt.Frame()
+	if !a.wsCtrl().HasClosedRightPanelTabs(win, rpBlk) {
+		t.Fatal("expected closed right panel tab recorded for reopen")
+	}
+	if err := tt.Click(tx.RpAddSurfaceTooltip()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(tx.RpTabReopenClosed()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(rp.Surfaces) != 5 || rp.Surfaces[4].Kind != workspace.RPKindFile {
+		t.Fatalf("expected reopened File Preview tab restored via Add Surface sheet, got %+v", rp.Surfaces)
+	}
+
+	// Tap Back from populated Workspace page: returns to Chat with updated tab count pill (5) and no split rail.
+	if err := tt.Click(tx.NavBack()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if win.FocusedBlockID != chatBlk.ID {
+		t.Fatalf("expected Back to focus chat %q, got %q", chatBlk.ID, win.FocusedBlockID)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.MobileWorkspacePillCount(5)); !ok {
+		t.Fatalf("expected workspace pill count %q after opening 5 tabs (texts=%v)", tx.MobileWorkspacePillCount(5), tt.Texts())
+	}
+
+	// Re-open Workspace page via pill, open existing Sidechat tab from "+" Add Surface sheet, and promote it in-place.
+	if err := tt.Click(tx.MobileWorkspacePillCount(5)); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(tx.RpAddSurfaceTooltip()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Side question"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(rp.Surfaces) != 6 || rp.Surfaces[5].Kind != workspace.RPKindSideChat {
+		t.Fatalf("expected Sidechat tab opened, got %+v", rp.Surfaces)
+	}
+	if err := tt.Click(tx.AgentSideChatPromote()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -281,26 +435,115 @@ func TestMobileWorkspaceSplitThreadNavBarAndWorkspaceSheet(t *testing.T) {
 	if !ok || promoted.IsSideChat() || promoted.Lineage.Kind != agentproto.LineageKindRoot || promoted.Lineage.ForkedFromID != sess.ID {
 		t.Fatalf("expected sidechat promoted to standalone session, ok=%v sess=%+v", ok, promoted)
 	}
-
-	// Verify zh-Hans localization renders cleanly, then restore en and tap Back.
-	a.wsCtrl().PhoneShell.ActiveModal = kit.PhoneModalNone
-	a.prefs.Interface.Language = "zh-Hans"
-	tt.Frame()
-	if !tt.HasText("工作区 · 3") && !tt.HasText("工作区 · 2") {
-		t.Fatalf("expected zh-Hans workspace pill count in nav bar, texts=%v", tt.Texts())
+	if win.FocusedBlockID != chatBlk.ID || chatBlk.SessionID != side.ID {
+		t.Fatalf("expected promoting sidechat to land on promoted root thread %q focused on %q, got focused=%q session=%q",
+			side.ID, chatBlk.ID, win.FocusedBlockID, chatBlk.SessionID)
 	}
-	a.prefs.Interface.Language = "en"
-	tt.Frame()
+
+	// Tap Back in Thread NavBar returns to standalone Session List.
 	if err := tt.Click(tx.NavBack()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if !a.wsCtrl().NavA.PhoneOnSessionList {
-		t.Fatal("clicking NavBack did not return to phone session list")
+		t.Fatal("clicking NavBack in Thread NavBar did not return to phone session list")
 	}
 }
 
-func TestMobileWorkspaceSplitSyncedRailAndOverviewMap(t *testing.T) {
+func TestMobileWorkspacePageMotionTransitionsAndEdgeSwipeBack(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+
+	a, svc, proj, _, chatBlk, _ := newMobileAdaptiveTestApp(t, false)
+	t.Cleanup(a.term.Shutdown)
+	a.motion = 0
+	a.prefs.Interface.Motion = 0
+	gw := a.setTestAgentService(svc)
+	setupWT2GatewayGitAndFS(t, a, gw, proj.RootPath, "main", 2)
+	tx := a.msg()
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		renderWT2PhoneHarness(a, c)
+	}, 390, 844, ui.TesterOptions{
+		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false},
+	})
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+
+	// Push to full-screen Workspace page with motion enabled (no dual-mount panic during spring).
+	if err := tt.Click(tx.MobileWorkspacePill()); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 16; i++ {
+		tt.Advance(24 * time.Millisecond)
+		tt.Frame()
+	}
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk)
+	if rpBlk == nil || win.FocusedBlockID != rpBlk.ID {
+		t.Fatalf("expected RightPanel focused after animated push, rpBlk=%v focused=%q", rpBlk, win.FocusedBlockID)
+	}
+
+	if err := tt.Click(tx.RpSurfaceDiff()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	// Left-edge swipe right pops back to Chat cleanly and updates workspace pill count to 1.
+	tt.FingerDown(12, 420)
+	tt.Frame()
+	for i := 1; i <= 8; i++ {
+		u := float32(i) / 8
+		tt.Advance(20 * time.Millisecond)
+		tt.FingerMove(12+290*u, 420)
+		tt.Frame()
+	}
+	tt.FingerUp(302, 420)
+	for i := 0; i < 16; i++ {
+		tt.Advance(24 * time.Millisecond)
+		tt.Frame()
+	}
+	if win.FocusedBlockID != chatBlk.ID {
+		t.Fatalf("expected left-edge swipe right to return to chat %q, got %q", chatBlk.ID, win.FocusedBlockID)
+	}
+
+	// Re-open via updated 1-tab pill, interactively close the last open tab, and verify we stay on the Launcher.
+	if err := tt.Click(tx.MobileWorkspacePillCount(1)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 16; i++ {
+		tt.Advance(24 * time.Millisecond)
+		tt.Frame()
+	}
+	rp := a.wsCtrl().RightPanels[rpBlk.ID]
+	if rp == nil || len(rp.Surfaces) != 1 {
+		t.Fatalf("expected 1 open surface when reopening workspace, rp=%v", rp)
+	}
+	a.wsCtrl().CloseRightPanelSurface(rpBlk.ID, rp, rp.Surfaces[0].ID)
+	tt.Frame()
+	if win.FocusedBlockID != rpBlk.ID || a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk) == nil {
+		t.Fatalf("closing last tab interactively must stay on full-screen Workspace Launcher, focused=%q rp=%v",
+			win.FocusedBlockID, a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk))
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RpTabReopenClosed()); !ok {
+		t.Fatalf("expected Reopen Closed Tab button on Launcher after closing last tab (texts=%v)", tt.Texts())
+	}
+
+	// Tap Back from now-empty Workspace Launcher with motion enabled: pops cleanly and closes empty RightPanel.
+	if err := tt.Click(tx.NavBack()); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 16; i++ {
+		tt.Advance(24 * time.Millisecond)
+		tt.Frame()
+	}
+	if win.FocusedBlockID != chatBlk.ID || a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk) != nil {
+		t.Fatalf("expected Back from empty Workspace Launcher to close RightPanel and return to chat, focused=%q rp=%v",
+			win.FocusedBlockID, a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk))
+	}
+}
+
+func TestMobileNoSplitRailOrOverviewMapWhenDesktopSplitSynced(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 
 	a, svc, proj, _, chatBlk, _ := newMobileAdaptiveTestApp(t, false)
@@ -316,10 +559,6 @@ func TestMobileWorkspaceSplitSyncedRailAndOverviewMap(t *testing.T) {
 	}, 390, 844, ui.TesterOptions{
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
-	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.MobileSplitOverviewTitle()); ok {
-		t.Fatal("split pane rail must stay hidden when only 1 tiled pane exists")
-	}
 
 	termID := wl.SplitBlockWithPercent(chatBlk.ID, "horizontal", kit.BlockKindTerminal, 60)
 	diffID := wl.SplitBlockWithPercent(termID, "vertical", kit.BlockKindGitChanges, 50)
@@ -329,300 +568,26 @@ func TestMobileWorkspaceSplitSyncedRailAndOverviewMap(t *testing.T) {
 	win.FocusedBlockID = chatBlk.ID
 	tt.Frame()
 
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.MobileSplitOverviewTitle()); !ok {
-		t.Fatal("expected split pane rail overview button when 3 synced panes exist")
-	}
-	if err := tt.Click(a.wsCtrl().BlockTitle(tx, wl.Blocks[termID])); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if win.FocusedBlockID != termID {
-		t.Fatalf("tapping rail capsule did not focus terminal %q, got %q", termID, win.FocusedBlockID)
+	for _, banned := range []string{"桌面分屏布局", "Synced Desktop Split", "上方同屏", "Pin Top Split"} {
+		if tt.HasText(banned) {
+			t.Fatalf("deleted split rail / overview text %q must not appear on phone", banned)
+		}
 	}
 
-	if err := tt.Click(tx.MobileSplitOverviewTitle()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt2-phone-split-overview-light", tt)
-	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalSplitOverview {
-		t.Fatalf("expected ActiveModal=PhoneModalSplitOverview, got %v", a.wsCtrl().PhoneShell.ActiveModal)
-	}
-	dlg, ok := tt.AccessByRole(ui.RoleDialog, tx.MobileSplitOverviewTitle())
-	if !ok {
-		t.Fatal("expected split overview sheet dialog")
-	}
-
-	chatLeaf, okChat := findOverviewMiniLeafBounds(tt, dlg.Bounds, a.wsCtrl().BlockTitle(tx, wl.Blocks[chatBlk.ID]))
-	termLeaf, okTerm := findOverviewMiniLeafBounds(tt, dlg.Bounds, a.wsCtrl().BlockTitle(tx, wl.Blocks[termID]))
-	diffLeaf, okDiff := findOverviewMiniLeafBounds(tt, dlg.Bounds, a.wsCtrl().BlockTitle(tx, wl.Blocks[diffID]))
-	if !okChat || !okTerm || !okDiff {
-		t.Fatalf("missing 2D mini tree leaves: chat=%v term=%v diff=%v", okChat, okTerm, okDiff)
-	}
-	if chatLeaf.X >= termLeaf.X || termLeaf.Y >= diffLeaf.Y {
-		t.Fatalf("unexpected 2D mini topology geometry: chat=%+v term=%+v diff=%+v", chatLeaf, termLeaf, diffLeaf)
-	}
-
-	tt.ClickAt(diffLeaf.X+diffLeaf.W/2, diffLeaf.Y+diffLeaf.H/2)
-	tt.Frame()
-	if win.FocusedBlockID != diffID || a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalNone {
-		t.Fatalf("tapping overview leaf should focus %q and close sheet, got focused=%q modal=%v",
-			diffID, win.FocusedBlockID, a.wsCtrl().PhoneShell.ActiveModal)
-	}
-
-	// Verify right-panel surface continuity renders the rail even with 1 tiled chat pane.
-	wl.CloseBlock(diffID)
-	wl.CloseBlock(termID)
-	win.FocusedBlockID = chatBlk.ID
+	// Opening an owned RightPanel surface also keeps chat top chrome free of any secondary split rail.
 	rpID := a.wsCtrl().EnsureWorkspaceRightPanelOpen(chatBlk.ID)
 	a.wsCtrl().OpenRightPanelSurfaceInPane(rpID, chatBlk.ID, "diff", "HEAD", nil, nil)
+	win.FocusedBlockID = chatBlk.ID
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.MobileSplitOverviewTitle()); !ok {
-		t.Fatal("expected split rail when owned RightPanel surface exists")
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.MobileWorkspacePillCount(1)); !ok {
+		t.Fatalf("expected 1-tab workspace pill in thread nav bar, texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RpSurfaceDiff()); ok {
+		t.Fatal("split rail surface pill must not render inline above chat")
 	}
 }
 
-func TestMobileWorkspaceSplitVerticalCompanionPinDragAndClose(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-
-	a, svc, proj, _, _, _ := newMobileAdaptiveTestApp(t, false)
-	t.Cleanup(a.term.Shutdown)
-	gw := a.setTestAgentService(svc)
-	setupWT2GatewayGitAndFS(t, a, gw, proj.RootPath, "main", 1)
-	tx := a.msg()
-
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderWT2PhoneHarness(a, c)
-	}, 390, 844, ui.TesterOptions{
-		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
-	})
-	tt.Frame()
-
-	a.wsCtrl().PhoneShell.ActiveModal = kit.PhoneModalWorkspace
-	a.wsCtrl().PhoneShell.WorkspaceSheetTab = kit.PhoneWSDiff
-	tt.Frame()
-
-	if err := tt.Click(tx.MobileVSplitPinTop()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-
-	if a.wsCtrl().PhoneShell.SplitTopKind != kit.MobileVSplitDiff {
-		t.Fatalf("expected SplitTopKind=MobileVSplitDiff, got %v", a.wsCtrl().PhoneShell.SplitTopKind)
-	}
-	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalNone {
-		t.Fatalf("expected workspace sheet closed after pinning, got %v", a.wsCtrl().PhoneShell.ActiveModal)
-	}
-	if got := a.wsCtrl().PhoneShell.SplitTopPct; got < 0.41 || got > 0.43 {
-		t.Fatalf("expected default SplitTopPct ~0.42, got %.3f", got)
-	}
-	if !tt.HasText(tx.MobileVSplitDiff()) {
-		t.Fatalf("expected %q header in vertical companion split", tx.MobileVSplitDiff())
-	}
-
-	div, ok := tt.Find(tx.MobileVSplitPinTop())
-	if !ok || div.H < 15 {
-		t.Fatalf("expected 16pt vertical split divider, got %+v (found=%v)", div, ok)
-	}
-	cx, cy := div.X+div.W/2, div.Y+div.H/2
-	tt.Press(cx, cy)
-	tt.Move(cx, cy+160)
-	tt.Release(cx, cy+160)
-	tt.Frame()
-	if got := a.wsCtrl().PhoneShell.SplitTopPct; got < 0.54 || got > 0.551 {
-		t.Fatalf("expected downward drag to clamp SplitTopPct at 0.55, got %.3f", got)
-	}
-
-	div, ok = tt.Find(tx.MobileVSplitPinTop())
-	if !ok {
-		t.Fatal("missing divider after downward drag")
-	}
-	cx, cy = div.X+div.W/2, div.Y+div.H/2
-	tt.Press(cx, cy)
-	tt.Move(cx, cy-320)
-	tt.Release(cx, cy-320)
-	tt.Frame()
-	if got := a.wsCtrl().PhoneShell.SplitTopPct; got < 0.299 || got > 0.31 {
-		t.Fatalf("expected upward drag to clamp SplitTopPct at 0.30, got %.3f", got)
-	}
-
-	a.wsCtrl().PhoneShell.SplitTopKind = kit.MobileVSplitDiff
-	tt.Frame()
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt2-phone-vsplit-diff-light", tt)
-	a.wsCtrl().PhoneShell.SplitTopKind = kit.MobileVSplitTerminal
-	tt.Frame()
-	if !tt.HasText(tx.MobileVSplitTerminal()) {
-		t.Fatalf("expected %q header in vertical companion split", tx.MobileVSplitTerminal())
-	}
-
-	a.wsCtrl().PhoneShell.SplitTopKind = kit.MobileVSplitRemote
-	tt.Frame()
-	if !tt.HasText(tx.MobileVSplitRemote()) {
-		t.Fatalf("expected %q header in vertical companion split", tx.MobileVSplitRemote())
-	}
-
-	if err := tt.Click(tx.MobileVSplitCloseTop()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.wsCtrl().PhoneShell.SplitTopKind != kit.MobileVSplitNone {
-		t.Fatalf("expected SplitTopKind=MobileVSplitNone after closing, got %v", a.wsCtrl().PhoneShell.SplitTopKind)
-	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.MobileVSplitCloseTop()); ok || tt.HasText(tx.MobileVSplitRemote()) {
-		t.Fatal("expected vertical companion split hidden after closing")
-	}
-}
-
-func TestMobileWorkspaceSplitMotionPinHandoffNoPanic(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-
-	a, svc, proj, _, _, _ := newMobileAdaptiveTestApp(t, false)
-	t.Cleanup(a.term.Shutdown)
-	a.motion = 0
-	a.prefs.Interface.Motion = 0
-	gw := a.setTestAgentService(svc)
-	setupWT2GatewayGitAndFS(t, a, gw, proj.RootPath, "main", 2)
-	tx := a.msg()
-
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderWT2PhoneHarness(a, c)
-	}, 500, 678, ui.TesterOptions{
-		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: false},
-	})
-	tt.SetTitleBar(ui.TitleBar{Height: 36})
-	tt.Frame()
-
-	for _, tc := range []struct {
-		tab        kit.PhoneWorkspaceSheetTab
-		wantSplit  kit.MobileVerticalSplitKind
-		otherLabel string
-		backLabel  string
-	}{
-		{tab: kit.PhoneWSTerminal, wantSplit: kit.MobileVSplitTerminal, otherLabel: tx.MobileWSTabDiff(), backLabel: tx.MobileWSTabTerminal()},
-		{tab: kit.PhoneWSDiff, wantSplit: kit.MobileVSplitDiff, otherLabel: tx.MobileWSTabTerminal(), backLabel: tx.MobileWSTabDiff()},
-	} {
-		a.wsCtrl().PhoneShell.SplitTopKind = kit.MobileVSplitNone
-		a.wsCtrl().PhoneShell.WorkspaceSheetTab = tc.tab
-		a.wsCtrl().PhoneShell.ActiveModal = kit.PhoneModalWorkspace
-		for i := 0; i < 6; i++ {
-			tt.Advance(32 * time.Millisecond)
-			tt.Frame()
-		}
-		if err := tt.Click(tx.MobileVSplitPinTop()); err != nil {
-			t.Fatalf("tab=%v click MobileVSplitPinTop: %v", tc.tab, err)
-		}
-		for i := 0; i < 12; i++ {
-			tt.Advance(32 * time.Millisecond)
-			tt.Frame()
-		}
-		if a.wsCtrl().PhoneShell.SplitTopKind != tc.wantSplit {
-			t.Fatalf("tab=%v expected SplitTopKind=%v, got %v", tc.tab, tc.wantSplit, a.wsCtrl().PhoneShell.SplitTopKind)
-		}
-
-		// Re-opening the same sheet tab while the split is pinned must also keep a single owner.
-		a.wsCtrl().PhoneShell.ActiveModal = kit.PhoneModalWorkspace
-		for i := 0; i < 8; i++ {
-			tt.Advance(32 * time.Millisecond)
-			tt.Frame()
-		}
-		if err := tt.Click(tc.otherLabel); err != nil {
-			t.Fatalf("tab=%v click other tab %q: %v", tc.tab, tc.otherLabel, err)
-		}
-		for i := 0; i < 4; i++ {
-			tt.Advance(32 * time.Millisecond)
-			tt.Frame()
-		}
-		if err := tt.Click(tc.backLabel); err != nil {
-			t.Fatalf("tab=%v click back tab %q: %v", tc.tab, tc.backLabel, err)
-		}
-		for i := 0; i < 4; i++ {
-			tt.Advance(32 * time.Millisecond)
-			tt.Frame()
-		}
-		a.wsCtrl().PhoneShell.ActiveModal = kit.PhoneModalNone
-		for i := 0; i < 8; i++ {
-			tt.Advance(32 * time.Millisecond)
-			tt.Frame()
-		}
-	}
-}
-
-func TestMobileWorkspaceSheetCloseButtonAndBodyScrollIsolation(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-
-	a, svc, proj, _, _, _ := newMobileAdaptiveTestApp(t, false)
-	t.Cleanup(a.term.Shutdown)
-	gw := a.setTestAgentService(svc)
-	setupWT2GatewayGitAndFS(t, a, gw, proj.RootPath, "main", 2)
-	tx := a.msg()
-
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderWT2PhoneHarness(a, c)
-	}, 390, 844, ui.TesterOptions{
-		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false},
-	})
-	tt.Frame()
-
-	a.wsCtrl().PhoneShell.ActiveModal = kit.PhoneModalWorkspace
-	a.wsCtrl().PhoneShell.WorkspaceSheetTab = kit.PhoneWSFiles
-	for i := 0; i < 10; i++ {
-		tt.Advance(32 * time.Millisecond)
-		tt.Frame()
-	}
-	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalWorkspace {
-		t.Fatalf("expected workspace sheet open, got %v", a.wsCtrl().PhoneShell.ActiveModal)
-	}
-
-	// Explicit close button closes the Workspace sheet cleanly.
-	if err := tt.Click(tx.UsageClose()); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 12; i++ {
-		tt.Advance(32 * time.Millisecond)
-		tt.Frame()
-	}
-	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalNone {
-		t.Fatalf("expected UsageClose button to dismiss Workspace sheet, got %v", a.wsCtrl().PhoneShell.ActiveModal)
-	}
-
-	// Re-open sheet: dragging vertically inside the sheet body must NOT dismiss the sheet,
-	// whereas dragging from the top grabber/header region MUST dismiss it.
-	a.wsCtrl().PhoneShell.ActiveModal = kit.PhoneModalWorkspace
-	for i := 0; i < 12; i++ {
-		tt.Advance(32 * time.Millisecond)
-		tt.Frame()
-	}
-	dlg, ok := tt.AccessByRole(ui.RoleDialog, tx.MobileWorkspacePill())
-	if !ok {
-		t.Fatal("expected Workspace dialog bounds")
-	}
-
-	bodyY := dlg.Bounds.Y + 200
-	tt.FingerDown(dlg.Bounds.X+dlg.Bounds.W/2, bodyY)
-	tt.FingerMove(dlg.Bounds.X+dlg.Bounds.W/2, bodyY+260)
-	tt.FingerUp(dlg.Bounds.X+dlg.Bounds.W/2, bodyY+260)
-	for i := 0; i < 12; i++ {
-		tt.Advance(32 * time.Millisecond)
-		tt.Frame()
-	}
-	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalWorkspace {
-		t.Fatal("vertical touch drag inside workspace sheet body should not dismiss the sheet")
-	}
-
-	hdrY := dlg.Bounds.Y + 20
-	tt.FingerDown(dlg.Bounds.X+dlg.Bounds.W/2, hdrY)
-	tt.FingerMove(dlg.Bounds.X+dlg.Bounds.W/2, hdrY+280)
-	tt.FingerUp(dlg.Bounds.X+dlg.Bounds.W/2, hdrY+280)
-	for i := 0; i < 12; i++ {
-		tt.Advance(32 * time.Millisecond)
-		tt.Frame()
-	}
-	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalNone {
-		t.Fatalf("dragging workspace sheet header downward should dismiss the sheet, got %v", a.wsCtrl().PhoneShell.ActiveModal)
-	}
-}
-
-func TestMobileSplitPaneRailAndOverflowCloseSecondaryTerminal(t *testing.T) {
+func TestMobileOverflowSwitchesAndClosesSyncedSecondaryPanes(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 
 	a, svc, proj, _, chatBlk, _ := newMobileAdaptiveTestApp(t, false)
@@ -648,25 +613,11 @@ func TestMobileSplitPaneRailAndOverflowCloseSecondaryTerminal(t *testing.T) {
 	tt.Frame()
 
 	// Focusing the terminal pane and choosing Close Pane from the thread nav overflow menu
-	// must close the terminal pane itself (never the primary chat pane).
+	// must close the terminal pane itself (never the primary chat pane) and return focus to chatBlk.
 	if err := tt.Click(tx.LayoutPaneActions()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	// Close Pane is the last destructive action in the scrollable pane sheet. Scroll
-	// the sheet until it has a visible area before tapping it.
-	if sheet, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); ok {
-		cx := sheet.Bounds.X + sheet.Bounds.W/2
-		cy := sheet.Bounds.Y + sheet.Bounds.H/2
-		for i := 0; i < 6; i++ {
-			info, found := tt.AccessByRole(ui.RoleButton, tx.LayoutClosePane())
-			if found && info.Bounds.W > 0 && info.Bounds.H > 0 {
-				break
-			}
-			tt.Scroll(cx, cy, 0, 600)
-			tt.Frame()
-		}
-	}
 	if err := tt.Click(tx.LayoutClosePane()); err != nil {
 		t.Fatal(err)
 	}
@@ -674,18 +625,37 @@ func TestMobileSplitPaneRailAndOverflowCloseSecondaryTerminal(t *testing.T) {
 	if wl.Blocks[termID] != nil {
 		t.Fatalf("expected focused secondary terminal %q to close via overflow menu", termID)
 	}
-	if wl.Blocks[chatBlk.ID] == nil {
-		t.Fatal("primary chat pane must remain open when closing secondary terminal")
+	if wl.Blocks[chatBlk.ID] == nil || win.FocusedBlockID != chatBlk.ID {
+		t.Fatalf("expected primary chat %q focused and open, focused=%q", chatBlk.ID, win.FocusedBlockID)
 	}
 
-	// Next, close the remaining diff pane directly via its inline pill close button on the split rail.
+	// Primary chat pane must never offer Close Pane, while overflow switcher lets us jump to synced diff pane and close it.
+	if err := tt.Click(tx.LayoutPaneActions()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.LayoutClosePane()); ok {
+		t.Fatal("primary chat pane overflow sheet must not offer Close Pane")
+	}
 	diffTitle := a.wsCtrl().BlockTitle(tx, wl.Blocks[diffID])
-	if err := tt.Click(tx.LayoutClosePane() + " " + diffTitle); err != nil {
+	if err := tt.Click(diffTitle); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if win.FocusedBlockID != diffID {
+		t.Fatalf("expected overflow pane switcher to focus %q, got %q", diffID, win.FocusedBlockID)
+	}
+
+	if err := tt.Click(tx.LayoutPaneActions()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(tx.LayoutClosePane()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if wl.Blocks[diffID] != nil {
-		t.Fatalf("expected diff pane %q to close via split rail close button", diffID)
+		t.Fatalf("expected diff pane %q to close via overflow Close Pane", diffID)
 	}
 	if win.FocusedBlockID != chatBlk.ID {
 		t.Fatalf("expected focus to return to primary chat %q, got %q", chatBlk.ID, win.FocusedBlockID)

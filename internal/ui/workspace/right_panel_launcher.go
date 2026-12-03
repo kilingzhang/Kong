@@ -10,6 +10,7 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -100,7 +101,11 @@ func (w *Controller) CloseRightPanelSurfaceInternal(rpID string, rp *RightPanelP
 	}
 	w.DestroyRightPanelSurfaceResources(rpID, target)
 	if len(rp.Surfaces) == 0 {
-		w.CloseEmptyRightPanel(rpID)
+		rp.AddMenuOpen = false
+		rp.AddMenuHighlightIdx = -1
+		if !(recordHistory && w.shouldKeepEmptyRightPanelOpen(rpID)) {
+			w.CloseEmptyRightPanel(rpID)
+		}
 	} else if activeChanged {
 		w.FocusActiveRightPanelSurface(rpID)
 	}
@@ -213,9 +218,25 @@ func (w *Controller) CloseAllRightPanelSurfaces(rpID string, rp *RightPanelPane)
 		w.recordClosedRightPanelTab(rpID, s)
 		w.DestroyRightPanelSurfaceResources(rpID, s)
 	}
-	w.CloseEmptyRightPanel(rpID)
+	rp.AddMenuOpen = false
+	rp.AddMenuHighlightIdx = -1
+	if !w.shouldKeepEmptyRightPanelOpen(rpID) {
+		w.CloseEmptyRightPanel(rpID)
+	}
 	w.host.SyncAgentAttachments()
 	w.host.InvalidateAllWindows()
+}
+
+func (w *Controller) shouldKeepEmptyRightPanelOpen(rpID string) bool {
+	if w == nil || rpID == "" || !w.UsesPhoneSessionRoot() || w.NavA.PhoneOnSessionList {
+		return false
+	}
+	wl := w.host.Layout()
+	if wl == nil {
+		return false
+	}
+	win := wl.WindowContainingBlock(rpID)
+	return win != nil && win.FocusedBlockID == rpID
 }
 
 func RightPanelSurfaceIcon(kind string, filePath string) kit.IconRef {
@@ -346,12 +367,27 @@ type rpLauncherOption struct {
 	tooltip        string
 	shortcut       string
 	icon           kit.IconRef
+	badge          string
+	alreadyOpen    bool
 	available      bool
 	disabledReason string
 	run            func()
 }
 
-func (w *Controller) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, rp *RightPanelPane, ownerChat *kit.UIBlock, sum kongrpc.FSGitSummaryOutput, hasProj bool, root string) []rpLauncherOption {
+type rpLauncherArgs struct {
+	tx        locales.Messages
+	rpID      string
+	rp        *RightPanelPane
+	ownerChat *kit.UIBlock
+	sum       kongrpc.FSGitSummaryOutput
+	hasProj   bool
+	sid       string
+	root      string
+}
+
+func (w *Controller) buildRightPanelLauncherOptions(args rpLauncherArgs) []rpLauncherOption {
+	tx, rpID, rp, ownerChat, sum, hasProj, sid, root :=
+		args.tx, args.rpID, args.rp, args.ownerChat, args.sum, args.hasProj, args.sid, args.root
 	anchorID := rpID
 	if ownerChat != nil {
 		anchorID = ownerChat.ID
@@ -401,7 +437,7 @@ func (w *Controller) buildRightPanelLauncherOptions(tx locales.Messages, rpID st
 			label:     tx.RpSurfaceBrowser(),
 			shortcut:  "B",
 			icon:      kit.RpBrowserIcon,
-			available: w.IsDesktopPlatform(),
+			available: true,
 			run:       func() { w.OpenRightPanelSurface(anchorID, RPKindBrowser, "") },
 		},
 		{
@@ -454,7 +490,7 @@ func (w *Controller) buildRightPanelLauncherOptions(tx locales.Messages, rpID st
 			label:          tx.RpSurfaceDevice(),
 			shortcut:       "M",
 			icon:           kit.RpDeviceIcon,
-			available:      w.IsDesktopPlatform() || (ownerChat != nil && kit.NormalizeServerID(ownerChat.ServerID) != kit.LocalServerID),
+			available:      w.IsDesktopPlatform() || kit.NormalizeServerID(sid) != kit.LocalServerID,
 			disabledReason: tx.RpDisabledDeviceRemoteRequired(),
 			run:            func() { w.OpenRightPanelSurface(anchorID, RPKindDevice, "") },
 		},
@@ -488,8 +524,8 @@ func (w *Controller) buildRightPanelLauncherOptions(tx locales.Messages, rpID st
 			run:            func() { w.OpenRightPanelSurface(anchorID, RPKindWire, wireSessID) },
 		},
 	}
-	if w.host.CanOpenInLocalHostShell(kit.LocalServerID) {
-		for _, act := range w.host.ExtEnabledSidebarActions() {
+	if w.host.CanOpenInLocalHostShell(sid) || kit.NormalizeServerID(sid) != kit.LocalServerID {
+		for _, act := range w.host.ExtEnabledSidebarActions(sid) {
 			pluginID, actionID := act.PluginID, act.ActionID
 			shortcut := ""
 			if agentproto.IsArtideckPluginID(pluginID) && actionID == "home" {
@@ -505,7 +541,57 @@ func (w *Controller) buildRightPanelLauncherOptions(tx locales.Messages, rpID st
 			})
 		}
 	}
+	w.populateRightPanelLauncherMeta(rp, sum, options)
 	return options
+}
+
+func (w *Controller) populateRightPanelLauncherMeta(rp *RightPanelPane, sum kongrpc.FSGitSummaryOutput, options []rpLauncherOption) {
+	for i := range options {
+		opt := &options[i]
+		switch opt.kind {
+		case RPKindDiff:
+			if opt.available {
+				if n := max(sum.ChangedFiles, len(sum.Files)); n > 0 {
+					opt.badge = strconv.Itoa(n)
+				}
+			}
+		case RPKindPRs:
+			if opt.available && rp != nil && len(rp.PROut.PullRequests) > 0 {
+				opt.badge = strconv.Itoa(len(rp.PROut.PullRequests))
+			}
+		}
+		if rp == nil {
+			continue
+		}
+		switch {
+		case opt.kind == RPKindFiles || opt.kind == RPKindDiff || opt.kind == RPKindPRs || opt.kind == RPKindWire:
+			for _, s := range rp.Surfaces {
+				if s != nil && s.Kind == opt.kind {
+					opt.alreadyOpen = true
+					break
+				}
+			}
+		case opt.kind == RPKindPR:
+			if rp.PROut.CurrentPR != nil {
+				for _, s := range rp.Surfaces {
+					if s != nil && s.Kind == RPKindPR && s.PRNumber == rp.PROut.CurrentPR.Number {
+						opt.alreadyOpen = true
+						break
+					}
+				}
+			}
+		case strings.HasPrefix(opt.kind, "ext:"):
+			rest := strings.TrimPrefix(opt.kind, "ext:")
+			if pluginID, actionID, ok := strings.Cut(rest, ":"); ok {
+				for _, s := range rp.Surfaces {
+					if s != nil && s.Kind == RPKindBrowser && s.Page != nil && w.host.ExtMatchesSidebarAction(s.Page, pluginID, actionID) {
+						opt.alreadyOpen = true
+						break
+					}
+				}
+			}
+		}
+	}
 }
 
 func renderRightPanelKbdBadge(c *ui.Context, surf kit.AgentSurfaceSpec, tones kit.AgentTones, text string, enabled bool) {

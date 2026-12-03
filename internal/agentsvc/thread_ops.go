@@ -177,6 +177,52 @@ func (s *Service) UnarchiveSession(ctx context.Context, sessionID string) (agent
 	return restored, s.withPendingCounts(snap), nil
 }
 
+// ArchiveSessions archives sessionIDs in order, requiring the primary (first) ID
+// to succeed and skipping missing secondary IDs.
+func (s *Service) ArchiveSessions(ctx context.Context, sessionIDs []string) ([]string, agentproto.IndexSnapshot, error) {
+	uniqueIDs := dedupeNonEmptyIDs(sessionIDs)
+	if len(uniqueIDs) == 0 {
+		return nil, agentproto.IndexSnapshot{}, ErrSessionNotFound
+	}
+	var archivedIDs []string
+	var snap agentproto.IndexSnapshot
+	for i, id := range uniqueIDs {
+		curSnap, err := s.ArchiveSession(ctx, id)
+		if err != nil {
+			if i > 0 && errors.Is(err, ErrSessionNotFound) {
+				continue
+			}
+			return nil, agentproto.IndexSnapshot{}, err
+		}
+		archivedIDs = append(archivedIDs, id)
+		snap = curSnap
+	}
+	return archivedIDs, snap, nil
+}
+
+// UnarchiveSessions unarchives sessionIDs in order, requiring the primary (first) ID
+// to succeed and skipping missing secondary IDs.
+func (s *Service) UnarchiveSessions(ctx context.Context, sessionIDs []string) ([]agentproto.Session, agentproto.IndexSnapshot, error) {
+	uniqueIDs := dedupeNonEmptyIDs(sessionIDs)
+	if len(uniqueIDs) == 0 {
+		return nil, agentproto.IndexSnapshot{}, ErrSessionNotFound
+	}
+	var restored []agentproto.Session
+	var snap agentproto.IndexSnapshot
+	for i, id := range uniqueIDs {
+		sess, curSnap, err := s.UnarchiveSession(ctx, id)
+		if err != nil {
+			if i > 0 && errors.Is(err, ErrSessionNotFound) {
+				continue
+			}
+			return nil, agentproto.IndexSnapshot{}, err
+		}
+		restored = append(restored, sess)
+		snap = curSnap
+	}
+	return restored, snap, nil
+}
+
 // DeleteSession permanently deletes a session locally and invokes Thread.Delete upstream.
 func (s *Service) DeleteSession(ctx context.Context, sessionID string) (agentproto.IndexSnapshot, error) {
 	return s.DeleteSessionWithOptions(ctx, sessionID, false)
@@ -420,6 +466,18 @@ func (s *Service) SetSessionUnread(sessionID string, unread bool) (agentproto.Se
 // MarkSessionRead clears unread status on a session when viewed.
 func (s *Service) MarkSessionRead(sessionID string) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	return s.SetSessionUnread(sessionID, false)
+}
+
+// ClearSessionsUnread clears unread state across sessionIDs atomically and broadcasts once if changed.
+func (s *Service) ClearSessionsUnread(sessionIDs []string) ([]agentproto.Session, agentproto.IndexSnapshot, error) {
+	sessions, snap, changed, err := s.store.clearSessionsUnread(sessionIDs)
+	if err != nil {
+		return nil, agentproto.IndexSnapshot{}, err
+	}
+	if changed {
+		s.notifyIndexChanged(snap)
+	}
+	return sessions, s.withPendingCounts(snap), nil
 }
 
 func existingNativeThreadSet(snap agentproto.IndexSnapshot, engine string) map[string]bool {

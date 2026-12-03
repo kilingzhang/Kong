@@ -496,6 +496,14 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 		t.Fatalf("expected unread remote failed session to surface as failed, got %+v", last)
 	}
 
+	markGW, isFake := a.gwMgr().Gateway().(*FakeGateway)
+	if !isFake || markGW == nil {
+		t.Fatalf("expected fake gateway, got %T", a.gwMgr().Gateway())
+	}
+	markGW.HandleNode(remoteSID, "agent.session.mark_read", func(context.Context, string, json.RawMessage) (any, error) {
+		return map[string]any{}, nil
+	})
+
 	a.chatCtrl().AgentMarkSessionRead(remoteSessID)
 	fake.mu.Lock()
 	updatesAfterRead := len(fake.updates)

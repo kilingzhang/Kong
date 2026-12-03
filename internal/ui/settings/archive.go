@@ -500,7 +500,7 @@ func archiveSettingsUniqueIDs(sessionIDs []string) []string {
 	return out
 }
 
-func (s *Controller) archiveRestoreIDs(sessionIDs []string) {
+func (s *Controller) archiveRestoreCommit(sessionIDs []string) {
 	ids := archiveSettingsUniqueIDs(sessionIDs)
 	if len(ids) == 0 {
 		return
@@ -509,6 +509,93 @@ func (s *Controller) archiveRestoreIDs(sessionIDs []string) {
 		delete(s.ArchiveFilter.Selected, id)
 	}
 	s.host.UnarchiveSessions(ids)
+}
+
+func (s *Controller) archiveRestoreIDs(sessionIDs []string) {
+	ids := archiveSettingsUniqueIDs(sessionIDs)
+	if len(ids) == 0 {
+		return
+	}
+	if len(ids) == 1 {
+		_, archived, _ := s.host.ArchivedSessionsIndex()
+		active, groups := s.host.ActiveSessionsAndGroups()
+		if familyIDs := agentproto.ResolveArchivedSessionFamilyUnarchiveIDs(archived, active, groups, ids[0]); len(familyIDs) > 1 {
+			s.ArchiveFilter.Restore = ArchiveRestorePrompt{
+				Open:      true,
+				ParentID:  ids[0],
+				FamilyIDs: familyIDs,
+			}
+			return
+		}
+	}
+	s.archiveRestoreCommit(ids)
+}
+
+func (s *Controller) archiveRestoreConfirmation(c *ui.Context, p kit.Palette) {
+	tx := s.host.Tx(c)
+	t := c.Theme()
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
+	cancel := func() {
+		s.ArchiveFilter.Restore = ArchiveRestorePrompt{}
+	}
+	ui.DialogBase(c.Key("archive-restore-family-confirm"), &s.ArchiveFilter.Restore.Open, func(backdrop, panel ui.Element) {
+		scrimAlpha := float32(.28)
+		shadowAlpha := float32(.24)
+		borderAlpha := float32(.12)
+		if t.Dark {
+			scrimAlpha = .56
+			shadowAlpha = .52
+			borderAlpha = .16
+		}
+		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
+		sheet, _ := s.host.ConfigureAdaptiveDialog(c, backdrop, panel, 440)
+		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
+		s.host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{
+			Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 10, TopPad: 18, HorizPad: 18, BottomPad: 18,
+		})
+		if s.host.BindAdaptiveSheetGesture(c, backdrop, panel, AdaptiveSheetGestureOpts{
+			Key: "archive-restore-family-confirm", Sheet: sheet, Open: &s.ArchiveFilter.Restore.Open, OnDismiss: cancel, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha),
+		}) {
+			return
+		}
+		parentID := s.ArchiveFilter.Restore.ParentID
+		familyIDs := append([]string(nil), s.ArchiveFilter.Restore.FamilyIDs...)
+		childCount := max(1, len(familyIDs)-1)
+		title := parentID
+		_, archived, _ := s.host.ArchivedSessionsIndex()
+		for _, sess := range archived {
+			if sess.ID == parentID {
+				if trimmed := strings.TrimSpace(sess.Title); trimmed != "" {
+					title = trimmed
+				}
+				break
+			}
+		}
+		btnH := s.host.TouchControlSize(c, 30)
+		panel.Children(func() {
+			c.OnShortcut(0, ui.KeyEscape, cancel)
+			ui.Column(c).Gap(6).Children(func() {
+				ui.Text(c, tx.ArchiveRestoreFamilyTitleNamed(title, childCount)).FontSize(14).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, tx.ArchiveRestoreFamilyDetail(childCount)).FontSize(12.5).TextColor(p.Muted)
+			})
+			ui.Row(c).Gap(8).FillWidth().Children(func() {
+				kit.SettingsButton(c, "archive-restore-cancel", p, tx.ArchiveDeleteCancelAction()).
+					MinHeight(btnH).OnClick(cancel)
+				kit.SettingsButton(c, "archive-restore-only-this", p, tx.ArchiveRestoreOnlyThisAction()).
+					Grow(1).MinHeight(btnH).OnClick(func() {
+					cancel()
+					if parentID != "" {
+						s.archiveRestoreCommit([]string{parentID})
+					}
+				})
+				kit.SettingsPrimaryButton(c, "archive-restore-family", p, tx.ArchiveRestoreFamilyAction()).
+					Grow(1).MinHeight(btnH).OnClick(func() {
+					cancel()
+					s.archiveRestoreCommit(familyIDs)
+				})
+			})
+		})
+	})
 }
 
 func (s *Controller) archiveOpenThread(sessionID string) {

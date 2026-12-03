@@ -117,6 +117,42 @@ func New(host Host) *Controller {
 	}
 }
 
+// ResetForGatewaySwitch clears host-indexed usage caches when switching gateways.
+func (u *Controller) ResetForGatewaySwitch() {
+	if u == nil {
+		return
+	}
+	u.HostData.SummaryGen++
+	u.HostData.LimitsGen++
+	u.HostData.SelectedHosts = nil
+	u.HostData.HostsMenuOpen = false
+	u.HostData.ProvidersMenuOpen = false
+	u.HostData.UnpricedInfoOpen = false
+	u.HostData.Summaries = make(map[string]kongproto.Summary)
+	u.HostData.SummaryErr = make(map[string]string)
+	u.HostData.SummaryLoading = make(map[string]bool)
+	u.HostData.LimitsErr = make(map[string]string)
+	u.HostData.LimitsLoading = make(map[string]bool)
+	u.HostData.LimitsLastAutoAt = make(map[string]time.Time)
+	u.HostData.SettingsByHost = make(map[string]kongproto.UsageSettings)
+	u.HostData.HostIncompatible = make(map[string]bool)
+	u.HostData.LoadedWinID = ""
+	u.HostData.RedeemDialogOpen = false
+	u.HostData.RedeemBusy = false
+	u.HostData.RedeemStatus = ""
+	u.HostData.RedeemErr = ""
+	u.HostData.RedeemConfirmDesc = ""
+	u.HostData.RedeemInput = kongproto.ConsumeResetCreditInput{}
+	u.HostData.RedeemHostID = ""
+	u.Limits = make(map[string]kongproto.LimitsSnapshot)
+	u.Refreshing = false
+	u.ChartHoverIdx = -1
+	clear(u.RevealedEmails)
+	if u.Open && u.host != nil {
+		u.host.InvalidateAllWindows()
+	}
+}
+
 func isUsageMethodNotFound(err error) bool {
 	if err == nil {
 		return false

@@ -358,7 +358,8 @@ func (h *chatHost) QueueErrorToast(err error)             { h.a.shell().QueueErr
 func (h *chatHost) QueueToastID(id, kind, title, body string, timeout time.Duration) {
 	h.a.shell().QueueToastID(id, kind, title, body, timeout)
 }
-func (h *chatHost) CloseToastID(id string)             { h.a.shell().CloseToastID(id) }
+func (h *chatHost) QueueToastSpec(t ui.Toast) { h.a.shell().QueueToastSpec(t) }
+func (h *chatHost) CloseToastID(id string)    { h.a.shell().CloseToastID(id) }
 func (h *chatHost) CreationModeEnabled() bool          { return h.a.creationModeEnabled() }
 func (h *chatHost) CreationVirtualProjectID() string   { return creationui.VirtualProjectID }
 func (h *chatHost) OpenCreationSession(forceNew bool)  { h.a.creation.OpenSession(forceNew) }

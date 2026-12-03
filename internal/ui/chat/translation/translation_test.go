@@ -44,6 +44,8 @@ func (h *fakeTranslationHost) StoreNodeConfig(target string, nc kongproto.NodeCo
 }
 func (h *fakeTranslationHost) PushNodeConfigAsync(string, kongproto.NodeConfig, *string, bool, func(kongproto.NodeConfig, error)) {
 }
+func (h *fakeTranslationHost) MutateNodeConfigAsync(string, func(*kongproto.NodeConfig), *string, bool, func(kongproto.NodeConfig, error)) {
+}
 func (h *fakeTranslationHost) FetchNodeConfigAsync(string, func(kongproto.NodeConfig, error)) {}
 func (h *fakeTranslationHost) RuntimeReady() bool                                            { return false }
 func (h *fakeTranslationHost) EffectiveSettingsTarget() string                               { return "local" }

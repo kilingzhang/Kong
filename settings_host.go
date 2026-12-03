@@ -254,6 +254,9 @@ func (h *settingsHost) ShowDevicePairingModal(serverID string, pair kongproto.Pa
 func (h *settingsHost) ApplyServerMeshProfileLive(mp kongproto.MeshProfile) {
 	h.a.applyServerMeshProfileLive(mp)
 }
+func (h *settingsHost) ApplyRemoteWorktreeSettings(serverID string, settings agentproto.WorktreeSettings) {
+	h.a.worktreeUI().ApplyServerSettings(serverID, settings)
+}
 func (h *settingsHost) RefreshLocalExtensionCatalogAsync() {
 	h.a.subsystems.extUI.RefreshCatalogAsync()
 }
@@ -392,6 +395,9 @@ func (h *settingsHost) EnsureNodeConfigLoadedAsync(serverID string, force bool) 
 func (h *settingsHost) PushNodeConfigAsync(serverID string, nc kongproto.NodeConfig) {
 	h.a.profileSync().PushNodeConfigAsync(serverID, nc, nil, false, nil)
 }
+func (h *settingsHost) MutateNodeConfigAsync(serverID string, mutate func(*kongproto.NodeConfig)) {
+	h.a.profileSync().MutateNodeConfigAsync(serverID, mutate, nil, false, nil)
+}
 
 func (h *settingsHost) CodexStatusForServer(serverID string) (agentproto.DaemonStatus, bool) {
 	return h.a.chatCtrl().CodexStatusForServer(serverID)
@@ -421,15 +427,14 @@ func (h *settingsHost) NodeConfigFor(serverID string) (kongproto.NodeConfig, boo
 	return h.a.gwMgr().NodeConfigFor(serverID)
 }
 func (h *settingsHost) SaveTerminalNodeShell(serverID, shellMode, customShell string) {
-	next, _ := h.a.gwMgr().NodeConfigFor(serverID)
-	next.Terminal.ShellMode = shellMode
-	next.Terminal.CustomShell = customShell
-	h.a.gwMgr().StoreNodeConfig(serverID, next)
-	if serverID == localServerID {
+	if kit.NormalizeServerID(serverID) == localServerID {
 		h.a.prefs.Terminal.ShellMode = shellMode
 		h.a.prefs.Terminal.CustomShell = customShell
 	}
-	h.a.profileSync().PushNodeConfigAsync(serverID, next, nil, false, nil)
+	h.a.profileSync().MutateNodeConfigAsync(serverID, func(next *kongproto.NodeConfig) {
+		next.Terminal.ShellMode = shellMode
+		next.Terminal.CustomShell = customShell
+	}, nil, false, nil)
 }
 func (h *settingsHost) TargetNodeOS(serverID string) string {
 	return h.a.gwMgr().TargetNodeCapabilities(serverID).OS
@@ -746,6 +751,9 @@ func (h *settingsHost) RenderProjectMonogram(c *ui.Context, opts settingsui.Proj
 	kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
 		Dark: opts.Dark, P: opts.Palette, Name: opts.Name, Size: opts.Size, Radius: opts.Radius, FontSize: opts.FontSize,
 	})
+}
+func (h *settingsHost) ActiveSessionsAndGroups() ([]agentproto.Session, map[string]string) {
+	return h.a.chatCtrl().State.Index.Sessions, h.a.chatCtrl().AgentSidebarSessionGroups()
 }
 func (h *settingsHost) UnarchiveSessions(ids []string) { h.a.chatCtrl().AgentUnarchiveSessions(ids) }
 func (h *settingsHost) OpenArchivedSession(sessionID string, afterDone func()) {

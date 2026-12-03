@@ -103,7 +103,7 @@ func (a *Controller) drainComposerDraftRPCMutationsLocked(st *composerDraftsStat
 	return ops
 }
 
-func (a *Controller) finishComposerDraftRPCMutation(qualifiedKey string) {
+func (a *Controller) finishComposerDraftRPCMutation(qualifiedKey string, wasPut, requeue bool) {
 	if a == nil || qualifiedKey == "" {
 		return
 	}
@@ -114,25 +114,40 @@ func (a *Controller) finishComposerDraftRPCMutation(qualifiedKey string) {
 	} else {
 		st.InFlightKeys[qualifiedKey] = n - 1
 	}
+	if requeue {
+		if st.PendingKeys == nil {
+			st.PendingKeys = make(map[string]bool)
+		}
+		if _, alreadyPending := st.PendingKeys[qualifiedKey]; !alreadyPending {
+			st.PendingKeys[qualifiedKey] = wasPut
+		}
+		st.Dirty = true
+	}
 	st.WriteMu.Unlock()
 }
 
-func (a *Controller) sendComposerDraftRPCMutations(ops []composerDraftRPCMutation) {
+func (a *Controller) sendComposerDraftRPCMutations(ctx context.Context, ops []composerDraftRPCMutation) {
 	if len(ops) == 0 {
 		return
 	}
-	gw := a.Host.Gateway()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	gw := a.gwMgr.Gateway()
 	for _, op := range ops {
-		if gw != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			if op.put {
-				_, _, _ = a.gwMgr.CallNodeRaw(ctx, op.nodeID, "draft.put", map[string]any{"draft": op.Draft})
-			} else {
-				_, _, _ = a.gwMgr.CallNodeRaw(ctx, op.nodeID, "draft.delete", map[string]any{"key": op.Key})
-			}
-			cancel()
+		if gw == nil || !a.gwMgr.HasControlBackendFor(op.nodeID) {
+			a.finishComposerDraftRPCMutation(op.qualifiedKey, op.put, true)
+			continue
 		}
-		a.finishComposerDraftRPCMutation(op.qualifiedKey)
+		callCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		var err error
+		if op.put {
+			_, _, err = a.gwMgr.CallNodeRaw(callCtx, op.nodeID, "draft.put", map[string]any{"draft": op.Draft})
+		} else {
+			_, _, err = a.gwMgr.CallNodeRaw(callCtx, op.nodeID, "draft.delete", map[string]any{"key": op.Key})
+		}
+		cancel()
+		a.finishComposerDraftRPCMutation(op.qualifiedKey, op.put, err != nil)
 	}
 }
 
@@ -168,7 +183,7 @@ func (a *Controller) startComposerDraftFlushWorker() {
 		st.FlushRequested = false
 		ops := a.drainComposerDraftRPCMutationsLocked(st)
 		st.WriteMu.Unlock()
-		a.sendComposerDraftRPCMutations(ops)
+		a.sendComposerDraftRPCMutations(context.Background(), ops)
 		return
 	}
 	st.RpcRunning = true
@@ -179,7 +194,7 @@ func (a *Controller) startComposerDraftFlushWorker() {
 			if len(ops) == 0 {
 				return
 			}
-			a.sendComposerDraftRPCMutations(ops)
+			a.sendComposerDraftRPCMutations(context.Background(), ops)
 		}
 	})
 }
@@ -196,6 +211,52 @@ func (a *Controller) FlushComposerDraftsAsync() {
 	}
 	st.WriteMu.Unlock()
 	a.startComposerDraftFlushWorker()
+}
+
+// FlushPendingComposerDraftsForServer flushes queued draft mutations owned by serverID once it comes online.
+func (a *Controller) FlushPendingComposerDraftsForServer(serverID string) {
+	if a == nil {
+		return
+	}
+	sid := pathfmt.NormalizeServerID(serverID)
+	st := &a.State.ComposerDrafts
+	hasPending := false
+	st.WriteMu.Lock()
+	for key := range st.PendingKeys {
+		if draftKeyOwnerNodeID(key, st.Entries[key]) == sid {
+			hasPending = true
+			break
+		}
+	}
+	st.WriteMu.Unlock()
+	if hasPending {
+		a.FlushComposerDraftsAsync()
+	}
+}
+
+// FlushComposerDraftsSync synchronously flushes open pane drafts before shutdown or relaunch.
+func (a *Controller) FlushComposerDraftsSync(timeout time.Duration) {
+	if a == nil {
+		return
+	}
+	a.syncAllOpenPanesToComposerDrafts()
+	st := &a.State.ComposerDrafts
+	st.WriteMu.Lock()
+	if st.Timer != nil {
+		st.Timer.Stop()
+		st.Timer = nil
+	}
+	ops := a.drainComposerDraftRPCMutationsLocked(st)
+	st.WriteMu.Unlock()
+	if len(ops) == 0 {
+		return
+	}
+	if timeout <= 0 {
+		timeout = 1500 * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	a.sendComposerDraftRPCMutations(ctx, ops)
 }
 
 func (a *Controller) hasPendingComposerDraftMutation(key string) bool {
@@ -257,7 +318,7 @@ func (a *Controller) HandleServerDraftChangedEvent(nodeID string, raw json.RawMe
 	if a.isStaleComposerDraftEvent(qKey, d.UpdatedAtMs) {
 		return
 	}
-	a.gwMgr.ApplyServerDraftsSnapshot(sid, map[string]agentproto.ComposerDraft{ev.Key: d})
+	a.gwMgr.ApplyServerDraftUpdate(sid, ev.Key, d)
 	if updated, ok := a.GetPersistedComposerDraft(qKey); ok {
 		a.applyLiveComposerDraftToOpenPanes(qKey, updated, true)
 	}

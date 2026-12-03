@@ -362,6 +362,14 @@ func CloneBoolPtr(v *bool) *bool {
 	return &cp
 }
 
+func CloneIntPtr(v *int) *int {
+	if v == nil {
+		return nil
+	}
+	cp := *v
+	return &cp
+}
+
 func BoolPtrEqual(a, b *bool) bool {
 	if a == nil || b == nil {
 		return a == b

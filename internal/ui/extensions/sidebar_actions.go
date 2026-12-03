@@ -45,10 +45,9 @@ type SidebarActionEntry struct {
 	Action   kongrpc.ExtensionSidebarAction
 }
 
-// EnabledSidebarActions returns all registered sidebar actions for currently enabled extensions.
-func (c *Controller) EnabledSidebarActions() []SidebarActionEntry {
+func enabledSidebarActionsFrom(installed []kongrpc.ExtensionStatusInfo) []SidebarActionEntry {
 	var actions []SidebarActionEntry
-	for _, ext := range c.extensions {
+	for _, ext := range installed {
 		if !ext.Record.Enabled || ext.Manifest == nil || ext.Manifest.UI == nil {
 			continue
 		}
@@ -57,6 +56,21 @@ func (c *Controller) EnabledSidebarActions() []SidebarActionEntry {
 		}
 	}
 	return actions
+}
+
+// EnabledSidebarActions returns all registered sidebar actions for currently enabled extensions.
+func (c *Controller) EnabledSidebarActions() []SidebarActionEntry {
+	return enabledSidebarActionsFrom(c.extensions)
+}
+
+// EnabledSidebarActionsForServer returns registered sidebar actions for enabled extensions on serverID.
+func (c *Controller) EnabledSidebarActionsForServer(serverID string) []SidebarActionEntry {
+	sid := kit.NormalizeServerID(serverID)
+	if sid == kit.LocalServerID {
+		return c.EnabledSidebarActions()
+	}
+	installed, _ := c.host.ExtensionCatalogForServer(sid)
+	return enabledSidebarActionsFrom(installed)
 }
 
 // RenderSidebarActions renders the horizontally scrollable strip of enabled extension footer actions.

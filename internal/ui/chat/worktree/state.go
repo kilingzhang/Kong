@@ -33,16 +33,29 @@ type ActionHooks struct {
 	OnRunCleanupNow  func(projectID string) agentproto.WorktreeCleanupReport
 }
 
-// OrphanConfirm holds confirmation dialog state when archiving/deleting the last occupant of a worktree.
-type OrphanConfirm struct {
-	Open         bool
-	Action       string // "archive" or "delete"
+// OrphanWorktreeTarget identifies one orphaned worktree queued for optional cleanup.
+type OrphanWorktreeTarget struct {
 	SessionID    string
 	ProjectID    string
 	ProjectRoot  string
 	WorktreePath string
 	Branch       string
-	Busy         bool
+}
+
+// OrphanConfirm holds confirmation dialog state when archiving/deleting a session family or last worktree occupant.
+type OrphanConfirm struct {
+	Open            bool
+	Action          string // "archive" or "delete"
+	SessionID       string
+	SessionIDs      []string
+	ChildCount      int
+	RunningCount    int
+	ProjectID       string
+	ProjectRoot     string
+	WorktreePath    string
+	Branch          string
+	OrphanWorktrees []OrphanWorktreeTarget
+	Busy            bool
 }
 
 // PickerState holds per-pane composer worktree selector and setup disclosure state.
@@ -361,6 +374,31 @@ func (ctrl *Controller) CurrentSettingsForServer(serverID string) agentproto.Wor
 		return *ds.Settings
 	}
 	return agentproto.DefaultWorktreeSettings()
+}
+
+// ApplyServerSettings updates cached worktree settings for serverID from a live push event.
+func (ctrl *Controller) ApplyServerSettings(serverID string, settings agentproto.WorktreeSettings) {
+	if ctrl == nil {
+		return
+	}
+	target := strings.TrimSpace(serverID)
+	localID := ctrl.host.LocalServerID()
+	if target == "" {
+		target = localID
+	}
+	cp := settings
+	ds := ctrl.host.DraftState()
+	if ds != nil {
+		if ds.SettingsByServer == nil {
+			ds.SettingsByServer = make(map[string]*agentproto.WorktreeSettings)
+		}
+		ds.SettingsByServer[target] = &cp
+		if target == localID {
+			localCopy := cp
+			ds.Settings = &localCopy
+		}
+	}
+	ctrl.host.SyncHydratedWorktreeDraft(target, cp)
 }
 
 // SaveSettingsChangeForServer updates cached settings and persists them to the server.

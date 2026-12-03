@@ -323,6 +323,27 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarOpenUsage()); ok {
 		t.Fatal("legacy sidebar footer usage button must be hidden when bottom dock is active")
 	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarNewChat()); ok {
+		t.Fatal("duplicate top-right SidebarNewChat button must be hidden on mobile Sessions tab (use Floating Task Orb)")
+	}
+	prevScheme := a.prefs.Interface.Scheme
+	if themeBtn, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarToggleAppearance()); !ok || themeBtn.Bounds.W < kit.MinTouchTarget || themeBtn.Bounds.H < kit.MinTouchTarget {
+		t.Fatalf("expected touch-sized theme toggle button in Sessions header, ok=%v %+v", ok, themeBtn)
+	}
+	if settingsBtn, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarOpenSettings()); !ok || settingsBtn.Bounds.W < kit.MinTouchTarget || settingsBtn.Bounds.H < kit.MinTouchTarget {
+		t.Fatalf("expected touch-sized settings button in Sessions header, ok=%v %+v", ok, settingsBtn)
+	}
+	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarToggleAppearance())
+	if a.prefs.Interface.Scheme == prevScheme {
+		t.Fatalf("expected Sessions header appearance toggle to flip scheme from %d", prevScheme)
+	}
+	a.prefs.Interface.Scheme = prevScheme
+	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarOpenSettings())
+	if !a.settings.Window.InWindowOpen {
+		t.Fatal("expected Sessions header settings button to open in-window settings")
+	}
+	a.settings.Window.InWindowOpen = false
+	tt.Frame()
 	for _, lbl := range []string{tx.MobileFilterAll(), tx.MobileFilterRunning(), tx.MobileFilterApproval(), tx.MobileFilterSettled()} {
 		if _, ok := tt.AccessByRole(ui.RoleTab, lbl); !ok {
 			t.Fatalf("missing session status filter pill %q; texts=%v", lbl, tt.Texts())

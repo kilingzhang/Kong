@@ -469,6 +469,7 @@ func ToCompanionRenderItem(it *agentchat.RenderItem) *companionui.RenderItem {
 		SentAtMs:      it.SentAtMs,
 		DurationMs:    it.DurationMs,
 		Subagents:     it.Subagents,
+		SystemEvents:  it.SystemEvents,
 	}
 }
 

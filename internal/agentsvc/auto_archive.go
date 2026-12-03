@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"kong/internal/agentproto"
+	"maps"
 	"slices"
 	"time"
 )
@@ -104,7 +105,38 @@ func (s *Service) canAutoArchiveSettledSession(sessionID string, cutoffMs int64)
 }
 
 func (s *Service) autoArchiveFamilyHasWork(sessionID string) bool {
-	ids := append(s.store.DescendantSessionIDs(sessionID), sessionID)
+	if s == nil || s.store == nil {
+		return false
+	}
+	return s.autoArchiveFamilyHasWorkWithSessions(
+		sessionID,
+		s.store.activeSessionsForAutoArchive(),
+		s.sidebarSessionGroupsSnapshot(),
+	)
+}
+
+func (s *Service) autoArchiveFamilyHasWorkWithSessions(
+	sessionID string,
+	activeSessions []agentproto.Session,
+	groups map[string]string,
+) bool {
+	seen := map[string]bool{sessionID: true}
+	ids := []string{sessionID}
+	addID := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	for _, descID := range s.store.DescendantSessionIDs(sessionID) {
+		addID(descID)
+	}
+	for _, visID := range agentproto.ResolveSessionFamilyActiveChildIDs(activeSessions, groups, sessionID) {
+		addID(visID)
+		for _, descID := range s.store.DescendantSessionIDs(visID) {
+			addID(descID)
+		}
+	}
 	for _, id := range ids {
 		sess, _, ok := s.store.FindSession(id)
 		if !ok || sess.ArchivedAt != nil {
@@ -116,6 +148,34 @@ func (s *Service) autoArchiveFamilyHasWork(sessionID string) bool {
 		}
 	}
 	return false
+}
+
+// SetSidebarSessionGroups updates the cached raw-ID folder overrides used when
+// checking whether a settled session has active visible children.
+func (s *Service) SetSidebarSessionGroups(groups map[string]string) {
+	if s == nil {
+		return
+	}
+	next := maps.Clone(groups)
+	s.archiveSweep.autoArchiveMu.Lock()
+	changed := !maps.Equal(s.archiveSweep.sidebarSessionGroups, next)
+	if changed {
+		s.archiveSweep.sidebarSessionGroups = next
+	}
+	s.archiveSweep.autoArchiveMu.Unlock()
+	if changed {
+		s.rescheduleAutoArchive()
+	}
+}
+
+func (s *Service) sidebarSessionGroupsSnapshot() map[string]string {
+	if s == nil {
+		return nil
+	}
+	s.archiveSweep.autoArchiveMu.Lock()
+	groups := maps.Clone(s.archiveSweep.sidebarSessionGroups)
+	s.archiveSweep.autoArchiveMu.Unlock()
+	return groups
 }
 
 func (s *Service) isClosed() bool {
@@ -195,6 +255,18 @@ func (s *Service) autoArchiveCandidates() []agentproto.Session {
 	return sessions
 }
 
+func (s *Store) activeSessionsForAutoArchive() []agentproto.Session {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var sessions []agentproto.Session
+	for i := range s.sessions {
+		if s.sessions[i].ArchivedAt == nil {
+			sessions = append(sessions, agentproto.CloneSession(s.sessions[i]))
+		}
+	}
+	return sessions
+}
+
 // settledSessionsForAutoArchive copies only rows that could arm the timer. Turn
 // updates do not need to clone, sort, or project history from archived sessions.
 func (s *Store) settledSessionsForAutoArchive() []agentproto.Session {
@@ -237,8 +309,19 @@ func (s *Service) rescheduleAutoArchiveSessions(sessions []agentproto.Session) {
 	}
 
 	var earliestSettledMs int64
+	var activeSessions []agentproto.Session
+	var groups map[string]string
+	loadedFamily := false
 	for _, sess := range sessions {
-		if !isAutoArchiveSettledCandidate(sess) || s.autoArchiveFamilyHasWork(sess.ID) {
+		if !isAutoArchiveSettledCandidate(sess) {
+			continue
+		}
+		if !loadedFamily {
+			activeSessions = s.store.activeSessionsForAutoArchive()
+			groups = s.sidebarSessionGroupsSnapshot()
+			loadedFamily = true
+		}
+		if s.autoArchiveFamilyHasWorkWithSessions(sess.ID, activeSessions, groups) {
 			continue
 		}
 		if earliestSettledMs == 0 || *sess.SettledAt < earliestSettledMs {

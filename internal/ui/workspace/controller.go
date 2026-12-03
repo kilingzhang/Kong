@@ -66,23 +66,15 @@ type NewMobileTaskDraft struct {
 	UseWorktree bool
 }
 
-// PhoneShellState holds the phone root tab, modal sheet, vertical split, and scroll states.
+// PhoneShellState holds the phone root tab, modal sheet, and scroll states.
 type PhoneShellState struct {
-	Tab               kit.PhoneRootTab
-	ActiveModal       kit.PhoneModalKind
-	WorkspaceSheetTab kit.PhoneWorkspaceSheetTab
-	SplitTopKind      kit.MobileVerticalSplitKind
-	SplitTopPct       float32
-	SplitDividerDrag  ui.Point
-	PulseScroll       ui.ScrollState
-	NodesScroll       ui.ScrollState
-	SplitRailScroll   ui.ScrollState
-	NewTask           NewMobileTaskDraft
-	AuxDiffBlockID    string
-	AuxFilesBlockID   string
-	SideChatDraft     string
-	TabAutoSeeded     bool
-	EnteredFromPulse  bool
+	Tab              kit.PhoneRootTab
+	ActiveModal      kit.PhoneModalKind
+	PulseScroll      ui.ScrollState
+	NodesScroll      ui.ScrollState
+	NewTask          NewMobileTaskDraft
+	TabAutoSeeded    bool
+	EnteredFromPulse bool
 }
 
 // CompactOffsetsState holds active gesture drag offsets and slide-over inspector tracking state.
@@ -218,13 +210,18 @@ type PhoneRootNavArgs struct {
 
 // RightPanelBlockOpts configures rendering a right-panel block container.
 type RightPanelBlockOpts struct {
-	Theme              *ui.Theme
-	Pal                kit.Palette
-	Met                kit.UIMetrics
-	FadeContent        bool
-	ContentPaneW       float32
-	HeaderHeight       float32
-	ReserveTitleBarRgt bool
+	Theme               *ui.Theme
+	Pal                 kit.Palette
+	Met                 kit.UIMetrics
+	FadeContent         bool
+	ContentPaneW        float32
+	HeaderHeight        float32
+	ReserveTitleBarRgt  bool
+	TopSafeInset        float32
+	SafeLeft            float32
+	SafeRight           float32
+	BottomPad           float32
+	FullScreenPhonePage bool
 }
 
 // DesktopWorkspaceArgs configures rendering the desktop sidebar + workspace split shell.
@@ -445,7 +442,7 @@ type Host interface {
 	ExtExtractBrowserInfo(page any) (browserURL string, extPreview any)
 	ExtSyncSurfaceTitle(s *RightPanelSurface)
 	ExtRenderBrowserSurface(c *ui.Context, pageAny any, opts ExtBrowserRenderOpts) any
-	ExtEnabledSidebarActions() []RightPanelExtensionAction
+	ExtEnabledSidebarActions(serverID string) []RightPanelExtensionAction
 	ExtMatchesSidebarAction(page any, pluginID, actionID string) bool
 	ExtSidebarActionOf(page any) (pluginID, actionID string, ok bool)
 	ExtCreateSidebarActionPage(anchorBlockID, pluginID, actionID string) any
@@ -500,10 +497,7 @@ type Host interface {
 	MobileOpenSessionInThread(sessionID string)
 	MobileCreateCrossDeviceSession(projectID, branch, engine, prompt string, useWorktree bool) string
 	MobileSideChatsFor(parentSessionID string) []agentproto.Session
-	MobileStartSideChatWithPrompt(chatBlockID, prompt string)
-	MobilePromoteSideChat(sessionID string)
 	MobileToggleAppearance(c *ui.Context)
-	RDRenderCompactStage(c *ui.Context, p kit.Palette, availW, availH float32) bool
 }
 
 // Controller manages workspace layout chrome, panes, splits, right panel tabs, and responsive navigation.

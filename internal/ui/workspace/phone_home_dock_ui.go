@@ -96,7 +96,7 @@ func (w *Controller) renderPhoneHomeDock(
 		kit.ApplyMobileFloatingPillGlass(c, pill, kit.MobileFloatingPillOpts{
 			Palette:       p,
 			Radius:        26,
-			Interactive:   true,
+			Interactive:   false,
 			Desktop:       w.IsDesktopPlatform(),
 			GlassMaterial: w.host.Material() == 0,
 		})

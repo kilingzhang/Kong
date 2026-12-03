@@ -194,6 +194,9 @@ type Host interface {
 	RunOnCodexBinaryMain(fn func())
 	MirrorRemoteExternalCLIBinary(sid string, bin agentproto.ProviderBinaryState)
 	ProfileSync() *ProfileSync
+	ResetUsageForGatewaySwitch()
+	OnGatewayConnectedFlush()
+	OnRemoteServerOnlineFlush(serverID string)
 }
 
 // ManagerConfig binds shared client runtime structs to a gateway.Manager.

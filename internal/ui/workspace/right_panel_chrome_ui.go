@@ -50,12 +50,21 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 		}
 	}
 
-	options := w.buildRightPanelLauncherOptions(tx, blk.ID, rp, ownerChat, sum, hasProj, root)
+	options := w.buildRightPanelLauncherOptions(rpLauncherArgs{
+		tx:        tx,
+		rpID:      blk.ID,
+		rp:        rp,
+		ownerChat: ownerChat,
+		sum:       sum,
+		hasProj:   hasProj,
+		sid:       sid,
+		root:      root,
+	})
 	touch := w.UseTouchUI(c)
 	if !w.IsDesktopPlatform() {
 		filtered := make([]rpLauncherOption, 0, len(options))
 		for _, opt := range options {
-			if !opt.available && (opt.kind == RPKindBrowser || opt.kind == RPKindDevice) {
+			if !opt.available && opt.kind == RPKindDevice {
 				continue
 			}
 			filtered = append(filtered, opt)
@@ -71,15 +80,17 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 	if hdrHeight <= 0 {
 		hdrHeight = w.TouchControlSize(c, m.PaneHeaderHeight)
 	}
-	showBackBtn, backPrimaryID := w.resolveRightPanelPhoneBack(win, blk.ID)
+	showBackBtn, backPrimaryID := w.resolveRightPanelPhoneBack(win, blk.ID, opts.FullScreenPhonePage)
 	rc := &rightPanelRenderCtx{
 		t: t, p: p, m: m, tx: tx, tones: tones, surf: surf,
 		wl: wl, win: win, blk: blk, ownerChat: ownerChat, rp: rp,
 		options: options, sid: sid, root: root, backPrimaryID: backPrimaryID,
 		headerActionTone: headerActionTone, hdrHeight: hdrHeight, contentPaneW: contentPaneW,
+		topSafeInset: opts.TopSafeInset, safeLeft: opts.SafeLeft,
+		safeRight: opts.SafeRight, bottomPad: opts.BottomPad,
 		flags: rightPanelRenderFlags{
 			fadeContent: fadeContent, reserveTitleBarRight: reserveTitleBarRight,
-			touch: touch, showBackBtn: showBackBtn,
+			touch: touch, showBackBtn: showBackBtn, fullScreenPhonePage: opts.FullScreenPhonePage,
 		},
 	}
 	w.bindRightPanelWindowShortcuts(c, rc)
@@ -90,6 +101,17 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 	}
 	rootCol.Children(func() {
 		w.renderRightPanelTopBar(c, rc)
+		if opts.FullScreenPhonePage {
+			ui.Column(c.Key("rp-phone-body-"+blk.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0).
+				Padding(0, opts.SafeRight, opts.BottomPad, opts.SafeLeft).Children(func() {
+				if rp.ActiveSurfaceID == "" {
+					w.renderRightPanelEmptyLauncher(c, rc)
+					return
+				}
+				w.renderRightPanelActiveSurface(c, rc)
+			})
+			return
+		}
 		if rp.ActiveSurfaceID == "" {
 			w.renderRightPanelEmptyLauncher(c, rc)
 			return
@@ -98,8 +120,8 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 	})
 }
 
-func (w *Controller) resolveRightPanelPhoneBack(win *kit.WorkspaceWindow, blkID string) (bool, string) {
-	if win == nil || (!w.NavA.PhoneWorkspace && !w.host.Viewport().SlideOverInspector) {
+func (w *Controller) resolveRightPanelPhoneBack(win *kit.WorkspaceWindow, blkID string, fullScreenPhonePage bool) (bool, string) {
+	if win == nil || (!fullScreenPhonePage && !w.NavA.PhoneWorkspace && !w.host.Viewport().SlideOverInspector) {
 		return false, ""
 	}
 	for _, layer := range win.Layers {

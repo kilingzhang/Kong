@@ -546,6 +546,7 @@ func turnItemFromRenderItem(ri *agentchat.RenderItem) agentproto.TurnItem {
 		Mentions:            agentchat.CloneMentions(ri.Mentions),
 		Citations:           agentchat.CloneCitations(ri.Citations),
 		Subagents:           agentchat.CloneSubagents(ri.Subagents),
+		SystemEvents:        agentproto.ClonePendingSystemEventSlice(ri.SystemEvents),
 		ApprovalOutcome:     ri.ApprovalOutcome,
 		HandlerAttribution:  ri.HandlerAttribution,
 		CompactedFromTokens: ri.DetailMeta.CompactedFromTokens,

@@ -2,6 +2,7 @@ package extensions
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -44,19 +45,43 @@ func (c *Controller) FindSidebarAction(pluginID, actionID string) (kongrpc.Exten
 	return kongrpc.ExtensionSidebarAction{}, false
 }
 
+// FindSidebarActionForServer looks up a registered sidebar action for an enabled extension on serverID.
+func (c *Controller) FindSidebarActionForServer(serverID, pluginID, actionID string) (kongrpc.ExtensionSidebarAction, bool) {
+	sid := kit.NormalizeServerID(serverID)
+	if sid == kit.LocalServerID {
+		return c.FindSidebarAction(pluginID, actionID)
+	}
+	installed, _ := c.host.ExtensionCatalogForServer(sid)
+	for _, ext := range installed {
+		if ext.Record.ID != pluginID || !ext.Record.Enabled || ext.Manifest == nil || ext.Manifest.UI == nil {
+			continue
+		}
+		for _, action := range ext.Manifest.UI.SidebarActions {
+			if action.ID == actionID {
+				return action, true
+			}
+		}
+	}
+	return kongrpc.ExtensionSidebarAction{}, false
+}
+
 // CreateSidebarActionPage creates and starts loading an embedded right-panel page for a registered sidebar action.
 func (c *Controller) CreateSidebarActionPage(anchorBlockID, pluginID, actionID string) *PageSurface {
-	if !c.host.CanOpenInLocalHostShell(kit.LocalServerID) {
+	serverID := kit.LocalServerID
+	if exists, _, blkServerID := c.host.BlockInfo(anchorBlockID); exists && strings.TrimSpace(blkServerID) != "" {
+		serverID = kit.NormalizeServerID(blkServerID)
+	}
+	if serverID == kit.LocalServerID && !c.host.CanOpenInLocalHostShell(kit.LocalServerID) {
 		return nil
 	}
-	action, ok := c.FindSidebarAction(pluginID, actionID)
+	action, ok := c.FindSidebarActionForServer(serverID, pluginID, actionID)
 	if !ok {
 		return nil
 	}
 	actionCopy := action
 	preview := &ArtifactPreview{
 		AnchorBlockID: anchorBlockID,
-		ServerID:      kit.LocalServerID,
+		ServerID:      serverID,
 		Card: agentproto.ArtifactCardMeta{
 			PluginID: pluginID,
 			Kind:     "library",

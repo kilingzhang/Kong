@@ -70,6 +70,7 @@ type RenderItem struct {
 	SentAtMs      int64
 	DurationMs    int64
 	Subagents     []agentproto.SubagentStateMeta
+	SystemEvents  []agentproto.PendingSystemEvent
 }
 
 // SubagentAvatarOpts configures the circular provider avatar and status dot.

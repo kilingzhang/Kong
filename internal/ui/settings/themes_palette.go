@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
@@ -147,12 +148,19 @@ func SelectTheme(themePrefs *prefs.ThemePreferences, t prefs.AppTheme) {
 	}
 }
 
-// DeleteTheme removes a custom theme ID and restores defaults if it was selected.
+// DeleteTheme removes a custom theme ID, records a tombstone, and restores defaults if it was selected.
 func DeleteTheme(themePrefs *prefs.ThemePreferences, id string) {
 	if themePrefs == nil {
 		return
 	}
+	id = prefs.NormalizeThemeID(id)
 	themePrefs.Custom = slices.DeleteFunc(themePrefs.Custom, func(t prefs.AppTheme) bool { return t.ID == id })
+	if strings.HasPrefix(id, "custom-") {
+		if themePrefs.DeletedIDs == nil {
+			themePrefs.DeletedIDs = make(map[string]int64)
+		}
+		themePrefs.DeletedIDs[id] = time.Now().UnixMilli()
+	}
 	if themePrefs.LightID == id {
 		themePrefs.LightID = "starlight-mist"
 	}

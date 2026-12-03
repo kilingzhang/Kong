@@ -196,8 +196,50 @@ func (s *Service) deliverSystemEventTurn(
 	return false, evID, "", count, nil
 }
 
+const (
+	maxSystemEventBatchSize  = 20
+	maxSystemEventBatchBytes = 128 * 1024
+)
+
+func canBatchPendingSystemEvent(rec pendingSystemEventRecord) bool {
+	if rec.Event.Kind == agentproto.TurnItemSourceWorktreeHandoff {
+		return false
+	}
+	if !strings.HasPrefix(strings.TrimSpace(rec.Prompt), "<kong_system_event>") || !agentproto.IsSystemEventPrompt(rec.Prompt) {
+		return false
+	}
+	opts := rec.Opts
+	if opts.FreshContext ||
+		opts.ProfileOverride != nil ||
+		opts.Handoff != nil ||
+		strings.TrimSpace(opts.Engine) != "" ||
+		strings.TrimSpace(opts.Model) != "" ||
+		strings.TrimSpace(opts.ReasoningEffort) != "" ||
+		strings.TrimSpace(opts.ServiceTier) != "" ||
+		strings.TrimSpace(opts.RuntimeModeOverride) != "" ||
+		strings.TrimSpace(opts.ResourceDiagnosticID) != "" ||
+		strings.TrimSpace(opts.ScheduledTaskID) != "" ||
+		len(opts.Attachments) > 0 ||
+		len(opts.Media) > 0 ||
+		len(opts.Skills) > 0 ||
+		len(opts.Mentions) > 0 ||
+		len(opts.UserTurnContext) > 0 {
+		return false
+	}
+	return true
+}
+
+func systemEventBatchCompatible(base, next pendingSystemEventRecord) bool {
+	if !canBatchPendingSystemEvent(base) || !canBatchPendingSystemEvent(next) {
+		return false
+	}
+	baseMode := strings.TrimSpace(base.Opts.RuntimeMode)
+	nextMode := strings.TrimSpace(next.Opts.RuntimeMode)
+	return baseMode == "" || nextMode == "" || baseMode == nextMode
+}
+
 func (s *Service) popNextDrainCandidateLocked(sessionID string) (
-	sysRec *pendingSystemEventRecord,
+	sysBatch []pendingSystemEventRecord,
 	userQT *agentproto.QueuedTurn,
 	userMeta agentproto.TurnOptions,
 	hasUserMeta bool,
@@ -210,13 +252,28 @@ func (s *Service) popNextDrainCandidateLocked(sessionID string) (
 		return nil, nil, agentproto.TurnOptions{}, false, false, nil
 	}
 	if len(sys) > 0 && (sys[0].Priority || len(cur) == 0 || !cur[0].Priority) {
-		chosen := sys[0]
-		if len(sys) == 1 {
+		batchLen := 1
+		totalBytes := len(sys[0].Prompt)
+		if canBatchPendingSystemEvent(sys[0]) {
+			for batchLen < len(sys) && batchLen < maxSystemEventBatchSize {
+				cand := sys[batchLen]
+				if !systemEventBatchCompatible(sys[0], cand) {
+					break
+				}
+				if totalBytes+2+len(cand.Prompt) > maxSystemEventBatchBytes {
+					break
+				}
+				totalBytes += 2 + len(cand.Prompt)
+				batchLen++
+			}
+		}
+		batch := slices.Clone(sys[:batchLen])
+		if batchLen >= len(sys) {
 			delete(s.queue.pendingSysEvents, sessionID)
 		} else {
-			s.queue.pendingSysEvents[sessionID] = slices.Clone(sys[1:])
+			s.queue.pendingSysEvents[sessionID] = slices.Clone(sys[batchLen:])
 		}
-		return &chosen, nil, agentproto.TurnOptions{}, false, true, nil
+		return batch, nil, agentproto.TurnOptions{}, false, true, nil
 	}
 	qt := agentproto.CloneQueuedTurn(cur[0])
 	metaOpts, hasMeta := s.queue.queuedMetaByID[qt.ID]
@@ -228,34 +285,63 @@ func (s *Service) popNextDrainCandidateLocked(sessionID string) (
 	return nil, &qt, metaOpts, hasMeta, true, nil
 }
 
-func (s *Service) drainPendingSystemEvent(sessionID string, sess agentproto.Session, rec pendingSystemEventRecord) (drainAgain bool, drainErr error) {
+func combinePendingSystemEventBatch(batch []pendingSystemEventRecord) (string, agentproto.TurnOptions) {
+	opts := batch[0].Opts
+	opts.SkipTranslation = true
+	if len(batch) == 1 {
+		return batch[0].Prompt, opts
+	}
+	parts := make([]string, len(batch))
+	allSched := true
+	for i, rec := range batch {
+		parts[i] = strings.TrimSpace(rec.Prompt)
+		if strings.TrimSpace(opts.RuntimeMode) == "" && strings.TrimSpace(rec.Opts.RuntimeMode) != "" {
+			opts.RuntimeMode = rec.Opts.RuntimeMode
+		}
+		if !rec.Opts.IsSchedulerTurn {
+			allSched = false
+		}
+	}
+	opts.IsSchedulerTurn = allSched
+	return strings.Join(parts, "\n\n"), opts
+}
+
+func (s *Service) drainPendingSystemEvents(sessionID string, sess agentproto.Session, batch []pendingSystemEventRecord) (drainAgain bool, drainErr error) {
+	if len(batch) == 0 {
+		return false, nil
+	}
 	threadID := sess.ActiveNativeThreadID()
 	s.emitSystemEventsUpdated(sessionID, threadID)
 
-	opts := rec.Opts
-	opts.SkipTranslation = true
-	_, turnID, err := s.StartTurnWithOptions(context.Background(), sessionID, rec.Prompt, opts)
+	prompt, opts := combinePendingSystemEventBatch(batch)
+	_, turnID, err := s.StartTurnWithOptions(context.Background(), sessionID, prompt, opts)
 	if err != nil {
 		if !errors.Is(err, agentproto.ErrResourceTurnStartUnconfirmed) {
 			s.queue.queueMu.Lock()
 			if s.queue.pendingSysEvents == nil {
 				s.queue.pendingSysEvents = make(map[string][]pendingSystemEventRecord)
 			}
-			restored := append([]pendingSystemEventRecord{rec}, s.queue.pendingSysEvents[sessionID]...)
+			cur := s.queue.pendingSysEvents[sessionID]
+			restored := make([]pendingSystemEventRecord, 0, len(batch)+len(cur))
+			restored = append(restored, batch...)
+			restored = append(restored, cur...)
 			s.queue.pendingSysEvents[sessionID] = restored
 			s.queue.queueMu.Unlock()
 			s.emitSystemEventsUpdated(sessionID, threadID)
 		}
 		s.diagEvent("agent", "system_event.drain_failed", map[string]any{
 			"session_id": sessionID,
-			"event_id":   rec.Event.ID,
-			"kind":       rec.Event.Kind,
+			"event_id":   batch[0].Event.ID,
+			"batch_size": len(batch),
+			"kind":       batch[0].Event.Kind,
 			"error":      err.Error(),
 		})
 		return false, err
 	}
-	s.onQueuedSessionWakeDispatched(rec.Event.ID)
-	s.onQueuedExtensionWakeDispatched(rec.Event.ID)
+	for _, rec := range batch {
+		s.onQueuedSessionWakeDispatched(rec.Event.ID)
+		s.onQueuedExtensionWakeDispatched(rec.Event.ID)
+	}
 	if turnID == "" && s.hasQueuedTurns(sessionID) {
 		return true, nil
 	}

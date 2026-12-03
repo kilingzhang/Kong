@@ -78,34 +78,88 @@ func FormatSystemEventPrompt(ev SystemEventEnvelope) string {
 	return b.String()
 }
 
-// ParseSystemEventPrompt parses canonical <kong_system_event> envelopes as well as legacy
-// synthetic system prompts (<kong_extension_event>, [session_completed], [swarm #...], [plan review]).
-func ParseSystemEventPrompt(raw string) (SystemEventEnvelope, bool) {
-	if ev, ok := parseSystemEventStrict(raw); ok {
-		return ev, true
+// FormatSystemEventPrompts encodes one or more system event envelopes into a combined prompt.
+func FormatSystemEventPrompts(evs []SystemEventEnvelope) string {
+	if len(evs) == 0 {
+		return ""
+	}
+	parts := make([]string, len(evs))
+	for i, ev := range evs {
+		parts[i] = FormatSystemEventPrompt(ev)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// ParseSystemEventPrompts parses one or more canonical <kong_system_event> blocks as well as
+// legacy single-event synthetic system prompts.
+func ParseSystemEventPrompts(raw string) ([]SystemEventEnvelope, bool) {
+	if evs, ok := parseSystemEventMultiStrict(raw); ok {
+		return evs, true
 	}
 	cleaned := StripHandoffContext(raw)
 	if cleaned != raw {
-		if ev, ok := parseSystemEventStrict(cleaned); ok {
-			return ev, true
+		if evs, ok := parseSystemEventMultiStrict(cleaned); ok {
+			return evs, true
 		}
 	}
 	if ev, ok := parseLegacyExtensionEventPrompt(cleaned); ok {
-		return ev, true
+		return []SystemEventEnvelope{ev}, true
 	}
 	if ev, ok := parseLegacySessionWakePrompt(cleaned); ok {
-		return ev, true
+		return []SystemEventEnvelope{ev}, true
 	}
 	if ev, ok := parseLegacySchedulerRelayPrompt(cleaned); ok {
-		return ev, true
+		return []SystemEventEnvelope{ev}, true
 	}
-	return SystemEventEnvelope{}, false
+	return nil, false
+}
+
+// ParseSystemEventPrompt parses the first canonical or legacy system event envelope from raw.
+func ParseSystemEventPrompt(raw string) (SystemEventEnvelope, bool) {
+	evs, ok := ParseSystemEventPrompts(raw)
+	if !ok || len(evs) == 0 {
+		return SystemEventEnvelope{}, false
+	}
+	return evs[0], true
 }
 
 // IsSystemEventPrompt reports whether text is a system-injected event envelope rather than a human message.
 func IsSystemEventPrompt(raw string) bool {
-	_, ok := ParseSystemEventPrompt(raw)
+	_, ok := ParseSystemEventPrompts(raw)
 	return ok
+}
+
+func parseSystemEventMultiStrict(raw string) ([]SystemEventEnvelope, bool) {
+	rest := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
+	if !strings.HasPrefix(rest, systemEventOpenTag+"\n") {
+		return nil, false
+	}
+	closeMarker := "\n" + systemEventCloseTag
+	var out []SystemEventEnvelope
+	for len(rest) > 0 {
+		if !strings.HasPrefix(rest, systemEventOpenTag+"\n") {
+			return nil, false
+		}
+		bodyStart := len(systemEventOpenTag) + 1
+		relClose := strings.Index(rest[bodyStart:], closeMarker)
+		if relClose < 0 {
+			return nil, false
+		}
+		closeEnd := bodyStart + relClose + len(closeMarker)
+		if closeEnd < len(rest) && rest[closeEnd] != '\n' {
+			return nil, false
+		}
+		ev, ok := parseSystemEventStrict(rest[:closeEnd])
+		if !ok {
+			return nil, false
+		}
+		out = append(out, ev)
+		rest = strings.TrimSpace(rest[closeEnd:])
+	}
+	if len(out) == 0 {
+		return nil, false
+	}
+	return out, true
 }
 
 func parseSystemEventStrict(raw string) (SystemEventEnvelope, bool) {

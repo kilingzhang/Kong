@@ -7686,6 +7686,132 @@ func (msgs Messages) AgentMarkSessionRead() string {
 	return Catalog.Format(msgs.locale, "agentMarkSessionRead", nil)
 }
 
+// AgentMarkFamilyRead says "Mark All as Read"
+// in the language the app shows.
+func AgentMarkFamilyRead() string { return In(i18n.Locale()).AgentMarkFamilyRead() }
+
+// AgentMarkFamilyRead says "Mark All as Read"
+// in the language of msgs.
+func (msgs Messages) AgentMarkFamilyRead() string {
+	return Catalog.Format(msgs.locale, "agentMarkFamilyRead", nil)
+}
+
+// AgentSettledFamilyToast says "{count, plural, one {Settled 1 session} other {Settled # sessions}}"
+// in the language the app shows.
+func AgentSettledFamilyToast(count int) string {
+	return In(i18n.Locale()).AgentSettledFamilyToast(count)
+}
+
+// AgentSettledFamilyToast says "{count, plural, one {Settled 1 session} other {Settled # sessions}}"
+// in the language of msgs.
+func (msgs Messages) AgentSettledFamilyToast(count int) string {
+	return Catalog.Format(msgs.locale, "agentSettledFamilyToast", map[string]any{"count": count})
+}
+
+// AgentUndoAction says "Undo"
+// in the language the app shows.
+func AgentUndoAction() string { return In(i18n.Locale()).AgentUndoAction() }
+
+// AgentUndoAction says "Undo"
+// in the language of msgs.
+func (msgs Messages) AgentUndoAction() string {
+	return Catalog.Format(msgs.locale, "agentUndoAction", nil)
+}
+
+// AgentArchiveFamilyTitle says "{count, plural, one {Archive parent and 1 child session?} other {Archive parent and # child sessions?}}"
+// in the language the app shows.
+func AgentArchiveFamilyTitle(count int) string {
+	return In(i18n.Locale()).AgentArchiveFamilyTitle(count)
+}
+
+// AgentArchiveFamilyTitle says "{count, plural, one {Archive parent and 1 child session?} other {Archive parent and # child sessions?}}"
+// in the language of msgs.
+func (msgs Messages) AgentArchiveFamilyTitle(count int) string {
+	return Catalog.Format(msgs.locale, "agentArchiveFamilyTitle", map[string]any{"count": count})
+}
+
+// AgentArchiveFamilyDetail says "{count, plural, one {This will also archive 1 child session in this group and close its linked terminals.} other {Thi…"
+// in the language the app shows.
+func AgentArchiveFamilyDetail(count int) string {
+	return In(i18n.Locale()).AgentArchiveFamilyDetail(count)
+}
+
+// AgentArchiveFamilyDetail says "{count, plural, one {This will also archive 1 child session in this group and close its linked terminals.} other {Thi…"
+// in the language of msgs.
+func (msgs Messages) AgentArchiveFamilyDetail(count int) string {
+	return Catalog.Format(msgs.locale, "agentArchiveFamilyDetail", map[string]any{"count": count})
+}
+
+// AgentArchiveFamilyDetailRunning says "{count, plural, one {This will also archive 1 child session ({running} still running) and close its linked terminals.…"
+// in the language the app shows.
+func AgentArchiveFamilyDetailRunning(count int, running int) string {
+	return In(i18n.Locale()).AgentArchiveFamilyDetailRunning(count, running)
+}
+
+// AgentArchiveFamilyDetailRunning says "{count, plural, one {This will also archive 1 child session ({running} still running) and close its linked terminals.…"
+// in the language of msgs.
+func (msgs Messages) AgentArchiveFamilyDetailRunning(count int, running int) string {
+	return Catalog.Format(msgs.locale, "agentArchiveFamilyDetailRunning", map[string]any{"count": count, "running": running})
+}
+
+// AgentArchiveFamilyWorktreeNote says "No other threads use {path}. You can keep it or delete it from disk."
+// in the language the app shows.
+func AgentArchiveFamilyWorktreeNote(path string) string {
+	return In(i18n.Locale()).AgentArchiveFamilyWorktreeNote(path)
+}
+
+// AgentArchiveFamilyWorktreeNote says "No other threads use {path}. You can keep it or delete it from disk."
+// in the language of msgs.
+func (msgs Messages) AgentArchiveFamilyWorktreeNote(path string) string {
+	return Catalog.Format(msgs.locale, "agentArchiveFamilyWorktreeNote", map[string]any{"path": path})
+}
+
+// AgentArchiveFamilyWorktreesNote says "{count, plural, one {1 worktree will no longer be used by any active thread.} other {# worktrees will no longer be us…"
+// in the language the app shows.
+func AgentArchiveFamilyWorktreesNote(count int) string {
+	return In(i18n.Locale()).AgentArchiveFamilyWorktreesNote(count)
+}
+
+// AgentArchiveFamilyWorktreesNote says "{count, plural, one {1 worktree will no longer be used by any active thread.} other {# worktrees will no longer be us…"
+// in the language of msgs.
+func (msgs Messages) AgentArchiveFamilyWorktreesNote(count int) string {
+	return Catalog.Format(msgs.locale, "agentArchiveFamilyWorktreesNote", map[string]any{"count": count})
+}
+
+// AgentArchiveFamilyConfirm says "Archive All"
+// in the language the app shows.
+func AgentArchiveFamilyConfirm() string { return In(i18n.Locale()).AgentArchiveFamilyConfirm() }
+
+// AgentArchiveFamilyConfirm says "Archive All"
+// in the language of msgs.
+func (msgs Messages) AgentArchiveFamilyConfirm() string {
+	return Catalog.Format(msgs.locale, "agentArchiveFamilyConfirm", nil)
+}
+
+// AgentArchiveFamilyKeepWorktrees says "Archive & Keep"
+// in the language the app shows.
+func AgentArchiveFamilyKeepWorktrees() string {
+	return In(i18n.Locale()).AgentArchiveFamilyKeepWorktrees()
+}
+
+// AgentArchiveFamilyKeepWorktrees says "Archive & Keep"
+// in the language of msgs.
+func (msgs Messages) AgentArchiveFamilyKeepWorktrees() string {
+	return Catalog.Format(msgs.locale, "agentArchiveFamilyKeepWorktrees", nil)
+}
+
+// AgentArchiveFamilyDeleteWorktrees says "Archive & Delete Worktrees"
+// in the language the app shows.
+func AgentArchiveFamilyDeleteWorktrees() string {
+	return In(i18n.Locale()).AgentArchiveFamilyDeleteWorktrees()
+}
+
+// AgentArchiveFamilyDeleteWorktrees says "Archive & Delete Worktrees"
+// in the language of msgs.
+func (msgs Messages) AgentArchiveFamilyDeleteWorktrees() string {
+	return Catalog.Format(msgs.locale, "agentArchiveFamilyDeleteWorktrees", nil)
+}
+
 // AgentSettledEmpty says "No settled sessions"
 // in the language the app shows.
 func AgentSettledEmpty() string { return In(i18n.Locale()).AgentSettledEmpty() }
@@ -14376,6 +14502,50 @@ func ArchiveDeleteConfirmAction() string { return In(i18n.Locale()).ArchiveDelet
 // in the language of msgs.
 func (msgs Messages) ArchiveDeleteConfirmAction() string {
 	return Catalog.Format(msgs.locale, "archiveDeleteConfirmAction", nil)
+}
+
+// ArchiveRestoreFamilyTitleNamed says "{count, plural, one {Unarchive \"{title}\" and 1 child session?} other {Unarchive \"{title}\" and # child sessions?}}"
+// in the language the app shows.
+func ArchiveRestoreFamilyTitleNamed(title string, count int) string {
+	return In(i18n.Locale()).ArchiveRestoreFamilyTitleNamed(title, count)
+}
+
+// ArchiveRestoreFamilyTitleNamed says "{count, plural, one {Unarchive \"{title}\" and 1 child session?} other {Unarchive \"{title}\" and # child sessions?}}"
+// in the language of msgs.
+func (msgs Messages) ArchiveRestoreFamilyTitleNamed(title string, count int) string {
+	return Catalog.Format(msgs.locale, "archiveRestoreFamilyTitleNamed", map[string]any{"title": title, "count": count})
+}
+
+// ArchiveRestoreFamilyDetail says "{count, plural, one {This session has 1 archived child session in its group. Restore them together or only this sessi…"
+// in the language the app shows.
+func ArchiveRestoreFamilyDetail(count int) string {
+	return In(i18n.Locale()).ArchiveRestoreFamilyDetail(count)
+}
+
+// ArchiveRestoreFamilyDetail says "{count, plural, one {This session has 1 archived child session in its group. Restore them together or only this sessi…"
+// in the language of msgs.
+func (msgs Messages) ArchiveRestoreFamilyDetail(count int) string {
+	return Catalog.Format(msgs.locale, "archiveRestoreFamilyDetail", map[string]any{"count": count})
+}
+
+// ArchiveRestoreOnlyThisAction says "Only This Session"
+// in the language the app shows.
+func ArchiveRestoreOnlyThisAction() string { return In(i18n.Locale()).ArchiveRestoreOnlyThisAction() }
+
+// ArchiveRestoreOnlyThisAction says "Only This Session"
+// in the language of msgs.
+func (msgs Messages) ArchiveRestoreOnlyThisAction() string {
+	return Catalog.Format(msgs.locale, "archiveRestoreOnlyThisAction", nil)
+}
+
+// ArchiveRestoreFamilyAction says "Unarchive All"
+// in the language the app shows.
+func ArchiveRestoreFamilyAction() string { return In(i18n.Locale()).ArchiveRestoreFamilyAction() }
+
+// ArchiveRestoreFamilyAction says "Unarchive All"
+// in the language of msgs.
+func (msgs Messages) ArchiveRestoreFamilyAction() string {
+	return Catalog.Format(msgs.locale, "archiveRestoreFamilyAction", nil)
 }
 
 // AgentUnreadBadgeTooltip says "Unread updates"
@@ -41796,158 +41966,6 @@ func MobileWorkspacePillCount(count int) string {
 // in the language of msgs.
 func (msgs Messages) MobileWorkspacePillCount(count int) string {
 	return Catalog.Format(msgs.locale, "mobileWorkspacePillCount", map[string]any{"count": count})
-}
-
-// MobileWSTabDiff says "Diff"
-// in the language the app shows.
-func MobileWSTabDiff() string { return In(i18n.Locale()).MobileWSTabDiff() }
-
-// MobileWSTabDiff says "Diff"
-// in the language of msgs.
-func (msgs Messages) MobileWSTabDiff() string {
-	return Catalog.Format(msgs.locale, "mobileWSTabDiff", nil)
-}
-
-// MobileWSTabTerminal says "Terminal"
-// in the language the app shows.
-func MobileWSTabTerminal() string { return In(i18n.Locale()).MobileWSTabTerminal() }
-
-// MobileWSTabTerminal says "Terminal"
-// in the language of msgs.
-func (msgs Messages) MobileWSTabTerminal() string {
-	return Catalog.Format(msgs.locale, "mobileWSTabTerminal", nil)
-}
-
-// MobileWSTabFiles says "Files"
-// in the language the app shows.
-func MobileWSTabFiles() string { return In(i18n.Locale()).MobileWSTabFiles() }
-
-// MobileWSTabFiles says "Files"
-// in the language of msgs.
-func (msgs Messages) MobileWSTabFiles() string {
-	return Catalog.Format(msgs.locale, "mobileWSTabFiles", nil)
-}
-
-// MobileWSTabSideChat says "Sidechat"
-// in the language the app shows.
-func MobileWSTabSideChat() string { return In(i18n.Locale()).MobileWSTabSideChat() }
-
-// MobileWSTabSideChat says "Sidechat"
-// in the language of msgs.
-func (msgs Messages) MobileWSTabSideChat() string {
-	return Catalog.Format(msgs.locale, "mobileWSTabSideChat", nil)
-}
-
-// MobileSideChatEmpty says "Ask a quick side question without interrupting the main turn."
-// in the language the app shows.
-func MobileSideChatEmpty() string { return In(i18n.Locale()).MobileSideChatEmpty() }
-
-// MobileSideChatEmpty says "Ask a quick side question without interrupting the main turn."
-// in the language of msgs.
-func (msgs Messages) MobileSideChatEmpty() string {
-	return Catalog.Format(msgs.locale, "mobileSideChatEmpty", nil)
-}
-
-// MobileSideChatInputPlaceholder says "Ask in sidechat…"
-// in the language the app shows.
-func MobileSideChatInputPlaceholder() string {
-	return In(i18n.Locale()).MobileSideChatInputPlaceholder()
-}
-
-// MobileSideChatInputPlaceholder says "Ask in sidechat…"
-// in the language of msgs.
-func (msgs Messages) MobileSideChatInputPlaceholder() string {
-	return Catalog.Format(msgs.locale, "mobileSideChatInputPlaceholder", nil)
-}
-
-// MobileSideChatPromote says "Promote to Session"
-// in the language the app shows.
-func MobileSideChatPromote() string { return In(i18n.Locale()).MobileSideChatPromote() }
-
-// MobileSideChatPromote says "Promote to Session"
-// in the language of msgs.
-func (msgs Messages) MobileSideChatPromote() string {
-	return Catalog.Format(msgs.locale, "mobileSideChatPromote", nil)
-}
-
-// MobileSideChatSend says "Send"
-// in the language the app shows.
-func MobileSideChatSend() string { return In(i18n.Locale()).MobileSideChatSend() }
-
-// MobileSideChatSend says "Send"
-// in the language of msgs.
-func (msgs Messages) MobileSideChatSend() string {
-	return Catalog.Format(msgs.locale, "mobileSideChatSend", nil)
-}
-
-// MobileSplitOverviewTitle says "Synced Desktop Split"
-// in the language the app shows.
-func MobileSplitOverviewTitle() string { return In(i18n.Locale()).MobileSplitOverviewTitle() }
-
-// MobileSplitOverviewTitle says "Synced Desktop Split"
-// in the language of msgs.
-func (msgs Messages) MobileSplitOverviewTitle() string {
-	return Catalog.Format(msgs.locale, "mobileSplitOverviewTitle", nil)
-}
-
-// MobileSplitOverviewDesc says "Tap any pane to focus, or pin Terminal, Diff, or Desktop above the chat."
-// in the language the app shows.
-func MobileSplitOverviewDesc() string { return In(i18n.Locale()).MobileSplitOverviewDesc() }
-
-// MobileSplitOverviewDesc says "Tap any pane to focus, or pin Terminal, Diff, or Desktop above the chat."
-// in the language of msgs.
-func (msgs Messages) MobileSplitOverviewDesc() string {
-	return Catalog.Format(msgs.locale, "mobileSplitOverviewDesc", nil)
-}
-
-// MobileVSplitPinTop says "Pin Top Split"
-// in the language the app shows.
-func MobileVSplitPinTop() string { return In(i18n.Locale()).MobileVSplitPinTop() }
-
-// MobileVSplitPinTop says "Pin Top Split"
-// in the language of msgs.
-func (msgs Messages) MobileVSplitPinTop() string {
-	return Catalog.Format(msgs.locale, "mobileVSplitPinTop", nil)
-}
-
-// MobileVSplitCloseTop says "Close Top Split"
-// in the language the app shows.
-func MobileVSplitCloseTop() string { return In(i18n.Locale()).MobileVSplitCloseTop() }
-
-// MobileVSplitCloseTop says "Close Top Split"
-// in the language of msgs.
-func (msgs Messages) MobileVSplitCloseTop() string {
-	return Catalog.Format(msgs.locale, "mobileVSplitCloseTop", nil)
-}
-
-// MobileVSplitTerminal says "Top Terminal"
-// in the language the app shows.
-func MobileVSplitTerminal() string { return In(i18n.Locale()).MobileVSplitTerminal() }
-
-// MobileVSplitTerminal says "Top Terminal"
-// in the language of msgs.
-func (msgs Messages) MobileVSplitTerminal() string {
-	return Catalog.Format(msgs.locale, "mobileVSplitTerminal", nil)
-}
-
-// MobileVSplitDiff says "Top Diff"
-// in the language the app shows.
-func MobileVSplitDiff() string { return In(i18n.Locale()).MobileVSplitDiff() }
-
-// MobileVSplitDiff says "Top Diff"
-// in the language of msgs.
-func (msgs Messages) MobileVSplitDiff() string {
-	return Catalog.Format(msgs.locale, "mobileVSplitDiff", nil)
-}
-
-// MobileVSplitRemote says "Top Desktop"
-// in the language the app shows.
-func MobileVSplitRemote() string { return In(i18n.Locale()).MobileVSplitRemote() }
-
-// MobileVSplitRemote says "Top Desktop"
-// in the language of msgs.
-func (msgs Messages) MobileVSplitRemote() string {
-	return Catalog.Format(msgs.locale, "mobileVSplitRemote", nil)
 }
 
 // MobileRDPiPSendSnap says "Snap to Chat"

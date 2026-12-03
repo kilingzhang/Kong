@@ -47,7 +47,7 @@ type MeshNodeSummary struct {
 	AgentIndexUnchanged  bool                                `json:"agent_index_unchanged,omitempty"`
 	AgentIndexDeltas     []agentproto.IndexDelta             `json:"agent_index_deltas,omitempty"`
 	Terminals            []kongproto.SessionInfo             `json:"terminals,omitempty"`
-	Drafts               map[string]agentproto.ComposerDraft `json:"drafts,omitempty"`
+	Drafts               map[string]agentproto.ComposerDraft `json:"drafts"`
 	NodeConfig           *kongproto.NodeConfig               `json:"node_config,omitempty"`
 	Extensions           []ExtensionStatusInfo               `json:"extensions,omitempty"`
 }
@@ -66,8 +66,10 @@ type MeshNodesListOutput struct {
 
 // MeshProfileSyncInput / Output synchronize MeshProfile between mesh peers.
 type MeshProfileSyncInput struct {
-	Profile   kongproto.MeshProfile `json:"profile"`
-	Forwarded bool                  `json:"forwarded,omitempty"`
+	Profile      kongproto.MeshProfile `json:"profile"`
+	Forwarded    bool                  `json:"forwarded,omitempty"`
+	SenderHostID string                `json:"sender_host_id,omitempty"`
+	Hops         int                   `json:"hops,omitempty"`
 }
 
 type MeshProfileSyncOutput struct {

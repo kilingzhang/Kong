@@ -845,9 +845,17 @@ func (s *Controller) RefreshRemoteDeviceIntegrationsAsync(serverID string, force
 
 func (s *Controller) ResetAllSettingsForTarget(target string, now time.Time) {
 	target = kit.NormalizeServerID(target)
+	if target != kit.LocalServerID {
+		s.ResetRemoteRuntimePolicies(target)
+		s.ResetConfirm.DoneTarget = target
+		s.ResetConfirm.DoneUntil = now.Add(2400 * time.Millisecond)
+		s.host.InvalidateAllWindows()
+		return
+	}
 	prefDoc := s.host.Prefs()
 	serverPrefs := prefDoc.Server
 	customThemes := prefDoc.Themes.Custom
+	deletedThemes := prefDoc.Themes.DeletedIDs
 	onboarded := prefDoc.Interface.OnboardingCompleted
 	skippedVersion := prefDoc.Updates.SkippedVersion
 	lastCheckedAt := prefDoc.Updates.LastCheckedAt
@@ -860,7 +868,9 @@ func (s *Controller) ResetAllSettingsForTarget(target string, now time.Time) {
 	prefDoc.Server = serverPrefs
 	prefDoc.Network.RelaySource = prefs.RelaySourceOff
 	prefDoc.Network.RelayURL = ""
+	prefDoc.Network.IrohRelaysUpdatedAtUnix = now.Unix()
 	prefDoc.Themes.Custom = customThemes
+	prefDoc.Themes.DeletedIDs = deletedThemes
 	prefDoc.Interface.OnboardingCompleted = onboarded
 	prefDoc.Updates.SkippedVersion = skippedVersion
 	prefDoc.Updates.LastCheckedAt = lastCheckedAt
@@ -868,9 +878,9 @@ func (s *Controller) ResetAllSettingsForTarget(target string, now time.Time) {
 	prefDoc.Composer.Projects = projectSelections
 	prefDoc.Developer.LastReportedCrashKey = lastReportedCrashKey
 
-	mat, dens, pane, mot, _ := s.host.AppearanceMirrors()
+	mat, dens, pane, mot, motSeg := s.host.AppearanceMirrors()
 	if mat != nil {
-		*mat = prefDoc.Interface.Material
+		*mat = prefDoc.Interface.EffectiveMaterial(s.host.PlatformDesktop())
 	}
 	if dens != nil {
 		*dens = prefDoc.Interface.Density
@@ -881,6 +891,9 @@ func (s *Controller) ResetAllSettingsForTarget(target string, now time.Time) {
 	if mot != nil {
 		*mot = prefDoc.Interface.Motion
 	}
+	if motSeg != nil {
+		*motSeg = kit.MotionToSegmentIndex(kit.MotionMode(prefDoc.Interface.Motion))
+	}
 	rt := s.host.ProviderRuntime()
 	if rt.SidebarWidth != nil {
 		*rt.SidebarWidth = prefDoc.Interface.SidebarWidth
@@ -890,21 +903,18 @@ func (s *Controller) ResetAllSettingsForTarget(target string, now time.Time) {
 	s.host.CancelShortcutRecording()
 	s.host.UpdateAppIcon()
 	s.host.SyncShortcutsMenu()
-	if target != kit.LocalServerID {
-		s.ResetRemoteRuntimePolicies(target)
-		s.ResetConfirm.DoneTarget = target
-		s.ResetConfirm.DoneUntil = now.Add(2400 * time.Millisecond)
-		s.host.InvalidateAllWindows()
-		return
-	}
 	gw := s.host.GWMgr()
 	if gw != nil {
 		if nc, hasNC := gw.NodeConfigFor(kit.LocalServerID); hasNC && (nc.CreationModeEnabled || len(nc.Integrations.FavoriteModels) > 0) {
-			nc.CreationModeEnabled = false
-			nc.Integrations.FavoriteModels = nil
-			gw.StoreNodeConfig(kit.LocalServerID, nc)
 			if rt.PersistSettings && gw.Gateway() != nil {
-				s.host.PushNodeConfigAsync(kit.LocalServerID, nc)
+				s.host.MutateNodeConfigAsync(kit.LocalServerID, func(cur *kongproto.NodeConfig) {
+					cur.CreationModeEnabled = false
+					cur.Integrations.FavoriteModels = nil
+				})
+			} else {
+				nc.CreationModeEnabled = false
+				nc.Integrations.FavoriteModels = nil
+				gw.StoreNodeConfig(kit.LocalServerID, nc)
 			}
 		}
 		if integrationsChanged && gw.HasControlBackendFor(kit.LocalServerID) {

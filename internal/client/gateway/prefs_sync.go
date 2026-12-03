@@ -39,11 +39,7 @@ func (g *Manager) IsFavoriteEngineModelForServer(serverID, engine, slug string) 
 	return false
 }
 
-func (g *Manager) ToggleFavoriteEngineModelForServer(serverID, engine, slug string) {
-	sid := pathfmt.NormalizeServerID(serverID)
-	cleanSlug := strings.TrimSpace(slug)
-	wantEngine := prefs.NormalizeFavoriteAgentID(engine)
-	curFavs := g.FavoriteModelsForServer(sid)
+func toggleFavoriteModelEntry(curFavs []string, wantEngine, cleanSlug string) []string {
 	next := make([]string, 0, len(curFavs)+1)
 	removed := false
 	for _, item := range curFavs {
@@ -61,17 +57,36 @@ func (g *Manager) ToggleFavoriteEngineModelForServer(serverID, engine, slug stri
 		next = append(next, prefs.FormatFavoriteModelEntry(wantEngine, cleanSlug))
 	}
 	if len(next) == 0 {
-		next = nil
+		return nil
 	}
+	return next
+}
+
+func (g *Manager) ToggleFavoriteEngineModelForServer(serverID, engine, slug string) {
+	sid := pathfmt.NormalizeServerID(serverID)
+	cleanSlug := strings.TrimSpace(slug)
+	wantEngine := prefs.NormalizeFavoriteAgentID(engine)
+	if g.host.IsPersistSettings() && g.Gateway() != nil {
+		if nc, hasNC := g.NodeConfigFor(sid); hasNC && sid == LocalServerID {
+			g.prefs.Interface.FavoriteModels = toggleFavoriteModelEntry(nc.Integrations.FavoriteModels, wantEngine, cleanSlug)
+		}
+		g.profileSync().MutateNodeConfigAsync(sid, func(nc *kongproto.NodeConfig) {
+			nc.Integrations.FavoriteModels = toggleFavoriteModelEntry(nc.Integrations.FavoriteModels, wantEngine, cleanSlug)
+		}, nil, false, func(kongproto.NodeConfig, error) {
+			g.host.RefreshMain()
+			g.host.InvalidateSettingsViews()
+		})
+		g.host.RefreshMain()
+		g.host.InvalidateSettingsViews()
+		return
+	}
+	next := toggleFavoriteModelEntry(g.FavoriteModelsForServer(sid), wantEngine, cleanSlug)
 	nc, hasNC := g.NodeConfigFor(sid)
 	if g.Gateway() != nil || hasNC {
 		nc.Integrations.FavoriteModels = slices.Clone(next)
 		g.StoreNodeConfig(sid, nc)
 		if sid == LocalServerID {
 			g.prefs.Interface.FavoriteModels = slices.Clone(next)
-		}
-		if g.host.IsPersistSettings() && g.Gateway() != nil {
-			g.profileSync().PushNodeConfigAsync(sid, nc, nil, false, nil)
 		}
 		g.host.RefreshMain()
 		g.host.InvalidateSettingsViews()
@@ -183,10 +198,48 @@ func (g *Manager) ResetThreadDetailsVisibility() {
 
 func (g *Manager) PreferredProjectScriptID(projectID string) string {
 	pid := strings.TrimSpace(projectID)
-	if pid == "" || len(g.prefs.Interface.PreferredScriptByProject) == 0 {
+	m := g.prefs.Interface.PreferredScriptByProject
+	if pid == "" || len(m) == 0 {
 		return ""
 	}
-	return strings.TrimSpace(g.prefs.Interface.PreferredScriptByProject[pid])
+	if sid := strings.TrimSpace(m[pid]); sid != "" {
+		return sid
+	}
+	entSID, rawID := pathfmt.SplitServerEntityID(pid)
+	if entSID != LocalServerID && rawID != "" {
+		conflictsLocal := false
+		if g.host != nil {
+			_, conflictsLocal = g.host.FindProject(rawID)
+		}
+		if !conflictsLocal {
+			if sid := strings.TrimSpace(m[rawID]); sid != "" {
+				return sid
+			}
+		}
+		return ""
+	}
+	ownHostID := strings.TrimSpace(g.srv.Status.HostID)
+	if ownHostID == "" {
+		if gw := g.Gateway(); gw != nil {
+			ownHostID = strings.TrimSpace(gw.HostID())
+		}
+	}
+	ownHex := strings.TrimPrefix(ownHostID, "hostid:")
+	if ownHex != "" {
+		suffix := "/" + pid
+		for key, scriptID := range m {
+			if !strings.HasSuffix(key, suffix) {
+				continue
+			}
+			kSID, kRaw := pathfmt.SplitServerEntityID(key)
+			if kRaw == pid && kSID != LocalServerID && (strings.EqualFold(kSID, ownHostID) || strings.Contains(strings.ToLower(kSID), strings.ToLower(ownHex))) {
+				if sid := strings.TrimSpace(scriptID); sid != "" {
+					return sid
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func (g *Manager) SetPreferredProjectScriptID(projectID, scriptID string) {
@@ -248,7 +301,65 @@ func (g *Manager) RememberedNewSessionProjectID() string {
 	if g == nil {
 		return ""
 	}
-	return strings.TrimSpace(g.prefs.Composer.LastProjectID)
+	pid := strings.TrimSpace(g.prefs.Composer.LastProjectID)
+	if pid == "" || pid == agentproto.CreationVirtualProjectID || g.host == nil {
+		return pid
+	}
+	if _, ok := g.host.FindProject(pid); ok {
+		return pid
+	}
+	sid, rawID := pathfmt.SplitServerEntityID(pid)
+	ownHostID := strings.TrimSpace(g.srv.Status.HostID)
+	if ownHostID == "" {
+		if gw := g.Gateway(); gw != nil {
+			ownHostID = strings.TrimSpace(gw.HostID())
+		}
+	}
+	ownHex := strings.TrimPrefix(ownHostID, "hostid:")
+	if sid != LocalServerID && rawID != "" {
+		if ownHex != "" && (strings.EqualFold(sid, ownHostID) || strings.Contains(strings.ToLower(sid), strings.ToLower(ownHex))) {
+			if _, ok := g.host.FindProject(rawID); ok {
+				return rawID
+			}
+		}
+		return pid
+	}
+	if sid == LocalServerID && rawID != "" {
+		var matchID string
+		seen := make(map[string]bool)
+		for _, h := range g.RemoteHostsSnapshot() {
+			hid := strings.TrimSpace(h.ID)
+			if hid == "" || h.Disabled || seen[hid] {
+				continue
+			}
+			seen[hid] = true
+			q := pathfmt.QualifyServerEntityID(hid, rawID)
+			if _, ok := g.host.FindProject(q); ok {
+				if matchID != "" {
+					return pid
+				}
+				matchID = q
+			}
+		}
+		for _, n := range g.MeshNodesSnapshot() {
+			nid := strings.TrimSpace(n.ID)
+			if nid == "" || n.IsIngress || seen[nid] {
+				continue
+			}
+			seen[nid] = true
+			q := pathfmt.QualifyServerEntityID(nid, rawID)
+			if _, ok := g.host.FindProject(q); ok {
+				if matchID != "" {
+					return pid
+				}
+				matchID = q
+			}
+		}
+		if matchID != "" {
+			return matchID
+		}
+	}
+	return pid
 }
 
 func (g *Manager) SetRememberedNewSessionProjectID(projectID string) {

@@ -216,6 +216,14 @@ func (a *app) setLanguage(tag string) {
 	tag = prefs.NormalizeLanguagePreference(tag)
 	a.prefs.Interface.Language = tag
 	a.preferencesChanged()
+	a.applyLanguageChange(tag)
+}
+
+func (a *app) applyLanguageChange(tag string) {
+	if a == nil {
+		return
+	}
+	tag = prefs.NormalizeLanguagePreference(tag)
 	if a.winLifecycle.runtimeReady && !cloudmesh.IsGoTestProcess() {
 		mygo.App.SetLocale(tag)
 	}

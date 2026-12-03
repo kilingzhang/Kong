@@ -688,7 +688,7 @@ func (a *Controller) applyAgentExperimentalState(st agentproto.ExperimentalState
 	}
 	if a.prefs.Developer.PromptSuggestions != st.Config.PromptSuggestions {
 		a.prefs.Developer.PromptSuggestions = st.Config.PromptSuggestions
-		a.Host.PreferencesChanged()
+		a.Host.InvalidateAllWindows()
 	}
 }
 
@@ -769,6 +769,6 @@ func (a *Controller) ApplyAgentArchivePolicy(cfg agentproto.ArchivePolicyConfig)
 	norm := agentproto.NormalizeArchivePolicyConfig(cfg)
 	if a.prefs.Archive.AutoArchiveSettledAfter != norm.SettledAfter {
 		a.prefs.Archive.AutoArchiveSettledAfter = norm.SettledAfter
-		a.Host.PreferencesChanged()
+		a.Host.InvalidateAllWindows()
 	}
 }

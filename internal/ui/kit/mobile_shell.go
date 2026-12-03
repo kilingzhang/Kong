@@ -21,9 +21,7 @@ type PhoneModalKind uint8
 
 const (
 	PhoneModalNone PhoneModalKind = iota
-	PhoneModalWorkspace
 	PhoneModalNewTask
-	PhoneModalSplitOverview
 )
 
 // PhoneSessionFilter selects the active phone Sessions status filter pill.
@@ -34,26 +32,6 @@ const (
 	PhoneFilterRunning
 	PhoneFilterApproval
 	PhoneFilterSettled
-)
-
-// PhoneWorkspaceSheetTab identifies the active segment in the phone Workspace sheet.
-type PhoneWorkspaceSheetTab uint8
-
-const (
-	PhoneWSDiff PhoneWorkspaceSheetTab = iota
-	PhoneWSTerminal
-	PhoneWSFiles
-	PhoneWSSideChat
-)
-
-// MobileVerticalSplitKind selects which companion pane sits above chat in vertical split mode.
-type MobileVerticalSplitKind uint8
-
-const (
-	MobileVSplitNone MobileVerticalSplitKind = iota
-	MobileVSplitTerminal
-	MobileVSplitDiff
-	MobileVSplitRemote
 )
 
 // MobileApprovalCardItem summarizes one pending approval request across connected hosts for PhonePulseTab.
@@ -192,7 +170,7 @@ func ApplyCupertinoUnderlayTransform(c *ui.Context, el ui.Element, prog float32)
 		prog = 1
 	}
 	scale := 1 - 0.055*prog
-	el.Scale(scale, scale).Translate(0, -6*prog).Radius(18*prog).Clip()
+	el.Cache().Scale(scale, scale).Translate(0, -6*prog).Radius(18).Clip()
 }
 
 const (

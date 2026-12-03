@@ -61,6 +61,19 @@ func (ctl *Controller) QueueToastID(id, kind, title, body string, timeout time.D
 	ctl.host.InvalidateAllWindows()
 }
 
+// QueueToastSpec posts a pre-configured toast (such as a toast with an action button),
+// replacing any queued toast with the same non-empty ID.
+func (ctl *Controller) QueueToastSpec(t ui.Toast) {
+	if strings.TrimSpace(t.Title) == "" && strings.TrimSpace(t.Description) == "" {
+		return
+	}
+	if t.ID != "" {
+		ctl.dropPendingToast(t.ID)
+	}
+	ctl.Toasts.Pending = append(ctl.Toasts.Pending, t)
+	ctl.host.InvalidateAllWindows()
+}
+
 // CloseToastID closes a toast posted with QueueToastID, including one queued
 // but not yet handed to a window.
 func (ctl *Controller) CloseToastID(id string) {

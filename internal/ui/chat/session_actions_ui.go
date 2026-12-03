@@ -372,16 +372,6 @@ func (a *Controller) agentUnarchiveSessionWithResult(sessionID string, done func
 	})
 }
 
-func (a *Controller) AgentUnarchiveSessions(sessionIDs []string) {
-	if len(sessionIDs) == 0 {
-		return
-	}
-	first := sessionIDs[0]
-	a.agentUnarchiveSessionWithResult(first, func(bool) {
-		a.AgentUnarchiveSessions(sessionIDs[1:])
-	})
-}
-
 func (a *Controller) AgentDeleteSession(sessionID string) {
 	a.AgentDeleteSessionWithResult(sessionID, nil)
 }
@@ -489,21 +479,35 @@ func (a *Controller) AgentMarkSessionRead(sessionID string) {
 	if !ok || !sess.HasUnread {
 		return
 	}
-	mark := func(sessions []agentproto.Session) {
+	var (
+		found        bool
+		prevUnread   bool
+		prevLastKey  string
+		prevAckedKey string
+		prevSettled  *int64
+	)
+	mark := func(sessions []agentproto.Session, recordPrev bool) {
 		for i := range sessions {
 			if sessions[i].ID == sessionID {
+				if recordPrev {
+					found = true
+					prevUnread = sessions[i].HasUnread
+					prevLastKey = sessions[i].LastUnreadKey
+					prevAckedKey = sessions[i].AckedUnreadKey
+					prevSettled = sessions[i].SettledAt
+				}
 				sessions[i].ClearUnread()
 				break
 			}
 		}
 	}
-	mark(a.State.Index.Sessions)
+	mark(a.State.Index.Sessions, true)
 	sid, _ := kit.SplitServerEntityID(sessionID)
 	a.gw.Mu.Lock()
 	if sid == gateway.LocalServerID {
-		mark(a.gw.LocalAgentIndex.Sessions)
+		mark(a.gw.LocalAgentIndex.Sessions, false)
 	} else if st := a.gw.Nodes[sid]; st != nil {
-		mark(st.AgentIndex.Sessions)
+		mark(st.AgentIndex.Sessions, false)
 	}
 	a.gw.Mu.Unlock()
 	a.Host.MobileRuntime().SyncLiveActivity()
@@ -519,7 +523,34 @@ func (a *Controller) AgentMarkSessionRead(sessionID string) {
 			"omit_index": true,
 		}, &out)
 		a.Host.AgentRunOnMain(func() {
-			if a.gwMgr.ServerGenFor(sid) != gen || err != nil {
+			if a.gwMgr.ServerGenFor(sid) != gen {
+				return
+			}
+			if err != nil {
+				if found {
+					restore := func(sessions []agentproto.Session) {
+						for i := range sessions {
+							if sessions[i].ID != sessionID {
+								continue
+							}
+							sessions[i].HasUnread = prevUnread
+							sessions[i].LastUnreadKey = prevLastKey
+							sessions[i].AckedUnreadKey = prevAckedKey
+							sessions[i].SettledAt = prevSettled
+							break
+						}
+					}
+					restore(a.State.Index.Sessions)
+					a.gw.Mu.Lock()
+					if sid == gateway.LocalServerID {
+						restore(a.gw.LocalAgentIndex.Sessions)
+					} else if st := a.gw.Nodes[sid]; st != nil {
+						restore(st.AgentIndex.Sessions)
+					}
+					a.gw.Mu.Unlock()
+					a.Host.MobileRuntime().SyncLiveActivity()
+					a.Host.InvalidateAllWindows()
+				}
 				return
 			}
 			a.gwMgr.RecordMutationAgentIndex(sid, out.Index)
@@ -530,6 +561,10 @@ func (a *Controller) AgentMarkSessionRead(sessionID string) {
 
 func (a *Controller) AgentSetSessionUnread(sessionID string, unread bool) {
 	if sessionID == "" {
+		return
+	}
+	if !unread {
+		a.AgentClearSessionsUnread(sessionID)
 		return
 	}
 	sess, ok := a.AgentFindSession(sessionID)
@@ -703,7 +738,13 @@ func (a *Controller) AgentOpenTurnDiffPreview(blockID, sessionID string, tx loca
 // well as this view. Hydration returns the service's warning list, so removing
 // only the local copy brings the notice back on the next hydrate or turn.
 func (a *Controller) agentDismissAgentWarning(sessionID, message string) {
+	var (
+		hadSV        bool
+		prevWarnings []string
+	)
 	if sv := a.State.Sessions[sessionID]; sv != nil {
+		hadSV = true
+		prevWarnings = append([]string(nil), sv.Warnings...)
 		key := agentproto.SessionWarningKey(message)
 		kept := make([]string, 0, len(sv.Warnings))
 		for _, existing := range sv.Warnings {
@@ -719,12 +760,22 @@ func (a *Controller) agentDismissAgentWarning(sessionID, message string) {
 	a.gwMgr.RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = a.gwMgr.CallAgentRPC(ctx, sid, "agent.session.dismiss_warning", map[string]any{
+		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.session.dismiss_warning", map[string]any{
 			"session_id": sessionID,
 			"message":    message,
 		}, nil)
 		a.Host.AgentRunOnMain(func() {
 			if a.gwMgr.ServerGenFor(sid) != gen {
+				return
+			}
+			if err != nil {
+				if hadSV {
+					if sv := a.State.Sessions[sessionID]; sv != nil {
+						sv.Warnings = prevWarnings
+					}
+				}
+				a.Host.QueueErrorToast(err)
+				a.Host.InvalidateAllWindows()
 				return
 			}
 			a.Host.InvalidateAllWindows()

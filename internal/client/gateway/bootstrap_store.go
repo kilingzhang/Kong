@@ -56,6 +56,7 @@ type bootstrapGatewaysFile struct {
 	SelectedGatewayID   string             `json:"selected_gateway_id,omitempty"`
 	ActiveID            string             `json:"active_id,omitempty"` // read fallback for pre-refactor files
 	OnboardingDismissed bool               `json:"onboarding_dismissed,omitempty"`
+	BackgroundKeepAlive *bool              `json:"background_keep_alive,omitempty"`
 	Gateways            []BootstrapGateway `json:"gateways,omitempty"`
 }
 
@@ -67,6 +68,7 @@ type BootstrapGatewayStore struct {
 	secrets             BootstrapSecretStore
 	selectedID          string
 	onboardingDismissed bool
+	backgroundKeepAlive *bool
 	entries             []BootstrapGateway
 }
 
@@ -104,6 +106,12 @@ func (s *BootstrapGatewayStore) Load() error {
 	}
 	s.selectedID = sel
 	s.onboardingDismissed = doc.OnboardingDismissed
+	if doc.BackgroundKeepAlive != nil {
+		v := *doc.BackgroundKeepAlive
+		s.backgroundKeepAlive = &v
+	} else {
+		s.backgroundKeepAlive = nil
+	}
 	s.entries = make([]BootstrapGateway, 0, len(doc.Gateways))
 	for _, g := range doc.Gateways {
 		g.ID = strings.TrimSpace(g.ID)
@@ -173,6 +181,34 @@ func (s *BootstrapGatewayStore) SetOnboardingDismissed(dismissed bool) error {
 		return nil
 	}
 	s.onboardingDismissed = dismissed
+	err := s.saveLocked()
+	s.mu.Unlock()
+	return err
+}
+
+func (s *BootstrapGatewayStore) BackgroundKeepAlive() bool {
+	if s == nil {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.backgroundKeepAlive == nil {
+		return true
+	}
+	return *s.backgroundKeepAlive
+}
+
+func (s *BootstrapGatewayStore) SetBackgroundKeepAlive(enabled bool) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	if s.backgroundKeepAlive != nil && *s.backgroundKeepAlive == enabled {
+		s.mu.Unlock()
+		return nil
+	}
+	v := enabled
+	s.backgroundKeepAlive = &v
 	err := s.saveLocked()
 	s.mu.Unlock()
 	return err
@@ -336,10 +372,16 @@ func (s *BootstrapGatewayStore) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
 		return err
 	}
+	var keepAlivePtr *bool
+	if s.backgroundKeepAlive != nil {
+		v := *s.backgroundKeepAlive
+		keepAlivePtr = &v
+	}
 	doc := bootstrapGatewaysFile{
 		Version:             2,
 		SelectedGatewayID:   s.selectedID,
 		OnboardingDismissed: s.onboardingDismissed,
+		BackgroundKeepAlive: keepAlivePtr,
 		Gateways:            make([]BootstrapGateway, len(s.entries)),
 	}
 	for i, g := range s.entries {

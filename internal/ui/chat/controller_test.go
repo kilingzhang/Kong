@@ -25,7 +25,10 @@ func (fakeGatewayHost) IsAgentIndexLoaded() bool { return false }
 func (fakeGatewayHost) FindSession(string) (agentproto.Session, bool) {
 	return agentproto.Session{}, false
 }
-func (fakeGatewayHost) InvalidateAllWindows() {}
+func (fakeGatewayHost) InvalidateAllWindows()          {}
+func (fakeGatewayHost) ResetUsageForGatewaySwitch()    {}
+func (fakeGatewayHost) OnGatewayConnectedFlush()       {}
+func (fakeGatewayHost) OnRemoteServerOnlineFlush(string) {}
 
 func newTestChatController(host *fakeChatHost) (*Controller, *prefs.Preferences) {
 	p := prefs.Default()

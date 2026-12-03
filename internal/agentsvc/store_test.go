@@ -315,3 +315,127 @@ func assertSessionStoreTestOrder(t *testing.T, sessions []agentproto.Session, wa
 		t.Fatalf("session order = %v, want %v", got, want)
 	}
 }
+
+func TestStoreSetSessionsSettledAtomic(t *testing.T) {
+	stateDir := t.TempDir()
+	s, projectID := newSessionStoreTest(t, stateDir)
+	nowMs := int64(5_000_000)
+	s.now = func() time.Time { return time.UnixMilli(nowMs) }
+
+	parent := createSessionStoreTestSession(t, s, projectID, "Parent")
+	childA := createSessionStoreTestSession(t, s, projectID, "Child A")
+	childB := createSessionStoreTestSession(t, s, projectID, "Child B")
+	archived := createSessionStoreTestSession(t, s, projectID, "Archived")
+
+	if _, _, err := s.SetSessionPinned(parent.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.UpdateSession(childA.ID, func(st *agentproto.Session) {
+		st.HasUnread = true
+		st.LastUnreadKey = "turn:1"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, before, err := s.UpdateSession(archived.ID, func(st *agentproto.Session) {
+		st.Status = "archived"
+		arch := nowMs
+		st.ArchivedAt = &arch
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing primary session returns ErrSessionNotFound.
+	if _, _, err := s.SetSessionsSettled([]string{"missing", childA.ID}, true); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("expected ErrSessionNotFound for missing primary, got %v", err)
+	}
+
+	// DB write failure rolls back all in-memory sessions and revision cleanly.
+	nowMs = 6_000_000
+	s.db.SetFailWritesForTest(true)
+	_, _, err = s.SetSessionsSettled([]string{parent.ID, childA.ID, childB.ID}, true)
+	s.db.SetFailWritesForTest(false)
+	if err == nil {
+		t.Fatal("expected SetSessionsSettled to fail on write error")
+	}
+	if got := s.Snapshot(); !reflect.DeepEqual(got, before) {
+		t.Fatalf("failed atomic settle leaked into store snapshot: %+v", got)
+	}
+
+	// Atomic settle bumps revision once, shares SettledAt, clears pin/unread, and skips missing/archived secondaries.
+	nowMs = 7_000_000
+	settled, after, err := s.SetSessionsSettled([]string{parent.ID, childA.ID, "missing", archived.ID, childB.ID, childA.ID}, true)
+	if err != nil {
+		t.Fatalf("SetSessionsSettled: %v", err)
+	}
+	if after.Revision != before.Revision+1 {
+		t.Fatalf("expected single revision bump %d -> %d, got %d", before.Revision, before.Revision+1, after.Revision)
+	}
+	if len(settled) != 3 || settled[0].ID != parent.ID || settled[1].ID != childA.ID || settled[2].ID != childB.ID {
+		t.Fatalf("unexpected settled sessions returned: %+v", settled)
+	}
+	for _, sess := range settled {
+		if sess.SettledAt == nil || *sess.SettledAt != nowMs || sess.PinnedAt != nil || sess.PinOrderKey != "" || sess.HasUnread {
+			t.Fatalf("session %s did not settle cleanly: %+v", sess.ID, sess)
+		}
+	}
+
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := NewStore(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if got := reopened.Snapshot(); !reflect.DeepEqual(got, after) {
+		t.Fatalf("reopened index did not preserve atomic settle: %+v", got)
+	}
+}
+
+func TestStoreClearSessionsUnreadAtomic(t *testing.T) {
+	stateDir := t.TempDir()
+	s, projectID := newSessionStoreTest(t, stateDir)
+	s1 := createSessionStoreTestSession(t, s, projectID, "Parent")
+	s2 := createSessionStoreTestSession(t, s, projectID, "Child A")
+	s3 := createSessionStoreTestSession(t, s, projectID, "Child B")
+	for _, id := range []string{s1.ID, s2.ID, s3.ID} {
+		if _, _, err := s.UpdateSession(id, func(st *agentproto.Session) {
+			st.HasUnread = true
+			st.LastUnreadKey = "turn:1"
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := s.Snapshot()
+
+	if _, _, err := s.ClearSessionsUnread([]string{"missing", s2.ID}); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("expected ErrSessionNotFound for missing primary, got %v", err)
+	}
+
+	s.db.SetFailWritesForTest(true)
+	_, _, err := s.ClearSessionsUnread([]string{s1.ID, s2.ID, s3.ID})
+	s.db.SetFailWritesForTest(false)
+	if err == nil {
+		t.Fatal("expected write error")
+	}
+	if got := s.Snapshot(); !reflect.DeepEqual(got, before) {
+		t.Fatalf("failed batch clear unread leaked into store: %+v", got)
+	}
+
+	updated, after, err := s.ClearSessionsUnread([]string{s1.ID, s2.ID, "missing", s3.ID})
+	if err != nil {
+		t.Fatalf("ClearSessionsUnread: %v", err)
+	}
+	if after.Revision != before.Revision+1 {
+		t.Fatalf("expected single revision bump %d -> %d, got %d", before.Revision, before.Revision+1, after.Revision)
+	}
+	if len(updated) != 3 {
+		t.Fatalf("expected 3 updated sessions, got %d", len(updated))
+	}
+	for _, sess := range updated {
+		if sess.HasUnread || sess.AckedUnreadKey != "turn:1" {
+			t.Fatalf("unread not cleared cleanly on %s: %+v", sess.ID, sess)
+		}
+	}
+}

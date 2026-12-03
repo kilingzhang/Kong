@@ -1402,3 +1402,302 @@ func TestAgentSessionCreateWithInitialTurnAtomicAndRollback(t *testing.T) {
 		t.Fatalf("expected exactly 1 turn/start call, got %d", gotStarts)
 	}
 }
+
+func TestAgentSessionSettleCascadeRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	stateDir := t.TempDir()
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir, SocketPath: filepath.Join(stateDir, "settle-cascade.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.agent.Close() })
+	t.Cleanup(func() { _ = server.terms.Close() })
+	runCtx, stopRun := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.Run(runCtx) }()
+	t.Cleanup(func() {
+		stopRun()
+		<-errCh
+	})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, statErr := os.Stat(resolved.SocketPath); statErr == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
+		Config:      resolved,
+		ClientLabel: "settle-cascade-test",
+		AutoStart:   false,
+	})
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer cl.Close(ctx)
+
+	proj, _, err := server.agent.AddProject("Repo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkSess := func(title string, lineage agentproto.SessionLineage) agentproto.Session {
+		t.Helper()
+		sess, _, err := server.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+			ProjectID: proj.ID,
+			Title:     title,
+			Lineage:   &lineage,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+
+	parent := mkSess("Parent", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot})
+	lineageChild := mkSess("Lineage Child", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: parent.ID})
+	grandchild := mkSess("Grandchild", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: lineageChild.ID})
+	detachedChild := mkSess("Detached Child", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: parent.ID})
+	manualChild := mkSess("Manual Child", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot})
+
+	profile := kongproto.DefaultMeshProfile()
+	profile.OriginHostID = server.hostID
+	profile.Interface.SidebarSessionGroups = map[string]string{
+		detachedChild.ID: kongproto.SidebarSessionGroupDetached,
+		manualChild.ID:   parent.ID,
+	}
+	if _, _, err := server.MergeIncomingMeshProfile(profile); err != nil {
+		t.Fatalf("MergeIncomingMeshProfile: %v", err)
+	}
+
+	// Explicit session_ids:[lineageChild] settles only lineageChild, not grandchild.
+	var childResp struct {
+		Session    agentproto.Session       `json:"session"`
+		SettledIDs []string                 `json:"settled_ids"`
+		Index      agentproto.IndexSnapshot `json:"index"`
+	}
+	if _, err := cl.Call(ctx, "agent.session.settle", map[string]any{
+		"session_id":  lineageChild.ID,
+		"session_ids": []string{lineageChild.ID},
+		"settled":     true,
+	}, &childResp); err != nil {
+		t.Fatalf("explicit child settle: %v", err)
+	}
+	if !slices.Equal(childResp.SettledIDs, []string{lineageChild.ID}) {
+		t.Fatalf("expected only %s settled, got %v", lineageChild.ID, childResp.SettledIDs)
+	}
+	if got, _, _ := server.agent.FindSession(grandchild.ID); got.SettledAt != nil {
+		t.Fatalf("grandchild should remain unsettled when explicit session_ids=[lineageChild]")
+	}
+	if _, err := cl.Call(ctx, "agent.session.settle", map[string]any{
+		"session_id": lineageChild.ID,
+		"settled":    false,
+	}, nil); err != nil {
+		t.Fatalf("reopen child: %v", err)
+	}
+
+	// Settling parent without session_ids cascades to lineage, grandchild, and manual child, respecting "-".
+	var parentResp struct {
+		Session    agentproto.Session       `json:"session"`
+		SettledIDs []string                 `json:"settled_ids"`
+		Index      agentproto.IndexSnapshot `json:"index"`
+	}
+	if _, err := cl.Call(ctx, "agent.session.settle", map[string]any{
+		"session_id": parent.ID,
+		"settled":    true,
+	}, &parentResp); err != nil {
+		t.Fatalf("parent settle cascade: %v", err)
+	}
+	wantIDs := []string{parent.ID, lineageChild.ID, grandchild.ID, manualChild.ID}
+	gotSorted := slices.Clone(parentResp.SettledIDs)
+	wantSorted := slices.Clone(wantIDs)
+	slices.Sort(gotSorted)
+	slices.Sort(wantSorted)
+	if len(parentResp.SettledIDs) == 0 || parentResp.SettledIDs[0] != parent.ID || !slices.Equal(gotSorted, wantSorted) {
+		t.Fatalf("settled_ids = %v, want %v", parentResp.SettledIDs, wantIDs)
+	}
+	settledMap := make(map[string]bool, len(parentResp.Index.Sessions))
+	for _, s := range parentResp.Index.Sessions {
+		settledMap[s.ID] = s.SettledAt != nil
+	}
+	for _, id := range wantIDs {
+		if !settledMap[id] {
+			t.Fatalf("expected %s settled in returned snapshot", id)
+		}
+	}
+	if settledMap[detachedChild.ID] {
+		t.Fatalf("detached child %s must not settle when parent settles", detachedChild.ID)
+	}
+
+	// Reopening parent only reopens parent, leaving settled children settled.
+	var reopenResp struct {
+		Session    agentproto.Session       `json:"session"`
+		SettledIDs []string                 `json:"settled_ids"`
+		Index      agentproto.IndexSnapshot `json:"index"`
+	}
+	if _, err := cl.Call(ctx, "agent.session.settle", map[string]any{
+		"session_id": parent.ID,
+		"settled":    false,
+	}, &reopenResp); err != nil {
+		t.Fatalf("parent reopen: %v", err)
+	}
+	if reopenResp.Session.SettledAt != nil || !slices.Equal(reopenResp.SettledIDs, []string{parent.ID}) {
+		t.Fatalf("expected only parent reopened, got sess=%+v settled_ids=%v", reopenResp.Session, reopenResp.SettledIDs)
+	}
+	for _, childID := range []string{lineageChild.ID, grandchild.ID, manualChild.ID} {
+		if got, _, ok := server.agent.FindSession(childID); !ok || got.SettledAt == nil {
+			t.Fatalf("expected child %s to remain settled after reopening parent, got ok=%v sess=%+v", childID, ok, got)
+		}
+	}
+}
+
+func TestAgentSessionFamilyArchiveUnreadUnarchiveRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	stateDir := t.TempDir()
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir, SocketPath: filepath.Join(stateDir, "family-ops.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.agent.Close() })
+	t.Cleanup(func() { _ = server.terms.Close() })
+	runCtx, stopRun := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.Run(runCtx) }()
+	t.Cleanup(func() {
+		stopRun()
+		<-errCh
+	})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, statErr := os.Stat(resolved.SocketPath); statErr == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
+		Config:      resolved,
+		ClientLabel: "family-ops-test",
+		AutoStart:   false,
+	})
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer cl.Close(ctx)
+
+	proj, _, err := server.agent.AddProject("Repo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkSess := func(title string, lineage agentproto.SessionLineage) agentproto.Session {
+		t.Helper()
+		sess, _, err := server.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+			ProjectID: proj.ID,
+			Title:     title,
+			Lineage:   &lineage,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+
+	parent := mkSess("Parent", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot})
+	child := mkSess("Lineage Child", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: parent.ID})
+	manual := mkSess("Manual Child", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot})
+	detached := mkSess("Detached", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: parent.ID})
+
+	profile := kongproto.DefaultMeshProfile()
+	profile.OriginHostID = server.hostID
+	profile.Interface.SidebarSessionGroups = map[string]string{
+		manual.ID:   parent.ID,
+		detached.ID: kongproto.SidebarSessionGroupDetached,
+	}
+	if _, _, err := server.MergeIncomingMeshProfile(profile); err != nil {
+		t.Fatalf("MergeIncomingMeshProfile: %v", err)
+	}
+
+	// Mark parent + children unread, then clear unread in a batch.
+	for _, id := range []string{parent.ID, child.ID, manual.ID, detached.ID} {
+		if _, _, err := server.agent.SetSessionUnread(id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var unreadResp struct {
+		Session    agentproto.Session       `json:"session"`
+		UpdatedIDs []string                 `json:"updated_ids"`
+		Index      agentproto.IndexSnapshot `json:"index"`
+	}
+	if _, err := cl.Call(ctx, "agent.session.unread", map[string]any{
+		"session_id":  parent.ID,
+		"session_ids": []string{parent.ID, child.ID, manual.ID},
+		"unread":      false,
+	}, &unreadResp); err != nil {
+		t.Fatalf("batch unread false: %v", err)
+	}
+	if !slices.Equal(unreadResp.UpdatedIDs, []string{parent.ID, child.ID, manual.ID}) {
+		t.Fatalf("updated_ids = %v", unreadResp.UpdatedIDs)
+	}
+	for _, id := range []string{parent.ID, child.ID, manual.ID} {
+		if got, _, _ := server.agent.FindSession(id); got.HasUnread {
+			t.Fatalf("expected %s unread cleared", id)
+		}
+	}
+	if got, _, _ := server.agent.FindSession(detached.ID); !got.HasUnread {
+		t.Fatalf("expected detached %s still unread", detached.ID)
+	}
+
+	// Archiving parent without session_ids cascades to grouped lineage + manual children, skipping detached.
+	var archResp struct {
+		ArchivedIDs []string                 `json:"archived_ids"`
+		Index       agentproto.IndexSnapshot `json:"index"`
+	}
+	if _, err := cl.Call(ctx, "agent.session.archive", map[string]any{
+		"session_id": parent.ID,
+	}, &archResp); err != nil {
+		t.Fatalf("archive parent cascade: %v", err)
+	}
+	gotSorted := slices.Clone(archResp.ArchivedIDs)
+	wantSorted := []string{parent.ID, child.ID, manual.ID}
+	slices.Sort(gotSorted)
+	slices.Sort(wantSorted)
+	if len(archResp.ArchivedIDs) == 0 || archResp.ArchivedIDs[0] != parent.ID || !slices.Equal(gotSorted, wantSorted) {
+		t.Fatalf("archived_ids = %v, want %v", archResp.ArchivedIDs, wantSorted)
+	}
+	if got, _, ok := server.agent.FindSession(detached.ID); !ok || got.ArchivedAt != nil {
+		t.Fatalf("expected detached %s active, ok=%v got=%+v", detached.ID, ok, got)
+	}
+
+	// Batch unarchive restores all three back into active index.
+	var unarchResp struct {
+		Session       agentproto.Session       `json:"session"`
+		UnarchivedIDs []string                 `json:"unarchived_ids"`
+		Index         agentproto.IndexSnapshot `json:"index"`
+	}
+	if _, err := cl.Call(ctx, "agent.session.unarchive", map[string]any{
+		"session_id":  parent.ID,
+		"session_ids": []string{parent.ID, child.ID, manual.ID},
+	}, &unarchResp); err != nil {
+		t.Fatalf("batch unarchive: %v", err)
+	}
+	if !slices.Equal(unarchResp.UnarchivedIDs, []string{parent.ID, child.ID, manual.ID}) {
+		t.Fatalf("unarchived_ids = %v", unarchResp.UnarchivedIDs)
+	}
+	for _, id := range []string{parent.ID, child.ID, manual.ID} {
+		if got, _, ok := server.agent.FindSession(id); !ok || got.ArchivedAt != nil {
+			t.Fatalf("expected %s restored active, ok=%v sess=%+v", id, ok, got)
+		}
+	}
+}

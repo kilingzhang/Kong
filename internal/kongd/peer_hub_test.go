@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	"maps"
 	"path/filepath"
 	"testing"
 	"time"
@@ -1073,4 +1074,225 @@ func TestPeerHubForwardedMutationIndexStripping(t *testing.T) {
 	}
 	_ = waitForNodeEvent(t, peerDeltas, peerID, "agent_index_delta")
 	_ = srvA
+}
+
+func TestConfigMeshSetSidebarSessionGroupsTimestampAndPeerMerge(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	tcpB := findTCPListenerEndpoint(t, srvB)
+
+	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config: daemonctl.Config{StateDir: dirA, SocketPath: filepath.Join(dirA, "s.sock"), Endpoint: "unix://" + filepath.Join(dirA, "s.sock")},
+	})
+	if err != nil {
+		t.Fatalf("connect A: %v", err)
+	}
+	t.Cleanup(func() { cliA.Close(context.Background()) })
+
+	cliB, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config: daemonctl.Config{StateDir: dirB, SocketPath: filepath.Join(dirB, "s.sock"), Endpoint: "unix://" + filepath.Join(dirB, "s.sock")},
+	})
+	if err != nil {
+		t.Fatalf("connect B: %v", err)
+	}
+	t.Cleanup(func() { cliB.Close(context.Background()) })
+
+	tokBforA, _, err := cliB.MintPairedClient(ctx, "Server A")
+	if err != nil {
+		t.Fatalf("mint token on B: %v", err)
+	}
+	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
+		Host: kongproto.HostRecord{ID: "host:node-b", Label: "Mac B", Endpoints: []string{tcpB}, Token: tokBforA},
+	}); err != nil {
+		t.Fatalf("A hosts.put B: %v", err)
+	}
+	waitForMeshNodeOnline(t, ctx, cliA, "host:node-b")
+
+	// 1. config.mesh.set changing SidebarSessionGroups stamps SidebarSessionGroupsUpdatedAtMs > 0.
+	baseA := srvA.MeshProfileSnapshot()
+	setGroups := baseA
+	setGroups.Interface.SidebarSessionGroups = map[string]string{"sess-child": "sess-root"}
+	var stamped kongproto.MeshProfile
+	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{
+		Profile: setGroups,
+		Base:    &baseA,
+	}, &stamped); err != nil {
+		t.Fatalf("config.mesh.set groups on A: %v", err)
+	}
+	if stamped.Interface.SidebarSessionGroupsUpdatedAtMs <= 0 {
+		t.Fatalf("expected SidebarSessionGroupsUpdatedAtMs > 0, got %d", stamped.Interface.SidebarSessionGroupsUpdatedAtMs)
+	}
+
+	// 2. Unrelated config.mesh.set keeps SidebarSessionGroupsUpdatedAtMs unchanged.
+	unrelated := stamped
+	unrelated.Interface.FontSize = 18
+	var afterUnrelated kongproto.MeshProfile
+	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{
+		Profile: unrelated,
+		Base:    &stamped,
+	}, &afterUnrelated); err != nil {
+		t.Fatalf("config.mesh.set unrelated on A: %v", err)
+	}
+	if afterUnrelated.Interface.SidebarSessionGroupsUpdatedAtMs != stamped.Interface.SidebarSessionGroupsUpdatedAtMs {
+		t.Fatalf("unrelated update mutated SidebarSessionGroupsUpdatedAtMs: got %d, want %d",
+			afterUnrelated.Interface.SidebarSessionGroupsUpdatedAtMs, stamped.Interface.SidebarSessionGroupsUpdatedAtMs)
+	}
+
+	// Wait for Peer B to receive the groups.
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		if maps.Equal(srvB.MeshProfileSnapshot().Interface.SidebarSessionGroups, setGroups.Interface.SidebarSessionGroups) {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !maps.Equal(srvB.MeshProfileSnapshot().Interface.SidebarSessionGroups, setGroups.Interface.SidebarSessionGroups) {
+		t.Fatalf("Peer B did not adopt SidebarSessionGroups: got %+v", srvB.MeshProfileSnapshot().Interface.SidebarSessionGroups)
+	}
+
+	// 3. Simulated legacy peer update (nil groups, ts=0, newer UpdatedAtUnixMs) does not wipe non-empty groups.
+	legacyIncoming := kongproto.DefaultMeshProfile()
+	legacyIncoming.Revision = afterUnrelated.Revision + 5
+	legacyIncoming.UpdatedAtUnixMs = afterUnrelated.UpdatedAtUnixMs + 10000
+	legacyIncoming.OriginHostID = "hostid:legacy-peer"
+	legacyIncoming.Interface.FontSize = 16
+	if _, _, err := srvA.MergeIncomingMeshProfile(legacyIncoming); err != nil {
+		t.Fatalf("MergeIncomingMeshProfile legacyIncoming: %v", err)
+	}
+	if got := srvA.MeshProfileSnapshot().Interface.SidebarSessionGroups; !maps.Equal(got, setGroups.Interface.SidebarSessionGroups) {
+		t.Fatalf("legacy peer update wiped SidebarSessionGroups: got %+v", got)
+	}
+
+	// 4. Clearing the last group via config.mesh.set advances SidebarSessionGroupsUpdatedAtMs and replicates to Peer B.
+	curA := srvA.MeshProfileSnapshot()
+	clearedReq := curA
+	clearedReq.Interface.SidebarSessionGroups = nil
+	var clearedRes kongproto.MeshProfile
+	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{
+		Profile: clearedReq,
+		Base:    &curA,
+	}, &clearedRes); err != nil {
+		t.Fatalf("config.mesh.set clear on A: %v", err)
+	}
+	if clearedRes.Interface.SidebarSessionGroupsUpdatedAtMs <= afterUnrelated.Interface.SidebarSessionGroupsUpdatedAtMs {
+		t.Fatalf("expected clear to advance SidebarSessionGroupsUpdatedAtMs: got %d, prev %d",
+			clearedRes.Interface.SidebarSessionGroupsUpdatedAtMs, afterUnrelated.Interface.SidebarSessionGroupsUpdatedAtMs)
+	}
+	if len(clearedRes.Interface.SidebarSessionGroups) != 0 {
+		t.Fatalf("expected cleared groups on A, got %+v", clearedRes.Interface.SidebarSessionGroups)
+	}
+
+	deadline = time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		mpB := srvB.MeshProfileSnapshot()
+		if len(mpB.Interface.SidebarSessionGroups) == 0 && mpB.Interface.SidebarSessionGroupsUpdatedAtMs == clearedRes.Interface.SidebarSessionGroupsUpdatedAtMs {
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	mpB := srvB.MeshProfileSnapshot()
+	t.Fatalf("expected Peer B to replicate cleared SidebarSessionGroups, got groups=%+v ts=%d (want ts=%d)",
+		mpB.Interface.SidebarSessionGroups, mpB.Interface.SidebarSessionGroupsUpdatedAtMs, clearedRes.Interface.SidebarSessionGroupsUpdatedAtMs)
+}
+
+func TestConfigMeshSetMultiHopPropagationTimestampsAndNodeAPIKey(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	// Chain topology A <-> B <-> C where A and C are NOT directly connected.
+	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvC, _, dirC := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	tcpB := findTCPListenerEndpoint(t, srvB)
+	tcpC := findTCPListenerEndpoint(t, srvC)
+
+	dialLocal := func(dir string) *kongrpc.Client {
+		c, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+			Config: daemonctl.Config{StateDir: dir, SocketPath: filepath.Join(dir, "s.sock"), Endpoint: "unix://" + filepath.Join(dir, "s.sock")},
+		})
+		if err != nil {
+			t.Fatalf("connect %s: %v", dir, err)
+		}
+		t.Cleanup(func() { c.Close(context.Background()) })
+		return c
+	}
+	cliA := dialLocal(dirA)
+	cliB := dialLocal(dirB)
+	cliC := dialLocal(dirC)
+
+	tokB, _, err := cliB.MintPairedClient(ctx, "Server A")
+	if err != nil {
+		t.Fatalf("mint B: %v", err)
+	}
+	tokC, _, err := cliC.MintPairedClient(ctx, "Server B")
+	if err != nil {
+		t.Fatalf("mint C: %v", err)
+	}
+
+	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
+		Host: kongproto.HostRecord{ID: "host:node-b", Label: "Mac B", Endpoints: []string{tcpB}, Token: tokB},
+	}); err != nil {
+		t.Fatalf("A hosts.put B: %v", err)
+	}
+	if _, err := cliB.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
+		Host: kongproto.HostRecord{ID: "host:node-c", Label: "Mac C", Endpoints: []string{tcpC}, Token: tokC},
+	}); err != nil {
+		t.Fatalf("B hosts.put C: %v", err)
+	}
+	waitForMeshNodeOnline(t, ctx, cliA, "host:node-b")
+	waitForMeshNodeOnline(t, ctx, cliB, "host:node-c")
+
+	// Update Translation, RemoteDesktop, and custom theme add/delete on A, verify C receives via B!
+	baseA := srvA.MeshProfileSnapshot()
+	req := baseA
+	req.Translation.Enabled = true
+	req.RemoteDesktop.CloseWindowAction = "pip"
+	req.Themes.Custom = []kongproto.MeshCustomTheme{{ID: "custom-hop", Data: []byte(`{"id":"custom-hop","name":"Hop"}`)}}
+	var res kongproto.MeshProfile
+	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: req, Base: &baseA}, &res); err != nil {
+		t.Fatalf("config.mesh.set on A: %v", err)
+	}
+	if res.Translation.UpdatedAtMs <= 0 || res.RemoteDesktop.UpdatedAtMs <= 0 {
+		t.Fatalf("expected Translation and RemoteDesktop timestamps stamped, got tr=%d rd=%d",
+			res.Translation.UpdatedAtMs, res.RemoteDesktop.UpdatedAtMs)
+	}
+
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		mpC := srvC.MeshProfileSnapshot()
+		if mpC.Translation.Enabled && mpC.RemoteDesktop.CloseWindowAction == "pip" && len(mpC.Themes.Custom) == 1 && mpC.Themes.Custom[0].ID == "custom-hop" {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	mpC := srvC.MeshProfileSnapshot()
+	if !mpC.Translation.Enabled || mpC.RemoteDesktop.CloseWindowAction != "pip" || len(mpC.Themes.Custom) != 1 || mpC.Themes.Custom[0].ID != "custom-hop" {
+		t.Fatalf("multi-hop A->B->C did not propagate update to C: tr=%v rd=%+v custom=%+v",
+			mpC.Translation.Enabled, mpC.RemoteDesktop, mpC.Themes.Custom)
+	}
+
+	// Verify config.node.set with Config.Translation.APIKey and ClearAPIKey works cleanly.
+	ncReq := srvA.RedactedNodeConfig()
+	ncReq.Translation.APIKey = "sk-test-secret"
+	ncReq.Translation.Enabled = true
+	var ncOut kongproto.NodeConfig
+	if _, err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncReq}, &ncOut); err != nil {
+		t.Fatalf("config.node.set APIKey: %v", err)
+	}
+	if !ncOut.Translation.HasAPIKey || ncOut.Translation.APIKey != "" || srvA.TranslationAPIKey() != "sk-test-secret" {
+		t.Fatalf("unexpected Translation APIKey state after set: has=%v wire=%q store=%q",
+			ncOut.Translation.HasAPIKey, ncOut.Translation.APIKey, srvA.TranslationAPIKey())
+	}
+	ncClear := ncOut
+	ncClear.Translation.ClearAPIKey = true
+	var ncCleared kongproto.NodeConfig
+	if _, err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncClear}, &ncCleared); err != nil {
+		t.Fatalf("config.node.set ClearAPIKey: %v", err)
+	}
+	if ncCleared.Translation.HasAPIKey || srvA.TranslationAPIKey() != "" {
+		t.Fatalf("expected Translation APIKey cleared: has=%v store=%q", ncCleared.Translation.HasAPIKey, srvA.TranslationAPIKey())
+	}
 }

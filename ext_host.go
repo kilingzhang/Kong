@@ -480,6 +480,9 @@ func (h *translationHost) StoreNodeConfig(target string, nc kongproto.NodeConfig
 func (h *translationHost) PushNodeConfigAsync(target string, nc kongproto.NodeConfig, apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error)) {
 	h.a.profileSync().PushNodeConfigAsync(target, nc, apiKey, clearAPIKey, onDone)
 }
+func (h *translationHost) MutateNodeConfigAsync(target string, mutate func(*kongproto.NodeConfig), apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error)) {
+	h.a.profileSync().MutateNodeConfigAsync(target, mutate, apiKey, clearAPIKey, onDone)
+}
 func (h *translationHost) FetchNodeConfigAsync(target string, onDone func(kongproto.NodeConfig, error)) {
 	h.a.profileSync().FetchNodeConfigAsync(target, onDone)
 }

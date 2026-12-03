@@ -195,13 +195,12 @@ func (h *shellHost) PushLocalOnboardingCompletedAsync() {
 	if h.a == nil || !h.a.wsCtrl().IsDesktopPlatform() {
 		return
 	}
-	nc, _ := h.a.gwMgr().NodeConfigFor(localServerID)
-	if nc.OnboardingCompleted {
+	if nc, ok := h.a.gwMgr().NodeConfigFor(localServerID); ok && nc.OnboardingCompleted {
 		return
 	}
-	nc.OnboardingCompleted = true
-	h.a.gwMgr().StoreNodeConfig(localServerID, nc)
-	h.a.profileSync().PushNodeConfigAsync(localServerID, nc, nil, false, nil)
+	h.a.profileSync().MutateNodeConfigAsync(localServerID, func(nc *kongproto.NodeConfig) {
+		nc.OnboardingCompleted = true
+	}, nil, false, nil)
 }
 
 func (h *shellHost) ReadyEnvStatus() shellui.ReadyEnvSnapshot {
@@ -366,7 +365,9 @@ func (h *shellHost) CurrentLocale() string      { return h.a.currentLocale() }
 func (h *shellHost) ShortcutMenuAccelerator(id string) string {
 	return h.a.shortcuts().MenuAccelerator(id)
 }
-func (h *shellHost) FlushComposerDraftsNow() { h.a.chatCtrl().FlushComposerDraftsNow() }
+func (h *shellHost) FlushComposerDraftsNow() {
+	h.a.chatCtrl().FlushComposerDraftsSync(1500 * time.Millisecond)
+}
 func (h *shellHost) OnPowerResumeCLICheck()  { h.a.settingsCtrl().AutoCheckCLIRuntimesAsync() }
 func (h *shellHost) UIFontFamily() string    { return h.a.uiFontFamily() }
 func (h *shellHost) MonoFontFamily() string  { return h.a.monoFontFamily() }

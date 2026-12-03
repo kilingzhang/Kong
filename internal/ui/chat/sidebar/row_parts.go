@@ -300,33 +300,62 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 	forkIc := kit.AgentForkIcon
 	archiveIc := kit.AgentArchiveIcon
 	sessionMenuItems := s.buildSidebarSessionPinMenuItems(sess, tx)
+	var unreadIDs []string
+	if rc.rowRole == rowFamilyParent {
+		unreadIDs = agentproto.ResolveSessionFamilyUnreadIDs(s.h.IndexSessions(), s.h.SidebarSessionGroups(), sess.ID)
+	}
+	hasUnreadChildren := rc.rowRole == rowFamilyParent && (len(unreadIDs) > 1 || (len(unreadIDs) == 1 && unreadIDs[0] != sess.ID))
+	addMarkFamilyRead := func() {
+		markReadIc := kit.AgentMarkReadIcon
+		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
+			Label: tx.AgentMarkFamilyRead(),
+			Icon:  &markReadIc,
+			Run: func() {
+				s.h.SetSessionUnread(sess.ID, false)
+			},
+		})
+	}
 	if !turnRunning {
-		unreadLbl := tx.AgentMarkSessionUnread()
-		unreadIc := kit.AgentMarkUnreadIcon
-		if sess.HasUnread {
-			unreadLbl = tx.AgentMarkSessionRead()
-			unreadIc = kit.AgentMarkReadIcon
-		}
 		settleLbl := tx.AgentSettleSession()
 		if sess.SettledAt != nil {
 			settleLbl = tx.AgentReopenSession()
 		}
-		sessionMenuItems = append(sessionMenuItems,
-			kit.ActionSheetItem{
-				Label: settleLbl,
-				Icon:  &settleIc,
-				Run: func() {
-					s.h.ToggleSessionSettled(sess.ID)
-				},
+		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
+			Label: settleLbl,
+			Icon:  &settleIc,
+			Run: func() {
+				s.h.ToggleSessionSettled(sess.ID)
 			},
-			kit.ActionSheetItem{
+		})
+		if hasUnreadChildren {
+			addMarkFamilyRead()
+			if !sess.HasUnread {
+				unreadIc := kit.AgentMarkUnreadIcon
+				sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
+					Label: tx.AgentMarkSessionUnread(),
+					Icon:  &unreadIc,
+					Run: func() {
+						s.h.SetSessionUnread(sess.ID, true)
+					},
+				})
+			}
+		} else {
+			unreadLbl := tx.AgentMarkSessionUnread()
+			unreadIc := kit.AgentMarkUnreadIcon
+			if sess.HasUnread {
+				unreadLbl = tx.AgentMarkSessionRead()
+				unreadIc = kit.AgentMarkReadIcon
+			}
+			sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
 				Label: unreadLbl,
 				Icon:  &unreadIc,
 				Run: func() {
 					s.h.ToggleSessionUnread(sess.ID)
 				},
-			},
-		)
+			})
+		}
+	} else if hasUnreadChildren {
+		addMarkFamilyRead()
 	}
 	if _, isGrouped := s.isGroupedChildSession(sess.ID); isGrouped {
 		removeFolderIc := kit.AgentFolderRemoveIcon

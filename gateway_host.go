@@ -588,6 +588,15 @@ func (h *gatewayHost) MirrorRemoteExternalCLIBinary(sid string, bin agentproto.P
 	h.a.settingsCtrl().MirrorRemoteExternalCLIBinary(sid, bin)
 }
 func (h *gatewayHost) ProfileSync() *gateway.ProfileSync { return h.a.profileSync() }
+func (h *gatewayHost) ResetUsageForGatewaySwitch()       { h.a.usage.ResetForGatewaySwitch() }
+func (h *gatewayHost) OnGatewayConnectedFlush() {
+	h.a.chatCtrl().FlushComposerDraftsAsync()
+	h.a.outbox().DrainForAllConnected()
+}
+func (h *gatewayHost) OnRemoteServerOnlineFlush(serverID string) {
+	h.a.chatCtrl().FlushPendingComposerDraftsForServer(serverID)
+	h.a.outbox().DrainForServer(serverID)
+}
 
 func (a *app) handleServerOverlayUpdatedEvent(sid string, raw json.RawMessage) {
 	if a == nil || len(raw) == 0 {

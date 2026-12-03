@@ -519,7 +519,7 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 		return
 	}
 	s.queue.drainingBySession[sessionID] = true
-	sysRec, userQT, metaOpts, hasMeta, hasCandidate, popErr := s.popNextDrainCandidateLocked(sessionID)
+	sysBatch, userQT, metaOpts, hasMeta, hasCandidate, popErr := s.popNextDrainCandidateLocked(sessionID)
 	if popErr != nil || !hasCandidate {
 		delete(s.queue.drainingBySession, sessionID)
 		s.queue.queueMu.Unlock()
@@ -555,8 +555,8 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 		}
 	}()
 
-	if sysRec != nil {
-		drainAgain, drainErr = s.drainPendingSystemEvent(sessionID, sess, *sysRec)
+	if len(sysBatch) > 0 {
+		drainAgain, drainErr = s.drainPendingSystemEvents(sessionID, sess, sysBatch)
 		return
 	}
 	qt := *userQT

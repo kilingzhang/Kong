@@ -79,6 +79,8 @@ func (g *Manager) ReconnectLoop(gen uint64) {
 				}
 				g.PollServerStatus(gen)
 				g.FlushServerEdits()
+				g.profileSync().FlushPending()
+				g.host.OnGatewayConnectedFlush()
 				g.host.InvalidateAllWindows()
 				g.host.SyncTrayMenu()
 			})

@@ -594,6 +594,9 @@ func applyPulledTurnItemDetail(dst *AgentRenderItem, full agentproto.TurnItem, s
 	if len(full.Subagents) > 0 {
 		dst.Subagents = agentchat.CloneSubagents(full.Subagents)
 	}
+	if len(full.SystemEvents) > 0 {
+		dst.SystemEvents = agentproto.ClonePendingSystemEventSlice(full.SystemEvents)
+	}
 	dst.DetailMeta.HasDetail = dst.DetailMeta.HasDetail || full.HasDetail
 	dst.DetailMeta.DetailTruncated = false
 	dst.DetailMeta.DetailError = false
@@ -748,6 +751,9 @@ func copyTurnItemMeta(dst *AgentRenderItem, src *agentproto.TurnItem) {
 	}
 	if len(src.Subagents) > 0 {
 		dst.Subagents = agentchat.CloneSubagents(src.Subagents)
+	}
+	if len(src.SystemEvents) > 0 {
+		dst.SystemEvents = agentproto.ClonePendingSystemEventSlice(src.SystemEvents)
 	}
 	if len(src.ExtensionOverlays) > 0 {
 		if dst.ExtensionOverlays == nil {

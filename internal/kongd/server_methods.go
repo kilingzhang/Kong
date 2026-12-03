@@ -276,6 +276,9 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 		nodeCfg = &nc
 		if s.agent != nil {
 			drafts = s.agent.ListDrafts()
+			if drafts == nil {
+				drafts = make(map[string]agentproto.ComposerDraft)
+			}
 		}
 		if !isMeshPeer {
 			mp := s.MeshProfileSnapshot()

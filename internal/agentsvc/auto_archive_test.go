@@ -156,24 +156,77 @@ func assertArchiveFamily(t *testing.T, svc *Service, archived bool, ids ...strin
 	}
 }
 
-func TestAutoArchiveLeavesForkIndependentAndExplicitArchiveUnchanged(t *testing.T) {
-	t.Run("active_fork_does_not_defer_parent", func(t *testing.T) {
+func TestAutoArchiveVisibleFamilyDeferralAndDetach(t *testing.T) {
+	t.Run("active_grouped_visible_child_defers_parent_without_disturbing_child", func(t *testing.T) {
+		for _, mode := range []string{"fork_running", "settled_while_running", "manual_group_running"} {
+			t.Run(mode, func(t *testing.T) {
+				svc, driver, project := newLifecycleService(t)
+				parent := createArchiveFamilySession(t, svc, project.ID, "", agentproto.LineageKindRoot)
+				child, provider := newLifecycleSession(t, svc, driver, project)
+				switch mode {
+				case "fork_running":
+					if _, _, err := svc.store.UpdateSession(child.ID, func(st *agentproto.Session) { st.Lineage.ForkedFromID = parent.ID }); err != nil {
+						t.Fatal(err)
+					}
+				case "settled_while_running":
+					expired := time.Now().Add(-4 * 24 * time.Hour).UnixMilli()
+					if _, _, err := svc.store.UpdateSession(child.ID, func(st *agentproto.Session) {
+						st.Lineage.SpawnedBySessionID = parent.ID
+						st.SettledAt = &expired
+					}); err != nil {
+						t.Fatal(err)
+					}
+				case "manual_group_running":
+					svc.SetSidebarSessionGroups(map[string]string{child.ID: parent.ID})
+				}
+				markArchiveExpired(t, svc, parent.ID)
+				if count := svc.SweepExpiredSettledSessions(context.Background()); count != 0 {
+					t.Fatalf("expected busy visible child (%s) to defer parent auto-archive, archived=%d", mode, count)
+				}
+				assertArchiveFamily(t, svc, false, parent.ID, child.ID)
+				if !provider.Alive() || svc.activeTurn(child.ID) == "" {
+					t.Fatal("deferral disturbed running visible child")
+				}
+
+				provider.finishTurn("completed")
+				deadline := time.Now().Add(3 * time.Second)
+				for {
+					current, _, _ := svc.store.FindSessionAny(parent.ID)
+					if current.ArchivedAt != nil {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("clearing visible child (%s) work did not auto-archive parent", mode)
+					}
+					time.Sleep(time.Millisecond)
+				}
+				assertArchiveFamily(t, svc, true, parent.ID)
+				if mode != "settled_while_running" {
+					assertArchiveFamily(t, svc, false, child.ID)
+				}
+			})
+		}
+	})
+
+	t.Run("detached_fork_does_not_defer_parent", func(t *testing.T) {
 		svc, driver, project := newLifecycleService(t)
 		parent := createArchiveFamilySession(t, svc, project.ID, "", agentproto.LineageKindRoot)
 		fork, provider := newLifecycleSession(t, svc, driver, project)
 		if _, _, err := svc.store.UpdateSession(fork.ID, func(st *agentproto.Session) { st.Lineage.ForkedFromID = parent.ID }); err != nil {
 			t.Fatal(err)
 		}
+		svc.SetSidebarSessionGroups(map[string]string{fork.ID: "-"})
 		markArchiveExpired(t, svc, parent.ID)
 		if count := svc.SweepExpiredSettledSessions(context.Background()); count != 1 {
-			t.Fatalf("idle parent with independent fork: archived=%d", count)
+			t.Fatalf("idle parent with detached fork: archived=%d", count)
 		}
 		assertArchiveFamily(t, svc, true, parent.ID)
 		assertArchiveFamily(t, svc, false, fork.ID)
 		if !provider.Alive() || svc.activeTurn(fork.ID) == "" {
-			t.Fatal("archiving parent disturbed independent fork")
+			t.Fatal("archiving parent disturbed detached fork")
 		}
 	})
+
 	t.Run("explicit_archive_still_closes_busy_descendants", func(t *testing.T) {
 		svc, driver, project := newLifecycleService(t)
 		parent := createArchiveFamilySession(t, svc, project.ID, "", agentproto.LineageKindRoot)

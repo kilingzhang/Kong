@@ -35,18 +35,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	MobileGridOverviewIcon = IconRef{
-		Symbol: "square.grid.2x2",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1"/>` +
-				`<rect x="9" y="2.2" width="4.8" height="4.8" rx="1"/>` +
-				`<rect x="2.2" y="9" width="4.8" height="4.8" rx="1"/>` +
-				`<rect x="9" y="9" width="4.8" height="4.8" rx="1"/>` +
-				`</svg>`,
-		)),
-	}
 	MobileCameraSnapIcon = IconRef{
 		Symbol: "camera.viewfinder",
 		Weight: sfsymbols.Medium,
@@ -54,16 +42,6 @@ var (
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M2.2 5V3.4A1.2 1.2 0 0 1 3.4 2.2H5M11 2.2h1.6a1.2 1.2 0 0 1 1.2 1.2V5M13.8 11v1.6a1.2 1.2 0 0 1-1.2 1.2H11M5 13.8H3.4a1.2 1.2 0 0 1-1.2-1.2V11"/>` +
 				`<circle cx="8" cy="8" r="2.3"/>` +
-				`</svg>`,
-		)),
-	}
-	MobileSplitVerticalIcon = IconRef{
-		Symbol: "rectangle.split.1x2",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.6"/>` +
-				`<path d="M2.2 8h11.6"/>` +
 				`</svg>`,
 		)),
 	}

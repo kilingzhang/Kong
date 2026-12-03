@@ -204,11 +204,18 @@ type ResetConfirmState struct {
 	DoneTarget string
 }
 
+type ArchiveRestorePrompt struct {
+	Open      bool
+	ParentID  string
+	FamilyIDs []string
+}
+
 type ArchiveFilterState struct {
 	Query      string
 	Selected   map[string]bool
 	DeleteOpen bool
 	DeleteIDs  []string
+	Restore    ArchiveRestorePrompt
 }
 
 type StackNavState struct {
@@ -513,6 +520,7 @@ func (s *Controller) renderOverlays(c *ui.Context, p kit.Palette) {
 	s.scheduledTasksOverlays(c, p)
 	s.resetConfirmation(c, p)
 	s.archiveDeleteConfirmation(c, p)
+	s.archiveRestoreConfirmation(c, p)
 }
 
 func (s *Controller) RenderAdvancedSubpageRow(c *ui.Context, p kit.Palette, card ui.Color, key, subpage, hint string) {

@@ -521,6 +521,9 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 	needsResync := p.applyBootstrapIndexLocked(boot)
 	p.terminals = slices.Clone(boot.Terminals)
 	p.drafts = boot.Drafts
+	if p.drafts == nil && boot.NodeConfig != nil {
+		p.drafts = make(map[string]agentproto.ComposerDraft)
+	}
 	p.nodeConfig = boot.NodeConfig
 	p.extensions = slices.Clone(boot.Extensions)
 	if boot.NodeConfig != nil {
@@ -528,6 +531,10 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 		p.caps.allowBorrow = boot.NodeConfig.Translation.AllowMeshBorrow
 	}
 	recID := p.record.ID
+	peerSyncID := strings.TrimSpace(p.hostID)
+	if peerSyncID == "" {
+		peerSyncID = recID
+	}
 	wasAuthFailed := p.record.AuthFailed
 	p.record.AuthFailed = false
 	p.record.AuthError = ""
@@ -541,9 +548,7 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 			h.server.broadcastHostsChanged(listOut)
 		}
 	}
-	if !upgraded {
-		go h.syncMeshProfileWithPeer(parent, sess.cli)
-	}
+	go h.syncMeshProfileWithPeer(parent, peerSyncID, sess.cli)
 	if bootCard != nil && h.server != nil && h.server.transports.hosts != nil {
 		cardCopy := *bootCard
 		go func() {
@@ -553,6 +558,7 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 		}()
 	}
 	h.reattachPeerSubscriptions(parent, p, sess.cli, upgraded)
+	h.broadcastPeerDraftsSnapshot(recID, boot.Drafts)
 	if needsResync {
 		go h.resyncPeerAgentIndex(p, sess.cli)
 	} else {
@@ -652,7 +658,9 @@ func (h *peerHub) handlePeerStateChanged(p *peerEntry, state meshconn.HostState,
 	h.scheduleMeshNodesChanged()
 }
 
-func (h *peerHub) syncMeshProfileWithPeer(ctx context.Context, cli *kongrpc.Client) {
+const maxMeshProfileSyncHops = 6
+
+func (h *peerHub) syncMeshProfileWithPeer(ctx context.Context, peerID string, cli *kongrpc.Client) {
 	if h == nil || h.server == nil || cli == nil {
 		return
 	}
@@ -661,42 +669,80 @@ func (h *peerHub) syncMeshProfileWithPeer(ctx context.Context, cli *kongrpc.Clie
 	localProf := h.server.MeshProfileSnapshot()
 	var out kongrpc.MeshProfileSyncOutput
 	if _, err := cli.Call(syncCtx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
-		Profile:   localProf,
-		Forwarded: true,
+		Profile:      localProf,
+		Forwarded:    true,
+		SenderHostID: h.server.hostID,
+		Hops:         1,
 	}, &out); err != nil {
 		return
 	}
-	_, _, _ = h.server.MergeIncomingMeshProfile(out.Profile)
+	merged, changed, err := h.server.MergeIncomingMeshProfile(out.Profile)
+	if err == nil && changed {
+		h.BroadcastMeshProfileExcept(merged, peerID, 1)
+	}
 }
 
 // BroadcastMeshProfile asynchronously pushes a locally updated MeshProfile to
-// all online direct peers (single hop: Forwarded=true prevents rebroadcast storms).
+// all online direct peers.
 func (h *peerHub) BroadcastMeshProfile(profile kongproto.MeshProfile) {
-	if h == nil || h.server == nil {
+	h.BroadcastMeshProfileExcept(profile, "", 0)
+}
+
+// BroadcastMeshProfileExcept pushes a MeshProfile update to all online direct
+// peers except excludeHostID while bounding propagation hops and continuing
+// propagation only when a peer reply merges new changes locally.
+func (h *peerHub) BroadcastMeshProfileExcept(profile kongproto.MeshProfile, excludeHostID string, hops int) {
+	if h == nil || h.server == nil || hops >= maxMeshProfileSyncHops {
 		return
 	}
+	excl := strings.TrimSpace(excludeHostID)
+	type syncTarget struct {
+		peerID string
+		cli    *kongrpc.Client
+	}
 	h.mu.RLock()
-	var targets []*kongrpc.Client
+	var targets []syncTarget
 	for _, p := range h.peers {
 		p.mu.RLock()
-		if p.online && p.client != nil {
-			targets = append(targets, p.client)
-		}
+		online := p.online && p.client != nil
+		recID := p.record.ID
+		recHostID := p.record.HostID
+		liveHostID := p.hostID
+		cli := p.client
 		p.mu.RUnlock()
+		if !online {
+			continue
+		}
+		if excl != "" && (strings.EqualFold(excl, recID) || strings.EqualFold(excl, recHostID) || strings.EqualFold(excl, liveHostID)) {
+			continue
+		}
+		peerID := strings.TrimSpace(liveHostID)
+		if peerID == "" {
+			peerID = strings.TrimSpace(recHostID)
+		}
+		if peerID == "" {
+			peerID = recID
+		}
+		targets = append(targets, syncTarget{peerID: peerID, cli: cli})
 	}
 	h.mu.RUnlock()
 
-	for _, cli := range targets {
-		go func(c *kongrpc.Client) {
+	for _, tgt := range targets {
+		go func(target syncTarget) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			var out kongrpc.MeshProfileSyncOutput
-			if _, err := c.Call(ctx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
-				Profile:   profile,
-				Forwarded: true,
+			if _, err := target.cli.Call(ctx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
+				Profile:      profile,
+				Forwarded:    true,
+				SenderHostID: h.server.hostID,
+				Hops:         hops + 1,
 			}, &out); err == nil {
-				_, _, _ = h.server.MergeIncomingMeshProfile(out.Profile)
+				merged, changed, mErr := h.server.MergeIncomingMeshProfile(out.Profile)
+				if mErr == nil && changed && hops+1 < maxMeshProfileSyncHops {
+					h.BroadcastMeshProfileExcept(merged, target.peerID, hops+1)
+				}
 			}
-		}(cli)
+		}(tgt)
 	}
 }

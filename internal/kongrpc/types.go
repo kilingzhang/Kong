@@ -47,6 +47,6 @@ type BootstrapOutput struct {
 	MeshProfile         *kongproto.MeshProfile              `json:"mesh_profile,omitempty"`
 	NodeConfig          *kongproto.NodeConfig               `json:"node_config,omitempty"`
 	WorkspaceLayout     *kongproto.WorkspaceLayoutDocument  `json:"workspace_layout,omitempty"`
-	Drafts              map[string]agentproto.ComposerDraft `json:"drafts,omitempty"`
+	Drafts              map[string]agentproto.ComposerDraft `json:"drafts"`
 	MeshNodes           []MeshNodeSummary                   `json:"mesh_nodes,omitempty"`
 }

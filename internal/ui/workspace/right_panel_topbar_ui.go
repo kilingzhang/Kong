@@ -13,6 +13,7 @@ type rightPanelRenderFlags struct {
 	reserveTitleBarRight bool
 	touch                bool
 	showBackBtn          bool
+	fullScreenPhonePage  bool
 }
 
 type rightPanelRenderCtx struct {
@@ -34,6 +35,10 @@ type rightPanelRenderCtx struct {
 	headerActionTone ui.Color
 	hdrHeight        float32
 	contentPaneW     float32
+	topSafeInset     float32
+	safeLeft         float32
+	safeRight        float32
+	bottomPad        float32
 	flags            rightPanelRenderFlags
 }
 
@@ -158,7 +163,7 @@ func (w *Controller) bindRightPanelWindowShortcuts(c *ui.Context, rc *rightPanel
 func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderCtx) {
 	p, win, blk := rc.p, rc.win, rc.blk
 	hdrHeight, backPrimaryID := rc.hdrHeight, rc.backPrimaryID
-	reserveTitleBarRight, showBackBtn := rc.flags.reserveTitleBarRight, rc.flags.showBackBtn
+	reserveTitleBarRight, showBackBtn, fullPhone := rc.flags.reserveTitleBarRight, rc.flags.showBackBtn, rc.flags.fullScreenPhonePage
 
 	barPadL := float32(8)
 	if showBackBtn {
@@ -170,8 +175,24 @@ func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderC
 			barPadR = max(barPadR, barR+8)
 		}
 	}
-	topBar := ui.Row(c.Key("rp-topbar-"+blk.ID)).FillWidth().Height(hdrHeight).Shrink(0).
-		Padding(0, barPadR, 0, barPadL).Gap(4).AlignItems(ui.Center)
+	barPadTop := float32(0)
+	totalHdrH := hdrHeight
+	if fullPhone {
+		barPadTop = rc.topSafeInset
+		totalHdrH += rc.topSafeInset
+		barPadL = max(float32(8), rc.safeLeft+6)
+		barPadR = max(float32(10), rc.safeRight+8)
+		if w.IsDesktopPlatform() {
+			if barL := float32(c.TitleBar().Left); barL > 0 {
+				barPadL = max(barPadL, barL+6)
+			}
+			if barR := float32(c.TitleBar().Right); barR > 0 {
+				barPadR = max(barPadR, barR+8)
+			}
+		}
+	}
+	topBar := ui.Row(c.Key("rp-topbar-"+blk.ID)).FillWidth().Height(totalHdrH).Shrink(0).
+		Padding(barPadTop, barPadR, 0, barPadL).Gap(4).AlignItems(ui.Center)
 	if w.IsDesktopPlatform() {
 		topBar.DragWindow()
 	}
@@ -183,10 +204,15 @@ func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderC
 		if showBackBtn {
 			w.renderPhonePaneBack(c, p, win, backPrimaryID, blk.ID)
 		}
-		ui.Row(c.Key("rp-tabbar-left-" + blk.ID)).FillHeight().Grow(1).Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			w.renderRightPanelTabStrip(c, rc)
-			w.renderRightPanelAddSurfaceControl(c, rc)
-		})
+		if fullPhone && len(rc.rp.Surfaces) == 0 {
+			ui.Text(c, rc.tx.MobileWorkspacePill()).FontSize(16).FontWeight(600).TextColor(p.Text).
+				Padding(0, 4).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		} else {
+			ui.Row(c.Key("rp-tabbar-left-" + blk.ID)).FillHeight().Grow(1).Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+				w.renderRightPanelTabStrip(c, rc)
+				w.renderRightPanelAddSurfaceControl(c, rc)
+			})
+		}
 		w.renderRightPanelTopBarRight(c, rc)
 	})
 }
@@ -404,7 +430,7 @@ func (w *Controller) attachRightPanelTabContextMenu(
 ) {
 	p, tx, win, blk, rp := rc.p, rc.tx, rc.win, rc.blk, rc.rp
 	var tabItems []kit.ActionSheetItem
-	if surfItem.Kind == RPKindRemoteDesktop {
+	if surfItem.Kind == RPKindRemoteDesktop && w.IsDesktopPlatform() {
 		if w.host.RDIsEmbeddedAt(blk.ID, surfItem.ID) {
 			tabItems = append(tabItems,
 				kit.ActionSheetItem{
@@ -477,7 +503,11 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 	headerActionTone := rc.headerActionTone
 	touch := rc.flags.touch
 	addBtnSize := w.TouchControlSize(c, 24)
-	addBtn := ui.ButtonBase(c.Key("rp-add-"+blk.ID)).Size(addBtnSize, addBtnSize).Radius(6).Center().Shrink(0).
+	addRadius := float32(6)
+	if touch {
+		addRadius = 10
+	}
+	addBtn := ui.ButtonBase(c.Key("rp-add-"+blk.ID)).Size(addBtnSize, addBtnSize).Radius(addRadius).Center().Shrink(0).
 		Label(tx.RpAddSurfaceTooltip()).Tooltip(tx.RpAddSurfaceTooltip())
 	if rp.AddMenuOpen {
 		addBtn.Background(p.AccentContainer)
@@ -485,6 +515,9 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 		addBtn.Background(p.Pressed)
 	} else if addBtn.Hovered() {
 		addBtn.Background(p.Hover)
+	}
+	if touch {
+		kit.ApplyTouchPressScale(c, addBtn, 0.92, kit.MotionDisabled(w.host.Motion(), c))
 	}
 	addFg := headerActionTone
 	if rp.AddMenuOpen {
@@ -496,7 +529,12 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 		kit.NewTabIcon.ActionView(c, addFg)
 	})
 	addBtn.OnClick(func() {
-		rp.AddMenuOpen = !rp.AddMenuOpen
+		w.TouchHapticSelection(c)
+		nextOpen := !rp.AddMenuOpen
+		if nextOpen {
+			w.BlurFocusedInputs(c)
+		}
+		rp.AddMenuOpen = nextOpen
 		rp.AddMenuHighlightIdx = -1
 		c.Services().Invalidate()
 	})
@@ -580,7 +618,9 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 							item.icon.StandardView(c, icTone).Shrink(0)
 							ui.Text(c, item.label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						}
-						if !touch && !sheet && item.shortcut != "" {
+						if sheet {
+							w.renderRightPanelOptionTrailing(c, rc, item, true)
+						} else if !touch && item.shortcut != "" {
 							renderRightPanelKbdBadge(c, surf, tones, item.shortcut, item.available)
 						}
 					})
@@ -597,7 +637,11 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 			}
 			if sheet {
 				ui.Scroll(c.Key("rp-add-sheet-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-					ui.Column(c).FillWidth().Gap(6).Padding(0, 0, 10, 0).Children(renderMenuRows)
+					ui.Column(c).FillWidth().Gap(6).Padding(0, 0, 10, 0).Children(func() {
+						renderMenuRows()
+						w.renderRightPanelExistingSideChatsSection(c, rc, true)
+						w.renderRightPanelReopenClosedButton(c, rc, true)
+					})
 				})
 				return
 			}
@@ -683,7 +727,7 @@ func (w *Controller) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRe
 			})
 		}
 
-		if !w.NavA.PhoneWorkspace {
+		if !w.NavA.PhoneWorkspace && !rc.flags.fullScreenPhonePage {
 			isZoomed := win != nil && win.ZoomedBlockID == blk.ID
 			maxIcon := kit.RpMaximizeIcon
 			maxTip := tx.RpMaximizeTooltip()
@@ -706,9 +750,11 @@ func (w *Controller) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRe
 			})
 		}
 
-		renderHdrBtn("rp-close-panel-"+blk.ID, kit.WSChangesPanelIcon, tx.WorkspaceToggleChangesTooltip(), true, func() {
-			w.ToggleWorkspaceRightPanel(blk.ID)
-		})
+		if !rc.flags.fullScreenPhonePage {
+			renderHdrBtn("rp-close-panel-"+blk.ID, kit.WSChangesPanelIcon, tx.WorkspaceToggleChangesTooltip(), true, func() {
+				w.ToggleWorkspaceRightPanel(blk.ID)
+			})
+		}
 	})
 }
 
@@ -736,9 +782,14 @@ func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanel
 	ui.Scroll(c.Key("rp-empty-launcher-" + blk.ID)).Grow(1).FillWidth().MinHeight(0).Children(func() {
 		ui.Column(c).FillWidth().Padding(20, 20, launcherBotPad, 20).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(348).Gap(launchGap).Children(func() {
-				ui.Box(c).FillWidth().Padding(0, 0, 10, 0).Center().Children(func() {
-					ui.Text(c, tx.RpOpenASurface()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
-				})
+				if rc.flags.fullScreenPhonePage {
+					ui.Text(c, tx.RpOpenASurface()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).
+						Padding(0, 6, 4, 6).SingleLine()
+				} else {
+					ui.Box(c).FillWidth().Padding(0, 0, 10, 0).Center().Children(func() {
+						ui.Text(c, tx.RpOpenASurface()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
+					})
+				}
 
 				availRank := 0
 				for _, opt := range options {
@@ -789,7 +840,9 @@ func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanel
 								item.icon.StandardView(c, icTone).Shrink(0)
 								ui.Text(c, item.label).FontSize(13.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							}
-							if !touch && item.shortcut != "" {
+							if touch || rc.flags.fullScreenPhonePage {
+								w.renderRightPanelOptionTrailing(c, rc, item, false)
+							} else if item.shortcut != "" {
 								renderRightPanelKbdBadge(c, surf, tones, item.shortcut, item.available)
 							}
 						})
@@ -801,6 +854,8 @@ func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanel
 						})
 					})
 				}
+				w.renderRightPanelExistingSideChatsSection(c, rc, false)
+				w.renderRightPanelReopenClosedButton(c, rc, false)
 			})
 		})
 	})

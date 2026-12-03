@@ -260,6 +260,7 @@ type Host interface {
 	OpenDeviceConfirmModal(title, detail, confirm string, onConfirm func())
 	ShowDevicePairingModal(serverID string, pair kongproto.PairingInfo, bitmap *ui.Bitmap)
 	ApplyServerMeshProfileLive(mp kongproto.MeshProfile)
+	ApplyRemoteWorktreeSettings(serverID string, settings agentproto.WorktreeSettings)
 
 	RefreshLocalExtensionCatalogAsync()
 	LocalExtensionCatalogSnapshot() ExtensionCatalogSnapshot
@@ -307,6 +308,7 @@ type Host interface {
 	RefreshAgentExperimentalStatusAsync()
 	EnsureNodeConfigLoadedAsync(serverID string, force bool)
 	PushNodeConfigAsync(serverID string, nc kongproto.NodeConfig)
+	MutateNodeConfigAsync(serverID string, mutate func(*kongproto.NodeConfig))
 
 	// Codex & Antigravity server status
 	CodexStatusForServer(serverID string) (agentproto.DaemonStatus, bool)
@@ -387,6 +389,7 @@ type Host interface {
 	SessionCopyID(sess agentproto.Session) string
 	AttachContextMenuLazy(c *ui.Context, p kit.Palette, target ui.Element, key, title string, build func() []ContextActionItem)
 	RenderProjectMonogram(c *ui.Context, opts ProjectMonogramOpts)
+	ActiveSessionsAndGroups() ([]agentproto.Session, map[string]string)
 	UnarchiveSessions(ids []string)
 	OpenArchivedSession(sessionID string, afterDone func())
 	SessionNeedsOrphanWorktreeConfirm(sessionID string) bool

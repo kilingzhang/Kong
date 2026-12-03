@@ -169,12 +169,24 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 		needRedraw = g.host.HandleRemoteDeviceSettingsEvent(sid, ev)
 	case "draft_changed":
 		g.host.HandleServerDraftChangedEvent(sid, ev.Data)
+	case "drafts_snapshot":
+		var snap struct {
+			Drafts map[string]agentproto.ComposerDraft `json:"drafts"`
+		}
+		if json.Unmarshal(ev.Data, &snap) == nil {
+			if snap.Drafts == nil {
+				snap.Drafts = make(map[string]agentproto.ComposerDraft)
+			}
+			g.ApplyServerDraftsSnapshot(sid, snap.Drafts)
+			needRedraw = true
+		}
 	case "session_overlay_updated":
 		g.HandleServerOverlayUpdatedEvent(sid, ev.Data)
 	case "node_config_changed":
 		var nc kongproto.NodeConfig
 		if json.Unmarshal(ev.Data, &nc) == nil {
 			g.StoreNodeConfig(sid, nc)
+			g.profileSync().NoteServerNodeConfig(sid, nc)
 		}
 	default:
 		needRedraw = g.host.HandleRemoteDeviceSettingsEvent(sid, ev)

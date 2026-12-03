@@ -83,6 +83,10 @@ func normalizeMeshProfileInterfaceAndThemes(p *kongproto.MeshProfile) {
 	iface := &p.Interface
 	iface.Scheme = max(0, min(2, iface.Scheme))
 	iface.Material = max(0, min(1, iface.Material))
+	if iface.MobileMaterial != nil {
+		v := max(0, min(1, *iface.MobileMaterial))
+		iface.MobileMaterial = &v
+	}
 	iface.Density = max(0, min(1, iface.Density))
 	iface.Motion = max(0, min(3, iface.Motion))
 	iface.Layout = max(0, min(2, iface.Layout))
@@ -148,8 +152,12 @@ func normalizeMeshProfileInterfaceAndThemes(p *kongproto.MeshProfile) {
 	iface.OnboardingCompleted = false
 	iface.FavoriteModels = nil
 	iface.SidebarSessionGroups = NormalizeSidebarSessionGroups(iface.SidebarSessionGroups)
+	if iface.SidebarSessionGroupsUpdatedAtMs < 0 {
+		iface.SidebarSessionGroupsUpdatedAtMs = 0
+	}
 
 	// Themes
+	p.Themes.DeletedIDs = normalizeThemeDeletedIDs(p.Themes.DeletedIDs)
 	if len(p.Themes.Custom) > 0 {
 		seen := make(map[string]bool, len(p.Themes.Custom))
 		clean := make([]kongproto.MeshCustomTheme, 0, len(p.Themes.Custom))
@@ -271,6 +279,9 @@ func normalizeMeshProfileUsageAndNetwork(p *kongproto.MeshProfile) {
 	default:
 		p.RemoteDesktop.CloseWindowAction = ""
 	}
+	if p.RemoteDesktop.UpdatedAtMs < 0 {
+		p.RemoteDesktop.UpdatedAtMs = 0
+	}
 
 	// Archive
 	p.Archive.AutoArchiveSettledAfter = agentproto.NormalizeAutoArchiveSettledAfter(p.Archive.AutoArchiveSettledAfter)
@@ -300,17 +311,9 @@ func normalizeMeshProfileUsageAndNetwork(p *kongproto.MeshProfile) {
 		}
 		tr.AgentOverrides = clean
 	}
-	if len(tr.SessionOverrides) > 256 {
-		keys := make([]string, 0, len(tr.SessionOverrides))
-		for k := range tr.SessionOverrides {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		clean := make(map[string]bool, 256)
-		for _, k := range keys[len(keys)-256:] {
-			clean[k] = tr.SessionOverrides[k]
-		}
-		tr.SessionOverrides = clean
+	tr.SessionOverrides = normalizeTranslationSessionOverrides(tr.SessionOverrides)
+	if tr.UpdatedAtMs < 0 {
+		tr.UpdatedAtMs = 0
 	}
 
 	// Network (personal Iroh relay list replicated across all mesh nodes/clients)
@@ -490,37 +493,28 @@ func ReconcileClientMeshProfileSet(cur kongproto.MeshProfile, base *kongproto.Me
 	NormalizeMeshProfile(&cur)
 	NormalizeMeshProfile(&next)
 	if base == nil {
-		if next.Revision > 0 && next.Revision < cur.Revision {
-			isDefaultTr := func(t kongproto.MeshTranslationPrefs) bool {
-				return !t.Enabled && !t.LearningEnabled && len(t.AgentOverrides) == 0 && len(t.SessionOverrides) == 0
-			}
-			if isDefaultTr(next.Translation) && !isDefaultTr(cur.Translation) {
-				next.Translation = cur.Translation
-				next.Translation.AgentOverrides = maps.Clone(cur.Translation.AgentOverrides)
-				next.Translation.SessionOverrides = maps.Clone(cur.Translation.SessionOverrides)
-			}
-		}
-		return next
+		return reconcileLegacyNilBase(cur, next)
 	}
 
 	b := *base
 	NormalizeMeshProfile(&b)
-	if b.Revision == cur.Revision {
+	if b.Revision == cur.Revision && meshProfileNormalizedContentEqual(b, cur) {
 		return next
 	}
 
 	out := cur
-	if !meshSectionJSONEqual(b.Interface, next.Interface) {
-		mergedDetails := mergeChangedMapEntries(cur.Interface.ThreadDetailsItems, b.Interface.ThreadDetailsItems, next.Interface.ThreadDetailsItems)
-		mergedScripts := mergeChangedMapEntries(cur.Interface.PreferredScriptByProject, b.Interface.PreferredScriptByProject, next.Interface.PreferredScriptByProject)
-		mergedGroups := mergeChangedMapEntries(cur.Interface.SidebarSessionGroups, b.Interface.SidebarSessionGroups, next.Interface.SidebarSessionGroups)
-		out.Interface = next.Interface
-		out.Interface.ThreadDetailsItems = mergedDetails
-		out.Interface.PreferredScriptByProject = mergedScripts
-		out.Interface.SidebarSessionGroups = mergedGroups
+	bIfaceCmp, nextIfaceCmp := b.Interface, next.Interface
+	bIfaceCmp.SidebarSessionGroupsUpdatedAtMs = 0
+	nextIfaceCmp.SidebarSessionGroupsUpdatedAtMs = 0
+	if !meshSectionJSONEqual(bIfaceCmp, nextIfaceCmp) {
+		applyChangedInterfaceScalars(&out.Interface, b.Interface, next.Interface)
+		out.Interface.ThreadDetailsItems = mergeChangedMapEntries(cur.Interface.ThreadDetailsItems, b.Interface.ThreadDetailsItems, next.Interface.ThreadDetailsItems)
+		out.Interface.PreferredScriptByProject = mergeChangedMapEntries(cur.Interface.PreferredScriptByProject, b.Interface.PreferredScriptByProject, next.Interface.PreferredScriptByProject)
+		out.Interface.SidebarSessionGroups = mergeChangedMapEntries(cur.Interface.SidebarSessionGroups, b.Interface.SidebarSessionGroups, next.Interface.SidebarSessionGroups)
+		out.Interface.SidebarSessionGroupsUpdatedAtMs = cur.Interface.SidebarSessionGroupsUpdatedAtMs
 	}
 	if !meshSectionJSONEqual(b.Themes, next.Themes) {
-		out.Themes = next.Themes
+		out.Themes = reconcileClientThemes(cur.Themes, b.Themes, next.Themes)
 	}
 	if !meshSectionJSONEqual(b.Shortcuts, next.Shortcuts) {
 		out.Shortcuts = next.Shortcuts
@@ -540,16 +534,16 @@ func ReconcileClientMeshProfileSet(cur kongproto.MeshProfile, base *kongproto.Me
 	if !meshSectionJSONEqual(b.Usage, next.Usage) {
 		out.Usage = next.Usage
 	}
-	if !meshSectionJSONEqual(b.RemoteDesktop, next.RemoteDesktop) {
-		out.RemoteDesktop = next.RemoteDesktop
-	}
+	out.RemoteDesktop = reconcileClientRemoteDesktop(cur.RemoteDesktop, b.RemoteDesktop, next.RemoteDesktop)
 	if !meshSectionJSONEqual(b.Archive, next.Archive) {
 		out.Archive = next.Archive
 	}
 	if !meshSectionJSONEqual(b.Network, next.Network) {
 		out.Network = next.Network
 	}
-	if !meshSectionJSONEqual(b.Translation, next.Translation) {
+	bTrCmp, nTrCmp := b.Translation, next.Translation
+	bTrCmp.UpdatedAtMs, nTrCmp.UpdatedAtMs = 0, 0
+	if !meshSectionJSONEqual(bTrCmp, nTrCmp) {
 		if b.Translation.Enabled != next.Translation.Enabled {
 			out.Translation.Enabled = next.Translation.Enabled
 		}
@@ -574,6 +568,7 @@ func ReconcileClientMeshProfileSet(cur kongproto.MeshProfile, base *kongproto.Me
 		out.Translation.AgentOverrides = mergeChangedMapEntries(cur.Translation.AgentOverrides, b.Translation.AgentOverrides, next.Translation.AgentOverrides)
 		out.Translation.SessionOverrides = mergeChangedMapEntries(cur.Translation.SessionOverrides, b.Translation.SessionOverrides, next.Translation.SessionOverrides)
 	}
+	out.Translation.UpdatedAtMs = cur.Translation.UpdatedAtMs
 	if !meshSectionJSONEqual(b.Composer, next.Composer) {
 		if b.Composer.LastProjectID != next.Composer.LastProjectID {
 			out.Composer.LastProjectID = next.Composer.LastProjectID
@@ -609,25 +604,33 @@ func ReconcileClientMeshProfileSet(cur kongproto.MeshProfile, base *kongproto.Me
 	return out
 }
 
+func reconcileMeshSidebarSessionGroups(local, incoming kongproto.MeshInterfaceConfig, out *kongproto.MeshInterfaceConfig) {
+	localHas := len(local.SidebarSessionGroups) > 0
+	incomingHas := len(incoming.SidebarSessionGroups) > 0
+	switch {
+	case incoming.SidebarSessionGroupsUpdatedAtMs > local.SidebarSessionGroupsUpdatedAtMs:
+		out.SidebarSessionGroups = maps.Clone(incoming.SidebarSessionGroups)
+		out.SidebarSessionGroupsUpdatedAtMs = incoming.SidebarSessionGroupsUpdatedAtMs
+	case local.SidebarSessionGroupsUpdatedAtMs > incoming.SidebarSessionGroupsUpdatedAtMs:
+		out.SidebarSessionGroups = maps.Clone(local.SidebarSessionGroups)
+		out.SidebarSessionGroupsUpdatedAtMs = local.SidebarSessionGroupsUpdatedAtMs
+	case incomingHas && !localHas:
+		out.SidebarSessionGroups = maps.Clone(incoming.SidebarSessionGroups)
+		out.SidebarSessionGroupsUpdatedAtMs = incoming.SidebarSessionGroupsUpdatedAtMs
+	case localHas && !incomingHas:
+		out.SidebarSessionGroups = maps.Clone(local.SidebarSessionGroups)
+		out.SidebarSessionGroupsUpdatedAtMs = local.SidebarSessionGroupsUpdatedAtMs
+	default:
+		out.SidebarSessionGroups = maps.Clone(out.SidebarSessionGroups)
+	}
+}
+
 // MergeMeshProfiles reconciles a local kongproto.MeshProfile with an incoming peer
 // kongproto.MeshProfile deterministically via (Revision, UpdatedAtUnixMs, OriginHostID)
 // while union-merging custom themes and respecting theme deletion tombstones.
 func MergeMeshProfiles(local, incoming kongproto.MeshProfile) (kongproto.MeshProfile, bool) {
 	NormalizeMeshProfile(&local)
 	NormalizeMeshProfile(&incoming)
-
-	// Merge custom theme tombstones (keep maximum deletion timestamp per theme ID).
-	mergedDeleted := make(map[string]int64)
-	for id, ts := range local.Themes.DeletedIDs {
-		if ts > 0 {
-			mergedDeleted[id] = ts
-		}
-	}
-	for id, ts := range incoming.Themes.DeletedIDs {
-		if ts > mergedDeleted[id] {
-			mergedDeleted[id] = ts
-		}
-	}
 
 	// Decide winner for scalar fields.
 	winner := local
@@ -638,23 +641,7 @@ func MergeMeshProfiles(local, incoming kongproto.MeshProfile) (kongproto.MeshPro
 		loser = local
 	}
 
-	// Union custom themes (winner takes precedence on duplicate IDs; tombstones filter deleted themes).
-	byID := make(map[string]kongproto.MeshCustomTheme, len(winner.Themes.Custom)+len(loser.Themes.Custom))
-	for _, th := range loser.Themes.Custom {
-		if mergedDeleted[th.ID] == 0 {
-			byID[th.ID] = th
-		}
-	}
-	for _, th := range winner.Themes.Custom {
-		if mergedDeleted[th.ID] == 0 {
-			byID[th.ID] = th
-		}
-	}
-	mergedCustom := make([]kongproto.MeshCustomTheme, 0, len(byID))
-	for _, th := range byID {
-		mergedCustom = append(mergedCustom, th)
-	}
-	sort.Slice(mergedCustom, func(i, j int) bool { return mergedCustom[i].ID < mergedCustom[j].ID })
+	mergedCustom, mergedDeleted := mergeThemesWithTombstones(local, incoming, winner, loser)
 
 	out := winner
 	if loser.Revision > out.Revision {
@@ -664,11 +651,7 @@ func MergeMeshProfiles(local, incoming kongproto.MeshProfile) (kongproto.MeshPro
 		out.UpdatedAtUnixMs = loser.UpdatedAtUnixMs
 	}
 	out.Themes.Custom = mergedCustom
-	if len(mergedDeleted) > 0 {
-		out.Themes.DeletedIDs = mergedDeleted
-	} else {
-		out.Themes.DeletedIDs = nil
-	}
+	out.Themes.DeletedIDs = mergedDeleted
 
 	// Reconcile personal Iroh relay config by its own timestamp so a node with
 	// unconfigured relays never wipes another node's relays due to unrelated edits.
@@ -701,38 +684,46 @@ func MergeMeshProfiles(local, incoming kongproto.MeshProfile) (kongproto.MeshPro
 		}
 	}
 
-	// Protect configured Translation preferences when a newly paired peer with a
-	// higher revision (from unrelated UI edits) still carries an untouched default
-	// Translation block.
-	isUnconfiguredTranslation := func(t kongproto.MeshTranslationPrefs) bool {
-		return !t.Enabled && t.DefaultEnabled && t.ReadingMode == "bilingual" &&
-			!t.LearningEnabled && !t.LearningExpanded &&
-			len(t.AgentOverrides) == 0 && len(t.SessionOverrides) == 0
+	out.Translation = reconcileMeshTranslation(local.Translation, incoming.Translation, winner.Translation, loser.Translation)
+	out.RemoteDesktop = reconcileMeshRemoteDesktop(local.RemoteDesktop, incoming.RemoteDesktop, winner.RemoteDesktop, loser.RemoteDesktop)
+	out.Composer = reconcileMeshComposer(winner.Composer, loser.Composer)
+	if out.Interface.MobileMaterial == nil && loser.Interface.MobileMaterial != nil {
+		out.Interface.MobileMaterial = cloneIntPtr(loser.Interface.MobileMaterial)
 	}
-	if isUnconfiguredTranslation(winner.Translation) && !isUnconfiguredTranslation(loser.Translation) {
-		out.Translation = loser.Translation
-		out.Translation.AgentOverrides = maps.Clone(loser.Translation.AgentOverrides)
-		out.Translation.SessionOverrides = maps.Clone(loser.Translation.SessionOverrides)
-	}
+
+	reconcileMeshSidebarSessionGroups(local.Interface, incoming.Interface, &out.Interface)
 
 	NormalizeMeshProfile(&out)
 
 	translationChanged := local.Translation.Enabled != out.Translation.Enabled ||
 		local.Translation.DefaultEnabled != out.Translation.DefaultEnabled ||
+		local.Translation.SourceLang != out.Translation.SourceLang ||
+		local.Translation.TargetLang != out.Translation.TargetLang ||
 		local.Translation.ReadingMode != out.Translation.ReadingMode ||
 		local.Translation.LearningEnabled != out.Translation.LearningEnabled ||
 		local.Translation.LearningExpanded != out.Translation.LearningExpanded ||
+		local.Translation.UpdatedAtMs != out.Translation.UpdatedAtMs ||
 		!maps.Equal(local.Translation.AgentOverrides, out.Translation.AgentOverrides) ||
 		!maps.Equal(local.Translation.SessionOverrides, out.Translation.SessionOverrides)
+	sidebarGroupsChanged := !maps.Equal(local.Interface.SidebarSessionGroups, out.Interface.SidebarSessionGroups) ||
+		local.Interface.SidebarSessionGroupsUpdatedAtMs != out.Interface.SidebarSessionGroupsUpdatedAtMs
+	remoteDesktopChanged := !meshSectionJSONEqual(local.RemoteDesktop, out.RemoteDesktop)
+	composerChanged := local.Composer.LastProjectID != out.Composer.LastProjectID ||
+		!meshSectionJSONEqual(local.Composer.Projects, out.Composer.Projects)
+	mobileMaterialChanged := !intPtrEqual(local.Interface.MobileMaterial, out.Interface.MobileMaterial)
 
 	changed := wonByIncoming ||
 		out.Revision != local.Revision ||
 		out.UpdatedAtUnixMs != local.UpdatedAtUnixMs ||
 		translationChanged ||
+		sidebarGroupsChanged ||
+		remoteDesktopChanged ||
+		composerChanged ||
+		mobileMaterialChanged ||
 		!slices.EqualFunc(local.Themes.Custom, out.Themes.Custom, func(a, b kongproto.MeshCustomTheme) bool {
 			return a.ID == b.ID && string(a.Data) == string(b.Data)
 		}) ||
-		len(local.Themes.DeletedIDs) != len(out.Themes.DeletedIDs) ||
+		!maps.Equal(local.Themes.DeletedIDs, out.Themes.DeletedIDs) ||
 		!slices.Equal(local.Network.IrohRelays, out.Network.IrohRelays) ||
 		local.Network.IrohDisableDefaultRelays != out.Network.IrohDisableDefaultRelays ||
 		local.Network.IrohRelaysUpdatedAtUnix != out.Network.IrohRelaysUpdatedAtUnix

@@ -62,3 +62,58 @@ default-session-exposure -> yes
 		}
 	}
 }
+
+func TestFormatAndParseMultiSystemEventPrompts(t *testing.T) {
+	evs := []SystemEventEnvelope{
+		{
+			Kind:            TurnItemSourceSessionWake,
+			Status:          SubagentStatusCompleted,
+			Title:           "Callback Wake Test 1",
+			SourceSessionID: "sess-1",
+			Detail:          "completed",
+			Body:            "Callback test #1 OK.",
+		},
+		{
+			Kind:            TurnItemSourceSessionMessage,
+			Status:          SubagentStatusCompleted,
+			Title:           "Worker B",
+			SourceSessionID: "sess-2",
+			Body:            "Patch ready.",
+		},
+		{
+			Kind:   TurnItemSourceExtensionEvent,
+			Status: SubagentStatusFailed,
+			Title:  "Spec Review",
+			Detail: "artideck",
+			Body:   "Needs revision",
+		},
+	}
+
+	combined := FormatSystemEventPrompts(evs)
+	got, ok := ParseSystemEventPrompts(combined)
+	if !ok || len(got) != 3 {
+		t.Fatalf("ParseSystemEventPrompts returned ok=%v len=%d:\n%s", ok, len(got), combined)
+	}
+	for i := range evs {
+		if got[i].Kind != evs[i].Kind || got[i].Title != evs[i].Title || got[i].SourceSessionID != evs[i].SourceSessionID || got[i].Body != evs[i].Body {
+			t.Fatalf("entry %d mismatch: got=%+v want=%+v", i, got[i], evs[i])
+		}
+	}
+
+	wrapped := "<kong_instructions>\nMode: Default\n</kong_instructions>\n\n<user_request>\n" + combined + "\n</user_request>"
+	gotWrapped, ok := ParseSystemEventPrompts(wrapped)
+	if !ok || len(gotWrapped) != 3 {
+		t.Fatalf("wrapped multi parse failed: ok=%v len=%d", ok, len(gotWrapped))
+	}
+
+	first, ok := ParseSystemEventPrompt(combined)
+	if !ok || first.Title != "Callback Wake Test 1" {
+		t.Fatalf("ParseSystemEventPrompt should return first batch entry, got ok=%v %+v", ok, first)
+	}
+
+	// Trailing or interleaved human prose must prevent batch misparsing.
+	mixed := combined + "\n\nextra human text"
+	if _, ok := ParseSystemEventPrompts(mixed); ok {
+		t.Fatalf("mixed human text + system events should not parse as pure system event prompt")
+	}
+}

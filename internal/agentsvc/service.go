@@ -422,18 +422,30 @@ func (s *Service) SetSessionPinned(sessionID string, pinned bool) (agentproto.Se
 	return sess, snap, nil
 }
 
+// SetSessionsSettled marks or clears settled state across sessionIDs atomically and broadcasts one snapshot.
+func (s *Service) SetSessionsSettled(sessionIDs []string, settled bool) ([]agentproto.Session, agentproto.IndexSnapshot, error) {
+	sessions, snap, err := s.store.SetSessionsSettled(sessionIDs, settled)
+	if err != nil {
+		return nil, agentproto.IndexSnapshot{}, err
+	}
+	s.rescheduleAutoArchive()
+	for i := range sessions {
+		if sessions[i].ScheduledTaskID != "" {
+			s.rescheduleScheduledTasks()
+			break
+		}
+	}
+	s.notifyIndexChanged(snap)
+	return sessions, snap, nil
+}
+
 // SetSessionSettled marks or clears a session's settled state and broadcasts the snapshot.
 func (s *Service) SetSessionSettled(sessionID string, settled bool) (agentproto.Session, agentproto.IndexSnapshot, error) {
-	sess, snap, err := s.store.SetSessionSettled(sessionID, settled)
+	sessions, snap, err := s.SetSessionsSettled([]string{sessionID}, settled)
 	if err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
-	s.rescheduleAutoArchive()
-	if sess.ScheduledTaskID != "" {
-		s.rescheduleScheduledTasks()
-	}
-	s.notifyIndexChanged(snap)
-	return sess, snap, nil
+	return sessions[0], snap, nil
 }
 
 // MovePinnedSession reorders a pinned session within the pinned section and broadcasts the snapshot.

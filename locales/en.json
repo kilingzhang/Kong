@@ -1491,6 +1491,62 @@
   "agentReopenSession": "Reopen",
   "agentMarkSessionUnread": "Mark as Unread",
   "agentMarkSessionRead": "Mark as Read",
+  "agentMarkFamilyRead": "Mark All as Read",
+  "agentSettledFamilyToast": "{count, plural, one {Settled 1 session} other {Settled # sessions}}",
+  "@agentSettledFamilyToast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentUndoAction": "Undo",
+  "agentArchiveFamilyTitle": "{count, plural, one {Archive parent and 1 child session?} other {Archive parent and # child sessions?}}",
+  "@agentArchiveFamilyTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentArchiveFamilyDetail": "{count, plural, one {This will also archive 1 child session in this group and close its linked terminals.} other {This will also archive # child sessions in this group and close their linked terminals.}}",
+  "@agentArchiveFamilyDetail": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentArchiveFamilyDetailRunning": "{count, plural, one {This will also archive 1 child session ({running} still running) and close its linked terminals.} other {This will also archive # child sessions ({running} still running) and close their linked terminals.}}",
+  "@agentArchiveFamilyDetailRunning": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "running": {
+        "type": "int"
+      }
+    }
+  },
+  "agentArchiveFamilyWorktreeNote": "No other threads use {path}. You can keep it or delete it from disk.",
+  "@agentArchiveFamilyWorktreeNote": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "agentArchiveFamilyWorktreesNote": "{count, plural, one {1 worktree will no longer be used by any active thread.} other {# worktrees will no longer be used by any active thread.}}",
+  "@agentArchiveFamilyWorktreesNote": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentArchiveFamilyConfirm": "Archive All",
+  "agentArchiveFamilyKeepWorktrees": "Archive & Keep",
+  "agentArchiveFamilyDeleteWorktrees": "Archive & Delete Worktrees",
   "agentSettledEmpty": "No settled sessions",
   "agentModelPickerLabel": "Select model and reasoning effort",
   "agentModelSearchPlaceholder": "Search models…",
@@ -2957,6 +3013,27 @@
   },
   "archiveDeleteCancelAction": "Cancel",
   "archiveDeleteConfirmAction": "Delete permanently",
+  "archiveRestoreFamilyTitleNamed": "{count, plural, one {Unarchive \"{title}\" and 1 child session?} other {Unarchive \"{title}\" and # child sessions?}}",
+  "@archiveRestoreFamilyTitleNamed": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "archiveRestoreFamilyDetail": "{count, plural, one {This session has 1 archived child session in its group. Restore them together or only this session?} other {This session has # archived child sessions in its group. Restore them together or only this session?}}",
+  "@archiveRestoreFamilyDetail": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "archiveRestoreOnlyThisAction": "Only This Session",
+  "archiveRestoreFamilyAction": "Unarchive All",
   "agentUnreadBadgeTooltip": "Unread updates",
   "agentUnreadErrorBadgeTooltip": "Unread error",
   "agentReqDynamicToolTitle": "Dynamic tool request",
@@ -7675,21 +7752,6 @@
       }
     }
   },
-  "mobileWSTabDiff": "Diff",
-  "mobileWSTabTerminal": "Terminal",
-  "mobileWSTabFiles": "Files",
-  "mobileWSTabSideChat": "Sidechat",
-  "mobileSideChatEmpty": "Ask a quick side question without interrupting the main turn.",
-  "mobileSideChatInputPlaceholder": "Ask in sidechat…",
-  "mobileSideChatPromote": "Promote to Session",
-  "mobileSideChatSend": "Send",
-  "mobileSplitOverviewTitle": "Synced Desktop Split",
-  "mobileSplitOverviewDesc": "Tap any pane to focus, or pin Terminal, Diff, or Desktop above the chat.",
-  "mobileVSplitPinTop": "Pin Top Split",
-  "mobileVSplitCloseTop": "Close Top Split",
-  "mobileVSplitTerminal": "Top Terminal",
-  "mobileVSplitDiff": "Top Diff",
-  "mobileVSplitRemote": "Top Desktop",
   "mobileRDPiPSendSnap": "Snap to Chat",
   "mobileRDPiPExpand": "Full Screen",
   "mobileRDPiPClose": "Minimize",

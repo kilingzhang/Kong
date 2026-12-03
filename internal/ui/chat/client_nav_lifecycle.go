@@ -468,34 +468,7 @@ func (a *Controller) AgentRegenerateSessionTitle(sessionID string) {
 }
 
 func (a *Controller) AgentArchiveSession(sessionID string) {
-	a.Host.Voice().StopAllAudioAndRecording()
-	sid, _ := kit.SplitServerEntityID(sessionID)
-	a.gwMgr.EnsureServerReadyForAction(sid)
-	gen := a.gwMgr.ServerGenFor(sid)
-	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		defer cancel()
-		var out struct {
-			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
-		}
-		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.session.archive", map[string]any{"session_id": sessionID}, &out)
-		a.AgentRunMain(func() {
-			if a.gwMgr.ServerGenFor(sid) != gen {
-				return
-			}
-			if err != nil {
-				a.Host.QueueErrorToast(err)
-				return
-			}
-			a.AgentCleanupSessionPastedImages(sessionID)
-			a.deletePersistedSessionDrafts(sessionID)
-			a.Host.CloseTerminalsForSession(sessionID)
-			a.gwMgr.RecordMutationAgentIndex(sid, out.Index)
-			a.PruneStaleBlockSessions()
-			a.SyncAgentAttachments()
-			a.Host.InvalidateAllWindows()
-		})
-	})
+	a.AgentArchiveSessions([]string{sessionID})
 }
 
 func (a *Controller) BindCreatedAgentSession(req AgentTurnSubmitRequest, bind AgentCreatedSessionBind) {

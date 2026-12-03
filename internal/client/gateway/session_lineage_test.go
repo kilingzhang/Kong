@@ -2,10 +2,12 @@ package gateway
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
+	"kong/internal/client/prefs"
 )
 
 func TestQualifyAndUnqualifySessionLineage(t *testing.T) {
@@ -157,5 +159,68 @@ func TestQualifyRemotePayloadsAndProposalEvents(t *testing.T) {
 	}
 	if origProp.CallerSessionID != "sess-parent" || selfProp.CallerSessionID != "sess-parent" {
 		t.Fatalf("qualifyAgentSessionEvent mutated original proposal in place: orig=%+v self=%+v", origProp, selfProp)
+	}
+}
+
+func TestRouteAgentRPCAndQualifyBatchSettleIDs(t *testing.T) {
+	const sid = "srv-remote-1"
+	rt := NewRuntime()
+	p := prefs.Default()
+	mgr := NewManager(ManagerConfig{
+		RT:    &rt,
+		Prefs: &p,
+	})
+
+	routedSID, wireParams := mgr.RouteAgentRPC(LocalServerID, map[string]any{
+		"session_id":  pathfmt.QualifyServerEntityID(sid, "sess-parent"),
+		"session_ids": []string{pathfmt.QualifyServerEntityID(sid, "sess-parent"), pathfmt.QualifyServerEntityID(sid, "sess-child")},
+		"settled":     true,
+	})
+	if routedSID != sid {
+		t.Fatalf("routed server = %q, want %q", routedSID, sid)
+	}
+	wireBytes, err := json.Marshal(wireParams)
+	if err != nil {
+		t.Fatalf("marshal wireParams: %v", err)
+	}
+	var gotWire struct {
+		SessionID  string   `json:"session_id"`
+		SessionIDs []string `json:"session_ids"`
+		Settled    bool     `json:"settled"`
+	}
+	if err := json.Unmarshal(wireBytes, &gotWire); err != nil {
+		t.Fatalf("unmarshal wireParams: %v", err)
+	}
+	if gotWire.SessionID != "sess-parent" || !slices.Equal(gotWire.SessionIDs, []string{"sess-parent", "sess-child"}) || !gotWire.Settled {
+		t.Fatalf("unexpected wireParams after routing: %+v", gotWire)
+	}
+
+	rawResp := json.RawMessage(`{
+		"session": {"id": "sess-parent", "project_id": "proj-1"},
+		"settled_ids": ["sess-parent", "sess-child"],
+		"archived_ids": ["sess-parent", "sess-child"],
+		"unarchived_ids": ["sess-parent", "sess-child"],
+		"updated_ids": ["sess-parent", "sess-child"],
+		"index": {"sessions": [{"id": "sess-parent", "project_id": "proj-1"}, {"id": "sess-child", "project_id": "proj-1"}]}
+	}`)
+	qRaw := QualifyAgentRawPayload(sid, rawResp)
+	var gotResp struct {
+		Session       agentproto.Session       `json:"session"`
+		SettledIDs    []string                 `json:"settled_ids"`
+		ArchivedIDs   []string                 `json:"archived_ids"`
+		UnarchivedIDs []string                 `json:"unarchived_ids"`
+		UpdatedIDs    []string                 `json:"updated_ids"`
+		Index         agentproto.IndexSnapshot `json:"index"`
+	}
+	if err := json.Unmarshal(qRaw, &gotResp); err != nil {
+		t.Fatalf("unmarshal qualified response: %v", err)
+	}
+	wantIDs := []string{pathfmt.QualifyServerEntityID(sid, "sess-parent"), pathfmt.QualifyServerEntityID(sid, "sess-child")}
+	if gotResp.Session.ID != wantIDs[0] ||
+		!slices.Equal(gotResp.SettledIDs, wantIDs) ||
+		!slices.Equal(gotResp.ArchivedIDs, wantIDs) ||
+		!slices.Equal(gotResp.UnarchivedIDs, wantIDs) ||
+		!slices.Equal(gotResp.UpdatedIDs, wantIDs) {
+		t.Fatalf("unexpected qualified batch response: %+v", gotResp)
 	}
 }

@@ -477,6 +477,12 @@ func (s *Controller) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p kit.Pal
 				} else {
 					prefDoc.Themes.Custom[index] = saved
 				}
+				if prefDoc.Themes.DeletedIDs != nil {
+					delete(prefDoc.Themes.DeletedIDs, saved.ID)
+					if len(prefDoc.Themes.DeletedIDs) == 0 {
+						prefDoc.Themes.DeletedIDs = nil
+					}
+				}
 				s.host.SelectTheme(saved)
 				s.CloseThemeEditor()
 			})

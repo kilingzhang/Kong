@@ -57,6 +57,9 @@ func TestThemeCacheSelectionDeletionAndPalette(t *testing.T) {
 	if tp.LightID != "starlight-mist" || len(tp.Custom) != 0 {
 		t.Fatalf("DeleteTheme did not restore default light theme: %+v", tp)
 	}
+	if tp.DeletedIDs[custom.ID] <= 0 {
+		t.Fatalf("DeleteTheme did not record tombstone for %q: %+v", custom.ID, tp.DeletedIDs)
+	}
 	if got := ThemeCSSColor(prefs.AppTheme{CSSVariables: map[string]string{"--super-bg": "rgb(17 34 51)"}}, "--super-bg", ui.Color{}); got != ui.Hex("#112233") {
 		t.Fatalf("ThemeCSSColor mismatch: got %v", got)
 	}

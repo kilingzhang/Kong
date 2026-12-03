@@ -26,14 +26,32 @@ func MobileLiquidGlassActive(c *ui.Context, isDesktop, glassMaterial bool) bool 
 	return !prefs.ReduceTransparency && !prefs.HighContrast
 }
 
-// ApplyMobileOverlayPaneGlass applies Liquid Glass to iPad/mobile slide-over drawers
-// and inspectors when enabled, falling back to opaque surfaces otherwise.
+// useShaderBackdropGlass reports whether mobile chrome should render through
+// MyGo's multi-pass backdrop shader (glass.Glass) rather than a zero-pass
+// frosted translucent surface. Native NSGlassEffectView is macOS-only; running
+// software/shader backdrop blurs on mobile/touch breaks Metal TBDR passes and
+// disables partial redraw across the entire screen.
+func useShaderBackdropGlass(c *ui.Context, isDesktop bool) bool {
+	return isDesktop && c != nil && c.Vibrancy() && !UsesTouchControls(c)
+}
+
+// ApplyMobileOverlayPaneGlass applies Liquid Glass (or a zero-pass frosted surface
+// on mobile) to iPad/mobile slide-over drawers and inspectors when enabled, falling
+// back to opaque surfaces otherwise.
 func ApplyMobileOverlayPaneGlass(c *ui.Context, panel ui.Element, surface ui.Color, isDesktop, glassMaterial bool) bool {
 	solid := surface
 	solid.A = 255
 	if !MobileLiquidGlassActive(c, isDesktop, glassMaterial) {
 		panel.Background(solid)
 		return false
+	}
+	if !useShaderBackdropGlass(c, isDesktop) {
+		tintAlpha := float32(0.94)
+		if c.Theme().Dark {
+			tintAlpha = 0.92
+		}
+		panel.Background(solid.Alpha(tintAlpha))
+		return true
 	}
 	tintAlpha := float32(0.90)
 	if c.Theme().Dark {
@@ -47,8 +65,9 @@ func ApplyMobileOverlayPaneGlass(c *ui.Context, panel ui.Element, surface ui.Col
 	return true
 }
 
-// ApplyMobileFloatingPillGlass applies interactive Liquid Glass to floating
-// mobile capsules when mobile Glass mode is active, otherwise using ApplyPillSurfaceSolid.
+// ApplyMobileFloatingPillGlass applies interactive Liquid Glass (or a zero-pass
+// frosted specular capsule on mobile) when mobile Glass mode is active, otherwise
+// using ApplyPillSurfaceSolid.
 func ApplyMobileFloatingPillGlass(c *ui.Context, el ui.Element, o MobileFloatingPillOpts) bool {
 	if !MobileLiquidGlassActive(c, o.Desktop, o.GlassMaterial) {
 		ApplyPillSurfaceSolid(el, c, o.Palette, o.Radius, o.Hovered, o.Pressed, o.GlassMaterial)
@@ -60,6 +79,34 @@ func ApplyMobileFloatingPillGlass(c *ui.Context, el ui.Element, o MobileFloating
 		tint = o.Palette.Canvas
 	}
 	tint.A = 255
+	if !useShaderBackdropGlass(c, o.Desktop) {
+		alpha := float32(0.94)
+		shadowAlpha := float32(0.08)
+		borderCol := o.Palette.Border.Alpha(0.75)
+		topTint := tint.Mix(ui.Hex("#ffffff"), 0.06)
+		botTint := tint
+		if t.Dark {
+			alpha = 0.90
+			shadowAlpha = 0.24
+			borderCol = ui.RGBA(255, 255, 255, 0.14)
+			topTint = tint.Mix(ui.Hex("#ffffff"), 0.04)
+		}
+		if o.Pressed {
+			topTint = topTint.Mix(o.Palette.Text, 0.08)
+			botTint = botTint.Mix(o.Palette.Text, 0.08)
+		}
+		el.Radius(o.Radius).
+			LinearGradient(ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: topTint.Alpha(alpha), At: 0},
+					{Color: botTint.Alpha(alpha), At: 1},
+				},
+			}).
+			Border(0.5, borderCol).
+			Shadow(0, 3, 10, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+		return true
+	}
 	tintAlpha := float32(0.86)
 	shadowAlpha := float32(0.10)
 	borderCol := o.Palette.Border.Alpha(0.75)

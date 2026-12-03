@@ -83,13 +83,14 @@ func (g *Manager) ApplyMeshNodesSnapshot(nodes []kongrpc.MeshNodeSummary) {
 	g.ApplyMeshNodesSnapshotWithOptions(nodes, false)
 }
 
+type peerOnlineTransition struct {
+	id        string
+	sameEpoch bool
+}
+
 func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSummary, deferAttach bool) {
 	if g == nil {
 		return
-	}
-	type peerOnlineTransition struct {
-		id        string
-		sameEpoch bool
 	}
 	var wentOffline []string
 	var cameOnline []peerOnlineTransition
@@ -234,10 +235,27 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 		}
 	}
 	g.rt.Mu.Unlock()
+	g.finalizeMeshNodesSnapshot(nodes, deltaMismatchPeers, wentOffline, cameOnline, deferAttach)
+}
 
+func (g *Manager) finalizeMeshNodesSnapshot(
+	nodes []kongrpc.MeshNodeSummary,
+	deltaMismatchPeers []string,
+	wentOffline []string,
+	cameOnline []peerOnlineTransition,
+	deferAttach bool,
+) {
 	for _, summary := range nodes {
 		id := strings.TrimSpace(summary.ID)
-		if id != "" && !summary.IsIngress && len(summary.Drafts) > 0 {
+		if id == "" {
+			continue
+		}
+		if summary.NodeConfig != nil {
+			cp := *summary.NodeConfig
+			kongrpc.NormalizeNodeConfig(&cp)
+			g.profileSync().NoteServerNodeConfig(id, cp)
+		}
+		if !summary.IsIngress && summary.Drafts != nil {
 			g.ApplyServerDraftsSnapshot(id, summary.Drafts)
 		}
 	}
@@ -253,6 +271,7 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 			g.PrepareReattachSessionsForServer(tr.id, tr.sameEpoch)
 		} else {
 			g.ReattachDisconnectedSessionsForServer(tr.id, tr.sameEpoch)
+			g.host.OnRemoteServerOnlineFlush(tr.id)
 		}
 		if !deferAttach && g.host.HasOpenPaneForServer(tr.id) {
 			g.host.EnsureModelCatalogsForServerAsync(tr.id)
@@ -277,7 +296,8 @@ func (g *Manager) ApplyBootstrapSnapshot(boot kongrpc.BootstrapOutput) {
 	if boot.NodeConfig != nil {
 		hid := strings.TrimSpace(boot.ServerStatus.HostID)
 		g.StoreNodeConfig(hid, *boot.NodeConfig)
-		g.prefs.Interface.FavoriteModels = slices.Clone(boot.NodeConfig.Integrations.FavoriteModels)
+		g.profileSync().NoteServerNodeConfig(LocalServerID, *boot.NodeConfig)
+		ApplyLocalNodeConfigToPrefs(g.prefs, *boot.NodeConfig)
 		if g.host.IsDesktopPlatform() {
 			g.host.ApplyLocalNodeOnboarding(*boot.NodeConfig)
 		}
@@ -285,7 +305,7 @@ func (g *Manager) ApplyBootstrapSnapshot(boot kongrpc.BootstrapOutput) {
 	if len(boot.MeshNodes) > 0 {
 		g.ApplyMeshNodesSnapshotWithOptions(boot.MeshNodes, true)
 	}
-	if len(boot.Drafts) > 0 {
+	if boot.Drafts != nil {
 		g.ApplyServerDraftsSnapshot(LocalServerID, boot.Drafts)
 	}
 }

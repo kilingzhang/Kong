@@ -167,18 +167,21 @@ func (w *Controller) resolvePhoneThreadNavMeta(tx locales.Messages, wl *kit.Work
 		}
 	}
 	meta.subtitle = strings.Join(parts, " · ")
-
-	changedFiles := 0
-	if gitErr == "" {
-		changedFiles = max(gitSum.ChangedFiles, len(gitSum.Files))
-	}
-	sidechatCount := 0
-	if meta.chatBlk != nil && meta.chatBlk.SessionID != "" {
-		sidechatCount = len(w.host.MobileSideChatsFor(meta.chatBlk.SessionID))
-	}
-	liveTerminalCount := w.countPhoneOwnedTerminals(win, meta.chatBlk)
-	meta.wsCount = changedFiles + sidechatCount + liveTerminalCount
+	meta.wsCount = w.countPhoneWorkspaceOpenTabs(win, meta.chatBlk)
 	return meta
+}
+
+func (w *Controller) countPhoneWorkspaceOpenTabs(win *kit.WorkspaceWindow, chatBlk *kit.UIBlock) int {
+	if w == nil || win == nil {
+		return 0
+	}
+	if rpBlk := w.FindOwnedRightPanelBlock(win, chatBlk); rpBlk != nil {
+		if rp := w.RightPanels[rpBlk.ID]; rp != nil {
+			return len(rp.Surfaces)
+		}
+		return 0
+	}
+	return w.HiddenRightPanelTabCount(win, chatBlk)
 }
 
 func (w *Controller) resolvePhoneThreadNavTitle(
@@ -209,71 +212,21 @@ func (w *Controller) resolvePhoneThreadNavTitle(
 	return tx.AgentPaneTitle()
 }
 
-func (w *Controller) countPhoneOwnedTerminals(win *kit.WorkspaceWindow, chatBlk *kit.UIBlock) int {
-	if w == nil || win == nil {
-		return 0
-	}
-	wl := w.EnsureLayout()
-	seen := make(map[string]struct{})
-	singleChat := w.CountPrimaryChatBlocksInWindow(win) <= 1
-	var chatSessID string
-	if chatBlk != nil {
-		chatSessID = chatBlk.SessionID
-	}
-	for _, layer := range win.Layers {
-		if layer == nil || layer.Layout == nil {
-			continue
-		}
-		var ids []string
-		kit.CollectLeafBlockIDs(layer.Layout, &ids)
-		for _, id := range ids {
-			blk := wl.Blocks[id]
-			if blk == nil || blk.Kind != kit.BlockKindTerminal {
-				continue
-			}
-			if chatBlk == nil || singleChat {
-				seen[blk.ID] = struct{}{}
-				continue
-			}
-			if owned, _ := w.BlockBelongsToChatSlot(win, blk, chatBlk, chatSessID, singleChat); owned {
-				seen[blk.ID] = struct{}{}
-			}
-		}
-	}
-	if rpBlk := w.FindOwnedRightPanelBlock(win, chatBlk); rpBlk != nil {
-		if rp := w.RightPanels[rpBlk.ID]; rp != nil {
-			for _, s := range rp.Surfaces {
-				if s != nil && s.Kind == RPKindTerminal {
-					key := s.SubBlockID
-					if key == "" {
-						key = "rp:" + s.ID
-					}
-					seen[key] = struct{}{}
+func (w *Controller) phonePaneIcon(blk *kit.UIBlock) kit.IconRef {
+	if blk != nil && blk.Kind == kit.BlockKindAgentChat {
+		if blk.SessionID != "" {
+			if sess, ok := w.host.FindSession(blk.SessionID); ok {
+				if sess.IsSubagent() {
+					return w.host.SubagentProviderIcon(sess)
+				}
+				if sess.IsSideChat() {
+					return kit.AgentSideChatIcon
 				}
 			}
 		}
+		return kit.MobileSessionsIcon
 	}
-	for id, blk := range wl.Blocks {
-		if blk == nil || blk.Kind != kit.BlockKindTerminal {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		if ownerWin := wl.WindowContainingBlock(id); ownerWin != nil && ownerWin != win {
-			continue
-		}
-		if chatBlk == nil {
-			if blk.OwnerSessionID == "" && blk.OwnerChatBlockID == "" {
-				seen[id] = struct{}{}
-			}
-			continue
-		}
-		if owned, _ := w.BlockBelongsToChatSlot(win, blk, chatBlk, chatSessID, singleChat); owned {
-			seen[id] = struct{}{}
-		}
-	}
-	return len(seen)
+	return w.BlockIcon(blk)
 }
 
 func (w *Controller) renderPhoneThreadNavBackButton(c *ui.Context, p kit.Palette, tx locales.Messages, disableMotion bool) {
@@ -342,12 +295,6 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 			}
 		})
 	})
-	if meta.menuLayer != nil && meta.menuBlk != nil {
-		w.AttachAgentHeaderContextMenu(c, titleBtn, AgentHeaderContextMenuArgs{
-			Pal: p, Tx: tx, Layout: wl, Win: win, Layer: meta.menuLayer,
-			Blk: meta.menuBlk, IsTiled: true, IsSingleInLayer: len(meta.tiledIDs) <= 1,
-		})
-	}
 	titleBtn.OnClick(func() {
 		w.TouchHapticSelection(c)
 		w.host.OpenQuickPalette(false)
@@ -368,7 +315,15 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	if meta.wsCount > 0 {
 		wsLabel = tx.MobileWorkspacePillCount(meta.wsCount)
 	}
-	wsOpen := w.PhoneShell.ActiveModal == kit.PhoneModalWorkspace
+	wsOpen := win != nil && wl.Blocks[win.FocusedBlockID] != nil && wl.Blocks[win.FocusedBlockID].Kind == kit.BlockKindRightPanel
+	anchorID := ""
+	if meta.chatBlk != nil {
+		anchorID = meta.chatBlk.ID
+	} else if meta.menuBlk != nil {
+		anchorID = meta.menuBlk.ID
+	} else if len(meta.tiledIDs) > 0 {
+		anchorID = meta.tiledIDs[0]
+	}
 	pill := ui.ButtonBase(c.Key("phone-thread-nav-ws")).
 		Height(32).Padding(0, 11).Radius(16).Gap(4).Center().Shrink(0).
 		Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.28)).
@@ -384,10 +339,8 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	kit.BindTouchClick(c, pill, func() {
 		w.TouchHapticSelection(c)
 		w.BlurFocusedInputs(c)
-		if w.PhoneShell.ActiveModal == kit.PhoneModalWorkspace {
-			w.PhoneShell.ActiveModal = kit.PhoneModalNone
-		} else {
-			w.PhoneShell.ActiveModal = kit.PhoneModalWorkspace
+		if anchorID != "" {
+			w.EnsureWorkspaceRightPanelOpen(anchorID)
 		}
 		c.Services().Invalidate()
 	})
@@ -412,7 +365,7 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	moreBtn.Children(func() {
 		(kit.IconRef{Symbol: "ellipsis"}).StandardView(c, moreTone)
 	})
-	items := w.buildPhoneNavOverflowActions(tx, wl, win, meta.menuLayer, meta.menuBlk, len(meta.tiledIDs) <= 1)
+	items := w.buildPhoneNavOverflowActions(tx, wl, win, meta.menuLayer, meta.menuBlk)
 	w.AttachAdaptiveMenuButton(c, p, moreBtn, "phone-thread-more-"+blkKey, tx.LayoutPaneActions(), items)
 }
 
@@ -422,96 +375,54 @@ func (w *Controller) buildPhoneNavOverflowActions(
 	win *kit.WorkspaceWindow,
 	layer *kit.WindowLayer,
 	blk *kit.UIBlock,
-	isSingleInLayer bool,
 ) []kit.ActionSheetItem {
 	var items []kit.ActionSheetItem
-	if w.NavA.PhoneWorkspace && !isSingleInLayer && layer != nil && layer.Layout != nil && wl != nil && win != nil {
+	appendSep := func() {
+		if len(items) > 0 && !items[len(items)-1].Separator {
+			items = append(items, kit.ActionSheetItem{Separator: true})
+		}
+	}
+	if w.NavA.PhoneWorkspace && layer != nil && layer.Layout != nil && wl != nil && win != nil {
 		var paneIDs []string
 		kit.CollectLeafBlockIDs(layer.Layout, &paneIDs)
-		focusedID := win.FocusedBlockID
+		var nonRP []*kit.UIBlock
 		for _, pid := range paneIDs {
-			targetID := pid
-			targetBlk := wl.Blocks[targetID]
-			if targetBlk == nil {
-				continue
+			if targetBlk := wl.Blocks[pid]; targetBlk != nil && targetBlk.Kind != kit.BlockKindRightPanel {
+				nonRP = append(nonRP, targetBlk)
 			}
-			ic := w.phonePaneIcon(targetBlk)
-			items = append(items, kit.ActionSheetItem{
-				Label:   w.BlockTitle(tx, targetBlk),
-				Icon:    &ic,
-				Checked: targetID == focusedID,
-				Run: func() {
-					win.FocusedBlockID = targetID
-					if win.ZoomedBlockID != "" && win.ZoomedBlockID != targetID {
-						win.ZoomedBlockID = ""
-					}
-					w.host.RecordWorkspaceNav()
-					w.host.InvalidateAllWindows()
-				},
-			})
 		}
-		if len(items) > 0 {
-			items = append(items, kit.ActionSheetItem{Separator: true})
+		if len(nonRP) > 1 {
+			focusedID := win.FocusedBlockID
+			for _, targetBlk := range nonRP {
+				targetID := targetBlk.ID
+				ic := w.phonePaneIcon(targetBlk)
+				items = append(items, kit.ActionSheetItem{
+					Label:   w.BlockTitle(tx, targetBlk),
+					Icon:    &ic,
+					Checked: targetID == focusedID,
+					Run: func() {
+						win.FocusedBlockID = targetID
+						if win.ZoomedBlockID != "" && win.ZoomedBlockID != targetID {
+							win.ZoomedBlockID = ""
+						}
+						w.host.SyncAgentAttachments()
+						w.host.RecordWorkspaceNav()
+						w.host.InvalidateAllWindows()
+					},
+				})
+			}
 		}
 	}
 	if wl != nil && win != nil && layer != nil && blk != nil {
 		if ctxItems := w.buildPhoneFocusedPaneOverflowActions(tx, blk); len(ctxItems) > 0 {
+			appendSep()
 			items = append(items, ctxItems...)
-			items = append(items, kit.ActionSheetItem{Separator: true})
 		}
-		peerSplitPct := float32(50)
-		if w.host.InterfacePrefs().GoldenSplits {
-			peerSplitPct = kit.GoldenSplitPct
-		}
-		splitH := kit.SplitHorizontal
-		splitV := kit.SplitVertical
-		termIc := kit.TerminalIcon
-		expIc := kit.ExplorerIcon
-		items = append(items,
-			kit.ActionSheetItem{
-				Label: tx.LayoutSplitH(),
-				Icon:  &splitH,
-				Run: func() {
-					wl.SplitBlockWithPercent(blk.ID, "horizontal", kit.BlockKindAgentChat, peerSplitPct)
-					if w.host.InterfacePrefs().AutoBalance && !w.host.InterfacePrefs().GoldenSplits {
-						kit.BalanceSplitTree(layer.Layout)
-					}
-					w.host.RecordWorkspaceNav()
-				},
-			},
-			kit.ActionSheetItem{
-				Label: tx.LayoutSplitV(),
-				Icon:  &splitV,
-				Run: func() {
-					wl.SplitBlockWithPercent(blk.ID, "vertical", kit.BlockKindAgentChat, peerSplitPct)
-					if w.host.InterfacePrefs().AutoBalance && !w.host.InterfacePrefs().GoldenSplits {
-						kit.BalanceSplitTree(layer.Layout)
-					}
-					w.host.RecordWorkspaceNav()
-				},
-			},
-			kit.ActionSheetItem{
-				Label: tx.LayoutSplitTerminal(),
-				Icon:  &termIc,
-				Run: func() {
-					newID := wl.SplitBlockWithPercent(blk.ID, "horizontal", kit.BlockKindTerminal, kit.GoldenSplitPct)
-					if newID != "" {
-						w.host.InitTerminalBlockDefaults(wl.Blocks[newID], blk)
-						w.host.TerminalMarkPendingFocus(newID, false)
-					}
-					w.host.RecordWorkspaceNav()
-				},
-			},
-			kit.ActionSheetItem{
-				Label: tx.LayoutSplitExplorer(),
-				Icon:  &expIc,
-				Run:   func() { w.host.OpenExplorerInWorkspace(blk.ID, "") },
-			},
-		)
 		if blk.SessionID != "" {
+			var threadItems []kit.ActionSheetItem
 			if w.host.SideChatDisabledReason(tx, blk.ID) == "" {
 				scIc := kit.AgentSideChatIcon
-				items = append(items, kit.ActionSheetItem{
+				threadItems = append(threadItems, kit.ActionSheetItem{
 					Label: tx.AgentSideChatNew(),
 					Icon:  &scIc,
 					Run:   func() { w.host.StartSideChat(blk.ID, "") },
@@ -519,71 +430,53 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			}
 			if w.host.SessionHasSwarmBoard(blk.SessionID) {
 				swarmIc := kit.AgentCollabIcon
-				items = append(items, kit.ActionSheetItem{
+				threadItems = append(threadItems, kit.ActionSheetItem{
 					Label: tx.SwarmBoardOpenTooltip(),
 					Icon:  &swarmIc,
 					Run:   func() { w.host.EnsureSwarmBoardSplitOpen(blk.ID, blk.SessionID) },
 				})
 			}
 			refIc := kit.RefreshIcon
-			items = append(items, kit.ActionSheetItem{
+			threadItems = append(threadItems, kit.ActionSheetItem{
 				Label: tx.WorkspaceForceRefreshTooltip(),
 				Icon:  &refIc,
 				Run:   func() { w.host.ForceRefreshSession(blk.SessionID) },
 			})
-		}
-		if layer.Kind == kit.LayerKindTiled {
-			floatIc := kit.LayerFloating
-			items = append(items, kit.ActionSheetItem{
-				Label: tx.LayoutAddFloat(),
-				Icon:  &floatIc,
-				Run:   func() { w.FloatBlockToNewLayer(wl, blk) },
-			})
-		}
-		if !isSingleInLayer {
-			swapIc := kit.SwapIcon
-			items = append(items, kit.ActionSheetItem{
-				Label: tx.LayoutSwapNext(),
-				Icon:  &swapIc,
-				Run:   func() { wl.SwapWithNext(blk.ID) },
-			})
-		}
-		zoomLabel := tx.LayoutZoom()
-		zoomIc := kit.ZoomIcon
-		if win.ZoomedBlockID == blk.ID {
-			zoomLabel = tx.LayoutUnzoom()
-			zoomIc = kit.UnzoomIcon
-		}
-		if !isSingleInLayer || win.ZoomedBlockID == blk.ID {
-			items = append(items, kit.ActionSheetItem{
-				Label: zoomLabel,
-				Icon:  &zoomIc,
-				Run:   func() { wl.ToggleZoom(blk.ID) },
-			})
-		}
-		canClose := !(layer.Kind == kit.LayerKindTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1)
-		if canClose {
-			items = append(items, kit.ActionSheetItem{Separator: true})
-			closeIc := kit.CloseIcon
-			items = append(items, kit.ActionSheetItem{
-				Label:       tx.LayoutClosePane(),
-				Icon:        &closeIc,
-				Destructive: true,
-				Run: func() {
-					wl.CloseBlock(blk.ID)
-					w.host.SyncAgentAttachments()
-					w.host.RecordWorkspaceNav()
-				},
-			})
+			if len(threadItems) > 0 {
+				appendSep()
+				items = append(items, threadItems...)
+			}
 		}
 	}
-	items = append(items, kit.ActionSheetItem{Separator: true})
+	appendSep()
 	searchIc := kit.SearchIcon
 	items = append(items, kit.ActionSheetItem{
 		Label: tx.PaletteTitle(),
 		Icon:  &searchIc,
 		Run:   func() { w.host.OpenQuickPalette(false) },
 	})
+	if wl != nil && win != nil && layer != nil && blk != nil {
+		primaryID := w.PhonePrimaryBlockID(win, layer)
+		if primaryID != "" && blk.ID != primaryID {
+			appendSep()
+			closeIc := kit.CloseIcon
+			targetID := blk.ID
+			items = append(items, kit.ActionSheetItem{
+				Label:       tx.LayoutClosePane(),
+				Icon:        &closeIc,
+				Destructive: true,
+				Run: func() {
+					wl.CloseBlock(targetID)
+					if wl.Blocks[win.FocusedBlockID] == nil && wl.Blocks[primaryID] != nil {
+						win.FocusedBlockID = primaryID
+					}
+					w.host.SyncAgentAttachments()
+					w.host.RecordWorkspaceNav()
+					w.host.InvalidateAllWindows()
+				},
+			})
+		}
+	}
 	return items
 }
 

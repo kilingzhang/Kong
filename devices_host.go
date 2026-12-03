@@ -754,7 +754,7 @@ func (a *app) moveHostEndpoint(rec kongproto.HostRecord, idx, delta int) {
 
 func (a *app) openRemoteProjectPicker(serverID, bindBlockID string) {
 	sid := normalizeServerID(serverID)
-	if sid == localServerID {
+	if sid == localServerID && kit.PlatformDesktop {
 		a.chatCtrl().AgentOpenProjectPicker(bindBlockID)
 		return
 	}
@@ -815,15 +815,12 @@ func (h *devicesHost) NodeConfigFor(serverID string) (kongproto.NodeConfig, bool
 
 func (h *devicesHost) SaveNodeProxyConfig(serverID string, cfg kongproto.NodeProxyConfig, onError func(error)) {
 	sid := kit.NormalizeServerID(serverID)
-	prev, _ := h.a.gwMgr().NodeConfigFor(sid)
-	next := prev
-	next.Proxy = cfg
-	h.a.gwMgr().StoreNodeConfig(sid, next)
 	h.a.invalidateAllWindows()
-	h.a.profileSync().PushNodeConfigAsync(sid, next, nil, false, func(saved kongproto.NodeConfig, err error) {
+	h.a.profileSync().MutateNodeConfigAsync(sid, func(nc *kongproto.NodeConfig) {
+		nc.Proxy = cfg
+	}, nil, false, func(saved kongproto.NodeConfig, err error) {
 		apply := func() {
 			if err != nil {
-				h.a.gwMgr().StoreNodeConfig(sid, prev)
 				if onError != nil {
 					onError(err)
 				} else {

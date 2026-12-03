@@ -244,6 +244,34 @@ func (h *peerHub) broadcastPeerConnectedSnapshot(nodeID string, boot kongrpc.Boo
 	}
 }
 
+func (h *peerHub) broadcastPeerDraftsSnapshot(nodeID string, drafts map[string]agentproto.ComposerDraft) {
+	if h == nil || h.server == nil || nodeID == "" {
+		return
+	}
+	hasUI := false
+	h.server.mu.Lock()
+	for _, cl := range h.server.clients {
+		if cl != nil && cl.ActiveConn != nil && !isMeshPeerClient(cl) {
+			hasUI = true
+			break
+		}
+	}
+	h.server.mu.Unlock()
+	if !hasUI {
+		return
+	}
+	if drafts == nil {
+		drafts = make(map[string]agentproto.ComposerDraft)
+	}
+	if rawDrafts, err := json.Marshal(struct {
+		Drafts map[string]agentproto.ComposerDraft `json:"drafts"`
+	}{Drafts: drafts}); err == nil {
+		h.server.mu.Lock()
+		h.server.broadcastNodeEventRawLocked(nodeID, "drafts_snapshot", rawDrafts)
+		h.server.mu.Unlock()
+	}
+}
+
 func (h *peerHub) recordRemoteSubSeq(nodeID, sessionID string, seq uint64) {
 	if h == nil || nodeID == "" || sessionID == "" || seq == 0 {
 		return

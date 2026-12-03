@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -59,28 +60,64 @@ func (ctrl *Controller) SessionNeedsOrphanConfirmForArchive(sessionID string) bo
 	if sid == "" {
 		return false
 	}
-	sess, ok := ctrl.host.FindSession(sid)
-	if !ok || strings.TrimSpace(sess.WorktreePath) == "" || sess.IsHiddenChild() {
-		return false
-	}
-	resolved := ctrl.ResolvedSettingsForProject(sess.ProjectID)
-	if resolved.Cleanup.WorktreeOnDelete {
-		return false
-	}
-	wtClean := filepath.Clean(strings.TrimSpace(sess.WorktreePath))
-	active, _ := ctrl.host.AllSessions()
-	for _, s := range active {
-		if s.ID == sid || s.IsHiddenChild() || strings.TrimSpace(s.WorktreePath) == "" {
-			continue
-		}
-		if filepath.Clean(strings.TrimSpace(s.WorktreePath)) == wtClean {
-			return false
-		}
-	}
-	return true
+	return len(ctrl.orphanWorktreesForArchiveBatch([]string{sid})) > 0
 }
 
-// RequestArchiveWithCheck archives sessionID directly or prompts before removing an orphan worktree.
+func (ctrl *Controller) orphanWorktreesForArchiveBatch(targetIDs []string) []OrphanWorktreeTarget {
+	if ctrl == nil || len(targetIDs) == 0 {
+		return nil
+	}
+	batchSet := make(map[string]bool, len(targetIDs))
+	for _, id := range targetIDs {
+		if id != "" {
+			batchSet[id] = true
+		}
+	}
+	active, _ := ctrl.host.AllSessions()
+	byID := make(map[string]agentproto.Session, len(active))
+	outsideWT := make(map[string]bool)
+	for _, s := range active {
+		byID[s.ID] = s
+		if s.IsHiddenChild() || strings.TrimSpace(s.WorktreePath) == "" || batchSet[s.ID] {
+			continue
+		}
+		outsideWT[filepath.Clean(strings.TrimSpace(s.WorktreePath))] = true
+	}
+	seenWT := make(map[string]bool)
+	var out []OrphanWorktreeTarget
+	for _, id := range targetIDs {
+		sess, ok := byID[id]
+		if !ok {
+			sess, ok = ctrl.host.FindSession(id)
+		}
+		if !ok || sess.IsHiddenChild() || strings.TrimSpace(sess.WorktreePath) == "" {
+			continue
+		}
+		resolved := ctrl.ResolvedSettingsForProject(sess.ProjectID)
+		if resolved.Cleanup.WorktreeOnDelete {
+			continue
+		}
+		wtClean := filepath.Clean(strings.TrimSpace(sess.WorktreePath))
+		if seenWT[wtClean] || outsideWT[wtClean] {
+			continue
+		}
+		seenWT[wtClean] = true
+		projRoot := ""
+		if proj, okProj := ctrl.host.FindProject(sess.ProjectID); okProj {
+			projRoot = proj.RootPath
+		}
+		out = append(out, OrphanWorktreeTarget{
+			SessionID:    sess.ID,
+			ProjectID:    sess.ProjectID,
+			ProjectRoot:  projRoot,
+			WorktreePath: sess.WorktreePath,
+			Branch:       sess.Branch,
+		})
+	}
+	return out
+}
+
+// RequestArchiveWithCheck archives sessionID directly or prompts when grouped children or orphan worktrees apply.
 func (ctrl *Controller) RequestArchiveWithCheck(sessionID string) {
 	if ctrl == nil {
 		return
@@ -89,24 +126,46 @@ func (ctrl *Controller) RequestArchiveWithCheck(sessionID string) {
 	if sid == "" {
 		return
 	}
-	if !ctrl.SessionNeedsOrphanConfirmForArchive(sid) {
+	active, _ := ctrl.host.AllSessions()
+	targetIDs := agentproto.ResolveSessionFamilyArchiveIDs(active, ctrl.host.SidebarSessionGroups(), sid)
+	if len(targetIDs) == 0 {
+		targetIDs = []string{sid}
+	}
+	childCount := len(targetIDs) - 1
+	runningCount := 0
+	if childCount > 0 {
+		byID := make(map[string]agentproto.Session, len(active))
+		for _, s := range active {
+			byID[s.ID] = s
+		}
+		for _, id := range targetIDs[1:] {
+			if s, ok := byID[id]; ok && (s.HasActiveWork() || s.AwaitingInput || s.PendingCount > 0) {
+				runningCount++
+			}
+		}
+	}
+	orphanWTs := ctrl.orphanWorktreesForArchiveBatch(targetIDs)
+	if childCount == 0 && len(orphanWTs) == 0 {
 		ctrl.host.ArchiveSession(sid)
 		return
 	}
-	sess, _ := ctrl.host.FindSession(sid)
-	projRoot := ""
-	if proj, ok := ctrl.host.FindProject(sess.ProjectID); ok {
-		projRoot = proj.RootPath
+	var firstWT OrphanWorktreeTarget
+	if len(orphanWTs) > 0 {
+		firstWT = orphanWTs[0]
 	}
 	st := ctrl.host.OrphanConfirm()
 	*st = OrphanConfirm{
-		Open:         true,
-		Action:       "archive",
-		SessionID:    sid,
-		ProjectID:    sess.ProjectID,
-		ProjectRoot:  projRoot,
-		WorktreePath: sess.WorktreePath,
-		Branch:       sess.Branch,
+		Open:            true,
+		Action:          "archive",
+		SessionID:       sid,
+		SessionIDs:      targetIDs,
+		ChildCount:      childCount,
+		RunningCount:    runningCount,
+		ProjectID:       firstWT.ProjectID,
+		ProjectRoot:     firstWT.ProjectRoot,
+		WorktreePath:    firstWT.WorktreePath,
+		Branch:          firstWT.Branch,
+		OrphanWorktrees: orphanWTs,
 	}
 	ctrl.host.InvalidateAllWindows()
 }
@@ -168,7 +227,7 @@ func renderActionButton(c *ui.Context, o kit.AgentReqButtonOpts) ui.Element {
 	return btn
 }
 
-// RenderOrphanDeleteModal draws the confirmation modal when archiving/deleting the last occupant of a worktree.
+// RenderOrphanDeleteModal draws the confirmation modal when archiving/deleting a session family or last worktree occupant.
 func (ctrl *Controller) RenderOrphanDeleteModal(
 	c *ui.Context, _ *ui.Theme, p kit.Palette, tones kit.AgentTones, surf kit.AgentSurfaceSpec, tx locales.Messages,
 ) {
@@ -177,6 +236,10 @@ func (ctrl *Controller) RenderOrphanDeleteModal(
 	}
 	st := ctrl.host.OrphanConfirm()
 	if st == nil || !st.Open {
+		return
+	}
+	if st.Action == "archive" && st.ChildCount > 0 {
+		ctrl.renderArchiveFamilyConfirmModal(c, p, tones, surf, tx, st)
 		return
 	}
 	ds := ctrl.host.DraftState()
@@ -237,6 +300,89 @@ func (ctrl *Controller) RenderOrphanDeleteModal(
 						st.Open = false
 						runSessionAction(targetSID, act)
 						ctrl.RemoveWorktree(srvID, targetWT, targetRoot, true)
+					},
+				})
+			})
+		})
+	})
+}
+
+func (ctrl *Controller) renderArchiveFamilyConfirmModal(
+	c *ui.Context, p kit.Palette, tones kit.AgentTones, surf kit.AgentSurfaceSpec, tx locales.Messages, st *OrphanConfirm,
+) {
+	disableMotion := ctrl.host.MotionDisabled(c)
+	title := tx.AgentArchiveFamilyTitle(st.ChildCount)
+	body := tx.AgentArchiveFamilyDetail(st.ChildCount)
+	if st.RunningCount > 0 {
+		body = tx.AgentArchiveFamilyDetailRunning(st.ChildCount, st.RunningCount)
+	}
+	wtNote := ""
+	if len(st.OrphanWorktrees) == 1 {
+		wtNote = tx.AgentArchiveFamilyWorktreeNote(pathfmt.ShortenHomeInText(st.OrphanWorktrees[0].WorktreePath))
+	} else if len(st.OrphanWorktrees) > 1 {
+		wtNote = tx.AgentArchiveFamilyWorktreesNote(len(st.OrphanWorktrees))
+	}
+	targetIDs := st.SessionIDs
+	if len(targetIDs) == 0 && st.SessionID != "" {
+		targetIDs = []string{st.SessionID}
+	}
+	ui.DialogBase(c.Key("orphan-wt-del-modal"), &st.Open, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
+		sheet := ctrl.host.ConfigureAdaptiveDialog(c, backdrop, panel, 440)
+		panel.Column().Gap(12).Background(surf.PopoverBg).
+			Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.32)).Clip().Label(title)
+		ctrl.host.StyleAdaptiveDialogPanel(c, panel, AdaptivePanelOpts{
+			Sheet:         sheet,
+			BorderColor:   surf.PopoverBorder,
+			DesktopRadius: 16,
+			TopPad:        18,
+			HorizPad:      18,
+			BottomPad:     18,
+		})
+		panel.Children(func() {
+			ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(p.Text)
+			ui.Text(c, body).FontSize(12.5).TextColor(tones.Secondary)
+			if wtNote != "" {
+				ui.Text(c, wtNote).FontSize(12).TextColor(tones.Tertiary)
+			}
+			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+				renderActionButton(c, kit.AgentReqButtonOpts{
+					Palette: p, Tones: tones, Surface: surf, Key: "archive-fam-cancel",
+					Label: tx.AgentReqCancel(), Disabled: st.Busy, DisableMotion: disableMotion,
+					OnClick: func() { st.Open = false },
+				})
+				if len(st.OrphanWorktrees) == 0 {
+					renderActionButton(c, kit.AgentReqButtonOpts{
+						Palette: p, Tones: tones, Surface: surf, Key: "archive-fam-confirm",
+						Label: tx.AgentArchiveFamilyConfirm(), Danger: true, Disabled: st.Busy, DisableMotion: disableMotion,
+						OnClick: func() {
+							ids := append([]string(nil), targetIDs...)
+							st.Open = false
+							ctrl.host.ArchiveSessions(ids)
+						},
+					})
+					return
+				}
+				renderActionButton(c, kit.AgentReqButtonOpts{
+					Palette: p, Tones: tones, Surface: surf, Key: "archive-fam-keep",
+					Label: tx.AgentArchiveFamilyKeepWorktrees(), Disabled: st.Busy, DisableMotion: disableMotion,
+					OnClick: func() {
+						ids := append([]string(nil), targetIDs...)
+						st.Open = false
+						ctrl.host.ArchiveSessions(ids)
+					},
+				})
+				renderActionButton(c, kit.AgentReqButtonOpts{
+					Palette: p, Tones: tones, Surface: surf, Key: "archive-fam-delete-wt",
+					Label: tx.AgentArchiveFamilyDeleteWorktrees(), Danger: true, Disabled: st.Busy, DisableMotion: disableMotion,
+					OnClick: func() {
+						ids := append([]string(nil), targetIDs...)
+						wts := append([]OrphanWorktreeTarget(nil), st.OrphanWorktrees...)
+						st.Open = false
+						ctrl.host.ArchiveSessions(ids)
+						for _, wt := range wts {
+							ctrl.RemoveWorktree(ctrl.orphanRemovalServerID(wt.SessionID), wt.WorktreePath, wt.ProjectRoot, true)
+						}
 					},
 				})
 			})

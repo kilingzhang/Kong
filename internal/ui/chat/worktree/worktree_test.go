@@ -11,9 +11,13 @@ import (
 )
 
 type stubHost struct {
-	draft    DraftState
-	orphan   OrphanConfirm
-	sessions []agentproto.Session
+	draft       DraftState
+	orphan      OrphanConfirm
+	sessions    []agentproto.Session
+	projects    map[string]agentproto.Project
+	groups      map[string]string
+	archivedIDs []string
+	removedWTs  []string
 }
 
 func (s *stubHost) LocalServerID() string { return "local" }
@@ -36,7 +40,14 @@ func (s *stubHost) FindSessionAny(id string) (agentproto.Session, bool) { return
 func (s *stubHost) AllSessions() ([]agentproto.Session, []agentproto.Session) {
 	return s.sessions, nil
 }
-func (s *stubHost) FindProject(string) (agentproto.Project, bool) { return agentproto.Project{}, false }
+func (s *stubHost) SidebarSessionGroups() map[string]string { return s.groups }
+func (s *stubHost) FindProject(id string) (agentproto.Project, bool) {
+	if s.projects != nil {
+		p, ok := s.projects[id]
+		return p, ok
+	}
+	return agentproto.Project{}, false
+}
 func (s *stubHost) PaneLocalBranches(string) []string               { return nil }
 func (s *stubHost) OpenBranchesPopover(*ui.Context, string)         {}
 func (s *stubHost) LoadBranchesIfEmpty(string, string)              {}
@@ -44,7 +55,8 @@ func (s *stubHost) OnCheckoutPRResult(string, string, string, string, error) {}
 func (s *stubHost) OnRebindPane(string, string, string)             {}
 func (s *stubHost) RestoreSetupDraft(string, string, []string)      {}
 func (s *stubHost) ActivateOrOpenTerminalByID(string)               {}
-func (s *stubHost) ArchiveSession(string)                           {}
+func (s *stubHost) ArchiveSession(id string)                        { s.archivedIDs = append(s.archivedIDs, id) }
+func (s *stubHost) ArchiveSessions(ids []string)                    { s.archivedIDs = append(s.archivedIDs, ids...) }
 func (s *stubHost) DeleteSession(string)                            {}
 func (s *stubHost) CallAgentRPCWithGeneration(context.Context, string, string, any, any) error {
 	return nil

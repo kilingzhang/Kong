@@ -3,13 +3,12 @@ package kit
 import (
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
-// applyMobileSheetGlass applies Liquid Glass to mobile bottom sheets when
-// active, keeping strong theme-tinted readability over dimmed backdrops, and
-// falls back cleanly to an opaque surface otherwise.
+// ApplyMobileSheetGlass applies a frosted raised surface to mobile bottom sheets
+// when active without invoking multi-pass Metal backdrop blur shaders, and falls
+// back cleanly to an opaque surface otherwise.
 func ApplyMobileSheetGlass(c *ui.Context, panel ui.Element, bg ui.Color) bool {
 	solid := bg
 	solid.A = 255
@@ -17,15 +16,11 @@ func ApplyMobileSheetGlass(c *ui.Context, panel ui.Element, bg ui.Color) bool {
 		panel.Background(solid)
 		return false
 	}
-	tintAlpha := float32(0.88)
+	tintAlpha := float32(0.98)
 	if c.Theme().Dark {
-		tintAlpha = 0.84
+		tintAlpha = 0.96
 	}
-	panel.Material(glass.Glass{
-		Style:   glass.Regular,
-		Tint:    solid.Alpha(tintAlpha),
-		Clarity: 0.10,
-	})
+	panel.Background(solid.Alpha(tintAlpha))
 	return true
 }
 
@@ -217,7 +212,7 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 			panel = ui.Column(c.Key(key)).FillWidth().MaxHeightPercent(maxPct).
 				Padding(4, 14, panelPadBottom, 14).Gap(8).
 				Radius(20, 20, 0, 0).Clip().
-				Shadow(0, -8, 28, 0, ui.RGBA(0, 0, 0, 0.28)).
+				Shadow(0, -4, 14, 0, ui.RGBA(0, 0, 0, 0.22)).
 				Role(ui.RoleDialog).Label(title).IgnoreInput(!isOpen)
 			ApplyMobileSheetGlass(c, panel, bg)
 			// Absorb clicks inside the sheet so they don't dismiss the backdrop.
@@ -260,10 +255,8 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 			backdrop.Background(ui.RGBA(0, 0, 0, 0.44*(1-dragFrac)))
 			if shown.Y < -0.5 {
 				up := -shown.Y
-				// Keep the bottom edge glued to the keyboard/screen floor while stretching upward.
-				panel.Translate(0, up)
-				stretchedPct := min(float32(94), maxPct+(up/72)*12)
-				panel.MaxHeightPercent(stretchedPct)
+				// Gently damp upward overdrag without mutating MaxHeightPercent, avoiding full sheet relayout per frame.
+				panel.Translate(0, up*0.78)
 			}
 			if !isOpen && !born && (!panel.Transitioning() || shown.Y >= closedY-2) {
 				ClearPhoneModalUnderlayProgress(c, key)

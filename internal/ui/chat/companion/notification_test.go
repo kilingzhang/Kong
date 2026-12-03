@@ -104,3 +104,117 @@ func TestSystemEventNotificationRowsRenderAndInteract(t *testing.T) {
 		_ = f.Close()
 	}
 }
+
+func TestBatchedSystemEventNotificationRowRenderAndInteract(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	ctrl := NewController(nil)
+
+	var openedID string
+	batched := &RenderItem{
+		ItemKey: "batch-wake-1",
+		Source:  agentproto.TurnItemSourceSessionWake,
+		Status:  agentproto.SubagentStatusCompleted,
+		Text:    "Callback Wake Test 1",
+		Query:   "sess-wake-1",
+		SystemEvents: []agentproto.PendingSystemEvent{
+			{
+				ID:              "ev-0",
+				Kind:            agentproto.TurnItemSourceSessionWake,
+				Status:          agentproto.SubagentStatusCompleted,
+				Title:           "Callback Wake Test 1",
+				SourceSessionID: "sess-wake-1",
+				Detail:          "completed",
+				Body:            "Callback test #1 OK.",
+			},
+			{
+				ID:              "ev-1",
+				Kind:            agentproto.TurnItemSourceSessionWake,
+				Status:          agentproto.SubagentStatusCompleted,
+				Title:           "Callback Wake Test 2",
+				SourceSessionID: "sess-wake-2",
+				Detail:          "completed",
+				Body:            "Callback test #2 OK.",
+			},
+			{
+				ID:     "ev-2",
+				Kind:   agentproto.TurnItemSourceExtensionEvent,
+				Status: agentproto.SubagentStatusFailed,
+				Title:  "Spec Review",
+				Detail: "artideck",
+				Body:   "Layout adjustments required.",
+			},
+		},
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		tones := kit.AgentChatTones(0, c.Theme(), p)
+		ui.Column(c.Key("batched-notif-harness")).Fill().Padding(16).Gap(10).Background(p.Canvas).Children(func() {
+			ctrl.RenderNotificationRow(c, NotificationRowArgs{
+				Theme:   c.Theme(),
+				Palette: p,
+				Tones:   tones,
+				Tx:      tx,
+				BlockID: "blk-batch",
+				Item:    batched,
+				OnOpenSession: func(sid string) {
+					openedID = sid
+				},
+			})
+		})
+	}, 680, 240)
+	tester.Frame()
+
+	for _, want := range []string{
+		tx.SysNotifSessionWakeDoneFmt("Callback Wake Test 1"),
+		tx.SysNotifSessionWakeDoneFmt("Callback Wake Test 2"),
+		tx.SysNotifExtensionEventFmt("artideck") + " · Spec Review",
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("expected batched notification headline %q, got %v", want, tester.Texts())
+		}
+	}
+
+	if err := tester.Click(tx.SysNotifOpenSession()); err != nil {
+		t.Fatalf("click Open session failed: %v", err)
+	}
+	if openedID != "sess-wake-1" {
+		t.Fatalf("expected openedID=sess-wake-1, got %q", openedID)
+	}
+
+	if err := tester.Click(tx.SysNotifShowDetails()); err != nil {
+		t.Fatalf("click Details failed: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("Callback test #1 OK.") {
+		t.Fatalf("expected first batched notification body expanded, got %v", tester.Texts())
+	}
+	if tester.HasText("Callback test #2 OK.") {
+		t.Fatalf("expected second batched notification body to stay collapsed until toggled")
+	}
+
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name string
+			dark bool
+		}{
+			{"batched_system_notifications_light.png", false},
+			{"batched_system_notifications_dark.png", true},
+		} {
+			tester.SetDark(tc.dark)
+			tester.Frame()
+			f, err := os.Create(filepath.Join(dir, tc.name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := png.Encode(f, tester.Image()); err != nil {
+				_ = f.Close()
+				t.Fatal(err)
+			}
+			_ = f.Close()
+		}
+	}
+}

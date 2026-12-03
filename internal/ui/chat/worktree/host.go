@@ -30,6 +30,7 @@ type Host interface {
 	FindSession(sessionID string) (agentproto.Session, bool)
 	FindSessionAny(sessionID string) (agentproto.Session, bool)
 	AllSessions() (active []agentproto.Session, archived []agentproto.Session)
+	SidebarSessionGroups() map[string]string
 	FindProject(projectID string) (agentproto.Project, bool)
 	PaneLocalBranches(blockID string) []string
 	OpenBranchesPopover(c *ui.Context, blockID string)
@@ -39,6 +40,7 @@ type Host interface {
 	RestoreSetupDraft(blockID, prompt string, atts []string)
 	ActivateOrOpenTerminalByID(terminalID string)
 	ArchiveSession(sessionID string)
+	ArchiveSessions(sessionIDs []string)
 	DeleteSession(sessionID string)
 	CallAgentRPCWithGeneration(ctx context.Context, serverID, method string, params, out any) error
 	BeginSettingsFetch() (alreadyLoading bool)

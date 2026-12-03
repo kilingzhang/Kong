@@ -156,8 +156,13 @@ func (c *Controller) Enqueue(req EnqueueRequest) Entry {
 	sid, _ := splitServerEntityID(req.SessionID)
 	c.seq++
 	id := fmt.Sprintf("outbox-%d-%d", time.Now().UnixMilli(), c.seq)
+	gwHostID := ""
+	if c.host != nil {
+		gwHostID = strings.TrimSpace(c.host.ActiveGatewayHostID())
+	}
 	entry := Entry{
 		ID:              id,
+		GatewayHostID:   gwHostID,
 		SessionID:       req.SessionID,
 		ServerID:        normalizeServerID(sid),
 		BlockID:         req.BlockID,
@@ -182,6 +187,13 @@ func (c *Controller) Enqueue(req EnqueueRequest) Entry {
 	return entry
 }
 
+func (c *Controller) matchesActiveGateway(e Entry) bool {
+	if c == nil || c.host == nil {
+		return true
+	}
+	return c.host.MatchesGatewayHostID(e.GatewayHostID)
+}
+
 // EntriesForSession returns queued or failed outbox items belonging to sessionID.
 func (c *Controller) EntriesForSession(sessionID string) []Entry {
 	if c == nil || sessionID == "" {
@@ -193,7 +205,7 @@ func (c *Controller) EntriesForSession(sessionID string) []Entry {
 	}
 	var out []Entry
 	for _, e := range c.entries {
-		if e.SessionID == sessionID {
+		if e.SessionID == sessionID && c.matchesActiveGateway(e) {
 			out = append(out, e)
 		}
 	}
@@ -284,6 +296,9 @@ func (c *Controller) DrainForAllConnected() {
 	}
 	seen := make(map[string]bool)
 	for _, e := range c.entries {
+		if !c.matchesActiveGateway(e) {
+			continue
+		}
 		sid := normalizeServerID(e.ServerID)
 		if seen[sid] {
 			continue
@@ -311,13 +326,16 @@ func (c *Controller) DrainForServer(sid string) {
 	}
 	busySessions := make(map[string]bool)
 	for _, e := range c.entries {
+		if !c.matchesActiveGateway(e) {
+			continue
+		}
 		if e.State == StateSending || c.inFlight[e.ID] {
 			busySessions[e.SessionID] = true
 		}
 	}
 	for i := range c.entries {
 		entry := &c.entries[i]
-		if normalizeServerID(entry.ServerID) != sid || entry.State != StateQueued || busySessions[entry.SessionID] {
+		if !c.matchesActiveGateway(*entry) || normalizeServerID(entry.ServerID) != sid || entry.State != StateQueued || busySessions[entry.SessionID] {
 			continue
 		}
 		entry.State = StateSending

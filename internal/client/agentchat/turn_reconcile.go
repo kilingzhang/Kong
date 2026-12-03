@@ -423,6 +423,9 @@ func mergeCompletedTurnAttachments(existing *RenderItem, ti agentproto.TurnItem)
 	if len(ti.Subagents) > 0 {
 		existing.Subagents = CloneSubagents(ti.Subagents)
 	}
+	if len(ti.SystemEvents) > 0 {
+		existing.SystemEvents = agentproto.ClonePendingSystemEventSlice(ti.SystemEvents)
+	}
 	if len(ti.ExtensionOverlays) > 0 {
 		if existing.ExtensionOverlays == nil {
 			existing.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, len(ti.ExtensionOverlays))
@@ -549,6 +552,7 @@ func insertCompletedTurnItem(sv *SessionCore, rc *reconcileTurnCtx, i int) {
 		Mentions:           CloneMentions(ti.Mentions),
 		Citations:          CloneCitations(ti.Citations),
 		Subagents:          CloneSubagents(ti.Subagents),
+		SystemEvents:       agentproto.ClonePendingSystemEventSlice(ti.SystemEvents),
 		ApprovalOutcome:    ti.ApprovalOutcome,
 		HandlerAttribution: ti.HandlerAttribution,
 		AnsweredInput:      CloneAnsweredInputRecord(ti.AnsweredInput),

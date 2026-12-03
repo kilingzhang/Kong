@@ -95,6 +95,7 @@ type RenderItem struct {
 	Mentions           []agentproto.MentionInput
 	Citations          *agentproto.MemoryCitationMeta
 	Subagents          []agentproto.SubagentStateMeta
+	SystemEvents       []agentproto.PendingSystemEvent
 	SchedulerEvent     *agentproto.SchedulerEventMeta
 	SessionProposal    *agentproto.SessionProposalMeta
 	ArtifactCard       *agentproto.ArtifactCardMeta

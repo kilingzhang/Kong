@@ -207,8 +207,8 @@ func (h *workspaceHost) ExtUsesEmbeddedPageChrome(pageAny any) bool {
 	page, _ := pageAny.(*extensionsui.PageSurface)
 	return page != nil && (page.InlineArtideck != nil || page.SidebarAction != nil)
 }
-func (h *workspaceHost) ExtEnabledSidebarActions() []workspace.RightPanelExtensionAction {
-	entries := h.a.subsystems.extUI.EnabledSidebarActions()
+func (h *workspaceHost) ExtEnabledSidebarActions(serverID string) []workspace.RightPanelExtensionAction {
+	entries := h.a.subsystems.extUI.EnabledSidebarActionsForServer(serverID)
 	if len(entries) == 0 {
 		return nil
 	}

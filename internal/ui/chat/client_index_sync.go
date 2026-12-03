@@ -95,8 +95,7 @@ func (a *Controller) HandleAgentServerEvent(evType string, raw json.RawMessage) 
 	case "worktree_settings_changed":
 		var settings agentproto.WorktreeSettings
 		if json.Unmarshal(raw, &settings) == nil {
-			cp := settings
-			a.State.WtPrefsA.Settings = &cp
+			a.Host.WorktreeUI().ApplyServerSettings(gateway.LocalServerID, settings)
 			return true
 		}
 	case "provider_binary_changed":

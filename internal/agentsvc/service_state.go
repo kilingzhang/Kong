@@ -148,10 +148,11 @@ type bgSearchRecoveryState struct {
 }
 
 type archiveSweepState struct {
-	autoArchiveMu      sync.Mutex
-	autoArchiveSweepMu sync.Mutex
-	autoArchiveCfg     agentproto.ArchivePolicyConfig
-	autoArchiveTimer   *time.Timer
+	autoArchiveMu        sync.Mutex
+	autoArchiveSweepMu   sync.Mutex
+	autoArchiveCfg       agentproto.ArchivePolicyConfig
+	autoArchiveTimer     *time.Timer
+	sidebarSessionGroups map[string]string
 }
 
 type worktreeServiceState struct {

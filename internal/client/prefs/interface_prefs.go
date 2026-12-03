@@ -30,6 +30,7 @@ type InterfacePreferences struct {
 	Language                      string            `json:"language"`
 	Scheme                        int               `json:"scheme"`
 	Material                      int               `json:"material"`
+	MobileMaterial                *int              `json:"mobileMaterial,omitempty"`
 	Density                       int               `json:"density"`
 	Motion                        int               `json:"motion"`
 	StreamHaptics                 bool              `json:"streamHaptics"`
@@ -83,16 +84,12 @@ type InterfacePreferences struct {
 }
 
 func DefaultInterfacePreferences() InterfacePreferences {
-	// The default sidebar follows the measured the reference app width; a saved width still wins.
-	// Mobile/iPad defaults to Liquid Glass (Material=0) via MyGo plugins/glass,
-	// while desktop keeps Classic (Material=1) as the default.
-	defaultMaterial := 1
-	if !PlatformDesktop {
-		defaultMaterial = 0
-	}
+	// Keep Material=1 as the shared desktop default and leave MobileMaterial nil
+	// so mobile defaults to Liquid Glass (0) via EffectiveMaterial without
+	// overwriting desktop's Classic (1) appearance across mesh sync.
 	return InterfacePreferences{
 		Scheme:                        0,
-		Material:                      defaultMaterial,
+		Material:                      1,
 		StreamHaptics:                 true,
 		Tint:                          true,
 		GlassPanes:                    true,
@@ -126,9 +123,35 @@ func DefaultInterfacePreferences() InterfacePreferences {
 	}
 }
 
+func (p InterfacePreferences) EffectiveMaterial(desktop bool) int {
+	if desktop {
+		return max(0, min(1, p.Material))
+	}
+	if p.MobileMaterial != nil {
+		return max(0, min(1, *p.MobileMaterial))
+	}
+	return 0
+}
+
+func (p *InterfacePreferences) SetEffectiveMaterial(desktop bool, v int) {
+	if p == nil {
+		return
+	}
+	clamped := max(0, min(1, v))
+	if desktop {
+		p.Material = clamped
+		return
+	}
+	p.MobileMaterial = &clamped
+}
+
 func (p *InterfacePreferences) Normalize() {
 	p.Scheme = max(0, min(2, p.Scheme))
 	p.Material = max(0, min(1, p.Material))
+	if p.MobileMaterial != nil {
+		v := max(0, min(1, *p.MobileMaterial))
+		p.MobileMaterial = &v
+	}
 	p.Density = max(0, min(1, p.Density))
 	p.Motion = max(0, min(3, p.Motion))
 	p.Layout = max(0, min(2, p.Layout))

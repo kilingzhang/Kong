@@ -270,3 +270,226 @@ func TestSystemEventChannelSeparationAndDrain(t *testing.T) {
 		return n >= 2 && len(svc.PendingSystemEvents(target.ID)) == 0
 	}, "expected pending system event to drain and clear")
 }
+
+func TestSystemEventBatchDrainAndRestore(t *testing.T) {
+	t.Run("parallel_wakes_drain_into_single_turn_and_normalize_multi_row", func(t *testing.T) {
+		svc, err := New(Options{StateDir: t.TempDir()})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = svc.Close() }()
+
+		drv := &crossEngineSteerMockDriver{name: agentproto.DriverClaude}
+		svc.RegisterDriver(drv)
+		proj, _, err := svc.AddProject("BatchWake", t.TempDir())
+		if err != nil {
+			t.Fatalf("AddProject: %v", err)
+		}
+		parent, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+			ProjectID:   proj.ID,
+			Title:       "Batch Parent",
+			Engine:      agentproto.EngineClaude,
+			Model:       "claude-sonnet-4-5",
+			RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+		})
+		if err != nil {
+			t.Fatalf("CreateSession parent: %v", err)
+		}
+
+		if _, _, err := svc.StartTurnWithOptions(context.Background(), parent.ID, "Parent busy turn", agentproto.TurnOptions{SkipTranslation: true}); err != nil {
+			t.Fatalf("StartTurn parent: %v", err)
+		}
+		waitUntilWake(t, 2*time.Second, func() bool {
+			drv.mu.Lock()
+			defer drv.mu.Unlock()
+			return drv.activeSessions[parent.ID] != nil
+		}, "parent turn did not start")
+
+		var childIDs []string
+		for _, title := range []string{"Child 1", "Child 2", "Child 3"} {
+			raw, err := svc.HandleSessionStartMCP(context.Background(), parent.ID, json.RawMessage(`{"title":"`+title+`","prompt":"Work","wake_when_done":true}`))
+			if err != nil {
+				t.Fatalf("HandleSessionStartMCP %s: %v", title, err)
+			}
+			var started struct {
+				SessionID string `json:"session_id"`
+			}
+			_ = json.Unmarshal(raw, &started)
+			childIDs = append(childIDs, started.SessionID)
+		}
+
+		waitUntilWake(t, 2*time.Second, func() bool {
+			drv.mu.Lock()
+			defer drv.mu.Unlock()
+			for _, cid := range childIDs {
+				if drv.activeSessions[cid] == nil {
+					return false
+				}
+			}
+			return true
+		}, "child turns did not start")
+
+		drv.mu.Lock()
+		parentPS := drv.activeSessions[parent.ID]
+		drv.mu.Unlock()
+
+		for idx, cid := range childIDs {
+			drv.mu.Lock()
+			cps := drv.activeSessions[cid]
+			drv.mu.Unlock()
+			cps.finishTurn("completed")
+			wantCount := idx + 1
+			waitUntilWake(t, 2*time.Second, func() bool {
+				return len(svc.PendingSystemEvents(parent.ID)) == wantCount
+			}, "expected wake event enqueued sequentially")
+		}
+
+		parentPS.finishTurn("completed")
+		waitUntilWake(t, 3*time.Second, func() bool {
+			if len(svc.PendingSystemEvents(parent.ID)) != 0 {
+				return false
+			}
+			for _, cid := range childIDs {
+				c, _, ok := svc.FindSession(cid)
+				if !ok || c.Lineage.WakeParentSessionID != "" {
+					return false
+				}
+			}
+			drv.mu.Lock()
+			defer drv.mu.Unlock()
+			return len(drv.startedPrompts) == 5
+		}, "expected 3 pending wakes to drain in a single batched turn")
+
+		drv.mu.Lock()
+		batchedPrompt := drv.startedPrompts[4]
+		drv.mu.Unlock()
+		for _, title := range []string{"Child 1", "Child 2", "Child 3"} {
+			if !strings.Contains(batchedPrompt, "title: "+title) {
+				t.Fatalf("expected batched wakeup prompt to contain %q, got:\n%s", title, batchedPrompt)
+			}
+		}
+
+		item := agentproto.TurnItem{ID: "u-batch", Kind: "user", Text: batchedPrompt}
+		svc.DecorateTurnItemAttribution(parent.ID, "turn-batch", &item)
+		if item.Kind != agentproto.TurnItemKindNotification || len(item.SystemEvents) != 3 {
+			t.Fatalf("expected batched item normalized with 3 SystemEvents, got kind=%q count=%d item=%+v", item.Kind, len(item.SystemEvents), item)
+		}
+		if item.SystemEvents[0].Title != "Child 1" || item.SystemEvents[1].Title != "Child 2" || item.SystemEvents[2].Title != "Child 3" {
+			t.Fatalf("unexpected batched SystemEvents order/titles: %+v", item.SystemEvents)
+		}
+	})
+
+	t.Run("incompatible_worktree_handoff_and_override_stay_unmerged", func(t *testing.T) {
+		svc, err := New(Options{StateDir: t.TempDir()})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = svc.Close() }()
+
+		proj, _, err := svc.AddProject("BatchCompat", t.TempDir())
+		if err != nil {
+			t.Fatalf("AddProject: %v", err)
+		}
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+			ProjectID:   proj.ID,
+			Title:       "Compat Sess",
+			Engine:      agentproto.EngineClaude,
+			Model:       "claude-sonnet-4-5",
+			RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+		})
+		if err != nil {
+			t.Fatalf("CreateSession: %v", err)
+		}
+		svc.queue.queueMu.Lock()
+		svc.queue.pendingSysEvents[sess.ID] = []pendingSystemEventRecord{
+			{
+				Event:  agentproto.PendingSystemEvent{ID: "e1", Kind: agentproto.TurnItemSourceSessionWake, Title: "W1"},
+				Prompt: agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{Kind: agentproto.TurnItemSourceSessionWake, Title: "W1", Body: "B1"}),
+			},
+			{
+				Event:  agentproto.PendingSystemEvent{ID: "e2", Kind: agentproto.TurnItemSourceSessionWake, Title: "W2"},
+				Prompt: agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{Kind: agentproto.TurnItemSourceSessionWake, Title: "W2", Body: "B2"}),
+			},
+			{
+				Event:  agentproto.PendingSystemEvent{ID: "e3", Kind: agentproto.TurnItemSourceWorktreeHandoff, Title: "wt/branch"},
+				Prompt: FormatWorktreeHandoffPrompt("wt/branch", "/tmp/wt", "Resume"),
+			},
+		}
+		batch, _, _, _, ok, popErr := svc.popNextDrainCandidateLocked(sess.ID)
+		remaining := len(svc.queue.pendingSysEvents[sess.ID])
+		svc.queue.queueMu.Unlock()
+		if popErr != nil || !ok || len(batch) != 2 || remaining != 1 {
+			t.Fatalf("expected 2 compatible events popped and 1 worktree_handoff left: ok=%v popErr=%v batch=%d rem=%d", ok, popErr, len(batch), remaining)
+		}
+
+		// ProfileOverride prevents batching into an earlier compatible record.
+		svc.queue.queueMu.Lock()
+		svc.queue.pendingSysEvents[sess.ID] = []pendingSystemEventRecord{
+			{
+				Event:  agentproto.PendingSystemEvent{ID: "e4", Kind: agentproto.TurnItemSourceSessionWake, Title: "W4"},
+				Prompt: agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{Kind: agentproto.TurnItemSourceSessionWake, Title: "W4", Body: "B4"}),
+			},
+			{
+				Event:  agentproto.PendingSystemEvent{ID: "e5", Kind: agentproto.TurnItemSourceSessionWake, Title: "W5"},
+				Prompt: agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{Kind: agentproto.TurnItemSourceSessionWake, Title: "W5", Body: "B5"}),
+				Opts:   agentproto.TurnOptions{ProfileOverride: &agentproto.ExecutionProfile{Driver: agentproto.DriverCodex}},
+			},
+		}
+		batch2, _, _, _, ok2, _ := svc.popNextDrainCandidateLocked(sess.ID)
+		remaining2 := len(svc.queue.pendingSysEvents[sess.ID])
+		svc.queue.queueMu.Unlock()
+		if !ok2 || len(batch2) != 1 || remaining2 != 1 {
+			t.Fatalf("expected ProfileOverride to stop batching: ok=%v batch=%d rem=%d", ok2, len(batch2), remaining2)
+		}
+	})
+
+	t.Run("failed_batch_drain_restores_all_events_in_order", func(t *testing.T) {
+		svc, err := New(Options{StateDir: t.TempDir()})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = svc.Close() }()
+
+		// No driver registered for claude so StartTurnWithOptions fails when draining.
+		proj, _, err := svc.AddProject("BatchRestore", t.TempDir())
+		if err != nil {
+			t.Fatalf("AddProject: %v", err)
+		}
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+			ProjectID:   proj.ID,
+			Title:       "Restore Sess",
+			Engine:      agentproto.EngineClaude,
+			Model:       "claude-sonnet-4-5",
+			RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+		})
+		if err != nil {
+			t.Fatalf("CreateSession: %v", err)
+		}
+
+		batch := []pendingSystemEventRecord{
+			{
+				Event:  agentproto.PendingSystemEvent{ID: "r1", Kind: agentproto.TurnItemSourceSessionWake, Title: "First"},
+				Prompt: agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{Kind: agentproto.TurnItemSourceSessionWake, Title: "First", Body: "1"}),
+			},
+			{
+				Event:  agentproto.PendingSystemEvent{ID: "r2", Kind: agentproto.TurnItemSourceSessionWake, Title: "Second"},
+				Prompt: agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{Kind: agentproto.TurnItemSourceSessionWake, Title: "Second", Body: "2"}),
+			},
+		}
+		svc.queue.queueMu.Lock()
+		svc.queue.pendingSysEvents[sess.ID] = []pendingSystemEventRecord{{
+			Event:  agentproto.PendingSystemEvent{ID: "r3", Kind: agentproto.TurnItemSourceSessionWake, Title: "Third"},
+			Prompt: agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{Kind: agentproto.TurnItemSourceSessionWake, Title: "Third", Body: "3"}),
+		}}
+		svc.queue.queueMu.Unlock()
+
+		_, drainErr := svc.drainPendingSystemEvents(sess.ID, sess, batch)
+		if drainErr == nil {
+			t.Fatal("expected drainPendingSystemEvents to fail without registered driver")
+		}
+		restored := svc.PendingSystemEvents(sess.ID)
+		if len(restored) != 3 || restored[0].ID != "r1" || restored[1].ID != "r2" || restored[2].ID != "r3" {
+			t.Fatalf("expected original batch order restored ahead of r3, got %+v", restored)
+		}
+	})
+}

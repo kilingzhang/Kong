@@ -312,10 +312,26 @@ func (g *Manager) ConnectServerAsync() {
 			}
 			g.PollServerStatus(gen)
 			g.FlushServerEdits()
+			g.profileSync().FlushPending()
+			g.host.OnGatewayConnectedFlush()
 			g.host.InvalidateAllWindows()
 			g.host.SyncTrayMenu()
 		})
 	}()
+}
+
+// HandleGatewayClientEvent routes an incoming gateway event only while cli
+// remains the active kongrpc client, avoiding g.srv.Gen races on fast switches.
+func (g *Manager) HandleGatewayClientEvent(cli *kongrpc.Client, ev kongrpc.SequencedEvent) {
+	if g == nil || cli == nil {
+		return
+	}
+	g.host.PostHubUIUpdate(func() {
+		if g.ActiveKongdClient() != cli {
+			return
+		}
+		g.handleGatewaySequencedEventOnMain(ev)
+	})
 }
 
 func (g *Manager) HandleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent) {
@@ -323,13 +339,18 @@ func (g *Manager) HandleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEv
 		if g.srv.Gen != gen {
 			return
 		}
-		// Route peer-forwarded mesh events (`ev.NodeID != ""`) to the matching
-		// peer node state over this single ingress connection.
-		evSID := g.EventServerID(ev.NodeID)
-		if evSID != LocalServerID {
-			g.HandleMeshNodeEvent(evSID, ev)
-			return
-		}
+		g.handleGatewaySequencedEventOnMain(ev)
+	})
+}
+
+func (g *Manager) handleGatewaySequencedEventOnMain(ev kongrpc.SequencedEvent) {
+	// Route peer-forwarded mesh events (`ev.NodeID != ""`) to the matching
+	// peer node state over this single ingress connection.
+	evSID := g.EventServerID(ev.NodeID)
+	if evSID != LocalServerID {
+		g.HandleMeshNodeEvent(evSID, ev)
+		return
+	}
 		if ev.Type == "remote_command" {
 			var cmd kongproto.ClientCommand
 			if json.Unmarshal(ev.Data, &cmd) == nil {
@@ -338,7 +359,7 @@ func (g *Manager) HandleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEv
 			return
 		}
 		if ev.Type == "server_stopping" {
-			g.HandleGatewayStoppingEvent(gen, ev.Data)
+			g.HandleGatewayStoppingEvent(g.srv.Gen, ev.Data)
 			return
 		}
 		if ev.Type == "server_presence_changed" {
@@ -373,10 +394,13 @@ func (g *Manager) HandleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEv
 			if json.Unmarshal(ev.Data, &nc) == nil {
 				g.StoreNodeConfig(ev.NodeID, nc)
 				if g.EventServerID(ev.NodeID) == LocalServerID {
-					g.prefs.Interface.FavoriteModels = append([]string(nil), nc.Integrations.FavoriteModels...)
+					g.profileSync().NoteServerNodeConfig(LocalServerID, nc)
+					ApplyLocalNodeConfigToPrefs(g.prefs, nc)
 					if g.host.IsDesktopPlatform() {
 						g.host.ApplyLocalNodeOnboarding(nc)
 					}
+				} else {
+					g.profileSync().NoteServerNodeConfig(g.EventServerID(ev.NodeID), nc)
 				}
 			}
 		case "mesh_nodes_changed":
@@ -385,9 +409,9 @@ func (g *Manager) HandleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEv
 				g.ApplyMeshNodesSnapshot(list.Nodes)
 			}
 		case "draft_changed":
-			g.host.HandleServerDraftChangedEvent(ev.NodeID, ev.Data)
+			g.host.HandleServerDraftChangedEvent(LocalServerID, ev.Data)
 		case "session_overlay_updated":
-			g.HandleServerOverlayUpdatedEvent(ev.NodeID, ev.Data)
+			g.HandleServerOverlayUpdatedEvent(LocalServerID, ev.Data)
 		case "hosts_changed":
 			var out kongproto.HostsListOutput
 			if len(ev.Data) > 0 && json.Unmarshal(ev.Data, &out) == nil && (out.Hash != "" || len(out.Hosts) > 0) {
@@ -433,7 +457,6 @@ func (g *Manager) HandleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEv
 		if ev.Type != "agent_session_event" && ev.Type != "agent_session_events_batch" && ev.Type != "terminal_event" {
 			g.host.SyncTrayMenu()
 		}
-	})
 }
 
 func (g *Manager) HandleGatewayStoppingEvent(gen uint64, data json.RawMessage) {

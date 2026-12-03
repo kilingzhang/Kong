@@ -25,6 +25,11 @@ func (w *Controller) renderRightPanelFilesSurface(c *ui.Context, rc *rightPanelR
 	}
 	barH := w.TouchControlSize(c, 32)
 	btnSz := w.TouchControlSize(c, 22)
+	btnRadius := float32(6)
+	if w.UseTouchUI(c) {
+		btnRadius = 8
+	}
+	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 	ui.Row(c.Key("rp-files-bar-"+subBlk.ID)).FillWidth().Height(barH).Shrink(0).Padding(0, 12).Gap(6).AlignItems(ui.Center).Children(func() {
 		kit.ExplorerIcon.StandardView(c, p.Accent).Shrink(0)
 		ui.Text(c, rootLabel).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(pathfmt.ShortenHome(root))
@@ -35,28 +40,34 @@ func (w *Controller) renderRightPanelFilesSurface(c *ui.Context, rc *rightPanelR
 			hidIcon = kit.EyeSlashIcon
 			hidTip = tx.ExplorerHideHidden()
 		}
-		hidBtn := ui.ButtonBase(c.Key("rp-files-hid-"+subBlk.ID)).Size(btnSz, btnSz).Radius(6).Center().Shrink(0).
+		hidBtn := ui.ButtonBase(c.Key("rp-files-hid-"+subBlk.ID)).Size(btnSz, btnSz).Radius(btnRadius).Center().Shrink(0).
 			Label(hidTip).Tooltip(hidTip)
 		if hidBtn.Pressed() {
 			hidBtn.Background(p.Pressed)
-		} else if hidBtn.Hovered() {
+		} else if kit.TouchHover(c, hidBtn) {
 			hidBtn.Background(p.Hover)
 		}
+		kit.ApplyTouchPressScale(c, hidBtn, 0.92, disableMotion)
 		hidBtn.Children(func() { hidIcon.ActionView(c, tones.Secondary) })
 		hidBtn.OnClick(func() {
+			w.TouchHapticSelection(c)
 			subBlk.ExplorerShowHidden = !subBlk.ExplorerShowHidden
 			c.Services().Invalidate()
 		})
 
-		refBtn := ui.ButtonBase(c.Key("rp-files-ref-"+subBlk.ID)).Size(btnSz, btnSz).Radius(6).Center().Shrink(0).
+		refBtn := ui.ButtonBase(c.Key("rp-files-ref-"+subBlk.ID)).Size(btnSz, btnSz).Radius(btnRadius).Center().Shrink(0).
 			Label(tx.ExplorerRefresh()).Tooltip(tx.ExplorerRefresh())
 		if refBtn.Pressed() {
 			refBtn.Background(p.Pressed)
-		} else if refBtn.Hovered() {
+		} else if kit.TouchHover(c, refBtn) {
 			refBtn.Background(p.Hover)
 		}
+		kit.ApplyTouchPressScale(c, refBtn, 0.92, disableMotion)
 		refBtn.Children(func() { kit.RefreshIcon.ActionView(c, tones.Secondary) })
-		refBtn.OnClick(func() { w.host.RefreshExplorerPane(subBlk.ID) })
+		refBtn.OnClick(func() {
+			w.TouchHapticLight(c)
+			w.host.RefreshExplorerPane(subBlk.ID)
+		})
 	})
 	if surf.HeaderHairline.A > 0 {
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
@@ -115,8 +126,13 @@ func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPan
 				ui.Text(c, fmt.Sprintf("#%d", pr.Number)).Font(w.host.MonoFontFamily()).FontSize(12).TextColor(tones.Secondary).SingleLine()
 				ui.Box(c).Grow(1)
 				if pr.URL != "" {
-					openBtn := ui.ButtonBase(c.Key("rp-pr-gh-"+s.ID)).Height(24).Padding(0, 9).Radius(6).Gap(5).
+					openBtn := ui.ButtonBase(c.Key("rp-pr-gh-"+s.ID)).Height(w.TouchControlSize(c, 26)).Padding(0, 10).Radius(8).Gap(5).
 						AlignItems(ui.Center).Label(tx.RpPROpenInGitHub()).Background(surf.SegmentTrackBg)
+					if openBtn.Pressed() {
+						openBtn.Background(p.Pressed)
+					} else if kit.TouchHover(c, openBtn) {
+						openBtn.Background(p.Hover)
+					}
 					openBtn.Children(func() {
 						kit.ExternalOpenIcon.StandardView(c, tones.Secondary)
 						ui.Text(c, tx.RpPROpenInGitHub()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
@@ -169,9 +185,11 @@ func (w *Controller) renderRightPanelLinkedPRsSurface(c *ui.Context, rc *rightPa
 			for _, item := range rp.PROut.PullRequests {
 				pr := item
 				row := ui.ButtonBase(c.Key(fmt.Sprintf("rp-pr-row-%s-%d", rpID, pr.Number))).
-					FillWidth().Padding(8, 10).Radius(8).Gap(8).AlignItems(ui.Center).
+					FillWidth().MinHeight(w.TouchControlSize(c, 40)).Padding(8, 10).Radius(8).Gap(8).AlignItems(ui.Center).
 					Label(fmt.Sprintf("#%d %s", pr.Number, pr.Title))
-				if row.Hovered() {
+				if row.Pressed() {
+					row.Background(p.Pressed)
+				} else if kit.TouchHover(c, row) {
 					row.Background(surf.RowHover)
 				}
 				stLabel, stBg, stFg := prStateBadgeColors(p, tx, pr)

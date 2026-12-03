@@ -110,8 +110,11 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); !ok {
 		t.Fatal("expected compact pane overflow bottom sheet dialog")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.LayoutSplitH()); !ok {
-		t.Fatalf("compact pane action sheet is missing the original split action; texts=%v", tt.Texts())
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.PaletteTitle()); !ok {
+		t.Fatalf("phone pane action sheet is missing the quick switcher action; texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.LayoutSplitH()); ok {
+		t.Fatal("phone pane action sheet must omit desktop split actions")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -231,18 +234,16 @@ func TestPhoneWidthDesktopSessionNavigation(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	// The thread header keeps its phone action sheet on a mouse right click,
-	// which must not cost the header its window-drag region.
+	// Phone threads keep their actions in the mobile overflow sheet; a right
+	// click on the header must not open the desktop split/float pane menu.
 	if hdrTitle, ok := tt.AccessByRole(ui.RoleButton, sess.Title); !ok {
 		t.Fatal("expected the phone thread header title")
 	} else {
 		tt.RightClickAt(hdrTitle.Bounds.X+hdrTitle.Bounds.W/2, hdrTitle.Bounds.Y+hdrTitle.Bounds.H/2)
 		tt.Frame()
-		if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); !ok {
-			t.Fatal("right-clicking the phone thread header did not open the pane actions sheet")
+		if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); ok {
+			t.Fatal("right-clicking the phone thread header opened the desktop pane actions sheet")
 		}
-		tt.Key(0, ui.KeyEscape)
-		tt.Frame()
 	}
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 	pv.Draft = "Keep my draft"

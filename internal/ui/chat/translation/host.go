@@ -233,6 +233,7 @@ type Host interface {
 	NodeConfigFor(target string) (kongproto.NodeConfig, bool)
 	StoreNodeConfig(target string, nc kongproto.NodeConfig)
 	PushNodeConfigAsync(target string, nc kongproto.NodeConfig, apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error))
+	MutateNodeConfigAsync(target string, mutate func(*kongproto.NodeConfig), apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error))
 	FetchNodeConfigAsync(target string, onDone func(kongproto.NodeConfig, error))
 
 	RuntimeReady() bool

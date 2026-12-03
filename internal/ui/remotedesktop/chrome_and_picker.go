@@ -331,7 +331,7 @@ func (r *Controller) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette)
 							targetBlockID := st.connMeta.pickerTargetBlockID
 							st.pickerOpen = false
 							st.connMeta.pickerTargetBlockID = ""
-							if r.host.IsDesktopPlatform() {
+							if targetBlockID != "" || r.host.IsDesktopPlatform() {
 								if targetBlockID == "" {
 									targetBlockID = r.remoteDesktopWorkspaceAnchorBlockID()
 								}

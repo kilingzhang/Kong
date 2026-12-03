@@ -490,6 +490,10 @@ func TestCrossNodeComposerDraftsBidirectionalKeyQualificationAndLiveSync(t *test
 		return map[string]any{"deleted": true}, nil
 	})
 	a.setTestGateway(gw)
+	a.gwMgr().RecordServerAgentIndex("host:peer-b", agentproto.IndexSnapshot{
+		Revision: 1,
+		Sessions: []agentproto.Session{{ID: "sess-remote-1", ProjectID: "proj-remote", Status: "idle"}},
+	})
 
 	remoteSID := qualifyServerEntityID("host:peer-b", "sess-remote-1")
 	qualifiedKey := agentchat.SessionDraftKey(remoteSID)
@@ -684,6 +688,10 @@ func TestRemoteComposerDraftInFlightAndStaleBroadcastNeverRevertsCaret(t *testin
 		return req.Draft, nil
 	})
 	a.setTestGateway(gw)
+	a.gwMgr().RecordServerAgentIndex("host:peer-b", agentproto.IndexSnapshot{
+		Revision: 1,
+		Sessions: []agentproto.Session{{ID: "sess-remote-race", ProjectID: "proj-remote", Status: "idle"}},
+	})
 
 	remoteSID := qualifyServerEntityID("host:peer-b", "sess-remote-race")
 	qKey := agentchat.SessionDraftKey(remoteSID)

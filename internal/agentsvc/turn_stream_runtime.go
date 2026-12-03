@@ -106,6 +106,9 @@ func cloneTurnItem(it agentproto.TurnItem) agentproto.TurnItem {
 			cp.Subagents[i] = sub
 		}
 	}
+	if len(it.SystemEvents) > 0 {
+		cp.SystemEvents = agentproto.ClonePendingSystemEventSlice(it.SystemEvents)
+	}
 	if it.ExitCode != nil {
 		v := *it.ExitCode
 		cp.ExitCode = &v

@@ -241,3 +241,32 @@ func TestBootstrapStorePutPreservesMetadataAndCanonicalizesHostIDSelection(t *te
 		t.Fatalf("expected :relay secret migrated to new ID, got %q err=%v", string(rawRelay), err)
 	}
 }
+
+func TestBootstrapStoreBackgroundKeepAlivePersistence(t *testing.T) {
+	secrets := &memBootstrapSecrets{}
+	storePath := filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName)
+	store := gateway.NewBootstrapGatewayStore(storePath, secrets)
+	if !store.BackgroundKeepAlive() {
+		t.Fatal("expected BackgroundKeepAlive to default to true")
+	}
+	if err := store.SetBackgroundKeepAlive(false); err != nil {
+		t.Fatalf("SetBackgroundKeepAlive(false): %v", err)
+	}
+	reloaded := gateway.NewBootstrapGatewayStore(storePath, secrets)
+	if err := reloaded.Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if reloaded.BackgroundKeepAlive() {
+		t.Fatal("expected reloaded BackgroundKeepAlive=false after persistence")
+	}
+	if err := reloaded.SetBackgroundKeepAlive(true); err != nil {
+		t.Fatalf("SetBackgroundKeepAlive(true): %v", err)
+	}
+	reloaded2 := gateway.NewBootstrapGatewayStore(storePath, secrets)
+	if err := reloaded2.Load(); err != nil {
+		t.Fatalf("Load 2: %v", err)
+	}
+	if !reloaded2.BackgroundKeepAlive() {
+		t.Fatal("expected reloaded2 BackgroundKeepAlive=true after persistence")
+	}
+}

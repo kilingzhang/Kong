@@ -176,6 +176,27 @@ func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
 				RelayURL:        strings.TrimSpace(rec.RelayURL),
 			})
 		}
+		return
+	}
+	if gw := h.a.gateway(); gw != nil {
+		saveRec := rec
+		saveRec.Token = strings.TrimSpace(rec.Token)
+		saveRec.RelayURL = strings.TrimSpace(rec.RelayURL)
+		saveRec.TLSFingerprint = strings.TrimSpace(rec.TLSFingerprint)
+		mgr := h.a.gwMgr()
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			defer cancel()
+			var out kongproto.HostsPutOutput
+			if _, err := gw.CallNode(ctx, "", "hosts.put", kongproto.HostsPutInput{Host: saveRec}, &out); err == nil && (len(out.Hosts) > 0 || out.Hash != "") && mgr != nil {
+				mgr.RunHubUIUpdate(func() {
+					mgr.ApplyHostsListOutput(kongproto.HostsListOutput{
+						Hosts: out.Hosts,
+						Hash:  out.Hash,
+					})
+				})
+			}
+		}()
 	}
 }
 

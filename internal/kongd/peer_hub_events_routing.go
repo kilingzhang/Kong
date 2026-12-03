@@ -128,7 +128,9 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 	case "mesh_profile_changed":
 		var mp kongproto.MeshProfile
 		if json.Unmarshal(ev.Data, &mp) == nil {
-			_, _, _ = h.server.MergeIncomingMeshProfile(mp)
+			if merged, changed, err := h.server.MergeIncomingMeshProfile(mp); err == nil && changed {
+				h.BroadcastMeshProfileExcept(merged, nodeID, 1)
+			}
 		}
 		return
 	case "server_stopping", "server_presence_changed":
@@ -687,6 +689,9 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 		if s.agent != nil {
 			idx = agentproto.ProjectIndexForWire(s.agent.Index())
 			drafts = s.agent.ListDrafts()
+			if drafts == nil {
+				drafts = make(map[string]agentproto.ComposerDraft)
+			}
 		}
 		if s.terms != nil {
 			terms = s.terms.List()

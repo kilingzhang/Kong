@@ -270,6 +270,21 @@ func (g *Manager) RouteAgentRPC(defaultServerID string, params any) (serverID st
 			mutated = true
 		}
 	}
+	if rawList, ok := m["session_ids"].([]any); ok && len(rawList) > 0 {
+		for i, elem := range rawList {
+			val, ok := elem.(string)
+			if !ok || val == "" {
+				continue
+			}
+			if sid, rawID := pathfmt.SplitServerEntityID(val); sid != LocalServerID {
+				if serverID == LocalServerID {
+					serverID = sid
+				}
+				rawList[i] = rawID
+				mutated = true
+			}
+		}
+	}
 	if !mutated && serverID == LocalServerID {
 		return LocalServerID, params
 	}
@@ -606,9 +621,17 @@ func qualifyMapEntityIDs(sid string, m map[string]any, parentKey string) {
 		case map[string]any:
 			qualifyMapEntityIDs(sid, tv, k)
 		case []any:
-			for _, elem := range tv {
-				if sub, ok := elem.(map[string]any); ok {
+			for i, elem := range tv {
+				switch sub := elem.(type) {
+				case map[string]any:
 					qualifyMapEntityIDs(sid, sub, k)
+				case string:
+					switch k {
+					case "settled_ids", "session_ids", "archived_ids", "unarchived_ids", "updated_ids":
+						if sub != "" {
+							tv[i] = pathfmt.QualifyServerEntityID(sid, sub)
+						}
+					}
 				}
 			}
 		}

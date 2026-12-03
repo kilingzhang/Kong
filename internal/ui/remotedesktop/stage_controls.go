@@ -352,7 +352,7 @@ func (r *Controller) renderRDDesktopWindowButtons(c *ui.Context, args rdDesktopS
 		return
 	}
 	if args.embedded {
-		if args.popOut != nil {
+		if args.popOut != nil && r.host.IsDesktopPlatform() {
 			r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-popout-btn", ch: ch, icon: kit.ExternalOpenIcon, tip: tx.RemoteDesktopPopOutWindow(), onClick: args.popOut})
 		}
 		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-disconnect-btn", ch: ch, icon: kit.CloseIcon, tip: tx.RemoteDesktopDisconnect(), dangerHover: true, onClick: func() {
