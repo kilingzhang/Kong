@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"strings"
+	"time"
 
 	"kong/internal/agentsvc"
 )
+
+var swarmInitialWakeRetryDelay = 200 * time.Millisecond
 
 type swarmAddTarget struct {
 	name  string
@@ -329,7 +332,30 @@ func (m *Module) spawnAndWakeSwarmMember(ctx context.Context, caller callerIdent
 
 	// Wake newly spawned child outside any board lock.
 	profCopy := spec.resolvedProfile.Clone()
-	_ = m.host.WakeSession(ctx, childSess.ID, briefText, &profCopy, spec.verifierHandoff)
+	wakeErr := m.host.WakeSession(ctx, childSess.ID, briefText, &profCopy, spec.verifierHandoff)
+	if wakeErr != nil && (ctx == nil || ctx.Err() == nil) {
+		timer := time.NewTimer(swarmInitialWakeRetryDelay)
+		var doneCh <-chan struct{}
+		if ctx != nil {
+			doneCh = ctx.Done()
+		}
+		select {
+		case <-doneCh:
+			timer.Stop()
+		case <-timer.C:
+			wakeErr = m.host.WakeSession(ctx, childSess.ID, briefText, &profCopy, spec.verifierHandoff)
+		}
+	}
+	if wakeErr != nil {
+		m.host.EmitSchedulerEvent(caller.session.ID, agentproto.SchedulerEventMeta{
+			Module:      ModuleID,
+			EventKind:   "wake_failed",
+			Title:       fmt.Sprintf("Initial wake failed for @%s", rec.Name),
+			Detail:      wakeErr.Error(),
+			TargetSeq:   msg.Seq,
+			CreatedAtMs: m.nowFn().UnixMilli(),
+		})
+	}
 
 	return agentproto.SwarmMemberStatus{
 		Name:            rec.Name,

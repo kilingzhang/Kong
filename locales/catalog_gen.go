@@ -7410,6 +7410,134 @@ func (msgs Messages) SidebarSettledShelf() string {
 	return Catalog.Format(msgs.locale, "sidebarSettledShelf", nil)
 }
 
+// SidebarFamilyChildrenCount says "{count, plural, one {# child} other {# children}}"
+// in the language the app shows.
+func SidebarFamilyChildrenCount(count int) string {
+	return In(i18n.Locale()).SidebarFamilyChildrenCount(count)
+}
+
+// SidebarFamilyChildrenCount says "{count, plural, one {# child} other {# children}}"
+// in the language of msgs.
+func (msgs Messages) SidebarFamilyChildrenCount(count int) string {
+	return Catalog.Format(msgs.locale, "sidebarFamilyChildrenCount", map[string]any{"count": count})
+}
+
+// SidebarFamilyRunningCount says "{count} running"
+// in the language the app shows.
+func SidebarFamilyRunningCount(count int) string {
+	return In(i18n.Locale()).SidebarFamilyRunningCount(count)
+}
+
+// SidebarFamilyRunningCount says "{count} running"
+// in the language of msgs.
+func (msgs Messages) SidebarFamilyRunningCount(count int) string {
+	return Catalog.Format(msgs.locale, "sidebarFamilyRunningCount", map[string]any{"count": count})
+}
+
+// SidebarFamilyPendingCount says "{count} pending"
+// in the language the app shows.
+func SidebarFamilyPendingCount(count int) string {
+	return In(i18n.Locale()).SidebarFamilyPendingCount(count)
+}
+
+// SidebarFamilyPendingCount says "{count} pending"
+// in the language of msgs.
+func (msgs Messages) SidebarFamilyPendingCount(count int) string {
+	return Catalog.Format(msgs.locale, "sidebarFamilyPendingCount", map[string]any{"count": count})
+}
+
+// SidebarFamilyFailedCount says "{count} failed"
+// in the language the app shows.
+func SidebarFamilyFailedCount(count int) string {
+	return In(i18n.Locale()).SidebarFamilyFailedCount(count)
+}
+
+// SidebarFamilyFailedCount says "{count} failed"
+// in the language of msgs.
+func (msgs Messages) SidebarFamilyFailedCount(count int) string {
+	return Catalog.Format(msgs.locale, "sidebarFamilyFailedCount", map[string]any{"count": count})
+}
+
+// SidebarFamilyDoneCount says "{count} done"
+// in the language the app shows.
+func SidebarFamilyDoneCount(count int) string { return In(i18n.Locale()).SidebarFamilyDoneCount(count) }
+
+// SidebarFamilyDoneCount says "{count} done"
+// in the language of msgs.
+func (msgs Messages) SidebarFamilyDoneCount(count int) string {
+	return Catalog.Format(msgs.locale, "sidebarFamilyDoneCount", map[string]any{"count": count})
+}
+
+// SidebarFamilyExpandTooltip says "Show child sessions"
+// in the language the app shows.
+func SidebarFamilyExpandTooltip() string { return In(i18n.Locale()).SidebarFamilyExpandTooltip() }
+
+// SidebarFamilyExpandTooltip says "Show child sessions"
+// in the language of msgs.
+func (msgs Messages) SidebarFamilyExpandTooltip() string {
+	return Catalog.Format(msgs.locale, "sidebarFamilyExpandTooltip", nil)
+}
+
+// SidebarFamilyCollapseTooltip says "Hide child sessions"
+// in the language the app shows.
+func SidebarFamilyCollapseTooltip() string { return In(i18n.Locale()).SidebarFamilyCollapseTooltip() }
+
+// SidebarFamilyCollapseTooltip says "Hide child sessions"
+// in the language of msgs.
+func (msgs Messages) SidebarFamilyCollapseTooltip() string {
+	return Catalog.Format(msgs.locale, "sidebarFamilyCollapseTooltip", nil)
+}
+
+// SidebarFamilyRemoveFromFolder says "Remove from folder"
+// in the language the app shows.
+func SidebarFamilyRemoveFromFolder() string { return In(i18n.Locale()).SidebarFamilyRemoveFromFolder() }
+
+// SidebarFamilyRemoveFromFolder says "Remove from folder"
+// in the language of msgs.
+func (msgs Messages) SidebarFamilyRemoveFromFolder() string {
+	return Catalog.Format(msgs.locale, "sidebarFamilyRemoveFromFolder", nil)
+}
+
+// SidebarFamilyDropHere says "Drop to add"
+// in the language the app shows.
+func SidebarFamilyDropHere() string { return In(i18n.Locale()).SidebarFamilyDropHere() }
+
+// SidebarFamilyDropHere says "Drop to add"
+// in the language of msgs.
+func (msgs Messages) SidebarFamilyDropHere() string {
+	return Catalog.Format(msgs.locale, "sidebarFamilyDropHere", nil)
+}
+
+// SidebarFamilyDropGroupBadge says "Add to folder"
+// in the language the app shows.
+func SidebarFamilyDropGroupBadge() string { return In(i18n.Locale()).SidebarFamilyDropGroupBadge() }
+
+// SidebarFamilyDropGroupBadge says "Add to folder"
+// in the language of msgs.
+func (msgs Messages) SidebarFamilyDropGroupBadge() string {
+	return Catalog.Format(msgs.locale, "sidebarFamilyDropGroupBadge", nil)
+}
+
+// SidebarFamilyDragOutHint says "Drop here to remove from folder"
+// in the language the app shows.
+func SidebarFamilyDragOutHint() string { return In(i18n.Locale()).SidebarFamilyDragOutHint() }
+
+// SidebarFamilyDragOutHint says "Drop here to remove from folder"
+// in the language of msgs.
+func (msgs Messages) SidebarFamilyDragOutHint() string {
+	return Catalog.Format(msgs.locale, "sidebarFamilyDragOutHint", nil)
+}
+
+// SidebarFamilyReleaseToRemove says "Release to remove from folder"
+// in the language the app shows.
+func SidebarFamilyReleaseToRemove() string { return In(i18n.Locale()).SidebarFamilyReleaseToRemove() }
+
+// SidebarFamilyReleaseToRemove says "Release to remove from folder"
+// in the language of msgs.
+func (msgs Messages) SidebarFamilyReleaseToRemove() string {
+	return Catalog.Format(msgs.locale, "sidebarFamilyReleaseToRemove", nil)
+}
+
 // SidebarNewChat says "New chat"
 // in the language the app shows.
 func SidebarNewChat() string { return In(i18n.Locale()).SidebarNewChat() }
@@ -40476,6 +40604,28 @@ func SysNotifHideDetails() string { return In(i18n.Locale()).SysNotifHideDetails
 // in the language of msgs.
 func (msgs Messages) SysNotifHideDetails() string {
 	return Catalog.Format(msgs.locale, "sysNotifHideDetails", nil)
+}
+
+// SysNotifPendingDeckTitle says "Pending notifications ({count})"
+// in the language the app shows.
+func SysNotifPendingDeckTitle(count int) string {
+	return In(i18n.Locale()).SysNotifPendingDeckTitle(count)
+}
+
+// SysNotifPendingDeckTitle says "Pending notifications ({count})"
+// in the language of msgs.
+func (msgs Messages) SysNotifPendingDeckTitle(count int) string {
+	return Catalog.Format(msgs.locale, "sysNotifPendingDeckTitle", map[string]any{"count": count})
+}
+
+// SysNotifPendingDeckHint says "Processed after active turn"
+// in the language the app shows.
+func SysNotifPendingDeckHint() string { return In(i18n.Locale()).SysNotifPendingDeckHint() }
+
+// SysNotifPendingDeckHint says "Processed after active turn"
+// in the language of msgs.
+func (msgs Messages) SysNotifPendingDeckHint() string {
+	return Catalog.Format(msgs.locale, "sysNotifPendingDeckHint", nil)
 }
 
 // CtrlMcpSessionListRunning says "Listing sessions"

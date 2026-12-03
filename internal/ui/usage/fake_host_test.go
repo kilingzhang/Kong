@@ -24,6 +24,7 @@ type fakeHost struct {
 	invalidated  int
 	closedSide   int
 	shownWin     int
+	openedURLs   [][2]string
 	markRead     int
 	dismissOff   ui.Point
 	refreshCtrl  ui.RefreshState
@@ -76,6 +77,11 @@ func (f *fakeHost) DismissOffset() *ui.Point      { return &f.dismissOff }
 func (f *fakeHost) RefreshControl() *ui.RefreshState { return &f.refreshCtrl }
 func (f *fakeHost) CloseCompactSidebar()          { f.closedSide++ }
 func (f *fakeHost) ShowMainWindow()               { f.shownWin++ }
+func (f *fakeHost) OpenInternalBrowserURL(serverID, rawURL string) {
+	f.mu.Lock()
+	f.openedURLs = append(f.openedURLs, [2]string{serverID, rawURL})
+	f.mu.Unlock()
+}
 func (f *fakeHost) InvalidateAllWindows()         { f.invalidated++ }
 func (f *fakeHost) MarkVisibleActiveSessionRead() { f.markRead++ }
 

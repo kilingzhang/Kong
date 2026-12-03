@@ -158,7 +158,8 @@ type ScreenshotEntry struct {
 type MemberRuntimeState struct {
 	Found                bool
 	Status               string // "idle" | "running" | "error" | "interrupted" | "archived"
-	ActiveWork           bool   // backend tasks, pending wakeup, or starting turn still in flight
+	InterruptedByRestart bool
+	ActiveWork           bool // backend tasks, pending wakeup, or starting turn still in flight
 	PendingCount         int
 	PendingApprovalCount int
 	LastReadSeq          int64

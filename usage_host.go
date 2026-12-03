@@ -53,6 +53,11 @@ func (h *usageHost) ShowMainWindow() {
 		h.a.win.Focus()
 	}
 }
+func (h *usageHost) OpenInternalBrowserURL(serverID, rawURL string) {
+	if h.a.openInternalBrowserURL("", serverID, rawURL) && h.a.wsCtrl().IsDesktopPlatform() {
+		h.ShowMainWindow()
+	}
+}
 func (h *usageHost) InvalidateAllWindows()         { h.a.invalidateAllWindows() }
 func (h *usageHost) MarkVisibleActiveSessionRead() { h.a.chatCtrl().MarkVisibleActiveSessionRead() }
 

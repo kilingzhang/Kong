@@ -451,13 +451,24 @@ func (d *Driver) finishExpiredAntigravityWakeups(sessionIDs []string) {
 	}()
 	d.clearIdleAntigravityCycles(sessionIDs)
 	flushedAll := len(sessionIDs) > 0
+	var drainIDs []string
 	for _, sid := range sessionIDs {
+		if d.svc.HasQueuedTurns(sid) {
+			d.svc.ClearDeferredBackgroundUnread(sid)
+			flushedAll = false
+			drainIDs = append(drainIDs, sid)
+			continue
+		}
 		if !d.svc.FlushDeferredBackgroundUnread(sid) {
 			flushedAll = false
 		}
+		d.svc.TriggerSessionWakeOnDone(sid, "completed", "")
 	}
 	if !flushedAll {
 		d.svc.NotifyBackgroundWorkChanged()
+	}
+	for _, sid := range drainIDs {
+		go d.svc.DrainNextQueuedTurn(sid)
 	}
 }
 

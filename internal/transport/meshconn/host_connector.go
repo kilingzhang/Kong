@@ -437,6 +437,7 @@ type HostConnectorConfig[T any] struct {
 	Now            func() time.Time
 	DialEndpoint   func(ctx context.Context, channel, endpoint string) (T, error)
 	MeasureRTT     func(conn T) (rttMs int, ok bool)
+	IsRelayedConn  func(conn T) bool
 	CloseConn      func(T)
 	OnConnected    func(outcome HostDialOutcome[T], upgraded bool)
 	OnDisconnected func(err error, statuses []ChannelStatus)
@@ -467,6 +468,7 @@ type HostConnector[T any] struct {
 	input          HostDialInput
 	authResetGen   uint64
 	state          HostState
+	publishedState HostState
 	paused         bool
 	authFailed     bool
 	authErr        string
@@ -686,7 +688,7 @@ func (hc *HostConnector[T]) NotifyNetworkChanged() {
 	var shouldWakeDisconnected bool
 	if state == HostStateConnected {
 		hc.connectedSnap.TailscaleReady = snap.TailscaleReady
-		if !statusesChanged && hc.maybeStartP2PRescueLocked(snap) {
+		if !statusesChanged && hc.maybeStartChannelRescueLocked(snap) {
 			statusesCopy := slices.Clone(hc.statuses)
 			lastErr := hc.lastErr
 			hc.mu.Unlock()
@@ -695,7 +697,7 @@ func (hc *HostConnector[T]) NotifyNetworkChanged() {
 			}
 			return
 		}
-		_ = hc.maybeStartP2PRescueLocked(snap)
+		_ = hc.maybeStartChannelRescueLocked(snap)
 	} else if !hc.paused && !hc.authFailed {
 		if !hc.presence.dormant {
 			shouldWakeDisconnected = true

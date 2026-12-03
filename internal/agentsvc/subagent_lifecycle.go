@@ -10,6 +10,11 @@ import (
 	"time"
 )
 
+var (
+	subagentIdleWakeYieldDelay = 150 * time.Millisecond
+	subagentIdleWakeRetryDelay = 250 * time.Millisecond
+)
+
 func (s *Service) handleChildTurnStarted(sess agentproto.Session, threadID, turnID string) {
 	sm := subMetaVal(sess)
 	if s.isAncestorTurnInterrupted(sm.ParentThreadID, sm.ParentTurn) {
@@ -449,26 +454,83 @@ func (s *Service) maybeWakeIdleParentForSubagent(childSess agentproto.Session, o
 		wakeMeta.Result = resPreview
 	}
 
-	go func(parentID, prompt string, meta agentproto.SubagentStateMeta) {
-		// Brief yield lets turn_completed bookkeeping finish settling before checking idle again.
-		time.Sleep(150 * time.Millisecond)
+	if s.closed.Load() {
+		s.releaseSubagentWakeKey(wakeKey, nowMs)
+		return
+	}
+	s.sched.schedWG.Add(1)
+	go s.runSubagentIdleParentWake(wakeKey, nowMs, rootParent.ID, childTID, wakePrompt, wakeMeta)
+}
+
+func (s *Service) releaseSubagentWakeKey(wakeKey string, expectedTS int64) {
+	s.subagents.subagentMu.Lock()
+	if ts, ok := s.subagents.wokenSubagents[wakeKey]; ok && ts == expectedTS {
+		delete(s.subagents.wokenSubagents, wakeKey)
+	}
+	s.subagents.subagentMu.Unlock()
+}
+
+func (s *Service) runSubagentIdleParentWake(wakeKey string, reservedTS int64, parentID, childTID, prompt string, meta agentproto.SubagentStateMeta) {
+	defer s.sched.schedWG.Done()
+	baseCtx := s.sched.schedCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	waitCtx := func(d time.Duration) bool {
+		if d <= 0 {
+			return baseCtx.Err() == nil && !s.closed.Load()
+		}
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-baseCtx.Done():
+			return false
+		case <-timer.C:
+			return baseCtx.Err() == nil && !s.closed.Load()
+		}
+	}
+	// Brief yield lets turn_completed bookkeeping finish settling before checking idle again.
+	if !waitCtx(subagentIdleWakeYieldDelay) {
+		s.releaseSubagentWakeKey(wakeKey, reservedTS)
+		return
+	}
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 && !waitCtx(subagentIdleWakeRetryDelay) {
+			s.releaseSubagentWakeKey(wakeKey, reservedTS)
+			return
+		}
 		latest, _, ok := s.store.FindSession(parentID)
-		if !ok || latest.ArchivedAt != nil || latest.Status != "idle" {
+		if !ok || latest.ArchivedAt != nil || (latest.Status != "idle" && !(attempt > 0 && latest.Status == "error")) {
+			s.releaseSubagentWakeKey(wakeKey, reservedTS)
 			return
 		}
 		if s.isSessionBusyForQueue(latest.ID, latest) || s.hasQueuedTurns(latest.ID) || len(s.PendingRequests(latest.ID)) > 0 {
+			s.releaseSubagentWakeKey(wakeKey, reservedTS)
 			return
 		}
-		wakeCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		wakeCtx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
 		metaCopy := cloneWakeSubagentMeta(meta)
-		_, _, _ = s.StartTurnWithOptions(wakeCtx, parentID, prompt, agentproto.TurnOptions{
+		_, _, err := s.StartTurnWithOptions(wakeCtx, parentID, prompt, agentproto.TurnOptions{
 			RuntimeMode:     latest.RuntimeMode,
 			IsSchedulerTurn: true,
 			SkipTranslation: true,
 			SubagentWake:    &metaCopy,
 		})
-	}(rootParent.ID, wakePrompt, wakeMeta)
+		cancel()
+		if err == nil {
+			return
+		}
+		lastErr = err
+	}
+	s.releaseSubagentWakeKey(wakeKey, reservedTS)
+	if lastErr != nil && !s.closed.Load() {
+		s.diagEvent("agent", "subagent_wake.failed", map[string]any{
+			"parent_session_id": parentID,
+			"child_thread_id":   childTID,
+			"error":             lastErr.Error(),
+		})
+	}
 }
 
 func (s *Service) clearSubagentRuntimeForSession(sessionID string) {

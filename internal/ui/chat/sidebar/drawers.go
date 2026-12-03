@@ -1,84 +1,13 @@
 package sidebar
 
 import (
+	"strconv"
+
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"slices"
-	"strconv"
-	"strings"
-	"time"
 )
-
-type agentSidebarVirtualRowsArgs struct {
-	t               *ui.Theme
-	p               kit.Palette
-	m               kit.UIMetrics
-	tx              locales.Messages
-	sessions        []agentproto.Session
-	activeSessionID string
-	keyPrefix       string
-	previews        *sidebarPreviewRequests
-	scrollY         float32
-	viewH           float32
-	rowsTopY        float32
-	rowGap          float32
-	compact         bool
-	trackRecentPos  bool
-}
-
-func (s *Controller) renderAgentSidebarVirtualRows(c *ui.Context, args agentSidebarVirtualRowsArgs) {
-	t, p, m, tx := args.t, args.p, args.m, args.tx
-	sessions, activeSessionID, keyPrefix := args.sessions, args.activeSessionID, args.keyPrefix
-	compact, trackRecentPos, previews := args.compact, args.trackRecentPos, args.previews
-	scrollY, viewH, rowsTopY, rowGap := args.scrollY, args.viewH, args.rowsTopY, args.rowGap
-	n := len(sessions)
-	if n == 0 {
-		return
-	}
-	rowH := s.sidebarSessionRowHeight(c, m, compact)
-	overscan := max(float32(280), viewH*0.55)
-	first, last, topH, botH, virtual := kit.VirtualRowRange(scrollY, viewH, rowsTopY, rowH, rowGap, n, overscan)
-	if virtual && s.search.RenamingSessionID != "" {
-		// Keep the inline rename input mounted whenever a row in this shelf is being renamed.
-		for i := range sessions {
-			if sessions[i].ID == s.search.RenamingSessionID {
-				first, last, topH, botH, virtual = 0, n, 0, 0, false
-				break
-			}
-		}
-	}
-	if !virtual {
-		for i, sess := range sessions {
-			pos := -1
-			if trackRecentPos {
-				pos = i
-			}
-			s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{t: t, p: p, m: m, tx: tx, sess: sess, active: sess.ID == activeSessionID, keyPrefix: keyPrefix, recentPosition: pos, previews: previews})
-		}
-		return
-	}
-	if first == last {
-		if topH > 0 {
-			ui.Box(c.Key(keyPrefix + "vpad-all")).FillWidth().Height(topH).Shrink(0)
-		}
-		return
-	}
-	if topH > 0 {
-		ui.Box(c.Key(keyPrefix + "vpad-top")).FillWidth().Height(topH).Shrink(0)
-	}
-	for i := first; i < last; i++ {
-		pos := -1
-		if trackRecentPos {
-			pos = i
-		}
-		s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{t: t, p: p, m: m, tx: tx, sess: sessions[i], active: sessions[i].ID == activeSessionID, keyPrefix: keyPrefix, recentPosition: pos, previews: previews})
-	}
-	if botH > 0 {
-		ui.Box(c.Key(keyPrefix + "vpad-bot")).FillWidth().Height(botH).Shrink(0)
-	}
-}
 
 func agentSidebarScroll(c *ui.Context, key string, scroll *ui.ScrollState) ui.Element {
 	list := ui.Scroll(c.Key(key)).Grow(1).MinHeight(0).MinWidth(0).TrackScroll(scroll)
@@ -93,40 +22,20 @@ func agentSidebarScroll(c *ui.Context, key string, scroll *ui.ScrollState) ui.El
 	return list
 }
 
-// Keep the focused row in place while it is still in Recents.
-func (s *Controller) KeepActiveSidebarRecent(activeID string, recents []agentproto.Session) []agentproto.Session {
-	recentIndex := slices.IndexFunc(recents, func(sess agentproto.Session) bool { return sess.ID == activeID })
-	if recentIndex < 0 {
-		s.shelves.SidebarRecentSessionID = ""
-		return recents
-	}
-	if s.shelves.SidebarRecentSessionID != activeID {
-		s.shelves.SidebarRecentSessionID = activeID
-		s.shelves.SidebarRecentPosition = recentIndex
-		return recents
-	}
-	if position := s.shelves.SidebarRecentPosition; position != recentIndex {
-		cloned := slices.Clone(recents)
-		sess := cloned[recentIndex]
-		cloned = slices.Delete(cloned, recentIndex, recentIndex+1)
-		return slices.Insert(cloned, min(position, len(cloned)), sess)
-	}
-	return recents
-}
-
 type sidebarSectionArgs struct {
 	t               *ui.Theme
 	p               kit.Palette
 	sideTones       kit.AgentSidebarTones
 	m               kit.UIMetrics
 	tx              locales.Messages
-	sessions        []agentproto.Session
+	families        []SessionFamily
 	activeSessionID string
 	previews        *sidebarPreviewRequests
 	scrollY         float32
 	viewH           float32
 	sectionY        float32
 	showEmptyHint   bool
+	drag            *sidebarDragFrame
 }
 
 type agentSidebarDrawerHeaderSpec struct {
@@ -145,7 +54,7 @@ func (s *Controller) renderAgentPinnedShelf(c *ui.Context, sec sidebarSectionArg
 	rowsTopY := sec.sectionY + s.sidebarShelfHeaderHeight() + rowGap
 	ui.Column(c.Key("sidebar-pinned-section")).Gap(rowGap).MinWidth(0).Shrink(0).Children(func() {
 		s.renderAgentShelfHeader(c, sec.sideTones, sec.m, "sidebar-pinned-hdr", sec.tx.SidebarPinnedShelf())
-		s.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, sessions: sec.sessions, activeSessionID: sec.activeSessionID, keyPrefix: "pin-sess-", compact: false, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap})
+		s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, families: sec.families, activeSessionID: sec.activeSessionID, keyPrefix: "pin-sess-", compact: false, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
 	})
 }
 
@@ -154,29 +63,17 @@ func (s *Controller) renderAgentRecentsShelf(c *ui.Context, sec sidebarSectionAr
 	if s.h.UsesPhoneSessionRoot() {
 		rowGap = 6
 	}
-	if len(sec.sessions) > 0 {
+	if len(sec.families) > 0 {
 		rowsTopY := sec.sectionY + s.sidebarShelfHeaderHeight() + rowGap
 		ui.Column(c.Key("sidebar-recents-section")).Gap(rowGap).MinWidth(0).Shrink(0).Children(func() {
 			s.renderAgentShelfHeader(c, sec.sideTones, sec.m, "sidebar-recents-hdr", sec.tx.SidebarRecentsShelf())
-			s.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, sessions: sec.sessions, activeSessionID: sec.activeSessionID, keyPrefix: "sess-", compact: false, trackRecentPos: true, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap})
+			s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, families: sec.families, activeSessionID: sec.activeSessionID, keyPrefix: "sess-", compact: false, trackRecentPos: true, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
 		})
 	} else if sec.showEmptyHint {
 		ui.Row(c.Key("sidebar-empty-sessions")).Padding(8, 10).MinWidth(0).Children(func() {
 			ui.Text(c, sec.tx.AgentNoSessionsHint()).FontSize(max(12, sec.m.FontSize-1)).TextColor(sec.sideTones.Meta)
 		})
 	}
-}
-
-func (s *Controller) SplitRecentsByAge(now time.Time, recents []agentproto.Session) (recent, older []agentproto.Session) {
-	for _, sess := range recents {
-		tsMs := max(sess.UpdatedAt, sess.CreatedAt)
-		if tsMs > 0 && s.SessionPendingCount(sess) == 0 && !sess.HasUnread && now.Sub(time.UnixMilli(tsMs)) >= 24*time.Hour {
-			older = append(older, sess)
-			continue
-		}
-		recent = append(recent, sess)
-	}
-	return recent, older
 }
 
 func (s *Controller) renderAgentCollapsibleDrawer(
@@ -201,7 +98,7 @@ func (s *Controller) renderAgentCollapsibleDrawer(
 	}
 	group.Children(func() {
 		s.renderAgentDrawerHeader(c, sec, agentSidebarDrawerHeaderSpec{
-			key: hdrKey, label: label, count: len(sec.sessions), prog: prog,
+			key: hdrKey, label: label, count: len(sec.families), prog: prog,
 			onToggle: func() { *expanded = !*expanded },
 		})
 		if *expanded || prog > 0.005 {
@@ -226,11 +123,11 @@ func (s *Controller) renderAgentCollapsibleDrawer(
 				}
 				content = ui.Column(c.Key(contentKey)).FillWidth().MinWidth(0).Gap(rowGap).Shrink(0)
 				content.Children(func() {
-					s.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, sessions: sec.sessions, activeSessionID: sec.activeSessionID, keyPrefix: rowsPrefix, compact: false, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap})
+					s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, families: sec.families, activeSessionID: sec.activeSessionID, keyPrefix: rowsPrefix, compact: false, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
 				})
 			})
 			if prog < 0.999 {
-				contentH := max(content.LayoutBounds().H, float32(len(sec.sessions))*(s.sidebarSessionRowHeight(c, sec.m, false)+rowGap)-rowGap)
+				contentH := max(content.LayoutBounds().H, s.sectionFamiliesHeight(c, sec.m, false, sec.families, rowGap, sec.activeSessionID))
 				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!*expanded)
 			}
 		}
@@ -279,127 +176,10 @@ func sidebarPriority(sess agentproto.Session, pending int) sidebarSessionPriorit
 }
 
 
+// ShelfBucketsFull returns flattened visible session buckets derived from grouped families.
 func (s *Controller) ShelfBucketsFull() (working, pinned, recents, scheduled, settled []agentproto.Session, anyRunning bool) {
-	for _, sess := range s.h.IndexSessions() {
-		if sess.IsHiddenChild() {
-			continue
-		}
-		if s.h.IsUntouchedEmptySession(sess) {
-			continue
-		}
-		if !s.h.IsSessionInScope(sess) {
-			continue
-		}
-		running := kit.SessionHasActiveWork(sess)
-		anyRunning = anyRunning || running
-		switch {
-		case sess.PinnedAt != nil:
-			pinned = append(pinned, sess)
-		case sess.SettledAt != nil:
-			settled = append(settled, sess)
-		case strings.TrimSpace(sess.ScheduledTaskID) != "":
-			scheduled = append(scheduled, sess)
-		case running:
-			working = append(working, sess)
-		default:
-			recents = append(recents, sess)
-		}
-	}
-	slices.SortStableFunc(working, func(a, b agentproto.Session) int {
-		if a.UpdatedAt != b.UpdatedAt {
-			if a.UpdatedAt > b.UpdatedAt {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
-	// Order keys are scoped to the host that stores them.
-	slices.SortStableFunc(pinned, func(a, b agentproto.Session) int {
-		ah, _ := kit.SplitServerEntityID(a.ID)
-		bh, _ := kit.SplitServerEntityID(b.ID)
-		switch {
-		case ah == bh:
-			return agentproto.ComparePinnedSessions(a, b)
-		case ah == kit.LocalServerID:
-			return -1
-		case bh == kit.LocalServerID:
-			return 1
-		default:
-			return strings.Compare(ah, bh)
-		}
-	})
-	slices.SortStableFunc(recents, func(first, second agentproto.Session) int {
-		priorityA := sidebarPriority(first, s.SessionPendingCount(first))
-		priorityB := sidebarPriority(second, s.SessionPendingCount(second))
-		if priorityA != priorityB {
-			return int(priorityA - priorityB)
-		}
-		if first.UpdatedAt != second.UpdatedAt {
-			if first.UpdatedAt > second.UpdatedAt {
-				return -1
-			}
-			return 1
-		}
-		if first.CreatedAt != second.CreatedAt {
-			if first.CreatedAt > second.CreatedAt {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(first.ID, second.ID)
-	})
-	slices.SortStableFunc(scheduled, func(first, second agentproto.Session) int {
-		runA := kit.SessionHasActiveWork(first)
-		runB := kit.SessionHasActiveWork(second)
-		if runA != runB {
-			if runA {
-				return -1
-			}
-			return 1
-		}
-		priorityA := sidebarPriority(first, s.SessionPendingCount(first))
-		priorityB := sidebarPriority(second, s.SessionPendingCount(second))
-		if priorityA != priorityB {
-			return int(priorityA - priorityB)
-		}
-		if first.UpdatedAt != second.UpdatedAt {
-			if first.UpdatedAt > second.UpdatedAt {
-				return -1
-			}
-			return 1
-		}
-		if first.CreatedAt != second.CreatedAt {
-			if first.CreatedAt > second.CreatedAt {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(first.ID, second.ID)
-	})
-	slices.SortStableFunc(settled, func(a, b agentproto.Session) int {
-		var sa, sb int64
-		if a.SettledAt != nil {
-			sa = *a.SettledAt
-		}
-		if b.SettledAt != nil {
-			sb = *b.SettledAt
-		}
-		if sa != sb {
-			if sa > sb {
-				return -1
-			}
-			return 1
-		}
-		if a.UpdatedAt != b.UpdatedAt {
-			if a.UpdatedAt > b.UpdatedAt {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
-	return working, pinned, recents, scheduled, settled, anyRunning
+	wf, pf, rf, scf, stf, anyRunning := s.ShelfFamilyBucketsFull()
+	return flattenFamilies(wf), flattenFamilies(pf), flattenFamilies(rf), flattenFamilies(scf), flattenFamilies(stf), anyRunning
 }
 
 
@@ -456,7 +236,7 @@ func (s *Controller) agentSidebarDrawer(c *ui.Context, p kit.Palette, key string
 
 func (s *Controller) renderAgentSettledDrawer(c *ui.Context, sec sidebarSectionArgs) {
 	t, p, sideTones, m, tx := sec.t, sec.p, sec.sideTones, sec.m, sec.tx
-	settled := sec.sessions
+	settled := sec.families
 	group := s.agentSidebarDrawer(c, p, "sidebar-settled-drawer")
 	prog := kit.Progress(group, "settled-open", s.shelves.SettledExpanded, s.h.Motion(), c)
 	rowsTopY := sec.sectionY + 3 + s.h.TouchControlSize(c, RowHeight) + 1
@@ -478,12 +258,12 @@ func (s *Controller) renderAgentSettledDrawer(c *ui.Context, sec sidebarSectionA
 							ui.Text(c, tx.AgentSettledEmpty()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Meta).SingleLine()
 						})
 					} else {
-						s.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: t, p: p, m: m, tx: tx, sessions: settled, activeSessionID: sec.activeSessionID, keyPrefix: "settled-sess-", compact: true, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap})
+						s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: t, p: p, m: m, tx: tx, families: settled, activeSessionID: sec.activeSessionID, keyPrefix: "settled-sess-", compact: true, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
 					}
 				})
 			})
 			if prog < 0.999 {
-				contentH := max(content.LayoutBounds().H, float32(len(settled))*(s.sidebarSessionRowHeight(c, m, true)+rowGap)-rowGap)
+				contentH := max(content.LayoutBounds().H, s.sectionFamiliesHeight(c, m, true, settled, rowGap, sec.activeSessionID))
 				clip.Height(max(28, contentH) * prog).ClipY().Opacity(max(0, prog)).IgnoreInput(!s.shelves.SettledExpanded)
 			}
 		}

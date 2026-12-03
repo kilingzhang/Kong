@@ -293,7 +293,11 @@ func (d *Driver) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPr
 	ts.mu.Lock()
 	finalItems := make([]agentproto.TurnItem, len(ts.items))
 	for i, it := range ts.items {
-		finalItems[i] = agentsvc.CloneTurnItem(it)
+		cp := agentsvc.CloneTurnItem(it)
+		if cp.Kind == "user" {
+			d.svc.DecorateTurnItemAttribution(ts.sessionID, ts.turnID, &cp)
+		}
+		finalItems[i] = cp
 	}
 	cumDiff := strings.Join(ts.cumulativeDif, "\n")
 	ts.mu.Unlock()
@@ -383,7 +387,7 @@ func (d *Driver) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPr
 	d.dispatchAntigravityPostTurn(antigravityPostTurnArgs{
 		ts: ts, promptStopReason: promptRes.StopReason, turnStatus: turnStatus, finalItems: finalItems,
 		agyOutcome: agyOutcome, tr: tr, resourcePaused: resourcePaused, inactivityTimedOut: out.inactivityTimedOut,
-		hasBgWork: hasBgWork, schedHandlesPostTurn: schedHandlesPostTurn, willDrainQueue: willDrainQueue,
+		hasBgWork: hasBgWork, willDrainQueue: willDrainQueue,
 	})
 }
 
@@ -468,22 +472,22 @@ func (d *Driver) buildAntigravityPostTurnOutcome(ts *agyActiveTurnState, in agyO
 		}
 	}
 	schedHandlesPostTurn := !in.resourcePaused && in.foundSess && !(in.hasBgWork && in.out.turnStatus == "completed") &&
-		d.svc.HookChain() != nil && (!agentsvc.AllSchedulersNil(&in.sess) || agyOutcome.IsRateLimited || agyOutcome.IsTransientFault)
+		((d.svc.HookChain() != nil && (!agentsvc.AllSchedulersNil(&in.sess) || agyOutcome.IsRateLimited || agyOutcome.IsTransientFault)) ||
+			d.svc.HasPendingExtensionInbox(ts.sessionID))
 	return tr, agyOutcome, schedHandlesPostTurn
 }
 
 type antigravityPostTurnArgs struct {
-	ts                   *agyActiveTurnState
-	promptStopReason     string
-	turnStatus           string
-	finalItems           []agentproto.TurnItem
-	agyOutcome           agentsvc.TurnOutcome
-	tr                   *agentsvc.ActiveTurnTracking
-	resourcePaused       bool
-	inactivityTimedOut   bool
-	hasBgWork            bool
-	schedHandlesPostTurn bool
-	willDrainQueue       bool
+	ts                 *agyActiveTurnState
+	promptStopReason   string
+	turnStatus         string
+	finalItems         []agentproto.TurnItem
+	agyOutcome         agentsvc.TurnOutcome
+	tr                 *agentsvc.ActiveTurnTracking
+	resourcePaused     bool
+	inactivityTimedOut bool
+	hasBgWork          bool
+	willDrainQueue     bool
 }
 
 func (d *Driver) dispatchAntigravityPostTurn(args antigravityPostTurnArgs) {
@@ -529,18 +533,11 @@ func (d *Driver) dispatchAntigravityPostTurn(args antigravityPostTurnArgs) {
 		// Hold scheduler settlement and turn-cycle reset until the session truly finishes.
 		return
 	}
-	if args.schedHandlesPostTurn {
-		retryPrompt := ""
-		if args.tr != nil {
-			retryPrompt = agentsvc.TurnTrackingPrompt(args.tr)
-		}
-		d.svc.ScheduleTurnSettled(ts.sessionID, args.agyOutcome, retryPrompt, args.willDrainQueue)
-		return
+	retryPrompt := ""
+	if args.tr != nil {
+		retryPrompt = agentsvc.TurnTrackingPrompt(args.tr)
 	}
-
-	if args.willDrainQueue {
-		go d.svc.DrainNextQueuedTurn(ts.sessionID)
-	}
+	d.svc.ScheduleTurnSettled(ts.sessionID, args.agyOutcome, retryPrompt, args.willDrainQueue)
 }
 
 func (d *Driver) runAntigravityOutOfTurnMonitor(

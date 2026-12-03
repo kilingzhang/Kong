@@ -925,6 +925,8 @@ func TestHostConnectorColdStartDormantAndStaleHeartbeatZeroDials(t *testing.T) {
 			card.Presence = tc.pres
 			card.UpdatedAtMs = tc.updMs
 			var dials atomic.Int32
+			var offlineEmits atomic.Int32
+			offlineCh := make(chan struct{}, 2)
 			hc := NewHostConnector(HostConnectorConfig[string]{
 				InitialInput: HostDialInput{Card: card},
 				Now:          func() time.Time { return now },
@@ -935,12 +937,29 @@ func TestHostConnectorColdStartDormantAndStaleHeartbeatZeroDials(t *testing.T) {
 					dials.Add(1)
 					return "conn", nil
 				},
+				OnStateChanged: func(st HostState, _ []ChannelStatus, _ string) {
+					if st == HostStateOffline {
+						offlineEmits.Add(1)
+						select {
+						case offlineCh <- struct{}{}:
+						default:
+						}
+					}
+				},
 			})
 			hc.Start(ctx)
 			defer hc.Stop()
+			select {
+			case <-offlineCh:
+			case <-time.After(time.Second):
+				t.Fatalf("expected OnStateChanged(HostStateOffline) on dormant cold start for %s", tc.name)
+			}
 			time.Sleep(80 * time.Millisecond)
 			if got := dials.Load(); got != 0 {
 				t.Fatalf("expected 0 dials on cold start for %s, got %d", tc.name, got)
+			}
+			if emits := offlineEmits.Load(); emits != 1 {
+				t.Fatalf("expected OnStateChanged(HostStateOffline) once on cold start for %s, got %d", tc.name, emits)
 			}
 			st, _, _, _, _, _, _, _ := hc.Snapshot()
 			pState, _, _, dormant := hc.PresenceSnapshot()
@@ -1210,3 +1229,179 @@ func (e *testHandshakeErr) Error() string {
 	return fmt.Sprintf("websocket handshake HTTP %d: %s", e.status, e.body)
 }
 func (e *testHandshakeErr) HTTPStatus() int { return e.status }
+
+func TestHostConnectorRelayedP2PRescuesToTailscale(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Part A: Initial relayed P2P at 320ms (>= 200ms threshold) triggers one-shot
+	// Tailscale rescue probe (90ms) and upgrades immediately.
+	card := kongproto.NodeCard{
+		HostID: "relayed-p2p-host",
+		Label:  "Relayed P2P Host",
+		TLSFP:  "sha256:" + strings.Repeat("dd", 32),
+		Channels: kongproto.NodeChannelManifest{
+			P2P:       kongproto.P2PChannelInfo{Enabled: true, EndpointID: strings.Repeat("d", 64)},
+			Tailscale: kongproto.TailscaleChannelInfo{Enabled: true, Endpoints: []string{"https://100.64.0.9:8421"}},
+		},
+	}
+
+	var tsDials atomic.Int32
+	connectedCh := make(chan HostDialOutcome[string], 4)
+	hc := NewHostConnector(HostConnectorConfig[string]{
+		InitialInput: HostDialInput{Card: card},
+		StaggerDelay: 500 * time.Millisecond,
+		LocalNet: func(context.Context) LocalNetSnapshot {
+			return LocalNetSnapshot{HasAnyNetwork: true, TailscaleReady: true, PathSignature: "sig:ts-rescue"}
+		},
+		DialEndpoint: func(_ context.Context, ch, _ string) (string, error) {
+			if ch == ChannelTailscale {
+				if tsDials.Add(1) == 1 {
+					// Fail initial cold Tailscale dial so P2P connects first, then succeed on rescue.
+					return "", errors.New("initial cold ts dial failed")
+				}
+				return ChannelTailscale, nil
+			}
+			return ChannelP2P, nil
+		},
+		IsRelayedConn: func(conn string) bool {
+			return conn == ChannelP2P
+		},
+		MeasureRTT: func(conn string) (int, bool) {
+			if conn == ChannelP2P {
+				return 320, true
+			}
+			if conn == ChannelTailscale {
+				return 90, true
+			}
+			return 0, false
+		},
+		OnConnected: func(out HostDialOutcome[string], _ bool) {
+			connectedCh <- out
+		},
+	})
+	hc.Start(ctx)
+	defer hc.Stop()
+
+	first := <-connectedCh
+	if first.Channel != ChannelP2P || first.RTTMs != 320 {
+		t.Fatalf("expected initial relayed P2P connect @ 320ms, got %+v", first)
+	}
+	select {
+	case upgraded := <-connectedCh:
+		if upgraded.Channel != ChannelTailscale || upgraded.RTTMs != 90 {
+			t.Fatalf("expected relayed P2P rescue upgrade to Tailscale @ 90ms, got %+v", upgraded)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for relayed P2P -> Tailscale rescue upgrade")
+	}
+
+	// Part B: Direct (non-relayed) P2P at 250ms (< 400ms threshold) does NOT probe Tailscale;
+	// crossing to relayed via ReportLivePathRelayed + ReportLiveRTT fires one-shot rescue.
+	var hc2TSDials atomic.Int32
+	connected2 := make(chan HostDialOutcome[string], 4)
+	hc2 := NewHostConnector(HostConnectorConfig[string]{
+		InitialInput: HostDialInput{Card: card},
+		StaggerDelay: 500 * time.Millisecond,
+		LocalNet: func(context.Context) LocalNetSnapshot {
+			return LocalNetSnapshot{HasAnyNetwork: true, TailscaleReady: true, PathSignature: "sig:ts-rescue2"}
+		},
+		DialEndpoint: func(_ context.Context, ch, _ string) (string, error) {
+			if ch == ChannelTailscale {
+				if hc2TSDials.Add(1) == 1 {
+					return "", errors.New("initial ts cold dial timeout")
+				}
+				return ChannelTailscale, nil
+			}
+			return ChannelP2P, nil
+		},
+		IsRelayedConn: func(string) bool { return false },
+		MeasureRTT: func(conn string) (int, bool) {
+			if conn == ChannelP2P {
+				return 250, true
+			}
+			return 85, true
+		},
+		OnConnected: func(out HostDialOutcome[string], _ bool) {
+			connected2 <- out
+		},
+	})
+	hc2.Start(ctx)
+	defer hc2.Stop()
+
+	init2 := <-connected2
+	if init2.Channel != ChannelP2P {
+		t.Fatalf("expected hc2 initial P2P connect, got %+v", init2)
+	}
+	time.Sleep(40 * time.Millisecond)
+	if dials := hc2TSDials.Load(); dials != 1 {
+		t.Fatalf("expected no Tailscale rescue probe for direct P2P @ 250ms, got tsDials=%d", dials)
+	}
+
+	// Report live relayed path + 250ms RTT -> triggers one-shot Tailscale rescue and upgrades.
+	hc2.ReportLivePathRelayed(ChannelP2P, "", true)
+	hc2.ReportLiveRTT(ChannelP2P, "", 250)
+	select {
+	case up2 := <-connected2:
+		if up2.Channel != ChannelTailscale || up2.RTTMs != 85 {
+			t.Fatalf("expected live relayed P2P -> Tailscale upgrade @ 85ms, got %+v", up2)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ReportLivePathRelayed Tailscale rescue upgrade")
+	}
+
+	// Part C: One-shot Tailscale rescue does not repeat on subsequent ReportLiveRTT updates
+	// when Tailscale rescue returns slower RTT (or fails).
+	var hc3TSDials atomic.Int32
+	connected3 := make(chan HostDialOutcome[string], 4)
+	hc3 := NewHostConnector(HostConnectorConfig[string]{
+		InitialInput: HostDialInput{Card: card},
+		StaggerDelay: 500 * time.Millisecond,
+		LocalNet: func(context.Context) LocalNetSnapshot {
+			return LocalNetSnapshot{HasAnyNetwork: true, TailscaleReady: true, PathSignature: "sig:ts-rescue3"}
+		},
+		DialEndpoint: func(_ context.Context, ch, _ string) (string, error) {
+			if ch == ChannelTailscale {
+				if hc3TSDials.Add(1) == 1 {
+					return "", errors.New("initial ts dial failed")
+				}
+				return ChannelTailscale, nil
+			}
+			return ChannelP2P, nil
+		},
+		IsRelayedConn: func(conn string) bool { return conn == ChannelP2P },
+		MeasureRTT: func(conn string) (int, bool) {
+			if conn == ChannelP2P {
+				return 300, true
+			}
+			return 450, true // Tailscale is slower -> keep active P2P
+		},
+		OnConnected: func(out HostDialOutcome[string], _ bool) {
+			connected3 <- out
+		},
+	})
+	hc3.Start(ctx)
+	defer hc3.Stop()
+	if init3 := <-connected3; init3.Channel != ChannelP2P {
+		t.Fatalf("expected hc3 initial P2P, got %+v", init3)
+	}
+	deadline3 := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline3) && hc3TSDials.Load() < 2 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	deadline3 = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline3) {
+		hc3.mu.Lock()
+		running := hc3.upgradeRunning
+		hc3.mu.Unlock()
+		if !running {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	hc3.ReportLiveRTT(ChannelP2P, "", 350)
+	time.Sleep(40 * time.Millisecond)
+	if dials := hc3TSDials.Load(); dials != 2 {
+		t.Fatalf("expected exactly 2 TS dials total (initial + one-shot rescue), got %d", dials)
+	}
+}

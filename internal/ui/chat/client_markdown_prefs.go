@@ -12,9 +12,21 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
+	"net/url"
 	"strings"
 	"time"
 )
+
+func (a *Controller) openMarkdownLink(blockID, sid, dest string, services ui.Services) {
+	if a.AgentOpenInternalURL(blockID, sid, dest) {
+		services.Invalidate()
+		return
+	}
+	if u, err := url.Parse(strings.TrimSpace(dest)); err == nil && strings.EqualFold(u.Scheme, "mailto") && a.Host.RuntimeReady() {
+		target := u.String()
+		go func() { _ = mygo.Shell.OpenExternal(target) }()
+	}
+}
 
 func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options, args agentMarkdownLinkArgs) {
 	pv, blockID, serverID, projectRoot, remoteFS, tx := args.Pv, args.BlockID, args.ServerID, args.ProjectRoot, args.remoteFS, args.Tx
@@ -62,9 +74,7 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 			services.Invalidate()
 			return
 		}
-		if a.Host.RuntimeReady() {
-			go func() { _ = mygo.Shell.OpenExternal(dest) }()
-		}
+		a.openMarkdownLink(blockID, sid, dest, services)
 	}
 	opts.CodeLink = func(code string) (string, bool) {
 		if pv != nil {
@@ -127,8 +137,8 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 			if m.Item(curTx.AgentOpenURL()).Chosen() {
 				if a.Host.OpenArtifactLink(blockID, sid, dest) {
 					services.Invalidate()
-				} else if a.Host.RuntimeReady() {
-					go func() { _ = mygo.Shell.OpenExternal(dest) }()
+				} else {
+					a.openMarkdownLink(blockID, sid, dest, services)
 				}
 			}
 			if m.Item(curTx.AgentCopyURL()).Chosen() {
@@ -508,7 +518,7 @@ func (a *Controller) agentOfferedPromptSuggestion(blk *kit.UIBlock, pv *PaneView
 	if pv.Creating.CreatingSession || a.Host.Voice().IsActive(blk.ID) {
 		return ""
 	}
-	if pv.Draft != "" || agentHasSendableContent(pv) || len(sv.PendingRequests) > 0 || len(sv.Sched.QueuedTurns) > 0 {
+	if pv.Draft != "" || agentHasSendableContent(pv) || len(sv.PendingRequests) > 0 || len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.PendingSystemEvents) > 0 {
 		return ""
 	}
 		if pv.PickerUI.ModelPickerOpen || pv.ReqDeck.ReviewPopoverOpen || pv.ReqDeck.ContextPopoverOpen || pv.ReqDeck.CreationPopoverOpen || a.Host.TDBlockingOrMenuOpen(blk.ID) {
@@ -549,7 +559,7 @@ func (a *Controller) applyAgentHydratePromptSuggestion(sv *SessionView, res agen
 		}
 		return false
 	}
-	if statusAuthoritative && (res.ActiveTurnID != "" || sv.Status == "running" || res.Session.HasActiveWork() || len(res.QueuedTurns) > 0 || sv.Interrupted || sv.Status == "error") {
+	if statusAuthoritative && (res.ActiveTurnID != "" || sv.Status == "running" || res.Session.HasActiveWork() || len(res.QueuedTurns) > 0 || len(res.PendingSystemEvents) > 0 || sv.Interrupted || sv.Status == "error") {
 		if sv.PromptSuggestion != nil {
 			sv.PromptSuggestion = nil
 			return true
@@ -703,6 +713,7 @@ func (a *Controller) SyncAgentArchivePolicySettings() {
 				a.AgentRunMain(func() {
 					a.gwMgr.RecordLocalAgentIndex(idx)
 					a.PruneStaleBlockSessions()
+					a.SyncAgentAttachments()
 					a.Host.InvalidateAllWindows()
 				})
 			}

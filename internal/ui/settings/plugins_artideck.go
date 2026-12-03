@@ -309,7 +309,7 @@ func (s *Controller) artideckPluginAdvancedCard(c *ui.Context, p kit.Palette, ca
 			ui.Row(c.Key("ext-actions-"+entry.ID)).FillWidth().Padding(4, 0, 0, 0).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				srcBtn := kit.SettingsButton(c, "ext-src-btn-"+entry.ID, p, tx.ExtOpenUpstreamRepo())
 				srcBtn.OnClick(func() {
-					s.host.OpenExternalURL(entry.UpstreamRepo)
+					s.host.OpenInternalBrowserURL(previewSID, entry.UpstreamRepo)
 				})
 
 				docBtn := kit.SettingsButton(c, "ext-doctor-btn-"+entry.ID, p, tx.ExtRunDiagnostics())

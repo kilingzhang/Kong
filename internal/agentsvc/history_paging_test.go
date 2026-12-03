@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -591,5 +592,329 @@ func TestLoadOlderTurnsAcrossInFlightLiveTurnBoundary(t *testing.T) {
 	}
 	if len(older.Turns) != 2 || older.Turns[0].TurnID != "turn-1" || older.Turns[1].TurnID != "turn-2" || older.HasMore {
 		t.Fatalf("expected persisted turns [turn-1, turn-2] before live turn, got %+v", older)
+	}
+}
+
+func TestTrimHydrateResultShrinksTraceBeforeDroppingTurns(t *testing.T) {
+	turns := make([]agentproto.HydrateTurn, 6)
+	for i := range turns {
+		tid := fmt.Sprintf("turn-%02d", i)
+		turns[i] = agentproto.HydrateTurn{
+			TurnID: tid,
+			Status: "completed",
+			Items: []agentproto.TurnItem{
+				{ID: "u-" + tid, Kind: "user", Text: "User prompt " + tid, Status: "completed"},
+				{
+					ID:     "cmd-" + tid,
+					Kind:   "command",
+					Command: "go test ./internal/pkg",
+					Output: strings.Repeat("verbose command output line\n", 1500), // ~42 KB
+					Status: "completed",
+				},
+				{
+					ID:   "fc-" + tid,
+					Kind: "file_change",
+					Changes: []agentproto.FileChangeMeta{{
+						Path: "main.go",
+						Kind: "update",
+						Diff: strings.Repeat("+added diff line for patch\n", 1500), // ~40 KB
+					}},
+					Status: "completed",
+				},
+				{
+					ID:       "hk-" + tid,
+					Kind:     "hook_prompt",
+					ToolName: "postToolUse",
+					Query:    "/very/long/path/to/hooks/config/directory/that/keeps/repeating/hooks.json",
+					Output:   strings.Repeat("hook failure log line\n", 200),
+					Status:   "failed",
+				},
+				{ID: "a-" + tid, Kind: "assistant", Text: "Concise answer for " + tid, Status: "completed"},
+			},
+		}
+	}
+
+	res := agentproto.HydrateResult{
+		Session: agentproto.Session{ID: "sess-trace-pack", Status: "idle"},
+		Turns:   turns,
+	}
+	agentsvc.TestTrimHydrateResultToBudget(&res, 64*1024)
+
+	if len(res.Turns) != 6 {
+		t.Fatalf("expected all 6 turns preserved by shrinking trace payloads first, got %d", len(res.Turns))
+	}
+	if res.Truncated {
+		t.Fatal("expected Truncated=false when all turns fit after trace shrinking")
+	}
+	for i, turn := range res.Turns {
+		tid := fmt.Sprintf("turn-%02d", i)
+		if turn.Items[0].Text != "User prompt "+tid || turn.Items[4].Text != "Concise answer for "+tid {
+			t.Fatalf("turn %s prose altered: user=%q ans=%q", tid, turn.Items[0].Text, turn.Items[4].Text)
+		}
+		if !turn.Items[1].HasDetail || !turn.Items[1].DetailTruncated {
+			t.Fatalf("expected command item marked HasDetail & DetailTruncated: %+v", turn.Items[1])
+		}
+		if i < len(res.Turns)-1 && turn.Items[1].Output != "" {
+			t.Fatalf("expected older turn %s command output stripped completely, got len=%d", tid, len(turn.Items[1].Output))
+		}
+		if !turn.Items[2].HasDetail || !turn.Items[2].DetailTruncated {
+			t.Fatalf("expected file_change item marked HasDetail & DetailTruncated: %+v", turn.Items[2])
+		}
+		if i < len(res.Turns)-1 && turn.Items[2].Changes[0].Diff != "" {
+			t.Fatalf("expected older turn %s diff stripped completely, got len=%d", tid, len(turn.Items[2].Changes[0].Diff))
+		}
+		if !turn.Items[3].HasDetail {
+			t.Fatalf("expected hook_prompt item marked HasDetail: %+v", turn.Items[3])
+		}
+	}
+}
+
+func TestLoadOlderTurnsCompactsHistoricalTraceAndLoadsSinglePass(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rolloutPath := filepath.Join(tmp, "rollout.jsonl")
+	rolloutLines := []string{
+		`{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":300000,"input_tokens":280000,"output_tokens":20000},"last_token_usage":{"total_tokens":180000,"input_tokens":179000,"output_tokens":1000},"model_context_window":258400}}}`,
+		`{"type":"compacted","payload":{"message":"compacted"}}`,
+		`{"type":"event_msg","payload":{"type":"item_completed","thread_id":"thr-eff","turn_id":"turn-08","started_at_ms":1700000000000,"completed_at_ms":1700000015000,"item":{"type":"ContextCompaction","id":"cmp-08"}}}`,
+		`{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":335000,"input_tokens":280000,"output_tokens":20000},"last_token_usage":{"total_tokens":35000,"input_tokens":0,"output_tokens":0},"model_context_window":258400}}}`,
+	}
+	if err := os.WriteFile(rolloutPath, []byte(strings.Join(rolloutLines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	turnIDsList := make([]string, 12)
+	for i := range turnIDsList {
+		turnIDsList[i] = fmt.Sprintf("turn-%02d", i)
+	}
+	var turnsListCalls atomic.Int32
+	var itemCalls atomic.Int32
+	tr := &codexMockTransport{}
+	tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
+		switch req.Method {
+		case "thread/read":
+			b, _ := json.Marshal(map[string]any{
+				"thread": map[string]any{
+					"id": "thr-eff", "path": rolloutPath, "projectId": nil, "sessionId": "sess-eff",
+					"cliVersion": "1.0.0", "createdAt": 1700000000, "cwd": repoDir,
+					"modelProvider": "openai", "preview": "", "source": "exec",
+					"status": map[string]any{"type": "idle"}, "updatedAt": 1700000000, "ephemeral": false, "turns": []any{},
+				},
+			})
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
+		case "thread/turns/list":
+			turnsListCalls.Add(1)
+			data := make([]any, 0, len(turnIDsList))
+			for _, id := range turnIDsList {
+				data = append(data, map[string]any{"id": id, "status": "completed", "itemsView": "notLoaded", "items": []any{}})
+			}
+			b, _ := json.Marshal(map[string]any{"data": data})
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
+		case "thread/items/list":
+			var in struct {
+				TurnID string `json:"turnId"`
+			}
+			_ = json.Unmarshal(req.Params, &in)
+			itemCalls.Add(1)
+			entries := []any{
+				map[string]any{
+					"turnId": in.TurnID,
+					"item": map[string]any{
+						"type": "userMessage", "id": "u-" + in.TurnID,
+						"content": []any{map[string]any{"type": "text", "text": "prompt " + in.TurnID}},
+					},
+				},
+				map[string]any{
+					"turnId": in.TurnID,
+					"item": map[string]any{
+						"type": "commandExecution", "id": "cmd-" + in.TurnID,
+						"command": "go test ./...", "cwd": repoDir,
+						"commandActions":   []any{},
+						"aggregatedOutput": strings.Repeat("build output line\n", 1500),
+						"status":           "completed",
+					},
+				},
+			}
+			if in.TurnID == "turn-08" {
+				entries = append(entries, map[string]any{
+					"turnId": in.TurnID,
+					"item":   map[string]any{"type": "contextCompaction", "id": "cmp-08"},
+				})
+			}
+			entries = append(entries, map[string]any{
+				"turnId": in.TurnID,
+				"item": map[string]any{
+					"type": "agentMessage", "id": "a-" + in.TurnID,
+					"text": "answer " + in.TurnID + " " + strings.Repeat("p", 3072),
+				},
+			})
+			b, _ := json.Marshal(map[string]any{"data": entries})
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
+		}
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	}
+
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir: filepath.Join(tmp, "state"),
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
+	t.Cleanup(func() { _ = svc.Close() })
+	proj, _, err := svc.AddProject("EffRepo", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "Eff Session", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(s *agentproto.Session) {
+		s.SetActiveNativeThreadID("thr-eff")
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Budget holds ~4 turns in compacted form -> stops wave fetching early instead of fetching all 10 older turns,
+	// and executes only ONE TurnsList pass + compacts command outputs + hydrates rollout compaction tokens.
+	res, err := svc.LoadOlderTurns(context.Background(), sess.ID, "turn-10", 12*1024)
+	if err != nil {
+		t.Fatalf("LoadOlderTurns: %v", err)
+	}
+	if turnsListCalls.Load() != 1 {
+		t.Fatalf("expected single-pass TurnsList (calls=1), got %d", turnsListCalls.Load())
+	}
+	if gotCalls := itemCalls.Load(); gotCalls >= 10 {
+		t.Fatalf("expected early wave stop fetching fewer than all 10 older turns, got itemCalls=%d", gotCalls)
+	}
+	if len(res.Turns) < 2 || !res.HasMore {
+		t.Fatalf("expected multiple compacted turns returned with HasMore=true, got turns=%d hasMore=%v", len(res.Turns), res.HasMore)
+	}
+	var sawCompaction bool
+	for _, turn := range res.Turns {
+		for _, it := range turn.Items {
+			if it.Kind == "command" {
+				if !it.HasDetail || !it.DetailTruncated || it.Output != "" {
+					t.Fatalf("expected historical command output compacted with HasDetail: %+v", it)
+				}
+			}
+			if it.Kind == "compaction" && it.ID == "cmp-08" {
+				sawCompaction = true
+				if it.CompactedFromTokens != 180000 || it.CompactedToTokens != 35000 || it.DurationMs != 15000 {
+					t.Fatalf("expected rollout compaction stats hydrated on older turn, got %+v", it)
+				}
+			}
+		}
+	}
+	if !sawCompaction {
+		t.Fatalf("expected turn-08 compaction item in returned slice: %+v", turnIDs(res.Turns))
+	}
+}
+
+func TestLoadItemDetailCachesSubsequentChunks(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fullOutput := strings.Repeat("cached item detail chunk line\n", 6000) // ~180 KB
+	var itemCalls atomic.Int32
+	tr := &codexMockTransport{}
+	tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
+		switch req.Method {
+		case "thread/read":
+			b, _ := json.Marshal(map[string]any{
+				"thread": map[string]any{
+					"id": "thr-cache", "projectId": nil, "sessionId": "sess-cache", "cliVersion": "1.0.0",
+					"createdAt": 1700000000, "cwd": repoDir, "modelProvider": "openai", "preview": "",
+					"source": "exec", "status": map[string]any{"type": "idle"}, "historyMode": "paginated",
+					"updatedAt": 1700000000, "ephemeral": false, "turns": []any{},
+				},
+			})
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
+		case "thread/items/list":
+			itemCalls.Add(1)
+			b, _ := json.Marshal(map[string]any{
+				"data": []any{
+					map[string]any{
+						"turnId": "turn-c1",
+						"item": map[string]any{
+							"type": "commandExecution", "id": "cmd-c1", "command": "cat big.log",
+							"cwd": repoDir, "commandActions": []any{}, "aggregatedOutput": fullOutput, "status": "completed",
+						},
+					},
+				},
+			})
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
+		}
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	}
+
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir: filepath.Join(tmp, "state"),
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
+	t.Cleanup(func() { _ = svc.Close() })
+	proj, _, err := svc.AddProject("DetailCacheRepo", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "Detail Cache Session", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(s *agentproto.Session) {
+		s.SetActiveNativeThreadID("thr-cache")
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var assembled []byte
+	chunks := 0
+	for offset := 0; ; {
+		ch, cErr := svc.LoadItemDetail(context.Background(), sess.ID, "turn-c1", "cmd-c1", offset, 64*1024)
+		if cErr != nil {
+			t.Fatalf("LoadItemDetail(offset=%d): %v", offset, cErr)
+		}
+		chunks++
+		assembled = append(assembled, ch.Chunk...)
+		if !ch.HasMore {
+			break
+		}
+		offset = ch.NextOffset
+	}
+	if chunks < 2 {
+		t.Fatalf("expected multi-chunk pull, got %d chunks", chunks)
+	}
+	if itemCalls.Load() != 1 {
+		t.Fatalf("expected 1 backend items/list call across %d chunks, got %d", chunks, itemCalls.Load())
+	}
+	var item agentproto.TurnItem
+	if err := json.Unmarshal(assembled, &item); err != nil {
+		t.Fatal(err)
+	}
+	if item.Output != fullOutput {
+		t.Fatalf("reassembled output mismatch: len=%d want=%d", len(item.Output), len(fullOutput))
+	}
+
+	// Fresh offset=0 pull after final chunk eviction fetches cleanly again.
+	if _, err := svc.LoadItemDetail(context.Background(), sess.ID, "turn-c1", "cmd-c1", 0, 64*1024); err != nil {
+		t.Fatal(err)
+	}
+	if itemCalls.Load() != 2 {
+		t.Fatalf("expected fresh offset=0 pull to reload backend data, got itemCalls=%d", itemCalls.Load())
 	}
 }

@@ -45,15 +45,18 @@ func (p *ArtifactPreview) SameArtifact(other *ArtifactPreview) bool {
 // PageSurface holds live WebView state shared across standalone action windows,
 // mobile fullscreen previews, inline Artideck cards, and right-panel tabs.
 type PageSurface struct {
-	Title                  string
-	RelPath                string
-	BrowserURL             string
-	BrowserDraft           string
-	BrowserErr             string
-	BrowserNodeID          string
-	BrowserBridgeNodeID    string
-	BrowserBridgePort      int
-	BrowserWindow          *mygo.Window // standalone host; embedded surfaces belong to the main window
+	Title                       string
+	RelPath                     string
+	BrowserURL                  string
+	BrowserDraft                string
+	BrowserErr                  string
+	BrowserNodeID               string
+	BrowserAnchorBlockID        string
+	BrowserBridgeNodeID         string
+	BrowserBridgePort           int
+	BrowserBridgedOrigin        string
+	BrowserBridgedLogicalOrigin string
+	BrowserWindow               *mygo.Window // standalone host; embedded surfaces belong to the main window
 	SidebarAction          *kongrpc.ExtensionSidebarAction
 	BrowserView            *mygo.WebView
 	BrowserRefreshing      bool
@@ -157,6 +160,7 @@ type Host interface {
 	TouchHapticSelection(c *ui.Context)
 	DismissCompactSidebar()
 	QueueErrorToast(title, body string)
+	ShowMainWindow()
 	OpenExternalURL(rawURL string)
 
 	CanOpenInLocalHostShell(serverID string) bool
@@ -223,9 +227,10 @@ type Controller struct {
 	doctorHealthy  bool
 	doctorChecks   []kongrpc.PluginDoctorCheck
 
-	MobilePreview  *PageSurface
-	InlineArtideck InlineArtideckState
-	ActionWindows  map[ActionWindowKey]*PageSurface
+	MobilePreview     *PageSurface
+	MobilePreviewBack []*PageSurface
+	InlineArtideck    InlineArtideckState
+	ActionWindows     map[ActionWindowKey]*PageSurface
 }
 
 // New constructs an extensions Controller backed by host.

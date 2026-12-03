@@ -2,7 +2,10 @@ package prefs
 
 import (
 	"encoding/json"
+	"maps"
 	"testing"
+
+	"kong/internal/kongproto"
 )
 
 func TestPreferencesDefaultAndNormalize(t *testing.T) {
@@ -61,6 +64,9 @@ func TestDifferFromDefaultsIgnoresNonSettingsState(t *testing.T) {
 	p.Composer.LastProjectID = "proj-1"
 	p.Composer.Projects = map[string]ComposerProjectSelection{
 		"proj-1": {Engine: "claude", Model: "sonnet"},
+	}
+	p.Interface.SidebarSessionGroups = map[string]string{
+		"s1": "p1",
 	}
 	p.Developer.LastReportedCrashKey = "crash-1"
 	p.Network.RelaySource = ""
@@ -129,5 +135,32 @@ func TestThemePreferencesNormalization(t *testing.T) {
 	}
 	if NormalizeThemeID("galactic-pixel-dark") != "obsidian-dusk" {
 		t.Fatal("unexpected dark alias")
+	}
+}
+
+func TestMeshProfileSidebarSessionGroupsRoundTrip(t *testing.T) {
+	t.Parallel()
+	p := Default()
+	p.Interface.SidebarSessionGroups = map[string]string{
+		"@host:game/s1": "@host:local/p1",
+		"s2":            kongproto.SidebarSessionGroupDetached,
+		"self":          "self",
+	}
+	NormalizeAll(&p)
+	want := map[string]string{
+		"s1": "p1",
+		"s2": kongproto.SidebarSessionGroupDetached,
+	}
+	if !maps.Equal(p.Interface.SidebarSessionGroups, want) {
+		t.Fatalf("normalized prefs groups = %+v, want %+v", p.Interface.SidebarSessionGroups, want)
+	}
+	mp := PrefsToMeshProfile(p, kongproto.DefaultMeshProfile())
+	if !maps.Equal(mp.Interface.SidebarSessionGroups, want) {
+		t.Fatalf("PrefsToMeshProfile groups = %+v, want %+v", mp.Interface.SidebarSessionGroups, want)
+	}
+	restored := Default()
+	ApplyMeshProfileToPrefs(&restored, mp)
+	if !maps.Equal(restored.Interface.SidebarSessionGroups, want) {
+		t.Fatalf("ApplyMeshProfileToPrefs groups = %+v, want %+v", restored.Interface.SidebarSessionGroups, want)
 	}
 }

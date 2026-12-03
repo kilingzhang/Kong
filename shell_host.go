@@ -735,6 +735,9 @@ func (h *mobileRuntimeHost) NotifyNetworkPathChanged() {
 	h.a.gwMgr().NotifyNetworkPathChanged()
 	h.a.remoteDesktop().NotifyNetworkOrHostReady("")
 }
+func (h *mobileRuntimeHost) ProbeMobileIngressIfOffline() {
+	h.a.gwMgr().ProbeMobileIngressIfOffline()
+}
 func (h *mobileRuntimeHost) DrainMobileOutboxForAllConnected() {
 	h.a.outbox().DrainForAllConnected()
 }

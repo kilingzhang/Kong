@@ -323,8 +323,8 @@ func (c *Controller) RemoveInlineArtideckPreview(page *InlineArtideckPreview) {
 	s := page.Surface
 	s.InlineArtideck = nil
 	switch {
-	case page.Fullscreen && c.MobilePreview == s:
-		c.CloseMobilePreview()
+	case page.Fullscreen:
+		c.removeMobilePreviewSurface(s)
 	case page.RightPanelID != "":
 		c.host.CloseRightPanelPage(page.RightPanelID, s)
 	default:

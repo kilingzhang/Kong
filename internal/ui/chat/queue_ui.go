@@ -87,6 +87,13 @@ func (a *Controller) applyAgentQueueSessionEvent(sv *SessionView, ev agentproto.
 		}
 		return true
 
+	case "system_events_updated":
+		if !agentchat.PendingSystemEventsEqual(sv.Sched.PendingSystemEvents, ev.PendingSystemEvents) {
+			sv.Sched.PendingSystemEvents = agentchat.ClonePendingSystemEvents(ev.PendingSystemEvents)
+			sv.ContentSeq++
+		}
+		return true
+
 	case "queued_turn_dispatched":
 		sv.Sched.QueueEventSeq++
 		sv.Sched.QueuedTurns = agentchat.MergeServerQueuedTurns(sv.Sched.QueuedTurns, ev.QueuedTurns)
@@ -95,52 +102,59 @@ func (a *Controller) applyAgentQueueSessionEvent(sv *SessionView, ev agentproto.
 		sv.Interrupted = false
 		sv.Status = "running"
 		a.SetAgentSessionStatus(ev.SessionID, "running", "")
-		optID := ev.ItemID
-		if optID == "" {
-			a.State.LocalOptimistic++
-			optID = fmt.Sprintf("optimistic-queued-%d", a.State.LocalOptimistic)
+		rawPrompt := ev.Text
+		if rawPrompt == "" && ev.Item != nil {
+			rawPrompt = ev.Item.Text
 		}
-		if findAgentItemByOptKey(sv, optID) == nil && sv.LookupRenderItem("", optID) == nil {
-			prompt := ev.Text
-			var atts []string
-			var media []agentproto.MediaInput
-			var skills []agentproto.SkillInput
-			var mentions []agentproto.MentionInput
-			if ev.Item != nil {
-				if prompt == "" {
-					prompt = ev.Item.Text
+		isSysEvent := (ev.Item != nil && ev.Item.Kind == agentproto.TurnItemKindNotification) || agentproto.IsSystemEventPrompt(rawPrompt)
+		optID := ev.ItemID
+		if !isSysEvent {
+			if optID == "" {
+				a.State.LocalOptimistic++
+				optID = fmt.Sprintf("optimistic-queued-%d", a.State.LocalOptimistic)
+			}
+			if findAgentItemByOptKey(sv, optID) == nil && sv.LookupRenderItem("", optID) == nil {
+				prompt := ev.Text
+				var atts []string
+				var media []agentproto.MediaInput
+				var skills []agentproto.SkillInput
+				var mentions []agentproto.MentionInput
+				if ev.Item != nil {
+					if prompt == "" {
+						prompt = ev.Item.Text
+					}
+					atts = agentchat.CloneStrings(ev.Item.Attachments)
+					media = agentchat.CloneMedia(ev.Item.Media)
+					skills = agentchat.CloneSkills(ev.Item.Skills)
+					mentions = agentchat.CloneMentions(ev.Item.Mentions)
 				}
-				atts = agentchat.CloneStrings(ev.Item.Attachments)
-				media = agentchat.CloneMedia(ev.Item.Media)
-				skills = agentchat.CloneSkills(ev.Item.Skills)
-				mentions = agentchat.CloneMentions(ev.Item.Mentions)
-			}
-			sess, _ := a.AgentFindSession(ev.SessionID)
-			if prompt != "" {
-				prompt = AgentUserMessageText(prompt, sess)
-			}
-			optText := prompt
-			if strings.TrimSpace(prompt) == "" {
-				if label := AgentOptimisticMediaLabel("", media, atts); label != "" {
-					optText = label
+				sess, _ := a.AgentFindSession(ev.SessionID)
+				if prompt != "" {
+					prompt = AgentUserMessageText(prompt, sess)
 				}
+				optText := prompt
+				if strings.TrimSpace(prompt) == "" {
+					if label := AgentOptimisticMediaLabel("", media, atts); label != "" {
+						optText = label
+					}
+				}
+				optItem := &AgentRenderItem{
+					ID:          optID,
+					UIKey:       optID,
+					Kind:        "user",
+					Text:        optText,
+					Status:      "completed",
+					Completed:   true,
+					SentAtMs:    time.Now().UnixMilli(),
+					Attachments: atts,
+					Media:       media,
+					Skills:      skills,
+					Mentions:    mentions,
+					Optimistic:  true,
+				}
+				sv.Items = append(sv.Items, optItem)
+				sv.IndexRenderItem(optItem)
 			}
-			optItem := &AgentRenderItem{
-				ID:          optID,
-				UIKey:       optID,
-				Kind:        "user",
-				Text:        optText,
-				Status:      "completed",
-				Completed:   true,
-				SentAtMs:    time.Now().UnixMilli(),
-				Attachments: atts,
-				Media:       media,
-				Skills:      skills,
-				Mentions:    mentions,
-				Optimistic:  true,
-			}
-			sv.Items = append(sv.Items, optItem)
-			sv.IndexRenderItem(optItem)
 		}
 		sv.ContentSeq++
 		return true
@@ -553,45 +567,49 @@ func (a *Controller) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 		sv.Sched.QueuedTurns = nil
 	}
 
-	optText := qt.Prompt
-	if strings.TrimSpace(qt.Prompt) == "" {
-		if label := AgentOptimisticMediaLabel("", qt.Media, qt.Attachments); label != "" {
-			optText = label
-		}
-	}
-	a.State.LocalOptimistic++
-	optID := fmt.Sprintf("optimistic-steer-%d", a.State.LocalOptimistic)
-	isCrossEngine := strings.TrimSpace(qt.Engine) != "" && hasSess &&
-		agentproto.NormalizeEngine(qt.Engine) != sess.EffectiveEngine()
-	phase := ""
-	turnID := ""
-	if wasRunning && !isCrossEngine {
-		phase = "steer"
-		turnID = sv.ActiveTurnID
-	} else if !wasRunning {
+	var optID string
+	if !wasRunning {
 		sv.Status = "running"
 		sv.Interrupted = false
 		a.SetAgentSessionStatus(sessionID, "running", "")
 	}
 	sv.ClearTurnError()
-	optItem := &AgentRenderItem{
-		ID:          optID,
-		UIKey:       optID,
-		TurnID:      turnID,
-		Kind:        "user",
-		Phase:       phase,
-		Text:        optText,
-		Status:      "completed",
-		Completed:   true,
-		SentAtMs:    time.Now().UnixMilli(),
-		Attachments: agentchat.CloneStrings(qt.Attachments),
-		Media:       agentchat.CloneMedia(qt.Media),
-		Skills:      agentchat.CloneSkills(qt.Skills),
-		Mentions:    agentchat.CloneMentions(qt.Mentions),
-		Optimistic:  true,
+	if !agentproto.IsSystemEventPrompt(qt.Prompt) {
+		optText := qt.Prompt
+		if strings.TrimSpace(qt.Prompt) == "" {
+			if label := AgentOptimisticMediaLabel("", qt.Media, qt.Attachments); label != "" {
+				optText = label
+			}
+		}
+		a.State.LocalOptimistic++
+		optID = fmt.Sprintf("optimistic-steer-%d", a.State.LocalOptimistic)
+		isCrossEngine := strings.TrimSpace(qt.Engine) != "" && hasSess &&
+			agentproto.NormalizeEngine(qt.Engine) != sess.EffectiveEngine()
+		phase := ""
+		turnID := ""
+		if wasRunning && !isCrossEngine {
+			phase = "steer"
+			turnID = sv.ActiveTurnID
+		}
+		optItem := &AgentRenderItem{
+			ID:          optID,
+			UIKey:       optID,
+			TurnID:      turnID,
+			Kind:        "user",
+			Phase:       phase,
+			Text:        optText,
+			Status:      "completed",
+			Completed:   true,
+			SentAtMs:    time.Now().UnixMilli(),
+			Attachments: agentchat.CloneStrings(qt.Attachments),
+			Media:       agentchat.CloneMedia(qt.Media),
+			Skills:      agentchat.CloneSkills(qt.Skills),
+			Mentions:    agentchat.CloneMentions(qt.Mentions),
+			Optimistic:  true,
+		}
+		sv.Items = append(sv.Items, optItem)
+		sv.IndexRenderItem(optItem)
 	}
-	sv.Items = append(sv.Items, optItem)
-	sv.IndexRenderItem(optItem)
 	sv.ContentSeq++
 
 	if pv := a.State.Panes[blockID]; pv != nil {

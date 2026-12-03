@@ -15,11 +15,10 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/egoist/mygo"
 	"kong/internal/client/agentchat"
 )
 
-func (a *Controller) AgentOpenExternalURL(rawURL string) bool {
+func (a *Controller) AgentOpenInternalURL(anchorBlockID, serverID, rawURL string) bool {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
 		return false
@@ -32,12 +31,10 @@ func (a *Controller) AgentOpenExternalURL(rawURL string) bool {
 		return false
 	}
 	dest := u.String()
-	if a != nil && a.Host.RuntimeReady() {
-		go func(target string) {
-			_ = mygo.Shell.OpenExternal(target)
-		}(dest)
+	if a == nil || a.Host == nil {
+		return true
 	}
-	return true
+	return a.Host.OpenInternalBrowserURL(anchorBlockID, serverID, dest)
 }
 
 func (a *Controller) SetAgentSessionPendingCounts(sessionID string, total, approvals int) bool {
@@ -122,6 +119,10 @@ func (a *Controller) applyAgentAttachResultWithOptions(sessionID string, res age
 		mergedQueue := agentchat.MergeServerQueuedTurns(sv.Sched.QueuedTurns, res.QueuedTurns)
 		if !agentchat.QueuedTurnsEqual(sv.Sched.QueuedTurns, mergedQueue) {
 			sv.Sched.QueuedTurns = mergedQueue
+			changed = true
+		}
+		if !agentchat.PendingSystemEventsEqual(sv.Sched.PendingSystemEvents, res.PendingSystemEvents) {
+			sv.Sched.PendingSystemEvents = agentchat.ClonePendingSystemEvents(res.PendingSystemEvents)
 			changed = true
 		}
 	}

@@ -14,7 +14,10 @@ import (
 	"time"
 )
 
-const agentLiveThoughtMaxHeight float32 = 84
+const (
+	agentLiveThoughtMaxHeight     float32 = 180
+	agentThoughtExpandedMaxHeight float32 = 320
+)
 
 type agentLiveThoughtSpan struct {
 	key        string

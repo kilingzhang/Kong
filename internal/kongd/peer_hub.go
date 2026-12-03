@@ -20,8 +20,9 @@ type peerRemoteAttachKey struct {
 }
 
 type peerConnectedSession struct {
-	cli  *kongrpc.Client
-	boot kongrpc.BootstrapOutput
+	cli        *kongrpc.Client
+	boot       kongrpc.BootstrapOutput
+	probeRTTMs int
 }
 
 type peerEntry struct {
@@ -389,7 +390,17 @@ func (h *peerHub) startPeerConnector(parent context.Context, p *peerEntry) {
 			if sess == nil || sess.cli == nil {
 				return 0, false
 			}
-			return sess.cli.HandshakeRTTMs(), true
+			if sess.probeRTTMs > 0 {
+				return sess.probeRTTMs, true
+			}
+			return sess.cli.LatestRTTMs(), true
+		},
+		IsRelayedConn: func(sess *peerConnectedSession) bool {
+			if sess == nil || sess.cli == nil {
+				return false
+			}
+			pi, ok := sess.cli.IrohPathInfo()
+			return ok && strings.EqualFold(strings.TrimSpace(pi.PathKind), "relay")
 		},
 		CloseConn: func(sess *peerConnectedSession) {
 			if sess != nil && sess.cli != nil {
@@ -415,6 +426,11 @@ func (h *peerHub) startPeerConnector(parent context.Context, p *peerEntry) {
 
 	if initiallyAuthFailed {
 		connector.SetInitialAuthFailure(initialAuthErr)
+	} else if !strings.EqualFold(source, "icloud") {
+		if pState, _, _, pDormant := connector.PresenceSnapshot(); pDormant &&
+			pState != kongproto.NodePresenceStopped && pState != kongproto.NodePresenceSleeping {
+			connector.ProbeOnceIfOffline()
+		}
 	}
 
 	p.mu.Lock()

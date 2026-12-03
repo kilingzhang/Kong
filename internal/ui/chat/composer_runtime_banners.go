@@ -77,7 +77,14 @@ func (a *Controller) mcpDriverForSession(sessionID string) string {
 	return agentproto.EngineClaude
 }
 
-func (a *Controller) startClaudeMCPAuthForServer(serverID, sessionID, serverName string, services ui.Services) {
+func anchorBlockForBanner(blkKey string) string {
+	if blkKey == "" || blkKey == "draft" {
+		return ""
+	}
+	return blkKey
+}
+
+func (a *Controller) startClaudeMCPAuthForServer(blockID, serverID, sessionID, serverName string) {
 	entSID, rawSessionID := kit.SplitServerEntityID(sessionID)
 	sid := pathfmt.NormalizeServerID(serverID)
 	if sid == gateway.LocalServerID && entSID != gateway.LocalServerID {
@@ -104,7 +111,7 @@ func (a *Controller) startClaudeMCPAuthForServer(serverID, sessionID, serverName
 			} else {
 				p.AuthURL = strings.TrimSpace(authURL)
 				if p.AuthURL != "" && a.Host.RuntimeReady() {
-					services.OpenURL(p.AuthURL)
+					a.AgentOpenInternalURL(blockID, sid, p.AuthURL)
 				}
 			}
 			a.Host.InvalidateAllWindows()
@@ -352,7 +359,6 @@ func (a *Controller) renderClaudeMissingBinaryBanner(c *ui.Context, p kit.Palett
 }
 
 func (a *Controller) renderClaudeWaitingAuthBanner(c *ui.Context, p kit.Palette, tx locales.Messages, sid, blkKey string, st agentproto.ClaudeStatus) {
-	services := c.Services()
 	msg := tx.ClaudeStatusStartingAuth()
 	if st.AuthState.Phase == agentproto.ClaudeAuthPhaseWaiting {
 		msg = tx.ClaudeStatusWaitingAuth()
@@ -367,7 +373,7 @@ func (a *Controller) renderClaudeWaitingAuthBanner(c *ui.Context, p kit.Palette,
 			openBtn.Children(func() {
 				ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 			})
-			openBtn.OnClick(func() { services.OpenURL(authURL) })
+			openBtn.OnClick(func() { a.AgentOpenInternalURL(anchorBlockForBanner(blkKey), sid, authURL) })
 		}
 		cancelBtn := ui.ButtonBase(c.Key("claude-wait-cancel-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Hover).Border(0.5, p.Border).Label(tx.CodexBinCancelAction())
@@ -393,7 +399,6 @@ func (a *Controller) renderClaudeMCPAuthBanners(c *ui.Context, p kit.Palette, tx
 	t := c.Theme()
 	surf := a.Host.AgentSurfaces(t, p)
 	tones := a.Host.AgentChatTones(t, p)
-	services := c.Services()
 	for _, mcpPrompt := range prompts {
 		prompt := mcpPrompt
 		pKey := blkKey + "-" + prompt.ServerName
@@ -427,7 +432,7 @@ func (a *Controller) renderClaudeMCPAuthBanners(c *ui.Context, p kit.Palette, tx
 					ui.Text(c, tx.ClaudeBannerMCPAuthSignIn()).FontSize(11.5).FontWeight(500).TextColor(signFG).SingleLine()
 				})
 				signBtn.OnClick(func() {
-					a.startClaudeMCPAuthForServer(sid, sessionID, prompt.ServerName, services)
+					a.startClaudeMCPAuthForServer(anchorBlockForBanner(blkKey), sid, sessionID, prompt.ServerName)
 				})
 
 				recBtn := ui.ButtonBase(c.Key("claude-mcp-reconnect-"+pKey)).Height(24).Padding(0, 10).Radius(7).Center().Shrink(0).
@@ -460,7 +465,7 @@ func (a *Controller) renderClaudeMCPAuthBanners(c *ui.Context, p kit.Palette, tx
 				openBtn.Children(func() {
 					ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 				})
-				openBtn.OnClick(func() { services.OpenURL(prompt.AuthURL) })
+				openBtn.OnClick(func() { a.AgentOpenInternalURL(anchorBlockForBanner(blkKey), sid, prompt.AuthURL) })
 
 				cbIn := ui.TextInputBase(c.Key("claude-mcp-cb-"+pKey), &prompt.callbackURL).
 					Width(190).Height(24).Padding(0, 8).Radius(7).
@@ -776,10 +781,14 @@ func (a *Controller) renderAntigravityWaitingAuthBanner(
 	blk *kit.UIBlock, serverID string, st agentproto.AntigravityStatus,
 ) {
 	services := c.Services()
+	blkID := ""
+	if blk != nil {
+		blkID = blk.ID
+	}
 	authURL := strings.TrimSpace(st.AuthState.AuthorizationURL)
 	if authURL != "" && a.Host.RuntimeReady() && a.State.ProviderStat.AntigravityAutoOpened != authURL {
 		a.State.ProviderStat.AntigravityAutoOpened = authURL
-		services.OpenURL(authURL)
+		a.AgentOpenInternalURL(blkID, serverID, authURL)
 	}
 
 	blkKey := "draft"
@@ -812,7 +821,7 @@ func (a *Controller) renderAntigravityWaitingAuthBanner(
 					ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 				})
 				openBtn.OnClick(func() {
-					services.OpenURL(authURL)
+					a.AgentOpenInternalURL(blkID, serverID, authURL)
 				})
 
 				copyBtn := ui.ButtonBase(c.Key("agy-wait-copy-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).

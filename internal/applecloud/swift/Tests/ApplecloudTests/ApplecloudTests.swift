@@ -224,6 +224,54 @@ final class ApplecloudTests: XCTestCase {
         let afterClear = await reloaded.cachedForCurrentUbiquity()
         XCTAssertEqual(afterClear, ResolvedAccountScope(accountScope: "", legacyAccountScope: "ubiq-acct-1"))
     }
+
+    func testAccountScopeCacheReusesCachedScopeWithoutRedundantFetch() async {
+        let cacheURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ck-account-scope-hit-\(UUID().uuidString).plist")
+        defer { try? FileManager.default.removeItem(at: cacheURL) }
+
+        let state = ScopeProviderBox(ckScope: "ck-acct-1", ubiquityScope: "ubiq-acct-1")
+        let fetches = CallCounter()
+        let cache = AccountScopeCache(
+            cacheURL: cacheURL,
+            fetchCloudKitScope: {
+                await fetches.increment()
+                return state.ckScope
+            },
+            currentUbiquityScope: { state.ubiquityScope }
+        )
+
+        let first = await cache.resolve()
+        let second = await cache.resolve()
+        XCTAssertEqual(first, ResolvedAccountScope(accountScope: "ck-acct-1", legacyAccountScope: "ubiq-acct-1"))
+        XCTAssertEqual(second, first)
+        let countAfterWarm = await fetches.value
+        XCTAssertEqual(countAfterWarm, 1)
+
+        // New instance loads the persisted mapping and skips CloudKit RPC when ubiquity token matches.
+        let reloaded = AccountScopeCache(
+            cacheURL: cacheURL,
+            fetchCloudKitScope: {
+                await fetches.increment()
+                return state.ckScope
+            },
+            currentUbiquityScope: { state.ubiquityScope }
+        )
+        let fromDisk = await reloaded.resolve()
+        XCTAssertEqual(fromDisk, first)
+        let countAfterReload = await fetches.value
+        XCTAssertEqual(countAfterReload, 1)
+
+        // Explicit forceRefresh or clear() triggers a fresh CloudKit RPC lookup.
+        _ = await reloaded.resolve(forceRefresh: true)
+        let countAfterForce = await fetches.value
+        XCTAssertEqual(countAfterForce, 2)
+
+        await reloaded.clear()
+        _ = await reloaded.resolve()
+        let countAfterClear = await fetches.value
+        XCTAssertEqual(countAfterClear, 3)
+    }
 }
 
 private final class ScopeProviderBox: @unchecked Sendable {

@@ -79,6 +79,7 @@ type Host interface {
 	ActiveKongdClient() *kongrpc.Client
 	TriggerCloudMeshSync()
 	NotifyNetworkPathChanged()
+	ProbeMobileIngressIfOffline()
 	DrainMobileOutboxForAllConnected()
 	ApplyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.BootstrapOutput)
 	NotifyMobileSessionLost(err error)

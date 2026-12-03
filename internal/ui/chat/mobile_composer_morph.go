@@ -89,7 +89,7 @@ func (a *Controller) mobileComposerCompactResting(
 	if a.Host.Voice().VoiceIsRecording(blk.ID) {
 		return keepExpanded()
 	}
-	if sv != nil && (len(sv.PendingRequests) > 0 || len(sv.Sched.QueuedTurns) > 0) {
+	if sv != nil && (len(sv.PendingRequests) > 0 || len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.PendingSystemEvents) > 0) {
 		return keepExpanded()
 	}
 	if pv.TriggerUI.ComposerTriggerKind != "" {

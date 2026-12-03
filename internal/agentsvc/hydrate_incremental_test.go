@@ -1,8 +1,11 @@
 package agentsvc
 
 import (
+	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -264,5 +267,107 @@ func TestStoreBumpRuntimeRevisionSnapshot(t *testing.T) {
 	snap3 := st.Snapshot()
 	if snap3.Revision != snap2.Revision {
 		t.Fatalf("expected Snapshot rev=%d after bump, got %d", snap2.Revision, snap3.Revision)
+	}
+}
+
+type singleflightMockCodexDriver struct {
+	calls   atomic.Int32
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (d *singleflightMockCodexDriver) Name() string { return agentproto.DriverCodex }
+func (d *singleflightMockCodexDriver) OpenSession(context.Context, ProviderSessionConfig) (ProviderSession, error) {
+	return nil, ErrUnsupportedCapability
+}
+func (d *singleflightMockCodexDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
+	return nil, nil
+}
+func (d *singleflightMockCodexDriver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
+	return nil, nil
+}
+func (d *singleflightMockCodexDriver) Close() error { return nil }
+func (d *singleflightMockCodexDriver) LoadPersistedTurns(context.Context, agentproto.Session, agentproto.Project, HistoryLoadOptions) (HistorySnapshot, error) {
+	return HistorySnapshot{}, nil
+}
+func (d *singleflightMockCodexDriver) HydrateSession(_ context.Context, sess agentproto.Session, _ agentproto.Project, _ []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
+	if d.calls.Add(1) == 1 {
+		close(d.entered)
+	}
+	<-d.release
+	return agentproto.HydrateResult{
+		Session: sess,
+		Turns: []agentproto.HydrateTurn{{
+			TurnID: "t-sf-1",
+			Status: "completed",
+			Items:  []agentproto.TurnItem{{ID: "a-sf-1", Kind: "assistant", Status: "completed", Text: "singleflight ok"}},
+		}},
+	}, nil
+}
+
+func TestHydrateSessionWithKnownTurnsSingleflight(t *testing.T) {
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	drv := &singleflightMockCodexDriver{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	svc.RegisterDriver(drv)
+
+	proj, _, err := svc.AddProject("sf-proj", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    agentproto.EngineCodex,
+		Model:     "gpt-5.4",
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+	_, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "codex-thr-sf", 1000)
+	})
+	if err != nil {
+		t.Fatalf("UpdateSession: %v", err)
+	}
+
+	ov := int64(0)
+	known := []agentproto.KnownTurnFingerprint{
+		{TurnID: "t-old", Status: "completed", ItemCount: 2, OverlayVersion: &ov},
+	}
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	results := make([]agentproto.HydrateResult, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx], errs[idx] = svc.HydrateSessionWithKnownTurns(context.Background(), sess.ID, known)
+		}(i)
+		if i == 0 {
+			<-drv.entered
+		}
+	}
+	time.Sleep(30 * time.Millisecond)
+	close(drv.release)
+	wg.Wait()
+
+	for i := 0; i < 2; i++ {
+		if errs[i] != nil {
+			t.Fatalf("caller %d error: %v", i, errs[i])
+		}
+		if len(results[i].Turns) != 1 || results[i].Turns[0].TurnID != "t-sf-1" {
+			t.Fatalf("caller %d turns = %+v, want [t-sf-1]", i, results[i].Turns)
+		}
+	}
+	if got := drv.calls.Load(); got != 1 {
+		t.Fatalf("driver HydrateSession calls = %d, want 1 via singleflight", got)
 	}
 }

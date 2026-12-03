@@ -130,6 +130,9 @@ type Host interface {
 	SessionCopyID(sess agentproto.Session) string
 	FormatTurnStallText(tx locales.Messages, now time.Time, stall *agentproto.SessionStallState) string
 	BuildSessionReference(sess agentproto.Session, projectName string) any
+	ResolveSessionDragTarget(rawID, serverOrHostID string) string
+	SidebarSessionGroups() map[string]string
+	SetSidebarSessionGroup(childSessionID, parentSessionID string)
 
 	HasRemoteHosts() bool
 	HasIngressGatewayTarget() bool

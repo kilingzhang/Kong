@@ -220,14 +220,17 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 
 	hasPrimaryUser := false
 	existingIDs := make(map[string]bool, len(completedTurn.Items))
+	existingNotifs := make(map[string]bool, len(completedTurn.Items))
 	for i := range completedTurn.Items {
 		it := &completedTurn.Items[i]
 		if it.ID != "" {
 			existingIDs[it.ID] = true
 		}
-		if it.Kind == agentproto.TurnItemKindNotification &&
-			(it.Source == agentproto.TurnItemSourceSubagentWake || it.Source == agentproto.TurnItemSourceWorktreeHandoff) {
-			hasPrimaryUser = true
+		if it.Kind == agentproto.TurnItemKindNotification {
+			existingNotifs[it.Source+"\x00"+it.Text+"\x00"+it.Query] = true
+			if it.Source == agentproto.TurnItemSourceSubagentWake || it.Source == agentproto.TurnItemSourceWorktreeHandoff {
+				hasPrimaryUser = true
+			}
 			continue
 		}
 		if it.Kind != "user" {
@@ -261,16 +264,32 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 			trackedUser.StartedAtMs = completedTurn.StartedAtMs
 		}
 		s.DecorateTurnItemAttribution(sessionID, completedTurn.TurnID, &trackedUser)
-		completedTurn.Items = append([]agentproto.TurnItem{trackedUser}, completedTurn.Items...)
-		existingIDs[trackedUser.ID] = true
+		alreadyNotif := trackedUser.Kind == agentproto.TurnItemKindNotification &&
+			existingNotifs[trackedUser.Source+"\x00"+trackedUser.Text+"\x00"+trackedUser.Query]
+		if !alreadyNotif {
+			completedTurn.Items = append([]agentproto.TurnItem{trackedUser}, completedTurn.Items...)
+			existingIDs[trackedUser.ID] = true
+			if trackedUser.Kind == agentproto.TurnItemKindNotification {
+				existingNotifs[trackedUser.Source+"\x00"+trackedUser.Text+"\x00"+trackedUser.Query] = true
+			}
+		}
 	}
 	for _, st := range trackedSteers {
 		if st.ID != "" && existingIDs[st.ID] {
 			continue
 		}
-		completedTurn.Items = append(completedTurn.Items, cloneTurnItem(st))
-		if st.ID != "" {
-			existingIDs[st.ID] = true
+		stCopy := cloneTurnItem(st)
+		s.DecorateTurnItemAttribution(sessionID, completedTurn.TurnID, &stCopy)
+		if stCopy.Kind == agentproto.TurnItemKindNotification &&
+			existingNotifs[stCopy.Source+"\x00"+stCopy.Text+"\x00"+stCopy.Query] {
+			continue
+		}
+		completedTurn.Items = append(completedTurn.Items, stCopy)
+		if stCopy.ID != "" {
+			existingIDs[stCopy.ID] = true
+		}
+		if stCopy.Kind == agentproto.TurnItemKindNotification {
+			existingNotifs[stCopy.Source+"\x00"+stCopy.Text+"\x00"+stCopy.Query] = true
 		}
 	}
 	return completedTurn, true
@@ -374,14 +393,10 @@ func (s *Service) loadLocalHistorySnapshot(namespace string, sess agentproto.Ses
 		nativeID = sess.NativeThreadIDForEngine(engine)
 	}
 	effThreadID := firstNonEmptyString(nativeID, hist.ThreadID)
-	turns := make([]agentproto.HydrateTurn, len(hist.Turns))
-	for i, t := range hist.Turns {
-		turns[i] = cloneTurnForBudget(t)
-	}
 	return HistorySnapshot{
-		Turns:      turns,
+		Turns:      hist.Turns,
 		ThreadID:   effThreadID,
-		TokenUsage: cloneTokenUsage(hist.TokenUsage),
+		TokenUsage: hist.TokenUsage,
 		TurnDiff:   hist.TurnDiff,
 	}
 }
@@ -418,8 +433,9 @@ func (s *Service) hydrateLocalSession(ctx context.Context, sess agentproto.Sessi
 		ActiveTurnID:    activeTurnID,
 		PendingRequests: s.PendingRequests(sess.ID),
 		AnsweredInputs:  s.answeredInputsForSession(sess.ID),
-		QueuedTurns:     s.QueuedTurns(sess.ID),
-		TokenUsage:      usage,
+		QueuedTurns:         s.QueuedTurns(sess.ID),
+		PendingSystemEvents: s.PendingSystemEvents(sess.ID),
+		TokenUsage:          usage,
 		TurnDiff:        firstNonEmptyString(s.sessionTurnDiff(sess.ID), snap.TurnDiff),
 		Goal:            agentproto.CloneGoal(sess.Schedulers.Goal),
 		LastSeq:         snapSeq,
@@ -480,6 +496,7 @@ func (s *Service) loadOlderLocalTurns(sess agentproto.Session, beforeTurnID stri
 		}
 	}
 	stripConversationContextFromTurns(slice, sess)
+	CompactHistoricalTurnTraces(slice)
 	res := agentproto.HydrateResult{Turns: slice}
 	trimHydrateResultToBudget(&res, budget)
 	return agentproto.OlderTurnsResult{

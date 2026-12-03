@@ -12,11 +12,25 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // A single rollout record can contain a base64 image or a large unrelated
 // tool result. Bound the buffer and skip oversized records through the newline.
 const maxViewedImageRolloutLineBytes = 32 * 1024 * 1024
+
+type cachedRolloutViewedImages struct {
+	size            int64
+	modTimeUnixNano int64
+	fullScanned     bool
+	mediaByCallID   map[string]agentproto.MediaInput
+}
+
+var (
+	rolloutViewedImagesMu sync.Mutex
+	//archlint:allow ARCH-GLOBAL-MAP bounded <=128 rollout viewed-image file-mtime parse cache
+	rolloutViewedImagesCache = make(map[string]cachedRolloutViewedImages)
+)
 
 type viewedImageRolloutRecord struct {
 	Type    string `json:"type"`
@@ -64,17 +78,42 @@ func (s *Service) restoreViewedImagesFromRollout(ctx context.Context, sessionID,
 		return false
 	}
 
-	f, err := os.Open(rolloutPath)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	st, err := f.Stat()
+	cleanPath := strings.TrimSpace(rolloutPath)
+	st, err := os.Stat(cleanPath)
 	if err != nil || !st.Mode().IsRegular() {
 		return false
 	}
-	reader := bufio.NewReaderSize(io.LimitReader(f, st.Size()), rolloutScanChunkSize)
+	size := st.Size()
+	mtime := st.ModTime().UnixNano()
+	cacheKey := sessionID + "\x00" + cleanPath
+	var restored bool
+	rolloutViewedImagesMu.Lock()
+	if hit, ok := rolloutViewedImagesCache[cacheKey]; ok && hit.size == size && hit.modTimeUnixNano == mtime {
+		for callID, pending := range missing {
+			if m, found := hit.mediaByCallID[callID]; found && m.Path != "" {
+				if pst, pErr := os.Stat(m.Path); pErr == nil && pst.Mode().IsRegular() {
+					pending.item.Media = []agentproto.MediaInput{m}
+					delete(missing, callID)
+					restored = true
+				}
+			}
+		}
+		if len(missing) == 0 || hit.fullScanned {
+			rolloutViewedImagesMu.Unlock()
+			return restored
+		}
+	}
+	rolloutViewedImagesMu.Unlock()
+
+	f, err := os.Open(cleanPath)
+	if err != nil {
+		return restored
+	}
+	defer f.Close()
+	reader := bufio.NewReaderSize(io.LimitReader(f, size), rolloutScanChunkSize)
 	initialMissing := len(missing)
+	var newlyResolved map[string]agentproto.MediaInput
+	reachedEOF := false
 	var line []byte
 	oversized := false
 	for len(missing) > 0 && ctx.Err() == nil {
@@ -93,36 +132,68 @@ func (s *Service) restoreViewedImagesFromRollout(ctx context.Context, sessionID,
 			if len(line) > 0 {
 				part = append(line, part...)
 			}
-			s.restoreViewedImageRecord(sessionID, part, missing)
+			if callID, media, ok := s.restoreViewedImageRecord(sessionID, part, missing); ok {
+				if newlyResolved == nil {
+					newlyResolved = make(map[string]agentproto.MediaInput)
+				}
+				newlyResolved[callID] = media
+			}
 		}
 		if readErr == io.EOF {
+			reachedEOF = true
 			break
 		}
 		line, oversized = line[:0], false
 	}
-	return len(missing) < initialMissing
+	if reachedEOF || len(newlyResolved) > 0 {
+		rolloutViewedImagesMu.Lock()
+		if len(rolloutViewedImagesCache) >= 128 {
+			clear(rolloutViewedImagesCache)
+		}
+		entry := rolloutViewedImagesCache[cacheKey]
+		if entry.size != size || entry.modTimeUnixNano != mtime {
+			entry = cachedRolloutViewedImages{
+				size:            size,
+				modTimeUnixNano: mtime,
+			}
+		}
+		if reachedEOF {
+			entry.fullScanned = true
+		}
+		if len(newlyResolved) > 0 {
+			if entry.mediaByCallID == nil {
+				entry.mediaByCallID = make(map[string]agentproto.MediaInput, len(newlyResolved))
+			}
+			for callID, m := range newlyResolved {
+				entry.mediaByCallID[callID] = m
+			}
+		}
+		rolloutViewedImagesCache[cacheKey] = entry
+		rolloutViewedImagesMu.Unlock()
+	}
+	return restored || len(missing) < initialMissing
 }
 
-func (s *Service) restoreViewedImageRecord(sessionID string, line []byte, missing map[string]pendingViewedImage) {
+func (s *Service) restoreViewedImageRecord(sessionID string, line []byte, missing map[string]pendingViewedImage) (string, agentproto.MediaInput, bool) {
 	if !bytes.Contains(line, []byte(`"view_image"`)) &&
 		!(bytes.Contains(line, []byte(`"function_call_output"`)) && bytes.Contains(line, []byte(`"input_image"`))) {
-		return
+		return "", agentproto.MediaInput{}, false
 	}
 	var record viewedImageRolloutRecord
 	if json.Unmarshal(line, &record) != nil || record.Type != "response_item" {
-		return
+		return "", agentproto.MediaInput{}, false
 	}
 	payload := record.Payload
 	pending, ok := missing[payload.CallID]
 	if !ok {
-		return
+		return "", agentproto.MediaInput{}, false
 	}
 	if payload.Type == "function_call" && payload.Name == "view_image" {
 		pending.callSeen = true
 		missing[payload.CallID] = pending
 	}
 	if payload.Type != "function_call_output" || !pending.callSeen {
-		return
+		return "", agentproto.MediaInput{}, false
 	}
 	item := pending.item
 	for _, content := range payload.Output {
@@ -130,9 +201,11 @@ func (s *Service) restoreViewedImageRecord(sessionID string, line []byte, missin
 			continue
 		}
 		if saved, ok := s.materializeInlineImage(sessionID, "viewed", item.ID, content.ImageURL); ok {
-			item.Media = []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Path: saved, Name: filepath.Base(item.Query)}}
+			media := agentproto.MediaInput{Kind: agentproto.MediaKindLocalImage, Path: saved, Name: filepath.Base(item.Query)}
+			item.Media = []agentproto.MediaInput{media}
 			delete(missing, item.ID)
-			return
+			return item.ID, media, true
 		}
 	}
+	return "", agentproto.MediaInput{}, false
 }

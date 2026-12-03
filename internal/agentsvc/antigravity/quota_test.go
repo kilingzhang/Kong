@@ -7,6 +7,7 @@ import (
 	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -111,14 +112,143 @@ func TestAntigravityCLIUsageParsingAndSafetyGuards(t *testing.T) {
 		t.Fatal("expected structured AGY_ERROR 401 recognized as signed out")
 	}
 
-	env := buildAntigravityUsageCLIEnv([]string{"PATH=/usr/bin", "GEMINI_API_KEY=secret", "SSH_CONNECTION=1 2 3 4", "AGY_FOO=bar"}, "/tmp/prof")
-	for _, banned := range []string{"GEMINI_API_KEY=secret", "SSH_CONNECTION=1 2 3 4", "AGY_FOO=bar"} {
+	env := buildAntigravityUsageCLIEnv([]string{"PATH=/usr/bin", "HOME=/Users/real", "GEMINI_API_KEY=secret", "SSH_CONNECTION=1 2 3 4", "AGY_FOO=bar"}, "/tmp/prof", "")
+	for _, banned := range []string{"GEMINI_API_KEY=secret", "SSH_CONNECTION=1 2 3 4", "AGY_FOO=bar", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "AGY_ACP_FORCE_FILE_STORAGE=1"} {
 		if slices.Contains(env, banned) {
-			t.Fatalf("expected %q scrubbed from usage CLI env: %v", banned, env)
+			t.Fatalf("expected %q absent from usage CLI env without isolated home: %v", banned, env)
 		}
 	}
-	if !slices.Contains(env, "GEMINI_HOME=/tmp/prof") || !slices.Contains(env, "AGY_CLI_DISABLE_AUTO_UPDATE=true") {
-		t.Fatalf("expected GEMINI_HOME and AGY_CLI_DISABLE_AUTO_UPDATE=true in env: %v", env)
+	if !slices.Contains(env, "HOME=/Users/real") || !slices.Contains(env, "GEMINI_HOME=/tmp/prof") || !slices.Contains(env, "AGY_CLI_DISABLE_AUTO_UPDATE=true") {
+		t.Fatalf("expected preserved HOME, GEMINI_HOME, and AGY_CLI_DISABLE_AUTO_UPDATE=true in env: %v", env)
+	}
+
+	isolatedEnv := buildAntigravityUsageCLIEnv([]string{"PATH=/usr/bin", "HOME=/Users/real", "GEMINI_API_KEY=secret", "AGY_FOO=bar"}, "/tmp/prof", "/tmp/slot")
+	if slices.Contains(isolatedEnv, "HOME=/Users/real") {
+		t.Fatalf("expected ambient HOME replaced in isolated usage CLI env: %v", isolatedEnv)
+	}
+	for _, want := range []string{
+		"HOME=/tmp/slot",
+		"AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1",
+		"AGY_ACP_FORCE_FILE_STORAGE=1",
+		"GEMINI_HOME=/tmp/prof",
+		"AGY_CLI_DISABLE_AUTO_UPDATE=true",
+	} {
+		if !slices.Contains(isolatedEnv, want) {
+			t.Fatalf("expected %q in isolated usage CLI env: %v", want, isolatedEnv)
+		}
+	}
+}
+
+func TestAntigravityCLIUsageIsolatedHomeSlotAndProbe(t *testing.T) {
+	baseTmp := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(baseTmp); err == nil {
+		baseTmp = resolved
+	}
+	profileDir := filepath.Join(baseTmp, "providers", "antigravity", "default")
+	acpDir := filepath.Join(profileDir, "antigravity-acp")
+	if err := os.MkdirAll(acpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	auth := persistedAntigravityAuth{Method: agentproto.AntigravityAuthOAuthPersonal}
+	slotHome, cleanup, err := prepareAntigravityUsageCLISlot(profileDir, auth)
+	if err != nil {
+		t.Fatalf("prepareAntigravityUsageCLISlot without credentials: %v", err)
+	}
+	cleanup()
+	if slotHome != "" {
+		t.Fatalf("expected empty slotHome when no token files exist, got %q", slotHome)
+	}
+
+	const tokenBody = `{"access_token":"tok-quota-test","refresh_token":"ref-quota-test"}`
+	if err := os.WriteFile(filepath.Join(acpDir, "antigravity-oauth-token"), []byte(tokenBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(acpDir, "settings.json"), []byte(`{"auth":{"type":"oauth-personal"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	slotHome, cleanup, err = prepareAntigravityUsageCLISlot(profileDir, auth)
+	if err != nil {
+		t.Fatalf("prepareAntigravityUsageCLISlot with token: %v", err)
+	}
+	if slotHome == "" {
+		t.Fatal("expected non-empty slotHome when antigravity-oauth-token exists")
+	}
+	for _, rel := range []string{
+		filepath.Join(".gemini", "antigravity-cli", "settings.json"),
+		filepath.Join(".gemini", "antigravity-cli", "antigravity-oauth-token"),
+	} {
+		if _, statErr := os.Stat(filepath.Join(slotHome, rel)); statErr != nil {
+			t.Fatalf("expected %s in quota slot: %v", rel, statErr)
+		}
+	}
+	if ents, readErr := os.ReadDir(filepath.Join(slotHome, ".gemini", "config")); readErr != nil || len(ents) != 0 {
+		t.Fatalf("expected empty .gemini/config in quota slot, err=%v len=%d", readErr, len(ents))
+	}
+	cleanup()
+	if _, statErr := os.Stat(slotHome); !os.IsNotExist(statErr) {
+		t.Fatalf("expected quota slot removed on cleanup, stat err=%v", statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(acpDir, "antigravity-oauth-token")); statErr != nil {
+		t.Fatalf("expected canonical token file preserved after slot cleanup: %v", statErr)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	disposableDir := filepath.Join(antigravityHelperProfileDir(profileDir), "disposable")
+	fakeAgy := filepath.Join(baseTmp, "fake-agy.sh")
+	script := `#!/bin/sh
+set -eu
+if [ "${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-}" != "1" ] || [ "${AGY_ACP_FORCE_FILE_STORAGE:-}" != "1" ]; then
+  echo "missing file storage env" >&2
+  exit 11
+fi
+if [ "${GEMINI_HOME:-}" != "` + profileDir + `" ]; then
+  echo "unexpected GEMINI_HOME=${GEMINI_HOME:-}" >&2
+  exit 12
+fi
+case "${HOME:-}" in
+  "` + disposableDir + `"/quota-*) ;;
+  *)
+    echo "unexpected HOME=${HOME:-}" >&2
+    exit 13
+    ;;
+esac
+if [ "$(pwd -P)" != "$(cd "$HOME" && pwd -P)" ]; then
+  echo "cwd mismatch: $(pwd -P) vs $HOME" >&2
+  exit 14
+fi
+TOK_FILE="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+if [ ! -r "$TOK_FILE" ] || [ "$(cat "$TOK_FILE")" != '` + tokenBody + `' ]; then
+  echo "missing or mismatched token at $TOK_FILE" >&2
+  exit 15
+fi
+printf '%s\n' '{"status":"SUCCESS","num_turns":0,"conversation_id":"","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.8,"reset_time":"2026-12-08T06:00:00Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.9,"reset_time":"2026-12-02T17:00:00Z"}]}]}}}'
+`
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, interactiveAuth, runErr := runAntigravityCLIUsageCommand(
+		context.Background(),
+		fakeAgy,
+		[]string{"PATH=/usr/bin:/bin", "HOME=/Users/outside"},
+		profileDir,
+		auth,
+	)
+	if runErr != nil || interactiveAuth {
+		t.Fatalf("runAntigravityCLIUsageCommand failed: err=%v interactive=%v stderr=%q stdout=%q", runErr, interactiveAuth, stderr, stdout)
+	}
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	wins, parsed := parseAntigravityCLIUsageWindows(stdout, now)
+	if !parsed || len(wins) != 2 {
+		t.Fatalf("parseAntigravityCLIUsageWindows = (%+v, %v), want 2 windows", wins, parsed)
+	}
+	if ents, readErr := os.ReadDir(disposableDir); readErr != nil || len(ents) != 0 {
+		t.Fatalf("expected no lingering quota-* slots in %s, err=%v len=%d", disposableDir, readErr, len(ents))
 	}
 }
 

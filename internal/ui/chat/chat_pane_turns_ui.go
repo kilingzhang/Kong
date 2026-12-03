@@ -50,6 +50,7 @@ type chatPaneRenderCtx struct {
 	ColMaxW      float32
 	sidePad      float32
 	prevMaxY     float32
+	prevScrollY  float32
 	effComposerH float32
 	bottomPad    float32
 	flags        chatPaneRenderFlags
@@ -153,7 +154,9 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 			}
 		}
 	}
+	prevScrollY := pv.Scroll.Y
 	if pv != nil && !sessionChanged {
+		prevScrollY = pv.ScrollAnchor.LastRenderedScrollY
 		pv.ScrollAnchor.ScrollMoving = pv.Scroll.Active() || math.Abs(float64(pv.Scroll.Y-pv.ScrollAnchor.LastRenderedScrollY)) > 0.5
 		pv.ScrollAnchor.LastRenderedScrollY = pv.Scroll.Y
 	}
@@ -184,6 +187,7 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 	a.observeMobileStreamHaptics(c, sess.ID, sv, activeWin != nil && activeWin.FocusedBlockID == blk.ID)
 
 	rc.prevMaxY = prevMaxY
+	rc.prevScrollY = prevScrollY
 	rc.flags.sessionChanged = sessionChanged
 	rc.flags.holdingDisclosure = holdingDisclosure
 	rc.flags.pendingArtideckReveal = pendingArtideckReveal
@@ -387,16 +391,32 @@ func (a *Controller) bindChatPaneScrollViewport(c *ui.Context, scroll ui.Element
 				delta := sc.MaxY - pv.ScrollAnchor.prependAnchorMaxY
 				pv.ScrollAnchor.prependAnchor = false
 				if delta > 0 {
-					sc.Y = max(0, min(pv.ScrollAnchor.prependAnchorY+delta, sc.MaxY))
+					sc.Y = max(0, min(sc.Y+delta, sc.MaxY))
 					cc.Invalidate()
 				}
 			}
-		} else if !sessionChanged && !sc.Active() && sc.MaxY > 0 && prevMaxY > 0 &&
-			sc.Y <= 0.5 && !pv.Creating.PinnedBottom && sv.Truncated && !sv.OlderPull.OlderBusy && !sv.OlderPull.OlderError &&
+		} else if !sc.Active() && sv.OlderPull.PendingOlder != nil {
+			pending := sv.OlderPull.PendingOlder
+			sv.OlderPull.PendingOlder = nil
+			sessID := sess.ID
+			a.Host.PostHubUIUpdate(func() {
+				a.ApplyAgentOlderTurns(sessID, *pending)
+			})
+			cc.Invalidate()
+		} else if !sessionChanged && sc.MaxY > 0 && prevMaxY > 0 &&
+			!pv.Creating.PinnedBottom && sv.Truncated && !sv.OlderPull.OlderBusy && sv.OlderPull.PendingOlder == nil && !sv.OlderPull.OlderError &&
 			!sv.OlderAutoDeferred() && !a.AgentOlderUnsupported(sess.ID, sv) {
-			// Scrolling to the top of a budget-truncated timeline pages the
-			// next older turns in automatically.
-			a.agentLoadOlderSession(sess.ID)
+			olderPrefetchMargin := max(float32(480), pv.ScrollAnchor.LastViewportH*0.75)
+			atTop := sc.Y <= 0.5 && !sc.Active()
+			scrollingUpNearTop := !holdingDisclosure &&
+				sc.Y <= olderPrefetchMargin &&
+				rc.prevScrollY > sc.Y+0.5 &&
+				sc.MaxY >= prevMaxY-0.5
+			if atTop || scrollingUpNearTop {
+				// Prefetch older turns as the user scrolls toward the top (or lands
+				// at the top) without mutating Scroll.Y while scrolling is active.
+				a.agentLoadOlderSessionWithMode(sess.ID, !atTop)
+			}
 		}
 		if pv.Creating.PinnedBottom && !sc.Active() && !holdingDisclosure && !pv.MdLayout.HasChatSelection && ((sc.MaxY > sc.Y+0.5) || (viewportShrank && sc.MaxY > 0)) {
 			sc.Y = sc.MaxY

@@ -184,6 +184,9 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 				st.Gen++
 				sameEpoch := prevInstanceID != "" && nextInstanceID != "" && prevInstanceID == nextInstanceID
 				cameOnline = append(cameOnline, peerOnlineTransition{id: id, sameEpoch: sameEpoch})
+			} else if wasConnected && summary.Online && prevInstanceID != "" && nextInstanceID != "" && prevInstanceID != nextInstanceID {
+				st.Gen++
+				cameOnline = append(cameOnline, peerOnlineTransition{id: id, sameEpoch: false})
 			}
 			switch {
 			case summary.AgentIndexUnchanged:

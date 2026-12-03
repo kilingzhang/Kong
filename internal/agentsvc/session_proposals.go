@@ -20,13 +20,20 @@ var (
 	ErrCapabilityDenied = errors.New("capability_denied")
 )
 
+type wakeQueueBinding struct {
+	childSessionID  string
+	parentSessionID string
+}
+
 type sessionProposalStore struct {
-	mu          sync.RWMutex
-	hydrated    bool
-	byID        map[string]agentproto.SessionProposalMeta
-	bySessionID map[string][]string
-	starting    map[string]bool
-	wakeByChild map[string]sessionWakeTarget
+	mu                 sync.RWMutex
+	hydrated           bool
+	byID               map[string]agentproto.SessionProposalMeta
+	bySessionID        map[string][]string
+	starting           map[string]bool
+	wakeByChild        map[string]sessionWakeTarget
+	wakeInFlight       map[string]bool
+	queuedWakeByTurnID map[string]wakeQueueBinding
 }
 
 func (s *Service) proposalStore() *sessionProposalStore {
@@ -34,10 +41,12 @@ func (s *Service) proposalStore() *sessionProposalStore {
 	defer s.sched.schedMu.Unlock()
 	if s.sched.proposals == nil {
 		s.sched.proposals = &sessionProposalStore{
-			byID:        make(map[string]agentproto.SessionProposalMeta),
-			bySessionID: make(map[string][]string),
-			starting:    make(map[string]bool),
-			wakeByChild: make(map[string]sessionWakeTarget),
+			byID:               make(map[string]agentproto.SessionProposalMeta),
+			bySessionID:        make(map[string][]string),
+			starting:           make(map[string]bool),
+			wakeByChild:        make(map[string]sessionWakeTarget),
+			wakeInFlight:       make(map[string]bool),
+			queuedWakeByTurnID: make(map[string]wakeQueueBinding),
 		}
 	}
 	return s.sched.proposals

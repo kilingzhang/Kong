@@ -113,7 +113,7 @@ func (s *Service) promptSuggestionForSession(sessionID string) *agentproto.Promp
 // PromptSuggestionForHydrate returns the active prompt suggestion for res when the session
 // is idle with no queued turns or active work and the suggestion matches the newest turn.
 func (s *Service) PromptSuggestionForHydrate(sessionID string, res agentproto.HydrateResult) *agentproto.PromptSuggestion {
-	if s == nil || sessionID == "" || res.ActiveTurnID != "" || res.Session.Status != "idle" || res.Session.HasActiveWork() || len(res.QueuedTurns) > 0 || res.Session.IsCreation() || s.hasHeldTurnCompletion(sessionID) {
+	if s == nil || sessionID == "" || res.ActiveTurnID != "" || res.Session.Status != "idle" || res.Session.HasActiveWork() || len(res.QueuedTurns) > 0 || len(res.PendingSystemEvents) > 0 || res.Session.IsCreation() || s.hasHeldTurnCompletion(sessionID) {
 		return nil
 	}
 	ps := s.promptSuggestionForSession(sessionID)
@@ -136,7 +136,7 @@ func (s *Service) PromptSuggestionForAttach(sessionID string) *agentproto.Prompt
 	if !ok || sess.IsCreation() || sess.ArchivedAt != nil || sess.Status != "idle" || sess.HasActiveWork() {
 		return nil
 	}
-	if s.activeTurn(sessionID) != "" || len(s.QueuedTurns(sessionID)) > 0 || s.hasHeldTurnCompletion(sessionID) || s.hasBackgroundWorkForSession(sessionID, time.Now()) {
+	if s.activeTurn(sessionID) != "" || s.hasQueuedTurns(sessionID) || s.hasHeldTurnCompletion(sessionID) || s.hasBackgroundWorkForSession(sessionID, time.Now()) {
 		return nil
 	}
 	return s.promptSuggestionForSession(sessionID)

@@ -24,9 +24,11 @@ type sessionListEntry struct {
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	RuntimeMode     string `json:"runtime_mode"`
 	ServerID        string `json:"server_id,omitempty"`
-	LineageKind     string `json:"lineage_kind,omitempty"`
-	ParentSessionID string `json:"parent_session_id,omitempty"`
-	WorktreePath    string `json:"worktree_path,omitempty"`
+	LineageKind        string `json:"lineage_kind,omitempty"`
+	ParentSessionID    string `json:"parent_session_id,omitempty"`
+	ForkedFromID       string `json:"forked_from_id,omitempty"`
+	SpawnedBySessionID string `json:"spawned_by_session_id,omitempty"`
+	WorktreePath       string `json:"worktree_path,omitempty"`
 	Branch          string `json:"branch,omitempty"`
 	Archived        bool   `json:"archived"`
 	UpdatedAtMs     int64  `json:"updated_at_ms"`
@@ -122,15 +124,9 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 		if isArchived && !in.IncludeArchived {
 			continue
 		}
-		switch lineage {
-		case "root":
-			if strings.TrimSpace(sess.Lineage.ParentSessionID) != "" {
-				continue
-			}
-		case "children":
-			if strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
-				continue
-			}
+		hasParent := strings.TrimSpace(sess.Lineage.ParentSessionID) != "" || sess.SidebarGroupParentID() != ""
+		if (lineage == "root" && hasParent) || (lineage == "children" && !hasParent) {
+			continue
 		}
 		filtered = append(filtered, sess)
 	}
@@ -153,9 +149,11 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 			ReasoningEffort: sess.UserSelection.Effort,
 			RuntimeMode:     agentproto.NormalizeRuntimeMode(sess.RuntimeMode),
 			ServerID:        sess.UserSelection.ServerID,
-			LineageKind:     sess.Lineage.Kind,
-			ParentSessionID: sess.Lineage.ParentSessionID,
-			WorktreePath:    sess.WorktreePath,
+			LineageKind:        sess.Lineage.Kind,
+			ParentSessionID:    sess.Lineage.ParentSessionID,
+			ForkedFromID:       sess.Lineage.ForkedFromID,
+			SpawnedBySessionID: sess.Lineage.SpawnedBySessionID,
+			WorktreePath:       sess.WorktreePath,
 			Branch:          sess.Branch,
 			Archived:        sess.ArchivedAt != nil || sess.Status == "archived",
 			UpdatedAtMs:     sess.UpdatedAt,
@@ -208,9 +206,10 @@ func (s *Service) HandleSessionReadMCP(ctx context.Context, callerSessionID stri
 			"archived":          target.ArchivedAt != nil || target.Status == "archived",
 			"message_count":     target.MessageCount,
 			"token_usage":       s.TokenUsageForSession(target.ID),
-			"parent_session_id": target.Lineage.ParentSessionID,
-			"forked_from_id":    target.Lineage.ForkedFromID,
-			"updated_at_ms":     target.UpdatedAt,
+			"parent_session_id":     target.Lineage.ParentSessionID,
+			"forked_from_id":        target.Lineage.ForkedFromID,
+			"spawned_by_session_id": target.Lineage.SpawnedBySessionID,
+			"updated_at_ms":         target.UpdatedAt,
 		})
 	}
 	req.ThreadID = targetID
@@ -501,9 +500,11 @@ func enforceWriteModeForStart(caller agentproto.Session, requestedMode string) e
 
 func (s *Service) executeSessionStart(ctx context.Context, callerSessionID string, in sessionStartMCPInput) (agentproto.Session, error) {
 	var caller *agentproto.Session
-	if cid := strings.TrimSpace(callerSessionID); cid != "" {
-		if c, _, ok := s.store.FindSessionAny(cid); ok {
+	spawnedByID := strings.TrimSpace(callerSessionID)
+	if spawnedByID != "" {
+		if c, _, ok := s.store.FindSessionAny(spawnedByID); ok {
 			caller = &c
+			spawnedByID = strings.TrimSpace(c.ID)
 		}
 	}
 	projectID := strings.TrimSpace(in.ProjectID)
@@ -567,15 +568,30 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 		if err != nil {
 			return agentproto.Session{}, err
 		}
+		if spawnedByID != "" && spawnedByID != sess.ID && sess.Lineage.SpawnedBySessionID == "" {
+			if updated, snap, changed, uErr := s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+				if st.Lineage.SpawnedBySessionID == spawnedByID {
+					return false
+				}
+				st.Lineage.SpawnedBySessionID = spawnedByID
+				return true
+			}); uErr == nil {
+				sess = updated
+				if changed {
+					s.notifyIndexChanged(snap)
+				}
+			}
+		}
 		if in.UseWorktree {
-			if in.WakeWhenDone && strings.TrimSpace(callerSessionID) != "" {
-				s.registerSessionWakeOnDone(sess.ID, callerSessionID, sess.Title)
+			if in.WakeWhenDone && spawnedByID != "" {
+				s.registerSessionWakeOnDone(sess.ID, spawnedByID, sess.Title)
 			}
 			return s.launchForkedSessionInWorktree(ctx, sess, in.BranchName, in.SourceBranch, promptText, agentproto.TurnOptions{
 				Engine:          engine,
 				Model:           model,
 				ReasoningEffort: effort,
 				RuntimeMode:     runtimeMode,
+				SkipTranslation: true,
 			})
 		}
 	} else {
@@ -587,6 +603,13 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 			ReasoningEffort:    effort,
 			RuntimeMode:        runtimeMode,
 			DeviceRequirements: agentproto.CloneDeviceRequirements(in.DeviceRequirements),
+		}
+		if spawnedByID != "" {
+			lin := agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: spawnedByID}
+			if in.WakeWhenDone {
+				lin.WakeParentSessionID = spawnedByID
+			}
+			createOpts.Lineage = &lin
 		}
 		if sid := strings.TrimSpace(in.ServerID); sid != "" {
 			createOpts.UserSelection = &agentproto.ExecutionProfile{
@@ -609,13 +632,14 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 					Model:           model,
 					ReasoningEffort: effort,
 					RuntimeMode:     runtimeMode,
+					SkipTranslation: true,
 				},
 			})
 			if lErr != nil {
 				return agentproto.Session{}, lErr
 			}
-			if in.WakeWhenDone && strings.TrimSpace(callerSessionID) != "" {
-				s.registerSessionWakeOnDone(launched.ID, callerSessionID, launched.Title)
+			if in.WakeWhenDone && spawnedByID != "" {
+				s.registerSessionWakeOnDone(launched.ID, spawnedByID, launched.Title)
 			}
 			return launched, nil
 		}
@@ -625,18 +649,21 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 		}
 	}
 
-	if in.WakeWhenDone && strings.TrimSpace(callerSessionID) != "" {
-		s.registerSessionWakeOnDone(sess.ID, callerSessionID, sess.Title)
+	if in.WakeWhenDone && spawnedByID != "" {
+		s.registerSessionWakeOnDone(sess.ID, spawnedByID, sess.Title)
 	}
 	if promptText != "" {
-		_, _ = s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
+		if _, enqErr := s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
 			SessionID:       sess.ID,
 			Prompt:          promptText,
 			Engine:          engine,
 			Model:           model,
 			ReasoningEffort: effort,
 			RuntimeMode:     runtimeMode,
-		})
+			SkipTranslation: true,
+		}); enqErr != nil {
+			s.diagEvent("agent", "session_start.enqueue_failed", map[string]any{"session_id": sess.ID, "error": enqErr.Error()})
+		}
 	}
 	if latest, _, ok := s.store.FindSessionAny(sess.ID); ok {
 		return latest, nil
@@ -673,35 +700,7 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 		}
 		return json.Marshal(map[string]any{"session_id": targetID, "action": "stop", "ok": true})
 	case "message":
-		if strings.TrimSpace(in.Prompt) == "" {
-			return nil, errors.New("prompt is required when action is \"message\"")
-		}
-		sentPrompt := strings.TrimSpace(in.Prompt)
-		if caller != nil && caller.ID != targetID && !agentproto.IsSystemEventPrompt(sentPrompt) {
-			sentPrompt = agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
-				Kind:            agentproto.TurnItemSourceSessionMessage,
-				Status:          agentproto.SubagentStatusCompleted,
-				Title:           firstNonEmptyString(strings.TrimSpace(caller.Title), caller.ID),
-				SourceSessionID: caller.ID,
-				Detail:          strings.TrimSpace(caller.Title),
-				Body:            sentPrompt,
-			})
-		}
-		res, err := s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
-			SessionID: targetID,
-			Prompt:    sentPrompt,
-			Priority:  in.Priority,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(map[string]any{
-			"session_id": targetID,
-			"action":     "message",
-			"dispatched": res.Dispatched,
-			"turn_id":    res.TurnID,
-			"queue_len":  len(res.QueuedTurns),
-		})
+		return s.deliverSessionSendMessage(ctx, caller, targetID, in.Prompt, in.Priority)
 	default:
 		return nil, fmt.Errorf("unsupported session_send action %q (expected message or stop)", action)
 	}

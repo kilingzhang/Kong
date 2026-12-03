@@ -73,6 +73,9 @@ func (db *DB) PutTurnOverlay(_, _, _ string, _ int64) error   { return ErrUnsupp
 func (db *DB) GetEngineSessionState(_, _ string) (string, int64, bool, error) {
 	return "", 0, false, ErrUnsupported
 }
+func (db *DB) GetEngineSessionStateMeta(_, _ string) (int64, int64, bool, error) {
+	return 0, 0, false, ErrUnsupported
+}
 func (db *DB) PutEngineSessionState(_, _, _ string, _ int64) error { return ErrUnsupported }
 func (db *DB) DeleteEngineSessionState(_, _ string) error          { return ErrUnsupported }
 func (db *DB) LoadScheduledTasksState() ([]ScheduledTaskRow, string, error) {

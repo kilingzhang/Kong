@@ -127,3 +127,28 @@ func TestSessionProposalCardStatesAndClicks(t *testing.T) {
 		t.Fatalf("expected zero clicks while proposal action busy, got %d", busyClicks)
 	}
 }
+
+func TestIsUntouchedEmptySessionPreservesSpawnedChild(t *testing.T) {
+	emptyRoot := agentproto.Session{
+		ID:      "sess-empty",
+		Status:  "idle",
+		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot},
+	}
+	if !IsUntouchedEmptySession(emptyRoot) {
+		t.Fatalf("expected bare empty idle session to be treated as untouched")
+	}
+	for _, tc := range []struct {
+		name    string
+		lineage agentproto.SessionLineage
+	}{
+		{"spawned", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "sess-parent"}},
+		{"forked", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "sess-parent"}},
+		{"wake", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, WakeParentSessionID: "sess-parent"}},
+	} {
+		sess := emptyRoot
+		sess.Lineage = tc.lineage
+		if IsUntouchedEmptySession(sess) {
+			t.Fatalf("%s child with empty title should not be hidden by IsUntouchedEmptySession", tc.name)
+		}
+	}
+}

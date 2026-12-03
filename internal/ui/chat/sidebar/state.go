@@ -50,12 +50,22 @@ func (s *SearchState) ResetProjectFilterSearch() {
 	s.ProjectFilterShown = ""
 }
 
+// SidebarDragState tracks active in-sidebar session drag-and-drop and spring-loaded folder expansion.
+type SidebarDragState struct {
+	SessionID     string
+	SourceRootID  string
+	HoverTargetID string
+	HoverSince    time.Time
+}
+
 // ShelfState owns sidebar shelf drawer expansion, scroll positions, hover card, and cache state.
 type ShelfState struct {
 	WorkingExpanded           bool
 	ScheduledExpanded         bool
 	OlderExpanded             bool
 	SettledExpanded           bool
+	FamilyExpanded            map[string]bool
+	LastAutoExpandedChildID   string
 	SidebarRecentSessionID    string
 	SidebarRecentPosition     int
 	KeepActiveUnreadSessionID string
@@ -69,21 +79,29 @@ type ShelfState struct {
 	SidebarHoverCardAnchor    ui.Handle
 	SidebarRefresh            ui.RefreshState
 	SidebarRefreshSeq         uint64
+	Drag                      SidebarDragState
 }
 
 // BucketsCacheState caches computed sidebar shelf buckets between unchanged renders.
 type BucketsCacheState struct {
-	Valid      bool
-	Sig        uint64
-	AgeMinute  int64
-	Working    []agentproto.Session
-	Pinned     []agentproto.Session
-	RecentsAll []agentproto.Session
-	Recents    []agentproto.Session
-	Scheduled  []agentproto.Session
-	Older      []agentproto.Session
-	Settled    []agentproto.Session
-	AnyRunning bool
+	Valid              bool
+	Sig                uint64
+	AgeMinute          int64
+	Working            []agentproto.Session
+	Pinned             []agentproto.Session
+	RecentsAll         []agentproto.Session
+	Recents            []agentproto.Session
+	Scheduled          []agentproto.Session
+	Older              []agentproto.Session
+	Settled            []agentproto.Session
+	WorkingFamilies    []SessionFamily
+	PinnedFamilies     []SessionFamily
+	RecentsAllFamilies []SessionFamily
+	RecentsFamilies    []SessionFamily
+	ScheduledFamilies  []SessionFamily
+	OlderFamilies      []SessionFamily
+	SettledFamilies    []SessionFamily
+	AnyRunning         bool
 }
 
 // PaletteState owns quick-palette open/query/scroll/cache state.

@@ -16,6 +16,7 @@ import (
 	"kong/internal/applecloud"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
 )
 
@@ -223,6 +224,15 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 			if gw.HostID == "" {
 				gw.HostID = s.entries[i].HostID
 			}
+			if gw.Label == "" {
+				gw.Label = s.entries[i].Label
+			}
+			if !gw.Preferred {
+				gw.Preferred = s.entries[i].Preferred
+			}
+			if gw.LastConnected == 0 {
+				gw.LastConnected = s.entries[i].LastConnected
+			}
 			if gw.TLSFingerprint == "" {
 				gw.TLSFingerprint = s.entries[i].TLSFingerprint
 			}
@@ -239,10 +249,15 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 				cp := *s.entries[i].Card
 				gw.Card = &cp
 			}
-			if s.entries[i].ID != gw.ID && s.secrets != nil && gw.Token != "" {
-				_ = s.secrets.Set(gw.ID, []byte(strings.TrimSpace(gw.Token)))
+			if s.entries[i].ID != gw.ID && s.secrets != nil {
+				if gw.Token != "" {
+					_ = s.secrets.Set(gw.ID, []byte(strings.TrimSpace(gw.Token)))
+				}
+				if gw.RelayURL != "" {
+					_ = s.secrets.Set(gw.ID+":relay", []byte(strings.TrimSpace(gw.RelayURL)))
+				}
 			}
-			if strings.EqualFold(s.selectedID, s.entries[i].ID) {
+			if strings.EqualFold(s.selectedID, s.entries[i].ID) || (gw.HostID != "" && strings.EqualFold(s.selectedID, gw.HostID)) {
 				s.selectedID = gw.ID
 			}
 			s.entries[i] = gw
@@ -558,6 +573,26 @@ func DialSingleBootstrapGateway(
 		InitialInput: DialInputForBootstrapGateway(gw),
 		Source:       gw.Source,
 		LocalNet:     localNet,
+		MeasureRTT: func(c Client) (int, bool) {
+			if c == nil {
+				return 0, false
+			}
+			if raw := c.RawClient(); raw != nil {
+				return raw.LatestRTTMs(), true
+			}
+			return 0, false
+		},
+		IsRelayedConn: func(c Client) bool {
+			if c == nil {
+				return false
+			}
+			raw := c.RawClient()
+			if raw == nil {
+				return false
+			}
+			pi, ok := raw.IrohPathInfo()
+			return ok && strings.EqualFold(strings.TrimSpace(pi.PathKind), "relay")
+		},
 		DialEndpoint: func(dCtx context.Context, channel, endpoint string) (Client, error) {
 			return dialFn(dCtx, gw, channel, endpoint)
 		},
@@ -581,4 +616,54 @@ func DialSingleBootstrapGateway(
 		_ = store.Put(gw)
 	}
 	return out.Conn, out.Endpoint, int64(out.RTTMs), nil
+}
+
+func bootstrapGatewayDisplayLabel(gw BootstrapGateway) string {
+	if lbl := pathfmt.DisplayHostLabel(gw.Label); !IsGenericClientLabel(lbl) {
+		return lbl
+	}
+	if gw.Card != nil {
+		if lbl := pathfmt.DisplayHostLabel(gw.Card.Label); !IsGenericClientLabel(lbl) {
+			return lbl
+		}
+	}
+	if lbl := pathfmt.DisplayHostLabel(gw.HostID); !IsGenericClientLabel(lbl) {
+		return lbl
+	}
+	if len(gw.Endpoints) > 0 {
+		if ep := strings.TrimSpace(gw.Endpoints[0]); ep != "" {
+			return ep
+		}
+	}
+	return ""
+}
+
+func (g *Manager) selectedBootstrapGateway() (BootstrapGateway, bool) {
+	if g == nil {
+		return BootstrapGateway{}, false
+	}
+	g.rt.Mu.RLock()
+	store := g.rt.BootstrapStore
+	connID := strings.TrimSpace(g.rt.ConnectorGatewayID)
+	activeID := strings.TrimSpace(g.rt.ActiveGatewayID)
+	g.rt.Mu.RUnlock()
+	if store == nil {
+		return BootstrapGateway{}, false
+	}
+	entries := store.List()
+	if len(entries) == 0 {
+		return BootstrapGateway{}, false
+	}
+	selectedID := strings.TrimSpace(store.SelectedGatewayID())
+	for _, want := range []string{connID, selectedID, activeID} {
+		if want == "" {
+			continue
+		}
+		for _, entry := range entries {
+			if strings.EqualFold(entry.ID, want) || (entry.HostID != "" && strings.EqualFold(entry.HostID, want)) {
+				return entry, true
+			}
+		}
+	}
+	return BootstrapGateway{}, false
 }

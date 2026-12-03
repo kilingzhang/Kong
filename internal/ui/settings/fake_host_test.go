@@ -171,7 +171,9 @@ func (f *fakeHost) BackOffset() *ui.Point            { return &f.backOffset }
 func (f *fakeHost) QueueToast(kind, title, body string) {
 	f.toasts = append(f.toasts, kind+":"+title+":"+body)
 }
-func (f *fakeHost) OpenExternalURL(url string) { f.openedURLs = append(f.openedURLs, url) }
+func (f *fakeHost) OpenInternalBrowserURL(serverID, rawURL string) {
+	f.openedURLs = append(f.openedURLs, serverID+"|"+rawURL)
+}
 func (f *fakeHost) RenderSettingsOverlaysExtra(_ *ui.Context, _ kit.Palette, _ bool) {}
 func (f *fakeHost) RenderStandaloneChromeOverlays(_ *ui.Context, _ *ui.Theme, _ kit.Palette) {
 }

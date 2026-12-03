@@ -203,3 +203,33 @@ func TestBuildSQLiteDSNRootsWindowsDrivePaths(t *testing.T) {
 		})
 	}
 }
+
+func TestGetEngineSessionStateMetaUTF8ByteLength(t *testing.T) {
+	stateDir := t.TempDir()
+	db, err := OpenStateDir(stateDir)
+	if err != nil {
+		t.Fatalf("OpenStateDir: %v", err)
+	}
+	defer db.Close()
+
+	if _, _, exists, err := db.GetEngineSessionStateMeta("claude", "missing"); err != nil || exists {
+		t.Fatalf("missing row got exists=%v err=%v", exists, err)
+	}
+
+	// Include multi-byte UTF-8 CJK and emoji characters so LENGTH(CAST(... AS BLOB))
+	// must match byte length len(payload) rather than character count.
+	payload := `{"session_id":"s-utf8","text":"你好世界🚀✅ — 多字节测试 payload"}`
+	if err := db.PutEngineSessionState("claude", "s-utf8", payload, 123456789); err != nil {
+		t.Fatalf("PutEngineSessionState: %v", err)
+	}
+	updatedAtMs, sizeBytes, exists, err := db.GetEngineSessionStateMeta("claude", "s-utf8")
+	if err != nil || !exists {
+		t.Fatalf("GetEngineSessionStateMeta failed: exists=%v err=%v", exists, err)
+	}
+	if updatedAtMs != 123456789 {
+		t.Fatalf("updatedAtMs = %d, want 123456789", updatedAtMs)
+	}
+	if sizeBytes != int64(len(payload)) {
+		t.Fatalf("sizeBytes = %d, want exact UTF-8 byte length %d", sizeBytes, len(payload))
+	}
+}

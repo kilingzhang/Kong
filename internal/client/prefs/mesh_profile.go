@@ -88,6 +88,7 @@ func ApplyMeshInterfaceToPrefs(dst *Preferences, src kongproto.MeshInterfaceConf
 		ThreadDetailsOpen:             src.ThreadDetailsOpen,
 		ThreadDetailsItems:            maps.Clone(src.ThreadDetailsItems),
 		PreferredScriptByProject:      maps.Clone(src.PreferredScriptByProject),
+		SidebarSessionGroups:          maps.Clone(src.SidebarSessionGroups),
 	}
 }
 
@@ -295,6 +296,7 @@ func interfacePrefsToMeshConfig(src InterfacePreferences) kongproto.MeshInterfac
 		ThreadDetailsOpen:             src.ThreadDetailsOpen,
 		ThreadDetailsItems:            maps.Clone(src.ThreadDetailsItems),
 		PreferredScriptByProject:      maps.Clone(src.PreferredScriptByProject),
+		SidebarSessionGroups:          maps.Clone(src.SidebarSessionGroups),
 	}
 }
 

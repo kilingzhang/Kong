@@ -74,6 +74,7 @@ type fakeMobileHost struct {
 	openedSessions    []string
 	mesh              MeshSnapshot
 	drainCalls        int
+	probeCalls        int
 }
 
 func (h *fakeMobileHost) IsDesktopPlatform() bool        { return false }
@@ -94,6 +95,7 @@ func (h *fakeMobileHost) ActiveRemoteHostConnectionCount() int        { return h
 func (h *fakeMobileHost) ActiveKongdClient() *kongrpc.Client          { return nil }
 func (h *fakeMobileHost) TriggerCloudMeshSync()                       {}
 func (h *fakeMobileHost) NotifyNetworkPathChanged()                   {}
+func (h *fakeMobileHost) ProbeMobileIngressIfOffline()                { h.probeCalls++ }
 func (h *fakeMobileHost) DrainMobileOutboxForAllConnected()           { h.drainCalls++ }
 func (h *fakeMobileHost) ApplyFastResumedGateway(*kongrpc.Client, kongrpc.BootstrapOutput) {}
 func (h *fakeMobileHost) NotifyMobileSessionLost(error)               {}
@@ -225,5 +227,24 @@ func TestLiveActivityTokenSyncAndUnregister(t *testing.T) {
 	})
 	if unregs != 1 {
 		t.Fatalf("expected unregister on inactive empty token, got %d", unregs)
+	}
+}
+
+func TestWakeProbesOfflineGatewayOnlyForForegroundReasons(t *testing.T) {
+	host := &fakeMobileHost{
+		stateDir: t.TempDir(),
+	}
+
+	NewController(host).OnConnectionWake("did_become_active")
+	NewController(host).OnConnectionWake("keepalive_foreground")
+	ctrl := NewController(host)
+	ctrl.OnConnectionWake("power_resume")
+	if host.probeCalls != 3 {
+		t.Fatalf("expected 3 offline probes for foreground wake reasons, got %d", host.probeCalls)
+	}
+
+	ctrl.OnConnectionWake("network_changed")
+	if host.probeCalls != 3 {
+		t.Fatalf("expected network_changed not to duplicate foreground wake probe, got %d", host.probeCalls)
 	}
 }

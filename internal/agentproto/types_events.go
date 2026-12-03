@@ -153,6 +153,29 @@ func AutoArchiveSettledDuration(policy string) time.Duration {
 	}
 }
 
+// PendingSystemEvent represents a system-initiated notification waiting to run
+// after the session's active turn finishes, kept separate from the human input queue.
+type PendingSystemEvent struct {
+	ID              string `json:"id"`
+	CreatedAtMs     int64  `json:"created_at_ms"`
+	Kind            string `json:"kind"`                        // TurnItemSource* (e.g. session_wake, session_message, extension_event, worktree_handoff, scheduler_relay)
+	Status          string `json:"status,omitempty"`            // completed | failed | interrupted | ...
+	Title           string `json:"title,omitempty"`             // Clean display title (never raw XML)
+	SourceSessionID string `json:"source_session_id,omitempty"` // Optional session ID for "Open session"
+	Detail          string `json:"detail,omitempty"`            // Extension source, branch/path, or status detail
+	Body            string `json:"body,omitempty"`              // Clean expandable detail body
+}
+
+// ClonePendingSystemEventSlice returns a copy of events (preserving nil for empty slices).
+func ClonePendingSystemEventSlice(events []PendingSystemEvent) []PendingSystemEvent {
+	if len(events) == 0 {
+		return nil
+	}
+	out := make([]PendingSystemEvent, len(events))
+	copy(out, events)
+	return out
+}
+
 // QueuedTurn represents a user message queued while a session turn is running.
 type QueuedTurn struct {
 	ID              string         `json:"id"`
@@ -223,6 +246,7 @@ type HydrateResult struct {
 	PendingRequests        []PendingRequest      `json:"pendingRequests,omitempty"`
 	AnsweredInputs         []AnsweredInputRecord `json:"answeredInputs,omitempty"`
 	QueuedTurns            []QueuedTurn          `json:"queued_turns,omitempty"`
+	PendingSystemEvents    []PendingSystemEvent  `json:"pending_system_events,omitempty"`
 	TokenUsage             *TokenUsageSnapshot   `json:"tokenUsage,omitempty"`
 	TurnDiff               string                `json:"turnDiff,omitempty"`
 	Goal                   *GoalState            `json:"goal,omitempty"`
@@ -289,9 +313,10 @@ type SessionEvent struct {
 	BackgroundTaskCount     int                 `json:"background_task_count,omitempty"`
 	BackgroundWakeupPending bool                `json:"background_wakeup_pending,omitempty"`
 	Item                    *TurnItem           `json:"item,omitempty"`
-	TurnItems               []TurnItem          `json:"turn_items,omitempty"`
-	QueuedTurns             []QueuedTurn        `json:"queued_turns,omitempty"`
-	Request                 *PendingRequest     `json:"request,omitempty"`
+	TurnItems               []TurnItem           `json:"turn_items,omitempty"`
+	QueuedTurns             []QueuedTurn         `json:"queued_turns,omitempty"`
+	PendingSystemEvents     []PendingSystemEvent `json:"pending_system_events,omitempty"`
+	Request                 *PendingRequest      `json:"request,omitempty"`
 	RequestID               string              `json:"requestId,omitempty"`
 	RequestKind             PendingRequestKind  `json:"requestKind,omitempty"`
 	Outcome                 string              `json:"outcome,omitempty"`

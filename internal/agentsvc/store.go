@@ -227,6 +227,10 @@ func (s *Store) loadLocked() error {
 			s.sessions[i].Lineage.Role = agentproto.SessionRoleCreation
 			changed = true
 		}
+		if wakeParent := strings.TrimSpace(s.sessions[i].Lineage.WakeParentSessionID); wakeParent != "" && wakeParent != s.sessions[i].ID && strings.TrimSpace(s.sessions[i].Lineage.SpawnedBySessionID) == "" {
+			s.sessions[i].Lineage.SpawnedBySessionID = wakeParent
+			changed = true
+		}
 		normMode := agentproto.NormalizeRuntimeMode(s.sessions[i].RuntimeMode)
 		if s.sessions[i].RuntimeMode != normMode {
 			s.sessions[i].RuntimeMode = normMode
@@ -831,6 +835,11 @@ func (s *Store) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (
 		}
 		if lineage.Role == "" {
 			lineage.Role = role
+		}
+		lineage.SpawnedBySessionID = strings.TrimSpace(lineage.SpawnedBySessionID)
+		lineage.WakeParentSessionID = strings.TrimSpace(lineage.WakeParentSessionID)
+		if lineage.SpawnedBySessionID == "" && lineage.WakeParentSessionID != "" {
+			lineage.SpawnedBySessionID = lineage.WakeParentSessionID
 		}
 	}
 

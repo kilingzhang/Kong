@@ -252,11 +252,17 @@ func (s *Service) enqueueAndPersistExtensionEvent(
 			s.extInbox.receiptWakes[tgt.sid] = wakes
 		}
 		if accepted, tracked := wakes[record.ID]; tracked {
+			queued := s.isDurableExtWakeQueuedLocked(tgt.sid, record.ID)
 			s.extInbox.mu.Unlock()
 			if !accepted {
 				return extEnqueueStateResult{}, errors.New("Artideck feedback is already being delivered")
 			}
-			out, fErr := s.finishExtensionReceiptWake(tgt.sid, pn.evID, record.ID, duplicate, busy)
+			if queued {
+				return extEnqueueStateResult{
+					earlyOut: &agentproto.DeliverExtensionEventOutput{Delivered: true, Deduplicated: true, Queued: true, Receipt: pn.evID, SessionID: tgt.sid},
+				}, nil
+			}
+			out, fErr := s.finishExtensionReceiptWake(tgt.sid, pn.evID, record.ID, duplicate, busy, "")
 			return extEnqueueStateResult{earlyOut: &out}, fErr
 		}
 		wakes[record.ID] = false
@@ -285,12 +291,29 @@ func (s *Service) enqueueAndPersistExtensionEvent(
 	}
 	if tgt.feedback == nil && !notifyOnly {
 		s.extInbox.bySess[tgt.sid] = append(s.extInbox.bySess[tgt.sid], inboxItem)
+		if !rateLimited && !(tgt.sess.Schedulers.Swarm != nil && busy) {
+			wakes := s.extInbox.receiptWakes[tgt.sid]
+			if wakes == nil {
+				wakes = make(map[string]bool)
+				s.extInbox.receiptWakes[tgt.sid] = wakes
+			}
+			wakes[inboxItem.ID] = false
+		}
 	}
 	s.extInbox.mu.Unlock()
 	return extEnqueueStateResult{
 		record: record, updated: updated, duplicate: duplicate,
 		busy: busy, rateLimited: rateLimited, notifyOnly: notifyOnly,
 	}, nil
+}
+
+func (s *Service) isDurableExtWakeQueuedLocked(sessionID, itemID string) bool {
+	for _, b := range s.extInbox.queuedWakes {
+		if b.sessionID == sessionID && b.durableItemID == itemID {
+			return true
+		}
+	}
+	return false
 }
 
 // DeliverExtensionEvent records an external review/comment event in ExtensionEventInbox,
@@ -329,7 +352,8 @@ func (s *Service) DeliverExtensionEvent(
 	if tgt.feedback != nil && res.record.ExtensionWake == extensionWakeRetry {
 		wake := res.record.Item.ExtensionEvent
 		prompt := formatUntrustedExtensionWakePrompt(wake.PluginID, wake.EventType, wake.Title, wake.Body)
-		if err := s.wakeExtensionSession(ctx, tgt.sid, in.DeliveryMode, prompt, res.busy); err != nil {
+		queuedTurnID, err := s.wakeExtensionSessionDetailed(ctx, tgt.sid, in.DeliveryMode, prompt, res.busy)
+		if err != nil {
 			s.extInbox.mu.Lock()
 			delete(s.extInbox.receiptWakes[tgt.sid], res.record.ID)
 			s.extInbox.mu.Unlock()
@@ -338,7 +362,7 @@ func (s *Service) DeliverExtensionEvent(
 			}
 			return agentproto.DeliverExtensionEventOutput{}, err
 		}
-		return s.finishExtensionReceiptWake(tgt.sid, pn.evID, res.record.ID, res.duplicate, res.busy)
+		return s.finishExtensionReceiptWake(tgt.sid, pn.evID, res.record.ID, res.duplicate, res.busy, queuedTurnID)
 	}
 
 	if res.rateLimited || res.notifyOnly {
@@ -348,35 +372,136 @@ func (s *Service) DeliverExtensionEvent(
 	if tgt.sess.Schedulers.Swarm != nil && res.busy {
 		return agentproto.DeliverExtensionEventOutput{Delivered: true, Queued: true, Receipt: pn.evID, SessionID: tgt.sid}, nil
 	}
-	s.markExtensionInboxConsumed(tgt.sid, pn.evID, now.UnixMilli())
-	if err := s.wakeExtensionSession(ctx, tgt.sid, in.DeliveryMode, wrappedPrompt, res.busy); err != nil {
+	inboxID := "inbox-" + pn.evID
+	queuedTurnID, err := s.wakeExtensionSessionDetailed(ctx, tgt.sid, in.DeliveryMode, wrappedPrompt, res.busy)
+	if err != nil {
+		s.extInbox.mu.Lock()
+		delete(s.extInbox.receiptWakes[tgt.sid], inboxID)
+		s.extInbox.mu.Unlock()
 		if errors.Is(err, ErrSessionNotFound) {
 			return agentproto.DeliverExtensionEventOutput{SessionID: tgt.sid, SessionClosed: true, Unsubscribe: true}, nil
 		}
 		return agentproto.DeliverExtensionEventOutput{}, err
 	}
-	return agentproto.DeliverExtensionEventOutput{Delivered: true, Queued: res.busy, Receipt: pn.evID, SessionID: tgt.sid}, nil
+	if queuedTurnID != "" {
+		s.extInbox.mu.Lock()
+		wakes := s.extInbox.receiptWakes[tgt.sid]
+		if wakes == nil {
+			wakes = make(map[string]bool)
+			s.extInbox.receiptWakes[tgt.sid] = wakes
+		}
+		wakes[inboxID] = true
+		if s.extInbox.queuedWakes == nil {
+			s.extInbox.queuedWakes = make(map[string]queuedExtWakeBinding)
+		}
+		s.extInbox.queuedWakes[queuedTurnID] = queuedExtWakeBinding{
+			sessionID:      tgt.sid,
+			bufferedItemID: inboxID,
+		}
+		s.extInbox.mu.Unlock()
+		return agentproto.DeliverExtensionEventOutput{Delivered: true, Queued: true, Receipt: pn.evID, SessionID: tgt.sid}, nil
+	}
+	s.extInbox.mu.Lock()
+	delete(s.extInbox.receiptWakes[tgt.sid], inboxID)
+	s.extInbox.mu.Unlock()
+	s.markExtensionInboxConsumed(tgt.sid, pn.evID, now.UnixMilli())
+	return agentproto.DeliverExtensionEventOutput{Delivered: true, Queued: false, Receipt: pn.evID, SessionID: tgt.sid}, nil
 }
 
-func (s *Service) wakeExtensionSession(ctx context.Context, sessionID, mode, prompt string, busy bool) error {
+func (s *Service) wakeExtensionSessionDetailed(ctx context.Context, sessionID, mode, prompt string, busy bool) (string, error) {
 	if busy && (strings.EqualFold(mode, "steer") || strings.EqualFold(mode, "steer_if_busy")) {
 		if err := s.InjectInternalSteer(ctx, sessionID, prompt); err == nil {
-			return nil
+			return "", nil
 		}
 	}
-	return s.WakeSession(ctx, sessionID, prompt, nil, nil)
+	return s.wakeSessionDetailed(ctx, sessionID, prompt, nil, nil)
 }
 
-func (s *Service) finishExtensionReceiptWake(sessionID, eventID, itemID string, duplicate, busy bool) (agentproto.DeliverExtensionEventOutput, error) {
+func (s *Service) finishExtensionReceiptWake(sessionID, eventID, itemID string, duplicate, busy bool, queuedTurnID string) (agentproto.DeliverExtensionEventOutput, error) {
 	s.extInbox.mu.Lock()
 	defer s.extInbox.mu.Unlock()
 	wakes := s.extInbox.receiptWakes[sessionID]
+	if wakes == nil {
+		wakes = make(map[string]bool)
+		s.extInbox.receiptWakes[sessionID] = wakes
+	}
 	wakes[itemID] = true
+	if queuedTurnID != "" {
+		if s.extInbox.queuedWakes == nil {
+			s.extInbox.queuedWakes = make(map[string]queuedExtWakeBinding)
+		}
+		s.extInbox.queuedWakes[queuedTurnID] = queuedExtWakeBinding{
+			sessionID:     sessionID,
+			durableItemID: itemID,
+		}
+		return agentproto.DeliverExtensionEventOutput{Delivered: true, Deduplicated: duplicate, Queued: true, Receipt: eventID, SessionID: sessionID}, nil
+	}
 	if err := s.clearExtensionWake(sessionID, map[string]bool{itemID: true}); err != nil {
 		return agentproto.DeliverExtensionEventOutput{}, err
 	}
 	delete(wakes, itemID)
-	return agentproto.DeliverExtensionEventOutput{Delivered: true, Deduplicated: duplicate, Queued: busy, Receipt: eventID, SessionID: sessionID}, nil
+	return agentproto.DeliverExtensionEventOutput{Delivered: true, Deduplicated: duplicate, Queued: false, Receipt: eventID, SessionID: sessionID}, nil
+}
+
+func (s *Service) onQueuedExtensionWakeDispatched(queueTurnID string) {
+	if s == nil || s.extInbox == nil {
+		return
+	}
+	qid := strings.TrimSpace(queueTurnID)
+	if qid == "" {
+		return
+	}
+	s.extInbox.mu.Lock()
+	defer s.extInbox.mu.Unlock()
+	b, ok := s.extInbox.queuedWakes[qid]
+	if !ok {
+		return
+	}
+	delete(s.extInbox.queuedWakes, qid)
+	if b.durableItemID != "" {
+		if err := s.clearExtensionWake(b.sessionID, map[string]bool{b.durableItemID: true}); err == nil {
+			if wakes := s.extInbox.receiptWakes[b.sessionID]; wakes != nil {
+				delete(wakes, b.durableItemID)
+			}
+		}
+	}
+	if b.bufferedItemID != "" {
+		nowMs := time.Now().UnixMilli()
+		items := s.extInbox.bySess[b.sessionID]
+		for i := range items {
+			if items[i].ID == b.bufferedItemID && items[i].ConsumedAtMs == nil {
+				ts := nowMs
+				items[i].ConsumedAtMs = &ts
+			}
+		}
+		if wakes := s.extInbox.receiptWakes[b.sessionID]; wakes != nil {
+			delete(wakes, b.bufferedItemID)
+		}
+	}
+}
+
+func (s *Service) onQueuedExtensionWakeDiscarded(queueTurnID string) {
+	if s == nil || s.extInbox == nil {
+		return
+	}
+	qid := strings.TrimSpace(queueTurnID)
+	if qid == "" {
+		return
+	}
+	s.extInbox.mu.Lock()
+	b, ok := s.extInbox.queuedWakes[qid]
+	if ok {
+		delete(s.extInbox.queuedWakes, qid)
+		if wakes := s.extInbox.receiptWakes[b.sessionID]; wakes != nil {
+			if b.durableItemID != "" {
+				delete(wakes, b.durableItemID)
+			}
+			if b.bufferedItemID != "" {
+				delete(wakes, b.bufferedItemID)
+			}
+		}
+	}
+	s.extInbox.mu.Unlock()
 }
 
 func (s *Service) markExtensionInboxConsumed(sessionID, eventID string, atMs int64) {
@@ -501,7 +626,117 @@ func (s *Service) ResetSessionExtensionInbox(sessionID string) {
 	s.extInbox.mu.Lock()
 	delete(s.extInbox.bySess, sessionID)
 	delete(s.extInbox.receiptWakes, sessionID)
+	for qid, b := range s.extInbox.queuedWakes {
+		if b.sessionID == sessionID {
+			delete(s.extInbox.queuedWakes, qid)
+		}
+	}
 	s.extInbox.mu.Unlock()
+}
+
+var extWakeReconcileRetryDelay = 500 * time.Millisecond
+
+// ReconcilePendingExtensionWakes inspects persisted ExtensionWake records after server startup
+// and delivers unconsumed prompts for settled or restart-interrupted sessions.
+func (s *Service) ReconcilePendingExtensionWakes() {
+	if s == nil || s.store == nil || s.extInbox == nil || s.closed.Load() {
+		return
+	}
+	snap := s.store.Snapshot()
+	now := time.Now()
+	for _, sess := range snap.Sessions {
+		if sess.ArchivedAt != nil || sess.Status == "archived" || sess.ResourcePaused() {
+			continue
+		}
+		hasPersisted := false
+		for _, rec := range s.loadPersistedSchedulerEvents(sess.ID) {
+			if rec.ExtensionWake != "" && rec.Item != nil && rec.Item.ExtensionEvent != nil {
+				hasPersisted = true
+				break
+			}
+		}
+		if !hasPersisted {
+			continue
+		}
+		if sess.Status == "running" || s.hasActiveOrStartingTurn(sess.ID) || s.hasBackgroundWorkForSession(sess.ID, now) {
+			continue
+		}
+		if sess.Status == "interrupted" && sess.InterruptedByRestart {
+			s.scheduleExtensionInboxReconcileWake(sess.ID, sessionWakeRestartGrace)
+			continue
+		}
+		s.scheduleExtensionInboxReconcileWake(sess.ID, 0)
+	}
+}
+
+func (s *Service) scheduleExtensionInboxReconcileWake(sessionID string, delay time.Duration) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || s.closed.Load() {
+		return
+	}
+	s.sched.schedWG.Add(1)
+	go func() {
+		defer s.sched.schedWG.Done()
+		ctx := s.sched.schedCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+		var lastErr error
+		for attempt := 0; attempt < 2; attempt++ {
+			if s.closed.Load() || ctx.Err() != nil {
+				return
+			}
+			if attempt > 0 {
+				timer := time.NewTimer(extWakeReconcileRetryDelay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				if s.closed.Load() || ctx.Err() != nil {
+					return
+				}
+			}
+			latest, _, ok := s.store.FindSession(sid)
+			if !ok || latest.ArchivedAt != nil || latest.Status == "archived" || latest.ResourcePaused() {
+				return
+			}
+			if s.isSessionBusyForQueue(sid, latest) || !s.HasPendingExtensionInbox(sid) {
+				return
+			}
+			epoch, reserved := s.tryReserveTurnSlot(sid, 0, false)
+			if !reserved {
+				return
+			}
+			s.consumeRestartInterruption(sid)
+			_, _, err := s.executeScheduledOrDirectTurnWithEpoch(ctx, sid, "", agentproto.TurnOptions{
+				RuntimeMode:          latest.RuntimeMode,
+				IsSchedulerTurn:      true,
+				SkipTranslation:      true,
+				ExtensionInboxPrompt: true,
+			}, epoch)
+			if err == nil {
+				return
+			}
+			lastErr = err
+		}
+		if lastErr != nil && !s.closed.Load() {
+			s.diagEvent("agent", "extension_wake.reconcile_failed", map[string]any{
+				"session_id": sid,
+				"error":      lastErr.Error(),
+			})
+		}
+	}()
 }
 
 // NotifyExtensionArtifact appends an interactive ArtifactCardMeta item to the owning session timeline.

@@ -110,6 +110,7 @@ type turnQueueState struct {
 	queueMu           sync.Mutex
 	queuedBySession   map[string][]agentproto.QueuedTurn
 	queuedMetaByID    map[string]agentproto.TurnOptions
+	pendingSysEvents  map[string][]pendingSystemEventRecord
 	drainingBySession map[string]bool
 	beforeSend        QueuedTurnPromptTransform
 }

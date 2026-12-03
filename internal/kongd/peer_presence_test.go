@@ -6,6 +6,7 @@ import (
 	"context"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -211,5 +212,164 @@ func TestMDNSGoodbyeSetsZeroTTL(t *testing.T) {
 			t.Fatalf("expected goodbye additional TTL=0, got %d", hdr.TTL)
 		}
 		_ = p.SkipAdditional()
+	}
+}
+
+func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	srvA, _, _ := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, _ := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	tcpB := findTCPListenerEndpoint(t, srvB)
+
+	connectLocal := func(srv *Server) *kongrpc.Client {
+		cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+			Config: daemonctl.Config{
+				StateDir:   srv.cfg.StateDir,
+				SocketPath: srv.cfg.SocketPath,
+				Endpoint:   "unix://" + srv.cfg.SocketPath,
+			},
+		})
+		if err != nil {
+			t.Fatalf("connect local %s: %v", srv.cfg.StateDir, err)
+		}
+		t.Cleanup(func() { cli.Close(context.Background()) })
+		return cli
+	}
+	cliA := connectLocal(srvA)
+	cliB := connectLocal(srvB)
+
+	tokB, _, err := cliB.MintPairedClient(ctx, "Server A")
+	if err != nil {
+		t.Fatalf("mint token on B: %v", err)
+	}
+
+	staleTS := time.Now().Add(-30 * time.Minute).UnixMilli()
+	staleCard := kongproto.NodeCard{
+		HostID:      srvB.hostID,
+		Label:       "Paired Mac B",
+		UpdatedAtMs: staleTS,
+		Presence: kongproto.NodePresence{
+			State:          kongproto.NodePresenceOnline,
+			HeartbeatAtMs:  staleTS,
+			StateChangedMs: staleTS,
+		},
+		Channels: kongproto.NodeChannelManifest{
+			LAN: kongproto.LANChannelInfo{Enabled: true, Endpoints: []string{tcpB}},
+		},
+	}.Normalized()
+	if eff, _, _ := staleCard.EffectivePresence(time.Now()); !kongproto.IsDormantPresenceState(eff) {
+		t.Fatalf("precondition failed: expected stale heartbeat to classify as dormant, got %q", eff)
+	}
+
+	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
+		Host: kongproto.HostRecord{
+			ID:        "paired-b",
+			HostID:    srvB.hostID,
+			Label:     "Paired Mac B",
+			Source:    "paired",
+			Endpoints: []string{tcpB},
+			Token:     tokB,
+			Card:      &staleCard,
+		},
+	}); err != nil {
+		t.Fatalf("hosts.put paired-b: %v", err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	connected := false
+	for time.Now().Before(deadline) {
+		var out kongrpc.MeshNodesListOutput
+		if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &out); err == nil {
+			for _, n := range out.Nodes {
+				if n.HostID == srvB.hostID && n.Online && n.PresenceState == kongproto.NodePresenceOnline {
+					connected = true
+					break
+				}
+			}
+		}
+		if connected {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !connected {
+		var out kongrpc.MeshNodesListOutput
+		_, _ = cliA.Call(ctx, "mesh.nodes.list", nil, &out)
+		t.Fatalf("expected non-iCloud stale-heartbeat peer to probe once and connect on cold start, got %+v", out.Nodes)
+	}
+
+	// Explicitly stopped non-iCloud peer must stay dormant with 0 dials.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen dummy tcp: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var accepts atomic.Int32
+	go func() {
+		for {
+			c, aErr := ln.Accept()
+			if aErr != nil {
+				return
+			}
+			accepts.Add(1)
+			_ = c.Close()
+		}
+	}()
+
+	stoppedTS := time.Now().UnixMilli()
+	stoppedEP := "tcp://" + ln.Addr().String()
+	stoppedCard := kongproto.NodeCard{
+		HostID:      "hostid:paired-stopped",
+		Label:       "Stopped Mac C",
+		UpdatedAtMs: stoppedTS,
+		Presence: kongproto.NodePresence{
+			State:          kongproto.NodePresenceStopped,
+			StateChangedMs: stoppedTS,
+		},
+		Channels: kongproto.NodeChannelManifest{
+			LAN: kongproto.LANChannelInfo{Enabled: true, Endpoints: []string{stoppedEP}},
+		},
+	}.Normalized()
+
+	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
+		Host: kongproto.HostRecord{
+			ID:        "paired-stopped",
+			HostID:    "hostid:paired-stopped",
+			Label:     "Stopped Mac C",
+			Source:    "paired",
+			Endpoints: []string{stoppedEP},
+			Token:     "tok-unused",
+			Card:      &stoppedCard,
+		},
+	}); err != nil {
+		t.Fatalf("hosts.put paired-stopped: %v", err)
+	}
+
+	var stoppedNode *kongrpc.MeshNodeSummary
+	stopDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(stopDeadline) {
+		var out kongrpc.MeshNodesListOutput
+		if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &out); err == nil {
+			for i := range out.Nodes {
+				if out.Nodes[i].HostID == "hostid:paired-stopped" {
+					nodeCopy := out.Nodes[i]
+					stoppedNode = &nodeCopy
+					break
+				}
+			}
+		}
+		if stoppedNode != nil {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if accepts.Load() != 0 {
+		t.Fatalf("expected 0 dials to stopped non-iCloud peer, got %d", accepts.Load())
+	}
+	if stoppedNode == nil || stoppedNode.Online || stoppedNode.PresenceState != kongproto.NodePresenceStopped || !stoppedNode.Dormant {
+		t.Fatalf("expected stopped non-iCloud peer to remain offline dormant, got %+v", stoppedNode)
 	}
 }

@@ -25,10 +25,21 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 	case "agent_index_changed":
 		var snap agentproto.IndexSnapshot
 		if json.Unmarshal(ev.Data, &snap) == nil {
+			g.rt.Mu.RLock()
+			var prevRev uint64
+			if st := g.rt.Nodes[sid]; st != nil {
+				prevRev = st.AgentIndex.Revision
+			}
+			g.rt.Mu.RUnlock()
+			if snap.Revision > 0 && snap.Revision < prevRev {
+				needRedraw = false
+				break
+			}
 			g.RecordServerAgentIndex(sid, snap)
 			if len(snap.Profiles) > 0 {
 				g.host.SetRemoteProfiles(sid, snap.Profiles)
 			}
+			g.host.PruneStaleBlockSessions()
 			g.host.SyncAgentAttachments()
 		}
 	case "agent_index_delta":

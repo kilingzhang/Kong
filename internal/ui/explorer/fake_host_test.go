@@ -28,6 +28,7 @@ type fakeHost struct {
 	invalidations     int
 	navRecords        int
 	openedInRight     []kit.FilePreviewTarget
+	openedInternalURL [][3]string
 	usesGateway       bool
 	hasBackend        bool
 	previewCaller     previewfs.CallFunc
@@ -139,6 +140,10 @@ func (f *fakeHost) RightPanelOwningSubBlock(string) string { return "" }
 func (f *fakeHost) OpenFileInRightPanel(_ string, _ string, target kit.FilePreviewTarget) bool {
 	f.openedInRight = append(f.openedInRight, target)
 	return false
+}
+func (f *fakeHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
+	f.openedInternalURL = append(f.openedInternalURL, [3]string{anchorBlockID, serverID, rawURL})
+	return true
 }
 func (f *fakeHost) EnterPhoneThreadView() {}
 func (f *fakeHost) EnsureTiledFilePreviewBlock(string) (string, string, bool) {

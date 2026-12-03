@@ -1385,6 +1385,53 @@
   "sidebarScheduledShelf": "Scheduled",
   "sidebarOlderShelf": "Older than 24h",
   "sidebarSettledShelf": "Settled",
+  "sidebarFamilyChildrenCount": "{count, plural, one {# child} other {# children}}",
+  "@sidebarFamilyChildrenCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarFamilyRunningCount": "{count} running",
+  "@sidebarFamilyRunningCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarFamilyPendingCount": "{count} pending",
+  "@sidebarFamilyPendingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarFamilyFailedCount": "{count} failed",
+  "@sidebarFamilyFailedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarFamilyDoneCount": "{count} done",
+  "@sidebarFamilyDoneCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarFamilyExpandTooltip": "Show child sessions",
+  "sidebarFamilyCollapseTooltip": "Hide child sessions",
+  "sidebarFamilyRemoveFromFolder": "Remove from folder",
+  "sidebarFamilyDropHere": "Drop to add",
+  "sidebarFamilyDropGroupBadge": "Add to folder",
+  "sidebarFamilyDragOutHint": "Drop here to remove from folder",
+  "sidebarFamilyReleaseToRemove": "Release to remove from folder",
   "sidebarNewChat": "New chat",
   "sidebarToggleAppearance": "Toggle Appearance",
   "sidebarOpenSettings": "Open Settings",
@@ -7429,6 +7476,15 @@
   "sysNotifOpenSession": "Open session",
   "sysNotifShowDetails": "Details",
   "sysNotifHideDetails": "Hide",
+  "sysNotifPendingDeckTitle": "Pending notifications ({count})",
+  "@sysNotifPendingDeckTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sysNotifPendingDeckHint": "Processed after active turn",
   "ctrlMcpSessionListRunning": "Listing sessions",
   "ctrlMcpSessionListDone": "Listed sessions",
   "ctrlMcpSessionListCountFmt": "Listed {count} sessions",

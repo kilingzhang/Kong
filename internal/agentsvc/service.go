@@ -276,6 +276,7 @@ func New(opts Options) (*Service, error) {
 		},
 		queue: turnQueueState{
 			queuedBySession:   make(map[string][]agentproto.QueuedTurn),
+			pendingSysEvents:  make(map[string][]pendingSystemEventRecord),
 			drainingBySession: make(map[string]bool),
 		},
 		subagents: subagentRuntimeState{

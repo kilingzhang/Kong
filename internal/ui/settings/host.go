@@ -237,7 +237,7 @@ type Host interface {
 	BindActivePaneToSession(sessionID string)
 	BackOffset() *ui.Point
 	QueueToast(kind, title, body string)
-	OpenExternalURL(url string)
+	OpenInternalBrowserURL(serverID, rawURL string)
 
 	RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette, inWindow bool)
 	RenderStandaloneChromeOverlays(c *ui.Context, t *ui.Theme, p kit.Palette)

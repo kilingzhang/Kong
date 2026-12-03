@@ -1,10 +1,14 @@
 package chat
 
 import (
+	"context"
+	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -17,6 +21,10 @@ const hotSessionAttachLimit = 6
 // count (before client-side compaction merges), timing metadata, and omitted
 // item state from both initial hydrate and older-turn paging responses.
 func (sv *SessionView) recordHydrateTurnMeta(t agentproto.HydrateTurn) {
+	sv.recordHydrateTurnMetaWithForce(t, true)
+}
+
+func (sv *SessionView) recordHydrateTurnMetaWithForce(t agentproto.HydrateTurn, force bool) {
 	if sv == nil || t.TurnID == "" {
 		return
 	}
@@ -48,7 +56,7 @@ func (sv *SessionView) recordHydrateTurnMeta(t agentproto.HydrateTurn) {
 		}
 		sv.Disclosures.TurnCompletedAtMs[t.TurnID] = t.CompletedAtMs
 	}
-	sv.setTurnOmittedFromHydrateTurn(t)
+	sv.setTurnOmittedFromHydrateTurn(t, !force)
 }
 
 // buildKnownTurnFingerprints summarizes completed turns already in memory so
@@ -230,4 +238,239 @@ func (a *Controller) selectHotSessionsToDetach(desired map[string]struct{}) []st
 		}
 	}
 	return toDetach
+}
+
+func (a *Controller) collectPendingMetaDesired(paneDesired map[string]struct{}) map[string]struct{} {
+	if a == nil || (a.Host.IsDesktopPlatform() && !a.Host.UsesPhoneSessionRoot()) {
+		return nil
+	}
+	var pending map[string]struct{}
+	for _, sess := range a.State.Index.Sessions {
+		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() || sess.PendingCount <= 0 {
+			continue
+		}
+		if _, inPane := paneDesired[sess.ID]; inPane {
+			continue
+		}
+		if pending == nil {
+			pending = make(map[string]struct{})
+		}
+		pending[sess.ID] = struct{}{}
+	}
+	return pending
+}
+
+func mergeDesiredSessionSets(primary, extra map[string]struct{}) map[string]struct{} {
+	if len(extra) == 0 {
+		return primary
+	}
+	merged := make(map[string]struct{}, len(primary)+len(extra))
+	maps.Copy(merged, primary)
+	maps.Copy(merged, extra)
+	return merged
+}
+
+func (a *Controller) syncPendingMetaAttachments(pendingMeta map[string]struct{}) {
+	for sid := range pendingMeta {
+		sv := a.State.EnsureSessionView(sid)
+		sv.StopDetachTimer()
+		if a.State.Attached[sid] {
+			if len(sv.PendingRequests) > 0 || sv.Hydration.AttachInFlight || sv.Hydration.Hydrating || sv.Hydration.AttachDebounceTimer != nil || sv.Hydration.HydrateError {
+				continue
+			}
+			ownerSID, _ := kit.SplitServerEntityID(sid)
+			if !a.gwMgr.HasControlBackendFor(ownerSID) {
+				continue
+			}
+			a.AgentAttachSessionMetadata(sid)
+			continue
+		}
+		ownerSID, _ := kit.SplitServerEntityID(sid)
+		if !a.gwMgr.HasControlBackendFor(ownerSID) {
+			continue
+		}
+		a.State.Attached[sid] = true
+		sv.Hydration.AttachSeq++
+		a.AgentAttachSessionMetadata(sid)
+	}
+}
+
+func (a *Controller) hasInFlightRemoteAttachForServer(ownerSID, excludeSessionID string) bool {
+	if pathfmt.NormalizeServerID(ownerSID) == gateway.LocalServerID {
+		return false
+	}
+	for id, view := range a.State.Sessions {
+		if view == nil || id == excludeSessionID || !view.Hydration.AttachInFlight {
+			continue
+		}
+		if sid, _ := kit.SplitServerEntityID(id); sid == ownerSID {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Controller) SyncAgentAttachments() {
+	wl := a.Host.EnsureLayout()
+	pinsReleased := a.syncWorkspaceHistoryPins(wl)
+	if pinsReleased {
+		defer a.pruneDetachedSessionHistory(detachedHistoryBudget)
+	}
+	desired := make(map[string]struct{})
+	for _, blk := range wl.Blocks {
+		if blk != nil && blk.SessionID != "" {
+			if _, ok := a.AgentFindSession(blk.SessionID); ok {
+				desired[blk.SessionID] = struct{}{}
+			}
+		}
+	}
+	pendingMetaDesired := a.collectPendingMetaDesired(desired)
+	keepAttached := mergeDesiredSessionSets(desired, pendingMetaDesired)
+
+	if a.gwMgr.IsInlineTestGateway() {
+		if a.syncInlineTestAttachments(desired, pendingMetaDesired, keepAttached, pinsReleased) {
+			defer a.pruneDetachedSessionHistory(detachedHistoryBudget)
+		}
+		return
+	}
+
+	if a.Host.RuntimeReady() {
+		for _, sid := range a.selectHotSessionsToDetach(keepAttached) {
+			sv := a.State.EnsureSessionView(sid)
+			sv.StopDetachTimer()
+			delete(a.State.Attached, sid)
+			sv.Hydration.AttachSeq++
+			a.agentDetachSession(sid)
+		}
+	} else {
+		for sid := range a.State.Attached {
+			if _, need := keepAttached[sid]; !need {
+				sv := a.State.EnsureSessionView(sid)
+				sv.StopDetachTimer()
+				delete(a.State.Attached, sid)
+				sv.Hydration.AttachSeq++
+				a.agentDetachSession(sid)
+			}
+		}
+	}
+
+	now := time.Now()
+	for sid := range desired {
+		sv := a.State.EnsureSessionView(sid)
+		sv.Hydration.LastViewedAt = now
+		sv.StopDetachTimer()
+		if !sv.Hydration.Hydrated {
+			a.gwMgr.HydrateSessionFromClientCache(sid)
+		}
+		if a.State.Attached[sid] {
+			if !sv.needsHistoryHydrate() {
+				if sv.Hydration.Hydrated && !sv.Hydration.Hydrating {
+					a.agentScheduleAutoItemPulls(sid, sv)
+				}
+				continue
+			}
+			if sv.Hydration.AttachInFlight || sv.Hydration.Hydrating || sv.Hydration.AttachDebounceTimer != nil || sv.Hydration.HydrateError {
+				continue
+			}
+			ownerSID, _ := kit.SplitServerEntityID(sid)
+			if !a.gwMgr.HasControlBackendFor(ownerSID) {
+				if a.Host.RuntimeReady() && ownerSID != gateway.LocalServerID {
+					a.gwMgr.WakeIdleRemoteHostConnect(ownerSID)
+				}
+				continue
+			}
+			a.AgentAttachSession(sid, true)
+			continue
+		}
+		ownerSID, _ := kit.SplitServerEntityID(sid)
+		if !a.gwMgr.HasControlBackendFor(ownerSID) {
+			if a.Host.RuntimeReady() && ownerSID != gateway.LocalServerID {
+				a.gwMgr.WakeIdleRemoteHostConnect(ownerSID)
+			}
+			continue
+		}
+		a.State.Attached[sid] = true
+		sv.Hydration.AttachSeq++
+		hydrate := sv.needsHistoryHydrate()
+		if a.Host.RuntimeReady() && ownerSID != gateway.LocalServerID && hydrate && a.hasInFlightRemoteAttachForServer(ownerSID, sid) {
+			sessionID := sid
+			seq := sv.Hydration.AttachSeq
+			gen := a.gwMgr.ServerGenFor(ownerSID)
+			if !sv.Hydration.Hydrated {
+				sv.Hydration.Hydrating = true
+				sv.ContentSeq++
+				a.Host.InvalidateAllWindows()
+			}
+			sv.Hydration.AttachDebounceTimer = time.AfterFunc(remoteAgentSwitchDebounce, func() {
+				mygo.RunOnMain(func() {
+					view := a.State.EnsureSessionView(sessionID)
+					view.Hydration.AttachDebounceTimer = nil
+					if a.gwMgr.ServerGenFor(ownerSID) != gen || !a.State.Attached[sessionID] || view.Hydration.AttachSeq != seq {
+						return
+					}
+					a.AgentAttachSession(sessionID, view.needsHistoryHydrate())
+				})
+			})
+			continue
+		}
+		a.AgentAttachSession(sid, hydrate)
+	}
+	a.syncPendingMetaAttachments(pendingMetaDesired)
+}
+
+func (a *Controller) syncInlineTestAttachments(desired, pendingMetaDesired, keepAttached map[string]struct{}, pinsReleased bool) bool {
+	detached := false
+	for sid := range a.State.Attached {
+		if _, need := keepAttached[sid]; !need {
+			sv := a.State.EnsureSessionView(sid)
+			sv.StopDetachTimer()
+			delete(a.State.Attached, sid)
+			sv.Hydration.AttachSeq++
+			detached = true
+		}
+	}
+	now := time.Now()
+	for sid := range desired {
+		sv := a.State.EnsureSessionView(sid)
+		sv.Hydration.LastViewedAt = now
+		sv.StopDetachTimer()
+		ownerSID, _ := kit.SplitServerEntityID(sid)
+		if !a.gwMgr.HasControlBackendFor(ownerSID) {
+			continue
+		}
+		a.State.Attached[sid] = true
+		if sv.needsHistoryHydrate() {
+			if hyd, _, err := a.chatPort().AttachSession(context.Background(), ownerSID, agentchat.AttachRequest{
+				SessionID: sid,
+				Hydrate:   true,
+			}); err == nil {
+				a.ApplyAgentHydrateResult(hyd)
+			} else {
+				sv.Hydration.HydrateError = true
+				sv.SetTurnError(err.Error(), "", "")
+				sv.ContentSeq++
+				a.Host.InvalidateAllWindows()
+			}
+		}
+	}
+	for sid := range pendingMetaDesired {
+		sv := a.State.EnsureSessionView(sid)
+		sv.StopDetachTimer()
+		ownerSID, _ := kit.SplitServerEntityID(sid)
+		if !a.gwMgr.HasControlBackendFor(ownerSID) {
+			continue
+		}
+		a.State.Attached[sid] = true
+		if len(sv.PendingRequests) == 0 {
+			if hyd, _, err := a.chatPort().AttachSession(context.Background(), ownerSID, agentchat.AttachRequest{
+				SessionID: sid,
+				Hydrate:   false,
+			}); err == nil {
+				if a.ApplyAgentAttachResult(sid, hyd) {
+					a.Host.InvalidateAllWindows()
+				}
+			}
+		}
+	}
+	return detached && !pinsReleased
 }

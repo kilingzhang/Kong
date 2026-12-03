@@ -142,7 +142,7 @@ func (s *Service) NotifyRuntimeRevisionIndexChanged() {
 
 // HasBackgroundWorkOrQueuedTurns reports whether sessionID has active background tasks or queued follow-up turns.
 func (s *Service) HasBackgroundWorkOrQueuedTurns(sessionID string) bool {
-	return s.hasBackgroundWorkForSession(sessionID, time.Now()) || len(s.QueuedTurns(sessionID)) > 0
+	return s.hasBackgroundWorkForSession(sessionID, time.Now()) || s.hasQueuedTurns(sessionID)
 }
 
 // SideChatFramingConstant returns the canonical framing text marker used on forked sidechats.

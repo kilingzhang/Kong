@@ -798,6 +798,25 @@ func (db *DB) GetEngineSessionState(engine, sessionID string) (string, int64, bo
 	return data, updatedAt, true, nil
 }
 
+func (db *DB) GetEngineSessionStateMeta(engine, sessionID string) (int64, int64, bool, error) {
+	if db == nil || db.core == nil {
+		return 0, 0, false, errors.New("kongdb: nil database handle")
+	}
+	var updatedAt int64
+	var sizeBytes int64
+	err := db.core.sqlDB.QueryRow(`
+		SELECT updated_at_ms, COALESCE(LENGTH(CAST(data_json AS BLOB)), 0)
+		FROM engine_session_states WHERE engine = ? AND session_id = ?
+	`, strings.TrimSpace(engine), strings.TrimSpace(sessionID)).Scan(&updatedAt, &sizeBytes)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, false, nil
+	}
+	if err != nil {
+		return 0, 0, false, err
+	}
+	return updatedAt, sizeBytes, true, nil
+}
+
 func (db *DB) PutEngineSessionState(engine, sessionID, dataJSON string, updatedAtMs int64) error {
 	if updatedAtMs <= 0 {
 		updatedAtMs = time.Now().UnixMilli()

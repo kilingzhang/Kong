@@ -381,8 +381,11 @@ func (s *Service) applyTrackedItemMeta(sessionID, turnID, clientID string, ti *a
 	if sessionID == "" || ti == nil {
 		return
 	}
-	if ti.Kind == "user" && ti.Phase != "steer" {
-		if s.normalizeSubagentWakeTurnItem(sessionID, turnID, ti) || normalizeWorktreeHandoffTurnItem(ti) || normalizeSystemEventTurnItem(ti) {
+	if ti.Kind == "user" {
+		if normalizeWorktreeHandoffTurnItem(ti) || normalizeSystemEventTurnItem(ti) {
+			return
+		}
+		if ti.Phase != "steer" && s.normalizeSubagentWakeTurnItem(sessionID, turnID, ti) {
 			return
 		}
 	}

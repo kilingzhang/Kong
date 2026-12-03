@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/ui/kit"
 	"kong/locales"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -200,8 +201,13 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 			services.Invalidate()
 			return
 		}
-		if ex.host.RuntimeReady() {
-			go func() { _ = mygo.Shell.OpenExternal(dest) }()
+		if ex.host.OpenInternalBrowserURL(blockID, fp.serverID, dest) {
+			services.Invalidate()
+			return
+		}
+		if u, err := url.Parse(strings.TrimSpace(dest)); err == nil && strings.EqualFold(u.Scheme, "mailto") && ex.host.RuntimeReady() {
+			target := u.String()
+			go func() { _ = mygo.Shell.OpenExternal(target) }()
 		}
 	}
 	return opts

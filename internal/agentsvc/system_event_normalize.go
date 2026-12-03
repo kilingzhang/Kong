@@ -8,7 +8,7 @@ import (
 )
 
 func normalizeSystemEventTurnItem(ti *agentproto.TurnItem) bool {
-	if ti == nil || ti.Kind != "user" || ti.Phase == "steer" {
+	if ti == nil || ti.Kind != "user" {
 		return false
 	}
 	ev, ok := agentproto.ParseSystemEventPrompt(ti.Text)

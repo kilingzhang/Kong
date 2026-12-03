@@ -205,18 +205,23 @@ func (s *Service) SpawnChildSession(ctx context.Context, opts SpawnChildSessionO
 
 // WakeSession starts or enqueues a continuation turn on sessionID with optional profile override and handoff context.
 func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
+	_, err := s.wakeSessionDetailed(ctx, sessionID, prompt, override, handoff)
+	return err
+}
+
+func (s *Service) wakeSessionDetailed(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) (string, error) {
 	if err := s.checkSessionCreationPolicy(sessionID); err != nil {
-		return err
+		return "", err
 	}
 	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
+		return "", ctx.Err()
 	}
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
-		return ErrSessionNotFound
+		return "", ErrSessionNotFound
 	}
 	if sess.ResourcePaused() {
-		return agentproto.ErrResourcePaused
+		return "", agentproto.ErrResourcePaused
 	}
 	// Detach woken turn lifetime from transient caller contexts (e.g. HTTP /mcp tool requests)
 	// and bind it to the Service lifecycle instead.
@@ -224,6 +229,7 @@ func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, ove
 	opts := agentproto.TurnOptions{
 		RuntimeMode:     sess.RuntimeMode,
 		IsSchedulerTurn: true,
+		SkipTranslation: true,
 	}
 	if override != nil {
 		cp := override.Clone()
@@ -241,20 +247,20 @@ func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, ove
 		// if a turn is already active/starting, unread board messages are caught by
 		// BeforeTurnStart, P3 ParkGuard [31], or P4 IdleObserver.
 		if s.isSessionBusyForQueue(sessionID, sess) {
-			return nil
+			return "", nil
 		}
 		epoch, reserved := s.tryReserveTurnSlot(sessionID, 0, false)
 		if !reserved {
-			return nil
+			return "", nil
 		}
 		_, _, err := s.executeScheduledOrDirectTurnWithEpoch(wakeCtx, sessionID, prompt, opts, epoch)
-		return err
+		return "", err
 	}
 	if s.isSessionBusyForQueue(sessionID, sess) {
-		return s.enqueueSchedulerWakeTurn(sessionID, prompt, opts)
+		return s.enqueueSchedulerWakeTurnDetailed(sessionID, prompt, opts)
 	}
 	_, _, err := s.StartTurnWithOptions(wakeCtx, sessionID, prompt, opts)
-	return err
+	return "", err
 }
 
 // InterruptSession cancels the currently running turn on sessionID, if any.

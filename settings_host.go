@@ -167,9 +167,9 @@ func (h *settingsHost) ShowMainWindow() {
 func (h *settingsHost) QueueToast(kind, title, body string) {
 	h.a.shell().QueueToast(kind, title, body)
 }
-func (h *settingsHost) OpenExternalURL(url string) {
-	if h.a.winLifecycle.runtimeReady && url != "" {
-		go func() { _ = mygo.Shell.OpenExternal(url) }()
+func (h *settingsHost) OpenInternalBrowserURL(serverID, rawURL string) {
+	if h.a.openInternalBrowserURL("", serverID, rawURL) && h.a.wsCtrl().IsDesktopPlatform() {
+		h.ShowMainWindow()
 	}
 }
 

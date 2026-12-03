@@ -496,3 +496,395 @@ func TestMobilePreviewShowsTitleAndExternalButton(t *testing.T) {
 		t.Fatal("expected mobile preview capsule to include Open in External Browser button")
 	}
 }
+
+func TestRightPanelBrowserWindowOpenPolicy(t *testing.T) {
+	type wantOpen struct {
+		url           string
+		nodeID        string
+		anchorBlockID string
+		showMain      int
+		mobile        bool
+	}
+	openCases := func(t *testing.T, name string, desktop, minimized bool, makeSurface func() *PageSurface, req mygo.WindowOpenRequest, want *wantOpen) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			fh := newFakeHost()
+			fh.desktop = desktop
+			fh.minimized = minimized
+			fh.blockExists["blk-remote"] = true
+			fh.blockServer["blk-remote"] = "remote-node"
+			ctrl := New(fh)
+			var baseMobile *PageSurface
+			s := makeSurface()
+			if !desktop {
+				baseMobile = s
+				ctrl.MobilePreview = s
+			}
+			opts := ctrl.handleBrowserWindowOpen(s, req)
+			if opts != nil {
+				t.Fatalf("expected nil WindowOptions, got %+v", opts)
+			}
+			fh.mu.Lock()
+			extCount := len(fh.openedExternalURLs)
+			pages := append([]openedBrowserCall(nil), fh.openedBrowserPages...)
+			showMain := fh.showMainCalls
+			fh.mu.Unlock()
+			if extCount != 0 {
+				t.Fatalf("expected zero external URL opens, got %v", fh.openedExternalURLs)
+			}
+			if want == nil {
+				if len(pages) != 0 || showMain != 0 || ctrl.MobilePreview != baseMobile {
+					t.Fatalf("expected blocked popup, got desktopPages=%d showMain=%d mobile=%v", len(pages), showMain, ctrl.MobilePreview)
+				}
+				return
+			}
+			if want.mobile {
+				if len(pages) != 0 || ctrl.MobilePreview == nil || ctrl.MobilePreview == baseMobile {
+					t.Fatalf("expected new mobile browser stacked, got pages=%d mobile=%v", len(pages), ctrl.MobilePreview)
+				}
+				if len(ctrl.MobilePreviewBack) != 1 || ctrl.MobilePreviewBack[0] != baseMobile {
+					t.Fatalf("expected previous surface preserved on back stack, got %v", ctrl.MobilePreviewBack)
+				}
+				if ctrl.MobilePreview.BrowserURL != want.url || ctrl.MobilePreview.BrowserNodeID != want.nodeID || ctrl.MobilePreview.BrowserAnchorBlockID != want.anchorBlockID {
+					t.Fatalf("mobile page = %+v, want url=%q node=%q anchor=%q", ctrl.MobilePreview, want.url, want.nodeID, want.anchorBlockID)
+				}
+				return
+			}
+			if len(pages) != 1 || pages[0].page == nil {
+				t.Fatalf("expected 1 internal desktop page, got %d", len(pages))
+			}
+			if pages[0].anchorBlockID != want.anchorBlockID || pages[0].page.BrowserURL != want.url || pages[0].page.BrowserNodeID != want.nodeID {
+				t.Fatalf("desktop page = (anchor=%q, url=%q, node=%q), want (%q, %q, %q)",
+					pages[0].anchorBlockID, pages[0].page.BrowserURL, pages[0].page.BrowserNodeID,
+					want.anchorBlockID, want.url, want.nodeID)
+			}
+			if showMain != want.showMain {
+				t.Fatalf("showMainCalls = %d, want %d", showMain, want.showMain)
+			}
+		})
+	}
+
+	previewSurface := func() *PageSurface {
+		return &PageSurface{
+			BrowserURL:       "http://127.0.0.1:41234/document/spec",
+			ExtensionPreview: &ArtifactPreview{AnchorBlockID: "blk-remote", ServerID: "remote-node", Card: agentproto.ArtifactCardMeta{PluginID: agentproto.ArtideckPluginID}},
+		}
+	}
+	sidebarSurface := func() *PageSurface {
+		return &PageSurface{
+			BrowserURL:    "http://127.0.0.1:41234/",
+			BrowserNodeID: kit.LocalServerID,
+			SidebarAction: &kongrpc.ExtensionSidebarAction{ID: "home"},
+		}
+	}
+	standaloneSidebarSurface := func() *PageSurface {
+		s := sidebarSurface()
+		s.BrowserAnchorBlockID = "blk-remote"
+		s.BrowserNodeID = "remote-node"
+		s.BrowserWindow = new(mygo.Window)
+		return s
+	}
+	generalSurface := func() *PageSurface {
+		return &PageSurface{
+			BrowserURL:           "http://localhost:3000/",
+			BrowserNodeID:        "remote-node",
+			BrowserAnchorBlockID: "blk-remote",
+		}
+	}
+
+	openCases(t, "ext_preview_user_initiated", true, false, previewSurface,
+		mygo.WindowOpenRequest{URL: "https://artideck.dev/terms", UserInitiated: true},
+		&wantOpen{url: "https://artideck.dev/terms", nodeID: "remote-node", anchorBlockID: "blk-remote"})
+	openCases(t, "ext_preview_async_visible", true, false, previewSurface,
+		mygo.WindowOpenRequest{URL: "https://artideck.dev/login?code=1", UserInitiated: false},
+		&wantOpen{url: "https://artideck.dev/login?code=1", nodeID: "remote-node", anchorBlockID: "blk-remote"})
+	openCases(t, "ext_sidebar_async_visible", true, false, sidebarSurface,
+		mygo.WindowOpenRequest{URL: "https://artideck.dev/login?code=2", UserInitiated: false},
+		&wantOpen{url: "https://artideck.dev/login?code=2", nodeID: kit.LocalServerID})
+	openCases(t, "ext_preview_async_minimized_blocked", true, true, previewSurface,
+		mygo.WindowOpenRequest{URL: "https://artideck.dev/login?code=1", UserInitiated: false}, nil)
+	openCases(t, "ext_sidebar_standalone_window_minimized_main", true, true, standaloneSidebarSurface,
+		mygo.WindowOpenRequest{URL: "https://artideck.dev/login?code=3", UserInitiated: false},
+		&wantOpen{url: "https://artideck.dev/login?code=3", nodeID: "remote-node", anchorBlockID: "blk-remote", showMain: 1})
+	openCases(t, "general_desktop_user_initiated", true, false, generalSurface,
+		mygo.WindowOpenRequest{URL: "https://example.com/docs", UserInitiated: true},
+		&wantOpen{url: "https://example.com/docs", nodeID: "remote-node", anchorBlockID: "blk-remote"})
+	openCases(t, "general_desktop_uninitiated_blocked", true, false, generalSurface,
+		mygo.WindowOpenRequest{URL: "https://example.com/popup", UserInitiated: false}, nil)
+	openCases(t, "general_mobile_window_open_uninitiated_allowed", false, false, generalSurface,
+		mygo.WindowOpenRequest{URL: "https://github.com/login/oauth/authorize", UserInitiated: false},
+		&wantOpen{url: "https://github.com/login/oauth/authorize", nodeID: "remote-node", anchorBlockID: "blk-remote", mobile: true})
+
+	for _, bad := range []string{"file:///etc/passwd", "javascript:alert(1)", "data:text/html,hi", "ssh://host", "https://"} {
+		openCases(t, "ext_rejects_"+bad, true, false, previewSurface,
+			mygo.WindowOpenRequest{URL: bad, UserInitiated: true}, nil)
+		openCases(t, "general_rejects_"+bad, true, false, generalSurface,
+			mygo.WindowOpenRequest{URL: bad, UserInitiated: true}, nil)
+	}
+}
+
+func TestRightPanelBrowserWillNavigatePolicy(t *testing.T) {
+	check := func(t *testing.T, name string, hasKongd bool, s *PageSurface, ev *mygo.NavigateEvent, wantPrevented bool, wantDesktopURL, wantNodeID, wantLogicalURL, wantBridgedOrigin string, wantBridges int) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			fh := newFakeHost()
+			fh.hasActiveKongd = hasKongd
+			ctrl := New(fh)
+			ctrl.handleBrowserWillNavigate(s, ev)
+			if ev.DefaultPrevented() != wantPrevented {
+				t.Fatalf("DefaultPrevented() = %v, want %v (url=%q)", ev.DefaultPrevented(), wantPrevented, ev.URL)
+			}
+			fh.mu.Lock()
+			extCount := len(fh.openedExternalURLs)
+			pages := append([]openedBrowserCall(nil), fh.openedBrowserPages...)
+			bridges := append([]loopbackCall(nil), fh.bridgedPorts...)
+			fh.mu.Unlock()
+			if extCount != 0 {
+				t.Fatalf("expected zero external URLs, got %v", fh.openedExternalURLs)
+			}
+			if wantDesktopURL != "" {
+				if len(pages) != 1 || pages[0].page.BrowserURL != wantDesktopURL || pages[0].page.BrowserNodeID != wantNodeID {
+					t.Fatalf("desktop internal open = %+v, want url=%q node=%q", pages, wantDesktopURL, wantNodeID)
+				}
+			} else if len(pages) != 0 {
+				t.Fatalf("expected no internal tab open, got %+v", pages)
+			}
+			if len(bridges) != wantBridges {
+				t.Fatalf("bridgedPorts = %+v (len %d), want len %d", bridges, len(bridges), wantBridges)
+			}
+			if wantLogicalURL != "" && (s.BrowserURL != wantLogicalURL || s.BrowserDraft != wantLogicalURL) {
+				t.Fatalf("logical url/draft = (%q, %q), want %q", s.BrowserURL, s.BrowserDraft, wantLogicalURL)
+			}
+			if wantBridgedOrigin != "" && s.BrowserBridgedOrigin != wantBridgedOrigin {
+				t.Fatalf("BrowserBridgedOrigin = %q, want %q", s.BrowserBridgedOrigin, wantBridgedOrigin)
+			}
+		})
+	}
+
+	extSurface := &PageSurface{
+		BrowserURL:       "http://127.0.0.1:41234/document/spec",
+		ExtensionPreview: &ArtifactPreview{AnchorBlockID: "blk-1", ServerID: "remote-node", Card: agentproto.ArtifactCardMeta{PluginID: agentproto.ArtideckPluginID}},
+	}
+	check(t, "ext_same_origin", false, extSurface,
+		&mygo.NavigateEvent{URL: "http://127.0.0.1:41234/document/other", UserInitiated: true}, false, "", "", "", "", 0)
+	check(t, "ext_same_origin_blob", false, extSurface,
+		&mygo.NavigateEvent{URL: "blob:http://127.0.0.1:41234/id", UserInitiated: false}, false, "", "", "", "", 0)
+	check(t, "ext_about_blank", false, extSurface,
+		&mygo.NavigateEvent{URL: "about:blank", UserInitiated: false}, false, "", "", "", "", 0)
+	check(t, "ext_cross_origin_user_opens_internal", false, extSurface,
+		&mygo.NavigateEvent{URL: "https://artideck.dev/docs", UserInitiated: true}, true, "https://artideck.dev/docs", "remote-node", "", "", 0)
+	check(t, "ext_cross_origin_script_blocked", false, extSurface,
+		&mygo.NavigateEvent{URL: "https://evil.example/", UserInitiated: false}, true, "", "", "", "", 0)
+	check(t, "ext_non_http_blocked", false, extSurface,
+		&mygo.NavigateEvent{URL: "file:///etc/passwd", UserInitiated: true}, true, "", "", "", "", 0)
+
+	generalSurface := &PageSurface{BrowserURL: "https://github.com/login/oauth/authorize", BrowserNodeID: "remote-node"}
+	check(t, "general_cross_origin_http_allowed", true, generalSurface,
+		&mygo.NavigateEvent{URL: "https://example.com/page", UserInitiated: true}, false, "", "", "", "", 0)
+	check(t, "general_oauth_callback_loopback_bridged", true, generalSurface,
+		&mygo.NavigateEvent{URL: "http://127.0.0.1:27319/api/cloud/callback?code=abc", UserInitiated: false}, true,
+		"", "", "http://127.0.0.1:27319/api/cloud/callback?code=abc", "http://127.0.0.1:57319", 1)
+	check(t, "general_active_bridge_origin_not_rebridged", true, generalSurface,
+		&mygo.NavigateEvent{URL: "http://127.0.0.1:57319/api/cloud/callback/auto-publish", UserInitiated: false}, false,
+		"", "", "", "http://127.0.0.1:57319", 0)
+	check(t, "general_file_blocked", true, generalSurface,
+		&mygo.NavigateEvent{URL: "file:///etc/passwd", UserInitiated: true}, true, "", "", "", "", 0)
+	check(t, "general_js_blocked", true, generalSurface,
+		&mygo.NavigateEvent{URL: "javascript:alert(1)", UserInitiated: true}, true, "", "", "", "", 0)
+	check(t, "general_data_blocked", true, generalSurface,
+		&mygo.NavigateEvent{URL: "data:text/html,x", UserInitiated: true}, true, "", "", "", "", 0)
+}
+
+func TestMobilePreviewStackPreservesUnderlyingArtideck(t *testing.T) {
+	fh := newFakeHost()
+	fh.desktop = false
+	ctrl := New(fh)
+	artPreview := &PageSurface{
+		Title:      "Architecture Plan",
+		BrowserURL: "http://127.0.0.1:41234/doc/arch",
+		ExtensionPreview: &ArtifactPreview{
+			AnchorBlockID: "blk-1",
+			ServerID:      "node-a",
+			Card:          agentproto.ArtifactCardMeta{PluginID: agentproto.ArtideckPluginID, Title: "Architecture Plan"},
+		},
+	}
+	ctrl.MobilePreview = artPreview
+	if !ctrl.OpenInternalURL("blk-1", "node-a", "https://github.com/login") {
+		t.Fatal("expected mobile OpenInternalURL to succeed")
+	}
+	if ctrl.MobilePreview == nil || ctrl.MobilePreview == artPreview || len(ctrl.MobilePreviewBack) != 1 || ctrl.MobilePreviewBack[0] != artPreview {
+		t.Fatalf("expected Artideck pushed to MobilePreviewBack, top=%v back=%v", ctrl.MobilePreview, ctrl.MobilePreviewBack)
+	}
+	if len(fh.destroyedPages) != 0 {
+		t.Fatalf("expected underlying Artideck not destroyed when stacked, destroyed=%d", len(fh.destroyedPages))
+	}
+
+	tx := locales.In("en")
+	tt := ui.NewTester(func(uc *ui.Context) {
+		p := kit.Colors(uc.Theme().Dark)
+		ctrl.RenderMobilePreview(uc, uc.Theme(), p, kit.ViewportProfile{SafeTop: 44})
+	}, 390, 844)
+	tt.Frame()
+	if !tt.HasText("github.com") {
+		t.Fatalf("expected stacked mobile browser header to display host title, texts=%v", tt.Texts())
+	}
+	for _, roleLabel := range []string{tx.NavBack(), tx.RpBrowserReload(), tx.RpBrowserOpenExternal()} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, roleLabel); !ok {
+			t.Fatalf("expected mobile browser control %q", roleLabel)
+		}
+	}
+
+	ctrl.CloseMobilePreview()
+	if ctrl.MobilePreview != artPreview || len(ctrl.MobilePreviewBack) != 0 {
+		t.Fatalf("expected CloseMobilePreview to restore Artideck preview, top=%v back=%v", ctrl.MobilePreview, ctrl.MobilePreviewBack)
+	}
+	if len(fh.destroyedPages) != 1 {
+		t.Fatalf("expected closed stacked browser destroyed once, got %d", len(fh.destroyedPages))
+	}
+}
+
+func TestLoopbackBridgeSharedAcrossTabs(t *testing.T) {
+	fh := newFakeHost()
+	fh.hasActiveKongd = true
+	ctrl := New(fh)
+	tab1 := &PageSurface{BrowserNodeID: "node-1"}
+	tab2 := &PageSurface{BrowserNodeID: "node-1"}
+	fh.rpPages = []*PageSurface{tab1, tab2}
+
+	if _, err := ctrl.ensureLoopbackBridge(tab1, "node-1", 3000, "/", "http://localhost:3000/"); err != nil {
+		t.Fatalf("tab1 bridge failed: %v", err)
+	}
+	if _, err := ctrl.ensureLoopbackBridge(tab2, "node-1", 3000, "/next", "http://localhost:3000/next"); err != nil {
+		t.Fatalf("tab2 bridge failed: %v", err)
+	}
+
+	ctrl.releaseLoopbackBridge(tab1)
+	if len(fh.closedBridgePorts) != 0 {
+		t.Fatalf("expected shared bridge kept open while tab2 uses it, closed=%v", fh.closedBridgePorts)
+	}
+	ctrl.releaseLoopbackBridge(tab2)
+	if len(fh.closedBridgePorts) != 1 || fh.closedBridgePorts[0] != (loopbackCall{nodeID: "node-1", port: 3000}) {
+		t.Fatalf("expected shared bridge closed after last tab releases it, closed=%v", fh.closedBridgePorts)
+	}
+}
+
+func TestInlineArtideckOpenExternalSurvivesFrameRerender(t *testing.T) {
+	const lanURL = "http://192.168.199.179:27319/document/sample-story-chronicle?kong_artideck_access=tok"
+	const fallbackURL = "http://127.0.0.1:41234/document/sample-story-chronicle"
+	card := agentproto.ArtifactCardMeta{
+		PluginID:    agentproto.ArtideckPluginID,
+		Kind:        "document",
+		Slug:        "sample-story-chronicle",
+		Title:       "Sample Chronicle",
+		SessionID:   "sess-1",
+		ProjectRoot: "/repo",
+	}
+
+	runCase := func(t *testing.T, clearSurfaceBeforeCallback bool) {
+		t.Helper()
+		fh := newFakeHost()
+		fh.runtimeReady = true
+		fh.catalogs = map[string][]kongrpc.ExtensionStatusInfo{
+			kit.LocalServerID: artideckLANTestCatalog(&kongrpc.ArtideckLANStatus{
+				Enabled: true, State: kongrpc.ArtideckLANReady, URL: "http://192.168.199.179:27319",
+			}),
+		}
+		updates := make(chan func(), 8)
+		fh.postUIFn = func(fn func()) { updates <- fn }
+		releaseLANLink := make(chan struct{})
+		fh.callNodeFn = func(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+			switch method {
+			case "plugin.view_ticket":
+				if dst, ok := out.(*kongrpc.PluginIssueViewTicketOutput); ok {
+					dst.Ticket = "tok-inline"
+				}
+			case "plugin.artideck_lan_link":
+				select {
+				case <-releaseLANLink:
+				case <-ctx.Done():
+					return 0, ctx.Err()
+				}
+				if dst, ok := out.(*kongrpc.ArtideckLANLinkOutput); ok {
+					dst.URL = lanURL
+				}
+			}
+			return 1, nil
+		}
+
+		ctrl := New(fh)
+		tx := locales.In("en")
+		tester := ui.NewTester(func(uc *ui.Context) {
+			theme := uc.Theme()
+			p := kit.Colors(theme.Dark)
+			ctrl.RenderInlineArtideckArtifact(uc, InlineArtideckRenderOpts{
+				Theme: theme, Palette: p, CardBorder: p.Border, Secondary: p.Muted,
+				Tx: tx, BlockID: "blk-1", ItemKey: "k-ext", Card: card, AutoOpen: true,
+			})
+		}, 600, 480)
+
+		drainUpdate := func(name string) {
+			t.Helper()
+			select {
+			case fn := <-updates:
+				fn()
+			case <-time.After(5 * time.Second):
+				t.Fatalf("timed out waiting for %s update", name)
+			}
+		}
+
+		tester.Frame()
+		drainUpdate("initial view_ticket")
+
+		key := ctrl.InlineArtideckArtifactKey(ctrl.ArtifactPreviewFor("blk-1", kit.LocalServerID, card))
+		page := ctrl.InlineArtideck.Previews[key]
+		if page == nil || page.Surface.BrowserURL != fallbackURL {
+			t.Fatalf("unexpected inline preview page: %+v", page)
+		}
+
+		tester.Frame()
+		clickedPreview := page.Surface.ExtensionPreview
+		button, ok := tester.AccessByRole(ui.RoleButton, tx.RpBrowserOpenExternal())
+		if !ok {
+			t.Fatal("missing inline Artideck Open in External Browser button")
+		}
+		b := button.Bounds
+		tester.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+
+		// Finish the in-flight frame refresh so the next Frame() runs EnsureInlineArtideckPreview.
+		drainUpdate("refresh view_ticket")
+		tester.Frame()
+		drainUpdate("rerender view_ticket")
+
+		if page.Surface.ExtensionPreview == clickedPreview {
+			t.Fatal("expected rerender frame to allocate a new ExtensionPreview pointer")
+		}
+		if !page.Surface.ExtensionPreview.SameArtifact(clickedPreview) {
+			t.Fatal("expected rerendered ExtensionPreview to match same artifact")
+		}
+
+		if clearSurfaceBeforeCallback {
+			page.Surface.BrowserURL = ""
+		}
+
+		close(releaseLANLink)
+		drainUpdate("artideck_lan_link")
+
+		var wantURLs []string
+		if !clearSurfaceBeforeCallback {
+			wantURLs = []string{lanURL}
+		}
+		if got := tester.OpenedURLs(); !slices.Equal(got, wantURLs) {
+			t.Fatalf("opened %v, want %v", got, wantURLs)
+		}
+		if len(fh.toasts) != 0 {
+			t.Fatalf("unexpected error toasts: %v", fh.toasts)
+		}
+	}
+
+	t.Run("opens_after_rerender_replaces_preview_pointer", func(t *testing.T) {
+		runCase(t, false)
+	})
+	t.Run("aborts_when_surface_url_cleared", func(t *testing.T) {
+		runCase(t, true)
+	})
+}

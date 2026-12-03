@@ -127,6 +127,18 @@ func (h *sidebarHost) FormatTurnStallText(tx locales.Messages, now time.Time, st
 func (h *sidebarHost) BuildSessionReference(sess agentproto.Session, projectName string) any {
 	return h.a.chatCtrl().BuildAgentSessionReference(sess, projectName)
 }
+func (h *sidebarHost) ResolveSessionDragTarget(rawID, serverOrHostID string) string {
+	return h.a.chatCtrl().ResolveAgentSessionReferenceTarget(&chat.AgentSessionReference{
+		SessionID: rawID,
+		ServerID:  serverOrHostID,
+	})
+}
+func (h *sidebarHost) SidebarSessionGroups() map[string]string {
+	return h.a.chatCtrl().AgentSidebarSessionGroups()
+}
+func (h *sidebarHost) SetSidebarSessionGroup(childID, parentID string) {
+	h.a.chatCtrl().AgentSetSessionSidebarGroup(childID, parentID)
+}
 func (h *sidebarHost) SessionViewInfo(sessionID string) sidebarui.SessionViewInfo {
 	sv := h.a.chatCtrl().State.Sessions[sessionID]
 	if sv == nil {
@@ -564,6 +576,9 @@ func (a *app) triggerSidebarPullRefresh() {
 				if a.gwMgr().ServerGenFor(res.sid) == res.gen {
 					a.gwMgr().RecordServerAgentIndex(res.sid, res.snap)
 				}
+			}
+			if len(results) > 0 {
+				a.chatCtrl().SyncAgentAttachments()
 			}
 			a.chatCtrl().State.SidebarShelves.SidebarRefresh.Refreshing = false
 			a.invalidateAllWindows()

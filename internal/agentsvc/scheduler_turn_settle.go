@@ -294,7 +294,9 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	if tr != nil {
 		promptToRetry = tr.prompt
 	}
-	schedHandlesPostTurn := !resourcePaused && !hasBgWork && s.HookChain() != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault)
+	schedHandlesPostTurn := !resourcePaused && !hasBgWork &&
+		((s.HookChain() != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault)) ||
+			s.HasPendingExtensionInbox(sessionID))
 	if !hasBgWork && !schedHandlesPostTurn {
 		s.clearTurnCycleStartedAt(sessionID)
 	}
@@ -361,7 +363,6 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	if hasBgWork {
 		return
 	}
-	s.triggerSessionWakeOnDone(sessionID, status, outcome.AssistantText)
 	s.scheduleTurnSettled(sessionID, outcome, promptToRetry, willDrainQueue)
 }
 
@@ -478,6 +479,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 				nextOpts := agentproto.TurnOptions{
 					RuntimeMode:          sess.RuntimeMode,
 					IsSchedulerTurn:      true,
+					SkipTranslation:      true,
 					ExtensionInboxPrompt: true,
 				}
 				if _, turnID, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, "", nextOpts, nextEpoch); startErr == nil && turnID != "" {
@@ -506,6 +508,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 				return
 			}
 			s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+			s.triggerSessionWakeOnDone(sessionID, outcome.Status, outcome.AssistantText)
 			if len(restoreItems) > 0 {
 				go s.restoreCompactedDeveloperContext(sessionID, threadID, restoreItems)
 			}
@@ -529,6 +532,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 			go s.restoreCompactedDeveloperContext(sessionID, threadID, restoreItems)
 		}
 		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+		s.triggerSessionWakeOnDone(sessionID, outcome.Status, outcome.AssistantText)
 		return
 	}
 	if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
@@ -542,6 +546,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 		go s.restoreCompactedDeveloperContext(sessionID, sess.ActiveNativeThreadID(), restoreItems)
 	}
 	s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+	s.triggerSessionWakeOnDone(sessionID, outcome.Status, outcome.AssistantText)
 }
 
 func moduleEmitsOwnSettledEvent(module string) bool {
@@ -622,6 +627,7 @@ func (s *Service) runSettledHookContinuation(
 			})
 			s.pauseActiveGoalOnKernelStop(sessionID, "Goal paused: continuation limit reached", detail)
 			s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+			s.triggerSessionWakeOnDone(sessionID, "failed", detail)
 			return true, willDrainQueue
 		}
 		nextPrompt := strings.TrimSpace(action.NextPrompt)
@@ -648,6 +654,7 @@ func (s *Service) runSettledHookContinuation(
 			})
 			s.pauseActiveGoalOnKernelStop(sessionID, "Goal paused: continuation failed", startErr.Error())
 			s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "error", startErr.Error())
+			s.triggerSessionWakeOnDone(sessionID, "failed", startErr.Error())
 		}
 		return true, willDrainQueue
 

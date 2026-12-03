@@ -291,7 +291,6 @@ func (u *Controller) renderUsageLimitsSection(
 						})
 					}
 					if pool.HasChatGPTSharing {
-						services := c.Services()
 						btn := ui.ButtonBase(c.Key("pool-chatgpt-usage-"+string(prov))).
 							Height(24).Padding(0, 8).Radius(6).Gap(5).AlignItems(ui.Center).
 							Label(tx.UsageManageChatGPT())
@@ -302,7 +301,11 @@ func (u *Controller) renderUsageLimitsSection(
 							ui.Text(c, tx.UsageManageChatGPT()).FontSize(11.5).TextColor(p.Muted).SingleLine()
 							kit.ExternalOpenIcon.StandardView(c, p.Muted)
 						})
-						btn.OnClick(func() { services.OpenURL("https://chatgpt.com/#settings/Usage") })
+						hostID := ""
+						if len(targetIDs) == 1 {
+							hostID = targetIDs[0]
+						}
+						btn.OnClick(func() { u.host.OpenInternalBrowserURL(hostID, "https://chatgpt.com/#settings/Usage") })
 					}
 				})
 				for _, win := range pool.Windows {

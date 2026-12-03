@@ -745,3 +745,11 @@ func (s *Service) executeScheduledOrDirectTurn(ctx context.Context, sessionID, p
 	epoch := s.markTurnSlotActive(sessionID)
 	return s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, prompt, opts, epoch)
 }
+
+// SchedulerContext returns the Service's background scheduler lifecycle context.
+func (s *Service) SchedulerContext() context.Context {
+	if s == nil || s.sched.schedCtx == nil {
+		return context.Background()
+	}
+	return s.sched.schedCtx
+}

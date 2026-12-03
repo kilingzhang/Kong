@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
 
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/transport/p2p"
 	"kong/internal/ui/kit"
@@ -339,5 +341,113 @@ func TestControllerRemoteFolderPickerLoadsAndCreatesSubfolder(t *testing.T) {
 	mu.Unlock()
 	if !strings.HasSuffix(gotCreated, "new-dir") {
 		t.Fatalf("expected mkdir for new-dir, got %q", gotCreated)
+	}
+}
+
+type noopBootstrapSecrets struct{}
+
+func (noopBootstrapSecrets) Get(string) ([]byte, error)   { return nil, nil }
+func (noopBootstrapSecrets) Set(string, []byte) error     { return nil }
+func (noopBootstrapSecrets) Delete(string) error          { return nil }
+
+func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t *testing.T) {
+	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName), noopBootstrapSecrets{})
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:        "icloud:studio",
+		HostID:    "studio",
+		Label:     "Mac Studio",
+		Endpoints: []string{"https://192.168.1.50:8421"},
+		Source:    "icloud",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:        "paired:mini",
+		HostID:    "mini",
+		Label:     "Mac Mini",
+		Endpoints: []string{"https://192.168.1.51:8421"},
+		Source:    "paired",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetSelectedGatewayID("icloud:studio"); err != nil {
+		t.Fatal(err)
+	}
+
+	h := newFakeHost()
+	h.desktop = false
+	h.hasControl = false
+	h.hasIngress = true
+	h.localSnap = LocalServerSnapshot{Ops: LocalServerOpsFlags{Connected: false, Connecting: false}, DraftReady: true}
+	h.gatewayID = "icloud:studio"
+	h.gatewayLabel = "Mac Studio"
+	h.ingressPresence = PresenceView{State: kongproto.NodePresenceStopped}
+	h.bootstrapStore = store
+	d := New(h)
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(false)
+		ui.Column(c).Fill().Children(func() {
+			d.RenderDevicesSettings(c, p, ui.Hex("#ffffff"))
+		})
+	}, 420, 960)
+	tt.Frame()
+
+	tx := h.Msg()
+	if tt.HasText("Local") {
+		t.Fatalf("disconnected mobile devices settings unexpectedly displayed Local: %v", tt.Texts())
+	}
+	if !tt.HasText("Mac Studio") || !tt.HasText("Mac Mini") {
+		t.Fatalf("expected saved bootstrap gateways in UI, got %v", tt.Texts())
+	}
+	if tt.HasText(tx.RemoteEmptyTitle()) {
+		t.Fatalf("expected saved bootstrap gateways instead of empty title %q, got %v", tx.RemoteEmptyTitle(), tt.Texts())
+	}
+	if !tt.HasText(tx.RemoteRetry()) {
+		t.Fatalf("expected Retry button when dormant/offline, got %v", tt.Texts())
+	}
+
+	// Verify Switch and Retry buttons inside the My Devices bootstrap list card trigger the expected actions.
+	ttList := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(false)
+		ui.Column(c).Fill().Children(func() {
+			d.RenderRemoteHostsSettings(c, p, ui.Hex("#ffffff"))
+		})
+	}, 420, 640)
+	ttList.Frame()
+	if err := ttList.Click(tx.GatewayIngressSwitch()); err != nil {
+		t.Fatalf("click Switch on Mac Mini row: %v", err)
+	}
+	if len(h.switchGatewayIDs) != 1 || h.switchGatewayIDs[0] != "paired:mini" {
+		t.Fatalf("switchGatewayIDs = %v, want [paired:mini]", h.switchGatewayIDs)
+	}
+	if err := ttList.Click(tx.RemoteRetry()); err != nil {
+		t.Fatalf("click Retry on Mac Studio row: %v", err)
+	}
+	if h.mobileRetryCount != 1 {
+		t.Fatalf("mobileRetryCount = %d, want 1", h.mobileRetryCount)
+	}
+
+	// Empty BootstrapStore falls back to the empty-state prompt and does not display Local.
+	emptyStore := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName), noopBootstrapSecrets{})
+	hEmpty := newFakeHost()
+	hEmpty.desktop = false
+	hEmpty.hasControl = false
+	hEmpty.hasIngress = false
+	hEmpty.localSnap = LocalServerSnapshot{Ops: LocalServerOpsFlags{Connected: false, Connecting: false}, DraftReady: true}
+	hEmpty.bootstrapStore = emptyStore
+	dEmpty := New(hEmpty)
+	ttEmpty := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(false)
+		ui.Column(c).Fill().Children(func() {
+			dEmpty.RenderDevicesSettings(c, p, ui.Hex("#ffffff"))
+		})
+	}, 420, 960)
+	ttEmpty.Frame()
+	if ttEmpty.HasText("Local") {
+		t.Fatalf("empty mobile devices settings unexpectedly displayed Local: %v", ttEmpty.Texts())
+	}
+	if !ttEmpty.HasText(tx.RemoteEmptyTitle()) {
+		t.Fatalf("expected empty title %q when BootstrapStore is empty, got %v", tx.RemoteEmptyTitle(), ttEmpty.Texts())
 	}
 }

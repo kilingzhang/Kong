@@ -282,6 +282,7 @@ func (d *Driver) steerAntigravityTurnNonDestructive(ctx context.Context, sess ag
 		StartedAtMs: nowMs,
 		Status:      "completed",
 	}
+	d.svc.DecorateTurnItemAttribution(sess.ID, ts.turnID, &userItem)
 
 	promptCtx, promptCancel := context.WithCancel(context.Background())
 	promptQueuedCh := make(chan struct{})
@@ -312,7 +313,7 @@ func (d *Driver) steerAntigravityTurnNonDestructive(ctx context.Context, sess ag
 		ThreadID:  ts.threadID,
 		TurnID:    ts.turnID,
 		ItemID:    userCopy.ID,
-		Status:    "user",
+		Status:    userCopy.Kind,
 		Text:      userCopy.Text,
 		Item:      &userCopy,
 	})
@@ -323,7 +324,7 @@ func (d *Driver) steerAntigravityTurnNonDestructive(ctx context.Context, sess ag
 		ThreadID:  ts.threadID,
 		TurnID:    ts.turnID,
 		ItemID:    userDoneCopy.ID,
-		Status:    "user",
+		Status:    userDoneCopy.Kind,
 		Text:      userDoneCopy.Text,
 		Item:      &userDoneCopy,
 	})

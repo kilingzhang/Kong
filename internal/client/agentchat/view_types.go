@@ -272,9 +272,11 @@ type SessionOlderPullState struct {
 	OlderDeferredActiveTurnID string
 	OlderUnsupportedGen       uint64
 	PullUnsupportedGen        uint64
+	OlderPullSeq              uint64
 	ActiveItemPulls           int
 	TurnOmitted               map[string]*TurnOmittedState
 	OldestLoadedTurnID        string
+	PendingOlder              *agentproto.OlderTurnsResult
 }
 
 // SessionDisclosureCore owns headless expansion, answered-input, and timing maps for a session.
@@ -339,6 +341,7 @@ type SessionSchedCore struct {
 	SwarmDeltaRequestedZero    bool
 	SwarmDeltaLastAfterSeq     int64
 	QueuedTurns                []agentproto.QueuedTurn
+	PendingSystemEvents        []agentproto.PendingSystemEvent
 	QueueEventSeq              uint64
 	QueueOpInFlight            map[string]bool
 	OptQueueActions            map[string]string

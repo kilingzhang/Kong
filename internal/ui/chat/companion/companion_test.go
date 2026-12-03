@@ -1,6 +1,7 @@
 package companion
 
 import (
+	"slices"
 	"testing"
 
 	"kong/internal/agentproto"
@@ -57,5 +58,92 @@ func TestSubagentAndWorkflowHelpers(t *testing.T) {
 	}
 	if got := WorktreeHandoffNotificationLabel(tx, &RenderItem{Source: agentproto.TurnItemSourceWorktreeHandoff}); got != tx.WtHandoffContinued() {
 		t.Fatalf("unexpected default handoff label %q", got)
+	}
+}
+
+type fakeSideChatCompanionHost struct {
+	Host
+	blocks          map[string]BlockRef
+	sessions        map[string]agentproto.Session
+	syncAttachCalls int
+	switched        []string
+	resetSwitched   []string
+}
+
+func (h *fakeSideChatCompanionHost) FocusWorkspaceBlock(string, string) bool { return true }
+func (h *fakeSideChatCompanionHost) BlockByID(id string) (BlockRef, bool) {
+	b, ok := h.blocks[id]
+	return b, ok
+}
+func (h *fakeSideChatCompanionHost) SwitchBlockSession(blockID, sessionID string) {
+	b := h.blocks[blockID]
+	b.SessionID = sessionID
+	h.blocks[blockID] = b
+	h.switched = append(h.switched, sessionID)
+}
+func (h *fakeSideChatCompanionHost) ResetAndSwitchBlockSession(blockID, sessionID string) {
+	b := h.blocks[blockID]
+	b.SessionID = sessionID
+	h.blocks[blockID] = b
+	h.resetSwitched = append(h.resetSwitched, sessionID)
+}
+func (h *fakeSideChatCompanionHost) SetBlockSideChatTabs(blockID string, tabs []string) {
+	b := h.blocks[blockID]
+	b.SideChatTabs = slices.Clone(tabs)
+	h.blocks[blockID] = b
+}
+func (h *fakeSideChatCompanionHost) FindSession(sessionID string) (agentproto.Session, bool) {
+	s, ok := h.sessions[sessionID]
+	return s, ok
+}
+func (h *fakeSideChatCompanionHost) ClearWindowZoom(string)   {}
+func (h *fakeSideChatCompanionHost) FocusPaneComposer(string) {}
+func (h *fakeSideChatCompanionHost) SyncAgentAttachments()    { h.syncAttachCalls++ }
+func (h *fakeSideChatCompanionHost) InvalidateAllWindows()    {}
+
+func TestActivateSideChatTabAndPruneSideChatTabsSyncAttachments(t *testing.T) {
+	host := &fakeSideChatCompanionHost{
+		blocks: map[string]BlockRef{
+			"blk-comp": {
+				ID:           "blk-comp",
+				SessionID:    "side-1",
+				SideChatTabs: []string{"side-1", "side-live"},
+			},
+		},
+		sessions: map[string]agentproto.Session{
+			"side-1": {
+				ID:      "side-1",
+				Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: "root-1"},
+			},
+			"side-live": {
+				ID:      "side-live",
+				Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: "root-1"},
+			},
+		},
+	}
+	ctrl := NewController(host)
+
+	// Calling ActivateSideChatTab when blk.SessionID already equals sessionID must still sync attachments
+	// (e.g. when OpenSubagentPane switches parent workspace via BindWorkspaceChat before ActivateSideChatTab).
+	if got := ctrl.ActivateSideChatTab("win-1", "blk-comp", "side-1"); got != "blk-comp" {
+		t.Fatalf("expected ActivateSideChatTab to return blk-comp, got %q", got)
+	}
+	if host.syncAttachCalls != 1 {
+		t.Fatalf("expected SyncAgentAttachments called once on ActivateSideChatTab, got %d", host.syncAttachCalls)
+	}
+
+	// Removing the active tab during PruneSideChatTabs switches to the surviving tab and syncs attachments.
+	delete(host.sessions, "side-1")
+	if empty := ctrl.PruneSideChatTabs("blk-comp"); empty {
+		t.Fatal("expected PruneSideChatTabs to keep side-live")
+	}
+	if got := host.blocks["blk-comp"].SessionID; got != "side-live" {
+		t.Fatalf("expected fallback tab side-live, got %q", got)
+	}
+	if len(host.resetSwitched) != 1 || host.resetSwitched[0] != "side-live" {
+		t.Fatalf("expected ResetAndSwitchBlockSession(side-live), got %v", host.resetSwitched)
+	}
+	if host.syncAttachCalls != 2 {
+		t.Fatalf("expected SyncAgentAttachments called after PruneSideChatTabs switch, got %d", host.syncAttachCalls)
 	}
 }

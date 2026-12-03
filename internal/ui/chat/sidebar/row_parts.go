@@ -67,6 +67,9 @@ type sidebarRowRenderCtx struct {
 	pendingCount   int
 	recentPosition int
 	titleWeight    int
+	rowRole        sidebarRowRole
+	familyRootID   string
+	drag           *sidebarDragFrame
 	flags          sidebarRowFlags
 	work           sidebarRowWorkFlags
 	frame          sidebarRowFrameFlags
@@ -144,10 +147,11 @@ func (s *Controller) buildSidebarSessionRowElement(
 		row.ScrollIntoView()
 	}
 	rowHovered := kit.TouchHover(c, row)
+	draggingAny := rc.drag != nil && (rc.drag.isDraggingAny || rc.drag.activeSessionID != "")
 	// Hover extras stay in the docked sidebar: the phone list is a full-width
 	// page with no room for the preview card, and its actions live in the
 	// swipe tray. The row still highlights under a mouse.
-	hoverExtras := rowHovered && !kit.IsPhoneWorkspace(c)
+	hoverExtras := rowHovered && !kit.IsPhoneWorkspace(c) && !draggingAny
 	if hoverExtras {
 		s.shelves.HoveredSessionID = sess.ID
 		if s.shelves.SidebarHoverCardID != sess.ID {
@@ -171,6 +175,10 @@ func (s *Controller) buildSidebarSessionRowElement(
 	s.h.AttachAdaptiveContextMenuLazy(c, p, row, "session-actions-"+keyPrefix+sess.ID, title, func() []kit.ActionSheetItem {
 		return s.buildSidebarSessionMenuItems(c, rc)
 	})
+	dropHover := false
+	if rc.rowRole == rowStandalone && rc.drag != nil {
+		dropHover = s.attachStandaloneRowDropTarget(c, row, sess, rc.sessRadius, p)
+	}
 
 	row.Children(func() {
 		openSession := func() {			if suppressClick != nil && suppressClick() {
@@ -215,17 +223,64 @@ func (s *Controller) buildSidebarSessionRowElement(
 		rc.labelColor = labelColor
 		if compact {
 			press = s.renderCompactSidebarSessionRow(c, row, rc, openSession)
-			return
+		} else {
+			branch := strings.TrimSpace(sess.Branch)
+			if wtLbl := s.h.WorktreeSidebarLabel(sess); wtLbl != "" {
+				branch = wtLbl
+			} else if branch == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {
+				branch, _ = s.h.CachedGitBranchForProject(proj)
+			}
+			press = s.renderFullSidebarSessionRow(c, row, rc, branch, openSession)
 		}
-		branch := strings.TrimSpace(sess.Branch)
-		if wtLbl := s.h.WorktreeSidebarLabel(sess); wtLbl != "" {
-			branch = wtLbl
-		} else if branch == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {
-			branch, _ = s.h.CachedGitBranchForProject(proj)
+		if dropHover {
+			s.renderSidebarStandaloneDropBadge(c, rc.t, p, rc.m, rc.tx, rc.sessRowH)
 		}
-		press = s.renderFullSidebarSessionRow(c, row, rc, branch, openSession)
 	})
 	return row, press
+}
+
+func (s *Controller) buildSidebarSessionPinMenuItems(sess agentproto.Session, tx locales.Messages) []kit.ActionSheetItem {
+	pinLbl := tx.AgentPinSession()
+	pinMenuIc := kit.AgentPinIcon
+	if sess.PinnedAt != nil {
+		pinLbl = tx.AgentUnpinSession()
+		pinMenuIc = kit.AgentPinSlashIcon
+	}
+	items := []kit.ActionSheetItem{{
+		Label: pinLbl,
+		Icon:  &pinMenuIc,
+		Run:   func() { s.h.ToggleSessionPin(sess.ID) },
+	}}
+	if sess.PinnedAt == nil {
+		return items
+	}
+	canUp, canDown := s.h.PinnedSessionMoveBounds(sess.ID)
+	moveUpIc := kit.RDChevronUpIcon
+	moveDownIc := kit.RDChevronDownIcon
+	return append(items,
+		kit.ActionSheetItem{
+			Label: tx.AgentMovePinUp(),
+			Icon:  &moveUpIc,
+			Run: func() {
+				if canUp {
+					s.h.MovePinnedSession(sess.ID, -1)
+				} else {
+					s.h.ShowActionBlockedToast(tx.AgentMovePinUp(), tx.AgentPinMoveBlockedTop())
+				}
+			},
+		},
+		kit.ActionSheetItem{
+			Label: tx.AgentMovePinDown(),
+			Icon:  &moveDownIc,
+			Run: func() {
+				if canDown {
+					s.h.MovePinnedSession(sess.ID, 1)
+				} else {
+					s.h.ShowActionBlockedToast(tx.AgentMovePinDown(), tx.AgentPinMoveBlockedBottom())
+				}
+			},
+		},
+	)
 }
 
 func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCtx) []kit.ActionSheetItem {
@@ -234,14 +289,6 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 	hasProj := rc.flags.hasProj
 	singleProjFiltered, turnRunning := rc.work.singleProjFiltered, rc.work.turnRunning
 	services := c.Services()
-	pinLbl := tx.AgentPinSession()
-	pinMenuIc := kit.AgentPinIcon
-	if sess.PinnedAt != nil {
-		pinLbl = tx.AgentUnpinSession()
-		pinMenuIc = kit.AgentPinSlashIcon
-	}
-	moveUpIc := kit.RDChevronUpIcon
-	moveDownIc := kit.RDChevronDownIcon
 	settleIc := kit.AgentSettleCheckIcon
 	if sess.SettledAt != nil {
 		settleIc = kit.AgentResetIcon
@@ -252,40 +299,7 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 	regenIc := kit.AgentSparkIcon
 	forkIc := kit.AgentForkIcon
 	archiveIc := kit.AgentArchiveIcon
-	sessionMenuItems := []kit.ActionSheetItem{{
-		Label: pinLbl,
-		Icon:  &pinMenuIc,
-		Run: func() {
-			s.h.ToggleSessionPin(sess.ID)
-		},
-	}}
-	if sess.PinnedAt != nil {
-		canUp, canDown := s.h.PinnedSessionMoveBounds(sess.ID)
-		sessionMenuItems = append(sessionMenuItems,
-			kit.ActionSheetItem{
-				Label: tx.AgentMovePinUp(),
-				Icon:  &moveUpIc,
-				Run: func() {
-					if canUp {
-						s.h.MovePinnedSession(sess.ID, -1)
-					} else {
-						s.h.ShowActionBlockedToast(tx.AgentMovePinUp(), tx.AgentPinMoveBlockedTop())
-					}
-				},
-			},
-			kit.ActionSheetItem{
-				Label: tx.AgentMovePinDown(),
-				Icon:  &moveDownIc,
-				Run: func() {
-					if canDown {
-						s.h.MovePinnedSession(sess.ID, 1)
-					} else {
-						s.h.ShowActionBlockedToast(tx.AgentMovePinDown(), tx.AgentPinMoveBlockedBottom())
-					}
-				},
-			},
-		)
-	}
+	sessionMenuItems := s.buildSidebarSessionPinMenuItems(sess, tx)
 	if !turnRunning {
 		unreadLbl := tx.AgentMarkSessionUnread()
 		unreadIc := kit.AgentMarkUnreadIcon
@@ -313,6 +327,16 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 				},
 			},
 		)
+	}
+	if _, isGrouped := s.isGroupedChildSession(sess.ID); isGrouped {
+		removeFolderIc := kit.AgentFolderRemoveIcon
+		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
+			Label: tx.SidebarFamilyRemoveFromFolder(),
+			Icon:  &removeFolderIc,
+			Run: func() {
+				s.h.SetSidebarSessionGroup(sess.ID, "")
+			},
+		})
 	}
 	if hasProj {
 		filterLbl := tx.SidebarFilterByProject(kit.ProjectDisplayName(tx, proj))
@@ -506,6 +530,7 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 	btn = sessionButton().Height(sessRowH).Radius(sessRadius)
 	if !s.h.UseTouchUI(c) {
 		btn.Drag(ref)
+		s.trackDraggingRow(row, btn, rc)
 	}
 	content = btn
 	content.FillWidth().Shrink(0).MinWidth(0).Padding(0, 8, 0, 8).
@@ -642,6 +667,7 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 	btn = sessionButton().Height(sessRowH).Radius(sessRadius)
 	if !s.h.UseTouchUI(c) {
 		btn.Drag(ref)
+		s.trackDraggingRow(row, btn, rc)
 	}
 	content = btn
 	content.Column().FillWidth().Shrink(0).MinWidth(0).Padding(rowPadV, rowPadH, rowPadV, rowPadH).

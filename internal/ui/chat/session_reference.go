@@ -46,6 +46,11 @@ func NewAgentSessionReference(sess agentproto.Session, project string) AgentSess
 	}
 }
 
+// SidebarDragIdentity returns the raw session ID and server/host ID for sidebar drag-and-drop.
+func (ref AgentSessionReference) SidebarDragIdentity() (rawID, serverOrHostID string) {
+	return ref.SessionID, ref.ServerID
+}
+
 func matchesHostID(target string, candidates ...string) bool {
 	t := strings.TrimSpace(target)
 	if t == "" {

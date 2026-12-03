@@ -77,6 +77,19 @@ func clickAccessCenter(t *testing.T, tt *ui.Tester, role ui.Role, label string) 
 	return node.Bounds
 }
 
+func clickAccessBelow(t *testing.T, tt *ui.Tester, role ui.Role, label string, minY float32) ui.Rect {
+	t.Helper()
+	for _, info := range tt.AccessAll() {
+		if info.Role == role && info.Name == label && info.Bounds.Y >= minY && info.Bounds.W > 0 && info.Bounds.H > 0 {
+			tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+			tt.Frame()
+			return info.Bounds
+		}
+	}
+	t.Fatalf("missing accessibility node below y=%v role=%v label=%q; texts=%v", minY, role, label, tt.Texts())
+	return ui.Rect{}
+}
+
 func seedPendingCommandRequest(a *app, sessionID, reqID, command, reason string) {
 	sv := a.chatCtrl().State.EnsureSessionView(sessionID)
 	sv.PendingRequests = []agentproto.PendingRequest{
@@ -490,11 +503,19 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes", tt)
 
 	// Host card control mode callbacks ("app" vs "desktop").
+	specR, ok := tt.Find("macOS · Apple M4 Max · 64 GB")
+	if !ok {
+		t.Fatalf("missing Mac Studio spec bounds; texts=%v", tt.Texts())
+	}
 	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNodesSnugControl())
+	if recHost.openedHostID != localServerID || recHost.openedViewMode != "app" {
+		t.Fatalf("expected ingress gateway app-mode remote desktop callback, got host=%q mode=%q", recHost.openedHostID, recHost.openedViewMode)
+	}
+	clickAccessBelow(t, tt, ui.RoleButton, tx.MobileNodesSnugControl(), specR.Y)
 	if recHost.openedHostID != "mac-studio" || recHost.openedViewMode != "app" {
 		t.Fatalf("expected app-mode remote desktop callback, got host=%q mode=%q", recHost.openedHostID, recHost.openedViewMode)
 	}
-	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNodesDesktopControl())
+	clickAccessBelow(t, tt, ui.RoleButton, tx.MobileNodesDesktopControl(), specR.Y)
 	if recHost.openedHostID != "mac-studio" || recHost.openedViewMode != "desktop" {
 		t.Fatalf("expected desktop-mode remote desktop callback, got host=%q mode=%q", recHost.openedHostID, recHost.openedViewMode)
 	}
@@ -632,5 +653,285 @@ func TestMobileHomeTabsNewTaskSheetSubmit(t *testing.T) {
 	}
 	if created.InitialTurn == nil || created.InitialTurn.Prompt != "Ship mobile tabs" {
 		t.Fatalf("unexpected initial prompt sent: %+v", created.InitialTurn)
+	}
+}
+
+func TestMobileOpenSessionInThreadHydratesSession(t *testing.T) {
+	a, gw, tt, tx := newMobileHomeTestApp(t)
+	nowMs := time.Now().UnixMilli()
+
+	sessions := []agentproto.Session{
+		{
+			ID:            "sess-run",
+			ProjectID:     "proj-1",
+			Title:         "Merge Workspaces Into Main",
+			Status:        "running",
+			UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineCodex},
+			UpdatedAt:     nowMs,
+		},
+		{
+			ID:            "sess-pend",
+			ProjectID:     "proj-1",
+			Title:         "Pending approval thread",
+			Status:        "idle",
+			PendingCount:  1,
+			UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineClaude},
+			UpdatedAt:     nowMs - 500,
+		},
+		{
+			ID:            "sess-side",
+			ProjectID:     "proj-1",
+			Title:         "Side question",
+			Status:        "idle",
+			Lineage:       agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: "sess-run"},
+			UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineCodex},
+			UpdatedAt:     nowMs - 1000,
+		},
+	}
+	sessByID := make(map[string]agentproto.Session, len(sessions))
+	for _, s := range sessions {
+		sessByID[s.ID] = s
+	}
+
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
+		Revision: 1,
+		Projects: []agentproto.Project{
+			{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"},
+		},
+		Sessions: sessions,
+	})
+	seedPendingCommandRequest(a, "sess-pend", "req-open-1", "git status", "Inspect workspace")
+
+	type attachCall struct {
+		SessionID string `json:"session_id"`
+		Hydrate   bool   `json:"hydrate"`
+	}
+	var attachCalls []attachCall
+	gw.Handle("agent.session.attach", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var req attachCall
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, err
+		}
+		attachCalls = append(attachCalls, req)
+		s := sessByID[req.SessionID]
+		return agentproto.HydrateResult{
+			Session: s,
+			LastSeq: 5,
+			Turns: []agentproto.HydrateTurn{
+				{
+					TurnID: "turn-" + req.SessionID,
+					Status: "completed",
+					Items: []agentproto.TurnItem{
+						{ID: "user-" + req.SessionID, Kind: "user", Status: "completed", Text: "User prompt for " + req.SessionID},
+						{ID: "asst-" + req.SessionID, Kind: "assistant", Status: "completed", Text: "Hydrated thread reply for " + req.SessionID},
+					},
+				},
+			},
+		}, nil
+	})
+
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.TabAutoSeeded = true
+	tt.Frame()
+
+	// 1. Clicking a running session row in Pulse must attach & hydrate immediately.
+	if err := tt.Click("Merge Workspaces Into Main"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.chatCtrl().State.Attached["sess-run"] {
+		t.Fatal("expected sess-run to be marked attached when opening from Pulse")
+	}
+	sawRunHydrate := false
+	for _, call := range attachCalls {
+		if call.SessionID == "sess-run" && call.Hydrate {
+			sawRunHydrate = true
+			break
+		}
+	}
+	if !sawRunHydrate {
+		t.Fatalf("expected agent.session.attach(hydrate=true) for sess-run, got %+v", attachCalls)
+	}
+	svRun := a.chatCtrl().State.EnsureSessionView("sess-run")
+	if !svRun.Hydration.Hydrated || len(svRun.Items) == 0 {
+		t.Fatalf("expected sess-run view hydrated with items, hydrated=%v items=%d", svRun.Hydration.Hydrated, len(svRun.Items))
+	}
+
+	tt.Frame()
+	if a.wsCtrl().NavA.PhoneOnSessionList {
+		t.Fatal("expected phone shell to navigate into thread view")
+	}
+	if !tt.HasText("Hydrated thread reply for sess-run") {
+		t.Fatalf("expected hydrated assistant reply in thread view; texts=%v", tt.Texts())
+	}
+	if tt.HasText(tx.AgentEmptySessionReady()) {
+		t.Fatalf("did not expect empty-session placeholder %q after hydrating thread; texts=%v", tx.AgentEmptySessionReady(), tt.Texts())
+	}
+
+	// 2. Direct MobileOpenSessionInThread must attach & hydrate before any render frame.
+	attachCalls = nil
+	(&workspaceHost{a: a}).MobileOpenSessionInThread("sess-pend")
+	if !a.chatCtrl().State.Attached["sess-pend"] {
+		t.Fatal("expected sess-pend to be attached immediately by MobileOpenSessionInThread")
+	}
+	sawPendHydrate := false
+	for _, call := range attachCalls {
+		if call.SessionID == "sess-pend" && call.Hydrate {
+			sawPendHydrate = true
+			break
+		}
+	}
+	if !sawPendHydrate {
+		t.Fatalf("expected agent.session.attach(hydrate=true) for sess-pend before render, got %+v", attachCalls)
+	}
+	svPend := a.chatCtrl().State.EnsureSessionView("sess-pend")
+	if !svPend.Hydration.Hydrated || len(svPend.Items) == 0 {
+		t.Fatalf("expected sess-pend view hydrated before render, hydrated=%v items=%d", svPend.Hydration.Hydrated, len(svPend.Items))
+	}
+
+	// 3. Opening a SideChat via MobileOpenSessionInThread preserves parent on primary block and attaches+hydrates sidechat.
+	attachCalls = nil
+	(&workspaceHost{a: a}).MobileOpenSessionInThread("sess-side")
+	wl := a.wsCtrl().EnsureLayout()
+	primaryBlk := a.chatCtrl().PrimaryChatBlockInWindow(wl.ActiveWindow())
+	if primaryBlk == nil || primaryBlk.SessionID != "sess-run" {
+		t.Fatalf("expected primary chat block to remain on parent sess-run, got %+v", primaryBlk)
+	}
+	if !a.chatCtrl().State.Attached["sess-side"] {
+		t.Fatal("expected sidechat sess-side to be attached")
+	}
+	sawSideHydrate := false
+	for _, call := range attachCalls {
+		if call.SessionID == "sess-side" && call.Hydrate {
+			sawSideHydrate = true
+			break
+		}
+	}
+	if !sawSideHydrate {
+		t.Fatalf("expected agent.session.attach(hydrate=true) for sess-side, got %+v", attachCalls)
+	}
+	svSide := a.chatCtrl().State.EnsureSessionView("sess-side")
+	if !svSide.Hydration.Hydrated || len(svSide.Items) == 0 {
+		t.Fatalf("expected sess-side view hydrated with items, hydrated=%v items=%d", svSide.Hydration.Hydrated, len(svSide.Items))
+	}
+}
+
+func TestMobilePulseHydratesPendingApprovalWithoutOpeningSession(t *testing.T) {
+	a, gw, tt, tx := newMobileHomeTestApp(t)
+	nowMs := time.Now().UnixMilli()
+
+	sessions := []agentproto.Session{
+		{
+			ID:            "sess-open",
+			ProjectID:     "proj-1",
+			Title:         "Opened thread",
+			Status:        "idle",
+			UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineCodex},
+			UpdatedAt:     nowMs,
+		},
+		{
+			ID:            "sess-pend",
+			ProjectID:     "proj-1",
+			Title:         "Unopened approval thread",
+			Status:        "idle",
+			PendingCount:  1,
+			UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineCodex},
+			UpdatedAt:     nowMs - 200,
+		},
+	}
+	sessByID := make(map[string]agentproto.Session, len(sessions))
+	for _, s := range sessions {
+		sessByID[s.ID] = s
+	}
+
+	type attachCall struct {
+		SessionID string  `json:"session_id"`
+		Hydrate   bool    `json:"hydrate"`
+		AfterSeq  *uint64 `json:"after_seq"`
+	}
+	var attachCalls []attachCall
+	gw.Handle("agent.session.attach", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var req attachCall
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, err
+		}
+		attachCalls = append(attachCalls, req)
+		s := sessByID[req.SessionID]
+		res := agentproto.HydrateResult{
+			Session: s,
+			LastSeq: 6,
+		}
+		if req.SessionID == "sess-pend" {
+			res.PendingRequests = []agentproto.PendingRequest{{
+				ID:        "req-pend-1",
+				SessionID: "sess-pend",
+				Kind:      agentproto.PendingRequestCommandExecution,
+				Command:   "go test ./...",
+				Reason:    "Run repository checks",
+				Cwd:       "/tmp/kong",
+			}}
+		}
+		if req.Hydrate {
+			res.Turns = []agentproto.HydrateTurn{{
+				TurnID: "turn-" + req.SessionID,
+				Status: "completed",
+				Items: []agentproto.TurnItem{
+					{ID: "asst-" + req.SessionID, Kind: "assistant", Status: "completed", Text: "Full history for " + req.SessionID},
+				},
+			}}
+		}
+		return res, nil
+	})
+
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
+		Revision: 1,
+		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
+		Sessions: sessions,
+	})
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
+	primaryBlk := a.chatCtrl().PrimaryChatBlockInWindow(win)
+	primaryBlk.SessionID = "sess-open"
+
+	a.chatCtrl().SyncAgentAttachments()
+
+	var sawMetaAttach bool
+	for _, call := range attachCalls {
+		if call.SessionID == "sess-pend" && !call.Hydrate && call.AfterSeq == nil {
+			sawMetaAttach = true
+		}
+	}
+	if !sawMetaAttach {
+		t.Fatalf("expected metadata-only attach(hydrate=false, after_seq=nil) for unopened pending session, got %+v", attachCalls)
+	}
+	svPend := a.chatCtrl().State.EnsureSessionView("sess-pend")
+	if svPend.Hydration.Hydrated || len(svPend.Items) != 0 {
+		t.Fatalf("metadata-only attach must not download turn history yet, hydrated=%v items=%d", svPend.Hydration.Hydrated, len(svPend.Items))
+	}
+
+	items := (&workspaceHost{a: a}).MobilePendingApprovalItems(tx)
+	if len(items) != 1 || items[0].SessionID != "sess-pend" || items[0].RequestID != "req-pend-1" {
+		t.Fatalf("expected 1 approval card for unopened sess-pend, got %+v", items)
+	}
+
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.TabAutoSeeded = true
+	tt.Frame()
+	if !tt.HasText("go test ./...") {
+		t.Fatalf("expected approval card command rendered in Pulse before opening thread, texts=%v", tt.Texts())
+	}
+
+	// Opening sess-pend afterward must still trigger full history hydration.
+	attachCalls = nil
+	(&workspaceHost{a: a}).MobileOpenSessionInThread("sess-pend")
+	var sawFullHydrate bool
+	for _, call := range attachCalls {
+		if call.SessionID == "sess-pend" && call.Hydrate {
+			sawFullHydrate = true
+		}
+	}
+	if !sawFullHydrate {
+		t.Fatalf("expected full hydrate attach when opening metadata-attached sess-pend, got %+v", attachCalls)
+	}
+	if !svPend.Hydration.Hydrated || len(svPend.Items) == 0 {
+		t.Fatalf("expected sess-pend fully hydrated after opening, hydrated=%v items=%d", svPend.Hydration.Hydrated, len(svPend.Items))
 	}
 }

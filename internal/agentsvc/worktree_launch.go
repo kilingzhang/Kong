@@ -415,11 +415,15 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 	if err != nil {
 		if ctx.Err() != nil {
 			s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseCancelled, "")
+			if !s.closed.Load() {
+				s.triggerSessionWakeOnDone(st.sessionID, "interrupted", "Worktree setup cancelled.")
+			}
 			return
 		}
 		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageCheckout, agentproto.WorktreeSetupStatusFailed, err.Error())
 		s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseFailed, err.Error())
 		s.deleteLaunchState(st.sessionID, st)
+		s.triggerSessionWakeOnDone(st.sessionID, "failed", err.Error())
 		return
 	}
 
@@ -443,6 +447,9 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 	if aborted {
 		s.cleanupSetupWorktree(st)
 		s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseCancelled, "")
+		if !s.closed.Load() {
+			s.triggerSessionWakeOnDone(st.sessionID, "interrupted", "Worktree setup cancelled.")
+		}
 		return
 	}
 
@@ -486,6 +493,9 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 		case <-ctx.Done():
 			s.cleanupSetupWorktree(st)
 			s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseCancelled, "")
+			if !s.closed.Load() {
+				s.triggerSessionWakeOnDone(st.sessionID, "interrupted", "Worktree setup cancelled.")
+			}
 			return
 		}
 	}
@@ -497,6 +507,9 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 		st.mu.Unlock()
 		s.cleanupSetupWorktree(st)
 		s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseCancelled, "")
+		if !s.closed.Load() {
+			s.triggerSessionWakeOnDone(st.sessionID, "interrupted", "Worktree setup cancelled.")
+		}
 		return
 	}
 	st.turnDispatched = true
@@ -512,6 +525,7 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 			st.mu.Unlock()
 			s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageAgent, agentproto.WorktreeSetupStatusFailed, err.Error())
 			s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseFailed, err.Error())
+			s.triggerSessionWakeOnDone(st.sessionID, "failed", err.Error())
 			return
 		}
 	}
@@ -550,6 +564,7 @@ func (s *Service) runWorktreeSetupScriptStage(ctx context.Context, st *worktreeL
 			st.failedSetup = true
 			st.mu.Unlock()
 			s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseFailed, err.Error())
+			s.triggerSessionWakeOnDone(st.sessionID, "failed", err.Error())
 			return false
 		}
 		return true
@@ -587,6 +602,9 @@ func (s *Service) runWorktreeSetupScriptStage(ctx context.Context, st *worktreeL
 		if ctx.Err() != nil {
 			s.cleanupSetupWorktree(st)
 			s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseCancelled, "")
+			if !s.closed.Load() {
+				s.triggerSessionWakeOnDone(st.sessionID, "interrupted", "Worktree setup cancelled.")
+			}
 			return false
 		}
 		if comp.ExitCode == nil || *comp.ExitCode != 0 {
@@ -599,6 +617,7 @@ func (s *Service) runWorktreeSetupScriptStage(ctx context.Context, st *worktreeL
 			st.failedSetup = true
 			st.mu.Unlock()
 			s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseFailed, detail)
+			s.triggerSessionWakeOnDone(st.sessionID, "failed", detail)
 			return false
 		}
 		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageSetupScript, agentproto.WorktreeSetupStatusDone, "exited with 0")
@@ -606,6 +625,9 @@ func (s *Service) runWorktreeSetupScriptStage(ctx context.Context, st *worktreeL
 	case <-ctx.Done():
 		s.cleanupSetupWorktree(st)
 		s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseCancelled, "")
+		if !s.closed.Load() {
+			s.triggerSessionWakeOnDone(st.sessionID, "interrupted", "Worktree setup cancelled.")
+		}
 		return false
 	}
 }

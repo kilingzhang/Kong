@@ -63,10 +63,33 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, channel, en
 			h.handlePeerEvent(p, ev)
 		},
 		OnRTT: func(rttMs int) {
-			p.mu.RLock()
-			hc := p.connector
-			p.mu.RUnlock()
+			var (
+				hc        *meshconn.HostConnector[*peerConnectedSession]
+				isRelayed bool
+				hasPath   bool
+			)
+			if sessCli != nil {
+				if pi, ok := sessCli.IrohPathInfo(); ok {
+					kind := strings.TrimSpace(pi.PathKind)
+					hasPath = true
+					isRelayed = strings.EqualFold(kind, "relay")
+					p.mu.Lock()
+					if p.client == sessCli {
+						p.irohPathKind = kind
+					}
+					hc = p.connector
+					p.mu.Unlock()
+				}
+			}
+			if !hasPath {
+				p.mu.RLock()
+				hc = p.connector
+				p.mu.RUnlock()
+			}
 			if hc != nil {
+				if hasPath {
+					hc.ReportLivePathRelayed(channel, endpoint, isRelayed)
+				}
 				hc.ReportLiveRTT(channel, endpoint, rttMs)
 			}
 		},
@@ -99,7 +122,20 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, channel, en
 		cli.Close(context.Background())
 		return nil, fmt.Errorf("peer bootstrap %s: %w", curRec.Label, bootErr)
 	}
-	return &peerConnectedSession{cli: cli, boot: boot}, nil
+	probeRTTMs := cli.HandshakeRTTMs()
+	if probeRTTMs >= 180 {
+		pingCtx, pingCancel := context.WithTimeout(ctx, 2*time.Second)
+		pingStart := time.Now()
+		if cli.Ping(pingCtx) == nil {
+			warmRTT := int(time.Since(pingStart).Milliseconds())
+			if warmRTT <= 0 {
+				warmRTT = 1
+			}
+			probeRTTMs = warmRTT
+		}
+		pingCancel()
+	}
+	return &peerConnectedSession{cli: cli, boot: boot, probeRTTMs: probeRTTMs}, nil
 }
 
 // RetryPeer clears any latched auth failure / LAN cooldown and triggers an immediate

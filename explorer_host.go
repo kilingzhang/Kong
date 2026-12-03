@@ -3,6 +3,7 @@ package main
 import (
 	chat "kong/internal/ui/chat"
 	"context"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -175,6 +176,19 @@ func (h *explorerHost) RightPanelOwningSubBlock(blockID string) string {
 
 func (h *explorerHost) OpenFileInRightPanel(rpID, projectRoot string, target kit.FilePreviewTarget) bool {
 	return h.a.wsCtrl().OpenFileInRightPanel(rpID, projectRoot, target)
+}
+
+func (h *explorerHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u == nil || u.Host == "" ||
+		(!strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https")) {
+		return false
+	}
+	target := u.String()
+	h.a.postHubUIUpdate(func() {
+		h.a.openInternalBrowserURL(anchorBlockID, serverID, target)
+	})
+	return true
 }
 
 func (h *explorerHost) EnterPhoneThreadView() {
@@ -724,6 +738,7 @@ func (h *companionHost) ApplySideChatClose(serverID, sessionID string, snap *age
 	delete(h.a.chatCtrl().State.Sessions, sessionID)
 	h.a.gwMgr().RecordMutationAgentIndex(serverID, snap)
 	h.a.chatCtrl().PruneStaleBlockSessions()
+	h.a.chatCtrl().SyncAgentAttachments()
 	h.a.invalidateAllWindows()
 }
 func (h *companionHost) ApplySideChatPromote(serverID, sessionID string, snap *agentproto.IndexSnapshot, rehydrate bool) {

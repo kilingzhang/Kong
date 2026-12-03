@@ -33,6 +33,7 @@ type Host interface {
 	RefreshControl() *ui.RefreshState
 	CloseCompactSidebar()
 	ShowMainWindow()
+	OpenInternalBrowserURL(serverID, rawURL string)
 	InvalidateAllWindows()
 	MarkVisibleActiveSessionRead()
 	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32)

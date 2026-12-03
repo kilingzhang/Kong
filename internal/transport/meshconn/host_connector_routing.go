@@ -18,14 +18,21 @@ const (
 	// through a remote Fake-IP proxy).
 	highRTTP2PRescueThresholdMs = 400
 
+	// highRTTRelayedP2PRescueThresholdMs triggers a one-shot Tailscale rescue probe
+	// when a connection lands on relayed P2P (e.g., ICE/QUIC falling back to Iroh
+	// relay) with elevated RTT.
+	highRTTRelayedP2PRescueThresholdMs = 200
+
 	// liveRTTReportDeltaMs avoids redundant OnStateChanged broadcasts on minor
 	// PingPong jitter while still propagating genuine latency shifts.
 	liveRTTReportDeltaMs = 15
 )
 
 type hostConnectorRoutingState struct {
-	lastGoodEndpoint   map[string]string
-	p2pRescueAttempted bool
+	lastGoodEndpoint         map[string]string
+	p2pRescueAttempted       bool
+	tailscaleRescueAttempted bool
+	activeRelayed            bool
 }
 
 func (r *hostConnectorRoutingState) recordGoodEndpoint(channel, endpoint string) {
@@ -61,6 +68,7 @@ func (r *hostConnectorRoutingState) prioritizeEndpoints(channel string, eps []st
 
 func (r *hostConnectorRoutingState) resetRescueProbe() {
 	r.p2pRescueAttempted = false
+	r.tailscaleRescueAttempted = false
 }
 
 func (hc *HostConnector[T]) prioritizeChannelEndpoints(channel string, eps []string) []string {
@@ -79,6 +87,13 @@ func (hc *HostConnector[T]) resolveConnRTT(conn T, fallbackMs int) int {
 		}
 	}
 	return fallbackMs
+}
+
+func (hc *HostConnector[T]) resolveConnRelayed(conn T) bool {
+	if hc.cfg.IsRelayedConn != nil {
+		return hc.cfg.IsRelayedConn(conn)
+	}
+	return false
 }
 
 // shouldKeepActiveChannelOverLocked decides whether the current active channel
@@ -100,8 +115,34 @@ func (hc *HostConnector[T]) shouldKeepActiveChannelOverLocked(candidateChannel s
 	return false
 }
 
+// ReportLivePathRelayed updates whether the active connection is traversing a
+// relay (for example Iroh relay instead of direct UDP) and starts a one-shot
+// Tailscale rescue probe when running on high-RTT relayed P2P.
+func (hc *HostConnector[T]) ReportLivePathRelayed(channel, endpoint string, relayed bool) {
+	if hc == nil {
+		return
+	}
+	hc.mu.Lock()
+	if hc.state != HostStateConnected || hc.paused || hc.activeChannel == "" {
+		hc.mu.Unlock()
+		return
+	}
+	if channel != "" && hc.activeChannel != channel {
+		hc.mu.Unlock()
+		return
+	}
+	if endpoint != "" && hc.activeEndpoint != "" && hc.activeEndpoint != endpoint {
+		hc.mu.Unlock()
+		return
+	}
+	hc.routing.activeRelayed = relayed
+	_ = hc.maybeStartChannelRescueLocked(hc.connectedSnap)
+	hc.mu.Unlock()
+}
+
 // ReportLiveRTT updates the active connection RTT measured by keepalive PingPong
-// frames and starts a one-shot P2P rescue probe when running on high-RTT Tailscale/Relay.
+// frames and starts a one-shot rescue probe when running on high-RTT Tailscale/Relay
+// or high-RTT relayed P2P.
 func (hc *HostConnector[T]) ReportLiveRTT(channel, endpoint string, rttMs int) {
 	if hc == nil || rttMs < 0 {
 		return
@@ -126,7 +167,7 @@ func (hc *HostConnector[T]) ReportLiveRTT(channel, endpoint string, rttMs int) {
 			hc.statuses[i].RTTMs = rttMs
 		}
 	}
-	rescueStarted := hc.maybeStartP2PRescueLocked(hc.connectedSnap)
+	rescueStarted := hc.maybeStartChannelRescueLocked(hc.connectedSnap)
 	delta := prevRTT - rttMs
 	if delta < 0 {
 		delta = -delta
@@ -141,10 +182,14 @@ func (hc *HostConnector[T]) ReportLiveRTT(channel, endpoint string, rttMs int) {
 	}
 }
 
-func (hc *HostConnector[T]) maybeTriggerP2PRescue(snap LocalNetSnapshot) {
+func (hc *HostConnector[T]) maybeTriggerChannelRescue(snap LocalNetSnapshot) {
 	hc.mu.Lock()
-	hc.maybeStartP2PRescueLocked(snap)
+	hc.maybeStartChannelRescueLocked(snap)
 	hc.mu.Unlock()
+}
+
+func (hc *HostConnector[T]) maybeStartChannelRescueLocked(snap LocalNetSnapshot) bool {
+	return hc.maybeStartP2PRescueLocked(snap) || hc.maybeStartTailscaleRescueLocked(snap)
 }
 
 // maybeStartP2PRescueLocked triggers at most one background P2P dial when the
@@ -178,8 +223,45 @@ func (hc *HostConnector[T]) maybeStartP2PRescueLocked(snap LocalNetSnapshot) boo
 	return true
 }
 
+// maybeStartTailscaleRescueLocked triggers at most one background Tailscale dial
+// when the host is connected over relayed or high-RTT P2P and Tailscale is ready.
+// Must be called with hc.mu held.
+func (hc *HostConnector[T]) maybeStartTailscaleRescueLocked(snap LocalNetSnapshot) bool {
+	if hc.state != HostStateConnected || hc.paused || hc.upgradeRunning || hc.routing.tailscaleRescueAttempted {
+		return false
+	}
+	if hc.activeChannel != ChannelP2P || !snap.HasAnyNetwork || !snap.TailscaleReady {
+		return false
+	}
+	highRTT := hc.rttMs >= highRTTP2PRescueThresholdMs ||
+		(hc.routing.activeRelayed && hc.rttMs >= highRTTRelayedP2PRescueThresholdMs)
+	if !highRTT {
+		return false
+	}
+	plan := BuildHostDialPlan(hc.input, snap, hc.lanCooldownSig)
+	var tsEndpoints []string
+	for _, cand := range plan.Candidates {
+		if cand.Channel == ChannelTailscale && len(cand.Endpoints) > 0 {
+			tsEndpoints = append([]string(nil), cand.Endpoints...)
+			break
+		}
+	}
+	if len(tsEndpoints) == 0 {
+		return false
+	}
+	hc.routing.tailscaleRescueAttempted = true
+	hc.upgradeRunning = true
+	eps := hc.routing.prioritizeEndpoints(ChannelTailscale, cleanNonEmptyEndpoints(tsEndpoints))
+	go hc.probeTailscaleRescue(eps, snap)
+	return true
+}
+
 func (hc *HostConnector[T]) probeP2PUpgrade(eps []string, snap LocalNetSnapshot) {
 	_, _ = hc.probeChannelUpgrade(ChannelP2P, eps, hc.timeoutForChannel(ChannelP2P), snap, true, true)
+}
+
+func (hc *HostConnector[T]) probeTailscaleRescue(eps []string, snap LocalNetSnapshot) {
+	_, _ = hc.probeChannelUpgrade(ChannelTailscale, eps, hc.timeoutForChannel(ChannelTailscale), snap, true, true)
 }
 
 type probeAttemptResult[T any] struct {
@@ -337,6 +419,7 @@ func (hc *HostConnector[T]) probeChannelUpgrade(
 			return false, true
 		}
 		hc.routing.recordGoodEndpoint(channel, ep)
+		hc.routing.activeRelayed = hc.resolveConnRelayed(conn)
 		hc.activeChannel = channel
 		hc.activeEndpoint = ep
 		hc.rttMs = rtt

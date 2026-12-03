@@ -20,6 +20,9 @@ type agentSidebarSessionRowSpec struct {
 	searchHighlighted bool
 	recentPosition    int
 	previews          *sidebarPreviewRequests
+	rowRole           sidebarRowRole
+	familyRootID      string
+	drag              *sidebarDragFrame
 }
 
 func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSpec) {
@@ -33,7 +36,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		monogramSize = 16
 		monogramRadius = 4.5
 	}
-	compact := keyPrefix == "settled-sess-"
+	compact := strings.HasPrefix(keyPrefix, "settled-sess-")
 	if compact {
 		sessRowH, monogramSize, monogramRadius = agentSettledRowHeight(c, m), 14, 3.5
 		if phoneRoot {
@@ -118,6 +121,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		titleLineH: titleLineH, metaLineH: metaLineH, pinW: pinH, pinH: pinH,
 		reopenSize:   min(sessRowH, kit.WorkspaceControlSize(c, 20)),
 		pendingCount: pendingCount, recentPosition: recentPosition,
+		rowRole: spec.rowRole, familyRootID: spec.familyRootID, drag: spec.drag,
 		flags: sidebarRowFlags{
 			active: active, phoneRoot: phoneRoot, compact: compact,
 			glass: glass, searchHighlighted: searchHighlighted, hasProj: hasProj,

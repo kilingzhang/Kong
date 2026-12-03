@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"fmt"
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
@@ -123,10 +122,11 @@ func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPan
 						ui.Text(c, tx.RpPROpenInGitHub()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 					})
 					openBtn.OnClick(func() {
-						if w.host.RuntimeReady() {
-							u := pr.URL
-							go func() { _ = mygo.Shell.OpenExternal(u) }()
+						anchorID := rc.blk.ID
+						if rc.ownerChat != nil {
+							anchorID = rc.ownerChat.ID
 						}
+						w.host.OpenInternalBrowserURL(anchorID, rc.sid, pr.URL)
 					})
 				}
 			})

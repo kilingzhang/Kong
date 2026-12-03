@@ -30,6 +30,7 @@ func (g *Manager) IsTestManagedServer(stateDir string) bool {
 }
 
 func (*Manager) TriggerMobileAutoConnectIfNeeded() {}
+func (*Manager) ProbeMobileIngressIfOffline()      {}
 
 func (g *Manager) IsTestAutoQuit() bool {
 	if g.host.WithE2E() || strings.TrimSpace(os.Getenv("MYGO_AUTOMATION")) != "" {

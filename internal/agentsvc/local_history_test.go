@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"encoding/json"
 	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
@@ -516,5 +517,102 @@ func TestProviderTurnIDUniquenessPreservesPersistedHistoryAcrossRestarts(t *test
 	}
 	if hyd.Turns[1].Items[0].Text != "Second prompt" || hyd.Turns[1].Items[1].Text != "Second reply" {
 		t.Fatalf("turn 2 corrupted: %+v", hyd.Turns[1].Items)
+	}
+}
+
+func TestLoadLocalHistoryUsesMetaStampCacheAndDetectsExternalUpdate(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer svc.Close()
+
+	doc := PersistedSessionHistory{
+		SessionID: "sess-meta-cache",
+		Turns: []agentproto.HydrateTurn{{
+			TurnID: "turn-1",
+			Status: "completed",
+			Items:  []agentproto.TurnItem{{ID: "a-1", Kind: "assistant", Text: "初始文本 🚀"}},
+		}},
+	}
+	svc.saveLocalHistory(LocalHistoryNamespaceClaude, doc.SessionID, doc)
+
+	// Clear only in-memory cache while preserving stamp? Actually keep both and mutate
+	// the DB row directly to a different payload with a NEW timestamp/size to ensure
+	// GetEngineSessionStateMeta invalidates the cached copy cleanly.
+	got1 := svc.loadLocalHistory(LocalHistoryNamespaceClaude, doc.SessionID)
+	if len(got1.Turns) != 1 || got1.Turns[0].Items[0].Text != "初始文本 🚀" {
+		t.Fatalf("unexpected initial cached load: %+v", got1)
+	}
+
+	// Corrupt/overwrite cache entry temporarily with same stamp? Better: mutate cache map
+	// directly in test while DB row is unchanged -> meta stamp match returns cached entry
+	// without reading SQLite blob!
+	key := localHistoryCacheKey{namespace: LocalHistoryNamespaceClaude, sessionID: doc.SessionID}
+	svc.localHist.mu.Lock()
+	cached := svc.localHist.cache[key]
+	cached.Turns[0].Items[0].Text = "from-mem-cache-hit"
+	svc.localHist.cache[key] = cached
+	svc.localHist.mu.Unlock()
+
+	gotHit := svc.loadLocalHistory(LocalHistoryNamespaceClaude, doc.SessionID)
+	if len(gotHit.Turns) != 1 || gotHit.Turns[0].Items[0].Text != "from-mem-cache-hit" {
+		t.Fatalf("expected unchanged DB meta stamp to hit memory cache, got %+v", gotHit)
+	}
+
+	// External DB update changes size/timestamp -> meta stamp misses and reloads SQLite blob.
+	updatedDoc := PersistedSessionHistory{
+		SessionID: doc.SessionID,
+		Turns: []agentproto.HydrateTurn{{
+			TurnID: "turn-1",
+			Status: "completed",
+			Items:  []agentproto.TurnItem{{ID: "a-1", Kind: "assistant", Text: "reloaded-from-sqlite"}},
+		}},
+	}
+	rawUpdated, err := json.Marshal(updatedDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.db.PutEngineSessionState(LocalHistoryNamespaceClaude, doc.SessionID, string(rawUpdated), time.Now().UnixMilli()+5000); err != nil {
+		t.Fatal(err)
+	}
+	gotMiss := svc.loadLocalHistory(LocalHistoryNamespaceClaude, doc.SessionID)
+	if len(gotMiss.Turns) != 1 || gotMiss.Turns[0].Items[0].Text != "reloaded-from-sqlite" {
+		t.Fatalf("expected updated DB row to invalidate stamp cache and reload, got %+v", gotMiss)
+	}
+}
+
+func TestReadRolloutParentSpawnPromptsCachedAndPreFiltered(t *testing.T) {
+	rolloutPath := filepath.Join(t.TempDir(), "spawn-cache-rollout.jsonl")
+	noiseLine := `{"type":"event_msg","payload":{"type":"exec_command_output","chunk":"` + strings.Repeat("n", 4096) + `"}}`
+	spawn1 := `{"type":"response_item","payload":{"type":"function_call","name":"spawn_agent","namespace":"collaboration","call_id":"call-1","arguments":"{\"task_name\":\"worker_a\",\"message\":\"Inspect DB layer\"}"}}`
+	if err := os.WriteFile(rolloutPath, []byte(noiseLine+"\n"+spawn1+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	byCall1, byPath1 := readRolloutParentSpawnPrompts(rolloutPath)
+	if byCall1["call-1"] != "Inspect DB layer" || byPath1["/root/worker_a"] != "Inspect DB layer" {
+		t.Fatalf("unexpected initial spawn prompts: call=%v path=%v", byCall1, byPath1)
+	}
+
+	// Repeat on unchanged file (hits cache) and mutate returned map copy to confirm isolation.
+	byCallHit, _ := readRolloutParentSpawnPrompts(rolloutPath)
+	byCallHit["call-1"] = "mutated"
+	byCallClean, _ := readRolloutParentSpawnPrompts(rolloutPath)
+	if byCallClean["call-1"] != "Inspect DB layer" {
+		t.Fatalf("cache returned aliased map: %q", byCallClean["call-1"])
+	}
+
+	// Append a second spawn prompt (changes size/mtime) -> refreshes cache.
+	spawn2 := `{"type":"response_item","payload":{"type":"function_call","name":"spawn_agent","namespace":"collaboration","call_id":"call-2","arguments":"{\"task_name\":\"worker_b\",\"prompt\":\"Verify cache\"}"}}`
+	if err := os.WriteFile(rolloutPath, []byte(noiseLine+"\n"+spawn1+"\n"+spawn2+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	byCall2, byPath2 := readRolloutParentSpawnPrompts(rolloutPath)
+	if byCall2["call-2"] != "Verify cache" || byPath2["/root/worker_b"] != "Verify cache" {
+		t.Fatalf("expected updated rollout to refresh spawn prompt cache: call=%v path=%v", byCall2, byPath2)
 	}
 }

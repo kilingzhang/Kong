@@ -291,6 +291,9 @@ func (s *Service) maybeGenerateSessionTitle(sess agentproto.Session, threadID, t
 	if sess.EffectiveEngine() == agentproto.EngineClaude {
 		return s.maybeGenerateClaudeSessionTitle(sess)
 	}
+	if sess.EffectiveEngine() != agentproto.EngineCodex {
+		return false
+	}
 	if threadID == "" {
 		return false
 	}

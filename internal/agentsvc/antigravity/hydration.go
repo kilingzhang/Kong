@@ -4,17 +4,43 @@ package antigravity
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
+
+type cachedAgyTranscript struct {
+	size            int64
+	modTimeUnixNano int64
+	turns           []agentproto.HydrateTurn
+}
+
+var (
+	agyTranscriptCacheMu sync.Mutex
+	//archlint:allow ARCH-GLOBAL-MAP bounded file stat cache for external Antigravity transcripts
+	agyTranscriptCache = make(map[string]cachedAgyTranscript)
+)
+
+func cloneAgyTurns(turns []agentproto.HydrateTurn) []agentproto.HydrateTurn {
+	if len(turns) == 0 {
+		return nil
+	}
+	out := make([]agentproto.HydrateTurn, len(turns))
+	for i, t := range turns {
+		out[i] = agentsvc.CloneTurnForBudget(t)
+	}
+	return out
+}
 
 func (d *Driver) interruptAntigravityTurn(ctx context.Context, sess agentproto.Session) error {
 	d.svc.CancelPendingRequestsForSession(sess.ID, "cancelled")
@@ -115,10 +141,7 @@ func (d *Driver) loadAntigravityPersistedHistory(sess agentproto.Session) agents
 			}
 		}
 	}
-	turns := make([]agentproto.HydrateTurn, len(hist.Turns))
-	for i, t := range hist.Turns {
-		turns[i] = agentsvc.CloneTurnForBudget(t)
-	}
+	turns := hist.Turns
 	sanitizeAntigravityTurnsControlComments(turns)
 	d.overlayAntigravityDetachedToolOutputs(threadID, turns)
 	return agentsvc.HistorySnapshot{
@@ -140,8 +163,9 @@ func (d *Driver) hydrateAntigravitySession(ctx context.Context, sess agentproto.
 		ActiveTurnID:    d.svc.ActiveTurnForSession(sess.ID),
 		PendingRequests: d.svc.PendingRequests(sess.ID),
 		AnsweredInputs:  d.svc.AnsweredInputsForSession(sess.ID),
-		QueuedTurns:     d.svc.QueuedTurns(sess.ID),
-		TokenUsage:      d.svc.TokenUsageForSession(sess.ID),
+		QueuedTurns:         d.svc.QueuedTurns(sess.ID),
+		PendingSystemEvents: d.svc.PendingSystemEvents(sess.ID),
+		TokenUsage:          d.svc.TokenUsageForSession(sess.ID),
 		Goal:            agentproto.CloneGoal(sess.Schedulers.Goal),
 		LastSeq:         d.svc.SessionLastSeq(sess.ID),
 	}
@@ -172,6 +196,7 @@ func (d *Driver) hydrateAntigravitySession(ctx context.Context, sess agentproto.
 	res.PendingRequests = d.svc.PendingRequests(sess.ID)
 	res.AnsweredInputs = d.svc.AnsweredInputsForSession(sess.ID)
 	res.QueuedTurns = d.svc.QueuedTurns(sess.ID)
+	res.PendingSystemEvents = d.svc.PendingSystemEvents(sess.ID)
 	res.Warnings = d.svc.SessionWarnings(sess.ID)
 
 	agentsvc.TrimHydrateResultToBudget(&res, agentsvc.HydrateBudgetBytes())
@@ -227,14 +252,32 @@ func (d *Driver) summarizeAntigravitySubagentTranscript(conversationID string) s
 }
 
 func parseAntigravityTranscriptJSONL(path, threadID string) []agentproto.HydrateTurn {
-	f, err := os.Open(path)
+	cleanPath := strings.TrimSpace(path)
+	if cleanPath == "" {
+		return nil
+	}
+	st, err := os.Stat(cleanPath)
+	if err != nil {
+		return nil
+	}
+	size := st.Size()
+	mtime := st.ModTime().UnixNano()
+	cacheKey := cleanPath + "\x00" + threadID
+	agyTranscriptCacheMu.Lock()
+	if hit, ok := agyTranscriptCache[cacheKey]; ok && hit.size == size && hit.modTimeUnixNano == mtime {
+		out := cloneAgyTurns(hit.turns)
+		agyTranscriptCacheMu.Unlock()
+		return out
+	}
+	agyTranscriptCacheMu.Unlock()
+
+	f, err := os.Open(cleanPath)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
 
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
+	reader := bufio.NewReaderSize(f, 64*1024)
 
 	var turns []agentproto.HydrateTurn
 	var cur *agentproto.HydrateTurn
@@ -247,100 +290,118 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []agentproto.Hydrate
 		cur = nil
 	}
 
-	for scanner.Scan() {
-		var row struct {
-			StepIndex int    `json:"step_index"`
-			Type      string `json:"type"`
-			Status    string `json:"status"`
-			CreatedAt string `json:"created_at"`
-			Content   string `json:"content"`
-			Thinking  string `json:"thinking"`
-			Error     string `json:"error"`
-			ToolCalls []struct {
-				ID        string          `json:"id"`
-				Name      string          `json:"name"`
-				Args      json.RawMessage `json:"args"`
-				Arguments json.RawMessage `json:"arguments"`
-			} `json:"tool_calls"`
-		}
-		if json.Unmarshal(scanner.Bytes(), &row) != nil {
-			continue
-		}
-		stepSeq++
-		switch strings.ToUpper(strings.TrimSpace(row.Type)) {
-		case "SYSTEM_MESSAGE":
-			// Skip opening launch-prompt envelope (step_index 0), matching T3 Code AntigravityChildWork.ts.
-			continue
-		case "USER_INPUT":
-			cleanUserText := agentproto.UnwrapAntigravityTranscriptUserText(row.Content)
-			cleanUserText, media := agentsvc.ExtractInlineTranscriptAttachments(cleanUserText)
-			if strings.TrimSpace(cleanUserText) == "" && len(media) == 0 {
-				continue
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		line = bytes.TrimSpace(line)
+		if len(line) > 0 {
+			var row struct {
+				StepIndex int    `json:"step_index"`
+				Type      string `json:"type"`
+				Status    string `json:"status"`
+				CreatedAt string `json:"created_at"`
+				Content   string `json:"content"`
+				Thinking  string `json:"thinking"`
+				Error     string `json:"error"`
+				ToolCalls []struct {
+					ID        string          `json:"id"`
+					Name      string          `json:"name"`
+					Args      json.RawMessage `json:"args"`
+					Arguments json.RawMessage `json:"arguments"`
+				} `json:"tool_calls"`
 			}
-			flushTurn()
-			tsMs := int64(0)
-			if t, tErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(row.CreatedAt)); tErr == nil {
-				tsMs = t.UnixMilli()
-			}
-			turnID := fmt.Sprintf("%s-turn-%d", threadID, len(turns)+1)
-			cur = &agentproto.HydrateTurn{
-				TurnID:      turnID,
-				Status:      "completed",
-				StartedAtMs: tsMs,
-				Items: []agentproto.TurnItem{{
-					ID:          fmt.Sprintf("%s-u-%d", turnID, stepSeq),
-					Kind:        "user",
-					Text:        agentsvc.TruncateUTF8Bytes(cleanUserText, agentsvc.MaxHydrateItemTextBytes()),
-					Attachments: agentsvc.SyncAttachmentsFromMedia(media),
-					Media:       media,
-					Status:      "completed",
-				}},
-			}
-		case "PLANNER_RESPONSE":
-			if cur == nil {
-				turnID := fmt.Sprintf("%s-turn-%d", threadID, len(turns)+1)
-				cur = &agentproto.HydrateTurn{TurnID: turnID, Status: "completed"}
-			}
-			if strings.TrimSpace(row.Thinking) != "" {
-				cur.Items = append(cur.Items, agentproto.TurnItem{
-					ID:          fmt.Sprintf("%s-th-%d", cur.TurnID, stepSeq),
-					Kind:        "thought",
-					ThoughtText: agentsvc.TruncateUTF8Bytes(row.Thinking, agentsvc.MaxHydrateItemTextBytes()),
-					Status:      "completed",
-				})
-			}
-			for tcIdx, tc := range row.ToolCalls {
-				tcID := agentsvc.FirstNonEmptyString(tc.ID, fmt.Sprintf("%s-tc-%d-%d", cur.TurnID, stepSeq, tcIdx))
-				rawArgs := tc.Args
-				if len(rawArgs) == 0 {
-					rawArgs = tc.Arguments
-				}
-				cur.Items = append(cur.Items, buildTranscriptToolTurnItem(tcID, tc.Name, rawArgs))
-			}
-			if cleanContent := stripAntigravityControlComments(row.Content); strings.TrimSpace(cleanContent) != "" {
-				cur.Items = append(cur.Items, agentproto.TurnItem{
-					ID:     fmt.Sprintf("%s-a-%d", cur.TurnID, stepSeq),
-					Kind:   "assistant",
-					Text:   agentsvc.TruncateUTF8Bytes(cleanContent, agentsvc.MaxHydrateItemTextBytes()),
-					Status: "completed",
-				})
-			}
-			if strings.TrimSpace(row.Error) != "" {
-				cur.Status = "failed"
-				cur.ErrorMessage = agentsvc.TruncateUTF8Bytes(strings.TrimSpace(row.Error), 2048)
-			}
-		default:
-			if strings.TrimSpace(row.Error) != "" {
-				if cur == nil {
+			if json.Unmarshal(line, &row) == nil {
+				stepSeq++
+				switch strings.ToUpper(strings.TrimSpace(row.Type)) {
+				case "SYSTEM_MESSAGE":
+					// Skip opening launch-prompt envelope (step_index 0), matching T3 Code AntigravityChildWork.ts.
+				case "USER_INPUT":
+					cleanUserText := agentproto.UnwrapAntigravityTranscriptUserText(row.Content)
+					cleanUserText, media := agentsvc.ExtractInlineTranscriptAttachments(cleanUserText)
+					if strings.TrimSpace(cleanUserText) == "" && len(media) == 0 {
+						break
+					}
+					flushTurn()
+					tsMs := int64(0)
+					if t, tErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(row.CreatedAt)); tErr == nil {
+						tsMs = t.UnixMilli()
+					}
 					turnID := fmt.Sprintf("%s-turn-%d", threadID, len(turns)+1)
-					cur = &agentproto.HydrateTurn{TurnID: turnID, Status: "failed"}
+					cur = &agentproto.HydrateTurn{
+						TurnID:      turnID,
+						Status:      "completed",
+						StartedAtMs: tsMs,
+						Items: []agentproto.TurnItem{{
+							ID:          fmt.Sprintf("%s-u-%d", turnID, stepSeq),
+							Kind:        "user",
+							Text:        agentsvc.TruncateUTF8Bytes(cleanUserText, agentsvc.MaxHydrateItemTextBytes()),
+							Attachments: agentsvc.SyncAttachmentsFromMedia(media),
+							Media:       media,
+							Status:      "completed",
+						}},
+					}
+				case "PLANNER_RESPONSE":
+					if cur == nil {
+						turnID := fmt.Sprintf("%s-turn-%d", threadID, len(turns)+1)
+						cur = &agentproto.HydrateTurn{TurnID: turnID, Status: "completed"}
+					}
+					if strings.TrimSpace(row.Thinking) != "" {
+						cur.Items = append(cur.Items, agentproto.TurnItem{
+							ID:          fmt.Sprintf("%s-th-%d", cur.TurnID, stepSeq),
+							Kind:        "thought",
+							ThoughtText: agentsvc.TruncateUTF8Bytes(row.Thinking, agentsvc.MaxHydrateItemTextBytes()),
+							Status:      "completed",
+						})
+					}
+					for tcIdx, tc := range row.ToolCalls {
+						tcID := agentsvc.FirstNonEmptyString(tc.ID, fmt.Sprintf("%s-tc-%d-%d", cur.TurnID, stepSeq, tcIdx))
+						rawArgs := tc.Args
+						if len(rawArgs) == 0 {
+							rawArgs = tc.Arguments
+						}
+						cur.Items = append(cur.Items, buildTranscriptToolTurnItem(tcID, tc.Name, rawArgs))
+					}
+					if cleanContent := stripAntigravityControlComments(row.Content); strings.TrimSpace(cleanContent) != "" {
+						cur.Items = append(cur.Items, agentproto.TurnItem{
+							ID:     fmt.Sprintf("%s-a-%d", cur.TurnID, stepSeq),
+							Kind:   "assistant",
+							Text:   agentsvc.TruncateUTF8Bytes(cleanContent, agentsvc.MaxHydrateItemTextBytes()),
+							Status: "completed",
+						})
+					}
+					if strings.TrimSpace(row.Error) != "" {
+						cur.Status = "failed"
+						cur.ErrorMessage = agentsvc.TruncateUTF8Bytes(strings.TrimSpace(row.Error), 2048)
+					}
+				default:
+					if strings.TrimSpace(row.Error) != "" {
+						if cur == nil {
+							turnID := fmt.Sprintf("%s-turn-%d", threadID, len(turns)+1)
+							cur = &agentproto.HydrateTurn{TurnID: turnID, Status: "failed"}
+						}
+						cur.Status = "failed"
+						cur.ErrorMessage = agentsvc.TruncateUTF8Bytes(strings.TrimSpace(row.Error), 2048)
+					}
 				}
-				cur.Status = "failed"
-				cur.ErrorMessage = agentsvc.TruncateUTF8Bytes(strings.TrimSpace(row.Error), 2048)
 			}
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
+				break
+			}
+			break
 		}
 	}
 	flushTurn()
+	agyTranscriptCacheMu.Lock()
+	if len(agyTranscriptCache) >= 64 {
+		clear(agyTranscriptCache)
+	}
+	agyTranscriptCache[cacheKey] = cachedAgyTranscript{
+		size:            size,
+		modTimeUnixNano: mtime,
+		turns:           cloneAgyTurns(turns),
+	}
+	agyTranscriptCacheMu.Unlock()
 	return turns
 }
 

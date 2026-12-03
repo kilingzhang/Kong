@@ -108,6 +108,8 @@ func (g *Manager) ResyncAgentIndexAsync(serverID string) {
 				g.host.SyncAgentAttachments()
 			} else {
 				g.RecordServerAgentIndex(sid, snap)
+				g.host.PruneStaleBlockSessions()
+				g.host.SyncAgentAttachments()
 			}
 			g.host.InvalidateAllWindows()
 		})
@@ -125,6 +127,12 @@ func qualifyAgentSessionStruct(sid string, s agentproto.Session) agentproto.Sess
 	}
 	if s.Lineage.ParentSessionID != "" {
 		s.Lineage.ParentSessionID = pathfmt.QualifyServerEntityID(sid, s.Lineage.ParentSessionID)
+	}
+	if s.Lineage.SpawnedBySessionID != "" {
+		s.Lineage.SpawnedBySessionID = pathfmt.QualifyServerEntityID(sid, s.Lineage.SpawnedBySessionID)
+	}
+	if s.Lineage.WakeParentSessionID != "" {
+		s.Lineage.WakeParentSessionID = pathfmt.QualifyServerEntityID(sid, s.Lineage.WakeParentSessionID)
 	}
 	if s.SideChat != nil && s.SideChat.MergeBackSourceSessionID != "" {
 		sc := s.SideChat.Clone()
@@ -150,32 +158,50 @@ func qualifyAgentSessionEvent(serverID string, ev agentproto.SessionEvent) agent
 		}
 		ev.Request = &reqCopy
 	}
-	if ev.Item != nil && len(ev.Item.Subagents) > 0 {
+	if ev.Item != nil && (len(ev.Item.Subagents) > 0 || ev.Item.SessionProposal != nil) {
 		itemCopy := *ev.Item
-		itemCopy.Subagents = slices.Clone(itemCopy.Subagents)
-		for i := range itemCopy.Subagents {
-			if itemCopy.Subagents[i].SessionID != "" {
-				itemCopy.Subagents[i].SessionID = pathfmt.QualifyServerEntityID(sid, itemCopy.Subagents[i].SessionID)
-			}
-		}
+		qualifyTurnItemEntityIDs(sid, &itemCopy)
 		ev.Item = &itemCopy
 	}
 	if len(ev.TurnItems) > 0 {
 		itemsCopy := slices.Clone(ev.TurnItems)
 		for i := range itemsCopy {
-			if len(itemsCopy[i].Subagents) > 0 {
-				subs := slices.Clone(itemsCopy[i].Subagents)
-				for j := range subs {
-					if subs[j].SessionID != "" {
-						subs[j].SessionID = pathfmt.QualifyServerEntityID(sid, subs[j].SessionID)
-					}
-				}
-				itemsCopy[i].Subagents = subs
-			}
+			qualifyTurnItemEntityIDs(sid, &itemsCopy[i])
 		}
 		ev.TurnItems = itemsCopy
 	}
 	return ev
+}
+
+func qualifyTurnItemEntityIDs(sid string, it *agentproto.TurnItem) {
+	if it == nil {
+		return
+	}
+	if len(it.Subagents) > 0 {
+		subs := slices.Clone(it.Subagents)
+		for i := range subs {
+			if subs[i].SessionID != "" {
+				subs[i].SessionID = pathfmt.QualifyServerEntityID(sid, subs[i].SessionID)
+			}
+		}
+		it.Subagents = subs
+	}
+	if it.SessionProposal != nil {
+		prop := it.SessionProposal.Clone()
+		if prop.CallerSessionID != "" {
+			prop.CallerSessionID = pathfmt.QualifyServerEntityID(sid, prop.CallerSessionID)
+		}
+		if prop.CreatedSessionID != "" {
+			prop.CreatedSessionID = pathfmt.QualifyServerEntityID(sid, prop.CreatedSessionID)
+		}
+		if prop.ProjectID != "" {
+			prop.ProjectID = pathfmt.QualifyServerEntityID(sid, prop.ProjectID)
+		}
+		if src := strings.TrimSpace(prop.SourceSessionID); src != "" && !strings.EqualFold(src, "self") {
+			prop.SourceSessionID = pathfmt.QualifyServerEntityID(sid, prop.SourceSessionID)
+		}
+		it.SessionProposal = prop
+	}
 }
 
 func qualifyTerminalInfos(serverID string, list []kongproto.SessionInfo) []kongproto.SessionInfo {
@@ -562,8 +588,12 @@ func qualifyMapEntityIDs(sid string, m map[string]any, parentKey string) {
 		switch tv := v.(type) {
 		case string:
 			switch k {
-			case "session_id", "sessionId", "subagent_session_id", "subagentSessionId", "sender_session_id", "project_id", "projectId", "forked_from_id", "forkedFromId", "parent_session_id", "parentSessionId", "origin_session_id", "originSessionId", "target_session_id", "targetSessionId", "merge_back_source_session_id":
+			case "session_id", "sessionId", "subagent_session_id", "subagentSessionId", "sender_session_id", "project_id", "projectId", "forked_from_id", "forkedFromId", "parent_session_id", "parentSessionId", "spawned_by_session_id", "spawnedBySessionId", "wake_parent_session_id", "wakeParentSessionId", "caller_session_id", "callerSessionId", "created_session_id", "createdSessionId", "origin_session_id", "originSessionId", "target_session_id", "targetSessionId", "merge_back_source_session_id":
 				if tv != "" {
+					m[k] = pathfmt.QualifyServerEntityID(sid, tv)
+				}
+			case "source_session_id", "sourceSessionId":
+				if tv != "" && !strings.EqualFold(strings.TrimSpace(tv), "self") {
 					m[k] = pathfmt.QualifyServerEntityID(sid, tv)
 				}
 			case "id":

@@ -66,6 +66,7 @@ const (
 )
 
 type filePreviewPane struct {
+	blockID           string
 	serverID          string
 	path              string
 	projectRoot       string

@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -402,15 +403,91 @@ func antigravityCLIOutputLooksSignedOut(output string) bool {
 	return false
 }
 
-func buildAntigravityUsageCLIEnv(baseEnv []string, profileDir string) []string {
-	out := make([]string, 0, len(baseEnv)+3)
+func hasAntigravityFileCredentials(acpDir string) bool {
+	if strings.TrimSpace(acpDir) == "" {
+		return false
+	}
+	if st, err := os.Stat(filepath.Join(acpDir, "antigravity-oauth-token")); err == nil && !st.IsDir() && st.Size() > 0 {
+		return true
+	}
+	ok, _ := hasValidAntigravityTokenFile(filepath.Join(acpDir, "acp_token.json"))
+	return ok
+}
+
+func prepareAntigravityUsageCLISlot(profileDir string, auth persistedAntigravityAuth) (string, func(), error) {
+	cleanProfile := strings.TrimSpace(profileDir)
+	if cleanProfile == "" {
+		return "", func() {}, nil
+	}
+	realACPDir := filepath.Join(cleanProfile, "antigravity-acp")
+	if !hasAntigravityFileCredentials(realACPDir) {
+		return "", func() {}, nil
+	}
+	helperRoot := antigravityHelperProfileDir(cleanProfile)
+	if helperRoot == "" {
+		return "", func() {}, nil
+	}
+	disposableBase := filepath.Join(helperRoot, "disposable")
+	if err := os.MkdirAll(disposableBase, 0o700); err != nil {
+		return "", nil, err
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(disposableBase, 0o700)
+	}
+	slotDir, err := os.MkdirTemp(disposableBase, "quota-")
+	if err != nil {
+		return "", nil, err
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(slotDir, 0o700)
+	}
+	cleanup := func() {
+		_ = os.RemoveAll(slotDir)
+	}
+	cliDir := filepath.Join(slotDir, ".gemini", "antigravity-cli")
+	configDir := filepath.Join(slotDir, ".gemini", "config")
+	for _, dir := range []string{cliDir, configDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			cleanup()
+			return "", nil, err
+		}
+		if runtime.GOOS != "windows" {
+			_ = os.Chmod(dir, 0o700)
+		}
+	}
+	for _, name := range []string{"settings.json", "acp_token.json", "antigravity-oauth-token"} {
+		linkOrCopyAntigravityAuthFile(filepath.Join(realACPDir, name), filepath.Join(cliDir, name))
+	}
+	settingsPath := filepath.Join(cliDir, "settings.json")
+	if _, err := os.Stat(settingsPath); err != nil {
+		writeAntigravityProfileSettings(settingsPath, agentproto.NormalizeAntigravityAuthMethod(auth.Method), auth.GCPProject, auth.GCPLocation)
+	}
+	return slotDir, cleanup, nil
+}
+
+func buildAntigravityUsageCLIEnv(baseEnv []string, profileDir, isolatedHomeDir string) []string {
+	isolatedHome := strings.TrimSpace(isolatedHomeDir)
+	out := make([]string, 0, len(baseEnv)+6)
 	for _, kv := range baseEnv {
 		k, _, _ := strings.Cut(kv, "=")
 		upper := strings.ToUpper(k)
 		if agyQuotaScrubbedEnvKeys[upper] || strings.HasPrefix(upper, "ANTIGRAVITY_") || strings.HasPrefix(upper, "AGY_") {
 			continue
 		}
+		if isolatedHome != "" && (upper == "HOME" || (runtime.GOOS == "windows" && upper == "USERPROFILE")) {
+			continue
+		}
 		out = append(out, kv)
+	}
+	if isolatedHome != "" {
+		out = append(out,
+			"HOME="+isolatedHome,
+			"AGY_ACP_FORCE_FILE_STORAGE=1",
+			"AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1",
+		)
+		if runtime.GOOS == "windows" {
+			out = append(out, "USERPROFILE="+isolatedHome)
+		}
 	}
 	if strings.TrimSpace(profileDir) != "" {
 		out = append(out, "GEMINI_HOME="+profileDir)
@@ -501,7 +578,7 @@ func (d *Driver) ProbeUsageLimits(ctx context.Context, refresh bool) []kongproto
 	if hasConnFactory || strings.EqualFold(strings.TrimSpace(os.Getenv("ANTIGRAVITY_USAGE_LIMITS_DISABLE")), "1") {
 		return d.CachedUsageLimits()
 	}
-	if lim, ok := d.probeAntigravityQuotaViaCLI(ctx, authCfg.Method, acct.AccountLabel, refresh); ok {
+	if lim, ok := d.probeAntigravityQuotaViaCLI(ctx, authCfg, acct.AccountLabel, refresh); ok {
 		d.recordCachedAntigravityQuota(lim)
 		return []kongproto.ProviderAccountLimits{lim}
 	}
@@ -532,7 +609,7 @@ func (d *Driver) probeAntigravityQuotaViaClient(ctx context.Context, client *agy
 	return parseAntigravityACPQuotaResponse(resp, method, accountLabel, time.Now()), true
 }
 
-func (d *Driver) probeAntigravityQuotaViaCLI(ctx context.Context, method, accountLabel string, refresh bool) (kongproto.ProviderAccountLimits, bool) {
+func (d *Driver) probeAntigravityQuotaViaCLI(ctx context.Context, authCfg persistedAntigravityAuth, accountLabel string, refresh bool) (kongproto.ProviderAccountLimits, bool) {
 	binState := d.binaryStatus(ctx)
 	if !binState.Installed || binState.Compatibility == "legacy" || strings.TrimSpace(binState.ExecutablePath) == "" {
 		return kongproto.ProviderAccountLimits{}, false
@@ -557,7 +634,7 @@ func (d *Driver) probeAntigravityQuotaViaCLI(ctx context.Context, method, accoun
 	}
 	d.agy.quota.mu.Unlock()
 
-	stdout, stderr, interactiveAuth, runErr := runAntigravityCLIUsageCommand(ctx, exePath, baseEnv, d.svc.AntigravityProfileRootDir())
+	stdout, stderr, interactiveAuth, runErr := runAntigravityCLIUsageCommand(ctx, exePath, baseEnv, d.svc.AntigravityProfileRootDir(), authCfg)
 	if antigravityCLIOutputShowsModelTurn(stdout) {
 		d.agy.quota.mu.Lock()
 		d.agy.quota.latchedModelPath = exePath
@@ -580,17 +657,24 @@ func (d *Driver) probeAntigravityQuotaViaCLI(ctx context.Context, method, accoun
 		d.agy.quota.signedOutPath = ""
 	}
 	d.agy.quota.mu.Unlock()
+	method := agentproto.NormalizeAntigravityAuthMethod(authCfg.Method)
 	return kongproto.ProviderAccountLimits{
 		Driver:     kongproto.ProviderAntigravity,
-		AccountKey: "antigravity-" + agentproto.NormalizeAntigravityAuthMethod(method),
+		AccountKey: "antigravity-" + method,
 		Email:      strings.TrimSpace(accountLabel),
-		AuthMode:   agentproto.NormalizeAntigravityAuthMethod(method),
+		AuthMode:   method,
 		CheckedAt:  now.UTC().Format(time.RFC3339),
 		Windows:    windows,
 	}, true
 }
 
-func runAntigravityCLIUsageCommand(ctx context.Context, exePath string, baseEnv []string, profileDir string) (stdout, stderr string, interactiveAuth bool, err error) {
+func runAntigravityCLIUsageCommand(ctx context.Context, exePath string, baseEnv []string, profileDir string, auth persistedAntigravityAuth) (stdout, stderr string, interactiveAuth bool, err error) {
+	slotHome, cleanupSlot, slotErr := prepareAntigravityUsageCLISlot(profileDir, auth)
+	if slotErr != nil {
+		return "", "", false, slotErr
+	}
+	defer cleanupSlot()
+
 	nullPath := "/dev/null"
 	if runtime.GOOS == "windows" {
 		nullPath = "NUL"
@@ -601,7 +685,10 @@ func runAntigravityCLIUsageCommand(ctx context.Context, exePath string, baseEnv 
 	cmd := exec.CommandContext(pCtx, exePath, "-p", "/usage", "--output-format", "json", "--print-timeout", "20s", "--log-file", nullPath)
 	agentsvc.HideExecCmdWindow(cmd)
 	cmd.Stdin = nil
-	cmd.Env = buildAntigravityUsageCLIEnv(baseEnv, profileDir)
+	if slotHome != "" {
+		cmd.Dir = slotHome
+	}
+	cmd.Env = buildAntigravityUsageCLIEnv(baseEnv, profileDir, slotHome)
 	cmd.WaitDelay = time.Second
 
 	stdoutPipe, err := cmd.StdoutPipe()

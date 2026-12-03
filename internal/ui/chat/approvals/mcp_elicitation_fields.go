@@ -47,7 +47,7 @@ func (ctrl *Controller) renderMcpURLRow(c *ui.Context, rc reqRenderCtx) {
 			kit.ExternalOpenIcon.StandardView(c, tones.Secondary).Shrink(0)
 		})
 		openBtn.OnClick(func() {
-			ctrl.host.OpenExternalURL(rawURL)
+			ctrl.host.OpenInternalBrowserURL(rc.BlockID, rc.SessionID, rawURL)
 		})
 	})
 }

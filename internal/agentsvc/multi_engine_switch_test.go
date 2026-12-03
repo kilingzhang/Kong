@@ -1057,3 +1057,121 @@ func (s *Service) buildWarmOrFallbackHandoffForSwitch(ctx context.Context, in sw
 	hb, _ := s.buildSwitchHandoffWithStrategy(ctx, in)
 	return hb
 }
+
+type multiEngineCodexMockDriver struct {
+	loadCalls atomic.Int32
+}
+
+func (d *multiEngineCodexMockDriver) Name() string { return agentproto.DriverCodex }
+func (d *multiEngineCodexMockDriver) OpenSession(context.Context, ProviderSessionConfig) (ProviderSession, error) {
+	return nil, ErrUnsupportedCapability
+}
+func (d *multiEngineCodexMockDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
+	return nil, nil
+}
+func (d *multiEngineCodexMockDriver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
+	return nil, nil
+}
+func (d *multiEngineCodexMockDriver) Close() error { return nil }
+func (d *multiEngineCodexMockDriver) HydrateSession(_ context.Context, sess agentproto.Session, _ agentproto.Project, _ []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
+	return agentproto.HydrateResult{Session: sess}, nil
+}
+func (d *multiEngineCodexMockDriver) LoadPersistedTurns(context.Context, agentproto.Session, agentproto.Project, HistoryLoadOptions) (HistorySnapshot, error) {
+	d.loadCalls.Add(1)
+	return HistorySnapshot{
+		ThreadID: "codex-thr-me",
+		Turns: []agentproto.HydrateTurn{{
+			TurnID:      "turn-3-codex",
+			Status:      "completed",
+			StartedAtMs: 3000,
+			Items:       []agentproto.TurnItem{{ID: "a3", Kind: "assistant", Status: "completed", Text: "Codex reply"}},
+		}},
+	}, nil
+}
+
+func TestMultiEngineLoadOlderTurnsAndLocalFirstSingleTurnLookup(t *testing.T) {
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	codexDrv := &multiEngineCodexMockDriver{}
+	svc.RegisterDriver(codexDrv)
+
+	proj, _, err := svc.AddProject("multi-older", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    agentproto.EngineClaude,
+		Model:     "claude-opus-4-6",
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-me", 1000)
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thr-me", 2000)
+		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "codex-thr-me", 3000)
+		st.UserSelection = agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
+			Driver:             agentproto.DriverCodex,
+			ProviderInstanceID: "codex:default",
+			Model:              "gpt-5.4",
+		})
+	})
+	if err != nil {
+		t.Fatalf("UpdateSession: %v", err)
+	}
+
+	svc.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, PersistedSessionHistory{
+		SessionID: sess.ID,
+		ThreadID:  "claude-thr-me",
+		Turns: []agentproto.HydrateTurn{{
+			TurnID:      "turn-1-claude",
+			Status:      "completed",
+			StartedAtMs: 1000,
+			Items: []agentproto.TurnItem{
+				{ID: "u1", Kind: "user", Status: "completed", Text: "Claude prompt"},
+				{ID: "cmd1", Kind: "command", Status: "completed", Command: "ls", Output: strings.Repeat("row\n", 4000)},
+				{ID: "a1", Kind: "assistant", Status: "completed", Text: "Claude reply"},
+			},
+		}},
+	})
+	svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, PersistedSessionHistory{
+		SessionID: sess.ID,
+		ThreadID:  "agy-thr-me",
+		Turns: []agentproto.HydrateTurn{{
+			TurnID:      "turn-2-agy",
+			Status:      "completed",
+			StartedAtMs: 2000,
+			Items:       []agentproto.TurnItem{{ID: "a2", Kind: "assistant", Status: "completed", Text: "Antigravity reply"}},
+		}},
+	})
+
+	// 1. Local-first single-turn lookup must resolve Claude turn without invoking Codex LoadPersistedTurns.
+	found, ok, err := svc.loadSingleHydratedTurn(context.Background(), sess, proj, "turn-1-claude", "cmd1", 0, 0)
+	if err != nil || !ok || found.TurnID != "turn-1-claude" {
+		t.Fatalf("loadSingleHydratedTurn(turn-1-claude) = (%+v, %v, %v), want found", found, ok, err)
+	}
+	if calls := codexDrv.loadCalls.Load(); calls != 0 {
+		t.Fatalf("expected 0 Codex calls for local turn lookup, got %d", calls)
+	}
+
+	// 2. LoadOlderTurns across multi-engine switch boundary pages from Codex turn back into Antigravity + Claude turns.
+	older, err := svc.LoadOlderTurns(context.Background(), sess.ID, "turn-3-codex", 0)
+	if err != nil {
+		t.Fatalf("LoadOlderTurns(turn-3-codex): %v", err)
+	}
+	if len(older.Turns) != 2 || older.Turns[0].TurnID != "turn-1-claude" || older.Turns[1].TurnID != "turn-2-agy" {
+		t.Fatalf("LoadOlderTurns = %+v, want [turn-1-claude, turn-2-agy]", older.Turns)
+	}
+	if older.HasMore {
+		t.Fatalf("expected HasMore=false when all older turns across engines fit, got true")
+	}
+	// Historical command trace output in older page should be compacted (<4KB).
+	if len(older.Turns[0].Items[1].Output) >= 8*1024 {
+		t.Fatalf("expected historical command output compacted in older page, got len=%d", len(older.Turns[0].Items[1].Output))
+	}
+}

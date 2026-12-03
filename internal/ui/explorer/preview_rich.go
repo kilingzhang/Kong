@@ -429,9 +429,14 @@ func (fp *filePreviewPane) ensureDocView(ex *Controller) {
 			}
 			e.PreventDefault()
 			if e.UserInitiated {
-				dest := e.URL
-				go func() { _ = mygo.Shell.OpenExternal(dest) }()
+				ex.host.OpenInternalBrowserURL(fp.blockID, fp.serverID, e.URL)
 			}
+		})
+		wv.Page().SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+			if req.UserInitiated || !ex.host.IsDesktopPlatform() {
+				ex.host.OpenInternalBrowserURL(fp.blockID, fp.serverID, req.URL)
+			}
+			return nil
 		})
 	}
 	source := fp.mediaSourcePath()

@@ -148,7 +148,7 @@ func (a *Controller) AgentOpenMediaSource(location UserMessageLocation, m agentp
 		return
 	}
 	if AgentMediaIsHTTPURL(m.URL) {
-		a.AgentOpenExternalURL(m.URL)
+		a.AgentOpenInternalURL(location.BlockID, location.ServerID, m.URL)
 	}
 }
 

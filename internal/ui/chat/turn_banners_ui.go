@@ -30,8 +30,9 @@ func renderAgentSystemNotice(c *ui.Context, key, text string, tones kit.AgentTon
 // renderCodexHistoryEarlierControl replaces the static truncation banner with
 // a divider control that pages older turns into the timeline on demand.
 func (a *Controller) renderAgentHistoryEarlierControl(c *ui.Context, sessionID string, sv *SessionView, tones kit.AgentTones, p kit.Palette, tx locales.Messages) {
+	loading := sv.OlderPull.OlderBusy || sv.OlderPull.PendingOlder != nil
 	label := tx.AgentHistoryLoadEarlier()
-	if sv.OlderPull.OlderBusy {
+	if loading {
 		label = tx.AgentHistoryLoadingEarlier()
 	}
 	key := "chat-history-earlier-" + sessionID
@@ -39,18 +40,18 @@ func (a *Controller) renderAgentHistoryEarlierControl(c *ui.Context, sessionID s
 		ui.Box(c).Grow(1).Height(1).Shrink(0).Background(tones.CardBorder)
 		btn := ui.ButtonBase(c.Key(key+"-btn")).Height(kit.WorkspaceControlSize(c, 24)).Padding(0, 10).Radius(12).
 			AlignItems(ui.Center).Justify(ui.Center).Label(label)
-		if btn.Hovered() && !sv.OlderPull.OlderBusy {
+		if btn.Hovered() && !loading {
 			btn.Background(p.Hover)
 		}
 		btn.Children(func() {
 			color := tones.Secondary
-			if btn.Hovered() && !sv.OlderPull.OlderBusy {
+			if btn.Hovered() && !loading {
 				color = p.Text
 			}
 			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(color).SingleLine()
 		})
 		btn.OnClick(func() {
-			if sv.OlderPull.OlderBusy {
+			if loading {
 				return
 			}
 			if a.AgentOlderUnsupported(sessionID, sv) {
@@ -342,7 +343,13 @@ func (a *Controller) renderAgentTurnErrorBanner(c *ui.Context, tones kit.AgentTo
 				ui.Text(c, tx.AgentVerifyGoogleAccount()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnContainer).SingleLine()
 				kit.ExternalOpenIcon.StandardView(c, p.AccentOnContainer).Shrink(0)
 			})
-			verifyBtn.OnClick(func() { c.Services().OpenURL(verURL) })
+			verifyBtn.OnClick(func() {
+				sid, _ := kit.SplitServerEntityID(sessID)
+				if sid == gateway.LocalServerID && blockID != "" {
+					sid = a.Host.BlockWorkspaceServerIDByID(blockID)
+				}
+				a.AgentOpenInternalURL(blockID, sid, verURL)
+			})
 		}
 		if canRetry {
 			retryBtn := ui.ButtonBase(c.Key("turn-err-retry-"+sessID)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).

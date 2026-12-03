@@ -485,11 +485,27 @@ func (d *Controller) RenderRemoteHostsSettings(c *ui.Context, p kit.Palette, car
 	hosts := d.host.RemoteHostsSnapshot()
 	diags := d.host.RemoteHostDiags()
 
-	d.renderRemoteHostsHeaderAndActions(c, p, tx, len(hosts))
+	var bootGateways []gateway.BootstrapGateway
+	var bootStore *gateway.BootstrapGatewayStore
+	if !d.host.IsDesktopPlatform() && len(hosts) == 0 && d.host.RemoteHostStore() == nil {
+		bootStore = d.host.BootstrapStore()
+		if bootStore != nil {
+			bootGateways = bootStore.List()
+		}
+	}
+	hostCount := len(hosts)
+	if len(bootGateways) > 0 {
+		hostCount = len(bootGateways)
+	}
+
+	d.renderRemoteHostsHeaderAndActions(c, p, tx, hostCount)
 	kit.SettingsCard(c, card, func() {
-		if len(hosts) == 0 {
+		switch {
+		case len(bootGateways) > 0:
+			d.renderMobileBootstrapGatewaysCard(c, p, trackColor, tx, bootStore, bootGateways)
+		case len(hosts) == 0:
 			d.renderRemoteHostsEmptyCard(c, p, tx)
-		} else {
+		default:
 			for i, rec := range hosts {
 				if i > 0 {
 					kit.SettingsRule(c, p)
@@ -506,6 +522,184 @@ func (d *Controller) RenderRemoteHostsSettings(c *ui.Context, p kit.Palette, car
 				d.host.InvalidateAllWindows()
 			})
 		}
+	})
+}
+
+func (d *Controller) renderMobileBootstrapGatewaysCard(
+	c *ui.Context,
+	p kit.Palette,
+	trackColor ui.Color,
+	tx locales.Messages,
+	store *gateway.BootstrapGatewayStore,
+	gateways []gateway.BootstrapGateway,
+) {
+	activeID, _, _, _, _ := d.host.ActiveGatewaySummary()
+	selectedID := strings.TrimSpace(store.SelectedGatewayID())
+	for i, gw := range gateways {
+		if i > 0 {
+			kit.SettingsRule(c, p)
+		}
+		d.renderMobileBootstrapGatewayRow(c, mobileBootstrapGatewayRowOpts{
+			p:          p,
+			trackColor: trackColor,
+			tx:         tx,
+			store:      store,
+			gw:         gw,
+			activeID:   activeID,
+			selectedID: selectedID,
+		})
+	}
+}
+
+type mobileBootstrapGatewayRowOpts struct {
+	p          kit.Palette
+	trackColor ui.Color
+	tx         locales.Messages
+	store      *gateway.BootstrapGatewayStore
+	gw         gateway.BootstrapGateway
+	activeID   string
+	selectedID string
+}
+
+func mobileBootstrapGatewayDisplayName(gw gateway.BootstrapGateway) string {
+	if lbl := kit.DisplayHostLabel(gw.Label); lbl != "" {
+		return lbl
+	}
+	if gw.Card != nil {
+		if lbl := kit.DisplayHostLabel(gw.Card.Label); lbl != "" {
+			return lbl
+		}
+	}
+	if lbl := kit.DisplayHostLabel(gw.HostID); lbl != "" {
+		return lbl
+	}
+	if len(gw.Endpoints) > 0 {
+		if ep := strings.TrimSpace(gw.Endpoints[0]); ep != "" {
+			return ep
+		}
+	}
+	return gw.ID
+}
+
+func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBootstrapGatewayRowOpts) {
+	p, trackColor, tx, store, gw := o.p, o.trackColor, o.tx, o.store, o.gw
+	t := c.Theme()
+	hostDisplay := mobileBootstrapGatewayDisplayName(gw)
+	isSelected := false
+	for _, want := range []string{strings.TrimSpace(o.activeID), o.selectedID} {
+		if want != "" && (strings.EqualFold(gw.ID, want) || (gw.HostID != "" && strings.EqualFold(gw.HostID, want))) {
+			isSelected = true
+			break
+		}
+	}
+
+	now := time.Now()
+	localSnap := d.host.LocalServerSnapshot()
+	_, switching, _ := d.host.IngressSwitchState()
+	dotColor := remotePresenceMutedDotColor(p)
+	pulsing := false
+	var statusLabel string
+	switch {
+	case isSelected && localSnap.Ops.Connecting:
+		dotColor = p.Warning
+		pulsing = true
+		statusLabel = tx.SidebarConnecting()
+	case gw.AuthFailed:
+		dotColor = p.Danger
+		statusLabel = kit.FirstNonEmptyString(gw.AuthError, tx.RemoteStatusAuthFailed())
+	case isSelected:
+		statusLabel = remoteOfflineStatusLabel(tx, now, d.host.IngressPresence())
+	case gw.Card != nil:
+		effState, lastSeenMs, reason := gw.Card.EffectivePresence(now)
+		if effState == kongproto.NodePresenceOnline {
+			dotColor = p.Success
+			statusLabel = tx.SettingsTargetOnlineBadge()
+		} else {
+			if effState == kongproto.NodePresenceRestarting {
+				dotColor = p.Warning
+				pulsing = true
+			}
+			statusLabel = remoteOfflineStatusLabel(tx, now, PresenceView{State: effState, Reason: reason, LastSeenMs: lastSeenMs})
+		}
+	default:
+		statusLabel = kit.RemotePresenceShortStatusLabel(tx, kongproto.NodePresenceUnknown)
+	}
+
+	epText := ""
+	if len(gw.Endpoints) > 0 {
+		epText = gw.Endpoints[0]
+		if len(gw.Endpoints) > 1 {
+			epText = fmt.Sprintf("%s (+%d)", epText, len(gw.Endpoints)-1)
+		}
+	}
+	metaParts := make([]string, 0, 2)
+	if statusLabel != "" {
+		metaParts = append(metaParts, statusLabel)
+	}
+	if epText != "" {
+		metaParts = append(metaParts, epText)
+	}
+
+	ui.Column(c.Key("bootstrap-host-row-"+gw.ID)).FillWidth().Padding(10, 0).Gap(10).AlignItems(ui.Start).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, hostDisplay).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
+				if isSelected {
+					ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(p.Accent.Alpha(.16)).Center().Shrink(0).Children(func() {
+						ui.Text(c, tx.RemoteHostCurrentNodeBadge()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+					})
+				}
+				if srcLabel := hostSourceBadgeText(tx, kongproto.HostRecord{Source: gw.Source}); srcLabel != "" {
+					ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Children(func() {
+						ui.Text(c, srcLabel).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
+					})
+				}
+			})
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+				remoteStatusDot(c, remoteStatusDotOpts{
+					key: "bootstrap-status-dot-" + gw.ID, p: p, color: dotColor, size: 7,
+					pulsing: pulsing, disableMotion: d.host.MotionDisabled(c),
+				})
+				metaTxt := ui.Text(c, strings.Join(metaParts, " · ")).
+					FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…")
+				if epText != "" {
+					metaTxt.Tooltip(epText)
+				}
+			})
+		})
+		ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			if !isSelected {
+				kit.SettingsButton(c, "bootstrap-switch-"+gw.ID, p, tx.GatewayIngressSwitch()).
+					Disabled(switching).
+					OnClick(func() {
+						d.host.TouchHapticSelection(c)
+						d.host.SwitchIngressGatewayAsync(gw.ID)
+					})
+			} else if !localSnap.Ops.Connecting && !switching {
+				kit.SettingsButton(c, "bootstrap-retry-"+gw.ID, p, tx.RemoteRetry()).
+					OnClick(func() {
+						d.host.TouchHapticSelection(c)
+						d.host.StartOrUpdateMobileHostConnector(true)
+					})
+			}
+			if !strings.EqualFold(gw.Source, "icloud") {
+				kit.SettingsDangerButton(c, "bootstrap-remove-"+gw.ID, p, tx.RemoteRemove()).
+					OnClick(func() {
+						d.ConfirmModal.ConfirmTitle = tx.RemoteRemoveConfirmTitle(hostDisplay)
+						d.ConfirmModal.ConfirmDetail = tx.RemoteRemoveConfirmDetail()
+						d.ConfirmModal.ConfirmLabel = tx.RemoteRemove()
+						d.ConfirmModal.ConfirmAction = func() {
+							_ = store.Remove(gw.ID)
+							if isSelected {
+								d.host.StartOrUpdateMobileHostConnector(false)
+							}
+							d.host.InvalidateAllWindows()
+						}
+						d.ConfirmModal.ConfirmOpen = true
+						d.host.InvalidateAllWindows()
+					})
+			}
+		})
 	})
 }
 

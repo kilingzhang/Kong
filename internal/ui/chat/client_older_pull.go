@@ -18,11 +18,15 @@ import (
 // currently rendered. The initial hydrate is capped by a transport budget, so
 // long sessions page the rest of their persisted history on demand.
 func (a *Controller) agentLoadOlderSession(sessionID string) {
+	a.agentLoadOlderSessionWithMode(sessionID, false)
+}
+
+func (a *Controller) agentLoadOlderSessionWithMode(sessionID string, prefetched bool) {
 	if sessionID == "" {
 		return
 	}
 	sv := a.State.EnsureSessionView(sessionID)
-	if sv.OlderPull.OlderBusy || !sv.Truncated || a.AgentOlderUnsupported(sessionID, sv) {
+	if sv.OlderPull.OlderBusy || sv.OlderPull.PendingOlder != nil || !sv.Truncated || a.AgentOlderUnsupported(sessionID, sv) {
 		return
 	}
 	before := sv.OlderPull.OldestLoadedTurnID
@@ -33,11 +37,14 @@ func (a *Controller) agentLoadOlderSession(sessionID string) {
 	if !a.gwMgr.HasControlBackendFor(ownerSID) {
 		return
 	}
+	sv.OlderPull.OlderPullSeq++
+	pullSeq := sv.OlderPull.OlderPullSeq
 	sv.OlderPull.OlderBusy = true
 	sv.OlderPull.OlderError = false
 	sv.ContentSeq++
 	a.Host.InvalidateAllWindows()
 	gen := a.gwMgr.ServerGenFor(ownerSID)
+	started := time.Now()
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
@@ -49,11 +56,15 @@ func (a *Controller) agentLoadOlderSession(sessionID string) {
 		finish := func() {
 			view := a.State.EnsureSessionView(sessionID)
 			defer a.pruneHistoryAfterSessionWork(sessionID)
-			view.OlderPull.OlderBusy = false
-			if a.gwMgr.ServerGenFor(ownerSID) != gen {
+			if a.gwMgr.ServerGenFor(ownerSID) != gen || view.OlderPull.OlderPullSeq != pullSeq {
+				if view.OlderPull.OlderPullSeq == pullSeq {
+					view.OlderPull.OlderBusy = false
+				}
 				a.Host.InvalidateAllWindows()
 				return
 			}
+			view.OlderPull.OlderBusy = false
+			a.recordAgentOlderTurnsDiag(sessionID, before, time.Since(started), res, prefetched, err)
 			if err != nil {
 				if AgentErrIsMethodNotFound(err) {
 					// The app updated before its server did: older-turn paging
@@ -72,6 +83,12 @@ func (a *Controller) agentLoadOlderSession(sessionID string) {
 				a.Host.QueueErrorToast(err)
 				return
 			}
+			if a.hasActiveScrollPaneForSession(sessionID) {
+				resCopy := res
+				view.OlderPull.PendingOlder = &resCopy
+				a.Host.InvalidateAllWindows()
+				return
+			}
 			a.ApplyAgentOlderTurns(sessionID, res)
 		}
 		a.Host.PostHubUIUpdate(finish)
@@ -83,6 +100,15 @@ func (a *Controller) agentLoadOlderSession(sessionID string) {
 	}
 }
 
+func (a *Controller) hasActiveScrollPaneForSession(sessionID string) bool {
+	for _, pv := range a.State.Panes {
+		if pv != nil && pv.ScrollAnchor.LastSessionID == sessionID && pv.Scroll.Active() {
+			return true
+		}
+	}
+	return false
+}
+
 // applyCodexOlderTurns prepends a fetched page to the rendered timeline and
 // keeps the visible scroll position anchored on the previously visible turns.
 func (a *Controller) ApplyAgentOlderTurns(sessionID string, res agentproto.OlderTurnsResult) {
@@ -90,6 +116,7 @@ func (a *Controller) ApplyAgentOlderTurns(sessionID string, res agentproto.Older
 	sv.OlderPull.OlderBusy = false
 	sv.OlderPull.OlderError = false
 	sv.OlderPull.OlderDeferredActiveTurnID = ""
+	sv.OlderPull.PendingOlder = nil
 	sess, _ := a.AgentFindSession(sessionID)
 	seen := make(map[string]bool, len(sv.Items))
 	for _, existing := range sv.Items {
@@ -149,7 +176,7 @@ func (sv *SessionView) OlderAutoDeferred() bool {
 	return sv != nil && sv.OlderPull.OlderDeferredActiveTurnID != "" && sv.ActiveTurnID != "" && sv.OlderPull.OlderDeferredActiveTurnID == sv.ActiveTurnID
 }
 
-func (sv *SessionView) setTurnOmittedFromHydrateTurn(t agentproto.HydrateTurn) {
+func (sv *SessionView) setTurnOmittedFromHydrateTurn(t agentproto.HydrateTurn, preserveBusy bool) {
 	if sv == nil || t.TurnID == "" {
 		return
 	}
@@ -161,7 +188,9 @@ func (sv *SessionView) setTurnOmittedFromHydrateTurn(t agentproto.HydrateTurn) {
 		if existing != nil {
 			existing.Count = t.OmittedItems
 			existing.BeforeItemID = t.OmittedBefore
-			existing.Busy = false
+			if !preserveBusy {
+				existing.Busy = false
+			}
 			existing.Error = false
 			return
 		}
@@ -226,12 +255,14 @@ func (a *Controller) agentLoadTurnItems(sessionID, turnID string) {
 		return
 	}
 	beforeItemID := om.BeforeItemID
+	pullSeq := sv.OlderPull.OlderPullSeq
 	om.Busy = true
 	om.Error = false
 	sv.historyRetention.pullsInFlight++
 	sv.ContentSeq++
 	a.Host.InvalidateAllWindows()
 	gen := a.gwMgr.ServerGenFor(ownerSID)
+	started := time.Now()
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
@@ -245,13 +276,18 @@ func (a *Controller) agentLoadTurnItems(sessionID, turnID string) {
 			view := a.State.EnsureSessionView(sessionID)
 			view.historyRetention.pullsInFlight = max(0, view.historyRetention.pullsInFlight-1)
 			defer a.pruneHistoryAfterSessionWork(sessionID)
+			stalePull := a.gwMgr.ServerGenFor(ownerSID) != gen || view.OlderPull.OlderPullSeq != pullSeq
 			curOm := view.OlderPull.TurnOmitted[turnID]
-			if curOm != nil {
+			if !stalePull && curOm != nil {
 				curOm.Busy = false
 			}
-			if a.gwMgr.ServerGenFor(ownerSID) != gen {
+			if stalePull {
 				a.Host.InvalidateAllWindows()
 				return
+			}
+			elapsed := time.Since(started)
+			if err != nil || elapsed >= 500*time.Millisecond {
+				a.recordAgentPullDiag("turn_items", sessionID, turnID, "", len(res.Items), elapsed, err)
 			}
 			if err != nil {
 				if AgentErrIsMethodNotFound(err) {
@@ -400,6 +436,7 @@ func (a *Controller) agentStartItemDetailPull(sessionID, turnID, itemID string, 
 	if !a.gwMgr.HasControlBackendFor(ownerSID) {
 		return
 	}
+	pullSeq := sv.OlderPull.OlderPullSeq
 	target.DetailMeta.DetailLoading = true
 	target.DetailMeta.DetailError = false
 	sv.OlderPull.ActiveItemPulls++
@@ -409,6 +446,7 @@ func (a *Controller) agentStartItemDetailPull(sessionID, turnID, itemID string, 
 	}
 	gen := a.gwMgr.ServerGenFor(ownerSID)
 	effTurnID := kit.FirstNonEmptyString(turnID, target.TurnID)
+	started := time.Now()
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
@@ -450,13 +488,18 @@ func (a *Controller) agentStartItemDetailPull(sessionID, turnID, itemID string, 
 			view := a.State.EnsureSessionView(sessionID)
 			defer a.pruneHistoryAfterSessionWork(sessionID)
 			view.OlderPull.ActiveItemPulls = max(0, view.OlderPull.ActiveItemPulls-1)
+			stalePull := a.gwMgr.ServerGenFor(ownerSID) != gen || view.OlderPull.OlderPullSeq != pullSeq
 			cur := view.LookupRenderItem(effTurnID, itemID)
-			if cur != nil {
+			if !stalePull && cur != nil {
 				cur.DetailMeta.DetailLoading = false
 			}
-			if a.gwMgr.ServerGenFor(ownerSID) != gen {
+			if stalePull {
 				a.Host.InvalidateAllWindows()
 				return
+			}
+			elapsed := time.Since(started)
+			if pullErr != nil || elapsed >= 500*time.Millisecond {
+				a.recordAgentPullDiag("item_detail", sessionID, effTurnID, itemID, len(rawBuf), elapsed, pullErr)
 			}
 			if pullErr != nil {
 				if AgentErrIsMethodNotFound(pullErr) {

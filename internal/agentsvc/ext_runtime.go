@@ -103,6 +103,12 @@ type skillRootsSyncGate struct {
 	mu sync.Mutex
 }
 
+type queuedExtWakeBinding struct {
+	sessionID      string
+	durableItemID  string
+	bufferedItemID string
+}
+
 type extensionSessionInbox struct {
 	mu             sync.Mutex
 	bySess         map[string][]agentproto.ExtensionInboxItem
@@ -111,6 +117,7 @@ type extensionSessionInbox struct {
 	skillRootsSync skillRootsSyncGate
 	bridge         ExtensionRuntimeBridge
 	receiptWakes   map[string]map[string]bool // event item ID -> wake accepted, or false while in flight
+	queuedWakes    map[string]queuedExtWakeBinding
 }
 
 func newExtensionSessionInbox() *extensionSessionInbox {
@@ -118,6 +125,7 @@ func newExtensionSessionInbox() *extensionSessionInbox {
 		bySess:       make(map[string][]agentproto.ExtensionInboxItem),
 		rates:        make(map[string]*extDeliveryRateState),
 		receiptWakes: make(map[string]map[string]bool),
+		queuedWakes:  make(map[string]queuedExtWakeBinding),
 	}
 }
 

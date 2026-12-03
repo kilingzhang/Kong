@@ -37,6 +37,18 @@ func (sv *SessionView) needsHistoryHydrate() bool {
 	return !sv.Hydration.Hydrated || sv.Hydration.NeedsHydrate || sv.historyRetention.source == sessionHistoryEvicted
 }
 
+// NeedsFullHydrateOnSameEpochReconnect reports whether a hydrated SessionView
+// must re-fetch full turns instead of replaying from LastSeq when reconnecting
+// to the same server epoch.
+func (sv *SessionView) NeedsFullHydrateOnSameEpochReconnect() bool {
+	if sv == nil {
+		return false
+	}
+	return len(sv.Hydration.RepairTurns) > 0 ||
+		sv.historyRetention.source == sessionHistoryEvicted ||
+		(sv.Hydration.DiskCacheOnly && (sv.Hydration.NeedsHydrate || sv.LastSeq == 0))
+}
+
 // workspaceHistoryPins includes companion tabs and a session selected through
 // a related workspace pane, even when neither is in the attach set.
 func (a *Controller) workspaceHistoryPins(wl *kit.WorkspaceLayout) map[string]struct{} {
@@ -81,9 +93,9 @@ func (sv *SessionView) canEvictDetachedHistory() bool {
 	if sv == nil || !sv.Hydration.Hydrated || len(sv.Items) == 0 || sv.historyRetention.source != sessionHistoryLive ||
 		sv.Hydration.DiskCacheOnly || sv.Hydration.Hydrating || sv.Hydration.AttachInFlight ||
 		sv.Hydration.ForceRefreshing || sv.Hydration.AttachDebounceTimer != nil || sv.Hydration.DetachTimer != nil ||
-		sv.historyRetention.pullsInFlight > 0 || sv.OlderPull.OlderBusy || sv.OlderPull.ActiveItemPulls > 0 || sv.RewindInFlight > 0 ||
+		sv.historyRetention.pullsInFlight > 0 || sv.OlderPull.OlderBusy || sv.OlderPull.PendingOlder != nil || sv.OlderPull.ActiveItemPulls > 0 || sv.RewindInFlight > 0 ||
 		sv.ActiveTurnID != "" || sv.Status == "running" || sv.Compacting || sv.Sched.SwarmDeltaInFlight ||
-		len(sv.PendingRequests) > 0 || len(sv.PendingItemApprovals) > 0 || len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.QueueOpInFlight) > 0 {
+		len(sv.PendingRequests) > 0 || len(sv.PendingItemApprovals) > 0 || len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.PendingSystemEvents) > 0 || len(sv.Sched.QueueOpInFlight) > 0 {
 		return false
 	}
 	// Scroll restoration uses absolute pixels; a recent-window hydrate cannot

@@ -444,7 +444,7 @@ func (s *Controller) SettingsTargetLabel(tx locales.Messages, targetID string) s
 				return lbl
 			}
 		}
-		return tx.ServerThisDeviceHeading()
+		return tx.GatewayIngressTitle()
 	default:
 		if gw != nil {
 			return gw.ServerLabel(targetID)

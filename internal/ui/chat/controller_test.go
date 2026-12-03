@@ -48,6 +48,7 @@ type fakeChatHost struct {
 	diagEnabled       bool
 	layout            *kit.WorkspaceLayout
 	clearedWorkingIDs []string
+	openedInternal    [][3]string
 }
 
 func newFakeChatHost() *fakeChatHost {
@@ -93,6 +94,10 @@ func (h *fakeChatHost) IsCompanionBlock(blk *kit.UIBlock) bool   { return false 
 func (h *fakeChatHost) GitPanel() *gitpanel.Controller           { return nil }
 func (h *fakeChatHost) WireInspector() *wireinspector.Controller { return nil }
 func (h *fakeChatHost) MainWindow() *mygo.Window                 { return nil }
+func (h *fakeChatHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
+	h.openedInternal = append(h.openedInternal, [3]string{anchorBlockID, serverID, rawURL})
+	return true
+}
 
 func TestNarrowFeaturePortsSatisfiedByHost(t *testing.T) {
 	var h Host = newFakeChatHost()
@@ -314,11 +319,14 @@ func TestAgentPaneFastModeAndExternalURLValidation(t *testing.T) {
 		t.Fatalf("unchanged fast mode should invalidate instead of saving prefs: prefsChanged=%d invalidated=%d", host.prefsChanged, host.invalidated)
 	}
 
-	if !ctrl.AgentOpenExternalURL("https://example.com/path") {
+	if !ctrl.AgentOpenInternalURL("blk-1", "srv-remote", "https://example.com/path") {
 		t.Fatal("expected valid https URL accepted")
 	}
+	if len(host.openedInternal) != 1 || host.openedInternal[0] != [3]string{"blk-1", "srv-remote", "https://example.com/path"} {
+		t.Fatalf("expected internal browser delegation with context, got %v", host.openedInternal)
+	}
 	for _, bad := range []string{"", "   ", "file:///etc/passwd", "javascript:alert(1)", "https://"} {
-		if ctrl.AgentOpenExternalURL(bad) {
+		if ctrl.AgentOpenInternalURL("blk-1", "srv-remote", bad) {
 			t.Fatalf("expected invalid URL %q rejected", bad)
 		}
 	}

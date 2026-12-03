@@ -188,6 +188,7 @@ func (w *Controller) tryReuseRightPanelSurface(wl *kit.WorkspaceLayout, rp *Righ
 						rp.RevealSurfaceID = existing.ID
 						w.host.FocusChatComposer(subBlk.ID)
 						w.host.RecordWorkspaceNav()
+						w.host.SyncAgentAttachments()
 						w.host.InvalidateAllWindows()
 						return existing.ID, true
 					}
@@ -238,8 +239,18 @@ func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit
 		surf.Title = tx.RpSurfaceBrowser()
 		initURL := strings.TrimSpace(args.arg)
 		nodeID := ""
-		if anchorBlk := w.FindBlockIncludingHidden(args.anchorBlockID); anchorBlk != nil {
-			nodeID = kit.ServerIDForBlock(anchorBlk)
+		targetBlk := w.FindBlockIncludingHidden(args.anchorBlockID)
+		if targetBlk == nil {
+			targetBlk = ownerChat
+		}
+		if targetBlk != nil {
+			nodeID, _, _, _ = w.AgentBlockEffectiveServerAndRoot(targetBlk)
+			if nodeID == "" {
+				nodeID = kit.ServerIDForBlock(targetBlk)
+			}
+		}
+		if nodeID == "" {
+			nodeID = kit.LocalServerID
 		}
 		page, relPath := w.host.ExtNewPageFromPreview(surf.Title, initURL, nodeID, args.preview)
 		if relPath != "" {
@@ -500,14 +511,14 @@ func (w *Controller) ActivateRightPanelSurface(rpID string, rp *RightPanelPane, 
 	if w == nil || rp == nil || surfID == "" {
 		return false
 	}
-	found := false
+	var matched *RightPanelSurface
 	for _, s := range rp.Surfaces {
 		if s.ID == surfID {
-			found = true
+			matched = s
 			break
 		}
 	}
-	if !found {
+	if matched == nil {
 		return false
 	}
 	prevActive := rp.ActiveSurfaceID
@@ -522,6 +533,9 @@ func (w *Controller) ActivateRightPanelSurface(rpID string, rp *RightPanelPane, 
 		w.host.RDOnTabDeactivated(rpID, prevActive)
 	}
 	w.FocusActiveRightPanelSurface(rpID)
+	if matched.Kind == RPKindSideChat {
+		w.host.SyncAgentAttachments()
+	}
 	w.host.RecordWorkspaceNav()
 	w.host.InvalidateAllWindows()
 	return true

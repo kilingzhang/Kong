@@ -221,10 +221,54 @@ func markExpandableItemDetails(items []agentproto.TurnItem) {
 			it.HasDetail = strings.TrimSpace(it.Output) != ""
 		case "collab":
 			it.HasDetail = strings.TrimSpace(it.Text) != "" || strings.TrimSpace(it.Output) != "" || len(it.Subagents) > 0
+		case "hook_prompt":
+			it.HasDetail = strings.TrimSpace(it.Text) != "" || strings.TrimSpace(it.Output) != "" || strings.TrimSpace(it.Query) != ""
 		case "plan":
 			it.HasDetail = strings.TrimSpace(it.Text) != ""
 		}
 	}
+}
+
+// CompactHistoricalTurnTraces strips heavy collapsed tool outputs, diffs, and
+// full thought text from historical turns while marking HasDetail and
+// DetailTruncated so expanding any step pulls its full payload on demand.
+func CompactHistoricalTurnTraces(turns []agentproto.HydrateTurn) {
+	for i := range turns {
+		markExpandableItemDetails(turns[i].Items)
+		shrinkTurnTraceFields(turns[i].Items, 256, 0, 0, 8)
+	}
+}
+
+func turnsHaveShrinkableTrace(turns []agentproto.HydrateTurn) bool {
+	for i := range turns {
+		for j := range turns[i].Items {
+			it := &turns[i].Items[j]
+			for k := range it.Media {
+				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(it.Media[k].URL)), "data:") && len(it.Media[k].URL) > 1024 {
+					return true
+				}
+			}
+			if isPrimaryTurnProseKind(it.Kind) {
+				continue
+			}
+			if it.Kind == agentproto.TurnItemKindNotification {
+				if len(it.Text) > 256 || len(it.Output) > maxNotificationBodyBytes {
+					return true
+				}
+				continue
+			}
+			if len(it.Text) > 256 || it.ThoughtText != "" || len(it.ThoughtSummary) > 160 ||
+				it.Output != "" || len(it.Command) > 256 || len(it.Query) > 256 || len(it.Changes) > 4 {
+				return true
+			}
+			for k := range it.Changes {
+				if it.Changes[k].Diff != "" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 const maxNotificationBodyBytes = 4096
@@ -347,6 +391,71 @@ func shrinkTurnItemFields(items []agentproto.TurnItem, textLimit, diffLimit, max
 	shrinkTurnProseFields(items, textLimit)
 }
 
+func shrinkMultiTurnTracesToFitBudget(res *agentproto.HydrateResult, budget int) bool {
+	if res == nil || len(res.Turns) <= 1 {
+		return false
+	}
+	latestIdx := len(res.Turns) - 1
+	latest := res.Turns[latestIdx]
+	latestIsActive := latest.Status == "running" || (res.ActiveTurnID != "" && latest.TurnID == res.ActiveTurnID)
+	checkTurns := res.Turns
+	if latestIsActive {
+		checkTurns = res.Turns[:latestIdx]
+	}
+	if !turnsHaveShrinkableTrace(checkTurns) {
+		return false
+	}
+	shrunk := make([]agentproto.HydrateTurn, len(res.Turns))
+	for i := range res.Turns {
+		shrunk[i] = cloneTurnForBudget(res.Turns[i])
+		if !latestIsActive || i < latestIdx {
+			markExpandableItemDetails(shrunk[i].Items)
+		}
+	}
+	res.Turns = shrunk
+
+	fits := func() bool {
+		sz, ok := fullHydrateResultSize(res)
+		return !ok || sz <= budget
+	}
+
+	// Phase A: shrink older turns (0 .. n-2) collapsed trace payloads first.
+	for i := 0; i < latestIdx; i++ {
+		shrinkTurnTraceFields(shrunk[i].Items, 256, 0, 0, 8)
+	}
+	if fits() {
+		return true
+	}
+
+	// Phase B: shrink latest completed turn trace ladder while keeping all prose
+	// intact. Never strip an actively running latest turn just to keep older turns.
+	if !latestIsActive {
+		latestPtr := &shrunk[latestIdx]
+		traceSteps := []struct {
+			traceLimit  int
+			outputLimit int
+			diffLimit   int
+			maxChanges  int
+		}{
+			{16 * 1024, 16 * 1024, 8 * 1024, 32},
+			{4 * 1024, 4 * 1024, 2 * 1024, 16},
+			{256, 0, 0, 4},
+		}
+		for _, st := range traceSteps {
+			shrinkTurnTraceFields(latestPtr.Items, st.traceLimit, st.outputLimit, st.diffLimit, st.maxChanges)
+			if fits() {
+				return true
+			}
+		}
+	}
+
+	// Phase C: tighten older turn change lists if still slightly over budget.
+	for i := 0; i < latestIdx; i++ {
+		shrinkTurnTraceFields(shrunk[i].Items, 256, 0, 0, 4)
+	}
+	return fits()
+}
+
 func trimHydrateResultToBudget(res *agentproto.HydrateResult, budget int) {
 	if res == nil || budget <= 0 {
 		return
@@ -365,6 +474,9 @@ func trimHydrateResultToBudget(res *agentproto.HydrateResult, budget int) {
 	}
 
 	if n := len(res.Turns); n > 1 {
+		if shrinkMultiTurnTracesToFitBudget(res, budget) {
+			return
+		}
 		origTurns := res.Turns
 		res.Truncated = true
 		hasEarlier := true

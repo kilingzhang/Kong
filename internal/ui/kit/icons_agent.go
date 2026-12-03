@@ -18,6 +18,16 @@ var (
 				`</svg>`,
 		)),
 	}
+	AgentFolderRemoveIcon = IconRef{
+		Symbol: "folder.badge.minus",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M1.75 4.25A1.5 1.5 0 0 1 3.25 2.75h2.72a1.25 1.25 0 0 1 .95.44l.83.97a.75.75 0 0 0 .57.26h4.43a1.5 1.5 0 0 1 1.5 1.5v2.35M8.6 13.5H3.25a1.5 1.5 0 0 1-1.5-1.5V4.25"/>` +
+				`<path d="M10.25 11.75h4.25"/>` +
+				`</svg>`,
+		)),
+	}
 	AgentCheckIcon = IconRef{
 		Symbol: "checkmark",
 		Weight: sfsymbols.Medium,

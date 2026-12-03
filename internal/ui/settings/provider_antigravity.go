@@ -128,6 +128,7 @@ type antigravityAccountActionProps struct {
 	needsKey          bool
 	busy              bool
 	hasControlBackend bool
+	openAuthURL       func(string)
 	runTargetAgy      func(method string, payload any, timeout time.Duration, invalidate bool)
 	onCopied          func()
 }
@@ -162,7 +163,11 @@ func renderAntigravityAccountStatusActions(c *ui.Context, p kit.Palette, tx loca
 		if props.waiting {
 			if props.authURL != "" {
 				kit.SettingsPrimaryButton(c, "agy-acct-open-url", p, tx.AgyBannerOpenLinkAction()).
-					OnClick(func() { services.OpenURL(props.authURL) })
+					OnClick(func() {
+						if props.openAuthURL != nil {
+							props.openAuthURL(props.authURL)
+						}
+					})
 				kit.SettingsButton(c, "agy-acct-copy-url", p, tx.AgyBannerCopyLinkAction()).
 					OnClick(func() {
 						services.WriteClipboard(props.authURL)
@@ -206,7 +211,6 @@ func renderAntigravityAccountStatusActions(c *ui.Context, p kit.Palette, tx loca
 
 func (s *Controller) antigravityAccountSettingsSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := s.host.Tx(c)
-	services := c.Services()
 	disableMotion := s.host.MotionDisabled(c)
 	previewSID := s.SettingsPreviewServerID()
 	st, loaded := s.host.AntigravityStatusForServer(previewSID)
@@ -277,7 +281,7 @@ func (s *Controller) antigravityAccountSettingsSection(c *ui.Context, p kit.Pale
 		rt := s.host.ProviderRuntime()
 		if waiting && authURL != "" && rt.RuntimeReady && rt.ProviderStat != nil && rt.ProviderStat.AntigravityAutoOpened != authURL {
 			rt.ProviderStat.AntigravityAutoOpened = authURL
-			services.OpenURL(authURL)
+			s.host.OpenInternalBrowserURL(previewSID, authURL)
 		}
 
 		ui.Row(c.Key("agy-account-status-row")).Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -294,8 +298,10 @@ func (s *Controller) antigravityAccountSettingsSection(c *ui.Context, p kit.Pale
 			})
 			renderAntigravityAccountStatusActions(c, p, tx, antigravityAccountActionProps{
 				st: st, authURL: authURL, waiting: waiting, needsKey: needsKey,
-				busy: busy, hasControlBackend: hasControlBackend, runTargetAgy: runTargetAgy,
-				onCopied: func() { s.host.QueueToast("success", tx.ServerCopied(), "") },
+				busy: busy, hasControlBackend: hasControlBackend,
+				openAuthURL:  func(u string) { s.host.OpenInternalBrowserURL(previewSID, u) },
+				runTargetAgy: runTargetAgy,
+				onCopied:     func() { s.host.QueueToast("success", tx.ServerCopied(), "") },
 			})
 		})
 

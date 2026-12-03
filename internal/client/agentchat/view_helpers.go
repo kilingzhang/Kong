@@ -381,6 +381,16 @@ func MergeServerQueuedTurns(cur, incoming []agentproto.QueuedTurn) []agentproto.
 	return merged
 }
 
+// ClonePendingSystemEvents returns a shallow copy of pending system events (nil when empty).
+func ClonePendingSystemEvents(list []agentproto.PendingSystemEvent) []agentproto.PendingSystemEvent {
+	return agentproto.ClonePendingSystemEventSlice(list)
+}
+
+// PendingSystemEventsEqual reports whether two PendingSystemEvent slices are identical.
+func PendingSystemEventsEqual(a, b []agentproto.PendingSystemEvent) bool {
+	return slices.Equal(a, b)
+}
+
 // ScanSkillTokens extracts valid "$skill" tokens from draft matching enabled project skills.
 func ScanSkillTokens(draft string, skills []agentproto.SkillMeta) []SkillToken {
 	if len(skills) == 0 || !strings.Contains(draft, "$") {

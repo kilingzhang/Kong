@@ -9,6 +9,7 @@ import (
 	"kong/internal/agentsvc"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -147,5 +148,76 @@ func TestAntigravityThreadReadDoesNotDuplicateActiveTurn(t *testing.T) {
 	}
 	if readRes.Thread.TurnCount != 1 || len(readRes.Items) != 1 {
 		t.Fatalf("Antigravity ReadThreadHistory got %d turns / %d items (%+v), want 1 live turn", readRes.Thread.TurnCount, len(readRes.Items), readRes)
+	}
+}
+
+func TestParseAntigravityTranscriptCachesStatAndStreamsOversizedLines(t *testing.T) {
+	dir := t.TempDir()
+	transcriptPath := filepath.Join(dir, "transcript.jsonl")
+	hugePayload := strings.Repeat("x", 9*1024*1024) // > 8 MiB bufio.Scanner limit
+	row1, _ := json.Marshal(map[string]any{
+		"step_index": 1,
+		"type":       "USER_INPUT",
+		"content":    "Turn 1 prompt",
+		"created_at": time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	rowHuge, _ := json.Marshal(map[string]any{
+		"step_index": 2,
+		"type":       "PLANNER_RESPONSE",
+		"content":    hugePayload,
+	})
+	row2, _ := json.Marshal(map[string]any{
+		"step_index": 3,
+		"type":       "USER_INPUT",
+		"content":    "Turn 2 after huge line",
+		"created_at": time.Now().UTC().Add(time.Second).Format(time.RFC3339Nano),
+	})
+	row2Ans, _ := json.Marshal(map[string]any{
+		"step_index": 4,
+		"type":       "PLANNER_RESPONSE",
+		"content":    "Turn 2 reply intact",
+	})
+	var sb strings.Builder
+	sb.Write(row1)
+	sb.WriteByte('\n')
+	sb.Write(rowHuge)
+	sb.WriteByte('\n')
+	sb.Write(row2)
+	sb.WriteByte('\n')
+	sb.Write(row2Ans)
+	sb.WriteByte('\n')
+	if err := os.WriteFile(transcriptPath, []byte(sb.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	turns1 := parseAntigravityTranscriptJSONL(transcriptPath, "conv-big")
+	if len(turns1) != 2 || len(turns1[1].Items) < 2 || turns1[1].Items[1].Text != "Turn 2 reply intact" {
+		t.Fatalf("expected 2 turns with intact turn after >9 MiB line, got %+v", turns1)
+	}
+	// Mutating returned turns must not pollute the cache entry.
+	turns1[1].Items[1].Text = "mutated-by-caller"
+	turnsCached := parseAntigravityTranscriptJSONL(transcriptPath, "conv-big")
+	if len(turnsCached) != 2 || turnsCached[1].Items[1].Text != "Turn 2 reply intact" {
+		t.Fatalf("cache hit polluted by caller mutation: %+v", turnsCached)
+	}
+
+	// Updating file content/mtime must invalidate cache cleanly.
+	row3, _ := json.Marshal(map[string]any{
+		"step_index": 5,
+		"type":       "USER_INPUT",
+		"content":    "Turn 3 appended",
+		"created_at": time.Now().UTC().Add(2 * time.Second).Format(time.RFC3339Nano),
+	})
+	sb.Write(row3)
+	sb.WriteByte('\n')
+	if err := os.WriteFile(transcriptPath, []byte(sb.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(transcriptPath, future, future)
+
+	turnsUpdated := parseAntigravityTranscriptJSONL(transcriptPath, "conv-big")
+	if len(turnsUpdated) != 3 || turnsUpdated[2].Items[0].Text != "Turn 3 appended" {
+		t.Fatalf("expected updated transcript to invalidate cache and load 3 turns, got %+v", turnsUpdated)
 	}
 }

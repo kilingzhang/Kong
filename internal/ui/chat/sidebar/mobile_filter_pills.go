@@ -82,7 +82,7 @@ func (s *Controller) renderMobileStatusFilterPills(c *ui.Context, t *ui.Theme, p
 func (s *Controller) matchPhoneStatusFilter(sess agentproto.Session, filter kit.PhoneSessionFilter) bool {
 	switch filter {
 	case kit.PhoneFilterRunning:
-		return sess.Status == "running"
+		return kit.SessionHasActiveWork(sess)
 	case kit.PhoneFilterApproval:
 		return sess.PendingCount > 0 || s.h.SessionViewInfo(sess.ID).PendingRequests > 0
 	case kit.PhoneFilterSettled:
@@ -92,11 +92,18 @@ func (s *Controller) matchPhoneStatusFilter(sess agentproto.Session, filter kit.
 	}
 }
 
-func (s *Controller) filterSessionSlice(filter kit.PhoneSessionFilter, src []agentproto.Session) []agentproto.Session {
-	var out []agentproto.Session
-	for _, sess := range src {
-		if s.matchPhoneStatusFilter(sess, filter) {
-			out = append(out, sess)
+func (s *Controller) filterFamilySlice(filter kit.PhoneSessionFilter, src []SessionFamily) []SessionFamily {
+	var out []SessionFamily
+	for _, fam := range src {
+		parentMatch := s.matchPhoneStatusFilter(fam.Parent, filter)
+		var children []agentproto.Session
+		for _, ch := range fam.Children {
+			if s.matchPhoneStatusFilter(ch, filter) {
+				children = append(children, ch)
+			}
+		}
+		if parentMatch || len(children) > 0 {
+			out = append(out, SessionFamily{Parent: fam.Parent, Children: children})
 		}
 	}
 	return out
@@ -104,18 +111,18 @@ func (s *Controller) filterSessionSlice(filter kit.PhoneSessionFilter, src []age
 
 func (s *Controller) filterPhoneSessionBuckets(
 	filter kit.PhoneSessionFilter,
-	pinned, recents, working, scheduled, older, settled []agentproto.Session,
-) ([]agentproto.Session, []agentproto.Session, []agentproto.Session, []agentproto.Session, []agentproto.Session, []agentproto.Session) {
-	return s.filterSessionSlice(filter, pinned),
-		s.filterSessionSlice(filter, recents),
-		s.filterSessionSlice(filter, working),
-		s.filterSessionSlice(filter, scheduled),
-		s.filterSessionSlice(filter, older),
-		s.filterSessionSlice(filter, settled)
+	pinned, recents, working, scheduled, older, settled []SessionFamily,
+) ([]SessionFamily, []SessionFamily, []SessionFamily, []SessionFamily, []SessionFamily, []SessionFamily) {
+	return s.filterFamilySlice(filter, pinned),
+		s.filterFamilySlice(filter, recents),
+		s.filterFamilySlice(filter, working),
+		s.filterFamilySlice(filter, scheduled),
+		s.filterFamilySlice(filter, older),
+		s.filterFamilySlice(filter, settled)
 }
 
 func (s *Controller) renderPhoneFilteredShelf(c *ui.Context, sec sidebarSectionArgs, spec phoneFilteredShelfSpec) float32 {
-	if len(sec.sessions) == 0 {
+	if len(sec.families) == 0 {
 		return 0
 	}
 	rowGap := float32(2)
@@ -126,12 +133,12 @@ func (s *Controller) renderPhoneFilteredShelf(c *ui.Context, sec sidebarSectionA
 	rowsTopY := sec.sectionY + hdrH + rowGap
 	ui.Column(c.Key(spec.secKey)).Gap(rowGap).MinWidth(0).Shrink(0).Children(func() {
 		s.renderAgentShelfHeader(c, sec.sideTones, sec.m, spec.hdrKey, spec.label)
-		s.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{
+		s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
 			t:               sec.t,
 			p:               sec.p,
 			m:               sec.m,
 			tx:              sec.tx,
-			sessions:        sec.sessions,
+			families:        sec.families,
 			activeSessionID: sec.activeSessionID,
 			keyPrefix:       spec.rowsPrefix,
 			compact:         spec.compact,
@@ -141,18 +148,18 @@ func (s *Controller) renderPhoneFilteredShelf(c *ui.Context, sec sidebarSectionA
 			viewH:           sec.viewH,
 			rowsTopY:        rowsTopY,
 			rowGap:          rowGap,
+			drag:            sec.drag,
 		})
 	})
-	rowH := s.sidebarSessionRowHeight(c, sec.m, spec.compact)
-	return hdrH + float32(len(sec.sessions))*(rowH+rowGap)
+	return hdrH + rowGap + s.sectionFamiliesHeight(c, sec.m, spec.compact, sec.families, rowGap, sec.activeSessionID)
 }
 
 type phoneFilteredShelvesArgs struct {
 	baseSec   sidebarSectionArgs
-	working   []agentproto.Session
-	scheduled []agentproto.Session
-	older     []agentproto.Session
-	settled   []agentproto.Session
+	working   []SessionFamily
+	scheduled []SessionFamily
+	older     []SessionFamily
+	settled   []SessionFamily
 	curY      float32
 	listGap   float32
 }
@@ -161,7 +168,7 @@ func (s *Controller) renderPhoneFilteredShelves(c *ui.Context, args phoneFiltere
 	tx := args.baseSec.tx
 	curY := args.curY
 	shelves := []struct {
-		sessions []agentproto.Session
+		families []SessionFamily
 		spec     phoneFilteredShelfSpec
 	}{
 		{args.working, phoneFilteredShelfSpec{secKey: "sidebar-working-filtered", hdrKey: "sidebar-working-hdr", label: tx.SidebarWorkingShelf(), rowsPrefix: "work-sess-"}},
@@ -169,22 +176,22 @@ func (s *Controller) renderPhoneFilteredShelves(c *ui.Context, args phoneFiltere
 		{args.older, phoneFilteredShelfSpec{secKey: "sidebar-older-filtered", hdrKey: "sidebar-older-hdr", label: tx.SidebarOlderShelf(), rowsPrefix: "older-sess-"}},
 	}
 	for _, entry := range shelves {
-		if len(entry.sessions) == 0 {
+		if len(entry.families) == 0 {
 			continue
 		}
 		sec := args.baseSec
-		sec.sessions, sec.sectionY = entry.sessions, curY
+		sec.families, sec.sectionY = entry.families, curY
 		curY += s.renderPhoneFilteredShelf(c, sec, entry.spec) + args.listGap
 	}
 	if s.search.PhoneStatusFilter == kit.PhoneFilterSettled && len(args.settled) > 0 {
 		sec := args.baseSec
-		sec.sessions, sec.sectionY = args.settled, curY
+		sec.families, sec.sectionY = args.settled, curY
 		s.renderPhoneFilteredShelf(c, sec, phoneFilteredShelfSpec{secKey: "sidebar-settled-filtered", hdrKey: "sidebar-settled-hdr", label: tx.SidebarSettledShelf(), rowsPrefix: "settled-sess-", compact: true})
 		return
 	}
 	if len(args.settled) > 0 || s.shelves.SettledExpanded {
 		sec := args.baseSec
-		sec.sessions, sec.sectionY = args.settled, curY
+		sec.families, sec.sectionY = args.settled, curY
 		s.renderAgentSettledDrawer(c, sec)
 	}
 }

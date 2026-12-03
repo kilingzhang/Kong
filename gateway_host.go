@@ -412,7 +412,7 @@ func (h *gatewayHost) ResetServerSessionsForReattach(sid string, sameEpoch bool)
 			view.Hydration.AttachInFlight = false
 			view.Hydration.Hydrating = false
 			if sameEpoch && view.Hydration.Hydrated {
-				view.Hydration.NeedsHydrate = false
+				view.Hydration.NeedsHydrate = view.NeedsFullHydrateOnSameEpochReconnect()
 			} else {
 				view.LastSeq = 0
 				if view.Hydration.Hydrated {

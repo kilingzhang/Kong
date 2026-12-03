@@ -74,7 +74,7 @@ var (
 
 var flateWriterPool = sync.Pool{
 	New: func() any {
-		w, _ := flate.NewWriter(io.Discard, flate.BestSpeed)
+		w, _ := flate.NewWriter(io.Discard, 4)
 		return w
 	},
 }

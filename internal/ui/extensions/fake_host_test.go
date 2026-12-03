@@ -3,6 +3,7 @@ package extensions
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"time"
 
@@ -16,15 +17,31 @@ import (
 	"kong/locales"
 )
 
+type openedBrowserCall struct {
+	anchorBlockID string
+	page          *PageSurface
+}
+
+type loopbackCall struct {
+	nodeID  string
+	port    int
+	subpath string
+}
+
 type fakeHost struct {
-	mu               sync.Mutex
+	mu                 sync.Mutex
 	desktop            bool
 	darkTheme          bool
 	runtimeReady       bool
 	minimized          bool
 	locale             string
 	openedExternalURLs []string
-	hasBackend       map[string]bool
+	openedBrowserPages []openedBrowserCall
+	showMainCalls      int
+	hasActiveKongd     bool
+	bridgedPorts       []loopbackCall
+	closedBridgePorts  []loopbackCall
+	hasBackend         map[string]bool
 	hasGateway       bool
 	catalogs         map[string][]kongrpc.ExtensionStatusInfo
 	blockExists      map[string]bool
@@ -110,6 +127,11 @@ func (f *fakeHost) DismissCompactSidebar()           {}
 func (f *fakeHost) QueueErrorToast(title, body string) {
 	f.toasts = append(f.toasts, [2]string{title, body})
 }
+func (f *fakeHost) ShowMainWindow() {
+	f.mu.Lock()
+	f.showMainCalls++
+	f.mu.Unlock()
+}
 func (f *fakeHost) OpenExternalURL(rawURL string) {
 	f.mu.Lock()
 	f.openedExternalURLs = append(f.openedExternalURLs, rawURL)
@@ -150,7 +172,16 @@ func (f *fakeHost) SessionArtideckReviewCard(sessionID, kind, slug string) *agen
 	return f.sessionCards[sessionID+":"+kind+"/"+slug]
 }
 func (f *fakeHost) RightPanelPages() []*PageSurface { return f.rpPages }
-func (f *fakeHost) OpenRightPanelBrowserPage(string, *PageSurface) string {
+func (f *fakeHost) OpenRightPanelBrowserPage(anchorBlockID string, page *PageSurface) string {
+	f.mu.Lock()
+	f.openedBrowserPages = append(f.openedBrowserPages, openedBrowserCall{
+		anchorBlockID: anchorBlockID,
+		page:          page,
+	})
+	if page != nil {
+		f.rpPages = append(f.rpPages, page)
+	}
+	f.mu.Unlock()
 	return f.openedRPID
 }
 func (f *fakeHost) OpenRightPanelSurfaceWithPreview(string, string, *ArtifactPreview) string {
@@ -203,12 +234,19 @@ func (f *fakeHost) CallGatewayLocal(context.Context, string, any, any) (uint64, 
 	return 1, nil
 }
 func (f *fakeHost) MainWindow() *mygo.Window      { return nil }
-func (f *fakeHost) HasActiveKongdClient() bool    { return false }
+func (f *fakeHost) HasActiveKongdClient() bool    { return f.hasActiveKongd }
 func (f *fakeHost) TargetNodeID(id string) string { return id }
-func (f *fakeHost) EnsureLoopbackPortURL(_ string, port int, subpath string) (string, error) {
-	return "http://127.0.0.1" + subpath, nil
+func (f *fakeHost) EnsureLoopbackPortURL(nodeID string, port int, subpath string) (string, error) {
+	f.mu.Lock()
+	f.bridgedPorts = append(f.bridgedPorts, loopbackCall{nodeID: nodeID, port: port, subpath: subpath})
+	f.mu.Unlock()
+	return fmt.Sprintf("http://127.0.0.1:%d%s", 50000+port%10000, subpath), nil
 }
-func (f *fakeHost) CloseLoopbackPort(string, int) {}
+func (f *fakeHost) CloseLoopbackPort(nodeID string, port int) {
+	f.mu.Lock()
+	f.closedBridgePorts = append(f.closedBridgePorts, loopbackCall{nodeID: nodeID, port: port})
+	f.mu.Unlock()
+}
 func (f *fakeHost) EnsureExtURL(serverID string, req kongrpc.PluginIssueViewTicketInput, ticket kongrpc.PluginIssueViewTicketOutput) (string, error) {
 	if f.ensureExtURLFn != nil {
 		return f.ensureExtURLFn(serverID, req, ticket)

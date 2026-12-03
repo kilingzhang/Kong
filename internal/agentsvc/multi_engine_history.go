@@ -8,6 +8,7 @@ import (
 	"kong/internal/agentproto"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,8 +31,9 @@ func (s *Service) hydrateMultiEngineSession(ctx context.Context, sess agentproto
 		ActiveTurnID:    s.activeTurn(sess.ID),
 		PendingRequests: s.PendingRequests(sess.ID),
 		AnsweredInputs:  s.answeredInputsForSession(sess.ID),
-		QueuedTurns:     s.QueuedTurns(sess.ID),
-		TokenUsage:      s.tokenUsageForSession(sess.ID),
+		QueuedTurns:         s.QueuedTurns(sess.ID),
+		PendingSystemEvents: s.PendingSystemEvents(sess.ID),
+		TokenUsage:          s.tokenUsageForSession(sess.ID),
 		Goal:            agentproto.CloneGoal(sess.Schedulers.Goal),
 		LastSeq:         s.SessionLastSeq(sess.ID),
 	}
@@ -68,9 +70,10 @@ func (s *Service) hydrateMultiEngineSession(ctx context.Context, sess agentproto
 	res.PendingRequests = s.PendingRequests(sess.ID)
 	res.AnsweredInputs = s.answeredInputsForSession(sess.ID)
 	res.QueuedTurns = s.QueuedTurns(sess.ID)
+	res.PendingSystemEvents = s.PendingSystemEvents(sess.ID)
 	res.Warnings = s.sessionWarnings(sess.ID)
 	res.ModelReroute = s.sessionModelReroute(sess.ID)
-	if res.ActiveTurnID == "" && res.Session.Status == "idle" && len(res.QueuedTurns) == 0 && !res.Session.IsCreation() {
+	if res.ActiveTurnID == "" && res.Session.Status == "idle" && len(res.QueuedTurns) == 0 && len(res.PendingSystemEvents) == 0 && !res.Session.IsCreation() {
 		if ps := s.promptSuggestionForSession(sess.ID); ps != nil {
 			if len(res.Turns) == 0 || res.Turns[len(res.Turns)-1].TurnID == ps.TurnID {
 				res.PromptSuggestion = ps
@@ -92,7 +95,16 @@ func (s *Service) loadMultiEngineTurnBuckets(
 	if len(engines) == 0 {
 		engines = []string{sess.EffectiveEngine()}
 	}
+	return s.loadMultiEngineTurnBucketsForEngines(ctx, sess, proj, engines, allowSpawnCodex)
+}
 
+func (s *Service) loadMultiEngineTurnBucketsForEngines(
+	ctx context.Context,
+	sess agentproto.Session,
+	proj agentproto.Project,
+	engines []string,
+	allowSpawnCodex bool,
+) ([]multiEngineTurnBucket, *agentproto.TokenUsageSnapshot, string) {
 	bindingCreatedByEngine := make(map[string]int64, len(sess.ProviderThreads))
 	for _, pt := range sess.ProviderThreads {
 		eng := agentproto.EngineForProfile(agentproto.ExecutionProfile{
@@ -105,12 +117,48 @@ func (s *Service) loadMultiEngineTurnBuckets(
 		}
 	}
 
+	reqs := make([]string, 0, len(engines))
+	loadedACP := false
+	for _, eng := range engines {
+		if isNonAntigravityACPEngine(eng) {
+			if loadedACP {
+				continue
+			}
+			loadedACP = true
+		}
+		reqs = append(reqs, eng)
+	}
+
+	type engineLoadRes struct {
+		snap HistorySnapshot
+		ok   bool
+	}
+	results := make([]engineLoadRes, len(reqs))
+	if len(reqs) == 1 {
+		snap, ok, err := s.loadPersistedHistoryForEngine(ctx, reqs[0], sess, proj, HistoryLoadOptions{AllowSpawn: allowSpawnCodex})
+		if err == nil && ok {
+			results[0] = engineLoadRes{snap: snap, ok: true}
+		}
+	} else if len(reqs) > 1 {
+		var wg sync.WaitGroup
+		for i, eng := range reqs {
+			wg.Add(1)
+			go func(idx int, engineName string) {
+				defer wg.Done()
+				snap, ok, err := s.loadPersistedHistoryForEngine(ctx, engineName, sess, proj, HistoryLoadOptions{AllowSpawn: allowSpawnCodex})
+				if err == nil && ok {
+					results[idx] = engineLoadRes{snap: snap, ok: true}
+				}
+			}(i, eng)
+		}
+		wg.Wait()
+	}
+
 	activeEngine := sess.EffectiveEngine()
 	var (
 		buckets       []multiEngineTurnBucket
 		tokenFallback *agentproto.TokenUsageSnapshot
 		diffFallback  string
-		loadedACP     bool
 	)
 	recordFallback := func(eng string, usage *agentproto.TokenUsageSnapshot, diff string) {
 		if eng == activeEngine {
@@ -129,24 +177,17 @@ func (s *Service) loadMultiEngineTurnBuckets(
 			diffFallback = diff
 		}
 	}
-
-	for _, eng := range engines {
-		if isNonAntigravityACPEngine(eng) {
-			if loadedACP {
-				continue
-			}
-			loadedACP = true
-		}
-		snap, ok, err := s.loadPersistedHistoryForEngine(ctx, eng, sess, proj, HistoryLoadOptions{AllowSpawn: allowSpawnCodex})
-		if err != nil || !ok {
+	for i, eng := range reqs {
+		r := results[i]
+		if !r.ok {
 			continue
 		}
-		recordFallback(eng, snap.TokenUsage, snap.TurnDiff)
-		if len(snap.Turns) > 0 {
+		recordFallback(eng, r.snap.TokenUsage, r.snap.TurnDiff)
+		if len(r.snap.Turns) > 0 {
 			buckets = append(buckets, multiEngineTurnBucket{
 				engine:           eng,
 				bindingCreatedAt: bindingCreatedByEngine[eng],
-				turns:            snap.Turns,
+				turns:            r.snap.Turns,
 			})
 		}
 	}
@@ -295,29 +336,162 @@ func (s *Service) collectSessionTurnsForHandoff(
 	return allTurns, "full_thread_summary"
 }
 
+func findMultiEngineTurnMatch(turns []agentproto.HydrateTurn, cleanTurnID, cleanItemID string) (agentproto.HydrateTurn, bool) {
+	for _, t := range turns {
+		if cleanTurnID != "" && t.TurnID != cleanTurnID {
+			continue
+		}
+		if cleanItemID == "" {
+			return t, true
+		}
+		for _, it := range t.Items {
+			if it.ID == cleanItemID {
+				return t, true
+			}
+		}
+	}
+	return agentproto.HydrateTurn{}, false
+}
+
+func (s *Service) codexHistoryPageProvider(sess agentproto.Session) (HistoryPageProvider, bool) {
+	if sess.NativeThreadIDForEngine(agentproto.EngineCodex) == "" {
+		return nil, false
+	}
+	drv, ok := s.DriverForEngine(agentproto.EngineCodex)
+	if !ok || drv == nil {
+		return nil, false
+	}
+	hp, ok := drv.(HistoryPageProvider)
+	return hp, ok
+}
+
+func (s *Service) loadOlderMultiEngineTurns(ctx context.Context, sess agentproto.Session, proj agentproto.Project, beforeTurnID string, budget int) (agentproto.OlderTurnsResult, error) {
+	cleanBefore := strings.TrimSpace(beforeTurnID)
+	if cleanBefore == "" {
+		return agentproto.OlderTurnsResult{}, nil
+	}
+	if budget <= 0 {
+		budget = olderTurnsBudgetBytes
+	}
+	buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, sess, proj, true)
+	allTurns := mergeChronologicalMultiEngineTurns(buckets)
+	allTurns, _ = s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), allTurns)
+	allTurns = s.overlayPersistedSchedulerEvents(sess.ID, allTurns)
+
+	codexDrv, codexPagingOK := s.codexHistoryPageProvider(sess)
+	codexOldestID, codexBucketLen := "", 0
+	for _, b := range buckets {
+		if b.engine == agentproto.EngineCodex && len(b.turns) > 0 {
+			codexBucketLen = len(b.turns)
+			codexOldestID = strings.TrimSpace(b.turns[0].TurnID)
+			break
+		}
+	}
+
+	idx := -1
+	for i, t := range allTurns {
+		if t.TurnID == cleanBefore {
+			idx = i
+			break
+		}
+	}
+	if codexPagingOK && (idx == 0 || idx < 0 || (codexBucketLen >= 50 && cleanBefore == codexOldestID)) {
+		res, err := codexDrv.LoadOlderTurns(ctx, sess, proj, cleanBefore, budget)
+		if err != nil {
+			return agentproto.OlderTurnsResult{}, err
+		}
+		if idx > 0 && !res.HasMore {
+			olderNonCodex := allTurns[:idx]
+			combined := make([]agentproto.HydrateTurn, 0, len(olderNonCodex)+len(res.Turns))
+			for _, t := range olderNonCodex {
+				combined = append(combined, cloneTurnForBudget(t))
+			}
+			combined = append(combined, res.Turns...)
+			stripConversationContextFromTurns(combined, sess)
+			CompactHistoricalTurnTraces(combined)
+			if len(combined) > olderTurnsTargetTurns {
+				combined = combined[len(combined)-olderTurnsTargetTurns:]
+			}
+			trimRes := agentproto.HydrateResult{Turns: combined}
+			trimHydrateResultToBudget(&trimRes, budget)
+			return agentproto.OlderTurnsResult{
+				Turns:   trimRes.Turns,
+				HasMore: len(trimRes.Turns) < len(olderNonCodex)+len(res.Turns),
+			}, nil
+		}
+		if len(res.Turns) > 0 || idx <= 0 {
+			return res, nil
+		}
+	}
+	if idx <= 0 {
+		return agentproto.OlderTurnsResult{}, nil
+	}
+	olderAll := allTurns[:idx]
+	start := max(0, len(olderAll)-olderTurnsTargetTurns)
+	slice := make([]agentproto.HydrateTurn, len(olderAll[start:]))
+	for i, t := range olderAll[start:] {
+		slice[i] = cloneTurnForBudget(t)
+	}
+	stripConversationContextFromTurns(slice, sess)
+	CompactHistoricalTurnTraces(slice)
+	res := agentproto.HydrateResult{Turns: slice}
+	trimHydrateResultToBudget(&res, budget)
+	hasMore := len(res.Turns) < len(olderAll)
+	if !hasMore && codexPagingOK && codexBucketLen >= 50 && codexOldestID != "" && olderAll[0].TurnID == codexOldestID {
+		hasMore = true
+	}
+	return agentproto.OlderTurnsResult{
+		Turns:   res.Turns,
+		HasMore: hasMore,
+	}, nil
+}
+
 func (s *Service) loadSingleHydratedTurnMultiEngine(
 	ctx context.Context,
 	sess agentproto.Session,
 	proj agentproto.Project,
 	cleanTurnID string,
 	cleanItemID string,
+	textCap int,
+	outputCap int,
 ) (agentproto.HydrateTurn, bool, error) {
-	buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, sess, proj, true)
-	turns := mergeChronologicalMultiEngineTurns(buckets)
-	turns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", turns)
-	stripConversationContextFromTurns(turns, sess)
-	for _, t := range turns {
-		if cleanTurnID != "" && t.TurnID != cleanTurnID {
+	engines := sess.DistinctProviderEngines()
+	localEngines := make([]string, 0, len(engines))
+	hasCodex := false
+	for _, eng := range engines {
+		if agentproto.NormalizeEngine(eng) == agentproto.EngineCodex {
+			hasCodex = true
 			continue
 		}
-		if cleanItemID == "" {
-			return t, true, nil
+		localEngines = append(localEngines, eng)
+	}
+	var localTurns []agentproto.HydrateTurn
+	if len(localEngines) > 0 {
+		localBuckets, _, _ := s.loadMultiEngineTurnBucketsForEngines(ctx, sess, proj, localEngines, false)
+		localTurns = mergeChronologicalMultiEngineTurns(localBuckets)
+	}
+	localTurns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", localTurns)
+	stripConversationContextFromTurns(localTurns, sess)
+	if match, ok := findMultiEngineTurnMatch(localTurns, cleanTurnID, cleanItemID); ok {
+		return match, true, nil
+	}
+	if !hasCodex || sess.NativeThreadIDForEngine(agentproto.EngineCodex) == "" {
+		return agentproto.HydrateTurn{}, false, nil
+	}
+	if codexDrv, ok := s.codexHistoryPageProvider(sess); ok {
+		match, found, err := codexDrv.LoadSingleHydratedTurn(ctx, sess, proj, cleanTurnID, cleanItemID, textCap, outputCap)
+		if err != nil {
+			return agentproto.HydrateTurn{}, false, err
 		}
-		for _, it := range t.Items {
-			if it.ID == cleanItemID {
-				return t, true, nil
-			}
+		if found {
+			return match, true, nil
 		}
+	}
+	codexBuckets, _, _ := s.loadMultiEngineTurnBucketsForEngines(ctx, sess, proj, []string{agentproto.EngineCodex}, true)
+	codexTurns := mergeChronologicalMultiEngineTurns(codexBuckets)
+	stripConversationContextFromTurns(codexTurns, sess)
+	if match, ok := findMultiEngineTurnMatch(codexTurns, cleanTurnID, cleanItemID); ok {
+		return match, true, nil
 	}
 	return agentproto.HydrateTurn{}, false, nil
 }

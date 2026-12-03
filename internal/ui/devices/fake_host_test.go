@@ -46,6 +46,11 @@ type fakeHost struct {
 	hostStore         RemoteHostStore
 	bootstrapStore    *gateway.BootstrapGatewayStore
 	meshProfileLoaded bool
+	gatewayID         string
+	gatewayLabel      string
+	gatewayRoute      string
+	switchGatewayIDs  []string
+	mobileRetryCount  int
 
 	fetchICloudFn      func(context.Context)
 	callNodeRawFn      func(context.Context, string, string, any) (json.RawMessage, error)
@@ -209,10 +214,15 @@ func (f *fakeHost) AcceptDeviceNodeCard(serverID string, card kongproto.NodeCard
 	}
 }
 func (f *fakeHost) ActiveGatewaySummary() (string, string, string, int64, bool) {
-	return "", "", "", 0, f.localSnap.Ops.Connected
+	return f.gatewayID, f.gatewayLabel, f.gatewayRoute, 0, f.localSnap.Ops.Connected
 }
-func (f *fakeHost) IngressPresence() PresenceView                                    { return f.ingressPresence }
-func (f *fakeHost) IngressGatewayDisplayLabel() string                               { return "Local Mac" }
+func (f *fakeHost) IngressPresence() PresenceView { return f.ingressPresence }
+func (f *fakeHost) IngressGatewayDisplayLabel() string {
+	if f.gatewayLabel != "" {
+		return f.gatewayLabel
+	}
+	return "Local Mac"
+}
 func (f *fakeHost) IngressGatewayCandidates(locales.Messages) []IngressGatewayOption { return nil }
 func (f *fakeHost) IngressPairedClients() []kongproto.PairedClientSummary {
 	return slices.Clone(f.ingressClients)
@@ -226,7 +236,9 @@ func (f *fakeHost) IngressSwitchState() (bool, bool, string) {
 func (f *fakeHost) IngressSwitchMenuOpenPtr() *bool  { return &f.ingressMenuOpen }
 func (f *fakeHost) ToggleIngressSwitchMenuOpen()     { f.ingressMenuOpen = !f.ingressMenuOpen }
 func (f *fakeHost) ClearIngressSwitchErr()           { f.ingressSwitchErr = "" }
-func (f *fakeHost) SwitchIngressGatewayAsync(string) {}
+func (f *fakeHost) SwitchIngressGatewayAsync(id string) {
+	f.switchGatewayIDs = append(f.switchGatewayIDs, id)
+}
 func (f *fakeHost) FindAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bool) {
 	return gateway.BootstrapGateway{}, false
 }
@@ -264,7 +276,7 @@ func (f *fakeHost) PingAllEndpointsAsync(string)                        {}
 func (f *fakeHost) PingSingleEndpointAsync(string, int)                 {}
 func (f *fakeHost) MoveHostEndpoint(kongproto.HostRecord, int, int)     {}
 func (f *fakeHost) InstallRemoteServerOverSSH(string, func(error))      {}
-func (f *fakeHost) StartOrUpdateMobileHostConnector(bool)               {}
+func (f *fakeHost) StartOrUpdateMobileHostConnector(bool)               { f.mobileRetryCount++ }
 func (f *fakeHost) AppleCloudStatusSnapshot() AppleCloudSnapshot {
 	f.mu.Lock()
 	defer f.mu.Unlock()

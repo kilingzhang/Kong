@@ -457,8 +457,8 @@ func (ctrl *Controller) ActivateSideChatTab(winID, blockID, sessionID string) st
 	blk, ok := ctrl.host.BlockByID(blockID)
 	if ok && blk.SessionID != sessionID {
 		ctrl.host.SwitchBlockSession(blockID, sessionID)
-		ctrl.host.SyncAgentAttachments()
 	}
+	ctrl.host.SyncAgentAttachments()
 	ctrl.host.ClearWindowZoom(winID)
 	if sess, ok := ctrl.host.FindSession(sessionID); !ok || !sess.IsProviderNativeSubagent() {
 		ctrl.host.FocusPaneComposer(blockID)
@@ -512,6 +512,7 @@ func (ctrl *Controller) PruneSideChatTabs(blockID string) bool {
 	}
 	if !slices.Contains(kept, blk.SessionID) {
 		ctrl.host.ResetAndSwitchBlockSession(blockID, kept[min(max(0, index), len(kept)-1)])
+		ctrl.host.SyncAgentAttachments()
 	}
 	return false
 }

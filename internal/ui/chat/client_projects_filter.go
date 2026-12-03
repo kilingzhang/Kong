@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
@@ -275,6 +276,21 @@ func (a *Controller) AgentSetSessionPinned(sessionID string, pinned bool) {
 		return
 	}
 	sid, _ := kit.SplitServerEntityID(sessionID)
+	var found bool
+	var prevPinned *int64
+	var prevPinOrder string
+	if !pinned {
+		a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
+			if !found {
+				found, prevPinned, prevPinOrder = true, s.PinnedAt, s.PinOrderKey
+			}
+			s.PinnedAt, s.PinOrderKey = nil, ""
+			return true
+		})
+		if found {
+			a.Host.InvalidateAllWindows()
+		}
+	}
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -291,6 +307,13 @@ func (a *Controller) AgentSetSessionPinned(sessionID string, pinned bool) {
 				return
 			}
 			if err != nil {
+				if found {
+					a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
+						s.PinnedAt, s.PinOrderKey = prevPinned, prevPinOrder
+						return true
+					})
+					a.Host.InvalidateAllWindows()
+				}
 				a.Host.QueueErrorToast(err)
 				return
 			}
@@ -931,4 +954,31 @@ func (a *Controller) AgentScopedFilterProjects() []agentproto.Project {
 		}
 	}
 	return out
+}
+
+func (a *Controller) AgentSidebarSessionGroups() map[string]string {
+	if a == nil || a.gwMgr == nil {
+		return nil
+	}
+	return a.gwMgr.SidebarSessionGroups()
+}
+
+func (a *Controller) AgentSetSessionSidebarGroup(childSessionID, targetParentSessionID string) {
+	m, ok := sidebarui.ResolveSidebarSessionGroupMutation(
+		a.State.Index.Sessions, a.AgentSidebarSessionGroups(), childSessionID, targetParentSessionID,
+	)
+	if !ok {
+		return
+	}
+	if m.UnpinChild {
+		a.AgentSetSessionPinned(m.ChildID, false)
+	}
+	a.gwMgr.SetSidebarSessionGroup(m.RawChildID, m.OverrideValue)
+	if m.TargetID != "" {
+		if a.State.SidebarShelves.FamilyExpanded == nil {
+			a.State.SidebarShelves.FamilyExpanded = make(map[string]bool)
+		}
+		a.State.SidebarShelves.FamilyExpanded[m.TargetID] = true
+		a.Host.InvalidateAllWindows()
+	}
 }

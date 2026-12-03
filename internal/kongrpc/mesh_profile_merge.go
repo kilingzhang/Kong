@@ -10,8 +10,58 @@ import (
 	"strings"
 
 	"kong/internal/kongproto"
+	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
 )
+
+const maxSidebarSessionGroups = 512
+
+// NormalizeSidebarSessionGroups strips server prefixes, drops invalid or self-referential
+// entries, and deterministically bounds the persisted sidebar folder override map.
+func NormalizeSidebarSessionGroups(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return nil
+	}
+	rawKeys := make([]string, 0, len(src))
+	for k := range src {
+		rawKeys = append(rawKeys, k)
+	}
+	// '@' (64) sorts before alphanumeric IDs so unprefixed keys override stale qualified duplicates deterministically.
+	sort.Strings(rawKeys)
+	clean := make(map[string]string, min(len(src), maxSidebarSessionGroups))
+	for _, rawChild := range rawKeys {
+		_, childID := pathfmt.SplitServerEntityID(rawChild)
+		childID = strings.TrimSpace(childID)
+		if childID == "" || childID == kongproto.SidebarSessionGroupDetached {
+			continue
+		}
+		parentVal := strings.TrimSpace(src[rawChild])
+		if parentVal != kongproto.SidebarSessionGroupDetached {
+			_, parentVal = pathfmt.SplitServerEntityID(parentVal)
+			parentVal = strings.TrimSpace(parentVal)
+		}
+		if parentVal == "" || parentVal == childID {
+			continue
+		}
+		clean[childID] = parentVal
+	}
+	if len(clean) == 0 {
+		return nil
+	}
+	if len(clean) > maxSidebarSessionGroups {
+		keys := make([]string, 0, len(clean))
+		for k := range clean {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		capped := make(map[string]string, maxSidebarSessionGroups)
+		for _, k := range keys[len(keys)-maxSidebarSessionGroups:] {
+			capped[k] = clean[k]
+		}
+		return capped
+	}
+	return clean
+}
 
 // NormalizeMeshProfile clamps and canonicalizes all MeshProfile fields.
 func NormalizeMeshProfile(p *kongproto.MeshProfile) {
@@ -97,6 +147,7 @@ func normalizeMeshProfileInterfaceAndThemes(p *kongproto.MeshProfile) {
 	// never replicate via kongproto.MeshProfile.
 	iface.OnboardingCompleted = false
 	iface.FavoriteModels = nil
+	iface.SidebarSessionGroups = NormalizeSidebarSessionGroups(iface.SidebarSessionGroups)
 
 	// Themes
 	if len(p.Themes.Custom) > 0 {
@@ -462,9 +513,11 @@ func ReconcileClientMeshProfileSet(cur kongproto.MeshProfile, base *kongproto.Me
 	if !meshSectionJSONEqual(b.Interface, next.Interface) {
 		mergedDetails := mergeChangedMapEntries(cur.Interface.ThreadDetailsItems, b.Interface.ThreadDetailsItems, next.Interface.ThreadDetailsItems)
 		mergedScripts := mergeChangedMapEntries(cur.Interface.PreferredScriptByProject, b.Interface.PreferredScriptByProject, next.Interface.PreferredScriptByProject)
+		mergedGroups := mergeChangedMapEntries(cur.Interface.SidebarSessionGroups, b.Interface.SidebarSessionGroups, next.Interface.SidebarSessionGroups)
 		out.Interface = next.Interface
 		out.Interface.ThreadDetailsItems = mergedDetails
 		out.Interface.PreferredScriptByProject = mergedScripts
+		out.Interface.SidebarSessionGroups = mergedGroups
 	}
 	if !meshSectionJSONEqual(b.Themes, next.Themes) {
 		out.Themes = next.Themes

@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"kong/internal/agentproto"
 	"kong/internal/redact"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -144,7 +146,10 @@ func cloneHydrateResult(src agentproto.HydrateResult) agentproto.HydrateResult {
 		cp.AnsweredInputs = append([]agentproto.AnsweredInputRecord(nil), src.AnsweredInputs...)
 	}
 	if len(src.QueuedTurns) > 0 {
-		cp.QueuedTurns = append([]agentproto.QueuedTurn(nil), src.QueuedTurns...)
+		cp.QueuedTurns = agentproto.CloneQueuedTurnSlice(src.QueuedTurns)
+	}
+	if len(src.PendingSystemEvents) > 0 {
+		cp.PendingSystemEvents = agentproto.ClonePendingSystemEventSlice(src.PendingSystemEvents)
 	}
 	if src.TokenUsage != nil {
 		cp.TokenUsage = cloneTokenUsage(src.TokenUsage)
@@ -172,10 +177,36 @@ func cloneHydrateResult(src agentproto.HydrateResult) agentproto.HydrateResult {
 	return cp
 }
 
-// HydrateSession loads bounded turn history, open requests, and token usage for a session via Codex thread/read.
-// Concurrent hydrates for the same session share one in-flight execution so rapid switches or multi-client
-// refreshes do not duplicate provider RPCs or rollout disk scans.
-func (s *Service) HydrateSession(ctx context.Context, sessionID string) (agentproto.HydrateResult, error) {
+func knownTurnsFlightKey(sessionID string, known []agentproto.KnownTurnFingerprint) string {
+	if len(known) == 0 {
+		return sessionID
+	}
+	h := fnv.New64a()
+	var buf [32]byte
+	for _, k := range known {
+		_, _ = h.Write([]byte(k.TurnID))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(k.Status))
+		_, _ = h.Write([]byte{0})
+		b := strconv.AppendInt(buf[:0], int64(k.ItemCount), 10)
+		b = append(b, ',')
+		b = strconv.AppendInt(b, int64(k.OmittedItems), 10)
+		if k.OverlayVersion != nil {
+			b = append(b, ',')
+			b = strconv.AppendInt(b, *k.OverlayVersion, 10)
+		}
+		b = append(b, '\n')
+		_, _ = h.Write(b)
+	}
+	return sessionID + "\x00known:" + strconv.Itoa(len(known)) + ":" + strconv.FormatUint(h.Sum64(), 16)
+}
+
+func (s *Service) hydrateSessionSingleflight(
+	ctx context.Context,
+	flightKey string,
+	sessionID string,
+	known []agentproto.KnownTurnFingerprint,
+) (agentproto.HydrateResult, error) {
 	if strings.TrimSpace(sessionID) == "" {
 		return agentproto.HydrateResult{}, ErrSessionNotFound
 	}
@@ -183,7 +214,7 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (agentpr
 	if s.providers.hydrateFlights == nil {
 		s.providers.hydrateFlights = make(map[string]*hydrateFlight)
 	}
-	if flight, ok := s.providers.hydrateFlights[sessionID]; ok {
+	if flight, ok := s.providers.hydrateFlights[flightKey]; ok {
 		s.providers.hydrateFlightsMu.Unlock()
 		select {
 		case <-flight.done:
@@ -196,7 +227,7 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (agentpr
 		}
 	}
 	flight := &hydrateFlight{done: make(chan struct{})}
-	s.providers.hydrateFlights[sessionID] = flight
+	s.providers.hydrateFlights[flightKey] = flight
 	s.providers.hydrateFlightsMu.Unlock()
 
 	// Run the shared hydration with a detached bounded context so one caller
@@ -204,15 +235,15 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (agentpr
 	flightCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	go func() {
 		defer cancel()
-		res, err := s.hydrateSessionOnce(flightCtx, sessionID, nil)
+		res, err := s.hydrateSessionOnce(flightCtx, sessionID, known)
 		if err == nil {
 			s.DecorateHydrateResultAttribution(&res)
 		}
 		flight.res = res
 		flight.err = err
 		s.providers.hydrateFlightsMu.Lock()
-		if s.providers.hydrateFlights[sessionID] == flight {
-			delete(s.providers.hydrateFlights, sessionID)
+		if s.providers.hydrateFlights[flightKey] == flight {
+			delete(s.providers.hydrateFlights, flightKey)
 		}
 		s.providers.hydrateFlightsMu.Unlock()
 		close(flight.done)
@@ -227,6 +258,13 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (agentpr
 	case <-ctx.Done():
 		return agentproto.HydrateResult{}, ctx.Err()
 	}
+}
+
+// HydrateSession loads bounded turn history, open requests, and token usage for a session via Codex thread/read.
+// Concurrent hydrates for the same session share one in-flight execution so rapid switches or multi-client
+// refreshes do not duplicate provider RPCs or rollout disk scans.
+func (s *Service) HydrateSession(ctx context.Context, sessionID string) (agentproto.HydrateResult, error) {
+	return s.hydrateSessionSingleflight(ctx, sessionID, sessionID, nil)
 }
 
 // HydrateSessionWithKnownTurns hydrates a session while skipping already-known
@@ -263,11 +301,10 @@ func (s *Service) HydrateSessionWithKnownTurnsAndOverlays(
 			!sess.IsSideChat() &&
 			sess.NativeThreadIDForEngine(agentproto.EngineCodex) != "" &&
 			s.ProtocolProfile().UsePaginatedHydration {
-			res, err := s.hydrateSessionOnce(ctx, sessionID, known)
+			res, err := s.hydrateSessionSingleflight(ctx, knownTurnsFlightKey(sessionID, known), sessionID, known)
 			if err != nil {
 				return agentproto.HydrateResult{}, err
 			}
-			s.DecorateHydrateResultAttribution(&res)
 			if hydrateOverlays != nil {
 				hydrateOverlays(res.Turns)
 			}
@@ -347,8 +384,9 @@ func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, know
 		ActiveTurnID:    s.activeTurn(sessionID),
 		PendingRequests: s.PendingRequests(sessionID),
 		AnsweredInputs:  s.answeredInputsForSession(sessionID),
-		QueuedTurns:     s.QueuedTurns(sessionID),
-		TokenUsage:      s.tokenUsageForSession(sessionID),
+		QueuedTurns:         s.QueuedTurns(sessionID),
+		PendingSystemEvents: s.PendingSystemEvents(sessionID),
+		TokenUsage:          s.tokenUsageForSession(sessionID),
 		Goal:            agentproto.CloneGoal(sess.Schedulers.Goal),
 		LastSeq:         s.SessionLastSeq(sessionID),
 	}

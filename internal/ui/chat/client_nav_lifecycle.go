@@ -270,7 +270,8 @@ func IsUntouchedEmptySession(s agentproto.Session) bool {
 		s.PinnedAt == nil &&
 		s.SettledAt == nil &&
 		s.ArchivedAt == nil &&
-		strings.TrimSpace(s.LastError) == ""
+		strings.TrimSpace(s.LastError) == "" &&
+		s.SidebarGroupParentID() == ""
 }
 
 func derivePromptSessionTitle(prompt string) string {

@@ -117,6 +117,7 @@ type ExtensionsPort interface {
 	InstalledExtensions() []kongrpc.ExtensionStatusInfo
 	AutoOpenIncomingArtifact(blockID, serverID string, card agentproto.ArtifactCardMeta, installed []kongrpc.ExtensionStatusInfo)
 	OpenArtifactLink(blockID, serverID, dest string) bool
+	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
 	CloseInlineArtideckSession(sessionID string)
 	ArtideckReviewStatus(card *agentproto.ArtifactCardMeta, tx locales.Messages) string
 	RenderExtensionArtifactCard(c *ui.Context, opts ExtensionArtifactCardOpts)

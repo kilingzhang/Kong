@@ -103,6 +103,7 @@ func (s *Service) OnCodexDaemonExited(errMsg, stderrTail string, cleanExit bool)
 		if r := sess.ResourceProtection; r != nil && r.Engine == agentproto.EngineCodex && r.Phase == agentproto.ResourceProtectionDiagnosing {
 			_ = s.failResourceProtection(r, "diagnosis_connection_closed", nil)
 		}
+		s.triggerSessionWakeOnDone(sess.ID, "failed", errMsg)
 	}
 }
 

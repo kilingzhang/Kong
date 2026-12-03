@@ -5,8 +5,10 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"kong/internal/agentproto"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -243,6 +245,115 @@ func TestHandleWorktreeHandoffMCPContinuationDispatch(t *testing.T) {
 			}
 		case <-time.After(2 * time.Second):
 			t.Fatal("timed out waiting for continuation turn dispatch")
+		}
+	})
+
+	t.Run("queues_when_active_turn_exceeds_wait_budget", func(t *testing.T) {
+		origFlush := worktreeHandoffFlushDelay
+		origWait := worktreeHandoffWaitBudget
+		origRetry := worktreeHandoffRetryDelay
+		worktreeHandoffFlushDelay = 5 * time.Millisecond
+		worktreeHandoffWaitBudget = 30 * time.Millisecond
+		worktreeHandoffRetryDelay = 10 * time.Millisecond
+		t.Cleanup(func() {
+			worktreeHandoffFlushDelay = origFlush
+			worktreeHandoffWaitBudget = origWait
+			worktreeHandoffRetryDelay = origRetry
+		})
+
+		root, linked := checkoutTestRepo(t)
+		svc := newCheckoutTestService(t)
+		sess, proj := checkoutTestSession(t, svc, root)
+		svc.SetWorktrees(&checkoutTestManager{
+			leases: map[string]WorktreeLease{
+				"lease": {ID: "lease", ProjectID: proj.ID, Path: linked, Branch: "wt/busy-queue"},
+			},
+		})
+		svc.SetWorktreeTurnDispatcher(func(_ context.Context, _ string, _ string, _ agentproto.TurnOptions) error {
+			return errors.New("unexpected immediate dispatch while active turn still busy")
+		})
+		if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) { st.Status = "running" }); err != nil {
+			t.Fatal(err)
+		}
+		svc.MarkTurnSlotActive(sess.ID)
+
+		rawResp, err := svc.HandleWorktreeHandoffMCP(
+			context.Background(),
+			sess.ID,
+			json.RawMessage(`{"branch":"wt/busy-queue","continuation_prompt":"Queue if still busy"}`),
+		)
+		if err != nil {
+			t.Fatalf("HandleWorktreeHandoffMCP: %v", err)
+		}
+		var res WorktreeMCPHandoffResult
+		if err := json.Unmarshal(rawResp, &res); err != nil || !res.OK || !res.ContinuationScheduled {
+			t.Fatalf("unexpected result: %+v (%v)", res, err)
+		}
+
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if q := svc.QueuedTurns(sess.ID); len(q) != 0 {
+				t.Fatalf("expected busy handoff not to enter user QueuedTurns, got %+v", q)
+			}
+			if pending := svc.PendingSystemEvents(sess.ID); len(pending) == 1 {
+				if pending[0].Kind != agentproto.TurnItemSourceWorktreeHandoff || !strings.Contains(pending[0].Body, "Queue if still busy") {
+					t.Fatalf("unexpected pending system continuation event: %+v", pending[0])
+				}
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("expected busy handoff continuation in PendingSystemEvents, got %+v", svc.PendingSystemEvents(sess.ID))
+	})
+
+	t.Run("retries_once_on_transient_dispatch_error", func(t *testing.T) {
+		origFlush := worktreeHandoffFlushDelay
+		origWait := worktreeHandoffWaitBudget
+		origRetry := worktreeHandoffRetryDelay
+		worktreeHandoffFlushDelay = 5 * time.Millisecond
+		worktreeHandoffWaitBudget = 30 * time.Millisecond
+		worktreeHandoffRetryDelay = 10 * time.Millisecond
+		t.Cleanup(func() {
+			worktreeHandoffFlushDelay = origFlush
+			worktreeHandoffWaitBudget = origWait
+			worktreeHandoffRetryDelay = origRetry
+		})
+
+		root, linked := checkoutTestRepo(t)
+		svc := newCheckoutTestService(t)
+		sess, proj := checkoutTestSession(t, svc, root)
+		svc.SetWorktrees(&checkoutTestManager{
+			leases: map[string]WorktreeLease{
+				"lease": {ID: "lease", ProjectID: proj.ID, Path: linked, Branch: "wt/retry"},
+			},
+		})
+		var attempts atomic.Int32
+		dispatched := make(chan string, 2)
+		svc.SetWorktreeTurnDispatcher(func(_ context.Context, _ string, prompt string, _ agentproto.TurnOptions) error {
+			if attempts.Add(1) == 1 {
+				return errors.New("transient dispatch error")
+			}
+			dispatched <- prompt
+			return nil
+		})
+
+		if _, err := svc.HandleWorktreeHandoffMCP(
+			context.Background(),
+			sess.ID,
+			json.RawMessage(`{"branch":"wt/retry","continuation_prompt":"Retry after transient error"}`),
+		); err != nil {
+			t.Fatalf("HandleWorktreeHandoffMCP: %v", err)
+		}
+		select {
+		case p := <-dispatched:
+			if !strings.Contains(p, "Retry after transient error") {
+				t.Fatalf("unexpected retried prompt: %q", p)
+			}
+			if got := attempts.Load(); got != 2 {
+				t.Fatalf("expected 2 dispatch attempts, got %d", got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for retried continuation dispatch")
 		}
 	})
 }

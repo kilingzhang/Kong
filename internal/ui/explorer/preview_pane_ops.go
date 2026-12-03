@@ -22,7 +22,10 @@ func (ex *Controller) ensureFilePreviewPane(blockID string) *filePreviewPane {
 	fp := ex.previews[blockID]
 	if fp == nil {
 		fp = newFilePreviewPane()
+		fp.blockID = blockID
 		ex.previews[blockID] = fp
+	} else if fp.blockID == "" {
+		fp.blockID = blockID
 	}
 	return fp
 }

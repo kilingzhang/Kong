@@ -140,6 +140,11 @@ func (c *Controller) FetchPeerHosts(ctx context.Context) []applecloud.CloudNodeE
 	if err != nil {
 		c.Mu.Lock()
 		c.LastErr = err.Error()
+		if len(c.Registry) == 0 {
+			if fallback := cloudRegistryFromBootstrapStore(store, localHID); len(fallback) > 0 {
+				c.Registry = fallback
+			}
+		}
 		c.Mu.Unlock()
 		return nil
 	}
@@ -154,6 +159,48 @@ func (c *Controller) FetchPeerHosts(ctx context.Context) []applecloud.CloudNodeE
 	c.Registry = reg
 	c.Mu.Unlock()
 	return validEntries
+}
+
+func cloudRegistryFromBootstrapStore(store *gateway.BootstrapGatewayStore, localHID string) []CloudRegistryHost {
+	if store == nil {
+		return nil
+	}
+	entries := store.List()
+	out := make([]CloudRegistryHost, 0, len(entries))
+	for _, gw := range entries {
+		if !strings.EqualFold(gw.Source, "icloud") && !strings.HasPrefix(strings.ToLower(gw.ID), "icloud:") {
+			continue
+		}
+		hid := strings.TrimSpace(gw.HostID)
+		if hid == "" {
+			hid = strings.TrimPrefix(strings.TrimSpace(gw.ID), "icloud:")
+		}
+		if hid == "" || (localHID != "" && strings.EqualFold(hid, localHID)) {
+			continue
+		}
+		var card kongproto.NodeCard
+		if gw.Card != nil {
+			card = *gw.Card
+		} else {
+			card = kongproto.NodeCard{
+				HostID: hid,
+				Label:  gw.Label,
+				TLSFP:  gw.TLSFingerprint,
+			}
+		}
+		out = append(out, CloudRegistryHost{
+			HostID:          hid,
+			Label:           strings.TrimSpace(gw.Label),
+			Endpoints:       slices.Clone(gw.Endpoints),
+			TLSFingerprint:  strings.TrimSpace(gw.TLSFingerprint),
+			IrohRelayURL:    strings.TrimSpace(gw.IrohRelayURL),
+			IrohDirectAddrs: slices.Clone(gw.IrohDirectAddrs),
+			Token:           gw.Token,
+			RelayURL:        gw.RelayURL,
+			Card:            card,
+		})
+	}
+	return out
 }
 
 func (c *Controller) ingestPeerEntries(

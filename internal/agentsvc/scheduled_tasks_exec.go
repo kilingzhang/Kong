@@ -198,6 +198,7 @@ func (s *Service) dispatchScheduledTaskRun(ctx context.Context, task agentproto.
 		RuntimeMode:     task.RuntimeMode,
 		TitleSeed:       task.Title,
 		ScheduledTaskID: task.ID,
+		SkipTranslation: true,
 	})
 	if turnErr != nil {
 		return sess.ID, "", turnErr
@@ -351,7 +352,10 @@ func (s *Service) DecorateTurnItemAttribution(sessionID, turnID string, item *ag
 	if s == nil || item == nil || item.Kind != "user" {
 		return
 	}
-	if item.Phase != "steer" && (s.normalizeSubagentWakeTurnItem(sessionID, turnID, item) || normalizeWorktreeHandoffTurnItem(item) || normalizeSystemEventTurnItem(item)) {
+	if normalizeWorktreeHandoffTurnItem(item) || normalizeSystemEventTurnItem(item) {
+		return
+	}
+	if item.Phase == "steer" || s.normalizeSubagentWakeTurnItem(sessionID, turnID, item) {
 		return
 	}
 	if s.schedTasks == nil {
@@ -396,10 +400,20 @@ func (s *Service) DecorateHydrateResultAttribution(res *agentproto.HydrateResult
 	}
 	for ti := range res.Turns {
 		turn := &res.Turns[ti]
+		decoratedPrimary := false
 		for ii := range turn.Items {
-			if turn.Items[ii].Kind == "user" && turn.Items[ii].Phase != "steer" {
+			if turn.Items[ii].Kind != "user" {
+				continue
+			}
+			if turn.Items[ii].Phase == "steer" {
+				if !normalizeWorktreeHandoffTurnItem(&turn.Items[ii]) {
+					normalizeSystemEventTurnItem(&turn.Items[ii])
+				}
+				continue
+			}
+			if !decoratedPrimary {
 				s.DecorateTurnItemAttribution(sessionID, turn.TurnID, &turn.Items[ii])
-				break
+				decoratedPrimary = true
 			}
 		}
 	}

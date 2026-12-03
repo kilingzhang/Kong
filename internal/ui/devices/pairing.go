@@ -175,7 +175,7 @@ func (d *Controller) renderActiveIngressGatewaySection(c *ui.Context, p kit.Pale
 				kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), pulsing, d.host.MotionDisabled(c)).Shrink(0)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					title := label
-					if title == "" && !connected && !switching {
+					if title == "" {
 						title = tx.GatewayIngressTitle()
 					}
 					ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")

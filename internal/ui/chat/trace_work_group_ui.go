@@ -80,7 +80,7 @@ func (a *Controller) renderAgentThoughtDisclosure(
 	hasBody := body != "" || truncItem != nil
 	gs := sv.TimelineGroupState(stateKey)
 	expanded := AgentResolveGroupExpanded(gs, openMode != agentThoughtOpenDefault) && hasBody
-	maxH := float32(200)
+	maxH := agentThoughtExpandedMaxHeight
 	if openMode == agentThoughtOpenAutoCompact && gs.Override <= 0 {
 		maxH = agentLiveThoughtMaxHeight
 	}

@@ -256,6 +256,9 @@ func (h *chatHost) AutoOpenIncomingArtifact(blockID, serverID string, card agent
 func (h *chatHost) OpenArtifactLink(blockID, serverID, dest string) bool {
 	return h.a.subsystems.extUI.OpenArtifactLink(blockID, serverID, dest)
 }
+func (h *chatHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
+	return h.a.openInternalBrowserURL(anchorBlockID, serverID, rawURL)
+}
 func (h *chatHost) CloseInlineArtideckSession(sessionID string) {
 	h.a.subsystems.extUI.CloseInlineArtideckSession(sessionID)
 }

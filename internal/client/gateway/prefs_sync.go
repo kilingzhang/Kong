@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	"kong/internal/kongproto"
 )
 
 func (g *Manager) FavoriteModelsForServer(serverID string) []string {
@@ -279,4 +280,59 @@ func (g *Manager) PromptSuggestionsEnabledForSession(sessionID string) bool {
 		return true
 	}
 	return false
+}
+
+// SidebarSessionGroups returns the persisted raw-ID session folder overrides.
+func (g *Manager) SidebarSessionGroups() map[string]string {
+	if g == nil {
+		return nil
+	}
+	return g.prefs.Interface.SidebarSessionGroups
+}
+
+// SetSidebarSessionGroup stores, clears (when value == ""), or marks detached ("-")
+// a manual sidebar folder parent override for childSessionID and syncs MeshProfile.
+func (g *Manager) SetSidebarSessionGroup(childSessionID, value string) bool {
+	if g == nil {
+		return false
+	}
+	_, rawChild := pathfmt.SplitServerEntityID(childSessionID)
+	rawChild = strings.TrimSpace(rawChild)
+	if rawChild == "" || rawChild == kongproto.SidebarSessionGroupDetached {
+		return false
+	}
+	val := strings.TrimSpace(value)
+	if val != "" && val != kongproto.SidebarSessionGroupDetached {
+		_, val = pathfmt.SplitServerEntityID(val)
+		val = strings.TrimSpace(val)
+	}
+	if val == rawChild {
+		return false
+	}
+	if val == "" {
+		if len(g.prefs.Interface.SidebarSessionGroups) == 0 {
+			return false
+		}
+		if _, ok := g.prefs.Interface.SidebarSessionGroups[rawChild]; !ok {
+			return false
+		}
+		delete(g.prefs.Interface.SidebarSessionGroups, rawChild)
+		if len(g.prefs.Interface.SidebarSessionGroups) == 0 {
+			g.prefs.Interface.SidebarSessionGroups = nil
+		}
+	} else {
+		if g.prefs.Interface.SidebarSessionGroups != nil && g.prefs.Interface.SidebarSessionGroups[rawChild] == val {
+			return false
+		}
+		if g.prefs.Interface.SidebarSessionGroups == nil {
+			g.prefs.Interface.SidebarSessionGroups = make(map[string]string)
+		}
+		g.prefs.Interface.SidebarSessionGroups[rawChild] = val
+		g.prefs.Interface.Normalize()
+	}
+	if g.host.IsPersistSettings() {
+		g.profileSync().PushMeshProfileAsync()
+	}
+	g.host.InvalidateAllWindows()
+	return true
 }

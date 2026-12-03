@@ -15,6 +15,7 @@ import (
 	"github.com/dominicnunez/codex-sdk-go/appserver"
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 )
 
@@ -124,7 +125,7 @@ func TestHydratePaginatedTurnsPagesNewestFirstWithoutFullView(t *testing.T) {
 	tr := &hydratePageTransport{turnIDs: ids}
 	_, drv, proc := newHydratePageService(t, tr)
 
-	turns, truncated, _, _ := drv.hydratePaginatedTurnsWithKnown(context.Background(), proc, "thr-page", nil)
+	turns, truncated, _, _ := drv.hydratePaginatedTurnsWithKnown(context.Background(), proc, agentproto.Session{}, "thr-page", nil)
 	if !truncated {
 		t.Fatal("expected older history to remain after a bounded initial hydrate")
 	}
@@ -151,5 +152,90 @@ func TestHydratePaginatedTurnsPagesNewestFirstWithoutFullView(t *testing.T) {
 	}
 	if got := int(tr.itemCalls.Load()); got != len(turns) {
 		t.Fatalf("expected one items page per hydrated turn, got %d for %d turns", got, len(turns))
+	}
+}
+
+type heavyTracePageTransport struct {
+	mockTransport
+	turnIDs []string
+}
+
+func (h *heavyTracePageTransport) handle(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	switch req.Method {
+	case "thread/turns/list":
+		data := make([]any, 0, len(h.turnIDs))
+		for _, id := range h.turnIDs {
+			data = append(data, map[string]any{
+				"id": id, "status": "completed", "itemsView": "notLoaded", "items": []any{},
+			})
+		}
+		b, _ := json.Marshal(map[string]any{"data": data})
+		return protocol.Response{ID: req.ID, Result: b}, nil
+	case "thread/items/list":
+		var in struct {
+			TurnID string `json:"turnId"`
+		}
+		if err := json.Unmarshal(req.Params, &in); err != nil {
+			return protocol.Response{}, err
+		}
+		heavyOut := strings.Repeat("build ok\n", 10*1024) // ~90 KiB raw command output per item x 3 = ~270 KiB raw/turn
+		items := []any{
+			map[string]any{
+				"turnId": in.TurnID,
+				"item": map[string]any{
+					"type": "userMessage", "id": "u-" + in.TurnID,
+					"content": []any{map[string]any{"type": "text", "text": "prompt " + in.TurnID}},
+				},
+			},
+		}
+		for c := 0; c < 3; c++ {
+			items = append(items, map[string]any{
+				"turnId": in.TurnID,
+				"item": map[string]any{
+					"type":             "commandExecution",
+					"id":               fmt.Sprintf("cmd-%s-%d", in.TurnID, c),
+					"command":          "go test ./...",
+					"cwd":              "/tmp",
+					"status":           "completed",
+					"aggregatedOutput": heavyOut,
+				},
+			})
+		}
+		items = append(items, map[string]any{
+			"turnId": in.TurnID,
+			"item": map[string]any{
+				"type": "agentMessage", "id": "a-" + in.TurnID,
+				"text": "done " + in.TurnID,
+			},
+		})
+		b, _ := json.Marshal(map[string]any{"data": items})
+		return protocol.Response{ID: req.ID, Result: b}, nil
+	}
+	return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+}
+
+func TestHydratePaginatedTurnsCompactsCompletedTracesBeforeBudgetCutoff(t *testing.T) {
+	ids := make([]string, 20)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("turn-%02d", i)
+	}
+	tr := &heavyTracePageTransport{turnIDs: ids}
+	tmp := t.TempDir()
+	tr.mockTransport.onSend = tr.handle
+	svc, drv := newCodexDriverService(t, agentsvc.Options{
+		StateDir: filepath.Join(tmp, "state"),
+	}, &tr.mockTransport, "/opt/homebrew/bin/codex")
+	t.Cleanup(func() { _ = svc.Close() })
+	proc, _, _, err := drv.ensureProcess(context.Background())
+	if err != nil {
+		t.Fatalf("ensureProcess: %v", err)
+	}
+
+	turns, truncated, _, _ := drv.hydratePaginatedTurnsWithKnown(context.Background(), proc, agentproto.Session{}, "thr-heavy-trace", nil)
+	if truncated {
+		t.Fatalf("expected compacted completed traces across 20 turns not to truncate prematurely, got %d turns (truncated=%v)", len(turns), truncated)
+	}
+	if len(turns) != len(ids) {
+		t.Fatalf("hydrated %d turns, want all %d once completed traces are measured compacted", len(turns), len(ids))
 	}
 }

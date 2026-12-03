@@ -79,6 +79,7 @@ func NormalizeAll(p *Preferences) {
 func DifferFromDefaults(p Preferences) bool {
 	p.Themes.Custom = nil
 	p.Interface.OnboardingCompleted = false
+	p.Interface.SidebarSessionGroups = nil
 	p.Updates.SkippedVersion = ""
 	p.Updates.LastCheckedAt = ""
 	p.Composer.LastProjectID = ""
@@ -93,6 +94,7 @@ func DifferFromDefaults(p Preferences) bool {
 	want := Default()
 	want.Themes.Custom = nil
 	want.Interface.OnboardingCompleted = false
+	want.Interface.SidebarSessionGroups = nil
 	want.Composer.LastProjectID = ""
 	want.Composer.Projects = nil
 	NormalizeAll(&want)

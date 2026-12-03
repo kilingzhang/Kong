@@ -173,7 +173,7 @@ func (s *Service) MergeBackSideChat(ctx context.Context, sessionID string) (agen
 	}
 	turns := hyd.Turns
 	lastCompleted := latestSideChatCompletedTurn(turns)
-	if lastCompleted < 0 || hyd.ActiveTurnID != "" || hyd.Session.HasActiveWork() || len(hyd.QueuedTurns) > 0 {
+	if lastCompleted < 0 || hyd.ActiveTurnID != "" || hyd.Session.HasActiveWork() || len(hyd.QueuedTurns) > 0 || len(hyd.PendingSystemEvents) > 0 {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, errSideChatNeedsCompletedTurn
 	}
 	digest := buildMergeBackDigest(turns[:lastCompleted+1])

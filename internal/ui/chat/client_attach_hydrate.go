@@ -251,146 +251,6 @@ func (sv *SessionView) StopDetachTimer() {
 	}
 }
 
-func (a *Controller) hasInFlightRemoteAttachForServer(ownerSID, excludeSessionID string) bool {
-	if pathfmt.NormalizeServerID(ownerSID) == gateway.LocalServerID {
-		return false
-	}
-	for id, view := range a.State.Sessions {
-		if view == nil || id == excludeSessionID || !view.Hydration.AttachInFlight {
-			continue
-		}
-		if sid, _ := kit.SplitServerEntityID(id); sid == ownerSID {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *Controller) SyncAgentAttachments() {
-	wl := a.Host.EnsureLayout()
-	pinsReleased := a.syncWorkspaceHistoryPins(wl)
-	if pinsReleased {
-		defer a.pruneDetachedSessionHistory(detachedHistoryBudget)
-	}
-	desired := make(map[string]struct{})
-	for _, blk := range wl.Blocks {
-		if blk != nil && blk.SessionID != "" {
-			if _, ok := a.AgentFindSession(blk.SessionID); ok {
-				desired[blk.SessionID] = struct{}{}
-			}
-		}
-	}
-
-	if a.gwMgr.IsInlineTestGateway() {
-		detached := false
-		for sid := range a.State.Attached {
-			if _, need := desired[sid]; !need {
-				sv := a.State.EnsureSessionView(sid)
-				sv.StopDetachTimer()
-				delete(a.State.Attached, sid)
-				sv.Hydration.AttachSeq++
-				detached = true
-			}
-		}
-		if detached && !pinsReleased {
-			defer a.pruneDetachedSessionHistory(detachedHistoryBudget)
-		}
-		now := time.Now()
-		for sid := range desired {
-			sv := a.State.EnsureSessionView(sid)
-			sv.Hydration.LastViewedAt = now
-			sv.StopDetachTimer()
-			ownerSID, _ := kit.SplitServerEntityID(sid)
-			if !a.gwMgr.HasControlBackendFor(ownerSID) {
-				continue
-			}
-			a.State.Attached[sid] = true
-			if sv.needsHistoryHydrate() {
-				if hyd, _, err := a.chatPort().AttachSession(context.Background(), ownerSID, agentchat.AttachRequest{
-					SessionID: sid,
-					Hydrate:   true,
-				}); err == nil {
-					a.ApplyAgentHydrateResult(hyd)
-				} else {
-					sv.Hydration.HydrateError = true
-					sv.SetTurnError(err.Error(), "", "")
-					sv.ContentSeq++
-					a.Host.InvalidateAllWindows()
-				}
-			}
-		}
-		return
-	}
-
-	if a.Host.RuntimeReady() {
-		for _, sid := range a.selectHotSessionsToDetach(desired) {
-			sv := a.State.EnsureSessionView(sid)
-			sv.StopDetachTimer()
-			delete(a.State.Attached, sid)
-			sv.Hydration.AttachSeq++
-			a.agentDetachSession(sid)
-		}
-	} else {
-		for sid := range a.State.Attached {
-			if _, need := desired[sid]; !need {
-				sv := a.State.EnsureSessionView(sid)
-				sv.StopDetachTimer()
-				delete(a.State.Attached, sid)
-				sv.Hydration.AttachSeq++
-				a.agentDetachSession(sid)
-			}
-		}
-	}
-
-	now := time.Now()
-	for sid := range desired {
-		sv := a.State.EnsureSessionView(sid)
-		sv.Hydration.LastViewedAt = now
-		sv.StopDetachTimer()
-		if !sv.Hydration.Hydrated {
-			a.gwMgr.HydrateSessionFromClientCache(sid)
-		}
-		if a.State.Attached[sid] {
-			if sv.Hydration.Hydrated && !sv.Hydration.Hydrating {
-				a.agentScheduleAutoItemPulls(sid, sv)
-			}
-			continue
-		}
-		ownerSID, _ := kit.SplitServerEntityID(sid)
-		if !a.gwMgr.HasControlBackendFor(ownerSID) {
-			if a.Host.RuntimeReady() && ownerSID != gateway.LocalServerID {
-				a.gwMgr.WakeIdleRemoteHostConnect(ownerSID)
-			}
-			continue
-		}
-		a.State.Attached[sid] = true
-		sv.Hydration.AttachSeq++
-		hydrate := sv.needsHistoryHydrate()
-		if a.Host.RuntimeReady() && ownerSID != gateway.LocalServerID && hydrate && a.hasInFlightRemoteAttachForServer(ownerSID, sid) {
-			sessionID := sid
-			seq := sv.Hydration.AttachSeq
-			gen := a.gwMgr.ServerGenFor(ownerSID)
-			if !sv.Hydration.Hydrated {
-				sv.Hydration.Hydrating = true
-				sv.ContentSeq++
-				a.Host.InvalidateAllWindows()
-			}
-			sv.Hydration.AttachDebounceTimer = time.AfterFunc(remoteAgentSwitchDebounce, func() {
-				mygo.RunOnMain(func() {
-					view := a.State.EnsureSessionView(sessionID)
-					view.Hydration.AttachDebounceTimer = nil
-					if a.gwMgr.ServerGenFor(ownerSID) != gen || !a.State.Attached[sessionID] || view.Hydration.AttachSeq != seq {
-						return
-					}
-					a.AgentAttachSession(sessionID, view.needsHistoryHydrate())
-				})
-			})
-			continue
-		}
-		a.AgentAttachSession(sid, hydrate)
-	}
-}
-
 func (a *Controller) agentDetachSession(sessionID string) {
 	if sessionID == "" {
 		return
@@ -433,11 +293,21 @@ func (a *Controller) agentDetachSession(sessionID string) {
 	}()
 }
 
-// codexAttachSession subscribes this app to a session and hydrates its history.
+// AgentAttachSession subscribes this app to a session and hydrates its history.
 // Both initial hydration and subsequent re-attach sync retry automatically with
 // a short backoff so a cold codex app-server, a just-restarted Kong server, or a
 // transient remote-relay stall recovers without user action.
 func (a *Controller) AgentAttachSession(sessionID string, hydrate bool) {
+	a.agentAttachSession(sessionID, hydrate, false)
+}
+
+// AgentAttachSessionMetadata subscribes to a session and fetches pending request
+// and status metadata without downloading full turn history or setting Hydrated.
+func (a *Controller) AgentAttachSessionMetadata(sessionID string) {
+	a.agentAttachSession(sessionID, false, true)
+}
+
+func (a *Controller) agentAttachSession(sessionID string, hydrate, metadataOnly bool) {
 	if sessionID == "" {
 		return
 	}
@@ -453,30 +323,43 @@ func (a *Controller) AgentAttachSession(sessionID string, hydrate bool) {
 	sv.Hydration.AttachOp++
 	op := sv.Hydration.AttachOp
 	seq := sv.Hydration.AttachSeq
-	// A disk placeholder after memory eviction must not turn this into a
-	// replay-only attach based on a potentially older disk snapshot.
-	hydrate = hydrate || sv.historyRetention.source == sessionHistoryEvicted
-	hasAfterSeq := !hydrate && sv.Hydration.Hydrated
-	afterSeq := sv.LastSeq
-	knownTurns := BuildKnownTurnFingerprints(sv)
-	clearedBanner := false
-	if sv.Hydration.HydrateError || sv.Hydration.HydrateAttempt >= AgentAttachMaxAttempts {
-		// A fresh attach (reselected session or manual retry) gets a full retry
-		// budget and clears any stale attach-failure banner.
-		sv.Hydration.HydrateAttempt = 0
-		if sv.Hydration.HydrateError {
-			sv.Hydration.HydrateError = false
-			sv.ClearTurnError()
-			sv.ContentSeq++
-			clearedBanner = true
-		}
+	if metadataOnly && sv.Hydration.Hydrated && sv.historyRetention.source != sessionHistoryEvicted && !sv.Hydration.NeedsHydrate {
+		metadataOnly = false
 	}
-	if hydrate && !sv.Hydration.Hydrated {
-		sv.Hydration.Hydrating = true
-		sv.ContentSeq++
-		a.Host.InvalidateAllWindows()
-	} else if clearedBanner {
-		a.Host.InvalidateAllWindows()
+	var (
+		hasAfterSeq bool
+		afterSeq    uint64
+		knownTurns  []agentproto.KnownTurnFingerprint
+	)
+	if metadataOnly {
+		hydrate = false
+		hasAfterSeq = false
+	} else {
+		// A disk placeholder after memory eviction must not turn this into a
+		// replay-only attach based on a potentially older disk snapshot.
+		hydrate = hydrate || sv.historyRetention.source == sessionHistoryEvicted
+		hasAfterSeq = !hydrate && sv.Hydration.Hydrated
+		afterSeq = sv.LastSeq
+		knownTurns = BuildKnownTurnFingerprints(sv)
+		clearedBanner := false
+		if sv.Hydration.HydrateError || sv.Hydration.HydrateAttempt >= AgentAttachMaxAttempts {
+			// A fresh attach (reselected session or manual retry) gets a full retry
+			// budget and clears any stale attach-failure banner.
+			sv.Hydration.HydrateAttempt = 0
+			if sv.Hydration.HydrateError {
+				sv.Hydration.HydrateError = false
+				sv.ClearTurnError()
+				sv.ContentSeq++
+				clearedBanner = true
+			}
+		}
+		if hydrate && !sv.Hydration.Hydrated {
+			sv.Hydration.Hydrating = true
+			sv.ContentSeq++
+			a.Host.InvalidateAllWindows()
+		} else if clearedBanner {
+			a.Host.InvalidateAllWindows()
+		}
 	}
 	gen := a.gwMgr.ServerGenFor(ownerSID)
 	go func() {
@@ -506,22 +389,30 @@ func (a *Controller) AgentAttachSession(sessionID string, hydrate bool) {
 			}
 			stillAttached := a.State.Attached[sessionID]
 			if err != nil {
+				if metadataOnly && !a.isSessionDisplayedInAnyPane(sessionID) {
+					view.Hydration.Hydrating = false
+					delete(a.State.Attached, sessionID)
+					return
+				}
 				if !stillAttached {
 					view.Hydration.Hydrating = false
 					a.agentDetachSession(sessionID)
 					a.Host.InvalidateAllWindows()
 					return
 				}
-				a.AgentAttachFailed(sessionID, hydrate, err)
+				a.AgentAttachFailed(sessionID, hydrate || (metadataOnly && view.needsHistoryHydrate()), err)
 				return
 			}
-			wasHydrateError := view.Hydration.HydrateError
-			view.Hydration.HydrateAttempt = 0
-			view.Hydration.HydrateError = false
-			view.Hydration.Hydrating = false
-			if wasHydrateError {
-				view.ClearTurnError()
-				view.ContentSeq++
+			var wasHydrateError bool
+			if !metadataOnly {
+				wasHydrateError = view.Hydration.HydrateError
+				view.Hydration.HydrateAttempt = 0
+				view.Hydration.HydrateError = false
+				view.Hydration.Hydrating = false
+				if wasHydrateError {
+					view.ClearTurnError()
+					view.ContentSeq++
+				}
 			}
 			// Always cache a successfully downloaded hydrate/replay result even if
 			// the user switched away while it was in flight so switching back is instant.
@@ -563,7 +454,7 @@ func (a *Controller) AgentAttachSession(sessionID string, hydrate bool) {
 				a.agentDetachSession(sessionID)
 				return
 			}
-			if view.Hydration.AttachSeq != seq && view.needsHistoryHydrate() {
+			if (view.Hydration.AttachSeq != seq || (metadataOnly && a.isSessionDisplayedInAnyPane(sessionID))) && view.needsHistoryHydrate() {
 				a.AgentAttachSession(sessionID, true)
 			}
 		})

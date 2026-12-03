@@ -594,7 +594,7 @@ func (a *Controller) ReconcileAgentServerConnected(bootIndex agentproto.IndexSna
 		sv.Hydration.Hydrating = false
 		if ownerSID, _ := kit.SplitServerEntityID(id); ownerSID == gateway.LocalServerID {
 			if sameEpoch && sv.Hydration.Hydrated {
-				sv.Hydration.NeedsHydrate = len(sv.Hydration.RepairTurns) > 0
+				sv.Hydration.NeedsHydrate = sv.NeedsFullHydrateOnSameEpochReconnect()
 			} else {
 				sv.LastSeq = 0
 				if sv.Hydration.Hydrated {

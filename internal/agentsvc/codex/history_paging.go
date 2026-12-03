@@ -6,10 +6,11 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
-	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver"
@@ -24,11 +25,11 @@ const (
 	olderTurnsPageLimit       = uint32(50)
 	olderTurnsItemPageLimit   = uint32(100)
 	olderTurnsItemsPerTurnMax = 50
+	olderTurnsItemWaveMax     = 4
 )
 
 type olderTurnPage struct {
-	cursor string
-	ids    []string
+	turns []protocol.Turn
 }
 
 // LoadOlderTurns fetches the slice of persisted turns immediately preceding beforeTurnID.
@@ -75,94 +76,121 @@ func (d *Driver) LoadOlderTurns(
 		}
 		if isLiveBoundary {
 			boundaryPage = len(pages) - 1
-			boundaryIdx = len(pages[boundaryPage].ids)
+			boundaryIdx = len(pages[boundaryPage].turns)
 		}
 	}
 	if boundaryPage < 0 {
 		return agentproto.OlderTurnsResult{}, nil
 	}
 
-	order := make(map[string]int)
-	forkedSide := sess.IsSideChat() && sess.SideChat != nil && sess.SideChat.ForkedFromParent
-	for i := 0; i <= boundaryPage; i++ {
-		limit := len(pages[i].ids)
-		if i == boundaryPage {
-			limit = boundaryIdx
-		}
-		for _, tid := range pages[i].ids[:limit] {
-			if !forkedSide || agentsvc.SideChatOwnsTurn(sess, tid) {
-				order[tid] = len(order)
-			}
-		}
-	}
-	totalOlder := len(order)
+	olderCandidates := collectOlderCandidateTurns(sess, pages, boundaryPage, boundaryIdx)
+	totalOlder := len(olderCandidates)
 	if totalOlder == 0 {
 		return agentproto.OlderTurnsResult{}, nil
 	}
-
-	picked := make(map[string]protocol.Turn, olderTurnsTargetTurns)
-	notLoaded := protocol.TurnItemsViewNotLoaded
-	asc := protocol.SortDirectionAsc
-	pickedCount := 0
-	for pageIdx := boundaryPage; pageIdx >= 0 && pickedCount < olderTurnsTargetTurns; pageIdx-- {
-		params := protocol.ThreadTurnsListParams{
-			ThreadID:      threadID,
-			ItemsView:     &notLoaded,
-			Limit:         protocol.Ptr(olderTurnsPageLimit),
-			SortDirection: &asc,
-		}
-		if pages[pageIdx].cursor != "" {
-			params.Cursor = protocol.Ptr(pages[pageIdx].cursor)
-		}
-		resp, err := proc.Client.Thread.TurnsList(rpcCtx, params)
-		if err != nil {
-			return agentproto.OlderTurnsResult{}, err
-		}
-		for i := len(resp.Data) - 1; i >= 0 && pickedCount < olderTurnsTargetTurns; i-- {
-			t := resp.Data[i]
-			if _, older := order[t.ID]; !older {
-				continue
-			}
-			if _, dup := picked[t.ID]; dup {
-				continue
-			}
-			picked[t.ID] = t
-			pickedCount++
-		}
+	startIdx := 0
+	if totalOlder > olderTurnsTargetTurns {
+		startIdx = totalOlder - olderTurnsTargetTurns
 	}
-	if pickedCount == 0 {
+	picked := olderCandidates[startIdx:]
+	rawTurns, err := d.loadOlderTurnItemsInWaves(rpcCtx, proc, sess, threadID, picked, budget)
+	if err != nil {
+		return agentproto.OlderTurnsResult{}, err
+	}
+	if len(rawTurns) == 0 {
 		return agentproto.OlderTurnsResult{}, nil
-	}
-
-	rawTurns := make([]protocol.Turn, 0, pickedCount)
-	for id := range picked {
-		rawTurns = append(rawTurns, picked[id])
-	}
-	sort.Slice(rawTurns, func(i, j int) bool {
-		return order[rawTurns[i].ID] < order[rawTurns[j].ID]
-	})
-	for i := range rawTurns {
-		if rawTurns[i].ItemsView != protocol.TurnItemsViewFull &&
-			(rawTurns[i].ItemsView != "" || len(rawTurns[i].Items) == 0) {
-			rawTurns[i].Items = loadThreadTurnItems(rpcCtx, proc, threadID, rawTurns[i].ID)
-		}
 	}
 
 	turns := convertTurns(rawTurns)
 	d.enrichHydratedTurns(sess.ID, threadID, rawTurns, turns)
 	d.svc.OverlayHydratedTurnMeta(sess.ID, clientIDMapFromTurns(rawTurns), turns)
 	d.svc.ApplyFoldedSubagentTurns(sess, rolloutPath, turns, extractFoldedSubagentTurns(threadID, rawTurns, turns))
+	agentsvc.HydrateCompactionItemsFromRollout(rolloutPath, turns)
 	turns, _ = d.svc.HydrateSubagentInputItemsFromRollout(sess, rolloutPath, "", turns)
 	agentsvc.StripConversationContextFromTurns(turns, sess)
+	agentsvc.CompactHistoricalTurnTraces(turns)
 	res := agentproto.HydrateResult{Turns: turns}
 	agentsvc.TrimHydrateResultToBudget(&res, budget)
 	if d.svc.RestoreViewedImagesFromRollout(rpcCtx, sess.ID, rolloutPath, res.Turns) {
+		agentsvc.CompactHistoricalTurnTraces(res.Turns)
 		agentsvc.TrimHydrateResultToBudget(&res, budget)
 	}
 	return agentproto.OlderTurnsResult{
 		Turns:   res.Turns,
 		HasMore: len(res.Turns) < totalOlder,
 	}, nil
+}
+
+func collectOlderCandidateTurns(sess agentproto.Session, pages []olderTurnPage, boundaryPage, boundaryIdx int) []protocol.Turn {
+	seen := make(map[string]bool)
+	candidates := make([]protocol.Turn, 0, olderTurnsTargetTurns)
+	forkedSide := sess.IsSideChat() && sess.SideChat != nil && sess.SideChat.ForkedFromParent
+	for i := 0; i <= boundaryPage; i++ {
+		limit := len(pages[i].turns)
+		if i == boundaryPage {
+			limit = boundaryIdx
+		}
+		for _, t := range pages[i].turns[:limit] {
+			if seen[t.ID] {
+				continue
+			}
+			if !forkedSide || agentsvc.SideChatOwnsTurn(sess, t.ID) {
+				seen[t.ID] = true
+				candidates = append(candidates, t)
+			}
+		}
+	}
+	return candidates
+}
+
+// loadOlderTurnItemsInWaves fetches per-turn items from newest to oldest in bounded
+// parallel waves and stops once the compacted wave payload fills the byte budget.
+func (d *Driver) loadOlderTurnItemsInWaves(
+	ctx context.Context,
+	proc *appserver.Process,
+	sess agentproto.Session,
+	threadID string,
+	picked []protocol.Turn,
+	budget int,
+) ([]protocol.Turn, error) {
+	loadedStart := len(picked)
+	accumBytes := 0
+	// Allow a small margin over budget so StripConversationContext / JSON envelope
+	// variance does not stop a wave early while still skipping unneeded older turns.
+	targetBytes := budget + budget/8
+	for end := len(picked); end > 0; {
+		if ctx.Err() != nil {
+			if loadedStart == len(picked) {
+				return nil, ctx.Err()
+			}
+			break
+		}
+		start := max(0, end-olderTurnsItemWaveMax)
+		var wg sync.WaitGroup
+		for idx := start; idx < end; idx++ {
+			if picked[idx].ItemsView != protocol.TurnItemsViewFull &&
+				(picked[idx].ItemsView != "" || len(picked[idx].Items) == 0) {
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					picked[i].Items = loadThreadTurnItems(ctx, proc, threadID, picked[i].ID)
+				}(idx)
+			}
+		}
+		wg.Wait()
+		loadedStart = start
+		waveConverted := convertTurns(picked[start:end])
+		agentsvc.StripConversationContextFromTurns(waveConverted, sess)
+		agentsvc.CompactHistoricalTurnTraces(waveConverted)
+		if raw, err := json.Marshal(waveConverted); err == nil {
+			accumBytes += len(raw)
+		}
+		end = start
+		if accumBytes >= targetBytes {
+			break
+		}
+	}
+	return picked[loadedStart:], nil
 }
 
 // LoadSingleHydratedTurn hydrates one turn (or matching item) at higher text/output caps for chunked pulls.
@@ -281,12 +309,12 @@ func walkOlderTurnPages(ctx context.Context, proc *appserver.Process, threadID, 
 		if err != nil {
 			return nil, -1, -1, err
 		}
-		hp := olderTurnPage{cursor: cursor}
+		hp := olderTurnPage{turns: make([]protocol.Turn, 0, len(resp.Data))}
 		boundaryIdx := -1
 		for _, t := range resp.Data {
-			hp.ids = append(hp.ids, t.ID)
+			hp.turns = append(hp.turns, t)
 			if t.ID == beforeTurnID {
-				boundaryIdx = len(hp.ids) - 1
+				boundaryIdx = len(hp.turns) - 1
 				break
 			}
 		}

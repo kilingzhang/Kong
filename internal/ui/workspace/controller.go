@@ -450,6 +450,7 @@ type Host interface {
 	ExtSidebarActionOf(page any) (pluginID, actionID string, ok bool)
 	ExtCreateSidebarActionPage(anchorBlockID, pluginID, actionID string) any
 	ExtSurfaceIcon(page any) (kit.IconRef, bool)
+	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
 
 	SimDevDetachView(devView *any)
 	SimDevEnsureLoaded(sid string)
@@ -495,6 +496,7 @@ type Host interface {
 	MobileServerLabel(serverID string) string
 	MobileEngineDisplayLabel(tx locales.Messages, engine string) string
 	MobileAvailableEngines(tx locales.Messages, projectID string) []kit.MobileEngineOption
+	MobileEnsureEnginesForProject(projectID string)
 	MobileOpenSessionInThread(sessionID string)
 	MobileCreateCrossDeviceSession(projectID, branch, engine, prompt string, useWorktree bool) string
 	MobileSideChatsFor(parentSessionID string) []agentproto.Session

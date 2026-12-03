@@ -240,7 +240,11 @@ func (d *Controller) RenderRemoteHostSettingsSection(c *ui.Context, p kit.Palett
 				}
 				if !isLocalShell {
 					if state != kongproto.RemoteHostPermissionGranted {
-						devLabel := kit.FirstNonEmptyString(d.host.IngressGatewayDisplayLabel(), d.host.LocalDeviceName())
+						fallbackLabel := tx.GatewayIngressTitle()
+						if d.host.IsDesktopPlatform() {
+							fallbackLabel = d.host.LocalDeviceName()
+						}
+						devLabel := kit.FirstNonEmptyString(d.host.IngressGatewayDisplayLabel(), fallbackLabel)
 						ui.Text(c, tx.SettingsTargetLocalMacOnly(devLabel)).FontSize(11.5).TextColor(p.Muted)
 					}
 					return

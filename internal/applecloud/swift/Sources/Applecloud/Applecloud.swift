@@ -647,7 +647,10 @@ final class AppleCloudService: Service {
                 object: nil,
                 queue: nil
             ) { _ in
-                continuation.yield("icloud-ck-change")
+                Task {
+                    await AccountScopeCache.shared.clear()
+                    continuation.yield("icloud-ck-change")
+                }
             }
 
             #if os(macOS)
@@ -1371,9 +1374,15 @@ actor AccountScopeCache {
         self.currentUbiquityScope = currentUbiquityScope
     }
 
-    func resolve() async -> ResolvedAccountScope {
+    func resolve(forceRefresh: Bool = false) async -> ResolvedAccountScope {
         loadFromDiskIfNeeded()
         let legacy = currentUbiquityScope().trimmingCharacters(in: .whitespacesAndNewlines)
+        if !forceRefresh, !legacy.isEmpty {
+            let cached = cachedForUbiquityLocked(legacy)
+            if !cached.accountScope.isEmpty {
+                return cached
+            }
+        }
         let ckScope = (await fetchCloudKitScope()).trimmingCharacters(in: .whitespacesAndNewlines)
         if !ckScope.isEmpty {
             if cachedUbiquityScope != legacy || cachedCloudKitScope != ckScope {

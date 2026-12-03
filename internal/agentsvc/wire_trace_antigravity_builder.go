@@ -4,8 +4,10 @@ package agentsvc
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"kong/internal/agentproto"
 	"os"
 	"strings"
@@ -272,17 +274,25 @@ func (b *agyWireStateBuilder) parseTranscriptFile(transcriptPath string) {
 		return
 	}
 	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
+	reader := bufio.NewReaderSize(f, 64*1024)
 	var pendingCalls []agyWirePendingCall
 	lineNo := 0
-	for scanner.Scan() {
-		lineNo++
-		var row agyTranscriptRow
-		if json.Unmarshal(scanner.Bytes(), &row) != nil {
-			continue
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		line = bytes.TrimSpace(line)
+		if len(line) > 0 {
+			lineNo++
+			var row agyTranscriptRow
+			if json.Unmarshal(line, &row) == nil {
+				b.handleTranscriptRow(lineNo, &row, &pendingCalls)
+			}
 		}
-		b.handleTranscriptRow(lineNo, &row, &pendingCalls)
+		if readErr != nil {
+			if readErr == io.EOF {
+				break
+			}
+			break
+		}
 	}
 }
 

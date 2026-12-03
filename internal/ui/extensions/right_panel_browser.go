@@ -107,12 +107,367 @@ func (c *Controller) DestroyRightPanelPageResources(page *PageSurface) {
 		page.BrowserURL = ""
 		c.ReleaseViewOrigin(originURL)
 	}
-	if page.BrowserBridgePort > 0 {
-		c.host.CloseLoopbackPort(page.BrowserBridgeNodeID, page.BrowserBridgePort)
-		page.BrowserBridgeNodeID = ""
-		page.BrowserBridgePort = 0
-	}
+	c.releaseLoopbackBridge(page)
 	page.ExtensionPreview = nil
+}
+
+func parseWebHTTPURL(rawURL string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u == nil || u.Host == "" {
+		return "", false
+	}
+	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+		return "", false
+	}
+	return u.String(), true
+}
+
+func initialBrowserTitle(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if u, err := url.Parse(trimmed); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return trimmed
+}
+
+func (s *PageSurface) targetContext() (anchorBlockID, serverID string) {
+	if s == nil {
+		return "", ""
+	}
+	anchorBlockID = strings.TrimSpace(s.BrowserAnchorBlockID)
+	serverID = strings.TrimSpace(s.BrowserNodeID)
+	if s.ExtensionPreview != nil {
+		if anchorBlockID == "" {
+			anchorBlockID = strings.TrimSpace(s.ExtensionPreview.AnchorBlockID)
+		}
+		if serverID == "" {
+			serverID = strings.TrimSpace(s.ExtensionPreview.ServerID)
+		}
+	}
+	return anchorBlockID, serverID
+}
+
+func (s *PageSurface) displayURLForPageURL(pageURL string) string {
+	trimmed := strings.TrimSpace(pageURL)
+	if s == nil || s.BrowserBridgedOrigin == "" || s.BrowserBridgedLogicalOrigin == "" {
+		return trimmed
+	}
+	if browserPageOrigin(trimmed) != s.BrowserBridgedOrigin {
+		return trimmed
+	}
+	u, err := url.Parse(trimmed)
+	lu, lErr := url.Parse(s.BrowserBridgedLogicalOrigin)
+	if err != nil || lErr != nil || lu.Host == "" {
+		return trimmed
+	}
+	u.Scheme = lu.Scheme
+	u.Host = lu.Host
+	return u.String()
+}
+
+func (c *Controller) forEachActiveBrowserPage(fn func(*PageSurface) bool) {
+	if c == nil || fn == nil {
+		return
+	}
+	if c.host != nil {
+		for _, p := range c.host.RightPanelPages() {
+			if p != nil && !fn(p) {
+				return
+			}
+		}
+	}
+	if c.MobilePreview != nil && !fn(c.MobilePreview) {
+		return
+	}
+	for _, p := range c.MobilePreviewBack {
+		if p != nil && !fn(p) {
+			return
+		}
+	}
+	for _, p := range c.ActionWindows {
+		if p != nil && !fn(p) {
+			return
+		}
+	}
+}
+
+func (c *Controller) releaseLoopbackBridge(page *PageSurface) {
+	if c == nil || page == nil || page.BrowserBridgePort <= 0 {
+		return
+	}
+	nodeID, port := page.BrowserBridgeNodeID, page.BrowserBridgePort
+	page.BrowserBridgeNodeID = ""
+	page.BrowserBridgePort = 0
+	page.BrowserBridgedOrigin = ""
+	page.BrowserBridgedLogicalOrigin = ""
+	stillInUse := false
+	c.forEachActiveBrowserPage(func(other *PageSurface) bool {
+		if other != page && other.BrowserBridgePort == port && other.BrowserBridgeNodeID == nodeID {
+			stillInUse = true
+			return false
+		}
+		return true
+	})
+	if !stillInUse && c.host != nil {
+		c.host.CloseLoopbackPort(nodeID, port)
+	}
+}
+
+func (c *Controller) ensureLoopbackBridge(s *PageSurface, targetNode string, port int, subpath, logicalURL string) (string, error) {
+	if s.BrowserBridgePort > 0 && (s.BrowserBridgePort != port || s.BrowserBridgeNodeID != targetNode) {
+		c.releaseLoopbackBridge(s)
+	}
+	bridgedURL, err := c.host.EnsureLoopbackPortURL(targetNode, port, subpath)
+	if err != nil {
+		return "", err
+	}
+	s.BrowserBridgeNodeID = targetNode
+	s.BrowserBridgePort = port
+	s.BrowserBridgedOrigin = browserPageOrigin(bridgedURL)
+	s.BrowserBridgedLogicalOrigin = browserPageOrigin(logicalURL)
+	return bridgedURL, nil
+}
+
+// OpenInternalURL opens rawURL in Kong's internal browser bound to anchorBlockID and serverID.
+func (c *Controller) OpenInternalURL(anchorBlockID, serverID, rawURL string) bool {
+	if c == nil || c.host == nil {
+		return false
+	}
+	norm, ok := parseWebHTTPURL(rawURL)
+	if !ok {
+		return false
+	}
+	sid := strings.TrimSpace(serverID)
+	if sid != "" {
+		sid = kit.NormalizeServerID(sid)
+	} else if anchorBlockID != "" {
+		if exists, _, wsSID := c.host.BlockInfo(anchorBlockID); exists && wsSID != "" {
+			sid = kit.NormalizeServerID(wsSID)
+		}
+	}
+	if sid == "" {
+		sid = kit.LocalServerID
+	}
+	page := &PageSurface{
+		Title:                initialBrowserTitle(norm),
+		BrowserNodeID:        sid,
+		BrowserAnchorBlockID: anchorBlockID,
+		BrowserURL:           norm,
+		BrowserDraft:         norm,
+	}
+	if c.host.IsDesktopPlatform() {
+		if rpID := c.host.OpenRightPanelBrowserPage(anchorBlockID, page); rpID == "" {
+			return false
+		}
+		c.NavigateRightPanelBrowser(page, norm)
+		c.host.InvalidateAllWindows()
+		return true
+	}
+	c.pushMobileBrowserSurface(page)
+	c.NavigateRightPanelBrowser(page, norm)
+	c.host.InvalidateAllWindows()
+	return true
+}
+
+func (c *Controller) openInternalURLFromSurface(s *PageSurface, rawURL string) {
+	anchorBlockID, serverID := s.targetContext()
+	fromStandalone := s != nil && s.BrowserWindow != nil
+	c.host.PostUIUpdate(func() {
+		if c.OpenInternalURL(anchorBlockID, serverID, rawURL) && fromStandalone && c.host.IsDesktopPlatform() {
+			c.host.ShowMainWindow()
+		}
+	})
+}
+
+func browserPageOrigin(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return ""
+	}
+	if strings.EqualFold(u.Scheme, "blob") {
+		if u, err = url.Parse(u.Opaque); err != nil {
+			return ""
+		}
+	}
+	if u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
+}
+
+func isExtensionSurface(s *PageSurface) bool {
+	return s != nil && (s.ExtensionPreview != nil || s.SidebarAction != nil)
+}
+
+func (c *Controller) handleBrowserWindowOpen(s *PageSurface, req mygo.WindowOpenRequest) *mygo.WindowOptions {
+	target, ok := parseWebHTTPURL(req.URL)
+	if s == nil || !ok {
+		return nil
+	}
+	if isExtensionSurface(s) {
+		if req.UserInitiated || s.BrowserWindow != nil || !c.host.WindowMinimizedOrBackgrounded() {
+			c.openInternalURLFromSurface(s, target)
+		}
+		return nil
+	}
+	if req.UserInitiated || (!c.host.IsDesktopPlatform() && !c.host.WindowMinimizedOrBackgrounded()) {
+		c.openInternalURLFromSurface(s, target)
+	}
+	return nil
+}
+
+func (c *Controller) handleBrowserWillNavigate(s *PageSurface, e *mygo.NavigateEvent) {
+	if s == nil || e == nil {
+		return
+	}
+	rawURL := strings.TrimSpace(e.URL)
+	if rawURL == "" {
+		return
+	}
+	if u, err := url.Parse(rawURL); err == nil && strings.EqualFold(u.Scheme, "about") {
+		return
+	}
+	navOrigin := browserPageOrigin(rawURL)
+	sameOrigin := navOrigin != "" && (navOrigin == browserPageOrigin(s.BrowserURL) ||
+		(s.BrowserBridgedOrigin != "" && navOrigin == s.BrowserBridgedOrigin))
+	if isExtensionSurface(s) {
+		if sameOrigin {
+			return
+		}
+		e.PreventDefault()
+		if e.UserInitiated {
+			if target, ok := parseWebHTTPURL(rawURL); ok {
+				c.openInternalURLFromSurface(s, target)
+			}
+		}
+		return
+	}
+	target, isHTTP := parseWebHTTPURL(rawURL)
+	if !isHTTP {
+		if !sameOrigin {
+			e.PreventDefault()
+		}
+		return
+	}
+	if port, subpath, ok := nodebridge.ParseLocalhostURL(target); ok {
+		if s.BrowserBridgedOrigin != "" && navOrigin == s.BrowserBridgedOrigin {
+			return
+		}
+		if c.host.HasActiveKongdClient() {
+			e.PreventDefault()
+			origView := s.BrowserView
+			c.host.PostUIUpdate(func() {
+				if s.BrowserView != origView {
+					return
+				}
+				targetNode := c.host.TargetNodeID(s.BrowserNodeID)
+				bridgedURL, bErr := c.ensureLoopbackBridge(s, targetNode, port, subpath, target)
+				if bErr != nil {
+					s.BrowserErr = bErr.Error()
+					c.InvalidateSurface(s)
+					return
+				}
+				prevHost := initialBrowserTitle(s.BrowserURL)
+				s.BrowserURL = target
+				s.BrowserDraft = target
+				s.BrowserErr = ""
+				if nextHost := initialBrowserTitle(target); nextHost != "" &&
+					(s.Title == "" || strings.EqualFold(s.Title, prevHost)) {
+					s.Title = nextHost
+				}
+				if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
+					if lErr := s.BrowserView.Page().LoadURL(bridgedURL); lErr != nil {
+						s.BrowserErr = lErr.Error()
+					}
+				}
+				c.InvalidateSurface(s)
+			})
+			return
+		}
+	}
+}
+
+func (c *Controller) bindBrowserPageHandlers(s *PageSurface, wv *mygo.WebView) {
+	page := wv.Page()
+	page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+		if s.BrowserView != wv {
+			return nil
+		}
+		return c.handleBrowserWindowOpen(s, req)
+	})
+	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
+		if s.BrowserView != wv {
+			return
+		}
+		c.handleBrowserWillNavigate(s, e)
+	})
+	page.OnDidNavigate(func(navURL string) {
+		if s.BrowserView != wv || isExtensionSurface(s) {
+			return
+		}
+		trimmed := strings.TrimSpace(navURL)
+		if trimmed == "" {
+			return
+		}
+		if u, err := url.Parse(trimmed); err == nil && strings.EqualFold(u.Scheme, "about") {
+			return
+		}
+		c.host.PostUIUpdate(func() {
+			if s.BrowserView != wv {
+				return
+			}
+			prevHost := initialBrowserTitle(s.BrowserURL)
+			displayURL := s.displayURLForPageURL(trimmed)
+			s.BrowserURL = displayURL
+			s.BrowserDraft = displayURL
+			s.BrowserErr = ""
+			if u, err := url.Parse(displayURL); err == nil && u.Host != "" &&
+				(s.Title == "" || strings.EqualFold(s.Title, prevHost)) {
+				s.Title = u.Host
+			}
+			c.InvalidateSurface(s)
+		})
+	})
+	page.OnDidFinishLoad(func() {
+		if s.BrowserView == wv {
+			s.BrowserCrashRecoveries = 0
+		}
+	})
+	page.OnDidFailLoad(func(err *mygo.LoadError) {
+		if s.BrowserView == wv && rightPanelBrowserMatchesLoadError(s, err) {
+			s.BrowserErr = kit.FirstNonEmptyString(strings.TrimSpace(err.Description), "Failed to load page.")
+			c.InvalidateSurface(s)
+		}
+	})
+	page.OnRenderProcessGone(func(reason string) {
+		c.handleRightPanelBrowserRenderProcessGone(s, wv, reason)
+	})
+	page.OnPageTitleUpdated(func(ev *mygo.TitleEvent) {
+		if s.BrowserView != wv || ev == nil {
+			return
+		}
+		title := strings.TrimSpace(ev.Title)
+		if title == "" || title == s.Title {
+			return
+		}
+		if s.ExtensionPreview != nil && s.SidebarAction == nil {
+			if title == "Artideck" || title == "Artifacts · Artideck" || title == "Ryugi" || title == "Artifacts · Ryugi" {
+				return
+			}
+			s.Title = title
+			c.RememberInlineArtideckTitle(s.ExtensionPreview, title)
+			c.InvalidateSurface(s)
+			return
+		}
+		if !isExtensionSurface(s) {
+			c.host.PostUIUpdate(func() {
+				if s.BrowserView == wv && title != s.Title {
+					s.Title = title
+					c.InvalidateSurface(s)
+				}
+			})
+		}
+	})
 }
 
 // NavigateRightPanelBrowser loads rawURL in s's WebView, creating the view and loopback bridge when needed.
@@ -176,54 +531,20 @@ func (c *Controller) NavigateRightPanelBrowser(s *PageSurface, rawURL string) {
 			}
 			s.BrowserView = wv
 			created = true
-			wv.Page().OnDidFinishLoad(func() {
-				if s.BrowserView == wv {
-					s.BrowserCrashRecoveries = 0
-				}
-			})
-			wv.Page().OnDidFailLoad(func(err *mygo.LoadError) {
-				if s.BrowserView == wv && rightPanelBrowserMatchesLoadError(s, err) {
-					s.BrowserErr = kit.FirstNonEmptyString(strings.TrimSpace(err.Description), "Failed to load page.")
-					c.InvalidateSurface(s)
-				}
-			})
-			wv.Page().OnRenderProcessGone(func(reason string) {
-				c.handleRightPanelBrowserRenderProcessGone(s, wv, reason)
-			})
-			wv.Page().OnPageTitleUpdated(func(ev *mygo.TitleEvent) {
-				if s.BrowserView != wv || s.ExtensionPreview == nil || s.SidebarAction != nil || ev == nil {
-					return
-				}
-				title := strings.TrimSpace(ev.Title)
-				if title == "" || title == "Artideck" || title == "Artifacts · Artideck" || title == "Ryugi" || title == "Artifacts · Ryugi" || title == s.Title {
-					return
-				}
-				s.Title = title
-				c.RememberInlineArtideckTitle(s.ExtensionPreview, title)
-				c.InvalidateSurface(s)
-			})
+			c.bindBrowserPageHandlers(s, wv)
 		}
 		loadTargetURL := norm
 		if s.ExtensionPreview == nil {
 			if port, subpath, ok := nodebridge.ParseLocalhostURL(norm); ok && c.host.HasActiveKongdClient() {
 				targetNode := c.host.TargetNodeID(s.BrowserNodeID)
-				if s.BrowserBridgePort > 0 && (s.BrowserBridgePort != port || s.BrowserBridgeNodeID != targetNode) {
-					c.host.CloseLoopbackPort(s.BrowserBridgeNodeID, s.BrowserBridgePort)
-					s.BrowserBridgePort = 0
-					s.BrowserBridgeNodeID = ""
-				}
-				bridgedURL, bErr := c.host.EnsureLoopbackPortURL(targetNode, port, subpath)
+				bridgedURL, bErr := c.ensureLoopbackBridge(s, targetNode, port, subpath, norm)
 				if bErr != nil {
 					s.BrowserErr = bErr.Error()
 					return
 				}
-				s.BrowserBridgeNodeID = targetNode
-				s.BrowserBridgePort = port
 				loadTargetURL = bridgedURL
 			} else if s.BrowserBridgePort > 0 {
-				c.host.CloseLoopbackPort(s.BrowserBridgeNodeID, s.BrowserBridgePort)
-				s.BrowserBridgePort = 0
-				s.BrowserBridgeNodeID = ""
+				c.releaseLoopbackBridge(s)
 			}
 		}
 		if !created && sameURL && s.ExtensionPreview != nil {
@@ -268,13 +589,20 @@ func (s *PageSurface) currentExtensionURL() string {
 	return s.BrowserURL
 }
 
+func sameExtensionPreview(a, b *ArtifactPreview) bool {
+	if a == b {
+		return true
+	}
+	return a != nil && b != nil && a.SameArtifact(b) && a.viewQuery == b.viewQuery
+}
+
 func (c *Controller) openRightPanelInExternalBrowser(page *PageSurface, services ui.Services) {
 	if !c.host.RuntimeReady() || page == nil || page.BrowserURL == "" {
 		return
 	}
 	fallbackURL, preview := page.BrowserURL, page.ExtensionPreview
 	c.openArtideckArtifactExternal(preview, page.currentExtensionURL(), fallbackURL, func() bool {
-		return page.ExtensionPreview == preview && page.BrowserURL == fallbackURL
+		return sameExtensionPreview(page.ExtensionPreview, preview) && page.BrowserURL == fallbackURL
 	}, services.OpenURL)
 }
 
@@ -396,7 +724,32 @@ func (c *Controller) RenderRightPanelBrowserSurface(uc *ui.Context, page *PageSu
 		}
 		uc.Services().Invalidate()
 	}
+	var canBack, canForward bool
+	if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
+		pg := page.BrowserView.Page()
+		canBack = pg.CanGoBack()
+		canForward = pg.CanGoForward()
+	}
+	renderNavBtn := func(key, label string, icon kit.IconRef, enabled bool, action func(*mygo.Page)) {
+		b := ui.ButtonBase(uc.Key(key)).Size(26, 26).Radius(6).Center().Shrink(0).
+			Label(label).Tooltip(label).Disabled(!enabled)
+		tone := opts.SecondaryTone
+		if !enabled {
+			tone = opts.TertiaryTone.Alpha(0.45)
+		} else if b.Hovered() {
+			b.Background(p.Hover)
+		}
+		b.Children(func() { icon.ActionView(uc, tone) })
+		b.OnClick(func() {
+			if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
+				action(page.BrowserView.Page())
+			}
+		})
+	}
 	ui.Row(uc.Key("rp-browser-bar-"+opts.SurfaceID)).FillWidth().Height(36).Shrink(0).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+		renderNavBtn("rp-browser-back-"+opts.SurfaceID, tx.NavBack(), kit.NavBackIcon, canBack, func(pg *mygo.Page) { pg.GoBack() })
+		renderNavBtn("rp-browser-fwd-"+opts.SurfaceID, tx.NavForward(), kit.NavForwardIcon, canForward, func(pg *mygo.Page) { pg.GoForward() })
+
 		inp := ui.TextInputBase(uc.Key("rp-browser-url-"+opts.SurfaceID), &page.BrowserDraft).
 			Placeholder(tx.RpBrowserURLPlaceholder()).PlaceholderColor(opts.TertiaryTone).
 			Grow(1).MinWidth(0).Height(26).Padding(0, 8).Radius(6).

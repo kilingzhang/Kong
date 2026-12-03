@@ -226,5 +226,8 @@ func (w *Controller) renderPhoneNewTaskOrb(c *ui.Context, p kit.Palette, tx loca
 		w.BlurFocusedInputs(c)
 		w.TouchHapticSelection(c)
 		w.PhoneShell.ActiveModal = kit.PhoneModalNewTask
+		if w.PhoneShell.NewTask.ProjectID != "" {
+			w.host.MobileEnsureEnginesForProject(w.PhoneShell.NewTask.ProjectID)
+		}
 	})
 }

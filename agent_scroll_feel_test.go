@@ -2,6 +2,8 @@ package main
 
 import (
 	chat "kong/internal/ui/chat"
+	"context"
+	"encoding/json"
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1094,4 +1097,123 @@ func TestScrollFeelVirtualizationStaleHeightConvergesWithoutFlicker(t *testing.T
 			}
 		}
 	})
+}
+
+func TestScrollUpNearTopPrefetchesOlderTurnsAndDefersWhileActive(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	gw := a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("Prefetch-Scroll", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Prefetch Scroll Session", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1120, 760)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv, pv := seedLongScrollSession(t, a, sess.ID, h.repoDir, 24)
+	sv.Truncated = true
+	sv.OlderPull.OldestLoadedTurnID = "turn-00"
+	sv.ContentSeq++
+	pv.Creating.PinnedBottom = true
+	pv.Scroll.Y = 1e9
+	for range 4 {
+		tt.Frame()
+	}
+
+	var olderCalls atomic.Int32
+	gw.Handle("agent.session.older_turns", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		olderCalls.Add(1)
+		return agentproto.OlderTurnsResult{
+			Turns: []agentproto.HydrateTurn{
+				{
+					TurnID: "turn-old-0",
+					Status: "completed",
+					Items: []agentproto.TurnItem{
+						{ID: "u-old-0", Kind: "user", Text: "Old question 0", Status: "completed"},
+						{ID: "a-old-0", Kind: "assistant", Text: "Old answer 0\n\n" + strings.Repeat("Older turn paragraph 0.\n", 4), Status: "completed"},
+					},
+				},
+				{
+					TurnID: "turn-old-1",
+					Status: "completed",
+					Items: []agentproto.TurnItem{
+						{ID: "u-old-1", Kind: "user", Text: "Old question 1", Status: "completed"},
+						{ID: "a-old-1", Kind: "assistant", Text: "Old answer 1\n\n" + strings.Repeat("Older turn paragraph 1.\n", 4), Status: "completed"},
+					},
+				},
+			},
+			HasMore: false,
+		}, nil
+	})
+
+	if olderCalls.Load() != 0 {
+		t.Fatalf("expected 0 older_turns calls while pinned at bottom, got %d", olderCalls.Load())
+	}
+	initialItems := len(sv.Items)
+	vp := pv.MdLayout.ChatViewportBounds
+	cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
+	prefetchMargin := max(float32(480), vp.H*0.75)
+
+	// Scroll upward smoothly into the top prefetch band using ScrollPhaseChanged so Scroll.Active() stays true.
+	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
+	for step := 0; step < 30 && (pv.Scroll.Y > prefetchMargin || olderCalls.Load() == 0); step++ {
+		tt.ScrollPhase(cx, cy, 0, -220, ui.ScrollPhaseChanged, ui.ScrollPhaseNone)
+		tt.Frame()
+		if pv.Scroll.Y <= 1 {
+			break
+		}
+	}
+	if olderCalls.Load() != 1 {
+		t.Fatalf("expected upward scroll into prefetch margin (<=%.1f) to trigger 1 older_turns call (Y=%.1f), got %d", prefetchMargin, pv.Scroll.Y, olderCalls.Load())
+	}
+	if !pv.Scroll.Active() {
+		t.Fatal("expected Scroll.Active() true while ScrollPhaseChanged gesture is in flight")
+	}
+	if sv.OlderPull.PendingOlder == nil || len(sv.Items) != initialItems {
+		t.Fatalf("expected older_turns result deferred in PendingOlder while scroll is active: pending=%v items=%d/%d", sv.OlderPull.PendingOlder != nil, len(sv.Items), initialItems)
+	}
+
+	// Finish scroll gesture and advance frames until PendingOlder commits and prependAnchor settles.
+	yDuringActive := pv.Scroll.Y
+	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
+	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
+	tt.Advance(250 * time.Millisecond)
+	for range 4 {
+		tt.Frame()
+	}
+
+	if sv.OlderPull.PendingOlder != nil {
+		t.Fatal("expected PendingOlder committed after scroll settled")
+	}
+	if len(sv.Items) != initialItems+4 {
+		t.Fatalf("expected 4 prepended items (%d -> %d), got %d", initialItems, initialItems+4, len(sv.Items))
+	}
+	if sv.Truncated {
+		t.Fatal("expected Truncated=false after HasMore=false older page applied")
+	}
+	if pv.Scroll.Y <= yDuringActive {
+		t.Fatalf("expected prependAnchor to shift Scroll.Y down cleanly (was %.1f, now %.1f)", yDuringActive, pv.Scroll.Y)
+	}
+
+	// Scroll back down to bottom -> PinnedBottom recovers cleanly.
+	for range 4 {
+		tt.Wheel(cx, cy, 0, 3000)
+		tt.Advance(150 * time.Millisecond)
+	}
+	tt.Frame()
+	if !pv.Creating.PinnedBottom {
+		t.Fatalf("expected scrolling back to bottom to re-pin (Y=%.1f MaxY=%.1f)", pv.Scroll.Y, pv.Scroll.MaxY)
+	}
 }

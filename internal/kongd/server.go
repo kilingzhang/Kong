@@ -489,6 +489,11 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 	if err := s.initNetworkAndExtensions(resolved, logger); err != nil {
 		return nil, err
 	}
+	agentSvc.ReconcilePendingSessionWakes()
+	agentSvc.ReconcilePendingExtensionWakes()
+	if s.sched != nil && s.sched.Swarm != nil {
+		s.sched.Swarm.ReconcilePendingSwarms(agentSvc.SchedulerContext(), 0)
+	}
 	return s, nil
 }
 

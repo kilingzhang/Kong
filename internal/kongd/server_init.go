@@ -18,6 +18,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 )
 
 func (s *Server) buildAgentServiceOptions(
@@ -161,8 +162,24 @@ func (s *Server) initUsageAndTerminalServices(
 			return agentSvc.ResolveTurnSpeed(sessionID, turnID, model)
 		},
 		LimitsProvider: func(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
-			list := []kongproto.ProviderAccountLimits{agentSvc.UsageLimits(ctx, refresh)}
-			if probed := agentSvc.ProbeDriverUsageLimits(ctx, refresh); len(probed) > 0 {
+			var (
+				codexLim kongproto.ProviderAccountLimits
+				probed   []kongproto.ProviderAccountLimits
+				wg       sync.WaitGroup
+			)
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				codexLim = agentSvc.UsageLimits(ctx, refresh)
+			}()
+			go func() {
+				defer wg.Done()
+				probed = agentSvc.ProbeDriverUsageLimits(ctx, refresh)
+			}()
+			wg.Wait()
+			list := make([]kongproto.ProviderAccountLimits, 0, 1+len(probed))
+			list = append(list, codexLim)
+			if len(probed) > 0 {
 				list = append(list, probed...)
 			}
 			return list

@@ -199,6 +199,12 @@ func unqualifyAgentIndexForCache(sid string, snap agentproto.IndexSnapshot) agen
 			if s.Lineage.ParentSessionID != "" {
 				_, s.Lineage.ParentSessionID = pathfmt.SplitServerEntityID(s.Lineage.ParentSessionID)
 			}
+			if s.Lineage.SpawnedBySessionID != "" {
+				_, s.Lineage.SpawnedBySessionID = pathfmt.SplitServerEntityID(s.Lineage.SpawnedBySessionID)
+			}
+			if s.Lineage.WakeParentSessionID != "" {
+				_, s.Lineage.WakeParentSessionID = pathfmt.SplitServerEntityID(s.Lineage.WakeParentSessionID)
+			}
 			if s.SideChat != nil && s.SideChat.MergeBackSourceSessionID != "" {
 				sc := s.SideChat.Clone()
 				_, sc.MergeBackSourceSessionID = pathfmt.SplitServerEntityID(sc.MergeBackSourceSessionID)

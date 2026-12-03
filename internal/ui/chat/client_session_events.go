@@ -5,6 +5,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
+	"slices"
 	"strings"
 	"time"
 )
@@ -90,7 +91,7 @@ func (a *Controller) ApplyAgentReplayedEvents(events []agentproto.SessionEvent) 
 
 func (a *Controller) applyAgentImmediateControlEvent(sv *SessionView, ev agentproto.SessionEvent) bool {
 	switch ev.Type {
-	case "queue_updated", "queued_turn_dispatched", "queued_turn_failed":
+	case "queue_updated", "queued_turn_dispatched", "queued_turn_failed", "system_events_updated":
 		a.applyAgentQueueSessionEvent(sv, ev)
 		return true
 	case "request_opened":
@@ -385,6 +386,7 @@ func (a *Controller) applyAgentItemStartedEvent(sv *SessionView, ev agentproto.S
 		if ri.StartedAtMs <= 0 {
 			ri.StartedAtMs = time.Now().UnixMilli()
 		}
+		pruneOptimisticSystemEventUserItem(sv, ri)
 	} else {
 		ri.Status = "running"
 		ri.Completed = false
@@ -554,6 +556,9 @@ func (a *Controller) applyAgentItemCompletedEvent(sv *SessionView, ev agentproto
 	} else if ri.Kind != agentproto.TurnItemKindNotification || ri.Status == "" || ri.Status == "running" {
 		ri.Status = "completed"
 	}
+	if ri.Kind == agentproto.TurnItemKindNotification {
+		pruneOptimisticSystemEventUserItem(sv, ri)
+	}
 	sv.UpdatePendingBackgroundCommand(ri)
 	if ri.Kind == "compaction" {
 		sv.Compacting = false
@@ -707,6 +712,30 @@ func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto
 	}
 	a.pruneHistoryAfterSessionWork(ev.SessionID)
 
+}
+
+func pruneOptimisticSystemEventUserItem(sv *SessionView, notif *AgentRenderItem) {
+	if sv == nil || notif == nil || notif.Kind != agentproto.TurnItemKindNotification || len(sv.Items) == 0 {
+		return
+	}
+	for i := len(sv.Items) - 1; i >= 0; i-- {
+		it := sv.Items[i]
+		if it == nil || !it.Optimistic || it.Kind != "user" {
+			continue
+		}
+		parsed, ok := agentproto.ParseSystemEventPrompt(it.Text)
+		if !ok {
+			continue
+		}
+		parsedTitle := kit.FirstNonEmptyString(strings.TrimSpace(parsed.Title), strings.TrimSpace(parsed.Detail))
+		if parsed.Kind != notif.Source &&
+			(strings.TrimSpace(parsed.SourceSessionID) == "" || strings.TrimSpace(parsed.SourceSessionID) != strings.TrimSpace(notif.Query)) &&
+			(parsedTitle == "" || parsedTitle != strings.TrimSpace(notif.Text)) {
+			continue
+		}
+		sv.UnindexRenderItemID(it.TurnID, it.ID)
+		sv.Items = slices.Delete(sv.Items, i, i+1)
+	}
 }
 
 func (sv *SessionView) isTurnSettled(turnID string) bool {

@@ -247,6 +247,9 @@ func (w *Controller) focusPhoneSplitLeaf(c *ui.Context, wl *kit.WorkspaceLayout,
 	if win.ZoomedBlockID != "" && win.ZoomedBlockID != blockID {
 		win.ZoomedBlockID = ""
 	}
+	if blk := wl.Blocks[blockID]; blk != nil && (blk.Kind == kit.BlockKindAgentChat || blk.Kind == kit.BlockKindRightPanel) {
+		w.host.SyncAgentAttachments()
+	}
 	w.host.RecordWorkspaceNav()
 	c.Services().Invalidate()
 }

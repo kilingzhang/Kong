@@ -54,15 +54,20 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			return
 		}
 
-		working, pinned, recents, scheduled, older, settled, _ := s.Buckets(c.Now())
-		recents = s.KeepActiveSidebarRecent(activeSessionID, recents)
+		if s.shelves.LastAutoExpandedChildID != "" && s.shelves.LastAutoExpandedChildID != activeSessionID {
+			s.shelves.LastAutoExpandedChildID = ""
+		}
+		working, pinned, recents, scheduled, older, settled, _ := s.FamilyBuckets(c.Now())
+		recents = s.KeepActiveSidebarRecentFamilies(activeSessionID, recents)
 		statusFiltered := phoneRoot && s.search.PhoneStatusFilter != kit.PhoneFilterAll
 		if statusFiltered {
 			pinned, recents, working, scheduled, older, settled = s.filterPhoneSessionBuckets(
 				s.search.PhoneStatusFilter, pinned, recents, working, scheduled, older, settled,
 			)
 		}
+		dragFrame := sidebarDragFrame{isDraggingAny: s.shelves.Drag.SessionID != ""}
 		listWrap := ui.Box(c.Key("sidebar-projects-wrap")).Grow(1).MinHeight(0).MinWidth(0)
+		s.attachSidebarListDetachTarget(c, listWrap, &dragFrame)
 		listWrap.Children(func() {
 			list := agentSidebarScroll(c, "sidebar-projects-scroll", &s.shelves.SidebarListScroll)
 			previews := sidebarPreviewRequests{}
@@ -98,88 +103,33 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			}
 			list.Children(func() {
 				ui.Column(c.Key("sidebar-session-lists")).MinHeight(viewportH).MinWidth(0).Padding(0, 0, listPadBottom, 0).Gap(listGap).Shrink(0).Children(func() {
-					curY := float32(0)
-					rowH := s.sidebarSessionRowHeight(c, m, false)
-					hdrH := s.sidebarShelfHeaderHeight()
-					shelfGap := float32(2)
-					if phoneRoot {
-						shelfGap = 6
-					}
 					baseSec := sidebarSectionArgs{
 						t: t, p: p, sideTones: sideTones, m: m, tx: tx,
 						activeSessionID: activeSessionID, previews: &previews,
-						scrollY: scrollY, viewH: viewportH,
+						scrollY: scrollY, viewH: viewportH, drag: &dragFrame,
 					}
-					if len(pinned) > 0 {
-						sec := baseSec
-						sec.sessions, sec.sectionY = pinned, curY
-						s.renderAgentPinnedShelf(c, sec)
-						curY += hdrH + float32(len(pinned))*(rowH+shelfGap) + listGap
-					}
-					recSec := baseSec
-					recSec.sessions, recSec.sectionY = recents, curY
-					recSec.showEmptyHint = len(pinned)+len(working)+len(scheduled)+len(older)+len(settled) == 0
-					s.renderAgentRecentsShelf(c, recSec)
-					if len(recents) > 0 {
-						curY += hdrH + float32(len(recents))*(rowH+shelfGap) + listGap
-					}
-					ui.Spacer(c)
-					if statusFiltered {
-						s.renderPhoneFilteredShelves(c, phoneFilteredShelvesArgs{
-							baseSec:   baseSec,
-							working:   working,
-							scheduled: scheduled,
-							older:     older,
-							settled:   settled,
-							curY:      curY,
-							listGap:   listGap,
-						})
-						return
-					}
-					drawerHdrH := s.h.TouchControlSize(c, RowHeight)
-					if len(working) > 0 {
-						sec := baseSec
-						sec.sessions, sec.sectionY = working, curY
-						s.renderAgentWorkingDrawer(c, sec)
-						curY += 4 + drawerHdrH + listGap
-						if s.shelves.WorkingExpanded {
-							curY += 1 + float32(len(working))*rowH + float32(max(0, len(working)-1))*2
-						}
-					}
-					if len(scheduled) > 0 {
-						sec := baseSec
-						sec.sessions, sec.sectionY = scheduled, curY
-						s.renderAgentScheduledDrawer(c, sec)
-						curY += 4 + drawerHdrH + listGap
-						if s.shelves.ScheduledExpanded {
-							curY += 1 + float32(len(scheduled))*rowH + float32(max(0, len(scheduled)-1))*2
-						}
-					} else {
-						s.shelves.ScheduledExpanded = false
-					}
-					if len(older) > 0 {
-						sec := baseSec
-						sec.sessions, sec.sectionY = older, curY
-						s.renderAgentOlderDrawer(c, sec)
-						curY += 4 + drawerHdrH + listGap
-						if s.shelves.OlderExpanded {
-							curY += 1 + float32(len(older))*rowH + float32(max(0, len(older)-1))*2
-						}
-					} else {
-						s.shelves.OlderExpanded = false
-					}
-					if len(settled) > 0 || s.shelves.SettledExpanded {
-						sec := baseSec
-						sec.sessions, sec.sectionY = settled, curY
-						s.renderAgentSettledDrawer(c, sec)
-					}
+					s.renderAgentSidebarSessionLists(c, sidebarSessionListsArgs{
+						baseSec:        baseSec,
+						pinned:         pinned,
+						recents:        recents,
+						working:        working,
+						scheduled:      scheduled,
+						older:          older,
+						settled:        settled,
+						statusFiltered: statusFiltered,
+						listGap:        listGap,
+					})
 				})
 			})
 			if phoneRoot {
 				kit.RenderMobileTopScrollEdge(c, "sidebar-top-edge", p.Canvas, 16, s.h.IsDesktopPlatform(), s.h.Material() == 0)
 			}
-			s.renderAgentSidebarHoverCard(c, t, p, tx, previews.hover)
+			if !dragFrame.isDraggingAny && dragFrame.activeSessionID == "" {
+				s.renderAgentSidebarHoverCard(c, t, p, tx, previews.hover)
+			}
+			s.renderSidebarDetachDropZone(c, t, p, m, tx, &dragFrame)
 		})
+		s.reconcileSidebarDragState(c, &dragFrame)
 		if !s.h.PhoneBottomDockActive() {
 			s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
 			s.renderAgentSidebarFooter(c, t, p, tones, tx)
@@ -187,6 +137,92 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 	})
 }
 
+
+func (s *Controller) renderAgentSidebarSessionLists(c *ui.Context, args sidebarSessionListsArgs) {
+	baseSec := args.baseSec
+	m, activeSessionID, listGap := baseSec.m, baseSec.activeSessionID, args.listGap
+	curY := float32(0)
+	hdrH := s.sidebarShelfHeaderHeight()
+	shelfGap := float32(2)
+	if s.h.UsesPhoneSessionRoot() {
+		shelfGap = 6
+	}
+	if len(args.pinned) > 0 {
+		sec := baseSec
+		sec.families, sec.sectionY = args.pinned, curY
+		s.renderAgentPinnedShelf(c, sec)
+		curY += hdrH + shelfGap + s.sectionFamiliesHeight(c, m, false, args.pinned, shelfGap, activeSessionID) + listGap
+	}
+	recSec := baseSec
+	recSec.families, recSec.sectionY = args.recents, curY
+	recSec.showEmptyHint = len(args.pinned)+len(args.working)+len(args.scheduled)+len(args.older)+len(args.settled) == 0
+	s.renderAgentRecentsShelf(c, recSec)
+	if len(args.recents) > 0 {
+		curY += hdrH + shelfGap + s.sectionFamiliesHeight(c, m, false, args.recents, shelfGap, activeSessionID) + listGap
+	}
+	ui.Spacer(c)
+	if args.statusFiltered {
+		s.renderPhoneFilteredShelves(c, phoneFilteredShelvesArgs{
+			baseSec:   baseSec,
+			working:   args.working,
+			scheduled: args.scheduled,
+			older:     args.older,
+			settled:   args.settled,
+			curY:      curY,
+			listGap:   listGap,
+		})
+		return
+	}
+	drawerHdrH := s.h.TouchControlSize(c, RowHeight)
+	if len(args.working) > 0 {
+		sec := baseSec
+		sec.families, sec.sectionY = args.working, curY
+		s.renderAgentWorkingDrawer(c, sec)
+		curY += 4 + drawerHdrH + listGap
+		if s.shelves.WorkingExpanded {
+			curY += 1 + s.sectionFamiliesHeight(c, m, false, args.working, 2, activeSessionID)
+		}
+	}
+	if len(args.scheduled) > 0 {
+		sec := baseSec
+		sec.families, sec.sectionY = args.scheduled, curY
+		s.renderAgentScheduledDrawer(c, sec)
+		curY += 4 + drawerHdrH + listGap
+		if s.shelves.ScheduledExpanded {
+			curY += 1 + s.sectionFamiliesHeight(c, m, false, args.scheduled, 2, activeSessionID)
+		}
+	} else {
+		s.shelves.ScheduledExpanded = false
+	}
+	if len(args.older) > 0 {
+		sec := baseSec
+		sec.families, sec.sectionY = args.older, curY
+		s.renderAgentOlderDrawer(c, sec)
+		curY += 4 + drawerHdrH + listGap
+		if s.shelves.OlderExpanded {
+			curY += 1 + s.sectionFamiliesHeight(c, m, false, args.older, 2, activeSessionID)
+		}
+	} else {
+		s.shelves.OlderExpanded = false
+	}
+	if len(args.settled) > 0 || s.shelves.SettledExpanded {
+		sec := baseSec
+		sec.families, sec.sectionY = args.settled, curY
+		s.renderAgentSettledDrawer(c, sec)
+	}
+}
+
+type sidebarSessionListsArgs struct {
+	baseSec        sidebarSectionArgs
+	pinned         []SessionFamily
+	recents        []SessionFamily
+	working        []SessionFamily
+	scheduled      []SessionFamily
+	older          []SessionFamily
+	settled        []SessionFamily
+	statusFiltered bool
+	listGap        float32
+}
 
 func (s *Controller) sidebarSessionRowHeight(c *ui.Context, m kit.UIMetrics, compact bool) float32 {
 	phoneRoot := s.h.UsesPhoneSessionRoot()
@@ -248,6 +284,24 @@ func (s *Controller) BucketsSignature() uint64 {
 		machineXOR ^= sh
 	}
 	mix(machineXOR)
+	groups := s.h.SidebarSessionGroups()
+	mix(uint64(len(groups)))
+	var groupsXOR uint64
+	for k, v := range groups {
+		var gh uint64 = 14695981039346656037
+		for i := 0; i < len(k); i++ {
+			gh ^= uint64(k[i])
+			gh *= 1099511628211
+		}
+		gh ^= 0xff
+		gh *= 1099511628211
+		for i := 0; i < len(v); i++ {
+			gh ^= uint64(v[i])
+			gh *= 1099511628211
+		}
+		groupsXOR ^= gh
+	}
+	mix(groupsXOR)
 	mix(s.h.ConfirmedOfflineRemoteHostsHash())
 	sessions := s.h.IndexSessions()
 	for i := range sessions {
@@ -259,6 +313,11 @@ func (s *Controller) BucketsSignature() uint64 {
 		mixStr(sess.Branch)
 		mixStr(sess.PinOrderKey)
 		mixStr(sess.ScheduledTaskID)
+		mixStr(sess.Lineage.Kind)
+		mixStr(sess.Lineage.ParentSessionID)
+		mixStr(sess.Lineage.ForkedFromID)
+		mixStr(sess.Lineage.SpawnedBySessionID)
+		mixStr(sess.Lineage.WakeParentSessionID)
 		mix(uint64(sess.UpdatedAt))
 		mix(uint64(sess.CreatedAt))
 		mix(uint64(sess.PendingCount))
@@ -305,31 +364,48 @@ func (s *Controller) BucketsSignature() uint64 {
 	return h
 }
 
-func (s *Controller) Buckets(now time.Time) (working, pinned, recents, scheduled, older, settled []agentproto.Session, anyRunning bool) {
+// FamilyBuckets returns cached sidebar shelf buckets grouped into parent-child families.
+func (s *Controller) FamilyBuckets(now time.Time) (working, pinned, recents, scheduled, older, settled []SessionFamily, anyRunning bool) {
 	sig := s.BucketsSignature()
 	ageMin := now.Unix() / 60
 	cache := &s.shelves.SidebarBucketsCache
 	if cache.Valid && cache.Sig == sig {
 		if cache.AgeMinute != ageMin {
-			cache.Recents, cache.Older = s.SplitRecentsByAge(now, cache.RecentsAll)
+			cache.RecentsFamilies, cache.OlderFamilies = s.SplitRecentsFamiliesByAge(now, cache.RecentsAllFamilies)
+			cache.Recents = flattenFamilies(cache.RecentsFamilies)
+			cache.Older = flattenFamilies(cache.OlderFamilies)
 			cache.AgeMinute = ageMin
 		}
-		return cache.Working, cache.Pinned, cache.Recents, cache.Scheduled, cache.Older, cache.Settled, cache.AnyRunning
+		return cache.WorkingFamilies, cache.PinnedFamilies, cache.RecentsFamilies, cache.ScheduledFamilies, cache.OlderFamilies, cache.SettledFamilies, cache.AnyRunning
 	}
-	working, pinned, recentsAll, scheduled, settled, anyRunning := s.ShelfBucketsFull()
-	recents, older = s.SplitRecentsByAge(now, recentsAll)
+	working, pinned, recentsAll, scheduled, settled, anyRunning := s.ShelfFamilyBucketsFull()
+	recents, older = s.SplitRecentsFamiliesByAge(now, recentsAll)
 	*cache = BucketsCacheState{
-		Valid:      true,
-		Sig:        sig,
-		AgeMinute:  ageMin,
-		Working:    working,
-		Pinned:     pinned,
-		RecentsAll: recentsAll,
-		Recents:    recents,
-		Scheduled:  scheduled,
-		Older:      older,
-		Settled:    settled,
-		AnyRunning: anyRunning,
+		Valid:              true,
+		Sig:                sig,
+		AgeMinute:          ageMin,
+		Working:            flattenFamilies(working),
+		Pinned:             flattenFamilies(pinned),
+		RecentsAll:         flattenFamilies(recentsAll),
+		Recents:            flattenFamilies(recents),
+		Scheduled:          flattenFamilies(scheduled),
+		Older:              flattenFamilies(older),
+		Settled:            flattenFamilies(settled),
+		WorkingFamilies:    working,
+		PinnedFamilies:     pinned,
+		RecentsAllFamilies: recentsAll,
+		RecentsFamilies:    recents,
+		ScheduledFamilies:  scheduled,
+		OlderFamilies:      older,
+		SettledFamilies:    settled,
+		AnyRunning:         anyRunning,
 	}
 	return working, pinned, recents, scheduled, older, settled, anyRunning
+}
+
+// Buckets returns flattened cached sidebar session buckets.
+func (s *Controller) Buckets(now time.Time) (working, pinned, recents, scheduled, older, settled []agentproto.Session, anyRunning bool) {
+	_, _, _, _, _, _, anyRunning = s.FamilyBuckets(now)
+	cache := &s.shelves.SidebarBucketsCache
+	return cache.Working, cache.Pinned, cache.Recents, cache.Scheduled, cache.Older, cache.Settled, anyRunning
 }

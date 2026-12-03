@@ -527,3 +527,40 @@ func (bs *BoardStore) AppendMessage(swarmID string, msg agentproto.SwarmBoardMes
 	}
 	return cloneMessage(out), nil
 }
+
+// ListSwarmIDs returns sorted valid Swarm IDs known in memory or stored under <stateDir>/swarms/.
+func (bs *BoardStore) ListSwarmIDs() []string {
+	if bs == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	bs.mu.Lock()
+	for id := range bs.swarms {
+		if valid, err := validateSwarmID(id); err == nil {
+			seen[valid] = struct{}{}
+		}
+	}
+	stateDir := bs.stateDir
+	bs.mu.Unlock()
+	if stateDir != "" {
+		if entries, err := os.ReadDir(filepath.Join(stateDir, "swarms")); err == nil {
+			for _, ent := range entries {
+				if !ent.IsDir() {
+					continue
+				}
+				if valid, vErr := validateSwarmID(ent.Name()); vErr == nil {
+					seen[valid] = struct{}{}
+				}
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}

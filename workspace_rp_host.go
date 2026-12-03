@@ -180,8 +180,12 @@ func (h *workspaceHost) ExtPageTitle(pageAny any) string {
 }
 func (h *workspaceHost) ExtResolvedTabTitle(pageAny any, currentTitle string) string {
 	page, _ := pageAny.(*extensionsui.PageSurface)
-	if page != nil && page.ExtensionPreview != nil {
-		if t := h.a.subsystems.extUI.ResolvedInlineArtideckTitle(page.ExtensionPreview); t != "" {
+	if page != nil {
+		if page.ExtensionPreview != nil {
+			if t := h.a.subsystems.extUI.ResolvedInlineArtideckTitle(page.ExtensionPreview); t != "" {
+				return t
+			}
+		} else if t := strings.TrimSpace(page.Title); t != "" {
 			return t
 		}
 	}
@@ -295,6 +299,10 @@ func (h *workspaceHost) ExtRenderBrowserSurface(c *ui.Context, pageAny any, opts
 		},
 	})
 	return page
+}
+
+func (h *workspaceHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
+	return h.a.openInternalBrowserURL(anchorBlockID, serverID, rawURL)
 }
 
 func (h *workspaceHost) SimDevDetachView(devViewPtr *any) {

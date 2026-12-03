@@ -314,13 +314,15 @@ func (hc *HostConnector[T]) Stop() {
 
 func (hc *HostConnector[T]) setState(st HostState, lastErr string) {
 	hc.mu.Lock()
-	changed := hc.state != st || hc.lastErr != lastErr
+	changed := hc.publishedState != st || hc.state != st || hc.lastErr != lastErr
 	hc.state = st
+	hc.publishedState = st
 	hc.lastErr = lastErr
 	if st != HostStateConnected {
 		hc.activeChannel = ""
 		hc.activeEndpoint = ""
 		hc.rttMs = 0
+		hc.routing.activeRelayed = false
 	}
 	statusesCopy := slices.Clone(hc.statuses)
 	hc.mu.Unlock()
@@ -499,9 +501,11 @@ func (hc *HostConnector[T]) handleConnectedDialOutcome(ctx context.Context, out 
 	nowMs := hc.now().UnixMilli()
 	hc.mu.Lock()
 	hc.state = HostStateConnected
+	hc.publishedState = HostStateConnected
 	hc.activeChannel = out.Channel
 	hc.activeEndpoint = out.Endpoint
 	hc.rttMs = out.RTTMs
+	hc.routing.activeRelayed = hc.resolveConnRelayed(out.Conn)
 	hc.lastErr = ""
 	hc.authFailed = false
 	hc.authErr = ""
@@ -525,7 +529,7 @@ func (hc *HostConnector[T]) handleConnectedDialOutcome(ctx context.Context, out 
 	if hc.cfg.OnConnected != nil {
 		hc.cfg.OnConnected(out, false)
 	}
-	hc.maybeTriggerP2PRescue(snap)
+	hc.maybeTriggerChannelRescue(snap)
 
 	// Connected state: ZERO background polling timers! Wait strictly for disconnect, pause, or stop.
 	return hc.waitWhileConnected(ctx)
@@ -609,6 +613,7 @@ func (hc *HostConnector[T]) waitWhileConnected(ctx context.Context) bool {
 			hc.activeChannel = ""
 			hc.activeEndpoint = ""
 			hc.rttMs = 0
+			hc.routing.activeRelayed = false
 			hc.routing.resetRescueProbe()
 			if nowMs > hc.presence.lastSeenMs {
 				hc.presence.lastSeenMs = nowMs
@@ -635,6 +640,7 @@ func (hc *HostConnector[T]) waitWhileConnected(ctx context.Context) bool {
 				hc.activeChannel = ""
 				hc.activeEndpoint = ""
 				hc.rttMs = 0
+				hc.routing.activeRelayed = false
 				hc.routing.resetRescueProbe()
 				if pState == kongproto.NodePresenceStopped || pState == kongproto.NodePresenceSleeping {
 					hc.lastErr = ""

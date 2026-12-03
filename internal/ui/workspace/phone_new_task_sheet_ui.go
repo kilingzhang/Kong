@@ -65,6 +65,7 @@ func (w *Controller) syncNewTaskDraftDefaults(draft *NewMobileTaskDraft, project
 	if draft == nil {
 		return
 	}
+	prevProjID := draft.ProjectID
 	hasProj := false
 	for _, proj := range projects {
 		if proj.ID == draft.ProjectID {
@@ -85,6 +86,9 @@ func (w *Controller) syncNewTaskDraftDefaults(draft *NewMobileTaskDraft, project
 			picked = projects[0].ID
 		}
 		draft.ProjectID = picked
+	}
+	if draft.ProjectID != "" && draft.ProjectID != prevProjID {
+		w.host.MobileEnsureEnginesForProject(draft.ProjectID)
 	}
 	engines := w.host.MobileAvailableEngines(tx, draft.ProjectID)
 	hasEngine := false
@@ -216,6 +220,7 @@ func (w *Controller) renderNewTaskProjectGroup(
 				row.OnClick(func() {
 					w.TouchHapticSelection(c)
 					draft.ProjectID = projItem.ID
+					w.host.MobileEnsureEnginesForProject(projItem.ID)
 					w.syncNewTaskDraftDefaults(draft, projects, tx)
 				})
 			}

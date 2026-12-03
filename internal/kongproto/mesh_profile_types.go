@@ -4,6 +4,10 @@ import (
 	"encoding/json"
 )
 
+// SidebarSessionGroupDetached marks an explicitly detached session in SidebarSessionGroups
+// so automatic parent/fork lineage no longer groups it into a parent folder.
+const SidebarSessionGroupDetached = "-"
+
 // MeshProfile holds all user-personal, machine-independent display and interaction
 // preferences owned by kongd and replicated automatically across interconnected
 // mesh nodes. It intentionally excludes machine-local binary paths, local service
@@ -95,6 +99,7 @@ type MeshInterfaceConfig struct {
 	ThreadDetailsOpen             bool              `json:"thread_details_open,omitempty"`
 	ThreadDetailsItems            map[string]bool   `json:"thread_details_items,omitempty"`
 	PreferredScriptByProject      map[string]string `json:"preferred_script_by_project,omitempty"`
+	SidebarSessionGroups          map[string]string `json:"sidebar_session_groups,omitempty"`
 }
 
 // MeshCustomTheme carries a full serialized AppTheme keyed by ID so kongd can

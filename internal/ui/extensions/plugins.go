@@ -96,11 +96,7 @@ func (c *Controller) ApplySnapshot(extensions []kongrpc.ExtensionStatusInfo, cat
 				}
 			}
 			c.host.CloseExtServerPlugin(kit.LocalServerID, cat.ID)
-			if tab := c.MobilePreview; tab != nil && tab.ExtensionPreview != nil &&
-				tab.ExtensionPreview.ServerID == kit.LocalServerID &&
-				tab.ExtensionPreview.Card.PluginID == cat.ID {
-				c.CloseMobilePreview()
-			}
+			c.closeMobileExtensionPlugin(kit.LocalServerID, cat.ID)
 			c.host.CloseExtensionRightPanelTabs(cat.ID)
 		}
 	}
@@ -139,6 +135,9 @@ func (c *Controller) ReloadPreviews(serverID, pluginID string) {
 		c.host.ReloadBrowserPage(s)
 	}
 	reload(c.MobilePreview)
+	for _, s := range c.MobilePreviewBack {
+		reload(s)
+	}
 	for _, s := range c.ActionWindows {
 		reload(s)
 	}
@@ -528,8 +527,13 @@ func (c *Controller) openArtifactPreview(preview *ArtifactPreview) {
 	}
 	tab := c.MobilePreview
 	if tab == nil || !tab.ExtensionPreview.SameArtifact(preview) || tab.ExtensionPreview.viewQuery != preview.viewQuery {
-		c.CloseMobilePreview()
-		tab = &PageSurface{Title: preview.Card.Title, ExtensionPreview: preview}
+		c.closeAllMobilePreviews()
+		tab = &PageSurface{
+			Title:                preview.Card.Title,
+			BrowserNodeID:        preview.ServerID,
+			BrowserAnchorBlockID: preview.AnchorBlockID,
+			ExtensionPreview:     preview,
+		}
 		c.MobilePreview = tab
 	}
 	c.LoadArtifactPreview(tab.ExtensionPreview, tab)

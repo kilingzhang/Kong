@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"kong/internal/agentproto"
 	"strings"
+	"time"
 )
 
 // On-demand history paging keeps the initial hydrate inside its transport
@@ -25,9 +26,30 @@ const (
 // when the page exceeds budget so the returned block always stays adjacent to
 // the caller's loaded history.
 func (s *Service) LoadOlderTurns(ctx context.Context, sessionID, beforeTurnID string, budget int) (agentproto.OlderTurnsResult, error) {
+	started := time.Now()
 	sess, proj, ok := s.store.FindSessionAny(sessionID)
 	if !ok {
 		return agentproto.OlderTurnsResult{}, ErrSessionNotFound
+	}
+	res, err := s.loadOlderTurnsForSession(ctx, sess, proj, beforeTurnID, budget)
+	fields := map[string]any{
+		"session_id":     sessionID,
+		"before_turn_id": beforeTurnID,
+		"budget_bytes":   budget,
+		"turns":          len(res.Turns),
+		"has_more":       res.HasMore,
+		"elapsed_ms":     time.Since(started).Milliseconds(),
+	}
+	if err != nil {
+		fields["error"] = err.Error()
+	}
+	s.diagEvent("agent", "older_turns", fields)
+	return res, err
+}
+
+func (s *Service) loadOlderTurnsForSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, beforeTurnID string, budget int) (agentproto.OlderTurnsResult, error) {
+	if len(sess.DistinctProviderEngines()) > 1 {
+		return s.loadOlderMultiEngineTurns(ctx, sess, proj, beforeTurnID, budget)
 	}
 	if older, handled := s.loadOlderLocalTurns(sess, beforeTurnID, budget); handled {
 		return older, nil
@@ -53,7 +75,7 @@ func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess agentproto.Se
 	cleanTurnID := strings.TrimSpace(turnID)
 	cleanItemID := strings.TrimSpace(itemID)
 	if len(sess.DistinctProviderEngines()) > 1 {
-		return s.loadSingleHydratedTurnMultiEngine(ctx, sess, proj, cleanTurnID, cleanItemID)
+		return s.loadSingleHydratedTurnMultiEngine(ctx, sess, proj, cleanTurnID, cleanItemID, textCap, outputCap)
 	}
 	threadID := sess.ActiveNativeThreadID()
 	if turns, _, handled := s.loadLocalPersistedTurns(sess); handled {
@@ -256,37 +278,49 @@ func (s *Service) LoadItemDetail(ctx context.Context, sessionID, turnID, itemID 
 		maxBytes = 1024
 	}
 
-	fullTurn, found, err := s.loadSingleHydratedTurn(ctx, sess, proj, turnID, cleanItemID, maxPullItemTextBytes, maxPullItemOutputBytes)
-	if err != nil {
-		return agentproto.ItemDetailChunkResult{}, err
+	cleanTurnID := strings.TrimSpace(turnID)
+	now := s.currentTime()
+	resolvedTurnID := ""
+	var encoded []byte
+	var cachedHit bool
+	if offset > 0 {
+		resolvedTurnID, encoded, cachedHit = s.localHist.getItemDetail(sessionID, cleanTurnID, cleanItemID, now)
 	}
-	if !found {
-		return agentproto.ItemDetailChunkResult{}, agentproto.ErrItemNotFound
-	}
-	var target *agentproto.TurnItem
-	for i := range fullTurn.Items {
-		if fullTurn.Items[i].ID == cleanItemID {
-			cp := cloneTurnItem(fullTurn.Items[i])
-			cp.DetailTruncated = false
-			tmp := []agentproto.TurnItem{cp}
-			markExpandableItemDetails(tmp)
-			cp = tmp[0]
-			target = &cp
-			break
+	if !cachedHit {
+		fullTurn, found, err := s.loadSingleHydratedTurn(ctx, sess, proj, cleanTurnID, cleanItemID, maxPullItemTextBytes, maxPullItemOutputBytes)
+		if err != nil {
+			return agentproto.ItemDetailChunkResult{}, err
 		}
-	}
-	if target == nil {
-		return agentproto.ItemDetailChunkResult{}, agentproto.ErrItemNotFound
+		if !found {
+			return agentproto.ItemDetailChunkResult{}, agentproto.ErrItemNotFound
+		}
+		var target *agentproto.TurnItem
+		for i := range fullTurn.Items {
+			if fullTurn.Items[i].ID == cleanItemID {
+				cp := cloneTurnItem(fullTurn.Items[i])
+				cp.DetailTruncated = false
+				tmp := []agentproto.TurnItem{cp}
+				markExpandableItemDetails(tmp)
+				cp = tmp[0]
+				target = &cp
+				break
+			}
+		}
+		if target == nil {
+			return agentproto.ItemDetailChunkResult{}, agentproto.ErrItemNotFound
+		}
+		encoded, err = json.Marshal(*target)
+		if err != nil {
+			return agentproto.ItemDetailChunkResult{}, err
+		}
+		resolvedTurnID = fullTurn.TurnID
 	}
 
-	encoded, err := json.Marshal(*target)
-	if err != nil {
-		return agentproto.ItemDetailChunkResult{}, err
-	}
 	total := len(encoded)
 	if offset >= total {
+		s.localHist.deleteItemDetail(sessionID, resolvedTurnID, cleanItemID)
 		return agentproto.ItemDetailChunkResult{
-			TurnID:     fullTurn.TurnID,
+			TurnID:     resolvedTurnID,
 			ItemID:     cleanItemID,
 			NextOffset: total,
 			TotalBytes: total,
@@ -294,13 +328,19 @@ func (s *Service) LoadItemDetail(ctx context.Context, sessionID, turnID, itemID 
 		}, nil
 	}
 	end := min(total, offset+maxBytes)
+	hasMore := end < total
+	if hasMore && !cachedHit {
+		s.localHist.putItemDetail(sessionID, resolvedTurnID, cleanItemID, encoded, now)
+	} else if !hasMore {
+		s.localHist.deleteItemDetail(sessionID, resolvedTurnID, cleanItemID)
+	}
 	chunk := append([]byte(nil), encoded[offset:end]...)
 	return agentproto.ItemDetailChunkResult{
-		TurnID:     fullTurn.TurnID,
+		TurnID:     resolvedTurnID,
 		ItemID:     cleanItemID,
 		Chunk:      chunk,
 		NextOffset: end,
 		TotalBytes: total,
-		HasMore:    end < total,
+		HasMore:    hasMore,
 	}, nil
 }

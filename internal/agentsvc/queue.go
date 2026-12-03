@@ -56,7 +56,7 @@ func (s *Service) hasQueuedTurns(sessionID string) bool {
 	}
 	s.queue.queueMu.Lock()
 	defer s.queue.queueMu.Unlock()
-	return len(s.queue.queuedBySession[sessionID]) > 0
+	return len(s.queue.queuedBySession[sessionID]) > 0 || len(s.queue.pendingSysEvents[sessionID]) > 0
 }
 
 func (s *Service) resourceQueueSnapshotLocked(turns []agentproto.QueuedTurn) ([]agentproto.QueuedTurn, map[string]agentproto.TurnOptions) {
@@ -102,54 +102,36 @@ func (s *Service) clearSessionQueue(sessionID string) {
 		return
 	}
 	s.queue.queueMu.Lock()
+	var removedIDs []string
 	for _, qt := range s.queue.queuedBySession[sessionID] {
+		removedIDs = append(removedIDs, qt.ID)
 		delete(s.queue.queuedMetaByID, qt.ID)
 	}
+	hadSysEvents := len(s.queue.pendingSysEvents[sessionID]) > 0
+	for _, rec := range s.queue.pendingSysEvents[sessionID] {
+		removedIDs = append(removedIDs, rec.Event.ID)
+	}
 	delete(s.queue.queuedBySession, sessionID)
+	delete(s.queue.pendingSysEvents, sessionID)
 	delete(s.queue.drainingBySession, sessionID)
 	s.queue.queueMu.Unlock()
+	for _, qid := range removedIDs {
+		s.onQueuedSessionWakeDiscarded(qid)
+		s.onQueuedExtensionWakeDiscarded(qid)
+	}
+	if hadSysEvents {
+		s.emitSystemEventsUpdated(sessionID, "")
+	}
 }
 
 func (s *Service) enqueueSchedulerWakeTurn(sessionID, prompt string, opts agentproto.TurnOptions) error {
-	if err := s.checkSessionCreationPolicy(sessionID); err != nil {
-		return err
-	}
-	sess, _, ok := s.store.FindSession(sessionID)
-	if !ok {
-		return ErrSessionNotFound
-	}
-	qt := agentproto.QueuedTurn{
-		ID:              newID("qturn"),
-		CreatedAtMs:     time.Now().UnixMilli(),
-		Prompt:          prompt,
-		RuntimeMode:     strings.TrimSpace(opts.RuntimeMode),
-		Priority:        true,
-		SkipTranslation: true,
-	}
-	s.queue.queueMu.Lock()
-	if !s.resourceTurnAllowed(sessionID, "") {
-		s.queue.queueMu.Unlock()
-		return agentproto.ErrResourcePaused
-	}
-	if s.queue.queuedBySession == nil {
-		s.queue.queuedBySession = make(map[string][]agentproto.QueuedTurn)
-	}
-	if s.queue.queuedMetaByID == nil {
-		s.queue.queuedMetaByID = make(map[string]agentproto.TurnOptions)
-	}
-	s.queue.queuedMetaByID[qt.ID] = opts
-	if err := s.replaceQueuedTurnsLocked(sessionID, append([]agentproto.QueuedTurn{qt}, s.queue.queuedBySession[sessionID]...)); err != nil {
-		delete(s.queue.queuedMetaByID, qt.ID)
-		s.queue.queueMu.Unlock()
-		return err
-	}
-	s.queue.queueMu.Unlock()
-	s.emitEvent(agentproto.SessionEvent{
-		Type:      "queue_updated",
-		SessionID: sessionID,
-		ThreadID:  sess.ActiveNativeThreadID(),
-	})
-	return nil
+	_, err := s.enqueueSchedulerWakeTurnDetailed(sessionID, prompt, opts)
+	return err
+}
+
+func (s *Service) enqueueSchedulerWakeTurnDetailed(sessionID, prompt string, opts agentproto.TurnOptions) (string, error) {
+	evID, _, err := s.enqueuePendingSystemEvent(sessionID, prompt, opts, true, nil)
+	return evID, err
 }
 
 func (s *Service) isSessionBusyForQueue(sessionID string, sess agentproto.Session) bool {
@@ -220,7 +202,7 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts agentproto.StartTurnOpti
 	if s.queue.queuedBySession == nil {
 		s.queue.queuedBySession = make(map[string][]agentproto.QueuedTurn)
 	}
-	hasExistingQueue := len(s.queue.queuedBySession[sessionID]) > 0 || s.queue.drainingBySession[sessionID]
+	hasExistingQueue := len(s.queue.queuedBySession[sessionID]) > 0 || len(s.queue.pendingSysEvents[sessionID]) > 0 || s.queue.drainingBySession[sessionID]
 	if !hasExistingQueue && !s.isSessionBusyForQueue(sessionID, sess) && s.resourceTurnAllowed(sessionID, "") {
 		s.queue.queueMu.Unlock()
 		turnOpts := agentproto.TurnOptions{
@@ -344,6 +326,8 @@ func (s *Service) RemoveQueuedTurn(sessionID, queueID string) (agentproto.Queued
 	delete(s.queue.queuedMetaByID, removed.ID)
 	snap := agentproto.CloneQueuedTurnSlice(next)
 	s.queue.queueMu.Unlock()
+	s.onQueuedSessionWakeDiscarded(removed.ID)
+	s.onQueuedExtensionWakeDiscarded(removed.ID)
 
 	s.emitEvent(agentproto.SessionEvent{
 		Type:      "queue_updated",
@@ -490,6 +474,8 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 		return agentproto.SteerQueuedTurnResult{}, err
 	}
 
+	s.onQueuedSessionWakeDispatched(qt.ID)
+	s.onQueuedExtensionWakeDispatched(qt.ID)
 	return agentproto.SteerQueuedTurnResult{
 		Session:     updatedSess,
 		TurnID:      turnID,
@@ -523,26 +509,29 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 		s.queue.queueMu.Unlock()
 		return
 	}
-	if len(s.queue.queuedBySession[sessionID]) == 0 || s.isSessionBusyForDrain(sessionID, sess) {
+	if (len(s.queue.queuedBySession[sessionID]) == 0 && len(s.queue.pendingSysEvents[sessionID]) == 0) || s.isSessionBusyForDrain(sessionID, sess) {
 		busy := s.isSessionBusyForDrain(sessionID, sess)
 		s.queue.queueMu.Unlock()
 		if !busy {
 			s.releaseHeldTurnCompletion(sessionID, 0, false, "", "")
+			s.triggerSessionWakeOnDone(sessionID, "completed", "")
 		}
 		return
 	}
 	s.queue.drainingBySession[sessionID] = true
-	cur := s.queue.queuedBySession[sessionID]
-	qt := agentproto.CloneQueuedTurn(cur[0])
-	metaOpts, hasMeta := s.queue.queuedMetaByID[qt.ID]
-	next := slices.Clone(cur[1:])
-	if err := s.replaceQueuedTurnsLocked(sessionID, next); err != nil {
+	sysRec, userQT, metaOpts, hasMeta, hasCandidate, popErr := s.popNextDrainCandidateLocked(sessionID)
+	if popErr != nil || !hasCandidate {
 		delete(s.queue.drainingBySession, sessionID)
 		s.queue.queueMu.Unlock()
-		s.releaseHeldTurnCompletion(sessionID, 0, false, "error", err.Error())
+		if popErr != nil {
+			s.releaseHeldTurnCompletion(sessionID, 0, false, "error", popErr.Error())
+			s.triggerSessionWakeOnDone(sessionID, "failed", popErr.Error())
+		} else {
+			s.releaseHeldTurnCompletion(sessionID, 0, false, "", "")
+			s.triggerSessionWakeOnDone(sessionID, "completed", "")
+		}
 		return
 	}
-	delete(s.queue.queuedMetaByID, qt.ID)
 	s.queue.queueMu.Unlock()
 
 	drainAgain := false
@@ -557,6 +546,7 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 		}
 		if drainErr != nil {
 			s.releaseHeldTurnCompletion(sessionID, 0, false, "error", drainErr.Error())
+			s.triggerSessionWakeOnDone(sessionID, "failed", drainErr.Error())
 		} else {
 			s.releaseHeldTurnCompletion(sessionID, 0, false, "", "")
 		}
@@ -564,6 +554,12 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 			s.maybeRecycleDeferredDaemonAsync()
 		}
 	}()
+
+	if sysRec != nil {
+		drainAgain, drainErr = s.drainPendingSystemEvent(sessionID, sess, *sysRec)
+		return
+	}
+	qt := *userQT
 
 	dispatchedItemID := "queued-" + qt.ID
 	userItem := agentproto.TurnItem{
@@ -644,6 +640,8 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 		})
 		return
 	}
+	s.onQueuedSessionWakeDispatched(qt.ID)
+	s.onQueuedExtensionWakeDispatched(qt.ID)
 	if turnID == "" {
 		s.emitEvent(agentproto.SessionEvent{
 			Type:      "goal_command_completed",
@@ -660,6 +658,10 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 func (s *Service) hasQueuedPriorityTurn(sessionID string) bool {
 	s.queue.queueMu.Lock()
 	defer s.queue.queueMu.Unlock()
+	sys := s.queue.pendingSysEvents[sessionID]
+	if len(sys) > 0 && sys[0].Priority {
+		return true
+	}
 	queue := s.queue.queuedBySession[sessionID]
 	return len(queue) > 0 && queue[0].Priority
 }

@@ -467,7 +467,7 @@ func (a *Controller) configureComposerTextAreaSizing(c *ui.Context, fc *composer
 			var baseMinH float32
 			var maxLines int
 			switch {
-			case fc.vpFlags.shortKB && ((fc.Sv != nil && len(fc.Sv.Sched.QueuedTurns) > 0) || fc.hasPendingReq):
+			case fc.vpFlags.shortKB && ((fc.Sv != nil && (len(fc.Sv.Sched.QueuedTurns) > 0 || len(fc.Sv.Sched.PendingSystemEvents) > 0)) || fc.hasPendingReq):
 				baseMinH, maxLines = 22, 1
 			case fc.vpFlags.shortKB || (a.Host.Viewport().KeyboardOpen && fc.availAboveKB < 220):
 				baseMinH, maxLines = 24, 2
@@ -738,6 +738,7 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 		Running: running, DisableMotion: disableMotion,
 	}
 	a.Host.Approvals().RenderPendingRequestDeck(c, a.approvalDeckArgs(deckArgs))
+	a.renderAgentPendingSystemEventsDeck(c, deckArgs)
 	a.renderAgentQueuedTurnsDeck(c, deckArgs)
 
 	inputBody := ui.Column(c.Key("composer-body-"+blk.ID)).FillWidth().MinWidth(0).

@@ -17,8 +17,9 @@ import (
 )
 
 type fakePeerBackend struct {
-	status  applecloud.AccountStatus
-	entries []applecloud.CloudNodeEntry
+	status   applecloud.AccountStatus
+	entries  []applecloud.CloudNodeEntry
+	fetchErr error
 }
 
 func (b *fakePeerBackend) Status(context.Context) (applecloud.AccountStatus, error) {
@@ -26,6 +27,9 @@ func (b *fakePeerBackend) Status(context.Context) (applecloud.AccountStatus, err
 }
 func (b *fakePeerBackend) DeviceName(context.Context) (string, error) { return "Test Mac", nil }
 func (b *fakePeerBackend) FetchNodeCards(context.Context, string, bool) ([]applecloud.CloudNodeEntry, error) {
+	if b.fetchErr != nil {
+		return nil, b.fetchErr
+	}
 	return b.entries, nil
 }
 func (b *fakePeerBackend) WatchNetwork(context.Context) iter.Seq2[string, error] {
@@ -225,5 +229,49 @@ func TestFetchPeerHostsMigratesLegacyAccountScopeWithoutWipingStore(t *testing.T
 	}
 	if ctrl.accountScope != "ck-acct-1" {
 		t.Fatalf("expected accountScope upgraded to ck-acct-1, got %q", ctrl.accountScope)
+	}
+}
+
+type noopCloudSecrets struct{}
+
+func (noopCloudSecrets) Get(string) ([]byte, error) { return nil, nil }
+func (noopCloudSecrets) Set(string, []byte) error   { return nil }
+func (noopCloudSecrets) Delete(string) error        { return nil }
+
+func TestFetchPeerHostsSeedsRegistryFromBootstrapStoreOnError(t *testing.T) {
+	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), "bootstrap.json"), noopCloudSecrets{})
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:        "icloud:hostid:peer-1",
+		HostID:    "hostid:peer-1",
+		Label:     "Studio Mac",
+		Endpoints: []string{"https://10.0.0.5:8421"},
+		Source:    "icloud",
+		Token:     "tok-cached",
+	}); err != nil {
+		t.Fatalf("seed icloud gateway: %v", err)
+	}
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:        "paired:hostid:peer-2",
+		HostID:    "hostid:peer-2",
+		Label:     "Paired Mac",
+		Endpoints: []string{"https://10.0.0.6:8421"},
+		Source:    "paired",
+	}); err != nil {
+		t.Fatalf("seed paired gateway: %v", err)
+	}
+
+	ctrl := NewController(&fakeCloudHost{store: store})
+	ctrl.Backend = &fakePeerBackend{
+		status:   applecloud.AccountStatus{State: "available", AccountScope: "ck-acct-1"},
+		fetchErr: errors.New("cloudkit offline"),
+	}
+
+	got := ctrl.FetchPeerHosts(context.Background())
+	if got != nil {
+		t.Fatalf("expected nil return on FetchNodeCards error, got %+v", got)
+	}
+	reg := ctrl.RegistrySnapshot()
+	if len(reg) != 1 || reg[0].HostID != "hostid:peer-1" || reg[0].Token != "tok-cached" {
+		t.Fatalf("expected cached icloud bootstrap entry in Registry fallback, got %+v", reg)
 	}
 }

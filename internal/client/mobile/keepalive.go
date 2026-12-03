@@ -457,6 +457,9 @@ func (c *Controller) verifyAndRecoverRemoteHosts(reason string) {
 	if cli == nil {
 		if !c.host.IsDesktopPlatform() {
 			c.host.TriggerCloudMeshSync()
+			if shouldProbeOfflineGatewayOnWake(reason) {
+				c.host.ProbeMobileIngressIfOffline()
+			}
 		}
 		c.host.NotifyNetworkPathChanged()
 		return
@@ -512,4 +515,13 @@ func (c *Controller) verifyAndRecoverRemoteHosts(reason string) {
 			}
 		})
 	}()
+}
+
+func shouldProbeOfflineGatewayOnWake(reason string) bool {
+	switch reason {
+	case "did_become_active", "keepalive_foreground", "power_resume":
+		return true
+	default:
+		return false
+	}
 }

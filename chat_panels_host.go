@@ -730,8 +730,12 @@ func (h *approvalsHost) OpenFilePreviewFromBlock(blockID, projectRoot string, ta
 func (h *approvalsHost) ActionBlockedToast(action, detail string) {
 	h.a.shell().ActionBlockedToast(action, detail)
 }
-func (h *approvalsHost) OpenExternalURL(rawURL string) {
-	h.a.chatCtrl().AgentOpenExternalURL(rawURL)
+func (h *approvalsHost) OpenInternalBrowserURL(blockID, sessionID, rawURL string) {
+	sid, _ := splitServerEntityID(sessionID)
+	if sid == localServerID && blockID != "" {
+		sid = h.a.blockWorkspaceServerIDByID(blockID)
+	}
+	h.a.openInternalBrowserURL(blockID, sid, rawURL)
 }
 func (h *approvalsHost) TrySideChatFromOther(tx locales.Messages, blockID, raw string, onDone func()) bool {
 	if h.a == nil || h.a.layout == nil {

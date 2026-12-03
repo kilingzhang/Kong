@@ -272,7 +272,7 @@ func maybeGzipExtResponse(resp *http.Response) {
 	pr, pw := io.Pipe()
 	go func() {
 		defer origBody.Close()
-		gw, err := gzip.NewWriterLevel(pw, gzip.BestSpeed)
+		gw, err := gzip.NewWriterLevel(pw, 4)
 		if err != nil {
 			_ = pw.CloseWithError(err)
 			return

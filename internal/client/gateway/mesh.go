@@ -329,16 +329,47 @@ func (g *Manager) HasRemoteHosts() bool {
 func (g *Manager) RemoteConnSnapshot(serverID string) (ServerConnState, bool) {
 	sid := pathfmt.NormalizeServerID(serverID)
 	if sid == LocalServerID {
+		rec := kongproto.HostRecord{
+			ID:    LocalServerID,
+			Label: "Local",
+		}
+		transport := "local"
+		if !g.host.IsDesktopPlatform() {
+			gwID, gwLabel, gwRoute, _, _ := g.ActiveGatewaySummary()
+			rec.Label = strings.TrimSpace(gwLabel)
+			if rec.Label == "" {
+				rec.Label = g.IngressGatewayDisplayLabel()
+			}
+			transport = strings.TrimSpace(gwRoute)
+			if gw, ok := g.selectedBootstrapGateway(); ok {
+				if strings.TrimSpace(gw.HostID) != "" {
+					rec.HostID = strings.TrimSpace(gw.HostID)
+				} else if gwID != "" {
+					rec.HostID = strings.TrimSpace(gwID)
+				}
+				rec.Endpoints = slices.Clone(gw.Endpoints)
+				rec.TLSFingerprint = gw.TLSFingerprint
+				rec.IrohRelayURL = gw.IrohRelayURL
+				rec.IrohDirectAddrs = slices.Clone(gw.IrohDirectAddrs)
+				rec.Source = gw.Source
+				rec.Card = gw.Card
+			} else if gwID != "" {
+				rec.HostID = strings.TrimSpace(gwID)
+			}
+			if g.srv.Status.NodeCard != nil {
+				rec.Card = g.srv.Status.NodeCard
+			}
+			if transport == "" && len(rec.Endpoints) > 0 {
+				transport = ClassifyEndpointTransportWithNetwork(rec.Endpoints[0], g.srv.Status.Network)
+			}
+		}
 		return ServerConnState{
-			Record: kongproto.HostRecord{
-				ID:    LocalServerID,
-				Label: "Local",
-			},
+			Record:         rec,
 			Client:         g.ActiveKongdClient(),
 			Connecting:     g.srv.Connecting,
 			Connected:      g.HasControlBackendFor(LocalServerID),
 			ActiveEndpoint: g.srv.Status.Endpoint,
-			TransportKind:  "local",
+			TransportKind:  transport,
 			Status:         g.srv.Status,
 			LastErr:        g.srv.LastErr,
 		}, true
@@ -376,6 +407,7 @@ func (g *Manager) ServerLabel(serverID string) string {
 			if lbl := g.IngressGatewayDisplayLabel(); lbl != "" {
 				return lbl
 			}
+			return g.host.Msg().GatewayIngressTitle()
 		}
 		return g.LocalDeviceName()
 	}

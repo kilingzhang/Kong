@@ -1,0 +1,296 @@
+package chat
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	companionui "kong/internal/ui/chat/companion"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+type systemEventsStripUIState struct {
+	expanded       map[string]bool
+	mobileExpanded bool
+	prevKBOpen     bool
+}
+
+type systemEventsStripStateKey string
+
+// PendingSystemEventsStripOpts configures rendering pending system notifications above the composer.
+type PendingSystemEventsStripOpts struct {
+	Theme             *ui.Theme
+	Palette           kit.Palette
+	Tones             kit.AgentTones
+	Surf              kit.AgentSurfaceSpec
+	Tx                locales.Messages
+	KeyBase           string
+	Events            []agentproto.PendingSystemEvent
+	Running           bool
+	DisableMotion     bool
+	CompactMobile     bool
+	CanCollapseMobile bool
+	KeyboardOpen      bool
+	AvailableHeight   float32
+	OnOpenSession     func(sessionID string)
+	OnHapticSelection func()
+}
+
+func (a *Controller) renderAgentPendingSystemEventsDeck(c *ui.Context, args AgentComposerDeckArgs) {
+	blk, sv := args.Blk, args.Sv
+	if blk == nil || sv == nil || len(sv.Sched.PendingSystemEvents) == 0 {
+		return
+	}
+	compactMobile := a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort()
+	canCollapseMobile := compactMobile && (a.Host.Viewport().KeyboardOpen || a.Host.Viewport().IsShort())
+	_, windowH := c.Size()
+	availH := windowH - a.Host.Viewport().SafeTop - a.Host.Viewport().SafeBottom
+	ownerSID, _ := kit.SplitServerEntityID(blk.SessionID)
+	targetBlockID := blk.ID
+	RenderPendingSystemEventsStrip(c, PendingSystemEventsStripOpts{
+		Theme:             args.T,
+		Palette:           args.P,
+		Tones:             args.Tones,
+		Surf:              args.Surf,
+		Tx:                args.Tx,
+		KeyBase:           blk.ID,
+		Events:            sv.Sched.PendingSystemEvents,
+		Running:           args.Running,
+		DisableMotion:     args.DisableMotion,
+		CompactMobile:     compactMobile,
+		CanCollapseMobile: canCollapseMobile,
+		KeyboardOpen:      a.Host.Viewport().KeyboardOpen,
+		AvailableHeight:   availH,
+		OnOpenSession: func(targetSessionID string) {
+			a.BindWorkspaceSession(kit.QualifyServerEntityID(ownerSID, targetSessionID), targetBlockID)
+		},
+		OnHapticSelection: func() {
+			a.Host.TouchHapticSelection(c)
+		},
+	})
+}
+
+// RenderPendingSystemEventsStrip renders read-only pending system notifications separate
+// from the user's editable message queue.
+func RenderPendingSystemEventsStrip(c *ui.Context, opts PendingSystemEventsStripOpts) {
+	events := opts.Events
+	if c == nil || opts.Theme == nil || len(events) == 0 {
+		return
+	}
+	t, p, tones, surf, tx := opts.Theme, opts.Palette, opts.Tones, opts.Surf, opts.Tx
+	keyBase := kit.FirstNonEmptyString(strings.TrimSpace(opts.KeyBase), "sys-events")
+	st := *ui.Local(c.Root(), systemEventsStripStateKey(keyBase), func() *systemEventsStripUIState {
+		return &systemEventsStripUIState{expanded: make(map[string]bool)}
+	})
+	if opts.KeyboardOpen && !st.prevKBOpen {
+		st.mobileExpanded = false
+	}
+	st.prevKBOpen = opts.KeyboardOpen
+
+	primary, _, _ := kit.PixelAccents(t.Dark, p)
+	sectionBg := surf.SegmentTrackBg.Alpha(kit.MapBoolFloat(t.Dark, 0.45, 0.55))
+	dotCol := tones.Tertiary
+	if opts.Running {
+		dotCol = primary
+	}
+
+	if opts.CanCollapseMobile && !st.mobileExpanded {
+		renderCollapsedMobileSystemEventsBar(c, opts, st, sectionBg, dotCol, keyBase)
+		return
+	}
+
+	listMaxH := float32(140)
+	if opts.AvailableHeight > 0 {
+		listMaxH = max(56, min(140, opts.AvailableHeight*0.22))
+	}
+	if opts.CompactMobile {
+		if opts.KeyboardOpen {
+			listMaxH = max(48, min(88, max(0, opts.AvailableHeight-90)*0.22))
+		} else {
+			listMaxH = max(64, min(116, opts.AvailableHeight*0.20))
+		}
+	}
+
+	padY, padX := float32(7), float32(12)
+	if opts.CompactMobile {
+		padY, padX = 5, 10
+	}
+
+	ui.Column(c.Key("composer-sys-events-" + keyBase)).FillWidth().MinWidth(0).
+		Background(sectionBg).Children(func() {
+		ui.Column(c.Key("composer-sys-events-pad-"+keyBase)).FillWidth().MinWidth(0).
+			Padding(padY, padX, padY, padX).Gap(4).Children(func() {
+			ui.Row(c.Key("composer-sys-events-hdr-" + keyBase)).FillWidth().MinWidth(0).
+				Gap(6).AlignItems(ui.Center).Children(func() {
+				kit.RenderPixelStateDot(c, 7, dotCol, dotCol.Mix(ui.Hex("#ffffff"), 0.28), false, opts.DisableMotion)
+				ui.Text(c, tx.SysNotifPendingDeckTitle(len(events))).
+					FontSize(11).FontWeight(600).TextColor(tones.Secondary).SingleLine().Shrink(0)
+				ui.Box(c).Grow(1).MinWidth(4)
+				ui.Text(c, tx.SysNotifPendingDeckHint()).
+					FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if opts.CanCollapseMobile {
+					colBtn := ui.ButtonBase(c.Key("composer-sys-events-collapse-"+keyBase)).
+						Size(34, 30).Radius(8).Center().Shrink(0).
+						Background(surf.PopoverBg).Border(0.5, tones.CardBorder).
+						Label(tx.SysNotifPendingDeckTitle(len(events)))
+					colBtn.KeepFocus()
+					kit.ApplyTouchPressScale(c, colBtn, 0.93, opts.DisableMotion)
+					colBtn.Children(func() {
+						kit.RenderDisclosureChevron(c, 11, 0.85, -90, tones.Secondary)
+					})
+					colBtn.OnClick(func() {
+						if opts.OnHapticSelection != nil {
+							opts.OnHapticSelection()
+						}
+						st.mobileExpanded = false
+					})
+				}
+			})
+
+			ui.Scroll(c.Key("composer-sys-events-scroll-" + keyBase)).
+				FillWidth().MinWidth(0).MaxHeight(listMaxH).Gap(4).Children(func() {
+				for _, ev := range events {
+					renderPendingSystemEventRow(c, opts, st, keyBase, ev)
+				}
+			})
+		})
+		ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder)
+	})
+}
+
+func renderCollapsedMobileSystemEventsBar(
+	c *ui.Context,
+	opts PendingSystemEventsStripOpts,
+	st *systemEventsStripUIState,
+	sectionBg, dotCol ui.Color,
+	keyBase string,
+) {
+	tx, p, tones := opts.Tx, opts.Palette, opts.Tones
+	barH := float32(40)
+	if opts.KeyboardOpen {
+		barH = 36
+	}
+	first := opts.Events[0]
+	preview, _, _ := companionui.SystemEventNotificationLabel(tx, &companionui.RenderItem{
+		Source: first.Kind,
+		Status: kit.FirstNonEmptyString(first.Status, agentproto.SubagentStatusCompleted),
+		Text:   first.Title,
+		Query:  first.SourceSessionID,
+		Cwd:    first.Detail,
+		Output: first.Body,
+	})
+	ui.Column(c.Key("composer-sys-events-" + keyBase)).FillWidth().MinWidth(0).
+		Background(sectionBg).Children(func() {
+		btn := ui.ButtonBase(c.Key("composer-sys-events-expand-" + keyBase)).
+			FillWidth().MinWidth(0).Height(barH).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+			Label(tx.SysNotifPendingDeckTitle(len(opts.Events)))
+		btn.KeepFocus()
+		kit.ApplyTouchPressScale(c, btn, 0.98, opts.DisableMotion)
+		btn.Children(func() {
+			kit.RenderPixelStateDot(c, 7, dotCol, dotCol.Mix(ui.Hex("#ffffff"), 0.28), false, opts.DisableMotion)
+			ui.Text(c, tx.SysNotifPendingDeckTitle(len(opts.Events))).
+				FontSize(11.5).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
+			if preview != "" {
+				ui.Text(c, "·").FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+				ui.Text(c, preview).
+					FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			} else {
+				ui.Box(c).Grow(1)
+			}
+			kit.RenderDisclosureChevron(c, 11, 0.85, 90, tones.Secondary)
+		})
+		btn.OnClick(func() {
+			if opts.OnHapticSelection != nil {
+				opts.OnHapticSelection()
+			}
+			st.mobileExpanded = true
+		})
+		ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder)
+	})
+}
+
+func renderPendingSystemEventRow(
+	c *ui.Context,
+	opts PendingSystemEventsStripOpts,
+	st *systemEventsStripUIState,
+	keyBase string,
+	ev agentproto.PendingSystemEvent,
+) {
+	p, tones, tx := opts.Palette, opts.Tones, opts.Tx
+	status := kit.FirstNonEmptyString(ev.Status, agentproto.SubagentStatusCompleted)
+	label, badge, tooltip := companionui.SystemEventNotificationLabel(tx, &companionui.RenderItem{
+		Source: ev.Kind,
+		Status: status,
+		Text:   ev.Title,
+		Query:  ev.SourceSessionID,
+		Cwd:    ev.Detail,
+		Output: ev.Body,
+	})
+	bodyText := strings.TrimSpace(ev.Body)
+	linkedSessionID := strings.TrimSpace(ev.SourceSessionID)
+	canOpen := linkedSessionID != "" && opts.OnOpenSession != nil
+	rowKey := keyBase + "-" + ev.ID
+	expanded := bodyText != "" && st.expanded[ev.ID]
+
+	card := ui.Column(c.Key("sys-ev-row-" + rowKey)).FillWidth().MinWidth(0).
+		Radius(8).Padding(5, 8).Gap(5).
+		Background(tones.CardBg.Alpha(0.62)).Border(0.5, tones.CardBorder)
+	if tooltip != "" {
+		card.Tooltip(tooltip)
+	}
+	card.Children(func() {
+		ui.Row(c.Key("sys-ev-hdr-" + rowKey)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(6, 6).Radius(3).Background(companionui.SubagentStatusTone(p, tones, status)).Shrink(0)
+			ui.Text(c, label).FontSize(12).TextColor(tones.Secondary).
+				SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+			if badge != "" {
+				ui.Box(c).Padding(1, 6).Radius(99).Background(p.Hover).Shrink(0).Children(func() {
+					ui.Text(c, badge).FontSize(11).TextColor(tones.Tertiary).SingleLine()
+				})
+			}
+			if canOpen {
+				openBtn := ui.ButtonBase(c.Key("sys-ev-open-"+rowKey)).Padding(2, 7).Radius(6).
+					Background(p.Accent.Alpha(0.12)).Label(tx.SysNotifOpenSession()).Shrink(0)
+				openBtn.KeepFocus()
+				openBtn.Children(func() {
+					ui.Text(c, tx.SysNotifOpenSession()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+				})
+				target := linkedSessionID
+				onOpen := opts.OnOpenSession
+				openBtn.OnClick(func() {
+					onOpen(target)
+					c.Services().Invalidate()
+				})
+			}
+			if bodyText != "" {
+				toggleLabel := tx.SysNotifShowDetails()
+				if expanded {
+					toggleLabel = tx.SysNotifHideDetails()
+				}
+				detBtn := ui.ButtonBase(c.Key("sys-ev-det-"+rowKey)).Padding(2, 6).Radius(6).
+					Background(p.Hover).Label(toggleLabel).Shrink(0)
+				detBtn.KeepFocus()
+				detBtn.Children(func() {
+					ui.Text(c, toggleLabel).FontSize(11).TextColor(tones.Secondary).SingleLine()
+				})
+				id := ev.ID
+				detBtn.OnClick(func() {
+					if st.expanded == nil {
+						st.expanded = make(map[string]bool)
+					}
+					st.expanded[id] = !st.expanded[id]
+					c.Services().Invalidate()
+				})
+			}
+		})
+		if expanded {
+			ui.Scroll(c.Key("sys-ev-body-scroll-"+rowKey)).FillWidth().MinWidth(0).MaxHeight(120).Children(func() {
+				ui.Box(c.Key("sys-ev-body-"+rowKey)).FillWidth().MinWidth(0).Padding(6, 8).Radius(6).
+					Background(p.Canvas.Alpha(0.65)).Border(0.5, tones.CardBorder).Children(func() {
+					ui.Text(c, bodyText).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+				})
+			})
+		}
+	})
+}

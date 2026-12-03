@@ -4,14 +4,31 @@ package agentsvc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"kong/internal/agentproto"
+	"maps"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+)
+
+type cachedRolloutSpawnPrompts struct {
+	size            int64
+	modTimeUnixNano int64
+	byCallID        map[string]string
+	byAgentPath     map[string]string
+}
+
+var (
+	rolloutSpawnPromptsMu sync.Mutex
+	//archlint:allow ARCH-GLOBAL-MAP bounded <=128 rollout spawn prompt file-mtime parse cache
+	rolloutSpawnPromptsCache = make(map[string]cachedRolloutSpawnPrompts)
 )
 
 type rolloutSubagentInputRecord struct {
@@ -78,95 +95,96 @@ func readRolloutSubagentInputRecords(rolloutPath, subagentPath string) []rollout
 	defer f.Close()
 
 	targetPath := strings.TrimSpace(subagentPath)
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 2<<20)
+	reader := bufio.NewReaderSize(f, rolloutScanChunkSize)
 
 	var (
 		curTurnID string
 		records   []rolloutSubagentInputRecord
 	)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var top struct {
-			Timestamp string          `json:"timestamp"`
-			Type      string          `json:"type"`
-			Payload   json.RawMessage `json:"payload"`
-		}
-		if json.Unmarshal([]byte(line), &top) != nil || len(top.Payload) == 0 {
-			continue
-		}
-		switch top.Type {
-		case "turn_context":
-			var tc struct {
-				TurnID string `json:"turn_id"`
+	for {
+		lineBytes, readErr := reader.ReadBytes('\n')
+		lineBytes = bytes.TrimSpace(lineBytes)
+		if len(lineBytes) > 0 && (bytes.Contains(lineBytes, []byte(`"turn_context"`)) || bytes.Contains(lineBytes, []byte(`"agent_message"`))) {
+			var top struct {
+				Timestamp string          `json:"timestamp"`
+				Type      string          `json:"type"`
+				Payload   json.RawMessage `json:"payload"`
 			}
-			if json.Unmarshal(top.Payload, &tc) == nil && strings.TrimSpace(tc.TurnID) != "" {
-				curTurnID = strings.TrimSpace(tc.TurnID)
-			}
-		case "response_item":
-			var am struct {
-				Type      string `json:"type"`
-				ID        string `json:"id"`
-				Author    string `json:"author"`
-				Recipient string `json:"recipient"`
-				Content   []struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				} `json:"content"`
-				Passthrough struct {
-					TurnID     string  `json:"turn_id"`
-					CreateTime float64 `json:"create_time"`
-				} `json:"internal_chat_message_metadata_passthrough"`
-			}
-			if json.Unmarshal(top.Payload, &am) != nil || am.Type != "agent_message" {
-				continue
-			}
-			recipient := strings.TrimSpace(am.Recipient)
-			author := strings.TrimSpace(am.Author)
-			if agentproto.IsRootAgentPath(recipient) {
-				continue
-			}
-			if targetPath != "" {
-				if recipient != "" && recipient != targetPath {
-					continue
-				}
-				if author != "" && (author == targetPath || strings.HasPrefix(author, targetPath+"/")) {
-					continue
-				}
-			}
-			var parts []string
-			hasEncrypted := false
-			for _, part := range am.Content {
-				switch part.Type {
-				case "input_text", "text":
-					if part.Text != "" {
-						parts = append(parts, part.Text)
+			if json.Unmarshal(lineBytes, &top) == nil && len(top.Payload) > 0 {
+				switch top.Type {
+				case "turn_context":
+					var tc struct {
+						TurnID string `json:"turn_id"`
 					}
-				case "encrypted_content":
-					hasEncrypted = true
+					if json.Unmarshal(top.Payload, &tc) == nil && strings.TrimSpace(tc.TurnID) != "" {
+						curTurnID = strings.TrimSpace(tc.TurnID)
+					}
+				case "response_item":
+					var am struct {
+						Type      string `json:"type"`
+						ID        string `json:"id"`
+						Author    string `json:"author"`
+						Recipient string `json:"recipient"`
+						Content   []struct {
+							Type string `json:"type"`
+							Text string `json:"text"`
+						} `json:"content"`
+						Passthrough struct {
+							TurnID     string  `json:"turn_id"`
+							CreateTime float64 `json:"create_time"`
+						} `json:"internal_chat_message_metadata_passthrough"`
+					}
+					if json.Unmarshal(top.Payload, &am) == nil && am.Type == "agent_message" {
+						recipient := strings.TrimSpace(am.Recipient)
+						author := strings.TrimSpace(am.Author)
+						skip := agentproto.IsRootAgentPath(recipient)
+						if !skip && targetPath != "" {
+							if recipient != "" && recipient != targetPath {
+								skip = true
+							}
+							if author != "" && (author == targetPath || strings.HasPrefix(author, targetPath+"/")) {
+								skip = true
+							}
+						}
+						if !skip {
+							var parts []string
+							hasEncrypted := false
+							for _, part := range am.Content {
+								switch part.Type {
+								case "input_text", "text":
+									if part.Text != "" {
+										parts = append(parts, part.Text)
+									}
+								case "encrypted_content":
+									hasEncrypted = true
+								}
+							}
+							if _, body, ok := extractSubagentEnvelopePayload(strings.Join(parts, "\n"), hasEncrypted); ok {
+								turnID := firstNonEmptyString(strings.TrimSpace(am.Passthrough.TurnID), curTurnID)
+								var sentAtMs int64
+								if am.Passthrough.CreateTime > 0 {
+									sentAtMs = int64(am.Passthrough.CreateTime * 1000)
+								} else if ts, err := time.Parse(time.RFC3339Nano, top.Timestamp); err == nil {
+									sentAtMs = ts.UnixMilli()
+								}
+								recID := firstNonEmptyString(strings.TrimSpace(am.ID), fmt.Sprintf("subagent-in-%s-%d", turnID, len(records)))
+								records = append(records, rolloutSubagentInputRecord{
+									id:       recID,
+									turnID:   turnID,
+									text:     body,
+									sentAtMs: sentAtMs,
+								})
+							}
+						}
+					}
 				}
 			}
-			_, body, ok := extractSubagentEnvelopePayload(strings.Join(parts, "\n"), hasEncrypted)
-			if !ok {
-				continue
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
+				break
 			}
-			turnID := firstNonEmptyString(strings.TrimSpace(am.Passthrough.TurnID), curTurnID)
-			var sentAtMs int64
-			if am.Passthrough.CreateTime > 0 {
-				sentAtMs = int64(am.Passthrough.CreateTime * 1000)
-			} else if ts, err := time.Parse(time.RFC3339Nano, top.Timestamp); err == nil {
-				sentAtMs = ts.UnixMilli()
-			}
-			recID := firstNonEmptyString(strings.TrimSpace(am.ID), fmt.Sprintf("subagent-in-%s-%d", turnID, len(records)))
-			records = append(records, rolloutSubagentInputRecord{
-				id:       recID,
-				turnID:   turnID,
-				text:     body,
-				sentAtMs: sentAtMs,
-			})
+			break
 		}
 	}
 	return records
@@ -177,72 +195,105 @@ func readRolloutParentSpawnPrompts(rolloutPath string) (byCallID map[string]stri
 	if p == "" {
 		return nil, nil
 	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return nil, nil
+	}
+	size := st.Size()
+	mtime := st.ModTime().UnixNano()
+	rolloutSpawnPromptsMu.Lock()
+	if hit, ok := rolloutSpawnPromptsCache[p]; ok && hit.size == size && hit.modTimeUnixNano == mtime {
+		callCopy := maps.Clone(hit.byCallID)
+		pathCopy := maps.Clone(hit.byAgentPath)
+		rolloutSpawnPromptsMu.Unlock()
+		return callCopy, pathCopy
+	}
+	rolloutSpawnPromptsMu.Unlock()
+
 	f, err := os.Open(p)
 	if err != nil {
 		return nil, nil
 	}
 	defer f.Close()
 
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 2<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
+	reader := bufio.NewReaderSize(f, rolloutScanChunkSize)
+	for {
+		lineBytes, readErr := reader.ReadBytes('\n')
+		lineBytes = bytes.TrimSpace(lineBytes)
+		if len(lineBytes) > 0 && bytes.Contains(lineBytes, []byte(`"collaboration"`)) {
+			parseRolloutParentSpawnPromptLine(lineBytes, &byCallID, &byAgentPath)
 		}
-		var top struct {
-			Type    string          `json:"type"`
-			Payload json.RawMessage `json:"payload"`
+		if readErr != nil {
+			break
 		}
-		if json.Unmarshal([]byte(line), &top) != nil || top.Type != "response_item" || len(top.Payload) == 0 {
-			continue
+	}
+
+	rolloutSpawnPromptsMu.Lock()
+	if len(rolloutSpawnPromptsCache) >= 128 {
+		clear(rolloutSpawnPromptsCache)
+	}
+	rolloutSpawnPromptsCache[p] = cachedRolloutSpawnPrompts{
+		size:            size,
+		modTimeUnixNano: mtime,
+		byCallID:        maps.Clone(byCallID),
+		byAgentPath:     maps.Clone(byAgentPath),
+	}
+	rolloutSpawnPromptsMu.Unlock()
+	return byCallID, byAgentPath
+}
+
+func parseRolloutParentSpawnPromptLine(line []byte, byCallID, byAgentPath *map[string]string) {
+	var top struct {
+		Type    string          `json:"type"`
+		Payload json.RawMessage `json:"payload"`
+	}
+	if json.Unmarshal(line, &top) != nil || top.Type != "response_item" || len(top.Payload) == 0 {
+		return
+	}
+	var fc struct {
+		Type      string `json:"type"`
+		Name      string `json:"name"`
+		Namespace string `json:"namespace"`
+		CallID    string `json:"call_id"`
+		Arguments string `json:"arguments"`
+	}
+	if json.Unmarshal(top.Payload, &fc) != nil || fc.Type != "function_call" || fc.Namespace != "collaboration" {
+		return
+	}
+	if fc.Name != "spawn_agent" && fc.Name != "followup_task" {
+		return
+	}
+	var args struct {
+		TaskName string `json:"task_name"`
+		Message  string `json:"message"`
+		Prompt   string `json:"prompt"`
+	}
+	if json.Unmarshal([]byte(fc.Arguments), &args) != nil {
+		return
+	}
+	msg := cleanSubagentPromptText(firstNonEmptyString(args.Message, args.Prompt))
+	if msg == "" {
+		return
+	}
+	if callID := strings.TrimSpace(fc.CallID); callID != "" {
+		if *byCallID == nil {
+			*byCallID = make(map[string]string)
 		}
-		var fc struct {
-			Type      string `json:"type"`
-			Name      string `json:"name"`
-			Namespace string `json:"namespace"`
-			CallID    string `json:"call_id"`
-			Arguments string `json:"arguments"`
-		}
-		if json.Unmarshal(top.Payload, &fc) != nil || fc.Type != "function_call" || fc.Namespace != "collaboration" {
-			continue
-		}
-		if fc.Name != "spawn_agent" && fc.Name != "followup_task" {
-			continue
-		}
-		var args struct {
-			TaskName string `json:"task_name"`
-			Message  string `json:"message"`
-			Prompt   string `json:"prompt"`
-		}
-		if json.Unmarshal([]byte(fc.Arguments), &args) != nil {
-			continue
-		}
-		msg := cleanSubagentPromptText(firstNonEmptyString(args.Message, args.Prompt))
-		if msg == "" {
-			continue
-		}
-		if callID := strings.TrimSpace(fc.CallID); callID != "" {
-			if byCallID == nil {
-				byCallID = make(map[string]string)
+		(*byCallID)[callID] = msg
+	}
+	if fc.Name == "spawn_agent" {
+		if taskName := strings.TrimSpace(args.TaskName); taskName != "" {
+			if !strings.HasPrefix(taskName, "/") {
+				taskName = "/root/" + taskName
 			}
-			byCallID[callID] = msg
-		}
-		if fc.Name == "spawn_agent" {
-			if taskName := strings.TrimSpace(args.TaskName); taskName != "" {
-				if !strings.HasPrefix(taskName, "/") {
-					taskName = "/root/" + taskName
-				}
-				if byAgentPath == nil {
-					byAgentPath = make(map[string]string)
-				}
-				if byAgentPath[taskName] == "" {
-					byAgentPath[taskName] = msg
-				}
+			if *byAgentPath == nil {
+				*byAgentPath = make(map[string]string)
+			}
+			if (*byAgentPath)[taskName] == "" {
+				(*byAgentPath)[taskName] = msg
 			}
 		}
 	}
-	return byCallID, byAgentPath
 }
 
 func matchingRolloutTurnInputs(recs []rolloutSubagentInputRecord, turnID string) []rolloutSubagentInputRecord {

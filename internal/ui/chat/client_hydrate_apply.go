@@ -41,9 +41,13 @@ func (a *Controller) syncSessionMetaFromHydrate(sv *SessionView, res agentproto.
 	sv.Hydration.ForceRefreshing = false
 	sv.Hydration.HydrateAttempt = 0
 	sv.Hydration.HydrateError = false
-	sv.OlderPull.OlderBusy = false
-	sv.OlderPull.OlderError = false
-	sv.OlderPull.OlderDeferredActiveTurnID = ""
+	if force {
+		sv.OlderPull.OlderPullSeq++
+		sv.OlderPull.OlderBusy = false
+		sv.OlderPull.OlderError = false
+		sv.OlderPull.OlderDeferredActiveTurnID = ""
+		sv.OlderPull.PendingOlder = nil
+	}
 	if supplemental && !diskOverwrite && res.LastSeq < sv.LastSeq {
 		// Stream events can arrive while a refresh is in flight. Apply any
 		// missing durable items without rolling back the stream cursor or status.
@@ -254,8 +258,17 @@ func (ms *agentHydrateMergeState) preserveOlderTurnsPrefix(res agentproto.Hydrat
 		}
 	}
 	if sv.OlderPull.TurnOmitted != nil {
+		var resTurnIDs map[string]bool
+		if !force && len(res.Turns) > 0 {
+			resTurnIDs = make(map[string]bool, len(res.Turns))
+			for _, t := range res.Turns {
+				if t.TurnID != "" {
+					resTurnIDs[t.TurnID] = true
+				}
+			}
+		}
 		for tid := range sv.OlderPull.TurnOmitted {
-			if !preservedOlderTurns[tid] {
+			if !preservedOlderTurns[tid] && !resTurnIDs[tid] {
 				delete(sv.OlderPull.TurnOmitted, tid)
 			}
 		}
@@ -368,7 +381,7 @@ func mergePrevIntoHydratedRenderItem(ri, prev *AgentRenderItem, itemKind string)
 func (ms *agentHydrateMergeState) mergeHydratedTurns(res agentproto.HydrateResult) {
 	sv, force, items, byID, byTurnAndID := ms.Sv, ms.Force, ms.items, ms.byID, ms.byTurnAndID
 	for turnIdx, t := range res.Turns {
-		sv.recordHydrateTurnMeta(t)
+		sv.recordHydrateTurnMetaWithForce(t, force)
 		var lastTurnAssistant *AgentRenderItem
 		for _, it := range t.Items {
 			matchItem := it
@@ -527,6 +540,13 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 		Force:            force,
 	}
 	ms.preserveOlderTurnsPrefix(res, hasEarlier)
+	if !force && prevOldestTurnID != "" && sv.OlderPull.OldestLoadedTurnID != prevOldestTurnID {
+		sv.OlderPull.OlderPullSeq++
+		sv.OlderPull.OlderBusy = false
+		sv.OlderPull.OlderError = false
+		sv.OlderPull.OlderDeferredActiveTurnID = ""
+		sv.OlderPull.PendingOlder = nil
+	}
 	ms.mergeHydratedTurns(res)
 	ms.appendUnmatchedOptimisticUsers(res.ActiveTurnID)
 	if !fromDiskCache && len(sv.Hydration.RepairTurns) > 0 {

@@ -76,7 +76,11 @@ func (d *Controller) buildIngressDeviceNodeView(tx locales.Messages) deviceNodeV
 	isLocalUnix := d.host.CanOpenInLocalHostShell(localServerID)
 	remoteLabel := d.host.IngressGatewayDisplayLabel()
 	if remoteLabel == "" {
-		remoteLabel = d.host.LocalDeviceName()
+		if d.host.IsDesktopPlatform() {
+			remoteLabel = d.host.LocalDeviceName()
+		} else {
+			remoteLabel = tx.GatewayIngressTitle()
+		}
 	}
 	heading := tx.ServerThisMacHeading()
 	if !isLocalUnix {

@@ -289,6 +289,7 @@ func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
 type SessionLineage struct {
 	ParentSessionID     string `json:"parent_session_id,omitempty"`
 	ForkedFromID        string `json:"forked_from_id,omitempty"`
+	SpawnedBySessionID  string `json:"spawned_by_session_id,omitempty"`
 	WakeParentSessionID string `json:"wake_parent_session_id,omitempty"`
 	Kind                string `json:"kind"` // "root" | "sidechat_fleeting" | "swarm_child" | "subagent"
 	SwarmID             string `json:"swarm_id,omitempty"`
@@ -910,6 +911,23 @@ func (s Session) IsSubagent() bool {
 // IsHiddenChild reports whether the session is hidden from top-level sidebar/switcher lists.
 func (s Session) IsHiddenChild() bool {
 	return s.IsSideChat() || s.IsSubagent() || s.IsSwarmChild()
+}
+
+// SidebarGroupParentID returns the parent/origin session ID used to group visible child
+// sessions (agent-spawned tasks, manual forks, promoted sidechats, and active wake children)
+// into a parent folder in the sidebar.
+func (s Session) SidebarGroupParentID() string {
+	for _, candidate := range []string{
+		s.Lineage.SpawnedBySessionID,
+		s.Lineage.ForkedFromID,
+		s.Lineage.WakeParentSessionID,
+	} {
+		id := strings.TrimSpace(candidate)
+		if id != "" && id != s.ID {
+			return id
+		}
+	}
+	return ""
 }
 
 // IsProviderNativeSubagent reports whether the session is a provider-managed subagent thread.

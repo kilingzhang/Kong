@@ -275,7 +275,7 @@ func (s *Service) sessionHasDelegatedWake(sessionID string) bool {
 			}
 		}
 	}
-	return false
+	return s.hasPendingWakeChildren(sessionID)
 }
 
 // evaluateSchedulerApproval runs HookChain.RunOnApprovalRequest synchronously before enqueueing pendingReqs.

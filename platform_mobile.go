@@ -161,7 +161,9 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p kit.Palette) {
 }
 
 func (a *app) openSettings() {
+	a.gwMgr().RefreshServerStatus()
 	a.settingsCtrl().OpenInWindow()
+	a.settingsCtrl().RefreshActiveSettingsTargetData(false)
 	a.invalidateAllWindows()
 }
 

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestArtideckFeedbackReceiptPersistsOnOriginalCard(t *testing.T) {
@@ -222,10 +223,147 @@ func TestArtideckFeedbackWakeRetriesAfterFailedWakeAndRestart(t *testing.T) {
 			t.Fatalf("retried wake = %+v, %v", out, err)
 		}
 	}
-	if queued := svc.QueuedTurns(session.ID); len(queued) != 1 || !strings.Contains(queued[0].Prompt, "choice → A") {
-		t.Fatalf("want one queued wake with original payload, got %+v", queued)
+	if queued := svc.QueuedTurns(session.ID); len(queued) != 0 {
+		t.Fatalf("expected user QueuedTurns empty for extension wake, got %+v", queued)
+	}
+	if pending := svc.PendingSystemEvents(session.ID); len(pending) != 1 || !strings.Contains(pending[0].Body, "choice → A") {
+		t.Fatalf("want one pending system wake with original payload, got %+v", pending)
+	}
+	if records := svc.loadPersistedSchedulerEvents(session.ID); len(records) != 1 || records[0].ExtensionWake != extensionWakeRetry {
+		t.Fatalf("want durable ExtensionWake retained while queued, got %+v", records)
+	}
+
+	drv := &crossEngineSteerMockDriver{name: session.EffectiveEngine()}
+	svc.RegisterDriver(drv)
+	if _, _, err := svc.store.UpdateSession(session.ID, func(s *agentproto.Session) { s.Status = "idle" }); err != nil {
+		t.Fatal(err)
+	}
+	svc.drainNextQueuedTurn(session.ID)
+	drv.mu.Lock()
+	dispatchedCount := len(drv.startedPrompts)
+	drv.mu.Unlock()
+	if dispatchedCount != 1 {
+		t.Fatalf("want 1 dispatched queued wake, got %d", dispatchedCount)
 	}
 	if records := svc.loadPersistedSchedulerEvents(session.ID); len(records) != 1 || records[0].ExtensionWake != "" {
-		t.Fatalf("want one accepted notice, got %+v", records)
+		t.Fatalf("want ExtensionWake cleared after queued dispatch, got %+v", records)
+	}
+}
+
+func TestExtensionWakeStartupReconciliationAndNonFeedbackRetention(t *testing.T) {
+	origGrace := sessionWakeRestartGrace
+	origRetry := extWakeReconcileRetryDelay
+	sessionWakeRestartGrace = 30 * time.Millisecond
+	extWakeReconcileRetryDelay = 10 * time.Millisecond
+	t.Cleanup(func() {
+		sessionWakeRestartGrace = origGrace
+		extWakeReconcileRetryDelay = origRetry
+	})
+
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	svc, err := New(Options{StateDir: stateDir, Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	project, _, err := svc.AddProject("ExtReconcile", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idleSess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID:   project.ID,
+		Title:       "Idle Target",
+		Engine:      agentproto.EngineCodex,
+		Model:       "gpt-5.3-codex",
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	interruptSess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID:   project.ID,
+		Title:       "Restart Interrupted Target",
+		Engine:      agentproto.EngineCodex,
+		Model:       "gpt-5.3-codex",
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const artifact = "document/reconcile"
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	for _, sid := range []string{idleSess.ID, interruptSess.ID} {
+		in := agentproto.DeliverExtensionEventInput{
+			Protocol: 1, Host: "kong", Session: sid, Project: root, Artifact: artifact,
+			Type: "ryugi-answers", WakeMessage: "Answers submitted for " + sid,
+			Event: json.RawMessage(fmt.Sprintf(`{"type":"ryugi-answers","project":%q,"artifact":%q,"submit":%q,"questions":1}`, root, artifact, sid)),
+		}
+		if _, err := svc.DeliverExtensionEvent(canceled, "Artideck", in); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled for %s, got %v", sid, err)
+		}
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	svc2, err := New(Options{StateDir: stateDir, Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc2.Close() })
+	drv := &crossEngineSteerMockDriver{name: agentproto.EngineCodex}
+	svc2.RegisterDriver(drv)
+	if _, _, err := svc2.store.UpdateSession(interruptSess.ID, func(s *agentproto.Session) {
+		s.Status = "interrupted"
+		s.InterruptedByRestart = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc2.ReconcilePendingExtensionWakes()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		drv.mu.Lock()
+		n := len(drv.startedPrompts)
+		drv.mu.Unlock()
+		if n == 2 && !svc2.HasPendingExtensionInbox(idleSess.ID) && !svc2.HasPendingExtensionInbox(interruptSess.ID) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	drv.mu.Lock()
+	gotCount := len(drv.startedPrompts)
+	drv.mu.Unlock()
+	if gotCount != 2 {
+		t.Fatalf("expected 2 reconciled extension wakes, got %d", gotCount)
+	}
+	if svc2.HasPendingExtensionInbox(idleSess.ID) || svc2.HasPendingExtensionInbox(interruptSess.ID) {
+		t.Fatal("expected extension inbox cleared for both sessions after startup reconciliation")
+	}
+
+	// Non-feedback extension event must remain unconsumed in inbox when wake delivery fails.
+	sess3, _, err := svc2.CreateSession(project.ID, "NonFeedbackFail", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc2.DeliverExtensionEvent(canceled, "Artideck", agentproto.DeliverExtensionEventInput{
+		Protocol:    1,
+		Host:        "kong",
+		Session:     sess3.ID,
+		Project:     root,
+		Artifact:    artifact,
+		Type:        "review-note",
+		EventID:     "ev-nonfeedback-1",
+		WakeMessage: "Please address inline note",
+		Event:       json.RawMessage(`{"type":"review-note","body":"Please address inline note"}`),
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled for failed non-feedback wake, got %v", err)
+	}
+	if !svc2.HasPendingExtensionInbox(sess3.ID) {
+		t.Fatal("expected failed non-feedback extension event to stay pending in inbox")
 	}
 }

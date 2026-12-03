@@ -192,3 +192,52 @@ func TestMobileIngressFixedSelectionNeverAutoJumpsToAnotherHostOnOffline(t *test
 	}
 	_ = conn3.Close(ctx)
 }
+
+func TestBootstrapStorePutPreservesMetadataAndCanonicalizesHostIDSelection(t *testing.T) {
+	secrets := &memBootstrapSecrets{}
+	storePath := filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName)
+	store := gateway.NewBootstrapGatewayStore(storePath, secrets)
+
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:            "paired:studio",
+		HostID:        "hostid:studio",
+		Label:         "Mac Studio",
+		Endpoints:     []string{"https://192.168.1.50:8421"},
+		Preferred:     true,
+		LastConnected: 1_700_000_123_000,
+		Token:         "tok-1",
+		RelayURL:      "relay-secret-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetSelectedGatewayID("hostid:studio"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an iCloud refresh with an updated ID for the same HostID and empty label/flags/lastConnected.
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:        "icloud:hostid:studio",
+		HostID:    "hostid:studio",
+		Endpoints: []string{"https://192.168.1.50:8421"},
+		Source:    "icloud",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.SelectedGatewayID(); got != "icloud:hostid:studio" {
+		t.Fatalf("SelectedGatewayID = %q, want canonical icloud:hostid:studio", got)
+	}
+	list := store.List()
+	if len(list) != 1 {
+		t.Fatalf("expected 1 merged entry, got %d", len(list))
+	}
+	got := list[0]
+	if got.Label != "Mac Studio" || !got.Preferred || got.LastConnected != 1_700_000_123_000 {
+		t.Fatalf("Put clobbered existing metadata: %+v", got)
+	}
+	if got.Token != "tok-1" || got.RelayURL != "relay-secret-1" {
+		t.Fatalf("Put lost secrets across ID change: token=%q relay=%q", got.Token, got.RelayURL)
+	}
+	if rawRelay, err := secrets.Get("icloud:hostid:studio:relay"); err != nil || string(rawRelay) != "relay-secret-1" {
+		t.Fatalf("expected :relay secret migrated to new ID, got %q err=%v", string(rawRelay), err)
+	}
+}

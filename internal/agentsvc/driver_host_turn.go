@@ -370,3 +370,7 @@ func (s *Service) TakeTurnTracking(sessionID string) *ActiveTurnTracking {
 func (s *Service) ResolveAntigravityWireFilesForSession(sess agentproto.Session, threadID string) (string, string) {
 	return s.resolveAntigravityWireFiles(sess, threadID)
 }
+
+func (s *Service) TriggerSessionWakeOnDone(childSessionID, status, summaryText string) {
+	s.triggerSessionWakeOnDone(childSessionID, status, summaryText)
+}

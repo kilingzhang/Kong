@@ -223,7 +223,7 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	}
 	saveSnapshot(t, tt, "live-think-minimal-2-after-tools-fail")
 
-	// When a long thought #2 arrives, thought #1 folds automatically and thought #2 auto-scrolls inside compact 84pt viewport.
+	// When a long thought #2 arrives, thought #1 folds automatically and thought #2 auto-scrolls inside compact 180pt viewport.
 	var th2Lines []string
 	for i := 1; i <= 22; i++ {
 		th2Lines = append(th2Lines, fmt.Sprintf("- 思考第 %02d 行：核对折叠开关、滚动锚点与状态迁移边界。", i))
@@ -255,7 +255,7 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	}
 	gs2 := sv.TimelineGroupState("t-live:think:th-2")
 	if gs2.Scroll == nil || gs2.Scroll.MaxY <= 0 {
-		t.Fatalf("expected long thought #2 body to be scrollable inside 84pt cap, scroll=%+v", gs2.Scroll)
+		t.Fatalf("expected long thought #2 body to be scrollable inside 180pt cap, scroll=%+v", gs2.Scroll)
 	}
 	if !gs2.PinnedBottom || gs2.Scroll.Y < gs2.Scroll.MaxY-1 {
 		t.Fatalf("expected long live thought #2 to auto-follow bottom, pinned=%v y=%.1f maxY=%.1f", gs2.PinnedBottom, gs2.Scroll.Y, gs2.Scroll.MaxY)
@@ -265,8 +265,8 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	}
 	if uRect, okU := tt.Find("排查最小流式模式下思考过程不显示的问题"); okU {
 		gapH := status2Btn.Bounds.Y - (uRect.Y + uRect.H)
-		if gapH > 165 {
-			t.Fatalf("expected compact <=84pt preview height between user prompt and bottom status row, got gap=%.1f", gapH)
+		if gapH < 180 || gapH > 270 {
+			t.Fatalf("expected compact <=180pt preview height between user prompt and bottom status row, got gap=%.1f", gapH)
 		}
 	}
 	saveSnapshot(t, tt, "live-think-minimal-3-rollover-scroll")
@@ -373,11 +373,11 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	}
 
 	// Standard timeline (MinimalStream=false, en) also opens only the latest unsuperseded thought
-	// in an 84pt compact preview while running, and expands up to 200pt when manually clicked.
+	// in an 180pt compact preview while running, and expands up to 320pt when manually clicked.
 	a.setLanguage("en")
 	a.prefs.Developer.MinimalStream = false
 	var stdTh1Lines []string
-	for i := 1; i <= 18; i++ {
+	for i := 1; i <= 26; i++ {
 		stdTh1Lines = append(stdTh1Lines, fmt.Sprintf("- Standard phase one line %02d for compact preview verification.", i))
 	}
 	sv.Status, sv.ActiveTurnID = "running", "t-std"
@@ -407,8 +407,8 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	fullMaxY := gsStd1.Scroll.MaxY
-	if compactMaxY-fullMaxY < 100 {
-		t.Fatalf("expected manually expanded standard thought to expand from 84pt to 200pt: compactMaxY=%.1f fullMaxY=%.1f", compactMaxY, fullMaxY)
+	if compactMaxY-fullMaxY < 120 {
+		t.Fatalf("expected manually expanded standard thought to expand from 180pt to 320pt: compactMaxY=%.1f fullMaxY=%.1f", compactMaxY, fullMaxY)
 	}
 	click(t, tt, "Thought for 2s")
 	tt.Frame()

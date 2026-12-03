@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"kong/internal/agentproto"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -20,9 +21,10 @@ import (
 )
 
 type mobileConnectedSession struct {
-	cli  Client
-	boot kongrpc.BootstrapOutput
-	gw   BootstrapGateway
+	cli        Client
+	boot       kongrpc.BootstrapOutput
+	gw         BootstrapGateway
+	probeRTTMs int
 }
 
 func (g *Manager) StartServerRuntime() {
@@ -48,7 +50,201 @@ func (g *Manager) MobileLocalNetSnapshot(ctx context.Context) meshconn.LocalNetS
 	return meshconn.DetectLocalNetSnapshot()
 }
 
-// startOrUpdateMobileHostConnector binds a disciplined HostConnector strictly to
+func (g *Manager) resolveMobileBootstrapGateway(ctx context.Context, store *BootstrapGatewayStore) (BootstrapGateway, bool) {
+	if gw, ok := ResolveSelectedBootstrapGateway(ctx, store, nil); ok {
+		return gw, true
+	}
+	return ResolveSelectedBootstrapGateway(ctx, store, g.host.FetchCloudMeshPeerHosts)
+}
+
+func (g *Manager) prepareMobileIngressConnectOnMain(gw BootstrapGateway, switchedGateway, connecting bool, pres HostPresenceView) {
+	mygo.RunOnMain(func() {
+		g.srv.Gen++
+		if switchedGateway {
+			oldGW := g.Gateway()
+			g.srv.Client = nil
+			g.srv.Connected = false
+			g.srv.ConnLife.Lost = false
+			g.srv.Status = kongproto.ServerStatus{}
+			g.rt.Mu.Lock()
+			g.rt.Nodes = make(map[string]*MeshNodeState)
+			g.rt.Hosts = nil
+			g.rt.HostsHash = ""
+			g.rt.LocalAgentIndex = agentproto.IndexSnapshot{}
+			g.rt.Mu.Unlock()
+			g.rt.Cache.Mu.Lock()
+			if t := g.rt.Cache.IndexTimers[LocalServerID]; t != nil {
+				t.Stop()
+				delete(g.rt.Cache.IndexTimers, LocalServerID)
+			}
+			cacheStore := g.rt.Cache.Store
+			g.rt.Cache.Mu.Unlock()
+			if cacheStore != nil {
+				go func() { _ = cacheStore.DeleteNodeIndex(LocalServerID) }()
+			}
+			if oldGW != nil {
+				go func(old Client) {
+					_ = old.Close(context.Background())
+				}(oldGW)
+			}
+			g.host.OnAgentServerDisconnected()
+			g.host.OnTerminalsServerDisconnected()
+			g.RebuildMergedAgentIndex()
+		}
+		if !g.srv.Connected {
+			g.SetActiveGateway(nil, gw.ID, bootstrapGatewayDisplayLabel(gw), "", 0)
+		}
+		g.srv.Connecting = connecting
+		g.rt.Mu.Lock()
+		g.rt.IngressPresence = pres
+		g.rt.Mu.Unlock()
+		g.host.InvalidateAllWindows()
+	})
+}
+
+func (g *Manager) newMobileHostConnector(
+	store *BootstrapGatewayStore,
+	gw BootstrapGateway,
+	clientLabel func(context.Context) string,
+) *meshconn.HostConnector[*mobileConnectedSession] {
+	var hc *meshconn.HostConnector[*mobileConnectedSession]
+	hc = meshconn.NewHostConnector(meshconn.HostConnectorConfig[*mobileConnectedSession]{
+		InitialInput: DialInputForBootstrapGateway(gw),
+		MeasureRTT: func(sess *mobileConnectedSession) (int, bool) {
+			if sess == nil || sess.cli == nil {
+				return 0, false
+			}
+			if sess.probeRTTMs > 0 {
+				return sess.probeRTTMs, true
+			}
+			if raw := sess.cli.RawClient(); raw != nil {
+				return raw.LatestRTTMs(), true
+			}
+			return 0, false
+		},
+		IsRelayedConn: func(sess *mobileConnectedSession) bool {
+			if sess == nil || sess.cli == nil {
+				return false
+			}
+			raw := sess.cli.RawClient()
+			if raw == nil {
+				return false
+			}
+			pi, ok := raw.IrohPathInfo()
+			return ok && strings.EqualFold(strings.TrimSpace(pi.PathKind), "relay")
+		},
+		Source:   gw.Source,
+		LocalNet: g.MobileLocalNetSnapshot,
+		DialEndpoint: func(dCtx context.Context, _, ep string) (*mobileConnectedSession, error) {
+			return g.DialMobileBootstrapEndpoint(dCtx, ep, store, gw, &hc, clientLabel)
+		},
+		CloseConn: func(s *mobileConnectedSession) {
+			if s != nil && s.cli != nil {
+				_ = s.cli.Close(context.Background())
+			}
+		},
+		OnConnected: func(out meshconn.HostDialOutcome[*mobileConnectedSession], _ bool) {
+			sess := out.Conn
+			if sess == nil || sess.cli == nil {
+				return
+			}
+			updated := sess.gw
+			updated.AuthFailed = false
+			updated.AuthError = ""
+			updated.LastConnected = time.Now().UnixMilli()
+			_ = store.Put(updated)
+			g.host.PostHubUIUpdate(func() {
+				g.rt.Mu.Lock()
+				g.rt.Switching = false
+				g.rt.SwitchErr = ""
+				g.rt.IngressPresence = HostPresenceView{
+					State:      kongproto.NodePresenceOnline,
+					LastSeenMs: time.Now().UnixMilli(),
+				}
+				g.rt.Mu.Unlock()
+				g.ApplyConnectedGateway(sess.cli, sess.boot, updated.ID, updated.Label, ClassifyEndpointTransport(out.Endpoint), int64(out.RTTMs))
+			})
+		},
+		OnDisconnected: func(dErr error, _ []meshconn.ChannelStatus) {
+			pState, pReason, pSeenMs, pDormant := hc.PresenceSnapshot()
+			g.host.PostHubUIUpdate(func() {
+				if g.host.IsAllowQuit() {
+					return
+				}
+				g.srv.Connected = false
+				g.srv.ConnLife.Lost = pState != kongproto.NodePresenceStopped && pState != kongproto.NodePresenceSleeping
+				g.rt.Mu.Lock()
+				g.rt.IngressPresence = HostPresenceView{
+					State:      pState,
+					Reason:     pReason,
+					LastSeenMs: pSeenMs,
+					Dormant:    pDormant,
+				}
+				g.rt.Mu.Unlock()
+				if pState == kongproto.NodePresenceStopped || pState == kongproto.NodePresenceSleeping {
+					g.srv.LastErr = ""
+				} else if dErr != nil {
+					g.srv.LastErr = dErr.Error()
+				}
+				g.host.OnAgentServerDisconnected()
+				g.host.OnTerminalsServerDisconnected()
+				g.host.SyncKeepAlive()
+				g.host.InvalidateAllWindows()
+			})
+		},
+		OnStateChanged: func(state meshconn.HostState, _ []meshconn.ChannelStatus, lastErr string) {
+			pState, pReason, pSeenMs, pDormant := hc.PresenceSnapshot()
+			g.host.PostHubUIUpdate(func() {
+				g.srv.Connecting = state == meshconn.HostStateDialing
+				g.rt.Mu.Lock()
+				g.rt.IngressPresence = HostPresenceView{
+					State:      pState,
+					Reason:     pReason,
+					LastSeenMs: pSeenMs,
+					Dormant:    pDormant,
+				}
+				switch state {
+				case meshconn.HostStateOffline, meshconn.HostStatePaused:
+					g.rt.Switching = false
+					g.rt.SwitchErr = ""
+					if state == meshconn.HostStateOffline {
+						g.srv.LastErr = ""
+					}
+				case meshconn.HostStateAuthFailed:
+					g.rt.Switching = false
+					if lastErr != "" {
+						g.rt.SwitchErr = lastErr
+						g.srv.LastErr = lastErr
+					}
+				case meshconn.HostStateBackoffWait:
+					g.rt.Switching = false
+					if lastErr != "" {
+						g.srv.LastErr = lastErr
+					}
+				}
+				g.rt.Mu.Unlock()
+				if state == meshconn.HostStateOffline || state == meshconn.HostStateAuthFailed {
+					g.host.SyncKeepAlive()
+				}
+				g.host.InvalidateAllWindows()
+			})
+		},
+		OnRefreshAuth: func(rCtx context.Context) (meshconn.HostDialInput, bool) {
+			refreshed, rOK := ResolveSelectedBootstrapGateway(rCtx, store, g.host.FetchCloudMeshPeerHosts)
+			if !rOK || refreshed.Token == gw.Token {
+				return meshconn.HostDialInput{}, false
+			}
+			gw = refreshed
+			return DialInputForBootstrapGateway(refreshed), true
+		},
+		OnAuthFailed: func(authErr string) {
+			store.SetAuthFailure(gw.ID, true, authErr)
+		},
+	})
+	return hc
+}
+
+// StartOrUpdateMobileHostConnector binds a disciplined HostConnector strictly to
 // the user-selected ingress gateway (never cross-host racing, never switching
 // machines on disconnect).
 func (g *Manager) StartOrUpdateMobileHostConnector(manualRetry bool) {
@@ -65,10 +261,13 @@ func (g *Manager) StartOrUpdateMobileHostConnector(manualRetry bool) {
 	clientLabel := g.RemoteClientLabelLookup()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		gw, ok := ResolveSelectedBootstrapGateway(ctx, store, g.host.FetchCloudMeshPeerHosts)
+		gw, ok := g.resolveMobileBootstrapGateway(ctx, store)
 		cancel()
 		if !ok {
 			mygo.RunOnMain(func() {
+				g.rt.Mu.Lock()
+				g.rt.Switching = false
+				g.rt.Mu.Unlock()
 				g.srv.Connecting = false
 				g.host.InvalidateAllWindows()
 			})
@@ -82,10 +281,22 @@ func (g *Manager) StartOrUpdateMobileHostConnector(manualRetry bool) {
 			g.rt.Mu.Unlock()
 			prevHC.UpdateInput(DialInputForBootstrapGateway(gw), manualRetry || !gw.AuthFailed)
 			if manualRetry {
+				prevState, _, _, _, _, _, _, _ := prevHC.Snapshot()
+				if prevState == meshconn.HostStateConnected {
+					g.host.PostHubUIUpdate(func() {
+						g.rt.Mu.Lock()
+						g.rt.Switching = false
+						g.rt.SwitchErr = ""
+						g.rt.Mu.Unlock()
+						g.host.InvalidateAllWindows()
+					})
+					return
+				}
 				prevHC.TriggerReconnect()
 			}
 			return
 		}
+		switchedGateway := prevHC != nil && prevID != "" && !strings.EqualFold(prevID, gw.ID)
 		g.rt.ConnectorGatewayID = gw.ID
 		g.rt.Mu.Unlock()
 
@@ -93,134 +304,28 @@ func (g *Manager) StartOrUpdateMobileHostConnector(manualRetry bool) {
 			prevHC.Stop()
 		}
 
-		mygo.RunOnMain(func() {
-			g.srv.Gen++
-			g.srv.Connecting = true
-			g.host.InvalidateAllWindows()
-		})
-
-		var hc *meshconn.HostConnector[*mobileConnectedSession]
-		hc = meshconn.NewHostConnector(meshconn.HostConnectorConfig[*mobileConnectedSession]{
-			InitialInput: DialInputForBootstrapGateway(gw),
-			MeasureRTT: func(sess *mobileConnectedSession) (int, bool) {
-				if sess == nil || sess.cli == nil {
-					return 0, false
-				}
-				if raw := sess.cli.RawClient(); raw != nil {
-					return raw.LatestRTTMs(), true
-				}
-				return 0, false
-			},
-			Source:   gw.Source,
-			LocalNet: g.MobileLocalNetSnapshot,
-			DialEndpoint: func(dCtx context.Context, _, ep string) (*mobileConnectedSession, error) {
-				return g.DialMobileBootstrapEndpoint(dCtx, ep, store, gw, &hc, clientLabel)
-			},
-			CloseConn: func(s *mobileConnectedSession) {
-				if s != nil && s.cli != nil {
-					_ = s.cli.Close(context.Background())
-				}
-			},
-			OnConnected: func(out meshconn.HostDialOutcome[*mobileConnectedSession], _ bool) {
-				sess := out.Conn
-				if sess == nil || sess.cli == nil {
-					return
-				}
-				updated := sess.gw
-				updated.AuthFailed = false
-				updated.AuthError = ""
-				updated.LastConnected = time.Now().UnixMilli()
-				_ = store.Put(updated)
-				g.host.PostHubUIUpdate(func() {
-					g.rt.Mu.Lock()
-					g.rt.Switching = false
-					g.rt.SwitchErr = ""
-					g.rt.IngressPresence = HostPresenceView{
-						State:      kongproto.NodePresenceOnline,
-						LastSeenMs: time.Now().UnixMilli(),
-					}
-					g.rt.Mu.Unlock()
-					g.ApplyConnectedGateway(sess.cli, sess.boot, updated.ID, updated.Label, ClassifyEndpointTransport(out.Endpoint), int64(out.RTTMs))
-				})
-			},
-			OnDisconnected: func(dErr error, _ []meshconn.ChannelStatus) {
-				pState, pReason, pSeenMs, pDormant := hc.PresenceSnapshot()
-				g.host.PostHubUIUpdate(func() {
-					if g.host.IsAllowQuit() {
-						return
-					}
-					g.srv.Connected = false
-					g.srv.ConnLife.Lost = pState != kongproto.NodePresenceStopped && pState != kongproto.NodePresenceSleeping
-					g.rt.Mu.Lock()
-					g.rt.IngressPresence = HostPresenceView{
-						State:      pState,
-						Reason:     pReason,
-						LastSeenMs: pSeenMs,
-						Dormant:    pDormant,
-					}
-					g.rt.Mu.Unlock()
-					if pState == kongproto.NodePresenceStopped || pState == kongproto.NodePresenceSleeping {
-						g.srv.LastErr = ""
-					} else if dErr != nil {
-						g.srv.LastErr = dErr.Error()
-					}
-					g.host.OnAgentServerDisconnected()
-					g.host.OnTerminalsServerDisconnected()
-					g.host.SyncKeepAlive()
-					g.host.InvalidateAllWindows()
-				})
-			},
-			OnStateChanged: func(state meshconn.HostState, _ []meshconn.ChannelStatus, lastErr string) {
-				pState, pReason, pSeenMs, pDormant := hc.PresenceSnapshot()
-				g.host.PostHubUIUpdate(func() {
-					g.srv.Connecting = state == meshconn.HostStateDialing
-					g.rt.Mu.Lock()
-					g.rt.IngressPresence = HostPresenceView{
-						State:      pState,
-						Reason:     pReason,
-						LastSeenMs: pSeenMs,
-						Dormant:    pDormant,
-					}
-					switch state {
-					case meshconn.HostStateOffline:
-						g.rt.Switching = false
-						g.rt.SwitchErr = ""
-						g.srv.LastErr = ""
-					case meshconn.HostStateAuthFailed:
-						g.rt.Switching = false
-						if lastErr != "" {
-							g.rt.SwitchErr = lastErr
-							g.srv.LastErr = lastErr
-						}
-					case meshconn.HostStateBackoffWait:
-						g.rt.Switching = false
-						if lastErr != "" {
-							g.srv.LastErr = lastErr
-						}
-					}
-					g.rt.Mu.Unlock()
-					if state == meshconn.HostStateOffline || state == meshconn.HostStateAuthFailed {
-						g.host.SyncKeepAlive()
-					}
-					g.host.InvalidateAllWindows()
-				})
-			},
-			OnRefreshAuth: func(rCtx context.Context) (meshconn.HostDialInput, bool) {
-				refreshed, rOK := ResolveSelectedBootstrapGateway(rCtx, store, g.host.FetchCloudMeshPeerHosts)
-				if !rOK || refreshed.Token == gw.Token {
-					return meshconn.HostDialInput{}, false
-				}
-				gw = refreshed
-				return DialInputForBootstrapGateway(refreshed), true
-			},
-			OnAuthFailed: func(authErr string) {
-				store.SetAuthFailure(gw.ID, true, authErr)
-			},
-		})
-		if gw.AuthFailed && !manualRetry {
+		hc := g.newMobileHostConnector(store, gw, clientLabel)
+		switch {
+		case manualRetry:
+			hc.TriggerReconnect()
+		case gw.AuthFailed:
 			// Respect persisted auth circuit-breaker until credentials update or manual retry.
 			hc.SetPaused(true)
+		default:
+			if pState, _, _, pDormant := hc.PresenceSnapshot(); pDormant && pState != kongproto.NodePresenceStopped && pState != kongproto.NodePresenceSleeping {
+				hc.ProbeOnceIfOffline()
+			}
 		}
+
+		pState, pReason, pSeenMs, pDormant := hc.PresenceSnapshot()
+		connecting := !pDormant && !(gw.AuthFailed && !manualRetry)
+		g.prepareMobileIngressConnectOnMain(gw, switchedGateway, connecting, HostPresenceView{
+			State:      pState,
+			Reason:     pReason,
+			LastSeenMs: pSeenMs,
+			Dormant:    pDormant,
+		})
+
 		g.rt.Mu.Lock()
 		g.rt.MobileConnector = hc
 		g.rt.Mu.Unlock()
@@ -294,7 +399,11 @@ func (g *Manager) DialMobileBootstrapEndpoint(
 			g.UpdateActiveGatewayRTT(curGW.ID, int64(rttMs))
 			if hcPtr != nil && *hcPtr != nil {
 				ep := mine.Endpoint()
-				(*hcPtr).ReportLiveRTT(ClassifyEndpointTransport(ep), ep, rttMs)
+				ch := ClassifyEndpointTransport(ep)
+				if pi, ok := mine.IrohPathInfo(); ok {
+					(*hcPtr).ReportLivePathRelayed(ch, ep, strings.EqualFold(strings.TrimSpace(pi.PathKind), "relay"))
+				}
+				(*hcPtr).ReportLiveRTT(ch, ep, rttMs)
 			}
 		},
 		OnDisconnect: func(dErr error) {
@@ -319,7 +428,20 @@ func (g *Manager) DialMobileBootstrapEndpoint(
 		_ = sessCli.Close(context.Background())
 		return nil, bErr
 	}
-	return &mobileConnectedSession{cli: sessCli, boot: boot, gw: curGW}, nil
+	probeRTTMs := cli.HandshakeRTTMs()
+	if probeRTTMs >= 180 {
+		pingCtx, pingCancel := context.WithTimeout(dCtx, 2*time.Second)
+		pingStart := time.Now()
+		if cli.Ping(pingCtx) == nil {
+			warmRTT := int(time.Since(pingStart).Milliseconds())
+			if warmRTT <= 0 {
+				warmRTT = 1
+			}
+			probeRTTMs = warmRTT
+		}
+		pingCancel()
+	}
+	return &mobileConnectedSession{cli: sessCli, boot: boot, gw: curGW, probeRTTMs: probeRTTMs}, nil
 }
 
 func (g *Manager) NotifyMobileSessionLost(err error) {
@@ -349,6 +471,22 @@ func (g *Manager) TriggerMobileAutoConnectIfNeeded() {
 	g.StartOrUpdateMobileHostConnector(false)
 }
 
+func (g *Manager) ProbeMobileIngressIfOffline() {
+	if g == nil || g.host.IsAllowQuit() || g.srv.Connected || g.srv.Connecting {
+		return
+	}
+	g.rt.Mu.RLock()
+	hc, _ := g.rt.MobileConnector.(*meshconn.HostConnector[*mobileConnectedSession])
+	g.rt.Mu.RUnlock()
+	if hc == nil {
+		g.TriggerMobileAutoConnectIfNeeded()
+		return
+	}
+	if _, _, _, dormant := hc.PresenceSnapshot(); dormant {
+		hc.ProbeOnceIfOffline()
+	}
+}
+
 func (g *Manager) NotifyMobileIngressPresence(state kongproto.NodePresenceState, reason, epoch string, changedAtMs int64) {
 	if g == nil || g.host.IsAllowQuit() {
 		return
@@ -373,9 +511,38 @@ func (g *Manager) UpdateMobileConnectorFromBootstrapStore() {
 	if hc == nil || store == nil || strings.TrimSpace(connID) == "" {
 		return
 	}
-	for _, g := range store.List() {
-		if strings.EqualFold(g.ID, connID) || (g.HostID != "" && strings.EqualFold(g.HostID, connID)) {
-			hc.UpdateInput(DialInputForBootstrapGateway(g), !g.AuthFailed)
+	for _, gw := range store.List() {
+		if strings.EqualFold(gw.ID, connID) || (gw.HostID != "" && strings.EqualFold(gw.HostID, connID)) {
+			hc.UpdateInput(DialInputForBootstrapGateway(gw), !gw.AuthFailed)
+			if gw.ID != "" {
+				g.rt.Mu.Lock()
+				if g.rt.ConnectorGatewayID != gw.ID {
+					g.rt.ConnectorGatewayID = gw.ID
+				}
+				g.rt.Mu.Unlock()
+			}
+			mygo.RunOnMain(func() {
+				if g.srv.Connected {
+					return
+				}
+				nextLabel := bootstrapGatewayDisplayLabel(gw)
+				g.rt.Mu.Lock()
+				curID := strings.TrimSpace(g.rt.ActiveGatewayID)
+				matches := curID == "" ||
+					strings.EqualFold(curID, connID) ||
+					strings.EqualFold(curID, gw.ID) ||
+					(gw.HostID != "" && strings.EqualFold(curID, gw.HostID))
+				changed := false
+				if matches && (g.rt.ActiveGatewayID != gw.ID || g.rt.ActiveGatewayLabel != nextLabel) {
+					g.rt.ActiveGatewayID = gw.ID
+					g.rt.ActiveGatewayLabel = nextLabel
+					changed = true
+				}
+				g.rt.Mu.Unlock()
+				if changed {
+					g.host.InvalidateAllWindows()
+				}
+			})
 			return
 		}
 	}

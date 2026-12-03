@@ -20,8 +20,9 @@ type fakeWorkspaceHost struct {
 	syncedAttach    int
 	navRecorded     int
 	invalidated     int
-	terminalInited  []string
-	terminalFocused []string
+	terminalInited    []string
+	terminalFocused   []string
+	ensuredEngineProj []string
 }
 
 func newFakeWorkspaceHost() *fakeWorkspaceHost {
@@ -101,6 +102,9 @@ func (h *fakeWorkspaceHost) MobileEngineDisplayLabel(_ locales.Messages, engine 
 }
 func (h *fakeWorkspaceHost) MobileAvailableEngines(locales.Messages, string) []kit.MobileEngineOption {
 	return nil
+}
+func (h *fakeWorkspaceHost) MobileEnsureEnginesForProject(projectID string) {
+	h.ensuredEngineProj = append(h.ensuredEngineProj, projectID)
 }
 func (h *fakeWorkspaceHost) MobileOpenSessionInThread(string) {}
 func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, string, string, bool) string {
@@ -250,5 +254,22 @@ func TestPhoneSessionRootNavigationState(t *testing.T) {
 	ctrl.ReturnToPhoneSessionList(nil)
 	if !ctrl.NavA.PhoneOnSessionList || host.invalidated != 1 {
 		t.Fatalf("ReturnToPhoneSessionList did not pop back to session list: onList=%v inv=%d", ctrl.NavA.PhoneOnSessionList, host.invalidated)
+	}
+}
+
+func TestPhoneNewTaskSheetEnsuresRemoteEngineCatalogs(t *testing.T) {
+	host := newFakeWorkspaceHost()
+	ctrl := New(host)
+	projects := []agentproto.Project{
+		{ID: "@mac-studio/proj-1", Name: "Studio"},
+		{ID: "proj-local", Name: "Local"},
+	}
+
+	ctrl.syncNewTaskDraftDefaults(&ctrl.PhoneShell.NewTask, projects, locales.In("en"))
+	if ctrl.PhoneShell.NewTask.ProjectID != "@mac-studio/proj-1" {
+		t.Fatalf("expected default project @mac-studio/proj-1, got %q", ctrl.PhoneShell.NewTask.ProjectID)
+	}
+	if len(host.ensuredEngineProj) != 1 || host.ensuredEngineProj[0] != "@mac-studio/proj-1" {
+		t.Fatalf("expected MobileEnsureEnginesForProject called for @mac-studio/proj-1, got %v", host.ensuredEngineProj)
 	}
 }

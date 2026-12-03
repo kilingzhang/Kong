@@ -78,10 +78,23 @@ func (h *extHost) DismissCompactSidebar()             { h.a.wsCtrl().NavA.Compac
 func (h *extHost) QueueErrorToast(title, body string) {
 	h.a.shell().QueueToast("error", title, body)
 }
+func (h *extHost) ShowMainWindow() {
+	if h.a != nil && h.a.win != nil && !h.a.win.IsDestroyed() {
+		h.a.win.Show()
+		h.a.win.Focus()
+	}
+}
 func (h *extHost) OpenExternalURL(rawURL string) {
 	if h.a.winLifecycle.runtimeReady && rawURL != "" {
 		go func() { _ = mygo.Shell.OpenExternal(rawURL) }()
 	}
+}
+
+func (a *app) openInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
+	if a == nil {
+		return false
+	}
+	return a.subsystems.extUI.OpenInternalURL(anchorBlockID, serverID, rawURL)
 }
 
 func (h *extHost) CanOpenInLocalHostShell(serverID string) bool {

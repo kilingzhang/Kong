@@ -29,10 +29,17 @@ func (g *historyTestGateway) CallNode(_ context.Context, _, method string, param
 
 type historyTestHost struct {
 	*fakeChatHost
-	updates chan func()
+	updates   chan func()
+	phoneRoot bool
 }
 
 func (h *historyTestHost) PostHubUIUpdate(fn func()) { h.updates <- fn }
+func (h *historyTestHost) UsesPhoneSessionRoot() bool {
+	if h != nil && h.phoneRoot {
+		return true
+	}
+	return h.fakeChatHost.UsesPhoneSessionRoot()
+}
 
 type historyTestGatewayHost struct {
 	fakeGatewayHost
@@ -40,7 +47,11 @@ type historyTestGatewayHost struct {
 	ctrl *Controller
 }
 
-func (*historyTestGatewayHost) IsRuntimeReady() bool { return true }
+func (*historyTestGatewayHost) IsRuntimeReady() bool     { return true }
+func (*historyTestGatewayHost) SetAgentIndexLoaded(bool) {}
+func (h *historyTestGatewayHost) ApplyAgentIndex(snap agentproto.IndexSnapshot) {
+	h.ctrl.State.Index = snap
+}
 func (h *historyTestGatewayHost) LookupSessionCore(id string) *agentchat.SessionCore {
 	return h.ctrl.State.Sessions[id].core()
 }
@@ -323,8 +334,413 @@ func TestDetachedSessionHistoryReplayedDiskBecomesRecoverable(t *testing.T) {
 	}
 }
 
+func TestOlderPullSeqGuardsAgainstBackgroundHydrateClobber(t *testing.T) {
+	a, host, backend := newHistoryTestController(t)
+	host.runtimeReady = true
+	a.State.Index.Sessions = []agentproto.Session{{ID: "paged-seq", Status: "idle"}}
+	sv := a.State.EnsureSessionView("paged-seq")
+	sv.Hydration.Hydrated = true
+	sv.Truncated = true
+	sv.OlderPull.OldestLoadedTurnID = "turn-5"
+	sv.Items = []*AgentRenderItem{{
+		ID: "a-5", TurnID: "turn-5", Kind: "assistant", Status: "completed", Completed: true, Text: "recent answer",
+	}}
+	sv.IndexRenderItem(sv.Items[0])
+
+	olderReqStarted := make(chan struct{})
+	releaseOlderReq := make(chan struct{})
+	backend.call = func(method string, _ any, out any) error {
+		if method == "agent.session.older_turns" {
+			close(olderReqStarted)
+			<-releaseOlderReq
+			*out.(*agentproto.OlderTurnsResult) = agentproto.OlderTurnsResult{
+				Turns: []agentproto.HydrateTurn{{
+					TurnID: "turn-1",
+					Status: "completed",
+					Items:  []agentproto.TurnItem{{ID: "a-1", Kind: "assistant", Status: "completed", Text: "stale older answer"}},
+				}},
+			}
+			return nil
+		}
+		return fmt.Errorf("unexpected RPC %s", method)
+	}
+
+	// Start in-flight older_turns RPC.
+	a.agentLoadOlderSession("paged-seq")
+	<-olderReqStarted
+	if !sv.OlderPull.OlderBusy {
+		t.Fatal("expected OlderBusy=true while older_turns RPC is in flight")
+	}
+
+	// 1. Background incremental/supplemental hydrate must NOT clobber OlderBusy.
+	a.ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+		Session:                agentproto.Session{ID: "paged-seq", Status: "idle"},
+		IncrementalPrefixTurns: 1,
+	}, false, false)
+	if !sv.OlderPull.OlderBusy {
+		t.Fatal("supplemental background hydrate must preserve OlderBusy for active pull")
+	}
+
+	// 2. Force hydrate resets the timeline and bumps OlderPullSeq, invalidating the stale pull.
+	a.ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+		Session: agentproto.Session{ID: "paged-seq", Status: "idle"},
+		Turns: []agentproto.HydrateTurn{{
+			TurnID: "turn-fresh",
+			Status: "completed",
+			Items:  []agentproto.TurnItem{{ID: "a-fresh", Kind: "assistant", Status: "completed", Text: "fresh turn"}},
+		}},
+	}, true, false)
+	if sv.OlderPull.OlderBusy {
+		t.Fatal("expected force hydrate to reset OlderBusy")
+	}
+
+	close(releaseOlderReq)
+	awaitHistoryUIUpdate(t, host)
+	for _, it := range sv.Items {
+		if it != nil && it.ID == "a-1" {
+			t.Fatalf("stale older_turns response was not discarded after force hydrate: %+v", sv.Items)
+		}
+	}
+}
+
 func historyTestResult(text string, seq uint64) agentproto.HydrateResult {
 	return agentproto.HydrateResult{Session: agentproto.Session{ID: "cold", Status: "idle"}, LastSeq: seq,
 		Turns: []agentproto.HydrateTurn{{TurnID: "cold-turn", Status: "completed",
 			Items: []agentproto.TurnItem{{ID: "cold-answer", Kind: "assistant", Status: "completed", Text: text}}}}}
+}
+
+func TestSyncAgentAttachmentsRehydratesStuckAttachedSession(t *testing.T) {
+	a, host, backend := newHistoryTestController(t)
+	a.State.Index.Sessions = []agentproto.Session{{ID: "s1", Status: "idle"}}
+	blk := host.layout.CreateBlock(kit.BlockKindAgentChat)
+	blk.SessionID = "s1"
+
+	sv := a.State.EnsureSessionView("s1")
+	sv.Hydration.Hydrated = false
+	sv.Hydration.AttachInFlight = false
+	sv.Hydration.Hydrating = false
+	sv.Hydration.HydrateError = false
+	a.State.Attached["s1"] = true
+
+	attachParams := make(chan map[string]any, 1)
+	backend.call = func(method string, params, out any) error {
+		if method == "agent.session.attach" {
+			attachParams <- params.(map[string]any)
+			*out.(*agentproto.HydrateResult) = agentproto.HydrateResult{
+				Session: agentproto.Session{ID: "s1", Status: "idle"},
+				LastSeq: 3,
+				Turns: []agentproto.HydrateTurn{{
+					TurnID: "t1",
+					Status: "completed",
+					Items:  []agentproto.TurnItem{{ID: "a1", Kind: "assistant", Status: "completed", Text: "recovered reply"}},
+				}},
+			}
+			return nil
+		}
+		return fmt.Errorf("unexpected RPC %s", method)
+	}
+
+	a.SyncAgentAttachments()
+	awaitHistoryUIUpdate(t, host)
+
+	select {
+	case sent := <-attachParams:
+		if sent["session_id"] != "s1" || sent["hydrate"] != true {
+			t.Fatalf("expected hydrate attach for stuck attached session s1, got %v", sent)
+		}
+	default:
+		t.Fatal("expected SyncAgentAttachments to issue agent.session.attach for unhydrated attached session")
+	}
+	if !sv.Hydration.Hydrated || len(sv.Items) != 1 || sv.Items[0].Text != "recovered reply" {
+		t.Fatalf("expected stuck attached session to hydrate, hydrated=%v items=%+v", sv.Hydration.Hydrated, sv.Items)
+	}
+}
+
+func TestReconcileAgentServerConnectedPreservesDiskCacheNeedsHydrate(t *testing.T) {
+	a, host, backend := newHistoryTestController(t)
+	host.runtimeReady = true
+
+	blkCold := host.layout.CreateBlock(kit.BlockKindAgentChat)
+	blkCold.SessionID = "cold-disk"
+	blkWarm := host.layout.CreateBlock(kit.BlockKindAgentChat)
+	blkWarm.SessionID = "warm-live"
+
+	svCold := a.State.EnsureSessionView("cold-disk")
+	svCold.Hydration.Hydrated = true
+	svCold.Hydration.DiskCacheOnly = true
+	svCold.Hydration.NeedsHydrate = true
+	svCold.LastSeq = 0
+
+	svWarm := a.State.EnsureSessionView("warm-live")
+	svWarm.Hydration.Hydrated = true
+	svWarm.Hydration.DiskCacheOnly = false
+	svWarm.LastSeq = 12
+
+	if !svCold.NeedsFullHydrateOnSameEpochReconnect() {
+		t.Fatal("expected DiskCacheOnly view with LastSeq=0 to require full hydrate on same-epoch reconnect")
+	}
+	if svWarm.NeedsFullHydrateOnSameEpochReconnect() {
+		t.Fatal("did not expect warm live view to force full hydrate on same-epoch reconnect")
+	}
+
+	attachBySession := make(chan map[string]any, 4)
+	backend.call = func(method string, params, out any) error {
+		if method == "agent.session.attach" {
+			p := params.(map[string]any)
+			sid := p["session_id"].(string)
+			attachBySession <- p
+			if sid == "cold-disk" {
+				res := historyTestResult("fresh server reply", 15)
+				res.Session.ID = "cold-disk"
+				*out.(*agentproto.HydrateResult) = res
+			} else {
+				*out.(*agentproto.HydrateResult) = agentproto.HydrateResult{
+					Session:  agentproto.Session{ID: "warm-live", Status: "idle"},
+					Replayed: true,
+					LastSeq:  12,
+				}
+			}
+			return nil
+		}
+		return fmt.Errorf("unexpected RPC %s", method)
+	}
+
+	a.ReconcileAgentServerConnected(agentproto.IndexSnapshot{
+		Sessions: []agentproto.Session{
+			{ID: "cold-disk", Status: "idle"},
+			{ID: "warm-live", Status: "idle"},
+		},
+	}, true, false)
+
+	if !svCold.Hydration.NeedsHydrate {
+		t.Fatal("ReconcileAgentServerConnected cleared NeedsHydrate on DiskCacheOnly session")
+	}
+	if svWarm.Hydration.NeedsHydrate {
+		t.Fatal("ReconcileAgentServerConnected unexpectedly forced NeedsHydrate on warm-live session")
+	}
+
+	awaitHistoryUIUpdate(t, host)
+	awaitHistoryUIUpdate(t, host)
+
+	seen := make(map[string]map[string]any, 2)
+	for range 2 {
+		select {
+		case sent := <-attachBySession:
+			seen[sent["session_id"].(string)] = sent
+		default:
+			t.Fatal("missing agent.session.attach RPC after reconnect")
+		}
+	}
+	if seen["cold-disk"]["hydrate"] != true || seen["cold-disk"]["after_seq"] != nil {
+		t.Fatalf("expected cold-disk to rehydrate from server, got %v", seen["cold-disk"])
+	}
+	if seen["warm-live"]["hydrate"] != false || seen["warm-live"]["after_seq"] != uint64(12) {
+		t.Fatalf("expected warm-live to replay from seq 12, got %v", seen["warm-live"])
+	}
+	if len(svCold.Items) != 1 || svCold.Items[0].Text != "fresh server reply" {
+		t.Fatalf("expected cold-disk items replaced with fresh server reply, got %+v", svCold.Items)
+	}
+}
+
+func TestSyncAgentAttachmentsMetadataAttachPreservesHydratedReplay(t *testing.T) {
+	a, host, backend := newHistoryTestController(t)
+	host.runtimeReady = true
+	host.phoneRoot = true
+
+	a.State.Index.Sessions = []agentproto.Session{
+		{ID: "warm-pend", Status: "idle", PendingCount: 1},
+		{ID: "cold-pend", Status: "idle", PendingCount: 1},
+	}
+
+	svWarm := addDetachedHistory(a, "warm-pend", time.Now(), "existing turn")
+	svWarm.LastSeq = 20
+
+	svCold := a.State.EnsureSessionView("cold-pend")
+
+	attachBySession := make(chan map[string]any, 4)
+	backend.call = func(method string, params, out any) error {
+		if method != "agent.session.attach" {
+			return fmt.Errorf("unexpected RPC %s", method)
+		}
+		p := params.(map[string]any)
+		sid := p["session_id"].(string)
+		attachBySession <- p
+		switch sid {
+		case "warm-pend":
+			*out.(*agentproto.HydrateResult) = agentproto.HydrateResult{
+				Session:  agentproto.Session{ID: "warm-pend", Status: "idle", PendingCount: 1},
+				Replayed: true,
+				LastSeq:  20,
+				PendingRequests: []agentproto.PendingRequest{{
+					ID:        "req-warm",
+					SessionID: "warm-pend",
+					Kind:      agentproto.PendingRequestCommandExecution,
+					Command:   "ls",
+				}},
+			}
+		case "cold-pend":
+			*out.(*agentproto.HydrateResult) = agentproto.HydrateResult{
+				Session: agentproto.Session{ID: "cold-pend", Status: "idle", PendingCount: 1},
+				LastSeq: 7,
+				PendingRequests: []agentproto.PendingRequest{{
+					ID:        "req-cold",
+					SessionID: "cold-pend",
+					Kind:      agentproto.PendingRequestCommandExecution,
+					Command:   "pwd",
+				}},
+			}
+		}
+		return nil
+	}
+
+	a.SyncAgentAttachments()
+	awaitHistoryUIUpdate(t, host)
+	awaitHistoryUIUpdate(t, host)
+
+	seen := make(map[string]map[string]any, 2)
+	for range 2 {
+		select {
+		case sent := <-attachBySession:
+			seen[sent["session_id"].(string)] = sent
+		default:
+			t.Fatal("missing agent.session.attach RPC for pending session")
+		}
+	}
+	if seen["warm-pend"]["hydrate"] != false || seen["warm-pend"]["after_seq"] != uint64(20) || seen["warm-pend"]["batch_replay"] != true {
+		t.Fatalf("already-hydrated session must replay after seq 20 instead of resetting cursor, got %v", seen["warm-pend"])
+	}
+	if seen["cold-pend"]["hydrate"] != false || seen["cold-pend"]["after_seq"] != nil || seen["cold-pend"]["batch_replay"] != nil {
+		t.Fatalf("unhydrated pending session must send lightweight metadata attach, got %v", seen["cold-pend"])
+	}
+	if len(svWarm.PendingRequests) != 1 || svWarm.PendingRequests[0].ID != "req-warm" {
+		t.Fatalf("expected warm-pend PendingRequests updated, got %+v", svWarm.PendingRequests)
+	}
+	if svCold.Hydration.Hydrated {
+		t.Fatal("metadata-only attach must keep cold-pend Hydrated=false")
+	}
+	if len(svCold.PendingRequests) != 1 || svCold.PendingRequests[0].ID != "req-cold" {
+		t.Fatalf("expected cold-pend PendingRequests populated, got %+v", svCold.PendingRequests)
+	}
+}
+
+func TestNonForceHydratePreservesInFlightOlderAndTurnOmittedPulls(t *testing.T) {
+	a, host, backend := newHistoryTestController(t)
+	host.runtimeReady = true
+	a.State.Index.Sessions = []agentproto.Session{{ID: "pull-preserve", Status: "idle"}}
+	sv := a.State.EnsureSessionView("pull-preserve")
+	sv.Hydration.Hydrated = true
+	sv.Truncated = true
+	sv.OlderPull.OldestLoadedTurnID = "turn-4"
+	sv.OlderPull.TurnOmitted = map[string]*AgentTurnOmittedState{
+		"turn-5": {Count: 3, BeforeItemID: "a-5"},
+	}
+	sv.Items = []*AgentRenderItem{
+		{ID: "a-4", TurnID: "turn-4", Kind: "assistant", Status: "completed", Completed: true, Text: "older answer 4"},
+		{ID: "a-5", TurnID: "turn-5", Kind: "assistant", Status: "completed", Completed: true, Text: "recent answer 5"},
+	}
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
+	}
+
+	olderReqStarted := make(chan struct{})
+	releaseOlderReq := make(chan struct{})
+	itemsReqStarted := make(chan struct{})
+	releaseItemsReq := make(chan struct{})
+	backend.call = func(method string, _ any, out any) error {
+		switch method {
+		case "agent.session.older_turns":
+			close(olderReqStarted)
+			<-releaseOlderReq
+			*out.(*agentproto.OlderTurnsResult) = agentproto.OlderTurnsResult{
+				Turns: []agentproto.HydrateTurn{{
+					TurnID: "turn-3",
+					Status: "completed",
+					Items:  []agentproto.TurnItem{{ID: "a-3", Kind: "assistant", Status: "completed", Text: "older answer 3"}},
+				}},
+				HasMore: false,
+			}
+			return nil
+		case "agent.session.turn_items":
+			close(itemsReqStarted)
+			<-releaseItemsReq
+			*out.(*agentproto.TurnItemsPageResult) = agentproto.TurnItemsPageResult{
+				TurnID: "turn-5",
+				Items:  []agentproto.TurnItem{{ID: "cmd-5-stale", Kind: "command", Status: "completed", Command: "pwd"}},
+			}
+			return nil
+		default:
+			return fmt.Errorf("unexpected RPC %s", method)
+		}
+	}
+
+	a.agentLoadOlderSession("pull-preserve")
+	a.agentLoadTurnItems("pull-preserve", "turn-5")
+	<-olderReqStarted
+	<-itemsReqStarted
+	if !sv.OlderPull.OlderBusy || !sv.OlderPull.TurnOmitted["turn-5"].Busy {
+		t.Fatalf("expected both OlderBusy and TurnOmitted[turn-5].Busy true")
+	}
+
+	// Non-force hydrate with a newly added recent turn while preserving the older prefix
+	// must NOT reset OlderBusy or TurnOmitted[turn-5].Busy.
+	a.ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+		Session: agentproto.Session{ID: "pull-preserve", Status: "idle"},
+		Turns: []agentproto.HydrateTurn{
+			{
+				TurnID:         "turn-5",
+				Status:         "completed",
+				ItemsTruncated: true,
+				OmittedItems:   3,
+				OmittedBefore:  "a-5",
+				Items:          []agentproto.TurnItem{{ID: "a-5", Kind: "assistant", Status: "completed", Text: "recent answer 5"}},
+			},
+			{
+				TurnID: "turn-6",
+				Status: "completed",
+				Items:  []agentproto.TurnItem{{ID: "a-6", Kind: "assistant", Status: "completed", Text: "recent answer 6"}},
+			},
+		},
+		Truncated: true,
+	}, false, false)
+
+	if !sv.OlderPull.OlderBusy {
+		t.Fatal("non-force hydrate with preserved older prefix clobbered OlderBusy")
+	}
+	if sv.OlderPull.OldestLoadedTurnID != "turn-4" {
+		t.Fatalf("OldestLoadedTurnID = %q, want turn-4", sv.OlderPull.OldestLoadedTurnID)
+	}
+	if om := sv.OlderPull.TurnOmitted["turn-5"]; om == nil || !om.Busy {
+		t.Fatalf("non-force hydrate clobbered TurnOmitted[turn-5].Busy: %+v", om)
+	}
+
+	// Release older_turns -> still applies cleanly because OlderPullSeq did not bump.
+	close(releaseOlderReq)
+	awaitHistoryUIUpdate(t, host)
+	if sv.OlderPull.OlderBusy || len(sv.Items) == 0 || sv.Items[0].ID != "a-3" {
+		t.Fatalf("expected preserved in-flight older_turns to prepend a-3, got %+v", sv.Items)
+	}
+
+	// Force hydrate resets TurnOmitted.Busy and bumps OlderPullSeq so the stale turn_items response is discarded.
+	a.ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+		Session: agentproto.Session{ID: "pull-preserve", Status: "idle"},
+		Turns: []agentproto.HydrateTurn{{
+			TurnID:         "turn-5",
+			Status:         "completed",
+			ItemsTruncated: true,
+			OmittedItems:   3,
+			OmittedBefore:  "a-5",
+			Items:          []agentproto.TurnItem{{ID: "a-5", Kind: "assistant", Status: "completed", Text: "fresh turn 5"}},
+		}},
+	}, true, false)
+	if om := sv.OlderPull.TurnOmitted["turn-5"]; om == nil || om.Busy {
+		t.Fatalf("expected force hydrate to reset TurnOmitted[turn-5].Busy, got %+v", om)
+	}
+
+	close(releaseItemsReq)
+	awaitHistoryUIUpdate(t, host)
+	for _, it := range sv.Items {
+		if it != nil && it.ID == "cmd-5-stale" {
+			t.Fatalf("expected stale pre-force turn_items response discarded, found in %+v", sv.Items)
+		}
+	}
 }

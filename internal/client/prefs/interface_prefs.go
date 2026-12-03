@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
+	"kong/internal/kongrpc"
 )
 
 const (
@@ -78,6 +79,7 @@ type InterfacePreferences struct {
 	ThreadDetailsOpen             bool              `json:"threadDetailsOpen,omitempty"`
 	ThreadDetailsItems            map[string]bool   `json:"threadDetailsItems,omitempty"`
 	PreferredScriptByProject      map[string]string `json:"preferredScriptByProject,omitempty"`
+	SidebarSessionGroups          map[string]string `json:"sidebarSessionGroups,omitempty"`
 }
 
 func DefaultInterfacePreferences() InterfacePreferences {
@@ -179,6 +181,7 @@ func (p *InterfacePreferences) Normalize() {
 	p.DefaultOpenInApp = NormalizeDefaultOpenInApp(p.DefaultOpenInApp)
 	p.DefaultGitAction = NormalizeDefaultGitAction(p.DefaultGitAction)
 	p.FollowUpBehavior = NormalizeFollowUpBehavior(p.FollowUpBehavior)
+	p.SidebarSessionGroups = kongrpc.NormalizeSidebarSessionGroups(p.SidebarSessionGroups)
 }
 
 type LanguageOption struct {

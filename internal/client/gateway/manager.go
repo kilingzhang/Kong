@@ -356,12 +356,19 @@ func (g *Manager) ActiveGatewaySummary() (id, label, route string, rttMs int64, 
 	} else {
 		connected = g.srv.Connected
 	}
-	label = pathfmt.DisplayHostLabel(label)
-	if label == "" || IsGenericClientLabel(label) {
-		if !g.host.IsDesktopPlatform() {
+	if !g.host.IsDesktopPlatform() {
+		if id == "" {
+			if gw, ok := g.selectedBootstrapGateway(); ok {
+				id = gw.ID
+			}
+		}
+		label = pathfmt.DisplayHostLabel(label)
+		if label == "" || IsGenericClientLabel(label) {
 			label = g.IngressGatewayDisplayLabel()
 		}
-		if label == "" {
+	} else {
+		label = pathfmt.DisplayHostLabel(label)
+		if label == "" || IsGenericClientLabel(label) {
 			label = g.LocalDeviceName()
 		}
 	}
@@ -387,9 +394,13 @@ func (g *Manager) HasIngressGatewayTarget() bool {
 		return true
 	}
 	g.rt.Mu.RLock()
-	hasID := g.rt.ActiveGatewayID != ""
+	hasID := g.rt.ActiveGatewayID != "" || strings.TrimSpace(g.rt.ConnectorGatewayID) != ""
 	g.rt.Mu.RUnlock()
-	return hasID
+	if hasID {
+		return true
+	}
+	_, ok := g.selectedBootstrapGateway()
+	return ok
 }
 
 func (g *Manager) IngressGatewayDisplayLabel() string {
@@ -417,6 +428,11 @@ func (g *Manager) IngressGatewayDisplayLabel() string {
 		}
 	}
 	g.rt.Mu.RUnlock()
+	if gw, ok := g.selectedBootstrapGateway(); ok {
+		if bl := bootstrapGatewayDisplayLabel(gw); bl != "" {
+			return bl
+		}
+	}
 	return ""
 }
 

@@ -13,6 +13,11 @@ import (
 	"unicode/utf8"
 )
 
+var (
+	sessionWakeRetryDelays  = []time.Duration{250 * time.Millisecond, 1 * time.Second}
+	sessionWakeRestartGrace = 15 * time.Second
+)
+
 type sessionWakeTarget struct {
 	parentSessionID string
 	childTitle      string
@@ -33,15 +38,28 @@ func (s *Service) registerSessionWakeOnDone(childSessionID, parentSessionID, chi
 		parentSessionID: pid,
 		childTitle:      strings.TrimSpace(childTitle),
 	}
+	delete(ps.wakeInFlight, cid)
+	for qID, b := range ps.queuedWakeByTurnID {
+		if b.childSessionID == cid {
+			delete(ps.queuedWakeByTurnID, qID)
+		}
+	}
 	ps.mu.Unlock()
 	if s.store != nil {
-		_, _, _, _ = s.store.UpdateSessionAny(cid, false, func(st *agentproto.Session) bool {
-			if st.Lineage.WakeParentSessionID == pid {
-				return false
+		if _, snap, changed, err := s.store.UpdateSessionAny(cid, false, func(st *agentproto.Session) bool {
+			mod := false
+			if st.Lineage.WakeParentSessionID != pid {
+				st.Lineage.WakeParentSessionID = pid
+				mod = true
 			}
-			st.Lineage.WakeParentSessionID = pid
-			return true
-		})
+			if strings.TrimSpace(st.Lineage.SpawnedBySessionID) == "" {
+				st.Lineage.SpawnedBySessionID = pid
+				mod = true
+			}
+			return mod
+		}); err == nil && changed {
+			s.notifyIndexChanged(snap)
+		}
 	}
 }
 
@@ -53,86 +71,396 @@ func (s *Service) clearSessionWakeWatcher(sessionID string) {
 	ps := s.proposalStore()
 	ps.mu.Lock()
 	delete(ps.wakeByChild, sid)
+	delete(ps.wakeInFlight, sid)
 	for childID, target := range ps.wakeByChild {
 		if target.parentSessionID == sid {
 			delete(ps.wakeByChild, childID)
+			delete(ps.wakeInFlight, childID)
+		}
+	}
+	for qID, b := range ps.queuedWakeByTurnID {
+		if b.childSessionID == sid || b.parentSessionID == sid {
+			delete(ps.queuedWakeByTurnID, qID)
 		}
 	}
 	ps.mu.Unlock()
 	if s.store != nil {
-		_, _, _, _ = s.store.UpdateSessionAny(sid, false, func(st *agentproto.Session) bool {
-			if st.Lineage.WakeParentSessionID == "" {
+		var latestSnap agentproto.IndexSnapshot
+		anyChanged := false
+		if _, snap, changed, err := s.store.UpdateSessionAny(sid, false, func(st *agentproto.Session) bool {
+			p := strings.TrimSpace(st.Lineage.WakeParentSessionID)
+			if p == "" {
 				return false
+			}
+			if strings.TrimSpace(st.Lineage.SpawnedBySessionID) == "" && p != st.ID {
+				st.Lineage.SpawnedBySessionID = p
 			}
 			st.Lineage.WakeParentSessionID = ""
 			return true
-		})
+		}); err == nil && changed {
+			latestSnap = snap
+			anyChanged = true
+		}
 		snap := s.store.Snapshot()
 		for _, sess := range snap.Sessions {
 			if strings.TrimSpace(sess.Lineage.WakeParentSessionID) == sid {
-				_, _, _, _ = s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
-					if st.Lineage.WakeParentSessionID != sid {
+				if _, uSnap, changed, err := s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+					p := strings.TrimSpace(st.Lineage.WakeParentSessionID)
+					if p != sid {
 						return false
+					}
+					if strings.TrimSpace(st.Lineage.SpawnedBySessionID) == "" && p != st.ID {
+						st.Lineage.SpawnedBySessionID = p
 					}
 					st.Lineage.WakeParentSessionID = ""
 					return true
-				})
+				}); err == nil && changed {
+					latestSnap = uSnap
+					anyChanged = true
+				}
 			}
+		}
+		if anyChanged {
+			s.notifyIndexChanged(latestSnap)
 		}
 	}
 }
 
-// triggerSessionWakeOnDone pops any one-shot wake_when_done watcher registered for childSessionID
-// and enqueues a concise completion notification turn onto the parent session.
+func (s *Service) consumeSessionWakeWatcher(childSessionID, expectedParentID string) {
+	cid := strings.TrimSpace(childSessionID)
+	wantParent := strings.TrimSpace(expectedParentID)
+	if cid == "" {
+		return
+	}
+	ps := s.proposalStore()
+	ps.mu.Lock()
+	delete(ps.wakeByChild, cid)
+	delete(ps.wakeInFlight, cid)
+	for qID, b := range ps.queuedWakeByTurnID {
+		if b.childSessionID == cid {
+			delete(ps.queuedWakeByTurnID, qID)
+		}
+	}
+	ps.mu.Unlock()
+	if s.store != nil {
+		if _, snap, changed, err := s.store.UpdateSessionAny(cid, false, func(st *agentproto.Session) bool {
+			p := strings.TrimSpace(st.Lineage.WakeParentSessionID)
+			if p == "" || (wantParent != "" && p != wantParent) {
+				return false
+			}
+			if strings.TrimSpace(st.Lineage.SpawnedBySessionID) == "" && p != st.ID {
+				st.Lineage.SpawnedBySessionID = p
+			}
+			st.Lineage.WakeParentSessionID = ""
+			return true
+		}); err == nil && changed {
+			s.notifyIndexChanged(snap)
+		}
+	}
+}
+
+func (s *Service) releaseSessionWakeInFlight(childSessionID string) {
+	cid := strings.TrimSpace(childSessionID)
+	if cid == "" {
+		return
+	}
+	ps := s.proposalStore()
+	ps.mu.Lock()
+	delete(ps.wakeInFlight, cid)
+	ps.mu.Unlock()
+}
+
+func (s *Service) bindQueuedSessionWake(queueTurnID, childSessionID, parentSessionID string) {
+	qid := strings.TrimSpace(queueTurnID)
+	cid := strings.TrimSpace(childSessionID)
+	pid := strings.TrimSpace(parentSessionID)
+	if qid == "" || cid == "" || pid == "" {
+		return
+	}
+	ps := s.proposalStore()
+	ps.mu.Lock()
+	if ps.queuedWakeByTurnID == nil {
+		ps.queuedWakeByTurnID = make(map[string]wakeQueueBinding)
+	}
+	if ps.wakeInFlight == nil {
+		ps.wakeInFlight = make(map[string]bool)
+	}
+	ps.queuedWakeByTurnID[qid] = wakeQueueBinding{
+		childSessionID:  cid,
+		parentSessionID: pid,
+	}
+	ps.wakeInFlight[cid] = true
+	ps.mu.Unlock()
+}
+
+func (s *Service) onQueuedSessionWakeDispatched(queueTurnID string) {
+	qid := strings.TrimSpace(queueTurnID)
+	if qid == "" {
+		return
+	}
+	ps := s.proposalStore()
+	ps.mu.Lock()
+	b, ok := ps.queuedWakeByTurnID[qid]
+	if ok {
+		delete(ps.queuedWakeByTurnID, qid)
+	}
+	ps.mu.Unlock()
+	if !ok {
+		return
+	}
+	s.consumeSessionWakeWatcher(b.childSessionID, b.parentSessionID)
+	s.diagEvent("agent", "session_wake.delivered", map[string]any{
+		"child_session_id":  b.childSessionID,
+		"parent_session_id": b.parentSessionID,
+		"mode":              "queued_dispatched",
+	})
+}
+
+func (s *Service) unbindQueuedSessionWake(queueTurnID string) {
+	qid := strings.TrimSpace(queueTurnID)
+	if qid == "" {
+		return
+	}
+	ps := s.proposalStore()
+	ps.mu.Lock()
+	delete(ps.queuedWakeByTurnID, qid)
+	ps.mu.Unlock()
+}
+
+func (s *Service) onQueuedSessionWakeDiscarded(queueTurnID string) {
+	qid := strings.TrimSpace(queueTurnID)
+	if qid == "" {
+		return
+	}
+	ps := s.proposalStore()
+	ps.mu.Lock()
+	b, ok := ps.queuedWakeByTurnID[qid]
+	if ok {
+		delete(ps.queuedWakeByTurnID, qid)
+	}
+	ps.mu.Unlock()
+	if !ok {
+		return
+	}
+	s.consumeSessionWakeWatcher(b.childSessionID, b.parentSessionID)
+}
+
+func (s *Service) hasPendingWakeChildren(parentSessionID string) bool {
+	pid := strings.TrimSpace(parentSessionID)
+	if s == nil || s.store == nil || pid == "" {
+		return false
+	}
+	snap := s.store.Snapshot()
+	for _, sess := range snap.Sessions {
+		if sess.ArchivedAt == nil && strings.TrimSpace(sess.Lineage.WakeParentSessionID) == pid {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) wakeSummaryFallback(child agentproto.Session, normStatus string) string {
+	if normStatus == "failed" {
+		if errText := strings.TrimSpace(child.LastError); errText != "" {
+			return errText
+		}
+	}
+	if s != nil && s.store != nil {
+		_, proj, _ := s.store.FindSessionAny(child.ID)
+		if snap, ok, err := s.loadPersistedHistory(context.Background(), child, proj, HistoryLoadOptions{AllowSpawn: false}); err == nil && ok {
+			for i := len(snap.Turns) - 1; i >= 0; i-- {
+				items := snap.Turns[i].Items
+				for j := len(items) - 1; j >= 0; j-- {
+					if items[j].Kind == "assistant" {
+						if txt := strings.TrimSpace(items[j].Text); txt != "" {
+							return txt
+						}
+					}
+				}
+			}
+		}
+	}
+	return strings.TrimSpace(child.LastError)
+}
+
+func (s *Service) sessionHasPersistedTurns(child agentproto.Session) bool {
+	if s == nil || s.store == nil {
+		return false
+	}
+	_, proj, _ := s.store.FindSessionAny(child.ID)
+	snap, ok, err := s.loadPersistedHistory(context.Background(), child, proj, HistoryLoadOptions{AllowSpawn: false})
+	return err == nil && ok && len(snap.Turns) > 0
+}
+
+func (s *Service) hasActiveWorktreeLaunch(sessionID string) bool {
+	if s == nil || sessionID == "" {
+		return false
+	}
+	s.wt.worktreeLaunchMu.Lock()
+	active := s.wt.worktreeLaunches[sessionID] != nil
+	s.wt.worktreeLaunchMu.Unlock()
+	return active
+}
+
+func normalizeWakeStatus(status string) string {
+	switch s := strings.ToLower(strings.TrimSpace(status)); s {
+	case "":
+		return "completed"
+	case "error":
+		return "failed"
+	case "cancelled":
+		return "interrupted"
+	default:
+		return s
+	}
+}
+
+func (s *Service) claimSessionWakeTarget(cid string) (sessionWakeTarget, bool) {
+	ps := s.proposalStore()
+	ps.mu.Lock()
+	if ps.wakeInFlight[cid] {
+		ps.mu.Unlock()
+		return sessionWakeTarget{}, false
+	}
+	target, hasMem := ps.wakeByChild[cid]
+	if hasMem {
+		if target.parentSessionID == "" || target.parentSessionID == cid {
+			ps.mu.Unlock()
+			return sessionWakeTarget{}, false
+		}
+		if ps.wakeInFlight == nil {
+			ps.wakeInFlight = make(map[string]bool)
+		}
+		ps.wakeInFlight[cid] = true
+		ps.mu.Unlock()
+		return target, true
+	}
+	ps.mu.Unlock()
+
+	if s.store == nil {
+		return sessionWakeTarget{}, false
+	}
+	child, _, found := s.store.FindSessionAny(cid)
+	persistedParentID := strings.TrimSpace(child.Lineage.WakeParentSessionID)
+	if !found || persistedParentID == "" || persistedParentID == cid {
+		return sessionWakeTarget{}, false
+	}
+	ps.mu.Lock()
+	if ps.wakeInFlight[cid] {
+		ps.mu.Unlock()
+		return sessionWakeTarget{}, false
+	}
+	if memTarget, ok := ps.wakeByChild[cid]; ok && memTarget.parentSessionID != "" && memTarget.parentSessionID != cid {
+		target = memTarget
+	} else {
+		target = sessionWakeTarget{
+			parentSessionID: persistedParentID,
+			childTitle:      strings.TrimSpace(child.Title),
+		}
+	}
+	if ps.wakeInFlight == nil {
+		ps.wakeInFlight = make(map[string]bool)
+	}
+	ps.wakeInFlight[cid] = true
+	ps.mu.Unlock()
+	return target, true
+}
+
+func (s *Service) deliverSessionWakeWithRetry(ctx context.Context, cid, parentID, wakePrompt string) {
+	for attempt := 0; attempt <= len(sessionWakeRetryDelays); attempt++ {
+		if s.closed.Load() || ctx.Err() != nil {
+			s.releaseSessionWakeInFlight(cid)
+			return
+		}
+		dispatched, evID, _, _, err := s.deliverSystemEventTurn(
+			ctx,
+			parentID,
+			wakePrompt,
+			agentproto.TurnOptions{SkipTranslation: true},
+			false,
+			func(eventID string) {
+				s.bindQueuedSessionWake(eventID, cid, parentID)
+			},
+		)
+		if err == nil {
+			if dispatched || strings.TrimSpace(evID) == "" {
+				s.consumeSessionWakeWatcher(cid, parentID)
+				s.diagEvent("agent", "session_wake.delivered", map[string]any{
+					"child_session_id":  cid,
+					"parent_session_id": parentID,
+					"mode":              "direct",
+				})
+				return
+			}
+			s.diagEvent("agent", "session_wake.queued", map[string]any{
+				"child_session_id":  cid,
+				"parent_session_id": parentID,
+				"system_event_id":   evID,
+			})
+			return
+		}
+		if errors.Is(err, ErrSessionNotFound) {
+			s.consumeSessionWakeWatcher(cid, parentID)
+			return
+		}
+		s.diagEvent("agent", "session_wake.enqueue_failed", map[string]any{
+			"child_session_id":  cid,
+			"parent_session_id": parentID,
+			"attempt":           attempt + 1,
+			"error":             err.Error(),
+		})
+		if attempt < len(sessionWakeRetryDelays) {
+			timer := time.NewTimer(sessionWakeRetryDelays[attempt])
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				s.releaseSessionWakeInFlight(cid)
+				return
+			case <-timer.C:
+			}
+		}
+	}
+	s.releaseSessionWakeInFlight(cid)
+}
+
+// triggerSessionWakeOnDone claims any one-shot wake_when_done watcher registered for childSessionID
+// and enqueues a concise completion notification turn onto the parent session before clearing the persisted watcher.
 func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText string) {
 	cid := strings.TrimSpace(childSessionID)
 	if cid == "" || s.closed.Load() {
 		return
 	}
-	ps := s.proposalStore()
-	ps.mu.Lock()
-	target, ok := ps.wakeByChild[cid]
-	if ok {
-		delete(ps.wakeByChild, cid)
+	normStatus := normalizeWakeStatus(status)
+	if normStatus == "completed" && (s.hasActiveOrStartingTurn(cid) || s.hasHeldTurnCompletion(cid) || s.hasBackgroundWorkForSession(cid, time.Now())) {
+		return
 	}
-	ps.mu.Unlock()
-	persistedParentID := ""
-	if s.store != nil {
-		_, _, _, _ = s.store.UpdateSessionAny(cid, false, func(st *agentproto.Session) bool {
-			p := strings.TrimSpace(st.Lineage.WakeParentSessionID)
-			if p == "" {
-				return false
-			}
-			persistedParentID = p
-			st.Lineage.WakeParentSessionID = ""
-			return true
-		})
+	target, claimed := s.claimSessionWakeTarget(cid)
+	if !claimed {
+		return
 	}
-	if !ok {
-		if persistedParentID == "" || persistedParentID == cid {
-			return
-		}
-		target = sessionWakeTarget{parentSessionID: persistedParentID}
-	}
-	if target.parentSessionID == "" {
+	if s.store == nil {
+		s.releaseSessionWakeInFlight(cid)
 		return
 	}
 	parent, _, exists := s.store.FindSession(target.parentSessionID)
 	if !exists || parent.ArchivedAt != nil || parent.Status == "archived" {
+		s.consumeSessionWakeWatcher(cid, target.parentSessionID)
 		return
 	}
 
 	title := target.childTitle
-	if title == "" {
+	summary := strings.TrimSpace(summaryText)
+	if title == "" || summary == "" {
 		if child, _, found := s.store.FindSessionAny(cid); found {
-			title = strings.TrimSpace(child.Title)
+			if title == "" {
+				title = strings.TrimSpace(child.Title)
+			}
+			if summary == "" {
+				summary = s.wakeSummaryFallback(child, normStatus)
+			}
 		}
 	}
-	normStatus := strings.TrimSpace(status)
-	if normStatus == "" {
-		normStatus = "completed"
-	}
-	snippet := truncateRunes(strings.TrimSpace(summaryText), 800)
+	snippet := truncateRunes(summary, 800)
 	var b strings.Builder
 	if snippet != "" {
 		b.WriteString(snippet)
@@ -156,12 +484,101 @@ func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText s
 			ctx = context.Background()
 		}
 		if ctx.Err() != nil {
+			s.releaseSessionWakeInFlight(cid)
 			return
 		}
-		_, _ = s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
-			SessionID: target.parentSessionID,
-			Prompt:    wakePrompt,
-		})
+		s.deliverSessionWakeWithRetry(ctx, cid, target.parentSessionID, wakePrompt)
+	}()
+}
+
+// ReconcilePendingSessionWakes inspects persisted wake_when_done watchers after server startup and
+// delivers notifications for children that already settled or remained interrupted past the restart grace window.
+func (s *Service) ReconcilePendingSessionWakes() {
+	if s == nil || s.store == nil || s.closed.Load() {
+		return
+	}
+	snap := s.store.Snapshot()
+	ps := s.proposalStore()
+	now := time.Now()
+	for _, sess := range snap.Sessions {
+		if sess.ArchivedAt != nil {
+			continue
+		}
+		pid := strings.TrimSpace(sess.Lineage.WakeParentSessionID)
+		if pid == "" || pid == sess.ID {
+			continue
+		}
+		parent, _, exists := s.store.FindSession(pid)
+		if !exists || parent.ArchivedAt != nil || parent.Status == "archived" {
+			s.consumeSessionWakeWatcher(sess.ID, pid)
+			continue
+		}
+		ps.mu.Lock()
+		if ps.wakeByChild == nil {
+			ps.wakeByChild = make(map[string]sessionWakeTarget)
+		}
+		if _, hasMem := ps.wakeByChild[sess.ID]; !hasMem {
+			ps.wakeByChild[sess.ID] = sessionWakeTarget{
+				parentSessionID: pid,
+				childTitle:      strings.TrimSpace(sess.Title),
+			}
+		}
+		ps.mu.Unlock()
+
+		if sess.Status == "running" || s.hasActiveOrStartingTurn(sess.ID) || s.hasBackgroundWorkForSession(sess.ID, now) {
+			continue
+		}
+		switch sess.Status {
+		case "error":
+			s.triggerSessionWakeOnDone(sess.ID, "failed", strings.TrimSpace(sess.LastError))
+		case "idle":
+			switch {
+			case sess.MessageCount > 0 || strings.TrimSpace(sess.LastUnreadKey) != "" || s.sessionHasPersistedTurns(sess):
+				s.triggerSessionWakeOnDone(sess.ID, "completed", "")
+			case strings.TrimSpace(sess.LastError) != "":
+				s.triggerSessionWakeOnDone(sess.ID, "failed", strings.TrimSpace(sess.LastError))
+			case !s.hasActiveWorktreeLaunch(sess.ID):
+				s.triggerSessionWakeOnDone(sess.ID, "interrupted", "Child session did not start before the server restarted.")
+			}
+		case "interrupted":
+			if !sess.InterruptedByRestart {
+				s.triggerSessionWakeOnDone(sess.ID, "interrupted", strings.TrimSpace(sess.LastError))
+				continue
+			}
+			s.scheduleRestartInterruptedWake(sess.ID, pid)
+		}
+	}
+}
+
+func (s *Service) scheduleRestartInterruptedWake(childID, parentID string) {
+	s.sched.schedWG.Add(1)
+	go func() {
+		defer s.sched.schedWG.Done()
+		ctx := s.sched.schedCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		timer := time.NewTimer(sessionWakeRestartGrace)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		if s.closed.Load() || ctx.Err() != nil {
+			return
+		}
+		latest, _, ok := s.store.FindSession(childID)
+		if !ok || latest.ArchivedAt != nil || latest.Status != "interrupted" || !latest.InterruptedByRestart {
+			return
+		}
+		if s.hasActiveOrStartingTurn(childID) || s.hasQueuedTurns(childID) || s.hasBackgroundWorkForSession(childID, time.Now()) {
+			return
+		}
+		if strings.TrimSpace(latest.Lineage.WakeParentSessionID) != parentID {
+			return
+		}
+		s.triggerSessionWakeOnDone(childID, "interrupted", "Child session was interrupted by a server restart and was not automatically resumed.")
 	}()
 }
 
@@ -299,6 +716,8 @@ func sessionsLinkedFamily(sessions []agentproto.Session, anchorID string) map[st
 	for _, sess := range sessions {
 		addEdge(sess.ID, sess.Lineage.ParentSessionID)
 		addEdge(sess.ID, sess.Lineage.ForkedFromID)
+		addEdge(sess.ID, sess.Lineage.SpawnedBySessionID)
+		addEdge(sess.ID, sess.Lineage.WakeParentSessionID)
 	}
 	visited := map[string]bool{anchor: true}
 	queue := []string{anchor}

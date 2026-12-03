@@ -471,3 +471,46 @@ func (a *Controller) recordAgentTurnEndLeftoversDiag(sv *SessionView, ev agentpr
 		"view_items":  len(sv.Items),
 	})
 }
+
+func (a *Controller) recordAgentOlderTurnsDiag(sessionID, beforeTurnID string, elapsed time.Duration, res agentproto.OlderTurnsResult, prefetched bool, err error) {
+	if !a.AgentDiagEnabled() {
+		return
+	}
+	items := 0
+	for i := range res.Turns {
+		items += len(res.Turns[i].Items)
+	}
+	fields := map[string]any{
+		"session_id":     sessionID,
+		"before_turn_id": beforeTurnID,
+		"elapsed_ms":     elapsed.Milliseconds(),
+		"turns":          len(res.Turns),
+		"items":          items,
+		"has_more":       res.HasMore,
+		"prefetched":     prefetched,
+	}
+	if err != nil {
+		fields["error"] = err.Error()
+	}
+	a.Host.RecordDiag("session", "older_turns", fields)
+}
+
+func (a *Controller) recordAgentPullDiag(op, sessionID, turnID, itemID string, size int, elapsed time.Duration, err error) {
+	if !a.AgentDiagEnabled() {
+		return
+	}
+	fields := map[string]any{
+		"op":         op,
+		"session_id": sessionID,
+		"turn_id":    turnID,
+		"size":       size,
+		"elapsed_ms": elapsed.Milliseconds(),
+	}
+	if itemID != "" {
+		fields["item_id"] = itemID
+	}
+	if err != nil {
+		fields["error"] = err.Error()
+	}
+	a.Host.RecordDiag("session", op, fields)
+}

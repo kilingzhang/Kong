@@ -20,6 +20,12 @@ const (
 	worktreeHandoffCloseTag = "</kong_worktree_handoff>"
 )
 
+var (
+	worktreeHandoffFlushDelay = 50 * time.Millisecond
+	worktreeHandoffWaitBudget = 8 * time.Second
+	worktreeHandoffRetryDelay = 250 * time.Millisecond
+)
+
 func sanitizeWorktreeHandoffField(v string) string {
 	v = strings.ReplaceAll(v, "\r", " ")
 	v = strings.ReplaceAll(v, "\n", " ")
@@ -90,7 +96,7 @@ func ParseWorktreeHandoffPrompt(text string) (branch, worktreePath, continuation
 }
 
 func normalizeWorktreeHandoffTurnItem(ti *agentproto.TurnItem) bool {
-	if ti == nil || ti.Kind != "user" || ti.Phase == "steer" {
+	if ti == nil || ti.Kind != "user" {
 		return false
 	}
 	branch, worktreePath, _, matched := ParseWorktreeHandoffPrompt(ti.Text)
@@ -394,23 +400,7 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 	contScheduled := contPrompt != ""
 	if contScheduled {
 		wrappedPrompt := FormatWorktreeHandoffPrompt(wtBranch, wtPath, contPrompt)
-		go func(targetSID, prompt, titleSeed string) {
-			// Give the tool result a moment to flush cleanly to the active turn, then interrupt
-			// any still-running old-cwd turn before dispatching the continuation turn in the new worktree.
-			time.Sleep(50 * time.Millisecond)
-			if s.hasActiveOrStartingTurn(targetSID) {
-				_ = s.InterruptTurn(context.Background(), targetSID)
-				deadline := time.Now().Add(3 * time.Second)
-				for time.Now().Before(deadline) && s.hasActiveOrStartingTurn(targetSID) {
-					time.Sleep(25 * time.Millisecond)
-				}
-			}
-			_ = s.dispatchWorktreeInitialTurn(context.Background(), targetSID, prompt, agentproto.TurnOptions{
-				IsSchedulerTurn:   true,
-				SkipTranslation:   true,
-				FallbackTitleSeed: titleSeed,
-			})
-		}(sid, wrappedPrompt, contPrompt)
+		s.scheduleWorktreeHandoffContinuation(sid, wrappedPrompt, contPrompt)
 	}
 
 	msg := fmt.Sprintf("Session moved to isolated worktree %s on branch %s.", wtPath, wtBranch)
@@ -428,4 +418,102 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 		Message:               msg,
 	}
 	return json.Marshal(res)
+}
+
+func (s *Service) scheduleWorktreeHandoffContinuation(targetSID, prompt, titleSeed string) {
+	if s == nil || s.closed.Load() {
+		return
+	}
+	s.sched.schedWG.Add(1)
+	go func() {
+		defer s.sched.schedWG.Done()
+		ctx := s.sched.schedCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		waitCtx := func(d time.Duration) bool {
+			if d <= 0 {
+				return ctx.Err() == nil && !s.closed.Load()
+			}
+			timer := time.NewTimer(d)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return false
+			case <-timer.C:
+				return !s.closed.Load() && ctx.Err() == nil
+			}
+		}
+		// Give the tool result a moment to flush cleanly to the active turn, then interrupt
+		// any still-running old-cwd turn before dispatching the continuation turn in the new worktree.
+		if !waitCtx(worktreeHandoffFlushDelay) {
+			return
+		}
+		if s.hasActiveOrStartingTurn(targetSID) {
+			_ = s.InterruptTurn(ctx, targetSID)
+			deadline := time.NewTimer(worktreeHandoffWaitBudget)
+			ticker := time.NewTicker(25 * time.Millisecond)
+			for s.hasActiveOrStartingTurn(targetSID) {
+				select {
+				case <-ctx.Done():
+					ticker.Stop()
+					deadline.Stop()
+					return
+				case <-deadline.C:
+					goto doneWait
+				case <-ticker.C:
+				}
+			}
+		doneWait:
+			ticker.Stop()
+			deadline.Stop()
+		}
+		if ctx.Err() != nil || s.closed.Load() {
+			return
+		}
+		turnOpts := agentproto.TurnOptions{
+			IsSchedulerTurn:   true,
+			SkipTranslation:   true,
+			FallbackTitleSeed: titleSeed,
+		}
+		queueIfBusy := func() bool {
+			sess, _, ok := s.store.FindSession(targetSID)
+			if !ok {
+				return false
+			}
+			if !s.hasActiveOrStartingTurn(targetSID) && !s.isSessionBusyForQueue(targetSID, sess) {
+				return false
+			}
+			if qErr := s.enqueueSchedulerWakeTurn(targetSID, prompt, turnOpts); qErr == nil {
+				s.diagEvent("agent", "worktree_handoff.continuation_queued", map[string]any{"session_id": targetSID})
+				return true
+			}
+			return false
+		}
+		if queueIfBusy() {
+			return
+		}
+		err := s.dispatchWorktreeInitialTurn(ctx, targetSID, prompt, turnOpts)
+		if err == nil {
+			return
+		}
+		if queueIfBusy() {
+			return
+		}
+		if !waitCtx(worktreeHandoffRetryDelay) {
+			return
+		}
+		if queueIfBusy() {
+			return
+		}
+		if err = s.dispatchWorktreeInitialTurn(ctx, targetSID, prompt, turnOpts); err != nil {
+			if queueIfBusy() {
+				return
+			}
+			s.diagEvent("agent", "worktree_handoff.continuation_failed", map[string]any{
+				"session_id": targetSID,
+				"error":      err.Error(),
+			})
+		}
+	}()
 }

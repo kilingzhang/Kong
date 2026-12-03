@@ -56,7 +56,7 @@ type Host interface {
 	OpenSubagentPane(subagentSessionID, sourceBlockID string)
 	OpenFilePreviewFromBlock(blockID, projectRoot string, target kit.FilePreviewTarget)
 	ActionBlockedToast(action, detail string)
-	OpenExternalURL(rawURL string)
+	OpenInternalBrowserURL(blockID, sessionID, rawURL string)
 	TrySideChatFromOther(tx locales.Messages, blockID, raw string, onDone func()) bool
 	FocusComposer(c *ui.Context, blockID string)
 }

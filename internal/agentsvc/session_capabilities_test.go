@@ -313,18 +313,7 @@ func TestSessionCapabilitiesAlignedFeatures(t *testing.T) {
 		t.Fatalf("expected device_requirements labels=[gpu], got %+v", pickedReqs)
 	}
 
-	// 5. wake_when_done triggers one-shot parent wakeup when child settles
-	svc.triggerSessionWakeOnDone(gpuStarted.SessionID, "completed", "GPU eval finished with 99.2% accuracy.")
-	// Wait briefly for async goroutine to enqueue/start wakeup on rootSess (or fail gracefully with no live driver)
-	ps := svc.proposalStore()
-	ps.mu.RLock()
-	_, stillWatched := ps.wakeByChild[gpuStarted.SessionID]
-	ps.mu.RUnlock()
-	if stillWatched {
-		t.Fatal("expected one-shot wake_when_done watcher to be consumed after trigger")
-	}
-
-	// 6. session_list(linked_to=...) filters to connected lineage/fork family
+	// 5. session_list(linked_to=...) filters to connected lineage/fork/spawned family
 	forked, _, err := svc.ForkSession(context.Background(), agentproto.ForkSessionOptions{
 		SessionID: rootSess.ID,
 		Title:     "Forked Branch",
@@ -332,15 +321,64 @@ func TestSessionCapabilitiesAlignedFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ForkSession: %v", err)
 	}
+	unrelated, _, err := svc.CreateSession(proj.ID, "Unrelated Standalone", "", "")
+	if err != nil {
+		t.Fatalf("CreateSession unrelated: %v", err)
+	}
 	raw, err = svc.HandleSessionListMCP(context.Background(), rootSess.ID, json.RawMessage(`{"linked_to":"self"}`))
 	if err != nil {
 		t.Fatalf("session_list linked_to: %v", err)
 	}
-	if !strings.Contains(string(raw), rootSess.ID) || !strings.Contains(string(raw), forked.ID) || strings.Contains(string(raw), gpuStarted.SessionID) {
-		t.Fatalf("linked_to should include root+fork and exclude unrelated session: %s", string(raw))
+	if !strings.Contains(string(raw), rootSess.ID) || !strings.Contains(string(raw), forked.ID) || !strings.Contains(string(raw), gpuStarted.SessionID) || strings.Contains(string(raw), unrelated.ID) {
+		t.Fatalf("linked_to should include root+fork+spawned and exclude unrelated session: %s", string(raw))
 	}
 
-	// 7. session_update(clear_context=true) resets active provider thread bindings while keeping session shell
+	rawChildren, err := svc.HandleSessionListMCP(context.Background(), rootSess.ID, json.RawMessage(`{"lineage":"children","limit":50}`))
+	if err != nil {
+		t.Fatalf("session_list lineage=children: %v", err)
+	}
+	var childrenList struct {
+		Sessions []sessionListEntry `json:"sessions"`
+	}
+	if err := json.Unmarshal(rawChildren, &childrenList); err != nil {
+		t.Fatalf("unmarshal lineage=children: %v", err)
+	}
+	byChildID := make(map[string]sessionListEntry, len(childrenList.Sessions))
+	for _, entry := range childrenList.Sessions {
+		byChildID[entry.SessionID] = entry
+	}
+	if gotFork, ok := byChildID[forked.ID]; !ok || gotFork.ForkedFromID != rootSess.ID {
+		t.Fatalf("expected forked child %q with forked_from_id=%q in lineage=children, got %+v", forked.ID, rootSess.ID, byChildID)
+	}
+	if gotGPU, ok := byChildID[gpuStarted.SessionID]; !ok || gotGPU.SpawnedBySessionID != rootSess.ID {
+		t.Fatalf("expected spawned child %q with spawned_by_session_id=%q in lineage=children, got %+v", gpuStarted.SessionID, rootSess.ID, byChildID)
+	}
+	if _, ok := byChildID[rootSess.ID]; ok {
+		t.Fatalf("did not expect root session %q in lineage=children", rootSess.ID)
+	}
+	if _, ok := byChildID[unrelated.ID]; ok {
+		t.Fatalf("did not expect unrelated root %q in lineage=children", unrelated.ID)
+	}
+
+	rawRoots, err := svc.HandleSessionListMCP(context.Background(), rootSess.ID, json.RawMessage(`{"lineage":"root","limit":50}`))
+	if err != nil {
+		t.Fatalf("session_list lineage=root: %v", err)
+	}
+	var rootsList struct {
+		Sessions []sessionListEntry `json:"sessions"`
+	}
+	if err := json.Unmarshal(rawRoots, &rootsList); err != nil {
+		t.Fatalf("unmarshal lineage=root: %v", err)
+	}
+	rootIDs := make(map[string]bool, len(rootsList.Sessions))
+	for _, entry := range rootsList.Sessions {
+		rootIDs[entry.SessionID] = true
+	}
+	if !rootIDs[rootSess.ID] || !rootIDs[unrelated.ID] || rootIDs[forked.ID] || rootIDs[gpuStarted.SessionID] {
+		t.Fatalf("unexpected lineage=root sessions: %+v", rootIDs)
+	}
+
+	// 6. session_update(clear_context=true) resets active provider thread bindings while keeping session shell
 	_, _, err = svc.store.UpdateSession(rootSess.ID, func(st *agentproto.Session) {
 		st.ActiveThreadRef = "codex:thr-old"
 		st.ProviderThreads = []agentproto.ProviderThreadBinding{{Ref: "codex:thr-old", Driver: agentproto.EngineCodex, NativeThreadID: "thr-old"}}
@@ -358,6 +396,38 @@ func TestSessionCapabilitiesAlignedFeatures(t *testing.T) {
 	reloaded, _, ok := svc.FindSession(rootSess.ID)
 	if !ok || reloaded.ActiveThreadRef != "" || len(reloaded.ProviderThreads) != 0 {
 		t.Fatalf("expected cleared provider thread bindings, got %+v", reloaded)
+	}
+
+	// 7. wake_when_done triggers one-shot parent wakeup when child settles
+	wakeDrv := &crossEngineSteerMockDriver{name: agentproto.EngineCodex}
+	svc.RegisterDriver(wakeDrv)
+	svc.triggerSessionWakeOnDone(gpuStarted.SessionID, "completed", "GPU eval finished with 99.2% accuracy.")
+	wakeDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(wakeDeadline) {
+		wakeDrv.mu.Lock()
+		n := len(wakeDrv.startedPrompts)
+		wakeDrv.mu.Unlock()
+		childNow, _, ok := svc.FindSession(gpuStarted.SessionID)
+		if n > 0 && ok && childNow.Lineage.WakeParentSessionID == "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	wakeDrv.mu.Lock()
+	wakePrompts := slices.Clone(wakeDrv.startedPrompts)
+	wakeDrv.mu.Unlock()
+	if len(wakePrompts) != 1 || !strings.Contains(wakePrompts[0], "GPU eval finished with 99.2% accuracy.") {
+		t.Fatalf("expected parent wake prompt with child summary, got %v", wakePrompts)
+	}
+	ps := svc.proposalStore()
+	ps.mu.RLock()
+	_, stillWatched := ps.wakeByChild[gpuStarted.SessionID]
+	ps.mu.RUnlock()
+	if stillWatched {
+		t.Fatal("expected one-shot wake_when_done watcher to be consumed after trigger")
+	}
+	if childNow, _, ok := svc.FindSession(gpuStarted.SessionID); !ok || childNow.Lineage.WakeParentSessionID != "" {
+		t.Fatalf("expected WakeParentSessionID cleared after delivery, got %+v", childNow.Lineage)
 	}
 }
 
@@ -545,11 +615,44 @@ func TestSessionCapabilitiesReadOnlyAndPersistence(t *testing.T) {
 		t.Fatalf("expected TLDR fallback prompt preserved on offer launch, got %q", meta.Prompt)
 	}
 
-	// wake_when_done triggers one-shot parent wake after restart and clears WakeParentSessionID.
+	// wake_when_done triggers one-shot parent wake after restart and clears WakeParentSessionID,
+	// while preserving SpawnedBySessionID and root capabilities.
+	wakeDrv2 := &crossEngineSteerMockDriver{name: agentproto.EngineCodex}
+	svc2.RegisterDriver(wakeDrv2)
 	svc2.triggerSessionWakeOnDone(startedChild.SessionID, "completed", "Done after restart")
+	deadline2 := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline2) {
+		wakeDrv2.mu.Lock()
+		n := len(wakeDrv2.startedPrompts)
+		wakeDrv2.mu.Unlock()
+		childAfter, _, ok := svc2.FindSession(startedChild.SessionID)
+		if n > 0 && ok && childAfter.Lineage.WakeParentSessionID == "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	wakeDrv2.mu.Lock()
+	wakePrompts2 := slices.Clone(wakeDrv2.startedPrompts)
+	wakeDrv2.mu.Unlock()
+	if len(wakePrompts2) != 1 || !strings.Contains(wakePrompts2[0], "Done after restart") {
+		t.Fatalf("expected parent wake after restart, got %v", wakePrompts2)
+	}
 	childAfter, _, ok := svc2.FindSession(startedChild.SessionID)
 	if !ok || childAfter.Lineage.WakeParentSessionID != "" {
 		t.Fatalf("expected WakeParentSessionID cleared after trigger, got %+v", childAfter.Lineage)
+	}
+	if childAfter.Lineage.SpawnedBySessionID != roSess.ID || childAfter.Lineage.ParentSessionID != "" || childAfter.Lineage.Kind != agentproto.LineageKindRoot {
+		t.Fatalf("expected SpawnedBySessionID=%q and root lineage preserved, got %+v", roSess.ID, childAfter.Lineage)
+	}
+
+	// session_read summary reports spawned_by_session_id and session_list(linked_to="self") includes fresh-spawned children.
+	rawRead, err := svc2.HandleSessionReadMCP(context.Background(), startedChild.SessionID, json.RawMessage(`{"view":"summary"}`))
+	if err != nil || !strings.Contains(string(rawRead), `"spawned_by_session_id":"`+roSess.ID+`"`) {
+		t.Fatalf("expected spawned_by_session_id in summary read: err=%v raw=%s", err, string(rawRead))
+	}
+	rawLinked, err := svc2.HandleSessionListMCP(context.Background(), roSess.ID, json.RawMessage(`{"linked_to":"self","limit":20}`))
+	if err != nil || !strings.Contains(string(rawLinked), startedChild.SessionID) {
+		t.Fatalf("expected linked_to=self to include fresh-spawned child %q: err=%v raw=%s", startedChild.SessionID, err, string(rawLinked))
 	}
 }
 

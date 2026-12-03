@@ -65,8 +65,9 @@ func (d *Driver) HydrateSession(
 		ActiveTurnID:    d.svc.ActiveTurnForSession(sessionID),
 		PendingRequests: d.svc.PendingRequests(sessionID),
 		AnsweredInputs:  d.svc.AnsweredInputsForSession(sessionID),
-		QueuedTurns:     d.svc.QueuedTurns(sessionID),
-		TokenUsage:      d.svc.TokenUsageForSession(sessionID),
+		QueuedTurns:         d.svc.QueuedTurns(sessionID),
+		PendingSystemEvents: d.svc.PendingSystemEvents(sessionID),
+		TokenUsage:          d.svc.TokenUsageForSession(sessionID),
 		Goal:            agentsvc.CloneGoalState(sess.Schedulers.Goal),
 		LastSeq:         preSeq,
 	}
@@ -155,6 +156,7 @@ func (d *Driver) HydrateSession(
 	res.PendingRequests = d.svc.PendingRequests(sessionID)
 	res.AnsweredInputs = d.svc.AnsweredInputsForSession(sessionID)
 	res.QueuedTurns = d.svc.QueuedTurns(sessionID)
+	res.PendingSystemEvents = d.svc.PendingSystemEvents(sessionID)
 	d.svc.HydrateTokenUsageFromRollout(sessionID, fetched.rolloutPath)
 	res.TokenUsage = d.svc.TokenUsageForSession(sessionID)
 	res.TurnDiff = d.svc.TurnDiffForSession(sessionID)
@@ -339,9 +341,9 @@ func (d *Driver) fetchThreadTurnsForHydrate(
 		switch {
 		case !out.ephemeral && out.historyMode == protocol.ThreadHistoryModePaginated:
 			if len(known) > 0 && !sess.IsSideChat() {
-				out.rawTurns, out.paginatedTruncated, out.paginatedPrevID, out.incrementalPrefix = d.hydratePaginatedTurnsWithKnown(rpcCtx, proc, threadID, known)
+				out.rawTurns, out.paginatedTruncated, out.paginatedPrevID, out.incrementalPrefix = d.hydratePaginatedTurnsWithKnown(rpcCtx, proc, sess, threadID, known)
 			} else {
-				out.rawTurns, out.paginatedTruncated, out.paginatedPrevID, _ = d.hydratePaginatedTurnsWithKnown(rpcCtx, proc, threadID, nil)
+				out.rawTurns, out.paginatedTruncated, out.paginatedPrevID, _ = d.hydratePaginatedTurnsWithKnown(rpcCtx, proc, sess, threadID, nil)
 			}
 		case out.ephemeral, out.historyMode == protocol.ThreadHistoryModeLegacy && (strings.TrimSpace(out.preview) != "" || out.rolloutPath != ""):
 			if fullResp, fErr := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
@@ -409,14 +411,14 @@ func matchPaginatedKnownTurnPrefix(newestFirst []protocol.Turn, known []agentpro
 	return matched
 }
 
-func (d *Driver) hydratePaginatedTurnsWithKnown(ctx context.Context, proc *appserver.Process, threadID string, known []agentproto.KnownTurnFingerprint) ([]protocol.Turn, bool, string, int) {
+func (d *Driver) hydratePaginatedTurnsWithKnown(ctx context.Context, proc *appserver.Process, sess agentproto.Session, threadID string, known []agentproto.KnownTurnFingerprint) ([]protocol.Turn, bool, string, int) {
 	const (
 		pageLimit   = uint32(50)
 		maxPages    = 20
 		maxTurns    = 50
 		itemWaveMax = 4
 	)
-	fetchBudget := agentsvc.HydrateBudgetBytes() * 2
+	fetchBudget := agentsvc.HydrateBudgetBytes() + agentsvc.HydrateBudgetBytes()/4
 	desc := protocol.SortDirectionDesc
 	notLoaded := protocol.TurnItemsViewNotLoaded
 	newestFirst := make([]protocol.Turn, 0, pageLimit)
@@ -480,20 +482,24 @@ func (d *Driver) hydratePaginatedTurnsWithKnown(ctx context.Context, proc *appse
 			}
 		}
 		wg.Wait()
-		budgetHit := false
+		waveConverted := convertTurns(newestFirst[waveStart:waveEnd])
+		agentsvc.StripConversationContextFromTurns(waveConverted, sess)
+		compactFrom := 0
+		if waveStart == 0 && len(waveConverted) > 0 && newestFirst[0].Status == protocol.TurnStatusInProgress {
+			compactFrom = 1
+		}
+		if compactFrom < len(waveConverted) {
+			agentsvc.CompactHistoricalTurnTraces(waveConverted[compactFrom:])
+		}
 		for i := waveStart; i < waveEnd; i++ {
-			kept = i + 1
-			if b, err := json.Marshal(&newestFirst[i]); err == nil {
+			if b, err := json.Marshal(&waveConverted[i-waveStart]); err == nil {
 				fetchedBytes += len(b)
 			} else {
 				fetchedBytes += 4096
 			}
-			if fetchedBytes >= fetchBudget {
-				budgetHit = true
-				break
-			}
 		}
-		if budgetHit {
+		kept = waveEnd
+		if fetchedBytes >= fetchBudget {
 			break
 		}
 	}

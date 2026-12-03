@@ -141,6 +141,7 @@ type WorkspacePort interface {
 	FindSession(sessionID string) (agentproto.Session, bool)
 	RightPanelOwningSubBlock(blockID string) string
 	OpenFileInRightPanel(rpID, projectRoot string, target kit.FilePreviewTarget) bool
+	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
 	EnterPhoneThreadView()
 	EnsureTiledFilePreviewBlock(sourceBlockID string) (blockID, defaultServerID string, ok bool)
 	EnsureTiledExplorerBlock(sourceBlockID, rootOverride, serverID string) (blockID string, retargeted, ok bool)

@@ -9,6 +9,7 @@ import (
 	"kong/internal/agentsvc"
 	"sort"
 	"strings"
+	"time"
 )
 
 // HasPendingWork implements agentsvc.SwarmPendingInspector.
@@ -342,6 +343,7 @@ func (m *Module) memberRuntimeLookup(rec MemberRecord) MemberRuntimeState {
 	return MemberRuntimeState{
 		Found:                true,
 		Status:               sess.Status,
+		InterruptedByRestart: sess.InterruptedByRestart,
 		ActiveWork:           activeWork,
 		PendingCount:         sess.PendingCount,
 		PendingApprovalCount: sess.PendingApprovalCount,
@@ -350,6 +352,199 @@ func (m *Module) memberRuntimeLookup(rec MemberRecord) MemberRuntimeState {
 		Profile:              &prof,
 		OrcEnabled:           orcEnabled,
 	}
+}
+
+// ReconcilePendingSwarms scans persisted Swarms after daemon startup and wakes stalled members
+// with missed unread messages (after a one-shot grace window when any member was interrupted by restart).
+func (m *Module) ReconcilePendingSwarms(ctx context.Context, grace time.Duration) {
+	if m == nil || m.host == nil || m.board == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if grace <= 0 {
+		grace = 15 * time.Second
+	}
+	for _, swarmID := range m.board.ListSwarmIDs() {
+		members, err := m.board.Members(swarmID)
+		if err != nil || len(members) == 0 {
+			continue
+		}
+		snap, err := m.DeriveSnapshot(swarmID)
+		if err != nil {
+			continue
+		}
+		derivedByName := make(map[string]agentproto.SwarmMemberStatus, len(snap.Members))
+		for _, ms := range snap.Members {
+			derivedByName[strings.ToLower(ms.Name)] = ms
+		}
+		var coord *MemberRecord
+		var activeWorkers []MemberRecord
+		anyActive := false
+		anyLive := false
+		hasRestartInterrupted := false
+		for i := range members {
+			rec := members[i]
+			if rec.Killed {
+				continue
+			}
+			rt := m.memberRuntimeLookup(rec)
+			if rt.Found && rt.Status != "archived" {
+				anyLive = true
+			}
+			if rt.Found && (rt.Status == "running" || rt.ActiveWork || rt.PendingCount > 0) {
+				anyActive = true
+				break
+			}
+			if rec.Role == agentproto.SessionRoleCoordinator {
+				cp := rec
+				coord = &cp
+			} else {
+				activeWorkers = append(activeWorkers, rec)
+			}
+			ms := derivedByName[strings.ToLower(rec.Name)]
+			if ms.DerivedStatus != StatusDone && ms.DerivedStatus != StatusKilled &&
+				rt.Found && rt.Status == "interrupted" && rt.InterruptedByRestart {
+				hasRestartInterrupted = true
+			}
+		}
+		if anyActive || !anyLive {
+			continue
+		}
+		allWorkersDone := len(activeWorkers) > 0
+		for _, w := range activeWorkers {
+			if derivedByName[strings.ToLower(w.Name)].DerivedStatus != StatusDone {
+				allWorkersDone = false
+				break
+			}
+		}
+		coordDone := coord != nil && derivedByName[strings.ToLower(coord.Name)].DerivedStatus == StatusDone
+		if (len(activeWorkers) == 0 || allWorkersDone) && coordDone {
+			continue
+		}
+		sid := swarmID
+		waitGrace := hasRestartInterrupted
+		go func() {
+			if waitGrace {
+				timer := time.NewTimer(grace)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			m.reconcileSwarmStartup(ctx, sid)
+		}()
+	}
+}
+
+func (m *Module) reconcileSwarmStartup(ctx context.Context, swarmID string) {
+	if ctx.Err() != nil {
+		return
+	}
+	members, err := m.board.Members(swarmID)
+	if err != nil || len(members) == 0 {
+		return
+	}
+	snap, err := m.DeriveSnapshot(swarmID)
+	if err != nil {
+		return
+	}
+	derivedByName := make(map[string]agentproto.SwarmMemberStatus, len(snap.Members))
+	for _, ms := range snap.Members {
+		derivedByName[strings.ToLower(ms.Name)] = ms
+	}
+	var coord *MemberRecord
+	var activeWorkers []MemberRecord
+	anyLive := false
+	for i := range members {
+		rec := members[i]
+		if rec.Killed {
+			continue
+		}
+		rt := m.memberRuntimeLookup(rec)
+		if rt.Found && rt.Status != "archived" {
+			anyLive = true
+		}
+		if rt.Found && (rt.Status == "running" || rt.ActiveWork || rt.PendingCount > 0) {
+			return
+		}
+		if rec.Role == agentproto.SessionRoleCoordinator {
+			cp := rec
+			coord = &cp
+		} else {
+			activeWorkers = append(activeWorkers, rec)
+		}
+	}
+	if !anyLive {
+		return
+	}
+	allWorkersDone := len(activeWorkers) > 0
+	for _, w := range activeWorkers {
+		if derivedByName[strings.ToLower(w.Name)].DerivedStatus != StatusDone {
+			allWorkersDone = false
+			break
+		}
+	}
+	coordDone := coord != nil && derivedByName[strings.ToLower(coord.Name)].DerivedStatus == StatusDone
+	if (len(activeWorkers) == 0 || allWorkersDone) && coordDone {
+		return
+	}
+
+	wokeAny := false
+	for _, rec := range members {
+		if ctx.Err() != nil {
+			return
+		}
+		if rec.Killed || derivedByName[strings.ToLower(rec.Name)].DerivedStatus == StatusDone {
+			continue
+		}
+		rt := m.memberRuntimeLookup(rec)
+		if !rt.Found || rt.Status == "error" || rt.Status == "archived" || rt.ActiveWork {
+			continue
+		}
+		unread, err := m.unreadWakeMessagesFor(swarmID, rec, rt.LastReadSeq)
+		if err != nil || len(unread) == 0 {
+			continue
+		}
+		maxSeq := unread[len(unread)-1].Seq
+		prevSeq, ok := m.tryClaimP4Wake(swarmID, rec.Name, maxSeq)
+		if !ok {
+			continue
+		}
+		wakePrompt, _ := formatUnreadMentionWake(rec.Name, unread)
+		if err := m.host.WakeSession(ctx, rec.SessionID, wakePrompt, nil, nil); err == nil {
+			m.clearWaiter(swarmID, rec.Name)
+			m.host.EmitSchedulerEvent(rec.SessionID, agentproto.SchedulerEventMeta{
+				Module:      ModuleID,
+				EventKind:   "deadlock_wake",
+				Title:       fmt.Sprintf("Startup recovery woke @%s", rec.Name),
+				Detail:      fmt.Sprintf("Delivered missed board message through #%d", maxSeq),
+				TargetSeq:   maxSeq,
+				CreatedAtMs: m.nowFn().UnixMilli(),
+			})
+			wokeAny = true
+			continue
+		}
+		m.rollbackP4Wake(swarmID, rec.Name, maxSeq, prevSeq)
+	}
+	if wokeAny {
+		return
+	}
+	m.tryRecoverStalledSwarmMembers(ctx, swarmIdleRecoveryInput{
+		swarmID:        swarmID,
+		members:        members,
+		derivedByName:  derivedByName,
+		activeWorkers:  activeWorkers,
+		coord:          coord,
+		allWorkersDone: allWorkersDone,
+		coordDone:      coordDone,
+	})
 }
 
 func (m *Module) persistSwarmBinding(sessionID string, binding *agentproto.SwarmBinding) {

@@ -147,6 +147,12 @@ func cloneSessionEventForReplay(ev agentproto.SessionEvent) agentproto.SessionEv
 			cp.TurnItems[i] = cloneTurnItem(ti)
 		}
 	}
+	if len(ev.QueuedTurns) > 0 {
+		cp.QueuedTurns = agentproto.CloneQueuedTurnSlice(ev.QueuedTurns)
+	}
+	if len(ev.PendingSystemEvents) > 0 {
+		cp.PendingSystemEvents = agentproto.ClonePendingSystemEventSlice(ev.PendingSystemEvents)
+	}
 	if len(ev.RawEvent) > 0 {
 		cp.RawEvent = append([]byte(nil), ev.RawEvent...)
 	}
@@ -154,7 +160,7 @@ func cloneSessionEventForReplay(ev agentproto.SessionEvent) agentproto.SessionEv
 }
 
 func replayPayloadBytes(ev *agentproto.SessionEvent) int {
-	if ev.Item != nil || cap(ev.TurnItems) > 0 || cap(ev.QueuedTurns) > 0 || ev.Request != nil ||
+	if ev.Item != nil || cap(ev.TurnItems) > 0 || cap(ev.QueuedTurns) > 0 || cap(ev.PendingSystemEvents) > 0 || ev.Request != nil ||
 		ev.TokenUsage != nil || ev.Goal != nil || ev.SchedulerEvent != nil || ev.SessionEventExtensions != (agentproto.SessionEventExtensions{}) {
 		return replayReferencedBytes(reflect.ValueOf(ev).Elem())
 	}
@@ -666,6 +672,8 @@ func (s *Service) deliverSessionEvent(ev agentproto.SessionEvent) {
 		// Snapshot at delivery so a delayed event cannot publish order from
 		// before a concurrent reorder or automatic dispatch.
 		ev.QueuedTurns = s.QueuedTurns(ev.SessionID)
+	case "system_events_updated":
+		ev.PendingSystemEvents = s.PendingSystemEvents(ev.SessionID)
 	}
 	if ev.Item != nil && ev.Item.Kind == "user" {
 		s.DecorateTurnItemAttribution(ev.SessionID, ev.TurnID, ev.Item)

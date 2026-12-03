@@ -141,7 +141,7 @@ func (m *Manager) InvalidateHubCache() {
 // Limits returns live quota limits for all configured providers and CLIProxyAPI hubs on this host.
 func (m *Manager) Limits(ctx context.Context, refresh bool) kongproto.LimitsSnapshot {
 	now := m.now().UTC().Format(time.RFC3339Nano)
-	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 
 	var (

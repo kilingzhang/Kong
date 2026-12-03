@@ -258,9 +258,16 @@ func (d *Driver) commitAntigravityDetachedUpdate(in agyDetachedUpdateCommitArgs)
 		d.ensureAntigravityPendingWakeupWatcher(in.sessionID)
 	}
 	flushedUnread := false
+	drainQueued := false
 	if !armedPendingWakeup && !hasRemainingNonDaemonBg && activeOutOfTurn == nil && bgCountChanged {
 		d.clearIdleAntigravityCycles([]string{in.sessionID})
-		flushedUnread = d.svc.FlushDeferredBackgroundUnread(in.sessionID)
+		if d.svc.HasQueuedTurns(in.sessionID) {
+			d.svc.ClearDeferredBackgroundUnread(in.sessionID)
+			drainQueued = true
+		} else {
+			flushedUnread = d.svc.FlushDeferredBackgroundUnread(in.sessionID)
+			d.svc.TriggerSessionWakeOnDone(in.sessionID, "completed", "")
+		}
 	}
 	if bgCountChanged && !promotedOutOfTurn && !flushedUnread {
 		d.svc.NotifyBackgroundWorkChanged()
@@ -275,6 +282,9 @@ func (d *Driver) commitAntigravityDetachedUpdate(in agyDetachedUpdateCommitArgs)
 	}
 
 	d.updatePersistedAntigravityTurnItem(in.sessionID, in.turnID, in.merged)
+	if drainQueued {
+		go d.svc.DrainNextQueuedTurn(in.sessionID)
+	}
 }
 
 func (d *Driver) emitAntigravityDetachedToolEvents(ref *agyDetachedToolRef, sessionID, threadID, turnID string, prev, merged agentproto.TurnItem, settled bool) {
@@ -544,9 +554,16 @@ func (d *Driver) timeoutAntigravityDetachedTool(ref *agyDetachedToolRef, reason 
 	ref.emitMu.Unlock()
 
 	flushedUnread := false
+	drainQueued := false
 	if !otherFiniteOnSession && sessionID != "" {
 		d.clearIdleAntigravityCycles([]string{sessionID})
-		flushedUnread = d.svc.FlushDeferredBackgroundUnread(sessionID)
+		if d.svc.HasQueuedTurns(sessionID) {
+			d.svc.ClearDeferredBackgroundUnread(sessionID)
+			drainQueued = true
+		} else {
+			flushedUnread = d.svc.FlushDeferredBackgroundUnread(sessionID)
+			d.svc.TriggerSessionWakeOnDone(sessionID, "completed", "")
+		}
 	}
 	if !flushedUnread {
 		d.svc.NotifyBackgroundWorkChanged()
@@ -554,6 +571,9 @@ func (d *Driver) timeoutAntigravityDetachedTool(ref *agyDetachedToolRef, reason 
 
 	if !otherFiniteOnThread && curClient != nil {
 		_ = curClient.SessionCancel(tid)
+	}
+	if drainQueued {
+		go d.svc.DrainNextQueuedTurn(sessionID)
 	}
 }
 
