@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"math"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/vt"
@@ -17,7 +18,37 @@ type TouchState struct {
 	Control       bool
 	Alt           bool
 	FitScreenCols bool
+	inited        bool
 	scroll        ui.ScrollState
+}
+
+// NewTouchState returns an initialized mobile touch state defaulting to
+// screen-fit column wrapping so shell prompts stay readable on narrow screens.
+func NewTouchState() TouchState {
+	return TouchState{inited: true, FitScreenCols: true}
+}
+
+func (s *TouchState) ensureDefaults() {
+	if s != nil && !s.inited {
+		s.inited = true
+		s.FitScreenCols = true
+	}
+}
+
+// mobileRowMetrics returns a generous line height factor and row box height
+// that accommodate emoji and powerline symbols without clipping descenders.
+func mobileRowMetrics(c *ui.Context, family string, fontSize, lineHeight float32) (effLineHeight, rowH float32) {
+	if fontSize <= 0 {
+		fontSize = 13
+	}
+	effLineHeight = max(lineHeight, 1.35)
+	h := fontSize * effLineHeight
+	if c != nil {
+		_, asciiH := c.MeasureText(0, ui.Span{Text: "Mg", Font: family, Size: fontSize})
+		_, emojiH := c.MeasureText(0, ui.Span{Text: "Mg🐹", Font: family, Size: fontSize})
+		h = max(h, max(asciiH, emojiH)+4)
+	}
+	return effLineHeight, float32(math.Ceil(float64(max(h, fontSize+6))))
 }
 
 // mobileCols chooses either the screen-fit column count or at least 80
@@ -80,11 +111,17 @@ func (ctrl *Controller) renderTouchAccessoryBar(c *ui.Context, p kit.Palette, st
 	if st == nil {
 		return
 	}
+	st.ensureDefaults()
 	tx := ctrl.host.Tx(c)
 	services := c.Services()
-	colsLabel := tx.TerminalKeyColsFit()
-	if st.FitScreenCols {
-		colsLabel = tx.TerminalKeyCols80()
+	_, _, safeBottom, _ := c.SafeArea()
+	kbOpen := safeBottom >= kit.KeyboardIMEThreshold
+
+	colsLabel := tx.TerminalKeyCols80()
+	colsActive := false
+	if !st.FitScreenCols {
+		colsLabel = tx.TerminalKeyColsFit()
+		colsActive = true
 	}
 	sendSpecial := func(code rune, extra vt.KeyMod) {
 		mods := st.consumeModifiers() | extra
@@ -143,54 +180,100 @@ func (ctrl *Controller) renderTouchAccessoryBar(c *ui.Context, p kit.Palette, st
 				act.Focus()
 			}
 		}},
-		{id: "term-key-cols", label: colsLabel, active: st.FitScreenCols, onClick: func() {
+		{id: "term-key-cols", label: colsLabel, active: colsActive, onClick: func() {
 			st.FitScreenCols = !st.FitScreenCols
 			c.Invalidate()
 		}},
-		{id: "term-key-dismiss-kb", label: tx.TerminalKeyDismissKB(), onClick: func() {
-			if act.Dismiss != nil {
-				act.Dismiss()
-			}
-		}},
+	}
+	if !kbOpen {
+		items = append(items, accessoryItem{
+			id: "term-key-dismiss-kb", label: tx.TerminalKeyDismissKB(), onClick: func() {
+				if act.Dismiss != nil {
+					act.Dismiss()
+				}
+			},
+		})
 	}
 
 	disableMotion := ctrl.host.MotionDisabled(c)
-	barScroll := ui.ScrollHorizontal(c.Key("term-touch-accessory")).FillWidth().Height(50).Shrink(0).
-		TrackScroll(&st.scroll).
-		Background(p.SurfaceSubtle).BorderWidth(1, 0, 0, 0).BorderColor(p.Border)
-	kit.ApplyHorizontalScrollFadeMask(barScroll, &st.scroll)
-	barScroll.Children(func() {
-		ui.Row(c).Padding(4, 6).Gap(5).AlignItems(ui.Center).Children(func() {
-			for _, it := range items {
-				item := it
-				btn := ui.ButtonBase(c.Key(item.id)).MinWidth(42).Height(42).Padding(0, 11).Radius(9).
-					Center().Shrink(0).KeepFocus().Label(item.label).AccessSelected(item.active)
-				fg := p.Text
-				if item.active {
-					btn.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.55)).
-						Shadow(0, 1, 4, 0, p.Accent.Alpha(0.18))
-					fg = p.AccentOnContainer
-				} else if btn.Pressed() {
-					btn.Background(p.Pressed).Border(0.5, p.Border)
-				} else {
-					btn.Background(p.SurfaceRaised).Border(0.5, p.Border)
+	barWrap := ui.Row(c.Key("term-touch-bar-wrap")).FillWidth().Height(50).Shrink(0).
+		AlignItems(ui.Center).Background(p.SurfaceSubtle).BorderWidth(1, 0, 0, 0).BorderColor(p.Border)
+	barWrap.Children(func() {
+		barScroll := ui.ScrollHorizontal(c.Key("term-touch-accessory")).Grow(1).MinWidth(0).FillHeight().
+			TrackScroll(&st.scroll)
+		kit.ApplyHorizontalScrollFadeMask(barScroll, &st.scroll)
+		barScroll.Children(func() {
+			ui.Row(c).Padding(4, 6).Gap(4).AlignItems(ui.Center).Children(func() {
+				for _, it := range items {
+					ctrl.renderTouchAccessoryButton(c, p, it, disableMotion)
 				}
-				kit.ApplyTouchPressScale(c, btn, 0.93, disableMotion)
-				btn.Children(func() {
-					ui.Text(c, item.label).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
-				})
-				btn.OnClick(func() {
-					if item.id == "term-key-dismiss-kb" {
-						ctrl.host.TouchHapticLight(c)
-					} else {
-						ctrl.host.TouchHapticSelection(c)
-					}
-					if item.onClick != nil {
-						item.onClick()
-					}
-				})
+			})
+		})
+
+		kbLabel := tx.TerminalInput()
+		kbGlyph := "⌨"
+		if kbOpen {
+			kbLabel = tx.TerminalKeyDismissKB()
+			kbGlyph = "⌄"
+		}
+		ui.Box(c.Key("term-key-kb-sep")).Width(0.5).Height(26).Shrink(0).Background(p.Border)
+		kbBtn := ui.ButtonBase(c.Key("term-key-kb")).Size(44, 40).Margin(0, 6, 0, 6).Radius(9).
+			Center().Shrink(0).KeepFocus().Role(ui.RoleButton).Label(kbLabel).Tooltip(kbLabel).AccessSelected(kbOpen)
+		kbFg := p.Text
+		if kbOpen {
+			kbBtn.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.55))
+			kbFg = p.AccentOnContainer
+		} else if kbBtn.Pressed() {
+			kbBtn.Background(p.Pressed).Border(0.5, p.Border)
+		} else {
+			kbBtn.Background(p.SurfaceRaised).Border(0.5, p.Border)
+		}
+		kit.ApplyTouchPressScale(c, kbBtn, 0.93, disableMotion)
+		kbBtn.Children(func() {
+			ui.Text(c, kbGlyph).FontSize(16).FontWeight(500).TextColor(kbFg).SingleLine()
+		})
+		kbBtn.OnClick(func() {
+			if kbOpen {
+				ctrl.host.TouchHapticLight(c)
+				if act.Dismiss != nil {
+					act.Dismiss()
+				}
+				return
+			}
+			ctrl.host.TouchHapticSelection(c)
+			if act.Focus != nil {
+				act.Focus()
 			}
 		})
+	})
+}
+
+func (ctrl *Controller) renderTouchAccessoryButton(c *ui.Context, p kit.Palette, item accessoryItem, disableMotion bool) {
+	btn := ui.ButtonBase(c.Key(item.id)).MinWidth(38).Height(40).Padding(0, 9).Radius(9).
+		Center().Shrink(0).KeepFocus().Role(ui.RoleButton).Label(item.label).AccessSelected(item.active)
+	fg := p.Text
+	if item.active {
+		btn.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.55)).
+			Shadow(0, 1, 4, 0, p.Accent.Alpha(0.18))
+		fg = p.AccentOnContainer
+	} else if btn.Pressed() {
+		btn.Background(p.Pressed).Border(0.5, p.Border)
+	} else {
+		btn.Background(p.SurfaceRaised).Border(0.5, p.Border)
+	}
+	kit.ApplyTouchPressScale(c, btn, 0.93, disableMotion)
+	btn.Children(func() {
+		ui.Text(c, item.label).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
+	})
+	btn.OnClick(func() {
+		if item.id == "term-key-dismiss-kb" {
+			ctrl.host.TouchHapticLight(c)
+		} else {
+			ctrl.host.TouchHapticSelection(c)
+		}
+		if item.onClick != nil {
+			item.onClick()
+		}
 	})
 }
 
@@ -223,10 +306,7 @@ func (ctrl *Controller) renderSimulatedMobileTouchBar(c *ui.Context, p kit.Palet
 		},
 		SendText: func(text string) { v.Term.Send([]byte(text)) },
 		Paste:    func(text string) { v.Term.Paste(text) },
-		Focus: func() {
-			v.Staging.focusBind = true
-			v.viewHandle.Focus(c)
-		},
+		Focus: func() { v.RequestKeyboardFocus(c) },
 		Dismiss: func() { ctrl.host.BlurFocusedInputs(c) },
 	})
 }

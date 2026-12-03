@@ -10,11 +10,12 @@ import (
 )
 
 type phoneSplitRailItem struct {
-	key    string
-	label  string
-	icon   kit.IconRef
-	active bool
-	onTap  func()
+	key     string
+	label   string
+	icon    kit.IconRef
+	active  bool
+	onTap   func()
+	onClose func()
 }
 
 // RenderPhoneSplitPaneRail renders a compact horizontal capsule bar mirroring
@@ -52,36 +53,7 @@ func (w *Controller) RenderPhoneSplitPaneRail(c *ui.Context, t *ui.Theme, p kit.
 			TrackScroll(&w.PhoneShell.SplitRailScroll).ScrollbarAxes(true, false).Children(func() {
 			ui.Row(c.Key("phone-split-rail-track")).FillHeight().Gap(6).AlignItems(ui.Center).Children(func() {
 				for _, entry := range items {
-					item := entry
-					btn := ui.ButtonBase(c.Key("phone-split-pill-"+item.key)).
-						Height(28).Padding(0, 10).Radius(14).Gap(5).
-						AlignItems(ui.Center).Shrink(0).
-						Role(ui.RoleButton).Label(item.label).AccessSelected(item.active)
-					fg := p.Muted
-					if item.active {
-						btn.Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.35))
-						fg = p.AccentOnContainer
-					} else {
-						btn.Background(surf.SegmentTrackBg).Border(0.5, p.Border)
-						if btn.Pressed() {
-							btn.Background(p.Pressed)
-							fg = p.Text
-						} else if kit.TouchHover(c, btn) {
-							btn.Background(p.Hover)
-							fg = p.Text
-						}
-					}
-					kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
-					btn.Children(func() {
-						item.icon.StandardView(c, fg).Shrink(0)
-						weight := 500
-						if item.active {
-							weight = 600
-						}
-						ui.Text(c, item.label).FontSize(12).FontWeight(weight).TextColor(fg).
-							MaxWidth(132).SingleLine().Ellipsis("…")
-					})
-					kit.BindTouchClick(c, btn, item.onTap)
+					w.renderPhoneSplitRailItem(c, p, tx, entry, surf.SegmentTrackBg, disableMotion)
 				}
 			})
 		})
@@ -129,14 +101,17 @@ func (w *Controller) collectPhoneSplitRailItems(
 	wl *kit.WorkspaceLayout,
 	win *kit.WorkspaceWindow,
 ) (items []phoneSplitRailItem, tiledCount int, rpSurfaceCount int) {
+	var tiledLayer *kit.WindowLayer
 	var tiledIDs []string
 	for _, layer := range win.Layers {
 		if layer != nil && layer.Kind == kit.LayerKindTiled && layer.Layout != nil {
+			tiledLayer = layer
 			kit.CollectLeafBlockIDs(layer.Layout, &tiledIDs)
 			break
 		}
 	}
 	tiledCount = len(tiledIDs)
+	primaryID := w.PhonePrimaryBlockID(win, tiledLayer)
 	seenRP := make(map[string]struct{})
 
 	appendRPBlock := func(rpBlk *kit.UIBlock) {
@@ -150,14 +125,19 @@ func (w *Controller) collectPhoneSplitRailItems(
 		rp := w.RightPanels[rpBlk.ID]
 		if rp == nil || len(rp.Surfaces) == 0 {
 			rpID := rpBlk.ID
+			var onClose func()
+			if tiledCount > 1 || rpID != primaryID {
+				onClose = func() {
+					w.closePhoneSecondaryBlock(c, wl, win, rpID, primaryID)
+				}
+			}
 			items = append(items, phoneSplitRailItem{
-				key:    "blk-" + rpID,
-				label:  w.BlockTitle(tx, rpBlk),
-				icon:   w.BlockIcon(rpBlk),
-				active: win.FocusedBlockID == rpID,
-				onTap: func() {
-					w.focusPhoneSplitLeaf(c, wl, win, rpID)
-				},
+				key:     "blk-" + rpID,
+				label:   w.BlockTitle(tx, rpBlk),
+				icon:    w.BlockIcon(rpBlk),
+				active:  win.FocusedBlockID == rpID,
+				onTap:   func() { w.focusPhoneSplitLeaf(c, wl, win, rpID) },
+				onClose: onClose,
 			})
 			return
 		}
@@ -179,6 +159,11 @@ func (w *Controller) collectPhoneSplitRailItems(
 					w.ActivateRightPanelSurface(rpID, rp, surfItem.ID)
 					w.focusPhoneSplitLeaf(c, wl, win, rpID)
 				},
+				onClose: func() {
+					w.TouchHapticLight(c)
+					w.BlurFocusedInputs(c)
+					w.CloseRightPanelSurface(rpID, rp, surfItem.ID)
+				},
 			})
 		}
 	}
@@ -193,6 +178,12 @@ func (w *Controller) collectPhoneSplitRailItems(
 			continue
 		}
 		blockID := blk.ID
+		var onClose func()
+		if tiledCount > 1 && blockID != primaryID {
+			onClose = func() {
+				w.closePhoneSecondaryBlock(c, wl, win, blockID, primaryID)
+			}
+		}
 		items = append(items, phoneSplitRailItem{
 			key:    "blk-" + blockID,
 			label:  w.BlockTitle(tx, blk),
@@ -201,6 +192,7 @@ func (w *Controller) collectPhoneSplitRailItems(
 			onTap: func() {
 				w.focusPhoneSplitLeaf(c, wl, win, blockID)
 			},
+			onClose: onClose,
 		})
 	}
 
@@ -253,6 +245,120 @@ func (w *Controller) focusPhoneSplitLeaf(c *ui.Context, wl *kit.WorkspaceLayout,
 	if win.ZoomedBlockID != "" && win.ZoomedBlockID != blockID {
 		win.ZoomedBlockID = ""
 	}
+	w.host.RecordWorkspaceNav()
+	c.Services().Invalidate()
+}
+
+func (w *Controller) renderPhoneSplitRailItem(
+	c *ui.Context,
+	p kit.Palette,
+	tx locales.Messages,
+	item phoneSplitRailItem,
+	trackBg ui.Color,
+	disableMotion bool,
+) {
+	fg := p.Muted
+	bg := trackBg
+	borderCol := p.Border
+	if item.active {
+		bg = p.AccentContainer
+		borderCol = p.Accent.Alpha(0.35)
+		fg = p.AccentOnContainer
+	}
+	if item.onClose == nil {
+		btn := ui.ButtonBase(c.Key("phone-split-pill-"+item.key)).
+			Height(28).Padding(0, 10).Radius(14).Gap(5).
+			AlignItems(ui.Center).Shrink(0).
+			Background(bg).Border(0.5, borderCol).
+			Role(ui.RoleButton).Label(item.label).AccessSelected(item.active)
+		if !item.active {
+			if btn.Pressed() {
+				btn.Background(p.Pressed)
+				fg = p.Text
+			} else if kit.TouchHover(c, btn) {
+				btn.Background(p.Hover)
+				fg = p.Text
+			}
+		}
+		kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
+		btn.Children(func() {
+			item.icon.StandardView(c, fg).Shrink(0)
+			weight := 500
+			if item.active {
+				weight = 600
+			}
+			ui.Text(c, item.label).FontSize(12).FontWeight(weight).TextColor(fg).
+				MaxWidth(132).SingleLine().Ellipsis("…")
+		})
+		kit.BindTouchClick(c, btn, item.onTap)
+		return
+	}
+
+	wrap := ui.Row(c.Key("phone-split-pill-wrap-"+item.key)).
+		Height(28).Radius(14).Padding(0, 3, 0, 0).AlignItems(ui.Center).Shrink(0).
+		Background(bg).Border(0.5, borderCol)
+	wrap.Children(func() {
+		btn := ui.ButtonBase(c.Key("phone-split-pill-"+item.key)).
+			Height(28).Padding(0, 5, 0, 10).Radius(14, 0, 0, 14).Gap(5).
+			AlignItems(ui.Center).Shrink(0).
+			Role(ui.RoleButton).Label(item.label).AccessSelected(item.active)
+		if !item.active {
+			if btn.Pressed() {
+				wrap.Background(p.Pressed)
+				fg = p.Text
+			} else if kit.TouchHover(c, btn) {
+				wrap.Background(p.Hover)
+				fg = p.Text
+			}
+		}
+		kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
+		btn.Children(func() {
+			item.icon.StandardView(c, fg).Shrink(0)
+			weight := 500
+			if item.active {
+				weight = 600
+			}
+			ui.Text(c, item.label).FontSize(12).FontWeight(weight).TextColor(fg).
+				MaxWidth(120).SingleLine().Ellipsis("…")
+		})
+		kit.BindTouchClick(c, btn, item.onTap)
+
+		closeLabel := tx.LayoutClosePane() + " " + item.label
+		closeBtn := ui.ButtonBase(c.Key("phone-split-pill-close-"+item.key)).
+			Size(22, 22).Radius(11).Center().Shrink(0).
+			Role(ui.RoleButton).Label(closeLabel).Tooltip(tx.LayoutClosePane())
+		if closeBtn.Pressed() {
+			closeBtn.Background(p.Pressed)
+		} else if kit.TouchHover(c, closeBtn) {
+			closeBtn.Background(p.Hover)
+		}
+		kit.ApplyTouchPressScale(c, closeBtn, 0.9, disableMotion)
+		closeBtn.Children(func() {
+			kit.CloseIcon.StandardView(c, fg)
+		})
+		kit.BindTouchClick(c, closeBtn, item.onClose)
+	})
+}
+
+func (w *Controller) closePhoneSecondaryBlock(
+	c *ui.Context,
+	wl *kit.WorkspaceLayout,
+	win *kit.WorkspaceWindow,
+	blockID string,
+	fallbackFocusID string,
+) {
+	if w == nil || wl == nil || win == nil || blockID == "" {
+		return
+	}
+	w.TouchHapticLight(c)
+	w.BlurFocusedInputs(c)
+	if !wl.CloseBlock(blockID) {
+		return
+	}
+	if fallbackFocusID != "" && wl.Blocks[fallbackFocusID] != nil && (win.FocusedBlockID == "" || wl.Blocks[win.FocusedBlockID] == nil) {
+		win.FocusedBlockID = fallbackFocusID
+	}
+	w.host.SyncAgentAttachments()
 	w.host.RecordWorkspaceNav()
 	c.Services().Invalidate()
 }

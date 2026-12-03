@@ -86,9 +86,11 @@ func (w *Controller) resolvePhoneThreadNavMeta(tx locales.Messages, wl *kit.Work
 	if meta.chatBlk == nil {
 		meta.chatBlk = wl.Blocks[win.FocusedBlockID]
 	}
-	meta.menuBlk = meta.chatBlk
-	if meta.menuBlk == nil {
+	if win.FocusedBlockID != "" {
 		meta.menuBlk = wl.Blocks[win.FocusedBlockID]
+	}
+	if meta.menuBlk == nil {
+		meta.menuBlk = meta.chatBlk
 	}
 	if meta.menuBlk == nil && len(meta.tiledIDs) > 0 {
 		meta.menuBlk = wl.Blocks[meta.tiledIDs[0]]

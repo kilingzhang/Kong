@@ -164,10 +164,7 @@ func (ctrl *Controller) RenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m
 					v.Staging.SurfaceSized = true
 					v.Staging.surfaceSizedAt = wallNow
 				}
-				if v.PendingFocus {
-					v.PendingFocus = false
-					v.viewHandle.Focus(c)
-				}
+				v.StepKeyboardFocus(c)
 				if v.Staging.PendingInput != "" && !(termHasInfo && termInfo.Exited) {
 					waited := wallNow.Sub(v.Staging.surfaceSizedAt)
 					if waited >= 25*time.Millisecond && readyForStagedInput(v.Term, termInfo.Shell, v.Staging.pendingStale, waited) {
@@ -185,9 +182,8 @@ func (ctrl *Controller) RenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m
 						c.After(30 * time.Millisecond)
 					}
 				}
-				if termEl.Pressed() {
-					v.UnreadBell = false
-					v.viewHandle.Focus(c)
+				if termEl.Clicked() {
+					v.RequestKeyboardFocus(c)
 				}
 				if v.Staging.FindOpen {
 					ctrl.renderFindOverlay(c, p, m, tx, meta.BlockID, v)

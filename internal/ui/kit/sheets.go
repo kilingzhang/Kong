@@ -30,12 +30,13 @@ func ApplyMobileSheetGlass(c *ui.Context, panel ui.Element, bg ui.Color) bool {
 }
 
 type PhonePopoverSheetOpts struct {
-	Key         string
-	Open        *bool
-	Title       string
-	SheetBg     ui.Color
-	BorderCol   ui.Color
-	OnOpenSheet func()
+	Key              string
+	Open             *bool
+	Title            string
+	SheetBg          ui.Color
+	BorderCol        ui.Color
+	DragHeaderHeight float32
+	OnOpenSheet      func()
 }
 
 type AdaptiveSheetDragKey struct{ Key string }
@@ -144,10 +145,16 @@ func PhonePopoverOrSheet(c *ui.Context, anchor ui.Element, opts PhonePopoverShee
 	if st.expanded {
 		bounds = ui.Rect{Y: -20, H: closedY + 20}
 	}
+	var startBounds *ui.Rect
+	if opts.DragHeaderHeight > 0 {
+		b := ui.Rect{X: 0, Y: 0, W: 10000, H: opts.DragHeaderHeight}
+		startBounds = &b
+	}
 	dragOpts := ui.DraggableOptions{
-		Axis:      ui.Vertical,
-		Bounds:    &bounds,
-		Animation: MobileSheetAnim(c),
+		Axis:        ui.Vertical,
+		Bounds:      &bounds,
+		StartBounds: startBounds,
+		Animation:   MobileSheetAnim(c),
 		Snap: func(pt ui.Point) ui.Point {
 			if pt.Y <= -GestureSheetExpandThreshold && !st.expanded {
 				st.expanded = true

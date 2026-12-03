@@ -546,3 +546,134 @@ func TestMobileWorkspaceSplitMotionPinHandoffNoPanic(t *testing.T) {
 		}
 	}
 }
+
+func TestMobileWorkspaceSheetCloseButtonAndBodyScrollIsolation(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+
+	a, svc, proj, _, _, _ := newMobileAdaptiveTestApp(t, false)
+	t.Cleanup(a.term.Shutdown)
+	gw := a.setTestAgentService(svc)
+	setupWT2GatewayGitAndFS(t, a, gw, proj.RootPath, "main", 2)
+	tx := a.msg()
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		renderWT2PhoneHarness(a, c)
+	}, 390, 844, ui.TesterOptions{
+		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false},
+	})
+	tt.Frame()
+
+	a.wsCtrl().PhoneShell.ActiveModal = kit.PhoneModalWorkspace
+	a.wsCtrl().PhoneShell.WorkspaceSheetTab = kit.PhoneWSFiles
+	for i := 0; i < 10; i++ {
+		tt.Advance(32 * time.Millisecond)
+		tt.Frame()
+	}
+	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalWorkspace {
+		t.Fatalf("expected workspace sheet open, got %v", a.wsCtrl().PhoneShell.ActiveModal)
+	}
+
+	// Explicit close button closes the Workspace sheet cleanly.
+	if err := tt.Click(tx.UsageClose()); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 12; i++ {
+		tt.Advance(32 * time.Millisecond)
+		tt.Frame()
+	}
+	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalNone {
+		t.Fatalf("expected UsageClose button to dismiss Workspace sheet, got %v", a.wsCtrl().PhoneShell.ActiveModal)
+	}
+
+	// Re-open sheet: dragging vertically inside the sheet body must NOT dismiss the sheet,
+	// whereas dragging from the top grabber/header region MUST dismiss it.
+	a.wsCtrl().PhoneShell.ActiveModal = kit.PhoneModalWorkspace
+	for i := 0; i < 12; i++ {
+		tt.Advance(32 * time.Millisecond)
+		tt.Frame()
+	}
+	dlg, ok := tt.AccessByRole(ui.RoleDialog, tx.MobileWorkspacePill())
+	if !ok {
+		t.Fatal("expected Workspace dialog bounds")
+	}
+
+	bodyY := dlg.Bounds.Y + 200
+	tt.FingerDown(dlg.Bounds.X+dlg.Bounds.W/2, bodyY)
+	tt.FingerMove(dlg.Bounds.X+dlg.Bounds.W/2, bodyY+260)
+	tt.FingerUp(dlg.Bounds.X+dlg.Bounds.W/2, bodyY+260)
+	for i := 0; i < 12; i++ {
+		tt.Advance(32 * time.Millisecond)
+		tt.Frame()
+	}
+	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalWorkspace {
+		t.Fatal("vertical touch drag inside workspace sheet body should not dismiss the sheet")
+	}
+
+	hdrY := dlg.Bounds.Y + 20
+	tt.FingerDown(dlg.Bounds.X+dlg.Bounds.W/2, hdrY)
+	tt.FingerMove(dlg.Bounds.X+dlg.Bounds.W/2, hdrY+280)
+	tt.FingerUp(dlg.Bounds.X+dlg.Bounds.W/2, hdrY+280)
+	for i := 0; i < 12; i++ {
+		tt.Advance(32 * time.Millisecond)
+		tt.Frame()
+	}
+	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalNone {
+		t.Fatalf("dragging workspace sheet header downward should dismiss the sheet, got %v", a.wsCtrl().PhoneShell.ActiveModal)
+	}
+}
+
+func TestMobileSplitPaneRailAndOverflowCloseSecondaryTerminal(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+
+	a, svc, proj, _, chatBlk, _ := newMobileAdaptiveTestApp(t, false)
+	t.Cleanup(a.term.Shutdown)
+	gw := a.setTestAgentService(svc)
+	setupWT2GatewayGitAndFS(t, a, gw, proj.RootPath, "main", 0)
+	tx := a.msg()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+
+	termID := wl.SplitBlockWithPercent(chatBlk.ID, "horizontal", kit.BlockKindTerminal, 60)
+	diffID := wl.SplitBlockWithPercent(termID, "vertical", kit.BlockKindGitChanges, 50)
+	if termID == "" || diffID == "" {
+		t.Fatalf("failed to create 3-pane split layout: termID=%q diffID=%q", termID, diffID)
+	}
+	win.FocusedBlockID = termID
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		renderWT2PhoneHarness(a, c)
+	}, 390, 844, ui.TesterOptions{
+		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
+	})
+	tt.Frame()
+
+	// Focusing the terminal pane and choosing Close Pane from the thread nav overflow menu
+	// must close the terminal pane itself (never the primary chat pane).
+	if err := tt.Click(tx.LayoutPaneActions()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(tx.LayoutClosePane()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if wl.Blocks[termID] != nil {
+		t.Fatalf("expected focused secondary terminal %q to close via overflow menu", termID)
+	}
+	if wl.Blocks[chatBlk.ID] == nil {
+		t.Fatal("primary chat pane must remain open when closing secondary terminal")
+	}
+
+	// Next, close the remaining diff pane directly via its inline pill close button on the split rail.
+	diffTitle := a.wsCtrl().BlockTitle(tx, wl.Blocks[diffID])
+	if err := tt.Click(tx.LayoutClosePane() + " " + diffTitle); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if wl.Blocks[diffID] != nil {
+		t.Fatalf("expected diff pane %q to close via split rail close button", diffID)
+	}
+	if win.FocusedBlockID != chatBlk.ID {
+		t.Fatalf("expected focus to return to primary chat %q, got %q", chatBlk.ID, win.FocusedBlockID)
+	}
+}

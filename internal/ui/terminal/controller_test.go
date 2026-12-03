@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/vt"
 	"github.com/egoist/mygo/ui"
@@ -25,7 +26,10 @@ func TestTerminalTouchAccessoryBar(t *testing.T) {
 	fh := newFakeHost()
 	ctrl := New(fh)
 	tx := fh.Msg()
-	var st TouchState
+	st := NewTouchState()
+	if !st.FitScreenCols {
+		t.Fatal("expected NewTouchState to default FitScreenCols=true for phone viewports")
+	}
 	type keyEvt struct {
 		code rune
 		mods vt.KeyMod
@@ -64,29 +68,46 @@ func TestTerminalTouchAccessoryBar(t *testing.T) {
 	// Tap visible keys on 390pt viewport, then scroll horizontally across the accessory bar for trailing keys.
 	tt.SetClipboard("ls -la")
 	visibleKeys := []string{
-		tx.TerminalKeyCtrlC(), tx.TerminalKeyCtrlD(), "↑", "↓",
+		tx.TerminalKeyCtrlC(), tx.TerminalKeyCtrlD(), "↑",
 	}
 	for _, label := range visibleKeys {
 		if err := tt.Click(label); err != nil {
 			t.Fatalf("click %q: %v", label, err)
 		}
 	}
-	// Scroll ScrollHorizontal bar rightward (+dx) to reveal arrow/symbol/Paste/Dismiss keys.
-	tt.Move(200, 24)
-	tt.Scroll(200, 24, 240, 0)
+	// Scroll ScrollHorizontal bar rightward (+dx) to reveal arrow/symbol/Paste/Cols/Dismiss keys.
+	tt.Move(160, 24)
+	tt.Scroll(160, 24, 240, 0)
 	tt.Frame()
-	for _, label := range []string{"←", "→", "/", "-", "|"} {
+	for _, label := range []string{"↓", "←", "→", "/", "-", "|"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatalf("click scrolled key %q: %v", label, err)
 		}
 	}
-	tt.Move(200, 24)
-	tt.Scroll(200, 24, 260, 0)
+	tt.Move(160, 24)
+	tt.Scroll(160, 24, 300, 0)
 	tt.Frame()
-	for _, label := range []string{"~", tx.TerminalKeyPaste(), tx.TerminalKeyDismissKB()} {
+	for _, label := range []string{"~", tx.TerminalKeyPaste(), tx.TerminalKeyCols80(), tx.TerminalKeyDismissKB()} {
 		if err := tt.Click(label); err != nil {
 			t.Fatalf("click trailing key %q: %v", label, err)
 		}
+	}
+	if st.FitScreenCols {
+		t.Fatal("expected clicking TerminalKeyCols80 to switch FitScreenCols to false")
+	}
+	if err := tt.Click(tx.TerminalKeyColsFit()); err != nil {
+		t.Fatalf("click toggle back %q: %v", tx.TerminalKeyColsFit(), err)
+	}
+	if !st.FitScreenCols {
+		t.Fatal("expected clicking TerminalKeyColsFit to restore FitScreenCols to true")
+	}
+	// Tap pinned keyboard summon button on the right edge.
+	beforeKB := focusCount
+	if err := tt.Click(tx.TerminalInput()); err != nil {
+		t.Fatalf("click pinned keyboard button %q: %v", tx.TerminalInput(), err)
+	}
+	if focusCount != beforeKB+1 {
+		t.Fatalf("expected pinned keyboard button to request focus, got before=%d after=%d", beforeKB, focusCount)
 	}
 	if len(pasted) != 1 || pasted[0] != "ls -la" {
 		t.Fatalf("expected paste action to receive clipboard text, got %+v", pasted)
@@ -100,6 +121,84 @@ func TestTerminalTouchAccessoryBar(t *testing.T) {
 	if focusCount < len(visibleKeys) {
 		t.Fatalf("expected key taps to return focus to terminal input, focusCount=%d", focusCount)
 	}
+}
+
+func TestTerminalRequestKeyboardFocusMultiFrame(t *testing.T) {
+	fh := newFakeHost()
+	ctrl := New(fh)
+	v := ctrl.EnsureView("blk-ime")
+	tx := fh.Msg()
+	var typed string
+	val := ""
+	requestTap := false
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			if requestTap {
+				requestTap = false
+				v.RequestKeyboardFocus(c)
+			}
+			btn := ui.Button(c.Key("summon-kb"), "Summon")
+			if btn.Clicked() {
+				v.RequestKeyboardFocus(c)
+			}
+			ui.TextInputBase(c.Key("term-input"), &val).Bind(&v.viewHandle).FocusBind(&v.Staging.focusBind, true).
+				FillWidth().Height(1).Opacity(0.01).Label(tx.TerminalInput()).
+				OnChange(func() {
+					typed += val
+					val = ""
+				})
+			v.StepKeyboardFocus(c)
+		})
+	}, 390, 200, ui.TesterOptions{
+		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
+	})
+	tt.Frame()
+
+	if err := tt.Click("Summon"); err != nil {
+		t.Fatal(err)
+	}
+	// Frame 1 claims focus with wantShowKB active; Frame 2 re-focuses an already-focused TextInput and clears wantShowKB.
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+	if !tt.Focused(tx.TerminalInput()) {
+		t.Fatal("expected term-input to hold focus after RequestKeyboardFocus")
+	}
+	if v.Staging.wantShowKB {
+		t.Fatal("expected wantShowKB to clear once term-input holds focus on Frame 2")
+	}
+	tt.Type("echo")
+	tt.Frame()
+	if typed != "echo" {
+		t.Fatalf("expected typed characters to reach term-input, got %q", typed)
+	}
+
+	ctrl.BlurAllViews(nil)
+	tt.Frame()
+	if v.Staging.focusBind {
+		t.Fatal("expected BlurAllViews to clear focusBind")
+	}
+	requestTap = true
+	tt.Frame()
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+	if !tt.Focused(tx.TerminalInput()) {
+		t.Fatal("expected term-input to regain focus after BlurAllViews + RequestKeyboardFocus")
+	}
+}
+
+func TestMobileTerminalRowMetricsFitsEmoji(t *testing.T) {
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		effLH, rowH := mobileRowMetrics(c, "monospace", 13, 1.15)
+		if effLH < 1.35 {
+			t.Fatalf("expected expanded line height >= 1.35 for mobile readability, got %v", effLH)
+		}
+		_, emojiH := c.MeasureText(0, ui.Span{Text: "Kong on \\ main[!?⇡]via 🐹 v1.27.3", Font: "monospace", Size: 13})
+		if rowH < emojiH+4 {
+			t.Fatalf("expected mobile rowH (%.2f) >= measured emoji prompt height (%.2f)+4", rowH, emojiH)
+		}
+	}, 390, 120, ui.TesterOptions{})
+	tt.Frame()
 }
 
 func TestColorHelpersAndShellTheme(t *testing.T) {

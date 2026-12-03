@@ -75,11 +75,12 @@ func (w *Controller) RenderPhoneWorkspaceSheet(c *ui.Context, t *ui.Theme, p kit
 	}
 
 	kit.PhonePopoverOrSheet(c, ui.Element{}, kit.PhonePopoverSheetOpts{
-		Key:       sheetKey,
-		Open:      &sync.open,
-		Title:     tx.MobileWorkspacePill(),
-		SheetBg:   surf.PopoverBg,
-		BorderCol: surf.PopoverBorder,
+		Key:              sheetKey,
+		Open:             &sync.open,
+		Title:            tx.MobileWorkspacePill(),
+		SheetBg:          surf.PopoverBg,
+		BorderCol:        surf.PopoverBorder,
+		DragHeaderHeight: 112,
 	}, func(panel ui.Element, _ bool) {
 		wl := w.EnsureLayout()
 		win := wl.ActiveWindow()
@@ -99,7 +100,13 @@ func (w *Controller) RenderPhoneWorkspaceSheet(c *ui.Context, t *ui.Theme, p kit
 				paneW = b.W - 28
 			}
 		}
-		bodyH := min(max(float32(300), winH*0.54), max(float32(300), winH-top-bottom-150))
+		maxSheetBodyH := winH - max(float32(20), top+4) - bottom - 148
+		var bodyH float32
+		if bottom >= kit.KeyboardIMEThreshold {
+			bodyH = max(float32(150), min(winH*0.54, maxSheetBodyH))
+		} else {
+			bodyH = min(max(float32(300), winH*0.54), max(float32(240), maxSheetBodyH))
+		}
 
 		ui.Column(c.Key("phone-ws-body")).FillWidth().Height(bodyH).MinWidth(0).MinHeight(0).Clip().Children(func() {
 			switch bodyTab {
@@ -176,6 +183,26 @@ func (w *Controller) renderPhoneWorkspaceSheetHeader(
 				}
 				w.PhoneShell.SplitTopKind = pinTarget
 			}
+			closeSheet()
+			c.Services().Invalidate()
+		})
+
+		closeBtn := ui.ButtonBase(c.Key("phone-ws-close-btn")).Size(32, 32).Radius(16).
+			Center().Shrink(0).Role(ui.RoleButton).Label(tx.UsageClose()).Tooltip(tx.UsageClose())
+		closeBg := p.Text.Alpha(0.07)
+		if closeBtn.Pressed() {
+			closeBg = p.Pressed
+		} else if kit.TouchHover(c, closeBtn) {
+			closeBg = p.Hover
+		}
+		closeBtn.Background(closeBg)
+		kit.ApplyTouchPressScale(c, closeBtn, 0.92, disableMotion)
+		closeBtn.Children(func() {
+			kit.CloseIcon.StandardView(c, p.Muted)
+		})
+		kit.BindTouchClick(c, closeBtn, func() {
+			w.TouchHapticLight(c)
+			w.BlurFocusedInputs(c)
 			closeSheet()
 			c.Services().Invalidate()
 		})

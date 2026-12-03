@@ -29,33 +29,68 @@ func (w *Controller) RenderPhoneSplitOverviewSheet(c *ui.Context, t *ui.Theme, p
 	}
 
 	kit.PhonePopoverOrSheet(c, ui.Element{}, kit.PhonePopoverSheetOpts{
-		Key:       sheetKey,
-		Open:      &sync.open,
-		Title:     tx.MobileSplitOverviewTitle(),
-		SheetBg:   surf.PopoverBg,
-		BorderCol: surf.PopoverBorder,
+		Key:              sheetKey,
+		Open:             &sync.open,
+		Title:            tx.MobileSplitOverviewTitle(),
+		SheetBg:          surf.PopoverBg,
+		BorderCol:        surf.PopoverBorder,
+		DragHeaderHeight: 84,
 	}, func(_ ui.Element, _ bool) {
 		wl := w.EnsureLayout()
 		win := wl.ActiveWindow()
 		var tiled *kit.WindowLayer
+		var tiledIDs []string
 		if win != nil {
 			for _, layer := range win.Layers {
 				if layer != nil && layer.Kind == kit.LayerKindTiled && layer.Layout != nil {
 					tiled = layer
+					kit.CollectLeafBlockIDs(layer.Layout, &tiledIDs)
 					break
 				}
 			}
 		}
+		primaryID := w.PhonePrimaryBlockID(win, tiled)
 
 		ui.Column(c.Key("phone-split-overview-hdr")).FillWidth().Padding(0, 2).Gap(3).Shrink(0).Children(func() {
-			ui.Text(c, tx.MobileSplitOverviewTitle()).FontSize(16).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Row(c.Key("phone-split-overview-title-row")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tx.MobileSplitOverviewTitle()).FontSize(16).FontWeight(600).TextColor(p.Text).
+					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				closeBtn := ui.ButtonBase(c.Key("phone-split-overview-close")).Size(32, 32).Radius(16).
+					Center().Shrink(0).Role(ui.RoleButton).Label(tx.UsageClose()).Tooltip(tx.UsageClose())
+				closeBg := p.Text.Alpha(0.07)
+				if closeBtn.Pressed() {
+					closeBg = p.Pressed
+				} else if kit.TouchHover(c, closeBtn) {
+					closeBg = p.Hover
+				}
+				closeBtn.Background(closeBg)
+				kit.ApplyTouchPressScale(c, closeBtn, 0.92, disableMotion)
+				closeBtn.Children(func() {
+					kit.CloseIcon.StandardView(c, p.Muted)
+				})
+				kit.BindTouchClick(c, closeBtn, func() {
+					w.TouchHapticLight(c)
+					closeSheet()
+					c.Services().Invalidate()
+				})
+			})
 			ui.Text(c, tx.MobileSplitOverviewDesc()).FontSize(12).TextColor(p.Muted)
 		})
 
 		ui.Box(c.Key("phone-split-overview-map")).FillWidth().Height(188).Padding(8).Radius(14).
 			Background(p.SurfaceSubtle).Border(0.5, p.Border).Shrink(0).Children(func() {
 			if win != nil && tiled != nil && tiled.Layout != nil {
-				w.renderPhoneSplitMiniTree(c, p, tx, wl, win, tiled.Layout, closeSheet)
+				w.renderPhoneSplitMiniTree(c, phoneSplitMiniTreeArgs{
+					pal:           p,
+					tx:            tx,
+					wl:            wl,
+					win:           win,
+					node:          tiled.Layout,
+					primaryID:     primaryID,
+					tiledCount:    len(tiledIDs),
+					disableMotion: disableMotion,
+					closeSheet:    closeSheet,
+				})
 			}
 		})
 
@@ -65,15 +100,21 @@ func (w *Controller) RenderPhoneSplitOverviewSheet(c *ui.Context, t *ui.Theme, p
 	w.endPhoneModalSheet(c, sheetKey, sync, kit.PhoneModalSplitOverview)
 }
 
-func (w *Controller) renderPhoneSplitMiniTree(
-	c *ui.Context,
-	p kit.Palette,
-	tx locales.Messages,
-	wl *kit.WorkspaceLayout,
-	win *kit.WorkspaceWindow,
-	node *kit.SplitNode,
-	closeSheet func(),
-) {
+type phoneSplitMiniTreeArgs struct {
+	pal           kit.Palette
+	tx            locales.Messages
+	wl            *kit.WorkspaceLayout
+	win           *kit.WorkspaceWindow
+	node          *kit.SplitNode
+	primaryID     string
+	tiledCount    int
+	disableMotion bool
+	closeSheet    func()
+}
+
+func (w *Controller) renderPhoneSplitMiniTree(c *ui.Context, args phoneSplitMiniTreeArgs) {
+	p, tx, wl, win, node := args.pal, args.tx, args.wl, args.win, args.node
+	primaryID, tiledCount, disableMotion, closeSheet := args.primaryID, args.tiledCount, args.disableMotion, args.closeSheet
 	if node == nil {
 		return
 	}
@@ -86,36 +127,63 @@ func (w *Controller) renderPhoneSplitMiniTree(
 			icon = w.BlockIcon(blk)
 		}
 		focused := win.FocusedBlockID == node.BlockID
-		leafBtn := ui.ButtonBase(c.Key("phone-split-mini-leaf-"+node.BlockID)).
-			Fill().Radius(10).Padding(6).Center().Clip().
-			Role(ui.RoleButton).Label(title).AccessSelected(focused)
-		fg := p.Text
-		iconCol := p.Muted
-		if focused {
-			leafBtn.Background(p.AccentContainer).Border(1.5, p.Accent)
-			fg = p.AccentOnContainer
-			iconCol = p.Accent
-		} else {
-			leafBtn.Background(p.Pane).Border(1, p.Border)
-			if leafBtn.Pressed() {
-				leafBtn.Background(p.Pressed)
-			}
-		}
-		leafBtn.Children(func() {
-			ui.Column(c).FillWidth().Center().Gap(4).Children(func() {
-				icon.StandardView(c, iconCol)
-				weight := 500
-				if focused {
-					weight = 600
-				}
-				ui.Text(c, title).FontSize(11.5).FontWeight(weight).TextColor(fg).
-					SingleLine().Ellipsis("…").MaxWidthPercent(100)
-			})
-		})
 		targetID := node.BlockID
-		kit.BindTouchClick(c, leafBtn, func() {
-			w.focusPhoneSplitLeaf(c, wl, win, targetID)
-			closeSheet()
+		canClose := tiledCount > 1 && targetID != primaryID
+		wrap := ui.Box(c.Key("phone-split-mini-wrap-" + targetID)).Fill()
+		wrap.Children(func() {
+			leafBtn := ui.ButtonBase(c.Key("phone-split-mini-leaf-"+targetID)).
+				Fill().Radius(10).Padding(6).Center().Clip().
+				Role(ui.RoleButton).Label(title).AccessSelected(focused)
+			fg := p.Text
+			iconCol := p.Muted
+			if focused {
+				leafBtn.Background(p.AccentContainer).Border(1.5, p.Accent)
+				fg = p.AccentOnContainer
+				iconCol = p.Accent
+			} else {
+				leafBtn.Background(p.Pane).Border(1, p.Border)
+				if leafBtn.Pressed() {
+					leafBtn.Background(p.Pressed)
+				}
+			}
+			leafBtn.Children(func() {
+				ui.Column(c).FillWidth().Center().Gap(4).Children(func() {
+					icon.StandardView(c, iconCol)
+					weight := 500
+					if focused {
+						weight = 600
+					}
+					ui.Text(c, title).FontSize(11.5).FontWeight(weight).TextColor(fg).
+						SingleLine().Ellipsis("…").MaxWidthPercent(100)
+				})
+			})
+			kit.BindTouchClick(c, leafBtn, func() {
+				w.focusPhoneSplitLeaf(c, wl, win, targetID)
+				closeSheet()
+			})
+
+			if canClose {
+				closeBtn := ui.ButtonBase(c.Key("phone-split-mini-close-"+targetID)).
+					Absolute().Top(4).Right(4).Size(24, 24).Radius(12).Center().
+					Role(ui.RoleButton).Label(tx.LayoutClosePane() + " " + title).Tooltip(tx.LayoutClosePane())
+				closeBg := p.Text.Alpha(0.08)
+				if closeBtn.Pressed() {
+					closeBg = p.Pressed
+				} else if kit.TouchHover(c, closeBtn) {
+					closeBg = p.Hover
+				}
+				closeBtn.Background(closeBg)
+				kit.ApplyTouchPressScale(c, closeBtn, 0.9, disableMotion)
+				closeBtn.Children(func() {
+					kit.CloseIcon.StandardView(c, fg)
+				})
+				kit.BindTouchClick(c, closeBtn, func() {
+					w.closePhoneSecondaryBlock(c, wl, win, targetID, primaryID)
+					if tiledCount <= 2 {
+						closeSheet()
+					}
+				})
+			}
 		})
 		return
 	}
@@ -129,23 +197,28 @@ func (w *Controller) renderPhoneSplitMiniTree(
 		pct = 85
 	}
 
+	childArgs := func(n *kit.SplitNode) phoneSplitMiniTreeArgs {
+		next := args
+		next.node = n
+		return next
+	}
 	if node.Direction == "vertical" {
 		ui.Column(c.Key("phone-split-mini-v-"+node.ID)).Fill().Gap(6).Children(func() {
 			ui.Box(c).FillWidth().Grow(pct).Basis(0).MinHeight(0).Children(func() {
-				w.renderPhoneSplitMiniTree(c, p, tx, wl, win, node.First, closeSheet)
+				w.renderPhoneSplitMiniTree(c, childArgs(node.First))
 			})
 			ui.Box(c).FillWidth().Grow(100-pct).Basis(0).MinHeight(0).Children(func() {
-				w.renderPhoneSplitMiniTree(c, p, tx, wl, win, node.Second, closeSheet)
+				w.renderPhoneSplitMiniTree(c, childArgs(node.Second))
 			})
 		})
 		return
 	}
 	ui.Row(c.Key("phone-split-mini-h-"+node.ID)).Fill().Gap(6).Children(func() {
 		ui.Box(c).FillHeight().Grow(pct).Basis(0).MinWidth(0).Children(func() {
-			w.renderPhoneSplitMiniTree(c, p, tx, wl, win, node.First, closeSheet)
+			w.renderPhoneSplitMiniTree(c, childArgs(node.First))
 		})
 		ui.Box(c).FillHeight().Grow(100-pct).Basis(0).MinWidth(0).Children(func() {
-			w.renderPhoneSplitMiniTree(c, p, tx, wl, win, node.Second, closeSheet)
+			w.renderPhoneSplitMiniTree(c, childArgs(node.Second))
 		})
 	})
 }

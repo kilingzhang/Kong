@@ -89,8 +89,9 @@ func (*Controller) newClientTerminal(_ string, conn *kongrpc.StreamConn, _ strin
 	emulator.SetScrollbackSize(2000)
 	return &PaneTerminal{
 		conn: conn, vt: emulator, done: make(chan struct{}), work: make(chan func(), 128),
-		out:  make(chan []byte, 64),
-		list: ui.ListState{FollowEnd: true},
+		out:   make(chan []byte, 64),
+		touch: NewTouchState(),
+		list:  ui.ListState{FollowEnd: true},
 	}, appliedStructuralOpts{}, nil
 }
 
@@ -255,6 +256,10 @@ func (t *PaneTerminal) sendKey(code rune, mods vt.KeyMod) {
 }
 
 func (t *PaneTerminal) sendSize(size kongproto.ResizeParams) {
+	if size.Cols <= 0 || size.Rows <= 0 {
+		return
+	}
+	t.Resize(size.Cols, size.Rows)
 	if size != t.lastSize && t.queue(func() {
 		_ = t.conn.ResizePixels(size.Cols, size.Rows, size.CellWidth, size.CellHeight)
 	}) {
@@ -369,6 +374,7 @@ func (t *PaneTerminal) row(y int, theme *Theme) []ui.Span {
 
 func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView) ui.Element {
 	term := v.Term
+	term.touch.ensureDefaults()
 	tx := ctrl.host.Tx(c)
 	th := ctrl.appTheme(ctrl.ResolvedShellDark(c.Theme().Dark))
 	font := ctrl.fontFromPrefs()
@@ -377,57 +383,83 @@ func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView
 	}
 	cellW, _ := c.MeasureText(0, ui.Span{Text: "M", Font: font.Family, Size: font.Size})
 	cellW = max(cellW*font.CellWidth, 1)
-	lineH := max(font.Size*font.LineHeight, 1)
+	effLineH, rowH := mobileRowMetrics(c, font.Family, font.Size, font.LineHeight)
 	surface := ui.Column(c).Fill().MinHeight(0).Background(th.Background)
 	touch := ctrl.host.UseTouchUI(c)
+	const padX = float32(10)
+	const padY = float32(6)
 	surface.Children(func() {
+		gridWrap := ui.Box(c.Key("term-grid-wrap")).Grow(1).FillWidth().MinHeight(0)
+		bounds := gridWrap.LayoutBounds()
+		didPostLayout := ui.Local(gridWrap, "term-post-layout", func() bool { return false })
+		if bounds.W <= 2*padX || bounds.H <= 2*padY {
+			if !*didPostLayout {
+				*didPostLayout = true
+				c.After(16 * time.Millisecond)
+			}
+		} else {
+			*didPostLayout = false
+		}
+		cols := mobileCols(bounds.W-2*padX, cellW, term.touch.FitScreenCols)
+		rows := max(1, int((bounds.H-2*padY)/rowH))
+		if bounds.W > 2*padX && bounds.H > 2*padY {
+			term.sendSize(kongproto.ResizeParams{
+				Cols: cols, Rows: rows,
+				CellWidth: max(1, int(cellW)), CellHeight: max(1, int(rowH)),
+			})
+		}
 		term.mu.Lock()
 		n := term.vt.ScrollbackLen() + term.vt.Height()
 		term.mu.Unlock()
-		gridWrap := ui.Box(c.Key("term-grid-wrap")).Grow(1).FillWidth().MinHeight(0)
-		bounds := gridWrap.Bounds()
-		cols := mobileCols(bounds.W-16, cellW, term.touch.FitScreenCols)
-		if bounds.W > 16 && bounds.H > 0 {
-			term.sendSize(kongproto.ResizeParams{
-				Cols: cols, Rows: max(1, int(bounds.H/lineH)),
-				CellWidth: max(1, int(cellW)), CellHeight: max(1, int(lineH)),
-			})
-		}
-		if gridWrap.Pressed() {
-			v.Staging.focusBind = true
-			v.PendingFocus = true
-			v.viewHandle.Focus(c)
-		}
+		tappedGrid := false
 		renderGridList := func(list ui.Element) {
 			list.Rows(func(row ui.ListRow) {
-				line := ui.Box(c).FillWidth().Height(lineH).Clip()
+				line := ui.Row(c).FillWidth().MinHeight(rowH).AlignItems(ui.Center)
 				if len(term.searchMatches) != 0 && term.searchMatches[term.selectedMatch] == row.Index {
 					line.Background(th.SearchSelected.Alpha(.25))
 				}
+				var rowTxt ui.Element
 				line.Children(func() {
-					ui.RichText(c, term.row(row.Index, th)...).Font(font.Family).FontSize(font.Size).
-						LineHeight(font.LineHeight).SingleLine().Selectable()
+					rowTxt = ui.RichText(c, term.row(row.Index, th)...).Font(font.Family).FontSize(font.Size).
+						LineHeight(effLineH).SingleLine().Selectable()
 				})
+				if rowTxt.Valid() && rowTxt.Clicked() && !rowTxt.DoubleClicked() {
+					tappedGrid = true
+				}
+				if line.Clicked() && !line.DoubleClicked() {
+					tappedGrid = true
+				}
 			})
 		}
 		gridWrap.Children(func() {
-			listW := float32(cols)*cellW + 16
-			if !term.touch.FitScreenCols && bounds.W > 16 && listW > bounds.W {
+			listW := float32(cols)*cellW + 2*padX
+			var list ui.Element
+			if !term.touch.FitScreenCols && bounds.W > 2*padX && listW > bounds.W {
 				ui.ScrollHorizontal(c.Key("term-grid-x")).Fill().MinWidth(0).Children(func() {
-					list := ui.List(c.Key("term-grid"), &term.list, n).Width(listW).FillHeight().PaddingX(8).Clip()
+					list = ui.List(c.Key("term-grid"), &term.list, n).Width(listW).FillHeight().Padding(padY, padX).Clip()
 					renderGridList(list)
 				})
 			} else {
-				list := ui.List(c.Key("term-grid"), &term.list, n).Fill().PaddingX(8).Clip()
+				list = ui.List(c.Key("term-grid"), &term.list, n).Fill().Padding(padY, padX).Clip()
 				renderGridList(list)
 			}
+			if list.Valid() && list.Clicked() && !list.DoubleClicked() {
+				tappedGrid = true
+			}
 		})
+		if gridWrap.Clicked() && !gridWrap.DoubleClicked() {
+			tappedGrid = true
+		}
+		if tappedGrid {
+			ctrl.host.TouchHapticSelection(c)
+			v.RequestKeyboardFocus(c)
+		}
 
 		if touch {
 			ctrl.renderTouchKeys(c, p, term, &v.viewHandle, v)
 		}
-		in := ui.TextInputBase(c.Key("term-input"), &term.input).Bind(&v.viewHandle).FocusBind(&v.Staging.focusBind, true).FillWidth().
-			Height(2).Padding(0).Opacity(0).Font(font.Family).FontSize(font.Size).
+		ui.TextInputBase(c.Key("term-input"), &term.input).Bind(&v.viewHandle).FocusBind(&v.Staging.focusBind, true).FillWidth().
+			Height(1).Padding(0).Opacity(0.01).Font(font.Family).FontSize(font.Size).
 			Label(tx.TerminalInput()).TextColor(th.Foreground).
 			ReturnKey(ui.ReturnGo).OnPaste(func(text string) bool {
 			term.Paste(text)
@@ -437,12 +469,6 @@ func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView
 			term.input = ""
 			term.touch.dispatchTextInput(text, term.sendKey, term.sendText)
 		}).OnSubmit(func() { term.sendKey(vt.KeyEnter, 0) })
-		_ = in
-		if v.PendingFocus {
-			v.PendingFocus = false
-			v.Staging.focusBind = true
-			v.viewHandle.Focus(c)
-		}
 	})
 	return surface
 }
@@ -486,7 +512,8 @@ func (ctrl *Controller) renderTouchKeys(c *ui.Context, p kit.Palette, term *Pane
 		Paste:    term.Paste,
 		Focus: func() {
 			if v != nil {
-				v.Staging.focusBind = true
+				v.RequestKeyboardFocus(c)
+				return
 			}
 			input.Focus(c)
 		},

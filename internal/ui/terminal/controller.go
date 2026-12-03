@@ -61,6 +61,7 @@ type InputFindState struct {
 	lastStagedCmd    string
 	lastStagedAt     time.Time
 	focusBind        bool
+	wantShowKB       bool
 	FindOpen         bool
 	FindQuery        string
 	findHandle       ui.Handle
@@ -123,6 +124,43 @@ func (c *Controller) EnsureView(blockID string) *BlockView {
 	return v
 }
 
+// RequestKeyboardFocus schedules terminal input focus and software keyboard
+// activation so MyGo raises the iOS IME even when focus was previously cleared
+// or the keyboard was hidden by the user.
+func (v *BlockView) RequestKeyboardFocus(c *ui.Context) {
+	if v == nil || c == nil {
+		return
+	}
+	v.UnreadBell = false
+	v.Staging.focusBind = true
+	v.Staging.wantShowKB = true
+	v.viewHandle.Focus(c)
+	c.Invalidate()
+}
+
+// StepKeyboardFocus applies any pending focus or follow-up IME activation
+// requested for v during the current build pass.
+func (v *BlockView) StepKeyboardFocus(c *ui.Context) {
+	if v == nil || c == nil {
+		return
+	}
+	if v.PendingFocus {
+		v.PendingFocus = false
+		v.Staging.focusBind = true
+		v.Staging.wantShowKB = true
+	}
+	if !v.Staging.wantShowKB {
+		return
+	}
+	v.Staging.focusBind = true
+	v.viewHandle.Focus(c)
+	if v.viewHandle.Focused(c) {
+		v.Staging.wantShowKB = false
+		return
+	}
+	c.After(16 * time.Millisecond)
+}
+
 // MarkPendingFocus requests keyboard focus on blockID's terminal on next frame.
 func (c *Controller) MarkPendingFocus(blockID string, clearBell bool) {
 	c.mu.Lock()
@@ -146,6 +184,7 @@ func (c *Controller) BlurAllViews(ctx *ui.Context) {
 	for _, v := range c.views {
 		if v != nil {
 			v.Staging.focusBind = false
+			v.Staging.wantShowKB = false
 			v.PendingFocus = false
 			v.hoverFocused = false
 			views = append(views, v)
@@ -154,6 +193,9 @@ func (c *Controller) BlurAllViews(ctx *ui.Context) {
 	c.mu.Unlock()
 	for _, v := range views {
 		v.viewHandle.CancelFocus(ctx)
+	}
+	if ctx != nil {
+		ctx.Invalidate()
 	}
 }
 
