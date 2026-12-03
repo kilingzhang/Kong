@@ -322,11 +322,11 @@ final class HostService: Service, @unchecked Sendable {
         let vdID = virtualDisplay.activeDisplayID
         let destroyedBounds = vdID != 0 ? CGDisplayBounds(vdID) : nil
         let beforeOthers = vdID != 0 ? virtualDisplay.snapshotOtherDisplays(excluding: vdID) : []
-        let beforeWindows = vdID != 0 ? await workspace.snapshotPhysicalWindows() : [:]
         workspace.restoreAllWindows()
         if vdID != 0 {
             workspace.clearStrandedWindows(on: vdID)
         }
+        let beforeWindows = vdID != 0 ? await workspace.snapshotPhysicalWindows() : [:]
         await virtualDisplay.destroy()
         if vdID != 0 && (!beforeOthers.isEmpty || !beforeWindows.isEmpty) {
             let vd = virtualDisplay

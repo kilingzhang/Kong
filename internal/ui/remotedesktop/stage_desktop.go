@@ -45,6 +45,10 @@ func (r *Controller) remoteDesktopDialog(c *ui.Context, p kit.Palette) {
 // ---------------------------------------------------------------------------
 
 func (r *Controller) remoteDesktopEmbeddedStage(c *ui.Context, p kit.Palette, tx locales.Messages, paneW float32, closePanel func(), popOut func()) {
+	if r.remoteDesktopUseMobileStage(c) || (kit.IsPhoneWorkspace(c) && kit.UsesTouchControls(c)) {
+		r.renderRDMobileEmbeddedStage(c, p, tx, paneW, closePanel)
+		return
+	}
 	r.remoteDesktopDesktopStageMode(c, rdDesktopStageArgs{p: p, tx: tx, embedded: true, paneW: paneW, closePanel: closePanel, popOut: popOut})
 }
 
@@ -58,7 +62,7 @@ func (r *Controller) remoteDesktopDesktopStageMode(c *ui.Context, args rdDesktop
 	r.ensureRemoteDesktopDefaultViewMode(c)
 	bindRemoteDesktopClipboardServices(st, c.Services())
 	ch := remoteDesktopChrome(p)
-	controlling := st.phase == remoteDesktopStreaming && st.leaseID != ""
+	controlling := st.phase == remoteDesktopStreaming && st.leaseID != "" && st.hasVisualFrameReady()
 	r.syncRemoteDesktopNativeInteraction()
 
 	if st.appLib.miniMonitor.active {
@@ -355,9 +359,12 @@ func (r *Controller) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette,
 				})
 				statusLbl := tx.RemoteDesktopWatching()
 				statusCol := ch.info
-				if st.leaseID != "" {
+				if st.leaseID != "" && st.hasVisualFrameReady() {
 					statusLbl = tx.RemoteDesktopControlling()
 					statusCol = ch.emerald
+				} else if st.leaseID != "" || (st.phase == remoteDesktopStreaming && !st.hasVisualFrameReady()) {
+					statusLbl = tx.RemoteDesktopConnecting()
+					statusCol = ch.amber
 				}
 				ui.Text(c, statusLbl).FontSize(11).FontWeight(600).TextColor(statusCol).SingleLine()
 			})
@@ -491,7 +498,7 @@ func (r *Controller) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalett
 							selected := st.target.Kind == "display" && st.target.DisplayID == disp.ID
 							r.rdTargetRow(c, rdTargetRowOpts{key: "remote-desktop-display-" + itoa(uint64(disp.ID)), ch: ch, title: name, subtitle: sub, selected: selected, disabled: st.busy, onClick: func() {
 								st.menusA.targetMenuOpen = false
-								r.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: disp.ID}, false)
+								r.remoteDesktopSelectDisplay(disp)
 							}})
 						}
 					}

@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -61,7 +60,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 			ui.Text(c, msg).FontSize(12).TextColor(tones.Secondary)
 			emptyBtnH := a.Host.TouchControlSize(c, 26)
 			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-				if !clSt.Installed && popSID == gateway.LocalServerID {
+				if !clSt.Installed && popSID == kit.LocalServerID {
 					instBtn := ui.ButtonBase(c.Key("model-claude-install-"+keyID)).
 						Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
 						Background(p.Accent).Label(tx.ClaudeBannerInstallAction())
@@ -224,275 +223,6 @@ func (a *Controller) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortF
 			a.gwMgr.RefreshExternalEngineModelsAsync(popSID, scope, true)
 		})
 	}
-}
-
-func (a *Controller) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
-	p, tones, surf, tx, props, st := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.props, fc.st
-	keyID, scope, q := fc.KeyID, fc.Scope, fc.q
-	scopeLoading := q == "" && scope != ComposerScopeFavorites && scope != ComposerScopeOrchestration && a.Host.ModelCatalogLoadingForEngine(fc.popSID, scope)
-	if len(fc.visibleRows) == 0 {
-		a.renderModelPickerEmptyState(c, fc, scopeLoading)
-		return
-	}
-	rowH, starSize, rowPadEnd, itemRadius, itemPadX, itemGap := float32(30), float32(26), float32(12), float32(6), float32(8), float32(6)
-	labelFontSize, subFontSize := float32(12.5), float32(11)
-	if fc.sheet {
-		rowH, starSize, rowPadEnd, itemRadius, itemPadX, itemGap = 46, 44, 8, 10, 10, 8
-		labelFontSize, subFontSize = 14, 12
-	}
-	maxHotkeys := 4
-	if scope == ComposerScopeFavorites || q != "" {
-		maxHotkeys = 9
-	}
-	hotkeyIdx := 0
-	for _, row := range fc.visibleRows {
-		isActive := false
-		if row.IsOrchestration {
-			isActive = row.Value == props.activeOrchestrationID
-		} else {
-			isActive = props.activeOrchestrationID == "" && row.Engine == fc.effEngine && row.Value == fc.EffModel
-		}
-		isFav := a.gwMgr.IsFavoriteEngineModelForServer(fc.popSID, row.Engine, row.Value)
-		slugSuffix := row.Value
-		if slugSuffix == "" {
-			slugSuffix = "default"
-		}
-		keySuffix := row.Engine + "-" + slugSuffix
-		rEng, rVal, lockedRow := row.Engine, row.Value, row.LockedOther
-		showShortcut := ""
-		if !fc.sheet && !lockedRow && hotkeyIdx < maxHotkeys {
-			showShortcut = kit.PlatformCmdKeyText("⌘", "Ctrl+") + strconv.Itoa(hotkeyIdx+1)
-			hotkeyIdx++
-		}
-		curRowH := rowH
-		if row.Subtitle != "" {
-			curRowH = 44
-			if fc.sheet {
-				curRowH = 56
-			}
-		}
-		ui.Row(c.Key("model-row-" + keyID + "-" + keySuffix)).FillWidth().MinHeight(curRowH).PaddingEnd(rowPadEnd).Gap(2).AlignItems(ui.Center).Children(func() {
-			item := ui.ButtonBase(c.Key("model-opt-"+keyID+"-"+keySuffix)).
-				MinHeight(curRowH).Grow(1).MinWidth(0).Radius(itemRadius).Padding(0, itemPadX).Gap(itemGap).
-				AlignItems(ui.Center).Justify(ui.Start).
-				Role(ui.RoleOption).Label(row.Label).AccessSelected(isActive).Disabled(lockedRow)
-			if lockedRow {
-				item.Opacity(0.42).Tooltip(tx.ComposerPickerAgentLockedFmt(fc.activeAgentLabel))
-			} else if item.Pressed() {
-				item.Background(p.Pressed)
-				if !fc.DisableMotion && !kit.UsesTouchControls(c) {
-					item.Scale(0.99, 0.99)
-				}
-			} else if isActive {
-				item.Background(surf.RowSelected)
-				if fc.sheet {
-					item.Border(0.5, p.Accent.Alpha(0.28))
-				}
-			} else if kit.TouchHover(c, item) {
-				item.Background(surf.RowSelected)
-			}
-			item.Children(func() {
-				iconCol := tones.Secondary
-				if isActive {
-					iconCol = p.Accent
-				}
-				if row.IsOrchestration {
-					row.AgentIcon.StandardView(c, iconCol).Shrink(0)
-				} else if row.ShowAgent {
-					row.AgentIcon.DrawView(c, 13, iconCol, 0, false).Shrink(0)
-				} else if row.Value == "" {
-					kit.AgentSparkIcon.StandardView(c, p.Accent).Shrink(0)
-				} else {
-					row.AgentIcon.DrawView(c, 12.5, iconCol, 0, false).Shrink(0)
-				}
-				if row.Subtitle != "" {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-						ui.Row(c).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
-							lbl := ui.Text(c, row.Label).FontSize(labelFontSize).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
-							if isActive {
-								lbl.FontWeight(600)
-								kit.AgentCheckIcon.StandardView(c, p.Accent).Shrink(0)
-							}
-						})
-						ui.Text(c, row.Subtitle).FontSize(subFontSize).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
-					})
-				} else {
-					lbl := ui.Text(c, row.Label).FontSize(labelFontSize).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
-					if isActive {
-						lbl.FontWeight(600)
-						kit.AgentCheckIcon.StandardView(c, p.Accent).Shrink(0)
-					}
-					ui.Box(c).Grow(1).MinWidth(4)
-				}
-				if row.ShowAgent {
-					ui.Text(c, row.AgentLabel).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-				}
-				if agentSliceHasModality(row.Modalities, "image") {
-					ui.Box(c.Key("model-mod-vis-" + keyID + "-" + keySuffix)).Shrink(0).
-						Label(tx.AgentModalityVision()).Tooltip(tx.AgentModalityVision()).Children(func() { kit.AgentVisionIcon.StandardView(c, tones.Tertiary) })
-				}
-				if agentSliceHasModality(row.Modalities, "audio") {
-					ui.Box(c.Key("model-mod-aud-" + keyID + "-" + keySuffix)).Shrink(0).
-						Label(tx.AgentModalityAudio()).Tooltip(tx.AgentModalityAudio()).Children(func() { kit.AudioWaveIcon.StandardView(c, tones.Tertiary) })
-				}
-				if showShortcut != "" {
-					ui.Text(c, showShortcut).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
-				}
-			})
-			item.OnClick(func() {
-				a.Host.TouchHapticSelection(c)
-				*fc.searchFocused = false
-				if props.OnSelectModel != nil {
-					props.OnSelectModel(rEng, rVal, fc.sheet)
-				}
-			})
-			if row.IsOrchestration && props.onConfigureOrchestration != nil {
-				cfgBtn := ui.ButtonBase(c.Key("model-orch-cfg-"+keyID+"-"+keySuffix)).
-					Size(starSize, starSize).Radius(8).Center().Shrink(0).
-					Label(tx.SchedOrcConfigureRolesAction()).Tooltip(tx.SchedOrcConfigureRolesAction())
-				if cfgBtn.Pressed() {
-					cfgBtn.Background(p.Pressed)
-				} else if kit.TouchHover(c, cfgBtn) {
-					cfgBtn.Background(surf.RowHover)
-				}
-				kit.ApplyTouchPressScale(c, cfgBtn, 0.90, fc.DisableMotion)
-				cfgBtn.Children(func() { kit.SettingsIcon.StandardView(c, tones.Tertiary) }).OnClick(func() {
-					a.Host.TouchHapticSelection(c)
-					*st.Open = false
-					*st.ListOpen = false
-					*st.Query = ""
-					props.onConfigureOrchestration()
-				})
-			}
-			starLbl, starIcon, starCol := tx.AgentModelFavoriteAdd(), kit.AgentStarOutlineIcon, tones.Tertiary
-			if isFav {
-				starLbl, starIcon, starCol = tx.AgentModelFavoriteRemove(), kit.AgentStarFilledIcon, p.Accent
-			}
-			starBtn := ui.ButtonBase(c.Key("model-star-"+keyID+"-"+keySuffix)).
-				Size(starSize, starSize).Radius(8).Center().Shrink(0).
-				Label(starLbl).Tooltip(starLbl).AccessSelected(isFav)
-			if starBtn.Pressed() {
-				starBtn.Background(p.Pressed)
-			} else if kit.TouchHover(c, starBtn) {
-				starBtn.Background(surf.RowHover)
-			}
-			kit.ApplyTouchPressScale(c, starBtn, 0.88, fc.DisableMotion)
-			starBtn.Children(func() { starIcon.StandardView(c, starCol) })
-			starBtn.OnClick(func() {
-				a.Host.TouchHapticLight(c)
-				a.gwMgr.ToggleFavoriteEngineModelForServer(fc.popSID, rEng, rVal)
-			})
-		})
-	}
-	a.renderModelPickerRowsFooter(c, fc, scopeLoading)
-}
-
-func (a *Controller) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffortFrameCtx, anchor, panel ui.Element) {
-	p, tones, surf, tx, props, st := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.props, fc.st
-	keyID := fc.KeyID
-	renderSheetScopePills := func() {
-		scopeScrollSt := ui.Local(c.Root(), "model-sheet-scope-st-"+keyID, func() ui.ScrollState { return ui.ScrollState{} })
-		sc := ui.ScrollHorizontal(c.Key("model-sheet-scope-scroll-"+keyID)).FillWidth().Margin(0, -14).
-			TrackScroll(scopeScrollSt).ScrollbarAxes(false, false)
-		kit.ApplyHorizontalScrollFadeMask(sc, scopeScrollSt)
-		sc.Children(func() {
-			ui.Row(c).Gap(6).Padding(2, 14).AlignItems(ui.Center).Children(func() {
-				renderSheetPill := func(pillKey, scopeID, label string, icon kit.IconRef, isStar bool, badge int, locked bool) {
-					active := fc.Scope == scopeID && fc.q == ""
-					pill := ui.ButtonBase(c.Key(pillKey)).Height(34).Padding(0, 12).Radius(17).Gap(5).
-						Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
-						Label(label).AccessSelected(active).Disabled(locked)
-					iconCol, txtCol := tones.Tertiary, tones.Secondary
-					if locked {
-						pill.Opacity(0.42)
-					} else if pill.Pressed() {
-						pill.Background(p.Pressed)
-						txtCol = p.Text
-					} else if active {
-						pill.Background(surf.SegmentActiveBg).Border(1, p.Accent.Alpha(0.35))
-						iconCol, txtCol = p.Accent, p.Text
-					} else {
-						pill.Background(surf.SegmentTrackBg)
-					}
-					if !locked {
-						kit.ApplyTouchPressScale(c, pill, 0.95, fc.DisableMotion)
-					}
-					pill.Children(func() {
-						if isStar {
-							icon.StandardView(c, iconCol).Shrink(0)
-						} else {
-							icon.DrawView(c, 13, iconCol, 0, false).Shrink(0)
-						}
-						lbl := ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(txtCol)
-						if active {
-							lbl.FontWeight(600)
-						}
-						if badge > 0 {
-							ui.Text(c, strconv.Itoa(badge)).FontSize(11).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
-						}
-					})
-					pill.OnClick(func() {
-						a.Host.TouchHapticSelection(c)
-						*st.Query = ""
-						*fc.searchFocused = false
-						fc.setScope(scopeID, true)
-					})
-				}
-				favStar := kit.AgentStarOutlineIcon
-				if fc.usableFavCount > 0 || fc.Scope == ComposerScopeFavorites {
-					favStar = kit.AgentStarFilledIcon
-				}
-				renderSheetPill("model-sheet-fav-"+keyID, ComposerScopeFavorites, tx.AgentModelFavorites(), favStar, true, len(fc.favRows), false)
-				if fc.hasOrchestrations {
-					renderSheetPill("model-sheet-orch-"+keyID, ComposerScopeOrchestration, tx.ComposerPickerOrchestration(), kit.AgentPlanRunIcon, true, len(props.orchestrations), false)
-				}
-				orderedAgents := make([]ComposerAgentSpec, 0, len(fc.agents))
-				for _, ag := range fc.agents {
-					if ag.ID == fc.effEngine {
-						orderedAgents = append(orderedAgents, ag)
-					}
-				}
-				for _, ag := range fc.agents {
-					if ag.ID != fc.effEngine {
-						orderedAgents = append(orderedAgents, ag)
-					}
-				}
-				for _, ag := range orderedAgents {
-					locked := !fc.CanSwitchEngine && ag.ID != fc.effEngine
-					renderSheetPill("model-sheet-ag-"+keyID+"-"+ag.ID, ag.ID, ag.Label, ag.Icon, false, 0, locked)
-				}
-			})
-		})
-	}
-
-	if a.Host.Viewport().IsShort() && a.Host.Viewport().UsableW >= 540 {
-		ui.Row(c.Key("model-effort-sheet-landscape-" + keyID)).FillWidth().Grow(1).MinHeight(0).Gap(14).Children(func() {
-			ui.Scroll(c.Key("model-effort-land-left-" + keyID)).WidthPercent(44).FillHeight().MinHeight(0).Children(func() {
-				ui.Column(c).FillWidth().Gap(8).Padding(0, 0, 8, 0).Children(func() { a.renderModelEffortSection(c, fc, anchor, panel, false) })
-			})
-			ui.Box(c).Width(0.5).FillHeight().Shrink(0).Background(surf.PopoverBorder)
-			ui.Column(c.Key("model-effort-land-right-" + keyID)).Grow(1).MinWidth(0).FillHeight().MinHeight(0).Gap(8).Children(func() {
-				renderSheetScopePills()
-				a.renderModelPickerSearchBar(c, fc)
-				ui.Scroll(c.Key("model-effort-land-rows-" + keyID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-					ui.Column(c).FillWidth().Gap(3).Padding(0, 0, 8, 0).Children(func() { a.renderModelPickerRows(c, fc) })
-				})
-			})
-		})
-		return
-	}
-
-	ui.Column(c.Key("model-effort-sheet-top-" + keyID)).FillWidth().Shrink(0).Gap(8).Children(func() {
-		if !fc.sheetSearchActive {
-			a.renderModelEffortSection(c, fc, anchor, panel, false)
-			ui.Box(c).Height(0.5).FillWidth().Background(surf.PopoverBorder)
-			renderSheetScopePills()
-		}
-		a.renderModelPickerSearchBar(c, fc)
-	})
-	ui.Scroll(c.Key("model-effort-sheet-scroll-"+keyID)).FillWidth().Grow(1).MinHeight(0).ScrollbarAxes(false, true).Children(func() {
-		ui.Column(c).FillWidth().Gap(4).Padding(2, 0, 14, 0).Children(func() { a.renderModelPickerRows(c, fc) })
-	})
 }
 
 func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFrameCtx, railW, panelMaxH float32) {
@@ -768,8 +498,9 @@ func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffor
 	rightPane.Children(func() {
 		a.renderModelPickerSearchBar(c, fc)
 		scrollMaxH := max(float32(96), panelMaxH-52)
-		ui.Scroll(c.Key("model-picker-scroll-" + fc.KeyID)).FillWidth().Grow(1).MinHeight(0).MaxHeight(scrollMaxH).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() { a.renderModelPickerRows(c, fc) })
+		deskScrollSt := ui.Local(c.Root(), "model-picker-desk-scroll-st-"+fc.KeyID, func() ui.ScrollState { return ui.ScrollState{} })
+		ui.Scroll(c.Key("model-picker-scroll-" + fc.KeyID)).FillWidth().Grow(1).MinHeight(0).MaxHeight(scrollMaxH).TrackScroll(deskScrollSt).Children(func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() { a.renderModelPickerRows(c, fc, deskScrollSt.Y, scrollMaxH) })
 		})
 	})
 }
@@ -793,8 +524,14 @@ func (a *Controller) RenderModelEffortPopoverCore(
 	if !*st.Open {
 		*searchFocused = false
 	}
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "model-effort-sheet-" + keyID, Open: st.Open, Title: tx.AgentModelPickerLabel(),
-		SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, OnOpenSheet: func() {
+	dragHdrH := float32(156)
+	if *searchFocused || strings.TrimSpace(*st.Query) != "" {
+		dragHdrH = 72
+	}
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
+		Key: "model-effort-sheet-" + keyID, Open: st.Open, Title: tx.AgentModelPickerLabel(),
+		SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, DragHeaderHeight: dragHdrH,
+		OnOpenSheet: func() {
 			*searchFocused = false
 			a.Host.BlurFocusedInputs(c)
 		}}, func(panel ui.Element, sheet bool) {
@@ -808,77 +545,7 @@ func (a *Controller) RenderModelEffortPopoverCore(
 			*searchFocused = false
 		})
 
-		effEngine, effModel, shownEffort := props.Engine, props.Model, props.ShownEffort
-		canSwitchEngine, popSID := props.CanSwitchEngine, props.ServerID
-		agents := a.AvailableComposerAgents(tx, popSID)
-		if effEngine != "" {
-			hasEff := false
-			for _, ag := range agents {
-				if ag.ID == effEngine {
-					hasEff = true
-					break
-				}
-			}
-			if !hasEff {
-				allowUnlisted := !canSwitchEngine || strings.HasPrefix(props.KeyID, "profile-") || props.KeyID == "sched-task"
-				if !allowUnlisted {
-					inst, known := a.Host.EngineInstalledStatusForServer(popSID, effEngine)
-					allowUnlisted = inst || (!known && !kit.IsSecondaryOptionalCLIDriver(effEngine))
-				}
-				if allowUnlisted {
-					agents = append(agents, ComposerAgentSpec{
-						ID: effEngine, Label: a.Host.EngineDisplayLabel(tx, effEngine),
-						Icon: kit.EngineBrandIcon(effEngine), Installed: true,
-					})
-				}
-			}
-		}
-		extraByID := make(map[string]ComposerAgentSpec, len(props.extraAgents))
-		for _, ex := range props.extraAgents {
-			dup := false
-			for _, ag := range agents {
-				if ag.ID == ex.ID {
-					dup = true
-					break
-				}
-			}
-			if !dup {
-				agents = append(agents, ex)
-			}
-			extraByID[ex.ID] = ex
-		}
-		activeAgentLabel := a.Host.EngineDisplayLabel(tx, effEngine)
-		if ex, ok := extraByID[effEngine]; ok && ex.Label != "" {
-			activeAgentLabel = ex.Label
-		}
-		hasOrchestrations := len(props.orchestrations) > 0
-		favRows := a.FavoriteComposerModelRows(tx, popSID, canSwitchEngine, effEngine)
-		if hasOrchestrations {
-			for _, orow := range props.orchestrations {
-				if a.gwMgr.IsFavoriteEngineModelForServer(popSID, ComposerScopeOrchestration, orow.Value) {
-					orow.ShowAgent = true
-					orow.LockedOther = false
-					favRows = append(favRows, orow)
-				}
-			}
-		}
-		if props.agentModelsFn != nil && len(props.extraAgents) > 0 {
-			for _, ex := range props.extraAgents {
-				for _, row := range props.agentModelsFn(ex.ID) {
-					if a.gwMgr.IsFavoriteEngineModelForServer(popSID, row.Engine, row.Value) {
-						row.ShowAgent = true
-						row.LockedOther = !canSwitchEngine && row.Engine != effEngine
-						favRows = append(favRows, row)
-					}
-				}
-			}
-		}
-		usableFavCount := 0
-		for _, fr := range favRows {
-			if !fr.LockedOther {
-				usableFavCount++
-			}
-		}
+		popSID := props.ServerID
 		setScope := func(nextScope string, viaPointer bool) {
 			a.EnsureModelCatalogForScopeAsync(popSID, nextScope)
 			if *st.Scope == nextScope {
@@ -898,14 +565,11 @@ func (a *Controller) RenderModelEffortPopoverCore(
 			T: t, P: p, Tones: tones, Surf: surf, Tx: tx,
 			props: props, st: st,
 			AttachFrom: attachFrom, AttachTo: attachTo, KeyID: keyID, popSID: popSID,
-			effEngine: effEngine, EffModel: effModel, ShownEffort: shownEffort,
-			activeAgentLabel: activeAgentLabel, sheet: sheet,
-			CanSwitchEngine: canSwitchEngine, hasOrchestrations: hasOrchestrations,
-			DisableMotion: disableMotion, usableFavCount: usableFavCount,
-			agents: agents, extraByID: extraByID, favRows: favRows,
-			searchFocused: searchFocused, setScope: setScope,
+			effEngine: props.Engine, EffModel: props.Model, ShownEffort: props.ShownEffort,
+			sheet: sheet, CanSwitchEngine: props.CanSwitchEngine,
+			DisableMotion: disableMotion, searchFocused: searchFocused, setScope: setScope,
 		}
-		a.resolveModelEffortCandidates(c, fc)
+		a.populateModelEffortPopoverCached(c, fc)
 		a.bindModelEffortShortcuts(c, fc)
 
 		if sheet {

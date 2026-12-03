@@ -104,7 +104,7 @@ func (r *Controller) restoreSessionVisibility(st *remoteDesktopState) {
 	if st == nil || !st.open {
 		return
 	}
-	st.residency.parkedInBackground = false
+	st.setParked(rdParkNone)
 	st.residency.occluded = false
 	st.softKB.pausedAt = time.Time{}
 	st.softKB.pausedForBackground = false
@@ -143,7 +143,7 @@ func (r *Controller) ParkActiveToBackground() {
 	if st.appLib.miniMonitor.active {
 		r.exitRDFloatingPiPStateOnly(st)
 	}
-	st.residency.parkedInBackground = true
+	st.setParked(rdParkUser)
 	if dw := r.host.DedicatedWindow(); dw != nil && !dw.IsDestroyed() {
 		dw.Hide()
 	}
@@ -207,7 +207,7 @@ func (r *Controller) HandleDedicatedWindowMinimize() {
 		r.enterRDMiniMonitor(st)
 		return
 	}
-	st.residency.parkedInBackground = true
+	st.setParked(rdParkOSBackground)
 	r.applySessionResidencyTier(st)
 	r.host.InvalidateAllWindows()
 }
@@ -376,14 +376,16 @@ func (r *Controller) tryFastStreamRecover(gen, seq uint64, client *kongrpc.Clien
 			return
 		}
 		stillValid = true
+		target = st.target
 		if st.leaseInput.lastSessionID != "" && !st.decoder.preferJPEG {
 			canReattach = true
 			prevSessionID = st.leaseInput.lastSessionID
 			prevCodec = st.codec
 			prevFPS = st.decoder.streamFPS
-			target = st.target
+			st.streamGen++
 			params = remoteHostStreamAttachParams{
 				gen:            gen,
+				streamGen:      st.streamGen,
 				client:         client,
 				sessionID:      prevSessionID,
 				codec:          prevCodec,
@@ -416,17 +418,68 @@ func (r *Controller) tryFastStreamRecover(gen, seq uint64, client *kongrpc.Clien
 		rCancel()
 	}
 
-	r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-		if st.stream != nil || st.busy || st.client != client || !st.targetValid() {
+	var refreshedDisplays []kongproto.RemoteHostDisplay
+	if target.Kind == "display" {
+		dCtx, dCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		var dOut struct {
+			Displays []kongproto.RemoteHostDisplay `json:"displays"`
+		}
+		if _, dErr := client.Call(dCtx, "remotehost.displays", map[string]any{}, &dOut); dErr == nil && len(dOut.Displays) > 0 {
+			refreshedDisplays = dOut.Displays
+		}
+		dCancel()
+	}
+
+	resCh := make(chan bool, 1)
+	r.host.PostHubUIUpdate(func() {
+		st := r.sessionByGen(gen)
+		if st == nil || !st.open || st.gen != gen || st.residency.reconnectSeq != seq || st.stream != nil || st.client != client {
+			resCh <- true
 			return
 		}
 		if canReattach {
 			st.leaseInput.lastSessionID = ""
 		}
+		if len(refreshedDisplays) > 0 {
+			if !r.remoteDesktopIsAppMode(st) && !st.avDisplay.virtualDisplayOn {
+				filtered := make([]kongproto.RemoteHostDisplay, 0, len(refreshedDisplays))
+				for _, d := range refreshedDisplays {
+					if !isKongVirtualDisplay(d) {
+						filtered = append(filtered, d)
+					}
+				}
+				if len(filtered) > 0 {
+					st.displays = filtered
+				} else {
+					st.displays = refreshedDisplays
+				}
+			} else {
+				st.displays = refreshedDisplays
+			}
+		}
+		if st.target.Kind == "display" && len(st.displays) > 0 {
+			found := false
+			for _, d := range st.displays {
+				if d.ID == st.target.DisplayID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				if phys, ok := pickPreferredPhysicalDisplay(st.displays, 0); ok {
+					st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: phys.ID}
+				}
+			}
+		}
+		if st.busy || !st.targetValid() {
+			resCh <- false
+			return
+		}
 		st.status = probe
 		r.startRemoteDesktopTargetSession(st, st.target, false)
+		resCh <- true
 	})
-	return true
+	return <-resCh
 }
 
 // NotifyNetworkOrHostReady immediately wakes reconnecting sessions matching hostID

@@ -61,11 +61,40 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 		st.windows = windows
 		st.phase = remoteDesktopReady
 		st.detail = ""
+		if st.avDisplay.virtualDisplayID != 0 {
+			foundVD := false
+			for _, d := range displays {
+				if d.ID == st.avDisplay.virtualDisplayID {
+					foundVD = true
+					break
+				}
+			}
+			if !foundVD {
+				st.avDisplay.virtualDisplayOn = false
+				st.avDisplay.virtualDisplayID = 0
+				st.avDisplay.virtualDisplayW = 0
+				st.avDisplay.virtualDisplayH = 0
+				st.avDisplay.virtualBaseW = 0
+				st.avDisplay.virtualBaseH = 0
+			}
+		}
+		if st.target.Kind == "display" && st.target.DisplayID != 0 {
+			foundTarget := false
+			for _, d := range displays {
+				if d.ID == st.target.DisplayID {
+					foundTarget = true
+					break
+				}
+			}
+			if !foundTarget {
+				st.target = kongproto.RemoteHostTarget{}
+			}
+		}
 		if status.ScreenLocked && status.AutoUnlockEnabled && status.AutoUnlockPasswordSet && !st.unlockUI.autoUnlocking {
 			st.unlockUI.autoUnlocking = true
 			go r.remoteDesktopAutoUnlockAsync(gen, client)
 		}
-		wantAppMode := !r.host.IsDesktopPlatform() && (st.appLib.viewMode == rdViewModeApp || (st.appLib.viewMode == "" && r.remoteDesktopDefaultViewMode(nil) == rdViewModeApp))
+		wantAppMode := !r.host.IsDesktopPlatform() && (st.appLib.viewMode == rdViewModeApp || (st.appLib.viewMode == "" && r.remoteDesktopDefaultViewModeFor(nil, st) == rdViewModeApp))
 		if wantAppMode {
 			if st.appLib.viewMode == "" {
 				st.appLib.viewMode = rdViewModeApp
@@ -93,6 +122,36 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 			r.remoteDesktopOpenAppLibrary(st)
 			return
 		}
+		if hasKongVirtualDisplay(st.displays) {
+			cleaned := make([]kongproto.RemoteHostDisplay, 0, len(st.displays))
+			for _, d := range st.displays {
+				if !isKongVirtualDisplay(d) {
+					cleaned = append(cleaned, d)
+				}
+			}
+			if len(cleaned) > 0 {
+				st.displays = cleaned
+				if phys, ok := pickPreferredPhysicalDisplay(st.displays, 0); ok {
+					targetWasVirtual := false
+					if st.target.Kind == "display" {
+						for _, d := range displays {
+							if d.ID == st.target.DisplayID && isKongVirtualDisplay(d) {
+								targetWasVirtual = true
+								break
+							}
+						}
+					}
+					if !st.targetValid() || targetWasVirtual {
+						st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: phys.ID}
+					}
+				}
+			}
+			go func() {
+				dCtx, dCancel := context.WithTimeout(context.Background(), 6*time.Second)
+				defer dCancel()
+				_, _ = client.Call(dCtx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
+			}()
+		}
 		if !st.targetValid() && defaultTarget.Kind != "" {
 			st.target = defaultTarget
 		}
@@ -100,7 +159,7 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 			r.startRemoteDesktopTargetSession(st, st.target, false)
 		}
 		if !r.host.IsDesktopPlatform() {
-			r.remoteDesktopRefreshAppLibrary()
+			r.remoteDesktopRefreshAppLibrarySession(st)
 		}
 	})
 	if len(displays) > 0 {

@@ -47,6 +47,7 @@ type chatPaneRenderCtx struct {
 	Proj         agentproto.Project
 	lane         kit.ChatCanvasLane
 	PaneW        float32
+	livePaneW    float32
 	ColMaxW      float32
 	sidePad      float32
 	prevMaxY     float32
@@ -329,8 +330,25 @@ func (a *Controller) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneR
 				bottomPad += a.mobileFloatingBottomClearance(c, tx, blk, pv, sv, sess.ID)
 			}
 			rc.bottomPad = bottomPad
-			ui.Row(c).FillWidth().Justify(ui.Center).Padding(18, sidePad+lane.InsetEnd, bottomPad, sidePad+lane.InsetStart).Children(func() {
-				chatCol := ui.Column(c.Key("chat-col-" + blk.ID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).Gap(14).Selectable()
+			rowJustify := ui.Center
+			frozen := pv != nil && pv.MdLayout.ResizeFreeze.frozen && pv.MdLayout.ResizeFreeze.frozenColW > 1
+			if frozen {
+				vpW := pv.MdLayout.ChatViewportBounds.W
+				if vpW <= 0 {
+					vpW = rc.livePaneW
+				}
+				availColW := max(float32(0), vpW-(sidePad+lane.InsetStart)-(sidePad+lane.InsetEnd))
+				if pv.MdLayout.ResizeFreeze.frozenColW < colMaxW-0.5 || availColW < pv.MdLayout.ResizeFreeze.frozenColW-0.5 {
+					rowJustify = ui.Start
+				}
+			}
+			ui.Row(c).FillWidth().Justify(rowJustify).Padding(18, sidePad+lane.InsetEnd, bottomPad, sidePad+lane.InsetStart).Children(func() {
+				var chatCol ui.Element
+				if frozen {
+					chatCol = ui.Column(c.Key("chat-col-" + blk.ID)).Width(pv.MdLayout.ResizeFreeze.frozenColW).Shrink(0).Gap(14).Selectable()
+				} else {
+					chatCol = ui.Column(c.Key("chat-col-" + blk.ID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).Gap(14).Selectable()
+				}
 				if pv != nil {
 					chatCol.Bind(&pv.MdLayout.ChatColHandle)
 					pv.MdLayout.ChatColID = chatCol.ID()
@@ -447,16 +465,18 @@ func (a *Controller) bindChatPaneScrollViewport(c *ui.Context, scroll ui.Element
 				a.agentLoadOlderSessionWithMode(sess.ID, !atTop)
 			}
 		}
-		if pv.Creating.PinnedBottom && !sc.Active() && !holdingDisclosure && !pv.MdLayout.HasChatSelection && ((sc.MaxY > sc.Y+0.5) || (viewportShrank && sc.MaxY > 0)) {
-			sc.Y = sc.MaxY
-			pv.ScrollAnchor.LastMaxY = sc.MaxY
-			cc.Invalidate()
-		} else if !sc.Active() && sc.Y > sc.MaxY+0.5 {
-			// When the keyboard dismisses or composer shrinks, viewport height grows
-			// and sc.MaxY drops; clamp sc.Y so no empty void lingers below the last turn.
-			sc.Y = max(0, sc.MaxY)
-			pv.ScrollAnchor.LastMaxY = sc.MaxY
-			cc.Invalidate()
+		if !pv.MdLayout.ResizeFreeze.frozen {
+			if pv.Creating.PinnedBottom && !sc.Active() && !holdingDisclosure && !pv.MdLayout.HasChatSelection && ((sc.MaxY > sc.Y+0.5) || (viewportShrank && sc.MaxY > 0)) {
+				sc.Y = sc.MaxY
+				pv.ScrollAnchor.LastMaxY = sc.MaxY
+				cc.Invalidate()
+			} else if !sc.Active() && sc.Y > sc.MaxY+0.5 {
+				// When the keyboard dismisses or composer shrinks, viewport height grows
+				// and sc.MaxY drops; clamp sc.Y so no empty void lingers below the last turn.
+				sc.Y = max(0, sc.MaxY)
+				pv.ScrollAnchor.LastMaxY = sc.MaxY
+				cc.Invalidate()
+			}
 		}
 	})
 	scroll.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
@@ -713,7 +733,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 						turnCol.MinHeight(stageH)
 					}
 				}
-				turnHovered := !pv.ScrollAnchor.ScrollMoving && turnCol.Hovered()
+				turnHovered := !pv.ScrollAnchor.ScrollMoving && !pv.MdLayout.ResizeFreeze.frozen && turnCol.Hovered()
 				turnCol.Children(func() {
 					a.renderChatPaneTurnSegments(c, rc, turn, &chatTurnSegState{
 						effectiveActiveTurnID:    effectiveActiveTurnID,

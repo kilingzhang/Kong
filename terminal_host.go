@@ -900,6 +900,7 @@ func (h *companionHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel 
 	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
 		Key: opts.Key, Sheet: opts.Sheet, Open: opts.Open, OnDismiss: opts.OnDismiss,
 		BaseAlpha: opts.BaseAlpha, BorderColor: opts.BorderColor,
+		DragHeaderHeight: opts.DragHeaderHeight, TrackUnderlay: opts.TrackUnderlay,
 	})
 }
 func (h *companionHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }

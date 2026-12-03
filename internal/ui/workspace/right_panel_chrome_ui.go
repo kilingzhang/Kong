@@ -24,7 +24,7 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 		sid, root, _, hasProj = w.AgentBlockEffectiveServerAndRoot(blk)
 	}
 	var sum kongrpc.FSGitSummaryOutput
-	if root != "" {
+	if root != "" && !w.PhoneShell.NavAnimating {
 		sum, _, _ = w.host.GitSummary(sid, root, "HEAD", false)
 		if sum.IsRepo && sum.HasGH {
 			rp := w.EnsureRightPanelPane(blk.ID)

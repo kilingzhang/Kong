@@ -24,6 +24,7 @@ const (
 	RemoteHostStreamFlagConfig   = 1 << 1
 
 	RemoteHostStreamMaxChunkBytes  = 64 << 10
+	RemoteHostStreamSendChunkBytes = 60 << 10
 	RemoteHostStreamMaxHeaderBytes = 8 << 10
 	RemoteHostStreamMaxFrameBytes  = 4 << 20
 )
@@ -201,14 +202,15 @@ func SplitRemoteHostFrame(spec RemoteHostFrameSpec, data []byte) ([][]byte, erro
 	if len(data) > RemoteHostStreamMaxFrameBytes {
 		return nil, fmt.Errorf("%w: frame %d bytes", ErrRemoteHostFrameTooLarge, len(data))
 	}
-	chunkCount := (len(data) + RemoteHostStreamMaxChunkBytes - 1) / RemoteHostStreamMaxChunkBytes
+	chunkSize := RemoteHostStreamSendChunkBytes
+	chunkCount := (len(data) + chunkSize - 1) / chunkSize
 	if chunkCount == 0 {
 		chunkCount = 1
 	}
 	out := make([][]byte, 0, chunkCount)
 	for i := 0; i < chunkCount; i++ {
-		start := i * RemoteHostStreamMaxChunkBytes
-		end := start + RemoteHostStreamMaxChunkBytes
+		start := i * chunkSize
+		end := start + chunkSize
 		if end > len(data) {
 			end = len(data)
 		}

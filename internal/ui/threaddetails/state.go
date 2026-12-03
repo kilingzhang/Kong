@@ -188,12 +188,14 @@ type AdaptiveDialogPanelOpts struct {
 
 // AdaptiveSheetGestureArgs configures drag-to-dismiss behavior for adaptive mobile sheets.
 type AdaptiveSheetGestureArgs struct {
-	Key         string
-	Sheet       bool
-	Open        *bool
-	OnDismiss   func()
-	BaseAlpha   float32
-	BorderColor ui.Color
+	Key              string
+	Sheet            bool
+	Open             *bool
+	OnDismiss        func()
+	BaseAlpha        float32
+	BorderColor      ui.Color
+	DragHeaderHeight float32
+	TrackUnderlay    bool
 }
 
 // BlockRef carries read-only metadata for a workspace block.

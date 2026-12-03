@@ -167,7 +167,7 @@ func (w *Controller) RenderPhoneActionSheet(
 	tones := w.host.AgentChatTones(t, p)
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 
-	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: key, Open: open, Title: title, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(_ ui.Element, _ bool) {
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: key, Open: open, Title: title, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, DragHeaderHeight: 56}, func(_ ui.Element, _ bool) {
 		if title != "" {
 			ui.Row(c).FillWidth().Padding(2, 4, 4, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
 				ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(tones.Secondary).

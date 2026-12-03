@@ -203,3 +203,36 @@ func TestDevicePlacementLabelsRetainUnavailableSelections(t *testing.T) {
 		t.Fatalf("unexpected labels: %v", labels)
 	}
 }
+
+func TestDevicePlacementHideLocalDeviceShowsRemoteHost(t *testing.T) {
+	tx := locales.In("en")
+	var state DevicePlacementState
+	state.SelectHost("node-studio")
+	cards := []kongproto.NodeCard{
+		{HostID: LocalServerID, Label: "Local Mac", Platform: "darwin"},
+		{HostID: "node-studio", Label: "Studio Mac", Platform: "darwin"},
+	}
+	tester := ui.NewTesterWith(func(c *ui.Context) {
+		ui.Box(c).Fill().Padding(16).AlignItems(ui.Start).Children(func() {
+			RenderDevicePlacement(c, "mobile-placement", Colors(false), tx, &state, DevicePlacementOptions{
+				HostLabel:       "Studio Mac",
+				HideLocalDevice: true,
+				Cards:           func() []kongproto.NodeCard { return cards },
+			})
+		})
+	}, 402, 420, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
+	tester.Frame()
+	if !tester.HasText("Studio Mac") {
+		t.Fatalf("expected remote host pill label Studio Mac, texts=%v", tester.Texts())
+	}
+	if tester.HasText(tx.DevicePlacementThisDevice()) {
+		t.Fatalf("did not expect local 'This device' fallback when remote host selected and HideLocalDevice is set; texts=%v", tester.Texts())
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if f, err := os.Create(filepath.Join(dir, "placement-mobile-402.png")); err == nil {
+			_ = png.Encode(f, tester.Image())
+			_ = f.Close()
+		}
+	}
+}
+

@@ -360,11 +360,7 @@ func Draw(pt *ui.Painter, box ui.Rect, p Palette, st *DirectorState, o DrawOpts)
 		}
 	}
 	if st.hasActiveInteractiveMotion(now) {
-		if o.Mobile {
-			pt.AnimationFrameRate(30)
-		} else {
-			pt.AnimationFrameRate(60)
-		}
+		pt.AnimationFrame()
 	} else if o.Mobile {
 		pt.After(66 * time.Millisecond)
 	} else {

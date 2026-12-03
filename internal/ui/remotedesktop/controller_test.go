@@ -347,6 +347,9 @@ func (f *fakeRemoteViewService) Decode(_ []byte, _ bool, _ int64) error {
 	f.decoded++
 	return nil
 }
+func (f *fakeRemoteViewService) DecodeReference(data []byte, keyframe bool, pts int64) error {
+	return f.Decode(data, keyframe, pts)
+}
 func (f *fakeRemoteViewService) SetVisible(v bool) error {
 	f.visible = v
 	return nil

@@ -382,21 +382,14 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 		t.Fatalf("expected project switched to %s, got %+v", p2.ID, proj)
 	}
 
-	// 2. Mobile phone sheet: multi-host pills + expanded composer morph guard + project selection.
+	// 2. Mobile phone thread: bound threads omit the folder/branch pills from the
+	// composer metadata strip; phone project and host selection happens in the
+	// New Task sheet for new sessions instead of the bound-thread composer.
 	ma, _, mp1, _, mblk, _ := newMobileAdaptiveTestApp(t, false)
 	ma.prefs.Interface.Language = "zh-Hans"
 	ma.setLanguage("zh-Hans")
 	ma.motion = int(kit.MotionOff)
 	mtx := ma.msg()
-	remote := kongproto.HostRecord{ID: "gpu-box", Label: "GPU Box"}
-	ma.gw.Mu.Lock()
-	ma.gw.Hosts = []kongproto.HostRecord{remote}
-	ma.gw.Nodes[remote.ID] = &meshNodeState{ServerConnState: serverConnState{Record: remote, Connected: true}}
-	ma.gw.Mu.Unlock()
-	ma.gwMgr().RecordLocalAgentIndex(ma.chatCtrl().State.Index)
-	ma.gwMgr().RecordServerAgentIndex(remote.ID, agentproto.IndexSnapshot{
-		Projects: []agentproto.Project{{ID: "ml", Name: "VisionML", RootPath: "/srv/ml"}},
-	})
 
 	mtt := ui.NewTesterWith(ma.view, 393, 852, ui.TesterOptions{
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
@@ -410,25 +403,11 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 		t.Fatalf("focus phone composer: %v", err)
 	}
 	mtt.Frame()
-	projTrigger, ok := mtt.AccessByRole(ui.RolePopUpButton, ma.gwMgr().ServerLabel(localServerID)+" · "+mp1.Name)
-	if !ok {
-		t.Fatalf("missing phone project trigger, texts=%v", mtt.Texts())
-	}
-	mtt.ClickAt(projTrigger.Bounds.X+projTrigger.Bounds.W/2, projTrigger.Bounds.Y+projTrigger.Bounds.H/2)
-	mtt.Frame()
-	if !mtt.HasText(mtx.ProjectPickerAll()) || !mtt.HasText("VisionML") {
-		t.Fatalf("expected phone project sheet with machine pills and VisionML, texts=%v", mtt.Texts())
+	if _, ok := mtt.AccessByRole(ui.RolePopUpButton, ma.gwMgr().ServerLabel(localServerID)+" · "+mp1.Name); ok {
+		t.Fatalf("bound phone thread must not show a project trigger in the composer strip, texts=%v", mtt.Texts())
 	}
 	mpv := ma.chatCtrl().State.EnsurePaneView(mblk.ID)
 	if mpv.ComposerH <= 56 {
-		t.Fatalf("expected phone composer to stay expanded while project sheet is open, got composerH=%.1f", mpv.ComposerH)
-	}
-	if err := mtt.Click("VisionML"); err != nil {
-		t.Fatalf("click VisionML in phone sheet: %v", err)
-	}
-	mtt.Frame()
-	mtt.Frame()
-	if proj, ok := ma.chatCtrl().AgentPaneProject(mblk); !ok || proj.ID != qualifyServerEntityID(remote.ID, "ml") {
-		t.Fatalf("expected phone sheet selection to switch to VisionML, got ok=%v proj=%+v", ok, proj)
+		t.Fatalf("expected phone composer to stay expanded, got composerH=%.1f", mpv.ComposerH)
 	}
 }

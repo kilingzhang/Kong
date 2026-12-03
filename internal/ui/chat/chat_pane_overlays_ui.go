@@ -188,10 +188,12 @@ func (a *Controller) renderChatPaneViewportOverlays(c *ui.Context, timelineWrap 
 		a.renderCitationToolbar(c, timelineWrap, citationToolbarArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv})
 		if a.Host.Viewport().DockedComposer {
 			if blk != nil && pv != nil {
+				hasOrbMsgs := (rc.Sv != nil && len(rc.Sv.Items) > 0) || rc.Sess.MessageCount > 0
 				a.Host.Translation().RenderSideOrb(c, translationui.SideOrbOpts{
 					T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary, CardBorder: tones.CardBorder,
 					Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, EffEngine: a.effectivePaneEngine(blk, pv),
 					Pane: &pv.TransUI, BottomOffset: a.mobileFloatingBottomInset(),
+					HasMessages: hasOrbMsgs,
 				})
 			}
 		}

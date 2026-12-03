@@ -1,6 +1,7 @@
 package extensions
 
 import (
+	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -459,41 +460,57 @@ func (c *Controller) RenderInlineArtideckArtifact(uc *ui.Context, opts InlineArt
 		height, minH, maxH := c.InlineArtideckPreviewHeight(uc, blockID, page, headerHeight, touch)
 		resizable := !touch && page.Surface.BrowserErr == ""
 		bodyPadBottom := float32(5)
+		bodyH := height
+		var grip ui.Element
+		var hovered bool
 		if resizable {
-			bodyPadBottom = 0
-		}
-		ui.Column(uc.Key(keyBase+"-body")).FillWidth().Height(height).Padding(0, 5, bodyPadBottom).Children(func() {
-			c.RenderPage(uc, t, p, tx, page.Surface, true)
-		})
-		if resizable {
-			grip := ui.Row(uc.Key(keyBase + "-resize")).FillWidth().Height(10).Center().
+			bodyPadBottom = 10
+			bodyH = height + 10
+			grip = ui.Row(uc.Key(keyBase + "-resize")).Absolute().Left(0).Right(0).Bottom(0).Height(10).Center().
 				Cursor(ui.CursorResizeNS).Role(ui.RoleSplitter).Label(tx.ExtArtifactResizePreview())
-			hovered := kit.TouchHover(uc, grip)
-			_, dy, held := grip.Dragged()
+			hovered = kit.TouchHover(uc, grip)
+			btn, ok := grip.PressedButton()
+			pressed := ok && btn == 0
 			if grip.DoubleClicked() {
 				page.CustomHeight = 0
 				page.resizing = false
-				page.resizeDragTotal = 0
+				page.resizeMoving = false
+				height, minH, maxH = c.InlineArtideckPreviewHeight(uc, blockID, page, headerHeight, touch)
+				bodyH = height + 10
+				kit.ClearWorkspaceResizePhase(uc)
 				uc.Invalidate()
-			} else if held {
+			} else if pressed {
+				grip.PressedPointer()
+				_, ptrY, _ := uc.Root().PointerPosition()
+				now := uc.Now()
 				if !page.resizing {
 					page.resizing = true
 					page.resizeDragBase = height
-					page.resizeDragTotal = 0
+					page.resizeStartY = ptrY
+					page.resizeLastY = ptrY
+					page.resizeLastMoveAt = now
+					page.resizeMoving = false
+				} else if math.Abs(float64(ptrY-page.resizeLastY)) >= 0.5 {
+					page.resizeLastY = ptrY
+					page.resizeLastMoveAt = now
+					page.resizeMoving = true
+					page.CustomHeight = min(maxH, max(minH, page.resizeDragBase+(ptrY-page.resizeStartY)))
+					height = page.CustomHeight
+					bodyH = height + 10
+				} else if page.resizeMoving && now.Sub(page.resizeLastMoveAt) >= kit.ResizePauseSettleDelay {
+					page.resizeMoving = false
 				}
-				if dy != 0 {
-					page.resizeDragTotal += dy
-					page.CustomHeight = min(maxH, max(minH, page.resizeDragBase+page.resizeDragTotal))
-					uc.Invalidate()
-				}
-			} else {
+				kit.SetWorkspaceResizePhase(uc, kit.ResizeAxisVertical, page.resizeMoving, page.resizeLastMoveAt)
+			} else if page.resizing {
 				page.resizing = false
-				page.resizeDragTotal = 0
+				page.resizeMoving = false
+				kit.ClearWorkspaceResizePhase(uc)
 			}
-			if _, _, ended := grip.DragEnded(); ended {
-				page.resizing = false
-				page.resizeDragTotal = 0
-			}
+		}
+		ui.Column(uc.Key(keyBase+"-body")).FillWidth().Height(bodyH).Padding(0, 5, bodyPadBottom).Children(func() {
+			c.RenderPage(uc, t, p, tx, page.Surface, true)
+		})
+		if resizable {
 			pillColor := opts.CardBorder
 			if hovered || page.resizing {
 				pillColor = p.Muted
@@ -581,10 +598,18 @@ func (c *Controller) RenderPage(uc *ui.Context, t *ui.Theme, p kit.Palette, tx l
 			b.Children(func() { ui.Text(uc, retry).FontSize(12).TextColor(p.Text) })
 		})
 	case s.BrowserView != nil && !s.BrowserView.IsDestroyed():
-		web := ui.WebView(uc.Key("artideck-page-view"), s.BrowserView).Grow(1).FillWidth().MinHeight(0)
+		rad := float32(0)
 		if rounded {
-			web.Radius(8).Clip()
+			rad = 8
 		}
+		bg := ui.Hex("#ffffff")
+		if t.Dark {
+			bg = ui.Hex("#141414")
+		}
+		kit.RenderResizeSmoothWebView(uc, "artideck-page-view", s.BrowserView, kit.ResizeSmoothWebViewOpts{
+			Radius:     rad,
+			Background: bg,
+		})
 	case s.BrowserRefreshing:
 		ui.Column(uc.Key("artideck-page-loading")).Grow(1).FillWidth().Center().Gap(8).Children(func() {
 			kit.RenderPixelOrbitSpinner(uc, 18, t.Dark, p, c.host.MotionDisabled(uc))

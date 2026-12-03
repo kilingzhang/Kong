@@ -636,3 +636,116 @@ func TestRemoteDesktopTelemetryCollectionRespectsDebugHUDFlag(t *testing.T) {
 		t.Fatalf("unexpected link telemetry: %+v", st.viewportHUD.link)
 	}
 }
+
+func TestRemoteDesktopMobileEmbeddedStageAndHUDState(t *testing.T) {
+	r, h := newTestController(t)
+	h.lang = "en"
+	h.desktop = false
+	h.phone = true
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = 1
+	st.label = "Mac Studio"
+	st.sessionID = "sess-emb-mob"
+	st.phase = remoteDesktopStreaming
+	st.codec = kongproto.RemoteHostCodecHEVC
+	st.decoder.streamFPS = 60
+	st.decoder.hasDecodedFrame = false
+	st.displays = []kongproto.RemoteHostDisplay{{ID: 1, Name: "Studio Display", Width: 1920, Height: 1080, IsMain: true}}
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.status.RemoteDesktopControl = true
+	st.status.AccessibilityReady = true
+	st.leaseID = "lease-pending-frame"
+	st.softKB.modifiers = map[string]bool{}
+	st.softKB.modLocked = map[string]bool{}
+
+	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		r.remoteDesktopEmbeddedStage(c, kit.Colors(true), h.Tx(c), 402, func() {}, func() {})
+	}, 402, 720, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
+	tt.SetInsets(0, 0, 34, 0)
+	tt.Frame()
+
+	// Embedded mobile defaults to Desktop mode with trackpad + zoom (never stretched portrait App mode).
+	if st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome || !st.cursorClip.trackpadMode {
+		t.Fatalf("expected embedded mobile to default to desktop trackpad mode, got mode=%q home=%v trackpad=%v",
+			st.appLib.viewMode, st.appLib.appModeHome, st.cursorClip.trackpadMode)
+	}
+
+	// Video stream without a decoded frame must not falsely show emerald Controlling.
+	if tt.HasText(h.Msg().RemoteDesktopControlling()) {
+		t.Fatalf("did not expect In control badge before first video frame decodes; texts=%v", tt.Texts())
+	}
+	if !tt.HasText(h.Msg().RemoteDesktopConnecting()) {
+		t.Fatalf("expected honest connecting indicator while awaiting first frame; texts=%v", tt.Texts())
+	}
+
+	// Once a video frame has decoded, Controlling state and trackpad capsule appear cleanly within 402pt width.
+	st.decoder.hasDecodedFrame = true
+	st.decoder.jpeg = makeMockRemoteMacScreen(960, 540)
+	st.detail = "control_lease_conflict"
+	tt.Frame()
+
+	if !tt.HasText(h.Msg().RemoteDesktopControlling()) {
+		t.Fatalf("expected In control badge once video frame decoded; texts=%v", tt.Texts())
+	}
+	if !tt.HasText(h.Msg().RemoteDesktopRightClick()) {
+		t.Fatalf("expected embedded desktop trackpad floating right-click control; texts=%v", tt.Texts())
+	}
+	if _, found := tt.AccessByRole(ui.RoleButton, h.Msg().RemoteDesktopMoreControls()); !found {
+		t.Fatalf("expected mobile embedded More controls button; texts=%v", tt.Texts())
+	}
+	if !tt.HasText(h.Msg().RemoteDesktopLeaseConflict()) {
+		t.Fatalf("expected wrapped lease conflict banner; texts=%v", tt.Texts())
+	}
+	saveRemoteHostSnapshot(t, tt, "rd-mobile-embedded-402")
+
+	// Open the mobile control sheet from embedded stage and verify DialogBase overlay presentation.
+	st.menusA.mobileSheetOpen = true
+	for i := 0; i < 10; i++ {
+		tt.Advance(25 * time.Millisecond)
+		tt.Frame()
+	}
+	if !tt.HasText(h.Msg().RemoteDesktopClose()) {
+		t.Fatalf("expected full-window mobile control sheet close label %q; texts=%v", h.Msg().RemoteDesktopClose(), tt.Texts())
+	}
+	if !tt.HasText("Studio Display") {
+		t.Fatalf("expected display name inside mobile control sheet; texts=%v", tt.Texts())
+	}
+	saveRemoteHostSnapshot(t, tt, "rd-mobile-embedded-sheet-402")
+
+	// Manual switch to App Mode inside embedded stage renders the full interactive App Library & Home Bar.
+	st.menusA.mobileSheetOpen = false
+	st.windows = []kongproto.RemoteHostWindow{
+		{ID: 11, PID: 202, AppName: "Safari", BundleID: "com.apple.Safari", Title: "GitHub — embedded", Width: 1200, Height: 800, IsOnScreen: true},
+	}
+	st.appLib.remoteApps = []kongproto.RemoteHostApp{
+		{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 202, IconPNG: testSyntheticAppIconPNG()},
+	}
+	r.remoteDesktopSetViewMode(rdViewModeApp)
+	tt.Frame()
+	if !st.appLib.appModeHome || !tt.HasText(h.Msg().RemoteDesktopAppLibraryTitle()) || !tt.HasText("GitHub — embedded") {
+		t.Fatalf("expected embedded App Library with selectable Safari window; home=%v texts=%v", st.appLib.appModeHome, tt.Texts())
+	}
+	saveRemoteHostSnapshot(t, tt, "rd-mobile-embedded-app-library-402")
+
+	if err := tt.Click("GitHub — embedded"); err != nil {
+		t.Fatalf("click embedded App window: %v", err)
+	}
+	tt.Frame()
+	if st.appLib.appModeHome || st.appLib.activeAppWindow == nil || st.appLib.activeAppWindow.ID != 11 {
+		t.Fatalf("expected embedded window click to place Safari and show Home Bar; home=%v active=%+v", st.appLib.appModeHome, st.appLib.activeAppWindow)
+	}
+	if !tt.HasText("Safari") {
+		t.Fatalf("expected embedded bottom Home Bar after placing window; texts=%v", tt.Texts())
+	}
+
+	// Switching embedded stage back to Desktop restores trackpad mode.
+	r.remoteDesktopSetViewMode(rdViewModeDesktop)
+	tt.Frame()
+	if st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome || !st.cursorClip.trackpadMode {
+		t.Fatalf("expected embedded desktop switchback to restore trackpad mode; mode=%q home=%v trackpad=%v",
+			st.appLib.viewMode, st.appLib.appModeHome, st.cursorClip.trackpadMode)
+	}
+}
+

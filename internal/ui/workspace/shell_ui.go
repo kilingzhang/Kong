@@ -12,6 +12,7 @@ func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shel
 	t, p, m, windowW, h := args.Theme, args.Pal, args.Met, args.WindowW, args.H
 	f := w.host.InterfacePrefs()
 	tx := w.host.Tx(c)
+	kit.BeginWorkspaceResizeFrame(c)
 	shown := !w.host.Collapsed()
 	if f.ToolbarBehavior == "Hidden" {
 		shown = false
@@ -20,6 +21,15 @@ func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shel
 		shown = false
 	}
 	progress := kit.SidebarProgress(shell, kit.BoolToFloat(shown), kit.MotionMode(w.host.Motion()), c.Preferences().ReduceMotion)
+	if f.Layout != 0 && !w.host.Collapsed() && progress >= .999 {
+		w.resizeSidebar(c, h)
+	} else if w.SidebarDrag.SidebarDragging {
+		w.SidebarDrag.SidebarDragging = false
+		if w.SplitResize.NodeID == "__sidebar__" {
+			w.SplitResize = WorkspaceResizeState{}
+		}
+		w.host.PreferencesChanged()
+	}
 	_, safeRight, _, safeLeft := c.SafeArea()
 	contentW := max(float32(0), windowW-safeLeft-safeRight)
 	sidebarW := w.EffectiveSidebarWidth(contentW)
@@ -86,8 +96,25 @@ func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shel
 		}
 	})
 	w.toggle(c, t, p, m, h, width, bar)
-	if f.Layout != 0 && !w.host.Collapsed() && progress >= .999 {
-		w.resizeSidebar(c, h)
+	phase := kit.FinishWorkspaceResizeFrame(c)
+	if !phase.Active && w.SplitResize.Active {
+		w.SplitResize = WorkspaceResizeState{}
+	}
+	if phase.Active {
+		shield := ui.Box(c.Key("workspace-resize-shield")).Absolute().Fill().ZIndex(9999).Cursor(phase.Axis.Cursor())
+		shield.ObserveInput(func(ev ui.InputEvent) {
+			if ev.Kind == ui.InputPointerUp {
+				kit.ClearWorkspaceResizePhase(c)
+			}
+		})
+		if phase.Moving {
+			rem := kit.ResizePauseSettleDelay - c.Now().Sub(phase.LastMoveAt)
+			if rem > 0 {
+				c.After(rem)
+			} else {
+				c.Invalidate()
+			}
+		}
 	}
 }
 
@@ -420,30 +447,54 @@ func (w *Controller) resizeSidebar(c *ui.Context, h float32) {
 	if w.UseTouchUI(c) {
 		gripW = 28
 	}
-	x := safeLeft + sideW - gripW/2
-	if w.host.InterfacePrefs().Layout == 2 {
-		x = vp.WindowW - safeRight - sideW - gripW/2
-	}
-	grip := ui.Box(c.Key("sidebar-divider")).Bind(&w.SidebarDrag.SidebarHandle).Absolute().Left(x).
-		Top(safeTop + h).Bottom(hwBottom + 8).Width(gripW).Cursor(ui.CursorResizeEW).Label(tx.ResizeSidebar()).Focusable()
 	direction := float32(1)
 	if w.host.InterfacePrefs().Layout == 2 {
 		direction = -1
 	}
-	if dx, _, held := grip.Dragged(); held {
+	grip := ui.Box(c.Key("sidebar-divider")).Bind(&w.SidebarDrag.SidebarHandle).Absolute().
+		Top(safeTop + h).Bottom(hwBottom + 8).Width(gripW).Cursor(ui.CursorResizeEW).Label(tx.ResizeSidebar()).Focusable()
+	btn, ok := grip.PressedButton()
+	pressed := ok && btn == 0
+	if pressed {
+		grip.PressedPointer()
+		ptrX, _, _ := c.Root().PointerPosition()
+		now := c.Now()
 		if !w.SidebarDrag.SidebarDragging {
 			w.SidebarDrag.SidebarDragging = true
 			w.SidebarDrag.SidebarDragBase = sideW
-			w.SidebarDrag.SidebarDragTotal = 0
+			w.SidebarDrag.SidebarStartX = ptrX
+			w.SidebarDrag.SidebarLastPtrX = ptrX
+			w.SplitResize = WorkspaceResizeState{
+				Active:     true,
+				Moving:     false,
+				NodeID:     "__sidebar__",
+				Axis:       kit.ResizeAxisHorizontal,
+				LastMoveAt: now,
+			}
+		} else if math.Abs(float64(ptrX-w.SidebarDrag.SidebarLastPtrX)) >= 0.5 {
+			w.SidebarDrag.SidebarLastPtrX = ptrX
+			w.SplitResize.Moving = true
+			w.SplitResize.LastMoveAt = now
+			delta := (ptrX - w.SidebarDrag.SidebarStartX) * direction
+			w.host.SetSidebarWidth(min(float32(380), max(float32(220), w.SidebarDrag.SidebarDragBase+delta)))
+			sideW = w.EffectiveSidebarWidth(contentW)
+		} else if w.SplitResize.Moving && now.Sub(w.SplitResize.LastMoveAt) >= kit.ResizePauseSettleDelay {
+			w.SplitResize.Moving = false
 		}
-		w.SidebarDrag.SidebarDragTotal += dx
-		w.host.SetSidebarWidth(min(float32(380), max(float32(220), w.SidebarDrag.SidebarDragBase+w.SidebarDrag.SidebarDragTotal*direction)))
-	}
-	if _, _, ended := grip.DragEnded(); ended {
+		kit.SetWorkspaceResizePhase(c, kit.ResizeAxisHorizontal, w.SplitResize.Moving, w.SplitResize.LastMoveAt)
+	} else if w.SidebarDrag.SidebarDragging {
 		w.SidebarDrag.SidebarDragging = false
-		w.SidebarDrag.SidebarDragTotal = 0
+		if w.SplitResize.NodeID == "__sidebar__" {
+			w.SplitResize = WorkspaceResizeState{}
+		}
+		kit.ClearWorkspaceResizePhase(c)
 		w.host.PreferencesChanged()
 	}
+	x := safeLeft + sideW - gripW/2
+	if w.host.InterfacePrefs().Layout == 2 {
+		x = vp.WindowW - safeRight - sideW - gripW/2
+	}
+	grip.Left(x)
 	resize := func(delta float32) {
 		w.host.SetSidebarWidth(min(float32(380), max(float32(220), w.EffectiveSidebarWidth(contentW)+delta*direction)))
 		w.host.PreferencesChanged()

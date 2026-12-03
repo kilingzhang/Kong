@@ -326,6 +326,18 @@ final class VirtualDisplayManager: @unchecked Sendable {
             while CGDisplayIsOnline(old.1) != 0 && ProcessInfo.processInfo.systemUptime < deadline {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
+            let reconfigDeadline = ProcessInfo.processInfo.systemUptime + 2.0
+            while ProcessInfo.processInfo.systemUptime < reconfigDeadline {
+                var count: UInt32 = 0
+                if CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 {
+                    var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+                    if CGGetActiveDisplayList(count, &ids, &count) == .success,
+                       ids.prefix(Int(count)).contains(where: { $0 != old.1 }) {
+                        break
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
         }
     }
 
@@ -512,7 +524,8 @@ final class VirtualDisplayManager: @unchecked Sendable {
         if let current,
            current.width == width,
            current.height == height,
-           (current.pixelWidth > current.width) == hidpi {
+           (current.pixelWidth > current.width) == hidpi,
+           (current.refreshRate >= 119.0 || !Self.hasListedMode(id: id, width: width, height: height, hidpi: hidpi, allowFallback: false, minRefreshRate: 119.0)) {
             return true
         }
         for attempt in 0..<25 {
@@ -526,12 +539,12 @@ final class VirtualDisplayManager: @unchecked Sendable {
         return false
     }
 
-    private static func hasListedMode(id: CGDirectDisplayID, width: Int, height: Int, hidpi: Bool, allowFallback: Bool) -> Bool {
+    private static func hasListedMode(id: CGDirectDisplayID, width: Int, height: Int, hidpi: Bool, allowFallback: Bool, minRefreshRate: Double = 0) -> Bool {
         let opts: CFDictionary = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue as Any] as CFDictionary
         guard let list = CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode] else {
             return false
         }
-        if list.contains(where: { $0.width == width && $0.height == height && ($0.pixelWidth > $0.width) == hidpi }) {
+        if list.contains(where: { $0.width == width && $0.height == height && ($0.pixelWidth > $0.width) == hidpi && $0.refreshRate >= minRefreshRate }) {
             return true
         }
         return allowFallback && list.contains(where: { $0.width == width && $0.height == height })

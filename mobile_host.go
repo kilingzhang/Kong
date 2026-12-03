@@ -652,6 +652,53 @@ func (h *workspaceHost) MobileToggleAppearance(c *ui.Context) {
 	h.a.preferencesChanged()
 }
 
+func (h *workspaceHost) SessionPinned(sessionID string) bool {
+	if h == nil || h.a == nil || sessionID == "" {
+		return false
+	}
+	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
+	return ok && sess.PinnedAt != nil
+}
+
+func (h *workspaceHost) ToggleSessionPin(sessionID string) {
+	if h == nil || h.a == nil || sessionID == "" {
+		return
+	}
+	h.a.chatCtrl().AgentToggleSessionPin(sessionID)
+}
+
+func (h *workspaceHost) SessionCopyID(sessionID string) string {
+	if h == nil || h.a == nil || sessionID == "" {
+		return ""
+	}
+	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
+	if !ok {
+		return ""
+	}
+	return agentSessionCopyID(sess)
+}
+
+func (h *workspaceHost) RenameSession(sessionID, title string) {
+	if h == nil || h.a == nil || sessionID == "" {
+		return
+	}
+	h.a.chatCtrl().AgentRenameSession(sessionID, title)
+}
+
+func (h *workspaceHost) RegenerateSessionTitle(sessionID string) {
+	if h == nil || h.a == nil || sessionID == "" {
+		return
+	}
+	h.a.chatCtrl().AgentRegenerateSessionTitle(sessionID)
+}
+
+func (h *workspaceHost) RequestArchiveWithCheck(sessionID string) {
+	if h == nil || h.a == nil || sessionID == "" {
+		return
+	}
+	h.a.worktreeUI().RequestArchiveWithCheck(sessionID)
+}
+
 func (h *remoteDesktopHost) ActiveSessionReplyNotice(tx locales.Messages) (string, string, bool) {
 	if h == nil || h.a == nil {
 		return "", "", false

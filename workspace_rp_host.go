@@ -290,6 +290,9 @@ func (h *workspaceHost) ExtRenderBrowserSurface(c *ui.Context, pageAny any, opts
 		SegmentTrackBg: opts.Surf.SegmentTrackBg,
 		Tx:             opts.Tx,
 		SurfaceID:      opts.SurfID,
+		ServerID:       opts.ServerID,
+		AnchorBlockID:  opts.AnchorBlockID,
+		HostLabel:      opts.HostLabel,
 		MonoFont:       opts.MonoFont,
 		DevServerPorts: opts.DevPorts,
 		OnSyncSurface: func(_ *extensionsui.PageSurface) {

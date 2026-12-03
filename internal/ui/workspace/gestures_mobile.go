@@ -75,8 +75,12 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 	st := ui.Local(c.Root(), kit.AdaptiveSheetDragKey{Key: "dlg:" + key}, func() adaptiveDialogDragState {
 		return adaptiveDialogDragState{}
 	})
+	trackUnderlay := args.TrackUnderlay || kit.IsPhoneWorkspace(c)
 	isOpen := open == nil || *open
 	if !sheet || !isOpen {
+		if trackUnderlay {
+			kit.ClearPhoneModalUnderlayProgress(c, "dlg:"+key)
+		}
 		st.offset = ui.Point{}
 		st.prevOpen = false
 		return false
@@ -116,9 +120,19 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 		panel.Translate(0, enterY)
 	}
 
+	dragHdrH := args.DragHeaderHeight
+	if dragHdrH == 0 {
+		dragHdrH = 56
+	}
+	var startBounds *ui.Rect
+	if dragHdrH > 0 {
+		b := ui.Rect{X: 0, Y: 0, W: 10000, H: dragHdrH}
+		startBounds = &b
+	}
 	dragOpts := ui.DraggableOptions{
-		Axis:   ui.Vertical,
-		Bounds: &ui.Rect{Y: -20, H: dismissTargetY + 20},
+		Axis:        ui.Vertical,
+		Bounds:      &ui.Rect{Y: -20, H: dismissTargetY + 20},
+		StartBounds: startBounds,
 		Snap: func(pt ui.Point) ui.Point {
 			if pt.Y >= kit.GestureSheetDismissDist*0.5 {
 				return ui.Point{Y: dismissTargetY}
@@ -137,6 +151,9 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 	dismissReady := !dragging && st.offset.Y >= dismissTargetY*0.5 &&
 		(disableMotion || !panel.Transitioning() || shown.Y >= dismissTargetY*0.86)
 	if dismissReady {
+		if trackUnderlay {
+			kit.ClearPhoneModalUnderlayProgress(c, "dlg:"+key)
+		}
 		st.offset = ui.Point{}
 		st.prevOpen = false
 		backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
@@ -156,6 +173,9 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 		enterFrac = max(0, min(1, 1-enterY/max(float32(1), min(panelH, 320))))
 	}
 	dragFrac := max(float32(0), min(float32(1), shown.Y/max(float32(1), dismissTargetY)))
+	if trackUnderlay {
+		kit.SetPhoneOverlayUnderlayProgress(c, "dlg:"+key, max(float32(0), min(float32(1), enterFrac*(1-dragFrac))))
+	}
 	backdrop.Background(ui.RGBA(0, 0, 0, baseAlpha*enterFrac*(1-dragFrac)))
 	kit.DrawSheetCrystalRim(panel, c.Theme().Dark, c.Preferences().HighContrast, borderColor)
 

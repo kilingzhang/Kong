@@ -486,9 +486,13 @@ func (s *Controller) RenderQuickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit
 		s.h.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: surf.PopoverBorder, DesktopRadius: 14})
 
 		if !s.palette.PaletteOpen {
+			kit.ClearPhoneModalUnderlayProgress(c, "dlg:quick-palette")
 			return
 		}
-		if s.h.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "quick-palette", Sheet: sheet, Open: &s.palette.PaletteOpen, OnDismiss: s.CloseQuickPalette, BaseAlpha: 0.36, BorderColor: surf.PopoverBorder}) {
+		if s.h.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
+			Key: "quick-palette", Sheet: sheet, Open: &s.palette.PaletteOpen, OnDismiss: s.CloseQuickPalette,
+			BaseAlpha: 0.36, BorderColor: surf.PopoverBorder, DragHeaderHeight: 62, TrackUnderlay: true,
+		}) {
 			return
 		}
 

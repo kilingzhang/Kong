@@ -216,6 +216,14 @@ func (s *winService) ConfigureCodec(codec string, width, height int, config []by
 }
 
 func (s *winService) Decode(data []byte, keyframe bool, ptsMicros int64) error {
+	return s.decodeFrame(data, keyframe, ptsMicros, true)
+}
+
+func (s *winService) DecodeReference(data []byte, keyframe bool, ptsMicros int64) error {
+	return s.decodeFrame(data, keyframe, ptsMicros, false)
+}
+
+func (s *winService) decodeFrame(data []byte, keyframe bool, ptsMicros int64, present bool) error {
 	start := time.Now()
 	s.decMu.Lock()
 	defer s.decMu.Unlock()
@@ -263,6 +271,9 @@ func (s *winService) Decode(data []byte, keyframe bool, ptsMicros int64) error {
 		}
 		s.telemetry.recordDrop()
 		return err
+	}
+	if !present {
+		return nil
 	}
 
 	s.telemetry.recordFrame(len(data), float64(time.Since(start).Microseconds())/1000.0, ptsMicros)

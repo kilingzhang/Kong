@@ -356,6 +356,25 @@ func (r *Controller) remoteDesktopModifierPressUp(id, keyName string, now time.T
 	r.remoteDesktopTapModifier(id, keyName, now)
 }
 
+// remoteDesktopModifierPressCancel aborts an in-flight pointer hold cleanly,
+// releasing the modifier if this press initiated a hold.
+func (r *Controller) remoteDesktopModifierPressCancel(id, keyName string) {
+	st := r.remoteDesktopState()
+	wasHolding := st.softKB.modHolding[id]
+	delete(st.softKB.modHoldStart, id)
+	delete(st.softKB.modHolding, id)
+	if !wasHolding {
+		return
+	}
+	delete(st.softKB.modLocked, id)
+	delete(st.softKB.modifiers, id)
+	delete(st.softKB.modLastTap, id)
+	r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+		Kind: "key_up", DisplayID: st.target.DisplayID, Key: keyName,
+		Modifiers: remoteDesktopEventModifiers(st, 0),
+	}})
+}
+
 // remoteDesktopConsumeStickyModifiers releases one-shot sticky modifiers after
 // a key or click while preserving double-tap locked modifiers.
 func (r *Controller) remoteDesktopConsumeStickyModifiers() {
@@ -370,19 +389,24 @@ func (r *Controller) remoteDesktopConsumeStickyModifiers() {
 			delete(st.softKB.modLastTap, name)
 			ups = append(ups, kongproto.RemoteHostInputEvent{
 				Kind: "key_up", DisplayID: st.target.DisplayID, Key: remoteDesktopKeyUpName(name),
+				Modifiers: remoteDesktopEventModifiers(st, 0),
 			})
 		}
 	}
 	if len(ups) > 0 {
 		r.sendRemoteDesktopInput(ups)
+		r.host.InvalidateAllWindows()
 	}
 }
 
 func (r *Controller) remoteDesktopShowToast(text string) {
-	if text == "" {
+	r.remoteDesktopShowToastSession(r.remoteDesktopState(), text)
+}
+
+func (r *Controller) remoteDesktopShowToastSession(st *remoteDesktopState, text string) {
+	if st == nil || text == "" {
 		return
 	}
-	st := r.remoteDesktopState()
 	st.softKB.toastText = text
 	st.softKB.toastUntil = time.Now().Add(1800 * time.Millisecond)
 	gen := st.gen

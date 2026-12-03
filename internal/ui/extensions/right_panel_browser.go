@@ -684,6 +684,9 @@ type RightPanelBrowserRenderOpts struct {
 	SegmentTrackBg ui.Color
 	Tx             locales.Messages
 	SurfaceID      string
+	ServerID       string
+	AnchorBlockID  string
+	HostLabel      string
 	MonoFont       string
 	DevServerPorts []int
 	OnSyncSurface  func(page *PageSurface)
@@ -693,6 +696,12 @@ type RightPanelBrowserRenderOpts struct {
 func (c *Controller) RenderRightPanelBrowserSurface(uc *ui.Context, page *PageSurface, opts RightPanelBrowserRenderOpts) {
 	if page == nil {
 		return
+	}
+	if page.BrowserNodeID == "" && opts.ServerID != "" {
+		page.BrowserNodeID = opts.ServerID
+	}
+	if page.BrowserAnchorBlockID == "" && opts.AnchorBlockID != "" {
+		page.BrowserAnchorBlockID = opts.AnchorBlockID
 	}
 	t, p, tx := opts.Theme, opts.Palette, opts.Tx
 	if page.InlineArtideck != nil || page.SidebarAction != nil {
@@ -834,11 +843,19 @@ func (c *Controller) RenderRightPanelBrowserSurface(uc *ui.Context, page *PageSu
 			if page.BrowserErr != "" {
 				ui.Text(uc, page.BrowserErr).FontSize(11.5).TextColor(p.Danger).SingleLine().Ellipsis("…").Selectable()
 			}
-			ui.WebView(uc, page.BrowserView).Grow(1).MinHeight(0).Radius(8).Clip()
+			kit.RenderResizeSmoothWebView(uc, "rp-browser-wv-inner-"+opts.SurfaceID, page.BrowserView, kit.ResizeSmoothWebViewOpts{
+				Radius:     8,
+				Background: p.Canvas,
+			})
 		})
 		return
 	}
 
+	c.renderRightPanelBrowserEmpty(uc, page, opts, syncTitle)
+}
+
+func (c *Controller) renderRightPanelBrowserEmpty(uc *ui.Context, page *PageSurface, opts RightPanelBrowserRenderOpts, syncTitle func()) {
+	p, tx := opts.Palette, opts.Tx
 	ui.Column(uc.Key("rp-browser-empty-" + opts.SurfaceID)).Grow(1).FillWidth().MinHeight(0).Center().Padding(24).Gap(10).Children(func() {
 		kit.RpBrowserIcon.StandardView(uc, opts.TertiaryTone)
 		if page.BrowserURL != "" {
@@ -850,13 +867,31 @@ func (c *Controller) RenderRightPanelBrowserSurface(uc *ui.Context, page *PageSu
 			ui.Text(uc, page.BrowserErr).FontSize(11.5).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
 		}
 		if len(opts.DevServerPorts) > 0 {
+			touch := kit.UsesTouchControls(uc)
+			pillH, pillPadX, pillRad, pillFont := float32(24), float32(9), float32(12), float32(11)
+			if touch {
+				pillH, pillPadX, pillRad, pillFont = 34, 13, 17, 12
+			}
+			remoteHost := ""
+			if c.host != nil && page.BrowserNodeID != "" && page.BrowserNodeID != kit.LocalServerID {
+				if tn := c.host.TargetNodeID(page.BrowserNodeID); tn != "" && tn != kit.LocalServerID {
+					remoteHost = strings.TrimSpace(opts.HostLabel)
+					if remoteHost == "" {
+						remoteHost = kit.DisplayHostLabel(page.BrowserNodeID)
+					}
+				}
+			}
 			ui.Row(uc).Gap(6).Wrap().Justify(ui.Center).Children(func() {
 				for _, port := range opts.DevServerPorts {
 					u := fmt.Sprintf("http://localhost:%d", port)
+					pillLbl := u
+					if remoteHost != "" {
+						pillLbl = remoteHost + " · " + u
+					}
 					pill := ui.ButtonBase(uc.Key(fmt.Sprintf("rp-srv-pill-%s-%d", opts.SurfaceID, port))).
-						Height(24).Padding(0, 9).Radius(12).Center().Label(u).Background(opts.SegmentTrackBg)
+						Height(pillH).Padding(0, pillPadX).Radius(pillRad).Center().Label(pillLbl).Background(opts.SegmentTrackBg)
 					pill.Children(func() {
-						ui.Text(uc, u).Font(opts.MonoFont).FontSize(11).TextColor(p.Accent).SingleLine()
+						ui.Text(uc, pillLbl).Font(opts.MonoFont).FontSize(pillFont).TextColor(p.Accent).SingleLine()
 					})
 					pill.OnClick(func() {
 						c.NavigateRightPanelBrowser(page, u)

@@ -99,6 +99,25 @@ func (r *Controller) rollbackFailedRDWindowAction(m rdWindowActionMeta, err erro
 	})
 }
 
+func (r *Controller) remoteDesktopIsSessionLive(gen uint64, client *kongrpc.Client) bool {
+	if r == nil || r.host == nil || client == nil {
+		return false
+	}
+	done := make(chan bool, 1)
+	r.host.PostHubUIUpdate(func() {
+		cur := r.sessionByGen(gen)
+		done <- cur != nil && cur.open && cur.gen == gen && cur.client == client
+	})
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	select {
+	case ok := <-done:
+		return ok
+	case <-timer.C:
+		return false
+	}
+}
+
 func (r *Controller) watchRDWindowCloseDialog(m rdWindowActionMeta) {
 	deadline := time.Now().Add(5 * time.Second)
 	var askedID uint32
@@ -112,6 +131,9 @@ func (r *Controller) watchRDWindowCloseDialog(m rdWindowActionMeta) {
 		_, wErr := m.client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
 		pCancel()
 		if wErr != nil {
+			if !r.remoteDesktopIsSessionLive(m.gen, m.client) {
+				return
+			}
 			if askedID == 0 && time.Now().After(deadline) {
 				break
 			}
@@ -172,9 +194,14 @@ func (r *Controller) watchRDWindowCloseDialog(m rdWindowActionMeta) {
 			break
 		}
 	}
+	if !r.remoteDesktopIsSessionLive(m.gen, m.client) {
+		return
+	}
 	r.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
 		delete(cur.appStage.appClosingWinIDs, m.windowID)
-		remoteDesktopSetAppNotice(cur, "error", fmt.Sprintf(m.tx.RemoteDesktopAppNoticeWindowUnresponsive(), m.appName), "", 0, "")
+		if askedID == 0 {
+			remoteDesktopSetAppNotice(cur, "error", fmt.Sprintf(m.tx.RemoteDesktopAppNoticeWindowUnresponsive(), m.appName), "", 0, "")
+		}
 	})
 }
 
@@ -188,13 +215,16 @@ func (r *Controller) watchRDAppQuitDialog(m rdWindowActionMeta) {
 		var appOut struct {
 			Apps []kongproto.RemoteHostApp `json:"apps"`
 		}
-		_, aErr := m.client.Call(pCtx, "remotehost.apps", map[string]any{}, &appOut)
+		_, aErr := m.client.Call(pCtx, "remotehost.apps", map[string]any{"include_icons": false}, &appOut)
 		var winOut struct {
 			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
 		_, wErr := m.client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
 		pCancel()
 		if aErr != nil {
+			if !r.remoteDesktopIsSessionLive(m.gen, m.client) {
+				return
+			}
 			if askedID == 0 && time.Now().After(deadline) {
 				break
 			}
@@ -262,6 +292,9 @@ func (r *Controller) watchRDAppQuitDialog(m rdWindowActionMeta) {
 			break
 		}
 	}
+	if !r.remoteDesktopIsSessionLive(m.gen, m.client) {
+		return
+	}
 	r.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
 		delete(cur.appStage.appQuittingPIDs, m.pid)
 		remoteDesktopSetAppNotice(
@@ -278,9 +311,12 @@ func (r *Controller) watchRDAppQuitDialog(m rdWindowActionMeta) {
 		var appOut struct {
 			Apps []kongproto.RemoteHostApp `json:"apps"`
 		}
-		_, aErr := m.client.Call(pCtx, "remotehost.apps", map[string]any{}, &appOut)
+		_, aErr := m.client.Call(pCtx, "remotehost.apps", map[string]any{"include_icons": false}, &appOut)
 		pCancel()
 		if aErr != nil {
+			if !r.remoteDesktopIsSessionLive(m.gen, m.client) {
+				return
+			}
 			continue
 		}
 		stillRunning := false

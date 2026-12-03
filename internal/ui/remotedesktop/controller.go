@@ -103,6 +103,7 @@ type remoteDesktopState struct {
 	windows        []kongproto.RemoteHostWindow
 	target         kongproto.RemoteHostTarget
 	sessionID      string
+	streamGen      uint64
 	leaseID        string
 	codec          kongproto.RemoteHostCodec
 	quality        string
@@ -122,6 +123,7 @@ type remoteDesktopState struct {
 	appShot        rdAppScreenshotState
 	softKB         rdSoftKeyboardState
 	residency      rdResidencyState
+	privacy        *rdPrivacyUIState
 	zoom           float64
 }
 
@@ -183,12 +185,40 @@ func (st *remoteDesktopState) reset() {
 	*st = remoteDesktopState{gen: gen}
 }
 
+func (st *remoteDesktopState) setParked(mode rdParkMode) {
+	if st == nil {
+		return
+	}
+	st.residency.parkMode = mode
+	st.residency.parkedInBackground = mode != rdParkNone
+}
+
 func (st *remoteDesktopState) closeMenus() {
 	st.menusA.infoMenuOpen = false
 	st.menusA.targetMenuOpen = false
 	st.menusA.clipMenuOpen = false
 	st.menusA.cmdMenuOpen = false
 	st.menusA.mobileSheetOpen = false
+	if st.privacy != nil {
+		st.privacy.menuOpen = false
+	}
+}
+
+func (st *remoteDesktopState) ensurePrivacyUIState() *rdPrivacyUIState {
+	if st == nil {
+		return &rdPrivacyUIState{}
+	}
+	if st.privacy == nil {
+		st.privacy = &rdPrivacyUIState{
+			mode: kongproto.RemoteHostPrivacyOff,
+			supportedModes: []kongproto.RemoteHostPrivacyMode{
+				kongproto.RemoteHostPrivacyOff,
+				kongproto.RemoteHostPrivacyCurtain,
+				kongproto.RemoteHostPrivacyScreenOff,
+			},
+		}
+	}
+	return st.privacy
 }
 
 func (st *remoteDesktopState) needsCleanup() bool {
@@ -560,9 +590,10 @@ func (r *Controller) openRemoteDesktopHostEmbedded(rec kongproto.HostRecord, anc
 		existing.connMeta.embeddedSurfaceID = surfID
 		existing.connMeta.pickerTargetBlockID = ""
 		existing.pickerOpen = false
-		existing.residency.parkedInBackground = false
+		existing.setParked(rdParkNone)
 		if existing.phase == remoteDesktopConnecting || existing.phase == remoteDesktopStreaming || existing.phase == remoteDesktopReady {
 			r.host.CloseDedicatedWindow()
+			r.bindRemoteDesktopLifecycle()
 			r.applySessionResidencyTier(existing)
 			r.syncRemoteDesktopNativeInteraction()
 			r.host.InvalidateAllWindows()
@@ -677,7 +708,7 @@ func (r *Controller) RenderEmbeddedSurface(c *ui.Context, opts EmbeddedSurfaceOp
 		opts.SetTitle(strings.TrimSpace(st.label))
 	}
 	if st.residency.parkedInBackground || (!st.softKB.pausedAt.IsZero() && st.softKB.pausedForBackground) {
-		st.residency.parkedInBackground = false
+		st.setParked(rdParkNone)
 		r.resumeRemoteDesktop()
 		r.applySessionResidencyTier(st)
 	}
@@ -763,7 +794,7 @@ func (r *Controller) OnEmbeddedTabActivated(rpID, surfID string) {
 	if !r.IsEmbeddedAt(rpID, surfID) {
 		return
 	}
-	st.residency.parkedInBackground = false
+	st.setParked(rdParkNone)
 	if !st.softKB.pausedAt.IsZero() && st.softKB.pausedForBackground {
 		r.resumeRemoteDesktop()
 	}
@@ -781,7 +812,7 @@ func (r *Controller) OnEmbeddedTabDeactivated(rpID, surfID string) {
 	if st.leaseID != "" && len(st.softKB.modifiers) > 0 {
 		releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.softKB.modifiers, st.target.DisplayID)
 	}
-	st.residency.parkedInBackground = true
+	st.setParked(rdParkEmbeddedHidden)
 	r.applySessionResidencyTier(st)
 	r.syncRemoteDesktopNativeInteraction()
 }
@@ -806,7 +837,7 @@ func (r *Controller) PauseIfEmbedded(rpID, surfID string) {
 	if st.leaseID != "" && len(st.softKB.modifiers) > 0 {
 		releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.softKB.modifiers, st.target.DisplayID)
 	}
-	st.residency.parkedInBackground = true
+	st.setParked(rdParkEmbeddedHidden)
 	r.applySessionResidencyTier(st)
 	r.syncRemoteDesktopNativeInteraction()
 }

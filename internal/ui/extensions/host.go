@@ -122,15 +122,18 @@ type InlineArtideckReview struct {
 
 // InlineArtideckPreview caches an inline Artideck page surface and drag-resize state.
 type InlineArtideckPreview struct {
-	Key             InlineArtideckKey
-	Surface         *PageSurface
-	RightPanelID    string
-	Fullscreen      bool
-	LastUsed        uint64
-	CustomHeight    float32
-	resizeDragBase  float32
-	resizeDragTotal float32
-	resizing        bool
+	Key              InlineArtideckKey
+	Surface          *PageSurface
+	RightPanelID     string
+	Fullscreen       bool
+	LastUsed         uint64
+	CustomHeight     float32
+	resizeDragBase   float32
+	resizeStartY     float32
+	resizeLastY      float32
+	resizeLastMoveAt time.Time
+	resizeMoving     bool
+	resizing         bool
 }
 
 // InlineArtideckState stores per-session disclosure choices and cached previews.

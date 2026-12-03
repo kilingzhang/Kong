@@ -7,8 +7,8 @@ import (
 )
 
 // SideOrbVisible reports whether the floating chat translation orb should show for sessionID.
-func (ctrl *Controller) SideOrbVisible(sessionID string, hasPane bool) bool {
-	if ctrl == nil || ctrl.host == nil || !hasPane {
+func (ctrl *Controller) SideOrbVisible(sessionID string, hasPane, hasMessages bool) bool {
+	if ctrl == nil || ctrl.host == nil || !hasPane || !hasMessages {
 		return false
 	}
 	tp := ctrl.host.Prefs()
@@ -31,7 +31,7 @@ func SideOrbSize(c *ui.Context) float32 {
 
 // RenderSideOrb renders the floating circular translation orb and its quick popover.
 func (ctrl *Controller) RenderSideOrb(c *ui.Context, opts SideOrbOpts) {
-	if !ctrl.SideOrbVisible(opts.SessionID, opts.Pane != nil) {
+	if !ctrl.SideOrbVisible(opts.SessionID, opts.Pane != nil, opts.HasMessages) {
 		return
 	}
 	tp := ctrl.host.Prefs()
@@ -118,42 +118,48 @@ func (ctrl *Controller) renderSideOrbPopover(
 ) {
 	tx, p := opts.Tx, opts.P
 	tp := ctrl.host.Prefs()
-	ui.Overlay(c, func() {
-		pop := ui.Column(c.Key("trans-orb-popover-"+opts.BlockID)).
-			Role(ui.RolePopup).Label(tx.ExtTransName()).
-			Width(276).MaxWidthPercent(92).Padding(12, 14).Radius(14).Gap(10).
-			AttachTo(orb, ui.AnchorTopEnd, ui.AnchorBottomEnd).
-			Margin(0, 0, 10, 0).AttachEdgeMargin(10)
-		kit.ApplyPillSurfaceSolid(pop, c, p, 14, false, false, ctrl.host.UseGlassMaterial())
-		pop.Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, kit.MapBoolFloat(opts.T.Dark, 0.38, 0.14)))
-		pop.Children(func() {
-			ctrl.renderOrbPopoverHeader(c, opts, active, modeLbl)
-			ui.Box(c).FillWidth().Height(0.5).Background(opts.CardBorder.Alpha(0.75))
-			ctrl.renderOrbPopoverModeBar(c, opts, tp, active)
-			ctrl.renderOrbPopoverSwitches(c, opts, tp, active, agentLabel)
-			ui.Box(c).FillWidth().Height(0.5).Background(opts.CardBorder.Alpha(0.65))
-
-			setBtn := ui.ButtonBase(c.Key("trans-settings-"+opts.BlockID)).
-				FillWidth().Height(26).Padding(0, 4).Radius(7).
-				Justify(ui.Start).AlignItems(ui.Center).Gap(6).Label(tx.ChatTransSettings())
-			setFg := opts.Secondary
-			if kit.TouchHover(c, setBtn) || setBtn.Pressed() {
-				setBtn.Background(p.SurfaceSubtle)
-				setFg = p.Text
-			}
-			setBtn.Children(func() {
-				kit.SettingsIcon.StandardView(c, setFg)
-				ui.Text(c, tx.ChatTransSettings()).FontSize(12).TextColor(setFg).SingleLine()
-			})
-			setBtn.OnClick(func() {
-				opts.Pane.ScopeMenuOpen = false
-				ctrl.host.OpenSettingsCategory("tools")
-			})
-		})
-		if pop.OverlayShortcut(0, ui.KeyEscape) || (pop.PressedOutside() && !orb.Hovered() && !orb.Pressed()) {
-			opts.Pane.ScopeMenuOpen = false
-			ctrl.host.InvalidateAllWindows()
+	kit.PhonePopoverOrSheet(c, orb, kit.PhonePopoverSheetOpts{
+		Key:              "trans-orb-sheet-" + opts.BlockID,
+		Open:             &opts.Pane.ScopeMenuOpen,
+		Title:            tx.ExtTransName(),
+		SheetBg:          p.SurfaceRaised,
+		BorderCol:        opts.CardBorder,
+		DragHeaderHeight: 56,
+	}, func(panel ui.Element, sheet bool) {
+		panel.Role(ui.RolePopup).Label(tx.ExtTransName()).Gap(10)
+		if !sheet {
+			panel.Width(276).MaxWidthPercent(92).Padding(12, 14).Radius(14).
+				AttachTo(orb, ui.AnchorTopEnd, ui.AnchorBottomEnd).
+				Margin(0, 0, 10, 0).AttachEdgeMargin(10)
+			kit.ApplyPillSurfaceSolid(panel, c, p, 14, false, false, ctrl.host.UseGlassMaterial())
+			panel.Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, kit.MapBoolFloat(opts.T.Dark, 0.38, 0.14)))
 		}
+		ctrl.renderOrbPopoverHeader(c, opts, active, modeLbl)
+		ui.Box(c).FillWidth().Height(0.5).Background(opts.CardBorder.Alpha(0.75))
+		ctrl.renderOrbPopoverModeBar(c, opts, tp, active)
+		ctrl.renderOrbPopoverSwitches(c, opts, tp, active, agentLabel)
+		ui.Box(c).FillWidth().Height(0.5).Background(opts.CardBorder.Alpha(0.65))
+
+		setH := float32(26)
+		if sheet {
+			setH = 38
+		}
+		setBtn := ui.ButtonBase(c.Key("trans-settings-"+opts.BlockID)).
+			FillWidth().Height(setH).Padding(0, 4).Radius(7).
+			Justify(ui.Start).AlignItems(ui.Center).Gap(6).Label(tx.ChatTransSettings())
+		setFg := opts.Secondary
+		if kit.TouchHover(c, setBtn) || setBtn.Pressed() {
+			setBtn.Background(p.SurfaceSubtle)
+			setFg = p.Text
+		}
+		setBtn.Children(func() {
+			kit.SettingsIcon.StandardView(c, setFg)
+			ui.Text(c, tx.ChatTransSettings()).FontSize(kit.MapBoolFloat(sheet, 13.5, 12)).TextColor(setFg).SingleLine()
+		})
+		setBtn.OnClick(func() {
+			opts.Pane.ScopeMenuOpen = false
+			ctrl.host.OpenSettingsCategory("tools")
+		})
 	})
 }
 
@@ -190,11 +196,15 @@ func (ctrl *Controller) renderOrbPopoverModeBar(c *ui.Context, opts SideOrbOpts,
 			{prefs.TranslationModeChinese, opts.Tx.ExtTransModeChinese()},
 			{prefs.TranslationModeEnglish, opts.Tx.ExtTransModeEnglish()},
 		}
+		segH := float32(24)
+		if kit.UsesTouchControls(c) {
+			segH = 34
+		}
 		for _, m := range modes {
 			modeVal := m.val
 			selected := tp.ReadingMode == modeVal
 			seg := ui.ButtonBase(c.Key("trans-mode-" + modeVal + "-" + opts.BlockID)).
-				Grow(1).Height(24).Radius(6).Center().Label(m.label)
+				Grow(1).Height(segH).Radius(7).Center().Label(m.label)
 			fg := opts.Secondary
 			if selected {
 				seg.Background(opts.P.SurfaceRaised).Border(0.5, opts.CardBorder)
@@ -216,12 +226,16 @@ func (ctrl *Controller) renderOrbPopoverModeBar(c *ui.Context, opts SideOrbOpts,
 func (ctrl *Controller) renderOrbPopoverSwitches(
 	c *ui.Context, opts SideOrbOpts, tp *prefs.TranslationPluginPreferences, active bool, agentLabel string,
 ) {
+	swMinH := float32(24)
+	if kit.UsesTouchControls(c) {
+		swMinH = 34
+	}
 	ui.Column(c.Key("trans-pop-switches-" + opts.BlockID)).FillWidth().Gap(9).Children(func() {
 		agentOnVal := ctrl.AgentEnabled(opts.EffEngine)
 		if opts.SessionID != "" {
 			activeVal := active
 			sessLbl := opts.Tx.ChatTransSessionToggleLabel()
-			ui.Row(c.Key("trans-session-row-" + opts.BlockID)).FillWidth().MinHeight(24).Gap(10).
+			ui.Row(c.Key("trans-session-row-" + opts.BlockID)).FillWidth().MinHeight(swMinH).Gap(10).
 				AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 				ui.Text(c, sessLbl).FontSize(12).TextColor(opts.P.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 				toggleSw := kit.SettingsSwitchKeyed(c.Key("trans-toggle-"+opts.BlockID), &activeVal).
@@ -237,7 +251,7 @@ func (ctrl *Controller) renderOrbPopoverSwitches(
 		}
 
 		agLbl := opts.Tx.ChatTransScopeAgentDefaultFmt(agentLabel)
-		ui.Row(c.Key("trans-scope-agent-row-" + opts.BlockID)).FillWidth().MinHeight(24).Gap(10).
+		ui.Row(c.Key("trans-scope-agent-row-" + opts.BlockID)).FillWidth().MinHeight(swMinH).Gap(10).
 			AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Text(c, agLbl).FontSize(12).TextColor(opts.P.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			agSw := kit.SettingsSwitchKeyed(c.Key("trans-scope-agent-"+opts.BlockID), &agentOnVal).
@@ -251,7 +265,7 @@ func (ctrl *Controller) renderOrbPopoverSwitches(
 		})
 
 		learnVal := tp.LearningEnabled
-		ui.Row(c.Key("trans-learn-row-" + opts.BlockID)).FillWidth().MinHeight(24).Gap(10).
+		ui.Row(c.Key("trans-learn-row-" + opts.BlockID)).FillWidth().MinHeight(swMinH).Gap(10).
 			AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Text(ctxOr(c), opts.Tx.ExtTransLearningLabel()).FontSize(12).TextColor(opts.P.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			learnSw := kit.SettingsSwitchKeyed(c.Key("trans-learn-"+opts.BlockID), &learnVal).

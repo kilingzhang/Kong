@@ -77,14 +77,7 @@ func (h *usageHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, op
 }
 
 func (h *usageHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-		Key:         opts.Key,
-		Sheet:       opts.Sheet,
-		Open:        opts.Open,
-		OnDismiss:   opts.OnDismiss,
-		BaseAlpha:   opts.BaseAlpha,
-		BorderColor: opts.BorderColor,
-	})
+	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
 }
 
 func (h *usageHost) AllHostIDs() []string {

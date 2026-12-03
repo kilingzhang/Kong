@@ -71,7 +71,7 @@ func (r *Controller) renderMobileReturnToChatPill(c *ui.Context, args rdMobileRe
 	pillTop := rdMobileReturnPillTop(st, args)
 	animatePulse := !r.host.MotionDisabled(c) && !kit.MotionContextDisabled(c)
 
-	ui.Row(c.Key("rd-mobile-return-pill-row")).Absolute().
+	ui.Row(c.Key("rd-mobile-return-pill-row")).Absolute().PassThrough().
 		Top(pillTop).Left(max(12, args.safeLeft+12)).Right(max(12, args.safeRight+12)).
 		Justify(ui.Center).Children(func() {
 		if hasReply {
@@ -100,7 +100,7 @@ func (r *Controller) renderMobileReturnToChatPill(c *ui.Context, args rdMobileRe
 								wave := float32(0.5 - 0.5*math.Cos(elapsed*math.Pi*1.4))
 								ringR = 4.5 + 2.5*wave
 								ringAlpha = 0.42 - 0.24*wave
-								pt.AnimationFrameRate(20)
+								pt.AnimationFrame()
 							}
 						}
 						pt.Fill(ui.Rect{X: cx - ringR, Y: cy - ringR, W: ringR * 2, H: ringR * 2}, args.ch.emerald.Alpha(ringAlpha), ringR)

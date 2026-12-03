@@ -33,6 +33,7 @@ final class KeyInputProxy: UIView, UITextInput {
     var inputDelegate: UITextInputDelegate?
     lazy var tokenizer: UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
 
+    var keyboardType: UIKeyboardType = .default
     var autocapitalizationType: UITextAutocapitalizationType = .none
     var autocorrectionType: UITextAutocorrectionType = .no
     var spellCheckingType: UITextSpellCheckingType = .no
@@ -44,9 +45,14 @@ final class KeyInputProxy: UIView, UITextInput {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isHidden = false
-        alpha = 0.01
-        isUserInteractionEnabled = false
+        alpha = 1.0
+        backgroundColor = .clear
+        isOpaque = false
+        isUserInteractionEnabled = true
     }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -111,15 +117,32 @@ final class KeyInputProxy: UIView, UITextInput {
 
     func deleteBackward() {
         if let marked = markedRangeStorage, marked.length > 0 {
-            let newRange = NSRange(location: marked.location + marked.length - 1, length: 1)
-            replaceBuffer(in: newRange, with: "", marked: marked.length > 1)
+            let ns = textBuffer as NSString
+            let end = min(marked.location + marked.length, ns.length)
+            if end > marked.location {
+                let rawSeq = ns.rangeOfComposedCharacterSequence(at: end - 1)
+                let delStart = max(marked.location, rawSeq.location)
+                let delRange = NSRange(location: delStart, length: max(1, end - delStart))
+                inputDelegate?.selectionWillChange(self)
+                inputDelegate?.textWillChange(self)
+                textBuffer = ns.replacingCharacters(in: delRange, with: "")
+                let nextLen = max(0, marked.length - delRange.length)
+                markedRangeStorage = nextLen > 0 ? NSRange(location: marked.location, length: nextLen) : nil
+                selectedRangeStorage = NSRange(location: marked.location + nextLen, length: 0)
+                inputDelegate?.textDidChange(self)
+                inputDelegate?.selectionDidChange(self)
+            }
             return
         }
         if !textBuffer.isEmpty {
-            textBuffer.removeLast()
-            let len = (textBuffer as NSString).length
-            selectedRangeStorage = NSRange(location: len, length: 0)
-            lastCommitted = textBuffer
+            let ns = textBuffer as NSString
+            let cursor = min(max(selectedRangeStorage.location, 0), ns.length)
+            if cursor > 0 {
+                let delRange = ns.rangeOfComposedCharacterSequence(at: cursor - 1)
+                textBuffer = ns.replacingCharacters(in: delRange, with: "")
+                selectedRangeStorage = NSRange(location: delRange.location, length: 0)
+                lastCommitted = textBuffer
+            }
         }
         onDeleteBackward?()
     }
@@ -218,8 +241,8 @@ final class KeyInputProxy: UIView, UITextInput {
 
     func baseWritingDirection(for position: UITextPosition, in direction: UITextStorageDirection) -> NSWritingDirection { .natural }
     func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
-    func firstRect(for range: UITextRange) -> CGRect { .zero }
-    func caretRect(for position: UITextPosition) -> CGRect { .zero }
+    func firstRect(for range: UITextRange) -> CGRect { CGRect(x: 0, y: 0, width: 2, height: 18) }
+    func caretRect(for position: UITextPosition) -> CGRect { CGRect(x: 0, y: 0, width: 2, height: 18) }
     func selectionRects(for range: UITextRange) -> [UITextSelectionRect] { [] }
     func closestPosition(to point: CGPoint) -> UITextPosition? { endOfDocument }
     func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? { range.end }

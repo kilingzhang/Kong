@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"image"
+	"image/color"
 	"math"
 	"time"
 
@@ -53,6 +55,14 @@ var pixelBrainSprite = []string{
 	".....OOOOOO.....",
 }
 
+type effortTrackBitmapCache struct {
+	baseBmp  *ui.Bitmap
+	baseCols int
+	baseRows int
+	baseDark bool
+	baseCol  ui.Color
+}
+
 // codexEffortSliderState holds interactive drag, ease, label-blur transition,
 // and top-stop Galaxy overdrive animation state per pane.
 type AgentEffortSliderState struct {
@@ -70,6 +80,7 @@ type AgentEffortSliderState struct {
 	holding    bool
 	held       float64
 	locked     bool
+	bmpCache   effortTrackBitmapCache
 }
 
 func (s *AgentEffortSliderState) isGalaxyStop(idx, maxIdx int) bool {
@@ -420,13 +431,15 @@ func paintEffortSliderTrack(pt *ui.Painter, r ui.Rect, args agentEffortSliderArg
 	dt := pt.Now()
 	pos, moving := s.Thumb(dt, disableMotion)
 	g := s.GalaxyLevel(dt, disableMotion)
-	secs := dt.Sub(s.galaxyAt).Seconds()
-	if !disableMotion && (moving || g > 0.005 || s.holding) {
-		if moving || s.holding {
-			pt.AnimationFrameRate(60)
-		} else {
-			pt.AnimationFrameRate(24)
-		}
+	animating := !disableMotion && (moving || s.holding ||
+		(!s.galaxyLeft.IsZero() && dt.Sub(s.galaxyLeft) < effortGalaxyOut) ||
+		(!s.galaxyAt.IsZero() && s.galaxyLeft.IsZero() && dt.Sub(s.galaxyAt) < effortBurstDur))
+	secs := 0.0
+	if animating && !s.galaxyAt.IsZero() {
+		secs = dt.Sub(s.galaxyAt).Seconds()
+	}
+	if animating {
+		pt.AnimationFrame()
 	}
 
 	trackY := r.Y + (r.H-effortTrackHeight)/2
@@ -446,18 +459,18 @@ func paintEffortSliderTrack(pt *ui.Painter, r ui.Rect, args agentEffortSliderArg
 	}
 	pt.Fill(ui.Rect{X: r.X + 1, Y: trackY + 1, W: max(0, r.W-2), H: effortTrackHeight - 2}, trackBg, 4)
 
-	// Subtle base pixel grid texture across the track.
+	// Subtle base pixel grid texture across the track (cached as 2x pixelated bitmap).
 	colsTotal := max(0, int((r.W-4)/effortPixelPitch))
-	for col := range colsTotal {
-		px := r.X + 2.5 + float32(col)*effortPixelPitch
-		for row := range 5 {
-			py := trackY + 1.5 + float32(row)*effortPixelPitch
-			if py+2 > trackY+effortTrackHeight-1 {
-				continue
-			}
-			if effortPixelHash(col, row, 21) < 0.38 {
-				pt.Fill(ui.Rect{X: px, Y: py, W: 2, H: 2}, tones.Rail.Alpha(0.26), 0)
-			}
+	if colsTotal > 0 {
+		dotCol := tones.Rail.Alpha(0.26)
+		baseBmp := ensureEffortBaseGridBitmap(&s.bmpCache, colsTotal, 5, dark, dotCol)
+		if baseBmp != nil {
+			pt.Image(baseBmp, ui.Rect{
+				X: r.X + 2.5,
+				Y: trackY + 1.5,
+				W: float32(colsTotal) * effortPixelPitch,
+				H: 5 * effortPixelPitch,
+			}, ui.FillBox)
 		}
 	}
 
@@ -549,13 +562,52 @@ func paintEffortSliderTrack(pt *ui.Painter, r ui.Rect, args agentEffortSliderArg
 	if g > 0.005 {
 		drawEffortSparkles(pt, rayOpts)
 	}
-	if !disableMotion && s.galaxyLeft.IsZero() && !s.galaxyAt.IsZero() {
+	if animating && !disableMotion && s.galaxyLeft.IsZero() && !s.galaxyAt.IsZero() {
 		since := dt.Sub(s.galaxyAt)
 		drawEffortBurst(pt, bx, by, float32(since)/float32(effortBurstDur), dark, p)
 		if k := float32(since) / float32(effortFlashDur); k < 1 {
 			drawEffortGlow(pt, bx, by, 36, tertiary.Mix(ui.Hex("#ffffff"), 0.82), 0.52*float32(math.Pow(float64(1-k), 1.6)))
 		}
 	}
+}
+
+func ensureEffortBaseGridBitmap(cache *effortTrackBitmapCache, cols, rows int, dark bool, col ui.Color) *ui.Bitmap {
+	if cols <= 0 || rows <= 0 {
+		return nil
+	}
+	if cache.baseBmp != nil && cache.baseCols == cols && cache.baseRows == rows && cache.baseDark == dark && cache.baseCol == col {
+		return cache.baseBmp
+	}
+	const scale = 2
+	const pitchPx = int(effortPixelPitch) * scale // 8px per grid cell
+	imgW := cols * pitchPx
+	imgH := rows * pitchPx
+	img := image.NewNRGBA(image.Rect(0, 0, imgW, imgH))
+	dot := color.NRGBA{R: col.R, G: col.G, B: col.B, A: col.A}
+	for c := range cols {
+		for r := range rows {
+			if float32(r*4) >= effortTrackHeight-2.5 {
+				continue
+			}
+			if effortPixelHash(c, r, 21) >= 0.38 {
+				continue
+			}
+			x0 := c * pitchPx
+			y0 := r * pitchPx
+			for dy := range 4 {
+				for dx := range 4 {
+					img.SetNRGBA(x0+dx, y0+dy, dot)
+				}
+			}
+		}
+	}
+	bmp := ui.NewBitmap(img).Pixelated()
+	cache.baseBmp = bmp
+	cache.baseCols = cols
+	cache.baseRows = rows
+	cache.baseDark = dark
+	cache.baseCol = col
+	return bmp
 }
 
 func drawEffortPixelBrain(p *ui.Painter, cx, cy, width, galaxyBlend float32, dark bool, pal kit.Palette) {

@@ -724,3 +724,17 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 		t.Fatal("expected dismissing selection popup to cancel in-flight RPC context")
 	}
 }
+
+func TestTranslationSideOrbHiddenWhenNoMessages(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	_, a, _, _, sess, _ := newM2AppHarness(t, nil)
+	a.prefs.Translation.Enabled = true
+	tr := a.translation()
+	if tr.SideOrbVisible(sess.ID, true, false) {
+		t.Fatal("expected SideOrbVisible false when session has 0 messages")
+	}
+	if !tr.SideOrbVisible(sess.ID, true, true) {
+		t.Fatal("expected SideOrbVisible true when session has messages and translation is enabled")
+	}
+}
+

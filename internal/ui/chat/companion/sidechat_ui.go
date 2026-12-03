@@ -27,6 +27,13 @@ func (ctrl *Controller) RenderSideChatHeader(c *ui.Context, args HeaderArgs) {
 	disableMotion := ctrl.host.MotionDisabled(c)
 	inRightPanel := ctrl.host.RightPanelOwningSubBlock(blockID) != ""
 	ui.Row(c.Key("sidechat-hdr-title-" + blockID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
+		if inRightPanel && kit.IsPhoneWorkspace(c) {
+			if hasParent {
+				ui.Text(c, parentTitle).FontSize(12).FontWeight(500).TextColor(args.Tones.Secondary).
+					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			}
+			return
+		}
 		badge := ui.Box(c.Key("sidechat-badge-"+blockID)).Padding(2, 7).Radius(99).
 			Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28)).Shrink(0)
 		if !disableMotion {

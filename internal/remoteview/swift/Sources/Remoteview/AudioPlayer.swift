@@ -9,6 +9,7 @@ final class RemoteAudioPlayer: @unchecked Sendable {
     private static let channels: UInt32 = 2
     private static let framesPerPacket: AVAudioFrameCount = 1024
     private static let maxQueuedBuffers = 5
+    private static let prebufferPackets = 2
 
     private struct ActiveResources {
         let engine: AVAudioEngine?
@@ -38,8 +39,10 @@ final class RemoteAudioPlayer: @unchecked Sendable {
     private var converter: AudioConverterRef?
     private var configObserver: NSObjectProtocol?
     private var queuedCount = 0
-    private var idleEpoch: UInt64 = 0
-    private var idlePauseWorkItem: DispatchWorkItem?
+    private var prebuffering = true
+    private var prebuffer: [AVAudioPCMBuffer] = []
+    private var lastPacketTime: CFTimeInterval = 0
+    private var idleTimerScheduled = false
 
     deinit {
         close()
@@ -63,12 +66,13 @@ final class RemoteAudioPlayer: @unchecked Sendable {
 
     func decodeAndPlay(_ aacData: Data) {
         guard !aacData.isEmpty else { return }
-        let scheduled: (pcmBuf: AVAudioPCMBuffer, gen: UInt64, idleEpoch: UInt64, player: AVAudioPlayerNode)? = lock.withLock {
+        let now = ProcessInfo.processInfo.systemUptime
+        let ready: (buffers: [AVAudioPCMBuffer], gen: UInt64, player: AVAudioPlayerNode, scheduleTimer: Bool)? = lock.withLock {
             guard enabled, !closed,
                   let converter, let eng = engine, let player, let pcmFormat else { return nil }
             // Smoothly drop excess arriving packets when the playout queue already holds ~106ms
             // instead of calling player.stop() and clicking/wiping buffered audio.
-            if queuedCount >= Self.maxQueuedBuffers {
+            if queuedCount + prebuffer.count >= Self.maxQueuedBuffers {
                 return nil
             }
             guard let pcmBuf = decodePacketLocked(converter: converter, format: pcmFormat, aac: aacData) else { return nil }
@@ -78,43 +82,72 @@ final class RemoteAudioPlayer: @unchecked Sendable {
                 } catch {
                     return nil
                 }
+                prebuffering = true
             }
-            idleEpoch &+= 1
-            idlePauseWorkItem?.cancel()
-            idlePauseWorkItem = nil
-            return (pcmBuf, generation, idleEpoch, player)
+            lastPacketTime = now
+            var out: [AVAudioPCMBuffer]
+            if prebuffering && queuedCount == 0 {
+                prebuffer.append(pcmBuf)
+                if prebuffer.count < Self.prebufferPackets {
+                    return nil
+                }
+                out = prebuffer
+                prebuffer.removeAll(keepingCapacity: true)
+                prebuffering = false
+            } else {
+                out = [pcmBuf]
+            }
+            let scheduleTimer = !idleTimerScheduled
+            if scheduleTimer {
+                idleTimerScheduled = true
+            }
+            return (out, generation, player, scheduleTimer)
         }
-        guard let scheduled else { return }
+        guard let ready else { return }
         lock.withLock {
-            guard enabled, !closed, generation == scheduled.gen,
-                  let eng = engine, eng.isRunning, let player, player === scheduled.player else { return }
+            guard enabled, !closed, generation == ready.gen,
+                  let eng = engine, eng.isRunning, let player, player === ready.player else { return }
             let gen = generation
-            queuedCount += 1
-            player.scheduleBuffer(scheduled.pcmBuf) { [weak self] in
-                guard let self else { return }
-                self.lock.withLock {
-                    if self.generation == gen {
-                        self.queuedCount = max(0, self.queuedCount - 1)
+            for buf in ready.buffers {
+                queuedCount += 1
+                player.scheduleBuffer(buf) { [weak self] in
+                    guard let self else { return }
+                    self.lock.withLock {
+                        if self.generation == gen {
+                            self.queuedCount = max(0, self.queuedCount - 1)
+                        }
                     }
                 }
             }
             if !player.isPlaying {
                 startPlayer(player)
             }
-            let expectedEpoch = scheduled.idleEpoch
-            let work = DispatchWorkItem { [weak self] in
-                self?.pauseIfIdle(expectedGen: gen, expectedEpoch: expectedEpoch)
+            if ready.scheduleTimer {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                    self?.checkIdlePause(expectedGen: gen)
+                }
             }
-            idlePauseWorkItem = work
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.5, execute: work)
         }
     }
 
-    private func pauseIfIdle(expectedGen: UInt64, expectedEpoch: UInt64) {
-        lock.withLock {
-            guard enabled, !closed, generation == expectedGen, idleEpoch == expectedEpoch,
-                  queuedCount == 0, let eng = engine, eng.isRunning else { return }
-            eng.pause()
+    private func checkIdlePause(expectedGen: UInt64) {
+        let rescheduleDelay: TimeInterval? = lock.withLock {
+            idleTimerScheduled = false
+            guard enabled, !closed, generation == expectedGen,
+                  let eng = engine, eng.isRunning else { return nil }
+            let elapsed = ProcessInfo.processInfo.systemUptime - lastPacketTime
+            if queuedCount == 0 && elapsed >= 2.4 {
+                eng.pause()
+                prebuffering = true
+                return nil
+            }
+            idleTimerScheduled = true
+            return max(0.25, 2.5 - elapsed)
+        }
+        if let delay = rescheduleDelay {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.checkIdlePause(expectedGen: expectedGen)
+            }
         }
     }
 
@@ -243,8 +276,10 @@ final class RemoteAudioPlayer: @unchecked Sendable {
         pcmFormat = nil
         converter = nil
         queuedCount = 0
-        idlePauseWorkItem?.cancel()
-        idlePauseWorkItem = nil
+        prebuffering = true
+        prebuffer.removeAll(keepingCapacity: false)
+        lastPacketTime = 0
+        idleTimerScheduled = false
         return resources
     }
 

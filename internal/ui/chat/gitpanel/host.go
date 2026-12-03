@@ -29,12 +29,14 @@ type SelectionOverlayArgs struct {
 
 // AdaptiveSheetGestureOpts configures drag-to-dismiss behavior for adaptive modal sheets.
 type AdaptiveSheetGestureOpts struct {
-	Key         string
-	Sheet       bool
-	Open        *bool
-	OnDismiss   func()
-	BaseAlpha   float32
-	BorderColor ui.Color
+	Key              string
+	Sheet            bool
+	Open             *bool
+	OnDismiss        func()
+	BaseAlpha        float32
+	BorderColor      ui.Color
+	DragHeaderHeight float32
+	TrackUnderlay    bool
 }
 
 // Host supplies layout resolution, git RPCs, theme colors, and review overlays required by Controller.

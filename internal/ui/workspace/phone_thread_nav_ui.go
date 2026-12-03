@@ -21,6 +21,17 @@ type phoneThreadNavMeta struct {
 	wsCount    int
 }
 
+type phoneNavRenameKey struct{}
+
+type phoneNavRenameState struct {
+	open      bool
+	sessionID string
+	title     string
+	origTitle string
+	handle    ui.Handle
+	needFocus bool
+}
+
 // RenderPhoneThreadNavBar renders the iOS 26 phone thread navigation bar with back
 // navigation, pending count beacon, a two-line context-menu title, a workspace
 // summary pill, and an overflow menu button.
@@ -34,7 +45,7 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 	if win == nil {
 		return
 	}
-	meta := w.resolvePhoneThreadNavMeta(tx, wl, win)
+	meta := w.resolvePhoneThreadNavMeta(c, tx, wl, win)
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 	vp := w.host.Viewport()
 	topInset := kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
@@ -62,6 +73,7 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 	if w.phoneThreadDetailsBlock(meta.menuBlk) {
 		w.host.ThreadDetailsRenderPopoverSheet(c, t, p, tx, meta.menuBlk, navRow)
 	}
+	w.renderPhoneThreadNavRenameSheet(c, t, p, tx, navRow, disableMotion)
 }
 
 // phoneThreadDetailsBlock reports whether blk is a regular agent chat pane whose
@@ -88,7 +100,7 @@ func (w *Controller) phoneThreadDetailsBlock(blk *kit.UIBlock) bool {
 	return true
 }
 
-func (w *Controller) resolvePhoneThreadNavMeta(tx locales.Messages, wl *kit.WorkspaceLayout, win *kit.WorkspaceWindow) phoneThreadNavMeta {
+func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Messages, wl *kit.WorkspaceLayout, win *kit.WorkspaceWindow) phoneThreadNavMeta {
 	var meta phoneThreadNavMeta
 	for _, layer := range win.Layers {
 		if layer != nil && layer.Kind == kit.LayerKindTiled {
@@ -143,8 +155,28 @@ func (w *Controller) resolvePhoneThreadNavMeta(tx locales.Messages, wl *kit.Work
 
 	var gitSum kongrpc.FSGitSummaryOutput
 	gitErr := ""
+	type navBranchCacheKey struct{ blockID string }
+	type navBranchCache struct {
+		root   string
+		branch string
+	}
+	bCacheKey := navBranchCacheKey{}
+	if meta.chatBlk != nil {
+		bCacheKey.blockID = meta.chatBlk.ID
+	}
+	bCache := ui.Local(c.Root(), bCacheKey, func() navBranchCache { return navBranchCache{} })
 	if rootPath != "" {
-		gitSum, _, gitErr = w.host.GitSummary(sid, rootPath, "HEAD", false)
+		if w.PhoneShell.NavAnimating {
+			if bCache.root == rootPath {
+				gitSum.Branch = bCache.branch
+			}
+		} else {
+			gitSum, _, gitErr = w.host.GitSummary(sid, rootPath, "HEAD", false)
+			if gitErr == "" && strings.TrimSpace(gitSum.Branch) != "" {
+				bCache.root = rootPath
+				bCache.branch = strings.TrimSpace(gitSum.Branch)
+			}
+		}
 	}
 	branch := ""
 	if hasSess {
@@ -285,10 +317,16 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 		titleBtn.Background(p.Hover)
 	}
 	kit.ApplyTouchPressScale(c, titleBtn, 0.97, disableMotion)
+	canOpenDetails := w.phoneThreadDetailsBlock(meta.menuBlk) && (meta.menuBlk.SessionID != "" || meta.subtitle != "")
 	titleBtn.Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Gap(1).AlignItems(ui.Start).Clip().Children(func() {
-			ui.Text(c, meta.sessTitle).FontSize(14.5).FontWeight(600).TextColor(p.Text).
-				SingleLine().Ellipsis("…").MaxWidthPercent(100)
+			ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, meta.sessTitle).FontSize(14.5).FontWeight(600).TextColor(p.Text).
+					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if canOpenDetails {
+					kit.WSChevronDownIcon.DrawView(c, 10, p.Muted, 0, true).Shrink(0)
+				}
+			})
 			if meta.subtitle != "" {
 				ui.Text(c, meta.subtitle).FontSize(11).TextColor(p.Muted).
 					SingleLine().Ellipsis("…").MaxWidthPercent(100)
@@ -297,7 +335,12 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 	})
 	titleBtn.OnClick(func() {
 		w.TouchHapticSelection(c)
-		w.host.OpenQuickPalette(false)
+		if canOpenDetails {
+			w.BlurFocusedInputs(c)
+			w.host.ThreadDetailsOpenWorkspacePopover(c, meta.menuBlk.ID, "")
+		} else {
+			w.host.OpenQuickPalette(false)
+		}
 		c.Services().Invalidate()
 	})
 }
@@ -368,11 +411,12 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	menuLayer := meta.menuLayer
 	menuBlk := meta.menuBlk
 	w.AttachAdaptiveMenuButtonLazy(c, p, moreBtn, "phone-thread-more-"+blkKey, tx.LayoutPaneActions(), func() []kit.ActionSheetItem {
-		return w.buildPhoneNavOverflowActions(tx, wl, win, menuLayer, menuBlk)
+		return w.buildPhoneNavOverflowActions(c, tx, wl, win, menuLayer, menuBlk)
 	})
 }
 
 func (w *Controller) buildPhoneNavOverflowActions(
+	c *ui.Context,
 	tx locales.Messages,
 	wl *kit.WorkspaceLayout,
 	win *kit.WorkspaceWindow,
@@ -421,8 +465,20 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			appendSep()
 			items = append(items, ctxItems...)
 		}
+		if w.phoneThreadDetailsBlock(blk) && (blk.SessionID != "" || blk.ProjectID != "") {
+			appendSep()
+			tdIc := kit.InfoIcon
+			targetBlkID := blk.ID
+			items = append(items, kit.ActionSheetItem{
+				Label: tx.WorkspaceMenuTooltip(),
+				Icon:  &tdIc,
+				Run:   func() { w.host.ThreadDetailsOpenWorkspacePopover(c, targetBlkID, "") },
+			})
+		}
 		if blk.SessionID != "" {
 			var threadItems []kit.ActionSheetItem
+			sess, hasSess := w.host.FindSession(blk.SessionID)
+			turnRunning := hasSess && sess.HasActiveWork()
 			if w.host.SideChatDisabledReason(tx, blk.ID) == "" {
 				scIc := kit.AgentSideChatIcon
 				threadItems = append(threadItems, kit.ActionSheetItem{
@@ -439,12 +495,61 @@ func (w *Controller) buildPhoneNavOverflowActions(
 					Run:   func() { w.host.EnsureSwarmBoardSplitOpen(blk.ID, blk.SessionID) },
 				})
 			}
+			pinLbl := tx.AgentPinSession()
+			pinIc := kit.AgentPinIcon
+			if w.host.SessionPinned(blk.SessionID) {
+				pinLbl = tx.AgentUnpinSession()
+				pinIc = kit.AgentPinSlashIcon
+			}
+			sid := blk.SessionID
+			threadItems = append(threadItems, kit.ActionSheetItem{
+				Label: pinLbl,
+				Icon:  &pinIc,
+				Run:   func() { w.host.ToggleSessionPin(sid) },
+			})
+			renameIc := kit.WSEditIcon
+			curTitle := sess.Title
+			threadItems = append(threadItems, kit.ActionSheetItem{
+				Label: tx.AgentRenameSession(),
+				Icon:  &renameIc,
+				Run: func() {
+					rn := ui.Local(c.Root(), phoneNavRenameKey{}, func() phoneNavRenameState { return phoneNavRenameState{} })
+					rn.open = true
+					rn.sessionID = sid
+					rn.title = curTitle
+					rn.origTitle = curTitle
+					rn.needFocus = true
+				},
+			})
+			regenLbl := tx.AgentRegenerateTitle()
+			if hasSess && sess.TitlePending {
+				regenLbl = tx.AgentRegeneratingTitle()
+			}
+			regenIc := kit.AgentSparkIcon
+			threadItems = append(threadItems, kit.ActionSheetItem{
+				Label:    regenLbl,
+				Icon:     &regenIc,
+				Disabled: turnRunning || (hasSess && sess.TitlePending),
+				Run:      func() { w.host.RegenerateSessionTitle(sid) },
+			})
 			refIc := kit.RefreshIcon
 			threadItems = append(threadItems, kit.ActionSheetItem{
 				Label: tx.WorkspaceForceRefreshTooltip(),
 				Icon:  &refIc,
-				Run:   func() { w.host.ForceRefreshSession(blk.SessionID) },
+				Run:   func() { w.host.ForceRefreshSession(sid) },
 			})
+			if copyID := w.host.SessionCopyID(sid); copyID != "" {
+				copyIc := kit.CopyIcon
+				svcs := c.Services()
+				threadItems = append(threadItems, kit.ActionSheetItem{
+					Label: tx.AgentCopySessionID(),
+					Icon:  &copyIc,
+					Run: func() {
+						svcs.WriteClipboard(copyID)
+						w.host.QueueToast("success", tx.ServerCopied(), "")
+					},
+				})
+			}
 			if len(threadItems) > 0 {
 				appendSep()
 				items = append(items, threadItems...)
@@ -458,6 +563,33 @@ func (w *Controller) buildPhoneNavOverflowActions(
 		Icon:  &searchIc,
 		Run:   func() { w.host.OpenQuickPalette(false) },
 	})
+	items = append(items, w.buildPhoneNavSessionFooterActions(tx, wl, win, layer, blk, len(items) > 0)...)
+	return items
+}
+
+func (w *Controller) buildPhoneNavSessionFooterActions(
+	tx locales.Messages, wl *kit.WorkspaceLayout, win *kit.WorkspaceWindow,
+	layer *kit.WindowLayer, blk *kit.UIBlock, hasItems bool,
+) []kit.ActionSheetItem {
+	var items []kit.ActionSheetItem
+	appendSep := func() {
+		if (hasItems || len(items) > 0) && (len(items) == 0 || !items[len(items)-1].Separator) {
+			items = append(items, kit.ActionSheetItem{Separator: true})
+		}
+	}
+	if wl != nil && win != nil && layer != nil && blk != nil && blk.SessionID != "" {
+		if sess, hasSess := w.host.FindSession(blk.SessionID); hasSess && !sess.HasActiveWork() {
+			appendSep()
+			archIc := kit.AgentArchiveIcon
+			sid := blk.SessionID
+			items = append(items, kit.ActionSheetItem{
+				Label:       tx.AgentArchiveSession(),
+				Icon:        &archIc,
+				Destructive: true,
+				Run:         func() { w.host.RequestArchiveWithCheck(sid) },
+			})
+		}
+	}
 	if wl != nil && win != nil && layer != nil && blk != nil {
 		primaryID := w.PhonePrimaryBlockID(win, layer)
 		if primaryID != "" && blk.ID != primaryID {
@@ -546,4 +678,80 @@ func (w *Controller) buildPhoneFocusedPaneOverflowActions(tx locales.Messages, b
 	default:
 		return nil
 	}
+}
+
+func (w *Controller) renderPhoneThreadNavRenameSheet(
+	c *ui.Context,
+	t *ui.Theme,
+	p kit.Palette,
+	tx locales.Messages,
+	anchor ui.Element,
+	disableMotion bool,
+) {
+	rn := ui.Local(c.Root(), phoneNavRenameKey{}, func() phoneNavRenameState { return phoneNavRenameState{} })
+	if !rn.open && !kit.PhoneSheetShown(c, "phone-nav-rename-sheet") {
+		return
+	}
+	surf := w.host.AgentSurfaces(t, p)
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
+		Key:              "phone-nav-rename-sheet",
+		Open:             &rn.open,
+		Title:            tx.AgentRenameSession(),
+		SheetBg:          surf.PopoverBg,
+		BorderCol:        surf.PopoverBorder,
+		DragHeaderHeight: 56,
+	}, func(_ ui.Element, _ bool) {
+		ui.Text(c, tx.AgentRenameSession()).FontSize(16).FontWeight(700).TextColor(p.Text).SingleLine()
+		commit := func() {
+			trimmed := strings.TrimSpace(rn.title)
+			sid := rn.sessionID
+			orig := rn.origTitle
+			rn.open = false
+			rn.needFocus = false
+			if trimmed != "" && trimmed != orig && sid != "" {
+				w.host.RenameSession(sid, trimmed)
+			}
+			w.BlurFocusedInputs(c)
+		}
+		box := ui.Row(c.Key("phone-nav-rename-box")).FillWidth().Height(42).Padding(0, 12).Radius(10).
+			AlignItems(ui.Center).Background(p.SurfaceSubtle).Border(1, p.Border)
+		box.Children(func() {
+			in := ui.TextInputBase(c.Key("phone-nav-rename-in"), &rn.title).Bind(&rn.handle).
+				Grow(1).FillHeight().MinWidth(0).FontSize(15).TextColor(p.Text).
+				Placeholder(tx.AgentRenamePlaceholder()).PlaceholderColor(p.Muted).
+				Label(tx.AgentRenamePlaceholder())
+			if in.Focused() {
+				box.Border(1.25, p.Accent.Alpha(0.75))
+			}
+			if rn.needFocus {
+				rn.needFocus = false
+				rn.handle.Focus(c)
+			}
+			in.OnSubmit(commit)
+		})
+		ui.Row(c).FillWidth().Gap(8).Padding(4, 0, 0, 0).Children(func() {
+			cancelBtn := ui.ButtonBase(c.Key("phone-nav-rename-cancel")).Grow(1).Height(42).Radius(10).
+				Center().Background(p.SurfaceSubtle).Border(0.5, p.Border).Label(tx.AgentRenameCancel())
+			kit.ApplyTouchPressScale(c, cancelBtn, 0.96, disableMotion)
+			cancelBtn.Children(func() {
+				ui.Text(c, tx.AgentRenameCancel()).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
+			})
+			cancelBtn.OnClick(func() {
+				w.TouchHapticLight(c)
+				rn.open = false
+				rn.needFocus = false
+				w.BlurFocusedInputs(c)
+			})
+			saveBtn := ui.ButtonBase(c.Key("phone-nav-rename-save")).Grow(1).Height(42).Radius(10).
+				Center().Background(p.Accent).Label(tx.AgentRenameSave())
+			kit.ApplyTouchPressScale(c, saveBtn, 0.96, disableMotion)
+			saveBtn.Children(func() {
+				ui.Text(c, tx.AgentRenameSave()).FontSize(14).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+			})
+			saveBtn.OnClick(func() {
+				w.TouchHapticSelection(c)
+				commit()
+			})
+		})
+	})
 }

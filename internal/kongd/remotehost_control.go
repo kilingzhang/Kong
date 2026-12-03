@@ -306,6 +306,7 @@ func (m *RemoteHostManager) ControlAcquire(ctx context.Context, subj remoteHostS
 			return id, int(remoteHostLeaseIdle / time.Second), nil
 		}
 	}
+	m.supersedeSameSubjectLeasesLocked(subj, sessionID)
 	for _, other := range m.leases {
 		if other.sessionID != sessionID {
 			m.mu.Unlock()
@@ -331,6 +332,7 @@ func (m *RemoteHostManager) ControlAcquire(ctx context.Context, subj remoteHostS
 			m.postStateChange()
 			return "", 0, kongproto.RemoteHostAPIError(kongproto.ErrCodeInvalidTicket, "This session belongs to another device.")
 		}
+		m.supersedeSameSubjectLeasesLocked(subj, sessionID)
 		for _, other := range m.leases {
 			if other.sessionID != sessionID {
 				m.mu.Unlock()
@@ -408,6 +410,28 @@ func (m *RemoteHostManager) releaseLeaseForSessionLocked(sess *remoteHostSession
 		m.releaseLeaseLocked(lease, reason)
 	}
 	sess.leaseID = ""
+}
+
+func sameRemoteSubject(a, b remoteHostSubject) bool {
+	if a.key != "" && a.key == b.key {
+		return true
+	}
+	if a.pairedClientID != "" && a.pairedClientID == b.pairedClientID {
+		return true
+	}
+	return false
+}
+
+func (m *RemoteHostManager) supersedeSameSubjectLeasesLocked(subj remoteHostSubject, keepSessionID string) {
+	var stale []*remoteHostLease
+	for _, other := range m.leases {
+		if other.sessionID != keepSessionID && sameRemoteSubject(other.subject, subj) {
+			stale = append(stale, other)
+		}
+	}
+	for _, other := range stale {
+		m.releaseLeaseLocked(other, "superseded")
+	}
 }
 
 func (m *RemoteHostManager) releaseLeaseLocked(lease *remoteHostLease, reason string) {

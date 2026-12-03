@@ -97,12 +97,14 @@ type AdaptivePanelOpts struct {
 
 // SheetGestureOpts binds swipe-to-dismiss gestures on adaptive sheets.
 type SheetGestureOpts struct {
-	Key         string
-	Sheet       bool
-	Open        *bool
-	OnDismiss   func()
-	BaseAlpha   float32
-	BorderColor ui.Color
+	Key              string
+	Sheet            bool
+	Open             *bool
+	OnDismiss        func()
+	BaseAlpha        float32
+	BorderColor      ui.Color
+	DragHeaderHeight float32
+	TrackUnderlay    bool
 }
 
 // Host provides session, layout, right-panel, translation, RPC, and theme hooks to companion UI.

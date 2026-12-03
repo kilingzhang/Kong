@@ -658,11 +658,11 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 		}
 
 		ui.Box(c).Height(0.5).Shrink(0).Background(p.Border.Alpha(0.85))
-		footerMinH, footerPadY := float32(26), float32(4)
+		footerMinH, footerPadT, footerPadB := float32(26), float32(4), float32(4)
 		if ex.host.UseTouchUI(c) {
-			footerMinH, footerPadY = 28, 5
+			footerMinH, footerPadT, footerPadB = 30, 5, 7
 		}
-		ui.Row(c).FillWidth().MinHeight(footerMinH).Padding(footerPadY, 14).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(footerMinH).Padding(footerPadT, 14, footerPadB, 14).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.ExplorerEntries(explorerVisibleEntryCount(rootData, blk.ExplorerShowHidden))).
 				FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 			if selected := blk.ExplorerSelectedPath; selected != "" {

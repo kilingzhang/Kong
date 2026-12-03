@@ -766,7 +766,9 @@ func (ctrl *Controller) renderWorkspace(c *ui.Context, args panelArgs) {
 			})
 			ui.Box(c.Key("dev-stage-canvas-"+surfID)).Fill().Padding(0, 48, 0, 0).Children(func() {
 				if wv != nil {
-					ui.WebView(c, wv).Fill()
+					kit.RenderResizeSmoothWebView(c, "dev-stage-wv-"+surfID, wv, kit.ResizeSmoothWebViewOpts{
+						Background: p.SurfaceSubtle,
+					}).Fill()
 				} else {
 					ui.Column(c.Key("dev-stage-fallback-" + surfID)).Fill().Center().Padding(24).Gap(8).
 						Background(p.SurfaceSubtle).Children(func() {

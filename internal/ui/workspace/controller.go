@@ -67,13 +67,15 @@ type NewMobileTaskDraft struct {
 
 // PhoneShellState holds the phone root tab, modal sheet, and scroll states.
 type PhoneShellState struct {
-	Tab              kit.PhoneRootTab
-	ActiveModal      kit.PhoneModalKind
-	PulseScroll      ui.ScrollState
-	NodesScroll      ui.ScrollState
-	NewTask          NewMobileTaskDraft
-	TabAutoSeeded    bool
-	EnteredFromPulse bool
+	Tab                    kit.PhoneRootTab
+	ActiveModal            kit.PhoneModalKind
+	PulseScroll            ui.ScrollState
+	NodesScroll            ui.ScrollState
+	NewTask                NewMobileTaskDraft
+	TabAutoSeeded          bool
+	EnteredFromPulse       bool
+	NavAnimating           bool
+	NewTaskProjectExpanded bool
 }
 
 // CompactOffsetsState holds active gesture drag offsets and slide-over inspector tracking state.
@@ -97,10 +99,22 @@ type CompactOffsetsState struct {
 type SidebarDragState struct {
 	SidebarHandle       ui.Handle
 	SidebarDragBase     float32
-	SidebarDragTotal    float32
+	SidebarStartX       float32
+	SidebarLastPtrX     float32
 	SidebarDragging     bool
 	SidebarTouchDrag    bool
 	SidebarWindowResize int
+}
+
+// WorkspaceResizeState tracks the active desktop split or sidebar drag-resize session.
+type WorkspaceResizeState struct {
+	Active     bool
+	Moving     bool
+	NodeID     string
+	Axis       kit.WorkspaceResizeAxis
+	GrabOffset float32
+	LastPtrPos float32
+	LastMoveAt time.Time
 }
 
 // RightPanelSurface represents one tab inside a RightPanelPane.
@@ -497,6 +511,12 @@ type Host interface {
 	MobileCreateCrossDeviceSession(projectID, branch, engine, prompt string, useWorktree bool) string
 	MobileSideChatsFor(parentSessionID string) []agentproto.Session
 	MobileToggleAppearance(c *ui.Context)
+	SessionPinned(sessionID string) bool
+	ToggleSessionPin(sessionID string)
+	SessionCopyID(sessionID string) string
+	RenameSession(sessionID, title string)
+	RegenerateSessionTitle(sessionID string)
+	RequestArchiveWithCheck(sessionID string)
 }
 
 // Controller manages workspace layout chrome, panes, splits, right panel tabs, and responsive navigation.
@@ -507,6 +527,7 @@ type Controller struct {
 	NavB                 CompactOffsetsState
 	PhoneShell           PhoneShellState
 	SidebarDrag          SidebarDragState
+	SplitResize          WorkspaceResizeState
 	RightPanels          map[string]*RightPanelPane
 	HiddenRightPanels    map[string]*HiddenRightPanel
 	ClosedRightPanelTabs map[string][]ClosedRightPanelTab
@@ -570,15 +591,18 @@ type TDHeaderActionsOpts struct {
 }
 
 type ExtBrowserRenderOpts struct {
-	Theme    *ui.Theme
-	Pal      kit.Palette
-	Tones    kit.AgentTones
-	Surf     kit.AgentSurfaceSpec
-	Tx       locales.Messages
-	SurfID   string
-	DevPorts []int
-	MonoFont string
-	OnSync   func()
+	Theme         *ui.Theme
+	Pal           kit.Palette
+	Tones         kit.AgentTones
+	Surf          kit.AgentSurfaceSpec
+	Tx            locales.Messages
+	SurfID        string
+	ServerID      string
+	AnchorBlockID string
+	HostLabel     string
+	DevPorts      []int
+	MonoFont      string
+	OnSync        func()
 }
 
 type SimDevPanelSurfaceOpts struct {

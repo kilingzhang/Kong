@@ -393,6 +393,7 @@ func (h *threadDetailsHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, pa
 	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
 		Key: args.Key, Sheet: args.Sheet, Open: args.Open, OnDismiss: args.OnDismiss,
 		BaseAlpha: args.BaseAlpha, BorderColor: args.BorderColor,
+		DragHeaderHeight: args.DragHeaderHeight, TrackUnderlay: args.TrackUnderlay,
 	})
 }
 

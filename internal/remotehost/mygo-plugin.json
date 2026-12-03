@@ -5,8 +5,8 @@
       "files": {
         "darwin-universal": {
           "name": "Remotehost-darwin-universal.tar.gz",
-          "sha256": "aa5be690e11496f762091114cf285fbeaf8d7bbf3834ff14d060be8a92d60192",
-          "sourceHash": "469af052ebedd724b4f0a8bb2e65099df7a4a282836f3f9cadd12ebb01b556a1"
+          "sha256": "40abbf12b063fa312bda1674f1b3b8021bca2e1a669d7f907c97409347465a92",
+          "sourceHash": "982d01faa116f7e3340624da6d351bc5d56fc285f60da0835da67f14387e6a66"
         }
       }
     }

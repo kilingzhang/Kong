@@ -9,7 +9,9 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"image/jpeg"
 	"image/png"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -83,11 +85,11 @@ func (r *Controller) remoteDesktopRunWindowAction(pid int, windowID uint32, acti
 					remoteDesktopClearAppNotice(cur)
 				}
 				remoteDesktopForgetApp(cur, pid)
+				r.remoteDesktopRefreshAppLibrarySession(cur)
 			})
-			r.remoteDesktopRefreshAppLibrary()
 		case "put_back":
 			r.remoteDesktopApply(meta.gen, func(cur *remoteDesktopState) {
-				r.remoteDesktopShowToast(tx.RemoteDesktopAppToastRestored())
+				r.remoteDesktopShowToastSession(cur, tx.RemoteDesktopAppToastRestored())
 				if cur.avDisplay.virtualDisplayOn && cur.avDisplay.virtualDisplayID != 0 && cur.client != nil &&
 					cur.avDisplay.virtualBaseW > 0 && cur.avDisplay.virtualBaseH > 0 &&
 					(absInt(cur.avDisplay.virtualDisplayW-cur.avDisplay.virtualBaseW) > 8 || absInt(cur.avDisplay.virtualDisplayH-cur.avDisplay.virtualBaseH) > 8) {
@@ -96,7 +98,9 @@ func (r *Controller) remoteDesktopRunWindowAction(pid int, windowID uint32, acti
 				}
 			})
 			time.Sleep(350 * time.Millisecond)
-			r.remoteDesktopRefreshAppLibrary()
+			r.remoteDesktopApply(meta.gen, func(cur *remoteDesktopState) {
+				r.remoteDesktopRefreshAppLibrarySession(cur)
+			})
 		}
 	}()
 }
@@ -408,6 +412,7 @@ func (r *Controller) remoteDesktopFinishAppCrop() {
 	img := st.appShot.appShotImg
 	cropRect := st.appShot.appShotCropRect
 	stream := st.stream
+	hasLiveHost := st.client != nil || stream != nil
 	leaseID := st.leaseID
 	gen := st.gen
 	st.appShot.appShotGen++
@@ -421,11 +426,12 @@ func (r *Controller) remoteDesktopFinishAppCrop() {
 		r.host.InvalidateAllWindows()
 		go func() {
 			cropped, err := rdCropPNG(img, cropRect)
-			if err == nil && len(cropped) > 0 && stream != nil && leaseID != "" {
-				_ = stream.SetClipboardImage(leaseID, cropped)
+			clipboardOK := !hasLiveHost
+			if err == nil && len(cropped) > 0 && hasLiveHost && stream != nil && leaseID != "" {
+				clipboardOK = stream.SetClipboardImage(leaseID, cropped) == nil
 			}
 			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-				if err != nil || len(cropped) == 0 {
+				if err != nil || len(cropped) == 0 || !clipboardOK {
 					cur.appShot.appShotNotice = tx.RemoteDesktopAppSnapshotFailed()
 					cur.appShot.appShotNoticeIsErr = true
 				} else {
@@ -438,7 +444,7 @@ func (r *Controller) remoteDesktopFinishAppCrop() {
 		return
 	}
 	cropped, err := rdCropPNG(img, cropRect)
-	if err != nil || len(cropped) == 0 {
+	if err != nil || len(cropped) == 0 || (hasLiveHost && (leaseID == "" || stream == nil)) {
 		st.appShot.appShotNotice = tx.RemoteDesktopAppSnapshotFailed()
 		st.appShot.appShotNoticeIsErr = true
 		r.remoteDesktopScheduleShotExpire(st.gen, shotGen, 3*time.Second)
@@ -447,7 +453,14 @@ func (r *Controller) remoteDesktopFinishAppCrop() {
 	}
 	if stream != nil && leaseID != "" {
 		go func() {
-			_ = stream.SetClipboardImage(leaseID, cropped)
+			clipErr := stream.SetClipboardImage(leaseID, cropped)
+			if clipErr != nil {
+				r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+					cur.appShot.appShotNotice = tx.RemoteDesktopAppSnapshotFailed()
+					cur.appShot.appShotNoticeIsErr = true
+					r.remoteDesktopScheduleShotExpire(gen, shotGen, 3*time.Second)
+				})
+			}
 		}()
 	}
 	st.appShot.appShotNotice = tx.RemoteDesktopAppSnapshotCropped()
@@ -513,6 +526,76 @@ func rdEncodeCurrentFramePNG(st *remoteDesktopState) []byte {
 		w, h = st.decoder.frameW, st.decoder.frameH
 	}
 	return rdSyntheticFramePNG(w, h)
+}
+
+func (r *Controller) sendMobilePiPSnapshot(st *remoteDesktopState, hostLabel string) {
+	if r == nil || st == nil {
+		return
+	}
+	if len(st.appShot.appShotPNG) > 0 {
+		r.host.SendSnapshotToActiveSession(append([]byte(nil), st.appShot.appShotPNG...), hostLabel)
+		return
+	}
+	if pngBytes := encodeImageToPNGBytes(st.appShot.appShotImg); len(pngBytes) > 0 {
+		r.host.SendSnapshotToActiveSession(pngBytes, hostLabel)
+		return
+	}
+	if st.client == nil {
+		r.host.SendSnapshotToActiveSession(rdEncodeCurrentFramePNG(st), hostLabel)
+		return
+	}
+	client := st.client
+	gen := st.gen
+	target := st.target
+	var winID uint32
+	if r.remoteDesktopIsAppMode(st) && st.appLib.activeAppWindow != nil && st.appLib.activeAppWindow.ID != 0 {
+		winID = st.appLib.activeAppWindow.ID
+	}
+	tx := r.host.Msg()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		var pngBytes []byte
+		if winID != 0 {
+			var out struct {
+				PNG []byte `json:"png"`
+			}
+			if _, err := client.Call(ctx, "remotehost.window.snapshot", map[string]any{"window_id": winID}, &out); err == nil {
+				pngBytes = out.PNG
+			}
+		} else if target.Kind != "" {
+			opts := kongproto.RemoteHostCaptureOptions{
+				Target: target,
+				Mode:   kongproto.RemoteHostCaptureSnapshot,
+				Codec:  kongproto.RemoteHostCodecJPEG,
+				Preset: "snapshot",
+			}
+			var res kongproto.RemoteHostStartResult
+			if _, err := client.Call(ctx, "remotehost.capture.start", opts, &res); err == nil && res.SessionID != "" {
+				defer func() {
+					sCtx, sCancel := context.WithTimeout(context.Background(), 2*time.Second)
+					_, _ = client.Call(sCtx, "remotehost.capture.stop", map[string]any{"session_id": res.SessionID}, nil)
+					sCancel()
+				}()
+				if stream, dErr := client.DialHostStream(ctx, res.SessionID, res.Ticket); dErr == nil {
+					frame, fErr := stream.ReadFrame(ctx)
+					_ = stream.Close()
+					if fErr == nil && len(frame.Data) > 0 {
+						if img, decErr := jpeg.Decode(bytes.NewReader(frame.Data)); decErr == nil {
+							pngBytes = encodeImageToPNGBytes(img)
+						}
+					}
+				}
+			}
+		}
+		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			if len(pngBytes) > 0 {
+				r.host.SendSnapshotToActiveSession(pngBytes, hostLabel)
+			} else {
+				r.remoteDesktopShowToastSession(cur, tx.RemoteDesktopAppSnapshotFailed())
+			}
+		})
+	}()
 }
 
 func rdActiveSnapshotTitle(st *remoteDesktopState, tx locales.Messages) string {
@@ -658,7 +741,7 @@ func (r *Controller) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOv
 		return
 	}
 	if st.appShot.appShotNotice != "" {
-		ui.Row(c.Key("rd-snug-shot-notice")).Absolute().Left(16).Right(16).Bottom(botOffset).Justify(ui.Center).Children(func() {
+		ui.Row(c.Key("rd-snug-shot-notice")).Absolute().IgnoreInput(true).Left(16).Right(16).Bottom(botOffset).Justify(ui.Center).Children(func() {
 			dotCol := p.Success
 			if st.appShot.appShotNoticeIsErr {
 				dotCol = p.Danger
@@ -693,8 +776,59 @@ func (r *Controller) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs)
 	sel := rdCropViewRect(st.appShot.appShotCropRect, shown)
 
 	ui.Box(c.Key("rd-snug-crop-root")).Absolute().Fill().Background(ui.Hex("#000000")).Children(func() {
-		// Drag-handle & background input sink sits behind the top bar so Cancel/Done remain clickable.
-		ui.Box(c.Key("rd-crop-gesture")).Absolute().Fill().HandleInput(func(ev ui.InputEvent) bool {
+		// Fitted full screenshot image (input-ignored so rd-crop-gesture handles all drags above).
+		ui.Box(c.Key("rd-crop-img")).Absolute().IgnoreInput(true).
+			Left(float32(shown.X)).Top(float32(shown.Y)).
+			Size(float32(shown.W), float32(shown.H)).Children(func() {
+			ui.Image(c, st.appShot.appShotBmp).Fill().Fit(ui.FillBox)
+		})
+
+		// 4 dimmed surround masks outside selection rect (Snug CropView 0.55 black).
+		dim := ui.RGBA(0, 0, 0, 0.56)
+		sx, sy, sw, sh := float32(sel.X), float32(sel.Y), float32(sel.W), float32(sel.H)
+		if sy > 0 {
+			ui.Box(c).Absolute().IgnoreInput(true).Left(0).Top(0).Size(viewW, sy).Background(dim)
+		}
+		if botY := sy + sh; botY < viewH {
+			ui.Box(c).Absolute().IgnoreInput(true).Left(0).Top(botY).Size(viewW, viewH-botY).Background(dim)
+		}
+		if sx > 0 {
+			ui.Box(c).Absolute().IgnoreInput(true).Left(0).Top(sy).Size(sx, sh).Background(dim)
+		}
+		if rightX := sx + sw; rightX < viewW {
+			ui.Box(c).Absolute().IgnoreInput(true).Left(rightX).Top(sy).Size(viewW-rightX, sh).Background(dim)
+		}
+
+		// Crisp white selection outline + 8 corner/edge drag handles (Snug CropView.handles).
+		ui.Box(c.Key("rd-crop-border")).Absolute().IgnoreInput(true).Left(sx).Top(sy).Size(sw, sh).
+			Border(1.5, ui.RGBA(255, 255, 255, 0.92)).Shadow(0, 0, 2, 0, ui.RGBA(0, 0, 0, 0.45))
+
+		arm := min(float32(20), min(sw/3, sh/3))
+		thick := float32(3.5)
+		white := ui.Hex("#FFFFFF")
+		handleShadow := ui.RGBA(0, 0, 0, 0.55)
+		drawHandle := func(x, y, w, h float32) {
+			ui.Box(c).Absolute().IgnoreInput(true).Left(x).Top(y).Size(w, h).Radius(1.5).Background(white).Shadow(0, 0, 2, 0, handleShadow)
+		}
+		// 4 L-shaped corners.
+		drawHandle(sx-1, sy-1, arm, thick)
+		drawHandle(sx-1, sy-1, thick, arm)
+		drawHandle(sx+sw-arm+1, sy-1, arm, thick)
+		drawHandle(sx+sw-thick+1, sy-1, thick, arm)
+		drawHandle(sx-1, sy+sh-thick+1, arm, thick)
+		drawHandle(sx-1, sy+sh-arm+1, thick, arm)
+		drawHandle(sx+sw-arm+1, sy+sh-thick+1, arm, thick)
+		drawHandle(sx+sw-thick+1, sy+sh-arm+1, thick, arm)
+		// 4 edge midpoint ticks.
+		tick := min(float32(20), sw/4)
+		drawHandle(sx+(sw-tick)/2, sy-1, tick, thick)
+		drawHandle(sx+(sw-tick)/2, sy+sh-thick+1, tick, thick)
+		tickV := min(float32(20), sh/4)
+		drawHandle(sx-1, sy+(sh-tickV)/2, thick, tickV)
+		drawHandle(sx+sw-thick+1, sy+(sh-tickV)/2, thick, tickV)
+
+		// Drag-handle & background input sink sits above the image/masks and behind the top bar.
+		gesture := ui.Box(c.Key("rd-crop-gesture")).Absolute().Fill().HandleInput(func(ev ui.InputEvent) bool {
 			switch ev.Kind {
 			case ui.InputPointerDown:
 				h := rdCropHitHandle(float64(ev.X), float64(ev.Y), sel, 34)
@@ -724,52 +858,8 @@ func (r *Controller) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs)
 			}
 			return false
 		})
-		// Fitted full screenshot image.
-		ui.Box(c.Key("rd-crop-img")).Absolute().
-			Left(float32(shown.X)).Top(float32(shown.Y)).
-			Size(float32(shown.W), float32(shown.H)).Children(func() {
-			ui.Image(c, st.appShot.appShotBmp).Fill().Fit(ui.FillBox)
-		})
-
-		// 4 dimmed surround masks outside selection rect (Snug CropView 0.55 black).
-		dim := ui.RGBA(0, 0, 0, 0.56)
-		sx, sy, sw, sh := float32(sel.X), float32(sel.Y), float32(sel.W), float32(sel.H)
-		if sy > 0 {
-			ui.Box(c).Absolute().Left(0).Top(0).Size(viewW, sy).Background(dim)
-		}
-		if botY := sy + sh; botY < viewH {
-			ui.Box(c).Absolute().Left(0).Top(botY).Size(viewW, viewH-botY).Background(dim)
-		}
-		if sx > 0 {
-			ui.Box(c).Absolute().Left(0).Top(sy).Size(sx, sh).Background(dim)
-		}
-		if rightX := sx + sw; rightX < viewW {
-			ui.Box(c).Absolute().Left(rightX).Top(sy).Size(viewW-rightX, sh).Background(dim)
-		}
-
-		// Crisp white selection outline + 8 corner/edge drag handles (Snug CropView.handles).
-		ui.Box(c.Key("rd-crop-border")).Absolute().Left(sx).Top(sy).Size(sw, sh).
-			Border(1.5, ui.RGBA(255, 255, 255, 0.9))
-
-		arm := min(float32(20), min(sw/3, sh/3))
-		thick := float32(3.5)
-		white := ui.Hex("#FFFFFF")
-		// 4 L-shaped corners.
-		ui.Box(c).Absolute().Left(sx-1).Top(sy-1).Size(arm, thick).Radius(1.5).Background(white)
-		ui.Box(c).Absolute().Left(sx-1).Top(sy-1).Size(thick, arm).Radius(1.5).Background(white)
-		ui.Box(c).Absolute().Left(sx+sw-arm+1).Top(sy-1).Size(arm, thick).Radius(1.5).Background(white)
-		ui.Box(c).Absolute().Left(sx+sw-thick+1).Top(sy-1).Size(thick, arm).Radius(1.5).Background(white)
-		ui.Box(c).Absolute().Left(sx-1).Top(sy+sh-thick+1).Size(arm, thick).Radius(1.5).Background(white)
-		ui.Box(c).Absolute().Left(sx-1).Top(sy+sh-arm+1).Size(thick, arm).Radius(1.5).Background(white)
-		ui.Box(c).Absolute().Left(sx+sw-arm+1).Top(sy+sh-thick+1).Size(arm, thick).Radius(1.5).Background(white)
-		ui.Box(c).Absolute().Left(sx+sw-thick+1).Top(sy+sh-arm+1).Size(thick, arm).Radius(1.5).Background(white)
-		// 4 edge midpoint ticks.
-		tick := min(float32(20), sw/4)
-		ui.Box(c).Absolute().Left(sx+(sw-tick)/2).Top(sy-1).Size(tick, thick).Radius(1.5).Background(white)
-		ui.Box(c).Absolute().Left(sx+(sw-tick)/2).Top(sy+sh-thick+1).Size(tick, thick).Radius(1.5).Background(white)
-		tickV := min(float32(20), sh/4)
-		ui.Box(c).Absolute().Left(sx-1).Top(sy+(sh-tickV)/2).Size(thick, tickV).Radius(1.5).Background(white)
-		ui.Box(c).Absolute().Left(sx+sw-thick+1).Top(sy+(sh-tickV)/2).Size(thick, tickV).Radius(1.5).Background(white)
+		// Request pointer tracking so MyGo touch pan recognizer keeps crop handle drags past touchSlop.
+		_, _, _ = gesture.PressedPointer()
 
 		// Top bar: Cancel (left), Done & Send to Agent (right).
 		ui.Row(c.Key("rd-crop-topbar")).Absolute().Left(0).Right(0).Top(0).Height(topBarH).

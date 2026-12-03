@@ -419,12 +419,13 @@ func (ctrl *Controller) renderNarrowPopover(c *ui.Context, args ctrlArgs, anchor
 	disableMotion := ctrl.host.MotionDisabled(c)
 
 	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
-		Key:         "ws-pop-sheet-" + blk.ID,
-		Open:        &st.Branch.WorkspacePopoverOpen,
-		Title:       tx.WorkspaceMenuTooltip(),
-		SheetBg:     surf.PopoverBg,
-		BorderCol:   surf.PopoverBorder,
-		OnOpenSheet: func() { ctrl.host.ClearComposerFocus(blk.ID) },
+		Key:              "ws-pop-sheet-" + blk.ID,
+		Open:             &st.Branch.WorkspacePopoverOpen,
+		Title:            tx.WorkspaceMenuTooltip(),
+		SheetBg:          surf.PopoverBg,
+		BorderCol:        surf.PopoverBorder,
+		DragHeaderHeight: 62,
+		OnOpenSheet:      func() { ctrl.host.ClearComposerFocus(blk.ID) },
 	}, func(panel ui.Element, sheet bool) {
 		c.OnWindowShortcut(0, ui.KeyEscape, func() {
 			if st.AnyMenuOpen() {

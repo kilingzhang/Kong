@@ -59,6 +59,14 @@ type ServerClientState struct {
 	eventLogs     map[string][]nodebridge.DeviceEventLogEntry
 }
 
+type floatingDragMode uint8
+
+const (
+	floatingDragNone floatingDragMode = iota
+	floatingDragMove
+	floatingDragResize
+)
+
 // FloatingState stores desktop floating device mini-player geometry and view state.
 type FloatingState struct {
 	Open           bool
@@ -73,12 +81,9 @@ type FloatingState struct {
 	x, y           float32
 	w, h           float32
 	positioned     bool
-	dragging       bool
-	dragBaseX      float32
-	dragBaseY      float32
-	resizing       bool
-	resizeBaseW    float32
-	resizeBaseH    float32
+	dragMode       floatingDragMode
+	dragBase       ui.Point
+	dragDelta      ui.Point
 	screenshotBusy bool
 }
 

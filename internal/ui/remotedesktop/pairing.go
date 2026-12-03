@@ -77,10 +77,8 @@ func (r *Controller) pairRemoteDesktopPIN() {
 			}
 			st.pin = ""
 			st.phase = remoteDesktopConnecting
-		})
-		if err == nil {
 			go r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir, clientLabel)
-		}
+		})
 	}()
 }
 
@@ -132,10 +130,8 @@ func (r *Controller) pairRemoteDesktopCode() {
 			}
 			st.code = ""
 			st.phase = remoteDesktopConnecting
-		})
-		if err == nil {
 			go r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir, clientLabel)
-		}
+		})
 	}()
 }
 

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -57,6 +58,7 @@ type PaneTerminal struct {
 	out  chan []byte
 
 	ptyInvPending atomic.Bool
+	hasPTYBytes   atomic.Bool
 	input         string
 	touch         TouchState
 	list          ui.ListState
@@ -151,6 +153,7 @@ func (c *Controller) startPlatform(blockID string, term *PaneTerminal) {
 		for {
 			n, err := term.conn.Read(buffer)
 			if n > 0 {
+				term.hasPTYBytes.Store(true)
 				term.mu.Lock()
 				_, _ = term.vt.Write(buffer[:n])
 				term.vtGen++
@@ -429,6 +432,9 @@ func (t *PaneTerminal) rowLocked(y int, theme *Theme) []ui.Span {
 		txt := normalizeMobileTerminalCellText(cell.Content)
 		if txt == "" {
 			txt = " "
+		} else if cell.Width > 1 && needsMobileTerminalWidePad(txt) {
+			// Skip of cell(x+1) expects a 2-column glyph; pad narrow fallback symbols by 1 space so neighbors stay separated.
+			txt += " "
 		}
 		if haveRun && runFG == fg && runBG == bg && runWeight == weight && runItalic == italic && runUnderline == underline {
 			run.WriteString(txt)
@@ -459,12 +465,12 @@ func normalizeMobileTerminalCellText(s string) string {
 	for _, r := range s {
 		rep := r
 		switch r {
-		case '\ue0a0', '\uf126', '\uf418': // Powerline/NerdFont git branch
-			rep = '⎇'
+		case '\ue0a0', '\uf126', '\uf418': // Powerline/NerdFont git branch (menlo-safe psi)
+			rep = 'ψ'
 		case '\ue0a1': // Powerline LN
-			rep = 'ℓ'
-		case '\ue0a2', '\uf023': // Lock
-			rep = '⚿'
+			rep = 'L'
+		case '\ue0a2', '\uf023': // Lock (menlo-safe section mark)
+			rep = '§'
 		case '\ue0b0', '\ue0b4': // Powerline solid right divider
 			rep = '▸'
 		case '\ue0b1', '\ue0b5': // Powerline thin right divider
@@ -490,6 +496,14 @@ func normalizeMobileTerminalCellText(s string) string {
 		return s
 	}
 	return b.String()
+}
+
+func needsMobileTerminalWidePad(s string) bool {
+	if utf8.RuneCountInString(s) != 1 {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(s)
+	return (r >= 0x2000 && r <= 0x2BFF) || r == 'ψ' || r == 'L' || r == '§' || r == '·'
 }
 
 func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView) ui.Element {
@@ -534,7 +548,7 @@ func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView
 		}
 		cols := mobileCols(bounds.W-2*padX, cellW, term.touch.FitScreenCols)
 		rows := max(1, int((bounds.H-2*padY)/rowH))
-		if bounds.W > 2*padX && bounds.H > 2*padY {
+		if bounds.W > 2*padX && bounds.H > 2*padY && !kit.WorkspaceResizeMoving(c) {
 			term.sendSize(kongproto.ResizeParams{
 				Cols: cols, Rows: rows,
 				CellWidth: max(1, int(cellW)), CellHeight: max(1, int(rowH)),
@@ -605,6 +619,12 @@ func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView
 			}
 			if list.Valid() && list.Clicked() && !list.DoubleClicked() {
 				tappedGrid = true
+			}
+			if term.conn != nil && !term.hasPTYBytes.Load() && v.ErrMsg == "" {
+				ui.Row(c.Key("term-connecting-overlay")).Absolute().Fill().Center().Gap(8).IgnoreInput(true).Children(func() {
+					kit.RenderPixelOrbitSpinner(c, 16, darkMode, p, ctrl.host.MotionDisabled(c))
+					ui.Text(c, tx.ExplorerLoading()).FontSize(13).TextColor(th.Foreground.Alpha(0.65)).SingleLine()
+				})
 			}
 		})
 		if gridWrap.Clicked() && !gridWrap.DoubleClicked() {

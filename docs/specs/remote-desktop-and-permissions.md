@@ -19,6 +19,7 @@
    - Supports H.264, HEVC, and JPEG capture across physical displays, isolated windows/App Mode, and macOS on-demand virtual displays over WebSocket binary streams or Iroh QUIC RTP with GF(256) FEC recovery.
    - Windows viewers decode live H.264/HEVC streams into NV12 textures rendered through GPU YUV (`ui.Bitmap.UpdateYUV`), play AAC audio over WASAPI, sync PNG clipboard, and support pointer lock and cross-OS key/IME mapping.
    - Active screen-share viewers and held input control leases mark the host busy and show a native menu bar or Win32 tray indicator (`internal/serverui`).
+   - Re-acquiring control from the same paired client device (`subj.key` or `pairedClientID`) supersedes that client's stale lease (`supersedeSameSubjectLeasesLocked`) rather than failing with `control_lease_conflict`, while keeping conflicts enforced across distinct devices; video viewers wait for a decoded frame (`hasVisualFrameReady`) before showing emerald `In control` chrome.
 3. **Uninterrupted Lock-Screen & Wake Access**:
    - Host lock state and macOS Secure Event Input report passively in `RemoteHostStatus` (`screen_locked`, `secure_input`); locking the macOS screen never terminates an active paired stream.
 

@@ -723,35 +723,85 @@ func (s *Controller) RenderSettingsTargetHeaderPill(c *ui.Context, p kit.Palette
 		}
 	})
 
-	if s.Scope.HeaderTargetMenuOpen && len(targets) > 1 {
-		pop := ui.Popover(c, pill, &s.Scope.HeaderTargetMenuOpen, func() {
+	s.renderSettingsHeaderTargetPopover(c, pill, settingsHeaderTargetPopoverArgs{
+		P:             p,
+		Tx:            tx,
+		T:             t,
+		SelectedColor: selectedColor,
+		PopupColor:    popupColor,
+		Targets:       targets,
+		ActiveID:      activeID,
+	})
+}
+
+type settingsHeaderTargetPopoverArgs struct {
+	P             kit.Palette
+	Tx            locales.Messages
+	T             *ui.Theme
+	SelectedColor ui.Color
+	PopupColor    ui.Color
+	Targets       []SettingsDeviceTarget
+	ActiveID      string
+}
+
+func (s *Controller) renderSettingsHeaderTargetPopover(c *ui.Context, pill ui.Element, args settingsHeaderTargetPopoverArgs) {
+	if len(args.Targets) <= 1 {
+		s.Scope.HeaderTargetMenuOpen = false
+		return
+	}
+	kit.PhonePopoverOrSheet(c, pill, kit.PhonePopoverSheetOpts{
+		Key:              "settings-hdr-target-sheet",
+		Open:             &s.Scope.HeaderTargetMenuOpen,
+		Title:            args.Tx.SettingsTargetDeviceLabel(),
+		SheetBg:          args.PopupColor,
+		BorderCol:        args.T.Text.Alpha(.12),
+		DragHeaderHeight: 56,
+	}, func(panel ui.Element, sheet bool) {
+		if !sheet {
+			panel.Label(args.Tx.SettingsTargetDeviceLabel()).Width(240).Padding(6).Radius(10).
+				Background(args.PopupColor).Border(1, args.T.Text.Alpha(.12)).
+				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22)).
+				AttachTo(pill, ui.AnchorBottomEnd, ui.AnchorTopEnd).AttachEdgeMargin(6)
+		} else {
+			ui.Text(c, args.Tx.SettingsTargetDeviceLabel()).FontSize(15).FontWeight(600).
+				TextColor(args.P.Text).Padding(2, 4, 6, 4).SingleLine()
+		}
+		rowH := s.host.TouchControlSize(c, 34)
+		rowPadY := float32(6)
+		rowFont := float32(12.5)
+		if sheet {
+			rowH = max(rowH, 46)
+			rowPadY = 8
+			rowFont = 14
+		}
+		renderRows := func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				for _, tgt := range targets {
+				for _, tgt := range args.Targets {
 					item := tgt
-					isSel := item.ID == activeID
+					isSel := item.ID == args.ActiveID
 					row := ui.ButtonBase(c.Key("settings-hdr-target-opt-"+item.ID)).
-						FillWidth().MinHeight(s.host.TouchControlSize(c, 34)).Padding(6, 8).Radius(7).Gap(8).
+						FillWidth().MinHeight(rowH).Padding(rowPadY, 10).Radius(8).Gap(8).
 						AlignItems(ui.Center).Justify(ui.Start).Label(item.Label).AccessSelected(isSel)
 					if isSel {
-						row.Background(selectedColor)
+						row.Background(args.SelectedColor)
 					} else if row.Pressed() {
-						row.Background(p.Pressed)
+						row.Background(args.P.Pressed)
 					} else if kit.TouchHover(c, row) {
-						row.Background(p.Hover)
+						row.Background(args.P.Hover)
 					}
 					row.Children(func() {
-						ui.Box(c).Size(7, 7).Radius(3.5).Background(settingsTargetDotColor(p, item)).Shrink(0)
+						ui.Box(c).Size(7, 7).Radius(3.5).Background(settingsTargetDotColor(args.P, item)).Shrink(0)
 						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-							lbl := ui.Text(c, item.Label).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…")
+							lbl := ui.Text(c, item.Label).FontSize(rowFont).TextColor(args.P.Text).SingleLine().Ellipsis("…")
 							if isSel {
 								lbl.FontWeight(600)
 							}
 							if item.Subtitle != "" {
-								ui.Text(c, item.Subtitle).FontSize(10.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+								ui.Text(c, item.Subtitle).FontSize(11).TextColor(args.P.Muted).SingleLine().Ellipsis("…")
 							}
 						})
 						if isSel {
-							kit.CopiedIcon.StandardView(c, p.Accent).Shrink(0)
+							kit.CopiedIcon.StandardView(c, args.P.Accent).Shrink(0)
 						}
 					})
 					row.OnClick(func() {
@@ -761,12 +811,15 @@ func (s *Controller) RenderSettingsTargetHeaderPill(c *ui.Context, p kit.Palette
 					})
 				}
 			})
-		})
-		pop.Label(tx.SettingsTargetDeviceLabel()).Width(240).Padding(6).Radius(10).
-			Background(popupColor).Border(1, t.Text.Alpha(.12)).
-			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22)).
-			AttachTo(pill, ui.AnchorBottomEnd, ui.AnchorTopEnd).AttachEdgeMargin(6)
-	}
+		}
+		if sheet {
+			ui.Scroll(c.Key("settings-hdr-target-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Children(renderRows)
+			})
+			return
+		}
+		renderRows()
+	})
 }
 
 func (s *Controller) RenderSettingsTargetBanner(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages) {

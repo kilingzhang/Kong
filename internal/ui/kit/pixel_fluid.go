@@ -386,11 +386,7 @@ func stepPixelFluidTimeline(pt *ui.Painter, box ui.Rect, st *PixelFluidState, en
 			stepShift = float32(math.Sin(flowT*0.055)) * 0.08
 		}
 		if st.hasRecentInteraction(now) {
-			if env.Desktop {
-				pt.AnimationFrameRate(60)
-			} else {
-				pt.AnimationFrameRate(30)
-			}
+			pt.AnimationFrame()
 		} else if env.Desktop {
 			pt.After(50 * time.Millisecond)
 		} else {

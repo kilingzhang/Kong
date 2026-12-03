@@ -62,7 +62,7 @@ func (e shimmerEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitma
 		},
 		MaxSampleOffset: e.EffectMargin(),
 	}).PaintEffect(p, box, content, inset)
-	p.AnimationFrameRate(30)
+	p.AnimationFrame()
 }
 
 func renderAgentShimmerText(c *ui.Context, text string, fontSize float32, color ui.Color, style Style) {

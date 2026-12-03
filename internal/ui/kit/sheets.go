@@ -6,22 +6,16 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// ApplyMobileSheetGlass applies a frosted raised surface to mobile bottom sheets
-// when active without invoking multi-pass Metal backdrop blur shaders, and falls
-// back cleanly to an opaque surface otherwise.
+// ApplyMobileSheetGlass applies an opaque raised surface to mobile bottom sheets
+// so underlying screen text never bleeds through behind sheet controls.
 func ApplyMobileSheetGlass(c *ui.Context, panel ui.Element, bg ui.Color) bool {
 	solid := bg
+	if solid.A == 0 && c != nil {
+		solid = c.Theme().Surface
+	}
 	solid.A = 255
-	if !MobileGlassContextActive(c) {
-		panel.Background(solid)
-		return false
-	}
-	tintAlpha := float32(0.98)
-	if c.Theme().Dark {
-		tintAlpha = 0.96
-	}
-	panel.Background(solid.Alpha(tintAlpha))
-	return true
+	panel.Background(solid)
+	return MobileGlassContextActive(c)
 }
 
 type PhonePopoverSheetOpts struct {
@@ -43,6 +37,7 @@ type adaptiveSheetDragState struct {
 	shown      bool
 	opened     bool
 	lastPanelH float32
+	lastProg   float32
 }
 
 func PhoneSheetActive(c *ui.Context, key string) bool {
@@ -90,6 +85,7 @@ func PhonePopoverOrSheet(c *ui.Context, anchor ui.Element, opts PhonePopoverShee
 			st.offset = ui.Point{}
 			st.prevOpen = false
 			st.opened = false
+			st.lastProg = 0
 			return
 		}
 		if disableMotion {
@@ -98,6 +94,7 @@ func PhonePopoverOrSheet(c *ui.Context, anchor ui.Element, opts PhonePopoverShee
 			st.opened = false
 			st.prevOpen = false
 			st.offset = ui.Point{}
+			st.lastProg = 0
 			c.Invalidate()
 			return
 		}
@@ -140,9 +137,13 @@ func PhonePopoverOrSheet(c *ui.Context, anchor ui.Element, opts PhonePopoverShee
 	if st.expanded {
 		bounds = ui.Rect{Y: -20, H: closedY + 20}
 	}
+	dragHdrH := opts.DragHeaderHeight
+	if dragHdrH == 0 {
+		dragHdrH = 56
+	}
 	var startBounds *ui.Rect
-	if opts.DragHeaderHeight > 0 {
-		b := ui.Rect{X: 0, Y: 0, W: 10000, H: opts.DragHeaderHeight}
+	if dragHdrH > 0 {
+		b := ui.Rect{X: 0, Y: 0, W: 10000, H: dragHdrH}
 		startBounds = &b
 	}
 	dragOpts := ui.DraggableOptions{
@@ -164,6 +165,15 @@ func PhonePopoverOrSheet(c *ui.Context, anchor ui.Element, opts PhonePopoverShee
 		},
 	}
 
+	// Publish underlay progress synchronously before Overlay runs so same-frame
+	// consumers (like Cosmos freeze checks) observe active sheet state immediately.
+	if st.shown {
+		earlyProg := st.lastProg
+		if (born && disableMotion) || (isOpen && st.opened && st.offset.Y <= 0.5 && earlyProg == 0) {
+			earlyProg = 1
+		}
+		SetPhoneModalUnderlayProgress(c, key, earlyProg)
+	}
 	renderPhoneSheetOverlay(c, opts, st, phoneSheetOverlayFrame{born: born, closedY: closedY, dragOpts: dragOpts}, build)
 }
 
@@ -181,7 +191,7 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 	ui.Overlay(c, func() {
 		imeOpen := bottom >= KeyboardIMEThreshold
 		backdropBottom := float32(0)
-		panelPadBottom := max(float32(14), bottom-8)
+		panelPadBottom := max(float32(14), bottom)
 		if imeOpen {
 			backdropBottom = bottom
 			panelPadBottom = 12
@@ -199,6 +209,7 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 				ClearPhoneModalUnderlayProgress(c, key)
 				st.shown = false
 				st.offset = ui.Point{}
+				st.lastProg = 0
 				c.Invalidate()
 				return
 			}
@@ -242,6 +253,7 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 					ClearPhoneModalUnderlayProgress(c, key)
 					st.shown = false
 					st.offset = ui.Point{}
+					st.lastProg = 0
 					backdrop.Background(ui.RGBA(0, 0, 0, 0))
 					panel.Opacity(0)
 					c.Invalidate()
@@ -263,13 +275,18 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 				st.shown = false
 				st.opened = false
 				st.offset = ui.Point{}
+				st.lastProg = 0
 				c.Invalidate()
 				return
 			}
 			prog := max(float32(0), min(float32(1), 1-dragFrac))
+			if isOpen && st.opened && !panel.Dragging() && shown.Y <= 0.5 {
+				prog = 1
+			}
 			if (!isOpen && disableMotion) || !st.shown {
 				prog = 0
 			}
+			st.lastProg = prog
 			if prog <= 0 {
 				ClearPhoneModalUnderlayProgress(c, key)
 			} else {

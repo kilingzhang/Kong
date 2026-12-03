@@ -67,14 +67,38 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 		}
 
 		colMaxW := a.Host.AgentChatColumnMaxWidth(paneW)
-		a.resetTurnHeightCacheIfMetricsChanged(c, pv, sv, colMaxW)
 		sidePad := float32(16)
 		lane := a.Host.ResolveTDChatLane(c, blk, paneW, sidePad, colMaxW)
+		rf := &pv.MdLayout.ResizeFreeze
+		if kit.WorkspaceResizeMoving(c) {
+			if !rf.frozen {
+				if curColW := pv.MdLayout.ChatColHandle.Bounds(c).W; curColW > 1 {
+					*rf = chatResizeFreeze{
+						frozen:        true,
+						frozenColW:    curColW,
+						frozenColMaxW: colMaxW,
+						frozenPaneW:   paneW,
+						frozenLane:    lane,
+					}
+				}
+			}
+		} else {
+			rf.frozen = false
+		}
+		transcriptColMaxW, transcriptPaneW, transcriptLane := colMaxW, paneW, lane
+		if rf.frozen {
+			transcriptColMaxW = rf.frozenColMaxW
+			transcriptPaneW = rf.frozenPaneW
+			transcriptLane = rf.frozenLane
+		}
+		a.resetTurnHeightCacheIfMetricsChanged(c, pv, sv, transcriptColMaxW)
 		rc.Sv = sv
 		rc.Sess = sess
 		rc.Proj = proj
-		rc.lane = lane
-		rc.ColMaxW = colMaxW
+		rc.lane = transcriptLane
+		rc.PaneW = transcriptPaneW
+		rc.livePaneW = paneW
+		rc.ColMaxW = transcriptColMaxW
 		rc.sidePad = sidePad
 		rc.flags = chatPaneRenderFlags{hasMobileOutbox: hasMobileOutbox}
 		a.syncChatPaneScrollLock(c, rc)
@@ -95,6 +119,7 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 				T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary, CardBorder: tones.CardBorder,
 				Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, EffEngine: a.effectivePaneEngine(blk, pv),
 				Pane: &pv.TransUI, BottomOffset: max(float32(158), orbH+14),
+				HasMessages: (sv != nil && len(sv.Items) > 0) || sess.MessageCount > 0,
 			})
 		}
 	})

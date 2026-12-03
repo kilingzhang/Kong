@@ -136,4 +136,24 @@ final class RemoteViewportCoreTests: XCTestCase {
         XCTAssertTrue(act.zoomMode)
         XCTAssertEqual(act.modifiers, ["shift"])
     }
+
+    func testSetViewportNormalizedPanCoordinateMath() {
+        var state = RemoteViewportState()
+        let viewSize = CGSize(width: 1000, height: 1000)
+        let remoteSize = CGSize(width: 1000, height: 500) // fitScale = 1.0, letterboxed vertically
+
+        // 4x zoom -> scaled image is 4000x2000 (fitScale * remoteSize * clamped)
+        state.setViewport(zoom: 4.0, panX: 0.25, panY: 0.2, viewSize: viewSize, remoteSize: remoteSize, screenScale: 2.0)
+        XCTAssertEqual(state.zoom, 4.0, accuracy: 0.0001)
+        XCTAssertEqual(state.center.x, 0.5 - (0.25 * 1000.0) / 4000.0, accuracy: 0.0001) // 0.4375
+        XCTAssertEqual(state.center.y, 0.5 - (0.2 * 1000.0) / 2000.0, accuracy: 0.0001) // 0.4000
+
+        // Reset to fit resets pan and scaleActual
+        state.scaleActual = true
+        state.setViewport(zoom: 1.0, panX: 0.3, panY: -0.3, viewSize: viewSize, remoteSize: remoteSize, screenScale: 2.0)
+        XCTAssertEqual(state.zoom, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(state.center.x, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(state.center.y, 0.5, accuracy: 0.0001)
+        XCTAssertFalse(state.scaleActual)
+    }
 }

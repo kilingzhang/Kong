@@ -146,11 +146,23 @@ func (s *Controller) StoreRemoteProfiles(serverID string, list []agentproto.Exec
 
 func (s *Controller) LocalSettingsTargetLabelFor(tx locales.Messages, rawName string) string {
 	name := strings.TrimSpace(kit.DisplayHostLabel(rawName))
-	if gw := s.host.GWMgr(); gw != nil && gateway.IsGenericClientLabel(name) {
-		name = strings.TrimSpace(gw.LocalDeviceName())
+	gw := s.host.GWMgr()
+	if gw != nil && (name == "" || strings.EqualFold(name, "local") || gateway.IsGenericClientLabel(name)) {
+		if !s.host.PlatformDesktop() {
+			if lbl := strings.TrimSpace(kit.DisplayHostLabel(gw.IngressGatewayDisplayLabel())); lbl != "" && !gateway.IsGenericClientLabel(lbl) {
+				name = lbl
+			} else if _, ingressLabel, _, _, _ := gw.ActiveGatewaySummary(); strings.TrimSpace(ingressLabel) != "" && !gateway.IsGenericClientLabel(ingressLabel) {
+				name = strings.TrimSpace(kit.DisplayHostLabel(ingressLabel))
+			}
+		} else {
+			name = strings.TrimSpace(gw.LocalDeviceName())
+		}
 	}
-	if name == "" || strings.EqualFold(name, "local") {
-		if !s.host.PlatformDesktop() || runtime.GOOS != "darwin" {
+	if name == "" || strings.EqualFold(name, "local") || gateway.IsGenericClientLabel(name) {
+		if !s.host.PlatformDesktop() {
+			return tx.GatewayIngressTitle()
+		}
+		if runtime.GOOS != "darwin" {
 			return tx.ServerThisDeviceHeading()
 		}
 		return tx.SettingsTargetThisMac()
@@ -161,7 +173,11 @@ func (s *Controller) LocalSettingsTargetLabelFor(tx locales.Messages, rawName st
 func (s *Controller) LocalSettingsTargetLabel(tx locales.Messages) string {
 	rawName := ""
 	if gw := s.host.GWMgr(); gw != nil {
-		rawName = gw.LocalDeviceName()
+		if !s.host.PlatformDesktop() {
+			rawName = gw.IngressGatewayDisplayLabel()
+		} else {
+			rawName = gw.LocalDeviceName()
+		}
 	}
 	return s.LocalSettingsTargetLabelFor(tx, rawName)
 }

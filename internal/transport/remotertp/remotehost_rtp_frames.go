@@ -77,7 +77,8 @@ func (s *RemoteHostRTPSender) SendFrame(frame kongproto.RemoteHostFrame) error {
 		shouldPace := frame.Keyframe || relayNow || congState != "normal" || len(payloads) >= 24 || (wanDirect && len(payloads) >= 10)
 		if shouldPace && len(payloads) >= batchSize*2 {
 			// Cap to at most 4 sleep batches per frame so macOS/iOS timer
-			// overshoots cannot turn a 4ms window into a 20ms+ stall.
+			// overshoots cannot turn a 4ms window into a 20ms+ stall, and keep
+			// pacing inside < 40% of the active frame interval for 120-144Hz.
 			effectiveBatch := max(batchSize, (len(payloads)+3)/4)
 			batchSize = effectiveBatch
 			batches := (len(payloads) + batchSize - 1) / batchSize
@@ -88,6 +89,17 @@ func (s *RemoteHostRTPSender) SendFrame(frame kongproto.RemoteHostFrame) error {
 				}
 				if congState == "normal" && !relayNow && targetWindow > 6*time.Millisecond {
 					targetWindow = 6 * time.Millisecond
+				}
+				if s.budget != nil {
+					if maxFPS := s.budget.Last().TargetMaxFPS; maxFPS > 60 {
+						budgetCap := (time.Second / time.Duration(maxFPS)) / 3
+						if budgetCap < time.Millisecond {
+							budgetCap = time.Millisecond
+						}
+						if targetWindow > budgetCap {
+							targetWindow = budgetCap
+						}
+					}
 				}
 				maxPaceWindow = targetWindow
 				paceInterval = targetWindow / time.Duration(batches-1)
@@ -130,8 +142,17 @@ func (s *RemoteHostRTPSender) SendFrame(frame kongproto.RemoteHostFrame) error {
 				return err
 			}
 		}
+		sentBytes := 0
+		for _, p := range payloads {
+			sentBytes += len(p)
+		}
 		s.mu.Lock()
+		if s.gccWindowStart.IsZero() {
+			s.gccWindowStart = time.Now()
+		}
 		s.sentInWindow += len(payloads)
+		s.sentBytesInWindow += int64(sentBytes)
+		s.framesSentInWindow++
 		if frame.Timing.CaptureDelayUs > 0 {
 			s.lastCaptureUs = frame.Timing.CaptureDelayUs
 		}

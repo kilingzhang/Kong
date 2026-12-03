@@ -28,7 +28,12 @@ func (r *Controller) enterRDFloatingPiP(st *remoteDesktopState) {
 	if r == nil || st == nil || !st.open || st.appLib.miniMonitor.active {
 		return
 	}
-	st.residency.parkedInBackground = false
+	st.setParked(rdParkNone)
+	if st.avDisplay.virtualResizeTimer != nil {
+		st.avDisplay.virtualResizeTimer.Stop()
+		st.avDisplay.virtualResizeTimer = nil
+	}
+	st.avDisplay.virtualResizeGen++
 	// If currently docked in Right Panel, pop out cleanly on desktop or detach on mobile.
 	if st.connMeta.embeddedRPBlockID != "" {
 		if r.host.IsDesktopPlatform() && !r.host.PhoneWorkspace() {
@@ -44,14 +49,7 @@ func (r *Controller) enterRDFloatingPiP(st *remoteDesktopState) {
 		}
 	}
 
-	if st.softKB.keyboardOpen {
-		st.softKB.keyboardOpen = false
-		st.softKB.kbFocusBind = false
-		st.softKB.kbPendingFocus = false
-		if st.svc != nil && st.codec.IsVideo() {
-			_ = st.svc.SetKeyboardVisible(false)
-		}
-	}
+	r.closeMobileSoftKeyboard(nil, st)
 	remoteDesktopDismissAppScreenshot(st)
 
 	savedMode := st.appLib.viewMode
@@ -60,6 +58,7 @@ func (r *Controller) enterRDFloatingPiP(st *remoteDesktopState) {
 	}
 	st.appLib.miniMonitor.savedViewMode = savedMode
 	st.appLib.miniMonitor.savedUserView = st.decoder.userViewOnly
+	st.appLib.miniMonitor.savedAppModeHome = st.appLib.appModeHome
 	st.appLib.miniMonitor.savedFPS = st.decoder.targetFPS
 	st.appLib.miniMonitor.active = true
 	st.decoder.userViewOnly = true
@@ -98,9 +97,13 @@ func (r *Controller) enterRDFloatingPiP(st *remoteDesktopState) {
 func (r *Controller) exitRDFloatingPiPStateOnly(st *remoteDesktopState) {
 	saved := st.appLib.miniMonitor
 	st.appLib.miniMonitor = rdMiniMonitorState{}
+	st.avDisplay.pipArmed = false
 	st.decoder.userViewOnly = saved.savedUserView
 	if saved.savedViewMode != "" {
 		st.appLib.viewMode = saved.savedViewMode
+	}
+	if st.appLib.viewMode == rdViewModeApp {
+		st.appLib.appModeHome = saved.savedAppModeHome
 	}
 	if saved.savedFPS > 0 {
 		st.decoder.targetFPS = saved.savedFPS
@@ -123,7 +126,7 @@ func (r *Controller) exitRDFloatingPiP(st *remoteDesktopState) {
 	if r == nil || st == nil || !st.appLib.miniMonitor.active {
 		return
 	}
-	st.residency.parkedInBackground = false
+	st.setParked(rdParkNone)
 	savedUserView := st.appLib.miniMonitor.savedUserView
 	r.exitRDFloatingPiPStateOnly(st)
 	r.applySessionResidencyTier(st)
@@ -131,7 +134,7 @@ func (r *Controller) exitRDFloatingPiP(st *remoteDesktopState) {
 		r.remoteDesktopAcquireControl()
 	}
 	if r.remoteDesktopIsAppMode(st) {
-		r.remoteDesktopEnsureAppLibraryRefreshLoop()
+		r.remoteDesktopEnsureAppLibraryRefreshLoopSession(st)
 	}
 	r.syncRemoteDesktopNativeInteraction()
 	r.host.InvalidateAllWindows()
@@ -194,7 +197,7 @@ func (r *Controller) renderRDFloatingPiPStage(
 			dotCol = ch.amber
 		}
 
-		ui.Box(c.Key("rd-pip-microbar-wrap")).Absolute().Top(8).Left(8).Right(8).
+		ui.Box(c.Key("rd-pip-microbar-wrap")).Absolute().PassThrough().Top(8).Left(8).Right(8).
 			AlignItems(ui.End).Children(func() {
 			ui.Row(c.Key("rd-pip-microbar")).Height(26).Padding(0, 8).Gap(6).Radius(13).
 				AlignItems(ui.Center).

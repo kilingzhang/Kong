@@ -32,11 +32,12 @@ func (w *Controller) RenderPhoneNewTaskSheet(c *ui.Context, t *ui.Theme, p kit.P
 		Size(1, 1).IgnoreInput(true).AccessHidden(true)
 
 	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
-		Key:       phoneNewTaskSheetKey,
-		Open:      &isOpen,
-		Title:     tx.MobileNewTaskTitle(),
-		SheetBg:   surf.PopoverBg,
-		BorderCol: surf.PopoverBorder,
+		Key:              phoneNewTaskSheetKey,
+		Open:             &isOpen,
+		Title:            tx.MobileNewTaskTitle(),
+		SheetBg:          surf.PopoverBg,
+		BorderCol:        surf.PopoverBorder,
+		DragHeaderHeight: 68,
 	}, func(_ ui.Element, _ bool) {
 		w.renderNewTaskSheetHeader(c, p, tx, &isOpen, disableMotion)
 
@@ -56,6 +57,7 @@ func (w *Controller) RenderPhoneNewTaskSheet(c *ui.Context, t *ui.Theme, p kit.P
 
 	if wasOpen && !isOpen && w.PhoneShell.ActiveModal == kit.PhoneModalNewTask {
 		w.PhoneShell.ActiveModal = kit.PhoneModalNone
+		w.PhoneShell.NewTaskProjectExpanded = false
 		kit.ClearPhoneModalUnderlayProgress(c, phoneNewTaskSheetKey)
 	}
 }
@@ -132,6 +134,7 @@ func (w *Controller) renderNewTaskSheetHeader(
 			w.TouchHapticLight(c)
 			*isOpen = false
 			w.PhoneShell.ActiveModal = kit.PhoneModalNone
+			w.PhoneShell.NewTaskProjectExpanded = false
 			kit.ClearPhoneModalUnderlayProgress(c, phoneNewTaskSheetKey)
 		})
 	})
@@ -172,58 +175,106 @@ func (w *Controller) renderNewTaskProjectGroup(
 				return
 			}
 
-			for i, proj := range projects {
-				projItem := proj
-				if i > 0 {
-					ui.Box(c).FillWidth().Height(0.5).Margin(0, 12).Background(p.Border.Alpha(0.75))
+			renderProjHostBadge := func(hostLbl string) {
+				if hostLbl == "" {
+					return
 				}
-				selected := draft.ProjectID == projItem.ID
-				projName := kit.ProjectDisplayName(tx, projItem)
-				sid, _ := kit.SplitServerEntityID(projItem.ID)
-				hostLbl := kit.DisplayHostLabel(w.host.MobileServerLabel(sid))
-
-				row := ui.ButtonBase(c.Key("new-task-proj-"+projItem.ID)).FillWidth().MinHeight(46).
-					Padding(8, 12).Gap(10).AlignItems(ui.Center).Justify(ui.Start).
-					AccessSelected(selected).Label(projName)
-				if selected {
-					rowBg := p.AccentContainer
-					if rowBg.A == 0 {
-						rowBg = p.Accent.Alpha(0.12)
-					}
-					row.Background(rowBg)
-				} else if row.Pressed() {
-					row.Background(p.Pressed)
-				}
-				kit.ApplyTouchPressScale(c, row, 0.99, disableMotion)
-				row.Children(func() {
-					kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
-						Dark:     t.Dark,
-						P:        p,
-						Name:     projName,
-						Size:     24,
-						Radius:   6,
-						FontSize: 10.5,
-					})
-					ui.Text(c, projName).FontSize(14).FontWeight(500).TextColor(p.Text).
-						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-					if hostLbl != "" {
-						ui.Row(c).Height(22).Padding(0, 7).Radius(7).Gap(4).AlignItems(ui.Center).
-							Shrink(0).Background(p.Text.Alpha(0.06)).Children(func() {
-							kit.SidebarMachineIcon.DrawView(c, 11.5, p.Muted, 0, true)
-							ui.Text(c, hostLbl).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
-						})
-					}
-					if selected {
-						kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
-					}
-				})
-				row.OnClick(func() {
-					w.TouchHapticSelection(c)
-					draft.ProjectID = projItem.ID
-					w.host.MobileEnsureEnginesForProject(projItem.ID)
-					w.syncNewTaskDraftDefaults(draft, projects, tx)
+				ui.Row(c).Height(22).Padding(0, 7).Radius(7).Gap(4).AlignItems(ui.Center).
+					Shrink(0).Background(p.Text.Alpha(0.06)).Children(func() {
+					kit.SidebarMachineIcon.DrawView(c, 11.5, p.Muted, 0, true)
+					ui.Text(c, hostLbl).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
 				})
 			}
+
+			if len(projects) > 1 {
+				curProj := projects[0]
+				for _, projItem := range projects {
+					if projItem.ID == draft.ProjectID {
+						curProj = projItem
+						break
+					}
+				}
+				curName := kit.ProjectDisplayName(tx, curProj)
+				curSID, _ := kit.SplitServerEntityID(curProj.ID)
+				curHost := kit.DisplayHostLabel(w.host.MobileServerLabel(curSID))
+				expanded := w.PhoneShell.NewTaskProjectExpanded
+				summaryBtn := ui.ButtonBase(c.Key("new-task-proj-summary")).FillWidth().MinHeight(50).
+					Padding(8, 12).Gap(10).AlignItems(ui.Center).Justify(ui.Start).
+					AccessSelected(expanded).Label(curName)
+				if summaryBtn.Pressed() {
+					summaryBtn.Background(p.Pressed)
+				}
+				kit.ApplyTouchPressScale(c, summaryBtn, 0.99, disableMotion)
+				summaryBtn.Children(func() {
+					kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
+						Dark: t.Dark, P: p, Name: curName, Size: 24, Radius: 6, FontSize: 10.5,
+					})
+					ui.Text(c, curName).FontSize(14).FontWeight(600).TextColor(p.Text).
+						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+					renderProjHostBadge(curHost)
+					kit.ChevronUpDown.StandardView(c, p.Muted).Shrink(0)
+				})
+				summaryBtn.OnClick(func() {
+					w.TouchHapticSelection(c)
+					w.PhoneShell.NewTaskProjectExpanded = !w.PhoneShell.NewTaskProjectExpanded
+				})
+				if !expanded {
+					return
+				}
+				ui.Box(c).FillWidth().Height(0.5).Background(p.Border.Alpha(0.75))
+			}
+
+			ui.Scroll(c.Key("new-task-proj-list-scroll")).FillWidth().MaxHeight(208).ScrollbarAxes(false, true).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Children(func() {
+					for i, proj := range projects {
+						projItem := proj
+						if i > 0 {
+							ui.Box(c).FillWidth().Height(0.5).Margin(0, 12).Background(p.Border.Alpha(0.75))
+						}
+						selected := draft.ProjectID == projItem.ID
+						projName := kit.ProjectDisplayName(tx, projItem)
+						sid, _ := kit.SplitServerEntityID(projItem.ID)
+						hostLbl := kit.DisplayHostLabel(w.host.MobileServerLabel(sid))
+
+						row := ui.ButtonBase(c.Key("new-task-proj-"+projItem.ID)).FillWidth().MinHeight(46).
+							Padding(8, 12).Gap(10).AlignItems(ui.Center).Justify(ui.Start).
+							AccessSelected(selected).Label(projName)
+						if selected {
+							rowBg := p.AccentContainer
+							if rowBg.A == 0 {
+								rowBg = p.Accent.Alpha(0.12)
+							}
+							row.Background(rowBg)
+						} else if row.Pressed() {
+							row.Background(p.Pressed)
+						}
+						kit.ApplyTouchPressScale(c, row, 0.99, disableMotion)
+						row.Children(func() {
+							kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
+								Dark:     t.Dark,
+								P:        p,
+								Name:     projName,
+								Size:     24,
+								Radius:   6,
+								FontSize: 10.5,
+							})
+							ui.Text(c, projName).FontSize(14).FontWeight(500).TextColor(p.Text).
+								Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+							renderProjHostBadge(hostLbl)
+							if selected {
+								kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
+							}
+						})
+						row.OnClick(func() {
+							w.TouchHapticSelection(c)
+							draft.ProjectID = projItem.ID
+							w.PhoneShell.NewTaskProjectExpanded = false
+							w.host.MobileEnsureEnginesForProject(projItem.ID)
+							w.syncNewTaskDraftDefaults(draft, projects, tx)
+						})
+					}
+				})
+			})
 		})
 	})
 }

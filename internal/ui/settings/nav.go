@@ -199,7 +199,7 @@ func (s *Controller) renderCategorySidebar(c *ui.Context, sc *navRenderCtx, keyS
 		if stacked {
 			navBot := s.host.Viewport().SafeBottom + 14
 			if !s.host.Viewport().KeyboardOpen {
-				navBot = max(float32(18), s.host.Viewport().HWBottom-4)
+				navBot = max(float32(18), s.host.Viewport().HWBottom)
 			}
 			listPadTop, listPadX, listPadBot = 8, 16, max(float32(20), navBot)
 			rowPadX, rowRadius, iconSz = 14, 0, 26

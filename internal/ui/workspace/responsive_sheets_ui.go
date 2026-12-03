@@ -79,7 +79,7 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 	navTotalH := topInset + navBarH
 	threadBotPad := float32(0)
 	if !vp.KeyboardOpen && vp.HWBottom > 0 {
-		threadBotPad = max(float32(0), vp.HWBottom-6)
+		threadBotPad = vp.HWBottom
 	}
 	renderThreadChromeAndContent := func(host ui.Element) {
 		w.renderPhoneRootHostContent(c, bar, host, phoneWorkspacePageArgs{

@@ -71,7 +71,7 @@ private struct ResolvedCapture {
         } else {
             configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(effectiveFPS))
         }
-        configuration.queueDepth = effectiveFPS > 60 ? 4 : 3
+        configuration.queueDepth = effectiveFPS > 60 ? 8 : 6
         configuration.showsCursor = key.showCursor
         configuration.capturesAudio = key.captureAudio
         if key.captureAudio {
@@ -505,7 +505,7 @@ final class CaptureSources: @unchecked Sendable {
         opts: CaptureOptions,
         onAudio: ScreenSource.AudioHandler? = nil
     ) throws -> (AsyncThrowingStream<ScreenSource.CapturedSample, Error>, ScreenSource, @Sendable () -> Void, () -> Void) {
-        let (samples, continuation) = AsyncThrowingStream<ScreenSource.CapturedSample, Error>.makeStream(bufferingPolicy: .bufferingNewest(2))
+        let (samples, continuation) = AsyncThrowingStream<ScreenSource.CapturedSample, Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let key = resolved.key
         let id = UUID()
         let source = try lock.withLock {
@@ -605,21 +605,30 @@ final class CaptureSources: @unchecked Sendable {
 private final class VideoPipelineEmitter: @unchecked Sendable {
     private let lock = NSLock()
     private let continuation: AsyncThrowingStream<Frame, Error>.Continuation
-    private var needsKeyframe: Bool
+    private var pendingForceKeyframe: Bool
+    private var awaitingKeyframeOutput: Bool
     private var terminated = false
     private var failure: Error?
 
     init(continuation: AsyncThrowingStream<Frame, Error>.Continuation, initialNeedsKeyframe: Bool) {
         self.continuation = continuation
-        self.needsKeyframe = initialNeedsKeyframe
+        self.pendingForceKeyframe = initialNeedsKeyframe
+        self.awaitingKeyframeOutput = initialNeedsKeyframe
     }
 
     func markNeedsKeyframe() {
-        lock.withLock { needsKeyframe = true }
+        lock.withLock {
+            pendingForceKeyframe = true
+            awaitingKeyframeOutput = true
+        }
     }
 
-    func shouldForceKeyframe() -> Bool {
-        lock.withLock { needsKeyframe }
+    func consumeForceKeyframe() -> Bool {
+        lock.withLock {
+            let force = pendingForceKeyframe
+            pendingForceKeyframe = false
+            return force
+        }
     }
 
     func checkState() throws -> Bool {
@@ -629,15 +638,21 @@ private final class VideoPipelineEmitter: @unchecked Sendable {
         }
     }
 
-    func handleEncoded(_ result: Result<Frame?, Error>) {
+    func handleEncoded(_ result: Result<Frame?, Error>, wasForcedKeyframe: Bool) {
         lock.withLock {
             guard !terminated, failure == nil else { return }
             switch result {
             case .failure(let err):
                 failure = err
             case .success(let maybeFrame):
-                guard let encoded = maybeFrame else { return }
-                if needsKeyframe && !encoded.keyframe {
+                guard let encoded = maybeFrame else {
+                    if wasForcedKeyframe {
+                        pendingForceKeyframe = true
+                        awaitingKeyframeOutput = true
+                    }
+                    return
+                }
+                if awaitingKeyframeOutput && !encoded.keyframe {
                     return
                 }
                 let yieldResult = continuation.yield(encoded)
@@ -645,11 +660,16 @@ private final class VideoPipelineEmitter: @unchecked Sendable {
                 case .terminated:
                     terminated = true
                 case .dropped:
-                    needsKeyframe = true
+                    pendingForceKeyframe = true
+                    awaitingKeyframeOutput = true
                 case .enqueued:
-                    needsKeyframe = false
+                    if encoded.keyframe {
+                        awaitingKeyframeOutput = false
+                    }
                 @unknown default:
-                    needsKeyframe = false
+                    if encoded.keyframe {
+                        awaitingKeyframeOutput = false
+                    }
                 }
             }
         }
@@ -734,11 +754,11 @@ extension HostService {
                                     }
                                 }
                                 guard let activeEnc = encoder else { continue }
-                                let forceKF = control.takeKeyframe() || emitter.shouldForceKeyframe()
+                                let forceKF = control.takeKeyframe() || emitter.consumeForceKeyframe()
                                 await activeEnc.submitPipelined(
                                     pixelBuffer, time: time, forceKeyframe: forceKF, captureDelayUs: captureDelayUs
                                 ) { result in
-                                    emitter.handleEncoded(result)
+                                    emitter.handleEncoded(result, wasForcedKeyframe: forceKF)
                                 }
                             } else {
                                 let frame = try jpeg.encode(pixelBuffer, time: time, captureDelayUs: captureDelayUs)

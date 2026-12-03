@@ -38,12 +38,14 @@ type AdaptiveDialogPanelOpts struct {
 
 // AdaptiveSheetGestureOpts binds swipe-to-dismiss gestures on adaptive sheets.
 type AdaptiveSheetGestureOpts struct {
-	Key         string
-	Sheet       bool
-	Open        *bool
-	OnDismiss   func()
-	BaseAlpha   float32
-	BorderColor ui.Color
+	Key              string
+	Sheet            bool
+	Open             *bool
+	OnDismiss        func()
+	BaseAlpha        float32
+	BorderColor      ui.Color
+	DragHeaderHeight float32
+	TrackUnderlay    bool
 }
 
 // ProjectMonogramOpts renders a project avatar monogram badge.

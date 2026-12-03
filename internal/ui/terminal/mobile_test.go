@@ -34,3 +34,20 @@ func TestMobilePaneTerminalRowCoalescingAndTrim(t *testing.T) {
 		t.Fatalf("expected all-blank row 2 trimmed to empty spans, got %+v", row2)
 	}
 }
+
+func TestMobileTerminalNormalizeGlyphsAndWideSpacing(t *testing.T) {
+	if got := normalizeMobileTerminalCellText("\ue0a0 \uf023 \ue0a1"); got != "ψ § L" {
+		t.Fatalf("expected Menlo-safe glyphs 'ψ § L', got %q", got)
+	}
+	em := vt.NewEmulator(24, 2)
+	_, _ = em.WriteString("[⇡] via 🐹 v1")
+	term := &PaneTerminal{vt: em}
+	th := platformTheme(true)
+	spans := term.row(0, th)
+	if len(spans) == 0 {
+		t.Fatal("expected non-empty terminal row spans")
+	}
+	if !needsMobileTerminalWidePad("L") || !needsMobileTerminalWidePad("ψ") {
+		t.Fatal("expected mapped Powerline runes L and ψ to request wide-cell trailing pad when cell.Width > 1")
+	}
+}

@@ -227,34 +227,22 @@ func (w *Controller) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRende
 		tabH, tabSelH, tabCloseSz = 38, 36, 30
 	}
 	if len(rp.Surfaces) > 0 {
-		tabsScroll := ui.ScrollHorizontal(c.Key("rp-tabs-scroll-"+blk.ID)).
-			FillHeight().Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).
-			TrackScroll(&rp.TabScroll).
-			ScrollbarAxes(true, false).
-			ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 4, ThumbWidth: 2, MinLength: 20})
-		kit.ApplyHorizontalScrollFadeMask(tabsScroll, &rp.TabScroll)
-		tabScrollSvcs := c.Services()
-		tabsScroll.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind != ui.InputScroll || ev.Mods&ui.Shift != 0 || rp.TabScroll.MaxX <= 0.5 {
-				return false
-			}
-			ax, ay := kit.AbsF(ev.DX), kit.AbsF(ev.DY)
-			if ay > ax && ev.DY != 0 {
-				next := rp.TabScroll.X + ev.DY
-				if next < 0 {
-					next = 0
-				} else if next > rp.TabScroll.MaxX {
-					next = rp.TabScroll.MaxX
-				}
-				if next != rp.TabScroll.X {
-					rp.TabScroll.X = next
-					tabScrollSvcs.Invalidate()
-					return true
-				}
-			}
-			return false
-		})
-		tabsScroll.Children(func() {
+		_, activeSurface, _, _ := w.host.MainSurfaces(rc.t, p)
+		fadeCol := activeSurface
+		if fadeCol.A < 255 {
+			fadeCol = p.Canvas
+		}
+		fadeCol.A = 255
+		tabsWrap := ui.Box(c.Key("rp-tabs-wrap-" + blk.ID)).FillHeight().Shrink(1).MinWidth(0)
+		tabsWrap.Children(func() {
+			tabsScroll := ui.ScrollHorizontal(c.Key("rp-tabs-scroll-"+blk.ID)).
+				Fill().Padding(0, 6).Gap(4).AlignItems(ui.Center).
+				TrackScroll(&rp.TabScroll).
+				ScrollbarAxes(true, false).
+				ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 4, ThumbWidth: 2, MinLength: 20})
+			kit.ApplyHorizontalScrollFadeMask(tabsScroll, &rp.TabScroll)
+			bindRightPanelTabScrollInput(c, tabsScroll, rp)
+			tabsScroll.Children(func() {
 			canReorder := len(rp.Surfaces) > 1 && !touch
 			narrowTouchTabs := touch && ((contentPaneW > 0 && contentPaneW < 450) || w.host.Viewport().IsCompact())
 			var dragMoveID, dragTargetID string
@@ -392,9 +380,41 @@ func (w *Controller) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRende
 			if dragMoveID != "" {
 				w.MoveRightPanelSurface(blk.ID, rp, dragMoveID, dragTargetID, dragMoveBefore)
 			}
+			})
+			if rp.TabScroll.X > 2 {
+				ui.Box(c.Key("rp-tabs-fade-l-"+blk.ID)).Absolute().Left(0).Top(0).Bottom(0).Width(14).
+					LinearGradient(ui.LinearGradient{Angle: 90, From: fadeCol, To: fadeCol.Alpha(0)}).IgnoreInput(true)
+			}
+			if rp.TabScroll.MaxX-rp.TabScroll.X > 2 {
+				ui.Box(c.Key("rp-tabs-fade-r-"+blk.ID)).Absolute().Right(0).Top(0).Bottom(0).Width(14).
+					LinearGradient(ui.LinearGradient{Angle: 90, From: fadeCol.Alpha(0), To: fadeCol}).IgnoreInput(true)
+			}
 		})
 	}
+}
 
+func bindRightPanelTabScrollInput(c *ui.Context, tabsScroll ui.Element, rp *RightPanelPane) {
+	svcs := c.Services()
+	tabsScroll.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind != ui.InputScroll || ev.Mods&ui.Shift != 0 || rp.TabScroll.MaxX <= 0.5 {
+			return false
+		}
+		ax, ay := kit.AbsF(ev.DX), kit.AbsF(ev.DY)
+		if ay > ax && ev.DY != 0 {
+			next := rp.TabScroll.X + ev.DY
+			if next < 0 {
+				next = 0
+			} else if next > rp.TabScroll.MaxX {
+				next = rp.TabScroll.MaxX
+			}
+			if next != rp.TabScroll.X {
+				rp.TabScroll.X = next
+				svcs.Invalidate()
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func (w *Controller) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem *RightPanelSurface) string {
@@ -540,7 +560,7 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 	})
 	if rp.AddMenuOpen || kit.IsPhoneWorkspace(c) {
 		kit.PhonePopoverOrSheet(c, addBtn, kit.PhonePopoverSheetOpts{Key: "rp-add-pop-" + blk.ID, Open: &rp.AddMenuOpen, Title: tx.RpOpenASurface(),
-			SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
+			SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, DragHeaderHeight: 56}, func(panel ui.Element, sheet bool) {
 			renderMenuRows := func() {
 				if sheet {
 					ui.Box(c).FillWidth().Padding(2, 4, 8, 4).Children(func() {
@@ -858,93 +878,5 @@ func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanel
 				w.renderRightPanelReopenClosedButton(c, rc, false)
 			})
 		})
-	})
-}
-
-func (w *Controller) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderCtx) {
-	t, p, m, tx, tones, surf := rc.t, rc.p, rc.m, rc.tx, rc.tones, rc.surf
-	wl, blk, ownerChat, rp := rc.wl, rc.blk, rc.ownerChat, rc.rp
-	sid := rc.sid
-	contentPaneW := rc.contentPaneW
-	fadeContent := rc.flags.fadeContent
-	// Render active surface body
-	var activeSurf *RightPanelSurface
-	for _, s := range rp.Surfaces {
-		if s.ID == rp.ActiveSurfaceID {
-			activeSurf = s
-			break
-		}
-	}
-	if activeSurf == nil {
-		return
-	}
-	// Only the visible Device tab streams video; pause hidden tabs without closing sessions.
-	w.host.SimDevPauseOtherViews(rp.Surfaces, activeSurf.ID)
-	bodyHost := ui.Column(c.Key("rp-body-" + activeSurf.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0)
-	bodyHost.Children(func() {
-		switch activeSurf.Kind {
-		case RPKindBrowser:
-			var devPorts []int
-			if ownerChat != nil {
-				devPorts = w.host.CachedLocalDevServerPorts(ownerChat.ID)
-			}
-			activeSurf.Page = w.host.ExtRenderBrowserSurface(c, activeSurf.Page, ExtBrowserRenderOpts{
-				Theme: t, Pal: p, Tones: tones, Surf: surf, Tx: tx,
-				SurfID: activeSurf.ID, DevPorts: devPorts, MonoFont: w.host.MonoFontFamily(),
-				OnSync: func() { w.host.ExtSyncSurfaceTitle(activeSurf) },
-			})
-		case RPKindTerminal:
-			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				w.host.TerminalRenderBlock(c, t, p, m, subBlk, fadeContent)
-			}
-		case RPKindFiles:
-			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				w.renderRightPanelFilesSurface(c, rc, subBlk)
-			}
-		case RPKindFile:
-			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				w.host.RenderFilePreviewBlock(c, t, p, m, subBlk.ID, fadeContent, contentPaneW)
-			}
-		case RPKindDiff:
-			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				w.host.GitPanelRenderBlock(c, t, p, m, subBlk.ID, fadeContent, contentPaneW)
-			}
-		case RPKindPR:
-			w.renderRightPanelSinglePRSurface(c, rc, activeSurf)
-		case RPKindPRs:
-			w.renderRightPanelLinkedPRsSurface(c, rc)
-		case RPKindDevice:
-			anchorID := blk.ID
-			threadID := ""
-			if ownerChat != nil {
-				anchorID = ownerChat.ID
-				threadID = strings.TrimSpace(ownerChat.SessionID)
-			}
-			w.host.SimDevRenderPanelSurface(c, SimDevPanelSurfaceOpts{
-				Theme: t, Pal: p, Tones: tones, Surf: surf, Tx: tx,
-				RPID: blk.ID, SurfID: activeSurf.ID, Title: &activeSurf.Title,
-				DevView: &activeSurf.DevView, DevMenus: &activeSurf.DevMenus,
-				ThreadID: threadID, AnchorID: anchorID, ServerID: sid,
-			})
-		case RPKindRemoteDesktop:
-			w.renderRightPanelRemoteDesktopSurface(c, rc, activeSurf)
-		case RPKindSideChat:
-			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				w.renderRightPanelSideChatSurface(c, rc, subBlk)
-			}
-		case RPKindWire:
-			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				if ownerChat != nil && ownerChat.SessionID != "" && subBlk.OwnerSessionID != ownerChat.SessionID {
-					subBlk.SessionID = ownerChat.SessionID
-					subBlk.OwnerSessionID = ownerChat.SessionID
-				}
-				w.host.WireRenderBlock(c, t, p, m, subBlk, fadeContent, contentPaneW)
-			}
-		}
-		if activeSurf.Kind != RPKindSideChat {
-			w.host.RenderPanelSelectionOverlay(c, bodyHost, PanelSelectionOverlayOpts{
-				Theme: t, Pal: p, Tones: tones, Tx: tx, Blk: blk, OwnerChat: ownerChat, SurfaceKey: activeSurf.ID,
-			})
-		}
 	})
 }

@@ -210,9 +210,6 @@ final class InputController: @unchecked Sendable {
             }
             @inline(__always)
             func resolvePointer(_ event: InputEvent) throws -> CGPoint {
-                if event.kind != "mouse_move", event.x == 0, event.y == 0, pointer == nil {
-                    pointer = CGEvent(source: nil)?.location
-                }
                 return try position(event, pointer)
             }
             for event in events {
@@ -402,12 +399,14 @@ final class InputController: @unchecked Sendable {
         guard CGDisplayIsActive(event.displayID) != 0 else { throw RemotehostError.targetNotFound }
         let bounds = CGDisplayBounds(event.displayID)
         guard !bounds.isEmpty else { throw RemotehostError.targetNotFound }
-        if event.kind != "mouse_move", event.x == 0, event.y == 0 {
-            if let pointer, bounds.contains(pointer) {
-                return pointer
-            }
-            return bounds.origin
+        // Only synthesized release-key watchdog mouse_up omits coordinates when a
+        // non-origin button press is already active. Explicit (0, 0) taps/scrolls map
+        // directly to bounds.origin (e.g. top-left menu bar corner).
+        if event.kind == "mouse_up", event.x == 0, event.y == 0,
+           let btn = try? button(event.button), let held = buttons[btn], held.point != bounds.origin {
+            return held.point
         }
+        _ = pointer
         let nx = min(max(event.x, 0), 1)
         let ny = min(max(event.y, 0), 1)
         // Edge-point compensation: clamp to [min, max - 1pt] so normalized 1.0

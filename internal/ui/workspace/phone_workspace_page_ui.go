@@ -206,6 +206,7 @@ func (w *Controller) renderPhoneWorkspacePageStack(c *ui.Context, host ui.Elemen
 	open := activeRP != nil
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c) || c.Instant()
 	nav, pos := w.advancePhoneWorkspacePageNav(c, host, wl, activeRP, disableMotion)
+	w.PhoneShell.NavAnimating = nav.animating || nav.popOffset.X > 0.5 || w.NavB.PhoneRootPopOffset.X > 0.5
 
 	if !open && !nav.animating {
 		nav.popOffset = ui.Point{}
@@ -234,7 +235,7 @@ func (w *Controller) renderPhoneWorkspacePageStack(c *ui.Context, host ui.Elemen
 		wsOver := ui.Column(c.Key("phone-ws-page-host")).Absolute().Fill().ZIndex(4).
 			Background(args.ThreadBg).Clip().
 			BorderWidth(0, 0, 0, 0.5).BorderColor(args.Pal.Border.Alpha(0.75)).
-			Translate(args.WindowW*(1-pos), 0).
+			Translate(max(float32(0), args.WindowW*(1-pos)), 0).
 			Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, 0.24*pos))
 		if !nav.pushing {
 			wsOver.IgnoreInput(true)

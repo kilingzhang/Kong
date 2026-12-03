@@ -192,7 +192,7 @@ func (w *Controller) renderPhoneNodesResidentCard(
 			})
 			expBtn.OnClick(func() {
 				w.TouchHapticSelection(c)
-				w.host.MobileOpenRemoteDesktopHost(targetHost, "desktop")
+				w.host.MobileOpenRemoteDesktopHost(targetHost, "")
 			})
 
 			pipBtn := ui.ButtonBase(c.Key(cardKey+"-pip")).Size(40, 38).Radius(10).Center().Shrink(0).

@@ -626,12 +626,14 @@ func (h *shellHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, op
 
 func (h *shellHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts shellui.AdaptiveSheetGestureOpts) bool {
 	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-		Key:         opts.Key,
-		Sheet:       opts.Sheet,
-		Open:        opts.Open,
-		OnDismiss:   opts.OnDismiss,
-		BaseAlpha:   opts.BaseAlpha,
-		BorderColor: opts.BorderColor,
+		Key:              opts.Key,
+		Sheet:            opts.Sheet,
+		Open:             opts.Open,
+		OnDismiss:        opts.OnDismiss,
+		BaseAlpha:        opts.BaseAlpha,
+		BorderColor:      opts.BorderColor,
+		DragHeaderHeight: opts.DragHeaderHeight,
+		TrackUnderlay:    opts.TrackUnderlay,
 	})
 }
 

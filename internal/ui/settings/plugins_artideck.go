@@ -466,20 +466,37 @@ func (s *Controller) artideckLANResult(c *ui.Context, p kit.Palette, serverID st
 					}
 					issueQR()
 				})
-				if qr.open && qr.bitmap != nil {
-					pop := ui.Popover(c, qrBtn, &qr.open, func() {
-						ui.Column(c).AlignItems(ui.Center).Gap(8).Children(func() {
-							ui.Box(c).Padding(8).Radius(8).Background(ui.Hex("#ffffff")).Children(func() {
-								ui.Image(c, qr.bitmap).Size(172, 172)
-							})
-							ui.Text(c, tx.ExtArtideckLANQRHint()).FontSize(11.5).TextColor(p.Muted).TextAlign(ui.Center)
-							kit.SettingsButton(c, "ext-artideck-lan-qr-refresh", p, tx.ExtArtideckLANQRRefresh()).
-								Disabled(busy).OnClick(issueQR)
+				t := c.Theme()
+				_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
+				kit.PhonePopoverOrSheet(c, qrBtn, kit.PhonePopoverSheetOpts{
+					Key:              "artideck-lan-qr-sheet",
+					Open:             &qr.open,
+					Title:            tx.ExtArtideckLANQRCode(),
+					SheetBg:          popupColor,
+					BorderCol:        p.Border,
+					DragHeaderHeight: 56,
+				}, func(panel ui.Element, sheet bool) {
+					if qr.bitmap == nil {
+						return
+					}
+					if !sheet {
+						panel.Label(tx.ExtArtideckLANQRCode()).Width(224).Padding(12).Radius(10).
+							Background(popupColor).Border(1, t.Text.Alpha(.12)).
+							Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22)).
+							AttachTo(qrBtn, ui.AnchorTop, ui.AnchorBottom).AttachEdgeMargin(0).Margin(0, 0, 8, 0)
+					} else {
+						ui.Text(c, tx.ExtArtideckLANQRCode()).FontSize(15).FontWeight(600).
+							TextColor(p.Text).Padding(2, 4, 6, 4).SingleLine()
+					}
+					ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(4, 0, 8, 0).Children(func() {
+						ui.Box(c).Padding(8).Radius(8).Background(ui.Hex("#ffffff")).Children(func() {
+							ui.Image(c, qr.bitmap).Size(172, 172)
 						})
+						ui.Text(c, tx.ExtArtideckLANQRHint()).FontSize(11.5).TextColor(p.Muted).TextAlign(ui.Center)
+						kit.SettingsButton(c, "ext-artideck-lan-qr-refresh", p, tx.ExtArtideckLANQRRefresh()).
+							Disabled(busy).OnClick(issueQR)
 					})
-					pop.Label(tx.ExtArtideckLANQRCode()).Width(224).Padding(12).
-						AttachTo(qrBtn, ui.AnchorTop, ui.AnchorBottom).AttachEdgeMargin(0).Margin(0, 0, 8, 0)
-				}
+				})
 				kit.SettingsButton(c, "ext-artideck-lan-copy", p, tx.ExtArtideckLANCopyLink()).
 					Tooltip(tx.ExtArtideckLANLinkExpires()).Disabled(busy).OnClick(s.host.CopyTargetArtideckLANLink)
 			})

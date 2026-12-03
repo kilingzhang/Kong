@@ -100,7 +100,14 @@ func rdAppModeColors(p kit.Palette, dark bool) rdAppModePalette {
 // - iPad / tablet (non-phone mobile viewport) -> Desktop mode by default (manual switch supported)
 // - Phone (compact mobile viewport) -> Snug-style App mode by default (manual switch supported)
 func (r *Controller) remoteDesktopDefaultViewMode(c *ui.Context) string {
+	return r.remoteDesktopDefaultViewModeFor(c, r.remoteDesktopState())
+}
+
+func (r *Controller) remoteDesktopDefaultViewModeFor(c *ui.Context, st *remoteDesktopState) string {
 	if r.host.IsDesktopPlatform() {
+		return rdViewModeDesktop
+	}
+	if st != nil && st.connMeta.embeddedRPBlockID != "" {
 		return rdViewModeDesktop
 	}
 	if c != nil && kit.IsPhoneWorkspace(c) {
@@ -110,6 +117,14 @@ func (r *Controller) remoteDesktopDefaultViewMode(c *ui.Context) string {
 		return rdViewModeApp
 	}
 	return rdViewModeDesktop
+}
+
+func (r *Controller) remoteDesktopShouldShowAppLibrary(st *remoteDesktopState) bool {
+	if st == nil || !r.remoteDesktopIsAppMode(st) || !st.appLib.appModeHome {
+		return false
+	}
+	return st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady ||
+		(st.phase == remoteDesktopConnecting && st.client != nil)
 }
 
 func (r *Controller) remoteDesktopIsAppMode(st *remoteDesktopState) bool {
@@ -152,6 +167,7 @@ func (r *Controller) remoteDesktopOpenAppLibrary(st *remoteDesktopState) {
 		return
 	}
 	st.appLib.appModeHome = true
+	r.closeMobileSoftKeyboard(nil, st)
 	st.appLib.appOrderLocked = false
 	st.appLib.appConfirmKind = ""
 	st.appLib.appConfirmKey = ""
@@ -169,8 +185,8 @@ func (r *Controller) remoteDesktopOpenAppLibrary(st *remoteDesktopState) {
 		rGen := st.avDisplay.virtualResizeGen
 		r.remoteDesktopResizeVirtualDisplay(st.gen, rGen, st.avDisplay.virtualBaseW, st.avDisplay.virtualBaseH)
 	}
-	r.remoteDesktopRefreshAppLibrary()
-	r.remoteDesktopEnsureAppLibraryRefreshLoop()
+	r.remoteDesktopRefreshAppLibrarySession(st)
+	r.remoteDesktopEnsureAppLibraryRefreshLoopSession(st)
 }
 
 // rdIsZoomableApp matches Snug ZoomBook.isZoomable: terminals and code editors
@@ -315,15 +331,23 @@ func (r *Controller) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 		_, err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 			"width": w, "height": h, "hidpi": true,
 		}, &out)
-		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+		applied := make(chan bool, 1)
+		r.host.PostHubUIUpdate(func() {
+			cur := r.sessionByGen(gen)
+			if cur == nil || !cur.open || cur.gen != gen {
+				applied <- false
+				return
+			}
 			cur.appStage.appVirtualEnsuring = false
 			if cur.client != client || !r.remoteDesktopIsAppMode(cur) {
+				applied <- false
 				return
 			}
 			if err != nil || out.Display.ID == 0 {
 				if cur.stream == nil && !cur.busy && cur.targetValid() {
-					r.startRemoteDesktopTarget(cur.target, false)
+					r.startRemoteDesktopTargetSession(cur, cur.target, false)
 				}
+				applied <- true
 				return
 			}
 			cur.avDisplay.virtualDisplayOn = true
@@ -343,10 +367,18 @@ func (r *Controller) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 			if !replaced {
 				cur.displays = append(cur.displays, out.Display)
 			}
-			if cur.target.Kind != "display" || cur.target.DisplayID != out.Display.ID || cur.stream == nil {
-				r.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
+			if cur.target.Kind != "display" || cur.target.DisplayID != out.Display.ID || (cur.stream == nil && !cur.busy) {
+				r.startRemoteDesktopTargetSession(cur, kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
+			} else if r.isActiveSession(cur) {
+				r.invalidateRemoteDesktopWindow()
 			}
+			applied <- true
 		})
+		if !<-applied && err == nil && out.Display.ID != 0 && client != nil {
+			dCtx, dCancel := context.WithTimeout(context.Background(), 6*time.Second)
+			defer dCancel()
+			_, _ = client.Call(dCtx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
+		}
 	}()
 }
 
@@ -368,22 +400,33 @@ func (r *Controller) remoteDesktopSetViewMode(mode string) {
 	if st.appLib.viewMode == mode {
 		if mode == rdViewModeApp {
 			if st.appLib.appModeHome {
-				if st.appLib.activeAppWindow != nil {
-					r.remoteDesktopReturnToPlaced()
-				} else {
-					st.appLib.appModeHome = false
-					st.appLib.appOrderLocked = false
-				}
-			} else {
-				r.remoteDesktopOpenAppLibrary(st)
+				r.remoteDesktopRefreshAppLibrarySession(st)
 			}
-			r.syncRemoteDesktopNativeInteraction()
-			r.host.InvalidateAllWindows()
+			r.remoteDesktopEnsureAppLibraryRefreshLoopSession(st)
+			if !st.avDisplay.virtualDisplayOn && !st.appStage.appVirtualEnsuring && st.client != nil {
+				r.remoteDesktopEnsureAppModeVirtualDisplayAsync(st.gen)
+			}
+		} else {
+			st.appStage.appOpGen++
+			st.appStage.appReplacePID = 0
+			st.appStage.appReplaceKnown = nil
+			st.appStage.appReplaceUntil = time.Time{}
+			remoteDesktopDismissAppScreenshot(st)
+			r.closeMobileSoftKeyboard(nil, st)
+			st.appLib.appModeHome = false
+			st.cursorClip.trackpadMode = !r.host.IsDesktopPlatform()
+			if st.client != nil && (st.avDisplay.virtualDisplayOn || st.avDisplay.virtualDisplayID != 0 || hasKongVirtualDisplay(st.displays)) {
+				r.remoteDesktopDisableVirtualDisplay(true, false)
+			}
 		}
+		r.syncRemoteDesktopNativeInteraction()
+		r.host.InvalidateAllWindows()
 		return
 	}
 	st.appLib.viewMode = mode
 	st.closeMenus()
+	r.closeMobileSoftKeyboard(nil, st)
+	r.remoteDesktopSetViewport(1, 0, 0)
 	if mode == rdViewModeApp {
 		if st.appLib.appTab == "" {
 			st.appLib.appTab = "running"
@@ -392,10 +435,15 @@ func (r *Controller) remoteDesktopSetViewMode(mode string) {
 		r.remoteDesktopOpenAppLibrary(st)
 		// Automatically create a portrait/aspect-matched mobile virtual display so
 		// apps open full-bleed with readable text instead of letterboxed 16:9.
-		if !st.avDisplay.virtualDisplayOn && st.client != nil {
+		if !st.avDisplay.virtualDisplayOn && !st.appStage.appVirtualEnsuring && st.client != nil {
 			r.remoteDesktopEnsureAppModeVirtualDisplayAsync(st.gen)
 		}
 	} else {
+		st.appStage.appOpGen++
+		st.appStage.appReplacePID = 0
+		st.appStage.appReplaceKnown = nil
+		st.appStage.appReplaceUntil = time.Time{}
+		remoteDesktopDismissAppScreenshot(st)
 		st.appLib.appModeHome = false
 		st.appLib.appOrderLocked = false
 		st.appLib.activeAppWindow = nil
@@ -403,184 +451,17 @@ func (r *Controller) remoteDesktopSetViewMode(mode string) {
 		st.appStage.activeAppZoomable = false
 		st.appStage.activeAppWidth = 0
 		remoteDesktopClearAppBusy(st)
+		st.cursorClip.trackpadMode = !r.host.IsDesktopPlatform()
 		if st.appLib.appModeUsed && st.client != nil {
 			r.remoteDesktopRestoreAppWindows(false)
 		}
-		// Tear down the mobile virtual display and return to the Mac's physical monitor.
-		if st.avDisplay.virtualDisplayOn && st.client != nil {
-			r.remoteDesktopToggleVirtualDisplay()
+		// Force-tear down the mobile virtual display and return to the Mac's physical monitor.
+		if st.client != nil && (st.avDisplay.virtualDisplayOn || st.avDisplay.virtualDisplayID != 0 || hasKongVirtualDisplay(st.displays)) {
+			r.remoteDesktopDisableVirtualDisplay(true, false)
 		}
 	}
 	r.syncRemoteDesktopNativeInteraction()
 	r.host.InvalidateAllWindows()
-}
-
-// remoteDesktopEnsureAppLibraryRefreshLoop runs a Snug-aligned background loop
-// strictly while in App Mode:
-//   - When App Library is visible: refreshes running/installed apps every 1.5s.
-//   - When viewing a placed window: verifies every 2s (Snug Desk.verify) that the
-//     active window still exists and is visible; if closed/replaced (e.g. cold
-//     start splash -> main window), follows the replacement window on that PID
-//     for up to 8s (Snug Desk.followReplacement) or returns to the App Library.
-//
-// Drops to 0 timers / 0 RPCs the instant App Mode exits or disconnects.
-func (r *Controller) remoteDesktopEnsureAppLibraryRefreshLoop() {
-	st := r.remoteDesktopState()
-	if st.client == nil || st.appLib.appRefreshRunning || !st.open || !r.remoteDesktopIsAppMode(st) {
-		return
-	}
-	gen := st.gen
-	st.appLib.appRefreshRunning = true
-	go func() {
-		ticker := time.NewTicker(1500 * time.Millisecond)
-		defer ticker.Stop()
-		verifyTick := 0
-		for range ticker.C {
-			action := ""
-			var client *kongrpc.Client
-			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-				if !cur.open || cur.client == nil || !r.remoteDesktopIsAppMode(cur) {
-					cur.appLib.appRefreshRunning = false
-					return
-				}
-				client = cur.client
-				// Prune expired optimistic closing/quitting badges.
-				now := time.Now()
-				for wid, ts := range cur.appStage.appClosingWinIDs {
-					if now.Sub(ts) > 6*time.Second {
-						delete(cur.appStage.appClosingWinIDs, wid)
-					}
-				}
-				for pid, ts := range cur.appStage.appQuittingPIDs {
-					if now.Sub(ts) > 60*time.Second {
-						delete(cur.appStage.appQuittingPIDs, pid)
-					}
-				}
-				// Snug Desk.followReplacement: keep polling for cold-start replacement
-				// windows even while App Library is visible!
-				if !cur.busy && cur.appStage.appReplacePID > 0 && now.Before(cur.appStage.appReplaceUntil) {
-					action = "verify_placed"
-					return
-				}
-				if cur.appLib.appModeHome {
-					if !cur.busy && !cur.appLib.appsLoading {
-						action = "refresh_home"
-					}
-					return
-				}
-				verifyTick++
-				if !cur.busy && cur.appLib.activeAppWindow != nil && verifyTick%2 == 0 {
-					action = "verify_placed"
-				}
-			})
-			switch action {
-			case "":
-				if client == nil {
-					return
-				}
-			case "refresh_home":
-				r.remoteDesktopRefreshAppLibrary()
-			case "verify_placed":
-				r.remoteDesktopVerifyPlacedWindow(gen, client)
-			}
-		}
-	}()
-}
-
-// remoteDesktopVerifyPlacedWindow implements Snug Desk.verify + Desk.followReplacement:
-// checks if the placed window was closed/minimized outside Kong and either follows
-// a newly opened replacement window for the same PID or returns to App Library.
-func (r *Controller) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongrpc.Client) {
-	if client == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	var winOut struct {
-		Windows []kongproto.RemoteHostWindow `json:"windows"`
-	}
-	if _, err := client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); err != nil {
-		return
-	}
-	r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-		if !cur.open || cur.client != client || !r.remoteDesktopIsAppMode(cur) {
-			return
-		}
-		cur.windows = winOut.Windows
-
-		// 1. Snug Desk.followReplacement: if a placed window disappeared outside Kong
-		//    (e.g. Electron/ChatGPT cold-start splash replaced by main window), watch
-		//    even while App Library is visible and auto-place the new window!
-		if cur.appStage.appReplacePID > 0 {
-			if time.Now().After(cur.appStage.appReplaceUntil) {
-				cur.appStage.appReplacePID = 0
-				cur.appStage.appReplaceKnown = nil
-				return
-			}
-			for _, w := range winOut.Windows {
-				if w.PID == cur.appStage.appReplacePID && w.IsOnScreen && !w.Minimized && w.Width >= 80 && w.Height >= 60 {
-					if _, known := cur.appStage.appReplaceKnown[w.ID]; !known {
-						cur.appStage.appReplacePID = 0
-						cur.appStage.appReplaceKnown = nil
-						r.remoteDesktopFocusAppWindow(w)
-						return
-					}
-				}
-			}
-			return
-		}
-
-		// 2. Verify activeAppWindow still exists and is shown on screen (Snug Desk.verify).
-		if cur.appLib.appModeHome || cur.appLib.activeAppWindow == nil {
-			return
-		}
-		activeID := cur.appLib.activeAppWindow.ID
-		activePID := cur.appLib.activeAppWindow.PID
-		for _, w := range winOut.Windows {
-			if w.ID == activeID {
-				// Window minimized, app hidden (Cmd+H), or hidden-on-close (WeChat/Lark):
-				// return to App Library while preserving activeAppWindow & restore ledger.
-				if w.Minimized || !w.IsOnScreen {
-					r.remoteDesktopOpenAppLibrary(cur)
-				}
-				return
-			}
-		}
-
-		// Window disappeared outside Kong: start 10s replacement watch (Snug Desk.replaceWait = 10s)
-		// and show App Library meanwhile.
-		// If it was a .workspace zoomable app (VS Code / Cursor) with zoom > 0,
-		// surface Snug's zoomLeftBehind notice (LeftBehindLedger.add).
-		closedApp := cur.appLib.activeAppWindow.AppName
-		closedBundle := cur.appLib.activeAppWindow.BundleID
-		closedZoom := cur.appStage.activeAppZoom
-		known := make(map[uint32]struct{})
-		for _, w := range winOut.Windows {
-			if w.PID == activePID {
-				known[w.ID] = struct{}{}
-			}
-		}
-		known[activeID] = struct{}{}
-		cur.appLib.activeAppWindow = nil
-		cur.appStage.activeAppZoom = 0
-		cur.appStage.activeAppZoomable = false
-		cur.appStage.activeAppWidth = 0
-		r.remoteDesktopOpenAppLibrary(cur)
-		cur.appStage.appReplacePID = activePID
-		cur.appStage.appReplaceKnown = known
-		cur.appStage.appReplaceUntil = time.Now().Add(10 * time.Second)
-		if closedZoom > 0 && rdIsWorkspaceZoomApp(closedBundle) {
-			tx := r.host.Msg()
-			remoteDesktopSetAppNotice(
-				cur,
-				"zoom_left_behind",
-				fmt.Sprintf(tx.RemoteDesktopAppNoticeZoomLeftBehindTitle(), closedApp),
-				fmt.Sprintf(tx.RemoteDesktopAppNoticeZoomLeftBehindDetail(), closedZoom),
-				0,
-				closedApp,
-			)
-		}
-	})
 }
 
 func rdWindowsEqual(a, b []kongproto.RemoteHostWindow) bool {
@@ -635,9 +516,75 @@ func rdUpdateAppOrderLock(st *remoteDesktopState, reorder bool) {
 	st.appLib.appOrderLocked = true
 }
 
+func rdMergeAppIcons(dst, src []kongproto.RemoteHostApp, overwrite bool) bool {
+	if len(dst) == 0 || len(src) == 0 {
+		return false
+	}
+	byKey := make(map[string][]byte, len(src)*2)
+	for _, item := range src {
+		if len(item.IconPNG) == 0 {
+			continue
+		}
+		if item.Path != "" {
+			byKey["p:"+item.Path] = item.IconPNG
+		}
+		if item.BundleID != "" {
+			byKey["b:"+strings.ToLower(item.BundleID)] = item.IconPNG
+		}
+	}
+	changed := false
+	for i := range dst {
+		if !overwrite && len(dst[i].IconPNG) > 0 {
+			continue
+		}
+		pngBytes := byKey["p:"+dst[i].Path]
+		if len(pngBytes) == 0 && dst[i].BundleID != "" {
+			pngBytes = byKey["b:"+strings.ToLower(dst[i].BundleID)]
+		}
+		if len(pngBytes) > 0 && len(dst[i].IconPNG) != len(pngBytes) {
+			dst[i].IconPNG = pngBytes
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (r *Controller) remoteDesktopFetchAppIconsAsync(gen uint64, client *kongrpc.Client) {
+	st := r.sessionByGen(gen)
+	if st == nil || client == nil || st.appLib.iconsPhase != rdAppIconsPending {
+		return
+	}
+	st.appLib.iconsPhase = rdAppIconsLoading
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		var appOut struct {
+			Apps []kongproto.RemoteHostApp `json:"apps"`
+		}
+		_, err := client.Call(ctx, "remotehost.apps", map[string]any{"include_icons": true}, &appOut)
+		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			if cur.client != client {
+				if cur.appLib.iconsPhase == rdAppIconsLoading {
+					cur.appLib.iconsPhase = rdAppIconsPending
+				}
+				return
+			}
+			if err != nil {
+				cur.appLib.iconsPhase = rdAppIconsPending
+				return
+			}
+			cur.appLib.iconsPhase = rdAppIconsLoaded
+			rdMergeAppIcons(cur.appLib.remoteApps, appOut.Apps, true)
+		})
+	}()
+}
+
 func (r *Controller) remoteDesktopRefreshAppLibrary() {
-	st := r.remoteDesktopState()
-	if st.client == nil || st.appLib.appsLoading {
+	r.remoteDesktopRefreshAppLibrarySession(r.remoteDesktopState())
+}
+
+func (r *Controller) remoteDesktopRefreshAppLibrarySession(st *remoteDesktopState) {
+	if st == nil || st.client == nil || st.appLib.appsLoading {
 		return
 	}
 	client := st.client
@@ -645,9 +592,8 @@ func (r *Controller) remoteDesktopRefreshAppLibrary() {
 	beforeForget := st.appLib.appForgetGen
 	reorder := !st.appLib.appOrderLocked
 	st.appLib.appsLoading = true
-	needIcons := len(st.appLib.remoteApps) == 0
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var winOut struct {
 			Windows []kongproto.RemoteHostWindow `json:"windows"`
@@ -664,12 +610,14 @@ func (r *Controller) remoteDesktopRefreshAppLibrary() {
 		}()
 		go func() {
 			defer wg.Done()
-			_, appErr = client.Call(ctx, "remotehost.apps", map[string]any{"include_icons": needIcons}, &appOut)
+			// Fetch lightweight metadata first so the app list opens immediately;
+			// icons stream in separately without blocking selection.
+			_, appErr = client.Call(ctx, "remotehost.apps", map[string]any{"include_icons": false}, &appOut)
 		}()
 		wg.Wait()
 		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 			cur.appLib.appsLoading = false
-			if winErr == nil || appErr == nil {
+			if appErr == nil {
 				cur.appLib.appsLoaded = true
 			}
 			// Discard stale refresh snapshots if a local close/quit/reset occurred mid-flight
@@ -685,29 +633,8 @@ func (r *Controller) remoteDesktopRefreshAppLibrary() {
 				}
 			}
 			if appErr == nil && (len(appOut.Apps) > 0 || cur.appLib.remoteApps == nil) {
-				if !needIcons && len(cur.appLib.remoteApps) > 0 {
-					byKey := make(map[string][]byte, len(cur.appLib.remoteApps)*2)
-					for _, prev := range cur.appLib.remoteApps {
-						if len(prev.IconPNG) == 0 {
-							continue
-						}
-						if prev.Path != "" {
-							byKey["p:"+prev.Path] = prev.IconPNG
-						}
-						if prev.BundleID != "" {
-							byKey["b:"+strings.ToLower(prev.BundleID)] = prev.IconPNG
-						}
-					}
-					for i := range appOut.Apps {
-						if len(appOut.Apps[i].IconPNG) > 0 {
-							continue
-						}
-						if pngBytes := byKey["p:"+appOut.Apps[i].Path]; len(pngBytes) > 0 {
-							appOut.Apps[i].IconPNG = pngBytes
-						} else if pngBytes := byKey["b:"+strings.ToLower(appOut.Apps[i].BundleID)]; len(pngBytes) > 0 {
-							appOut.Apps[i].IconPNG = pngBytes
-						}
-					}
+				if len(cur.appLib.remoteApps) > 0 {
+					rdMergeAppIcons(appOut.Apps, cur.appLib.remoteApps, false)
 				}
 				if !rdAppsEqual(cur.appLib.remoteApps, appOut.Apps) {
 					cur.appLib.remoteApps = appOut.Apps
@@ -776,6 +703,9 @@ func (r *Controller) remoteDesktopRefreshAppLibrary() {
 						delete(cur.appStage.appQuittingPIDs, pid)
 					}
 				}
+			}
+			if appErr == nil && len(cur.appLib.remoteApps) > 0 && cur.appLib.iconsPhase == rdAppIconsPending {
+				r.remoteDesktopFetchAppIconsAsync(cur.gen, client)
 			}
 			if cur.appLib.appModeHome {
 				rdUpdateAppOrderLock(cur, reorder)
@@ -865,22 +795,35 @@ func (r *Controller) exitRDMiniMonitor(st *remoteDesktopState) {
 }
 
 // OpenHostWithViewMode connects to rec and applies an initial "app" or "desktop" view mode.
+// Passing an empty viewMode resumes the session while preserving its current mode.
 func (r *Controller) OpenHostWithViewMode(rec kongproto.HostRecord, viewMode string) {
 	if r == nil {
 		return
 	}
 	r.OpenHost(rec)
+	st := r.remoteDesktopState()
+	if st.appLib.miniMonitor.active {
+		r.exitRDFloatingPiP(st)
+	}
 	if viewMode != rdViewModeApp && viewMode != rdViewModeDesktop {
+		if r.remoteDesktopIsAppMode(st) && st.appLib.activeAppWindow == nil {
+			r.remoteDesktopOpenAppLibrary(st)
+		}
+		r.syncRemoteDesktopNativeInteraction()
+		r.host.InvalidateAllWindows()
 		return
 	}
-	st := r.remoteDesktopState()
+	if st.client != nil {
+		r.remoteDesktopSetViewMode(viewMode)
+		return
+	}
 	st.appLib.viewMode = viewMode
 	if viewMode == rdViewModeApp {
 		if st.appLib.appTab == "" {
 			st.appLib.appTab = "running"
 		}
 		st.cursorClip.trackpadMode = false
-		r.remoteDesktopOpenAppLibrary(st)
+		st.appLib.appModeHome = true
 	} else {
 		st.appLib.appModeHome = false
 		st.cursorClip.trackpadMode = !r.host.IsDesktopPlatform()

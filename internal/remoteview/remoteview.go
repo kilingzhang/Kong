@@ -137,6 +137,9 @@ type Service interface {
 	// stream order from the media reader. ErrKeyframeRequired asks the caller
 	// to request fresh configuration and an IDR from the host.
 	Decode(data []byte, keyframe bool, ptsMicros int64) error
+	// DecodeReference decodes one superseded frame to keep reference chains
+	// intact without converting or presenting it on the display layer.
+	DecodeReference(data []byte, keyframe bool, ptsMicros int64) error
 	// SetVisible(false) synchronously blanks the display and resets the stream.
 	//mygo:mainthread
 	SetVisible(visible bool) error

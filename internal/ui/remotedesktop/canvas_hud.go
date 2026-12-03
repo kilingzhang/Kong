@@ -7,6 +7,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -101,7 +102,11 @@ func (r *Controller) renderDesktopMainStage(c *ui.Context, p kit.Palette, ch rdC
 	case remoteDesktopNeedsPairing:
 		r.renderRDPairingStage(c, ch, tx, closePanel)
 	case remoteDesktopError:
-		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopTitle(), st.detail, r.remoteDesktopRetryConnect, closePanel)
+		errMsg := r.remoteDesktopDetailText(tx)
+		if errMsg == "" {
+			errMsg = st.errText
+		}
+		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopTitle(), errMsg, r.remoteDesktopRetryConnect, closePanel)
 	default:
 		r.renderRDVideoCanvas(c, p, ch, tx, false)
 	}
@@ -371,8 +376,8 @@ func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalet
 		r.renderRDMiniMonitorCanvasBanner(c, ch, tx)
 	}
 
-	// Direct-touch anti-drag vs classic left-drag mode toggle pill on mobile touch canvases.
-	if showVirtualCursor && !st.cursorClip.trackpadMode && st.leaseID != "" && st.target.Kind == "display" &&
+	// Direct-touch anti-drag vs classic left-drag mode toggle pill on non-native touch canvases.
+	if showVirtualCursor && !(st.svc != nil && st.surface != nil && st.codec.IsVideo() && runtime.GOOS == "ios") && !st.cursorClip.trackpadMode && st.leaseID != "" && st.target.Kind == "display" &&
 		st.phase == remoteDesktopStreaming && !st.softKB.keyboardOpen && !st.menusA.mobileSheetOpen &&
 		!st.appLib.miniMonitor.active && !(r.remoteDesktopIsAppMode(st) && st.appLib.appModeHome) {
 		r.renderRDTouchGesturePill(c, ch, tx, st)
@@ -389,24 +394,36 @@ func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalet
 		})
 	}
 
-	// Ephemeral non-blocking HUD toast (e.g. clipboard synced).
-	if st.softKB.toastText != "" && time.Now().Before(st.softKB.toastUntil) {
-		ui.Row(c.Key("rd-hud-toast-row")).Absolute().IgnoreInput(true).Bottom(18).Left(16).Right(16).Justify(ui.Center).Children(func() {
-			ui.Box(c).Padding(7, 14).Radius(16).
-				Background(ui.RGBA(17, 19, 27, 0.90)).Border(0.5, ch.pillBorder).
-				Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-				ui.Text(c, st.softKB.toastText).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
-			})
-		})
+	if !showVirtualCursor {
+		r.renderRDHUDToast(c, ch, st)
 	}
 
 	// Subtle dismissible transient status banner (e.g. window read-only, accessibility needed, or lease conflict).
 	if st.detail != "" {
-		ui.Row(c.Key("rd-detail-banner")).Absolute().Bottom(14).Left(14).MaxWidth(520).
-			Padding(6, 8, 6, 12).Gap(8).Radius(10).AlignItems(ui.Center).
+		safeBottom := float32(14)
+		bannerMaxW := float32(520)
+		if !r.host.IsDesktopPlatform() {
+			_, _, bot, _ := c.SafeArea()
+			if bot >= kit.KeyboardIMEThreshold {
+				bot = 0
+			}
+			safeBottom = max(safeBottom, bot+14)
+			if st.phase == remoteDesktopStreaming && !st.softKB.keyboardOpen && !st.menusA.mobileSheetOpen {
+				clearOffset := bot + 66
+				if r.remoteDesktopIsAppMode(st) && !st.appLib.appModeHome {
+					clearOffset = bot + 102
+				}
+				safeBottom = max(safeBottom, clearOffset)
+			}
+		}
+		if vw, _ := r.host.ViewportSize(c); vw > 60 {
+			bannerMaxW = min(bannerMaxW, vw-28)
+		}
+		ui.Row(c.Key("rd-detail-banner")).Absolute().Bottom(safeBottom).Left(14).MaxWidth(bannerMaxW).
+			Padding(8, 10, 8, 12).Gap(8).Radius(10).AlignItems(ui.Center).
 			Background(ui.RGBA(17, 19, 27, 0.90)).Border(0.5, ch.pillBorder).
 			Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-			ui.Text(c, r.remoteDesktopDetailText(tx)).FontSize(12).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+			ui.Text(c, r.remoteDesktopDetailText(tx)).Shrink(1).MinWidth(0).FontSize(12).TextColor(ch.fgPrimary).MaxLines(3)
 			dis := ui.ButtonBase(c.Key("rd-detail-dismiss")).Size(20, 20).Radius(10).Center().Shrink(0).
 				Label(tx.RemoteDesktopClose())
 			if dis.Hovered() {
@@ -419,6 +436,34 @@ func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalet
 			})
 		})
 	}
+}
+
+func (r *Controller) renderRDHUDToast(c *ui.Context, ch rdChromePalette, st *remoteDesktopState) {
+	if st == nil || st.appShot.appShotCropping || st.softKB.toastText == "" || !time.Now().Before(st.softKB.toastUntil) {
+		return
+	}
+	botOffset := float32(18)
+	if !r.host.IsDesktopPlatform() {
+		_, _, bot, _ := c.SafeArea()
+		if bot >= kit.KeyboardIMEThreshold {
+			bot = 0
+		}
+		if r.remoteDesktopIsAppMode(st) && !st.appLib.appModeHome && !st.softKB.keyboardOpen {
+			botOffset = max(float32(56), bot+48)
+		} else {
+			botOffset = max(float32(18), bot+12)
+		}
+		if st.appShot.appShotBmp != nil {
+			botOffset += 68
+		}
+	}
+	ui.Row(c.Key("rd-hud-toast-row")).Absolute().IgnoreInput(true).Bottom(botOffset).Left(16).Right(16).Justify(ui.Center).Children(func() {
+		ui.Box(c).Padding(7, 14).Radius(16).
+			Background(ui.RGBA(17, 19, 27, 0.90)).Border(0.5, ch.pillBorder).
+			Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
+			ui.Text(c, st.softKB.toastText).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+		})
+	})
 }
 
 func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, showVirtualCursor bool) {
@@ -444,6 +489,7 @@ func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChro
 		}
 	}
 	surface.HandleInput(func(ev ui.InputEvent) bool {
+		nativeSurface := st.svc != nil && st.surface != nil && st.codec.IsVideo() && (runtime.GOOS == "darwin" || runtime.GOOS == "ios")
 		if ev.Kind == ui.InputPointerDown {
 			if st.appLib.miniMonitor.active && st.leaseID == "" && ev.Button == 0 && ev.Clicks >= 2 {
 				r.exitRDFloatingPiP(st)
@@ -465,12 +511,18 @@ func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChro
 			if !st.softKB.keyboardOpen {
 				st.cursorClip.canvasHandle.Focus(c)
 			}
+			if nativeSurface {
+				return false
+			}
 			// Automatically re-acquire control when clicking the display after an
 			// idle lease timeout, unless the user explicitly chose View-Only or Mini Monitor.
 			if st.leaseID == "" && !st.decoder.userViewOnly && !st.appLib.miniMonitor.active && st.target.Kind == "display" &&
 				st.status.RemoteDesktopControl && st.status.AccessibilityReady && !st.busy && st.sessionID != "" {
 				r.remoteDesktopAcquireControl()
 			}
+		}
+		if nativeSurface {
+			return false
 		}
 		bounds := st.cursorClip.canvasHandle.Bounds(c)
 		if r.remoteDesktopHandleTouchInput(ev, bounds) {

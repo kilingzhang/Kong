@@ -158,8 +158,14 @@ func (r *Controller) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan 
 
 				changed := false
 				if fps != lastReportedFPS {
+					// On quiet mobile/embedded streaming without Info/Debug HUD open,
+					// skip +/-1-3fps micro-jitter invalidations unless streaming starts,
+					// stalls, or changes materially.
+					significantFPS := hudOrInfoOpen || debugHUD || fps == 0 || lastReportedFPS <= 0 || absInt(fps-lastReportedFPS) >= 5
 					lastReportedFPS = fps
-					changed = true
+					if significantFPS {
+						changed = true
+					}
 				}
 				if transport != "" && transport != lastTransport {
 					lastTransport = transport
@@ -361,12 +367,17 @@ func (r *Controller) handleRDStreamReadError(h rdReadLoopHandle, err error) {
 		if st.stream != h.stream {
 			return
 		}
+		closeRemoteHostStreamAsync(h.stream)
 		st.stream = nil
 		st.sessionID = ""
 		st.decoder.measuredFPS = 0
 		st.viewportHUD.resetTelemetry()
 		st.cursorClip.touch.reset()
 		st.localLeaseClear()
+		var apiErr *kongproto.APIError
+		if errors.As(err, &apiErr) && apiErr.Code == kongproto.ErrCodeTargetNotFound {
+			st.leaseInput.lastSessionID = ""
+		}
 		if h.snapshot && st.decoder.jpeg != nil {
 			st.phase = remoteDesktopReady
 			st.detail = ""

@@ -149,6 +149,7 @@ type SideOrbOpts struct {
 	Draft          string
 	BottomOffset   float32
 	PopoverSolidBg bool
+	HasMessages    bool
 }
 
 // HoverBtnOpts configures the per-message hover Translate button.

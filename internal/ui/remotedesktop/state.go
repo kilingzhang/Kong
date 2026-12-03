@@ -222,6 +222,7 @@ type rdMiniMonitorState struct {
 	active           bool
 	savedViewMode    string
 	savedUserView    bool
+	savedAppModeHome bool
 	savedFPS         int
 	savedW           int
 	savedH           int
@@ -244,6 +245,14 @@ type rdAVVirtualDisplayState struct {
 	pipArmed           bool
 }
 
+type rdAppIconsPhase uint8
+
+const (
+	rdAppIconsPending rdAppIconsPhase = iota
+	rdAppIconsLoading
+	rdAppIconsLoaded
+)
+
 type rdAppLibraryState struct {
 	viewMode          string // "" (auto: PC/iPad->desktop, phone->app), "desktop", "app"
 	appModeHome       bool   // true when showing App Library home in App Mode
@@ -264,6 +273,7 @@ type rdAppLibraryState struct {
 	appForgetGen      uint64              // incremented on optimistic close/quit/reset to discard stale in-flight refreshes
 	appRefreshRunning bool                // true while App Mode background refresh/verify loop is active
 	appsLoaded        bool                // true once first App Library refresh finishes (distinguishes Loading vs Empty)
+	iconsPhase        rdAppIconsPhase
 	miniMonitor       rdMiniMonitorState
 }
 
@@ -296,6 +306,7 @@ type rdAppStageState struct {
 	appAllScroll         ui.ScrollState
 	pressAppScroll       bool // true when non-native fallback touch in App Mode is scrolling
 	homeBarSwipeActive   bool
+	homeBarSwipeStartX   float32
 	homeBarSwipeStartY   float32
 	desktopBroughtWinIDs map[uint32]bool // Snug Desk.brought: windows centered onto current display in Desktop Mode
 }
@@ -338,6 +349,7 @@ type rdSoftKeyboardState struct {
 	kbHandle            ui.Handle
 	kbFocusBind         bool
 	kbPendingFocus      bool
+	kbFocusedAt         time.Time
 	panX                float64
 	panY                float64
 	modifiers           map[string]bool
@@ -345,6 +357,7 @@ type rdSoftKeyboardState struct {
 	modLastTap          map[string]time.Time
 	modHoldStart        map[string]time.Time
 	modHolding          map[string]bool
+	modPointerHandled   map[string]bool
 	pausedAt            time.Time
 	pausedForBackground bool
 	windowOff           []func()
@@ -370,6 +383,16 @@ func (t rdResidencyTier) String() string {
 	}
 }
 
+type rdParkMode uint8
+
+const (
+	rdParkNone rdParkMode = iota
+	rdParkUser
+	rdParkOSBackground
+	rdParkEmbeddedHidden
+	rdParkPoolSwitch
+)
+
 type rdResidencyState struct {
 	tier               rdResidencyTier
 	appliedTier        rdResidencyTier
@@ -378,6 +401,7 @@ type rdResidencyState struct {
 	appliedScale       float64
 	tierApplied        bool
 	parkedInBackground bool
+	parkMode           rdParkMode
 	occluded           bool
 	closeToastShown    bool
 	reconnecting       bool

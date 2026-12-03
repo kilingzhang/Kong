@@ -323,24 +323,23 @@ final class RemoteSurface: NativeView, Surface {
     /// visible and sized, avoiding MainActor hops during steady-state 60fps.
     nonisolated func tryFastEnqueue(_ sample: CMSampleBuffer, width: Int, height: Int) -> Bool {
         if #available(macOS 14.0, *), let renderer = videoRenderer as? AVSampleBufferVideoRenderer {
-            return displayQueueLock.withLock {
-                guard fastState.drawable,
-                      fastState.displayVisible,
-                      width > 0, height > 0,
-                      fastState.frameWidth == width,
-                      fastState.frameHeight == height,
-                      renderer.status != .failed,
-                      !renderer.requiresFlushToResumeDecoding else {
-                    return false
-                }
-                if !renderer.isReadyForMoreMediaData {
-                    renderer.flush()
-                }
-                guard renderer.isReadyForMoreMediaData else { return false }
-                renderer.enqueue(sample)
-                fastState.lastSample = sample
-                return true
+            let ready = displayQueueLock.withLock {
+                fastState.drawable && fastState.displayVisible &&
+                    width > 0 && height > 0 &&
+                    fastState.frameWidth == width && fastState.frameHeight == height
             }
+            guard ready, renderer.status != .failed, !renderer.requiresFlushToResumeDecoding else {
+                return false
+            }
+            if !renderer.isReadyForMoreMediaData {
+                renderer.flush()
+            }
+            guard renderer.isReadyForMoreMediaData else { return false }
+            renderer.enqueue(sample)
+            displayQueueLock.withLock {
+                fastState.lastSample = sample
+            }
+            return true
         }
         return false
     }
@@ -350,7 +349,7 @@ final class RemoteSurface: NativeView, Surface {
             if forceFlush || display.status == .failed || display.requiresFlushToResumeDecoding {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                display.flushAndRemoveImage()
+                display.flush()
                 CATransaction.commit()
             }
             if !display.isReadyForMoreMediaData {

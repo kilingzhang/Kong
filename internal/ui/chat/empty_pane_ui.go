@@ -222,13 +222,35 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 
 			a.renderAgentConnectionNotice(c, p, tx, paneSID)
 			if pv != nil && !hasSession {
-				pv.DevicePlacement.SelectHost(paneSID)
+				effSID := paneSID
+				if !a.Host.IsDesktopPlatform() && (effSID == "" || effSID == kit.LocalServerID) {
+					if projSID, _ := kit.SplitServerEntityID(proj.ID); projSID != "" && projSID != kit.LocalServerID {
+						effSID = projSID
+					} else if cards := a.gwMgr.DeviceNodeCards(); len(cards) > 0 {
+						for _, card := range cards {
+							if card.HostID != "" && card.HostID != kit.LocalServerID {
+								effSID = card.HostID
+								break
+							}
+						}
+					}
+				}
+				pv.DevicePlacement.SelectHost(effSID)
 				hostLabel := ""
-				if paneSID != kit.LocalServerID {
-					hostLabel = a.gwMgr.ServerLabel(paneSID)
+				if effSID != "" && effSID != kit.LocalServerID {
+					hostLabel = kit.DisplayHostLabel(a.gwMgr.ServerLabel(effSID))
+					if hostLabel == "" {
+						for _, card := range a.gwMgr.DeviceNodeCards() {
+							if card.HostID == effSID {
+								hostLabel = kit.DisplayHostLabel(card.Label)
+								break
+							}
+						}
+					}
 				}
 				kit.RenderDevicePlacement(c, "new-session-placement-"+blk.ID, p, tx, &pv.DevicePlacement, kit.DevicePlacementOptions{
 					HostLabel: hostLabel, Cards: a.gwMgr.DeviceNodeCards, Disabled: pv.Creating.CreatingSession,
+					HideLocalDevice: !a.Host.IsDesktopPlatform(),
 				})
 			}
 
@@ -251,7 +273,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 		if a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompact() {
 			orbBottom = 12
 		}
-		if a.Host.Translation().SideOrbVisible(blk.SessionID, pv != nil) && !(a.Host.Viewport().IsShort() && a.Host.Viewport().KeyboardOpen) {
+		if a.Host.Translation().SideOrbVisible(blk.SessionID, pv != nil, false) && !(a.Host.Viewport().IsShort() && a.Host.Viewport().KeyboardOpen) {
 			bottomSpacerMinH = max(bottomSpacerMinH, orbBottom+translationui.SideOrbSize(c)+12-20)
 		}
 		ui.Box(c).Grow(kit.GoldenInv).MinHeight(bottomSpacerMinH)
@@ -259,13 +281,14 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 			a.Host.Translation().RenderSideOrb(c, translationui.SideOrbOpts{
 				T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary, CardBorder: tones.CardBorder,
 				Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, EffEngine: effEngine, Pane: &pv.TransUI, BottomOffset: orbBottom,
+				HasMessages: false,
 			})
 		}
 	})
 }
 
 func (a *Controller) composerMetaControlHeight(c *ui.Context) float32 {
-	if a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompact() && a.Host.Viewport().KeyboardOpen {
+	if a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompact() {
 		return 34
 	}
 	return kit.WorkspaceControlSize(c, 26)

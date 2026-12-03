@@ -126,7 +126,10 @@ struct RemoteViewportState: Equatable, Sendable {
         } else {
             let px = panX.isFinite ? CGFloat(panX) : 0
             let py = panY.isFinite ? CGFloat(panY) : 0
-            center = CGPoint(x: 0.5 - px / clamped, y: 0.5 - py / clamped)
+            let scale = fitScale(viewSize: viewSize, remoteSize: remoteSize) * clamped
+            let w = max(1, remoteSize.width * scale)
+            let h = max(1, remoteSize.height * scale)
+            center = CGPoint(x: 0.5 - (px * viewSize.width) / w, y: 0.5 - (py * viewSize.height) / h)
             clampCenter(viewSize: viewSize, remoteSize: remoteSize)
         }
     }

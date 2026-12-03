@@ -29,6 +29,27 @@ type rdFocusWindowPlan struct {
 	fallbackDispID uint32
 }
 
+// remoteDesktopIsAppOpCurrent checks on the UI loop whether the given session
+// and app operation generation are still active. PostHubUIUpdate is async, so
+// this waits on a buffered result channel instead of reading a shared local bool.
+func (r *Controller) remoteDesktopIsAppOpCurrent(ctx context.Context, gen, opGen uint64, client *kongrpc.Client) bool {
+	done := make(chan bool, 1)
+	r.host.PostHubUIUpdate(func() {
+		cur := r.sessionByGen(gen)
+		if cur == nil {
+			done <- false
+			return
+		}
+		done <- cur.open && cur.gen == gen && cur.appStage.appOpGen == opGen && cur.client == client && r.remoteDesktopIsAppMode(cur)
+	})
+	select {
+	case ok := <-done:
+		return ok
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func (r *Controller) remoteDesktopEnsureFocusVirtualDisplay(
 	ctx context.Context, plan rdFocusWindowPlan, isCurrent func() bool,
 ) (uint32, int, int, int, bool) {
@@ -97,8 +118,8 @@ func (r *Controller) remoteDesktopEnsureFocusVirtualDisplay(
 			if !replaced {
 				cur.displays = append(cur.displays, vdOut.Display)
 			}
-			if cur.target.Kind != "display" || cur.target.DisplayID != vdID || cur.stream == nil {
-				r.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
+			if cur.target.Kind != "display" || cur.target.DisplayID != vdID || (cur.stream == nil && !cur.busy) {
+				r.startRemoteDesktopTargetSession(cur, kongproto.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
 			} else if cur.stream != nil {
 				stream := cur.stream
 				go func() {
@@ -116,8 +137,8 @@ func (r *Controller) remoteDesktopEnsureFocusVirtualDisplay(
 			if cur.appStage.appOpGen != plan.opGen {
 				return
 			}
-			if cur.target.Kind != "display" || cur.target.DisplayID != vdID || cur.stream == nil {
-				r.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
+			if cur.target.Kind != "display" || cur.target.DisplayID != vdID || (cur.stream == nil && !cur.busy) {
+				r.startRemoteDesktopTargetSession(cur, kongproto.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
 			}
 		})
 	}
@@ -170,13 +191,19 @@ func (r *Controller) remoteDesktopStepFocusMinWidth(
 			cur.avDisplay.virtualDisplayID = vdID
 			cur.avDisplay.virtualDisplayW = targetW
 			cur.avDisplay.virtualDisplayH = targetH
+			replaced := false
 			for i := range cur.displays {
 				if cur.displays[i].ID == vdID {
 					cur.displays[i] = stepOut.Display
+					replaced = true
+					break
 				}
 			}
+			if !replaced {
+				cur.displays = append(cur.displays, stepOut.Display)
+			}
 			if vdID != oldVD {
-				r.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
+				r.startRemoteDesktopTargetSession(cur, kongproto.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
 			} else if cur.stream != nil {
 				stream := cur.stream
 				go func() {
@@ -248,14 +275,20 @@ func (r *Controller) remoteDesktopFocusAppWindow(win kongproto.RemoteHostWindow)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
 		defer cancel()
+		completed := false
+		defer func() {
+			if completed {
+				return
+			}
+			r.remoteDesktopApply(plan.gen, func(cur *remoteDesktopState) {
+				if cur.appStage.appOpGen == plan.opGen {
+					remoteDesktopClearAppBusy(cur)
+				}
+			})
+		}()
 
 		isCurrent := func() bool {
-			ok := false
-			r.host.RunHubUIUpdate(func() {
-				cur := r.remoteDesktopState()
-				ok = cur.open && cur.gen == plan.gen && cur.appStage.appOpGen == plan.opGen && cur.client == plan.client
-			})
-			return ok
+			return r.remoteDesktopIsAppOpCurrent(ctx, plan.gen, plan.opGen, plan.client)
 		}
 
 		if !plan.canUseVirtual {
@@ -266,6 +299,7 @@ func (r *Controller) remoteDesktopFocusAppWindow(win kongproto.RemoteHostWindow)
 				remoteDesktopClearAppBusy(cur)
 				remoteDesktopSetAppNotice(cur, "error", tx.RemoteDesktopAppNoticeVirtualDisplayFailed(), tx.RemoteDesktopAppNoticeAccessibility(), 0, "")
 			})
+			completed = true
 			return
 		}
 
@@ -289,6 +323,7 @@ func (r *Controller) remoteDesktopFocusAppWindow(win kongproto.RemoteHostWindow)
 				head, det := rdFormatAppErrorNotice(tx, win.AppName, err)
 				remoteDesktopSetAppNotice(cur, "error", head, det, 0, "")
 			})
+			completed = true
 			return
 		}
 
@@ -317,13 +352,14 @@ func (r *Controller) remoteDesktopFocusAppWindow(win kongproto.RemoteHostWindow)
 			cur.appLib.appOrderLocked = false
 			cur.appLib.appModeUsed = true
 			remoteDesktopClearAppBusy(cur)
-			if cur.leaseID == "" && r.remoteDesktopCanAutoAcquire(cur) {
+			if r.isActiveSession(cur) && cur.leaseID == "" && r.remoteDesktopCanAutoAcquire(cur) {
 				r.remoteDesktopAcquireControl()
 			}
-			if finalW > baseW+2 {
-				r.remoteDesktopShowToast(tx.RemoteDesktopAppToastMinWidthFit())
+			if finalW > baseW+2 && r.isActiveSession(cur) {
+				r.remoteDesktopShowToastSession(cur, tx.RemoteDesktopAppToastMinWidthFit())
 			}
 		})
+		completed = true
 	}()
 }
 
@@ -368,6 +404,18 @@ func (r *Controller) remoteDesktopOpenRemoteApp(appEntry kongproto.RemoteHostApp
 	r.host.InvalidateAllWindows()
 
 	go func() {
+		completed := false
+		defer func() {
+			if completed {
+				return
+			}
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				if cur.appStage.appOpGen == opGen {
+					remoteDesktopClearAppBusy(cur)
+				}
+			})
+		}()
+
 		// Snapshot currently on-screen windows of this app BEFORE opening so we recognize
 		// both newly created windows AND unhidden existing windows (Snug DeskSet.openWindow).
 		beforeShown := map[uint32]bool{}
@@ -402,18 +450,16 @@ func (r *Controller) remoteDesktopOpenRemoteApp(appEntry kongproto.RemoteHostApp
 				remoteDesktopClearAppBusy(cur)
 				remoteDesktopSetAppNotice(cur, "error", fmt.Sprintf(tx.RemoteDesktopAppNoticeOpenFailed(), appEntry.Name), "", 0, "")
 			})
+			completed = true
 			return
 		}
 
 		deadline := time.Now().Add(waitLimit)
+		pollCtx, pollCancel := context.WithDeadline(context.Background(), deadline)
+		defer pollCancel()
 		for time.Now().Before(deadline) {
 			time.Sleep(150 * time.Millisecond)
-			stillCurrent := false
-			r.host.RunHubUIUpdate(func() {
-				cur := r.remoteDesktopState()
-				stillCurrent = cur.open && cur.gen == gen && cur.appStage.appOpGen == opGen && cur.client == client
-			})
-			if !stillCurrent {
+			if !r.remoteDesktopIsAppOpCurrent(pollCtx, gen, opGen, client) {
 				return
 			}
 			pCtx, pCancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -449,6 +495,7 @@ func (r *Controller) remoteDesktopOpenRemoteApp(appEntry kongproto.RemoteHostApp
 					cur.windows = winOut.Windows
 					r.remoteDesktopFocusAppWindow(*matched)
 				})
+				completed = true
 				return
 			}
 		}
@@ -459,8 +506,9 @@ func (r *Controller) remoteDesktopOpenRemoteApp(appEntry kongproto.RemoteHostApp
 			}
 			remoteDesktopClearAppBusy(cur)
 			remoteDesktopSetAppNotice(cur, "error", fmt.Sprintf(tx.RemoteDesktopAppNoticeNoWindow(), appEntry.Name), "", 0, "")
+			r.remoteDesktopRefreshAppLibrarySession(cur)
 		})
-		r.remoteDesktopRefreshAppLibrary()
+		completed = true
 	}()
 }
 
@@ -487,6 +535,18 @@ func (r *Controller) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 	r.host.InvalidateAllWindows()
 
 	go func() {
+		completed := false
+		defer func() {
+			if completed {
+				return
+			}
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				if cur.appStage.appOpGen == opGen {
+					remoteDesktopClearAppBusy(cur)
+				}
+			})
+		}()
+
 		beforeShown := map[uint32]bool{}
 		{
 			bCtx, bCancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -523,18 +583,16 @@ func (r *Controller) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 				}
 				remoteDesktopSetAppNotice(cur, "error", head, det, 0, "")
 			})
+			completed = true
 			return
 		}
 
 		deadline := time.Now().Add(10 * time.Second)
+		pollCtx, pollCancel := context.WithDeadline(context.Background(), deadline)
+		defer pollCancel()
 		for time.Now().Before(deadline) {
 			time.Sleep(150 * time.Millisecond)
-			stillCurrent := false
-			r.host.RunHubUIUpdate(func() {
-				cur := r.remoteDesktopState()
-				stillCurrent = cur.open && cur.gen == gen && cur.appStage.appOpGen == opGen && cur.client == client
-			})
-			if !stillCurrent {
+			if !r.remoteDesktopIsAppOpCurrent(pollCtx, gen, opGen, client) {
 				return
 			}
 			pCtx, pCancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -557,6 +615,7 @@ func (r *Controller) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 						cur.windows = winOut.Windows
 						r.remoteDesktopFocusAppWindow(matched)
 					})
+					completed = true
 					return
 				}
 			}
@@ -568,8 +627,9 @@ func (r *Controller) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 			}
 			remoteDesktopClearAppBusy(cur)
 			remoteDesktopSetAppNotice(cur, "error", fmt.Sprintf(tx.RemoteDesktopAppNoticeNoWindow(), grp.appName), "", 0, "")
+			r.remoteDesktopRefreshAppLibrarySession(cur)
 		})
-		r.remoteDesktopRefreshAppLibrary()
+		completed = true
 	}()
 }
 

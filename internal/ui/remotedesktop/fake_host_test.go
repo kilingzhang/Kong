@@ -151,14 +151,24 @@ func (h *fakeHost) ToggleDedicatedFullScreen()             {}
 func (h *fakeHost) IsDedicatedFullScreen() bool            { return false }
 func (h *fakeHost) ResizeDedicatedWindowToAspect(int, int) {}
 
-func (h *fakeHost) BindAdaptiveDialog(c *ui.Context, _, panel ui.Element, cfg AdaptiveDialogConfig) (bool, float32, bool) {
-	w, _ := c.Size()
+func (h *fakeHost) BindAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, cfg AdaptiveDialogConfig) (bool, float32, bool) {
+	w, winH := c.Size()
+	top, right, bottom, left := c.SafeArea()
 	sheet := w > 0 && w < kit.PhoneWorkspaceWidth
+	if sheet {
+		topPad := max(float32(12), top)
+		backdrop.Padding(topPad, right, 0, left).AlignItems(ui.Stretch).Justify(ui.End)
+		maxH := max(float32(200), winH-topPad)
+		panel.FillWidth().MaxHeight(maxH).Radius(20, 20, 0, 0).
+			Padding(max(float32(22), cfg.TopPad), cfg.HorizPad, cfg.BottomPad+bottom, cfg.HorizPad).
+			Border(1, cfg.BorderColor)
+		return true, max(float32(140), maxH-bottom-128), false
+	}
 	panel.Width(min(max(float32(280), w-24), cfg.MaxWidth)).
 		Padding(cfg.TopPad, cfg.HorizPad, cfg.BottomPad, cfg.HorizPad).
 		Radius(cfg.DesktopRadius).
 		Border(1, cfg.BorderColor)
-	return sheet, 360, false
+	return false, 360, false
 }
 
 func (h *fakeHost) WorkspaceAnchorBlockID() string      { return h.anchorBlockID }

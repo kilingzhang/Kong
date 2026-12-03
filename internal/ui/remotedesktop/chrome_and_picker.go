@@ -199,6 +199,15 @@ func (r *Controller) remoteDesktopRetryConnectSession(st *remoteDesktopState) {
 	st.errText = ""
 	st.busy = false
 	st.switching = false
+	st.streamGen++
+	st.appStage.appOpGen++
+	st.appStage.appVirtualEnsuring = false
+	st.appLib.appsLoading = false
+	st.appLib.appRefreshRunning = false
+	st.unlockUI.autoUnlocking = false
+	st.avDisplay.pipArmed = false
+	remoteDesktopClearAppBusy(st)
+	remoteDesktopDismissAppScreenshot(st)
 	st.leaseInput.autoRecoverAttempts = 0
 	st.residency.reconnecting = false
 	st.residency.reconnectAttempt = 0

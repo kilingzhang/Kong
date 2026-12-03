@@ -220,7 +220,7 @@ func (ctrl *Controller) renderTouchAccessoryBar(c *ui.Context, p kit.Palette, st
 	}
 
 	disableMotion := ctrl.host.MotionDisabled(c)
-	barWrap := ui.Row(c.Key("term-touch-bar-wrap")).FillWidth().Height(50).Shrink(0).
+	barWrap := ui.Row(c.Key("term-touch-bar-wrap")).FillWidth().Height(52).Padding(0, 0, 2, 0).Shrink(0).
 		AlignItems(ui.Center).Background(p.SurfaceSubtle).BorderWidth(1, 0, 0, 0).BorderColor(p.Border)
 	barWrap.Children(func() {
 		barScroll := ui.ScrollHorizontal(c.Key("term-touch-accessory")).Grow(1).MinWidth(0).FillHeight().

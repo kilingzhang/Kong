@@ -342,7 +342,7 @@ func stepPillWarpMotion(pt *ui.Painter, box ui.Rect, st *PillWarpState, mode Mot
 		math.Abs(float64(st.smx)) > 0.004 || math.Abs(float64(st.smy)) > 0.004 ||
 		st.pressFlash > 0.01
 	if awake {
-		pt.AnimationFrameRate(30)
+		pt.AnimationFrame()
 	} else {
 		st.lastTick = time.Time{}
 	}

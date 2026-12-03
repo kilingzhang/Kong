@@ -9,8 +9,17 @@ import AppKit
 func makeService() throws -> any Service { RemoteDesktop() }
 
 private final class RemoteDesktop: Service, @unchecked Sendable {
+    private struct CachedCodecConfig {
+        let codec: VideoCodec
+        let width: Int
+        let height: Int
+        let config: Data
+    }
+
     private let decoderLock = NSLock()
+    private let vtDecodeLock = NSLock()
     private var decoder: VideoDecoder?
+    private var lastConfig: CachedCodecConfig?
     private var visible = false
     private var pipActive = false
     private var closed = false
@@ -42,11 +51,9 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
             surface.setFrameSize(width: w, height: h)
         }
         surface.setSurfaceVisible(decoderLock.withLock { visible })
-        #if os(macOS)
         surface.onPiPActiveChanged = { [weak self] active in
             self?.handlePiPActiveChanged(active)
         }
-        #endif
         view = surface
         surfaceLock.withLock { fastSurface = surface }
         return surface
@@ -147,34 +154,70 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
             guard !closed else { return }
             clearDecoder()
             decoder = try VideoDecoder(codec: parsedCodec, width: width, height: height, configuration: config)
+            lastConfig = CachedCodecConfig(codec: parsedCodec, width: width, height: height, config: config)
         }
     }
 
     func decode(data: Data, keyframe: Bool, ptsMicros: Int64) throws {
+        try decodeFrame(data: data, keyframe: keyframe, ptsMicros: ptsMicros, present: true)
+    }
+
+    func decodeReference(data: Data, keyframe: Bool, ptsMicros: Int64) throws {
+        try decodeFrame(data: data, keyframe: keyframe, ptsMicros: ptsMicros, present: false)
+    }
+
+    private func decodeFrame(data: Data, keyframe: Bool, ptsMicros: Int64, present: Bool) throws {
         let start = CACurrentMediaTime()
-        let decodedResult: (sample: CMSampleBuffer?, width: Int, height: Int)? = try decoderLock.withLock {
-            guard !closed, visible || pipActive else {
-                telemetry.recordDrop()
-                return nil
-            }
-            guard let decoder else {
+        let (existingDecoder, cfg, shouldDecode) = decoderLock.withLock {
+            (decoder, lastConfig, !closed && (visible || pipActive))
+        }
+        guard shouldDecode else {
+            telemetry.recordDrop()
+            return
+        }
+        let activeDecoder: VideoDecoder
+        if let existingDecoder {
+            activeDecoder = existingDecoder
+        } else if keyframe, let cfg {
+            guard let rebuilt = try? VideoDecoder(codec: cfg.codec, width: cfg.width, height: cfg.height, configuration: cfg.config) else {
                 telemetry.recordDrop()
                 throw RemoteviewError.keyframeRequired
             }
-            do {
-                let res = try decoder.decode(data, keyframe: keyframe, ptsMicros: ptsMicros)
-                let sample = res.sample ?? RemoteSurface.makeSample(res.image, ptsMicros: ptsMicros)
-                return (sample, res.width, res.height)
-            } catch {
-                decoder.markNeedsIDR()
-                telemetry.recordDrop()
-                throw error
+            let installed = decoderLock.withLock { () -> VideoDecoder? in
+                guard !closed, visible || pipActive else { return nil }
+                if let current = decoder { return current }
+                decoder = rebuilt
+                return rebuilt
             }
+            guard let installed else {
+                telemetry.recordDrop()
+                return
+            }
+            activeDecoder = installed
+        } else {
+            telemetry.recordDrop()
+            throw RemoteviewError.keyframeRequired
         }
-        guard let decoded = decodedResult else { return }
+
+        let res: (image: CVPixelBuffer, sample: CMSampleBuffer?, width: Int, height: Int)
+        do {
+            res = try vtDecodeLock.withLock {
+                do {
+                    return try activeDecoder.decode(data, keyframe: keyframe, ptsMicros: ptsMicros, present: present)
+                } catch {
+                    activeDecoder.markNeedsIDR()
+                    throw error
+                }
+            }
+        } catch {
+            telemetry.recordDrop()
+            throw error
+        }
+        guard present else { return }
+        let sample = res.sample ?? RemoteSurface.makeSample(res.image, ptsMicros: ptsMicros)
         let decodeMs = (CACurrentMediaTime() - start) * 1000.0
         telemetry.recordFrame(bytes: data.count, decodeDurationMs: decodeMs, ptsMicros: ptsMicros)
-        guard let sample = decoded.sample else {
+        guard let sample else {
             telemetry.recordDrop()
             return
         }
@@ -182,7 +225,7 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
         // decode thread when the surface is already visible and sized, avoiding
         // MainActor contention and DispatchQueue.main hops on steady-state 60fps.
         if let surface = surfaceLock.withLock({ fastSurface }),
-           surface.tryFastEnqueue(sample, width: decoded.width, height: decoded.height) {
+           surface.tryFastEnqueue(sample, width: res.width, height: res.height) {
             return
         }
         let now = CACurrentMediaTime()
@@ -200,17 +243,17 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
 
     @MainActor func setVisible(visible: Bool) {
         let nextVisible = visible && !closed
-        #if os(macOS)
         let keepPiP = view?.isPiPActive == true
-        #else
-        let keepPiP = false
-        #endif
         view?.setSurfaceVisible(nextVisible)
         if !nextVisible && !keepPiP { audioPlayer.setEnabled(false) }
         decoderLock.withLock {
             self.visible = nextVisible
             self.pipActive = keepPiP
-            if !self.visible && !self.pipActive { clearDecoder() }
+            if !self.visible && !self.pipActive {
+                clearDecoder()
+            } else if self.decoder == nil, let cfg = self.lastConfig {
+                self.decoder = try? VideoDecoder(codec: cfg.codec, width: cfg.width, height: cfg.height, configuration: cfg.config)
+            }
         }
     }
 
@@ -234,7 +277,10 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
         telemetry.reset()
         view?.setViewport(zoom: 1, panX: 0, panY: 0)
         view?.clear()
-        decoderLock.withLock { clearDecoder() }
+        decoderLock.withLock {
+            lastConfig = nil
+            clearDecoder()
+        }
     }
 
     func stats() -> FrameStats { telemetry.snapshot() }
@@ -258,6 +304,7 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
         decoderLock.withLock {
             closed = true
             visible = false
+            lastConfig = nil
             clearDecoder()
         }
     }

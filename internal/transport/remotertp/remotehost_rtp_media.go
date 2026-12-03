@@ -25,7 +25,7 @@ const (
 	remoteHostBitrateInitialBps      = 12_000_000
 	remoteHostBitrateMinBps          = 1_500_000
 	RemoteHostBitrateMaxBps          = 60_000_000
-	remoteHostRelayBitrateInitialBps = 2_500_000
+	remoteHostRelayBitrateInitialBps = 3_500_000
 	RemoteHostRelayBitrateMinBps     = 600_000
 	remoteHostRelayBitrateMaxBps     = 12_000_000
 )
@@ -135,10 +135,15 @@ type RemoteHostRTPSender struct {
 	fecHighSeq     uint16
 	fecHasHigh     bool
 	fecBaseSeq     uint16
-	fecGroup       [][]byte
-	budget         *remoteHostProtectionBudgetController
-	sentInWindow   int
-	nackInWindow   int
+	fecGroup           [][]byte
+	budget             *remoteHostProtectionBudgetController
+	sentInWindow       int
+	sentBytesInWindow  int64
+	framesSentInWindow int
+	gccWindowStart     time.Time
+	nackInWindow       int
+	highRTTSince       time.Time
+	lastGuardDropAt    time.Time
 	lastCaptureUs  int64
 	lastEncodeUs   int64
 	lastPacerUs    int64
@@ -408,13 +413,23 @@ func (s *RemoteHostRTPSender) recordNACKLoss(nackPkt *rtcp.TransportLayerNack) {
 	if lost <= 0 {
 		return
 	}
+	now := time.Now()
 	s.mu.Lock()
 	s.nackInWindow += lost
 	sent := s.sentInWindow
+	sentBytes := s.sentBytesInWindow
+	framesSent := s.framesSentInWindow
 	nacks := s.nackInWindow
+	windowStart := s.gccWindowStart
+	if windowStart.IsZero() {
+		windowStart = now
+	}
 	if sent >= 8 {
 		s.sentInWindow = 0
+		s.sentBytesInWindow = 0
 		s.nackInWindow = 0
+		s.framesSentInWindow = 0
+		s.gccWindowStart = now
 	}
 	relayNow := s.isRelay
 	budget := s.budget
@@ -434,35 +449,146 @@ func (s *RemoteHostRTPSender) recordNACKLoss(nackPkt *rtcp.TransportLayerNack) {
 	if s.estimator != nil {
 		totalBps = s.estimator.GetTargetBitrate()
 	}
-	dec := budget.Observe(totalBps, lossRatio, rttMs, relayNow, time.Now())
-	if s.onAdapt != nil {
-		outDec := dec
-		if relayNow && outDec.VideoBitrateBps > remoteHostRelayBitrateMaxBps {
-			outDec.VideoBitrateBps = remoteHostRelayBitrateMaxBps
-		}
-		s.onAdapt(outDec)
+	totalBps = s.guardWindowBitrate(alrGuardInput{
+		totalBps:    totalBps,
+		prevDec:     budget.Last(),
+		budget:      budget,
+		isRelay:     relayNow,
+		sentPackets: sent,
+		framesSent:  framesSent,
+		nacks:       nacks,
+		sentBytes:   sentBytes,
+		elapsedSec:  now.Sub(windowStart).Seconds(),
+		lossRatio:   lossRatio,
+		rttMs:       rttMs,
+	}, now)
+	dec := budget.Observe(totalBps, lossRatio, rttMs, relayNow, now)
+	s.emitAdaptDecision(dec, relayNow)
+}
+
+type alrGuardInput struct {
+	totalBps       int
+	prevDec        StreamProtectionDecision
+	budget         *remoteHostProtectionBudgetController
+	isRelay        bool
+	sustainedQueue bool
+	canStepDown    bool
+	sentPackets    int
+	framesSent     int
+	nacks          int
+	sentBytes      int64
+	elapsedSec     float64
+	lossRatio      float64
+	rttMs          float64
+}
+
+func (s *RemoteHostRTPSender) updateQueueTiming(budget *remoteHostProtectionBudgetController, rttMs float64, now time.Time) (sustainedQueue, canStepDown bool) {
+	if s == nil || budget == nil {
+		return false, true
 	}
-	if s.onBitrate != nil && dec.VideoBitrateBps > 0 {
-		outBps := dec.VideoBitrateBps
-		if relayNow && outBps > remoteHostRelayBitrateMaxBps {
-			outBps = remoteHostRelayBitrateMaxBps
-		}
-		s.onBitrate(outBps)
+	minRTT := budget.MinRTTMs()
+	rttInflation := 0.0
+	if minRTT > 0 && rttMs > minRTT {
+		rttInflation = rttMs - minRTT
 	}
+	s.mu.Lock()
+	if rttInflation >= 25.0 {
+		if s.highRTTSince.IsZero() {
+			s.highRTTSince = now
+		}
+		sustainedQueue = now.Sub(s.highRTTSince) >= 3*time.Second
+	} else if rttMs > 0 && rttInflation < 20.0 {
+		s.highRTTSince = time.Time{}
+	}
+	canStepDown = s.lastGuardDropAt.IsZero() || now.Sub(s.lastGuardDropAt) >= 500*time.Millisecond
+	s.mu.Unlock()
+	return sustainedQueue, canStepDown
+}
+
+func (s *RemoteHostRTPSender) noteGuardDrop(now time.Time) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.lastGuardDropAt = now
+	s.mu.Unlock()
+}
+
+func (s *RemoteHostRTPSender) guardWindowBitrate(in alrGuardInput, now time.Time) int {
+	sustainedQueue, canStepDown := s.updateQueueTiming(in.budget, in.rttMs, now)
+	in.sustainedQueue = sustainedQueue
+	in.canStepDown = canStepDown
+	guarded := guardAppLimitedBitrate(in)
+	prevTotal := in.prevDec.VideoBitrateBps + in.prevDec.FECBitrateBps
+	if sustainedQueue && prevTotal > 0 && guarded < prevTotal {
+		s.noteGuardDrop(now)
+	}
+	return guarded
+}
+
+// guardAppLimitedBitrate prevents unpaced GCC ALR decay from throttling a healthy
+// or app-limited desktop stream under transient RTT glitches (< 3s) or flat-RTT
+// random packet loss (which Cauchy FEC handles without quality drops), and caps
+// zero-loss sustained queue backoff to gradual 25% steps every 500ms.
+func guardAppLimitedBitrate(in alrGuardInput) int {
+	prevTotal := in.prevDec.VideoBitrateBps + in.prevDec.FECBitrateBps
+	if in.budget == nil || prevTotal <= 0 || in.totalBps <= 0 || in.totalBps >= prevTotal {
+		return in.totalBps
+	}
+	minRTT := in.budget.MinRTTMs()
+	rttInflation := 0.0
+	if minRTT > 0 && in.rttMs > minRTT {
+		rttInflation = in.rttMs - minRTT
+	}
+	realLoss := (in.lossRatio >= 0.12 && in.nacks >= 6) || (in.lossRatio >= 0.015 && in.nacks >= 2 && rttInflation >= 10.0)
+	if realLoss {
+		return in.totalBps
+	}
+	if in.sustainedQueue {
+		if !in.canStepDown {
+			return prevTotal
+		}
+		return max(in.totalBps, (prevTotal*3)/4)
+	}
+	var actualSendBps float64
+	if in.elapsedSec >= 0.4 {
+		actualSendBps = float64(in.sentBytes) * 8.0 / in.elapsedSec
+	}
+	lowFPS := in.elapsedSec >= 0.4 && float64(in.framesSent)/in.elapsedSec < 15.0
+	lowByteRate := in.elapsedSec >= 0.4 && actualSendBps < float64(prevTotal)*0.75
+	if in.sentPackets == 0 || in.elapsedSec < 0.4 || lowFPS || lowByteRate {
+		return prevTotal
+	}
+	if !in.isRelay && in.lossRatio < 0.015 {
+		if floorBps := int(actualSendBps); floorBps > in.totalBps {
+			return min(prevTotal, floorBps)
+		}
+	}
+	return in.totalBps
 }
 
 func (s *RemoteHostRTPSender) applyGCCBitrate(totalBps int) {
 	if s == nil || (s.onBitrate == nil && s.onAdapt == nil) {
 		return
 	}
+	now := time.Now()
 	s.mu.Lock()
 	relayNow := s.isRelay
 	budget := s.budget
 	sent := s.sentInWindow
+	sentBytes := s.sentBytesInWindow
 	nacks := s.nackInWindow
+	framesSent := s.framesSentInWindow
+	windowStart := s.gccWindowStart
+	if windowStart.IsZero() {
+		windowStart = now
+	}
 	if sent >= 8 {
 		s.sentInWindow = 0
+		s.sentBytesInWindow = 0
 		s.nackInWindow = 0
+		s.framesSentInWindow = 0
+		s.gccWindowStart = now
 	}
 	s.mu.Unlock()
 
@@ -476,7 +602,7 @@ func (s *RemoteHostRTPSender) applyGCCBitrate(totalBps int) {
 			if lossRatio > 1 {
 				lossRatio = 1
 			}
-		} else {
+		} else if nacks > 0 {
 			lossRatio = budget.LastLossRatio()
 		}
 		rttMs := 0.0
@@ -485,7 +611,21 @@ func (s *RemoteHostRTPSender) applyGCCBitrate(totalBps int) {
 				rttMs = float64(piRTT)
 			}
 		}
-		outDec = budget.Observe(totalBps, lossRatio, rttMs, relayNow, time.Now())
+		elapsedSec := now.Sub(windowStart).Seconds()
+		totalBps = s.guardWindowBitrate(alrGuardInput{
+			totalBps:    totalBps,
+			prevDec:     budget.Last(),
+			budget:      budget,
+			isRelay:     relayNow,
+			sentPackets: sent,
+			framesSent:  framesSent,
+			nacks:       nacks,
+			sentBytes:   sentBytes,
+			elapsedSec:  elapsedSec,
+			lossRatio:   lossRatio,
+			rttMs:       rttMs,
+		}, now)
+		outDec = budget.Observe(totalBps, lossRatio, rttMs, relayNow, now)
 		hasDec = true
 		if outDec.VideoBitrateBps > 0 {
 			outBps = outDec.VideoBitrateBps
@@ -559,9 +699,18 @@ func (s *RemoteHostRTPSender) refreshPathState(now time.Time) {
 		s.lastPathRTTMs = piRTT
 	}
 	sent := s.sentInWindow
+	sentBytes := s.sentBytesInWindow
+	framesSent := s.framesSentInWindow
 	nacks := s.nackInWindow
+	windowStart := s.gccWindowStart
+	if windowStart.IsZero() {
+		windowStart = now
+	}
 	s.sentInWindow = 0
+	s.sentBytesInWindow = 0
 	s.nackInWindow = 0
+	s.framesSentInWindow = 0
+	s.gccWindowStart = now
 	budget := s.budget
 	upgradedToDirect := prev && !relayNow
 	if upgradedToDirect {
@@ -580,18 +729,28 @@ func (s *RemoteHostRTPSender) refreshPathState(now time.Time) {
 		if s.estimator != nil {
 			totalBps = s.estimator.GetTargetBitrate()
 		}
+		elapsedSec := now.Sub(windowStart).Seconds()
+		totalBps = s.guardWindowBitrate(alrGuardInput{
+			totalBps:    totalBps,
+			prevDec:     budget.Last(),
+			budget:      budget,
+			isRelay:     relayNow,
+			sentPackets: sent,
+			framesSent:  framesSent,
+			nacks:       nacks,
+			sentBytes:   sentBytes,
+			elapsedSec:  elapsedSec,
+			lossRatio:   lossRatio,
+			rttMs:       float64(piRTT),
+		}, now)
 		dec := budget.Observe(totalBps, lossRatio, float64(piRTT), relayNow, now)
 		s.emitAdaptDecision(dec, relayNow)
-	} else if prev != relayNow && s.estimator != nil {
-		if bps := s.estimator.GetTargetBitrate(); bps > 0 {
-			scale, fps := remoteHostAdaptiveLadder(bps)
-			s.emitAdaptDecision(StreamProtectionDecision{
-				VideoBitrateBps: bps,
-				CongestionState: "normal",
-				TargetScale:     scale,
-				TargetMaxFPS:    fps,
-			}, relayNow)
+	} else if prev != relayNow && budget != nil {
+		dec := budget.Last()
+		if !relayNow && dec.VideoBitrateBps < directInitialBitrateForRTT(piRTT) {
+			dec = budget.ResetForPathUpgrade(directInitialBitrateForRTT(piRTT), float64(piRTT), now)
 		}
+		s.emitAdaptDecision(dec, relayNow)
 	}
 }
 

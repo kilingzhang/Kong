@@ -441,8 +441,8 @@ func (w *Controller) renderSplitNode(c *ui.Context, spec leafPaneRenderSpec, nod
 	if node == nil {
 		return
 	}
-	t, p, wl := spec.t, spec.p, spec.wl
-	availW, isTopLeft, isTopRight, isTopRow := spec.availW, spec.isTopLeft, spec.isTopRight, spec.isTopRow
+	wl := spec.wl
+	isTopLeft, isTopRight, isTopRow := spec.isTopLeft, spec.isTopRight, spec.isTopRow
 	if node.BlockID != "" {
 		if blk := wl.Blocks[node.BlockID]; blk != nil {
 			w.RenderLeafBlock(c, spec, blk)
@@ -450,57 +450,32 @@ func (w *Controller) renderSplitNode(c *ui.Context, spec leafPaneRenderSpec, nod
 		return
 	}
 
-	if node.Percent < 15 {
-		node.Percent = 15
-	} else if node.Percent > 85 {
-		node.Percent = 85
+	firstFn := func(firstW float32) {
+		ui.Box(c).Fill().Children(func() {
+			firstSpec := spec
+			firstSpec.availW = firstW
+			firstSpec.isTopLeft = isTopLeft
+			firstSpec.isTopRight = isTopRight && node.Direction == "vertical"
+			firstSpec.isSingleInLayer = false
+			w.renderSplitNode(c, firstSpec, node.First)
+		})
 	}
-
-	firstW, secondW := availW, availW
-	if node.Direction != "vertical" {
-		firstW = availW * (node.Percent / 100)
-		secondW = availW * ((100 - node.Percent) / 100)
+	secondFn := func(secondW float32) {
+		ui.Box(c).Fill().Children(func() {
+			secondSpec := spec
+			secondSpec.availW = secondW
+			secondSpec.isTopLeft = false
+			secondSpec.isTopRight = isTopRight && node.Direction != "vertical"
+			secondSpec.isTopRow = isTopRow && node.Direction != "vertical"
+			secondSpec.isSingleInLayer = false
+			w.renderSplitNode(c, secondSpec, node.Second)
+		})
 	}
-
-	// Panes meet on the split's own one point line, with no gap and no
-	// padding, matching the measured the reference app window. Scope the split Divider
-	// tone via ui.Themed without altering the root background or child panes.
-	splitTheme := *t
-	splitTheme.Border = w.host.SplitDividerColor(t.Dark, p)
-	ui.Themed(c, &splitTheme).Fill().Background(ui.Color{}).Children(func() {
-		firstFn := func() {
-			ui.Themed(c, t).Fill().Background(ui.Color{}).Children(func() {
-				firstSpec := spec
-				firstSpec.availW = firstW
-				firstSpec.isTopLeft = isTopLeft
-				firstSpec.isTopRight = isTopRight && node.Direction == "vertical"
-				firstSpec.isSingleInLayer = false
-				w.renderSplitNode(c, firstSpec, node.First)
-			})
-		}
-		secondFn := func() {
-			ui.Themed(c, t).Fill().Background(ui.Color{}).Children(func() {
-				secondSpec := spec
-				secondSpec.availW = secondW
-				secondSpec.isTopLeft = false
-				secondSpec.isTopRight = isTopRight && node.Direction != "vertical"
-				secondSpec.isTopRow = isTopRow && node.Direction != "vertical"
-				secondSpec.isSingleInLayer = false
-				w.renderSplitNode(c, secondSpec, node.Second)
-			})
-		}
-		resetPct := float32(50)
-		if w.host.InterfacePrefs().GoldenSplits {
-			resetPct = kit.GoldenSplitPct
-		}
-		if node.Direction == "vertical" {
-			ui.SplitVerticalPercent(c.Key(node.ID), &node.Percent, firstFn, secondFn).
-				Fill().SplitReset(resetPct)
-		} else {
-			ui.SplitPercent(c.Key(node.ID), &node.Percent, firstFn, secondFn).
-				Fill().SplitReset(resetPct)
-		}
-	})
+	resetPct := float32(50)
+	if w.host.InterfacePrefs().GoldenSplits {
+		resetPct = kit.GoldenSplitPct
+	}
+	w.renderWorkspaceSplit(c, spec, node, firstFn, secondFn, resetPct)
 }
 
 func (w *Controller) renderFloatingLayer(c *ui.Context, args FloatingLayerRenderArgs) {

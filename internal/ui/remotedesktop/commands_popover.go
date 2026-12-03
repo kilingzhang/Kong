@@ -217,19 +217,28 @@ func (r *Controller) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePale
 	controlling := st.leaseID != "" && st.target.Kind == "display"
 	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "rd-cmd-sheet", Open: &st.menusA.cmdMenuOpen, Title: tx.RemoteDesktopCommands(), SheetBg: ch.popBg, BorderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
 		renderContent := func() {
+			isWindowsHost := strings.EqualFold(st.status.Platform, "windows")
 			ui.Text(c, tx.RemoteDesktopCommands()).Padding(0, 4).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
-			for _, cmd := range []struct {
+			type cmdEntry struct {
 				id, label, badge, key string
 				mods                  []string
-			}{
-				{"spotlight", tx.RemoteDesktopCmdSpotlight(), "⌘Space", "space", []string{"cmd"}},
-				{"switch-app", tx.RemoteDesktopCmdSwitchApp(), "⌘Tab", "tab", []string{"cmd"}},
-				{"mission", tx.RemoteDesktopCmdMissionControl(), "⌃↑", "arrowup", []string{"ctrl"}},
-				{"app-windows", tx.RemoteDesktopCmdAppWindows(), "⌃↓", "arrowdown", []string{"ctrl"}},
-				{"show-desktop", tx.RemoteDesktopCmdShowDesktop(), "F11", "f11", nil},
-				{"lock", tx.RemoteDesktopCmdLockScreen(), "⌃⌘Q", "q", []string{"ctrl", "cmd"}},
-				{"force-quit", tx.RemoteDesktopCmdForceQuit(), "⌘⌥Esc", "escape", []string{"cmd", "alt"}},
-			} {
+				lock                  bool
+			}
+			items := []cmdEntry{
+				{"spotlight", tx.RemoteDesktopCmdSpotlight(), "⌘Space", "space", []string{"cmd"}, false},
+				{"switch-app", tx.RemoteDesktopCmdSwitchApp(), "⌘Tab", "tab", []string{"cmd"}, false},
+				{"mission", tx.RemoteDesktopCmdMissionControl(), "⌃↑", "arrowup", []string{"ctrl"}, false},
+				{"app-windows", tx.RemoteDesktopCmdAppWindows(), "⌃↓", "arrowdown", []string{"ctrl"}, false},
+				{"show-desktop", tx.RemoteDesktopCmdShowDesktop(), "F11", "f11", nil, false},
+				{"lock", tx.RemoteDesktopCmdLockScreen(), "⌃⌘Q", "", nil, true},
+				{"force-quit", tx.RemoteDesktopCmdForceQuit(), "⌘⌥Esc", "escape", []string{"cmd", "alt"}, false},
+			}
+			if isWindowsHost {
+				items = []cmdEntry{
+					{"lock", tx.RemoteDesktopCmdLockScreen(), "Win+L", "", nil, true},
+				}
+			}
+			for _, cmd := range items {
 				item := cmd
 				row := ui.ButtonBase(c.Key("rd-cmd-"+item.id)).FillWidth().Height(28).Padding(0, 8).Radius(7).
 					AlignItems(ui.Center).Disabled(!controlling).Label(item.label)
@@ -250,6 +259,10 @@ func (r *Controller) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePale
 				})
 				row.OnClick(func() {
 					st.menusA.cmdMenuOpen = false
+					if item.lock {
+						r.remoteDesktopLockScreen()
+						return
+					}
 					r.remoteDesktopSendKeyTap(item.key, item.mods...)
 				})
 			}

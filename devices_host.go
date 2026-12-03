@@ -60,14 +60,7 @@ func (h *devicesHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, 
 	})
 }
 func (h *devicesHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
-	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-		Key:         opts.Key,
-		Sheet:       opts.Sheet,
-		Open:        opts.Open,
-		OnDismiss:   opts.OnDismiss,
-		BaseAlpha:   opts.BaseAlpha,
-		BorderColor: opts.BorderColor,
-	})
+	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
 }
 func (h *devicesHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
 func (h *devicesHost) RunHubUIUpdate(fn func())        { h.a.gwMgr().RunHubUIUpdate(fn) }

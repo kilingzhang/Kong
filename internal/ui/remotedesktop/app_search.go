@@ -18,6 +18,7 @@ import (
 
 // remoteDesktopAppIconBitmap lazily decodes and caches macOS app icon PNG bytes.
 func (r *Controller) remoteDesktopAppIconBitmap(st *remoteDesktopState, key string, raw []byte) *ui.Bitmap {
+	key = strings.ToLower(strings.TrimSpace(key))
 	if len(raw) == 0 || key == "" {
 		return nil
 	}
@@ -615,19 +616,22 @@ func rdWindowCountSummary(tx locales.Messages, count int) string {
 
 // renderRDAppLibrary renders the Snug-aligned App Library home screen on mobile,
 // styled strictly with Kong's active theme palette (DESIGN.md §2.3 & §4).
-func (r *Controller) renderRDAppLibrary(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, isMobile bool) {
+func (r *Controller) renderRDAppLibrary(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, isMobile bool, closePanel func()) {
 	st := r.remoteDesktopState()
-	// Ensure apps + icons are fetched automatically once the control client connects
+	// Ensure apps are fetched automatically once the control client connects
 	// and keep the 1.5s live refresh loop active while the App Library is shown.
-	if st.client != nil {
+	if st.client != nil && !st.appLib.appRefreshRunning {
 		if len(st.appLib.remoteApps) == 0 && !st.appLib.appsLoading {
-			r.remoteDesktopRefreshAppLibrary()
+			r.remoteDesktopRefreshAppLibrarySession(st)
 		}
-		r.remoteDesktopEnsureAppLibraryRefreshLoop()
+		r.remoteDesktopEnsureAppLibraryRefreshLoopSession(st)
 	}
 	sp := rdAppModeColors(p, c.Theme().Dark)
 	top, right, bottom, left := c.SafeArea()
 	padTop := max(float32(14), top+10)
+	if r.isEmbeddedRemoteDesktop() {
+		padTop = 12
+	}
 	padBot := max(float32(18), bottom+12)
 	padLeft := max(float32(14), left+12)
 	padRight := max(float32(14), right+12)
@@ -637,39 +641,44 @@ func (r *Controller) renderRDAppLibrary(c *ui.Context, p kit.Palette, ch rdChrom
 	ui.Box(c.Key("rd-app-library-overlay")).Absolute().Fill().
 		Background(sp.bg).
 		OnClick(func() {}).Children(func() {
-		libArgs := rdSnugLibraryArgs{sp: sp, tx: tx, st: st, viewW: viewW, padTop: padTop, padRight: padRight, padBot: padBot, padLeft: padLeft}
+		libArgs := rdSnugLibraryArgs{sp: sp, tx: tx, st: st, viewW: viewW, padTop: padTop, padRight: padRight, padBot: padBot, padLeft: padLeft, closePanel: closePanel}
 		if twoCol {
 			r.renderSnugLandscapeLibrary(c, libArgs)
 		} else {
 			r.renderSnugPortraitLibrary(c, libArgs)
 		}
-		if st.appStage.appBusyLabel != "" {
-			statusText := st.appStage.appBusyStatus
-			if statusText == "" {
-				statusText = tx.RemoteDesktopAppOpening()
-			}
-			var busyBmp *ui.Bitmap
-			if st.appStage.appBusyIconKey != "" && st.appLib.appIconCache != nil {
-				busyBmp = st.appLib.appIconCache[st.appStage.appBusyIconKey]
-			}
-			ui.Box(c.Key("rd-app-busy-backdrop")).Absolute().Fill().
-				Background(sp.bg.Alpha(0.94)).Center().OnClick(func() {}).Children(func() {
-				ui.Column(c).MaxWidth(280).Padding(24, 28).Gap(12).Radius(18).AlignItems(ui.Center).
-					Background(sp.cardBg).Border(0.5, sp.sep).Shadow(0, 8, 24, 0, sp.shadow).Children(func() {
-					renderSnugAppIcon(c, sp, st.appStage.appBusyLabel, busyBmp, 56)
-					ui.Column(c).Gap(3).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, st.appStage.appBusyLabel).FontSize(16).FontWeight(600).TextColor(sp.label).SingleLine().MaxWidth(220).Ellipsis("…")
-						if st.appStage.appBusySubtitle != "" {
-							ui.Text(c, st.appStage.appBusySubtitle).FontSize(12.5).TextColor(sp.secondary).SingleLine().MaxWidth(220).Ellipsis("…")
-						}
-					})
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
-						kit.RenderPixelOrbitSpinner(c, 16, c.Theme().Dark, p, r.host.MotionDisabled(c))
-						ui.Text(c, statusText).FontSize(12.5).TextColor(sp.secondary).SingleLine()
-					})
-				})
+	})
+}
+
+func (r *Controller) renderRDAppBusyOverlay(c *ui.Context, p kit.Palette, tx locales.Messages, st *remoteDesktopState) {
+	if st == nil || st.appStage.appBusyLabel == "" {
+		return
+	}
+	sp := rdAppModeColors(p, c.Theme().Dark)
+	statusText := st.appStage.appBusyStatus
+	if statusText == "" {
+		statusText = tx.RemoteDesktopAppOpening()
+	}
+	var busyBmp *ui.Bitmap
+	if key := strings.ToLower(strings.TrimSpace(st.appStage.appBusyIconKey)); key != "" && st.appLib.appIconCache != nil {
+		busyBmp = st.appLib.appIconCache[key]
+	}
+	ui.Box(c.Key("rd-app-busy-backdrop")).Absolute().Fill().
+		Background(sp.bg.Alpha(0.94)).Center().OnClick(func() {}).Children(func() {
+		ui.Column(c).MaxWidth(280).Padding(24, 28).Gap(12).Radius(18).AlignItems(ui.Center).
+			Background(sp.cardBg).Border(0.5, sp.sep).Shadow(0, 8, 24, 0, sp.shadow).Children(func() {
+			renderSnugAppIcon(c, sp, st.appStage.appBusyLabel, busyBmp, 56)
+			ui.Column(c).Gap(3).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, st.appStage.appBusyLabel).FontSize(16).FontWeight(600).TextColor(sp.label).SingleLine().MaxWidth(220).Ellipsis("…")
+				if st.appStage.appBusySubtitle != "" {
+					ui.Text(c, st.appStage.appBusySubtitle).FontSize(12.5).TextColor(sp.secondary).SingleLine().MaxWidth(220).Ellipsis("…")
+				}
 			})
-		}
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
+				kit.RenderPixelOrbitSpinner(c, 16, c.Theme().Dark, p, r.host.MotionDisabled(c))
+				ui.Text(c, statusText).FontSize(12.5).TextColor(sp.secondary).SingleLine()
+			})
+		})
 	})
 }
 
@@ -846,14 +855,19 @@ func (r *Controller) renderSnugPortraitLibrary(c *ui.Context, args rdSnugLibrary
 			moreBtn.Children(func() { kit.RDMoreIcon.StandardView(c, sp.secondary) })
 			moreBtn.OnClick(func() {
 				kit.PlayTouchHapticSelection(c)
-				st.menusA.mobileSheetOpen = true
-				r.host.InvalidateAllWindows()
+				r.openMobileControlSheet(c, st)
 			})
 
 			closeBtn := ui.ButtonBase(c.Key("rd-app-mobile-close")).Size(30, 30).Radius(15).Center().
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopClose()).Shrink(0)
 			closeBtn.Children(func() { kit.CloseIcon.StandardView(c, sp.secondary) })
-			closeBtn.OnClick(func() { r.closeRemoteDesktop(true) })
+			closeBtn.OnClick(func() {
+				if args.closePanel != nil {
+					args.closePanel()
+				} else {
+					r.closeRemoteDesktop(true)
+				}
+			})
 		})
 
 		// 2. Search Bar + Notice Banner + Segmented TabPicker (hidden while searching).

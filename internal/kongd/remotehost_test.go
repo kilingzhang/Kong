@@ -3,12 +3,15 @@
 package kongd
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"iter"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/transport/remotertp"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1403,6 +1406,99 @@ func TestRemoteHostRunCaptureAutoRestartsOnTransientError(t *testing.T) {
 	}
 	env.mgr.DetachViewer(viewer)
 	viewer.Close("done")
+}
+
+type alwaysNotFoundCaptureBackend struct {
+	*fakeRemoteHostBackend
+	mu       sync.Mutex
+	attempts int
+}
+
+func (b *alwaysNotFoundCaptureBackend) Capture(_ context.Context, _ string, _ kongproto.RemoteHostCaptureOptions) iter.Seq2[kongproto.RemoteHostFrame, error] {
+	return func(yield func(kongproto.RemoteHostFrame, error) bool) {
+		b.mu.Lock()
+		b.attempts++
+		b.mu.Unlock()
+		yield(kongproto.RemoteHostFrame{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeTargetNotFound, "The desktop target is no longer available."))
+	}
+}
+
+func TestRemoteHostRunCaptureStopsAfterRepeatedTargetNotFound(t *testing.T) {
+	env := newRemoteHostTestEnv(t, true)
+	notFound := &alwaysNotFoundCaptureBackend{fakeRemoteHostBackend: env.backend}
+	env.mgr.env.Backend = notFound
+	env.addDevice("dd_a", "iPad", true, true)
+	a := env.desktop(env.mgr, "dd_a")
+	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{
+		Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 144},
+		Mode:   kongproto.RemoteHostCaptureLive, Codec: kongproto.RemoteHostCodecH264,
+	})
+
+	cConn, sConn := net.Pipe()
+	t.Cleanup(func() {
+		_ = cConn.Close()
+		_ = sConn.Close()
+	})
+	cWS := kongrpc.NewWSConn(cConn, bufio.NewReader(cConn), true, kongproto.RemoteHostProtocol, false, 1<<20, kongproto.Principal{})
+	sWS := kongrpc.NewWSConn(sConn, bufio.NewReader(sConn), false, kongproto.RemoteHostProtocol, false, 1<<20, kongproto.Principal{})
+	viewer := newRemoteHostViewer(env.mgr, res.SessionID, a, sWS)
+	if err := env.mgr.AttachViewer(viewer); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		env.mgr.DetachViewer(viewer)
+		viewer.Close("done")
+	})
+
+	errCh := make(chan string, 1)
+	go func() {
+		_, raw, err := cWS.ReadMessage()
+		if err != nil {
+			errCh <- ""
+			return
+		}
+		errCh <- string(raw)
+	}()
+
+	select {
+	case msg := <-errCh:
+		if !strings.Contains(msg, `"stream.error"`) || !strings.Contains(msg, kongproto.ErrCodeTargetNotFound) {
+			t.Fatalf("expected target_not_found stream.error, got %q", msg)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("timed out waiting for repeated target_not_found to terminate runCapture")
+	}
+
+	notFound.mu.Lock()
+	attempts := notFound.attempts
+	notFound.mu.Unlock()
+	if attempts != remoteHostDisplayNotFoundLimit {
+		t.Fatalf("expected %d attempts before giving up on display target_not_found, got %d", remoteHostDisplayNotFoundLimit, attempts)
+	}
+
+	// The failed-target session must be closed immediately so reconnects never
+	// hit 409 (ticket on still-connected session) or leak toward 429 session_limit.
+	closedDeadline := time.Now().Add(time.Second)
+	for time.Now().Before(closedDeadline) {
+		env.mgr.mu.Lock()
+		sess := env.mgr.sessions[res.SessionID]
+		env.mgr.mu.Unlock()
+		if sess == nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	env.mgr.mu.Lock()
+	stillPresent := env.mgr.sessions[res.SessionID] != nil
+	env.mgr.mu.Unlock()
+	if stillPresent {
+		t.Fatalf("expected terminal target_not_found to close session %s immediately", res.SessionID)
+	}
+	_, _, tErr := env.mgr.IssueTicket(a, res.SessionID)
+	var apiErr *kongproto.APIError
+	if !errors.As(tErr, &apiErr) || apiErr.Code != kongproto.ErrCodeSessionExpired {
+		t.Fatalf("expected IssueTicket after target_not_found to return session_expired, got %v", tErr)
+	}
 }
 
 var _ = errors.Is

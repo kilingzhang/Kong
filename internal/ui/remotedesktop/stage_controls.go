@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"weak"
 )
 
 type rdDesktopStageArgs struct {
@@ -38,6 +37,8 @@ func (r *Controller) renderRDDesktopInfoAndTarget(
 	switch {
 	case controlling:
 		dotColor = ch.emerald
+	case st.phase == remoteDesktopStreaming && !st.hasVisualFrameReady():
+		dotColor = ch.amber
 	case st.phase == remoteDesktopStreaming:
 		dotColor = ch.info
 	case st.phase == remoteDesktopConnecting:
@@ -176,7 +177,7 @@ func (r *Controller) renderRDDesktopStreamActions(
 				ui.Text(c, tx.RemoteDesktopViewOnly()).FontSize(11.5).FontWeight(500).TextColor(ch.fgMuted).SingleLine()
 			})
 		})
-	} else if st.leaseID != "" {
+	} else if controlling {
 		relBtn := ui.ButtonBase(c.Key("remote-desktop-release")).
 			Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
 			Background(ch.emeraldBg).Border(0.5, ch.emeraldRim).
@@ -197,6 +198,14 @@ func (r *Controller) renderRDDesktopStreamActions(
 			})
 		})
 		relBtn.OnClick(func() { r.remoteDesktopReleaseControl() })
+	} else if st.leaseID != "" {
+		ui.Box(c.Key("rd-starting-pill")).Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
+			Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(6, 6).Radius(3).Background(ch.amber).Shrink(0)
+				ui.Text(c, tx.RemoteDesktopConnecting()).FontSize(11.5).FontWeight(500).TextColor(ch.fgMuted).SingleLine()
+			})
+		})
 	} else {
 		acqBtn := ui.ButtonBase(c.Key("remote-desktop-acquire")).
 			Height(26).Padding(0, 11).Radius(13).Center().Shrink(0).
@@ -374,36 +383,8 @@ type rdPrivacyUIState struct {
 	fetchedSessionID string
 }
 
-var (
-	rdPrivacyStateMu sync.Mutex
-	//archlint:allow ARCH-GLOBAL-MAP per-controller privacy UI state bound to Controller lifetime with weak.Pointer cleanup
-	rdPrivacyStateByCtrl = make(map[weak.Pointer[Controller]]*rdPrivacyUIState)
-)
-
 func (r *Controller) privacyUIState() *rdPrivacyUIState {
-	wp := weak.Make(r)
-	rdPrivacyStateMu.Lock()
-	ps := rdPrivacyStateByCtrl[wp]
-	if ps == nil {
-		ps = &rdPrivacyUIState{
-			mode: kongproto.RemoteHostPrivacyOff,
-			supportedModes: []kongproto.RemoteHostPrivacyMode{
-				kongproto.RemoteHostPrivacyOff,
-				kongproto.RemoteHostPrivacyCurtain,
-				kongproto.RemoteHostPrivacyScreenOff,
-			},
-		}
-		rdPrivacyStateByCtrl[wp] = ps
-		runtime.AddCleanup(r, evictRDPrivacyUIState, wp)
-	}
-	rdPrivacyStateMu.Unlock()
-	return ps
-}
-
-func evictRDPrivacyUIState(wp weak.Pointer[Controller]) {
-	rdPrivacyStateMu.Lock()
-	delete(rdPrivacyStateByCtrl, wp)
-	rdPrivacyStateMu.Unlock()
+	return r.remoteDesktopState().ensurePrivacyUIState()
 }
 
 func (r *Controller) renderRDDesktopPrivacyControl(
@@ -565,7 +546,7 @@ func (r *Controller) remoteDesktopRefreshPrivacyStatus() {
 	if client == nil {
 		return
 	}
-	ps := r.privacyUIState()
+	gen := st.gen
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -573,7 +554,7 @@ func (r *Controller) remoteDesktopRefreshPrivacyStatus() {
 		if _, err := client.Call(ctx, "remotehost.privacy.status", map[string]any{}, &res); err != nil {
 			return
 		}
-		r.applyPrivacyUIResult(ps, res)
+		r.applyPrivacyUIResult(gen, res)
 	}()
 }
 
@@ -591,7 +572,8 @@ func (r *Controller) callPrivacyRPC(method string, payload map[string]any) {
 	if client == nil {
 		return
 	}
-	ps := r.privacyUIState()
+	gen := st.gen
+	ps := st.ensurePrivacyUIState()
 	ps.mu.Lock()
 	ps.loading = true
 	ps.mu.Unlock()
@@ -601,31 +583,35 @@ func (r *Controller) callPrivacyRPC(method string, payload map[string]any) {
 		defer cancel()
 		var res kongproto.RemoteHostPrivacyState
 		_, err := client.Call(ctx, method, payload, &res)
-		ps.mu.Lock()
-		ps.loading = false
-		ps.mu.Unlock()
-		if err != nil {
-			r.host.InvalidateAllWindows()
-			return
-		}
-		r.applyPrivacyUIResult(ps, res)
+		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			curPS := cur.ensurePrivacyUIState()
+			curPS.mu.Lock()
+			curPS.loading = false
+			curPS.mu.Unlock()
+			if err != nil {
+				return
+			}
+			applyPrivacyResultToState(curPS, res)
+		})
 	}()
 }
 
-func (r *Controller) applyPrivacyUIResult(ps *rdPrivacyUIState, res kongproto.RemoteHostPrivacyState) {
+func (r *Controller) applyPrivacyUIResult(gen uint64, res kongproto.RemoteHostPrivacyState) {
+	r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+		applyPrivacyResultToState(cur.ensurePrivacyUIState(), res)
+	})
+}
+
+func applyPrivacyResultToState(ps *rdPrivacyUIState, res kongproto.RemoteHostPrivacyState) {
 	mode := res.Mode
 	if mode == "" {
 		mode = kongproto.RemoteHostPrivacyOff
 	}
 	ps.mu.Lock()
-	changed := ps.mode != mode || ps.hostMuted != res.HostMuted || len(res.SupportedModes) != len(ps.supportedModes)
 	ps.mode = mode
 	ps.hostMuted = res.HostMuted
 	if len(res.SupportedModes) > 0 {
 		ps.supportedModes = append([]kongproto.RemoteHostPrivacyMode(nil), res.SupportedModes...)
 	}
 	ps.mu.Unlock()
-	if changed {
-		r.host.InvalidateAllWindows()
-	}
 }

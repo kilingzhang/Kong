@@ -166,6 +166,229 @@ func absInt(v int) int {
 	return v
 }
 
+func isKongVirtualDisplay(d kongproto.RemoteHostDisplay) bool {
+	return strings.EqualFold(strings.TrimSpace(d.Name), "Kong Virtual Display")
+}
+
+func hasKongVirtualDisplay(displays []kongproto.RemoteHostDisplay) bool {
+	for _, d := range displays {
+		if isKongVirtualDisplay(d) {
+			return true
+		}
+	}
+	return false
+}
+
+func pickPreferredPhysicalDisplay(displays []kongproto.RemoteHostDisplay, excludeID uint32) (kongproto.RemoteHostDisplay, bool) {
+	for pass := 0; pass < 4; pass++ {
+		for _, d := range displays {
+			if excludeID != 0 && d.ID == excludeID {
+				continue
+			}
+			switch pass {
+			case 0:
+				if !isKongVirtualDisplay(d) && d.IsMain {
+					return d, true
+				}
+			case 1:
+				if !isKongVirtualDisplay(d) {
+					return d, true
+				}
+			case 2:
+				if d.IsMain {
+					return d, true
+				}
+			case 3:
+				return d, true
+			}
+		}
+	}
+	return kongproto.RemoteHostDisplay{}, false
+}
+
+// remoteDesktopDestroyVirtualAndSwitchDisplay tears down Kong's virtual display
+// before querying live displays so WindowServer display renumbering on headless
+// Macs never leaves Desktop Mode pinned to a stale display ID.
+func (r *Controller) remoteDesktopDestroyVirtualAndSwitchDisplay(st *remoteDesktopState, oldID, preferredID uint32) {
+	if st == nil || st.client == nil {
+		return
+	}
+	client := st.client
+	gen := st.gen
+	st.avDisplay.virtualDisplayOn = false
+	st.avDisplay.virtualDisplayID = 0
+	st.avDisplay.virtualDisplayW = 0
+	st.avDisplay.virtualDisplayH = 0
+	st.avDisplay.virtualBaseW = 0
+	st.avDisplay.virtualBaseH = 0
+	st.avDisplay.virtualResizeGen++
+	if st.avDisplay.virtualResizeTimer != nil {
+		st.avDisplay.virtualResizeTimer.Stop()
+		st.avDisplay.virtualResizeTimer = nil
+	}
+	filtered := make([]kongproto.RemoteHostDisplay, 0, len(st.displays))
+	for _, d := range st.displays {
+		if (oldID != 0 && d.ID == oldID) || isKongVirtualDisplay(d) {
+			continue
+		}
+		filtered = append(filtered, d)
+	}
+	if len(filtered) > 0 {
+		st.displays = filtered
+	}
+	optimisticID := preferredID
+	if optimisticID == 0 {
+		if fallbackDisp, hasFallback := pickPreferredPhysicalDisplay(st.displays, oldID); hasFallback {
+			optimisticID = fallbackDisp.ID
+		}
+	}
+	if optimisticID != 0 {
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: optimisticID}
+	}
+	oldSession := st.sessionID
+	oldLease := st.leaseID
+	closeRemoteHostStreamAsync(st.stream)
+	st.stream = nil
+	st.sessionID = ""
+	st.leaseInput.lastSessionID = ""
+	st.localLeaseClear()
+	st.residency.reconnecting = false
+	st.residency.reconnectSeq++
+	st.streamGen++
+	teardownGen := st.streamGen
+	st.busy = true
+	if st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady {
+		st.switching = true
+	}
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		if oldSession != "" {
+			if oldLease != "" {
+				_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{
+					"session_id": oldSession, "lease_id": oldLease,
+				}, nil)
+			}
+			_, _ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
+		}
+		_, _ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
+
+		var liveDisplays []kongproto.RemoteHostDisplay
+		for attempt := 0; attempt < 8 && ctx.Err() == nil; attempt++ {
+			if attempt > 0 {
+				timer := time.NewTimer(200 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+				case <-timer.C:
+				}
+				if ctx.Err() != nil {
+					break
+				}
+			}
+			var out struct {
+				Displays []kongproto.RemoteHostDisplay `json:"displays"`
+			}
+			if _, err := client.Call(ctx, "remotehost.displays", map[string]any{}, &out); err != nil {
+				continue
+			}
+			liveDisplays = liveDisplays[:0]
+			for _, d := range out.Displays {
+				if (oldID != 0 && d.ID == oldID) || isKongVirtualDisplay(d) {
+					continue
+				}
+				liveDisplays = append(liveDisplays, d)
+			}
+			if len(liveDisplays) > 0 {
+				break
+			}
+		}
+
+		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			if cur.client != client || cur.streamGen != teardownGen {
+				return
+			}
+			cur.busy = false
+			if !cur.open || cur.avDisplay.virtualDisplayOn || r.remoteDesktopIsAppMode(cur) {
+				cur.switching = false
+				return
+			}
+			chosenID := preferredID
+			if len(liveDisplays) > 0 {
+				cur.displays = liveDisplays
+				hasPreferred := false
+				for _, d := range liveDisplays {
+					if chosenID != 0 && d.ID == chosenID {
+						hasPreferred = true
+						break
+					}
+				}
+				if !hasPreferred {
+					if phys, ok := pickPreferredPhysicalDisplay(liveDisplays, oldID); ok {
+						chosenID = phys.ID
+					} else {
+						chosenID = 0
+					}
+				}
+			}
+			if chosenID == 0 {
+				if phys, ok := pickPreferredPhysicalDisplay(cur.displays, oldID); ok {
+					chosenID = phys.ID
+				} else {
+					chosenID = optimisticID
+				}
+			}
+			if chosenID != 0 {
+				r.startRemoteDesktopTargetSession(cur, kongproto.RemoteHostTarget{Kind: "display", DisplayID: chosenID}, false)
+			} else {
+				cur.switching = false
+			}
+		})
+	}()
+}
+
+func (r *Controller) remoteDesktopSelectDisplay(disp kongproto.RemoteHostDisplay) {
+	st := r.remoteDesktopState()
+	if st == nil || !st.open || st.client == nil {
+		return
+	}
+	if st.avDisplay.virtualDisplayOn && !isKongVirtualDisplay(disp) {
+		oldID := st.avDisplay.virtualDisplayID
+		if !r.remoteDesktopIsAppMode(st) {
+			r.remoteDesktopDestroyVirtualAndSwitchDisplay(st, oldID, disp.ID)
+			return
+		}
+		st.avDisplay.virtualDisplayOn = false
+		st.avDisplay.virtualDisplayID = 0
+		st.avDisplay.virtualDisplayW = 0
+		st.avDisplay.virtualDisplayH = 0
+		st.avDisplay.virtualBaseW = 0
+		st.avDisplay.virtualBaseH = 0
+		st.avDisplay.virtualResizeGen++
+		if st.avDisplay.virtualResizeTimer != nil {
+			st.avDisplay.virtualResizeTimer.Stop()
+			st.avDisplay.virtualResizeTimer = nil
+		}
+	}
+	r.startRemoteDesktopTargetSession(st, kongproto.RemoteHostTarget{Kind: "display", DisplayID: disp.ID}, false)
+}
+
+func (r *Controller) remoteDesktopDisableVirtualDisplay(force, showToast bool) {
+	st := r.remoteDesktopState()
+	if st.client == nil || (!force && st.busy) {
+		return
+	}
+	if !st.avDisplay.virtualDisplayOn && st.avDisplay.virtualDisplayID == 0 && !hasKongVirtualDisplay(st.displays) {
+		return
+	}
+	oldID := st.avDisplay.virtualDisplayID
+	if showToast {
+		r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopToastVirtualDisplayOff())
+	}
+	r.remoteDesktopDestroyVirtualAndSwitchDisplay(st, oldID, 0)
+}
+
 func (r *Controller) remoteDesktopToggleVirtualDisplay() {
 	st := r.remoteDesktopState()
 	if st.client == nil || st.busy {
@@ -174,34 +397,7 @@ func (r *Controller) remoteDesktopToggleVirtualDisplay() {
 	gen := st.gen
 	client := st.client
 	if st.avDisplay.virtualDisplayOn || st.avDisplay.virtualDisplayID != 0 {
-		oldID := st.avDisplay.virtualDisplayID
-		st.avDisplay.virtualDisplayOn = false
-		st.avDisplay.virtualDisplayID = 0
-		st.avDisplay.virtualDisplayW = 0
-		st.avDisplay.virtualDisplayH = 0
-		st.avDisplay.virtualBaseW = 0
-		st.avDisplay.virtualBaseH = 0
-		var fallback kongproto.RemoteHostTarget
-		filtered := make([]kongproto.RemoteHostDisplay, 0, len(st.displays))
-		for _, d := range st.displays {
-			if d.ID == oldID {
-				continue
-			}
-			filtered = append(filtered, d)
-			if fallback.Kind == "" || d.IsMain {
-				fallback = kongproto.RemoteHostTarget{Kind: "display", DisplayID: d.ID}
-			}
-		}
-		st.displays = filtered
-		r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopToastVirtualDisplayOff())
-		if fallback.Kind != "" {
-			r.startRemoteDesktopTarget(fallback, false)
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer cancel()
-			_, _ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
-		}()
+		r.remoteDesktopDisableVirtualDisplay(false, true)
 		return
 	}
 	w, h := remoteDesktopVirtualDisplayLogicalSize(float64(st.viewportHUD.lastCanvasW), float64(st.viewportHUD.lastCanvasH))
@@ -289,7 +485,7 @@ func (r *Controller) remoteDesktopResizeVirtualDisplay(gen, resizeGen uint64, w,
 					}()
 					return
 				}
-				r.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
+				r.startRemoteDesktopTargetSession(cur, kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
 			})
 		}()
 	})
@@ -392,8 +588,11 @@ func (r *Controller) remoteDesktopUploadDroppedFiles(paths []string) {
 }
 
 func (r *Controller) remoteDesktopPullClipboardFromHost() {
-	st := r.remoteDesktopState()
-	if st.stream == nil {
+	r.remoteDesktopPullClipboardSession(r.remoteDesktopState())
+}
+
+func (r *Controller) remoteDesktopPullClipboardSession(st *remoteDesktopState) {
+	if st == nil || st.stream == nil {
 		return
 	}
 	stream := st.stream
@@ -439,11 +638,21 @@ func (r *Controller) remoteDesktopSendKeyTap(key string, extraMods ...string) {
 	})
 	r.remoteDesktopConsumeStickyModifiers()
 	if (key == "c" || key == "x") && remoteDesktopHasPrimaryClipboardMod(st.status.Platform, mods) && !st.cursorClip.clipboardSyncDisabled {
+		gen := st.gen
 		go func() {
 			time.Sleep(150 * time.Millisecond)
-			r.remoteDesktopPullClipboardFromHost()
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				r.remoteDesktopPullClipboardSession(cur)
+			})
 		}()
 	}
+}
+
+var shiftedSymbolToBaseKey = map[rune]string{
+	'!': "1", '@': "2", '#': "3", '$': "4", '%': "5",
+	'^': "6", '&': "7", '*': "8", '(': "9", ')': "0",
+	'_': "-", '+': "=", '{': "[", '}': "]", '|': "\\",
+	':': ";", '"': "'", '<': ",", '>': ".", '?': "/", '~': "`",
 }
 
 func (r *Controller) remoteDesktopDispatchVirtualText(text string) {
@@ -451,7 +660,7 @@ func (r *Controller) remoteDesktopDispatchVirtualText(text string) {
 	if st.leaseID == "" || st.target.Kind != "display" || text == "" {
 		return
 	}
-	hasSticky := st.softKB.modifiers["cmd"] || st.softKB.modifiers["ctrl"] || st.softKB.modifiers["alt"]
+	hasSticky := st.softKB.modifiers["cmd"] || st.softKB.modifiers["ctrl"] || st.softKB.modifiers["alt"] || st.softKB.modifiers["shift"]
 	if hasSticky && utf8.RuneCountInString(text) == 1 {
 		ru, _ := utf8.DecodeRuneInString(text)
 		lower := strings.ToLower(string(ru))
@@ -461,6 +670,11 @@ func (r *Controller) remoteDesktopDispatchVirtualText(text string) {
 				key = "space"
 			}
 			r.remoteDesktopSendKeyTap(key)
+			r.host.InvalidateAllWindows()
+			return
+		}
+		if baseKey, ok := shiftedSymbolToBaseKey[ru]; ok {
+			r.remoteDesktopSendKeyTap(baseKey, "shift")
 			r.host.InvalidateAllWindows()
 			return
 		}

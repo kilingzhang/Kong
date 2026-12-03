@@ -89,12 +89,25 @@ type MobileEngineOption struct {
 type phoneModalUnderlayKey struct{}
 
 type phoneModalUnderlayEntry struct {
-	key  string
-	prog float32
+	key         string
+	prog        float32
+	lateOverlay bool
 }
 
 type phoneModalUnderlayState struct {
-	entries []phoneModalUnderlayEntry
+	entries     []phoneModalUnderlayEntry
+	prevEntries []phoneModalUnderlayEntry
+}
+
+func BeginPhoneModalUnderlayFrame(c *ui.Context) {
+	if c == nil {
+		return
+	}
+	st := ui.Local(c.Root(), phoneModalUnderlayKey{}, func() phoneModalUnderlayState {
+		return phoneModalUnderlayState{}
+	})
+	st.prevEntries = append(st.prevEntries[:0], st.entries...)
+	st.entries = st.entries[:0]
 }
 
 func ResetPhoneModalUnderlayProgress(c *ui.Context) {
@@ -107,7 +120,7 @@ func ResetPhoneModalUnderlayProgress(c *ui.Context) {
 	st.entries = st.entries[:0]
 }
 
-func SetPhoneModalUnderlayProgress(c *ui.Context, key string, prog float32) {
+func setPhoneModalUnderlayEntry(c *ui.Context, key string, prog float32, lateOverlay bool) {
 	if c == nil || key == "" {
 		return
 	}
@@ -124,10 +137,19 @@ func SetPhoneModalUnderlayProgress(c *ui.Context, key string, prog float32) {
 	for i := range st.entries {
 		if st.entries[i].key == key {
 			st.entries[i].prog = prog
+			st.entries[i].lateOverlay = lateOverlay
 			return
 		}
 	}
-	st.entries = append(st.entries, phoneModalUnderlayEntry{key: key, prog: prog})
+	st.entries = append(st.entries, phoneModalUnderlayEntry{key: key, prog: prog, lateOverlay: lateOverlay})
+}
+
+func SetPhoneModalUnderlayProgress(c *ui.Context, key string, prog float32) {
+	setPhoneModalUnderlayEntry(c, key, prog, false)
+}
+
+func SetPhoneOverlayUnderlayProgress(c *ui.Context, key string, prog float32) {
+	setPhoneModalUnderlayEntry(c, key, prog, true)
 }
 
 func ClearPhoneModalUnderlayProgress(c *ui.Context, key string) {
@@ -144,6 +166,13 @@ func ClearPhoneModalUnderlayProgress(c *ui.Context, key string) {
 		}
 	}
 	st.entries = out
+	prevOut := st.prevEntries[:0]
+	for _, entry := range st.prevEntries {
+		if entry.key != key {
+			prevOut = append(prevOut, entry)
+		}
+	}
+	st.prevEntries = prevOut
 }
 
 func MaxPhoneModalUnderlayProgress(c *ui.Context) float32 {
@@ -159,13 +188,32 @@ func MaxPhoneModalUnderlayProgress(c *ui.Context) float32 {
 			best = entry.prog
 		}
 	}
+	for _, entry := range st.prevEntries {
+		if entry.lateOverlay && entry.prog > best {
+			best = entry.prog
+		}
+	}
 	return max(float32(0), min(float32(1), best))
 }
 
 // MobileBackdropFrozen reports whether an active mobile modal sheet covers
 // and dims the underlying root page.
 func MobileBackdropFrozen(c *ui.Context) bool {
-	return MaxPhoneModalUnderlayProgress(c) > 0.005
+	if c == nil {
+		return false
+	}
+	if MaxPhoneModalUnderlayProgress(c) > 0.005 {
+		return true
+	}
+	st := ui.Local(c.Root(), phoneModalUnderlayKey{}, func() phoneModalUnderlayState {
+		return phoneModalUnderlayState{}
+	})
+	for _, entry := range st.prevEntries {
+		if entry.prog > 0.005 {
+			return true
+		}
+	}
+	return false
 }
 
 func ApplyCupertinoUnderlayTransform(c *ui.Context, el ui.Element, prog float32) {
@@ -176,9 +224,7 @@ func ApplyCupertinoUnderlayTransform(c *ui.Context, el ui.Element, prog float32)
 		prog = 1
 	}
 	scale := 1 - 0.055*prog
-	if prog < 0.995 {
-		el.Cache()
-	}
+	el.Cache()
 	el.Scale(scale, scale).Translate(0, -6*prog).Radius(18).Clip()
 }
 

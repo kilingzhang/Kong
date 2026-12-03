@@ -564,11 +564,39 @@ func (w *Controller) populateRightPanelLauncherMeta(rp *RightPanelPane, sum kong
 			continue
 		}
 		switch {
-		case opt.kind == RPKindFiles || opt.kind == RPKindDiff || opt.kind == RPKindPRs || opt.kind == RPKindWire:
+		case opt.kind == RPKindFiles || opt.kind == RPKindDiff || opt.kind == RPKindPRs || opt.kind == RPKindWire || opt.kind == RPKindDevice:
 			for _, s := range rp.Surfaces {
 				if s != nil && s.Kind == opt.kind {
 					opt.alreadyOpen = true
 					break
+				}
+			}
+		case opt.kind == RPKindBrowser || opt.kind == RPKindTerminal || opt.kind == RPKindRemoteDesktop || opt.kind == RPKindSideChat:
+			count := 0
+			for _, s := range rp.Surfaces {
+				if s == nil || s.Kind != opt.kind {
+					continue
+				}
+				if opt.kind == RPKindBrowser && s.Page != nil {
+					isExt := false
+					for j := range options {
+						if strings.HasPrefix(options[j].kind, "ext:") {
+							if pid, aid, ok := strings.Cut(strings.TrimPrefix(options[j].kind, "ext:"), ":"); ok && w.host.ExtMatchesSidebarAction(s.Page, pid, aid) {
+								isExt = true
+								break
+							}
+						}
+					}
+					if isExt {
+						continue
+					}
+				}
+				count++
+			}
+			if count > 0 {
+				opt.alreadyOpen = true
+				if opt.badge == "" && count > 1 {
+					opt.badge = strconv.Itoa(count)
 				}
 			}
 		case opt.kind == RPKindPR:

@@ -497,12 +497,12 @@ func (a *Controller) RenderAgentCitationHighlight(c *ui.Context, p kit.Palette, 
 				}
 				fraction := float32(phase) / float32(halfPulse)
 				alpha *= 0.3 + 0.7*fraction*fraction*(3-2*fraction)
-				pt.AnimationFrameRate(60)
+				pt.AnimationFrame()
 			} else if elapsed < citationHighlightHold {
 				pt.After(citationHighlightHold - elapsed)
 			} else {
 				alpha *= float32(citationHighlightTime-elapsed) / float32(citationHighlightTime-citationHighlightHold)
-				pt.AnimationFrameRate(60)
+				pt.AnimationFrame()
 			}
 		}
 		for _, rect := range rects {

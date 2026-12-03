@@ -71,8 +71,9 @@ func (ctrl *Controller) closeFloating() {
 		f.viewID = ""
 	}
 	f.Open = false
-	f.dragging = false
-	f.resizing = false
+	f.dragMode = floatingDragNone
+	f.dragBase = ui.Point{}
+	f.dragDelta = ui.Point{}
 	if ctrl.host != nil {
 		ctrl.host.InvalidateAllWindows()
 	}
@@ -123,34 +124,31 @@ func (ctrl *Controller) RenderFloatingMiniPlayer(c *ui.Context, t *ui.Theme, p k
 		})
 		card.Children(func() {
 			// Draggable header bar (only the title region drags so action buttons remain directly clickable)
-			hdr := ui.Row(c.Key("dev-floating-hdr")).FillWidth().Height(34).Shrink(0).Padding(0, 8, 0, 10).Gap(5).
+			hdr := ui.Row(c.Key("dev-floating-hdr")).FillWidth().Height(34).Shrink(0).Padding(0, 8, 0, 0).Gap(5).
 				AlignItems(ui.Center).Background(p.SurfaceSubtle)
 			hdr.Children(func() {
-				dragArea := ui.Row(c.Key("dev-floating-drag")).Grow(1).FillHeight().MinWidth(0).Gap(6).AlignItems(ui.Center)
-				dragArea.HandleInput(func(ev ui.InputEvent) bool {
-					switch ev.Kind {
-					case ui.InputPointerDown:
-						if ev.Button == 0 {
-							f.dragging = true
-							f.dragBaseX = ev.X - f.x
-							f.dragBaseY = ev.Y - f.y
-							return true
-						}
-					case ui.InputPointerMove:
-						if f.dragging {
-							f.x = max(floatingDeviceMargin, min(winW-f.w-floatingDeviceMargin, ev.X-f.dragBaseX))
-							f.y = max(40, min(winH-f.h-floatingDeviceMargin, ev.Y-f.dragBaseY))
-							ctrl.host.InvalidateAllWindows()
-							return true
-						}
-					case ui.InputPointerUp:
-						if f.dragging {
-							f.dragging = false
-							return true
-						}
+				dragArea := ui.Row(c.Key("dev-floating-drag")).Grow(1).FillHeight().MinWidth(0).
+					Padding(0, 0, 0, 10).Gap(6).AlignItems(ui.Center)
+				if dx, dy, held := dragArea.Dragged(); held {
+					if f.dragMode != floatingDragMove {
+						f.dragMode = floatingDragMove
+						f.dragBase = ui.Point{X: f.x, Y: f.y}
+						f.dragDelta = ui.Point{}
 					}
-					return false
-				})
+					if dx != 0 || dy != 0 {
+						f.dragDelta.X += dx
+						f.dragDelta.Y += dy
+						f.x = max(floatingDeviceMargin, min(winW-f.w-floatingDeviceMargin, f.dragBase.X+f.dragDelta.X))
+						f.y = max(40, min(winH-f.h-floatingDeviceMargin, f.dragBase.Y+f.dragDelta.Y))
+					}
+					dragArea.Cursor(ui.CursorGrabbing)
+				} else {
+					if f.dragMode == floatingDragMove {
+						f.dragMode = floatingDragNone
+						f.dragDelta = ui.Point{}
+					}
+					dragArea.Cursor(ui.CursorGrab)
+				}
 				dragArea.Children(func() {
 					dotColor := p.Success
 					if live.Status == "error" {
@@ -224,31 +222,24 @@ func (ctrl *Controller) RenderFloatingMiniPlayer(c *ui.Context, t *ui.Theme, p k
 				}
 
 				// Bottom-right resize grip
-				grip := ui.Box(c.Key("dev-floating-resize")).Absolute().Right(0).Bottom(0).Size(16, 16)
-				grip.HandleInput(func(ev ui.InputEvent) bool {
-					switch ev.Kind {
-					case ui.InputPointerDown:
-						if ev.Button == 0 {
-							f.resizing = true
-							f.resizeBaseW = f.w - ev.X
-							f.resizeBaseH = f.h - ev.Y
-							return true
-						}
-					case ui.InputPointerMove:
-						if f.resizing {
-							f.w = max(floatingDeviceMinW, min(min(floatingDeviceMaxW, winW-f.x-floatingDeviceMargin), ev.X+f.resizeBaseW))
-							f.h = max(floatingDeviceMinH, min(min(floatingDeviceMaxH, winH-f.y-floatingDeviceMargin), ev.Y+f.resizeBaseH))
-							ctrl.host.InvalidateAllWindows()
-							return true
-						}
-					case ui.InputPointerUp:
-						if f.resizing {
-							f.resizing = false
-							return true
-						}
+				grip := ui.Box(c.Key("dev-floating-resize")).Absolute().Right(0).Bottom(0).Size(16, 16).
+					Cursor(ui.CursorResizeNWSE)
+				if dx, dy, held := grip.Dragged(); held {
+					if f.dragMode != floatingDragResize {
+						f.dragMode = floatingDragResize
+						f.dragBase = ui.Point{X: f.w, Y: f.h}
+						f.dragDelta = ui.Point{}
 					}
-					return false
-				})
+					if dx != 0 || dy != 0 {
+						f.dragDelta.X += dx
+						f.dragDelta.Y += dy
+						f.w = max(floatingDeviceMinW, min(min(floatingDeviceMaxW, winW-f.x-floatingDeviceMargin), f.dragBase.X+f.dragDelta.X))
+						f.h = max(floatingDeviceMinH, min(min(floatingDeviceMaxH, winH-f.y-floatingDeviceMargin), f.dragBase.Y+f.dragDelta.Y))
+					}
+				} else if f.dragMode == floatingDragResize {
+					f.dragMode = floatingDragNone
+					f.dragDelta = ui.Point{}
+				}
 			})
 		})
 	})

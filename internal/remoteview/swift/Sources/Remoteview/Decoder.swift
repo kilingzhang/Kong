@@ -15,7 +15,7 @@ enum VideoCodec: String {
 final class VideoDecoder {
     let codec: VideoCodec
     private let format: CMVideoFormatDescription
-    private let session: VTDecompressionSession
+    private var session: VTDecompressionSession
     private var needsIDR = true
     private var cachedImageFormat: CMVideoFormatDescription?
     private var cachedImageWidth = 0
@@ -36,7 +36,11 @@ final class VideoDecoder {
               width == Int(dimensions.width), height == Int(dimensions.height) else {
             throw RemoteviewError.invalidConfiguration
         }
+        self.format = format
+        self.session = try Self.makeSession(format: format)
+    }
 
+    private static func makeSession(format: CMVideoFormatDescription) throws -> VTDecompressionSession {
         // Let VideoToolbox output native hardware YUV (NV12 for 8-bit SDR, P010
         // for 10-bit HDR) directly into an IOSurface so AVSampleBufferDisplayLayer
         // scans it out on the display engine with zero CPU/GPU BGRA conversion.
@@ -55,8 +59,13 @@ final class VideoDecoder {
         }
         // RealTime defaults to true on decoders where this property is unavailable.
         VTSessionSetProperty(created, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
-        self.format = format
-        session = created
+        return created
+    }
+
+    private func recreateSession() throws {
+        VTDecompressionSessionInvalidate(session)
+        session = try Self.makeSession(format: format)
+        needsIDR = true
     }
 
     deinit { VTDecompressionSessionInvalidate(session) }
@@ -88,6 +97,11 @@ final class VideoDecoder {
             if status == noErr, !flags.contains(.frameDropped) {
                 output.image = image
             }
+        }
+        if status == kVTInvalidSessionErr || status == kVTVideoDecoderMalfunctionErr {
+            try? recreateSession()
+            needsIDR = true
+            throw RemoteviewError.keyframeRequired
         }
         guard status == noErr, let image = output.image else {
             needsIDR = true

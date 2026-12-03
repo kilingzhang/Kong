@@ -120,7 +120,7 @@ func (d *Controller) renderActiveIngressGatewaySection(c *ui.Context, p kit.Pale
 	t := c.Theme()
 	_, _, _, _, selectedColor, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	_, label, route, rttMs, connected := d.host.ActiveGatewaySummary()
-	menuOpen, switching, switchErr := d.host.IngressSwitchState()
+	_, switching, switchErr := d.host.IngressSwitchState()
 	ingressPres := d.host.IngressPresence()
 	localSnap := d.host.LocalServerSnapshot()
 
@@ -200,60 +200,15 @@ func (d *Controller) renderActiveIngressGatewaySection(c *ui.Context, p kit.Pale
 						})
 				}
 			}
-			if len(opts) > 1 {
-				btnLabel := tx.GatewayIngressSwitch()
-				if switching {
-					btnLabel = tx.GatewayIngressSwitching()
-				}
-				btn := kit.SettingsButton(c, "ingress-gateway-switch", p, btnLabel).Disabled(switching)
-				btn.OnClick(func() {
-					d.host.TouchHapticSelection(c)
-					d.host.ToggleIngressSwitchMenuOpen()
-					d.host.InvalidateAllWindows()
-				})
-				if menuOpen {
-					pop := ui.Popover(c, btn, d.host.IngressSwitchMenuOpenPtr(), func() {
-						ui.Column(c).FillWidth().Gap(2).Children(func() {
-							for _, opt := range opts {
-								item := opt
-								key := "ingress-opt-" + item.ID
-								row := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(d.host.TouchControlSize(c, 34)).
-									Padding(6, 8).Radius(7).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
-									Label(item.Label).AccessSelected(item.Active)
-								if item.Active {
-									row.Background(selectedColor)
-								} else if row.Pressed() {
-									row.Background(p.Pressed)
-								} else if kit.TouchHover(c, row) {
-									row.Background(p.Hover)
-								}
-								row.Children(func() {
-									ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-										lbl := ui.Text(c, item.Label).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…")
-										if item.Active {
-											lbl.FontWeight(600)
-										}
-										if item.Subtitle != "" {
-											ui.Text(c, item.Subtitle).FontSize(10.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
-										}
-									})
-									if item.Active {
-										kit.CopiedIcon.StandardView(c, p.Accent).Shrink(0)
-									}
-								})
-								row.OnClick(func() {
-									d.host.TouchHapticSelection(c)
-									d.host.SwitchIngressGatewayAsync(item.ID)
-								})
-							}
-						})
-					})
-					pop.Label(tx.GatewayIngressSwitchTitle()).Width(250).Padding(6).Radius(10).
-						Background(popupColor).Border(1, t.Text.Alpha(.12)).
-						Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22)).
-						AttachTo(btn, ui.AnchorBottomEnd, ui.AnchorTopEnd).AttachEdgeMargin(6)
-				}
-			}
+			d.renderIngressSwitchControl(c, ingressSwitchControlArgs{
+				P:             p,
+				Tx:            tx,
+				T:             t,
+				SelectedColor: selectedColor,
+				PopupColor:    popupColor,
+				Switching:     switching,
+				Opts:          opts,
+			})
 		}
 
 		if d.host.IsDesktopPlatform() {
@@ -274,6 +229,99 @@ func (d *Controller) renderActiveIngressGatewaySection(c *ui.Context, p kit.Pale
 				d.host.InvalidateAllWindows()
 			})
 		}
+	})
+}
+
+type ingressSwitchControlArgs struct {
+	P             kit.Palette
+	Tx            locales.Messages
+	T             *ui.Theme
+	SelectedColor ui.Color
+	PopupColor    ui.Color
+	Switching     bool
+	Opts          []IngressGatewayOption
+}
+
+func (d *Controller) renderIngressSwitchControl(c *ui.Context, args ingressSwitchControlArgs) {
+	if len(args.Opts) <= 1 {
+		return
+	}
+	btnLabel := args.Tx.GatewayIngressSwitch()
+	if args.Switching {
+		btnLabel = args.Tx.GatewayIngressSwitching()
+	}
+	btn := kit.SettingsButton(c, "ingress-gateway-switch", args.P, btnLabel).Disabled(args.Switching)
+	btn.OnClick(func() {
+		d.host.TouchHapticSelection(c)
+		d.host.ToggleIngressSwitchMenuOpen()
+		d.host.InvalidateAllWindows()
+	})
+	kit.PhonePopoverOrSheet(c, btn, kit.PhonePopoverSheetOpts{
+		Key:              "ingress-switch-sheet",
+		Open:             d.host.IngressSwitchMenuOpenPtr(),
+		Title:            args.Tx.GatewayIngressSwitchTitle(),
+		SheetBg:          args.PopupColor,
+		BorderCol:        args.T.Text.Alpha(.12),
+		DragHeaderHeight: 56,
+	}, func(panel ui.Element, sheet bool) {
+		if !sheet {
+			panel.Label(args.Tx.GatewayIngressSwitchTitle()).Width(250).Padding(6).Radius(10).
+				Background(args.PopupColor).Border(1, args.T.Text.Alpha(.12)).
+				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22)).
+				AttachTo(btn, ui.AnchorBottomEnd, ui.AnchorTopEnd).AttachEdgeMargin(6)
+		} else {
+			ui.Text(c, args.Tx.GatewayIngressSwitchTitle()).FontSize(15).FontWeight(600).
+				TextColor(args.P.Text).Padding(2, 4, 6, 4).SingleLine()
+		}
+		rowH := d.host.TouchControlSize(c, 34)
+		rowFont := float32(12.5)
+		if sheet {
+			rowH = max(rowH, 46)
+			rowFont = 14
+		}
+		renderOpts := func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				for _, opt := range args.Opts {
+					item := opt
+					key := "ingress-opt-" + item.ID
+					row := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(rowH).
+						Padding(6, 10).Radius(8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
+						Label(item.Label).AccessSelected(item.Active)
+					if item.Active {
+						row.Background(args.SelectedColor)
+					} else if row.Pressed() {
+						row.Background(args.P.Pressed)
+					} else if kit.TouchHover(c, row) {
+						row.Background(args.P.Hover)
+					}
+					row.Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+							lbl := ui.Text(c, item.Label).FontSize(rowFont).TextColor(args.P.Text).SingleLine().Ellipsis("…")
+							if item.Active {
+								lbl.FontWeight(600)
+							}
+							if item.Subtitle != "" {
+								ui.Text(c, item.Subtitle).FontSize(11).TextColor(args.P.Muted).SingleLine().Ellipsis("…")
+							}
+						})
+						if item.Active {
+							kit.CopiedIcon.StandardView(c, args.P.Accent).Shrink(0)
+						}
+					})
+					row.OnClick(func() {
+						d.host.TouchHapticSelection(c)
+						d.host.SwitchIngressGatewayAsync(item.ID)
+					})
+				}
+			})
+		}
+		if sheet {
+			ui.Scroll(c.Key("ingress-switch-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Children(renderOpts)
+			})
+			return
+		}
+		renderOpts()
 	})
 }
 

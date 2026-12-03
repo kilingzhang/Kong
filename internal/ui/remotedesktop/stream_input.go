@@ -315,7 +315,14 @@ func (r *Controller) syncRemoteDesktopNativeInteraction() {
 	}
 	canAutoAcquire := r.remoteDesktopCanAutoAcquire(st) && !st.appLib.miniMonitor.active
 	isAppMode := r.remoteDesktopIsAppMode(st)
-	chromeBlocking := st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen || st.menusA.mobileSheetOpen || st.unlockUI.unlockModalOpen || embeddedUnfocused || (isAppMode && st.appLib.appModeHome)
+	ps := r.privacyUIState()
+	ps.mu.Lock()
+	privOpen := ps.menuOpen
+	ps.mu.Unlock()
+	chromeBlocking := st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen ||
+		st.menusA.cmdMenuOpen || st.menusA.mobileSheetOpen || st.menusA.mobileToolbarExpanded ||
+		st.unlockUI.unlockModalOpen || st.appShot.appShotCropping || st.pickerOpen ||
+		privOpen || embeddedUnfocused || (isAppMode && st.appLib.appModeHome)
 	pointerLockDesired := st.viewportHUD.pointerLockDesired && !embeddedUnfocused && !(isAppMode && st.appLib.appModeHome)
 	r.syncRemoteDesktopWindowsPointerLock(st, activelyControlling, pointerLockDesired, chromeBlocking)
 	if st.svc == nil {
@@ -346,8 +353,16 @@ func (r *Controller) syncRemoteDesktopNativeInteraction() {
 func (r *Controller) handleRemoteDesktopViewportAction(st *remoteDesktopState, gen uint64, act remoteview.InputAction) {
 	changed := false
 	if act.Zoom >= 0.99 && kit.AbsF(float32(st.zoom-act.Zoom)) > 0.005 {
+		wasZoomed := st.zoom > 1.01
+		wasMax := st.zoom >= 3.99
 		st.zoom = act.Zoom
-		changed = true
+		isZoomed := st.zoom > 1.01
+		isMax := st.zoom >= 3.99
+		if st.surface == nil || !st.codec.IsVideo() ||
+			wasZoomed != isZoomed || wasMax != isMax ||
+			st.menusA.infoMenuOpen || st.unlockUI.showDebugHUD {
+			changed = true
+		}
 	}
 	if st.viewportHUD.scaleActual != act.ScaleActual {
 		st.viewportHUD.scaleActual = act.ScaleActual
@@ -358,12 +373,14 @@ func (r *Controller) handleRemoteDesktopViewportAction(st *remoteDesktopState, g
 		st.viewportHUD.nativeLetterLeft, st.viewportHUD.nativeLetterTop = ll, lt
 		changed = true
 	}
-	if act.ViewWidth > 0 && act.ViewHeight > 0 {
+	if act.ViewWidth > 0 && act.ViewHeight > 0 && !st.appLib.miniMonitor.active && !st.appShot.pipActive && !st.residency.parkedInBackground {
 		st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = float32(act.ViewWidth), float32(act.ViewHeight)
 		if r.remoteDesktopIsAppMode(st) {
 			st.appStage.appStageW, st.appStage.appStageH = float32(act.ViewWidth), float32(act.ViewHeight)
 		}
-		if st.avDisplay.virtualDisplayOn && st.avDisplay.virtualDisplayID != 0 && st.client != nil {
+		if st.avDisplay.virtualDisplayOn && st.avDisplay.virtualDisplayID != 0 &&
+			st.target.Kind == "display" && st.target.DisplayID == st.avDisplay.virtualDisplayID && st.client != nil &&
+			!st.appShot.appShotCropping && !st.menusA.mobileSheetOpen && !st.softKB.keyboardOpen && !st.unlockUI.unlockModalOpen {
 			var desiredW, desiredH int
 			if r.remoteDesktopIsAppMode(st) {
 				desiredW, desiredH = rdAppModeVirtualSize(act.ViewWidth, act.ViewHeight, r.host.PhoneWorkspace())
@@ -413,6 +430,9 @@ func (r *Controller) handleRemoteDesktopViewportAction(st *remoteDesktopState, g
 func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen uint64, act remoteview.InputAction) bool {
 	switch act.Kind {
 	case "pip":
+		if !act.Active {
+			st.avDisplay.pipArmed = false
+		}
 		if st.appShot.pipActive != act.Active {
 			st.appShot.pipActive = act.Active
 			r.applySessionResidencyTier(st)
@@ -482,10 +502,17 @@ func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen 
 		}
 	case "dismiss_chrome":
 		changed := false
-		if st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen {
+		if st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen || st.menusA.mobileSheetOpen {
 			st.closeMenus()
 			changed = true
 		}
+		ps := r.privacyUIState()
+		ps.mu.Lock()
+		if ps.menuOpen {
+			ps.menuOpen = false
+			changed = true
+		}
+		ps.mu.Unlock()
 		if st.menusA.mobileToolbarExpanded {
 			st.menusA.mobileToolbarExpanded = false
 			changed = true
@@ -524,12 +551,22 @@ func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen 
 		if !st.cursorClip.clipboardSyncDisabled {
 			go func() {
 				time.Sleep(150 * time.Millisecond)
-				r.remoteDesktopPullClipboardFromHost()
+				r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+					r.remoteDesktopPullClipboardSession(cur)
+				})
 			}()
 		}
 	case "release_keys":
 		if st.leaseID != "" && len(st.softKB.modifiers) > 0 {
 			releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.softKB.modifiers, st.target.DisplayID)
+		}
+	case "request_keyframe":
+		if st.stream != nil {
+			s := st.stream
+			go func() {
+				_ = s.RequestKeyframe()
+				_ = s.RequestKeyframeReliable()
+			}()
 		}
 	default:
 		return false
@@ -713,8 +750,7 @@ func (r *Controller) remoteDesktopReleaseControl() {
 	sessionID := st.sessionID
 	leaseID := st.leaseID
 	st.leaseID = ""
-	st.softKB.keyboardOpen = false
-	st.softKB.kbFocusBind = false
+	r.closeMobileSoftKeyboard(nil, st)
 	releaseRemoteKeys(client, sessionID, leaseID, st.softKB.modifiers, st.target.DisplayID)
 	r.syncRemoteDesktopNativeInteraction()
 	r.host.InvalidateAllWindows()

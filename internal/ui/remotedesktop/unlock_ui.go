@@ -358,9 +358,12 @@ func (r *Controller) remoteDesktopInputScrollOrKey(st *remoteDesktopState, ev ui
 		}
 		r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{Kind: kind, DisplayID: displayID, Key: name, Modifiers: mods}})
 		if ev.Kind == ui.InputKeyUp && hasPrimary && (name == "c" || name == "x") && !st.cursorClip.clipboardSyncDisabled {
+			gen := st.gen
 			go func() {
 				time.Sleep(150 * time.Millisecond)
-				r.remoteDesktopPullClipboardFromHost()
+				r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+					r.remoteDesktopPullClipboardSession(cur)
+				})
 			}()
 		}
 		return true
@@ -411,6 +414,7 @@ func (r *Controller) remoteDesktopOpenUnlockModal(mode string) {
 	}
 	st.unlockUI.unlockModalMode = mode
 	st.unlockUI.unlockModalOpen = true
+	r.closeMobileSoftKeyboard(nil, st)
 	st.unlockUI.unlockModalSave = true
 	st.unlockUI.unlockPassDraft = ""
 	st.unlockUI.unlockErr = ""
@@ -441,6 +445,7 @@ func (r *Controller) remoteDesktopAutoUnlockAsync(gen uint64, client *kongrpc.Cl
 			st.unlockUI.unlockModalMode = "unlock"
 			st.unlockUI.unlockModalSave = true
 			st.unlockUI.unlockModalOpen = true
+			r.closeMobileSoftKeyboard(nil, st)
 			st.unlockUI.unlockPassDraft = ""
 			st.unlockUI.unlockErr = locales.Catalog.Format(r.host.EffectiveLocale(nil), "remoteHostUnlockFailedHint", nil)
 			r.syncRemoteDesktopNativeInteraction()
@@ -580,7 +585,7 @@ func (r *Controller) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette,
 	rhText := func(key string) string {
 		return locales.Catalog.Format(r.host.EffectiveLocale(c), "remoteHost"+key, nil)
 	}
-	ui.Row(c.Key("rd-lock-banner-row")).Absolute().Top(topOffset).Left(12).Right(12).Justify(ui.Center).Children(func() {
+	ui.Row(c.Key("rd-lock-banner-row")).Absolute().PassThrough().Top(topOffset).Left(12).Right(12).Justify(ui.Center).Children(func() {
 		ui.Row(c.Key("rd-lock-banner")).Height(38).Padding(0, 12, 0, 14).Gap(10).Radius(19).AlignItems(ui.Center).
 			Background(ui.RGBA(20, 23, 32, 0.90)).Border(0.5, ui.RGBA(255, 255, 255, 0.18)).
 			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.55)).Children(func() {

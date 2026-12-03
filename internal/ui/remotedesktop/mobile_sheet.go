@@ -8,6 +8,7 @@ import (
 	"kong/locales"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -183,7 +184,7 @@ func (r *Controller) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch r
 				selected := st.target.Kind == "display" && st.target.DisplayID == disp.ID
 				r.rdTargetRow(c, rdTargetRowOpts{key: "remote-desktop-display-" + itoa(uint64(disp.ID)), ch: ch, title: name, subtitle: sub, selected: selected, disabled: st.busy, onClick: func() {
 					st.menusA.mobileSheetOpen = false
-					r.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: disp.ID}, false)
+					r.remoteDesktopSelectDisplay(disp)
 				}})
 			}
 			if len(st.windows) > 0 {
@@ -412,18 +413,21 @@ func (r *Controller) renderRDMobileQuickActionTiles(c *ui.Context, ch rdChromePa
 				r.remoteDesktopPullClipboardFromHost()
 			})
 		})
+		isWindowsHost := strings.EqualFold(st.status.Platform, "windows")
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			r.rdMobileActionTile(c, "rd-m-spotlight", ch, kit.RDCommandIcon, tx.RemoteDesktopCmdSpotlight(), !controlling, func() {
-				st.menusA.mobileSheetOpen = false
-				r.remoteDesktopSendKeyTap("space", "cmd")
-			})
+			if !isWindowsHost {
+				r.rdMobileActionTile(c, "rd-m-spotlight", ch, kit.RDCommandIcon, tx.RemoteDesktopCmdSpotlight(), !controlling, func() {
+					st.menusA.mobileSheetOpen = false
+					r.remoteDesktopSendKeyTap("space", "cmd")
+				})
+			}
 			lockLabel := tx.RemoteDesktopCmdLockScreen()
-			if st.status.ScreenLocked {
+			if st.status.ScreenLocked && !isWindowsHost {
 				lockLabel = locales.Catalog.Format(r.host.EffectiveLocale(c), "remoteHostUnlockNow", nil)
 			}
-			r.rdMobileActionTile(c, "rd-m-lock", ch, kit.RDLockIcon, lockLabel, !controlling && !st.status.ScreenLocked, func() {
+			r.rdMobileActionTile(c, "rd-m-lock", ch, kit.RDLockIcon, lockLabel, !controlling && !(st.status.ScreenLocked && !isWindowsHost), func() {
 				st.menusA.mobileSheetOpen = false
-				if st.status.ScreenLocked {
+				if st.status.ScreenLocked && !isWindowsHost {
 					r.remoteDesktopOpenUnlockModal("unlock")
 				} else {
 					r.remoteDesktopLockScreen()
@@ -468,26 +472,46 @@ func (r *Controller) renderRDMobileQuickActionTiles(c *ui.Context, ch rdChromePa
 	})
 }
 
-func (r *Controller) renderMobileControlSheet(c *ui.Context, ch rdChromePalette, tx locales.Messages, safeBottom float32) {
+func (r *Controller) renderMobileControlSheet(c *ui.Context, ch rdChromePalette, tx locales.Messages) {
 	st := r.remoteDesktopState()
-	controlling := st.leaseID != "" && st.target.Kind == "display"
-	ui.Box(c.Key("rd-mobile-sheet-backdrop")).Absolute().Fill().
-		Background(ui.RGBA(0, 0, 0, 0.45)).Justify(ui.End).AlignItems(ui.Stretch).
-		OnClick(func() {
-			st.menusA.mobileSheetOpen = false
-			r.host.InvalidateAllWindows()
-		}).Children(func() {
-		sheet := ui.Column(c.Key("rd-mobile-sheet")).FillWidth().MaxHeightPercent(78).
-			Padding(12, 16, max(16, safeBottom+12), 16).Gap(14).
-			Radius(22, 22, 0, 0).Background(ch.popBg).
-			BorderWidth(1, 0, 0, 0).BorderColor(ch.popBorder).
-			Shadow(0, -12, 36, 0, ui.RGBA(0, 0, 0, 0.6))
-		sheet.OnClick(func() {})
-		sheet.Children(func() {
-			ui.Box(c).FillWidth().Center().Children(func() {
-				ui.Box(c).Size(36, 4).Radius(2).Background(ui.RGBA(255, 255, 255, 0.22))
-			})
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+	if !st.menusA.mobileSheetOpen {
+		return
+	}
+	controlling := st.phase == remoteDesktopStreaming && st.leaseID != "" && st.target.Kind == "display" && st.hasVisualFrameReady()
+	closeSheet := func() {
+		st.menusA.mobileSheetOpen = false
+		r.host.InvalidateAllWindows()
+	}
+	ui.DialogBase(c.Key("rd-mobile-control-sheet"), &st.menusA.mobileSheetOpen, func(backdrop, panel ui.Element) {
+		sheet, bodyMaxH, dismissed := r.host.BindAdaptiveDialog(c, backdrop, panel, AdaptiveDialogConfig{
+			Key:              "rd-mobile-control-sheet",
+			MaxWidth:         520,
+			BorderColor:      ch.popBorder,
+			DesktopRadius:    22,
+			TopPad:           12,
+			HorizPad:         16,
+			BottomPad:        16,
+			Open:             &st.menusA.mobileSheetOpen,
+			OnDismiss:        closeSheet,
+			BaseAlpha:        0.45,
+			DragHeaderHeight: 68,
+			TrackUnderlay:    true,
+		})
+		panel.Background(ch.popBg).Gap(14).Clip()
+		if !sheet {
+			panel.MaxHeightPercent(78).Shadow(0, -12, 36, 0, ui.RGBA(0, 0, 0, 0.6))
+		}
+		if dismissed {
+			return
+		}
+		panel.Children(func() {
+			c.OnShortcut(0, ui.KeyEscape, closeSheet)
+			if !sheet {
+				ui.Box(c).FillWidth().Center().Children(func() {
+					ui.Box(c).Size(36, 4).Radius(2).Background(ui.RGBA(255, 255, 255, 0.22))
+				})
+			}
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
 				kit.WSRemoteDesktopIcon.StandardView(c, ch.accent).Shrink(0)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 					ui.Text(c, st.label).FontSize(15).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
@@ -500,13 +524,14 @@ func (r *Controller) renderMobileControlSheet(c *ui.Context, ch rdChromePalette,
 				cls := ui.ButtonBase(c.Key("rd-mobile-sheet-close")).Size(34, 34).Radius(17).Center().
 					Background(ch.pillBg).Label(tx.RemoteDesktopClose())
 				cls.Children(func() { kit.CloseIcon.StandardView(c, ch.fgPrimary) })
-				cls.OnClick(func() {
-					st.menusA.mobileSheetOpen = false
-					r.host.InvalidateAllWindows()
-				})
+				cls.OnClick(closeSheet)
 			})
 
-			ui.Scroll(c.Key("rd-mobile-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+			sc := ui.Scroll(c.Key("rd-mobile-sheet-scroll")).FillWidth().Grow(1).MinHeight(0)
+			if bodyMaxH > 120 {
+				sc.MaxHeight(max(float32(220), bodyMaxH))
+			}
+			sc.Children(func() {
 				ui.Column(c).FillWidth().Gap(14).Children(func() {
 					r.renderRDMobileModeAndQualitySections(c, ch, tx, st, controlling)
 					r.renderRDMobileDisplaysAndWindowsSection(c, ch, tx, st, controlling)
@@ -609,13 +634,25 @@ func (r *Controller) renderRDMobileModifierKeys(c *ui.Context, ch rdChromePalett
 		btn.HandleInput(func(ev ui.InputEvent) bool {
 			switch ev.Kind {
 			case ui.InputPointerDown:
+				if ev.Canceled {
+					return false
+				}
+				if st.softKB.modPointerHandled == nil {
+					st.softKB.modPointerHandled = map[string]bool{}
+				}
+				st.softKB.modPointerHandled[mod.id] = true
 				kit.PlayTouchHapticSelection(c)
 				r.remoteDesktopModifierPressDown(mod.id, mod.key, ev.Time)
 				refocusKB()
 				r.host.InvalidateAllWindows()
 				return true
 			case ui.InputPointerUp:
-				r.remoteDesktopModifierPressUp(mod.id, mod.key, ev.Time)
+				if ev.Canceled {
+					delete(st.softKB.modPointerHandled, mod.id)
+					r.remoteDesktopModifierPressCancel(mod.id, mod.key)
+				} else {
+					r.remoteDesktopModifierPressUp(mod.id, mod.key, ev.Time)
+				}
 				refocusKB()
 				r.host.InvalidateAllWindows()
 				return true
@@ -624,6 +661,10 @@ func (r *Controller) renderRDMobileModifierKeys(c *ui.Context, ch rdChromePalett
 		})
 		// Keep OnClick wired for keyboard/accessibility/ui.Tester activation.
 		btn.OnClick(func() {
+			if st.softKB.modPointerHandled[mod.id] {
+				delete(st.softKB.modPointerHandled, mod.id)
+				return
+			}
 			if _, pending := st.softKB.modHoldStart[mod.id]; pending {
 				return
 			}
@@ -750,14 +791,7 @@ func (r *Controller) remoteDesktopMobileShortcutBar(c *ui.Context, ch rdChromePa
 					Background(glassBg).Border(0.5, glassBorder).Label(tx.RemoteDesktopHideKeyboard())
 				dis.Children(func() { kit.RDKeyboardHideIcon.StandardView(c, ch.fgPrimary) })
 				dis.OnClick(func() {
-					st.softKB.keyboardOpen = false
-					st.unlockUI.fnKeysOpen = false
-					st.softKB.kbFocusBind = false
-					if runtime.GOOS == "ios" && st.svc != nil && st.codec.IsVideo() {
-						_ = st.svc.SetKeyboardVisible(false)
-					} else {
-						r.host.BlurFocusedInputs(c)
-					}
+					r.closeMobileSoftKeyboard(c, st)
 					r.host.InvalidateAllWindows()
 				})
 			})

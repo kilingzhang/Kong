@@ -520,6 +520,9 @@ func (ex *Controller) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p kit
 				ui.Text(c, pathfmt.ShortenHomeInText(fp.richView.docErr)).FontSize(11).TextColor(p.DangerOnContainer).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Selectable()
 			})
 		}
-		ui.WebView(c, fp.richView.docView).Grow(1).MinHeight(0).Radius(8).Clip()
+		kit.RenderResizeSmoothWebView(c, "fp-doc-wv-"+blockID, fp.richView.docView, kit.ResizeSmoothWebViewOpts{
+			Radius:     8,
+			Background: p.Canvas,
+		})
 	})
 }

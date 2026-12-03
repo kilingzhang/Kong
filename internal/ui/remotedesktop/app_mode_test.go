@@ -2,15 +2,23 @@ package remotedesktop
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 )
 
@@ -609,6 +617,14 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		if !st.appShot.appShotCropping || !tt.HasText(h.Msg().RemoteDesktopAppSnapshotCropDone()) {
 			t.Fatalf("expected full-screen CropView on thumbnail tap; cropping=%v texts=%v", st.appShot.appShotCropping, tt.Texts())
 		}
+		// Drag bottom-right corner handle inside shown rect (22..368, 181.5..700.5) to shrink selection.
+		tt.FingerDown(368, 700)
+		tt.FingerMove(268, 560)
+		tt.FingerUp(268, 560)
+		tt.Frame()
+		if st.appShot.appShotCropRect.W >= 0.85 || st.appShot.appShotCropRect.H >= 0.85 {
+			t.Fatalf("expected corner handle drag to shrink crop rect below 0.85x0.85, got %+v", st.appShot.appShotCropRect)
+		}
 		tt.Click(h.Msg().RemoteDesktopAppSnapshotCropDone())
 		tt.Frame()
 		if st.appShot.appShotCropping || !tt.HasText(h.Msg().RemoteDesktopAppSnapshotCropped()) {
@@ -709,4 +725,556 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 			t.Fatalf("expected swiping up on Home Bar to open App Library")
 		}
 	})
+}
+
+func dialAppModeTestControlClient(t *testing.T, addr string) *kongrpc.Client {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Endpoint:  "ws://" + addr,
+		AutoStart: false,
+		CustomDial: func(dCtx context.Context) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(dCtx, "tcp", addr)
+		},
+	})
+	if err != nil {
+		t.Fatalf("ConnectControl: %v", err)
+	}
+	t.Cleanup(func() { cli.Close(context.Background()) })
+	return cli
+}
+
+func waitForControlMethod(t *testing.T, methods <-chan string, want string) {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case m := <-methods:
+			if m == want {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for RPC method %q", want)
+		}
+	}
+}
+
+func TestRemoteDesktopModeSwitching(t *testing.T) {
+	addr, methods := startMockControlWSServer(t)
+	cli := dialAppModeTestControlClient(t, addr)
+
+	r, ah := newAsyncTestController(t)
+	rec := kongproto.HostRecord{ID: "mac-studio", HostID: "host:mac-studio", Label: "Mac Studio"}
+	win := kongproto.RemoteHostWindow{ID: 44, PID: 404, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Docs"}
+	var st *remoteDesktopState
+	t.Cleanup(func() { ah.syncUI(t, func() { r.Close(false) }) })
+
+	ah.syncUI(t, func() {
+		var key string
+		st, key, _ = r.activatePoolKey(rec)
+		st.connMeta.sessionKey = key
+		st.open = true
+		st.gen = 1
+		st.hostID = rec.HostID
+		st.recordID = rec.ID
+		st.client = cli
+		st.sessionID = "sess-1"
+		st.phase = remoteDesktopStreaming
+		st.status.RemoteDesktopControl = true
+		st.status.AccessibilityReady = true
+		st.displays = []kongproto.RemoteHostDisplay{
+			{ID: 1, Name: "Studio Display", Width: 2560, Height: 1440, IsMain: true},
+			{ID: 26, Name: "Kong Virtual Display", Width: 540, Height: 950},
+		}
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 26}
+		st.avDisplay.virtualDisplayOn = true
+		st.avDisplay.virtualDisplayID = 26
+		st.appLib.viewMode = rdViewModeApp
+		st.appLib.appModeHome = false
+		st.appLib.activeAppWindow = &win
+
+		// Calling SetViewMode("app") on empty App Library home must keep appModeHome open.
+		st.appLib.appModeHome = true
+		st.appLib.activeAppWindow = nil
+		r.remoteDesktopSetViewMode(rdViewModeApp)
+		if !st.appLib.appModeHome {
+			t.Fatal("re-selecting App mode on home with no active window must keep App Library visible")
+		}
+		st.appLib.appModeHome = false
+		st.appLib.activeAppWindow = &win
+
+		// Enter PiP, then resume with OpenHostWithViewMode(rec, ""): exits PiP and preserves App mode.
+		r.enterRDFloatingPiP(st)
+		if !st.appLib.miniMonitor.active || !st.decoder.userViewOnly {
+			t.Fatalf("expected PiP active & userViewOnly; mini=%+v userView=%v", st.appLib.miniMonitor, st.decoder.userViewOnly)
+		}
+		r.OpenHostWithViewMode(rec, "")
+		if st.appLib.miniMonitor.active || st.decoder.userViewOnly || st.appLib.viewMode != rdViewModeApp {
+			t.Fatalf("resume with empty viewMode should exit PiP and preserve App mode; mini=%v userView=%v mode=%q",
+				st.appLib.miniMonitor.active, st.decoder.userViewOnly, st.appLib.viewMode)
+		}
+
+		// Re-enter PiP, then reopen explicitly as Desktop mode -> exits PiP, forces virtual display off, restores trackpad.
+		r.enterRDFloatingPiP(st)
+		st.busy = true
+		r.OpenHostWithViewMode(rec, rdViewModeDesktop)
+		if st.appLib.miniMonitor.active || st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome || !st.cursorClip.trackpadMode {
+			t.Fatalf("OpenHostWithViewMode(desktop) mismatch: mini=%v mode=%q home=%v trackpad=%v",
+				st.appLib.miniMonitor.active, st.appLib.viewMode, st.appLib.appModeHome, st.cursorClip.trackpadMode)
+		}
+		if st.avDisplay.virtualDisplayOn || st.target.DisplayID != 1 {
+			t.Fatalf("expected virtual display disabled & physical main target 1, got vdOn=%v target=%+v",
+				st.avDisplay.virtualDisplayOn, st.target)
+		}
+	})
+	waitForControlMethod(t, methods, "remotehost.display.virtual.destroy")
+
+	ah.syncUI(t, func() {
+		// remoteDesktopShouldShowAppLibrary keeps App Library visible while connecting if client is attached.
+		st.appLib.viewMode = rdViewModeApp
+		st.appLib.appModeHome = true
+		st.phase = remoteDesktopConnecting
+		if !r.remoteDesktopShouldShowAppLibrary(st) {
+			t.Fatal("expected App Library to stay visible during connecting phase when client is attached")
+		}
+		st.client = nil
+		if r.remoteDesktopShouldShowAppLibrary(st) {
+			t.Fatal("expected App Library hidden when client is nil during connecting phase")
+		}
+
+		// Canceled touch on Home Bar must not open App Library.
+		st.phase = remoteDesktopStreaming
+		st.appLib.appModeHome = false
+		st.appLib.activeAppWindow = &win
+		ttHome := ui.NewTester(func(c *ui.Context) {
+			ah.ViewportSize(c)
+			r.remoteDesktopDialog(c, kit.Colors(true))
+		}, 390, 844)
+		ttHome.Frame()
+		ttHome.Press(195, 824)
+		ttHome.CancelPress()
+		ttHome.Frame()
+		if st.appLib.appModeHome {
+			t.Fatal("canceled press on Home Bar must not open App Library")
+		}
+	})
+}
+
+func TestRemoteDesktopDisplaySelection(t *testing.T) {
+	displays := []kongproto.RemoteHostDisplay{
+		{ID: 26, Name: "Kong Virtual Display", Width: 540, Height: 950, IsMain: true},
+		{ID: 2, Name: "Studio Display", Width: 2560, Height: 1440, IsMain: false},
+	}
+	pref, ok := pickPreferredPhysicalDisplay(displays, 0)
+	if !ok || pref.ID != 2 {
+		t.Fatalf("pickPreferredPhysicalDisplay picked %+v ok=%v, want ID 2", pref, ok)
+	}
+
+	addr, methods := startMockControlWSServer(t)
+	cli := dialAppModeTestControlClient(t, addr)
+	r, ah := newAsyncTestController(t)
+	var st *remoteDesktopState
+	t.Cleanup(func() { ah.syncUI(t, func() { r.Close(false) }) })
+
+	ah.syncUI(t, func() {
+		st = r.remoteDesktopState()
+		st.open = true
+		st.gen = 1
+		st.appLib.viewMode = rdViewModeDesktop
+		st.phase = remoteDesktopConnecting
+		st.busy = false
+	})
+
+	r.remoteDesktopApplyConnectedHostState(
+		1,
+		cli,
+		kongproto.RemoteHostStatus{RemoteScreenView: true, RemoteDesktopControl: true, AccessibilityReady: true},
+		displays,
+		nil,
+		kongproto.RemoteHostTarget{Kind: "display", DisplayID: 26},
+	)
+	waitUntilOnAsyncUI(t, ah, func() bool {
+		return st.target.Kind == "display" && st.target.DisplayID == 2 && !hasKongVirtualDisplay(st.displays)
+	})
+	waitForControlMethod(t, methods, "remotehost.display.virtual.destroy")
+}
+
+func TestRemoteDesktopVirtualDisplayTeardownRefreshesRenumberedDisplay(t *testing.T) {
+	var mu sync.Mutex
+	var calls []string
+	var startDisplays []uint32
+	var destroyed bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
+			AllowedSubprotocols: []string{kongproto.ControlProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer ws.ForceClose()
+		if _, _, err := ws.ReadMessage(); err != nil {
+			return
+		}
+		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
+			Type:        "welcome",
+			Protocol:    kongproto.ControlProtocol,
+			APIRevision: kongproto.CurrentAPIRevision,
+			Features:    []string{kongproto.FeatureRemoteHostV1},
+			Client:      &kongproto.WelcomeClient{ID: "mock-client"},
+		})
+		if err := ws.WriteText(welcome); err != nil {
+			return
+		}
+		for {
+			op, raw, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			if op != kongrpc.WsOpText {
+				continue
+			}
+			var req kongproto.RequestMessage
+			if err := json.Unmarshal(raw, &req); err != nil || req.ID == "" {
+				continue
+			}
+			var payload any = map[string]any{}
+			mu.Lock()
+			calls = append(calls, req.Method)
+			switch req.Method {
+			case "remotehost.display.virtual.destroy":
+				destroyed = true
+			case "remotehost.displays":
+				if destroyed {
+					payload = map[string]any{
+						"displays": []kongproto.RemoteHostDisplay{
+							{ID: 146, Name: "Built-in", Width: 1920, Height: 1080, IsMain: true},
+						},
+					}
+				} else {
+					payload = map[string]any{
+						"displays": []kongproto.RemoteHostDisplay{
+							{ID: 144, Name: "Built-in", Width: 1920, Height: 1080, IsMain: true},
+							{ID: 145, Name: "Kong Virtual Display", Width: 540, Height: 992},
+						},
+					}
+				}
+			case "remotehost.capture.start":
+				var in kongproto.RemoteHostCaptureOptions
+				_ = json.Unmarshal(req.Payload, &in)
+				startDisplays = append(startDisplays, in.Target.DisplayID)
+			}
+			mu.Unlock()
+			rawPayload, _ := json.Marshal(payload)
+			resp, _ := json.Marshal(kongproto.ResponseMessage{
+				Type:    "response",
+				ID:      req.ID,
+				Payload: json.RawMessage(rawPayload),
+			})
+			if err := ws.WriteText(resp); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	cli := dialAppModeTestControlClient(t, strings.TrimPrefix(srv.URL, "http://"))
+	r, ah := newAsyncTestController(t)
+	var st *remoteDesktopState
+	t.Cleanup(func() { ah.syncUI(t, func() { r.Close(false) }) })
+
+	ah.syncUI(t, func() {
+		ah.desktop = false
+		ah.phone = true
+		st = r.remoteDesktopState()
+		st.open = true
+		st.gen = 1
+		st.client = cli
+		st.phase = remoteDesktopStreaming
+		st.status.RemoteDesktopControl = true
+		st.status.AccessibilityReady = true
+		st.displays = []kongproto.RemoteHostDisplay{
+			{ID: 144, Name: "Built-in", Width: 1920, Height: 1080, IsMain: true},
+			{ID: 145, Name: "Kong Virtual Display", Width: 540, Height: 992},
+		}
+		st.avDisplay.virtualDisplayOn = true
+		st.avDisplay.virtualDisplayID = 145
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 145}
+		st.appLib.viewMode = rdViewModeApp
+		st.appLib.appModeHome = false
+
+		r.remoteDesktopSetViewMode(rdViewModeDesktop)
+	})
+
+	waitUntilOnAsyncUI(t, ah, func() bool {
+		return st.target.Kind == "display" && st.target.DisplayID == 146 && len(st.displays) == 1 && st.displays[0].ID == 146
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	destroyIdx, displaysIdx := -1, -1
+	for i, m := range calls {
+		if m == "remotehost.display.virtual.destroy" && destroyIdx == -1 {
+			destroyIdx = i
+		}
+		if m == "remotehost.displays" && displaysIdx == -1 {
+			displaysIdx = i
+		}
+	}
+	if destroyIdx == -1 || displaysIdx == -1 || destroyIdx > displaysIdx {
+		t.Fatalf("expected virtual.destroy before remotehost.displays, calls=%v", calls)
+	}
+	for _, did := range startDisplays {
+		if did == 144 {
+			t.Fatalf("expected capture.start never to attach stale display 144 after teardown, got starts=%v", startDisplays)
+		}
+	}
+}
+
+func TestRemoteDesktopVirtualDisplayTeardownPollsUntilLiveDisplay(t *testing.T) {
+	var mu sync.Mutex
+	var displayCalls int
+	var startDisplays []uint32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
+			AllowedSubprotocols: []string{kongproto.ControlProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer ws.ForceClose()
+		if _, _, err := ws.ReadMessage(); err != nil {
+			return
+		}
+		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
+			Type:        "welcome",
+			Protocol:    kongproto.ControlProtocol,
+			APIRevision: kongproto.CurrentAPIRevision,
+			Features:    []string{kongproto.FeatureRemoteHostV1},
+			Client:      &kongproto.WelcomeClient{ID: "mock-client"},
+		})
+		if err := ws.WriteText(welcome); err != nil {
+			return
+		}
+		for {
+			op, raw, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			if op != kongrpc.WsOpText {
+				continue
+			}
+			var req kongproto.RequestMessage
+			if err := json.Unmarshal(raw, &req); err != nil || req.ID == "" {
+				continue
+			}
+			var payload any = map[string]any{}
+			mu.Lock()
+			switch req.Method {
+			case "remotehost.displays":
+				displayCalls++
+				if displayCalls <= 2 {
+					payload = map[string]any{
+						"displays": []kongproto.RemoteHostDisplay{
+							{ID: 149, Name: "Kong Virtual Display", Width: 540, Height: 992},
+						},
+					}
+				} else {
+					payload = map[string]any{
+						"displays": []kongproto.RemoteHostDisplay{
+							{ID: 150, Name: "Built-in", Width: 1920, Height: 1080, IsMain: true},
+						},
+					}
+				}
+			case "remotehost.capture.start":
+				var in kongproto.RemoteHostCaptureOptions
+				_ = json.Unmarshal(req.Payload, &in)
+				startDisplays = append(startDisplays, in.Target.DisplayID)
+			}
+			mu.Unlock()
+			rawPayload, _ := json.Marshal(payload)
+			resp, _ := json.Marshal(kongproto.ResponseMessage{
+				Type:    "response",
+				ID:      req.ID,
+				Payload: json.RawMessage(rawPayload),
+			})
+			if err := ws.WriteText(resp); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	cli := dialAppModeTestControlClient(t, strings.TrimPrefix(srv.URL, "http://"))
+	r, ah := newAsyncTestController(t)
+	var st *remoteDesktopState
+	t.Cleanup(func() { ah.syncUI(t, func() { r.Close(false) }) })
+
+	ah.syncUI(t, func() {
+		ah.desktop = false
+		ah.phone = true
+		st = r.remoteDesktopState()
+		st.open = true
+		st.gen = 1
+		st.client = cli
+		st.phase = remoteDesktopStreaming
+		st.status.RemoteDesktopControl = true
+		st.status.AccessibilityReady = true
+		st.displays = []kongproto.RemoteHostDisplay{
+			{ID: 148, Name: "Built-in", Width: 1920, Height: 1080, IsMain: true},
+			{ID: 149, Name: "Kong Virtual Display", Width: 540, Height: 992},
+		}
+		st.avDisplay.virtualDisplayOn = true
+		st.avDisplay.virtualDisplayID = 149
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 149}
+		st.appLib.viewMode = rdViewModeApp
+		st.appLib.appModeHome = false
+
+		r.remoteDesktopSetViewMode(rdViewModeDesktop)
+	})
+
+	waitUntilOnAsyncUI(t, ah, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return st.target.Kind == "display" && st.target.DisplayID == 150 && len(startDisplays) > 0
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	if displayCalls < 3 {
+		t.Fatalf("expected polling until non-virtual display 150 appeared (>=3 calls), got %d", displayCalls)
+	}
+	for _, did := range startDisplays {
+		if did == 148 || did == 149 {
+			t.Fatalf("capture.start attached stale/virtual display %d, starts=%v", did, startDisplays)
+		}
+	}
+}
+
+func TestRemoteDesktopTargetNotFoundRecoverRemapsLiveDisplay(t *testing.T) {
+	var mu sync.Mutex
+	var calls []string
+	var startDisplays []uint32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
+			AllowedSubprotocols: []string{kongproto.ControlProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer ws.ForceClose()
+		if _, _, err := ws.ReadMessage(); err != nil {
+			return
+		}
+		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
+			Type:        "welcome",
+			Protocol:    kongproto.ControlProtocol,
+			APIRevision: kongproto.CurrentAPIRevision,
+			Features:    []string{kongproto.FeatureRemoteHostV1},
+			Client:      &kongproto.WelcomeClient{ID: "mock-client"},
+		})
+		if err := ws.WriteText(welcome); err != nil {
+			return
+		}
+		for {
+			op, raw, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			if op != kongrpc.WsOpText {
+				continue
+			}
+			var req kongproto.RequestMessage
+			if err := json.Unmarshal(raw, &req); err != nil || req.ID == "" {
+				continue
+			}
+			var payload any = map[string]any{}
+			mu.Lock()
+			calls = append(calls, req.Method)
+			switch req.Method {
+			case "remotehost.status":
+				payload = kongproto.RemoteHostStatus{
+					RemoteScreenView:     true,
+					RemoteDesktopControl: true,
+					AccessibilityReady:   true,
+					ScreenRecording:      kongproto.RemoteHostPermissionGranted,
+				}
+			case "remotehost.displays":
+				payload = map[string]any{
+					"displays": []kongproto.RemoteHostDisplay{
+						{ID: 150, Name: "Built-in", Width: 1920, Height: 1080, IsMain: true},
+					},
+				}
+			case "remotehost.capture.start":
+				var in kongproto.RemoteHostCaptureOptions
+				_ = json.Unmarshal(req.Payload, &in)
+				startDisplays = append(startDisplays, in.Target.DisplayID)
+			}
+			mu.Unlock()
+			rawPayload, _ := json.Marshal(payload)
+			resp, _ := json.Marshal(kongproto.ResponseMessage{
+				Type:    "response",
+				ID:      req.ID,
+				Payload: json.RawMessage(rawPayload),
+			})
+			if err := ws.WriteText(resp); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	cli := dialAppModeTestControlClient(t, strings.TrimPrefix(srv.URL, "http://"))
+	r, ah := newAsyncTestController(t)
+	var st *remoteDesktopState
+	t.Cleanup(func() { ah.syncUI(t, func() { r.Close(false) }) })
+
+	ah.syncUI(t, func() {
+		ah.desktop = false
+		ah.phone = true
+		st = r.remoteDesktopState()
+		st.open = true
+		st.gen = 1
+		st.client = cli
+		st.phase = remoteDesktopStreaming
+		st.appLib.viewMode = rdViewModeDesktop
+		st.displays = []kongproto.RemoteHostDisplay{
+			{ID: 148, Name: "Built-in", Width: 1920, Height: 1080, IsMain: true},
+		}
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 148}
+		st.leaseInput.lastSessionID = "rhs_dead"
+	})
+
+	r.handleRDStreamReadError(
+		rdReadLoopHandle{gen: 1, client: cli, stream: nil},
+		kongproto.RemoteHostAPIError(kongproto.ErrCodeTargetNotFound, "The desktop target is no longer available."),
+	)
+	waitUntilOnAsyncUI(t, ah, func() bool {
+		return st.leaseInput.lastSessionID == "" && st.residency.reconnecting
+	})
+	ah.syncUI(t, func() {
+		r.NotifyNetworkOrHostReady("")
+	})
+
+	waitUntilOnAsyncUI(t, ah, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return st.target.Kind == "display" && st.target.DisplayID == 150 && len(startDisplays) > 0
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, m := range calls {
+		if m == "remotehost.ticket" {
+			t.Fatalf("expected target_not_found recovery to skip remotehost.ticket on dead session, calls=%v", calls)
+		}
+	}
+	for _, did := range startDisplays {
+		if did != 150 {
+			t.Fatalf("expected recovery capture.start on remapped live display 150, got starts=%v", startDisplays)
+		}
+	}
 }

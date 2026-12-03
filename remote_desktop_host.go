@@ -265,12 +265,14 @@ func (h *remoteDesktopHost) BindAdaptiveDialog(c *ui.Context, backdrop, panel ui
 		BottomPad:     cfg.BottomPad,
 	})
 	dismissed := h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
-		Key:         cfg.Key,
-		Sheet:       sheet,
-		Open:        cfg.Open,
-		OnDismiss:   cfg.OnDismiss,
-		BaseAlpha:   cfg.BaseAlpha,
-		BorderColor: cfg.BorderColor,
+		Key:              cfg.Key,
+		Sheet:            sheet,
+		Open:             cfg.Open,
+		OnDismiss:        cfg.OnDismiss,
+		BaseAlpha:        cfg.BaseAlpha,
+		BorderColor:      cfg.BorderColor,
+		DragHeaderHeight: cfg.DragHeaderHeight,
+		TrackUnderlay:    cfg.TrackUnderlay,
 	})
 	return sheet, bodyMaxH, dismissed
 }

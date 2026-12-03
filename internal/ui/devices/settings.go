@@ -288,7 +288,9 @@ func (d *Controller) renderDevicesNodeHeaderRow(c *ui.Context, p kit.Palette, tx
 				ui.Text(c, subtitle).FontSize(11.5).TextColor(p.Muted)
 				if m.isIngress {
 					s := d.host.LocalServerSnapshot()
-					b := ui.ButtonBase(c.Key("server-info")).Size(18, 18).Radius(9).Center().Label(text("Information")).Tooltip(text("Information")).OnClick(func() { d.PairModal.InfoOpen = !d.PairModal.InfoOpen })
+					_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
+					infoSz := d.host.TouchControlSize(c, 22)
+					b := ui.ButtonBase(c.Key("server-info")).Size(infoSz, infoSz).Radius(infoSz / 2).Center().Label(text("Information")).Tooltip(text("Information")).OnClick(func() { d.PairModal.InfoOpen = !d.PairModal.InfoOpen })
 					if b.Hovered() || d.PairModal.InfoOpen {
 						b.Background(t.Text.Alpha(.08))
 					}
@@ -303,16 +305,37 @@ func (d *Controller) renderDevicesNodeHeaderRow(c *ui.Context, p kit.Palette, tx
 						infoRows = append(infoRows, [2]string{text("HostID"), s.Status.HostID})
 						popoverH = 104
 					}
-					panel := ui.Popover(c, b, &d.PairModal.InfoOpen, func() {
-						for _, row := range infoRows {
-							ui.Row(c).Height(15).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, row[0]).Width(90).Shrink(0).SingleLine().TextAlign(ui.End).FontSize(12).TextColor(p.Text)
-								ui.Text(c, row[1]).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(12).TextColor(p.Text)
-							})
+					kit.PhonePopoverOrSheet(c, b, kit.PhonePopoverSheetOpts{
+						Key:              "server-info-sheet-" + m.serverID,
+						Open:             &d.PairModal.InfoOpen,
+						Title:            text("Information"),
+						SheetBg:          popupColor,
+						BorderCol:        p.Border,
+						DragHeaderHeight: 56,
+					}, func(panel ui.Element, sheet bool) {
+						if !sheet {
+							panel.Label(text("Information")).Width(318).Height(popoverH).Padding(10, 15).Gap(8).
+								Radius(10).Background(popupColor).Border(1, t.Text.Alpha(.12)).
+								Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22)).
+								AttachTo(b, ui.AnchorTop, ui.AnchorBottom).AttachEdgeMargin(0).Margin(0, 0, 8, 0)
+							for _, row := range infoRows {
+								ui.Row(c).Height(15).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, row[0]).Width(90).Shrink(0).SingleLine().TextAlign(ui.End).FontSize(12).TextColor(p.Text)
+									ui.Text(c, row[1]).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(12).TextColor(p.Text)
+								})
+							}
+							return
 						}
+						ui.Text(c, text("Information")).FontSize(15).FontWeight(600).TextColor(p.Text).Padding(2, 4, 6, 4).SingleLine()
+						ui.Column(c).FillWidth().Gap(8).Padding(2, 4, 8, 4).Children(func() {
+							for _, row := range infoRows {
+								ui.Row(c).FillWidth().MinHeight(28).Gap(10).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, row[0]).Width(104).Shrink(0).SingleLine().FontSize(13).TextColor(p.Muted)
+									ui.Text(c, row[1]).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(13).FontWeight(500).TextColor(p.Text).Selectable()
+								})
+							}
+						})
 					})
-					panel.Label(text("Information")).Width(318).Height(popoverH).Padding(10, 15).Gap(8).
-						AttachTo(b, ui.AnchorTop, ui.AnchorBottom).AttachEdgeMargin(0).Margin(0, 0, 8, 0)
 				}
 			})
 		})

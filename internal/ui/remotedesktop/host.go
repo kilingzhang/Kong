@@ -63,16 +63,18 @@ type HostEnrichmentSnapshot struct {
 
 // AdaptiveDialogConfig describes styling and bottom-sheet dismiss behavior for an adaptive modal.
 type AdaptiveDialogConfig struct {
-	Key           string
-	MaxWidth      float32
-	BorderColor   ui.Color
-	DesktopRadius float32
-	TopPad        float32
-	HorizPad      float32
-	BottomPad     float32
-	Open          *bool
-	OnDismiss     func()
-	BaseAlpha     float32
+	Key              string
+	MaxWidth         float32
+	BorderColor      ui.Color
+	DesktopRadius    float32
+	TopPad           float32
+	HorizPad         float32
+	BottomPad        float32
+	Open             *bool
+	OnDismiss        func()
+	BaseAlpha        float32
+	DragHeaderHeight float32
+	TrackUnderlay    bool
 }
 
 // EmbeddedSurfaceOpts parameterizes rendering Remote Desktop inside a Right Panel split tab.

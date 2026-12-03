@@ -255,3 +255,278 @@ func TestMobileSnapshotSendToAgentFromThumbAndCrop(t *testing.T) {
 			st.appShot.appShotCropping, st.appShot.appShotBmp != nil, st.appLib.miniMonitor.active)
 	}
 }
+
+func TestRemoteDesktopMobileWave2AndPiPRegressions(t *testing.T) {
+	t.Run("modifier_pointer_click_dedup_and_cancel", func(t *testing.T) {
+		r, h := newTestController(t)
+		h.desktop = false
+		h.phone = true
+		st := r.remoteDesktopState()
+		st.open = true
+		st.gen = r.allocateGen()
+		st.phase = remoteDesktopStreaming
+		st.sessionID = "rhs-mod"
+		st.leaseID = "lease-mod"
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+		st.decoder.frameW, st.decoder.frameH = 1920, 1080
+		st.decoder.videoBitmap = makeMockRemoteMacScreen(320, 180)
+		st.appLib.viewMode = rdViewModeDesktop
+		st.softKB.keyboardOpen = true
+		st.softKB.modifiers = map[string]bool{}
+
+		tt := ui.NewTester(func(c *ui.Context) {
+			h.ViewportSize(c)
+			r.remoteDesktopMobileStage(c, kit.Colors(true), h.Tx(c), func() {})
+		}, 390, 844)
+		tt.Frame()
+
+		// Click toggles cmd sticky once (InputPointerDown + InputPointerUp must NOT double-toggle with OnClick).
+		if err := tt.Click("⌘"); err != nil {
+			t.Fatalf("click cmd modifier: %v", err)
+		}
+		tt.Frame()
+		if !st.softKB.modifiers["cmd"] {
+			t.Fatalf("expected cmd modifier active after single tap (no double toggle), mods=%v", st.softKB.modifiers)
+		}
+
+		// Canceled hold on ctrl releases cleanly without sticking.
+		t0 := time.Now()
+		r.remoteDesktopModifierPressDown("ctrl", "control", t0)
+		if !st.softKB.modifiers["ctrl"] {
+			t.Fatal("expected ctrl held on down")
+		}
+		r.remoteDesktopModifierPressCancel("ctrl", "control")
+		if st.softKB.modifiers["ctrl"] || st.softKB.modLocked["ctrl"] {
+			t.Fatalf("expected canceled hold to clear ctrl cleanly, mods=%v locked=%v", st.softKB.modifiers, st.softKB.modLocked)
+		}
+	})
+
+	t.Run("sticky_shift_and_shifted_symbol_dispatch", func(t *testing.T) {
+		r, h := newTestController(t)
+		h.desktop = false
+		cli, stream, streamMsgs := dialMockStreamSession(t)
+		st := r.remoteDesktopState()
+		st.open = true
+		st.gen = r.allocateGen()
+		st.phase = remoteDesktopStreaming
+		st.client = cli
+		st.stream = stream
+		st.sessionID = "rhs-kb"
+		st.leaseID = "lease-kb"
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+		st.softKB.modifiers = map[string]bool{"shift": true}
+		st.softKB.modLocked = map[string]bool{}
+
+		collectUntilKeyUp := func(wantUpKey string) []map[string]any {
+			var out []map[string]any
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				msg := waitStreamLimitMsg(t, streamMsgs, "input")
+				evList, _ := msg["events"].([]any)
+				for _, raw := range evList {
+					if m, ok := raw.(map[string]any); ok {
+						out = append(out, m)
+						if m["kind"] == "key_up" && m["key"] == wantUpKey {
+							return out
+						}
+					}
+				}
+			}
+			t.Fatalf("timed out waiting for key_up %q; got=%+v", wantUpKey, out)
+			return nil
+		}
+
+		r.remoteDesktopDispatchVirtualText("a")
+		evsA := collectUntilKeyUp("shift")
+		if len(evsA) < 3 || evsA[0]["kind"] != "key_down" || evsA[0]["key"] != "a" {
+			t.Fatalf("expected key_down 'a' followed by key_up 'shift', got %+v", evsA)
+		}
+		if st.softKB.modifiers["shift"] {
+			t.Fatal("expected one-shot sticky shift consumed after dispatch")
+		}
+
+		st.softKB.modifiers["cmd"] = true
+		r.remoteDesktopDispatchVirtualText("+")
+		evsPlus := collectUntilKeyUp("command")
+		if len(evsPlus) < 3 || evsPlus[0]["kind"] != "key_down" || evsPlus[0]["key"] != "=" {
+			t.Fatalf("expected shifted symbol '+' mapped to base key '=' followed by key_up 'command', got %+v", evsPlus)
+		}
+	})
+
+	t.Run("pip_restores_app_home_and_cancels_resize_timer", func(t *testing.T) {
+		r, h := newTestController(t)
+		h.desktop = false
+		h.phone = true
+		st := r.remoteDesktopState()
+		st.open = true
+		st.gen = r.allocateGen()
+		st.phase = remoteDesktopStreaming
+		st.appLib.viewMode = rdViewModeApp
+		st.appLib.appModeHome = true
+		st.avDisplay.virtualResizeTimer = time.AfterFunc(time.Hour, func() {})
+
+		r.enterRDFloatingPiP(st)
+		if !st.appLib.miniMonitor.active || st.appLib.appModeHome {
+			t.Fatalf("expected PiP active with appModeHome hidden: active=%v home=%v", st.appLib.miniMonitor.active, st.appLib.appModeHome)
+		}
+		if st.avDisplay.virtualResizeTimer != nil {
+			t.Fatal("expected enterRDFloatingPiP to stop and clear virtualResizeTimer")
+		}
+
+		r.exitRDFloatingPiP(st)
+		if st.appLib.miniMonitor.active || st.appLib.viewMode != rdViewModeApp || !st.appLib.appModeHome {
+			t.Fatalf("expected exitRDFloatingPiP to restore appModeHome=true: active=%v mode=%q home=%v",
+				st.appLib.miniMonitor.active, st.appLib.viewMode, st.appLib.appModeHome)
+		}
+	})
+
+	t.Run("keyboard_mutual_exclusion_and_chrome_blocking", func(t *testing.T) {
+		r, h := newTestController(t)
+		h.desktop = false
+		h.phone = true
+		svc := &fakeRemoteViewService{surf: fakeRemoteSurface{h: 9}}
+		cli, _, _ := dialMockStreamSession(t)
+		st := r.remoteDesktopState()
+		st.open = true
+		st.gen = r.allocateGen()
+		st.client = cli
+		st.phase = remoteDesktopStreaming
+		st.svc = svc
+		st.surface = svc.surf
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+
+		st.softKB.keyboardOpen = true
+		r.openMobileControlSheet(nil, st)
+		if st.softKB.keyboardOpen || !st.menusA.mobileSheetOpen {
+			t.Fatalf("expected opening sheet to close soft keyboard: kb=%v sheet=%v", st.softKB.keyboardOpen, st.menusA.mobileSheetOpen)
+		}
+		st.menusA.mobileSheetOpen = false
+
+		st.softKB.keyboardOpen = true
+		r.remoteDesktopOpenUnlockModal("unlock")
+		if st.softKB.keyboardOpen || !st.unlockUI.unlockModalOpen {
+			t.Fatalf("expected opening unlock modal to close soft keyboard: kb=%v unlock=%v", st.softKB.keyboardOpen, st.unlockUI.unlockModalOpen)
+		}
+		st.unlockUI.unlockModalOpen = false
+
+		st.softKB.keyboardOpen = true
+		r.remoteDesktopOpenAppLibrary(st)
+		if st.softKB.keyboardOpen || !st.appLib.appModeHome {
+			t.Fatalf("expected opening App Library to close soft keyboard: kb=%v home=%v", st.softKB.keyboardOpen, st.appLib.appModeHome)
+		}
+		st.appLib.appModeHome = false
+
+		// Verify ChromeBlocking mirrors toolbar, crop, picker, and privacy menu states.
+		checkChrome := func(label string, set func(bool)) {
+			set(true)
+			r.syncRemoteDesktopNativeInteraction()
+			if !svc.interaction.ChromeBlocking {
+				t.Fatalf("%s: expected ChromeBlocking=true", label)
+			}
+			set(false)
+			r.syncRemoteDesktopNativeInteraction()
+			if svc.interaction.ChromeBlocking {
+				t.Fatalf("%s: expected ChromeBlocking=false after clear", label)
+			}
+		}
+		checkChrome("mobileToolbarExpanded", func(v bool) { st.menusA.mobileToolbarExpanded = v })
+		checkChrome("appShotCropping", func(v bool) { st.appShot.appShotCropping = v })
+		checkChrome("pickerOpen", func(v bool) { st.pickerOpen = v })
+		checkChrome("privacyMenuOpen", func(v bool) {
+			ps := st.ensurePrivacyUIState()
+			ps.mu.Lock()
+			ps.menuOpen = v
+			ps.mu.Unlock()
+		})
+	})
+
+	t.Run("pull_handle_horizontally_centered", func(t *testing.T) {
+		r, h := newTestController(t)
+		h.desktop = false
+		h.phone = true
+		st := r.remoteDesktopState()
+		st.open = true
+		st.phase = remoteDesktopStreaming
+		st.appLib.viewMode = rdViewModeDesktop
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+		st.decoder.frameW, st.decoder.frameH = 390, 844
+		st.decoder.jpeg = ui.NewBitmap(makeSyntheticTestRGBA(390, 844, color.RGBA{R: 255, G: 255, B: 255, A: 255}))
+		st.zoom = 1.0 // full-bleed portrait frame forces rdDockOverlay collapsed pull handle over white pixels
+		st.menusA.mobileToolbarExpanded = false
+
+		tt := ui.NewTester(func(c *ui.Context) {
+			h.ViewportSize(c)
+			r.remoteDesktopDialog(c, kit.Colors(true))
+		}, 390, 844)
+		tt.Frame()
+
+		img := tt.Image()
+		// Inner 44x16 dark pill inside centered 88x44 button spans x=[173..217], y=[4..20].
+		outsideLeft := img.RGBAAt(165, 12)
+		insideRight := img.RGBAAt(205, 12)
+		if outsideLeft.R < 180 || insideRight.R > 100 {
+			t.Fatalf("expected pull handle dark pill centered at x=195 (outside=%+v, insideRight=%+v)", outsideLeft, insideRight)
+		}
+	})
+
+	t.Run("soft_keyboard_uses_mygo_input_focus_bind", func(t *testing.T) {
+		r, h := newTestController(t)
+		h.desktop = false
+		h.phone = true
+		st := r.remoteDesktopState()
+		st.open = true
+		st.phase = remoteDesktopStreaming
+		st.leaseID = "lease-kb"
+		st.codec = kongproto.RemoteHostCodecHEVC
+		st.svc = &fakeRemoteViewService{}
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+		st.decoder.frameW, st.decoder.frameH = 1920, 1080
+		st.decoder.videoBitmap = makeMockRemoteMacScreen(320, 180)
+
+		var capturedCtx *ui.Context
+		tt := ui.NewTester(func(c *ui.Context) {
+			capturedCtx = c
+			ch := remoteDesktopChrome(kit.Colors(true))
+			tx := h.Msg()
+			ui.Box(c).Fill().Children(func() {
+				if st.softKB.keyboardOpen {
+					ui.Box(c.Key("rd-mobile-kb-float")).Absolute().Left(0).Right(0).Bottom(0).Children(func() {
+						r.renderRDMobileKBInput(c, ch, tx, st, true)
+						r.remoteDesktopMobileShortcutBar(c, ch, tx)
+					})
+				}
+			})
+		}, 390, 844)
+		tt.Frame()
+
+		r.toggleMobileSoftKeyboard(capturedCtx, st)
+		if !st.softKB.keyboardOpen || !st.softKB.kbPendingFocus || !st.softKB.kbFocusBind {
+			t.Fatalf("expected toggleMobileSoftKeyboard to request MyGo FocusBind even on video stream: %+v", st.softKB)
+		}
+		tt.Frame() // consumes kbPendingFocus and calls kbHandle.Focus(c)
+		tt.Frame() // observes kbFocusBind == true and stamps kbFocusedAt
+		if st.softKB.kbFocusedAt.IsZero() {
+			t.Fatalf("expected kbFocusedAt stamped after acquiring focus")
+		}
+		if el, ok := tt.Find(h.Msg().RemoteDesktopKeyboardInput()); !ok || el.W <= 0 {
+			t.Fatalf("expected rd-mobile-kb-input mounted inside rd-mobile-kb-float, found=%v rect=%+v", ok, el)
+		}
+
+		// Simulate external keyboard dismissal (e.g., iOS keyboard Hide) clearing FocusBind.
+		st.softKB.kbFocusBind = false
+		tt.Frame()
+		if st.softKB.keyboardOpen {
+			t.Fatalf("expected external focus loss to close st.softKB.keyboardOpen cleanly")
+		}
+	})
+}
+
+func makeSyntheticTestRGBA(w, h int, col color.RGBA) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, col)
+		}
+	}
+	return img
+}

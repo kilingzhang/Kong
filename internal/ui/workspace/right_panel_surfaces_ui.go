@@ -93,7 +93,9 @@ func prStateBadgeColors(p kit.Palette, tx locales.Messages, pr kongrpc.FSGitPull
 
 func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPanelRenderCtx, s *RightPanelSurface) {
 	t, p, tones, surf, tx, rpID, rp, sid, root := rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.blk.ID, rc.rp, rc.sid, rc.root
-	w.ensureRightPanelPRs(rpID, rp, sid, root, false)
+	if !w.PhoneShell.NavAnimating {
+		w.ensureRightPanelPRs(rpID, rp, sid, root, false)
+	}
 	if rp.PRLoading && !rp.PRLoaded {
 		ui.Column(c).Fill().Center().Gap(8).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 16, t.Dark, p, kit.MotionDisabled(w.host.Motion(), c))
@@ -165,7 +167,9 @@ func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPan
 func (w *Controller) renderRightPanelLinkedPRsSurface(c *ui.Context, rc *rightPanelRenderCtx) {
 	t, p, tones, surf, tx, rpID, rp, ownerChat, sid, root :=
 		rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.blk.ID, rc.rp, rc.ownerChat, rc.sid, rc.root
-	w.ensureRightPanelPRs(rpID, rp, sid, root, false)
+	if !w.PhoneShell.NavAnimating {
+		w.ensureRightPanelPRs(rpID, rp, sid, root, false)
+	}
 	if rp.PRLoading && !rp.PRLoaded {
 		ui.Column(c).Fill().Center().Gap(8).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 16, t.Dark, p, kit.MotionDisabled(w.host.Motion(), c))

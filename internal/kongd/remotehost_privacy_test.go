@@ -398,3 +398,63 @@ func TestRemoteHostPrivacyMultiViewerRefcountEscapeAndLock(t *testing.T) {
 		t.Fatalf("expected LockScreen to restore privacy before locking, state=%+v lockCalls=%d", st, pBackend.lockCalls)
 	}
 }
+
+func TestRemoteHostControlSupersedesSameSubjectAndRejectsOtherPeer(t *testing.T) {
+	env := &remoteHostTestEnv{
+		backend: &fakeRemoteHostBackend{
+			displays: []kongproto.RemoteHostDisplay{{ID: 1, Width: 1728, Height: 1117, Scale: 2, IsMain: true}},
+		},
+		indicator: &fakeIndicator{},
+		clock:     newFakeClock(),
+		devices:   map[string]kongproto.PairedClientSummary{},
+	}
+	mgr, err := NewRemoteHostManager(RemoteHostManagerOptions{
+		StateDir:  t.TempDir(),
+		ServerDir: t.TempDir(),
+		ServerUI:  true,
+		Env: kongproto.RemoteHostEnvironment{
+			Clock:       env.clock.Now,
+			Indicator:   env.indicator,
+			Confirmer:   fakeConfirmer{allow: true},
+			Backend:     env.backend,
+			Permissions: fakePermissionChecker{granted: true},
+		},
+		LocalUIVerifier: fakeLocalUIVerifier{},
+		DeviceLookup: func(id string) (kongproto.PairedClientSummary, bool) {
+			c, ok := env.devices[id]
+			return c, ok
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mgr.Close)
+
+	env.addDevice("ctrl-a", "iPhone A", true, true)
+	env.addDevice("ctrl-b", "iPhone B", true, true)
+	subjA := env.desktop(mgr, "ctrl-a")
+	subjB := env.desktop(mgr, "ctrl-b")
+
+	sid1 := attachTestPrivacyViewer(t, mgr, subjA)
+	lease1, _, err := mgr.ControlAcquire(context.Background(), subjA, sid1)
+	if err != nil || lease1 == "" {
+		t.Fatalf("first ControlAcquire failed: %v", err)
+	}
+
+	// Opening a fresh stream from the same paired client must supersede its own stale lease.
+	sid2 := attachTestPrivacyViewer(t, mgr, subjA)
+	lease2, _, err := mgr.ControlAcquire(context.Background(), subjA, sid2)
+	if err != nil || lease2 == "" || lease2 == lease1 {
+		t.Fatalf("same-subject ControlAcquire should supersede prior lease: lease1=%q lease2=%q err=%v", lease1, lease2, err)
+	}
+	if _, leases := mgr.Busy(); leases != 1 {
+		t.Fatalf("expected exactly 1 active lease after same-subject supersede, got %d", leases)
+	}
+
+	// A different paired peer must still hit control_lease_conflict while lease2 is active.
+	sidB := attachTestPrivacyViewer(t, mgr, subjB)
+	if _, _, err := mgr.ControlAcquire(context.Background(), subjB, sidB); err == nil {
+		t.Fatal("expected control_lease_conflict when a different device tries to take control")
+	}
+}
+

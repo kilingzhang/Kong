@@ -160,7 +160,7 @@ func (r *Controller) parkActiveSessionForSwitch() {
 		r.exitRDFloatingPiPStateOnly(cur)
 	}
 	r.unbindSessionLifecycle(cur)
-	cur.residency.parkedInBackground = true
+	cur.setParked(rdParkPoolSwitch)
 	r.applySessionResidencyTier(cur)
 }
 
@@ -310,11 +310,12 @@ func (r *Controller) disconnectSessionWith(st *remoteDesktopState, notifyHost, i
 	sessionID := st.sessionID
 	leaseID := st.leaseID
 	virtualDispID := st.avDisplay.virtualDisplayID
-	restoreWins := st.appLib.appModeUsed
+	restoreWins := st.appLib.appModeUsed || len(st.appStage.desktopBroughtWinIDs) > 0
+	destroyVD := virtualDispID != 0 || st.avDisplay.virtualDisplayOn || st.appStage.appVirtualEnsuring || hasKongVirtualDisplay(st.displays)
 	client := st.client
 	prevRPID := st.connMeta.embeddedRPBlockID
 	prevSurfID := st.connMeta.embeddedSurfaceID
-	shouldNotify := notifyHost && client != nil && (sessionID != "" || virtualDispID != 0 || restoreWins)
+	shouldNotify := notifyHost && client != nil && (sessionID != "" || destroyVD || restoreWins)
 	st.softKB.pausedAt = time.Time{}
 	if r.isActiveSession(st) {
 		r.unbindRemoteDesktopLifecycle()
@@ -335,11 +336,11 @@ func (r *Controller) disconnectSessionWith(st *remoteDesktopState, notifyHost, i
 	if !shouldNotify {
 		return
 	}
-	go releaseAndStopRemoteSession(client, sessionID, leaseID, virtualDispID, restoreWins)
+	go releaseAndStopRemoteSession(client, sessionID, leaseID, destroyVD, restoreWins)
 }
 
-func releaseAndStopRemoteSession(client *kongrpc.Client, sessionID, leaseID string, virtualDispID uint32, restoreWins bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func releaseAndStopRemoteSession(client *kongrpc.Client, sessionID, leaseID string, destroyVD, restoreWins bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	defer client.Close(ctx)
 	if leaseID != "" && sessionID != "" {
@@ -354,7 +355,7 @@ func releaseAndStopRemoteSession(client *kongrpc.Client, sessionID, leaseID stri
 	if restoreWins {
 		_, _ = client.Call(ctx, "remotehost.window.restore", map[string]any{}, nil)
 	}
-	if virtualDispID != 0 {
+	if destroyVD {
 		_, _ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
 	}
 }

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/png"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -941,3 +944,42 @@ func TestInlineArtideckOpenExternalSurvivesFrameRerender(t *testing.T) {
 		runCase(t, true)
 	})
 }
+
+func TestRightPanelBrowserBindsRemoteServerIDAndRendersTouchServerPills(t *testing.T) {
+	fh := newFakeHost()
+	fh.hasBackend["@mac-studio"] = true
+	ctrl := New(fh)
+	page := &PageSurface{}
+	tx := locales.In("en")
+	tester := ui.NewTesterWith(func(uc *ui.Context) {
+		p := kit.Colors(uc.Theme().Dark)
+		ctrl.RenderRightPanelBrowserSurface(uc, page, RightPanelBrowserRenderOpts{
+			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
+			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
+			Tx: tx, SurfaceID: "rp-b-remote", ServerID: "@mac-studio",
+			AnchorBlockID: "chat-remote-1", HostLabel: "Mac Studio",
+			DevServerPorts: []int{3000},
+		})
+	}, 402, 874, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: false})
+	tester.Frame()
+
+	if page.BrowserNodeID != "@mac-studio" || page.BrowserAnchorBlockID != "chat-remote-1" {
+		t.Fatalf("expected BrowserNodeID/@mac-studio & BrowserAnchorBlockID/chat-remote-1, got %q %q", page.BrowserNodeID, page.BrowserAnchorBlockID)
+	}
+	pill, ok := tester.AccessByRole(ui.RoleButton, "Mac Studio · http://localhost:3000")
+	if !ok {
+		t.Fatalf("expected remote host-prefixed server pill; texts=%v", tester.Texts())
+	}
+	if pill.Bounds.H < 34 {
+		t.Fatalf("expected >=34pt touch server pill height, got %.1f", pill.Bounds.H)
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err == nil {
+			if f, err := os.Create(filepath.Join(dir, "browser-remote-pills-402.png")); err == nil {
+				_ = png.Encode(f, tester.Image())
+				_ = f.Close()
+			}
+		}
+	}
+}
+

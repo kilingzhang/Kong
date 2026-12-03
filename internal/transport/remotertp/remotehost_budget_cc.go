@@ -302,7 +302,7 @@ func (c *remoteHostProtectionBudgetController) applyRecoveryCeilingLocked(
 		c.normalSince = time.Time{}
 	}
 	ceiling := max(c.minVideoBps, min(c.maxVideoBps, (c.brokenBitrateBps*90)/100))
-	if effectiveTotal > ceiling && !c.normalSince.IsZero() && now.Sub(c.normalSince) >= remoteHostRecoveryCleanWindow {
+	if !c.normalSince.IsZero() && now.Sub(c.normalSince) >= remoteHostRecoveryCleanWindow {
 		c.brokenBitrateBps += max(c.brokenBitrateBps/5, 300_000)
 		ceiling = max(c.minVideoBps, min(c.maxVideoBps, (c.brokenBitrateBps*90)/100))
 		if ceiling >= c.maxVideoBps {
@@ -401,10 +401,18 @@ func (c *remoteHostProtectionBudgetController) applyDirectHeadroomLocked(
 	effectiveTotal int,
 	now time.Time,
 ) int {
-	if isRelay || state != "normal" || lossRatio >= 0.015 || c.brokenBitrateBps > 0 {
+	if isRelay || state != "normal" || lossRatio >= 0.015 {
 		c.directBoostBps = 0
 		c.directCleanSince = time.Time{}
 		return effectiveTotal
+	}
+	ceiling := min(c.maxVideoBps, remoteHostDirectRecoveryCeiling)
+	if c.brokenBitrateBps > 0 {
+		brokenCeiling := max(c.minVideoBps, min(c.maxVideoBps, (c.brokenBitrateBps*90)/100))
+		ceiling = min(ceiling, brokenCeiling)
+		if c.directBoostBps > ceiling {
+			c.directBoostBps = ceiling
+		}
 	}
 	if c.directBoostBps > 0 && effectiveTotal >= c.directBoostBps {
 		c.directBoostBps = 0
@@ -413,8 +421,7 @@ func (c *remoteHostProtectionBudgetController) applyDirectHeadroomLocked(
 	if c.directBoostBps > base {
 		base = min(c.maxVideoBps, c.directBoostBps)
 	}
-	ceiling := min(c.maxVideoBps, remoteHostDirectRecoveryCeiling)
-	if lossRatio == 0 && rttInflation < 8.0 && base < ceiling {
+	if lossRatio < 0.005 && rttInflation < 25.0 && base < ceiling {
 		if c.directCleanSince.IsZero() {
 			c.directCleanSince = now
 		} else if now.Sub(c.directCleanSince) >= remoteHostDirectCleanRecoverDur {
@@ -442,6 +449,18 @@ func (c *remoteHostProtectionBudgetController) LastLossRatio() float64 {
 		return 0
 	}
 	return c.samples[len(c.samples)-1].lossRatio
+}
+
+func (c *remoteHostProtectionBudgetController) MinRTTMs() float64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.minRTTMs
+}
+
+func (c *remoteHostProtectionBudgetController) BrokenBitrateBps() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.brokenBitrateBps
 }
 
 func pearsonCorrelation(samples []budgetSample) float64 {

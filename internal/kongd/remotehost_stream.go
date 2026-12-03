@@ -250,6 +250,21 @@ func (v *remoteHostViewer) Close(reason string) {
 	})
 }
 
+// closeAfterError tears down viewer loops and transport immediately after
+// stream.error has already been written, avoiding synchronous close frames inside
+// locks or on unbuffered pipes.
+func (v *remoteHostViewer) closeAfterError() {
+	v.once.Do(func() {
+		close(v.closed)
+		if v.rtp != nil {
+			v.rtp.Close()
+		}
+		if v.ws != nil {
+			_ = v.ws.ForceClose()
+		}
+	})
+}
+
 func (v *remoteHostViewer) writeLoop(cfg remotertp.RemoteHostStreamConfigMessage) {
 	defer v.Close("write_failed")
 	raw, _ := json.Marshal(cfg)
@@ -319,13 +334,42 @@ func (v *remoteHostViewer) writeLoop(cfg remotertp.RemoteHostStreamConfigMessage
 		return true
 	}
 
+	sendAudio := func(aFrame kongproto.RemoteHostFrame) bool {
+		if v.rtp != nil && v.rtp.SendAudio(aFrame) == nil {
+			return true
+		}
+		v.mu.Lock()
+		v.frameID++
+		frameID := v.frameID
+		v.mu.Unlock()
+		chunks, err := remotertp.SplitRemoteHostFrame(remotertp.RemoteHostFrameSpec{
+			SessionID: v.sessionID,
+			FrameID:   frameID,
+			Codec:     aFrame.Codec,
+			Keyframe:  true,
+			Width:     aFrame.Width,
+			Height:    aFrame.Height,
+			PTSMicros: aFrame.PTSMicros,
+		}, aFrame.Data)
+		if err != nil {
+			return true
+		}
+		for _, chunk := range chunks {
+			if err := v.writeBinary(chunk); err != nil {
+				return false
+			}
+		}
+		return true
+	}
+
 	for {
-		// Always prioritize pending video frames before draining audio packets.
+		// Prioritize low-rate audio packets ahead of queued video frames so
+		// video backpressure never delays or starves audio playback.
 		select {
 		case <-v.closed:
 			return
-		case frame := <-v.q:
-			if !sendVideo(frame) {
+		case aFrame := <-v.audioQ:
+			if !sendAudio(aFrame) {
 				return
 			}
 			continue
@@ -335,34 +379,13 @@ func (v *remoteHostViewer) writeLoop(cfg remotertp.RemoteHostStreamConfigMessage
 		select {
 		case <-v.closed:
 			return
+		case aFrame := <-v.audioQ:
+			if !sendAudio(aFrame) {
+				return
+			}
 		case frame := <-v.q:
 			if !sendVideo(frame) {
 				return
-			}
-		case aFrame := <-v.audioQ:
-			if v.rtp != nil && v.rtp.SendAudio(aFrame) == nil {
-				continue
-			}
-			v.mu.Lock()
-			v.frameID++
-			frameID := v.frameID
-			v.mu.Unlock()
-			chunks, err := remotertp.SplitRemoteHostFrame(remotertp.RemoteHostFrameSpec{
-				SessionID: v.sessionID,
-				FrameID:   frameID,
-				Codec:     aFrame.Codec,
-				Keyframe:  true,
-				Width:     aFrame.Width,
-				Height:    aFrame.Height,
-				PTSMicros: aFrame.PTSMicros,
-			}, aFrame.Data)
-			if err != nil {
-				continue
-			}
-			for _, chunk := range chunks {
-				if err := v.writeBinary(chunk); err != nil {
-					return
-				}
 			}
 		case <-idle.C:
 			if err := v.writePing(); err != nil {
@@ -881,113 +904,4 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		return
 	}
 	writeJSON(w, 500, map[string]any{"code": kongproto.ErrCodeInternal, "message": err.Error()})
-}
-
-func remoteHostAggregateLimitsLocked(enc *remoteHostEncoder) (bps, maxFPS int, scale float64) {
-	for _, limitMap := range [2]map[*remoteHostViewer]remoteHostStreamLimit{enc.viewerLimits, enc.viewerPrefLimits} {
-		for _, lim := range limitMap {
-			if lim.bps > 0 && (bps == 0 || lim.bps < bps) {
-				bps = lim.bps
-			}
-			if lim.maxFPS > 0 && (maxFPS == 0 || lim.maxFPS < maxFPS) {
-				maxFPS = lim.maxFPS
-			}
-			if lim.scale > 0 && (scale == 0 || lim.scale < scale) {
-				scale = lim.scale
-			}
-		}
-	}
-	for _, vBps := range enc.viewerBitrates {
-		if vBps > 0 && (bps == 0 || vBps < bps) {
-			bps = vBps
-		}
-	}
-	if maxFPS == 0 {
-		maxFPS = enc.opts.FPS
-	}
-	if scale == 0 {
-		scale = 1.0
-	}
-	return bps, maxFPS, scale
-}
-
-func remoteHostClampLimit(maxFPS, maxBitrateBps int, scale float64, encoderFPS int) (int, int, float64) {
-	if maxFPS > 0 {
-		if maxFPS < 5 {
-			maxFPS = 5
-		}
-		if encoderFPS > 0 && maxFPS > encoderFPS {
-			maxFPS = encoderFPS
-		}
-	} else {
-		maxFPS = 0
-	}
-	if maxBitrateBps > 0 {
-		maxBitrateBps = min(max(maxBitrateBps, remotertp.RemoteHostRelayBitrateMinBps), remotertp.RemoteHostBitrateMaxBps)
-	} else {
-		maxBitrateBps = 0
-	}
-	if scale > 0 {
-		scale = min(max(scale, 0.25), 1.0)
-	} else {
-		scale = 0
-	}
-	return maxFPS, maxBitrateBps, scale
-}
-
-// SetViewerPreferenceLimits applies explicit client residency-tier caps (e.g.
-// active, PiP, or background) immediately without the 2s network debounce.
-// Passing zero for any limit clears that preference constraint.
-func (m *RemoteHostManager) SetViewerPreferenceLimits(ctx context.Context, sessionID string, maxFPS, maxBitrateBps int, scale float64) error {
-	m.mu.Lock()
-	sess := m.sessions[sessionID]
-	if sess == nil || sess.viewer == nil {
-		m.mu.Unlock()
-		return nil
-	}
-	enc := m.encoders[sess.encoderKey]
-	if enc == nil {
-		m.mu.Unlock()
-		return nil
-	}
-	maxFPS, maxBitrateBps, scale = remoteHostClampLimit(maxFPS, maxBitrateBps, scale, enc.opts.FPS)
-	if maxFPS == 0 && maxBitrateBps == 0 && scale == 0 {
-		delete(enc.viewerPrefLimits, sess.viewer)
-	} else {
-		if enc.viewerPrefLimits == nil {
-			enc.viewerPrefLimits = make(map[*remoteHostViewer]remoteHostStreamLimit)
-		}
-		enc.viewerPrefLimits[sess.viewer] = remoteHostStreamLimit{
-			bps:    maxBitrateBps,
-			maxFPS: maxFPS,
-			scale:  scale,
-		}
-	}
-	applyBps, applyFPS, applyScale := remoteHostAggregateLimitsLocked(enc)
-	if applyBps == 0 && enc.lastBitrate > 0 {
-		applyBps = remotertp.RemoteHostBitrateMaxBps
-	}
-	if applyBps == enc.lastBitrate && applyFPS == enc.lastMaxFPS && applyScale == enc.lastScale {
-		m.mu.Unlock()
-		return nil
-	}
-	if applyBps > 0 {
-		enc.lastBitrate = applyBps
-	}
-	enc.lastMaxFPS = applyFPS
-	enc.lastScale = applyScale
-	enc.lastLimitAt = m.now()
-	key := sess.encoderKey
-	backend := m.env.Backend
-	m.mu.Unlock()
-
-	if setter, ok := backend.(kongproto.RemoteHostStreamLimitsSetter); ok {
-		return setter.SetStreamLimits(ctx, key, applyBps, applyFPS, applyScale)
-	}
-	if applyBps > 0 {
-		if setter, ok := backend.(remoteHostBitrateSetter); ok {
-			return setter.SetBitrate(ctx, key, applyBps)
-		}
-	}
-	return nil
 }

@@ -286,6 +286,14 @@ func AgentRecordAnsweredUserInput(sv *SessionView, req agentproto.PendingRequest
 
 type paneWorktreePickerState = worktreeui.PickerState
 
+type chatResizeFreeze struct {
+	frozen        bool
+	frozenColW    float32
+	frozenColMaxW float32
+	frozenPaneW   float32
+	frozenLane    kit.ChatCanvasLane
+}
+
 type paneMarkdownLayoutCache struct {
 	MdOptsLight           *markdown.Options
 	MdOptsDark            *markdown.Options
@@ -323,6 +331,7 @@ type paneMarkdownLayoutCache struct {
 	seenTurnKeys          map[string]int
 	seenTraceKeys         map[string]int
 	seenAnswered          map[string]bool
+	ResizeFreeze          chatResizeFreeze
 }
 
 func (m *paneMarkdownLayoutCache) clearTurnHeightCache() {

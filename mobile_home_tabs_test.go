@@ -542,6 +542,11 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	}
 
 	// Resident Remote Desktop card callbacks.
+	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileRDPiPExpand())
+	if recHost.openedHostID != "mac-studio" || recHost.openedViewMode != "" {
+		t.Fatalf("expected resident Expand to preserve active mode with empty viewMode, got host=%q mode=%q",
+			recHost.openedHostID, recHost.openedViewMode)
+	}
 	clickAccessCenter(t, tt, ui.RoleButton, tx.RemoteDesktopMiniMonitor())
 	if recHost.toggledPiPKey != "mac-studio" {
 		t.Fatalf("expected PiP toggle key mac-studio, got %q", recHost.toggledPiPKey)
@@ -626,8 +631,13 @@ func TestMobileHomeTabsNewTaskSheetSubmit(t *testing.T) {
 	if a.wsCtrl().PhoneShell.NewTask.ProjectID != "proj-local" {
 		t.Fatalf("expected initial project preselected as proj-local, got %q", a.wsCtrl().PhoneShell.NewTask.ProjectID)
 	}
+	if _, ok := tt.Find("Mac Studio"); ok {
+		t.Fatal("expected the collapsed New Task project card to hide unselected host badges")
+	}
+	clickAccessCenter(t, tt, ui.RoleButton, "Kong Local")
+	tt.Frame()
 	if _, ok := tt.Find("Mac Studio"); !ok {
-		t.Fatalf("expected remote host badge on New Task project row; texts=%v", tt.Texts())
+		t.Fatalf("expected remote host badge on the expanded New Task project row; texts=%v", tt.Texts())
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-new-task-sheet", tt)
 

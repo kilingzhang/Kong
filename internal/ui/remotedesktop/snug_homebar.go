@@ -8,7 +8,6 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -251,7 +250,7 @@ func (r *Controller) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdC
 	botPad := max(float32(6), bottom)
 	sideLeft := max(float32(12), left+8)
 	sideRight := max(float32(12), right+8)
-	controlling := st.phase == remoteDesktopStreaming && st.leaseID != ""
+	controlling := st.phase == remoteDesktopStreaming && st.leaseID != "" && st.hasVisualFrameReady()
 
 	label := tx.RemoteDesktopAppBackToLibrary()
 	if st.appLib.activeAppWindow != nil && strings.TrimSpace(st.appLib.activeAppWindow.AppName) != "" {
@@ -288,29 +287,43 @@ func (r *Controller) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdC
 				})
 			})
 		})
+		openHomeLibrary := func() {
+			if st.appLib.appModeHome {
+				return
+			}
+			kit.PlayTouchHapticSelection(c)
+			r.remoteDesktopOpenAppLibrary(st)
+			r.syncRemoteDesktopNativeInteraction()
+			r.host.InvalidateAllWindows()
+		}
 		centerBtn.HandleInput(func(ev ui.InputEvent) bool {
 			switch ev.Kind {
 			case ui.InputPointerDown:
 				st.appStage.homeBarSwipeActive = true
+				st.appStage.homeBarSwipeStartX = ev.X
 				st.appStage.homeBarSwipeStartY = ev.Y
 				return true
 			case ui.InputPointerMove:
-				if st.appStage.homeBarSwipeActive && (st.appStage.homeBarSwipeStartY-ev.Y) >= 12 {
+				if !st.appStage.homeBarSwipeActive {
+					return false
+				}
+				if (ev.Y-st.appStage.homeBarSwipeStartY) > 18 || kit.AbsF(ev.X-st.appStage.homeBarSwipeStartX) > 44 {
 					st.appStage.homeBarSwipeActive = false
-					kit.PlayTouchHapticSelection(c)
-					r.remoteDesktopOpenAppLibrary(st)
-					r.syncRemoteDesktopNativeInteraction()
-					r.host.InvalidateAllWindows()
+					return false
+				}
+				if (st.appStage.homeBarSwipeStartY - ev.Y) >= 8 {
+					st.appStage.homeBarSwipeActive = false
+					openHomeLibrary()
 					return true
 				}
-				return st.appStage.homeBarSwipeActive
+				return true
 			case ui.InputPointerUp:
 				if st.appStage.homeBarSwipeActive {
 					st.appStage.homeBarSwipeActive = false
-					kit.PlayTouchHapticSelection(c)
-					r.remoteDesktopOpenAppLibrary(st)
-					r.syncRemoteDesktopNativeInteraction()
-					r.host.InvalidateAllWindows()
+					if ev.Canceled {
+						return true
+					}
+					openHomeLibrary()
 					return true
 				}
 				return false
@@ -320,10 +333,7 @@ func (r *Controller) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdC
 		// Keep OnClick wired for keyboard/accessibility/ui.Tester activation.
 		centerBtn.OnClick(func() {
 			st.appStage.homeBarSwipeActive = false
-			kit.PlayTouchHapticSelection(c)
-			r.remoteDesktopOpenAppLibrary(st)
-			r.syncRemoteDesktopNativeInteraction()
-			r.host.InvalidateAllWindows()
+			openHomeLibrary()
 		})
 
 		// Right: Keyboard + More (⋯) buttons.
@@ -338,25 +348,7 @@ func (r *Controller) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdC
 			}
 			kbBtn.Children(func() { kit.RDKeyboardIcon.StandardView(c, kbCol) })
 			kbBtn.OnClick(func() {
-				kit.PlayTouchHapticSelection(c)
-				st.softKB.keyboardOpen = !st.softKB.keyboardOpen
-				if st.softKB.keyboardOpen {
-					st.menusA.mobileSheetOpen = false
-					if runtime.GOOS == "ios" && st.svc != nil && st.codec.IsVideo() {
-						_ = st.svc.SetKeyboardVisible(true)
-					} else {
-						st.softKB.kbPendingFocus = true
-						st.softKB.kbFocusBind = true
-					}
-				} else {
-					st.softKB.kbFocusBind = false
-					if runtime.GOOS == "ios" && st.svc != nil && st.codec.IsVideo() {
-						_ = st.svc.SetKeyboardVisible(false)
-					} else {
-						r.host.BlurFocusedInputs(c)
-					}
-				}
-				r.host.InvalidateAllWindows()
+				r.toggleMobileSoftKeyboard(c, st)
 			})
 
 			moreBtn := ui.ButtonBase(c.Key("rd-snug-home-more")).Size(34, 32).Radius(16).Center().
@@ -367,8 +359,7 @@ func (r *Controller) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdC
 			moreBtn.Children(func() { kit.RDMoreIcon.StandardView(c, sp.secondary) })
 			moreBtn.OnClick(func() {
 				kit.PlayTouchHapticSelection(c)
-				st.menusA.mobileSheetOpen = !st.menusA.mobileSheetOpen
-				r.host.InvalidateAllWindows()
+				r.toggleMobileControlSheet(c, st)
 			})
 		})
 	})

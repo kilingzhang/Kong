@@ -243,12 +243,27 @@ func (a *Controller) mobileFloatingBottomInset() float32 {
 // the last timeline item stays unobstructed whenever a persistent floating
 // status pill (slow op/error notice or active subagents) or translation orb is
 // visible while pinned at the bottom.
+func (a *Controller) agentSessionHasMessages(sv *SessionView, sessID string) bool {
+	if sv == nil && sessID != "" {
+		sv = a.State.Sessions[sessID]
+	}
+	if sv != nil && len(sv.Items) > 0 {
+		return true
+	}
+	if sessID != "" {
+		if sess, ok := a.AgentFindSession(sessID); ok && sess.MessageCount > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Controller) mobileFloatingBottomClearance(
 	c *ui.Context,
 	tx locales.Messages,
 	blk *kit.UIBlock,
 	pv *PaneView,
-	_ *SessionView,
+	sv *SessionView,
 	sessID string,
 ) float32 {
 	if !a.Host.Viewport().DockedComposer || pv == nil {
@@ -263,7 +278,8 @@ func (a *Controller) mobileFloatingBottomClearance(
 	if blk != nil {
 		sidForOrb = blk.SessionID
 	}
-	hasOrb := a.Host.Translation().SideOrbVisible(sidForOrb, pv != nil) && !(a.Host.Viewport().IsShort() && a.Host.Viewport().KeyboardOpen)
+	hasMsgs := a.agentSessionHasMessages(sv, sessID)
+	hasOrb := a.Host.Translation().SideOrbVisible(sidForOrb, pv != nil, hasMsgs) && !(a.Host.Viewport().IsShort() && a.Host.Viewport().KeyboardOpen)
 	if !hasChip && !hasSubagents && !hasOrb {
 		return 0
 	}
@@ -347,7 +363,7 @@ func (a *Controller) renderMobileFloatingStatusCluster(c *ui.Context, timelineWr
 	if blk != nil {
 		sidForOrb = blk.SessionID
 	}
-	if a.Host.Translation().SideOrbVisible(sidForOrb, pv != nil) {
+	if a.Host.Translation().SideOrbVisible(sidForOrb, pv != nil, a.agentSessionHasMessages(nil, sessID)) {
 		rightInset := float32(18)
 		if a.Host.Viewport().IsCompact() {
 			rightInset = 12

@@ -49,9 +49,10 @@ func DevicePlacementLabels(cards []kongproto.NodeCard, selected []string) []stri
 }
 
 type DevicePlacementOptions struct {
-	HostLabel string
-	Cards     func() []kongproto.NodeCard
-	Disabled  bool
+	HostLabel       string
+	Cards           func() []kongproto.NodeCard
+	Disabled        bool
+	HideLocalDevice bool
 }
 
 func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Messages, state *DevicePlacementState, options DevicePlacementOptions) {
@@ -59,12 +60,37 @@ func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Mess
 	label := tx.DevicePlacementThisDevice()
 	if options.HostLabel != "" {
 		label = options.HostLabel
+	} else if options.HideLocalDevice {
+		label = tx.DevicePlacementAutomatic()
+		if options.Cards != nil {
+			for _, card := range options.Cards() {
+				if lbl := DisplayHostLabel(card.Label); lbl != "" {
+					label = lbl
+					break
+				}
+			}
+		}
 	}
 	if state.Requirements != nil {
 		label = tx.DevicePlacementAutomatic()
 	}
-	anchor := ui.Button(c.Key(key+"-open"), label).Label(tx.DevicePlacementTitle() + ": " + label).
-		MinHeight(WorkspaceControlSize(c, 28)).Disabled(disabled).OnClick(func() {
+	pillH := max(float32(30), WorkspaceControlSize(c, 28))
+	anchor := ui.ButtonBase(c.Key(key+"-open")).Height(pillH).Padding(0, 12).Radius(pillH/2).Gap(6).
+		AlignItems(ui.Center).Justify(ui.Center).KeepFocus().
+		Background(p.SurfaceSubtle).Border(0.5, p.Border).
+		Label(tx.DevicePlacementTitle() + ": " + label).Disabled(disabled)
+	if anchor.Pressed() {
+		anchor.Background(p.Pressed)
+	} else if TouchHover(c, anchor) {
+		anchor.Background(p.Hover)
+	}
+	anchor.Children(func() {
+		SidebarMachineIcon.DrawView(c, 13, p.Muted, 0, true).Shrink(0)
+		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(220)
+		WSChevronDownIcon.DrawView(c, 10, p.Muted, 0, true).Shrink(0)
+	})
+	anchor.OnClick(func() {
+		PlayTouchHapticSelection(c)
 		state.Open = !state.Open
 		state.NoMatch = false
 	})
@@ -73,6 +99,7 @@ func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Mess
 	}
 	PhonePopoverOrSheet(c, anchor, PhonePopoverSheetOpts{
 		Key: key, Open: &state.Open, Title: tx.DevicePlacementTitle(), SheetBg: p.SurfaceRaised, BorderCol: p.Border,
+		DragHeaderHeight: 56,
 	}, func(panel ui.Element, sheet bool) {
 		if !sheet {
 			panel.Width(320).Padding(12).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)

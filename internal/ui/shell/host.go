@@ -83,12 +83,14 @@ type AdaptiveDialogPanelOpts struct {
 
 // AdaptiveSheetGestureOpts configures drag-to-dismiss behavior for adaptive dialogs.
 type AdaptiveSheetGestureOpts struct {
-	Key         string
-	Sheet       bool
-	Open        *bool
-	OnDismiss   func()
-	BaseAlpha   float32
-	BorderColor ui.Color
+	Key              string
+	Sheet            bool
+	Open             *bool
+	OnDismiss        func()
+	BaseAlpha        float32
+	BorderColor      ui.Color
+	DragHeaderHeight float32
+	TrackUnderlay    bool
 }
 
 // FeedbackPreviewRequest carries decoded thumbnail metadata to open lightbox preview.

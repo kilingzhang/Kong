@@ -174,14 +174,15 @@ func (r *Controller) renderSnugPortraitRunningCards(c *ui.Context, sp rdAppModeP
 }
 
 type rdSnugLibraryArgs struct {
-	sp       rdAppModePalette
-	tx       locales.Messages
-	st       *remoteDesktopState
-	viewW    float32
-	padTop   float32
-	padRight float32
-	padBot   float32
-	padLeft  float32
+	sp         rdAppModePalette
+	tx         locales.Messages
+	st         *remoteDesktopState
+	viewW      float32
+	padTop     float32
+	padRight   float32
+	padBot     float32
+	padLeft    float32
+	closePanel func()
 }
 
 func (r *Controller) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibraryArgs, groups []rdRunningAppGroup, allApps []kongproto.RemoteHostApp) {
@@ -380,7 +381,13 @@ func (r *Controller) renderSnugLandscapeSidebar(c *ui.Context, args rdSnugLibrar
 			closeBtn := ui.ButtonBase(c.Key("rd-app-mobile-close")).Size(28, 28).Radius(14).Center().
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopClose())
 			closeBtn.Children(func() { kit.CloseIcon.StandardView(c, sp.secondary) })
-			closeBtn.OnClick(func() { r.closeRemoteDesktop(true) })
+			closeBtn.OnClick(func() {
+				if args.closePanel != nil {
+					args.closePanel()
+				} else {
+					r.closeRemoteDesktop(true)
+				}
+			})
 		})
 
 		r.renderSnugSearchField(c, sp, tx, st)
@@ -426,8 +433,7 @@ func (r *Controller) renderSnugLandscapeDetailPane(c *ui.Context, args rdSnugLib
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopMoreControls())
 			moreBtn.Children(func() { kit.RDMoreIcon.StandardView(c, sp.secondary) })
 			moreBtn.OnClick(func() {
-				st.menusA.mobileSheetOpen = true
-				r.host.InvalidateAllWindows()
+				r.openMobileControlSheet(c, st)
 			})
 		})
 

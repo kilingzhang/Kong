@@ -85,6 +85,15 @@ func (r *Controller) renderMobilePiPPreviewCanvas(c *ui.Context, ch rdChromePale
 				}
 			})
 		}
+		// Transparent hit overlay so double-tap expands PiP and card drag is not stolen by ui.NativeView.
+		hit := ui.Box(c.Key("rd-mobile-pip-hit")).Absolute().Fill()
+		hit.HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerDown && ev.Button == 0 && ev.Clicks >= 2 {
+				r.exitRDFloatingPiP(st)
+				return true
+			}
+			return false
+		})
 	})
 }
 
@@ -100,8 +109,7 @@ func (r *Controller) renderMobilePiPActionStrip(c *ui.Context, ch rdChromePalett
 		})
 		snapBtn.OnClick(func() {
 			kit.PlayTouchHapticSelection(c)
-			pngBytes := rdEncodeCurrentFramePNG(st)
-			r.host.SendSnapshotToActiveSession(pngBytes, hostLabel)
+			r.sendMobilePiPSnapshot(st, hostLabel)
 		})
 
 		expandBtn := ui.ButtonBase(c.Key("rd-mobile-pip-expand")).Grow(1).MinWidth(0).Height(28).Padding(0, 6).Radius(7).
