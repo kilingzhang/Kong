@@ -718,6 +718,99 @@ func VirtualRowRange(scrollY, viewH, sectionY, rowH, gap float32, n int, oversca
 	return first, last, topH, botH, true
 }
 
+type virtualChunkKey struct {
+	key string
+}
+
+type virtualChunkCache struct {
+	keySig  string
+	total   int
+	chunkSz int
+	heights []float32
+}
+
+// VirtualChunkOpts configures variable-height chunked row virtualization inside a scroll container.
+type VirtualChunkOpts struct {
+	CacheKey  string
+	KeySig    string
+	Total     int
+	ChunkSize int
+	ScrollY   float32
+	SectionY  float32
+	ViewH     float32
+	Gap       float32
+	Overscan  float32
+	FillWidth bool
+	EstRowH   func(int) float32
+	RenderRow func(int)
+}
+
+// RenderVirtualChunks renders variable-height rows in fixed-size chunks with cached measured heights.
+func RenderVirtualChunks(c *ui.Context, o VirtualChunkOpts) {
+	if o.ChunkSize <= 0 {
+		o.ChunkSize = 16
+	}
+	if o.Total <= o.ChunkSize || o.ViewH <= 0 {
+		for i := 0; i < o.Total; i++ {
+			o.RenderRow(i)
+		}
+		return
+	}
+	numChunks := (o.Total + o.ChunkSize - 1) / o.ChunkSize
+	ch := ui.Local(c.Root(), virtualChunkKey{key: o.CacheKey}, func() virtualChunkCache {
+		return virtualChunkCache{}
+	})
+	if ch.keySig != o.KeySig || ch.total != o.Total || ch.chunkSz != o.ChunkSize || len(ch.heights) != numChunks {
+		ch.keySig = o.KeySig
+		ch.total = o.Total
+		ch.chunkSz = o.ChunkSize
+		ch.heights = make([]float32, numChunks)
+	}
+	overscan := o.Overscan
+	if overscan <= 0 {
+		overscan = max(float32(280), o.ViewH*0.8)
+	}
+	topBand := o.ScrollY - overscan
+	botBand := o.ScrollY + o.ViewH + overscan
+	curY := o.SectionY
+	for b := 0; b < numChunks; b++ {
+		start := b * o.ChunkSize
+		end := min(o.Total, start+o.ChunkSize)
+		h := ch.heights[b]
+		if h <= 0 {
+			var est float32
+			for i := start; i < end; i++ {
+				est += o.EstRowH(i)
+				if i > start {
+					est += o.Gap
+				}
+			}
+			h = est
+		}
+		visible := !(curY+h < topBand || curY > botBand)
+		if visible {
+			blk := ui.Column(c.Key(o.CacheKey + "-vc-" + strconv.Itoa(b))).Gap(o.Gap)
+			if o.FillWidth {
+				blk.FillWidth().MinWidth(0)
+			} else {
+				blk.MinWidthPercent(100)
+			}
+			blk.Children(func() {
+				for i := start; i < end; i++ {
+					o.RenderRow(i)
+				}
+			})
+			if lb := blk.LayoutBounds(); lb.H > 0 {
+				ch.heights[b] = lb.H
+				h = lb.H
+			}
+		} else {
+			ui.Box(c.Key(o.CacheKey + "-vph-" + strconv.Itoa(b))).FillWidth().Height(h).Shrink(0)
+		}
+		curY += h + o.Gap
+	}
+}
+
 func AppEditorTheme(t *ui.Theme, p Palette) *editor.Theme {
 	def := editor.DefaultTheme(t)
 	ct := *def

@@ -323,7 +323,33 @@ func (g *Manager) RemoteHostsSnapshot() []kongproto.HostRecord {
 }
 
 func (g *Manager) HasRemoteHosts() bool {
-	return len(g.RemoteHostsSnapshot()) > 0
+	if g == nil {
+		return false
+	}
+	ingressHostID := strings.TrimSpace(g.srv.Status.HostID)
+	if gw := g.Gateway(); gw != nil && ingressHostID == "" {
+		ingressHostID = strings.TrimSpace(gw.HostID())
+	}
+	isSelfHost := func(id, hostID string) bool {
+		if ingressHostID == "" {
+			return false
+		}
+		return strings.EqualFold(strings.TrimSpace(id), ingressHostID) ||
+			(hostID != "" && strings.EqualFold(strings.TrimSpace(hostID), ingressHostID))
+	}
+	g.rt.Mu.RLock()
+	defer g.rt.Mu.RUnlock()
+	for _, h := range g.rt.Hosts {
+		if !isSelfHost(h.ID, h.HostID) {
+			return true
+		}
+	}
+	for id, st := range g.rt.Nodes {
+		if st != nil && st.InMesh && !st.Summary.IsIngress && !isSelfHost(id, st.Summary.HostID) {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *Manager) RemoteConnSnapshot(serverID string) (ServerConnState, bool) {
@@ -699,6 +725,7 @@ func (g *Manager) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 		}
 	}
 	g.rt.Mu.Unlock()
+	g.BumpStateRev()
 
 	g.host.ClearMachineFilter(keep, g.HasRemoteHosts())
 
@@ -787,6 +814,7 @@ func (g *Manager) ShutdownRemoteHub() {
 		}
 	}
 	g.rt.Mu.Unlock()
+	g.BumpStateRev()
 }
 
 func (g *Manager) NotifyNetworkPathChanged() {
@@ -814,6 +842,7 @@ func (g *Manager) PingRemoteHost(serverID string) {
 		st.PingErr = ""
 	}
 	g.rt.Mu.Unlock()
+	g.BumpStateRev()
 	g.host.InvalidateAllWindows()
 
 	go func() {
@@ -837,6 +866,7 @@ func (g *Manager) PingRemoteHost(serverID string) {
 				}
 			}
 			g.rt.Mu.Unlock()
+			g.BumpStateRev()
 			g.host.InvalidateAllWindows()
 			if err == nil {
 				g.host.NotifyRemoteDesktopNetworkOrHostReady(sid)

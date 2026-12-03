@@ -162,6 +162,7 @@ func (w *Controller) renderPhoneWorkspaceBodyHost(
 	rpBlk *kit.UIBlock,
 	args phoneWorkspacePageArgs,
 	allowUnderlay bool,
+	cacheBody bool,
 ) {
 	vp := args.VP
 	contentPaneW := max(float32(280), args.WindowW-vp.SafeLeft-vp.SafeRight)
@@ -170,7 +171,10 @@ func (w *Controller) renderPhoneWorkspaceBodyHost(
 			kit.ResetPhoneModalUnderlayProgress(c)
 		}
 		wsBody := ui.Column(c.Key("phone-ws-page-body-"+rpBlk.ID)).Fill().MinWidth(0).MinHeight(0).
-			Background(args.ThreadBg)
+			Background(args.ThreadBg).Clip()
+		if cacheBody {
+			wsBody.Cache()
+		}
 		wsBody.Children(func() {
 			w.RenderRightPanelBlock(c, rpBlk, RightPanelBlockOpts{
 				Theme:               args.Theme,
@@ -228,14 +232,14 @@ func (w *Controller) renderPhoneWorkspacePageStack(c *ui.Context, host ui.Elemen
 		ui.Box(c.Key("phone-ws-page-scrim")).Absolute().Fill().ZIndex(3).
 			Background(ui.RGBA(0, 0, 0, 0.16*pos)).IgnoreInput(true)
 		wsOver := ui.Column(c.Key("phone-ws-page-host")).Absolute().Fill().ZIndex(4).
-			Background(args.ThreadBg).Clip().Cache().
+			Background(args.ThreadBg).Clip().
 			BorderWidth(0, 0, 0, 0.5).BorderColor(args.Pal.Border.Alpha(0.75)).
 			Translate(args.WindowW*(1-pos), 0).
-			Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24*pos))
+			Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, 0.24*pos))
 		if !nav.pushing {
 			wsOver.IgnoreInput(true)
 		}
-		w.renderPhoneWorkspaceBodyHost(c, wsOver, rpBlk, args, false)
+		w.renderPhoneWorkspaceBodyHost(c, wsOver, rpBlk, args, false, true)
 		return
 	}
 	w.renderPhoneWorkspacePageInteractive(c, nav, activeRP, primaryID, disableMotion, args)
@@ -313,10 +317,12 @@ func (w *Controller) renderPhoneWorkspacePageInteractive(
 		}
 		ui.Box(c.Key("phone-ws-page-scrim")).Absolute().Fill().ZIndex(3).
 			Background(ui.RGBA(0, 0, 0, 0.16*(1-popFrac))).IgnoreInput(true)
-		wsHost.Cache().BorderWidth(0, 0, 0, 0.5).BorderColor(args.Pal.Border.Alpha(0.75)).
-			Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24*(1-popFrac)))
+		wsHost.BorderWidth(0, 0, 0, 0.5).BorderColor(args.Pal.Border.Alpha(0.75)).
+			Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, 0.24*(1-popFrac)))
+		w.renderPhoneWorkspaceBodyHost(c, wsHost, activeRP, args, false, true)
+	} else {
+		w.renderPhoneWorkspaceBodyHost(c, wsHost, activeRP, args, true, false)
 	}
-	w.renderPhoneWorkspaceBodyHost(c, wsHost, activeRP, args, popFrac <= 0.005)
 }
 
 func (w *Controller) renderRightPanelExistingSideChatsSection(c *ui.Context, rc *rightPanelRenderCtx, sheet bool) {

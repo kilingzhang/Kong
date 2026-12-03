@@ -359,7 +359,8 @@ func (a *Controller) SyncAgentAttachments() {
 		sv := a.State.EnsureSessionView(sid)
 		sv.Hydration.LastViewedAt = now
 		sv.StopDetachTimer()
-		if !sv.Hydration.Hydrated {
+		useAsyncCache := a.Host.RuntimeReady() && !a.gwMgr.IsInlineTestGateway() && !sv.Hydration.Hydrated && a.gwMgr.HasClientCacheStore()
+		if !sv.Hydration.Hydrated && !useAsyncCache {
 			a.gwMgr.HydrateSessionFromClientCache(sid)
 		}
 		if a.State.Attached[sid] {
@@ -387,35 +388,66 @@ func (a *Controller) SyncAgentAttachments() {
 			if a.Host.RuntimeReady() && ownerSID != gateway.LocalServerID {
 				a.gwMgr.WakeIdleRemoteHostConnect(ownerSID)
 			}
+			if useAsyncCache {
+				sessionID := sid
+				seq := sv.Hydration.AttachSeq
+				a.gwMgr.HydrateSessionFromClientCacheAsync(sessionID, func(hydrated bool) {
+					view := a.State.EnsureSessionView(sessionID)
+					if view.Hydration.AttachSeq == seq && hydrated {
+						a.Host.InvalidateAllWindows()
+					}
+				})
+			}
 			continue
 		}
 		a.State.Attached[sid] = true
 		sv.Hydration.AttachSeq++
-		hydrate := sv.needsHistoryHydrate()
-		if a.Host.RuntimeReady() && ownerSID != gateway.LocalServerID && hydrate && a.hasInFlightRemoteAttachForServer(ownerSID, sid) {
+		if useAsyncCache {
 			sessionID := sid
 			seq := sv.Hydration.AttachSeq
-			gen := a.gwMgr.ServerGenFor(ownerSID)
-			if !sv.Hydration.Hydrated {
-				sv.Hydration.Hydrating = true
-				sv.ContentSeq++
-				a.Host.InvalidateAllWindows()
-			}
-			sv.Hydration.AttachDebounceTimer = time.AfterFunc(remoteAgentSwitchDebounce, func() {
-				mygo.RunOnMain(func() {
-					view := a.State.EnsureSessionView(sessionID)
-					view.Hydration.AttachDebounceTimer = nil
-					if a.gwMgr.ServerGenFor(ownerSID) != gen || !a.State.Attached[sessionID] || view.Hydration.AttachSeq != seq {
-						return
-					}
-					a.AgentAttachSession(sessionID, view.needsHistoryHydrate())
-				})
+			sv.Hydration.Hydrating = true
+			a.Host.InvalidateAllWindows()
+			a.gwMgr.HydrateSessionFromClientCacheAsync(sessionID, func(hydrated bool) {
+				view := a.State.EnsureSessionView(sessionID)
+				if !a.State.Attached[sessionID] || view.Hydration.AttachSeq != seq {
+					return
+				}
+				view.Hydration.Hydrating = false
+				if hydrated {
+					a.Host.InvalidateAllWindows()
+				}
+				a.finishSessionAttachAfterCache(sessionID, ownerSID, view, seq)
 			})
 			continue
 		}
-		a.AgentAttachSession(sid, hydrate)
+		a.finishSessionAttachAfterCache(sid, ownerSID, sv, sv.Hydration.AttachSeq)
 	}
 	a.syncPendingMetaAttachments(pendingMetaDesired)
+}
+
+func (a *Controller) finishSessionAttachAfterCache(sid, ownerSID string, sv *SessionView, seq uint64) {
+	hydrate := sv.needsHistoryHydrate()
+	if a.Host.RuntimeReady() && ownerSID != gateway.LocalServerID && hydrate && a.hasInFlightRemoteAttachForServer(ownerSID, sid) {
+		sessionID := sid
+		gen := a.gwMgr.ServerGenFor(ownerSID)
+		if !sv.Hydration.Hydrated {
+			sv.Hydration.Hydrating = true
+			sv.ContentSeq++
+			a.Host.InvalidateAllWindows()
+		}
+		sv.Hydration.AttachDebounceTimer = time.AfterFunc(remoteAgentSwitchDebounce, func() {
+			mygo.RunOnMain(func() {
+				view := a.State.EnsureSessionView(sessionID)
+				view.Hydration.AttachDebounceTimer = nil
+				if a.gwMgr.ServerGenFor(ownerSID) != gen || !a.State.Attached[sessionID] || view.Hydration.AttachSeq != seq {
+					return
+				}
+				a.AgentAttachSession(sessionID, view.needsHistoryHydrate())
+			})
+		})
+		return
+	}
+	a.AgentAttachSession(sid, hydrate)
 }
 
 func (a *Controller) syncInlineTestAttachments(desired, pendingMetaDesired, keepAttached map[string]struct{}, pinsReleased bool) bool {

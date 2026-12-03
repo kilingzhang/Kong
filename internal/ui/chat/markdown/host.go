@@ -8,12 +8,25 @@ import (
 	"kong/locales"
 )
 
+type shellCmdCacheKey struct {
+	lang string
+	len  int
+	hash uint64
+}
+
+type shellCmdCacheVal struct {
+	code string
+	cmd  string
+	ok   bool
+}
+
 // Controller owns shared interactive Markdown behavior for chat and preview views:
 // shell code-block run buttons, rich inline tokens, and inline media cards/playback.
 type Controller struct {
-	host        Host
-	InlineVideo InlineVideoState
-	inlineStats map[string]inlineMediaStat
+	host         Host
+	InlineVideo  InlineVideoState
+	inlineStats  map[string]inlineMediaStat
+	shellCmdMemo map[shellCmdCacheKey]shellCmdCacheVal
 }
 
 // New constructs a Markdown Controller backed by host.

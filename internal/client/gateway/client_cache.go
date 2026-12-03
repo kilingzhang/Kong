@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	clientCacheIndexSaveDebounce   = 1500 * time.Millisecond
-	clientCacheSessionSaveDebounce = 800 * time.Millisecond
+	clientCacheIndexSaveDebounce     = 1500 * time.Millisecond
+	clientCacheSessionSaveDebounce   = 800 * time.Millisecond
+	clientCacheStreamingSaveDebounce = 4 * time.Second
 )
 
 type ClientCacheRuntime struct {
@@ -24,6 +25,16 @@ type ClientCacheRuntime struct {
 	Store         clientcache.Store
 	IndexTimers   map[string]*time.Timer
 	SessionTimers map[string]*time.Timer
+}
+
+func (g *Manager) HasClientCacheStore() bool {
+	if g == nil {
+		return false
+	}
+	g.rt.Cache.Mu.Lock()
+	ok := g.rt.Cache.Store != nil
+	g.rt.Cache.Mu.Unlock()
+	return ok
 }
 
 func (g *Manager) InitClientCache() {
@@ -34,7 +45,47 @@ func (g *Manager) InitClientCache() {
 	if dir == "" {
 		return
 	}
-	g.InitClientCacheAt(filepath.Join(dir, clientcache.FileName))
+	dbPath := filepath.Join(dir, clientcache.FileName)
+	if !g.host.IsDesktopPlatform() && g.host.IsRuntimeReady() {
+		go g.initClientCacheAsync(dbPath)
+		return
+	}
+	g.InitClientCacheAt(dbPath)
+}
+
+func (g *Manager) initClientCacheAsync(dbPath string) {
+	if g == nil || strings.TrimSpace(dbPath) == "" {
+		return
+	}
+	st, err := clientcache.Open(dbPath)
+	if err != nil {
+		return
+	}
+	if g.host.IsAllowQuit() {
+		_ = st.Close()
+		return
+	}
+	g.rt.Cache.Mu.Lock()
+	if g.rt.Cache.Store != nil {
+		_ = g.rt.Cache.Store.Close()
+	}
+	g.rt.Cache.Store = st
+	g.rt.Cache.Mu.Unlock()
+
+	entries, err := st.LoadNodeIndexes()
+	if err != nil || len(entries) == 0 || g.host.IsAllowQuit() {
+		return
+	}
+	g.host.PostHubUIUpdate(func() {
+		if g.host.IsAllowQuit() {
+			return
+		}
+		if g.applyLoadedNodeIndexes(entries) {
+			g.RebuildMergedAgentIndex()
+			g.host.SetAgentIndexLoaded(true)
+			g.host.InvalidateAllWindows()
+		}
+	})
 }
 
 func (g *Manager) InitClientCacheAt(dbPath string) {
@@ -56,6 +107,13 @@ func (g *Manager) InitClientCacheAt(dbPath string) {
 	if err != nil || len(entries) == 0 {
 		return
 	}
+	if g.applyLoadedNodeIndexes(entries) {
+		g.RebuildMergedAgentIndex()
+		g.host.SetAgentIndexLoaded(true)
+	}
+}
+
+func (g *Manager) applyLoadedNodeIndexes(entries []clientcache.CachedNodeIndex) bool {
 	loadedAny := false
 	g.rt.Mu.Lock()
 	if g.rt.Nodes == nil {
@@ -67,7 +125,7 @@ func (g *Manager) InitClientCacheAt(dbPath string) {
 			continue
 		}
 		if id == LocalServerID {
-			if g.rt.LocalAgentIndex.Revision == 0 {
+			if g.rt.LocalAgentIndex.Revision == 0 && len(g.rt.LocalAgentIndex.Projects) == 0 && len(g.rt.LocalAgentIndex.Sessions) == 0 {
 				g.rt.LocalAgentIndex = entry.AgentIndex
 				if strings.TrimSpace(g.srv.Status.InstanceID) == "" && strings.TrimSpace(entry.InstanceID) != "" {
 					g.srv.Status.InstanceID = strings.TrimSpace(entry.InstanceID)
@@ -81,7 +139,7 @@ func (g *Manager) InitClientCacheAt(dbPath string) {
 			node = &MeshNodeState{ServerConnState: ServerConnState{Gen: 1}}
 			g.rt.Nodes[id] = node
 		}
-		if node.AgentIndex.Revision == 0 {
+		if node.AgentIndex.Revision == 0 && len(node.AgentIndex.Projects) == 0 && len(node.AgentIndex.Sessions) == 0 {
 			node.AgentIndex = QualifyAgentIndex(id, entry.AgentIndex)
 			if strings.TrimSpace(node.Summary.ID) == "" {
 				node.Summary.ID = id
@@ -93,10 +151,7 @@ func (g *Manager) InitClientCacheAt(dbPath string) {
 		}
 	}
 	g.rt.Mu.Unlock()
-	if loadedAny {
-		g.RebuildMergedAgentIndex()
-		g.host.SetAgentIndexLoaded(true)
-	}
+	return loadedAny
 }
 
 func (g *Manager) CloseClientCache() {
@@ -231,6 +286,54 @@ func (g *Manager) HydrateSessionFromClientCache(sessionID string) bool {
 		return false
 	}
 	hyd, repairTurns := sanitizeHydrateTransientOverlays(cached.Hydrate)
+	return g.applyCachedSessionHydrate(sessionID, cached, hyd, repairTurns)
+}
+
+func (g *Manager) HydrateSessionFromClientCacheAsync(sessionID string, onDone func(hydrated bool)) {
+	if g == nil || strings.TrimSpace(sessionID) == "" {
+		if onDone != nil {
+			onDone(false)
+		}
+		return
+	}
+	g.rt.Cache.Mu.Lock()
+	st := g.rt.Cache.Store
+	g.rt.Cache.Mu.Unlock()
+	if st == nil {
+		if onDone != nil {
+			onDone(false)
+		}
+		return
+	}
+	sid := sessionID
+	go func() {
+		cached, ok, err := st.LoadSession(sid)
+		if err != nil || !ok || cached.Hydrate.Session.ID == "" {
+			g.host.PostHubUIUpdate(func() {
+				if onDone != nil {
+					onDone(false)
+				}
+			})
+			return
+		}
+		hyd, repairTurns := sanitizeHydrateTransientOverlays(cached.Hydrate)
+		g.host.PostHubUIUpdate(func() {
+			sv := g.host.LookupSessionCore(sid)
+			if sv != nil && sv.Hydration.Hydrated {
+				if onDone != nil {
+					onDone(true)
+				}
+				return
+			}
+			applied := g.applyCachedSessionHydrate(sid, cached, hyd, repairTurns)
+			if onDone != nil {
+				onDone(applied)
+			}
+		})
+	}()
+}
+
+func (g *Manager) applyCachedSessionHydrate(sessionID string, cached clientcache.CachedSessionHydrate, hyd agentproto.HydrateResult, repairTurns map[string]bool) bool {
 	if liveSess, ok := g.host.FindSession(sessionID); ok && liveSess.Status != "" && !liveSess.HasActiveWork() {
 		// The live server index already reports this session settled; do not
 		// flash a stale running state from an older mid-turn disk snapshot while
@@ -345,7 +448,11 @@ func (g *Manager) ScheduleClientCacheSaveSession(sessionID string) {
 		prev.Stop()
 	}
 	sid := sessionID
-	g.rt.Cache.SessionTimers[sid] = time.AfterFunc(clientCacheSessionSaveDebounce, func() {
+	debounce := clientCacheSessionSaveDebounce
+	if sv := g.host.LookupSessionCore(sid); sv != nil && (sv.Status == "running" || sv.ActiveTurnID != "") {
+		debounce = clientCacheStreamingSaveDebounce
+	}
+	g.rt.Cache.SessionTimers[sid] = time.AfterFunc(debounce, func() {
 		g.RunHubUIUpdate(func() {
 			g.FlushClientCacheSaveSessionOnMain(sid)
 		})

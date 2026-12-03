@@ -84,6 +84,7 @@ type SessionView interface {
 type Controller struct {
 	host   Host
 	thumbs map[string]*ThumbEntry
+	memo   *toolCardMemo
 }
 
 // NewController constructs a toolcards controller backed by host.
@@ -91,6 +92,7 @@ func NewController(host Host) *Controller {
 	return &Controller{
 		host:   host,
 		thumbs: make(map[string]*ThumbEntry),
+		memo:   newToolCardMemo(),
 	}
 }
 

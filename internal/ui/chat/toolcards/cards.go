@@ -79,8 +79,10 @@ func renderToolCardFloatingActions(c *ui.Context, o floatActionsOpts) {
 	if c.Theme().Dark {
 		shadowA = 0.10
 	}
-	actsRow.Background(ct.FloatBg).Border(0.5, ct.Sep).
-		Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, shadowA))
+	actsRow.Background(ct.FloatBg).Border(0.5, ct.Sep)
+	if !kit.UsesTouchControls(c) {
+		actsRow.Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, shadowA))
+	}
 	if kit.MotionContextDisabled(c) {
 		if showActs {
 			actsRow.Opacity(1)
@@ -447,13 +449,7 @@ func CommandClamped(cmd string) bool {
 
 // CountSearchMatches counts matched lines inside search command output.
 func CountSearchMatches(output string) int {
-	n := 0
-	for _, l := range kit.SplitLines(output) {
-		if parseSearchOutputLine(l, "").isMatch {
-			n++
-		}
-	}
-	return n
+	return countSearchMatchesFast(output)
 }
 
 // CollectListEntries trims non-empty lines from list_files command output.

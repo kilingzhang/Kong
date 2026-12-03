@@ -483,7 +483,12 @@ func (s *Controller) renderAgentSidebarFamilyRows(c *ui.Context, args agentSideb
 	if n == 0 {
 		return
 	}
-	canVirtualize := n > 20 && args.viewH > 0 && s.shelves.Drag.SessionID == ""
+	touchUI := s.h.UseTouchUI(c)
+	virtThresh := 20
+	if touchUI {
+		virtThresh = 10
+	}
+	canVirtualize := n > virtThresh && args.viewH > 0 && s.shelves.Drag.SessionID == ""
 	if canVirtualize && s.search.RenamingSessionID != "" {
 		for i := range args.families {
 			if familyContainsSession(args.families[i], s.search.RenamingSessionID) {
@@ -503,8 +508,14 @@ func (s *Controller) renderAgentSidebarFamilyRows(c *ui.Context, args agentSideb
 		return
 	}
 
-	tops := make([]float32, n)
-	heights := make([]float32, n)
+	if cap(s.shelves.virtTopsBuf) < n {
+		s.shelves.virtTopsBuf = make([]float32, n)
+	}
+	if cap(s.shelves.virtHeightsBuf) < n {
+		s.shelves.virtHeightsBuf = make([]float32, n)
+	}
+	tops := s.shelves.virtTopsBuf[:n]
+	heights := s.shelves.virtHeightsBuf[:n]
 	var cur float32
 	for i := range args.families {
 		if i > 0 {
@@ -516,6 +527,9 @@ func (s *Controller) renderAgentSidebarFamilyRows(c *ui.Context, args agentSideb
 	}
 	totalH := cur
 	overscan := max(float32(280), args.viewH*0.55)
+	if touchUI {
+		overscan = max(float32(140), args.viewH*0.25)
+	}
 	relTop := args.scrollY - args.rowsTopY - overscan
 	relBot := args.scrollY + args.viewH - args.rowsTopY + overscan
 	if relBot <= 0 || relTop >= totalH {

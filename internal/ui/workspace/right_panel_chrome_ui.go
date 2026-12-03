@@ -50,27 +50,30 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 		}
 	}
 
-	options := w.buildRightPanelLauncherOptions(rpLauncherArgs{
-		tx:        tx,
-		rpID:      blk.ID,
-		rp:        rp,
-		ownerChat: ownerChat,
-		sum:       sum,
-		hasProj:   hasProj,
-		sid:       sid,
-		root:      root,
-	})
-	touch := w.UseTouchUI(c)
-	if !w.IsDesktopPlatform() {
-		filtered := make([]rpLauncherOption, 0, len(options))
-		for _, opt := range options {
-			if !opt.available && opt.kind == RPKindDevice {
-				continue
+	var options []rpLauncherOption
+	if rp.ActiveSurfaceID == "" || rp.AddMenuOpen || kit.PhoneSheetShown(c, "rp-add-pop-"+blk.ID) {
+		options = w.buildRightPanelLauncherOptions(rpLauncherArgs{
+			tx:        tx,
+			rpID:      blk.ID,
+			rp:        rp,
+			ownerChat: ownerChat,
+			sum:       sum,
+			hasProj:   hasProj,
+			sid:       sid,
+			root:      root,
+		})
+		if !w.IsDesktopPlatform() {
+			filtered := make([]rpLauncherOption, 0, len(options))
+			for _, opt := range options {
+				if !opt.available && opt.kind == RPKindDevice {
+					continue
+				}
+				filtered = append(filtered, opt)
 			}
-			filtered = append(filtered, opt)
+			options = filtered
 		}
-		options = filtered
 	}
+	touch := w.UseTouchUI(c)
 
 	headerActionTone := p.Muted
 	if w.host.Material() == 0 && w.host.InterfacePrefs().GlassPanes {

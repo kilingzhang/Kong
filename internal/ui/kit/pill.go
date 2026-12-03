@@ -419,13 +419,20 @@ func RenderPillSwap(c *ui.Context, key, identity string, disableMotion bool, ren
 	u := PillFluidEase(clamp01f(float32(raw)))
 	c.AnimationFrame()
 	prevFn := st.prevRender
+	noBlur := UsesTouchControls(c)
 	wrap.Children(func() {
-		ui.Box(c).Absolute().Left(0).Top(0).IgnoreInput(true).AccessHidden(true).
-			Opacity(1-u).Translate(0, -5*u).Blur(2.5 * u).
-			Children(func() { prevFn(c) })
-		ui.Box(c).MinWidth(0).
-			Opacity(u).Translate(0, 5*(1-u)).Blur(2.5 * (1 - u)).
-			Children(func() { renderFn(c) })
+		oldEl := ui.Box(c).Absolute().Left(0).Top(0).IgnoreInput(true).AccessHidden(true).
+			Opacity(1-u).Translate(0, -5*u)
+		if !noBlur {
+			oldEl.Blur(2.5 * u)
+		}
+		oldEl.Children(func() { prevFn(c) })
+		newEl := ui.Box(c).MinWidth(0).
+			Opacity(u).Translate(0, 5*(1-u))
+		if !noBlur {
+			newEl.Blur(2.5 * (1 - u))
+		}
+		newEl.Children(func() { renderFn(c) })
 	})
 	return wrap
 }
@@ -553,6 +560,7 @@ func RenderPillRollingNumber(c *ui.Context, key string, value int, color ui.Colo
 			curDist := col.targetStep - pos
 			prevDist := col.prevStep - pos
 			settling := !disableMotion && math.Abs(float64(curDist)) >= 0.01 && math.Abs(float64(prevDist)) < 1.15
+			noBlur := UsesTouchControls(c)
 			colEl.Children(func() {
 				if !settling {
 					ui.Box(c).Fill().Center().Children(func() {
@@ -563,20 +571,26 @@ func RenderPillRollingNumber(c *ui.Context, key string, value int, color ui.Colo
 				}
 				prevOp := clamp01f(1 - float32(math.Abs(float64(prevDist))))
 				if prevOp > 0.01 {
-					ui.Box(c).Absolute().Left(0).Right(0).Top(0).Height(20).Center().
-						Translate(0, prevDist*18).Opacity(prevOp).Blur(min(float32(2), float32(math.Abs(float64(prevDist)))*1.5)).
-						Children(func() {
-							ui.Text(c, strconv.Itoa(col.prevDigit)).FontSize(13).FontWeight(600).
-								TextColor(color).FontFeatures("tnum").SingleLine()
-						})
-				}
-				curOp := clamp01f(1 - float32(math.Abs(float64(curDist))))
-				ui.Box(c).Absolute().Left(0).Right(0).Top(0).Height(20).Center().
-					Translate(0, curDist*18).Opacity(curOp).Blur(min(float32(2), float32(math.Abs(float64(curDist)))*1.5)).
-					Children(func() {
-						ui.Text(c, strconv.Itoa(col.digit)).FontSize(13).FontWeight(600).
+					oldBox := ui.Box(c).Absolute().Left(0).Right(0).Top(0).Height(20).Center().
+						Translate(0, prevDist*18).Opacity(prevOp)
+					if !noBlur {
+						oldBox.Blur(min(float32(2), float32(math.Abs(float64(prevDist)))*1.5))
+					}
+					oldBox.Children(func() {
+						ui.Text(c, strconv.Itoa(col.prevDigit)).FontSize(13).FontWeight(600).
 							TextColor(color).FontFeatures("tnum").SingleLine()
 					})
+				}
+				curOp := clamp01f(1 - float32(math.Abs(float64(curDist))))
+				curBox := ui.Box(c).Absolute().Left(0).Right(0).Top(0).Height(20).Center().
+					Translate(0, curDist*18).Opacity(curOp)
+				if !noBlur {
+					curBox.Blur(min(float32(2), float32(math.Abs(float64(curDist)))*1.5))
+				}
+				curBox.Children(func() {
+					ui.Text(c, strconv.Itoa(col.digit)).FontSize(13).FontWeight(600).
+						TextColor(color).FontFeatures("tnum").SingleLine()
+				})
 			})
 		}
 		ui.Text(c, "%").FontSize(13).FontWeight(600).TextColor(color).FontFeatures("tnum").SingleLine()
@@ -658,7 +672,11 @@ func RenderPillInlineTextOrMarquee(c *ui.Context, o PillMarqueeOpts) {
 	case phase >= pillMarqueePauseMs+travelMs && phase < 2.0*pillMarqueePauseMs+travelMs:
 		c.After(time.Duration(max(16.0, 2.0*pillMarqueePauseMs+travelMs-phase)) * time.Millisecond)
 	default:
-		c.AnimationFrame()
+		if UsesTouchControls(c) {
+			c.After(33 * time.Millisecond)
+		} else {
+			c.AnimationFrame()
+		}
 	}
 
 	trackW := float32(math.Ceil(float64(totalW))) + 8

@@ -202,10 +202,32 @@ func (r *Controller) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibr
 			runningByBundle[strings.ToLower(g.bundleID)] = g
 		}
 	}
-	ui.Scroll(c.Key("rd-app-left-all-scroll")).TrackScroll(&st.appStage.appAllScroll).Grow(1).FillWidth().MinHeight(0).Children(func() {
+	sc := ui.Scroll(c.Key("rd-app-left-all-scroll")).TrackScroll(&st.appStage.appAllScroll).Grow(1).FillWidth().MinHeight(0)
+	scViewH := sc.LayoutBounds().H
+	sc.Children(func() {
 		ui.Column(c).FillWidth().Gap(3).Children(func() {
-			for idx, item := range allApps {
-				appEntry := item
+			type rdSideRowMetricKey struct{}
+			rm := ui.Local(c.Root(), rdSideRowMetricKey{}, func() float32 { return 0 })
+			rowH := *rm
+			if rowH < 32 {
+				rowH = 42
+			}
+			firstRow, lastRow := 0, len(allApps)
+			var topPadH, botPadH float32
+			if len(allApps) > 40 && scViewH > 0 {
+				var active bool
+				firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(st.appStage.appAllScroll.Y, scViewH, 0, rowH, 3, len(allApps), max(float32(220), scViewH*0.5))
+				if active && firstRow == lastRow && topPadH > 0 {
+					ui.Box(c.Key("rd-side-vpad-all")).FillWidth().Height(topPadH).Shrink(0)
+					return
+				}
+			}
+			if topPadH > 0 {
+				ui.Box(c.Key("rd-side-vpad-top")).FillWidth().Height(topPadH).Shrink(0)
+			}
+			measured := false
+			for idx := firstRow; idx < lastRow; idx++ {
+				appEntry := allApps[idx]
 				iconKey := appEntry.BundleID
 				if iconKey == "" {
 					iconKey = appEntry.Name
@@ -254,6 +276,15 @@ func (r *Controller) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibr
 						r.remoteDesktopOpenRemoteApp(appEntry)
 					}
 				})
+				if !measured {
+					if h := rowBtn.LayoutBounds().H; h >= 32 && h <= 80 {
+						*rm = h
+						measured = true
+					}
+				}
+			}
+			if botPadH > 0 {
+				ui.Box(c.Key("rd-side-vpad-bot")).FillWidth().Height(botPadH).Shrink(0)
 			}
 		})
 	})

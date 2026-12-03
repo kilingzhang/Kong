@@ -45,7 +45,35 @@ func (s *Controller) resolveMobilePresetThemes() []prefs.AppTheme {
 	return out
 }
 
-func themeSwatchPalette(th prefs.AppTheme) kit.Palette {
+type swatchPaletteSlotKey struct {
+	id         string
+	appearance string
+}
+
+type swatchPaletteEntry struct {
+	bg      string
+	fg      string
+	cursor  string
+	palette kit.Palette
+}
+
+func themeSwatchPalette(c *ui.Context, th prefs.AppTheme) kit.Palette {
+	if c == nil || !c.Root().Valid() {
+		return computeThemeSwatchPalette(th)
+	}
+	entry := ui.Local(c.Root(), swatchPaletteSlotKey{id: th.ID, appearance: th.Appearance}, func() swatchPaletteEntry {
+		return swatchPaletteEntry{}
+	})
+	if entry.bg != th.Source.Background || entry.fg != th.Source.Foreground || entry.cursor != th.Source.Cursor || entry.palette.Canvas.A == 0 {
+		entry.bg = th.Source.Background
+		entry.fg = th.Source.Foreground
+		entry.cursor = th.Source.Cursor
+		entry.palette = computeThemeSwatchPalette(th)
+	}
+	return entry.palette
+}
+
+func computeThemeSwatchPalette(th prefs.AppTheme) kit.Palette {
 	dark := th.Appearance == "dark"
 	p := kit.Colors(dark)
 	bg := ui.Hex(th.Source.Background)
@@ -131,7 +159,7 @@ func (s *Controller) renderMobilePresetThemeCard(c *ui.Context, p kit.Palette, t
 	f := &prefDoc.Interface
 	_, _, _, mMotion, _ := s.host.AppearanceMirrors()
 	thDark := th.Appearance == "dark"
-	tp := themeSwatchPalette(th)
+	tp := themeSwatchPalette(c, th)
 
 	btn := ui.ButtonBase(c.Key("mobile-preset-theme-"+th.ID)).
 		Grow(1).Basis(0).MinWidth(0).Column().AlignItems(ui.Stretch).

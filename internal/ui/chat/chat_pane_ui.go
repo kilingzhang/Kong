@@ -67,7 +67,7 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 		}
 
 		colMaxW := a.Host.AgentChatColumnMaxWidth(paneW)
-		a.resetTurnHeightCacheIfMetricsChanged(c, pv, colMaxW)
+		a.resetTurnHeightCacheIfMetricsChanged(c, pv, sv, colMaxW)
 		sidePad := float32(16)
 		lane := a.Host.ResolveTDChatLane(c, blk, paneW, sidePad, colMaxW)
 		rc.Sv = sv
@@ -124,7 +124,7 @@ func (a *Controller) turnHeightsTranslationSig() uint8 {
 	return sig
 }
 
-func (a *Controller) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *PaneView, colMaxW float32) {
+func (a *Controller) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *PaneView, sv *SessionView, colMaxW float32) {
 	fontSz, lineHt, touchMode := a.Host.ContentFontSize(), a.Host.ProseLineHeight(), kit.UsesTouchControls(c)
 	if !a.Host.IsDesktopPlatform() {
 		touchMode = true
@@ -136,6 +136,10 @@ func (a *Controller) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *Pan
 		pv.MdLayout.turnHeightsTransSig != transSig ||
 		pv.MdLayout.turnHeightsTouch != touchMode {
 		pv.MdLayout.clearTurnHeightCache()
+		if sv != nil {
+			clear(sv.Disclosures.UserMsgMeasured)
+			clear(sv.Disclosures.UserMsgOverflow)
+		}
 		pv.MdLayout.turnHeightsW = colMaxW
 		pv.MdLayout.turnHeightsFontSize = fontSz
 		pv.MdLayout.turnHeightsLineHeight = lineHt

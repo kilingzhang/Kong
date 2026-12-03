@@ -332,34 +332,33 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 				s.h.OpenProjectPicker("")
 			})
 			if s.h.HasRemoteHosts() {
-				folderIc := kit.AgentFolderPlusIcon
-				remoteIc := kit.SidebarMachineIcon
-				addItems := []kit.ActionSheetItem{{
-					Label: tx.AgentAddProject(),
-					Icon:  &folderIc,
-					Run: func() {
-						s.search.ProjectFilterOpen = false
-						s.h.OpenProjectPicker("")
-					},
-				}}
-				for _, rec := range s.h.RemoteHosts() {
-					hostRec := rec
-					if hostRec.Disabled {
-						continue
-					}
-					if !hostRec.Connected {
-						continue
-					}
-					addItems = append(addItems, kit.ActionSheetItem{
-						Label: tx.RemoteOpenFolderOnHost(kit.DisplayHostLabel(hostRec.Label)),
-						Icon:  &remoteIc,
+				s.h.AttachAdaptiveContextMenuLazy(c, p, addBtn, "sidebar-add-project-actions", tx.AgentAddProject(), func() []kit.ActionSheetItem {
+					folderIc := kit.AgentFolderPlusIcon
+					remoteIc := kit.SidebarMachineIcon
+					addItems := []kit.ActionSheetItem{{
+						Label: tx.AgentAddProject(),
+						Icon:  &folderIc,
 						Run: func() {
 							s.search.ProjectFilterOpen = false
-							s.h.OpenRemoteProjectPicker(hostRec.ID, "")
+							s.h.OpenProjectPicker("")
 						},
-					})
-				}
-				s.h.AttachAdaptiveContextMenu(c, p, addBtn, "sidebar-add-project-actions", tx.AgentAddProject(), addItems)
+					}}
+					for _, rec := range s.h.RemoteHosts() {
+						hostRec := rec
+						if hostRec.Disabled || !hostRec.Connected {
+							continue
+						}
+						addItems = append(addItems, kit.ActionSheetItem{
+							Label: tx.RemoteOpenFolderOnHost(kit.DisplayHostLabel(hostRec.Label)),
+							Icon:  &remoteIc,
+							Run: func() {
+								s.search.ProjectFilterOpen = false
+								s.h.OpenRemoteProjectPicker(hostRec.ID, "")
+							},
+						})
+					}
+					return addItems
+				})
 			}
 		}
 

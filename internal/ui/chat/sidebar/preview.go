@@ -12,7 +12,59 @@ import (
 )
 
 type sidebarPreviewRequests struct {
-	hover *sidebarHoverCardRequest
+	hover          *sidebarHoverCardRequest
+	frameReady     bool
+	surf           kit.AgentSurfaceSpec
+	sideTones      kit.AgentSidebarTones
+	statusColors   kit.SidebarSessionColors
+	glass          bool
+	phoneRoot      bool
+	motionDisabled bool
+	swipeGate      int8 // 0=unset, 1=false, 2=true
+	nextTimer      time.Duration
+}
+
+func (pr *sidebarPreviewRequests) ensureFrame(s *Controller, c *ui.Context, t *ui.Theme, p kit.Palette) {
+	if pr == nil || pr.frameReady {
+		return
+	}
+	pr.surf = s.h.AgentSurfaces(t, p)
+	pr.sideTones = kit.AgentSidebarTextTones(t, p)
+	pr.statusColors = kit.SidebarSessionStatusColors(t.Dark)
+	pr.glass = s.h.Material() == 0
+	pr.phoneRoot = s.h.UsesPhoneSessionRoot()
+	pr.motionDisabled = kit.MotionDisabled(s.h.Motion(), c)
+	pr.frameReady = true
+}
+
+func (pr *sidebarPreviewRequests) initSwipeGate(gated bool) {
+	if pr == nil {
+		return
+	}
+	if gated {
+		pr.swipeGate = 2
+	} else {
+		pr.swipeGate = 1
+	}
+}
+
+func (pr *sidebarPreviewRequests) observeTimer(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	if pr.nextTimer == 0 || d < pr.nextTimer {
+		pr.nextTimer = d
+	}
+}
+
+func (pr *sidebarPreviewRequests) flushTimer(c *ui.Context) {
+	if pr == nil || pr.nextTimer <= 0 || c == nil {
+		return
+	}
+	if pr.swipeGate == 2 || kit.MobileBackdropFrozen(c) || c.WindowHidden() {
+		return
+	}
+	c.After(pr.nextTimer)
 }
 
 type sidebarHoverCardRequest struct {

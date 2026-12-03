@@ -647,61 +647,104 @@ func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFr
 
 func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffortFrameCtx, anchor, panel ui.Element) {
 	surf, tx, props, st := fc.Surf, fc.Tx, fc.props, fc.st
-	railW := float32(138)
-	measureRailLabel := func(lbl string) {
-		if lbl == "" {
-			return
-		}
-		w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: 12, Weight: 600})
-		if need := w + 70; need > railW {
-			railW = need
-		}
-	}
-	measureRailLabel(tx.AgentModelFavorites())
-	if fc.hasOrchestrations {
-		measureRailLabel(tx.ComposerPickerOrchestration())
-	}
-	for _, ag := range fc.agents {
-		measureRailLabel(ag.Label)
-	}
-	if railW > 180 {
-		railW = 180
-	}
-
 	winW, winH := c.Size()
-	panelMaxH := min(float32(396), max(float32(256), winH*0.58))
-	panelMaxW := max(float32(512), min(float32(840), winW-24))
-	panelW := max(float32(512), railW+374)
-	for _, row := range fc.visibleRows {
-		lblW, _ := c.MeasureText(0, ui.Span{Text: row.Label, Size: 12.5, Weight: 600})
-		textW := lblW
-		if row.Subtitle != "" {
-			if subW, _ := c.MeasureText(0, ui.Span{Text: row.Subtitle, Size: 11}); subW > textW {
-				textW = subW
+	type modelSplitWidthCacheKey struct{ keyID string }
+	type modelSplitWidthCache struct {
+		agentsLen     int
+		firstAgent    string
+		rowsLen       int
+		firstRow      string
+		lastRow       string
+		hasOrc        bool
+		hasConfigOrc  bool
+		railW         float32
+		rawPanelW     float32
+	}
+	wCache := ui.Local(c.Root(), modelSplitWidthCacheKey{keyID: fc.KeyID}, func() modelSplitWidthCache {
+		return modelSplitWidthCache{}
+	})
+	firstAg, firstRow, lastRow := "", "", ""
+	if len(fc.agents) > 0 {
+		firstAg = fc.agents[0].Label
+	}
+	if len(fc.visibleRows) > 0 {
+		firstRow = fc.visibleRows[0].Label
+		lastRow = fc.visibleRows[len(fc.visibleRows)-1].Label
+	}
+	hasCfgOrc := props.onConfigureOrchestration != nil
+	if wCache.rawPanelW <= 0 ||
+		wCache.agentsLen != len(fc.agents) ||
+		wCache.firstAgent != firstAg ||
+		wCache.rowsLen != len(fc.visibleRows) ||
+		wCache.firstRow != firstRow ||
+		wCache.lastRow != lastRow ||
+		wCache.hasOrc != fc.hasOrchestrations ||
+		wCache.hasConfigOrc != hasCfgOrc {
+		railW := float32(138)
+		measureRailLabel := func(lbl string) {
+			if lbl == "" {
+				return
+			}
+			w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: 12, Weight: 600})
+			if need := w + 70; need > railW {
+				railW = need
 			}
 		}
-		rowNeed := railW + 122 + textW
-		if row.IsOrchestration && props.onConfigureOrchestration != nil {
-			rowNeed += 28
+		measureRailLabel(tx.AgentModelFavorites())
+		if fc.hasOrchestrations {
+			measureRailLabel(tx.ComposerPickerOrchestration())
 		}
-		if row.ShowAgent && row.AgentLabel != "" {
-			agW, _ := c.MeasureText(0, ui.Span{Text: row.AgentLabel, Size: 10.5})
-			rowNeed += agW + 6
+		for _, ag := range fc.agents {
+			measureRailLabel(ag.Label)
 		}
-		if agentSliceHasModality(row.Modalities, "image") {
-			rowNeed += 20
+		if railW > 180 {
+			railW = 180
 		}
-		if agentSliceHasModality(row.Modalities, "audio") {
-			rowNeed += 20
+
+		rawPanelW := max(float32(512), railW+374)
+		for _, row := range fc.visibleRows {
+			lblW, _ := c.MeasureText(0, ui.Span{Text: row.Label, Size: 12.5, Weight: 600})
+			textW := lblW
+			if row.Subtitle != "" {
+				if subW, _ := c.MeasureText(0, ui.Span{Text: row.Subtitle, Size: 11}); subW > textW {
+					textW = subW
+				}
+			}
+			rowNeed := railW + 122 + textW
+			if row.IsOrchestration && hasCfgOrc {
+				rowNeed += 28
+			}
+			if row.ShowAgent && row.AgentLabel != "" {
+				agW, _ := c.MeasureText(0, ui.Span{Text: row.AgentLabel, Size: 10.5})
+				rowNeed += agW + 6
+			}
+			if agentSliceHasModality(row.Modalities, "image") {
+				rowNeed += 20
+			}
+			if agentSliceHasModality(row.Modalities, "audio") {
+				rowNeed += 20
+			}
+			rowNeed += 26
+			if rowNeed > rawPanelW {
+				rawPanelW = rowNeed
+			}
 		}
-		rowNeed += 26
-		if rowNeed > panelW {
-			panelW = rowNeed
+		*wCache = modelSplitWidthCache{
+			agentsLen:    len(fc.agents),
+			firstAgent:   firstAg,
+			rowsLen:      len(fc.visibleRows),
+			firstRow:     firstRow,
+			lastRow:      lastRow,
+			hasOrc:       fc.hasOrchestrations,
+			hasConfigOrc: hasCfgOrc,
+			railW:        railW,
+			rawPanelW:    rawPanelW,
 		}
 	}
-	if panelW > panelMaxW {
-		panelW = panelMaxW
-	}
+	railW := wCache.railW
+	panelMaxH := min(float32(396), max(float32(256), winH*0.58))
+	panelMaxW := max(float32(512), min(float32(840), winW-24))
+	panelW := min(wCache.rawPanelW, panelMaxW)
 	panel.Row().Width(panelW).MaxWidthPercent(95).MaxHeight(panelMaxH).AlignItems(ui.Stretch).Margin(4, 0, 4, 0).Padding(0).Gap(0).Radius(14).Clip().
 		Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
 		Shadow(0, 8, 26, 0, ui.RGBA(0, 0, 0, 0.24)).AttachEdgeMargin(10).

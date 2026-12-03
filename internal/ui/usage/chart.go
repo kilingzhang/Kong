@@ -212,6 +212,35 @@ type usageChartTooltipArgs struct {
 	py     float32
 }
 
+type usageChartSeriesCacheKey struct {
+	key string
+}
+
+type usageChartSeriesCache struct {
+	gen             uint64
+	summaryGen      uint64
+	metric          string
+	resolution      kongproto.Resolution
+	sinceTime       time.Time
+	untilTime       time.Time
+	sinceDay        string
+	untilDay        string
+	periodsLen      int
+	activeProvLen   int
+	totalTokens     int64
+	costUSD         float64
+	points          []usageChartPoint
+	series          []kongproto.ProviderKind
+	maxVal          float64
+	ticks           []float64
+	plotRect        ui.Rect
+	plotSeriesGen   uint64
+	plotSingle      bool
+	xs              []float64
+	ysByProv        map[kongproto.ProviderKind][]float64
+	pathsByProv     map[kongproto.ProviderKind][2]*ui.Path
+}
+
 type usageChartPlotArgs struct {
 	uv       usageViewCtx
 	spec     usageChartSpec
@@ -220,6 +249,7 @@ type usageChartPlotArgs struct {
 	ticks    []float64
 	maxVal   float64
 	hoverIdx int
+	cache    *usageChartSeriesCache
 }
 
 func (u *Controller) renderUsageChartTooltip(c *ui.Context, args usageChartTooltipArgs) {
@@ -302,55 +332,72 @@ func (u *Controller) paintUsageChartPlot(pt *ui.Painter, r ui.Rect, args usageCh
 	}
 
 	n := len(points)
-	xs := make([]float64, n)
-	for i := 0; i < n; i++ {
-		if n == 1 {
-			xs[i] = float64(r.X + r.W*0.5)
-		} else {
-			xs[i] = float64(r.X) + (float64(i)/float64(n-1))*float64(r.W)
+	sc := args.cache
+	if sc == nil || sc.plotSeriesGen != sc.gen || sc.plotRect != r || sc.plotSingle != spec.singleSeriesOnly || sc.pathsByProv == nil {
+		xs := make([]float64, n)
+		for i := 0; i < n; i++ {
+			if n == 1 {
+				xs[i] = float64(r.X + r.W*0.5)
+			} else {
+				xs[i] = float64(r.X) + (float64(i)/float64(n-1))*float64(r.W)
+			}
 		}
+		ysByProv := make(map[kongproto.ProviderKind][]float64, len(series))
+		pathsByProv := make(map[kongproto.ProviderKind][2]*ui.Path, len(series))
+		for _, prov := range series {
+			ys := make([]float64, n)
+			anyNonZero := false
+			for i, ptItem := range points {
+				val := ptItem.byProvider[prov]
+				if val > 0 {
+					anyNonZero = true
+				}
+				frac := 0.0
+				if maxVal > 0 {
+					frac = max(0, min(1, val/maxVal))
+				}
+				ys[i] = baseY - frac*usableH
+			}
+			if !anyNonZero && len(series) > 1 {
+				continue
+			}
+			linePath, areaPath := buildMonotoneSplinePaths(xs, ys, baseY)
+			ysByProv[prov] = ys
+			pathsByProv[prov] = [2]*ui.Path{linePath, areaPath}
+		}
+		if sc == nil {
+			sc = &usageChartSeriesCache{}
+		}
+		sc.xs = xs
+		sc.ysByProv = ysByProv
+		sc.pathsByProv = pathsByProv
+		sc.plotRect = r
+		sc.plotSeriesGen = sc.gen
+		sc.plotSingle = spec.singleSeriesOnly
 	}
 
 	for _, prov := range series {
-		ys := make([]float64, n)
-		anyNonZero := false
-		for i, ptItem := range points {
-			val := ptItem.byProvider[prov]
-			if val > 0 {
-				anyNonZero = true
-			}
-			frac := 0.0
-			if maxVal > 0 {
-				frac = max(0, min(1, val/maxVal))
-			}
-			ys[i] = baseY - frac*usableH
-		}
-		if !anyNonZero && len(series) > 1 {
+		paths, ok := sc.pathsByProv[prov]
+		if !ok {
 			continue
 		}
 		col := usageProviderSeriesColor(t, p, prov)
 		if spec.singleSeriesOnly {
 			col = p.Accent
 		}
-		linePath, areaPath := buildMonotoneSplinePaths(xs, ys, baseY)
-		pt.FillPath(areaPath, col.Alpha(0.12))
-		pt.StrokePath(linePath, 2.0, col)
+		pt.FillPath(paths[1], col.Alpha(0.12))
+		pt.StrokePath(paths[0], 2.0, col)
 	}
 
 	if hoverIdx >= 0 && hoverIdx < n {
-		cx := float32(xs[hoverIdx])
+		cx := float32(sc.xs[hoverIdx])
 		pt.Fill(ui.Rect{X: cx - 0.5, Y: r.Y + float32(plotTop), W: 1, H: float32(usableH)}, crossColor, 0)
-		ptItem := points[hoverIdx]
 		for _, prov := range series {
-			val := ptItem.byProvider[prov]
-			if val <= 0 && len(series) > 1 {
+			ys, ok := sc.ysByProv[prov]
+			if !ok {
 				continue
 			}
-			frac := 0.0
-			if maxVal > 0 {
-				frac = max(0, min(1, val/maxVal))
-			}
-			cy := float32(baseY - frac*usableH)
+			cy := float32(ys[hoverIdx])
 			col := usageProviderSeriesColor(t, p, prov)
 			if spec.singleSeriesOnly {
 				col = p.Accent
@@ -364,23 +411,56 @@ func (u *Controller) paintUsageChartPlot(pt *ui.Painter, r ui.Rect, args usageCh
 func (u *Controller) renderUsageProviderChart(c *ui.Context, uv usageViewCtx, spec usageChartSpec) {
 	p, tx := uv.p, uv.tx
 	isCost := spec.metric != "tokens"
-	points, series := usageBuildChartSeries(uv.win, uv.merged, spec.metric, tx)
+	sc := ui.Local(c.Root(), usageChartSeriesCacheKey{key: spec.key}, func() usageChartSeriesCache {
+		return usageChartSeriesCache{}
+	})
+	totTokens := uv.merged.Totals.Total()
+	if sc.gen == 0 ||
+		sc.summaryGen != u.HostData.SummaryGen ||
+		sc.metric != spec.metric ||
+		sc.resolution != uv.win.Resolution ||
+		!sc.sinceTime.Equal(uv.win.SinceTime) ||
+		!sc.untilTime.Equal(uv.win.UntilTime) ||
+		sc.sinceDay != uv.win.SinceDay ||
+		sc.untilDay != uv.win.UntilDay ||
+		sc.periodsLen != len(uv.merged.Periods) ||
+		sc.activeProvLen != len(uv.merged.ActiveProviders) ||
+		sc.totalTokens != totTokens ||
+		sc.costUSD != uv.merged.CostUSD {
+		points, series := usageBuildChartSeries(uv.win, uv.merged, spec.metric, tx)
+		peak := 0.0
+		for _, pt := range points {
+			for _, prov := range series {
+				if v := pt.byProvider[prov]; v > peak {
+					peak = v
+				}
+			}
+		}
+		maxVal, ticks := niceChartScale(peak, 4)
+		sc.gen++
+		sc.summaryGen = u.HostData.SummaryGen
+		sc.metric = spec.metric
+		sc.resolution = uv.win.Resolution
+		sc.sinceTime = uv.win.SinceTime
+		sc.untilTime = uv.win.UntilTime
+		sc.sinceDay = uv.win.SinceDay
+		sc.untilDay = uv.win.UntilDay
+		sc.periodsLen = len(uv.merged.Periods)
+		sc.activeProvLen = len(uv.merged.ActiveProviders)
+		sc.totalTokens = totTokens
+		sc.costUSD = uv.merged.CostUSD
+		sc.points = points
+		sc.series = series
+		sc.maxVal = maxVal
+		sc.ticks = ticks
+	}
+	points, series, maxVal, ticks := sc.points, sc.series, sc.maxVal, sc.ticks
 	if len(points) == 0 {
 		ui.Box(c).FillWidth().Height(180).Center().Children(func() {
 			ui.Text(c, tx.UsageChartNoData()).FontSize(12.5).TextColor(p.Muted)
 		})
 		return
 	}
-
-	peak := 0.0
-	for _, pt := range points {
-		for _, prov := range series {
-			if v := pt.byProvider[prov]; v > peak {
-				peak = v
-			}
-		}
-	}
-	maxVal, ticks := niceChartScale(peak, 4)
 
 	const plotTop = float32(8)
 	const plotBottomPad = float32(6)
@@ -422,7 +502,7 @@ func (u *Controller) renderUsageProviderChart(c *ui.Context, uv usageViewCtx, sp
 			plotBox.Draw(func(pt *ui.Painter, r ui.Rect) {
 				u.paintUsageChartPlot(pt, r, usageChartPlotArgs{
 					uv: uv, spec: spec, points: points, series: series,
-					ticks: ticks, maxVal: maxVal, hoverIdx: hoverIdx,
+					ticks: ticks, maxVal: maxVal, hoverIdx: hoverIdx, cache: sc,
 				})
 			})
 			if hoverIdx >= 0 && hoverIdx < len(points) && bounds.W > 20 {

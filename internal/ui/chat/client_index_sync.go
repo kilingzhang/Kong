@@ -177,6 +177,7 @@ func (a *Controller) applyLocalProviderBinaryState(st agentproto.ProviderBinaryS
 func (a *Controller) ApplyAgentIndex(snap agentproto.IndexSnapshot) {
 	prevSelected := a.State.SidebarSearch.SelectedProjectID
 	a.State.Index = snap
+	a.State.StatCaches.indexMutSeq++
 	a.Host.InvalidateArchiveCache()
 	if len(snap.Profiles) > 0 {
 		a.State.Profiles = snap.Profiles

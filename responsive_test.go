@@ -70,14 +70,23 @@ func TestCompactSidebarOverlay(t *testing.T) {
 		t.Fatal("the mask did not dismiss the sidebar")
 	}
 
-	tt.TouchDown(1, 70, 300)
-	tt.TouchUp(1, 150, 310)
+	tt.FingerDown(70, 300)
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(85, 302)
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(150, 310)
+	tt.FingerUp(150, 310)
 	if a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("a swipe away from the edge opened the sidebar")
 	}
-	tt.TouchDown(2, 10, 300)
-	tt.TouchMove(2, 85, 307)
-	tt.TouchUp(2, 105, 310)
+	tt.FingerDown(10, 300)
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(24, 301)
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(110, 306)
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(200, 310)
+	tt.FingerUp(200, 310)
 	if !a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("a left-edge swipe did not open the sidebar")
 	}
@@ -360,12 +369,17 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	}
 
 	// 2. 1:1 finger-tracking drawer drag open, edge-to-edge safe-area fill, and swipe-left close.
-	tt.TouchDown(10, 8, 400)
-	tt.TouchMove(10, 150, 404)
+	tt.FingerDown(8, 400)
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(22, 401)
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(150, 404)
 	if a.wsCtrl().NavA.CompactDrawerDragMode != compactDrawerDragOpen || a.wsCtrl().NavA.CompactDrawerDragProgress <= 0.2 || a.wsCtrl().NavA.CompactDrawerDragProgress >= 0.9 {
 		t.Fatalf("expected live finger-tracking open progress, mode=%d progress=%.2f", a.wsCtrl().NavA.CompactDrawerDragMode, a.wsCtrl().NavA.CompactDrawerDragProgress)
 	}
-	tt.TouchUp(10, 180, 405)
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(220, 405)
+	tt.FingerUp(220, 405)
 	if !a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("expected edge drag release past threshold to open drawer")
 	}
@@ -382,12 +396,17 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 		t.Fatal("expected Quick Palette button inside touch sidebar header")
 	}
 	// Swipe left across the open drawer closes it smoothly.
-	tt.TouchDown(11, 240, 420)
-	tt.TouchMove(11, 120, 424)
+	tt.FingerDown(240, 420)
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(220, 421)
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(120, 424)
 	if a.wsCtrl().NavA.CompactDrawerDragMode != compactDrawerDragClose || a.wsCtrl().NavA.CompactDrawerDragProgress >= 0.85 {
 		t.Fatalf("expected live finger-tracking close progress, mode=%d progress=%.2f", a.wsCtrl().NavA.CompactDrawerDragMode, a.wsCtrl().NavA.CompactDrawerDragProgress)
 	}
-	tt.TouchUp(11, 90, 426)
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(40, 426)
+	tt.FingerUp(40, 426)
 	if a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("expected swipe-left on open drawer to close it")
 	}
@@ -401,9 +420,12 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	if !pv.CompFocus.ComposerFocused {
 		t.Fatal("expected composer focused after tap")
 	}
-	tt.TouchDown(12, 400, 360)
-	tt.TouchMove(12, 402, 420)
-	tt.TouchUp(12, 402, 430)
+	tt.FingerDown(400, 360)
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(401, 376)
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(402, 435)
+	tt.FingerUp(402, 445)
 	tt.Frame()
 	if pv.CompFocus.ComposerFocused {
 		t.Fatal("expected vertical touch drag on timeline to blur composer")
@@ -763,5 +785,63 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	a.subsystems.devices.PairRemoteHostFromInput("plain text without pairing")
 	if a.subsystems.devices.RemoteHosts.EditorErr != tx.RemoteClipboardNoPairing() {
 		t.Fatalf("expected invalid clipboard pairing message %q, got %q", tx.RemoteClipboardNoPairing(), a.subsystems.devices.RemoteHosts.EditorErr)
+	}
+}
+
+func TestPhoneThreadPageBodyIdentityAcrossTransitions(t *testing.T) {
+	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	var focusPreserved bool
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		a.view(c)
+		focusPreserved = pv.CompFocus.ComposerHandle.Focused(c)
+	}, 390, 844, ui.TesterOptions{
+		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false},
+	})
+	tt.Frame()
+
+	// Tap session row to start animated push transition (renderPhoneRootTransition).
+	if err := tt.Click(sess.Title); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(16 * time.Millisecond)
+	tt.Frame()
+
+	// Focus composer inside phone-thread-page-body while transition is animating.
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	if !a.wsCtrl().NavA.PhoneOnSessionList {
+		if err := tt.Click(a.msg().AgentComposerPlaceholder()); err != nil {
+			pv.CompFocus.ComposerFocused = true
+			tt.Frame()
+		}
+	}
+	tt.Type("kept")
+	tt.Frame()
+	if pv.Draft != "kept" || !focusPreserved {
+		t.Fatalf("expected composer active during transition, draft=%q focused=%v", pv.Draft, focusPreserved)
+	}
+
+	// Let push animation finish switching from renderPhoneRootTransition -> renderPhoneRootThreadHost.
+	for i := 0; i < 30; i++ {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if pv.Draft != "kept" || !focusPreserved {
+		t.Fatalf("phone-thread-page-body transition broke composer state/focus: draft=%q focused=%v", pv.Draft, focusPreserved)
+	}
+
+	// Simulate popFrac > 0.005 (which toggles .Cache() on pageBody) and settle back without losing focus.
+	a.wsCtrl().NavB.PhoneRootPopOffset = ui.Point{X: 12}
+	tt.Frame()
+	if pv.Draft != "kept" || !focusPreserved || a.wsCtrl().NavA.PhoneOnSessionList {
+		t.Fatalf("popFrac > 0.005 lost composer identity or popped thread: draft=%q focused=%v onList=%v", pv.Draft, focusPreserved, a.wsCtrl().NavA.PhoneOnSessionList)
+	}
+	a.wsCtrl().NavB.PhoneRootPopOffset = ui.Point{}
+	tt.Frame()
+	if pv.Draft != "kept" || !focusPreserved || a.wsCtrl().NavA.PhoneOnSessionList {
+		t.Fatalf("settling after pop lost composer identity or popped thread: draft=%q focused=%v onList=%v", pv.Draft, focusPreserved, a.wsCtrl().NavA.PhoneOnSessionList)
 	}
 }

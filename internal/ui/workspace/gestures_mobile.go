@@ -59,10 +59,9 @@ func (w *Controller) GestureNavAnim(c *ui.Context) ui.Animation {
 }
 
 type adaptiveDialogDragState struct {
-	offset      ui.Point
-	prevOpen    bool
-	enterPrimed bool
-	lastPanelH  float32
+	offset     ui.Point
+	prevOpen   bool
+	lastPanelH float32
 }
 
 // bindAdaptiveSheetGesture attaches spring slide-up entrance, 1:1 downward
@@ -80,7 +79,6 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 	if !sheet || !isOpen {
 		st.offset = ui.Point{}
 		st.prevOpen = false
-		st.enterPrimed = false
 		return false
 	}
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c) || c.Instant() || !w.UseTouchUI(c)
@@ -98,15 +96,12 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 	if !*panelMounted {
 		*panelMounted = true
 		st.prevOpen = false
-		st.enterPrimed = false
 	}
 	if !st.prevOpen {
 		st.offset = ui.Point{}
 		st.prevOpen = true
-		st.enterPrimed = disableMotion
 		if !disableMotion {
 			panel.Jump("sheet-enter-y", min(panelH, 320))
-			c.AnimationFrame()
 		} else {
 			panel.Jump("sheet-enter-y", 0)
 		}
@@ -114,11 +109,6 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 	var enterY float32
 	if disableMotion {
 		enterY = panel.Jump("sheet-enter-y", 0)
-		st.enterPrimed = true
-	} else if !st.enterPrimed {
-		enterY = min(panelH, 320)
-		st.enterPrimed = true
-		c.AnimationFrame()
 	} else {
 		enterY = panel.AnimateTo("sheet-enter-y", 0, w.GestureSheetAnim(c))
 	}
@@ -139,13 +129,16 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 	}
 	panel.Draggable(&st.offset, dragOpts)
 
-	shown := panel.DragOffset()
-	dismissReady := !panel.Dragging() && st.offset.Y >= dismissTargetY*0.5 &&
+	dragging := panel.Dragging()
+	var shown ui.Point
+	if dragging || panel.Transitioning() || st.offset.Y != 0 {
+		shown = panel.DragOffset()
+	}
+	dismissReady := !dragging && st.offset.Y >= dismissTargetY*0.5 &&
 		(disableMotion || !panel.Transitioning() || shown.Y >= dismissTargetY*0.86)
 	if dismissReady {
 		st.offset = ui.Point{}
 		st.prevOpen = false
-		st.enterPrimed = false
 		backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
 		panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
 		w.TouchHapticLight(c)
@@ -168,11 +161,11 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 
 	grabW := float32(36)
 	grabCol := borderColor.Alpha(0.85)
-	if panel.Dragging() {
+	if dragging {
 		grabW = 44
 		grabCol = c.Theme().Text.Alpha(0.42)
 	}
-	if !disableMotion {
+	if !disableMotion && (dragging || !panel.Settled("sheet-grab-w")) {
 		grabW = panel.AnimateTo("sheet-grab-w", grabW, ui.Animation{Duration: 140 * time.Millisecond, Ease: kit.PixelEaseOut})
 	}
 	panel.Children(func() {

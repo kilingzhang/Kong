@@ -57,6 +57,9 @@ func (h *sidebarHost) PreferencesLayout() int          { return h.a.prefs.Interf
 func (h *sidebarHost) PreferencesChanged()             { h.a.preferencesChanged() }
 
 func (h *sidebarHost) IndexRevision() uint64               { return h.a.chatCtrl().State.Index.Revision }
+func (h *sidebarHost) IndexMutationSeq() uint64            { return h.a.chatCtrl().IndexMutationSeq() }
+func (h *sidebarHost) GatewayStateRev() uint64             { return h.a.chatCtrl().GatewayStateRev() }
+func (h *sidebarHost) PendingRequestsRev() uint64          { return h.a.chatCtrl().PendingRequestsRev() }
 func (h *sidebarHost) IndexProjects() []agentproto.Project { return h.a.chatCtrl().State.Index.Projects }
 func (h *sidebarHost) IndexSessions() []agentproto.Session {
 	return h.a.chatCtrl().AgentVisibleSessions()
@@ -184,6 +187,24 @@ func (h *sidebarHost) RemoteHosts() []sidebarui.RemoteHostInfo {
 
 func (h *sidebarHost) ActiveSidebarSessionID() string {
 	return h.a.chatCtrl().ActiveSidebarSessionID(h.a.wsCtrl().EnsureLayout())
+}
+
+func (h *sidebarHost) PaletteCacheKey() (windowCount, blockCount int, activeWinID, activeBlkID, activeSessID string) {
+	wl := h.a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	if win != nil {
+		activeBlkID = win.FocusedBlockID
+		if blk := wl.Blocks[activeBlkID]; blk != nil {
+			if blk.Kind == blockKindAgentChat && blk.SessionID != "" {
+				activeSessID = blk.SessionID
+			} else if blk.AgentSessionID != "" {
+				activeSessID = blk.AgentSessionID
+			} else if chatBlk := h.a.chatCtrl().PrimaryChatBlockInWindow(win); chatBlk != nil {
+				activeSessID = chatBlk.SessionID
+			}
+		}
+	}
+	return len(wl.Windows), len(wl.Blocks), wl.ActiveWindowID, activeBlkID, activeSessID
 }
 
 func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {

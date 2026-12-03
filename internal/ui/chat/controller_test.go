@@ -334,3 +334,39 @@ func TestAgentPaneFastModeAndExternalURLValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentVisibleSessionsCacheAndStatusMutation(t *testing.T) {
+	host := newFakeChatHost()
+	ctrl, _ := newTestChatController(host)
+	ctrl.State.Index = agentproto.IndexSnapshot{
+		Revision: 1,
+		Projects: []agentproto.Project{
+			{ID: "p-visible", Name: "Visible", RootPath: "/tmp/visible"},
+			{
+				ID:       "p-creation",
+				Name:     "Creation",
+				RootPath: "/tmp/creation",
+				Meta:     map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation},
+			},
+		},
+		Sessions: []agentproto.Session{
+			{ID: "s1", ProjectID: "p-visible", Title: "User session", Status: "idle"},
+			{ID: "s-hidden", ProjectID: "p-creation", Title: "Creation session", Status: "idle"},
+		},
+	}
+
+	first := ctrl.AgentVisibleSessions()
+	if len(first) != 1 || first[0].ID != "s1" || first[0].Status != "idle" {
+		t.Fatalf("unexpected initial visible sessions: %+v", first)
+	}
+	second := ctrl.AgentVisibleSessions()
+	if len(second) != 1 || &first[0] != &second[0] {
+		t.Fatal("expected unchanged AgentVisibleSessions call to reuse cached filtered slice")
+	}
+
+	ctrl.SetAgentSessionStatus("s1", "running", "")
+	updated := ctrl.AgentVisibleSessions()
+	if len(updated) != 1 || updated[0].Status != "running" {
+		t.Fatalf("expected SetAgentSessionStatus to refresh cached visible session status, got %+v", updated)
+	}
+}

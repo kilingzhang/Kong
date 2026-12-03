@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -35,6 +36,22 @@ const (
 	maxDiagCrashAge           = 7 * 24 * time.Hour
 	maxFeedbackClientLogBytes = 16 << 10
 )
+
+type renderDiagSig struct {
+	flags          uint16
+	scheme         int
+	mat            int
+	vibrancy       string
+	themeID        string
+	uiScalePct     int
+	fontSize       int
+	lineHeightX100 int
+	fontFamily     string
+	monoFontFamily string
+	motion         int
+	bw             int
+	bh             int
+}
 
 type diagAsyncItem struct {
 	at       time.Time
@@ -67,7 +84,7 @@ type DiagnosticsRuntime struct {
 	asyncDone chan struct{}
 
 	// Main-thread UI state:
-	lastRenderSig    string
+	lastRenderSig    renderDiagSig
 	exporting        bool
 	LastExportPath   string
 	debugCopiedUntil time.Time
@@ -266,7 +283,7 @@ func (ctl *Controller) SyncDiagnosticsCollection() {
 	}
 	diagActiveSink.Store(&ctl.Diag)
 	if !wasEnabled || !alreadyOpen {
-		ctl.Diag.lastRenderSig = ""
+		ctl.Diag.lastRenderSig = renderDiagSig{}
 		env := ctl.host.LaunchEnv()
 		slot := env.Slot
 		if slot == "" {
@@ -344,7 +361,7 @@ func (ctl *Controller) stopDiagnosticsCollection() {
 		diagActiveSink.Store(nil)
 	}
 	ctl.Diag.stopAsyncWriter()
-	ctl.Diag.lastRenderSig = ""
+	ctl.Diag.lastRenderSig = renderDiagSig{}
 	ctl.Diag.mu.Lock()
 	if wasEnabled && ctl.Diag.LogFile != nil {
 		ctl.Diag.writeEntryLocked("diagnostics", "collection_stopped", nil)
@@ -594,27 +611,36 @@ func (ctl *Controller) ObserveRenderDiagnostics(c *ui.Context, dark bool) {
 	if dark {
 		themeID = appPrefs.Themes.DarkID
 	}
-	sig := fmt.Sprintf("%d|%t|%d|%s|%t|%t|%s|%.0f|%.0f|%.2f|%s|%s|%d|%t|%t|%t|%t|%t|%dx%d",
-		appPrefs.Interface.Scheme,
+	var flags uint16 = 1 << 0
+	for idx, on := range [...]bool{
 		dark,
-		mat,
-		renv.AppliedVibrancy,
 		appPrefs.Interface.Tint,
 		appPrefs.Interface.GlassPanes,
-		themeID,
-		appPrefs.Interface.UIScale,
-		appPrefs.Interface.FontSize,
-		appPrefs.Interface.LineHeight,
-		appPrefs.Interface.FontFamily,
-		appPrefs.Interface.MonoFontFamily,
-		motion,
 		cPrefs.ReduceMotion,
 		cPrefs.ReduceTransparency,
 		cPrefs.HighContrast,
 		renv.FullScreen,
 		renv.WindowMinimized,
-		bw, bh,
-	)
+	} {
+		if on {
+			flags |= 1 << (idx + 1)
+		}
+	}
+	sig := renderDiagSig{
+		flags:          flags,
+		scheme:         appPrefs.Interface.Scheme,
+		mat:            mat,
+		vibrancy:       renv.AppliedVibrancy,
+		themeID:        themeID,
+		uiScalePct:     int(math.Round(float64(appPrefs.Interface.UIScale))),
+		fontSize:       int(math.Round(float64(appPrefs.Interface.FontSize))),
+		lineHeightX100: int(math.Round(float64(appPrefs.Interface.LineHeight) * 100)),
+		fontFamily:     appPrefs.Interface.FontFamily,
+		monoFontFamily: appPrefs.Interface.MonoFontFamily,
+		motion:         motion,
+		bw:             bw,
+		bh:             bh,
+	}
 	if sig == ctl.Diag.lastRenderSig {
 		return
 	}

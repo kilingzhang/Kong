@@ -54,7 +54,6 @@ type CompactPhoneState struct {
 	CompactTogglePane         string
 	CompactDrawerDragMode     uint8
 	CompactDrawerDragProgress float32
-	CompactTouchStartAt       time.Time
 }
 
 // NewMobileTaskDraft holds transient form inputs for the phone New Cross-Device Task sheet.
@@ -335,7 +334,7 @@ type Host interface {
 	SessionTurnDiffNonEmpty(sessionID string) bool
 	ResolvePaneTurnOptions(blk *kit.UIBlock) (model, effort, sandbox string)
 	FocusChatComposer(blockID string)
-	BlurChatInputs(c *ui.Context)
+	BlurChatInputs(c *ui.Context) bool
 	ParkAndSavePaneDraft(blk *kit.UIBlock)
 	SwitchBlockSession(blk *kit.UIBlock, sessionID string)
 	ChatBlockForSessionInWindow(win *kit.WorkspaceWindow, sessionID string) *kit.UIBlock
@@ -417,7 +416,7 @@ type Host interface {
 	TerminalClearBlock(blockID, termID string)
 	TerminalDetachView(blockID string)
 	TerminalUpdateAgentSession(blockID, termID, sessionID string)
-	TerminalBlurAllViews(c *ui.Context)
+	TerminalBlurAllViews(c *ui.Context) bool
 	TerminalBlockCwd(blk *kit.UIBlock) string
 	OpenTerminalTab()
 	TerminalStageInput(blockID, cmd string, autoRun, focus bool)

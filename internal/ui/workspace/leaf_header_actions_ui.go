@@ -92,18 +92,21 @@ func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, 
 			}
 			kit.ApplyTouchPressScale(c, btn, 0.92, kit.MotionDisabled(w.host.Motion(), c))
 			btn.Children(func() { (kit.IconRef{Symbol: "ellipsis"}).StandardView(c, headerActionTone) })
-			overflowItems := make([]kit.ActionSheetItem, 0, len(overflow))
-			for _, action := range overflow {
-				act := action
-				overflowItems = append(overflowItems, kit.ActionSheetItem{
-					Label: act.label,
-					Run: func() {
-						w.TouchHapticSelection(c)
-						act.run()
-					},
-				})
-			}
-			w.AttachAdaptiveMenuButton(c, p, btn, "pane-overflow-sheet-"+blk.ID, label, overflowItems)
+			capturedOverflow := overflow
+			w.AttachAdaptiveMenuButtonLazy(c, p, btn, "pane-overflow-sheet-"+blk.ID, label, func() []kit.ActionSheetItem {
+				overflowItems := make([]kit.ActionSheetItem, 0, len(capturedOverflow))
+				for _, action := range capturedOverflow {
+					act := action
+					overflowItems = append(overflowItems, kit.ActionSheetItem{
+						Label: act.label,
+						Run: func() {
+							w.TouchHapticSelection(c)
+							act.run()
+						},
+					})
+				}
+				return overflowItems
+			})
 			if isRegularAgentChat {
 				w.host.ThreadDetailsRenderPopoverSheet(c, t, p, tx, blk, btn)
 			}

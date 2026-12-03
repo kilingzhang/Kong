@@ -165,7 +165,7 @@ func (a *Controller) renderComposerTouchPlusButton(c *ui.Context, fc *composerRe
 		a.Host.InvalidateAllWindows()
 	}
 	if kit.IsPhoneWorkspace(c) {
-		plusOpen := ui.Local(c.Root(), "composer-plus-open-"+blk.ID, func() bool { return false })
+		plusOpen := ui.Local(c.Root(), composerPlusOpenKey{blockID: blk.ID}, func() bool { return false })
 		kit.BindTouchClick(c, plusBtn, func() {
 			a.Host.TouchHapticSelection(c)
 			*plusOpen = !*plusOpen
@@ -444,7 +444,7 @@ func (a *Controller) configureComposerTextAreaSizing(c *ui.Context, fc *composer
 		} else {
 			in.Lines(2, 7).MinHeight(kit.WorkspaceControlSize(c, 46))
 		}
-		pv.Cosmos.ObserveDraft(c.Now(), len(pv.Draft), fc.DisableMotion)
+		pv.Cosmos.ObserveDraft(c.Now(), len(pv.Draft), fc.DisableMotion || a.Host.Viewport().KeyboardOpen)
 		return
 	}
 	if fc.vpFlags.compactCapsuleInline {
@@ -486,7 +486,25 @@ func (a *Controller) configureComposerTextAreaSizing(c *ui.Context, fc *composer
 					winW, _ := c.Size()
 					estW = max(200, winW-48)
 				}
-				_, phH := c.MeasureText(estW, ui.Span{Text: fc.offeredSuggestion, Size: a.Host.ContentFontSize()})
+				type composerPhMeasureKey struct{ blockID string }
+				type composerPhMeasureCache struct {
+					text     string
+					wBucket  int
+					fontSize float32
+					h        float32
+				}
+				fontSz := a.Host.ContentFontSize()
+				wBucket := int(estW + 0.5)
+				phCache := ui.Local(c.Root(), composerPhMeasureKey{blockID: fc.Blk.ID}, func() composerPhMeasureCache {
+					return composerPhMeasureCache{}
+				})
+				if phCache.text != fc.offeredSuggestion || phCache.wBucket != wBucket || phCache.fontSize != fontSz {
+					_, phCache.h = c.MeasureText(estW, ui.Span{Text: fc.offeredSuggestion, Size: fontSz})
+					phCache.text = fc.offeredSuggestion
+					phCache.wBucket = wBucket
+					phCache.fontSize = fontSz
+				}
+				phH := phCache.h
 				maxPhH := float32(66)
 				if fc.vpFlags.shortKB || a.Host.Viewport().KeyboardOpen {
 					maxPhH = 50

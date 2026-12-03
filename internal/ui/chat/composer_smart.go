@@ -223,9 +223,21 @@ func (a *Controller) syncAgentComposerTrigger(
 ) (AgentComposerTrigger, []AgentComposerPopupItem) {
 	blk, pv, hasProj, proj, local := args.Blk, args.Pv, args.HasProj, args.Proj, args.local
 	selStart, selEnd := in.TextSelection()
-	trig := detectAgentComposerTrigger(pv.Draft, selStart, selEnd)
+	memo := &pv.TriggerUI.memo
+	var trig AgentComposerTrigger
+	if memo.detectValid && memo.detectDraft == pv.Draft && memo.detectSelStart == selStart && memo.detectSelEnd == selEnd {
+		trig = memo.detectTrig
+	} else {
+		trig = detectAgentComposerTrigger(pv.Draft, selStart, selEnd)
+		memo.detectValid = true
+		memo.detectDraft = pv.Draft
+		memo.detectSelStart = selStart
+		memo.detectSelEnd = selEnd
+		memo.detectTrig = trig
+	}
 	if trig.Kind == "" {
 		local.clearDismiss()
+		memo.popupValid = false
 		if pv.TriggerUI.ComposerTriggerKind != "" || pv.TriggerUI.composerTriggerQuery != "" || pv.TriggerUI.composerTriggerIdx != 0 || pv.TriggerUI.composerTriggerShown != "" {
 			pv.TriggerUI.ComposerTriggerKind = ""
 			pv.TriggerUI.composerTriggerQuery = ""
@@ -256,7 +268,47 @@ func (a *Controller) syncAgentComposerTrigger(
 	}
 
 	args.Trig = trig
-	items := a.BuildAgentComposerPopupItems(args)
+	projID := ""
+	if hasProj {
+		projID = proj.ID
+	}
+	blkID := ""
+	if blk != nil {
+		blkID = blk.ID
+	}
+	effEngine := a.effectivePaneEngine(blk, pv)
+	skillsLen := 0
+	if trig.Kind == "$" && projID != "" {
+		skillsLen = len(a.agentEnsureSkillsLoadedForEngine(projID, effEngine, false))
+	}
+	var items []AgentComposerPopupItem
+	if memo.popupValid &&
+		memo.popupKind == trig.Kind &&
+		memo.popupQuery == trig.Query &&
+		memo.popupProjID == projID &&
+		memo.popupBlockID == blkID &&
+		memo.popupEngine == effEngine &&
+		memo.popupModel == args.EffModel &&
+		memo.popupEffort == args.ShownEffort &&
+		memo.popupFileSeq == pv.TriggerUI.fileSearchSeq &&
+		memo.popupSkillsLen == skillsLen &&
+		(trig.Kind != "$" || skillsLen > 0) &&
+		trig.Kind != "/" {
+		items = memo.popupItems
+	} else {
+		items = a.BuildAgentComposerPopupItems(args)
+		memo.popupValid = true
+		memo.popupKind = trig.Kind
+		memo.popupQuery = trig.Query
+		memo.popupProjID = projID
+		memo.popupBlockID = blkID
+		memo.popupEngine = effEngine
+		memo.popupModel = args.EffModel
+		memo.popupEffort = args.ShownEffort
+		memo.popupFileSeq = pv.TriggerUI.fileSearchSeq
+		memo.popupSkillsLen = skillsLen
+		memo.popupItems = items
+	}
 	if trig.Kind == "/" && len(items) == 0 {
 		// Unrecognized /command word leaves normal message submission unobstructed.
 		pv.TriggerUI.ComposerTriggerKind = ""

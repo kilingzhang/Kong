@@ -430,11 +430,13 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 			a.renderAgentUserMessageToggle(c, tones, p, tx, sv, item, true)
 		}
 	} else {
-		// Invisible full copy, laid out at the same width, tells whether
-		// MaxLines actually cuts anything. A resize re-measures it.
-		hidden := ui.Text(c, displayText).FontSize(fontSize).LineHeight(lineHeight).
-			Absolute().Left(0).Right(0).Top(0).Opacity(0).IgnoreInput(true).AccessHidden(true)
-		measureEl, hasMeasure = hidden, true
+		if !measured {
+			// Invisible full copy, laid out at the same width, tells whether
+			// MaxLines actually cuts anything. A resize clears UserMsgMeasured.
+			hidden := ui.Text(c, displayText).FontSize(fontSize).LineHeight(lineHeight).
+				Absolute().Left(0).Right(0).Top(0).Opacity(0).IgnoreInput(true).AccessHidden(true)
+			measureEl, hasMeasure = hidden, true
+		}
 
 		expandBtn := ui.ButtonBase(c.Key("user-msg-expand-" + itemKey)).FillWidth().MinWidth(0).
 			Padding(0).Label(tx.AgentMessageShowMore())

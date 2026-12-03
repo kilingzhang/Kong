@@ -42,6 +42,14 @@ func (e shimmerEffect) EffectMargin() ui.Point {
 	return ui.Point{X: shimmerGlowBlur, Y: shimmerGlowBlur}
 }
 
+type shimmerWidthKey struct{}
+
+type shimmerWidthCache struct {
+	text     string
+	fontSize float32
+	width    float32
+}
+
 func (e shimmerEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
 	band := agentShimmerBandAt(p.Now(), e.width, e.style)
 	shimmerShader().Effect(shader.Options{
@@ -54,17 +62,29 @@ func (e shimmerEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitma
 		},
 		MaxSampleOffset: e.EffectMargin(),
 	}).PaintEffect(p, box, content, inset)
-	p.AnimationFrame()
+	p.AnimationFrameRate(30)
 }
 
 func renderAgentShimmerText(c *ui.Context, text string, fontSize float32, color ui.Color, style Style) {
 	span := ui.Span{Text: text, Size: fontSize, Features: "tnum"}
-	width, _ := c.MeasureText(0, span)
 	label := ui.RichText(c, span).TextColor(color).SingleLine().Shrink(1).MinWidth(0)
+	wCache := ui.Local(label, shimmerWidthKey{}, func() shimmerWidthCache { return shimmerWidthCache{} })
+	if wCache.text != text || wCache.fontSize != fontSize {
+		wCache.width, _ = c.MeasureText(0, span)
+		wCache.text = text
+		wCache.fontSize = fontSize
+	}
+	width := wCache.width
 	if width > 460 {
 		label.Ellipsis("…")
 	}
 	if width < 1 || c.WindowHidden() {
+		return
+	}
+	if style.Lightweight || isTouchLightweight(c) {
+		if style.Highlight.A > 0 {
+			label.TextColor(color.Mix(style.Highlight, 0.20))
+		}
 		return
 	}
 	label.TextColor(ui.RGB(255, 255, 255)).Effect(shimmerEffect{width: width, base: color, style: style})

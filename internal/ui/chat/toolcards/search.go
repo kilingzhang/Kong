@@ -591,7 +591,6 @@ func (ctrl *Controller) prepareSearchCard(c *ui.Context, args cardPrepArgs) Card
 	t, p, tones, ct, tx, blockID, sv, projectRoot, item, act, showFullBody :=
 		args.t, args.p, args.tones, args.ct, args.tx, args.blockID, args.sv, args.projectRoot, args.item, args.primaryAct, args.showFullBody
 	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
-	rawLines := kit.SplitLines(item.Output)
 	defaultFiles := extractSearchDefaultFiles(cmd, item.Actions)
 	if len(defaultFiles) == 0 && act != nil && strings.TrimSpace(act.Path) != "" {
 		if ext := filepath.Ext(strings.TrimSpace(act.Path)); ext != "" {
@@ -599,7 +598,7 @@ func (ctrl *Controller) prepareSearchCard(c *ui.Context, args cardPrepArgs) Card
 		}
 	}
 
-	parsed := parseSearchOutputLines(rawLines, defaultFiles)
+	parsed := ctrl.parseSearchLinesMemo(cardItemKey(item), item.Output, cmd, defaultFiles)
 	win := ComputeLineWindow(len(parsed), 5, 2, 1)
 	cmdClamped := CommandClamped(cmd)
 	hasMore := win.HiddenCount > 0 || (len(parsed) == 0 && cmdClamped)

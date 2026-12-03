@@ -35,6 +35,16 @@ func (s *TouchState) ensureDefaults() {
 	}
 }
 
+type termMobileRowMetricKey struct{}
+
+type termMobileRowMetricCache struct {
+	family string
+	size   float32
+	lineH  float32
+	effLH  float32
+	rowH   float32
+}
+
 // mobileRowMetrics returns a generous line height factor and row box height
 // that accommodate emoji and powerline symbols without clipping descenders.
 func mobileRowMetrics(c *ui.Context, family string, fontSize, lineHeight float32) (effLineHeight, rowH float32) {
@@ -42,12 +52,25 @@ func mobileRowMetrics(c *ui.Context, family string, fontSize, lineHeight float32
 		fontSize = 13
 	}
 	effLineHeight = max(lineHeight, 1.35)
-	h := fontSize * effLineHeight
 	if c != nil {
+		mc := ui.Local(c.Root(), termMobileRowMetricKey{}, func() termMobileRowMetricCache {
+			return termMobileRowMetricCache{}
+		})
+		if mc.family == family && mc.size == fontSize && mc.lineH == lineHeight && mc.rowH > 0 {
+			return mc.effLH, mc.rowH
+		}
+		h := fontSize * effLineHeight
 		_, asciiH := c.MeasureText(0, ui.Span{Text: "Mg", Font: family, Size: fontSize})
 		_, emojiH := c.MeasureText(0, ui.Span{Text: "Mg🐹", Font: family, Size: fontSize})
 		h = max(h, max(asciiH, emojiH)+4)
+		rowH = float32(math.Ceil(float64(max(h, fontSize+6))))
+		*mc = termMobileRowMetricCache{
+			family: family, size: fontSize, lineH: lineHeight,
+			effLH: effLineHeight, rowH: rowH,
+		}
+		return effLineHeight, rowH
 	}
+	h := fontSize * effLineHeight
 	return effLineHeight, float32(math.Ceil(float64(max(h, fontSize+6))))
 }
 

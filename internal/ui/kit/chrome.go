@@ -249,7 +249,10 @@ func StylePillControl(c *ui.Context, btn ui.Element, tone ui.Color, disabled, di
 		if elapsed < 1 {
 			u := PillFluidEase(clamp01(float32(elapsed)))
 			appearScale = 0.86 + 0.14*u
-			btn.Opacity(u).Blur(2 * (1 - u))
+			btn.Opacity(u)
+			if !UsesTouchControls(c) {
+				btn.Blur(2 * (1 - u))
+			}
 			c.AnimationFrame()
 		}
 	}

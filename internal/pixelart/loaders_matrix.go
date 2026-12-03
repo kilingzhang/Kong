@@ -2,9 +2,17 @@ package pixelart
 
 import (
 	"math"
+	"runtime"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func matrixLoaderFPS() float32 {
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		return 20
+	}
+	return 30
+}
 
 type matrixEvalFunc func(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32)
 
@@ -15,7 +23,7 @@ func renderLEDMatrixLoader(c *ui.Context, size float32, dark bool, p Palette, di
 		nowMs := staticMs
 		if animate {
 			nowMs = pt.Now().UnixMilli()
-			pt.AnimationFrame()
+			pt.AnimationFrameRate(matrixLoaderFPS())
 		}
 		levels, bx, by, bloomStrength := eval(nowMs)
 		if disableMotion {

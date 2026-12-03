@@ -62,6 +62,8 @@ type paneComposerFocusState struct {
 	composerPtrY       float32
 	composerPtrMovedAt time.Time
 	composerPtrSettled bool
+	ultraCacheDraft    string
+	ultraCacheMode     string
 }
 
 type PaneModelPickerState struct {
@@ -82,6 +84,25 @@ type PaneModelPickerState struct {
 	ContextWindowOverride     string
 }
 
+type composerTriggerMemo struct {
+	detectValid    bool
+	detectDraft    string
+	detectSelStart int
+	detectSelEnd   int
+	detectTrig     AgentComposerTrigger
+	popupValid     bool
+	popupKind      string
+	popupQuery     string
+	popupProjID    string
+	popupBlockID   string
+	popupEngine    string
+	popupModel     string
+	popupEffort    string
+	popupFileSeq   uint64
+	popupSkillsLen int
+	popupItems     []AgentComposerPopupItem
+}
+
 type paneTriggerSearchState struct {
 	MicDenied            bool
 	MicDeniedMsg         string
@@ -94,10 +115,12 @@ type paneTriggerSearchState struct {
 	fileHits             []agentproto.FuzzyFileHit
 	fileSearchLoading    bool
 	fileSearchSeq        uint64
+	fileSearchTimer      *time.Timer
 	PendingTextReplace   *AgentPendingReplace
 	ComposerSelStart     int
 	ComposerSelEnd       int
 	ComposerSelTracked   bool
+	memo                 composerTriggerMemo
 }
 
 type PaneReqDeckInputState struct {

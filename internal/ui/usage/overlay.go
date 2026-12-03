@@ -61,11 +61,12 @@ func (u *Controller) RenderOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 			if u.host.UsesTouchUI(c) {
 				off := u.host.DismissOffset()
 				dragOpts := ui.DraggableOptions{
-					Axis:      ui.Horizontal,
-					Bounds:    &ui.Rect{W: availW},
-					Rigid:     true,
-					Snap:      ui.Nearest(ui.Point{}, ui.Point{X: availW}),
-					Animation: u.host.GestureNavAnim(c),
+					Axis:        ui.Horizontal,
+					StartBounds: &ui.Rect{X: 0, Y: 0, W: 44, H: availH},
+					Bounds:      &ui.Rect{W: availW},
+					Rigid:       true,
+					Snap:        ui.Nearest(ui.Point{}, ui.Point{X: availW}),
+					Animation:   u.host.GestureNavAnim(c),
 				}
 				panel.Draggable(off, dragOpts)
 				dragX := panel.DragOffset().X

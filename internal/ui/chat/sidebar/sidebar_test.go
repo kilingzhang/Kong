@@ -73,6 +73,9 @@ func (h *testHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpe
 	return kit.AgentSurfaces(h.material, t, p)
 }
 func (h *testHost) IndexRevision() uint64                 { return 1 }
+func (h *testHost) IndexMutationSeq() uint64              { return 0 }
+func (h *testHost) GatewayStateRev() uint64               { return 0 }
+func (h *testHost) PendingRequestsRev() uint64            { return 0 }
 func (h *testHost) IndexSessions() []agentproto.Session   { return h.sessions }
 func (h *testHost) IndexProjects() []agentproto.Project   { return h.projects }
 func (h *testHost) ConfirmedOfflineRemoteHostsHash() uint64 { return 0 }
@@ -159,6 +162,9 @@ func (h *testHost) HasIngressGatewayTarget() bool                 { return false
 func (h *testHost) RemoteHosts() []RemoteHostInfo                 { return nil }
 func (h *testHost) ServerLabel(id string) string                  { return id }
 func (h *testHost) ActiveSidebarSessionID() string                { return h.activeID }
+func (h *testHost) PaletteCacheKey() (int, int, string, string, string) {
+	return 0, 0, "", "", h.activeID
+}
 func (h *testHost) BindActivePaneToSession(id string) {
 	h.activeID = id
 	h.boundIDs = append(h.boundIDs, id)

@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	mobileSwipeScrollGateWindow     = 60 * time.Millisecond
+	mobileSwipeScrollGateWindow     = 120 * time.Millisecond
 	mobileSwipeActionBtnWidth       = float32(76)
 	mobileSwipeSingleBtnWidth       = float32(84)
 	mobileSwipeOpenPhysicalRatio    = float32(0.45)
@@ -87,8 +87,8 @@ func (s *Controller) mobileSwipeScrollGateActive(c *ui.Context, listSt *kit.Mobi
 	curSearchY := s.shelves.SidebarSearchScroll.Y
 	scrolledDelta := false
 	if listSt.ScrollInitialized {
-		if kit.AbsF(curY-listSt.LastScrollY) > 1.5 ||
-			kit.AbsF(curSearchY-listSt.LastSearchScrollY) > 1.5 {
+		if kit.AbsF(curY-listSt.LastScrollY) > 0.1 ||
+			kit.AbsF(curSearchY-listSt.LastSearchScrollY) > 0.1 {
 			scrolledDelta = true
 		}
 	}
@@ -273,79 +273,85 @@ func (s *Controller) stepMobileSwipeForegroundDrag(c *ui.Context, fg, press ui.E
 			},
 			Animation: s.mobileSwipeSnapAnim(c),
 		})
-		dragOff := dragEl.DragOffset()
-		rawShownX := dragOff.X
-		shownX = rawShownX
-		dragging = dragEl.Dragging()
-		transitioning = dragEl.Transitioning()
-		if rawShownX > 0 {
-			if dragging && rowSt.DragStartX > -4 {
-				rowSt.HadRightDrag = true
-			}
-			if rowSt.HadRightDrag {
-				shownX = mobileSwipeLeadingCushion(rawShownX)
-			} else {
-				shownX = 0
-			}
-		} else if rawShownX <= 0.05 && !dragging {
-			rowSt.HadRightDrag = false
-		}
-		if dragOnPress {
-			// The session button carries the drag, so the framework moves the
-			// button alone. Move the whole foreground instead, and cancel the
-			// button's own drag: otherwise the row's opaque backing stays over
-			// the tray and hides the revealed actions.
-			if shownX != 0 || rawShownX != 0 {
-				fg.Translate(shownX, 0)
-				press.Translate(-rawShownX, 0)
-			}
-		} else if rawShownX > 0 {
-			fg.Translate(shownX-rawShownX, 0)
-		}
-		rowSt.LastShownX = shownX
-		if dragging {
-			if !rowSt.WasDragging {
-				rowSt.DragStartX = shownX
-				rowSt.CrossedOpen = -shownX >= actionsW*mobileSwipeOpenHapticRatio
-			}
-			if shownX < -1 && listSt.OpenKey != spec.RowKey {
-				listSt.OpenKey = spec.RowKey
-			} else if shownX > 1 && listSt.OpenKey != "" && listSt.OpenKey != spec.RowKey {
-				listSt.OpenKey = ""
-			}
-			if !rowSt.CrossedOpen && -shownX >= actionsW*mobileSwipeOpenHapticRatio {
-				rowSt.CrossedOpen = true
-				s.h.TouchHapticSelection(c)
-			} else if rowSt.CrossedOpen && -shownX < actionsW*mobileSwipeOpenHapticResetRatio {
-				rowSt.CrossedOpen = false
-			}
-			if canFullSwipeSettle {
-				if !rowSt.CrossedFull && -shownX >= fullSwipeThresh {
-					rowSt.CrossedFull = true
-					s.touchHapticMedium(c)
-				} else if rowSt.CrossedFull && -shownX < fullSwipeThresh-mobileSwipeDetentHysteresis {
-					rowSt.CrossedFull = false
-					s.h.TouchHapticLight(c)
+		if dragEl.Dragging() || dragEl.Transitioning() || isOpen || rowSt.WasDragging || kit.AbsF(rowSt.Offset.X) > 0.05 || kit.AbsF(rowSt.LastShownX) > 0.05 {
+			dragOff := dragEl.DragOffset()
+			rawShownX := dragOff.X
+			shownX = rawShownX
+			dragging = dragEl.Dragging()
+			transitioning = dragEl.Transitioning()
+			if rawShownX > 0 {
+				if dragging && rowSt.DragStartX > -4 {
+					rowSt.HadRightDrag = true
 				}
+				if rowSt.HadRightDrag {
+					shownX = mobileSwipeLeadingCushion(rawShownX)
+				} else {
+					shownX = 0
+				}
+			} else if rawShownX <= 0.05 && !dragging {
+				rowSt.HadRightDrag = false
 			}
-		} else {
-			if rowSt.CommitFullSwipe {
-				rowSt.CommitFullSwipe = false
-				rowSt.CrossedOpen = false
-				rowSt.CrossedFull = false
-				s.touchHapticSuccess(c)
-				beginCommit("settle", shownX)
-			} else if rowSt.WasDragging {
-				if rowSt.Offset.X <= -actionsW*0.5 {
+			if dragOnPress {
+				// The session button carries the drag, so the framework moves the
+				// button alone. Move the whole foreground instead, and cancel the
+				// button's own drag: otherwise the row's opaque backing stays over
+				// the tray and hides the revealed actions.
+				if shownX != 0 || rawShownX != 0 {
+					fg.Translate(shownX, 0)
+					press.Translate(-rawShownX, 0)
+				}
+			} else if rawShownX > 0 {
+				fg.Translate(shownX-rawShownX, 0)
+			}
+			rowSt.LastShownX = shownX
+			if dragging {
+				if !rowSt.WasDragging {
+					rowSt.DragStartX = shownX
+					rowSt.CrossedOpen = -shownX >= actionsW*mobileSwipeOpenHapticRatio
+				}
+				if shownX < -1 && listSt.OpenKey != spec.RowKey {
 					listSt.OpenKey = spec.RowKey
-				} else if listSt.OpenKey == spec.RowKey {
+				} else if shownX > 1 && listSt.OpenKey != "" && listSt.OpenKey != spec.RowKey {
 					listSt.OpenKey = ""
 				}
-				rowSt.CrossedOpen = false
-				rowSt.CrossedFull = false
+				if !rowSt.CrossedOpen && -shownX >= actionsW*mobileSwipeOpenHapticRatio {
+					rowSt.CrossedOpen = true
+					s.h.TouchHapticSelection(c)
+				} else if rowSt.CrossedOpen && -shownX < actionsW*mobileSwipeOpenHapticResetRatio {
+					rowSt.CrossedOpen = false
+				}
+				if canFullSwipeSettle {
+					if !rowSt.CrossedFull && -shownX >= fullSwipeThresh {
+						rowSt.CrossedFull = true
+						s.touchHapticMedium(c)
+					} else if rowSt.CrossedFull && -shownX < fullSwipeThresh-mobileSwipeDetentHysteresis {
+						rowSt.CrossedFull = false
+						s.h.TouchHapticLight(c)
+					}
+				}
+			} else {
+				if rowSt.CommitFullSwipe {
+					rowSt.CommitFullSwipe = false
+					rowSt.CrossedOpen = false
+					rowSt.CrossedFull = false
+					s.touchHapticSuccess(c)
+					beginCommit("settle", shownX)
+				} else if rowSt.WasDragging {
+					if rowSt.Offset.X <= -actionsW*0.5 {
+						listSt.OpenKey = spec.RowKey
+					} else if listSt.OpenKey == spec.RowKey {
+						listSt.OpenKey = ""
+					}
+					rowSt.CrossedOpen = false
+					rowSt.CrossedFull = false
+				}
 			}
+			rowSt.WasDragging = dragging
+		} else {
+			rowSt.HadRightDrag = false
+			rowSt.LastShownX = 0
+			rowSt.WasDragging = false
 		}
-		rowSt.WasDragging = dragging
 	} else if rowSt.CommitAnim.Committing != "" {
 		slideTarget := -max(rowSt.CommitAnim.CommitStartW, 380)
 		if disableMotion {
@@ -533,7 +539,10 @@ func (s *Controller) mobileSwipeRowWrap(
 	buildRow func(host ui.Element, fgBacking ui.Color, suppressClick func() bool) (row ui.Element, press ui.Element),
 ) {
 	listSt := kit.MobileSwipeListStateFor(c)
-	scrollGate := s.mobileSwipeScrollGateActive(c, listSt)
+	scrollGate := spec.ScrollGate
+	if !spec.ScrollGateReady {
+		scrollGate = s.mobileSwipeScrollGateActive(c, listSt)
+	}
 	isOpen := listSt.OpenKey == spec.RowKey
 
 	if scrollGate && !isOpen {

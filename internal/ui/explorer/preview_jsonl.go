@@ -24,14 +24,27 @@ func (ex *Controller) renderJSONLPreviewView(c *ui.Context, p kit.Palette, tx lo
 	if state.Expanded == nil {
 		state.Expanded = make(map[int]bool)
 	}
-	var events []jsonlEvent
-	if data != nil {
-		for _, ev := range data.Events {
-			if state.Filter == 0 || state.Filter == 1 && (ev.Kind == "user" || ev.Kind == "assistant" || ev.Kind == "system") || state.Filter == 2 && ev.Kind == "tool" || state.Filter == 3 && ev.Kind == "error" {
-				events = append(events, ev)
+	type jsonlFilterKey struct{ blockID string }
+	type jsonlFilterCache struct {
+		data   *jsonlPreviewData
+		filter int
+		events []jsonlEvent
+	}
+	fc := ui.Local(c.Root(), jsonlFilterKey{blockID: blockID}, func() jsonlFilterCache { return jsonlFilterCache{} })
+	if fc.data != data || fc.filter != state.Filter {
+		var events []jsonlEvent
+		if data != nil {
+			for _, ev := range data.Events {
+				if state.Filter == 0 || state.Filter == 1 && (ev.Kind == "user" || ev.Kind == "assistant" || ev.Kind == "system") || state.Filter == 2 && ev.Kind == "tool" || state.Filter == 3 && ev.Kind == "error" {
+					events = append(events, ev)
+				}
 			}
 		}
+		fc.data = data
+		fc.filter = state.Filter
+		fc.events = events
 	}
+	events := fc.events
 	ui.Column(c.Key("fp-jsonl-" + blockID)).Fill().MinHeight(0).MinWidth(0).Children(func() {
 		ui.Row(c).FillWidth().Padding(8, 13).Children(func() {
 			labels := []string{tx.FilePreviewJSONLFilterAll(), tx.FilePreviewJSONLFilterMessages(), tx.FilePreviewJSONLFilterTools(), tx.FilePreviewJSONLFilterErrors()}

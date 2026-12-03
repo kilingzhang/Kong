@@ -128,6 +128,7 @@ func (g *Manager) InstallRemoteServerOverSSH(serverID string, onDone func(error)
 	st.LastErr = ""
 	rec := st.Record
 	g.rt.Mu.Unlock()
+	g.BumpStateRev()
 	g.host.InvalidateAllWindows()
 
 	go func() {
@@ -149,6 +150,7 @@ func (g *Manager) InstallRemoteServerOverSSH(serverID string, onDone func(error)
 				}
 			}
 			g.rt.Mu.Unlock()
+			g.BumpStateRev()
 			if err == nil {
 				g.RetryRemoteHostAsync(sid)
 			}

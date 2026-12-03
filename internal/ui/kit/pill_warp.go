@@ -210,7 +210,7 @@ func AttachPillStarshipWarp(btn ui.Element, c *ui.Context, o PillWarpOpts) *Pill
 	if !st.initialized {
 		*st = newPillWarpState()
 	}
-	syncPillWarpPointerState(btn, st, c.Preferences().HighContrast, o.DisableMotion)
+	syncPillWarpPointerState(btn, st, c.Preferences().HighContrast, o.DisableMotion, UsesTouchControls(c))
 
 	btn.Draw(func(pt *ui.Painter, box ui.Rect) {
 		if box.W < 24 || box.H < 16 {
@@ -233,8 +233,8 @@ func AttachPillStarshipWarp(btn ui.Element, c *ui.Context, o PillWarpOpts) *Pill
 	return st
 }
 
-func syncPillWarpPointerState(btn ui.Element, st *PillWarpState, highContrast, disableMotion bool) {
-	hovered := btn.Hovered()
+func syncPillWarpPointerState(btn ui.Element, st *PillWarpState, highContrast, disableMotion, touchOnly bool) {
+	hovered := !touchOnly && btn.Hovered()
 	pressed := btn.Pressed()
 	st.highContr = highContrast
 	if disableMotion {
@@ -243,9 +243,11 @@ func syncPillWarpPointerState(btn ui.Element, st *PillWarpState, highContrast, d
 		st.lastTick = time.Time{}
 		return
 	}
-	if px, py, over := btn.PointerPosition(); over {
-		hovered = true
-		st.mx, st.my = px, py
+	if !touchOnly {
+		if px, py, over := btn.PointerPosition(); over {
+			hovered = true
+			st.mx, st.my = px, py
+		}
 	}
 	if pressed && !st.wasPressed {
 		st.pressFlash = 1.0
@@ -340,7 +342,7 @@ func stepPillWarpMotion(pt *ui.Painter, box ui.Rect, st *PillWarpState, mode Mot
 		math.Abs(float64(st.smx)) > 0.004 || math.Abs(float64(st.smy)) > 0.004 ||
 		st.pressFlash > 0.01
 	if awake {
-		pt.AnimationFrame()
+		pt.AnimationFrameRate(30)
 	} else {
 		st.lastTick = time.Time{}
 	}

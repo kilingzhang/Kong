@@ -47,6 +47,7 @@ func (s *Controller) computeStackNav(c *ui.Context, rootRow ui.Element, stacked 
 				nav.skipNextAnim = false
 				nav.animating = false
 			} else {
+				wasAnimating := nav.animating
 				if nav.lastShowCat && !s.Nav.ShowCategories {
 					nav.dir = 1
 					nav.animating = true
@@ -60,6 +61,13 @@ func (s *Controller) computeStackNav(c *ui.Context, rootRow ui.Element, stacked 
 					nav.dir = -1
 					nav.animating = true
 				}
+				if !wasAnimating && nav.animating {
+					if nav.dir > 0 {
+						rootRow.Jump("settings-stack-slide", 0)
+					} else {
+						rootRow.Jump("settings-stack-slide", 1)
+					}
+				}
 			}
 			nav.lastShowCat = s.Nav.ShowCategories
 			nav.lastSubpage = s.Nav.Subpage
@@ -68,15 +76,19 @@ func (s *Controller) computeStackNav(c *ui.Context, rootRow ui.Element, stacked 
 
 	var navProgress float32 = 1
 	if stacked && nav.animating {
+		anim := s.host.GestureNavAnim(c)
+		if anim.Duration == 0 {
+			anim.Spring.Precision = 0.002
+		}
 		if nav.dir > 0 {
-			navProgress = rootRow.AnimateTo("settings-stack-slide", 1, s.host.GestureNavAnim(c))
-			if navProgress >= 0.995 {
+			navProgress = rootRow.AnimateTo("settings-stack-slide", 1, anim)
+			if navProgress >= 0.995 || rootRow.Settled("settings-stack-slide") {
 				navProgress = 1
 				nav.animating = false
 			}
 		} else {
-			navProgress = rootRow.AnimateTo("settings-stack-slide", 0, s.host.GestureNavAnim(c))
-			if navProgress <= 0.005 {
+			navProgress = rootRow.AnimateTo("settings-stack-slide", 0, anim)
+			if navProgress <= 0.005 || rootRow.Settled("settings-stack-slide") {
 				navProgress = 0
 				nav.animating = false
 			}
@@ -369,26 +381,14 @@ func (s *Controller) renderDetailColumn(c *ui.Context, sc *navRenderCtx, underla
 	var liveDragX float32
 	backOffset := s.host.BackOffset()
 	if stacked && !s.Nav.ShowCategories {
-		if touches := contentCol.Touches(); len(touches) > 0 {
-			for _, touch := range touches {
-				if touch.Phase == ui.TouchEnded && touch.StartX >= 0 && touch.StartX <= 36 {
-					dx := touch.X - touch.StartX
-					dy := touch.Y - touch.StartY
-					absDY := max(dy, -dy)
-					if dx >= kit.CompactSidebarTravel && dx > 1.5*absDY {
-						doStackBack(true)
-						break
-					}
-				}
-			}
-		}
 		if s.host.UsesTouchUI(c) && !hasSliders {
 			contentCol.Draggable(backOffset, ui.DraggableOptions{
-				Axis:      ui.Horizontal,
-				Bounds:    &ui.Rect{W: availBackW},
-				Rigid:     true,
-				Snap:      ui.Nearest(ui.Point{}, ui.Point{X: availBackW}),
-				Animation: s.host.GestureNavAnim(c),
+				Axis:        ui.Horizontal,
+				Bounds:      &ui.Rect{W: availBackW},
+				StartBounds: &ui.Rect{X: 0, Y: 0, W: kit.GestureSettingsEdgeWidth, H: 100000},
+				Rigid:       true,
+				Snap:        ui.Nearest(ui.Point{}, ui.Point{X: availBackW}),
+				Animation:   s.host.GestureNavAnim(c),
 			})
 			dragX := contentCol.DragOffset().X
 			liveDragX = dragX
@@ -396,9 +396,11 @@ func (s *Controller) renderDetailColumn(c *ui.Context, sc *navRenderCtx, underla
 				(!contentCol.Transitioning() || dragX >= availBackW*0.92) {
 				*backOffset = ui.Point{}
 				doStackBack(true)
+				return
 			}
 		}
 	}
+	var contentBody ui.Element
 	contentCol.Children(func() {
 		if stacked && !s.Nav.ShowCategories && s.host.UsesTouchUI(c) && hasSliders {
 			edgeBack := ui.Box(c.Key("settings-slider-edge-back")).Absolute().Left(0).Top(0).Bottom(0).
@@ -415,41 +417,49 @@ func (s *Controller) renderDetailColumn(c *ui.Context, sc *navRenderCtx, underla
 				(!edgeBack.Transitioning() || edgeDragX >= availBackW*0.92) {
 				*backOffset = ui.Point{}
 				doStackBack(true)
+				return
 			} else if edgeDragX > 0 {
 				contentCol.Translate(edgeDragX, 0)
 				edgeBack.Translate(-edgeDragX, 0)
 			}
 		}
-		s.renderDetailHeader(c, sc)
-		catID := Categories[s.Nav.Selected].ID
-		scroller := ui.Scroll(c.Key(s.EffectiveSettingsTarget() + "/" + catID + "/" + s.Nav.Subpage)).Grow(1).MinHeight(0)
-		if catScroll := s.categoryScrollState(catID); catScroll != nil && !(catID == "devices" && s.Nav.Subpage != "") {
-			scroller.TrackScroll(catScroll)
-		} else {
-			scroller.TrackScroll(&s.Nav.DetailScroll)
-		}
-		bodyPadX, bodyPadBot := float32(24), float32(34)
-		if stacked {
-			bodyPadX = 16
-			botPad := s.host.Viewport().SafeBottom + 20
-			if !s.host.Viewport().KeyboardOpen {
-				botPad = max(float32(20), s.host.Viewport().HWBottom+2)
+		contentBody = ui.Column(c.Key("settings-content-body")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).
+			Background(contentBg).Clip()
+		contentBody.Children(func() {
+			s.renderDetailHeader(c, sc)
+			catID := Categories[s.Nav.Selected].ID
+			scroller := ui.Scroll(c.Key(s.EffectiveSettingsTarget() + "/" + catID + "/" + s.Nav.Subpage)).Grow(1).MinHeight(0)
+			if catScroll := s.categoryScrollState(catID); catScroll != nil && !(catID == "devices" && s.Nav.Subpage != "") {
+				scroller.TrackScroll(catScroll)
+			} else {
+				scroller.TrackScroll(&s.Nav.DetailScroll)
 			}
-			bodyPadBot = max(bodyPadBot, botPad)
-		}
-		scroller.Children(func() {
-			ui.Column(c).FillWidth().Padding(18, bodyPadX, bodyPadBot, bodyPadX).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(680).Gap(0).Children(func() {
-					s.RenderBody(c, p, card)
+			bodyPadX, bodyPadBot := float32(24), float32(34)
+			if stacked {
+				bodyPadX = 16
+				botPad := s.host.Viewport().SafeBottom + 20
+				if !s.host.Viewport().KeyboardOpen {
+					botPad = max(float32(20), s.host.Viewport().HWBottom+2)
+				}
+				bodyPadBot = max(bodyPadBot, botPad)
+			}
+			scroller.Children(func() {
+				ui.Column(c).FillWidth().Padding(18, bodyPadX, bodyPadBot, bodyPadX).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).FillWidth().MaxWidth(680).Gap(0).Children(func() {
+						s.RenderBody(c, p, card)
+					})
 				})
 			})
+			s.renderFloatingErrorBanner(c, sc, bodyPadX)
 		})
-		s.renderFloatingErrorBanner(c, sc, bodyPadX)
 	})
 
 	if stacked {
 		pushActive := nav.animating && nav.dir > 0 && navProgress < 0.995
 		dragFrac := max(float32(0), min(1, liveDragX/max(1, availBackW)))
+		if (pushActive || dragFrac > 0.002) && contentBody.Valid() {
+			contentBody.Cache()
+		}
 		if pushActive {
 			slideX := (1 - navProgress) * availBackW
 			contentCol.Translate(slideX, 0).Shadow(-8, 0, 24, 0, ui.RGBA(0, 0, 0, 0.22*(1-navProgress*0.5)))
@@ -463,7 +473,7 @@ func (s *Controller) renderDetailColumn(c *ui.Context, sc *navRenderCtx, underla
 			}
 			underlayWrap.Children(func() {
 				peek := s.renderCategorySidebar(c, sc, "-peek", false)
-				peek.Fill().Translate(-availBackW*0.22*(1-underlayFrac), 0)
+				peek.Fill().Cache().Translate(-availBackW*0.22*(1-underlayFrac), 0)
 				ui.Box(c.Key("settings-stack-underlay-scrim")).Absolute().Fill().ZIndex(1).IgnoreInput(true).
 					Background(ui.RGBA(0, 0, 0, 0.16*(1-underlayFrac)))
 			})
@@ -619,11 +629,12 @@ func (s *Controller) bindInWindowSwipeDismiss(c *ui.Context, backdrop, panel ui.
 		swipeW = opts.panelW
 	}
 	panel.Draggable(backOffset, ui.DraggableOptions{
-		Axis:      ui.Horizontal,
-		Bounds:    &ui.Rect{W: swipeW},
-		Rigid:     true,
-		Snap:      ui.Nearest(ui.Point{}, ui.Point{X: swipeW}),
-		Animation: s.host.GestureNavAnim(c),
+		Axis:        ui.Horizontal,
+		Bounds:      &ui.Rect{W: swipeW},
+		StartBounds: &ui.Rect{X: 0, Y: 0, W: kit.GestureSettingsEdgeWidth, H: 100000},
+		Rigid:       true,
+		Snap:        ui.Nearest(ui.Point{}, ui.Point{X: swipeW}),
+		Animation:   s.host.GestureNavAnim(c),
 	})
 	dragX := panel.DragOffset().X
 	if !panel.Dragging() && backOffset.X >= swipeW*0.5 &&

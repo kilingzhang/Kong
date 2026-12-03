@@ -35,9 +35,9 @@ func (w *Controller) renderWorkspacePhoneNavTransition(
 		navT = canvasEl.Jump("phone-nav-t-"+spec.win.ID, 0)
 		c.AnimationFrame()
 	} else {
-		navT = canvasEl.AnimateTo("phone-nav-t-"+spec.win.ID, 1, w.GestureNavAnim(c))
+		navT = canvasEl.AnimateTo("phone-nav-t-"+spec.win.ID, 1, w.phoneNavProgressAnim(c))
 	}
-	if navT >= 0.996 {
+	if navT >= 0.996 || canvasEl.Settled("phone-nav-t-"+spec.win.ID) {
 		nav.animating = false
 		nav.leavingID = ""
 		return false
@@ -59,7 +59,7 @@ func (w *Controller) renderWorkspacePhoneNavTransition(
 		overIgnore = true
 	}
 	ui.Box(c.Key("phone-nav-under-"+underBlk.ID)).Absolute().Top(0).Left(0).Bottom(0).Width(paneW).
-		ZIndex(0).Translate(underX, 0).IgnoreInput(nav.dir > 0).Children(func() {
+		ZIndex(0).Background(spec.p.Canvas).Cache().Translate(underX, 0).IgnoreInput(nav.dir > 0).Children(func() {
 		w.RenderLeafBlock(c, spec, underBlk)
 	})
 	if scrimAlpha > 0.004 {
@@ -67,9 +67,11 @@ func (w *Controller) renderWorkspacePhoneNavTransition(
 	}
 	ui.Box(c.Key("phone-nav-over-"+overBlk.ID)).Absolute().Top(0).Left(0).Bottom(0).Width(paneW).
 		ZIndex(2).Translate(overX, 0).Background(spec.p.Canvas).
-		Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, shadowAlpha)).
+		Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, shadowAlpha)).
 		IgnoreInput(overIgnore).Children(func() {
-		w.RenderLeafBlock(c, spec, overBlk)
+		ui.Box(c.Key("phone-nav-over-cache-"+overBlk.ID)).Fill().Background(spec.p.Canvas).Clip().Cache().Children(func() {
+			w.RenderLeafBlock(c, spec, overBlk)
+		})
 	})
 	w.NavB.CompactPanePopOffset = ui.Point{}
 	return true
@@ -153,16 +155,17 @@ func (w *Controller) renderWorkspaceTiledSinglePane(
 	}
 
 	paneHost := ui.Box(c.Key("compact-pane-pop-" + singleVisibleID)).Fill().ZIndex(2).Background(spec.p.Canvas)
-	dragOpts := ui.DraggableOptions{
-		Axis: ui.Horizontal, Bounds: &ui.Rect{W: paneW}, Rigid: true,
-		Snap: ui.Nearest(ui.Point{}, ui.Point{X: paneW}), Animation: w.GestureNavAnim(c),
+	edgeTop := max(float32(44), spec.h)
+	if blk.Kind == kit.BlockKindRightPanel {
+		edgeTop = max(float32(88), spec.h+44)
 	}
-	if blk.Kind != kit.BlockKindExplorer {
-		edgeTop := max(float32(44), spec.h)
-		if blk.Kind == kit.BlockKindRightPanel {
-			edgeTop = max(float32(88), spec.h+44)
-		}
-		dragOpts.StartBounds = &ui.Rect{X: 0, Y: edgeTop, W: 28, H: 100000}
+	dragOpts := ui.DraggableOptions{
+		Axis:        ui.Horizontal,
+		Bounds:      &ui.Rect{W: paneW},
+		StartBounds: &ui.Rect{X: 0, Y: edgeTop, W: 28 + w.host.Viewport().SafeLeft, H: 100000},
+		Rigid:       true,
+		Snap:        ui.Nearest(ui.Point{}, ui.Point{X: paneW}),
+		Animation:   w.GestureNavAnim(c),
 	}
 	paneHost.Draggable(&w.NavB.CompactPanePopOffset, dragOpts)
 	dragX := paneHost.DragOffset().X
@@ -182,17 +185,23 @@ func (w *Controller) renderWorkspaceTiledSinglePane(
 	}
 	if dragX > 0.5 {
 		frac := max(float32(0), min(float32(1), dragX/paneW))
-		paneHost.Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, 0.22*(1-frac)))
+		paneHost.Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, 0.22*(1-frac)))
 		if primaryBlk := wl.Blocks[primaryID]; primaryBlk != nil {
 			ui.Box(c.Key("compact-pane-underlay-"+primaryID)).Absolute().Top(0).Left(0).Bottom(0).Width(paneW).
-				ZIndex(0).Translate(-0.22*max(float32(0), paneW-dragX), 0).IgnoreInput(true).Children(func() {
+				ZIndex(0).Cache().Translate(-0.22*max(float32(0), paneW-dragX), 0).IgnoreInput(true).Children(func() {
 				w.RenderLeafBlock(c, singleSpec, primaryBlk)
 			})
 			ui.Box(c).Absolute().Fill().ZIndex(1).Background(ui.RGBA(0, 0, 0, 0.16*(1-frac))).IgnoreInput(true)
 		}
 	}
 	paneHost.Children(func() {
-		w.RenderLeafBlock(c, singleSpec, blk)
+		paneBody := ui.Box(c.Key("compact-pane-body-" + singleVisibleID)).Fill().Background(spec.p.Canvas).Clip()
+		if dragX > 0.5 {
+			paneBody.Cache()
+		}
+		paneBody.Children(func() {
+			w.RenderLeafBlock(c, singleSpec, blk)
+		})
 	})
 }
 
@@ -258,18 +267,20 @@ func (w *Controller) renderWorkspaceSlideOverInspector(
 	inspCol := ui.Column(c.Key("slideover-inspector-"+win.ID)).Absolute().Top(0).Right(0).Bottom(0).
 		Width(inspW).ZIndex(19).Translate((1-inspProg)*inspW, 0).
 		BorderWidth(0, 0, 0, 1).BorderColor(p.Border).
-		Shadow(-10, 0, 28, 0, ui.RGBA(0, 0, 0, 0.24*inspProg)).Clip().IgnoreInput(!inspOpen)
-	if inspProg > 0.001 && inspProg < 0.999 {
-		inspCol.Cache()
-	}
+		Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, 0.24*inspProg)).Clip().IgnoreInput(!inspOpen)
 	kit.ApplyMobileOverlayPaneGlass(c, inspCol, inspSurf, w.IsDesktopPlatform(), w.host.Material() == 0)
 	dismissedBySwipe := false
+	inspDraggingOrSettling := false
 	if inspOpen && w.UseTouchUI(c) {
 		inspCol.Draggable(&w.NavB.CompactSlideOverOffset, ui.DraggableOptions{
 			Axis: ui.Horizontal, Bounds: &ui.Rect{W: inspW}, Rigid: true,
 			Snap: ui.Nearest(ui.Point{}, ui.Point{X: inspW}), Animation: w.GestureNavAnim(c),
 		})
-		inspDragX := inspCol.DragOffset().X
+		inspDraggingOrSettling = inspCol.Dragging() || inspCol.Transitioning() || w.NavB.CompactSlideOverOffset.X != 0
+		var inspDragX float32
+		if inspDraggingOrSettling {
+			inspDragX = inspCol.DragOffset().X
+		}
 		if !inspCol.Dragging() && w.NavB.CompactSlideOverOffset.X >= inspW*0.5 &&
 			(!inspCol.Transitioning() || inspDragX >= inspW*0.92) {
 			w.NavB.CompactSlideOverOffset = ui.Point{}
@@ -283,7 +294,7 @@ func (w *Controller) renderWorkspaceSlideOverInspector(
 		} else if inspDragX > 0 {
 			fade := max(float32(0), 1-inspDragX/max(1, inspW))
 			scrim.Background(ui.RGBA(0, 0, 0, 0.28*inspProg*fade))
-			inspCol.Shadow(-10, 0, 28, 0, ui.RGBA(0, 0, 0, 0.24*inspProg*fade))
+			inspCol.Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, 0.24*inspProg*fade))
 		}
 	}
 	if !dismissedBySwipe {
@@ -293,7 +304,13 @@ func (w *Controller) renderWorkspaceSlideOverInspector(
 		inspSpec.isTopRight = true
 		inspSpec.isSingleInLayer = false
 		inspCol.Children(func() {
-			w.RenderLeafBlock(c, inspSpec, secBlk)
+			inspBody := ui.Column(c.Key("slideover-inspector-body-" + win.ID)).Fill().MinWidth(0).MinHeight(0).Clip()
+			if (inspProg > 0.001 && inspProg < 0.999) || inspDraggingOrSettling {
+				inspBody.Cache()
+			}
+			inspBody.Children(func() {
+				w.RenderLeafBlock(c, inspSpec, secBlk)
+			})
 		})
 	}
 }

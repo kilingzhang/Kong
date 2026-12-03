@@ -56,14 +56,20 @@ func (ex *Controller) renderNotebookPreviewView(c *ui.Context, args notebookPrev
 	nbServices := c.Services()
 	ex.host.ConfigureMarkdownRichTokens(&options, func() ui.Services { return nbServices }, func() locales.Messages { return tx }, t.Dark, p)
 	ui.Column(c.Key("fp-notebook-" + blockID)).Fill().MinHeight(0).MinWidth(0).Children(func() {
-		ui.Scroll(c.Key("fp-notebook-scroll-" + blockID)).Grow(1).MinHeight(0).MinWidth(0).TrackScroll(&state.Scroll).Children(func() {
+		sc := ui.Scroll(c.Key("fp-notebook-scroll-" + blockID)).Grow(1).MinHeight(0).MinWidth(0).TrackScroll(&state.Scroll)
+		scViewH := sc.LayoutBounds().H
+		sc.Children(func() {
 			nbCol := ui.Column(c.Key("fp-notebook-col-" + blockID)).FillWidth().MinWidth(0).Padding(13).Gap(13).Selectable()
 			ex.host.AttachPanelSelectable(c, blockID, kit.TextSelectionSource{Kind: "file", FilePath: path}, nbCol)
+			colW := nbCol.LayoutBounds().W
 			nbCol.Children(func() {
+				sectionY := float32(13)
 				if data.Title != "" {
 					ui.Text(c, data.Title).Font(ex.host.UIFontFamily()).FontSize(12).FontWeight(500).TextColor(p.Muted)
+					sectionY += 32
 				}
-				for _, cell := range data.Cells {
+				renderCell := func(cellIdx int) {
+					cell := data.Cells[cellIdx]
 					key := "fp-notebook-cell-" + blockID + strconv.Itoa(cell.Index)
 					ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(8).Children(func() {
 						kind := tx.FilePreviewNotebookRaw()
@@ -109,6 +115,38 @@ func (ex *Controller) renderNotebookPreviewView(c *ui.Context, args notebookPrev
 							})
 						}
 					})
+				}
+				if len(data.Cells) > 16 && scViewH > 0 {
+					kit.RenderVirtualChunks(c, kit.VirtualChunkOpts{
+						CacheKey:  "nb-vchunk-" + blockID,
+						KeySig:    path + "-" + strconv.Itoa(len(data.Cells)) + "-" + strconv.Itoa(int(colW)),
+						Total:     len(data.Cells),
+						ChunkSize: 4,
+						ScrollY:   state.Scroll.Y,
+						SectionY:  sectionY,
+						ViewH:     scViewH,
+						Gap:       13,
+						FillWidth: true,
+						EstRowH: func(cellIdx int) float32 {
+							cell := data.Cells[cellIdx]
+							lines := max(1, strings.Count(cell.Source, "\n")+1)
+							h := float32(60) + float32(min(lines, 40))*18
+							for _, o := range cell.Outputs {
+								if o.Text != "" {
+									h += float32(36) + float32(min(strings.Count(o.Text, "\n")+1, 20))*17
+								}
+								if o.Image != nil {
+									h += 220
+								}
+							}
+							return min(h, 1200)
+						},
+						RenderRow: renderCell,
+					})
+				} else {
+					for idx := range data.Cells {
+						renderCell(idx)
+					}
 				}
 			})
 		})

@@ -100,26 +100,12 @@ func (ex *Controller) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.P
 			if rowH < 16 {
 				rowH = max(float32(20), ex.host.ScaledCardMonoFont(12)*1.45+4)
 			}
+			colW := col.LayoutBounds().W
 			col.Children(func() {
-				firstRow, lastRow := 0, len(f.Rows)
-				var topPadH, botPadH float32
-				if !state.SoftWrap && len(f.Rows) > 60 && scViewH > 0 {
-					var active bool
-					firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(state.Scroll.Y, scViewH, 0, rowH, 0, len(f.Rows), max(300, scViewH*0.6))
-					if active && firstRow == lastRow {
-						if topPadH > 0 {
-							ui.Box(c.Key("patch-vpad-all-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
-						}
-						return
-					}
-				}
-				if topPadH > 0 {
-					ui.Box(c.Key("patch-vpad-top-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
-				}
-				measured := false
 				monoFont := ex.host.MonoFontFamily()
 				monoSz := ex.host.ScaledCardMonoFont(12)
-				for idx := firstRow; idx < lastRow; idx++ {
+				measured := false
+				renderPatchRow := func(idx int) {
 					row := f.Rows[idx]
 					bg, fg := ui.Color{}, tones.Secondary
 					switch row.Kind {
@@ -139,7 +125,7 @@ func (ex *Controller) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.P
 							ui.Text(c, label).Font(monoFont).FontSize(monoSz).TextColor(fg).
 								SingleLine().Ellipsis("…").Tooltip(row.Raw).MinWidth(0)
 						})
-						continue
+						return
 					}
 					rowEl := ui.Row(c).FillWidth().Background(bg).Padding(2, 8).Gap(8)
 					rowEl.Children(func() {
@@ -165,6 +151,38 @@ func (ex *Controller) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.P
 							measured = true
 						}
 					}
+				}
+				if state.SoftWrap && len(f.Rows) > 60 && scViewH > 0 {
+					kit.RenderVirtualChunks(c, kit.VirtualChunkOpts{
+						CacheKey:  "patch-wrap-vchunk-" + blockID,
+						KeySig:    f.DisplayPath + "-" + strconv.Itoa(len(f.Rows)) + "-" + strconv.Itoa(int(colW)),
+						Total:     len(f.Rows),
+						ChunkSize: 16,
+						ScrollY:   state.Scroll.Y,
+						ViewH:     scViewH,
+						FillWidth: true,
+						EstRowH:   func(int) float32 { return rowH },
+						RenderRow: renderPatchRow,
+					})
+					return
+				}
+				firstRow, lastRow := 0, len(f.Rows)
+				var topPadH, botPadH float32
+				if !state.SoftWrap && len(f.Rows) > 60 && scViewH > 0 {
+					var active bool
+					firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(state.Scroll.Y, scViewH, 0, rowH, 0, len(f.Rows), max(300, scViewH*0.6))
+					if active && firstRow == lastRow {
+						if topPadH > 0 {
+							ui.Box(c.Key("patch-vpad-all-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
+						}
+						return
+					}
+				}
+				if topPadH > 0 {
+					ui.Box(c.Key("patch-vpad-top-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
+				}
+				for idx := firstRow; idx < lastRow; idx++ {
+					renderPatchRow(idx)
 				}
 				if botPadH > 0 {
 					ui.Box(c.Key("patch-vpad-bot-" + blockID)).FillWidth().Height(botPadH).Shrink(0)

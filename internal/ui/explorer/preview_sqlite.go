@@ -83,27 +83,50 @@ func (ex *Controller) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewV
 		if table.Err != "" {
 			return
 		}
-		widths := make([]float32, len(table.Columns))
-		numeric := make([]bool, len(table.Columns))
-		for i, name := range table.Columns {
-			n := utf8.RuneCountInString(name)
-			num, total := 0, 0
-			for _, row := range table.Rows {
-				if i < len(row) {
-					value := previewfmt.SQLiteDisplay(row[i])
-					n = max(n, utf8.RuneCountInString(value))
-					if strings.TrimSpace(value) != "" {
-						total++
-						if _, err := strconv.ParseFloat(value, 64); err == nil {
-							num++
+		type sqliteColCacheKey struct{ blockID string }
+		type sqliteColCache struct {
+			data    *sqlitePreviewData
+			sel     int
+			cols    int
+			rows    int
+			rowH    float32
+			widths  []float32
+			numeric []bool
+		}
+		colCache := ui.Local(c.Root(), sqliteColCacheKey{blockID: blockID}, func() sqliteColCache {
+			return sqliteColCache{}
+		})
+		if colCache.data != data || colCache.sel != state.Selected || colCache.cols != len(table.Columns) || colCache.rows != len(table.Rows) {
+			widths := make([]float32, len(table.Columns))
+			numeric := make([]bool, len(table.Columns))
+			for i, name := range table.Columns {
+				n := utf8.RuneCountInString(name)
+				num, total := 0, 0
+				for _, row := range table.Rows {
+					if i < len(row) {
+						value := previewfmt.SQLiteDisplay(row[i])
+						n = max(n, utf8.RuneCountInString(value))
+						if strings.TrimSpace(value) != "" {
+							total++
+							if _, err := strconv.ParseFloat(value, 64); err == nil {
+								num++
+							}
 						}
 					}
 				}
+				widths[i] = min(float32(max(n, 6))*7+16, 320)
+				numeric[i] = total > 0 && num*10 >= total*9
 			}
-			widths[i] = min(float32(max(n, 6))*7+16, 320)
-			numeric[i] = total > 0 && num*10 >= total*9
+			colCache.data = data
+			colCache.sel = state.Selected
+			colCache.cols = len(table.Columns)
+			colCache.rows = len(table.Rows)
+			colCache.widths = widths
+			colCache.numeric = numeric
 		}
-		renderRow := func(values []string, header bool, index int) {
+		widths := colCache.widths
+		numeric := colCache.numeric
+		renderRow := func(values []string, header bool, index int) ui.Element {
 			row := ui.Row(c).MinWidthPercent(100).Gap(0)
 			if header {
 				row.Background(p.SurfaceSubtle)
@@ -130,16 +153,45 @@ func (ex *Controller) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewV
 					}
 				}
 			})
+			return row
 		}
 		sc := ui.ScrollBoth(c.Key("sqlite-scroll-" + blockID + "-" + strconv.Itoa(state.Selected))).FillWidth().Grow(1).MinHeight(0).MinWidth(0).TrackScroll(&state.Scroll)
+		scViewH := sc.LayoutBounds().H
+		rowH := colCache.rowH
+		if rowH < 20 {
+			rowH = max(float32(25), ex.host.ScaledCardMonoFont(11.5)*1.4+10)
+		}
 		sc.Children(func() {
 			ui.Column(c).MinWidthPercent(100).Padding(8, 12).Children(func() {
 				tableBox := ui.Column(c).FillWidth().MinWidth(0).Radius(8).Clip().Border(0.5, p.Border)
 				tableBox.Children(func() {
 					renderRow(table.Columns, true, 0)
 					ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
-					for i, row := range table.Rows {
-						renderRow(row, false, i)
+					firstRow, lastRow := 0, len(table.Rows)
+					var topPadH, botPadH float32
+					if len(table.Rows) > 40 && scViewH > 0 {
+						var active bool
+						firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(state.Scroll.Y, scViewH, 34, rowH, 0, len(table.Rows), max(float32(220), scViewH*0.5))
+						if active && firstRow == lastRow && topPadH > 0 {
+							ui.Box(c.Key("sqlite-vpad-all-"+blockID)).FillWidth().Height(topPadH).Shrink(0)
+							return
+						}
+					}
+					if topPadH > 0 {
+						ui.Box(c.Key("sqlite-vpad-top-"+blockID)).FillWidth().Height(topPadH).Shrink(0)
+					}
+					measured := false
+					for i := firstRow; i < lastRow; i++ {
+						rEl := renderRow(table.Rows[i], false, i)
+						if !measured {
+							if h := rEl.LayoutBounds().H; h >= 20 && h <= 64 {
+								colCache.rowH = h
+								measured = true
+							}
+						}
+					}
+					if botPadH > 0 {
+						ui.Box(c.Key("sqlite-vpad-bot-"+blockID)).FillWidth().Height(botPadH).Shrink(0)
 					}
 				})
 			})

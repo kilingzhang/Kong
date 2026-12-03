@@ -391,19 +391,6 @@ func (ctrl *Controller) handleScreensaverDismissInput(c *ui.Context, root, layer
 	} else {
 		ctrl.Screensaver.DragOffset = ui.Point{}
 	}
-
-	if touches := root.Touches(); len(touches) > 0 {
-		for _, touch := range touches {
-			if touch.Phase == ui.TouchEnded {
-				dx, dy := touch.X-touch.StartX, touch.Y-touch.StartY
-				if -dy >= 48 && -dy > 1.5*max(dx, -dx) {
-					ctrl.host.TouchHapticLight(c)
-					ctrl.StopScreensaver(now)
-					break
-				}
-			}
-		}
-	}
 	return false
 }
 

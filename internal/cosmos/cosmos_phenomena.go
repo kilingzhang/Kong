@@ -95,30 +95,47 @@ func drawKongOrbiterBody(pt *ui.Painter, args kongOrbiterDrawArgs) {
 		bestHue := float32(0.5)
 
 		// 1. Eclipsed hollow torus ring with Kong aurora sweep.
-		distRing := float32(math.Hypot(float64(gx-cx), float64(gy-cy)))
-		tubeDelta := float32(math.Abs(float64(distRing - midR)))
-		dMoon := float32(math.Hypot(float64(gx-mx), float64(gy-my)))
-		if tubeDelta < halfTube+2.0*s {
-			ang := math.Atan2(float64(gy-cy), float64(gx-cx)) - tilt
-			hue := Clamp(float32(0.72+0.26*math.Sin(ang-0.35))+hueShift, 0.38, 1.0)
-			val := 1 - Clamp(tubeDelta/halfTube, 0, 1)
-			val = float32(math.Pow(float64(val), 0.72)) * 0.94
-			// Crescent eclipse bite carved cleanly around the orbiting moonlet.
-			if dMoon < moonR*1.58 {
-				bite := cosmosSmoothstep(moonR*1.02, moonR*1.58, dMoon)
-				val *= bite
-			}
-			if val > bestVal {
-				bestVal = val
-				bestHue = hue
+		tubeMaxDelta := halfTube + 2.0*s
+		tubeMinR := max(float32(0), midR-tubeMaxDelta)
+		tubeMaxR := midR + tubeMaxDelta
+		rx, ry := gx-cx, gy-cy
+		distRingSq := rx*rx + ry*ry
+
+		mxOff, myOff := gx-mx, gy-my
+		dMoonSq := mxOff*mxOff + myOff*myOff
+		moonLim := max(moonR*1.58, moonR+2.0*s)
+		dMoon := float32(0)
+		dMoonReady := false
+		if dMoonSq < moonLim*moonLim {
+			dMoon = float32(math.Sqrt(float64(dMoonSq)))
+			dMoonReady = true
+		}
+
+		if distRingSq >= tubeMinR*tubeMinR && distRingSq <= tubeMaxR*tubeMaxR {
+			distRing := float32(math.Sqrt(float64(distRingSq)))
+			tubeDelta := float32(math.Abs(float64(distRing - midR)))
+			if tubeDelta < tubeMaxDelta {
+				ang := math.Atan2(float64(ry), float64(rx)) - tilt
+				hue := Clamp(float32(0.72+0.26*math.Sin(ang-0.35))+hueShift, 0.38, 1.0)
+				val := 1 - Clamp(tubeDelta/halfTube, 0, 1)
+				val = float32(math.Pow(float64(val), 0.72)) * 0.94
+				// Crescent eclipse bite carved cleanly around the orbiting moonlet.
+				if dMoonReady && dMoon < moonR*1.58 {
+					bite := cosmosSmoothstep(moonR*1.02, moonR*1.58, dMoon)
+					val *= bite
+				}
+				if val > bestVal {
+					bestVal = val
+					bestHue = hue
+				}
 			}
 		}
 
 		// 2. Orbiting sapphire moonlet with upper-left specular glint.
-		if dMoon < moonR+2.0*s {
+		if dMoonReady && dMoon < moonR+2.0*s {
 			val := Clamp(1-dMoon/(moonR+1.6*s), 0, 1)
 			val = float32(math.Sqrt(float64(val)))
-			if gx-mx < 0 && gy-my < 0 {
+			if mxOff < 0 && myOff < 0 {
 				val = Clamp(val*1.12, 0, 1)
 			}
 			if val > bestVal {
@@ -129,9 +146,12 @@ func drawKongOrbiterBody(pt *ui.Painter, args kongOrbiterDrawArgs) {
 
 		// 3. Trailing orbital droplets.
 		for idx, dp := range [2][3]float32{{d1x, d1y, moonR * 0.44}, {d2x, d2y, moonR * 0.30}} {
-			dd := float32(math.Hypot(float64(gx-dp[0]), float64(gy-dp[1])))
-			if dd < dp[2]+1.8*s {
-				val := Clamp((1-dd/(dp[2]+1.8*s))*(0.76-float32(idx)*0.18), 0, 1)
+			dx, dy := gx-dp[0], gy-dp[1]
+			lim := dp[2] + 1.8*s
+			ddSq := dx*dx + dy*dy
+			if ddSq < lim*lim {
+				dd := float32(math.Sqrt(float64(ddSq)))
+				val := Clamp((1-dd/lim)*(0.76-float32(idx)*0.18), 0, 1)
 				if val > bestVal {
 					bestVal = val
 					bestHue = 0.88 - float32(idx)*0.12

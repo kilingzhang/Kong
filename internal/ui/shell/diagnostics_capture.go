@@ -143,7 +143,7 @@ func (ctl *Controller) clearDiagnosticLogs() int {
 		ctl.Diag.LogFile = nil
 	}
 	ctl.Diag.written = 0
-	ctl.Diag.lastRenderSig = ""
+	ctl.Diag.lastRenderSig = renderDiagSig{}
 	ctl.Diag.mu.Unlock()
 
 	removed += removeDiagnosticFiles(filepath.Join(stateDir, "diagnostics"))

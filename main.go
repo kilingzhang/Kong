@@ -498,7 +498,7 @@ func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p kit.Palette
 	}
 }
 
-func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW float32) {
+func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element) {
 	desktopPlatform := a.wsCtrl().IsDesktopPlatform()
 	if !a.wsCtrl().NavA.CompactWorkspace {
 		if !a.wsCtrl().NavB.TouchInputActive && !kit.UsesTouchControls(c) {
@@ -510,11 +510,7 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW f
 		a.wsCtrl().NavA.CompactSidebarOpen = false
 		a.wsCtrl().NavA.CompactDrawerDragMode = compactDrawerDragIdle
 		a.wsCtrl().NavB.CompactDrawerOpenOffset = ui.Point{}
-		if !a.wsCtrl().NavA.PhoneOnSessionList {
-			if touches := shell.Touches(); len(touches) > 0 {
-				a.wsCtrl().HandlePhoneRootTouchPop(c, touches, windowW)
-			}
-		} else {
+		if a.wsCtrl().NavA.PhoneOnSessionList {
 			a.wsCtrl().NavB.PhoneRootPopOffset = ui.Point{}
 		}
 	} else if !a.wsCtrl().NavA.CompactSidebarOpen {
@@ -522,9 +518,6 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW f
 			shell.HandleInput(func(ev ui.InputEvent) bool {
 				return a.wsCtrl().HandleCompactSidebarTrackpadSwipeWithContext(c, ev)
 			})
-		}
-		if touches := shell.Touches(); len(touches) > 0 {
-			a.wsCtrl().HandleCompactSidebarTouchOpen(c, touches, windowW)
 		}
 		if !a.wsCtrl().UseTouchUI(c) || a.wsCtrl().CanPopCompactPane() || a.shell().Onboarding.Open || a.shell().Screensaver.Open || a.usage.Open || a.settings.Window.InWindowOpen {
 			a.wsCtrl().NavB.CompactDrawerOpenOffset = ui.Point{}
@@ -564,7 +557,7 @@ func (a *app) renderCompactMainShell(c *ui.Context, shell ui.Element, t *ui.Them
 		if !a.wsCtrl().NavA.CompactSidebarOpen && a.wsCtrl().UseTouchUI(c) && !a.wsCtrl().CanPopCompactPane() && !a.shell().Onboarding.Open && !a.shell().Screensaver.Open && !a.usage.Open && !a.settings.Window.InWindowOpen {
 			drawerW := max(1, a.wsCtrl().CompactDrawerWidth(c, vp.WindowW))
 			drawerEdge := ui.Box(c.Key("compact-drawer-edge-open")).Absolute().
-				Left(0).Top(h).Bottom(0).Width(16).ZIndex(25)
+				Left(0).Top(h).Bottom(0).Width(kit.CompactSidebarEdge).ZIndex(25)
 			dragOpts := ui.DraggableOptions{
 				Axis: ui.Horizontal, Bounds: &ui.Rect{W: drawerW}, Rigid: true,
 				Snap: ui.Nearest(ui.Point{}, ui.Point{X: drawerW}), Animation: a.wsCtrl().GestureNavAnim(c),
@@ -588,7 +581,7 @@ func (a *app) renderCompactMainShell(c *ui.Context, shell ui.Element, t *ui.Them
 				}
 				a.wsCtrl().NavA.CompactDrawerDragMode = compactDrawerDragOpen
 				a.wsCtrl().NavA.CompactDrawerDragProgress = max(0, min(1, dragX/drawerW))
-			} else if a.wsCtrl().NavB.CompactDrawerOpenOffset.X == 0 && len(shell.Touches()) == 0 && a.wsCtrl().NavA.CompactDrawerDragMode == compactDrawerDragOpen {
+			} else if a.wsCtrl().NavB.CompactDrawerOpenOffset.X == 0 && !drawerEdge.Dragging() && a.wsCtrl().NavA.CompactDrawerDragMode == compactDrawerDragOpen {
 				a.wsCtrl().NavA.CompactDrawerDragMode = compactDrawerDragIdle
 			}
 		}
@@ -717,7 +710,7 @@ func (a *app) view(c *ui.Context) {
 			shell.Radius(m.WindowRadius).Border(1, t.Border)
 		}
 	}
-	a.bindMainShellNavigation(c, shell, vp.WindowW)
+	a.bindMainShellNavigation(c, shell)
 	if a.wsCtrl().NavA.CompactWorkspace {
 		a.renderCompactMainShell(c, shell, t, p, m)
 	} else {

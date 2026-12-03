@@ -250,3 +250,30 @@ func TestHandleEventAndRemoteSessionIndex(t *testing.T) {
 		t.Fatalf("expected remote index update to sync view info + cwd, hasInfo=%v cwd=%q", v.HasInfo, fh.cwds["blk-1"])
 	}
 }
+
+func TestTerminalStepKeyboardFocusRetryCap(t *testing.T) {
+	fh := newFakeHost()
+	ctrl := New(fh)
+	v := ctrl.EnsureView("blk-cap")
+	steps := 0
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		// Intentionally render no TextInput bound to v.viewHandle so Focused(c) stays false.
+		if v.PendingFocus || v.Staging.wantShowKB {
+			steps++
+		}
+		v.StepKeyboardFocus(c)
+	}, 320, 120, ui.TesterOptions{})
+
+	v.PendingFocus = true
+	for i := 0; i < 16; i++ {
+		tt.Frame()
+		tt.Advance(20 * time.Millisecond)
+	}
+	if v.Staging.wantShowKB || v.Staging.focusRetries != 0 {
+		t.Fatalf("expected StepKeyboardFocus to stop retrying after cap, wantShowKB=%v retries=%d", v.Staging.wantShowKB, v.Staging.focusRetries)
+	}
+	if steps != 11 {
+		t.Fatalf("expected 11 active StepKeyboardFocus attempts (0..10 retries), got %d", steps)
+	}
+}

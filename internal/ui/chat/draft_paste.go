@@ -37,6 +37,12 @@ func (pv *PaneView) ResetComposerTransientState() {
 	pv.TriggerUI.fileHits = nil
 	pv.TriggerUI.fileSearchLoading = false
 	pv.TriggerUI.fileSearchSeq++
+	if pv.TriggerUI.fileSearchTimer != nil {
+		pv.TriggerUI.fileSearchTimer.Stop()
+		pv.TriggerUI.fileSearchTimer = nil
+	}
+	pv.TriggerUI.memo.detectValid = false
+	pv.TriggerUI.memo.popupValid = false
 	pv.TriggerUI.PendingTextReplace = nil
 	pv.Citations.citationSelection = nil
 	pv.MdLayout.chatSelectionText = ""

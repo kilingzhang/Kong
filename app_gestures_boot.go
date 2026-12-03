@@ -630,7 +630,14 @@ func (a *app) preferencesChanged() {
 		a.profileSync().PushMeshProfileAsync()
 		if !kit.PlatformDesktop {
 			if bs := a.gwMgr().BootstrapStore(); bs != nil {
-				_ = bs.SetBackgroundKeepAlive(a.prefs.Network.BackgroundKeepAlive)
+				ka := a.prefs.Network.BackgroundKeepAlive
+				if bs.BackgroundKeepAlive() != ka {
+					if a.winLifecycle.runtimeReady {
+						go func() { _ = bs.SetBackgroundKeepAlive(ka) }()
+					} else {
+						_ = bs.SetBackgroundKeepAlive(ka)
+					}
+				}
 			}
 		} else {
 			a.syncLocalNodeClientStateIfChanged()

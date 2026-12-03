@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -29,6 +30,7 @@ type ActivityEvent struct {
 
 type NotificationRuntime struct {
 	Mu                     sync.Mutex
+	hasToast               atomic.Bool
 	Service                notices.Service
 	ShowSystemNotification func(mygo.NotificationOptions) error
 	RunOnMain              func(func())
@@ -153,6 +155,7 @@ func (ctl *Controller) HandleActivity(e ActivityEvent) {
 			cp.Progress = &val
 		}
 		ctl.Notices.Toast = &cp
+		ctl.Notices.hasToast.Store(true)
 		ctl.Notices.PreviewPos = -1
 		if !sameActiveToast {
 			ctl.Notices.InstanceSeq++
@@ -231,6 +234,7 @@ func (ctl *Controller) ClearActivity(id string) {
 	delete(ctl.Notices.EventUntil, id)
 	if ctl.Notices.Toast != nil && ctl.Notices.Toast.ID == id {
 		ctl.Notices.Toast = nil
+		ctl.Notices.hasToast.Store(false)
 		ctl.Notices.PreviewPos = -1
 		ctl.Notices.Expanded = false
 		ctl.Notices.PendingReveal = false
@@ -280,6 +284,7 @@ func (ctl *Controller) expireActivity(id string, deadline time.Time) {
 	delete(ctl.Notices.EventUntil, id)
 	if ctl.Notices.Toast != nil && ctl.Notices.Toast.ID == id {
 		ctl.Notices.Toast = nil
+		ctl.Notices.hasToast.Store(false)
 		ctl.Notices.PreviewPos = -1
 		ctl.Notices.Expanded = false
 		ctl.Notices.PendingReveal = false

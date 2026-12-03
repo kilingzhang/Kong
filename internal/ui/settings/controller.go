@@ -251,6 +251,7 @@ type Controller struct {
 	ConfirmExtUninstallID  string
 	artideckLANPicker      artideckLANPickerState
 	artideckLANQR          artideckLANQRState
+	searchIndex            map[string]string
 }
 
 func New(host Host) *Controller {
@@ -363,25 +364,40 @@ func (s *Controller) NavigateSubpage(page string) {
 	s.Nav.Subpage = page
 }
 
+func (s *Controller) indexedCategorySearchText(catID string) string {
+	if s.searchIndex == nil {
+		locs := prefs.SupportedCatalogLocales()
+		m := make(map[string]string, len(Categories)+4)
+		buildFor := func(id string) string {
+			var b strings.Builder
+			b.WriteString(id)
+			for _, loc := range locs {
+				ltx := locales.In(loc)
+				b.WriteByte(' ')
+				b.WriteString(categoryTitle(ltx, id))
+				b.WriteByte(' ')
+				b.WriteString(categoryKeywords(ltx, id))
+			}
+			return strings.ToLower(b.String())
+		}
+		for _, c := range Categories {
+			m[c.ID] = buildFor(c.ID)
+		}
+		s.searchIndex = m
+	}
+	return s.searchIndex[catID]
+}
+
 func (s *Controller) Matches(category Category, tx locales.Messages) bool {
 	q := strings.ToLower(strings.TrimSpace(s.Nav.Query))
 	if q == "" {
 		return true
 	}
-	var b strings.Builder
-	b.WriteString(category.ID)
-	b.WriteByte(' ')
-	b.WriteString(categoryTitle(tx, category.ID))
-	b.WriteByte(' ')
-	b.WriteString(categoryKeywords(tx, category.ID))
-	for _, loc := range prefs.SupportedCatalogLocales() {
-		ltx := locales.In(loc)
-		b.WriteByte(' ')
-		b.WriteString(categoryTitle(ltx, category.ID))
-		b.WriteByte(' ')
-		b.WriteString(categoryKeywords(ltx, category.ID))
+	if idx := s.indexedCategorySearchText(category.ID); idx != "" && strings.Contains(idx, q) {
+		return true
 	}
-	return strings.Contains(strings.ToLower(b.String()), q)
+	return strings.Contains(strings.ToLower(categoryTitle(tx, category.ID)), q) ||
+		strings.Contains(strings.ToLower(categoryKeywords(tx, category.ID)), q)
 }
 
 func (s *Controller) pageTitle(tx locales.Messages) string {
@@ -482,7 +498,7 @@ func (s *Controller) renderContent(c *ui.Context, p kit.Palette, m kit.UIMetrics
 		if !stacked || s.Nav.ShowCategories {
 			catEl := s.renderCategorySidebar(c, sc, "", true)
 			if stacked && nav.animating && nav.dir < 0 {
-				catEl.Translate(-availBackW*0.22*navProgress, 0)
+				catEl.Cache().Translate(-availBackW*0.22*navProgress, 0)
 			}
 		}
 		if stacked && s.Nav.ShowCategories {

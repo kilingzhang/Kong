@@ -235,6 +235,7 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 		}
 	}
 	g.rt.Mu.Unlock()
+	g.BumpStateRev()
 	g.finalizeMeshNodesSnapshot(nodes, deltaMismatchPeers, wentOffline, cameOnline, deferAttach)
 }
 

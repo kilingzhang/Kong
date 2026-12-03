@@ -62,6 +62,7 @@ type InputFindState struct {
 	lastStagedAt     time.Time
 	focusBind        bool
 	wantShowKB       bool
+	focusRetries     int
 	FindOpen         bool
 	FindQuery        string
 	findHandle       ui.Handle
@@ -134,6 +135,7 @@ func (v *BlockView) RequestKeyboardFocus(c *ui.Context) {
 	v.UnreadBell = false
 	v.Staging.focusBind = true
 	v.Staging.wantShowKB = true
+	v.Staging.focusRetries = 0
 	v.viewHandle.Focus(c)
 	c.Invalidate()
 }
@@ -148,6 +150,7 @@ func (v *BlockView) StepKeyboardFocus(c *ui.Context) {
 		v.PendingFocus = false
 		v.Staging.focusBind = true
 		v.Staging.wantShowKB = true
+		v.Staging.focusRetries = 0
 	}
 	if !v.Staging.wantShowKB {
 		return
@@ -156,6 +159,13 @@ func (v *BlockView) StepKeyboardFocus(c *ui.Context) {
 	v.viewHandle.Focus(c)
 	if v.viewHandle.Focused(c) {
 		v.Staging.wantShowKB = false
+		v.Staging.focusRetries = 0
+		return
+	}
+	v.Staging.focusRetries++
+	if v.Staging.focusRetries > 10 {
+		v.Staging.wantShowKB = false
+		v.Staging.focusRetries = 0
 		return
 	}
 	c.After(16 * time.Millisecond)
@@ -175,14 +185,18 @@ func (c *Controller) MarkPendingFocus(blockID string, clearBell bool) {
 }
 
 // BlurAllViews drops keyboard focus across every tracked terminal view.
-func (c *Controller) BlurAllViews(ctx *ui.Context) {
+func (c *Controller) BlurAllViews(ctx *ui.Context) bool {
 	if c == nil {
-		return
+		return false
 	}
+	changed := false
 	c.mu.Lock()
 	views := make([]*BlockView, 0, len(c.views))
 	for _, v := range c.views {
 		if v != nil {
+			if v.Staging.focusBind || v.Staging.wantShowKB || v.PendingFocus || v.hoverFocused {
+				changed = true
+			}
 			v.Staging.focusBind = false
 			v.Staging.wantShowKB = false
 			v.PendingFocus = false
@@ -194,9 +208,10 @@ func (c *Controller) BlurAllViews(ctx *ui.Context) {
 	for _, v := range views {
 		v.viewHandle.CancelFocus(ctx)
 	}
-	if ctx != nil {
+	if changed && ctx != nil {
 		ctx.Invalidate()
 	}
+	return changed
 }
 
 // Shutdown closes all open client terminal emulators and stream connections.

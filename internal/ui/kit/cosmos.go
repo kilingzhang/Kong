@@ -15,6 +15,7 @@ type NewSessionCosmosOpts struct {
 	SeedOverride   uint64
 	Mode           MotionMode
 	MotionDisabled bool
+	Mobile         bool
 }
 
 // AquariumDrawOpts configures drawing the screensaver aquarium overlay.
@@ -68,7 +69,12 @@ func DrawNewSessionCosmos(pt *ui.Painter, box ui.Rect, state *cosmos.DirectorSta
 	case MotionOverdrive:
 		speed = 1.24
 	}
-	cosmos.Draw(pt, box, CosmosPaletteFor(o.Dark, o.Palette), state, o.SeedOverride, speed, o.MotionDisabled)
+	cosmos.Draw(pt, box, CosmosPaletteFor(o.Dark, o.Palette), state, cosmos.DrawOpts{
+		SeedOverride:   o.SeedOverride,
+		Speed:          speed,
+		MotionDisabled: o.MotionDisabled,
+		Mobile:         o.Mobile,
+	})
 }
 
 // DrawAquarium renders the screensaver pixel aquarium over box using palette-derived accents.

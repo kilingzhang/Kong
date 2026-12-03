@@ -4,14 +4,12 @@ import (
 	"errors"
 	"kong/internal/client/prefs"
 	settingsui "kong/internal/ui/settings"
-	shellui "kong/internal/ui/shell"
 	shortcutsui "kong/internal/ui/shortcuts"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
@@ -291,11 +289,7 @@ func TestLiveRetranslationOfPermissionErrorAndPreviewToast(t *testing.T) {
 		t.Fatal("expected localized Authorized permission label")
 	}
 	a.prefs.Notifications.Position = 0
-	a.shell().Notices.Mu.Lock()
-	a.shell().Notices.PreviewPos = 0
-	a.shell().Notices.Toast = &shellui.ActivityEvent{ID: "notif-pos-preview", Title: a.msg().NotifPreviewTitle(), Body: settingsui.NotificationPositionLabel(a.msg(), 0), Status: "info"}
-	a.shell().Notices.Until = time.Now().Add(4 * time.Second)
-	a.shell().Notices.Mu.Unlock()
+	a.shell().SetNotificationPositionPreview(0, a.msg().NotifPreviewTitle(), settingsui.NotificationPositionLabel(a.msg(), 0))
 	ttMain.Frame()
 	if !ttMain.HasText("Notification preview") || !ttMain.HasText("Top left") {
 		t.Fatal("missing English preview toast in main window")

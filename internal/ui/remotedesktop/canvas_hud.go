@@ -307,7 +307,7 @@ func (r *Controller) renderRDVirtualCursorAndHold(c *ui.Context, ch rdChromePale
 				c.AnimationFrame()
 			}
 		} else if !r.host.MotionDisabled(c) {
-			c.AnimationFrame()
+			c.After(holdDelay - elapsed)
 		}
 	}
 }

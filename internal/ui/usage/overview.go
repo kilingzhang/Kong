@@ -94,7 +94,32 @@ func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isC
 				})
 			})
 
-			ranked := kongproto.RankProvidersByMetric(merged, metric)
+			type usageRankCacheKey struct{}
+			type usageRankCache struct {
+				valid      bool
+				summaryGen uint64
+				metric     string
+				provs      int
+				sessions   int
+				cost       float64
+				tokens     int64
+				ranked     []kongproto.MergedProviderTotal
+			}
+			rc := ui.Local(c.Root(), usageRankCacheKey{}, func() usageRankCache { return usageRankCache{} })
+			totTok := merged.Totals.Total()
+			if !rc.valid || rc.summaryGen != u.HostData.SummaryGen || rc.metric != metric ||
+				rc.provs != len(merged.Providers) || rc.sessions != merged.Sessions ||
+				rc.cost != merged.CostUSD || rc.tokens != totTok {
+				rc.valid = true
+				rc.summaryGen = u.HostData.SummaryGen
+				rc.metric = metric
+				rc.provs = len(merged.Providers)
+				rc.sessions = merged.Sessions
+				rc.cost = merged.CostUSD
+				rc.tokens = totTok
+				rc.ranked = kongproto.RankProvidersByMetric(merged, metric)
+			}
+			ranked := rc.ranked
 			if len(ranked) > 0 {
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
 					for _, pt := range ranked {

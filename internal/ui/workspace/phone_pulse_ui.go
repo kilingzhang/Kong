@@ -13,7 +13,7 @@ import (
 
 // RenderPhonePulseTab renders the cross-device Pulse feed showing pending
 // confirmations, running live sessions, and theme/settings top controls.
-func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) {
+func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32, pendingTotal int) {
 	tx := w.host.Tx(c)
 	vp := w.host.Viewport()
 	_, _, safeBottom, _ := c.SafeArea()
@@ -24,7 +24,9 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 
 	approvals := w.host.MobilePendingApprovalItems(tx)
 	running := w.phonePulseRunningSessions()
-	pendingTotal := max(len(approvals), w.host.MobileTotalPendingCount())
+	if len(approvals) > pendingTotal {
+		pendingTotal = len(approvals)
+	}
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 
 	topInset := kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
@@ -39,6 +41,11 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 	ui.Box(c.Key("phone-pulse-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
 		scroll := ui.Scroll(c.Key("phone-pulse-scroll")).Absolute().Fill().
 			TrackScroll(&w.PhoneShell.PulseScroll).ScrollbarAxes(false, true)
+		scrollViewH := scroll.LayoutBounds().H
+		if scrollViewH <= 0 {
+			scrollViewH = max(float32(200), vp.WindowH-totalTopH-padBottom)
+		}
+		lastRunTopY := ui.Local(c.Root(), "phone-pulse-run-top-y", func() float32 { return 0 })
 		scroll.Children(func() {
 			ui.Column(c.Key("phone-pulse-content")).FillWidth().MinWidth(0).
 				Padding(totalTopH+4, 14+vp.SafeRight, padBottom, 14+vp.SafeLeft).Gap(12).Children(func() {
@@ -53,7 +60,30 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 					}
 				}
 				if len(running) > 0 {
-					w.renderPhonePulseSectionHeader(c, p, "phone-pulse-running-hdr", tx.MobilePulseRunningHeading(), len(running), false)
+					hdrRow := w.renderPhonePulseSectionHeader(c, p, "phone-pulse-running-hdr", tx.MobilePulseRunningHeading(), len(running), false)
+					rowsTopY := *lastRunTopY
+					if sb, hb := scroll.LayoutBounds(), hdrRow.LayoutBounds(); hb.H > 0 && sb.H > 0 {
+						rowsTopY = hb.Y - sb.Y + w.PhoneShell.PulseScroll.Y + hb.H + 12
+						*lastRunTopY = rowsTopY
+					} else if len(approvals) == 0 {
+						rowsTopY = totalTopH + 4 + 24 + 12
+					}
+					if len(running) > 12 && rowsTopY > 0 {
+						overscan := max(float32(140), scrollViewH*0.25)
+						first, last, topH, botH, virtual := kit.VirtualRowRange(w.PhoneShell.PulseScroll.Y, scrollViewH, rowsTopY, 56, 12, len(running), overscan)
+						if virtual {
+							if topH > 0 {
+								ui.Box(c.Key("phone-pulse-run-vpad-top")).FillWidth().Height(topH).Shrink(0)
+							}
+							for i := first; i < last; i++ {
+								w.renderPhonePulseRunningRow(c, t, p, m, tx, running[i], disableMotion)
+							}
+							if botH > 0 {
+								ui.Box(c.Key("phone-pulse-run-vpad-bot")).FillWidth().Height(botH).Shrink(0)
+							}
+							return
+						}
+					}
 					for _, sess := range running {
 						w.renderPhonePulseRunningRow(c, t, p, m, tx, sess, disableMotion)
 					}
@@ -195,12 +225,13 @@ func (w *Controller) renderPhonePulseSectionHeader(
 	key, title string,
 	count int,
 	urgent bool,
-) {
+) ui.Element {
 	tone := p.Muted
 	if urgent {
 		tone = p.Danger
 	}
-	ui.Row(c.Key(key)).FillWidth().Padding(2, 2, 0, 2).Gap(6).AlignItems(ui.Center).Children(func() {
+	row := ui.Row(c.Key(key)).FillWidth().Padding(2, 2, 0, 2).Gap(6).AlignItems(ui.Center)
+	row.Children(func() {
 		ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.Muted).SingleLine().Grow(1).MinWidth(0)
 		ui.Box(c).Height(20).Padding(0, 7).Radius(10).Center().
 			Background(tone.Alpha(0.12)).Children(func() {
@@ -208,6 +239,7 @@ func (w *Controller) renderPhonePulseSectionHeader(
 				FontFeatures("tnum").TextColor(tone).SingleLine()
 		})
 	})
+	return row
 }
 
 func (w *Controller) renderPhonePulseApprovalCard(

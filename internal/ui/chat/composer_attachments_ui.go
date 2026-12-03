@@ -783,8 +783,10 @@ func (a *Controller) renderAgentUserBubbleBox(c *ui.Context, args agentUserBubbl
 	}
 	bubble := ui.Box(c.Key("user-msg-"+agentchat.ItemKey(item))).MaxWidthPercent(80).MaxWidth(a.Host.AgentUserBubbleMaxWidth(paneW)).
 		MinWidth(0).Shrink(1).Padding(10, 16).Radius(16).
-		Background(bubbleBg).Border(0.75, bubbleBorder).
-		Shadow(0, 1, 3, 0, shadowCol)
+		Background(bubbleBg).Border(0.75, bubbleBorder)
+	if !a.Host.UseTouchUI(c) {
+		bubble.Shadow(0, 1, 3, 0, shadowCol)
+	}
 	a.renderAgentUserMessageBody(c, bubble, agentUserMsgBodyArgs{
 		Tones: tones, P: p, Tx: tx, Sv: sv,
 		location: a.AgentMessageLocation(blockID, projectRoot), Item: item,

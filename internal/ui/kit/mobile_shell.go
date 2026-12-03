@@ -162,6 +162,12 @@ func MaxPhoneModalUnderlayProgress(c *ui.Context) float32 {
 	return max(float32(0), min(float32(1), best))
 }
 
+// MobileBackdropFrozen reports whether an active mobile modal sheet covers
+// and dims the underlying root page.
+func MobileBackdropFrozen(c *ui.Context) bool {
+	return MaxPhoneModalUnderlayProgress(c) > 0.005
+}
+
 func ApplyCupertinoUnderlayTransform(c *ui.Context, el ui.Element, prog float32) {
 	if !el.Valid() || prog <= 0.005 || MotionContextDisabled(c) {
 		return
@@ -170,7 +176,10 @@ func ApplyCupertinoUnderlayTransform(c *ui.Context, el ui.Element, prog float32)
 		prog = 1
 	}
 	scale := 1 - 0.055*prog
-	el.Cache().Scale(scale, scale).Translate(0, -6*prog).Radius(18).Clip()
+	if prog < 0.995 {
+		el.Cache()
+	}
+	el.Scale(scale, scale).Translate(0, -6*prog).Radius(18).Clip()
 }
 
 const (

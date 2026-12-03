@@ -9,6 +9,7 @@ import (
 	"kong/locales"
 	"math"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -37,7 +38,9 @@ func (r *Controller) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePal
 	}
 	iconSize := min(float32(56), max(float32(44), tileW*0.66))
 
-	ui.Scroll(c.Key("rd-app-all-scroll")).TrackScroll(&st.appStage.appAllScroll).Grow(1).FillWidth().MinHeight(0).Children(func() {
+	sc := ui.Scroll(c.Key("rd-app-all-scroll")).TrackScroll(&st.appStage.appAllScroll).Grow(1).FillWidth().MinHeight(0)
+	scViewH := sc.LayoutBounds().H
+	sc.Children(func() {
 		ui.Column(c).FillWidth().Gap(12).Padding(2, 0, 16, 0).Children(func() {
 			// Compact Grid / A–Z toggle row at top of All Apps.
 			ui.Row(c.Key("rd-all-view-toggle")).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(6).Children(func() {
@@ -69,96 +72,174 @@ func (r *Controller) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePal
 			})
 
 			if st.appStage.appAllAZMode {
-				// Snug TouchSearchPage empty-query A–Z + # Mandarin Pinyin grouped list.
-				winCountByBundle := map[string]int{}
-				for _, w := range st.windows {
-					if w.Width >= 80 && w.Height >= 60 && w.BundleID != "" {
-						winCountByBundle[strings.ToLower(w.BundleID)]++
-					}
-				}
-				letterGroups := rdGroupAppsByLetter(filtered)
-				for _, lg := range letterGroups {
-					ui.Text(c, lg.Letter).Padding(2, 4, 0, 4).FontSize(11.5).FontWeight(700).TextColor(sp.secondary)
-					ui.Column(c.Key("rd-az-card-"+lg.Letter)).FillWidth().Radius(13).Clip().
-						Background(sp.cardBg).Border(0.5, sp.sep).Children(func() {
-						for idx, item := range lg.Apps {
-							ap := item
-							if idx > 0 {
-								ui.Box(c).FillWidth().Height(0.5).Margin(0, 0, 0, 52).Background(sp.sep)
-							}
-							iconKey := ap.BundleID
-							if iconKey == "" {
-								iconKey = ap.Name
-							}
-							bmp := r.remoteDesktopAppIconBitmap(st, iconKey, ap.IconPNG)
-							_, isQuitting := st.appStage.appQuittingPIDs[ap.PID]
-							sub := tx.RemoteDesktopAppNotOpen()
-							if isQuitting {
-								sub = tx.RemoteDesktopAppQuitting()
-							} else if ap.Running {
-								sub = rdWindowCountSummary(tx, winCountByBundle[strings.ToLower(ap.BundleID)])
-							}
-							rowBtn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-az-app-%s-%d-%s", lg.Letter, idx, iconKey))).
-								FillWidth().Padding(9, 13).AlignItems(ui.Start).Label(ap.Name).Disabled(isQuitting)
-							rowBtn.Children(func() {
-								ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-									renderSnugAppIcon(c, sp, ap.Name, bmp, 30)
-									ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-										ui.Text(c, ap.Name).FontSize(14).FontWeight(500).TextColor(sp.label).SingleLine().Ellipsis("…")
-										ui.Text(c, sub).FontSize(11.5).TextColor(sp.secondary).SingleLine()
-									})
-									if ap.Running {
-										ui.Box(c).Size(6, 6).Radius(3).Background(sp.green).Shrink(0)
-									}
-								})
-							})
-							rowBtn.OnClick(func() {
-								kit.PlayTouchHapticLight(c)
-								r.remoteDesktopOpenRemoteApp(ap)
-							})
-						}
-					})
-				}
+				r.renderSnugAllAppsAZList(c, sp, tx, st, filtered, scViewH)
 				return
 			}
+			r.renderSnugAllAppsGrid(c, sp, st, rdAllAppsGridArgs{
+				apps:     filtered,
+				cols:     cols,
+				gap:      gap,
+				tileW:    tileW,
+				iconSize: iconSize,
+				scViewH:  scViewH,
+			})
+		})
+	})
+}
 
-			for start := 0; start < len(filtered); start += cols {
-				end := min(len(filtered), start+cols)
-				ui.Row(c.Key(fmt.Sprintf("rd-sb-row-%d", start))).FillWidth().Gap(gap).AlignItems(ui.Start).Children(func() {
-					for idx := start; idx < end; idx++ {
-						appEntry := filtered[idx]
-						iconKey := appEntry.BundleID
-						if iconKey == "" {
-							iconKey = appEntry.Name
-						}
-						bmp := r.remoteDesktopAppIconBitmap(st, iconKey, appEntry.IconPNG)
-						_, isQuitting := st.appStage.appQuittingPIDs[appEntry.PID]
-						btn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-all-app-%d-%s", idx, iconKey))).
-							Width(tileW).Padding(4, 2).Radius(12).Label(appEntry.Name).Disabled(isQuitting)
-						if btn.Hovered() || btn.Pressed() {
-							btn.Background(sp.pillBg)
-						}
-						btn.Children(func() {
-							ui.Column(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-								renderSnugAppIcon(c, sp, appEntry.Name, bmp, iconSize)
-								ui.Text(c, appEntry.Name).FontSize(11.5).FontWeight(500).TextColor(sp.label).
-									SingleLine().MaxWidth(tileW - 4).Ellipsis("…")
-								if appEntry.Running {
-									ui.Box(c).Size(5, 5).Radius(2.5).Background(sp.green)
-								} else {
-									ui.Box(c).Size(5, 5)
-								}
-							})
+func (r *Controller) renderSnugAllAppsAZList(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, filtered []kongproto.RemoteHostApp, scViewH float32) {
+	// Snug TouchSearchPage empty-query A–Z + # Mandarin Pinyin grouped list.
+	winCountByBundle := map[string]int{}
+	for _, w := range st.windows {
+		if w.Width >= 80 && w.Height >= 60 && w.BundleID != "" {
+			winCountByBundle[strings.ToLower(w.BundleID)]++
+		}
+	}
+	letterGroups := rdGroupAppsByLetter(filtered)
+	renderLetterGroup := func(lgIdx int) {
+		lg := letterGroups[lgIdx]
+		ui.Text(c, lg.Letter).Padding(2, 4, 0, 4).FontSize(11.5).FontWeight(700).TextColor(sp.secondary)
+		ui.Column(c.Key("rd-az-card-"+lg.Letter)).FillWidth().Radius(13).Clip().
+			Background(sp.cardBg).Border(0.5, sp.sep).Children(func() {
+			for idx, item := range lg.Apps {
+				ap := item
+				if idx > 0 {
+					ui.Box(c).FillWidth().Height(0.5).Margin(0, 0, 0, 52).Background(sp.sep)
+				}
+				iconKey := ap.BundleID
+				if iconKey == "" {
+					iconKey = ap.Name
+				}
+				bmp := r.remoteDesktopAppIconBitmap(st, iconKey, ap.IconPNG)
+				_, isQuitting := st.appStage.appQuittingPIDs[ap.PID]
+				sub := tx.RemoteDesktopAppNotOpen()
+				if isQuitting {
+					sub = tx.RemoteDesktopAppQuitting()
+				} else if ap.Running {
+					sub = rdWindowCountSummary(tx, winCountByBundle[strings.ToLower(ap.BundleID)])
+				}
+				rowBtn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-az-app-%s-%d-%s", lg.Letter, idx, iconKey))).
+					FillWidth().Padding(9, 13).AlignItems(ui.Start).Label(ap.Name).Disabled(isQuitting)
+				rowBtn.Children(func() {
+					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+						renderSnugAppIcon(c, sp, ap.Name, bmp, 30)
+						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+							ui.Text(c, ap.Name).FontSize(14).FontWeight(500).TextColor(sp.label).SingleLine().Ellipsis("…")
+							ui.Text(c, sub).FontSize(11.5).TextColor(sp.secondary).SingleLine()
 						})
-						btn.OnClick(func() {
-							kit.PlayTouchHapticLight(c)
-							r.remoteDesktopOpenRemoteApp(appEntry)
-						})
-					}
+						if ap.Running {
+							ui.Box(c).Size(6, 6).Radius(3).Background(sp.green).Shrink(0)
+						}
+					})
+				})
+				rowBtn.OnClick(func() {
+					kit.PlayTouchHapticLight(c)
+					r.remoteDesktopOpenRemoteApp(ap)
 				})
 			}
 		})
-	})
+	}
+	if len(filtered) > 40 && scViewH > 0 {
+		kit.RenderVirtualChunks(c, kit.VirtualChunkOpts{
+			CacheKey:  "rd-az-vchunk",
+			KeySig:    st.appLib.appSearch + "-" + strconv.Itoa(len(filtered)),
+			Total:     len(letterGroups),
+			ChunkSize: 1,
+			ScrollY:   st.appStage.appAllScroll.Y,
+			SectionY:  38,
+			ViewH:     scViewH,
+			Gap:       12,
+			FillWidth: true,
+			EstRowH: func(lgIdx int) float32 {
+				return 24 + float32(len(letterGroups[lgIdx].Apps))*49
+			},
+			RenderRow: renderLetterGroup,
+		})
+		return
+	}
+	for lgIdx := range letterGroups {
+		renderLetterGroup(lgIdx)
+	}
+}
+
+type rdAllAppsGridArgs struct {
+	apps     []kongproto.RemoteHostApp
+	cols     int
+	gap      float32
+	tileW    float32
+	iconSize float32
+	scViewH  float32
+}
+
+func (r *Controller) renderSnugAllAppsGrid(c *ui.Context, sp rdAppModePalette, st *remoteDesktopState, args rdAllAppsGridArgs) {
+	filtered, cols, gap, tileW, iconSize, scViewH := args.apps, args.cols, args.gap, args.tileW, args.iconSize, args.scViewH
+	numRows := (len(filtered) + cols - 1) / cols
+	type rdGridRowMetricKey struct{}
+	gm := ui.Local(c.Root(), rdGridRowMetricKey{}, func() float32 { return 0 })
+	gridRowH := *gm
+	if gridRowH < iconSize+24 {
+		gridRowH = iconSize + 36
+	}
+	firstRow, lastRow := 0, numRows
+	var topPadH, botPadH float32
+	if numRows > 10 && scViewH > 0 {
+		var active bool
+		firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(st.appStage.appAllScroll.Y, scViewH, 38, gridRowH, 12, numRows, max(float32(260), scViewH*0.6))
+		if active && firstRow == lastRow && topPadH > 0 {
+			ui.Box(c.Key("rd-sb-vpad-all")).FillWidth().Height(topPadH).Shrink(0)
+			return
+		}
+	}
+	if topPadH > 0 {
+		ui.Box(c.Key("rd-sb-vpad-top")).FillWidth().Height(topPadH).Shrink(0)
+	}
+	measured := false
+	for rowIdx := firstRow; rowIdx < lastRow; rowIdx++ {
+		start := rowIdx * cols
+		end := min(len(filtered), start+cols)
+		rowEl := ui.Row(c.Key(fmt.Sprintf("rd-sb-row-%d", start))).FillWidth().Gap(gap).AlignItems(ui.Start)
+		rowEl.Children(func() {
+			for idx := start; idx < end; idx++ {
+				appEntry := filtered[idx]
+				iconKey := appEntry.BundleID
+				if iconKey == "" {
+					iconKey = appEntry.Name
+				}
+				bmp := r.remoteDesktopAppIconBitmap(st, iconKey, appEntry.IconPNG)
+				_, isQuitting := st.appStage.appQuittingPIDs[appEntry.PID]
+				btn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-all-app-%d-%s", idx, iconKey))).
+					Width(tileW).Padding(4, 2).Radius(12).Label(appEntry.Name).Disabled(isQuitting)
+				if btn.Hovered() || btn.Pressed() {
+					btn.Background(sp.pillBg)
+				}
+				btn.Children(func() {
+					ui.Column(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						renderSnugAppIcon(c, sp, appEntry.Name, bmp, iconSize)
+						ui.Text(c, appEntry.Name).FontSize(11.5).FontWeight(500).TextColor(sp.label).
+							SingleLine().MaxWidth(tileW - 4).Ellipsis("…")
+						if appEntry.Running {
+							ui.Box(c).Size(5, 5).Radius(2.5).Background(sp.green)
+						} else {
+							ui.Box(c).Size(5, 5)
+						}
+					})
+				})
+				btn.OnClick(func() {
+					kit.PlayTouchHapticLight(c)
+					r.remoteDesktopOpenRemoteApp(appEntry)
+				})
+			}
+		})
+		if !measured {
+			if h := rowEl.LayoutBounds().H; h >= iconSize+20 && h <= iconSize+80 {
+				*gm = h
+				measured = true
+			}
+		}
+	}
+	if botPadH > 0 {
+		ui.Box(c.Key("rd-sb-vpad-bot")).FillWidth().Height(botPadH).Shrink(0)
+	}
 }
 
 // renderRDAppModeHomeBar renders the docked bottom HomeBarView when viewing

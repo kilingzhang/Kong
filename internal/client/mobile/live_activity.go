@@ -39,6 +39,9 @@ type LiveActivityState struct {
 	TestRegisterHook       func(serverID string, in kongrpc.LiveActivityRegisterInput) error
 	TestUnregisterHook     func(serverID string, in kongrpc.LiveActivityUnregisterInput) error
 	pendingSessionDeepLink string
+	syncCh                 chan struct{}
+	pendingSvc             liveactivity.Service
+	pendingSnap            *liveactivity.Snapshot
 }
 
 // EnsureLiveActivityBackend lazily opens the native ActivityKit service.
@@ -118,6 +121,9 @@ func (c *Controller) StartLiveActivityRuntime() {
 	c.LiveActivity.mu.Unlock()
 
 	go func() {
+		_ = c.liveActivityDeviceID()
+	}()
+	go func() {
 		for ev, err := range svc.WatchPushTokens(ctx) {
 			if err != nil {
 				return
@@ -190,9 +196,16 @@ func (c *Controller) StopLiveActivityRuntime() {
 	activeOff := c.LiveActivity.activeOff
 	c.LiveActivity.activeOff = nil
 	c.LiveActivity.started = false
+	syncCh := c.LiveActivity.syncCh
+	c.LiveActivity.syncCh = nil
+	c.LiveActivity.pendingSvc = nil
+	c.LiveActivity.pendingSnap = nil
 	svc := c.LiveActivity.Backend
 	c.LiveActivity.mu.Unlock()
 
+	if syncCh != nil {
+		close(syncCh)
+	}
 	if activeOff != nil {
 		activeOff()
 	}
@@ -431,11 +444,49 @@ func (c *Controller) SyncLiveActivity() {
 	c.LiveActivity.hadActiveOrAttention = snap.ActiveCount > 0 || snap.AttentionCount > 0
 	c.LiveActivity.mu.Unlock()
 
-	if snap.Phase == "idle" {
-		_ = svc.End()
+	if !c.host.RuntimeReady() {
+		if snap.Phase == "idle" {
+			_ = svc.End()
+			return
+		}
+		_ = svc.Update(snap)
 		return
 	}
-	_ = svc.Update(snap)
+
+	c.LiveActivity.mu.Lock()
+	cp := snap
+	c.LiveActivity.pendingSvc = svc
+	c.LiveActivity.pendingSnap = &cp
+	if c.LiveActivity.syncCh == nil {
+		ch := make(chan struct{}, 1)
+		c.LiveActivity.syncCh = ch
+		go c.runLiveActivitySyncWorker(ch)
+	}
+	ch := c.LiveActivity.syncCh
+	c.LiveActivity.mu.Unlock()
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+func (c *Controller) runLiveActivitySyncWorker(ch chan struct{}) {
+	for range ch {
+		c.LiveActivity.mu.Lock()
+		svc := c.LiveActivity.pendingSvc
+		snap := c.LiveActivity.pendingSnap
+		c.LiveActivity.pendingSvc = nil
+		c.LiveActivity.pendingSnap = nil
+		c.LiveActivity.mu.Unlock()
+		if svc == nil || snap == nil {
+			continue
+		}
+		if snap.Phase == "idle" {
+			_ = svc.End()
+			continue
+		}
+		_ = svc.Update(*snap)
+	}
 }
 
 // ParseSessionDeepLink extracts a session ID from kong://session/<id> or kong://thread/<id>.

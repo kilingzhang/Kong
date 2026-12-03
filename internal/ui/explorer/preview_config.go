@@ -49,7 +49,24 @@ func (ex *Controller) renderConfigPreviewView(c *ui.Context, p kit.Palette, tx l
 			expand(data.Root, "", 0)
 		}
 	}
-	rows := previewfmt.ConfigVisibleNodes(data.Root, state.Expanded)
+	type configVisKey struct{ blockID string }
+	type configVisCache struct {
+		data          *configPreviewData
+		expandSeq     uint64
+		appliedSeq    uint64
+		expandedCount int
+		rows          []previewfmt.ConfigVisibleRow
+	}
+	vc := ui.Local(c.Root(), configVisKey{blockID: blockID}, func() configVisCache {
+		return configVisCache{}
+	})
+	if vc.data != data || vc.appliedSeq != vc.expandSeq || vc.expandedCount != len(state.Expanded) || vc.rows == nil {
+		vc.data = data
+		vc.appliedSeq = vc.expandSeq
+		vc.expandedCount = len(state.Expanded)
+		vc.rows = previewfmt.ConfigVisibleNodes(data.Root, state.Expanded)
+	}
+	rows := vc.rows
 	state.List.Label = func(i int) string { return rows[i].Node.Key }
 	ui.Column(c.Key("fp-config-" + blockID)).Fill().MinHeight(0).MinWidth(0).Padding(12).Gap(8).Children(func() {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
@@ -96,6 +113,7 @@ func (ex *Controller) renderConfigPreviewView(c *ui.Context, p kit.Palette, tx l
 			if n.Kind == "object" || n.Kind == "array" {
 				if b.RowClicked() || b.RowDoubleClicked() {
 					state.Expanded[r.Path] = !state.Expanded[r.Path]
+					vc.expandSeq++
 				}
 			}
 		})
@@ -110,13 +128,27 @@ func (ex *Controller) renderEnvPreviewView(c *ui.Context, p kit.Palette, tx loca
 	if state.Reveal == nil {
 		state.Reveal = map[int]bool{}
 	}
-	keyWidth := float32(0)
-	for _, e := range data.Entries {
-		if !e.IsComment {
-			keyWidth = max(keyWidth, float32(len([]rune(e.Key)))*8.6+4)
-		}
+	type envCacheKey struct{ blockID string }
+	type envCacheState struct {
+		data       *envPreviewData
+		entryCount int
+		keyWidth   float32
+		rowH       float32
+		scroll     ui.ScrollState
 	}
-	keyWidth = min(keyWidth, 150)
+	ec := ui.Local(c.Root(), envCacheKey{blockID: blockID}, func() envCacheState { return envCacheState{} })
+	if ec.data != data || ec.entryCount != len(data.Entries) {
+		kw := float32(0)
+		for _, e := range data.Entries {
+			if !e.IsComment {
+				kw = max(kw, float32(len([]rune(e.Key)))*8.6+4)
+			}
+		}
+		ec.data = data
+		ec.entryCount = len(data.Entries)
+		ec.keyWidth = min(kw, 150)
+	}
+	keyWidth := ec.keyWidth
 	ui.Column(c.Key("fp-env-"+blockID)).Fill().MinHeight(0).Padding(12).Gap(8).Radius(13).Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			configPreviewBadge(c, p, "ENV")
@@ -141,10 +173,32 @@ func (ex *Controller) renderEnvPreviewView(c *ui.Context, p kit.Palette, tx loca
 			icon.StandardView(c, tone)
 			ui.Text(c, label).FontSize(10.5).TextColor(tone).SingleLine()
 		})
-		ui.Scroll(c.Key("fp-env-scroll-" + blockID)).Grow(1).MinHeight(0).Children(func() {
+		sc := ui.Scroll(c.Key("fp-env-scroll-" + blockID)).TrackScroll(&ec.scroll).Grow(1).MinHeight(0)
+		scViewH := sc.LayoutBounds().H
+		rowH := ec.rowH
+		if rowH < 20 {
+			rowH = 25
+		}
+		sc.Children(func() {
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				for i, e := range data.Entries {
-					ui.Row(c.Key("fp-env-row-" + blockID + "-" + strconv.Itoa(i))).FillWidth().MinHeight(25).Gap(8).AlignItems(ui.Center).Children(func() {
+				firstRow, lastRow := 0, len(data.Entries)
+				var topPadH, botPadH float32
+				if len(data.Entries) > 40 && scViewH > 0 {
+					var active bool
+					firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(ec.scroll.Y, scViewH, 0, rowH, 4, len(data.Entries), max(float32(220), scViewH*0.5))
+					if active && firstRow == lastRow && topPadH > 0 {
+						ui.Box(c.Key("fp-env-vpad-all-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
+						return
+					}
+				}
+				if topPadH > 0 {
+					ui.Box(c.Key("fp-env-vpad-top-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
+				}
+				measured := false
+				for i := firstRow; i < lastRow; i++ {
+					e := data.Entries[i]
+					rowEl := ui.Row(c.Key("fp-env-row-" + blockID + "-" + strconv.Itoa(i))).FillWidth().MinHeight(25).Gap(8).AlignItems(ui.Center)
+					rowEl.Children(func() {
 						if e.IsComment {
 							ui.Text(c, e.Comment).Font(ex.host.MonoFontFamily()).FontSize(11).Italic().TextColor(p.Muted).SingleLine().Ellipsis("…")
 							return
@@ -166,6 +220,15 @@ func (ex *Controller) renderEnvPreviewView(c *ui.Context, p kit.Palette, tx loca
 						}
 
 					})
+					if !measured {
+						if h := rowEl.LayoutBounds().H; h >= 20 && h <= 64 {
+							ec.rowH = h
+							measured = true
+						}
+					}
+				}
+				if botPadH > 0 {
+					ui.Box(c.Key("fp-env-vpad-bot-" + blockID)).FillWidth().Height(botPadH).Shrink(0)
 				}
 			})
 		})

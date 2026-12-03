@@ -41,7 +41,6 @@ func (g *Manager) ApplyDeviceNodeCard(serverID string, card kongproto.NodeCard) 
 		g.srv.Status.NodeCard = &card
 	}
 	g.rt.Mu.Lock()
-	defer g.rt.Mu.Unlock()
 	for _, node := range g.rt.Nodes {
 		if node != nil && (node.Summary.ID == serverID || (card.HostID != "" && node.Summary.HostID == card.HostID) || (node.Summary.IsIngress && pathfmt.NormalizeServerID(serverID) == LocalServerID)) {
 			node.Summary.NodeCard = &card
@@ -54,4 +53,6 @@ func (g *Manager) ApplyDeviceNodeCard(serverID string, card kongproto.NodeCard) 
 			g.rt.Hosts[index].Card = &card
 		}
 	}
+	g.rt.Mu.Unlock()
+	g.BumpStateRev()
 }

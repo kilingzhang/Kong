@@ -2,6 +2,7 @@ package labelmotion
 
 import (
 	"math"
+	"runtime"
 	"strings"
 	"time"
 
@@ -34,8 +35,16 @@ type agentLabelMorphState struct {
 type Style struct {
 	DisableMotion bool
 	Shimmer       bool
+	Lightweight   bool
 	Highlight     ui.Color
 	Glow          ui.Color
+}
+
+func isTouchLightweight(c *ui.Context) bool {
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		return true
+	}
+	return c != nil && (c.Preferences().Pointer == ui.PointerCoarse || c.Preferences().NoHover)
 }
 
 type Token struct {
@@ -257,8 +266,12 @@ func RenderMorphLabel(c *ui.Context, key, text string, fontSize float32, color u
 		row.Children(plain)
 		return row
 	}
+	lightweight := style.Lightweight || isTouchLightweight(c)
 	prefix, suffix, oldMid, newMid = agentSnapLabelWordBounds(prefix, suffix, oldMid, newMid)
-	shimmer := newAgentShimmerBand(c, text, fontSize, style)
+	shimmer := agentShimmerBand{}
+	if !lightweight {
+		shimmer = newAgentShimmerBand(c, text, fontSize, style)
+	}
 
 	oldTokens := SplitTokens(oldMid)
 	newTokens := SplitTokens(newMid)
@@ -271,7 +284,7 @@ func RenderMorphLabel(c *ui.Context, key, text string, fontSize float32, color u
 				if prefix != "" {
 					x += renderAgentSegmentText(c, prefix, x, fontSize, color, shimmer)
 				}
-				x += renderAgentBlurToken(c, oldMid, newMid, agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Color: color, Shimmer: shimmer})
+				x += renderAgentBlurToken(c, oldMid, newMid, agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Color: color, Shimmer: shimmer, Lightweight: lightweight})
 				if suffix != "" {
 					renderAgentSegmentText(c, suffix, x, fontSize, color, shimmer)
 				}
@@ -330,14 +343,14 @@ func RenderMorphLabel(c *ui.Context, key, text string, fontSize float32, color u
 					}
 					delay := time.Duration(unitIdx) * DigitStagger
 					p := MorphEase(float32(elapsed-delay) / float32(MorphDur))
-					x += renderAgentRollingDigit(c, or[k], nr[k], agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Color: color, Shimmer: shimmer})
+					x += renderAgentRollingDigit(c, or[k], nr[k], agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Color: color, Shimmer: shimmer, Lightweight: lightweight})
 					unitIdx++
 				}
 				continue
 			}
 			delay := time.Duration(unitIdx) * DigitStagger
 			p := MorphEase(float32(elapsed-delay) / float32(MorphDur))
-			x += renderAgentBlurToken(c, oldTok.text, newTok.text, agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Color: color, Shimmer: shimmer})
+			x += renderAgentBlurToken(c, oldTok.text, newTok.text, agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Color: color, Shimmer: shimmer, Lightweight: lightweight})
 			unitIdx++
 		}
 		if suffix != "" {
@@ -397,11 +410,12 @@ func renderAgentSegmentText(c *ui.Context, text string, xStart, fontSize float32
 }
 
 type agentMorphTokenStyle struct {
-	Progress float32
-	XStart   float32
-	FontSize float32
-	Color    ui.Color
-	Shimmer  agentShimmerBand
+	Progress    float32
+	XStart      float32
+	FontSize    float32
+	Color       ui.Color
+	Shimmer     agentShimmerBand
+	Lightweight bool
 }
 
 // renderCodexBlurToken crossfades one changed word or number run while smoothly
@@ -430,8 +444,10 @@ func renderAgentBlurToken(c *ui.Context, oldText, newText string, st agentMorphT
 		if alphaOut > 0.01 && oldText != "" {
 			oldEl := ui.RichText(c, ui.Span{Text: oldText, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"}).
 				SingleLine().Absolute().Left(0).Top(0).Opacity(alphaOut).IgnoreInput(true).AccessHidden(true)
-			if sig := 1.15 * p; sig > 0.05 {
-				oldEl.Blur(sig)
+			if !st.Lightweight {
+				if sig := 1.15 * p; sig > 0.05 {
+					oldEl.Blur(sig)
+				}
 			}
 		}
 		alphaIn := clamp01((p - 0.14) / 0.86)
@@ -440,8 +456,10 @@ func renderAgentBlurToken(c *ui.Context, oldText, newText string, st agentMorphT
 		}
 		newEl := ui.RichText(c, ui.Span{Text: newText, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"}).
 			SingleLine().Absolute().Left(0).Top(0).Opacity(alphaIn)
-		if sig := 1.15 * (1 - p); sig > 0.05 {
-			newEl.Blur(sig)
+		if !st.Lightweight {
+			if sig := 1.15 * (1 - p); sig > 0.05 {
+				newEl.Blur(sig)
+			}
 		}
 	})
 	return w
@@ -515,15 +533,19 @@ func renderAgentRollingDigit(c *ui.Context, oldDigit, newDigit rune, st agentMor
 			oldEl := ui.RichText(c, ui.Span{Text: oldS, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"}).
 				SingleLine().Absolute().Left(0).Top(0).
 				Translate(0, oldY).Opacity(alpha).IgnoreInput(true).AccessHidden(true)
-			if sig := 0.8 * p; sig > 0.05 {
-				oldEl.Blur(sig)
+			if !st.Lightweight {
+				if sig := 0.8 * p; sig > 0.05 {
+					oldEl.Blur(sig)
+				}
 			}
 		}
 		newEl := ui.RichText(c, ui.Span{Text: newS, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"}).
 			SingleLine().Absolute().Left(0).Top(0).
 			Translate(0, newY).Opacity(p).IgnoreInput(true).AccessHidden(true)
-		if sig := 0.8 * (1 - p); sig > 0.05 {
-			newEl.Blur(sig)
+		if !st.Lightweight {
+			if sig := 0.8 * (1 - p); sig > 0.05 {
+				newEl.Blur(sig)
+			}
 		}
 	})
 	return slotW

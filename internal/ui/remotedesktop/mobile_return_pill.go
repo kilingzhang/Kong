@@ -27,6 +27,7 @@ type rdReplyPulseKey struct{}
 
 type rdReplyPulseState struct {
 	started time.Time
+	notice  string
 }
 
 func rdMobileReturnPillTop(st *remoteDesktopState, args rdMobileReturnPillArgs) float32 {
@@ -79,8 +80,12 @@ func (r *Controller) renderMobileReturnToChatPill(c *ui.Context, args rdMobileRe
 				Center().Background(ui.RGBA(14, 24, 22, 0.92)).Border(1, args.ch.emeraldRim).
 				Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.48)).Label(pillText)
 			pulseSt := ui.Local(c.Root(), rdReplyPulseKey{}, func() rdReplyPulseState {
-				return rdReplyPulseState{started: c.Now()}
+				return rdReplyPulseState{started: c.Now(), notice: pillText}
 			})
+			if pulseSt.started.IsZero() || pulseSt.notice != pillText {
+				pulseSt.started = c.Now()
+				pulseSt.notice = pillText
+			}
 			btn.Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					dot := ui.Box(c.Key("rd-return-reply-dot")).Size(14, 14).Shrink(0)
@@ -90,11 +95,13 @@ func (r *Controller) renderMobileReturnToChatPill(c *ui.Context, args rdMobileRe
 						ringR := float32(5.5)
 						ringAlpha := float32(0.32)
 						if animatePulse {
-							elapsed := c.Now().Sub(pulseSt.started).Seconds()
-							wave := float32(0.5 - 0.5*math.Cos(elapsed*math.Pi*1.4))
-							ringR = 4.5 + 2.5*wave
-							ringAlpha = 0.42 - 0.24*wave
-							pt.AnimationFrame()
+							elapsed := pt.Now().Sub(pulseSt.started).Seconds()
+							if elapsed >= 0 && elapsed < 3.0 {
+								wave := float32(0.5 - 0.5*math.Cos(elapsed*math.Pi*1.4))
+								ringR = 4.5 + 2.5*wave
+								ringAlpha = 0.42 - 0.24*wave
+								pt.AnimationFrameRate(20)
+							}
 						}
 						pt.Fill(ui.Rect{X: cx - ringR, Y: cy - ringR, W: ringR * 2, H: ringR * 2}, args.ch.emerald.Alpha(ringAlpha), ringR)
 						pt.Fill(ui.Rect{X: cx - 3.5, Y: cy - 3.5, W: 7, H: 7}, args.ch.emerald, 3.5)

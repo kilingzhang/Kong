@@ -335,6 +335,9 @@ func Label(c Citation) string {
 }
 
 func Collect(text string) []Match {
+	if !strings.Contains(text, HrefPrefix) {
+		return nil
+	}
 	var matches []Match
 	for _, loc := range linkRE.FindAllStringSubmatchIndex(text, -1) {
 		if len(loc) < 4 {

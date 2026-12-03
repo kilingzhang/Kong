@@ -23,6 +23,7 @@ func (ctl *Controller) SetNotificationPositionPreview(pos int, previewTitle, lab
 	n.InstanceSeq++
 	n.Expanded = false
 	n.Toast = &ActivityEvent{ID: "notif-pos-preview", Title: previewTitle, Body: label, Status: "info"}
+	n.hasToast.Store(true)
 	n.ShownAt = time.Time{}
 	n.PendingReveal = true
 	n.Until = time.Now().Add(4 * time.Second)
@@ -31,6 +32,9 @@ func (ctl *Controller) SetNotificationPositionPreview(pos int, previewTitle, lab
 }
 
 func (ctl *Controller) NotificationOverlay(c *ui.Context, p kit.Palette) {
+	if !ctl.Notices.hasToast.Load() {
+		return
+	}
 	tx := ctl.host.Messages(c)
 	ctl.Notices.Mu.Lock()
 	var ev ActivityEvent
@@ -113,6 +117,7 @@ func (ctl *Controller) NotificationOverlay(c *ui.Context, p kit.Palette) {
 				OnClose: func() {
 					ctl.Notices.Mu.Lock()
 					ctl.Notices.Toast = nil
+					ctl.Notices.hasToast.Store(false)
 					ctl.Notices.PreviewPos = -1
 					ctl.Notices.Expanded = false
 					ctl.Notices.PendingReveal = false
@@ -372,6 +377,7 @@ func (ctl *Controller) NotificationPreferencesChanged() {
 		s, _ := p.ActivityPolicy(ctl.Notices.Toast.Status, ctl.Notices.Toast.Progress != nil)
 		if s == nil || !s.Enabled || !p.Tabs || !s.Tabs {
 			ctl.Notices.Toast = nil
+			ctl.Notices.hasToast.Store(false)
 			ctl.Notices.PreviewPos = -1
 			ctl.Notices.Expanded = false
 			ctl.Notices.PendingReveal = false

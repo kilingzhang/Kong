@@ -73,8 +73,7 @@ var constellationEdges = [8]struct {
 	{4, 5, 1240, 0.62},
 }
 
-func matrixConstellationLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
-	var wireGrid [7][7]float32
+var constellationWireGrid = func() (wireGrid [7][7]float32) {
 	for _, edge := range constellationEdges {
 		ax, ay := float64(constellationHubs[edge.a][0]), float64(constellationHubs[edge.a][1])
 		bx, by := float64(constellationHubs[edge.b][0]), float64(constellationHubs[edge.b][1])
@@ -91,7 +90,11 @@ func matrixConstellationLevels(nowMs int64) (levels [7][7]float32, bloomX, bloom
 			}
 		}
 	}
-	levels = wireGrid
+	return wireGrid
+}()
+
+func matrixConstellationLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
+	levels = constellationWireGrid
 
 	var hubBoost [6]float32
 	for idx, hub := range constellationHubs {

@@ -15,9 +15,59 @@ import (
 	"kong/locales"
 )
 
+type mobileFeedCache struct {
+	pendingItemsValid bool
+	pendingItemsSig   uint64
+	pendingItemsLoc   string
+	pendingItems      []kit.MobileApprovalCardItem
+
+	hostCardsValid bool
+	hostCardsSig   uint64
+	hostCardsLoc   string
+	hostCards      []kit.MobileHostCardItem
+}
+
+func (h *workspaceHost) mobileFeedSignature() uint64 {
+	cc := h.a.chatCtrl()
+	sessions := cc.AgentVisibleSessions()
+	var sig uint64 = 14695981039346656037
+	mix := func(v uint64) {
+		sig ^= v
+		sig *= 1099511628211
+	}
+	mix(cc.State.Index.Revision)
+	mix(cc.IndexMutationSeq())
+	mix(cc.PendingRequestsRev())
+	mix(cc.GatewayStateRev())
+	mix(uint64(len(sessions)))
+	for i := range sessions {
+		s := &sessions[i]
+		mix(uint64(len(s.ID)))
+		if len(s.Status) > 0 {
+			mix(uint64(s.Status[0]) | (uint64(len(s.Status)) << 8))
+		}
+		mix(uint64(s.PendingCount))
+		if s.ArchivedAt != nil {
+			mix(1)
+		}
+		if s.SettledAt != nil {
+			mix(2)
+		}
+		if sv := cc.State.Sessions[s.ID]; sv != nil {
+			mix(uint64(len(sv.PendingRequests)) ^ (sv.ContentSeq << 8))
+		}
+	}
+	return sig
+}
+
 func (h *workspaceHost) MobilePendingApprovalItems(tx locales.Messages) []kit.MobileApprovalCardItem {
 	if h == nil || h.a == nil {
 		return nil
+	}
+	sig := h.mobileFeedSignature()
+	loc := h.a.prefs.Interface.Language
+	if h.feedCache.pendingItemsValid && h.feedCache.pendingItemsSig == sig && h.feedCache.pendingItemsLoc == loc {
+		return h.feedCache.pendingItems
 	}
 	sessions := h.a.chatCtrl().AgentVisibleSessions()
 	var out []kit.MobileApprovalCardItem
@@ -54,6 +104,10 @@ func (h *workspaceHost) MobilePendingApprovalItems(tx locales.Messages) []kit.Mo
 			QueueLen:       len(sv.PendingRequests),
 		})
 	}
+	h.feedCache.pendingItemsValid = true
+	h.feedCache.pendingItemsSig = sig
+	h.feedCache.pendingItemsLoc = loc
+	h.feedCache.pendingItems = out
 	return out
 }
 
@@ -125,6 +179,18 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 	if h == nil || h.a == nil {
 		return nil
 	}
+	rds := h.a.remoteDesktop().ResidentSessions()
+	sig := h.mobileFeedSignature() ^ (uint64(len(rds)) * 0x9e3779b97f4a7c15)
+	if h.a.wsCtrl().IsDesktopPlatform() {
+		sig ^= 0x55aa
+	}
+	if h.a.gwMgr().HasControlBackendFor(localServerID) {
+		sig ^= 0x1337
+	}
+	loc := h.a.prefs.Interface.Language
+	if h.feedCache.hostCardsValid && h.feedCache.hostCardsSig == sig && h.feedCache.hostCardsLoc == loc {
+		return h.feedCache.hostCards
+	}
 	runningByServer := make(map[string]int)
 	for _, sess := range h.a.chatCtrl().AgentVisibleSessions() {
 		if sess.ArchivedAt == nil && sess.Status == "running" {
@@ -132,7 +198,7 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 		}
 	}
 	rdActiveByHost := make(map[string]bool)
-	for _, rd := range h.a.remoteDesktop().ResidentSessions() {
+	for _, rd := range rds {
 		if rd.HostID != "" {
 			rdActiveByHost[rd.HostID] = true
 		}
@@ -203,6 +269,10 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 	if !isDesktop && len(out) == 0 {
 		out = append(out, h.mobileBootstrapHostCards(tx, runningByServer, rdActiveByHost)...)
 	}
+	h.feedCache.hostCardsValid = true
+	h.feedCache.hostCardsSig = sig
+	h.feedCache.hostCardsLoc = loc
+	h.feedCache.hostCards = out
 	return out
 }
 

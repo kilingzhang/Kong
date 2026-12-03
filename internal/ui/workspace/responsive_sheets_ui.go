@@ -4,43 +4,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 	"math"
-	"time"
 )
-
-func (w *Controller) HandlePhoneRootTouchPop(c *ui.Context, touches []ui.Touch, windowW float32) {
-	if len(touches) != 1 || w.CanPopCompactPane() || w.host.OverlaysBlockingNavigation() {
-		return
-	}
-	touch := touches[0]
-	if touch.StartX < 0 || touch.StartX > kit.CompactSidebarEdge {
-		return
-	}
-	dx := touch.X - touch.StartX
-	dy := touch.Y - touch.StartY
-	absDY := max(dy, -dy)
-	switch touch.Phase {
-	case ui.TouchBegan:
-		w.NavA.CompactTouchStartAt = c.Now()
-	case ui.TouchEnded:
-		vel := kit.SwipeVelocityX(c, touch, w.NavA.CompactTouchStartAt)
-		w.NavA.CompactTouchStartAt = time.Time{}
-		fastFlick := dx >= 28 && vel >= kit.CompactSwipeVelocityMin && dx > 1.5*absDY
-		if (dx >= kit.CompactSidebarTravel && dx > 1.5*absDY) || fastFlick {
-			w.TouchHapticLight(c)
-			w.NavA.PhoneRootSkipAnim = false
-			w.ReturnToPhoneSessionList(c)
-		}
-	case ui.TouchCanceled:
-		w.NavA.CompactTouchStartAt = time.Time{}
-	}
-}
 
 type phoneRootNavState struct {
 	inited     bool
 	prevOnList bool
 	animating  bool
 	pushing    bool // true: Session List -> Thread; false: Thread -> Session List
-	primed     bool
 }
 
 func (w *Controller) renderPhoneSessionListPage(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) ui.Element {
@@ -69,13 +39,14 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 		if w.NavA.PhoneRootSkipAnim || disableMotion {
 			w.NavA.PhoneRootSkipAnim = false
 			nav.animating = false
-			nav.primed = false
 			shell.Jump("phone-root-pos", targetPos)
 		} else {
+			wasAnimating := nav.animating
 			nav.animating = true
 			nav.pushing = !w.NavA.PhoneOnSessionList
-			nav.primed = true
-			c.AnimationFrame()
+			if !wasAnimating {
+				shell.Jump("phone-root-pos", 1-targetPos)
+			}
 		}
 	}
 
@@ -84,7 +55,7 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 		nav.animating = false
 		rootPos = shell.Jump("phone-root-pos", targetPos)
 	} else {
-		rootPos = shell.AnimateTo("phone-root-pos", targetPos, w.GestureNavAnim(c))
+		rootPos = shell.AnimateTo("phone-root-pos", targetPos, w.phoneNavProgressAnim(c))
 		rootPos = max(float32(0), min(float32(1), rootPos))
 		if nav.animating && (math.Abs(float64(rootPos-targetPos)) <= 0.004 || shell.Settled("phone-root-pos")) {
 			nav.animating = false
@@ -272,10 +243,17 @@ func (w *Controller) renderPhoneRootThreadHost(c *ui.Context, tr phoneRootThread
 		ui.Box(c.Key("phone-root-scrim")).Absolute().
 			Top(-tr.bleedTop).Right(-tr.bleedRight).Bottom(-tr.bleedBottom).Left(-tr.bleedLeft).ZIndex(1).
 			Background(ui.RGBA(0, 0, 0, 0.16*(1-popFrac))).IgnoreInput(true)
-		threadHost.Cache().BorderWidth(0, 0, 0, 0.5).BorderColor(tr.p.Border.Alpha(0.75)).
-			Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24*(1-popFrac)))
+		threadHost.BorderWidth(0, 0, 0, 0.5).BorderColor(tr.p.Border.Alpha(0.75)).
+			Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, 0.24*(1-popFrac)))
 	}
-	tr.renderThread(threadHost)
+	threadHost.Children(func() {
+		pageBody := ui.Column(c.Key("phone-thread-page-body")).Grow(1).MinHeight(0).FillWidth().
+			Background(tr.threadBg).Clip()
+		if popFrac > 0.005 {
+			pageBody.Cache()
+		}
+		tr.renderThread(pageBody)
+	})
 }
 
 type phoneRootTransitionArgs struct {
@@ -306,14 +284,18 @@ func (w *Controller) renderPhoneRootTransition(c *ui.Context, tr phoneRootTransi
 		Background(ui.RGBA(0, 0, 0, 0.16*tr.rootPos)).IgnoreInput(true)
 	threadHost := ui.Column(c.Key("phone-thread-host")).Absolute().
 		Top(-tr.bleedTop).Right(-tr.bleedRight).Bottom(-tr.bleedBottom).Left(-tr.bleedLeft).ZIndex(2).
-		Background(tr.threadBg).Clip().Cache().
+		Background(tr.threadBg).Clip().
 		BorderWidth(0, 0, 0, 0.5).BorderColor(edgeSep).
 		Translate(tr.windowW*(1-tr.rootPos), 0).
-		Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24*tr.rootPos))
+		Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, 0.24*tr.rootPos))
 	if !tr.pushing {
 		threadHost.IgnoreInput(true)
 	}
-	tr.renderThread(threadHost)
+	threadHost.Children(func() {
+		pageBody := ui.Column(c.Key("phone-thread-page-body")).Grow(1).MinHeight(0).FillWidth().
+			Background(tr.threadBg).Clip().Cache()
+		tr.renderThread(pageBody)
+	})
 }
 
 func (w *Controller) renderPhonePaneBack(c *ui.Context, p kit.Palette, win *kit.WorkspaceWindow, primaryID, blockID string) {
@@ -486,7 +468,6 @@ func (w *Controller) RenderCompactSidebar(c *ui.Context, t *ui.Theme, p kit.Pale
 					return w.HandleCompactSidebarTrackpadCloseWithContext(c, ev)
 				})
 			}
-			touches := backdrop.Touches()
 			backdropDragging := false
 			var closeX float32
 			if w.UseTouchUI(c) {
@@ -519,15 +500,8 @@ func (w *Controller) RenderCompactSidebar(c *ui.Context, t *ui.Theme, p kit.Pale
 					w.NavA.CompactDrawerDragMode = CompactDrawerDragClose
 					w.NavA.CompactDrawerDragProgress = progress
 					backdrop.Background(ui.RGBA(0, 0, 0, 0.44*progress))
-				} else if w.NavB.CompactDrawerCloseOffset.X == 0 && len(touches) == 0 && w.NavA.CompactDrawerDragMode == CompactDrawerDragClose {
+				} else if w.NavB.CompactDrawerCloseOffset.X == 0 && !backdropDragging && w.NavA.CompactDrawerDragMode == CompactDrawerDragClose {
 					w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
-				}
-			}
-			if len(touches) > 0 && !backdropDragging && closeX >= -0.5 {
-				w.handleCompactSidebarTouchClose(c, touches, drawerWidth)
-				if w.NavA.CompactDrawerDragMode == CompactDrawerDragClose {
-					progress = shell.Jump("compact-drawer", w.NavA.CompactDrawerDragProgress)
-					backdrop.Background(ui.RGBA(0, 0, 0, 0.44*progress))
 				}
 			}
 		} else {
@@ -555,18 +529,21 @@ func (w *Controller) RenderCompactSidebar(c *ui.Context, t *ui.Theme, p kit.Pale
 			surface.A = 255
 			edge, edgeWidth := w.host.SidebarEdgeColor(t.Dark, p)
 			drawer := ui.Column(c.Key("sidebar-slot")).Bind(w.host.SidebarGuideHandle()).Absolute().
-				Top(0).Bottom(0).Left(0).Width(sheetWidth).Padding(top, 0, bottom, left).
+				Top(0).Bottom(0).Left(0).Width(sheetWidth).
 				Translate((progress-1)*sheetWidth, 0).
-				Shadow(10, 0, 28, 0, ui.RGBA(0, 0, 0, 0.28*progress)).
+				Shadow(10, 0, 24, 0, ui.RGBA(0, 0, 0, 0.28*progress)).
 				Clip().IgnoreInput(!w.NavA.CompactSidebarOpen && w.NavA.CompactDrawerDragMode == CompactDrawerDragIdle)
-			if progress > 0.001 && progress < 0.999 {
-				drawer.Cache()
-			}
 			kit.ApplyMobileOverlayPaneGlass(c, drawer, surface, w.IsDesktopPlatform(), w.host.Material() == 0)
 			if edge.A > 0 {
 				drawer.BorderWidth(0, edgeWidth, 0, 0).BorderColor(edge)
 			}
-			drawer.Children(func() { w.Sidebar(c, t, p, m, barHeight) })
+			drawer.Children(func() {
+				drawerBody := ui.Column(c.Key("sidebar-slot-body")).Fill().Padding(top, 0, bottom, left).Clip()
+				if progress > 0.001 && progress < 0.999 {
+					drawerBody.Cache()
+				}
+				drawerBody.Children(func() { w.Sidebar(c, t, p, m, barHeight) })
+			})
 			w.host.TrackLayoutGuide(w.host.Tx(c).LayoutGuidesSidebar(), w.host.SidebarGuideHandle())
 		})
 	})

@@ -331,12 +331,38 @@ func resolveMarkdownCodeBlockTheme(c *ui.Context, custom *md.Theme) (fontSize fl
 	return
 }
 
+func (ctl *Controller) cachedShellCodeBlockCommand(lang, code string) (string, bool) {
+	if ctl == nil {
+		return ExtractShellCodeBlockCommand(lang, code)
+	}
+	const prime64 = uint64(1099511628211)
+	h := uint64(14695981039346656037)
+	for i := 0; i < len(code); i++ {
+		h ^= uint64(code[i])
+		h *= prime64
+	}
+	k := shellCmdCacheKey{lang: lang, len: len(code), hash: h}
+	if ctl.shellCmdMemo != nil {
+		if entry, ok := ctl.shellCmdMemo[k]; ok && entry.code == code {
+			return entry.cmd, entry.ok
+		}
+	} else {
+		ctl.shellCmdMemo = make(map[shellCmdCacheKey]shellCmdCacheVal, 32)
+	}
+	cmd, ok := ExtractShellCodeBlockCommand(lang, code)
+	if len(ctl.shellCmdMemo) >= 256 {
+		clear(ctl.shellCmdMemo)
+	}
+	ctl.shellCmdMemo[k] = shellCmdCacheVal{code: code, cmd: cmd, ok: ok}
+	return cmd, ok
+}
+
 func (ctl *Controller) renderCodeBlock(c *ui.Context, opts *md.Options, sourceBlockID string, b *md.CodeBlockView) {
 	if b == nil || !IsRunnableShellLanguage(b.Language) {
 		md.DefaultCodeBlock(c, b)
 		return
 	}
-	cmd, ok := ExtractShellCodeBlockCommand(b.Language, b.Code())
+	cmd, ok := ctl.cachedShellCodeBlockCommand(b.Language, b.Code())
 	if !b.Open && !ok {
 		md.DefaultCodeBlock(c, b)
 		return

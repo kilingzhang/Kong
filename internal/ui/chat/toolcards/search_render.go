@@ -203,12 +203,30 @@ func (ctrl *Controller) renderSearchFullSections(c *ui.Context, rc searchRenderC
 					secIdx: sec.navIdx, navEntries: rc.navEntries, extraRight: copyRight,
 				})
 				ui.Column(c.Key("srch-sec-rows-"+rc.item.ID+"-"+strconv.Itoa(sec.navIdx))).Padding(2, 0, 4, 0).FillWidth().MinWidth(0).Children(func() {
-					for ri, it := range sec.rows {
-						keyIdx := it.idx
-						if keyIdx < 0 {
-							keyIdx = 200000 + sec.navIdx*1000 + ri
+					if len(sec.rows) > toolVirtualMinRowCount && rc.sv != nil {
+						renderVirtualToolRows(c, toolChunkOpts{
+							sv: rc.sv, scroll: cardItemKey(rc.item), chunk: "srch-sec-" + rc.item.ID + "-" + strconv.Itoa(sec.navIdx),
+							viewH: ScrollMaxHeight, gap: 0, total: len(sec.rows),
+							estRowH: func(ri int) float32 {
+								return max(float32(16), rc.codeFont*1.45+2) * float32(1+len(sec.rows[ri].row.raw)/50)
+							},
+							render: func(ri int) {
+								it := sec.rows[ri]
+								keyIdx := it.idx
+								if keyIdx < 0 {
+									keyIdx = 200000 + sec.navIdx*1000 + ri
+								}
+								ctrl.drawSearchRow(c, rc, searchRowDrawOpts{row: it.row, keyPrefix: "f", idx: keyIdx, rPad: rPad, fullView: true})
+							},
+						})
+					} else {
+						for ri, it := range sec.rows {
+							keyIdx := it.idx
+							if keyIdx < 0 {
+								keyIdx = 200000 + sec.navIdx*1000 + ri
+							}
+							ctrl.drawSearchRow(c, rc, searchRowDrawOpts{row: it.row, keyPrefix: "f", idx: keyIdx, rPad: rPad, fullView: true})
 						}
-						ctrl.drawSearchRow(c, rc, searchRowDrawOpts{row: it.row, keyPrefix: "f", idx: keyIdx, rPad: rPad, fullView: true})
 					}
 				})
 			})
@@ -291,7 +309,20 @@ func (ctrl *Controller) renderSearchBody(c *ui.Context, rc searchRenderCtx, full
 		w = ComputeLineWindow(len(rc.parsed), FullMaxHeadLines, FullMaxTailLines, 0)
 	}
 	ui.Column(c).Padding(5, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
-		ctrl.renderSearchSlice(c, rc, 0, w.HeadEnd, "h", rPad, fullView)
+		if fullView && w.HeadEnd > toolVirtualMinRowCount && rc.sv != nil {
+			itemKey := cardItemKey(rc.item)
+			renderVirtualToolRows(c, toolChunkOpts{
+				sv: rc.sv, scroll: itemKey, chunk: "srch-h-" + itemKey, viewH: ScrollMaxHeight, gap: 0, total: w.HeadEnd,
+				estRowH: func(i int) float32 {
+					return max(float32(16), rc.codeFont*1.45+2) * float32(1+len(rc.parsed[i].raw)/50)
+				},
+				render: func(i int) {
+					ctrl.drawSearchRow(c, rc, searchRowDrawOpts{row: rc.parsed[i], keyPrefix: "h", idx: i, rPad: rPad, fullView: true})
+				},
+			})
+		} else {
+			ctrl.renderSearchSlice(c, rc, 0, w.HeadEnd, "h", rPad, fullView)
+		}
 		if w.TailStart > w.HeadEnd {
 			ctrl.renderToolCardEllipsisRow(c, rc.tones)
 			ctrl.renderSearchSlice(c, rc, w.TailStart, len(rc.parsed), "t", rPad, fullView)

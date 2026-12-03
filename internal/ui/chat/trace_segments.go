@@ -413,19 +413,20 @@ func (a *Controller) renderStepInlineMetaSummary(
 	case "command":
 		tcItem := ToToolCardItem(item)
 		cmdKind, primaryAct := toolcards.ClassifyCommandCard(tcItem)
+		tcCtrl := a.Host.ToolCards()
 		switch cmdKind {
 		case "search":
-			if n := toolcards.CountSearchMatches(item.Output); n > 0 {
+			if n := tcCtrl.SearchMatchCount(tcItem.ItemKey, item.Output); n > 0 {
 				ui.Text(c, tx.AgentToolMatchCount(n)).FontSize(10.5).TextColor(tones.Tertiary).
 					FontFeatures("tnum").SingleLine().Shrink(0)
 			}
 		case "list_files":
-			if entries := toolcards.CollectListEntries(item.Output); len(entries) > 0 {
-				ui.Text(c, tx.AgentToolItemCount(len(entries))).FontSize(10.5).TextColor(tones.Tertiary).
+			if n := tcCtrl.ListEntriesCount(tcItem.ItemKey, item.Output); n > 0 {
+				ui.Text(c, tx.AgentToolItemCount(n)).FontSize(10.5).TextColor(tones.Tertiary).
 					FontFeatures("tnum").SingleLine().Shrink(0)
 			}
 		case "read":
-			_, _, langName, _ := toolcards.ReadActionMeta(projectRoot, tcItem, primaryAct)
+			_, _, langName, _ := tcCtrl.ReadActionMetaMemo(projectRoot, tcItem, primaryAct)
 			if langName != "" {
 				kit.RenderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Tertiary, langName, false)
 			}
@@ -754,9 +755,76 @@ func agentRenderItemSettled(it *AgentRenderItem) bool {
 	return true
 }
 
-func agentDisplayTurnSettled(sv *SessionView, turn []AgentTurnSegment) bool {
-	if sv != nil && (len(sv.Disclosures.TraceCompletedAt) > 0 || sv.Disclosures.CopiedItemID != "") {
+func agentKeyMatchesIndexedBase(k, base string) bool {
+	if base == "" {
 		return false
+	}
+	if k == base {
+		return true
+	}
+	if len(k) <= len(base)+1 || !strings.HasPrefix(k, base) || k[len(base)] != '-' {
+		return false
+	}
+	for i := len(base) + 1; i < len(k); i++ {
+		if k[i] < '0' || k[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func agentTurnHasCompletedTraceGlint(completed map[string]time.Time, turn []AgentTurnSegment) bool {
+	for k := range completed {
+		for _, seg := range turn {
+			if agentKeyMatchesIndexedBase(k, seg.TurnID) {
+				return true
+			}
+			if len(seg.TraceItems) > 0 && seg.TraceItems[0] != nil && agentKeyMatchesIndexedBase(k, agentchat.ItemKey(seg.TraceItems[0])) {
+				return true
+			}
+			if seg.TurnID == "" && len(seg.TraceItems) == 0 && strings.HasPrefix(k, "idx-") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func agentItemMatchesID(it *AgentRenderItem, itemID string) bool {
+	if it == nil || itemID == "" {
+		return false
+	}
+	return it.ID == itemID || agentchat.ItemKey(it) == itemID
+}
+
+func agentTurnContainsItemID(turn []AgentTurnSegment, itemID string) bool {
+	if itemID == "" {
+		return false
+	}
+	for _, seg := range turn {
+		if agentItemMatchesID(seg.UserItem, itemID) ||
+			agentItemMatchesID(seg.CompactionItem, itemID) ||
+			agentItemMatchesID(seg.NotificationItem, itemID) ||
+			agentItemMatchesID(seg.AnswerItem, itemID) {
+			return true
+		}
+		for _, it := range seg.TraceItems {
+			if agentItemMatchesID(it, itemID) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func agentDisplayTurnSettledMode(sv *SessionView, turn []AgentTurnSegment, requireUserMsgMeasured bool) bool {
+	if sv != nil {
+		if len(sv.Disclosures.TraceCompletedAt) > 0 && agentTurnHasCompletedTraceGlint(sv.Disclosures.TraceCompletedAt, turn) {
+			return false
+		}
+		if sv.Disclosures.CopiedItemID != "" && agentTurnContainsItemID(turn, sv.Disclosures.CopiedItemID) {
+			return false
+		}
 	}
 	for _, seg := range turn {
 		if seg.IsActive {
@@ -767,7 +835,7 @@ func agentDisplayTurnSettled(sv *SessionView, turn []AgentTurnSegment) bool {
 			if !agentRenderItemSettled(it) || it.Optimistic {
 				return false
 			}
-			if sv != nil && agentUserMessageMeasureCandidate(it.Text) {
+			if requireUserMsgMeasured && sv != nil && agentUserMessageMeasureCandidate(it.Text) {
 				uKey := agentchat.ItemKey(it)
 				if !sv.Disclosures.UserMsgMeasured[uKey] && (it.ID == "" || !sv.Disclosures.UserMsgMeasured[it.ID]) {
 					return false

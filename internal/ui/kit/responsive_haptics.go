@@ -3,7 +3,6 @@ package kit
 import (
 	"flag"
 	"runtime"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -17,7 +16,6 @@ const (
 	KeyboardIMEThreshold       = 120
 	CompactSidebarEdge         = 28
 	CompactSidebarTravel       = 64
-	CompactSwipeVelocityMin    = 450
 	MinTouchTarget             = 44
 )
 
@@ -154,24 +152,6 @@ func WorkspaceControlSize(c *ui.Context, standard float32) float32 {
 	return standard
 }
 
-func SwipeVelocityX(c *ui.Context, touch ui.Touch, startT time.Time) float32 {
-	if c == nil || startT.IsZero() {
-		return 0
-	}
-	dt := c.Now().Sub(startT).Seconds()
-	if dt <= 0 || dt > 0.6 {
-		return 0
-	}
-	return (touch.X - touch.StartX) / float32(dt)
-}
-
-func CompactSidebarSwipe(touch ui.Touch) bool {
-	dx := touch.X - touch.StartX
-	dy := touch.Y - touch.StartY
-	return touch.Phase == ui.TouchEnded && touch.StartX >= 0 && touch.StartX <= CompactSidebarEdge &&
-		dx >= CompactSidebarTravel && dx > 1.5*max(dy, -dy)
-}
-
 const (
 	GestureSheetDismissDist     = float32(110)
 	GestureSheetExpandThreshold = float32(44)
@@ -240,6 +220,9 @@ type touchPressActiveKey struct{}
 // desktop viewports, settling to zero transform overhead and zero idle frames
 // or animation channel lookups at rest.
 func ApplyTouchPressScale(c *ui.Context, el ui.Element, pressedScale float32, disableMotion bool) {
+	if c == nil || disableMotion || UsesTouchControls(c) {
+		return
+	}
 	ApplyInteractivePressScale(c, el, DesktopPressScaleFromTouch(pressedScale), pressedScale, disableMotion)
 }
 

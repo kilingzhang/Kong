@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -49,11 +50,13 @@ type PaneTerminal struct {
 	conn *kongrpc.StreamConn
 	mu   sync.Mutex
 	vt   *vt.Emulator
+	vtGen uint64
 	done chan struct{}
 	once sync.Once
 	work chan func()
 	out  chan []byte
 
+	ptyInvPending atomic.Bool
 	input         string
 	touch         TouchState
 	list          ui.ListState
@@ -150,9 +153,17 @@ func (c *Controller) startPlatform(blockID string, term *PaneTerminal) {
 			if n > 0 {
 				term.mu.Lock()
 				_, _ = term.vt.Write(buffer[:n])
+				term.vtGen++
 				term.mu.Unlock()
-				if window != nil {
-					window.Invalidate()
+				if window != nil && term.ptyInvPending.CompareAndSwap(false, true) {
+					time.AfterFunc(16*time.Millisecond, func() {
+						term.ptyInvPending.Store(false)
+						select {
+						case <-term.done:
+						default:
+							window.Invalidate()
+						}
+					})
 				}
 			}
 			if err != nil {
@@ -203,6 +214,7 @@ func (t *PaneTerminal) Resize(cols, rows int) {
 	cols, rows = min(cols, 512), min(rows, 256)
 	if t.vt.Width() != cols || t.vt.Height() != rows {
 		t.vt.Resize(cols, rows)
+		t.vtGen++
 	}
 }
 
@@ -232,6 +244,7 @@ func (t *PaneTerminal) Paste(text string) {
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		t.vt.Paste(text)
+		t.vtGen++
 	})
 }
 
@@ -252,6 +265,7 @@ func (t *PaneTerminal) sendKey(code rune, mods vt.KeyMod) {
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		t.vt.SendKey(vt.KeyPressEvent{Code: code, Mod: mods})
+		t.vtGen++
 	})
 }
 
@@ -340,10 +354,57 @@ func terminalUIColor(c color.Color, fallback ui.Color) ui.Color {
 func (t *PaneTerminal) row(y int, theme *Theme) []ui.Span {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.rowLocked(y, theme)
+}
+
+func (t *PaneTerminal) rowLocked(y int, theme *Theme) []ui.Span {
 	history := t.vt.ScrollbackLen()
 	cursor := t.vt.CursorPosition()
-	spans := make([]ui.Span, 0, 8)
-	for x := 0; x < t.vt.Width(); x++ {
+	cursorVisible := !t.vt.CursorHidden()
+	w := t.vt.Width()
+	lastCol := -1
+	for x := w - 1; x >= 0; x-- {
+		cell := t.cell(x, y, history)
+		if cell == nil {
+			continue
+		}
+		if cell.Width <= 0 {
+			continue
+		}
+		atCursor := cursorVisible && cursor.X == x && cursor.Y+history == y
+		isSpace := cell.Content == "" || cell.Content == " "
+		hasStyle := cell.Style.Bg != nil || cell.Style.Attrs&(uv.AttrReverse|uv.AttrItalic) != 0 || cell.Style.Underline != 0
+		if !isSpace || atCursor || hasStyle {
+			lastCol = x
+			break
+		}
+	}
+	if lastCol < 0 {
+		return nil
+	}
+	spans := make([]ui.Span, 0, 4)
+	var run strings.Builder
+	var runFG, runBG ui.Color
+	runWeight := 0
+	runItalic := false
+	runUnderline := false
+	haveRun := false
+	flush := func() {
+		if !haveRun || run.Len() == 0 {
+			return
+		}
+		spans = append(spans, ui.Span{
+			Text:       run.String(),
+			Color:      runFG,
+			Background: runBG,
+			Weight:     runWeight,
+			Italic:     runItalic,
+			Underline:  runUnderline,
+		})
+		run.Reset()
+		haveRun = false
+	}
+	for x := 0; x <= lastCol; x++ {
 		cell := t.cell(x, y, history)
 		if cell == nil {
 			break
@@ -356,19 +417,29 @@ func (t *PaneTerminal) row(y int, theme *Theme) []ui.Span {
 		if cell.Style.Attrs&uv.AttrReverse != 0 {
 			fg, bg = terminalUIColor(cell.Style.Bg, theme.Background), fg
 		}
-		if !t.vt.CursorHidden() && cursor.X == x && cursor.Y+history == y {
+		if cursorVisible && cursor.X == x && cursor.Y+history == y {
 			fg, bg = theme.CursorText, theme.Cursor
 		}
 		weight := 400
 		if cell.Style.Attrs&uv.AttrBold != 0 {
 			weight = 700
 		}
-		span := ui.Span{
-			Text: normalizeMobileTerminalCellText(cell.Content), Color: fg, Background: bg, Weight: weight,
-			Italic: cell.Style.Attrs&uv.AttrItalic != 0, Underline: cell.Style.Underline != 0,
+		italic := cell.Style.Attrs&uv.AttrItalic != 0
+		underline := cell.Style.Underline != 0
+		txt := normalizeMobileTerminalCellText(cell.Content)
+		if txt == "" {
+			txt = " "
 		}
-		spans = append(spans, span)
+		if haveRun && runFG == fg && runBG == bg && runWeight == weight && runItalic == italic && runUnderline == underline {
+			run.WriteString(txt)
+			continue
+		}
+		flush()
+		runFG, runBG, runWeight, runItalic, runUnderline = fg, bg, weight, italic, underline
+		run.WriteString(txt)
+		haveRun = true
 	}
+	flush()
 	return spans
 }
 
@@ -430,8 +501,20 @@ func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView
 	if font.Family == "" {
 		font.Family = "monospace"
 	}
-	cellW, _ := c.MeasureText(0, ui.Span{Text: "M", Font: font.Family, Size: font.Size})
-	cellW = max(cellW*font.CellWidth, 1)
+	type termCellWCacheKey struct{}
+	type termCellWCache struct {
+		family string
+		size   float32
+		cellW  float32
+	}
+	cw := ui.Local(c.Root(), termCellWCacheKey{}, func() termCellWCache { return termCellWCache{} })
+	if cw.family != font.Family || cw.size != font.Size || cw.cellW <= 0 {
+		measured, _ := c.MeasureText(0, ui.Span{Text: "M", Font: font.Family, Size: font.Size})
+		cw.family = font.Family
+		cw.size = font.Size
+		cw.cellW = measured
+	}
+	cellW := max(cw.cellW*font.CellWidth, 1)
 	effLineH, rowH := mobileRowMetrics(c, font.Family, font.Size, font.LineHeight)
 	surface := ui.Column(c).Fill().MinHeight(0).Background(th.Background)
 	touch := ctrl.host.UseTouchUI(c)
@@ -459,17 +542,45 @@ func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView
 		}
 		term.mu.Lock()
 		n := term.vt.ScrollbackLen() + term.vt.Height()
+		vtGen := term.vtGen
 		term.mu.Unlock()
+		type termRowCacheKey struct{ term *PaneTerminal }
+		type termRowCache struct {
+			gen   uint64
+			dark  bool
+			bg    ui.Color
+			fg    ui.Color
+			spans map[int][]ui.Span
+		}
+		darkMode := c.Theme().Dark
+		rcache := ui.Local(c.Root(), termRowCacheKey{term: term}, func() termRowCache { return termRowCache{} })
+		if rcache.gen != vtGen || rcache.dark != darkMode || rcache.bg != th.Background || rcache.fg != th.Foreground || rcache.spans == nil {
+			rcache.gen = vtGen
+			rcache.dark = darkMode
+			rcache.bg = th.Background
+			rcache.fg = th.Foreground
+			if rcache.spans == nil {
+				rcache.spans = make(map[int][]ui.Span, 64)
+			} else {
+				clear(rcache.spans)
+			}
+		}
 		tappedGrid := false
 		renderGridList := func(list ui.Element) {
 			list.Rows(func(row ui.ListRow) {
-				line := ui.Row(c).FillWidth().MinHeight(rowH).AlignItems(ui.Center)
+				rc := row.Context
+				line := ui.Row(rc).FillWidth().MinHeight(rowH).AlignItems(ui.Center)
 				if len(term.searchMatches) != 0 && term.searchMatches[term.selectedMatch] == row.Index {
 					line.Background(th.SearchSelected.Alpha(.25))
 				}
+				spans, cached := rcache.spans[row.Index]
+				if !cached {
+					spans = term.row(row.Index, th)
+					rcache.spans[row.Index] = spans
+				}
 				var rowTxt ui.Element
 				line.Children(func() {
-					rowTxt = ui.RichText(c, term.row(row.Index, th)...).Font(font.Family).FontSize(font.Size).
+					rowTxt = ui.RichText(rc, spans...).Font(font.Family).FontSize(font.Size).
 						LineHeight(effLineH).SingleLine().Selectable()
 				})
 				if rowTxt.Valid() && rowTxt.Clicked() && !rowTxt.DoubleClicked() {

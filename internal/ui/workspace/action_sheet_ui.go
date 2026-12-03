@@ -113,8 +113,25 @@ func (w *Controller) AttachAdaptiveMenuButton(
 	if len(items) == 0 {
 		return
 	}
+	w.AttachAdaptiveMenuButtonLazy(c, p, btn, key, title, func() []kit.ActionSheetItem { return items })
+}
+
+func (w *Controller) AttachAdaptiveMenuButtonLazy(
+	c *ui.Context,
+	p kit.Palette,
+	btn ui.Element,
+	key, title string,
+	buildItems func() []kit.ActionSheetItem,
+) {
+	if buildItems == nil {
+		return
+	}
 	if !kit.IsPhoneWorkspace(c) {
 		btn.Menu(func(menu *ui.Menu) {
+			items := buildItems()
+			if len(items) == 0 {
+				return
+			}
 			PopulateUIMenuFromActions(menu, items)
 		})
 		return
@@ -125,6 +142,14 @@ func (w *Controller) AttachAdaptiveMenuButton(
 		w.BlurFocusedInputs(c)
 		*open = !*open
 	})
+	if !*open && !kit.PhoneSheetShown(c, key) {
+		return
+	}
+	items := buildItems()
+	if len(items) == 0 {
+		*open = false
+		return
+	}
 	w.RenderPhoneActionSheet(c, p, key, btn, open, title, items)
 }
 

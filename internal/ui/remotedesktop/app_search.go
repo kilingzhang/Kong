@@ -3,6 +3,7 @@ package remotedesktop
 import (
 	"bytes"
 	"fmt"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"hash/fnv"
 	"image/png"
@@ -25,6 +26,30 @@ func (r *Controller) remoteDesktopAppIconBitmap(st *remoteDesktopState, key stri
 	}
 	if bmp, ok := st.appLib.appIconCache[key]; ok {
 		return bmp
+	}
+	if r != nil && r.host != nil && st.gen != 0 && mygo.App.IsReady() {
+		if st.appLib.appIconPending == nil {
+			st.appLib.appIconPending = map[string]struct{}{}
+		}
+		if _, pending := st.appLib.appIconPending[key]; !pending {
+			st.appLib.appIconPending[key] = struct{}{}
+			gen := st.gen
+			rawCopy := raw
+			go func() {
+				var bmp *ui.Bitmap
+				if img, err := png.Decode(bytes.NewReader(rawCopy)); err == nil {
+					bmp = ui.NewBitmap(img)
+				}
+				r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+					delete(cur.appLib.appIconPending, key)
+					if cur.appLib.appIconCache == nil {
+						cur.appLib.appIconCache = map[string]*ui.Bitmap{}
+					}
+					cur.appLib.appIconCache[key] = bmp
+				})
+			}()
+		}
+		return nil
 	}
 	img, err := png.Decode(bytes.NewReader(raw))
 	if err != nil {

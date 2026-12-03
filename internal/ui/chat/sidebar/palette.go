@@ -58,7 +58,10 @@ type paletteBuildCtx struct {
 }
 
 func (s *Controller) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.Messages, query string) ([]PaletteSection, []PaletteEntry) {
-	ws := s.h.PaletteWorkspaceState()
+	return s.buildQuickPaletteSectionsWithState(c, t, tx, s.h.PaletteWorkspaceState(), query)
+}
+
+func (s *Controller) buildQuickPaletteSectionsWithState(c *ui.Context, t *ui.Theme, tx locales.Messages, ws PaletteWorkspaceState, query string) ([]PaletteSection, []PaletteEntry) {
 	raw := strings.TrimSpace(query)
 	cmdOnly := strings.HasPrefix(raw, ">")
 	q := raw

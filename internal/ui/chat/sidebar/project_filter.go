@@ -117,13 +117,29 @@ func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme,
 	}
 	list := agentSidebarScroll(c, "sidebar-search-scroll", &s.shelves.SidebarSearchScroll)
 	previews := sidebarPreviewRequests{}
+	previews.ensureFrame(s, c, t, p)
+	if s.h.UseTouchUI(c) {
+		previews.initSwipeGate(s.mobileSwipeScrollGateActive(c, kit.MobileSwipeListStateFor(c)))
+	}
+	lastSearchH := ui.Local(c.Root(), "sidebar-search-last-h", func() float32 { return 0 })
 	searchViewH := list.LayoutBounds().H
+	if searchViewH > 0 {
+		*lastSearchH = searchViewH
+	} else if *lastSearchH > 0 {
+		searchViewH = *lastSearchH
+	} else if _, winH := c.Size(); winH > 160 {
+		searchViewH = winH - 160
+	}
 	searchScrollY := s.shelves.SidebarSearchScroll.Y
 	rowH := s.sidebarSessionRowHeight(c, m, false)
 	const searchGap = float32(2)
+	overscan := max(float32(280), searchViewH*0.55)
+	if s.h.UseTouchUI(c) {
+		overscan = max(float32(140), searchViewH*0.25)
+	}
 	list.Children(func() {
 		ui.Column(c).Gap(searchGap).MinWidth(0).Children(func() {
-			first, last, topH, botH, virtual := kit.VirtualRowRange(searchScrollY, searchViewH, 0, rowH, searchGap, len(matches), max(280, searchViewH*0.55))
+			first, last, topH, botH, virtual := kit.VirtualRowRange(searchScrollY, searchViewH, 0, rowH, searchGap, len(matches), overscan)
 			if virtual && (hlIdx < first || hlIdx >= last) && s.search.SearchShown != matches[hlIdx].ID {
 				// Let the highlighted row mount once so ScrollIntoView brings it into view.
 				first, last, topH, botH, virtual = 0, len(matches), 0, 0, false
@@ -151,6 +167,7 @@ func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme,
 			}
 		})
 	})
+	previews.flushTimer(c)
 	s.renderAgentSidebarHoverCard(c, t, p, tx, previews.hover)
 }
 

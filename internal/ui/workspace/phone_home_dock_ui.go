@@ -56,7 +56,7 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 		body.Children(func() {
 			switch w.PhoneShell.Tab {
 			case kit.PhoneTabPulse:
-				w.RenderPhonePulseTab(c, t, p, m, headerH)
+				w.RenderPhonePulseTab(c, t, p, m, headerH, pending)
 			case kit.PhoneTabNodes:
 				w.RenderPhoneNodesTab(c, t, p, m, headerH)
 			default:

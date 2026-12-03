@@ -284,11 +284,13 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 				})
 				grabW := float32(36)
 				grabCol := borderCol.Alpha(0.85)
-				if panel.Dragging() || grab.Pressed() {
+				dragging := panel.Dragging()
+				pressed := grab.Pressed()
+				if dragging || pressed {
 					grabW = 44
 					grabCol = c.Theme().Text.Alpha(0.42)
 				}
-				if !disableMotion {
+				if !disableMotion && (dragging || pressed || !grab.Settled("sheet-grab-w")) {
 					grabW = grab.AnimateTo("sheet-grab-w", grabW, ui.Animation{Duration: 140 * time.Millisecond, Ease: PixelEaseOut})
 				}
 				grab.Children(func() {

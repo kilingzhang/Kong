@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kong/internal/kongproto"
@@ -56,6 +57,21 @@ type Runtime struct {
 	MobileConnector    any
 	ConnectorGatewayID string
 	Cache              ClientCacheRuntime
+	stateRev           atomic.Uint64
+}
+
+func (g *Manager) StateRev() uint64 {
+	if g == nil || g.rt == nil {
+		return 0
+	}
+	return g.rt.stateRev.Load()
+}
+
+func (g *Manager) BumpStateRev() uint64 {
+	if g == nil || g.rt == nil {
+		return 0
+	}
+	return g.rt.stateRev.Add(1)
 }
 
 func NewRuntime() Runtime {
@@ -122,6 +138,7 @@ func (g *Manager) SetActiveGateway(gw Client, gatewayID, label, route string, rt
 	g.rt.ActiveGatewayRoute = strings.TrimSpace(route)
 	g.rt.ActiveGatewayRTTMs = rttMs
 	g.rt.Mu.Unlock()
+	g.BumpStateRev()
 	if switched {
 		g.profileSync().ResetOnGatewaySwitch()
 	}
@@ -141,6 +158,7 @@ func (g *Manager) UpdateActiveGatewayRTT(gatewayID string, rttMs int64) {
 	}
 	g.rt.Mu.Unlock()
 	if changed {
+		g.BumpStateRev()
 		g.host.PostHubUIUpdate(g.host.InvalidateAllWindows)
 	}
 }
@@ -877,6 +895,7 @@ func (g *Manager) StoreNodeConfig(nodeID string, nc kongproto.NodeConfig) {
 		st.NodeConfig = &cp
 	}
 	g.rt.Mu.Unlock()
+	g.BumpStateRev()
 	if g.CanOpenInLocalHostShell(nodeID) {
 		netproxy.ApplyConfig(nc.Proxy)
 	}

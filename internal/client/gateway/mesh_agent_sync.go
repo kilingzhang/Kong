@@ -709,6 +709,7 @@ func (g *Manager) RecordServerAgentIndex(serverID string, snap agentproto.IndexS
 		g.rt.ArchivedLoaded[sid] = true
 	}
 	g.rt.Mu.Unlock()
+	g.BumpStateRev()
 	if sid == LocalServerID {
 		g.host.SetAgentIndexLoaded(true)
 	}
@@ -755,6 +756,7 @@ func (g *Manager) RebuildMergedAgentIndex() {
 		merged.ArchivedSessions = append(merged.ArchivedSessions, idx.ArchivedSessions...)
 	}
 	g.rt.Mu.RUnlock()
+	g.BumpStateRev()
 	g.host.ApplyAgentIndex(merged)
 }
 

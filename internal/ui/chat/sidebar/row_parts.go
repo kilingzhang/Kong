@@ -458,7 +458,7 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 
 func (s *Controller) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *sidebarRowRenderCtx, pressed bool) {
 	t, p, surf := rc.t, rc.p, rc.surf
-	sessRadius, fgBacking := rc.sessRadius, rc.fgBacking
+	fgBacking := rc.fgBacking
 	active, phoneRoot, glass, searchHighlighted := rc.flags.active, rc.flags.phoneRoot, rc.flags.glass, rc.flags.searchHighlighted
 	rowHovered := rc.frame.rowHovered
 	if active {
@@ -489,13 +489,12 @@ func (s *Controller) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *si
 					cardBorder = p.Text.Alpha(0.14)
 				}
 			}
-			el.Background(cardBg)
-			ui.Box(c).Absolute().Fill().Radius(sessRadius).Border(1, cardBorder).IgnoreInput(true)
+			el.Background(cardBg).Border(1, cardBorder)
 		}
 	} else if pressed {
 		el.Background(p.Pressed)
 		if phoneRoot {
-			ui.Box(c).Absolute().Fill().Radius(sessRadius).Border(0.5, p.Border.Alpha(0.55)).IgnoreInput(true)
+			el.Border(0.5, p.Border.Alpha(0.55))
 		}
 	} else if searchHighlighted {
 		el.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.45))
@@ -525,8 +524,7 @@ func (s *Controller) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *si
 		} else if fgBacking.A > 0 {
 			cardBg = fgBacking
 		}
-		el.Background(cardBg)
-		ui.Box(c).Absolute().Fill().Radius(sessRadius).Border(0.5, cardBorder).IgnoreInput(true)
+		el.Background(cardBg).Border(0.5, cardBorder)
 	}
 }
 
@@ -542,7 +540,6 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 	rowHovered := rc.frame.rowHovered
 	effEngine := sess.EffectiveEngine()
 	engineLabel := s.h.EngineDisplayLabel(tx, effEngine)
-	ref := s.h.BuildSessionReference(sess, strings.TrimSpace(proj.Name))
 	var btn, content ui.Element
 	sessionButton := func() ui.Element {
 		b := ui.ButtonBase(c.Key(keyPrefix + "btn-" + sess.ID)).Label(title).AccessSelected(active).OnClick(openSession)
@@ -558,6 +555,7 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 	}
 	btn = sessionButton().Height(sessRowH).Radius(sessRadius)
 	if !s.h.UseTouchUI(c) {
+		ref := s.h.BuildSessionReference(sess, strings.TrimSpace(proj.Name))
 		btn.Drag(ref)
 		s.trackDraggingRow(row, btn, rc)
 	}
@@ -667,7 +665,6 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 	rowHovered, showAction := rc.frame.rowHovered, rc.frame.showAction
 	effEngine := sess.EffectiveEngine()
 	engineLabel := s.h.EngineDisplayLabel(tx, effEngine)
-	ref := s.h.BuildSessionReference(sess, strings.TrimSpace(proj.Name))
 	var btn, content ui.Element
 	sessionButton := func() ui.Element {
 		b := ui.ButtonBase(c.Key(keyPrefix + "btn-" + sess.ID)).Label(title).AccessSelected(active).OnClick(openSession)
@@ -695,6 +692,7 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 	}
 	btn = sessionButton().Height(sessRowH).Radius(sessRadius)
 	if !s.h.UseTouchUI(c) {
+		ref := s.h.BuildSessionReference(sess, strings.TrimSpace(proj.Name))
 		btn.Drag(ref)
 		s.trackDraggingRow(row, btn, rc)
 	}

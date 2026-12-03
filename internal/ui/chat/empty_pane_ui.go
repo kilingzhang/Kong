@@ -200,7 +200,8 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 			Palette:        p,
 			SeedOverride:   a.State.CosmosSeedOverride,
 			Mode:           kit.MotionMode(a.Host.Motion()),
-			MotionDisabled: disableMotion || surfaceHidden,
+			MotionDisabled: disableMotion || surfaceHidden || kit.MobileBackdropFrozen(c),
+			Mobile:         !a.Host.IsDesktopPlatform(),
 		})
 	}).Children(func() {
 		// Golden-section vertical focal composition (38.2% top / 61.8% bottom).
@@ -391,7 +392,7 @@ func (a *Controller) RenderAgentEmptyPane(c *ui.Context, args AgentEmptyPaneArgs
 			})
 		}
 		col.Draw(func(pt *ui.Painter, box ui.Rect) {
-			kit.DrawEmptyProjectFluid(pt, box, darkTheme, p, &pv.EmptyFluid, a.Host.PixelFluidEnv(c, disableMotion), surfaceHidden)
+			kit.DrawEmptyProjectFluid(pt, box, darkTheme, p, &pv.EmptyFluid, a.Host.PixelFluidEnv(c, disableMotion), surfaceHidden || kit.MobileBackdropFrozen(c))
 		}).Children(func() {
 			ui.Box(c).Grow(kit.GoldenMinor).MinHeight(0)
 

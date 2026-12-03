@@ -70,7 +70,8 @@ func (a *app) wsCtrl() *workspace.Controller {
 }
 
 type workspaceHost struct {
-	a *app
+	a         *app
+	feedCache mobileFeedCache
 }
 
 func (h *workspaceHost) Layout() *kit.WorkspaceLayout {
@@ -397,14 +398,19 @@ func (h *workspaceHost) ResolvePaneTurnOptions(blk *kit.UIBlock) (model, effort,
 func (h *workspaceHost) FocusChatComposer(blockID string) {
 	h.a.chatCtrl().State.EnsurePaneView(blockID).CompFocus.ComposerHandle.Focus()
 }
-func (h *workspaceHost) BlurChatInputs(c *ui.Context) {
+func (h *workspaceHost) BlurChatInputs(c *ui.Context) bool {
+	changed := false
 	for _, pv := range h.a.chatCtrl().State.Panes {
 		if pv != nil {
+			if pv.CompFocus.ComposerFocusBind || pv.CompFocus.ComposerFocused {
+				changed = true
+			}
 			pv.CompFocus.ComposerFocusBind = false
 			pv.CompFocus.ComposerFocused = false
 			pv.CompFocus.ComposerHandle.CancelFocus(c)
 		}
 	}
+	return changed
 }
 func (h *workspaceHost) ParkAndSavePaneDraft(blk *kit.UIBlock) {
 	if blk == nil {
@@ -566,7 +572,7 @@ func (h *workspaceHost) TerminalDetachView(blockID string)       { h.a.term.Deta
 func (h *workspaceHost) TerminalUpdateAgentSession(blockID, tid, sid string) {
 	h.a.term.UpdateAgentSession(blockID, tid, sid)
 }
-func (h *workspaceHost) TerminalBlurAllViews(c *ui.Context) { h.a.term.BlurAllViews(c) }
+func (h *workspaceHost) TerminalBlurAllViews(c *ui.Context) bool { return h.a.term.BlurAllViews(c) }
 func (h *workspaceHost) TerminalBlockCwd(blk *kit.UIBlock) string {
 	return h.a.terminalBlockCwd(blk)
 }

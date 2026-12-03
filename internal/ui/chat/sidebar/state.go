@@ -80,6 +80,8 @@ type ShelfState struct {
 	SidebarRefresh            ui.RefreshState
 	SidebarRefreshSeq         uint64
 	Drag                      SidebarDragState
+	virtTopsBuf               []float32
+	virtHeightsBuf            []float32
 }
 
 // BucketsCacheState caches computed sidebar shelf buckets between unchanged renders.
@@ -102,6 +104,14 @@ type BucketsCacheState struct {
 	OlderFamilies      []SessionFamily
 	SettledFamilies    []SessionFamily
 	AnyRunning         bool
+	FilteredSig        uint64
+	FilterKind         kit.PhoneSessionFilter
+	FiltWorking        []SessionFamily
+	FiltPinned         []SessionFamily
+	FiltRecents        []SessionFamily
+	FiltScheduled      []SessionFamily
+	FiltOlder          []SessionFamily
+	FiltSettled        []SessionFamily
 }
 
 // PaletteState owns quick-palette open/query/scroll/cache state.
@@ -153,24 +163,38 @@ type PaletteSection struct {
 	entries []PaletteEntry
 }
 
+type palVisualRow struct {
+	isHeader bool
+	secKey   string
+	secTitle string
+	entry    PaletteEntry
+	flatIdx  int
+	h        float32
+}
+
 // QuickPaletteCacheState caches built palette sections across identical frames.
 type QuickPaletteCacheState struct {
-	valid          bool
-	query          string
-	preferCommands bool
+	valid           bool
+	query           string
+	preferCommands  bool
 	creationEnabled bool
-	dark           bool
-	locale         string
-	indexRev       uint64
-	sessionCount   int
-	projectCount   int
-	windowCount    int
-	blockCount     int
-	activeBlkID    string
-	activeSessID   string
-	ageMinute      int64
-	Sections       []PaletteSection
-	flat           []PaletteEntry
+	dark            bool
+	locale          string
+	indexRev        uint64
+	indexMutSeq     uint64
+	gwStateRev      uint64
+	sessionCount    int
+	projectCount    int
+	windowCount     int
+	blockCount      int
+	activeWinID     string
+	activeBlkID     string
+	activeSessID    string
+	ageMinute       int64
+	Sections        []PaletteSection
+	flat            []PaletteEntry
+	vrowsTouch      bool
+	vrows           []palVisualRow
 }
 
 // ProjectPickerProps configures the workspace/pane project picker popover or sheet.

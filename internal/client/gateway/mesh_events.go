@@ -6,6 +6,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/pathfmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -41,59 +42,17 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 			}
 			g.host.PruneStaleBlockSessions()
 			g.host.SyncAgentAttachments()
+		} else {
+			needRedraw = false
 		}
 	case "agent_index_delta":
-		var delta agentproto.IndexDelta
-		if json.Unmarshal(ev.Data, &delta) == nil {
-			qDelta := qualifyAgentIndexDelta(sid, delta)
-			var applied, stale, profilesReplaced bool
-			var appliedProfiles []agentproto.ExecutionProfile
-			var appliedSnap agentproto.IndexSnapshot
-			var appliedInst string
-			g.rt.Mu.Lock()
-			st := g.rt.Nodes[sid]
-			if st == nil {
-				st = &MeshNodeState{ServerConnState: ServerConnState{Gen: 1, Connected: true}}
-				g.rt.Nodes[sid] = st
-			}
-			if qDelta.Revision > 0 && (qDelta.Revision < st.AgentIndex.Revision || (qDelta.Revision == st.AgentIndex.Revision && !agentproto.IndexDeltaHasChanges(qDelta))) {
-				stale = true
-			} else if next, ok := agentproto.ApplyIndexDelta(st.AgentIndex, qDelta); ok {
-				st.AgentIndex = next
-				applied = true
-				appliedSnap = next
-				appliedInst = strings.TrimSpace(st.Summary.InstanceID)
-				profilesReplaced = qDelta.ProfilesReplaced
-				if profilesReplaced {
-					appliedProfiles = next.Profiles
-				}
-				if g.srv.Client != nil && next.Revision > 0 && appliedInst != "" {
-					g.srv.Client.RecordPeerAgentIndexRevision(sid, appliedInst, next.Revision)
-				}
-			}
-			g.rt.Mu.Unlock()
-			switch {
-			case stale:
-				needRedraw = false
-			case applied:
-				if profilesReplaced {
-					g.host.SetRemoteProfiles(sid, appliedProfiles)
-				}
-				if appliedSnap.Revision > 0 {
-					g.ScheduleClientCacheSaveNodeIndex(sid, appliedInst, appliedSnap)
-				}
-				g.RebuildMergedAgentIndex()
-				g.host.PruneStaleBlockSessions()
-				g.host.SyncAgentAttachments()
-			default:
-				needRedraw = false
-				g.ResyncAgentIndexAsync(sid)
-			}
-		}
+		needRedraw = g.handleMeshIndexDeltaEvent(sid, ev.Data)
 	case "agent_title_event":
 		var tev agentproto.TitleEvent
 		if json.Unmarshal(ev.Data, &tev) == nil {
 			g.host.HandleAgentTitleEvent(tev)
+		} else {
+			needRedraw = false
 		}
 	case "agent_scheduled_tasks_changed":
 		needRedraw = g.host.HandleScheduledTasksServerEvent(sid, ev.Data)
@@ -105,6 +64,8 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 			q := qualifyAgentSessionEvent(sid, sev)
 			g.host.ApplyAgentSessionEvent(q)
 			needRedraw = g.host.AgentSessionEventRequiresRedraw(q)
+		} else {
+			needRedraw = false
 		}
 	case "agent_session_events_batch":
 		var batch []agentproto.SessionEvent
@@ -113,12 +74,16 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 				batch[i] = qualifyAgentSessionEvent(sid, batch[i])
 			}
 			_, needRedraw = g.host.ApplyAgentReplayedEvents(batch)
+		} else {
+			needRedraw = false
 		}
 	case "agent/swarmBoardDelta":
 		var notif agentchat.SwarmBoardDeltaNotification
 		if json.Unmarshal(ev.Data, &notif) == nil && notif.SessionID != "" {
 			q := agentchat.QualifySwarmDeltaNotification(sid, notif)
 			g.host.ApplyAgentSwarmBoardDelta(q.SessionID, q.Delta)
+		} else {
+			needRedraw = false
 		}
 	case "worktree_setup_changed":
 		var wEv struct {
@@ -127,6 +92,8 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 		}
 		if json.Unmarshal(ev.Data, &wEv) == nil && strings.TrimSpace(wEv.SessionID) != "" {
 			g.host.SetWorktreeSetupSnapshot(pathfmt.QualifyServerEntityID(sid, wEv.SessionID), wEv.Snapshot)
+		} else {
+			needRedraw = false
 		}
 	case "terminal_index_changed":
 		var payload struct {
@@ -134,27 +101,37 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 		}
 		if json.Unmarshal(ev.Data, &payload) == nil {
 			g.ApplyRemoteTerminalSessionIndex(sid, payload.Terminals)
+		} else {
+			needRedraw = false
 		}
 	case "terminal_event":
 		var tev kongproto.Event
 		if json.Unmarshal(ev.Data, &tev) == nil {
 			tev.TerminalID = pathfmt.QualifyServerEntityID(sid, tev.TerminalID)
 			g.host.HandleTerminalEvent(tev)
+		} else {
+			needRedraw = false
 		}
 	case "usage_settings_changed":
 		var st kongproto.UsageSettings
 		if json.Unmarshal(ev.Data, &st) == nil {
 			g.host.ApplyUsageSettingsEvent(sid, st)
+		} else {
+			needRedraw = false
 		}
 	case "account_rate_limits_updated":
 		var lim kongproto.ProviderAccountLimits
 		if json.Unmarshal(ev.Data, &lim) == nil {
 			g.host.ApplyUsageRateLimitsEvent(sid, lim)
+		} else {
+			needRedraw = false
 		}
 	case "provider_status_changed":
 		var snap agentproto.ProviderStatusSnapshot
 		if json.Unmarshal(ev.Data, &snap) == nil {
 			g.host.ApplyProviderStatusSnapshot(sid, snap)
+		} else {
+			needRedraw = false
 		}
 	case "provider_binary_changed":
 		var bin agentproto.ProviderBinaryState
@@ -179,20 +156,80 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 			}
 			g.ApplyServerDraftsSnapshot(sid, snap.Drafts)
 			needRedraw = true
+		} else {
+			needRedraw = false
 		}
 	case "session_overlay_updated":
 		g.HandleServerOverlayUpdatedEvent(sid, ev.Data)
 	case "node_config_changed":
 		var nc kongproto.NodeConfig
 		if json.Unmarshal(ev.Data, &nc) == nil {
+			if prev, ok := g.NodeConfigFor(sid); ok && reflect.DeepEqual(prev, nc) {
+				needRedraw = false
+				break
+			}
 			g.StoreNodeConfig(sid, nc)
 			g.profileSync().NoteServerNodeConfig(sid, nc)
+		} else {
+			needRedraw = false
 		}
 	default:
 		needRedraw = g.host.HandleRemoteDeviceSettingsEvent(sid, ev)
 	}
 	if needRedraw {
 		g.host.InvalidateAllWindows()
+	}
+}
+
+func (g *Manager) handleMeshIndexDeltaEvent(sid string, raw json.RawMessage) bool {
+	var delta agentproto.IndexDelta
+	if json.Unmarshal(raw, &delta) != nil {
+		return false
+	}
+	qDelta := qualifyAgentIndexDelta(sid, delta)
+	var applied, stale, profilesReplaced bool
+	var appliedProfiles []agentproto.ExecutionProfile
+	var appliedSnap agentproto.IndexSnapshot
+	var appliedInst string
+	g.rt.Mu.Lock()
+	st := g.rt.Nodes[sid]
+	if st == nil {
+		st = &MeshNodeState{ServerConnState: ServerConnState{Gen: 1, Connected: true}}
+		g.rt.Nodes[sid] = st
+	}
+	if qDelta.Revision > 0 && (qDelta.Revision < st.AgentIndex.Revision || (qDelta.Revision == st.AgentIndex.Revision && !agentproto.IndexDeltaHasChanges(qDelta))) {
+		stale = true
+	} else if next, ok := agentproto.ApplyIndexDelta(st.AgentIndex, qDelta); ok {
+		st.AgentIndex = next
+		applied = true
+		appliedSnap = next
+		appliedInst = strings.TrimSpace(st.Summary.InstanceID)
+		profilesReplaced = qDelta.ProfilesReplaced
+		if profilesReplaced {
+			appliedProfiles = next.Profiles
+		}
+		if g.srv.Client != nil && next.Revision > 0 && appliedInst != "" {
+			g.srv.Client.RecordPeerAgentIndexRevision(sid, appliedInst, next.Revision)
+		}
+	}
+	g.rt.Mu.Unlock()
+	switch {
+	case stale:
+		return false
+	case applied:
+		if profilesReplaced {
+			g.host.SetRemoteProfiles(sid, appliedProfiles)
+		}
+		if appliedSnap.Revision > 0 {
+			g.ScheduleClientCacheSaveNodeIndex(sid, appliedInst, appliedSnap)
+		}
+		g.RebuildMergedAgentIndex()
+		g.host.PruneStaleBlockSessions()
+		g.host.SyncAgentAttachments()
+		return true
+	default:
+		g.ResyncAgentIndexAsync(sid)
+		return false
 	}
 }
 

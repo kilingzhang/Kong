@@ -1,9 +1,11 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
+	"kong/internal/ui/kit"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -220,26 +222,68 @@ func ApplyPersistedDraftToPane(d agentchat.PersistedDraft, pv *PaneView) {
 	pv.ResetComposerTransientState()
 }
 
-func persistedDraftMatchesPane(key string, d agentchat.PersistedDraft, pv *PaneView) bool {
+func boolPtrValuesEqual(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func stringSliceMapsEqual(a, b map[string][]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, av := range a {
+		bv, ok := b[k]
+		if !ok || !slices.Equal(av, bv) {
+			return false
+		}
+	}
+	return true
+}
+
+func persistedDraftMatchesPane(_ string, d agentchat.PersistedDraft, pv *PaneView) bool {
 	if pv == nil {
 		return true
 	}
-	projected := PaneView{
-		AlwaysThinkingOverride:   prefs.CloneBoolPtr(pv.AlwaysThinkingOverride),
-		UltracodeOverride:        prefs.CloneBoolPtr(pv.UltracodeOverride),
-		ProviderInstanceOverride: pv.ProviderInstanceOverride,
-		PickerUI: PaneModelPickerState{
-			EngineOverride:        pv.PickerUI.EngineOverride,
-			ModelOverride:         pv.PickerUI.ModelOverride,
-			EffortOverride:        pv.PickerUI.EffortOverride,
-			ContextWindowOverride: pv.PickerUI.ContextWindowOverride,
-		},
+	if d.Draft != pv.Draft ||
+		d.SandboxOverride != pv.PickerUI.SandboxOverride ||
+		d.ReqActiveID != pv.ReqDeck.ReqActiveID ||
+		d.ReqQuestionIdx != pv.ReqDeck.ReqQuestionIdx ||
+		d.ReqScopeSession != pv.ReqDeck.reqScopeSession {
+		return false
 	}
-	applyPersistedDraftFieldsToPane(d, &projected)
-	return agentchat.DraftSnapshotsEqual(
-		CaptureComposerDraftSnapshot(key, pv),
-		CaptureComposerDraftSnapshot(key, &projected),
-	)
+	if d.SessionID != "" {
+		if d.EngineOverride != "" && d.EngineOverride != pv.PickerUI.EngineOverride {
+			return false
+		}
+		if d.ModelOverride != pv.PickerUI.ModelOverride ||
+			d.EffortOverride != pv.PickerUI.EffortOverride ||
+			d.ContextWindowOverride != pv.PickerUI.ContextWindowOverride ||
+			!boolPtrValuesEqual(d.AlwaysThinkingOverride, pv.AlwaysThinkingOverride) ||
+			!boolPtrValuesEqual(d.UltracodeOverride, pv.UltracodeOverride) ||
+			d.ProviderInstanceOverride != pv.ProviderInstanceOverride {
+			return false
+		}
+	}
+	if len(d.Attachments) > 0 || len(d.Media) > 0 || len(pv.Attachments) > 0 || len(pv.Media) > 0 {
+		dMedia, dAtts := d.Media, d.Attachments
+		if len(dAtts) > 0 || len(dMedia) > 0 {
+			dMedia, dAtts = AgentNormalizeMediaAndAttachments(dMedia, dAtts)
+		}
+		if !slices.Equal(dAtts, pv.Attachments) || !slices.Equal(dMedia, pv.Media) {
+			return false
+		}
+	}
+	if !slices.Equal(d.SelectedSkills, pv.SelectedSkills) ||
+		!slices.Equal(d.Mentions, pv.Mentions) ||
+		!stringSliceMapsEqual(d.ReqDraftAnswers, pv.ReqDeck.ReqDraftAnswers) ||
+		!maps.Equal(d.ReqOtherSelected, pv.ReqDeck.ReqOtherSelected) ||
+		!maps.Equal(d.ReqOtherText, pv.ReqDeck.ReqOtherText) ||
+		!maps.Equal(d.ReqMultiSelect, pv.ReqDeck.ReqMultiSelect) {
+		return false
+	}
+	return true
 }
 
 func applyPersistedDraftToSessionView(d agentchat.PersistedDraft, sv *SessionView) {

@@ -29,6 +29,44 @@ type agentPaletteNavState struct {
 	SwipeIgnored bool
 }
 
+type indexDerivedCache struct {
+	valid             bool
+	indexRev          uint64
+	mutSeq            uint64
+	gwStateRev        uint64
+	sessLen           int
+	projLen           int
+	archLen           int
+	sessFirstID       string
+	sessLastID        string
+	projFirstID       string
+	projLastID        string
+	archFirstID       string
+	archLastID        string
+	hasHiddenCreation   bool
+	userProjects        []agentproto.Project
+	visibleSessions     []agentproto.Session
+	visibleArchived     []agentproto.Session
+	subagentCountsValid bool
+	subagentCountsSeq   uint64
+	subagentCountsLen   int
+	subagentCounts      map[string]int
+}
+
+type matchingSessionsCache struct {
+	valid       bool
+	query       string
+	indexRev    uint64
+	mutSeq      uint64
+	gwStateRev  uint64
+	offlineHash uint64
+	sessLen     int
+	projLen     int
+	filtXOR     uint64
+	sessSeqXOR  uint64
+	matches     []agentproto.Session
+}
+
 type agentFrontendCaches struct {
 	lookupRev               uint64
 	lookupSessLen           int
@@ -39,6 +77,10 @@ type agentFrontendCaches struct {
 	lookupProjLastID        string
 	SessionIdxByID          map[string]int
 	projectIdxByID          map[string]int
+	indexMutSeq             uint64
+	pendingReqSeq           uint64
+	derived                 indexDerivedCache
+	search                  matchingSessionsCache
 	CodeLinkStatCache       map[string]bool
 	RemoteCodeLinkStatCache map[string]*AgentRemoteStatEntry
 	GitBranchCache          map[string]*AgentGitBranchEntry

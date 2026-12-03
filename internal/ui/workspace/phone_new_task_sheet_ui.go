@@ -25,8 +25,7 @@ func (w *Controller) RenderPhoneNewTaskSheet(c *ui.Context, t *ui.Theme, p kit.P
 	surf := w.host.AgentSurfaces(t, p)
 	projects := w.host.MobileUserProjects()
 	draft := &w.PhoneShell.NewTask
-	w.syncNewTaskDraftDefaults(draft, projects, tx)
-	engines := w.host.MobileAvailableEngines(tx, draft.ProjectID)
+	engines := w.syncNewTaskDraftDefaults(draft, projects, tx)
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 
 	anchor := ui.Box(c.Key("phone-new-task-anchor")).Absolute().Right(20).Bottom(20).
@@ -61,9 +60,9 @@ func (w *Controller) RenderPhoneNewTaskSheet(c *ui.Context, t *ui.Theme, p kit.P
 	}
 }
 
-func (w *Controller) syncNewTaskDraftDefaults(draft *NewMobileTaskDraft, projects []agentproto.Project, tx locales.Messages) {
+func (w *Controller) syncNewTaskDraftDefaults(draft *NewMobileTaskDraft, projects []agentproto.Project, tx locales.Messages) []kit.MobileEngineOption {
 	if draft == nil {
-		return
+		return nil
 	}
 	prevProjID := draft.ProjectID
 	hasProj := false
@@ -101,6 +100,7 @@ func (w *Controller) syncNewTaskDraftDefaults(draft *NewMobileTaskDraft, project
 	if !hasEngine && len(engines) > 0 {
 		draft.Engine = engines[0].ID
 	}
+	return engines
 }
 
 func (w *Controller) renderNewTaskSheetHeader(

@@ -9,51 +9,57 @@ import (
 )
 
 func (s *Controller) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme, tx locales.Messages, query string) ([]PaletteSection, []PaletteEntry) {
-	ws := s.h.PaletteWorkspaceState()
-	activeBlkID := ws.ActiveBlockID
-	activeSessID := ""
-	if ws.HasActiveSession {
-		activeSessID = ws.ActiveSession.ID
-	}
-	winCount := ws.WindowCount
-	blkCount := ws.BlockCount
+	winCount, blkCount, activeWinID, activeBlkID, activeSessID := s.h.PaletteCacheKey()
 	ageMin := c.Now().Unix() / 30
 	loc := s.h.EffectiveLocale(c)
+	idxRev := s.h.IndexRevision()
+	idxMutSeq := s.h.IndexMutationSeq()
+	gwRev := s.h.GatewayStateRev()
+	sessCount := len(s.h.IndexSessions())
+	projCount := len(s.h.IndexProjects())
+	creationEnabled := s.h.CreationModeEnabled()
 	cache := &s.palette.PaletteCache
 	if cache.valid &&
 		cache.query == query &&
 		cache.preferCommands == s.palette.PalettePreferCommands &&
-		cache.creationEnabled == s.h.CreationModeEnabled() &&
+		cache.creationEnabled == creationEnabled &&
 		cache.dark == t.Dark &&
 		cache.locale == loc &&
-		cache.indexRev == s.h.IndexRevision() &&
-		cache.sessionCount == len(s.h.IndexSessions()) &&
-		cache.projectCount == len(s.h.IndexProjects()) &&
+		cache.indexRev == idxRev &&
+		cache.indexMutSeq == idxMutSeq &&
+		cache.gwStateRev == gwRev &&
+		cache.sessionCount == sessCount &&
+		cache.projectCount == projCount &&
 		cache.windowCount == winCount &&
 		cache.blockCount == blkCount &&
+		cache.activeWinID == activeWinID &&
 		cache.activeBlkID == activeBlkID &&
 		cache.activeSessID == activeSessID &&
 		cache.ageMinute == ageMin {
 		return cache.Sections, cache.flat
 	}
-	sections, flat := s.buildQuickPaletteSections(c, t, tx, query)
+	ws := s.h.PaletteWorkspaceState()
+	sections, flat := s.buildQuickPaletteSectionsWithState(c, t, tx, ws, query)
 	*cache = QuickPaletteCacheState{
-		valid:          true,
-		query:          query,
-		preferCommands: s.palette.PalettePreferCommands,
-		creationEnabled: s.h.CreationModeEnabled(),
-		dark:           t.Dark,
-		locale:         loc,
-		indexRev:       s.h.IndexRevision(),
-		sessionCount:   len(s.h.IndexSessions()),
-		projectCount:   len(s.h.IndexProjects()),
-		windowCount:    winCount,
-		blockCount:     blkCount,
-		activeBlkID:    activeBlkID,
-		activeSessID:   activeSessID,
-		ageMinute:      ageMin,
-		Sections:       sections,
-		flat:           flat,
+		valid:           true,
+		query:           query,
+		preferCommands:  s.palette.PalettePreferCommands,
+		creationEnabled: creationEnabled,
+		dark:            t.Dark,
+		locale:          loc,
+		indexRev:        idxRev,
+		indexMutSeq:     idxMutSeq,
+		gwStateRev:      gwRev,
+		sessionCount:    sessCount,
+		projectCount:    projCount,
+		windowCount:     winCount,
+		blockCount:      blkCount,
+		activeWinID:     activeWinID,
+		activeBlkID:     activeBlkID,
+		activeSessID:    activeSessID,
+		ageMinute:       ageMin,
+		Sections:        sections,
+		flat:            flat,
 	}
 	return sections, flat
 }
@@ -91,7 +97,9 @@ func (s *Controller) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteR
 		inputFocused = in.Focused()
 
 		if s.palette.PalettePendingFocus {
-			s.palette.PaletteInputHandle.Focus(c)
+			if !touch {
+				s.palette.PaletteInputHandle.Focus(c)
+			}
 			s.palette.PalettePendingFocus = false
 		}
 
@@ -211,6 +219,7 @@ func (s *Controller) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteR
 
 	if s.palette.PaletteQuery != prevQ {
 		s.palette.PaletteHighlight = 0
+		s.palette.PaletteScroll = ui.ScrollState{}
 	}
 
 	return inputFocused
@@ -248,34 +257,34 @@ func (s *Controller) renderQuickPaletteResultsList(c *ui.Context, qc quickPalett
 				return
 			}
 
-			type palVisualRow struct {
-				isHeader bool
-				secKey   string
-				secTitle string
-				entry    PaletteEntry
-				flatIdx  int
-				h        float32
-			}
-			vrows := make([]palVisualRow, 0, total+len(sections))
-			flatIdx := 0
-			for _, sec := range sections {
-				vrows = append(vrows, palVisualRow{isHeader: true, secKey: sec.key, secTitle: sec.title, h: 22})
-				for _, entry := range sec.entries {
-					rowH := float32(34)
-					if entry.Kind == PaletteEntrySession {
-						rowH = 36
-					}
-					if touch {
-						rowH = 44
+			cache := &s.palette.PaletteCache
+			var vrows []palVisualRow
+			if cache.vrowsTouch == touch && len(cache.vrows) == total+len(sections) {
+				vrows = cache.vrows
+			} else {
+				vrows = make([]palVisualRow, 0, total+len(sections))
+				flatIdx := 0
+				for _, sec := range sections {
+					vrows = append(vrows, palVisualRow{isHeader: true, secKey: sec.key, secTitle: sec.title, h: 22})
+					for _, entry := range sec.entries {
+						rowH := float32(34)
 						if entry.Kind == PaletteEntrySession {
-							rowH = 46
+							rowH = 36
 						}
-					} else {
-						rowH = kit.WorkspaceControlSize(c, rowH)
+						if touch {
+							rowH = 44
+							if entry.Kind == PaletteEntrySession {
+								rowH = 46
+							}
+						} else {
+							rowH = kit.WorkspaceControlSize(c, rowH)
+						}
+						vrows = append(vrows, palVisualRow{entry: entry, flatIdx: flatIdx, h: rowH})
+						flatIdx++
 					}
-					vrows = append(vrows, palVisualRow{entry: entry, flatIdx: flatIdx, h: rowH})
-					flatIdx++
 				}
+				cache.vrowsTouch = touch
+				cache.vrows = vrows
 			}
 
 			// Virtualize long palettes (>24 rows on touch, >50 on desktop) so 100+ session lists stay 120 FPS.
@@ -283,41 +292,43 @@ func (s *Controller) renderQuickPaletteResultsList(c *ui.Context, qc quickPalett
 			var topPadH, botPadH float32
 			if ((touch && len(vrows) > 24) || len(vrows) > 50) && palViewH > 0 {
 				overscan := max(float32(220), palViewH*0.6)
+				if touch {
+					overscan = max(float32(140), palViewH*0.25)
+				}
 				bandTop := palScrollY - overscan
 				bandBot := palScrollY + palViewH + overscan
-				// Keep highlighted item mounted if it hasn't scrolled into view yet.
-				needHighlightScroll := false
-				if s.palette.PaletteHighlight >= 0 && s.palette.PaletteHighlight < len(entries) &&
-					s.palette.PaletteShown != entries[s.palette.PaletteHighlight].Key {
-					needHighlightScroll = true
-				}
-				if !needHighlightScroll {
-					curY := float32(6)
-					firstVis = len(vrows)
-					lastVis = 0
-					var firstY, afterLastY, totalEndY float32
-					for i, vr := range vrows {
-						rowEnd := curY + vr.h
-						if rowEnd >= bandTop && curY <= bandBot {
-							if i < firstVis {
-								firstVis = i
-								firstY = curY
-							}
-							lastVis = i + 1
-							afterLastY = rowEnd
+				curY := float32(6)
+				firstVis = len(vrows)
+				lastVis = 0
+				var firstY, afterLastY, totalEndY float32
+				hlInWindow := s.palette.PaletteHighlight < 0 || s.palette.PaletteHighlight >= len(entries) ||
+					s.palette.PaletteShown == entries[s.palette.PaletteHighlight].Key
+				for i, vr := range vrows {
+					rowEnd := curY + vr.h
+					if rowEnd >= bandTop && curY <= bandBot {
+						if i < firstVis {
+							firstVis = i
+							firstY = curY
 						}
-						curY = rowEnd + itemGap
+						lastVis = i + 1
+						afterLastY = rowEnd
+						if !hlInWindow && !vr.isHeader && vr.flatIdx == s.palette.PaletteHighlight {
+							hlInWindow = true
+						}
 					}
-					totalEndY = curY - itemGap
-					if firstVis >= lastVis {
-						firstVis, lastVis = 0, min(len(vrows), 16)
-					} else {
-						if firstVis > 0 {
-							topPadH = max(0, firstY-6-itemGap)
-						}
-						if lastVis < len(vrows) {
-							botPadH = max(0, totalEndY-afterLastY-itemGap)
-						}
+					curY = rowEnd + itemGap
+				}
+				totalEndY = curY - itemGap
+				if !hlInWindow {
+					firstVis, lastVis, topPadH, botPadH = 0, len(vrows), 0, 0
+				} else if firstVis >= lastVis {
+					firstVis, lastVis = 0, min(len(vrows), 16)
+				} else {
+					if firstVis > 0 {
+						topPadH = max(0, firstY-6-itemGap)
+					}
+					if lastVis < len(vrows) {
+						botPadH = max(0, totalEndY-afterLastY-itemGap)
 					}
 				}
 			}
@@ -466,8 +477,12 @@ func (s *Controller) RenderQuickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit
 		}
 		panel.Column().Clip().
 			Background(surf.PopoverBg).
-			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.32)).
 			Label(tx.PaletteTitle())
+		if !sheet {
+			panel.Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.32))
+		} else {
+			panel.Shadow(0, -4, 20, 0, ui.RGBA(0, 0, 0, 0.24))
+		}
 		s.h.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: surf.PopoverBorder, DesktopRadius: 14})
 
 		if !s.palette.PaletteOpen {

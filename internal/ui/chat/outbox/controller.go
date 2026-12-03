@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -25,11 +27,20 @@ const (
 type Controller struct {
 	host         Host
 	loaded       bool
+	loading      bool
+	dirtyDuringLoad bool
+	loadDone     chan struct{}
 	seq          uint64
 	entries      []Entry
 	inFlight     map[string]bool
 	ForceEnabled bool
 	TestSendHook func(entry Entry) error
+
+	saveMu         sync.Mutex
+	saveWake       chan struct{}
+	savePending    bool
+	pendingPath    string
+	pendingEntries []Entry
 }
 
 // NewController creates an outbox Controller backed by host.
@@ -49,20 +60,35 @@ func (c *Controller) outboxPath() string {
 	return filepath.Join(c.host.AgentStateDir(), OutboxFileName)
 }
 
-func (c *Controller) ensureLoaded() {
-	if c == nil || c.host == nil || c.loaded {
-		return
+func cloneOutboxEntries(src []Entry) []Entry {
+	if len(src) == 0 {
+		return nil
 	}
-	c.loaded = true
-	raw, err := os.ReadFile(c.outboxPath())
-	if err != nil {
-		return
+	out := make([]Entry, len(src))
+	for i, e := range src {
+		out[i] = e
+		if len(e.Attachments) > 0 {
+			out[i].Attachments = slices.Clone(e.Attachments)
+		}
+		if len(e.Media) > 0 {
+			out[i].Media = slices.Clone(e.Media)
+		}
+		if len(e.Skills) > 0 {
+			out[i].Skills = slices.Clone(e.Skills)
+		}
+		if len(e.Mentions) > 0 {
+			out[i].Mentions = slices.Clone(e.Mentions)
+		}
 	}
+	return out
+}
+
+func parseOutboxDiskEntries(raw []byte) []Entry {
 	var disk struct {
 		Entries []Entry `json:"entries"`
 	}
 	if err := json.Unmarshal(raw, &disk); err != nil {
-		return
+		return nil
 	}
 	clean := make([]Entry, 0, len(disk.Entries))
 	for _, e := range disk.Entries {
@@ -78,15 +104,11 @@ func (c *Controller) ensureLoaded() {
 		}
 		clean = append(clean, e)
 	}
-	c.entries = clean
+	return clean
 }
 
-func (c *Controller) save() {
-	if c == nil || c.host == nil {
-		return
-	}
-	path := c.outboxPath()
-	if len(c.entries) == 0 {
+func writeOutboxDiskSnapshot(path string, entries []Entry) {
+	if len(entries) == 0 {
 		_ = os.Remove(path)
 		return
 	}
@@ -98,7 +120,7 @@ func (c *Controller) save() {
 		Entries []Entry `json:"entries"`
 	}{
 		Version: 1,
-		Entries: c.entries,
+		Entries: entries,
 	}, "", "  ")
 	if err != nil {
 		return
@@ -108,6 +130,114 @@ func (c *Controller) save() {
 		return
 	}
 	_ = os.Rename(tmp, path)
+}
+
+func (c *Controller) ensureLoaded() {
+	if c == nil || c.host == nil || c.loaded {
+		return
+	}
+	c.loaded = true
+	path := c.outboxPath()
+	if !c.host.RuntimeReady() {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return
+		}
+		c.entries = parseOutboxDiskEntries(raw)
+		return
+	}
+	c.loading = true
+	done := make(chan struct{})
+	c.loadDone = done
+	go func() {
+		defer close(done)
+		raw, err := os.ReadFile(path)
+		var clean []Entry
+		if err == nil {
+			clean = parseOutboxDiskEntries(raw)
+		}
+		mygo.RunOnMain(func() {
+			c.loading = false
+			if len(clean) == 0 {
+				return
+			}
+			existing := make(map[string]struct{}, len(c.entries))
+			for _, e := range c.entries {
+				existing[e.ID] = struct{}{}
+			}
+			merged := make([]Entry, 0, len(clean)+len(c.entries))
+			touchedSessions := make(map[string]struct{}, len(clean))
+			for _, e := range clean {
+				if _, dup := existing[e.ID]; dup {
+					continue
+				}
+				merged = append(merged, e)
+				touchedSessions[e.SessionID] = struct{}{}
+			}
+			merged = append(merged, c.entries...)
+			c.entries = merged
+			for sid := range touchedSessions {
+				c.host.BumpSessionContentSeq(sid)
+			}
+			if c.dirtyDuringLoad {
+				c.dirtyDuringLoad = false
+				c.save()
+			}
+			c.host.InvalidateAllWindows()
+			c.DrainForAllConnected()
+		})
+	}()
+}
+
+func (c *Controller) runSaveWorker(wake chan struct{}, waitLoad <-chan struct{}) {
+	if waitLoad != nil {
+		<-waitLoad
+	}
+	for range wake {
+		for {
+			c.saveMu.Lock()
+			if !c.savePending {
+				c.saveMu.Unlock()
+				break
+			}
+			path := c.pendingPath
+			snap := c.pendingEntries
+			c.pendingEntries = nil
+			c.savePending = false
+			c.saveMu.Unlock()
+			writeOutboxDiskSnapshot(path, snap)
+		}
+	}
+}
+
+func (c *Controller) save() {
+	if c == nil || c.host == nil {
+		return
+	}
+	path := c.outboxPath()
+	if c.loading {
+		c.dirtyDuringLoad = true
+	}
+	snap := cloneOutboxEntries(c.entries)
+	if !c.host.RuntimeReady() {
+		writeOutboxDiskSnapshot(path, snap)
+		return
+	}
+	c.saveMu.Lock()
+	c.pendingPath = path
+	c.pendingEntries = snap
+	c.savePending = true
+	if c.saveWake == nil {
+		ch := make(chan struct{}, 1)
+		c.saveWake = ch
+		go c.runSaveWorker(ch, c.loadDone)
+	}
+	wake := c.saveWake
+	c.saveMu.Unlock()
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
 }
 
 // IsServerOffline reports whether serverID currently lacks an active control backend.
@@ -333,6 +463,7 @@ func (c *Controller) DrainForServer(sid string) {
 			busySessions[e.SessionID] = true
 		}
 	}
+	var dispatched []Entry
 	for i := range c.entries {
 		entry := &c.entries[i]
 		if !c.matchesActiveGateway(*entry) || normalizeServerID(entry.ServerID) != sid || entry.State != StateQueued || busySessions[entry.SessionID] {
@@ -343,9 +474,14 @@ func (c *Controller) DrainForServer(sid string) {
 		entry.LastError = ""
 		c.inFlight[entry.ID] = true
 		busySessions[entry.SessionID] = true
-		snapshot := *entry
-		c.save()
-		c.host.InvalidateAllWindows()
+		dispatched = append(dispatched, *entry)
+	}
+	if len(dispatched) == 0 {
+		return
+	}
+	c.save()
+	c.host.InvalidateAllWindows()
+	for _, snapshot := range dispatched {
 		c.dispatchEntry(snapshot)
 	}
 }

@@ -357,7 +357,7 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 	ultraPromptMode := "none"
 	ultraActive := false
 	if effCaps.SupportsPromptUltrathink {
-		ultraPromptMode = ReadPromptUltrathink(pv.Draft)
+		ultraPromptMode = pv.cachedPromptUltrathink()
 		ultraActive = strings.EqualFold(strings.TrimSpace(shownEffort), "ultrathink") || ultraPromptMode != "none"
 	}
 	fc := &composerRenderCtx{
@@ -512,7 +512,7 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 	}
 	activeOrchID, _ := a.ActivePaneOrchestration(blk, pv, sv)
 	orchActive := activeOrchID != ""
-	ultraActive := a.Host.ProviderCapabilitiesForServer(metaSID, effEngine).SupportsPromptUltrathink && (strings.EqualFold(strings.TrimSpace(shownEffort), "ultrathink") || ReadPromptUltrathink(pv.Draft) != "none")
+	ultraActive := a.Host.ProviderCapabilitiesForServer(metaSID, effEngine).SupportsPromptUltrathink && (strings.EqualFold(strings.TrimSpace(shownEffort), "ultrathink") || pv.cachedPromptUltrathink() != "none")
 	meBtn := ui.ButtonBase(c.Key("composer-model-effort-"+blk.ID)).
 		Height(args.metaCtrlH).Padding(0, mePadX).Radius(6).Gap(meGap).MinWidth(kit.WorkspaceControlSize(c, 0)).Shrink(1).AlignItems(ui.Center)
 	if orchActive {
@@ -854,7 +854,7 @@ func (a *Controller) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Elem
 	ctxWin, alwaysThink, ultra, provInstID := a.agentResolvePaneClaudeExtras(blk, pv)
 	promptUltrathink := ""
 	if a.Host.ProviderCapabilitiesForServer(popSID, effEngine).SupportsPromptUltrathink {
-		promptUltrathink = ReadPromptUltrathink(pv.Draft)
+		promptUltrathink = pv.cachedPromptUltrathink()
 	}
 
 	a.RenderModelEffortPopoverCore(c, t, p, tones, tx, anchor, ModelEffortPickerProps{
@@ -938,6 +938,19 @@ func (a *Controller) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Elem
 
 func isPromptWordByte(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func (pv *PaneView) cachedPromptUltrathink() string {
+	if pv == nil {
+		return "none"
+	}
+	if pv.CompFocus.ultraCacheMode != "" && pv.CompFocus.ultraCacheDraft == pv.Draft {
+		return pv.CompFocus.ultraCacheMode
+	}
+	mode := ReadPromptUltrathink(pv.Draft)
+	pv.CompFocus.ultraCacheDraft = pv.Draft
+	pv.CompFocus.ultraCacheMode = mode
+	return mode
 }
 
 // readPromptUltrathink reports whether prompt activates Claude Ultrathink via a

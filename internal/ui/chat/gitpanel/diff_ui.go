@@ -145,16 +145,11 @@ func (c *Controller) renderDiffBody(ctx *ui.Context, container ui.Element, rc *r
 			return
 		}
 
-		maxDiffLine := 0
-		for _, r := range f.Rows {
-			if r.NewLine > maxDiffLine {
-				maxDiffLine = r.NewLine
-			}
-			if r.OldLine > maxDiffLine {
-				maxDiffLine = r.OldLine
-			}
+		if !entry.maxLineComputed {
+			entry.maxLine = computeMaxDiffLine(entry.Data)
+			entry.maxLineComputed = true
 		}
-		c.renderDiffViewport(ctx, rc, selFile, entry.Data, reviewScope, maxDiffLine)
+		c.renderDiffViewport(ctx, rc, selFile, entry.Data, reviewScope, entry.maxLine)
 		c.renderReviewBottomBar(ctx, ReviewBottomBarArgs{Palette: p, Tones: tones, Tx: tx, BlockID: blockID, ScopeKey: reviewScope, DisableMotion: disableMotion})
 	})
 }
@@ -203,21 +198,6 @@ func (c *Controller) renderDiffViewport(
 			}
 			hasFileComments := c.HasFileReviewComments(reviewScope, selFile.Path)
 			diffCol.Children(func() {
-				firstRow, lastRow := 0, len(f.Rows)
-				var topPadH, botPadH float32
-				if !gp.SoftWrap && !hasFileComments && len(f.Rows) > 60 && diffViewH > 0 {
-					var active bool
-					firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(gp.SplitDrag.DiffScroll.Y, diffViewH, 0, rowH, 0, len(f.Rows), max(300, diffViewH*0.6))
-					if active && firstRow == lastRow {
-						if topPadH > 0 {
-							ui.Box(ctx.Key("changes-diff-vpad-all-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
-						}
-						return
-					}
-				}
-				if topPadH > 0 {
-					ui.Box(ctx.Key("changes-diff-vpad-top-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
-				}
 				var renderedComments map[string]bool
 				if hasFileComments {
 					renderedComments = make(map[string]bool)
@@ -225,7 +205,7 @@ func (c *Controller) renderDiffViewport(
 				monoFont := c.host.MonoFontFamily()
 				monoSz := c.host.ScaledCardMonoFont(12)
 				measured := false
-				for rowIdx := firstRow; rowIdx < lastRow; rowIdx++ {
+				renderDiffRow := func(rowIdx int) {
 					row := f.Rows[rowIdx]
 					bg, fg := ui.Color{}, tones.Secondary
 					switch row.Kind {
@@ -245,7 +225,7 @@ func (c *Controller) renderDiffViewport(
 							ui.Text(ctx, label).Font(monoFont).FontSize(monoSz).TextColor(fg).
 								SingleLine().Ellipsis("…").Tooltip(row.Raw).MinWidth(0)
 						})
-						continue
+						return
 					}
 					r := row
 					lineNum, side := kit.DiffRowLineAndSide(r)
@@ -308,6 +288,38 @@ func (c *Controller) renderDiffViewport(
 							SoftWrap:      gp.SoftWrap,
 						})
 					}
+				}
+				if (gp.SoftWrap || hasFileComments) && len(f.Rows) > 60 && diffViewH > 0 {
+					kit.RenderVirtualChunks(ctx, kit.VirtualChunkOpts{
+						CacheKey:  "changes-diff-vchunk-" + blockID,
+						KeySig:    selFile.Path + "-" + strconv.FormatBool(gp.SoftWrap) + "-" + strconv.Itoa(len(f.Rows)) + "-" + strconv.Itoa(len(c.Review.Comments)) + "-" + strconv.Itoa(int(diffViewW)),
+						Total:     len(f.Rows),
+						ChunkSize: 16,
+						ScrollY:   gp.SplitDrag.DiffScroll.Y,
+						ViewH:     diffViewH,
+						FillWidth: gp.SoftWrap,
+						EstRowH:   func(int) float32 { return rowH },
+						RenderRow: renderDiffRow,
+					})
+					return
+				}
+				firstRow, lastRow := 0, len(f.Rows)
+				var topPadH, botPadH float32
+				if !gp.SoftWrap && !hasFileComments && len(f.Rows) > 60 && diffViewH > 0 {
+					var active bool
+					firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(gp.SplitDrag.DiffScroll.Y, diffViewH, 0, rowH, 0, len(f.Rows), max(300, diffViewH*0.6))
+					if active && firstRow == lastRow {
+						if topPadH > 0 {
+							ui.Box(ctx.Key("changes-diff-vpad-all-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
+						}
+						return
+					}
+				}
+				if topPadH > 0 {
+					ui.Box(ctx.Key("changes-diff-vpad-top-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
+				}
+				for rowIdx := firstRow; rowIdx < lastRow; rowIdx++ {
+					renderDiffRow(rowIdx)
 				}
 				if botPadH > 0 {
 					ui.Box(ctx.Key("changes-diff-vpad-bot-" + blockID)).FillWidth().Height(botPadH).Shrink(0)

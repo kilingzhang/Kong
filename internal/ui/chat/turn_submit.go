@@ -788,6 +788,10 @@ func (a *Controller) agentSearchFilesAsync(blockID, projectID, query string) {
 	pv.TriggerUI.fileSearchSeq++
 	seq := pv.TriggerUI.fileSearchSeq
 	pv.TriggerUI.fileSearchLoading = true
+	if pv.TriggerUI.fileSearchTimer != nil {
+		pv.TriggerUI.fileSearchTimer.Stop()
+		pv.TriggerUI.fileSearchTimer = nil
+	}
 	a.Host.InvalidateAllWindows()
 
 	applyResult := func(hits []agentproto.FuzzyFileHit, err error) {
@@ -801,29 +805,45 @@ func (a *Controller) agentSearchFilesAsync(blockID, projectID, query string) {
 		} else {
 			curPV.TriggerUI.fileHits = append([]agentproto.FuzzyFileHit(nil), hits...)
 		}
+		curPV.TriggerUI.memo.popupValid = false
 		a.Host.InvalidateAllWindows()
 	}
 
 	sid, _ := kit.SplitServerEntityID(projectID)
 	gen := a.gwMgr.ServerGenFor(sid)
-	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		var out struct {
-			Hits []agentproto.FuzzyFileHit `json:"hits"`
-		}
-		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.files.search", map[string]any{
-			"project_id": projectID,
-			"query":      query,
-			"limit":      20,
-		}, &out)
-		a.AgentRunMain(func() {
-			if a.gwMgr.ServerGenFor(sid) != gen {
-				return
+	dispatch := func() {
+		a.gwMgr.RunAgentRPC(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var out struct {
+				Hits []agentproto.FuzzyFileHit `json:"hits"`
 			}
-			applyResult(out.Hits, err)
+			_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.files.search", map[string]any{
+				"project_id": projectID,
+				"query":      query,
+				"limit":      20,
+			}, &out)
+			a.AgentRunMain(func() {
+				if a.gwMgr.ServerGenFor(sid) != gen {
+					return
+				}
+				applyResult(out.Hits, err)
+			})
 		})
-	})
+	}
+	if a.Host != nil && a.Host.RuntimeReady() && query != "" {
+		pv.TriggerUI.fileSearchTimer = time.AfterFunc(150*time.Millisecond, func() {
+			a.AgentRunMain(func() {
+				curPV := a.State.Panes[blockID]
+				if curPV == nil || curPV.TriggerUI.fileSearchSeq != seq {
+					return
+				}
+				dispatch()
+			})
+		})
+		return
+	}
+	dispatch()
 }
 
 // invalidateAgentSkillsForServer clears cached project skills for serverID and

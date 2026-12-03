@@ -794,7 +794,7 @@ func (ctrl *Controller) renderAnsweredInputAnswers(c *ui.Context, st answeredCar
 			for _, ans := range answers {
 				chip := ui.Row(c).MaxWidthPercent(100).MinWidth(0).Padding(5, 11, 5, 8).Radius(8).Gap(6).
 					AlignItems(ui.Start).Background(st.chipBg).Border(0.5, st.chipBorder)
-				if !st.dark {
+				if !st.dark && !kit.UsesTouchControls(c) {
 					chip.Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.04))
 				}
 				chip.Children(func() {
@@ -866,12 +866,14 @@ func (ctrl *Controller) RenderAnsweredInputCard(c *ui.Context, p kit.Palette, to
 	ui.Column(c.Key("answered-input-"+id)).FillWidth().MinWidth(0).Padding(4, 0, 4, 0).Children(func() {
 		card := ui.Column(c).FillWidth().MinWidth(0).Radius(13).
 			Border(0.5, tones.CardBorder).Background(st.cardBg).Clip()
-		if st.dark {
-			card.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.05)).
-				Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, 0.16))
-		} else {
-			card.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.72)).
-				Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.035))
+		if !kit.UsesTouchControls(c) {
+			if st.dark {
+				card.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.05)).
+					Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, 0.16))
+			} else {
+				card.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.72)).
+					Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.035))
+			}
 		}
 		card.Children(func() {
 			renderAnsweredInputHeader(c, st, id, len(rec.Questions), hasAnswer)

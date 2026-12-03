@@ -125,8 +125,12 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p kit.Palette) {
 	dialog := ui.DialogBase(c.Key("mobile-qr-scanner"), &a.subsystems.qrScanner.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.56))
 		sheet, bodyMaxH := a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, 420)
+		shadowBlur := float32(52)
+		if sheet {
+			shadowBlur = 24
+		}
 		panel.Column().Clip().Background(contentBg).
-			Shadow(0, 20, 52, 0, ui.RGBA(0, 0, 0, 0.32)).Gap(12).Label(tx.RemoteScanQR())
+			Shadow(0, 20, shadowBlur, 0, ui.RGBA(0, 0, 0, 0.32)).Gap(12).Label(tx.RemoteScanQR())
 		if !sheet {
 			panel.Height(min(max(240, vp.UsableH-32), 480))
 		}

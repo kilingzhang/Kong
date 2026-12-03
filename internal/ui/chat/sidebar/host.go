@@ -97,6 +97,9 @@ type Host interface {
 	PreferencesChanged()
 
 	IndexRevision() uint64
+	IndexMutationSeq() uint64
+	GatewayStateRev() uint64
+	PendingRequestsRev() uint64
 	IndexProjects() []agentproto.Project
 	IndexSessions() []agentproto.Session
 	IndexArchivedSessions() []agentproto.Session
@@ -144,6 +147,7 @@ type Host interface {
 	IsRemoteHostConfirmedOffline(serverID string) bool
 
 	ActiveSidebarSessionID() string
+	PaletteCacheKey() (windowCount, blockCount int, activeWinID, activeBlkID, activeSessID string)
 	PaletteWorkspaceState() PaletteWorkspaceState
 	SplitFocusedBlock(blockID, direction string)
 	SwapWithNextBlock(blockID string)

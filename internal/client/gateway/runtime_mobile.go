@@ -77,6 +77,7 @@ func (g *Manager) prepareMobileIngressConnectOnMain(gw BootstrapGateway, switche
 			g.rt.HostsHash = ""
 			g.rt.LocalAgentIndex = agentproto.IndexSnapshot{}
 			g.rt.Mu.Unlock()
+			g.BumpStateRev()
 			g.rt.Cache.Mu.Lock()
 			if t := g.rt.Cache.IndexTimers[LocalServerID]; t != nil {
 				t.Stop()
@@ -105,6 +106,7 @@ func (g *Manager) prepareMobileIngressConnectOnMain(gw BootstrapGateway, switche
 		g.rt.Mu.Lock()
 		g.rt.IngressPresence = pres
 		g.rt.Mu.Unlock()
+		g.BumpStateRev()
 		g.host.InvalidateAllWindows()
 	})
 }
@@ -202,14 +204,21 @@ func (g *Manager) newMobileHostConnector(
 		OnStateChanged: func(state meshconn.HostState, _ []meshconn.ChannelStatus, lastErr string) {
 			pState, pReason, pSeenMs, pDormant := hc.PresenceSnapshot()
 			g.host.PostHubUIUpdate(func() {
-				g.srv.Connecting = state == meshconn.HostStateDialing
-				g.rt.Mu.Lock()
-				g.rt.IngressPresence = HostPresenceView{
+				nextConnecting := state == meshconn.HostStateDialing
+				nextPresence := HostPresenceView{
 					State:      pState,
 					Reason:     pReason,
 					LastSeenMs: pSeenMs,
 					Dormant:    pDormant,
 				}
+				prevConnecting := g.srv.Connecting
+				prevLastErr := g.srv.LastErr
+				g.srv.Connecting = nextConnecting
+				g.rt.Mu.Lock()
+				prevPresence := g.rt.IngressPresence
+				prevSwitching := g.rt.Switching
+				prevSwitchErr := g.rt.SwitchErr
+				g.rt.IngressPresence = nextPresence
 				switch state {
 				case meshconn.HostStateOffline, meshconn.HostStatePaused:
 					g.rt.Switching = false
@@ -229,11 +238,18 @@ func (g *Manager) newMobileHostConnector(
 						g.srv.LastErr = lastErr
 					}
 				}
+				changed := prevConnecting != g.srv.Connecting ||
+					prevPresence != g.rt.IngressPresence ||
+					prevSwitching != g.rt.Switching ||
+					prevSwitchErr != g.rt.SwitchErr ||
+					prevLastErr != g.srv.LastErr
 				g.rt.Mu.Unlock()
 				if state == meshconn.HostStateOffline || state == meshconn.HostStateAuthFailed {
 					g.host.SyncKeepAlive()
 				}
-				g.host.InvalidateAllWindows()
+				if changed {
+					g.host.InvalidateAllWindows()
+				}
 			})
 		},
 		OnRefreshAuth: func(rCtx context.Context) (meshconn.HostDialInput, bool) {

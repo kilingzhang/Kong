@@ -251,109 +251,6 @@ func (w *Controller) PopToPrimaryPane() bool {
 	return false
 }
 
-func (w *Controller) HandleCompactSidebarTouchOpen(c *ui.Context, touches []ui.Touch, windowW float32) {
-	if len(touches) != 1 {
-		if w.NavA.CompactDrawerDragMode == CompactDrawerDragOpen {
-			w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
-		}
-		return
-	}
-	touch := touches[0]
-	if touch.StartX < 0 || touch.StartX > kit.CompactSidebarEdge {
-		if w.NavA.CompactDrawerDragMode == CompactDrawerDragOpen {
-			w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
-		}
-		return
-	}
-	drawerW := max(1, w.CompactDrawerWidth(c, windowW))
-	dx := touch.X - touch.StartX
-	dy := touch.Y - touch.StartY
-	absDY := max(dy, -dy)
-	canPop := w.CanPopCompactPane()
-	switch touch.Phase {
-	case ui.TouchBegan:
-		w.NavA.CompactTouchStartAt = c.Now()
-		w.NavB.CompactSwipePopping = canPop
-	case ui.TouchMoved, ui.TouchStationary:
-		if w.NavA.CompactTouchStartAt.IsZero() {
-			w.NavA.CompactTouchStartAt = c.Now()
-		}
-		if canPop || w.NavB.CompactSwipePopping {
-			w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
-			return
-		}
-		if w.NavA.CompactDrawerDragMode == CompactDrawerDragOpen || (dx > 8 && dx > 1.5*absDY) {
-			w.NavA.CompactDrawerDragMode = CompactDrawerDragOpen
-			w.NavA.CompactDrawerDragProgress = max(0, min(1, dx/drawerW))
-		}
-	case ui.TouchEnded:
-		vel := kit.SwipeVelocityX(c, touch, w.NavA.CompactTouchStartAt)
-		w.NavA.CompactTouchStartAt = time.Time{}
-		wasDragging := w.NavA.CompactDrawerDragMode == CompactDrawerDragOpen
-		wasPopping := w.NavB.CompactSwipePopping
-		w.NavB.CompactSwipePopping = false
-		w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
-		fastFlick := dx >= 28 && vel >= kit.CompactSwipeVelocityMin && dx > 1.5*absDY
-		if canPop || wasPopping {
-			if (dx >= kit.CompactSidebarTravel || fastFlick) && dx > 1.5*absDY {
-				w.PopToPrimaryPane()
-				c.Invalidate()
-			}
-			return
-		}
-		if kit.CompactSidebarSwipe(touch) || fastFlick || (wasDragging && (dx >= kit.CompactSidebarTravel || w.NavA.CompactDrawerDragProgress >= 0.35)) {
-			w.NavA.CompactSidebarOpen = true
-		}
-		c.Invalidate()
-	case ui.TouchCanceled:
-		w.NavA.CompactTouchStartAt = time.Time{}
-		w.NavB.CompactSwipePopping = false
-		w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
-		c.Invalidate()
-	}
-}
-
-func (w *Controller) handleCompactSidebarTouchClose(c *ui.Context, touches []ui.Touch, drawerW float32) {
-	if len(touches) != 1 {
-		if w.NavA.CompactDrawerDragMode == CompactDrawerDragClose {
-			w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
-		}
-		return
-	}
-	touch := touches[0]
-	drawerW = max(1, drawerW)
-	dx := touch.X - touch.StartX
-	dy := touch.Y - touch.StartY
-	absDY := max(dy, -dy)
-	switch touch.Phase {
-	case ui.TouchBegan:
-		w.NavA.CompactTouchStartAt = c.Now()
-	case ui.TouchMoved, ui.TouchStationary:
-		if w.NavA.CompactTouchStartAt.IsZero() {
-			w.NavA.CompactTouchStartAt = c.Now()
-		}
-		if w.NavA.CompactDrawerDragMode == CompactDrawerDragClose || (-dx > 12 && -dx > 1.5*absDY) {
-			w.NavA.CompactDrawerDragMode = CompactDrawerDragClose
-			w.NavA.CompactDrawerDragProgress = max(0, min(1, 1+dx/drawerW))
-		}
-	case ui.TouchEnded:
-		vel := kit.SwipeVelocityX(c, touch, w.NavA.CompactTouchStartAt)
-		w.NavA.CompactTouchStartAt = time.Time{}
-		wasDragging := w.NavA.CompactDrawerDragMode == CompactDrawerDragClose
-		w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
-		fastFlick := -dx >= 28 && -vel >= kit.CompactSwipeVelocityMin && -dx > 1.5*absDY
-		if (-dx >= kit.CompactSidebarTravel && -dx > 1.5*absDY) || fastFlick || (wasDragging && (-dx >= kit.CompactSidebarTravel || w.NavA.CompactDrawerDragProgress <= 0.65)) {
-			w.NavA.CompactSidebarOpen = false
-			w.host.MarkVisibleActiveSessionRead()
-		}
-		c.Invalidate()
-	case ui.TouchCanceled:
-		w.NavA.CompactTouchStartAt = time.Time{}
-		w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
-		c.Invalidate()
-	}
-}
-
 func (w *Controller) IsCompactSidebarTrackpadSwipe(ev ui.InputEvent) bool {
 	if w.NavB.TouchInputActive || !w.IsDesktopPlatform() {
 		return false
@@ -383,9 +280,9 @@ func (w *Controller) BlurFocusedInputs(c *ui.Context) {
 	if w == nil {
 		return
 	}
-	w.host.BlurChatInputs(c)
-	w.host.TerminalBlurAllViews(c)
-	if c != nil {
+	chatChanged := w.host.BlurChatInputs(c)
+	termChanged := w.host.TerminalBlurAllViews(c)
+	if (chatChanged || termChanged) && c != nil {
 		c.Invalidate()
 	}
 }

@@ -172,6 +172,126 @@ func (s *FrontendState) EnsurePaneView(blockID string) *PaneView {
 	return pv
 }
 
+func (a *Controller) IndexMutationSeq() uint64 {
+	if a == nil {
+		return 0
+	}
+	return a.State.StatCaches.indexMutSeq
+}
+
+func (a *Controller) PendingRequestsRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return a.State.StatCaches.pendingReqSeq
+}
+
+func (a *Controller) GatewayStateRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return a.gwMgr.StateRev()
+}
+
+func sliceEdgeIDs[T any](items []T, idFn func(T) string) (string, string) {
+	if len(items) == 0 {
+		return "", ""
+	}
+	return idFn(items[0]), idFn(items[len(items)-1])
+}
+
+func (a *Controller) ensureIndexDerivedCache() *indexDerivedCache {
+	if a == nil {
+		return nil
+	}
+	projects := a.State.Index.Projects
+	sessions := a.State.Index.Sessions
+	archived := a.State.Index.ArchivedSessions
+	pFirst, pLast := sliceEdgeIDs(projects, func(p agentproto.Project) string { return p.ID })
+	sFirst, sLast := sliceEdgeIDs(sessions, func(s agentproto.Session) string { return s.ID })
+	aFirst, aLast := sliceEdgeIDs(archived, func(s agentproto.Session) string { return s.ID })
+	gwRev := a.gwMgr.StateRev()
+	dc := &a.State.StatCaches.derived
+	if dc.valid &&
+		dc.indexRev == a.State.Index.Revision &&
+		dc.mutSeq == a.State.StatCaches.indexMutSeq &&
+		dc.gwStateRev == gwRev &&
+		dc.projLen == len(projects) && dc.projFirstID == pFirst && dc.projLastID == pLast &&
+		dc.sessLen == len(sessions) && dc.sessFirstID == sFirst && dc.sessLastID == sLast &&
+		dc.archLen == len(archived) && dc.archFirstID == aFirst && dc.archLastID == aLast {
+		return dc
+	}
+
+	hiddenCreation := false
+	userProjects := projects
+	for i := range projects {
+		if projects[i].IsCreation() && !a.creationEnabledForProject(projects[i].ID) {
+			hiddenCreation = true
+			break
+		}
+	}
+	if hiddenCreation {
+		userProjects = make([]agentproto.Project, 0, len(projects))
+		for _, proj := range projects {
+			if !proj.IsCreation() || a.creationEnabledForProject(proj.ID) {
+				userProjects = append(userProjects, proj)
+			}
+		}
+	} else {
+		for i := range sessions {
+			if sessions[i].IsCreation() && !a.creationEnabledForProject(sessions[i].ProjectID) {
+				hiddenCreation = true
+				break
+			}
+		}
+		if !hiddenCreation {
+			for i := range archived {
+				if archived[i].IsCreation() && !a.creationEnabledForProject(archived[i].ProjectID) {
+					hiddenCreation = true
+					break
+				}
+			}
+		}
+	}
+
+	var visibleSessions, visibleArchived []agentproto.Session
+	if hiddenCreation {
+		visibleSessions = make([]agentproto.Session, 0, len(sessions))
+		for _, sess := range sessions {
+			if !a.creationHiddenSession(sess) {
+				visibleSessions = append(visibleSessions, sess)
+			}
+		}
+		visibleArchived = make([]agentproto.Session, 0, len(archived))
+		for _, sess := range archived {
+			if !a.creationHiddenSession(sess) {
+				visibleArchived = append(visibleArchived, sess)
+			}
+		}
+	}
+
+	*dc = indexDerivedCache{
+		valid:             true,
+		indexRev:          a.State.Index.Revision,
+		mutSeq:            a.State.StatCaches.indexMutSeq,
+		gwStateRev:        gwRev,
+		sessLen:           len(sessions),
+		projLen:           len(projects),
+		archLen:           len(archived),
+		sessFirstID:       sFirst,
+		sessLastID:        sLast,
+		projFirstID:       pFirst,
+		projLastID:        pLast,
+		archFirstID:       aFirst,
+		archLastID:        aLast,
+		hasHiddenCreation: hiddenCreation,
+		userProjects:      userProjects,
+		visibleSessions:   visibleSessions,
+		visibleArchived:   visibleArchived,
+	}
+	return dc
+}
+
 func (a *Controller) creationEnabledForProject(projectID string) bool {
 	sid, _ := kit.SplitServerEntityID(projectID)
 	nc, _ := a.gwMgr.NodeConfigFor(sid)
@@ -179,13 +299,11 @@ func (a *Controller) creationEnabledForProject(projectID string) bool {
 }
 
 func (a *Controller) AgentUserProjects() []agentproto.Project {
-	out := make([]agentproto.Project, 0, len(a.State.Index.Projects))
-	for _, proj := range a.State.Index.Projects {
-		if !proj.IsCreation() || a.creationEnabledForProject(proj.ID) {
-			out = append(out, proj)
-		}
+	dc := a.ensureIndexDerivedCache()
+	if dc == nil {
+		return nil
 	}
-	return out
+	return dc.userProjects
 }
 
 // creationHiddenSession reports whether a session belongs to Creation Mode while
@@ -201,39 +319,26 @@ func (a *Controller) creationHiddenSession(sess agentproto.Session) bool {
 	return ok && proj.IsCreation()
 }
 
-func (a *Controller) hasHiddenCreationSessions() bool {
-	for _, proj := range a.State.Index.Projects {
-		if proj.IsCreation() && !a.creationEnabledForProject(proj.ID) {
-			return true
-		}
-	}
-	for _, sess := range a.State.Index.Sessions {
-		if sess.IsCreation() && !a.creationEnabledForProject(sess.ProjectID) {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *Controller) visibleAgentSessions(sessions []agentproto.Session) []agentproto.Session {
-	if !a.hasHiddenCreationSessions() {
-		return sessions
-	}
-	out := make([]agentproto.Session, 0, len(sessions))
-	for _, sess := range sessions {
-		if !a.creationHiddenSession(sess) {
-			out = append(out, sess)
-		}
-	}
-	return out
-}
-
 func (a *Controller) AgentVisibleSessions() []agentproto.Session {
-	return a.visibleAgentSessions(a.State.Index.Sessions)
+	dc := a.ensureIndexDerivedCache()
+	if dc == nil {
+		return nil
+	}
+	if dc.hasHiddenCreation {
+		return dc.visibleSessions
+	}
+	return a.State.Index.Sessions
 }
 
 func (a *Controller) AgentVisibleArchivedSessions() []agentproto.Session {
-	return a.visibleAgentSessions(a.State.Index.ArchivedSessions)
+	dc := a.ensureIndexDerivedCache()
+	if dc == nil {
+		return nil
+	}
+	if dc.hasHiddenCreation {
+		return dc.visibleArchived
+	}
+	return a.State.Index.ArchivedSessions
 }
 
 // ForgetDisabledCreationSelection drops sidebar and draft targets that point at a
@@ -386,6 +491,7 @@ func (a *Controller) SetAgentSessionStatus(sessionID, status, lastError string) 
 		}
 	}
 	updateStatus(a.State.Index.Sessions, true)
+	a.State.StatCaches.indexMutSeq++
 	if (status == "running" || status == "interrupted") && a.State.SidebarShelves.KeepActiveUnreadSessionID == sessionID {
 		a.State.SidebarShelves.KeepActiveUnreadSessionID = ""
 	}
@@ -429,6 +535,9 @@ func (a *Controller) mutateAgentIndexSession(sessionID string, fn func(s *agentp
 		return false
 	}
 	changed := update(a.State.Index.Sessions)
+	if changed {
+		a.State.StatCaches.indexMutSeq++
+	}
 	ownerSID, _ := kit.SplitServerEntityID(sessionID)
 	a.gw.Mu.Lock()
 	if ownerSID == gateway.LocalServerID {
@@ -542,6 +651,9 @@ func (a *Controller) ReconcileAgentSessionRuntimeStatus(sessionID string, author
 		}
 	}
 	update(a.State.Index.Sessions, true)
+	if changed {
+		a.State.StatCaches.indexMutSeq++
+	}
 	ownerSID, _ := kit.SplitServerEntityID(sessionID)
 	a.gw.Mu.Lock()
 	if ownerSID == gateway.LocalServerID {

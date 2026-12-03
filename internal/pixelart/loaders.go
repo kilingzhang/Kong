@@ -215,7 +215,7 @@ func RenderMatrixRippleLoader(c *ui.Context, size float32, dark bool, p Palette,
 				rem += periodNs
 			}
 			phase = float64(rem) / float64(periodNs)
-			pt.AnimationFrame()
+			pt.AnimationFrameRate(matrixLoaderFPS())
 		}
 		levels, centerEnergy := matrixRippleLevels(phase)
 		bloomStrength := float32(0.55) + 0.45*centerEnergy

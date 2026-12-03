@@ -316,15 +316,26 @@ func (st *DirectorState) PickKindAndAdvance() PhenomenonKind {
 	return k
 }
 
+// DrawOpts configures a cosmos.Draw pass.
+type DrawOpts struct {
+	SeedOverride   uint64
+	Speed          float64
+	MotionDisabled bool
+	Mobile         bool
+}
+
 // Draw renders the interactive empty-session cosmos scene.
-func Draw(pt *ui.Painter, box ui.Rect, p Palette, st *DirectorState, seedOverride uint64, speed float64, motionDisabled bool) {
+func Draw(pt *ui.Painter, box ui.Rect, p Palette, st *DirectorState, o DrawOpts) {
 	if box.W < 120 || box.H < 120 {
 		return
 	}
-	const cell = float32(4.5)
+	cell := float32(4.5)
+	if o.Mobile {
+		cell = 9.0
+	}
 	s := Clamp(min(box.W/620, box.H/460), 0.58, 1.08)
 
-	if motionDisabled {
+	if o.MotionDisabled {
 		drawCosmosStaticScene(pt, box, cell, s, p)
 		return
 	}
@@ -333,7 +344,7 @@ func Draw(pt *ui.Painter, box ui.Rect, p Palette, st *DirectorState, seedOverrid
 	st.lastBoxW = box.W
 	st.lastBoxH = box.H
 	if !st.initialized {
-		st.init(NewSeed(seedOverride), now)
+		st.init(NewSeed(o.SeedOverride), now)
 	} else {
 		rawDt := now.Sub(st.lastTick).Seconds()
 		st.lastTick = now
@@ -341,6 +352,7 @@ func Draw(pt *ui.Painter, box ui.Rect, p Palette, st *DirectorState, seedOverrid
 			if rawDt > 12.0 {
 				rawDt = 12.0
 			}
+			speed := o.Speed
 			if speed <= 0 {
 				speed = 1.08
 			}
@@ -348,7 +360,13 @@ func Draw(pt *ui.Painter, box ui.Rect, p Palette, st *DirectorState, seedOverrid
 		}
 	}
 	if st.hasActiveInteractiveMotion(now) {
-		pt.AnimationFrame()
+		if o.Mobile {
+			pt.AnimationFrameRate(30)
+		} else {
+			pt.AnimationFrameRate(60)
+		}
+	} else if o.Mobile {
+		pt.After(66 * time.Millisecond)
 	} else {
 		pt.After(33 * time.Millisecond)
 	}
@@ -514,8 +532,11 @@ func drawCosmosStardust(pt *ui.Painter, box ui.Rect, cell float32, ramp cosmosCo
 		tw := float32(0.30 + 0.52*breath*breath + 0.18*flicker)
 		boost := float32(0)
 		if pointerWeight > 0.02 {
-			d := float32(math.Hypot(float64(gx-st.pointerX), float64(gy-st.pointerY)))
-			if d < 76 {
+			dx := gx - st.pointerX
+			dy := gy - st.pointerY
+			dSq := dx*dx + dy*dy
+			if dSq < 76*76 {
+				d := float32(math.Sqrt(float64(dSq)))
 				boost += 0.42 * pointerWeight * (1 - cosmosSmoothstep(0, 76, d))
 			}
 		}
@@ -638,8 +659,16 @@ func drawCosmosPointerWakes(pt *ui.Painter, box ui.Rect, cell float32, ramp cosm
 			box: box, cell: cell, bounds: bounds, ramp: ramp, alphaScale: fade,
 			attnFn: cosmosWakeAttenuation,
 			sampleFn: func(gx, gy float32) (float32, float32) {
-				d := float32(math.Hypot(float64(gx-rp.x), float64(gy-rp.y)))
 				thickness := float32(9.0 * (1 - 0.3*prog))
+				maxR := rCur + thickness
+				minR := rCur - thickness
+				dx := gx - rp.x
+				dy := gy - rp.y
+				dSq := dx*dx + dy*dy
+				if dSq > maxR*maxR || (minR > 0 && dSq < minR*minR) {
+					return 0, rp.hue
+				}
+				d := float32(math.Sqrt(float64(dSq)))
 				delta := float32(math.Abs(float64(d - rCur)))
 				if delta > thickness {
 					return 0, rp.hue

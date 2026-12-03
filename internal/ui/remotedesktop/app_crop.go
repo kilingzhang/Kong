@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"image"
 	"image/color"
@@ -404,7 +405,11 @@ func (r *Controller) remoteDesktopFinishAppCrop() {
 		return
 	}
 	tx := r.host.Msg()
-	cropped, err := rdCropPNG(st.appShot.appShotImg, st.appShot.appShotCropRect)
+	img := st.appShot.appShotImg
+	cropRect := st.appShot.appShotCropRect
+	stream := st.stream
+	leaseID := st.leaseID
+	gen := st.gen
 	st.appShot.appShotGen++
 	shotGen := st.appShot.appShotGen
 	st.appShot.appShotCropping = false
@@ -412,6 +417,27 @@ func (r *Controller) remoteDesktopFinishAppCrop() {
 	st.appShot.appShotImg = nil
 	st.appShot.appShotBmp = nil
 	st.appShot.appShotDragHandle = rdCropHandleNone
+	if r.host != nil && gen != 0 && mygo.App.IsReady() {
+		r.host.InvalidateAllWindows()
+		go func() {
+			cropped, err := rdCropPNG(img, cropRect)
+			if err == nil && len(cropped) > 0 && stream != nil && leaseID != "" {
+				_ = stream.SetClipboardImage(leaseID, cropped)
+			}
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				if err != nil || len(cropped) == 0 {
+					cur.appShot.appShotNotice = tx.RemoteDesktopAppSnapshotFailed()
+					cur.appShot.appShotNoticeIsErr = true
+				} else {
+					cur.appShot.appShotNotice = tx.RemoteDesktopAppSnapshotCropped()
+					cur.appShot.appShotNoticeIsErr = false
+				}
+				r.remoteDesktopScheduleShotExpire(gen, shotGen, 3*time.Second)
+			})
+		}()
+		return
+	}
+	cropped, err := rdCropPNG(img, cropRect)
 	if err != nil || len(cropped) == 0 {
 		st.appShot.appShotNotice = tx.RemoteDesktopAppSnapshotFailed()
 		st.appShot.appShotNoticeIsErr = true
@@ -419,9 +445,7 @@ func (r *Controller) remoteDesktopFinishAppCrop() {
 		r.host.InvalidateAllWindows()
 		return
 	}
-	if st.stream != nil && st.leaseID != "" {
-		stream := st.stream
-		leaseID := st.leaseID
+	if stream != nil && leaseID != "" {
 		go func() {
 			_ = stream.SetClipboardImage(leaseID, cropped)
 		}()
@@ -507,6 +531,46 @@ func (r *Controller) dispatchAppSnapshotToAgent(st *remoteDesktopState, tx local
 	if r == nil || st == nil {
 		return
 	}
+	winTitle := rdActiveSnapshotTitle(st, tx)
+	if r.host != nil && st.gen != 0 && mygo.App.IsReady() {
+		cropImg := st.appShot.appShotImg
+		cropRect := st.appShot.appShotCropRect
+		pngCopy := append([]byte(nil), st.appShot.appShotPNG...)
+		var fw, fh int
+		switch {
+		case st.decoder.videoBitmap != nil:
+			fw, fh = st.decoder.videoBitmap.Size()
+		case st.decoder.jpeg != nil:
+			fw, fh = st.decoder.jpeg.Size()
+		case st.appShot.appShotBmp != nil:
+			fw, fh = st.appShot.appShotBmp.Size()
+		default:
+			fw, fh = st.decoder.frameW, st.decoder.frameH
+		}
+		remoteDesktopDismissAppScreenshot(st)
+		r.enterRDFloatingPiP(st)
+		go func() {
+			var pngBytes []byte
+			if fromCrop && cropImg != nil {
+				if cropped, err := rdCropPNG(cropImg, cropRect); err == nil && len(cropped) > 0 {
+					pngBytes = cropped
+				}
+			}
+			if len(pngBytes) == 0 && len(pngCopy) > 0 {
+				pngBytes = pngCopy
+			}
+			if len(pngBytes) == 0 && cropImg != nil {
+				pngBytes = encodeImageToPNGBytes(cropImg)
+			}
+			if len(pngBytes) == 0 {
+				pngBytes = rdSyntheticFramePNG(fw, fh)
+			}
+			r.host.PostHubUIUpdate(func() {
+				r.host.SendSnapshotToActiveSession(pngBytes, winTitle)
+			})
+		}()
+		return
+	}
 	var pngBytes []byte
 	if fromCrop && st.appShot.appShotImg != nil {
 		if cropped, err := rdCropPNG(st.appShot.appShotImg, st.appShot.appShotCropRect); err == nil && len(cropped) > 0 {
@@ -516,7 +580,6 @@ func (r *Controller) dispatchAppSnapshotToAgent(st *remoteDesktopState, tx local
 	if len(pngBytes) == 0 {
 		pngBytes = rdEncodeCurrentFramePNG(st)
 	}
-	winTitle := rdActiveSnapshotTitle(st, tx)
 	remoteDesktopDismissAppScreenshot(st)
 	r.host.SendSnapshotToActiveSession(pngBytes, winTitle)
 	r.enterRDFloatingPiP(st)

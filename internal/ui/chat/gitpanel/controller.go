@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
@@ -21,12 +22,14 @@ const (
 
 // FileDiffCache stores parsed diff state for one file path in a git changes pane.
 type FileDiffCache struct {
-	loading   bool
-	err       string
-	truncated bool
-	Binary    bool
-	Data      *kit.PatchPreviewData
-	gen       uint64
+	loading         bool
+	err             string
+	truncated       bool
+	Binary          bool
+	maxLineComputed bool
+	maxLine         int
+	Data            *kit.PatchPreviewData
+	gen             uint64
 }
 
 // SplitState holds split geometry handles, scroll state, and drag tracking for a git changes pane.
@@ -252,6 +255,7 @@ func (c *Controller) ensureFileDiff(blockID string, gp *Pane, relPath string, is
 		baseRef = "HEAD"
 	}
 	reqGen := gp.gen
+	const asyncDiffParseThreshold = 32 * 1024
 	c.host.FetchDiff(targetSID, kongrpc.FSGitDiffInput{
 		Path:             targetRoot,
 		File:             relPath,
@@ -267,20 +271,63 @@ func (c *Controller) ensureFileDiff(blockID string, gp *Pane, relPath string, is
 			curEntry = &FileDiffCache{}
 			cur.FileDiffs[relPath] = curEntry
 		}
-		curEntry.loading = false
 		if err != nil {
+			curEntry.loading = false
 			curEntry.err = err.Error()
-		} else {
-			curEntry.err = ""
-			curEntry.truncated = out.Truncated
-			parsed := kit.ParsePatchPreview(out.Diff)
-			if len(parsed.Files) > 0 && parsed.Files[0].Status == "binary" {
-				curEntry.Binary = true
-			}
-			curEntry.Data = parsed
+			c.host.InvalidateAllWindows()
+			return
 		}
+		curEntry.err = ""
+		curEntry.truncated = out.Truncated
+		applyParsed := func(target *FileDiffCache, parsed *kit.PatchPreviewData, maxLine int) {
+			target.loading = false
+			if len(parsed.Files) > 0 && parsed.Files[0].Status == "binary" {
+				target.Binary = true
+			}
+			target.Data = parsed
+			target.maxLine = maxLine
+			target.maxLineComputed = true
+		}
+		if len(out.Diff) > asyncDiffParseThreshold && mygo.App.IsReady() {
+			rawDiff := out.Diff
+			go func() {
+				parsed := kit.ParsePatchPreview(rawDiff)
+				maxLine := computeMaxDiffLine(parsed)
+				mygo.RunOnMain(func() {
+					pane := c.panes[blockID]
+					if pane == nil || pane.gen != reqGen {
+						return
+					}
+					ce := pane.FileDiffs[relPath]
+					if ce != curEntry {
+						return
+					}
+					applyParsed(ce, parsed, maxLine)
+					c.host.InvalidateAllWindows()
+				})
+			}()
+			return
+		}
+		parsed := kit.ParsePatchPreview(out.Diff)
+		applyParsed(curEntry, parsed, computeMaxDiffLine(parsed))
 		c.host.InvalidateAllWindows()
 	})
+}
+
+func computeMaxDiffLine(data *kit.PatchPreviewData) int {
+	if data == nil || len(data.Files) == 0 {
+		return 0
+	}
+	maxDiffLine := 0
+	for _, r := range data.Files[0].Rows {
+		if r.NewLine > maxDiffLine {
+			maxDiffLine = r.NewLine
+		}
+		if r.OldLine > maxDiffLine {
+			maxDiffLine = r.OldLine
+		}
+	}
+	return maxDiffLine
 }
 
 func statusColors(p kit.Palette, status string) (bg, fg ui.Color) {

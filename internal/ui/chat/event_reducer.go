@@ -193,6 +193,7 @@ func (a *Controller) applyAgentAttachResultWithOptions(sessionID string, res age
 		changed = true
 	}
 	if reqChanged {
+		a.State.StatCaches.pendingReqSeq++
 		sv.ContentSeq++
 	}
 	return changed
@@ -227,6 +228,7 @@ func (a *Controller) applyAgentRequestOpened(sv *SessionView, ev agentproto.Sess
 		changed = true
 	}
 	if changed {
+		a.State.StatCaches.pendingReqSeq++
 		sv.ContentSeq++
 		a.Host.InvalidateAllWindows()
 	}
@@ -366,6 +368,7 @@ func (a *Controller) applyAgentRequestResolved(sv *SessionView, ev agentproto.Se
 		changed = true
 	}
 	if changed {
+		a.State.StatCaches.pendingReqSeq++
 		sv.ContentSeq++
 		a.Host.InvalidateAllWindows()
 	}

@@ -40,11 +40,13 @@ type ActionSheetItem struct {
 
 // MobileSwipeRowSpec configures a touch-swipeable session row.
 type MobileSwipeRowSpec struct {
-	RowKey      string
-	Sess        agentproto.Session
-	TurnRunning bool
-	SessRowH    float32
-	SessRadius  float32
-	ActionLabel string
-	ActionIcon  IconRef
+	RowKey          string
+	Sess            agentproto.Session
+	TurnRunning     bool
+	ScrollGateReady bool
+	ScrollGate      bool
+	SessRowH        float32
+	SessRadius      float32
+	ActionLabel     string
+	ActionIcon      IconRef
 }

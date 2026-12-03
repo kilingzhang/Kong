@@ -2,6 +2,7 @@ package pixelart
 
 import (
 	"math"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -125,7 +126,10 @@ func RenderOrbitSpinner(c *ui.Context, size float32, dark bool, p Palette, disab
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
 		step := 0
 		if animate {
-			const interval = 75 * time.Millisecond
+			interval := 75 * time.Millisecond
+			if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+				interval = 100 * time.Millisecond
+			}
 			step = int((pt.Now().UnixMilli() / interval.Milliseconds()) % 8)
 			pt.After(interval)
 		}

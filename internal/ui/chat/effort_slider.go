@@ -276,6 +276,7 @@ func (a *Controller) renderEffortAnimatedTitle(
 		return
 	}
 
+	noBlur := a.Host.UseTouchUI(c) || kit.UsesTouchControls(c)
 	c.AnimationFrame()
 	wrap.Children(func() {
 		// Outgoing label blurs and rises gently out behind the incoming runes.
@@ -288,8 +289,10 @@ func (a *Controller) renderEffortAnimatedTitle(
 		if alphaOut := 1 - kOut; alphaOut > 0.01 {
 			oldBox := ui.Box(c.Key("effort-title-old")).Absolute().Left(0).Right(0).Top(0).Bottom(0).
 				Center().IgnoreInput(true).Opacity(alphaOut).Translate(0, -3.2*kOut)
-			if sig := 1.8 * kOut; sig > 0.05 {
-				oldBox.Blur(sig)
+			if !noBlur {
+				if sig := 1.8 * kOut; sig > 0.05 {
+					oldBox.Blur(sig)
+				}
 			}
 			oldBox.Children(func() {
 				ui.Text(c, s.prevLabel).FontSize(15).FontWeight(700).TextColor(p.Accent).SingleLine()
@@ -305,8 +308,10 @@ func (a *Controller) renderEffortAnimatedTitle(
 				}
 				chEl := ui.Text(c, string(r)).FontSize(15).FontWeight(700).TextColor(activeCol).SingleLine().
 					Opacity(kIn).Translate(0, 3.0*(1-kIn))
-				if sig := 1.75 * (1 - kIn); sig > 0.05 {
-					chEl.Blur(sig)
+				if !noBlur {
+					if sig := 1.75 * (1 - kIn); sig > 0.05 {
+						chEl.Blur(sig)
+					}
 				}
 			}
 		})
@@ -417,7 +422,11 @@ func paintEffortSliderTrack(pt *ui.Painter, r ui.Rect, args agentEffortSliderArg
 	g := s.GalaxyLevel(dt, disableMotion)
 	secs := dt.Sub(s.galaxyAt).Seconds()
 	if !disableMotion && (moving || g > 0.005 || s.holding) {
-		pt.AnimationFrame()
+		if moving || s.holding {
+			pt.AnimationFrameRate(60)
+		} else {
+			pt.AnimationFrameRate(24)
+		}
 	}
 
 	trackY := r.Y + (r.H-effortTrackHeight)/2

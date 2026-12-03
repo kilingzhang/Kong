@@ -61,8 +61,8 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 		recents = s.KeepActiveSidebarRecentFamilies(activeSessionID, recents)
 		statusFiltered := phoneRoot && s.search.PhoneStatusFilter != kit.PhoneFilterAll
 		if statusFiltered {
-			pinned, recents, working, scheduled, older, settled = s.filterPhoneSessionBuckets(
-				s.search.PhoneStatusFilter, pinned, recents, working, scheduled, older, settled,
+			pinned, recents, working, scheduled, older, settled = s.cachedFilteredPhoneBuckets(
+				s.search.PhoneStatusFilter, c.Now(), activeSessionID, recents,
 			)
 		}
 		dragFrame := sidebarDragFrame{isDraggingAny: s.shelves.Drag.SessionID != ""}
@@ -71,6 +71,12 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 		listWrap.Children(func() {
 			list := agentSidebarScroll(c, "sidebar-projects-scroll", &s.shelves.SidebarListScroll)
 			previews := sidebarPreviewRequests{}
+			previews.ensureFrame(s, c, t, p)
+			scrollGate := false
+			if s.h.UseTouchUI(c) {
+				scrollGate = s.mobileSwipeScrollGateActive(c, kit.MobileSwipeListStateFor(c))
+				previews.initSwipeGate(scrollGate)
+			}
 			if s.h.UseTouchUI(c) && list.PullToRefresh(&s.shelves.SidebarRefresh) {
 				s.h.TriggerSidebarPullRefresh()
 			}
@@ -121,9 +127,10 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 					})
 				})
 			})
-			if phoneRoot {
+			if phoneRoot && scrollY > 1 {
 				kit.RenderMobileTopScrollEdge(c, "sidebar-top-edge", p.Canvas, 16, s.h.IsDesktopPlatform(), s.h.Material() == 0)
 			}
+			previews.flushTimer(c)
 			if !dragFrame.isDraggingAny && dragFrame.activeSessionID == "" {
 				s.renderAgentSidebarHoverCard(c, t, p, tx, previews.hover)
 			}
@@ -252,14 +259,18 @@ func (s *Controller) BucketsSignature() uint64 {
 		h ^= v
 		h *= 1099511628211
 	}
-	mixStr := func(s string) {
-		mix(uint64(len(s)))
-		for i := 0; i < len(s); i++ {
-			h ^= uint64(s[i])
-			h *= 1099511628211
+	mixStrFast := func(str string) {
+		n := len(str)
+		mix(uint64(n))
+		if n == 0 {
+			return
 		}
+		mix(uint64(str[0]) | (uint64(str[n-1]) << 8) | (uint64(str[n>>1]) << 16))
 	}
 	mix(uint64(s.h.IndexRevision()))
+	mix(uint64(s.h.IndexMutationSeq()))
+	mix(uint64(s.h.GatewayStateRev()))
+	mix(uint64(s.h.PendingRequestsRev()))
 	mix(uint64(len(s.h.IndexSessions())))
 	mix(uint64(len(s.search.ProjectFilterIDs)))
 	mix(uint64(len(s.search.MachineFilterIDs)))
@@ -306,18 +317,18 @@ func (s *Controller) BucketsSignature() uint64 {
 	sessions := s.h.IndexSessions()
 	for i := range sessions {
 		sess := &sessions[i]
-		mixStr(sess.ID)
-		mixStr(sess.ProjectID)
-		mixStr(sess.Status)
-		mixStr(sess.Title)
-		mixStr(sess.Branch)
-		mixStr(sess.PinOrderKey)
-		mixStr(sess.ScheduledTaskID)
-		mixStr(sess.Lineage.Kind)
-		mixStr(sess.Lineage.ParentSessionID)
-		mixStr(sess.Lineage.ForkedFromID)
-		mixStr(sess.Lineage.SpawnedBySessionID)
-		mixStr(sess.Lineage.WakeParentSessionID)
+		mixStrFast(sess.ID)
+		mixStrFast(sess.ProjectID)
+		mixStrFast(sess.Status)
+		mixStrFast(sess.Title)
+		mixStrFast(sess.Branch)
+		mixStrFast(sess.PinOrderKey)
+		mixStrFast(sess.ScheduledTaskID)
+		mixStrFast(sess.Lineage.Kind)
+		mixStrFast(sess.Lineage.ParentSessionID)
+		mixStrFast(sess.Lineage.ForkedFromID)
+		mixStrFast(sess.Lineage.SpawnedBySessionID)
+		mixStrFast(sess.Lineage.WakeParentSessionID)
 		mix(uint64(sess.UpdatedAt))
 		mix(uint64(sess.CreatedAt))
 		mix(uint64(sess.PendingCount))
@@ -350,18 +361,45 @@ func (s *Controller) BucketsSignature() uint64 {
 		}
 		if sess.TurnStall != nil {
 			flags |= 128
-			mixStr(sess.TurnStall.Kind)
+			mixStrFast(sess.TurnStall.Kind)
 			mix(uint64(sess.TurnStall.SinceMs))
 			mix(uint64(sess.TurnStall.ProcessPID))
 			mix(uint64(int(sess.TurnStall.CPUPercent)))
-			mixStr(sess.TurnStall.Command)
+			mixStrFast(sess.TurnStall.Command)
 		}
 		mix(flags)
-		if info := s.h.SessionViewInfo(sess.ID); info.PendingRequests > 0 {
-			mix(uint64(info.PendingRequests))
-		}
 	}
 	return h
+}
+
+func (s *Controller) cachedFilteredPhoneBuckets(
+	filter kit.PhoneSessionFilter,
+	now time.Time,
+	activeSessionID string,
+	recents []SessionFamily,
+) ([]SessionFamily, []SessionFamily, []SessionFamily, []SessionFamily, []SessionFamily, []SessionFamily) {
+	cache := &s.shelves.SidebarBucketsCache
+	sig := cache.Sig ^ (uint64(now.Unix()/60) * 1099511628211)
+	sig ^= uint64(s.shelves.SidebarRecentPosition+1) * 1099511628211
+	for i := 0; i < len(activeSessionID); i++ {
+		sig ^= uint64(activeSessionID[i])
+		sig *= 1099511628211
+	}
+	if cache.FilteredSig == sig && cache.FilterKind == filter {
+		return cache.FiltPinned, cache.FiltRecents, cache.FiltWorking, cache.FiltScheduled, cache.FiltOlder, cache.FiltSettled
+	}
+	fp, fr, fw, fsc, fo, fst := s.filterPhoneSessionBuckets(
+		filter, cache.PinnedFamilies, recents, cache.WorkingFamilies, cache.ScheduledFamilies, cache.OlderFamilies, cache.SettledFamilies,
+	)
+	cache.FilteredSig = sig
+	cache.FilterKind = filter
+	cache.FiltPinned = fp
+	cache.FiltRecents = fr
+	cache.FiltWorking = fw
+	cache.FiltScheduled = fsc
+	cache.FiltOlder = fo
+	cache.FiltSettled = fst
+	return fp, fr, fw, fsc, fo, fst
 }
 
 // FamilyBuckets returns cached sidebar shelf buckets grouped into parent-child families.

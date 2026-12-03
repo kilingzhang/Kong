@@ -257,6 +257,7 @@ type rdAppLibraryState struct {
 	appConfirmKind    string // "" | "close" | "quit"
 	appConfirmKey     string // window ID or app key awaiting 2-tap confirm
 	appIconCache      map[string]*ui.Bitmap
+	appIconPending    map[string]struct{}
 	appOrderLocked    bool                // locks running app/window order while App Library stays visible (Snug AppList.keepingOrder)
 	appShownOrder     []string            // locked running app keys while library is open
 	appShownWinOrder  map[string][]uint32 // locked window IDs per running app key while library is open

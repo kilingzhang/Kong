@@ -42,6 +42,10 @@ func (a *Controller) observeMobileStreamHaptics(c *ui.Context, sessID string, sv
 		return
 	}
 
+	now := c.Now()
+	if st.seeded && st.LastSessionID == sessID && !st.lastTickAt.IsZero() && now.Sub(st.lastTickAt) < mobileStreamHapticInterval {
+		return
+	}
 	curLen := mobileStreamingVisibleTextLen(sv)
 	if st.LastSessionID != sessID || !st.seeded {
 		// Seed silently when opening an already-streaming thread so switching
@@ -53,10 +57,6 @@ func (a *Controller) observeMobileStreamHaptics(c *ui.Context, sessID string, sv
 	}
 	if curLen <= st.lastTextLen {
 		st.lastTextLen = curLen
-		return
-	}
-	now := c.Now()
-	if !st.lastTickAt.IsZero() && now.Sub(st.lastTickAt) < mobileStreamHapticInterval {
 		return
 	}
 	st.lastTextLen = curLen

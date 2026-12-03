@@ -20,10 +20,20 @@ const (
 	mobileFloatingPillH         = float32(40)
 )
 
+type mobileComposerPressHoldKey struct {
+	blockID string
+}
+
+type composerPlusOpenKey struct {
+	blockID string
+}
+
 type mobileComposerPressHoldState struct {
 	wasExpanded  bool
 	holding      bool
 	justReleased bool
+	initialized  bool
+	lastCompact  bool
 }
 
 // mobileComposerCompactResting reports whether the phone docked composer should
@@ -44,7 +54,7 @@ func (a *Controller) mobileComposerCompactResting(
 	if isDraft || !a.Host.Viewport().DockedComposer || !a.Host.Viewport().IsCompactOrShort() {
 		return false
 	}
-	hold := ui.Local(c.Root(), "mobile-composer-press-hold-"+blk.ID, func() mobileComposerPressHoldState {
+	hold := ui.Local(c.Root(), mobileComposerPressHoldKey{blockID: blk.ID}, func() mobileComposerPressHoldState {
 		return mobileComposerPressHoldState{}
 	})
 	group.ObserveInput(func(ev ui.InputEvent) {
@@ -63,13 +73,15 @@ func (a *Controller) mobileComposerCompactResting(
 	})
 	keepExpanded := func() bool {
 		hold.wasExpanded = true
+		hold.initialized = true
+		hold.lastCompact = false
 		return false
 	}
 	if pv.CompFocus.ComposerFocused || a.Host.Viewport().KeyboardOpen || pv.CompFocus.ComposerExpanded ||
 		pv.PickerUI.ModelPickerOpen || pv.ReqDeck.ContextPopoverOpen || pv.ReqDeck.ReviewPopoverOpen || pv.SkillCard.Open ||
 		*ui.Local(c.Root(), kit.PhoneActionSheetOpenKey{Key: "attach-picker-sheet-" + blk.ID}, func() bool { return false }) ||
 		kit.PhoneSheetActive(c, "attach-picker-sheet-"+blk.ID) ||
-		*ui.Local(c.Root(), "composer-plus-open-"+blk.ID, func() bool { return false }) ||
+		*ui.Local(c.Root(), composerPlusOpenKey{blockID: blk.ID}, func() bool { return false }) ||
 		kit.PhoneSheetActive(c, "composer-plus-sheet-"+blk.ID) ||
 		kit.PhoneSheetActive(c, "composer-skill-sheet-"+blk.ID) ||
 		kit.PhoneSheetActive(c, "model-effort-sheet-"+blk.ID) ||
@@ -95,6 +107,9 @@ func (a *Controller) mobileComposerCompactResting(
 	if pv.TriggerUI.ComposerTriggerKind != "" {
 		return keepExpanded()
 	}
+	if hold.initialized && (pv.Scroll.Scrolling() || pv.Scroll.Active() || pv.ScrollAnchor.ScrollMoving) {
+		return hold.lastCompact
+	}
 	// Preserve the expanded composer through a pointer press/release cycle inside
 	// the composer group (e.g. tapping Sandbox/Project/Model in the bottom strip
 	// blurs the text input on PointerDown before OnClick fires on PointerUp).
@@ -108,6 +123,8 @@ func (a *Controller) mobileComposerCompactResting(
 	hold.wasExpanded = false
 	hold.holding = false
 	hold.justReleased = false
+	hold.initialized = true
+	hold.lastCompact = true
 	return true
 }
 
@@ -153,18 +170,20 @@ func (a *Controller) applyMobileComposerCardChrome(
 	bg := surf.PopoverBg
 	bg.A = 255
 	card.Background(bg).NoShadow()
-	if kit.MobileLiquidGlassActive(c, a.Host.IsDesktopPlatform(), a.Host.Material() == 0) {
-		shadowAlpha := float32(0.06)
-		if t.Dark {
-			shadowAlpha = 0.22
+	if !kit.UsesTouchControls(c) {
+		if kit.MobileLiquidGlassActive(c, a.Host.IsDesktopPlatform(), a.Host.Material() == 0) {
+			shadowAlpha := float32(0.06)
+			if t.Dark {
+				shadowAlpha = 0.22
+			}
+			card.Shadow(0, 2, 10, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+		} else {
+			shadowAlpha := float32(0.05)
+			if t.Dark {
+				shadowAlpha = 0.16
+			}
+			card.Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, shadowAlpha))
 		}
-		card.Shadow(0, 2, 10, 0, ui.RGBA(0, 0, 0, shadowAlpha))
-	} else {
-		shadowAlpha := float32(0.05)
-		if t.Dark {
-			shadowAlpha = 0.16
-		}
-		card.Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, shadowAlpha))
 	}
 	card.Border(0.75, tones.CardBorder)
 	return radius
@@ -173,6 +192,33 @@ func (a *Controller) applyMobileComposerCardChrome(
 func (a *Controller) activeSubagentCountForSession(sessID string) int {
 	if a == nil || sessID == "" {
 		return 0
+	}
+	n := len(a.State.Index.Sessions)
+	if n == 0 {
+		return 0
+	}
+	if a.Host != nil && a.Host.RuntimeReady() {
+		seq := a.IndexMutationSeq()
+		cache := &a.State.StatCaches.derived
+		if !cache.subagentCountsValid || cache.subagentCountsSeq != seq || cache.subagentCountsLen != n {
+			if cache.subagentCounts == nil {
+				cache.subagentCounts = make(map[string]int, 8)
+			} else {
+				clear(cache.subagentCounts)
+			}
+			for _, s := range a.State.Index.Sessions {
+				if s.ArchivedAt != nil || !s.IsSubagent() {
+					continue
+				}
+				if p := s.Lineage.ParentSessionID; p != "" && (s.Status == "running" || s.HasActiveWork()) {
+					cache.subagentCounts[p]++
+				}
+			}
+			cache.subagentCountsValid = true
+			cache.subagentCountsSeq = seq
+			cache.subagentCountsLen = n
+		}
+		return cache.subagentCounts[sessID]
 	}
 	count := 0
 	for _, s := range a.State.Index.Sessions {

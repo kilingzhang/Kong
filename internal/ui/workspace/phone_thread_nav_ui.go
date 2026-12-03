@@ -365,8 +365,11 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	moreBtn.Children(func() {
 		(kit.IconRef{Symbol: "ellipsis"}).StandardView(c, moreTone)
 	})
-	items := w.buildPhoneNavOverflowActions(tx, wl, win, meta.menuLayer, meta.menuBlk)
-	w.AttachAdaptiveMenuButton(c, p, moreBtn, "phone-thread-more-"+blkKey, tx.LayoutPaneActions(), items)
+	menuLayer := meta.menuLayer
+	menuBlk := meta.menuBlk
+	w.AttachAdaptiveMenuButtonLazy(c, p, moreBtn, "phone-thread-more-"+blkKey, tx.LayoutPaneActions(), func() []kit.ActionSheetItem {
+		return w.buildPhoneNavOverflowActions(tx, wl, win, menuLayer, menuBlk)
+	})
 }
 
 func (w *Controller) buildPhoneNavOverflowActions(

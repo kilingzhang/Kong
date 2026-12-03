@@ -29,7 +29,25 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	t, p, m, tx := spec.t, spec.p, spec.m, spec.tx
 	sess, active, keyPrefix := spec.sess, spec.active, spec.keyPrefix
 	searchHighlighted, recentPosition, previews := spec.searchHighlighted, spec.recentPosition, spec.previews
+	if previews != nil {
+		previews.ensureFrame(s, c, t, p)
+	}
 	phoneRoot := s.h.UsesPhoneSessionRoot()
+	glass := s.h.Material() == 0
+	var surf kit.AgentSurfaceSpec
+	var sideTones kit.AgentSidebarTones
+	var statusColors kit.SidebarSessionColors
+	if previews != nil && previews.frameReady {
+		phoneRoot = previews.phoneRoot
+		glass = previews.glass
+		surf = previews.surf
+		sideTones = previews.sideTones
+		statusColors = previews.statusColors
+	} else {
+		surf = s.h.AgentSurfaces(t, p)
+		sideTones = kit.AgentSidebarTextTones(t, p)
+		statusColors = kit.SidebarSessionStatusColors(t.Dark)
+	}
 	sessRowH, monogramSize, monogramRadius := SessionCardHeight(m), float32(14), float32(3.5)
 	if phoneRoot {
 		sessRowH = max(58, m.FontSize*2+28)
@@ -53,7 +71,6 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	}
 
 	title := s.h.SessionTitleText(sess.Title)
-	glass := s.h.Material() == 0
 	sessRadius := float32(6)
 	if phoneRoot {
 		sessRadius = 12
@@ -61,8 +78,6 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 			sessRadius = 10
 		}
 	}
-	sideTones := kit.AgentSidebarTextTones(t, p)
-	statusColors := kit.SidebarSessionStatusColors(t.Dark)
 	pendingCount := s.SessionPendingCount(sess)
 	priority := sidebarPriority(sess, pendingCount)
 	statusLabel, statusTip := "", ""
@@ -99,7 +114,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	activelyRunning := !stalledBackground && !stalledTurn && sess.HasActiveWork()
 	waitingBackground := stalledBackground
 	turnRunning := activelyRunning || waitingBackground || stalledTurn
-	s.scheduleSidebarRowTimer(c, sess, activelyRunning, waitingBackground)
+	s.scheduleSidebarRowTimer(c, previews, sess, activelyRunning, waitingBackground)
 
 	titleLineH := max(float32(18), m.FontSize+5)
 	metaLineH := max(float32(15), m.FontSize+2)
@@ -112,7 +127,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	}
 	rc := &sidebarRowRenderCtx{
 		t: t, p: p, m: m, tx: tx,
-		surf: s.h.AgentSurfaces(t, p), sideTones: sideTones, statusColors: statusColors,
+		surf: surf, sideTones: sideTones, statusColors: statusColors,
 		sess: sess, proj: proj, previews: previews,
 		keyPrefix: keyPrefix, title: title, projLabel: projLabel, projText: projText,
 		hostLabel: hostLabel, statusLabel: statusLabel, statusTip: statusTip,
@@ -136,7 +151,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		return s.buildSidebarSessionRowElement(c, rc, fgBacking, suppressClick)
 	}
 	if s.h.UseTouchUI(c) {
-		s.mobileSwipeRowWrap(c, t, p, tx, kit.MobileSwipeRowSpec{
+		swipeSpec := kit.MobileSwipeRowSpec{
 			RowKey:      keyPrefix + sess.ID,
 			Sess:        sess,
 			TurnRunning: turnRunning,
@@ -144,7 +159,12 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 			SessRadius:  sessRadius,
 			ActionLabel: actionLabel,
 			ActionIcon:  actionIcon,
-		}, func(_ ui.Element, fgBacking ui.Color, suppressClick func() bool) (ui.Element, ui.Element) {
+		}
+		if previews != nil && previews.swipeGate != 0 {
+			swipeSpec.ScrollGateReady = true
+			swipeSpec.ScrollGate = previews.swipeGate == 2
+		}
+		s.mobileSwipeRowWrap(c, t, p, tx, swipeSpec, func(_ ui.Element, fgBacking ui.Color, suppressClick func() bool) (ui.Element, ui.Element) {
 			return buildSessionRow(fgBacking, suppressClick)
 		})
 		return
@@ -152,9 +172,18 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	buildSessionRow(ui.Color{}, nil)
 }
 
-func (s *Controller) scheduleSidebarRowTimer(c *ui.Context, sess agentproto.Session, activelyRunning, waitingBackground bool) {
+func (s *Controller) scheduleSidebarRowTimer(c *ui.Context, previews *sidebarPreviewRequests, sess agentproto.Session, activelyRunning, waitingBackground bool) {
 	if c.WindowHidden() {
 		return
+	}
+	schedule := func(d time.Duration) {
+		if previews != nil && previews.swipeGate != 0 {
+			previews.observeTimer(d)
+			return
+		}
+		if !kit.MobileBackdropFrozen(c) {
+			c.After(d)
+		}
 	}
 	if activelyRunning {
 		startMs := max(sess.UpdatedAt, sess.CreatedAt)
@@ -166,15 +195,15 @@ func (s *Controller) scheduleSidebarRowTimer(c *ui.Context, sess agentproto.Sess
 			elapsed = max(0, c.Now().Sub(time.UnixMilli(startMs)))
 		}
 		if elapsed < time.Minute {
-			c.After(time.Second)
+			schedule(time.Second)
 		} else {
 			rem := time.Minute - (elapsed % time.Minute)
 			if rem < time.Second {
 				rem = time.Second
 			}
-			c.After(rem)
+			schedule(rem)
 		}
 	} else if (waitingBackground && sess.BackgroundTaskStalledSinceMs > 0) || kit.SessionHasActiveTurnStall(sess) {
-		c.After(time.Minute)
+		schedule(time.Minute)
 	}
 }

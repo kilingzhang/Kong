@@ -386,9 +386,15 @@ func stepPixelFluidTimeline(pt *ui.Painter, box ui.Rect, st *PixelFluidState, en
 			stepShift = float32(math.Sin(flowT*0.055)) * 0.08
 		}
 		if st.hasRecentInteraction(now) {
-			pt.AnimationFrame()
-		} else {
+			if env.Desktop {
+				pt.AnimationFrameRate(60)
+			} else {
+				pt.AnimationFrameRate(30)
+			}
+		} else if env.Desktop {
 			pt.After(50 * time.Millisecond)
+		} else {
+			pt.After(66 * time.Millisecond)
 		}
 	}
 	return flowT, stepShift, now
@@ -468,7 +474,9 @@ func paintPixelFluidTiles(pt *ui.Painter, st *PixelFluidState, d pixelFluidDrawC
 			}
 			boost := float32(0)
 			if d.pointerActive {
-				if pd := float32(math.Hypot(float64(gx-st.pointerX), float64(gy-st.pointerY))); pd < spec.PointerRadius {
+				pdx, pdy := gx-st.pointerX, gy-st.pointerY
+				if pdx*pdx+pdy*pdy < spec.PointerRadius*spec.PointerRadius {
+					pd := float32(math.Hypot(float64(pdx), float64(pdy)))
 					boost += spec.PointerBoost * (1 - fluidSmoothstep(0, spec.PointerRadius, pd)) * attn
 				}
 			}
@@ -484,8 +492,14 @@ func paintPixelFluidTiles(pt *ui.Painter, st *PixelFluidState, d pixelFluidDrawC
 					}
 					prog := float32(age / w.dur)
 					rad := 16 + w.maxR*(1-(1-prog)*(1-prog)*(1-prog))
-					if wd := float32(math.Abs(float64(float32(math.Hypot(float64(gx-w.x), float64(gy-w.y))) - rad))); wd < 46 {
-						boost += (1 - prog) * (1 - wd/46) * w.strength * attn
+					wdx, wdy := gx-w.x, gy-w.y
+					d2 := wdx*wdx + wdy*wdy
+					minR := max(float32(0), rad-46)
+					maxR := rad + 46
+					if d2 >= minR*minR && d2 <= maxR*maxR {
+						if wd := float32(math.Abs(float64(float32(math.Sqrt(float64(d2))) - rad))); wd < 46 {
+							boost += (1 - prog) * (1 - wd/46) * w.strength * attn
+						}
 					}
 				}
 			}
@@ -573,6 +587,9 @@ func DrawPixelFluidCanvas(pt *ui.Painter, box ui.Rect, dark bool, p Palette, st 
 	}
 	initPixelFluidLUT()
 	cell := max(float32(8.5), min(box.W/165, box.H/105))
+	if !env.Desktop {
+		cell = max(float32(14), min(box.W/80, box.H/60))
+	}
 	cols := int(math.Ceil(float64(box.W / cell)))
 	rows := int(math.Ceil(float64(box.H / cell)))
 	if spec.FillBackdrop {
