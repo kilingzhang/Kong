@@ -67,4 +67,34 @@ var (
 				`</svg>`,
 		)),
 	}
+	MobileKeyboardIcon = IconRef{
+		Symbol: "keyboard",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<rect x="1.6" y="3.6" width="12.8" height="8.8" rx="1.8"/>` +
+				`<path d="M4 6.5h1.2M6.8 6.5H8M9.6 6.5h2.4M4 9.5h8"/>` +
+				`</svg>`,
+		)),
+	}
+	MobileKeyboardDismissIcon = IconRef{
+		Symbol: "keyboard.chevron.compact.down",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<rect x="1.8" y="2.2" width="12.4" height="7.4" rx="1.6"/>` +
+				`<path d="M4.2 4.9h1.2M7.2 4.9h1.6M10.6 4.9h1.2M4.8 7.3h6.4M5.4 11.7 8 13.9l2.6-2.2"/>` +
+				`</svg>`,
+		)),
+	}
+	MobileAnnotateLineIcon = IconRef{
+		Symbol: "plus.bubble",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M2.6 4.2A1.8 1.8 0 0 1 4.4 2.4h7.2a1.8 1.8 0 0 1 1.8 1.8v5.6a1.8 1.8 0 0 1-1.8 1.8H6.8L3.8 14v-2.4h-.2a1.8 1.8 0 0 1-1-1.8V4.2Z"/>` +
+				`<path d="M8 5.1v3.8M6.1 7h3.8"/>` +
+				`</svg>`,
+		)),
+	}
 )

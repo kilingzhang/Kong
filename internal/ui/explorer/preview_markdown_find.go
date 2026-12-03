@@ -117,7 +117,6 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 	if isCompact {
 		mdTheme.CodeSize = 0.86
 		mdTheme.CodeBlockPadding = 0.70
-		mdTheme.TableMaxColumn = 15.5
 	}
 	opts.Theme = mdTheme
 	opts.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){

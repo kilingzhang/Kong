@@ -93,6 +93,7 @@ func (s *TouchState) dispatchTextInput(text string, sendKey func(rune, vt.KeyMod
 }
 
 type touchBarActions struct {
+	Focused  bool
 	SendKey  func(code rune, mods vt.KeyMod)
 	SendText func(text string)
 	Paste    func(text string)
@@ -115,7 +116,7 @@ func (ctrl *Controller) renderTouchAccessoryBar(c *ui.Context, p kit.Palette, st
 	tx := ctrl.host.Tx(c)
 	services := c.Services()
 	_, _, safeBottom, _ := c.SafeArea()
-	kbOpen := safeBottom >= kit.KeyboardIMEThreshold
+	kbOpen := safeBottom >= kit.KeyboardIMEThreshold && act.Focused
 
 	colsLabel := tx.TerminalKeyCols80()
 	colsActive := false
@@ -203,7 +204,7 @@ func (ctrl *Controller) renderTouchAccessoryBar(c *ui.Context, p kit.Palette, st
 			TrackScroll(&st.scroll)
 		kit.ApplyHorizontalScrollFadeMask(barScroll, &st.scroll)
 		barScroll.Children(func() {
-			ui.Row(c).Padding(4, 6).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Padding(5, 18, 5, 8).Gap(5).AlignItems(ui.Center).Children(func() {
 				for _, it := range items {
 					ctrl.renderTouchAccessoryButton(c, p, it, disableMotion)
 				}
@@ -211,13 +212,13 @@ func (ctrl *Controller) renderTouchAccessoryBar(c *ui.Context, p kit.Palette, st
 		})
 
 		kbLabel := tx.TerminalInput()
-		kbGlyph := "⌨"
+		kbIcon := kit.MobileKeyboardIcon
 		if kbOpen {
 			kbLabel = tx.TerminalKeyDismissKB()
-			kbGlyph = "⌄"
+			kbIcon = kit.MobileKeyboardDismissIcon
 		}
 		ui.Box(c.Key("term-key-kb-sep")).Width(0.5).Height(26).Shrink(0).Background(p.Border)
-		kbBtn := ui.ButtonBase(c.Key("term-key-kb")).Size(44, 40).Margin(0, 6, 0, 6).Radius(9).
+		kbBtn := ui.ButtonBase(c.Key("term-key-kb")).Size(44, 40).Margin(0, 8, 0, 6).Radius(9).
 			Center().Shrink(0).KeepFocus().Role(ui.RoleButton).Label(kbLabel).Tooltip(kbLabel).AccessSelected(kbOpen)
 		kbFg := p.Text
 		if kbOpen {
@@ -230,7 +231,7 @@ func (ctrl *Controller) renderTouchAccessoryBar(c *ui.Context, p kit.Palette, st
 		}
 		kit.ApplyTouchPressScale(c, kbBtn, 0.93, disableMotion)
 		kbBtn.Children(func() {
-			ui.Text(c, kbGlyph).FontSize(16).FontWeight(500).TextColor(kbFg).SingleLine()
+			kbIcon.StandardView(c, kbFg)
 		})
 		kbBtn.OnClick(func() {
 			if kbOpen {

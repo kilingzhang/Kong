@@ -464,8 +464,8 @@ func (a *Controller) AgentCardMarkdownOptions(c *ui.Context, args AgentMarkdownO
 		},
 	}
 	if compactViewport {
-		opts.Theme.TableCellPadding = [2]float32{0.56, 0.38}
-		opts.Theme.TableMaxColumn = 13.5
+		opts.Theme.TableCellPadding = [2]float32{0.46, 0.38}
+		opts.Theme.TableMaxColumn = 8.8
 	}
 	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{
 		Pv: pv, BlockID: blockID, ServerID: serverID, ProjectRoot: projectRoot, remoteFS: remoteFS, Tx: tx,

@@ -106,7 +106,7 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 		navBarH = min(navBarH, float32(36))
 	}
 	navTotalH := topInset + navBarH
-	vsplitAvailH := max(float32(240), vp.UsableH+bleedTop+bleedBottom-navTotalH)
+	vsplitAvailH := max(float32(200), vp.UsableH+bleedTop+bleedBottom-navTotalH-36)
 	threadBotPad := float32(0)
 	if !vp.KeyboardOpen && vp.HWBottom > 0 {
 		threadBotPad = max(float32(0), vp.HWBottom-6)

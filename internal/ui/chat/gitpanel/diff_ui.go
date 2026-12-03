@@ -188,6 +188,11 @@ func (c *Controller) renderDiffViewport(
 				diffCol.FillWidth().MinWidth(0)
 			}
 			diffViewH := sc.LayoutBounds().H
+			diffViewW := sc.LayoutBounds().W
+			if diffViewW <= 0 {
+				diffViewW = rc.contentPaneW
+			}
+			diffScrollX := gp.SplitDrag.DiffScroll.X
 			rowH := gp.diffRowH
 			if rowH < 18 {
 				minRowH := float32(24)
@@ -252,9 +257,16 @@ func (c *Controller) renderDiffViewport(
 							bg = bg.Mix(p.AccentContainer, 0.35)
 						}
 					}
-					rowEl := ui.Row(ctx).FillWidth().Background(bg).Padding(2, 8).Gap(8).AlignItems(ui.Center)
+					rowGap := float32(8)
+					if touchDiff {
+						rowGap = 6
+					}
+					rowEl := ui.Row(ctx).FillWidth().Background(bg).Padding(2, 8).Gap(rowGap).AlignItems(ui.Center)
 					if touchDiff {
 						rowEl.MinHeight(28)
+					}
+					if gp.SoftWrap {
+						rowEl.MinWidth(0)
 					}
 					if inReviewRange {
 						rowEl.BorderWidth(0, 0, 0, 2.5).BorderColor(p.Accent)
@@ -291,6 +303,9 @@ func (c *Controller) renderDiffViewport(
 							Row:           r,
 							Rendered:      renderedComments,
 							DisableMotion: disableMotion,
+							ViewportW:     diffViewW,
+							ScrollX:       diffScrollX,
+							SoftWrap:      gp.SoftWrap,
 						})
 					}
 				}
@@ -313,15 +328,27 @@ func (c *Controller) renderDiffGutter(ctx *ui.Context, rc *renderCtx, ga diffGut
 	if !ga.hasHunks {
 		return
 	}
+	numW := float32(32)
+	if touchDiff {
+		numW = 22
+		if maxDiffLine >= 100 {
+			numW = 28
+		}
+		if maxDiffLine >= 10000 {
+			numW = 34
+		}
+	}
 	if lineNum > 0 {
 		gutterMinH := float32(20)
 		gutterPadX := float32(2)
+		gutterGap := float32(4)
 		if touchDiff {
 			gutterMinH = 28
-			gutterPadX = 4
+			gutterPadX = 3
+			gutterGap = 3
 		}
 		gutterBtn := ui.ButtonBase(ctx.Key(fmt.Sprintf("changes-gutter-%s-%d", blockID, rowIdx))).
-			MinHeight(gutterMinH).Padding(0, gutterPadX).Radius(5).Gap(4).AlignItems(ui.Center).Shrink(0).
+			MinHeight(gutterMinH).Padding(0, gutterPadX).Radius(5).Gap(gutterGap).AlignItems(ui.Center).Shrink(0).
 			Label(tx.GitReviewAnnotateLine(strconv.Itoa(lineNum)))
 		if gutterBtn.Pressed() {
 			gutterBtn.Background(p.Pressed)
@@ -330,18 +357,18 @@ func (c *Controller) renderDiffGutter(ctx *ui.Context, rc *renderCtx, ga diffGut
 		}
 		gutterBtn.Children(func() {
 			if touchDiff {
-				plusCol := p.Accent.Alpha(0.65)
+				iconCol := tones.Tertiary.Alpha(0.58)
 				if inReviewRange {
-					plusCol = p.Accent
+					iconCol = p.Accent
 				}
-				ui.Text(ctx, "+").Width(10).Font(monoFont).FontSize(11).FontWeight(600).TextColor(plusCol).TextAlign(ui.Center)
+				kit.MobileAnnotateLineIcon.View(ctx, 11.5, iconCol)
 			}
 			for _, n := range []int{r.OldLine, r.NewLine} {
 				s := ""
 				if n > 0 {
 					s = strconv.Itoa(n)
 				}
-				ui.Text(ctx, s).Width(32).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End)
+				ui.Text(ctx, s).Width(numW).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End)
 			}
 		})
 		gutterBtn.OnClick(func() {

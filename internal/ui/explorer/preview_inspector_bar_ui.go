@@ -25,12 +25,19 @@ func renderFilePreviewModeSeg(c *ui.Context, p kit.Palette, segKey string, items
 	if len(items) == 0 {
 		return
 	}
-	seg := ui.Row(c.Key(segKey)).Height(22).Shrink(0).Padding(2).Radius(6).Gap(2).
-		Background(p.SurfaceSubtle).Border(0.5, p.Border)
+	touch := kit.UsesTouchControls(c)
+	outerH, btnH, outerR, btnR := float32(22), float32(18), float32(6), float32(4.5)
+	padX, fontSz := float32(8), float32(11)
+	if touch {
+		outerH, btnH, outerR, btnR = 30, 25, 8, 6
+		padX, fontSz = 10, 12
+	}
+	seg := ui.Row(c.Key(segKey)).Height(outerH).Shrink(0).Padding(2).Radius(outerR).Gap(2).
+		AlignItems(ui.Center).Background(p.SurfaceSubtle).Border(0.5, p.Border)
 	seg.Children(func() {
 		for _, item := range items {
 			it := item
-			sb := ui.ButtonBase(c.Key(it.key)).Height(18).Padding(0, 8).Radius(4.5).Center().Label(it.label)
+			sb := ui.ButtonBase(c.Key(it.key)).Height(btnH).Padding(0, padX).Radius(btnR).Center().Label(it.label)
 			fg := p.Muted
 			if it.active {
 				sb.Background(p.SurfaceRaised).Border(0.5, p.Border)
@@ -39,7 +46,7 @@ func renderFilePreviewModeSeg(c *ui.Context, p kit.Palette, segKey string, items
 				sb.Background(p.Hover)
 			}
 			sb.Children(func() {
-				txt := ui.Text(c, it.label).FontSize(11).TextColor(fg).SingleLine()
+				txt := ui.Text(c, it.label).FontSize(fontSz).TextColor(fg).SingleLine()
 				if it.active {
 					txt.FontWeight(500)
 				}

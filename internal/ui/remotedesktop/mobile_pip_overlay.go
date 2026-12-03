@@ -10,10 +10,10 @@ import (
 )
 
 const (
-	rdMobilePiPWidth    float32 = 162
-	rdMobilePiPHeight   float32 = 128
-	rdMobilePiPHeaderH  float32 = 24
-	rdMobilePiPActionsH float32 = 28
+	rdMobilePiPWidth    float32 = 184
+	rdMobilePiPHeight   float32 = 138
+	rdMobilePiPHeaderH  float32 = 28
+	rdMobilePiPActionsH float32 = 34
 )
 
 type rdMobilePiPPosKey struct{}
@@ -90,12 +90,12 @@ func (r *Controller) renderMobilePiPPreviewCanvas(c *ui.Context, ch rdChromePale
 
 func (r *Controller) renderMobilePiPActionStrip(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, hostLabel string) {
 	ui.Row(c.Key("rd-mobile-pip-actions")).FillWidth().Height(rdMobilePiPActionsH).Shrink(0).
-		Padding(3, 4).Gap(3).AlignItems(ui.Center).
+		Padding(3, 6).Gap(6).AlignItems(ui.Center).
 		Background(ch.barBg).BorderWidth(0.5, 0, 0, 0).BorderColor(ch.pillBorder).Children(func() {
-		snapBtn := ui.ButtonBase(c.Key("rd-mobile-pip-snap")).Grow(1).MinWidth(0).Height(22).Padding(0, 3).Radius(6).
+		snapBtn := ui.ButtonBase(c.Key("rd-mobile-pip-snap")).Grow(1).MinWidth(0).Height(28).Padding(0, 6).Radius(7).
 			Center().Background(ch.accent).Label(tx.MobileRDPiPSendSnap())
 		snapBtn.Children(func() {
-			ui.Text(c, tx.MobileRDPiPSendSnap()).FontSize(9.5).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).
+			ui.Text(c, tx.MobileRDPiPSendSnap()).FontSize(11).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).
 				SingleLine().Ellipsis("…")
 		})
 		snapBtn.OnClick(func() {
@@ -104,25 +104,15 @@ func (r *Controller) renderMobilePiPActionStrip(c *ui.Context, ch rdChromePalett
 			r.host.SendSnapshotToActiveSession(pngBytes, hostLabel)
 		})
 
-		expandBtn := ui.ButtonBase(c.Key("rd-mobile-pip-expand")).Grow(1).MinWidth(0).Height(22).Padding(0, 3).Radius(6).
+		expandBtn := ui.ButtonBase(c.Key("rd-mobile-pip-expand")).Grow(1).MinWidth(0).Height(28).Padding(0, 6).Radius(7).
 			Center().Background(ch.pillBg).Label(tx.MobileRDPiPExpand())
 		expandBtn.Children(func() {
-			ui.Text(c, tx.MobileRDPiPExpand()).FontSize(9.5).FontWeight(600).TextColor(ch.fgPrimary).
+			ui.Text(c, tx.MobileRDPiPExpand()).FontSize(11).FontWeight(600).TextColor(ch.fgPrimary).
 				SingleLine().Ellipsis("…")
 		})
 		expandBtn.OnClick(func() {
 			kit.PlayTouchHapticSelection(c)
 			r.exitRDFloatingPiP(st)
-		})
-
-		closeBtn := ui.ButtonBase(c.Key("rd-mobile-pip-close")).Size(22, 22).Shrink(0).Radius(6).
-			Center().Background(ch.pillBg).Label(tx.MobileRDPiPClose())
-		closeBtn.Children(func() {
-			ui.Text(c, "×").FontSize(13).FontWeight(600).TextColor(ch.fgMuted).SingleLine()
-		})
-		closeBtn.OnClick(func() {
-			kit.PlayTouchHapticLight(c)
-			r.ParkActiveToBackground()
 		})
 	})
 }
@@ -182,11 +172,20 @@ func (r *Controller) RenderMobileInThreadPiPOverlay(c *ui.Context, p kit.Palette
 		})
 		card.Children(func() {
 			ui.Row(c.Key("rd-mobile-pip-header")).FillWidth().Height(rdMobilePiPHeaderH).Shrink(0).
-				Padding(0, 8).Gap(5).AlignItems(ui.Center).
+				Padding(0, 4, 0, 8).Gap(5).AlignItems(ui.Center).
 				Background(ch.barBg).BorderWidth(0, 0, 0.5, 0).BorderColor(ch.pillBorder).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Background(rdMobilePiPDotColor(ch, st)).Shrink(0)
-				ui.Text(c, hostLabel).FontSize(10.5).FontWeight(600).TextColor(ch.fgPrimary).
+				ui.Text(c, hostLabel).FontSize(11).FontWeight(600).TextColor(ch.fgPrimary).
 					SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
+				closeBtn := ui.ButtonBase(c.Key("rd-mobile-pip-close")).Size(24, 24).Shrink(0).Radius(12).
+					Center().Background(ch.pillBg).Label(tx.MobileRDPiPClose())
+				closeBtn.Children(func() {
+					kit.CloseIcon.View(c, 12, ch.fgMuted)
+				})
+				closeBtn.OnClick(func() {
+					kit.PlayTouchHapticLight(c)
+					r.ParkActiveToBackground()
+				})
 			})
 			r.renderMobilePiPPreviewCanvas(c, ch, tx, st)
 			r.renderMobilePiPActionStrip(c, ch, tx, st, hostLabel)

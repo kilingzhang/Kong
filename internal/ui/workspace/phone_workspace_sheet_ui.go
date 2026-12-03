@@ -108,7 +108,11 @@ func (w *Controller) RenderPhoneWorkspaceSheet(c *ui.Context, t *ui.Theme, p kit
 			bodyH = min(max(float32(300), winH*0.54), max(float32(240), maxSheetBodyH))
 		}
 
-		ui.Column(c.Key("phone-ws-body")).FillWidth().Height(bodyH).MinWidth(0).MinHeight(0).Clip().Children(func() {
+		body := ui.Column(c.Key("phone-ws-body")).FillWidth().Height(bodyH).MinWidth(0).MinHeight(0).Clip()
+		if bodyTab != kit.PhoneWSSideChat {
+			body.Radius(12).Border(0.5, p.Border).Background(p.Pane)
+		}
+		body.Children(func() {
 			switch bodyTab {
 			case kit.PhoneWSTerminal:
 				if !sync.open && w.PhoneShell.SplitTopKind == kit.MobileVSplitTerminal {
@@ -122,7 +126,7 @@ func (w *Controller) RenderPhoneWorkspaceSheet(c *ui.Context, t *ui.Theme, p kit
 			case kit.PhoneWSFiles:
 				w.renderPhoneWorkspaceFilesTab(c, t, p, m, win, chatBlk)
 			case kit.PhoneWSSideChat:
-				w.renderPhoneWorkspaceSideChatTab(c, p, tx, chatBlk, closeSheet)
+				w.renderPhoneWorkspaceSideChatTab(c, p, tx, chatBlk, bodyH, closeSheet)
 			default:
 				if !sync.open && w.PhoneShell.SplitTopKind == kit.MobileVSplitDiff {
 					ui.Box(c.Key("phone-ws-diff-handoff")).Fill()
@@ -130,7 +134,7 @@ func (w *Controller) RenderPhoneWorkspaceSheet(c *ui.Context, t *ui.Theme, p kit
 					if win != nil && chatBlk != nil && win.FocusedBlockID == diffBlk.ID {
 						win.FocusedBlockID = chatBlk.ID
 					}
-					w.host.GitPanelRenderBlock(c, t, p, m, diffBlk.ID, false, paneW)
+					w.host.GitPanelRenderBlock(c, t, p, m, diffBlk.ID, false, max(float32(260), paneW-2))
 				}
 			}
 		})
@@ -466,36 +470,44 @@ func (w *Controller) renderPhoneWorkspaceFilesTab(
 		rootLabel = tx.RpSurfaceFiles()
 	}
 
-	ui.Row(c.Key("phone-ws-files-bar-"+filesBlk.ID)).FillWidth().Height(32).Shrink(0).
-		Padding(0, 6).Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("phone-ws-files-bar-"+filesBlk.ID)).FillWidth().Height(38).Shrink(0).
+		Padding(0, 8, 0, 12).Gap(6).AlignItems(ui.Center).Background(p.SurfaceSubtle).Children(func() {
 		kit.ExplorerIcon.StandardView(c, p.Accent).Shrink(0)
 		ui.Text(c, rootLabel).FontSize(12.5).FontWeight(500).TextColor(tones.Secondary).
 			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 
 		hidIcon := kit.EyeIcon
 		hidTip := tx.ExplorerShowHidden()
+		hidTone := tones.Secondary
 		if filesBlk.ExplorerShowHidden {
 			hidIcon = kit.EyeSlashIcon
 			hidTip = tx.ExplorerHideHidden()
+			hidTone = p.Accent
 		}
-		hidBtn := ui.ButtonBase(c.Key("phone-ws-files-hid-"+filesBlk.ID)).Size(28, 28).Radius(6).Center().Shrink(0).
+		hidBtn := ui.ButtonBase(c.Key("phone-ws-files-hid-"+filesBlk.ID)).Size(32, 32).Radius(8).Center().Shrink(0).
 			Role(ui.RoleButton).Label(hidTip).Tooltip(hidTip)
-		if hidBtn.Pressed() {
+		if filesBlk.ExplorerShowHidden {
+			hidBtn.Background(p.AccentContainer)
+		} else if hidBtn.Pressed() {
 			hidBtn.Background(p.Pressed)
 		}
-		hidBtn.Children(func() { hidIcon.ActionView(c, tones.Secondary) })
+		hidBtn.Children(func() { hidIcon.ActionView(c, hidTone) })
 		hidBtn.OnClick(func() {
+			w.TouchHapticSelection(c)
 			filesBlk.ExplorerShowHidden = !filesBlk.ExplorerShowHidden
 			c.Services().Invalidate()
 		})
 
-		refBtn := ui.ButtonBase(c.Key("phone-ws-files-ref-"+filesBlk.ID)).Size(28, 28).Radius(6).Center().Shrink(0).
+		refBtn := ui.ButtonBase(c.Key("phone-ws-files-ref-"+filesBlk.ID)).Size(32, 32).Radius(8).Center().Shrink(0).
 			Role(ui.RoleButton).Label(tx.ExplorerRefresh()).Tooltip(tx.ExplorerRefresh())
 		if refBtn.Pressed() {
 			refBtn.Background(p.Pressed)
 		}
 		refBtn.Children(func() { kit.RefreshIcon.ActionView(c, tones.Secondary) })
-		refBtn.OnClick(func() { w.host.RefreshExplorerPane(filesBlk.ID) })
+		refBtn.OnClick(func() {
+			w.TouchHapticLight(c)
+			w.host.RefreshExplorerPane(filesBlk.ID)
+		})
 	})
 	ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
 	ui.Column(c.Key("phone-ws-files-tree-" + filesBlk.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Children(func() {
@@ -508,17 +520,37 @@ func (w *Controller) renderPhoneWorkspaceSideChatTab(
 	p kit.Palette,
 	tx locales.Messages,
 	chatBlk *kit.UIBlock,
+	bodyH float32,
 	closeSheet func(),
 ) {
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 	var sideChats []agentproto.Session
-	if chatBlk != nil && chatBlk.SessionID != "" {
-		sideChats = w.host.MobileSideChatsFor(chatBlk.SessionID)
+	disabledReason := ""
+	if chatBlk != nil {
+		if chatBlk.SessionID != "" {
+			sideChats = w.host.MobileSideChatsFor(chatBlk.SessionID)
+		}
+		disabledReason = strings.TrimSpace(w.host.SideChatDisabledReason(tx, chatBlk.ID))
 	}
 
 	ui.Scroll(c.Key("phone-ws-sidechat-scroll")).FillWidth().Grow(1).MinHeight(0).ScrollbarAxes(false, true).Children(func() {
 		if len(sideChats) == 0 {
-			kit.RenderFilePreviewEmptyCard(c, p, kit.AgentSideChatIcon, tx.MobileWSTabSideChat(), tx.MobileSideChatEmpty(), nil)
+			emptyBody := tx.MobileSideChatEmpty()
+			if disabledReason != "" {
+				emptyBody = disabledReason
+			}
+			if bodyH < 215 {
+				ui.Row(c.Key("phone-ws-sidechat-empty-compact")).FillWidth().Padding(10, 12).Radius(12).Gap(10).
+					AlignItems(ui.Center).Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
+					kit.AgentSideChatIcon.StandardView(c, p.Accent).Shrink(0)
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, tx.MobileWSTabSideChat()).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
+						ui.Text(c, emptyBody).FontSize(11.5).TextColor(p.Muted).LineHeight(1.35)
+					})
+				})
+				return
+			}
+			kit.RenderFilePreviewEmptyCard(c, p, kit.AgentSideChatIcon, tx.MobileWSTabSideChat(), emptyBody, nil)
 			return
 		}
 		ui.Column(c.Key("phone-ws-sidechat-list")).FillWidth().Padding(4, 0, 8, 0).Gap(8).Children(func() {
@@ -528,18 +560,23 @@ func (w *Controller) renderPhoneWorkspaceSideChatTab(
 				if title == "" {
 					title = tx.AgentSideChatFleeting()
 				}
+				status := strings.TrimSpace(sc.Status)
+				showRunning := strings.EqualFold(status, "running")
 				card := ui.Row(c.Key("phone-ws-sc-"+sc.ID)).FillWidth().Padding(10, 12).Radius(12).Gap(10).
 					AlignItems(ui.Center).Background(p.SurfaceSubtle).Border(0.5, p.Border)
 				card.Children(func() {
 					openBtn := ui.ButtonBase(c.Key("phone-ws-sc-open-"+sc.ID)).Grow(1).Shrink(1).MinWidth(0).
-						MinHeight(32).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
+						MinHeight(34).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
 						Role(ui.RoleButton).Label(title)
 					openBtn.Children(func() {
 						kit.AgentSideChatIcon.StandardView(c, p.Accent).Shrink(0)
 						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 							ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-							if status := strings.TrimSpace(sc.Status); status != "" {
-								ui.Text(c, status).FontSize(11).TextColor(p.Muted).SingleLine().Ellipsis("…")
+							if showRunning {
+								ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+									ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent).Shrink(0)
+									ui.Text(c, tx.MobileFilterRunning()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+								})
 							}
 						})
 					})
@@ -550,7 +587,7 @@ func (w *Controller) renderPhoneWorkspaceSideChatTab(
 					})
 
 					promoteBtn := ui.ButtonBase(c.Key("phone-ws-sc-promote-"+sc.ID)).
-						Height(30).Padding(0, 10).Radius(15).Center().Shrink(0).
+						Height(32).Padding(0, 11).Radius(16).Center().Shrink(0).
 						Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.28)).
 						Role(ui.RoleButton).Label(tx.MobileSideChatPromote())
 					kit.ApplyTouchPressScale(c, promoteBtn, 0.94, disableMotion)
@@ -569,7 +606,7 @@ func (w *Controller) renderPhoneWorkspaceSideChatTab(
 
 	submitSideChat := func() {
 		draft := strings.TrimSpace(w.PhoneShell.SideChatDraft)
-		if draft == "" || chatBlk == nil {
+		if draft == "" || chatBlk == nil || disabledReason != "" {
 			return
 		}
 		w.TouchHapticSelection(c)
@@ -578,29 +615,36 @@ func (w *Controller) renderPhoneWorkspaceSideChatTab(
 		c.Services().Invalidate()
 	}
 
+	canCompose := chatBlk != nil && disabledReason == ""
 	ui.Row(c.Key("phone-ws-sidechat-composer")).FillWidth().Shrink(0).Padding(6, 0, 2, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 		inBox := ui.Row(c.Key("phone-ws-sidechat-in-box")).Grow(1).MinWidth(0).MinHeight(38).
-			Padding(6, 10).Radius(12).AlignItems(ui.Center).
+			Padding(6, 12).Radius(19).AlignItems(ui.Center).
 			Background(p.SurfaceSubtle).Border(1, p.Border)
+		if !canCompose {
+			inBox.Opacity(0.62)
+		}
 		inBox.Children(func() {
 			in := ui.TextInputBase(c.Key("phone-ws-sidechat-input"), &w.PhoneShell.SideChatDraft).
 				Grow(1).MinWidth(0).FontSize(13.5).TextColor(p.Text).
 				Placeholder(tx.MobileSideChatInputPlaceholder()).PlaceholderColor(p.Tertiary).
-				Label(tx.MobileSideChatInputPlaceholder())
-			if in.Focused() {
+				Label(tx.MobileSideChatInputPlaceholder()).Disabled(!canCompose)
+			if canCompose && in.Focused() {
 				inBox.Border(1, p.Accent)
 			}
 			in.OnSubmit(submitSideChat)
 		})
 
-		canSend := chatBlk != nil && strings.TrimSpace(w.PhoneShell.SideChatDraft) != ""
+		canSend := canCompose && strings.TrimSpace(w.PhoneShell.SideChatDraft) != ""
 		sendBtn := ui.ButtonBase(c.Key("phone-ws-sidechat-send")).
-			Height(36).Padding(0, 14).Radius(18).Center().Shrink(0).
+			Height(38).Padding(0, 15).Radius(19).Center().Shrink(0).
 			Background(p.Accent).Role(ui.RoleButton).Label(tx.MobileSideChatSend()).Disabled(!canSend)
 		sendFg := p.AccentOnSolid
+		if sendFg.A == 0 {
+			sendFg = ui.RGB(255, 255, 255)
+		}
 		if !canSend {
 			sendBtn.Background(p.SurfaceSubtle).Border(0.5, p.Border)
-			sendFg = p.Tertiary
+			sendFg = p.Muted.Alpha(0.75)
 		}
 		kit.ApplyTouchPressScale(c, sendBtn, 0.94, disableMotion)
 		sendBtn.Children(func() {

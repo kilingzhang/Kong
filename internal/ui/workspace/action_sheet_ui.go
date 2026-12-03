@@ -149,12 +149,19 @@ func (w *Controller) RenderPhoneActionSheet(
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		}
+		hasAnyIcon := false
+		for _, raw := range items {
+			if !raw.Separator && raw.Icon != nil {
+				hasAnyIcon = true
+				break
+			}
+		}
 		ui.Scroll(c.Key(key+"-scroll")).FillWidth().Grow(1).MinHeight(0).ScrollbarAxes(false, true).Children(func() {
-			ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Gap(5).Children(func() {
+			ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Gap(4).Children(func() {
 				for idx, raw := range items {
 					item := raw
 					if item.Separator {
-						ui.Box(c).FillWidth().Height(0.5).Margin(3, 6).Background(p.Border).Shrink(0)
+						ui.Box(c).FillWidth().Height(0.5).Margin(3, 8).Background(p.Border).Shrink(0)
 						continue
 					}
 					rowBg := p.SurfaceSubtle
@@ -177,10 +184,10 @@ func (w *Controller) RenderPhoneActionSheet(
 					}
 
 					row := ui.ButtonBase(c.Key(key+"-item-"+strconv.Itoa(idx))).
-						FillWidth().MinHeight(46).Padding(8, 14).Radius(12).Gap(12).
+						FillWidth().MinHeight(44).Padding(7, 12).Radius(12).Gap(12).
 						AlignItems(ui.Center).Justify(ui.Start).
 						Background(rowBg).Border(0.5, rowBorder).
-						Label(item.Label).Disabled(item.Disabled)
+						Label(item.Label).AccessSelected(item.Checked).Disabled(item.Disabled)
 					if item.Disabled {
 						row.Opacity(0.45)
 					} else if row.Pressed() {
@@ -195,6 +202,8 @@ func (w *Controller) RenderPhoneActionSheet(
 								Background(iconBg).Children(func() {
 								item.Icon.StandardView(c, iconCol)
 							})
+						} else if hasAnyIcon {
+							ui.Box(c).Size(28, 28).Shrink(0)
 						}
 						if item.Subtitle != "" {
 							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {

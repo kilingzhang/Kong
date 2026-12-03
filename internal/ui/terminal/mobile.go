@@ -364,12 +364,61 @@ func (t *PaneTerminal) row(y int, theme *Theme) []ui.Span {
 			weight = 700
 		}
 		span := ui.Span{
-			Text: cell.Content, Color: fg, Background: bg, Weight: weight,
+			Text: normalizeMobileTerminalCellText(cell.Content), Color: fg, Background: bg, Weight: weight,
 			Italic: cell.Style.Attrs&uv.AttrItalic != 0, Underline: cell.Style.Underline != 0,
 		}
 		spans = append(spans, span)
 	}
 	return spans
+}
+
+func normalizeMobileTerminalCellText(s string) string {
+	asciiOnly := true
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			asciiOnly = false
+			break
+		}
+	}
+	if asciiOnly {
+		return s
+	}
+	changed := false
+	var b strings.Builder
+	for _, r := range s {
+		rep := r
+		switch r {
+		case '\ue0a0', '\uf126', '\uf418': // Powerline/NerdFont git branch
+			rep = '⎇'
+		case '\ue0a1': // Powerline LN
+			rep = 'ℓ'
+		case '\ue0a2', '\uf023': // Lock
+			rep = '⚿'
+		case '\ue0b0', '\ue0b4': // Powerline solid right divider
+			rep = '▸'
+		case '\ue0b1', '\ue0b5': // Powerline thin right divider
+			rep = '›'
+		case '\ue0b2', '\ue0b6': // Powerline solid left divider
+			rep = '◂'
+		case '\ue0b3', '\ue0b7': // Powerline thin left divider
+			rep = '‹'
+		default:
+			if (r >= 0xE000 && r <= 0xF8FF) || r >= 0xF0000 {
+				rep = '·'
+			}
+		}
+		if rep != r && !changed {
+			changed = true
+			b.Grow(len(s))
+		}
+		if changed {
+			b.WriteRune(rep)
+		}
+	}
+	if !changed {
+		return s
+	}
+	return b.String()
 }
 
 func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView) ui.Element {
@@ -455,7 +504,10 @@ func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView
 			v.RequestKeyboardFocus(c)
 		}
 
-		if touch {
+		_, _, safeBottom, _ := c.SafeArea()
+		termFocused := v.viewHandle.Focused(c)
+		kbElsewhere := safeBottom >= kit.KeyboardIMEThreshold && !termFocused && bounds.H > 0
+		if touch && !(bounds.H > 0 && bounds.H < 115 && !termFocused) && !kbElsewhere {
 			ctrl.renderTouchKeys(c, p, term, &v.viewHandle, v)
 		}
 		ui.TextInputBase(c.Key("term-input"), &term.input).Bind(&v.viewHandle).FocusBind(&v.Staging.focusBind, true).FillWidth().
@@ -506,7 +558,9 @@ func (t *PaneTerminal) textKey(key ui.TextKey) bool {
 }
 
 func (ctrl *Controller) renderTouchKeys(c *ui.Context, p kit.Palette, term *PaneTerminal, input *ui.Handle, v *BlockView) {
+	focused := input != nil && input.Focused(c)
 	ctrl.renderTouchAccessoryBar(c, p, &term.touch, touchBarActions{
+		Focused:  focused,
 		SendKey:  term.sendKey,
 		SendText: term.sendText,
 		Paste:    term.Paste,

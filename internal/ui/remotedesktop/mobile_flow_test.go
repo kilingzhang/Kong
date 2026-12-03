@@ -72,7 +72,7 @@ func TestMobileReturnPillAndInThreadPiPContinuity(t *testing.T) {
 		t.Fatalf("expected active PiP uncovering main window; pip=%v tier=%v covering=%v",
 			st.appLib.miniMonitor.active, st.residency.tier, r.IsCoveringMainWindow())
 	}
-	for _, want := range []string{"Studio M4", h.Msg().MobileRDPiPSendSnap(), h.Msg().MobileRDPiPExpand(), "×"} {
+	for _, want := range []string{"Studio M4", h.Msg().MobileRDPiPSendSnap(), h.Msg().MobileRDPiPExpand(), h.Msg().MobileRDPiPClose()} {
 		if !tt.HasText(want) {
 			t.Fatalf("in-thread PiP missing %q; texts=%v", want, tt.Texts())
 		}
@@ -138,7 +138,7 @@ func TestMobileReturnPillAndInThreadPiPContinuity(t *testing.T) {
 		t.Fatalf("re-enter PiP via return pill: %v", err)
 	}
 	tt.Frame()
-	if err := tt.Click("×"); err != nil {
+	if err := tt.Click(h.Msg().MobileRDPiPClose()); err != nil {
 		t.Fatalf("click PiP close button: %v", err)
 	}
 	tt.Frame()

@@ -637,83 +637,21 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 		ep.list.Selected = &ep.selected
 		ep.list.Label = func(i int) string { return rows[i].Name }
 		listEl := ui.List(c.Key("explorer-list-"+blk.ID), &ep.list, len(rows)).Grow(1).MinHeight(0).MinWidth(0)
-		if ex.host.UseTouchUI(c) && listEl.PullToRefresh(&ep.refresh) {
-			ep.refreshSeq++
-			ex.refreshExplorerPane(blk.ID)
-			if len(ep.loading) == 0 {
-				ep.refresh.Refreshing = false
+		if ex.host.UseTouchUI(c) {
+			listEl.Padding(3, 6)
+			if listEl.PullToRefresh(&ep.refresh) {
+				ep.refreshSeq++
+				ex.refreshExplorerPane(blk.ID)
+				if len(ep.loading) == 0 {
+					ep.refresh.Refreshing = false
+				}
 			}
 		}
 		listEl.
 			Rows(func(row ui.ListRow) {
-				r := rows[row.Index]
-				tone := p.Text
-				if r.Hidden {
-					tone = p.Muted
-				}
-				if r.IsLoading || r.IsEmpty || r.IsTruncated || r.IsError {
-					tone = p.Tertiary
-				}
-				rowH := float32(explorerRowHeight)
-				nameFontSize := float32(12)
-				if ex.host.UseTouchUI(row.Context) {
-					rowH = max(rowH, 44)
-					nameFontSize = 13.5
-				}
-				indent := 8 + float32(min(r.Depth, 8))*14
-				rowEl := ui.Row(row.Context.Key("explorer-row-"+r.Key)).FillWidth().Height(rowH).
-					Padding(0, 10, 0, indent).Gap(6).AlignItems(ui.Center).MinWidth(0)
-				interactiveRow := !r.IsLoading && !r.IsEmpty && !r.IsError && !r.IsTruncated
-				if row.Selected() {
-					rowEl.Background(p.Selected)
-				} else if interactiveRow && !ex.host.UseTouchUI(row.Context) && row.Hovered() {
-					rowEl.Background(p.Hover)
-				}
-				rowEl.Children(func() {
-					if r.IsDir {
-						targetDeg := float32(0)
-						if blk.ExplorerExpanded[r.Path] {
-							targetDeg = 90
-						}
-						deg := targetDeg
-						if !ex.host.MotionDisabled(row.Context) && !row.Context.Instant() {
-							deg = rowEl.AnimateTo("exp-chev", targetDeg, ui.Animation{Duration: 150 * time.Millisecond, Ease: kit.PixelEaseOut})
-						}
-						kit.RenderDisclosureChevron(row.Context, 12, 0.70, deg, p.Muted)
-					} else {
-						ui.Box(row.Context).Width(12).Shrink(0)
-					}
-					if r.IsDir {
-						kit.FolderIcon.StandardView(row.Context, p.Muted)
-					} else if !r.IsLoading && !r.IsEmpty && !r.IsError {
-						kit.FilePreviewIconForPath(r.Path).StandardView(row.Context, p.Muted)
-					} else if r.IsError {
-						kit.StatusErrorIcon.StandardView(row.Context, p.Danger)
-					} else {
-						ui.Box(row.Context).Size(kit.UIIconSize, kit.UIIconSize).Shrink(0)
-					}
-					nameCol := ui.Column(row.Context).Grow(1).MinWidth(0).Children(func() {
-						ui.Text(row.Context, r.Name).Font(ex.host.UIFontFamily()).FontSize(nameFontSize).TextColor(tone).SingleLine().Ellipsis("…")
-						if r.IsError && r.Message != "" {
-							ui.Text(row.Context, r.Message).FontSize(10).TextColor(p.Danger).SingleLine().Ellipsis("…")
-						}
-					})
-					_ = nameCol
-					if r.IsDir && !r.IsLoading && !r.IsEmpty && !r.IsError {
-						if r.ChildCount > 0 {
-							ui.Text(row.Context, strconv.Itoa(r.ChildCount)).Font(ex.host.MonoFontFamily()).FontSize(10).TextColor(p.Tertiary).SingleLine()
-						}
-					} else if !r.IsDir && !r.IsLoading && !r.IsEmpty && !r.IsError {
-						ui.Text(row.Context, kit.FormatByteSize(r.Size)).Font(ex.host.MonoFontFamily()).FontSize(10).TextColor(p.Tertiary).SingleLine()
-					}
+				ex.renderExplorerRow(c, row, p, explorerRowRenderArgs{
+					blk: blk, ep: ep, root: root, rows: rows, item: rows[row.Index],
 				})
-				if !interactiveRow {
-					return
-				}
-				if rowEl.RowClicked() {
-					ex.host.TouchHapticSelection(c)
-					ex.activateExplorerRow(c, blk, ep, root, rows, row.Index)
-				}
 			})
 		if listEl.Submitted() {
 			ex.activateExplorerRow(c, blk, ep, root, rows, ep.selected)
@@ -737,4 +675,94 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 			ui.Box(c).Grow(1)
 		})
 	})
+}
+
+type explorerRowRenderArgs struct {
+	blk  *BlockRef
+	ep   *explorerPane
+	root string
+	rows []explorerRow
+	item explorerRow
+}
+
+func (ex *Controller) renderExplorerRow(c *ui.Context, row ui.ListRow, p kit.Palette, a explorerRowRenderArgs) {
+	blk, ep, root, rows, r := a.blk, a.ep, a.root, a.rows, a.item
+	tone := p.Text
+	if r.Hidden {
+		tone = p.Muted
+	}
+	if r.IsLoading || r.IsEmpty || r.IsTruncated || r.IsError {
+		tone = p.Tertiary
+	}
+	rowH := float32(explorerRowHeight)
+	nameFontSize := float32(12)
+	if ex.host.UseTouchUI(row.Context) {
+		rowH = max(rowH, 44)
+		nameFontSize = 13.5
+	}
+	indent := 8 + float32(min(r.Depth, 8))*14
+	rowEl := ui.Row(row.Context.Key("explorer-row-"+r.Key)).FillWidth().Height(rowH).
+		Padding(0, 10, 0, indent).Gap(6).AlignItems(ui.Center).MinWidth(0)
+	interactiveRow := !r.IsLoading && !r.IsEmpty && !r.IsError && !r.IsTruncated
+	selectedRow := row.Selected()
+	iconTone := p.Muted
+	countTone := p.Tertiary
+	nameWeight := 400
+	if selectedRow {
+		rowEl.Background(p.AccentContainer)
+		if ex.host.UseTouchUI(row.Context) {
+			rowEl.Radius(8)
+		}
+		tone = p.AccentOnContainer
+		iconTone = p.Accent
+		countTone = p.AccentOnContainer.Alpha(0.72)
+		nameWeight = 500
+	} else if interactiveRow && !ex.host.UseTouchUI(row.Context) && row.Hovered() {
+		rowEl.Background(p.Hover)
+	}
+	rowEl.Children(func() {
+		if r.IsDir {
+			targetDeg := float32(0)
+			if blk.ExplorerExpanded[r.Path] {
+				targetDeg = 90
+			}
+			deg := targetDeg
+			if !ex.host.MotionDisabled(row.Context) && !row.Context.Instant() {
+				deg = rowEl.AnimateTo("exp-chev", targetDeg, ui.Animation{Duration: 150 * time.Millisecond, Ease: kit.PixelEaseOut})
+			}
+			kit.RenderDisclosureChevron(row.Context, 12, 0.70, deg, iconTone)
+		} else {
+			ui.Box(row.Context).Width(12).Shrink(0)
+		}
+		if r.IsDir {
+			kit.FolderIcon.StandardView(row.Context, iconTone)
+		} else if !r.IsLoading && !r.IsEmpty && !r.IsError {
+			kit.FilePreviewIconForPath(r.Path).StandardView(row.Context, iconTone)
+		} else if r.IsError {
+			kit.StatusErrorIcon.StandardView(row.Context, p.Danger)
+		} else {
+			ui.Box(row.Context).Size(kit.UIIconSize, kit.UIIconSize).Shrink(0)
+		}
+		nameCol := ui.Column(row.Context).Grow(1).MinWidth(0).Children(func() {
+			ui.Text(row.Context, r.Name).Font(ex.host.UIFontFamily()).FontSize(nameFontSize).FontWeight(nameWeight).TextColor(tone).SingleLine().Ellipsis("…")
+			if r.IsError && r.Message != "" {
+				ui.Text(row.Context, r.Message).FontSize(10).TextColor(p.Danger).SingleLine().Ellipsis("…")
+			}
+		})
+		_ = nameCol
+		if r.IsDir && !r.IsLoading && !r.IsEmpty && !r.IsError {
+			if r.ChildCount > 0 {
+				ui.Text(row.Context, strconv.Itoa(r.ChildCount)).Font(ex.host.MonoFontFamily()).FontSize(10.5).TextColor(countTone).SingleLine()
+			}
+		} else if !r.IsDir && !r.IsLoading && !r.IsEmpty && !r.IsError {
+			ui.Text(row.Context, kit.FormatByteSize(r.Size)).Font(ex.host.MonoFontFamily()).FontSize(10.5).TextColor(countTone).SingleLine()
+		}
+	})
+	if !interactiveRow {
+		return
+	}
+	if rowEl.RowClicked() {
+		ex.host.TouchHapticSelection(c)
+		ex.activateExplorerRow(c, blk, ep, root, rows, row.Index)
+	}
 }

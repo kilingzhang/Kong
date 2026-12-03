@@ -43,8 +43,8 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 		rowH = min(rowH, float32(36))
 	}
 	navH := topInset + rowH
-	leftPad := max(float32(4), max(vp.SafeLeft, float32(bar.Left))+4)
-	rightPad := max(float32(8), max(vp.SafeRight, float32(bar.Right))+8)
+	leftPad := max(float32(8), max(vp.SafeLeft, float32(bar.Left))+6)
+	rightPad := max(float32(10), max(vp.SafeRight, float32(bar.Right))+8)
 
 	navRow := ui.Row(c.Key("phone-thread-nav-bar")).FillWidth().Height(navH).Shrink(0).
 		Padding(topInset, rightPad, 0, leftPad).Gap(4).AlignItems(ui.Center)
@@ -298,7 +298,7 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 	}
 	titleBtn := ui.ButtonBase(c.Key("phone-thread-nav-title-"+blkKey)).
 		Grow(1).Shrink(1).MinWidth(0).MinHeight(38).Padding(2, 6).Radius(8).
-		Center().Role(ui.RoleButton).Label(meta.sessTitle)
+		AlignItems(ui.Center).Justify(ui.Start).Role(ui.RoleButton).Label(meta.sessTitle)
 	if titleBtn.Pressed() {
 		titleBtn.Background(p.Pressed)
 	} else if kit.TouchHover(c, titleBtn) {
@@ -306,7 +306,7 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 	}
 	kit.ApplyTouchPressScale(c, titleBtn, 0.97, disableMotion)
 	titleBtn.Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(1).AlignItems(ui.Center).Clip().Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(1).AlignItems(ui.Start).Clip().Children(func() {
 			ui.Text(c, meta.sessTitle).FontSize(14.5).FontWeight(600).TextColor(p.Text).
 				SingleLine().Ellipsis("…").MaxWidthPercent(100)
 			if meta.subtitle != "" {
@@ -408,12 +408,11 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			if targetBlk == nil {
 				continue
 			}
-			lbl := w.BlockTitle(tx, targetBlk)
-			if targetID == focusedID {
-				lbl = "✓ " + lbl
-			}
+			ic := w.phonePaneIcon(targetBlk)
 			items = append(items, kit.ActionSheetItem{
-				Label: lbl,
+				Label:   w.BlockTitle(tx, targetBlk),
+				Icon:    &ic,
+				Checked: targetID == focusedID,
 				Run: func() {
 					win.FocusedBlockID = targetID
 					if win.ZoomedBlockID != "" && win.ZoomedBlockID != targetID {
@@ -424,15 +423,27 @@ func (w *Controller) buildPhoneNavOverflowActions(
 				},
 			})
 		}
+		if len(items) > 0 {
+			items = append(items, kit.ActionSheetItem{Separator: true})
+		}
 	}
 	if wl != nil && win != nil && layer != nil && blk != nil {
+		if ctxItems := w.buildPhoneFocusedPaneOverflowActions(tx, blk); len(ctxItems) > 0 {
+			items = append(items, ctxItems...)
+			items = append(items, kit.ActionSheetItem{Separator: true})
+		}
 		peerSplitPct := float32(50)
 		if w.host.InterfacePrefs().GoldenSplits {
 			peerSplitPct = kit.GoldenSplitPct
 		}
+		splitH := kit.SplitHorizontal
+		splitV := kit.SplitVertical
+		termIc := kit.TerminalIcon
+		expIc := kit.ExplorerIcon
 		items = append(items,
 			kit.ActionSheetItem{
 				Label: tx.LayoutSplitH(),
+				Icon:  &splitH,
 				Run: func() {
 					wl.SplitBlockWithPercent(blk.ID, "horizontal", kit.BlockKindAgentChat, peerSplitPct)
 					if w.host.InterfacePrefs().AutoBalance && !w.host.InterfacePrefs().GoldenSplits {
@@ -443,6 +454,7 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			},
 			kit.ActionSheetItem{
 				Label: tx.LayoutSplitV(),
+				Icon:  &splitV,
 				Run: func() {
 					wl.SplitBlockWithPercent(blk.ID, "vertical", kit.BlockKindAgentChat, peerSplitPct)
 					if w.host.InterfacePrefs().AutoBalance && !w.host.InterfacePrefs().GoldenSplits {
@@ -453,6 +465,7 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			},
 			kit.ActionSheetItem{
 				Label: tx.LayoutSplitTerminal(),
+				Icon:  &termIc,
 				Run: func() {
 					newID := wl.SplitBlockWithPercent(blk.ID, "horizontal", kit.BlockKindTerminal, kit.GoldenSplitPct)
 					if newID != "" {
@@ -464,50 +477,66 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			},
 			kit.ActionSheetItem{
 				Label: tx.LayoutSplitExplorer(),
+				Icon:  &expIc,
 				Run:   func() { w.host.OpenExplorerInWorkspace(blk.ID, "") },
 			},
 		)
 		if blk.SessionID != "" {
 			if w.host.SideChatDisabledReason(tx, blk.ID) == "" {
+				scIc := kit.AgentSideChatIcon
 				items = append(items, kit.ActionSheetItem{
 					Label: tx.AgentSideChatNew(),
+					Icon:  &scIc,
 					Run:   func() { w.host.StartSideChat(blk.ID, "") },
 				})
 			}
 			if w.host.SessionHasSwarmBoard(blk.SessionID) {
+				swarmIc := kit.AgentCollabIcon
 				items = append(items, kit.ActionSheetItem{
 					Label: tx.SwarmBoardOpenTooltip(),
+					Icon:  &swarmIc,
 					Run:   func() { w.host.EnsureSwarmBoardSplitOpen(blk.ID, blk.SessionID) },
 				})
 			}
+			refIc := kit.RefreshIcon
 			items = append(items, kit.ActionSheetItem{
 				Label: tx.WorkspaceForceRefreshTooltip(),
+				Icon:  &refIc,
 				Run:   func() { w.host.ForceRefreshSession(blk.SessionID) },
 			})
 		}
 		if layer.Kind == kit.LayerKindTiled {
+			floatIc := kit.LayerFloating
 			items = append(items, kit.ActionSheetItem{
 				Label: tx.LayoutAddFloat(),
+				Icon:  &floatIc,
 				Run:   func() { w.FloatBlockToNewLayer(wl, blk) },
 			})
 		}
 		if !isSingleInLayer {
+			swapIc := kit.SwapIcon
 			items = append(items, kit.ActionSheetItem{
 				Label: tx.LayoutSwapNext(),
+				Icon:  &swapIc,
 				Run:   func() { wl.SwapWithNext(blk.ID) },
 			})
 		}
 		zoomLabel := tx.LayoutZoom()
+		zoomIc := kit.ZoomIcon
 		if win.ZoomedBlockID == blk.ID {
 			zoomLabel = tx.LayoutUnzoom()
+			zoomIc = kit.UnzoomIcon
 		}
 		if !isSingleInLayer || win.ZoomedBlockID == blk.ID {
 			items = append(items, kit.ActionSheetItem{
 				Label: zoomLabel,
+				Icon:  &zoomIc,
 				Run:   func() { wl.ToggleZoom(blk.ID) },
 			})
 		}
-		if !(layer.Kind == kit.LayerKindTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1) {
+		canClose := !(layer.Kind == kit.LayerKindTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1)
+		if canClose {
+			items = append(items, kit.ActionSheetItem{Separator: true})
 			closeIc := kit.CloseIcon
 			items = append(items, kit.ActionSheetItem{
 				Label:       tx.LayoutClosePane(),
@@ -521,9 +550,77 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			})
 		}
 	}
+	items = append(items, kit.ActionSheetItem{Separator: true})
+	searchIc := kit.SearchIcon
 	items = append(items, kit.ActionSheetItem{
 		Label: tx.PaletteTitle(),
+		Icon:  &searchIc,
 		Run:   func() { w.host.OpenQuickPalette(false) },
 	})
 	return items
+}
+
+func (w *Controller) buildPhoneFocusedPaneOverflowActions(tx locales.Messages, blk *kit.UIBlock) []kit.ActionSheetItem {
+	if w == nil || blk == nil {
+		return nil
+	}
+	switch blk.Kind {
+	case kit.BlockKindTerminal:
+		findIc := kit.SearchIcon
+		clearIc := w.host.TerminalClearIcon()
+		return []kit.ActionSheetItem{
+			{
+				Label: tx.TerminalActionFind(),
+				Icon:  &findIc,
+				Run:   func() { w.host.TerminalOpenFind(blk.ID) },
+			},
+			{
+				Label: tx.TerminalActionClear(),
+				Icon:  &clearIc,
+				Run:   func() { w.host.TerminalClearBlock(blk.ID, blk.TerminalID) },
+			},
+		}
+	case kit.BlockKindExplorer:
+		hidIc := kit.EyeIcon
+		hidLbl := tx.ExplorerShowHidden()
+		if blk.ExplorerShowHidden {
+			hidIc = kit.EyeSlashIcon
+			hidLbl = tx.ExplorerHideHidden()
+		}
+		refIc := kit.RefreshIcon
+		return []kit.ActionSheetItem{
+			{
+				Label:   hidLbl,
+				Icon:    &hidIc,
+				Checked: blk.ExplorerShowHidden,
+				Run: func() {
+					blk.ExplorerShowHidden = !blk.ExplorerShowHidden
+					w.host.InvalidateAllWindows()
+				},
+			},
+			{
+				Label: tx.ExplorerRefresh(),
+				Icon:  &refIc,
+				Run:   func() { w.host.RefreshExplorerPane(blk.ID) },
+			},
+		}
+	case kit.BlockKindGitChanges:
+		wrapIc := kit.WrapLinesIcon
+		refIc := kit.RefreshIcon
+		return []kit.ActionSheetItem{
+			{
+				Label:   tx.FilePreviewToggleWrap(),
+				Icon:    &wrapIc,
+				Checked: w.host.GitPanelSoftWrap(blk.ID),
+				Run:     func() { w.host.GitPanelToggleSoftWrap(blk.ID) },
+			},
+			{
+				Label: tx.ExplorerRefresh(),
+				Icon:  &refIc,
+				Run:   func() { w.host.GitPanelRefreshPane(blk.ID, true) },
+			},
+		}
+	default:
+		return nil
+	}
 }

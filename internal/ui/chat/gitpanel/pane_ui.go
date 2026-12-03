@@ -196,7 +196,12 @@ func (c *Controller) computeSplitGeometry(ctx *ui.Context, rc *renderCtx) {
 func (c *Controller) renderSummaryBar(ctx *ui.Context, rc *renderCtx) {
 	t, p, tx, tones, surf := rc.t, rc.p, rc.tx, rc.tones, rc.surf
 	blockID, gp, disableMotion := rc.blockID, rc.gp, rc.disableMotion
-	ui.Row(ctx.Key("changes-bar-"+blockID)).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+	touchUI := c.host.UseTouchUI(ctx)
+	barPadY, barPadX, barGap := float32(8), float32(12), float32(8)
+	if touchUI && kit.IsPhoneWorkspace(ctx) {
+		barPadY, barPadX, barGap = 7, 10, 6
+	}
+	ui.Row(ctx.Key("changes-bar-"+blockID)).FillWidth().Padding(barPadY, barPadX).Gap(barGap).AlignItems(ui.Center).Children(func() {
 		effBase := gp.Summary.EffectiveBase
 		if effBase == "" {
 			effBase = gp.BaseRef
@@ -208,22 +213,24 @@ func (c *Controller) renderSummaryBar(ctx *ui.Context, rc *renderCtx) {
 		if effBase == "HEAD" {
 			baseDisplay = tx.GitChangesBaseHead()
 		}
-		touchUI := c.host.UseTouchUI(ctx)
 		c.renderBaseSelector(ctx, rc, effBase, baseDisplay)
 
 		ui.Text(ctx, tx.FilePreviewPatchFiles(gp.Summary.ChangedFiles)).FontSize(11.5).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
 		ui.Text(ctx, "+"+kit.FormatGitStatCount(gp.Summary.TotalAdditions)).FontSize(11.5).FontWeight(500).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
 		ui.Text(ctx, "-"+kit.FormatGitStatCount(gp.Summary.TotalDeletions)).FontSize(11.5).FontWeight(500).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
-		ui.Box(ctx).Grow(1)
+		ui.Box(ctx).Grow(1).MinWidth(0)
 
 		if gp.SummaryLoading {
 			kit.RenderPixelOrbitSpinner(ctx, 12, t.Dark, p, disableMotion)
 		}
 
-		if c.host.IsRightPanelSubBlock(blockID) {
+		if c.host.IsRightPanelSubBlock(blockID) || kit.IsPhoneWorkspace(ctx) {
 			tbBtnSize := float32(22)
 			if touchUI {
-				tbBtnSize = 38
+				tbBtnSize = 36
+				if kit.IsPhoneWorkspace(ctx) {
+					tbBtnSize = 32
+				}
 			}
 			wrapTone := tones.Secondary
 			if gp.SoftWrap {

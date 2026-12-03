@@ -77,7 +77,7 @@ func TestTerminalTouchAccessoryBar(t *testing.T) {
 	}
 	// Scroll ScrollHorizontal bar rightward (+dx) to reveal arrow/symbol/Paste/Cols/Dismiss keys.
 	tt.Move(160, 24)
-	tt.Scroll(160, 24, 240, 0)
+	tt.Scroll(160, 24, 270, 0)
 	tt.Frame()
 	for _, label := range []string{"↓", "←", "→", "/", "-", "|"} {
 		if err := tt.Click(label); err != nil {

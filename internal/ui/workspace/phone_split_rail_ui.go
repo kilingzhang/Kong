@@ -44,13 +44,15 @@ func (w *Controller) RenderPhoneSplitPaneRail(c *ui.Context, t *ui.Theme, p kit.
 	surf := w.host.AgentSurfaces(t, p)
 
 	rail := ui.Row(c.Key("phone-split-rail")).FillWidth().Height(36).Shrink(0).
-		Padding(0, 8).Gap(6).AlignItems(ui.Center)
+		Padding(0, 12).Gap(6).AlignItems(ui.Center)
 	rail.Children(func() {
 		ui.Box(c.Key("phone-split-rail-hairline")).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).
 			Background(p.Border.Alpha(0.65)).IgnoreInput(true)
 
-		ui.Scroll(c.Key("phone-split-rail-scroll")).Grow(1).Shrink(1).MinWidth(0).FillHeight().
-			TrackScroll(&w.PhoneShell.SplitRailScroll).ScrollbarAxes(true, false).Children(func() {
+		railScroll := ui.ScrollHorizontal(c.Key("phone-split-rail-scroll")).Grow(1).Shrink(1).MinWidth(0).FillHeight().
+			TrackScroll(&w.PhoneShell.SplitRailScroll)
+		kit.ApplyHorizontalScrollFadeMask(railScroll, &w.PhoneShell.SplitRailScroll)
+		railScroll.Children(func() {
 			ui.Row(c.Key("phone-split-rail-track")).FillHeight().Gap(6).AlignItems(ui.Center).Children(func() {
 				for _, entry := range items {
 					w.renderPhoneSplitRailItem(c, p, tx, entry, surf.SegmentTrackBg, disableMotion)
@@ -134,7 +136,7 @@ func (w *Controller) collectPhoneSplitRailItems(
 			items = append(items, phoneSplitRailItem{
 				key:     "blk-" + rpID,
 				label:   w.BlockTitle(tx, rpBlk),
-				icon:    w.BlockIcon(rpBlk),
+				icon:    w.phonePaneIcon(rpBlk),
 				active:  win.FocusedBlockID == rpID,
 				onTap:   func() { w.focusPhoneSplitLeaf(c, wl, win, rpID) },
 				onClose: onClose,
@@ -187,7 +189,7 @@ func (w *Controller) collectPhoneSplitRailItems(
 		items = append(items, phoneSplitRailItem{
 			key:    "blk-" + blockID,
 			label:  w.BlockTitle(tx, blk),
-			icon:   w.BlockIcon(blk),
+			icon:   w.phonePaneIcon(blk),
 			active: win.FocusedBlockID == blockID,
 			onTap: func() {
 				w.focusPhoneSplitLeaf(c, wl, win, blockID)

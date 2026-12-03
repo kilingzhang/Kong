@@ -188,12 +188,12 @@ func ApplyMarkdownTableTheme(th *markdown.Theme, dark bool, text, border ui.Colo
 	switch {
 	case compactExcerpt:
 		th.TableRadius = 7
-		th.TableCellPadding = [2]float32{0.50, 0.34}
-		th.TableMaxColumn = 13.5
+		th.TableCellPadding = [2]float32{0.46, 0.34}
+		th.TableMaxColumn = 10.5
 	case compactViewport:
 		th.TableRadius = 8
-		th.TableCellPadding = [2]float32{0.62, 0.44}
-		th.TableMaxColumn = 14.5
+		th.TableCellPadding = [2]float32{0.44, 0.38}
+		th.TableMaxColumn = 8.4
 	default:
 		th.TableCellPadding = [2]float32{0.95, 0.72}
 		th.TableMaxColumn = 18

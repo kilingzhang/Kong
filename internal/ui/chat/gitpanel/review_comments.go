@@ -66,6 +66,9 @@ type DiffRowCommentsArgs struct {
 	Row           kit.DiffRow
 	Rendered      map[string]bool
 	DisableMotion bool
+	ViewportW     float32
+	ScrollX       float32
+	SoftWrap      bool
 }
 
 // ReviewBottomBarArgs configures rendering the pending review action bar.
@@ -335,7 +338,16 @@ func (c *Controller) renderDiffRowInlineComments(ctx *ui.Context, args DiffRowCo
 	}
 	for _, cm := range comments {
 		item := cm
-		ui.Row(ctx.Key("diff-rc-"+item.ID)).FillWidth().Padding(4, 10, 4, 16).Children(func() {
+		cardRow := ui.Row(ctx.Key("diff-rc-"+item.ID)).Padding(4, 10)
+		if !args.SoftWrap && args.ViewportW > 80 {
+			cardRow.Width(args.ViewportW)
+			if args.ScrollX != 0 {
+				cardRow.Translate(args.ScrollX, 0)
+			}
+		} else {
+			cardRow.FillWidth().Padding(4, 10, 4, 16)
+		}
+		cardRow.Children(func() {
 			ui.Column(ctx).Grow(1).MinWidth(0).Padding(8, 10).Radius(10).Gap(4).
 				Background(p.AccentContainer.Alpha(0.32)).Border(0.75, p.Accent.Alpha(0.38)).Children(func() {
 				ui.Row(ctx).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
@@ -381,7 +393,7 @@ func (c *Controller) renderReviewBottomBar(ctx *ui.Context, args ReviewBottomBar
 	}
 	vp := c.host.Viewport()
 	padBot := float32(10)
-	if vp.DockedComposer && !vp.KeyboardOpen && vp.HWBottom > 0 {
+	if !kit.IsPhoneWorkspace(ctx) && vp.DockedComposer && !vp.KeyboardOpen && vp.HWBottom > 0 {
 		padBot += vp.HWBottom
 	}
 	ui.Row(ctx.Key("diff-review-bar-"+blockID)).FillWidth().Padding(8, 12, padBot, 12).Gap(8).
@@ -417,73 +429,97 @@ func (c *Controller) renderReviewBottomBar(ctx *ui.Context, args ReviewBottomBar
 func (c *Controller) renderReviewEditorModal(ctx *ui.Context, args ReviewEditorModalArgs) {
 	p, tones, tx, blockID := args.Palette, args.Tones, args.Tx, args.BlockID
 	st := &c.Review
+	disableMotion := c.host.MotionDisabled(ctx)
+	sheet := kit.IsPhoneWorkspace(ctx)
+	if sheet {
+		sheetKey := "diff-review-" + blockID
+		openForBlock := st.EditorOpen && st.editorBlockID == blockID
+		if !openForBlock && !kit.PhoneSheetShown(ctx, sheetKey) {
+			return
+		}
+		kit.PhonePopoverOrSheet(ctx, ui.Element{}, kit.PhonePopoverSheetOpts{
+			Key:       sheetKey,
+			Open:      &openForBlock,
+			Title:     tx.GitReviewAddCommentTitle(),
+			SheetBg:   p.SurfaceRaised,
+			BorderCol: p.Border,
+		}, func(_ ui.Element, _ bool) {
+			ui.Column(ctx).FillWidth().Padding(4, 2, 4, 2).Gap(10).Children(func() {
+				c.renderReviewEditorBody(ctx, p, tones, tx, disableMotion)
+			})
+		})
+		if st.editorBlockID == blockID && st.EditorOpen && !openForBlock {
+			st.EditorOpen = false
+		}
+		return
+	}
 	if !st.EditorOpen || st.editorBlockID != blockID {
 		return
 	}
-	disableMotion := c.host.MotionDisabled(ctx)
-	sheet := kit.IsPhoneWorkspace(ctx)
-	vp := c.host.Viewport()
-	backdrop := ui.Box(ctx.Key("diff-review-backdrop-" + blockID)).Absolute().Fill().ZIndex(36)
-	backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
-	backdrop.Children(func() {
-		dismiss := ui.ButtonBase(ctx.Key("diff-review-dismiss-" + blockID)).Absolute().Fill().Label(tx.AgentReqCancel())
-		dismiss.OnClick(func() { st.EditorOpen = false })
-		var panel ui.Element
-		if sheet {
-			panel = ui.Column(ctx.Key("diff-review-panel-"+blockID)).Absolute().Left(0).Right(0).Bottom(0).
-				Radius(20, 20, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(p.Border).
-				Padding(18, 16, max(float32(16), vp.HWBottom+12), 16).Gap(10)
-			kit.ApplyMobileSheetGlass(ctx, panel, p.SurfaceRaised)
-		} else {
-			panel = ui.Column(ctx.Key("diff-review-panel-"+blockID)).Absolute().TopPercent(50).LeftPercent(50).
+	ui.Overlay(ctx, func() {
+		backdrop := ui.Box(ctx.Key("diff-review-backdrop-" + blockID)).Absolute().Fill().ZIndex(36)
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
+		backdrop.Children(func() {
+			dismiss := ui.ButtonBase(ctx.Key("diff-review-dismiss-" + blockID)).Absolute().Fill().Label(tx.AgentReqCancel())
+			dismiss.OnClick(func() { st.EditorOpen = false })
+			panel := ui.Column(ctx.Key("diff-review-panel-"+blockID)).Absolute().TopPercent(50).LeftPercent(50).
 				TranslatePercent(-50, -50).Width(420).MaxWidthPercent(92).Radius(14).
 				Background(p.SurfaceRaised).Border(1, p.Border).Padding(16).Gap(10).
 				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.28))
-		}
-		if c.host.BindAdaptiveSheetGesture(ctx, backdrop, panel, AdaptiveSheetGestureOpts{
-			Key:         "diff-review-" + blockID,
-			Sheet:       sheet,
-			Open:        &st.EditorOpen,
-			OnDismiss:   func() { st.EditorOpen = false },
-			BaseAlpha:   0.36,
-			BorderColor: p.Border,
-		}) {
-			return
-		}
-		panel.Children(func() {
-			ui.Row(ctx).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(ctx, tx.GitReviewAddCommentTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
-				kit.AgentReqPillBadge(ctx, p.AccentContainer, ui.Color{}, p.AccentOnContainer, reviewLineRangeLabel(st.editorStart, st.editorEnd), false)
+			if c.host.BindAdaptiveSheetGesture(ctx, backdrop, panel, AdaptiveSheetGestureOpts{
+				Key:         "diff-review-" + blockID,
+				Sheet:       false,
+				Open:        &st.EditorOpen,
+				OnDismiss:   func() { st.EditorOpen = false },
+				BaseAlpha:   0.36,
+				BorderColor: p.Border,
+			}) {
+				return
+			}
+			panel.Children(func() {
+				c.renderReviewEditorBody(ctx, p, tones, tx, disableMotion)
 			})
-			monoFont := c.host.MonoFontFamily()
-			ui.Text(ctx, st.editorFile).Font(monoFont).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-			if st.editorSnippet != "" {
-				ui.Box(ctx).FillWidth().Padding(6, 8).Radius(7).Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
-					ui.Text(ctx, st.editorSnippet).Font(monoFont).FontSize(11.5).TextColor(p.Text).SingleLine().Ellipsis("…")
-				})
-			}
-			if st.editorMaxLine > st.editorStart {
-				c.renderReviewEditorRangeStepper(ctx, tones, tx, p, monoFont)
-			}
-
-			input := ui.TextAreaBase(ctx.Key("diff-rc-draft-input"), &st.EditorDraft).
-				FillWidth().Lines(3, 6).Padding(10, 12).Radius(10).
-				Background(p.SurfaceSubtle).Border(0.75, p.Border).
-				FontSize(14).LineHeight(1.4).TextColor(p.Text).
-				Placeholder(tx.GitReviewCommentPlaceholder()).Label(tx.GitReviewCommentPlaceholder()).
-				AutoFocus()
-			input.Changed()
-
-			c.renderReviewEditorActions(ctx, p, tones, tx, disableMotion)
 		})
 	})
 }
 
-func (c *Controller) renderReviewEditorRangeStepper(ctx *ui.Context, tones kit.AgentTones, tx locales.Messages, p kit.Palette, monoFont string) {
+func (c *Controller) renderReviewEditorBody(ctx *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, disableMotion bool) {
 	st := &c.Review
 	ui.Row(ctx).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(ctx, tx.GitReviewAddCommentTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
+		kit.AgentReqPillBadge(ctx, p.AccentContainer, ui.Color{}, p.AccentOnContainer, reviewLineRangeLabel(st.editorStart, st.editorEnd), false)
+	})
+	monoFont := c.host.MonoFontFamily()
+	ui.Text(ctx, st.editorFile).Font(monoFont).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+	if st.editorSnippet != "" {
+		ui.Box(ctx).FillWidth().Padding(6, 8).Radius(7).Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
+			ui.Text(ctx, st.editorSnippet).Font(monoFont).FontSize(11.5).TextColor(p.Text).SingleLine().Ellipsis("…")
+		})
+	}
+	if st.editorMaxLine > st.editorStart {
+		c.renderReviewEditorRangeStepper(ctx, tones, tx, p, monoFont)
+	}
+
+	input := ui.TextAreaBase(ctx.Key("diff-rc-draft-input"), &st.EditorDraft).
+		FillWidth().Lines(3, 6).Padding(10, 12).Radius(10).
+		Background(p.SurfaceSubtle).Border(0.75, p.Border).
+		FontSize(14).LineHeight(1.4).TextColor(p.Text).
+		Placeholder(tx.GitReviewCommentPlaceholder()).Label(tx.GitReviewCommentPlaceholder()).
+		AutoFocus()
+	input.Changed()
+
+	c.renderReviewEditorActions(ctx, p, tones, tx, disableMotion)
+}
+
+func (c *Controller) renderReviewEditorRangeStepper(ctx *ui.Context, tones kit.AgentTones, tx locales.Messages, p kit.Palette, monoFont string) {
+	st := &c.Review
+	stepW, stepH := float32(34), float32(30)
+	if c.host.UseTouchUI(ctx) {
+		stepW, stepH = 38, 34
+	}
+	ui.Row(ctx).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 		ui.Text(ctx, tx.GitReviewRangeEndLabel()).FontSize(12).TextColor(tones.Secondary).Grow(1)
-		minusBtn := ui.ButtonBase(ctx.Key("diff-rc-end-minus")).Size(34, 30).Radius(8).Center().
+		minusBtn := ui.ButtonBase(ctx.Key("diff-rc-end-minus")).Size(stepW, stepH).Radius(8).Center().
 			Background(p.SurfaceSubtle).Border(0.5, p.Border).Label("-")
 		minusBtn.Children(func() { ui.Text(ctx, "−").FontSize(15).FontWeight(600).TextColor(p.Text) })
 		minusBtn.OnClick(func() {
@@ -494,7 +530,7 @@ func (c *Controller) renderReviewEditorRangeStepper(ctx *ui.Context, tones kit.A
 		})
 		ui.Text(ctx, strconv.Itoa(st.editorEnd)).Font(monoFont).FontSize(12.5).FontWeight(600).
 			TextColor(p.Text).FontFeatures("tnum").MinWidth(32).TextAlign(ui.Center)
-		plusBtn := ui.ButtonBase(ctx.Key("diff-rc-end-plus")).Size(34, 30).Radius(8).Center().
+		plusBtn := ui.ButtonBase(ctx.Key("diff-rc-end-plus")).Size(stepW, stepH).Radius(8).Center().
 			Background(p.SurfaceSubtle).Border(0.5, p.Border).Label("+")
 		plusBtn.Children(func() { ui.Text(ctx, "+").FontSize(15).FontWeight(600).TextColor(p.Text) })
 		plusBtn.OnClick(func() {
@@ -536,12 +572,17 @@ func (c *Controller) renderReviewEditorActions(ctx *ui.Context, p kit.Palette, t
 		saveBtn := ui.ButtonBase(ctx.Key("diff-rc-modal-save")).MinHeight(c.host.TouchControlSize(ctx, 34)).
 			Padding(0, 16).Radius(9).Center().Background(p.Accent).Disabled(!canSave).
 			Label(tx.GitReviewSaveComment())
+		saveFg := p.AccentOnSolid
+		if saveFg.A == 0 {
+			saveFg = ui.RGB(255, 255, 255)
+		}
 		if !canSave {
-			saveBtn.Opacity(0.45)
+			saveBtn.Background(p.SurfaceSubtle).Border(0.5, p.Border)
+			saveFg = tones.Tertiary
 		}
 		kit.ApplyTouchPressScale(ctx, saveBtn, 0.94, disableMotion)
 		saveBtn.Children(func() {
-			ui.Text(ctx, tx.GitReviewSaveComment()).FontSize(13).FontWeight(600).TextColor(ui.RGB(255, 255, 255))
+			ui.Text(ctx, tx.GitReviewSaveComment()).FontSize(13).FontWeight(600).TextColor(saveFg)
 		})
 		saveBtn.OnClick(func() {
 			if c.saveReviewCommentEditor() {

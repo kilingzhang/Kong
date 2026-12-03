@@ -10,7 +10,7 @@ const (
 	phoneVSplitDefaultPct float32 = 0.42
 	phoneVSplitMinPct     float32 = 0.30
 	phoneVSplitMaxPct     float32 = 0.55
-	phoneVSplitHeaderH    float32 = 30
+	phoneVSplitHeaderH    float32 = 34
 	phoneVSplitDividerH   float32 = 16
 )
 
@@ -65,6 +65,19 @@ func (w *Controller) RenderPhoneVerticalCompanionSplit(c *ui.Context, t *ui.Them
 	}
 
 	topH := max(float32(96), effH*w.PhoneShell.SplitTopPct)
+	vp := w.host.Viewport()
+	if vp.KeyboardOpen && !dragSt.wasDragging {
+		visH := max(float32(180), effH-vp.IMEHeight)
+		composerFocused := false
+		if chatBlk != nil {
+			composerFocused, _, _, _, _ = w.host.ChatPaneUIState(chatBlk.ID)
+		}
+		if composerFocused {
+			topH = min(topH, max(float32(96), visH-232))
+		} else {
+			topH = min(max(topH, 200), max(float32(110), visH-100))
+		}
+	}
 	bodyH := max(float32(48), topH-phoneVSplitHeaderH-phoneVSplitDividerH)
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 
@@ -113,16 +126,18 @@ func (w *Controller) renderPhoneVSplitHeader(c *ui.Context, p kit.Palette, tx lo
 			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 
 		closeBtn := ui.ButtonBase(c.Key("phone-vsplit-close")).
-			Size(26, 26).Radius(7).Center().Shrink(0).
+			Size(30, 30).Radius(15).Center().Shrink(0).
 			Role(ui.RoleButton).Label(tx.MobileVSplitCloseTop()).Tooltip(tx.MobileVSplitCloseTop())
 		closeTone := p.Muted
+		closeBg := p.Text.Alpha(0.06)
 		if closeBtn.Pressed() {
-			closeBtn.Background(p.Pressed)
+			closeBg = p.Pressed
 			closeTone = p.Text
 		} else if kit.TouchHover(c, closeBtn) {
-			closeBtn.Background(p.Hover)
+			closeBg = p.Hover
 			closeTone = p.Text
 		}
+		closeBtn.Background(closeBg)
 		kit.ApplyTouchPressScale(c, closeBtn, 0.92, disableMotion)
 		closeBtn.Children(func() {
 			kit.CloseIcon.ActionView(c, closeTone)

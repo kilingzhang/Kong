@@ -588,14 +588,20 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 		t.Fatal("expected phone overflow bottom sheet dialog")
 	}
 	hasCheckedPreview := false
-	for _, item := range tt.Texts() {
-		if strings.HasPrefix(item, "✓ ") && strings.Contains(item, "main.go") {
+	texts := tt.Texts()
+	inSheet := false
+	for i, item := range texts {
+		if item == tx.LayoutPaneActions() {
+			inSheet = true
+			continue
+		}
+		if inSheet && strings.Contains(item, "main.go") && i+1 < len(texts) && texts[i+1] == "checkmark" {
 			hasCheckedPreview = true
 			break
 		}
 	}
 	if !hasCheckedPreview {
-		t.Fatalf("expected phone overflow bottom sheet to list active preview with checkmark, got %v", tt.Texts())
+		t.Fatalf("expected phone overflow bottom sheet to list active preview with checkmark, got %v", texts)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
