@@ -385,7 +385,10 @@ func (ctr *Controller) renderVideoControls(c *ui.Context, p kit.Palette, tx loca
 			scrub := ui.ButtonBase(c.Key("kong-video-preview-scrub")).
 				Grow(1).MinWidth(48).Height(22).Radius(6).
 				Label(tx.FilePreviewVideoSeek()).Disabled(!ready || dur <= 0)
-			showThumb := scrub.Hovered() || playing
+			scrubbing := kit.BindScrubberDrag(c, scrub, ready && dur > 0, func(frac float64) {
+				player.Seek(time.Duration(float64(dur) * frac))
+			})
+			showThumb := scrub.Hovered() || playing || scrubbing
 			scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
 				trackH := float32(4.5)
 				ty := r.Y + (r.H-trackH)*0.5
@@ -401,22 +404,6 @@ func (ctr *Controller) renderVideoControls(c *ui.Context, p kit.Palette, tx loca
 					pt.Fill(ui.Rect{X: r.X + r.W*frac - 5.5, Y: r.Y + r.H*0.5 - 5.5, W: 11, H: 11}, p.Accent, 5.5)
 				}
 			})
-			seekAtPointer := func() {
-				if !ready || dur <= 0 {
-					return
-				}
-				b := scrub.LayoutBounds()
-				px, _, ok := scrub.PointerPosition()
-				if !ok || b.W <= 0 {
-					return
-				}
-				frac := max(0.0, min(1.0, float64(px)/float64(b.W)))
-				player.Seek(time.Duration(float64(dur) * frac))
-			}
-			if _, _, held := scrub.Dragged(); held {
-				seekAtPointer()
-			}
-			scrub.OnClick(seekAtPointer)
 
 			ui.Text(c, kit.FormatMediaClock(dur)).Font(ctr.host.MonoFontFamily()).FontSize(11).
 				TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)

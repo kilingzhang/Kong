@@ -4408,6 +4408,16 @@ func (msgs Messages) LayoutPaneActions() string {
 	return Catalog.Format(msgs.locale, "layoutPaneActions", nil)
 }
 
+// LayoutPaneNumberFmt says "Pane {n}"
+// in the language the app shows.
+func LayoutPaneNumberFmt(n string) string { return In(i18n.Locale()).LayoutPaneNumberFmt(n) }
+
+// LayoutPaneNumberFmt says "Pane {n}"
+// in the language of msgs.
+func (msgs Messages) LayoutPaneNumberFmt(n string) string {
+	return Catalog.Format(msgs.locale, "layoutPaneNumberFmt", map[string]any{"n": n})
+}
+
 // LayoutClosePane says "Close"
 // in the language the app shows.
 func LayoutClosePane() string { return In(i18n.Locale()).LayoutClosePane() }

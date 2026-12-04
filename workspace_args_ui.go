@@ -48,6 +48,13 @@ func (a *app) fillTDHeaderActionsArgs(
 	args.TermOpen = a.wsCtrl().FindOwnedTerminalBlock(win, blk) != nil
 	args.RightPanelOpen = a.wsCtrl().FindOwnedRightPanelBlock(win, blk) != nil && (win == nil || win.ZoomedBlockID != blk.ID)
 	args.HiddenRightPanelTabs = a.wsCtrl().HiddenRightPanelTabCount(win, blk)
+	args.ShowUnzoom = win != nil && blk != nil && win.ZoomedBlockID == blk.ID
+	if args.ShowUnzoom && wl != nil && blk != nil {
+		args.OnToggleZoom = func() {
+			wl.ToggleZoom(blk.ID)
+			a.invalidateAllWindows()
+		}
+	}
 	args.OnClosePane = func() {
 		wl.CloseBlock(blk.ID)
 		a.chatCtrl().SyncAgentAttachments()

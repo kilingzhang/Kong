@@ -102,6 +102,8 @@ func (ctrl *Controller) ToggleScreensaver() {
 	ctrl.StartScreensaver()
 }
 
+const screensaverPointerCheckLead = 10 * time.Second
+
 // NoteUserActivity updates the last user input timestamp used for idle timeout calculation.
 func (ctrl *Controller) NoteUserActivity(ev ui.InputEvent, now time.Time) {
 	switch ev.Kind {
@@ -114,13 +116,29 @@ func (ctrl *Controller) NoteUserActivity(ev ui.InputEvent, now time.Time) {
 			t = time.Now()
 		}
 		ctrl.Screensaver.LastActivityAt = t
+		if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputPointerUp || ev.Kind == ui.InputScroll {
+			ctrl.Screensaver.lastObsPtrX = ev.X
+			ctrl.Screensaver.lastObsPtrY = ev.Y
+			ctrl.Screensaver.lastObsPtrValid = true
+		}
 	}
 }
 
 // ObserveIdlePointerActivity resets the idle timer whenever the pointer moves on screen.
 func (ctrl *Controller) ObserveIdlePointerActivity(root ui.Element, c *ui.Context) {
-	if ScreensaverIdleDuration(ctrl.host.Prefs().Interface.ScreensaverIdle) <= 0 ||
-		ctrl.Onboarding.Open || ctrl.host.IsBackgrounded() || ctrl.Screensaver.Open {
+	dur := ScreensaverIdleDuration(ctrl.host.Prefs().Interface.ScreensaverIdle)
+	if dur <= 0 || ctrl.Onboarding.Open || ctrl.host.IsBackgrounded() || ctrl.Screensaver.Open || kit.WorkspaceResizeMoving(c) {
+		return
+	}
+	now := c.Now()
+	if ctrl.Screensaver.LastActivityAt.IsZero() {
+		ctrl.Screensaver.LastActivityAt = now
+		return
+	}
+	elapsed := now.Sub(ctrl.Screensaver.LastActivityAt)
+	if checkWindowStart := max(time.Duration(0), dur-screensaverPointerCheckLead); elapsed < checkWindowStart {
+		// Defer root PointerPosition tracking until the final 10s check window
+		// so normal mouse movement does not mark root with flagTrackPointer.
 		return
 	}
 	px, py, over := root.PointerPosition()
@@ -129,7 +147,7 @@ func (ctrl *Controller) ObserveIdlePointerActivity(root ui.Element, c *ui.Contex
 		return
 	}
 	if !ctrl.Screensaver.lastObsPtrValid || math.Abs(float64(px-ctrl.Screensaver.lastObsPtrX)) >= 1 || math.Abs(float64(py-ctrl.Screensaver.lastObsPtrY)) >= 1 {
-		ctrl.Screensaver.LastActivityAt = c.Now()
+		ctrl.Screensaver.LastActivityAt = now
 		ctrl.Screensaver.lastObsPtrX = px
 		ctrl.Screensaver.lastObsPtrY = py
 		ctrl.Screensaver.lastObsPtrValid = true
@@ -158,6 +176,11 @@ func (ctrl *Controller) ArmScreensaverIdleTimer(c *ui.Context) {
 	}
 	if elapsed >= dur {
 		ctrl.startScreensaverAt(now)
+		return
+	}
+	checkWindowStart := max(time.Duration(0), dur-screensaverPointerCheckLead)
+	if elapsed < checkWindowStart {
+		c.After(checkWindowStart - elapsed)
 		return
 	}
 	c.After(dur - elapsed)

@@ -340,6 +340,10 @@ func (ctrl *Controller) RenderHeaderActions(c *ui.Context, args HeaderActionsArg
 			return btn
 		}
 
+		if args.ShowUnzoom && args.OnToggleZoom != nil {
+			renderHdrBtn("ws-hdr-unzoom-"+blk.ID, kit.UnzoomIcon, tx.LayoutUnzoom(), false, args.OnToggleZoom)
+		}
+
 		if blk.SessionID != "" {
 			sv := ctrl.host.SessionViewInfo(blk.SessionID)
 			renderHdrBtn("ws-hdr-refresh-"+blk.ID, kit.RefreshIcon, tx.WorkspaceForceRefreshTooltip(), sv.ForceRefreshing, func() {

@@ -12,7 +12,6 @@ func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shel
 	t, p, m, windowW, h := args.Theme, args.Pal, args.Met, args.WindowW, args.H
 	f := w.host.InterfacePrefs()
 	tx := w.host.Tx(c)
-	kit.BeginWorkspaceResizeFrame(c)
 	shown := !w.host.Collapsed()
 	if f.ToolbarBehavior == "Hidden" {
 		shown = false
@@ -96,26 +95,6 @@ func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shel
 		}
 	})
 	w.toggle(c, t, p, m, h, width, bar)
-	phase := kit.FinishWorkspaceResizeFrame(c)
-	if !phase.Active && w.SplitResize.Active {
-		w.SplitResize = WorkspaceResizeState{}
-	}
-	if phase.Active {
-		shield := ui.Box(c.Key("workspace-resize-shield")).Absolute().Fill().ZIndex(9999).Cursor(phase.Axis.Cursor())
-		shield.ObserveInput(func(ev ui.InputEvent) {
-			if ev.Kind == ui.InputPointerUp {
-				kit.ClearWorkspaceResizePhase(c)
-			}
-		})
-		if phase.Moving {
-			rem := kit.ResizePauseSettleDelay - c.Now().Sub(phase.LastMoveAt)
-			if rem > 0 {
-				c.After(rem)
-			} else {
-				c.Invalidate()
-			}
-		}
-	}
 }
 
 func (w *Controller) RenderContentSlot(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, topH, leftShown float32) {

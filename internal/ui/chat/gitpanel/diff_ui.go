@@ -2,6 +2,7 @@ package gitpanel
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
@@ -154,6 +155,136 @@ func (c *Controller) renderDiffBody(ctx *ui.Context, container ui.Element, rc *r
 	})
 }
 
+type diffResizeFreeze struct {
+	frozen      bool
+	frozenColW  float32
+	frozenViewW float32
+}
+
+func prepareDiffResizeFreeze(ctx *ui.Context, sc ui.Element, gp *Pane, diffViewW float32) (*diffResizeFreeze, float32) {
+	rf := ui.Local(sc, "changes-diff-resize-freeze", func() diffResizeFreeze {
+		return diffResizeFreeze{}
+	})
+	if gp.SoftWrap && kit.WorkspaceResizeMoving(ctx) {
+		if !rf.frozen {
+			if curColW := gp.SplitDrag.diffColHandle.Bounds(ctx).W; curColW > 1 {
+				rf.frozen = true
+				rf.frozenColW = curColW
+				rf.frozenViewW = diffViewW
+			}
+		}
+	} else {
+		rf.frozen = false
+	}
+	effDiffViewW := diffViewW
+	if rf.frozen && rf.frozenViewW > 1 {
+		effDiffViewW = rf.frozenViewW
+	}
+	return rf, effDiffViewW
+}
+
+type diffViewportRowRenderCtx struct {
+	rc               *renderCtx
+	ct               CardPalette
+	selFile          kongrpc.FSGitFileChange
+	f                kit.PatchFilePreview
+	reviewScope      string
+	maxDiffLine      int
+	monoFont         string
+	monoSz           float32
+	touchDiff        bool
+	hasFileComments  bool
+	renderedComments map[string]bool
+	effDiffViewW     float32
+	diffScrollX      float32
+	measured         *bool
+}
+
+func (c *Controller) renderDiffViewportRow(ctx *ui.Context, vr *diffViewportRowRenderCtx, rowIdx int) {
+	rc, ct, gp := vr.rc, vr.ct, vr.rc.gp
+	p, tx, tones, blockID, disableMotion := rc.p, rc.tx, rc.tones, rc.blockID, rc.disableMotion
+	row := vr.f.Rows[rowIdx]
+	bg, fg := ui.Color{}, tones.Secondary
+	switch row.Kind {
+	case "hunk":
+		bg = ct.HunkBg
+		fg = tones.Tertiary
+	case "add":
+		bg = ct.AddBg
+		fg = p.Text
+	case "del":
+		bg = ct.DelBg
+		fg = p.Text.Mix(p.Danger, 0.2)
+	}
+	if row.Kind == "hunk" {
+		label := kit.PatchHunkLabel(row.Raw)
+		ui.Row(ctx).FillWidth().Background(bg).Padding(2, 8).Children(func() {
+			ui.Text(ctx, label).Font(vr.monoFont).FontSize(vr.monoSz).TextColor(fg).
+				SingleLine().Ellipsis("…").Tooltip(row.Raw).MinWidth(0)
+		})
+		return
+	}
+	lineNum, side := kit.DiffRowLineAndSide(row)
+	inReviewRange := vr.hasFileComments && c.IsDiffRowInReviewRange(vr.reviewScope, vr.selFile.Path, row)
+	if inReviewRange {
+		if bg.A == 0 {
+			bg = p.AccentContainer.Alpha(0.24)
+		} else {
+			bg = bg.Mix(p.AccentContainer, 0.35)
+		}
+	}
+	rowGap := float32(8)
+	if vr.touchDiff {
+		rowGap = 6
+	}
+	rowEl := ui.Row(ctx).FillWidth().Background(bg).Padding(2, 8).Gap(rowGap).AlignItems(ui.Center)
+	if vr.touchDiff {
+		rowEl.MinHeight(28)
+	}
+	if gp.SoftWrap {
+		rowEl.MinWidth(0)
+	}
+	if inReviewRange {
+		rowEl.BorderWidth(0, 0, 0, 2.5).BorderColor(p.Accent)
+	}
+	rowEl.Children(func() {
+		c.renderDiffGutter(ctx, rc, diffGutterArgs{
+			reviewScope: vr.reviewScope, filePath: vr.selFile.Path, monoFont: vr.monoFont,
+			row: row, rowIdx: rowIdx, lineNum: lineNum, maxDiffLine: vr.maxDiffLine, side: side,
+			hasHunks: vr.f.HasHunks, touchDiff: vr.touchDiff, inReviewRange: inReviewRange,
+		})
+		txt := ui.Text(ctx, row.Raw).Font(vr.monoFont).FontSize(vr.monoSz).TextColor(fg)
+		if gp.SoftWrap {
+			txt.Grow(1).MinWidth(0)
+		} else {
+			txt.SingleLine().Shrink(0)
+		}
+	})
+	if !*vr.measured && !gp.SoftWrap {
+		if h := rowEl.LayoutBounds().H; h >= 18 && h <= 48 {
+			gp.diffRowH = h
+			*vr.measured = true
+		}
+	}
+	if vr.hasFileComments {
+		c.renderDiffRowInlineComments(ctx, DiffRowCommentsArgs{
+			Palette:       p,
+			Tones:         tones,
+			Tx:            tx,
+			BlockID:       blockID,
+			ScopeKey:      vr.reviewScope,
+			FilePath:      vr.selFile.Path,
+			MaxLine:       vr.maxDiffLine,
+			Row:           row,
+			Rendered:      vr.renderedComments,
+			DisableMotion: disableMotion,
+			ViewportW:     vr.effDiffViewW,
+			ScrollX:       vr.diffScrollX,
+			SoftWrap:      gp.SoftWrap,
+		})
+	}
+}
+
 func (c *Controller) renderDiffViewport(
 	ctx *ui.Context,
 	rc *renderCtx,
@@ -162,9 +293,9 @@ func (c *Controller) renderDiffViewport(
 	reviewScope string,
 	maxDiffLine int,
 ) {
-	t, p, tx, tones := rc.t, rc.p, rc.tx, rc.tones
+	t, p, tones := rc.t, rc.p, rc.tones
 	ct := c.host.CardColors(t, p, tones)
-	blockID, gp, disableMotion := rc.blockID, rc.gp, rc.disableMotion
+	blockID, gp := rc.blockID, rc.gp
 	f := data.Files[0]
 	touchDiff := c.host.UseTouchUI(ctx)
 	ui.Box(ctx.Key("changes-diff-wrap-" + blockID)).Grow(1).MinHeight(0).MinWidth(0).FillWidth().Children(func() {
@@ -176,18 +307,22 @@ func (c *Controller) renderDiffViewport(
 			sc = ui.ScrollBoth(ctx.Key(scrollKey))
 		}
 		sc.Fill().TrackScroll(&gp.SplitDrag.DiffScroll).ScrollbarAxes(!gp.SoftWrap, true).Children(func() {
-			diffPadBot := float32(12) + c.host.DockedComposerBottomInset()
-			diffCol := ui.Column(ctx.Key("changes-diff-col-"+blockID+"-"+selFile.Path)).MinWidthPercent(100).Padding(0, 0, diffPadBot, 0).Selectable()
-			c.host.AttachSelectable(ctx, blockID, kit.TextSelectionSource{Kind: "diff", FilePath: selFile.Path}, diffCol)
-			if gp.SoftWrap {
-				diffCol.FillWidth().MinWidth(0)
-			}
 			diffViewH := sc.LayoutBounds().H
 			diffViewW := sc.LayoutBounds().W
 			if diffViewW <= 0 {
 				diffViewW = rc.contentPaneW
 			}
-			diffScrollX := gp.SplitDrag.DiffScroll.X
+			rf, effDiffViewW := prepareDiffResizeFreeze(ctx, sc, gp, diffViewW)
+			diffPadBot := float32(12) + c.host.DockedComposerBottomInset()
+			diffCol := ui.Column(ctx.Key("changes-diff-col-"+blockID+"-"+selFile.Path)).Bind(&gp.SplitDrag.diffColHandle).MinWidthPercent(100).Padding(0, 0, diffPadBot, 0).Selectable()
+			c.host.AttachSelectable(ctx, blockID, kit.TextSelectionSource{Kind: "diff", FilePath: selFile.Path}, diffCol)
+			if gp.SoftWrap {
+				if rf.frozen && rf.frozenColW > 1 {
+					diffCol.Width(rf.frozenColW).MinWidth(0).Shrink(0)
+				} else {
+					diffCol.FillWidth().MinWidth(0)
+				}
+			}
 			rowH := gp.diffRowH
 			if rowH < 18 {
 				minRowH := float32(24)
@@ -202,97 +337,21 @@ func (c *Controller) renderDiffViewport(
 				if hasFileComments {
 					renderedComments = make(map[string]bool)
 				}
-				monoFont := c.host.MonoFontFamily()
-				monoSz := c.host.ScaledCardMonoFont(12)
 				measured := false
+				vr := diffViewportRowRenderCtx{
+					rc: rc, ct: ct, selFile: selFile, f: f,
+					reviewScope: reviewScope, maxDiffLine: maxDiffLine,
+					monoFont: c.host.MonoFontFamily(), monoSz: c.host.ScaledCardMonoFont(12),
+					touchDiff: touchDiff, hasFileComments: hasFileComments, renderedComments: renderedComments,
+					effDiffViewW: effDiffViewW, diffScrollX: gp.SplitDrag.DiffScroll.X, measured: &measured,
+				}
 				renderDiffRow := func(rowIdx int) {
-					row := f.Rows[rowIdx]
-					bg, fg := ui.Color{}, tones.Secondary
-					switch row.Kind {
-					case "hunk":
-						bg = ct.HunkBg
-						fg = tones.Tertiary
-					case "add":
-						bg = ct.AddBg
-						fg = p.Text
-					case "del":
-						bg = ct.DelBg
-						fg = p.Text.Mix(p.Danger, 0.2)
-					}
-					if row.Kind == "hunk" {
-						label := kit.PatchHunkLabel(row.Raw)
-						ui.Row(ctx).FillWidth().Background(bg).Padding(2, 8).Children(func() {
-							ui.Text(ctx, label).Font(monoFont).FontSize(monoSz).TextColor(fg).
-								SingleLine().Ellipsis("…").Tooltip(row.Raw).MinWidth(0)
-						})
-						return
-					}
-					r := row
-					lineNum, side := kit.DiffRowLineAndSide(r)
-					inReviewRange := hasFileComments && c.IsDiffRowInReviewRange(reviewScope, selFile.Path, r)
-					if inReviewRange {
-						if bg.A == 0 {
-							bg = p.AccentContainer.Alpha(0.24)
-						} else {
-							bg = bg.Mix(p.AccentContainer, 0.35)
-						}
-					}
-					rowGap := float32(8)
-					if touchDiff {
-						rowGap = 6
-					}
-					rowEl := ui.Row(ctx).FillWidth().Background(bg).Padding(2, 8).Gap(rowGap).AlignItems(ui.Center)
-					if touchDiff {
-						rowEl.MinHeight(28)
-					}
-					if gp.SoftWrap {
-						rowEl.MinWidth(0)
-					}
-					if inReviewRange {
-						rowEl.BorderWidth(0, 0, 0, 2.5).BorderColor(p.Accent)
-					}
-					rowEl.Children(func() {
-						c.renderDiffGutter(ctx, rc, diffGutterArgs{
-							reviewScope: reviewScope, filePath: selFile.Path, monoFont: monoFont,
-							row: r, rowIdx: rowIdx, lineNum: lineNum, maxDiffLine: maxDiffLine, side: side,
-							hasHunks: f.HasHunks, touchDiff: touchDiff, inReviewRange: inReviewRange,
-						})
-
-						txt := ui.Text(ctx, r.Raw).Font(monoFont).FontSize(monoSz).TextColor(fg)
-						if gp.SoftWrap {
-							txt.Grow(1).MinWidth(0)
-						} else {
-							txt.SingleLine().Shrink(0)
-						}
-					})
-					if !measured && !gp.SoftWrap {
-						if h := rowEl.LayoutBounds().H; h >= 18 && h <= 48 {
-							gp.diffRowH = h
-							measured = true
-						}
-					}
-					if hasFileComments {
-						c.renderDiffRowInlineComments(ctx, DiffRowCommentsArgs{
-							Palette:       p,
-							Tones:         tones,
-							Tx:            tx,
-							BlockID:       blockID,
-							ScopeKey:      reviewScope,
-							FilePath:      selFile.Path,
-							MaxLine:       maxDiffLine,
-							Row:           r,
-							Rendered:      renderedComments,
-							DisableMotion: disableMotion,
-							ViewportW:     diffViewW,
-							ScrollX:       diffScrollX,
-							SoftWrap:      gp.SoftWrap,
-						})
-					}
+					c.renderDiffViewportRow(ctx, &vr, rowIdx)
 				}
 				if (gp.SoftWrap || hasFileComments) && len(f.Rows) > 60 && diffViewH > 0 {
 					kit.RenderVirtualChunks(ctx, kit.VirtualChunkOpts{
 						CacheKey:  "changes-diff-vchunk-" + blockID,
-						KeySig:    selFile.Path + "-" + strconv.FormatBool(gp.SoftWrap) + "-" + strconv.Itoa(len(f.Rows)) + "-" + strconv.Itoa(len(c.Review.Comments)) + "-" + strconv.Itoa(int(diffViewW)),
+						KeySig:    selFile.Path + "-" + strconv.FormatBool(gp.SoftWrap) + "-" + strconv.Itoa(len(f.Rows)) + "-" + strconv.Itoa(len(c.Review.Comments)) + "-" + strconv.Itoa(int(effDiffViewW)),
 						Total:     len(f.Rows),
 						ChunkSize: 16,
 						ScrollY:   gp.SplitDrag.DiffScroll.Y,
@@ -411,59 +470,67 @@ func (c *Controller) renderStackedSplit(ctx *ui.Context, rc *renderCtx) {
 	blockID, gp, touchUI := rc.blockID, rc.gp, rc.touchUI
 	canResizeList, stackedListH := rc.canResizeFileList, rc.stackedFileListH
 	minListH, maxDragListH := rc.minFileListH, rc.maxDragFileListH
+	sepH := float32(0)
+	if touchUI && canResizeList {
+		sepH = 14
+	} else if surf.HeaderHairline.A > 0 {
+		sepH = 0.5
+	}
 	ui.Column(ctx.Key("changes-stack-" + blockID)).Bind(&gp.SplitDrag.StackHandle).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		fileContainer := ui.Box(ctx.Key("changes-file-pane-" + blockID)).Bind(&gp.SplitDrag.FilePaneHandle)
-		c.renderFileList(ctx, fileContainer, rc)
-		sepH := float32(0)
-		if touchUI && canResizeList {
-			sepH = 14
-			ui.Box(ctx.Key("changes-file-sep-" + blockID)).FillWidth().Height(sepH).Shrink(0).Children(func() {
-				if surf.HeaderHairline.A > 0 {
-					ui.Box(ctx).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(surf.HeaderHairline)
-				}
-			})
-		} else if surf.HeaderHairline.A > 0 {
-			sepH = 0.5
-			ui.Box(ctx.Key("changes-file-sep-" + blockID)).FillWidth().Height(sepH).Shrink(0).Background(surf.HeaderHairline)
-		}
-		diffContainer := ui.Column(ctx.Key("changes-diff-pane-" + blockID))
-		c.renderDiffBody(ctx, diffContainer, rc)
-
 		if canResizeList {
 			gripH := float32(9)
 			if touchUI {
 				gripH = 24
 			}
-			dividerCenterY := stackedListH + sepH/2
-			gripTop := max(float32(0), dividerCenterY-gripH/2)
+			// Mount grip BEFORE fileContainer/diffContainer so single-pass drag updates
+			// stackedFileListH and WebView shield before child panes build.
 			grip := ui.Box(ctx.Key("changes-file-resizer-" + blockID)).Bind(&gp.SplitDrag.resizerHandle).
-				Absolute().Left(0).Right(0).Top(gripTop).Height(gripH).ZIndex(6).
+				Absolute().Left(0).Right(0).Height(gripH).ZIndex(6).
 				Cursor(ui.CursorResizeNS).Role(ui.RoleSplitter).Label(tx.GitChangesResizeFileList()).Focusable()
-			_, dy, held := grip.Dragged()
+			btn, ok := grip.PressedButton()
+			held := ok && btn == 0
 			if grip.DoubleClicked() {
 				gp.SplitDrag.fileListDragging = false
-				gp.SplitDrag.fileListDragTotal = 0
+				gp.SplitDrag.fileListMoving = false
 				c.setFileListH(blockID, gp, defaultFileListH)
+				nextH := min(maxDragListH, max(minListH, defaultFileListH))
+				stackedListH = nextH
+				rc.stackedFileListH = nextH
+				rc.expandedFileListH = nextH
+				kit.ClearWorkspaceResizePhase(ctx)
 				ctx.Invalidate()
 			} else if held {
+				grip.PressedPointer()
+				_, ptrY, _ := ctx.Root().PointerPosition()
+				now := ctx.Now()
 				if !gp.SplitDrag.fileListDragging {
 					gp.SplitDrag.fileListDragging = true
 					gp.SplitDrag.fileListDragBase = stackedListH
-					gp.SplitDrag.fileListDragTotal = 0
-				}
-				if dy != 0 {
-					gp.SplitDrag.fileListDragTotal += dy
-					nextH := min(maxDragListH, max(minListH, gp.SplitDrag.fileListDragBase+gp.SplitDrag.fileListDragTotal))
+					gp.SplitDrag.fileListStartY = ptrY
+					gp.SplitDrag.fileListLastY = ptrY
+					gp.SplitDrag.fileListLastMoveAt = now
+					gp.SplitDrag.fileListMoving = false
+				} else if math.Abs(float64(ptrY-gp.SplitDrag.fileListLastY)) >= 0.5 {
+					gp.SplitDrag.fileListLastY = ptrY
+					gp.SplitDrag.fileListLastMoveAt = now
+					gp.SplitDrag.fileListMoving = true
+					nextH := min(maxDragListH, max(minListH, gp.SplitDrag.fileListDragBase+(ptrY-gp.SplitDrag.fileListStartY)))
 					c.setFileListH(blockID, gp, nextH)
+					stackedListH = nextH
+					rc.stackedFileListH = nextH
+					rc.expandedFileListH = nextH
+				} else if gp.SplitDrag.fileListMoving && now.Sub(gp.SplitDrag.fileListLastMoveAt) >= kit.ResizePauseSettleDelay {
+					gp.SplitDrag.fileListMoving = false
 				}
-			} else {
+				kit.SetWorkspaceResizePhase(ctx, kit.ResizeAxisVertical, gp.SplitDrag.fileListMoving, gp.SplitDrag.fileListLastMoveAt)
+			} else if gp.SplitDrag.fileListDragging {
 				gp.SplitDrag.fileListDragging = false
-				gp.SplitDrag.fileListDragTotal = 0
+				gp.SplitDrag.fileListMoving = false
+				kit.ClearWorkspaceResizePhase(ctx)
 			}
-			if _, _, ended := grip.DragEnded(); ended {
-				gp.SplitDrag.fileListDragging = false
-				gp.SplitDrag.fileListDragTotal = 0
-			}
+			dividerCenterY := stackedListH + sepH/2
+			gripTop := max(float32(0), dividerCenterY-gripH/2)
+			grip.Top(gripTop)
 			nudge := func(delta float32) {
 				nextH := min(maxDragListH, max(minListH, stackedListH+delta))
 				c.setFileListH(blockID, gp, nextH)
@@ -504,5 +571,19 @@ func (c *Controller) renderStackedSplit(ctx *ui.Context, rc *renderCtx) {
 				}
 			})
 		}
+
+		fileContainer := ui.Box(ctx.Key("changes-file-pane-" + blockID)).Bind(&gp.SplitDrag.FilePaneHandle)
+		c.renderFileList(ctx, fileContainer, rc)
+		if touchUI && canResizeList {
+			ui.Box(ctx.Key("changes-file-sep-" + blockID)).FillWidth().Height(sepH).Shrink(0).Children(func() {
+				if surf.HeaderHairline.A > 0 {
+					ui.Box(ctx).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(surf.HeaderHairline)
+				}
+			})
+		} else if surf.HeaderHairline.A > 0 {
+			ui.Box(ctx.Key("changes-file-sep-" + blockID)).FillWidth().Height(sepH).Shrink(0).Background(surf.HeaderHairline)
+		}
+		diffContainer := ui.Column(ctx.Key("changes-diff-pane-" + blockID))
+		c.renderDiffBody(ctx, diffContainer, rc)
 	})
 }

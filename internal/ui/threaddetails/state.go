@@ -229,6 +229,8 @@ type HeaderActionsArgs struct {
 	LeafW                float32
 	HiddenRightPanelTabs int
 	OnClosePane          func()
+	ShowUnzoom           bool
+	OnToggleZoom         func()
 }
 
 // ResidentOverlayArgs configures the resident inline thread-details card and modal layer.

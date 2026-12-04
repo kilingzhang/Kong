@@ -33,7 +33,12 @@ func platformTheme(dark bool) *Theme {
 func (*Controller) startPlatform(string, *PaneTerminal) {}
 
 func (*Controller) renderSurface(c *ui.Context, _ kit.Palette, v *BlockView) ui.Element {
-	return terminal.View(c, v.Term).Bind(&v.viewHandle).Fill()
+	var termEl ui.Element
+	kit.RenderResizeSmoothSurface(c, "term-surf", true, kit.ResizeSmoothWebViewOpts{}, func() ui.Element {
+		termEl = terminal.View(c.Key("term-surface-inner"), v.Term).Bind(&v.viewHandle)
+		return termEl
+	})
+	return termEl
 }
 
 // CurrentText reads visible viewport text from a live desktop terminal.

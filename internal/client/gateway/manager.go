@@ -56,6 +56,9 @@ type Runtime struct {
 	BootstrapStore     *BootstrapGatewayStore
 	MobileConnector    any
 	ConnectorGatewayID string
+	// MobileLostRetryGen invalidates pending sparse re-probes once the mobile
+	// gateway reconnects or the connector is replaced.
+	MobileLostRetryGen uint64
 	Cache              ClientCacheRuntime
 	stateRev           atomic.Uint64
 }

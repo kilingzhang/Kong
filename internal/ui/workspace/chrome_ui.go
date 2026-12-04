@@ -478,6 +478,14 @@ func (w *Controller) renderSplitNode(c *ui.Context, spec leafPaneRenderSpec, nod
 	w.renderWorkspaceSplit(c, spec, node, firstFn, secondFn, resetPct)
 }
 
+type floatingLayerDragState struct {
+	dragging bool
+	baseX    float32
+	baseY    float32
+	startX   float32
+	startY   float32
+}
+
 func (w *Controller) renderFloatingLayer(c *ui.Context, args FloatingLayerRenderArgs) {
 	t, p, m, wl, win, fl, z := args.Theme, args.Pal, args.Met, args.Layout, args.Win, args.Layer, args.Z
 	tx := w.host.Tx(c)
@@ -491,14 +499,9 @@ func (w *Controller) renderFloatingLayer(c *ui.Context, args FloatingLayerRender
 		Border(1, p.Rim).
 		Shadow(0, 10, 24, 0, ui.RGBA(0, 0, 0, .22)).
 		Clip()
-	if w.NavA.PhoneWorkspace {
-		box.Left(4).Top(4).Right(4).Bottom(4)
-	} else {
-		box.LeftPercent(fl.Bounds[0] * 100).
-			TopPercent(fl.Bounds[1] * 100).
-			WidthPercent(fl.Bounds[2] * 100).
-			HeightPercent(fl.Bounds[3] * 100)
-	}
+	dragSt := ui.Local(box, "float-drag-state", func() floatingLayerDragState {
+		return floatingLayerDragState{}
+	})
 	if b := fl.FloatHandle.Bounds(c); b.W > 0 {
 		fl.LastBounds = b
 	}
@@ -516,7 +519,9 @@ func (w *Controller) renderFloatingLayer(c *ui.Context, args FloatingLayerRender
 		if w.IsDesktopPlatform() {
 			box.Material(glass.Glass{Tint: surf.PopoverBg.Alpha(0.84), Clarity: 0.15})
 		} else {
-			box.Background(surf.PopoverBg.Alpha(0.95))
+			// Mobile has no live glass material behind the float; a translucent
+			// fill would let the pane underneath show through as ghost text.
+			box.Background(surf.PopoverBg)
 		}
 	} else {
 		box.Background(p.Pane)
@@ -534,10 +539,26 @@ func (w *Controller) renderFloatingLayer(c *ui.Context, args FloatingLayerRender
 		}
 		dragBar := ui.Row(c.Key("float-drag-"+fl.ID)).Height(dragBarH).Shrink(0).Padding(0, 10).Gap(6).
 			AlignItems(ui.Center).Background(p.SelectedInactive).Cursor(ui.CursorGrab)
-		if dx, dy, held := dragBar.Dragged(); held && !w.NavA.PhoneWorkspace && canvas.W > 0 && canvas.H > 0 {
-			wl.BringLayerToFront(fl.ID)
-			fl.Bounds[0] = min(1-fl.Bounds[2], max(0, fl.Bounds[0]+dx/canvas.W))
-			fl.Bounds[1] = min(1-fl.Bounds[3], max(0, fl.Bounds[1]+dy/canvas.H))
+		btn, ok := dragBar.PressedButton()
+		if ok && btn == 0 && !w.NavA.PhoneWorkspace && canvas.W > 0 && canvas.H > 0 {
+			dragBar.PressedPointer()
+			ptrX, ptrY, _ := c.Root().PointerPosition()
+			if !dragSt.dragging {
+				wl.BringLayerToFront(fl.ID)
+				dragSt.dragging = true
+				dragSt.baseX = fl.Bounds[0]
+				dragSt.baseY = fl.Bounds[1]
+				dragSt.startX = ptrX
+				dragSt.startY = ptrY
+			} else {
+				fl.Bounds[0] = min(1-fl.Bounds[2], max(0, dragSt.baseX+(ptrX-dragSt.startX)/canvas.W))
+				fl.Bounds[1] = min(1-fl.Bounds[3], max(0, dragSt.baseY+(ptrY-dragSt.startY)/canvas.H))
+			}
+			dragBar.Cursor(ui.CursorGrabbing)
+			kit.SetPointerDragShield(c, kit.ResizeAxisGrab)
+		} else if dragSt.dragging {
+			dragSt.dragging = false
+			kit.ClearWorkspaceResizePhase(c)
 		}
 		dragBar.Children(func() {
 			kit.LayerFloating.ActionView(c, p.Muted)
@@ -577,6 +598,14 @@ func (w *Controller) renderFloatingLayer(c *ui.Context, args FloatingLayerRender
 			}
 		})
 	})
+	if w.NavA.PhoneWorkspace {
+		box.Left(4).Top(4).Right(4).Bottom(4)
+	} else {
+		box.LeftPercent(fl.Bounds[0] * 100).
+			TopPercent(fl.Bounds[1] * 100).
+			WidthPercent(fl.Bounds[2] * 100).
+			HeightPercent(fl.Bounds[3] * 100)
+	}
 }
 
 func (w *Controller) ReconcilePaneProjectPicker(blk *kit.UIBlock) {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"kong/internal/ui/workspace"
 	"encoding/json"
 	"fmt"
 	"github.com/egoist/mygo"
@@ -12,6 +11,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
+	"kong/internal/ui/workspace"
 	"kong/internal/workshopslot"
 	"log"
 	"math"

@@ -488,7 +488,7 @@ func (ctr *Controller) renderEditorStage(c *ui.Context, ec *editorFrameCtx) {
 		paintCropOverlay(pt, imgRect, crop, isCropTool, touchPaint)
 		pt.Stroke(imgRect, ui.RGBA(255, 255, 255, 0.14), 0, 0.5)
 	})
-	_, _, _ = stage.Dragged()
+	_, _, _ = stage.PressedPointer()
 
 	stage.HandleInput(func(ev ui.InputEvent) bool {
 		if st.Saving {

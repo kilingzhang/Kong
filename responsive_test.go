@@ -618,9 +618,18 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 			inSheet = true
 			continue
 		}
-		if inSheet && strings.Contains(item, "main.go") && i+1 < len(texts) && texts[i+1] == "checkmark" {
-			hasCheckedPreview = true
-			break
+		if inSheet && strings.Contains(item, "main.go") {
+			// Pane rows may carry a pane-number subtitle between the title and
+			// the checkmark, so look one or two entries ahead.
+			for j := i + 1; j < len(texts) && j <= i+2; j++ {
+				if texts[j] == "checkmark" {
+					hasCheckedPreview = true
+					break
+				}
+			}
+			if hasCheckedPreview {
+				break
+			}
 		}
 	}
 	if !hasCheckedPreview {

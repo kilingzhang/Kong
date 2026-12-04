@@ -87,3 +87,55 @@ func TestLayoutGuidesSmallestAreaHoverSelection(t *testing.T) {
 			ctrl.LayoutGuides.hover, len(ctrl.LayoutGuides.targets))
 	}
 }
+
+func TestScreensaverObserveIdlePointerDefersTrackingUntilLeadWindow(t *testing.T) {
+	h := newFakeHost()
+	h.prefs.Interface.ScreensaverIdle = "5m"
+	ctrl := New(h)
+
+	buildFrames := 0
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		buildFrames++
+		root := c.Root()
+		ctrl.ObserveIdlePointerActivity(root, c)
+		ctrl.ArmScreensaverIdleTimer(c)
+		ui.Box(c).Fill()
+	}, 600, 400, ui.TesterOptions{})
+
+	tt.Frame()
+	initialActivity := ctrl.Screensaver.LastActivityAt
+	if initialActivity.IsZero() {
+		t.Fatal("expected LastActivityAt initialized on frame 1")
+	}
+
+	// Advance 2 minutes (still well before the 4m50s check window) and move pointer:
+	// root must NOT call root.PointerPosition(), so lastObsPtrValid stays false
+	// and LastActivityAt is unchanged when ObserveInput is absent.
+	tt.Advance(2 * time.Minute)
+	tt.Move(120, 140)
+	if ctrl.Screensaver.LastActivityAt != initialActivity || ctrl.Screensaver.lastObsPtrValid {
+		t.Fatalf("expected root PointerPosition skipped before 10s check window (last=%v initial=%v obsValid=%v)",
+			ctrl.Screensaver.LastActivityAt, initialActivity, ctrl.Screensaver.lastObsPtrValid)
+	}
+	// Advance past 4m45s (still before the 4m50s lead window) and confirm screensaver stays closed.
+	tt.Advance(2*time.Minute + 45*time.Second)
+	tt.Frame()
+	if ctrl.Screensaver.Open || ctrl.Screensaver.lastObsPtrValid {
+		t.Fatalf("expected screensaver closed and pointer tracking deferred at 4m45s: open=%v obsValid=%v",
+			ctrl.Screensaver.Open, ctrl.Screensaver.lastObsPtrValid)
+	}
+
+	// Now inside the final 10s check window (<10s before 5m from last activity):
+	// advancing to 4m55s since last activity and moving pointer samples root PointerPosition and postpones timeout.
+	lastBeforeCheck := ctrl.Screensaver.LastActivityAt
+	tt.Advance(4*time.Minute + 55*time.Second - tt.Now().Sub(lastBeforeCheck))
+	tt.Move(220, 240)
+	tt.Frame()
+	if !ctrl.Screensaver.LastActivityAt.After(lastBeforeCheck) || !ctrl.Screensaver.lastObsPtrValid {
+		t.Fatalf("expected pointer movement inside lead window to sample PointerPosition and refresh LastActivityAt (before=%v after=%v obsValid=%v)",
+			lastBeforeCheck, ctrl.Screensaver.LastActivityAt, ctrl.Screensaver.lastObsPtrValid)
+	}
+	if ctrl.Screensaver.Open {
+		t.Fatal("expected screensaver postponed after lead-window movement")
+	}
+}

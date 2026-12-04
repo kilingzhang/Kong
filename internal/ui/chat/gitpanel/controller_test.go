@@ -1,9 +1,14 @@
 package gitpanel
 
 import (
+	"math"
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func TestFileListGeometryHelpers(t *testing.T) {
@@ -77,5 +82,119 @@ func TestRefreshAndInvalidateRepoAndDestroyPane(t *testing.T) {
 	ctrl.DestroyPane("b1")
 	if ctrl.Pane("b1") != nil {
 		t.Fatal("expected DestroyPane to delete block state")
+	}
+}
+
+func TestStackedSplitDragSinglePassShieldsAndFreezesSoftWrapDiff(t *testing.T) {
+	fh := newFakeHost()
+	fh.targets["b1"] = &fakeTarget{serverID: localServerID, rootPath: "/repo", baseRef: "HEAD"}
+	files := make([]kongrpc.FSGitFileChange, 8)
+	for i := range files {
+		files[i] = kongrpc.FSGitFileChange{Path: "file" + string(rune('0'+i)) + ".go", Status: "M"}
+	}
+	fh.summaryFn = func(_, root, _ string, _ bool) (kongrpc.FSGitSummaryOutput, bool, string) {
+		return kongrpc.FSGitSummaryOutput{
+			IsRepo: true,
+			Root:   root,
+			Files:  files,
+		}, false, ""
+	}
+	ctrl := New(fh)
+	ctrl.RefreshPane("b1", false)
+	gp := ctrl.Pane("b1")
+	gp.SoftWrap = true
+	gp.SelectedPath = "file0.go"
+	const lineText = "this is a long wrapped line for resize freeze verification"
+	gp.FileDiffs["file0.go"] = &FileDiffCache{
+		Data: &kit.PatchPreviewData{
+			Files: []kit.PatchFilePreview{{
+				HasHunks: true,
+				Rows: []kit.DiffRow{
+					{Kind: "hunk", Raw: "@@ -1,2 +1,2 @@"},
+					{Kind: "add", Raw: lineText, NewLine: 1},
+				},
+			}},
+		},
+	}
+
+	bgWebView := &mygo.WebView{}
+	var panelW float32 = 500
+	var horizResizeActive bool
+	var movingInFrame bool
+	var gripRect, filePaneRect, diffColRect ui.Rect
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		kit.BeginWorkspaceResizeFrame(c)
+		if horizResizeActive {
+			kit.SetWorkspaceResizePhase(c, kit.ResizeAxisHorizontal, true, c.Now())
+		}
+		rootRow := ui.Row(c).Fill()
+		rootRow.Draw(func(_ *ui.Painter, _ ui.Rect) {
+			gripRect = gp.SplitDrag.resizerHandle.Bounds(c)
+			filePaneRect = gp.SplitDrag.FilePaneHandle.Bounds(c)
+			diffColRect = gp.SplitDrag.diffColHandle.Bounds(c)
+		})
+		rootRow.Children(func() {
+			ui.Box(c).Width(panelW).FillHeight().Children(func() {
+				ctrl.RenderBlock(c, c.Theme(), kit.Colors(c.Theme().Dark), kit.Metrics(false), "b1", false, panelW)
+			})
+			ui.Box(c).Grow(1).FillHeight().Children(func() {
+				kit.RenderResizeSmoothWebView(c, "git-bg-wv", bgWebView, kit.ResizeSmoothWebViewOpts{
+					Background: kit.Colors(c.Theme().Dark).Canvas,
+				}).Fill()
+			})
+		})
+		movingInFrame = kit.WorkspaceResizeMoving(c)
+		kit.RenderWorkspaceResizeOverlay(c)
+	}, 960, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+
+	tt.Frame()
+	if tt.WebViewAt(750, 300) != bgWebView {
+		t.Fatalf("expected adjacent WebView hit before vertical split drag, got %v", tt.WebViewAt(750, 300))
+	}
+	if gripRect.H <= 0 || filePaneRect.H <= 0 {
+		t.Fatalf("expected valid resizer and file-pane bounds, got grip=%+v filePane=%+v", gripRect, filePaneRect)
+	}
+
+	// Drag vertical resizer downward by +40 DIPs in a single pass and check WebView shielding.
+	startY := gripRect.Y + gripRect.H/2
+	startListH := filePaneRect.H
+	tt.Press(gripRect.X+gripRect.W/2, startY)
+	if tt.WebViewAt(750, 300) != nil {
+		t.Fatal("expected vertical split drag shield to block adjacent WebView")
+	}
+	tt.Move(gripRect.X+gripRect.W/2, startY+40)
+	if !gp.SplitDrag.fileListDragging || !gp.SplitDrag.fileListMoving {
+		t.Fatalf("expected active moving split drag, got dragging=%v moving=%v", gp.SplitDrag.fileListDragging, gp.SplitDrag.fileListMoving)
+	}
+	if math.Abs(float64(filePaneRect.H-(startListH+40))) > 2 {
+		t.Fatalf("expected single-pass file list height ~%v, got %v", startListH+40, filePaneRect.H)
+	}
+
+	// Pausing past ResizePauseSettleDelay settles Moving while still held.
+	tt.Advance(kit.ResizePauseSettleDelay + 20*time.Millisecond)
+	tt.Frame()
+	if movingInFrame || gp.SplitDrag.fileListMoving {
+		t.Fatal("expected pause settle to clear Moving")
+	}
+	tt.Release(gripRect.X+gripRect.W/2, startY+40)
+	if tt.WebViewAt(750, 300) != bgWebView || tt.FramePending() {
+		t.Fatalf("expected adjacent WebView hit restored and zero pending frames after release")
+	}
+
+	// Horizontal workspace drag moving phase freezes SoftWrap diff column width.
+	colWBefore := diffColRect.W
+	if math.Abs(float64(colWBefore-500)) > 20 {
+		t.Fatalf("expected initial diff column width ~500, got %.1f", colWBefore)
+	}
+	horizResizeActive = true
+	panelW = 340
+	tt.Frame()
+	if math.Abs(float64(diffColRect.W-colWBefore)) > 2 {
+		t.Fatalf("expected SoftWrap diff column width frozen near %.1f while Moving, got %.1f", colWBefore, diffColRect.W)
+	}
+	horizResizeActive = false
+	tt.Frame()
+	if diffColRect.W >= colWBefore-80 {
+		t.Fatalf("expected SoftWrap diff column width to reflow narrower after settle (before=%.1f settled=%.1f)", colWBefore, diffColRect.W)
 	}
 }

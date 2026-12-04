@@ -3,6 +3,7 @@ package gitpanel
 import (
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -34,16 +35,20 @@ type FileDiffCache struct {
 
 // SplitState holds split geometry handles, scroll state, and drag tracking for a git changes pane.
 type SplitState struct {
-	fileListScroll    ui.ScrollState
-	DiffScroll        ui.ScrollState
-	StackHandle       ui.Handle
-	FilePaneHandle    ui.Handle
-	resizerHandle     ui.Handle
-	FileListHeight    float32
-	fileListDragBase  float32
-	fileListDragTotal float32
-	fileListDragging  bool
-	FilesCollapsed    bool
+	fileListScroll     ui.ScrollState
+	DiffScroll         ui.ScrollState
+	StackHandle        ui.Handle
+	FilePaneHandle     ui.Handle
+	diffColHandle      ui.Handle
+	resizerHandle      ui.Handle
+	FileListHeight     float32
+	fileListDragBase   float32
+	fileListStartY     float32
+	fileListLastY      float32
+	fileListLastMoveAt time.Time
+	fileListDragging   bool
+	fileListMoving     bool
+	FilesCollapsed     bool
 }
 
 // Pane holds per-block git changes summary, branch picker, and diff state.

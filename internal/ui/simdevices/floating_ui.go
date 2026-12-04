@@ -2,6 +2,8 @@ package simdevices
 
 import (
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -73,7 +75,10 @@ func (ctrl *Controller) closeFloating() {
 	f.Open = false
 	f.dragMode = floatingDragNone
 	f.dragBase = ui.Point{}
-	f.dragDelta = ui.Point{}
+	f.dragStart = ui.Point{}
+	f.resizeLastPtr = ui.Point{}
+	f.resizeLastMoveAt = time.Time{}
+	f.resizeMoving = false
 	if ctrl.host != nil {
 		ctrl.host.InvalidateAllWindows()
 	}
@@ -117,7 +122,7 @@ func (ctrl *Controller) RenderFloatingMiniPlayer(c *ui.Context, t *ui.Theme, p k
 
 	ui.Overlay(c, func() {
 		card := ui.Column(c.Key("dev-floating-card")).Absolute().
-			Left(f.x).Top(f.y).Size(f.w, f.h).Radius(13).Clip().
+			Radius(13).Clip().
 			Background(surf.PopoverBg).Border(1, surf.PopoverBorder)
 		card.Draw(func(pt *ui.Painter, r ui.Rect) {
 			pt.Shadow(r, 13, 0, 8, 28, 0, ui.RGBA(0, 0, 0, 0.24))
@@ -129,26 +134,7 @@ func (ctrl *Controller) RenderFloatingMiniPlayer(c *ui.Context, t *ui.Theme, p k
 			hdr.Children(func() {
 				dragArea := ui.Row(c.Key("dev-floating-drag")).Grow(1).FillHeight().MinWidth(0).
 					Padding(0, 0, 0, 10).Gap(6).AlignItems(ui.Center)
-				if dx, dy, held := dragArea.Dragged(); held {
-					if f.dragMode != floatingDragMove {
-						f.dragMode = floatingDragMove
-						f.dragBase = ui.Point{X: f.x, Y: f.y}
-						f.dragDelta = ui.Point{}
-					}
-					if dx != 0 || dy != 0 {
-						f.dragDelta.X += dx
-						f.dragDelta.Y += dy
-						f.x = max(floatingDeviceMargin, min(winW-f.w-floatingDeviceMargin, f.dragBase.X+f.dragDelta.X))
-						f.y = max(40, min(winH-f.h-floatingDeviceMargin, f.dragBase.Y+f.dragDelta.Y))
-					}
-					dragArea.Cursor(ui.CursorGrabbing)
-				} else {
-					if f.dragMode == floatingDragMove {
-						f.dragMode = floatingDragNone
-						f.dragDelta = ui.Point{}
-					}
-					dragArea.Cursor(ui.CursorGrab)
-				}
+				updateFloatingMoveDrag(c, dragArea, f, winW, winH)
 				dragArea.Children(func() {
 					dotColor := p.Success
 					if live.Status == "error" {
@@ -202,13 +188,22 @@ func (ctrl *Controller) RenderFloatingMiniPlayer(c *ui.Context, t *ui.Theme, p k
 
 			// Live viewport
 			ui.Box(c.Key("dev-floating-body")).Grow(1).FillWidth().MinHeight(0).Clip().Children(func() {
+				// Mount the bottom-right resize grip BEFORE the WebView so single-pass
+				// size & freeze updates take effect immediately; MyGo paints .Absolute()
+				// children above in-flow siblings.
+				grip := ui.Box(c.Key("dev-floating-resize")).Absolute().Right(0).Bottom(0).Size(16, 16).
+					Cursor(ui.CursorResizeNWSE)
+				updateFloatingResizeDrag(c, grip, f, winW, winH)
+
 				wv := ctrl.ensureWebView(ctrl.host.MainWindow(), ensureWebViewOpts{
 					cur: &f.webView, curURL: &f.webViewURL, curTheme: &f.webViewTheme,
 					viewID: f.viewID, target: f.target, dark: t.Dark,
 					accentHex: uiColorHex(p.Accent), floating: true,
 				})
 				if wv != nil {
-					ui.WebView(c, wv).Fill()
+					kit.RenderResizeSmoothWebView(c, "dev-floating-wv", wv, kit.ResizeSmoothWebViewOpts{
+						Background: p.Canvas,
+					})
 				} else {
 					ui.Column(c).Fill().Center().Padding(16).Gap(6).Background(p.Canvas).Children(func() {
 						kit.RpDeviceIcon.StandardView(c, p.Accent)
@@ -220,27 +215,66 @@ func (ctrl *Controller) RenderFloatingMiniPlayer(c *ui.Context, t *ui.Theme, p k
 						ui.Text(c, plat).FontSize(11).TextColor(tones.Tertiary)
 					})
 				}
-
-				// Bottom-right resize grip
-				grip := ui.Box(c.Key("dev-floating-resize")).Absolute().Right(0).Bottom(0).Size(16, 16).
-					Cursor(ui.CursorResizeNWSE)
-				if dx, dy, held := grip.Dragged(); held {
-					if f.dragMode != floatingDragResize {
-						f.dragMode = floatingDragResize
-						f.dragBase = ui.Point{X: f.w, Y: f.h}
-						f.dragDelta = ui.Point{}
-					}
-					if dx != 0 || dy != 0 {
-						f.dragDelta.X += dx
-						f.dragDelta.Y += dy
-						f.w = max(floatingDeviceMinW, min(min(floatingDeviceMaxW, winW-f.x-floatingDeviceMargin), f.dragBase.X+f.dragDelta.X))
-						f.h = max(floatingDeviceMinH, min(min(floatingDeviceMaxH, winH-f.y-floatingDeviceMargin), f.dragBase.Y+f.dragDelta.Y))
-					}
-				} else if f.dragMode == floatingDragResize {
-					f.dragMode = floatingDragNone
-					f.dragDelta = ui.Point{}
-				}
 			})
 		})
+		card.Left(f.x).Top(f.y).Size(f.w, f.h)
 	})
+}
+
+func updateFloatingMoveDrag(c *ui.Context, dragArea ui.Element, f *FloatingState, winW, winH float32) {
+	btn, ok := dragArea.PressedButton()
+	if ok && btn == 0 {
+		dragArea.PressedPointer()
+		ptrX, ptrY, _ := c.Root().PointerPosition()
+		if f.dragMode != floatingDragMove {
+			f.dragMode = floatingDragMove
+			f.dragBase = ui.Point{X: f.x, Y: f.y}
+			f.dragStart = ui.Point{X: ptrX, Y: ptrY}
+		} else {
+			f.x = max(floatingDeviceMargin, min(winW-f.w-floatingDeviceMargin, f.dragBase.X+(ptrX-f.dragStart.X)))
+			f.y = max(40, min(winH-f.h-floatingDeviceMargin, f.dragBase.Y+(ptrY-f.dragStart.Y)))
+		}
+		dragArea.Cursor(ui.CursorGrabbing)
+		kit.SetPointerDragShield(c, kit.ResizeAxisGrab)
+		return
+	}
+	if f.dragMode == floatingDragMove {
+		f.dragMode = floatingDragNone
+		f.dragStart = ui.Point{}
+		kit.ClearWorkspaceResizePhase(c)
+	}
+	dragArea.Cursor(ui.CursorGrab)
+}
+
+func updateFloatingResizeDrag(c *ui.Context, grip ui.Element, f *FloatingState, winW, winH float32) {
+	btn, ok := grip.PressedButton()
+	if ok && btn == 0 {
+		grip.PressedPointer()
+		ptrX, ptrY, _ := c.Root().PointerPosition()
+		now := c.Now()
+		if f.dragMode != floatingDragResize {
+			f.dragMode = floatingDragResize
+			f.dragBase = ui.Point{X: f.w, Y: f.h}
+			f.dragStart = ui.Point{X: ptrX, Y: ptrY}
+			f.resizeLastPtr = ui.Point{X: ptrX, Y: ptrY}
+			f.resizeLastMoveAt = now
+			f.resizeMoving = false
+		} else if math.Abs(float64(ptrX-f.resizeLastPtr.X)) >= 0.5 || math.Abs(float64(ptrY-f.resizeLastPtr.Y)) >= 0.5 {
+			f.resizeLastPtr = ui.Point{X: ptrX, Y: ptrY}
+			f.resizeLastMoveAt = now
+			f.resizeMoving = true
+			f.w = max(floatingDeviceMinW, min(min(floatingDeviceMaxW, winW-f.x-floatingDeviceMargin), f.dragBase.X+(ptrX-f.dragStart.X)))
+			f.h = max(floatingDeviceMinH, min(min(floatingDeviceMaxH, winH-f.y-floatingDeviceMargin), f.dragBase.Y+(ptrY-f.dragStart.Y)))
+		} else if f.resizeMoving && now.Sub(f.resizeLastMoveAt) >= kit.ResizePauseSettleDelay {
+			f.resizeMoving = false
+		}
+		kit.SetWorkspaceResizePhase(c, kit.ResizeAxisNWSE, f.resizeMoving, f.resizeLastMoveAt)
+		return
+	}
+	if f.dragMode == floatingDragResize {
+		f.dragMode = floatingDragNone
+		f.dragStart = ui.Point{}
+		f.resizeMoving = false
+		kit.ClearWorkspaceResizePhase(c)
+	}
 }

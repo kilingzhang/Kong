@@ -315,6 +315,9 @@ func (ctl *Controller) renderActiveVideoControls(c *ui.Context, m inlineVideoCar
 		scrub := ui.ButtonBase(c.Key("md-video-scrub-" + cardKey)).
 			Grow(1).MinWidth(36).Height(20).Radius(6).
 			Label(tx.FilePreviewVideoSeek()).Disabled(!ready || dur <= 0)
+		scrubbing := kit.BindScrubberDrag(c, scrub, ready && dur > 0, func(frac float64) {
+			player.Seek(time.Duration(float64(dur) * frac))
+		})
 		scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
 			trackH := float32(4)
 			ty := r.Y + (r.H-trackH)*0.5
@@ -326,28 +329,12 @@ func (ctl *Controller) renderActiveVideoControls(c *ui.Context, m inlineVideoCar
 			if frac > 0 {
 				pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W * frac, H: trackH}, p.Accent, 2)
 			}
-			if scrub.Hovered() || playing {
+			if scrub.Hovered() || playing || scrubbing {
 				kx := r.X + r.W*frac - 4.5
 				ky := r.Y + r.H*0.5 - 4.5
 				pt.Fill(ui.Rect{X: kx, Y: ky, W: 9, H: 9}, p.Accent, 4.5)
 			}
 		})
-		seekAtPointer := func() {
-			if !ready || dur <= 0 {
-				return
-			}
-			b := scrub.LayoutBounds()
-			px, _, ok := scrub.PointerPosition()
-			if !ok || b.W <= 0 {
-				return
-			}
-			frac := max(0.0, min(1.0, float64(px)/float64(b.W)))
-			player.Seek(time.Duration(float64(dur) * frac))
-		}
-		if _, _, held := scrub.Dragged(); held {
-			seekAtPointer()
-		}
-		scrub.OnClick(seekAtPointer)
 
 		ui.Text(c, kit.FormatMediaClock(dur)).Font(mono).FontSize(monoSize).
 			TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
@@ -674,6 +661,9 @@ func (ctl *Controller) renderInlineAudioCard(c *ui.Context, args inlineMediaCard
 
 			scrub := ui.ButtonBase(c.Key("md-audio-scrub-" + cardKey)).
 				FillWidth().Height(14).Radius(4).Label(tx.FilePreviewVideoSeek()).Disabled(!active || dur <= 0)
+			_ = kit.BindScrubberDrag(c, scrub, active && dur > 0, func(frac float64) {
+				ctl.host.SeekAudioPlayback(frac)
+			})
 			scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
 				trackH := float32(3.5)
 				ty := r.Y + (r.H-trackH)*0.5
@@ -685,17 +675,6 @@ func (ctl *Controller) renderInlineAudioCard(c *ui.Context, args inlineMediaCard
 				if frac > 0 {
 					pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W * frac, H: trackH}, p.Accent, 2)
 				}
-			})
-			scrub.OnClick(func() {
-				if !active || dur <= 0 {
-					return
-				}
-				b := scrub.LayoutBounds()
-				px, _, ok := scrub.PointerPosition()
-				if !ok || b.W <= 0 {
-					return
-				}
-				ctl.host.SeekAudioPlayback(float64(px) / float64(b.W))
 			})
 		})
 

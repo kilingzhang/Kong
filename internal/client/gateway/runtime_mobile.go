@@ -27,6 +27,46 @@ type mobileConnectedSession struct {
 	probeRTTMs int
 }
 
+// mobileLostRetryDelay paces sparse re-probes after a lost mobile gateway
+// connection. The connector's own ladder is finite (1s..15s) and then parks
+// offline waiting for an external wake; a server restart while the app stays
+// in front produces no network or foreground event, so the chat would show
+// "reconnecting…" forever without this retry.
+const mobileLostRetryDelay = 15 * time.Second
+
+// scheduleMobileLostRetry arms one sparse re-probe while an established
+// gateway connection is still lost. The chain stops once the gateway
+// reconnects, the app quits, or the connector needs a manual credential fix.
+func (g *Manager) scheduleMobileLostRetry(hc *meshconn.HostConnector[*mobileConnectedSession]) {
+	if g == nil || hc == nil {
+		return
+	}
+	g.rt.Mu.Lock()
+	g.rt.MobileLostRetryGen++
+	gen := g.rt.MobileLostRetryGen
+	g.rt.Mu.Unlock()
+	time.AfterFunc(mobileLostRetryDelay, func() {
+		mygo.RunOnMain(func() {
+			if g.host.IsAllowQuit() || g.srv.Connected || !g.srv.ConnLife.Lost {
+				return
+			}
+			g.rt.Mu.RLock()
+			sameGen := g.rt.MobileLostRetryGen == gen
+			cur, _ := g.rt.MobileConnector.(*meshconn.HostConnector[*mobileConnectedSession])
+			g.rt.Mu.RUnlock()
+			if !sameGen || cur != hc {
+				return
+			}
+			state, _, _, _, authFailed, _, _, _ := hc.Snapshot()
+			if authFailed || state == meshconn.HostStatePaused || state == meshconn.HostStateConnected || state == meshconn.HostStateDialing {
+				return
+			}
+			g.scheduleMobileLostRetry(hc)
+			hc.ProbeOnceIfOffline()
+		})
+	})
+}
+
 func (g *Manager) StartServerRuntime() {
 	dir := strings.TrimSpace(ClientDataDir())
 	if dir != "" {
@@ -166,6 +206,7 @@ func (g *Manager) newMobileHostConnector(
 				g.rt.Mu.Lock()
 				g.rt.Switching = false
 				g.rt.SwitchErr = ""
+				g.rt.MobileLostRetryGen++
 				g.rt.IngressPresence = HostPresenceView{
 					State:      kongproto.NodePresenceOnline,
 					LastSeenMs: time.Now().UnixMilli(),
@@ -244,6 +285,9 @@ func (g *Manager) newMobileHostConnector(
 					prevSwitchErr != g.rt.SwitchErr ||
 					prevLastErr != g.srv.LastErr
 				g.rt.Mu.Unlock()
+				if state == meshconn.HostStateOffline && g.srv.ConnLife.Lost && !g.host.IsAllowQuit() {
+					g.scheduleMobileLostRetry(hc)
+				}
 				if state == meshconn.HostStateOffline || state == meshconn.HostStateAuthFailed {
 					g.host.SyncKeepAlive()
 				}

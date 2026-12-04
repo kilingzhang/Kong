@@ -183,8 +183,9 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 		heroFont = 21
 	}
 	heroLane := a.Host.ResolveTDChatLane(c, blk, paneW, sidePad, a.Host.AgentNewSessionMaxWidth(paneW))
+	resizing := kit.WorkspaceResizeMoving(c)
 	col := ui.Column(c.Key("new-sess-col-"+blk.ID)).Fill().Clip().Padding(16, sidePad+heroLane.InsetEnd, 20, sidePad+heroLane.InsetStart).AlignItems(ui.Center).MinWidth(0)
-	if !disableMotion && !surfaceHidden {
+	if !disableMotion && !surfaceHidden && !resizing {
 		px, py, over := col.PointerPosition()
 		pv.Cosmos.RecordPointer(c.Now(), px, py, over)
 		col.HandleInput(func(ev ui.InputEvent) bool {
@@ -200,7 +201,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 			Palette:        p,
 			SeedOverride:   a.State.CosmosSeedOverride,
 			Mode:           kit.MotionMode(a.Host.Motion()),
-			MotionDisabled: disableMotion || surfaceHidden || kit.MobileBackdropFrozen(c),
+			MotionDisabled: disableMotion || surfaceHidden || kit.MobileBackdropFrozen(c) || resizing,
 			Mobile:         !a.Host.IsDesktopPlatform(),
 		})
 	}).Children(func() {
@@ -404,7 +405,8 @@ func (a *Controller) RenderAgentEmptyPane(c *ui.Context, args AgentEmptyPaneArgs
 				a.agentAddDroppedProjectPaths(blk.ID, dropped)
 			}
 		}
-		if !disableMotion {
+		resizing := kit.WorkspaceResizeMoving(c)
+		if !disableMotion && !resizing {
 			px, py, over := col.PointerPosition()
 			pv.EmptyFluid.SyncPointer(c.Now(), px, py, over)
 			col.HandleInput(func(ev ui.InputEvent) bool {
@@ -415,7 +417,7 @@ func (a *Controller) RenderAgentEmptyPane(c *ui.Context, args AgentEmptyPaneArgs
 			})
 		}
 		col.Draw(func(pt *ui.Painter, box ui.Rect) {
-			kit.DrawEmptyProjectFluid(pt, box, darkTheme, p, &pv.EmptyFluid, a.Host.PixelFluidEnv(c, disableMotion), surfaceHidden || kit.MobileBackdropFrozen(c))
+			kit.DrawEmptyProjectFluid(pt, box, darkTheme, p, &pv.EmptyFluid, a.Host.PixelFluidEnv(c, disableMotion), surfaceHidden || kit.MobileBackdropFrozen(c) || resizing)
 		}).Children(func() {
 			ui.Box(c).Grow(kit.GoldenMinor).MinHeight(0)
 

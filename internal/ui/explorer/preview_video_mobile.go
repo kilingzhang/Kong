@@ -166,7 +166,10 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 		mediaBox := ui.Box(c.Key("fp-video-media-"+blockID)).Grow(1).MinHeight(140).MinWidth(0).
 			Radius(10).Clip().Border(0.5, ui.RGBA(255, 255, 255, .08)).Background(backdrop)
 		mediaBox.Children(func() {
-			ui.WebView(c, player).Fill().Radius(10)
+			kit.RenderResizeSmoothWebView(c, "fp-video-mobile-wv-"+blockID, player, kit.ResizeSmoothWebViewOpts{
+				Radius:     10,
+				Background: backdrop,
+			}).Fill()
 			if !ready {
 				ui.Column(c).Absolute().Fill().Center().Gap(8).IgnoreInput(true).Children(func() {
 					kit.StatusWorkingIcon.StandardView(c, ui.RGBA(255, 255, 255, .82))
@@ -215,6 +218,9 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 			scrub := ui.ButtonBase(c.Key("fp-video-scrub-" + blockID)).
 				Grow(1).MinWidth(40).Height(max(float32(28), ctrlSize-6)).Radius(6).
 				Label(tx.FilePreviewVideoSeek()).Disabled(!ready || dur <= 0)
+			_ = kit.BindScrubberDrag(c, scrub, ready && dur > 0, func(frac float64) {
+				player.Seek(time.Duration(float64(dur) * frac))
+			})
 			scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
 				trackH := float32(4)
 				ty := r.Y + (r.H-trackH)*0.5
@@ -230,22 +236,6 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 				ky := r.Y + r.H*0.5 - 6
 				pt.Fill(ui.Rect{X: kx, Y: ky, W: 12, H: 12}, p.Accent, 6)
 			})
-			seekAtPointer := func() {
-				if !ready || dur <= 0 {
-					return
-				}
-				b := scrub.LayoutBounds()
-				px, _, ok := scrub.PointerPosition()
-				if !ok || b.W <= 0 {
-					return
-				}
-				frac := max(0.0, min(1.0, float64(px)/float64(b.W)))
-				player.Seek(time.Duration(float64(dur) * frac))
-			}
-			if _, _, held := scrub.Dragged(); held {
-				seekAtPointer()
-			}
-			scrub.OnClick(seekAtPointer)
 
 			ui.Text(c, kit.FormatMediaClock(dur)).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(11)).
 				TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)

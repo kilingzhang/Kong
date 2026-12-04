@@ -184,7 +184,7 @@ func (c *Controller) computeSplitGeometry(ctx *ui.Context, rc *renderCtx) {
 	canResize := !rc.sideBySide && !gp.SplitDrag.FilesCollapsed && maxDragListH > minListH+1
 	if !canResize {
 		gp.SplitDrag.fileListDragging = false
-		gp.SplitDrag.fileListDragTotal = 0
+		gp.SplitDrag.fileListMoving = false
 	}
 	rc.minFileListH = minListH
 	rc.expandedFileListH = expandedListH

@@ -711,6 +711,10 @@ func (a *app) view(c *ui.Context) {
 		}
 	}
 	a.bindMainShellNavigation(c, shell)
+	kit.BeginWorkspaceResizeFrame(c)
+	if desktopPlatform {
+		kit.ObserveWindowLiveResize(c)
+	}
 	if a.wsCtrl().NavA.CompactWorkspace {
 		a.renderCompactMainShell(c, shell, t, p, m)
 	} else {
@@ -729,6 +733,10 @@ func (a *app) view(c *ui.Context) {
 		a.shell().ScreensaverTransitionLayer(c, a.shellOverlayFrame(t, p, m, h, bar), saverProg)
 	}
 	a.renderMainGlobalOverlays(c, t, p, m, h)
+	phase := kit.RenderWorkspaceResizeOverlay(c)
+	if !phase.Active && a.wsCtrl().SplitResize.Active {
+		a.wsCtrl().SplitResize = workspace.WorkspaceResizeState{}
+	}
 }
 
 // mainWindowFullScreen reports whether the main window is in full screen.

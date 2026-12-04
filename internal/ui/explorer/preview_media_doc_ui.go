@@ -162,7 +162,7 @@ func csvCellLess(a, b string) bool {
 func (ex *Controller) renderFilePreviewCSVView(c *ui.Context, args filePreviewViewArgs) {
 	t, p, tx, blockID, fp, paneW := args.t, args.p, args.tx, args.blockID, args.fp, args.paneW
 	services := c.Services()
-	if fp.richView.csvData == nil || len(fp.richView.csvData.Rows) == 0 {
+	if fp.richView.csvData == nil || len(fp.richView.csvData.Rows) == 0 || len(fp.richView.csvData.Columns) == 0 {
 		var csvActions func()
 		if ex.host.CanOpenInLocalHostShell(fp.serverID) {
 			csvActions = func() {
@@ -196,7 +196,32 @@ func (ex *Controller) renderFilePreviewCSVView(c *ui.Context, args filePreviewVi
 		}
 		return ""
 	}
-	columns := fp.csvTableColumns(tx, paneW)
+	monoFont := ex.host.MonoFontFamily()
+	cellFont := ex.host.ScaledCardMonoFont(11.5)
+	numFont := ex.host.ScaledCardMonoFont(10.5)
+	headerOffset := fp.richView.csvData.headerOffset()
+
+	type csvResizeFreeze struct {
+		frozen      bool
+		frozenPaneW float32
+	}
+	wrap := ui.Column(c.Key("fp-csv-wrap-"+blockID)).Fill().MinHeight(0).MinWidth(0).Padding(0, 8)
+	rf := ui.Local(wrap, "fp-csv-resize-freeze", func() csvResizeFreeze {
+		return csvResizeFreeze{}
+	})
+	if kit.WorkspaceResizeMoving(c) {
+		if !rf.frozen && paneW > 1 {
+			rf.frozen = true
+			rf.frozenPaneW = paneW
+		}
+	} else {
+		rf.frozen = false
+	}
+	effPaneW := paneW
+	if rf.frozen && rf.frozenPaneW > 1 {
+		effPaneW = rf.frozenPaneW
+	}
+	columns := fp.csvTableColumns(tx, effPaneW)
 	if len(columns) <= 1 {
 		ex.renderEmptyCard(c, p, tx, kit.FileTableIcon, tx.FilePreviewCSVEmpty(), "", nil)
 		return
@@ -215,12 +240,6 @@ func (ex *Controller) renderFilePreviewCSVView(c *ui.Context, args filePreviewVi
 		}
 	}
 
-	monoFont := ex.host.MonoFontFamily()
-	cellFont := ex.host.ScaledCardMonoFont(11.5)
-	numFont := ex.host.ScaledCardMonoFont(10.5)
-	headerOffset := fp.richView.csvData.headerOffset()
-
-	wrap := ui.Column(c.Key("fp-csv-wrap-"+blockID)).Fill().MinHeight(0).MinWidth(0).Padding(0, 8)
 	wrap.Children(func() {
 		table := ui.Table(c, &fp.richView.csvList, columns, rowCount, func(row, col int) {
 			if col == 0 {
@@ -320,6 +339,9 @@ func (ex *Controller) renderFilePreviewVideoControls(c *ui.Context, args filePre
 		scrub := ui.ButtonBase(c.Key("fp-video-scrub-" + blockID)).
 			Grow(1).MinWidth(40).Height(22).Radius(6).
 			Label(tx.FilePreviewVideoSeek()).Disabled(!ready || dur <= 0)
+		scrubbing := kit.BindScrubberDrag(c, scrub, ready && dur > 0, func(frac float64) {
+			player.Seek(time.Duration(float64(dur) * frac))
+		})
 		scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
 			trackH := float32(4)
 			ty := r.Y + (r.H-trackH)*0.5
@@ -331,26 +353,10 @@ func (ex *Controller) renderFilePreviewVideoControls(c *ui.Context, args filePre
 			if frac > 0 {
 				pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W * frac, H: trackH}, p.Accent, 2)
 			}
-			if scrub.Hovered() || playing {
+			if scrub.Hovered() || playing || scrubbing {
 				pt.Fill(ui.Rect{X: r.X + r.W*frac - 5, Y: r.Y + r.H*0.5 - 5, W: 10, H: 10}, p.Accent, 5)
 			}
 		})
-		seekAtPointer := func() {
-			if !ready || dur <= 0 {
-				return
-			}
-			b := scrub.LayoutBounds()
-			px, _, ok := scrub.PointerPosition()
-			if !ok || b.W <= 0 {
-				return
-			}
-			frac := max(0.0, min(1.0, float64(px)/float64(b.W)))
-			player.Seek(time.Duration(float64(dur) * frac))
-		}
-		if _, _, held := scrub.Dragged(); held {
-			seekAtPointer()
-		}
-		scrub.OnClick(seekAtPointer)
 
 		ui.Text(c, kit.FormatMediaClock(dur)).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(10.5)).
 			TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)

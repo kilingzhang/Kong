@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -440,13 +441,14 @@ func (w *Controller) buildPhoneNavOverflowActions(
 		}
 		if len(nonRP) > 1 {
 			focusedID := win.FocusedBlockID
-			for _, targetBlk := range nonRP {
+			for i, targetBlk := range nonRP {
 				targetID := targetBlk.ID
 				ic := w.phonePaneIcon(targetBlk)
 				items = append(items, kit.ActionSheetItem{
-					Label:   w.BlockTitle(tx, targetBlk),
-					Icon:    &ic,
-					Checked: targetID == focusedID,
+					Label:    w.BlockTitle(tx, targetBlk),
+					Subtitle: tx.LayoutPaneNumberFmt(strconv.Itoa(i + 1)),
+					Icon:     &ic,
+					Checked:  targetID == focusedID,
 					Run: func() {
 						win.FocusedBlockID = targetID
 						if win.ZoomedBlockID != "" && win.ZoomedBlockID != targetID {

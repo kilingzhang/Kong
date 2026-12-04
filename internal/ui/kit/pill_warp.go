@@ -210,13 +210,14 @@ func AttachPillStarshipWarp(btn ui.Element, c *ui.Context, o PillWarpOpts) *Pill
 	if !st.initialized {
 		*st = newPillWarpState()
 	}
-	syncPillWarpPointerState(btn, st, c.Preferences().HighContrast, o.DisableMotion, UsesTouchControls(c))
+	resizing := WorkspaceResizeMoving(c)
+	syncPillWarpPointerState(btn, st, c.Preferences().HighContrast, o.DisableMotion, UsesTouchControls(c), resizing)
 
 	btn.Draw(func(pt *ui.Painter, box ui.Rect) {
 		if box.W < 24 || box.H < 16 {
 			return
 		}
-		stepPillWarpMotion(pt, box, st, o.Motion, o.DisableMotion)
+		stepPillWarpMotion(pt, box, st, o.Motion, o.DisableMotion || resizing)
 		inner := ui.Rect{X: box.X + 0.5, Y: box.Y + 0.5, W: max(0, box.W-1), H: max(0, box.H-1)}
 		innerRad := max(0, o.Radius-0.5)
 		pxShift, pyShift := st.smx*5.5, st.smy*2.5
@@ -233,7 +234,7 @@ func AttachPillStarshipWarp(btn ui.Element, c *ui.Context, o PillWarpOpts) *Pill
 	return st
 }
 
-func syncPillWarpPointerState(btn ui.Element, st *PillWarpState, highContrast, disableMotion, touchOnly bool) {
+func syncPillWarpPointerState(btn ui.Element, st *PillWarpState, highContrast, disableMotion, touchOnly, pauseTracking bool) {
 	hovered := !touchOnly && btn.Hovered()
 	pressed := btn.Pressed()
 	st.highContr = highContrast
@@ -243,7 +244,7 @@ func syncPillWarpPointerState(btn ui.Element, st *PillWarpState, highContrast, d
 		st.lastTick = time.Time{}
 		return
 	}
-	if !touchOnly {
+	if !touchOnly && hovered && !pauseTracking {
 		if px, py, over := btn.PointerPosition(); over {
 			hovered = true
 			st.mx, st.my = px, py

@@ -69,22 +69,25 @@ const (
 
 // FloatingState stores desktop floating device mini-player geometry and view state.
 type FloatingState struct {
-	Open           bool
-	serverID       string
-	threadID       string
-	anchorBlockID  string
-	target         TargetRef
-	viewID         string
-	webView        *mygo.WebView
-	webViewURL     string
-	webViewTheme   string
-	x, y           float32
-	w, h           float32
-	positioned     bool
-	dragMode       floatingDragMode
-	dragBase       ui.Point
-	dragDelta      ui.Point
-	screenshotBusy bool
+	Open             bool
+	serverID         string
+	threadID         string
+	anchorBlockID    string
+	target           TargetRef
+	viewID           string
+	webView          *mygo.WebView
+	webViewURL       string
+	webViewTheme     string
+	x, y             float32
+	w, h             float32
+	positioned       bool
+	dragMode         floatingDragMode
+	dragBase         ui.Point
+	dragStart        ui.Point
+	resizeLastPtr    ui.Point
+	resizeLastMoveAt time.Time
+	resizeMoving     bool
+	screenshotBusy   bool
 }
 
 // Controller manages simulator/emulator discovery, setup wizard state,

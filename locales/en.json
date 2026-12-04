@@ -561,6 +561,14 @@
     }
   },
   "layoutPaneActions": "Pane actions",
+  "layoutPaneNumberFmt": "Pane {n}",
+  "@layoutPaneNumberFmt": {
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
   "layoutClosePane": "Close",
   "layoutSwapNext": "Swap",
   "layoutLayerFloating": "Floating",

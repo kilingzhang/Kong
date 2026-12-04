@@ -73,10 +73,12 @@ func (last *diffWrapMetrics) highlightBand(c *ui.Context, spec filePreviewDiffRo
 	windowW, viewH := c.Size()
 	metrics := diffWrapMetrics{windowW, viewH, paneW, spec.diffTextFont, spec.diffMetaFont, spec.monoFont}
 	if *last != metrics {
-		*last = metrics
-		// Use the previous row positions during reflow, then update the
-		// band once the new layout settles. Keep row IDs and selection.
-		c.AnimationFrame()
+		if last.paneW <= 0 || !kit.WorkspaceResizeMoving(c) {
+			*last = metrics
+			// Use the previous row positions during reflow, then update the
+			// band once the new layout settles. Keep row IDs and selection.
+			c.AnimationFrame()
+		}
 	}
 	bounds := list.LayoutBounds()
 	y := spec.fp.diffView.diffScroll.Y
@@ -243,10 +245,39 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewV
 			diffMetaFont := ex.host.ScaledCardMonoFont(11)
 			fp.diffView.highlights.prepare(fp.path, fp.diffView.diffRows, t, p, tones)
 
-			listCol := ui.Column(c.Key(fp.diffView.revision)).Padding(6, 0).MinWidthPercent(100).Selectable()
+			type fpDiffResizeFreeze struct {
+				colHandle   ui.Handle
+				frozen      bool
+				frozenColW  float32
+				frozenPaneW float32
+			}
+			rf := ui.Local(scrollWrap, "fp-diff-resize-freeze", func() fpDiffResizeFreeze {
+				return fpDiffResizeFreeze{}
+			})
+			if fp.softWrap && kit.WorkspaceResizeMoving(c) {
+				if !rf.frozen {
+					if curColW := rf.colHandle.Bounds(c).W; curColW > 1 {
+						rf.frozen = true
+						rf.frozenColW = curColW
+						rf.frozenPaneW = args.paneW
+					}
+				}
+			} else {
+				rf.frozen = false
+			}
+			effPaneW := args.paneW
+			if rf.frozen && rf.frozenPaneW > 1 {
+				effPaneW = rf.frozenPaneW
+			}
+
+			listCol := ui.Column(c.Key(fp.diffView.revision)).Bind(&rf.colHandle).Padding(6, 0).MinWidthPercent(100).Selectable()
 			ex.host.AttachPanelSelectable(c, blockID, kit.TextSelectionSource{Kind: "diff", FilePath: fp.path}, listCol)
 			if fp.softWrap {
-				listCol.FillWidth().MinWidth(0)
+				if rf.frozen && rf.frozenColW > 1 {
+					listCol.Width(rf.frozenColW).MinWidth(0).Shrink(0)
+				} else {
+					listCol.FillWidth().MinWidth(0)
+				}
 			}
 			scViewH := sc.LayoutBounds().H
 			if scViewH <= 0 {
@@ -265,7 +296,7 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewV
 			lastWrap := ui.Local(listCol, "diff-wrap-metrics", func() diffWrapMetrics { return diffWrapMetrics{} })
 			listCol.Children(func() {
 				if fp.softWrap {
-					spec.wrapBand = lastWrap.highlightBand(c, spec, listCol, args.paneW)
+					spec.wrapBand = lastWrap.highlightBand(c, spec, listCol, effPaneW)
 				} else {
 					*lastWrap = diffWrapMetrics{}
 				}
@@ -400,7 +431,11 @@ func (ex *Controller) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p ki
 		fp.appliedJumpSeq = fp.pendingJumpSeq
 	}
 
-	edEl := editor.View(c, &fp.edState).Fill().MinHeight(0).MinWidth(0)
+	var edEl ui.Element
+	kit.RenderResizeSmoothSurface(c, "fp-code-wrap-"+blockID, fp.softWrap, kit.ResizeSmoothWebViewOpts{}, func() ui.Element {
+		edEl = editor.View(c, &fp.edState).MinHeight(0).MinWidth(0)
+		return edEl
+	})
 	ex.host.SyncPanelEditorSelection(c, blockID, kit.TextSelectionSource{Kind: "file", FilePath: fp.path}, &fp.edState, edEl)
 }
 
@@ -500,6 +535,12 @@ func (ex *Controller) renderFilePreviewAudioView(c *ui.Context, p kit.Palette, t
 					scrub := ui.ButtonBase(c.Key("fp-audio-scrub-" + blockID)).
 						FillWidth().Height(20).Radius(6).
 						Label(tx.AgentAudioPreviewSubtitle()).Disabled(dur <= 0 || meta.Err != "")
+					scrubbing := kit.BindScrubberDrag(c, scrub, dur > 0 && meta.Err == "", func(targetFrac float64) {
+						if !active {
+							ex.host.ToggleAudioPlayback(audioSource)
+						}
+						ex.host.SeekAudioPlayback(targetFrac)
+					})
 					scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
 						trackH := float32(4)
 						ty := r.Y + (r.H-trackH)*0.5
@@ -507,31 +548,12 @@ func (ex *Controller) renderFilePreviewAudioView(c *ui.Context, p kit.Palette, t
 						if frac > 0 {
 							pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W * frac, H: trackH}, p.Accent, 2)
 						}
-						if active || scrub.Hovered() {
+						if active || scrub.Hovered() || scrubbing {
 							kx := r.X + r.W*frac - 5
 							ky := r.Y + r.H*0.5 - 5
 							pt.Fill(ui.Rect{X: kx, Y: ky, W: 10, H: 10}, p.Accent, 5)
 						}
 					})
-					seekAtPointer := func() {
-						if dur <= 0 || meta.Err != "" {
-							return
-						}
-						b := scrub.LayoutBounds()
-						px, _, ok := scrub.PointerPosition()
-						if !ok || b.W <= 0 {
-							return
-						}
-						targetFrac := max(0.0, min(1.0, float64(px)/float64(b.W)))
-						if !active {
-							ex.host.ToggleAudioPlayback(audioSource)
-						}
-						ex.host.SeekAudioPlayback(targetFrac)
-					}
-					if _, _, held := scrub.Dragged(); held {
-						seekAtPointer()
-					}
-					scrub.OnClick(seekAtPointer)
 
 					shownPos := time.Duration(0)
 					if active {

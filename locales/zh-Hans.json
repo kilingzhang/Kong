@@ -429,6 +429,7 @@
   "layoutMinimize": "最小化",
   "layoutRestoreFloat": "浮窗：{title}",
   "layoutPaneActions": "窗格操作",
+  "layoutPaneNumberFmt": "窗格 {n}",
   "layoutClosePane": "关闭",
   "layoutSwapNext": "交换",
   "layoutLayerFloating": "浮动",

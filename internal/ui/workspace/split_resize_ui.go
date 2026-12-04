@@ -12,7 +12,11 @@ const (
 	splitMaxPct   = float32(85)
 	splitMinPane  = float32(40)
 	splitGripSize = float32(8)
-	splitKeyStep  = float32(24)
+	// splitGripTouchSize widens only the invisible drag handle on touch
+	// devices; the visible divider stays a 1 DIP line, but a finger-sized
+	// target is needed to grab and double-click it on iPad.
+	splitGripTouchSize = float32(24)
+	splitKeyStep       = float32(24)
 )
 
 func clampSplitPct(v float32) float32 {
@@ -131,11 +135,15 @@ func (w *Controller) renderWorkspaceSplit(
 		}
 
 		span := max(float32(0), total-1)
-		handleStart := span*(node.Percent/100) - (splitGripSize-1)/2
+		gripSize := splitGripSize
+		if kit.UsesTouchControls(c) {
+			gripSize = splitGripTouchSize
+		}
+		handleStart := span*(node.Percent/100) - (gripSize-1)/2
 		if vertical {
-			handle.Left(0).Right(0).Top(handleStart).Height(splitGripSize)
+			handle.Left(0).Right(0).Top(handleStart).Height(gripSize)
 		} else {
-			handle.Top(0).Bottom(0).Left(handleStart).Width(splitGripSize)
+			handle.Top(0).Bottom(0).Left(handleStart).Width(gripSize)
 		}
 
 		firstW, secondW := spec.availW, spec.availW

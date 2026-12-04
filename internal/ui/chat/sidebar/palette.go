@@ -137,6 +137,9 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 	}
 
 	desktopPalette := s.h.IsDesktopPlatform() && !s.h.PhoneWorkspace()
+	// Real multi-pane splits exist on desktop and tablet; the phone shows one
+	// pane at a time, so its palette leaves these commands out.
+	panePalette := !s.h.PhoneWorkspace()
 	addCmd("cmd-new-chat", tx.PaletteCmdNewChat(), s.h.ShortcutDisplayFor("session.new"), func() {
 		s.h.TriggerShortcutNewSession()
 	})
@@ -144,6 +147,8 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 		addCmd("cmd-new-terminal", tx.PaletteCmdNewTerminal(), s.h.ShortcutDisplayFor("client.tab.new"), func() {
 			s.h.OpenTerminal("tab", "")
 		})
+	}
+	if panePalette {
 		addCmd("cmd-split-term-right", tx.PaletteCmdSplitTerminalRight(), "", func() {
 			s.h.OpenTerminal("split", "horizontal")
 		})
@@ -215,7 +220,7 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 	addCmd("cmd-toggle-sidebar", tx.PaletteCmdToggleSidebar(), s.h.ShortcutDisplayFor("client.sidebar.toggle"), func() {
 		s.h.ToggleSidebar()
 	})
-	s.appendPaletteActiveBlockCommands(c, pc, addCmd, desktopPalette)
+	s.appendPaletteActiveBlockCommands(c, pc, addCmd, panePalette)
 	isDark := t.Dark
 	addCmd("cmd-appearance", tx.PaletteCmdToggleAppearance(), "", func() {
 		if isDark {
@@ -270,7 +275,7 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 }
 
 func (s *Controller) appendPaletteActiveBlockCommands(
-	c *ui.Context, pc paletteBuildCtx, addCmd func(string, string, string, func()), desktopPalette bool,
+	c *ui.Context, pc paletteBuildCtx, addCmd func(string, string, string, func()), panePalette bool,
 ) {
 	tx, activeBlkID, chat := pc.tx, pc.activeBlkID, pc.ws.ActiveChat
 	if activeBlkID == "" {
@@ -314,7 +319,7 @@ func (s *Controller) appendPaletteActiveBlockCommands(
 			}
 		}
 	}
-	if desktopPalette {
+	if panePalette {
 		addCmd("cmd-split-right", tx.PaletteCmdSplitRight(), s.h.ShortcutDisplayFor("pane.split.right"), func() {
 			s.h.SplitFocusedBlock(blkID, "horizontal")
 		})

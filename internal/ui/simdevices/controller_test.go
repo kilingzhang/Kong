@@ -3,8 +3,11 @@ package simdevices
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
@@ -249,5 +252,81 @@ func TestFloatingMiniPlayerResizeTracksPointerWithoutOscillation(t *testing.T) {
 	tt.Release(curX+2000, curY+2000)
 	if ctrl.Floating.dragMode != floatingDragNone {
 		t.Fatalf("dragMode after resize release = %v, want floatingDragNone", ctrl.Floating.dragMode)
+	}
+}
+
+func TestFloatingMiniPlayerShieldsBackgroundWebViewAndFreezesResize(t *testing.T) {
+	fh := newFakeHost()
+	ctrl := New(fh)
+	ctrl.openFloating(TargetRef{
+		ServerID: kit.LocalServerID,
+		HostID:   "h1",
+		DeviceID: "dev1",
+		Platform: kongproto.PlatformIOS,
+		Name:     "iPhone 18 Pro",
+	}, "th-1", "blk-1")
+	ctrl.Floating.x = 260
+	ctrl.Floating.y = 120
+	ctrl.Floating.positioned = true
+
+	bgWebView := &mygo.WebView{}
+	var movingInFrame bool
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		kit.BeginWorkspaceResizeFrame(c)
+		ui.Box(c).Fill().Children(func() {
+			kit.RenderResizeSmoothWebView(c, "bg-wv", bgWebView, kit.ResizeSmoothWebViewOpts{
+				Background: kit.Colors(c.Theme().Dark).Canvas,
+			}).Fill()
+		})
+		ctrl.RenderFloatingMiniPlayer(c, c.Theme(), kit.Colors(c.Theme().Dark))
+		movingInFrame = kit.WorkspaceResizeMoving(c)
+		kit.RenderWorkspaceResizeOverlay(c)
+	}, 1280, 820, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+
+	tt.Frame()
+	if tt.WebViewAt(100, 100) != bgWebView {
+		t.Fatalf("expected background WebView hit before drag, got %v", tt.WebViewAt(100, 100))
+	}
+
+	// 1) Move drag shields background WebView without freezing panes and tracks 1:1 over it.
+	startX, startY := ctrl.Floating.x, ctrl.Floating.y
+	tt.Press(startX+40, startY+17)
+	if tt.WebViewAt(100, 100) != nil {
+		t.Fatal("expected drag shield to block background WebView during floating move")
+	}
+	if movingInFrame {
+		t.Fatal("expected floating move drag not to freeze pane widths")
+	}
+	tt.Move(120, 90)
+	wantX := startX + (120 - (startX + 40))
+	wantY := startY + (90 - (startY + 17))
+	if math.Abs(float64(ctrl.Floating.x-wantX)) > 1 || math.Abs(float64(ctrl.Floating.y-wantY)) > 1 {
+		t.Fatalf("moved pos over WebView = (%v, %v), want (%v, %v)", ctrl.Floating.x, ctrl.Floating.y, wantX, wantY)
+	}
+	tt.Release(120, 90)
+	if tt.WebViewAt(20, 20) != bgWebView || tt.FramePending() {
+		t.Fatalf("expected background WebView hit restored and zero pending frames after move release")
+	}
+
+	// 2) Bottom-right corner resize shields background WebView, activates Moving freeze, and settles after pause.
+	curW, curH := ctrl.Floating.w, ctrl.Floating.h
+	gripX := ctrl.Floating.x + curW - 6
+	gripY := ctrl.Floating.y + curH - 6
+	tt.Press(gripX, gripY)
+	if tt.WebViewAt(100, 100) != nil {
+		t.Fatal("expected resize shield over background WebView while resize grip pressed")
+	}
+	tt.Move(gripX+40, gripY+50)
+	if !movingInFrame || math.Abs(float64(ctrl.Floating.w-(curW+40))) > 1 || math.Abs(float64(ctrl.Floating.h-(curH+50))) > 1 {
+		t.Fatalf("expected Moving=true and 1:1 NWSE resize (+40,+50): moving=%v size=(%v,%v)", movingInFrame, ctrl.Floating.w, ctrl.Floating.h)
+	}
+	tt.Advance(kit.ResizePauseSettleDelay + 20*time.Millisecond)
+	tt.Frame()
+	if movingInFrame {
+		t.Fatal("expected Moving=false after ResizePauseSettleDelay pause during floating resize")
+	}
+	tt.Release(gripX+40, gripY+50)
+	if ctrl.Floating.dragMode != floatingDragNone || tt.FramePending() {
+		t.Fatalf("expected floating drag cleared and zero pending frames after resize release")
 	}
 }

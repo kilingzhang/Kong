@@ -363,22 +363,45 @@ func (a *Controller) renderAgentPixelEffortSlider(c *ui.Context, args agentEffor
 		}
 	}
 
+	type effortDragState struct {
+		started bool
+		startX  float32
+		startY  float32
+	}
+	dragSt := ui.Local(sb, "effort-drag", func() effortDragState {
+		return effortDragState{}
+	})
 	curThumb, _ := s.Thumb(now, disableMotion)
 	if !s.locked {
-		if dx, dy, held := sb.Dragged(); held && maxIdx >= 1 {
-			px, _, _ := sb.PointerPosition()
+		btn, ok := sb.PressedButton()
+		if ok && btn == 0 && maxIdx >= 1 {
+			sb.PressedPointer()
+			px, py, _ := sb.PointerPosition()
+			kit.SetPointerDragShield(c, kit.ResizeAxisNone)
 			spanW := sb.LayoutBounds().W - 2*EffortStopInset
 			if spanW <= 1 {
 				spanW = (effortCardWidth - 2*effortCardPadX) - 2*EffortStopInset
 			}
 			pos := float64(px-EffortStopInset) / float64(spanW) * float64(maxIdx)
-			if s.holding || dx != 0 || dy != 0 || math.Abs(pos-curThumb) <= 0.55 {
+			moved := false
+			if !dragSt.started {
+				dragSt.started = true
+				dragSt.startX = px
+				dragSt.startY = py
+			} else if math.Abs(float64(px-dragSt.startX)) >= 0.5 || math.Abs(float64(py-dragSt.startY)) >= 0.5 {
+				moved = true
+			}
+			if s.holding || moved || math.Abs(pos-curThumb) <= 0.55 {
 				if nextIdx, changed := s.Hold(pos, maxIdx, opts, now, disableMotion); changed {
 					fireStopHaptic(nextIdx)
 					onSelect(opts[nextIdx].Value)
 				}
 			}
 		} else {
+			if dragSt.started {
+				dragSt.started = false
+				kit.ClearWorkspaceResizePhase(c)
+			}
 			s.release(now, disableMotion)
 		}
 
@@ -396,6 +419,10 @@ func (a *Controller) renderAgentPixelEffortSlider(c *ui.Context, args agentEffor
 			onSelect(opts[nextIdx].Value)
 		}
 	} else {
+		if dragSt.started {
+			dragSt.started = false
+			kit.ClearWorkspaceResizePhase(c)
+		}
 		s.release(now, disableMotion)
 	}
 
