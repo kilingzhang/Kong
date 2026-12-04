@@ -3,6 +3,7 @@ package translation
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -12,6 +13,14 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
+
+func normalizeServerID(id string) string {
+	s := strings.TrimSpace(id)
+	if s == "" || s == localServerID {
+		return localServerID
+	}
+	return s
+}
 
 type fakeTranslationHost struct {
 	prefs      prefs.TranslationPluginPreferences
@@ -33,18 +42,33 @@ func newFakeTranslationHost() *fakeTranslationHost {
 	}
 }
 
-func (h *fakeTranslationHost) Prefs() *prefs.TranslationPluginPreferences { return &h.prefs }
-func (h *fakeTranslationHost) PreferencesChanged()                      { h.prefSaves++ }
+func (h *fakeTranslationHost) TranslationPrefs(serverID string) prefs.TranslationPluginPreferences {
+	if nc, ok := h.nodeCfg[normalizeServerID(serverID)]; ok {
+		return prefs.TranslationPluginPreferencesFromNode(nc.Translation)
+	}
+	return h.prefs
+}
 func (h *fakeTranslationHost) NodeConfigFor(target string) (kongproto.NodeConfig, bool) {
-	nc, ok := h.nodeCfg[target]
+	nc, ok := h.nodeCfg[normalizeServerID(target)]
 	return nc, ok
 }
 func (h *fakeTranslationHost) StoreNodeConfig(target string, nc kongproto.NodeConfig) {
-	h.nodeCfg[target] = nc
+	h.nodeCfg[normalizeServerID(target)] = nc
 }
 func (h *fakeTranslationHost) PushNodeConfigAsync(string, kongproto.NodeConfig, *string, bool, func(kongproto.NodeConfig, error)) {
 }
-func (h *fakeTranslationHost) MutateNodeConfigAsync(string, func(*kongproto.NodeConfig), *string, bool, func(kongproto.NodeConfig, error)) {
+func (h *fakeTranslationHost) MutateNodeConfigAsync(target string, mutate func(*kongproto.NodeConfig), _ *string, _ bool, onDone func(kongproto.NodeConfig, error)) {
+	key := normalizeServerID(target)
+	nc, ok := h.nodeCfg[key]
+	if !ok {
+		nc = kongproto.DefaultNodeConfig(kongproto.ServerSettings{})
+		prefs.ApplyTranslationPluginPreferences(&nc.Translation, h.prefs)
+	}
+	mutate(&nc)
+	h.nodeCfg[key] = nc
+	if onDone != nil {
+		onDone(nc, nil)
+	}
 }
 func (h *fakeTranslationHost) FetchNodeConfigAsync(string, func(kongproto.NodeConfig, error)) {}
 func (h *fakeTranslationHost) RuntimeReady() bool                                            { return false }
@@ -114,17 +138,27 @@ func TestTranslationOverridesAndPendingPromptRecovery(t *testing.T) {
 	if !ctrl.EnabledFor("sess-1", agentproto.EngineCodex) {
 		t.Fatal("expected enabled by default")
 	}
-	ctrl.SetAgentOverride(agentproto.EngineClaude, false)
+	ctrl.SetAgentOverride("local", agentproto.EngineClaude, false)
 	if ctrl.EnabledFor("sess-1", agentproto.EngineClaude) {
 		t.Fatal("expected agent override to disable Claude")
 	}
-	ctrl.SetSessionOverride("@hostid:node-a/sess-1", true)
+	ctrl.SetSessionOverride("sess-1", true)
 	if !ctrl.EnabledFor("sess-1", agentproto.EngineClaude) || ctrl.ScopeSource("sess-1", agentproto.EngineClaude) != "session" {
-		t.Fatal("expected session override to take precedence across unqualified/qualified IDs")
+		t.Fatal("expected session override to take precedence over the agent override")
+	}
+	ctrl.SetSessionOverride("@hostid:node-a/sess-2", false)
+	if !ctrl.EnabledFor("sess-1", agentproto.EngineClaude) {
+		t.Fatal("expected another device's session override to leave the local device unchanged")
+	}
+	if ctrl.EnabledFor("@hostid:node-a/sess-2", agentproto.EngineClaude) {
+		t.Fatal("expected the remote device's own session override to disable translation there")
 	}
 	ctrl.ClearSessionOverride("sess-1")
 	if ctrl.ScopeSource("sess-1", agentproto.EngineClaude) != "agent" {
 		t.Fatalf("expected agent scope after clear, got %q", ctrl.ScopeSource("sess-1", agentproto.EngineClaude))
+	}
+	if v, ok := lookupSessionOverride(map[string]bool{"@hostid:node-a/sess-9": true}, "sess-9"); !ok || !v {
+		t.Fatal("expected legacy qualified session override keys to match their raw ID")
 	}
 
 	ctrl.RecordPendingUser("sess-1", "blk-1", "Translate this", &agentproto.TurnItemOverlay{

@@ -331,57 +331,96 @@ func (ctrl *Controller) RenderProviderSubagentBar(
 	rootID := ctrl.RootCompanionParentID(sess.ID)
 	openTargetID := firstNonEmptyString(rootID, sess.Lineage.ParentSessionID)
 
+	t := c.Theme()
+	surf := ctrl.host.AgentSurfaces(t, p)
+	disableMotion := ctrl.host.MotionDisabled(c)
+	hasActions := openTargetID != "" || active
+	stacked := hasActions && kit.NoticeCompactStack(c, paneW)
+	rowH := kit.NoticeRowHeight(c)
+	radius := rowH / 2
+	if stacked {
+		radius = 16
+	}
+
+	renderAvatarAndText := func(singleLine bool) {
+		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			RenderSubagentAvatar(c, SubagentAvatarOpts{
+				Palette: p, Tones: tones, Model: sess.UserSelection.Model,
+				Engine: sess.EffectiveEngine(), Status: subStatus, Size: 20, ShowDot: true,
+			})
+			txt := ui.Text(c, tx.AgentSubagentRunsOnItsOwn()).FontSize(12).TextColor(tones.Secondary).
+				Grow(1).Shrink(1).MinWidth(0)
+			if singleLine {
+				txt.SingleLine().Ellipsis("…")
+			}
+		})
+	}
+	renderActions := func() {
+		if openTargetID != "" {
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    tones.CardBorder,
+				Key:           "provider-subagent-parent-" + blockID,
+				Label:         tx.AgentSubagentOpenParent(),
+				Variant:       kit.NoticeActionNeutral,
+				LeadingIcon:   &kit.ExternalOpenIcon,
+				DisableMotion: disableMotion,
+				OnClick: func() {
+					ctrl.FocusSessionBlock(openTargetID)
+					c.Services().Invalidate()
+				},
+			})
+		}
+		if active {
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    tones.CardBorder,
+				Key:           "provider-subagent-stop-" + blockID,
+				Label:         tx.AgentSubagentStopAction(),
+				Variant:       kit.NoticeActionDangerTint,
+				LeadingIcon:   &kit.AgentStopIcon,
+				DisableMotion: disableMotion,
+				OnClick: func() {
+					ctrl.host.InterruptTurn(sess.ID)
+					c.Services().Invalidate()
+				},
+			})
+		}
+	}
+
 	dock := ui.Row(c.Key("provider-subagent-dock-"+blockID)).FillWidth().Shrink(0).
 		Padding(6, sidePad+insetEnd, 12, sidePad+insetStart).Justify(ui.Center)
 	dock.Children(func() {
-		card := ui.Row(c.Key("provider-subagent-bar-"+blockID)).Grow(1).MaxWidth(colMaxW).
-			MinHeight(42).Padding(8, 12).Radius(12).Gap(10).AlignItems(ui.Center).
-			Background(tones.CardBg).Border(0.75, tones.CardBorder)
+		if !stacked {
+			card := ui.Row(c.Key("provider-subagent-bar-"+blockID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).
+				MinHeight(rowH).Padding(6, 8, 6, 12).Gap(8).AlignItems(ui.Center)
+			kit.ApplyNoticeSurface(card, c, kit.NoticeSurfaceOpts{
+				Palette:    p,
+				CardBorder: tones.CardBorder,
+				BaseBg:     surf.PopoverBg,
+				Tone:       kit.NoticeToneNeutral,
+				Radius:     radius,
+			})
+			card.Children(func() {
+				renderAvatarAndText(true)
+				if hasActions {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(renderActions)
+				}
+			})
+			return
+		}
+		card := ui.Column(c.Key("provider-subagent-bar-"+blockID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).
+			Padding(8, 10, 8, 12).Gap(7)
+		kit.ApplyNoticeSurface(card, c, kit.NoticeSurfaceOpts{
+			Palette:    p,
+			CardBorder: tones.CardBorder,
+			BaseBg:     surf.PopoverBg,
+			Tone:       kit.NoticeToneNeutral,
+			Radius:     radius,
+		})
 		card.Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				RenderSubagentAvatar(c, SubagentAvatarOpts{
-					Palette: p, Tones: tones, Model: sess.UserSelection.Model,
-					Engine: sess.EffectiveEngine(), Status: subStatus, Size: 20, ShowDot: true,
-				})
-				ui.Text(c, tx.AgentSubagentRunsOnItsOwn()).FontSize(12).TextColor(tones.Secondary).
-					SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-			})
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if openTargetID != "" {
-					openBtn := ui.ButtonBase(c.Key("provider-subagent-parent-"+blockID)).Height(26).Padding(0, 10).
-						Radius(7).Gap(5).AlignItems(ui.Center).
-						Background(p.Hover.Alpha(0.55)).Border(0.5, tones.CardBorder).
-						Label(tx.AgentSubagentOpenParent())
-					if openBtn.Hovered() {
-						openBtn.Background(p.Hover)
-					}
-					openBtn.Children(func() {
-						kit.ExternalOpenIcon.DrawView(c, 12, tones.Secondary, 0, false).AccessHidden(true)
-						ui.Text(c, tx.AgentSubagentOpenParent()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-					})
-					openBtn.OnClick(func() {
-						ctrl.FocusSessionBlock(openTargetID)
-						c.Services().Invalidate()
-					})
-				}
-				if active {
-					stopBtn := ui.ButtonBase(c.Key("provider-subagent-stop-"+blockID)).Height(26).Padding(0, 10).
-						Radius(7).Gap(5).AlignItems(ui.Center).
-						Background(p.Danger.Alpha(0.12)).Border(0.5, p.Danger.Alpha(0.35)).
-						Label(tx.AgentSubagentStopAction())
-					if stopBtn.Hovered() {
-						stopBtn.Background(p.Danger.Alpha(0.20))
-					}
-					stopBtn.Children(func() {
-						kit.AgentStopIcon.DrawView(c, 11, p.Danger, 0, false).AccessHidden(true)
-						ui.Text(c, tx.AgentSubagentStopAction()).FontSize(11.5).FontWeight(600).TextColor(p.Danger).SingleLine()
-					})
-					stopBtn.OnClick(func() {
-						ctrl.host.InterruptTurn(sess.ID)
-						c.Services().Invalidate()
-					})
-				}
-			})
+			renderAvatarAndText(false)
+			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(renderActions)
 		})
 	})
 }

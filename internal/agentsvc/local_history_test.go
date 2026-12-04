@@ -616,3 +616,198 @@ func TestReadRolloutParentSpawnPromptsCachedAndPreFiltered(t *testing.T) {
 		t.Fatalf("expected updated rollout to refresh spawn prompt cache: call=%v path=%v", byCall2, byPath2)
 	}
 }
+
+type closeEventUnifiedDriver struct {
+	driverName  string
+	mu          sync.Mutex
+	turnSeq     int
+	emitOnClose bool
+	closeDone   chan struct{}
+}
+
+func (d *closeEventUnifiedDriver) Name() string { return d.driverName }
+func (d *closeEventUnifiedDriver) OpenSession(_ context.Context, cfg ProviderSessionConfig) (ProviderSession, error) {
+	return &closeEventUnifiedSession{
+		driver:  d,
+		cfg:     cfg,
+		thread:  firstNonEmptyString(cfg.ResumeNativeThreadID, d.driverName+"-thread-close"),
+		alive:   true,
+		onEvent: cfg.OnEvent,
+	}, nil
+}
+func (d *closeEventUnifiedDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
+	return nil, ErrUnsupportedCapability
+}
+func (d *closeEventUnifiedDriver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
+	return nil, ErrUnsupportedCapability
+}
+func (d *closeEventUnifiedDriver) Close() error { return nil }
+
+type closeEventUnifiedSession struct {
+	driver  *closeEventUnifiedDriver
+	cfg     ProviderSessionConfig
+	thread  string
+	alive   bool
+	onEvent func(agentproto.SessionEvent)
+}
+
+func (s *closeEventUnifiedSession) Driver() string             { return s.driver.driverName }
+func (s *closeEventUnifiedSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
+func (s *closeEventUnifiedSession) ServerID() string           { return s.cfg.ServerID }
+func (s *closeEventUnifiedSession) NativeThreadID() string     { return s.thread }
+func (s *closeEventUnifiedSession) Cwd() string                { return s.cfg.Cwd }
+func (s *closeEventUnifiedSession) CurrentModel() string       { return s.cfg.Profile.Model }
+func (s *closeEventUnifiedSession) CurrentEffort() string      { return s.cfg.Profile.Effort }
+func (s *closeEventUnifiedSession) RuntimeMode() string        { return s.cfg.RuntimeMode }
+func (s *closeEventUnifiedSession) Alive() bool                { return s.alive }
+func (s *closeEventUnifiedSession) AttachMCP(context.Context, string, string) error {
+	return nil
+}
+func (s *closeEventUnifiedSession) SwitchModelInSession(context.Context, string, string, string) error {
+	return nil
+}
+func (s *closeEventUnifiedSession) InterruptTurn(context.Context, string) error { return nil }
+func (s *closeEventUnifiedSession) SteerTurn(_ context.Context, req ProviderTurnRequest) (string, bool, error) {
+	return req.TurnIDHint, true, nil
+}
+func (s *closeEventUnifiedSession) ForkSession(context.Context, ProviderForkOptions) (string, error) {
+	return "", ErrUnsupportedCapability
+}
+func (s *closeEventUnifiedSession) Close() error {
+	s.alive = false
+	s.driver.mu.Lock()
+	emit := s.driver.emitOnClose
+	done := s.driver.closeDone
+	s.driver.mu.Unlock()
+	if emit && s.onEvent != nil {
+		go func() {
+			time.Sleep(5 * time.Millisecond)
+			s.onEvent(agentproto.SessionEvent{
+				Type:      "turn_completed",
+				SessionID: s.cfg.SessionID,
+				ThreadID:  s.thread,
+				TurnID:    "late-leaked-turn",
+				Status:    "failed",
+				Error:     "late close error",
+			})
+			if done != nil {
+				close(done)
+			}
+		}()
+	} else if done != nil {
+		close(done)
+	}
+	return nil
+}
+func (s *closeEventUnifiedSession) StartTurn(_ context.Context, _ ProviderTurnRequest) (string, error) {
+	s.driver.mu.Lock()
+	s.driver.turnSeq++
+	turnID := "acp-turn-" + string(rune('0'+s.driver.turnSeq))
+	s.driver.mu.Unlock()
+	if s.onEvent != nil {
+		s.onEvent(agentproto.SessionEvent{
+			Type:      "turn_started",
+			SessionID: s.cfg.SessionID,
+			ThreadID:  s.thread,
+			TurnID:    turnID,
+			Status:    "running",
+		})
+		go func() {
+			time.Sleep(10 * time.Millisecond)
+			reply := agentproto.TurnItem{ID: turnID + "-a", Kind: "assistant", Text: "reply-" + turnID, Status: "completed"}
+			s.onEvent(agentproto.SessionEvent{
+				Type:      "item_completed",
+				SessionID: s.cfg.SessionID,
+				ThreadID:  s.thread,
+				TurnID:    turnID,
+				ItemID:    reply.ID,
+				Text:      reply.Text,
+				Item:      &reply,
+			})
+			s.onEvent(agentproto.SessionEvent{
+				Type:      "turn_completed",
+				SessionID: s.cfg.SessionID,
+				ThreadID:  s.thread,
+				TurnID:    turnID,
+				Status:    "completed",
+			})
+		}()
+	}
+	return turnID, nil
+}
+
+func TestLocalHistoryRewindPrunesSchedulerEventsAndBlocksLateCloseEvents(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer svc.Close()
+
+	closeDone := make(chan struct{})
+	drv := &closeEventUnifiedDriver{driverName: agentproto.DriverACP, closeDone: closeDone}
+	svc.RegisterDriver(drv)
+
+	proj, _, err := svc.AddProject("ACPRewindProj", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    agentproto.EngineOpenCode,
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+	ctx := context.Background()
+	for _, prompt := range []string{"First prompt", "Second prompt"} {
+		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, prompt, agentproto.TurnOptions{Engine: agentproto.EngineOpenCode}); err != nil {
+			t.Fatalf("StartTurnWithOptions(%q): %v", prompt, err)
+		}
+		waitForSessionIdle(t, svc, sess.ID)
+	}
+	svc.EmitSchedulerEvent(sess.ID, agentproto.SchedulerEventMeta{
+		Module:       "goal",
+		EventKind:    "goal_set",
+		Title:        "drop-turn2-card",
+		TargetTurnID: "acp-turn-2",
+		CreatedAtMs:  time.Now().UnixMilli(),
+	})
+	_, _, _ = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.AwaitingInput = true
+		st.PendingHandoff = &agentproto.PendingHandoffState{FromEngine: agentproto.EngineClaude, ToEngine: agentproto.EngineOpenCode}
+	})
+	preSeq := svc.SessionLastSeq(sess.ID)
+	drv.mu.Lock()
+	drv.emitOnClose = true
+	drv.mu.Unlock()
+
+	hyd, err := svc.RollbackSession(ctx, sess.ID, 1)
+	if err != nil {
+		t.Fatalf("RollbackSession: %v", err)
+	}
+	<-closeDone
+	time.Sleep(25 * time.Millisecond)
+
+	if len(hyd.Turns) != 1 || hyd.Turns[0].TurnID != "acp-turn-1" {
+		t.Fatalf("expected [acp-turn-1] after rollback, got %+v", hyd.Turns)
+	}
+	if hyd.Session.AwaitingInput || hyd.Session.PendingHandoff != nil || hyd.Session.MessageCount != 1 {
+		t.Fatalf("expected clean idle session after rollback, got %+v", hyd.Session)
+	}
+	if hyd.LastSeq <= preSeq {
+		t.Fatalf("expected monotonic LastSeq > %d, got %d", preSeq, hyd.LastSeq)
+	}
+	if evs := svc.loadPersistedSchedulerEvents(sess.ID); len(evs) != 0 {
+		t.Fatalf("expected dropped turn scheduler events pruned, got %+v", evs)
+	}
+	hydAfter, err := svc.HydrateSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("HydrateSession after close event: %v", err)
+	}
+	if len(hydAfter.Turns) != 1 || hydAfter.Session.LastError != "" {
+		t.Fatalf("late close event polluted session state: turns=%+v err=%q", hydAfter.Turns, hydAfter.Session.LastError)
+	}
+}

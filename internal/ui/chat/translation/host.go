@@ -103,6 +103,7 @@ type ItemSnapshot struct {
 	Kind              string
 	Status            string
 	Text              string
+	ServerID          string
 	Completed         bool
 	ExtensionOverlays map[string]*agentproto.TurnItemOverlay
 }
@@ -190,6 +191,7 @@ type ExpressionsCardOpts struct {
 	Tx         locales.Messages
 	Pane       *PaneState
 	ItemKey    string
+	ServerID   string
 	Phrases    []agentproto.TranslationPhrase
 }
 
@@ -229,8 +231,7 @@ type SelectionPopupWithOpts struct {
 
 // Host provides application services, node config RPC, and UI styling hooks for translation.
 type Host interface {
-	Prefs() *prefs.TranslationPluginPreferences
-	PreferencesChanged()
+	TranslationPrefs(serverID string) prefs.TranslationPluginPreferences
 	NodeConfigFor(target string) (kongproto.NodeConfig, bool)
 	StoreNodeConfig(target string, nc kongproto.NodeConfig)
 	PushNodeConfigAsync(target string, nc kongproto.NodeConfig, apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error))
@@ -288,20 +289,6 @@ func mapBoolInt(b bool, tVal, fVal int) int {
 		return tVal
 	}
 	return fVal
-}
-
-func normalizeServerID(id string) string {
-	s := id
-	for len(s) > 0 && (s[0] == ' ' || s[0] == '\t') {
-		s = s[1:]
-	}
-	for len(s) > 0 && (s[len(s)-1] == ' ' || s[len(s)-1] == '\t') {
-		s = s[:len(s)-1]
-	}
-	if s == "" || s == localServerID {
-		return localServerID
-	}
-	return s
 }
 
 func splitServerEntityID(entityID string) (string, string) {

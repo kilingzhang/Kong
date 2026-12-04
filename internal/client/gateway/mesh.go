@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -299,26 +300,43 @@ func (g *Manager) RemoteHostsSnapshot() []kongproto.HostRecord {
 		if isSelfHost(h.ID, h.HostID) {
 			continue
 		}
+		h.Label = hostRecordDisplayLabel(h)
 		out = append(out, h)
-		seen[h.ID] = true
-		if h.HostID != "" {
-			seen[h.HostID] = true
+		if id := strings.ToLower(strings.TrimSpace(h.ID)); id != "" {
+			seen[id] = true
+		}
+		if hostID := strings.ToLower(strings.TrimSpace(h.HostID)); hostID != "" {
+			seen[hostID] = true
 		}
 	}
 	// Include multi-hop mesh nodes (e.g. SSH-only Linux nodes behind ingress)
 	// advertised by PeerHub so every client sees the full mesh uniformly.
 	for id, st := range g.rt.Nodes {
-		if st == nil || !st.InMesh || st.Summary.IsIngress || isSelfHost(id, st.Summary.HostID) || seen[id] || (st.Summary.HostID != "" && seen[st.Summary.HostID]) {
+		if st == nil {
 			continue
 		}
-		seen[id] = true
-		out = append(out, kongproto.HostRecord{
+		key := strings.ToLower(strings.TrimSpace(id))
+		hostID := strings.ToLower(strings.TrimSpace(st.Summary.HostID))
+		if !st.InMesh || st.Summary.IsIngress || isSelfHost(id, st.Summary.HostID) || seen[key] || (hostID != "" && seen[hostID]) {
+			continue
+		}
+		seen[key] = true
+		record := kongproto.HostRecord{
 			ID:     id,
 			HostID: st.Summary.HostID,
-			Label:  st.Summary.Label,
-		})
+			Label:  meshNodeDisplayLabel(st),
+		}
+		out = append(out, record)
 	}
 	g.rt.Mu.RUnlock()
+	sort.SliceStable(out, func(i, j int) bool {
+		iKey := strings.ToLower(strings.TrimSpace(pathfmt.FirstNonEmptyString(out[i].HostID, out[i].ID)))
+		jKey := strings.ToLower(strings.TrimSpace(pathfmt.FirstNonEmptyString(out[j].HostID, out[j].ID)))
+		if iKey != jKey {
+			return iKey < jKey
+		}
+		return strings.ToLower(strings.TrimSpace(out[i].ID)) < strings.ToLower(strings.TrimSpace(out[j].ID))
+	})
 	return out
 }
 
@@ -424,35 +442,6 @@ func (g *Manager) RemoteConnSnapshot(serverID string) (ServerConnState, bool) {
 		return cp, true
 	}
 	return ServerConnState{}, false
-}
-
-func (g *Manager) ServerLabel(serverID string) string {
-	sid := pathfmt.NormalizeServerID(serverID)
-	if sid == LocalServerID {
-		if !g.host.IsDesktopPlatform() {
-			if lbl := g.IngressGatewayDisplayLabel(); lbl != "" {
-				return lbl
-			}
-			return g.host.Msg().GatewayIngressTitle()
-		}
-		return g.LocalDeviceName()
-	}
-	g.rt.Mu.RLock()
-	defer g.rt.Mu.RUnlock()
-	if node := g.rt.Nodes[sid]; node != nil {
-		if strings.TrimSpace(node.Summary.Label) != "" {
-			return pathfmt.DisplayHostLabel(node.Summary.Label)
-		}
-		if strings.TrimSpace(node.Record.Label) != "" {
-			return pathfmt.DisplayHostLabel(node.Record.Label)
-		}
-	}
-	for _, h := range g.rt.Hosts {
-		if h.ID == sid && strings.TrimSpace(h.Label) != "" {
-			return pathfmt.DisplayHostLabel(h.Label)
-		}
-	}
-	return sid
 }
 
 // serverClientFor returns the active ingress *kongd.Client when targeting the
@@ -606,11 +595,6 @@ func (g *Manager) UsesGatewayFS(serverID string) bool {
 		return true
 	}
 	return !g.CanOpenInLocalHostShell(serverID)
-}
-
-func IsGenericClientLabel(label string) bool {
-	l := strings.ToLower(strings.TrimSpace(label))
-	return l == "" || l == "kong" || l == "localhost"
 }
 
 func (g *Manager) LocalDeviceName() string {

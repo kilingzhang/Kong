@@ -267,6 +267,17 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (agentpr
 	return s.hydrateSessionSingleflight(ctx, sessionID, sessionID, nil)
 }
 
+func (s *Service) hydrateSessionFresh(ctx context.Context, sessionID string) (agentproto.HydrateResult, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return agentproto.HydrateResult{}, ErrSessionNotFound
+	}
+	res, err := s.hydrateSessionOnce(ctx, sessionID, nil)
+	if err == nil {
+		s.DecorateHydrateResultAttribution(&res)
+	}
+	return res, err
+}
+
 // HydrateSessionWithKnownTurns hydrates a session while skipping already-known
 // settled historical turns. For paginated Codex threads, known turns are pushed
 // down into pagination so the server avoids unnecessary thread/items/list RPCs;

@@ -451,11 +451,16 @@ func (a *Controller) agentAttachSession(sessionID string, hydrate, metadataOnly 
 				}
 			}
 			if !stillAttached {
+				view.Hydration.DeferredLiveSeq = 0
 				a.agentDetachSession(sessionID)
 				return
 			}
+			deferredSeq := view.Hydration.DeferredLiveSeq
+			view.Hydration.DeferredLiveSeq = 0
 			if (view.Hydration.AttachSeq != seq || (metadataOnly && a.isSessionDisplayedInAnyPane(sessionID))) && view.needsHistoryHydrate() {
 				a.AgentAttachSession(sessionID, true)
+			} else if !metadataOnly && deferredSeq > view.LastSeq && !view.Hydration.AttachInFlight {
+				a.AgentAttachSession(sessionID, false)
 			}
 		})
 	}()
@@ -678,7 +683,12 @@ func (a *Controller) AgentForceRefreshSession(sessionID string) {
 			view.Hydration.HydrateAttempt = 0
 			view.Hydration.HydrateError = false
 			view.Hydration.Hydrating = false
+			deferredSeq := view.Hydration.DeferredLiveSeq
+			view.Hydration.DeferredLiveSeq = 0
 			a.ApplyAgentHydrateResultWithMode(res, true)
+			if deferredSeq > view.LastSeq && !view.Hydration.AttachInFlight {
+				a.AgentAttachSession(sessionID, false)
+			}
 			a.Host.InvalidateAllWindows()
 		})
 	}()

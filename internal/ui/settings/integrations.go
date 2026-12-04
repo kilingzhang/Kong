@@ -110,14 +110,13 @@ func (s *Controller) sessionsSettings(c *ui.Context, p kit.Palette, card ui.Colo
 func (s *Controller) toolsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := s.host.Tx(c)
 	target := s.EffectiveSettingsTarget()
-	prefDoc := s.host.Prefs()
 	previewSID := s.SettingsPreviewServerID()
 	hasRemoteOrDesktop := s.host.PlatformDesktop() || previewSID != kit.LocalServerID || s.host.HasControlBackendFor(kit.LocalServerID)
 
 	if previewSID != kit.LocalServerID {
 		s.RefreshRemoteDeviceIntegrationsAsync(previewSID, false)
 	}
-	s.host.EnsureTranslationSettingsDrafts(target, prefDoc)
+	s.host.EnsureTranslationSettingsDrafts(target)
 
 	switch s.Nav.Subpage {
 	case "plugin_artideck":
@@ -129,7 +128,7 @@ func (s *Controller) toolsSettings(c *ui.Context, p kit.Palette, card ui.Color) 
 		kit.SettingsCard(c, card, func() {
 			s.host.RenderTranslationSettingsMainCard(c, p, card)
 		})
-		if prefDoc.Translation.Enabled {
+		if s.host.TranslationPluginEnabled(target) {
 			kit.SettingsHeading(c, p, tx.SettingsAdvancedOptions())
 			kit.SettingsCard(c, card, func() {
 				s.host.RenderTranslationSettingsAdvancedCard(c, p, card)

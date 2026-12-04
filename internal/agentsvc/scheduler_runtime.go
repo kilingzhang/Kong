@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kong/internal/agentproto"
@@ -39,6 +40,13 @@ type managedProviderSession struct {
 	mcpToken       string
 	toolsSig       string
 	caps           agentproto.ProviderCapabilities
+	detached       *atomic.Bool
+}
+
+func (m *managedProviderSession) markDetached() {
+	if m != nil && m.detached != nil {
+		m.detached.Store(true)
+	}
 }
 
 type selectionSwitchingSession interface {

@@ -62,7 +62,7 @@ func (sv *SessionView) recordHydrateTurnMetaWithForce(t agentproto.HydrateTurn, 
 // buildKnownTurnFingerprints summarizes completed turns already in memory so
 // agent.session.attach can omit unchanged historical turns on re-hydration.
 func BuildKnownTurnFingerprints(sv *SessionView) []agentproto.KnownTurnFingerprint {
-	if sv == nil || len(sv.Items) == 0 || sv.historyRetention.source == sessionHistoryEvicted {
+	if sv == nil || !sv.Hydration.Hydrated || len(sv.Items) == 0 || sv.historyRetention.source == sessionHistoryEvicted {
 		return nil
 	}
 	type turnAcc struct {
@@ -505,4 +505,42 @@ func (a *Controller) syncInlineTestAttachments(desired, pendingMetaDesired, keep
 		}
 	}
 	return detached && !pinsReleased
+}
+
+// handleAgentSessionSeqGap detects missing session events on an attached,
+// hydrated live stream instead of silently advancing LastSeq across a gap.
+// While an attach/refresh is already in flight, newer gapped events record
+// DeferredLiveSeq so completion replays any tail emitted past the snapshot.
+func (a *Controller) handleAgentSessionSeqGap(sv *SessionView, ev agentproto.SessionEvent) bool {
+	if sv == nil || ev.Seq <= sv.LastSeq+1 {
+		return false
+	}
+	if a.State.ReplayingEvents > 0 || sv.RewindInFlight > 0 {
+		return false
+	}
+	if ev.Type == "thread_reverted" || ev.Type == "session_history_refreshed" {
+		return false
+	}
+	if !sv.Hydration.Hydrated || !a.State.Attached[ev.SessionID] || a.gwMgr.IsInlineTestGateway() {
+		return false
+	}
+	ownerSID, _ := kit.SplitServerEntityID(ev.SessionID)
+	if !a.gwMgr.HasControlBackendFor(ownerSID) {
+		return false
+	}
+	if sv.Hydration.AttachInFlight || sv.Hydration.Hydrating || sv.Hydration.ForceRefreshing || sv.historyRetention.pullsInFlight > 0 {
+		if ev.Seq > sv.Hydration.DeferredLiveSeq {
+			sv.Hydration.DeferredLiveSeq = ev.Seq
+		}
+		return true
+	}
+	a.Host.RecordDiag("session", "live_seq_gap_replay", map[string]any{
+		"session_id": ev.SessionID,
+		"view_seq":   sv.LastSeq,
+		"event_seq":  ev.Seq,
+		"event_type": ev.Type,
+	})
+	sv.Hydration.DeferredLiveSeq = ev.Seq
+	a.AgentAttachSession(ev.SessionID, false)
+	return true
 }

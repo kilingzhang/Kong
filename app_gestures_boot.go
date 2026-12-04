@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/gateway"
 	"kong/internal/client/hostsys"
 	"kong/internal/client/prefs"
 	"kong/internal/daemonctl"
@@ -17,6 +18,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -547,6 +549,19 @@ func main() {
 // server.bootstrap when the gateway connects.
 func (a *app) loadPreferences() error {
 	p := prefs.Default()
+	var deviceErr error
+	if d, ok, err := gateway.LoadDevicePreferencesChecked(); err != nil {
+		deviceErr = err
+		a.devicePrefs = prefs.DevicePreferencesFrom(p)
+		a.gw.NeedLegacyDevicePreferences = true
+	} else if ok {
+		prefs.ApplyDevicePreferences(&p, d)
+		a.devicePrefs = d
+		a.gw.NeedLegacyDevicePreferences = !d.LegacyMeshAdopted
+	} else {
+		a.devicePrefs = prefs.DevicePreferencesFrom(p)
+		a.gw.NeedLegacyDevicePreferences = true
+	}
 	a.prefs = p
 	a.material = p.Interface.EffectiveMaterial(kit.PlatformDesktop)
 	a.density = p.Interface.Density
@@ -555,7 +570,64 @@ func (a *app) loadPreferences() error {
 	a.sidebarWidth = p.Interface.SidebarWidth
 	a.persistSettings = true
 	a.shell().SyncDiagnosticsCollection()
+	if deviceErr != nil {
+		log.Printf("Settings: load device preferences: %v", deviceErr)
+		a.setSettingsError(errLoadPreferences, deviceErr)
+	}
 	return nil
+}
+
+// persistDevicePreferences writes this installation's device-local settings
+// when they change. Account-wide settings continue to sync through MeshProfile.
+func (a *app) persistDevicePreferences() {
+	if !a.persistSettings {
+		return
+	}
+	d := prefs.DevicePreferencesFrom(a.prefs)
+	d.LegacyMeshAdopted = a.devicePrefs.LegacyMeshAdopted
+	d.Normalize()
+	if reflect.DeepEqual(d, a.devicePrefs) {
+		return
+	}
+	a.devicePrefs = d
+	if err := gateway.SaveDevicePreferences(d); err != nil {
+		log.Printf("Settings: save device preferences: %v", err)
+		a.setSettingsError(errSavePreferences, err)
+	} else {
+		a.clearSettingsError(errSavePreferences)
+	}
+}
+
+// adoptDevicePreferences refreshes appearance mirrors after the one-time
+// per-device migration and persists the adopted document.
+func (a *app) adoptDevicePreferences() {
+	a.material = a.prefs.Interface.EffectiveMaterial(kit.PlatformDesktop)
+	a.density = a.prefs.Interface.Density
+	a.paneStyle = 1 - a.density
+	a.motion = a.prefs.Interface.Motion
+	a.motionSeg = kit.MotionToSegmentIndex(kit.MotionMode(a.motion))
+	a.sidebarWidth = a.prefs.Interface.SidebarWidth
+	a.devicePrefs = prefs.DevicePreferencesFrom(a.prefs)
+	a.devicePrefs.LegacyMeshAdopted = true
+	if a.persistSettings {
+		if err := gateway.SaveDevicePreferences(a.devicePrefs); err != nil {
+			log.Printf("Settings: save adopted device preferences: %v", err)
+			a.setSettingsError(errSavePreferences, err)
+		} else {
+			a.clearSettingsError(errLoadPreferences, errSavePreferences)
+		}
+	}
+	a.invalidateThemeCache()
+	if a.winLifecycle.runtimeReady && mygo.App.IsReady() {
+		a.syncNativeAppearance()
+	}
+	a.syncTrayIconForAppearance()
+	a.term.ApplySettingsLive()
+	a.subsystems.devices.ApplyPersonalIrohRelaysToClient()
+	a.shell().SyncDiagnosticsCollection()
+	a.shell().SyncMetalHUDWindows()
+	a.invalidateAllWindows()
+	a.refreshMain()
 }
 
 // syncNativeAppearance keeps AppKit materials and native controls in the same
@@ -627,6 +699,7 @@ func (a *app) preferencesChanged() {
 	a.shell().SyncDiagnosticsCollection()
 	a.shell().SyncMetalHUDWindows()
 	if a.persistSettings {
+		a.persistDevicePreferences()
 		a.profileSync().PushMeshProfileAsync()
 		if !kit.PlatformDesktop {
 			if bs := a.gwMgr().BootstrapStore(); bs != nil {

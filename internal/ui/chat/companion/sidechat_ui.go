@@ -294,9 +294,18 @@ func (ctrl *Controller) RenderSideChatWaitingBanner(c *ui.Context, p kit.Palette
 	case len(waiting) > 1:
 		titleText = tx.AgentSideChatsWaitingMixed(len(waiting))
 	}
-	bar := ui.Row(c.Key("sidechat-waiting-banner-"+blockID+"-"+sess.ID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
-		AlignItems(ui.Center).Radius(10).
-		Background(p.InfoContainer.Alpha(0.72)).Border(0.5, p.Info.Alpha(0.30))
+	t := c.Theme()
+	surf := ctrl.host.AgentSurfaces(t, p)
+	tones := ctrl.host.ChatTones(t, p)
+	disableMotion := ctrl.host.MotionDisabled(c)
+	stacked := kit.NoticeCompactStack(c, 0)
+
+	var bar ui.Element
+	if stacked {
+		bar = ui.Column(c.Key("sidechat-waiting-banner-" + blockID + "-" + sess.ID))
+	} else {
+		bar = ui.Row(c.Key("sidechat-waiting-banner-" + blockID + "-" + sess.ID))
+	}
 	dismiss := kit.NoticeDismissAction(bar, struct {
 		firstID   string
 		approvals int
@@ -305,59 +314,85 @@ func (ctrl *Controller) RenderSideChatWaitingBanner(c *ui.Context, p kit.Palette
 	if dismiss == nil {
 		return
 	}
-	bar.Children(func() {
-		kit.InfoIcon.StandardView(c, p.Info).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, titleText).FontSize(12).FontWeight(500).
-				TextColor(p.InfoOnContainer).SingleLine().Ellipsis("…")
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
-				linkH := float32(20)
-				if kit.UsesTouchControls(c) {
-					linkH = 32
-				}
-				for _, chat := range waiting {
-					title := firstNonEmptyString(strings.TrimSpace(chat.Title), tx.AgentSideChatFleeting())
-					link := ui.ButtonBase(c.Key("sidechat-waiting-link-"+chat.ID)).
-						MinHeight(linkH).Height(linkH).MinWidth(0).Padding(0, 6).Radius(6).
-						AlignItems(ui.Center).Label(title).Tooltip(title)
-					if link.Pressed() {
-						link.Background(p.Pressed)
-					} else if kit.TouchHover(c, link) {
-						link.Background(p.Hover)
-					}
-					kit.ApplyTouchPressScale(c, link, 0.96, ctrl.host.MotionDisabled(c))
-					link.Children(func() {
-						ui.Text(c, title).FontSize(11.5).TextColor(p.InfoOnContainer).SingleLine().Ellipsis("…")
-					})
-					link.OnClick(func() {
-						ctrl.host.TouchHapticSelection(c)
-						ctrl.OpenSideChatPane(chat.ID, blockID)
-					})
-				}
-			})
-		})
-		openBtnH := float32(24)
+	style := kit.ApplyNoticeSurface(bar, c, kit.NoticeSurfaceOpts{
+		Palette:    p,
+		CardBorder: tones.CardBorder,
+		BaseBg:     surf.PopoverBg,
+		Tone:       kit.NoticeToneNeutral,
+		Radius:     16,
+	})
+	renderDot := func() {
+		kit.RenderPixelStateDot(c, 6, p.Accent, p.Accent.Mix(ui.Hex("#ffffff"), 0.30), false, disableMotion)
+	}
+	renderLinks := func() {
+		linkH := float32(22)
 		if kit.UsesTouchControls(c) {
-			openBtnH = 36
+			linkH = 26
 		}
-		openBtn := ui.ButtonBase(c.Key("sidechat-waiting-open-"+blockID)).
-			Height(openBtnH).Padding(0, 12).Radius(openBtnH / 2).Center().Shrink(0).
-			Label(actionLabel)
-		if openBtn.Pressed() {
-			openBtn.Background(p.Pressed)
-		} else if kit.TouchHover(c, openBtn) {
-			openBtn.Background(p.Hover)
+		for _, chat := range waiting {
+			title := firstNonEmptyString(strings.TrimSpace(chat.Title), tx.AgentSideChatFleeting())
+			link := ui.ButtonBase(c.Key("sidechat-waiting-link-"+chat.ID)).
+				MinHeight(linkH).Height(linkH).MinWidth(0).Padding(0, 8).Radius(linkH/2).
+				AlignItems(ui.Center).Border(0.5, tones.CardBorder).Label(title).Tooltip(title)
+			if link.Pressed() {
+				link.Background(p.Pressed)
+			} else if kit.TouchHover(c, link) {
+				link.Background(p.Hover)
+			} else {
+				link.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.08, 0.05)))
+			}
+			kit.ApplyTouchPressScale(c, link, 0.96, disableMotion)
+			link.Children(func() {
+				ui.Text(c, title).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+			})
+			link.OnClick(func() {
+				ctrl.host.TouchHapticSelection(c)
+				ctrl.OpenSideChatPane(chat.ID, blockID)
+			})
 		}
-		kit.ApplyTouchPressScale(c, openBtn, 0.95, ctrl.host.MotionDisabled(c))
-		openBtn.Children(func() {
-			ui.Text(c, actionLabel).FontSize(11.5).FontWeight(500).TextColor(p.InfoOnContainer).SingleLine()
+	}
+	renderOpen := func() {
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			CardBorder:    tones.CardBorder,
+			Key:           "sidechat-waiting-open-" + blockID,
+			Label:         actionLabel,
+			Variant:       kit.NoticeActionAccentTint,
+			DisableMotion: disableMotion,
+			OnClick: func() {
+				ctrl.OpenSideChatPane(first.ID, blockID)
+				c.Services().Invalidate()
+			},
 		})
-		openBtn.OnClick(func() {
-			ctrl.host.TouchHapticSelection(c)
-			ctrl.OpenSideChatPane(first.ID, blockID)
-			c.Services().Invalidate()
+	}
+
+	if !stacked {
+		bar.FillWidth().MinHeight(kit.NoticeRowHeight(c)).Padding(6, 6, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
+		bar.Children(func() {
+			renderDot()
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Text(c, titleText).FontSize(12).FontWeight(500).
+					TextColor(style.Text).SingleLine().Ellipsis("…")
+				ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(renderLinks)
+			})
+			renderOpen()
+			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
 		})
-		kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), p.InfoOnContainer, dismiss)
+		return
+	}
+
+	bar.FillWidth().Padding(6, 7, 7, 12).Gap(6).MinWidth(0)
+	bar.Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+			renderDot()
+			ui.Text(c, titleText).FontSize(12).FontWeight(500).
+				TextColor(style.Text).Grow(1).MinWidth(0)
+			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
+		})
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).MinWidth(0).Wrap().Gap(4).AlignItems(ui.Center).Children(renderLinks)
+			renderOpen()
+		})
 	})
 }
 

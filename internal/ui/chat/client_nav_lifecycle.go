@@ -508,15 +508,14 @@ func (a *Controller) BindCreatedAgentSession(req AgentTurnSubmitRequest, bind Ag
 	catchUpCreatedReplay := false
 	if alreadyAttached && a.gwMgr.HasControlBackendFor(ownerSID) {
 		a.State.Attached[sess.ID] = true
-		if lastSeq > sv.LastSeq && !a.gwMgr.IsInlineTestGateway() {
-			// Initial live events up to lastSeq have not reached sv yet;
-			// replay from sv.LastSeq instead of jumping past them.
+		if (lastSeq > sv.LastSeq || ownerSID != gateway.LocalServerID) && !a.gwMgr.IsInlineTestGateway() {
+			// Initial live events up to lastSeq (or emitted on a remote peer
+			// before ingress peerHub registered trackRemoteAttach) may not have
+			// reached sv yet; replay from sv.LastSeq instead of jumping past them.
 			catchUpCreatedReplay = true
 		} else if lastSeq > sv.LastSeq {
 			sv.LastSeq = lastSeq
 		}
-	} else if lastSeq > sv.LastSeq {
-		sv.LastSeq = lastSeq
 	}
 	if blockID != "" {
 		if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID == "" {
@@ -646,7 +645,20 @@ func (a *Controller) ApplyBoundAtomicTurnStart(sv *SessionView, pv *PaneView, re
 				optItem = a.NewOptimisticAgentUserItem(req.Prompt, strings.TrimSpace(req.Prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
 			}
 			optItem.TurnID = startedTurnID
-			sv.Items = append(sv.Items, optItem)
+			insertIdx := len(sv.Items)
+			for i, it := range sv.Items {
+				if it != nil && it.TurnID == startedTurnID {
+					insertIdx = i
+					break
+				}
+			}
+			if insertIdx < len(sv.Items) {
+				sv.Items = append(sv.Items, nil)
+				copy(sv.Items[insertIdx+1:], sv.Items[insertIdx:])
+				sv.Items[insertIdx] = optItem
+			} else {
+				sv.Items = append(sv.Items, optItem)
+			}
 			sv.IndexRenderItem(optItem)
 			sv.ContentSeq++
 		}

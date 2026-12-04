@@ -299,21 +299,26 @@ func (a *Controller) renderClaudeComposerBanner(
 		a.renderAgentPillNotice(c, p, agentPillNotice{
 			key: "claude-signin-banner-" + blkKey + "-" + sid, status: "warning", message: tx.ClaudeStatusAuthRequired(),
 		}, func() {
-			signBtn := ui.ButtonBase(c.Key("claude-banner-signin-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-				Background(p.Accent).Label(tx.ClaudeBannerSignInAction())
-			signBtn.Children(func() {
-				ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+			disableMotion := a.Host.AgentMotionDisabled(c)
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				Key:           "claude-banner-signin-" + blkKey,
+				Label:         tx.ClaudeBannerSignInAction(),
+				Variant:       kit.NoticeActionAccentSolid,
+				DisableMotion: disableMotion,
+				OnClick: func() {
+					a.Host.RunClaudeRPCForServer(sid, "provider.auth.login", map[string]any{"driver": agentproto.EngineClaude}, 20*time.Second)
+				},
 			})
-			signBtn.OnClick(func() {
-				a.Host.RunClaudeRPCForServer(sid, "provider.auth.login", map[string]any{"driver": agentproto.EngineClaude}, 20*time.Second)
-			})
-			refBtn := ui.ButtonBase(c.Key("claude-banner-refresh-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-				Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerRefreshAction())
-			refBtn.Children(func() {
-				ui.Text(c, tx.ClaudeBannerRefreshAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-			})
-			refBtn.OnClick(func() {
-				a.Host.RefreshClaudeStatusForServerAsync(sid, true)
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				Key:           "claude-banner-refresh-" + blkKey,
+				Label:         tx.ClaudeBannerRefreshAction(),
+				Variant:       kit.NoticeActionNeutral,
+				DisableMotion: disableMotion,
+				OnClick: func() {
+					a.Host.RefreshClaudeStatusForServerAsync(sid, true)
+				},
 			})
 		})
 		return
@@ -346,13 +351,15 @@ func (a *Controller) renderClaudeMissingBinaryBanner(c *ui.Context, p kit.Palett
 		key: "claude-missing-bin-banner-" + blkKey, status: "warning", message: msg, occurrence: string(binSt.Phase),
 	}, func() {
 		if !active {
-			instBtn := ui.ButtonBase(c.Key("claude-banner-install-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-				Background(p.Accent).Label(tx.ClaudeBannerInstallAction())
-			instBtn.Children(func() {
-				ui.Text(c, tx.ClaudeBannerInstallAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-			})
-			instBtn.OnClick(func() {
-				a.gwMgr.InstallExternalCLIBinaryAsync(agentproto.EngineClaude)
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				Key:           "claude-banner-install-" + blkKey,
+				Label:         tx.ClaudeBannerInstallAction(),
+				Variant:       kit.NoticeActionAccentSolid,
+				DisableMotion: a.Host.AgentMotionDisabled(c),
+				OnClick: func() {
+					a.gwMgr.InstallExternalCLIBinaryAsync(agentproto.EngineClaude)
+				},
 			})
 		}
 	})
@@ -367,21 +374,26 @@ func (a *Controller) renderClaudeWaitingAuthBanner(c *ui.Context, p kit.Palette,
 		key: "claude-wait-auth-banner-" + blkKey + "-" + sid, status: "info", message: msg,
 		occurrence: string(st.AuthState.Phase) + "|" + st.AuthState.AuthorizationURL,
 	}, func() {
+		disableMotion := a.Host.AgentMotionDisabled(c)
 		if authURL := strings.TrimSpace(st.AuthState.AuthorizationURL); authURL != "" {
-			openBtn := ui.ButtonBase(c.Key("claude-wait-open-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-				Background(p.Accent).Label(tx.AgyBannerOpenLinkAction())
-			openBtn.Children(func() {
-				ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				Key:           "claude-wait-open-" + blkKey,
+				Label:         tx.AgyBannerOpenLinkAction(),
+				Variant:       kit.NoticeActionAccentSolid,
+				DisableMotion: disableMotion,
+				OnClick:       func() { a.AgentOpenInternalURL(anchorBlockForBanner(blkKey), sid, authURL) },
 			})
-			openBtn.OnClick(func() { a.AgentOpenInternalURL(anchorBlockForBanner(blkKey), sid, authURL) })
 		}
-		cancelBtn := ui.ButtonBase(c.Key("claude-wait-cancel-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-			Background(p.Hover).Border(0.5, p.Border).Label(tx.CodexBinCancelAction())
-		cancelBtn.Children(func() {
-			ui.Text(c, tx.CodexBinCancelAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-		})
-		cancelBtn.OnClick(func() {
-			a.Host.RunClaudeRPCForServer(sid, "provider.auth.cancel", map[string]any{"driver": agentproto.EngineClaude}, 10*time.Second)
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			Key:           "claude-wait-cancel-" + blkKey,
+			Label:         tx.CodexBinCancelAction(),
+			Variant:       kit.NoticeActionNeutral,
+			DisableMotion: disableMotion,
+			OnClick: func() {
+				a.Host.RunClaudeRPCForServer(sid, "provider.auth.cancel", map[string]any{"driver": agentproto.EngineClaude}, 10*time.Second)
+			},
 		})
 	})
 }
@@ -399,118 +411,119 @@ func (a *Controller) renderClaudeMCPAuthBanners(c *ui.Context, p kit.Palette, tx
 	t := c.Theme()
 	surf := a.Host.AgentSurfaces(t, p)
 	tones := a.Host.AgentChatTones(t, p)
+	disableMotion := a.Host.AgentMotionDisabled(c)
+	compact := a.Host.Viewport().IsCompactOrShort() || kit.UsesTouchControls(c)
+	rowH := kit.NoticeRowHeight(c)
 	for _, mcpPrompt := range prompts {
 		prompt := mcpPrompt
 		pKey := blkKey + "-" + prompt.ServerName
-		banner := ui.Row(c.Key("claude-mcp-auth-banner-"+pKey)).FillWidth().MinHeight(38).
-			Padding(6, 10, 6, 12).Gap(8).Radius(12).
-			Background(surf.PopoverBg).Border(0.75, tones.CardBorder).
-			Shadow(0, 2, 10, 0, ui.RGBA(0, 0, 0, .04)).
-			AlignItems(ui.Center).MinWidth(0)
-		banner.Children(func() {
-			kit.AgentMcpIcon.StandardView(c, p.Accent).Shrink(0)
-			msg := tx.ClaudeBannerMCPAuthFmt(prompt.ServerName)
-			if prompt.errMsg != "" {
-				msg = msg + " · " + prompt.errMsg
-			}
-			ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
+		msg := tx.ClaudeBannerMCPAuthFmt(prompt.ServerName)
+		if prompt.errMsg != "" {
+			msg = msg + " · " + prompt.errMsg
+		}
+		stacked := prompt.AuthURL != "" || compact
+		var banner ui.Element
+		if stacked {
+			banner = ui.Column(c.Key("claude-mcp-auth-banner-"+pKey)).FillWidth().Padding(6, 8, 7, 12).Gap(6).MinWidth(0)
+			kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{Palette: p, CardBorder: tones.CardBorder, BaseBg: surf.PopoverBg, Tone: kit.NoticeToneNeutral, Radius: 16})
+		} else {
+			banner = ui.Row(c.Key("claude-mcp-auth-banner-"+pKey)).FillWidth().MinHeight(rowH).Padding(4, 6, 4, 12).Gap(7).AlignItems(ui.Center).MinWidth(0)
+			kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{Palette: p, CardBorder: tones.CardBorder, BaseBg: surf.PopoverBg, Tone: kit.NoticeToneNeutral, Radius: rowH / 2})
+		}
+		renderDismiss := func() {
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    tones.CardBorder,
+				Key:           "claude-mcp-dismiss-" + pKey,
+				Label:         tx.ClaudeBannerDismissAction(),
+				Variant:       kit.NoticeActionNeutral,
+				DisableMotion: disableMotion,
+				OnClick: func() {
+					delete(a.State.ClaudePrompts.McpAuthPrompts, ClaudeMCPAuthPromptKey(sessionID, prompt.ServerName))
+					a.Host.InvalidateAllWindows()
+				},
+			})
+		}
+		renderAuthActions := func() {
 			if prompt.AuthURL == "" {
-				signBtn := ui.ButtonBase(c.Key("claude-mcp-signin-"+pKey)).Height(24).Padding(0, 10).Radius(7).Center().Shrink(0).
-					Disabled(prompt.busy).Label(tx.ClaudeBannerMCPAuthSignIn())
-				signFG := p.AccentOnSolid
-				if prompt.busy {
-					signBtn.Background(p.Text.Alpha(0.07)).Border(0.5, tones.CardBorder.Alpha(0.6))
-					signFG = tones.Tertiary
-				} else if signBtn.Pressed() {
-					signBtn.Background(p.Accent.Alpha(0.84))
-				} else if signBtn.Hovered() {
-					signBtn.Background(p.Accent.Alpha(0.92))
-				} else {
-					signBtn.Background(p.Accent)
-				}
-				signBtn.Children(func() {
-					ui.Text(c, tx.ClaudeBannerMCPAuthSignIn()).FontSize(11.5).FontWeight(500).TextColor(signFG).SingleLine()
+				kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+					Palette:       p,
+					CardBorder:    tones.CardBorder,
+					Key:           "claude-mcp-signin-" + pKey,
+					Label:         tx.ClaudeBannerMCPAuthSignIn(),
+					Variant:       kit.NoticeActionAccentSolid,
+					Disabled:      prompt.busy,
+					DisableMotion: disableMotion,
+					OnClick: func() {
+						a.startClaudeMCPAuthForServer(anchorBlockForBanner(blkKey), sid, sessionID, prompt.ServerName)
+					},
 				})
-				signBtn.OnClick(func() {
-					a.startClaudeMCPAuthForServer(anchorBlockForBanner(blkKey), sid, sessionID, prompt.ServerName)
+				kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+					Palette:       p,
+					CardBorder:    tones.CardBorder,
+					Key:           "claude-mcp-reconnect-" + pKey,
+					Label:         tx.ClaudeBannerMCPReconnectAction(),
+					Variant:       kit.NoticeActionNeutral,
+					Disabled:      prompt.busy,
+					DisableMotion: disableMotion,
+					OnClick: func() {
+						a.reconnectClaudeMCPServerForServer(sid, sessionID, prompt.ServerName)
+					},
 				})
-
-				recBtn := ui.ButtonBase(c.Key("claude-mcp-reconnect-"+pKey)).Height(24).Padding(0, 10).Radius(7).Center().Shrink(0).
-					Disabled(prompt.busy).Label(tx.ClaudeBannerMCPReconnectAction())
-				recBg := p.SurfaceSubtle
-				if !prompt.busy {
-					if recBtn.Pressed() {
-						recBg = p.Pressed
-					} else if recBtn.Hovered() {
-						recBg = p.Hover
-					}
-				}
-				recBtn.Background(recBg).Border(0.5, tones.CardBorder)
-				recBtn.Children(func() {
-					ui.Text(c, tx.ClaudeBannerMCPReconnectAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-				})
-				recBtn.OnClick(func() {
-					a.reconnectClaudeMCPServerForServer(sid, sessionID, prompt.ServerName)
-				})
-			} else {
-				openBtn := ui.ButtonBase(c.Key("claude-mcp-open-"+pKey)).Height(24).Padding(0, 10).Radius(7).Center().Shrink(0).
-					Label(tx.AgyBannerOpenLinkAction())
-				openBg := p.SurfaceSubtle
-				if openBtn.Pressed() {
-					openBg = p.Pressed
-				} else if openBtn.Hovered() {
-					openBg = p.Hover
-				}
-				openBtn.Background(openBg).Border(0.5, tones.CardBorder)
-				openBtn.Children(func() {
-					ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-				})
-				openBtn.OnClick(func() { a.AgentOpenInternalURL(anchorBlockForBanner(blkKey), sid, prompt.AuthURL) })
-
-				cbIn := ui.TextInputBase(c.Key("claude-mcp-cb-"+pKey), &prompt.callbackURL).
-					Width(190).Height(24).Padding(0, 8).Radius(7).
-					FontSize(11.5).TextColor(p.Text).PlaceholderColor(p.Muted).
-					Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
-					Placeholder(tx.ClaudeBannerMCPAuthCallbackPlaceholder()).
-					Label(tx.ClaudeBannerMCPAuthFinish())
-				submitCB := func() {
-					a.submitClaudeMCPOAuthCallbackForServer(sid, sessionID, prompt.ServerName, prompt.callbackURL)
-				}
-				cbIn.OnSubmit(submitCB)
-
-				finDis := prompt.busy || strings.TrimSpace(prompt.callbackURL) == ""
-				finBtn := ui.ButtonBase(c.Key("claude-mcp-finish-"+pKey)).Height(24).Padding(0, 10).Radius(7).Center().Shrink(0).
-					Disabled(finDis).Label(tx.ClaudeBannerMCPAuthFinish())
-				finFG := p.AccentOnSolid
-				if finDis {
-					finBtn.Background(p.Text.Alpha(0.07)).Border(0.5, tones.CardBorder.Alpha(0.6))
-					finFG = tones.Tertiary
-				} else if finBtn.Pressed() {
-					finBtn.Background(p.Accent.Alpha(0.84))
-				} else if finBtn.Hovered() {
-					finBtn.Background(p.Accent.Alpha(0.92))
-				} else {
-					finBtn.Background(p.Accent)
-				}
-				finBtn.Children(func() {
-					ui.Text(c, tx.ClaudeBannerMCPAuthFinish()).FontSize(11.5).FontWeight(500).TextColor(finFG).SingleLine()
-				})
-				finBtn.OnClick(submitCB)
+				return
 			}
-			disBtn := ui.ButtonBase(c.Key("claude-mcp-dismiss-"+pKey)).Height(24).Padding(0, 8).Radius(7).Center().Shrink(0).
-				Label(tx.ClaudeBannerDismissAction())
-			if disBtn.Pressed() {
-				disBtn.Background(p.Pressed)
-			} else if disBtn.Hovered() {
-				disBtn.Background(p.Hover)
+			cbH := float32(24)
+			if kit.UsesTouchControls(c) {
+				cbH = 28
 			}
-			disBtn.Children(func() {
-				ui.Text(c, tx.ClaudeBannerDismissAction()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			cbIn := ui.TextInputBase(c.Key("claude-mcp-cb-"+pKey), &prompt.callbackURL).
+				Grow(1).MinWidth(120).Height(cbH).Padding(0, 10).Radius(cbH / 2).
+				FontSize(11.5).TextColor(p.Text).PlaceholderColor(p.Muted).
+				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
+				Placeholder(tx.ClaudeBannerMCPAuthCallbackPlaceholder()).
+				Label(tx.ClaudeBannerMCPAuthFinish())
+			submitCB := func() {
+				a.submitClaudeMCPOAuthCallbackForServer(sid, sessionID, prompt.ServerName, prompt.callbackURL)
+			}
+			cbIn.OnSubmit(submitCB)
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    tones.CardBorder,
+				Key:           "claude-mcp-open-" + pKey,
+				Label:         tx.AgyBannerOpenLinkAction(),
+				Variant:       kit.NoticeActionNeutral,
+				DisableMotion: disableMotion,
+				OnClick:       func() { a.AgentOpenInternalURL(anchorBlockForBanner(blkKey), sid, prompt.AuthURL) },
 			})
-			disBtn.OnClick(func() {
-				delete(a.State.ClaudePrompts.McpAuthPrompts, ClaudeMCPAuthPromptKey(sessionID, prompt.ServerName))
-				a.Host.InvalidateAllWindows()
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    tones.CardBorder,
+				Key:           "claude-mcp-finish-" + pKey,
+				Label:         tx.ClaudeBannerMCPAuthFinish(),
+				Variant:       kit.NoticeActionAccentSolid,
+				Disabled:      prompt.busy || strings.TrimSpace(prompt.callbackURL) == "",
+				DisableMotion: disableMotion,
+				OnClick:       submitCB,
 			})
+		}
+		banner.Children(func() {
+			if !stacked {
+				kit.AgentMcpIcon.StandardView(c, p.Accent).Shrink(0)
+				ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
+				renderAuthActions()
+				renderDismiss()
+				return
+			}
+			ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+				kit.AgentMcpIcon.StandardView(c, p.Accent).Shrink(0)
+				ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
+				renderDismiss()
+			})
+			row2 := ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Wrap()
+			if prompt.AuthURL == "" {
+				row2.Justify(ui.End)
+			}
+			row2.Children(renderAuthActions)
 		})
 	}
 	return true
@@ -536,37 +549,64 @@ func (a *Controller) renderClaudeStaleCompactionBanner(c *ui.Context, p kit.Pale
 	if lastContextActionWasCompaction(sv.Items) {
 		return
 	}
+	t := c.Theme()
+	surf := a.Host.AgentSurfaces(t, p)
+	tones := a.Host.AgentChatTones(t, p)
+	disableMotion := a.Host.AgentMotionDisabled(c)
 	tone := kit.ResolvePillTone("info", p)
 	msg := tx.ClaudeBannerStaleCompactFmt(a.Host.FormatClaudeCompactTokenCount(ctxTok))
-	banner := ui.Row(c.Key("claude-stale-compact-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-	kit.ApplyPillSurface(banner, c, p, 18, false, a.Host.Material() == 0)
+	stacked := a.Host.Viewport().IsCompactOrShort() || kit.UsesTouchControls(c)
+	rowH := kit.NoticeRowHeight(c)
+	renderActions := func() {
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			CardBorder:    tones.CardBorder,
+			Key:           "claude-banner-compact-" + blkKey,
+			Label:         tx.ClaudeBannerCompactAction(),
+			Variant:       kit.NoticeActionAccentSolid,
+			DisableMotion: disableMotion,
+			OnClick: func() {
+				if a.State.ClaudePrompts.dismissedCompact == nil {
+					a.State.ClaudePrompts.dismissedCompact = make(map[string]int64)
+				}
+				a.State.ClaudePrompts.dismissedCompact[sessionID] = sess.UpdatedAt
+				a.agentCompactSession(sessionID)
+			},
+		})
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			CardBorder:    tones.CardBorder,
+			Key:           "claude-banner-keep-" + blkKey,
+			Label:         tx.ClaudeBannerKeepAction(),
+			Variant:       kit.NoticeActionNeutral,
+			DisableMotion: disableMotion,
+			OnClick: func() {
+				if a.State.ClaudePrompts.dismissedCompact == nil {
+					a.State.ClaudePrompts.dismissedCompact = make(map[string]int64)
+				}
+				a.State.ClaudePrompts.dismissedCompact[sessionID] = sess.UpdatedAt
+				a.Host.InvalidateAllWindows()
+			},
+		})
+	}
+	if !stacked {
+		banner := ui.Row(c.Key("claude-stale-compact-banner-"+blkKey)).FillWidth().MinHeight(rowH).Padding(4, 6, 4, 12).Gap(7).AlignItems(ui.Center).MinWidth(0)
+		style := kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{Palette: p, CardBorder: tones.CardBorder, BaseBg: surf.PopoverBg, Tone: kit.NoticeToneNeutral, Radius: rowH / 2})
+		banner.Children(func() {
+			kit.RenderPillStatusGlyph(c, "claude-stale-compact-glyph-"+blkKey, tone.GlyphKind, tone.IndicatorColor, t.Dark, p, disableMotion)
+			ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0)
+			renderActions()
+		})
+		return
+	}
+	banner := ui.Column(c.Key("claude-stale-compact-banner-"+blkKey)).FillWidth().Padding(6, 8, 7, 12).Gap(6).MinWidth(0)
+	style := kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{Palette: p, CardBorder: tones.CardBorder, BaseBg: surf.PopoverBg, Tone: kit.NoticeToneNeutral, Radius: 16})
 	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "claude-stale-compact-glyph-"+blkKey, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
-		ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
-		cmpBtn := ui.ButtonBase(c.Key("claude-banner-compact-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-			Background(p.Accent).Label(tx.ClaudeBannerCompactAction())
-		cmpBtn.Children(func() {
-			ui.Text(c, tx.ClaudeBannerCompactAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+		ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+			kit.RenderPillStatusGlyph(c, "claude-stale-compact-glyph-"+blkKey, tone.GlyphKind, tone.IndicatorColor, t.Dark, p, disableMotion)
+			ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0)
 		})
-		cmpBtn.OnClick(func() {
-			if a.State.ClaudePrompts.dismissedCompact == nil {
-				a.State.ClaudePrompts.dismissedCompact = make(map[string]int64)
-			}
-			a.State.ClaudePrompts.dismissedCompact[sessionID] = sess.UpdatedAt
-			a.agentCompactSession(sessionID)
-		})
-		keepBtn := ui.ButtonBase(c.Key("claude-banner-keep-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-			Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerKeepAction())
-		keepBtn.Children(func() {
-			ui.Text(c, tx.ClaudeBannerKeepAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-		})
-		keepBtn.OnClick(func() {
-			if a.State.ClaudePrompts.dismissedCompact == nil {
-				a.State.ClaudePrompts.dismissedCompact = make(map[string]int64)
-			}
-			a.State.ClaudePrompts.dismissedCompact[sessionID] = sess.UpdatedAt
-			a.Host.InvalidateAllWindows()
-		})
+		ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(renderActions)
 	})
 }
 
@@ -673,23 +713,27 @@ func (a *Controller) renderSecondaryCLIAuthBanner(c *ui.Context, p kit.Palette, 
 	a.renderAgentPillNotice(c, p, agentPillNotice{
 		key: "ext-cli-auth-banner-" + serverID + "-" + engine, status: "warning", message: msg,
 	}, func() {
-		refreshBtn := ui.ButtonBase(c.Key("ext-cli-auth-refresh-"+serverID+"-"+engine)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-			Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerRefreshAction())
-		refreshBtn.Children(func() {
-			ui.Text(c, tx.ClaudeBannerRefreshAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+		disableMotion := a.Host.AgentMotionDisabled(c)
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			Key:           "ext-cli-auth-refresh-" + serverID + "-" + engine,
+			Label:         tx.ClaudeBannerRefreshAction(),
+			Variant:       kit.NoticeActionNeutral,
+			DisableMotion: disableMotion,
+			OnClick: func() {
+				a.gwMgr.RefreshExternalCLIBinariesForServerAsync(serverID)
+				a.gwMgr.RefreshExternalEngineModelsAsync(serverID, engine, true)
+			},
 		})
-		refreshBtn.OnClick(func() {
-			a.gwMgr.RefreshExternalCLIBinariesForServerAsync(serverID)
-			a.gwMgr.RefreshExternalEngineModelsAsync(serverID, engine, true)
-		})
-
-		settingsBtn := ui.ButtonBase(c.Key("ext-cli-auth-settings-"+serverID+"-"+engine)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-			Background(p.Hover).Border(0.5, p.Border).Label(tx.AgyBannerSettingsAction())
-		settingsBtn.Children(func() {
-			ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-		})
-		settingsBtn.OnClick(func() {
-			a.Host.OpenSettingsCategory("agents")
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			Key:           "ext-cli-auth-settings-" + serverID + "-" + engine,
+			Label:         tx.AgyBannerSettingsAction(),
+			Variant:       kit.NoticeActionNeutral,
+			DisableMotion: disableMotion,
+			OnClick: func() {
+				a.Host.OpenSettingsCategory("agents")
+			},
 		})
 	})
 }
@@ -711,14 +755,17 @@ func (a *Controller) renderAntigravityMissingBinaryBanner(c *ui.Context, p kit.P
 	a.renderAgentPillNotice(c, p, agentPillNotice{
 		key: "agy-missing-bin-banner", status: "warning", message: msg, occurrence: occurrence,
 	}, func() {
+		disableMotion := a.Host.AgentMotionDisabled(c)
 		if binSt.Phase == agentproto.BinaryPhaseDownloading || binSt.Phase == agentproto.BinaryPhaseUpdating {
-			cancelBtn := ui.ButtonBase(c.Key("agy-banner-cancel-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-				Background(p.Hover).Border(0.5, p.Border).Label(tx.CodexBinCancelAction()).
-				Disabled(a.State.BinExtA.AgyBinaryReqBusy)
-			cancelBtn.Children(func() {
-				ui.Text(c, tx.CodexBinCancelAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				Key:           "agy-banner-cancel-btn",
+				Label:         tx.CodexBinCancelAction(),
+				Variant:       kit.NoticeActionNeutral,
+				Disabled:      a.State.BinExtA.AgyBinaryReqBusy,
+				DisableMotion: disableMotion,
+				OnClick:       a.gwMgr.CancelAntigravityBinaryInstallAsync,
 			})
-			cancelBtn.OnClick(a.gwMgr.CancelAntigravityBinaryInstallAsync)
 			return
 		}
 
@@ -727,23 +774,28 @@ func (a *Controller) renderAntigravityMissingBinaryBanner(c *ui.Context, p kit.P
 			if binSt.Phase == agentproto.BinaryPhaseFailed || binSt.Phase == agentproto.BinaryPhaseCancelled {
 				lbl = tx.CodexBinRetryAction()
 			}
-			installBtn := ui.ButtonBase(c.Key("agy-banner-install-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-				Background(p.Accent).Label(lbl).Disabled(a.State.BinExtA.AgyBinaryReqBusy || active)
-			installBtn.Children(func() {
-				ui.Text(c, lbl).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-			})
-			installBtn.OnClick(func() {
-				a.gwMgr.InstallAntigravityBinaryAsync(false)
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				Key:           "agy-banner-install-btn",
+				Label:         lbl,
+				Variant:       kit.NoticeActionAccentSolid,
+				Disabled:      a.State.BinExtA.AgyBinaryReqBusy || active,
+				DisableMotion: disableMotion,
+				OnClick: func() {
+					a.gwMgr.InstallAntigravityBinaryAsync(false)
+				},
 			})
 		}
 
-		settingsBtn := ui.ButtonBase(c.Key("agy-banner-settings-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-			Background(p.Hover).Border(0.5, p.Border).Label(tx.AgyBannerSettingsAction())
-		settingsBtn.Children(func() {
-			ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-		})
-		settingsBtn.OnClick(func() {
-			a.Host.OpenSettingsCategory("agents")
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			Key:           "agy-banner-settings-btn",
+			Label:         tx.AgyBannerSettingsAction(),
+			Variant:       kit.NoticeActionNeutral,
+			DisableMotion: disableMotion,
+			OnClick: func() {
+				a.Host.OpenSettingsCategory("agents")
+			},
 		})
 	})
 }
@@ -756,22 +808,27 @@ func (a *Controller) renderAntigravitySignInBanner(c *ui.Context, p kit.Palette,
 	a.renderAgentPillNotice(c, p, agentPillNotice{
 		key: "agy-auth-req-banner-" + serverID, status: "warning", message: msg,
 	}, func() {
-		signInBtn := ui.ButtonBase(c.Key("agy-banner-signin-btn-"+serverID)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-			Background(p.Accent).Label(tx.AgyBannerSignInAction()).Disabled(a.State.ProviderStat.AgySettings.Busy)
-		signInBtn.Children(func() {
-			ui.Text(c, tx.AgyBannerSignInAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+		disableMotion := a.Host.AgentMotionDisabled(c)
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			Key:           "agy-banner-signin-btn-" + serverID,
+			Label:         tx.AgyBannerSignInAction(),
+			Variant:       kit.NoticeActionAccentSolid,
+			Disabled:      a.State.ProviderStat.AgySettings.Busy,
+			DisableMotion: disableMotion,
+			OnClick: func() {
+				a.Host.RunAntigravityAuthRPCForServer(serverID, "provider.auth.login", map[string]any{"driver": agentproto.EngineAntigravity}, 20*time.Second)
+			},
 		})
-		signInBtn.OnClick(func() {
-			a.Host.RunAntigravityAuthRPCForServer(serverID, "provider.auth.login", map[string]any{"driver": agentproto.EngineAntigravity}, 20*time.Second)
-		})
-
-		settingsBtn := ui.ButtonBase(c.Key("agy-banner-auth-settings-"+serverID)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-			Background(p.Hover).Border(0.5, p.Border).Label(tx.AgyBannerSettingsAction())
-		settingsBtn.Children(func() {
-			ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-		})
-		settingsBtn.OnClick(func() {
-			a.Host.OpenSettingsCategory("agents")
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			Key:           "agy-banner-auth-settings-" + serverID,
+			Label:         tx.AgyBannerSettingsAction(),
+			Variant:       kit.NoticeActionNeutral,
+			DisableMotion: disableMotion,
+			OnClick: func() {
+				a.Host.OpenSettingsCategory("agents")
+			},
 		})
 	})
 }
@@ -796,54 +853,78 @@ func (a *Controller) renderAntigravityWaitingAuthBanner(
 		blkKey = blk.ID
 	}
 
-	card := ui.Column(c.Key("agy-waiting-auth-card-"+blkKey+"-"+serverID)).FillWidth().Padding(8, 12).Gap(8).MinWidth(0)
+	card := ui.Column(c.Key("agy-waiting-auth-card-"+blkKey+"-"+serverID)).FillWidth().Padding(7, 8, 7, 12).Gap(6).MinWidth(0)
 	dismiss := kit.NoticeDismissAction(card, string(st.AuthState.Phase)+"|"+authURL)
 	if dismiss == nil {
 		return
 	}
-	kit.ApplyPillSurface(card, c, p, 14, false, a.Host.Material() == 0)
-	card.Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
-			kit.RenderPixelOrbitSpinner(c, 11, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
-			msg := tx.AgyStatusWaitingAuth()
-			switch st.AuthState.Phase {
-			case agentproto.AntigravityAuthPhaseStarting:
-				msg = tx.AgyStatusStartingAuth()
-			case agentproto.AntigravityAuthPhaseVerifying:
-				msg = tx.AgyStatusVerifyingAuth()
-			}
-			ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
-
-			if authURL != "" {
-				openBtn := ui.ButtonBase(c.Key("agy-wait-open-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-					Background(p.Accent).Label(tx.AgyBannerOpenLinkAction())
-				openBtn.Children(func() {
-					ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-				})
-				openBtn.OnClick(func() {
+	t := c.Theme()
+	surf := a.Host.AgentSurfaces(t, p)
+	disableMotion := a.Host.AgentMotionDisabled(c)
+	stacked := a.Host.Viewport().IsCompactOrShort() || kit.UsesTouchControls(c)
+	style := kit.ApplyNoticeSurface(card, c, kit.NoticeSurfaceOpts{
+		Palette:    p,
+		CardBorder: tones.CardBorder,
+		BaseBg:     surf.PopoverBg,
+		Tone:       kit.NoticeToneNeutral,
+		Radius:     16,
+	})
+	msg := tx.AgyStatusWaitingAuth()
+	switch st.AuthState.Phase {
+	case agentproto.AntigravityAuthPhaseStarting:
+		msg = tx.AgyStatusStartingAuth()
+	case agentproto.AntigravityAuthPhaseVerifying:
+		msg = tx.AgyStatusVerifyingAuth()
+	}
+	renderActions := func() {
+		if authURL != "" {
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    tones.CardBorder,
+				Key:           "agy-wait-open-" + blkKey,
+				Label:         tx.AgyBannerOpenLinkAction(),
+				Variant:       kit.NoticeActionAccentSolid,
+				DisableMotion: disableMotion,
+				OnClick: func() {
 					a.AgentOpenInternalURL(blkID, serverID, authURL)
-				})
-
-				copyBtn := ui.ButtonBase(c.Key("agy-wait-copy-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-					Background(p.Hover).Border(0.5, p.Border).Label(tx.AgyBannerCopyLinkAction())
-				copyBtn.Children(func() {
-					ui.Text(c, tx.AgyBannerCopyLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-				})
-				copyBtn.OnClick(func() {
+				},
+			})
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    tones.CardBorder,
+				Key:           "agy-wait-copy-" + blkKey,
+				Label:         tx.AgyBannerCopyLinkAction(),
+				Variant:       kit.NoticeActionNeutral,
+				DisableMotion: disableMotion,
+				OnClick: func() {
 					services.WriteClipboard(authURL)
-				})
-			}
-
-			cancelBtn := ui.ButtonBase(c.Key("agy-wait-cancel-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-				Background(p.Hover).Border(0.5, p.Border).Label(tx.CodexBinCancelAction())
-			cancelBtn.Children(func() {
-				ui.Text(c, tx.CodexBinCancelAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				},
 			})
-			cancelBtn.OnClick(func() {
+		}
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			CardBorder:    tones.CardBorder,
+			Key:           "agy-wait-cancel-" + blkKey,
+			Label:         tx.CodexBinCancelAction(),
+			Variant:       kit.NoticeActionNeutral,
+			DisableMotion: disableMotion,
+			OnClick: func() {
 				a.Host.RunAntigravityAuthRPCForServer(serverID, "provider.auth.cancel", map[string]any{"driver": agentproto.EngineAntigravity}, 10*time.Second)
-			})
-			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), p.Muted, dismiss)
+			},
 		})
+	}
+	card.Children(func() {
+		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).MinWidth(0).Children(func() {
+			kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
+			ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0)
+			if !stacked {
+				renderActions()
+			}
+			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
+		})
+		if stacked {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(renderActions)
+		}
 
 		if st.AuthState.Phase == agentproto.AntigravityAuthPhaseWaiting {
 			ui.Row(c.Key("agy-wait-cb-row-" + blkKey)).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {

@@ -351,12 +351,11 @@ func (h *settingsHost) RenderTranslationSettingsMainCard(c *ui.Context, p kit.Pa
 func (h *settingsHost) RenderTranslationSettingsAdvancedCard(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.translation().RenderSettingsAdvancedCard(c, p, card)
 }
-func (h *settingsHost) EnsureTranslationSettingsDrafts(target string, prefsDoc *prefs.Preferences) {
-	var tp *prefs.TranslationPluginPreferences
-	if prefsDoc != nil {
-		tp = &prefsDoc.Translation
-	}
-	h.a.translation().EnsureSettingsDrafts(target, tp)
+func (h *settingsHost) EnsureTranslationSettingsDrafts(target string) {
+	h.a.translation().EnsureSettingsDrafts(target)
+}
+func (h *settingsHost) TranslationPluginEnabled(serverID string) bool {
+	return h.a.gwMgr().TranslationPluginPrefsFor(serverID).Enabled
 }
 func (h *settingsHost) RenderMobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
 	h.a.subsystems.simDevices.RenderMainSection(c, p, card, first)

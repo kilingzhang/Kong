@@ -171,9 +171,8 @@ func TestLanguageSwitchUpdatesAllSurfacesAndPreservesCanonicalPrefs(t *testing.T
 	mp := gw.bootstrap.MeshProfile
 	if mp == nil ||
 		mp.Interface.Language != "zh-Hans" ||
-		mp.Interface.ToolbarBehavior != "Always show" ||
-		mp.Interface.Gesture != "Swipe" ||
-		mp.Interface.IconLocation != "Dock and menu bar" {
+		mp.Interface.FollowUpBehavior != prefs.FollowUpBehaviorQueue ||
+		mp.Interface.FontSize <= 0 {
 		t.Fatalf("MeshProfile missing canonical interface entries: %+v", mp)
 	}
 

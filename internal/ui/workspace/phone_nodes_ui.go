@@ -14,11 +14,7 @@ import (
 func (w *Controller) RenderPhoneNodesTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) {
 	tx := w.host.Tx(c)
 	vp := w.host.Viewport()
-	_, _, safeBottom, _ := c.SafeArea()
-	hwBottom := vp.HWBottom
-	if !vp.KeyboardOpen && safeBottom > hwBottom {
-		hwBottom = safeBottom
-	}
+	hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
 
 	residents := w.host.MobileResidentRemoteDesktops()
 	cards := w.host.MobileHostCards(tx)
@@ -38,7 +34,7 @@ func (w *Controller) RenderPhoneNodesTab(c *ui.Context, t *ui.Theme, p kit.Palet
 		rowH = max(barHeight, kit.PhoneTopBarRowHeight)
 	}
 	totalTopH := topInset + rowH
-	padBottom := kit.PhoneDockScrollPadBottom(hwBottom, vp.KeyboardOpen)
+	padBottom := kit.PhoneDockScrollPadBottom(hwBottom, kbOpen)
 
 	ui.Box(c.Key("phone-nodes-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
 		scroll := ui.Scroll(c.Key("phone-nodes-scroll")).Absolute().Fill().
@@ -48,8 +44,8 @@ func (w *Controller) RenderPhoneNodesTab(c *ui.Context, t *ui.Theme, p kit.Palet
 				Padding(totalTopH+4, 14+vp.SafeRight, padBottom, 14+vp.SafeLeft).Gap(12).Children(func() {
 				if len(residents) > 0 {
 					w.renderPhoneNodesSectionTitle(c, p, "phone-nodes-rd-hdr", tx.RemoteDesktopResidentSection(), len(residents))
-					for i, rd := range residents {
-						w.renderPhoneNodesResidentCard(c, p, tx, i, rd, disableMotion)
+					for _, rd := range residents {
+						w.renderPhoneNodesResidentCard(c, p, tx, rd, disableMotion)
 					}
 				}
 				for i, card := range cards {
@@ -133,7 +129,6 @@ func (w *Controller) renderPhoneNodesResidentCard(
 	c *ui.Context,
 	p kit.Palette,
 	tx locales.Messages,
-	idx int,
 	rd kit.MobileResidentRDInfo,
 	disableMotion bool,
 ) {
@@ -157,8 +152,8 @@ func (w *Controller) renderPhoneNodesResidentCard(
 		statusCol = p.Accent
 		badgeText = tx.MobileNodesInPiP()
 	}
-	label := kit.FirstNonEmptyString(kit.DisplayHostLabel(rd.Label), tx.RemoteDesktopTitle())
-	cardKey := "phone-nodes-rd-" + strconv.Itoa(idx) + "-" + rd.Key
+	label := kit.FirstDisplayHostLabel(rd.Label, tx.DevicesPairedUnnamed())
+	cardKey := "phone-nodes-rd-" + kit.FirstNonEmptyString(rd.Key, rd.HostID)
 
 	ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Radius(14).Padding(12).Gap(10).
 		Background(cardBg).Border(0.75, p.Accent.Alpha(0.32)).Children(func() {
@@ -279,7 +274,7 @@ func (w *Controller) renderPhoneNodesHostCard(
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
-					ui.Text(c, kit.DisplayHostLabel(card.Label)).FontSize(15).FontWeight(600).
+					ui.Text(c, kit.FirstDisplayHostLabel(card.Label, tx.DevicesPairedUnnamed())).FontSize(15).FontWeight(600).
 						TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				})
 				if specLine != "" {

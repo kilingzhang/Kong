@@ -13,6 +13,18 @@ import (
 	"kong/internal/kongproto"
 )
 
+// TranslationPluginPrefsFor returns the Phrase Translate settings owned by
+// serverID's NodeConfig. An unknown node falls back to plugin defaults.
+func (g *Manager) TranslationPluginPrefsFor(serverID string) prefs.TranslationPluginPreferences {
+	if g == nil {
+		return prefs.DefaultTranslationPluginPreferences()
+	}
+	if nc, ok := g.NodeConfigFor(serverID); ok {
+		return prefs.TranslationPluginPreferencesFromNode(nc.Translation)
+	}
+	return prefs.DefaultTranslationPluginPreferences()
+}
+
 func (g *Manager) FavoriteModelsForServer(serverID string) []string {
 	if g == nil {
 		return nil
@@ -376,7 +388,7 @@ func (g *Manager) SetRememberedNewSessionProjectID(projectID string) {
 		return
 	}
 	if g.host.IsPersistSettings() {
-		g.profileSync().PushMeshProfileAsync()
+		g.host.PreferencesChanged()
 	}
 }
 

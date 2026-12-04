@@ -48,7 +48,7 @@ func (a *Controller) syncSessionMetaFromHydrate(sv *SessionView, res agentproto.
 		sv.OlderPull.OlderDeferredActiveTurnID = ""
 		sv.OlderPull.PendingOlder = nil
 	}
-	if supplemental && !diskOverwrite && res.LastSeq < sv.LastSeq {
+	if !force && supplemental && !diskOverwrite && res.LastSeq < sv.LastSeq {
 		// Stream events can arrive while a refresh is in flight. Apply any
 		// missing durable items without rolling back the stream cursor or status.
 		if sv.mergeSupplementalHistory(res.SupplementalItems) {
@@ -67,6 +67,7 @@ func (a *Controller) syncSessionMetaFromHydrate(sv *SessionView, res agentproto.
 		sv.Truncated = true
 	} else {
 		sv.Truncated = false
+		sv.OlderPull.OldestLoadedTurnID = ""
 	}
 	statusAuthoritative := force || fromDiskCache || diskOverwrite || res.LastSeq == 0 || sv.LastSeq <= res.LastSeq
 	if force {
@@ -508,7 +509,8 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 	wasHydrated := sv.Hydration.Hydrated && sv.historyRetention.source != sessionHistoryEvicted
 	prevLastSeq := sv.LastSeq
 	diskOverwrite := !fromDiskCache && sv.Hydration.DiskCacheOnly
-	staleSnapshot := !force && !fromDiskCache && !diskOverwrite && res.LastSeq > 0 && res.LastSeq < prevLastSeq
+	behindLiveSeq := !fromDiskCache && !diskOverwrite && res.LastSeq > 0 && res.LastSeq < prevLastSeq
+	staleSnapshot := !force && behindLiveSeq
 	if staleSnapshot && wasHydrated {
 		// Live stream events already advanced sv past this hydrate snapshot;
 		// keep the newer live view instead of rolling status or items backward.
@@ -585,10 +587,10 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 	sv.ContentSeq++
 	if !fromDiskCache {
 		sv.historyRetention.source = sessionHistoryLive
-		if staleSnapshot {
-			// Cold view received live events (res.LastSeq, prevLastSeq] while its
-			// initial hydrate snapshot was in flight. Anchor sv.LastSeq to what
-			// res.Turns actually contains and immediately replay the missing tail.
+		if behindLiveSeq {
+			// View received live events (res.LastSeq, prevLastSeq] while this
+			// hydrate snapshot was in flight (or before an authoritative rewind/refresh).
+			// Anchor sv.LastSeq to what res.Turns actually contains and immediately replay the missing tail.
 			sv.LastSeq = res.LastSeq
 			if a.State.Attached[res.Session.ID] && !a.gwMgr.IsInlineTestGateway() && !sv.Hydration.AttachInFlight {
 				a.AgentAttachSession(res.Session.ID, false)

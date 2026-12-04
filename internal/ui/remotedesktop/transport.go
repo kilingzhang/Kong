@@ -152,7 +152,12 @@ func (r *Controller) mobileIngressRemoteDesktopHost() (kongproto.HostRecord, boo
 			eps = liveEps
 		}
 	}
-	lbl := kit.FirstNonEmptyString(snap.ActiveLabel, matchedLabel, snap.ServerLabel)
+	var cardLabel, cardHostname string
+	if card != nil {
+		cardLabel = card.Label
+		cardHostname = card.Capabilities.Hostname
+	}
+	lbl := kit.FirstDisplayHostLabel(snap.ActiveLabel, matchedLabel, cardLabel, cardHostname, snap.ServerLabel)
 	return r.enrichRemoteDesktopHostRecord(kongproto.HostRecord{
 		ID:              matchedID,
 		HostID:          kit.FirstNonEmptyString(matchedHostID, hostID),

@@ -56,6 +56,9 @@ func (d *Driver) attachThreadLifecycleListeners(client *protocol.Client) []func(
 		}),
 		client.AddThreadRevertedListener(func(n protocol.ThreadRevertedNotification) {
 			if d.svc != nil {
+				if d.consumeLocalThreadRevert(n.ThreadID) {
+					return
+				}
 				d.svc.HandleUpstreamThreadReverted(n.ThreadID)
 				return
 			}

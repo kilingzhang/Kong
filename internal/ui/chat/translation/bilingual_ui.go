@@ -17,8 +17,8 @@ func (ctrl *Controller) BilingualOverlayText(item ItemSnapshot) (zhText string, 
 	if ctrl == nil || ctrl.host == nil {
 		return "", false, false
 	}
-	tp := ctrl.host.Prefs()
-	if tp == nil || !tp.Enabled || tp.ReadingMode != prefs.TranslationModeBilingual {
+	tp := ctrl.PrefsForServer(item.ServerID)
+	if !tp.Enabled || tp.ReadingMode != prefs.TranslationModeBilingual {
 		return "", false, false
 	}
 	if !item.Completed || item.Status == "running" {

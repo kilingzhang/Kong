@@ -304,6 +304,14 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 		Terminals:           terminals,
 		DataTickets:         dataTickets,
 	}
+	if in.NeedLegacyDevicePreferences && !isMeshPeer {
+		out.LegacyDevicePreferences = s.LegacyDevicePreferencesRaw()
+		if out.LegacyDevicePreferences == nil {
+			// A non-nil empty document tells a current client that this server
+			// understood the request and has no pre-migration snapshot to adopt.
+			out.LegacyDevicePreferences = json.RawMessage("{}")
+		}
+	}
 	if !in.Lite {
 		out.Extensions = extSnap.Extensions
 		out.NodeConfig = nodeCfg

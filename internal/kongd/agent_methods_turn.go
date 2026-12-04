@@ -435,6 +435,9 @@ func (s *Server) dispatchAgentSidechatForkMethod(ctx context.Context, method str
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
+		if s.overlays != nil {
+			s.overlays.HydrateTurns(in.SessionID, hyd.Turns)
+		}
 		return marshalResp(hyd)
 
 	case "agent.session.revert":
@@ -448,6 +451,9 @@ func (s *Server) dispatchAgentSidechatForkMethod(ctx context.Context, method str
 		hyd, err := s.agent.RevertSession(ctx, in.SessionID, in.BeforeTurnID)
 		if err != nil {
 			return nil, mapAgentError(err)
+		}
+		if s.overlays != nil {
+			s.overlays.HydrateTurns(in.SessionID, hyd.Turns)
 		}
 		return marshalResp(hyd)
 

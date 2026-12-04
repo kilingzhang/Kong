@@ -113,8 +113,9 @@ func NewDriver(opts Options) *Driver {
 		parentByChildThread: make(map[string]string),
 		dynamicTools:        make(map[string]DynamicToolHandler),
 		procState: driverProcState{
-			serverProfile: agentsvc.BuildProtocolProfile(agentproto.ParseCodexServerVersion("", initVer)),
-			loadedThreads: make(map[string]bool),
+			serverProfile:       agentsvc.BuildProtocolProfile(agentproto.ParseCodexServerVersion("", initVer)),
+			loadedThreads:       make(map[string]bool),
+			pendingLocalReverts: make(map[string]time.Time),
 		},
 	}
 	if d.psFn == nil {
@@ -350,6 +351,7 @@ func (d *Driver) Close() error {
 	d.procState.proc = nil
 	d.procState.unsubs = nil
 	d.procState.loadedThreads = nil
+	d.procState.pendingLocalReverts = nil
 	d.mu.Unlock()
 
 	for _, st := range attached {

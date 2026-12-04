@@ -287,7 +287,8 @@ type Host interface {
 	RenderShortcutSettings(c *ui.Context, p kit.Palette, card ui.Color)
 	RenderTranslationSettingsMainCard(c *ui.Context, p kit.Palette, card ui.Color)
 	RenderTranslationSettingsAdvancedCard(c *ui.Context, p kit.Palette, card ui.Color)
-	EnsureTranslationSettingsDrafts(target string, prefsDoc *prefs.Preferences)
+	EnsureTranslationSettingsDrafts(target string)
+	TranslationPluginEnabled(serverID string) bool
 	RenderMobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Color, first bool)
 	RenderMobileDeviceSourcesSection(c *ui.Context, p kit.Palette, card ui.Color, first bool)
 	RenderMobileDevicesSummaryRow(c *ui.Context, p kit.Palette)

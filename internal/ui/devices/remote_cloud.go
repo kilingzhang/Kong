@@ -117,7 +117,7 @@ func (d *Controller) OpenCloudImportDialog(target kongproto.DiscoveredHost) {
 func (d *Controller) OpenCloudMethodEditor(rec kongproto.HostRecord) {
 	target := kongproto.DiscoveredHost{
 		HostID:         rec.HostID,
-		Label:          rec.Label,
+		Label:          kit.DisplayHostLabel(rec.Label),
 		Endpoints:      slices.Clone(rec.Endpoints),
 		TLSFingerprint: rec.TLSFingerprint,
 		IrohRelayURL:   rec.IrohRelayURL,
@@ -201,7 +201,7 @@ func (d *Controller) SubmitCloudImport() {
 		}
 	} else {
 		rec = kongproto.HostRecord{
-			Label:           st.PinCloud.CloudImportTarget.Label,
+			Label:           kit.DisplayHostLabel(st.PinCloud.CloudImportTarget.Label),
 			HostID:          st.PinCloud.CloudImportTarget.HostID,
 			TLSFingerprint:  st.PinCloud.CloudImportTarget.TLSFingerprint,
 			IrohRelayURL:    st.PinCloud.CloudImportTarget.IrohRelayURL,
@@ -273,10 +273,10 @@ func (d *Controller) RenderCloudImportDialog(c *ui.Context, p kit.Palette) {
 			c.OnShortcut(0, ui.KeyEscape, closeDialog)
 			if st.PinCloud.CloudImportTarget.RecordID != "" {
 				ui.Text(c, tx.DiscoverEditMethodsTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.DiscoverEditMethodsDetail(kit.DisplayHostLabel(st.PinCloud.CloudImportTarget.Label))).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.DiscoverEditMethodsDetail(kit.FirstDisplayHostLabel(st.PinCloud.CloudImportTarget.Label, tx.DevicesPairedUnnamed()))).FontSize(12).TextColor(p.Muted)
 			} else {
 				ui.Text(c, tx.DiscoverImportTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.DiscoverImportDetail(kit.DisplayHostLabel(st.PinCloud.CloudImportTarget.Label))).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.DiscoverImportDetail(kit.FirstDisplayHostLabel(st.PinCloud.CloudImportTarget.Label, tx.DevicesPairedUnnamed()))).FontSize(12).TextColor(p.Muted)
 			}
 			for _, transport := range st.PinCloud.CloudImportChoices {
 				selected := st.PinCloud.CloudImportSelections[transport]
@@ -342,10 +342,7 @@ func (d *Controller) RenderPINPairingDialog(c *ui.Context, p kit.Palette) {
 		}
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, closePIN)
-			hostLabel := kit.DisplayHostLabel(st.PinCloud.PinModalTarget.Label)
-			if hostLabel == "" && len(st.PinCloud.PinModalTarget.Endpoints) > 0 {
-				hostLabel = st.PinCloud.PinModalTarget.Endpoints[0]
-			}
+			hostLabel := kit.FirstDisplayHostLabel(st.PinCloud.PinModalTarget.Label, tx.DevicesPairedUnnamed())
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
 				ui.Text(c, tx.PinModalTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.PinModalPrompt(hostLabel)).FontSize(12).TextColor(p.Muted)
@@ -431,7 +428,7 @@ func (d *Controller) discoveredHostsSection(c *ui.Context, p kit.Palette, card u
 				ui.Row(c.Key("discovered-row-"+keySuffix)).FillWidth().Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, kit.DisplayHostLabel(cur.Label)).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
+							ui.Text(c, kit.FirstDisplayHostLabel(cur.Label, tx.DevicesPairedUnnamed())).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
 							ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Children(func() {
 								ui.Text(c, badgeLabel).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
 							})
@@ -561,30 +558,19 @@ type mobileBootstrapGatewayRowOpts struct {
 	selectedID string
 }
 
-func mobileBootstrapGatewayDisplayName(gw gateway.BootstrapGateway) string {
-	if lbl := kit.DisplayHostLabel(gw.Label); lbl != "" {
-		return lbl
-	}
+func mobileBootstrapGatewayDisplayName(gw gateway.BootstrapGateway, tx locales.Messages) string {
+	var cardLabel, cardHostname string
 	if gw.Card != nil {
-		if lbl := kit.DisplayHostLabel(gw.Card.Label); lbl != "" {
-			return lbl
-		}
+		cardLabel = gw.Card.Label
+		cardHostname = gw.Card.Capabilities.Hostname
 	}
-	if lbl := kit.DisplayHostLabel(gw.HostID); lbl != "" {
-		return lbl
-	}
-	if len(gw.Endpoints) > 0 {
-		if ep := strings.TrimSpace(gw.Endpoints[0]); ep != "" {
-			return ep
-		}
-	}
-	return gw.ID
+	return kit.FirstDisplayHostLabel(gw.Label, cardLabel, cardHostname, tx.DevicesPairedUnnamed())
 }
 
 func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBootstrapGatewayRowOpts) {
 	p, trackColor, tx, store, gw := o.p, o.trackColor, o.tx, o.store, o.gw
 	t := c.Theme()
-	hostDisplay := mobileBootstrapGatewayDisplayName(gw)
+	hostDisplay := mobileBootstrapGatewayDisplayName(gw, tx)
 	isSelected := false
 	for _, want := range []string{strings.TrimSpace(o.activeID), o.selectedID} {
 		if want != "" && (strings.EqualFold(gw.ID, want) || (gw.HostID != "" && strings.EqualFold(gw.HostID, want))) {

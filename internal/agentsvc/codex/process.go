@@ -35,7 +35,8 @@ type driverProcState struct {
 	childStderr        *agentsvc.StderrTail
 	serverProfile      agentproto.CodexProtocolProfile
 	unsubs             []func()
-	loadedThreads      map[string]bool
+	loadedThreads       map[string]bool
+	pendingLocalReverts map[string]time.Time
 	devInstrBySession  map[string]devInstrAttachment
 	extraSkillRoots    []string
 	extraSkillRootsSet bool
@@ -80,6 +81,7 @@ func (d *Driver) markThreadLoaded(threadID string) {
 	d.mu.Lock()
 	if d.procState.loadedThreads == nil {
 		d.procState.loadedThreads = make(map[string]bool)
+	d.procState.pendingLocalReverts = make(map[string]time.Time)
 	}
 	d.procState.loadedThreads[threadID] = true
 	d.mu.Unlock()
@@ -92,6 +94,58 @@ func (d *Driver) unmarkThreadLoaded(threadID string) {
 	d.mu.Lock()
 	delete(d.procState.loadedThreads, threadID)
 	d.mu.Unlock()
+}
+
+const localRevertSuppressTTL = 5 * time.Second
+
+func (d *Driver) noteLocalThreadRevert(threadID string) {
+	if threadID == "" {
+		return
+	}
+	now := time.Now()
+	d.mu.Lock()
+	if d.procState.pendingLocalReverts == nil {
+		d.procState.pendingLocalReverts = make(map[string]time.Time)
+	} else {
+		for k, exp := range d.procState.pendingLocalReverts {
+			if !now.Before(exp) {
+				delete(d.procState.pendingLocalReverts, k)
+			}
+		}
+	}
+	d.procState.pendingLocalReverts[threadID] = now.Add(localRevertSuppressTTL)
+	d.mu.Unlock()
+}
+
+func (d *Driver) clearLocalThreadRevert(threadID string) {
+	if threadID == "" {
+		return
+	}
+	d.mu.Lock()
+	delete(d.procState.pendingLocalReverts, threadID)
+	d.mu.Unlock()
+}
+
+func (d *Driver) consumeLocalThreadRevert(threadID string) bool {
+	if threadID == "" {
+		return false
+	}
+	now := time.Now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.procState.pendingLocalReverts) == 0 {
+		return false
+	}
+	for k, exp := range d.procState.pendingLocalReverts {
+		if !now.Before(exp) {
+			delete(d.procState.pendingLocalReverts, k)
+		}
+	}
+	_, ok := d.procState.pendingLocalReverts[threadID]
+	if ok {
+		delete(d.procState.pendingLocalReverts, threadID)
+	}
+	return ok
 }
 
 func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, string, int, error) {
@@ -163,6 +217,7 @@ func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, string,
 		d.procState.binPath = binPath
 	}
 	d.procState.loadedThreads = make(map[string]bool)
+	d.procState.pendingLocalReverts = make(map[string]time.Time)
 	d.procState.devInstrBySession = make(map[string]devInstrAttachment)
 	d.procState.extraSkillRoots = nil
 	d.procState.extraSkillRootsSet = false
@@ -242,6 +297,7 @@ func (d *Driver) ensureCustomProviderProcess(ctx context.Context) (*appserver.Pr
 	d.procState.rootPID = nextPID
 	d.procState.serverProfile = profile
 	d.procState.loadedThreads = make(map[string]bool)
+	d.procState.pendingLocalReverts = make(map[string]time.Time)
 	d.procState.devInstrBySession = make(map[string]devInstrAttachment)
 	d.procState.extraSkillRoots = nil
 	d.procState.extraSkillRootsSet = false
@@ -348,6 +404,7 @@ func (d *Driver) watchProcess(proc *appserver.Process) {
 		unsubs = d.procState.unsubs
 		d.procState.unsubs = nil
 		d.procState.loadedThreads = make(map[string]bool)
+	d.procState.pendingLocalReverts = make(map[string]time.Time)
 		d.procState.devInstrBySession = make(map[string]devInstrAttachment)
 		d.procState.extraSkillRoots = nil
 		d.procState.extraSkillRootsSet = false
@@ -433,6 +490,7 @@ func (d *Driver) RecycleIdleProcess(onlyIfInside string) (recycled bool, deferre
 	d.procState.binPath = ""
 	d.procState.unsubs = nil
 	d.procState.loadedThreads = make(map[string]bool)
+	d.procState.pendingLocalReverts = make(map[string]time.Time)
 	d.procState.devInstrBySession = make(map[string]devInstrAttachment)
 	d.procState.extraSkillRoots = nil
 	d.procState.extraSkillRootsSet = false

@@ -464,6 +464,8 @@ func (d *Driver) revertClaudeSession(ctx context.Context, sess agentproto.Sessio
 
 func (d *Driver) applyClaudeRewind(ctx context.Context, sess agentproto.Session, hist agentsvc.PersistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
 	d.svc.ResetSessionRuntimeForRewind(sess.ID)
+	dropped := append([]agentproto.HydrateTurn(nil), hist.Turns[keep:]...)
+	d.svc.PrunePersistedSchedulerEventsForTurns(sess.ID, dropped)
 
 	kept := make([]agentproto.HydrateTurn, keep)
 	for i := 0; i < keep; i++ {
@@ -481,26 +483,63 @@ func (d *Driver) applyClaudeRewind(ctx context.Context, sess agentproto.Session,
 	hist.Turns = kept
 	hist.ResumeSessionAt = resumeAt
 	hist.TurnDiff = ""
-	resetThread := keep == 0 && resumeAt == ""
+	resetThread := resumeAt == ""
+	var rewindDigest string
 	if resetThread {
 		hist.ThreadID = ""
-		hist.TokenUsage = nil
+		hist.ResumeSessionAt = ""
+		if keep == 0 {
+			hist.TokenUsage = nil
+		} else {
+			rewindDigest = agentsvc.BuildPortableHistoryHandoff(
+				"rewind_history",
+				sess.ID,
+				kept,
+				agentsvc.HandoffBudgetInput{
+					TokenCap:           agentsvc.ResolveHandoffTokenCap(),
+					ModelContextWindow: d.svc.ResolveSessionModelContextWindow(sess.ID),
+				},
+			)
+		}
 	}
 	d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sess.ID, hist)
 
 	updated, snap, err := d.svc.UpdateSessionWithIndex(sess.ID, func(st *agentproto.Session) {
 		st.Status = "idle"
+		st.TurnStartedAt = nil
 		st.AwaitingInput = false
 		st.LastError = ""
+		st.LastErrorActionURL = ""
+		st.PendingHandoff = nil
 		st.MessageCount = keep
 		if resetThread {
-			st.SetActiveNativeThreadID("")
+			st.ClearActiveProviderThread()
+			if strings.TrimSpace(rewindDigest) != "" {
+				sc := st.EnsureSideChatState()
+				sc.ContextFraming = "Conversation rewound to an earlier point. Use the kept history below as context."
+				sc.ContextDigest = rewindDigest
+				sc.ContextDelivered = false
+			} else if st.SideChat != nil {
+				st.SideChat.ContextFraming = ""
+				st.SideChat.ContextDigest = ""
+				st.SideChat.ContextDelivered = false
+			}
+		} else if !st.IsSideChat() && st.SideChat != nil {
+			st.SideChat.ContextFraming = ""
+			st.SideChat.ContextDigest = ""
+			st.SideChat.ContextDelivered = false
 		}
+		agentsvc.SyncSideChatAfterRewind(st, kept, false)
 	})
 	if err == nil {
 		sess = updated
 		d.svc.NotifyIndexChanged(d.svc.WithPendingCounts(snap))
 	}
+	d.svc.EmitSessionEvent(agentproto.SessionEvent{
+		Type:      "thread_reverted",
+		SessionID: sess.ID,
+		ThreadID:  nativeID,
+	})
 	return d.svc.HydrateLocalSession(ctx, sess, agentsvc.LocalHistoryNamespaceClaude)
 }
 

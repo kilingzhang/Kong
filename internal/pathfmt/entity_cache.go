@@ -51,6 +51,43 @@ func DisplayHostLabel(label string) string {
 	return label
 }
 
+// IsRawHostLabel reports whether label is a machine identifier rather than a
+// human-readable device name.
+func IsRawHostLabel(label string) bool {
+	l := strings.ToLower(strings.TrimSpace(label))
+	for _, prefix := range []string{"hostid:", "host:", "icloud:", "paired:", "kongd-peer:"} {
+		if strings.HasPrefix(l, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsGenericHostLabel reports whether label is an internal placeholder rather
+// than a human-readable device name.
+func IsGenericHostLabel(label string) bool {
+	raw := strings.ToLower(strings.TrimSpace(label))
+	switch raw {
+	case "", "kong", "kong.app", "kong desktop", "kong mobile", "kong-desktop", "kong-mobile", "kong-cli",
+		"kong-update", "kong-stop", "kong-activation", "kongd-remote-driver",
+		"icloud mesh", "localhost", "local", "this device", "this machine":
+		return true
+	}
+	return IsRawHostLabel(raw)
+}
+
+// DisplayDeviceLabel returns label only when it is a real device name.
+func DisplayDeviceLabel(label string) string {
+	if IsGenericHostLabel(label) {
+		return ""
+	}
+	label = DisplayHostLabel(label)
+	if IsGenericHostLabel(label) {
+		return ""
+	}
+	return label
+}
+
 // QualifyServerEntityID namespaces remote project/session/terminal IDs as
 // `@<serverID>/<rawID>` while keeping `"local"` IDs unprefixed.
 func QualifyServerEntityID(serverID, rawID string) string {

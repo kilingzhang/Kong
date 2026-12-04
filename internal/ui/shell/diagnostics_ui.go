@@ -24,18 +24,27 @@ func (ctl *Controller) LogsSummaryRows(c *ui.Context, p kit.Palette) {
 	}
 	kit.SettingsRow(c, p, tx.LogsStorageTitle(), tx.LogsUsageFmt(formatDiagnosticSize(usageBytes), usageFiles), func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			kit.SettingsButton(c, "logs-reveal-folder", p, tx.LogsRevealAction()).
-				OnClick(func() { ctl.revealDiagnosticsFolder() })
+			if ctl.host.IsDesktopPlatform() {
+				kit.SettingsButton(c, "logs-reveal-folder", p, tx.LogsRevealAction()).
+					OnClick(func() { ctl.revealDiagnosticsFolder() })
+			}
 			kit.SettingsButton(c, "logs-clear", p, clearLabel).
 				OnClick(func() { ctl.clearDiagnosticLogs() })
 		})
 	})
+	kit.SettingsRule(c, p)
 	if ctl.Feedback.Capture.PendingCrash != nil {
-		kit.SettingsRule(c, p)
 		kit.SettingsRow(c, p, tx.FeedbackSettingsTitle(), tx.FeedbackSettingsCrashReadyDesc(), func() {
 			kit.SettingsPrimaryButton(c, "logs-report-crash", p, tx.FeedbackSettingsReportCrashAction()).
 				OnClick(func() {
 					ctl.OpenFeedbackDialog(true, true)
+				})
+		})
+	} else {
+		kit.SettingsRow(c, p, tx.FeedbackSettingsTitle(), tx.FeedbackSettingsDesc(), func() {
+			kit.SettingsButton(c, "logs-send-feedback", p, tx.SidebarSendFeedback()).
+				OnClick(func() {
+					ctl.OpenFeedbackDialog(false, true)
 				})
 		})
 	}
@@ -83,7 +92,7 @@ func (ctl *Controller) SystemDebugAdvancedSection(c *ui.Context, p kit.Palette, 
 			}
 			kit.SettingsRow(c, p, tx.DeveloperBundleTitle(), bundleDesc, func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					if prefs.Developer.Enabled && !ctl.Diag.exporting && ctl.Diag.LastExportPath != "" {
+					if ctl.host.IsDesktopPlatform() && prefs.Developer.Enabled && !ctl.Diag.exporting && ctl.Diag.LastExportPath != "" {
 						kit.SettingsButton(c, "logs-reveal-bundle", p, tx.FilePreviewRevealInFinder()).
 							OnClick(func() {
 								ctl.revealLastDiagnosticBundle()

@@ -217,9 +217,11 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 			})
 		}
 	}
-	addCmd("cmd-toggle-sidebar", tx.PaletteCmdToggleSidebar(), s.h.ShortcutDisplayFor("client.sidebar.toggle"), func() {
-		s.h.ToggleSidebar()
-	})
+	if !s.h.UsesPhoneSessionRoot() {
+		addCmd("cmd-toggle-sidebar", tx.PaletteCmdToggleSidebar(), s.h.ShortcutDisplayFor("client.sidebar.toggle"), func() {
+			s.h.ToggleSidebar()
+		})
+	}
 	s.appendPaletteActiveBlockCommands(c, pc, addCmd, panePalette)
 	isDark := t.Dark
 	addCmd("cmd-appearance", tx.PaletteCmdToggleAppearance(), "", func() {
@@ -246,6 +248,10 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 	addCmd("cmd-settings", tx.PaletteCmdOpenSettings(), s.h.ShortcutDisplayFor("client.settings"), func() {
 		s.h.OpenSettings()
 	})
+	addCmd("cmd-send-feedback", tx.SidebarSendFeedback(), "", func() {
+		_, hasCrash := s.h.FeedbackState()
+		s.h.OpenFeedbackDialog(hasCrash)
+	})
 	addCmd("cmd-typography", tx.PaletteCmdCustomizeTypography(), "", func() {
 		s.h.OpenAppearanceTypographySettings()
 	})
@@ -258,12 +264,14 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 	addCmd("cmd-font-reset", tx.PaletteCmdResetFont(), s.h.ShortcutDisplayFor("client.font.reset"), func() {
 		s.h.ExecuteShortcut("client.font.reset")
 	})
-	addCmd("cmd-width-wider", tx.PaletteCmdWidenContent(), "", func() {
-		s.h.StepContentWidth(40)
-	})
-	addCmd("cmd-width-narrower", tx.PaletteCmdNarrowContent(), "", func() {
-		s.h.StepContentWidth(-40)
-	})
+	if panePalette {
+		addCmd("cmd-width-wider", tx.PaletteCmdWidenContent(), "", func() {
+			s.h.StepContentWidth(40)
+		})
+		addCmd("cmd-width-narrower", tx.PaletteCmdNarrowContent(), "", func() {
+			s.h.StepContentWidth(-40)
+		})
+	}
 	addCmd("cmd-welcome-guide", tx.PaletteCmdWelcomeGuide(), "", func() {
 		s.h.ReopenOnboarding()
 	})
@@ -292,7 +300,7 @@ func (s *Controller) appendPaletteActiveBlockCommands(
 		chatID := chat.BlockID
 		desktopTitle := tx.PaletteCmdRemoteDesktop()
 		if lbl := strings.TrimSpace(chat.RemoteDesktopHost); lbl != "" {
-			desktopTitle = tx.PaletteCmdRemoteDesktopHost(kit.DisplayHostLabel(lbl))
+			desktopTitle = tx.PaletteCmdRemoteDesktopHost(kit.FirstDisplayHostLabel(lbl, tx.DevicesPairedUnnamed()))
 		}
 		addCmd("cmd-remote-desktop", desktopTitle, "", func() {
 			s.h.OpenRemoteDesktop(chatID)

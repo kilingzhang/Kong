@@ -57,10 +57,7 @@ func (s *Controller) HandleRemoteDeviceSettingsEvent(serverID string, ev kongrpc
 		if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
 			strings.TrimSpace(pEv.PairedClient.ICloudPeerID) == "" &&
 			!strings.EqualFold(strings.TrimSpace(pEv.PairedClient.Label), "iCloud Mesh") {
-			lbl := strings.TrimSpace(pEv.PairedClient.Label)
-			if lbl == "" {
-				lbl = pEv.PairedClient.ID
-			}
+			lbl := kit.FirstDisplayHostLabel(pEv.PairedClient.Label, s.host.Msg().DevicesPairedUnnamedMobile())
 			s.host.NotePairedClientConnected(serverID, lbl)
 		}
 		if st.SrvConn.PairedLoaded {

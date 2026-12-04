@@ -979,10 +979,31 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 		CreatedAtMs:  3999,
 	})
 
+	_, _, _ = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.AwaitingInput = true
+		st.PendingHandoff = &agentproto.PendingHandoffState{
+			FromEngine: agentproto.EngineAntigravity,
+			ToEngine:   agentproto.EngineOpenCode,
+		}
+	})
+	for range 4 {
+		svc.deliverSessionEvent(agentproto.SessionEvent{Type: "token_usage_updated", SessionID: sess.ID})
+	}
+	preSeq := svc.SessionLastSeq(sess.ID)
+	if preSeq < 4 {
+		t.Fatalf("expected preSeq >= 4 before rollback, got %d", preSeq)
+	}
+
 	// 1. Rollback 1 turn -> drops turn-4-oc and its provider_switch card, keeping turns 1..3.
 	rbRes, err := svc.RollbackSession(context.Background(), sess.ID, 1)
 	if err != nil {
 		t.Fatalf("RollbackSession(1): %v", err)
+	}
+	if rbRes.LastSeq <= preSeq || rbRes.LastSeq != svc.SessionLastSeq(sess.ID) {
+		t.Fatalf("multi-engine rollback regressed LastSeq: got %d (service %d), want > %d", rbRes.LastSeq, svc.SessionLastSeq(sess.ID), preSeq)
+	}
+	if rbRes.Session.AwaitingInput || rbRes.Session.PendingHandoff != nil {
+		t.Fatalf("expected AwaitingInput=false and PendingHandoff=nil after rollback, got %+v", rbRes.Session)
 	}
 	wantAfterRB := []string{"turn-1-agy", "turn-2-claude", "turn-3-agy"}
 	if len(rbRes.Turns) != len(wantAfterRB) {
@@ -1001,6 +1022,9 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 	revRes, err := svc.RevertSession(context.Background(), sess.ID, "turn-2-claude")
 	if err != nil {
 		t.Fatalf("RevertSession(turn-2-claude): %v", err)
+	}
+	if revRes.LastSeq <= rbRes.LastSeq || revRes.LastSeq != svc.SessionLastSeq(sess.ID) {
+		t.Fatalf("multi-engine revert regressed LastSeq: got %d (service %d), want > %d", revRes.LastSeq, svc.SessionLastSeq(sess.ID), rbRes.LastSeq)
 	}
 	if len(revRes.Turns) != 1 || revRes.Turns[0].TurnID != "turn-1-agy" {
 		t.Fatalf("expected only turn-1-agy after cross-engine revert, got %+v", revRes.Turns)

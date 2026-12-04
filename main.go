@@ -82,6 +82,7 @@ const (
 type app struct {
 	paneStyle           int
 	prefs               prefs.Preferences
+	devicePrefs         prefs.DevicePreferences
 	persistSettings     bool
 	settingsError       string
 	settingsErrKind     settingsErrKind
@@ -519,7 +520,7 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element) {
 				return a.wsCtrl().HandleCompactSidebarTrackpadSwipeWithContext(c, ev)
 			})
 		}
-		if !a.wsCtrl().UseTouchUI(c) || a.wsCtrl().CanPopCompactPane() || a.shell().Onboarding.Open || a.shell().Screensaver.Open || a.usage.Open || a.settings.Window.InWindowOpen {
+		if !a.wsCtrl().UseTouchUI(c) || a.wsCtrl().CanPopCompactPane() || a.shell().Onboarding.Open || a.shell().Screensaver.Open || a.shell().Feedback.Open || a.usage.IsBlockingOverlayOpen() || a.settings.Window.InWindowOpen {
 			a.wsCtrl().NavB.CompactDrawerOpenOffset = ui.Point{}
 		}
 	} else {
@@ -528,7 +529,7 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element) {
 	if !a.shell().Screensaver.Open {
 		c.OnWindowShortcut(0, ui.KeyBack, func() { a.chatCtrl().NavigateHistory(-1) })
 		c.OnWindowShortcut(0, ui.KeyForward, func() { a.chatCtrl().NavigateHistory(1) })
-		if !a.shell().Onboarding.Open && !a.usage.Open && !a.settings.Window.InWindowOpen && !a.chatCtrl().State.PaletteNav.PaletteOpen {
+		if !a.shell().Onboarding.Open && !a.shell().Feedback.Open && !a.usage.IsBlockingOverlayOpen() && !a.settings.Window.InWindowOpen && !a.chatCtrl().State.PaletteNav.PaletteOpen {
 			c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
 				if win := a.wsCtrl().EnsureLayout().ActiveWindow(); win != nil {
 					a.wsCtrl().ReopenLastClosedRightPanelTab(win.FocusedBlockID)
@@ -554,7 +555,7 @@ func (a *app) renderCompactMainShell(c *ui.Context, shell ui.Element, t *ui.Them
 		return
 	}
 	shell.Children(func() {
-		if !a.wsCtrl().NavA.CompactSidebarOpen && a.wsCtrl().UseTouchUI(c) && !a.wsCtrl().CanPopCompactPane() && !a.shell().Onboarding.Open && !a.shell().Screensaver.Open && !a.usage.Open && !a.settings.Window.InWindowOpen {
+		if !a.wsCtrl().NavA.CompactSidebarOpen && a.wsCtrl().UseTouchUI(c) && !a.wsCtrl().CanPopCompactPane() && !a.shell().Onboarding.Open && !a.shell().Screensaver.Open && !a.shell().Feedback.Open && !a.usage.IsBlockingOverlayOpen() && !a.settings.Window.InWindowOpen {
 			drawerW := max(1, a.wsCtrl().CompactDrawerWidth(c, vp.WindowW))
 			drawerEdge := ui.Box(c.Key("compact-drawer-edge-open")).Absolute().
 				Left(0).Top(h).Bottom(0).Width(kit.CompactSidebarEdge).ZIndex(25)

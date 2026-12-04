@@ -551,13 +551,7 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess agentproto.Se
 			_ = intr.InterruptSession(ctx, sess)
 		}
 	}
-	s.closeLiveProviderSession(sess.ID)
-	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
-	s.clearActiveTurn(sess.ID)
-	s.clearSessionRuntimeMeta(sess.ID)
-	s.clearSessionTurnDiff(sess.ID)
-	s.invalidatePromptSuggestion(sess.ID)
-	s.clearSessionStreamState(sess.ID)
+	s.ResetSessionRuntimeForRewind(sess.ID)
 
 	keptTurns := allTurns[:cutIdx]
 	droppedTurns := allTurns[cutIdx:]
@@ -827,10 +821,13 @@ func (s *Service) commitMultiEngineRewindState(ctx context.Context, sess agentpr
 			st.UserSelection.ServiceTier = ""
 		}
 		st.Status = "idle"
+		st.AwaitingInput = false
 		st.TurnStartedAt = nil
 		st.LastError = ""
+		st.LastErrorActionURL = ""
 		st.PendingHandoff = nil
 		st.MessageCount = len(keptTurns)
+		syncSideChatAfterRewind(st, keptTurns, false)
 		if activeEngineDropped {
 			sc := st.EnsureSideChatState()
 			if strings.TrimSpace(rewindDigest) != "" {
@@ -854,5 +851,5 @@ func (s *Service) commitMultiEngineRewindState(ctx context.Context, sess agentpr
 		SessionID: sess.ID,
 		ThreadID:  sess.ActiveNativeThreadID(),
 	})
-	return s.HydrateSession(ctx, sess.ID)
+	return s.hydrateSessionFresh(ctx, sess.ID)
 }

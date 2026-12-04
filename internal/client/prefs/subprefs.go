@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
-	"kong/internal/translate"
 	"kong/internal/transport/meshconn"
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -17,14 +17,12 @@ const (
 	TranslationModeEnglish   = "english"
 )
 
-// TranslationPluginPreferences stores non-sensitive client preferences for Kong's
-// built-in Phrase Translate plugin. The optional API key is never stored here; it lives
-// strictly in the local OS Keychain via mygo.Secrets.
+// TranslationPluginPreferences is the client-side view of one device's Phrase
+// Translate settings. The authoritative copy lives in that device's
+// NodeConfig.Translation; backend URLs, models, and API keys are not mirrored here.
 type TranslationPluginPreferences struct {
 	Enabled          bool            `json:"enabled"`
 	DefaultEnabled   bool            `json:"default_enabled"`
-	BaseURL          string          `json:"base_url,omitempty"`
-	Model            string          `json:"model,omitempty"`
 	SourceLang       string          `json:"source_lang,omitempty"`
 	TargetLang       string          `json:"target_lang,omitempty"`
 	ReadingMode      string          `json:"reading_mode,omitempty"`
@@ -38,23 +36,53 @@ func DefaultTranslationPluginPreferences() TranslationPluginPreferences {
 	return TranslationPluginPreferences{
 		Enabled:        false,
 		DefaultEnabled: true,
-		BaseURL:        translate.DefaultBaseURL,
-		Model:          "",
 		SourceLang:     "zh-CN",
 		TargetLang:     "en",
 		ReadingMode:    TranslationModeBilingual,
 	}
 }
 
+// TranslationPluginPreferencesFromNode projects one device's NodeConfig
+// translation section into the client view used by the chat UI.
+func TranslationPluginPreferencesFromNode(c kongproto.NodeTranslationServiceConfig) TranslationPluginPreferences {
+	tp := TranslationPluginPreferences{
+		Enabled:          c.Plugin.Enabled,
+		DefaultEnabled:   c.Plugin.DefaultEnabled,
+		SourceLang:       c.Plugin.SourceLang,
+		TargetLang:       c.Plugin.TargetLang,
+		ReadingMode:      c.Plugin.ReadingMode,
+		LearningEnabled:  c.Plugin.LearningEnabled,
+		LearningExpanded: c.Plugin.LearningExpanded,
+		AgentOverrides:   maps.Clone(c.Plugin.AgentOverrides),
+		SessionOverrides: maps.Clone(c.Plugin.SessionOverrides),
+	}
+	tp.Normalize()
+	return tp
+}
+
+// ApplyTranslationPluginPreferences writes the client view back into one
+// device's NodeConfig translation section without touching its backend fields.
+func ApplyTranslationPluginPreferences(c *kongproto.NodeTranslationServiceConfig, tp TranslationPluginPreferences) {
+	if c == nil {
+		return
+	}
+	tp.Normalize()
+	c.Plugin.Enabled = tp.Enabled
+	c.Plugin.Configured = true
+	c.Plugin.DefaultEnabled = tp.DefaultEnabled
+	c.Plugin.SourceLang = tp.SourceLang
+	c.Plugin.TargetLang = tp.TargetLang
+	c.Plugin.ReadingMode = tp.ReadingMode
+	c.Plugin.LearningEnabled = tp.LearningEnabled
+	c.Plugin.LearningExpanded = tp.LearningExpanded
+	c.Plugin.AgentOverrides = maps.Clone(tp.AgentOverrides)
+	c.Plugin.SessionOverrides = maps.Clone(tp.SessionOverrides)
+}
+
 func (p *TranslationPluginPreferences) Normalize() {
 	if p == nil {
 		return
 	}
-	p.BaseURL = strings.TrimSpace(p.BaseURL)
-	if p.BaseURL == "" {
-		p.BaseURL = translate.DefaultBaseURL
-	}
-	p.Model = strings.TrimSpace(p.Model)
 	p.SourceLang = strings.TrimSpace(p.SourceLang)
 	if p.SourceLang == "" {
 		p.SourceLang = "zh-CN"
@@ -79,10 +107,15 @@ func (p *TranslationPluginPreferences) Normalize() {
 				clean[nk] = v
 			}
 		}
+		if len(clean) == 0 {
+			clean = nil
+		}
 		p.AgentOverrides = clean
+	} else {
+		p.AgentOverrides = nil
 	}
 	if len(p.SessionOverrides) > 256 {
-		// Cap session override map size deterministically to keep preferences.json lean.
+		// Cap session override map size deterministically to keep config lean.
 		keys := make([]string, 0, len(p.SessionOverrides))
 		for k := range p.SessionOverrides {
 			keys = append(keys, k)
@@ -93,6 +126,9 @@ func (p *TranslationPluginPreferences) Normalize() {
 			clean[k] = p.SessionOverrides[k]
 		}
 		p.SessionOverrides = clean
+	}
+	if len(p.SessionOverrides) == 0 {
+		p.SessionOverrides = nil
 	}
 }
 

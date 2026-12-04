@@ -386,10 +386,21 @@ func (u *Controller) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, 
 	})
 }
 
-func paintPoolSegmentFill(pt *ui.Painter, r ui.Rect, barColor ui.Color, fillAlpha, animRemFrac float32, seg kongproto.PoolSegment, paceLineCol ui.Color) {
+type poolSegmentFillArgs struct {
+	barColor    ui.Color
+	fillAlpha   float32
+	animRemFrac float32
+	seg         kongproto.PoolSegment
+	paceLineCol ui.Color
+	stackedSeg  bool
+}
+
+func paintPoolSegmentFill(pt *ui.Painter, r ui.Rect, args poolSegmentFillArgs) {
 	if r.W <= 2 || r.H <= 2 {
 		return
 	}
+	barColor, fillAlpha, animRemFrac, seg, paceLineCol, stackedSeg :=
+		args.barColor, args.fillAlpha, args.animRemFrac, args.seg, args.paceLineCol, args.stackedSeg
 	remFrac := max(float32(0), min(float32(1), animRemFrac))
 	fillW := r.W * remFrac
 
@@ -443,7 +454,15 @@ func paintPoolSegmentFill(pt *ui.Painter, r ui.Rect, barColor ui.Color, fillAlph
 	}
 
 	if paceX >= 0 {
-		pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + 3, W: 2, H: r.H - 6}, paceLineCol, 1)
+		if stackedSeg {
+			if guideH := r.H - 12; guideH > 0 {
+				pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + 6, W: 2, H: guideH}, paceLineCol.Alpha(0.26), 0)
+			}
+			pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + 1, W: 2, H: 5}, paceLineCol.Alpha(0.82), 1)
+			pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + r.H - 6, W: 2, H: 5}, paceLineCol.Alpha(0.82), 1)
+		} else {
+			pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + 3, W: 2, H: r.H - 6}, paceLineCol.Alpha(0.85), 1)
+		}
 	}
 }
 
@@ -498,7 +517,7 @@ func (u *Controller) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePo
 	}
 	ui.Row(c).Fill().Padding(0, 10).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
-			ui.Text(c, nameText).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(1)
+			ui.Text(c, nameText).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
 			if multi {
 				ui.Text(c, fmt.Sprintf("%d%%", seg.RemainingPercent)).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 			}
@@ -696,7 +715,14 @@ func (u *Controller) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg
 	}
 
 	btn.Draw(func(pt *ui.Painter, r ui.Rect) {
-		paintPoolSegmentFill(pt, r, barColor, fillAlpha, animRemFrac, seg, p.Text.Alpha(0.85))
+		paintPoolSegmentFill(pt, r, poolSegmentFillArgs{
+			barColor:    barColor,
+			fillAlpha:   fillAlpha,
+			animRemFrac: animRemFrac,
+			seg:         seg,
+			paceLineCol: p.Text,
+			stackedSeg:  stackedSeg,
+		})
 	})
 
 	btn.Children(func() {

@@ -51,7 +51,10 @@ func TestPreferencesPersistAcrossApplicationInstances(t *testing.T) {
 	}
 	b.setTestGateway(gw)
 	if b.material != 0 || b.density != 1 || b.motion != 2 || b.prefs.Interface.Layout != 2 || b.prefs.Interface.Scheme != 2 || b.prefs.Notifications.Position != 0 {
-		t.Fatal("persisted MeshProfile settings were not restored")
+		t.Fatal("device-local settings were not restored from client-preferences.json")
+	}
+	if _, err := os.Stat(gateway.ClientPreferencesPath()); err != nil {
+		t.Fatalf("device preferences were not written: %v", err)
 	}
 }
 func TestInvalidPreferencesAreReportedWithoutOverwriting(t *testing.T) {
@@ -123,6 +126,7 @@ func TestTerminalPreferencesPreserveWindowsShellModesAndRemotePathHelpers(t *tes
 }
 
 func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelections(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "Kong", "preferences.json"))
 	relays := []kongproto.CustomIrohRelay{
 		{ID: "r-sz", Name: "Relay SZ", URL: "https://203.0.113.10:7842/", Enabled: true},
 	}
@@ -130,7 +134,6 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 	savedMP := kongproto.DefaultMeshProfile()
 	savedMP.Revision = 42
 	savedMP.Composer = kongproto.MeshComposerPrefs{
-		LastProjectID: "proj-kong",
 		Projects: map[string]kongproto.MeshComposerProjectSelection{
 			"proj-kong": {
 				Engine: "antigravity",
@@ -187,6 +190,12 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 	})
 
 	// 1. Simulate a fresh restart connecting to a gateway that has custom Iroh relays.
+	// The last session project is device-local and restored from this installation's file.
+	seedDevice := prefs.DefaultDevicePreferences()
+	seedDevice.Composer.LastProjectID = "proj-kong"
+	if err := gateway.SaveDevicePreferences(seedDevice); err != nil {
+		t.Fatal(err)
+	}
 	restarted := newApp()
 	if err := restarted.loadPreferences(); err != nil {
 		t.Fatal(err)
@@ -241,14 +250,66 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 	}
 }
 
+func TestLegacyDeviceSettingsAdoptOnceFromServerSnapshot(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "Kong", "preferences.json"))
+	gw := newFakeGateway("host:legacy-device")
+	gw.bootstrap.LegacyDevicePreferences = json.RawMessage(`{
+		"interface": {"density": 1, "sidebar_width": 311, "show_on_launch": false},
+		"notifications": {"position": 2},
+		"shortcuts": {"recorded": {"client.sidebar.toggle": "cmd+shift+k"}},
+		"updates": {"channel": "beta"},
+		"terminal": {"scroll_speed": 2},
+		"developer": {"minimal_stream": true},
+		"remote_desktop": {"max_fps": 120},
+		"composer": {"last_project_id": "proj-legacy"}
+	}`)
+
+	a := newApp()
+	if err := a.loadPreferences(); err != nil {
+		t.Fatal(err)
+	}
+	boot, err := gw.Bootstrap(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.gwMgr().ApplyConnectedGateway(gw, boot, localServerID, "Local", "local", 0)
+
+	if a.prefs.Interface.SidebarWidth != 311 || a.sidebarWidth != 311 || a.prefs.Notifications.Position != 2 ||
+		a.prefs.Shortcuts.Recorded["client.sidebar.toggle"] != "cmd+shift+k" ||
+		a.prefs.Updates.Channel != "beta" || a.prefs.Terminal.ScrollSpeed != 2 ||
+		!a.prefs.Developer.MinimalStream || a.prefs.RemoteDesktop.MaxFPS != 120 ||
+		a.prefs.Composer.LastProjectID != "proj-legacy" {
+		t.Fatalf("legacy device settings not adopted: iface=%+v notifications=%+v shortcuts=%+v updates=%+v terminal=%+v developer=%+v rd=%+v composer=%+v",
+			a.prefs.Interface, a.prefs.Notifications, a.prefs.Shortcuts, a.prefs.Updates,
+			a.prefs.Terminal, a.prefs.Developer, a.prefs.RemoteDesktop, a.prefs.Composer)
+	}
+	d, ok := gateway.LoadDevicePreferences()
+	if !ok || !d.LegacyMeshAdopted || d.Interface.SidebarWidth != 311 {
+		t.Fatalf("adopted settings not persisted: ok=%v prefs=%+v", ok, d)
+	}
+
+	// A later local choice wins; replaying bootstrap must not adopt again.
+	a.prefs.Interface.SidebarWidth = 260
+	a.sidebarWidth = 260
+	a.preferencesChanged()
+	boot2, err := gw.Bootstrap(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.gwMgr().ApplyConnectedGateway(gw, boot2, localServerID, "Local", "local", 0)
+	if a.prefs.Interface.SidebarWidth != 260 || a.sidebarWidth != 260 {
+		t.Fatalf("legacy snapshot overwrote a later choice: prefs=%v mirror=%v", a.prefs.Interface.SidebarWidth, a.sidebarWidth)
+	}
+}
+
 func TestMeshProfileNotOverwrittenBeforeBootstrapLoads(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	relays := []kongproto.CustomIrohRelay{
 		{ID: "r-gz", Name: "Relay GZ", URL: "https://198.51.100.20:7842/", Enabled: true},
 	}
 	gw := newFakeGateway("host:pre-bootstrap-guard")
 	savedMP := kongproto.DefaultMeshProfile()
 	savedMP.Revision = 10
-	savedMP.Composer.LastProjectID = "proj-alpha"
 	savedMP.Composer.Projects = map[string]kongproto.MeshComposerProjectSelection{
 		"proj-alpha": {Engine: "antigravity", Model: "gemini-4-neon", Effort: "high"},
 	}
@@ -293,6 +354,7 @@ func TestMeshProfileNotOverwrittenBeforeBootstrapLoads(t *testing.T) {
 }
 
 func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelections(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	const remoteNodeID = "host:peer-d3a49483b041a1963293253f83f9bd99"
 	const remoteRawProjID = "proj-9298adb281fc9a12"
 	remoteProjID := qualifyServerEntityID(remoteNodeID, remoteRawProjID)
@@ -574,6 +636,5 @@ func readPreferences(path string) (prefs.Preferences, error) {
 	p.Usage.Normalize()
 	p.Developer.Normalize()
 	p.Archive.Normalize()
-	p.Translation.Normalize()
 	return p, nil
 }

@@ -11,7 +11,6 @@ import (
 	"kong/internal/ui/kit"
 )
 
-
 type agentProjectPickerHost struct {
 	id            string
 	label         string
@@ -120,9 +119,18 @@ func (s *Controller) collectProjectPickerHosts() ([]agentProjectPickerHost, int)
 		if b, ok := buckets[sid]; ok {
 			return b
 		}
+		label := ""
+		if sid != kit.LocalServerID {
+			if rec, ok := remoteByID[sid]; ok {
+				label = kit.FirstDisplayHostLabel(rec.Label)
+			}
+		}
+		if label == "" {
+			label = s.h.ServerLabel(sid)
+		}
 		b := &agentProjectPickerHost{
 			id:    sid,
-			label: s.h.ServerLabel(sid),
+			label: label,
 		}
 		if sid == kit.LocalServerID {
 			b.connected = s.h.IsDesktopPlatform() || s.h.LocalServerConnected()

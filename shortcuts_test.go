@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	settingsui "kong/internal/ui/settings"
 	shortcutsui "kong/internal/ui/shortcuts"
@@ -149,8 +150,8 @@ func TestShortcutRecordingCancelRemoveAndDispatch(t *testing.T) {
 	if shortcutsui.Key(a.prefs.Shortcuts, "client.sidebar.toggle") != "cmd+shift+k" || a.shortcuts().Recording != "" {
 		t.Fatal("recording did not persist key")
 	}
-	if gw.bootstrap.MeshProfile == nil || gw.bootstrap.MeshProfile.Shortcuts.Recorded["client.sidebar.toggle"] != "cmd+shift+k" {
-		t.Fatalf("recording did not persist to MeshProfile: %+v", gw.bootstrap.MeshProfile)
+	if d, ok := gateway.LoadDevicePreferences(); !ok || d.Shortcuts.Recorded["client.sidebar.toggle"] != "cmd+shift+k" {
+		t.Fatalf("recording did not persist to device preferences: ok=%v prefs=%+v", ok, d.Shortcuts)
 	}
 	if _, err := os.Stat(preferencesPath()); !os.IsNotExist(err) {
 		t.Fatalf("stateless client must not write preferences.json: err=%v", err)
@@ -237,12 +238,12 @@ func TestShortcutConfigurationMenu(t *testing.T) {
 	if len(a.prefs.Shortcuts.Recorded) != 0 || shortcutsui.Key(a.prefs.Shortcuts, "client.settings") != "cmd+," {
 		t.Fatal("reset did not restore defaults")
 	}
-	p, err := readPreferences(preferencesPath())
-	if err != nil {
-		t.Fatal(err)
+	p, ok := gateway.LoadDevicePreferences()
+	if !ok {
+		t.Fatal("shortcut reset was not persisted")
 	}
 	if len(p.Shortcuts.Recorded) != 0 {
-		t.Fatal("reset was not persisted")
+		t.Fatal("shortcut reset was not persisted")
 	}
 }
 

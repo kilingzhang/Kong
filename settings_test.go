@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"image/png"
+	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"os"
 	"path/filepath"
@@ -171,13 +172,18 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	if a.prefs.Server.ClientLabel != "Studio Workstation" || !a.prefs.Server.RemoteControl {
 		t.Fatalf("local server identity did not survive reset: %+v", a.prefs.Server)
 	}
-	// The defaults are written to disk right away.
-	persisted, err := readPreferences(path)
-	if err != nil {
-		t.Fatal(err)
+	// Device defaults are written to this installation's own settings file
+	// right away; the retired preferences.json stays untouched.
+	persisted, ok := gateway.LoadDevicePreferences()
+	if !ok {
+		t.Fatal("device preferences were not persisted after reset")
 	}
-	if persisted.Interface.Scheme != 0 || persisted.Terminal.FontSize != 13 || len(persisted.Shortcuts.Recorded) != 0 {
-		t.Fatalf("preferences.json kept old settings: %+v", persisted)
+	if persisted.Notifications.Volume != .6 || len(persisted.Shortcuts.Recorded) != 0 ||
+		persisted.Interface.Layout != prefs.DefaultInterfacePreferences().Layout {
+		t.Fatalf("client-preferences.json kept old device settings: %+v", persisted)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write preferences.json: err=%v", err)
 	}
 }
 

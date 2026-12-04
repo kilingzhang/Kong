@@ -18,6 +18,18 @@ type ClientBootstrapOptions struct {
 	KnownIndexRevision uint64
 	KnownInstanceID    string
 	KnownPeerRevisions map[string]kongproto.PeerIndexCursor
+	// NeedLegacyDevicePreferences requests the one-time pre-migration MeshProfile
+	// snapshot used to adopt per-device settings on this installation.
+	NeedLegacyDevicePreferences bool
+}
+
+// SetNeedLegacyDevicePreferences controls whether later bootstraps ask the
+// server for the one-time per-device settings migration snapshot.
+func (c *Client) SetNeedLegacyDevicePreferences(need bool) {
+	if c == nil {
+		return
+	}
+	c.needLegacyDevicePrefs.Store(need)
 }
 
 // RecordAgentIndexRevision updates the client's cached AgentIndex revision so
@@ -72,15 +84,17 @@ func (c *Client) Bootstrap(ctx context.Context) (BootstrapOutput, uint64, error)
 	} else if len(c.opts.Bootstrap.KnownPeerRevisions) > 0 {
 		knownPeers = maps.Clone(c.opts.Bootstrap.KnownPeerRevisions)
 	}
+	needLegacy := c.needLegacyDevicePrefs.Load()
 	c.mu.Unlock()
-	if wantTickets || lite || omitArch || (knownRev > 0 && knownInst != "") || len(knownPeers) > 0 {
+	if wantTickets || lite || omitArch || (knownRev > 0 && knownInst != "") || len(knownPeers) > 0 || needLegacy {
 		in = &BootstrapInput{
-			WantDataTickets:    wantTickets,
-			Lite:               lite,
-			OmitArchived:       omitArch,
-			KnownIndexRevision: knownRev,
-			KnownInstanceID:    knownInst,
-			KnownPeerRevisions: knownPeers,
+			WantDataTickets:             wantTickets,
+			Lite:                        lite,
+			OmitArchived:                omitArch,
+			KnownIndexRevision:          knownRev,
+			KnownInstanceID:             knownInst,
+			KnownPeerRevisions:          knownPeers,
+			NeedLegacyDevicePreferences: needLegacy,
 		}
 	}
 	seq, err := c.Call(ctx, "server.bootstrap", in, &out)
@@ -89,11 +103,12 @@ func (c *Client) Bootstrap(ctx context.Context) (BootstrapOutput, uint64, error)
 		if errors.As(err, &apiErr) && (apiErr.Code == kongproto.ErrCodeTooLarge || apiErr.Status == http.StatusRequestEntityTooLarge) {
 			var liteOut BootstrapOutput
 			liteSeq, liteErr := c.Call(ctx, "server.bootstrap", &BootstrapInput{
-				WantDataTickets:    wantTickets,
-				Lite:               true,
-				OmitArchived:       omitArch,
-				KnownIndexRevision: knownRev,
-				KnownInstanceID:    knownInst,
+				WantDataTickets:             wantTickets,
+				Lite:                        true,
+				OmitArchived:                omitArch,
+				KnownIndexRevision:          knownRev,
+				KnownInstanceID:             knownInst,
+				NeedLegacyDevicePreferences: needLegacy,
 			}, &liteOut)
 			if liteErr == nil {
 				out, seq, err = liteOut, liteSeq, nil

@@ -14,6 +14,7 @@ const (
 	PhoneTabSessions PhoneRootTab = iota
 	PhoneTabPulse
 	PhoneTabNodes
+	PhoneTabUsage
 )
 
 // PhoneModalKind identifies mutually exclusive phone modal sheets.
@@ -263,6 +264,21 @@ func PhoneDockBottomOffset(hwBottom float32) float32 {
 		return 12
 	}
 	return max(float32(14), hwBottom-14)
+}
+
+// PhoneBottomInsets computes effective bottom hardware safe inset and keyboard-open
+// status for phone dock and scroll-clearance layouts.
+func PhoneBottomInsets(c *ui.Context, vp ViewportProfile) (hwBottom float32, kbOpen bool) {
+	var safeBottom float32
+	if c != nil {
+		_, _, safeBottom, _ = c.SafeArea()
+	}
+	kbOpen = vp.KeyboardOpen || safeBottom >= KeyboardIMEThreshold
+	hwBottom = vp.HWBottom
+	if !kbOpen && safeBottom > hwBottom {
+		hwBottom = safeBottom
+	}
+	return hwBottom, kbOpen
 }
 
 // PhoneDockScrollPadBottom returns bottom scroll content padding behind the

@@ -40,6 +40,27 @@ func (h *workspaceHost) mobileFeedSignature() uint64 {
 	mix(cc.PendingRequestsRev())
 	mix(cc.GatewayStateRev())
 	mix(uint64(len(sessions)))
+	mixString := func(value string) {
+		for i := 0; i < len(value); i++ {
+			mix(uint64(value[i]) + 1)
+		}
+		mix(uint64(len(value)))
+	}
+	if h.a.gw.BootstrapStore != nil {
+		store := h.a.gw.BootstrapStore
+		gateways := store.List()
+		mix(uint64(len(gateways)))
+		for _, gw := range gateways {
+			mixString(gw.ID)
+			mixString(gw.HostID)
+			mixString(gw.Label)
+			if gw.Card != nil {
+				mixString(gw.Card.Label)
+				mixString(gw.Card.Capabilities.Hostname)
+			}
+		}
+		mixString(store.SelectedGatewayID())
+	}
 	for i := range sessions {
 		s := &sessions[i]
 		mix(uint64(len(s.ID)))
@@ -81,7 +102,7 @@ func (h *workspaceHost) MobilePendingApprovalItems(tx locales.Messages) []kit.Mo
 			continue
 		}
 		sid := kit.AgentSessionServerID(sess)
-		hostLbl := h.a.gwMgr().ServerLabel(sid)
+		hostLbl := kit.FirstDisplayHostLabel(h.a.gwMgr().ServerLabelOrEmpty(sid), tx.DevicesPairedUnnamed())
 		engLbl := h.a.settingsCtrl().EngineDisplayLabel(tx, sess.EffectiveEngine())
 		req := sv.PendingRequests[0]
 		title, summary, cmdPreview, danger := describeMobilePendingRequest(tx, req)
@@ -211,7 +232,7 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 	var out []kit.MobileHostCardItem
 	if h.a.gwMgr().HasControlBackendFor(localServerID) || isDesktop {
 		conn, _ := h.a.gwMgr().RemoteConnSnapshot(localServerID)
-		lbl := h.a.gwMgr().LocalDeviceName()
+		lbl := kit.DisplayHostLabel(h.a.gwMgr().LocalDeviceName())
 		route := "local"
 		var ingressHostID string
 		if conn.Status.NodeCard != nil {
@@ -219,12 +240,24 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 		}
 		if !isDesktop {
 			gwID, gwLabel, gwRoute, _, _ := h.a.gwMgr().ActiveGatewaySummary()
-			lbl = kit.FirstNonEmptyString(gwLabel, h.a.gwMgr().ServerLabel(localServerID))
+			var cardLabel, cardHostname string
+			if conn.Status.NodeCard != nil {
+				cardLabel = conn.Status.NodeCard.Label
+				cardHostname = conn.Status.NodeCard.Capabilities.Hostname
+			}
+			lbl = kit.FirstDisplayHostLabel(gwLabel, cardLabel, cardHostname, h.a.gwMgr().ServerLabelOrEmpty(localServerID))
 			if strings.TrimSpace(gwRoute) != "" {
 				route = strings.TrimSpace(gwRoute)
 			}
 			if ingressHostID == "" {
 				ingressHostID = strings.TrimSpace(gwID)
+			}
+		}
+		if lbl == "" {
+			if isDesktop {
+				lbl = tx.ServerThisDeviceHeading()
+			} else {
+				lbl = tx.GatewayIngressTitle()
 			}
 		}
 		rdActive := rdActiveByHost[localServerID] || (ingressHostID != "" && rdActiveByHost[ingressHostID])
@@ -251,7 +284,12 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 		if card == nil {
 			card = conn.Status.NodeCard
 		}
-		lbl := kit.FirstNonEmptyString(h.a.gwMgr().ServerLabel(rec.ID), rec.Label, rec.HostID, rec.ID)
+		var cardLabel, cardHostname string
+		if card != nil {
+			cardLabel = card.Label
+			cardHostname = card.Capabilities.Hostname
+		}
+		lbl := kit.FirstDisplayHostLabel(rec.Label, cardLabel, cardHostname, h.a.gwMgr().ServerLabelOrEmpty(rec.ID), tx.DevicesPairedUnnamed())
 		hostID := kit.FirstNonEmptyString(rec.HostID, rec.ID)
 		rdActive := rdActiveByHost[rec.ID] || rdActiveByHost[hostID]
 		item := buildMobileHostCard(mobileHostCardInput{
@@ -266,8 +304,16 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 		})
 		out = append(out, item)
 	}
-	if !isDesktop && len(out) == 0 {
-		out = append(out, h.mobileBootstrapHostCards(tx, runningByServer, rdActiveByHost)...)
+	if !isDesktop {
+		known := make(map[string]bool, len(out)*2)
+		for _, item := range out {
+			for _, key := range []string{item.ID, item.HostID} {
+				if key = strings.ToLower(strings.TrimSpace(key)); key != "" {
+					known[key] = true
+				}
+			}
+		}
+		out = append(out, h.mobileBootstrapHostCards(tx, runningByServer, rdActiveByHost, known)...)
 	}
 	h.feedCache.hostCardsValid = true
 	h.feedCache.hostCardsSig = sig
@@ -276,7 +322,7 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 	return out
 }
 
-func (h *workspaceHost) mobileBootstrapHostCards(tx locales.Messages, runningByServer map[string]int, rdActiveByHost map[string]bool) []kit.MobileHostCardItem {
+func (h *workspaceHost) mobileBootstrapHostCards(tx locales.Messages, runningByServer map[string]int, rdActiveByHost map[string]bool, known map[string]bool) []kit.MobileHostCardItem {
 	if h == nil || h.a == nil || h.a.gw.BootstrapStore == nil {
 		return nil
 	}
@@ -287,15 +333,40 @@ func (h *workspaceHost) mobileBootstrapHostCards(tx locales.Messages, runningByS
 	activeID, gwLabel, gwRoute, _, _ := h.a.gwMgr().ActiveGatewaySummary()
 	selectedID := strings.TrimSpace(h.a.gw.BootstrapStore.SelectedGatewayID())
 	localConn, _ := h.a.gwMgr().RemoteConnSnapshot(kit.LocalServerID)
-	out := make([]kit.MobileHostCardItem, 0, len(gateways))
+	selectedKey := ""
 	for _, gw := range gateways {
-		isSelected := false
 		for _, want := range []string{strings.TrimSpace(activeID), selectedID} {
 			if want != "" && (strings.EqualFold(gw.ID, want) || (gw.HostID != "" && strings.EqualFold(gw.HostID, want))) {
-				isSelected = true
+				selectedKey = strings.ToLower(strings.TrimSpace(kit.FirstNonEmptyString(gw.ID, gw.HostID)))
 				break
 			}
 		}
+		if selectedKey != "" {
+			break
+		}
+	}
+	out := make([]kit.MobileHostCardItem, 0, len(gateways))
+	seen := make(map[string]bool, len(gateways)*2)
+	for _, gw := range gateways {
+		duplicate := false
+		for _, key := range []string{gw.ID, gw.HostID} {
+			key = strings.ToLower(strings.TrimSpace(key))
+			if key != "" && (known[key] || seen[key]) {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		for _, key := range []string{gw.ID, gw.HostID} {
+			if key = strings.ToLower(strings.TrimSpace(key)); key != "" {
+				seen[key] = true
+			}
+		}
+		isSelected := selectedKey != "" &&
+			(strings.EqualFold(strings.ToLower(strings.TrimSpace(gw.ID)), selectedKey) ||
+				(gw.HostID != "" && strings.EqualFold(strings.ToLower(strings.TrimSpace(gw.HostID)), selectedKey)))
 		hostID := kit.FirstNonEmptyString(gw.HostID, gw.ID)
 		rec := hostRecordFromBootstrapGateway(gw)
 		var conn gateway.ServerConnState
@@ -307,13 +378,14 @@ func (h *workspaceHost) mobileBootstrapHostCards(tx locales.Messages, runningByS
 		if isSelected && strings.TrimSpace(gwRoute) != "" {
 			route = strings.TrimSpace(gwRoute)
 		}
-		var cardLabel string
+		var cardLabel, cardHostname string
 		if gw.Card != nil {
-			cardLabel = kit.DisplayHostLabel(gw.Card.Label)
+			cardLabel = gw.Card.Label
+			cardHostname = gw.Card.Capabilities.Hostname
 		}
-		lbl := kit.FirstNonEmptyString(kit.DisplayHostLabel(gw.Label), cardLabel, kit.DisplayHostLabel(gw.HostID), gw.ID)
+		lbl := kit.FirstDisplayHostLabel(gw.Label, cardLabel, cardHostname, tx.DevicesPairedUnnamed())
 		if isSelected && strings.TrimSpace(gwLabel) != "" {
-			lbl = strings.TrimSpace(gwLabel)
+			lbl = kit.FirstDisplayHostLabel(gw.Label, cardLabel, cardHostname, gwLabel, tx.DevicesPairedUnnamed())
 		}
 		running := max(runningByServer[gw.ID], runningByServer[hostID])
 		if isSelected {
@@ -340,14 +412,15 @@ func (h *workspaceHost) mobileBootstrapHostCards(tx locales.Messages, runningByS
 }
 
 func hostRecordFromBootstrapGateway(gw gateway.BootstrapGateway) kongproto.HostRecord {
-	var cardLabel string
+	var cardLabel, cardHostname string
 	if gw.Card != nil {
-		cardLabel = strings.TrimSpace(gw.Card.Label)
+		cardLabel = gw.Card.Label
+		cardHostname = gw.Card.Capabilities.Hostname
 	}
 	return kongproto.HostRecord{
 		ID:              gw.ID,
 		HostID:          kit.FirstNonEmptyString(gw.HostID, gw.ID),
-		Label:           kit.FirstNonEmptyString(gw.Label, cardLabel, gw.HostID, gw.ID),
+		Label:           kit.FirstDisplayHostLabel(gw.Label, cardLabel, cardHostname),
 		Endpoints:       slices.Clone(gw.Endpoints),
 		Token:           gw.Token,
 		TLSFingerprint:  gw.TLSFingerprint,
@@ -375,7 +448,7 @@ func buildMobileHostCard(in mobileHostCardInput) kit.MobileHostCardItem {
 	item := kit.MobileHostCardItem{
 		ID:             in.id,
 		HostID:         in.hostID,
-		Label:          in.label,
+		Label:          kit.DisplayHostLabel(in.label),
 		TransportLabel: in.transportLabel,
 		Online:         in.conn.Connected,
 		Connecting:     in.conn.Connecting,
@@ -409,7 +482,7 @@ func (h *workspaceHost) MobileResidentRemoteDesktops() []kit.MobileResidentRDInf
 		out[i] = kit.MobileResidentRDInfo{
 			Key:              s.Key,
 			HostID:           s.HostID,
-			Label:            s.Label,
+			Label:            kit.DisplayHostLabel(s.Label),
 			Phase:            s.Phase,
 			Tier:             s.Tier,
 			Controlling:      s.Controlling,
@@ -514,9 +587,9 @@ func (h *workspaceHost) MobileVisibleSessions() []agentproto.Session {
 
 func (h *workspaceHost) MobileServerLabel(serverID string) string {
 	if h == nil || h.a == nil {
-		return serverID
+		return ""
 	}
-	return h.a.gwMgr().ServerLabel(serverID)
+	return kit.DisplayHostLabel(h.a.gwMgr().ServerLabelOrEmpty(serverID))
 }
 
 func (h *workspaceHost) MobileEngineDisplayLabel(tx locales.Messages, engine string) string {
@@ -650,6 +723,34 @@ func (h *workspaceHost) MobileToggleAppearance(c *ui.Context) {
 		h.a.prefs.Interface.Scheme = 2
 	}
 	h.a.preferencesChanged()
+}
+
+func (h *workspaceHost) MobileRenderUsageTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) {
+	if h == nil || h.a == nil {
+		return
+	}
+	h.a.usage.RenderPhoneTab(c, t, p, m, barHeight)
+}
+
+func (h *workspaceHost) MobileActivateUsageTab() {
+	if h == nil || h.a == nil {
+		return
+	}
+	h.a.usage.ActivateEmbedded()
+}
+
+func (h *workspaceHost) MobileDeactivateUsageTab() {
+	if h == nil || h.a == nil {
+		return
+	}
+	h.a.usage.DeactivateEmbedded()
+}
+
+func (h *workspaceHost) MobileScrollUsageTabToTop(disableMotion bool) {
+	if h == nil || h.a == nil {
+		return
+	}
+	h.a.usage.ScrollToTop(h.a.agentScrollGlideAnim(), disableMotion)
 }
 
 func (h *workspaceHost) SessionPinned(sessionID string) bool {

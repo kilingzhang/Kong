@@ -284,6 +284,14 @@ func (s *Service) PrepareSessionMediaForSend(sessionID string, media []agentprot
 	return s.prepareSessionMediaForSend(sessionID, media)
 }
 
+func (s *Service) PrunePersistedSchedulerEvents(sessionID string, droppedTurnIDs map[string]bool, cutTsMs int64) {
+	s.prunePersistedSchedulerEvents(sessionID, droppedTurnIDs, cutTsMs)
+}
+
+func (s *Service) PrunePersistedSchedulerEventsForTurns(sessionID string, droppedTurns []agentproto.HydrateTurn) {
+	s.prunePersistedSchedulerEventsForTurns(sessionID, droppedTurns)
+}
+
 func (s *Service) RecordResourceSessionEvent(group string, ev agentproto.SessionEvent) {
 	s.recordResourceSessionEvent(group, ev)
 }

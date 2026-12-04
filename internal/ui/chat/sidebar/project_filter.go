@@ -137,8 +137,16 @@ func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme,
 	if s.h.UseTouchUI(c) {
 		overscan = max(float32(140), searchViewH*0.25)
 	}
+	listPadBottom := float32(0)
+	if kit.UsesTouchControls(c) {
+		listPadBottom = 10
+	}
+	if s.h.PhoneBottomDockActive() {
+		hwBottom, kbOpen := kit.PhoneBottomInsets(c, s.h.Viewport())
+		listPadBottom = kit.PhoneDockScrollPadBottom(hwBottom, kbOpen)
+	}
 	list.Children(func() {
-		ui.Column(c).Gap(searchGap).MinWidth(0).Children(func() {
+		ui.Column(c).Padding(0, 0, listPadBottom, 0).Gap(searchGap).MinWidth(0).Children(func() {
 			first, last, topH, botH, virtual := kit.VirtualRowRange(searchScrollY, searchViewH, 0, rowH, searchGap, len(matches), overscan)
 			if virtual && (hlIdx < first || hlIdx >= last) && s.search.SearchShown != matches[hlIdx].ID {
 				// Let the highlighted row mount once so ScrollIntoView brings it into view.

@@ -35,6 +35,17 @@ var (
 				`</svg>`,
 		)),
 	}
+	MobileUsageIcon = IconRef{
+		Symbol: "chart.bar",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<rect x="1.8" y="8.6" width="3" height="5.2" rx="0.8"/>` +
+				`<rect x="6.5" y="2.2" width="3" height="11.6" rx="0.8"/>` +
+				`<rect x="11.2" y="5.4" width="3" height="8.4" rx="0.8"/>` +
+				`</svg>`,
+		)),
+	}
 	MobileCameraSnapIcon = IconRef{
 		Symbol: "camera.viewfinder",
 		Weight: sfsymbols.Medium,

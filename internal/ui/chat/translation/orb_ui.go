@@ -3,6 +3,7 @@ package translation
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 )
 
@@ -11,8 +12,8 @@ func (ctrl *Controller) SideOrbVisible(sessionID string, hasPane, hasMessages bo
 	if ctrl == nil || ctrl.host == nil || !hasPane || !hasMessages {
 		return false
 	}
-	tp := ctrl.host.Prefs()
-	if tp == nil || !tp.Enabled {
+	tp := ctrl.PrefsForSession(sessionID)
+	if !tp.Enabled {
 		return false
 	}
 	if sessionID != "" && ctrl.host.IsSubagentOrSwarmSession(sessionID) {
@@ -34,7 +35,7 @@ func (ctrl *Controller) RenderSideOrb(c *ui.Context, opts SideOrbOpts) {
 	if !ctrl.SideOrbVisible(opts.SessionID, opts.Pane != nil, opts.HasMessages) {
 		return
 	}
-	tp := ctrl.host.Prefs()
+	tp := ctrl.PrefsForSession(opts.SessionID)
 	active := ctrl.EnabledFor(opts.SessionID, opts.EffEngine)
 	scopeSrc := ctrl.ScopeSource(opts.SessionID, opts.EffEngine)
 	agentLabel := EngineDisplayLabel(opts.EffEngine)
@@ -117,7 +118,7 @@ func (ctrl *Controller) renderSideOrbPopover(
 	c *ui.Context, orb ui.Element, opts SideOrbOpts, active bool, agentLabel, modeLbl string,
 ) {
 	tx, p := opts.Tx, opts.P
-	tp := ctrl.host.Prefs()
+	tp := ctrl.PrefsForSession(opts.SessionID)
 	kit.PhonePopoverOrSheet(c, orb, kit.PhonePopoverSheetOpts{
 		Key:              "trans-orb-sheet-" + opts.BlockID,
 		Open:             &opts.Pane.ScopeMenuOpen,
@@ -181,7 +182,7 @@ func (ctrl *Controller) renderOrbPopoverHeader(c *ui.Context, opts SideOrbOpts, 
 	})
 }
 
-func (ctrl *Controller) renderOrbPopoverModeBar(c *ui.Context, opts SideOrbOpts, tp *prefs.TranslationPluginPreferences, active bool) {
+func (ctrl *Controller) renderOrbPopoverModeBar(c *ui.Context, opts SideOrbOpts, tp prefs.TranslationPluginPreferences, active bool) {
 	modeBar := ui.Row(c.Key("trans-pop-modes-"+opts.BlockID)).FillWidth().Padding(2).Radius(8).
 		Background(opts.P.SurfaceSubtle).Border(0.5, opts.CardBorder.Alpha(0.6)).Gap(2)
 	if !active {
@@ -214,9 +215,9 @@ func (ctrl *Controller) renderOrbPopoverModeBar(c *ui.Context, opts SideOrbOpts,
 				ui.Text(c, m.label).FontSize(11).FontWeight(mapBoolInt(selected, 600, 400)).TextColor(fg).SingleLine()
 			})
 			seg.OnClick(func() {
-				tp.ReadingMode = modeVal
-				tp.Normalize()
-				ctrl.host.PreferencesChanged()
+				ctrl.CommitPluginConfig(sessionServerID(opts.SessionID), func(tr *kongproto.NodeTranslationServiceConfig) {
+					tr.Plugin.ReadingMode = modeVal
+				})
 				ctrl.host.InvalidateAllWindows()
 			})
 		}
@@ -224,14 +225,15 @@ func (ctrl *Controller) renderOrbPopoverModeBar(c *ui.Context, opts SideOrbOpts,
 }
 
 func (ctrl *Controller) renderOrbPopoverSwitches(
-	c *ui.Context, opts SideOrbOpts, tp *prefs.TranslationPluginPreferences, active bool, agentLabel string,
+	c *ui.Context, opts SideOrbOpts, tp prefs.TranslationPluginPreferences, active bool, agentLabel string,
 ) {
 	swMinH := float32(24)
 	if kit.UsesTouchControls(c) {
 		swMinH = 34
 	}
 	ui.Column(c.Key("trans-pop-switches-" + opts.BlockID)).FillWidth().Gap(9).Children(func() {
-		agentOnVal := ctrl.AgentEnabled(opts.EffEngine)
+		serverID := sessionServerID(opts.SessionID)
+		agentOnVal := ctrl.AgentEnabled(serverID, opts.EffEngine)
 		if opts.SessionID != "" {
 			activeVal := active
 			sessLbl := opts.Tx.ChatTransSessionToggleLabel()
@@ -241,7 +243,7 @@ func (ctrl *Controller) renderOrbPopoverSwitches(
 				toggleSw := kit.SettingsSwitchKeyed(c.Key("trans-toggle-"+opts.BlockID), &activeVal).
 					Label(sessLbl).Shrink(0)
 				toggleSw.OnChange(func() {
-					if activeVal == ctrl.AgentEnabled(opts.EffEngine) {
+					if activeVal == ctrl.AgentEnabled(serverID, opts.EffEngine) {
 						ctrl.ClearSessionOverride(opts.SessionID)
 					} else {
 						ctrl.SetSessionOverride(opts.SessionID, activeVal)
@@ -257,7 +259,7 @@ func (ctrl *Controller) renderOrbPopoverSwitches(
 			agSw := kit.SettingsSwitchKeyed(c.Key("trans-scope-agent-"+opts.BlockID), &agentOnVal).
 				Label(agLbl).Shrink(0)
 			agSw.OnChange(func() {
-				ctrl.SetAgentOverride(opts.EffEngine, agentOnVal)
+				ctrl.SetAgentOverride(serverID, opts.EffEngine, agentOnVal)
 				if opts.SessionID != "" && ctrl.ScopeSource(opts.SessionID, opts.EffEngine) == "session" && ctrl.EnabledFor(opts.SessionID, opts.EffEngine) == agentOnVal {
 					ctrl.ClearSessionOverride(opts.SessionID)
 				}
@@ -271,8 +273,9 @@ func (ctrl *Controller) renderOrbPopoverSwitches(
 			learnSw := kit.SettingsSwitchKeyed(c.Key("trans-learn-"+opts.BlockID), &learnVal).
 				Label(opts.Tx.ExtTransLearningLabel()).Shrink(0)
 			learnSw.OnChange(func() {
-				tp.LearningEnabled = learnVal
-				ctrl.host.PreferencesChanged()
+				ctrl.CommitPluginConfig(sessionServerID(opts.SessionID), func(tr *kongproto.NodeTranslationServiceConfig) {
+					tr.Plugin.LearningEnabled = learnVal
+				})
 				ctrl.host.InvalidateAllWindows()
 			})
 		})

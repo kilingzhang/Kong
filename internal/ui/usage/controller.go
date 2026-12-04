@@ -26,10 +26,20 @@ type PriceDraftRow struct {
 	FromDisk   bool
 }
 
+// UsageFilterSheetKind identifies the currently open phone filter sheet
+// inside the Usage header.
+type UsageFilterSheetKind uint8
+
+const (
+	UsageFilterSheetNone UsageFilterSheetKind = iota
+	UsageFilterSheetHosts
+	UsageFilterSheetProviders
+	UsageFilterSheetPeriod
+)
+
 type HostSnapshotsState struct {
 	SelectedHosts     map[string]bool // nil = all hosts
-	HostsMenuOpen     bool
-	ProvidersMenuOpen bool
+	ActiveFilterSheet UsageFilterSheetKind
 	UnpricedInfoOpen  bool
 	Summaries         map[string]kongproto.Summary
 	SummaryErr        map[string]string
@@ -125,8 +135,7 @@ func (u *Controller) ResetForGatewaySwitch() {
 	u.HostData.SummaryGen++
 	u.HostData.LimitsGen++
 	u.HostData.SelectedHosts = nil
-	u.HostData.HostsMenuOpen = false
-	u.HostData.ProvidersMenuOpen = false
+	u.HostData.ActiveFilterSheet = UsageFilterSheetNone
 	u.HostData.UnpricedInfoOpen = false
 	u.HostData.Summaries = make(map[string]kongproto.Summary)
 	u.HostData.SummaryErr = make(map[string]string)
@@ -148,7 +157,7 @@ func (u *Controller) ResetForGatewaySwitch() {
 	u.Refreshing = false
 	u.ChartHoverIdx = -1
 	clear(u.RevealedEmails)
-	if u.Open && u.host != nil {
+	if u.isVisible() && u.host != nil {
 		u.host.InvalidateAllWindows()
 	}
 }
@@ -164,8 +173,94 @@ func isUsageMethodNotFound(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), kongproto.ErrCodeMethodNotFound)
 }
 
+func (u *Controller) isVisible() bool {
+	return u.Open || (u.host != nil && u.host.EmbeddedVisible())
+}
+
+// IsVisible reports whether Usage is visible either as a modal overlay or
+// embedded inside the phone home dock.
+func (u *Controller) IsVisible() bool {
+	return u != nil && u.isVisible()
+}
+
+// HasOpenSubDialog reports whether a Usage sub-dialog, popover, or phone filter
+// sheet is currently open.
+func (u *Controller) HasOpenSubDialog() bool {
+	if u == nil {
+		return false
+	}
+	return u.Dialogs.ModelDialogOpen ||
+		u.Dialogs.PriceDialogOpen ||
+		u.Dialogs.HubsDialogOpen ||
+		u.HostData.RedeemDialogOpen ||
+		u.LimitPopoverOpen ||
+		u.HostData.ActiveFilterSheet != UsageFilterSheetNone
+}
+
+// IsBlockingOverlayOpen reports whether the standalone Usage modal or any
+// Usage sub-dialog/sheet is currently covering the screen.
+func (u *Controller) IsBlockingOverlayOpen() bool {
+	if u == nil {
+		return false
+	}
+	return u.Open || u.HasOpenSubDialog()
+}
+
+// ScrollToTop resets or glides the Usage body scroll offset back to the top.
+func (u *Controller) ScrollToTop(anim ui.Animation, disableMotion bool) {
+	if u == nil || u.Scroll.Y <= 1 {
+		return
+	}
+	if disableMotion {
+		u.Scroll.Y = 0
+		return
+	}
+	u.Scroll.ScrollTo(0, 0, anim)
+}
+
+// ActivateEmbedded prepares the controller for embedded display in the phone
+// home dock without opening the standalone modal overlay.
+func (u *Controller) ActivateEmbedded() {
+	u.Open = false
+	u.HostData.LimitsNow = time.Now()
+	u.ChartHoverIdx = -1
+	u.fetchUsageActive(false)
+	if u.host != nil {
+		u.host.InvalidateAllWindows()
+	}
+}
+
+// DeactivateEmbedded clears transient popovers, non-busy sub-dialogs, and
+// pull-to-refresh state when leaving the embedded phone Usage tab.
+func (u *Controller) DeactivateEmbedded() {
+	u.HostData.ActiveFilterSheet = UsageFilterSheetNone
+	u.HostData.UnpricedInfoOpen = false
+	u.LimitPopoverOpen = false
+	u.Dialogs.ModelDialogOpen = false
+	if !u.Dialogs.PriceDialogSaving {
+		u.Dialogs.PriceDialogOpen = false
+	}
+	if !u.Dialogs.HubsSaving {
+		u.Dialogs.HubsDialogOpen = false
+	}
+	if !u.HostData.RedeemBusy {
+		u.HostData.RedeemDialogOpen = false
+	}
+	u.ChartHoverIdx = -1
+	if u.host != nil {
+		if rc := u.host.RefreshControl(); rc != nil {
+			rc.Refreshing = false
+		}
+	}
+}
+
 func (u *Controller) OpenModal() {
 	u.host.CloseCompactSidebar()
+	if u.host.ActivateEmbeddedHost() {
+		u.ActivateEmbedded()
+		u.host.ShowMainWindow()
+		return
+	}
 	u.Open = true
 	u.HostData.LimitsNow = time.Now()
 	u.ChartHoverIdx = -1
@@ -179,8 +274,7 @@ func (u *Controller) Close() {
 		return
 	}
 	u.Open = false
-	u.HostData.HostsMenuOpen = false
-	u.HostData.ProvidersMenuOpen = false
+	u.HostData.ActiveFilterSheet = UsageFilterSheetNone
 	u.HostData.UnpricedInfoOpen = false
 	u.Dialogs.ModelDialogOpen = false
 	u.Dialogs.PriceDialogOpen = false
@@ -203,11 +297,15 @@ func (u *Controller) Toggle() {
 		u.Close()
 		return
 	}
+	if u.host != nil && u.host.EmbeddedVisible() {
+		u.refreshUsageActive()
+		return
+	}
 	u.OpenModal()
 }
 
 func (u *Controller) HandleCloseShortcut() bool {
-	if !u.Open {
+	if !u.isVisible() {
 		return false
 	}
 	if u.Dialogs.PriceDialogOpen {
@@ -220,8 +318,35 @@ func (u *Controller) HandleCloseShortcut() bool {
 		u.host.InvalidateAllWindows()
 		return true
 	}
-	u.Close()
-	return true
+	if u.Dialogs.HubsDialogOpen {
+		if !u.Dialogs.HubsSaving {
+			u.Dialogs.HubsDialogOpen = false
+			u.host.InvalidateAllWindows()
+		}
+		return true
+	}
+	if u.HostData.RedeemDialogOpen {
+		if !u.HostData.RedeemBusy {
+			u.HostData.RedeemDialogOpen = false
+			u.host.InvalidateAllWindows()
+		}
+		return true
+	}
+	if u.Open {
+		u.Close()
+		return true
+	}
+	if u.HostData.ActiveFilterSheet != UsageFilterSheetNone {
+		u.HostData.ActiveFilterSheet = UsageFilterSheetNone
+		u.host.InvalidateAllWindows()
+		return true
+	}
+	if u.LimitPopoverOpen {
+		u.LimitPopoverOpen = false
+		u.host.InvalidateAllWindows()
+		return true
+	}
+	return false
 }
 
 func (u *Controller) selectUsageMetric(metric string) {
@@ -239,7 +364,7 @@ func (u *Controller) selectUsageMetric(metric string) {
 		u.HostData.LimitsNow = time.Now()
 	}
 	u.host.PreferencesChanged()
-	if u.Open {
+	if u.isVisible() {
 		u.fetchUsageActive(false)
 	}
 }
@@ -291,7 +416,7 @@ func (u *Controller) selectUsageWindowDays(days int) {
 	up.WindowDays = days
 	u.ChartHoverIdx = -1
 	u.host.PreferencesChanged()
-	if u.Open && up.Metric != "limits" {
+	if u.isVisible() && up.Metric != "limits" {
 		u.fetchUsageSummaries(false)
 	}
 }
@@ -396,7 +521,7 @@ func (u *Controller) fetchUsageSummaries(force bool) {
 		for _, sid := range targetIDs {
 			conn, _, _ := u.host.HostReady(sid)
 			if conn {
-				if _, ok := u.HostData.Summaries[sid]; !ok {
+				if _, ok := u.HostData.Summaries[sid]; !ok && !u.HostData.SummaryLoading[sid] {
 					allHave = false
 					break
 				}
@@ -483,6 +608,9 @@ func (u *Controller) FetchLimits(force bool) {
 			continue
 		}
 		if !force {
+			if u.HostData.LimitsLoading[sid] {
+				continue
+			}
 			if _, has := u.Limits[sid]; has {
 				if last, ok := u.HostData.LimitsLastAutoAt[sid]; ok && now.Sub(last) < usageAutoLimitsCooldown {
 					continue
@@ -546,7 +674,7 @@ func (u *Controller) FetchLimits(force bool) {
 func (u *Controller) ApplySettingsEvent(serverID string, settings kongproto.UsageSettings) {
 	sid := kit.NormalizeServerID(serverID)
 	u.HostData.SettingsByHost[sid] = settings.Clone()
-	if u.Open && u.host.UsagePrefs().Metric != "limits" {
+	if u.isVisible() && u.host.UsagePrefs().Metric != "limits" {
 		u.HostData.LoadedWinID = ""
 		u.fetchUsageSummaries(false)
 	}
@@ -619,7 +747,7 @@ func (u *Controller) ApplyRateLimitsEvent(serverID string, acct kongproto.Provid
 	}
 	snap.ReadAt = time.Now().UTC().Format(time.RFC3339Nano)
 	u.Limits[sid] = snap
-	if u.Open && u.host.UsagePrefs().Metric == "limits" {
+	if u.isVisible() && u.host.UsagePrefs().Metric == "limits" {
 		u.HostData.LimitsNow = time.Now()
 		u.host.InvalidateAllWindows()
 	}

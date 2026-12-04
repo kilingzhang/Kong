@@ -23,7 +23,9 @@ type deviceLabelsDraft struct {
 
 func (d *Controller) deviceNodeCard(view deviceNodeView) *kongproto.NodeCard {
 	for _, node := range d.host.MeshNodesSnapshot() {
-		if node.ID == view.serverID || node.HostID == view.serverID || (view.isIngress && node.IsIngress) {
+		if strings.EqualFold(strings.TrimSpace(node.ID), strings.TrimSpace(view.serverID)) ||
+			strings.EqualFold(strings.TrimSpace(node.HostID), strings.TrimSpace(view.serverID)) ||
+			(view.isIngress && node.IsIngress) {
 			if node.NodeCard != nil {
 				return node.NodeCard
 			}
@@ -33,7 +35,9 @@ func (d *Controller) deviceNodeCard(view deviceNodeView) *kongproto.NodeCard {
 		return view.status.NodeCard
 	}
 	for _, host := range d.host.RemoteHostsSnapshot() {
-		if host.ID == view.serverID && host.Card != nil {
+		if (strings.EqualFold(strings.TrimSpace(host.ID), strings.TrimSpace(view.serverID)) ||
+			strings.EqualFold(strings.TrimSpace(host.HostID), strings.TrimSpace(view.serverID))) &&
+			host.Card != nil {
 			return host.Card
 		}
 	}

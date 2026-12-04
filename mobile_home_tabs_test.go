@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -14,6 +15,8 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
+	usageui "kong/internal/ui/usage"
 	"kong/internal/ui/workspace"
 	"kong/locales"
 )
@@ -159,7 +162,7 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	if got := a.wsCtrl().PhoneShell.Tab; got != kit.PhoneTabPulse {
 		t.Fatalf("expected cold-start auto-seed to open Pulse tab, got %v", got)
 	}
-	for _, lbl := range []string{tx.MobileTabPulse(), tx.MobileTabSessions(), tx.MobileTabNodes()} {
+	for _, lbl := range []string{tx.MobileTabPulse(), tx.MobileTabSessions(), tx.MobileTabNodes(), tx.MobileTabUsage()} {
 		node, ok := tt.AccessByRole(ui.RoleTab, lbl)
 		if !ok || node.Bounds.W < kit.MinTouchTarget || node.Bounds.H < kit.MinTouchTarget {
 			t.Fatalf("dock tab %q touch target invalid: found=%v bounds=%+v", lbl, ok, node.Bounds)
@@ -207,6 +210,10 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabNodes())
 	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabNodes {
 		t.Fatalf("expected Nodes tab active, got %v", a.wsCtrl().PhoneShell.Tab)
+	}
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabUsage())
+	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabUsage {
+		t.Fatalf("expected Usage tab active, got %v", a.wsCtrl().PhoneShell.Tab)
 	}
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabPulse())
 	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabPulse {
@@ -965,4 +972,371 @@ func TestMobilePulseHydratesPendingApprovalWithoutOpeningSession(t *testing.T) {
 	if !svPend.Hydration.Hydrated || len(svPend.Items) == 0 {
 		t.Fatalf("expected sess-pend fully hydrated after opening, hydrated=%v items=%d", svPend.Hydration.Hydrated, len(svPend.Items))
 	}
+}
+
+func TestMobileHomeTabsUsageTabRenderingAndInteractions(t *testing.T) {
+	a, gw, tt, tx := newMobileHomeTestApp(t)
+	a.prefs.Usage.Metric = "cost"
+	a.prefs.Usage.WindowDays = 30
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
+	a.wsCtrl().PhoneShell.TabAutoSeeded = true
+
+	now := time.Now()
+	today := now.Format("2006-01-02")
+	sinceDay := now.AddDate(0, 0, -29).Format("2006-01-02")
+
+	var summaryCalls, limitsCalls int
+	gw.Handle("usage.summary", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		summaryCalls++
+		return kongproto.Summary{
+			ContractVersion: kongproto.ContractVersion,
+			ReadAt:          now.UTC().Format(time.RFC3339),
+			TimeZone:        "UTC",
+			SinceDay:        sinceDay,
+			UntilDay:        today,
+			Resolution:      kongproto.ResolutionDay,
+			Buckets: []kongproto.UsageBucket{
+				{
+					Day:      today,
+					Provider: kongproto.ProviderCodex,
+					Model:    "gpt-5.2-codex",
+					Totals: kongproto.TokenTotals{
+						UncachedInputTokens: 120_000,
+						CachedInputTokens:   280_000,
+						OutputTokens:        45_000,
+					},
+					CostUSD:         12.40,
+					CacheSavingsUSD: 3.10,
+					CostSource:      kongproto.CostSourceModelPriced,
+					Records:         8,
+					Sessions:        3,
+				},
+				{
+					Day:      today,
+					Provider: kongproto.ProviderClaude,
+					Model:    "claude-sonnet-4-6",
+					Totals: kongproto.TokenTotals{
+						UncachedInputTokens: 85_000,
+						CachedInputTokens:   150_000,
+						OutputTokens:        24_000,
+					},
+					CostUSD:         6.25,
+					CacheSavingsUSD: 1.40,
+					CostSource:      kongproto.CostSourceModelPriced,
+					Records:         5,
+					Sessions:        2,
+				},
+			},
+		}, nil
+	})
+	gw.Handle("usage.limits", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		limitsCalls++
+		return kongproto.LimitsSnapshot{
+			HostID: localServerID,
+			ReadAt: now.UTC().Format(time.RFC3339),
+			Accounts: []kongproto.ProviderAccountLimits{
+				{
+					Driver:     kongproto.ProviderCodex,
+					AccountKey: "codex-main",
+					Email:      "dev@example.com",
+					PlanType:   "plus",
+					CheckedAt:  now.UTC().Format(time.RFC3339),
+					Windows: []kongproto.LimitWindow{
+						{
+							ID:                 "primary",
+							Kind:               kongproto.LimitWindowSession,
+							Label:              "5-hour",
+							UsedPercent:        18,
+							WindowDurationMins: 300,
+							ResetsAt:           now.Add(2 * time.Hour).UTC().Format(time.RFC3339),
+						},
+					},
+				},
+			},
+		}, nil
+	})
+
+	tt.Frame()
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabUsage())
+	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabUsage {
+		t.Fatalf("expected PhoneTabUsage active, got %v", a.wsCtrl().PhoneShell.Tab)
+	}
+	if a.usage.Open {
+		t.Fatal("embedded Usage tab must keep a.usage.Open == false")
+	}
+	if summaryCalls != 1 {
+		t.Fatalf("expected exactly 1 usage.summary RPC on entering Usage tab, got %d", summaryCalls)
+	}
+	// Idle re-renders must not trigger extra RPCs.
+	tt.Frame()
+	tt.Frame()
+	if summaryCalls != 1 {
+		t.Fatalf("idle frames triggered extra usage.summary RPCs: got %d", summaryCalls)
+	}
+
+	// Close button is hidden when embedded, while Refresh + bottom dock + orb stay visible.
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.UsageClose()); ok {
+		t.Fatal("embedded Usage tab must not render modal Close button")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleTab, tx.MobileTabUsage()); !ok {
+		t.Fatal("expected bottom dock Usage tab to remain visible")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.MobileNewTaskOrb()); !ok {
+		t.Fatal("expected floating New Task orb to remain visible")
+	}
+	if _, ok := tt.Find("gpt-5.2-codex"); !ok {
+		t.Fatalf("expected model breakdown row in Usage tab; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-usage-cost", tt)
+
+	// Refresh button triggers forced refresh.
+	clickAccessCenter(t, tt, ui.RoleButton, tx.UsageRefresh())
+	if summaryCalls != 2 {
+		t.Fatalf("expected UsageRefresh to trigger forced usage.summary (count=2), got %d", summaryCalls)
+	}
+
+	// Switch to Tokens and Limits metric segments.
+	if err := tt.Click(tx.UsageMetricTokens()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.prefs.Usage.Metric != "tokens" {
+		t.Fatalf("expected Usage metric 'tokens', got %q", a.prefs.Usage.Metric)
+	}
+	if !tt.HasText(tx.UsageDailyTokensTitle()) {
+		t.Fatalf("expected daily tokens title %q; texts=%v", tx.UsageDailyTokensTitle(), tt.Texts())
+	}
+
+	if err := tt.Click(tx.UsageMetricLimits()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if limitsCalls != 1 {
+		t.Fatalf("expected 1 usage.limits RPC on Limits metric, got %d", limitsCalls)
+	}
+	if !tt.HasText(tx.UsageLimitsRemaining("82")) {
+		t.Fatalf("expected remaining 82%% limit summary; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-usage-limits", tt)
+
+	prevScheme := a.prefs.Interface.Scheme
+	a.prefs.Interface.Scheme = 2
+	tt.Frame()
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-usage-dark", tt)
+	a.prefs.Interface.Scheme = prevScheme
+	tt.Frame()
+
+	// Switching away from Usage clears LimitPopoverOpen via DeactivateEmbedded.
+	a.usage.LimitPopoverOpen = true
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabSessions())
+	if a.usage.LimitPopoverOpen {
+		t.Fatal("expected leaving Usage tab to clear LimitPopoverOpen")
+	}
+
+	// Verify 4-tab English dock layout on compact 375x667 viewport.
+	a.prefs.Interface.Language = "en"
+	txEn := a.msg()
+	tt.SetSize(375, 667)
+	tt.SetInsets(20, 0, 0, 0)
+	tt.Frame()
+	clickAccessCenter(t, tt, ui.RoleTab, txEn.MobileTabUsage())
+
+	tabLabels := []string{
+		txEn.MobileTabPulse(),
+		txEn.MobileTabSessions(),
+		txEn.MobileTabNodes(),
+		txEn.MobileTabUsage(),
+	}
+	var prevBounds ui.Rect
+	for i, lbl := range tabLabels {
+		node, ok := tt.AccessByRole(ui.RoleTab, lbl)
+		if !ok {
+			t.Fatalf("missing English 375x667 dock tab %q; texts=%v", lbl, tt.Texts())
+		}
+		if node.Bounds.W < kit.MinTouchTarget || node.Bounds.H < kit.MinTouchTarget {
+			t.Fatalf("English 375x667 dock tab %q below min touch target: %+v", lbl, node.Bounds)
+		}
+		if i > 0 && prevBounds.X+prevBounds.W > node.Bounds.X+0.5 {
+			t.Fatalf("dock tab %q overlaps previous tab: prev=%+v cur=%+v", lbl, prevBounds, node.Bounds)
+		}
+		prevBounds = node.Bounds
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-usage-en-375", tt)
+}
+
+func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
+	a, gw, tt, tx := newMobileHomeTestApp(t)
+	nowMs := time.Now().UnixMilli()
+
+	sessions := make([]agentproto.Session, 0, 14)
+	for i := range 14 {
+		sessions = append(sessions, agentproto.Session{
+			ID:        fmt.Sprintf("search-sess-%02d", i),
+			ProjectID: "proj-1",
+			Title:     fmt.Sprintf("Search Match %02d", i),
+			Status:    "idle",
+			UpdatedAt: nowMs - int64(i)*1000,
+		})
+	}
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
+		Revision: 1,
+		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
+		Sessions: sessions,
+	})
+	gw.Handle("usage.summary", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		day := time.Now().Format("2006-01-02")
+		return kongproto.Summary{
+			ContractVersion: kongproto.ContractVersion,
+			ReadAt:          time.Now().UTC().Format(time.RFC3339),
+			TimeZone:        "UTC",
+			SinceDay:        day,
+			UntilDay:        day,
+			Resolution:      kongproto.ResolutionDay,
+			Buckets: []kongproto.UsageBucket{{
+				Day:        day,
+				Provider:   kongproto.ProviderCodex,
+				Model:      "gpt-5.2-codex-extra-long-model-name-truncation-check",
+				CostUSD:    2.5,
+				CostSource: kongproto.CostSourceModelPriced,
+				Totals:     kongproto.TokenTotals{UncachedInputTokens: 1000, OutputTokens: 500},
+			}},
+		}, nil
+	})
+	gw.Handle("usage.limits", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		return kongproto.LimitsSnapshot{HostID: localServerID, ReadAt: time.Now().UTC().Format(time.RFC3339)}, nil
+	})
+
+	// 1. Phone Sessions search results must clear the bottom floating dock.
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
+	a.wsCtrl().PhoneShell.TabAutoSeeded = true
+	a.chatCtrl().State.SearchQuery = "Search Match"
+	tt.Frame()
+	if a.chatCtrl().State.SidebarShelves.SidebarSearchScroll.MaxY <= 0 {
+		t.Fatalf("expected scrollable search results, got MaxY=%v", a.chatCtrl().State.SidebarShelves.SidebarSearchScroll.MaxY)
+	}
+	a.chatCtrl().State.SidebarShelves.SidebarSearchScroll.Y = a.chatCtrl().State.SidebarShelves.SidebarSearchScroll.MaxY
+	tt.Frame()
+	dockTab, dOk := tt.AccessByRole(ui.RoleTab, tx.MobileTabSessions())
+	lastSearchRect, lOk := tt.Find("Search Match 13")
+	if !dOk || !lOk {
+		t.Fatalf("missing dock tab or last search result: dOk=%v lOk=%v", dOk, lOk)
+	}
+	if lastSearchRect.Y+lastSearchRect.H > dockTab.Bounds.Y {
+		t.Fatalf("expected scrolled bottom search result above dock (lastBottom=%.1f <= dockTop=%.1f)",
+			lastSearchRect.Y+lastSearchRect.H, dockTab.Bounds.Y)
+	}
+	// Re-tapping active Sessions tab scrolls search results back to top.
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabSessions())
+	if a.chatCtrl().State.SidebarShelves.SidebarSearchScroll.Y != 0 {
+		t.Fatalf("expected active Sessions tab tap to scroll search results to top, got Y=%.1f", a.chatCtrl().State.SidebarShelves.SidebarSearchScroll.Y)
+	}
+	a.chatCtrl().State.SearchQuery = ""
+	tt.Frame()
+
+	// 2. OpenUsageModal / Cmd+U on Phone Home switches to PhoneTabUsage instead of stacking modal.
+	a.usage.OpenModal()
+	tt.Frame()
+	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabUsage || a.usage.Open {
+		t.Fatalf("OpenUsageModal from Phone Home must activate PhoneTabUsage cleanly: tab=%v open=%v", a.wsCtrl().PhoneShell.Tab, a.usage.Open)
+	}
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	tt.Frame()
+	a.shortcuts().Execute("client.usage.open")
+	tt.Frame()
+	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabUsage || a.usage.Open {
+		t.Fatalf("client.usage.open shortcut on Phone Home must switch to PhoneTabUsage cleanly: tab=%v open=%v", a.wsCtrl().PhoneShell.Tab, a.usage.Open)
+	}
+
+	// Re-tapping active Usage, Pulse, and Nodes tabs scrolls each to top.
+	a.usage.Scroll.Y = 180
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabUsage())
+	if a.usage.Scroll.Y != 0 {
+		t.Fatalf("expected active Usage tab tap to scroll to top, got Y=%.1f", a.usage.Scroll.Y)
+	}
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabPulse())
+	a.wsCtrl().PhoneShell.PulseScroll.Y = 180
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabPulse())
+	if a.wsCtrl().PhoneShell.PulseScroll.Y != 0 {
+		t.Fatalf("expected active Pulse tab tap to scroll to top, got Y=%.1f", a.wsCtrl().PhoneShell.PulseScroll.Y)
+	}
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabNodes())
+	a.wsCtrl().PhoneShell.NodesScroll.Y = 180
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabNodes())
+	if a.wsCtrl().PhoneShell.NodesScroll.Y != 0 {
+		t.Fatalf("expected active Nodes tab tap to scroll to top, got Y=%.1f", a.wsCtrl().PhoneShell.NodesScroll.Y)
+	}
+
+	// 3. Usage sub-dialog / filter sheet blocks navigation and clears on EnterPhoneThreadView;
+	// inside a thread, OpenModal opens the modal overlay.
+	wsHost := &workspaceHost{a: a}
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabUsage())
+	a.usage.HostData.ActiveFilterSheet = usageui.UsageFilterSheetHosts
+	if !wsHost.OverlaysBlockingNavigation() {
+		t.Fatal("expected open Usage filter sheet to report OverlaysBlockingNavigation")
+	}
+	a.chatCtrl().BindActivePaneToSession("search-sess-00")
+	a.wsCtrl().EnterPhoneThreadView()
+	tt.Frame()
+	if a.usage.HostData.ActiveFilterSheet != usageui.UsageFilterSheetNone {
+		t.Fatalf("expected EnterPhoneThreadView from Usage tab to clear ActiveFilterSheet, got %v", a.usage.HostData.ActiveFilterSheet)
+	}
+	a.usage.OpenModal()
+	tt.Frame()
+	if !a.usage.Open {
+		t.Fatal("expected OpenModal inside phone thread to open standalone modal overlay")
+	}
+	a.usage.Close()
+	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
+	tt.Frame()
+
+	// 4. Quick Palette on Phone Home includes Feedback, omits desktop/hidden-thread commands,
+	// and routes Open Usage to PhoneTabUsage without stacking a modal.
+	a.sidebarUI().OpenQuickPalette(true)
+	a.chatCtrl().State.PaletteNav.PaletteQuery = ">"
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleOption, tx.SidebarSendFeedback()); !ok {
+		t.Fatalf("expected Feedback command in Phone Home palette; texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleOption, tx.PaletteCmdOpenUsage()); !ok {
+		t.Fatalf("expected Open Usage command in Phone Home palette; texts=%v", tt.Texts())
+	}
+	for _, forbidden := range []string{
+		tx.PaletteCmdToggleSidebar(),
+		tx.PaletteCmdWidenContent(),
+		tx.PaletteCmdNarrowContent(),
+		tx.PaletteCmdToggleTerminal(),
+		tx.WorkspaceToggleChangesTooltip(),
+	} {
+		if _, ok := tt.AccessByRole(ui.RoleOption, forbidden); ok {
+			t.Fatalf("did not expect %q in Phone Home Quick Palette", forbidden)
+		}
+	}
+	a.chatCtrl().State.PaletteNav.PaletteQuery = tx.PaletteCmdOpenUsage()
+	tt.Frame()
+	clickAccessCenter(t, tt, ui.RoleOption, tx.PaletteCmdOpenUsage())
+	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabUsage || a.usage.Open {
+		t.Fatalf("expected Quick Palette Open Usage to switch to PhoneTabUsage cleanly: tab=%v open=%v", a.wsCtrl().PhoneShell.Tab, a.usage.Open)
+	}
+
+	// 5. Phone Settings -> System & Creation exposes Feedback (even without PendingCrash),
+	// hides Reveal in Finder on non-desktop, and Feedback blocks navigation overlays.
+	a.shell().Feedback.Capture.PendingCrash = nil
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
+	a.settings.Nav.ShowCategories = false
+	a.settings.Window.InWindowOpen = true
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.LogsRevealAction()); ok {
+		t.Fatal("expected Reveal in Finder hidden on non-desktop Settings")
+	}
+	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarSendFeedback())
+	if !a.shell().Feedback.Open {
+		t.Fatal("expected Settings Logs & System Feedback button to open feedback dialog")
+	}
+	if !wsHost.OverlaysBlockingNavigation() {
+		t.Fatal("expected open Feedback dialog to block workspace navigation")
+	}
+	a.shell().Feedback.Open = false
+	a.settings.Window.InWindowOpen = false
+	tt.Frame()
 }

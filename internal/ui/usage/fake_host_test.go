@@ -11,23 +11,27 @@ import (
 )
 
 type fakeHost struct {
-	mu           sync.Mutex
-	prefs        prefs.UsagePreferences
-	material     int
-	motionMode   kit.MotionMode
-	viewport     kit.ViewportProfile
-	hostIDs      []string
-	hostReady    map[string]bool
-	serverLabels map[string]string
-	rpcCalls     []string
-	rpcHandler   func(ctx context.Context, hostID, method string, params, out any) error
-	invalidated  int
-	closedSide   int
-	shownWin     int
-	openedURLs   [][2]string
-	markRead     int
-	dismissOff   ui.Point
-	refreshCtrl  ui.RefreshState
+	mu                    sync.Mutex
+	prefs                 prefs.UsagePreferences
+	material              int
+	motionMode            kit.MotionMode
+	isDesktop             bool
+	embeddedVisible       bool
+	canActivateEmbedded   bool
+	activateEmbeddedCalls int
+	viewport              kit.ViewportProfile
+	hostIDs               []string
+	hostReady             map[string]bool
+	serverLabels          map[string]string
+	rpcCalls              []string
+	rpcHandler            func(ctx context.Context, hostID, method string, params, out any) error
+	invalidated           int
+	closedSide            int
+	shownWin              int
+	openedURLs            [][2]string
+	markRead              int
+	dismissOff            ui.Point
+	refreshCtrl           ui.RefreshState
 }
 
 func newFakeHost() *fakeHost {
@@ -49,6 +53,16 @@ func (f *fakeHost) PopoverSurface(_ *ui.Theme, p kit.Palette) (ui.Color, ui.Colo
 	return p.SurfaceRaised, p.Border
 }
 func (f *fakeHost) UsesTouchUI(*ui.Context) bool { return false }
+func (f *fakeHost) IsDesktopPlatform() bool        { return f.isDesktop }
+func (f *fakeHost) EmbeddedVisible() bool { return f.embeddedVisible }
+func (f *fakeHost) ActivateEmbeddedHost() bool {
+	if !f.canActivateEmbedded {
+		return false
+	}
+	f.activateEmbeddedCalls++
+	f.embeddedVisible = true
+	return true
+}
 func (f *fakeHost) Viewport() kit.ViewportProfile {
 	if f.viewport.WindowW == 0 {
 		return kit.ViewportProfile{WindowW: 1180, UsableW: 1180, WindowH: 780, UsableH: 780}

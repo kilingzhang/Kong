@@ -74,7 +74,7 @@ func (p *SSHPromptCenter) HandlerForHost(serverID, hostLabel string) sshaskpass.
 		entry := &SSHPromptEntry{
 			id:            id,
 			serverID:      serverID,
-			hostLabel:     strings.TrimSpace(hostLabel),
+			hostLabel:     kit.DisplayHostLabel(hostLabel),
 			sshTargetHint: hint,
 			prompt:        pr,
 			DialogOpen:    true,

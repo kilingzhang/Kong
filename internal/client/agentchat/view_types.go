@@ -243,6 +243,7 @@ type SkillToken struct {
 type SessionHydrateFlags struct {
 	DiskCacheOnly   bool
 	ForceRefreshing bool
+	DeferredLiveSeq uint64
 }
 
 // SessionHydrateState owns hydration lifecycle, retry notice, and attach sequence state.

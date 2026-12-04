@@ -189,9 +189,9 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 		args.P, args.Tones, args.Tx, args.BlockID, args.Key, args.Text, args.refs, args.Item, args.sidebarPreview
 	pv := a.State.Panes[blockID]
 	var altCitations []citpkg.Match
-	enOnly := a.prefs.Translation.ReadingMode == prefs.TranslationModeEnglish
+	enOnly := a.translationPrefsForBlock(blockID).ReadingMode == prefs.TranslationModeEnglish
 	if !sidebarPreview && item != nil {
-		if ov := a.Host.Translation().ItemOverlay(TranslationItemSnapshot(item)); ov != nil && ov.OriginalText != "" {
+		if ov := a.Host.Translation().ItemOverlay(a.TranslationSnapshotForBlock(blockID, item)); ov != nil && ov.OriginalText != "" {
 			altSource := item.Text
 			if enOnly {
 				altSource = ov.OriginalText
@@ -270,11 +270,11 @@ func (a *Controller) renderAgentAssistantBody(c *ui.Context, args agentCitationC
 	if !item.Completed || item.Status == "running" {
 		return workbench.RenderMarkdown(c, item.Text, mdOpts, true), true
 	}
-	snap := TranslationItemSnapshot(item)
+	snap := a.TranslationSnapshotForBlock(blockID, item)
 	renderText := a.Host.Translation().AssistantDisplayTextForRender(snap)
 	streamingChinese := false
 	if ov := a.Host.Translation().ItemOverlay(snap); ov != nil &&
-		a.prefs.Translation.ReadingMode == prefs.TranslationModeChinese &&
+		a.translationPrefsForBlock(blockID).ReadingMode == prefs.TranslationModeChinese &&
 		ov.Status == "translating" && strings.TrimSpace(ov.Translated) != "" {
 		streamingChinese = true
 	}

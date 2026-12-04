@@ -51,7 +51,7 @@ func (g *Manager) ReconnectLoop(gen uint64) {
 				}
 				sameEpoch := SameKongdProcessEpoch(g.srv.Status, boot.ServerStatus)
 				g.srv.Client = client
-				g.SetActiveGateway(WrapKongdClient(client), LocalServerID, g.LocalDeviceName(), "local", 0)
+				g.SetActiveGateway(WrapKongdClient(client), LocalServerID, g.ConnectServerLabel(), "local", 0)
 				g.srv.Connected = true
 				g.srv.ConnLife.Lost = false
 				g.StopLocalServerSupervisor()
@@ -239,7 +239,23 @@ func (g *Manager) AcceptServerStatus(st kongproto.ServerStatus) {
 	wasObserved := g.srv.ConnLife.NetworkObserved
 	g.srv.ConnLife.NetworkObserved = true
 	changed := !g.srv.PrefsSync.DraftReady || !st.Settings.Equal(prevStatus.Settings)
+	displayChanged := !strings.EqualFold(strings.TrimSpace(prevStatus.HostID), strings.TrimSpace(st.HostID)) ||
+		strings.TrimSpace(prevStatus.HostLabel) != strings.TrimSpace(st.HostLabel) ||
+		strings.TrimSpace(prevStatus.Settings.Hostname) != strings.TrimSpace(st.Settings.Hostname) ||
+		serverStatusNodeCardName(prevStatus.NodeCard) != serverStatusNodeCardName(st.NodeCard)
 	g.srv.Status = st
+	if displayChanged {
+		if g.host != nil && !g.host.IsDesktopPlatform() {
+			if lbl := hostDisplayName(st.HostLabel, st.Settings.Hostname); lbl != "" {
+				g.rt.Mu.Lock()
+				if g.rt.ActiveGatewayID == "" || strings.EqualFold(strings.TrimSpace(g.rt.ActiveGatewayID), LocalServerID) {
+					g.rt.ActiveGatewayLabel = lbl
+				}
+				g.rt.Mu.Unlock()
+			}
+		}
+		g.BumpStateRev()
+	}
 	if changed {
 		g.host.AdoptServerIrohRelaysIfPrefsEmpty(st.Settings)
 		effCSV := meshconn.EffectiveIrohRelayDialCSV(st.Settings.IrohRelays, st.Settings.IrohRelayURL)

@@ -351,22 +351,13 @@ func (a *Controller) renderAgentDaemonErrBanner(c *ui.Context, p kit.Palette, tx
 	a.renderAgentPillNotice(c, p, agentPillNotice{
 		key: "daemon-err-banner", status: "error", message: a.State.ProviderStat.DaemonErr,
 	}, func() {
-		retryBtn := ui.ButtonBase(c.Key("daemon-err-retry")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-			Background(p.Danger.Alpha(0.14)).Border(0.5, p.Danger.Alpha(0.35)).
-			Label(tx.AgentDaemonErrorRetry())
-		if retryBtn.Pressed() {
-			retryBtn.Background(p.Danger.Alpha(0.24))
-			if !a.Host.AgentMotionDisabled(c) && !kit.UsesTouchControls(c) {
-				retryBtn.Scale(0.96, 0.96)
-			}
-		} else if retryBtn.Hovered() {
-			retryBtn.Background(p.Danger.Alpha(0.20))
-		}
-		retryBtn.Children(func() {
-			ui.Text(c, tx.AgentDaemonErrorRetry()).FontSize(11.5).FontWeight(500).TextColor(p.Danger).SingleLine()
-		})
-		retryBtn.OnClick(func() {
-			a.agentReconnectDaemon()
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			Key:           "daemon-err-retry",
+			Label:         tx.AgentDaemonErrorRetry(),
+			Variant:       kit.NoticeActionDangerTint,
+			DisableMotion: a.Host.AgentMotionDisabled(c),
+			OnClick:       a.agentReconnectDaemon,
 		})
 	})
 }

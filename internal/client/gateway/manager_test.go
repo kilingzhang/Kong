@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -155,11 +156,11 @@ func (h *stubGatewayHost) ResetServerSessionsForDisconnect(string)              
 func (h *stubGatewayHost) ResetServerSessionsForReattach(sid string, sameEpoch bool) {
 	h.reattachCalls = append(h.reattachCalls, stubReattachCall{sid: sid, sameEpoch: sameEpoch})
 }
-func (h *stubGatewayHost) IsAgentIndexLoaded() bool                                           { return false }
-func (h *stubGatewayHost) SetAgentIndexLoaded(bool)                                           {}
-func (h *stubGatewayHost) AttachedSessionIDs() []string                                       { return nil }
-func (h *stubGatewayHost) IndexSessions() []agentproto.Session                                { return nil }
-func (h *stubGatewayHost) LookupSessionCore(string) *agentchat.SessionCore                    { return nil }
+func (h *stubGatewayHost) IsAgentIndexLoaded() bool                        { return false }
+func (h *stubGatewayHost) SetAgentIndexLoaded(bool)                        {}
+func (h *stubGatewayHost) AttachedSessionIDs() []string                    { return nil }
+func (h *stubGatewayHost) IndexSessions() []agentproto.Session             { return nil }
+func (h *stubGatewayHost) LookupSessionCore(string) *agentchat.SessionCore { return nil }
 func (h *stubGatewayHost) EnsureSessionCore(string) *agentchat.SessionCore {
 	return &agentchat.SessionCore{}
 }
@@ -226,10 +227,10 @@ func (h *stubGatewayHost) SetExtBinaryLoading(bool)                             
 func (h *stubGatewayHost) RunAntigravityBinaryRPC(string, any, time.Duration)                   {}
 func (h *stubGatewayHost) RunOnCodexBinaryMain(fn func())                                       { fn() }
 func (h *stubGatewayHost) MirrorRemoteExternalCLIBinary(string, agentproto.ProviderBinaryState) {}
-func (h *stubGatewayHost) ResetUsageForGatewaySwitch()                                         {}
-func (h *stubGatewayHost) OnGatewayConnectedFlush()                                            {}
-func (h *stubGatewayHost) OnRemoteServerOnlineFlush(string)                                    {}
-func (h *stubGatewayHost) ProfileSync() *gateway.ProfileSync                                   { return h.profileSync }
+func (h *stubGatewayHost) ResetUsageForGatewaySwitch()                                          {}
+func (h *stubGatewayHost) OnGatewayConnectedFlush()                                             {}
+func (h *stubGatewayHost) OnRemoteServerOnlineFlush(string)                                     {}
+func (h *stubGatewayHost) ProfileSync() *gateway.ProfileSync                                    { return h.profileSync }
 
 func TestRemoteClientLabelUsesTheConnectingDevice(t *testing.T) {
 	rt := gateway.NewRuntime()
@@ -303,25 +304,25 @@ type managerProfileSyncHost struct {
 	prefs *prefs.Preferences
 }
 
-func (h *managerProfileSyncHost) Gateway() gateway.Client          { return h.gw }
-func (h *managerProfileSyncHost) Prefs() *prefs.Preferences        { return h.prefs }
-func (h *managerProfileSyncHost) IsInlineTestGateway() bool        { return true }
-func (h *managerProfileSyncHost) RunAgentRPC(fn func())            { fn() }
-func (h *managerProfileSyncHost) PostUIUpdate(fn func())           { fn() }
-func (h *managerProfileSyncHost) TargetNodeID(id string) string    { return id }
+func (h *managerProfileSyncHost) Gateway() gateway.Client       { return h.gw }
+func (h *managerProfileSyncHost) Prefs() *prefs.Preferences     { return h.prefs }
+func (h *managerProfileSyncHost) IsInlineTestGateway() bool     { return true }
+func (h *managerProfileSyncHost) RunAgentRPC(fn func())         { fn() }
+func (h *managerProfileSyncHost) PostUIUpdate(fn func())        { fn() }
+func (h *managerProfileSyncHost) TargetNodeID(id string) string { return id }
 func (h *managerProfileSyncHost) StoreNodeConfig(string, kongproto.NodeConfig) {
 }
 func (h *managerProfileSyncHost) NodeConfigFor(string) (kongproto.NodeConfig, bool) {
 	return kongproto.NodeConfig{}, false
 }
-func (h *managerProfileSyncHost) HasControlBackendFor(string) bool                  { return true }
+func (h *managerProfileSyncHost) HasControlBackendFor(string) bool { return true }
 func (h *managerProfileSyncHost) OnLocalNodeConfigUpdated(nc kongproto.NodeConfig) {
 	if h.prefs != nil {
 		gateway.ApplyLocalNodeConfigToPrefs(h.prefs, nc)
 	}
 }
-func (h *managerProfileSyncHost) OnMeshProfileAppliedLive(kongproto.MeshProfile)    {}
-func (h *managerProfileSyncHost) InvalidateSettingsAndAllWindows()                  {}
+func (h *managerProfileSyncHost) OnMeshProfileAppliedLive(kongproto.MeshProfile) {}
+func (h *managerProfileSyncHost) InvalidateSettingsAndAllWindows()               {}
 
 func TestProfileSyncSidebarSessionGroups(t *testing.T) {
 	rt := gateway.NewRuntime()
@@ -383,9 +384,9 @@ func TestProfileSyncSidebarSessionGroups(t *testing.T) {
 
 type noopBootstrapSecrets struct{}
 
-func (noopBootstrapSecrets) Get(string) ([]byte, error)   { return nil, nil }
-func (noopBootstrapSecrets) Set(string, []byte) error     { return nil }
-func (noopBootstrapSecrets) Delete(string) error          { return nil }
+func (noopBootstrapSecrets) Get(string) ([]byte, error) { return nil, nil }
+func (noopBootstrapSecrets) Set(string, []byte) error   { return nil }
+func (noopBootstrapSecrets) Delete(string) error        { return nil }
 
 func TestMobileGatewayLabelsUseSelectedBootstrapWithoutFallingBackToLocal(t *testing.T) {
 	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName), noopBootstrapSecrets{})
@@ -606,7 +607,7 @@ func TestCrossHostPreferredScriptAndRememberedProject(t *testing.T) {
 	})
 
 	p.Interface.PreferredScriptByProject = map[string]string{
-		"raw-peer":                  "scr-raw",
+		"raw-peer":                    "scr-raw",
 		"@hostid:mac-self/local-proj": "scr-local",
 	}
 	if got := mgr.PreferredProjectScriptID("@peer-a/raw-peer"); got != "scr-raw" {
@@ -688,5 +689,321 @@ func TestApplyServerDraftsSnapshotOwnerScopedPrune(t *testing.T) {
 	mgr.ApplyServerDraftsSnapshot(gateway.LocalServerID, nil)
 	if _, ok := drafts.Entries["sess:local-1"]; !ok {
 		t.Fatal("expected nil snapshot to preserve existing local drafts")
+	}
+}
+
+func TestIngressConnEpochAdvancesOnGatewayConnectAndFastResume(t *testing.T) {
+	rt := gateway.NewRuntime()
+	srv := gateway.ServerRuntime{}
+	p := prefs.Default()
+	host := &stubGatewayHost{desktop: false}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &srv,
+		Prefs: &p,
+		Host:  host,
+	})
+
+	e0 := mgr.IngressConnEpoch()
+	cli1 := &stubGatewayClient{hostID: "hostid:gw", connected: true}
+	mgr.ApplyConnectedGateway(cli1, kongrpc.BootstrapOutput{
+		ServerStatus: kongproto.ServerStatus{InstanceID: "inst-1"},
+	}, "gw-1", "Mac", "relay", 40)
+	e1 := mgr.IngressConnEpoch()
+	if e1 <= e0 {
+		t.Fatalf("expected ApplyConnectedGateway to advance IngressConnEpoch (%d -> %d)", e0, e1)
+	}
+
+	// Route upgrade to a new socket on the same server epoch must advance ConnEpoch
+	// so in-flight session.create RPCs from the old socket do not mark AlreadyAttached.
+	cli2 := &stubGatewayClient{hostID: "hostid:gw", connected: true}
+	mgr.ApplyConnectedGateway(cli2, kongrpc.BootstrapOutput{
+		ServerStatus: kongproto.ServerStatus{InstanceID: "inst-1"},
+	}, "gw-1", "Mac", "lan", 4)
+	e2 := mgr.IngressConnEpoch()
+	if e2 <= e1 {
+		t.Fatalf("expected route upgrade ApplyConnectedGateway to advance IngressConnEpoch (%d -> %d)", e1, e2)
+	}
+
+	mgr.ApplyFastResumedGateway(nil, kongrpc.BootstrapOutput{
+		ServerStatus: kongproto.ServerStatus{InstanceID: "inst-1"},
+	})
+	e3 := mgr.IngressConnEpoch()
+	if e3 <= e2 {
+		t.Fatalf("expected ApplyFastResumedGateway to advance IngressConnEpoch (%d -> %d)", e2, e3)
+	}
+}
+
+func TestServerLabelResolvesHostIDToDeviceName(t *testing.T) {
+	rt := gateway.NewRuntime()
+	rt.Nodes["self"] = &gateway.MeshNodeState{
+		InMesh: true,
+		Summary: kongrpc.MeshNodeSummary{
+			ID:        "self",
+			HostID:    "hostid:abc",
+			Label:     "kong-Build Mac",
+			IsIngress: true,
+		},
+	}
+	p := prefs.Default()
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{},
+		Prefs: &p,
+		Host:  &stubGatewayHost{desktop: true},
+	})
+	if got := mgr.ServerLabel("hostid:abc"); got != "Build Mac" {
+		t.Fatalf("ServerLabel(hostID) = %q, want Build Mac", got)
+	}
+	if got := mgr.ServerLabel("hostid:missing"); got != "Unnamed device" {
+		t.Fatalf("unknown host label = %q, want localized unnamed fallback", got)
+	}
+	if got := mgr.ServerLabelOrEmpty("hostid:missing"); got != "" {
+		t.Fatalf("unknown ServerLabelOrEmpty = %q, want empty real-label result", got)
+	}
+}
+
+func TestServerLabelExactIDWinsAndHostIDResolutionIsStable(t *testing.T) {
+	rt := gateway.NewRuntime()
+	rt.Nodes["mesh-a"] = &gateway.MeshNodeState{
+		InMesh: true,
+		Summary: kongrpc.MeshNodeSummary{
+			ID:     "mesh-a",
+			HostID: "hostid:shared",
+			Label:  "kong-Wrong A",
+		},
+	}
+	rt.Nodes["mesh-b"] = &gateway.MeshNodeState{
+		InMesh: true,
+		Summary: kongrpc.MeshNodeSummary{
+			ID:     "mesh-b",
+			HostID: "hostid:shared",
+			Label:  "kong-Right B",
+		},
+	}
+	p := prefs.Default()
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{},
+		Prefs: &p,
+		Host:  &stubGatewayHost{desktop: true},
+	})
+	if got := mgr.ServerLabel("mesh-b"); got != "Right B" {
+		t.Fatalf("ServerLabel(exact ID) = %q, want Right B", got)
+	}
+	stable := mgr.ServerLabel("hostid:shared")
+	for attempt := 0; attempt < 100; attempt++ {
+		if got := mgr.ServerLabel("hostid:shared"); got != stable {
+			t.Fatalf("attempt %d ServerLabel(shared HostID) = %q, want stable %q", attempt, got, stable)
+		}
+	}
+}
+
+func TestAcceptServerStatusBumpsStateRevOnDisplayNameChange(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{},
+		Prefs: &p,
+		Host:  &stubGatewayHost{desktop: false},
+	})
+	base := kongproto.ServerStatus{
+		HostID:    "hostid:studio",
+		HostLabel: "kong-Studio Mac",
+	}
+	mgr.AcceptServerStatus(base)
+	rev := mgr.StateRev()
+	mgr.AcceptServerStatus(base)
+	if got := mgr.StateRev(); got != rev {
+		t.Fatalf("unchanged status bumped state rev %d -> %d", rev, got)
+	}
+	renamed := base
+	renamed.HostLabel = "kong-Studio M4"
+	mgr.AcceptServerStatus(renamed)
+	if got := mgr.StateRev(); got <= rev {
+		t.Fatalf("host label change did not bump state rev: %d -> %d", rev, got)
+	}
+}
+
+func TestIngressGatewayDisplayLabelSkipsRawHostID(t *testing.T) {
+	rt := gateway.NewRuntime()
+	srv := &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostLabel: "kong-Build Mac", HostID: "hostid:abc"}}
+	p := prefs.Default()
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   srv,
+		Prefs: &p,
+		Host:  &stubGatewayHost{desktop: false},
+	})
+	mgr.SetActiveGateway(nil, "hostid:abc", "hostid:abc", "", 0)
+	if got := mgr.IngressGatewayDisplayLabel(); got != "Build Mac" {
+		t.Fatalf("IngressGatewayDisplayLabel = %q, want Build Mac", got)
+	}
+	if _, label, _, _, _ := mgr.ActiveGatewaySummary(); label != "Build Mac" {
+		t.Fatalf("ActiveGatewaySummary label = %q, want Build Mac", label)
+	}
+}
+
+func TestIngressGatewayDisplayLabelPrefersConnectedServerName(t *testing.T) {
+	rt := gateway.NewRuntime()
+	srv := &gateway.ServerRuntime{
+		Connected: true,
+		Status: kongproto.ServerStatus{
+			HostID:    "hostid:studio",
+			HostLabel: "kong-New Studio Name",
+		},
+	}
+	p := prefs.Default()
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   srv,
+		Prefs: &p,
+		Host:  &stubGatewayHost{desktop: false},
+	})
+	mgr.SetActiveGateway(nil, "icloud:studio", "kong-Old Studio Name", "lan", 0)
+	if got := mgr.IngressGatewayDisplayLabel(); got != "New Studio Name" {
+		t.Fatalf("IngressGatewayDisplayLabel = %q, want connected server name", got)
+	}
+	if _, label, _, _, _ := mgr.ActiveGatewaySummary(); label != "New Studio Name" {
+		t.Fatalf("ActiveGatewaySummary label = %q, want connected server name", label)
+	}
+}
+
+func TestIngressGatewayDisplayLabelSkipsUnnamedIngressNode(t *testing.T) {
+	rt := gateway.NewRuntime()
+	rt.Nodes["a-unlabeled"] = &gateway.MeshNodeState{
+		InMesh: true,
+		Summary: kongrpc.MeshNodeSummary{
+			ID:        "a-unlabeled",
+			HostID:    "hostid:unlabeled",
+			IsIngress: true,
+		},
+	}
+	rt.Nodes["b-named"] = &gateway.MeshNodeState{
+		InMesh: true,
+		Summary: kongrpc.MeshNodeSummary{
+			ID:        "b-named",
+			HostID:    "hostid:named",
+			Label:     "kong-Named Gateway",
+			IsIngress: true,
+		},
+	}
+	p := prefs.Default()
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{},
+		Prefs: &p,
+		Host:  &stubGatewayHost{desktop: false},
+	})
+	if got := mgr.IngressGatewayDisplayLabel(); got != "Named Gateway" {
+		t.Fatalf("IngressGatewayDisplayLabel = %q, want labeled ingress node", got)
+	}
+}
+
+func TestDeviceNodeCardsPreferIngressAndKeepStableOrder(t *testing.T) {
+	rt := gateway.NewRuntime()
+	srv := &gateway.ServerRuntime{Status: kongproto.ServerStatus{
+		HostID:   "hostid:ingress",
+		NodeCard: &kongproto.NodeCard{HostID: "hostid:ingress", Label: "kong-Ingress Mac", UpdatedAtMs: 1},
+	}}
+	rt.Nodes["peer"] = &gateway.MeshNodeState{
+		InMesh: true,
+		Summary: kongrpc.MeshNodeSummary{
+			ID:     "peer",
+			HostID: "hostid:peer",
+			Label:  "kong-Peer Mac",
+			NodeCard: &kongproto.NodeCard{
+				HostID: "hostid:peer", Label: "kong-Peer Mac", UpdatedAtMs: 2,
+			},
+		},
+	}
+	p := prefs.Default()
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   srv,
+		Prefs: &p,
+		Host:  &stubGatewayHost{desktop: false},
+	})
+	want := []string{"hostid:ingress", "hostid:peer"}
+	for attempt := 0; attempt < 20; attempt++ {
+		cards := mgr.DeviceNodeCards()
+		if len(cards) != len(want) {
+			t.Fatalf("device cards = %d, want %d", len(cards), len(want))
+		}
+		for i := range want {
+			if cards[i].HostID != want[i] {
+				t.Fatalf("attempt %d card order = %v, want %v", attempt, []string{cards[0].HostID, cards[1].HostID}, want)
+			}
+		}
+	}
+}
+
+func TestDeviceSnapshotsAreDeterministicAndDisplaySafe(t *testing.T) {
+	rt := gateway.NewRuntime()
+	rt.Hosts = []kongproto.HostRecord{
+		{ID: "host:peer-b", HostID: "hostid:peer-b", Label: "hostid:peer-b"},
+		{ID: "host:peer-a", HostID: "hostid:peer-a", Label: "kong-Peer A"},
+	}
+	rt.Nodes["mesh-b"] = &gateway.MeshNodeState{
+		InMesh: true,
+		Summary: kongrpc.MeshNodeSummary{
+			ID:     "mesh-b",
+			HostID: "hostid:mesh-b",
+			Label:  "hostid:mesh-b",
+		},
+	}
+	rt.Nodes["mesh-a"] = &gateway.MeshNodeState{
+		InMesh: true,
+		Summary: kongrpc.MeshNodeSummary{
+			ID:     "mesh-a",
+			HostID: "hostid:mesh-a",
+			Label:  "kong-Mesh A",
+		},
+	}
+	p := prefs.Default()
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostID: "hostid:self"}},
+		Prefs: &p,
+		Host:  &stubGatewayHost{desktop: false},
+	})
+
+	var firstHosts []string
+	for attempt := 0; attempt < 50; attempt++ {
+		hosts := mgr.RemoteHostsSnapshot()
+		ids := make([]string, len(hosts))
+		for i, host := range hosts {
+			ids[i] = host.ID
+			if host.Label != "" && pathfmt.IsGenericHostLabel(host.Label) {
+				t.Fatalf("attempt %d exposed non-display host label %q for %s", attempt, host.Label, host.ID)
+			}
+		}
+		if firstHosts == nil {
+			firstHosts = ids
+			continue
+		}
+		if !slices.Equal(ids, firstHosts) {
+			t.Fatalf("attempt %d remote host order = %v, want stable %v", attempt, ids, firstHosts)
+		}
+	}
+
+	var firstNodes []string
+	for attempt := 0; attempt < 50; attempt++ {
+		nodes := mgr.MeshNodesSnapshot()
+		ids := make([]string, len(nodes))
+		for i, node := range nodes {
+			ids[i] = node.ID
+			if node.Label != "" && pathfmt.IsGenericHostLabel(node.Label) {
+				t.Fatalf("attempt %d exposed non-display mesh label %q for %s", attempt, node.Label, node.ID)
+			}
+		}
+		if firstNodes == nil {
+			firstNodes = ids
+			continue
+		}
+		if !slices.Equal(ids, firstNodes) {
+			t.Fatalf("attempt %d mesh node order = %v, want stable %v", attempt, ids, firstNodes)
+		}
 	}
 }

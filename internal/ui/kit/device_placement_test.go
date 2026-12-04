@@ -104,6 +104,46 @@ func TestDevicePlacementKeepsExplicitHost(t *testing.T) {
 	}
 }
 
+func TestDevicePlacementHidesRawHostID(t *testing.T) {
+	state := DevicePlacementState{}
+	tx := locales.In("en")
+	cards := []kongproto.NodeCard{{HostID: "hostid:abc", Label: "kong-Build Mac"}}
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			RenderDevicePlacement(c, "placement", Colors(false), tx, &state, DevicePlacementOptions{
+				HostLabel:       "hostid:abc",
+				Cards:           func() []kongproto.NodeCard { return cards },
+				HideLocalDevice: true,
+			})
+		})
+	}, 360, 556)
+	if tester.HasText("hostid:abc") {
+		t.Fatalf("raw host id must not be rendered as a device name; texts=%v", tester.Texts())
+	}
+	if !tester.HasText("Build Mac") {
+		t.Fatalf("expected resolved device name; texts=%v", tester.Texts())
+	}
+}
+
+func TestDevicePlacementIgnoresLocalizedPlaceholderLabels(t *testing.T) {
+	state := DevicePlacementState{}
+	tx := locales.In("zh-Hans")
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			RenderDevicePlacement(c, "placement", Colors(false), tx, &state, DevicePlacementOptions{
+				HostLabel:       tx.DevicesPairedUnnamed(),
+				HideLocalDevice: true,
+			})
+		})
+	}, 360, 556)
+	if tester.HasText(tx.DevicesPairedUnnamed()) {
+		t.Fatalf("placeholder label must not render as a device name; texts=%v", tester.Texts())
+	}
+	if !tester.HasText(tx.DevicePlacementAutomatic()) {
+		t.Fatalf("expected automatic device label; texts=%v", tester.Texts())
+	}
+}
+
 func TestDevicePlacementNoMatchStaysWithDraft(t *testing.T) {
 	tx := locales.In("zh-Hans")
 	state := DevicePlacementState{Requirements: &kongproto.DeviceRequirements{}, NoMatch: true}
@@ -235,4 +275,3 @@ func TestDevicePlacementHideLocalDeviceShowsRemoteHost(t *testing.T) {
 		}
 	}
 }
-

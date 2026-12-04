@@ -16,11 +16,7 @@ import (
 func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32, pendingTotal int) {
 	tx := w.host.Tx(c)
 	vp := w.host.Viewport()
-	_, _, safeBottom, _ := c.SafeArea()
-	hwBottom := vp.HWBottom
-	if !vp.KeyboardOpen && safeBottom > hwBottom {
-		hwBottom = safeBottom
-	}
+	hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
 
 	approvals := w.host.MobilePendingApprovalItems(tx)
 	running := w.phonePulseRunningSessions()
@@ -35,7 +31,7 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 		rowH = max(barHeight, kit.PhoneTopBarRowHeight)
 	}
 	totalTopH := topInset + rowH
-	padBottom := kit.PhoneDockScrollPadBottom(hwBottom, vp.KeyboardOpen)
+	padBottom := kit.PhoneDockScrollPadBottom(hwBottom, kbOpen)
 	emptyMinH := max(float32(240), vp.WindowH-totalTopH-padBottom-20)
 
 	ui.Box(c.Key("phone-pulse-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
@@ -55,8 +51,8 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 				}
 				if len(approvals) > 0 {
 					w.renderPhonePulseSectionHeader(c, p, "phone-pulse-pending-hdr", tx.MobilePulseHeading(), len(approvals), true)
-					for i, item := range approvals {
-						w.renderPhonePulseApprovalCard(c, t, p, tx, i, item, disableMotion)
+					for _, item := range approvals {
+						w.renderPhonePulseApprovalCard(c, t, p, tx, item, disableMotion)
 					}
 				}
 				if len(running) > 0 {
@@ -247,7 +243,6 @@ func (w *Controller) renderPhonePulseApprovalCard(
 	t *ui.Theme,
 	p kit.Palette,
 	tx locales.Messages,
-	idx int,
 	item kit.MobileApprovalCardItem,
 	disableMotion bool,
 ) {
@@ -261,7 +256,7 @@ func (w *Controller) renderPhonePulseApprovalCard(
 		borderCol = p.Danger.Alpha(0.58)
 		borderW = 1
 	}
-	cardKey := fmt.Sprintf("pulse-approval-%d-%s-%s", idx, item.SessionID, item.RequestID)
+	cardKey := fmt.Sprintf("pulse-approval-%s-%s", item.SessionID, item.RequestID)
 	card := ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Radius(14).Padding(12).Gap(8).
 		Background(cardBg).Border(borderW, borderCol)
 
@@ -465,7 +460,7 @@ func (w *Controller) renderPhonePulseRunningRow(
 	sid := kit.AgentSessionServerID(sess)
 	hostLabel := ""
 	if sid != kit.LocalServerID {
-		hostLabel = kit.DisplayHostLabel(w.host.MobileServerLabel(sid))
+		hostLabel = kit.FirstDisplayHostLabel(w.host.MobileServerLabel(sid), tx.DevicesPairedUnnamed())
 	}
 	projName := ""
 	if proj, ok := w.host.FindProject(sess.ProjectID); ok {

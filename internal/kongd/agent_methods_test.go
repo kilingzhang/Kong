@@ -1389,8 +1389,9 @@ func TestAgentSessionCreateWithInitialTurnAtomicAndRollback(t *testing.T) {
 	if !createResp.Attached || !createResp.TurnStarted || createResp.TurnID != "turn-atomic-1" {
 		t.Fatalf("unexpected atomic create response: %+v", createResp)
 	}
-	if createResp.LastSeq != 0 {
-		t.Fatalf("expected last_seq=0 captured before initial turn events, got %d", createResp.LastSeq)
+	wantSeq := server.agent.SessionLastSeq(createResp.Session.ID)
+	if createResp.LastSeq == 0 || createResp.LastSeq != wantSeq {
+		t.Fatalf("expected post-initial-turn last_seq=%d, got %d", wantSeq, createResp.LastSeq)
 	}
 	if createResp.Session.ActiveNativeThreadID() != "thr-atomic-1" {
 		t.Fatalf("expected created session to have active thread thr-atomic-1, got %q", createResp.Session.ActiveNativeThreadID())

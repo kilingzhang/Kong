@@ -88,7 +88,16 @@ func FirstNonEmptyString(values ...string) string {
 }
 
 func DisplayHostLabel(label string) string {
-	return pathfmt.DisplayHostLabel(label)
+	return pathfmt.DisplayDeviceLabel(label)
+}
+
+func FirstDisplayHostLabel(values ...string) string {
+	for _, value := range values {
+		if label := DisplayHostLabel(value); label != "" {
+			return label
+		}
+	}
+	return ""
 }
 
 func AbsF(v float32) float32 {

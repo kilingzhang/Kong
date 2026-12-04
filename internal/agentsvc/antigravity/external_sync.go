@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 func (d *Driver) revertAntigravitySession(ctx context.Context, sess agentproto.Session, beforeTurnID string) (agentproto.HydrateResult, error) {
@@ -31,12 +30,19 @@ func (d *Driver) revertAntigravitySession(ctx context.Context, sess agentproto.S
 }
 
 func (d *Driver) applyAntigravityRewind(ctx context.Context, sess agentproto.Session, hist agentsvc.PersistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
-	_ = d.interruptAntigravityTurn(ctx, sess)
-	d.svc.ClearActiveTurn(sess.ID)
-	d.svc.ClearSessionRuntimeMeta(sess.ID)
-	d.svc.ClearSessionTurnDiff(sess.ID)
-
 	oldThreadID := sess.ActiveNativeThreadID()
+	_ = d.interruptAntigravityTurn(ctx, sess)
+	d.waitAntigravityTurnFinish(oldThreadID)
+
+	hist = d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, sess.ID)
+	sanitizeAntigravityTurnsControlComments(hist.Turns)
+	if keep > len(hist.Turns) {
+		keep = len(hist.Turns)
+	}
+	dropped := append([]agentproto.HydrateTurn(nil), hist.Turns[keep:]...)
+	d.svc.ResetSessionRuntimeForRewind(sess.ID)
+	d.svc.PrunePersistedSchedulerEventsForTurns(sess.ID, dropped)
+
 	hist.Turns = hist.Turns[:keep]
 	hist.ThreadID = ""
 	hist.TurnDiff = ""
@@ -48,28 +54,7 @@ func (d *Driver) applyAntigravityRewind(ctx context.Context, sess agentproto.Ses
 		keptMessageCount = keep
 	}
 	d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, sess.ID, hist)
-
-	if oldThreadID != "" {
-		var cancels []context.CancelFunc
-		d.agy.rt.mu.Lock()
-		curClient := d.antigravityClientForThreadLocked(oldThreadID)
-		delete(d.agy.rt.loadedSessions, oldThreadID)
-		for _, ref := range d.agy.rt.detachedTools[oldThreadID] {
-			if ref != nil && ref.tailCancel != nil {
-				cancels = append(cancels, ref.tailCancel)
-			}
-		}
-		delete(d.agy.rt.detachedTools, oldThreadID)
-		d.agy.rt.mu.Unlock()
-		for _, cancel := range cancels {
-			cancel()
-		}
-		if curClient != nil {
-			closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = curClient.SessionClose(closeCtx, oldThreadID)
-			cancel()
-		}
-	}
+	d.OnThreadRewound(oldThreadID)
 
 	sess = d.svc.CommitRewoundSessionState(sess, oldThreadID, hist.Turns, keptMessageCount)
 	return d.hydrateAntigravitySession(ctx, sess)

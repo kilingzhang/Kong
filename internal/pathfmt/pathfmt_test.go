@@ -6,6 +6,36 @@ import (
 	"testing"
 )
 
+func TestDisplayDeviceLabelHidesMachineIDs(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"host id", "hostid:a6b03a0572d6f465", ""},
+		{"icloud host id", "icloud:hostid:a6b03a0572d6f465", ""},
+		{"peer host id", "kongd-peer:hostid:a6b03a0572d6f465", ""},
+		{"host entity id", "host:peer-a", ""},
+		{"icloud entity id", "icloud:studio", ""},
+		{"paired entity id", "paired:studio", ""},
+		{"generic client", "Kong Mobile", ""},
+		{"generic cli", "kong-cli", ""},
+		{"prefixed host id", "kong-hostid:a6b03a0572d6f465", ""},
+		{"prefixed local placeholder", "kong-localhost", ""},
+		{"prefixed generic placeholder", "kong-kong", ""},
+		{"local placeholder", "local", ""},
+		{"display prefix", "kong-Studio Mac", "Studio Mac"},
+		{"real name", "Mac Studio", "Mac Studio"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DisplayDeviceLabel(tc.in); got != tc.want {
+				t.Fatalf("DisplayDeviceLabel(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestShortenHome(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {

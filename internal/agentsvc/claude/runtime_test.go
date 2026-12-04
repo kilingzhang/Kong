@@ -829,3 +829,124 @@ func writeClaudeTranscriptForTest(t *testing.T, sessionID string, lines ...strin
 	}
 	return cfgDir
 }
+
+func TestClaudeRewindFallsBackToPortableDigestWhenTranscriptMissing(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+
+	var (
+		evMu   sync.Mutex
+		events []agentproto.SessionEvent
+	)
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir: t.TempDir(),
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
+			evMu.Lock()
+			events = append(events, ev)
+			evMu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer svc.Close()
+
+	drv := NewDriver(Options{Service: svc})
+	svc.RegisterDriver(drv)
+	defer drv.Close()
+
+	proj, _, err := svc.AddProject("ClaudeFallback", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    agentproto.EngineClaude,
+		Model:     "claude-opus-4-6",
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+	now := time.Now().UnixMilli()
+	sess, _, err = svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-missing-transcript", now)
+		st.AwaitingInput = true
+		st.TurnStartedAt = &now
+		st.PendingHandoff = &agentproto.PendingHandoffState{FromEngine: agentproto.EngineCodex, ToEngine: agentproto.EngineClaude}
+		st.MessageCount = 2
+	})
+	if err != nil {
+		t.Fatalf("UpdateSession: %v", err)
+	}
+	svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sess.ID, agentsvc.PersistedSessionHistory{
+		SessionID: sess.ID,
+		ThreadID:  "claude-missing-transcript",
+		Turns: []agentproto.HydrateTurn{
+			{
+				TurnID:      "claude-turn-1",
+				Status:      "completed",
+				StartedAtMs: now - 2000,
+				Items: []agentproto.TurnItem{
+					{ID: "u1", Kind: "user", Text: "First request"},
+					{ID: "a1", Kind: "assistant", Text: "First response"},
+				},
+			},
+			{
+				TurnID:      "claude-turn-2",
+				Status:      "completed",
+				StartedAtMs: now - 1000,
+				Items: []agentproto.TurnItem{
+					{ID: "u2", Kind: "user", Text: "Second request"},
+					{ID: "a2", Kind: "assistant", Text: "Second response"},
+				},
+			},
+		},
+	})
+	svc.EmitSchedulerEvent(sess.ID, agentproto.SchedulerEventMeta{
+		Module:       "goal",
+		EventKind:    "goal_set",
+		Title:        "drop-claude-turn2-card",
+		TargetTurnID: "claude-turn-2",
+		CreatedAtMs:  now - 900,
+	})
+
+	hyd, err := svc.RevertSession(context.Background(), sess.ID, "claude-turn-2")
+	if err != nil {
+		t.Fatalf("RevertSession: %v", err)
+	}
+	if len(hyd.Turns) != 1 || hyd.Turns[0].TurnID != "claude-turn-1" {
+		t.Fatalf("expected [claude-turn-1] after revert, got %+v", hyd.Turns)
+	}
+	if hyd.Session.ActiveNativeThreadID() != "" {
+		t.Fatalf("expected native Claude thread binding cleared when transcript is missing, got %q", hyd.Session.ActiveNativeThreadID())
+	}
+	if hyd.Session.SideChat == nil || !strings.Contains(hyd.Session.SideChat.ContextDigest, "rewind_history") {
+		t.Fatalf("expected portable rewind_history ContextDigest populated, got %+v", hyd.Session.SideChat)
+	}
+	if hyd.Session.AwaitingInput || hyd.Session.PendingHandoff != nil || hyd.Session.TurnStartedAt != nil || hyd.Session.MessageCount != 1 {
+		t.Fatalf("unexpected post-rewind session metadata: %+v", hyd.Session)
+	}
+	persisted := svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sess.ID)
+	if persisted.ThreadID != "" || len(persisted.Turns) != 1 {
+		t.Fatalf("expected persisted Claude thread cleared and 1 turn kept, got %+v", persisted)
+	}
+	for _, it := range hyd.Turns[0].Items {
+		if strings.Contains(it.Text, "drop-claude-turn2-card") {
+			t.Fatalf("expected dropped turn scheduler card pruned from hydrated turn: %+v", it)
+		}
+	}
+	evMu.Lock()
+	var sawReverted bool
+	for _, ev := range events {
+		if ev.Type == "thread_reverted" && ev.SessionID == sess.ID {
+			sawReverted = true
+			break
+		}
+	}
+	evMu.Unlock()
+	if !sawReverted {
+		t.Fatalf("expected thread_reverted event emitted on Claude rewind")
+	}
+}

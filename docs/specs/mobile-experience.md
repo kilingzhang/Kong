@@ -1,7 +1,7 @@
 # Mobile & iPad Native Experience
 
 - **Status**: Active
-- **Domain**: iOS, iPadOS, and phone-width adaptive shell, GPU Liquid Glass, 3-tab home dock, full-screen thread workspace, flow-preserving remote control, Cupertino sheet underlay, offline outbox, background keep-alive, voice, and Live Activities
+- **Domain**: iOS, iPadOS, and phone-width adaptive shell, GPU Liquid Glass, 4-tab home dock, full-screen thread workspace, flow-preserving remote control, Cupertino sheet underlay, offline outbox, background keep-alive, voice, and Live Activities
 
 ## 1. Code Ownership
 
@@ -14,9 +14,9 @@
 
 ## 2. Architecture & State Boundaries
 
-1. **iOS 26 3-Tab Liquid Glass Bottom Dock & Floating Task Orb**:
-   - Phone roots present three top-level tabs inside a floating Liquid Glass dock (`PhoneRootTab` in [mobile_shell.go](../../internal/ui/kit/mobile_shell.go)): `动态` (Pulse: cross-device pending confirmations and live running turns), `会话` (Sessions: `All / Running / Confirm / Settled` filter pills, search, and momentum-gated horizontal swipe actions), and `设备` (Nodes: local and paired mesh hosts with App Mode / Full Desktop launch and QR pairing), paired with a detached `+` Floating Task Orb as the single home-level entrypoint for launching cross-device sessions with project, host, worktree, and engine selection.
-   - Both `动态` (Pulse) and `会话` (Sessions) headers expose theme toggle and Settings controls so top-bar utilities remain consistent without duplicating New Chat buttons. Roots default to `会话` when pending confirmations equal zero and auto-seed onto `动态` when approvals await user action (`PhoneShellState` in [controller.go](../../internal/ui/workspace/controller.go)).
+1. **iOS 26 4-Tab Liquid Glass Bottom Dock & Floating Task Orb**:
+   - Phone roots present four top-level tabs inside a floating Liquid Glass dock (`PhoneRootTab` in [mobile_shell.go](../../internal/ui/kit/mobile_shell.go)): `动态` (Pulse: cross-device pending confirmations and live running turns), `会话` (Sessions: `All / Running / Confirm / Settled` filter pills, search, and momentum-gated horizontal swipe actions), `设备` (Nodes: local and paired mesh hosts with App Mode / Full Desktop launch and QR pairing), and `用量` (Usage: embedded cross-device Cost, Tokens, and Rate Limits view backed by the shared `usage.Controller`), paired with a detached `+` Floating Task Orb as the single home-level entrypoint for launching cross-device sessions with project, host, worktree, and engine selection.
+   - Both `动态` (Pulse) and `会话` (Sessions) headers expose theme toggle and Settings controls so top-bar utilities remain consistent without duplicating New Chat buttons. Roots default to `会话` when pending confirmations equal zero and auto-seed onto `动态` when approvals await user action (`PhoneShellState` in [controller.go](../../internal/ui/workspace/controller.go)). Opening Usage via Quick Palette or `Cmd+U` on Phone Home switches to `用量` rather than stacking a modal; leaving or returning to Phone Home activates or deactivates embedded Usage, re-tapping an active dock tab scrolls it to the top, and session search results clear the floating bottom dock via `PhoneBottomInsets`. Feedback remains reachable on phone via Settings (`System & Creation -> Logs & System`) and Quick Palette (`Send Feedback`).
 2. **Thread Navigation Bar & Full-Screen Workspace Page**:
    - Active phone threads replace separate floating chrome with a single top navigation bar carrying back navigation, a clickable title pill opening `ThreadDetails` (`phone_thread_nav_ui.go`), host/branch status, mobile-scoped overflow actions (`ThreadDetails`, New side chat, Pin/Unpin, Rename, Regenerate title, Force refresh, Copy session ID, Archive, Quick Switcher), and a `工作区` (`Workspace`) pill showing the actual open workspace tab count (`Workspace` at 0 open tabs, `Workspace · N` when N tabs are open).
    - Bound phone threads omit duplicate folder/branch pills from the bottom composer metadata strip ([composer_meta_ui.go](../../internal/ui/chat/composer_meta_ui.go)), while `New Session` resolves remote Mac host labels (`HideLocalDevice`) via [device_placement.go](../../internal/ui/kit/device_placement.go) and hides `SideOrb` on empty 0-message threads and empty side chats.

@@ -211,18 +211,20 @@ func (d *Driver) RollbackSession(
 	}
 
 	if !d.ProtocolProfile().UseThreadRevert {
+		d.noteLocalThreadRevert(threadID)
 		resp, rbErr := proc.Client.Thread.Rollback(rpcCtx, protocol.ThreadRollbackParams{
 			ThreadID: threadID,
 			NumTurns: numTurns,
 		})
 		if rbErr != nil {
+			d.clearLocalThreadRevert(threadID)
 			return agentproto.HydrateResult{}, rbErr
 		}
 		d.markThreadLoaded(resp.Thread.ID)
 		return d.svc.FinishSessionRewind(ctx, sess, threadStatusToSessionStatus(resp.Thread.Status.Value))
 	}
 
-	beforeTurnID, totalTurns, lookupErr := resolveBeforeTurnIDForRollback(rpcCtx, proc, threadID, numTurns)
+	beforeTurnID, totalTurns, droppedIDs, lookupErr := resolveBeforeTurnIDForRollback(rpcCtx, proc, threadID, numTurns)
 	if lookupErr != nil {
 		return agentproto.HydrateResult{}, lookupErr
 	}
@@ -232,14 +234,25 @@ func (d *Driver) RollbackSession(
 	if beforeTurnID == "" {
 		return agentproto.HydrateResult{}, errors.New("unable to resolve turn id for thread/revert")
 	}
+	d.noteLocalThreadRevert(threadID)
 	revResp, err := proc.Client.Thread.Revert(rpcCtx, protocol.ThreadRevertParams{
 		ThreadID:     threadID,
 		BeforeTurnID: beforeTurnID,
 	})
 	if err != nil {
+		d.clearLocalThreadRevert(threadID)
 		return agentproto.HydrateResult{}, err
 	}
 	d.markThreadLoaded(revResp.Thread.ID)
+	if len(droppedIDs) > 0 {
+		droppedMap := make(map[string]bool, len(droppedIDs))
+		for _, id := range droppedIDs {
+			if id != "" {
+				droppedMap[id] = true
+			}
+		}
+		d.svc.PrunePersistedSchedulerEvents(sess.ID, droppedMap, 0)
+	}
 	return d.svc.FinishSessionRewind(ctx, sess, threadStatusToSessionStatus(revResp.Thread.Status.Value))
 }
 
@@ -272,37 +285,55 @@ func (d *Driver) RevertSession(
 	}
 
 	if !d.ProtocolProfile().UseThreadRevert {
-		turnsNum := uint32(1)
-		if readResp, rErr := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
+		readResp, rErr := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
 			ThreadID:     threadID,
 			IncludeTurns: protocol.Ptr(true),
-		}); rErr == nil {
-			for i, trn := range readResp.Thread.Turns {
-				if trn.ID == cleanTurn {
-					turnsNum = uint32(len(readResp.Thread.Turns) - i)
-					break
-				}
+		})
+		if rErr != nil {
+			return agentproto.HydrateResult{}, rErr
+		}
+		foundIdx := -1
+		for i, trn := range readResp.Thread.Turns {
+			if trn.ID == cleanTurn {
+				foundIdx = i
+				break
 			}
 		}
+		if foundIdx < 0 {
+			return agentproto.HydrateResult{}, errors.New("turn not found in Codex thread history")
+		}
+		turnsNum := uint32(len(readResp.Thread.Turns) - foundIdx)
+		droppedMap := make(map[string]bool, turnsNum)
+		for _, trn := range readResp.Thread.Turns[foundIdx:] {
+			if id := strings.TrimSpace(trn.ID); id != "" {
+				droppedMap[id] = true
+			}
+		}
+		d.noteLocalThreadRevert(threadID)
 		rbResp, rbErr := proc.Client.Thread.Rollback(rpcCtx, protocol.ThreadRollbackParams{
 			ThreadID: threadID,
 			NumTurns: turnsNum,
 		})
 		if rbErr != nil {
+			d.clearLocalThreadRevert(threadID)
 			return agentproto.HydrateResult{}, rbErr
 		}
 		d.markThreadLoaded(rbResp.Thread.ID)
+		d.svc.PrunePersistedSchedulerEvents(sess.ID, droppedMap, 0)
 		return d.svc.FinishSessionRewind(ctx, sess, threadStatusToSessionStatus(rbResp.Thread.Status.Value))
 	}
 
+	d.noteLocalThreadRevert(threadID)
 	resp, err := proc.Client.Thread.Revert(rpcCtx, protocol.ThreadRevertParams{
 		ThreadID:     threadID,
 		BeforeTurnID: cleanTurn,
 	})
 	if err != nil {
+		d.clearLocalThreadRevert(threadID)
 		return agentproto.HydrateResult{}, err
 	}
 	d.markThreadLoaded(resp.Thread.ID)
+	d.svc.PrunePersistedSchedulerEvents(sess.ID, map[string]bool{cleanTurn: true}, 0)
 	return d.svc.FinishSessionRewind(ctx, sess, threadStatusToSessionStatus(resp.Thread.Status.Value))
 }
 
@@ -329,28 +360,32 @@ func (d *Driver) RewindNativeThread(
 		return false
 	}
 	if d.ProtocolProfile().UseThreadRevert && strings.TrimSpace(beforeTurnID) != "" {
+		d.noteLocalThreadRevert(threadID)
 		resp, rErr := proc.Client.Thread.Revert(ctx, protocol.ThreadRevertParams{
 			ThreadID:     threadID,
 			BeforeTurnID: beforeTurnID,
 		})
 		if rErr != nil {
+			d.clearLocalThreadRevert(threadID)
 			return false
 		}
 		d.markThreadLoaded(resp.Thread.ID)
 		return true
 	}
+	d.noteLocalThreadRevert(threadID)
 	resp, rErr := proc.Client.Thread.Rollback(ctx, protocol.ThreadRollbackParams{
 		ThreadID: threadID,
 		NumTurns: numTurns,
 	})
 	if rErr != nil {
+		d.clearLocalThreadRevert(threadID)
 		return false
 	}
 	d.markThreadLoaded(resp.Thread.ID)
 	return true
 }
 
-func resolveBeforeTurnIDForRollback(ctx context.Context, proc *appserver.Process, threadID string, numTurns uint32) (string, int, error) {
+func resolveBeforeTurnIDForRollback(ctx context.Context, proc *appserver.Process, threadID string, numTurns uint32) (string, int, []string, error) {
 	if numTurns == 0 {
 		numTurns = 1
 	}
@@ -371,7 +406,7 @@ func resolveBeforeTurnIDForRollback(ctx context.Context, proc *appserver.Process
 		if err != nil {
 			if page == 0 {
 				if agentsvc.IsNoRolloutError(err) {
-					return "", 0, nil
+					return "", 0, nil, nil
 				}
 				if metaResp, mErr := proc.Client.Thread.Read(ctx, protocol.ThreadReadParams{
 					ThreadID: threadID,
@@ -382,18 +417,24 @@ func resolveBeforeTurnIDForRollback(ctx context.Context, proc *appserver.Process
 					})
 					if rErr != nil {
 						if agentsvc.IsNoRolloutError(rErr) {
-							return "", 0, nil
+							return "", 0, nil, nil
 						}
-						return "", -1, rErr
+						return "", -1, nil, rErr
 					}
 					n := len(fullResp.Thread.Turns)
 					if n == 0 {
-						return "", 0, nil
+						return "", 0, nil, nil
 					}
 					idx := max(0, n-int(numTurns))
-					return strings.TrimSpace(fullResp.Thread.Turns[idx].ID), n, nil
+					droppedIDs := make([]string, 0, n-idx)
+					for _, trn := range fullResp.Thread.Turns[idx:] {
+						if id := strings.TrimSpace(trn.ID); id != "" {
+							droppedIDs = append(droppedIDs, id)
+						}
+					}
+					return strings.TrimSpace(fullResp.Thread.Turns[idx].ID), n, droppedIDs, nil
 				}
-				return "", -1, err
+				return "", -1, nil, err
 			}
 			break
 		}
@@ -404,8 +445,14 @@ func resolveBeforeTurnIDForRollback(ctx context.Context, proc *appserver.Process
 		cursor = resp.NextCursor
 	}
 	if len(descTurns) == 0 {
-		return "", 0, nil
+		return "", 0, nil, nil
 	}
 	idx := min(int(numTurns)-1, len(descTurns)-1)
-	return strings.TrimSpace(descTurns[idx].ID), len(descTurns), nil
+	droppedIDs := make([]string, 0, idx+1)
+	for _, trn := range descTurns[:idx+1] {
+		if id := strings.TrimSpace(trn.ID); id != "" {
+			droppedIDs = append(droppedIDs, id)
+		}
+	}
+	return strings.TrimSpace(descTurns[idx].ID), len(descTurns), droppedIDs, nil
 }

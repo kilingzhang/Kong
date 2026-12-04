@@ -248,6 +248,7 @@ type createSessionTurnPlan struct {
 	req                AgentTurnSubmitRequest
 	sid                string
 	gen                uint64
+	createConnEpoch    uint64
 	effEngine          string
 	initTitle          string
 	providerPrompt     string
@@ -455,10 +456,12 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 			params["initial_turn"] = initialTurn
 		}
 		var sentGen uint64
+		connEpoch := a.gwMgr.IngressConnEpoch()
 		_, sentGen, err = a.gwMgr.CallAgentRPCWithGeneration(ctx, plan.sid, "agent.session.create", params, &out)
 		if plan.sid != gateway.LocalServerID {
 			gen = sentGen
 		}
+		plan.createConnEpoch = connEpoch
 	}
 	a.AgentRunMain(func() {
 		if !a.gwMgr.CanApplyAgentCreateResult(plan.sid, gen, err) {
@@ -496,8 +499,11 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		bindReq.Media = plan.cleanMedia
 		bindReq.Skills = plan.cleanSkills
 		bindReq.Mentions = plan.cleanMentions
+		alreadyAttached := out.Attached &&
+			a.gwMgr.IngressConnEpoch() == plan.createConnEpoch &&
+			(plan.sid == gateway.LocalServerID || a.gwMgr.ServerGenFor(plan.sid) == gen)
 		a.BindCreatedAgentSession(bindReq, AgentCreatedSessionBind{
-			Session: out.Session, Index: out.Index, AlreadyAttached: out.Attached,
+			Session: out.Session, Index: out.Index, AlreadyAttached: alreadyAttached,
 			LastSeq: out.LastSeq, PrebuiltOpt: handedOpt, TurnStarted: turnStarted, StartedTurnID: out.TurnID,
 		})
 		if plan.deviceRequirements != nil {

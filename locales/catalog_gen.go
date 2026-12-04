@@ -31478,6 +31478,16 @@ func (msgs Messages) FeedbackSettingsTitle() string {
 	return Catalog.Format(msgs.locale, "feedbackSettingsTitle", nil)
 }
 
+// FeedbackSettingsDesc says "Send bug reports or suggestions with optional diagnostics."
+// in the language the app shows.
+func FeedbackSettingsDesc() string { return In(i18n.Locale()).FeedbackSettingsDesc() }
+
+// FeedbackSettingsDesc says "Send bug reports or suggestions with optional diagnostics."
+// in the language of msgs.
+func (msgs Messages) FeedbackSettingsDesc() string {
+	return Catalog.Format(msgs.locale, "feedbackSettingsDesc", nil)
+}
+
 // FeedbackSettingsCrashReadyDesc says "A recent crash report is ready to send."
 // in the language the app shows.
 func FeedbackSettingsCrashReadyDesc() string {
@@ -41690,6 +41700,16 @@ func MobileTabNodes() string { return In(i18n.Locale()).MobileTabNodes() }
 // in the language of msgs.
 func (msgs Messages) MobileTabNodes() string {
 	return Catalog.Format(msgs.locale, "mobileTabNodes", nil)
+}
+
+// MobileTabUsage says "Usage"
+// in the language the app shows.
+func MobileTabUsage() string { return In(i18n.Locale()).MobileTabUsage() }
+
+// MobileTabUsage says "Usage"
+// in the language of msgs.
+func (msgs Messages) MobileTabUsage() string {
+	return Catalog.Format(msgs.locale, "mobileTabUsage", nil)
 }
 
 // MobileNewTaskOrb says "New Task"

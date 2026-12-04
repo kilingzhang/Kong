@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"kong/internal/agentproto"
-	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/translate"
 )
@@ -201,25 +200,16 @@ func UserOriginalPromptForItem(item ItemSnapshot) string {
 }
 
 // EnsureSettingsDrafts initializes or syncs settings draft fields for target node.
-func (c *Controller) EnsureSettingsDrafts(target string, prefDoc *prefs.TranslationPluginPreferences) {
+func (c *Controller) EnsureSettingsDrafts(target string) {
 	if c == nil || c.host == nil {
 		return
 	}
-	if prefDoc == nil {
-		prefDoc = c.host.Prefs()
-	}
 	nc, ncLoaded := c.host.NodeConfigFor(target)
 	wantBase := strings.TrimSpace(nc.Translation.BaseURL)
-	if wantBase == "" && prefDoc != nil {
-		wantBase = strings.TrimSpace(prefDoc.BaseURL)
-	}
 	if wantBase == "" {
 		wantBase = translate.DefaultBaseURL
 	}
 	wantModel := strings.TrimSpace(nc.Translation.Model)
-	if wantModel == "" && !ncLoaded && prefDoc != nil {
-		wantModel = strings.TrimSpace(prefDoc.Model)
-	}
 
 	c.Mu.Lock()
 	targetChanged := !c.DraftsInitialized || c.DraftsTargetID != target
@@ -256,7 +246,7 @@ func (c *Controller) EnsureSettingsDrafts(target string, prefDoc *prefs.Translat
 			c.HasAPIKey = nc.Translation.HasAPIKey
 		}
 	}
-	prefEnabled := prefDoc != nil && prefDoc.Enabled
+	prefEnabled := c.host.TranslationPrefs(target).Enabled
 	shouldLoadModels := prefEnabled && len(c.TestProbe.Models) == 0 && !c.TestProbe.ModelsLoading &&
 		c.TestProbe.ModelsErr == "" && c.host.RuntimeReady() && c.host.HasControlBackendFor(target)
 	c.Mu.Unlock()

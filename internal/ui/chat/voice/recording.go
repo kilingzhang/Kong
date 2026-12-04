@@ -529,54 +529,53 @@ func (c *Controller) RenderComposerDictationError(ctx *ui.Context, args Dictatio
 	disableMotion := c.host.MotionDisabled(ctx)
 	useTouch := c.host.UseTouchUI(ctx)
 
-	ui.Row(ctx.Key("voice-dictation-err-"+blockID)).FillWidth().Padding(6, 10).Radius(10).Gap(8).AlignItems(ui.Center).
-		Background(p.DangerContainer).Border(0.5, p.Danger.Alpha(0.32)).Children(func() {
-		kit.MicIcon.StandardView(ctx, p.DangerOnContainer).Shrink(0)
-		ui.Text(ctx, msg).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
-
-		errBtnH := float32(24)
-		errBtnR := float32(7)
-		errDismissSz := float32(22)
-		if useTouch {
-			errBtnH = 32
-			errBtnR = errBtnH / 2
-			errDismissSz = 30
-		}
+	stacked := action != "" && kit.NoticeCompactStack(ctx, 0)
+	var banner ui.Element
+	if stacked {
+		banner = ui.Column(ctx.Key("voice-dictation-err-"+blockID)).FillWidth().Padding(6, 7, 6, 10).Gap(6)
+	} else {
+		banner = ui.Row(ctx.Key("voice-dictation-err-"+blockID)).FillWidth().Padding(5, 6, 5, 10).Gap(8).AlignItems(ui.Center)
+	}
+	style := kit.ApplyNoticeSurface(banner, ctx, kit.NoticeSurfaceOpts{
+		Palette: p,
+		BaseBg:  surf.PopoverBg,
+		Tone:    kit.NoticeToneDanger,
+		Radius:  12,
+		Flat:    true,
+	})
+	renderAction := func() {
 		if action == ErrActionRetry {
-			retryBtn := ui.ButtonBase(ctx.Key("voice-err-retry-"+blockID)).
-				Height(errBtnH).Padding(0, 10).Radius(errBtnR).Center().Shrink(0).
-				Background(p.Danger.Alpha(0.18)).Border(0.5, p.Danger.Alpha(0.35)).
-				Label(tx.AgentRetryAction()).Tooltip(tx.AgentRetryAction())
-			if retryBtn.Pressed() {
-				retryBtn.Background(p.Danger.Alpha(0.28))
-			}
-			kit.ApplyTouchPressScale(ctx, retryBtn, 0.94, disableMotion)
-			retryBtn.Children(func() {
-				ui.Text(ctx, tx.AgentRetryAction()).FontSize(11.5).FontWeight(600).TextColor(p.DangerOnContainer).SingleLine()
-			})
-			retryBtn.OnClick(func() {
-				c.host.TouchHapticSelection(ctx)
-				c.StartVoiceDictation(blockID)
+			kit.NoticeActionButton(ctx, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				Key:           "voice-err-retry-" + blockID,
+				Label:         tx.AgentRetryAction(),
+				Tooltip:       tx.AgentRetryAction(),
+				Variant:       kit.NoticeActionDangerTint,
+				DisableMotion: disableMotion,
+				OnClick: func() {
+					c.StartVoiceDictation(blockID)
+				},
 			})
 		} else if action == ErrActionSettings {
-			setBtn := ui.ButtonBase(ctx.Key("voice-err-settings-"+blockID)).
-				Height(errBtnH).Padding(0, 10).Radius(errBtnR).Center().Shrink(0).
-				Background(p.Danger.Alpha(0.18)).Border(0.5, p.Danger.Alpha(0.35)).
-				Label(tx.AgentVoiceOpenSettings()).Tooltip(tx.AgentVoiceOpenSettings())
-			if setBtn.Pressed() {
-				setBtn.Background(p.Danger.Alpha(0.28))
-			}
-			kit.ApplyTouchPressScale(ctx, setBtn, 0.94, disableMotion)
-			setBtn.Children(func() {
-				ui.Text(ctx, tx.AgentVoiceOpenSettings()).FontSize(11.5).FontWeight(600).TextColor(p.DangerOnContainer).SingleLine()
-			})
 			errCode := c.Dictation.ErrorCode
-			setBtn.OnClick(func() {
-				c.host.TouchHapticSelection(ctx)
-				c.OpenVoiceSettings(errCode)
+			kit.NoticeActionButton(ctx, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				Key:           "voice-err-settings-" + blockID,
+				Label:         tx.AgentVoiceOpenSettings(),
+				Tooltip:       tx.AgentVoiceOpenSettings(),
+				Variant:       kit.NoticeActionDangerTint,
+				DisableMotion: disableMotion,
+				OnClick: func() {
+					c.OpenVoiceSettings(errCode)
+				},
 			})
 		}
-
+	}
+	renderDismiss := func() {
+		errDismissSz := float32(22)
+		if useTouch {
+			errDismissSz = 28
+		}
 		dismissBtn := ui.ButtonBase(ctx.Key("voice-err-dismiss-"+blockID)).
 			Size(errDismissSz, errDismissSz).Radius(errDismissSz / 2).Center().Shrink(0).
 			Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
@@ -591,5 +590,20 @@ func (c *Controller) RenderComposerDictationError(ctx *ui.Context, args Dictatio
 			c.host.TouchHapticLight(ctx)
 			c.DismissVoiceError(blockID)
 		})
+	}
+	banner.Children(func() {
+		if !stacked {
+			kit.MicIcon.StandardView(ctx, p.DangerOnContainer).Shrink(0)
+			ui.Text(ctx, msg).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+			renderAction()
+			renderDismiss()
+			return
+		}
+		ui.Row(ctx).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+			kit.MicIcon.StandardView(ctx, p.DangerOnContainer).Shrink(0)
+			ui.Text(ctx, msg).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+			renderDismiss()
+		})
+		ui.Row(ctx).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(renderAction)
 	})
 }

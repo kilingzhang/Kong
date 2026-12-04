@@ -425,6 +425,8 @@ func (s *Service) HandleUpstreamThreadReverted(threadID string) {
 	s.clearActiveTurn(sess.ID)
 	s.clearSessionRuntimeMeta(sess.ID)
 	s.clearSessionTurnDiff(sess.ID)
+	s.invalidatePromptSuggestion(sess.ID)
+	s.resetSessionLiveStreamBuffers(sess.ID)
 	s.emitEvent(agentproto.SessionEvent{
 		Type:      "thread_reverted",
 		SessionID: sess.ID,

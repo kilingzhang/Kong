@@ -558,8 +558,6 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionNatural)
 	a.prefs.Interface.Motion = int(kit.MotionNatural)
-	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Bilingual-Stream-Scroll", h.repoDir)
@@ -613,6 +611,10 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 	if !a.viewport.DockedComposer || pv.Scroll.MaxY <= 60 {
 		t.Fatalf("expected mobile docked composer with overflowing content, docked=%v maxY=%.1f", a.viewport.DockedComposer, pv.Scroll.MaxY)
 	}
+	// Device Phrase Translate settings live in the local node's NodeConfig and
+	// are fetched during client bootstrap, so set them after the first frames.
+	setTestTranslationEnabled(a, true)
+	setTestTranslationReadingMode(a, prefs.TranslationModeBilingual)
 
 	zhChunks := []string{
 		"1. 第一条架构说明阐述了为什么输入事件循环、布局阶段以及帧提交必须在每一个动画时钟周期内保持视口边界完全一致，否则滚动位置会出现滞后与回弹。",
@@ -1043,8 +1045,8 @@ func TestScrollFeelVirtualizationStaleHeightConvergesWithoutFlicker(t *testing.T
 			t.Fatalf("expected positive measured height for turn 12, got %.1f", oldH12)
 		}
 
-		a.prefs.Translation.Enabled = true
-		a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
+		setTestTranslationEnabled(a, true)
+		setTestTranslationReadingMode(a, prefs.TranslationModeBilingual)
 		for range 4 {
 			tt.Frame()
 		}

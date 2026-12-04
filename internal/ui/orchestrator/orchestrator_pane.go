@@ -21,12 +21,10 @@ func (ctrl *Controller) RenderTopStrip(c *ui.Context, args TopStripArgs) {
 	pTone := phaseTone(p, phase)
 	stripBorder := pTone.Alpha(0.32)
 	badgeBg := pTone.Alpha(0.12)
-	iconTone := pTone
 	if !running {
 		pTone = p.Muted
 		stripBorder = p.Border
 		badgeBg = p.Text.Alpha(0.06)
-		iconTone = p.Muted
 	}
 	phaseLabel := SessionStatusLabel(tx, args.ViewStatus, args.SessStatus, args.HasItemsOrEvents, args.MessageCount, orc)
 
@@ -49,45 +47,48 @@ func (ctrl *Controller) RenderTopStrip(c *ui.Context, args TopStripArgs) {
 		roleSummary = tx.SchedOrcRoleSummaryFmt(plannerModel, executorModel)
 	}
 
-	ui.Row(c.Key("orc-top-strip-"+blkID)).FillWidth().Padding(6, 10).Radius(8).Gap(8).
-		Background(p.SurfaceSubtle).Border(0.5, stripBorder).AlignItems(ui.Center).Children(func() {
-		ui.Row(c.Key("orc-strip-phase-"+blkID)).Padding(2, 7).Radius(5).Gap(5).Shrink(0).
+	rowH := kit.NoticeRowHeight(c)
+	strip := ui.Row(c.Key("orc-top-strip-"+blkID)).FillWidth().MinHeight(rowH).
+		Padding(4, 6, 4, 10).Gap(8).AlignItems(ui.Center)
+	style := kit.ApplyNoticeSurface(strip, c, kit.NoticeSurfaceOpts{
+		Palette:    p,
+		CardBorder: stripBorder,
+		BaseBg:     p.SurfaceRaised,
+		Tone:       kit.NoticeToneNeutral,
+		Radius:     rowH / 2,
+	})
+	planIcon := ctrl.host.PlanRunIcon()
+	strip.Children(func() {
+		ui.Row(c.Key("orc-strip-phase-"+blkID)).Padding(2, 8).Radius(10).Gap(5).Shrink(0).
 			Background(badgeBg).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(pTone).Shrink(0)
 			ui.Text(c, phaseLabel).FontSize(11).FontWeight(600).TextColor(pTone).SingleLine()
 		})
 
-		ui.Text(c, roleSummary).FontSize(11.5).FontWeight(500).TextColor(p.Text).
+		ui.Text(c, roleSummary).FontSize(11.5).FontWeight(500).TextColor(style.Text).
 			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 
 		if running && phase == "execute" {
 			stepsLabel := tx.SchedOrcStepsFmt(orc.InvocationsSinceHandoff)
-			ui.Box(c.Key("orc-strip-steps-"+blkID)).Padding(2, 6).Radius(4).Shrink(0).
+			ui.Box(c.Key("orc-strip-steps-"+blkID)).Padding(2, 7).Radius(10).Shrink(0).
 				Background(p.Hover).Children(func() {
 				ui.Text(c, stepsLabel).FontSize(10.5).TextColor(p.Muted).SingleLine()
 			})
 		}
 
-		openBtn := ui.ButtonBase(c.Key("orc-strip-open-"+blkID)).
-			Height(24).Padding(0, 8).Radius(6).Center().Shrink(0).
-			Label(tx.SchedOrcOpenPaneAction()).Tooltip(tx.SchedOrcPaneTitle())
-		if openBtn.Pressed() {
-			openBtn.Background(p.Pressed)
-		} else if openBtn.Hovered() {
-			openBtn.Background(p.Hover)
-		} else {
-			openBtn.Background(p.Text.Alpha(0.04))
-		}
-		openBtn.Border(0.5, p.Border)
-		openBtn.Children(func() {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ctrl.host.PlanRunIcon().StandardView(c, iconTone)
-				ui.Text(c, tx.SchedOrcOpenPaneAction()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
-			})
-		})
-		openBtn.OnClick(func() {
-			ctrl.host.EnsureOrchestratorSplitOpen(blkID, sessID)
-			c.Services().Invalidate()
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			CardBorder:    stripBorder,
+			Key:           "orc-strip-open-" + blkID,
+			Label:         tx.SchedOrcOpenPaneAction(),
+			Tooltip:       tx.SchedOrcPaneTitle(),
+			Variant:       kit.NoticeActionNeutral,
+			LeadingIcon:   &planIcon,
+			DisableMotion: c.Preferences().ReduceMotion,
+			OnClick: func() {
+				ctrl.host.EnsureOrchestratorSplitOpen(blkID, sessID)
+				c.Services().Invalidate()
+			},
 		})
 	})
 }

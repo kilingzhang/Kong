@@ -118,8 +118,13 @@ func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, strin
 	return ""
 }
 func (h *fakeWorkspaceHost) MobileSideChatsFor(string) []agentproto.Session { return nil }
-func (h *fakeWorkspaceHost) MobileToggleAppearance(*ui.Context)         {}
-func (h *fakeWorkspaceHost) SessionPinned(string) bool                  { return false }
+func (h *fakeWorkspaceHost) MobileToggleAppearance(*ui.Context) {}
+func (h *fakeWorkspaceHost) MobileRenderUsageTab(*ui.Context, *ui.Theme, kit.Palette, kit.UIMetrics, float32) {
+}
+func (h *fakeWorkspaceHost) MobileActivateUsageTab()                {}
+func (h *fakeWorkspaceHost) MobileDeactivateUsageTab()              {}
+func (h *fakeWorkspaceHost) MobileScrollUsageTabToTop(bool)         {}
+func (h *fakeWorkspaceHost) SessionPinned(string) bool { return false }
 func (h *fakeWorkspaceHost) ToggleSessionPin(string)                    {}
 func (h *fakeWorkspaceHost) SessionCopyID(string) string                { return "" }
 func (h *fakeWorkspaceHost) RenameSession(string, string)               {}

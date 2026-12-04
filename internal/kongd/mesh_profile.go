@@ -21,9 +21,51 @@ import (
 
 const (
 	meshProfileConfigKey     = "mesh_profile"
+	devicePrefsLegacyKey     = "device_preferences_legacy"
 	workspaceLayoutConfigKey = "workspace_layout"
 	maxWorkspaceLayoutBytes  = 512 * 1024
 )
+
+// captureLegacyDevicePreferencesLocked preserves the raw MeshProfile document
+// that predates per-device screen, notification, shortcut, update, terminal
+// interaction, remote-desktop, and composer-last-project storage. Each client
+// asks for it once through server.bootstrap, adopts the moved values into its
+// own client-preferences.json, and never asks again.
+func (s *Server) captureLegacyDevicePreferencesLocked() {
+	if s.db == nil {
+		return
+	}
+	var existing json.RawMessage
+	if _, ok, err := s.db.GetConfigJSON(devicePrefsLegacyKey, &existing); err == nil && ok && len(existing) > 0 {
+		return
+	}
+	var raw json.RawMessage
+	if _, ok, err := s.db.GetConfigJSON(meshProfileConfigKey, &raw); err != nil || !ok || len(raw) == 0 {
+		return
+	}
+	// sidebar_width left the MeshProfile schema with the per-device pivot, so
+	// its presence identifies a profile written before the split.
+	if bytes.Index(raw, []byte(`"sidebar_width"`)) < 0 {
+		return
+	}
+	_ = s.db.PutConfigJSON(devicePrefsLegacyKey, 1, s.hostID, time.Now().UnixMilli(), raw)
+}
+
+// LegacyDevicePreferencesRaw returns the captured pre-migration MeshProfile
+// snapshot for one-time per-device settings adoption.
+func (s *Server) LegacyDevicePreferencesRaw() json.RawMessage {
+	s.docs.configMu.Lock()
+	defer s.docs.configMu.Unlock()
+	s.captureLegacyDevicePreferencesLocked()
+	if s.db == nil {
+		return nil
+	}
+	var raw json.RawMessage
+	if _, ok, err := s.db.GetConfigJSON(devicePrefsLegacyKey, &raw); err != nil || !ok {
+		return nil
+	}
+	return raw
+}
 
 func canonicalCompactJSON(raw json.RawMessage) ([]byte, error) {
 	var buf bytes.Buffer
@@ -38,6 +80,7 @@ func (s *Server) loadMeshProfileLocked() kongproto.MeshProfile {
 		return s.meshProfile
 	}
 	s.docs.meshProfileLoaded = true
+	s.captureLegacyDevicePreferencesLocked()
 	p := kongproto.DefaultMeshProfile()
 	if s.db != nil {
 		if _, ok, err := s.db.GetConfigJSON(meshProfileConfigKey, &p); err == nil && ok {
@@ -104,19 +147,11 @@ func (s *Server) MeshProfileSnapshot() kongproto.MeshProfile {
 	return s.loadMeshProfileLocked()
 }
 
-func meshSectionContentEqual(a, b any) bool {
-	ab, errA := json.Marshal(a)
-	bb, errB := json.Marshal(b)
-	return errA == nil && errB == nil && bytes.Equal(ab, bb)
-}
-
 func meshProfileContentEqual(a, b kongproto.MeshProfile) bool {
 	a.Revision, b.Revision = 0, 0
 	a.UpdatedAtUnixMs, b.UpdatedAtUnixMs = 0, 0
 	a.OriginHostID, b.OriginHostID = "", ""
 	a.Interface.SidebarSessionGroupsUpdatedAtMs, b.Interface.SidebarSessionGroupsUpdatedAtMs = 0, 0
-	a.Translation.UpdatedAtMs, b.Translation.UpdatedAtMs = 0, 0
-	a.RemoteDesktop.UpdatedAtMs, b.RemoteDesktop.UpdatedAtMs = 0, 0
 	ab, errA := json.Marshal(a)
 	bb, errB := json.Marshal(b)
 	return errA == nil && errB == nil && bytes.Equal(ab, bb)
@@ -129,18 +164,6 @@ func applyMeshProfileCommitMetadata(cur kongproto.MeshProfile, next *kongproto.M
 	next.Interface.SidebarSessionGroupsUpdatedAtMs = cur.Interface.SidebarSessionGroupsUpdatedAtMs
 	if !maps.Equal(cur.Interface.SidebarSessionGroups, next.Interface.SidebarSessionGroups) {
 		next.Interface.SidebarSessionGroupsUpdatedAtMs = max(nowMs, cur.Interface.SidebarSessionGroupsUpdatedAtMs+1)
-	}
-	curTr, nextTr := cur.Translation, next.Translation
-	curTr.UpdatedAtMs, nextTr.UpdatedAtMs = 0, 0
-	next.Translation.UpdatedAtMs = cur.Translation.UpdatedAtMs
-	if !meshSectionContentEqual(curTr, nextTr) {
-		next.Translation.UpdatedAtMs = max(nowMs, cur.Translation.UpdatedAtMs+1)
-	}
-	curRD, nextRD := cur.RemoteDesktop, next.RemoteDesktop
-	curRD.UpdatedAtMs, nextRD.UpdatedAtMs = 0, 0
-	next.RemoteDesktop.UpdatedAtMs = cur.RemoteDesktop.UpdatedAtMs
-	if !meshSectionContentEqual(curRD, nextRD) {
-		next.RemoteDesktop.UpdatedAtMs = max(nowMs, cur.RemoteDesktop.UpdatedAtMs+1)
 	}
 	curIDs := make(map[string]bool, len(cur.Themes.Custom))
 	for _, th := range cur.Themes.Custom {

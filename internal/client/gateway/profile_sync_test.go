@@ -146,10 +146,10 @@ func TestProfileSyncApplyPushAndNodeConfig(t *testing.T) {
 		t.Fatalf("expected initial ApplyServerLive to hydrate profile: loaded=%v applied=%d", ps.Loaded(), host.applied)
 	}
 
-	host.prefs.Developer.MinimalStream = true
+	host.prefs.Interface.FollowUpBehavior = "steer"
 	ps.PushMeshProfileAsync()
-	if ps.Current().Revision != 5 || !ps.Current().Developer.MinimalStream {
-		t.Fatalf("expected inline push to update revision and flag, got %+v", ps.Current())
+	if ps.Current().Revision != 5 || ps.Current().Interface.FollowUpBehavior != "steer" {
+		t.Fatalf("expected inline push to update revision and follow-up behavior, got %+v", ps.Current())
 	}
 
 	var doneNC kongproto.NodeConfig
@@ -338,13 +338,13 @@ func TestProfileSyncOfflineDirtyRecoveryAndNodeConfigSerialization(t *testing.T)
 	ps := NewProfileSync(host)
 	ps.ApplyServerLive(initMP)
 
-	host.prefs.Developer.MinimalStream = true
+	host.prefs.Interface.FollowUpBehavior = "steer"
 	ps.PushMeshProfileAsync()
 	// RPC failed; edit again while offline (`gw = nil`).
 	host.mu.Lock()
 	host.gw = nil
 	host.mu.Unlock()
-	host.prefs.Interface.ShowOnLaunch = false
+	host.prefs.Usage.Metric = "tokens"
 	ps.PushMeshProfileAsync()
 
 	// Reconnect receives a server update (FontSize=19) at Revision=12.
@@ -362,7 +362,7 @@ func TestProfileSyncOfflineDirtyRecoveryAndNodeConfigSerialization(t *testing.T)
 	if len(pushed) != 1 {
 		t.Fatalf("expected FlushPending via ApplyServerLive to push once, got %d", len(pushed))
 	}
-	if !pushed[0].Developer.MinimalStream || pushed[0].Interface.ShowOnLaunch || pushed[0].Interface.FontSize != 19 {
+	if pushed[0].Interface.FollowUpBehavior != "steer" || pushed[0].Usage.Metric != "tokens" || pushed[0].Interface.FontSize != 19 {
 		t.Fatalf("expected reconciled dirty edits + server FontSize=19, got %+v", pushed[0])
 	}
 

@@ -1245,33 +1245,31 @@ func TestConfigMeshSetMultiHopPropagationTimestampsAndNodeAPIKey(t *testing.T) {
 	waitForMeshNodeOnline(t, ctx, cliA, "host:node-b")
 	waitForMeshNodeOnline(t, ctx, cliB, "host:node-c")
 
-	// Update Translation, RemoteDesktop, and custom theme add/delete on A, verify C receives via B!
+	// Update a shared usage preference and a custom theme on A, verify C receives via B!
 	baseA := srvA.MeshProfileSnapshot()
 	req := baseA
-	req.Translation.Enabled = true
-	req.RemoteDesktop.CloseWindowAction = "pip"
+	req.Usage.Metric = "cost"
 	req.Themes.Custom = []kongproto.MeshCustomTheme{{ID: "custom-hop", Data: []byte(`{"id":"custom-hop","name":"Hop"}`)}}
 	var res kongproto.MeshProfile
 	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: req, Base: &baseA}, &res); err != nil {
 		t.Fatalf("config.mesh.set on A: %v", err)
 	}
-	if res.Translation.UpdatedAtMs <= 0 || res.RemoteDesktop.UpdatedAtMs <= 0 {
-		t.Fatalf("expected Translation and RemoteDesktop timestamps stamped, got tr=%d rd=%d",
-			res.Translation.UpdatedAtMs, res.RemoteDesktop.UpdatedAtMs)
+	if res.Usage.Metric != "cost" {
+		t.Fatalf("expected usage metric applied, got %+v", res.Usage)
 	}
 
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		mpC := srvC.MeshProfileSnapshot()
-		if mpC.Translation.Enabled && mpC.RemoteDesktop.CloseWindowAction == "pip" && len(mpC.Themes.Custom) == 1 && mpC.Themes.Custom[0].ID == "custom-hop" {
+		if mpC.Usage.Metric == "cost" && len(mpC.Themes.Custom) == 1 && mpC.Themes.Custom[0].ID == "custom-hop" {
 			break
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
 	mpC := srvC.MeshProfileSnapshot()
-	if !mpC.Translation.Enabled || mpC.RemoteDesktop.CloseWindowAction != "pip" || len(mpC.Themes.Custom) != 1 || mpC.Themes.Custom[0].ID != "custom-hop" {
-		t.Fatalf("multi-hop A->B->C did not propagate update to C: tr=%v rd=%+v custom=%+v",
-			mpC.Translation.Enabled, mpC.RemoteDesktop, mpC.Themes.Custom)
+	if mpC.Usage.Metric != "cost" || len(mpC.Themes.Custom) != 1 || mpC.Themes.Custom[0].ID != "custom-hop" {
+		t.Fatalf("multi-hop A->B->C did not propagate update to C: usage=%+v custom=%+v",
+			mpC.Usage, mpC.Themes.Custom)
 	}
 
 	// Verify config.node.set with Config.Translation.APIKey and ClearAPIKey works cleanly.

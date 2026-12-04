@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"kong/internal/agentproto"
@@ -42,8 +43,10 @@ func (s *Service) acquireManagedProviderSession(
 			if s.hasBackgroundWorkForSession(sessionID, time.Now()) {
 				return nil, errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
 			}
+			existing.markDetached()
 			_ = existing.ps.Close()
 		}
+		detached := &atomic.Bool{}
 		cfg := ProviderSessionConfig{
 			SessionID:            sessionID,
 			ProviderInstanceID:   effProfile.ProviderInstanceID,
@@ -59,6 +62,9 @@ func (s *Service) acquireManagedProviderSession(
 				return s.sessionHasDelegatedWake(sessionID)
 			},
 			OnEvent: func(ev agentproto.SessionEvent) {
+				if detached.Load() {
+					return
+				}
 				if localProvider {
 					ev.SessionID = sessionID
 					s.recordResourceSessionEvent(resourceGroup, ev)
@@ -66,9 +72,15 @@ func (s *Service) acquireManagedProviderSession(
 				s.handleDriverSessionEvent(sessionID, ev)
 			},
 			OnStep: func(step StepEvent) {
+				if detached.Load() {
+					return
+				}
 				s.observeStep(context.Background(), sessionID, step)
 			},
 			OnApproval: func(aCtx context.Context, req ApprovalRequest) (agentproto.RequestDecision, error) {
+				if detached.Load() {
+					return agentproto.RequestDecision{Action: "cancel"}, nil
+				}
 				return s.handleDriverApproval(aCtx, sessionID, req)
 			},
 		}
@@ -86,6 +98,7 @@ func (s *Service) acquireManagedProviderSession(
 		}
 		ps, openErr := drv.OpenSession(s.serviceRunCtx(), cfg)
 		if openErr != nil {
+			detached.Store(true)
 			return nil, openErr
 		}
 		return &managedProviderSession{
@@ -106,6 +119,7 @@ func (s *Service) acquireManagedProviderSession(
 			mcpToken:       mcpToken,
 			toolsSig:       toolsSig,
 			caps:           caps,
+			detached:       detached,
 		}, nil
 	}
 

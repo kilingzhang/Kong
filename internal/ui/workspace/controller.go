@@ -511,6 +511,10 @@ type Host interface {
 	MobileCreateCrossDeviceSession(projectID, branch, engine, prompt string, useWorktree bool) string
 	MobileSideChatsFor(parentSessionID string) []agentproto.Session
 	MobileToggleAppearance(c *ui.Context)
+	MobileRenderUsageTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32)
+	MobileActivateUsageTab()
+	MobileDeactivateUsageTab()
+	MobileScrollUsageTabToTop(disableMotion bool)
 	SessionPinned(sessionID string) bool
 	ToggleSessionPin(sessionID string)
 	SessionCopyID(sessionID string) string

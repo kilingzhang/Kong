@@ -42,20 +42,24 @@ type Runtime struct {
 	Switching          bool
 	SwitchErr          string
 	ProfileSync        *ProfileSync
-	NodeConfigs        map[string]kongproto.NodeConfig
-	Nodes              map[string]*MeshNodeState
-	Hosts              []kongproto.HostRecord
-	HostsHash          string
-	HostsDiags         []string
-	HostsSyncState     uint8 // 0=idle, 1=in-flight, 2=in-flight+pending
-	LocalAgentIndex    agentproto.IndexSnapshot
-	ArchivedLoaded     map[string]bool
-	ArchivedLoading    map[string]bool
-	PairedClients      []kongproto.PairedClientSummary
-	PairedFetchSeq     uint64
-	BootstrapStore     *BootstrapGatewayStore
-	MobileConnector    any
-	ConnectorGatewayID string
+	// NeedLegacyDevicePreferences asks the ingress server once for the raw
+	// pre-migration MeshProfile so this installation can adopt its own copy of
+	// the settings that moved to client-preferences.json.
+	NeedLegacyDevicePreferences bool
+	NodeConfigs                 map[string]kongproto.NodeConfig
+	Nodes                       map[string]*MeshNodeState
+	Hosts                       []kongproto.HostRecord
+	HostsHash                   string
+	HostsDiags                  []string
+	HostsSyncState              uint8 // 0=idle, 1=in-flight, 2=in-flight+pending
+	LocalAgentIndex             agentproto.IndexSnapshot
+	ArchivedLoaded              map[string]bool
+	ArchivedLoading             map[string]bool
+	PairedClients               []kongproto.PairedClientSummary
+	PairedFetchSeq              uint64
+	BootstrapStore              *BootstrapGatewayStore
+	MobileConnector             any
+	ConnectorGatewayID          string
 	// MobileLostRetryGen invalidates pending sparse re-probes once the mobile
 	// gateway reconnects or the connector is replaced.
 	MobileLostRetryGen uint64
@@ -75,6 +79,23 @@ func (g *Manager) BumpStateRev() uint64 {
 		return 0
 	}
 	return g.rt.stateRev.Add(1)
+}
+
+// IngressConnEpoch returns a monotonic counter bumped whenever the active
+// ingress control connection is established or replaced (resetting server-side
+// session subscriptions on the new socket).
+func (g *Manager) IngressConnEpoch() uint64 {
+	if g == nil || g.srv == nil {
+		return 0
+	}
+	return g.srv.ConnLife.ConnEpoch.Load()
+}
+
+func (g *Manager) BumpIngressConnEpoch() uint64 {
+	if g == nil || g.srv == nil {
+		return 0
+	}
+	return g.srv.ConnLife.ConnEpoch.Add(1)
 }
 
 func NewRuntime() Runtime {
@@ -141,6 +162,9 @@ func (g *Manager) SetActiveGateway(gw Client, gatewayID, label, route string, rt
 	g.rt.ActiveGatewayRoute = strings.TrimSpace(route)
 	g.rt.ActiveGatewayRTTMs = rttMs
 	g.rt.Mu.Unlock()
+	if gw != nil {
+		g.BumpIngressConnEpoch()
+	}
 	g.BumpStateRev()
 	if switched {
 		g.profileSync().ResetOnGatewaySwitch()
@@ -299,6 +323,7 @@ func (g *Manager) ApplyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.Boot
 		return
 	}
 	sameEpoch := SameKongdProcessEpoch(g.srv.Status, boot.ServerStatus)
+	g.BumpIngressConnEpoch()
 	g.srv.Connected = true
 	g.srv.ConnLife.Lost = false
 	if cli != nil {
@@ -482,10 +507,7 @@ func (g *Manager) ActiveGatewaySummary() (id, label, route string, rttMs int64, 
 				id = gw.ID
 			}
 		}
-		label = pathfmt.DisplayHostLabel(label)
-		if label == "" || IsGenericClientLabel(label) {
-			label = g.IngressGatewayDisplayLabel()
-		}
+		label = g.IngressGatewayDisplayLabel()
 	} else {
 		label = pathfmt.DisplayHostLabel(label)
 		if label == "" || IsGenericClientLabel(label) {
@@ -530,24 +552,39 @@ func (g *Manager) IngressGatewayDisplayLabel() string {
 	g.rt.Mu.RLock()
 	lbl := pathfmt.DisplayHostLabel(g.rt.ActiveGatewayLabel)
 	g.rt.Mu.RUnlock()
+	if g.srv != nil && g.srv.Connected {
+		if name := hostDisplayName(g.srv.Status.HostLabel, g.srv.Status.Settings.Hostname); name != "" {
+			return name
+		}
+	}
 	if lbl != "" && !IsGenericClientLabel(lbl) {
 		return lbl
 	}
-	if hl := pathfmt.DisplayHostLabel(g.srv.Status.HostLabel); hl != "" && !IsGenericClientLabel(hl) {
-		return hl
-	}
-	if hn := pathfmt.DisplayHostLabel(g.srv.Status.Settings.Hostname); hn != "" && !IsGenericClientLabel(hn) {
-		return hn
-	}
-	g.rt.Mu.RLock()
-	for _, st := range g.rt.Nodes {
-		if st != nil && st.Summary.IsIngress && strings.TrimSpace(st.Summary.Label) != "" {
-			nl := pathfmt.DisplayHostLabel(st.Summary.Label)
-			g.rt.Mu.RUnlock()
-			return nl
+	if g.srv != nil {
+		if name := hostDisplayName(g.srv.Status.HostLabel, g.srv.Status.Settings.Hostname); name != "" {
+			return name
 		}
 	}
+	g.rt.Mu.RLock()
+	var ingress *MeshNodeState
+	ingressKey := ""
+	for key, st := range g.rt.Nodes {
+		if st == nil || !st.Summary.IsIngress {
+			continue
+		}
+		if meshNodeDisplayLabel(st) == "" {
+			continue
+		}
+		if ingress == nil || meshNodeCandidateLess(key, st, ingressKey, ingress) {
+			ingress = st
+			ingressKey = key
+		}
+	}
+	ingressLabel := meshNodeDisplayLabel(ingress)
 	g.rt.Mu.RUnlock()
+	if ingressLabel != "" {
+		return ingressLabel
+	}
 	if gw, ok := g.selectedBootstrapGateway(); ok {
 		if bl := bootstrapGatewayDisplayLabel(gw); bl != "" {
 			return bl
@@ -613,7 +650,7 @@ func (g *Manager) IngressGatewayCandidates(tx locales.Messages) []IngressGateway
 			if n.IsIngress {
 				opts = append(opts, IngressGatewayOption{
 					ID:       pathfmt.FirstNonEmptyString(n.HostID, n.ID, activeID),
-					Label:    pathfmt.DisplayHostLabel(n.Label),
+					Label:    pathfmt.FirstNonEmptyString(n.Label, g.IngressGatewayDisplayLabel()),
 					Subtitle: activeRouteLabel,
 					Active:   true,
 				})
@@ -628,7 +665,7 @@ func (g *Manager) IngressGatewayCandidates(tx locales.Messages) []IngressGateway
 			}
 			opts = append(opts, IngressGatewayOption{
 				ID:       n.ID,
-				Label:    pathfmt.DisplayHostLabel(n.Label),
+				Label:    pathfmt.FirstNonEmptyString(n.Label, g.ServerLabel(n.ID)),
 				Subtitle: sub,
 				Active:   false,
 			})
@@ -638,16 +675,16 @@ func (g *Manager) IngressGatewayCandidates(tx locales.Messages) []IngressGateway
 		store := g.rt.BootstrapStore
 		g.rt.Mu.RUnlock()
 		if store != nil {
-			for _, g := range store.List() {
-				if g.ID == "" {
+			for _, bootstrap := range store.List() {
+				if bootstrap.ID == "" {
 					continue
 				}
-				if hid := strings.ToLower(strings.TrimSpace(g.HostID)); hid != "" && inMeshHostIDs[hid] {
+				if hid := strings.ToLower(strings.TrimSpace(bootstrap.HostID)); hid != "" && inMeshHostIDs[hid] {
 					continue
 				}
 				opts = append(opts, IngressGatewayOption{
-					ID:    g.ID,
-					Label: pathfmt.DisplayHostLabel(g.Label),
+					ID:    bootstrap.ID,
+					Label: pathfmt.FirstNonEmptyString(bootstrapGatewayDisplayLabel(bootstrap), g.host.Msg().DevicesPairedUnnamed()),
 				})
 			}
 		}
@@ -660,19 +697,19 @@ func (g *Manager) IngressGatewayCandidates(tx locales.Messages) []IngressGateway
 	g.rt.Mu.RUnlock()
 	if store != nil {
 		selectedID := store.SelectedGatewayID()
-		for _, g := range store.List() {
-			if g.ID == "" {
+		for _, bootstrap := range store.List() {
+			if bootstrap.ID == "" {
 				continue
 			}
-			isActive := (activeID != "" && (strings.EqualFold(g.ID, activeID) || (g.HostID != "" && strings.EqualFold(g.HostID, activeID)))) ||
-				(activeID == "" && selectedID != "" && strings.EqualFold(g.ID, selectedID))
+			isActive := (activeID != "" && (strings.EqualFold(bootstrap.ID, activeID) || (bootstrap.HostID != "" && strings.EqualFold(bootstrap.HostID, activeID)))) ||
+				(activeID == "" && selectedID != "" && strings.EqualFold(bootstrap.ID, selectedID))
 			sub := ""
 			if isActive {
 				sub = activeRouteLabel
 			}
 			opts = append(opts, IngressGatewayOption{
-				ID:       g.ID,
-				Label:    pathfmt.DisplayHostLabel(g.Label),
+				ID:       bootstrap.ID,
+				Label:    pathfmt.FirstNonEmptyString(bootstrapGatewayDisplayLabel(bootstrap), g.host.Msg().DevicesPairedUnnamed()),
 				Subtitle: sub,
 				Active:   isActive,
 			})
@@ -827,23 +864,45 @@ func (g *Manager) MeshNodesSnapshot() []kongrpc.MeshNodeSummary {
 	if g == nil {
 		return nil
 	}
+	type entry struct {
+		key     string
+		summary kongrpc.MeshNodeSummary
+	}
 	g.rt.Mu.RLock()
-	out := make([]kongrpc.MeshNodeSummary, 0, len(g.rt.Nodes))
-	for _, st := range g.rt.Nodes {
+	entries := make([]entry, 0, len(g.rt.Nodes))
+	for key, st := range g.rt.Nodes {
 		if st != nil && st.InMesh {
-			out = append(out, st.Summary)
+			summary := st.Summary
+			summary.Label = meshNodeDisplayLabel(st)
+			entries = append(entries, entry{key: key, summary: summary})
 		}
 	}
 	g.rt.Mu.RUnlock()
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].IsIngress != out[j].IsIngress {
-			return out[i].IsIngress
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		if a.summary.IsIngress != b.summary.IsIngress {
+			return a.summary.IsIngress
 		}
-		if out[i].Online != out[j].Online {
-			return out[i].Online
+		aKey := strings.ToLower(strings.TrimSpace(pathfmt.FirstNonEmptyString(a.summary.HostID, a.summary.ID, a.key)))
+		bKey := strings.ToLower(strings.TrimSpace(pathfmt.FirstNonEmptyString(b.summary.HostID, b.summary.ID, b.key)))
+		if aKey != bKey {
+			return aKey < bKey
 		}
-		return strings.ToLower(out[i].Label) < strings.ToLower(out[j].Label)
+		if a.summary.HostID != b.summary.HostID {
+			return strings.ToLower(a.summary.HostID) < strings.ToLower(b.summary.HostID)
+		}
+		if a.summary.ID != b.summary.ID {
+			return strings.ToLower(a.summary.ID) < strings.ToLower(b.summary.ID)
+		}
+		if a.summary.Label != b.summary.Label {
+			return strings.ToLower(a.summary.Label) < strings.ToLower(b.summary.Label)
+		}
+		return a.key < b.key
 	})
+	out := make([]kongrpc.MeshNodeSummary, len(entries))
+	for i, entry := range entries {
+		out[i] = entry.summary
+	}
 	return out
 }
 

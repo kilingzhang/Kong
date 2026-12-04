@@ -363,14 +363,14 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 		}
 		return ui.Element{}, false, nil
 	}
-	displayText := a.Host.Translation().UserBubbleDisplayText(TranslationItemSnapshot(item))
+	displayText := a.Host.Translation().UserBubbleDisplayText(a.TranslationSnapshotForBlock(location.BlockID, item))
 	if refs := CollectAgentPromptReferences(displayText); len(refs) > 0 {
 		a.renderAgentUserCitationBody(c, agentCitationCardArgs{
 			P: p, Tones: tones, Tx: tx,
 			BlockID: location.BlockID, Key: itemKey, Text: displayText,
 			refs: refs, Item: item, sidebarPreview: sidebarPreview,
 		})
-		a.Host.Translation().RenderUserSubtext(c, tones.Tertiary, tx.ChatTransEnglishPrefix(), TranslationItemSnapshot(item), sidebarPreview)
+		a.Host.Translation().RenderUserSubtext(c, tones.Tertiary, tx.ChatTransEnglishPrefix(), a.TranslationSnapshotForBlock(location.BlockID, item), sidebarPreview)
 		return ui.Element{}, false, nil
 	}
 	fontSize := a.Host.ContentFontSize()
@@ -384,7 +384,7 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 		if sidebarPreview {
 			prose.SingleLine().Ellipsis("…")
 		}
-		a.Host.Translation().RenderUserSubtext(c, tones.Tertiary, tx.ChatTransEnglishPrefix(), TranslationItemSnapshot(item), sidebarPreview)
+		a.Host.Translation().RenderUserSubtext(c, tones.Tertiary, tx.ChatTransEnglishPrefix(), a.TranslationSnapshotForBlock(location.BlockID, item), sidebarPreview)
 		return ui.Element{}, false, nil
 	}
 	maxLines := agentUserBubbleMaxLines(fontSize, lineHeight)
@@ -452,6 +452,6 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 			a.renderAgentUserMessageToggle(c, tones, p, tx, sv, item, false)
 		}
 	}
-	a.Host.Translation().RenderUserSubtext(c, tones.Tertiary, tx.ChatTransEnglishPrefix(), TranslationItemSnapshot(item), sidebarPreview)
+	a.Host.Translation().RenderUserSubtext(c, tones.Tertiary, tx.ChatTransEnglishPrefix(), a.TranslationSnapshotForBlock(location.BlockID, item), sidebarPreview)
 	return measureEl, hasMeasure, recordOverflow
 }

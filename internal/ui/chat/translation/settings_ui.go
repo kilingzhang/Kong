@@ -53,9 +53,9 @@ func ReadingModeLabel(tx locales.Messages, mode string) string {
 func (c *Controller) RenderSummaryRow(ctx *ui.Context, p kit.Palette) {
 	tx := c.host.Tx(ctx)
 	target := c.host.EffectiveSettingsTarget()
-	tp := c.host.Prefs()
+	tp := c.PrefsForServer(target)
 	isLocal := target == localServerID
-	c.EnsureSettingsDrafts(target, tp)
+	c.EnsureSettingsDrafts(target)
 
 	c.Mu.Lock()
 	modelsLen := len(c.TestProbe.Models)
@@ -73,9 +73,9 @@ func (c *Controller) RenderSummaryRow(ctx *ui.Context, p kit.Palette) {
 			enabledVal := tp.Enabled
 			sw := kit.SettingsSwitchKeyed(ctx.Key("ext-enable-sw-translation"), &enabledVal).Label(tx.ExtPluginEnable())
 			sw.OnChange(func() {
-				tp.Enabled = enabledVal
-				tp.Normalize()
-				c.host.PreferencesChanged()
+				c.CommitPluginConfig(target, func(tr *kongproto.NodeTranslationServiceConfig) {
+					tr.Plugin.Enabled = enabledVal
+				})
 				if isLocal && enabledVal && modelsLen == 0 && c.host.RuntimeReady() {
 					c.RefreshModelsAsync()
 				}
@@ -106,10 +106,10 @@ func (c *Controller) RenderSettingsMainCard(ctx *ui.Context, p kit.Palette, _ ui
 	tx := c.host.Tx(ctx)
 	t := ctx.Theme()
 	target := c.host.EffectiveSettingsTarget()
-	tp := c.host.Prefs()
+	tp := c.PrefsForServer(target)
 	nc, _ := c.host.NodeConfigFor(target)
 	nodeTrans := nc.Translation
-	c.EnsureSettingsDrafts(target, tp)
+	c.EnsureSettingsDrafts(target)
 
 	c.Mu.Lock()
 	st := settingsCardState{
@@ -139,7 +139,7 @@ func (c *Controller) RenderSettingsMainCard(ctx *ui.Context, p kit.Palette, _ ui
 	})
 }
 
-func (c *Controller) renderMainCardHeader(ctx *ui.Context, p kit.Palette, t *ui.Theme, tx locales.Messages, tp *prefs.TranslationPluginPreferences, st settingsCardState) {
+func (c *Controller) renderMainCardHeader(ctx *ui.Context, p kit.Palette, t *ui.Theme, tx locales.Messages, tp prefs.TranslationPluginPreferences, st settingsCardState) {
 	ui.Row(ctx.Key("ext-bundle-hdr-translation")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Column(ctx).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			ui.Row(ctx).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
@@ -153,9 +153,9 @@ func (c *Controller) renderMainCardHeader(ctx *ui.Context, p kit.Palette, t *ui.
 		enabledVal := tp.Enabled
 		sw := kit.SettingsSwitchKeyed(ctx.Key("ext-enable-sw-translation"), &enabledVal).Label(tx.ExtPluginEnable())
 		sw.OnChange(func() {
-			tp.Enabled = enabledVal
-			tp.Normalize()
-			c.host.PreferencesChanged()
+			c.CommitPluginConfig(st.target, func(tr *kongproto.NodeTranslationServiceConfig) {
+				tr.Plugin.Enabled = enabledVal
+			})
 			if enabledVal && len(st.models) == 0 && c.host.RuntimeReady() && st.nodeOnline {
 				c.RefreshModelsAsync()
 			}
@@ -331,7 +331,7 @@ func (c *Controller) RenderSettingsAdvancedCard(ctx *ui.Context, p kit.Palette, 
 	tx := c.host.Tx(ctx)
 	t := ctx.Theme()
 	target := c.host.EffectiveSettingsTarget()
-	tp := c.host.Prefs()
+	tp := c.PrefsForServer(target)
 	nodeOnline := c.host.HasControlBackendFor(target)
 	c.Mu.Lock()
 	cacheState := c.CacheState
@@ -350,7 +350,7 @@ func (c *Controller) RenderSettingsAdvancedCard(ctx *ui.Context, p kit.Palette, 
 				ui.Text(ctx, tx.ExtTransAgentsLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
 				ui.Text(ctx, tx.ExtTransAgentsDesc()).FontSize(11.5).TextColor(p.Muted)
 			})
-			c.RenderAgentsMultiSelect(ctx, t, p, tx, tp)
+			c.RenderAgentsMultiSelect(ctx, t, p, tx, tp, target)
 		})
 
 		ui.Row(ctx.Key("ext-trans-mode-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -365,9 +365,9 @@ func (c *Controller) RenderSettingsAdvancedCard(ctx *ui.Context, p kit.Palette, 
 				{Value: prefs.TranslationModeEnglish, Label: tx.ExtTransModeEnglish()},
 			})
 			sel.OnChange(func() {
-				tp.ReadingMode = modeSel
-				tp.Normalize()
-				c.host.PreferencesChanged()
+				c.CommitPluginConfig(target, func(tr *kongproto.NodeTranslationServiceConfig) {
+					tr.Plugin.ReadingMode = modeSel
+				})
 				c.host.InvalidateAllWindows()
 			})
 		})
@@ -380,8 +380,9 @@ func (c *Controller) RenderSettingsAdvancedCard(ctx *ui.Context, p kit.Palette, 
 			learnVal := tp.LearningEnabled
 			sw := kit.SettingsSwitchKeyed(ctx.Key("ext-trans-learn-sw"), &learnVal).Label(tx.ExtTransLearningLabel())
 			sw.OnChange(func() {
-				tp.LearningEnabled = learnVal
-				c.host.PreferencesChanged()
+				c.CommitPluginConfig(target, func(tr *kongproto.NodeTranslationServiceConfig) {
+					tr.Plugin.LearningEnabled = learnVal
+				})
 				c.host.InvalidateAllWindows()
 			})
 		})
@@ -443,9 +444,9 @@ func agentsSummaryLabel(tx locales.Messages, tp *prefs.TranslationPluginPreferen
 }
 
 // RenderAgentsMultiSelect renders the agent-filter multi-select button and popup/sheet.
-func (c *Controller) RenderAgentsMultiSelect(ctx *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, tp *prefs.TranslationPluginPreferences) {
+func (c *Controller) RenderAgentsMultiSelect(ctx *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, tp prefs.TranslationPluginPreferences, serverID string) {
 	_, _, _, _, selectedColor, _, segmentColor, popupColor := kit.SettingsSurfacesFor(t)
-	summary, enabledCount := agentsSummaryLabel(tx, tp)
+	summary, enabledCount := agentsSummaryLabel(tx, &tp)
 
 	ctrlH := kit.WorkspaceControlSize(ctx, 26)
 	radius := float32(7)
@@ -481,6 +482,7 @@ func (c *Controller) RenderAgentsMultiSelect(ctx *ui.Context, t *ui.Theme, p kit
 			p:             p,
 			tx:            tx,
 			tp:            tp,
+			serverID:      serverID,
 			selectedColor: selectedColor,
 			enabledCount:  enabledCount,
 			touch:         touch,
@@ -524,21 +526,22 @@ type agentsMultiSelectItemsOpts struct {
 	t             *ui.Theme
 	p             kit.Palette
 	tx            locales.Messages
-	tp            *prefs.TranslationPluginPreferences
+	tp            prefs.TranslationPluginPreferences
+	serverID      string
 	selectedColor ui.Color
 	enabledCount  int
 	touch         bool
 }
 
 func (c *Controller) renderAgentsMultiSelectItems(ctx *ui.Context, o agentsMultiSelectItemsOpts) {
-	t, p, tx, tp, selectedColor, enabledCount, touch := o.t, o.p, o.tx, o.tp, o.selectedColor, o.enabledCount, o.touch
+	t, p, tx, tp, serverID, selectedColor, enabledCount, touch := o.t, o.p, o.tx, o.tp, o.serverID, o.selectedColor, o.enabledCount, o.touch
 	rowH, rowPadV, rowPadH, itemFont := kit.WorkspaceControlSize(ctx, 26), float32(0), float32(8), float32(12.5)
 	if touch {
 		rowH, rowPadV, rowPadH, itemFont = 44, 6, 12, 14
 	}
 	for _, eng := range AgentEngines {
 		engineID := eng
-		active := agentActiveInPrefs(tp, engineID)
+		active := agentActiveInPrefs(&tp, engineID)
 		label := EngineDisplayLabel(engineID)
 		row := ui.ButtonBase(ctx.Key("ext-trans-agent-"+engineID)).
 			FillWidth().MinHeight(rowH).Padding(rowPadV, rowPadH).Gap(8).Radius(6).
@@ -564,7 +567,7 @@ func (c *Controller) renderAgentsMultiSelectItems(ctx *ui.Context, o agentsMulti
 		})
 		row.OnClick(func() {
 			kit.PlayTouchHapticSelection(ctx)
-			c.SetAgentOverride(engineID, !active)
+			c.SetAgentOverride(serverID, engineID, !active)
 		})
 	}
 	ui.Box(ctx).FillWidth().Height(0.5).Margin(3, 4).Background(t.Text.Alpha(.10))
@@ -587,7 +590,7 @@ func (c *Controller) renderAgentsMultiSelectItems(ctx *ui.Context, o agentsMulti
 			}
 			ui.Text(ctx, tx.ExtTransAgentsSelectAll()).FontSize(11.5).FontWeight(500).TextColor(col).SingleLine()
 		})
-		selAll.OnClick(func() { c.SetAllAgentOverrides(true) })
+		selAll.OnClick(func() { c.SetAllAgentOverrides(serverID, true) })
 
 		noneDisabled := enabledCount == 0
 		clrAll := ui.ButtonBase(ctx.Key("ext-trans-agents-clear")).
@@ -607,7 +610,7 @@ func (c *Controller) renderAgentsMultiSelectItems(ctx *ui.Context, o agentsMulti
 			}
 			ui.Text(ctx, tx.ExtTransAgentsClearAll()).FontSize(11.5).FontWeight(500).TextColor(col).SingleLine()
 		})
-		clrAll.OnClick(func() { c.SetAllAgentOverrides(false) })
+		clrAll.OnClick(func() { c.SetAllAgentOverrides(serverID, false) })
 	})
 }
 
@@ -630,45 +633,80 @@ func (c *Controller) RenderComposerErrorBar(ctx *ui.Context, opts ComposerErrorB
 	if c == nil || c.host == nil || ps == nil || ps.Err == "" {
 		return
 	}
-	tp := c.host.Prefs()
-	if tp == nil || !tp.Enabled {
+	tp := c.PrefsForSession(sessionID)
+	if !tp.Enabled {
 		return
 	}
 	if sessionID != "" && c.host.IsSubagentOrSwarmSession(sessionID) {
 		return
 	}
-	ui.Row(ctx.Key("trans-input-err-"+blockID)).FillWidth().Padding(7, 10).Radius(8).
-		Background(p.Danger.Alpha(0.10)).Border(0.5, p.Danger.Alpha(0.30)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Text(ctx, tx.ChatTransInputFailedFmt(ps.Err)).FontSize(11.5).TextColor(p.Danger).Grow(1).MinWidth(140).Selectable()
-		retryBtn := ui.ButtonBase(ctx.Key("trans-input-retry-"+blockID)).Height(24).Padding(0, 9).Radius(6).Center().
-			Background(p.SurfaceRaised).Border(0.5, p.Danger.Alpha(0.35)).Label(tx.ChatTransRetry())
-		retryBtn.Children(func() {
-			ui.Text(ctx, tx.ChatTransRetry()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
+	disableMotion := c.host.MotionDisabled(ctx)
+	stacked := kit.NoticeCompactStack(ctx, 0)
+	var banner ui.Element
+	if stacked {
+		banner = ui.Column(ctx.Key("trans-input-err-"+blockID)).FillWidth().Padding(6, 8, 7, 12).Gap(6)
+	} else {
+		banner = ui.Row(ctx.Key("trans-input-err-"+blockID)).FillWidth().MinHeight(kit.NoticeRowHeight(ctx)).Padding(6, 8, 6, 12).Gap(8).AlignItems(ui.Center)
+	}
+	style := kit.ApplyNoticeSurface(banner, ctx, kit.NoticeSurfaceOpts{
+		Palette:    p,
+		CardBorder: cardBorder,
+		BaseBg:     p.SurfaceRaised,
+		Tone:       kit.NoticeToneDanger,
+		Radius:     16,
+	})
+	renderActions := func() {
+		kit.NoticeActionButton(ctx, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			CardBorder:    cardBorder,
+			Key:           "trans-input-retry-" + blockID,
+			Label:         tx.ChatTransRetry(),
+			Variant:       kit.NoticeActionDangerTint,
+			DisableMotion: disableMotion,
+			OnClick: func() {
+				d := draft
+				if strings.TrimSpace(d) == "" {
+					d = ps.FailedDraft
+				}
+				c.host.SubmitOrSteer(blockID, d, ps.FailedSteer, false)
+			},
 		})
-		retryBtn.OnClick(func() {
-			d := draft
-			if strings.TrimSpace(d) == "" {
-				d = ps.FailedDraft
-			}
-			c.host.SubmitOrSteer(blockID, d, ps.FailedSteer, false)
+		kit.NoticeActionButton(ctx, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			CardBorder:    cardBorder,
+			Key:           "trans-input-skip-" + blockID,
+			Label:         tx.ChatTransSkipAndSend(),
+			Variant:       kit.NoticeActionNeutral,
+			DisableMotion: disableMotion,
+			OnClick: func() {
+				d := draft
+				if strings.TrimSpace(d) == "" {
+					d = ps.FailedDraft
+				}
+				ps.Err = ""
+				ps.FailedDraft = ""
+				c.host.SubmitOrSteer(blockID, d, ps.FailedSteer, true)
+			},
 		})
-
-		skipBtn := ui.ButtonBase(ctx.Key("trans-input-skip-"+blockID)).Height(24).Padding(0, 9).Radius(6).Center().
-			Background(p.SurfaceSubtle).Border(0.5, cardBorder).Label(tx.ChatTransSkipAndSend())
-		skipBtn.Children(func() {
-			ui.Text(ctx, tx.ChatTransSkipAndSend()).FontSize(11).TextColor(secondary).SingleLine()
-		})
-		skipBtn.OnClick(func() {
-			d := draft
-			if strings.TrimSpace(d) == "" {
-				d = ps.FailedDraft
-			}
+	}
+	renderClose := func() {
+		kit.NoticeCloseButton(ctx, p, tx.AgentDismissNotice(), secondary, func() {
 			ps.Err = ""
-			ps.FailedDraft = ""
-			c.host.SubmitOrSteer(blockID, d, ps.FailedSteer, true)
 		})
-		kit.NoticeCloseButton(ctx, p, tx.AgentDismissNotice(), p.Danger, func() {
-			ps.Err = ""
+	}
+	banner.Children(func() {
+		if !stacked {
+			kit.StatusErrorIcon.StandardView(ctx, p.Danger).Shrink(0)
+			ui.Text(ctx, tx.ChatTransInputFailedFmt(ps.Err)).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+			renderActions()
+			renderClose()
+			return
+		}
+		ui.Row(ctx).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+			kit.StatusErrorIcon.StandardView(ctx, p.Danger).Shrink(0)
+			ui.Text(ctx, tx.ChatTransInputFailedFmt(ps.Err)).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+			renderClose()
 		})
+		ui.Row(ctx).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(renderActions)
 	})
 }

@@ -481,7 +481,7 @@ func aggregatePlatformAvailability(hosts []kongproto.HostSummary, platform kongp
 }
 
 func (ctrl *Controller) renderPickerWarnings(c *ui.Context, args panelArgs, hostLabelByID map[string]string) {
-	t, p, tx, surfID, sid, st := args.t, args.p, args.tx, args.surfID, args.sid, args.st
+	t, p, tones, surf, tx, surfID, sid, st := args.t, args.p, args.tones, args.surf, args.tx, args.surfID, args.sid, args.st
 	for _, h := range st.state.Hosts {
 		hs := st.state.HostStatuses[h.ID]
 		inc := incompletePlatforms(hs)
@@ -490,6 +490,9 @@ func (ctrl *Controller) renderPickerWarnings(c *ui.Context, args panelArgs, host
 		}
 		hostID := h.ID
 		hostLbl := hostLabelByID[h.ID]
+		if hostLbl == "" {
+			hostLbl = tx.DevicesPairedUnnamed()
+		}
 		detail := hs.Detail
 		var names []string
 		for _, pl := range inc {
@@ -499,65 +502,93 @@ func (ctrl *Controller) renderPickerWarnings(c *ui.Context, args panelArgs, host
 				names = append(names, "Android")
 			}
 		}
-		ui.Column(c.Key("dev-warn-"+hostID)).FillWidth().Padding(10).Radius(9).Gap(6).
-			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.35)).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		disableMotion := ctrl.host.MotionDisabled(c)
+		warnCard := ui.Column(c.Key("dev-warn-"+hostID)).FillWidth().Padding(7, 8, 7, 10).Gap(6)
+		warnStyle := kit.ApplyNoticeSurface(warnCard, c, kit.NoticeSurfaceOpts{
+			Palette:    p,
+			CardBorder: surf.PopoverBorder,
+			BaseBg:     surf.PopoverBg,
+			Tone:       kit.NoticeToneWarning,
+			Radius:     12,
+			Flat:       true,
+		})
+		warnCard.Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 				kit.StatusErrorIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
 				ui.Text(c, tx.DevDiscoveryIncompleteFmt(hostLbl, strings.Join(names, ", "))).
-					FontSize(12).FontWeight(500).TextColor(p.WarningOnContainer).Grow(1)
-				if detail != "" {
-					detBtn := ui.ButtonBase(c.Key("dev-warn-det-"+hostID)).Height(22).Padding(0, 7).Radius(5).Center().
-						Label(tx.DevWarningDetails()).Background(p.WarningOnContainer.Alpha(0.12))
-					detBtn.Children(func() {
-						ui.Text(c, tx.DevWarningDetails()).FontSize(11).TextColor(p.WarningOnContainer).SingleLine()
-					})
-					detBtn.OnClick(func() {
-						if st.warnPopoverID == hostID {
-							st.warnPopoverID = ""
-						} else {
-							st.warnPopoverID = hostID
-						}
-						ctrl.host.InvalidateAllWindows()
-					})
-				}
-				retBtn := ui.ButtonBase(c.Key("dev-warn-retry-"+hostID)).Height(22).Padding(0, 7).Radius(5).Center().
-					Label(tx.DevRetry()).Background(p.WarningOnContainer.Alpha(0.14))
-				retBtn.Children(func() {
-					ui.Text(c, tx.DevRetry()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
-				})
-				retBtn.OnClick(func() {
-					ctrl.refreshListAsync(sid, kongproto.ListInput{RetryHostID: hostID})
-				})
-				disBtn := ui.ButtonBase(c.Key("dev-warn-dismiss-"+hostID)).Size(20, 20).Radius(5).Center().
-					Label(tx.DevDismiss())
-				disBtn.Children(func() { kit.CloseIcon.ActionView(c, p.WarningOnContainer) })
-				disBtn.OnClick(func() {
+					FontSize(12).FontWeight(500).TextColor(warnStyle.Text).Grow(1).MinWidth(0)
+				kit.NoticeCloseButton(c, p, tx.DevDismiss(), tones.Secondary, func() {
 					st.dismissedWarn[hostID] = detail
 					ctrl.host.InvalidateAllWindows()
 				})
 			})
+			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(func() {
+				if detail != "" {
+					kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+						Palette:       p,
+						CardBorder:    surf.PopoverBorder,
+						Key:           "dev-warn-det-" + hostID,
+						Label:         tx.DevWarningDetails(),
+						Variant:       kit.NoticeActionNeutral,
+						DisableMotion: disableMotion,
+						OnClick: func() {
+							if st.warnPopoverID == hostID {
+								st.warnPopoverID = ""
+							} else {
+								st.warnPopoverID = hostID
+							}
+							ctrl.host.InvalidateAllWindows()
+						},
+					})
+				}
+				kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+					Palette:       p,
+					CardBorder:    surf.PopoverBorder,
+					Key:           "dev-warn-retry-" + hostID,
+					Label:         tx.DevRetry(),
+					Variant:       kit.NoticeActionWarningTint,
+					DisableMotion: disableMotion,
+					OnClick: func() {
+						ctrl.refreshListAsync(sid, kongproto.ListInput{RetryHostID: hostID})
+					},
+				})
+			})
 			if st.warnPopoverID == hostID && detail != "" {
-				ui.Text(c, detail).FontSize(11).TextColor(p.WarningOnContainer.Alpha(0.9)).Selectable()
+				ui.Text(c, detail).FontSize(11).TextColor(warnStyle.Text.Alpha(0.9)).Selectable()
 			}
 		})
 	}
 
 	for _, bd := range st.state.BootingDevices {
-		ui.Row(c.Key("dev-booting-"+bd.HostID+"-"+bd.ID)).FillWidth().Padding(9, 12).Radius(9).Gap(8).
-			AlignItems(ui.Center).Background(p.AccentContainer.Alpha(0.65)).Children(func() {
-			kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, ctrl.host.MotionDisabled(c))
-			ui.Text(c, tx.DevBootingFmt(bd.Name)).FontSize(12).TextColor(p.AccentOnContainer).Grow(1)
+		bootRow := ui.Row(c.Key("dev-booting-"+bd.HostID+"-"+bd.ID)).FillWidth().Padding(7, 10).Gap(8).AlignItems(ui.Center)
+		bootStyle := kit.ApplyNoticeSurface(bootRow, c, kit.NoticeSurfaceOpts{
+			Palette:    p,
+			CardBorder: surf.PopoverBorder,
+			BaseBg:     surf.PopoverBg,
+			Tone:       kit.NoticeToneAccent,
+			Radius:     12,
+			Flat:       true,
+		})
+		bootRow.Children(func() {
+			kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, ctrl.host.MotionDisabled(c))
+			ui.Text(c, tx.DevBootingFmt(bd.Name)).FontSize(12).FontWeight(500).TextColor(bootStyle.Text).Grow(1).MinWidth(0)
 		})
 	}
 
 	if st.opErr != "" {
-		ui.Row(c.Key("dev-operr-"+surfID)).FillWidth().Padding(9, 11).Radius(9).Gap(8).
-			AlignItems(ui.Center).Background(p.DangerContainer).Children(func() {
+		errRow := ui.Row(c.Key("dev-operr-"+surfID)).FillWidth().Padding(7, 8, 7, 10).Gap(8).AlignItems(ui.Center)
+		errStyle := kit.ApplyNoticeSurface(errRow, c, kit.NoticeSurfaceOpts{
+			Palette:    p,
+			CardBorder: surf.PopoverBorder,
+			BaseBg:     surf.PopoverBg,
+			Tone:       kit.NoticeToneDanger,
+			Radius:     12,
+			Flat:       true,
+		})
+		errRow.Children(func() {
 			kit.StatusErrorIcon.StandardView(c, p.DangerOnContainer).Shrink(0)
-			ui.Text(c, st.opErr).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).Selectable()
-			disBtn := ui.ButtonBase(c.Key("dev-operr-close-"+surfID)).Size(20, 20).Radius(5).Center().Label(tx.DevDismiss())
-			disBtn.Children(func() { kit.CloseIcon.ActionView(c, p.DangerOnContainer) })
-			disBtn.OnClick(func() {
+			ui.Text(c, st.opErr).FontSize(11.5).TextColor(errStyle.Text).Grow(1).MinWidth(0).Selectable()
+			kit.NoticeCloseButton(c, p, tx.DevDismiss(), tones.Secondary, func() {
 				st.opErr = ""
 				ctrl.host.InvalidateAllWindows()
 			})
@@ -581,7 +612,7 @@ func (ctrl *Controller) renderPickerGroup(
 			pending := st.pendingDeviceID == devKey
 			hostLbl := hostLabelByID[dev.HostID]
 			if hostLbl == "" {
-				hostLbl = dev.HostID
+				hostLbl = tx.DevicesPairedUnnamed()
 			}
 			stateLbl := tx.DevStateStopped()
 			if dev.Booted {

@@ -1,10 +1,12 @@
 package translation
 
 import (
+	"maps"
 	"strings"
 
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	"kong/internal/kongproto"
 )
 
 func scopedSessionKey(sessionID string) string {
@@ -14,6 +16,26 @@ func scopedSessionKey(sessionID string) string {
 	}
 	_, rawID := splitServerEntityID(sid)
 	return strings.TrimSpace(rawID)
+}
+
+// sessionServerID resolves the node that owns sessionID. Sessions without a
+// server qualifier belong to the local node.
+func sessionServerID(sessionID string) string {
+	sid, _ := splitServerEntityID(sessionID)
+	return sid
+}
+
+// PrefsForServer returns one device's Phrase Translate settings.
+func (c *Controller) PrefsForServer(serverID string) prefs.TranslationPluginPreferences {
+	if c == nil || c.host == nil {
+		return prefs.DefaultTranslationPluginPreferences()
+	}
+	return c.host.TranslationPrefs(serverID)
+}
+
+// PrefsForSession returns the settings of the device that hosts sessionID.
+func (c *Controller) PrefsForSession(sessionID string) prefs.TranslationPluginPreferences {
+	return c.PrefsForServer(sessionServerID(sessionID))
 }
 
 func lookupSessionOverride(overrides map[string]bool, sessionID string) (bool, bool) {
@@ -68,8 +90,8 @@ func (c *Controller) EnabledFor(sessionID, engine string) bool {
 	if c == nil || c.host == nil {
 		return false
 	}
-	tp := c.host.Prefs()
-	if tp == nil || !tp.Enabled {
+	tp := c.PrefsForSession(sessionID)
+	if !tp.Enabled {
 		return false
 	}
 	if v, ok := lookupSessionOverride(tp.SessionOverrides, sessionID); ok {
@@ -88,8 +110,8 @@ func (c *Controller) ScopeSource(sessionID, engine string) string {
 	if c == nil || c.host == nil {
 		return "off"
 	}
-	tp := c.host.Prefs()
-	if tp == nil || !tp.Enabled {
+	tp := c.PrefsForSession(sessionID)
+	if !tp.Enabled {
 		return "off"
 	}
 	if _, ok := lookupSessionOverride(tp.SessionOverrides, sessionID); ok {
@@ -103,15 +125,12 @@ func (c *Controller) ScopeSource(sessionID, engine string) string {
 	return "global"
 }
 
-// AgentEnabled reports the default/override enabled state for engine.
-func (c *Controller) AgentEnabled(engine string) bool {
+// AgentEnabled reports the default/override enabled state for engine on serverID.
+func (c *Controller) AgentEnabled(serverID, engine string) bool {
 	if c == nil || c.host == nil {
 		return true
 	}
-	tp := c.host.Prefs()
-	if tp == nil {
-		return true
-	}
+	tp := c.PrefsForServer(serverID)
 	if eng := agentproto.NormalizeEngine(engine); eng != "" && len(tp.AgentOverrides) > 0 {
 		if v, ok := tp.AgentOverrides[eng]; ok {
 			return v
@@ -120,28 +139,32 @@ func (c *Controller) AgentEnabled(engine string) bool {
 	return tp.DefaultEnabled
 }
 
-// SetSessionOverride records a per-session translation toggle override.
+// SetSessionOverride records a per-session translation toggle override on the
+// device that hosts sessionID.
 func (c *Controller) SetSessionOverride(sessionID string, enabled bool) {
 	if c == nil || c.host == nil {
-		return
-	}
-	tp := c.host.Prefs()
-	if tp == nil {
 		return
 	}
 	key := scopedSessionKey(sessionID)
 	if key == "" {
 		return
 	}
-	if tp.SessionOverrides == nil {
-		tp.SessionOverrides = make(map[string]bool)
+	serverID := sessionServerID(sessionID)
+	cur := c.PrefsForServer(serverID).SessionOverrides
+	if prev, ok := lookupSessionOverride(cur, sessionID); ok && prev == enabled {
+		if _, exact := cur[key]; exact {
+			return
+		}
 	}
-	pruned := pruneQualifiedSessionOverrideVariants(tp.SessionOverrides, key)
-	if prev, ok := tp.SessionOverrides[key]; ok && prev == enabled && !pruned {
-		return
-	}
-	tp.SessionOverrides[key] = enabled
-	c.host.PreferencesChanged()
+	c.CommitPluginConfig(serverID, func(tr *kongproto.NodeTranslationServiceConfig) {
+		next := maps.Clone(tr.Plugin.SessionOverrides)
+		if next == nil {
+			next = make(map[string]bool, 1)
+		}
+		pruneQualifiedSessionOverrideVariants(next, key)
+		next[key] = enabled
+		tr.Plugin.SessionOverrides = next
+	})
 }
 
 // ClearSessionOverride removes any per-session translation toggle override.
@@ -149,63 +172,77 @@ func (c *Controller) ClearSessionOverride(sessionID string) {
 	if c == nil || c.host == nil {
 		return
 	}
-	tp := c.host.Prefs()
-	if tp == nil || len(tp.SessionOverrides) == 0 {
-		return
-	}
 	key := scopedSessionKey(sessionID)
 	if key == "" {
 		return
 	}
-	_, hadExact := tp.SessionOverrides[key]
-	delete(tp.SessionOverrides, key)
-	pruned := pruneQualifiedSessionOverrideVariants(tp.SessionOverrides, key)
-	if !hadExact && !pruned {
+	serverID := sessionServerID(sessionID)
+	cur := c.PrefsForServer(serverID).SessionOverrides
+	_, hadExact := cur[key]
+	hasVariant := false
+	suffix := "/" + key
+	for k := range cur {
+		if k != key && strings.HasSuffix(k, suffix) {
+			hasVariant = true
+			break
+		}
+	}
+	if !hadExact && !hasVariant {
 		return
 	}
-	c.host.PreferencesChanged()
+	c.CommitPluginConfig(serverID, func(tr *kongproto.NodeTranslationServiceConfig) {
+		if len(tr.Plugin.SessionOverrides) == 0 {
+			return
+		}
+		next := maps.Clone(tr.Plugin.SessionOverrides)
+		delete(next, key)
+		pruneQualifiedSessionOverrideVariants(next, key)
+		if len(next) == 0 {
+			next = nil
+		}
+		tr.Plugin.SessionOverrides = next
+	})
 }
 
-// SetAgentOverride stores a per-agent default translation override.
-func (c *Controller) SetAgentOverride(engine string, enabled bool) {
+// SetAgentOverride stores a per-agent default translation override on serverID.
+func (c *Controller) SetAgentOverride(serverID, engine string, enabled bool) {
 	if c == nil || c.host == nil {
-		return
-	}
-	tp := c.host.Prefs()
-	if tp == nil {
 		return
 	}
 	eng := agentproto.NormalizeEngine(engine)
 	if eng == "" {
 		return
 	}
-	if tp.AgentOverrides == nil {
-		tp.AgentOverrides = make(map[string]bool)
-	}
+	tp := c.PrefsForServer(serverID)
 	if prev, ok := tp.AgentOverrides[eng]; ok && prev == enabled {
 		return
 	}
-	tp.AgentOverrides[eng] = enabled
-	c.host.PreferencesChanged()
+	c.CommitPluginConfig(serverID, func(tr *kongproto.NodeTranslationServiceConfig) {
+		next := maps.Clone(tr.Plugin.AgentOverrides)
+		if next == nil {
+			next = make(map[string]bool, len(AgentEngines))
+		}
+		next[eng] = enabled
+		tr.Plugin.AgentOverrides = next
+	})
 }
 
-// SetAllAgentOverrides sets every known agent engine and global default to enabled.
-func (c *Controller) SetAllAgentOverrides(enabled bool) {
+// SetAllAgentOverrides sets every known agent engine and global default to enabled on serverID.
+func (c *Controller) SetAllAgentOverrides(serverID string, enabled bool) {
 	if c == nil || c.host == nil {
 		return
 	}
-	tp := c.host.Prefs()
-	if tp == nil {
-		return
-	}
-	if tp.AgentOverrides == nil {
-		tp.AgentOverrides = make(map[string]bool, len(AgentEngines))
-	}
-	for _, eng := range AgentEngines {
-		tp.AgentOverrides[eng] = enabled
-	}
-	tp.DefaultEnabled = enabled
-	c.host.PreferencesChanged()
+	c.CommitPluginConfig(serverID, func(tr *kongproto.NodeTranslationServiceConfig) {
+		next := maps.Clone(tr.Plugin.AgentOverrides)
+		if next == nil {
+			next = make(map[string]bool, len(AgentEngines))
+		}
+		for _, eng := range AgentEngines {
+			next[eng] = enabled
+		}
+		tr.Plugin.AgentOverrides = next
+		tr.Plugin.DefaultEnabled = enabled
+	})
 }
 
 // InheritSessionOverride copies a parent session override to a forked/branch child.
@@ -213,10 +250,7 @@ func (c *Controller) InheritSessionOverride(parentSessionID, childSessionID stri
 	if c == nil || c.host == nil {
 		return
 	}
-	tp := c.host.Prefs()
-	if tp == nil {
-		return
-	}
+	tp := c.PrefsForSession(parentSessionID)
 	if v, ok := lookupSessionOverride(tp.SessionOverrides, parentSessionID); ok {
 		c.SetSessionOverride(childSessionID, v)
 	}

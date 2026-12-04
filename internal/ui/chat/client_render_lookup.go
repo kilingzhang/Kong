@@ -704,6 +704,7 @@ func (a *Controller) ReconcileAgentServerConnected(bootIndex agentproto.IndexSna
 		sv.Hydration.AttachOp++
 		sv.Hydration.AttachInFlight = false
 		sv.Hydration.Hydrating = false
+		sv.Hydration.DeferredLiveSeq = 0
 		if ownerSID, _ := kit.SplitServerEntityID(id); ownerSID == gateway.LocalServerID {
 			if sameEpoch && sv.Hydration.Hydrated {
 				sv.Hydration.NeedsHydrate = sv.NeedsFullHydrateOnSameEpochReconnect()
@@ -750,6 +751,7 @@ func (a *Controller) OnAgentServerDisconnected() {
 		sv.Hydration.AttachOp++
 		sv.Hydration.AttachInFlight = false
 		sv.Hydration.Hydrating = false
+		sv.Hydration.DeferredLiveSeq = 0
 		if ownerSID, _ := kit.SplitServerEntityID(id); ownerSID == gateway.LocalServerID {
 			if sv.Hydration.Hydrated {
 				sv.Hydration.NeedsHydrate = true

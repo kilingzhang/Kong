@@ -191,6 +191,9 @@ func (h *sidebarHost) ActiveSidebarSessionID() string {
 
 func (h *sidebarHost) PaletteCacheKey() (windowCount, blockCount int, activeWinID, activeBlkID, activeSessID string) {
 	wl := h.a.wsCtrl().EnsureLayout()
+	if h.a.wsCtrl().UsesPhoneSessionRoot() && h.a.wsCtrl().NavA.PhoneOnSessionList {
+		return len(wl.Windows), len(wl.Blocks), wl.ActiveWindowID, "", ""
+	}
 	win := wl.ActiveWindow()
 	if win != nil {
 		activeBlkID = win.FocusedBlockID
@@ -215,41 +218,44 @@ func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {
 		BlockCount:     len(wl.Blocks),
 		ActiveWindowID: wl.ActiveWindowID,
 	}
-	if win := wl.ActiveWindow(); win != nil {
-		ws.ActiveBlockID = win.FocusedBlockID
-		if blk := wl.Blocks[ws.ActiveBlockID]; blk != nil {
-			if blk.Kind == blockKindAgentChat && blk.SessionID != "" {
-				ws.ActiveSession, ws.HasActiveSession = h.a.chatCtrl().AgentFindSession(blk.SessionID)
-			} else if blk.AgentSessionID != "" {
-				ws.ActiveSession, ws.HasActiveSession = h.a.chatCtrl().AgentFindSession(blk.AgentSessionID)
-			} else if chatBlk := h.a.chatCtrl().PrimaryChatBlockInWindow(win); chatBlk != nil && chatBlk.SessionID != "" {
-				ws.ActiveSession, ws.HasActiveSession = h.a.chatCtrl().AgentFindSession(chatBlk.SessionID)
-			}
-		}
-		if ws.ActiveBlockID != "" {
-			if chatBlk := h.a.wsCtrl().ResolveWorkspaceChatBlock(win, ws.ActiveBlockID); chatBlk != nil {
-				_, root, _, hasProj := h.a.wsCtrl().AgentBlockEffectiveServerAndRoot(chatBlk)
-				remoteLabel := ""
-				if hostRec, ok := h.a.remoteDesktop().SessionHost(chatBlk.ID); ok {
-					remoteLabel = hostRec.Label
-				}
-				canSideChat := false
-				if chatBlk.SessionID != "" {
-					canSideChat = h.a.companion().SideChatDisabledReason(tx, chatBlk.ID) == ""
-				}
-				ws.ActiveChat = &sidebarui.PaletteChatBlockInfo{
-					BlockID:           chatBlk.ID,
-					SessionID:         chatBlk.SessionID,
-					HasProjectRoot:    hasProj && root != "",
-					RemoteDesktopHost: remoteLabel,
-					CanStartSideChat:  canSideChat,
+	phoneHome := h.a.wsCtrl().UsesPhoneSessionRoot() && h.a.wsCtrl().NavA.PhoneOnSessionList
+	if !phoneHome {
+		if win := wl.ActiveWindow(); win != nil {
+			ws.ActiveBlockID = win.FocusedBlockID
+			if blk := wl.Blocks[ws.ActiveBlockID]; blk != nil {
+				if blk.Kind == blockKindAgentChat && blk.SessionID != "" {
+					ws.ActiveSession, ws.HasActiveSession = h.a.chatCtrl().AgentFindSession(blk.SessionID)
+				} else if blk.AgentSessionID != "" {
+					ws.ActiveSession, ws.HasActiveSession = h.a.chatCtrl().AgentFindSession(blk.AgentSessionID)
+				} else if chatBlk := h.a.chatCtrl().PrimaryChatBlockInWindow(win); chatBlk != nil && chatBlk.SessionID != "" {
+					ws.ActiveSession, ws.HasActiveSession = h.a.chatCtrl().AgentFindSession(chatBlk.SessionID)
 				}
 			}
+			if ws.ActiveBlockID != "" {
+				if chatBlk := h.a.wsCtrl().ResolveWorkspaceChatBlock(win, ws.ActiveBlockID); chatBlk != nil {
+					_, root, _, hasProj := h.a.wsCtrl().AgentBlockEffectiveServerAndRoot(chatBlk)
+					remoteLabel := ""
+					if hostRec, ok := h.a.remoteDesktop().SessionHost(chatBlk.ID); ok {
+						remoteLabel = hostRec.Label
+					}
+					canSideChat := false
+					if chatBlk.SessionID != "" {
+						canSideChat = h.a.companion().SideChatDisabledReason(tx, chatBlk.ID) == ""
+					}
+					ws.ActiveChat = &sidebarui.PaletteChatBlockInfo{
+						BlockID:           chatBlk.ID,
+						SessionID:         chatBlk.SessionID,
+						HasProjectRoot:    hasProj && root != "",
+						RemoteDesktopHost: remoteLabel,
+						CanStartSideChat:  canSideChat,
+					}
+				}
+			}
 		}
-	}
-	if activeTermBlk, _ := h.a.activeTerminalBlock(); activeTermBlk != nil {
-		ws.ActiveTermBlkID = activeTermBlk.ID
-		ws.ActiveTerminalID = activeTermBlk.TerminalID
+		if activeTermBlk, _ := h.a.activeTerminalBlock(); activeTermBlk != nil {
+			ws.ActiveTermBlkID = activeTermBlk.ID
+			ws.ActiveTerminalID = activeTermBlk.TerminalID
+		}
 	}
 	seenTerm := make(map[string]bool)
 	addTerm := func(bid string, blk *UIBlock, win *WorkspaceWindow, stashKey string) {
@@ -331,11 +337,17 @@ func (h *sidebarHost) FocusTerminalBlock(te sidebarui.TerminalEntry) {
 			w.FocusedBlockID = te.BlockID
 			h.a.term.MarkPendingFocus(te.BlockID, true)
 			h.a.chatCtrl().RecordWorkspaceNav()
+			if h.a.wsCtrl().UsesPhoneSessionRoot() {
+				h.a.wsCtrl().EnterPhoneThreadView()
+			}
 			return
 		}
 	}
 	if te.TerminalID != "" {
 		h.a.focusTerminalBySessionID(te.TerminalID)
+		if h.a.wsCtrl().UsesPhoneSessionRoot() {
+			h.a.wsCtrl().EnterPhoneThreadView()
+		}
 		return
 	}
 	if te.AgentSessionID != "" {
@@ -371,6 +383,9 @@ func (h *sidebarHost) FocusTerminalBlock(te sidebarui.TerminalEntry) {
 		w.FocusedBlockID = te.BlockID
 		h.a.term.MarkPendingFocus(te.BlockID, true)
 	}
+	if h.a.wsCtrl().UsesPhoneSessionRoot() {
+		h.a.wsCtrl().EnterPhoneThreadView()
+	}
 	h.a.chatCtrl().RecordWorkspaceNav()
 }
 func cutPrefix(s, p string) (string, bool) {
@@ -394,6 +409,9 @@ func (h *sidebarHost) TerminalClear(blockID, termID string) { h.a.term.ClearBloc
 func (h *sidebarHost) TerminalRestart(blockID string)       { h.a.term.RestartBlock(blockID) }
 func (h *sidebarHost) OpenExplorerPath(rootPath string) {
 	h.a.explorer().OpenExplorerInWorkspace("", rootPath)
+	if h.a.wsCtrl().UsesPhoneSessionRoot() {
+		h.a.wsCtrl().EnterPhoneThreadView()
+	}
 }
 func (h *sidebarHost) CreateSession(projectID, blockID string) {
 	h.a.chatCtrl().AgentCreateSession(projectID, blockID)
@@ -445,7 +463,7 @@ func (h *sidebarHost) OpenAppearanceTypographySettings() {
 	h.a.openSettings()
 }
 func (h *sidebarHost) OpenUsageModal()                   { h.a.usage.OpenModal() }
-func (h *sidebarHost) UsageOpen() bool                   { return h.a.usage.Open }
+func (h *sidebarHost) UsageOpen() bool                   { return h.a.usage.IsVisible() }
 func (h *sidebarHost) OpenScheduledTasks()               { h.a.scheduledTasks().OpenSettings(localServerID, "") }
 func (h *sidebarHost) OpenCreationSession(forceNew bool) { h.a.creation.OpenSession(forceNew) }
 func (h *sidebarHost) OpenCreationWorkshop()             { h.a.creation.OpenWorkshop() }

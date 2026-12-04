@@ -6,6 +6,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 )
@@ -27,6 +28,45 @@ import (
 	"kong/locales"
 )
 
+// setTestTranslationPrefs mutates the local device's NodeConfig, which now
+// owns every Phrase Translate setting.
+func setTestTranslationPrefs(a *app, mutate func(*kongproto.NodeTranslationServiceConfig)) {
+	if a == nil || a.gwMgr() == nil {
+		return
+	}
+	nc, _ := a.gwMgr().NodeConfigFor("local")
+	mutate(&nc.Translation)
+	nc.Translation.Plugin.Configured = true
+	a.gwMgr().StoreNodeConfig("local", nc)
+}
+
+func setTestTranslationEnabled(a *app, enabled bool) {
+	setTestTranslationPrefs(a, func(tr *kongproto.NodeTranslationServiceConfig) { tr.Plugin.Enabled = enabled })
+}
+
+func setTestTranslationDefaultEnabled(a *app, enabled bool) {
+	setTestTranslationPrefs(a, func(tr *kongproto.NodeTranslationServiceConfig) { tr.Plugin.DefaultEnabled = enabled })
+}
+
+func setTestTranslationReadingMode(a *app, mode string) {
+	setTestTranslationPrefs(a, func(tr *kongproto.NodeTranslationServiceConfig) { tr.Plugin.ReadingMode = mode })
+}
+
+func setTestTranslationLearning(a *app, enabled bool) {
+	setTestTranslationPrefs(a, func(tr *kongproto.NodeTranslationServiceConfig) { tr.Plugin.LearningEnabled = enabled })
+}
+
+func setTestTranslationLearningExpanded(a *app, expanded bool) {
+	setTestTranslationPrefs(a, func(tr *kongproto.NodeTranslationServiceConfig) { tr.Plugin.LearningExpanded = expanded })
+}
+
+func testTranslationPrefs(a *app) prefs.TranslationPluginPreferences {
+	if a == nil || a.gwMgr() == nil {
+		return prefs.DefaultTranslationPluginPreferences()
+	}
+	return a.gwMgr().TranslationPluginPrefsFor("local")
+}
+
 type translationTestRenderer interface {
 	Frame()
 	Image() interface {
@@ -42,7 +82,7 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	tx := a.msg()
 
-	a.prefs.Translation.Enabled = false
+	setTestTranslationEnabled(a, false)
 	tt.Frame()
 	for _, txt := range tt.Texts() {
 		if strings.HasPrefix(txt, tx.ChatTransLabel()+":") {
@@ -50,8 +90,8 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 		}
 	}
 
-	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
+	setTestTranslationEnabled(a, true)
+	setTestTranslationReadingMode(a, prefs.TranslationModeBilingual)
 	tt.Frame()
 	foundOrb := false
 	for _, txt := range tt.Texts() {
@@ -68,7 +108,7 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	}
 	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 	pv.TransUI.ScopeMenuOpen = true
-	a.prefs.Translation.LearningEnabled = true
+	setTestTranslationLearning(a, true)
 	tt.Frame()
 	if _, ok := tt.Find(tx.ExtTransModeBilingual()); !ok {
 		t.Fatalf("expected Bilingual segment in side orb popover, texts=%v", tt.Texts())
@@ -114,22 +154,22 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 		t.Fatal("expected matching session toggle to automatically clear stale session override")
 	}
 
-	wasAgentOn := a.translation().AgentEnabled(agentproto.EngineCodex)
+	wasAgentOn := a.translation().AgentEnabled("local", agentproto.EngineCodex)
 	clickSwitchByLabel(agDefaultLbl)
-	if a.translation().AgentEnabled(agentproto.EngineCodex) == wasAgentOn {
+	if a.translation().AgentEnabled("local", agentproto.EngineCodex) == wasAgentOn {
 		t.Fatal("expected agent default switch click to toggle agent override")
 	}
 	clickSwitchByLabel(agDefaultLbl)
-	if a.translation().AgentEnabled(agentproto.EngineCodex) != wasAgentOn {
+	if a.translation().AgentEnabled("local", agentproto.EngineCodex) != wasAgentOn {
 		t.Fatal("expected second agent default switch click to restore agent override")
 	}
 
 	clickSwitchByLabel(tx.ExtTransLearningLabel())
-	if a.prefs.Translation.LearningEnabled {
+	if testTranslationPrefs(a).LearningEnabled {
 		t.Fatal("expected learning switch click to disable expression learning")
 	}
 	clickSwitchByLabel(tx.ExtTransLearningLabel())
-	if !a.prefs.Translation.LearningEnabled {
+	if !testTranslationPrefs(a).LearningEnabled {
 		t.Fatal("expected second learning switch click to re-enable expression learning")
 	}
 
@@ -175,10 +215,10 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 	sessID := sess.ID
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
-	a.prefs.Translation.LearningEnabled = true
-	a.prefs.Translation.LearningExpanded = false
+	setTestTranslationEnabled(a, true)
+	setTestTranslationReadingMode(a, prefs.TranslationModeBilingual)
+	setTestTranslationLearning(a, true)
+	setTestTranslationLearningExpanded(a, false)
 	tx := a.msg()
 
 	sv := a.chatCtrl().State.EnsureSessionView(sessID)
@@ -267,13 +307,13 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 	}
 	saveTranslationPreviewPNG(t, tt, "03-timeline-expressions-expanded")
 
-	a.prefs.Translation.ReadingMode = prefs.TranslationModeEnglish
+	setTestTranslationReadingMode(a, prefs.TranslationModeEnglish)
 	tt.Frame()
 	if strings.Contains(strings.Join(tt.Texts(), "\n"), "我们可以提前短路返回以避免空指针解引用。") {
 		t.Fatalf("expected Chinese block hidden in English mode, texts=%v", tt.Texts())
 	}
 
-	a.prefs.Translation.ReadingMode = prefs.TranslationModeChinese
+	setTestTranslationReadingMode(a, prefs.TranslationModeChinese)
 	tt.Frame()
 	chText := strings.Join(tt.Texts(), "\n")
 	if !strings.Contains(chText, "我们可以提前短路返回以避免空指针解引用。") {
@@ -292,8 +332,8 @@ func TestTranslationUIStopButtonCancelsTranslatingOverlay(t *testing.T) {
 	_, a, tt, _, sess, _ := newM2AppHarness(t, nil)
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
+	setTestTranslationEnabled(a, true)
+	setTestTranslationReadingMode(a, prefs.TranslationModeBilingual)
 	tx := a.msg()
 	a.translation().DispatchMain = func(fn func()) { fn() }
 
@@ -366,8 +406,8 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 	sessID := sess.ID
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
+	setTestTranslationEnabled(a, true)
+	setTestTranslationReadingMode(a, prefs.TranslationModeBilingual)
 
 	sv := a.chatCtrl().State.EnsureSessionView(sessID)
 	var items []*chat.AgentRenderItem
@@ -478,7 +518,7 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 	tt.SetDark(false)
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	a.prefs.Translation.LearningEnabled = true
+	setTestTranslationLearning(a, true)
 	doneCh := make(chan struct{}, 4)
 	a.translation().DispatchMain = func(fn func()) {
 		fn()
@@ -504,7 +544,7 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 	sv.IndexRenderItem(item)
 	sv.ContentSeq++
 
-	a.prefs.Translation.Enabled = false
+	setTestTranslationEnabled(a, false)
 	tt.Frame()
 	var bounds ui.Rect
 	found := false
@@ -531,7 +571,7 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 		t.Fatal("expected Translate action hidden when translation plugin is disabled")
 	}
 
-	a.prefs.Translation.Enabled = true
+	setTestTranslationEnabled(a, true)
 	customInvoked := ""
 	a.chatCtrl().RegisterChatSelectionAction(func(_ *chat.Controller, _ locales.Messages, _ *UIBlock, _ *chat.PaneView, sel chat.ChatSelectionContext) *chat.ChatSelectionAction {
 		if sel.Text == "" {
@@ -654,8 +694,8 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 	tt.SetDark(false)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.motion = int(kit.MotionOff)
-	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.LearningEnabled = false
+	setTestTranslationEnabled(a, true)
+	setTestTranslationLearning(a, false)
 
 	uiUpdateCh := make(chan struct{}, 16)
 	a.translation().DispatchMain = func(fn func()) {
@@ -728,7 +768,7 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 func TestTranslationSideOrbHiddenWhenNoMessages(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	_, a, _, _, sess, _ := newM2AppHarness(t, nil)
-	a.prefs.Translation.Enabled = true
+	setTestTranslationEnabled(a, true)
 	tr := a.translation()
 	if tr.SideOrbVisible(sess.ID, true, false) {
 		t.Fatal("expected SideOrbVisible false when session has 0 messages")

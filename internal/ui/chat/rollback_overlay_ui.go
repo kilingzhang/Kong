@@ -153,7 +153,7 @@ func (a *Controller) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRow
 					renderTurnCopyButton(c, agentTurnCopyOpts{
 						Tones: tones, P: p,
 						btnKey: "user-copy-" + itemKey, swapKey: "user-copy-swap-" + itemKey,
-						copyLabel: tx.AgentCopyUserMessage(), copiedLabel: tx.AgentCopiedUserMessage(), textToCopy: a.Host.Translation().UserBubbleDisplayText(TranslationItemSnapshot(item)),
+						copyLabel: tx.AgentCopyUserMessage(), copiedLabel: tx.AgentCopiedUserMessage(), textToCopy: a.Host.Translation().UserBubbleDisplayText(a.TranslationSnapshotForBlock(args.BlockID, item)),
 						copied: copied, DisableMotion: disableMotion, Sv: sv, ItemID: itemKey,
 					})
 				}
@@ -168,7 +168,7 @@ func (a *Controller) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRow
 						rollbackLabel = tx.AgentRollingBackAction()
 					}
 					rb := ui.ButtonBase(c.Key("user-rollback-"+itemKey)).Size(btnW, btnH).Radius(min(btnW, btnH) / 2).Center().
-						Label(rollbackLabel).Tooltip(tx.AgentTurnRollbackTooltip()).Disabled(rewindThis)
+						Label(rollbackLabel).Tooltip(tx.AgentTurnRollbackTooltip()).Disabled(rewindActive)
 					StyleTurnGhostAction(c, rb, p, false, disableMotion)
 					rbColor := tones.Secondary
 					if rb.Hovered() || rb.Pressed() {
@@ -181,7 +181,7 @@ func (a *Controller) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRow
 						}
 						agentRollbackIcon.StandardView(c, rbColor)
 					})
-					if !rewindThis {
+					if !rewindActive {
 						rb.OnClick(func() {
 							a.AgentOpenRollbackConfirm(blockID, sv, item)
 						})
@@ -193,7 +193,7 @@ func (a *Controller) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRow
 }
 
 func (a *Controller) AgentOpenRollbackConfirm(blockID string, sv *SessionView, item *AgentRenderItem) {
-	if sv == nil || item == nil || sv.Status == "running" || strings.TrimSpace(item.TurnID) == "" {
+	if sv == nil || item == nil || sv.Status == "running" || sv.RewindInFlight > 0 || strings.TrimSpace(item.TurnID) == "" {
 		return
 	}
 	sessID := ""
@@ -236,7 +236,7 @@ func (a *Controller) AgentOpenRollbackConfirm(blockID string, sv *SessionView, i
 		ProjectRoot: projectRoot,
 		Restore: agentRestoreDraft{
 			BlockID:     blockID,
-			Text:        translationui.UserOriginalPromptForItem(TranslationItemSnapshot(item)),
+			Text:        translationui.UserOriginalPromptForItem(a.TranslationSnapshotForBlock(blockID, item)),
 			Attachments: agentchat.CloneStrings(item.Attachments),
 			Media:       agentchat.CloneMedia(item.Media),
 			Skills:      agentchat.CloneSkills(item.Skills),

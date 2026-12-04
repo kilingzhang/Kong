@@ -6,13 +6,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
+	"kong/internal/pathfmt"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/locales"
 	"math"
 	"strconv"
 	"strings"
 
-	"kong/internal/pathfmt"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 )
@@ -227,27 +227,15 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 				if !a.Host.IsDesktopPlatform() && (effSID == "" || effSID == kit.LocalServerID) {
 					if projSID, _ := kit.SplitServerEntityID(proj.ID); projSID != "" && projSID != kit.LocalServerID {
 						effSID = projSID
-					} else if cards := a.gwMgr.DeviceNodeCards(); len(cards) > 0 {
-						for _, card := range cards {
-							if card.HostID != "" && card.HostID != kit.LocalServerID {
-								effSID = card.HostID
-								break
-							}
-						}
 					}
 				}
 				pv.DevicePlacement.SelectHost(effSID)
 				hostLabel := ""
 				if effSID != "" && effSID != kit.LocalServerID {
-					hostLabel = kit.DisplayHostLabel(a.gwMgr.ServerLabel(effSID))
-					if hostLabel == "" {
-						for _, card := range a.gwMgr.DeviceNodeCards() {
-							if card.HostID == effSID {
-								hostLabel = kit.DisplayHostLabel(card.Label)
-								break
-							}
-						}
-					}
+					hostLabel = kit.FirstDisplayHostLabel(a.gwMgr.ServerLabelOrEmpty(effSID))
+				}
+				if hostLabel == "" && !a.Host.IsDesktopPlatform() && (effSID == "" || effSID == kit.LocalServerID) {
+					hostLabel = kit.FirstDisplayHostLabel(a.gwMgr.ServerLabelOrEmpty(kit.LocalServerID))
 				}
 				kit.RenderDevicePlacement(c, "new-session-placement-"+blk.ID, p, tx, &pv.DevicePlacement, kit.DevicePlacementOptions{
 					HostLabel: hostLabel, Cards: a.gwMgr.DeviceNodeCards, Disabled: pv.Creating.CreatingSession,

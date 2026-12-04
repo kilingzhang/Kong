@@ -157,12 +157,8 @@ func (g *Manager) ConnectServerAsync() {
 	g.srv.Ops.Refreshing = false
 	g.srv.Ops.Busy = false
 	g.srv.ConnLife.NetworkObserved = false
-	if g.srv.PrefsSync.SettingsInFlight != nil {
-		g.srv.PrefsSync.SettingsQueued = true
-	}
-	if g.srv.PrefsSync.ClientInFlight != nil {
-		g.srv.PrefsSync.ClientQueued = true
-	}
+	g.srv.PrefsSync.SettingsQueued = g.srv.PrefsSync.SettingsQueued || g.srv.PrefsSync.SettingsInFlight != nil
+	g.srv.PrefsSync.ClientQueued = g.srv.PrefsSync.ClientQueued || g.srv.PrefsSync.ClientInFlight != nil
 	g.srv.PrefsSync.SettingsInFlight = nil
 	g.srv.PrefsSync.ClientInFlight = nil
 	g.srv.ConnLife.StopRequested = false
@@ -199,11 +195,12 @@ func (g *Manager) ConnectServerAsync() {
 			RemoteControl:   remoteControl,
 			AgentIndexDelta: true,
 			Bootstrap: kongrpc.ClientBootstrapOptions{
-				OmitArchived:       true,
-				OmitMutationIndex:  true,
-				KnownIndexRevision: knownRev,
-				KnownInstanceID:    knownInst,
-				KnownPeerRevisions: knownPeers,
+				OmitArchived:                true,
+				OmitMutationIndex:           true,
+				KnownIndexRevision:          knownRev,
+				KnownInstanceID:             knownInst,
+				KnownPeerRevisions:          knownPeers,
+				NeedLegacyDevicePreferences: g.rt.NeedLegacyDevicePreferences,
 			},
 			AutoStart:  true,
 			ClientKind: "app",
@@ -271,7 +268,7 @@ func (g *Manager) ConnectServerAsync() {
 			_, adopted, resumed, _ := client.Info()
 			sameEpoch := SameKongdProcessEpoch(g.srv.Status, boot.ServerStatus)
 			g.srv.Client = client
-			g.SetActiveGateway(WrapKongdClient(client), LocalServerID, g.LocalDeviceName(), "local", 0)
+			g.SetActiveGateway(WrapKongdClient(client), LocalServerID, g.ConnectServerLabel(), "local", 0)
 			g.srv.Connected = true
 			g.srv.ConnLife.Lost = false
 			g.StopLocalServerSupervisor()
@@ -351,112 +348,112 @@ func (g *Manager) handleGatewaySequencedEventOnMain(ev kongrpc.SequencedEvent) {
 		g.HandleMeshNodeEvent(evSID, ev)
 		return
 	}
-		if ev.Type == "remote_command" {
-			var cmd kongproto.ClientCommand
-			if json.Unmarshal(ev.Data, &cmd) == nil {
-				g.HandleServerCommand(cmd)
-			}
-			return
+	if ev.Type == "remote_command" {
+		var cmd kongproto.ClientCommand
+		if json.Unmarshal(ev.Data, &cmd) == nil {
+			g.HandleServerCommand(cmd)
 		}
-		if ev.Type == "server_stopping" {
-			g.HandleGatewayStoppingEvent(g.srv.Gen, ev.Data)
-			return
+		return
+	}
+	if ev.Type == "server_stopping" {
+		g.HandleGatewayStoppingEvent(g.srv.Gen, ev.Data)
+		return
+	}
+	if ev.Type == "server_presence_changed" {
+		g.HandleGatewayPresenceEvent(ev.Data)
+		return
+	}
+	if ev.Type == "server_settings_changed" || ev.Type == "network_changed" || ev.Type == "client_changed" {
+		g.RefreshServerStatus()
+		if ev.Type == "network_changed" {
+			g.NotifyNetworkPathChanged()
 		}
-		if ev.Type == "server_presence_changed" {
-			g.HandleGatewayPresenceEvent(ev.Data)
-			return
+	}
+	needRedraw := true
+	switch ev.Type {
+	case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "agent_title_event", "provider_binary_changed", "provider_status_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent/swarmBoardDelta", "worktree_setup_changed", "worktree_settings_changed":
+		needRedraw = g.host.HandleAgentServerEvent(ev.Type, ev.Data)
+	case "terminal_index_changed", "terminal_event":
+		g.host.HandleTerminalServerEvent(ev.Type, ev.Data)
+	case "creation_changed":
+		g.host.HandleCreationEvent(ev.Data)
+	case "extensions_changed":
+		g.host.HandleExtensionsChangedEvent(ev.Data)
+	case "device_state_changed":
+		g.host.HandleDeviceStateChangedEvent(LocalServerID, ev.Data)
+	case "mesh_profile_changed":
+		var mp kongproto.MeshProfile
+		if json.Unmarshal(ev.Data, &mp) == nil {
+			g.host.ApplyServerMeshProfileLive(mp)
 		}
-		if ev.Type == "server_settings_changed" || ev.Type == "network_changed" || ev.Type == "client_changed" {
-			g.RefreshServerStatus()
-			if ev.Type == "network_changed" {
-				g.NotifyNetworkPathChanged()
-			}
-		}
-		needRedraw := true
-		switch ev.Type {
-		case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "agent_title_event", "provider_binary_changed", "provider_status_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent/swarmBoardDelta", "worktree_setup_changed", "worktree_settings_changed":
-			needRedraw = g.host.HandleAgentServerEvent(ev.Type, ev.Data)
-		case "terminal_index_changed", "terminal_event":
-			g.host.HandleTerminalServerEvent(ev.Type, ev.Data)
-		case "creation_changed":
-			g.host.HandleCreationEvent(ev.Data)
-		case "extensions_changed":
-			g.host.HandleExtensionsChangedEvent(ev.Data)
-		case "device_state_changed":
-			g.host.HandleDeviceStateChangedEvent(LocalServerID, ev.Data)
-		case "mesh_profile_changed":
-			var mp kongproto.MeshProfile
-			if json.Unmarshal(ev.Data, &mp) == nil {
-				g.host.ApplyServerMeshProfileLive(mp)
-			}
-		case "node_config_changed":
-			var nc kongproto.NodeConfig
-			if json.Unmarshal(ev.Data, &nc) == nil {
-				g.StoreNodeConfig(ev.NodeID, nc)
-				if g.EventServerID(ev.NodeID) == LocalServerID {
-					g.profileSync().NoteServerNodeConfig(LocalServerID, nc)
-					ApplyLocalNodeConfigToPrefs(g.prefs, nc)
-					if g.host.IsDesktopPlatform() {
-						g.host.ApplyLocalNodeOnboarding(nc)
-					}
-				} else {
-					g.profileSync().NoteServerNodeConfig(g.EventServerID(ev.NodeID), nc)
+	case "node_config_changed":
+		var nc kongproto.NodeConfig
+		if json.Unmarshal(ev.Data, &nc) == nil {
+			g.StoreNodeConfig(ev.NodeID, nc)
+			if g.EventServerID(ev.NodeID) == LocalServerID {
+				g.profileSync().NoteServerNodeConfig(LocalServerID, nc)
+				ApplyLocalNodeConfigToPrefs(g.prefs, nc)
+				if g.host.IsDesktopPlatform() {
+					g.host.ApplyLocalNodeOnboarding(nc)
 				}
-			}
-		case "mesh_nodes_changed":
-			var list kongrpc.MeshNodesListOutput
-			if json.Unmarshal(ev.Data, &list) == nil {
-				g.ApplyMeshNodesSnapshot(list.Nodes)
-			}
-		case "draft_changed":
-			g.host.HandleServerDraftChangedEvent(LocalServerID, ev.Data)
-		case "session_overlay_updated":
-			g.HandleServerOverlayUpdatedEvent(LocalServerID, ev.Data)
-		case "hosts_changed":
-			var out kongproto.HostsListOutput
-			if len(ev.Data) > 0 && json.Unmarshal(ev.Data, &out) == nil && (out.Hash != "" || len(out.Hosts) > 0) {
-				g.ApplyHostsListOutput(out)
 			} else {
-				g.SyncRemoteHostsFromLocalServer()
+				g.profileSync().NoteServerNodeConfig(g.EventServerID(ev.NodeID), nc)
 			}
-		case "paired_device_connections_changed":
-			g.RefreshIngressPairedClientsAsync()
-			return
-		case "pairing_changed", "paired_client_changed":
-			g.RefreshIngressPairedClientsAsync()
-			var pEv struct {
-				PairedClient kongproto.PairedClientSummary `json:"paired_client"`
-			}
-			if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
-				strings.TrimSpace(pEv.PairedClient.ICloudPeerID) == "" &&
-				!pEv.PairedClient.IsSharedICloud() {
-				lbl := strings.TrimSpace(pEv.PairedClient.Label)
-				if lbl == "" {
-					lbl = pEv.PairedClient.ID
-				}
-				g.host.NotePairedClientConnected(LocalServerID, lbl)
-			}
-			g.RefreshServerStatus()
+		}
+	case "mesh_nodes_changed":
+		var list kongrpc.MeshNodesListOutput
+		if json.Unmarshal(ev.Data, &list) == nil {
+			g.ApplyMeshNodesSnapshot(list.Nodes)
+		}
+	case "draft_changed":
+		g.host.HandleServerDraftChangedEvent(LocalServerID, ev.Data)
+	case "session_overlay_updated":
+		g.HandleServerOverlayUpdatedEvent(LocalServerID, ev.Data)
+	case "hosts_changed":
+		var out kongproto.HostsListOutput
+		if len(ev.Data) > 0 && json.Unmarshal(ev.Data, &out) == nil && (out.Hash != "" || len(out.Hosts) > 0) {
+			g.ApplyHostsListOutput(out)
+		} else {
 			g.SyncRemoteHostsFromLocalServer()
-		case "usage_settings_changed":
-			var st kongproto.UsageSettings
-			if json.Unmarshal(ev.Data, &st) == nil {
-				g.host.ApplyUsageSettingsEvent(LocalServerID, st)
+		}
+	case "paired_device_connections_changed":
+		g.RefreshIngressPairedClientsAsync()
+		return
+	case "pairing_changed", "paired_client_changed":
+		g.RefreshIngressPairedClientsAsync()
+		var pEv struct {
+			PairedClient kongproto.PairedClientSummary `json:"paired_client"`
+		}
+		if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
+			strings.TrimSpace(pEv.PairedClient.ICloudPeerID) == "" &&
+			!pEv.PairedClient.IsSharedICloud() {
+			lbl := hostDisplayName(pEv.PairedClient.Label)
+			if lbl == "" {
+				lbl = g.host.Msg().DevicesPairedUnnamedMobile()
 			}
-		case "account_rate_limits_updated":
-			var lim kongproto.ProviderAccountLimits
-			if json.Unmarshal(ev.Data, &lim) == nil {
-				g.host.ApplyUsageRateLimitsEvent(LocalServerID, lim)
-			}
-		case "client_joined", "client_left":
-			g.RefreshServerStatus()
+			g.host.NotePairedClientConnected(LocalServerID, lbl)
 		}
-		if needRedraw {
-			g.host.InvalidateAllWindows()
+		g.RefreshServerStatus()
+		g.SyncRemoteHostsFromLocalServer()
+	case "usage_settings_changed":
+		var st kongproto.UsageSettings
+		if json.Unmarshal(ev.Data, &st) == nil {
+			g.host.ApplyUsageSettingsEvent(LocalServerID, st)
 		}
-		if ev.Type != "agent_session_event" && ev.Type != "agent_session_events_batch" && ev.Type != "terminal_event" {
-			g.host.SyncTrayMenu()
+	case "account_rate_limits_updated":
+		var lim kongproto.ProviderAccountLimits
+		if json.Unmarshal(ev.Data, &lim) == nil {
+			g.host.ApplyUsageRateLimitsEvent(LocalServerID, lim)
 		}
+	case "client_joined", "client_left":
+		g.RefreshServerStatus()
+	}
+	if needRedraw {
+		g.host.InvalidateAllWindows()
+	}
+	if ev.Type != "agent_session_event" && ev.Type != "agent_session_events_batch" && ev.Type != "terminal_event" {
+		g.host.SyncTrayMenu()
+	}
 }
 
 func (g *Manager) HandleGatewayStoppingEvent(gen uint64, data json.RawMessage) {

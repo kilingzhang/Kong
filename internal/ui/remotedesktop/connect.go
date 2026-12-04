@@ -244,7 +244,7 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 		LocalNet:        r.host.LocalNetSnapshot(),
 		ClientLabel:     clientLabel(ctx),
 		PairingDevice:   device,
-		AskpassHandler:  r.host.AskpassHandlerForHost(rec.ID, rec.Label),
+		AskpassHandler:  r.host.AskpassHandlerForHost(rec.ID, kit.DisplayHostLabel(rec.Label)),
 		P2PDialFor:      r.host.P2PDialFor,
 	})
 	if errors.Is(err, errRemoteDesktopNoEncryptedRoute) {

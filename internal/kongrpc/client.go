@@ -131,7 +131,10 @@ type Client struct {
 	reqCounter     atomic.Uint64
 	handshakeRTTMs atomic.Int64
 	liveRTTMs      atomic.Int64
-	mediaHTTP      *http.Client
+	// needLegacyDevicePrefs asks for the one-time per-device settings migration
+	// snapshot until the client has adopted it locally.
+	needLegacyDevicePrefs atomic.Bool
+	mediaHTTP             *http.Client
 	pending        map[string]chan kongproto.ResponseMessage
 	features       []string
 }
@@ -190,6 +193,7 @@ func ConnectControl(ctx context.Context, opts ClientOptions) (*Client, error) {
 		dataTickets: make(map[string]cachedDataTicket),
 		pending:     make(map[string]chan kongproto.ResponseMessage),
 	}
+	c.needLegacyDevicePrefs.Store(opts.Bootstrap.NeedLegacyDevicePreferences)
 	if err := c.dialAndHandshake(ctx, ""); err != nil {
 		c.Close(ctx)
 		return nil, err

@@ -408,7 +408,7 @@ func (u *Controller) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewC
 					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 							usageProviderIcon(m.Provider).StandardView(c, col)
-							ui.Text(c, m.Model).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().MinWidth(0)
+							ui.Text(c, m.Model).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 						})
 						if barFrac > 0 {
 							ui.Box(c).FillWidth().Height(2).Radius(1).Background(p.SurfaceSubtle).Children(func() {

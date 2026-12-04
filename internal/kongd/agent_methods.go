@@ -352,8 +352,9 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, cc *controlConn, 
 		if cc != nil && in.Attach {
 			s.attachAgentSession(cc, sess.ID)
 			attached = true
-			lastSeq = s.agent.SessionLastSeq(sess.ID)
 		}
+		s.agent.FlushSession(sess.ID)
+		lastSeq = s.agent.SessionLastSeq(sess.ID)
 		resp := map[string]any{
 			"session":  sess,
 			"index":    snap,
@@ -447,8 +448,10 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, cc *control
 			rollbackEmptySession()
 			return nil, mapAgentError(err)
 		}
+		s.agent.FlushSession(sess.ID)
 		resp["session"] = startedSess
 		resp["index"] = s.agent.Index()
+		resp["last_seq"] = s.agent.SessionLastSeq(sess.ID)
 		resp["turn_started"] = true
 		resp["turn_id"] = turnID
 	}

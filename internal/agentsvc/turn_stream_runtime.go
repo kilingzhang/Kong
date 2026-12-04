@@ -701,7 +701,7 @@ func (s *Service) deliverSessionEvent(ev agentproto.SessionEvent) {
 		ev.Item = &itemCopy
 	}
 
-	if ev.SessionID != "" {
+	if ev.SessionID != "" && ev.Type != "swarm_board_delta" {
 		s.stallMonitor.noteSessionEvent(ev)
 		s.streams.streamMu.Lock()
 		st := s.ensureSessionStreamLocked(ev.SessionID)
@@ -858,6 +858,21 @@ func (s *Service) ReplayCommittedEventsSince(sessionID string, afterSeq uint64) 
 		out[i] = cloneSessionEventForReplay(r.slots[(start+i)%len(r.slots)].event)
 	}
 	return out, st.lastSeq, true
+}
+
+func (s *Service) resetSessionLiveStreamBuffers(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	s.streams.streamMu.Lock()
+	if st := s.streams.streamBySession[sessionID]; st != nil {
+		st.activeTurnID = ""
+		clear(st.liveItems)
+		st.liveOrder = nil
+		clear(st.turnPlans)
+		clear(st.reasoningPartIdx)
+	}
+	s.streams.streamMu.Unlock()
 }
 
 func (s *Service) clearSessionStreamState(sessionID string) {

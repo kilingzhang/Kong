@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"time"
 
@@ -141,6 +142,50 @@ func (s *Server) loadNodeConfigLocked() kongproto.NodeConfig {
 				}
 			}
 		}
+		// One-time adoption: Phrase Translate presentation settings used to live
+		// in the replicated MeshProfile. Each node keeps its own last synced copy
+		// in the local config store, so adopt that local copy and never let a
+		// peer's profile decide this device's settings afterward.
+		if !cfg.Translation.Plugin.Configured {
+			var rawMesh struct {
+				Translation struct {
+					Enabled          bool            `json:"enabled"`
+					DefaultEnabled   *bool           `json:"default_enabled"`
+					SourceLang       string          `json:"source_lang"`
+					TargetLang       string          `json:"target_lang"`
+					ReadingMode      string          `json:"reading_mode"`
+					LearningEnabled  bool            `json:"learning_enabled"`
+					LearningExpanded bool            `json:"learning_expanded"`
+					AgentOverrides   map[string]bool `json:"agent_overrides"`
+					SessionOverrides map[string]bool `json:"session_overrides"`
+				} `json:"translation"`
+			}
+			if _, ok, err := s.db.GetConfigJSON(meshProfileConfigKey, &rawMesh); err == nil {
+				if ok {
+					tr := &cfg.Translation
+					tr.Plugin.Enabled = rawMesh.Translation.Enabled
+					if rawMesh.Translation.DefaultEnabled != nil {
+						tr.Plugin.DefaultEnabled = *rawMesh.Translation.DefaultEnabled
+					}
+					tr.Plugin.SourceLang = rawMesh.Translation.SourceLang
+					tr.Plugin.TargetLang = rawMesh.Translation.TargetLang
+					tr.Plugin.ReadingMode = rawMesh.Translation.ReadingMode
+					tr.Plugin.LearningEnabled = rawMesh.Translation.LearningEnabled
+					tr.Plugin.LearningExpanded = rawMesh.Translation.LearningExpanded
+					tr.Plugin.AgentOverrides = rawMesh.Translation.AgentOverrides
+					tr.Plugin.SessionOverrides = rawMesh.Translation.SessionOverrides
+				}
+				cfg.Translation.Plugin.Configured = true
+				kongrpc.NormalizeNodeConfig(&cfg)
+				if cfg.Revision == 0 {
+					cfg.Revision = 1
+				}
+				if cfg.UpdatedAtUnixMs == 0 {
+					cfg.UpdatedAtUnixMs = time.Now().UnixMilli()
+				}
+				_ = s.saveNodeConfigLocked(cfg)
+			}
+		}
 	}
 	// Never keep write-only secrets in NodeConfig struct memory or JSON.
 	cfg.Network.AuthKey = ""
@@ -149,6 +194,17 @@ func (s *Server) loadNodeConfigLocked() kongproto.NodeConfig {
 	cfg.Translation.HasAPIKey = strings.TrimSpace(s.loadNodeSecretsLocked().TranslationAPIKey) != ""
 	s.nodeConfig = cfg
 	return s.nodeConfig
+}
+
+// TranslationConfigSnapshot returns this node's translation backend and plugin
+// settings with override maps cloned for lock-free readers.
+func (s *Server) TranslationConfigSnapshot() kongproto.NodeTranslationServiceConfig {
+	s.docs.configMu.Lock()
+	defer s.docs.configMu.Unlock()
+	tr := s.loadNodeConfigLocked().Translation
+	tr.Plugin.AgentOverrides = maps.Clone(tr.Plugin.AgentOverrides)
+	tr.Plugin.SessionOverrides = maps.Clone(tr.Plugin.SessionOverrides)
+	return tr
 }
 
 func (s *Server) saveNodeConfigLocked(cfg kongproto.NodeConfig) error {
@@ -207,7 +263,18 @@ func nodeConfigContentEqual(a, b kongproto.NodeConfig) bool {
 	return errA == nil && errB == nil && bytes.Equal(ab, bb)
 }
 
+// nodeTranslationPluginZero reports whether p carries no Phrase Translate
+// settings. Clients older than the per-device plugin section send exactly
+// this, and must not wipe settings this device already chose.
+func nodeTranslationPluginZero(p kongproto.NodeTranslationPluginConfig) bool {
+	return !p.Configured && !p.Enabled && !p.DefaultEnabled &&
+		p.SourceLang == "" && p.TargetLang == "" && p.ReadingMode == "" &&
+		!p.LearningEnabled && !p.LearningExpanded &&
+		len(p.AgentOverrides) == 0 && len(p.SessionOverrides) == 0
+}
+
 func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeConfig) (kongproto.NodeConfig, *kongproto.APIError) {
+	pluginAbsent := nodeTranslationPluginZero(incoming.Translation.Plugin)
 	// Validate translation base URL when provided.
 	if rawURL := strings.TrimSpace(incoming.Translation.BaseURL); rawURL != "" {
 		normURL, err := translate.ValidateBaseURL(rawURL)
@@ -251,6 +318,11 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 
 	s.docs.configMu.Lock()
 	cur := s.loadNodeConfigLocked()
+	// Preserve this device's Phrase Translate settings when an older client
+	// sends a NodeConfig that predates the per-device plugin section.
+	if pluginAbsent && cur.Translation.Plugin.Configured {
+		incoming.Translation.Plugin = cur.Translation.Plugin
+	}
 	// Keep local onboarding completion monotonic across partial or older-client updates.
 	if cur.OnboardingCompleted {
 		incoming.OnboardingCompleted = true

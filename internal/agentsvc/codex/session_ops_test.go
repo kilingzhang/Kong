@@ -657,6 +657,9 @@ func TestBatch1RollbackUsesThreadRevertOnModernCodex0169(t *testing.T) {
 	if _, err := legacySvc.RevertSession(ctx, lSess.ID, "turn-2"); err != nil {
 		t.Fatalf("legacy RevertSession: %v", err)
 	}
+	if _, err := legacySvc.RevertSession(ctx, lSess.ID, "turn-missing"); err == nil {
+		t.Fatalf("expected legacy RevertSession for missing turn to fail")
+	}
 	legacyMu.Lock()
 	gotCalls := append([]string(nil), legacyCalls...)
 	gotNumTurns := append([]uint32(nil), legacyNumTurns...)
@@ -666,5 +669,251 @@ func TestBatch1RollbackUsesThreadRevertOnModernCodex0169(t *testing.T) {
 	}
 	if len(gotNumTurns) != 2 || gotNumTurns[0] != 1 || gotNumTurns[1] != 2 {
 		t.Fatalf("expected legacy thread/rollback numTurns [1 2], got %v", gotNumTurns)
+	}
+}
+
+func TestCodexRevertSuppressesDuplicateUpstreamThreadReverted(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	tr := &mockTransport{}
+	var (
+		mu        sync.Mutex
+		descTurns = []string{"turn-2", "turn-1"}
+		events    []agentproto.SessionEvent
+	)
+	makeTurnWire := func(id string) map[string]any {
+		return map[string]any{
+			"id":     id,
+			"status": "completed",
+			"items": []any{
+				map[string]any{"type": "agentMessage", "id": "item-" + id, "text": "reply-" + id},
+			},
+		}
+	}
+
+	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		switch req.Method {
+		case "thread/turns/list":
+			mu.Lock()
+			turnsCopy := append([]string(nil), descTurns...)
+			mu.Unlock()
+			data := make([]any, 0, len(turnsCopy))
+			for _, tid := range turnsCopy {
+				data = append(data, makeTurnWire(tid))
+			}
+			b, _ := json.Marshal(map[string]any{"data": data})
+			return protocol.Response{ID: req.ID, Result: b}, true, nil
+		case "thread/revert":
+			var in protocol.ThreadRevertParams
+			_ = json.Unmarshal(req.Params, &in)
+			mu.Lock()
+			if idx := slices.Index(descTurns, in.BeforeTurnID); idx >= 0 {
+				descTurns = descTurns[idx+1:]
+			}
+			mu.Unlock()
+			// Mirror real Codex app-server: emit thread/reverted notification right after RPC result.
+			go func(tid string) {
+				time.Sleep(5 * time.Millisecond)
+				tr.emitNotify(context.Background(), "thread/reverted", map[string]any{"threadId": tid})
+			}(in.ThreadID)
+			b, _ := json.Marshal(map[string]any{
+				"thread": m2ThreadWire(in.ThreadID, repoDir, []any{}),
+			})
+			return protocol.Response{ID: req.ID, Result: b}, true, nil
+		case "thread/read":
+			mu.Lock()
+			turnsCopy := append([]string(nil), descTurns...)
+			mu.Unlock()
+			asc := make([]any, 0, len(turnsCopy))
+			for i := len(turnsCopy) - 1; i >= 0; i-- {
+				asc = append(asc, makeTurnWire(turnsCopy[i]))
+			}
+			b, _ := json.Marshal(map[string]any{"thread": m2ThreadWire("thr-m2", repoDir, asc)})
+			return protocol.Response{ID: req.ID, Result: b}, true, nil
+		}
+		return protocol.Response{}, false, nil
+	})
+
+	svc, _ := newCodexDriverService(t, agentsvc.Options{
+		StateDir: filepath.Join(tmp, "state"),
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	}, tr, "/opt/homebrew/bin/codex")
+
+	ctx := context.Background()
+	proj, _, err := svc.AddProject("DupRevert", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "DupRevert", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurn(ctx, sess.ID, "hello", "gpt-5.4", "medium"); err != nil {
+		t.Fatal(err)
+	}
+
+	hyd, err := svc.RevertSession(ctx, sess.ID, "turn-2")
+	if err != nil {
+		t.Fatalf("RevertSession: %v", err)
+	}
+	// Give the delayed upstream thread/reverted notification time to fire.
+	time.Sleep(40 * time.Millisecond)
+
+	countReverted := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		n := 0
+		for _, ev := range events {
+			if ev.Type == "thread_reverted" {
+				n++
+			}
+		}
+		return n
+	}
+	if got := countReverted(); got != 1 {
+		t.Fatalf("expected exactly 1 thread_reverted event during local revert, got %d", got)
+	}
+	if len(hyd.Turns) != 1 || hyd.Turns[0].TurnID != "turn-1" {
+		t.Fatalf("expected [turn-1] after revert, got %+v", hyd.Turns)
+	}
+	if hyd.LastSeq != svc.SessionLastSeq(sess.ID) {
+		t.Fatalf("hyd.LastSeq = %d, want SessionLastSeq = %d", hyd.LastSeq, svc.SessionLastSeq(sess.ID))
+	}
+
+	// An unprompted upstream thread/reverted notification must still propagate.
+	tr.emitNotify(ctx, "thread/reverted", map[string]any{"threadId": "thr-m2"})
+	if got := countReverted(); got != 2 {
+		t.Fatalf("expected external thread/reverted to emit 2nd event, got %d", got)
+	}
+}
+
+func TestCodexRewindSyncsMessageCountAndPrunesSchedulerEvents(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	tr := &mockTransport{}
+	var (
+		mu        sync.Mutex
+		descTurns = []string{"turn-2", "turn-1"}
+	)
+	makeTurnWire := func(id string) map[string]any {
+		return map[string]any{
+			"id":     id,
+			"status": "completed",
+			"items": []any{
+				map[string]any{"type": "userMessage", "id": "u-" + id, "content": []any{map[string]any{"type": "text", "text": "prompt-" + id}}},
+				map[string]any{"type": "agentMessage", "id": "a-" + id, "text": "reply-" + id},
+			},
+		}
+	}
+	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		switch req.Method {
+		case "thread/turns/list":
+			mu.Lock()
+			turnsCopy := append([]string(nil), descTurns...)
+			mu.Unlock()
+			data := make([]any, 0, len(turnsCopy))
+			for _, tid := range turnsCopy {
+				data = append(data, makeTurnWire(tid))
+			}
+			b, _ := json.Marshal(map[string]any{"data": data})
+			return protocol.Response{ID: req.ID, Result: b}, true, nil
+		case "thread/revert":
+			var in protocol.ThreadRevertParams
+			_ = json.Unmarshal(req.Params, &in)
+			mu.Lock()
+			if idx := slices.Index(descTurns, in.BeforeTurnID); idx >= 0 {
+				descTurns = descTurns[idx+1:]
+			}
+			mu.Unlock()
+			b, _ := json.Marshal(map[string]any{"thread": m2ThreadWire(in.ThreadID, repoDir, []any{})})
+			return protocol.Response{ID: req.ID, Result: b}, true, nil
+		case "thread/read":
+			mu.Lock()
+			turnsCopy := append([]string(nil), descTurns...)
+			mu.Unlock()
+			asc := make([]any, 0, len(turnsCopy))
+			for i := len(turnsCopy) - 1; i >= 0; i-- {
+				asc = append(asc, makeTurnWire(turnsCopy[i]))
+			}
+			b, _ := json.Marshal(map[string]any{"thread": m2ThreadWire("thr-m2", repoDir, asc)})
+			return protocol.Response{ID: req.ID, Result: b}, true, nil
+		}
+		return protocol.Response{}, false, nil
+	})
+
+	svc, _ := newCodexDriverService(t, agentsvc.Options{StateDir: filepath.Join(tmp, "state")}, tr, "/opt/homebrew/bin/codex")
+	ctx := context.Background()
+	proj, _, err := svc.AddProject("CodexPruneProj", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "CodexPrune", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurn(ctx, sess.ID, "hello", "gpt-5.4", "medium"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	svc.EmitSchedulerEvent(sess.ID, agentproto.SchedulerEventMeta{
+		Module:       "goal",
+		EventKind:    "goal_set",
+		Title:        "keep-codex-turn1-card",
+		TargetTurnID: "turn-1",
+		CreatedAtMs:  now - 2000,
+	})
+	svc.EmitSchedulerEvent(sess.ID, agentproto.SchedulerEventMeta{
+		Module:       "goal",
+		EventKind:    "goal_resumed",
+		Title:        "drop-codex-turn2-card",
+		TargetTurnID: "turn-2",
+		CreatedAtMs:  now - 1000,
+	})
+	_, _, _ = svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.AwaitingInput = true
+		st.MessageCount = 5
+	})
+
+	hyd, err := svc.RevertSession(ctx, sess.ID, "turn-2")
+	if err != nil {
+		t.Fatalf("RevertSession(turn-2): %v", err)
+	}
+	if len(hyd.Turns) != 1 || hyd.Turns[0].TurnID != "turn-1" {
+		t.Fatalf("expected [turn-1], got %+v", hyd.Turns)
+	}
+	if hyd.Session.MessageCount != 1 || hyd.Session.AwaitingInput {
+		t.Fatalf("expected MessageCount=1 and AwaitingInput=false, got %+v", hyd.Session)
+	}
+	var sawKeep, sawDrop bool
+	for _, tItem := range hyd.Turns[0].Items {
+		if strings.Contains(tItem.Text, "keep-codex-turn1-card") {
+			sawKeep = true
+		}
+		if strings.Contains(tItem.Text, "drop-codex-turn2-card") {
+			sawDrop = true
+		}
+	}
+	if !sawKeep || sawDrop {
+		t.Fatalf("scheduler card survival mismatch: keep=%v drop=%v items=%+v", sawKeep, sawDrop, hyd.Turns[0].Items)
+	}
+
+	hyd0, err := svc.RollbackSession(ctx, sess.ID, 1)
+	if err != nil {
+		t.Fatalf("RollbackSession(last): %v", err)
+	}
+	if len(hyd0.Turns) != 0 || hyd0.Session.MessageCount != 0 {
+		t.Fatalf("expected empty 0 turns and MessageCount=0, got turns=%d msg=%d", len(hyd0.Turns), hyd0.Session.MessageCount)
 	}
 }

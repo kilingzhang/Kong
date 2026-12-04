@@ -104,6 +104,10 @@ func (d *Controller) NotePairedClientConnected(serverID, clientLabel string) {
 	if !d.PairModal.PairOpen {
 		return
 	}
+	clientLabel = kit.FirstDisplayHostLabel(clientLabel, d.host.Msg().DevicesPairedUnnamedMobile())
+	if clientLabel == "" {
+		return
+	}
 	target := d.PairModal.PairTargetServerID
 	if serverID == localServerID {
 		if target != "" && target != localServerID {
@@ -186,7 +190,12 @@ func (d *Controller) renderActiveIngressGatewaySection(c *ui.Context, p kit.Pale
 		renderActions := func() {
 			if !connected && !switching && d.host.HasIngressGatewayTarget() {
 				if altOnline, hasAltOnline := d.host.FindAlternativeOnlineMobileGateway(); hasAltOnline {
-					kit.SettingsPrimaryButton(c, "ingress-gateway-switch-online", p, tx.MobileSwitchOnlineGatewayFmt(kit.DisplayHostLabel(altOnline.Label))).
+					var cardLabel, cardHostname string
+					if altOnline.Card != nil {
+						cardLabel = altOnline.Card.Label
+						cardHostname = altOnline.Card.Capabilities.Hostname
+					}
+					kit.SettingsPrimaryButton(c, "ingress-gateway-switch-online", p, tx.MobileSwitchOnlineGatewayFmt(kit.FirstDisplayHostLabel(altOnline.Label, cardLabel, cardHostname, tx.DevicesPairedUnnamed()))).
 						OnClick(func() {
 							d.host.TouchHapticSelection(c)
 							d.host.SwitchIngressGatewayAsync(altOnline.ID)

@@ -742,8 +742,17 @@ func (g *Manager) RebuildMergedAgentIndex() {
 		merged.Sessions = append(merged.Sessions, st.AgentIndex.Sessions...)
 		merged.ArchivedSessions = append(merged.ArchivedSessions, st.AgentIndex.ArchivedSessions...)
 	}
+	meshIDs := make([]string, 0, len(g.rt.Nodes))
 	for id, st := range g.rt.Nodes {
 		if st == nil || st.Summary.IsIngress || seenHost[id] || st.Record.Disabled {
+			continue
+		}
+		meshIDs = append(meshIDs, id)
+	}
+	slices.Sort(meshIDs)
+	for _, id := range meshIDs {
+		st := g.rt.Nodes[id]
+		if st == nil {
 			continue
 		}
 		seenHost[id] = true

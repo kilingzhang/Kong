@@ -18,6 +18,38 @@ func canonicalSessionKey(rec kongproto.HostRecord) string {
 	)
 }
 
+func remoteDesktopRecordDisplayLabel(rec kongproto.HostRecord) string {
+	var cardLabel, cardHostname string
+	if rec.Card != nil {
+		cardLabel = rec.Card.Label
+		cardHostname = rec.Card.Capabilities.Hostname
+	}
+	return kit.FirstDisplayHostLabel(rec.Label, cardLabel, cardHostname)
+}
+
+func (r *Controller) remoteDesktopHostLabelFromSnapshots(st *remoteDesktopState) string {
+	if r == nil || st == nil {
+		return ""
+	}
+	for _, rec := range r.host.RemoteHostsSnapshot() {
+		idMatch := st.recordID != "" && strings.EqualFold(strings.TrimSpace(st.recordID), strings.TrimSpace(rec.ID))
+		hostMatch := st.hostID != "" && strings.EqualFold(strings.TrimSpace(st.hostID), strings.TrimSpace(rec.HostID))
+		if !idMatch && !hostMatch {
+			continue
+		}
+		if lbl := remoteDesktopRecordDisplayLabel(rec); lbl != "" {
+			return lbl
+		}
+	}
+	snap := r.host.IngressHostSnapshot()
+	var cardLabel, cardHostname string
+	if snap.ServerNodeCard != nil {
+		cardLabel = snap.ServerNodeCard.Label
+		cardHostname = snap.ServerNodeCard.Capabilities.Hostname
+	}
+	return kit.FirstDisplayHostLabel(snap.ActiveLabel, cardLabel, cardHostname)
+}
+
 func (r *Controller) ensurePool() {
 	if r.sessions == nil {
 		r.sessions = make(map[string]*remoteDesktopState)
@@ -170,6 +202,44 @@ func (r *Controller) ResidentSessions() []ResidentSessionSummary {
 	if r == nil || len(r.sessions) == 0 {
 		return nil
 	}
+	var fallbackLabels map[string]string
+	resolveLabel := func(st *remoteDesktopState) string {
+		if lbl := kit.DisplayHostLabel(st.label); lbl != "" {
+			return lbl
+		}
+		if fallbackLabels == nil {
+			fallbackLabels = make(map[string]string)
+			for _, rec := range r.host.RemoteHostsSnapshot() {
+				lbl := remoteDesktopRecordDisplayLabel(rec)
+				if lbl == "" {
+					continue
+				}
+				for _, key := range []string{rec.ID, rec.HostID} {
+					if key = strings.ToLower(strings.TrimSpace(key)); key != "" {
+						fallbackLabels[key] = lbl
+					}
+				}
+			}
+			snap := r.host.IngressHostSnapshot()
+			var cardLabel, cardHostname string
+			if snap.ServerNodeCard != nil {
+				cardLabel = snap.ServerNodeCard.Label
+				cardHostname = snap.ServerNodeCard.Capabilities.Hostname
+			}
+			lbl := kit.FirstDisplayHostLabel(snap.ActiveLabel, cardLabel, cardHostname)
+			for _, key := range []string{snap.ActiveID, snap.ServerHostID} {
+				if key = strings.ToLower(strings.TrimSpace(key)); key != "" && lbl != "" {
+					fallbackLabels[key] = lbl
+				}
+			}
+		}
+		for _, key := range []string{st.hostID, st.recordID} {
+			if lbl := fallbackLabels[strings.ToLower(strings.TrimSpace(key))]; lbl != "" {
+				return lbl
+			}
+		}
+		return ""
+	}
 	out := make([]ResidentSessionSummary, 0, len(r.sessionOrder))
 	seen := make(map[string]bool, len(r.sessionOrder))
 	collect := func(key string, st *remoteDesktopState) {
@@ -183,10 +253,7 @@ func (r *Controller) ResidentSessions() []ResidentSessionSummary {
 		case st.phase == remoteDesktopConnecting || st.phase == remoteDesktopReady:
 			phase = "connecting"
 		}
-		lbl := strings.TrimSpace(st.label)
-		if lbl == "" {
-			lbl = kit.FirstNonEmptyString(st.hostID, st.recordID, key)
-		}
+		lbl := resolveLabel(st)
 		tier := st.residency.tier
 		if !st.residency.tierApplied {
 			tier = r.desiredSessionResidencyTier(st)

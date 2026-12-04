@@ -17,6 +17,158 @@ type usageShareSegment struct {
 	color      ui.Color
 }
 
+type usageTopbarRenderArgs struct {
+	t         *ui.Theme
+	p         kit.Palette
+	tx        locales.Messages
+	win       kongproto.Window
+	compact   bool
+	phone     bool
+	embedded  bool
+	topInset  float32
+	rowH      float32
+	safeLeft  float32
+	safeRight float32
+}
+
+type usageBodyRenderArgs struct {
+	t              *ui.Theme
+	p              kit.Palette
+	tx             locales.Messages
+	win            kongproto.Window
+	merged         kongproto.MergedUsage
+	summaryLoading bool
+	compact        bool
+	padTop         float32
+	padRight       float32
+	padBottom      float32
+	padLeft        float32
+}
+
+type embeddedUsageFetchState struct {
+	entered      bool
+	connectedSig uint64
+}
+
+func (u *Controller) canUsePageShortcuts() bool {
+	return !u.Dialogs.ModelDialogOpen &&
+		!u.Dialogs.PriceDialogOpen &&
+		!u.Dialogs.HubsDialogOpen &&
+		!u.HostData.RedeemDialogOpen &&
+		!u.host.PaletteOpen()
+}
+
+func (u *Controller) embeddedConnectedHostsSig() uint64 {
+	var sig uint64 = 14695981039346656037
+	hasConnected := false
+	for _, sid := range u.usageSelectedHostIDs() {
+		conn, _, _ := u.host.HostReady(sid)
+		if !conn {
+			continue
+		}
+		hasConnected = true
+		for i := 0; i < len(sid); i++ {
+			sig ^= uint64(sid[i])
+			sig *= 1099511628211
+		}
+		sig ^= 0xff
+		sig *= 1099511628211
+	}
+	if !hasConnected {
+		return 0
+	}
+	return sig
+}
+
+func (u *Controller) ensureEmbeddedUsageFetched(host ui.Element) {
+	st := ui.Local(host, "usage-tab-fetch-state", func() embeddedUsageFetchState {
+		return embeddedUsageFetchState{}
+	})
+	connSig := u.embeddedConnectedHostsSig()
+	if !st.entered || (connSig != 0 && connSig != st.connectedSig) {
+		st.entered = true
+		st.connectedSig = connSig
+		u.HostData.LimitsNow = time.Now()
+		u.fetchUsageActive(false)
+	}
+}
+
+func (u *Controller) renderUsageSubDialogs(
+	c *ui.Context,
+	t *ui.Theme,
+	p kit.Palette,
+	tx locales.Messages,
+	win kongproto.Window,
+	merged kongproto.MergedUsage,
+) {
+	u.renderUsageModelDialog(c, t, p, tx, win, merged)
+	u.renderUsagePriceOverridesDialog(c, t, p, tx)
+	u.renderUsageLimitSourcesDialog(c, t, p, tx)
+	u.renderUsageRedeemDialog(c, t, p, tx)
+}
+
+func (u *Controller) renderUsageScrollBody(c *ui.Context, args usageBodyRenderArgs) {
+	t, p, tx, win, merged := args.t, args.p, args.tx, args.win, args.merged
+	up := u.host.UsagePrefs()
+	uScroll := ui.Scroll(c.Key("usage-body-scroll")).TrackScroll(&u.Scroll).Grow(1).MinHeight(0).FillWidth()
+	if u.host.UsesTouchUI(c) {
+		rc := u.host.RefreshControl()
+		if !u.Refreshing {
+			rc.Refreshing = false
+		}
+		if uScroll.PullToRefresh(rc) {
+			u.refreshUsageActive()
+			if !u.Refreshing {
+				rc.Refreshing = false
+			}
+		}
+	}
+	uScroll.Children(func() {
+		ui.Column(c).FillWidth().Padding(args.padTop, args.padRight, args.padBottom, args.padLeft).Gap(20).Children(func() {
+			if up.Metric == "limits" {
+				u.renderUsageLimitsSection(c, t, p, tx, args.compact)
+			} else {
+				u.renderUsageOverview(c, usageViewCtx{t: t, p: p, tx: tx, win: win, merged: merged}, args.summaryLoading, args.compact)
+			}
+		})
+	})
+}
+
+// RenderPhoneTab renders Usage & Limits embedded inside the phone bottom dock shell.
+func (u *Controller) RenderPhoneTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) {
+	tx := u.host.Tx(c)
+	_ = m
+	vp := u.host.EnsureViewport(c)
+	hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
+
+	topInset := kit.PhoneTopSafeInset(vp, u.host.IsDesktopPlatform())
+	rowH := kit.PhoneTopBarRowHeight
+	if u.host.IsDesktopPlatform() {
+		rowH = max(barHeight, kit.PhoneTopBarRowHeight)
+	}
+	padBottom := kit.PhoneDockScrollPadBottom(hwBottom, kbOpen)
+
+	u.syncUsageSegments()
+	tabRoot := ui.Column(c.Key("phone-usage-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
+	tabRoot.Children(func() {
+		u.ensureEmbeddedUsageFetched(tabRoot)
+		if u.canUsePageShortcuts() {
+			c.OnWindowShortcut(ui.Cmd, ui.KeyR, u.refreshUsageActive)
+		}
+		win, merged, summaryLoading := u.currentMergedUsage()
+		u.renderUsageTopbar(c, usageTopbarRenderArgs{
+			t: t, p: p, tx: tx, win: win,
+			compact: true, phone: true, embedded: true,
+			topInset: topInset, rowH: rowH, safeLeft: vp.SafeLeft, safeRight: vp.SafeRight,
+		})
+		u.renderUsageScrollBody(c, usageBodyRenderArgs{
+			t: t, p: p, tx: tx, win: win, merged: merged, summaryLoading: summaryLoading,
+			compact: true, padTop: 14, padRight: 14 + vp.SafeRight, padBottom: padBottom, padLeft: 14 + vp.SafeLeft,
+		})
+		u.renderUsageSubDialogs(c, t, p, tx, win, merged)
+	})
+}
+
 // RenderOverlay renders the modal Usage & Limits overlay when Open is true.
 func (u *Controller) RenderOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
 	if !u.Open {
@@ -25,11 +177,7 @@ func (u *Controller) RenderOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 	tx := u.host.Tx(c)
 	_ = m
 
-	canUsePageShortcuts := !u.Dialogs.ModelDialogOpen &&
-		!u.Dialogs.PriceDialogOpen &&
-		!u.Dialogs.HubsDialogOpen &&
-		!u.HostData.RedeemDialogOpen &&
-		!u.host.PaletteOpen()
+	canUsePageShortcuts := u.canUsePageShortcuts()
 
 	vp := u.host.EnsureViewport(c)
 	availW := max(float32(280), vp.UsableW)
@@ -130,57 +278,31 @@ func (u *Controller) RenderOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 				rootCol.Padding(vp.SafeTop, vp.SafeRight, 0, vp.SafeLeft)
 			}
 			rootCol.Children(func() {
-				u.renderUsageTopbar(c, t, p, tx, win, compact, phone)
-				uScroll := ui.Scroll(c.Key("usage-body-scroll")).TrackScroll(&u.Scroll).Grow(1).MinHeight(0).FillWidth()
-				if u.host.UsesTouchUI(c) {
-					rc := u.host.RefreshControl()
-					if !u.Refreshing {
-						rc.Refreshing = false
-					}
-					if uScroll.PullToRefresh(rc) {
-						u.refreshUsageActive()
-						if !u.Refreshing {
-							rc.Refreshing = false
-						}
-					}
+				u.renderUsageTopbar(c, usageTopbarRenderArgs{
+					t: t, p: p, tx: tx, win: win, compact: compact, phone: phone,
+				})
+				padX := float32(24)
+				padY := float32(20)
+				botPad := padY + 12
+				if compact {
+					padX, padY = 16, 14
+					botPad = padY + 12
 				}
-				uScroll.Children(func() {
-					padX := float32(24)
-					padY := float32(20)
-					botPad := padY + 12
-					if compact {
-						padX, padY = 16, 14
-						botPad = padY + 12
-					}
-					if phone {
-						botPad = max(botPad, vp.SafeBottom+16)
-					}
-					ui.Column(c).FillWidth().Padding(padY, padX, botPad, padX).Gap(20).Children(func() {
-						if up.Metric == "limits" {
-							u.renderUsageLimitsSection(c, t, p, tx, compact)
-						} else {
-							u.renderUsageOverview(c, usageViewCtx{t: t, p: p, tx: tx, win: win, merged: merged}, summaryLoading, compact)
-						}
-					})
+				if phone {
+					botPad = max(botPad, vp.SafeBottom+16)
+				}
+				u.renderUsageScrollBody(c, usageBodyRenderArgs{
+					t: t, p: p, tx: tx, win: win, merged: merged, summaryLoading: summaryLoading,
+					compact: compact, padTop: padY, padRight: padX, padBottom: botPad, padLeft: padX,
 				})
 			})
-			u.renderUsageModelDialog(c, t, p, tx, win, merged)
-			u.renderUsagePriceOverridesDialog(c, t, p, tx)
-			u.renderUsageLimitSourcesDialog(c, t, p, tx)
-			u.renderUsageRedeemDialog(c, t, p, tx)
+			u.renderUsageSubDialogs(c, t, p, tx, win, merged)
 		})
 	})
 }
 
-func (u *Controller) renderUsageTopbar(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	tx locales.Messages,
-	win kongproto.Window,
-	compact bool,
-	phone bool,
-) {
+func (u *Controller) renderUsageTopbar(c *ui.Context, args usageTopbarRenderArgs) {
+	t, p, tx, win, compact, phone, embedded := args.t, args.p, args.tx, args.win, args.compact, args.phone, args.embedded
 	up := u.host.UsagePrefs()
 	showingLimits := up.Metric == "limits"
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
@@ -194,7 +316,7 @@ func (u *Controller) renderUsageTopbar(
 	}
 	uc := usageTopbarCtx{
 		t: t, p: p, tx: tx, popupColor: popupColor, menuOpts: menuOpts,
-		showingLimits: showingLimits, compact: compact, phone: phone,
+		showingLimits: showingLimits, compact: compact, phone: phone, embedded: embedded,
 	}
 	bar := ui.Column(c.Key("usage-topbar")).FillWidth().Shrink(0).
 		BorderWidth(0, 0, 0.5, 0).BorderColor(p.Border)
@@ -205,9 +327,24 @@ func (u *Controller) renderUsageTopbar(
 		if phone {
 			metrics := []string{"cost", "tokens", "limits"}
 			metricLabels := []string{tx.UsageMetricCost(), tx.UsageMetricTokens(), tx.UsageMetricLimits()}
-			ui.Column(c).FillWidth().Padding(6, 16, 10, 16).Gap(8).Children(func() {
-				ui.Row(c).FillWidth().MinHeight(44).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-					ui.Text(c, tx.UsageTitle()).FontSize(17).FontWeight(600).TextColor(p.Text).SingleLine()
+			padTop, padRight, padBot, padLeft := float32(6), float32(16), float32(10), float32(16)
+			titleRowMinH := float32(44)
+			titleFontSize := float32(17)
+			if embedded {
+				padTop = args.topInset
+				padRight = 14 + args.safeRight
+				padLeft = 14 + args.safeLeft
+				titleRowMinH = args.rowH
+				titleFontSize = 20
+			}
+			ui.Column(c).FillWidth().Padding(padTop, padRight, padBot, padLeft).Gap(8).Children(func() {
+				ui.Row(c).FillWidth().MinHeight(titleRowMinH).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					titleTxt := ui.Text(c, tx.UsageTitle()).FontSize(titleFontSize).TextColor(p.Text).SingleLine()
+					if embedded {
+						titleTxt.FontWeight(700)
+					} else {
+						titleTxt.FontWeight(600)
+					}
 					ui.Row(c).Gap(2).Margin(0, -6, 0, 0).AlignItems(ui.Center).Children(renderIconActions)
 				})
 				usageSegmented(c, "usage-metric-seg-phone", u.usageSegmentedAnim(), &u.MetricSeg, metricLabels...).

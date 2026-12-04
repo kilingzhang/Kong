@@ -221,3 +221,99 @@ func TestParseAntigravityTranscriptCachesStatAndStreamsOversizedLines(t *testing
 		t.Fatalf("expected updated transcript to invalidate cache and load 3 turns, got %+v", turnsUpdated)
 	}
 }
+
+func TestAntigravityRewindPrunesSchedulerEventsAndClearsState(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	drv := NewDriver(Options{Service: svc})
+	svc.RegisterDriver(drv)
+	defer func() {
+		_ = drv.Close()
+		_ = svc.Close()
+	}()
+
+	proj, _, err := svc.AddProject("AgyRewindProj", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    agentproto.EngineAntigravity,
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+	now := time.Now().UnixMilli()
+	sess, _, err = svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thr-rb", now)
+		st.AwaitingInput = true
+		st.PendingHandoff = &agentproto.PendingHandoffState{FromEngine: agentproto.EngineCodex, ToEngine: agentproto.EngineAntigravity}
+		st.MessageCount = 2
+	})
+	if err != nil {
+		t.Fatalf("UpdateSession: %v", err)
+	}
+	svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, sess.ID, agentsvc.PersistedSessionHistory{
+		SessionID: sess.ID,
+		ThreadID:  "agy-thr-rb",
+		Turns: []agentproto.HydrateTurn{
+			{
+				TurnID:      "agy-turn-1",
+				Status:      "completed",
+				StartedAtMs: now - 2000,
+				Items: []agentproto.TurnItem{
+					{ID: "u1", Kind: "user", Text: "First"},
+					{ID: "a1", Kind: "assistant", Text: "Reply 1"},
+				},
+			},
+			{
+				TurnID:      "agy-turn-2",
+				Status:      "completed",
+				StartedAtMs: now - 1000,
+				Items: []agentproto.TurnItem{
+					{ID: "u2", Kind: "user", Text: "Second"},
+					{ID: "a2", Kind: "assistant", Text: "Reply 2"},
+				},
+			},
+		},
+	})
+	svc.EmitSessionEvent(agentproto.SessionEvent{Type: "token_usage_updated", SessionID: sess.ID})
+	preSeq := svc.SessionLastSeq(sess.ID)
+	svc.EmitSchedulerEvent(sess.ID, agentproto.SchedulerEventMeta{
+		Module:       "goal",
+		EventKind:    "goal_set",
+		Title:        "drop-agy-turn2-card",
+		TargetTurnID: "agy-turn-2",
+		CreatedAtMs:  now - 900,
+	})
+
+	hyd, err := svc.RollbackSession(context.Background(), sess.ID, 1)
+	if err != nil {
+		t.Fatalf("RollbackSession: %v", err)
+	}
+	if len(hyd.Turns) != 1 || hyd.Turns[0].TurnID != "agy-turn-1" {
+		t.Fatalf("expected [agy-turn-1], got %+v", hyd.Turns)
+	}
+	if hyd.Session.ActiveNativeThreadID() != "" {
+		t.Fatalf("expected native Antigravity thread cleared after rewind, got %q", hyd.Session.ActiveNativeThreadID())
+	}
+	if hyd.Session.SideChat == nil || !strings.Contains(hyd.Session.SideChat.ContextDigest, "rewind_history") {
+		t.Fatalf("expected portable rewind_history ContextDigest, got %+v", hyd.Session.SideChat)
+	}
+	if hyd.Session.AwaitingInput || hyd.Session.PendingHandoff != nil || hyd.Session.MessageCount != 1 {
+		t.Fatalf("unexpected post-rewind session metadata: %+v", hyd.Session)
+	}
+	if hyd.LastSeq <= preSeq {
+		t.Fatalf("expected monotonic LastSeq > %d, got %d", preSeq, hyd.LastSeq)
+	}
+	for _, it := range hyd.Turns[0].Items {
+		if strings.Contains(it.Text, "drop-agy-turn2-card") {
+			t.Fatalf("expected dropped Antigravity turn scheduler card pruned, got %+v", it)
+		}
+	}
+}

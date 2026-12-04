@@ -74,7 +74,7 @@ func NormalizeMeshProfile(p *kongproto.MeshProfile) {
 	p.OriginHostID = strings.TrimSpace(p.OriginHostID)
 
 	normalizeMeshProfileInterfaceAndThemes(p)
-	normalizeMeshProfileTerminalAndUpdates(p)
+	normalizeMeshProfileTerminal(p)
 	normalizeMeshProfileUsageAndNetwork(p)
 }
 
@@ -83,13 +83,7 @@ func normalizeMeshProfileInterfaceAndThemes(p *kongproto.MeshProfile) {
 	iface := &p.Interface
 	iface.Scheme = max(0, min(2, iface.Scheme))
 	iface.Material = max(0, min(1, iface.Material))
-	if iface.MobileMaterial != nil {
-		v := max(0, min(1, *iface.MobileMaterial))
-		iface.MobileMaterial = &v
-	}
-	iface.Density = max(0, min(1, iface.Density))
 	iface.Motion = max(0, min(3, iface.Motion))
-	iface.Layout = max(0, min(2, iface.Layout))
 	iface.FontFamily = strings.TrimSpace(iface.FontFamily)
 	iface.MonoFontFamily = strings.TrimSpace(iface.MonoFontFamily)
 	if iface.FontSize <= 0 {
@@ -100,40 +94,8 @@ func normalizeMeshProfileInterfaceAndThemes(p *kongproto.MeshProfile) {
 		iface.LineHeight = 1.62
 	}
 	iface.LineHeight = max(1.2, min(2.0, math.Round(iface.LineHeight*100)/100))
-	if iface.UIScale <= 0 {
-		iface.UIScale = 100
-	}
-	iface.UIScale = max(80, min(150, math.Round(iface.UIScale/5)*5))
-	if iface.ContentMaxWidth <= 0 {
-		iface.ContentMaxWidth = 840
-	}
-	iface.ContentMaxWidth = max(640, min(1400, math.Round(iface.ContentMaxWidth/20)*20))
-	if iface.SidebarWidth <= 0 {
-		iface.SidebarWidth = 288
-	}
-	iface.SidebarWidth = max(220, min(380, iface.SidebarWidth))
-	if iface.SidebarText <= 0 {
-		iface.SidebarText = 13
-	}
-	iface.SidebarText = max(13, min(20, iface.SidebarText))
-	iface.TabIcons = max(0, min(3, iface.TabIcons))
-	iface.PaddingX = max(0, min(80, iface.PaddingX))
-	iface.PaddingY = max(0, min(80, iface.PaddingY))
-	switch iface.IconLocation {
-	case "Dock and menu bar", "Dock only", "Menu bar only":
-	default:
-		iface.IconLocation = "Dock and menu bar"
-	}
 	if strings.TrimSpace(iface.ShellTheme) == "" {
 		iface.ShellTheme = "Use theme"
-	}
-	if strings.TrimSpace(iface.FillProgram) == "" {
-		iface.FillProgram = "Automatic"
-	}
-	if strings.TrimSpace(iface.DefaultOpenInApp) == "" {
-		iface.DefaultOpenInApp = "finder"
-	} else {
-		iface.DefaultOpenInApp = strings.ToLower(strings.TrimSpace(iface.DefaultOpenInApp))
 	}
 	switch strings.ToLower(strings.TrimSpace(iface.DefaultGitAction)) {
 	case "commit", "create_pr":
@@ -178,15 +140,9 @@ func normalizeMeshProfileInterfaceAndThemes(p *kongproto.MeshProfile) {
 	}
 }
 
-func normalizeMeshProfileTerminalAndUpdates(p *kongproto.MeshProfile) {
-	// Terminal display
+func normalizeMeshProfileTerminal(p *kongproto.MeshProfile) {
+	// Terminal rendering
 	term := &p.Terminal
-	switch strings.ToLower(strings.TrimSpace(term.ExitBehavior)) {
-	case "close-clean", "close-always":
-		term.ExitBehavior = strings.ToLower(strings.TrimSpace(term.ExitBehavior))
-	default:
-		term.ExitBehavior = "keep"
-	}
 	if term.FontSize <= 0 {
 		term.FontSize = 13
 	}
@@ -205,44 +161,10 @@ func normalizeMeshProfileTerminalAndUpdates(p *kongproto.MeshProfile) {
 	default:
 		term.CursorStyle = "block"
 	}
-	switch strings.ToLower(strings.TrimSpace(term.RightClick)) {
-	case "copy-or-paste", "paste":
-		term.RightClick = strings.ToLower(strings.TrimSpace(term.RightClick))
-	default:
-		term.RightClick = "menu"
-	}
-	if term.ScrollbackMB <= 0 {
-		term.ScrollbackMB = 10
-	}
-	term.ScrollbackMB = max(1, min(256, term.ScrollbackMB))
-	if term.ScrollSpeed <= 0 {
-		term.ScrollSpeed = 1.0
-	}
-	term.ScrollSpeed = max(0.25, min(4.0, term.ScrollSpeed))
 	if term.MinContrast <= 0 {
 		term.MinContrast = 1.0
 	}
 	term.MinContrast = max(1.0, min(21.0, term.MinContrast))
-
-	// Updates
-	switch strings.ToLower(strings.TrimSpace(p.Updates.Automation)) {
-	case "check", "notify":
-		p.Updates.Automation = "check"
-	case "manual", "off":
-		p.Updates.Automation = "manual"
-	default:
-		p.Updates.Automation = "auto"
-	}
-	switch strings.ToLower(strings.TrimSpace(p.Updates.Channel)) {
-	case "beta", "prerelease", "pre-release":
-		p.Updates.Channel = "beta"
-	default:
-		p.Updates.Channel = "stable"
-	}
-	if p.Updates.IntervalHours <= 0 {
-		p.Updates.IntervalHours = 4
-	}
-	p.Updates.IntervalHours = max(1, min(24, math.Round(p.Updates.IntervalHours)))
 }
 
 func normalizeMeshProfileUsageAndNetwork(p *kongproto.MeshProfile) {
@@ -265,56 +187,8 @@ func normalizeMeshProfileUsageAndNetwork(p *kongproto.MeshProfile) {
 		p.Usage.BreakdownTab = "model"
 	}
 
-	// Remote Desktop
-	switch p.RemoteDesktop.MaxFPS {
-	case 60, 120, 144:
-	default:
-		p.RemoteDesktop.MaxFPS = 0
-	}
-	switch strings.ToLower(strings.TrimSpace(p.RemoteDesktop.CloseWindowAction)) {
-	case "pip", "disconnect":
-		p.RemoteDesktop.CloseWindowAction = strings.ToLower(strings.TrimSpace(p.RemoteDesktop.CloseWindowAction))
-	case "background", "":
-		p.RemoteDesktop.CloseWindowAction = ""
-	default:
-		p.RemoteDesktop.CloseWindowAction = ""
-	}
-	if p.RemoteDesktop.UpdatedAtMs < 0 {
-		p.RemoteDesktop.UpdatedAtMs = 0
-	}
-
 	// Archive
 	p.Archive.AutoArchiveSettledAfter = agentproto.NormalizeAutoArchiveSettledAfter(p.Archive.AutoArchiveSettledAfter)
-
-	// Translation display prefs (no URL/model/secret)
-	tr := &p.Translation
-	tr.SourceLang = strings.TrimSpace(tr.SourceLang)
-	if tr.SourceLang == "" {
-		tr.SourceLang = "zh-CN"
-	}
-	tr.TargetLang = strings.TrimSpace(tr.TargetLang)
-	if tr.TargetLang == "" {
-		tr.TargetLang = "en"
-	}
-	switch strings.ToLower(strings.TrimSpace(tr.ReadingMode)) {
-	case "chinese", "english":
-		tr.ReadingMode = strings.ToLower(strings.TrimSpace(tr.ReadingMode))
-	default:
-		tr.ReadingMode = "bilingual"
-	}
-	if len(tr.AgentOverrides) > 0 {
-		clean := make(map[string]bool, len(tr.AgentOverrides))
-		for k, v := range tr.AgentOverrides {
-			if nk := agentproto.NormalizeEngine(k); nk != "" {
-				clean[nk] = v
-			}
-		}
-		tr.AgentOverrides = clean
-	}
-	tr.SessionOverrides = normalizeTranslationSessionOverrides(tr.SessionOverrides)
-	if tr.UpdatedAtMs < 0 {
-		tr.UpdatedAtMs = 0
-	}
 
 	// Network (personal Iroh relay list replicated across all mesh nodes/clients)
 	if len(p.Network.IrohRelays) > 0 {
@@ -426,6 +300,7 @@ func NormalizeNodeConfig(c *kongproto.NodeConfig) {
 		c.Translation.BaseURL = kongproto.DefaultTranslateBaseURL
 	}
 	c.Translation.Model = strings.TrimSpace(c.Translation.Model)
+	NormalizeNodeTranslationPlugin(&c.Translation.Plugin)
 
 	switch strings.ToLower(strings.TrimSpace(c.Proxy.Mode)) {
 	case kongproto.ProxyModeOff:
@@ -437,6 +312,43 @@ func NormalizeNodeConfig(c *kongproto.NodeConfig) {
 	}
 	c.Proxy.URL = strings.TrimSpace(c.Proxy.URL)
 	c.Proxy.NoProxy = strings.TrimSpace(c.Proxy.NoProxy)
+}
+
+// NormalizeNodeTranslationPlugin clamps the per-device Phrase Translate
+// presentation settings owned by one node.
+func NormalizeNodeTranslationPlugin(tr *kongproto.NodeTranslationPluginConfig) {
+	if tr == nil {
+		return
+	}
+	tr.SourceLang = strings.TrimSpace(tr.SourceLang)
+	if tr.SourceLang == "" {
+		tr.SourceLang = "zh-CN"
+	}
+	tr.TargetLang = strings.TrimSpace(tr.TargetLang)
+	if tr.TargetLang == "" {
+		tr.TargetLang = "en"
+	}
+	switch strings.ToLower(strings.TrimSpace(tr.ReadingMode)) {
+	case "chinese", "english":
+		tr.ReadingMode = strings.ToLower(strings.TrimSpace(tr.ReadingMode))
+	default:
+		tr.ReadingMode = "bilingual"
+	}
+	if len(tr.AgentOverrides) > 0 {
+		clean := make(map[string]bool, len(tr.AgentOverrides))
+		for k, v := range tr.AgentOverrides {
+			if nk := agentproto.NormalizeEngine(k); nk != "" {
+				clean[nk] = v
+			}
+		}
+		if len(clean) == 0 {
+			clean = nil
+		}
+		tr.AgentOverrides = clean
+	} else {
+		tr.AgentOverrides = nil
+	}
+	tr.SessionOverrides = normalizeTranslationSessionOverrides(tr.SessionOverrides)
 }
 
 func meshProfileWins(candidate, current kongproto.MeshProfile) bool {
@@ -488,7 +400,7 @@ func mergeChangedMapEntries[K comparable, V comparable](cur, base, next map[K]V)
 // snapshot (e.g., mobile waking from background or concurrent client changes).
 // Only sections and map entries actually modified between base and next are applied
 // onto cur, preventing unrelated client actions (such as Composer model selection)
-// from resetting Translation toggles or overrides set on another device.
+// from resetting sibling sections set on another device.
 func ReconcileClientMeshProfileSet(cur kongproto.MeshProfile, base *kongproto.MeshProfile, next kongproto.MeshProfile) kongproto.MeshProfile {
 	NormalizeMeshProfile(&cur)
 	NormalizeMeshProfile(&next)
@@ -516,17 +428,8 @@ func ReconcileClientMeshProfileSet(cur kongproto.MeshProfile, base *kongproto.Me
 	if !meshSectionJSONEqual(b.Themes, next.Themes) {
 		out.Themes = reconcileClientThemes(cur.Themes, b.Themes, next.Themes)
 	}
-	if !meshSectionJSONEqual(b.Shortcuts, next.Shortcuts) {
-		out.Shortcuts = next.Shortcuts
-	}
-	if !meshSectionJSONEqual(b.Notifications, next.Notifications) {
-		out.Notifications = next.Notifications
-	}
 	if !meshSectionJSONEqual(b.Terminal, next.Terminal) {
 		out.Terminal = next.Terminal
-	}
-	if !meshSectionJSONEqual(b.Updates, next.Updates) {
-		out.Updates = next.Updates
 	}
 	if !meshSectionJSONEqual(b.Developer, next.Developer) {
 		out.Developer = next.Developer
@@ -534,45 +437,13 @@ func ReconcileClientMeshProfileSet(cur kongproto.MeshProfile, base *kongproto.Me
 	if !meshSectionJSONEqual(b.Usage, next.Usage) {
 		out.Usage = next.Usage
 	}
-	out.RemoteDesktop = reconcileClientRemoteDesktop(cur.RemoteDesktop, b.RemoteDesktop, next.RemoteDesktop)
 	if !meshSectionJSONEqual(b.Archive, next.Archive) {
 		out.Archive = next.Archive
 	}
 	if !meshSectionJSONEqual(b.Network, next.Network) {
 		out.Network = next.Network
 	}
-	bTrCmp, nTrCmp := b.Translation, next.Translation
-	bTrCmp.UpdatedAtMs, nTrCmp.UpdatedAtMs = 0, 0
-	if !meshSectionJSONEqual(bTrCmp, nTrCmp) {
-		if b.Translation.Enabled != next.Translation.Enabled {
-			out.Translation.Enabled = next.Translation.Enabled
-		}
-		if b.Translation.DefaultEnabled != next.Translation.DefaultEnabled {
-			out.Translation.DefaultEnabled = next.Translation.DefaultEnabled
-		}
-		if b.Translation.SourceLang != next.Translation.SourceLang {
-			out.Translation.SourceLang = next.Translation.SourceLang
-		}
-		if b.Translation.TargetLang != next.Translation.TargetLang {
-			out.Translation.TargetLang = next.Translation.TargetLang
-		}
-		if b.Translation.ReadingMode != next.Translation.ReadingMode {
-			out.Translation.ReadingMode = next.Translation.ReadingMode
-		}
-		if b.Translation.LearningEnabled != next.Translation.LearningEnabled {
-			out.Translation.LearningEnabled = next.Translation.LearningEnabled
-		}
-		if b.Translation.LearningExpanded != next.Translation.LearningExpanded {
-			out.Translation.LearningExpanded = next.Translation.LearningExpanded
-		}
-		out.Translation.AgentOverrides = mergeChangedMapEntries(cur.Translation.AgentOverrides, b.Translation.AgentOverrides, next.Translation.AgentOverrides)
-		out.Translation.SessionOverrides = mergeChangedMapEntries(cur.Translation.SessionOverrides, b.Translation.SessionOverrides, next.Translation.SessionOverrides)
-	}
-	out.Translation.UpdatedAtMs = cur.Translation.UpdatedAtMs
 	if !meshSectionJSONEqual(b.Composer, next.Composer) {
-		if b.Composer.LastProjectID != next.Composer.LastProjectID {
-			out.Composer.LastProjectID = next.Composer.LastProjectID
-		}
 		mergedProj := maps.Clone(cur.Composer.Projects)
 		for pid, bSel := range b.Composer.Projects {
 			if nSel, ok := next.Composer.Projects[pid]; !ok {
@@ -684,42 +555,21 @@ func MergeMeshProfiles(local, incoming kongproto.MeshProfile) (kongproto.MeshPro
 		}
 	}
 
-	out.Translation = reconcileMeshTranslation(local.Translation, incoming.Translation, winner.Translation, loser.Translation)
-	out.RemoteDesktop = reconcileMeshRemoteDesktop(local.RemoteDesktop, incoming.RemoteDesktop, winner.RemoteDesktop, loser.RemoteDesktop)
 	out.Composer = reconcileMeshComposer(winner.Composer, loser.Composer)
-	if out.Interface.MobileMaterial == nil && loser.Interface.MobileMaterial != nil {
-		out.Interface.MobileMaterial = cloneIntPtr(loser.Interface.MobileMaterial)
-	}
 
 	reconcileMeshSidebarSessionGroups(local.Interface, incoming.Interface, &out.Interface)
 
 	NormalizeMeshProfile(&out)
 
-	translationChanged := local.Translation.Enabled != out.Translation.Enabled ||
-		local.Translation.DefaultEnabled != out.Translation.DefaultEnabled ||
-		local.Translation.SourceLang != out.Translation.SourceLang ||
-		local.Translation.TargetLang != out.Translation.TargetLang ||
-		local.Translation.ReadingMode != out.Translation.ReadingMode ||
-		local.Translation.LearningEnabled != out.Translation.LearningEnabled ||
-		local.Translation.LearningExpanded != out.Translation.LearningExpanded ||
-		local.Translation.UpdatedAtMs != out.Translation.UpdatedAtMs ||
-		!maps.Equal(local.Translation.AgentOverrides, out.Translation.AgentOverrides) ||
-		!maps.Equal(local.Translation.SessionOverrides, out.Translation.SessionOverrides)
 	sidebarGroupsChanged := !maps.Equal(local.Interface.SidebarSessionGroups, out.Interface.SidebarSessionGroups) ||
 		local.Interface.SidebarSessionGroupsUpdatedAtMs != out.Interface.SidebarSessionGroupsUpdatedAtMs
-	remoteDesktopChanged := !meshSectionJSONEqual(local.RemoteDesktop, out.RemoteDesktop)
-	composerChanged := local.Composer.LastProjectID != out.Composer.LastProjectID ||
-		!meshSectionJSONEqual(local.Composer.Projects, out.Composer.Projects)
-	mobileMaterialChanged := !intPtrEqual(local.Interface.MobileMaterial, out.Interface.MobileMaterial)
+	composerChanged := !meshSectionJSONEqual(local.Composer.Projects, out.Composer.Projects)
 
 	changed := wonByIncoming ||
 		out.Revision != local.Revision ||
 		out.UpdatedAtUnixMs != local.UpdatedAtUnixMs ||
-		translationChanged ||
 		sidebarGroupsChanged ||
-		remoteDesktopChanged ||
 		composerChanged ||
-		mobileMaterialChanged ||
 		!slices.EqualFunc(local.Themes.Custom, out.Themes.Custom, func(a, b kongproto.MeshCustomTheme) bool {
 			return a.ID == b.ID && string(a.Data) == string(b.Data)
 		}) ||

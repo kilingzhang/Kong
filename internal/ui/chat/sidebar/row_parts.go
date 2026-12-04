@@ -181,7 +181,8 @@ func (s *Controller) buildSidebarSessionRowElement(
 	}
 
 	row.Children(func() {
-		openSession := func() {			if suppressClick != nil && suppressClick() {
+		openSession := func() {
+			if suppressClick != nil && suppressClick() {
 				return
 			}
 			s.h.TouchHapticSelection(c)
@@ -601,10 +602,9 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 						kit.AgentForkIcon.StandardView(c, forkTone)
 					})
 				}
-				if compactHostLabel != "" {
-					displayHost := kit.DisplayHostLabel(compactHostLabel)
+				if displayHost := kit.DisplayHostLabel(compactHostLabel); displayHost != "" {
 					ui.Row(c).MaxWidth(84).MinWidth(0).Shrink(0).
-						AlignItems(ui.Center).Tooltip(tx.SidebarMachineScope(compactHostLabel)).Children(func() {
+						AlignItems(ui.Center).Tooltip(tx.SidebarMachineScope(displayHost)).Children(func() {
 						ui.Text(c, displayHost).FontSize(metaFontSize).FontWeight(400).
 							TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0)
 					})
@@ -792,16 +792,15 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 						TextColor(statusColors.Pending).SingleLine()
 				})
 			}
-			if hostLabel != "" {
-				displayHost := kit.DisplayHostLabel(hostLabel)
+			if displayHost := kit.DisplayHostLabel(hostLabel); displayHost != "" {
 				hostMaxW := float32(128)
 				if pendingCount > 0 {
 					hostMaxW = 76
 				}
 				ui.Row(c).Shrink(0).MaxWidth(hostMaxW).AlignItems(ui.Center).Gap(2).
-					Tooltip(tx.SidebarMachineScope(hostLabel)).Children(func() {
+					Tooltip(tx.SidebarMachineScope(displayHost)).Children(func() {
 					kit.SidebarMachineIcon.StandardView(c, sideTones.Meta).Shrink(0).
-						Label(tx.SidebarMachineScope(hostLabel)).Translate(0, 0.25)
+						Label(tx.SidebarMachineScope(displayHost)).Translate(0, 0.25)
 					ui.Text(c, displayHost).FontSize(metaFontSize).FontWeight(400).
 						TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).
 						Translate(0, -0.75)

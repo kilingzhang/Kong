@@ -581,7 +581,7 @@ func (a *Controller) ApplyAgentUserEventItem(sv *SessionView, ev agentproto.Sess
 		copyTurnItemMeta(it, ev.Item)
 		if sameTurnRootUser && !textMatched && !goalFlagMatch && itTrim != "" && evTrim != "" &&
 			(it.ExtensionOverlays == nil || it.ExtensionOverlays[translationui.PluginID] == nil) &&
-			a.prefs.Translation.Enabled {
+			a.Host.Translation().PrefsForSession(ev.SessionID).Enabled {
 			if it.ExtensionOverlays == nil {
 				it.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
 			}

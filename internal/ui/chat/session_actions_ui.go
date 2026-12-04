@@ -123,7 +123,7 @@ func (a *Controller) AgentRehydrateSessionWithReset(sessionID string, resetBefor
 	a.gwMgr.RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		hyd, _, err := a.chatPort().AttachSession(ctx, sid, agentchat.AttachRequest{
+		hyd, rpcGen, err := a.chatPort().AttachSession(ctx, sid, agentchat.AttachRequest{
 			SessionID:  sessionID,
 			Hydrate:    true,
 			KnownTurns: knownTurns,
@@ -134,22 +134,32 @@ func (a *Controller) AgentRehydrateSessionWithReset(sessionID string, resetBefor
 				return
 			}
 			view.historyRetention.pullsInFlight--
-			if a.gwMgr.ServerGenFor(sid) != gen {
+			expectedGen := gen
+			if sid != gateway.LocalServerID && rpcGen != 0 {
+				expectedGen = rpcGen
+			}
+			if a.gwMgr.ServerGenFor(sid) != expectedGen {
 				return
 			}
 			// This RPC subscribes too. When there is no desired attachment,
 			// wait for the unsubscribe before discarding any hydrated rows.
 			if !a.State.Attached[sessionID] && !a.gwMgr.IsInlineTestGateway() {
-				view.historyRetention.unconfirmedDetach = gen + 1
+				view.historyRetention.unconfirmedDetach = expectedGen + 1
 				defer a.agentDetachSession(sessionID)
 			}
 			if err != nil {
 				return
 			}
+			deferredSeq := view.Hydration.DeferredLiveSeq
+			view.Hydration.DeferredLiveSeq = 0
 			if resetBeforeApply {
-				a.agentPrepareRehydrateReset(sessionID)
+				a.applyAuthoritativeRehydrate(sessionID, hyd)
+			} else {
+				a.ApplyAgentHydrateResult(hyd)
 			}
-			a.ApplyAgentHydrateResult(hyd)
+			if a.State.Attached[sessionID] && deferredSeq > view.LastSeq && !view.Hydration.AttachInFlight {
+				a.AgentAttachSession(sessionID, false)
+			}
 			a.Host.InvalidateAllWindows()
 		})
 	})
@@ -210,15 +220,36 @@ func (a *Controller) AgentForkSession(sessionID, lastTurnID string) {
 
 func (a *Controller) agentPrepareRehydrateReset(sessionID string) {
 	sv := a.State.EnsureSessionView(sessionID)
+	sv.Hydration.AttachOp++
+	sv.Hydration.AttachInFlight = false
 	sv.streamedReply.release()
 	sv.ResetTimelineItems()
 	sv.historyRetention.paged = false
+	sv.OlderPull.OldestLoadedTurnID = ""
 	sv.OlderPull.TurnOmitted = nil
+	sv.TurnStatus = nil
+	sv.TurnServerItemCount = nil
 	sv.Disclosures.AnsweredUserInputs = nil
+	sv.Disclosures.TurnStartedAtMs = nil
+	sv.Disclosures.TurnDurationMs = nil
+	sv.Disclosures.TurnCompletedAtMs = nil
+	sv.Disclosures.TraceCompletedAt = nil
+	sv.ArtideckReviewItems = nil
+	sv.LatestArtideckReview = nil
+	sv.Hydration.RepairTurns = nil
 	sv.TurnDiff = ""
 	a.Host.SyncTurnDiffPreviewPanes(sessionID, "")
 	sv.PromptSuggestion = nil
 	sv.LatestTurnID = ""
+	sv.ContentSeq++
+}
+
+func (a *Controller) applyAuthoritativeRehydrate(sessionID string, hyd agentproto.HydrateResult) {
+	if hyd.Session.ID == "" {
+		hyd.Session.ID = sessionID
+	}
+	a.agentPrepareRehydrateReset(sessionID)
+	a.ApplyAgentHydrateResultWithMode(hyd, true)
 }
 
 func (a *Controller) agentRollbackSession(sessionID string, numTurns uint32) {
@@ -235,8 +266,7 @@ func (a *Controller) agentRollbackSession(sessionID string, numTurns uint32) {
 	sid, _ := kit.SplitServerEntityID(sessionID)
 	applyHyd := func(hyd agentproto.HydrateResult) {
 		a.FinishAgentPendingOp(opKey)
-		a.agentPrepareRehydrateReset(sessionID)
-		a.ApplyAgentHydrateResult(hyd)
+		a.applyAuthoritativeRehydrate(sessionID, hyd)
 		a.Host.InvalidateAllWindows()
 	}
 	sv := a.State.EnsureSessionView(sessionID)
@@ -246,7 +276,7 @@ func (a *Controller) agentRollbackSession(sessionID string, numTurns uint32) {
 		ctx, cancel := context.WithTimeout(context.Background(), agentRewindOpTimeout)
 		defer cancel()
 		var hyd agentproto.HydrateResult
-		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.session.rollback", map[string]any{
+		_, rpcGen, err := a.gwMgr.CallAgentRPCWithGeneration(ctx, sid, "agent.session.rollback", map[string]any{
 			"session_id": sessionID,
 			"num_turns":  numTurns,
 		}, &hyd)
@@ -255,7 +285,11 @@ func (a *Controller) agentRollbackSession(sessionID string, numTurns uint32) {
 			if sv := a.State.EnsureSessionView(sessionID); sv.RewindInFlight > 0 {
 				sv.RewindInFlight--
 			}
-			if a.gwMgr.ServerGenFor(sid) != gen {
+			expectedGen := gen
+			if sid != gateway.LocalServerID && rpcGen != 0 {
+				expectedGen = rpcGen
+			}
+			if a.gwMgr.ServerGenFor(sid) != expectedGen {
 				return
 			}
 			if err != nil {
@@ -295,7 +329,7 @@ func (a *Controller) agentRevertSession(sessionID, beforeTurnID string, restore 
 		ctx, cancel := context.WithTimeout(context.Background(), agentRewindOpTimeout)
 		defer cancel()
 		var hyd agentproto.HydrateResult
-		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.session.revert", map[string]any{
+		_, rpcGen, err := a.gwMgr.CallAgentRPCWithGeneration(ctx, sid, "agent.session.revert", map[string]any{
 			"session_id":     sessionID,
 			"before_turn_id": cleanTurn,
 		}, &hyd)
@@ -303,7 +337,11 @@ func (a *Controller) agentRevertSession(sessionID, beforeTurnID string, restore 
 			if sv := a.State.EnsureSessionView(sessionID); sv.RewindInFlight > 0 {
 				sv.RewindInFlight--
 			}
-			if a.gwMgr.ServerGenFor(sid) != gen {
+			expectedGen := gen
+			if sid != gateway.LocalServerID && rpcGen != 0 {
+				expectedGen = rpcGen
+			}
+			if a.gwMgr.ServerGenFor(sid) != expectedGen {
 				done(nil)
 				return
 			}
@@ -314,8 +352,7 @@ func (a *Controller) agentRevertSession(sessionID, beforeTurnID string, restore 
 				done(err)
 				return
 			}
-			a.agentPrepareRehydrateReset(sessionID)
-			a.ApplyAgentHydrateResult(hyd)
+			a.applyAuthoritativeRehydrate(sessionID, hyd)
 			a.AgentRestoreDraft(sessionID, restore)
 			a.Host.InvalidateAllWindows()
 			done(nil)

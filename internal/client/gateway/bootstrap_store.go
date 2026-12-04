@@ -16,7 +16,6 @@ import (
 	"kong/internal/applecloud"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
 )
 
@@ -661,23 +660,11 @@ func DialSingleBootstrapGateway(
 }
 
 func bootstrapGatewayDisplayLabel(gw BootstrapGateway) string {
-	if lbl := pathfmt.DisplayHostLabel(gw.Label); !IsGenericClientLabel(lbl) {
-		return lbl
-	}
+	values := []string{gw.Label}
 	if gw.Card != nil {
-		if lbl := pathfmt.DisplayHostLabel(gw.Card.Label); !IsGenericClientLabel(lbl) {
-			return lbl
-		}
+		values = append(values, gw.Card.Label, gw.Card.Capabilities.Hostname)
 	}
-	if lbl := pathfmt.DisplayHostLabel(gw.HostID); !IsGenericClientLabel(lbl) {
-		return lbl
-	}
-	if len(gw.Endpoints) > 0 {
-		if ep := strings.TrimSpace(gw.Endpoints[0]); ep != "" {
-			return ep
-		}
-	}
-	return ""
+	return hostDisplayName(values...)
 }
 
 func (g *Manager) selectedBootstrapGateway() (BootstrapGateway, bool) {

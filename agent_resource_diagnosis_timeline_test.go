@@ -23,8 +23,8 @@ func TestSessionResourceDiagnosticHistoryUI(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = prefs.TranslationModeChinese
+	setTestTranslationEnabled(a, true)
+	setTestTranslationReadingMode(a, prefs.TranslationModeChinese)
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("repo", h.repoDir)
@@ -81,8 +81,8 @@ func TestSessionResourceDiagnosticItemTextForTranslationStripsOnlyLinkedVerdict(
 	const zhFindings = "执行已停止，没有写入文件。"
 	const zhBody = zhFindings + "\n" + testResourceSafeVerdict
 	a := &app{prefs: prefs.Default()}
-	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.DefaultEnabled = true
+	setTestTranslationEnabled(a, true)
+	setTestTranslationDefaultEnabled(a, true)
 	a.chatCtrl().State.Index.Sessions = []agentproto.Session{{ID: sessionID, ResourceProtection: &agentproto.ResourceProtection{
 		ID: testResourceDiagnosticID, DiagnosticTurnID: "diagnosis",
 	}}}

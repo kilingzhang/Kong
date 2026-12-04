@@ -65,7 +65,7 @@ func (r *Controller) pairRemoteDesktopPIN() {
 				rec.Endpoints = []string{endpoint}
 			}
 			if rec.Label == "" {
-				rec.Label = label
+				rec.Label = kit.DisplayHostLabel(label)
 			}
 			r.persistRemoteDesktopPairedHost(rec)
 		}

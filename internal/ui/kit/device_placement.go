@@ -58,18 +58,20 @@ type DevicePlacementOptions struct {
 func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Messages, state *DevicePlacementState, options DevicePlacementOptions) {
 	disabled := options.Disabled
 	label := tx.DevicePlacementThisDevice()
-	if options.HostLabel != "" {
-		label = options.HostLabel
+	resolved := ""
+	if options.Cards != nil {
+		resolved = devicePlacementCardLabel(options.Cards(), state.hostID, options.HostLabel)
+	}
+	if resolved == "" {
+		resolved = DisplayHostLabel(options.HostLabel)
+	}
+	if strings.EqualFold(resolved, tx.DevicesPairedUnnamed()) || strings.EqualFold(resolved, tx.GatewayIngressTitle()) {
+		resolved = ""
+	}
+	if resolved != "" {
+		label = resolved
 	} else if options.HideLocalDevice {
 		label = tx.DevicePlacementAutomatic()
-		if options.Cards != nil {
-			for _, card := range options.Cards() {
-				if lbl := DisplayHostLabel(card.Label); lbl != "" {
-					label = lbl
-					break
-				}
-			}
-		}
 	}
 	if state.Requirements != nil {
 		label = tx.DevicePlacementAutomatic()
@@ -136,6 +138,23 @@ func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Mess
 			})
 		})
 	})
+}
+
+func devicePlacementCardLabel(cards []kongproto.NodeCard, hostID, rawLabel string) string {
+	for _, card := range cards {
+		matchesHost := hostID != "" && strings.EqualFold(strings.TrimSpace(card.HostID), strings.TrimSpace(hostID))
+		matchesRaw := rawLabel != "" && strings.EqualFold(strings.TrimSpace(card.HostID), strings.TrimSpace(rawLabel))
+		if !matchesHost && !matchesRaw {
+			continue
+		}
+		if label := DisplayHostLabel(card.Label); label != "" {
+			return label
+		}
+		if label := DisplayHostLabel(card.Capabilities.Hostname); label != "" {
+			return label
+		}
+	}
+	return ""
 }
 
 func renderDeviceRequirements(c *ui.Context, key string, p Palette, tx locales.Messages, req *kongproto.DeviceRequirements, cards []kongproto.NodeCard, disabled bool) {

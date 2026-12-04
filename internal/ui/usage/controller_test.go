@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -147,4 +148,134 @@ func TestControllerModalLifecycleAndCloseShortcut(t *testing.T) {
 	if !u.Dialogs.HubsDialogOpen || u.Dialogs.HubsTargetHost != kit.LocalServerID {
 		t.Fatalf("openUsageLimitSourcesDialog state unexpected: open=%v host=%q", u.Dialogs.HubsDialogOpen, u.Dialogs.HubsTargetHost)
 	}
+}
+
+func TestControllerEmbeddedPhoneTabLifecycle(t *testing.T) {
+	h := newFakeHost()
+	h.prefs.Metric = "cost"
+	u := New(h)
+
+	// ActivateEmbedded fetches active metric while keeping modal overlay closed.
+	u.ActivateEmbedded()
+	if u.Open {
+		t.Fatal("ActivateEmbedded must keep u.Open == false")
+	}
+	if len(h.rpcCalls) != 1 || h.rpcCalls[0] != kit.LocalServerID+":usage.summary" {
+		t.Fatalf("expected single usage.summary RPC on ActivateEmbedded, got %v", h.rpcCalls)
+	}
+
+	// Simulate embedded visibility and verify metric/window updates trigger fetches even with u.Open == false.
+	h.embeddedVisible = true
+	h.rpcCalls = nil
+	u.selectUsageWindowDays(7)
+	if len(h.rpcCalls) != 1 || h.rpcCalls[0] != kit.LocalServerID+":usage.summary" {
+		t.Fatalf("expected selectUsageWindowDays(7) to fetch summary while embedded, got %v", h.rpcCalls)
+	}
+
+	h.rpcCalls = nil
+	u.selectUsageMetric("limits")
+	if len(h.rpcCalls) != 1 || h.rpcCalls[0] != kit.LocalServerID+":usage.limits" {
+		t.Fatalf("expected selectUsageMetric(limits) to fetch limits while embedded, got %v", h.rpcCalls)
+	}
+
+	// Toggle refreshes active view rather than stacking modal overlay while embedded.
+	h.rpcCalls = nil
+	u.Toggle()
+	if u.Open {
+		t.Fatal("Toggle must not open modal overlay when EmbeddedVisible is true")
+	}
+	if len(h.rpcCalls) != 1 || h.rpcCalls[0] != kit.LocalServerID+":usage.limits" {
+		t.Fatalf("expected Toggle while embedded to refresh limits, got %v", h.rpcCalls)
+	}
+
+	// HandleCloseShortcut closes embedded sub-dialogs, filter sheets, and LimitPopoverOpen, then returns false.
+	u.Dialogs.PriceDialogOpen = true
+	u.Dialogs.ModelDialogOpen = true
+	u.Dialogs.HubsDialogOpen = true
+	u.HostData.RedeemDialogOpen = true
+	u.HostData.ActiveFilterSheet = UsageFilterSheetHosts
+	u.LimitPopoverOpen = true
+	if !u.HasOpenSubDialog() || !u.IsBlockingOverlayOpen() {
+		t.Fatal("expected HasOpenSubDialog and IsBlockingOverlayOpen true when sub-dialogs/sheets are open")
+	}
+	for _, step := range []struct {
+		name  string
+		check func() bool
+	}{
+		{"PriceDialog", func() bool { return !u.Dialogs.PriceDialogOpen }},
+		{"ModelDialog", func() bool { return !u.Dialogs.ModelDialogOpen }},
+		{"HubsDialog", func() bool { return !u.Dialogs.HubsDialogOpen }},
+		{"RedeemDialog", func() bool { return !u.HostData.RedeemDialogOpen }},
+		{"FilterSheet", func() bool { return u.HostData.ActiveFilterSheet == UsageFilterSheetNone }},
+		{"LimitPopover", func() bool { return !u.LimitPopoverOpen }},
+	} {
+		if !u.HandleCloseShortcut() || !step.check() || u.Open {
+			t.Fatalf("HandleCloseShortcut failed closing %s", step.name)
+		}
+	}
+	if u.HasOpenSubDialog() || u.IsBlockingOverlayOpen() {
+		t.Fatal("expected HasOpenSubDialog and IsBlockingOverlayOpen false after closing all sub-dialogs")
+	}
+	if u.HandleCloseShortcut() {
+		t.Fatal("HandleCloseShortcut should return false when no sub-dialogs or popovers remain open")
+	}
+
+	// OpenModal activates embedded host instead of opening modal overlay when on Phone Home.
+	h.embeddedVisible = false
+	h.canActivateEmbedded = true
+	h.rpcCalls = nil
+	u.OpenModal()
+	if u.Open {
+		t.Fatal("OpenModal must not set u.Open when ActivateEmbeddedHost succeeds")
+	}
+	if h.activateEmbeddedCalls != 1 {
+		t.Fatalf("expected ActivateEmbeddedHost called once, got %d", h.activateEmbeddedCalls)
+	}
+	if !u.IsVisible() {
+		t.Fatal("expected IsVisible true after embedded activation")
+	}
+	h.canActivateEmbedded = false
+
+	// In-flight SummaryLoading / LimitsLoading suppresses duplicate non-forced RPCs.
+	h.rpcCalls = nil
+	u.HostData.Summaries = make(map[string]kongproto.Summary)
+	u.HostData.SummaryLoading[kit.LocalServerID] = true
+	win := kongproto.MakeWindow(h.prefs.WindowDays, u.HostData.LimitsNow, nil)
+	u.HostData.LoadedWinID = win.SinceDay + "|" + win.UntilDay + "|" + string(win.Resolution) + "|" + win.TimeZone
+	u.fetchUsageSummaries(false)
+	if len(h.rpcCalls) != 0 {
+		t.Fatalf("expected in-flight SummaryLoading to suppress duplicate fetchUsageSummaries(false), got %v", h.rpcCalls)
+	}
+	u.HostData.SummaryLoading[kit.LocalServerID] = false
+
+	delete(u.Limits, kit.LocalServerID)
+	u.HostData.LimitsLoading[kit.LocalServerID] = true
+	u.FetchLimits(false)
+	if len(h.rpcCalls) != 0 {
+		t.Fatalf("expected in-flight LimitsLoading to suppress duplicate FetchLimits(false), got %v", h.rpcCalls)
+	}
+	u.HostData.LimitsLoading[kit.LocalServerID] = false
+
+	// DeactivateEmbedded clears transient popovers and non-busy dialogs while preserving busy ones.
+	u.LimitPopoverOpen = true
+	u.HostData.ActiveFilterSheet = UsageFilterSheetProviders
+	u.HostData.UnpricedInfoOpen = true
+	u.Dialogs.ModelDialogOpen = true
+	u.Dialogs.PriceDialogOpen = true
+	u.Dialogs.PriceDialogSaving = true
+	u.Dialogs.HubsDialogOpen = true
+	u.HostData.RedeemDialogOpen = true
+	h.refreshCtrl.Refreshing = true
+	u.DeactivateEmbedded()
+	if u.LimitPopoverOpen || u.HostData.ActiveFilterSheet != UsageFilterSheetNone ||
+		u.HostData.UnpricedInfoOpen || u.Dialogs.ModelDialogOpen ||
+		u.Dialogs.HubsDialogOpen || u.HostData.RedeemDialogOpen || h.refreshCtrl.Refreshing {
+		t.Fatal("DeactivateEmbedded did not clear all transient embedded state")
+	}
+	if !u.Dialogs.PriceDialogOpen {
+		t.Fatal("DeactivateEmbedded must preserve in-progress PriceDialogSaving dialog")
+	}
+	u.Dialogs.PriceDialogSaving = false
+	u.Dialogs.PriceDialogOpen = false
+	_ = context.Background()
 }

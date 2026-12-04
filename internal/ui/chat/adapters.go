@@ -6,6 +6,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/prefs"
 	"kong/internal/pathfmt"
 	approvalsui "kong/internal/ui/chat/approvals"
 	companionui "kong/internal/ui/chat/companion"
@@ -83,7 +84,7 @@ func (a *Controller) InvalidateCodeLinkCachesForServer(serverID string) {
 }
 
 func builtInTranslateSelectionAction(a *Controller, tx locales.Messages, _ *kit.UIBlock, _ *PaneView, sel ChatSelectionContext) *ChatSelectionAction {
-	if a == nil || !a.prefs.Translation.Enabled || strings.TrimSpace(sel.Text) == "" {
+	if a == nil || !a.Host.Translation().PrefsForSession(sel.SessionID).Enabled || strings.TrimSpace(sel.Text) == "" {
 		return nil
 	}
 	label := tx.ChatTransActionTranslate()
@@ -181,6 +182,24 @@ func TranslationItemSnapshot(it *agentchat.RenderItem) translationui.ItemSnapsho
 		Key: agentchat.ItemKey(it), ID: it.ID, Kind: it.Kind, Status: it.Status,
 		Text: it.Text, Completed: it.Completed, ExtensionOverlays: it.ExtensionOverlays,
 	}
+}
+
+// translationPrefsForBlock returns the device settings that govern blockID.
+func (a *Controller) translationPrefsForBlock(blockID string) prefs.TranslationPluginPreferences {
+	if a == nil || a.Host == nil {
+		return prefs.DefaultTranslationPluginPreferences()
+	}
+	return a.Host.Translation().PrefsForServer(a.Host.BlockWorkspaceServerIDByID(blockID))
+}
+
+// TranslationSnapshotForBlock stamps an item snapshot with the server that
+// hosts the block so per-device translation settings resolve correctly.
+func (a *Controller) TranslationSnapshotForBlock(blockID string, it *agentchat.RenderItem) translationui.ItemSnapshot {
+	snap := TranslationItemSnapshot(it)
+	if a != nil && a.Host != nil {
+		snap.ServerID = a.Host.BlockWorkspaceServerIDByID(blockID)
+	}
+	return snap
 }
 
 // ResolvePendingRequestItemFallback merges fallback item metadata into a pending request.

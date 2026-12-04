@@ -408,7 +408,25 @@ func (r *Controller) enabledRemoteHosts() []kongproto.HostRecord {
 	var out []kongproto.HostRecord
 	seenID := make(map[string]bool)
 	seenHostID := make(map[string]bool)
+	records := r.host.RemoteHostsSnapshot()
 	if ingress, ok := r.mobileIngressRemoteDesktopHost(); ok {
+		if kit.DisplayHostLabel(ingress.Label) == "" {
+			for _, rec := range records {
+				idMatch := ingress.ID != "" && strings.EqualFold(strings.TrimSpace(ingress.ID), strings.TrimSpace(rec.ID))
+				hostMatch := ingress.HostID != "" && strings.EqualFold(strings.TrimSpace(ingress.HostID), strings.TrimSpace(rec.HostID))
+				if idMatch || hostMatch {
+					var cardLabel, cardHostname string
+					if rec.Card != nil {
+						cardLabel = rec.Card.Label
+						cardHostname = rec.Card.Capabilities.Hostname
+					}
+					if lbl := kit.FirstDisplayHostLabel(rec.Label, cardLabel, cardHostname); lbl != "" {
+						ingress.Label = lbl
+						break
+					}
+				}
+			}
+		}
 		out = append(out, ingress)
 		if id := strings.ToLower(strings.TrimSpace(ingress.ID)); id != "" {
 			seenID[id] = true
@@ -417,7 +435,7 @@ func (r *Controller) enabledRemoteHosts() []kongproto.HostRecord {
 			seenHostID[hid] = true
 		}
 	}
-	for _, rec := range r.host.RemoteHostsSnapshot() {
+	for _, rec := range records {
 		if rec.Disabled {
 			continue
 		}

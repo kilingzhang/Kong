@@ -19,6 +19,9 @@ type Host interface {
 	MotionDisabled(c *ui.Context) bool
 	PopoverSurface(t *ui.Theme, p kit.Palette) (bg, border ui.Color)
 	UsesTouchUI(c *ui.Context) bool
+	IsDesktopPlatform() bool
+	EmbeddedVisible() bool
+	ActivateEmbeddedHost() bool
 	Viewport() kit.ViewportProfile
 	EnsureViewport(c *ui.Context) kit.ViewportProfile
 	TouchControlSize(c *ui.Context, base float32) float32

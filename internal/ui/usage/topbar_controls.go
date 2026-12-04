@@ -19,6 +19,7 @@ type usageTopbarCtx struct {
 	showingLimits bool
 	compact       bool
 	phone         bool
+	embedded      bool
 }
 
 func (u *Controller) renderUsageTopbarBreadcrumb(c *ui.Context, uc usageTopbarCtx) {
@@ -77,12 +78,7 @@ func (u *Controller) renderUsageHostFilterControl(c *ui.Context, uc usageTopbarC
 		})
 	}
 	if phone {
-		hostSheetOpen := ui.Local(c.Root(), "usage-host-sheet-open", func() bool { return false })
-		hostBtn.OnClick(func() {
-			u.host.TouchHapticSelection(c)
-			*hostSheetOpen = !*hostSheetOpen
-		})
-		u.renderUsageHostPhoneSheet(c, hostBtn, hostSheetOpen, allHosts, uc)
+		u.renderUsageHostPhoneSheet(c, hostBtn, allHosts, uc)
 	} else {
 		hostBtn.PopoverMenuButton(func(m *ui.Menu) {
 			if m.Item(tx.UsageAllHosts()).Checked(u.HostData.SelectedHosts == nil).Chosen() {
@@ -126,9 +122,23 @@ func (u *Controller) renderUsageHostFilterControl(c *ui.Context, uc usageTopbarC
 	}
 }
 
-func (u *Controller) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element, hostSheetOpen *bool, allHosts []string, uc usageTopbarCtx) {
+func (u *Controller) toggleUsageFilterSheet(kind UsageFilterSheetKind) {
+	if u.HostData.ActiveFilterSheet == kind {
+		u.HostData.ActiveFilterSheet = UsageFilterSheetNone
+		return
+	}
+	u.HostData.ActiveFilterSheet = kind
+}
+
+func (u *Controller) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element, allHosts []string, uc usageTopbarCtx) {
 	p, tx, popupColor := uc.p, uc.tx, uc.popupColor
-	kit.PhonePopoverOrSheet(c, hostBtn, kit.PhonePopoverSheetOpts{Key: "usage-host-sheet", Open: hostSheetOpen, Title: tx.UsageAllHosts(), SheetBg: popupColor, BorderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
+	wasOpen := u.HostData.ActiveFilterSheet == UsageFilterSheetHosts
+	open := wasOpen
+	hostBtn.OnClick(func() {
+		u.host.TouchHapticSelection(c)
+		u.toggleUsageFilterSheet(UsageFilterSheetHosts)
+	})
+	kit.PhonePopoverOrSheet(c, hostBtn, kit.PhonePopoverSheetOpts{Key: "usage-host-sheet", Open: &open, Title: tx.UsageAllHosts(), SheetBg: popupColor, BorderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
 		ui.Scroll(c.Key("usage-host-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
 				allSelected := u.HostData.SelectedHosts == nil
@@ -152,7 +162,8 @@ func (u *Controller) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element
 					u.host.TouchHapticSelection(c)
 					u.HostData.SelectedHosts = nil
 					u.fetchUsageActive(false)
-					*hostSheetOpen = false
+					open = false
+					u.HostData.ActiveFilterSheet = UsageFilterSheetNone
 				})
 				ui.Box(c).FillWidth().Height(0.5).Margin(2, 0).Background(p.Border)
 				for _, sid := range allHosts {
@@ -219,13 +230,17 @@ func (u *Controller) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element
 					})
 					aRow.OnClick(func() {
 						u.host.TouchHapticSelection(c)
-						*hostSheetOpen = false
+						open = false
+						u.HostData.ActiveFilterSheet = UsageFilterSheetNone
 						act.fn()
 					})
 				}
 			})
 		})
 	})
+	if wasOpen && !open && u.HostData.ActiveFilterSheet == UsageFilterSheetHosts {
+		u.HostData.ActiveFilterSheet = UsageFilterSheetNone
+	}
 }
 
 func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTopbarCtx) {
@@ -276,12 +291,13 @@ func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTop
 		})
 	}
 	if phone {
-		provSheetOpen := ui.Local(c.Root(), "usage-prov-sheet-open", func() bool { return false })
+		wasOpen := u.HostData.ActiveFilterSheet == UsageFilterSheetProviders
+		open := wasOpen
 		provBtn.OnClick(func() {
 			u.host.TouchHapticSelection(c)
-			*provSheetOpen = !*provSheetOpen
+			u.toggleUsageFilterSheet(UsageFilterSheetProviders)
 		})
-		kit.PhonePopoverOrSheet(c, provBtn, kit.PhonePopoverSheetOpts{Key: "usage-prov-sheet", Open: provSheetOpen, Title: tx.UsageAllProviders(), SheetBg: popupColor, BorderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
+		kit.PhonePopoverOrSheet(c, provBtn, kit.PhonePopoverSheetOpts{Key: "usage-prov-sheet", Open: &open, Title: tx.UsageAllProviders(), SheetBg: popupColor, BorderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
 			ui.Scroll(c.Key("usage-prov-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
 					allVis := visCount == len(kongproto.AllProviders)
@@ -304,7 +320,8 @@ func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTop
 					allRow.OnClick(func() {
 						u.host.TouchHapticSelection(c)
 						u.setUsageAllProvidersVisible()
-						*provSheetOpen = false
+						open = false
+						u.HostData.ActiveFilterSheet = UsageFilterSheetNone
 					})
 					ui.Box(c).FillWidth().Height(0.5).Margin(2, 0).Background(p.Border)
 					for _, prov := range kongproto.AllProviders {
@@ -335,6 +352,9 @@ func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTop
 				})
 			})
 		})
+		if wasOpen && !open && u.HostData.ActiveFilterSheet == UsageFilterSheetProviders {
+			u.HostData.ActiveFilterSheet = UsageFilterSheetNone
+		}
 	} else {
 		provBtn.PopoverMenuButton(func(m *ui.Menu) {
 			if m.Item(tx.UsageAllProviders()).Checked(visCount == len(kongproto.AllProviders)).Chosen() {
@@ -388,12 +408,13 @@ func (u *Controller) renderUsageTopbarPickers(c *ui.Context, uc usageTopbarCtx) 
 				})
 			}
 			if phone {
-				periodSheetOpen := ui.Local(c.Root(), "usage-period-sheet-open", func() bool { return false })
+				wasOpen := u.HostData.ActiveFilterSheet == UsageFilterSheetPeriod
+				open := wasOpen
 				pBtn.OnClick(func() {
 					u.host.TouchHapticSelection(c)
-					*periodSheetOpen = !*periodSheetOpen
+					u.toggleUsageFilterSheet(UsageFilterSheetPeriod)
 				})
-				kit.PhonePopoverOrSheet(c, pBtn, kit.PhonePopoverSheetOpts{Key: "usage-period-sheet", Open: periodSheetOpen, Title: dayLabels[curIdx], SheetBg: popupColor, BorderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
+				kit.PhonePopoverOrSheet(c, pBtn, kit.PhonePopoverSheetOpts{Key: "usage-period-sheet", Open: &open, Title: dayLabels[curIdx], SheetBg: popupColor, BorderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
 					ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
 						for i, d := range daysOpts {
 							d, lbl := d, dayLabels[i]
@@ -420,11 +441,15 @@ func (u *Controller) renderUsageTopbarPickers(c *ui.Context, uc usageTopbarCtx) 
 							dRow.OnClick(func() {
 								u.host.TouchHapticSelection(c)
 								u.selectUsageWindowDays(d)
-								*periodSheetOpen = false
+								open = false
+								u.HostData.ActiveFilterSheet = UsageFilterSheetNone
 							})
 						}
 					})
 				})
+				if wasOpen && !open && u.HostData.ActiveFilterSheet == UsageFilterSheetPeriod {
+					u.HostData.ActiveFilterSheet = UsageFilterSheetNone
+				}
 			} else {
 				pBtn.PopoverMenuButton(func(m *ui.Menu) {
 					for i, d := range daysOpts {
@@ -494,6 +519,10 @@ func (u *Controller) renderUsageTopbarIconActions(c *ui.Context, uc usageTopbarC
 		u.host.TouchHapticSelection(c)
 		u.refreshUsageActive()
 	})
+
+	if uc.embedded {
+		return
+	}
 
 	closeBtn := ui.ButtonBase(c.Key("usage-close-btn")).Size(iconBtnSize, iconBtnSize).Radius(8).Center().
 		Label(tx.UsageClose()).Tooltip(tx.UsageClose())

@@ -244,7 +244,7 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 		body := ""
 		if len(g.Items) > 0 && g.Items[0] != nil {
 			first = g.Items[0]
-			body = strings.TrimSpace(a.Host.Translation().AssistantDisplayTextForRender(TranslationItemSnapshot(first)))
+			body = strings.TrimSpace(a.Host.Translation().AssistantDisplayTextForRender(a.TranslationSnapshotForBlock(blockID, first)))
 		}
 		if body == "" && (first == nil || !first.DetailMeta.DetailTruncated) {
 			return
@@ -260,7 +260,7 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 		disableMotion := a.Host.AgentMotionDisabled(c)
 		commCol.Children(func() {
 			if body != "" {
-				snap := TranslationItemSnapshot(first)
+				snap := a.TranslationSnapshotForBlock(blockID, first)
 				if _, _, isBilingual := a.Host.Translation().BilingualOverlayText(snap); isBilingual {
 					var paneTr *translationui.PaneState
 					if pv != nil {
@@ -280,7 +280,7 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 				a.RenderAgentItemPullStatus(c, AgentItemPullStatusArgs{T: t, P: p, Tones: tones, Tx: tx, SessionID: sessID, Sv: sv, Item: first, Key: "commentary-pull-" + g.Key})
 			}
 			if first != nil {
-				snap := TranslationItemSnapshot(first)
+				snap := a.TranslationSnapshotForBlock(blockID, first)
 				var paneTr *translationui.PaneState
 				if pv != nil {
 					paneTr = &pv.TransUI

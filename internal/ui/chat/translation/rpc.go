@@ -13,28 +13,33 @@ import (
 	"kong/internal/kongrpc"
 )
 
-// CommitNodeConfig mutates and persists target node's translation configuration via config.node.set.
+// CommitNodeConfig mutates and persists target node's translation backend
+// configuration via config.node.set.
 func (c *Controller) CommitNodeConfig(target string, mutate func(*kongproto.NodeTranslationServiceConfig)) {
 	if c == nil || c.host == nil || mutate == nil {
 		return
 	}
-	if nc, ok := c.host.NodeConfigFor(target); ok && normalizeServerID(target) == localServerID {
-		nextTr := nc.Translation
-		mutate(&nextTr)
-		if tp := c.host.Prefs(); tp != nil {
-			tp.BaseURL = nextTr.BaseURL
-			tp.Model = nextTr.Model
-		}
+	c.host.MutateNodeConfigAsync(target, func(nc *kongproto.NodeConfig) {
+		mutate(&nc.Translation)
+	}, nil, false, func(kongproto.NodeConfig, error) {
+		c.host.InvalidateAllWindows()
+		c.host.InvalidateSettingsViews()
+	})
+}
+
+// CommitPluginConfig mutates one device's Phrase Translate presentation
+// settings and marks them explicitly configured so legacy MeshProfile
+// adoption never overwrites a later choice.
+func (c *Controller) CommitPluginConfig(target string, mutate func(*kongproto.NodeTranslationServiceConfig)) {
+	if c == nil || c.host == nil || mutate == nil {
+		return
 	}
 	c.host.MutateNodeConfigAsync(target, func(nc *kongproto.NodeConfig) {
 		mutate(&nc.Translation)
-	}, nil, false, func(out kongproto.NodeConfig, err error) {
-		if err == nil && normalizeServerID(target) == localServerID {
-			if tp := c.host.Prefs(); tp != nil {
-				tp.BaseURL = out.Translation.BaseURL
-				tp.Model = out.Translation.Model
-			}
-		}
+		nc.Translation.Plugin.Configured = true
+	}, nil, false, func(kongproto.NodeConfig, error) {
+		c.host.InvalidateAllWindows()
+		c.host.InvalidateSettingsViews()
 	})
 }
 
@@ -423,8 +428,8 @@ func (c *Controller) StartPaneSelection(targetNodeID string, pane *PaneState, ra
 	if c == nil || c.host == nil || pane == nil || strings.TrimSpace(rawText) == "" {
 		return
 	}
-	tp := c.host.Prefs()
-	if tp == nil || !tp.Enabled {
+	tp := c.PrefsForServer(targetNodeID)
+	if !tp.Enabled {
 		return
 	}
 	if pane.SelectionPopup != nil {
@@ -465,8 +470,8 @@ func (c *Controller) runSelectionTranslation(
 	if c == nil || c.host == nil {
 		return
 	}
-	tp := c.host.Prefs()
-	if tp == nil || !tp.Enabled {
+	tp := c.PrefsForServer(targetNodeID)
+	if !tp.Enabled {
 		return
 	}
 	text := strings.TrimSpace(rawText)

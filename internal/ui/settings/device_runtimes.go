@@ -683,7 +683,7 @@ func (s *Controller) RenderSettingsTargetHeaderPill(c *ui.Context, p kit.Palette
 	activeID := s.EffectiveSettingsTarget()
 	active := targets[0]
 	for _, tgt := range targets {
-		if tgt.ID == activeID {
+		if settingsDeviceIdentityMatches(tgt.ID, tgt.HostID, activeID) {
 			active = tgt
 			break
 		}
@@ -839,12 +839,36 @@ func (s *Controller) RenderSettingsTargetBanner(c *ui.Context, p kit.Palette, ca
 		conn, ok := gw.RemoteConnSnapshot(target)
 		if !ok || !conn.Connected {
 			devName := gw.ServerLabel(target)
-			ui.Row(c.Key("settings-remote-offline-banner")).FillWidth().Padding(10, 14).Margin(0, 0, 14, 0).
-				Radius(10).Background(p.Warning.Alpha(.08)).Border(1, p.Warning.Alpha(.28)).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Warning).Shrink(0)
-				ui.Text(c, tx.SettingsTargetOfflineBanner(devName)).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(0)
-				kit.SettingsButton(c, "settings-remote-banner-retry", p, tx.RemoteRetry()).
-					OnClick(func() { gw.RetryRemoteHostAsync(target) })
+			disableMotion := c.Preferences().ReduceMotion
+			renderRetry := func() {
+				kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+					Palette: p, Key: "settings-remote-banner-retry", Label: tx.RemoteRetry(),
+					Variant: kit.NoticeActionWarningTint, DisableMotion: disableMotion,
+					OnClick: func() { gw.RetryRemoteHostAsync(target) },
+				})
+			}
+			var banner ui.Element
+			stacked := kit.NoticeCompactStack(c, 0)
+			if stacked {
+				banner = ui.Column(c.Key("settings-remote-offline-banner")).FillWidth().Padding(8, 12).Margin(0, 0, 14, 0).Gap(6)
+			} else {
+				banner = ui.Row(c.Key("settings-remote-offline-banner")).FillWidth().MinHeight(kit.NoticeRowHeight(c)).Padding(6, 10, 6, 12).Margin(0, 0, 14, 0).Gap(8).AlignItems(ui.Center)
+			}
+			style := kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{
+				Palette: p, BaseBg: p.SurfaceRaised, Tone: kit.NoticeToneWarning, Radius: 13, Flat: true,
+			})
+			banner.Children(func() {
+				if !stacked {
+					kit.RenderPixelStateDot(c, 6, p.Warning, p.Warning.Mix(ui.Hex("#ffffff"), 0.30), false, disableMotion)
+					ui.Text(c, tx.SettingsTargetOfflineBanner(devName)).FontSize(12).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0)
+					renderRetry()
+					return
+				}
+				ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+					kit.RenderPixelStateDot(c, 6, p.Warning, p.Warning.Mix(ui.Hex("#ffffff"), 0.30), false, disableMotion)
+					ui.Text(c, tx.SettingsTargetOfflineBanner(devName)).FontSize(12).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0)
+				})
+				ui.Row(c).FillWidth().MinWidth(0).Justify(ui.End).Children(renderRetry)
 			})
 		}
 	}
@@ -856,7 +880,9 @@ func (s *Controller) RenderSettingsTargetBanner(c *ui.Context, p kit.Palette, ca
 // and unlock controls for a non-ingress peer node.
 func (s *Controller) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string) {
 	tx := s.host.Tx(c)
-	rhText := func(key string) string { return locales.Catalog.Format(s.host.EffectiveLocale(c), "remoteHost"+key, nil) }
+	rhText := func(key string) string {
+		return locales.Catalog.Format(s.host.EffectiveLocale(c), "remoteHost"+key, nil)
+	}
 
 	st := s.RemoteDeviceSettings(serverID)
 	gw := s.host.GWMgr()

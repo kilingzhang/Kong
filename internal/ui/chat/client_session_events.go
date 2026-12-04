@@ -19,6 +19,9 @@ func (a *Controller) ApplyAgentSessionEvent(ev agentproto.SessionEvent) {
 		if ev.Seq <= sv.LastSeq {
 			return
 		}
+		if a.handleAgentSessionSeqGap(sv, ev) {
+			return
+		}
 		sv.LastSeq = ev.Seq
 		sv.Hydration.DiskCacheOnly = false
 	}

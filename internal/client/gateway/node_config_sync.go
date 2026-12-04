@@ -412,10 +412,6 @@ func ApplyLocalNodeConfigToPrefs(p *prefs.Preferences, nc kongproto.NodeConfig) 
 		p.Terminal.ShellMode = nc.Terminal.ShellMode
 	}
 	p.Terminal.CustomShell = nc.Terminal.CustomShell
-	if nc.Translation.BaseURL != "" {
-		p.Translation.BaseURL = nc.Translation.BaseURL
-	}
-	p.Translation.Model = nc.Translation.Model
 	if nc.ClientState.SkippedVersion != "" || p.Updates.SkippedVersion != "" {
 		p.Updates.SkippedVersion = nc.ClientState.SkippedVersion
 	}

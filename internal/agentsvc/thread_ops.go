@@ -82,21 +82,33 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 	if !ok {
 		return agentproto.HydrateResult{}, ErrSessionNotFound
 	}
+	var (
+		res agentproto.HydrateResult
+		err error
+	)
 	if len(sess.DistinctProviderEngines()) > 1 {
-		return s.rollbackMultiEngineSession(ctx, sess, proj, numTurns)
-	}
-	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+		res, err = s.rollbackMultiEngineSession(ctx, sess, proj, numTurns)
+	} else if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
 		if rb, ok := drv.(SessionRollbackDriver); ok {
-			return rb.RollbackSession(ctx, sess, proj, numTurns)
+			res, err = rb.RollbackSession(ctx, sess, proj, numTurns)
+		} else if sess.EffectiveEngine() == agentproto.EngineFake {
+			res, err = s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, numTurns)
+		} else if s.isGenericACPSession(sess) {
+			res, err = s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, numTurns)
+		} else {
+			return agentproto.HydrateResult{}, ErrUnsupportedCapability
 		}
+	} else if sess.EffectiveEngine() == agentproto.EngineFake {
+		res, err = s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, numTurns)
+	} else if s.isGenericACPSession(sess) {
+		res, err = s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, numTurns)
+	} else {
+		return agentproto.HydrateResult{}, ErrUnsupportedCapability
 	}
-	if sess.EffectiveEngine() == agentproto.EngineFake {
-		return s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, numTurns)
+	if err == nil {
+		s.DecorateHydrateResultAttribution(&res)
 	}
-	if s.isGenericACPSession(sess) {
-		return s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, numTurns)
-	}
-	return agentproto.HydrateResult{}, ErrUnsupportedCapability
+	return res, err
 }
 
 // RevertSession reverts thread history before beforeTurnID and returns the rehydrated snapshot.
@@ -109,21 +121,33 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 	if !ok {
 		return agentproto.HydrateResult{}, ErrSessionNotFound
 	}
+	var (
+		res agentproto.HydrateResult
+		err error
+	)
 	if len(sess.DistinctProviderEngines()) > 1 {
-		return s.revertMultiEngineSession(ctx, sess, proj, cleanTurn)
-	}
-	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+		res, err = s.revertMultiEngineSession(ctx, sess, proj, cleanTurn)
+	} else if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
 		if rb, ok := drv.(SessionRollbackDriver); ok {
-			return rb.RevertSession(ctx, sess, proj, cleanTurn)
+			res, err = rb.RevertSession(ctx, sess, proj, cleanTurn)
+		} else if sess.EffectiveEngine() == agentproto.EngineFake {
+			res, err = s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, "Fake Agent", cleanTurn)
+		} else if s.isGenericACPSession(sess) {
+			res, err = s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, "ACP", cleanTurn)
+		} else {
+			return agentproto.HydrateResult{}, ErrUnsupportedCapability
 		}
+	} else if sess.EffectiveEngine() == agentproto.EngineFake {
+		res, err = s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, "Fake Agent", cleanTurn)
+	} else if s.isGenericACPSession(sess) {
+		res, err = s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, "ACP", cleanTurn)
+	} else {
+		return agentproto.HydrateResult{}, ErrUnsupportedCapability
 	}
-	if sess.EffectiveEngine() == agentproto.EngineFake {
-		return s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, "Fake Agent", cleanTurn)
+	if err == nil {
+		s.DecorateHydrateResultAttribution(&res)
 	}
-	if s.isGenericACPSession(sess) {
-		return s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, "ACP", cleanTurn)
-	}
-	return agentproto.HydrateResult{}, ErrUnsupportedCapability
+	return res, err
 }
 
 // FinishSessionRewind resets local runtime state after an upstream rewind and rehydrates the session.
@@ -133,15 +157,18 @@ func (s *Service) FinishSessionRewind(ctx context.Context, sess agentproto.Sessi
 	s.clearSessionRuntimeMeta(sess.ID)
 	s.clearSessionTurnDiff(sess.ID)
 	s.invalidatePromptSuggestion(sess.ID)
+	s.resetSessionLiveStreamBuffers(sess.ID)
 
 	if nextStatus == "" {
 		nextStatus = "idle"
 	}
 	if _, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *agentproto.Session) bool {
 		st.Status = nextStatus
+		st.AwaitingInput = false
 		st.TurnStartedAt = nil
 		st.LastError = ""
 		st.LastErrorActionURL = ""
+		st.PendingHandoff = nil
 		return true
 	}); err == nil {
 		s.notifyIndexChanged(snap)
@@ -151,7 +178,38 @@ func (s *Service) FinishSessionRewind(ctx context.Context, sess agentproto.Sessi
 		SessionID: sess.ID,
 		ThreadID:  sess.ActiveNativeThreadID(),
 	})
-	return s.HydrateSession(ctx, sess.ID)
+	res, err := s.hydrateSessionFresh(ctx, sess.ID)
+	if err != nil {
+		return res, err
+	}
+	s.prunePersistedSchedulerEventsAgainstHydrate(sess.ID, &res)
+	hasEarlier := res.Truncated || (res.HasEarlierTurns != nil && *res.HasEarlierTurns)
+	if updated, snap, changed, uErr := s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+		prevMsgCount := st.MessageCount
+		prevCompleted := ""
+		prevOwnLen := 0
+		if st.SideChat != nil {
+			prevCompleted = st.SideChat.CompletedTurnID
+			prevOwnLen = len(st.SideChat.OwnTurnIDs)
+		}
+		if !hasEarlier {
+			st.MessageCount = len(res.Turns)
+		}
+		syncSideChatAfterRewind(st, res.Turns, hasEarlier)
+		nextCompleted := ""
+		nextOwnLen := 0
+		if st.SideChat != nil {
+			nextCompleted = st.SideChat.CompletedTurnID
+			nextOwnLen = len(st.SideChat.OwnTurnIDs)
+		}
+		return st.MessageCount != prevMsgCount || nextCompleted != prevCompleted || nextOwnLen != prevOwnLen
+	}); uErr == nil && changed {
+		updated.PendingCount = res.Session.PendingCount
+		s.applySessionBackgroundState(&updated, s.backgroundTaskStateForSession(sess.ID))
+		res.Session = updated
+		s.notifyIndexChanged(s.withPendingCounts(snap))
+	}
+	return res, nil
 }
 
 // UnarchiveSession restores an archived session both locally and upstream.

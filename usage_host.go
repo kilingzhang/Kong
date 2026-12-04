@@ -25,7 +25,24 @@ func (h *usageHost) PopoverSurface(t *ui.Theme, p kit.Palette) (bg, border ui.Co
 	return specs.PopoverBg, specs.PopoverBorder
 }
 func (h *usageHost) UsesTouchUI(c *ui.Context) bool { return h.a.wsCtrl().UseTouchUI(c) }
-func (h *usageHost) Viewport() kit.ViewportProfile  { return h.a.viewport }
+func (h *usageHost) IsDesktopPlatform() bool        { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *usageHost) EmbeddedVisible() bool {
+	ws := h.a.wsCtrl()
+	return ws.UsesPhoneSessionRoot() && ws.NavA.PhoneOnSessionList && ws.PhoneShell.Tab == kit.PhoneTabUsage
+}
+func (h *usageHost) ActivateEmbeddedHost() bool {
+	if h == nil || h.a == nil {
+		return false
+	}
+	ws := h.a.wsCtrl()
+	if !ws.UsesPhoneSessionRoot() || !ws.NavA.PhoneOnSessionList {
+		return false
+	}
+	ws.PhoneShell.Tab = kit.PhoneTabUsage
+	ws.PhoneShell.ActiveModal = kit.PhoneModalNone
+	return true
+}
+func (h *usageHost) Viewport() kit.ViewportProfile { return h.a.viewport }
 func (h *usageHost) EnsureViewport(c *ui.Context) kit.ViewportProfile {
 	if h.a.viewport.WindowW == 0 {
 		return h.a.wsCtrl().UpdateViewportProfile(c)

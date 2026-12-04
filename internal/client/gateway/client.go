@@ -44,6 +44,15 @@ func WrapKongdClient(cli *kongrpc.Client) Client {
 	return &realGatewayClient{cli: cli}
 }
 
+// SetNeedLegacyDevicePreferences stops later bootstraps from requesting the
+// one-time per-device settings snapshot once this installation adopts it.
+func (g *realGatewayClient) SetNeedLegacyDevicePreferences(need bool) {
+	if g == nil || g.cli == nil {
+		return
+	}
+	g.cli.SetNeedLegacyDevicePreferences(need)
+}
+
 func (g *realGatewayClient) normalizeTargetNode(nodeID string) string {
 	n := strings.TrimSpace(nodeID)
 	if n == "" || strings.EqualFold(n, LocalServerID) || strings.EqualFold(n, "self") {

@@ -3,11 +3,15 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"kong/internal/agentproto"
+	"log"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
@@ -330,4 +334,157 @@ func TestOverlayStoreUserItemIDCollisionGuard(t *testing.T) {
 	if ov := dupItems[1].ExtensionOverlays["translation"]; ov == nil || ov.OriginalText != "接着往下做" {
 		t.Fatalf("expected t2-user to keep 接着往下做, got %+v", ov)
 	}
+}
+
+func TestAgentSessionRollbackAndRevertHydrateOverlays(t *testing.T) {
+	for _, name := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(name, "")
+	}
+	ctx := context.Background()
+	repoDir := t.TempDir()
+	turns := []string{"turn-1", "turn-2", "turn-3"}
+	makeTurn := func(id string) map[string]any {
+		return map[string]any{
+			"id":     id,
+			"status": "completed",
+			"items": []any{
+				map[string]any{
+					"type": "userMessage",
+					"id":   "u-" + id,
+					"content": []any{
+						map[string]any{"type": "text", "text": "prompt-" + id},
+					},
+				},
+				map[string]any{
+					"type": "agentMessage",
+					"id":   "a-" + id,
+					"text": "answer-" + id,
+				},
+			},
+		}
+	}
+	threadObj := func(rawTurns []any) map[string]any {
+		return map[string]any{
+			"id": "thr-ov-1", "cwd": repoDir, "modelProvider": "openai", "source": "exec",
+			"cliVersion": "1.0.0", "status": map[string]any{"type": "idle"}, "turns": rawTurns,
+			"createdAt": 1700000000, "updatedAt": 1700000000, "preview": "", "ephemeral": false,
+			"projectId": nil, "sessionId": "sess-ov",
+		}
+	}
+	transport := &stubCodexTransport{onSend: func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
+		var result any = map[string]any{}
+		switch req.Method {
+		case "account/read":
+			result = map[string]any{"requiresOpenaiAuth": false}
+		case "model/list":
+			result = map[string]any{"data": []any{}}
+		case "thread/start", "thread/resume":
+			result = map[string]any{
+				"approvalPolicy": "on-request", "approvalsReviewer": "user",
+				"cwd": repoDir, "model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "workspaceWrite"}, "thread": threadObj([]any{}),
+			}
+		case "turn/start":
+			result = map[string]any{"turn": map[string]any{"id": "turn-1", "status": "inProgress", "items": []any{}}}
+		case "thread/read":
+			asc := make([]any, 0, len(turns))
+			for _, tid := range turns {
+				asc = append(asc, makeTurn(tid))
+			}
+			result = map[string]any{"thread": threadObj(asc)}
+		case "thread/turns/list":
+			desc := make([]any, 0, len(turns))
+			for i := len(turns) - 1; i >= 0; i-- {
+				desc = append(desc, makeTurn(turns[i]))
+			}
+			result = map[string]any{"data": desc}
+		case "thread/revert":
+			var in struct {
+				BeforeTurnID string `json:"beforeTurnId"`
+			}
+			_ = json.Unmarshal(req.Params, &in)
+			for i, tid := range turns {
+				if tid == in.BeforeTurnID {
+					turns = turns[:i]
+					break
+				}
+			}
+			result = map[string]any{"thread": threadObj([]any{})}
+		case "thread/rollback":
+			var in struct {
+				NumTurns int `json:"numTurns"`
+			}
+			_ = json.Unmarshal(req.Params, &in)
+			keep := max(0, len(turns)-in.NumTurns)
+			turns = turns[:keep]
+			result = map[string]any{"thread": threadObj([]any{})}
+		}
+		body, err := json.Marshal(result)
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: body}, err
+	}}
+
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return transport, "/opt/homebrew/bin/codex", nil
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.agent.Close() })
+	t.Cleanup(func() { _ = srv.terms.Close() })
+
+	proj, _, err := srv.agent.AddProject("OverlayRewind", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := srv.agent.CreateSession(proj.ID, "OverlayRewind", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := srv.agent.StartTurn(ctx, sess.ID, "prompt-turn-1", "gpt-5.4", "medium"); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.overlays.Put("translation", sess.ID, "a-turn-1", "", agentproto.TurnItemOverlay{
+		PluginID:   "translation",
+		Kind:       "assistant_translation",
+		Status:     "ready",
+		Translated: "第一轮回复",
+	}); err != nil {
+		t.Fatalf("overlays.Put: %v", err)
+	}
+
+	peer := &controlConn{outCh: make(chan []byte, 16)}
+	assertHydratedOverlay := func(method string, params any, wantTurns int) {
+		t.Helper()
+		payload, _ := json.Marshal(params)
+		raw, apiErr := srv.dispatchAgentMethod(ctx, peer, method, payload)
+		if apiErr != nil {
+			t.Fatalf("%s failed: %v", method, apiErr)
+		}
+		var hyd agentproto.HydrateResult
+		if err := json.Unmarshal(raw, &hyd); err != nil {
+			t.Fatalf("decode %s: %v", method, err)
+		}
+		if len(hyd.Turns) != wantTurns {
+			t.Fatalf("%s turns = %d, want %d", method, len(hyd.Turns), wantTurns)
+		}
+		ov := hyd.Turns[0].Items[1].ExtensionOverlays["translation"]
+		if ov == nil || ov.Translated != "第一轮回复" {
+			t.Fatalf("%s missing hydrated overlay on turn-1: %+v", method, hyd.Turns[0].Items[1].ExtensionOverlays)
+		}
+	}
+
+	assertHydratedOverlay("agent.session.revert", map[string]any{
+		"session_id":     sess.ID,
+		"before_turn_id": "turn-3",
+	}, 2)
+	assertHydratedOverlay("agent.session.rollback", map[string]any{
+		"session_id": sess.ID,
+		"num_turns":  1,
+	}, 1)
 }

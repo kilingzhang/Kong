@@ -680,6 +680,7 @@ func (s *Service) closeLiveProviderSession(sessionID string) {
 	delete(s.providers.providerSessions, sessionID)
 	s.providers.providerMu.Unlock()
 	if managed != nil && managed.ps != nil {
+		managed.markDetached()
 		s.checkpointBackgroundWork(false)
 		_ = managed.ps.Close()
 	}
@@ -840,6 +841,7 @@ func (s *Service) closeSchedulerRuntime() {
 	s.providers.providerMu.Unlock()
 	for _, managed := range liveSessions {
 		if managed.ps != nil {
+			managed.markDetached()
 			_ = managed.ps.Close()
 		}
 	}

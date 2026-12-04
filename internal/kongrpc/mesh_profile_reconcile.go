@@ -15,36 +15,6 @@ import (
 
 const maxTranslationSessionOverrides = 256
 
-func cloneIntPtr(v *int) *int {
-	if v == nil {
-		return nil
-	}
-	cp := *v
-	return &cp
-}
-
-func cloneBoolPtr(v *bool) *bool {
-	if v == nil {
-		return nil
-	}
-	cp := *v
-	return &cp
-}
-
-func intPtrEqual(a, b *int) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-func boolPtrEqual(a, b *bool) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
 func normalizeThemeDeletedIDs(src map[string]int64) map[string]int64 {
 	if len(src) == 0 {
 		return nil
@@ -111,8 +81,6 @@ func meshProfileNormalizedContentEqual(a, b kongproto.MeshProfile) bool {
 	a.UpdatedAtUnixMs, b.UpdatedAtUnixMs = 0, 0
 	a.OriginHostID, b.OriginHostID = "", ""
 	a.Interface.SidebarSessionGroupsUpdatedAtMs, b.Interface.SidebarSessionGroupsUpdatedAtMs = 0, 0
-	a.Translation.UpdatedAtMs, b.Translation.UpdatedAtMs = 0, 0
-	a.RemoteDesktop.UpdatedAtMs, b.RemoteDesktop.UpdatedAtMs = 0, 0
 	ab, errA := json.Marshal(a)
 	bb, errB := json.Marshal(b)
 	return errA == nil && errB == nil && bytes.Equal(ab, bb)
@@ -138,23 +106,8 @@ func applyChangedInterfaceScalars(out *kongproto.MeshInterfaceConfig, base, next
 		bField := bVal.Field(i)
 		nField := nVal.Field(i)
 		outField := outVal.Field(i)
-		switch f.Type {
-		case reflect.TypeOf((*bool)(nil)):
-			bp, _ := bField.Interface().(*bool)
-			np, _ := nField.Interface().(*bool)
-			if !boolPtrEqual(bp, np) {
-				outField.Set(reflect.ValueOf(cloneBoolPtr(np)))
-			}
-		case reflect.TypeOf((*int)(nil)):
-			bp, _ := bField.Interface().(*int)
-			np, _ := nField.Interface().(*int)
-			if !intPtrEqual(bp, np) {
-				outField.Set(reflect.ValueOf(cloneIntPtr(np)))
-			}
-		default:
-			if !reflect.DeepEqual(bField.Interface(), nField.Interface()) {
-				outField.Set(nField)
-			}
+		if !reflect.DeepEqual(bField.Interface(), nField.Interface()) {
+			outField.Set(nField)
 		}
 	}
 }
@@ -246,55 +199,13 @@ func reconcileClientThemes(cur, base, next kongproto.MeshThemesConfig) kongproto
 	return out
 }
 
-func reconcileClientRemoteDesktop(cur, base, next kongproto.MeshRemoteDesktopConfig) kongproto.MeshRemoteDesktopConfig {
-	out := cur
-	bCmp, nCmp := base, next
-	bCmp.UpdatedAtMs, nCmp.UpdatedAtMs = 0, 0
-	if !meshSectionJSONEqual(bCmp, nCmp) {
-		if !meshSectionJSONEqual(base.QuickInputs, next.QuickInputs) {
-			out.QuickInputs = slices.Clone(next.QuickInputs)
-		}
-		if !slices.Equal(base.HiddenToolbar, next.HiddenToolbar) {
-			out.HiddenToolbar = slices.Clone(next.HiddenToolbar)
-		}
-		if base.MaxFPS != next.MaxFPS {
-			out.MaxFPS = next.MaxFPS
-		}
-		if base.CloseWindowAction != next.CloseWindowAction {
-			out.CloseWindowAction = next.CloseWindowAction
-		}
-		if base.KeepBackgroundFullFPS != next.KeepBackgroundFullFPS {
-			out.KeepBackgroundFullFPS = next.KeepBackgroundFullFPS
-		}
-		if base.AutoPiPOnMinimize != next.AutoPiPOnMinimize {
-			out.AutoPiPOnMinimize = next.AutoPiPOnMinimize
-		}
-	}
-	out.UpdatedAtMs = cur.UpdatedAtMs
-	return out
-}
-
-func isUnconfiguredMeshTranslation(t kongproto.MeshTranslationPrefs) bool {
-	return !t.Enabled && t.DefaultEnabled && t.ReadingMode == "bilingual" &&
-		!t.LearningEnabled && !t.LearningExpanded &&
-		len(t.AgentOverrides) == 0 && len(t.SessionOverrides) == 0
-}
-
 func reconcileLegacyNilBase(cur, next kongproto.MeshProfile) kongproto.MeshProfile {
 	if next.Revision == 0 || next.Revision >= cur.Revision {
 		return next
 	}
-	if isUnconfiguredMeshTranslation(next.Translation) && !isUnconfiguredMeshTranslation(cur.Translation) {
-		next.Translation = cur.Translation
-		next.Translation.AgentOverrides = maps.Clone(cur.Translation.AgentOverrides)
-		next.Translation.SessionOverrides = maps.Clone(cur.Translation.SessionOverrides)
-	}
 	if len(next.Interface.SidebarSessionGroups) == 0 && len(cur.Interface.SidebarSessionGroups) > 0 {
 		next.Interface.SidebarSessionGroups = maps.Clone(cur.Interface.SidebarSessionGroups)
 		next.Interface.SidebarSessionGroupsUpdatedAtMs = cur.Interface.SidebarSessionGroupsUpdatedAtMs
-	}
-	if next.Interface.MobileMaterial == nil && cur.Interface.MobileMaterial != nil {
-		next.Interface.MobileMaterial = cloneIntPtr(cur.Interface.MobileMaterial)
 	}
 	if len(next.Network.IrohRelays) == 0 && !next.Network.IrohDisableDefaultRelays && next.Network.IrohRelaysUpdatedAtUnix == 0 &&
 		(len(cur.Network.IrohRelays) > 0 || cur.Network.IrohDisableDefaultRelays || cur.Network.IrohRelaysUpdatedAtUnix > 0) {
@@ -346,79 +257,11 @@ func reconcileLegacyNilBase(cur, next kongproto.MeshProfile) kongproto.MeshProfi
 		}
 		next.Composer.Projects = merged
 	}
-	if next.RemoteDesktop.UpdatedAtMs == 0 {
-		if next.RemoteDesktop.CloseWindowAction == "" && cur.RemoteDesktop.CloseWindowAction != "" {
-			next.RemoteDesktop.CloseWindowAction = cur.RemoteDesktop.CloseWindowAction
-		}
-		if !next.RemoteDesktop.KeepBackgroundFullFPS && cur.RemoteDesktop.KeepBackgroundFullFPS {
-			next.RemoteDesktop.KeepBackgroundFullFPS = true
-		}
-		if !next.RemoteDesktop.AutoPiPOnMinimize && cur.RemoteDesktop.AutoPiPOnMinimize {
-			next.RemoteDesktop.AutoPiPOnMinimize = true
-		}
-		if cur.RemoteDesktop.UpdatedAtMs > 0 {
-			next.RemoteDesktop.UpdatedAtMs = cur.RemoteDesktop.UpdatedAtMs
-		}
-	}
 	return next
-}
-
-func cloneMeshTranslation(src kongproto.MeshTranslationPrefs) kongproto.MeshTranslationPrefs {
-	dst := src
-	dst.AgentOverrides = maps.Clone(src.AgentOverrides)
-	dst.SessionOverrides = maps.Clone(src.SessionOverrides)
-	return dst
-}
-
-func reconcileMeshTranslation(local, incoming, winner, loser kongproto.MeshTranslationPrefs) kongproto.MeshTranslationPrefs {
-	switch {
-	case incoming.UpdatedAtMs > local.UpdatedAtMs:
-		return cloneMeshTranslation(incoming)
-	case local.UpdatedAtMs > incoming.UpdatedAtMs:
-		return cloneMeshTranslation(local)
-	case winner.UpdatedAtMs == 0 && loser.UpdatedAtMs == 0 &&
-		isUnconfiguredMeshTranslation(winner) && !isUnconfiguredMeshTranslation(loser):
-		return cloneMeshTranslation(loser)
-	default:
-		return cloneMeshTranslation(winner)
-	}
-}
-
-func cloneMeshRemoteDesktop(src kongproto.MeshRemoteDesktopConfig) kongproto.MeshRemoteDesktopConfig {
-	dst := src
-	dst.QuickInputs = slices.Clone(src.QuickInputs)
-	dst.HiddenToolbar = slices.Clone(src.HiddenToolbar)
-	return dst
-}
-
-func reconcileMeshRemoteDesktop(local, incoming, winner, loser kongproto.MeshRemoteDesktopConfig) kongproto.MeshRemoteDesktopConfig {
-	switch {
-	case incoming.UpdatedAtMs > local.UpdatedAtMs:
-		return cloneMeshRemoteDesktop(incoming)
-	case local.UpdatedAtMs > incoming.UpdatedAtMs:
-		return cloneMeshRemoteDesktop(local)
-	default:
-		out := cloneMeshRemoteDesktop(winner)
-		if winner.UpdatedAtMs == 0 {
-			if out.CloseWindowAction == "" && loser.CloseWindowAction != "" {
-				out.CloseWindowAction = loser.CloseWindowAction
-			}
-			if !out.KeepBackgroundFullFPS && loser.KeepBackgroundFullFPS {
-				out.KeepBackgroundFullFPS = true
-			}
-			if !out.AutoPiPOnMinimize && loser.AutoPiPOnMinimize {
-				out.AutoPiPOnMinimize = true
-			}
-		}
-		return out
-	}
 }
 
 func reconcileMeshComposer(winner, loser kongproto.MeshComposerPrefs) kongproto.MeshComposerPrefs {
 	out := winner
-	if out.LastProjectID == "" && loser.LastProjectID != "" {
-		out.LastProjectID = loser.LastProjectID
-	}
 	if len(loser.Projects) == 0 {
 		out.Projects = maps.Clone(winner.Projects)
 		return out

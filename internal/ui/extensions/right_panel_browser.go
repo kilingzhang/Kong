@@ -877,7 +877,7 @@ func (c *Controller) renderRightPanelBrowserEmpty(uc *ui.Context, page *PageSurf
 				if tn := c.host.TargetNodeID(page.BrowserNodeID); tn != "" && tn != kit.LocalServerID {
 					remoteHost = strings.TrimSpace(opts.HostLabel)
 					if remoteHost == "" {
-						remoteHost = kit.DisplayHostLabel(page.BrowserNodeID)
+						remoteHost = kit.FirstDisplayHostLabel(page.BrowserNodeID, opts.Tx.DevicesPairedUnnamed())
 					}
 				}
 			}

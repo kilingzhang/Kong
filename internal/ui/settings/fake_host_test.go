@@ -227,7 +227,8 @@ func (f *fakeHost) RenderTranslationSettingsMainCard(_ *ui.Context, _ kit.Palett
 }
 func (f *fakeHost) RenderTranslationSettingsAdvancedCard(_ *ui.Context, _ kit.Palette, _ ui.Color) {
 }
-func (f *fakeHost) EnsureTranslationSettingsDrafts(_ string, _ *prefs.Preferences)            {}
+func (f *fakeHost) EnsureTranslationSettingsDrafts(_ string)                                 {}
+func (f *fakeHost) TranslationPluginEnabled(_ string) bool                                   { return false }
 func (f *fakeHost) RenderMobileDevicesMainSection(_ *ui.Context, _ kit.Palette, _ ui.Color, _ bool) {
 }
 func (f *fakeHost) RenderMobileDeviceSourcesSection(_ *ui.Context, _ kit.Palette, _ ui.Color, _ bool) {

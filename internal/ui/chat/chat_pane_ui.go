@@ -91,7 +91,7 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 			transcriptPaneW = rf.frozenPaneW
 			transcriptLane = rf.frozenLane
 		}
-		a.resetTurnHeightCacheIfMetricsChanged(c, pv, sv, transcriptColMaxW)
+		a.resetTurnHeightCacheIfMetricsChanged(c, pv, sess.ID, sv, transcriptColMaxW)
 		rc.Sv = sv
 		rc.Sess = sess
 		rc.Proj = proj
@@ -125,11 +125,11 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 	})
 }
 
-func (a *Controller) turnHeightsTranslationSig() uint8 {
+func (a *Controller) turnHeightsTranslationSig(sessionID string) uint8 {
 	if a == nil || a.prefs == nil {
 		return 0
 	}
-	tp := &a.prefs.Translation
+	tp := a.Host.Translation().PrefsForSession(sessionID)
 	var sig uint8
 	if tp.Enabled {
 		sig |= 1 << 0
@@ -149,12 +149,12 @@ func (a *Controller) turnHeightsTranslationSig() uint8 {
 	return sig
 }
 
-func (a *Controller) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *PaneView, sv *SessionView, colMaxW float32) {
+func (a *Controller) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *PaneView, sessionID string, sv *SessionView, colMaxW float32) {
 	fontSz, lineHt, touchMode := a.Host.ContentFontSize(), a.Host.ProseLineHeight(), kit.UsesTouchControls(c)
 	if !a.Host.IsDesktopPlatform() {
 		touchMode = true
 	}
-	transSig := a.turnHeightsTranslationSig()
+	transSig := a.turnHeightsTranslationSig(sessionID)
 	if math.Abs(float64(colMaxW-pv.MdLayout.turnHeightsW)) > 0.5 ||
 		pv.MdLayout.turnHeightsFontSize != fontSz ||
 		pv.MdLayout.turnHeightsLineHeight != lineHt ||

@@ -83,14 +83,27 @@ func (c *Controller) RenderBlock(ctx *ui.Context, t *ui.Theme, p kit.Palette, m 
 			return
 		}
 		if gp.SummaryErr != "" {
-			ui.Row(ctx.Key("changes-summary-err-banner-"+blockID)).FillWidth().Padding(6, 12).Gap(8).
-				AlignItems(ui.Center).Background(p.Danger.Alpha(0.10)).
-				BorderWidth(0, 0, 0.5, 0).BorderColor(p.Danger.Alpha(0.30)).Shrink(0).Children(func() {
+			errBg := surf.PopoverBg
+			errBg.A = 255
+			errBg = errBg.Mix(p.Danger, kit.MapBoolFloat(t.Dark, 0.11, 0.06))
+			errBg.A = 255
+			ui.Row(ctx.Key("changes-summary-err-banner-"+blockID)).FillWidth().MinHeight(kit.NoticeRowHeight(ctx)).
+				Padding(4, 10, 4, 12).Gap(8).
+				AlignItems(ui.Center).Background(errBg).
+				BorderWidth(0, 0, 0.5, 0).BorderColor(p.Danger.Alpha(kit.MapBoolFloat(t.Dark, 0.36, 0.30))).Shrink(0).Children(func() {
 				kit.StatusErrorIcon.StandardView(ctx, p.Danger).Shrink(0)
-				ui.Text(ctx, pathfmt.ShortenHomeInText(gp.SummaryErr)).FontSize(11.5).TextColor(p.Danger).
+				ui.Text(ctx, pathfmt.ShortenHomeInText(gp.SummaryErr)).FontSize(12).TextColor(p.DangerOnContainer).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				kit.SettingsButton(ctx, "changes-summary-banner-retry-"+blockID, p, tx.RemoteRetry()).OnClick(func() {
-					c.RefreshPane(blockID, true)
+				kit.NoticeActionButton(ctx, kit.NoticeActionButtonOpts{
+					Palette:       p,
+					CardBorder:    tones.CardBorder,
+					Key:           "changes-summary-banner-retry-" + blockID,
+					Label:         tx.RemoteRetry(),
+					Variant:       kit.NoticeActionDangerTint,
+					DisableMotion: disableMotion,
+					OnClick: func() {
+						c.RefreshPane(blockID, true)
+					},
 				})
 			})
 		}

@@ -194,7 +194,8 @@ func (h *workspaceHost) OverlaysBlockingShortcuts() (paletteOpen, anyBlocking bo
 	anyBlocking = h.a.chatCtrl().State.PaletteNav.PaletteOpen ||
 		h.a.shell().Screensaver.Open ||
 		h.a.shell().Onboarding.Open ||
-		h.a.usage.Open ||
+		h.a.shell().Feedback.Open ||
+		h.a.usage.IsBlockingOverlayOpen() ||
 		h.a.settings.Window.InWindowOpen ||
 		h.a.chatCtrl().State.SidebarSearch.ProjectFilterOpen
 	return paletteOpen, anyBlocking
@@ -203,7 +204,8 @@ func (h *workspaceHost) OverlaysBlockingShortcuts() (paletteOpen, anyBlocking bo
 func (h *workspaceHost) OverlaysBlockingNavigation() bool {
 	return h.a.shell().Onboarding.Open ||
 		h.a.shell().Screensaver.Open ||
-		h.a.usage.Open ||
+		h.a.shell().Feedback.Open ||
+		h.a.usage.IsBlockingOverlayOpen() ||
 		h.a.settings.Window.InWindowOpen ||
 		h.a.chatCtrl().State.PaletteNav.PaletteOpen ||
 		h.a.chatCtrl().State.SidebarSearch.ProjectFilterOpen ||
@@ -230,7 +232,11 @@ func (h *workspaceHost) SetGestureTrackpadState(x float32, t time.Time, ignored 
 }
 
 func (h *workspaceHost) SidebarListScrollY() float32 {
-	return h.a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y
+	st := &h.a.chatCtrl().State
+	if strings.TrimSpace(st.SearchQuery) != "" {
+		return st.SidebarShelves.SidebarSearchScroll.Y
+	}
+	return st.SidebarShelves.SidebarListScroll.Y
 }
 
 func (h *workspaceHost) ScrollSidebarListToTop(disableMotion bool) {
@@ -238,7 +244,21 @@ func (h *workspaceHost) ScrollSidebarListToTop(disableMotion bool) {
 	if !disableMotion {
 		anim = h.a.agentScrollGlideAnim()
 	}
-	h.a.chatCtrl().State.SidebarShelves.SidebarListScroll.ScrollTo(0, 0, anim)
+	shelves := &h.a.chatCtrl().State.SidebarShelves
+	if shelves.SidebarListScroll.Y > 1 {
+		if disableMotion {
+			shelves.SidebarListScroll.Y = 0
+		} else {
+			shelves.SidebarListScroll.ScrollTo(0, 0, anim)
+		}
+	}
+	if shelves.SidebarSearchScroll.Y > 1 {
+		if disableMotion {
+			shelves.SidebarSearchScroll.Y = 0
+		} else {
+			shelves.SidebarSearchScroll.ScrollTo(0, 0, anim)
+		}
+	}
 }
 
 func (h *workspaceHost) RecordWorkspaceNav() { h.a.chatCtrl().RecordWorkspaceNav() }

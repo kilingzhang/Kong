@@ -212,10 +212,18 @@ func (a *Controller) renderAgentReviewBody(c *ui.Context, surf kit.AgentSurfaceS
 		(pv.ReqDeck.reviewTargetKind == "custom" && strings.TrimSpace(pv.ReqDeck.reviewInstructions) != "")
 
 	if pv.ReqDeck.ReviewError != "" && !reviewPending {
-		ui.Row(c.Key("review-pop-error")).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
-			Background(p.DangerContainer.Alpha(0.72)).Border(0.5, p.Danger.Alpha(0.30)).Children(func() {
+		errRow := ui.Row(c.Key("review-pop-error")).FillWidth().Padding(6, 9).Gap(8).AlignItems(ui.Center)
+		errStyle := kit.ApplyNoticeSurface(errRow, c, kit.NoticeSurfaceOpts{
+			Palette:    p,
+			CardBorder: tones.CardBorder,
+			BaseBg:     surf.PopoverBg,
+			Tone:       kit.NoticeToneDanger,
+			Radius:     10,
+			Flat:       true,
+		})
+		errRow.Children(func() {
 			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
-			ui.Text(c, pathfmt.ShortenHomeInText(pv.ReqDeck.ReviewError)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(pv.ReqDeck.ReviewError)).FontSize(11.5).TextColor(errStyle.Text).Grow(1).MinWidth(0).Selectable()
 		})
 	}
 
@@ -263,16 +271,28 @@ func (a *Controller) renderAgentSessionNoticesBar(
 	if strings.TrimSpace(sv.ModelReroute) == "" && len(warnings) == 0 {
 		return
 	}
+	rowH := kit.NoticeRowHeight(c)
+	padEnd := float32(5)
+	if kit.UsesTouchControls(c) {
+		padEnd = 4
+	}
+	disableMotion := a.Host.AgentMotionDisabled(c)
 	ui.Column(c.Key("session-notices-" + sess.ID)).FillWidth().Gap(6).MinWidth(0).Children(func() {
 		if reroute := strings.TrimSpace(sv.ModelReroute); reroute != "" {
-			bar := ui.Row(c.Key("reroute-banner-"+sess.ID)).FillWidth().Padding(7, 10).Gap(8).Radius(10).
-				AlignItems(ui.Center).MinWidth(0).
-				Background(p.InfoContainer.Alpha(0.75)).Border(0.5, p.Info.Alpha(0.28))
+			bar := ui.Row(c.Key("reroute-banner-"+sess.ID)).FillWidth().MinHeight(rowH).
+				Padding(4, padEnd, 4, 12).Gap(7).AlignItems(ui.Center).MinWidth(0)
+			style := kit.ApplyNoticeSurface(bar, c, kit.NoticeSurfaceOpts{
+				Palette:    p,
+				CardBorder: tones.CardBorder,
+				BaseBg:     surf.PopoverBg,
+				Tone:       kit.NoticeToneNeutral,
+				Radius:     rowH / 2,
+			})
 			bar.Children(func() {
-				kit.InfoIcon.StandardView(c, p.Info).Shrink(0)
+				kit.InfoIcon.StandardView(c, p.Accent).Shrink(0)
 				ui.Text(c, tx.AgentModelReroutedFmt(reroute)).FontSize(12).FontWeight(500).
-					TextColor(p.InfoOnContainer).Grow(1).MinWidth(0)
-				kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), p.InfoOnContainer, func() {
+					TextColor(style.Text).Grow(1).MinWidth(0)
+				kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, func() {
 					sv.ModelReroute = ""
 					a.Host.InvalidateAllWindows()
 				})
@@ -284,14 +304,20 @@ func (a *Controller) renderAgentSessionNoticesBar(
 				continue
 			}
 			idx := i
-			bar := ui.Row(c.Key("warning-banner-"+sess.ID+"-"+strconv.Itoa(idx))).FillWidth().Padding(7, 10).Gap(8).Radius(10).
-				AlignItems(ui.Center).MinWidth(0).
-				Background(p.WarningContainer.Alpha(0.72)).Border(0.5, p.Warning.Alpha(0.30))
+			bar := ui.Row(c.Key("warning-banner-"+sess.ID+"-"+strconv.Itoa(idx))).FillWidth().MinHeight(rowH).
+				Padding(5, padEnd, 5, 12).Gap(7).AlignItems(ui.Center).MinWidth(0)
+			style := kit.ApplyNoticeSurface(bar, c, kit.NoticeSurfaceOpts{
+				Palette:    p,
+				CardBorder: tones.CardBorder,
+				BaseBg:     surf.PopoverBg,
+				Tone:       kit.NoticeToneWarning,
+				Radius:     16,
+			})
 			bar.Children(func() {
-				kit.StatusErrorIcon.StandardView(c, p.Warning).Shrink(0)
+				kit.RenderPixelStateDot(c, 6, p.Warning, p.Warning.Mix(ui.Hex("#ffffff"), 0.30), false, disableMotion)
 				ui.Text(c, msg).FontSize(12).FontWeight(500).
-					TextColor(p.WarningOnContainer).Grow(1).MinWidth(0)
-				kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), p.WarningOnContainer, func() {
+					TextColor(style.Text).Grow(1).MinWidth(0)
+				kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, func() {
 					a.agentDismissAgentWarning(sess.ID, msg)
 				})
 			})

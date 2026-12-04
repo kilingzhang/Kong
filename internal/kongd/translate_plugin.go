@@ -62,20 +62,20 @@ func (tp *translatePlugin) logPath() string {
 }
 
 // enabledFor resolves effective enablement using strict precedence:
-// Master MeshProfile switch -> Session override -> Engine override -> Global default.
+// Master per-device plugin switch -> Session override -> Engine override -> Global default.
 func (tp *translatePlugin) enabledFor(sessionID, engine string) bool {
 	if tp == nil || tp.server == nil {
 		return false
 	}
-	mp := tp.server.MeshProfileSnapshot().Translation
-	if !mp.Enabled {
+	tr := tp.server.TranslationConfigSnapshot()
+	if !tr.Plugin.Enabled {
 		return false
 	}
 	sid := strings.TrimSpace(sessionID)
 	if idx := strings.LastIndexByte(sid, '/'); idx >= 0 && idx < len(sid)-1 {
 		sid = sid[idx+1:]
 	}
-	if sid != "" && len(mp.SessionOverrides) > 0 {
+	if sid != "" && len(tr.Plugin.SessionOverrides) > 0 {
 		for _, candidate := range []string{
 			sid,
 			"@" + tp.server.hostID + "/" + sid,
@@ -83,23 +83,23 @@ func (tp *translatePlugin) enabledFor(sessionID, engine string) bool {
 			"local/" + sid,
 			"@local/" + sid,
 		} {
-			if v, ok := mp.SessionOverrides[candidate]; ok {
+			if v, ok := tr.Plugin.SessionOverrides[candidate]; ok {
 				return v
 			}
 		}
 		suffix := "/" + sid
-		for k, v := range mp.SessionOverrides {
+		for k, v := range tr.Plugin.SessionOverrides {
 			if strings.HasSuffix(k, suffix) {
 				return v
 			}
 		}
 	}
-	if eng := agentproto.NormalizeEngine(engine); eng != "" && len(mp.AgentOverrides) > 0 {
-		if v, ok := mp.AgentOverrides[eng]; ok {
+	if eng := agentproto.NormalizeEngine(engine); eng != "" && len(tr.Plugin.AgentOverrides) > 0 {
+		if v, ok := tr.Plugin.AgentOverrides[eng]; ok {
 			return v
 		}
 	}
-	return mp.DefaultEnabled
+	return tr.Plugin.DefaultEnabled
 }
 
 func (tp *translatePlugin) localClient(overrideBaseURL, overrideModel, overrideAPIKey string) (*translate.Client, string, string) {
@@ -166,7 +166,7 @@ func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine
 		return prompt, false, nil
 	}
 
-	mp := tp.server.MeshProfileSnapshot().Translation
+	tr := tp.server.TranslationConfigSnapshot()
 	nc := tp.server.RedactedNodeConfig().Translation
 
 	body, entries, hasCitations := citation.SplitProviderBlock(prompt)
@@ -177,7 +177,7 @@ func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine
 	var sentEN, provKey string
 	if hasCitations {
 		var ok bool
-		sentEN, provKey, ok, err = tp.translateCitationPrompt(ctx, nc.Enabled, mp.LearningEnabled, body, entries)
+		sentEN, provKey, ok, err = tp.translateCitationPrompt(ctx, nc.Enabled, tr.Plugin.LearningEnabled, body, entries)
 		if err != nil {
 			return prompt, false, err
 		}
@@ -188,7 +188,7 @@ func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine
 		if !translate.ShouldTranslateInput(prompt) {
 			return prompt, false, nil
 		}
-		sentEN, provKey, err = tp.translateSingleSegment(ctx, nc.Enabled, mp.LearningEnabled, translate.BatchSegment{Text: prompt}, "")
+		sentEN, provKey, err = tp.translateSingleSegment(ctx, nc.Enabled, tr.Plugin.LearningEnabled, translate.BatchSegment{Text: prompt}, "")
 		if err != nil {
 			return prompt, false, err
 		}
@@ -198,8 +198,8 @@ func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine
 		PluginID:     kongrpc.TranslationPluginID,
 		Kind:         "user_translation",
 		Status:       "ready",
-		SourceLang:   mp.SourceLang,
-		TargetLang:   mp.TargetLang,
+		SourceLang:   tr.Plugin.SourceLang,
+		TargetLang:   tr.Plugin.TargetLang,
 		OriginalText: prompt,
 		Translated:   sentEN,
 		ProviderKey:  provKey,
@@ -486,15 +486,15 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 	if tp == nil || tp.server == nil || sid == "" || srcText == "" {
 		return nil, false
 	}
-	mp := tp.server.MeshProfileSnapshot().Translation
+	tr := tp.server.TranslationConfigSnapshot()
 	if !force {
-		if cached, ok := tp.lookupAnalyzeChinese(srcText, mp.LearningEnabled); ok {
+		if cached, ok := tp.lookupAnalyzeChinese(srcText, tr.Plugin.LearningEnabled); ok {
 			ov := agentproto.TurnItemOverlay{
 				PluginID:    kongrpc.TranslationPluginID,
 				Kind:        "assistant_translation",
 				Status:      "ready",
-				SourceLang:  mp.TargetLang,
-				TargetLang:  mp.SourceLang,
+				SourceLang:  tr.Plugin.TargetLang,
+				TargetLang:  tr.Plugin.SourceLang,
 				Translated:  cached.Translated,
 				ReadingText: cached.ReadingText,
 				Phrases:     cached.Phrases,
@@ -541,7 +541,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 		ctx, cancel := context.WithTimeout(parentCtx, 180*time.Second)
 		defer cancel()
 
-		mp := tp.server.MeshProfileSnapshot().Translation
+		tr := tp.server.TranslationConfigSnapshot()
 		nc := tp.server.RedactedNodeConfig().Translation
 
 		// Emit transient translating indicator to attached clients.
@@ -549,8 +549,8 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 			PluginID:    kongrpc.TranslationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "translating",
-			SourceLang:  mp.TargetLang,
-			TargetLang:  mp.SourceLang,
+			SourceLang:  tr.Plugin.TargetLang,
+			TargetLang:  tr.Plugin.SourceLang,
 			UpdatedAtMs: time.Now().UnixMilli(),
 		})
 
@@ -562,7 +562,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 		stopRequested := func() bool { return tp.flightCanceled(flight) }
 
 		if nc.Enabled {
-			localOv, hash, model, lErr := tp.analyzeAssistantLocal(ctx, sid, iid, srcText, mp, force, flight)
+			localOv, hash, model, lErr := tp.analyzeAssistantLocal(ctx, sid, iid, srcText, tr, force, flight)
 			if lErr == nil {
 				ov = localOv
 				contentHash = hash
@@ -576,7 +576,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 			peerRes, bErr := tp.invokeBorrow(ctx, kongrpc.MeshTranslateInvokeInput{
 				Op:       "analyze_chinese",
 				Text:     srcText,
-				Learning: mp.LearningEnabled,
+				Learning: tr.Plugin.LearningEnabled,
 				Force:    force,
 			})
 			if bErr == nil && strings.TrimSpace(peerRes.Translated) != "" {
@@ -584,8 +584,8 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 					PluginID:    kongrpc.TranslationPluginID,
 					Kind:        "assistant_translation",
 					Status:      "ready",
-					SourceLang:  mp.TargetLang,
-					TargetLang:  mp.SourceLang,
+					SourceLang:  tr.Plugin.TargetLang,
+					TargetLang:  tr.Plugin.SourceLang,
 					Translated:  peerRes.Translated,
 					ReadingText: peerRes.ReadingText,
 					Phrases:     peerRes.Phrases,
@@ -618,7 +618,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 			})
 			return
 		}
-		tp.storeAnalyzeChinese(srcText, mp.LearningEnabled, ov.Translated, ov.ReadingText, ov.Phrases, ov.ProviderKey, resolvedModel)
+		tp.storeAnalyzeChinese(srcText, tr.Plugin.LearningEnabled, ov.Translated, ov.ReadingText, ov.Phrases, ov.ProviderKey, resolvedModel)
 		tp.finishFlight(flight, sid, iid, contentHash, ov)
 	}()
 	return nil, false
@@ -701,7 +701,7 @@ func (tp *translatePlugin) flightCanceled(flight *translationFlight) bool {
 func (tp *translatePlugin) analyzeAssistantLocal(
 	ctx context.Context,
 	sessionID, itemID, srcText string,
-	mp kongproto.MeshTranslationPrefs,
+	tr kongproto.NodeTranslationServiceConfig,
 	force bool,
 	flight *translationFlight,
 ) (agentproto.TurnItemOverlay, string, string, error) {
@@ -712,19 +712,19 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 		return agentproto.TurnItemOverlay{}, "", "", err
 	}
 	tp.cacheResolvedModel(base, nc.Model, resolvedModel)
-	provKey := translate.ProviderKey(base, resolvedModel, mp.LearningEnabled)
+	provKey := translate.ProviderKey(base, resolvedModel, tr.Plugin.LearningEnabled)
 	contentHash := translate.ContentHash(provKey, "en->zh", srcText)
 
 	if !force && tp.server.overlays != nil {
 		if cached, ok := tp.server.overlays.LookupByContentHash(kongrpc.TranslationPluginID, contentHash); ok && cached.Status == "ready" {
 			cached.UpdatedAtMs = time.Now().UnixMilli()
-			tp.storeAnalyzeChinese(srcText, mp.LearningEnabled, cached.Translated, cached.ReadingText, cached.Phrases, cached.ProviderKey, resolvedModel)
+			tp.storeAnalyzeChinese(srcText, tr.Plugin.LearningEnabled, cached.Translated, cached.ReadingText, cached.Phrases, cached.ProviderKey, resolvedModel)
 			return cached, contentHash, resolvedModel, nil
 		}
 	}
 
 	var lastFlush time.Time
-	res, err := cl.AnalyzeToChineseStream(ctx, srcText, mp.LearningEnabled, func(partial string) {
+	res, err := cl.AnalyzeToChineseStream(ctx, srcText, tr.Plugin.LearningEnabled, func(partial string) {
 		now := time.Now()
 		if !lastFlush.IsZero() && now.Sub(lastFlush) < 50*time.Millisecond {
 			return
@@ -734,8 +734,8 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 			PluginID:    kongrpc.TranslationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "translating",
-			SourceLang:  mp.TargetLang,
-			TargetLang:  mp.SourceLang,
+			SourceLang:  tr.Plugin.TargetLang,
+			TargetLang:  tr.Plugin.SourceLang,
 			Translated:  partial,
 			ReadingText: partial,
 			ProviderKey: provKey,
@@ -758,8 +758,8 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 		PluginID:    kongrpc.TranslationPluginID,
 		Kind:        "assistant_translation",
 		Status:      "ready",
-		SourceLang:  mp.TargetLang,
-		TargetLang:  mp.SourceLang,
+		SourceLang:  tr.Plugin.TargetLang,
+		TargetLang:  tr.Plugin.SourceLang,
 		Translated:  res.Translation,
 		ReadingText: res.ReadingText,
 		Phrases:     phrases,

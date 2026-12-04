@@ -18,8 +18,8 @@ func (ctrl *Controller) ItemOverlay(item ItemSnapshot) *agentproto.TurnItemOverl
 	if ctrl == nil || ctrl.host == nil || item.ExtensionOverlays == nil {
 		return nil
 	}
-	tp := ctrl.host.Prefs()
-	if tp == nil || !tp.Enabled {
+	tp := ctrl.PrefsForServer(item.ServerID)
+	if !tp.Enabled {
 		return nil
 	}
 	return item.ExtensionOverlays[PluginID]
@@ -44,7 +44,7 @@ func (ctrl *Controller) UserBubbleDisplayText(item ItemSnapshot) string {
 		return citation.RestoreInPrompt(item.Text)
 	}
 	if ctrl != nil && ctrl.host != nil {
-		if tp := ctrl.host.Prefs(); tp != nil && tp.Enabled && tp.ReadingMode == prefs.TranslationModeEnglish {
+		if tp := ctrl.PrefsForServer(item.ServerID); tp.Enabled && tp.ReadingMode == prefs.TranslationModeEnglish {
 			return citation.RestoreInPrompt(item.Text)
 		}
 	}
@@ -118,8 +118,8 @@ func (ctrl *Controller) RenderUserSubtext(c *ui.Context, tertiary ui.Color, pref
 		return
 	}
 	ov := ctrl.ItemOverlay(item)
-	tp := ctrl.host.Prefs()
-	if ov == nil || ov.OriginalText == "" || tp == nil || tp.ReadingMode == prefs.TranslationModeEnglish {
+	tp := ctrl.PrefsForServer(item.ServerID)
+	if ov == nil || ov.OriginalText == "" || tp.ReadingMode == prefs.TranslationModeEnglish {
 		return
 	}
 	sent := ctrl.StripPromptReferencesForSubtext(item.Text)
@@ -136,10 +136,7 @@ func (ctrl *Controller) AssistantDisplayTextForRender(item ItemSnapshot) string 
 	if ov == nil || ctrl == nil || ctrl.host == nil {
 		return item.Text
 	}
-	tp := ctrl.host.Prefs()
-	if tp == nil {
-		return item.Text
-	}
+	tp := ctrl.PrefsForServer(item.ServerID)
 	mode := tp.ReadingMode
 	if mode == prefs.TranslationModeChinese && (ov.Status == "ready" || ov.Status == "translating") && strings.TrimSpace(ov.Translated) != "" {
 		return ov.Translated
@@ -184,9 +181,9 @@ func (ctrl *Controller) RenderHoverActionButton(c *ui.Context, opts HoverBtnOpts
 	if ctrl == nil || ctrl.host == nil {
 		return
 	}
-	tp := ctrl.host.Prefs()
+	tp := ctrl.PrefsForSession(opts.SessionID)
 	item := opts.Item
-	if tp == nil || !tp.Enabled || !item.Completed || item.Status == "running" {
+	if !tp.Enabled || !item.Completed || item.Status == "running" {
 		return
 	}
 	if item.Kind != "assistant" && item.Kind != "commentary" {
@@ -219,9 +216,9 @@ func (ctrl *Controller) RenderAssistantOverlay(c *ui.Context, opts AssistantOver
 	if ctrl == nil || ctrl.host == nil {
 		return
 	}
-	tp := ctrl.host.Prefs()
+	tp := ctrl.PrefsForSession(opts.SessionID)
 	item := opts.Item
-	if tp == nil || !tp.Enabled || !item.Completed || item.Status == "running" {
+	if !tp.Enabled || !item.Completed || item.Status == "running" {
 		return
 	}
 	if item.Kind != "assistant" && item.Kind != "commentary" {
@@ -280,14 +277,15 @@ func (ctrl *Controller) RenderAssistantOverlay(c *ui.Context, opts AssistantOver
 			Tx:         opts.Tx,
 			Pane:       opts.Pane,
 			ItemKey:    item.Key,
+			ServerID:   item.ServerID,
 			Phrases:    ov.Phrases,
 		})
 	}
 }
 
 func (ctrl *Controller) renderExpressionsCard(c *ui.Context, opts ExpressionsCardOpts) {
-	tp := ctrl.host.Prefs()
-	expanded := tp != nil && tp.LearningExpanded
+	tp := ctrl.PrefsForServer(opts.ServerID)
+	expanded := tp.LearningExpanded
 	if opts.Pane != nil && opts.Pane.ExprExpanded != nil {
 		if v, ok := opts.Pane.ExprExpanded[opts.ItemKey]; ok {
 			expanded = v

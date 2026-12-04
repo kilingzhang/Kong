@@ -241,7 +241,7 @@ func (d *Controller) renderRemoteHostRow(
 				summary.FillWidth()
 			}
 			summary.Children(func() {
-				hostDisplay := kit.DisplayHostLabel(hostRec.Label)
+				hostDisplay := kit.FirstDisplayHostLabel(hostRec.Label, tx.DevicesPairedUnnamed())
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, hostDisplay).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
 					if d.host.IsCurrentSettingsDevice(hostRec) {
@@ -355,7 +355,7 @@ func (d *Controller) renderRemoteHostRow(
 				}
 				kit.SettingsDangerButton(c, "remote-remove-"+hostRec.ID, p, tx.RemoteRemove()).
 					OnClick(func() {
-						d.ConfirmModal.ConfirmTitle = tx.RemoteRemoveConfirmTitle(kit.DisplayHostLabel(hostRec.Label))
+						d.ConfirmModal.ConfirmTitle = tx.RemoteRemoveConfirmTitle(kit.FirstDisplayHostLabel(hostRec.Label, tx.DevicesPairedUnnamed()))
 						d.ConfirmModal.ConfirmDetail = tx.RemoteRemoveConfirmDetail()
 						d.ConfirmModal.ConfirmLabel = tx.RemoteRemove()
 						d.ConfirmModal.ConfirmAction = func() { d.host.RemoveRemoteHostAsync(hostRec) }

@@ -494,6 +494,10 @@ func (a *Controller) renderAgentComposerVoiceAndModalityNotices(
 	tx locales.Messages, blk *kit.UIBlock, pv *PaneView, effModel string,
 ) {
 	a.Host.Voice().RenderComposerDictationError(c, voiceui.DictationErrorArgs{Palette: p, Surf: surf, Tx: tx, BlockID: blk.ID})
+	t := c.Theme()
+	tones := a.Host.AgentChatTones(t, p)
+	disableMotion := a.Host.AgentMotionDisabled(c)
+	compactStack := kit.NoticeCompactStack(c, 0)
 	if pv.TriggerUI.MicDenied || pv.TriggerUI.MicDeniedMsg != "" {
 		msg := pv.TriggerUI.MicDeniedMsg
 		if pv.TriggerUI.MicDenied {
@@ -503,37 +507,38 @@ func (a *Controller) renderAgentComposerVoiceAndModalityNotices(
 				msg = tx.AgentVoiceMicDenied()
 			}
 		}
-		ui.Row(c.Key("voice-denied-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
-			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
-			kit.MicIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
-			ui.Text(c, msg).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
-
-			bannerBtnH := float32(22)
-			bannerBtnR := float32(6)
-			if a.Host.UseTouchUI(c) {
-				bannerBtnH = 32
-				bannerBtnR = bannerBtnH / 2
-			}
-			settingsBtn := ui.ButtonBase(c.Key("voice-open-settings-"+blk.ID)).
-				Height(bannerBtnH).Padding(0, 10).Radius(bannerBtnR).Center().Shrink(0).
-				Background(p.Warning.Alpha(0.18)).Border(0.5, p.Warning.Alpha(0.35)).
-				Label(tx.AgentVoiceOpenSettings()).Tooltip(tx.AgentVoiceOpenSettings())
-			if settingsBtn.Pressed() {
-				settingsBtn.Background(p.Warning.Alpha(0.28))
-			} else if kit.TouchHover(c, settingsBtn) {
-				settingsBtn.Background(p.Warning.Alpha(0.24))
-			}
-			kit.ApplyTouchPressScale(c, settingsBtn, 0.95, a.Host.AgentMotionDisabled(c))
-			settingsBtn.Children(func() {
-				ui.Text(c, tx.AgentVoiceOpenSettings()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
+		var banner ui.Element
+		if compactStack {
+			banner = ui.Column(c.Key("voice-denied-"+blk.ID)).FillWidth().Padding(6, 7, 6, 10).Gap(6)
+		} else {
+			banner = ui.Row(c.Key("voice-denied-"+blk.ID)).FillWidth().Padding(5, 6, 5, 10).Gap(8).AlignItems(ui.Center)
+		}
+		style := kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{
+			Palette:    p,
+			CardBorder: tones.CardBorder,
+			BaseBg:     surf.PopoverBg,
+			Tone:       kit.NoticeToneWarning,
+			Radius:     12,
+			Flat:       true,
+		})
+		renderSettings := func() {
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    tones.CardBorder,
+				Key:           "voice-open-settings-" + blk.ID,
+				Label:         tx.AgentVoiceOpenSettings(),
+				Tooltip:       tx.AgentVoiceOpenSettings(),
+				Variant:       kit.NoticeActionWarningTint,
+				DisableMotion: disableMotion,
+				OnClick: func() {
+					a.Host.Voice().OpenMicSettings()
+				},
 			})
-			settingsBtn.OnClick(func() {
-				a.Host.Voice().OpenMicSettings()
-			})
-
-			dismissSize := float32(20)
-			if a.Host.UseTouchUI(c) {
-				dismissSize = 30
+		}
+		renderDismiss := func() {
+			dismissSize := float32(22)
+			if kit.UsesTouchControls(c) {
+				dismissSize = 28
 			}
 			dismissBtn := ui.ButtonBase(c.Key("voice-denied-dismiss-"+blk.ID)).
 				Size(dismissSize, dismissSize).Radius(dismissSize / 2).Center().Shrink(0).
@@ -543,14 +548,30 @@ func (a *Controller) renderAgentComposerVoiceAndModalityNotices(
 			} else if kit.TouchHover(c, dismissBtn) {
 				dismissBtn.Background(surf.RowHover)
 			}
-			kit.ApplyTouchPressScale(c, dismissBtn, 0.92, a.Host.AgentMotionDisabled(c))
+			kit.ApplyTouchPressScale(c, dismissBtn, 0.92, disableMotion)
 			dismissBtn.Children(func() {
-				kit.CloseIcon.StandardView(c, p.WarningOnContainer)
+				kit.CloseIcon.StandardView(c, tones.Secondary)
 			})
 			dismissBtn.OnClick(func() {
+				kit.PlayTouchHapticLight(c)
 				pv.TriggerUI.MicDenied = false
 				pv.TriggerUI.MicDeniedMsg = ""
 			})
+		}
+		banner.Children(func() {
+			if !compactStack {
+				kit.MicIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
+				ui.Text(c, msg).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+				renderSettings()
+				renderDismiss()
+				return
+			}
+			ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+				kit.MicIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
+				ui.Text(c, msg).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+				renderDismiss()
+			})
+			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(renderSettings)
 		})
 	}
 
@@ -569,45 +590,64 @@ func (a *Controller) renderAgentComposerVoiceAndModalityNotices(
 			warnIcon = kit.AudioWaveIcon
 		}
 		modelLabel := a.Host.ModelDisplayLabelForEngine(tx, modSID, modEngine, effModel)
-		banner := ui.Row(c.Key("modality-warn-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
-			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32))
+		best, hasBest := a.agentFindBestModelWithModalityForEngine(modSID, modEngine, effModel, unsup)
+		stacked := hasBest && compactStack
+		var banner ui.Element
+		if stacked {
+			banner = ui.Column(c.Key("modality-warn-" + blk.ID))
+		} else {
+			banner = ui.Row(c.Key("modality-warn-" + blk.ID))
+		}
 		dismiss := kit.NoticeDismissAction(banner, struct {
 			server, engine, model, modality string
 		}{modSID, modEngine, effModel, unsup})
 		if dismiss == nil {
 			return
 		}
-		banner.Children(func() {
-			warnIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
-			ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
-
-			if best, ok := a.agentFindBestModelWithModalityForEngine(modSID, modEngine, effModel, unsup); ok {
-				modBtnH := float32(22)
-				modBtnR := float32(6)
-				if a.Host.UseTouchUI(c) {
-					modBtnH = 32
-					modBtnR = modBtnH / 2
-				}
-				switchBtn := ui.ButtonBase(c.Key("modality-switch-"+blk.ID)).
-					Height(modBtnH).Padding(0, 10).Radius(modBtnR).Center().Shrink(0).
-					Background(p.Warning.Alpha(0.18)).Border(0.5, p.Warning.Alpha(0.35)).
-					Label(tx.AgentModalitySwitchModel()).Tooltip(tx.AgentModalitySwitchModel())
-				if switchBtn.Pressed() {
-					switchBtn.Background(p.Warning.Alpha(0.28))
-				} else if kit.TouchHover(c, switchBtn) {
-					switchBtn.Background(p.Warning.Alpha(0.24))
-				}
-				kit.ApplyTouchPressScale(c, switchBtn, 0.95, a.Host.AgentMotionDisabled(c))
-				switchBtn.Children(func() {
-					ui.Text(c, tx.AgentModalitySwitchModel()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
-				})
-				switchBtn.OnClick(func() {
+		style := kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{
+			Palette:    p,
+			CardBorder: tones.CardBorder,
+			BaseBg:     surf.PopoverBg,
+			Tone:       kit.NoticeToneWarning,
+			Radius:     12,
+			Flat:       true,
+		})
+		renderSwitch := func() {
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    tones.CardBorder,
+				Key:           "modality-switch-" + blk.ID,
+				Label:         tx.AgentModalitySwitchModel(),
+				Tooltip:       tx.AgentModalitySwitchModel(),
+				Variant:       kit.NoticeActionWarningTint,
+				DisableMotion: disableMotion,
+				OnClick: func() {
 					a.agentApplyModelOverrideForEngine(tx, modSID, modEngine, pv, best.Model)
 					a.AgentRememberComposerSelection(blk, pv)
 					a.agentSyncSessionSelectionIfEligible(blk, pv)
-				})
-			}
-			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), p.WarningOnContainer, dismiss)
+				},
+			})
+		}
+		if !stacked {
+			banner.FillWidth().Padding(5, 6, 5, 10).Gap(8).AlignItems(ui.Center)
+			banner.Children(func() {
+				warnIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
+				ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+				if hasBest {
+					renderSwitch()
+				}
+				kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
+			})
+			return
+		}
+		banner.FillWidth().Padding(6, 7, 6, 10).Gap(6)
+		banner.Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+				warnIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
+				ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+				kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
+			})
+			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(renderSwitch)
 		})
 	}
 }

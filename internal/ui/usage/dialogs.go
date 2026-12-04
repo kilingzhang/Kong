@@ -207,7 +207,7 @@ func (u *Controller) renderUsageModelDialog(
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
 					usageProviderIcon(model.Provider).StandardView(c, usageProviderSeriesColor(t, p, model.Provider))
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, model.Model).FontSize(14.5).FontWeight(600).TextColor(p.Text).SingleLine()
+						ui.Text(c, model.Model).FontSize(14.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
 						sub := usageProviderDisplayName(model.Provider)
 						if shareText != "" {
 							sub += " · " + shareText

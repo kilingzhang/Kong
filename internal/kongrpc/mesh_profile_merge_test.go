@@ -85,11 +85,16 @@ func TestReconcileClientMeshProfileSetMergesSidebarSessionGroups(t *testing.T) {
 
 	// Unrelated composer updates must preserve server's SidebarSessionGroups.
 	composerOnly := base
-	composerOnly.Composer.LastProjectID = "proj-x"
+	composerOnly.Composer.Projects = map[string]kongproto.MeshComposerProjectSelection{
+		"proj-x": {Engine: "codex"},
+	}
 	merged2 := ReconcileClientMeshProfileSet(cur, &base, composerOnly)
 	if !maps.Equal(merged2.Interface.SidebarSessionGroups, cur.Interface.SidebarSessionGroups) {
 		t.Fatalf("unrelated composer edit clobbered SidebarSessionGroups: got %+v, want %+v",
 			merged2.Interface.SidebarSessionGroups, cur.Interface.SidebarSessionGroups)
+	}
+	if merged2.Composer.Projects["proj-x"].Engine != "codex" {
+		t.Fatalf("composer edit was not applied: %+v", merged2.Composer.Projects)
 	}
 
 	// Nil-base stale revision update must preserve server's SidebarSessionGroups.
@@ -113,7 +118,9 @@ func TestReconcileClientMeshProfileSetMergesSidebarSessionGroups(t *testing.T) {
 	baseDiffTS.Interface.SidebarSessionGroupsUpdatedAtMs = 1000
 	nextComposerTS := baseDiffTS
 	nextComposerTS.Interface.SidebarSessionGroupsUpdatedAtMs = 1500
-	nextComposerTS.Composer.LastProjectID = "proj-y"
+	nextComposerTS.Composer.Projects = map[string]kongproto.MeshComposerProjectSelection{
+		"proj-y": {Engine: "claude"},
+	}
 	mergedDiffTS := ReconcileClientMeshProfileSet(curWithIfaceDiff, &baseDiffTS, nextComposerTS)
 	if mergedDiffTS.Interface.FontSize != 18 {
 		t.Fatalf("expected timestamp-only diff not to overwrite server FontSize=18, got %v", mergedDiffTS.Interface.FontSize)
@@ -202,34 +209,33 @@ func TestMergeMeshProfilesProtectsSidebarSessionGroups(t *testing.T) {
 func TestNormalizeAndReconcileMeshProfileFixes(t *testing.T) {
 	t.Parallel()
 
-	// SessionOverrides strips @host/ prefixes cleanly.
-	p := kongproto.DefaultMeshProfile()
-	p.Translation.SessionOverrides = map[string]bool{
+	// NodeConfig translation SessionOverrides strips @host/ prefixes cleanly.
+	tr := kongproto.NodeTranslationPluginConfig{SessionOverrides: map[string]bool{
 		"@host:remote/sess-1": true,
 		"sess-2":              false,
 		"@host:remote/sess-3": false,
 		"sess-3":              true,
-	}
-	NormalizeMeshProfile(&p)
-	if !maps.Equal(p.Translation.SessionOverrides, map[string]bool{
+	}}
+	NormalizeNodeTranslationPlugin(&tr)
+	if !maps.Equal(tr.SessionOverrides, map[string]bool{
 		"sess-1": true,
 		"sess-2": false,
 		"sess-3": true,
 	}) {
-		t.Fatalf("unexpected normalized SessionOverrides: %+v", p.Translation.SessionOverrides)
+		t.Fatalf("unexpected normalized SessionOverrides: %+v", tr.SessionOverrides)
 	}
 
 	// ReconcileClientMeshProfileSet: same-revision content mismatch still triggers field merge instead of blind clobber.
 	cur := kongproto.DefaultMeshProfile()
 	cur.Revision = 5
 	cur.Interface.FontSize = 18
-	cur.Interface.Density = 1
+	cur.Interface.FollowUpBehavior = "steer"
 	cur.Interface.SidebarSessionGroups = map[string]string{"s1": "p1"}
 
 	base := kongproto.DefaultMeshProfile()
 	base.Revision = 5
 	base.Interface.FontSize = 14
-	base.Interface.Density = 0
+	base.Interface.FollowUpBehavior = "queue"
 
 	next := base
 	next.Interface.FontSize = 16 // changed by client
@@ -239,8 +245,8 @@ func TestNormalizeAndReconcileMeshProfileFixes(t *testing.T) {
 	if reconciled.Interface.FontSize != 16 {
 		t.Fatalf("expected changed FontSize=16 applied, got %v", reconciled.Interface.FontSize)
 	}
-	if reconciled.Interface.Density != 1 {
-		t.Fatalf("expected concurrent scalar Density=1 preserved instead of clobbered, got %d", reconciled.Interface.Density)
+	if reconciled.Interface.FollowUpBehavior != "steer" {
+		t.Fatalf("expected concurrent FollowUpBehavior=steer preserved instead of clobbered, got %q", reconciled.Interface.FollowUpBehavior)
 	}
 	if !maps.Equal(reconciled.Interface.SidebarSessionGroups, map[string]string{"s1": "p1", "s2": "p2"}) {
 		t.Fatalf("expected concurrent SidebarSessionGroups merged on same rev divergence, got %+v", reconciled.Interface.SidebarSessionGroups)
@@ -267,73 +273,29 @@ func TestNormalizeAndReconcileMeshProfileFixes(t *testing.T) {
 	}
 }
 
-func TestMergeMeshProfilesTranslationTombstonesRemoteDesktopComposerAndMobileMaterial(t *testing.T) {
+func TestMergeMeshProfilesComposerProjects(t *testing.T) {
 	t.Parallel()
 
-	// Explicit newer disable of Translation must NOT be resurrected by older peer.
 	local := kongproto.DefaultMeshProfile()
 	local.Revision = 10
 	local.UpdatedAtUnixMs = 1000
-	local.Translation.Enabled = true
-	local.Translation.UpdatedAtMs = 1000
 	local.Composer.Projects = map[string]kongproto.MeshComposerProjectSelection{
 		"proj-local": {Engine: "codex"},
 	}
-	mobMat := 1
-	local.Interface.MobileMaterial = &mobMat
 
-	explicitOff := kongproto.DefaultMeshProfile()
-	explicitOff.Revision = 8
-	explicitOff.UpdatedAtUnixMs = 2000
-	explicitOff.Translation.Enabled = false
-	explicitOff.Translation.UpdatedAtMs = 2000
-	explicitOff.Composer.Projects = map[string]kongproto.MeshComposerProjectSelection{
+	remote := kongproto.DefaultMeshProfile()
+	remote.Revision = 8
+	remote.UpdatedAtUnixMs = 2000
+	remote.Composer.Projects = map[string]kongproto.MeshComposerProjectSelection{
 		"proj-remote": {Engine: "claude"},
 	}
 
-	merged, changed := MergeMeshProfiles(local, explicitOff)
-	if !changed || merged.Translation.Enabled || merged.Translation.UpdatedAtMs != 2000 {
-		t.Fatalf("expected newer explicit disable to stick without resurrection, changed=%v tr=%+v", changed, merged.Translation)
+	merged, changed := MergeMeshProfiles(local, remote)
+	if !changed {
+		t.Fatal("expected merge to report changed")
 	}
 	if len(merged.Composer.Projects) != 2 || merged.Composer.Projects["proj-local"].Engine != "codex" || merged.Composer.Projects["proj-remote"].Engine != "claude" {
 		t.Fatalf("expected Composer.Projects union merged across peers, got %+v", merged.Composer.Projects)
-	}
-	if merged.Interface.MobileMaterial == nil || *merged.Interface.MobileMaterial != 1 {
-		t.Fatalf("expected legacy peer without MobileMaterial not to wipe mobile material, got %v", merged.Interface.MobileMaterial)
-	}
-
-	// SourceLang / TargetLang change with equal timestamps sets changed=true.
-	langA := kongproto.DefaultMeshProfile()
-	langA.Revision = 5
-	langA.UpdatedAtUnixMs = 5000
-	langA.Translation.SourceLang = "zh-CN"
-	langA.Translation.TargetLang = "en"
-	langB := langA
-	langB.Revision = 4
-	langB.UpdatedAtUnixMs = 4000
-	langB.Translation.UpdatedAtMs = 6000
-	langB.Translation.TargetLang = "ja"
-	mergedLang, changedLang := MergeMeshProfiles(langA, langB)
-	if !changedLang || mergedLang.Translation.TargetLang != "ja" {
-		t.Fatalf("expected newer Translation TargetLang adopted and flagged changed, changed=%v lang=%q", changedLang, mergedLang.Translation.TargetLang)
-	}
-
-	// Legacy 0.2.44 peer cannot wipe 0.2.45+ RemoteDesktop fields.
-	rdLocal := kongproto.DefaultMeshProfile()
-	rdLocal.Revision = 10
-	rdLocal.UpdatedAtUnixMs = 1000
-	rdLocal.RemoteDesktop = kongproto.MeshRemoteDesktopConfig{
-		CloseWindowAction:     "pip",
-		KeepBackgroundFullFPS: true,
-		AutoPiPOnMinimize:     true,
-		UpdatedAtMs:           1500,
-	}
-	rdLegacy := kongproto.DefaultMeshProfile()
-	rdLegacy.Revision = 20
-	rdLegacy.UpdatedAtUnixMs = 5000
-	mergedRD, changedRD := MergeMeshProfiles(rdLocal, rdLegacy)
-	if !changedRD || mergedRD.RemoteDesktop.CloseWindowAction != "pip" || !mergedRD.RemoteDesktop.KeepBackgroundFullFPS || !mergedRD.RemoteDesktop.AutoPiPOnMinimize {
-		t.Fatalf("expected 0.2.44 peer not to wipe RemoteDesktop fields, changed=%v rd=%+v", changedRD, mergedRD.RemoteDesktop)
 	}
 
 	// Tombstone with same length but different key sets changed=true.

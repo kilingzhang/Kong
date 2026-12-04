@@ -3,6 +3,7 @@ package gateway
 import (
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
+	"sync/atomic"
 	"time"
 )
 
@@ -34,4 +35,5 @@ type SrvConnLifecycleState struct {
 	PollFailures    int
 	EnsureScheduled bool
 	SuperviseTimer  *time.Timer
+	ConnEpoch       atomic.Uint64
 }

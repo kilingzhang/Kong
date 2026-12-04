@@ -81,7 +81,7 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 		pres = conn.Presence
 	}
 	if hostLabel == "" {
-		hostLabel = ownerSID
+		hostLabel = opts.Tx.DevicesPairedUnnamed()
 	}
 
 	tx, p := opts.Tx, opts.Palette
@@ -118,59 +118,96 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 
 	key := "chat-host-offline-strip-" + opts.BlockID
 	hasActions := hasAlt || (!connecting && pres.State != kongproto.NodePresenceRestarting)
+	disableMotion := d.host.MotionDisabled(c)
+	noticeTone := kit.NoticeToneNeutral
+	if authFailed {
+		noticeTone = kit.NoticeToneDanger
+	} else if pres.State != kongproto.NodePresenceRestarting && !connecting {
+		noticeTone = kit.NoticeToneWarning
+	}
 	renderActions := func() {
 		if hasAlt {
-			switchLabel := tx.MobileSwitchOnlineGatewayFmt(kit.DisplayHostLabel(altGW.Label))
-			kit.SettingsPrimaryButton(c, key+"-switch", p, switchLabel).
-				MinHeight(d.host.TouchControlSize(c, 26)).
-				OnClick(func() {
-					d.host.TouchHapticSelection(c)
+			var cardLabel, cardHostname string
+			if altGW.Card != nil {
+				cardLabel = altGW.Card.Label
+				cardHostname = altGW.Card.Capabilities.Hostname
+			}
+			switchLabel := tx.MobileSwitchOnlineGatewayFmt(kit.FirstDisplayHostLabel(altGW.Label, cardLabel, cardHostname, tx.DevicesPairedUnnamed()))
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    opts.CardBorder,
+				Key:           key + "-switch",
+				Label:         switchLabel,
+				Variant:       kit.NoticeActionAccentSolid,
+				DisableMotion: disableMotion,
+				OnClick: func() {
 					d.host.SwitchIngressGatewayAsync(altGW.ID)
-				})
+				},
+			})
 		}
 		if !connecting && pres.State != kongproto.NodePresenceRestarting {
-			kit.SettingsButton(c, key+"-check", p, tx.RemoteCheckOnline()).
-				MinHeight(d.host.TouchControlSize(c, 26)).
-				OnClick(func() {
-					d.host.TouchHapticSelection(c)
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    opts.CardBorder,
+				Key:           key + "-check",
+				Label:         tx.RemoteCheckOnline(),
+				Variant:       kit.NoticeActionNeutral,
+				DisableMotion: disableMotion,
+				OnClick: func() {
 					if isIngress {
 						d.host.StartOrUpdateMobileHostConnector(true)
 					} else {
 						d.host.RetryRemoteHostAsync(ownerSID)
 					}
-				})
+				},
+			})
 		}
 	}
 
-	compactStrip := !d.host.IsDesktopPlatform() || opts.ColMaxW < 520
+	compactStrip := !d.host.IsDesktopPlatform() || kit.NoticeCompactStack(c, opts.ColMaxW)
+	rowH := kit.NoticeRowHeight(c)
 	ui.Row(c.Key(key)).FillWidth().Justify(ui.Center).
 		Padding(8, opts.SidePad+opts.InsetEnd, 2, opts.SidePad+opts.InsetStart).Children(func() {
 		if compactStrip {
-			ui.Column(c.Key(key+"-box")).Grow(1).MaxWidth(opts.ColMaxW).MinWidth(0).
-				Padding(9, 12).Radius(8).Gap(8).
-				Background(p.SurfaceSubtle).Border(1, opts.CardBorder).Children(func() {
+			box := ui.Column(c.Key(key+"-box")).Grow(1).MaxWidth(opts.ColMaxW).MinWidth(0).
+				Padding(7, 10, 7, 12).Gap(6)
+			style := kit.ApplyNoticeSurface(box, c, kit.NoticeSurfaceOpts{
+				Palette:    p,
+				CardBorder: opts.CardBorder,
+				BaseBg:     p.SurfaceRaised,
+				Tone:       noticeTone,
+				Radius:     16,
+			})
+			box.Children(func() {
 				ui.Row(c.Key(key + "-top")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					remoteStatusDot(c, remoteStatusDotOpts{
 						key: key + "-dot", p: p, color: dotColor, size: 7,
-						pulsing: pulsing, disableMotion: d.host.MotionDisabled(c),
+						pulsing: pulsing, disableMotion: disableMotion,
 					})
-					ui.Text(c, bannerText).FontSize(12).TextColor(opts.TextSecondary).
+					ui.Text(c, bannerText).FontSize(12).FontWeight(500).TextColor(style.Text).
 						Grow(1).MinWidth(0)
 				})
 				if hasActions {
-					ui.Row(c.Key(key + "-actions")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(renderActions)
+					ui.Row(c.Key(key + "-actions")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(renderActions)
 				}
 			})
 			return
 		}
-		ui.Row(c.Key(key+"-box")).Grow(1).MaxWidth(opts.ColMaxW).MinWidth(0).
-			Padding(7, 10).Radius(8).Gap(8).AlignItems(ui.Center).
-			Background(p.SurfaceSubtle).Border(1, opts.CardBorder).Children(func() {
+		box := ui.Row(c.Key(key+"-box")).Grow(1).MaxWidth(opts.ColMaxW).MinWidth(0).
+			MinHeight(rowH).Padding(4, 6, 4, 12).Gap(8).AlignItems(ui.Center)
+		style := kit.ApplyNoticeSurface(box, c, kit.NoticeSurfaceOpts{
+			Palette:    p,
+			CardBorder: opts.CardBorder,
+			BaseBg:     p.SurfaceRaised,
+			Tone:       noticeTone,
+			Radius:     rowH / 2,
+		})
+		box.Children(func() {
 			remoteStatusDot(c, remoteStatusDotOpts{
 				key: key + "-dot", p: p, color: dotColor, size: 7,
-				pulsing: pulsing, disableMotion: d.host.MotionDisabled(c),
+				pulsing: pulsing, disableMotion: disableMotion,
 			})
-			ui.Text(c, bannerText).FontSize(12).TextColor(opts.TextSecondary).
+			ui.Text(c, bannerText).FontSize(12).FontWeight(500).TextColor(style.Text).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			renderActions()
 		})

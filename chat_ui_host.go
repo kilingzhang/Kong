@@ -335,7 +335,7 @@ func (h *chatHost) OpenRemoteProjectPicker(serverID, bindBlockID string) {
 // Shell, Creation, RemoteDesktop bridge
 func (h *chatHost) DiagEnabled() bool { return h.a.shell().DiagEnabled() }
 func (h *chatHost) IsBlockingOverlayOpen() bool {
-	return h.a.shell().Screensaver.Open || h.a.shell().Onboarding.Open || h.a.settings.Window.InWindowOpen || h.a.usage.Open
+	return h.a.shell().Screensaver.Open || h.a.shell().Onboarding.Open || h.a.shell().Feedback.Open || h.a.settings.Window.InWindowOpen || h.a.usage.IsBlockingOverlayOpen()
 }
 func (h *chatHost) IsRemoteDesktopCoveringMainWindow() bool {
 	return h.a.remoteDesktop().IsCoveringMainWindow()

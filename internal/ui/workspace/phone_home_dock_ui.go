@@ -14,17 +14,12 @@ type phoneDockTabSpec struct {
 	badge string
 }
 
-// RenderPhoneHomePage renders the 3-tab phone root home page with its bottom
+// RenderPhoneHomePage renders the 4-tab phone root home page with its bottom
 // Liquid Glass dock, floating New Task orb, and modal task sheet.
 func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) ui.Element {
 	tx := w.host.Tx(c)
 	vp := w.host.Viewport()
-	_, _, safeBottom, _ := c.SafeArea()
-	kbOpen := vp.KeyboardOpen || safeBottom >= kit.KeyboardIMEThreshold
-	hwBottom := vp.HWBottom
-	if !kbOpen && safeBottom > hwBottom {
-		hwBottom = safeBottom
-	}
+	hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
 
 	pending := w.host.MobileTotalPendingCount()
 	if !w.PhoneShell.TabAutoSeeded {
@@ -59,6 +54,8 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 				w.RenderPhonePulseTab(c, t, p, m, headerH, pending)
 			case kit.PhoneTabNodes:
 				w.RenderPhoneNodesTab(c, t, p, m, headerH)
+			case kit.PhoneTabUsage:
+				w.host.MobileRenderUsageTab(c, t, p, m, headerH)
 			default:
 				w.Sidebar(c, t, p, m, headerH)
 			}
@@ -88,8 +85,8 @@ func (w *Controller) renderPhoneHomeDock(
 ) {
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 	bottomOffset := kit.PhoneDockBottomOffset(hwBottom)
-	dock := ui.Row(c.Key("phone-home-dock")).Absolute().Left(16+vp.SafeLeft).Right(16+vp.SafeRight).Bottom(bottomOffset).
-		Height(kit.PhoneDockHeight).Gap(10).AlignItems(ui.Center).ZIndex(12).PassThrough()
+	dock := ui.Row(c.Key("phone-home-dock")).Absolute().Left(14+vp.SafeLeft).Right(14+vp.SafeRight).Bottom(bottomOffset).
+		Height(kit.PhoneDockHeight).Gap(8).AlignItems(ui.Center).ZIndex(12).PassThrough()
 	dock.Children(func() {
 		pill := ui.Row(c.Key("phone-home-dock-pill")).Grow(1).MinWidth(0).Height(52).
 			Radius(26).Padding(4).Gap(2).AlignItems(ui.Center)
@@ -101,7 +98,7 @@ func (w *Controller) renderPhoneHomeDock(
 			GlassMaterial: w.host.Material() == 0,
 		})
 
-		tabs := [3]phoneDockTabSpec{
+		tabs := [4]phoneDockTabSpec{
 			{
 				key:   "phone-dock-tab-pulse",
 				tab:   kit.PhoneTabPulse,
@@ -121,6 +118,12 @@ func (w *Controller) renderPhoneHomeDock(
 				label: tx.MobileTabNodes(),
 				icon:  kit.MobileNodesIcon,
 			},
+			{
+				key:   "phone-dock-tab-usage",
+				tab:   kit.PhoneTabUsage,
+				label: tx.MobileTabUsage(),
+				icon:  kit.MobileUsageIcon,
+			},
 		}
 
 		pill.Children(func() {
@@ -131,6 +134,17 @@ func (w *Controller) renderPhoneHomeDock(
 
 		w.renderPhoneNewTaskOrb(c, p, tx, disableMotion)
 	})
+}
+
+func (w *Controller) scrollPhoneStateToTop(st *ui.ScrollState, disableMotion bool) {
+	if st == nil || st.Y <= 1 {
+		return
+	}
+	if disableMotion {
+		st.Y = 0
+		return
+	}
+	st.ScrollTo(0, 0, kit.ScrollGlideAnim(w.host.Motion()))
 }
 
 func (w *Controller) renderPhoneHomeDockTab(
@@ -181,13 +195,34 @@ func (w *Controller) renderPhoneHomeDockTab(
 					})
 				}
 			})
-			ui.Text(c, spec.label).FontSize(11).FontWeight(600).TextColor(fg).SingleLine()
+			ui.Text(c, spec.label).FontSize(10.5).FontWeight(600).TextColor(fg).SingleLine()
 		})
 	})
 
 	kit.BindTouchClick(c, btn, func() {
+		prev := w.PhoneShell.Tab
+		if prev == spec.tab {
+			w.TouchHapticLight(c)
+			switch spec.tab {
+			case kit.PhoneTabPulse:
+				w.scrollPhoneStateToTop(&w.PhoneShell.PulseScroll, disableMotion)
+			case kit.PhoneTabSessions:
+				w.host.ScrollSidebarListToTop(disableMotion)
+			case kit.PhoneTabNodes:
+				w.scrollPhoneStateToTop(&w.PhoneShell.NodesScroll, disableMotion)
+			case kit.PhoneTabUsage:
+				w.host.MobileScrollUsageTabToTop(disableMotion)
+			}
+			c.Invalidate()
+			return
+		}
 		w.TouchHapticSelection(c)
 		w.PhoneShell.Tab = spec.tab
+		if spec.tab == kit.PhoneTabUsage && prev != kit.PhoneTabUsage {
+			w.host.MobileActivateUsageTab()
+		} else if prev == kit.PhoneTabUsage && spec.tab != kit.PhoneTabUsage {
+			w.host.MobileDeactivateUsageTab()
+		}
 	})
 }
 

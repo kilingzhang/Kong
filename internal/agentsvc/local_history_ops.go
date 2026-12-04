@@ -47,6 +47,39 @@ func (s *Service) ResetSessionRuntimeForRewind(sessionID string) {
 	s.clearActiveTurn(sessionID)
 	s.clearSessionRuntimeMeta(sessionID)
 	s.clearSessionTurnDiff(sessionID)
+	s.invalidatePromptSuggestion(sessionID)
+	s.resetSessionLiveStreamBuffers(sessionID)
+}
+
+// SyncSideChatAfterRewind prunes SideChat turn ownership and completed tip metadata after history truncation.
+func SyncSideChatAfterRewind(st *agentproto.Session, keptTurns []agentproto.HydrateTurn, hasEarlier bool) {
+	syncSideChatAfterRewind(st, keptTurns, hasEarlier)
+}
+
+func syncSideChatAfterRewind(st *agentproto.Session, keptTurns []agentproto.HydrateTurn, hasEarlier bool) {
+	if st == nil || !st.IsSideChat() || st.SideChat == nil {
+		return
+	}
+	if !hasEarlier {
+		keptSet := make(map[string]bool, len(keptTurns))
+		for _, t := range keptTurns {
+			if tid := strings.TrimSpace(t.TurnID); tid != "" {
+				keptSet[tid] = true
+			}
+		}
+		filtered := make([]string, 0, len(st.SideChat.OwnTurnIDs))
+		for _, tid := range st.SideChat.OwnTurnIDs {
+			if keptSet[strings.TrimSpace(tid)] {
+				filtered = append(filtered, tid)
+			}
+		}
+		st.SideChat.OwnTurnIDs = filtered
+	}
+	if idx := LatestSideChatCompletedTurn(keptTurns); idx >= 0 {
+		st.SideChat.CompletedTurnID = keptTurns[idx].TurnID
+	} else if !hasEarlier {
+		st.SideChat.CompletedTurnID = ""
+	}
 }
 
 // HydrateLocalSession hydrates any locally persisted engine session from disk and live stream state.
@@ -324,11 +357,9 @@ func (s *Service) finalizeForkedLocalHistory(srcSessionID string, forked agentpr
 }
 
 func (s *Service) applyLocalHistoryRewind(ctx context.Context, sess agentproto.Session, namespace string, hist PersistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
-	s.closeLiveProviderSession(sess.ID)
-	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
-	s.clearActiveTurn(sess.ID)
-	s.clearSessionRuntimeMeta(sess.ID)
-	s.clearSessionTurnDiff(sess.ID)
+	s.ResetSessionRuntimeForRewind(sess.ID)
+	dropped := append([]agentproto.HydrateTurn(nil), hist.Turns[keep:]...)
+	s.prunePersistedSchedulerEventsForTurns(sess.ID, dropped)
 
 	oldThreadID := sess.ActiveNativeThreadID()
 	hist.Turns = hist.Turns[:keep]
@@ -355,10 +386,13 @@ func (s *Service) commitRewoundSessionState(sess agentproto.Session, oldThreadID
 	updated, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *agentproto.Session) bool {
 		st.ClearActiveProviderThread()
 		st.Status = "idle"
+		st.AwaitingInput = false
 		st.TurnStartedAt = nil
 		st.LastError = ""
 		st.LastErrorActionURL = ""
+		st.PendingHandoff = nil
 		st.MessageCount = messageCount
+		syncSideChatAfterRewind(st, keptTurns, false)
 		sc := st.EnsureSideChatState()
 		if strings.TrimSpace(handoffCtx) != "" {
 			sc.ContextFraming = "Conversation rewound to an earlier point. Use the kept history below as context."

@@ -469,8 +469,9 @@ type translationHost struct {
 	a *app
 }
 
-func (h *translationHost) Prefs() *prefs.TranslationPluginPreferences { return &h.a.prefs.Translation }
-func (h *translationHost) PreferencesChanged()                        { h.a.preferencesChanged() }
+func (h *translationHost) TranslationPrefs(serverID string) prefs.TranslationPluginPreferences {
+	return h.a.gwMgr().TranslationPluginPrefsFor(serverID)
+}
 func (h *translationHost) NodeConfigFor(target string) (kongproto.NodeConfig, bool) {
 	return h.a.gwMgr().NodeConfigFor(target)
 }

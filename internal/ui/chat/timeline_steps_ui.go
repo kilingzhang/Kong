@@ -212,7 +212,7 @@ func (a *Controller) renderAgentAssistantItem(c *ui.Context, args agentAssistant
 			T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
 			CardBg: tones.CardBg, CardBorder: tones.CardBorder, Tx: tx,
 			Pane: paneTr, SessionID: sessIDForTr, EffEngine: engForTr,
-			Item: TranslationItemSnapshot(item), DisableMotion: a.Host.AgentMotionDisabled(c),
+			Item: a.TranslationSnapshotForBlock(blockID, item), DisableMotion: a.Host.AgentMotionDisabled(c),
 		})
 
 		// Only the terminal assistant message of a turn owns the footer. When
@@ -318,7 +318,7 @@ func (a *Controller) renderAgentAssistantFooter(c *ui.Context, args agentAssista
 			}
 			a.Host.Translation().RenderHoverActionButton(c, translationui.HoverBtnOpts{
 				P: p, Secondary: tones.Secondary, Tx: tx, SessionID: sessID, Engine: engine,
-				Item: TranslationItemSnapshot(item), DisableMotion: disableMotion,
+				Item: a.TranslationSnapshotForBlock(blockID, item), DisableMotion: disableMotion,
 			})
 		})
 
@@ -460,10 +460,13 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 				})
 			}
 			a.renderAgentConnectionNotice(c, p, tx, sessSID)
-			if sess.ID != "" && sess.BackgroundTaskCount > 0 && (sv == nil || sv.ActiveTurnID == "") {
-				a.renderAgentBackgroundTasksBanner(c, t, p, tx, blk.ID, sess)
-			} else if kit.SessionHasActiveTurnStall(sess) && sess.ID != "" {
-				a.renderAgentTurnStallBanner(c, t, p, tx, blk.ID, sess)
+			if sess.ID != "" {
+				bCtx := agentComposerBannerCtx{T: t, P: p, Tones: tones, Tx: tx, BlockID: blk.ID, Sess: sess, AvailW: lane.Width}
+				if sess.BackgroundTaskCount > 0 && (sv == nil || sv.ActiveTurnID == "") {
+					a.renderAgentBackgroundTasksBanner(c, bCtx)
+				} else if kit.SessionHasActiveTurnStall(sess) {
+					a.renderAgentTurnStallBanner(c, bCtx)
+				}
 			}
 			a.Host.Companion().RenderMergeBackNotice(c, p, kit.AgentTones(tones), tx, blk.ID, sess)
 			if sess.ID != "" {
@@ -486,96 +489,199 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 	})
 }
 
+type agentComposerBannerCtx struct {
+	T       *ui.Theme
+	P       kit.Palette
+	Tones   kit.AgentTones
+	Tx      locales.Messages
+	BlockID string
+	Sess    agentproto.Session
+	AvailW  float32
+}
+
+type agentBannerAction struct {
+	Key     string
+	Label   string
+	Primary bool
+	OnClick func()
+}
+
+type agentStatusBannerArgs struct {
+	T       *ui.Theme
+	P       kit.Palette
+	Tones   kit.AgentTones
+	Tx      locales.Messages
+	Key     string
+	Text    string
+	Warning bool
+	AvailW  float32
+	Actions []agentBannerAction
+}
+
 // renderAgentBackgroundTasksBanner keeps finite background commands running
 // after a turn settled visible above the composer with a one-click stop action.
-func (a *Controller) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blkID string, sess agentproto.Session) {
-	row := ui.Row(c.Key("bg-tasks-banner-"+blkID+"-"+sess.ID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
-		AlignItems(ui.Center).Radius(10)
-	dismiss := kit.NoticeDismissAction(row, struct {
+func (a *Controller) renderAgentBackgroundTasksBanner(c *ui.Context, b agentComposerBannerCtx) {
+	stalled := b.Sess.BackgroundTaskStalledSinceMs > 0
+	bannerText := b.Tx.AgentBackgroundTasksRunning(b.Sess.BackgroundTaskCount)
+	var actions []agentBannerAction
+	if stalled {
+		silentFor := max(time.Minute, c.Now().Sub(time.UnixMilli(b.Sess.BackgroundTaskStalledSinceMs)))
+		bannerText = b.Tx.AgentBackgroundTasksNoOutput(b.Sess.BackgroundTaskCount, kit.FormatSidebarDuration(b.Tx, silentFor))
+		actions = append(actions, agentBannerAction{
+			Key: "bg-tasks-continue-" + b.BlockID, Label: b.Tx.AgentTurnStallContinueButton(), Primary: true,
+			OnClick: func() { a.agentExtendTurnStall(b.Sess.ID) },
+		})
+	}
+	actions = append(actions, agentBannerAction{
+		Key: "bg-tasks-stop-" + b.BlockID, Label: b.Tx.AgentStop(),
+		OnClick: func() { a.AgentInterruptTurn(b.Sess.ID) },
+	})
+	occ := struct {
 		count        int
 		stalledSince int64
-	}{sess.BackgroundTaskCount, sess.BackgroundTaskStalledSinceMs})
-	if dismiss == nil {
-		return
-	}
-	statusColors := kit.SidebarSessionStatusColors(t.Dark)
-	stalled := sess.BackgroundTaskStalledSinceMs > 0
-	bgColor := p.InfoContainer.Alpha(0.72)
-	borderColor := p.Info.Alpha(0.30)
-	textColor := p.InfoOnContainer
-	bannerText := tx.AgentBackgroundTasksRunning(sess.BackgroundTaskCount)
-	if stalled {
+	}{b.Sess.BackgroundTaskCount, b.Sess.BackgroundTaskStalledSinceMs}
+	renderAgentSessionStatusBanner(a, c, agentStatusBannerArgs{
+		T: b.T, P: b.P, Tones: b.Tones, Tx: b.Tx,
+		Key:     "bg-tasks-banner-" + b.BlockID + "-" + b.Sess.ID,
+		Text:    bannerText,
+		Warning: stalled,
+		AvailW:  b.AvailW,
+		Actions: actions,
+	}, occ, func() {
+		if stalled && !c.WindowHidden() {
+			c.After(time.Minute)
+		}
+	})
+}
+
+func (a *Controller) renderAgentTurnStallBanner(c *ui.Context, b agentComposerBannerCtx) {
+	occ := struct {
+		since  int64
+		warned int64
+	}{b.Sess.TurnStall.SinceMs, b.Sess.TurnStall.WarnedAtMs}
+	renderAgentSessionStatusBanner(a, c, agentStatusBannerArgs{
+		T: b.T, P: b.P, Tones: b.Tones, Tx: b.Tx,
+		Key:     "turn-stall-banner-" + b.BlockID + "-" + b.Sess.ID,
+		Text:    FormatAgentTurnStallText(b.Tx, c.Now(), b.Sess.TurnStall),
+		Warning: true,
+		AvailW:  b.AvailW,
+		Actions: []agentBannerAction{
+			{
+				Key: "turn-stall-continue-" + b.BlockID, Label: b.Tx.AgentTurnStallContinueButton(), Primary: true,
+				OnClick: func() { a.agentExtendTurnStall(b.Sess.ID) },
+			},
+			{
+				Key: "turn-stall-stop-" + b.BlockID, Label: b.Tx.AgentStop(),
+				OnClick: func() { a.AgentInterruptTurn(b.Sess.ID) },
+			},
+		},
+	}, occ, func() {
 		if !c.WindowHidden() {
 			c.After(time.Minute)
 		}
-		silentFor := max(time.Minute, c.Now().Sub(time.UnixMilli(sess.BackgroundTaskStalledSinceMs)))
-		bgColor = p.WarningContainer.Alpha(0.82)
-		borderColor = p.Warning.Alpha(0.35)
-		textColor = p.WarningOnContainer
-		bannerText = tx.AgentBackgroundTasksNoOutput(sess.BackgroundTaskCount, kit.FormatSidebarDuration(tx, silentFor))
-	}
-	row.Background(bgColor).Border(0.5, borderColor)
-	row.Children(func() {
-		if stalled {
-			ui.Box(c).Size(7, 7).Radius(3.5).Background(statusColors.Pending).Shrink(0)
-		} else {
-			kit.RenderPixelOrbitSpinner(c, 12, t.Dark, kit.SidebarStatusSpritePalette(statusColors.Running), a.Host.AgentMotionDisabled(c))
-		}
-		ui.Text(c, bannerText).FontSize(12).FontWeight(500).TextColor(textColor).Grow(1).MinWidth(0)
-		if stalled {
-			a.renderAgentBannerActionButton(c, p, "bg-tasks-continue-"+blkID, tx.AgentTurnStallContinueButton(), textColor, func() {
-				a.agentExtendTurnStall(sess.ID)
-			})
-		}
-		a.renderAgentBannerActionButton(c, p, "bg-tasks-stop-"+blkID, tx.AgentStop(), textColor, func() {
-			a.AgentInterruptTurn(sess.ID)
-		})
-		kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), textColor, dismiss)
 	})
 }
 
-func (a *Controller) renderAgentTurnStallBanner(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blkID string, sess agentproto.Session) {
-	row := ui.Row(c.Key("turn-stall-banner-"+blkID+"-"+sess.ID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
-		AlignItems(ui.Center).Radius(10).
-		Background(p.WarningContainer.Alpha(0.82)).Border(0.5, p.Warning.Alpha(0.35))
-	dismiss := kit.NoticeDismissAction(row, struct {
-		since  int64
-		warned int64
-	}{sess.TurnStall.SinceMs, sess.TurnStall.WarnedAtMs})
+func renderAgentSessionStatusBanner[T comparable](
+	a *Controller, c *ui.Context, args agentStatusBannerArgs, occurrence T, onActive func(),
+) {
+	hasTwoActions := len(args.Actions) > 1
+	stacked := hasTwoActions && (a.Host.Viewport().IsCompactOrShort() || kit.NoticeCompactStack(c, args.AvailW))
+
+	var container ui.Element
+	if stacked {
+		container = ui.Column(c.Key(args.Key))
+	} else {
+		container = ui.Row(c.Key(args.Key))
+	}
+	dismiss := kit.NoticeDismissAction(container, occurrence)
 	if dismiss == nil {
 		return
 	}
-	if !c.WindowHidden() {
-		c.After(time.Minute)
+	if onActive != nil {
+		onActive()
 	}
-	statusColors := kit.SidebarSessionStatusColors(t.Dark)
-	textColor := p.WarningOnContainer
-	bannerText := FormatAgentTurnStallText(tx, c.Now(), sess.TurnStall)
-	row.Children(func() {
-		ui.Box(c).Size(7, 7).Radius(3.5).Background(statusColors.Pending).Shrink(0)
-		ui.Text(c, bannerText).FontSize(12).FontWeight(500).TextColor(textColor).Grow(1).MinWidth(0)
-		a.renderAgentBannerActionButton(c, p, "turn-stall-continue-"+blkID, tx.AgentTurnStallContinueButton(), textColor, func() {
-			a.agentExtendTurnStall(sess.ID)
-		})
-		a.renderAgentBannerActionButton(c, p, "turn-stall-stop-"+blkID, tx.AgentStop(), textColor, func() {
-			a.AgentInterruptTurn(sess.ID)
-		})
-		kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), textColor, dismiss)
-	})
-}
 
-func (a *Controller) renderAgentBannerActionButton(c *ui.Context, p kit.Palette, key, label string, textColor ui.Color, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Height(kit.WorkspaceControlSize(c, 24)).Padding(0, 10).Radius(12).Center().Shrink(0).
-		Label(label)
-	if btn.Hovered() {
-		btn.Background(p.Hover)
+	t, p, tones, tx := args.T, args.P, args.Tones, args.Tx
+	surf := a.Host.AgentSurfaces(t, p)
+	disableMotion := a.Host.AgentMotionDisabled(c)
+	touch := kit.UsesTouchControls(c)
+
+	noticeTone := kit.NoticeToneNeutral
+	if args.Warning {
+		noticeTone = kit.NoticeToneWarning
 	}
-	btn.Children(func() {
-		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(textColor).SingleLine()
+	rowH := kit.NoticeRowHeight(c)
+	radius := rowH / 2
+	if stacked {
+		radius = 16
+	}
+	style := kit.ApplyNoticeSurface(container, c, kit.NoticeSurfaceOpts{
+		Palette:    p,
+		CardBorder: tones.CardBorder,
+		BaseBg:     surf.PopoverBg,
+		Tone:       noticeTone,
+		Radius:     radius,
 	})
-	if btn.Clicked() {
-		onClick()
+
+	renderIndicator := func() {
+		if args.Warning {
+			kit.RenderPixelStateDot(c, 6, p.Warning, p.Warning.Mix(ui.Hex("#ffffff"), 0.30), false, disableMotion)
+			return
+		}
+		kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
 	}
+	renderAction := func(act agentBannerAction) {
+		variant := kit.NoticeActionNeutral
+		if act.Primary {
+			variant = kit.NoticeActionWarningTint
+		}
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			CardBorder:    tones.CardBorder,
+			Key:           act.Key,
+			Label:         act.Label,
+			Variant:       variant,
+			DisableMotion: disableMotion,
+			OnClick:       act.OnClick,
+		})
+	}
+
+	if !stacked {
+		padEnd := float32(5)
+		if touch {
+			padEnd = 4
+		}
+		container.FillWidth().MinWidth(0).MinHeight(rowH).Padding(4, padEnd, 4, 12).Gap(7).AlignItems(ui.Center)
+		container.Children(func() {
+			renderIndicator()
+			txt := ui.Text(c, args.Text).FontSize(12).FontWeight(500).FontFeatures("tnum").
+				TextColor(style.Text).Grow(1).MinWidth(0)
+			if !hasTwoActions {
+				txt.SingleLine().Ellipsis("…").Tooltip(args.Text)
+			}
+			for _, act := range args.Actions {
+				renderAction(act)
+			}
+			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
+		})
+		return
+	}
+
+	container.FillWidth().MinWidth(0).Padding(5, 6, 6, 12).Gap(5)
+	container.Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+			renderIndicator()
+			ui.Text(c, args.Text).FontSize(12).FontWeight(500).FontFeatures("tnum").
+				TextColor(style.Text).Grow(1).MinWidth(0)
+			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
+		})
+		ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(func() {
+			for _, act := range args.Actions {
+				renderAction(act)
+			}
+		})
+	})
 }
 
 func FormatAgentTurnStallText(tx locales.Messages, now time.Time, st *agentproto.SessionStallState) string {

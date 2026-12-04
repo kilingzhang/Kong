@@ -116,15 +116,12 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 	cliA := connectLocal(dirA)
 	cliB := connectLocal(dirB)
 
-	mp := srvA.MeshProfileSnapshot()
-	mp.Translation.Enabled = true
-	mp.Translation.DefaultEnabled = true
-	mp.Translation.LearningEnabled = true
-	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: mp}, nil); err != nil {
-		t.Fatalf("enable mesh translation on A: %v", err)
-	}
 	ncA := srvA.RedactedNodeConfig()
 	ncA.Translation.Enabled = true
+	ncA.Translation.Plugin.Enabled = true
+	ncA.Translation.Plugin.Configured = true
+	ncA.Translation.Plugin.DefaultEnabled = true
+	ncA.Translation.Plugin.LearningEnabled = true
 	ncA.Translation.BaseURL = magpieA.URL + "/v1"
 	ncA.Translation.AllowMeshBorrow = true
 	if _, err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncA}, nil); err != nil {
@@ -160,20 +157,24 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 	}
 	waitForMeshNodeOnline(t, ctx, cliB, "host:mac-a")
 
-	deadline := time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
-		if srvB.MeshProfileSnapshot().Translation.Enabled {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
+	// Node A's per-device plugin settings must not replicate to Node B.
+	ncBAfter := srvB.RedactedNodeConfig()
+	if ncBAfter.Translation.Enabled || ncBAfter.Translation.BaseURL == magpieA.URL+"/v1" {
+		t.Fatalf("Node B backend NodeConfig unexpectedly polluted by A: %+v", ncBAfter.Translation)
 	}
-	if !srvB.MeshProfileSnapshot().Translation.Enabled {
-		t.Fatalf("MeshProfile.Translation.Enabled did not sync to Node B")
+	if ncBAfter.Translation.Plugin.Enabled {
+		t.Fatalf("Node A's plugin enable leaked into Node B's NodeConfig: %+v", ncBAfter.Translation)
 	}
 
+	// Node B opts in on its own device and borrows A's backend for this turn.
 	ncB := srvB.RedactedNodeConfig()
-	if ncB.Translation.Enabled || ncB.Translation.BaseURL == magpieA.URL+"/v1" {
-		t.Fatalf("Node B NodeConfig unexpectedly polluted: %+v", ncB.Translation)
+	ncB.Translation.Plugin.Enabled = true
+	ncB.Translation.Plugin.Configured = true
+	ncB.Translation.Plugin.DefaultEnabled = true
+	ncB.Translation.Plugin.LearningEnabled = true
+	ncB.Translation.AllowMeshBorrow = true
+	if _, err := cliB.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncB}, nil); err != nil {
+		t.Fatalf("enable translation plugin on B: %v", err)
 	}
 
 	sentEN, transformed, err := srvB.translator.BeforeTurnSend(ctx, "sess-b-1", "codex", "请帮我修复缓存失效问题", false)
@@ -194,7 +195,7 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 		},
 	})
 
-	deadline = time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	var gotOv agentproto.TurnItemOverlay
 	var found bool
 	for time.Now().Before(deadline) {
@@ -227,39 +228,6 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 	skipPrompt, skipTransform, skipErr := srvB.translator.BeforeTurnSend(ctx, "sess-b-1", "codex", orig, true)
 	if skipErr != nil || skipTransform || skipPrompt != orig {
 		t.Fatalf("expected skip=true pass-through when offline, got transformed=%v out=%q err=%v", skipTransform, skipPrompt, skipErr)
-	}
-}
-
-func TestMergeMeshProfilesPreservesConfiguredTranslationAgainstUnconfiguredPeer(t *testing.T) {
-	local := kongproto.DefaultMeshProfile()
-	local.Revision = 12
-	local.Translation.Enabled = true
-	local.Translation.DefaultEnabled = false
-	local.Translation.LearningEnabled = true
-	local.Translation.AgentOverrides = map[string]bool{"claude": true, "codex": false}
-	local.Translation.SessionOverrides = map[string]bool{"sess-177a0de1b7e511e5": true}
-
-	incoming := kongproto.DefaultMeshProfile()
-	incoming.Revision = 240
-	incoming.Interface.FontSize = 16
-
-	merged, changed := kongrpc.MergeMeshProfiles(local, incoming)
-	if !changed {
-		t.Fatal("expected MergeMeshProfiles to report changed")
-	}
-	if merged.Interface.FontSize != 16 {
-		t.Fatalf("expected incoming scalar preference applied, got FontSize=%v", merged.Interface.FontSize)
-	}
-	if !merged.Translation.Enabled || !merged.Translation.SessionOverrides["sess-177a0de1b7e511e5"] || !merged.Translation.AgentOverrides["claude"] {
-		t.Fatalf("expected configured Translation preserved against unconfigured peer default, got %+v", merged.Translation)
-	}
-
-	explicitOff := merged
-	explicitOff.Revision = 241
-	explicitOff.Translation.Enabled = false
-	merged2, _ := kongrpc.MergeMeshProfiles(merged, explicitOff)
-	if merged2.Translation.Enabled {
-		t.Fatal("expected explicit user disable (with populated AgentOverrides) to turn off Translation")
 	}
 }
 
@@ -408,15 +376,12 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 	}
 	cliA := connectDir(dirA)
 
-	mp := srvA.MeshProfileSnapshot()
-	mp.Translation.Enabled = true
-	mp.Translation.DefaultEnabled = true
-	mp.Translation.LearningEnabled = true
-	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: mp}, nil); err != nil {
-		t.Fatalf("config.mesh.set: %v", err)
-	}
 	ncA := srvA.RedactedNodeConfig()
 	ncA.Translation.Enabled = true
+	ncA.Translation.Plugin.Enabled = true
+	ncA.Translation.Plugin.Configured = true
+	ncA.Translation.Plugin.DefaultEnabled = true
+	ncA.Translation.Plugin.LearningEnabled = true
 	ncA.Translation.BaseURL = gw.server.URL + "/v1"
 	ncA.Translation.AllowMeshBorrow = true
 	if _, err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncA}, nil); err != nil {
@@ -818,14 +783,11 @@ func TestServerTranslationFailClosedQuotaPersistenceAndAttachOverlaySync(t *test
 	}
 	t.Cleanup(func() { cli.Close(context.Background()) })
 
-	mp := srv.MeshProfileSnapshot()
-	mp.Translation.Enabled = true
-	mp.Translation.DefaultEnabled = true
-	if _, err := cli.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: mp}, nil); err != nil {
-		t.Fatalf("config.mesh.set: %v", err)
-	}
 	nc := srv.RedactedNodeConfig()
 	nc.Translation.Enabled = true
+	nc.Translation.Plugin.Enabled = true
+	nc.Translation.Plugin.Configured = true
+	nc.Translation.Plugin.DefaultEnabled = true
 	nc.Translation.BaseURL = quotaGW.URL + "/v1"
 	if _, err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: nc}, nil); err != nil {
 		t.Fatalf("config.node.set: %v", err)

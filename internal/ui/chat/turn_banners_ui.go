@@ -157,25 +157,83 @@ type agentPillNotice struct {
 	occurrence string
 }
 
+func agentNoticeToneForStatus(status string) kit.NoticeTone {
+	switch status {
+	case "warning", "blocked":
+		return kit.NoticeToneWarning
+	case "error", "danger":
+		return kit.NoticeToneDanger
+	case "success", "done":
+		return kit.NoticeToneSuccess
+	case "accent":
+		return kit.NoticeToneAccent
+	default:
+		return kit.NoticeToneNeutral
+	}
+}
+
 func (a *Controller) RenderAgentNoticeBanner(c *ui.Context, p kit.Palette, key, status, msg string) {
 	a.renderAgentPillNotice(c, p, agentPillNotice{key: key, status: status, message: msg}, nil)
 }
 
 func (a *Controller) renderAgentPillNotice(c *ui.Context, p kit.Palette, notice agentPillNotice, renderActions func()) {
-	banner := ui.Row(c.Key(notice.key)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
+	t := c.Theme()
+	surf := a.Host.AgentSurfaces(t, p)
+	tones := a.Host.AgentChatTones(t, p)
+	tx := a.Host.Tx(c)
+	disableMotion := a.Host.AgentMotionDisabled(c)
+	stacked := renderActions != nil && (a.Host.Viewport().IsCompactOrShort() || kit.UsesTouchControls(c))
+
+	var banner ui.Element
+	if stacked {
+		banner = ui.Column(c.Key(notice.key))
+	} else {
+		banner = ui.Row(c.Key(notice.key))
+	}
 	dismiss := kit.NoticeDismissAction(banner, kit.FirstNonEmptyString(notice.occurrence, notice.message))
 	if dismiss == nil {
 		return
 	}
 	tone := kit.ResolvePillTone(notice.status, p)
-	kit.ApplyPillSurface(banner, c, p, 18, false, a.Host.Material() == 0)
-	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "banner-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(notice.message)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0).Selectable()
-		if renderActions != nil {
-			renderActions()
+	rowH := kit.NoticeRowHeight(c)
+	radius := rowH / 2
+	if stacked {
+		radius = 16
+	}
+	style := kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{
+		Palette:    p,
+		CardBorder: tones.CardBorder,
+		BaseBg:     surf.PopoverBg,
+		Tone:       agentNoticeToneForStatus(notice.status),
+		Radius:     radius,
+	})
+	msgText := pathfmt.ShortenHomeInText(notice.message)
+	if !stacked {
+		padEnd := float32(5)
+		if kit.UsesTouchControls(c) {
+			padEnd = 4
 		}
-		kit.NoticeCloseButton(c, p, a.Host.Tx(c).AgentDismissNotice(), p.Muted, dismiss)
+		banner.FillWidth().MinHeight(rowH).Padding(4, padEnd, 4, 12).Gap(7).AlignItems(ui.Center).MinWidth(0)
+		banner.Children(func() {
+			kit.RenderPillStatusGlyph(c, "banner-glyph", tone.GlyphKind, tone.IndicatorColor, t.Dark, p, disableMotion)
+			ui.Text(c, msgText).FontSize(12).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+			if renderActions != nil {
+				renderActions()
+			}
+			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
+		})
+		return
+	}
+	banner.FillWidth().Padding(5, 6, 6, 12).Gap(5).MinWidth(0)
+	banner.Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+			kit.RenderPillStatusGlyph(c, "banner-glyph", tone.GlyphKind, tone.IndicatorColor, t.Dark, p, disableMotion)
+			ui.Text(c, msgText).FontSize(12).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
+		})
+		ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(func() {
+			renderActions()
+		})
 	})
 }
 
@@ -215,15 +273,17 @@ func (a *Controller) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette
 	a.renderAgentPillNotice(c, p, agentPillNotice{
 		key: "missing-bin-banner", status: "warning", message: msg, occurrence: occurrence,
 	}, func() {
+		disableMotion := a.Host.AgentMotionDisabled(c)
 		if binSt.Phase == agentproto.BinaryPhaseDownloading || binSt.Phase == agentproto.BinaryPhaseUpdating {
-			cancelBtn := ui.ButtonBase(c.Key("codex-banner-cancel-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-				Background(p.Hover).Border(0.5, p.Border).
-				Label(tx.CodexBinCancelAction()).
-				Disabled(a.State.BinCodex.BinaryReqBusy)
-			cancelBtn.Children(func() {
-				ui.Text(c, tx.CodexBinCancelAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				Key:           "codex-banner-cancel-btn",
+				Label:         tx.CodexBinCancelAction(),
+				Variant:       kit.NoticeActionNeutral,
+				Disabled:      a.State.BinCodex.BinaryReqBusy,
+				DisableMotion: disableMotion,
+				OnClick:       a.Host.CancelCodexBinaryInstallAsync,
 			})
-			cancelBtn.OnClick(a.Host.CancelCodexBinaryInstallAsync)
 			return
 		}
 
@@ -231,21 +291,16 @@ func (a *Controller) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette
 		if binSt.Phase == agentproto.BinaryPhaseFailed || binSt.Phase == agentproto.BinaryPhaseCancelled {
 			label = tx.CodexBinRetryAction()
 		}
-		installBtn := ui.ButtonBase(c.Key("codex-banner-install-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-			Background(p.Accent).
-			Label(label).
-			Disabled(a.State.BinCodex.BinaryReqBusy || active)
-		if installBtn.Pressed() {
-			installBtn.Background(p.Accent.Alpha(0.85))
-			if !a.Host.AgentMotionDisabled(c) && !kit.UsesTouchControls(c) {
-				installBtn.Scale(0.96, 0.96)
-			}
-		}
-		installBtn.Children(func() {
-			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-		})
-		installBtn.OnClick(func() {
-			a.Host.InstallCodexBinaryAsync(false)
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette:       p,
+			Key:           "codex-banner-install-btn",
+			Label:         label,
+			Variant:       kit.NoticeActionAccentSolid,
+			Disabled:      a.State.BinCodex.BinaryReqBusy || active,
+			DisableMotion: disableMotion,
+			OnClick: func() {
+				a.Host.InstallCodexBinaryAsync(false)
+			},
 		})
 	})
 }
@@ -300,25 +355,43 @@ func (a *Controller) renderAgentTurnErrorBanner(c *ui.Context, tones kit.AgentTo
 		blockID = blk.ID
 	}
 
-	banner := ui.Row(c.Key("turn-error-banner-"+sessID)).FillWidth().MinHeight(36).Padding(8, 10, 8, 12).Gap(10).AlignItems(ui.Start).MinWidth(0)
-	if summary == "" {
-		banner.AlignItems(ui.Center)
+	t := c.Theme()
+	surf := a.Host.AgentSurfaces(t, p)
+	stacked := (verURL != "" || canRetry) && (a.Host.Viewport().IsCompactOrShort() || kit.UsesTouchControls(c))
+
+	var banner ui.Element
+	if stacked {
+		banner = ui.Column(c.Key("turn-error-banner-"+sessID)).FillWidth().Padding(7, 8, 7, 12).Gap(6).MinWidth(0)
+	} else {
+		banner = ui.Row(c.Key("turn-error-banner-"+sessID)).FillWidth().MinHeight(kit.NoticeRowHeight(c)).Padding(7, 8, 7, 12).Gap(9).AlignItems(ui.Start).MinWidth(0)
+		if summary == "" {
+			banner.AlignItems(ui.Center)
+		}
 	}
-	kit.ApplyPillSurface(banner, c, p, 18, false, a.Host.Material() == 0)
-	banner.Children(func() {
+	style := kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{
+		Palette:    p,
+		CardBorder: tones.CardBorder,
+		BaseBg:     surf.PopoverBg,
+		Tone:       kit.NoticeToneDanger,
+		Radius:     16,
+	})
+
+	renderGlyph := func() {
 		glyphWrap := ui.Box(c).Shrink(0)
 		if summary != "" {
 			glyphWrap.Padding(2, 0, 0, 0)
 		}
 		glyphWrap.Children(func() {
-			kit.RenderPillStatusGlyph(c, "turn-err-glyph-"+sessID, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, disableMotion)
+			kit.RenderPillStatusGlyph(c, "turn-err-glyph-"+sessID, tone.GlyphKind, tone.IndicatorColor, t.Dark, p, disableMotion)
 		})
+	}
+	renderMessageCol := func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			if summary != "" {
-				ui.Text(c, summary).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).MinWidth(0)
+				ui.Text(c, summary).FontSize(12.5).FontWeight(500).TextColor(style.Text).MinWidth(0)
 				ui.Text(c, pathfmt.ShortenHomeInText(sv.TurnError)).FontSize(11.5).TextColor(tones.Secondary).MinWidth(0)
 			} else {
-				ui.Text(c, pathfmt.ShortenHomeInText(sv.TurnError)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).MinWidth(0)
+				ui.Text(c, pathfmt.ShortenHomeInText(sv.TurnError)).FontSize(12.5).FontWeight(500).TextColor(style.Text).MinWidth(0)
 			}
 			if rawReset := strings.TrimSpace(sv.TurnErrorResetAt); rawReset != "" {
 				if resetAt, pErr := time.Parse(time.RFC3339, rawReset); pErr == nil {
@@ -334,43 +407,76 @@ func (a *Controller) renderAgentTurnErrorBanner(c *ui.Context, tones kit.AgentTo
 				}
 			}
 		})
+	}
+	renderActionButtons := func() {
 		if verURL != "" {
-			verifyBtn := ui.ButtonBase(c.Key("turn-err-verify-"+sessID)).Height(24).Padding(0, 10).Radius(12).
-				Gap(4).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
-				Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.32)).
-				Label(tx.AgentVerifyGoogleAccount())
-			verifyBtn.Children(func() {
-				ui.Text(c, tx.AgentVerifyGoogleAccount()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnContainer).SingleLine()
-				kit.ExternalOpenIcon.StandardView(c, p.AccentOnContainer).Shrink(0)
-			})
-			verifyBtn.OnClick(func() {
-				sid, _ := kit.SplitServerEntityID(sessID)
-				if sid == gateway.LocalServerID && blockID != "" {
-					sid = a.Host.BlockWorkspaceServerIDByID(blockID)
-				}
-				a.AgentOpenInternalURL(blockID, sid, verURL)
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    tones.CardBorder,
+				Key:           "turn-err-verify-" + sessID,
+				Label:         tx.AgentVerifyGoogleAccount(),
+				Variant:       kit.NoticeActionAccentTint,
+				TrailingIcon:  &kit.ExternalOpenIcon,
+				DisableMotion: disableMotion,
+				OnClick: func() {
+					sid, _ := kit.SplitServerEntityID(sessID)
+					if sid == gateway.LocalServerID && blockID != "" {
+						sid = a.Host.BlockWorkspaceServerIDByID(blockID)
+					}
+					a.AgentOpenInternalURL(blockID, sid, verURL)
+				},
 			})
 		}
 		if canRetry {
-			retryBtn := ui.ButtonBase(c.Key("turn-err-retry-"+sessID)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-				Background(p.Hover).Border(0.5, p.Border).
-				Label(tx.AgentRetryAction())
-			retryBtn.Children(func() {
-				ui.Text(c, tx.AgentRetryAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    tones.CardBorder,
+				Key:           "turn-err-retry-" + sessID,
+				Label:         tx.AgentRetryAction(),
+				Variant:       kit.NoticeActionNeutral,
+				DisableMotion: disableMotion,
+				OnClick:       func() { a.agentRetryTurnError(blockID, sessID) },
 			})
-			retryBtn.OnClick(func() { a.agentRetryTurnError(blockID, sessID) })
 		}
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-			renderTurnCopyButton(c, agentTurnCopyOpts{
-				Tones: tones, P: p,
-				btnKey: "turn-err-copy-" + sessID, swapKey: "turn-err-copy-swap-" + sessID,
-				copyLabel: tx.AgentCopyError(), copiedLabel: tx.AgentCopiedError(), textToCopy: sv.TurnError,
-				copied: copied, DisableMotion: disableMotion, Sv: sv, ItemID: copyItemID,
+	}
+	renderCopy := func() {
+		renderTurnCopyButton(c, agentTurnCopyOpts{
+			Tones: tones, P: p,
+			btnKey: "turn-err-copy-" + sessID, swapKey: "turn-err-copy-swap-" + sessID,
+			copyLabel: tx.AgentCopyError(), copiedLabel: tx.AgentCopiedError(), textToCopy: sv.TurnError,
+			copied: copied, DisableMotion: disableMotion, Sv: sv, ItemID: copyItemID,
+		})
+	}
+	renderClose := func() {
+		kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, func() {
+			sv.DismissTurnError()
+			a.Host.InvalidateAllWindows()
+		})
+	}
+
+	banner.Children(func() {
+		if !stacked {
+			renderGlyph()
+			renderMessageCol()
+			renderActionButtons()
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				renderCopy()
+				renderClose()
 			})
-			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, func() {
-				sv.DismissTurnError()
-				a.Host.InvalidateAllWindows()
-			})
+			return
+		}
+		header := ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start)
+		if summary == "" {
+			header.AlignItems(ui.Center)
+		}
+		header.Children(func() {
+			renderGlyph()
+			renderMessageCol()
+			renderClose()
+		})
+		ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(func() {
+			renderActionButtons()
+			renderCopy()
 		})
 	})
 }
@@ -459,8 +565,13 @@ func (a *Controller) RenderAgentClaudePoolCooldownBanner(c *ui.Context, tones ki
 	if rem <= 0 {
 		return
 	}
+	rowH := kit.NoticeRowHeight(c)
+	padEnd := float32(5)
+	if kit.UsesTouchControls(c) {
+		padEnd = 4
+	}
 	bannerKey := "claude-pool-cooldown-" + kit.FirstNonEmptyString(blk.SessionID, blk.ID)
-	banner := ui.Row(c.Key(bannerKey)).FillWidth().MinHeight(34).Padding(7, 12).Gap(9).AlignItems(ui.Center).MinWidth(0)
+	banner := ui.Row(c.Key(bannerKey)).FillWidth().MinHeight(rowH).Padding(4, padEnd, 4, 12).Gap(7).AlignItems(ui.Center).MinWidth(0)
 	dismiss := kit.NoticeDismissAction(banner, resetAt.UnixMilli())
 	if dismiss == nil {
 		return
@@ -470,14 +581,22 @@ func (a *Controller) RenderAgentClaudePoolCooldownBanner(c *ui.Context, tones ki
 			c.After(tick)
 		}
 	}
+	t := c.Theme()
+	surf := a.Host.AgentSurfaces(t, p)
 	tone := kit.ResolvePillTone("warning", p)
 	disableMotion := a.Host.AgentMotionDisabled(c)
-	kit.ApplyPillSurface(banner, c, p, 17, false, a.Host.Material() == 0)
+	style := kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{
+		Palette:    p,
+		CardBorder: tones.CardBorder,
+		BaseBg:     surf.PopoverBg,
+		Tone:       kit.NoticeToneWarning,
+		Radius:     rowH / 2,
+	})
 	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "claude-pool-glyph-"+kit.FirstNonEmptyString(blk.SessionID, blk.ID), tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, disableMotion)
+		kit.RenderPillStatusGlyph(c, "claude-pool-glyph-"+kit.FirstNonEmptyString(blk.SessionID, blk.ID), tone.GlyphKind, tone.IndicatorColor, t.Dark, p, disableMotion)
 		ui.Text(c, tx.ClaudePoolCooldownFmt(FormatAgentWorkDuration(rem.Milliseconds()))).
-			FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(tone.TitleColor).Grow(1).MinWidth(0)
-		kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), p.Muted, dismiss)
+			FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(style.Text).Grow(1).MinWidth(0)
+		kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
 	})
 }
 

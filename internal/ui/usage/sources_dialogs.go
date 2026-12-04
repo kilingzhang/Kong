@@ -141,7 +141,7 @@ func (u *Controller) renderUsageLimitSourceCard(c *ui.Context, opts usageSourceC
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Text(c, dispCopy).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
+					ui.Text(c, dispCopy).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
 					if srcCopy.HasKey || srcCopy.ManagementKey != "" {
 						ui.Box(c).Padding(2, 7).Radius(999).
 							Background(p.AccentContainer).Children(func() {
@@ -157,7 +157,7 @@ func (u *Controller) renderUsageLimitSourceCard(c *ui.Context, opts usageSourceC
 						})
 					}
 				})
-				ui.Text(c, srcCopy.URL).FontSize(11.5).TextColor(p.Muted).SingleLine()
+				ui.Text(c, srcCopy.URL).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
 			})
 
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {

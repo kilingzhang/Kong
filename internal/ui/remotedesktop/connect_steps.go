@@ -7,6 +7,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func remoteDesktopProbeHostCapabilities(ctx context.Context, client *kongrpc.Client) (kongproto.RemoteHostStatus, []kongproto.RemoteHostDisplay, remoteDesktopPhase, string, bool) {
@@ -59,6 +60,11 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 		st.status = status
 		st.displays = displays
 		st.windows = windows
+		if kit.DisplayHostLabel(st.label) == "" {
+			if lbl := r.remoteDesktopHostLabelFromSnapshots(st); lbl != "" {
+				st.label = lbl
+			}
+		}
 		st.phase = remoteDesktopReady
 		st.detail = ""
 		if st.avDisplay.virtualDisplayID != 0 {

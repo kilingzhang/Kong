@@ -626,7 +626,14 @@ func (w *Controller) ToggleSidebar() {
 	if w.UsesPhoneSessionRoot() {
 		w.NavA.PhoneOnSessionList = !w.NavA.PhoneOnSessionList
 		w.NavB.PhoneRootPopOffset = ui.Point{}
-		if !w.NavA.PhoneOnSessionList {
+		if w.NavA.PhoneOnSessionList {
+			if w.PhoneShell.Tab == kit.PhoneTabUsage {
+				w.host.MobileActivateUsageTab()
+			}
+		} else {
+			if w.PhoneShell.Tab == kit.PhoneTabUsage {
+				w.host.MobileDeactivateUsageTab()
+			}
 			w.host.MarkVisibleActiveSessionRead()
 		}
 		w.host.RefreshMain()

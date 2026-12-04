@@ -143,16 +143,13 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 	}
 	meta.sessTitle = w.resolvePhoneThreadNavTitle(tx, wl, win, meta.chatBlk, sess, hasSess)
 
-	sid, rootPath, proj, hasProj := w.AgentBlockEffectiveServerAndRoot(meta.chatBlk)
+	sid, rootPath, _, _ := w.AgentBlockEffectiveServerAndRoot(meta.chatBlk)
 	if hasSess {
 		if s := kit.AgentSessionServerID(sess); s != "" {
 			sid = s
 		}
 	}
-	hostLbl := strings.TrimSpace(w.host.MobileServerLabel(sid))
-	if hostLbl == "" && hasProj {
-		hostLbl = strings.TrimSpace(proj.Name)
-	}
+	hostLbl := kit.FirstDisplayHostLabel(w.host.MobileServerLabel(sid), tx.DevicesPairedUnnamed())
 
 	var gitSum kongrpc.FSGitSummaryOutput
 	gitErr := ""

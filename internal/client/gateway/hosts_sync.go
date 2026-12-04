@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/pathfmt"
 	"slices"
 	"strings"
@@ -301,6 +302,22 @@ func (g *Manager) ApplyBootstrapSnapshot(boot kongrpc.BootstrapOutput) {
 		ApplyLocalNodeConfigToPrefs(g.prefs, *boot.NodeConfig)
 		if g.host.IsDesktopPlatform() {
 			g.host.ApplyLocalNodeOnboarding(*boot.NodeConfig)
+		}
+	}
+	if g.rt.NeedLegacyDevicePreferences && boot.LegacyDevicePreferences != nil {
+		// This installation last synced the moved settings through MeshProfile.
+		// Adopt them once; later choices are owned by client-preferences.json.
+		if g.prefs != nil {
+			prefs.ApplyLegacyDeviceMeshProfile(g.prefs, boot.LegacyDevicePreferences)
+		}
+		g.rt.NeedLegacyDevicePreferences = false
+		if gw := g.Gateway(); gw != nil {
+			if c, ok := gw.(interface{ SetNeedLegacyDevicePreferences(bool) }); ok {
+				c.SetNeedLegacyDevicePreferences(false)
+			}
+		}
+		if h, ok := g.host.(interface{ OnDevicePreferencesApplied() }); ok {
+			h.OnDevicePreferencesApplied()
 		}
 	}
 	if len(boot.MeshNodes) > 0 {

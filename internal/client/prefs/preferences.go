@@ -23,7 +23,6 @@ type Preferences struct {
 	Usage         UsagePreferences             `json:"usage,omitempty"`
 	RemoteDesktop RemoteDesktopPreferences     `json:"remoteDesktop,omitempty"`
 	Archive       ArchivePreferences           `json:"archive,omitempty"`
-	Translation   TranslationPluginPreferences `json:"translation,omitempty"`
 }
 
 // Default returns a normalized Preferences document initialized with platform defaults.
@@ -48,7 +47,6 @@ func Default() Preferences {
 		Developer:     DeveloperPreferences{Enabled: true, MetalHUDLayout: MetalHUDLayoutStandard},
 		Usage:         DefaultUsagePreferences(),
 		Archive:       DefaultArchivePreferences(),
-		Translation:   DefaultTranslationPluginPreferences(),
 	}
 }
 
@@ -70,7 +68,6 @@ func NormalizeAll(p *Preferences) {
 	p.Developer.Normalize()
 	p.RemoteDesktop.Normalize()
 	p.Archive.Normalize()
-	p.Translation.Normalize()
 }
 
 // DifferFromDefaults reports whether any user-configurable setting in p differs

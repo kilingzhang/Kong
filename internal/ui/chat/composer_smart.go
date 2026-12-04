@@ -459,25 +459,7 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 			pv.CompFocus.ComposerHandle.Focus(c)
 		case AgentSlashRollback:
 			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if blk != nil && blk.SessionID != "" {
-				// Route /rollback through the same confirmation dialog as the turn Revert button.
-				if sv := a.State.Sessions[blk.SessionID]; sv != nil {
-					var lastUser *AgentRenderItem
-					for i := len(sv.Items) - 1; i >= 0; i-- {
-						if sv.Items[i] != nil && sv.Items[i].Kind == "user" {
-							lastUser = sv.Items[i]
-							break
-						}
-					}
-					if lastUser != nil {
-						a.AgentOpenRollbackConfirm(blk.ID, sv, lastUser)
-						if a.State.MediaModals.RollbackConfirm.Open {
-							break
-						}
-					}
-				}
-				a.agentRollbackSession(blk.SessionID, 1)
-			}
+			a.agentExecuteSlashRollback(blk)
 		}
 	}
 
@@ -489,6 +471,39 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 	pv.TriggerUI.composerTriggerShown = ""
 	if !fromKey && item.SlashID != agentSlashModel && item.SlashID != AgentSlashReview {
 		pv.CompFocus.ComposerHandle.Focus(c)
+	}
+}
+
+func (a *Controller) agentExecuteSlashRollback(blk *kit.UIBlock) {
+	if blk == nil || blk.SessionID == "" {
+		return
+	}
+	sv := a.State.Sessions[blk.SessionID]
+	sess, hasSess := a.AgentFindSession(blk.SessionID)
+	if (sv != nil && (sv.Status == "running" || sv.RewindInFlight > 0)) || (hasSess && (sess.HasActiveWork() || sess.IsSubagent())) {
+		return
+	}
+	// Route /rollback through the same confirmation dialog as the turn Revert button.
+	if sv != nil {
+		var lastUser *AgentRenderItem
+		for i := len(sv.Items) - 1; i >= 0; i-- {
+			it := sv.Items[i]
+			if it != nil && it.Kind == "user" && strings.TrimSpace(it.TurnID) != "" &&
+				!AgentIsMidTurnSteer(sv, it) && !IsInternalSchedulerHandoffPrompt(it.Text) {
+				lastUser = it
+				break
+			}
+		}
+		if lastUser != nil {
+			a.AgentOpenRollbackConfirm(blk.ID, sv, lastUser)
+			return
+		}
+		if sv.Hydration.Hydrated {
+			return
+		}
+	}
+	if hasSess && sess.MessageCount > 0 {
+		a.agentRollbackSession(blk.SessionID, 1)
 	}
 }
 

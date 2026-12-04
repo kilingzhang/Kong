@@ -325,12 +325,20 @@ func (ctrl *Controller) RenderSwarmBoardBlock(c *ui.Context, args SwarmBoardBloc
 		})
 
 		if reason := strings.TrimSpace(vb.NeedsYouReason); reason != "" {
-			ui.Row(c.Key("swarm-needs-you-banner-"+args.BlockID)).FillWidth().Padding(8, 12).Gap(8).
-				Background(p.Warning.Alpha(0.14)).Border(1, p.Warning.Alpha(0.35)).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Padding(2, 6).Radius(4).Background(p.Warning).Shrink(0).Children(func() {
-					ui.Text(c, tx.SwarmBoardNeedsYou()).FontSize(10.5).FontWeight(600).TextColor(ui.RGB(20, 20, 20)).SingleLine()
+			banner := ui.Row(c.Key("swarm-needs-you-banner-"+args.BlockID)).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center)
+			style := kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{
+				Palette: p,
+				BaseBg:  p.SurfaceRaised,
+				Tone:    kit.NoticeToneWarning,
+				Radius:  0,
+				Flat:    true,
+			})
+			banner.BorderWidth(0, 0, 0.5, 0).BorderColor(style.Border)
+			banner.Children(func() {
+				ui.Box(c).Padding(2, 8).Radius(10).Background(p.Warning.Alpha(0.18)).Border(0.5, p.Warning.Alpha(0.32)).Shrink(0).Children(func() {
+					ui.Text(c, tx.SwarmBoardNeedsYou()).FontSize(10.5).FontWeight(600).TextColor(p.WarningOnContainer).SingleLine()
 				})
-				ui.Text(c, reason).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0)
+				ui.Text(c, reason).FontSize(11.5).TextColor(style.Text).Grow(1).MinWidth(0)
 			})
 		}
 		if len(vb.WaitingOnCoordinator) > 0 {

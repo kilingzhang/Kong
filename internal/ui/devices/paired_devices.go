@@ -24,25 +24,38 @@ func pairedDeviceCount(paired []kongproto.PairedClientSummary) int {
 
 func (d *Controller) pairedDeviceLabel(tx locales.Messages, label, platform string) string {
 	label = strings.TrimSpace(label)
-	const peerPrefix = "kongd-peer:"
-	if strings.HasPrefix(strings.ToLower(label), peerPrefix) {
-		hostID := strings.TrimSpace(label[len(peerPrefix):])
+	isMobile := platform == "ios" || platform == "android" || strings.EqualFold(label, "Kong Mobile")
+	hostID := ""
+	for _, prefix := range []string{"kongd-peer:", "paired:", "icloud:"} {
+		if strings.HasPrefix(strings.ToLower(label), prefix) {
+			hostID = strings.TrimSpace(label[len(prefix):])
+			break
+		}
+	}
+	if hostID != "" {
 		for _, node := range d.host.MeshNodesSnapshot() {
-			if strings.EqualFold(strings.TrimSpace(node.HostID), hostID) && strings.TrimSpace(node.Label) != "" {
-				return strings.TrimSpace(node.Label)
+			if (strings.EqualFold(strings.TrimSpace(node.HostID), hostID) || strings.EqualFold(strings.TrimSpace(node.ID), hostID)) &&
+				kit.DisplayHostLabel(node.Label) != "" {
+				return kit.DisplayHostLabel(node.Label)
 			}
 		}
 		for _, host := range d.host.RemoteHostsSnapshot() {
-			if strings.EqualFold(strings.TrimSpace(host.HostID), hostID) && strings.TrimSpace(host.Label) != "" {
-				return strings.TrimSpace(host.Label)
+			if (strings.EqualFold(strings.TrimSpace(host.HostID), hostID) || strings.EqualFold(strings.TrimSpace(host.ID), hostID)) &&
+				kit.DisplayHostLabel(host.Label) != "" {
+				return kit.DisplayHostLabel(host.Label)
 			}
+		}
+		if resolved := kit.FirstDisplayHostLabel(d.host.ServerLabel(hostID)); resolved != "" &&
+			!strings.EqualFold(resolved, tx.DevicesPairedUnnamed()) {
+			return resolved
 		}
 		label = ""
 	}
-	if !kongproto.IsGenericPairedClientLabel(label) {
+	label = kit.DisplayHostLabel(label)
+	if label != "" && !kongproto.IsGenericPairedClientLabel(label) {
 		return label
 	}
-	if platform == "ios" || platform == "android" || strings.EqualFold(label, "Kong Mobile") {
+	if isMobile {
 		return tx.DevicesPairedUnnamedMobile()
 	}
 	return tx.DevicesPairedUnnamed()

@@ -1,6 +1,8 @@
 package kongrpc
 
 import (
+	"encoding/json"
+
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 )
@@ -29,6 +31,11 @@ type BootstrapInput struct {
 	// (InstanceID, Revision) so server.bootstrap skips unchanged peer indexes or
 	// sends incremental AgentIndexDeltas inside MeshNodes.
 	KnownPeerRevisions map[string]kongproto.PeerIndexCursor `json:"known_peer_revisions,omitempty"`
+	// NeedLegacyDevicePreferences asks the ingress server for the raw MeshProfile
+	// snapshot captured before screen/notification/shortcut/update/terminal
+	// interaction/remote-desktop/composer settings moved to per-device storage.
+	// A client requests it once, adopts the moved values locally, and stops.
+	NeedLegacyDevicePreferences bool `json:"need_legacy_device_preferences,omitempty"`
 }
 
 type BootstrapOutput struct {
@@ -49,4 +56,7 @@ type BootstrapOutput struct {
 	WorkspaceLayout     *kongproto.WorkspaceLayoutDocument  `json:"workspace_layout,omitempty"`
 	Drafts              map[string]agentproto.ComposerDraft `json:"drafts"`
 	MeshNodes           []MeshNodeSummary                   `json:"mesh_nodes,omitempty"`
+	// LegacyDevicePreferences carries the pre-migration MeshProfile JSON for a
+	// client that still needs its one-time per-device settings adoption.
+	LegacyDevicePreferences json.RawMessage `json:"legacy_device_preferences,omitempty"`
 }

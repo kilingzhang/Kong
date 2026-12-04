@@ -10,7 +10,6 @@ import (
 	"strings"
 )
 
-
 func EngineBrandColor(engine string, dark bool, fallback ui.Color, emphasized, compactRest bool) ui.Color {
 	if compactRest {
 		return fallback
@@ -66,7 +65,6 @@ func (s *Controller) AnySessionRunning() bool {
 	}
 	return false
 }
-
 
 type sidebarHeaderLayoutSpec struct {
 	searchH       float32
@@ -349,7 +347,7 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 							continue
 						}
 						addItems = append(addItems, kit.ActionSheetItem{
-							Label: tx.RemoteOpenFolderOnHost(kit.DisplayHostLabel(hostRec.Label)),
+							Label: tx.RemoteOpenFolderOnHost(kit.FirstDisplayHostLabel(hostRec.Label, tx.DevicesPairedUnnamed())),
 							Icon:  &remoteIc,
 							Run: func() {
 								s.search.ProjectFilterOpen = false

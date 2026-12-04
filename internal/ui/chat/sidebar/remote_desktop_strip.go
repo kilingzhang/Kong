@@ -2,7 +2,6 @@ package sidebar
 
 import (
 	"strconv"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -84,10 +83,7 @@ func (s *Controller) renderSidebarResidentRDRow(
 		statusCol = p.Success
 	}
 
-	label := strings.TrimSpace(it.Label)
-	if label == "" {
-		label = tx.RemoteDesktopTitle()
-	}
+	label := kit.FirstDisplayHostLabel(it.Label, tx.DevicesPairedUnnamed())
 
 	ui.Row(c.Key("sidebar-rd-row-"+it.Key)).FillWidth().Height(rowH).Radius(8).
 		Padding(0, 4).Gap(3).AlignItems(ui.Center).Background(p.SurfaceSubtle.Alpha(0.75)).

@@ -300,7 +300,7 @@ func (r *Controller) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette)
 						conn, _ := r.host.HostConnSnapshot(hostRec.ID)
 						label := kit.DisplayHostLabel(hostRec.Label)
 						if label == "" {
-							label = hostRec.ID
+							label = tx.DevicesPairedUnnamed()
 						}
 						sub := ""
 						if conn.ActiveEndpoint != "" {

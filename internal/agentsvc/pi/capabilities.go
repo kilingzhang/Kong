@@ -48,7 +48,7 @@ func (d *Driver) RevertSession(ctx context.Context, sess agentproto.Session, _ a
 	if d == nil || d.svc == nil {
 		return agentproto.HydrateResult{}, agentsvc.ErrUnsupportedCapability
 	}
-	return d.svc.RevertLocalHistorySession(ctx, sess, agentsvc.LocalHistoryNamespaceACP, "ACP", beforeTurnID)
+	return d.svc.RevertLocalHistorySession(ctx, sess, agentsvc.LocalHistoryNamespaceACP, "Pi", beforeTurnID)
 }
 
 func (d *Driver) RewindNativeThread(_ context.Context, _ agentproto.Session, _ agentproto.Project, _ string, _ uint32) bool {

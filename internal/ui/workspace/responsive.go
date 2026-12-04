@@ -36,6 +36,9 @@ func (w *Controller) EnterPhoneThreadView() {
 	}
 	if w.NavA.PhoneOnSessionList {
 		w.PhoneShell.ActiveModal = kit.PhoneModalNone
+		if w.PhoneShell.Tab == kit.PhoneTabUsage {
+			w.host.MobileDeactivateUsageTab()
+		}
 	}
 	w.NavA.CompactSidebarOpen = false
 	w.NavA.PhoneOnSessionList = false
@@ -59,6 +62,9 @@ func (w *Controller) ReturnToPhoneSessionList(c *ui.Context) {
 	if w.PhoneShell.EnteredFromPulse {
 		w.PhoneShell.Tab = kit.PhoneTabPulse
 		w.PhoneShell.EnteredFromPulse = false
+	}
+	if w.PhoneShell.Tab == kit.PhoneTabUsage {
+		w.host.MobileActivateUsageTab()
 	}
 	if c != nil {
 		c.Invalidate()
@@ -137,6 +143,7 @@ func (w *Controller) UpdateViewportProfile(c *ui.Context) kit.ViewportProfile {
 	if w != nil {
 		prev := w.host.Viewport()
 		if prev.UsableW > 0 && prev.PhoneLayout != vp.PhoneLayout {
+			wasEmbeddedUsage := prev.PhoneLayout && w.NavA.PhoneOnSessionList && w.PhoneShell.Tab == kit.PhoneTabUsage
 			// Keep the visible page when resizing: an open drawer becomes the list;
 			// a visible conversation (including an unsent draft) stays on screen.
 			if vp.PhoneLayout {
@@ -148,6 +155,17 @@ func (w *Controller) UpdateViewportProfile(c *ui.Context) kit.ViewportProfile {
 			w.NavB.CompactDrawerOpenOffset = ui.Point{}
 			w.NavB.CompactDrawerCloseOffset = ui.Point{}
 			w.NavB.PhoneRootPopOffset = ui.Point{}
+			nowEmbeddedUsage := vp.PhoneLayout && w.NavA.PhoneOnSessionList && w.PhoneShell.Tab == kit.PhoneTabUsage
+			w.host.SetViewport(vp)
+			w.NavA.PhoneWorkspace = singlePane
+			w.NavA.CompactWorkspace = compactShell
+			kit.SetWorkspacePresentation(c, vp.PhoneLayout, desktop, w.host.Material() == 0)
+			if wasEmbeddedUsage && !nowEmbeddedUsage {
+				w.host.MobileDeactivateUsageTab()
+			} else if !wasEmbeddedUsage && nowEmbeddedUsage {
+				w.host.MobileActivateUsageTab()
+			}
+			return vp
 		}
 		w.host.SetViewport(vp)
 		w.NavA.PhoneWorkspace = singlePane
