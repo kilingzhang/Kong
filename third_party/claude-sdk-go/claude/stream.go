@@ -108,7 +108,40 @@ func (s *Session) applyInitPayload(raw json.RawMessage) {
 		if sid := strings.TrimSpace(init.SessionID); sid != "" {
 			s.nativeID = sid
 		}
-		if init.SessionID != "" || init.Model != "" || len(init.MCPServers) > 0 || len(init.Capabilities) > 0 {
+		// The initialize control response carries the full payload (models,
+		// capabilities, MCP servers), and the stream may deliver a later bare
+		// `system`/`init` frame that only repeats the session ID. Merge
+		// non-empty fields so the sparse frame cannot erase the richer one.
+		if s.initInfo != nil {
+			merged := *s.initInfo
+			if init.SessionID != "" {
+				merged.SessionID = init.SessionID
+			}
+			if init.Model != "" {
+				merged.Model = init.Model
+			}
+			if init.PermissionMode != "" {
+				merged.PermissionMode = init.PermissionMode
+			}
+			if len(init.Models) > 0 {
+				merged.Models = init.Models
+			}
+			if len(init.MCPServers) > 0 {
+				merged.MCPServers = init.MCPServers
+			}
+			if len(init.Capabilities) > 0 {
+				caps := make(map[string]bool, len(merged.Capabilities)+len(init.Capabilities))
+				for k, v := range merged.Capabilities {
+					caps[k] = v
+				}
+				for k, v := range init.Capabilities {
+					caps[k] = v
+				}
+				merged.Capabilities = caps
+			}
+			init = merged
+		}
+		if init.SessionID != "" || init.Model != "" || len(init.Models) > 0 || len(init.MCPServers) > 0 || len(init.Capabilities) > 0 {
 			s.initInfo = &init
 		}
 		s.mu.Unlock()
