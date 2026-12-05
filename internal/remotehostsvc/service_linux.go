@@ -124,6 +124,11 @@ func (l *linuxHostAdapter) SendInput(ctx context.Context, events []remotehost.In
 	return l.svc.SendInput(ctx, in)
 }
 
+// Diagnostics has no Linux implementation yet; the counters stay at zero.
+func (l *linuxHostAdapter) Diagnostics(context.Context, string) (remotehost.Diagnostics, error) {
+	return remotehost.Diagnostics{}, nil
+}
+
 func (l *linuxHostAdapter) ReleaseInput() error {
 	return l.svc.ReleaseInput()
 }

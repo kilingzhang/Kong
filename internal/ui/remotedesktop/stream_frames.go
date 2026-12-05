@@ -36,7 +36,11 @@ type rdTickerTelemetrySample struct {
 
 func collectRDTelemetrySample(h rdReadLoopHandle, hudOrInfoOpen, debugHUD bool) rdTickerTelemetrySample {
 	var sample rdTickerTelemetrySample
-	if (hudOrInfoOpen || debugHUD) && h.activeSvcPtr != nil {
+	// Decoder, receiver and host telemetry stays on even with the HUD closed:
+	// the stream summary logs it once per ten seconds so a stall can be
+	// diagnosed after the fact. Stage timings stay debug-only because they are
+	// only meaningful in the rendered HUD.
+	if h.activeSvcPtr != nil {
 		if p := h.activeSvcPtr.Load(); p != nil && *p != nil {
 			sample.stats = (*p).Stats()
 			sample.hasStats = true
@@ -54,7 +58,7 @@ func collectRDTelemetrySample(h rdReadLoopHandle, hudOrInfoOpen, debugHUD bool) 
 			}
 		}
 	}
-	if debugHUD && h.stream != nil {
+	if h.stream != nil {
 		sample.netStats = h.stream.NetworkStats()
 		sample.srvTel = h.stream.ServerTelemetry()
 		sample.pipeTiming = h.stream.PipelineTiming()
@@ -160,7 +164,10 @@ func (r *Controller) tickRDStreamLiveness(
 	if h.stream == nil {
 		return false
 	}
-	h.stream.SetTelemetryEnabled(debugHUD)
+	// Host telemetry rides on the periodic ping, so ask for it on every stream
+	// rather than only while the debug HUD is open; the ten-second summary then
+	// records the host's capture, encode and pacer delays.
+	h.stream.SetTelemetryEnabled(true)
 	if !activeStream {
 		st.pendingPingSince = time.Time{}
 		h.stream.ClearResumeProbe()
@@ -286,6 +293,8 @@ func (r *Controller) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan 
 		hasLastHUDStats := false
 		diagSummaryTicks := 0
 		var lastPLISent uint64
+		var lastDecoded, lastDropped int64
+		hasLastDecoded := false
 		var liveness rdLivenessState
 		for {
 			select {
@@ -355,8 +364,17 @@ func (r *Controller) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan 
 					if diagSummaryTicks >= 10 {
 						diagSummaryTicks = 0
 						var statsPtr *remoteview.FrameStats
+						var decodedDelta, droppedDelta int64
 						if hasStats {
 							statsPtr = &stats
+							if hasLastDecoded && stats.Decoded >= lastDecoded {
+								decodedDelta = stats.Decoded - lastDecoded
+							}
+							if hasLastDecoded && stats.Dropped >= lastDropped {
+								droppedDelta = stats.Dropped - lastDropped
+							}
+							lastDecoded, lastDropped = stats.Decoded, stats.Dropped
+							hasLastDecoded = true
 						}
 						var curPLI, pliDelta uint64
 						if h.stream != nil {
@@ -366,15 +384,22 @@ func (r *Controller) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan 
 							pliDelta = curPLI - lastPLISent
 						}
 						lastPLISent = curPLI
-						r.recordRDStreamSummary(h, fps, transport, pathKind, sample.reportedRTTMs, statsPtr, pliDelta)
+						r.recordRDStreamSummary(rdStreamSummaryInput{
+							h: h, fps: fps, transport: transport, pathKind: pathKind,
+							rttMs: sample.reportedRTTMs, stats: statsPtr, pliSent: pliDelta,
+							decodedDelta: decodedDelta, droppedDelta: droppedDelta,
+						})
 					}
 				} else {
 					diagSummaryTicks = 0
+					hasLastDecoded = false
 				}
 				if hasStats {
-					if shownInt := int(stats.ShownFPS + 0.5); shownInt != lastShownFPSInt {
-						lastShownFPSInt = shownInt
-						changed = true
+					if hudOrInfoOpen {
+						if shownInt := int(stats.ShownFPS + 0.5); shownInt != lastShownFPSInt {
+							lastShownFPSInt = shownInt
+							changed = true
+						}
 					}
 					if hudOrInfoOpen && (!hasLastHUDStats ||
 						lastHUDStats.Decoded != stats.Decoded ||

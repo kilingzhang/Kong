@@ -410,6 +410,65 @@ func (b *backend) SendInput(ctx context.Context, events []kongproto.RemoteHostIn
 
 func (b *backend) ReleaseInput() error { return backendError(b.service.ReleaseInput()) }
 
+func (b *backend) Diagnostics(ctx context.Context, encoderID string) (kongproto.RemoteHostDiagnostics, error) {
+	diag, err := b.service.Diagnostics(ctx, encoderID)
+	if err != nil {
+		return kongproto.RemoteHostDiagnostics{}, backendError(err)
+	}
+	return remoteHostDiagnosticsFromNative(diag), nil
+}
+
+// remoteHostDiagnosticsFromNative converts the native snapshot into the
+// protocol struct. The nested native types cannot be converted directly.
+func remoteHostDiagnosticsFromNative(d remotehost.Diagnostics) kongproto.RemoteHostDiagnostics {
+	return kongproto.RemoteHostDiagnostics{
+		Capture: kongproto.RemoteHostCaptureDiagnostics{
+			SCKFrames:             d.Capture.SCKFrames,
+			SCKStatic:             d.Capture.SCKStatic,
+			SCKIncomplete:         d.Capture.SCKIncomplete,
+			SCKDropped:            d.Capture.SCKDropped,
+			SCKReconfigs:          d.Capture.SCKReconfigs,
+			SCKErrors:             d.Capture.SCKErrors,
+			EncSubmitted:          d.Capture.EncSubmitted,
+			EncOutputs:            d.Capture.EncOutputs,
+			VTDropped:             d.Capture.VTDropped,
+			PreIDRDropped:         d.Capture.PreIDRDropped,
+			YieldDropped:          d.Capture.YieldDropped,
+			EncRebuilds:           d.Capture.EncRebuilds,
+			GateWaitUsLast:        d.Capture.GateWaitUsLast,
+			GateWaitUsMax:         d.Capture.GateWaitUsMax,
+			SampleGapUsLast:       d.Capture.SampleGapUsLast,
+			SampleGapUsMax:        d.Capture.SampleGapUsMax,
+			Hardware:              d.Capture.Hardware,
+			LowLatencyRateControl: d.Capture.LowLatencyRateControl,
+			Codec:                 d.Capture.Codec,
+			LastError:             d.Capture.LastError,
+		},
+		Input: kongproto.RemoteHostInputDiagnostics{
+			Batches:          d.Input.Batches,
+			Events:           d.Input.Events,
+			Rejected:         d.Input.Rejected,
+			LockUsMax:        d.Input.LockUsMax,
+			WakeUsMax:        d.Input.WakeUsMax,
+			FocusUsMax:       d.Input.FocusUsMax,
+			HitUsMax:         d.Input.HitUsMax,
+			PostUsMax:        d.Input.PostUsMax,
+			TotalUsMax:       d.Input.TotalUsMax,
+			LastRejectReason: d.Input.LastRejectReason,
+		},
+		Host: kongproto.RemoteHostHostDiagnostics{
+			ThermalState:    d.Host.ThermalState,
+			LowPowerMode:    d.Host.LowPowerMode,
+			SwapUsedBytes:   d.Host.SwapUsedBytes,
+			CompressorBytes: d.Host.CompressorBytes,
+			FreeBytes:       d.Host.FreeBytes,
+			Load1:           d.Host.Load1,
+			Load5:           d.Host.Load5,
+			Load15:          d.Host.Load15,
+		},
+	}
+}
+
 func (b *backend) GetClipboard(ctx context.Context, lastChangeCount int64) (kongproto.RemoteHostClipboardSnapshot, error) {
 	snap, err := b.service.GetClipboard(ctx, lastChangeCount)
 	return kongproto.RemoteHostClipboardSnapshot(snap), backendError(err)

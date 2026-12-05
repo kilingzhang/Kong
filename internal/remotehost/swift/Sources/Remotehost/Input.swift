@@ -145,6 +145,7 @@ final class InputController: @unchecked Sendable {
     private var interceptedClosePress = false
     private var scrollRemainderX: Double = 0
     private var scrollRemainderY: Double = 0
+    private var diag = InputDiagnostics.empty
 
     private func cachedHitTest(_ point: CGPoint, forceFresh: Bool) throws -> DesktopWindow {
         let now = CFAbsoluteTimeGetCurrent()
@@ -164,84 +165,131 @@ final class InputController: @unchecked Sendable {
         return window
     }
 
-    func send(_ events: [InputEvent]) throws {
+    func send(_ events: [InputEvent]) throws -> InputTiming {
+        var timing = InputTiming()
+        let startUs = diagNowUs()
+        let wakeStart = diagNowUs()
         wakeDisplayIfNeeded()
-        try lock.withLock {
-            guard !closed else { throw CancellationError() }
-            var pointer: CGPoint?
-            var batchFocusPID: pid_t?
-            @inline(__always)
-            func resolveBatchFocus() throws -> pid_t {
-                if let cached = batchFocusPID {
-                    return cached
-                }
-                let focus = try safeFocus()
-                batchFocusPID = focus
-                return focus
+        timing.wakeUs = max(0, diagNowUs() - wakeStart)
+        let lockStart = diagNowUs()
+        lock.lock()
+        timing.lockUs = max(0, diagNowUs() - lockStart)
+        defer { lock.unlock() }
+        guard !closed else {
+            finishTiming(&timing, startUs: startUs)
+            throw CancellationError()
+        }
+        var pointer: CGPoint?
+        var batchFocusPID: pid_t?
+        @inline(__always)
+        func resolveBatchFocus() throws -> pid_t {
+            if let cached = batchFocusPID {
+                return cached
             }
-            @inline(__always)
-            func resolvePointer(_ event: InputEvent) throws -> CGPoint {
-                return try position(event, pointer)
-            }
-            for event in events {
-                try Task.checkCancellation()
-                do {
-                    try validate(event)
-                    switch event.kind {
-                    case "mouse_move":
-                        let point = try resolvePointer(event)
-                        let targetPID: pid_t
-                        if buttons.isEmpty {
-                            targetPID = 0
-                        } else {
-                            targetPID = try cachedHitTest(point, forceFresh: false).pid
-                        }
-                        try sendPointer(event, point, targetPID)
-                        pointer = point
-                    case "scroll":
-                        let point = try resolvePointer(event)
-                        let window = try cachedHitTest(point, forceFresh: false)
-                        try sendPointer(event, point, window.pid)
-                        pointer = point
-                    case "mouse_down", "mouse_up":
-                        let point = try resolvePointer(event)
-                        if (event.button.isEmpty || event.button == "left") &&
-                           event.displayID != 0 && CGDisplayIsMain(event.displayID) == 0 {
-                            if event.kind == "mouse_down", let intercept = closeButtonInterceptor,
-                               intercept(point, event.displayID) {
-                                interceptedClosePress = true
-                                pointer = point
-                                continue
-                            }
-                            if event.kind == "mouse_up", interceptedClosePress {
-                                interceptedClosePress = false
-                                pointer = point
-                                continue
-                            }
-                        }
-                        let window = try cachedHitTest(point, forceFresh: event.kind == "mouse_down")
-                        try sendPointer(event, point, window.pid)
-                        pointer = point
-                    case "key_down", "key_up":
-                        let focus = try resolveBatchFocus()
-                        try checkKeyboardDisplay(event.displayID)
-                        try sendKey(event, focus)
-                    case "text":
-                        _ = try resolveBatchFocus()
-                        try checkKeyboardDisplay(event.displayID)
-                        try sendText(event, focusChecked: true)
-                    default:
-                        continue
+            let focusStart = diagNowUs()
+            let focus = try safeFocus()
+            timing.focusUs += max(0, diagNowUs() - focusStart)
+            batchFocusPID = focus
+            return focus
+        }
+        @inline(__always)
+        func resolvePointer(_ event: InputEvent) throws -> CGPoint {
+            return try position(event, pointer)
+        }
+        @inline(__always)
+        func hitTest(_ point: CGPoint, forceFresh: Bool) throws -> DesktopWindow {
+            let hitStart = diagNowUs()
+            let window = try cachedHitTest(point, forceFresh: forceFresh)
+            timing.hitUs += max(0, diagNowUs() - hitStart)
+            return window
+        }
+        for event in events {
+            timing.events += 1
+            try Task.checkCancellation()
+            do {
+                try validate(event)
+                switch event.kind {
+                case "mouse_move":
+                    let point = try resolvePointer(event)
+                    let targetPID: pid_t
+                    if buttons.isEmpty {
+                        targetPID = 0
+                    } else {
+                        targetPID = try hitTest(point, forceFresh: false).pid
                     }
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    // Never let one invalid or protected event abort the rest of
-                    // the batch or interrupt ongoing control.
+                    try sendPointer(event, point, targetPID, timing: &timing)
+                    pointer = point
+                case "scroll":
+                    let point = try resolvePointer(event)
+                    let window = try hitTest(point, forceFresh: false)
+                    try sendPointer(event, point, window.pid, timing: &timing)
+                    pointer = point
+                case "mouse_down", "mouse_up":
+                    let point = try resolvePointer(event)
+                    if (event.button.isEmpty || event.button == "left") &&
+                       event.displayID != 0 && CGDisplayIsMain(event.displayID) == 0 {
+                        if event.kind == "mouse_down", let intercept = closeButtonInterceptor,
+                           intercept(point, event.displayID) {
+                            interceptedClosePress = true
+                            pointer = point
+                            continue
+                        }
+                        if event.kind == "mouse_up", interceptedClosePress {
+                            interceptedClosePress = false
+                            pointer = point
+                            continue
+                        }
+                    }
+                    let window = try hitTest(point, forceFresh: event.kind == "mouse_down")
+                    try sendPointer(event, point, window.pid, timing: &timing)
+                    pointer = point
+                case "key_down", "key_up":
+                    let focus = try resolveBatchFocus()
+                    try checkKeyboardDisplay(event.displayID)
+                    try sendKey(event, focus, timing: &timing)
+                case "text":
+                    _ = try resolveBatchFocus()
+                    try checkKeyboardDisplay(event.displayID)
+                    try sendText(event, focusChecked: true, timing: &timing)
+                default:
                     continue
                 }
+            } catch is CancellationError {
+                finishTiming(&timing, startUs: startUs)
+                throw CancellationError()
+            } catch {
+                // Never let one invalid or protected event abort the rest of
+                // the batch or interrupt ongoing control.
+                timing.rejected += 1
+                if timing.rejectReason.isEmpty {
+                    timing.rejectReason = "\(error)"
+                }
+                continue
             }
         }
+        finishTiming(&timing, startUs: startUs)
+        return timing
+    }
+
+    /// Accumulates one finished batch into the helper-wide input counters.
+    private func finishTiming(_ timing: inout InputTiming, startUs: Int64) {
+        timing.totalUs = max(0, diagNowUs() - startUs)
+        diag.batches += 1
+        diag.events += Int64(timing.events)
+        diag.rejected += Int64(timing.rejected)
+        diag.lockUsMax = max(diag.lockUsMax, timing.lockUs)
+        diag.wakeUsMax = max(diag.wakeUsMax, timing.wakeUs)
+        diag.focusUsMax = max(diag.focusUsMax, timing.focusUs)
+        diag.hitUsMax = max(diag.hitUsMax, timing.hitUs)
+        diag.postUsMax = max(diag.postUsMax, timing.postUs)
+        diag.totalUsMax = max(diag.totalUsMax, timing.totalUs)
+        if !timing.rejectReason.isEmpty {
+            diag.lastRejectReason = timing.rejectReason
+        }
+    }
+
+    func diagnostics() -> InputDiagnostics {
+        lock.withLock { diag }
     }
 
     func release() { lock.withLock { releaseLocked() } }
@@ -389,7 +437,7 @@ final class InputController: @unchecked Sendable {
                        y: min(maxY, bounds.minY + ny * bounds.height))
     }
 
-    private func sendPointer(_ input: InputEvent, _ point: CGPoint, _ pid: pid_t) throws {
+    private func sendPointer(_ input: InputEvent, _ point: CGPoint, _ pid: pid_t, timing: inout InputTiming) throws {
         let event: CGEvent?
         if input.kind == "scroll" {
             let isContinuous = input.precise || !input.scrollPhase.isEmpty
@@ -481,10 +529,12 @@ final class InputController: @unchecked Sendable {
         }
         guard let event else { throw RemotehostError.targetReadOnly }
         event.flags = try combinedFlags(input.modifiers)
+        let postStart = diagNowUs()
         event.post(tap: .cghidEventTap)
+        timing.postUs += max(0, diagNowUs() - postStart)
     }
 
-    private func sendKey(_ input: InputEvent, _ pid: pid_t) throws {
+    private func sendKey(_ input: InputEvent, _ pid: pid_t, timing: inout InputTiming) throws {
         let down = input.kind == "key_down"
         guard let code = resolveKeyCode(input),
               let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else {
@@ -514,7 +564,9 @@ final class InputController: @unchecked Sendable {
             }
             event.type = .flagsChanged
             event.flags = try combinedFlags(input.modifiers)
+            let postStart = diagNowUs()
             event.post(tap: .cghidEventTap)
+            timing.postUs += max(0, diagNowUs() - postStart)
             return
         }
         if down {
@@ -540,10 +592,12 @@ final class InputController: @unchecked Sendable {
         }
         armWatchdogLocked()
         event.flags = try combinedFlags(input.modifiers)
+        let postStart = diagNowUs()
         event.post(tap: .cghidEventTap)
+        timing.postUs += max(0, diagNowUs() - postStart)
     }
 
-    private func sendText(_ input: InputEvent, focusChecked: Bool = false) throws {
+    private func sendText(_ input: InputEvent, focusChecked: Bool = false, timing: inout InputTiming) throws {
         guard !input.text.isEmpty else { return }
         let modifiers = try combinedFlags(input.modifiers)
         if !focusChecked {
@@ -569,7 +623,9 @@ final class InputController: @unchecked Sendable {
                     event.keyboardSetUnicodeString(stringLength: $0.count, unicodeString: $0.baseAddress)
                 }
                 event.flags = modifiers
+                let postStart = diagNowUs()
                 event.post(tap: .cghidEventTap)
+                timing.postUs += max(0, diagNowUs() - postStart)
             }
             chunk.removeAll(keepingCapacity: true)
         }

@@ -3,6 +3,7 @@
 package kongd
 
 import (
+	"context"
 	"math"
 	"time"
 
@@ -15,24 +16,41 @@ type viewerDiagState struct {
 	lastSummaryAt    time.Time
 	lastAdaptAt      time.Time
 	lastQueueDropLog time.Time
+	lastCapDiagAt    time.Time
 	lastDec          remotertp.StreamProtectionDecision
 	lastRelay        bool
 	hasAdapt         bool
 	detachedOnce     bool
-	framesSent       uint64
-	keyframesSent    uint64
-	qDrops           uint64
-	bytesSent        uint64
-	kfReqPLI         uint64
-	kfReqWS          uint64
-	kfReqQDrop       uint64
-	sumFrames        uint64
-	sumKeyframes     uint64
-	sumQDrops        uint64
-	sumBytes         uint64
-	sumKFReqPLI      uint64
-	sumKFReqWS       uint64
-	sumKFReqQDrop    uint64
+	// capDiag holds the previous native counter snapshot so each summary logs
+	// what changed in this interval instead of lifetime totals.
+	capDiag             kongproto.RemoteHostDiagnostics
+	hasCapDiag          bool
+	framesSent          uint64
+	keyframesSent       uint64
+	qDrops              uint64
+	bytesSent           uint64
+	qMaxLen             int
+	qMaxBytes           int64
+	kfWaitStart         time.Time
+	kfWaitUsMax         int64
+	inputQueueUsMax     int64
+	kfReqPLI            uint64
+	kfReqWS             uint64
+	kfReqQDrop          uint64
+	kfReqSuppressed     uint64
+	qPurged             uint64
+	sumFrames           uint64
+	sumKeyframes        uint64
+	sumQDrops           uint64
+	sumBytes            uint64
+	sumKFReqPLI         uint64
+	sumKFReqWS          uint64
+	sumKFReqQDrop       uint64
+	sumKFReqSuppressed  uint64
+	sumQPurged          uint64
+	prevQMaxLen         int
+	prevKFWaitUsMax     int64
+	prevInputQueueUsMax int64
 }
 
 func (v *remoteHostViewer) noteKeyframeReqLocked(source string) {
@@ -144,7 +162,7 @@ func (v *remoteHostViewer) noteQueueDropLocked(now time.Time) (bool, uint64) {
 	return true, v.diag.qDrops
 }
 
-func (v *remoteHostViewer) emitQueueDrop(qLen int, qBytes int64, waitIDR bool, totalDrops uint64) {
+func (v *remoteHostViewer) emitQueueDrop(qLen int, qBytes int64, waitIDR bool, totalDrops uint64, purged int) {
 	if v == nil || v.mgr == nil || v.mgr.logger == nil {
 		return
 	}
@@ -152,6 +170,7 @@ func (v *remoteHostViewer) emitQueueDrop(qLen int, qBytes int64, waitIDR bool, t
 		"session_id":  v.sessionID,
 		"q_len":       qLen,
 		"q_bytes":     qBytes,
+		"purged":      purged,
 		"wait_idr":    waitIDR,
 		"total_drops": totalDrops,
 	})
@@ -186,6 +205,8 @@ func (v *remoteHostViewer) logStreamSummary() {
 	dKFPLI := v.diag.kfReqPLI - v.diag.sumKFReqPLI
 	dKFWS := v.diag.kfReqWS - v.diag.sumKFReqWS
 	dKFQDrop := v.diag.kfReqQDrop - v.diag.sumKFReqQDrop
+	dKFDedup := v.diag.kfReqSuppressed - v.diag.sumKFReqSuppressed
+	dQPurged := v.diag.qPurged - v.diag.sumQPurged
 	v.diag.sumFrames = v.diag.framesSent
 	v.diag.sumKeyframes = v.diag.keyframesSent
 	v.diag.sumQDrops = v.diag.qDrops
@@ -193,11 +214,30 @@ func (v *remoteHostViewer) logStreamSummary() {
 	v.diag.sumKFReqPLI = v.diag.kfReqPLI
 	v.diag.sumKFReqWS = v.diag.kfReqWS
 	v.diag.sumKFReqQDrop = v.diag.kfReqQDrop
+	v.diag.sumKFReqSuppressed = v.diag.kfReqSuppressed
+	v.diag.sumQPurged = v.diag.qPurged
 	v.diag.lastSummaryAt = now
 	dec := v.diag.lastDec
 	lastDec := v.lastDec
 	capUs := v.lastCaptureUs
 	encUs := v.lastEncodeUs
+	qLen := len(v.q)
+	qBytes := v.qBytes
+	qMax := 0
+	if v.diag.qMaxLen > v.diag.prevQMaxLen {
+		qMax = v.diag.qMaxLen
+		v.diag.prevQMaxLen = v.diag.qMaxLen
+	}
+	kfWaitMs := 0.0
+	if v.diag.kfWaitUsMax > v.diag.prevKFWaitUsMax {
+		kfWaitMs = math.Round(float64(v.diag.kfWaitUsMax)/100.0) / 10
+		v.diag.prevKFWaitUsMax = v.diag.kfWaitUsMax
+	}
+	inputQueueMs := 0.0
+	if v.diag.inputQueueUsMax > v.diag.prevInputQueueUsMax {
+		inputQueueMs = math.Round(float64(v.diag.inputQueueUsMax)/100.0) / 10
+		v.diag.prevInputQueueUsMax = v.diag.inputQueueUsMax
+	}
 	rtpSender := v.rtp
 	mgr := v.mgr
 	v.mu.Unlock()
@@ -211,16 +251,23 @@ func (v *remoteHostViewer) logStreamSummary() {
 		sendKbps = math.Round((float64(dBytes)*8.0/1000.0/elapsed)*10) / 10
 	}
 	fields := map[string]any{
-		"session_id": v.sessionID,
-		"cap_ms":     math.Round(float64(capUs)/100.0) / 10,
-		"enc_ms":     math.Round(float64(encUs)/100.0) / 10,
-		"sent_fps":   sentFPS,
-		"send_kbps":  sendKbps,
-		"q_drops":    dQDrops,
-		"keyframes":  dKeyframes,
-		"kf_pli":     dKFPLI,
-		"kf_ws":      dKFWS,
-		"kf_qdrop":   dKFQDrop,
+		"session_id":  v.sessionID,
+		"cap_ms":      math.Round(float64(capUs)/100.0) / 10,
+		"enc_ms":      math.Round(float64(encUs)/100.0) / 10,
+		"sent_fps":    sentFPS,
+		"send_kbps":   sendKbps,
+		"q_drops":     dQDrops,
+		"q_len":       qLen,
+		"q_bytes":     qBytes,
+		"q_max":       qMax,
+		"kf_wait_ms":  kfWaitMs,
+		"in_queue_ms": inputQueueMs,
+		"keyframes":   dKeyframes,
+		"kf_pli":      dKFPLI,
+		"kf_ws":       dKFWS,
+		"kf_qdrop":    dKFQDrop,
+		"kf_dedup":    dKFDedup,
+		"q_purged":    dQPurged,
 	}
 	if rtpSender != nil {
 		snap := rtpSender.DiagSnapshot(dec)
@@ -278,6 +325,121 @@ func (v *remoteHostViewer) logStreamDetached(reason string) {
 		"q_drops":     qDrops,
 		"bytes_sent":  bytes,
 	})
+}
+
+// logCaptureDiag reports the native helper's cumulative counters as deltas
+// since the previous summary, so a stalled or delayed frame can be traced to
+// ScreenCaptureKit delivery, the encoder loop, VideoToolbox, the pre-IDR gate,
+// the output buffer, or synthetic input injection.
+func (v *remoteHostViewer) logCaptureDiag() {
+	if v == nil || v.mgr == nil || v.mgr.logger == nil {
+		return
+	}
+	backend, ok := v.mgr.env.Backend.(kongproto.RemoteHostDiagnosticsBackend)
+	if !ok {
+		return
+	}
+	encoderKey, ok := v.mgr.encoderKeyForSession(v.sessionID)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	diag, err := backend.Diagnostics(ctx, encoderKey)
+	cancel()
+	if err != nil {
+		return
+	}
+
+	now := time.Now()
+	v.mu.Lock()
+	prev := v.diag.capDiag
+	hasPrev := v.diag.hasCapDiag
+	elapsed := 0.0
+	if !v.diag.lastCapDiagAt.IsZero() {
+		elapsed = now.Sub(v.diag.lastCapDiagAt).Seconds()
+	}
+	v.diag.capDiag = diag
+	v.diag.hasCapDiag = true
+	v.diag.lastCapDiagAt = now
+	v.mu.Unlock()
+	// Without a previous snapshot the totals since helper start are the only
+	// data; a short session must not end with no counters at all.
+
+	delta := func(cur, old int64) int64 {
+		if !hasPrev {
+			return cur
+		}
+		if cur < old {
+			// The helper restarted, so the lifetime counter went back to zero.
+			return cur
+		}
+		return cur - old
+	}
+	ms := func(us int64) float64 { return math.Round(float64(us)/100.0) / 10 }
+	peak := func(cur, old int64) float64 {
+		if hasPrev && cur <= old {
+			return 0
+		}
+		return ms(cur)
+	}
+	cap := diag.Capture
+	prevCap := prev.Capture
+	in := diag.Input
+	prevIn := prev.Input
+	fields := map[string]any{
+		"session_id": v.sessionID,
+		"elapsed_s":  math.Round(elapsed*10) / 10,
+		"first":      !hasPrev,
+		"codec":      cap.Codec,
+		"hw":         cap.Hardware,
+		"llrc":       cap.LowLatencyRateControl,
+
+		// Frame accounting, in the order a frame travels: ScreenCaptureKit
+		// delivery, the encoder loop, VideoToolbox, then the helper's output.
+		"sck_frames":     delta(cap.SCKFrames, prevCap.SCKFrames),
+		"sck_static":     delta(cap.SCKStatic, prevCap.SCKStatic),
+		"sck_incomplete": delta(cap.SCKIncomplete, prevCap.SCKIncomplete),
+		"sck_dropped":    delta(cap.SCKDropped, prevCap.SCKDropped),
+		"sck_reconfigs":  delta(cap.SCKReconfigs, prevCap.SCKReconfigs),
+		"sck_errors":     delta(cap.SCKErrors, prevCap.SCKErrors),
+		"enc_in":         delta(cap.EncSubmitted, prevCap.EncSubmitted),
+		"enc_out":        delta(cap.EncOutputs, prevCap.EncOutputs),
+		"vt_drop":        delta(cap.VTDropped, prevCap.VTDropped),
+		"pre_idr_drop":   delta(cap.PreIDRDropped, prevCap.PreIDRDropped),
+		"yield_drop":     delta(cap.YieldDropped, prevCap.YieldDropped),
+		"enc_rebuilds":   delta(cap.EncRebuilds, prevCap.EncRebuilds),
+		"gate_ms":        ms(cap.GateWaitUsLast),
+		"gate_peak_ms":   peak(cap.GateWaitUsMax, prevCap.GateWaitUsMax),
+		"gap_ms":         ms(cap.SampleGapUsLast),
+		"gap_peak_ms":    peak(cap.SampleGapUsMax, prevCap.SampleGapUsMax),
+
+		// Synthetic input, split by the stage that blocked.
+		"in_batches":  delta(in.Batches, prevIn.Batches),
+		"in_events":   delta(in.Events, prevIn.Events),
+		"in_rejected": delta(in.Rejected, prevIn.Rejected),
+		"in_lock_ms":  peak(in.LockUsMax, prevIn.LockUsMax),
+		"in_wake_ms":  peak(in.WakeUsMax, prevIn.WakeUsMax),
+		"in_focus_ms": peak(in.FocusUsMax, prevIn.FocusUsMax),
+		"in_hit_ms":   peak(in.HitUsMax, prevIn.HitUsMax),
+		"in_post_ms":  peak(in.PostUsMax, prevIn.PostUsMax),
+		"in_total_ms": peak(in.TotalUsMax, prevIn.TotalUsMax),
+
+		"thermal_state": diag.Host.ThermalState,
+		"low_power":     diag.Host.LowPowerMode,
+		"swap_mb":       diag.Host.SwapUsedBytes / (1 << 20),
+		"compressor_mb": diag.Host.CompressorBytes / (1 << 20),
+		"free_mb":       diag.Host.FreeBytes / (1 << 20),
+		"load1":         diag.Host.Load1,
+		"load5":         diag.Host.Load5,
+		"load15":        diag.Host.Load15,
+	}
+	if cap.LastError != "" {
+		fields["capture_error"] = cap.LastError
+	}
+	if in.LastRejectReason != "" {
+		fields["in_reject"] = in.LastRejectReason
+	}
+	logServerDiagnostic(v.mgr.logger, "remotehost", "capture_diag", fields)
 }
 
 func remoteHostInputFirstKind(events []kongproto.RemoteHostInputEvent) string {

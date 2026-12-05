@@ -124,6 +124,11 @@ func (w *winHostAdapter) SendInput(ctx context.Context, events []remotehost.Inpu
 	return w.svc.SendInput(ctx, in)
 }
 
+// Diagnostics has no Windows implementation yet; the counters stay at zero.
+func (w *winHostAdapter) Diagnostics(context.Context, string) (remotehost.Diagnostics, error) {
+	return remotehost.Diagnostics{}, nil
+}
+
 func (w *winHostAdapter) ReleaseInput() error {
 	return w.svc.ReleaseInput()
 }

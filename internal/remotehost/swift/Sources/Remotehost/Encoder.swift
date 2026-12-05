@@ -41,16 +41,32 @@ final class JPEGEncoder {
 }
 
 final class EncoderControl: @unchecked Sendable {
+    /// Minimum spacing between forced IDRs. A forced keyframe costs far more
+    /// encoder time than a P-frame, and a request arriving inside this window
+    /// cannot reach the viewer before the previous IDR already did. Requests
+    /// that land inside the window stay pending, so the first frame after it
+    /// is a keyframe instead of every captured frame becoming one while the
+    /// host is overloaded.
+    private static let minKeyframeInterval: TimeInterval = 0.3
+
     private let lock = NSLock()
     private var keyframeRequested = false
+    private var lastKeyframeAt: Date?
     private var targetBitrate = 0
     private var targetExpectedFPS = 0
     private weak var encoder: VideoEncoder?
     private var keyframeWake: (@Sendable () -> Void)?
+    private var diag = CaptureDiagnostics.empty
+    private var consumed: Int64 = 0
 
     func attach(_ encoder: VideoEncoder?) {
         let (pendingBps, pendingFPS) = lock.withLock { () -> (Int, Int) in
             self.encoder = encoder
+            if let encoder {
+                diag.hardware = encoder.isHardware
+                diag.lowLatencyRateControl = encoder.lowLatencyRateControl
+                diag.codec = encoder.codec.rawValue
+            }
             return (targetBitrate, targetExpectedFPS)
         }
         if let encoder {
@@ -60,6 +76,29 @@ final class EncoderControl: @unchecked Sendable {
             if pendingBps > 0 {
                 _ = encoder.setBitrate(pendingBps)
             }
+        }
+    }
+
+    /// Applies one counter update under the control's lock.
+    func record(_ mutate: (inout CaptureDiagnostics) -> Void) {
+        lock.withLock { mutate(&diag) }
+    }
+
+    /// Counts one frame pulled from the capture stream by the encoder loop.
+    func recordConsumed(gapUs: Int64) {
+        lock.withLock {
+            consumed += 1
+            diag.sampleGapUsLast = gapUs
+            if gapUs > diag.sampleGapUsMax { diag.sampleGapUsMax = gapUs }
+        }
+    }
+
+    /// Returns the counters plus the frames this encoder never consumed.
+    func diagnostics(yielded: Int64) -> CaptureDiagnostics {
+        lock.withLock {
+            var snap = diag
+            snap.sckDropped = max(0, yielded - consumed)
+            return snap
         }
     }
 
@@ -75,10 +114,23 @@ final class EncoderControl: @unchecked Sendable {
         wake?()
     }
 
-    func takeKeyframe() -> Bool {
+    /// Returns true when the frame being encoded must be a keyframe.
+    /// `requested` carries a reason raised inside the capture pipeline (a
+    /// dropped frame or a rebuilt encoder), where a frame is already in hand.
+    /// `urgent` bypasses the spacing window because a rebuilt encoder cannot
+    /// emit P-frames that reference the previous session.
+    func takeKeyframe(requested: Bool = false, urgent: Bool = false) -> Bool {
         lock.withLock {
-            defer { keyframeRequested = false }
-            return keyframeRequested
+            if requested {
+                keyframeRequested = true
+            }
+            guard keyframeRequested else { return false }
+            if !urgent, let lastKeyframeAt, Date().timeIntervalSince(lastKeyframeAt) < Self.minKeyframeInterval {
+                return false
+            }
+            keyframeRequested = false
+            lastKeyframeAt = Date()
+            return true
         }
     }
 
@@ -227,8 +279,8 @@ final class VideoEncoder: @unchecked Sendable {
     let codec: Codec
     private let session: VTCompressionSession
     private let duration: CMTime
-    private let isHardware: Bool
-    private let lowLatencyRateControl: Bool
+    let isHardware: Bool
+    let lowLatencyRateControl: Bool
     private let gate: EncodePipelineGate
 
     private let bitrateLock = NSLock()
@@ -472,16 +524,39 @@ final class VideoEncoder: @unchecked Sendable {
         time: CMTime,
         forceKeyframe: Bool,
         captureDelayUs: Int64 = 0,
+        control: EncoderControl? = nil,
         onResult: @escaping @Sendable (Result<Frame?, Error>) -> Void
     ) async {
+        let gateStartUs = diagNowUs()
         guard await gate.acquire() else { return }
+        if let control {
+            let waitUs = max(0, diagNowUs() - gateStartUs)
+            control.record { diag in
+                diag.gateWaitUsLast = waitUs
+                if waitUs > diag.gateWaitUsMax { diag.gateWaitUsMax = waitUs }
+            }
+        }
         let once = OnceFlag()
         let activeCodec = self.codec
         let flushSync = !self.isHardware
         let gateRef = self.gate
         let encodeStartUs = Int64(DispatchTime.now().uptimeNanoseconds / 1000)
+        let recordOutput: @Sendable (Result<Frame?, Error>) -> Void = { result in
+            guard let control else { return }
+            switch result {
+            case .failure(let err):
+                control.record { diag in
+                    diag.lastError = "\(err)"
+                }
+            case .success(nil):
+                control.record { diag in diag.vtDropped += 1 }
+            case .success:
+                control.record { diag in diag.encOutputs += 1 }
+            }
+        }
         let finishOnce: @Sendable (Result<Frame?, Error>) -> Void = { result in
             guard once.tryFire() else { return }
+            recordOutput(result)
             onResult(result)
             gateRef.release()
         }
@@ -492,7 +567,11 @@ final class VideoEncoder: @unchecked Sendable {
             frameProperties: properties, infoFlagsOut: &info
         ) { status, flags, sample in
             guard status == noErr else {
-                finishOnce(.failure(EncodingError.videoToolbox(status)))
+                let err = EncodingError.videoToolbox(status)
+                if let control {
+                    control.record { diag in diag.lastError = "\(err)" }
+                }
+                finishOnce(.failure(err))
                 return
             }
             guard !flags.contains(.frameDropped), let sample else {
@@ -504,13 +583,26 @@ final class VideoEncoder: @unchecked Sendable {
                 try Self.frame(sample, codec: activeCodec, captureDelayUs: captureDelayUs, encodeDelayUs: encodeDelayUs)
             })
         }
+        if status == noErr, let control {
+            control.record { diag in diag.encSubmitted += 1 }
+        }
         if status != noErr {
-            finishOnce(.failure(EncodingError.videoToolbox(status)))
+            let err = EncodingError.videoToolbox(status)
+            if let control {
+                control.record { diag in diag.lastError = "\(err)" }
+            }
+            finishOnce(.failure(err))
         } else if info.contains(.frameDropped) {
             finishOnce(.success(nil))
         } else if flushSync {
             let flush = VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: time)
-            if flush != noErr { finishOnce(.failure(EncodingError.videoToolbox(flush))) }
+            if flush != noErr {
+                let err = EncodingError.videoToolbox(flush)
+                if let control {
+                    control.record { diag in diag.lastError = "\(err)" }
+                }
+                finishOnce(.failure(err))
+            }
         }
     }
 

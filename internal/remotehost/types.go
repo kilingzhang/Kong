@@ -186,3 +186,90 @@ type WindowPlacement struct {
 	ZoomSteps        int
 	Zoomable         bool
 }
+
+// CaptureDiagnostics counts where frames were lost between ScreenCaptureKit
+// and the helper's output. Values are cumulative since the helper started, so
+// the server logs per-interval deltas. The field order is the Swift struct's
+// declaration order, which the bridge encodes positionally.
+type CaptureDiagnostics struct {
+	// SCKFrames counts complete frames ScreenCaptureKit delivered.
+	SCKFrames int64
+	// SCKStatic counts frames skipped because no pixels changed.
+	SCKStatic int64
+	// SCKIncomplete counts frames whose status was not complete.
+	SCKIncomplete int64
+	// SCKDropped counts frames this encoder loop could not consume in time.
+	SCKDropped int64
+	// SCKReconfigs counts live stream configuration updates.
+	SCKReconfigs int64
+	// SCKErrors counts stream failures reported by ScreenCaptureKit.
+	SCKErrors int64
+	// EncSubmitted counts frames submitted to VideoToolbox.
+	EncSubmitted int64
+	// EncOutputs counts frames VideoToolbox emitted.
+	EncOutputs int64
+	// VTDropped counts frames VideoToolbox dropped under load.
+	VTDropped int64
+	// PreIDRDropped counts encoded frames discarded while awaiting a keyframe.
+	PreIDRDropped int64
+	// YieldDropped counts encoded frames discarded by a full output buffer.
+	YieldDropped int64
+	// EncRebuilds counts encoder recreations after a resolution change.
+	EncRebuilds int64
+	// GateWaitUsLast and GateWaitUsMax are the last and worst waits for a free
+	// VideoToolbox pipeline slot.
+	GateWaitUsLast int64
+	GateWaitUsMax  int64
+	// SampleGapUsLast and SampleGapUsMax are the last and worst gaps between
+	// two frames reaching the encoder loop.
+	SampleGapUsLast int64
+	SampleGapUsMax  int64
+
+	Hardware              bool
+	LowLatencyRateControl bool
+	Codec                 string
+	LastError             string
+}
+
+// InputDiagnostics aggregates synthetic input latency per stage. A slow click
+// can then be attributed to the lock, display wake, focus lookup, window hit
+// test, or the CGEvent post itself.
+type InputDiagnostics struct {
+	Batches  int64
+	Events   int64
+	Rejected int64
+
+	LockUsMax  int64
+	WakeUsMax  int64
+	FocusUsMax int64
+	HitUsMax   int64
+	PostUsMax  int64
+	TotalUsMax int64
+
+	LastRejectReason string
+}
+
+// HostDiagnostics reports host conditions that explain a slow capture or
+// input path.
+type HostDiagnostics struct {
+	// ThermalState is ProcessInfo.ThermalState: 0 nominal, 1 fair, 2 serious,
+	// 3 critical.
+	ThermalState int
+	LowPowerMode bool
+	// SwapUsedBytes, CompressorBytes and FreeBytes describe memory pressure.
+	// A machine that is swapping stalls capture and input in the kernel.
+	SwapUsedBytes   int64
+	CompressorBytes int64
+	FreeBytes       int64
+	// Load1, Load5 and Load15 are the kernel run-queue averages.
+	Load1  float64
+	Load5  float64
+	Load15 float64
+}
+
+// Diagnostics is one snapshot of the native capture, input and host counters.
+type Diagnostics struct {
+	Capture CaptureDiagnostics
+	Input   InputDiagnostics
+	Host    HostDiagnostics
+}

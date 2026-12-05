@@ -57,6 +57,7 @@ type remoteHostViewer struct {
 	lastClipCount   int64
 	lastInputErrLog time.Time
 	lastKeyframeReq time.Time
+	kfPending       bool
 	lastDec         remotertp.StreamProtectionDecision
 	lastCaptureUs   int64
 	lastEncodeUs    int64
@@ -136,95 +137,113 @@ func (v *remoteHostViewer) SendFrame(frame kongproto.RemoteHostFrame) {
 		return
 	}
 	v.mu.Lock()
+	if frame.Keyframe {
+		v.waitIDR = false
+	} else if v.waitIDR && frame.Codec.IsVideo() {
+		v.mu.Unlock()
+		return
+	}
 	if frame.Timing.CaptureDelayUs > 0 {
 		v.lastCaptureUs = frame.Timing.CaptureDelayUs
 	}
 	if frame.Timing.EncodeDelayUs > 0 {
 		v.lastEncodeUs = frame.Timing.EncodeDelayUs
 	}
-	if v.waitIDR && frame.Codec.IsVideo() && !frame.Keyframe {
-		v.mu.Unlock()
-		return
-	}
-	if frame.Keyframe {
-		v.waitIDR = false
-	}
 	var (
-		needKeyframe bool
-		emitDrop     bool
-		dropTotal    uint64
-		dropQLen     int
-		dropQBytes   int64
-		dropWaitIDR  bool
+		emitDrop  bool
+		dropTotal uint64
 	)
 	noteDrop := func() {
 		logIt, total := v.noteQueueDropLocked(time.Now())
 		if logIt {
 			emitDrop = true
 			dropTotal = total
-			dropQLen = len(v.q)
-			dropQBytes = v.qBytes
-			dropWaitIDR = v.waitIDR
 		}
 	}
-	for {
-		if len(v.q) < cap(v.q) && v.qBytes+int64(len(frame.Data)) <= remoteHostStreamQueueBytes {
-			break
-		}
-		select {
-		case old := <-v.q:
+	var needKeyframe bool
+	purged := 0
+	fits := len(v.q) < cap(v.q) && v.qBytes+int64(len(frame.Data)) <= remoteHostStreamQueueBytes
+	if !fits {
+		// The viewer fell behind, so the client can no longer decode anything
+		// already queued. Purge the queue instead of spending encoder time and
+		// bandwidth on stale frames ahead of the next IDR.
+		purgedVideo := false
+		for len(v.q) > 0 {
+			old := <-v.q
 			v.qBytes -= int64(len(old.Data))
-			if old.Codec.IsVideo() {
+			purgedVideo = purgedVideo || old.Codec.IsVideo()
+			purged++
+			noteDrop()
+		}
+		if purged > 0 {
+			v.diag.qPurged += uint64(purged)
+		}
+		if frame.Codec.IsVideo() && !frame.Keyframe {
+			v.waitIDR = true
+			needKeyframe = true
+			noteDrop()
+		} else if purgedVideo && !frame.Keyframe {
+			v.waitIDR = true
+			needKeyframe = true
+		}
+	}
+	dropped := needKeyframe && frame.Codec.IsVideo() && !frame.Keyframe
+	if !dropped {
+		select {
+		case v.q <- frame:
+			v.qBytes += int64(len(frame.Data))
+			if n := len(v.q); n > v.diag.qMaxLen {
+				v.diag.qMaxLen = n
+			}
+			if v.qBytes > v.diag.qMaxBytes {
+				v.diag.qMaxBytes = v.qBytes
+			}
+		default:
+			if frame.Codec.IsVideo() {
 				v.waitIDR = true
 				needKeyframe = true
 			}
 			noteDrop()
-		default:
-			if frame.Codec.IsVideo() && !frame.Keyframe {
-				v.waitIDR = true
-				needKeyframe = true
-				noteDrop()
-				v.mu.Unlock()
-				v.requestKeyframe("qdrop")
-				if emitDrop {
-					v.emitQueueDrop(dropQLen, dropQBytes, dropWaitIDR, dropTotal)
-				}
-				return
-			}
-			goto enqueueCheck
-		}
-		if len(v.q) == 0 {
-			break
 		}
 	}
-enqueueCheck:
-	if v.waitIDR && frame.Codec.IsVideo() && !frame.Keyframe {
-		v.mu.Unlock()
-		if needKeyframe {
-			v.requestKeyframe("qdrop")
-		}
-		if emitDrop {
-			v.emitQueueDrop(dropQLen, dropQBytes, dropWaitIDR, dropTotal)
-		}
-		return
-	}
-	select {
-	case v.q <- frame:
-		v.qBytes += int64(len(frame.Data))
-	default:
-		if frame.Codec.IsVideo() {
-			v.waitIDR = true
-			needKeyframe = true
-		}
-		noteDrop()
+	if emitDrop {
+		v.emitQueueDrop(len(v.q), v.qBytes, v.waitIDR, dropTotal, purged)
 	}
 	v.mu.Unlock()
-	if emitDrop {
-		v.emitQueueDrop(dropQLen, dropQBytes, dropWaitIDR, dropTotal)
-	}
 	if needKeyframe {
 		v.requestKeyframe("qdrop")
 	}
+}
+
+// keyframeLeftQueue clears the in-flight keyframe marker once a keyframe has
+// been handed to the transport, so later loss requests are honored again.
+func (v *remoteHostViewer) keyframeLeftQueue(frame kongproto.RemoteHostFrame) {
+	if !frame.Keyframe {
+		return
+	}
+	v.mu.Lock()
+	v.kfPending = false
+	if !v.diag.kfWaitStart.IsZero() {
+		if waitUs := time.Since(v.diag.kfWaitStart).Microseconds(); waitUs > v.diag.kfWaitUsMax {
+			v.diag.kfWaitUsMax = waitUs
+		}
+		v.diag.kfWaitStart = time.Time{}
+	}
+	v.mu.Unlock()
+}
+
+// remoteHostKeyframePendingLimit bounds how long one honored keyframe request
+// stays in flight. Asking again before that IDR has left the queue only stacks
+// redundant IDRs, but a stalled encoder must not block recovery forever.
+func remoteHostKeyframePendingLimit(rttMs int64) time.Duration {
+	limit := 3 * time.Duration(rttMs) * time.Millisecond
+	if limit < time.Second {
+		limit = time.Second
+	}
+	if limit > 2500*time.Millisecond {
+		limit = 2500 * time.Millisecond
+	}
+	return limit
 }
 
 func (v *remoteHostViewer) requestKeyframe(source string) {
@@ -233,8 +252,9 @@ func (v *remoteHostViewer) requestKeyframe(source string) {
 	v.mu.Unlock()
 
 	throttle := 300 * time.Millisecond
+	var rttMs int64
 	if rtpSender != nil {
-		if rttMs := rtpSender.LastRTTMs(); rttMs > 0 {
+		if rttMs = rtpSender.LastRTTMs(); rttMs > 0 {
 			rttDur := time.Duration(rttMs) * time.Millisecond
 			if rttDur > throttle {
 				throttle = rttDur
@@ -247,11 +267,18 @@ func (v *remoteHostViewer) requestKeyframe(source string) {
 
 	v.mu.Lock()
 	now := time.Now()
+	if v.kfPending && now.Sub(v.lastKeyframeReq) < remoteHostKeyframePendingLimit(rttMs) {
+		v.diag.kfReqSuppressed++
+		v.mu.Unlock()
+		return
+	}
 	if !v.lastKeyframeReq.IsZero() && now.Sub(v.lastKeyframeReq) < throttle {
 		v.mu.Unlock()
 		return
 	}
 	v.lastKeyframeReq = now
+	v.kfPending = true
+	v.diag.kfWaitStart = now
 	v.noteKeyframeReqLocked(source)
 	v.mu.Unlock()
 	go func() {
@@ -362,6 +389,7 @@ func (v *remoteHostViewer) writeLoop(cfg remotertp.RemoteHostStreamConfigMessage
 			if err := v.rtp.SendFrame(frame); err != nil {
 				return false
 			}
+			v.keyframeLeftQueue(frame)
 			return true
 		}
 		chunks, err := remotertp.SplitRemoteHostFrame(remotertp.RemoteHostFrameSpec{
@@ -382,6 +410,7 @@ func (v *remoteHostViewer) writeLoop(cfg remotertp.RemoteHostStreamConfigMessage
 				return false
 			}
 		}
+		v.keyframeLeftQueue(frame)
 		if frame.Codec == kongproto.RemoteHostCodecJPEG {
 			// Snapshot sessions deliver exactly one frame.
 			if sess := v.mgr.session(v.sessionID); sess != nil && sess.mode == kongproto.RemoteHostCaptureSnapshot {
@@ -474,6 +503,7 @@ func (v *remoteHostViewer) metaLoop() {
 			return
 		case <-summaryTick.C:
 			v.logStreamSummary()
+			v.logCaptureDiag()
 		case <-cursorCh:
 			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 			cur, err := v.mgr.CursorState(ctx, v.sessionID)
@@ -749,9 +779,7 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 				if pi, ok := hub.PathInfo(); ok {
 					initialRelay = pi.PathKind == "relay"
 					initialRTTMs = pi.RTTMs
-					if !initialRelay && pi.RTTMs >= 60 {
-						initialBitrate = 8_000_000
-					}
+					initialBitrate = remotertp.RemoteHostInitialBitrateForPath(pi.RTTMs, initialRelay)
 				}
 				fastMoveCh := make(chan remoteHostFastMove, 1)
 				viewer.fastMove.fastMoveMu.Lock()
@@ -819,11 +847,15 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 				})
 				if rErr == nil {
 					viewer.rtp = rtpSender
-					if initialBitrate > 0 {
-						viewer.setLastDecision(remotertp.StreamProtectionDecision{
-							VideoBitrateBps: initialBitrate,
-						})
-					}
+					// Push the RTT-aware starting budget to the encoder before the
+					// first keyframe so a slow link never sees the full-quality
+					// default burst while waiting for congestion feedback.
+					initDec := rtpSender.InitialDecision()
+					initialBitrate = initDec.VideoBitrateBps
+					viewer.setLastDecision(initDec)
+					initCtx, initCancel := context.WithTimeout(context.Background(), 2*time.Second)
+					_ = mgr.SetStreamLimits(initCtx, sessionID, initDec)
+					initCancel()
 					cfg.Transport = "iroh_rtp"
 					cfg.SessionTag = rtpSender.SessionTag()
 					cfg.SSRC = rtpSender.SSRC()

@@ -22,6 +22,7 @@ type Service interface {
 	SetHostAudioMute(ctx context.Context, muted bool) error
 	VerifyPeerProcess(ctx context.Context, pid int, bundleID, teamID string) (bool, error)
 	SendInput(ctx context.Context, events []InputEvent) error
+	Diagnostics(ctx context.Context, encoderID string) (Diagnostics, error)
 	ReleaseInput() error
 	GetClipboard(ctx context.Context, lastChangeCount int64) (ClipboardSnapshot, error)
 	SetClipboard(ctx context.Context, text string) error

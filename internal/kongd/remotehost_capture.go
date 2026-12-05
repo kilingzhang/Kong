@@ -575,6 +575,9 @@ func (m *RemoteHostManager) runCapture(ctx context.Context, enc *remoteHostEncod
 	backoff := 250 * time.Millisecond
 	notFoundStreak := 0
 	for {
+		// Every attempt creates a fresh host encoder that starts from its own
+		// defaults, so limits recorded before this moment must be pushed again.
+		limitsApplied := false
 		if ctx.Err() != nil {
 			return
 		}
@@ -596,6 +599,8 @@ func (m *RemoteHostManager) runCapture(ctx context.Context, enc *remoteHostEncod
 				m.mu.Unlock()
 				return
 			}
+			applyLimits := !limitsApplied
+			limitsApplied = true
 			if len(frame.AVCC) > 0 {
 				enc.avcc = append([]byte(nil), frame.AVCC...)
 			} else if frame.Codec.IsVideo() && frame.Keyframe && len(enc.avcc) > 0 {
@@ -604,11 +609,19 @@ func (m *RemoteHostManager) runCapture(ctx context.Context, enc *remoteHostEncod
 			if frame.Width > 0 && frame.Height > 0 {
 				enc.width, enc.height = frame.Width, frame.Height
 			}
+			pendingBps, pendingFPS, pendingScale := enc.lastBitrate, enc.lastMaxFPS, enc.lastScale
+			key := enc.key
+			backend := m.env.Backend
 			subs := make([]*remoteHostViewer, 0, len(enc.subs))
 			for v := range enc.subs {
 				subs = append(subs, v)
 			}
 			m.mu.Unlock()
+			if applyLimits {
+				limitsCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = pushRemoteHostEncoderLimits(limitsCtx, backend, key, pendingBps, pendingFPS, pendingScale)
+				cancel()
+			}
 			for _, v := range subs {
 				v.SendFrame(frame)
 			}
@@ -708,6 +721,17 @@ func (m *RemoteHostManager) RequestKeyframe(ctx context.Context, sessionID strin
 	key := sess.encoderKey
 	m.mu.Unlock()
 	return m.env.Backend.RequestKeyframe(ctx, key)
+}
+
+// encoderKeyForSession returns the shared native encoder behind a session.
+func (m *RemoteHostManager) encoderKeyForSession(sessionID string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sess := m.sessions[sessionID]
+	if sess == nil || sess.encoderKey == "" {
+		return "", false
+	}
+	return sess.encoderKey, true
 }
 
 func (m *RemoteHostManager) sessionHasEmptyLeaseLocked(sess *remoteHostSession) bool {

@@ -124,23 +124,30 @@ func (r *Controller) recordRDKeyframeRequest(throttle *atomic.Int64, reason stri
 	})
 }
 
-func (r *Controller) recordRDStreamSummary(
-	h rdReadLoopHandle,
-	fps int,
-	transport, pathKind string,
-	rttMs int64,
-	existingStats *remoteview.FrameStats,
-	pliSent uint64,
-) {
+// rdStreamSummaryInput is one ten-second client-side view of the stream.
+type rdStreamSummaryInput struct {
+	h            rdReadLoopHandle
+	fps          int
+	transport    string
+	pathKind     string
+	rttMs        int64
+	stats        *remoteview.FrameStats
+	pliSent      uint64
+	decodedDelta int64
+	droppedDelta int64
+}
+
+func (r *Controller) recordRDStreamSummary(in rdStreamSummaryInput) {
 	if r == nil || r.host == nil {
 		return
 	}
+	h := in.h
 	var (
 		stats    remoteview.FrameStats
 		hasStats bool
 	)
-	if existingStats != nil {
-		stats = *existingStats
+	if in.stats != nil {
+		stats = *in.stats
 		hasStats = true
 	} else if h.activeSvcPtr != nil {
 		if p := h.activeSvcPtr.Load(); p != nil && *p != nil {
@@ -149,10 +156,10 @@ func (r *Controller) recordRDStreamSummary(
 		}
 	}
 	fields := map[string]any{
-		"fps":       fps,
-		"transport": transport,
-		"path_kind": pathKind,
-		"rtt_ms":    rttMs,
+		"fps":       in.fps,
+		"transport": in.transport,
+		"path_kind": in.pathKind,
+		"rtt_ms":    in.rttMs,
 	}
 	if hasStats {
 		fields["shown_fps"] = math.Round(stats.ShownFPS*10) / 10
@@ -161,6 +168,8 @@ func (r *Controller) recordRDStreamSummary(
 		fields["decoded"] = stats.Decoded
 		fields["dropped"] = stats.Dropped
 		fields["stutters"] = stats.Stutters
+		fields["decoded_delta"] = in.decodedDelta
+		fields["dropped_delta"] = in.droppedDelta
 	}
 	if h.stream != nil {
 		netStats := h.stream.NetworkStats()
@@ -170,8 +179,11 @@ func (r *Controller) recordRDStreamSummary(
 		fields["eff_loss_pct"] = math.Round(netStats.EffectiveLossPct*100) / 100
 		fields["fec_rec"] = netStats.FECRecoveredPkts
 		fields["nack_rec"] = netStats.NACKRecoveredPkts
-		fields["pli_sent"] = pliSent
+		fields["pli_sent"] = in.pliSent
 		fields["asm_ms"] = math.Round(float64(pipeTiming.AssemblyDelayUs)/100.0) / 10
+		fields["srv_cap_ms"] = math.Round(float64(srvTel.CaptureDelayUs)/100.0) / 10
+		fields["srv_enc_ms"] = math.Round(float64(srvTel.EncodeDelayUs)/100.0) / 10
+		fields["srv_pace_ms"] = math.Round(float64(srvTel.PacerDelayUs)/100.0) / 10
 		if srvTel.TargetBitrateBps > 0 {
 			fields["srv_target_kbps"] = srvTel.TargetBitrateBps / 1000
 			fields["srv_state"] = srvTel.CongestionState

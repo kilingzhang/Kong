@@ -26,6 +26,12 @@ type RemoteHostStreamLimitsSetter interface {
 	SetStreamLimits(ctx context.Context, encoderID string, bps, maxFPS int, scale float64) error
 }
 
+// RemoteHostDiagnosticsBackend is implemented by backends that report where
+// frames and input events were lost or delayed inside the native helper.
+type RemoteHostDiagnosticsBackend interface {
+	Diagnostics(ctx context.Context, encoderID string) (RemoteHostDiagnostics, error)
+}
+
 // RemoteHostPrivacyBackend is implemented by native hosts that support local
 // curtain/screen-off privacy modes and host speaker mute while streaming.
 type RemoteHostPrivacyBackend interface {

@@ -17,6 +17,9 @@ type remoteHostViewerWorkItem struct {
 	text        string
 	imagePNGB64 string
 	events      []kongproto.RemoteHostInputEvent
+	// enqueuedAt marks when the viewer accepted an input batch, so the summary
+	// can separate queue wait from injection time.
+	enqueuedAt time.Time
 }
 
 type remoteHostViewerLimitsReq struct {
@@ -101,6 +104,9 @@ func (v *remoteHostViewer) enqueueWork(item remoteHostViewerWorkItem) {
 	ch := v.controlWork.workCh
 	if ch == nil {
 		return
+	}
+	if item.kind == "input" && item.enqueuedAt.IsZero() {
+		item.enqueuedAt = time.Now()
 	}
 	select {
 	case ch <- item:
@@ -209,6 +215,14 @@ func (v *remoteHostViewer) handleClipboardSetWork(item remoteHostViewerWorkItem)
 
 func (v *remoteHostViewer) handleInputWork(item remoteHostViewerWorkItem) {
 	inStart := time.Now()
+	if !item.enqueuedAt.IsZero() {
+		queueUs := inStart.Sub(item.enqueuedAt).Microseconds()
+		v.mu.Lock()
+		if queueUs > v.diag.inputQueueUsMax {
+			v.diag.inputQueueUsMax = queueUs
+		}
+		v.mu.Unlock()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	err := v.mgr.SendInput(ctx, v.subject, v.sessionID, item.leaseID, item.events)
 	cancel()

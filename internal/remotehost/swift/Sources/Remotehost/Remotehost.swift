@@ -141,9 +141,31 @@ final class HostService: Service, @unchecked Sendable {
         try privacy.setHostAudioMute(muted)
     }
 
-    func sendInput(events: [InputEvent]) async throws { try input.send(events) }
+    func sendInput(events: [InputEvent]) async throws { _ = try input.send(events) }
     func releaseInput() throws {
         input.release()
+    }
+
+    /// Returns cumulative capture, input and host counters for one encoder so
+    /// the server can log per-interval deltas without guessing where frames or
+    /// input latency went.
+    func diagnostics(encoderID: String) async throws -> Diagnostics {
+        let host = ProcessInfo.processInfo
+        let metrics = HostMetrics.snapshot()
+        return Diagnostics(
+            capture: captures.diagnostics(encoderID: encoderID),
+            input: input.diagnostics(),
+            host: HostDiagnostics(
+                thermalState: host.thermalState.rawValue,
+                lowPowerMode: host.isLowPowerModeEnabled,
+                swapUsedBytes: metrics.swapUsedBytes,
+                compressorBytes: metrics.compressorBytes,
+                freeBytes: metrics.freeBytes,
+                load1: metrics.load1,
+                load5: metrics.load5,
+                load15: metrics.load15
+            )
+        )
     }
 
     private static let maxClipboardPNGBytes = 716_800

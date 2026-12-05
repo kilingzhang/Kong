@@ -113,6 +113,68 @@ type RemoteHostInfo struct {
 	HardenedTrusted bool   `json:"hardened_trusted,omitempty"`
 }
 
+// RemoteHostCaptureDiagnostics counts where frames were lost between
+// ScreenCaptureKit and the encoder's output. Values are cumulative since the
+// helper started.
+type RemoteHostCaptureDiagnostics struct {
+	SCKFrames             int64  `json:"sck_frames"`
+	SCKStatic             int64  `json:"sck_static"`
+	SCKIncomplete         int64  `json:"sck_incomplete"`
+	SCKDropped            int64  `json:"sck_dropped"`
+	SCKReconfigs          int64  `json:"sck_reconfigs"`
+	SCKErrors             int64  `json:"sck_errors"`
+	EncSubmitted          int64  `json:"enc_submitted"`
+	EncOutputs            int64  `json:"enc_outputs"`
+	VTDropped             int64  `json:"vt_dropped"`
+	PreIDRDropped         int64  `json:"pre_idr_dropped"`
+	YieldDropped          int64  `json:"yield_dropped"`
+	EncRebuilds           int64  `json:"enc_rebuilds"`
+	GateWaitUsLast        int64  `json:"gate_wait_us_last"`
+	GateWaitUsMax         int64  `json:"gate_wait_us_max"`
+	SampleGapUsLast       int64  `json:"sample_gap_us_last"`
+	SampleGapUsMax        int64  `json:"sample_gap_us_max"`
+	Hardware              bool   `json:"hardware"`
+	LowLatencyRateControl bool   `json:"low_latency_rate_control"`
+	Codec                 string `json:"codec"`
+	LastError             string `json:"last_error,omitempty"`
+}
+
+// RemoteHostInputDiagnostics aggregates synthetic input latency per stage.
+type RemoteHostInputDiagnostics struct {
+	Batches  int64 `json:"batches"`
+	Events   int64 `json:"events"`
+	Rejected int64 `json:"rejected"`
+
+	LockUsMax  int64 `json:"lock_us_max"`
+	WakeUsMax  int64 `json:"wake_us_max"`
+	FocusUsMax int64 `json:"focus_us_max"`
+	HitUsMax   int64 `json:"hit_us_max"`
+	PostUsMax  int64 `json:"post_us_max"`
+	TotalUsMax int64 `json:"total_us_max"`
+
+	LastRejectReason string `json:"last_reject_reason,omitempty"`
+}
+
+// RemoteHostHostDiagnostics reports host conditions behind a slow capture or
+// input path.
+type RemoteHostHostDiagnostics struct {
+	ThermalState    int     `json:"thermal_state"`
+	LowPowerMode    bool    `json:"low_power_mode"`
+	SwapUsedBytes   int64   `json:"swap_used_bytes"`
+	CompressorBytes int64   `json:"compressor_bytes"`
+	FreeBytes       int64   `json:"free_bytes"`
+	Load1           float64 `json:"load1"`
+	Load5           float64 `json:"load5"`
+	Load15          float64 `json:"load15"`
+}
+
+// RemoteHostDiagnostics is one snapshot of the native helper's counters.
+type RemoteHostDiagnostics struct {
+	Capture RemoteHostCaptureDiagnostics `json:"capture"`
+	Input   RemoteHostInputDiagnostics   `json:"input"`
+	Host    RemoteHostHostDiagnostics    `json:"host"`
+}
+
 // RemoteHostDisplay is one shareable display.
 type RemoteHostDisplay struct {
 	ID     uint32  `json:"id"`
