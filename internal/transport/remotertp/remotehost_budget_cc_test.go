@@ -217,6 +217,99 @@ func TestRemoteHostBudgetPathUpgradeAndCalmDesktopRecovery(t *testing.T) {
 	}
 }
 
+func TestRemoteHostInitialBitrateFollowsPathRTT(t *testing.T) {
+	cases := []struct {
+		rttMs   int64
+		isRelay bool
+		want    int
+	}{
+		{rttMs: 0, want: remoteHostBitrateInitialBps},
+		{rttMs: 29, want: remoteHostBitrateInitialBps},
+		{rttMs: 30, want: 6_000_000},
+		{rttMs: 59, want: 6_000_000},
+		{rttMs: 60, want: 2_000_000},
+		{rttMs: 87, want: 2_000_000},
+		{rttMs: 119, want: 2_000_000},
+		{rttMs: 120, want: 1_000_000},
+		{rttMs: 87, isRelay: true, want: remoteHostRelayBitrateInitialBps},
+	}
+	for _, tc := range cases {
+		if got := RemoteHostInitialBitrateForPath(tc.rttMs, tc.isRelay); got != tc.want {
+			t.Fatalf("RemoteHostInitialBitrateForPath(rtt=%d relay=%v) = %d, want %d", tc.rttMs, tc.isRelay, got, tc.want)
+		}
+	}
+}
+
+type pathInfoDgramHub struct {
+	testDgramHub *testDgramHub
+	rttMs        int64
+	pathKind     string
+}
+
+func (h *pathInfoDgramHub) Register(tag uint32, fn func(kind byte, payload []byte)) func() {
+	return h.testDgramHub.Register(tag, fn)
+}
+
+func (h *pathInfoDgramHub) Send(tag uint32, kind byte, payload []byte) error {
+	return h.testDgramHub.Send(tag, kind, payload)
+}
+
+func (h *pathInfoDgramHub) MaxPayloadSize() int {
+	return h.testDgramHub.MaxPayloadSize()
+}
+
+func (h *pathInfoDgramHub) Close() {
+	h.testDgramHub.Close()
+}
+
+func (h *pathInfoDgramHub) DatagramPathInfo() (int64, string, bool) {
+	return h.rttMs, h.pathKind, true
+}
+
+func TestRemoteHostRTPSenderSeedsBudgetFromPathRTT(t *testing.T) {
+	cases := []struct {
+		name     string
+		rttMs    int64
+		pathKind string
+		isRelay  bool
+		wantBps  int
+		wantFPS  int
+	}{
+		{name: "wan_direct", rttMs: 87, pathKind: "direct", wantBps: 2_000_000, wantFPS: 45},
+		{name: "relay", rttMs: 87, pathKind: "relay", isRelay: true, wantBps: remoteHostRelayBitrateInitialBps, wantFPS: 60},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srvConn, cliConn := newPipeDgramPair(nil)
+			defer srvConn.Close()
+			defer cliConn.Close()
+			hub := &pathInfoDgramHub{testDgramHub: newTestDgramHub(srvConn), rttMs: tc.rttMs, pathKind: tc.pathKind}
+			defer hub.Close()
+
+			sender, err := NewRemoteHostRTPSender(RemoteHostRTPSenderConfig{
+				SessionID:  "rhs_init_" + tc.name,
+				Codec:      kongproto.RemoteHostCodecH264,
+				Hub:        hub,
+				SessionTag: 0x01020304,
+				SSRC:       0x05060708,
+				IsRelay:    tc.isRelay,
+			})
+			if err != nil {
+				t.Fatalf("NewRemoteHostRTPSender: %v", err)
+			}
+			defer sender.Close()
+
+			dec := sender.InitialDecision()
+			if dec.VideoBitrateBps != tc.wantBps || dec.TargetMaxFPS != tc.wantFPS || dec.TargetScale != 1.0 {
+				t.Fatalf("initial decision = %+v, want %d bps / %d fps / 1.0 scale", dec, tc.wantBps, tc.wantFPS)
+			}
+			if got := sender.estimator.GetTargetBitrate(); got != tc.wantBps {
+				t.Fatalf("gcc initial target = %d, want %d", got, tc.wantBps)
+			}
+		})
+	}
+}
+
 func TestComputeRemoteHostRTPMTUDynamicScaling(t *testing.T) {
 	cases := []struct {
 		maxPayload int

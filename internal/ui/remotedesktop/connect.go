@@ -347,7 +347,7 @@ const (
 	rdFPS60      = 60
 	rdFPS120     = 120
 	rdFPS144     = 144
-	rdFPSDefault = rdFPS120
+	rdFPSDefault = rdFPS60
 )
 
 func remoteDesktopEffectiveMaxFPS(fps int) int {
@@ -391,13 +391,12 @@ func remoteDesktopCaptureOptionsForQuality(client *kongrpc.Client, target kongpr
 		opts.MaxHeight = 1920
 		opts.FPS = effFPS
 	default:
+		// MaxWidth/MaxHeight form a bounding box: the host keeps the display's
+		// aspect ratio, so 1920 caps any orientation at roughly 1080p-class
+		// output instead of requesting a 2560-class stream by default.
 		opts.Preset = "high"
-		opts.MaxWidth = 2560
-		opts.MaxHeight = 2560
-		if relayTransport {
-			opts.MaxWidth = 1920
-			opts.MaxHeight = 1920
-		}
+		opts.MaxWidth = 1920
+		opts.MaxHeight = 1920
 		opts.FPS = effFPS
 	}
 	return opts

@@ -133,15 +133,15 @@ type RemoteHostRTPSender struct {
 	closed     chan struct{}
 	once       sync.Once
 
-	mu                 sync.Mutex
-	seq                uint16
-	lastTS             uint32
-	hasLast            bool
-	isRelay            bool
-	lastPathRTTMs      int64
-	lastPathCheck      time.Time
-	maxPayload         int
-	fecActiveUntil     time.Time
+	mu              sync.Mutex
+	seq             uint16
+	lastTS          uint32
+	hasLast         bool
+	isRelay         bool
+	lastPathRTTMs   int64
+	lastPathCheck   time.Time
+	maxPayload      int
+	fecActiveUntil  time.Time
 	fecState        remoteHostSenderFECState
 	nackDedup       remoteHostNACKDeduper
 	budget          *remoteHostProtectionBudgetController
@@ -207,13 +207,13 @@ func NewRemoteHostRTPSender(cfg RemoteHostRTPSenderConfig) (*RemoteHostRTPSender
 		return nil, errors.New("remotehost rtp sender: datagram MTU too small")
 	}
 	mtu, maxPayload := computeRemoteHostRTPMTU(maxPayload)
+	var initRTTMs int64
+	if piRTT, _, ok := hubDatagramPathInfo(cfg.Hub); ok && piRTT > 0 {
+		initRTTMs = piRTT
+	}
 	initBps := cfg.InitialBitrate
-	if cfg.IsRelay {
-		if initBps <= 0 {
-			initBps = remoteHostRelayBitrateInitialBps
-		}
-	} else if initBps <= 0 {
-		initBps = remoteHostBitrateInitialBps
+	if initBps <= 0 {
+		initBps = RemoteHostInitialBitrateForPath(initRTTMs, cfg.IsRelay)
 	}
 
 	pt := remoteHostPayloadTypeForCodec(cfg.Codec)
@@ -281,10 +281,6 @@ func NewRemoteHostRTPSender(cfg RemoteHostRTPSenderConfig) (*RemoteHostRTPSender
 		return nil, err
 	}
 
-	var initRTTMs int64
-	if piRTT, _, ok := hubDatagramPathInfo(cfg.Hub); ok && piRTT > 0 {
-		initRTTMs = piRTT
-	}
 	s := &RemoteHostRTPSender{
 		hub:           cfg.Hub,
 		sessionTag:    cfg.SessionTag,
@@ -689,11 +685,39 @@ func (s *RemoteHostRTPSender) pathState() (isRelay bool, rttMs int64) {
 	return isRelay, rttMs
 }
 
+// directInitialBitrateForRTT tiers the starting bitrate by path RTT. A high-RTT
+// link usually also has limited capacity, and an 8-12 Mbps first keyframe on
+// such a path only queues behind itself before GCC can react.
 func directInitialBitrateForRTT(rttMs int64) int {
-	if rttMs >= 60 {
-		return 8_000_000
+	switch {
+	case rttMs >= 120:
+		return 1_000_000
+	case rttMs >= 60:
+		return 2_000_000
+	case rttMs >= 30:
+		return 6_000_000
+	default:
+		return remoteHostBitrateInitialBps
 	}
-	return remoteHostBitrateInitialBps
+}
+
+// RemoteHostInitialBitrateForPath returns the bitrate a fresh stream should
+// start at before any congestion feedback exists. Relay paths keep the
+// conservative relay rate; direct paths scale down with RTT.
+func RemoteHostInitialBitrateForPath(rttMs int64, isRelay bool) int {
+	if isRelay {
+		return remoteHostRelayBitrateInitialBps
+	}
+	return directInitialBitrateForRTT(rttMs)
+}
+
+// InitialDecision returns the stream protection decision the sender starts
+// with, derived from the path RTT before any feedback has arrived.
+func (s *RemoteHostRTPSender) InitialDecision() StreamProtectionDecision {
+	if s == nil || s.budget == nil {
+		return StreamProtectionDecision{}
+	}
+	return s.budget.Last()
 }
 
 func (s *RemoteHostRTPSender) refreshPathState(now time.Time) {

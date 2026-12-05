@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"iter"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/remotertp"
@@ -102,6 +103,7 @@ func TestRemoteHostManagerSetStreamLimitsMultiViewerAndDebounce(t *testing.T) {
 		t.Fatalf("AttachViewer 2: %v", err)
 	}
 	defer env.mgr.DetachViewer(v1)
+	waitForRemoteHostFrames(t, env, 1)
 
 	// Viewer 1 healthy at 5 Mbps / ladder TargetMaxFPS=60 -> preserves user 144 FPS cap.
 	if err := env.mgr.SetStreamLimits(context.Background(), res1.SessionID, remotertp.StreamProtectionDecision{
@@ -158,6 +160,120 @@ func TestRemoteHostManagerSetStreamLimitsMultiViewerAndDebounce(t *testing.T) {
 			t.Fatalf("expected limits restored after slow viewer detach, got %+v", cur)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// waitForRemoteHostFrames blocks until the fake backend's capture pipelines have
+// each delivered a frame through runCapture, so later limit calls are not
+// racing against the first-frame limit replay.
+func waitForRemoteHostFrames(t *testing.T, env *remoteHostTestEnv, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for env.backend.framesYielded() < want {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %d processed frames, got %d", want, env.backend.framesYielded())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// gatedLimitBackend models a host encoder that does not exist until the
+// capture pipeline is pulled: SetStreamLimits before that moment is dropped.
+type gatedLimitBackend struct {
+	*fakeRemoteHostBackend
+	release chan struct{}
+	mu      sync.Mutex
+	ready   bool
+	applied []recordedStreamLimit
+	dropped int
+}
+
+func (b *gatedLimitBackend) Capture(ctx context.Context, key string, opts kongproto.RemoteHostCaptureOptions) iter.Seq2[kongproto.RemoteHostFrame, error] {
+	return func(yield func(kongproto.RemoteHostFrame, error) bool) {
+		select {
+		case <-b.release:
+		case <-ctx.Done():
+			return
+		}
+		b.mu.Lock()
+		b.ready = true
+		b.mu.Unlock()
+		b.fakeRemoteHostBackend.Capture(ctx, key, opts)(yield)
+	}
+}
+
+func (b *gatedLimitBackend) SetStreamLimits(_ context.Context, encoderID string, bps, maxFPS int, scale float64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.ready {
+		b.dropped++
+		return nil
+	}
+	b.applied = append(b.applied, recordedStreamLimit{encoderID: encoderID, bps: bps, maxFPS: maxFPS, scale: scale})
+	return nil
+}
+
+func TestRemoteHostLimitsRecordedBeforeEncoderStartReachFirstFrame(t *testing.T) {
+	env := newRemoteHostTestEnv(t, true)
+	env.addDevice("dd_1", "MacBook 1", true, false)
+	gated := &gatedLimitBackend{fakeRemoteHostBackend: env.backend, release: make(chan struct{})}
+	env.mgr.env.Backend = gated
+
+	d1 := env.desktop(env.mgr, "dd_1")
+	res, err := env.mgr.StartCapture(context.Background(), d1, kongproto.RemoteHostCaptureOptions{
+		Preset: "standard",
+		Mode:   kongproto.RemoteHostCaptureLive,
+		Codec:  kongproto.RemoteHostCodecH264,
+		FPS:    60,
+		Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1},
+	})
+	if err != nil {
+		t.Fatalf("StartCapture: %v", err)
+	}
+	v := newRemoteHostViewer(env.mgr, res.SessionID, d1, nil)
+	if err := env.mgr.AttachViewer(v); err != nil {
+		t.Fatalf("AttachViewer: %v", err)
+	}
+	defer env.mgr.DetachViewer(v)
+
+	// The encoder is gated, so this call is recorded by the manager but the
+	// host never sees it. The first frame must replay it.
+	dec := remotertp.StreamProtectionDecision{
+		VideoBitrateBps: 2_000_000,
+		TargetMaxFPS:    45,
+		TargetScale:     0.75,
+		CongestionState: "normal",
+	}
+	if err := env.mgr.SetStreamLimits(context.Background(), res.SessionID, dec); err != nil {
+		t.Fatalf("SetStreamLimits: %v", err)
+	}
+	gated.mu.Lock()
+	dropped, applied := gated.dropped, len(gated.applied)
+	gated.mu.Unlock()
+	if dropped != 1 || applied != 0 {
+		t.Fatalf("expected gated call to be dropped, got dropped=%d applied=%d", dropped, applied)
+	}
+
+	close(gated.release)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		gated.mu.Lock()
+		applied = len(gated.applied)
+		got := recordedStreamLimit{}
+		if applied > 0 {
+			got = gated.applied[applied-1]
+		}
+		gated.mu.Unlock()
+		if applied > 0 {
+			if got.bps != 2_000_000 || got.maxFPS != 45 || got.scale != 0.75 {
+				t.Fatalf("replayed limits = %+v, want 2000000/45/0.75", got)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("expected first frame to replay recorded limits to the encoder")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

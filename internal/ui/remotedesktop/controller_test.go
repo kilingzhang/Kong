@@ -544,8 +544,11 @@ func TestCloseRemoteDesktopTeardownKeepsClientAliveForNotifyThenClosesAsync(t *t
 func TestRemoteDesktopHighRefreshRateOptionsAndPrefs(t *testing.T) {
 	target := kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
 
-	if got := remoteDesktopCaptureOptionsForQuality(nil, target, rdQualityHigh, 0, false); got.FPS != 120 || got.Preset != "high" {
-		t.Fatalf("high default fps = %d preset=%q, want 120/high", got.FPS, got.Preset)
+	if got := remoteDesktopCaptureOptionsForQuality(nil, target, rdQualityHigh, 0, false); got.FPS != 60 || got.Preset != "high" {
+		t.Fatalf("high default fps = %d preset=%q, want 60/high", got.FPS, got.Preset)
+	}
+	if got := remoteDesktopCaptureOptionsForQuality(nil, target, rdQualityHigh, 144, false); got.MaxWidth != 1920 || got.MaxHeight != 1920 {
+		t.Fatalf("high default size = %dx%d, want 1920x1920 bounding box", got.MaxWidth, got.MaxHeight)
 	}
 	if got := remoteDesktopCaptureOptionsForQuality(nil, target, rdQualityBalanced, 144, false); got.FPS != 144 || got.Preset != "standard" {
 		t.Fatalf("balanced 144fps = %d preset=%q, want 144/standard", got.FPS, got.Preset)

@@ -330,6 +330,24 @@ func remoteHostBitrateDelta8Pct(base, next int) bool {
 	return diff*100 >= base*8
 }
 
+// pushRemoteHostEncoderLimits sends already-resolved limits to the backend. Limits set
+// before a capture attempt created its host encoder never reached it, so the
+// capture loop re-sends them on the first frame of every attempt.
+func pushRemoteHostEncoderLimits(ctx context.Context, backend kongproto.RemoteHostBackend, key string, bps, maxFPS int, scale float64) error {
+	if bps <= 0 && maxFPS <= 0 && scale <= 0 {
+		return nil
+	}
+	if setter, ok := backend.(kongproto.RemoteHostStreamLimitsSetter); ok {
+		return setter.SetStreamLimits(ctx, key, bps, maxFPS, scale)
+	}
+	if bps > 0 {
+		if setter, ok := backend.(remoteHostBitrateSetter); ok {
+			return setter.SetBitrate(ctx, key, bps)
+		}
+	}
+	return nil
+}
+
 // EffectiveLimits returns the most recently applied encoder bitrate, max FPS,
 // and scale for the encoder backing sessionID.
 func (m *RemoteHostManager) EffectiveLimits(sessionID string) (bps, maxFPS int, scale float64) {

@@ -595,6 +595,92 @@ func TestRemoteHostSlowViewerBoundedQueue(t *testing.T) {
 	}
 }
 
+func TestRemoteHostViewerOverflowPurgesStaleVideo(t *testing.T) {
+	env := newRemoteHostTestEnv(t, true)
+	v := newViewer(env.mgr, "rhs_test", env.localUI(env.mgr))
+	keyframe := kongproto.RemoteHostFrame{Data: make([]byte, 100), Codec: kongproto.RemoteHostCodecH264, Keyframe: true}
+	pframe := kongproto.RemoteHostFrame{Data: make([]byte, 100), Codec: kongproto.RemoteHostCodecH264}
+	v.SendFrame(keyframe)
+	for i := 1; i < remoteHostStreamQueueFrames; i++ {
+		v.SendFrame(pframe)
+	}
+	if got := len(v.q); got != remoteHostStreamQueueFrames {
+		t.Fatalf("queue should be full: %d", got)
+	}
+	// The next P-frame overflows the queue. Every queued frame now precedes a
+	// gap the client cannot repair, so none may stay ahead of the next IDR.
+	v.SendFrame(pframe)
+	v.mu.Lock()
+	got, bytes, waitIDR := len(v.q), v.qBytes, v.waitIDR
+	purged, reqs := v.diag.qPurged, v.diag.kfReqQDrop
+	v.mu.Unlock()
+	if got != 0 || bytes != 0 {
+		t.Fatalf("overflow must purge the queue: len=%d bytes=%d", got, bytes)
+	}
+	if !waitIDR {
+		t.Fatal("overflow must leave the viewer waiting for an IDR")
+	}
+	if purged != remoteHostStreamQueueFrames {
+		t.Fatalf("purged=%d, want %d", purged, remoteHostStreamQueueFrames)
+	}
+	if reqs != 1 {
+		t.Fatalf("keyframe requests=%d, want 1", reqs)
+	}
+	// P-frames stay discarded until the IDR arrives, which then starts a fresh queue.
+	v.SendFrame(pframe)
+	v.SendFrame(keyframe)
+	v.mu.Lock()
+	got, bytes, waitIDR = len(v.q), v.qBytes, v.waitIDR
+	v.mu.Unlock()
+	if got != 1 || bytes != 100 || waitIDR {
+		t.Fatalf("keyframe must lead an empty queue: len=%d bytes=%d wait_idr=%v", got, bytes, waitIDR)
+	}
+	if front := <-v.q; !front.Keyframe {
+		t.Fatal("stale P-frame queued ahead of the keyframe")
+	}
+}
+
+func TestRemoteHostViewerKeyframeRequestDedupe(t *testing.T) {
+	env := newRemoteHostTestEnv(t, true)
+	v := newViewer(env.mgr, "rhs_test", env.localUI(env.mgr))
+	v.requestKeyframe("pli")
+	// A request that lands past the plain rate throttle but before the first IDR
+	// left the queue must still not stack another one.
+	v.mu.Lock()
+	v.lastKeyframeReq = time.Now().Add(-400 * time.Millisecond)
+	v.mu.Unlock()
+	v.requestKeyframe("ws")
+	v.mu.Lock()
+	pli, ws, suppressed, pending := v.diag.kfReqPLI, v.diag.kfReqWS, v.diag.kfReqSuppressed, v.kfPending
+	v.mu.Unlock()
+	if pli != 1 || ws != 0 || suppressed != 1 || !pending {
+		t.Fatalf("pli=%d ws=%d suppressed=%d pending=%v", pli, ws, suppressed, pending)
+	}
+	// Once the keyframe has been sent, a later request is honored again.
+	v.keyframeLeftQueue(kongproto.RemoteHostFrame{Keyframe: true})
+	v.mu.Lock()
+	v.lastKeyframeReq = time.Now().Add(-time.Second)
+	v.mu.Unlock()
+	v.requestKeyframe("ws")
+	v.mu.Lock()
+	ws, suppressed, pending = v.diag.kfReqWS, v.diag.kfReqSuppressed, v.kfPending
+	v.mu.Unlock()
+	if ws != 1 || suppressed != 1 || !pending {
+		t.Fatalf("after send: ws=%d suppressed=%d pending=%v", ws, suppressed, pending)
+	}
+	// An encoder that never answers must not block recovery forever.
+	v.mu.Lock()
+	v.lastKeyframeReq = time.Now().Add(-remoteHostKeyframePendingLimit(0) - time.Second)
+	v.mu.Unlock()
+	v.requestKeyframe("qdrop")
+	v.mu.Lock()
+	qdrop := v.diag.kfReqQDrop
+	v.mu.Unlock()
+	if qdrop != 1 {
+		t.Fatalf("expired pending request must be honored: qdrop=%d", qdrop)
+	}
+}
+
 func TestRemoteHostErrorMapping(t *testing.T) {
 	cases := map[string]int{
 		kongproto.ErrCodePermissionRequired: 403, kongproto.ErrCodePermissionNeedsRestart: 409, kongproto.ErrCodeSessionLimit: 429,

@@ -18,6 +18,7 @@ type fakeRemoteHostBackend struct {
 	windows   []kongproto.RemoteHostWindow
 	captures  int
 	stops     int
+	frames    int
 	inputs    []kongproto.RemoteHostInputEvent
 	keyframes int
 }
@@ -48,11 +49,23 @@ func (f *fakeRemoteHostBackend) Capture(ctx context.Context, _ string, _ kongpro
 		}, nil) {
 			return
 		}
+		// Counted only after runCapture finished processing the frame, so tests
+		// can synchronize on a capture pipeline that is already live.
+		f.mu.Lock()
+		f.frames++
+		f.mu.Unlock()
 		<-ctx.Done()
 		f.mu.Lock()
 		f.stops++
 		f.mu.Unlock()
 	}
+}
+
+// framesYielded reports how many capture pipelines delivered their first frame.
+func (f *fakeRemoteHostBackend) framesYielded() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.frames
 }
 
 func (f *fakeRemoteHostBackend) RequestKeyframe(context.Context, string) error {
