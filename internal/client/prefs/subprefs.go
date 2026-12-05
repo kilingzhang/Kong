@@ -333,11 +333,6 @@ const (
 	MetalHUDLayoutStandard = "standard"
 	// MetalHUDLayoutFPS draws a compact single-row FPS readout.
 	MetalHUDLayoutFPS = "fps"
-
-	MetalHUDScaleMinPercent         = 10
-	MetalHUDScaleMaxPercent         = 100
-	MetalHUDDefaultFPSScalePercent  = 10
-	MetalHUDDefaultFullScalePercent = 24
 )
 
 // NormalizeMetalHUDLayout maps a stored layout onto a supported value.
@@ -346,15 +341,6 @@ func NormalizeMetalHUDLayout(layout string) string {
 		return MetalHUDLayoutFPS
 	}
 	return MetalHUDLayoutStandard
-}
-
-// NormalizeMetalHUDScale keeps an explicit persisted size inside bounds for
-// backwards compatibility with older preference files.
-func NormalizeMetalHUDScale(percent int) int {
-	if percent == 0 {
-		return 0
-	}
-	return min(max(percent, MetalHUDScaleMinPercent), MetalHUDScaleMaxPercent)
 }
 
 //archlint:allow ARCH-STATE flat JSON serialization schema for developer settings
@@ -366,7 +352,6 @@ type DeveloperPreferences struct {
 	LayoutGuides         bool   `json:"layoutGuides,omitempty"`
 	MetalHUD             bool   `json:"metalHUD,omitempty"`
 	MetalHUDLayout       string `json:"metalHUDLayout,omitempty"`
-	MetalHUDScale        int    `json:"metalHUDScale,omitempty"`
 	LastReportedCrashKey string `json:"lastReportedCrashKey,omitempty"`
 }
 
@@ -375,7 +360,6 @@ func (p *DeveloperPreferences) Normalize() {
 		return
 	}
 	p.MetalHUDLayout = NormalizeMetalHUDLayout(p.MetalHUDLayout)
-	p.MetalHUDScale = NormalizeMetalHUDScale(p.MetalHUDScale)
 }
 
 // ComposerProjectSelection holds the engine, model, reasoning effort, and
@@ -494,16 +478,12 @@ type TerminalPreferences struct {
 	FontFamily   string  `json:"fontFamily"`
 	FontSize     float64 `json:"fontSize"`
 	LineHeight   float64 `json:"lineHeight"`
-	CellWidth    float64 `json:"cellWidth"`
-	FontThicken  bool    `json:"fontThicken"`
 	CursorStyle  string  `json:"cursorStyle"`
 	CursorBlink  bool    `json:"cursorBlink"`
 	OptionAsAlt  bool    `json:"optionAsAlt"`
 	CopyOnSelect bool    `json:"copyOnSelect"`
 	RightClick   string  `json:"rightClick"`
 	ScrollbackMB float64 `json:"scrollbackMB"`
-	ScrollSpeed  float64 `json:"scrollSpeed"`
-	MinContrast  float64 `json:"minContrast"`
 }
 
 func DefaultTerminalPreferences() TerminalPreferences {
@@ -512,13 +492,10 @@ func DefaultTerminalPreferences() TerminalPreferences {
 		ExitBehavior: "keep",
 		FontSize:     13,
 		LineHeight:   1.15,
-		CellWidth:    1.0,
 		CursorStyle:  "block",
 		CursorBlink:  true,
 		RightClick:   "menu",
 		ScrollbackMB: 10,
-		ScrollSpeed:  1.0,
-		MinContrast:  1.0,
 	}
 }
 
@@ -553,10 +530,6 @@ func (p *TerminalPreferences) Normalize() {
 		p.LineHeight = 1.15
 	}
 	p.LineHeight = max(0.9, min(2.0, p.LineHeight))
-	if p.CellWidth <= 0 {
-		p.CellWidth = 1.0
-	}
-	p.CellWidth = max(0.7, min(1.5, p.CellWidth))
 	switch strings.ToLower(strings.TrimSpace(p.CursorStyle)) {
 	case "bar":
 		p.CursorStyle = "bar"
@@ -577,14 +550,6 @@ func (p *TerminalPreferences) Normalize() {
 		p.ScrollbackMB = 10
 	}
 	p.ScrollbackMB = max(1, min(256, p.ScrollbackMB))
-	if p.ScrollSpeed <= 0 {
-		p.ScrollSpeed = 1.0
-	}
-	p.ScrollSpeed = max(0.25, min(4.0, p.ScrollSpeed))
-	if p.MinContrast <= 0 {
-		p.MinContrast = 1.0
-	}
-	p.MinContrast = max(1.0, min(21.0, p.MinContrast))
 }
 
 type IntegrationPreferences struct {

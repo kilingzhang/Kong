@@ -58,15 +58,31 @@ func (r *Controller) applySessionResidencyTier(st *remoteDesktopState) {
 	hadTier := st.residency.tierApplied
 	tier := r.desiredSessionResidencyTier(st)
 	st.residency.tier = tier
+	st.syncTelemetryFlags()
 	maxFPS, maxBps, scale := r.effectiveLimitsForTier(tier)
-	r.syncSessionAudioAndVisibility(st, tier)
+	becameVisible := r.syncSessionAudioAndVisibility(st, tier)
 
 	sameLimits := hadTier &&
 		st.residency.appliedTier == tier &&
 		st.residency.appliedFPS == maxFPS &&
 		st.residency.appliedBps == maxBps &&
 		st.residency.appliedScale == scale
-	if sameLimits || st.stream == nil {
+	if st.stream == nil {
+		if becameVisible && st.apple != nil && st.apple.session != nil && st.apple.hpStatus.Active {
+			sess := st.apple.session
+			go sess.RequestHPKeyframe()
+		}
+		return
+	}
+	if sameLimits {
+		if becameVisible {
+			stream := st.stream
+			go func() {
+				_ = stream.RequestKeyframe()
+				_ = stream.RequestKeyframeReliable()
+				_ = stream.ProbeLiveness()
+			}()
+		}
 		return
 	}
 	st.residency.appliedTier = tier
@@ -76,36 +92,57 @@ func (r *Controller) applySessionResidencyTier(st *remoteDesktopState) {
 	st.residency.tierApplied = true
 
 	stream := st.stream
-	wantKeyframe := tier == rdTierActive && hadTier && prevTier != rdTierActive
+	wantKeyframe := becameVisible || (tier == rdTierActive && hadTier && prevTier != rdTierActive)
 	go func() {
-		_ = stream.SetStreamLimits(maxFPS, maxBps, scale)
+		if err := stream.SetStreamLimits(maxFPS, maxBps, scale); err != nil {
+			if !errors.Is(err, kongrpc.ErrRemoteHostStreamEnded) {
+				stream.AbortStalled(err)
+			}
+			return
+		}
 		if wantKeyframe {
 			_ = stream.RequestKeyframe()
+			_ = stream.RequestKeyframeReliable()
+			_ = stream.ProbeLiveness()
 		}
 	}()
 }
 
-func (r *Controller) syncSessionAudioAndVisibility(st *remoteDesktopState, tier rdResidencyTier) {
-	if st == nil || st.svc == nil {
-		return
+func (r *Controller) syncSessionAudioAndVisibility(st *remoteDesktopState, tier rdResidencyTier) bool {
+	if st == nil {
+		return false
 	}
 	wantVisible := tier == rdTierActive || st.appLib.miniMonitor.active || st.appShot.pipActive
+	if st.stream != nil {
+		st.stream.SetBackground(!wantVisible)
+	}
+	if st.svc == nil {
+		return false
+	}
+	becameVisible := false
 	if st.decoder.svcVisible != wantVisible {
 		if err := st.svc.SetVisible(wantVisible); err == nil {
+			becameVisible = !st.decoder.svcVisible && wantVisible
 			st.decoder.svcVisible = wantVisible
 		}
 	}
 	wantAudio := st.avDisplay.audioEnabled && st.phase == remoteDesktopStreaming &&
-		(tier != rdTierBackground || r.host.KeepBackgroundFullFPS())
+		(tier != rdTierBackground || r.host.KeepBackgroundFullFPS()) &&
+		(!st.isAppleShare() || st.appleShareSupportsAudio())
 	_ = st.svc.SetAudioEnabled(wantAudio)
+	return becameVisible
 }
 
 func (r *Controller) restoreSessionVisibility(st *remoteDesktopState) {
 	if st == nil || !st.open {
 		return
 	}
+	wasOccluded := st.residency.occluded || st.appShot.occluded
 	st.setParked(rdParkNone)
-	st.residency.occluded = false
+	st.clearOcclusion()
+	if wasOccluded {
+		r.recordRDOcclusionChanged(false, "restore_visibility", r.desiredSessionResidencyTier(st).String())
+	}
 	st.softKB.pausedAt = time.Time{}
 	st.softKB.pausedForBackground = false
 	if st.connMeta.embeddedRPBlockID != "" {
@@ -119,6 +156,9 @@ func (r *Controller) restoreSessionVisibility(st *remoteDesktopState) {
 		r.bindRemoteDesktopLifecycle()
 	}
 	r.applySessionResidencyTier(st)
+	if r.isActiveSession(st) && st.leaseID == "" && r.remoteDesktopCanAutoAcquire(st) && !st.leaseInput.acquiringLease && !st.busy {
+		r.remoteDesktopAcquireControl()
+	}
 	r.syncRemoteDesktopNativeInteraction()
 	r.NotifyNetworkOrHostReady(st.hostID)
 	r.host.InvalidateAllWindows()
@@ -164,6 +204,11 @@ func curSessionID(st *remoteDesktopState) string {
 // Returns true when the native close event should be prevented (window hidden or PiP entered).
 func (r *Controller) HandleDedicatedWindowCloseRequest() bool {
 	if r == nil {
+		return false
+	}
+	if r.host.AppQuitting() {
+		// The app is quitting or relaunching: the session ends with it
+		// instead of being parked in a process that is going away.
 		return false
 	}
 	st := r.remoteDesktopState()

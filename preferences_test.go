@@ -37,7 +37,7 @@ func TestPreferencesPersistAcrossApplicationInstances(t *testing.T) {
 	a.material = 0
 	a.density = 1
 	a.motion = 2
-	a.prefs.Interface.Layout = 2
+	a.prefs.Interface.UIScale = 115
 	a.prefs.Interface.Scheme = 2
 	a.prefs.Notifications.Position = 0
 	a.prefs.Themes.LightID = "lilac-study"
@@ -50,7 +50,7 @@ func TestPreferencesPersistAcrossApplicationInstances(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.setTestGateway(gw)
-	if b.material != 0 || b.density != 1 || b.motion != 2 || b.prefs.Interface.Layout != 2 || b.prefs.Interface.Scheme != 2 || b.prefs.Notifications.Position != 0 {
+	if b.material != 0 || b.density != 1 || b.motion != 2 || b.prefs.Interface.UIScale != 115 || b.prefs.Interface.Scheme != 2 || b.prefs.Notifications.Position != 0 {
 		t.Fatal("device-local settings were not restored from client-preferences.json")
 	}
 	if _, err := os.Stat(gateway.ClientPreferencesPath()); err != nil {
@@ -81,27 +81,9 @@ func TestInterfaceChoicesHaveVisibleEffects(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	dark := false
 	tt := testpreview.NewTester(t, func(c *ui.Context) { a.view(c); dark = c.Theme().Dark }, 1100, 760)
-	a.prefs.Interface.Layout = 0
 	tt.Frame()
-	if _, ok := tt.Find("Settings…"); !ok {
-		t.Fatal("top toolbar missing")
-	}
-	a.prefs.Interface.Layout = 2
-	tt.Frame()
-	if searchIn, ok := tt.Find("Search Sessions"); !ok || searchIn.X < 600 {
-		t.Fatalf("right sidebar Search input not placed at right: ok=%v bounds=%+v", ok, searchIn)
-	}
-	var sidebarNewBtn ui.AccessInfo
-	foundSidebarNew := false
-	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleButton && info.Name == a.msg().SidebarNewChat() && info.Bounds.X > 800 {
-			sidebarNewBtn = info
-			foundSidebarNew = true
-			break
-		}
-	}
-	if !foundSidebarNew || sidebarNewBtn.Bounds.X <= 800 {
-		t.Fatalf("right sidebar New chat button not placed at right: found=%v bounds=%+v", foundSidebarNew, sidebarNewBtn.Bounds)
+	if searchIn, ok := tt.Find("Search Sessions"); !ok || searchIn.X >= 400 {
+		t.Fatalf("left sidebar Search input not placed at left: ok=%v bounds=%+v", ok, searchIn)
 	}
 	a.prefs.Interface.Scheme = 2
 	tt.Frame()
@@ -109,9 +91,7 @@ func TestInterfaceChoicesHaveVisibleEffects(t *testing.T) {
 		t.Fatal("dark appearance not applied")
 	}
 	a.prefs.Interface.Scheme = 1
-	a.prefs.Interface.HighlightActive = true
 	tt.Frame()
-
 }
 
 func TestTerminalPreferencesPreserveWindowsShellModesAndRemotePathHelpers(t *testing.T) {
@@ -258,7 +238,7 @@ func TestLegacyDeviceSettingsAdoptOnceFromServerSnapshot(t *testing.T) {
 		"notifications": {"position": 2},
 		"shortcuts": {"recorded": {"client.sidebar.toggle": "cmd+shift+k"}},
 		"updates": {"channel": "beta"},
-		"terminal": {"scroll_speed": 2},
+		"terminal": {"scrollback_mb": 64},
 		"developer": {"minimal_stream": true},
 		"remote_desktop": {"max_fps": 120},
 		"composer": {"last_project_id": "proj-legacy"}
@@ -276,7 +256,7 @@ func TestLegacyDeviceSettingsAdoptOnceFromServerSnapshot(t *testing.T) {
 
 	if a.prefs.Interface.SidebarWidth != 311 || a.sidebarWidth != 311 || a.prefs.Notifications.Position != 2 ||
 		a.prefs.Shortcuts.Recorded["client.sidebar.toggle"] != "cmd+shift+k" ||
-		a.prefs.Updates.Channel != "beta" || a.prefs.Terminal.ScrollSpeed != 2 ||
+		a.prefs.Updates.Channel != "beta" || a.prefs.Terminal.ScrollbackMB != 64 ||
 		!a.prefs.Developer.MinimalStream || a.prefs.RemoteDesktop.MaxFPS != 120 ||
 		a.prefs.Composer.LastProjectID != "proj-legacy" {
 		t.Fatalf("legacy device settings not adopted: iface=%+v notifications=%+v shortcuts=%+v updates=%+v terminal=%+v developer=%+v rd=%+v composer=%+v",

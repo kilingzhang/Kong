@@ -1540,9 +1540,6 @@ func TestRightPanelTopBarAlignsWithSidebarAndChatHeader(t *testing.T) {
 		writeRender(t, dir, "right-panel-topbar-alignment.png", tt)
 	}
 	checkAlignment(44, "bar44")
-
-	a.prefs.Interface.HeaderBehavior = "Show on hover"
-	checkAlignment(defaultTitleBarHeight, "hover-header-bar36")
 }
 
 func TestPromoteSideChatMovesToMainPaneAndSidebar(t *testing.T) {

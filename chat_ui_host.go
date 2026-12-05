@@ -130,6 +130,9 @@ func (h *chatHost) RefreshClaudeStatusForServerAsync(serverID string, force bool
 func (h *chatHost) RunClaudeRPCForServer(serverID, method string, payload any, timeout time.Duration) {
 	h.a.settingsCtrl().RunClaudeRPCForServer(serverID, method, payload, timeout)
 }
+func (h *chatHost) RunCodexAuthRPCForServer(serverID, method string, payload any, timeout time.Duration) {
+	h.a.settingsCtrl().RunCodexAuthRPCForServer(serverID, method, payload, timeout)
+}
 func (h *chatHost) AntigravitySlashCommandsForServer(serverID string) []string {
 	return h.a.settingsCtrl().AntigravitySlashCommandsForServer(serverID)
 }
@@ -154,8 +157,10 @@ func (h *chatHost) CurrentCodexBinaryState() agentproto.ProviderBinaryState {
 func (h *chatHost) InstallCodexBinaryAsync(reinstall bool) {
 	h.a.settingsCtrl().InstallCodexBinaryAsync(reinstall)
 }
-func (h *chatHost) CancelCodexBinaryInstallAsync() { h.a.settingsCtrl().CancelCodexBinaryInstallAsync() }
-func (h *chatHost) RunOnCodexBinaryMain(fn func())  { h.a.settingsCtrl().RunOnCodexBinaryMain(fn) }
+func (h *chatHost) CancelCodexBinaryInstallAsync() {
+	h.a.settingsCtrl().CancelCodexBinaryInstallAsync()
+}
+func (h *chatHost) RunOnCodexBinaryMain(fn func()) { h.a.settingsCtrl().RunOnCodexBinaryMain(fn) }
 func (h *chatHost) RefreshIntegrationsRuntimesAsync() {
 	h.a.settingsCtrl().RefreshIntegrationsRuntimesAsync()
 }
@@ -289,7 +294,9 @@ func (h *chatHost) SelectionTranslationTargetNode(blk *kit.UIBlock, pv *chat.Pan
 }
 
 // Explorer bridge
-func (h *chatHost) DestroyFilePreviewPane(blockID string) { h.a.explorer().DestroyFilePreviewPane(blockID) }
+func (h *chatHost) DestroyFilePreviewPane(blockID string) {
+	h.a.explorer().DestroyFilePreviewPane(blockID)
+}
 func (h *chatHost) OpenFilePreviewFromBlock(sourceBlockID, projectRoot string, target kit.FilePreviewTarget) {
 	h.a.explorer().OpenFilePreviewFromBlock(sourceBlockID, projectRoot, target)
 }
@@ -324,7 +331,9 @@ func (h *chatHost) RenderChatHostOfflineStrip(c *ui.Context, opts chat.ChatHostO
 func (h *chatHost) OpenRemoteFolderPicker(serverID string, onPick func(chosenSID, chosenPath string)) {
 	h.a.subsystems.devices.OpenRemoteFolderPicker(serverID, onPick)
 }
-func (h *chatHost) PairRemoteHostFromInput(raw string) { h.a.subsystems.devices.PairRemoteHostFromInput(raw) }
+func (h *chatHost) PairRemoteHostFromInput(raw string) {
+	h.a.subsystems.devices.PairRemoteHostFromInput(raw)
+}
 func (h *chatHost) AddRemoteProjectForBlock(serverID, remotePath, bindBlockID string) {
 	h.a.addRemoteProjectForBlock(serverID, remotePath, bindBlockID)
 }
@@ -350,16 +359,18 @@ func (h *chatHost) ClearAgentWorkingActivity(sessionID string) {
 func (h *chatHost) NotifyAgentTurnStarted(sessionID, workingTitle string) bool {
 	return h.a.shell().NotifyAgentTurnStarted(sessionID, workingTitle)
 }
-func (h *chatHost) MaybeApplyUpdateWhenIdle()             { h.a.shell().MaybeApplyUpdateWhenIdle() }
-func (h *chatHost) MaybeAdvanceServerUpdate()             { h.a.shell().MaybeAdvanceServerUpdate() }
-func (h *chatHost) QueueToast(kind, title, body string)   { h.a.shell().QueueToast(kind, title, body) }
-func (h *chatHost) ActionBlockedToast(title, reason string) { h.a.shell().ActionBlockedToast(title, reason) }
-func (h *chatHost) QueueErrorToast(err error)             { h.a.shell().QueueErrorToast(err) }
+func (h *chatHost) MaybeApplyUpdateWhenIdle()           { h.a.shell().MaybeApplyUpdateWhenIdle() }
+func (h *chatHost) MaybeAdvanceServerUpdate()           { h.a.shell().MaybeAdvanceServerUpdate() }
+func (h *chatHost) QueueToast(kind, title, body string) { h.a.shell().QueueToast(kind, title, body) }
+func (h *chatHost) ActionBlockedToast(title, reason string) {
+	h.a.shell().ActionBlockedToast(title, reason)
+}
+func (h *chatHost) QueueErrorToast(err error) { h.a.shell().QueueErrorToast(err) }
 func (h *chatHost) QueueToastID(id, kind, title, body string, timeout time.Duration) {
 	h.a.shell().QueueToastID(id, kind, title, body, timeout)
 }
-func (h *chatHost) QueueToastSpec(t ui.Toast) { h.a.shell().QueueToastSpec(t) }
-func (h *chatHost) CloseToastID(id string)    { h.a.shell().CloseToastID(id) }
-func (h *chatHost) CreationModeEnabled() bool          { return h.a.creationModeEnabled() }
-func (h *chatHost) CreationVirtualProjectID() string   { return creationui.VirtualProjectID }
-func (h *chatHost) OpenCreationSession(forceNew bool)  { h.a.creation.OpenSession(forceNew) }
+func (h *chatHost) QueueToastSpec(t ui.Toast)         { h.a.shell().QueueToastSpec(t) }
+func (h *chatHost) CloseToastID(id string)            { h.a.shell().CloseToastID(id) }
+func (h *chatHost) CreationModeEnabled() bool         { return h.a.creationModeEnabled() }
+func (h *chatHost) CreationVirtualProjectID() string  { return creationui.VirtualProjectID }
+func (h *chatHost) OpenCreationSession(forceNew bool) { h.a.creation.OpenSession(forceNew) }

@@ -202,18 +202,7 @@ func TestMobileTerminalRowMetricsFitsEmoji(t *testing.T) {
 }
 
 func TestColorHelpersAndShellTheme(t *testing.T) {
-	fh := newFakeHost()
-	ctrl := New(fh)
-	fh.ifacePrefs.ShellTheme = "Dark"
-	if !ctrl.ResolvedShellDark(false) {
-		t.Fatal("expected ShellTheme=Dark to override light window")
-	}
-	fh.ifacePrefs.ShellTheme = "Light"
-	if ctrl.ResolvedShellDark(true) {
-		t.Fatal("expected ShellTheme=Light to override dark window")
-	}
-
-	f := FontFromConfig(prefs.TerminalPreferences{FontFamily: "  Menlo  ", FontSize: 0, LineHeight: 0, CellWidth: 0})
+	f := FontFromConfig(prefs.TerminalPreferences{FontFamily: "  Menlo  ", FontSize: 0, LineHeight: 0})
 	if f.Family != "Menlo" || f.Size != 13 || f.LineHeight != 1.15 || f.CellWidth != 1.0 {
 		t.Fatalf("unexpected default font normalization: %+v", f)
 	}

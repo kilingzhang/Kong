@@ -17,7 +17,7 @@ func TestDevicePreferencesRoundTripIsPrivateAndDeviceScoped(t *testing.T) {
 	d.Notifications.Position = 2
 	d.Shortcuts.Recorded = map[string]string{"client.sidebar.toggle": "cmd+shift+k"}
 	d.Updates.Channel = "beta"
-	d.Terminal.ScrollSpeed = 2.5
+	d.Terminal.ScrollbackMB = 64
 	d.Developer.MetalHUD = true
 	d.RemoteDesktop.MaxFPS = 120
 	d.Composer.LastProjectID = "proj-1"
@@ -42,7 +42,7 @@ func TestDevicePreferencesRoundTripIsPrivateAndDeviceScoped(t *testing.T) {
 	}
 	if got.Interface.SidebarWidth != 301 || got.Interface.ShowOnLaunch ||
 		got.Notifications.Position != 2 || got.Shortcuts.Recorded["client.sidebar.toggle"] != "cmd+shift+k" ||
-		got.Updates.Channel != "beta" || got.Terminal.ScrollSpeed != 2.5 ||
+		got.Updates.Channel != "beta" || got.Terminal.ScrollbackMB != 64 ||
 		!got.Developer.MetalHUD || got.RemoteDesktop.MaxFPS != 120 || got.Composer.LastProjectID != "proj-1" {
 		t.Fatalf("device preferences round trip mismatch: %+v", got)
 	}

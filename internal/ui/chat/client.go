@@ -81,6 +81,7 @@ type AgentMdOptsKey struct {
 	ProjectRoot     string
 	remoteFS        bool
 	compactViewport bool
+	userBubble      bool
 	textColor       ui.Color
 	mutedColor      ui.Color
 	accentColor     ui.Color
@@ -146,6 +147,8 @@ type PaneView struct {
 	WtPicker                 paneWorktreePickerState
 	MdLayout                 paneMarkdownLayoutCache
 	Citations                paneCitationState
+	ComposerChips            paneComposerChipState
+	ComposerTyping           paneComposerTypingState
 }
 
 type AgentGitBranchEntry struct {

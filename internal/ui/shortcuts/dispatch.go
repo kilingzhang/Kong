@@ -48,7 +48,6 @@ type Controller struct {
 	cacheGen           uint64
 	snapRecorded       map[string]string
 	snapOrder          []string
-	snapFileBindings   []prefs.ShortcutBinding
 	compiledSpecs      []compiledSpec
 	compiledExtraCmdEq bool
 	ctxCaches          []*ContextCache
@@ -104,6 +103,12 @@ func (s *Controller) executeClientControl(id string) (bool, bool) {
 		s.host.TriggerNewSession()
 	case "session.pin":
 		return s.host.ToggleActiveOrSelectedPin(), true
+	case "session.settle":
+		return s.host.SettleActiveOrSelectedSession(), true
+	case "session.next_attention":
+		return s.host.JumpNextAttentionSession(), true
+	case "session.decision_deck":
+		return s.host.ToggleDecisionDeck(), true
 	case "session.switch":
 		s.host.ToggleQuickPalette(false)
 	case "client.palette.toggle":
@@ -127,10 +132,6 @@ func (s *Controller) executeClientControl(id string) (bool, bool) {
 			return false, true
 		}
 		return PerformWindowAction(id, target), true
-	case "client.tab_style.toggle":
-		p.Interface.Layout = (p.Interface.Layout + 1) % 3
-		s.host.PreferencesChanged()
-		s.SyncMenu()
 	case "client.screensaver":
 		s.host.ToggleScreensaver()
 	case "client.layout_guides.toggle":
@@ -143,8 +144,6 @@ func (s *Controller) executeClientControl(id string) (bool, bool) {
 		s.host.AcceptUpdateWhenIdle(mygo.FocusedWindow())
 	case "client.update.status":
 		s.host.ShowUpdateStatus()
-	case "client.update.set_automation", "client.update.set_channel":
-		s.host.OpenUpdateSettings()
 	case "client.creation.open":
 		if runtime.GOOS != "darwin" {
 			return false, true
@@ -285,7 +284,7 @@ func (s *Controller) matchesPrefs(p *prefs.ShortcutPreferences) bool {
 			return false
 		}
 	}
-	return slices.Equal(s.snapOrder, p.Order) && slices.Equal(s.snapFileBindings, p.FileBindings)
+	return slices.Equal(s.snapOrder, p.Order)
 }
 
 // EnsureCompiled rebuilds the cached shortcut specs whenever shortcut preferences changed.
@@ -306,7 +305,6 @@ func (s *Controller) EnsureCompiled() {
 		}
 	}
 	s.snapOrder = append(s.snapOrder[:0], sp.Order...)
-	s.snapFileBindings = append(s.snapFileBindings[:0], sp.FileBindings...)
 	s.compiledSpecs = s.compiledSpecs[:0]
 	for _, action := range Actions {
 		id := action.ID

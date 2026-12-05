@@ -45,7 +45,6 @@ type BlockView struct {
 	UnreadBell   bool
 	lastBellSeq  uint64
 	PendingFocus bool
-	hoverFocused bool
 	exitApplied  bool
 	Staging      InputFindState
 	chrome       appliedChromeState
@@ -194,13 +193,12 @@ func (c *Controller) BlurAllViews(ctx *ui.Context) bool {
 	views := make([]*BlockView, 0, len(c.views))
 	for _, v := range c.views {
 		if v != nil {
-			if v.Staging.focusBind || v.Staging.wantShowKB || v.PendingFocus || v.hoverFocused {
+			if v.Staging.focusBind || v.Staging.wantShowKB || v.PendingFocus {
 				changed = true
 			}
 			v.Staging.focusBind = false
 			v.Staging.wantShowKB = false
 			v.PendingFocus = false
-			v.hoverFocused = false
 			views = append(views, v)
 		}
 	}
@@ -255,7 +253,6 @@ func (c *Controller) DetachView(blockID string) {
 	if v != nil {
 		v.attachGen = c.nextGen
 		v.Attaching = false
-		v.hoverFocused = false
 		v.Staging.SurfaceSized = false
 		term = v.Term
 		conn = v.Conn

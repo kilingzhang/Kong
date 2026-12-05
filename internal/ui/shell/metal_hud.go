@@ -70,16 +70,13 @@ func WithMetalHUDLaunchEnv(env []string, _ bool) []string {
 }
 
 // MetalHUDTopOffset positions the performance HUD below the window chrome and secondary action bar.
-func MetalHUDTopOffset(titleBarH, paneHeaderH float32, hasTopTabBar bool) float32 {
+func MetalHUDTopOffset(titleBarH, paneHeaderH float32) float32 {
 	const (
 		topSpacer  = float32(10)
 		subBarH    = float32(36)
 		breathingY = float32(10)
 	)
 	base := max(titleBarH, topSpacer+paneHeaderH)
-	if hasTopTabBar {
-		base += 44
-	}
 	return base + subBarH + breathingY
 }
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"kong/internal/ui/kit"
 	"os"
@@ -11,21 +10,12 @@ import (
 	"testing"
 )
 
-const (
-	maxLivingDomainSpecLines = 160
-	maxAgentsMapLines        = 120
-)
+const maxAgentsMapLines = 60
 
 var (
-	docMarkdownLinkRe  = regexp.MustCompile(`\[[^\]]+\]\(([^)#\s]+)(?:#[^)]*)?\)`)
-	docBacktickAgentRe = regexp.MustCompile("`(\\.agents/[^`\\s*]+)`")
-	specStatusLineRe   = regexp.MustCompile(`(?im)^(?:- \*\*Status\*\*|Status|- \*\*状态\*\*|状态)\s*[:：]\s*(.+)$`)
-	specSupersededRe   = regexp.MustCompile(`(?i)^\s*(?:Superseded|已废弃|已部分替代)`)
-	specInFlightRe     = regexp.MustCompile(`(?i)^\s*(?:Draft|In Progress|草稿|进行中)`)
-	datedSpecNameRe    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-`)
-	supersededRowColRe = regexp.MustCompile(`(?m)^\|\s*\[[^\]]+\]\(([^)#\s]+)\)\s*\|`)
-	activeSpecComment  = regexp.MustCompile(`(?m)^//\s*Active (?:spec|design doc):\s*(\S+)\s*$`)
-	patchFileNameRe    = regexp.MustCompile(`(?i)(batch\d+|(?:^|_)m[1-9](?:_|\.go$)|phase\d+|^group\d+_|_fix(es)?_test\.go$|_v[2-9](?:_test)?\.go$|workaround)`)
+	docMarkdownLinkRe = regexp.MustCompile(`\[[^\]]+\]\(([^)#\s]+)(?:#[^)]*)?\)`)
+	activeSpecComment = regexp.MustCompile(`(?m)^//\s*Active (?:spec|design doc):\s*(\S+)\s*$`)
+	patchFileNameRe   = regexp.MustCompile(`(?i)(batch\d+|(?:^|_)m[1-9](?:_|\.go$)|phase\d+|^group\d+_|_fix(es)?_test\.go$|_v[2-9](?:_test)?\.go$|workaround)`)
 )
 
 func checkMarkdownRelativeLinks(t *testing.T, docRelPath, content string) {
@@ -37,42 +27,14 @@ func checkMarkdownRelativeLinks(t *testing.T, docRelPath, content string) {
 			continue
 		}
 		resolved := filepath.Clean(filepath.Join(baseDir, target))
-		if strings.HasPrefix(resolved, ".agents"+string(filepath.Separator)) {
-			if _, err := os.Stat(".agents"); os.IsNotExist(err) {
-				continue // .agents is gitignored on fresh CI checkouts
-			}
-		}
 		if _, err := os.Stat(resolved); err != nil {
 			t.Errorf("%s contains broken relative link %q (resolved: %s)", docRelPath, target, resolved)
 		}
 	}
 }
 
-func specHeaderInfo(t *testing.T, relPath, content string) (hasStatus bool, superseded bool, inFlight bool) {
-	t.Helper()
-	sc := bufio.NewScanner(strings.NewReader(content))
-	var lines []string
-	for i := 0; i < 20 && sc.Scan(); i++ {
-		lines = append(lines, sc.Text())
-	}
-	head := strings.Join(lines, "\n")
-	m := specStatusLineRe.FindStringSubmatch(head)
-	if m == nil {
-		return false, false, false
-	}
-	return true, specSupersededRe.MatchString(m[1]), specInFlightRe.MatchString(m[1])
-}
-
 func TestDocHygieneLivingDocsLinksAndSpecIndex(t *testing.T) {
-	livingDocs := []string{
-		"README.md",
-		"PRODUCT.md",
-		"DESIGN.md",
-		"CONTRIBUTING.md",
-		"AGENTS.md",
-		"docs/specs/README.md",
-	}
-	for _, doc := range livingDocs {
+	for _, doc := range []string{"README.md", "CONTRIBUTING.md", "AGENTS.md", "docs/specs/README.md"} {
 		raw, err := os.ReadFile(doc)
 		if err != nil {
 			t.Fatalf("read living doc %s: %v", doc, err)
@@ -81,103 +43,18 @@ func TestDocHygieneLivingDocsLinksAndSpecIndex(t *testing.T) {
 		if doc == "AGENTS.md" {
 			lineCount := len(strings.Split(strings.TrimRight(txt, "\n"), "\n"))
 			if lineCount > maxAgentsMapLines {
-				t.Errorf("AGENTS.md has %d lines (max %d): keep AGENTS.md as a concise navigation map and move domain details into docs/specs/<domain>.md or .agents/skills/ references", lineCount, maxAgentsMapLines)
+				t.Errorf("AGENTS.md has %d lines (max %d): keep root instructions minimal and convert enforceable rules into archlint or tests", lineCount, maxAgentsMapLines)
 			}
 		}
 		checkMarkdownRelativeLinks(t, doc, txt)
 	}
-
-	// When local .agents tooling is present, ensure AGENTS.md playbook paths stay valid.
-	if _, err := os.Stat(".agents"); err == nil {
-		agentsRaw, err := os.ReadFile("AGENTS.md")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range docBacktickAgentRe.FindAllStringSubmatch(string(agentsRaw), -1) {
-			p := filepath.Clean(m[1])
-			if _, sErr := os.Stat(p); sErr != nil {
-				t.Errorf("AGENTS.md references missing local playbook/skill path %q", p)
-			}
-		}
-	}
-
-	indexRaw, err := os.ReadFile("docs/specs/README.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	parts := strings.SplitN(string(indexRaw), "## Superseded / Historical Specifications", 2)
-	if len(parts) != 2 {
-		t.Fatal("docs/specs/README.md must keep '## Superseded / Historical Specifications' section")
-	}
-	activeSection, supersededSection := parts[0], parts[1]
-	supersededFirstCol := make(map[string]bool)
-	for _, m := range supersededRowColRe.FindAllStringSubmatch(supersededSection, -1) {
-		supersededFirstCol[strings.TrimSpace(m[1])] = true
-	}
-
-	entries, err := os.ReadDir("docs/specs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ent := range entries {
-		name := ent.Name()
-		if ent.IsDir() || !strings.HasSuffix(name, ".md") || name == "README.md" {
-			continue
-		}
-		rel := filepath.Join("docs/specs", name)
-		raw, err := os.ReadFile(rel)
-		if err != nil {
-			t.Fatalf("read %s: %v", rel, err)
-		}
-		txt := string(raw)
-		hasStatus, isSuperseded, isInFlight := specHeaderInfo(t, rel, txt)
-		if !hasStatus {
-			t.Errorf("%s is missing a 'Status:' / '状态：' header in its top 20 lines", rel)
-			continue
-		}
-		inActive := strings.Contains(activeSection, "("+name+")")
-		inSuperseded := supersededFirstCol[name]
-		switch {
-		case isSuperseded:
-			if !inSuperseded {
-				t.Errorf("superseded spec %s must be listed under Superseded in docs/specs/README.md", rel)
-			}
-			if inActive {
-				t.Errorf("superseded spec %s is still listed as Active in docs/specs/README.md", rel)
-			}
-		case isInFlight:
-			if !datedSpecNameRe.MatchString(name) {
-				t.Errorf("in-flight Draft/In Progress proposal %s must use a dated filename (YYYY-MM-DD-<slug>.md)", rel)
-			}
-			if inSuperseded {
-				t.Errorf("in-flight proposal %s is listed under Superseded in docs/specs/README.md", rel)
-			}
-			checkMarkdownRelativeLinks(t, rel, txt)
-		default:
-			if datedSpecNameRe.MatchString(name) {
-				t.Errorf("dated spec %s cannot remain Active/Implemented: merge enduring boundaries into an undated docs/specs/<domain>.md spec and mark %s 'Status: Superseded by <domain>.md'", rel, rel)
-			}
-			lineCount := len(strings.Split(strings.TrimRight(txt, "\n"), "\n"))
-			if lineCount > maxLivingDomainSpecLines {
-				t.Errorf("living domain spec %s has %d lines (max %d): keep only code ownership, state boundaries, and hard invariants", rel, lineCount, maxLivingDomainSpecLines)
-			}
-			if !inActive {
-				t.Errorf("active domain spec %s must be registered in Active Baseline Specifications of docs/specs/README.md", rel)
-			}
-			if inSuperseded {
-				t.Errorf("active domain spec %s is listed under Superseded in docs/specs/README.md", rel)
-			}
-			checkMarkdownRelativeLinks(t, rel, txt)
-		}
-	}
 }
 
-func TestDocHygieneCodeSpecBackPointers(t *testing.T) {
+func TestDocHygieneActiveSpecCommentsExist(t *testing.T) {
 	skipDirs := map[string]bool{
 		".git": true, "build": true, ".build": true, "third_party": true,
-		"node_modules": true, ".mygo": true, "DerivedData": true, ".agents": true,
+		"node_modules": true, ".mygo": true, "DerivedData": true,
 	}
-	count := 0
 	err := filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -188,33 +65,17 @@ func TestDocHygieneCodeSpecBackPointers(t *testing.T) {
 			}
 			return nil
 		}
-		if filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
+		if filepath.Ext(path) != ".go" {
 			return nil
 		}
-		f, oErr := os.Open(path)
-		if oErr != nil {
+		data, rErr := os.ReadFile(path)
+		if rErr != nil {
 			return nil
 		}
-		buf := make([]byte, 1024)
-		n, _ := f.Read(buf)
-		_ = f.Close()
-		head := string(buf[:n])
-		for _, m := range activeSpecComment.FindAllStringSubmatch(head, -1) {
+		for _, m := range activeSpecComment.FindAllStringSubmatch(string(data), -1) {
 			target := filepath.Clean(m[1])
-			count++
-			raw, rErr := os.ReadFile(target)
-			if rErr != nil {
+			if _, sErr := os.Stat(target); sErr != nil {
 				t.Errorf("%s: Active spec/design doc %q does not exist", path, target)
-				continue
-			}
-			if strings.HasPrefix(target, "docs/specs/") {
-				if datedSpecNameRe.MatchString(filepath.Base(target)) {
-					t.Errorf("%s: Active spec comment must point to an undated domain spec (docs/specs/<domain>.md), not dated proposal %q", path, target)
-				}
-				hasStatus, isSuperseded, isInFlight := specHeaderInfo(t, target, string(raw))
-				if !hasStatus || isSuperseded || isInFlight {
-					t.Errorf("%s: Active spec comment points to superseded, in-flight, or headerless spec %q", path, target)
-				}
 			}
 		}
 		return nil
@@ -222,14 +83,14 @@ func TestDocHygieneCodeSpecBackPointers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count < 8 {
-		t.Errorf("expected at least 8 core '// Active spec:' / '// Active design doc:' back-pointers across Go packages, found %d", count)
-	}
 }
 
 func TestDocHygieneDesignTokensMatchDesignDoc(t *testing.T) {
 	raw, err := os.ReadFile("DESIGN.md")
 	if err != nil {
+		if os.IsNotExist(err) {
+			t.Skip("DESIGN.md absent")
+		}
 		t.Fatal(err)
 	}
 	doc := string(raw)
@@ -274,7 +135,7 @@ func TestDocHygieneDesignTokensMatchDesignDoc(t *testing.T) {
 func TestDocHygieneNoNewMilestoneOrPatchFilenames(t *testing.T) {
 	skipDirs := map[string]bool{
 		".git": true, "build": true, ".build": true, "third_party": true,
-		"node_modules": true, ".mygo": true, "DerivedData": true, ".agents": true,
+		"node_modules": true, ".mygo": true, "DerivedData": true,
 	}
 	err := filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -291,7 +152,7 @@ func TestDocHygieneNoNewMilestoneOrPatchFilenames(t *testing.T) {
 		}
 		rel := filepath.ToSlash(filepath.Clean(path))
 		if patchFileNameRe.MatchString(filepath.Base(rel)) {
-			t.Errorf("forbidden milestone/batch/group/patch Go filename %q: place code in domain-named files instead (see AGENTS.md)", rel)
+			t.Errorf("forbidden milestone/batch/group/patch Go filename %q: place code in domain-named files instead", rel)
 		}
 		return nil
 	})

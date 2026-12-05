@@ -36,12 +36,14 @@ func (f *fakeHost) IsShortcutsSubpageActive() bool           { return f.shortcut
 func (f *fakeHost) OpenSettings()                            {}
 func (f *fakeHost) OpenDiagnosticsSettings()                 {}
 func (f *fakeHost) OpenShortcutsSettings()                   {}
-func (f *fakeHost) OpenUpdateSettings()                      {}
 func (f *fakeHost) ToggleSidebar()                           { f.sidebarToggled++ }
 func (f *fakeHost) FocusSidebarSearch() bool                 { return true }
 func (f *fakeHost) NavigateHistory(_ int) bool               { return true }
 func (f *fakeHost) TriggerNewSession()                       {}
 func (f *fakeHost) ToggleActiveOrSelectedPin() bool          { return true }
+func (f *fakeHost) SettleActiveOrSelectedSession() bool      { return true }
+func (f *fakeHost) JumpNextAttentionSession() bool           { return true }
+func (f *fakeHost) ToggleDecisionDeck() bool                 { return true }
 func (f *fakeHost) ToggleQuickPalette(_ bool)                {}
 func (f *fakeHost) ToggleScreensaver()                       {}
 func (f *fakeHost) ToggleLayoutGuides()                      {}
@@ -87,17 +89,26 @@ func (f *fakeHost) HandleFindShortcut(_ string) bool   { return false }
 
 func TestActionsCatalogAndResolution(t *testing.T) {
 	t.Parallel()
-	if len(Actions) != 127 {
-		t.Fatalf("expected 127 bundled actions, got %d", len(Actions))
+	if len(Actions) != 65 {
+		t.Fatalf("expected 65 bundled actions, got %d", len(Actions))
+	}
+	if !Supported("session.decision_deck") {
+		t.Fatal("expected session.decision_deck supported")
 	}
 	p := prefs.DefaultShortcutPreferences()
 	p.Set("client.settings", "cmd+k")
-	p.Set("client.host.switch", "cmd+k")
-	if Winner(p, "cmd+k") != "client.host.switch" {
+	p.Set("client.sidebar.toggle", "cmd+k")
+	if Winner(p, "cmd+k") != "client.sidebar.toggle" {
 		t.Fatal("Winner precedence mismatch")
 	}
-	if ExecutableWinner(p, "cmd+k") != "client.settings" {
-		t.Fatal("ExecutableWinner masked by unsupported action")
+	if ExecutableWinner(p, "cmd+k") != "client.sidebar.toggle" {
+		t.Fatal("ExecutableWinner precedence mismatch")
+	}
+	p2 := prefs.DefaultShortcutPreferences()
+	p2.Set("client.settings", "cmd+k")
+	p2.Set("client.host.switch", "cmd+k")
+	if Winner(p2, "cmd+k") != "client.settings" || ExecutableWinner(p2, "cmd+k") != "client.settings" {
+		t.Fatal("stale removed action shadowed client.settings")
 	}
 	if got := SortedIn(p, "Toggle Sidebar", "en"); len(got) == 0 {
 		t.Fatal("SortedIn failed to match Toggle Sidebar")

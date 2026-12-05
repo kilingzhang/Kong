@@ -118,6 +118,8 @@ type Service interface {
 	StartPiP() error
 	// DecodeAudio feeds one 48kHz stereo AAC-LC packet into the audio player.
 	DecodeAudio(data []byte, ptsMicros int64) error
+	// DecodeAudioFormat feeds one 48kHz stereo compressed audio packet ("aac_lc" or "aac_eld").
+	DecodeAudioFormat(codec string, data []byte, ptsMicros int64) error
 	// ReadClipboardImage reads PNG image bytes from the local system pasteboard, if any.
 	//mygo:mainthread
 	ReadClipboardImage() ([]byte, error)
@@ -140,6 +142,13 @@ type Service interface {
 	// DecodeReference decodes one superseded frame to keep reference chains
 	// intact without converting or presenting it on the display layer.
 	DecodeReference(data []byte, keyframe bool, ptsMicros int64) error
+	// DecodeStriped decodes an Annex-B HEVC/H.264 horizontal stripe picture
+	// through a shared decoder and composites all stripes into the display canvas.
+	DecodeStriped(frame StripedFrame) error
+	// PresentRGBA uploads a packed 32-bit RGBA framebuffer (width*height*4
+	// bytes) directly to the native display layer for pixel transports such as
+	// Apple Screen Sharing while preserving native input, zoom, and cursor.
+	PresentRGBA(width, height int, rgba []byte, ptsMicros int64) error
 	// SetVisible(false) synchronously blanks the display and resets the stream.
 	//mygo:mainthread
 	SetVisible(visible bool) error
@@ -160,4 +169,18 @@ type Service interface {
 // newest frame.
 type ReferenceDecoder interface {
 	DecodeReference(data []byte, keyframe bool, ptsMicros int64) error
+}
+
+// StripedFrame carries one Annex-B video picture for a horizontal screen stripe
+// decoded through a single shared hardware decoder and composited vertically.
+type StripedFrame struct {
+	Codec        string
+	CanvasWidth  int
+	CanvasHeight int
+	Stripes      int
+	Stripe       int
+	Data         []byte
+	Keyframe     bool
+	Present      bool
+	PTSMicros    int64
 }

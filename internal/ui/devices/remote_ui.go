@@ -78,6 +78,7 @@ func (d *Controller) OpenAddRemoteHostModal() {
 	st.DraftAgentChoice = ""
 	st.DraftCustomSock = ""
 	st.DraftDisabled = false
+	st.AppleShare = RemoteHostAppleShareDraft{Mode: kongproto.RemoteDesktopModeAuto}
 	st.EditorSaving = false
 	st.EditorErr = ""
 	d.ensureRemoteSSHProbeLoaded(true)
@@ -178,6 +179,11 @@ func (d *Controller) OpenEditRemoteHostModal(rec kongproto.HostRecord) {
 	}
 	st.DraftToken = rec.Token
 	st.DraftDisabled = rec.Disabled
+	st.AppleShare = RemoteHostAppleShareDraft{
+		Mode: kongproto.NormalizeRemoteDesktopMode(rec.RemoteDesktopMode),
+		Addr: rec.AppleShareAddr,
+		User: rec.AppleShareUser,
+	}
 	st.EditorSaving = false
 	st.EditorErr = ""
 
@@ -228,22 +234,29 @@ func (d *Controller) SaveRemoteHostDraft() {
 		sshAgentVal = strings.TrimSpace(st.DraftCustomSock)
 	}
 	rec := kongproto.HostRecord{
-		ID:        st.EditingID,
-		Label:     strings.TrimSpace(st.DraftLabel),
-		Endpoints: endpoints,
-		SSHAgent:  sshAgentVal,
-		Token:     strings.TrimSpace(st.DraftToken),
-		Disabled:  st.DraftDisabled,
+		ID:                st.EditingID,
+		Label:             strings.TrimSpace(st.DraftLabel),
+		Endpoints:         endpoints,
+		SSHAgent:          sshAgentVal,
+		Token:             strings.TrimSpace(st.DraftToken),
+		Disabled:          st.DraftDisabled,
+		RemoteDesktopMode: kongproto.NormalizeRemoteDesktopMode(st.AppleShare.Mode),
+		AppleShareAddr:    strings.TrimSpace(st.AppleShare.Addr),
+		AppleShareUser:    strings.TrimSpace(st.AppleShare.User),
 	}
 	if store == nil {
-		if len(rec.Endpoints) == 0 {
+		if len(rec.Endpoints) == 0 && (rec.AppleShareAddr == "" || (rec.RemoteDesktopMode != kongproto.RemoteDesktopModeAppleShare && rec.RemoteDesktopMode != kongproto.RemoteDesktopModeAuto)) {
 			st.EditorErr = d.host.Msg().RemoteMobileInvalidEndpoint()
 			d.host.InvalidateAllWindows()
 			return
 		}
 		gwID := strings.TrimSpace(rec.ID)
 		if gwID == "" {
-			gwID = "manual:" + strings.TrimSpace(rec.Endpoints[0])
+			if len(rec.Endpoints) > 0 {
+				gwID = "manual:" + strings.TrimSpace(rec.Endpoints[0])
+			} else {
+				gwID = "manual:appleshare:" + rec.AppleShareAddr
+			}
 		}
 		gwLabel := kit.DisplayHostLabel(rec.Label)
 		bStore := d.host.BootstrapStore()
@@ -253,11 +266,14 @@ func (d *Controller) SaveRemoteHostDraft() {
 			return
 		}
 		_ = bStore.Put(gateway.BootstrapGateway{
-			ID:        gwID,
-			Label:     gwLabel,
-			Endpoints: append([]string(nil), rec.Endpoints...),
-			Token:     rec.Token,
-			Source:    "manual",
+			ID:                gwID,
+			Label:             gwLabel,
+			Endpoints:         append([]string(nil), rec.Endpoints...),
+			Token:             rec.Token,
+			Source:            "manual",
+			RemoteDesktopMode: rec.RemoteDesktopMode,
+			AppleShareAddr:    rec.AppleShareAddr,
+			AppleShareUser:    rec.AppleShareUser,
 		})
 		_ = bStore.SetSelectedGatewayID(gwID)
 		st.EditorOpen = false

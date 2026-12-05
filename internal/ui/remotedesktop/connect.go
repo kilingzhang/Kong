@@ -27,6 +27,7 @@ func (r *Controller) startRemoteDesktopHostSession(rec kongproto.HostRecord, inS
 		st.connMeta.embeddedSurfaceID = embeddedSurfID
 		st.pickerOpen = false
 		st.connMeta.pickerTargetBlockID = ""
+		st.clearOcclusion()
 		st.setParked(rdParkNone)
 		if st.appLib.miniMonitor.active {
 			r.exitRDFloatingPiP(st)
@@ -95,7 +96,20 @@ func (r *Controller) startRemoteDesktopHostSession(rec kongproto.HostRecord, inS
 		// just like Apple Screen Sharing / Parsec / Jump Desktop.
 		_ = r.host.OpenDedicatedWindow(r.WindowTitle())
 	}
+	pref := kongproto.NormalizeRemoteDesktopMode(rec.RemoteDesktopMode)
+	as := st.ensureApple()
+	as.preferredMode = pref
 	r.bindRemoteDesktopLifecycle()
+	switch pref {
+	case kongproto.RemoteDesktopModeAppleShare:
+		as.mode = kongproto.RemoteDesktopModeAppleShare
+		r.startAppleShareConnect(st, true)
+		return
+	case kongproto.RemoteDesktopModeAuto:
+		r.startRemoteDesktopAutoConnect(st, rec)
+		return
+	}
+	as.mode = kongproto.RemoteDesktopModeKong
 	r.host.InvalidateAllWindows()
 	go r.remoteDesktopConnectAsync(gen, "", rec, r.host.StateDir(), r.host.ClientLabelLookup())
 }
@@ -135,7 +149,11 @@ func (r *Controller) handleRemoteDesktopWindowFocus() {
 	if cur.connMeta.embeddedRPBlockID != "" && !r.isEmbeddedRemoteDesktopVisible() {
 		return
 	}
-	cur.residency.occluded = false
+	wasOccluded := cur.residency.occluded || cur.appShot.occluded
+	cur.clearOcclusion()
+	if wasOccluded {
+		r.recordRDOcclusionChanged(false, "window_focus", r.desiredSessionResidencyTier(cur).String())
+	}
 	if cur.residency.parkMode == rdParkOSBackground {
 		cur.setParked(rdParkNone)
 		r.resumeRemoteDesktopSession(cur)
@@ -143,6 +161,9 @@ func (r *Controller) handleRemoteDesktopWindowFocus() {
 		r.resumeRemoteDesktopSession(cur)
 	}
 	r.applySessionResidencyTier(cur)
+	if !cur.residency.parkedInBackground && cur.leaseID == "" && r.remoteDesktopCanAutoAcquire(cur) && !cur.leaseInput.acquiringLease && !cur.busy {
+		r.remoteDesktopAcquireControl()
+	}
 	r.NotifyNetworkOrHostReady(cur.hostID)
 }
 
@@ -189,7 +210,7 @@ func (r *Controller) resumeRemoteDesktopSession(st *remoteDesktopState) {
 	st.softKB.pausedAt = time.Time{}
 	st.softKB.pausedForBackground = false
 	st.setParked(rdParkNone)
-	st.residency.occluded = false
+	st.clearOcclusion()
 	if st.residency.reconnecting {
 		r.NotifyNetworkOrHostReady(st.hostID)
 	}
@@ -742,12 +763,24 @@ func (r *Controller) attachRemoteHostStream(p remoteHostStreamAttachParams) {
 		st.softKB.pausedAt = time.Time{}
 		st.cursorClip.canvasPendingFocus = r.isActiveSession(st) && !st.residency.parkedInBackground
 		r.applySessionResidencyTier(st)
+		st.syncTelemetryFlags()
 		// Auto-acquire control like Parsec / Apple Screen Sharing when active in foreground
 		// and Accessibility is ready, unless View-Only is active.
 		if !snapshot && r.isActiveSession(st) && !st.residency.parkedInBackground &&
 			st.target.Kind == "display" && st.status.RemoteDesktopControl && st.status.AccessibilityReady && !st.decoder.userViewOnly &&
 			st.leaseID == "" && !st.busy {
 			r.remoteDesktopAcquireControl()
+		}
+		if !snapshot {
+			r.recordRDStreamConnected(rdStreamConnectDiag{
+				hostID:    st.hostID,
+				sessionID: sessionID,
+				transport: initialTransport,
+				pathKind:  initialPathKind,
+				codec:     string(codec),
+				fps:       streamFPS,
+				reconnect: wasReconnecting,
+			})
 		}
 		if r.isActiveSession(st) {
 			r.invalidateRemoteDesktopWindow()

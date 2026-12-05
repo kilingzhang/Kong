@@ -1,6 +1,5 @@
 //go:build !ios && !android
 
-// Active spec: docs/specs/resource-protection.md
 package agentsvc
 
 import (

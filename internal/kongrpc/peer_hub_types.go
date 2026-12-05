@@ -24,6 +24,8 @@ type MeshNodeSummary struct {
 	ActiveRoute          string                              `json:"active_route,omitempty"`
 	ActiveEndpoint       string                              `json:"active_endpoint,omitempty"`
 	IrohPathKind         string                              `json:"iroh_path_kind,omitempty"`
+	TailscaleRelay       string                              `json:"tailscale_relay,omitempty"`
+	TailscaleDirectAddr  string                              `json:"tailscale_direct_addr,omitempty"`
 	RTTMs                int                                 `json:"rtt_ms,omitempty"`
 	DisconnectCount      int                                 `json:"disconnect_count,omitempty"`
 	LastDisconnectReason string                              `json:"last_disconnect_reason,omitempty"`
@@ -83,4 +85,43 @@ type MeshPeersReconcileInput struct {
 	HostID    string `json:"host_id,omitempty"`
 	Retry     bool   `json:"retry,omitempty"`
 	ProbeOnce bool   `json:"probe_once,omitempty"`
+}
+
+// LinkDirectionStats reports live transport path, latency, and byte counters
+// for one direction (outbound or inbound) of a peer control link.
+type LinkDirectionStats struct {
+	Connected           bool   `json:"connected"`
+	SharedBidirectional bool   `json:"shared_bidirectional,omitempty"`
+	Transport           string `json:"transport,omitempty"`
+	PathKind            string `json:"path_kind,omitempty"`
+	RelayNode           string `json:"relay_node,omitempty"`
+	RemoteAddr          string `json:"remote_addr,omitempty"`
+	RTTMs               int    `json:"rtt_ms,omitempty"`
+	TxBytes             uint64 `json:"tx_bytes,omitempty"`
+	RxBytes             uint64 `json:"rx_bytes,omitempty"`
+	ConnectedAtMs       int64  `json:"connected_at_ms,omitempty"`
+	CurrentMTU          int64  `json:"current_mtu,omitempty"`
+	SentPackets         uint64 `json:"sent_packets,omitempty"`
+	LostPackets         uint64 `json:"lost_packets,omitempty"`
+	BandwidthEstBps     uint64 `json:"bandwidth_est_bps,omitempty"`
+}
+
+// MeshPeerLinkStats summarizes both outbound and inbound control links for one peer.
+type MeshPeerLinkStats struct {
+	ID         string             `json:"id"`
+	HostID     string             `json:"host_id,omitempty"`
+	Label      string             `json:"label"`
+	Online     bool               `json:"online"`
+	Connecting bool               `json:"connecting,omitempty"`
+	Outbound   LinkDirectionStats `json:"outbound"`
+	Inbound    LinkDirectionStats `json:"inbound"`
+	LastError  string             `json:"last_error,omitempty"`
+}
+
+// MeshLinksStatsOutput is returned on demand by `mesh.links.stats`.
+type MeshLinksStatsOutput struct {
+	SampledAtMs   int64               `json:"sampled_at_ms"`
+	IngressHostID string              `json:"ingress_host_id,omitempty"`
+	IngressLabel  string              `json:"ingress_label,omitempty"`
+	Peers         []MeshPeerLinkStats `json:"peers"`
 }

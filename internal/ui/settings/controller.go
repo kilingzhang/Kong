@@ -30,18 +30,6 @@ var Categories = []Category{
 }
 
 func CategoryIndex(id string) int {
-	switch id {
-	case "integrations":
-		id = "agents"
-	case "workspace", "worktrees", "archive":
-		id = "sessions"
-	case "terminal":
-		id = "tools"
-	case "notifications", "shortcuts":
-		id = "general"
-	case "system", "creation", "labs", "logs":
-		id = "advanced"
-	}
 	for i, category := range Categories {
 		if category.ID == id {
 			return i
@@ -110,27 +98,7 @@ func categoryIcon(c *ui.Context, category Category, size float32) {
 		glyph := size * .68
 		ui.Box(c).Size(size, size).Radius(6).Shrink(0).Center().
 			Background(t.Text.Alpha(.055)).Border(.5, t.Text.Alpha(.085)).Children(func() {
-			if category.ID == "archive" {
-				kit.AgentArchiveIcon.View(c, glyph, t.Text.Mix(t.TextMuted, .28))
-				return
-			}
-			if category.ID == "worktrees" {
-				kit.AgentBranchIcon.View(c, glyph, t.Text.Mix(t.TextMuted, .28))
-				return
-			}
 			ui.Image(c, kit.KubaiIcon(category.ID)).Size(glyph, glyph)
-		})
-		return
-	}
-	if category.ID == "archive" || category.ID == "worktrees" {
-		t := c.Theme()
-		ic := kit.AgentArchiveIcon
-		if category.ID == "worktrees" {
-			ic = kit.AgentBranchIcon
-		}
-		ui.Box(c).Size(size, size).Radius(7).Shrink(0).Center().
-			Background(t.Text.Alpha(.065)).Border(.5, t.Text.Alpha(.095)).Children(func() {
-			ic.View(c, size*0.64, t.Text.Mix(t.TextMuted, .22))
 		})
 		return
 	}
@@ -141,7 +109,7 @@ func categoryIcon(c *ui.Context, category Category, size float32) {
 // node-scoped backend/device state rather than purely local client preferences.
 func IsNodeScopedPage(catID, subpage string) bool {
 	switch catID {
-	case "devices", "agents", "integrations", "scheduled_tasks", "tools", "advanced":
+	case "devices", "agents", "scheduled_tasks", "tools", "advanced":
 		return true
 	case "sessions":
 		return subpage == ResourceProtectionPage || subpage == "import_history" || subpage == "worktrees" || subpage == "archive"
@@ -246,6 +214,7 @@ type Controller struct {
 	Profiles               ExecutionProfilesState
 	SchedTasks             ScheduledTasksState
 	CLIRuntimes            CLIRuntimesUIState
+	CodexAuth              CodexAuthUIState
 	RemoteDevices          map[string]*RemoteDeviceSettingsState
 	BinarySettingsScroll   ui.ScrollState
 	ConfirmExtUninstallID  string
@@ -268,6 +237,10 @@ func New(host Host) *Controller {
 		},
 		HistoryImportsByServer: map[string]*HistoryImportState{},
 		RemoteDevices:          map[string]*RemoteDeviceSettingsState{},
+		CodexAuth: CodexAuthUIState{
+			Busy: make(map[string]bool),
+			Err:  make(map[string]string),
+		},
 	}
 }
 
@@ -444,12 +417,6 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 		return tx.RemoteDesktopTitle()
 	case "paired_devices":
 		return tx.ServerPairedDevices()
-	case "tabs":
-		return tx.SubpageTabsTitle()
-	case "panes":
-		return tx.SubpagePanesTitle()
-	case "typography":
-		return tx.SubpageTypographyTitle()
 	case "creative_workshop":
 		return tx.CreationSubpageWorkshop()
 	case ResourceProtectionPage:
@@ -475,8 +442,16 @@ func (s *Controller) renderContent(c *ui.Context, p kit.Palette, m kit.UIMetrics
 	if !inWindow {
 		s.host.RegisterShortcuts(c)
 	}
-	c.OnShortcut(ui.Alt, ui.KeyLeft, func() { s.moveHistory(-1); s.host.ShortcutSettingsDidNavigate(); s.RefreshActiveSettingsTargetData(false) })
-	c.OnShortcut(ui.Alt, ui.KeyRight, func() { s.moveHistory(1); s.host.ShortcutSettingsDidNavigate(); s.RefreshActiveSettingsTargetData(false) })
+	c.OnShortcut(ui.Alt, ui.KeyLeft, func() {
+		s.moveHistory(-1)
+		s.host.ShortcutSettingsDidNavigate()
+		s.RefreshActiveSettingsTargetData(false)
+	})
+	c.OnShortcut(ui.Alt, ui.KeyRight, func() {
+		s.moveHistory(1)
+		s.host.ShortcutSettingsDidNavigate()
+		s.RefreshActiveSettingsTargetData(false)
+	})
 
 	rootRow := ui.Row(c.Key("settings-content-row")).Fill().AlignItems(ui.Stretch)
 	if stacked {

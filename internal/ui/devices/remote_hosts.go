@@ -140,6 +140,12 @@ func (d *Controller) renderRemoteHostsHeaderAndActions(
 			MinHeight(kit.WorkspaceControlSize(c, 30)).
 			Disabled(!canPairOrAdd).
 			OnClick(d.OpenAddRemoteHostModal)
+		if hostCount > 0 {
+			kit.SettingsButton(c, "remote-connections-monitor-btn", p, tx.ConnMonitorButton()).
+				MinHeight(kit.WorkspaceControlSize(c, 30)).
+				Tooltip(tx.ConnMonitorOpenTooltip()).
+				OnClick(func() { d.OpenConnectionsMonitorInSettings("") })
+		}
 	}
 	if d.host.IsDesktopPlatform() {
 		kit.SettingsHeadingRow(c, p, tx.MyDevicesHeading(), func() {
@@ -255,28 +261,27 @@ func (d *Controller) renderRemoteHostRow(
 						})
 					}
 					if tk := d.host.HostTransportKind(hostRec, conn); tk != "" && !strings.EqualFold(tk, hostRec.Source) {
-						tkBadge := kit.TransportBadgeText(tx, tk)
-						if tk == "p2p" && conn.Connected && conn.IrohPathKind == "relay" {
-							tkBadge = tx.RemoteTransportP2PRelay()
-						}
-						if tk == "p2p" {
-							btn := ui.ButtonBase(c.Key("remote-p2p-diag-"+hostRec.ID)).
-								Height(18).Padding(0, 6).Radius(5).
-								Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().
-								Label(tkBadge + " · " + tx.ServerP2PDiagnose()).
-								Tooltip(tx.ServerP2PDiagTitle()).
-								OnClick(d.OpenP2PDiagnostics)
-							if btn.Hovered() {
-								btn.Background(t.Text.Alpha(.10))
+						tkBadge, isRelay := kit.TransportPathBadge(tx, tk, conn.IrohPathKind, conn.TailscaleRelay, conn.TailscaleDirectAddr, conn.Connected)
+						bg, bd, fg := trackColor, t.Text.Alpha(.09), p.Muted
+						if conn.Connected {
+							if isRelay {
+								bg, bd, fg = p.WarningContainer, p.Warning.Alpha(.24), p.WarningOnContainer
+							} else {
+								bg, bd, fg = p.SuccessContainer, p.Success.Alpha(.24), p.SuccessOnContainer
 							}
-							btn.Children(func() {
-								ui.Text(c, tkBadge).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
-							})
-						} else {
-							ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Children(func() {
-								ui.Text(c, tkBadge).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
-							})
 						}
+						btn := ui.ButtonBase(c.Key("remote-host-conn-"+hostRec.ID)).
+							Height(18).Padding(0, 6).Radius(5).
+							Background(bg).Border(1, bd).Center().
+							Label(tkBadge + " · " + tx.ConnMonitorButton()).
+							Tooltip(tx.ConnMonitorOpenTooltip()).
+							OnClick(func() { d.OpenConnectionsMonitorInSettings(hostRec.ID) })
+						if btn.Hovered() {
+							btn.Background(t.Text.Alpha(.12))
+						}
+						btn.Children(func() {
+							ui.Text(c, tkBadge).FontSize(10.5).FontWeight(550).TextColor(fg).SingleLine()
+						})
 					}
 				})
 

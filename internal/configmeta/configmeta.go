@@ -91,7 +91,7 @@ var categoryTitles = map[string]string{
 // Advanced, diagnostics lives under Logs, and experiments live under Labs.
 func CategoryForKey(key string) string {
 	switch {
-	case key == "developer.promptSuggestions", key == "developer.minimalStream", key == "developer.layoutGuides", key == "developer.metalHUD", key == "developer.metalHUDLayout", key == "developer.metalHUDScale":
+	case key == "developer.promptSuggestions", key == "developer.minimalStream", key == "developer.layoutGuides", key == "developer.metalHUD", key == "developer.metalHUDLayout":
 		return "labs"
 	case strings.HasPrefix(key, "developer."):
 		return "logs"
@@ -150,6 +150,7 @@ func (b *explicitMetaBuilder) appendServerAndAppearanceMeta() {
 		m.Keywords = []string{"relay", "custom", "中继", "自定义"}
 	})
 	b.add("network.relayURL", "Custom relay address", "The self-hosted Kong relay address stored for this device.", TypeString, ApplyLive, RiskSensitive, func(m *SettingMeta) {
+		m.DependsOn = []string{"network.relaySource"}
 		m.Keywords = []string{"relay", "custom", "中继", "自定义"}
 	})
 
@@ -169,13 +170,6 @@ func (b *explicitMetaBuilder) appendServerAndAppearanceMeta() {
 		m.Keywords = []string{"material", "glass", "classic", "材质", "玻璃"}
 		m.Affects = []string{"window backgrounds", "pane surfaces"}
 	})
-	b.add("interface.tint", "Tint", "Tint glass surfaces with the active accent color.", TypeBool, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.Keywords = []string{"tint", "accent", "色调"}
-	})
-	b.add("interface.glassPanes", "Glass panes", "Draw pane backgrounds with glass material.", TypeBool, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.DependsOn = []string{"interface.material"}
-		m.Keywords = []string{"glass", "panes", "玻璃分栏"}
-	})
 	b.add("interface.density", "Density", "Comfortable or compact pane spacing.", TypeEnum, ApplyLive, RiskSafe, func(m *SettingMeta) {
 		m.Options = []string{"comfortable", "compact"}
 		m.Keywords = []string{"density", "compact", "spacing", "密度", "紧凑"}
@@ -184,18 +178,6 @@ func (b *explicitMetaBuilder) appendServerAndAppearanceMeta() {
 		m.Options = []string{"off", "snappy", "natural", "overdrive"}
 		m.Keywords = []string{"motion", "animation", "reduce motion", "动效", "动画"}
 		m.Affects = []string{"all transitions", "panel animations"}
-	})
-	b.add("interface.layout", "Toolbar layout", "Place the toolbar above, left, or right of the content.", TypeEnum, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.Options = []string{"above", "left", "right"}
-		m.Keywords = []string{"layout", "toolbar", "布局", "工具栏"}
-	})
-	b.add("interface.toolbarBehavior", "Toolbar visibility", "Always show the toolbar, show it on hover, or hide it.", TypeEnum, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.Options = []string{"Always show", "Show on hover", "Hidden"}
-		m.Keywords = []string{"toolbar", "hover", "hidden", "工具栏", "悬停"}
-	})
-	b.add("interface.headerBehavior", "Pane header visibility", "Always show pane headers, show them on hover, or hide them.", TypeEnum, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.Options = []string{"Always show", "Show on hover", "Hidden"}
-		m.Keywords = []string{"header", "pane", "悬停", "标题"}
 	})
 }
 
@@ -224,61 +206,24 @@ func (b *explicitMetaBuilder) appendGeometryTabsAndThemesMeta() {
 		m.Max = floatPtr(1400)
 		m.Keywords = []string{"width", "content", "宽度"}
 	})
-	b.add("interface.sidebarText", "Sidebar text size", "Font size used in the session sidebar.", TypeNumber, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.Min = floatPtr(13)
-		m.Max = floatPtr(20)
-	})
 	b.add("interface.sidebarWidth", "Sidebar width", "Current sidebar width in points.", TypeNumber, ApplyLive, RiskSafe, func(m *SettingMeta) {
 		m.Min = floatPtr(220)
 		m.Max = floatPtr(380)
 	})
-	b.add("interface.preserveWidth", "Preserve sidebar width", "Keep the sidebar width when switching layouts or windows.", TypeBool, ApplyLive, RiskSafe)
-	b.add("interface.gesture", "Sidebar gesture", "Swipe, scroll, or disable the sidebar gesture.", TypeEnum, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.Options = []string{"Swipe", "Scroll", "Off"}
-		m.Keywords = []string{"gesture", "swipe", "scroll", "手势", "滑动"}
-	})
-	b.add("interface.trackpad", "Trackpad gestures", "Enable trackpad navigation gestures.", TypeBool, ApplyLive, RiskSafe)
 	b.add("interface.iconLocation", "Icon location", "Show the app icon in the Dock, menu bar, or both.", TypeEnum, ApplyLive, RiskSafe, func(m *SettingMeta) {
 		m.Options = []string{"Dock and menu bar", "Dock only", "Menu bar only"}
 		m.Keywords = []string{"dock", "menu bar", "图标位置"}
 	})
 	b.add("interface.showOnLaunch", "Show on launch", "Open the main window when Kong starts.", TypeBool, ApplyLive, RiskSafe)
 
-	// Interface: tabs and panes
-	b.add("interface.tabIcons", "Tab icons", "Tab icon visibility level.", TypeNumber, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.Min = floatPtr(0)
-		m.Max = floatPtr(3)
-	})
-	b.add("interface.tabColor", "Tab color", "When to color tabs by project or state.", TypeEnum, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.Options = []string{"Never", "Active", "Always"}
-	})
-	b.add("interface.shellTheme", "Shell theme", "Follow the active theme or use a fixed shell color.", TypeString, ApplyLive, RiskSafe)
-	b.add("interface.paddingX", "Horizontal padding", "Horizontal padding around pane content.", TypeNumber, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.Min = floatPtr(0)
-		m.Max = floatPtr(80)
-	})
-	b.add("interface.paddingY", "Vertical padding", "Vertical padding around pane content.", TypeNumber, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.Min = floatPtr(0)
-		m.Max = floatPtr(80)
-	})
-	b.add("interface.fillProgram", "Fill program", "How the shell fills unused space.", TypeString, ApplyLive, RiskSafe)
-	b.add("interface.includeHeader", "Include header", "Include the header when rendering the shell surface.", TypeBool, ApplyLive, RiskSafe)
-	b.add("interface.highlightActive", "Highlight active pane", "Emphasize the focused pane.", TypeBool, ApplyLive, RiskSafe)
-	b.add("interface.fadeInactive", "Fade inactive panes", "Dim panes that are not focused.", TypeString, ApplyLive, RiskSafe)
-	b.add("interface.autoBalance", "Auto balance", "Balance split panes automatically.", TypeBool, ApplyLive, RiskSafe)
-	b.add("interface.goldenSplits", "Golden splits", "Use golden-ratio split sizes.", TypeBool, ApplyLive, RiskSafe)
-	b.add("interface.focusMouse", "Focus follows mouse", "Focus panes when the pointer enters them.", TypeBool, ApplyLive, RiskSafe)
 	b.add("interface.favoriteModels", "Favorite models", "Models pinned in the composer model picker.", TypeStringList, ApplyLive, RiskSafe)
 	b.add("interface.fastMode", "Fast mode", "Prefer faster responses when supported.", TypeBool, ApplyLive, RiskSafe)
 	b.add("interface.onboardingCompleted", "Onboarding completed", "Internal flag recording whether the welcome guide finished.", TypeBool, ApplyLive, RiskInternal)
 	b.add("interface.screensaverIdle", "ScreenSaver idle", "Start the ScreenSaver after this much idle time.", TypeEnum, ApplyLive, RiskSafe, func(m *SettingMeta) {
 		m.Options = []string{"Off", "5m", "10m", "15m", "30m"}
 	})
-	b.add("interface.screensaverShowHUD", "ScreenSaver HUD", "Show the status HUD while the ScreenSaver runs.", TypeBool, ApplyLive, RiskSafe)
 
 	// Themes
-	b.add("themes.lightExtended", "Extended light palette", "Use the extended color palette in light mode.", TypeBool, ApplyLive, RiskSafe)
-	b.add("themes.darkExtended", "Extended dark palette", "Use the extended color palette in dark mode.", TypeBool, ApplyLive, RiskSafe)
 	b.add("themes.lightID", "Light theme", "Selected theme for light appearance.", TypeString, ApplyLive, RiskSafe)
 	b.add("themes.darkID", "Dark theme", "Selected theme for dark appearance.", TypeString, ApplyLive, RiskSafe)
 	b.add("themes.custom", "Custom themes", "User-created and imported theme documents.", TypeStringList, ApplyLive, RiskSafe)
@@ -289,7 +234,9 @@ func (b *explicitMetaBuilder) appendTerminalAndShortcutMeta() {
 	b.add("terminal.shellMode", "Shell mode", "Use the system shell, zsh, bash, or a custom shell.", TypeEnum, ApplyLive, RiskSensitive, func(m *SettingMeta) {
 		m.Options = []string{"system", "zsh", "bash", "custom"}
 	})
-	b.add("terminal.customShell", "Custom shell", "Executable and arguments used when shell mode is custom.", TypeString, ApplyLive, RiskSensitive)
+	b.add("terminal.customShell", "Custom shell", "Executable and arguments used when shell mode is custom.", TypeString, ApplyLive, RiskSensitive, func(m *SettingMeta) {
+		m.DependsOn = []string{"terminal.shellMode"}
+	})
 	b.add("terminal.exitBehavior", "Exit behavior", "Keep the pane, close on clean exit, or close always.", TypeEnum, ApplyLive, RiskSafe, func(m *SettingMeta) {
 		m.Options = []string{"keep", "close-clean", "close-always"}
 	})
@@ -314,19 +261,10 @@ func (b *explicitMetaBuilder) appendTerminalAndShortcutMeta() {
 		m.Min = floatPtr(1)
 		m.Max = floatPtr(256)
 	})
-	b.add("terminal.scrollSpeed", "Scroll speed", "Terminal scroll speed multiplier.", TypeNumber, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.Min = floatPtr(0.25)
-		m.Max = floatPtr(4.0)
-	})
-	b.add("terminal.minContrast", "Minimum contrast", "Minimum contrast ratio for terminal text.", TypeNumber, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.Min = floatPtr(1)
-		m.Max = floatPtr(21)
-	})
 
 	// Shortcuts
 	b.add("shortcuts.recorded", "Recorded shortcuts", "User-recorded key bindings keyed by action ID.", TypeMap, ApplyLive, RiskSafe)
 	b.add("shortcuts.order", "Shortcut order", "Display order for shortcut actions.", TypeStringList, ApplyLive, RiskSafe)
-	b.add("shortcuts.fileBindings", "File bindings", "Shortcut bindings imported from external configuration.", TypeStringList, ApplyLive, RiskSensitive)
 }
 
 func (b *explicitMetaBuilder) appendIntegrationsNotificationsAndTailMeta() {
@@ -409,11 +347,9 @@ func (b *explicitMetaBuilder) appendIntegrationsNotificationsAndTailMeta() {
 		m.Keywords = []string{"fps", "frame rate", "metal", "hud", "gpu", "帧率", "掉帧", "性能浮层", "卡顿"}
 	})
 	b.add("developer.metalHUDLayout", "Metal HUD content", "Choose the FPS-only overlay or the full performance HUD.", TypeEnum, ApplyLive, RiskSafe, func(m *SettingMeta) {
+		m.DependsOn = []string{"developer.metalHUD"}
 		m.Options = []string{"standard", "fps"}
 		m.Keywords = []string{"fps", "compact", "minimal", "layout", "hud", "帧率", "精简", "完整"}
-	})
-	b.add("developer.metalHUDScale", "Metal HUD size", "Set the HUD width from 10% to 100% of the main window.", TypeNumber, ApplyLive, RiskSafe, func(m *SettingMeta) {
-		m.Keywords = []string{"fps", "hud", "size", "scale", "resize", "浮层", "尺寸", "大小", "缩放"}
 	})
 
 	// Archive

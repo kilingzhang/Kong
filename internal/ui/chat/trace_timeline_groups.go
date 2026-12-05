@@ -305,6 +305,9 @@ func AnalyzeAgentTurnTrace(sv *SessionView, seg AgentTurnSegment) AgentTurnTrace
 		if agentIsToolTraceItem(it) {
 			sum.ToolCount++
 		}
+		if it.Kind == "compaction" {
+			sum.CompactionCount++
+		}
 		for _, act := range it.Actions {
 			if act.Kind == "read" {
 				sum.ReadCount++
@@ -551,6 +554,9 @@ func BuildAgentTimelineGroups(items []*AgentRenderItem) []AgentTimelineGroup {
 			}
 			flushSubagents()
 			span = append(span, it)
+		case "compaction":
+			flushSubagents()
+			span = append(span, it)
 		case "commentary", "assistant":
 			if strings.TrimSpace(it.Text) == "" {
 				continue
@@ -666,10 +672,13 @@ func buildTimelineSubagentGroup(subagentSpan []*AgentRenderItem) AgentTimelineGr
 
 func buildTimelineWorkGroup(span []*AgentRenderItem) AgentTimelineGroup {
 	toolCount := 0
+	hasCompaction := false
 	running := false
 	var durationMs int64
 	for _, it := range span {
-		if it.Kind != "thought" {
+		if it.Kind == "compaction" {
+			hasCompaction = true
+		} else if it.Kind != "thought" {
 			toolCount++
 		}
 		if !(it.Kind == "plan" && it.Source != "proposed") && (!it.Completed || it.Status == "running") {
@@ -680,7 +689,7 @@ func buildTimelineWorkGroup(span []*AgentRenderItem) AgentTimelineGroup {
 		}
 	}
 	kind := AgentTimelineThinking
-	if toolCount > 0 {
+	if toolCount > 0 || hasCompaction {
 		kind = AgentTimelineTools
 	}
 	batch := make([]*AgentRenderItem, len(span))

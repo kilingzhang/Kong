@@ -9,6 +9,7 @@
 #      set KONG_TEST_FULL_DEPS=1 to opt out.
 set -eu
 cd "$(dirname "$0")/.."
+unset KONG_SERVER_SOCK KONG_SERVER KONG_STATE_DIR ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CODE_MODEL_CATALOG || true
 if [ "${KONG_LIVE_PREVIEW:-0}" != "1" ]; then
   export CI="${CI:-true}"
 fi

@@ -144,7 +144,7 @@ func (s *Controller) RenderSettings(c *ui.Context, p kit.Palette, card ui.Color)
 		kit.SettingsFootnote(c, p, intro)
 		actions := SortedIn(sp, s.Query, locale)
 		actions = slices.DeleteFunc(actions, func(action Action) bool {
-			return !Supported(action.ID) || action.RequiredArguments
+			return !Supported(action.ID)
 		})
 		if len(actions) == 0 {
 			kit.SettingsCardGap(c)
@@ -170,9 +170,6 @@ func (s *Controller) RenderSettings(c *ui.Context, p kit.Palette, card ui.Color)
 						s.shortcutRow(c, p, trackColor, action)
 					}
 				})
-				if rows[0].Category == "Global" {
-					kit.SettingsFootnote(c, p, tx.ShortcutsGlobalUnavailable())
-				}
 			})
 			start = end
 		}
@@ -191,16 +188,7 @@ func (s *Controller) shortcutRow(c *ui.Context, p kit.Palette, trackColor ui.Col
 	key := Key(*sp, action.ID)
 	ui.Column(c.Key(action.ID)).Children(func() {
 		ui.Row(c).MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(6, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			title := ui.Text(c, actionTitle).FontSize(13).TextColor(p.Text).Grow(1).MinWidth(0)
-			if !Supported(action.ID) {
-				title.Tooltip(UnavailableReason(tx, action.ID))
-			}
-			if action.RequiredArguments {
-				ui.Box(c).Size(24, 24).Center().Tooltip(tx.ShortcutsArgsUnavailable()).Children(func() {
-					kit.InfoIcon.StandardView(c, p.Muted)
-				})
-				return
-			}
+			ui.Text(c, actionTitle).FontSize(13).TextColor(p.Text).Grow(1).MinWidth(0)
 			if s.Recording == action.ID {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 					ui.Button(c.Key("capture-"+action.ID), tx.ShortcutsTypeShortcut()).Bind(&s.recorder).OnUnmount(func() {
@@ -238,13 +226,10 @@ func (s *Controller) shortcutRow(c *ui.Context, p kit.Palette, trackColor ui.Col
 					btnBorder = t.Text.Alpha(.12)
 					btnFg = p.Muted
 				}
-				button := ui.Button(c.Key("record-"+action.ID), text).Label(label).
+				ui.Button(c.Key("record-"+action.ID), text).Label(label).
 					FontSize(12).MinWidth(118).Height(26).Radius(7).Padding(0, 10).
 					Background(btnBg).TextColor(btnFg).Border(1, btnBorder).
-					Disabled(!Supported(action.ID)).OnClick(func() { s.SetRecording(action.ID) })
-				if !Supported(action.ID) {
-					button.Tooltip(UnavailableReason(tx, action.ID))
-				}
+					OnClick(func() { s.SetRecording(action.ID) })
 			}
 		})
 		if winnerID := Winner(*sp, key); key != "" && winnerID != action.ID {

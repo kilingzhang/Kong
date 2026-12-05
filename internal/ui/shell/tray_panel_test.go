@@ -619,3 +619,105 @@ func TestTrayPanelResidentRemoteDesktopSection(t *testing.T) {
 		}
 	}
 }
+
+func TestTrayPanelMiniTriageStripAndActions(t *testing.T) {
+	ctl, fh := newTrayTestController("zh-Hans", kit.MotionOff)
+	fh.serverSnap = TrayServerSnapshot{Connected: true, Running: true, Version: kongproto.Version, APIRevision: 2}
+	fh.triageTotal = 4
+	fh.triageItems = []TrayTriageItem{
+		{
+			SessionID:          "sess-pending-1",
+			Title:              "签名并验证 Release 构建",
+			StatusKind:         "pending",
+			StatusLabel:        "等待审批",
+			Snippet:            "$ codesign --force --deep Kong.app",
+			RequestID:          "req-1",
+			RiskLevel:          "high",
+			CanQuickApprove:    true,
+			CanRememberRule:    true,
+			PendingRulePattern: "prefix:codesign --force",
+		},
+		{
+			SessionID:   "sess-loop-2",
+			Title:       "修复 scheduler 测试失败",
+			StatusKind:  "loop",
+			StatusLabel: "疑似循环",
+			Snippet:     "命令连续 3 次失败: go test ./internal/agentsvc",
+			CanRetry:    true,
+		},
+		{
+			SessionID:   "sess-review-3",
+			Title:       "完成决策流交互卡片与单测",
+			StatusKind:  "review",
+			StatusLabel: "待验收",
+			DiffSummary: "+142 / -38",
+			Snippet:     "6 个文件已改 · 所有单元测试通过",
+			CanSettle:   true,
+		},
+	}
+
+	wantExtra := trayTriageHeaderHeight + 3*trayTriageItemHeight + trayDividerHeight
+	if got := ctl.trayTriageExtraHeight(); got != wantExtra {
+		t.Fatalf("trayTriageExtraHeight = %d, want %d", got, wantExtra)
+	}
+
+	totalH := TrayPanelRootHeight + wantExtra
+	tt := testpreview.NewTester(t, ctl.TrayPanelView, TrayPanelWidth, totalH)
+	for _, want := range []string{"待处理 · 4", "拍板流", "签名并验证 Release 构建", "修复 scheduler 测试失败", "完成决策流交互卡片与单测", "+142 / -38", "Kong Server", "退出 Kong"} {
+		if !tt.HasText(want) {
+			t.Fatalf("mini-triage tray missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+	quitBtn, ok := tt.AccessByRole(ui.RoleButton, "退出 Kong")
+	if !ok || quitBtn.Bounds.Y+quitBtn.Bounds.H > float32(totalH) {
+		t.Fatalf("Quit Kong out of bounds with mini-triage strip: ok=%v bounds=%+v totalH=%v", ok, quitBtn.Bounds, totalH)
+	}
+
+	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
+		_ = os.MkdirAll(dir, 0o755)
+		saveTray := func(name string) {
+			f, err := os.Create(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := png.Encode(f, tt.Image()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		saveTray("tray-triage-light.png")
+		fh.prefs.Interface.Scheme = 2
+		tt.SetDark(true)
+		tt.Frame()
+		saveTray("tray-triage-dark.png")
+		fh.prefs.Interface.Scheme = 1
+		tt.SetDark(false)
+		tt.Frame()
+	}
+
+	clickBtn := func(label string) {
+		btn, found := tt.AccessByRole(ui.RoleButton, label)
+		if !found {
+			t.Fatalf("missing button %q; texts=%v", label, tt.Texts())
+		}
+		tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+		tt.Frame()
+	}
+	clickBtn("允许")
+	clickBtn("拒绝")
+	clickBtn("重试")
+	clickBtn("结束")
+	if len(fh.triageActions) != 4 {
+		t.Fatalf("expected 4 tray triage actions, got %+v", fh.triageActions)
+	}
+	if fh.triageActions[0].Kind != "approve" || fh.triageActions[0].SessionID != "sess-pending-1" {
+		t.Fatalf("unexpected approve action: %+v", fh.triageActions[0])
+	}
+	if fh.triageActions[1].Kind != "deny" || fh.triageActions[2].Kind != "retry" || fh.triageActions[3].Kind != "settle" {
+		t.Fatalf("unexpected action sequence: %+v", fh.triageActions)
+	}
+	clickBtn("拍板流")
+	if fh.deckOpened != 1 {
+		t.Fatalf("expected clicking Deck button to call OpenDecisionDeckFromTray, got %d", fh.deckOpened)
+	}
+}

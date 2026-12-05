@@ -15,12 +15,11 @@ import (
 
 // Action describes a declaratively registered keyboard shortcut entry loaded from bundled metadata.
 type Action struct {
-	ID                string `json:"id"`
-	Category          string `json:"category"`
-	Title             string `json:"title"`
-	Description       string `json:"description"`
-	RequiredArguments bool   `json:"required_arguments"`
-	Default           string `json:"default"`
+	ID          string `json:"id"`
+	Category    string `json:"category"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Default     string `json:"default"`
 }
 
 // Actions holds all shortcut actions bundled with Kong.
@@ -44,22 +43,15 @@ func DefaultKeyForOS(action Action, goos string) string {
 			return "f11"
 		case "client.screensaver":
 			return "ctrl+alt+s"
-		case "pane.insert_path":
-			return "ctrl+alt+i"
 		}
 	}
 	return action.Default
 }
 
-// Key returns the resolved canonical binding string for action id across recorded, file, and default layers.
+// Key returns the resolved canonical binding string for action id across recorded and default layers.
 func Key(p prefs.ShortcutPreferences, id string) string {
 	if key, exists := p.Recorded[id]; exists {
 		return key
-	}
-	for i := len(p.FileBindings) - 1; i >= 0; i-- {
-		if p.FileBindings[i].Action == id {
-			return p.FileBindings[i].Key
-		}
 	}
 	for _, action := range Actions {
 		if action.ID == id {
@@ -79,11 +71,6 @@ func Priority(p prefs.ShortcutPreferences, id string) int {
 		}
 		return len(p.Order)
 	}
-	for i := len(p.FileBindings) - 1; i >= 0; i-- {
-		if p.FileBindings[i].Action == id {
-			return 10000 + len(p.FileBindings) - 1 - i
-		}
-	}
 	if Supported(id) {
 		return 20000
 	}
@@ -93,22 +80,16 @@ func Priority(p prefs.ShortcutPreferences, id string) int {
 // CategoryTitle returns the localized heading for a shortcut category ID.
 func CategoryTitle(tx locales.Messages, cat string) string {
 	switch cat {
-	case "Global":
-		return tx.ShortcutCatGlobal()
 	case "Window":
 		return tx.ShortcutCatWindow()
 	case "App":
 		return tx.ShortcutCatApp()
 	case "Session":
 		return tx.ShortcutCatSession()
-	case "Host":
-		return tx.ShortcutCatHost()
 	case "Tab":
 		return tx.ShortcutCatTab()
 	case "Pane":
 		return tx.ShortcutCatPane()
-	case "Keys":
-		return tx.ShortcutCatKeys()
 	case "Find":
 		return tx.ShortcutCatFind()
 	case "View":
@@ -362,30 +343,18 @@ func Parse(key string) (ui.Modifiers, ui.Key, bool) {
 	return mods, k, ok
 }
 
-// UnavailableReason explains why an inactive shortcut action cannot be bound or triggered.
-func UnavailableReason(tx locales.Messages, id string) string {
-	if id == "client.window.new" {
-		return tx.ShortcutsWindowNewUnavailable()
-	}
-	if id == "client.visibility.toggle" {
-		return tx.ShortcutsGlobalUnavailable()
-	}
-	return tx.ShortcutsGenericUnavailable()
-}
-
 // Supported reports whether Kong currently implements and dispatches shortcut action id.
 func Supported(id string) bool {
 	switch id {
 	case "client.settings", "client.shortcuts.edit", "client.sidebar.toggle", "client.sidebar.filter.focus",
 		"client.navigation.back", "client.navigation.forward",
-		"session.new", "session.pin", "session.switch", "client.palette.toggle",
+		"session.new", "session.pin", "session.settle", "session.next_attention", "session.decision_deck", "session.switch", "client.palette.toggle",
 		"client.window.close", "client.close", "client.window.fullscreen.toggle",
 		"client.version.copy", "client.debug.copy", "client.diagnostics",
-		"client.config.copy_path", "client.tab_style.toggle", "client.screensaver",
+		"client.config.copy_path", "client.screensaver",
 		"client.layout_guides.toggle",
 		"client.update.check", "client.update.install", "client.update.accept",
 		"client.update.accept_when_idle", "client.update.status",
-		"client.update.set_automation", "client.update.set_channel",
 		"client.tab.new", "client.tab.close", "client.tab.close_others", "client.tab.next", "client.tab.previous",
 		"pane.split.left", "pane.split.right", "pane.split.up", "pane.split.down", "pane.split.auto",
 		"pane.focus.left", "pane.focus.right", "pane.focus.up", "pane.focus.down",

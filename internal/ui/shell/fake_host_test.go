@@ -45,9 +45,13 @@ type fakeHost struct {
 		mods ui.Modifiers
 		key  ui.Key
 	}
-	residentRD []TrayRemoteDesktopItem
-	onRefresh  func()
-	onPrefs    func()
+	residentRD    []TrayRemoteDesktopItem
+	triageItems   []TrayTriageItem
+	triageTotal   int
+	triageActions []TrayTriageAction
+	deckOpened    int
+	onRefresh     func()
+	onPrefs       func()
 }
 
 func newFakeHost() *fakeHost {
@@ -208,6 +212,22 @@ func (f *fakeHost) ResidentRemoteDesktops() []TrayRemoteDesktopItem  { return f.
 func (f *fakeHost) FocusRemoteDesktopSession(string)                 {}
 func (f *fakeHost) ToggleRemoteDesktopPiP(string)                    {}
 func (f *fakeHost) DisconnectRemoteDesktopSession(string)            {}
+func (f *fakeHost) TrayTriageItems(limit int) ([]TrayTriageItem, int) {
+	total := f.triageTotal
+	if total < len(f.triageItems) {
+		total = len(f.triageItems)
+	}
+	if limit > 0 && len(f.triageItems) > limit {
+		return f.triageItems[:limit], total
+	}
+	return f.triageItems, total
+}
+func (f *fakeHost) ExecuteTrayTriageAction(act TrayTriageAction) {
+	f.triageActions = append(f.triageActions, act)
+}
+func (f *fakeHost) OpenDecisionDeckFromTray() {
+	f.deckOpened++
+}
 func (f *fakeHost) ClientDataDirFallback() string          { return "" }
 func (f *fakeHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
 	dark := c.Theme().Dark

@@ -195,6 +195,7 @@ type RemoteHostManager struct {
 	audit     *remoteHostAuditLog
 	indState  remoteHostIndicatorState
 	inputMu   sync.Mutex
+	fastMove  remoteHostFastMoveState
 	mu        sync.Mutex
 	settings  kongproto.RemoteHostSettings
 	sessions  map[string]*remoteHostSession
@@ -213,6 +214,16 @@ type RemoteHostManager struct {
 	virtualDisplayCreatedAt time.Time
 	trustPerm               remoteHostTrustPermState
 	unlockState             remoteHostUnlockState
+}
+
+// remoteHostFastMoveState coalesces pointer moves to the newest position so a
+// slow injection (30-80ms of AX/CGEvent work) never builds a cursor backlog.
+type remoteHostFastMoveState struct {
+	mu       sync.Mutex
+	flushing bool
+	pending  *kongproto.RemoteHostInputEvent
+	leaseID  string
+	session  string
 }
 
 type remoteHostIndicatorState struct {

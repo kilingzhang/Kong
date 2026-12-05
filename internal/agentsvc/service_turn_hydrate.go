@@ -24,6 +24,7 @@ func (s *Service) StartTurnWithOptions(ctx context.Context, sessionID, prompt st
 		return agentproto.Session{}, "", agentproto.ErrResourcePaused
 	}
 	s.consumeRestartInterruption(sessionID)
+	s.clearSessionLoopAlert(sessionID)
 	return s.startTurnWithScheduling(ctx, sessionID, prompt, opts)
 }
 

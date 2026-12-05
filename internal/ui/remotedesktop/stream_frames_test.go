@@ -73,8 +73,8 @@ func seqFrameBytes(seq int64) []byte {
 func TestStreamFrames144Hz15msStallZeroBrokenChainAndZeroIDRRequests(t *testing.T) {
 	var keyframeMisses atomic.Int32
 	decodeQ, decodeDone := startRDDecodeWorker(nil, &keyframeMisses)
-	if cap(decodeQ) != 8 {
-		t.Fatalf("cap(decodeQ) = %d, want 8", cap(decodeQ))
+	if cap(decodeQ) != rdDecodeQueueCapacity {
+		t.Fatalf("cap(decodeQ) = %d, want %d", cap(decodeQ), rdDecodeQueueCapacity)
 	}
 
 	firstStarted := make(chan struct{})
@@ -239,5 +239,55 @@ func TestStreamFramesFallbackWithoutReferenceDecoder(t *testing.T) {
 
 	if svc.decoded != 5 || dropWaitIDR {
 		t.Fatalf("decoded=%d dropWaitIDR=%v, want decoded=5 false", svc.decoded, dropWaitIDR)
+	}
+}
+
+func TestStreamFramesAbsorbs20FrameWANNACKBurstWithoutDrop(t *testing.T) {
+	var keyframeMisses atomic.Int32
+	decodeQ, decodeDone := startRDDecodeWorker(nil, &keyframeMisses)
+
+	dec := &recordingRefDecoder{
+		fakeRemoteViewService: &fakeRemoteViewService{surf: fakeRemoteSurface{h: 4}},
+	}
+	barrier0 := make(chan struct{})
+	decodeQ <- rdDecodeJob{svc: dec, barrier: barrier0}
+	<-barrier0
+
+	gate := make(chan struct{})
+	started := make(chan struct{})
+	dec.stallOnFirst = true
+	dec.firstStarted = started
+	dec.releaseFirst = gate
+
+	dropWaitIDR := false
+	enqueueRDFastPathDecode(dec, decodeQ, nil, remoteDesktopFrame{
+		data: seqFrameBytes(0), keyframe: true, pts: 0,
+	}, &dropWaitIDR)
+	<-started
+
+	// Simulate a 20-frame burst released simultaneously after WAN NACK recovery.
+	for seq := int64(1); seq <= 20; seq++ {
+		enqueueRDFastPathDecode(dec, decodeQ, nil, remoteDesktopFrame{
+			data: seqFrameBytes(seq), keyframe: false, pts: seq * 6944,
+		}, &dropWaitIDR)
+		if dropWaitIDR {
+			t.Fatalf("expected rdDecodeQueueCapacity=%d to absorb WAN burst frame seq=%d without drop", rdDecodeQueueCapacity, seq)
+		}
+	}
+	close(gate)
+
+	barrier1 := make(chan struct{})
+	decodeQ <- rdDecodeJob{barrier: barrier1}
+	<-barrier1
+	close(decodeQ)
+	<-decodeDone
+
+	dec.mu.Lock()
+	steps := append([]decodedStep(nil), dec.steps...)
+	broken := dec.brokenChains
+	dec.mu.Unlock()
+
+	if broken != 0 || len(steps) != 21 || keyframeMisses.Load() != 0 {
+		t.Fatalf("broken=%d len=%d misses=%d, want 0/21/0", broken, len(steps), keyframeMisses.Load())
 	}
 }

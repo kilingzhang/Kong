@@ -31,14 +31,15 @@ type budgetSample struct {
 }
 
 const (
-	remoteHostFECSuppressHoldDur     = 8 * time.Second
-	remoteHostFECResumeHeadroom      = 4 * time.Second
-	remoteHostRecoveryCleanWindow    = 60 * time.Second
-	remoteHostDirectCleanRecoverDur  = 6 * time.Second
-	remoteHostDirectRecoveryCeiling  = 12_000_000
-	RemoteHostBurstSizeMin           = 2
-	remoteHostBurstSizeDefault       = 8
-	remoteHostBurstSizeMax           = 16
+	remoteHostFECSuppressHoldDur    = 8 * time.Second
+	remoteHostFECResumeHeadroom     = 4 * time.Second
+	remoteHostRecoveryCleanWindow   = 15 * time.Second
+	remoteHostDirectCleanRecoverDur = 4 * time.Second
+	remoteHostCongestCutCooldown    = 2 * time.Second
+	remoteHostDirectRecoveryCeiling = 12_000_000
+	RemoteHostBurstSizeMin          = 2
+	remoteHostBurstSizeDefault      = 8
+	remoteHostBurstSizeMax          = 16
 )
 
 // remoteHostProtectionBudgetController pairs a sliding-window Pearson pressure
@@ -58,6 +59,8 @@ type remoteHostProtectionBudgetController struct {
 	atFloorSince     time.Time
 	normalSince      time.Time
 	directCleanSince time.Time
+	lastCongestCutAt time.Time
+	lastSampleAt     time.Time
 	brokenBitrateBps int
 	directBoostBps   int
 	fecSuppressed    bool
@@ -94,6 +97,17 @@ func NewRemoteHostProtectionBudgetController(initialBps, minBps, maxBps int) *re
 	}
 }
 
+// BudgetObservation supplies link and traffic context to ObserveWithContext.
+type BudgetObservation struct {
+	TotalBps   int
+	LossRatio  float64
+	RTTMs      float64
+	IsRelay    bool
+	Now        time.Time
+	NACKs      int  // 0 when caller has no NACK packet count
+	AppLimited bool // true when sender is idle/background and not saturating the link
+}
+
 // Observe updates the joint budget decision from the latest estimated link
 // bitrate (bps), packet loss ratio (0.0..1.0), and measured RTT (ms).
 func (c *remoteHostProtectionBudgetController) Observe(
@@ -103,9 +117,23 @@ func (c *remoteHostProtectionBudgetController) Observe(
 	isRelay bool,
 	now time.Time,
 ) StreamProtectionDecision {
+	return c.ObserveWithContext(BudgetObservation{
+		TotalBps:  totalBps,
+		LossRatio: lossRatio,
+		RTTMs:     rttMs,
+		IsRelay:   isRelay,
+		Now:       now,
+	})
+}
+
+// ObserveWithContext updates the joint budget decision using NACK count and
+// app-limited traffic context to avoid collapsing WAN streams on isolated NACKs.
+func (c *remoteHostProtectionBudgetController) ObserveWithContext(obs BudgetObservation) StreamProtectionDecision {
+	now := obs.Now
 	if now.IsZero() {
 		now = time.Now()
 	}
+	lossRatio := obs.LossRatio
 	if lossRatio < 0 {
 		lossRatio = 0
 	}
@@ -116,50 +144,30 @@ func (c *remoteHostProtectionBudgetController) Observe(
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if totalBps > 0 {
-		c.totalBps = totalBps
+	if obs.TotalBps > 0 {
+		c.totalBps = obs.TotalBps
 	}
-	if rttMs > 0 {
-		if c.minRTTMs == 0 || rttMs < c.minRTTMs {
-			c.minRTTMs = rttMs
-		} else {
-			// Slow upward drift so route switches don't stick forever to an old min RTT.
-			c.minRTTMs = c.minRTTMs*0.995 + rttMs*0.005
-		}
-	}
-
-	c.samples = append(c.samples, budgetSample{
-		lossRatio: lossRatio,
-		rttMs:     rttMs,
-		at:        now,
-	})
-	if len(c.samples) > c.maxSamples {
-		c.samples = c.samples[len(c.samples)-c.maxSamples:]
-	}
-
-	r := pearsonCorrelation(c.samples)
-	rttInflation := 0.0
-	if c.minRTTMs > 0 && rttMs > c.minRTTMs {
-		rttInflation = rttMs - c.minRTTMs
-	}
+	r, rttInflation := c.recordSampleLocked(lossRatio, obs.RTTMs, now)
+	corrRTTThresh := max(8.0, c.minRTTMs*0.15)
+	severeRTTThresh := max(35.0, c.minRTTMs*0.50)
+	cleanRTTThresh := max(12.0, c.minRTTMs*0.20)
+	enoughNACKs := obs.NACKs == 0 || obs.NACKs >= 3 || (obs.NACKs >= 2 && lossRatio >= 0.04)
 
 	state := "normal"
 	fecShare := 0.0
 	fecRows := 0
 
 	switch {
-	case lossRatio >= 0.015 && ((r >= 0.35 && rttInflation >= 6.0) || rttInflation >= 25.0):
-		// True link congestion: loss correlates with meaningful queue-delay
-		// growth (>= 6ms above baseline RTT) or severe RTT inflation (>= 25ms).
-		// Throttle video aggressively and keep minimal 1-row FEC so we don't
-		// amplify queue buildup.
+	case enoughNACKs && ((lossRatio >= 0.015 && r >= 0.35 && rttInflation >= corrRTTThresh) ||
+		(lossRatio >= 0.03 && rttInflation >= severeRTTThresh)):
+		// True link congestion: multiple lost packets correlated with queue-delay
+		// growth or severe RTT inflation above WAN jitter baseline.
 		state = "congested"
 		fecShare = 0.12
 		fecRows = 1
 	case lossRatio >= 0.015:
-		// Wireless / random packet loss (low correlation with RTT inflation):
-		// protect video frames with multi-row GF(256) Cauchy FEC instead of
-		// crushing visual quality!
+		// Wireless / random / isolated packet loss: protect frames with GF(256)
+		// Cauchy FEC without crushing bitrate or recording a saturation limit.
 		state = "random_loss"
 		switch {
 		case lossRatio >= 0.08:
@@ -172,74 +180,29 @@ func (c *remoteHostProtectionBudgetController) Observe(
 			fecShare = 0.15
 			fecRows = 1
 		}
-	case isRelay:
+	case obs.IsRelay:
 		state = "normal"
 		fecShare = 0.10
 		fecRows = 1
 	}
 
-	// Sustained-overuse FEC suppression: if true congestion persists beyond
-	// remoteHostFECSuppressHoldDur, suppress FEC completely (0 rows) so parity
-	// packets stop amplifying queue buildup; resume only after sustained safe
-	// headroom (state == "normal" with low RTT inflation).
-	if state == "congested" {
-		c.healthySince = time.Time{}
-		if c.congestedSince.IsZero() {
-			c.congestedSince = now
-		} else if now.Sub(c.congestedSince) >= remoteHostFECSuppressHoldDur {
-			c.fecSuppressed = true
-		}
-	} else {
-		c.congestedSince = time.Time{}
-		if c.fecSuppressed {
-			if state == "normal" && rttInflation < 8.0 {
-				if c.healthySince.IsZero() {
-					c.healthySince = now
-				} else if now.Sub(c.healthySince) >= remoteHostFECResumeHeadroom {
-					c.fecSuppressed = false
-					c.healthySince = time.Time{}
-				}
-			} else {
-				c.healthySince = time.Time{}
-			}
-		}
-	}
-	if c.fecSuppressed {
+	fecSuppressed, pacingWindowMs := c.updateFECSuppressionAndBurstLocked(state, obs.IsRelay, rttInflation, cleanRTTThresh, now)
+	if fecSuppressed {
 		fecShare = 0
 		fecRows = 0
 	}
 
-	// AIMD adaptive burst sizing + pacing window: shrink burst size
-	// multiplicatively on congestion to protect shallow router queues, and
-	// grow additively back when RTT headroom is clean.
-	if c.burstSize < RemoteHostBurstSizeMin {
-		c.burstSize = remoteHostBurstSizeDefault
-	}
-	pacingWindowMs := 4
-	switch state {
-	case "congested":
-		c.burstSize = max(RemoteHostBurstSizeMin, c.burstSize/2)
-		pacingWindowMs = 10
-		if c.fecSuppressed {
-			pacingWindowMs = 12
-		}
-	case "random_loss":
-		if c.burstSize > 3 {
-			c.burstSize = 3
-		}
-		pacingWindowMs = 6
-	default:
-		if rttInflation < 8.0 && c.burstSize < remoteHostBurstSizeMax {
-			c.burstSize++
-		}
-		if isRelay {
-			pacingWindowMs = 6
-		}
-	}
-
+	prevTotal := c.last.VideoBitrateBps + c.last.FECBitrateBps
 	effectiveTotal := c.totalBps
 	if state == "congested" {
-		effectiveTotal = int(float64(effectiveTotal) * 0.80)
+		if c.lastCongestCutAt.IsZero() || now.Sub(c.lastCongestCutAt) >= remoteHostCongestCutCooldown {
+			effectiveTotal = int(float64(effectiveTotal) * 0.80)
+			c.lastCongestCutAt = now
+		} else if prevTotal > 0 && effectiveTotal > prevTotal {
+			effectiveTotal = prevTotal
+		}
+	} else {
+		c.lastCongestCutAt = time.Time{}
 	}
 	if effectiveTotal < c.minVideoBps {
 		effectiveTotal = c.minVideoBps
@@ -247,8 +210,8 @@ func (c *remoteHostProtectionBudgetController) Observe(
 	if effectiveTotal > c.maxVideoBps {
 		effectiveTotal = c.maxVideoBps
 	}
-	effectiveTotal = c.applyRecoveryCeilingLocked(state, rttInflation, effectiveTotal, now)
-	effectiveTotal = c.applyDirectHeadroomLocked(state, isRelay, lossRatio, rttInflation, effectiveTotal, now)
+	effectiveTotal = c.applyRecoveryCeilingLocked(state, lossRatio, rttInflation, severeRTTThresh, obs.AppLimited, effectiveTotal, now)
+	effectiveTotal = c.applyDirectHeadroomLocked(state, obs.IsRelay, lossRatio, rttInflation, effectiveTotal, now)
 
 	fecBps := int(float64(effectiveTotal) * fecShare)
 	videoBps := effectiveTotal - fecBps
@@ -262,7 +225,7 @@ func (c *remoteHostProtectionBudgetController) Observe(
 		VideoBitrateBps: videoBps,
 		FECBitrateBps:   fecBps,
 		FECParityRows:   fecRows,
-		FECSuppressed:   c.fecSuppressed,
+		FECSuppressed:   fecSuppressed,
 		BurstSize:       c.burstSize,
 		PacingWindowMs:  pacingWindowMs,
 		CongestionState: state,
@@ -274,18 +237,121 @@ func (c *remoteHostProtectionBudgetController) Observe(
 	return dec
 }
 
+// recordSampleLocked updates minRTT baseline tracking, records a bounded
+// rolling window sample, and returns (pearsonR, rttInflationMs).
+func (c *remoteHostProtectionBudgetController) recordSampleLocked(
+	lossRatio, rttMs float64,
+	now time.Time,
+) (r, rttInflation float64) {
+	if rttMs > 0 {
+		if c.minRTTMs == 0 || rttMs < c.minRTTMs {
+			c.minRTTMs = rttMs
+		} else {
+			// Slow upward drift so route switches don't stick forever to an old min RTT.
+			c.minRTTMs = c.minRTTMs*0.995 + rttMs*0.005
+		}
+	}
+
+	shouldAppendSample := len(c.samples) < 4 || now.Sub(c.lastSampleAt) >= 80*time.Millisecond
+	if !shouldAppendSample {
+		prevSample := c.samples[len(c.samples)-1]
+		if rttMs != prevSample.rttMs || lossRatio != prevSample.lossRatio {
+			shouldAppendSample = true
+		}
+	}
+	if shouldAppendSample {
+		c.samples = append(c.samples, budgetSample{
+			lossRatio: lossRatio,
+			rttMs:     rttMs,
+			at:        now,
+		})
+		c.lastSampleAt = now
+		if len(c.samples) > c.maxSamples {
+			c.samples = c.samples[len(c.samples)-c.maxSamples:]
+		}
+	}
+
+	r = pearsonCorrelation(c.samples)
+	if c.minRTTMs > 0 && rttMs > c.minRTTMs {
+		rttInflation = rttMs - c.minRTTMs
+	}
+	return r, rttInflation
+}
+
+// updateFECSuppressionAndBurstLocked manages sustained-congestion FEC
+// suppression hysteresis and AIMD burst sizing + pacing window selection.
+func (c *remoteHostProtectionBudgetController) updateFECSuppressionAndBurstLocked(
+	state string,
+	isRelay bool,
+	rttInflation float64,
+	cleanRTTThresh float64,
+	now time.Time,
+) (fecSuppressed bool, pacingWindowMs int) {
+	if state == "congested" {
+		c.healthySince = time.Time{}
+		if c.congestedSince.IsZero() {
+			c.congestedSince = now
+		} else if now.Sub(c.congestedSince) >= remoteHostFECSuppressHoldDur {
+			c.fecSuppressed = true
+		}
+	} else {
+		c.congestedSince = time.Time{}
+		if c.fecSuppressed {
+			if state == "normal" && rttInflation < cleanRTTThresh {
+				if c.healthySince.IsZero() {
+					c.healthySince = now
+				} else if now.Sub(c.healthySince) >= remoteHostFECResumeHeadroom {
+					c.fecSuppressed = false
+					c.healthySince = time.Time{}
+				}
+			} else {
+				c.healthySince = time.Time{}
+			}
+		}
+	}
+
+	if c.burstSize < RemoteHostBurstSizeMin {
+		c.burstSize = remoteHostBurstSizeDefault
+	}
+	pacingWindowMs = 4
+	switch state {
+	case "congested":
+		c.burstSize = max(RemoteHostBurstSizeMin, c.burstSize/2)
+		pacingWindowMs = 10
+		if c.fecSuppressed {
+			pacingWindowMs = 12
+		}
+	case "random_loss":
+		if c.burstSize > 3 {
+			c.burstSize = 3
+		}
+		pacingWindowMs = 6
+	default:
+		if rttInflation < cleanRTTThresh && c.burstSize < remoteHostBurstSizeMax {
+			c.burstSize++
+		}
+		if isRelay {
+			pacingWindowMs = 6
+		}
+	}
+	return c.fecSuppressed, pacingWindowMs
+}
+
 // applyRecoveryCeilingLocked records the breaking rate when entering
-// congestion and holds post-congestion recovery at 90% of brokenBitrateBps,
-// probing upward once per 60s clean normal window.
+// congestion (unless app-limited) and holds post-congestion recovery at 90% of
+// brokenBitrateBps, stepping upward once per 15s WAN-tolerant clean window.
 func (c *remoteHostProtectionBudgetController) applyRecoveryCeilingLocked(
 	state string,
+	lossRatio float64,
 	rttInflation float64,
+	severeRTTThresh float64,
+	appLimited bool,
 	effectiveTotal int,
 	now time.Time,
 ) int {
 	if state == "congested" {
 		c.normalSince = time.Time{}
-		if c.last.CongestionState != "congested" || c.brokenBitrateBps == 0 {
+		if !appLimited && (c.last.CongestionState != "congested" || c.brokenBitrateBps == 0) {
 			c.brokenBitrateBps = effectiveTotal
 		}
 		return effectiveTotal
@@ -294,16 +360,17 @@ func (c *remoteHostProtectionBudgetController) applyRecoveryCeilingLocked(
 		c.normalSince = time.Time{}
 		return effectiveTotal
 	}
-	if state == "normal" && rttInflation < 8.0 {
+	recoveryRTTThresh := max(30.0, c.minRTTMs*0.50)
+	if state == "normal" && lossRatio < 0.015 && rttInflation < recoveryRTTThresh {
 		if c.normalSince.IsZero() {
 			c.normalSince = now
 		}
-	} else {
+	} else if lossRatio >= 0.015 || rttInflation >= severeRTTThresh {
 		c.normalSince = time.Time{}
 	}
 	ceiling := max(c.minVideoBps, min(c.maxVideoBps, (c.brokenBitrateBps*90)/100))
 	if !c.normalSince.IsZero() && now.Sub(c.normalSince) >= remoteHostRecoveryCleanWindow {
-		c.brokenBitrateBps += max(c.brokenBitrateBps/5, 300_000)
+		c.brokenBitrateBps += max(c.brokenBitrateBps/2, 1_000_000)
 		ceiling = max(c.minVideoBps, min(c.maxVideoBps, (c.brokenBitrateBps*90)/100))
 		if ceiling >= c.maxVideoBps {
 			c.brokenBitrateBps = 0
@@ -368,6 +435,8 @@ func (c *remoteHostProtectionBudgetController) ResetForPathUpgrade(
 	c.atFloorSince = time.Time{}
 	c.normalSince = time.Time{}
 	c.directCleanSince = now
+	c.lastCongestCutAt = time.Time{}
+	c.lastSampleAt = time.Time{}
 	c.brokenBitrateBps = 0
 	c.directBoostBps = target
 	c.fecSuppressed = false
@@ -392,7 +461,8 @@ func (c *remoteHostProtectionBudgetController) ResetForPathUpgrade(
 // applyDirectHeadroomLocked prevents a healthy direct P2P desktop stream from
 // remaining pinned at a low Pion GCC estimate after a relay->direct upgrade or
 // a calm static screen (where GCC's 1.5*receivedRate cap traps bitrate near the
-// floor). Any real loss or congestion clears the boost immediately.
+// floor). Only true congestion clears directBoostBps; flat-RTT random loss
+// pauses probing cleanly without collapsing quality back to GCC's floor.
 func (c *remoteHostProtectionBudgetController) applyDirectHeadroomLocked(
 	state string,
 	isRelay bool,
@@ -401,7 +471,7 @@ func (c *remoteHostProtectionBudgetController) applyDirectHeadroomLocked(
 	effectiveTotal int,
 	now time.Time,
 ) int {
-	if isRelay || state != "normal" || lossRatio >= 0.015 {
+	if isRelay || state == "congested" {
 		c.directBoostBps = 0
 		c.directCleanSince = time.Time{}
 		return effectiveTotal
@@ -421,7 +491,12 @@ func (c *remoteHostProtectionBudgetController) applyDirectHeadroomLocked(
 	if c.directBoostBps > base {
 		base = min(c.maxVideoBps, c.directBoostBps)
 	}
-	if lossRatio < 0.005 && rttInflation < 25.0 && base < ceiling {
+	if state != "normal" || lossRatio >= 0.015 {
+		c.directCleanSince = time.Time{}
+		return base
+	}
+	cleanCeilingRTT := max(30.0, c.minRTTMs*0.45)
+	if lossRatio < 0.005 && rttInflation < cleanCeilingRTT && base < ceiling {
 		if c.directCleanSince.IsZero() {
 			c.directCleanSince = now
 		} else if now.Sub(c.directCleanSince) >= remoteHostDirectCleanRecoverDur {
@@ -535,6 +610,22 @@ func (b *remoteHostAudioJitterBuffer) Accept(ptsMicros int64) (ok bool, gapFrame
 	b.hasLast = true
 	b.received++
 	return true, gapFrames
+}
+
+func isRemoteHostAppLimited(sentPackets, framesSent int, sentBytes int64, elapsedSec float64, prevTotal int) bool {
+	if sentPackets < 20 || elapsedSec < 0.4 {
+		return true
+	}
+	if float64(framesSent)/elapsedSec < 12.0 {
+		return true
+	}
+	if prevTotal > 0 {
+		actualSendBps := float64(sentBytes) * 8.0 / elapsedSec
+		if actualSendBps < float64(prevTotal)*0.50 {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *remoteHostAudioJitterBuffer) Stats() (received, droppedStale, gaps uint64) {

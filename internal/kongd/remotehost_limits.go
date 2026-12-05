@@ -36,6 +36,38 @@ func remoteHostAggregateLimitsLocked(enc *remoteHostEncoder) (bps, maxFPS int, s
 	return bps, maxFPS, scale
 }
 
+func remoteHostDefaultRecoveryBitrateLocked(enc *remoteHostEncoder) int {
+	var minViewerBps int
+	for v := range enc.subs {
+		if v == nil {
+			continue
+		}
+		if bps := v.lastDecisionBitrate(); bps > 0 && (minViewerBps == 0 || bps < minViewerBps) {
+			minViewerBps = bps
+		}
+	}
+	if minViewerBps > 0 {
+		return minViewerBps
+	}
+	base := 6_000_000
+	if enc.opts.Preset == "high" {
+		switch {
+		case enc.opts.HDR:
+			base = 16_000_000
+		case enc.opts.Chroma444:
+			base = 14_000_000
+		default:
+			base = 12_000_000
+		}
+	} else if enc.opts.Chroma444 {
+		base = 7_500_000
+	}
+	if enc.opts.FPS > 60 {
+		return min((base*3)/2, remotertp.RemoteHostBitrateMaxBps)
+	}
+	return base
+}
+
 func remoteHostClampLimit(maxFPS, maxBitrateBps int, scale float64, encoderFPS int) (int, int, float64) {
 	if maxFPS > 0 {
 		if maxFPS < 5 {
@@ -90,7 +122,7 @@ func (m *RemoteHostManager) SetViewerPreferenceLimits(ctx context.Context, sessi
 	}
 	applyBps, applyFPS, applyScale := remoteHostAggregateLimitsLocked(enc)
 	if applyBps == 0 && enc.lastBitrate > 0 {
-		applyBps = remotertp.RemoteHostBitrateMaxBps
+		applyBps = remoteHostDefaultRecoveryBitrateLocked(enc)
 	}
 	if applyBps == enc.lastBitrate && applyFPS == enc.lastMaxFPS && applyScale == enc.lastScale {
 		m.mu.Unlock()
@@ -296,4 +328,23 @@ func remoteHostBitrateDelta8Pct(base, next int) bool {
 		diff = -diff
 	}
 	return diff*100 >= base*8
+}
+
+// EffectiveLimits returns the most recently applied encoder bitrate, max FPS,
+// and scale for the encoder backing sessionID.
+func (m *RemoteHostManager) EffectiveLimits(sessionID string) (bps, maxFPS int, scale float64) {
+	if m == nil {
+		return 0, 0, 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sess := m.sessions[sessionID]
+	if sess == nil {
+		return 0, 0, 0
+	}
+	enc := m.encoders[sess.encoderKey]
+	if enc == nil {
+		return 0, 0, 0
+	}
+	return enc.lastBitrate, enc.lastMaxFPS, enc.lastScale
 }

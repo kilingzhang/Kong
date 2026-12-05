@@ -224,6 +224,44 @@ func promoteTrailingCommentaryReplies(segs []AgentTurnSegment, activeTurnID stri
 	return segs
 }
 
+func itemIsSettledFinalAnswer(it *AgentRenderItem) bool {
+	return it != nil && it.Kind == "assistant" && it.Phase != "commentary" && it.Completed && it.Status != "running"
+}
+
+func isMidTurnCompaction(items []*AgentRenderItem, idx int, curItems []*AgentRenderItem, curTurnID, activeTurnID string) bool {
+	it := items[idx]
+	turnID := it.TurnID
+	if turnID == "" {
+		turnID = curTurnID
+	}
+	for j := idx + 1; j < len(items); j++ {
+		next := items[j]
+		if next == nil || next.Kind == "compaction" {
+			continue
+		}
+		sameTurn := turnID == "" || next.TurnID == "" || turnID == next.TurnID
+		if sameTurn && next.Kind != "user" && next.Kind != agentproto.TurnItemKindNotification &&
+			(!itemIsSettledFinalAnswer(next) || (activeTurnID != "" && turnID == activeTurnID)) {
+			return true
+		}
+		break
+	}
+	var last *AgentRenderItem
+	for k := len(curItems) - 1; k >= 0; k-- {
+		if curItems[k] != nil {
+			last = curItems[k]
+			break
+		}
+	}
+	if last == nil || itemIsSettledFinalAnswer(last) {
+		return false
+	}
+	if (last.Kind == "assistant" || last.Kind == "commentary") && last.Completed && last.Status != "running" {
+		return agentTurnItemRunning(it) || (activeTurnID != "" && turnID == activeTurnID)
+	}
+	return true
+}
+
 func GroupAgentTurnSegments(items []*AgentRenderItem, activeTurnID string) []AgentTurnSegment {
 	var segs []AgentTurnSegment
 	var curItems []*AgentRenderItem
@@ -237,7 +275,7 @@ func GroupAgentTurnSegments(items []*AgentRenderItem, activeTurnID string) []Age
 		curTurnID = ""
 	}
 
-	for _, it := range items {
+	for idx, it := range items {
 		if it == nil {
 			continue
 		}
@@ -258,6 +296,31 @@ func GroupAgentTurnSegments(items []*AgentRenderItem, activeTurnID string) []Age
 			continue
 		}
 		if it.Kind == "compaction" {
+			if len(curItems) > 0 && it.TurnID != "" && curTurnID != "" && it.TurnID != curTurnID {
+				flush("")
+			}
+			if isMidTurnCompaction(items, idx, curItems, curTurnID, activeTurnID) {
+				if len(curItems) > 0 {
+					prev := curItems[len(curItems)-1]
+					if prev != nil && prev.Kind == "compaction" &&
+						!agentTurnItemRunning(prev) && !agentTurnItemRunning(it) &&
+						(prev.TurnID == it.TurnID || prev.TurnID == "" || it.TurnID == "") {
+						if (prev.DetailMeta.CompactedFromTokens == 0 && it.DetailMeta.CompactedFromTokens > 0) ||
+							(prev.DurationMs == 0 && it.DurationMs > 0) {
+							curItems[len(curItems)-1] = it
+						}
+						if curTurnID == "" && it.TurnID != "" {
+							curTurnID = it.TurnID
+						}
+						continue
+					}
+				}
+				if curTurnID == "" && it.TurnID != "" {
+					curTurnID = it.TurnID
+				}
+				curItems = append(curItems, it)
+				continue
+			}
 			flush("")
 			if len(segs) > 0 {
 				prev := &segs[len(segs)-1]
@@ -312,6 +375,8 @@ func agentTraceItemHasBody(it *AgentRenderItem) bool {
 		return it.SessionProposal != nil
 	case agentproto.TurnItemKindAnsweredInput:
 		return it.AnsweredInput != nil && len(it.AnsweredInput.Questions) > 0
+	case "compaction":
+		return true
 	case "command", "file_change", "mcp_tool", "web_search", "image_view", "collab", "subagent",
 		"review_entered", "review_exited", "image_gen", "hook_prompt", "hook", "sleep", "tool_output", "unknown_item":
 		return true

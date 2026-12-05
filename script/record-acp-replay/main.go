@@ -1,7 +1,5 @@
 //go:build !ios && !android
 
-// Active spec: docs/specs/scheduling-and-sessions.md
-
 // Command record-acp-replay records live ACP stdio JSON-RPC 2.0 interactions into
 // NDJSON transcripts (`acp_transcript.ndjson`) compatible with `acp-sdk-go/replay`.
 //

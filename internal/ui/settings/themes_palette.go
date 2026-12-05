@@ -17,7 +17,6 @@ type AppliedThemeCacheKey struct {
 	CacheGen     uint64
 	Dark         bool
 	ThemeID      string
-	Extended     bool
 	CustomCount  int
 	Density      int
 	UIFont       string
@@ -31,7 +30,6 @@ type paletteCacheKey struct {
 	cacheGen    uint64
 	dark        bool
 	themeID     string
-	extended    bool
 	customCount int
 }
 
@@ -240,10 +238,6 @@ func (tc *ThemeCache) Palette(themePrefs prefs.ThemePreferences, te *ThemeEditor
 // PaletteWithPreview resolves and caches the theme palette, optionally applying live theme editor draft colors.
 func (tc *ThemeCache) PaletteWithPreview(themePrefs prefs.ThemePreferences, te *ThemeEditorState, dark bool, base kit.Palette, preview bool) kit.Palette {
 	themeID := SelectedThemeID(themePrefs, dark)
-	extended := themePrefs.LightExtended
-	if dark {
-		extended = themePrefs.DarkExtended
-	}
 	livePreview := preview && te != nil && te.IsOpen() && te.Preview && (te.Draft.Appearance == "dark") == dark
 	if !livePreview {
 		key := paletteCacheKey{
@@ -251,30 +245,26 @@ func (tc *ThemeCache) PaletteWithPreview(themePrefs prefs.ThemePreferences, te *
 			cacheGen:    tc.CacheGen,
 			dark:        dark,
 			themeID:     themeID,
-			extended:    extended,
 			customCount: len(themePrefs.Custom),
 		}
 		if tc.paletteCacheKey == key {
 			return tc.paletteCacheVal
 		}
-		res := tc.computePalette(themePrefs, te, dark, base, themeID, extended, false)
+		res := tc.computePalette(themePrefs, te, dark, base, themeID, false)
 		tc.paletteCacheKey = key
 		tc.paletteCacheVal = res
 		return res
 	}
-	return tc.computePalette(themePrefs, te, dark, base, themeID, extended, true)
+	return tc.computePalette(themePrefs, te, dark, base, themeID, true)
 }
 
-func (tc *ThemeCache) computePalette(themePrefs prefs.ThemePreferences, te *ThemeEditorState, dark bool, p kit.Palette, themeID string, extended bool, livePreview bool) kit.Palette {
+func (tc *ThemeCache) computePalette(themePrefs prefs.ThemePreferences, te *ThemeEditorState, dark bool, p kit.Palette, themeID string, livePreview bool) kit.Palette {
 	t, ok := tc.FindTheme(themePrefs, themeID)
 	if !ok {
 		return p
 	}
 	if livePreview && te != nil {
 		t = te.Draft
-	}
-	if !extended {
-		t.CSSVariables = nil
 	}
 	bg := ui.Hex(t.Source.Background)
 	fg := ui.Hex(t.Source.Foreground)

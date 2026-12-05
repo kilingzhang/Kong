@@ -1,5 +1,3 @@
-// Active spec: docs/specs/extensions.md
-
 // Package speech provides on-device text-to-speech synthesis via AVSpeechSynthesizer.
 package speech
 

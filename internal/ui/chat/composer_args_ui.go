@@ -135,6 +135,7 @@ type agentUserMsgBodyArgs struct {
 	P              kit.Palette
 	Tx             locales.Messages
 	Sv             *SessionView
+	Pv             *PaneView
 	location       UserMessageLocation
 	Item           *AgentRenderItem
 	sidebarPreview bool
@@ -207,6 +208,8 @@ type agentMinimalTraceArgs struct {
 }
 
 type agentMinimalWorkRenderArgs struct {
+	stateKey     string
+	live         bool
 	allWorkItems []*AgentRenderItem
 	liveThought  agentLiveThoughtSpan
 	activeTool   *AgentRenderItem
@@ -258,6 +261,7 @@ type agentUserBubbleBoxArgs struct {
 	P           kit.Palette
 	Tx          locales.Messages
 	Sv          *SessionView
+	Pv          *PaneView
 	BlockID     string
 	ProjectRoot string
 	Item        *AgentRenderItem

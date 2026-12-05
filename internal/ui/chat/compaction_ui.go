@@ -179,6 +179,40 @@ func formatAgentCompactionNoticeText(tx locales.Messages, it *AgentRenderItem) s
 	return strings.Join(parts, " · ")
 }
 
+func (a *Controller) renderAgentInlineCompactionRow(c *ui.Context, tc AgentTimelineTraceCtx, it *AgentRenderItem) {
+	if it == nil {
+		return
+	}
+	running := !it.Completed || it.Status == "running"
+	if running && tc.Pv != nil {
+		tc.Pv.Creating.streamingActive = true
+	}
+	key := agentchat.ItemKey(it)
+	if key == "" {
+		key = it.TurnID
+	}
+	label := formatAgentCompactionNoticeText(tc.Tx, it)
+	textColor := tc.Tones.Tertiary
+	if running {
+		textColor = tc.Tones.Secondary
+	} else if it.Status == "failed" {
+		textColor = tc.P.Danger
+	}
+	ui.Row(c.Key("compaction-inline-" + key)).FillWidth().MinWidth(0).
+		MinHeight(kit.WorkspaceControlSize(c, 24)).Padding(2, 0, 2, 0).Gap(6).AlignItems(ui.Center).Children(func() {
+		switch {
+		case running:
+			kit.RenderPixelOrbitSpinner(c, 11, tc.T.Dark, tc.P, a.Host.AgentMotionDisabled(c))
+		case it.Status == "failed":
+			ui.Box(c).Size(4.5, 4.5).Radius(2.25).Background(tc.P.Danger).Shrink(0)
+		default:
+			kit.AgentCompactIcon.DrawView(c, 12, tc.Tones.Tertiary, 0, false).Shrink(0)
+		}
+		ui.Text(c, label).FontSize(max(11.5, a.Host.ScaledDocFont(12.0))).
+			TextColor(textColor).FontFeatures("tnum").SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+	})
+}
+
 func (a *Controller) renderAgentCompactionNotice(
 	c *ui.Context,
 	t *ui.Theme,
@@ -200,18 +234,25 @@ func (a *Controller) renderAgentCompactionNotice(
 		key = it.TurnID
 	}
 	label := formatAgentCompactionNoticeText(tx, it)
-	textColor := tones.Secondary
-	if !running && it.Status == "failed" {
+	textColor := tones.Tertiary
+	if running {
+		textColor = tones.Secondary
+	} else if it.Status == "failed" {
 		textColor = p.Danger
 	}
-	ui.Row(c.Key("compaction-notice-" + key)).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Grow(1).MinWidth(12).Height(1).Shrink(1).Background(tones.CardBorder)
+	ruleAlpha := float32(0.08)
+	if t.Dark {
+		ruleAlpha = 0.11
+	}
+	ruleCol := p.Text.Alpha(ruleAlpha)
+	ui.Row(c.Key("compaction-notice-" + key)).FillWidth().MinWidth(0).Padding(4, 0, 4, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Grow(1).MinWidth(12).Height(0.75).Shrink(1).Background(ruleCol)
 		ui.Row(c.Key("compaction-center-" + key)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			if running {
 				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.Host.AgentMotionDisabled(c))
 			}
 			ui.Text(c, label).FontSize(11).TextColor(textColor).FontFeatures("tnum").SingleLine()
 		})
-		ui.Box(c).Grow(1).MinWidth(12).Height(1).Shrink(1).Background(tones.CardBorder)
+		ui.Box(c).Grow(1).MinWidth(12).Height(0.75).Shrink(1).Background(ruleCol)
 	})
 }

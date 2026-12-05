@@ -8,10 +8,8 @@ Briefly describe the problem or request this change addresses.
 
 ## Impact & Verification
 
+- [ ] `go tool mygo i18n check .` passes (if user-facing copy changed, `go tool mygo generate .` ran)
 - [ ] `go tool mygo vet .` passes
 - [ ] `./script/test.sh <affected packages>` passes
 - [ ] Full `./script/test.sh` passes before release
-- [ ] `cd runtime && bun test` passes
 - [ ] No build artifacts (`build/`), local databases (`*.db`), or private local paths are included
-- [ ] If dependency code in `vendor/` changed, `PATCHES.md` is updated
-- [ ] If third-party icons, fonts, or dependencies were added, `THIRD_PARTY_NOTICES.md` and `licenses/` are updated

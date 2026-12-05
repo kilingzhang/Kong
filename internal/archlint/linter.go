@@ -1,4 +1,3 @@
-// Active spec: docs/specs/architecture-harness.md
 package archlint
 
 import (
@@ -61,12 +60,13 @@ var (
 	// structural, layering, naming, size, param, wrapper, orphan-pkg, and driver-bypass
 	// invariants are non-bypassable.
 	allowableDirectiveCodes = map[string]bool{
-		CodeGlobalMap: true,
-		CodeState:     true,
-		CodeTCC:       true,
-		CodeSubproc:   true,
-		CodeDead:      true,
-		CodeTestOnly:  true,
+		CodeGlobalMap:   true,
+		CodeState:       true,
+		CodeTCC:         true,
+		CodeSubproc:     true,
+		CodeDead:        true,
+		CodeTestOnly:    true,
+		CodeScrollGuard: true,
 	}
 
 	tccSymbols = map[string]bool{
@@ -74,6 +74,7 @@ var (
 		"AXIsProcessTrustedWithOptions":  true,
 		"CGRequestScreenCaptureAccess":   true,
 		"CGPreflightScreenCaptureAccess": true,
+		"AVCaptureDevice":                true,
 	}
 
 	driverBypassSymbols = map[string]bool{
@@ -175,6 +176,9 @@ func CheckRepo(opts Options) ([]Violation, error) {
 		}
 	}
 	violations := evaluate(pkgs, filter)
+	if len(filter) == 0 {
+		checkRepoScripts(opts.RootDir, &violations)
+	}
 	sortViolations(violations)
 	return violations, nil
 }
@@ -507,6 +511,7 @@ func checkFileInvariants(pp *parsedPkg, pf *parsedFile, violations *[]Violation)
 		})
 	}
 	checkVendorSDKImports(pp.relDir, pf, violations)
+	checkSafetyInvariants(pp, pf, violations)
 	if pf.isTest {
 		isExternalTest := pf.astFile != nil && pf.astFile.Name != nil && strings.HasSuffix(pf.astFile.Name.Name, "_test")
 		if !isExternalTest && pp.relDir != "." {

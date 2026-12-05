@@ -75,10 +75,6 @@ func readyForStagedInput(term *PaneTerminal, shell, staleText string, waited tim
 func (c *Controller) newClientTerminal(blockID string, conn *kongrpc.StreamConn, terminalID string, remote bool) (*terminal.Terminal, appliedStructuralOpts, error) {
 	light, dark := c.ResolvedThemes()
 	structOpts := c.currentStructuralOpts()
-	minContrast := float32(c.host.TerminalPrefs().MinContrast)
-	if minContrast < 1 {
-		minContrast = 1
-	}
 
 	opts := terminal.Options{
 		Conn:             conn,
@@ -89,14 +85,14 @@ func (c *Controller) newClientTerminal(blockID string, conn *kongrpc.StreamConn,
 		Cursor:           structOpts.cursor,
 		NoBlink:          structOpts.noBlink,
 		Scrollback:       structOpts.scrollback,
-		ScrollMultiplier: c.scrollMultiplierFromPrefs(),
+		ScrollMultiplier: terminal.ScrollMultiplier{Precision: 1.0, Discrete: 3.0},
 		OptionAsAlt:      structOpts.optionAsAlt,
 		CopyOnSelect:     c.copyOnSelectFromPrefs(),
 		RightClick:       structOpts.rightClick,
 		Transparent:      structOpts.transparent,
-		Padding:          terminal.Padding{X: structOpts.paddingX, Y: structOpts.paddingY},
-		PaddingColor:     structOpts.paddingColor,
-		MinimumContrast:  minContrast,
+		Padding:          terminal.Padding{X: 10, Y: 6},
+		PaddingColor:     terminal.PaddingExtend,
+		MinimumContrast:  1.0,
 		Keybinds:         c.customKeybinds(),
 		OnTitle: func(title string) {
 			c.host.RunOnMain(func() {

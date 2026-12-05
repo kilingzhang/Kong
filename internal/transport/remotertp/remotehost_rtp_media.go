@@ -95,7 +95,17 @@ func remoteHostRTPStreamInfo(sessionID string, codec kongproto.RemoteHostCodec, 
 	}
 }
 
-// remoteHostRTPSender packetizes encoded video frames into RTP and transmits them
+type remoteHostSenderFECState struct {
+	highSeq          uint16
+	hasHigh          bool
+	baseSeq          uint16
+	group            [][]byte
+	keyframeStartSeq uint16
+	keyframeEndSeq   uint16
+	keyframeActive   bool
+}
+
+// RemoteHostRTPSender packetizes encoded video frames into RTP and transmits them
 // over an Iroh QUIC datagram hub with Pion GCC (send-side bandwidth estimation),
 // TWCC header extensions, and NACK selective packet retransmission.
 type RemoteHostRTPSender struct {
@@ -123,30 +133,26 @@ type RemoteHostRTPSender struct {
 	closed     chan struct{}
 	once       sync.Once
 
-	mu             sync.Mutex
-	seq            uint16
-	lastTS         uint32
-	hasLast        bool
-	isRelay        bool
-	lastPathRTTMs  int64
-	lastPathCheck  time.Time
-	maxPayload     int
-	fecActiveUntil time.Time
-	fecHighSeq     uint16
-	fecHasHigh     bool
-	fecBaseSeq     uint16
-	fecGroup           [][]byte
-	budget             *remoteHostProtectionBudgetController
-	sentInWindow       int
-	sentBytesInWindow  int64
-	framesSentInWindow int
-	gccWindowStart     time.Time
-	nackInWindow       int
-	highRTTSince       time.Time
-	lastGuardDropAt    time.Time
-	lastCaptureUs  int64
-	lastEncodeUs   int64
-	lastPacerUs    int64
+	mu                 sync.Mutex
+	seq                uint16
+	lastTS             uint32
+	hasLast            bool
+	isRelay            bool
+	lastPathRTTMs      int64
+	lastPathCheck      time.Time
+	maxPayload         int
+	fecActiveUntil     time.Time
+	fecState        remoteHostSenderFECState
+	nackDedup       remoteHostNACKDeduper
+	budget          *remoteHostProtectionBudgetController
+	sendWindow      remoteHostSenderWindow
+	highRTTSince    time.Time
+	lastGuardDropAt time.Time
+	lastRawGCCBps   int
+	lastGuardedBps  int
+	lastCaptureUs   int64
+	lastEncodeUs    int64
+	lastPacerUs     int64
 }
 
 type RemoteHostRTPSenderConfig struct {
@@ -326,7 +332,7 @@ func (s *RemoteHostRTPSender) attachHubTransport(chain interceptor.Interceptor, 
 				s.mu.Lock()
 				s.mtu = nextMTU
 				s.maxPayload = nextMax
-				s.fecGroup = s.fecGroup[:0]
+				s.fecState.group = s.fecState.group[:0]
 				s.mu.Unlock()
 				return 0, errRemoteHostPMTUShrank
 			}
@@ -403,38 +409,19 @@ func (s *RemoteHostRTPSender) recordNACKLoss(nackPkt *rtcp.TransportLayerNack) {
 	if nackPkt == nil {
 		return
 	}
-	lost := 0
-	for _, pair := range nackPkt.Nacks {
-		lost++
-		for m := pair.LostPackets; m != 0; m &= m - 1 {
-			lost++
-		}
-	}
-	if lost <= 0 {
-		return
-	}
 	now := time.Now()
 	s.mu.Lock()
-	s.nackInWindow += lost
-	sent := s.sentInWindow
-	sentBytes := s.sentBytesInWindow
-	framesSent := s.framesSentInWindow
-	nacks := s.nackInWindow
-	windowStart := s.gccWindowStart
-	if windowStart.IsZero() {
-		windowStart = now
+	lost := s.nackDedup.CountNew(nackPkt, now, time.Duration(s.lastPathRTTMs)*time.Millisecond)
+	if lost <= 0 {
+		s.mu.Unlock()
+		return
 	}
-	if sent >= 8 {
-		s.sentInWindow = 0
-		s.sentBytesInWindow = 0
-		s.nackInWindow = 0
-		s.framesSentInWindow = 0
-		s.gccWindowStart = now
-	}
+	s.sendWindow.AddNACK(now, lost)
+	sent, sentBytes, framesSent, nacks, elapsedSec := s.sendWindow.Snapshot(now)
 	relayNow := s.isRelay
 	budget := s.budget
 	s.mu.Unlock()
-	if budget == nil || sent < 8 {
+	if budget == nil || (sent < 16 && !(sent >= 8 && nacks >= 4)) {
 		return
 	}
 	lossRatio := float64(nacks) / float64(sent)
@@ -449,21 +436,41 @@ func (s *RemoteHostRTPSender) recordNACKLoss(nackPkt *rtcp.TransportLayerNack) {
 	if s.estimator != nil {
 		totalBps = s.estimator.GetTargetBitrate()
 	}
+	prevDec := budget.Last()
+	prevTotal := prevDec.VideoBitrateBps + prevDec.FECBitrateBps
 	totalBps = s.guardWindowBitrate(alrGuardInput{
 		totalBps:    totalBps,
-		prevDec:     budget.Last(),
+		prevDec:     prevDec,
 		budget:      budget,
 		isRelay:     relayNow,
 		sentPackets: sent,
 		framesSent:  framesSent,
 		nacks:       nacks,
 		sentBytes:   sentBytes,
-		elapsedSec:  now.Sub(windowStart).Seconds(),
+		elapsedSec:  elapsedSec,
 		lossRatio:   lossRatio,
 		rttMs:       rttMs,
 	}, now)
-	dec := budget.Observe(totalBps, lossRatio, rttMs, relayNow, now)
+	dec := budget.ObserveWithContext(BudgetObservation{
+		TotalBps:   totalBps,
+		LossRatio:  lossRatio,
+		RTTMs:      rttMs,
+		IsRelay:    relayNow,
+		Now:        now,
+		NACKs:      nacks,
+		AppLimited: isRemoteHostAppLimited(sent, framesSent, sentBytes, elapsedSec, prevTotal),
+	})
 	s.emitAdaptDecision(dec, relayNow)
+}
+
+func (s *RemoteHostRTPSender) LastRTTMs() int64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	rtt := s.lastPathRTTMs
+	s.mu.Unlock()
+	return rtt
 }
 
 type alrGuardInput struct {
@@ -491,27 +498,20 @@ func (s *RemoteHostRTPSender) updateQueueTiming(budget *remoteHostProtectionBudg
 	if minRTT > 0 && rttMs > minRTT {
 		rttInflation = rttMs - minRTT
 	}
+	enterQueueRTT := max(25.0, minRTT*0.45)
+	clearQueueRTT := max(20.0, minRTT*0.30)
 	s.mu.Lock()
-	if rttInflation >= 25.0 {
+	if rttInflation >= enterQueueRTT {
 		if s.highRTTSince.IsZero() {
 			s.highRTTSince = now
 		}
 		sustainedQueue = now.Sub(s.highRTTSince) >= 3*time.Second
-	} else if rttMs > 0 && rttInflation < 20.0 {
+	} else if rttMs > 0 && rttInflation < clearQueueRTT {
 		s.highRTTSince = time.Time{}
 	}
-	canStepDown = s.lastGuardDropAt.IsZero() || now.Sub(s.lastGuardDropAt) >= 500*time.Millisecond
+	canStepDown = s.lastGuardDropAt.IsZero() || now.Sub(s.lastGuardDropAt) >= 2*time.Second
 	s.mu.Unlock()
 	return sustainedQueue, canStepDown
-}
-
-func (s *RemoteHostRTPSender) noteGuardDrop(now time.Time) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.lastGuardDropAt = now
-	s.mu.Unlock()
 }
 
 func (s *RemoteHostRTPSender) guardWindowBitrate(in alrGuardInput, now time.Time) int {
@@ -520,16 +520,20 @@ func (s *RemoteHostRTPSender) guardWindowBitrate(in alrGuardInput, now time.Time
 	in.canStepDown = canStepDown
 	guarded := guardAppLimitedBitrate(in)
 	prevTotal := in.prevDec.VideoBitrateBps + in.prevDec.FECBitrateBps
-	if sustainedQueue && prevTotal > 0 && guarded < prevTotal {
-		s.noteGuardDrop(now)
+	s.mu.Lock()
+	s.lastRawGCCBps = in.totalBps
+	s.lastGuardedBps = guarded
+	if prevTotal > 0 && guarded < prevTotal {
+		s.lastGuardDropAt = now
 	}
+	s.mu.Unlock()
 	return guarded
 }
 
-// guardAppLimitedBitrate prevents unpaced GCC ALR decay from throttling a healthy
-// or app-limited desktop stream under transient RTT glitches (< 3s) or flat-RTT
-// random packet loss (which Cauchy FEC handles without quality drops), and caps
-// zero-loss sustained queue backoff to gradual 25% steps every 500ms.
+// guardAppLimitedBitrate prevents unpaced GCC ALR decay from collapsing a healthy
+// or app-limited desktop stream under transient RTT glitches, flat-RTT random
+// packet loss (which Cauchy FEC handles), or 1-frame bursts, and caps direct
+// congestion backoffs to bounded 25% steps every 2s instead of compounding cliffs.
 func guardAppLimitedBitrate(in alrGuardInput) int {
 	prevTotal := in.prevDec.VideoBitrateBps + in.prevDec.FECBitrateBps
 	if in.budget == nil || prevTotal <= 0 || in.totalBps <= 0 || in.totalBps >= prevTotal {
@@ -540,31 +544,69 @@ func guardAppLimitedBitrate(in alrGuardInput) int {
 	if minRTT > 0 && in.rttMs > minRTT {
 		rttInflation = in.rttMs - minRTT
 	}
-	realLoss := (in.lossRatio >= 0.12 && in.nacks >= 6) || (in.lossRatio >= 0.015 && in.nacks >= 2 && rttInflation >= 10.0)
-	if realLoss {
-		return in.totalBps
-	}
-	if in.sustainedQueue {
-		if !in.canStepDown {
-			return prevTotal
-		}
-		return max(in.totalBps, (prevTotal*3)/4)
-	}
+	corrRTTThresh := max(10.0, minRTT*0.18)
+	severeRTTThresh := max(35.0, minRTT*0.50)
+	flatRTTThresh := max(12.0, minRTT*0.20)
+	stepDownFloor := max(in.totalBps, (prevTotal*3)/4)
+
 	var actualSendBps float64
 	if in.elapsedSec >= 0.4 {
 		actualSendBps = float64(in.sentBytes) * 8.0 / in.elapsedSec
 	}
 	lowFPS := in.elapsedSec >= 0.4 && float64(in.framesSent)/in.elapsedSec < 15.0
 	lowByteRate := in.elapsedSec >= 0.4 && actualSendBps < float64(prevTotal)*0.75
+
+	severeCongestion := in.lossRatio >= 0.03 && rttInflation >= severeRTTThresh
+	realLoss := (in.lossRatio >= 0.12 && in.nacks >= 6) ||
+		(in.lossRatio >= 0.025 && in.nacks >= 3 && in.sentPackets >= 20 && rttInflation >= corrRTTThresh)
+	if realLoss {
+		if severeCongestion {
+			return prevTotal
+		}
+		if !in.canStepDown {
+			return prevTotal
+		}
+		return stepDownFloor
+	}
+	if in.sustainedQueue && in.sentPackets >= 40 && in.elapsedSec >= 0.4 && !lowFPS && actualSendBps >= 500_000 {
+		if !in.canStepDown {
+			return prevTotal
+		}
+		if !in.isRelay && in.lossRatio < 0.015 {
+			return max(stepDownFloor, min(prevTotal, 1_500_000))
+		}
+		return stepDownFloor
+	}
 	if in.sentPackets == 0 || in.elapsedSec < 0.4 || lowFPS || lowByteRate {
 		return prevTotal
 	}
-	if !in.isRelay && in.lossRatio < 0.015 {
-		if floorBps := int(actualSendBps); floorBps > in.totalBps {
-			return min(prevTotal, floorBps)
+	if !in.isRelay {
+		if rttInflation < flatRTTThresh {
+			return prevTotal
 		}
+		if !in.canStepDown {
+			return prevTotal
+		}
+		if floorBps := int(actualSendBps); floorBps > in.totalBps {
+			return min(prevTotal, max(floorBps, stepDownFloor))
+		}
+		return stepDownFloor
 	}
 	return in.totalBps
+}
+
+func remoteHostWindowLossRatio(sent, nacks int, budget *remoteHostProtectionBudgetController) float64 {
+	if sent >= 8 {
+		lossRatio := float64(nacks) / float64(sent)
+		if lossRatio > 1 {
+			return 1
+		}
+		return lossRatio
+	}
+	if nacks > 0 && budget != nil {
+		return budget.LastLossRatio()
+	}
+	return 0
 }
 
 func (s *RemoteHostRTPSender) applyGCCBitrate(totalBps int) {
@@ -575,46 +617,25 @@ func (s *RemoteHostRTPSender) applyGCCBitrate(totalBps int) {
 	s.mu.Lock()
 	relayNow := s.isRelay
 	budget := s.budget
-	sent := s.sentInWindow
-	sentBytes := s.sentBytesInWindow
-	nacks := s.nackInWindow
-	framesSent := s.framesSentInWindow
-	windowStart := s.gccWindowStart
-	if windowStart.IsZero() {
-		windowStart = now
-	}
-	if sent >= 8 {
-		s.sentInWindow = 0
-		s.sentBytesInWindow = 0
-		s.nackInWindow = 0
-		s.framesSentInWindow = 0
-		s.gccWindowStart = now
-	}
+	sent, sentBytes, framesSent, nacks, elapsedSec := s.sendWindow.Snapshot(now)
 	s.mu.Unlock()
 
 	outBps := totalBps
 	var hasDec bool
 	var outDec StreamProtectionDecision
 	if budget != nil {
-		lossRatio := 0.0
-		if sent >= 8 {
-			lossRatio = float64(nacks) / float64(sent)
-			if lossRatio > 1 {
-				lossRatio = 1
-			}
-		} else if nacks > 0 {
-			lossRatio = budget.LastLossRatio()
-		}
+		lossRatio := remoteHostWindowLossRatio(sent, nacks, budget)
 		rttMs := 0.0
 		if s.hub != nil {
 			if piRTT, _, ok := hubDatagramPathInfo(s.hub); ok && piRTT > 0 {
 				rttMs = float64(piRTT)
 			}
 		}
-		elapsedSec := now.Sub(windowStart).Seconds()
+		prevDec := budget.Last()
+		prevTotal := prevDec.VideoBitrateBps + prevDec.FECBitrateBps
 		totalBps = s.guardWindowBitrate(alrGuardInput{
 			totalBps:    totalBps,
-			prevDec:     budget.Last(),
+			prevDec:     prevDec,
 			budget:      budget,
 			isRelay:     relayNow,
 			sentPackets: sent,
@@ -625,7 +646,15 @@ func (s *RemoteHostRTPSender) applyGCCBitrate(totalBps int) {
 			lossRatio:   lossRatio,
 			rttMs:       rttMs,
 		}, now)
-		outDec = budget.Observe(totalBps, lossRatio, rttMs, relayNow, now)
+		outDec = budget.ObserveWithContext(BudgetObservation{
+			TotalBps:   totalBps,
+			LossRatio:  lossRatio,
+			RTTMs:      rttMs,
+			IsRelay:    relayNow,
+			Now:        now,
+			NACKs:      nacks,
+			AppLimited: isRemoteHostAppLimited(sent, framesSent, sentBytes, elapsedSec, prevTotal),
+		})
 		hasDec = true
 		if outDec.VideoBitrateBps > 0 {
 			outBps = outDec.VideoBitrateBps
@@ -683,7 +712,7 @@ func (s *RemoteHostRTPSender) refreshPathState(now time.Time) {
 		if nextMax != s.maxPayload || nextMTU != s.mtu {
 			s.maxPayload = nextMax
 			s.mtu = nextMTU
-			s.fecGroup = s.fecGroup[:0]
+			s.fecState.group = s.fecState.group[:0]
 		}
 		s.mu.Unlock()
 	}
@@ -698,24 +727,13 @@ func (s *RemoteHostRTPSender) refreshPathState(now time.Time) {
 	if piRTT > 0 {
 		s.lastPathRTTMs = piRTT
 	}
-	sent := s.sentInWindow
-	sentBytes := s.sentBytesInWindow
-	framesSent := s.framesSentInWindow
-	nacks := s.nackInWindow
-	windowStart := s.gccWindowStart
-	if windowStart.IsZero() {
-		windowStart = now
-	}
-	s.sentInWindow = 0
-	s.sentBytesInWindow = 0
-	s.nackInWindow = 0
-	s.framesSentInWindow = 0
-	s.gccWindowStart = now
+	sent, sentBytes, framesSent, nacks, elapsedSec := s.sendWindow.Snapshot(now)
 	budget := s.budget
 	upgradedToDirect := prev && !relayNow
 	if upgradedToDirect {
 		s.fecActiveUntil = time.Time{}
-		s.fecGroup = s.fecGroup[:0]
+		s.fecState.group = s.fecState.group[:0]
+		s.sendWindow.Reset()
 	}
 	s.mu.Unlock()
 	if upgradedToDirect && budget != nil {
@@ -724,15 +742,16 @@ func (s *RemoteHostRTPSender) refreshPathState(now time.Time) {
 		return
 	}
 	if budget != nil && sent > 0 {
-		lossRatio := float64(nacks) / float64(sent)
+		lossRatio := remoteHostWindowLossRatio(sent, nacks, budget)
 		totalBps := 0
 		if s.estimator != nil {
 			totalBps = s.estimator.GetTargetBitrate()
 		}
-		elapsedSec := now.Sub(windowStart).Seconds()
+		prevDec := budget.Last()
+		prevTotal := prevDec.VideoBitrateBps + prevDec.FECBitrateBps
 		totalBps = s.guardWindowBitrate(alrGuardInput{
 			totalBps:    totalBps,
-			prevDec:     budget.Last(),
+			prevDec:     prevDec,
 			budget:      budget,
 			isRelay:     relayNow,
 			sentPackets: sent,
@@ -743,7 +762,15 @@ func (s *RemoteHostRTPSender) refreshPathState(now time.Time) {
 			lossRatio:   lossRatio,
 			rttMs:       float64(piRTT),
 		}, now)
-		dec := budget.Observe(totalBps, lossRatio, float64(piRTT), relayNow, now)
+		dec := budget.ObserveWithContext(BudgetObservation{
+			TotalBps:   totalBps,
+			LossRatio:  lossRatio,
+			RTTMs:      float64(piRTT),
+			IsRelay:    relayNow,
+			Now:        now,
+			NACKs:      nacks,
+			AppLimited: isRemoteHostAppLimited(sent, framesSent, sentBytes, elapsedSec, prevTotal),
+		})
 		s.emitAdaptDecision(dec, relayNow)
 	} else if prev != relayNow && budget != nil {
 		dec := budget.Last()
@@ -784,8 +811,7 @@ func (s *RemoteHostRTPSender) TelemetrySnapshot(dec StreamProtectionDecision) ko
 	pacerUs := s.lastPacerUs
 	relayNow := s.isRelay
 	budget := s.budget
-	sent := s.sentInWindow
-	nacks := s.nackInWindow
+	sent, _, _, nacks, _ := s.sendWindow.Snapshot(time.Now())
 	s.mu.Unlock()
 
 	if dec.VideoBitrateBps <= 0 && budget != nil {
@@ -829,6 +855,10 @@ func (s *RemoteHostRTPSender) TelemetrySnapshot(dec StreamProtectionDecision) ko
 	}
 }
 
+func seqInClosedRange(seq, start, end uint16) bool {
+	return uint16(seq-start) <= uint16(end-start)
+}
+
 func (s *RemoteHostRTPSender) maybeSendFEC(header *rtp.Header, raw []byte) {
 	if header == nil || len(raw) == 0 {
 		return
@@ -838,34 +868,47 @@ func (s *RemoteHostRTPSender) maybeSendFEC(header *rtp.Header, raw []byte) {
 	seq := header.SequenceNumber
 	// Ignore NACK retransmissions (sequence older than the newest transmitted
 	// packet) so an out-of-order retransmit can never seed or stall fecGroup.
-	if s.fecHasHigh && seqBefore(seq, s.fecHighSeq) {
+	if s.fecState.hasHigh && seqBefore(seq, s.fecState.highSeq) {
 		s.mu.Unlock()
 		return
 	}
-	s.fecHighSeq = seq + 1
-	s.fecHasHigh = true
+	s.fecState.highSeq = seq + 1
+	s.fecState.hasHigh = true
+
+	proactiveKF := false
+	if s.fecState.keyframeActive {
+		if seqInClosedRange(seq, s.fecState.keyframeStartSeq, s.fecState.keyframeEndSeq) {
+			proactiveKF = true
+			if seq == s.fecState.keyframeStartSeq {
+				s.fecState.group = s.fecState.group[:0]
+			}
+		}
+		if seq == s.fecState.keyframeEndSeq || seqBefore(s.fecState.keyframeEndSeq, seq) {
+			s.fecState.keyframeActive = false
+		}
+	}
 
 	now := time.Now()
 	if s.budget != nil && s.budget.Last().FECSuppressed {
-		s.fecGroup = s.fecGroup[:0]
+		s.fecState.group = s.fecState.group[:0]
 		s.mu.Unlock()
 		return
 	}
-	active := s.isRelay || now.Before(s.fecActiveUntil)
-	if !active {
-		s.fecGroup = s.fecGroup[:0]
+	reactiveActive := s.isRelay || now.Before(s.fecActiveUntil)
+	if !reactiveActive && !proactiveKF {
+		s.fecState.group = s.fecState.group[:0]
 		s.mu.Unlock()
 		return
 	}
-	if len(s.fecGroup) > 0 && seq != s.fecBaseSeq+uint16(len(s.fecGroup)) {
+	if len(s.fecState.group) > 0 && seq != s.fecState.baseSeq+uint16(len(s.fecState.group)) {
 		// Forward sequence discontinuity: start a clean group instead of stalling.
-		s.fecGroup = s.fecGroup[:0]
+		s.fecState.group = s.fecState.group[:0]
 	}
-	if len(s.fecGroup) == 0 {
-		s.fecBaseSeq = seq
+	if len(s.fecState.group) == 0 {
+		s.fecState.baseSeq = seq
 	}
-	s.fecGroup = append(s.fecGroup, append([]byte(nil), raw...))
-	if len(s.fecGroup) >= remoteHostFECGroupSize || (header.Marker && len(s.fecGroup) >= 2) {
+	s.fecState.group = append(s.fecState.group, append([]byte(nil), raw...))
+	if len(s.fecState.group) >= remoteHostFECGroupSize || (header.Marker && len(s.fecState.group) >= 2) {
 		desiredRows := 0
 		if s.budget != nil {
 			desiredRows = s.budget.Last().FECParityRows
@@ -876,15 +919,18 @@ func (s *RemoteHostRTPSender) maybeSendFEC(header *rtp.Header, raw []byte) {
 		if desiredRows > 3 {
 			desiredRows = 3
 		}
-		if len(s.fecGroup) < 3 && desiredRows > 1 {
+		if !reactiveActive && proactiveKF {
+			desiredRows = 1
+		}
+		if len(s.fecState.group) < 3 && desiredRows > 1 {
 			desiredRows = 1
 		}
 		for row := 0; row < desiredRows; row++ {
-			if p := encodeRemoteHostCauchyFECPacket(s.fecBaseSeq, byte(row), s.fecGroup); len(p) > 0 {
+			if p := encodeRemoteHostCauchyFECPacket(s.fecState.baseSeq, byte(row), s.fecState.group); len(p) > 0 {
 				fecPayloads = append(fecPayloads, p)
 			}
 		}
-		s.fecGroup = s.fecGroup[:0]
+		s.fecState.group = s.fecState.group[:0]
 	}
 	maxP := s.maxPayload
 	s.mu.Unlock()

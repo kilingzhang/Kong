@@ -126,12 +126,6 @@ func customThemesByID(list []kongproto.MeshCustomTheme) map[string]kongproto.Mes
 
 func reconcileClientThemes(cur, base, next kongproto.MeshThemesConfig) kongproto.MeshThemesConfig {
 	out := cur
-	if base.LightExtended != next.LightExtended {
-		out.LightExtended = next.LightExtended
-	}
-	if base.DarkExtended != next.DarkExtended {
-		out.DarkExtended = next.DarkExtended
-	}
 	if base.LightID != next.LightID {
 		out.LightID = next.LightID
 	}

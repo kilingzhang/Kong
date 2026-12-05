@@ -74,7 +74,7 @@ func TestDevicePreferencesStayOutOfMeshProfileAndSurviveProjection(t *testing.T)
 	}
 	p.Interface.SidebarWidth = 333
 	p.Interface.Density = 1
-	p.Terminal.ScrollSpeed = 2.5
+	p.Terminal.ScrollbackMB = 64
 	p.Updates.Channel = "beta"
 
 	p.Themes.DeletedIDs = map[string]int64{
@@ -96,11 +96,11 @@ func TestDevicePreferencesStayOutOfMeshProfileAndSurviveProjection(t *testing.T)
 	back := p
 	back.Interface.SidebarWidth = 288
 	back.Interface.Density = 0
-	back.Terminal.ScrollSpeed = 1
+	back.Terminal.ScrollbackMB = 10
 	back.Updates.Channel = "stable"
 	ApplyMeshProfileToPrefs(&back, mp)
 	if back.Interface.SidebarWidth != 288 || back.Interface.Density != 0 ||
-		back.Terminal.ScrollSpeed != 1 || back.Updates.Channel != "stable" {
+		back.Terminal.ScrollbackMB != 10 || back.Updates.Channel != "stable" {
 		t.Fatalf("mesh projection overwrote device-local values: iface=%+v terminal=%+v updates=%+v",
 			back.Interface, back.Terminal, back.Updates)
 	}
@@ -115,7 +115,7 @@ func TestLegacyDevicePreferencesAdoptOnce(t *testing.T) {
 		"notifications": {"position": 2, "volume": 0.4, "done": {"enabled": true, "sound_name": "Success"}},
 		"shortcuts": {"recorded": {"open-settings": "cmd+,"}},
 		"updates": {"automation": "manual", "channel": "beta", "interval_hours": 8},
-		"terminal": {"exit_behavior": "close-clean", "scroll_speed": 2},
+		"terminal": {"exit_behavior": "close-clean", "scrollback_mb": 64},
 		"developer": {"minimal_stream": true, "metal_hud": true},
 		"remote_desktop": {"max_fps": 120, "quick_inputs": [{"id": "qi-1", "text": "hi"}]},
 		"composer": {"last_project_id": "proj-legacy"}
@@ -124,7 +124,7 @@ func TestLegacyDevicePreferencesAdoptOnce(t *testing.T) {
 	if !ApplyLegacyDeviceMeshProfile(&p, raw) {
 		t.Fatal("expected legacy device settings to be adopted")
 	}
-	if p.Interface.Density != 1 || p.Interface.SidebarWidth != 321 || p.Interface.Layout != 2 || p.Interface.ShowOnLaunch {
+	if p.Interface.Density != 1 || p.Interface.SidebarWidth != 321 || p.Interface.ShowOnLaunch {
 		t.Fatalf("legacy interface not adopted: %+v", p.Interface)
 	}
 	if p.Notifications.Position != 2 || p.Notifications.Volume != 0.4 || p.Notifications.Done.SoundName != "Success" {
@@ -136,7 +136,7 @@ func TestLegacyDevicePreferencesAdoptOnce(t *testing.T) {
 	if p.Updates.Automation != "manual" || p.Updates.Channel != "beta" || p.Updates.IntervalHours != 8 {
 		t.Fatalf("legacy updates not adopted: %+v", p.Updates)
 	}
-	if p.Terminal.ExitBehavior != "close-clean" || p.Terminal.ScrollSpeed != 2 {
+	if p.Terminal.ExitBehavior != "close-clean" || p.Terminal.ScrollbackMB != 64 {
 		t.Fatalf("legacy terminal not adopted: %+v", p.Terminal)
 	}
 	if !p.Developer.MinimalStream || !p.Developer.MetalHUD {

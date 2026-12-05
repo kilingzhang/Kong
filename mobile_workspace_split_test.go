@@ -22,7 +22,6 @@ import (
 )
 
 func renderWT2PhoneHarness(a *app, c *ui.Context) {
-	a.prefs.Interface.HeaderBehavior = "Hidden"
 	a.prefs.Interface.ThreadDetailsOpen = false
 	theme, palette, met := a.applyTheme(c)
 	vp := a.wsCtrl().UpdateViewportProfile(c)

@@ -10,16 +10,14 @@ import (
 type samplePrefs struct {
 	Version   int `json:"version"`
 	Interface struct {
-		Language   string `json:"language"`
-		Material   string `json:"material"`
-		GlassPanes bool   `json:"glassPanes"`
-		Motion     string `json:"motion"`
+		Language string `json:"language"`
+		Material string `json:"material"`
+		Motion   string `json:"motion"`
 	} `json:"interface"`
 	Developer struct {
-		Enabled        bool    `json:"enabled"`
-		MetalHUD       bool    `json:"metalHUD"`
-		MetalHUDLayout string  `json:"metalHUDLayout"`
-		MetalHUDScale  float64 `json:"metalHUDScale"`
+		Enabled        bool   `json:"enabled"`
+		MetalHUD       bool   `json:"metalHUD"`
+		MetalHUDLayout string `json:"metalHUDLayout"`
 	} `json:"developer"`
 }
 
@@ -28,10 +26,8 @@ func newSampleRegistry() *Registry {
 		var p samplePrefs
 		p.Version = 1
 		p.Interface.Material = "glass"
-		p.Interface.GlassPanes = true
 		p.Interface.Motion = "natural"
 		p.Developer.MetalHUDLayout = "standard"
-		p.Developer.MetalHUDScale = 0.5
 		return &p
 	})
 }
@@ -74,12 +70,12 @@ func TestRegistryCompactSearchDescribeRelatedAndSnapshot(t *testing.T) {
 		t.Fatalf("unknown category returned %d entries", len(entries))
 	}
 
-	related, ok := reg.Related("interface.glassPanes")
+	related, ok := reg.Related("developer.metalHUDLayout")
 	if !ok {
-		t.Fatal("expected metadata for interface.glassPanes")
+		t.Fatal("expected metadata for developer.metalHUDLayout")
 	}
 	deps, ok := related["dependsOn"].([]SettingMeta)
-	if !ok || len(deps) == 0 || deps[0].Key != "interface.material" {
+	if !ok || len(deps) == 0 || deps[0].Key != "developer.metalHUD" {
 		t.Fatalf("unexpected dependency: %+v", related["dependsOn"])
 	}
 

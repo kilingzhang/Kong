@@ -85,7 +85,7 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 
 	a.prefs.Interface.Scheme = 2
 	a.motion = 3
-	a.prefs.Interface.SidebarText = 17
+	a.prefs.Interface.UIScale = 120
 	a.prefs.Interface.OnboardingCompleted = true
 	a.prefs.Terminal.FontSize = 19
 	a.prefs.Interface.FavoriteModels = []string{"gpt-favorite"}
@@ -148,7 +148,7 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	if a.settings.ResetConfirm.Open {
 		t.Fatal("confirmation stayed open after reset")
 	}
-	if a.prefs.Interface.Scheme != 0 || a.prefs.Interface.Motion != 0 || a.prefs.Interface.SidebarText != 13 ||
+	if a.prefs.Interface.Scheme != 0 || a.prefs.Interface.Motion != 0 || a.prefs.Interface.UIScale != 100 ||
 		a.prefs.Terminal.FontSize != 13 || a.prefs.Notifications.Volume != .6 ||
 		len(a.prefs.Interface.FavoriteModels) != 0 || len(a.prefs.Shortcuts.Recorded) != 0 {
 		t.Fatalf("settings were not restored to defaults: %+v", a.prefs)
@@ -179,7 +179,7 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 		t.Fatal("device preferences were not persisted after reset")
 	}
 	if persisted.Notifications.Volume != .6 || len(persisted.Shortcuts.Recorded) != 0 ||
-		persisted.Interface.Layout != prefs.DefaultInterfacePreferences().Layout {
+		persisted.Interface.UIScale != prefs.DefaultInterfacePreferences().UIScale {
 		t.Fatalf("client-preferences.json kept old device settings: %+v", persisted)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -297,11 +297,11 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 	a.settings.NavigateSubpage("agent_profiles")
 	tt.Frame()
 	scrollUntilVisible(tx.SchedProfilesBuiltInHeading())
-	if _, ok := tt.Find(tx.SchedProfilesHeading()); ok {
-		t.Fatalf("unexpected redundant %q heading above built-in slots", tx.SchedProfilesHeading())
+	if _, ok := tt.Find("Execution Profiles"); ok {
+		t.Fatal("unexpected redundant \"Execution Profiles\" heading above built-in slots")
 	}
-	if _, ok := tt.Find(tx.SchedProfilesDesc()); ok {
-		t.Fatalf("unexpected redundant %q subtitle above built-in slots", tx.SchedProfilesDesc())
+	if _, ok := tt.Find("Map built-in role slots and custom profiles to a provider, model, reasoning effort, and failover chain. All slots inherit the parent session permission mode (Full Access by default)."); ok {
+		t.Fatal("unexpected redundant Execution Profiles subtitle above built-in slots")
 	}
 	if _, ok := tt.Find(tx.SchedProfilesSlotInherit()); ok {
 		t.Fatalf("unexpected read-only %q slot row in Execution Profiles", tx.SchedProfilesSlotInherit())
@@ -442,23 +442,6 @@ func TestSettingsReorganizedEightTabIAAndUnifiedAdvanced(t *testing.T) {
 	tt.Frame()
 	if a.settings.Nav.Subpage != "" || tt.HasText(tx.NotifTailscaleAlerts()) {
 		t.Fatalf("Back button did not return to General main screen, subpage=%q", a.settings.Nav.Subpage)
-	}
-
-	legacyMap := map[string]string{
-		"integrations":  "agents",
-		"workspace":     "sessions",
-		"worktrees":     "sessions",
-		"archive":       "sessions",
-		"terminal":      "tools",
-		"notifications": "general",
-		"shortcuts":     "general",
-		"logs":          "advanced",
-		"labs":          "advanced",
-	}
-	for oldID, newID := range legacyMap {
-		if got := settingsui.CategoryIndex(oldID); got != settingsui.CategoryIndex(newID) {
-			t.Fatalf("settingsui.CategoryIndex(%q) = %d, want %d (%q)", oldID, got, settingsui.CategoryIndex(newID), newID)
-		}
 	}
 }
 

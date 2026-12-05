@@ -51,11 +51,7 @@ func (s *Controller) styleDesktopProjectFilterPanel(
 		} else {
 			panel.Shadow(0, 10, 28, -2, ui.RGBA(15, 15, 22, 0.13))
 		}
-		if s.h.PreferencesLayout() == 2 {
-			panel.AttachTo(layoutAnchor, ui.AnchorBottomEnd, ui.AnchorTopEnd)
-		} else {
-			panel.AttachTo(layoutAnchor, ui.AnchorBottomStart, ui.AnchorTopStart)
-		}
+		panel.AttachTo(layoutAnchor, ui.AnchorBottomStart, ui.AnchorTopStart)
 
 		if !disableMotion && !s.search.ProjectFilterOpenedAt.IsZero() {
 			raw := c.Now().Sub(s.search.ProjectFilterOpenedAt).Seconds() / 0.135

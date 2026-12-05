@@ -58,7 +58,10 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			s.shelves.LastAutoExpandedChildID = ""
 		}
 		working, pinned, recents, scheduled, older, settled, _ := s.FamilyBuckets(c.Now())
-		recents = s.KeepActiveSidebarRecentFamilies(activeSessionID, recents)
+		if !phoneRoot {
+			recents = s.KeepActiveSidebarRecentFamilies(activeSessionID, recents)
+			s.renderDesktopTriageBar(c, t, p, m, tx, s.computeDesktopTriageCounts(working, pinned, recents, scheduled))
+		}
 		statusFiltered := phoneRoot && s.search.PhoneStatusFilter != kit.PhoneFilterAll
 		if statusFiltered {
 			pinned, recents, working, scheduled, older, settled = s.cachedFilteredPhoneBuckets(
@@ -115,15 +118,14 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 						scrollY: scrollY, viewH: viewportH, drag: &dragFrame,
 					}
 					s.renderAgentSidebarSessionLists(c, sidebarSessionListsArgs{
-						baseSec:        baseSec,
-						pinned:         pinned,
-						recents:        recents,
-						working:        working,
-						scheduled:      scheduled,
-						older:          older,
-						settled:        settled,
-						statusFiltered: statusFiltered,
-						listGap:        listGap,
+						baseSec:   baseSec,
+						pinned:    pinned,
+						recents:   recents,
+						working:   working,
+						scheduled: scheduled,
+						older:     older,
+						settled:   settled,
+						listGap:   listGap,
 					})
 				})
 			})
@@ -133,6 +135,8 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			previews.flushTimer(c)
 			if !dragFrame.isDraggingAny && dragFrame.activeSessionID == "" {
 				s.renderAgentSidebarHoverCard(c, t, p, tx, previews.hover)
+			} else {
+				s.shelves.HoverCard = SidebarHoverCardState{}
 			}
 			s.renderSidebarDetachDropZone(c, t, p, m, tx, &dragFrame)
 		})
@@ -144,106 +148,193 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 	})
 }
 
-
 func (s *Controller) renderAgentSidebarSessionLists(c *ui.Context, args sidebarSessionListsArgs) {
+	if s.h.UsesPhoneSessionRoot() {
+		s.renderPhoneSessionLists(c, args)
+		return
+	}
+	s.renderDesktopSessionLists(c, args)
+}
+
+func (s *Controller) renderDesktopSessionLists(c *ui.Context, args sidebarSessionListsArgs) {
+	if s.shelves.Triage.GroupMode == SidebarGroupByProject {
+		s.renderDesktopProjectGroupedLists(c, args)
+		return
+	}
 	baseSec := args.baseSec
 	m, activeSessionID, listGap := baseSec.m, baseSec.activeSessionID, args.listGap
-	curY := float32(0)
-	hdrH := s.sidebarShelfHeaderHeight()
-	shelfGap := float32(2)
-	if s.h.UsesPhoneSessionRoot() {
-		shelfGap = 6
-	}
-	if len(args.pinned) > 0 {
+	attention, working, pinned, recents, scheduled := s.partitionDesktopStatusView(
+		args.working, args.pinned, args.recents, args.scheduled,
+	)
+
+	switch s.shelves.Triage.Filter {
+	case DesktopFilterAttention:
+		if len(attention) == 0 {
+			s.renderDesktopFilterEmptyState(c, baseSec)
+			return
+		}
 		sec := baseSec
-		sec.families, sec.sectionY = args.pinned, curY
-		s.renderAgentPinnedShelf(c, sec)
-		curY += hdrH + shelfGap + s.sectionFamiliesHeight(c, m, false, args.pinned, shelfGap, activeSessionID) + listGap
-	}
-	recSec := baseSec
-	recSec.families, recSec.sectionY = args.recents, curY
-	recSec.showEmptyHint = len(args.pinned)+len(args.working)+len(args.scheduled)+len(args.older)+len(args.settled) == 0
-	s.renderAgentRecentsShelf(c, recSec)
-	if len(args.recents) > 0 {
-		curY += hdrH + shelfGap + s.sectionFamiliesHeight(c, m, false, args.recents, shelfGap, activeSessionID) + listGap
-	}
-	ui.Spacer(c)
-	if args.statusFiltered {
-		s.renderPhoneFilteredShelves(c, phoneFilteredShelvesArgs{
-			baseSec:   baseSec,
-			working:   args.working,
-			scheduled: args.scheduled,
-			older:     args.older,
-			settled:   args.settled,
-			curY:      curY,
-			listGap:   listGap,
+		sec.families, sec.sectionY = attention, 0
+		s.renderAgentAttentionShelf(c, sec)
+		return
+	case DesktopFilterRunning:
+		running := s.desktopRunningFamilies(args.working, args.pinned, args.scheduled)
+		if len(running) == 0 {
+			s.renderDesktopFilterEmptyState(c, baseSec)
+			return
+		}
+		const shelfGap = float32(2)
+		sec := baseSec
+		sec.families, sec.sectionY = running, 0
+		ui.Column(c.Key("sidebar-running-filtered")).Gap(shelfGap).MinWidth(0).Shrink(0).Children(func() {
+			s.renderDesktopShelfHeaderWithCount(c, sec, "sidebar-working-hdr", sec.tx.SidebarWorkingShelf(), len(running), nil)
+			s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
+				t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, families: running,
+				activeSessionID: activeSessionID, keyPrefix: "work-sess-",
+				previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH,
+				rowsTopY: s.sidebarShelfHeaderHeight() + shelfGap, rowGap: shelfGap, drag: sec.drag,
+			})
 		})
 		return
 	}
+
+	curY := float32(0)
+	hdrH := s.sidebarShelfHeaderHeight()
 	drawerHdrH := s.h.TouchControlSize(c, RowHeight)
-	if len(args.working) > 0 {
+	const shelfGap = float32(2)
+
+	if len(attention) > 0 {
 		sec := baseSec
-		sec.families, sec.sectionY = args.working, curY
+		sec.families, sec.sectionY = attention, curY
+		s.renderAgentAttentionShelf(c, sec)
+		curY += hdrH + shelfGap + s.sectionFamiliesHeight(c, m, false, attention, shelfGap, activeSessionID) + listGap
+	}
+	if len(pinned) > 0 {
+		sec := baseSec
+		sec.families, sec.sectionY = pinned, curY
+		s.renderAgentDesktopPinnedDrawer(c, sec)
+		curY += 4 + drawerHdrH + listGap
+		if s.isPinnedDrawerExpanded() {
+			density := rowDensityFull
+			if s.isPinnedCompact(len(pinned)) {
+				density = rowDensityCompactPinned
+			}
+			curY += 1 + s.sectionFamiliesHeightForDensity(c, m, density, pinned, 2, activeSessionID)
+		}
+	}
+	recSec := baseSec
+	recSec.families, recSec.sectionY = recents, curY
+	recSec.showEmptyHint = len(attention)+len(pinned)+len(working)+len(scheduled)+len(args.older)+len(args.settled) == 0
+	s.renderAgentRecentsShelf(c, recSec)
+	if len(recents) > 0 {
+		curY += hdrH + shelfGap + s.sectionFamiliesHeight(c, m, false, recents, shelfGap, activeSessionID) + listGap
+	}
+	ui.Spacer(c)
+	s.renderDesktopBottomDrawers(c, baseSec, desktopBottomDrawersSpec{
+		curY:      curY,
+		working:   working,
+		scheduled: scheduled,
+		older:     args.older,
+		settled:   args.settled,
+		listGap:   listGap,
+	})
+}
+
+type desktopBottomDrawersSpec struct {
+	curY      float32
+	working   []SessionFamily
+	scheduled []SessionFamily
+	older     []SessionFamily
+	settled   []SessionFamily
+	listGap   float32
+}
+
+func (s *Controller) renderDesktopBottomDrawers(
+	c *ui.Context,
+	baseSec sidebarSectionArgs,
+	spec desktopBottomDrawersSpec,
+) {
+	m, activeSessionID := baseSec.m, baseSec.activeSessionID
+	curY, listGap := spec.curY, spec.listGap
+	drawerHdrH := s.h.TouchControlSize(c, RowHeight)
+	if len(spec.working) > 0 {
+		sec := baseSec
+		sec.families, sec.sectionY = spec.working, curY
 		s.renderAgentWorkingDrawer(c, sec)
 		curY += 4 + drawerHdrH + listGap
 		if s.shelves.WorkingExpanded {
-			curY += 1 + s.sectionFamiliesHeight(c, m, false, args.working, 2, activeSessionID)
+			curY += 1 + s.sectionFamiliesHeight(c, m, false, spec.working, 2, activeSessionID)
 		}
+	} else {
+		s.shelves.WorkingExpanded = false
 	}
-	if len(args.scheduled) > 0 {
+	if len(spec.scheduled) > 0 {
 		sec := baseSec
-		sec.families, sec.sectionY = args.scheduled, curY
+		sec.families, sec.sectionY = spec.scheduled, curY
 		s.renderAgentScheduledDrawer(c, sec)
 		curY += 4 + drawerHdrH + listGap
 		if s.shelves.ScheduledExpanded {
-			curY += 1 + s.sectionFamiliesHeight(c, m, false, args.scheduled, 2, activeSessionID)
+			curY += 1 + s.sectionFamiliesHeight(c, m, false, spec.scheduled, 2, activeSessionID)
 		}
 	} else {
 		s.shelves.ScheduledExpanded = false
 	}
-	if len(args.older) > 0 {
+	if len(spec.older) > 0 {
 		sec := baseSec
-		sec.families, sec.sectionY = args.older, curY
+		sec.families, sec.sectionY = spec.older, curY
 		s.renderAgentOlderDrawer(c, sec)
 		curY += 4 + drawerHdrH + listGap
 		if s.shelves.OlderExpanded {
-			curY += 1 + s.sectionFamiliesHeight(c, m, false, args.older, 2, activeSessionID)
+			curY += 1 + s.sectionFamiliesHeight(c, m, false, spec.older, 2, activeSessionID)
 		}
 	} else {
 		s.shelves.OlderExpanded = false
 	}
-	if len(args.settled) > 0 || s.shelves.SettledExpanded {
+	if len(spec.settled) > 0 || s.shelves.SettledExpanded {
 		sec := baseSec
-		sec.families, sec.sectionY = args.settled, curY
+		sec.families, sec.sectionY = spec.settled, curY
 		s.renderAgentSettledDrawer(c, sec)
 	}
 }
 
 type sidebarSessionListsArgs struct {
-	baseSec        sidebarSectionArgs
-	pinned         []SessionFamily
-	recents        []SessionFamily
-	working        []SessionFamily
-	scheduled      []SessionFamily
-	older          []SessionFamily
-	settled        []SessionFamily
-	statusFiltered bool
-	listGap        float32
+	baseSec   sidebarSectionArgs
+	pinned    []SessionFamily
+	recents   []SessionFamily
+	working   []SessionFamily
+	scheduled []SessionFamily
+	older     []SessionFamily
+	settled   []SessionFamily
+	listGap   float32
 }
 
 func (s *Controller) sidebarSessionRowHeight(c *ui.Context, m kit.UIMetrics, compact bool) float32 {
-	phoneRoot := s.h.UsesPhoneSessionRoot()
 	if compact {
+		return s.sidebarSessionRowHeightForDensity(c, m, rowDensityCompactSettled)
+	}
+	return s.sidebarSessionRowHeightForDensity(c, m, rowDensityFull)
+}
+
+func (s *Controller) sidebarSessionRowHeightForDensity(c *ui.Context, m kit.UIMetrics, density sidebarRowDensity) float32 {
+	phoneRoot := s.h.UsesPhoneSessionRoot()
+	switch density {
+	case rowDensityCompactSettled:
 		h := agentSettledRowHeight(c, m)
 		if phoneRoot {
 			h = max(48, h)
 		}
 		return h
+	case rowDensityCompactPinned:
+		if phoneRoot {
+			return max(58, m.FontSize*2+28)
+		}
+		return kit.WorkspaceControlSize(c, max(28, m.FontSize+15))
+	default:
+		if phoneRoot {
+			return max(58, m.FontSize*2+28)
+		}
+		return SessionCardHeight(m)
 	}
-	if phoneRoot {
-		return max(58, m.FontSize*2+28)
-	}
-	return SessionCardHeight(m)
 }
 
 func (s *Controller) sidebarShelfHeaderHeight() float32 {

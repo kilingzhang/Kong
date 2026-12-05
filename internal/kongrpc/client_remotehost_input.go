@@ -2,11 +2,13 @@ package kongrpc
 
 import (
 	"encoding/json"
+	"errors"
 	"kong/internal/kongproto"
 	"kong/internal/transport/remotertp"
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 type RemoteHostInputSender struct {
@@ -128,7 +130,7 @@ func (s *RemoteHostStream) SendClipboardAsync(leaseID string, text *string, png 
 		textCopy = &v
 	}
 	var pngCopy []byte
-	if len(png) > 0 && len(png) <= 4<<20 {
+	if len(png) > 0 && len(png) <= RemoteHostMaxClipboardImageBytes {
 		pngCopy = append([]byte(nil), png...)
 	}
 	if textCopy == nil && len(pngCopy) == 0 {
@@ -277,4 +279,102 @@ func (s *RemoteHostStream) sendInputWithSeq(leaseID string, events []kongproto.R
 	s.wsWriteMu.Lock()
 	defer s.wsWriteMu.Unlock()
 	return s.ws.WriteText(raw)
+}
+
+func (s *RemoteHostStream) recordPongTimestamp() {
+	now := time.Now().UnixNano()
+	for {
+		prev := s.lastPongUnix.Load()
+		next := now
+		if next <= prev {
+			next = prev + 1
+		}
+		if s.lastPongUnix.CompareAndSwap(prev, next) {
+			for {
+				probe := s.resumeProbeUnix.Load()
+				if probe == 0 || next < probe {
+					break
+				}
+				if s.resumeProbeUnix.CompareAndSwap(probe, 0) {
+					break
+				}
+			}
+			return
+		}
+	}
+}
+
+// LastWSReadAt returns the timestamp of the latest incoming WebSocket message
+// received on this host stream.
+func (s *RemoteHostStream) LastWSReadAt() time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+	if ns := s.lastWSReadUnix.Load(); ns > 0 {
+		return time.Unix(0, ns)
+	}
+	return time.Time{}
+}
+
+// LastPongAt returns the timestamp of the latest stream.pong received from the host.
+func (s *RemoteHostStream) LastPongAt() time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+	if ns := s.lastPongUnix.Load(); ns > 0 {
+		return time.Unix(0, ns)
+	}
+	return time.Time{}
+}
+
+// ResumeProbeAt returns when the pending foreground resume liveness probe began,
+// or zero if none is pending.
+func (s *RemoteHostStream) ResumeProbeAt() time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+	if ns := s.resumeProbeUnix.Load(); ns > 0 {
+		return time.Unix(0, ns)
+	}
+	return time.Time{}
+}
+
+// ClearResumeProbe cancels any pending foreground resume liveness deadline.
+func (s *RemoteHostStream) ClearResumeProbe() {
+	if s == nil {
+		return
+	}
+	s.resumeProbeUnix.Store(0)
+}
+
+// ProbeLiveness marks an active resume probe timestamp and sends stream.ping,
+// aborting the stream immediately if the write fails.
+func (s *RemoteHostStream) ProbeLiveness() error {
+	if s == nil {
+		return ErrRemoteHostStreamEnded
+	}
+	probe := time.Now().UnixNano()
+	if prev := s.lastPongUnix.Load(); probe <= prev {
+		probe = prev + 1
+	}
+	s.resumeProbeUnix.CompareAndSwap(0, probe)
+	if err := s.Ping(time.Now().UnixMicro()); err != nil && !errors.Is(err, ErrRemoteHostStreamEnded) {
+		s.AbortStalled(err)
+		return err
+	}
+	return nil
+}
+
+// AbortStalled immediately tears down a hung stream and wakes ReadFrame with reason.
+func (s *RemoteHostStream) AbortStalled(reason error) {
+	if s == nil {
+		return
+	}
+	if reason == nil {
+		reason = errors.New("remotehost: stream stalled")
+	}
+	s.finish(reason)
+	if s.ws != nil {
+		_ = s.ws.ForceClose()
+	}
 }

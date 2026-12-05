@@ -266,3 +266,67 @@ func (a *Controller) AgentToggleSessionSettled(sessionID string) {
 		a.AgentSetSessionSettled(sessionID, sess.SettledAt == nil)
 	}
 }
+
+// AgentBatchSettleSessions settles multiple non-running sessions (and their grouped families)
+// in one undoable batch.
+func (a *Controller) AgentBatchSettleSessions(sessionIDs []string) {
+	if len(sessionIDs) == 0 {
+		return
+	}
+	seen := make(map[string]bool, len(sessionIDs)*2)
+	targetIDs := make([]string, 0, len(sessionIDs))
+	groups := a.AgentSidebarSessionGroups()
+	for _, rawID := range sessionIDs {
+		id := strings.TrimSpace(rawID)
+		if id == "" || seen[id] {
+			continue
+		}
+		sess, ok := a.AgentFindSession(id)
+		if !ok || sess.SettledAt != nil || sess.HasActiveWork() {
+			continue
+		}
+		familyIDs := agentproto.ResolveSessionFamilySettleIDs(a.State.Index.Sessions, groups, id)
+		familyBusy := false
+		for _, mid := range familyIDs {
+			if m, mOK := a.AgentFindSession(mid); mOK && m.HasActiveWork() {
+				familyBusy = true
+				break
+			}
+		}
+		if familyBusy {
+			continue
+		}
+		for _, mid := range familyIDs {
+			if mid == "" || seen[mid] {
+				continue
+			}
+			if m, mOK := a.AgentFindSession(mid); !mOK || m.SettledAt != nil || m.HasActiveWork() {
+				continue
+			}
+			seen[mid] = true
+			targetIDs = append(targetIDs, mid)
+		}
+	}
+	if len(targetIDs) == 0 {
+		return
+	}
+	snaps := a.applyLocalSessionSettled(targetIDs, true)
+	undone := false
+	a.Host.QueueToastSpec(ui.Toast{
+		ID:      settleFamilyUndoToastID,
+		Type:    "success",
+		Title:   a.Host.Msg().AgentSettledFamilyToast(len(targetIDs)),
+		Action:  a.Host.Msg().AgentUndoAction(),
+		Timeout: 6 * time.Second,
+		OnAction: func() {
+			if undone {
+				return
+			}
+			undone = true
+			a.undoSettledSessions(targetIDs, snaps)
+		},
+	})
+	for _, group := range buildSettleHostGroups(targetIDs) {
+		a.settleSessionHostGroup(group, true, snaps, nil)
+	}
+}

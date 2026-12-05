@@ -39,25 +39,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	AgentHookIcon = kit.IconRef{
-		Symbol: "bolt.horizontal",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M2 8.75l6.5-4.5-1.1 3.75H14l-6.5 4.5 1.1-3.75H2z"/>` +
-				`</svg>`,
-		)),
-	}
-	AgentSleepIcon = kit.IconRef{
-		Symbol: "moon.zzz",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M12.6 10.6A5.25 5.25 0 0 1 6.2 3.1a5.25 5.25 0 1 0 6.4 7.5z"/>` +
-				`<path d="M9.5 3.2h2.5L9.5 5.8H12"/>` +
-				`</svg>`,
-		)),
-	}
 	agentSideChatIcon = kit.AgentSideChatIcon
 )
 

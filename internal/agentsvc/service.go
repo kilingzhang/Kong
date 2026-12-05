@@ -100,6 +100,9 @@ type Options struct {
 	// Locale optionally returns the current UI BCP 47 locale tag (for example "zh-Hans" or "en")
 	// used for localized automatic prompts. Empty defaults to the catalog source locale ("en").
 	Locale func() string
+	// Optional System One (TypeSafe Jev) endpoint and bearer token for post-turn urgency triage.
+	SystemOneEndpoint string
+	SystemOneToken    string
 }
 
 type turnKey struct {
@@ -336,6 +339,8 @@ func New(opts Options) (*Service, error) {
 		svc.deliverSessionEvent(ev)
 	})
 	svc.stallMonitor = newTurnStallMonitor(svc, opts.SessionResourceActivity)
+	svc.sched.loopRadar = newTurnLoopRadar(svc)
+	svc.sched.triage = newTurnTriageService(svc, opts)
 	svc.initBinaryManager()
 	svc.initCodexModelsCache()
 	svc.initExternalCLIManager()

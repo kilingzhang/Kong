@@ -124,13 +124,6 @@ func TestSplitResizeDoubleClickAndKeyboard(t *testing.T) {
 	if root.Percent != 50 {
 		t.Fatalf("expected double-click reset to 50, got %v", root.Percent)
 	}
-
-	a.prefs.Interface.GoldenSplits = true
-	tt.ClickAt(leftBefore.X+leftBefore.W, divY)
-	tt.ClickAt(leftBefore.X+leftBefore.W, divY)
-	if math.Abs(float64(root.Percent-kit.GoldenSplitPct)) > 0.1 {
-		t.Fatalf("expected double-click reset to GoldenSplitPct %.2f, got %v", kit.GoldenSplitPct, root.Percent)
-	}
 }
 
 func TestSplitResizeFreezesChineseChatTranscript(t *testing.T) {

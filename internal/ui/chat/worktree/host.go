@@ -1,4 +1,3 @@
-// Active spec: docs/specs/worktrees.md
 package worktree
 
 import (

@@ -101,20 +101,18 @@ func (h *fakeWorkspaceHost) MobileOpenRemoteDesktopHost(string, string)         
 func (h *fakeWorkspaceHost) MobileToggleRemoteDesktopPiP(string)                      {}
 func (h *fakeWorkspaceHost) MobileDisconnectRemoteDesktop(string)                     {}
 func (h *fakeWorkspaceHost) MobileOpenPairHostEntry()                                 {}
+func (h *fakeWorkspaceHost) MobileOpenConnectionsMonitor()                            {}
 func (h *fakeWorkspaceHost) MobileUserProjects() []agentproto.Project { return h.projectsList }
 func (h *fakeWorkspaceHost) MobileVisibleSessions() []agentproto.Session              { return nil }
 func (h *fakeWorkspaceHost) MobileServerLabel(serverID string) string                 { return serverID }
 func (h *fakeWorkspaceHost) MobileEngineDisplayLabel(_ locales.Messages, engine string) string {
 	return engine
 }
-func (h *fakeWorkspaceHost) MobileAvailableEngines(locales.Messages, string) []kit.MobileEngineOption {
-	return []kit.MobileEngineOption{{ID: "codex", Label: "Codex", Installed: true}}
-}
 func (h *fakeWorkspaceHost) MobileEnsureEnginesForProject(projectID string) {
 	h.ensuredEngineProj = append(h.ensuredEngineProj, projectID)
 }
 func (h *fakeWorkspaceHost) MobileOpenSessionInThread(string) {}
-func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, string, string, bool) string {
+func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, bool) string {
 	return ""
 }
 func (h *fakeWorkspaceHost) MobileSideChatsFor(string) []agentproto.Session { return nil }
@@ -295,7 +293,7 @@ func TestPhoneNewTaskSheetEnsuresRemoteEngineCatalogs(t *testing.T) {
 		{ID: "proj-local", Name: "Local"},
 	}
 
-	ctrl.syncNewTaskDraftDefaults(&ctrl.PhoneShell.NewTask, projects, locales.In("en"))
+	ctrl.syncNewTaskDraftDefaults(&ctrl.PhoneShell.NewTask, projects)
 	if ctrl.PhoneShell.NewTask.ProjectID != "@mac-studio/proj-1" {
 		t.Fatalf("expected default project @mac-studio/proj-1, got %q", ctrl.PhoneShell.NewTask.ProjectID)
 	}

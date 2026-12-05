@@ -413,11 +413,10 @@ func (w *Controller) WorkspaceLayoutView(c *ui.Context, t *ui.Theme, p kit.Palet
 					}
 				}
 			}
-			topRightEdge := w.host.InterfacePrefs().Layout != 2 || shown <= 0.01
 			spec := leafPaneRenderSpec{
 				t: t, p: p, m: m, wl: wl, win: win, layer: tiled,
 				h: h, shown: shown, availW: tiledW,
-				isTopLeft: true, isTopRight: topRightEdge, isTopRow: true, isSingleInLayer: len(tiledIDs) <= 1,
+				isTopLeft: true, isTopRight: true, isTopRow: true, isSingleInLayer: len(tiledIDs) <= 1,
 			}
 			w.renderWorkspaceTiledSinglePane(c, canvasEl, spec, tiledIDs, singleVisibleID, primaryID)
 			if w.host.Viewport().SlideOverInspector && len(tiledIDs) > 1 && win.ZoomedBlockID == "" && primaryID != "" {
@@ -471,11 +470,7 @@ func (w *Controller) renderSplitNode(c *ui.Context, spec leafPaneRenderSpec, nod
 			w.renderSplitNode(c, secondSpec, node.Second)
 		})
 	}
-	resetPct := float32(50)
-	if w.host.InterfacePrefs().GoldenSplits {
-		resetPct = kit.GoldenSplitPct
-	}
-	w.renderWorkspaceSplit(c, spec, node, firstFn, secondFn, resetPct)
+	w.renderWorkspaceSplit(c, spec, node, firstFn, secondFn, 50)
 }
 
 type floatingLayerDragState struct {
@@ -514,7 +509,7 @@ func (w *Controller) renderFloatingLayer(c *ui.Context, args FloatingLayerRender
 		floatW = cw * fl.Bounds[2]
 	}
 
-	if w.host.Material() == 0 && w.host.InterfacePrefs().GlassPanes {
+	if w.host.Material() == 0 {
 		surf := w.host.AgentSurfaces(t, p)
 		if w.IsDesktopPlatform() {
 			box.Material(glass.Glass{Tint: surf.PopoverBg.Alpha(0.84), Clarity: 0.15})
@@ -733,15 +728,10 @@ func (w *Controller) BlockIcon(blk *kit.UIBlock) kit.IconRef {
 // In the Glass style both washes remain translucent with tightly matched
 // transmission, so desktop and split-view backdrops scale together cleanly.
 func (w *Controller) PaneSurfaceStyle(t *ui.Theme, p kit.Palette, isSingleInLayer, activePane bool) (bg ui.Color, fadeContent bool) {
-	fadeMode := w.host.InterfacePrefs().FadeInactive
-	if fadeMode == "" {
-		fadeMode = "Surface & Content"
-	}
-	fadeSurface := !isSingleInLayer && !activePane && (fadeMode == "Surface & Content" || fadeMode == "Surface")
-	fadeContent = !isSingleInLayer && !activePane && (fadeMode == "Surface & Content" || fadeMode == "Content")
+	fadeContent = !isSingleInLayer && !activePane
 	_, active, inactive, _ := w.host.MainSurfaces(t, p)
-	if fadeSurface {
-		return inactive, fadeContent
+	if fadeContent {
+		return inactive, true
 	}
-	return active, fadeContent
+	return active, false
 }

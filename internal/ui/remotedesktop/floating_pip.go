@@ -130,7 +130,7 @@ func (r *Controller) exitRDFloatingPiP(st *remoteDesktopState) {
 	savedUserView := st.appLib.miniMonitor.savedUserView
 	r.exitRDFloatingPiPStateOnly(st)
 	r.applySessionResidencyTier(st)
-	if !savedUserView && st.leaseID == "" && r.remoteDesktopCanAutoAcquire(st) && st.stream != nil {
+	if !savedUserView && st.leaseID == "" && r.remoteDesktopCanAutoAcquire(st) && (st.stream != nil || st.isAppleShare()) {
 		r.remoteDesktopAcquireControl()
 	}
 	if r.remoteDesktopIsAppMode(st) {

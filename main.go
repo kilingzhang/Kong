@@ -340,10 +340,6 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) 
 	}
 	prefs := c.Preferences()
 	themeID := settingsui.SelectedThemeID(a.prefs.Themes, dark)
-	extended := a.prefs.Themes.LightExtended
-	if dark {
-		extended = a.prefs.Themes.DarkExtended
-	}
 	uiFont := a.uiFontFamily()
 	livePreview := a.themeEditorOpen() && a.settings.ThemeEditor.Preview &&
 		(a.settings.ThemeEditor.Draft.Appearance == "dark") == dark
@@ -352,7 +348,6 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) 
 		CacheGen:     a.subsystems.themes.CacheGen,
 		Dark:         dark,
 		ThemeID:      themeID,
-		Extended:     extended,
 		CustomCount:  len(a.prefs.Themes.Custom),
 		Density:      a.density,
 		UIFont:       uiFont,
@@ -410,7 +405,6 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) 
 
 func (a *app) applyMainRootBackdrop(c *ui.Context, root ui.Element, t *ui.Theme, p kit.Palette) {
 	desktopPlatform := a.wsCtrl().IsDesktopPlatform()
-	f := &a.prefs.Interface
 	prefs := c.Preferences()
 	switch {
 	case a.material != 0:
@@ -420,7 +414,7 @@ func (a *app) applyMainRootBackdrop(c *ui.Context, root ui.Element, t *ui.Theme,
 		opaque := t.Surface
 		if !desktopPlatform {
 			opaque = p.Canvas
-		} else if f.Tint && p.ShellTint.A > 0 {
+		} else if p.ShellTint.A > 0 {
 			opaque = opaque.Mix(p.ShellTint, float32(p.ShellTint.A)/255*0.88)
 		}
 		opaque.A = 255
@@ -445,55 +439,39 @@ func (a *app) applyMainRootBackdrop(c *ui.Context, root ui.Element, t *ui.Theme,
 }
 
 func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p kit.Palette, vp kit.ViewportProfile, contentW float32) {
-	f := &a.prefs.Interface
 	safeTop, safeRight, safeBottom, safeLeft := vp.SafeTop, vp.SafeRight, vp.HWBottom, vp.SafeLeft
 	hasSafeInsets := safeTop > 0 || safeRight > 0 || safeBottom > 0 || safeLeft > 0
 	if !hasSafeInsets {
 		return
 	}
-	if !a.wsCtrl().NavA.CompactWorkspace && f.Layout != 0 {
-		shown := !a.collapsed && f.ToolbarBehavior != "Hidden" &&
-			(f.ToolbarBehavior != "Show on hover" || kit.EffectiveNoHover(c) || a.shell().LayoutGuides.Sidebar.Bounds(c).W > 0)
-		if shown {
-			sidebarSurface, _, _, _ := a.mainSurfaces(t, p)
-			if sidebarSurface.A > 0 {
-				sideW := a.wsCtrl().EffectiveSidebarWidth(max(0, contentW))
-				edge, edgeWidth := a.sidebarEdgeColor(t.Dark, p)
-				drawBand := func(key string, topBand bool) {
-					bandH := safeBottom
-					if topBand {
-						bandH = safeTop
-					}
-					if bandH <= 0 {
-						return
-					}
-					band := ui.Box(c.Key(key)).Absolute().Height(bandH).Background(sidebarSurface).IgnoreInput(true)
-					if topBand {
-						band.Top(0)
-					} else {
-						band.Bottom(0)
-					}
-					if f.Layout == 2 {
-						band.Right(0).Width(safeRight + sideW)
-						if edge.A > 0 {
-							band.BorderWidth(0, 0, 0, edgeWidth).BorderColor(edge)
-						}
-					} else {
-						band.Left(0).Width(safeLeft + sideW)
-						if edge.A > 0 {
-							band.BorderWidth(0, edgeWidth, 0, 0).BorderColor(edge)
-						}
-					}
+	if !a.wsCtrl().NavA.CompactWorkspace && !a.collapsed {
+		sidebarSurface, _, _, _ := a.mainSurfaces(t, p)
+		if sidebarSurface.A > 0 {
+			sideW := a.wsCtrl().EffectiveSidebarWidth(max(0, contentW))
+			edge, edgeWidth := a.sidebarEdgeColor(t.Dark, p)
+			drawBand := func(key string, topBand bool) {
+				bandH := safeBottom
+				if topBand {
+					bandH = safeTop
 				}
-				drawBand("sidebar-safe-top", true)
-				drawBand("sidebar-safe-bottom", false)
-				if f.Layout == 2 && safeRight > 0 {
-					ui.Box(c.Key("sidebar-safe-side")).Absolute().Right(0).Top(safeTop).Bottom(safeBottom).
-						Width(safeRight).Background(sidebarSurface).IgnoreInput(true)
-				} else if f.Layout != 2 && safeLeft > 0 {
-					ui.Box(c.Key("sidebar-safe-side")).Absolute().Left(0).Top(safeTop).Bottom(safeBottom).
-						Width(safeLeft).Background(sidebarSurface).IgnoreInput(true)
+				if bandH <= 0 {
+					return
 				}
+				band := ui.Box(c.Key(key)).Absolute().Left(0).Width(safeLeft + sideW).Height(bandH).Background(sidebarSurface).IgnoreInput(true)
+				if topBand {
+					band.Top(0)
+				} else {
+					band.Bottom(0)
+				}
+				if edge.A > 0 {
+					band.BorderWidth(0, edgeWidth, 0, 0).BorderColor(edge)
+				}
+			}
+			drawBand("sidebar-safe-top", true)
+			drawBand("sidebar-safe-bottom", false)
+			if safeLeft > 0 {
+				ui.Box(c.Key("sidebar-safe-side")).Absolute().Left(0).Top(safeTop).Bottom(safeBottom).
+					Width(safeLeft).Background(sidebarSurface).IgnoreInput(true)
 			}
 		}
 	}
@@ -616,8 +594,7 @@ func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette
 	a.shell().RenderMobileCapturePromptOverlay(c, p)
 	a.shell().RenderWindowPillToasts(c, p)
 	a.shell().NotificationOverlay(c, p)
-	hasTopTabBar := !a.wsCtrl().NavA.CompactWorkspace && a.prefs.Interface.Layout == 0 && !a.collapsed
-	hudTop := shellui.MetalHUDTopOffset(h, m.PaneHeaderHeight, hasTopTabBar)
+	hudTop := shellui.MetalHUDTopOffset(h, m.PaneHeaderHeight)
 	a.shell().RenderMetalDebugHUD(c, a.tx(c), hudTop)
 	a.shell().RenderLayoutGuides(c, p)
 }
@@ -706,7 +683,7 @@ func (a *app) view(c *ui.Context) {
 		if !desktopPlatform && !c.Vibrancy() {
 			shell.Radius(m.WindowRadius)
 		} else if !prefs.ReduceTransparency {
-			shell.Radius(m.WindowRadius).Background(kit.ShellGlassBackdrop(t.Dark, p, a.prefs.Interface.Tint))
+			shell.Radius(m.WindowRadius).Background(kit.ShellGlassBackdrop(p))
 		} else if prefs.HighContrast {
 			shell.Radius(m.WindowRadius).Border(1, t.Border)
 		}
@@ -723,6 +700,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.usage.RenderOverlay(c, t, p, m)
 	a.sidebarUI().RenderQuickPaletteOverlay(c, t, p, m)
+	a.sidebarUI().RenderDecisionDeckOverlay(c, t, p, m)
 	a.chatCtrl().AgentRollbackOverlay(c, t, p)
 	a.companion().RenderSideChatDeleteOverlay(c, t, p)
 	a.worktreeUI().RenderOrphanDeleteModal(c, t, p, kit.AgentTones(a.agentChatTones(t, p)), a.agentSurfaces(t, p), a.tx(c))

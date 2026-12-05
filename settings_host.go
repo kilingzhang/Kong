@@ -208,7 +208,7 @@ func (h *settingsHost) RenderStandaloneChromeOverlays(c *ui.Context, t *ui.Theme
 func (h *settingsHost) SettingsErrorText(tx locales.Messages) string {
 	return h.a.settingsErrorText(tx)
 }
-func (h *settingsHost) ClearSettingsError()         { h.a.clearSettingsError() }
+func (h *settingsHost) ClearSettingsError()           { h.a.clearSettingsError() }
 func (h *settingsHost) HasRemoteHosts() bool          { return h.a.gwMgr().HasRemoteHosts() }
 func (h *settingsHost) HasIngressGatewayTarget() bool { return h.a.gwMgr().HasIngressGatewayTarget() }
 func (h *settingsHost) LocalServerConnStatus() (bool, bool) {
@@ -381,12 +381,18 @@ func (h *settingsHost) ContentMaxWidthBounds() (float64, float64, float64) {
 func (h *settingsHost) ContentWidthDisplay(tx locales.Messages) string {
 	return h.a.contentWidthDisplay(tx)
 }
-func (h *settingsHost) HasCustomTypography() bool       { return h.a.hasCustomTypography() }
-func (h *settingsHost) ResetTypography()                { h.a.resetTypography() }
-func (h *settingsHost) SyncRelaySelectionIfNeeded()     { h.a.cloudMesh().SyncRelaySelectionIfNeeded() }
-func (h *settingsHost) SyncAgentExperimentalSettings()  { h.a.chatCtrl().SyncAgentExperimentalSettings() }
-func (h *settingsHost) SyncAgentArchivePolicySettings() { h.a.chatCtrl().SyncAgentArchivePolicySettings() }
-func (h *settingsHost) RefreshAgentArchivePolicyAsync() { h.a.chatCtrl().RefreshAgentArchivePolicyAsync() }
+func (h *settingsHost) HasCustomTypography() bool   { return h.a.hasCustomTypography() }
+func (h *settingsHost) ResetTypography()            { h.a.resetTypography() }
+func (h *settingsHost) SyncRelaySelectionIfNeeded() { h.a.cloudMesh().SyncRelaySelectionIfNeeded() }
+func (h *settingsHost) SyncAgentExperimentalSettings() {
+	h.a.chatCtrl().SyncAgentExperimentalSettings()
+}
+func (h *settingsHost) SyncAgentArchivePolicySettings() {
+	h.a.chatCtrl().SyncAgentArchivePolicySettings()
+}
+func (h *settingsHost) RefreshAgentArchivePolicyAsync() {
+	h.a.chatCtrl().RefreshAgentArchivePolicyAsync()
+}
 func (h *settingsHost) RefreshAgentExperimentalStatusAsync() {
 	h.a.chatCtrl().RefreshAgentExperimentalStatusAsync()
 }
@@ -408,6 +414,9 @@ func (h *settingsHost) CodexLoadingForServer(serverID string) bool {
 }
 func (h *settingsHost) RefreshCodexStatusForServerAsync(serverID string) {
 	h.a.chatCtrl().RefreshCodexStatusForServerAsync(serverID)
+}
+func (h *settingsHost) ApplyCodexStatus(serverID string, st agentproto.DaemonStatus) {
+	h.a.chatCtrl().ApplyCodexStatus(serverID, st)
 }
 func (h *settingsHost) AntigravityStatusForServer(serverID string) (agentproto.AntigravityStatus, bool) {
 	return h.a.chatCtrl().AntigravityStatusForServer(serverID)
@@ -446,7 +455,7 @@ func (h *settingsHost) TerminalPreviewTheme(c *ui.Context, tp *prefs.TerminalPre
 		ctrl = terminalui.New(&terminalHost{a: h.a})
 	}
 	light, dark := ctrl.ResolvedThemes()
-	shellDark := ctrl.ResolvedShellDark(previewDark)
+	shellDark := previewDark
 	th := light
 	if shellDark {
 		th = dark
@@ -462,7 +471,6 @@ func (h *settingsHost) TerminalPreviewTheme(c *ui.Context, tp *prefs.TerminalPre
 		Cursor:      th.Cursor,
 		Palette:     th.Palette,
 		Transparent: ctrl.TransparentFromPrefs(),
-		Thicken:     f.Thicken,
 		ShellDark:   shellDark,
 		FontFamily:  f.Family,
 		FontSize:    f.Size,
@@ -777,7 +785,9 @@ func (h *settingsHost) ServerGenFor(serverID string) uint64 {
 func (h *settingsHost) ProjectsOnServer(serverID string) []agentproto.Project {
 	return h.a.scheduledTasks().ProjectsOnServer(serverID)
 }
-func (h *settingsHost) SelectedProjectID() string { return h.a.chatCtrl().State.SidebarSearch.SelectedProjectID }
+func (h *settingsHost) SelectedProjectID() string {
+	return h.a.chatCtrl().State.SidebarSearch.SelectedProjectID
+}
 func (h *settingsHost) ProviderListExternalThreads(agent, projectID string, onLoaded func([]agentproto.ExternalThreadCandidate, error)) {
 	agentchat.ListExternalThreads(h.a.externalThreadsHost(), agent, projectID, onLoaded)
 }
@@ -798,8 +808,10 @@ func (h *settingsHost) AllSessionsIndex() ([]agentproto.Session, []agentproto.Se
 	return h.a.chatCtrl().State.Index.Sessions, h.a.chatCtrl().State.Index.ArchivedSessions
 }
 
-func (h *settingsHost) MonoFontFamily() string                  { return h.a.monoFontFamily() }
-func (h *settingsHost) AgentUserProjects() []agentproto.Project { return h.a.chatCtrl().AgentUserProjects() }
+func (h *settingsHost) MonoFontFamily() string { return h.a.monoFontFamily() }
+func (h *settingsHost) AgentUserProjects() []agentproto.Project {
+	return h.a.chatCtrl().AgentUserProjects()
+}
 func (h *settingsHost) ResolvedWorktreeSettingsForProject(projectID string) agentproto.ResolvedWorktreeSettings {
 	return h.a.worktreeUI().ResolvedSettingsForProject(projectID)
 }

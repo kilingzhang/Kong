@@ -2,14 +2,37 @@ import AudioToolbox
 import AVFoundation
 import Foundation
 
-/// Low-latency 48kHz stereo AAC-LC audio player backed by AudioToolbox + AVAudioEngine.
+enum RemoteAudioCodec: Equatable {
+    case aacLC
+    case aacELD
+
+    var framesPerPacket: AVAudioFrameCount {
+        switch self {
+        case .aacLC:
+            return 1024
+        case .aacELD:
+            return 480
+        }
+    }
+
+    var formatID: AudioFormatID {
+        switch self {
+        case .aacLC:
+            return kAudioFormatMPEG4AAC
+        case .aacELD:
+            return kAudioFormatMPEG4AAC_ELD
+        }
+    }
+}
+
+/// Low-latency 48kHz stereo AAC-LC / AAC-ELD audio player backed by AudioToolbox + AVAudioEngine.
 /// Stops the audio engine completely when muted/disabled so idle CPU overhead is zero.
 final class RemoteAudioPlayer: @unchecked Sendable {
     private static let sampleRate: Double = 48_000
     private static let channels: UInt32 = 2
-    private static let framesPerPacket: AVAudioFrameCount = 1024
     private static let maxQueuedBuffers = 5
     private static let prebufferPackets = 2
+    private static let aacELDConfig: [UInt8] = [0xF8, 0xE6, 0x50, 0x00]
 
     private struct ActiveResources {
         let engine: AVAudioEngine?
@@ -32,6 +55,7 @@ final class RemoteAudioPlayer: @unchecked Sendable {
     private let lock = NSLock()
     private var enabled = false
     private var closed = false
+    private var activeCodec: RemoteAudioCodec = .aacLC
     private var generation: UInt64 = 0
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
@@ -64,18 +88,25 @@ final class RemoteAudioPlayer: @unchecked Sendable {
         teardown?.teardown()
     }
 
-    func decodeAndPlay(_ aacData: Data) {
+    func decodeAndPlay(_ aacData: Data, codec: RemoteAudioCodec = .aacLC) {
         guard !aacData.isEmpty else { return }
         let now = ProcessInfo.processInfo.systemUptime
+        var oldConverterToDispose: AudioConverterRef?
         let ready: (buffers: [AVAudioPCMBuffer], gen: UInt64, player: AVAudioPlayerNode, scheduleTimer: Bool)? = lock.withLock {
             guard enabled, !closed,
-                  let converter, let eng = engine, let player, let pcmFormat else { return nil }
+                  let eng = engine, let player, let pcmFormat else { return nil }
+            if activeCodec != codec || converter == nil {
+                oldConverterToDispose = converter
+                converter = makeConverter(codec: codec, outputFormat: pcmFormat)
+                activeCodec = codec
+            }
+            guard let converter else { return nil }
             // Smoothly drop excess arriving packets when the playout queue already holds ~106ms
             // instead of calling player.stop() and clicking/wiping buffered audio.
             if queuedCount + prebuffer.count >= Self.maxQueuedBuffers {
                 return nil
             }
-            guard let pcmBuf = decodePacketLocked(converter: converter, format: pcmFormat, aac: aacData) else { return nil }
+            guard let pcmBuf = decodePacketLocked(converter: converter, format: pcmFormat, codec: codec, aac: aacData) else { return nil }
             if !eng.isRunning {
                 do {
                     try eng.start()
@@ -102,6 +133,9 @@ final class RemoteAudioPlayer: @unchecked Sendable {
                 idleTimerScheduled = true
             }
             return (out, generation, player, scheduleTimer)
+        }
+        if let oldConverterToDispose {
+            AudioConverterDispose(oldConverterToDispose)
         }
         guard let ready else { return }
         lock.withLock {
@@ -189,20 +223,7 @@ final class RemoteAudioPlayer: @unchecked Sendable {
             interleaved: false
         ) else { return }
 
-        var inDesc = AudioStreamBasicDescription(
-            mSampleRate: Self.sampleRate,
-            mFormatID: kAudioFormatMPEG4AAC,
-            mFormatFlags: 0,
-            mBytesPerPacket: 0,
-            mFramesPerPacket: UInt32(Self.framesPerPacket),
-            mBytesPerFrame: 0,
-            mChannelsPerFrame: Self.channels,
-            mBitsPerChannel: 0,
-            mReserved: 0
-        )
-        var outDesc = format.streamDescription.pointee
-        var conv: AudioConverterRef?
-        guard AudioConverterNew(&inDesc, &outDesc, &conv) == noErr, let conv else { return }
+        guard let conv = makeConverter(codec: activeCodec, outputFormat: format) else { return }
 
         let eng = AVAudioEngine()
         let outputFormat = eng.outputNode.outputFormat(forBus: 0)
@@ -283,9 +304,72 @@ final class RemoteAudioPlayer: @unchecked Sendable {
         return resources
     }
 
-    private func decodePacketLocked(converter: AudioConverterRef, format: AVAudioFormat, aac: Data) -> AVAudioPCMBuffer? {
-        guard let outBuf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: Self.framesPerPacket) else { return nil }
-        outBuf.frameLength = Self.framesPerPacket
+    private func makeConverter(codec: RemoteAudioCodec, outputFormat: AVAudioFormat) -> AudioConverterRef? {
+        var inDesc = AudioStreamBasicDescription(
+            mSampleRate: Self.sampleRate,
+            mFormatID: codec.formatID,
+            mFormatFlags: 0,
+            mBytesPerPacket: 0,
+            mFramesPerPacket: UInt32(codec.framesPerPacket),
+            mBytesPerFrame: 0,
+            mChannelsPerFrame: Self.channels,
+            mBitsPerChannel: 0,
+            mReserved: 0
+        )
+        var outDesc = outputFormat.streamDescription.pointee
+        var conv: AudioConverterRef?
+        guard AudioConverterNew(&inDesc, &outDesc, &conv) == noErr, let conv else {
+            return nil
+        }
+        if codec == .aacELD {
+            let esds = Self.makeAACELDMagicCookieESDS(Self.aacELDConfig)
+            let esdsErr = esds.withUnsafeBytes { raw -> OSStatus in
+                guard let base = raw.baseAddress else { return -1 }
+                return AudioConverterSetProperty(
+                    conv,
+                    kAudioConverterDecompressionMagicCookie,
+                    UInt32(esds.count),
+                    base
+                )
+            }
+            if esdsErr != noErr {
+                let rawASC = Data(Self.aacELDConfig)
+                _ = rawASC.withUnsafeBytes { raw -> OSStatus in
+                    guard let base = raw.baseAddress else { return -1 }
+                    return AudioConverterSetProperty(
+                        conv,
+                        kAudioConverterDecompressionMagicCookie,
+                        UInt32(rawASC.count),
+                        base
+                    )
+                }
+            }
+        }
+        return conv
+    }
+
+    private static func makeAACELDMagicCookieESDS(_ asc: [UInt8]) -> Data {
+        let decSpecLen = 2 + asc.count
+        let decCfgLen = 2 + 13 + decSpecLen
+        var esds = Data()
+        esds.append(contentsOf: [0x03, UInt8(3 + decCfgLen + 3)]) // ES_Descriptor
+        esds.append(contentsOf: [0x00, 0x01, 0x00])                // ES_ID + flags
+        esds.append(contentsOf: [0x04, UInt8(13 + decSpecLen)])    // DecoderConfigDescriptor
+        esds.append(0x40)                                          // MPEG-4 Audio objectTypeIndication
+        esds.append(0x15)                                          // Audio stream
+        esds.append(contentsOf: [0x00, 0x00, 0x00])                // bufferSizeDB
+        esds.append(contentsOf: [0x00, 0x00, 0x7D, 0x00])          // maxBitrate 32000
+        esds.append(contentsOf: [0x00, 0x00, 0x5D, 0xC0])          // avgBitrate 24000
+        esds.append(contentsOf: [0x05, UInt8(asc.count)])          // DecoderSpecificInfo
+        esds.append(contentsOf: asc)
+        esds.append(contentsOf: [0x06, 0x01, 0x02])                // SLConfigDescriptor
+        return esds
+    }
+
+    private func decodePacketLocked(converter: AudioConverterRef, format: AVAudioFormat, codec: RemoteAudioCodec, aac: Data) -> AVAudioPCMBuffer? {
+        let fpp = codec.framesPerPacket
+        guard let outBuf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: fpp) else { return nil }
+        outBuf.frameLength = fpp
 
         final class InputBox {
             let ptr: UnsafeMutableRawPointer
@@ -302,7 +386,7 @@ final class RemoteAudioPlayer: @unchecked Sendable {
         }
         let box = InputBox(aac)
         let refcon = Unmanaged.passUnretained(box).toOpaque()
-        var outPackets: UInt32 = Self.framesPerPacket
+        var outPackets: UInt32 = fpp
 
         let status = withExtendedLifetime(box) {
             AudioConverterFillComplexBuffer(
@@ -334,7 +418,7 @@ final class RemoteAudioPlayer: @unchecked Sendable {
                 nil
             )
         }
-        guard status == noErr, outPackets > 0, outPackets <= Self.framesPerPacket else { return nil }
+        guard status == noErr, outPackets > 0, outPackets <= fpp else { return nil }
         outBuf.frameLength = outPackets
         return outBuf
     }

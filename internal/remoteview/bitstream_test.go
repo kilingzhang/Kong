@@ -178,6 +178,21 @@ func TestFrameTelemetryWindowAndStutterSuppression(t *testing.T) {
 	if tel.snapshot().Stutters != 1 {
 		t.Fatalf("Stutters = %d, want 1", tel.snapshot().Stutters)
 	}
+
+	// Visibility pause resets gap baseline without zeroing counters, preventing false stutters on resume.
+	tel.resetGap()
+	now = now.Add(600 * time.Millisecond)
+	tel.recordFrame(12000, 2.0, stats.Decoded*16667+533334)
+	if snap := tel.snapshot(); snap.Stutters != 1 || snap.Decoded < 68 {
+		t.Fatalf("expected resetGap to preserve Stutters=1 & Decoded>=68 without false resume stutter, got %+v", snap)
+	}
+
+	// Non-monotonic PTS (e.g. stream switch / RTP timestamp wrap) realigns without counting a false stutter.
+	now = now.Add(250 * time.Millisecond)
+	tel.recordFrame(12000, 2.0, 16667)
+	if tel.snapshot().Stutters != 1 {
+		t.Fatalf("expected non-monotonic PTS not to increment stutters, got %d", tel.snapshot().Stutters)
+	}
 }
 
 func TestAACStreamDecoderBoundsLatencyAndWakesOnClose(t *testing.T) {

@@ -44,16 +44,22 @@ final class EncoderControl: @unchecked Sendable {
     private let lock = NSLock()
     private var keyframeRequested = false
     private var targetBitrate = 0
+    private var targetExpectedFPS = 0
     private weak var encoder: VideoEncoder?
     private var keyframeWake: (@Sendable () -> Void)?
 
     func attach(_ encoder: VideoEncoder?) {
-        let pendingBps = lock.withLock { () -> Int in
+        let (pendingBps, pendingFPS) = lock.withLock { () -> (Int, Int) in
             self.encoder = encoder
-            return targetBitrate
+            return (targetBitrate, targetExpectedFPS)
         }
-        if let encoder, pendingBps > 0 {
-            encoder.setBitrate(pendingBps)
+        if let encoder {
+            if pendingFPS > 0 {
+                encoder.setExpectedFrameRate(pendingFPS)
+            }
+            if pendingBps > 0 {
+                _ = encoder.setBitrate(pendingBps)
+            }
         }
     }
 
@@ -76,12 +82,23 @@ final class EncoderControl: @unchecked Sendable {
         }
     }
 
+    func setExpectedFrameRate(_ fps: Int) {
+        let clamped = min(max(fps, 1), 240)
+        let enc = lock.withLock { () -> VideoEncoder? in
+            targetExpectedFPS = clamped
+            return encoder
+        }
+        enc?.setExpectedFrameRate(clamped)
+    }
+
     func setBitrate(_ bps: Int) {
         let enc = lock.withLock { () -> VideoEncoder? in
             targetBitrate = bps
             return encoder
         }
-        enc?.setBitrate(bps)
+        if enc?.setBitrate(bps) == true {
+            requestKeyframe()
+        }
     }
 }
 
@@ -216,7 +233,9 @@ final class VideoEncoder: @unchecked Sendable {
 
     private let bitrateLock = NSLock()
     private var currentBitrate: Int
+    private var currentExpectedFPS: Int
     private var lastBitrateUpdate = Date.distantPast
+    private var degradedBitrate = false
 
     init(codec requested: Codec, width: Int, height: Int, fps: Int, preset: String, hdr: Bool = false, chroma444: Bool = false) throws {
         duration = CMTime(value: 1, timescale: CMTimeScale(max(fps, 1)))
@@ -230,6 +249,7 @@ final class VideoEncoder: @unchecked Sendable {
         // motion stays crisp without starving per-frame quantizers.
         let initialRate = fps > 60 ? min((baseRate * 3) / 2, Self.maxBitrate) : baseRate
         currentBitrate = initialRate
+        currentExpectedFPS = max(fps, 1)
         let hwDepth = fps > 60 ? 4 : 3
 
         // Try HEVC (Main10 PQ when HDR requested, Main 4:4:4 when sharp-text
@@ -389,23 +409,48 @@ final class VideoEncoder: @unchecked Sendable {
         VTCompressionSessionInvalidate(session)
     }
 
-    /// Dynamically updates VideoToolbox bitrate in response to Pion GCC BWE.
-    func setBitrate(_ bps: Int) {
-        let clamped = min(max(bps, Self.minBitrate), Self.maxBitrate)
+    func setExpectedFrameRate(_ fps: Int) {
+        let clamped = min(max(fps, 1), 240)
         let shouldApply = bitrateLock.withLock { () -> Bool in
-            let now = Date()
-            if now.timeIntervalSince(lastBitrateUpdate) < 0.2 {
+            if currentExpectedFPS == clamped {
                 return false
             }
-            let diff = abs(clamped - currentBitrate)
-            if diff * 100 < max(currentBitrate, 1) * 8 {
-                return false
-            }
-            currentBitrate = clamped
-            lastBitrateUpdate = now
+            currentExpectedFPS = clamped
             return true
         }
         guard shouldApply else { return }
+        _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: clamped))
+        _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: clamped * 30))
+    }
+
+    /// Dynamically updates VideoToolbox bitrate in response to Pion GCC BWE and
+    /// returns true when recovering out of a previously degraded bitrate band so
+    /// the caller can trigger a crisp keyframe refresh even after multi-step BWE recovery.
+    @discardableResult
+    func setBitrate(_ bps: Int) -> Bool {
+        let clamped = min(max(bps, Self.minBitrate), Self.maxBitrate)
+        let (shouldApply, recoveredFromDegraded) = bitrateLock.withLock { () -> (Bool, Bool) in
+            let now = Date()
+            if now.timeIntervalSince(lastBitrateUpdate) < 0.2 {
+                return (false, false)
+            }
+            let diff = abs(clamped - currentBitrate)
+            if diff * 100 < max(currentBitrate, 1) * 8 {
+                return (false, false)
+            }
+            currentBitrate = clamped
+            lastBitrateUpdate = now
+            if clamped <= 2_500_000 {
+                degradedBitrate = true
+            }
+            var recovered = false
+            if degradedBitrate && clamped >= 4_500_000 {
+                degradedBitrate = false
+                recovered = true
+            }
+            return (true, recovered)
+        }
+        guard shouldApply else { return false }
         _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: clamped))
         if !lowLatencyRateControl {
             let burstBytesPerSec = max(clamped / 4, 250_000)
@@ -415,6 +460,7 @@ final class VideoEncoder: @unchecked Sendable {
                 value: [NSNumber(value: burstBytesPerSec), NSNumber(value: 1.0)] as CFArray
             )
         }
+        return recoveredFromDegraded
     }
 
     /// Submits one pixel buffer into VideoToolbox's hardware pipeline while

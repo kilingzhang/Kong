@@ -1,7 +1,5 @@
 //go:build !ios && !android
 
-// Active spec: docs/specs/scheduling-and-sessions.md
-
 package codex
 
 import (
@@ -27,19 +25,19 @@ type devInstrAttachment struct {
 }
 
 type driverProcState struct {
-	proc               *appserver.Process
-	binPath            string
-	rootPID            int
-	needsRecycle       bool
-	forceRecycle       bool
-	childStderr        *agentsvc.StderrTail
-	serverProfile      agentproto.CodexProtocolProfile
-	unsubs             []func()
+	proc                *appserver.Process
+	binPath             string
+	rootPID             int
+	needsRecycle        bool
+	forceRecycle        bool
+	childStderr         *agentsvc.StderrTail
+	serverProfile       agentproto.CodexProtocolProfile
+	unsubs              []func()
 	loadedThreads       map[string]bool
 	pendingLocalReverts map[string]time.Time
-	devInstrBySession  map[string]devInstrAttachment
-	extraSkillRoots    []string
-	extraSkillRootsSet bool
+	devInstrBySession   map[string]devInstrAttachment
+	extraSkillRoots     []string
+	extraSkillRootsSet  bool
 }
 
 func (d *Driver) currentProc() (*appserver.Process, string, bool) {
@@ -81,7 +79,7 @@ func (d *Driver) markThreadLoaded(threadID string) {
 	d.mu.Lock()
 	if d.procState.loadedThreads == nil {
 		d.procState.loadedThreads = make(map[string]bool)
-	d.procState.pendingLocalReverts = make(map[string]time.Time)
+		d.procState.pendingLocalReverts = make(map[string]time.Time)
 	}
 	d.procState.loadedThreads[threadID] = true
 	d.mu.Unlock()
@@ -399,12 +397,13 @@ func (d *Driver) watchProcess(proc *appserver.Process) {
 		d.procState.rootPID = 0
 		d.procState.needsRecycle = false
 		d.procState.forceRecycle = false
+		d.authState = agentproto.CodexAuthState{Phase: agentproto.CodexAuthPhaseIdle}
 		stderrTail = d.procState.childStderr
 		d.procState.childStderr = nil
 		unsubs = d.procState.unsubs
 		d.procState.unsubs = nil
 		d.procState.loadedThreads = make(map[string]bool)
-	d.procState.pendingLocalReverts = make(map[string]time.Time)
+		d.procState.pendingLocalReverts = make(map[string]time.Time)
 		d.procState.devInstrBySession = make(map[string]devInstrAttachment)
 		d.procState.extraSkillRoots = nil
 		d.procState.extraSkillRootsSet = false
@@ -487,6 +486,7 @@ func (d *Driver) RecycleIdleProcess(onlyIfInside string) (recycled bool, deferre
 	d.procState.rootPID = 0
 	d.procState.needsRecycle = false
 	d.procState.forceRecycle = false
+	d.authState = agentproto.CodexAuthState{Phase: agentproto.CodexAuthPhaseIdle}
 	d.procState.binPath = ""
 	d.procState.unsubs = nil
 	d.procState.loadedThreads = make(map[string]bool)

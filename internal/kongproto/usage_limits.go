@@ -89,11 +89,42 @@ type LimitPool struct {
 	Driver              ProviderKind
 	Accounts            []HostLimitAccount
 	Windows             []PoolWindow
+	AuthRequired        []string
 	HasChatGPTSharing   bool
 	HasCredits          bool
 	CreditsUnlimited    bool
 	TotalCreditsBalance string
 	Errors              []string
+}
+
+// IsProviderAuthError reports whether a quota probe failed because the provider
+// sign-in was revoked or expired, rather than because of a transient upstream issue.
+func IsProviderAuthError(errText string) bool {
+	lower := strings.ToLower(strings.TrimSpace(errText))
+	if lower == "" {
+		return false
+	}
+	for _, marker := range []string{
+		"token_revoked",
+		"invalid_token",
+		"invalidated oauth token",
+		"invalid oauth token",
+		"authentication required",
+		"not logged in",
+		"login required",
+		"token has expired",
+		"token expired",
+		"refresh token expired",
+		"invalid refresh token",
+		"unauthorized",
+		"401 unauthorized",
+		"status 401",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseCreditsAmount(raw string) (float64, bool) {
@@ -380,17 +411,19 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	byDriver, errorsByDriver, dedupKeyByHost := deduplicateHostLimitAccounts(raw)
+	byDriver, errorsByDriver, authByDriver, dedupKeyByHost := deduplicateHostLimitAccounts(raw)
 
 	var pools []LimitPool
 	for _, driver := range AllProviders {
 		accs := byDriver[driver]
 		errs := errorsByDriver[driver]
-		if len(accs) == 0 && len(errs) == 0 {
+		auths := authByDriver[driver]
+		if len(accs) == 0 && len(errs) == 0 && len(auths) == 0 {
 			continue
 		}
 		sortDriverLimitAccounts(driver, accs, dedupKeyByHost, now.UnixMilli())
 		pool := initDriverLimitPool(driver, accs, errs)
+		pool.AuthRequired = auths
 		winOrder, segByWin := collectProviderWindowSegments(driver, accs, now)
 		for _, wo := range winOrder {
 			pool.Windows = append(pool.Windows, aggregateLimitPoolWindow(wo, segByWin[wo.key]))

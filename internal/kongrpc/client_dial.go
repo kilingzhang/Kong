@@ -138,6 +138,7 @@ func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (e
 	c.features = append(c.features[:0], welcome.Features...)
 	c.lastEventSeq = 0
 	c.connected = true
+	c.connectedAtUnix.Store(time.Now().UnixMilli())
 	c.handshakeRTTMs.Store(int64(handshakeRTTMs))
 	c.liveRTTMs.Store(0)
 	c.mu.Unlock()

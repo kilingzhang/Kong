@@ -221,6 +221,9 @@ func (r *Controller) renderDesktopInfoTelemetryCard(c *ui.Context, ch rdChromePa
 			fps = st.decoder.streamFPS
 		}
 		videoVal := strings.ToUpper(string(st.codec))
+		if st.isAppleShare() && st.apple != nil && st.apple.hpStatus.Active && st.apple.hpStatus.Stripes > 1 && videoVal != "" {
+			videoVal += " · " + tx.RemoteDesktopAppleShareStripes(st.apple.hpStatus.Stripes)
+		}
 		if fps > 0 {
 			if videoVal != "" {
 				videoVal += fmt.Sprintf(" · %d fps", fps)
@@ -228,9 +231,16 @@ func (r *Controller) renderDesktopInfoTelemetryCard(c *ui.Context, ch rdChromePa
 				videoVal = fmt.Sprintf("%d fps", fps)
 			}
 		}
+		if videoVal == "" && st.isAppleShare() {
+			videoVal = "Apple RFB"
+		}
 		renderMetricRow(tx.RemoteDesktopMetricVideo(), videoVal)
 		if st.decoder.frameW > 0 && st.decoder.frameH > 0 {
 			renderMetricRow(tx.RemoteDesktopMetricResolution(), fmt.Sprintf("%d × %d", st.decoder.frameW, st.decoder.frameH))
+		}
+		if st.viewportHUD.txBytes > 0 || st.viewportHUD.rxBytes > 0 {
+			renderMetricRow(tx.RemoteDesktopMetricTraffic(),
+				"↑ "+kit.FormatBytesIEC(st.viewportHUD.txBytes)+" · ↓ "+kit.FormatBytesIEC(st.viewportHUD.rxBytes))
 		}
 	})
 }
@@ -372,8 +382,13 @@ func (r *Controller) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette,
 			// Structured 2-column telemetry card.
 			r.renderDesktopInfoTelemetryCard(c, ch, tx, st)
 
-			// Quality & FPS selectors.
-			r.renderDesktopInfoQualityAndFPS(c, ch, tx, st)
+			// Connection mode switcher (Kong Server vs Apple Screen Sharing).
+			r.renderRDConnectionModeSwitch(c, ch, tx, st, false)
+
+			// Quality & FPS selectors (Kong Server only).
+			if !st.isAppleShare() {
+				r.renderDesktopInfoQualityAndFPS(c, ch, tx, st)
+			}
 
 			ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
 
@@ -400,7 +415,7 @@ func (r *Controller) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette,
 				})
 				row.OnClick(onToggle)
 			}
-			if st.target.Kind == "display" {
+			if !st.isAppleShare() && st.target.Kind == "display" {
 				renderPopSwitch("rd-info-audio", tx.RemoteDesktopAudioLabel(), st.avDisplay.audioEnabled, func() {
 					r.remoteDesktopToggleAudio()
 				})
@@ -412,6 +427,13 @@ func (r *Controller) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette,
 					st.menusA.infoMenuOpen = false
 					r.remoteDesktopToggleChroma444()
 				})
+			} else if st.isAppleShare() {
+				if st.appleShareSupportsAudio() {
+					renderPopSwitch("rd-info-audio", tx.RemoteDesktopAudioLabel(), st.avDisplay.audioEnabled, func() {
+						r.remoteDesktopToggleAudio()
+					})
+				}
+				r.renderRDAppleShareInfoControls(c, ch, tx, st)
 			}
 			renderPopSwitch("rd-info-bg-fullfps", tx.RemoteDesktopKeepBackgroundFullFPS(), r.host.KeepBackgroundFullFPS(), func() {
 				r.host.SetKeepBackgroundFullFPS(!r.host.KeepBackgroundFullFPS())
@@ -426,19 +448,21 @@ func (r *Controller) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette,
 
 			// Quick recovery & native PiP actions.
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
-				if runtime.GOOS == "darwin" && st.codec.IsVideo() && st.phase == remoteDesktopStreaming {
-					r.rdPopActionBtn(c, "rd-native-pip-btn", ch, tx.RemoteDesktopSystemPiP(), st.svc == nil, func() {
+				if !st.isAppleShare() {
+					if runtime.GOOS == "darwin" && st.codec.IsVideo() && st.phase == remoteDesktopStreaming {
+						r.rdPopActionBtn(c, "rd-native-pip-btn", ch, tx.RemoteDesktopSystemPiP(), st.svc == nil, func() {
+							st.menusA.infoMenuOpen = false
+							r.remoteDesktopStartPiP()
+						})
+					}
+					r.rdPopActionBtn(c, "rd-info-keyframe", ch, tx.RemoteDesktopKeyframeRefresh(), st.stream == nil, func() {
+						if st.stream != nil {
+							stream := st.stream
+							go func() { _ = stream.RequestKeyframe() }()
+						}
 						st.menusA.infoMenuOpen = false
-						r.remoteDesktopStartPiP()
 					})
 				}
-				r.rdPopActionBtn(c, "rd-info-keyframe", ch, tx.RemoteDesktopKeyframeRefresh(), st.stream == nil, func() {
-					if st.stream != nil {
-						stream := st.stream
-						go func() { _ = stream.RequestKeyframe() }()
-					}
-					st.menusA.infoMenuOpen = false
-				})
 				r.rdPopActionBtn(c, "rd-info-reconnect", ch, tx.RemoteDesktopReconnect(), false, func() {
 					st.menusA.infoMenuOpen = false
 					r.remoteDesktopRetryConnect()

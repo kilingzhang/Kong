@@ -55,12 +55,13 @@ type winService struct {
 	dec   mfdec.Decoder
 	audio *aacAudioPlayer
 
-	decMu     sync.Mutex
-	visible   bool
-	closed    bool
-	codec     string
-	paramSets []byte
-	annexBBuf []byte
+	decMu             sync.Mutex
+	visible           bool
+	closed            bool
+	awaitingResumeIDR bool
+	codec             string
+	paramSets         []byte
+	annexBBuf         []byte
 
 	frameMu    sync.Mutex
 	onFrame    func()
@@ -159,6 +160,15 @@ func (s *winService) DecodeAudio(data []byte, ptsMicros int64) error {
 	return s.audio.DecodeAudio(data, ptsMicros)
 }
 
+func (s *winService) DecodeAudioFormat(codec string, data []byte, ptsMicros int64) error {
+	switch strings.ToLower(strings.TrimSpace(codec)) {
+	case "", "aac_lc":
+		return s.DecodeAudio(data, ptsMicros)
+	default:
+		return errors.ErrUnsupported
+	}
+}
+
 func (s *winService) Configure(width, height int, avcc []byte) error {
 	return s.ConfigureCodec("h264", width, height, avcc)
 }
@@ -198,6 +208,7 @@ func (s *winService) ConfigureCodec(codec string, width, height int, config []by
 	}
 	s.codec = norm
 	s.paramSets = paramSets
+	s.awaitingResumeIDR = true
 	s.telemetry.reset()
 
 	slotCap := max(width*height*2+65536, minNV12SlotBytes)
@@ -223,6 +234,14 @@ func (s *winService) DecodeReference(data []byte, keyframe bool, ptsMicros int64
 	return s.decodeFrame(data, keyframe, ptsMicros, false)
 }
 
+func (s *winService) PresentRGBA(int, int, []byte, int64) error {
+	return errors.ErrUnsupported
+}
+
+func (s *winService) DecodeStriped(StripedFrame) error {
+	return errors.ErrUnsupported
+}
+
 func (s *winService) decodeFrame(data []byte, keyframe bool, ptsMicros int64, present bool) error {
 	start := time.Now()
 	s.decMu.Lock()
@@ -232,7 +251,9 @@ func (s *winService) decodeFrame(data []byte, keyframe bool, ptsMicros int64, pr
 	}
 	annexB, isIDR, err := ConvertLengthPrefixedToAnnexB(s.annexBBuf[:0], s.codec, s.paramSets, data)
 	if err != nil {
-		s.telemetry.recordDrop()
+		if !s.awaitingResumeIDR {
+			s.telemetry.recordDrop()
+		}
 		if s.dec != nil {
 			_ = s.dec.Reset()
 		}
@@ -266,11 +287,16 @@ func (s *winService) decodeFrame(data []byte, keyframe bool, ptsMicros int64, pr
 			return nil
 		}
 		if errors.Is(err, mfdec.ErrKeyframeRequired) {
-			s.telemetry.recordDrop()
+			if !s.awaitingResumeIDR {
+				s.telemetry.recordDrop()
+			}
 			return ErrKeyframeRequired
 		}
 		s.telemetry.recordDrop()
 		return err
+	}
+	if kf {
+		s.awaitingResumeIDR = false
 	}
 	if !present {
 		return nil
@@ -296,6 +322,7 @@ func (s *winService) SetVisible(visible bool) error {
 		return nil
 	}
 	s.visible = visible
+	s.telemetry.resetGap()
 	if !visible {
 		s.frameMu.Lock()
 		s.hasReady = false
@@ -303,7 +330,9 @@ func (s *winService) SetVisible(visible bool) error {
 		if s.dec != nil {
 			_ = s.dec.Reset()
 		}
-		s.telemetry.reset()
+		s.awaitingResumeIDR = true
+	} else {
+		s.awaitingResumeIDR = true
 	}
 	return nil
 }

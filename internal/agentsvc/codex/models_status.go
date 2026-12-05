@@ -1,6 +1,5 @@
 //go:build !ios && !android
 
-// Active spec: docs/specs/scheduling-and-sessions.md
 package codex
 
 import (
@@ -175,10 +174,14 @@ func summarizeAccount(resp protocol.GetAccountResponse) agentproto.AccountStatus
 	case *protocol.ChatgptAccount:
 		out.SignedIn = true
 		out.AuthMode = "chatgpt"
+		out.PlanType = string(acc.PlanType)
+		if acc.WorkspaceName != nil {
+			out.WorkspaceName = strings.TrimSpace(*acc.WorkspaceName)
+		}
 		if acc.Email != nil && *acc.Email != "" {
-			out.AccountLabel = *acc.Email
-		} else if acc.WorkspaceName != nil && *acc.WorkspaceName != "" {
-			out.AccountLabel = *acc.WorkspaceName
+			out.AccountLabel = strings.TrimSpace(*acc.Email)
+		} else if out.WorkspaceName != "" {
+			out.AccountLabel = out.WorkspaceName
 		}
 	case *protocol.ApiKeyAccount:
 		out.SignedIn = true
@@ -200,6 +203,7 @@ func (d *Driver) CachedDaemonStatus() agentproto.DaemonStatus {
 	binPath := d.procState.binPath
 	localModels := agentproto.CloneModelOptions(d.catalog.cachedModels)
 	localAccount := d.catalog.lastAccount
+	authState := d.authState
 	d.mu.RUnlock()
 
 	profile := d.ProtocolProfile()
@@ -225,6 +229,7 @@ func (d *Driver) CachedDaemonStatus() agentproto.DaemonStatus {
 		ServerVersion: ver,
 		ProtocolMode:  profile.Mode,
 		Account:       localAccount,
+		AuthState:     authState,
 		Models:        localModels,
 	}
 }
@@ -254,6 +259,9 @@ func (d *Driver) DaemonStatus(ctx context.Context) agentproto.DaemonStatus {
 	defer cancel()
 	if accResp, err := proc.Client.Account.Get(rpcCtx, protocol.GetAccountParams{}); err == nil {
 		st.Account = summarizeAccount(accResp)
+		if st.Account.SignedIn {
+			st.AuthState = d.settleSignedInAuthState()
+		}
 		d.mu.Lock()
 		d.catalog.lastAccount = st.Account
 		d.mu.Unlock()
@@ -267,7 +275,7 @@ func (d *Driver) DaemonStatus(ctx context.Context) agentproto.DaemonStatus {
 		st.Error = mErr.Error()
 	}
 	if d.svc != nil {
-		if len(st.Models) > 0 || st.Account.SignedIn || st.Account.AuthMode != "" {
+		if len(st.Models) > 0 || st.Account.SignedIn || st.Account.AuthMode != "" || st.Account.RequiresOpenaiAuth {
 			d.svc.RecordCodexStatusCache(st.CodexPath, st.ServerVersion, st.Account, st.Models)
 		}
 		d.svc.MaybeBroadcastCodexStatus(st)

@@ -335,8 +335,8 @@ func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
 	if ctrl == nil {
 		return
 	}
-	t, p, tones, tx, blockID, it, indented :=
-		args.Theme, args.Palette, args.Tones, args.Tx, args.BlockID, args.Item, args.Indented
+	t, p, tones, tx, blockID, it :=
+		args.Theme, args.Palette, args.Tones, args.Tx, args.BlockID, args.Item
 	if it == nil {
 		return
 	}
@@ -421,13 +421,9 @@ func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
 	}
 
 	rowKey := "subagent-row-" + firstNonEmptyString(it.ID, targetID, "item")
-	minHeight := kit.WorkspaceControlSize(c, 28)
-	if indented {
-		minHeight = kit.WorkspaceControlSize(c, 26)
-	}
+	minHeight := kit.WorkspaceControlSize(c, 26)
 	rowFont := ctrl.host.ScaledDocFont(13.5)
 	dark := t.Dark
-	showBottomRule := !indented && !active
 	disableMotion := ctrl.host.MotionDisabled(c)
 	rowWrap := ui.Column(c.Key("subagent-row-wrap-" + firstNonEmptyString(it.ID, targetID, "item"))).FillWidth().MinWidth(0).Gap(0)
 	rowWrap.Children(func() {
@@ -462,14 +458,20 @@ func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
 				}
 
 				if wfSummary != "" {
-					ui.Text(c, wfSummary).FontSize(rowFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
+					ui.RichText(c,
+						ui.Span{Text: "· ", Size: rowFont, Color: metaCol},
+						ui.Span{Text: wfSummary, Size: rowFont, Color: metaCol, Features: "tnum"},
+					).SingleLine().Shrink(0)
 				}
 
 				statusColor := metaCol
 				if active || status == agentproto.SubagentStatusFailed || status == agentproto.SubagentStatusWaiting {
 					statusColor = SubagentStatusTone(p, tones, status)
 				}
-				ui.Text(c, statusLabel).FontSize(rowFont).TextColor(statusColor).SingleLine().Shrink(0)
+				ui.RichText(c,
+					ui.Span{Text: "· ", Size: rowFont, Color: metaCol},
+					ui.Span{Text: statusLabel, Size: rowFont, Color: statusColor},
+				).SingleLine().Shrink(0)
 				if elapsedLabel != "" && active {
 					ui.Text(c, elapsedLabel).FontSize(rowFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
 				}
@@ -499,14 +501,6 @@ func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
 				})
 			}
 		})
-
-		if showBottomRule {
-			ruleAlpha := float32(0.08)
-			if dark {
-				ruleAlpha = 0.10
-			}
-			ui.Box(c).FillWidth().Height(0.75).Margin(2, 0, 2, 0).Background(p.Text.Alpha(ruleAlpha))
-		}
 	})
 }
 
@@ -566,21 +560,31 @@ func (ctrl *Controller) RenderSubagentGroup(c *ui.Context, args SubagentGroupArg
 	}
 	wallLabel := ctrl.host.FormatWorkDuration(wallMs)
 
+	type subagentMixPart struct {
+		text    string
+		tone    ui.Color
+		useMeta bool
+	}
 	var mix []string
+	var mixParts []subagentMixPart
+	addMix := func(text string, tone ui.Color, useMeta bool) {
+		mix = append(mix, text)
+		mixParts = append(mixParts, subagentMixPart{text: text, tone: tone, useMeta: useMeta})
+	}
 	if workingCount > 0 {
-		mix = append(mix, tx.AgentSubagentMixWorking(strconv.Itoa(workingCount)))
+		addMix(tx.AgentSubagentMixWorking(strconv.Itoa(workingCount)), p.Accent, false)
 	}
 	if waitingCount > 0 {
-		mix = append(mix, tx.AgentSubagentMixWaiting(strconv.Itoa(waitingCount)))
+		addMix(tx.AgentSubagentMixWaiting(strconv.Itoa(waitingCount)), p.Warning, false)
 	}
 	if doneCount > 0 {
-		mix = append(mix, tx.AgentSubagentMixDone(strconv.Itoa(doneCount)))
+		addMix(tx.AgentSubagentMixDone(strconv.Itoa(doneCount)), ui.Color{}, true)
 	}
 	if failedCount > 0 {
-		mix = append(mix, tx.AgentSubagentMixFailed(strconv.Itoa(failedCount)))
+		addMix(tx.AgentSubagentMixFailed(strconv.Itoa(failedCount)), p.Danger, false)
 	}
 	if stoppedCount > 0 {
-		mix = append(mix, tx.AgentSubagentMixStopped(strconv.Itoa(stoppedCount)))
+		addMix(tx.AgentSubagentMixStopped(strconv.Itoa(stoppedCount)), ui.Color{}, true)
 	}
 	mixLabel := strings.Join(mix, " · ")
 	countLabel := tx.AgentSubagentsCount(strconv.Itoa(len(args.Items)))
@@ -619,12 +623,31 @@ func (ctrl *Controller) RenderSubagentGroup(c *ui.Context, args SubagentGroupArg
 			hdr.Children(func() {
 				if anyActive {
 					ctrl.host.RenderTimelineLoader(c, blkSessionID, rowFont, t.Dark, p, disableMotion)
+				} else if failedCount > 0 || waitingCount > 0 {
+					dotColor := p.Warning
+					if failedCount > 0 {
+						dotColor = p.Danger
+					}
+					ctrl.host.TraceStatusGutter(c).Children(func() {
+						ui.Box(c).Size(4.5, 4.5).Radius(2.25).Background(dotColor)
+					})
 				}
 				ui.Text(c, countLabel).FontSize(rowFont).TextColor(labelCol).
 					FontFeatures("tnum").SingleLine().Shrink(0)
-				if mixLabel != "" {
-					ui.Text(c, "· "+mixLabel).FontSize(rowFont).TextColor(metaCol).
-						FontFeatures("tnum").SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if len(mixParts) > 0 {
+					spans := make([]ui.Span, 0, len(mixParts)*2)
+					for _, part := range mixParts {
+						partCol := part.tone
+						if part.useMeta {
+							partCol = metaCol
+						}
+						spans = append(spans,
+							ui.Span{Text: "· ", Size: rowFont, Color: metaCol},
+							ui.Span{Text: part.text + " ", Size: rowFont, Color: partCol, Features: "tnum"},
+						)
+					}
+					spans[len(spans)-1].Text = mixParts[len(mixParts)-1].text
+					ui.RichText(c, spans...).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				}
 				if wallLabel != "" && anyActive {
 					ui.Text(c, wallLabel).FontSize(rowFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
@@ -651,7 +674,7 @@ func (ctrl *Controller) RenderSubagentGroup(c *ui.Context, args SubagentGroupArg
 				for _, item := range args.Items {
 					ctrl.RenderSubagentRow(c, SubagentRowArgs{
 						Theme: t, Palette: p, Tones: tones, Tx: tx,
-						BlockID: blockID, Item: item, Indented: true,
+						BlockID: blockID, Item: item,
 					})
 				}
 			})

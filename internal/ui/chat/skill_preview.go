@@ -18,8 +18,8 @@ const (
 	// codexSkillCardCloseDelay lets the pointer travel from a token onto its
 	// card without the card closing between the two.
 	AgentSkillCardCloseDelay = 140 * time.Millisecond
-	// codexSkillTokenWeight is the weight of $skill tokens in the composer,
-	// which also shapes the text used to find them under the pointer.
+	// codexSkillTokenWeight is the weight of $skill and /command tokens in the
+	// composer, which also shapes the text used to find them under the pointer.
 	agentSkillTokenWeight = 500
 	agentSkillCardWidth   = 336
 )
@@ -82,37 +82,6 @@ func agentSkillTokenKey(tok *agentSkillToken) string {
 	return strconv.Itoa(tok.Start) + ":" + tok.Name
 }
 
-// codexSkillTokenRects shapes the draft as the composer shows it and returns
-// each token's boxes, keyed by its start offset in runes, for finding the
-// token under the pointer.
-func agentSkillTokenRects(draft string, tokens []agentSkillToken, fontSize, width float32) (map[int][]ui.Rect, float32) {
-	if width <= 1 || fontSize <= 0 || len(tokens) == 0 {
-		return nil, 0
-	}
-	runes := []rune(draft)
-	spans := make([]ui.Span, 0, len(tokens)*2+1)
-	add := func(from, to int, weight int) {
-		if to <= from {
-			return
-		}
-		spans = append(spans, ui.Span{Text: string(runes[from:to]), Size: fontSize, Weight: weight})
-	}
-	prev := 0
-	for _, tok := range tokens {
-		add(prev, tok.Start, 400)
-		add(tok.Start, tok.End, agentSkillTokenWeight)
-		prev = tok.End
-	}
-	add(prev, len(runes), 400)
-	layout := ui.ShapeRichText(spans, ui.Font{Size: fontSize}, width)
-	_, contentH := layout.Size()
-	out := make(map[int][]ui.Rect, len(tokens))
-	for _, tok := range tokens {
-		out[tok.Start] = layout.SelectionRects(ui.TextInputRange{Start: tok.Start, End: tok.End})
-	}
-	return out, contentH
-}
-
 func agentHitSkillToken(rects map[int][]ui.Rect, tokens []agentSkillToken, x, y float32) *agentSkillToken {
 	for i := range tokens {
 		for _, r := range rects[tokens[i].Start] {
@@ -151,11 +120,10 @@ func agentOpenSkillPreview(a *Controller, blk *kit.UIBlock, proj agentproto.Proj
 	a.Host.OpenFilePreviewFromBlock(blockID, proj.RootPath, kit.FilePreviewTarget{Path: path})
 }
 
-// renderCodexComposerSkillPreview styles $skill tokens in the composer, shows a
-// card over the token the pointer rests on or clicks, and opens the skill's
-// SKILL.md from that card.
+// renderCodexComposerSkillPreview shows a card over the $skill token the
+// pointer rests on or clicks, and opens the skill's SKILL.md from that card.
 func (a *Controller) renderAgentComposerSkillPreview(c *ui.Context, in, inputBody ui.Element, args agentComposerSkillPreviewArgs) {
-	p, blk, pv, proj, hasProj := args.P, args.Blk, args.Pv, args.Proj, args.HasProj
+	blk, pv, proj, hasProj := args.Blk, args.Pv, args.Proj, args.HasProj
 	local := args.local
 	if c == nil || blk == nil || pv == nil || local == nil {
 		return
@@ -174,12 +142,6 @@ func (a *Controller) renderAgentComposerSkillPreview(c *ui.Context, in, inputBod
 		local.skillCardHovered = false
 		return
 	}
-
-	ranges := make([]ui.TextRange, 0, len(tokens))
-	for _, tok := range tokens {
-		ranges = append(ranges, ui.TextRange{Start: tok.Start, End: tok.End, Color: p.Accent, Weight: agentSkillTokenWeight})
-	}
-	in.TextRanges(ranges...)
 
 	if st.Open {
 		found := false
@@ -210,16 +172,26 @@ func (a *Controller) syncAgentSkillPreviewPointer(c *ui.Context, in, inputBody u
 
 	var rects map[int][]ui.Rect
 	inBounds := in.Bounds()
-	// A textarea whose draft scrolls lays its text out above the view, which
-	// this does not measure: its clicks still know their token by offset, but
-	// its hover would guess, so it shows no card.
-	scrolled := false
 	if inBounds.W > 1 && (st.Open || pointerOver) {
-		var contentH float32
-		rects, contentH = agentSkillTokenRects(pv.Draft, tokens, a.Host.ContentFontSize(), inBounds.W)
-		scrolled = contentH > inBounds.H+1
+		rects = make(map[int][]ui.Rect, len(tokens))
+		for _, tok := range tokens {
+			rangeRects := in.TextRangeRects(tok.Start, tok.End)
+			if len(rangeRects) == 0 {
+				continue
+			}
+			localRects := make([]ui.Rect, 0, len(rangeRects))
+			for _, r := range rangeRects {
+				localRects = append(localRects, ui.Rect{
+					X: r.X - inBounds.X,
+					Y: r.Y - inBounds.Y,
+					W: r.W,
+					H: r.H,
+				})
+			}
+			rects[tok.Start] = localRects
+		}
 	}
-	if st.Open && rects != nil && !scrolled {
+	if st.Open && rects != nil {
 		bodyBounds := inputBody.Bounds()
 		if r, ok := agentUnionRects(rects[st.Start]); ok {
 			st.anchorX = inBounds.X - bodyBounds.X + r.X
@@ -230,7 +202,7 @@ func (a *Controller) syncAgentSkillPreviewPointer(c *ui.Context, in, inputBody u
 	}
 
 	var hoverTok *agentSkillToken
-	if pointerOver && !scrolled {
+	if pointerOver {
 		hoverTok = agentHitSkillToken(rects, tokens, pointerX, pointerY)
 	}
 	hoverKey := agentSkillTokenKey(hoverTok)

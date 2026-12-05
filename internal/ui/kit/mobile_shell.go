@@ -30,6 +30,7 @@ type PhoneSessionFilter uint8
 
 const (
 	PhoneFilterAll PhoneSessionFilter = iota
+	PhoneFilterUnread
 	PhoneFilterRunning
 	PhoneFilterApproval
 	PhoneFilterSettled
@@ -78,13 +79,6 @@ type MobileResidentRDInfo struct {
 	Active           bool
 	PiP              bool
 	ReconnectAttempt int
-}
-
-// MobileEngineOption describes a selectable execution engine in the mobile New Task sheet.
-type MobileEngineOption struct {
-	ID        string
-	Label     string
-	Installed bool
 }
 
 type phoneModalUnderlayKey struct{}

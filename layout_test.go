@@ -101,22 +101,6 @@ func TestWindowLayerSplitNodeAndDemoBlocks(t *testing.T) {
 	if win.Layers[1].Minimized {
 		t.Fatal("expected clicking dock pill to restore floating layer")
 	}
-
-	// 5. Switch to Above toolbar layout, add Window 2 and Window 3 tabs, and switch back to Window 1.
-	a.prefs.Interface.Layout = 0
-	tt.Frame()
-	click(t, tt, "New Tab")
-	if !tt.HasText("Window 2") || a.layout.ActiveWindowID != a.layout.Windows[1].ID {
-		t.Fatal("expected Window 2 tab to be created and activated")
-	}
-	click(t, tt, "New Tab")
-	if len(a.layout.Windows) != 3 || !tt.HasText("Window 3") {
-		t.Fatal("expected third window tab created")
-	}
-	click(t, tt, "Window 1")
-	if a.layout.ActiveWindowID != a.layout.Windows[0].ID {
-		t.Fatal("expected clicking Window 1 tab to switch back to Window 1")
-	}
 }
 
 func TestSplitDividerDragChangesPercent(t *testing.T) {
@@ -290,131 +274,12 @@ func TestSplitPaneHeaderActionsVisibleOnlyWhenActiveOrHovered(t *testing.T) {
 	}
 }
 
-func TestSidebarTabCloseButton(t *testing.T) {
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	tt := newTester(t, a)
-
-	// Vertical sidebar does not render top Window tabs or New Tab button.
-	if tt.HasText("Window 1") {
-		t.Fatal("did not expect Window 1 tab in vertical sidebar")
-	}
-	if _, ok := tt.Access("New Tab"); ok {
-		t.Fatal("did not expect New Tab button in vertical sidebar")
-	}
-
-	// Switch to Above toolbar layout where window tabs are presented.
-	a.prefs.Interface.Layout = 0
-	tt.Frame()
-
-	click(t, tt, "New Tab")
-	click(t, tt, "Window 1")
-
-	// 1. At rest with pointer away from the sidebar, Close Tab is hidden.
-	tt.Move(600, 400)
-	tt.Frame()
-	if _, ok := tt.Access("Close Tab"); ok {
-		t.Fatal("expected Close Tab button to be hidden when unhovered")
-	}
-
-	// 2. Hovering an inactive tab reveals a 22x22 Close Tab button at its trailing end.
-	rWin2, ok := tt.AccessByRole(ui.RoleTab, "Window 2")
-	if !ok {
-		t.Fatal("missing Window 2 tab")
-	}
-	tt.Move(rWin2.Bounds.X+40, rWin2.Bounds.Y+rWin2.Bounds.H/2)
-	tt.Frame()
-	cb, ok := tt.Access("Close Tab")
-	if !ok {
-		t.Fatal("expected Close Tab button when hovering inactive tab")
-	}
-	if cb.Bounds.W != 22 || cb.Bounds.H != 22 {
-		t.Fatalf("expected 22x22 Close Tab button, got %vx%v", cb.Bounds.W, cb.Bounds.H)
-	}
-	if cb.Bounds.X+cb.Bounds.W > rWin2.Bounds.X+rWin2.Bounds.W || cb.Bounds.X < rWin2.Bounds.X+rWin2.Bounds.W/2 ||
-		cb.Bounds.Y < rWin2.Bounds.Y || cb.Bounds.Y+cb.Bounds.H > rWin2.Bounds.Y+rWin2.Bounds.H {
-		t.Fatalf("expected Close Tab bounds %+v inside trailing end of tab bounds %+v", cb.Bounds, rWin2.Bounds)
-	}
-
-	// 3. Add a third tab, activate Tab 1, hover inactive Window 3 and close it:
-	// Window 3 is removed and ActiveWindowID remains on Window 1.
-	click(t, tt, "New Tab")
-	click(t, tt, "Window 1")
-	if len(a.layout.Windows) != 3 {
-		t.Fatalf("expected 3 windows, got %d", len(a.layout.Windows))
-	}
-	win1ID := a.layout.Windows[0].ID
-	win2ID := a.layout.Windows[1].ID
-	if a.layout.ActiveWindowID != win1ID {
-		t.Fatalf("expected ActiveWindowID=%q, got %q", win1ID, a.layout.ActiveWindowID)
-	}
-
-	rWin3, ok := tt.AccessByRole(ui.RoleTab, "Window 3")
-	if !ok {
-		t.Fatal("missing Window 3 tab")
-	}
-	tt.Move(rWin3.Bounds.X+40, rWin3.Bounds.Y+rWin3.Bounds.H/2)
-	tt.Frame()
-	click(t, tt, "Close Tab")
-	if len(a.layout.Windows) != 2 {
-		t.Fatalf("expected 2 windows after closing Window 3, got %d", len(a.layout.Windows))
-	}
-	if a.layout.ActiveWindowID != win1ID {
-		t.Fatalf("closing inactive tab changed ActiveWindowID to %q, want %q", a.layout.ActiveWindowID, win1ID)
-	}
-	if tt.HasText("Window 3") {
-		t.Fatal("closed Window 3 still present")
-	}
-
-	// 4. Hover the active Window 1 tab and close it: focus moves to Window 2.
-	rWin1, ok := tt.AccessByRole(ui.RoleTab, "Window 1")
-	if !ok {
-		t.Fatal("missing Window 1 tab")
-	}
-	tt.Move(rWin1.Bounds.X+40, rWin1.Bounds.Y+rWin1.Bounds.H/2)
-	tt.Frame()
-	click(t, tt, "Close Tab")
-	if len(a.layout.Windows) != 1 {
-		t.Fatalf("expected 1 window after closing active tab, got %d", len(a.layout.Windows))
-	}
-	if a.layout.ActiveWindowID != win2ID {
-		t.Fatalf("expected ActiveWindowID to advance to %q, got %q", win2ID, a.layout.ActiveWindowID)
-	}
-
-	// 5. Hovering the sole remaining tab must NOT show Close Tab.
-	rLast, ok := tt.AccessByRole(ui.RoleTab, "Window 2")
-	if !ok {
-		t.Fatal("missing sole remaining tab")
-	}
-	tt.Move(rLast.Bounds.X+40, rLast.Bounds.Y+rLast.Bounds.H/2)
-	tt.Frame()
-	if _, ok := tt.Access("Close Tab"); ok {
-		t.Fatal("expected Close Tab button to be hidden when only 1 tab remains")
-	}
-
-	// 6. Add another tab, switch language live to zh-Hans, and verify localized Close Tab label.
-	click(t, tt, "New Tab")
-	a.setLanguage("zh-Hans")
-	tt.Frame()
-	rZh, ok := tt.AccessByRole(ui.RoleTab, "窗口 3")
-	if !ok {
-		t.Fatal("missing localized 窗口 3 tab")
-	}
-	tt.Move(rZh.Bounds.X+40, rZh.Bounds.Y+rZh.Bounds.H/2)
-	tt.Frame()
-	if _, ok := tt.Access("关闭标签页"); !ok {
-		t.Fatal("expected localized 关闭标签页 button when hovering tab")
-	}
-}
-
 func TestGlassSplitDividerAndThemeTinting(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Themes = prefs.DefaultThemePreferences()
 	a.material = 0
 	a.prefs.Interface.Scheme = 1
-	a.prefs.Interface.Tint = true
-	a.prefs.Interface.GlassPanes = true
 
 	tt := newTester(t, a)
 	tt.SetDark(false)
@@ -481,7 +346,6 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	a := newApp()
 	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.HeaderBehavior = "Always show"
 	tt := newTester(t, a)
 	tt.SetSize(1100, 780)
 	tt.Frame()

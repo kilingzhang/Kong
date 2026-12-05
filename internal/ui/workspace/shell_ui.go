@@ -10,17 +10,10 @@ import (
 
 func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shell ui.Element, args DesktopWorkspaceArgs) {
 	t, p, m, windowW, h := args.Theme, args.Pal, args.Met, args.WindowW, args.H
-	f := w.host.InterfacePrefs()
 	tx := w.host.Tx(c)
 	shown := !w.host.Collapsed()
-	if f.ToolbarBehavior == "Hidden" {
-		shown = false
-	}
-	if f.ToolbarBehavior == "Show on hover" && !kit.EffectiveNoHover(c) && !shell.Hovered() {
-		shown = false
-	}
 	progress := kit.SidebarProgress(shell, kit.BoolToFloat(shown), kit.MotionMode(w.host.Motion()), c.Preferences().ReduceMotion)
-	if f.Layout != 0 && !w.host.Collapsed() && progress >= .999 {
+	if !w.host.Collapsed() && progress >= .999 {
 		w.resizeSidebar(c, h)
 	} else if w.SidebarDrag.SidebarDragging {
 		w.SidebarDrag.SidebarDragging = false
@@ -34,65 +27,13 @@ func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shel
 	sidebarW := w.EffectiveSidebarWidth(contentW)
 	width := max(float32(0), sidebarW*progress)
 	shell.Children(func() {
-		if f.Layout == 0 {
-			sidebarSurface, _, _, _ := w.host.MainSurfaces(t, p)
-			topBar := ui.Column(c.Key("top-chrome")).Shrink(0)
-			if sidebarSurface.A > 0 {
-				topBar.Background(sidebarSurface)
-			}
-			topBar.Children(func() {
-				ui.Box(c).Height(h).Shrink(0).DragWindow()
-				ui.Row(c.Key("top-toolbar")).Height(44*progress).Shrink(0).Padding(4, 12).Gap(8).Clip().Children(func() {
-					wl := w.EnsureLayout()
-					for _, win := range wl.Windows {
-						title, icon := w.WindowTabMeta(tx, win)
-						w.windowTabRow(c, t, p, m, win, title, icon)
-					}
-					toolbarBtn := func(key, label string, onClick func()) {
-						btn := ui.ButtonBase(c.Key(key)).Height(m.ControlHeight).Padding(0, 10).Radius(6).Center().Shrink(0).
-							Background(p.SurfaceSubtle).Border(0.5, p.Border).Label(label)
-						if btn.Pressed() {
-							btn.Background(p.Pressed)
-						} else if btn.Hovered() {
-							btn.Background(p.Hover)
-						}
-						btn.Children(func() {
-							ui.Text(c, label).FontSize(m.SmallFont).FontWeight(500).TextColor(p.Text).SingleLine()
-						})
-						btn.OnClick(onClick)
-					}
-					toolbarBtn("top-add-tab", tx.LayoutNewTab(), func() {
-						w.EnsureLayout().AddWindow(kit.BlockKindAgentChat)
-					})
-					toolbarBtn("top-add-terminal-tab", tx.LayoutNewTerminalTab(), func() {
-						w.host.OpenTerminalTab()
-					})
-					ui.Box(c).Grow(1)
-					toolbarBtn("top-settings-btn", tx.SettingsEllipsis(), w.host.OpenSettings)
-				})
+		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+			ui.Box(c.Key("sidebar-slot")).Bind(w.host.SidebarGuideHandle()).Width(width).Shrink(0).Clip().Children(func() {
+				ui.Column(c).Width(sidebarW).FillHeight().Margin(0, 0, 0, width-sidebarW).Children(func() { w.Sidebar(c, t, p, m, h) })
 			})
-			w.RenderContentSlot(c, t, p, m, 40, 1)
-		} else {
-			ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-				side := func() {
-					ui.Box(c.Key("sidebar-slot")).Bind(w.host.SidebarGuideHandle()).Width(width).Shrink(0).Clip().Children(func() {
-						ui.Column(c).Width(sidebarW).FillHeight().Margin(0, 0, 0, width-sidebarW).Children(func() { w.Sidebar(c, t, p, m, h) })
-					})
-					w.host.TrackLayoutGuide(tx.LayoutGuidesSidebar(), w.host.SidebarGuideHandle())
-				}
-				if f.Layout == 1 {
-					side()
-				}
-				leftShown := progress
-				if f.Layout == 2 {
-					leftShown = 0
-				}
-				w.RenderContentSlot(c, t, p, m, h, leftShown)
-				if f.Layout == 2 {
-					side()
-				}
-			})
-		}
+			w.host.TrackLayoutGuide(tx.LayoutGuidesSidebar(), w.host.SidebarGuideHandle())
+			w.RenderContentSlot(c, t, p, m, h, progress)
+		})
 	})
 	w.toggle(c, t, p, m, h, width, bar)
 }
@@ -109,7 +50,6 @@ func (w *Controller) RenderContentSlot(c *ui.Context, t *ui.Theme, p kit.Palette
 }
 
 func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) {
-	m.FontSize = float32(w.host.InterfacePrefs().SidebarText)
 	phoneRoot := w.UsesPhoneSessionRoot()
 	vp := w.host.Viewport()
 	topInset := float32(0)
@@ -144,7 +84,7 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 				brandLeft = 14 + vp.SafeLeft
 				brandTop = topInset + max(0, (rowH-w.TouchControlSize(c, 28))/2)
 			}
-			if w.IsDesktopPlatform() && (w.NavA.CompactWorkspace || w.host.InterfacePrefs().Layout == 1) && bar.Left > 0 {
+			if w.IsDesktopPlatform() && bar.Left > 0 {
 				brandLeft = bar.Left + 8
 			}
 			brandH := w.TouchControlSize(c, 28)
@@ -247,126 +187,7 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 		// in light mode reinforcing the sidebar's tonal step.
 		edge, edgeWidth := w.host.SidebarEdgeColor(t.Dark, p)
 		if edge.A > 0 && !w.NavA.CompactWorkspace {
-			Divider := ui.Box(c.Key("sidebar-edge")).Absolute().Top(0).Bottom(0).Width(edgeWidth).Background(edge)
-			if w.host.InterfacePrefs().Layout == 2 && !w.NavA.CompactWorkspace {
-				Divider.Left(0)
-			} else {
-				Divider.Right(0)
-			}
-		}
-	})
-}
-
-func (w *Controller) windowTabRow(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, win *kit.WorkspaceWindow, label string, icon kit.IconRef) {
-	tx := w.host.Tx(c)
-	wl := w.EnsureLayout()
-	active := wl.ActiveWindowID == win.ID
-	glass := w.host.Material() == 0
-	inSidebar := w.host.InterfacePrefs().Layout != 0
-	canClose := len(wl.Windows) > 1
-
-	closeSize := float32(22)
-	if w.UseTouchUI(c) {
-		closeSize = max(float32(22), min(m.RowHeight-4, 30))
-	}
-	closeInset := (m.RowHeight - closeSize) / 2
-
-	row := ui.Row(c.Key("nav-row-" + win.ID)).Height(m.RowHeight).Radius(m.RowRadius).AlignItems(ui.Center).Shrink(0)
-	rowHovered := row.Hovered()
-	showClose := canClose && (rowHovered || w.UseTouchUI(c))
-
-	rightPad := float32(10)
-	if showClose || (!inSidebar && canClose) {
-		rightPad = closeInset + closeSize + 4
-	}
-
-	row.Children(func() {
-		b := ui.ButtonBase(c.Key("nav-"+win.ID)).FillHeight().Padding(0, rightPad, 0, 10).Radius(m.RowRadius).
-			Label(label).Role(ui.RoleTab).AccessSelected(active).Gap(5).AlignItems(ui.Center).Justify(ui.Start).
-			// Every row reserves the same hairline, so the label does not shift
-			// when the active row gains its rim.
-			Border(kit.SelectionRimWidth(t.Dark), ui.Color{})
-		if inSidebar {
-			b.Grow(1).MinWidth(0)
-		}
-		if active {
-			// The reference app draws the active row as a lit capsule: a faint fill that glows
-			// toward the top and bottom edges, a rim that is bright at those
-			// edges and dark along the sides, and semibold text.
-			if glass {
-				b.LinearGradient(kit.SelectionCapsule(t.Dark)).BorderLinearGradient(kit.SelectionRim(t.Dark))
-			} else {
-				_, _, _, selectedSurface := w.host.MainSurfaces(t, p)
-				b.Background(selectedSurface)
-			}
-		} else if b.Pressed() {
-			b.Background(p.Pressed)
-		} else if rowHovered {
-			b.Background(p.Hover)
-		}
-		b.Children(func() {
-			// Over the glass material the reference app quiets an unselected label to a share
-			// of the theme's content color and keeps the selected one whole.
-			chrome := w.host.Material() == 0
-			if w.host.InterfacePrefs().TabIcons > 0 {
-				// The reference app draws each session icon as a small terminal badge: a face
-				// that contrasts with the row and a shell glyph inside. The glyph
-				// keeps the theme's own text color even over the glass material,
-				// where the label beside it is quieted.
-				color := p.Text
-				if w.host.InterfacePrefs().TabColor != "Never" && (w.host.InterfacePrefs().TabColor == "Always" || active && c.WindowActive()) {
-					color = p.Accent
-				}
-				kit.TabBadge(c, w.host.TerminalResolvedShellDark(t.Dark), icon, color)
-			}
-			textColor := kit.TabLabelColor(t.Dark, p)
-			if active {
-				textColor = p.Text
-			}
-			if chrome {
-				// The reference app keeps the badge glyph at full strength and quiets the label
-				// of an unselected row.
-				textColor = p.Text
-				if !active {
-					textColor = textColor.Alpha(kit.ChromeMuted(t.Dark))
-				}
-			}
-			text := ui.Text(c, label).FontSize(m.FontSize).SingleLine().Ellipsis("…").TextColor(textColor)
-			if inSidebar {
-				text.MinWidth(0)
-			}
-			if active {
-				text.FontWeight(600)
-			}
-		})
-		b.OnClick(func() {
-			wl.ActiveWindowID = win.ID
-			w.host.RecordWorkspaceNav()
-		})
-
-		if showClose {
-			closeLabel := tx.LayoutCloseTab()
-			cb := ui.ButtonBase(c.Key("nav-close-"+win.ID)).
-				Absolute().Right(closeInset).Top(closeInset).
-				Size(closeSize, closeSize).Radius(closeSize / 2).Center().
-				Label(closeLabel).Tooltip(closeLabel)
-			if cb.Pressed() {
-				cb.Background(p.Pressed)
-			} else if cb.Hovered() {
-				cb.Background(p.Hover)
-			}
-			closeTone := p.Muted
-			if glass {
-				closeTone = p.Text.Alpha(kit.ChromeMuted(t.Dark))
-			}
-			if cb.Hovered() || cb.Pressed() {
-				closeTone = p.Text
-			}
-			cb.Children(func() { kit.TabCloseIcon.StandardView(c, closeTone) })
-			cb.OnClick(func() {
-				wl.CloseWindow(win.ID)
-				w.host.SyncAgentAttachments()
-			})
+			ui.Box(c.Key("sidebar-edge")).Absolute().Top(0).Bottom(0).Width(edgeWidth).Background(edge).Right(0)
 		}
 	})
 }
@@ -388,10 +209,7 @@ func (w *Controller) toggle(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIM
 		collapsedLeft = 4
 	}
 	toggleWidth := w.TouchControlSize(c, 28)
-	left := collapsedLeft
-	if w.host.InterfacePrefs().Layout == 1 {
-		left = max(collapsedLeft, sidebarWidth-toggleWidth-8)
-	}
+	left := max(collapsedLeft, sidebarWidth-toggleWidth-8)
 	th := w.TouchControlSize(c, max(float32(26), m.ControlHeight))
 	top := (h - th) / 2
 	tip := label
@@ -426,10 +244,6 @@ func (w *Controller) resizeSidebar(c *ui.Context, h float32) {
 	if w.UseTouchUI(c) {
 		gripW = 28
 	}
-	direction := float32(1)
-	if w.host.InterfacePrefs().Layout == 2 {
-		direction = -1
-	}
 	grip := ui.Box(c.Key("sidebar-divider")).Bind(&w.SidebarDrag.SidebarHandle).Absolute().
 		Top(safeTop + h).Bottom(hwBottom + 8).Width(gripW).Cursor(ui.CursorResizeEW).Label(tx.ResizeSidebar()).Focusable()
 	btn, ok := grip.PressedButton()
@@ -454,7 +268,7 @@ func (w *Controller) resizeSidebar(c *ui.Context, h float32) {
 			w.SidebarDrag.SidebarLastPtrX = ptrX
 			w.SplitResize.Moving = true
 			w.SplitResize.LastMoveAt = now
-			delta := (ptrX - w.SidebarDrag.SidebarStartX) * direction
+			delta := ptrX - w.SidebarDrag.SidebarStartX
 			w.host.SetSidebarWidth(min(float32(380), max(float32(220), w.SidebarDrag.SidebarDragBase+delta)))
 			sideW = w.EffectiveSidebarWidth(contentW)
 		} else if w.SplitResize.Moving && now.Sub(w.SplitResize.LastMoveAt) >= kit.ResizePauseSettleDelay {
@@ -469,13 +283,9 @@ func (w *Controller) resizeSidebar(c *ui.Context, h float32) {
 		kit.ClearWorkspaceResizePhase(c)
 		w.host.PreferencesChanged()
 	}
-	x := safeLeft + sideW - gripW/2
-	if w.host.InterfacePrefs().Layout == 2 {
-		x = vp.WindowW - safeRight - sideW - gripW/2
-	}
-	grip.Left(x)
+	grip.Left(safeLeft + sideW - gripW/2)
 	resize := func(delta float32) {
-		w.host.SetSidebarWidth(min(float32(380), max(float32(220), w.EffectiveSidebarWidth(contentW)+delta*direction)))
+		w.host.SetSidebarWidth(min(float32(380), max(float32(220), w.EffectiveSidebarWidth(contentW)+delta)))
 		w.host.PreferencesChanged()
 	}
 	grip.OnShortcut(0, ui.KeyLeft, func() { resize(-8) })
@@ -505,7 +315,7 @@ func (w *Controller) EffectiveSidebarWidth(winW float32) float32 {
 // transmission under it.
 func (w *Controller) Group(c *ui.Context, t *ui.Theme, p kit.Palette, children func()) {
 	var card ui.Color
-	if w.host.Material() == 0 && w.host.InterfacePrefs().GlassPanes {
+	if w.host.Material() == 0 {
 		if t.Dark {
 			card = ui.RGBA(255, 255, 255, .05)
 		} else {
@@ -647,30 +457,6 @@ func (w *Controller) ToggleSidebar() {
 		w.host.RefreshMain()
 		return
 	}
-	if win := w.host.Window(); win != nil && !w.host.InterfacePrefs().PreserveWidth && w.host.InterfacePrefs().Layout != 0 && !win.IsFullScreen() {
-		width, height := win.Size()
-		next := w.SidebarWindowWidth(width)
-		if next != width {
-			win.SetSize(next, height)
-		}
-	} else {
-		w.SidebarDrag.SidebarWindowResize = 0
-	}
 	w.host.SetCollapsed(!w.host.Collapsed())
 	w.host.RefreshMain()
-}
-
-// SidebarWindowWidth preserves the actual size change across a collapse/expand
-// pair, keeping automatic resizing in the docked layout.
-func (w *Controller) SidebarWindowWidth(width int) int {
-	if w.host.Collapsed() {
-		width += w.SidebarDrag.SidebarWindowResize
-		w.SidebarDrag.SidebarWindowResize = 0
-		return width
-	}
-	zoom := w.host.ResolvedUIZoom()
-	scaledSidebar := int(math.Round(float64(w.EffectiveSidebarWidth(float32(width)) * zoom)))
-	dockedFloor := max(MainWindowAutoResizeFloor, int(math.Ceil(float64(kit.CompactWorkspaceWidth*zoom))))
-	w.SidebarDrag.SidebarWindowResize = min(scaledSidebar, max(0, width-dockedFloor))
-	return width - w.SidebarDrag.SidebarWindowResize
 }

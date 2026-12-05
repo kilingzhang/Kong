@@ -43,11 +43,14 @@ type BootstrapGateway struct {
 	Card            *kongproto.NodeCard `json:"card,omitempty"`
 	Source          string              `json:"source,omitempty"` // "paired" | "icloud" | "manual"
 	Preferred       bool                `json:"preferred,omitempty"`
-	AuthFailed      bool                `json:"auth_failed,omitempty"`
-	AuthError       string              `json:"auth_error,omitempty"`
-	LastConnected   int64               `json:"last_connected_ms,omitempty"`
-	Token           string              `json:"-"` // stored in OS Keychain
-	RelayURL        string              `json:"-"` // stored in OS Keychain alongside Token
+	AuthFailed        bool                        `json:"auth_failed,omitempty"`
+	AuthError         string                      `json:"auth_error,omitempty"`
+	LastConnected     int64                       `json:"last_connected_ms,omitempty"`
+	RemoteDesktopMode kongproto.RemoteDesktopMode `json:"remote_desktop_mode,omitempty"`
+	AppleShareAddr    string                      `json:"apple_share_addr,omitempty"`
+	AppleShareUser    string                      `json:"apple_share_user,omitempty"`
+	Token             string                      `json:"-"` // stored in OS Keychain
+	RelayURL          string                      `json:"-"` // stored in OS Keychain alongside Token
 }
 
 type bootstrapGatewaysFile struct {
@@ -279,6 +282,15 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 			}
 			if len(gw.IrohDirectAddrs) == 0 {
 				gw.IrohDirectAddrs = s.entries[i].IrohDirectAddrs
+			}
+			if gw.RemoteDesktopMode == "" {
+				gw.RemoteDesktopMode = s.entries[i].RemoteDesktopMode
+			}
+			if gw.AppleShareAddr == "" {
+				gw.AppleShareAddr = s.entries[i].AppleShareAddr
+			}
+			if gw.AppleShareUser == "" {
+				gw.AppleShareUser = s.entries[i].AppleShareUser
 			}
 			if gw.Card == nil && s.entries[i].Card != nil {
 				cp := *s.entries[i].Card

@@ -67,16 +67,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	AgentTerminalIcon = IconRef{
-		Symbol: "terminal",
-		Weight: sfsymbols.Regular,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<rect x="2" y="2.75" width="12" height="10.5" rx="2.2"/>` +
-				`<path d="M5 6.1L7.3 8 5 9.9M8.3 9.9h2.7"/>` +
-				`</svg>`,
-		)),
-	}
 	AgentMcpIcon  = ExtensionIcon
 	AgentPlanIcon = IconRef{
 		Symbol: "checklist",
@@ -124,15 +114,6 @@ var (
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M12.5 5.4A5 5 0 0 0 3.7 5.2M3.5 10.6a5 5 0 0 0 8.8.2"/>` +
 				`<path d="M10.4 5.5h2.3V3.2M5.6 10.5H3.3v2.3"/>` +
-				`</svg>`,
-		)),
-	}
-	AgentCompactIcon = IconRef{
-		Symbol: "arrow.down.right.and.arrow.up.left",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M3 3l3.6 3.6M6.6 3.6v3H3.6M13 13L9.4 9.4M9.4 12.4v-3h3"/>` +
 				`</svg>`,
 		)),
 	}
@@ -348,16 +329,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	AgentOlderClockIcon = IconRef{
-		Symbol: "clock",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<circle cx="8" cy="8" r="5.6"/>` +
-				`<path d="M8 4.8v3.3l2.2 1.4"/>` +
-				`</svg>`,
-		)),
-	}
 	NavForwardIcon = IconRef{
 		Symbol: "arrow.right",
 		Weight: sfsymbols.Medium,
@@ -426,6 +397,24 @@ var (
 		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">` +
 				`<rect x="1.5" y="2" width="13" height="9" rx="1.5"/><path d="M8 11v3m-3 0h6"/>` +
+				`</svg>`,
+		)),
+	}
+	AgentHistoryUpIcon = IconRef{
+		Symbol: "arrow.up",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M8 12.75V3.4M4.1 7.2L8 3.3l3.9 3.9"/>` +
+				`</svg>`,
+		)),
+	}
+	AgentCompactIcon = IconRef{
+		Symbol: "rectangle.compress.vertical",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M3 8h10M8 2.25v3.5M6 4l2 1.85L10 4M8 13.75v-3.5M6 12l2-1.85L10 12"/>` +
 				`</svg>`,
 		)),
 	}

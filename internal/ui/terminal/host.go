@@ -64,7 +64,6 @@ type Host interface {
 	Tx(c *ui.Context) locales.Messages
 	Msg() locales.Messages
 	Material() int
-	InterfacePrefs() prefs.InterfacePreferences
 	TerminalPrefs() prefs.TerminalPreferences
 	NotificationPrefs() prefs.NotificationPreferences
 	ApplyFontZoom(reset bool, steps int)
@@ -97,7 +96,6 @@ type Host interface {
 	InitBlockDefaultsIfEmpty(blockID string)
 	ResolveRestartCwd(blockID string) string
 	IsBlockFocusedAndActive(blockID string) bool
-	FocusBlockOnHover(blockID string)
 	FocusTerminalBySessionID(terminalID string)
 	CloseBlock(blockID string) bool
 	CanCloseAnyBlock() bool

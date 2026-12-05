@@ -50,26 +50,38 @@ fn tokio_rt() -> Result<&'static Runtime, Error> {
 }
 
 /// Runs an async future on the shared Tokio runtime, returning immediately when
-/// the future resolves (zero thread spawn, zero exit stall) while checking Go's
-/// `ctx.is_canceled()` with exponential backoff (50ms -> 500ms) so idle blocked
-/// waits minimize background timer wakeups.
-fn block_with_ctx<T: Send>(
-    ctx: &Context,
+/// the future is already ready (zero timer allocation on queued QUIC datagrams)
+/// and falling back to exponential-backoff cancellation polling when pending.
+fn block_with_cancel<T: Send>(
+    is_canceled: impl Fn() -> bool + Sync,
     fut: impl std::future::Future<Output = Result<T, Error>> + Send,
 ) -> Result<T, Error> {
-    if ctx.is_canceled() {
+    if is_canceled() {
         return Err(Error::Canceled);
     }
     let rt = tokio_rt()?;
     rt.block_on(async move {
         tokio::pin!(fut);
+        // Fast-path ready futures (e.g. already-queued QUIC datagrams) before
+        // allocating and registering a Tokio sleep timer on every packet.
+        let mut immediate = None;
+        std::future::poll_fn(|cx| {
+            if let std::task::Poll::Ready(res) = fut.as_mut().poll(cx) {
+                immediate = Some(res);
+            }
+            std::task::Poll::Ready(())
+        })
+        .await;
+        if let Some(res) = immediate {
+            return res;
+        }
         let mut poll_ms: u64 = 50;
         loop {
             tokio::select! {
                 biased;
                 res = &mut fut => return res,
                 _ = tokio::time::sleep(Duration::from_millis(poll_ms)) => {
-                    if ctx.is_canceled() {
+                    if is_canceled() {
                         return Err(Error::Canceled);
                     }
                     poll_ms = (poll_ms * 2).min(500);
@@ -77,6 +89,13 @@ fn block_with_ctx<T: Send>(
             }
         }
     })
+}
+
+fn block_with_ctx<T: Send>(
+    ctx: &Context,
+    fut: impl std::future::Future<Output = Result<T, Error>> + Send,
+) -> Result<T, Error> {
+    block_with_cancel(|| ctx.is_canceled(), fut)
 }
 
 fn parse_custom_relay_entry(raw: &str) -> Result<(RelayUrl, Option<String>), Error> {
@@ -461,8 +480,8 @@ impl Endpoint for NativeEndpoint {
             //   up to the local NIC ceiling (<=1452B) with 16B precision and 20s black-hole
             //   recovery so LAN 1500B, IPoE 1454B, PPPoE 1492B, and VPN/cellular 1280B
             //   each converge automatically without hardcoding a single MTU.
-            // - 15s keep-alive keeps domestic ISP/corporate NAT UDP mappings alive before
-            //   30-60s session table expiry; 45s max idle timeout cleans up truly dead peers.
+            // - 8s keep-alive keeps aggressive ISP/corporate NAT UDP mappings warm even
+            //   on static screens; 20s max idle timeout detects dead peers promptly.
             // - 4 MiB datagram send/recv buffers prevent 150 KB+ HEVC / 4:4:4 IDR
             //   keyframes from overflowing and dropping packets inside QUIC.
             // - 8 MiB stream_receive_window / 32 MiB send_window sustain full wire
@@ -474,9 +493,9 @@ impl Endpoint for NativeEndpoint {
                 .initial_mtu(tun_bypass::QUIC_MIN_MTU)
                 .min_mtu(tun_bypass::QUIC_MIN_MTU)
                 .mtu_discovery_config(Some(mtu_discovery))
-                .keep_alive_interval(Duration::from_secs(15))
+                .keep_alive_interval(Duration::from_secs(8))
                 .max_idle_timeout(Some(
-                    Duration::from_secs(45)
+                    Duration::from_secs(20)
                         .try_into()
                         .expect("valid idle timeout"),
                 ))
@@ -1035,5 +1054,25 @@ mod tests {
         let (plain, none_tok) = parse_custom_relay_entry("https://203.0.113.10:7842/").unwrap();
         assert_eq!(plain.as_str(), "https://203.0.113.10:7842/");
         assert_eq!(none_tok, None);
+    }
+
+    #[test]
+    fn block_with_cancel_fast_path_and_cancellation() {
+        let ready = block_with_cancel(|| false, async { Ok::<_, Error>(42u32) }).unwrap();
+        assert_eq!(ready, 42);
+
+        let canceled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&canceled);
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            flag.store(true, Ordering::Release);
+        });
+        let err = block_with_cancel(
+            || canceled.load(Ordering::Acquire),
+            std::future::pending::<Result<u32, Error>>(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::Canceled));
+        handle.join().unwrap();
     }
 }

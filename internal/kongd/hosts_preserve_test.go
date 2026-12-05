@@ -150,3 +150,60 @@ func TestFilterSelfHostRecords(t *testing.T) {
 		t.Fatalf("filterSelfHostRecords() = %+v, want peer + noid", got)
 	}
 }
+
+func TestHostStorePreservesRemoteDesktopModeAndAllowsAppleShareOnly(t *testing.T) {
+	hs := newHostStore(t.TempDir())
+
+	saved, _, _, err := hs.put(kongproto.HostRecord{
+		Label:             "Mac mini Screen Sharing",
+		RemoteDesktopMode: kongproto.RemoteDesktopModeAppleShare,
+		AppleShareAddr:    "10.0.0.42:5900",
+		AppleShareUser:    "dev",
+	}, true)
+	if err != nil {
+		t.Fatalf("apple-only put failed: %v", err)
+	}
+	if saved.RemoteDesktopMode != kongproto.RemoteDesktopModeAppleShare || saved.AppleShareAddr != "10.0.0.42:5900" || saved.AppleShareUser != "dev" {
+		t.Fatalf("unexpected saved record: %+v", saved)
+	}
+
+	// Subsequent update leaving Apple Share fields empty must preserve them.
+	updated, _, _, err := hs.put(kongproto.HostRecord{
+		ID:        saved.ID,
+		Label:     "Mac mini",
+		Endpoints: []string{"https://10.0.0.42:8421"},
+	}, true)
+	if err != nil {
+		t.Fatalf("partial put failed: %v", err)
+	}
+	if updated.RemoteDesktopMode != kongproto.RemoteDesktopModeAppleShare || updated.AppleShareAddr != "10.0.0.42:5900" || updated.AppleShareUser != "dev" {
+		t.Fatalf("expected appleshare prefs preserved, got %+v", updated)
+	}
+
+	// Explicit mode change to kong overrides appleshare.
+	switched, _, _, err := hs.put(kongproto.HostRecord{
+		ID:                saved.ID,
+		Label:             "Mac mini",
+		Endpoints:         []string{"https://10.0.0.42:8421"},
+		RemoteDesktopMode: kongproto.RemoteDesktopModeKong,
+	}, true)
+	if err != nil {
+		t.Fatalf("explicit kong mode put failed: %v", err)
+	}
+	if switched.RemoteDesktopMode != kongproto.RemoteDesktopModeKong {
+		t.Fatalf("mode = %q, want kong", switched.RemoteDesktopMode)
+	}
+
+	autoMode, _, _, err := hs.put(kongproto.HostRecord{
+		ID:                saved.ID,
+		Label:             "Mac mini",
+		Endpoints:         []string{"https://10.0.0.42:8421"},
+		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
+	}, true)
+	if err != nil {
+		t.Fatalf("explicit auto mode put failed: %v", err)
+	}
+	if autoMode.RemoteDesktopMode != kongproto.RemoteDesktopModeAuto {
+		t.Fatalf("mode = %q, want auto", autoMode.RemoteDesktopMode)
+	}
+}

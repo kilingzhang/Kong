@@ -400,3 +400,61 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 		}
 	})
 }
+
+func TestCollectLimitPoolsReportsAuthRequiredWithoutRawProbeError(t *testing.T) {
+	now := time.Now().UTC()
+	rawMessage := `account/rateLimits/read: rpc error: code=-32603 message="failed to fetch codex rate limits: GET https://chatgpt.com/backend-api/wham/usage failed: 401 Unauthorized; body={... token_revoked ...}"`
+	raw := []HostLimitAccount{
+		{
+			ServerID:    "dev",
+			ServerLabel: "dev",
+			Account: ProviderAccountLimits{
+				Driver:            ProviderCodex,
+				AccountKey:        "or@icloud.com",
+				Email:             "or@icloud.com",
+				CheckedAt:         now.Format(time.RFC3339),
+				UnavailableReason: UnavailableReasonAuthRequired,
+				Message:           rawMessage,
+			},
+		},
+		{
+			ServerID:    "game",
+			ServerLabel: "game",
+			Account: ProviderAccountLimits{
+				Driver:            ProviderCodex,
+				AccountKey:        "or@icloud.com",
+				Email:             "or@icloud.com",
+				CheckedAt:         now.Format(time.RFC3339),
+				UnavailableReason: UnavailableReasonAuthRequired,
+				Message:           rawMessage,
+			},
+		},
+	}
+	pools := CollectLimitPools(raw, now)
+	if len(pools) != 1 || pools[0].Driver != ProviderCodex {
+		t.Fatalf("expected 1 Codex pool, got %+v", pools)
+	}
+	if len(pools[0].AuthRequired) != 2 || pools[0].AuthRequired[0] != "dev" || pools[0].AuthRequired[1] != "game" {
+		t.Fatalf("expected auth-required hosts [dev game], got %v", pools[0].AuthRequired)
+	}
+	if len(pools[0].Errors) != 0 {
+		t.Fatalf("expected no raw probe errors for auth failures, got %v", pools[0].Errors)
+	}
+}
+
+func TestIsProviderAuthError(t *testing.T) {
+	for _, tc := range []struct {
+		msg  string
+		want bool
+	}{
+		{`401 Unauthorized; "code":"token_revoked"`, true},
+		{"chatgpt authentication required to read rate limits", true},
+		{"invalid_token", true},
+		{"error sending request for url (https://chatgpt.com/backend-api/wham/usage)", false},
+		{"", false},
+	} {
+		if got := IsProviderAuthError(tc.msg); got != tc.want {
+			t.Fatalf("IsProviderAuthError(%q) = %v, want %v", tc.msg, got, tc.want)
+		}
+	}
+}

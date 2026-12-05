@@ -312,7 +312,7 @@ func (r *Controller) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePale
 			ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
 
 			// UU-aligned Security section: Auto-Unlock, Auto-Lock on disconnect, Keep Awake.
-			if st.status.RemoteDesktopControl {
+			if st.status.RemoteDesktopControl && !st.isAppleShare() {
 				r.renderDesktopCommandHostSecurity(c, ch, st)
 				ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
 			}
@@ -323,13 +323,13 @@ func (r *Controller) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePale
 					st.menusA.cmdMenuOpen = false
 					r.remoteDesktopSyncClipboardToHost()
 				})
-				r.rdPopActionBtn(c, "remote-desktop-pull-clipboard", ch, tx.RemoteDesktopPullClipboard(), st.stream == nil, func() {
+				r.rdPopActionBtn(c, "remote-desktop-pull-clipboard", ch, tx.RemoteDesktopPullClipboard(), !st.hasActiveStreamOrApple(), func() {
 					st.menusA.cmdMenuOpen = false
 					r.remoteDesktopPullClipboardFromHost()
 				})
 			})
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
-				r.rdPopActionBtn(c, "remote-desktop-snapshot", ch, tx.RemoteDesktopSnapshot(), st.busy, func() {
+				r.rdPopActionBtn(c, "remote-desktop-snapshot", ch, tx.RemoteDesktopSnapshot(), st.busy || st.isAppleShare(), func() {
 					st.menusA.cmdMenuOpen = false
 					r.startRemoteDesktopTarget(st.target, true)
 				})

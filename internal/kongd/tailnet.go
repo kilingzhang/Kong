@@ -35,6 +35,7 @@ type tailnetService struct {
 	client          *local.Client
 	settings        kongproto.ServerSettings
 	lastStatus      *ipnstate.Status
+	lastStatusAt    time.Time
 	lastMode        string
 	cancel          context.CancelFunc
 	done            chan struct{}
@@ -367,6 +368,7 @@ func (t *tailnetService) Apply(ctx context.Context, v kongproto.ServerSettings) 
 		t.settings = v
 		t.lastMode = "off"
 		t.lastStatus = nil
+		t.lastStatusAt = time.Time{}
 		t.publish(kongproto.NetworkStatus{State: "disabled", ActiveTailscaleMode: "off"})
 		return nil
 	}
@@ -377,6 +379,7 @@ func (t *tailnetService) Apply(ctx context.Context, v kongproto.ServerSettings) 
 		t.settings = applied
 		t.lastMode = v.TailscaleMode
 		t.lastStatus = nil
+		t.lastStatusAt = time.Time{}
 
 		hasSavedBuiltIn := hasSavedTailnetState(t.owner.cfg.ServerDir(), v.ControlURL) || strings.TrimSpace(v.AuthKey) != ""
 		if v.TailscaleMode == "auto" && meshconn.IsTestBinary() && strings.TrimSpace(t.owner.cfg.TailscaledSocket) == "" {
@@ -392,6 +395,8 @@ func (t *tailnetService) Apply(ctx context.Context, v kongproto.ServerSettings) 
 
 			if err == nil && st != nil && st.BackendState == "Running" && st.HaveNodeKey {
 				t.client = lc
+				t.lastStatus = st
+				t.lastStatusAt = time.Now()
 				runCtx, cancel := context.WithCancel(context.Background())
 				t.cancel = cancel
 				t.done = make(chan struct{})
@@ -411,6 +416,7 @@ func (t *tailnetService) Apply(ctx context.Context, v kongproto.ServerSettings) 
 				t.done = make(chan struct{})
 				if err == nil && st != nil {
 					t.lastStatus = st
+					t.lastStatusAt = time.Now()
 					t.publish(t.reconcileHostTailscaledLocked(st, v.TailscaleMode))
 				} else if err != nil {
 					t.warnSmallMTU()
@@ -630,6 +636,7 @@ func (t *tailnetService) monitorHostTailscaled(ctx context.Context, lc *local.Cl
 			peerChanged := false
 			if t.client == lc && t.node == nil {
 				t.lastStatus = st
+				t.lastStatusAt = time.Now()
 				ns := t.reconcileHostTailscaledLocked(st, mode)
 				t.publish(ns)
 				peerChanged = t.updatePeerSnapshotLocked(st)

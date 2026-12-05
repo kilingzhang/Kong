@@ -3,6 +3,7 @@ package main
 import (
 	chat "kong/internal/ui/chat"
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,7 +54,6 @@ func (h *sidebarHost) RuntimeReady() bool              { return h.a.winLifecycle
 func (h *sidebarHost) CompactSidebarOpen() bool        { return h.a.wsCtrl().NavA.CompactSidebarOpen }
 func (h *sidebarHost) SetCompactSidebarOpen(open bool) { h.a.wsCtrl().NavA.CompactSidebarOpen = open }
 func (h *sidebarHost) SetPreferencesScheme(scheme int) { h.a.prefs.Interface.Scheme = scheme }
-func (h *sidebarHost) PreferencesLayout() int          { return h.a.prefs.Interface.Layout }
 func (h *sidebarHost) PreferencesChanged()             { h.a.preferencesChanged() }
 
 func (h *sidebarHost) IndexRevision() uint64               { return h.a.chatCtrl().State.Index.Revision }
@@ -152,6 +152,9 @@ func (h *sidebarHost) SessionViewInfo(sessionID string) sidebarui.SessionViewInf
 		Goal:            sv.Goal,
 		HasSwarmBoard:   sv.SwarmBoard != nil,
 	}
+}
+func (h *sidebarHost) SessionPreviewInfo(sessionID string) sidebarui.SessionPreview {
+	return h.a.chatCtrl().AgentSessionPreviewInfo(sessionID)
 }
 
 func (h *sidebarHost) HasRemoteHosts() bool          { return h.a.gwMgr().HasRemoteHosts() }
@@ -439,6 +442,7 @@ func (h *sidebarHost) SetSessionPinned(sid string, p bool)  { h.a.chatCtrl().Age
 func (h *sidebarHost) ToggleSessionPin(sid string)          { h.a.chatCtrl().AgentToggleSessionPin(sid) }
 func (h *sidebarHost) SetSessionSettled(sid string, s bool) { h.a.chatCtrl().AgentSetSessionSettled(sid, s) }
 func (h *sidebarHost) ToggleSessionSettled(sid string)      { h.a.chatCtrl().AgentToggleSessionSettled(sid) }
+func (h *sidebarHost) BatchSettleSessions(ids []string)     { h.a.chatCtrl().AgentBatchSettleSessions(ids) }
 func (h *sidebarHost) SetSessionUnread(sid string, u bool)  { h.a.chatCtrl().AgentSetSessionUnread(sid, u) }
 func (h *sidebarHost) ToggleSessionUnread(sid string)       { h.a.chatCtrl().AgentToggleSessionUnread(sid) }
 func (h *sidebarHost) TriggerShortcutNewSession()           { h.a.chatCtrl().TriggerShortcutNewSession() }
@@ -462,9 +466,45 @@ func (h *sidebarHost) OpenAppearanceTypographySettings() {
 	h.a.settings.NavigateSubpage("appearance_advanced")
 	h.a.openSettings()
 }
-func (h *sidebarHost) OpenUsageModal()                   { h.a.usage.OpenModal() }
-func (h *sidebarHost) UsageOpen() bool                   { return h.a.usage.IsVisible() }
-func (h *sidebarHost) OpenScheduledTasks()               { h.a.scheduledTasks().OpenSettings(localServerID, "") }
+func (h *sidebarHost) OpenUsageModal() { h.a.usage.OpenModal() }
+func (h *sidebarHost) UsageOpen() bool { return h.a.usage.IsVisible() }
+func (h *sidebarHost) ConnectionsMonitorIndicator() sidebarui.ConnectionsIndicator {
+	mgr := h.a.gwMgr()
+	hosts := mgr.RemoteHostsSnapshot()
+	ingStats, ingOK := mgr.ActiveIngressLinkStats()
+	if len(hosts) == 0 && !ingOK {
+		return sidebarui.ConnectionsIndicator{}
+	}
+	ind := sidebarui.ConnectionsIndicator{
+		Visible: true,
+		Open:    h.a.subsystems.devices.ConnMonitor.Open,
+	}
+	en := locales.In("en")
+	if ingOK {
+		ind.AnyOnline = true
+		tsDirect := ""
+		if strings.EqualFold(ingStats.Transport, "tailscale") && ingStats.PathKind == "direct" {
+			tsDirect = kit.FirstNonEmptyString(ingStats.RemoteAddr, "tailscale")
+		}
+		if _, isRelay := kit.TransportPathBadge(en, ingStats.Transport, ingStats.PathKind, ingStats.RelayNode, tsDirect, true); isRelay {
+			ind.AnyRelay = true
+		}
+	}
+	for _, rec := range hosts {
+		conn, ok := mgr.RemoteConnSnapshot(rec.ID)
+		if !ok || !conn.Connected {
+			continue
+		}
+		ind.AnyOnline = true
+		tk := mgr.HostTransportKind(rec, conn)
+		if _, isRelay := kit.TransportPathBadge(en, tk, conn.IrohPathKind, conn.TailscaleRelay, conn.TailscaleDirectAddr, true); isRelay {
+			ind.AnyRelay = true
+		}
+	}
+	return ind
+}
+func (h *sidebarHost) OpenConnectionsMonitor()   { h.a.subsystems.devices.OpenConnectionsMonitor("") }
+func (h *sidebarHost) OpenScheduledTasks()       { h.a.scheduledTasks().OpenSettings(localServerID, "") }
 func (h *sidebarHost) OpenCreationSession(forceNew bool) { h.a.creation.OpenSession(forceNew) }
 func (h *sidebarHost) OpenCreationWorkshop()             { h.a.creation.OpenWorkshop() }
 func (h *sidebarHost) DrainCreationMain()                { h.a.creation.DrainMain() }
@@ -539,6 +579,21 @@ func (h *sidebarHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, 
 }
 func (h *sidebarHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
 	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
+}
+func (h *sidebarHost) RespondPendingQuick(req sidebarui.QuickRespondRequest) {
+	h.a.chatCtrl().AgentQuickRespondPending(req)
+}
+func (h *sidebarHost) RetrySessionQuick(sessionID, engine, model, prompt string) {
+	h.a.chatCtrl().AgentRetrySession(sessionID, engine, model, prompt)
+}
+func (h *sidebarHost) SendQuickReply(sessionID, prompt string) {
+	h.a.chatCtrl().AgentQuickSendTurn(sessionID, prompt, "", "")
+}
+func (h *sidebarHost) AlternateModelsForSession(sess agentproto.Session) []sidebarui.RetryModelOption {
+	return h.a.chatCtrl().AgentAlternateModelsForSession(sess)
+}
+func (h *sidebarHost) RemoveProjectApprovalRule(projectID, ruleID string) {
+	h.a.chatCtrl().AgentRemoveProjectApprovalRule(projectID, ruleID)
 }
 
 func (a *app) triggerSidebarPullRefresh() {

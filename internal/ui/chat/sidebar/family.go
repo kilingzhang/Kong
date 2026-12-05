@@ -369,6 +369,37 @@ func (s *Controller) isFamilyExpanded(fam SessionFamily, activeSessionID string)
 	return false
 }
 
+func (s *Controller) splitFamilyVisibleChildren(fam SessionFamily, activeSessionID string) (visible []agentproto.Session, foldedQuiet int) {
+	if len(fam.Children) < 5 {
+		return fam.Children, 0
+	}
+	if s.shelves.Triage.FamilyQuietExpanded != nil && s.shelves.Triage.FamilyQuietExpanded[fam.Parent.ID] {
+		return fam.Children, 0
+	}
+	shown := make([]agentproto.Session, 0, len(fam.Children))
+	for i := range fam.Children {
+		ch := fam.Children[i]
+		if ch.ID == activeSessionID || s.childSortTier(ch) <= 2 {
+			shown = append(shown, ch)
+		}
+	}
+	folded := len(fam.Children) - len(shown)
+	if len(shown) > 0 && folded >= 3 {
+		return shown, folded
+	}
+	return fam.Children, 0
+}
+
+func (s *Controller) sidebarFamilyQuietBarHeight(c *ui.Context, m kit.UIMetrics, compact bool) float32 {
+	if s.h.UsesPhoneSessionRoot() {
+		return 28
+	}
+	if compact {
+		return kit.WorkspaceControlSize(c, max(20, m.FontSize+7))
+	}
+	return max(22, m.FontSize+9)
+}
+
 func (s *Controller) sidebarFamilyBarHeight(c *ui.Context, m kit.UIMetrics, compact bool) float32 {
 	phoneRoot := s.h.UsesPhoneSessionRoot()
 	if compact {
@@ -383,8 +414,9 @@ func (s *Controller) sidebarFamilyBarHeight(c *ui.Context, m kit.UIMetrics, comp
 	return max(24, m.FontSize+11)
 }
 
-func (s *Controller) familyCardMetrics(c *ui.Context, m kit.UIMetrics, compact bool) (cardPad, childTopPad, childGap, barH, rowH float32) {
+func (s *Controller) familyCardMetricsForDensity(c *ui.Context, m kit.UIMetrics, density sidebarRowDensity) (cardPad, childTopPad, childGap, barH, rowH float32) {
 	phoneRoot := s.h.UsesPhoneSessionRoot()
+	compact := density != rowDensityFull
 	cardPad = 2
 	childTopPad = 2
 	childGap = 2
@@ -397,24 +429,38 @@ func (s *Controller) familyCardMetrics(c *ui.Context, m kit.UIMetrics, compact b
 		childGap = 1
 	}
 	barH = s.sidebarFamilyBarHeight(c, m, compact)
-	rowH = s.sidebarSessionRowHeight(c, m, compact)
+	rowH = s.sidebarSessionRowHeightForDensity(c, m, density)
 	return cardPad, childTopPad, childGap, barH, rowH
 }
 
-func (s *Controller) estimateFamilyHeight(c *ui.Context, m kit.UIMetrics, compact bool, fam SessionFamily, activeSessionID string) float32 {
-	rowH := s.sidebarSessionRowHeight(c, m, compact)
+func (s *Controller) estimateFamilyHeightWithDensity(c *ui.Context, m kit.UIMetrics, density sidebarRowDensity, fam SessionFamily, activeSessionID string) float32 {
+	rowH := s.sidebarSessionRowHeightForDensity(c, m, density)
 	if len(fam.Children) == 0 {
 		return rowH
 	}
-	cardPad, childTopPad, childGap, barH, _ := s.familyCardMetrics(c, m, compact)
+	compact := density != rowDensityFull
+	cardPad, childTopPad, childGap, barH, childRowH := s.familyCardMetricsForDensity(c, m, density)
 	h := 2*cardPad + rowH + 2 + barH
 	if s.isFamilyExpanded(fam, activeSessionID) {
-		h += childTopPad + float32(len(fam.Children))*rowH + float32(max(0, len(fam.Children)-1))*childGap
+		visible, folded := s.splitFamilyVisibleChildren(fam, activeSessionID)
+		n := len(visible)
+		h += childTopPad + float32(n)*childRowH + float32(max(0, n-1))*childGap
+		if folded > 0 {
+			h += childGap + s.sidebarFamilyQuietBarHeight(c, m, compact)
+		}
 	}
 	return h
 }
 
 func (s *Controller) sectionFamiliesHeight(c *ui.Context, m kit.UIMetrics, compact bool, families []SessionFamily, rowGap float32, activeSessionID string) float32 {
+	density := rowDensityFull
+	if compact {
+		density = rowDensityCompactSettled
+	}
+	return s.sectionFamiliesHeightForDensity(c, m, density, families, rowGap, activeSessionID)
+}
+
+func (s *Controller) sectionFamiliesHeightForDensity(c *ui.Context, m kit.UIMetrics, density sidebarRowDensity, families []SessionFamily, rowGap float32, activeSessionID string) float32 {
 	if len(families) == 0 {
 		return 0
 	}
@@ -423,7 +469,7 @@ func (s *Controller) sectionFamiliesHeight(c *ui.Context, m kit.UIMetrics, compa
 		if i > 0 {
 			total += rowGap
 		}
-		total += s.estimateFamilyHeight(c, m, compact, families[i], activeSessionID)
+		total += s.estimateFamilyHeightWithDensity(c, m, density, families[i], activeSessionID)
 	}
 	return total
 }
@@ -442,24 +488,38 @@ type agentSidebarFamilyRowsArgs struct {
 	rowsTopY        float32
 	rowGap          float32
 	compact         bool
+	compactPinned   bool
+	hideProjectMeta bool
 	trackRecentPos  bool
 	drag            *sidebarDragFrame
+}
+
+func (args agentSidebarFamilyRowsArgs) effectiveDensity() sidebarRowDensity {
+	if args.compact {
+		return rowDensityCompactSettled
+	}
+	if args.compactPinned {
+		return rowDensityCompactPinned
+	}
+	return rowDensityFull
 }
 
 func (s *Controller) renderFamilySlot(c *ui.Context, args agentSidebarFamilyRowsArgs, fam SessionFamily, recentPos int) {
 	if len(fam.Children) == 0 {
 		s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{
-			t:              args.t,
-			p:              args.p,
-			m:              args.m,
-			tx:             args.tx,
-			sess:           fam.Parent,
-			active:         fam.Parent.ID == args.activeSessionID,
-			keyPrefix:      args.keyPrefix,
-			recentPosition: recentPos,
-			previews:       args.previews,
-			rowRole:        rowStandalone,
-			drag:           args.drag,
+			t:               args.t,
+			p:               args.p,
+			m:               args.m,
+			tx:              args.tx,
+			sess:            fam.Parent,
+			active:          fam.Parent.ID == args.activeSessionID,
+			keyPrefix:       args.keyPrefix,
+			recentPosition:  recentPos,
+			previews:        args.previews,
+			rowRole:         rowStandalone,
+			drag:            args.drag,
+			compactPinned:   args.compactPinned,
+			hideProjectMeta: args.hideProjectMeta,
 		})
 		return
 	}
@@ -472,6 +532,8 @@ func (s *Controller) renderFamilySlot(c *ui.Context, args agentSidebarFamilyRows
 		activeSessionID: args.activeSessionID,
 		keyPrefix:       args.keyPrefix,
 		compact:         args.compact,
+		compactPinned:   args.compactPinned,
+		hideProjectMeta: args.hideProjectMeta,
 		recentPosition:  recentPos,
 		previews:        args.previews,
 		drag:            args.drag,
@@ -522,7 +584,7 @@ func (s *Controller) renderAgentSidebarFamilyRows(c *ui.Context, args agentSideb
 			cur += args.rowGap
 		}
 		tops[i] = cur
-		heights[i] = s.estimateFamilyHeight(c, args.m, args.compact, args.families[i], args.activeSessionID)
+		heights[i] = s.estimateFamilyHeightWithDensity(c, args.m, args.effectiveDensity(), args.families[i], args.activeSessionID)
 		cur += heights[i]
 	}
 	totalH := cur

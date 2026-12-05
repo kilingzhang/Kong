@@ -426,3 +426,81 @@ func releaseAndStopRemoteSession(client *kongrpc.Client, sessionID, leaseID stri
 		_, _ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
 	}
 }
+
+// ActiveMediaLinkSummary describes one live or connecting Remote Desktop media
+// stream for display in the Connections Monitor.
+type ActiveMediaLinkSummary struct {
+	Key           string
+	RecordID      string
+	HostID        string
+	Label         string
+	TransportKind string
+	PathKind      string
+	RTTMs         int64
+	BitrateBps    float64
+	TxBytes       uint64
+	RxBytes       uint64
+	Codec         string
+	FPS           int
+	Width         int
+	Height        int
+	LossPct       float64
+}
+
+// ActiveMediaLinks returns telemetry for every open Remote Desktop session.
+func (r *Controller) ActiveMediaLinks() []ActiveMediaLinkSummary {
+	if r == nil {
+		return nil
+	}
+	var out []ActiveMediaLinkSummary
+	seen := make(map[string]bool, len(r.sessionOrder))
+	collect := func(key string, st *remoteDesktopState) {
+		if st == nil || !st.open {
+			return
+		}
+		tk := r.remoteDesktopTransportKindFor(st)
+		pk := "direct"
+		if tk == "quic_relay" {
+			pk = "relay"
+		}
+		rttMs := st.viewportHUD.rttMs
+		if rttMs <= 0 && st.viewportHUD.rttUs > 0 {
+			rttMs = st.viewportHUD.rttUs / 1000
+		}
+		fps := st.decoder.measuredFPS
+		if fps <= 0 {
+			fps = st.decoder.streamFPS
+		}
+		codec := strings.ToUpper(string(st.codec))
+		if codec == "" && st.isAppleShare() {
+			codec = "RFB"
+		}
+		out = append(out, ActiveMediaLinkSummary{
+			Key:           key,
+			RecordID:      st.recordID,
+			HostID:        st.hostID,
+			Label:         kit.FirstNonEmptyString(st.label, r.remoteDesktopHostLabelFromSnapshots(st)),
+			TransportKind: tk,
+			PathKind:      pk,
+			RTTMs:         rttMs,
+			BitrateBps:    st.viewportHUD.bitrateBps,
+			TxBytes:       st.viewportHUD.txBytes,
+			RxBytes:       st.viewportHUD.rxBytes,
+			Codec:         codec,
+			FPS:           fps,
+			Width:         st.decoder.frameW,
+			Height:        st.decoder.frameH,
+			LossPct:       max(0.0, st.viewportHUD.link.effectiveLossPct),
+		})
+	}
+	for _, key := range r.sessionOrder {
+		seen[key] = true
+		collect(key, r.sessions[key])
+	}
+	for key, st := range r.sessions {
+		if !seen[key] {
+			collect(key, st)
+		}
+	}
+	return out
+}

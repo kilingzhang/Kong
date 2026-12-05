@@ -62,7 +62,7 @@ func (a *Controller) renderAgentQueuedTurnsDeck(c *ui.Context, args AgentCompose
 		deck.Children(func() {
 			inner = ui.Column(c.Key("composer-queue-deck-inner-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
 			inner.Children(func() {
-				a.renderAgentQueuedTurnsDeckBody(c, agentQueueDeckBodyArgs{T: t, P: p, Tones: tones, Surf: surf, Tx: tx, Blk: blk, st: st, ProjectRoot: projectRoot, items: st.snap, Running: st.snapRun, DisableMotion: disableMotion, closing: true})
+				a.renderAgentQueuedTurnsDeckBody(c, agentQueueDeckBodyArgs{T: t, P: p, Tones: tones, Surf: surf, Tx: tx, Blk: blk, Pv: args.Pv, st: st, ProjectRoot: projectRoot, items: st.snap, Running: st.snapRun, DisableMotion: disableMotion, closing: true})
 			})
 		})
 		targetH := inner.LayoutBounds().H
@@ -112,7 +112,7 @@ func (a *Controller) renderAgentQueuedTurnsDeck(c *ui.Context, args AgentCompose
 	deck.Children(func() {
 		inner = ui.Column(c.Key("composer-queue-deck-inner-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
 		inner.Children(func() {
-			a.renderAgentQueuedTurnsDeckBody(c, agentQueueDeckBodyArgs{T: t, P: p, Tones: tones, Surf: surf, Tx: tx, Blk: blk, st: st, ProjectRoot: projectRoot, items: sv.Sched.QueuedTurns, Running: running, DisableMotion: disableMotion, closing: false})
+			a.renderAgentQueuedTurnsDeckBody(c, agentQueueDeckBodyArgs{T: t, P: p, Tones: tones, Surf: surf, Tx: tx, Blk: blk, Pv: args.Pv, st: st, ProjectRoot: projectRoot, items: sv.Sched.QueuedTurns, Running: running, DisableMotion: disableMotion, closing: false})
 		})
 	})
 
@@ -135,6 +135,7 @@ type agentQueueDeckBodyArgs struct {
 	Surf          kit.AgentSurfaceSpec
 	Tx            locales.Messages
 	Blk           *kit.UIBlock
+	Pv            *PaneView
 	st            *agentQueueDeckUIState
 	ProjectRoot   string
 	items         []agentproto.QueuedTurn
@@ -498,8 +499,12 @@ func (a *Controller) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQ
 							}
 						})
 					}
-					ui.Text(c, preview).FontSize(13).TextColor(p.Text).
-						FillWidth().MinWidth(0).MaxLines(2).Ellipsis("…")
+					previewMC := userMessageBodyRenderCtx{
+						Tones: tones, P: p, Tx: tx, pv: args.Pv, location: a.AgentMessageLocation(blk.ID, args.ProjectRoot),
+					}
+					maxPreviewH := float32(2) * a.Host.ContentFontSize() * a.Host.ProseLineHeight()
+					a.renderUserMessageMarkdown(c, previewMC, preview).
+						FillWidth().MinWidth(0).MaxHeight(maxPreviewH).Clip()
 				})
 			})
 			ui.Row(c.Key("queued-actions-" + blk.ID + "-" + item.ID)).
@@ -619,6 +624,7 @@ func (a *Controller) renderDesktopQueuedTurnRow(
 				}
 				a.renderAgentUserMessageBody(c, body, agentUserMsgBodyArgs{
 					Tones: tones, P: p, Tx: tx,
+					Pv:       args.Pv,
 					location: a.AgentMessageLocation(blk.ID, projectRoot), Item: qItem,
 				})
 			})

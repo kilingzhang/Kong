@@ -117,7 +117,7 @@ func (ctl *Controller) toggleTrayPanel(tray *mygo.Tray, rootView func(*ui.Contex
 		Placement:    mygo.PlacementBottom,
 		Gap:          4,
 		Width:        TrayPanelWidth,
-		Height:       TrayPanelRootHeight + ctl.trayRemoteDesktopExtraHeight(),
+		Height:       TrayPanelRootHeight + ctl.trayTriageExtraHeight() + ctl.trayRemoteDesktopExtraHeight(),
 		MinWidth:     TrayPanelWidth,
 		MaxWidth:     TrayPanelWidth,
 		FitContent:   true,
@@ -177,7 +177,7 @@ func (ctl *Controller) CloseTrayPanel() {
 
 func (ctl *Controller) refreshTrayPanel() {
 	if w := ctl.TrayPanel.win; w != nil && !w.IsDestroyed() {
-		wantH := TrayPanelRootHeight + ctl.trayRemoteDesktopExtraHeight()
+		wantH := TrayPanelRootHeight + ctl.trayTriageExtraHeight() + ctl.trayRemoteDesktopExtraHeight()
 		if _, curH := w.Size(); curH != wantH {
 			w.SetSize(TrayPanelWidth, wantH)
 		}
@@ -209,7 +209,7 @@ func (ctl *Controller) openTraySubmenu(fromKeyboard bool) {
 			}
 			sub := mygo.NewFlyout(mygo.FlyoutOptions{
 				Parent:       parent,
-				Anchor:       mygo.Rectangle{X: 0, Y: 0, Width: TrayPanelWidth, Height: trayPanelPadding + trayHeroRowHeight},
+				Anchor:       mygo.Rectangle{X: 0, Y: ctl.trayTriageExtraHeight(), Width: TrayPanelWidth, Height: trayPanelPadding + trayHeroRowHeight},
 				Placement:    mygo.PlacementRightStart,
 				Gap:          4,
 				Width:        traySubmenuWidth,
@@ -373,10 +373,11 @@ func (ctl *Controller) TrayPanelView(c *ui.Context) {
 	x, y, over := c.Root().PointerPosition()
 	moved := over && (!ctl.TrayPanel.pointerOver || x != ctl.TrayPanel.pointerX || y != ctl.TrayPanel.pointerY)
 	exited := !over && ctl.TrayPanel.pointerOver
+	srvTop, srvDivY := ctl.trayServerRowBoundsY()
 	if moved {
 		ctl.TrayPanel.Keyboard = false
 		ctl.TrayPanel.SubKeyboard = false
-		if y >= trayServerDividerY && ctl.TrayPanel.SubOpen {
+		if (y < srvTop || y >= srvDivY) && ctl.TrayPanel.SubOpen {
 			ctl.closeTraySubmenu()
 		}
 	}
@@ -462,9 +463,10 @@ func (ctl *Controller) TrayPanelView(c *ui.Context) {
 	}
 
 	selPos, selAlpha, pressAmt := ctl.renderTrayPanelRootBody(c, rootCol, st, fc, fullSpecs)
-	firstActionY := float32(trayPanelPadding + trayHeroRowHeight + trayVersionRowHeight + trayResourceBlockHeight + 3*trayDividerHeight + ctl.trayRemoteDesktopExtraHeight())
+	triageH := float32(ctl.trayTriageExtraHeight())
+	firstActionY := float32(trayPanelPadding+trayHeroRowHeight+trayVersionRowHeight+trayResourceBlockHeight+3*trayDividerHeight+ctl.trayRemoteDesktopExtraHeight()) + triageH
 	fallbackY := []float32{
-		trayPanelPadding,
+		trayPanelPadding + triageH,
 		firstActionY,
 		firstActionY + trayActionRowHeight,
 		firstActionY + 2*trayActionRowHeight + trayDividerHeight,

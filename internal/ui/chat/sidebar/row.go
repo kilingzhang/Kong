@@ -23,6 +23,8 @@ type agentSidebarSessionRowSpec struct {
 	rowRole           sidebarRowRole
 	familyRootID      string
 	drag              *sidebarDragFrame
+	compactPinned     bool
+	hideProjectMeta   bool
 }
 
 func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSpec) {
@@ -48,20 +50,19 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		sideTones = kit.AgentSidebarTextTones(t, p)
 		statusColors = kit.SidebarSessionStatusColors(t.Dark)
 	}
-	sessRowH, monogramSize, monogramRadius := SessionCardHeight(m), float32(14), float32(3.5)
+	density := rowDensityFull
+	switch {
+	case strings.HasPrefix(keyPrefix, "settled-sess-"):
+		density = rowDensityCompactSettled
+	case spec.compactPinned && !phoneRoot:
+		density = rowDensityCompactPinned
+	}
+	compact := density == rowDensityCompactSettled
+	sessRowH := s.sidebarSessionRowHeightForDensity(c, m, density)
+	monogramSize, monogramRadius := float32(14), float32(3.5)
 	if phoneRoot {
-		sessRowH = max(58, m.FontSize*2+28)
 		monogramSize = 16
 		monogramRadius = 4.5
-	}
-	compact := strings.HasPrefix(keyPrefix, "settled-sess-")
-	if compact {
-		sessRowH, monogramSize, monogramRadius = agentSettledRowHeight(c, m), 14, 3.5
-		if phoneRoot {
-			sessRowH = max(48, sessRowH)
-			monogramSize = 16
-			monogramRadius = 4.5
-		}
 	}
 	renameSource := s.search.RenamingSessionSource
 	showRename := s.search.RenamingSessionID == sess.ID && (renameSource == "" && keyPrefix == "sess-" || renameSource == keyPrefix)
@@ -82,14 +83,35 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	priority := sidebarPriority(sess, pendingCount)
 	statusLabel, statusTip := "", ""
 	statusTone := statusColors.Completed
-	switch priority {
-	case sidebarUnreadFailure:
-		statusLabel = tx.SidebarUnreadFailure()
-		statusTip = tx.AgentUnreadErrorBadgeTooltip()
-		statusTone = statusColors.Failed
-	case sidebarUnreadResult:
-		statusLabel = tx.SidebarUnreadResult()
-		statusTip = tx.AgentUnreadBadgeTooltip()
+	if sess.Triage != nil && sess.Triage.LoopAlert != nil && !sess.HasActiveWork() {
+		statusLabel = tx.SidebarStatusLoopAlert()
+		statusTip = kit.FirstNonEmptyString(sess.Triage.LoopAlert.Reason, tx.SidebarLoopPausedTitle())
+		statusTone = statusColors.Pending
+	} else {
+		switch priority {
+		case sidebarUnreadFailure:
+			statusLabel = tx.SidebarUnreadFailure()
+			statusTip = tx.AgentUnreadErrorBadgeTooltip()
+			statusTone = statusColors.Failed
+		case sidebarUnreadResult:
+			statusTip = tx.AgentUnreadBadgeTooltip()
+			if sess.Triage != nil {
+				switch sess.Triage.Tier {
+				case agentproto.TriageTierDecision:
+					statusLabel = tx.SidebarStatusDecision()
+					statusTone = statusColors.Pending
+				case agentproto.TriageTierReview:
+					statusLabel = tx.SidebarStatusReview()
+				case agentproto.TriageTierFYI:
+					statusLabel = tx.SidebarStatusFyi()
+					statusTone = sideTones.Meta
+				default:
+					statusLabel = tx.SidebarUnreadResult()
+				}
+			} else {
+				statusLabel = tx.SidebarUnreadResult()
+			}
+		}
 	}
 	proj, hasProj := s.h.FindProject(sess.ProjectID)
 	projLabel := tx.AgentProjectFolder()
@@ -136,10 +158,11 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		titleLineH: titleLineH, metaLineH: metaLineH, pinW: pinH, pinH: pinH,
 		reopenSize:   min(sessRowH, kit.WorkspaceControlSize(c, 20)),
 		pendingCount: pendingCount, recentPosition: recentPosition,
-		rowRole: spec.rowRole, familyRootID: spec.familyRootID, drag: spec.drag,
+		rowRole: spec.rowRole, density: density, familyRootID: spec.familyRootID, drag: spec.drag,
 		flags: sidebarRowFlags{
-			active: active, phoneRoot: phoneRoot, compact: compact,
+			active: active, phoneRoot: phoneRoot,
 			glass: glass, searchHighlighted: searchHighlighted, hasProj: hasProj,
+			hideProjectMeta: spec.hideProjectMeta,
 		},
 		work: sidebarRowWorkFlags{
 			singleProjFiltered: singleProjFiltered, activelyRunning: activelyRunning,

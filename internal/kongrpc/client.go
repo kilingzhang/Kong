@@ -128,9 +128,12 @@ type Client struct {
 	dataTickets    map[string]cachedDataTicket
 	connected      bool
 	closed         bool
-	reqCounter     atomic.Uint64
-	handshakeRTTMs atomic.Int64
-	liveRTTMs      atomic.Int64
+	reqCounter      atomic.Uint64
+	handshakeRTTMs  atomic.Int64
+	liveRTTMs       atomic.Int64
+	txBytes         atomic.Uint64
+	rxBytes         atomic.Uint64
+	connectedAtUnix atomic.Int64
 	// needLegacyDevicePrefs asks for the one-time per-device settings migration
 	// snapshot until the client has adopted it locally.
 	needLegacyDevicePrefs atomic.Bool
@@ -326,6 +329,50 @@ func (c *Client) dialTransport(ctx context.Context) (net.Conn, error) {
 	}
 }
 
+type countingNetConn struct {
+	net.Conn
+	tx *atomic.Uint64
+	rx *atomic.Uint64
+}
+
+func (c *countingNetConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 && c.rx != nil {
+		c.rx.Add(uint64(n))
+	}
+	return n, err
+}
+
+func (c *countingNetConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if n > 0 && c.tx != nil {
+		c.tx.Add(uint64(n))
+	}
+	return n, err
+}
+
+func (c *countingNetConn) Unwrap() net.Conn {
+	return c.Conn
+}
+
+// CloseWrite forwards a send-half close to the wrapped connection so streaming
+// callers (port forwarding, terminals, remote host streams) keep their
+// half-close semantics. Returning errors.ErrUnsupported lets callers fall back
+// to a full Close when the underlying transport cannot half-close.
+func (c *countingNetConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return errors.ErrUnsupported
+}
+
+func (c *Client) wrapCountingConn(conn net.Conn) net.Conn {
+	if c == nil || conn == nil {
+		return conn
+	}
+	return &countingNetConn{Conn: conn, tx: &c.txBytes, rx: &c.rxBytes}
+}
+
 // dialTransportWithPriority opens one transport connection and applies a QUIC
 // stream send priority when the underlying transport supports it.
 func (c *Client) dialTransportWithPriority(ctx context.Context, priority int) (net.Conn, error) {
@@ -334,13 +381,17 @@ func (c *Client) dialTransportWithPriority(ctx context.Context, priority int) (n
 		return nil, err
 	}
 	meshconn.SetIrohStreamPriority(conn, priority)
-	return conn, nil
+	return c.wrapCountingConn(conn), nil
 }
 
 // DialRaw opens one raw transport connection (Unix socket, SSH mux, P2P, Relay, or TLS/TCP)
 // to the target kongd instance for client-side loopback HTTP/WebSocket bridging.
 func (c *Client) DialRaw(ctx context.Context) (net.Conn, error) {
-	return c.dialTransport(ctx)
+	conn, err := c.dialTransport(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.wrapCountingConn(conn), nil
 }
 
 // PrepareExtensionHTTPRequest authenticates a request for the configured Kong
@@ -364,7 +415,11 @@ func (c *Client) HTTPClient(timeout time.Duration) (*http.Client, string) {
 		Timeout: timeout,
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return c.dialTransport(ctx)
+				conn, err := c.dialTransport(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return c.wrapCountingConn(conn), nil
 			},
 		},
 	}, "http://localhost"
@@ -380,7 +435,11 @@ func (c *Client) pooledMediaHTTPClient() (*http.Client, string) {
 		c.mediaHTTP = &http.Client{
 			Transport: &http.Transport{
 				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					return c.dialTransport(ctx)
+					conn, err := c.dialTransport(ctx)
+					if err != nil {
+						return nil, err
+					}
+					return c.wrapCountingConn(conn), nil
 				},
 				MaxIdleConns:        4,
 				MaxIdleConnsPerHost: 4,

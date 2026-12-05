@@ -102,43 +102,22 @@ func AppMainSurfaces(dark bool, p Palette) (sidebar, active, inactive, selected 
 	return sidebar, p.Canvas, inactive, selected
 }
 
-// shellGlassBackdrop is the translucent window wash painted over AppKit's
-// behind-window VibrancyHUD material in the Glass style (~75.5% light wash /
-// ~48% dark wash), establishing the window base that the sidebar shows
-// directly. When theme tinting is disabled, a neutral frost wash preserves
-// the same luminance floor without muddying highlights.
-func ShellGlassBackdrop(dark bool, p Palette, tinted bool) ui.Color {
-	if tinted {
-		return p.ShellTint
-	}
-	if dark {
-		return ui.RGBA(14, 15, 18, .48)
-	}
-	return ui.RGBA(252, 252, 254, .755)
+// ShellGlassBackdrop returns the translucent window wash painted over AppKit's
+// behind-window VibrancyHUD material in the Glass style.
+func ShellGlassBackdrop(p Palette) ui.Color {
+	return p.ShellTint
 }
 
-// glassMainSurfaces are the translucent surface steps of the Glass style over
-// the shell's frosted backdrop. Across both light and dark modes the reference app anchors
-// the sidebar on the window base itself (zero extra fill), lifts the active
-// pane one gentle step above it, and steps an inactive split pane softly
-// below it, keeping transmission tightly coupled across regions so desktop
-// wallpapers and fullscreen Split View retain the same calm contrast and
-// theme hue.
-func GlassMainSurfaces(dark bool, p Palette, tinted bool) (sidebar, active, inactive, selected ui.Color) {
+// GlassMainSurfaces returns the translucent surface steps of the Glass style over
+// the shell's frosted backdrop.
+func GlassMainSurfaces(dark bool, p Palette) (sidebar, active, inactive, selected ui.Color) {
 	white := ui.Hex("#ffffff")
 	if dark {
-		activeLift := white
-		if tinted {
-			activeLift = p.Text.Mix(white, .55)
-		}
+		activeLift := p.Text.Mix(white, .55)
 		return ui.Transparent, activeLift.Alpha(.032), ui.RGBA(0, 0, 0, .105), ui.RGBA(255, 255, 255, .02)
 	}
-	activeLift := ui.RGB(254, 254, 255)
-	inactiveShade := ui.Hex("#787a84")
-	if tinted {
-		activeLift = p.Canvas.Mix(white, .65)
-		inactiveShade = p.Text.Mix(p.SurfaceSubtle, .35)
-	}
+	activeLift := p.Canvas.Mix(white, .65)
+	inactiveShade := p.Text.Mix(p.SurfaceSubtle, .35)
 	return ui.Transparent, activeLift.Alpha(.38), inactiveShade.Alpha(.035), ui.RGBA(0, 0, 0, .022)
 }
 
@@ -320,92 +299,6 @@ func SelectionRimWidth(dark bool) float32 {
 		return .75
 	}
 	return .5
-}
-
-// tabBadgeFrameFace is the outer plate of the terminal badge in front of a
-// session row. the reference app builds the badge from two nested plates: this frame holds
-// a lit band at its top edge, then falls into a dark bezel. In light mode the
-// frame is a near-white sheet.
-func tabBadgeFrameFace(dark bool) ui.LinearGradient {
-	if dark {
-		return ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-			{Color: ui.Hex("#4a4b50"), At: 0},
-			{Color: ui.Hex("#4a4b50"), At: .06},
-			{Color: ui.Hex("#26272c"), At: .1},
-			{Color: ui.Hex("#202125"), At: .32},
-			{Color: ui.Hex("#202125"), At: .86},
-			{Color: ui.Hex("#26272b"), At: 1},
-		}}
-	}
-	return ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: ui.Hex("#faf8fd"), At: 0},
-		{Color: ui.Hex("#faf8fd"), At: 1},
-	}}
-}
-
-// tabBadgeFrameRim outlines the outer plate. The dark frame is cut by a dark
-// line along the top, which is what separates the lit band from the row, and
-// takes a faint light line along the bottom. The light frame takes an even
-// hairline.
-func tabBadgeFrameRim(dark bool) ui.LinearGradient {
-	if dark {
-		return ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-			{Color: ui.RGBA(0, 0, 0, .38), At: 0},
-			{Color: ui.RGBA(0, 0, 0, .12), At: .18},
-			{Color: ui.RGBA(0, 0, 0, .12), At: .82},
-			{Color: ui.RGBA(255, 255, 255, .07), At: 1},
-		}}
-	}
-	return ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: ui.RGBA(0, 0, 0, .21), At: 0},
-		{Color: ui.RGBA(0, 0, 0, .21), At: 1},
-	}}
-}
-
-// tabBadgeFace is the inset plate of the badge. the reference app gives it a near-black
-// glossy face in dark mode that catches light along the top edge; in light
-// mode the face is a faintly lavender sheet, a touch deeper than the frame.
-func tabBadgeFace(dark bool) ui.LinearGradient {
-	if dark {
-		return ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-			{Color: ui.Hex("#3d3e43"), At: 0},
-			{Color: ui.Hex("#24252b"), At: .28},
-			{Color: ui.Hex("#15161b"), At: .58},
-			{Color: ui.Hex("#15161b"), At: .88},
-			{Color: ui.Hex("#1a1b20"), At: 1},
-		}}
-	}
-	return ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: ui.Hex("#f6f3fa"), At: 0},
-		{Color: ui.Hex("#f6f3fa"), At: 1},
-	}}
-}
-
-// tabBadgeInnerRim is the bevel between the frame and the inset face. It is
-// the brightest line of the badge in dark mode.
-func tabBadgeInnerRim(dark bool) ui.LinearGradient {
-	if dark {
-		return ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-			{Color: ui.RGBA(255, 255, 255, .18), At: 0},
-			{Color: ui.RGBA(255, 255, 255, .09), At: .22},
-			{Color: ui.RGBA(255, 255, 255, .05), At: .8},
-			{Color: ui.RGBA(255, 255, 255, .10), At: 1},
-		}}
-	}
-	return ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: ui.RGBA(0, 0, 0, .145), At: 0},
-		{Color: ui.RGBA(0, 0, 0, .145), At: 1},
-	}}
-}
-
-// tabLabelColor is the label tone of an unselected tab. the reference app keeps these
-// labels bright in dark mode, where the muted tone reads too faint, and
-// muted in light mode.
-func TabLabelColor(dark bool, p Palette) ui.Color {
-	if dark {
-		return p.Text.Mix(p.Muted, .42)
-	}
-	return p.Muted
 }
 
 // The chrome ladder over the glass material, solved from the reference app's captured

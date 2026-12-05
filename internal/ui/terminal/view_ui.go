@@ -138,22 +138,6 @@ func (ctrl *Controller) RenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m
 
 	root.Children(func() {
 		area := ui.Box(c.Key("term-area-" + meta.BlockID)).Grow(1).MinHeight(0).FillWidth().Clip()
-		if ctrl.ResolvedShellDark(t.Dark) != t.Dark {
-			lightTh, darkTh := ctrl.ResolvedThemes()
-			if ctrl.ResolvedShellDark(t.Dark) {
-				area.Background(darkTh.Background)
-			} else {
-				area.Background(lightTh.Background)
-			}
-		}
-		if ctrl.host.InterfacePrefs().FocusMouse && area.Hovered() && !v.hoverFocused {
-			v.hoverFocused = true
-			v.UnreadBell = false
-			v.PendingFocus = true
-			ctrl.host.FocusBlockOnHover(meta.BlockID)
-		} else if !area.Hovered() {
-			v.hoverFocused = false
-		}
 
 		area.Children(func() {
 			switch {

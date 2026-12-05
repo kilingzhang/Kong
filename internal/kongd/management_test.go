@@ -43,6 +43,8 @@ func (f *fakeTailnet) DiscoverPeers(ctx context.Context) ([]kongproto.Discovered
 	return nil, nil
 }
 func (*fakeTailnet) RefreshAddresses() error { return nil }
+func (*fakeTailnet) RefreshStatusOnce(context.Context) {}
+func (*fakeTailnet) PeerLinkInfo([]string) tailnetPeerLinkInfo { return tailnetPeerLinkInfo{} }
 func (f *fakeTailnet) Authorize(context.Context, string) (kongproto.Principal, error) {
 	if f.denied {
 		return kongproto.Principal{}, errors.New("denied")

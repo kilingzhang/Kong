@@ -916,4 +916,18 @@ func TestCodexRewindSyncsMessageCountAndPrunesSchedulerEvents(t *testing.T) {
 	if len(hyd0.Turns) != 0 || hyd0.Session.MessageCount != 0 {
 		t.Fatalf("expected empty 0 turns and MessageCount=0, got turns=%d msg=%d", len(hyd0.Turns), hyd0.Session.MessageCount)
 	}
+	if len(hyd0.Session.ProviderThreads) != 0 || hyd0.Session.ActiveNativeThreadID() != "" {
+		t.Fatalf("expected stale provider threads cleared after full rewind, got threads=%+v active=%q",
+			hyd0.Session.ProviderThreads, hyd0.Session.ActiveNativeThreadID())
+	}
+	if ps := svc.ActiveProviderSession(sess.ID); ps != nil {
+		t.Fatalf("expected live provider session closed after full rewind, got %+v", ps)
+	}
+	decision := agentsvc.NewProviderSwitchService().Evaluate(hyd0.Session, agentsvc.LiveSessionSnapshot{}, agentsvc.TargetTurnConfig{
+		Profile: sess.UserSelection,
+		Cwd:     repoDir,
+	})
+	if decision.Kind != agentsvc.TransitionReuse || decision.ResumeNativeThreadID != "" {
+		t.Fatalf("expected the next turn to open a fresh thread after full rewind, got %+v", decision)
+	}
 }

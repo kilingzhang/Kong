@@ -256,15 +256,11 @@ final class RemoteSurface: NativeView, Surface {
     func setSurfaceVisible(_ visible: Bool) {
         surfaceVisible = visible
         if !visible {
-            if isPiPActive {
-                resetLocalIMEBuffer(discardMarked: true)
-                releaseAllLocalInputs(notifyHost: false)
-                setPointerLocked(false)
-                setSymbolicHotKeysSuspended(false)
-                syncFastDisplayState()
-            } else {
-                clear()
-            }
+            resetLocalIMEBuffer(discardMarked: true)
+            releaseAllLocalInputs(notifyHost: false)
+            setPointerLocked(false)
+            setSymbolicHotKeysSuspended(false)
+            syncFastDisplayState()
         } else {
             syncFastDisplayState()
             replayLastSampleIfNeeded(forceFlush: false)
@@ -471,6 +467,7 @@ final class RemoteSurface: NativeView, Surface {
         center.addObserver(self, selector: #selector(windowOcclusionDidChange), name: NSWindow.didChangeOcclusionStateNotification, object: window)
         center.addObserver(self, selector: #selector(appDidResignActive), name: NSApplication.didResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(appDidBecomeActive), name: NSApplication.didBecomeActiveNotification, object: nil)
+        syncOcclusionState()
         installKeyMonitor()
         updateTrackingAreas()
         layoutDisplay()
@@ -497,6 +494,7 @@ final class RemoteSurface: NativeView, Surface {
 
     override func viewDidUnhide() {
         super.viewDidUnhide()
+        syncOcclusionState()
         syncFastDisplayState()
         replayLastSampleIfNeeded(forceFlush: true)
     }
@@ -562,6 +560,7 @@ final class RemoteSurface: NativeView, Surface {
     }
 
     @objc private func windowDidBecomeKey() {
+        syncOcclusionState()
         if interaction.controlling && !interaction.chromeBlocking {
             window?.makeFirstResponder(self)
         }
@@ -582,17 +581,25 @@ final class RemoteSurface: NativeView, Surface {
     }
 
     @objc private func appDidBecomeActive() {
+        syncOcclusionState()
+        if let window, window.isKeyWindow, interaction.controlling, !interaction.chromeBlocking {
+            window.makeFirstResponder(self)
+        }
         updateCaptureState()
         updatePointerLock()
     }
 
-    @objc private func windowOcclusionDidChange() {
+    private func syncOcclusionState(forceEmit: Bool = false) {
         guard let window else { return }
         let occluded = !window.occlusionState.contains(.visible)
-        if occluded != lastOccluded {
+        if forceEmit || occluded != lastOccluded {
             lastOccluded = occluded
             emitState(kind: "occlusion", active: occluded)
         }
+    }
+
+    @objc private func windowOcclusionDidChange() {
+        syncOcclusionState()
     }
 
     private func cleanupCaptureAndWindow() {
@@ -602,6 +609,7 @@ final class RemoteSurface: NativeView, Surface {
         }
         NotificationCenter.default.removeObserver(self)
         observedWindow = nil
+        lastOccluded = false
         setPointerLocked(false)
         setSymbolicHotKeysSuspended(false)
     }

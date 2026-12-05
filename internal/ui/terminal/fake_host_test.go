@@ -16,7 +16,6 @@ import (
 type fakeHost struct {
 	desktopPlatform bool
 	material        int
-	ifacePrefs      prefs.InterfacePreferences
 	termPrefs       prefs.TerminalPreferences
 	notifPrefs      prefs.NotificationPreferences
 	activities      []ActivityEvent
@@ -31,7 +30,6 @@ func newFakeHost() *fakeHost {
 	return &fakeHost{
 		desktopPlatform: true,
 		material:        1,
-		ifacePrefs:      d.Interface,
 		termPrefs:       d.Terminal,
 		notifPrefs:      d.Notifications,
 		cwds:            make(map[string]string),
@@ -49,7 +47,6 @@ func (f *fakeHost) BlurFocusedInputs(*ui.Context)           {}
 func (f *fakeHost) Tx(*ui.Context) locales.Messages         { return locales.In("en") }
 func (f *fakeHost) Msg() locales.Messages                   { return locales.In("en") }
 func (f *fakeHost) Material() int                           { return f.material }
-func (f *fakeHost) InterfacePrefs() prefs.InterfacePreferences { return f.ifacePrefs }
 func (f *fakeHost) TerminalPrefs() prefs.TerminalPreferences   { return f.termPrefs }
 func (f *fakeHost) NotificationPrefs() prefs.NotificationPreferences {
 	return f.notifPrefs
@@ -102,7 +99,6 @@ func (f *fakeHost) SetBlockAgentSessionID(string, string)            {}
 func (f *fakeHost) InitBlockDefaultsIfEmpty(string)                  {}
 func (f *fakeHost) ResolveRestartCwd(string) string                  { return "" }
 func (f *fakeHost) IsBlockFocusedAndActive(string) bool              { return false }
-func (f *fakeHost) FocusBlockOnHover(string)                         {}
 func (f *fakeHost) FocusTerminalBySessionID(tid string)              { f.focusedSession = tid }
 func (f *fakeHost) CloseBlock(string) bool                           { return false }
 func (f *fakeHost) CanCloseAnyBlock() bool                           { return false }

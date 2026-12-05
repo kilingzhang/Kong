@@ -163,6 +163,8 @@ func ProjectSessionForWire(sess Session) Session {
 	if len(out.LastError) > wireLastErrorMaxBytes {
 		out.LastError = TruncateWireUTF8Bytes(out.LastError, wireLastErrorMaxBytes)
 	}
+	out.Triage = ProjectTriageForWire(sess.Triage)
+	out.TopPending = ProjectPendingSummaryForWire(sess.TopPending)
 	return out
 }
 
@@ -197,6 +199,7 @@ func ProjectIndexForWire(snap IndexSnapshot) IndexSnapshot {
 			} else {
 				cp.Scripts = nil
 			}
+			cp.ApprovalRules = CloneProjectApprovalRules(p.ApprovalRules)
 			out.Projects[i] = cp
 		}
 	}

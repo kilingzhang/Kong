@@ -60,8 +60,6 @@ type CompactPhoneState struct {
 type NewMobileTaskDraft struct {
 	ProjectID   string
 	Branch      string
-	Engine      string
-	Prompt      string
 	UseWorktree bool
 }
 
@@ -95,15 +93,14 @@ type CompactOffsetsState struct {
 	CompactInspectorLastCount map[string]int
 }
 
-// SidebarDragState tracks interactive desktop sidebar resize drag and auto-resize memory.
+// SidebarDragState tracks interactive desktop sidebar resize drag.
 type SidebarDragState struct {
-	SidebarHandle       ui.Handle
-	SidebarDragBase     float32
-	SidebarStartX       float32
-	SidebarLastPtrX     float32
-	SidebarDragging     bool
-	SidebarTouchDrag    bool
-	SidebarWindowResize int
+	SidebarHandle    ui.Handle
+	SidebarDragBase  float32
+	SidebarStartX    float32
+	SidebarLastPtrX  float32
+	SidebarDragging  bool
+	SidebarTouchDrag bool
 }
 
 // WorkspaceResizeState tracks the active desktop split or sidebar drag-resize session.
@@ -422,7 +419,6 @@ type Host interface {
 	TerminalBlockTitle(tx locales.Messages, blk *kit.UIBlock) string
 	TerminalLiveCwd(blk *kit.UIBlock) string
 	TerminalHasUnreadBell(blockID string) bool
-	TerminalResolvedShellDark(dark bool) bool
 	TerminalClearIcon() kit.IconRef
 	InitTerminalBlockDefaults(dst, src *kit.UIBlock)
 	TerminalMarkPendingFocus(blockID string, userInitiated bool)
@@ -432,7 +428,6 @@ type Host interface {
 	TerminalUpdateAgentSession(blockID, termID, sessionID string)
 	TerminalBlurAllViews(c *ui.Context) bool
 	TerminalBlockCwd(blk *kit.UIBlock) string
-	OpenTerminalTab()
 	TerminalStageInput(blockID, cmd string, autoRun, focus bool)
 
 	ThreadDetailsRenderHeaderActions(c *ui.Context, opts TDHeaderActionsOpts)
@@ -501,14 +496,14 @@ type Host interface {
 	MobileToggleRemoteDesktopPiP(sessionKey string)
 	MobileDisconnectRemoteDesktop(sessionKey string)
 	MobileOpenPairHostEntry()
+	MobileOpenConnectionsMonitor()
 	MobileUserProjects() []agentproto.Project
 	MobileVisibleSessions() []agentproto.Session
 	MobileServerLabel(serverID string) string
 	MobileEngineDisplayLabel(tx locales.Messages, engine string) string
-	MobileAvailableEngines(tx locales.Messages, projectID string) []kit.MobileEngineOption
 	MobileEnsureEnginesForProject(projectID string)
 	MobileOpenSessionInThread(sessionID string)
-	MobileCreateCrossDeviceSession(projectID, branch, engine, prompt string, useWorktree bool) string
+	MobileCreateCrossDeviceSession(projectID, branch string, useWorktree bool) string
 	MobileSideChatsFor(parentSessionID string) []agentproto.Session
 	MobileToggleAppearance(c *ui.Context)
 	MobileRenderUsageTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32)

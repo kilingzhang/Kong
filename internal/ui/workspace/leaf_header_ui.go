@@ -23,8 +23,6 @@ type leafHeaderGeoFlags struct {
 
 type leafHeaderVisFlags struct {
 	fadeContent       bool
-	hovered           bool
-	noHover           bool
 	showHeaderActions bool
 	isCreationPane    bool
 	isSideChatPane    bool
@@ -78,7 +76,7 @@ func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 	wl, win, layer, blk := hc.wl, hc.win, hc.layer, hc.blk
 	isTiled, isTopLeft, isTopRight := hc.geo.isTiled, hc.geo.isTopLeft, hc.geo.isTopRight
 	isTopRow, isSingleInLayer, isActivePane := hc.geo.isTopRow, hc.geo.isSingleInLayer, hc.geo.isActivePane
-	fadeContent, hovered, noHover := hc.vis.fadeContent, hc.vis.hovered, hc.vis.noHover
+	fadeContent := hc.vis.fadeContent
 	showHeaderActions, isCreationPane, isSideChatPane := hc.vis.showHeaderActions, hc.vis.isCreationPane, hc.vis.isSideChatPane
 	companionSess := hc.companionSess
 	h, shown, availW, leafW := hc.h, hc.shown, hc.availW, hc.leafW
@@ -117,7 +115,7 @@ func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 		right = max(right, float32(bar.Right)+8)
 	}
 	hdrHeight := m.PaneHeaderHeight
-	if isTiled && isTopRow && (w.NavA.CompactWorkspace || w.host.InterfacePrefs().Layout != 0) {
+	if isTiled && isTopRow {
 		hdrHeight = max(h, m.PaneHeaderHeight)
 	}
 	creationW := leafW
@@ -144,18 +142,11 @@ func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 		isRegularAgentChat:    isRegularAgentChat,
 		wsPopoverOpen:         wsPopoverOpen,
 	}
-	headerVisible := isSideChatPane || isCreationPane || wsPopoverOpen || w.host.InterfacePrefs().HeaderBehavior == "Always show" || (w.host.InterfacePrefs().HeaderBehavior == "Show on hover" && (noHover || hovered || (func() bool { _, _, _, _, pop := w.host.ChatPaneUIState(blk.ID); return pop != nil && *pop }())))
-	if !headerVisible {
-		if isTiled {
-			ui.Box(c).Height(10).Shrink(0).DragWindow()
-		}
-		return
-	}
 
 	hdrIconColor := p.Muted
 	hdrTextColor := p.Text
 	headerActionTone := p.Muted
-	if w.host.Material() == 0 && w.host.InterfacePrefs().GlassPanes {
+	if w.host.Material() == 0 {
 		hdrIconColor = p.Text
 		hdrTextColor = p.Text
 		headerActionTone = p.Text.Alpha(kit.ChromeFaintAlpha)
@@ -273,17 +264,12 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 	blk := hc.blk
 	leafW, creationW := hc.leafW, hc.creationW
 	hdrIconColor, hdrTextColor := hc.hdrIconColor, hc.hdrTextColor
-	isActivePane := hc.geo.isActivePane
 	showHeaderActions, isCreationPane := hc.vis.showHeaderActions, hc.vis.isCreationPane
 	ui.Row(c.Key("leaf-hdr-title-" + blk.ID)).Grow(1).Shrink(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Clip().Children(func() {
 		if blk.Kind == kit.BlockKindTerminal {
 			unreadBell := w.host.TerminalHasUnreadBell(blk.ID)
-			termIconColor := hdrIconColor
-			if w.host.InterfacePrefs().TabColor == "Always" || (w.host.InterfacePrefs().TabColor == "When active" && isActivePane && c.WindowActive()) {
-				termIconColor = p.Accent
-			}
 			ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
-				kit.TerminalIcon.StandardView(c, termIconColor)
+				kit.TerminalIcon.StandardView(c, hdrIconColor)
 			})
 			ui.Text(c, w.host.TerminalBlockTitle(tx, blk)).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			liveCwd := w.host.TerminalLiveCwd(blk)

@@ -138,35 +138,40 @@ func (t *frameTelemetry) recordFrame(byteCount int, decodeDurationMs float64, pt
 
 	t.advanceBucketsLocked(now)
 	if !t.lastFrameAt.IsZero() {
-		wallGapMs := now.Sub(t.lastFrameAt).Seconds() * 1000.0
-		expectedMs := 33.3
-		if t.shownFPS > 10 {
-			fps := t.shownFPS
-			if fps < 24.0 {
-				fps = 24.0
+		if t.hasLastPTS && ptsMicros > 0 && ptsMicros <= t.lastPTSUs {
+			// Non-monotonic PTS (stream switch or 32-bit RTP wrap):
+			// realign gap baseline instead of counting a false stutter.
+		} else {
+			wallGapMs := now.Sub(t.lastFrameAt).Seconds() * 1000.0
+			expectedMs := 33.3
+			if t.shownFPS > 10 {
+				fps := t.shownFPS
+				if fps < 24.0 {
+					fps = 24.0
+				}
+				expectedMs = 1000.0 / fps
 			}
-			expectedMs = 1000.0 / fps
-		}
-		if t.hasLastPTS && ptsMicros > t.lastPTSUs {
-			ptsGapMs := float64(ptsMicros-t.lastPTSUs) / 1000.0
-			if ptsGapMs > 0 && ptsGapMs < 5000.0 && ptsGapMs > expectedMs {
-				expectedMs = ptsGapMs
+			if t.hasLastPTS && ptsMicros > t.lastPTSUs {
+				ptsGapMs := float64(ptsMicros-t.lastPTSUs) / 1000.0
+				if ptsGapMs > 0 && ptsGapMs < 5000.0 && ptsGapMs > expectedMs {
+					expectedMs = ptsGapMs
+				}
 			}
-		}
-		if wallGapMs < 2000.0 {
-			lateness := wallGapMs - expectedMs
-			if lateness < 0 {
-				lateness = 0
-			}
-			if lateness >= telemetryStutterThreshMs {
-				t.stutters++
-			}
-			idx := len(t.buckets) - 1
-			if lateness > t.buckets[idx] {
-				if lateness > telemetryMaxTimelineBarMs {
-					t.buckets[idx] = telemetryMaxTimelineBarMs
-				} else {
-					t.buckets[idx] = lateness
+			if wallGapMs < 2000.0 {
+				lateness := wallGapMs - expectedMs
+				if lateness < 0 {
+					lateness = 0
+				}
+				if lateness >= telemetryStutterThreshMs {
+					t.stutters++
+				}
+				idx := len(t.buckets) - 1
+				if lateness > t.buckets[idx] {
+					if lateness > telemetryMaxTimelineBarMs {
+						t.buckets[idx] = telemetryMaxTimelineBarMs
+					} else {
+						t.buckets[idx] = lateness
+					}
 				}
 			}
 		}
@@ -181,6 +186,14 @@ func (t *frameTelemetry) recordFrame(byteCount int, decodeDurationMs float64, pt
 func (t *frameTelemetry) recordDrop() {
 	t.mu.Lock()
 	t.dropped++
+	t.mu.Unlock()
+}
+
+func (t *frameTelemetry) resetGap() {
+	t.mu.Lock()
+	t.lastFrameAt = time.Time{}
+	t.lastPTSUs = 0
+	t.hasLastPTS = false
 	t.mu.Unlock()
 }
 

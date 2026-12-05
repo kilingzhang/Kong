@@ -57,6 +57,8 @@ func CloneSession(s Session) Session {
 	s.Schedulers = s.Schedulers.Clone()
 	s.ResourceProtection = s.ResourceProtection.Clone()
 	s.TurnStall = CloneSessionStallState(s.TurnStall)
+	s.Triage = CloneSessionTriageState(s.Triage)
+	s.TopPending = ClonePendingRequestSummary(s.TopPending)
 	if s.PendingHandoff != nil {
 		cp := *s.PendingHandoff
 		s.PendingHandoff = &cp

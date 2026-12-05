@@ -35,7 +35,6 @@ type Theme struct {
 type Font struct {
 	Family                      string
 	Size, LineHeight, CellWidth float32
-	Thicken                     bool
 }
 
 // SearchStatus summarizes in-terminal search results on mobile.
@@ -510,7 +509,7 @@ func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView
 	term := v.Term
 	term.touch.ensureDefaults()
 	tx := ctrl.host.Tx(c)
-	th := ctrl.appTheme(ctrl.ResolvedShellDark(c.Theme().Dark))
+	th := ctrl.appTheme(c.Theme().Dark)
 	font := ctrl.fontFromPrefs()
 	if font.Family == "" {
 		font.Family = "monospace"

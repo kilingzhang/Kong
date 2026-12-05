@@ -28,31 +28,34 @@ import (
 )
 
 type fakeHost struct {
-	desktop         bool
-	phone           bool
-	lang            string
-	stateDir        string
-	clientLabel     string
-	maxFPS          int
-	hosts           []kongproto.HostRecord
-	conns           map[string]HostConnInfo
-	ingress         IngressHostSnapshot
-	enrichment      HostEnrichmentSnapshot
-	blockServers    map[string]string
-	quickInputs     []QuickInput
-	nextQuickSeq    int
-	hiddenToolbar   map[string]bool
-	viewportW       float32
-	viewportH       float32
-	anchorBlockID   string
-	embeddedRPID    string
-	embeddedSurfID  string
-	embeddedVisible bool
-	embeddedFocused bool
+	desktop               bool
+	phone                 bool
+	lang                  string
+	stateDir              string
+	clientLabel           string
+	maxFPS                int
+	hosts                 []kongproto.HostRecord
+	conns                 map[string]HostConnInfo
+	ingress               IngressHostSnapshot
+	enrichment            HostEnrichmentSnapshot
+	blockServers          map[string]string
+	quickInputs           []QuickInput
+	nextQuickSeq          int
+	hiddenToolbar         map[string]bool
+	viewportW             float32
+	viewportH             float32
+	anchorBlockID         string
+	embeddedRPID          string
+	embeddedSurfID        string
+	embeddedVisible       bool
+	embeddedFocused       bool
 	openSettingsCat       string
 	persisted             []kongproto.HostRecord
+	savedPrefs            []kongproto.HostRecord
+	appleSecrets          map[string]string
 	hubUpdates            atomic.Int32
 	closeWindowAction     string
+	appQuitting           bool
 	keepBackgroundFullFPS bool
 	autoPiPOnMinimize     bool
 	toasts                []string
@@ -105,6 +108,45 @@ func (h *fakeHost) HostEnrichmentSnapshot() HostEnrichmentSnapshot { return h.en
 func (h *fakeHost) PersistPairedHost(rec kongproto.HostRecord) {
 	h.persisted = append(h.persisted, rec)
 }
+func (h *fakeHost) AppleSharePassword(hostKey string) string {
+	if h.appleSecrets == nil {
+		return ""
+	}
+	return h.appleSecrets[strings.ToLower(strings.TrimSpace(hostKey))]
+}
+func (h *fakeHost) SaveAppleSharePassword(hostKey, password string) error {
+	if h.appleSecrets == nil {
+		h.appleSecrets = make(map[string]string)
+	}
+	k := strings.ToLower(strings.TrimSpace(hostKey))
+	if k != "" && password != "" {
+		h.appleSecrets[k] = password
+	}
+	return nil
+}
+func (h *fakeHost) DeleteAppleSharePassword(hostKey string) error {
+	if h.appleSecrets != nil {
+		delete(h.appleSecrets, strings.ToLower(strings.TrimSpace(hostKey)))
+	}
+	return nil
+}
+func (h *fakeHost) SaveHostRemoteDesktopPrefs(rec kongproto.HostRecord) {
+	h.savedPrefs = append(h.savedPrefs, rec)
+	for i := range h.hosts {
+		if (rec.ID != "" && strings.EqualFold(h.hosts[i].ID, rec.ID)) ||
+			(rec.HostID != "" && strings.EqualFold(h.hosts[i].HostID, rec.HostID)) {
+			if rec.RemoteDesktopMode != "" {
+				h.hosts[i].RemoteDesktopMode = rec.RemoteDesktopMode
+			}
+			if rec.AppleShareAddr != "" {
+				h.hosts[i].AppleShareAddr = rec.AppleShareAddr
+			}
+			if rec.AppleShareUser != "" {
+				h.hosts[i].AppleShareUser = rec.AppleShareUser
+			}
+		}
+	}
+}
 func (h *fakeHost) IsDesktopPlatform() bool { return h.desktop }
 func (h *fakeHost) PhoneWorkspace() bool    { return h.phone }
 
@@ -136,20 +178,21 @@ func (h *fakeHost) RunHubUIUpdate(fn func()) {
 		fn()
 	}
 }
-func (h *fakeHost) DeferInvalidate() bool                  { return false }
-func (h *fakeHost) InvalidateAllWindows()                  {}
-func (h *fakeHost) BlurFocusedInputs(*ui.Context)          {}
-func (h *fakeHost) MarkVisibleActiveSessionRead()          {}
-func (h *fakeHost) OpenSettingsCategory(id string)         { h.openSettingsCat = id }
-func (h *fakeHost) CloseInWindowSettings()                 {}
-func (h *fakeHost) MainWindow() *mygo.Window               { return nil }
-func (h *fakeHost) DedicatedWindow() *mygo.Window          { return nil }
-func (h *fakeHost) SettingsWindow() *mygo.Window           { return nil }
-func (h *fakeHost) OpenDedicatedWindow(string) bool        { return false }
-func (h *fakeHost) CloseDedicatedWindow()                  {}
-func (h *fakeHost) ToggleDedicatedFullScreen()             {}
-func (h *fakeHost) IsDedicatedFullScreen() bool            { return false }
-func (h *fakeHost) ResizeDedicatedWindowToAspect(int, int) {}
+func (h *fakeHost) DeferInvalidate() bool                           { return false }
+func (h *fakeHost) InvalidateAllWindows()                           {}
+func (h *fakeHost) BlurFocusedInputs(*ui.Context)                   {}
+func (h *fakeHost) MarkVisibleActiveSessionRead()                   {}
+func (h *fakeHost) OpenSettingsCategory(id string)                  { h.openSettingsCat = id }
+func (h *fakeHost) CloseInWindowSettings()                          {}
+func (h *fakeHost) MainWindow() *mygo.Window                        { return nil }
+func (h *fakeHost) DedicatedWindow() *mygo.Window                   { return nil }
+func (h *fakeHost) SettingsWindow() *mygo.Window                    { return nil }
+func (h *fakeHost) OpenDedicatedWindow(string) bool                 { return false }
+func (h *fakeHost) CloseDedicatedWindow()                           {}
+func (h *fakeHost) ToggleDedicatedFullScreen()                      {}
+func (h *fakeHost) IsDedicatedFullScreen() bool                     { return false }
+func (h *fakeHost) ResizeDedicatedWindowToAspect(int, int)          {}
+func (h *fakeHost) RecordDiagnostic(string, string, map[string]any) {}
 
 func (h *fakeHost) BindAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, cfg AdaptiveDialogConfig) (bool, float32, bool) {
 	w, winH := c.Size()
@@ -226,10 +269,11 @@ func (h *fakeHost) ToggleToolbarItemHidden(id string)  { h.hiddenToolbar[id] = !
 func (h *fakeHost) QueueToast(_ string, title, body string) {
 	h.toasts = append(h.toasts, title+"|"+body)
 }
-func (h *fakeHost) CloseWindowAction() string          { return h.closeWindowAction }
-func (h *fakeHost) KeepBackgroundFullFPS() bool        { return h.keepBackgroundFullFPS }
-func (h *fakeHost) SetKeepBackgroundFullFPS(v bool)    { h.keepBackgroundFullFPS = v }
-func (h *fakeHost) AutoPiPOnMinimize() bool            { return h.autoPiPOnMinimize }
+func (h *fakeHost) CloseWindowAction() string       { return h.closeWindowAction }
+func (h *fakeHost) AppQuitting() bool               { return h.appQuitting }
+func (h *fakeHost) KeepBackgroundFullFPS() bool     { return h.keepBackgroundFullFPS }
+func (h *fakeHost) SetKeepBackgroundFullFPS(v bool) { h.keepBackgroundFullFPS = v }
+func (h *fakeHost) AutoPiPOnMinimize() bool         { return h.autoPiPOnMinimize }
 func (h *fakeHost) ActiveSessionReplyNotice(locales.Messages) (string, string, bool) {
 	return h.replyNoticeLabel, h.replyNoticeSessionID, h.replyNoticeLabel != ""
 }

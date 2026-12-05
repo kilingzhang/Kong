@@ -54,6 +54,18 @@ func TestMain(m *testing.M) {
 	// Every endpoint on one desktop shares the graphical-session control
 	// lock. Tests run many isolated StateDirs, so give the whole test process
 	// its own lock directory instead of contending with the daily Kong.
+	for _, key := range []string{
+		"KONG_SERVER_SOCK",
+		"KONG_SERVER",
+		"ANTHROPIC_AUTH_TOKEN",
+		"ANTHROPIC_BASE_URL",
+		"CLAUDE_CODE_MODEL_CATALOG",
+	} {
+		_ = os.Unsetenv(key)
+	}
+	if os.Getenv("KONG_TEST_SPAWN_HELPER") != "1" {
+		_ = os.Unsetenv("KONG_STATE_DIR")
+	}
 	if strings.TrimSpace(os.Getenv(EnvRemoteHostLockDir)) == "" {
 		lockDir, err := os.MkdirTemp("", "kong-remotehost-lock-test-")
 		if err == nil {

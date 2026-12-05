@@ -226,10 +226,11 @@ func (s *Service) resolveTurnHandoffAndMCP(
 	isSlashCmd := isNativeSlashCommandPrompt(prompt)
 	switchAtMs := time.Now().UnixMilli()
 	switchNoticeStrategy := ""
+	hasConversation := sess.HasConversationHistory()
 	emitProviderSwitchNotice := !isScheduledOverride &&
 		decision.Kind == TransitionCreateWithHandoff &&
 		prevEngine != targetEngine &&
-		(sess.MessageCount > 0 || len(sess.ProviderThreads) > 0)
+		hasConversation
 
 	// Pin session_read exposure per native thread at thread creation time so resuming an
 	// existing thread (in Orchestration mode or manual A -> B -> A switching) never mutates its
@@ -240,7 +241,7 @@ func (s *Service) resolveTurnHandoffAndMCP(
 			if existingBinding, ok := sess.NativeThreadIDForInstance(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID); ok {
 				targetNeedsThreadRead = existingBinding.ThreadReadToolAttached
 			}
-		} else if !isScheduledOverride && decision.Kind == TransitionCreateWithHandoff && (sess.MessageCount > 0 || len(sess.ProviderThreads) > 0) {
+		} else if !isScheduledOverride && decision.Kind == TransitionCreateWithHandoff && hasConversation {
 			targetNeedsThreadRead = true
 		}
 	}
@@ -250,7 +251,11 @@ func (s *Service) resolveTurnHandoffAndMCP(
 
 	handoff := opts.Handoff
 	if decision.Kind == TransitionCreateWithHandoff {
-		if handoff == nil {
+		switch {
+		case handoff == nil && !hasConversation:
+			// The first turn was rewound, so there is nothing to carry. Open the newly
+			// selected agent as a fresh session without a synthetic context handoff.
+		case handoff == nil:
 			if isSlashCmd {
 				// Native slash commands (e.g. /compact, /clear) must open the provider prompt
 				// unprefixed; defer cross-engine context handoff to the next regular message.
@@ -277,7 +282,7 @@ func (s *Service) resolveTurnHandoffAndMCP(
 				handoff = &hb
 				switchNoticeStrategy = strat
 			}
-		} else {
+		default:
 			switchNoticeStrategy = firstNonEmptyString(handoff.Kind, "user_switch")
 		}
 	} else if !isSlashCmd && handoff == nil && sess.PendingHandoff != nil && agentproto.NormalizeEngine(sess.PendingHandoff.ToEngine) == targetEngine {

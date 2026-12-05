@@ -779,6 +779,8 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 			ActiveRoute:          p.activeRoute,
 			ActiveEndpoint:       p.activeEndpoint,
 			IrohPathKind:         p.irohPathKind,
+			TailscaleRelay:       p.tailscaleRelay,
+			TailscaleDirectAddr:  p.tailscaleDirectAddr,
 			RTTMs:                p.rttMs,
 			DisconnectCount:      p.disconnectCount,
 			LastDisconnectReason: p.lastDisconnectReason,

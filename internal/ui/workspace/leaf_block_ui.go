@@ -58,27 +58,12 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 		if bg.A > 0 {
 			leaf.Background(bg)
 		}
-		switch {
-		case w.host.InterfacePrefs().HighlightActive && c.WindowActive() && focused:
-			leaf.Border(1.5, p.Accent)
-		case w.host.InterfacePrefs().HighlightActive:
-			leaf.Border(1.5, p.Border)
-		}
 	} else {
 		leaf.Clip()
 	}
 
 	hovered := leaf.Hovered()
 	noHover := kit.EffectiveNoHover(c)
-	if w.host.InterfacePrefs().FocusMouse && hovered && c.WindowActive() && isTiled && win.FocusedBlockID != blk.ID {
-		win.FocusedBlockID = blk.ID
-		focused = true
-		isActivePane = true
-		bg, fadeContent = w.PaneSurfaceStyle(t, p, isSingleInLayer, isActivePane)
-		if blk.Kind == kit.BlockKindTerminal {
-			w.host.TerminalMarkPendingFocus(blk.ID, true)
-		}
-	}
 	showHeaderActions := (c.WindowActive() && focused) || hovered || noHover || (w.UseTouchUI(c) && isActivePane)
 
 	leaf.Children(func() {
@@ -117,7 +102,7 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 					isTopRow: isTopRow, isSingleInLayer: isSingleInLayer, isActivePane: isActivePane,
 				},
 				vis: leafHeaderVisFlags{
-					fadeContent: fadeContent, hovered: hovered, noHover: noHover,
+					fadeContent:       fadeContent,
 					showHeaderActions: showHeaderActions, isCreationPane: isCreationPane, isSideChatPane: isSideChatPane,
 				},
 			})
@@ -148,7 +133,7 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 			w.host.GitPanelRenderBlock(c, t, p, m, blk.ID, fadeContent, contentPaneW)
 		case kit.BlockKindRightPanel:
 			rpHdrH := w.TouchControlSize(c, m.PaneHeaderHeight)
-			if isTiled && isTopRow && (w.NavA.CompactWorkspace || w.host.InterfacePrefs().Layout != 0) {
+			if isTiled && isTopRow {
 				rpHdrH = max(rpHdrH, h)
 			}
 			w.RenderRightPanelBlock(c, blk, RightPanelBlockOpts{
@@ -167,7 +152,7 @@ func (w *Controller) EstimatedCanvasWidth(c *ui.Context) float32 {
 	if winW <= 0 {
 		return 900
 	}
-	if w.host.InterfacePrefs().Layout != 0 && !w.host.Collapsed() && w.host.InterfacePrefs().ToolbarBehavior != "Hidden" {
+	if !w.host.Collapsed() {
 		sideW := max(float32(0), w.EffectiveSidebarWidth(winW))
 		return max(320, winW-sideW)
 	}

@@ -571,6 +571,13 @@ func (h *workspaceHost) MobileOpenPairHostEntry() {
 	h.a.openSettings()
 }
 
+func (h *workspaceHost) MobileOpenConnectionsMonitor() {
+	if h == nil || h.a == nil {
+		return
+	}
+	h.a.subsystems.devices.OpenConnectionsMonitor("")
+}
+
 func (h *workspaceHost) MobileUserProjects() []agentproto.Project {
 	if h == nil || h.a == nil {
 		return nil
@@ -599,42 +606,6 @@ func (h *workspaceHost) MobileEngineDisplayLabel(tx locales.Messages, engine str
 	return h.a.settingsCtrl().EngineDisplayLabel(tx, engine)
 }
 
-func (h *workspaceHost) MobileAvailableEngines(tx locales.Messages, projectID string) []kit.MobileEngineOption {
-	if h == nil || h.a == nil {
-		return nil
-	}
-	sid := localServerID
-	if strings.TrimSpace(projectID) != "" {
-		sid, _ = kit.SplitServerEntityID(projectID)
-	}
-	sc := h.a.settingsCtrl()
-	candidates := []string{
-		agentproto.EngineCodex,
-		agentproto.EngineClaude,
-		agentproto.EngineAntigravity,
-		agentproto.EngineOpenCode,
-		agentproto.EngineCursor,
-		agentproto.EnginePi,
-		agentproto.EngineKimi,
-	}
-	out := make([]kit.MobileEngineOption, 0, len(candidates))
-	for _, drv := range candidates {
-		installed, known := sc.EngineInstalledStatusForServer(sid, drv)
-		if !installed && known && drv != agentproto.EngineCodex {
-			continue
-		}
-		if !installed && !known && drv != agentproto.EngineCodex && drv != agentproto.EngineClaude {
-			continue
-		}
-		out = append(out, kit.MobileEngineOption{
-			ID:        drv,
-			Label:     sc.EngineDisplayLabel(tx, drv),
-			Installed: installed,
-		})
-	}
-	return out
-}
-
 func (h *workspaceHost) MobileEnsureEnginesForProject(projectID string) {
 	if h == nil || h.a == nil {
 		return
@@ -653,7 +624,7 @@ func (h *workspaceHost) MobileOpenSessionInThread(sessionID string) {
 	h.a.chatCtrl().BindWorkspaceSession(sessionID, "")
 }
 
-func (h *workspaceHost) MobileCreateCrossDeviceSession(projectID, branch, engine, prompt string, useWorktree bool) string {
+func (h *workspaceHost) MobileCreateCrossDeviceSession(projectID, branch string, useWorktree bool) string {
 	if h == nil || h.a == nil {
 		return ""
 	}
@@ -687,9 +658,6 @@ func (h *workspaceHost) MobileCreateCrossDeviceSession(projectID, branch, engine
 	}
 	if targetID != "" {
 		pv := chatCtrl.State.EnsurePaneView(targetID)
-		if strings.TrimSpace(engine) != "" {
-			pv.PickerUI.EngineOverride = strings.TrimSpace(engine)
-		}
 		if useWorktree {
 			pv.WtPicker.Mode = agentproto.WorkspaceStrategyWorktree
 			if strings.TrimSpace(branch) != "" {
@@ -697,9 +665,6 @@ func (h *workspaceHost) MobileCreateCrossDeviceSession(projectID, branch, engine
 			}
 		} else {
 			pv.WtPicker.Mode = agentproto.WorkspaceStrategyLocal
-		}
-		if trimmed := strings.TrimSpace(prompt); trimmed != "" {
-			chatCtrl.AgentSubmitPrompt(targetID, trimmed, false)
 		}
 	}
 	wsCtrl.EnterPhoneThreadView()

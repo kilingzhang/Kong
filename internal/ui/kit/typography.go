@@ -80,27 +80,18 @@ func ResolvedUIZoom(uiScale float64) float32 {
 	return float32(max(80.0, min(150.0, uiScale))) / 100
 }
 
-// ContentMaxWidthSetting resolves numeric or preset content width aligned to stepContentMaxWidth.
-func ContentMaxWidthSetting(maxW float64, widthPreset string) float64 {
+// ContentMaxWidthSetting resolves numeric content width aligned to StepContentMaxWidth.
+func ContentMaxWidthSetting(maxW float64) float64 {
 	v := maxW
 	if v <= 0 {
-		switch strings.TrimSpace(widthPreset) {
-		case "Standard":
-			v = 740
-		case "Wide":
-			v = 1040
-		case "Full":
-			v = MaxContentMaxWidth
-		default:
-			v = DefaultContentMaxWidth
-		}
+		v = DefaultContentMaxWidth
 	}
 	return max(MinContentMaxWidth, min(MaxContentMaxWidth, math.Round(v/StepContentMaxWidth)*StepContentMaxWidth))
 }
 
 // ContentWidthDisplay formats content width for settings controls.
-func ContentWidthDisplay(tx locales.Messages, maxW float64, widthPreset string) string {
-	w := ContentMaxWidthSetting(maxW, widthPreset)
+func ContentWidthDisplay(tx locales.Messages, maxW float64) string {
+	w := ContentMaxWidthSetting(maxW)
 	if w >= MaxContentMaxWidth {
 		return tx.ContentWidthFull()
 	}
@@ -108,8 +99,8 @@ func ContentWidthDisplay(tx locales.Messages, maxW float64, widthPreset string) 
 }
 
 // AgentChatColumnMaxWidth returns the reading column max width inside a chat pane.
-func AgentChatColumnMaxWidth(maxW float64, widthPreset string) float32 {
-	w := ContentMaxWidthSetting(maxW, widthPreset)
+func AgentChatColumnMaxWidth(maxW float64) float32 {
+	w := ContentMaxWidthSetting(maxW)
 	if w >= MaxContentMaxWidth {
 		return 4096
 	}
@@ -117,8 +108,8 @@ func AgentChatColumnMaxWidth(maxW float64, widthPreset string) float32 {
 }
 
 // AgentNewSessionMaxWidth returns the centered empty-session card max width.
-func AgentNewSessionMaxWidth(maxW float64, widthPreset string, paneW float32) float32 {
-	w := ContentMaxWidthSetting(maxW, widthPreset)
+func AgentNewSessionMaxWidth(maxW float64, paneW float32) float32 {
+	w := ContentMaxWidthSetting(maxW)
 	if w >= MaxContentMaxWidth {
 		if paneW > 0 {
 			return min(1200, max(860, paneW*0.82))
@@ -129,8 +120,8 @@ func AgentNewSessionMaxWidth(maxW float64, widthPreset string, paneW float32) fl
 }
 
 // AgentUserBubbleMaxWidth returns the max width for user message bubbles in a chat pane.
-func AgentUserBubbleMaxWidth(maxW float64, widthPreset string, paneW float32) float32 {
-	colW := AgentChatColumnMaxWidth(maxW, widthPreset)
+func AgentUserBubbleMaxWidth(maxW float64, paneW float32) float32 {
+	colW := AgentChatColumnMaxWidth(maxW)
 	if colW >= 4000 {
 		if paneW > 0 {
 			colW = max(840, paneW-36)

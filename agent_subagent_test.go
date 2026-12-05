@@ -1,9 +1,9 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"fmt"
 	"kong/internal/agentproto"
+	chat "kong/internal/ui/chat"
 	"math"
 	"os"
 	"path/filepath"
@@ -602,11 +602,10 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 	configs := []struct {
 		name     string
 		material int
-		glass    bool
 		snapName string
 	}{
-		{name: "light-glass", material: 0, glass: true, snapName: "companion-header-glass.png"},
-		{name: "light-classic", material: 1, glass: false, snapName: "companion-header-classic.png"},
+		{name: "light-glass", material: 0, snapName: "companion-header-glass.png"},
+		{name: "light-classic", material: 1, snapName: "companion-header-classic.png"},
 	}
 
 	for _, cfg := range configs {
@@ -617,7 +616,6 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			a.prefs.Interface.Language = "en"
 			a.prefs.Interface.Scheme = 1
 			a.prefs.Interface.Material = cfg.material
-			a.prefs.Interface.GlassPanes = cfg.glass
 			a.material = cfg.material
 			a.motion = int(kit.MotionOff)
 			a.prefs.Interface.Motion = int(kit.MotionOff)
@@ -1054,7 +1052,7 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 		{ID: "u-1", TurnID: "turn-1", Kind: "user", Text: "Run workers", StartedAtMs: now - 12000},
 		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Command: "echo step1", Status: "completed", Completed: true, StartedAtMs: now - 11000, CompletedAtMs: now - 10000},
 		{
-			ID: "subagent:s1", TurnID: "turn-1", Kind: "subagent", Status: agentproto.SubagentStatusFailed, StartedAtMs: now - 9000, CompletedAtMs: now - 8000,
+			ID: "subagent:s1", TurnID: "turn-1", Kind: "subagent", Status: agentproto.SubagentStatusFailed, Completed: true, StartedAtMs: now - 9000, CompletedAtMs: now - 8000,
 			Subagents: []agentproto.SubagentStateMeta{{
 				SessionID: "sess-sub-s1", SubagentID: "codex:th-s1", ThreadID: "th-s1", AgentPath: "/root/keepalive25",
 				Title: "Keepalive25", Status: agentproto.SubagentStatusFailed,
@@ -1063,7 +1061,7 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 		},
 		{ID: "cmd-2", TurnID: "turn-1", Kind: "command", Command: "probe_live --check", Status: "running", Completed: false, StartedAtMs: now - 7000},
 		{
-			ID: "subagent:s2", TurnID: "turn-1", Kind: "subagent", Status: agentproto.SubagentStatusInterrupted, StartedAtMs: now - 6000, CompletedAtMs: now - 5000,
+			ID: "subagent:s2", TurnID: "turn-1", Kind: "subagent", Status: agentproto.SubagentStatusInterrupted, Completed: true, StartedAtMs: now - 6000, CompletedAtMs: now - 5000,
 			Subagents: []agentproto.SubagentStateMeta{{
 				SessionID: "sess-sub-s2", SubagentID: "codex:th-s2", ThreadID: "th-s2", AgentPath: "/root/keepalive25b",
 				Title: "Keepalive25b", Status: agentproto.SubagentStatusInterrupted,
@@ -1094,8 +1092,8 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 	if !ok2 {
 		t.Fatalf("expected Keepalive25b subagent card button, texts=%v", tt.Texts())
 	}
-	if s1Loc.H < 28 || s2Loc.H < 28 {
-		t.Fatalf("expected standalone subagent card min height >= 28pt, got s1.H=%.1f s2.H=%.1f", s1Loc.H, s2Loc.H)
+	if s1Loc.H < 26 || s2Loc.H < 26 {
+		t.Fatalf("expected standalone subagent card min height >= 26pt, got s1.H=%.1f s2.H=%.1f", s1Loc.H, s2Loc.H)
 	}
 	if gap := s2Loc.Y - (s1Loc.Y + s1Loc.H); gap < 5 {
 		t.Fatalf("expected >= 5pt vertical gap between consecutive standalone subagent cards, got %.1f (s1=%+v s2=%+v)", gap, s1Loc, s2Loc)

@@ -41,48 +41,31 @@ func AgentSidebarTextTones(t *ui.Theme, p Palette) AgentSidebarTones {
 }
 
 // SplitDividerColor returns the 1pt boundary line between split panes.
-func SplitDividerColor(material int, glassPanes, tint, dark bool, p Palette) ui.Color {
-	if material == 0 && glassPanes {
+func SplitDividerColor(material int, dark bool, p Palette) ui.Color {
+	if material == 0 {
 		if dark {
-			if tint {
-				return p.Text.Alpha(.14)
-			}
-			return ui.RGBA(255, 255, 255, .14)
+			return p.Text.Alpha(.14)
 		}
-		if tint {
-			return p.Text.Alpha(.055)
-		}
-		return ui.RGBA(0, 0, 0, .048)
+		return p.Text.Alpha(.055)
 	}
 	return p.BorderStrong
 }
 
 // SidebarEdgeColor returns the hairline color and width between sidebar and workspace canvas.
-func SidebarEdgeColor(material int, tint, dark bool, p Palette) (ui.Color, float32) {
+func SidebarEdgeColor(material int, dark bool, p Palette) (ui.Color, float32) {
 	if material == 0 {
 		if dark {
-			if tint {
-				return p.Text.Alpha(.12), 1
-			}
-			return ui.RGBA(255, 255, 255, .10), 1
+			return p.Text.Alpha(.12), 1
 		}
-		if tint {
-			return p.Text.Alpha(.085), 1
-		}
-		return ui.RGBA(0, 0, 0, .085), 1
+		return p.Text.Alpha(.085), 1
 	}
 	return p.Border, 1
 }
 
 // MainSurfaces selects the sidebar and pane background ladder for the active material style.
-func MainSurfaces(material int, desktop, glassPanes, tint bool, t *ui.Theme, p Palette) (sidebar, active, inactive, selected ui.Color) {
+func MainSurfaces(material int, desktop bool, t *ui.Theme, p Palette) (sidebar, active, inactive, selected ui.Color) {
 	if material == 0 && desktop {
-		gSide, gActive, gInactive, gSelected := GlassMainSurfaces(t.Dark, p, tint)
-		if glassPanes {
-			return gSide, gActive, gInactive, gSelected
-		}
-		_, cActive, cInactive, _ := AppMainSurfaces(t.Dark, p)
-		return gSide, cActive, cInactive, gSelected
+		return GlassMainSurfaces(t.Dark, p)
 	}
 	return AppMainSurfaces(t.Dark, p)
 }

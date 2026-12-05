@@ -106,6 +106,8 @@ type RemoteConnInfo struct {
 	ActiveEndpoint       string
 	TransportKind        string
 	IrohPathKind         string
+	TailscaleRelay       string
+	TailscaleDirectAddr  string
 	RTTMs                int64
 	PingErr              string
 	Presence             PresenceView
@@ -303,6 +305,8 @@ type Host interface {
 	AddRemoteProjectAndOpen(serverID, remotePath string)
 	NodeConfigFor(serverID string) (kongproto.NodeConfig, bool)
 	SaveNodeProxyConfig(serverID string, cfg kongproto.NodeProxyConfig, onError func(error))
+	ActiveMediaLinks() []MediaLinkInfo
+	ActiveIngressLinkStats() (kongrpc.LinkDirectionStats, bool)
 }
 
 // ConfirmDialogState holds generic destructive action confirmation modal state.
@@ -406,9 +410,17 @@ type RemoteHostsUIState struct {
 	DraftDisabled    bool
 	EditorSaving     bool
 	EditorErr        string
+	AppleShare       RemoteHostAppleShareDraft
 	SSHImport        RemoteSSHImportModalState
 	Disc             RemoteDiscoveryScanState
 	PinCloud         RemotePinCloudModalState
+}
+
+// RemoteHostAppleShareDraft holds editable Apple Screen Sharing preferences in the host modal.
+type RemoteHostAppleShareDraft struct {
+	Mode kongproto.RemoteDesktopMode
+	Addr string
+	User string
 }
 
 // RemoteSSHImportModalState holds ~/.ssh/config import dialog state.
@@ -498,12 +510,33 @@ type SSHPromptCenter struct {
 	targetFn func(serverID string) string
 }
 
+// MediaLinkInfo mirrors an active Remote Desktop media stream without
+// introducing a lateral dependency on internal/ui/remotedesktop.
+type MediaLinkInfo struct {
+	Key           string
+	RecordID      string
+	HostID        string
+	Label         string
+	TransportKind string
+	PathKind      string
+	RTTMs         int64
+	BitrateBps    float64
+	TxBytes       uint64
+	RxBytes       uint64
+	Codec         string
+	FPS           int
+	Width         int
+	Height        int
+	LossPct       float64
+}
+
 // Controller owns all Devices, Mesh, P2P, Pairing, Tailscale, Remote Host, Folder Picker, and SSH Prompt UI state.
 type Controller struct {
 	host         Host
 	ConfirmModal ConfirmDialogState
 	PairModal    PairingModalState
 	P2PDiag      P2PDiagState
+	ConnMonitor  ConnMonitorState
 	Tailscale    TailscaleSignInState
 	RemoteHost   RemoteHostUIState
 	RemoteHosts  RemoteHostsUIState

@@ -485,9 +485,8 @@ func (s *Controller) trackDraggingRow(row, btn ui.Element, rc *sidebarRowRenderC
 		return
 	}
 	row.Opacity(0.42)
-	if s.shelves.SidebarHoverCardID == rc.sess.ID {
-		s.shelves.SidebarHoverCardID = ""
-		s.shelves.SidebarHoverCardSince = time.Time{}
+	if s.shelves.HoverCard.SessionID == rc.sess.ID {
+		s.shelves.HoverCard = SidebarHoverCardState{}
 	}
 	if rc.drag != nil {
 		rc.drag.activeSessionID = rc.sess.ID

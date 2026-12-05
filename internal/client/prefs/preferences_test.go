@@ -23,7 +23,6 @@ func TestPreferencesDefaultAndNormalize(t *testing.T) {
 	p.Interface.Language = "zh-cn"
 	p.Interface.ScreensaverIdle = "bogus"
 	p.Developer.MetalHUDLayout = "FPS"
-	p.Developer.MetalHUDScale = 999
 	p.Updates.IntervalHours = 0
 	p.RemoteDesktop.MaxFPS = 75
 	NormalizeAll(&p)
@@ -40,7 +39,7 @@ func TestPreferencesDefaultAndNormalize(t *testing.T) {
 	if p.Interface.ScreensaverIdle != "Off" {
 		t.Fatalf("ScreensaverIdle = %q, want Off", p.Interface.ScreensaverIdle)
 	}
-	if p.Developer.MetalHUDLayout != MetalHUDLayoutFPS || p.Developer.MetalHUDScale != MetalHUDScaleMaxPercent {
+	if p.Developer.MetalHUDLayout != MetalHUDLayoutFPS {
 		t.Fatalf("Developer = %+v", p.Developer)
 	}
 	if p.Updates.IntervalHours != DefaultUpdateIntervalHours {
@@ -97,7 +96,7 @@ func TestShortcutNormalizationAndJSON(t *testing.T) {
 	}
 	p := DefaultShortcutPreferences()
 	p.Set("client.settings", "cmd+k")
-	p.Set("client.window.new", "")
+	p.Set("client.screensaver", "")
 	b, err := json.Marshal(p)
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +105,7 @@ func TestShortcutNormalizationAndJSON(t *testing.T) {
 	if err := json.Unmarshal(b, &restored); err != nil {
 		t.Fatal(err)
 	}
-	if restored.Recorded["client.settings"] != "cmd+k" || restored.Recorded["client.window.new"] != "" {
+	if restored.Recorded["client.settings"] != "cmd+k" || restored.Recorded["client.screensaver"] != "" {
 		t.Fatalf("roundtrip mismatch: %+v", restored)
 	}
 }

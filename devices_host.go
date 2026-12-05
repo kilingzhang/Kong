@@ -517,10 +517,12 @@ func toDevicesConnInfo(c serverConnState) devicesui.RemoteConnInfo {
 		AuthFailed:     c.AuthFailed,
 		Pinging:        c.Pinging,
 		AuthErr:        c.AuthErr,
-		ActiveEndpoint: c.ActiveEndpoint,
-		TransportKind:  c.TransportKind,
-		IrohPathKind:   c.IrohPathKind,
-		RTTMs:          c.RttMs,
+		ActiveEndpoint:       c.ActiveEndpoint,
+		TransportKind:        c.TransportKind,
+		IrohPathKind:         c.IrohPathKind,
+		TailscaleRelay:       c.TailscaleRelay,
+		TailscaleDirectAddr:  c.TailscaleDirectAddr,
+		RTTMs:                c.RttMs,
 		PingErr:        c.PingErr,
 		Presence: devicesui.PresenceView{
 			State:      c.Presence.State,
@@ -548,6 +550,8 @@ func fromDevicesConnInfo(info devicesui.RemoteConnInfo) serverConnState {
 		ActiveEndpoint:       info.ActiveEndpoint,
 		TransportKind:        info.TransportKind,
 		IrohPathKind:         info.IrohPathKind,
+		TailscaleRelay:       info.TailscaleRelay,
+		TailscaleDirectAddr:  info.TailscaleDirectAddr,
 		RttMs:                info.RTTMs,
 		PingErr:              info.PingErr,
 		LastErr:              info.LastErr,
@@ -559,6 +563,9 @@ func fromDevicesConnInfo(info devicesui.RemoteConnInfo) serverConnState {
 func (a *app) renderGlobalRemoteModals(c *ui.Context, p kit.Palette, inSettingsWindow bool) {
 	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
 	a.remoteDesktop().RenderGlobalOverlays(c, p, bothOpen, inSettingsWindow)
+	if !bothOpen || inSettingsWindow == (a.subsystems.devices.ConnMonitor.OpenedInSettings == 1) {
+		a.subsystems.devices.RenderConnectionsMonitorDialog(c, p)
+	}
 	if bothOpen {
 		onRemoteSettings := a.settings.Nav.Selected >= 0 &&
 			a.settings.Nav.Selected < len(settingsui.Categories) &&
@@ -804,6 +811,38 @@ func (a *app) addRemoteProjectForBlock(serverID, remotePath, bindBlockID string)
 
 func (h *devicesHost) NodeConfigFor(serverID string) (kongproto.NodeConfig, bool) {
 	return h.a.gwMgr().NodeConfigFor(serverID)
+}
+
+func (h *devicesHost) ActiveMediaLinks() []devicesui.MediaLinkInfo {
+	raw := h.a.remoteDesktop().ActiveMediaLinks()
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]devicesui.MediaLinkInfo, 0, len(raw))
+	for _, m := range raw {
+		out = append(out, devicesui.MediaLinkInfo{
+			Key:           m.Key,
+			RecordID:      m.RecordID,
+			HostID:        m.HostID,
+			Label:         m.Label,
+			TransportKind: m.TransportKind,
+			PathKind:      m.PathKind,
+			RTTMs:         m.RTTMs,
+			BitrateBps:    m.BitrateBps,
+			TxBytes:       m.TxBytes,
+			RxBytes:       m.RxBytes,
+			Codec:         m.Codec,
+			FPS:           m.FPS,
+			Width:         m.Width,
+			Height:        m.Height,
+			LossPct:       m.LossPct,
+		})
+	}
+	return out
+}
+
+func (h *devicesHost) ActiveIngressLinkStats() (kongrpc.LinkDirectionStats, bool) {
+	return h.a.gwMgr().ActiveIngressLinkStats()
 }
 
 func (h *devicesHost) SaveNodeProxyConfig(serverID string, cfg kongproto.NodeProxyConfig, onError func(error)) {

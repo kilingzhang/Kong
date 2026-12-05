@@ -194,7 +194,7 @@ type ShellChromePort interface {
 	ChatTones(t *ui.Theme, p kit.Palette) kit.PreviewTones
 	CardColors(t *ui.Theme, p kit.Palette, tones kit.PreviewTones) kit.PreviewCardColors
 	AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec
-	InactivePaneSurface(t *ui.Theme, p kit.Palette) (ui.Color, bool)
+	InactivePaneSurface(t *ui.Theme, p kit.Palette) ui.Color
 	UIFontFamily() string
 	MonoFontFamily() string
 	MonoFontFamilyPref() string

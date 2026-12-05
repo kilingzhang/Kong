@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -440,5 +441,256 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	}
 	if tt.FramePending() {
 		t.Fatal("expected zero pending frames at rest")
+	}
+}
+
+func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Scheme = 1
+	a.material = 1
+	a.prefs.Developer.MinimalStream = true
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("keelkit", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := h.svc.CreateSession(proj.ID, "Keel 扩展管理读取失败与去重修复", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	_, snap, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
+		ParentSessionID: sess.ID, ParentThreadID: "th-parent", ThreadID: "th-compile",
+		Title: "Engine Compile", Status: agentproto.SubagentStatusCompleted,
+		StartedAtMs: now - 2_000_000, CompletedAtMs: now - 1_900_000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, snap, _, err = h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
+		ParentSessionID: sess.ID, ParentThreadID: "th-parent", ThreadID: "th-f1",
+		Title: "Sync Probe 1", Status: agentproto.SubagentStatusFailed,
+		StartedAtMs: now - 900_000, CompletedAtMs: now - 850_000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, snap, _, err = h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
+		ParentSessionID: sess.ID, ParentThreadID: "th-parent", ThreadID: "th-f2",
+		Title: "Sync Probe 2", Status: agentproto.SubagentStatusFailed,
+		StartedAtMs: now - 900_000, CompletedAtMs: now - 840_000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1360, 860)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Hydration.Hydrated = true
+	sv.Status, sv.ActiveTurnID = "running", "turn-long"
+	sv.OlderPull.TurnOmitted = map[string]*chat.AgentTurnOmittedState{
+		"turn-long": {Count: 386},
+	}
+
+	mkCompact := func(id string, fromTok, toTok, durMs int64) *chat.AgentRenderItem {
+		return &chat.AgentRenderItem{
+			ID: id, TurnID: "turn-long", Kind: "compaction", Completed: true, Status: "completed", DurationMs: durMs,
+			DetailMeta: chat.AgentRenderDetailMeta{CompactedFromTokens: fromTok, CompactedToTokens: toTok},
+		}
+	}
+	sv.Items = []*chat.AgentRenderItem{
+		{ID: "u-long", TurnID: "turn-long", Kind: "user", Completed: true, Status: "completed", SentAtMs: now - 3_600_000,
+			Text: "Why are the synced records from an old device? Auto-sync does not match expectations — I want deletion and extension updates to sync automatically across devices."},
+		{ID: "c1", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 26_000, Command: "swift test --filter ExtensionStore"},
+		mkCompact("cmp-1", 239_000, 30_100, 51_000),
+		{ID: "c2", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 137_000, Command: "swift test --filter ProfileSync"},
+		mkCompact("cmp-2", 240_000, 30_100, 14_000),
+		{ID: "c3", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 2_299_000, Command: "xcodebuild -scheme KeelKit"},
+		{ID: "sub-compile", TurnID: "turn-long", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusCompleted,
+			Subagents: []agentproto.SubagentStateMeta{{SubagentID: "codex:th-compile", ThreadID: "th-compile", Title: "Engine Compile", Status: agentproto.SubagentStatusCompleted}}},
+		mkCompact("cmp-3", 237_000, 30_000, 45_000),
+		{ID: "c4", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 580_000, Command: "swift test --filter PolicyMerge"},
+		{ID: "sub-f1", TurnID: "turn-long", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusFailed,
+			Subagents: []agentproto.SubagentStateMeta{{SubagentID: "codex:th-f1", ThreadID: "th-f1", Title: "Sync Probe 1", Status: agentproto.SubagentStatusFailed}}},
+		{ID: "sub-f2", TurnID: "turn-long", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusFailed,
+			Subagents: []agentproto.SubagentStateMeta{{SubagentID: "codex:th-f2", ThreadID: "th-f2", Title: "Sync Probe 2", Status: agentproto.SubagentStatusFailed}}},
+		mkCompact("cmp-4", 240_000, 29_000, 23_000),
+		{ID: "c5", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 1_000, Command: "grep -rn SyncIncoming Sources"},
+		{ID: "c6", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 1_000, Command: "grep -rn adoptStableDeviceID Sources"},
+		{ID: "c7", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 1_000, Command: "grep -rn ExtensionPolicy Tests"},
+		{ID: "c8", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 1_000, Command: "grep -rn pending Sources"},
+		{ID: "c9", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 1_000, Command: "grep -rn CloudKitEnvelope Sources"},
+		{ID: "c10", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 1_000, Command: "grep -rn applyState Sources"},
+		{ID: "c11", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 1_000, Command: "grep -rn removeExtension Sources"},
+		{ID: "c12", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 1_000, Command: "grep -rn updateExtension Sources"},
+		{ID: "c13", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 1_000, Command: "swift test --filter Convergence"},
+		{ID: "th-live", TurnID: "turn-long", Kind: "thought", Completed: false, Status: "running",
+			ThoughtText: "Let me finish reading adoptStableDeviceID, SyncIncoming, and the ExtensionPolicy tests to verify conflict resolution."},
+	}
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
+	}
+	sv.ContentSeq++
+	tt.Frame()
+	tt.Frame()
+
+	loadLabel := a.msg().AgentTurnLoadEarlierSteps(386)
+	loadBtn, okLoad := tt.AccessByRole(ui.RoleButton, loadLabel)
+	if !okLoad {
+		t.Fatalf("expected omitted steps pill button %q, access=%+v", loadLabel, tt.AccessAll())
+	}
+	subSingleBtn, okSingle := tt.AccessByRole(ui.RoleButton, "Engine Compile · Completed")
+	subGroupBtn, okGroup := tt.AccessByRole(ui.RoleButton, "2 subagents · 2 failed")
+	if !okSingle || !okGroup {
+		t.Fatalf("expected single and group subagent buttons, single=%v group=%v access=%+v", okSingle, okGroup, tt.AccessAll())
+	}
+	phase1Btn, okPhase1 := tt.AccessByRole(ui.RoleButton, "Ran 3 commands · 3 steps · 2 compactions")
+	phase2Btn, okPhase2 := tt.AccessByRole(ui.RoleButton, "Ran 1 command · 1 compaction")
+	phase3Btn, okPhase3 := findAccessContaining(tt, "· 9 steps")
+	if !okPhase1 || !okPhase2 || !okPhase3 {
+		t.Fatalf("expected one work row per phase around subagent groups, phase1=%v phase2=%v phase3=%v texts=%v", okPhase1, okPhase2, okPhase3, tt.Texts())
+	}
+	if math.Abs(float64(loadBtn.Bounds.X-(phase1Btn.Bounds.X+6))) > 8 {
+		t.Fatalf("expected Load earlier steps pill left-aligned near trace column (loadX=%.1f workX=%.1f)", loadBtn.Bounds.X, phase1Btn.Bounds.X)
+	}
+	for _, txt := range tt.Texts() {
+		if strings.HasPrefix(txt, "Compacted context") {
+			t.Fatalf("did not expect top-level Compacted context divider during collapsed running turn, texts=%v", tt.Texts())
+		}
+	}
+	// Subagent groups must stay at their chronological position: work phase,
+	// Engine Compile, next work phase, parallel probes, final work phase.
+	if !(phase1Btn.Bounds.Y < subSingleBtn.Bounds.Y &&
+		subSingleBtn.Bounds.Y < phase2Btn.Bounds.Y &&
+		phase2Btn.Bounds.Y < subGroupBtn.Bounds.Y &&
+		subGroupBtn.Bounds.Y < phase3Btn.Bounds.Y) {
+		t.Fatalf("expected subagents interleaved between work phases, phase1=%.1f single=%.1f phase2=%.1f group=%.1f phase3=%.1f",
+			phase1Btn.Bounds.Y, subSingleBtn.Bounds.Y, phase2Btn.Bounds.Y, subGroupBtn.Bounds.Y, phase3Btn.Bounds.Y)
+	}
+	saveSnapshot(t, tt, "timeline-multi-compaction-running-light")
+
+	a.prefs.Interface.Scheme = 2
+	tt.SetDark(true)
+	tt.Frame()
+	saveSnapshot(t, tt, "timeline-multi-compaction-running-dark")
+
+	a.prefs.Interface.Scheme = 1
+	tt.SetDark(false)
+	tt.Frame()
+
+	// Expand the first running work phase -> its compaction rows appear inside
+	// the chronological rail, before the subagent that followed them.
+	ephBtn, okEph := tt.AccessByRole(ui.RoleButton, "Ran 3 commands · 3 steps · 2 compactions")
+	if !okEph {
+		t.Fatalf("expected first running work phase button, access=%+v", tt.AccessAll())
+	}
+	tt.ClickAt(ephBtn.Bounds.X+16, ephBtn.Bounds.Y+ephBtn.Bounds.H/2)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("Compacted context · 239K → 30.1K · 51s") || !tt.HasText("Compacted context · 240K → 30.1K · 14s") {
+		t.Fatalf("expected inline compaction rows inside expanded running rail, texts=%v", tt.Texts())
+	}
+	subAfterExpand, okSubAfterExpand := tt.AccessByRole(ui.RoleButton, "Engine Compile · Completed")
+	cmp12, okCmp12 := findAccessContaining(tt, "Compacted context · 240K → 30.1K · 14s")
+	if !okSubAfterExpand || !okCmp12 || cmp12.Bounds.Y+1 > subAfterExpand.Bounds.Y {
+		t.Fatalf("expected first phase compactions before Engine Compile, cmp=%v sub=%v", okCmp12, okSubAfterExpand)
+	}
+	saveSnapshot(t, tt, "timeline-multi-compaction-running-expanded")
+
+	// Collapse back before settling.
+	ephBtn, okEph = tt.AccessByRole(ui.RoleButton, "Ran 3 commands · 3 steps · 2 compactions")
+	if okEph {
+		tt.ClickAt(ephBtn.Bounds.X+16, ephBtn.Bounds.Y+ephBtn.Bounds.H/2)
+		tt.Frame()
+	}
+
+	// Settle the turn with a final answer -> single Worked for row with · 4 compactions.
+	sv.Items[len(sv.Items)-1].Completed = true
+	sv.Items[len(sv.Items)-1].Status = "completed"
+	sv.Items[len(sv.Items)-1].DurationMs = 12_000
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
+		ID: "ans-long", TurnID: "turn-long", Kind: "assistant", Phase: "final_answer",
+		Completed: true, Status: "completed", Text: "Fixed SyncIncoming version convergence and device deduplication.",
+	})
+	sv.Status, sv.ActiveTurnID = "idle", ""
+	sv.RebuildItemIndexes()
+	sv.ContentSeq++
+	tt.Frame()
+	tt.Frame()
+
+	workedCount := 0
+	for _, txt := range tt.Texts() {
+		if strings.HasPrefix(txt, "Worked for ") {
+			workedCount++
+		}
+		if strings.HasPrefix(txt, "Compacted context") {
+			t.Fatalf("did not expect top-level Compacted context divider in settled collapsed turn, texts=%v", tt.Texts())
+		}
+	}
+	if workedCount != 1 || !tt.HasText("· 4 compactions") {
+		t.Fatalf("expected 1 unified Worked for row with · 4 compactions, workedCount=%d texts=%v", workedCount, tt.Texts())
+	}
+	saveSnapshot(t, tt, "timeline-multi-compaction-settled-light")
+
+	a.prefs.Interface.Scheme = 2
+	tt.SetDark(true)
+	tt.Frame()
+	saveSnapshot(t, tt, "timeline-multi-compaction-settled-dark")
+
+	a.prefs.Interface.Scheme = 1
+	tt.SetDark(false)
+	tt.Frame()
+
+	// Expand Worked for -> reveals inline compactions inside rail.
+	workedBtn, okWorked := findAccessContaining(tt, "· 4 compactions")
+	if !okWorked {
+		t.Fatalf("expected settled Worked for button with compaction suffix, access=%+v", tt.AccessAll())
+	}
+	tt.ClickAt(workedBtn.Bounds.X+16, workedBtn.Bounds.Y+workedBtn.Bounds.H/2)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("Compacted context · 239K → 30.1K · 51s") {
+		t.Fatalf("expected inline compaction row inside expanded Worked for rail, texts=%v", tt.Texts())
+	}
+	settledSub, okSettledSub := tt.AccessByRole(ui.RoleButton, "Engine Compile · Completed")
+	settledGroup, okSettledGroup := tt.AccessByRole(ui.RoleButton, "2 subagents · 2 failed")
+	beforeSub, okBeforeSub := findAccessContaining(tt, "Compacted context · 240K → 30.1K · 14s")
+	afterSub, okAfterSub := findAccessContaining(tt, "Compacted context · 237K → 30K · 45s")
+	afterGroup, okAfterGroup := findAccessContaining(tt, "Compacted context · 240K → 29K · 23s")
+	if !okSettledSub || !okSettledGroup || !okBeforeSub || !okAfterSub || !okAfterGroup {
+		t.Fatalf("expected settled subagent groups between compaction rows, sub=%v group=%v before=%v afterSub=%v afterGroup=%v",
+			okSettledSub, okSettledGroup, okBeforeSub, okAfterSub, okAfterGroup)
+	}
+	if !(beforeSub.Bounds.Y < settledSub.Bounds.Y && settledSub.Bounds.Y < afterSub.Bounds.Y &&
+		afterSub.Bounds.Y < settledGroup.Bounds.Y && settledGroup.Bounds.Y < afterGroup.Bounds.Y) {
+		t.Fatalf("expected settled subagents interleaved chronologically, before=%.1f single=%.1f afterSub=%.1f group=%.1f afterGroup=%.1f",
+			beforeSub.Bounds.Y, settledSub.Bounds.Y, afterSub.Bounds.Y, settledGroup.Bounds.Y, afterGroup.Bounds.Y)
+	}
+
+	// Standalone manual /compact turn still shows centered divider.
+	sv.Items = append(sv.Items,
+		&chat.AgentRenderItem{ID: "u-compact", TurnID: "turn-compact", Kind: "user", Completed: true, Status: "completed", Text: "/compact"},
+		&chat.AgentRenderItem{
+			ID: "cmp-manual", TurnID: "turn-compact", Kind: "compaction", Completed: true, Status: "completed", DurationMs: 19_000,
+			DetailMeta: chat.AgentRenderDetailMeta{CompactedFromTokens: 180_000, CompactedToTokens: 28_000},
+		},
+	)
+	sv.RebuildItemIndexes()
+	sv.ContentSeq++
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("Compacted context · 180K → 28K · 19s") {
+		t.Fatalf("expected standalone manual /compact divider to remain visible, texts=%v", tt.Texts())
 	}
 }

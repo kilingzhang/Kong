@@ -157,6 +157,8 @@ type rdViewportTelemetryState struct {
 	decodeMs             float64
 	frameLatencyMs       float64
 	bitrateBps           float64
+	txBytes              uint64
+	rxBytes              uint64
 	shownFPS             float64
 	stutters             int64
 	stutterTimeline      []float64
@@ -212,6 +214,8 @@ func (v *rdViewportTelemetryState) resetTelemetry() {
 	v.decodeMs = 0
 	v.frameLatencyMs = 0
 	v.bitrateBps = 0
+	v.txBytes = 0
+	v.rxBytes = 0
 	v.shownFPS = 0
 	v.stutters = 0
 	v.stutterTimeline = nil

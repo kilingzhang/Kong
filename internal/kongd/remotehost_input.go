@@ -115,7 +115,6 @@ func (m *RemoteHostManager) SendInputFastMouseMove(ctx context.Context, subj rem
 		return kongproto.RemoteHostAPIError(kongproto.ErrCodeControlLeaseRequired, "This control lease belongs to another device.")
 	}
 	displayID := sess.target.DisplayID
-	backend := m.env.Backend
 	m.mu.Unlock()
 
 	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
@@ -133,6 +132,64 @@ func (m *RemoteHostManager) SendInputFastMouseMove(ctx context.Context, subj rem
 	if ev.DisplayID != displayID {
 		return kongproto.RemoteHostAPIError(kongproto.ErrCodeTargetNotFound, "The input display does not match this session.")
 	}
+	m.queueFastPointer(context.WithoutCancel(ctx), sessionID, leaseID, ev)
+	return nil
+}
+
+// queueFastPointer keeps only the newest pending pointer position. The first
+// caller drains the queue and blocks until its own move is injected; later
+// callers update the pending position and return immediately. This prevents a
+// 30-80ms injection from turning 60 Hz pointer input into a seconds-deep
+// backlog.
+func (m *RemoteHostManager) queueFastPointer(ctx context.Context, sessionID, leaseID string, ev kongproto.RemoteHostInputEvent) {
+	m.fastMove.mu.Lock()
+	m.fastMove.pending = &ev
+	m.fastMove.leaseID = leaseID
+	m.fastMove.session = sessionID
+	if m.fastMove.flushing {
+		m.fastMove.mu.Unlock()
+		return
+	}
+	m.fastMove.flushing = true
+	m.fastMove.mu.Unlock()
+
+	for {
+		m.fastMove.mu.Lock()
+		pending := m.fastMove.pending
+		pendingLease := m.fastMove.leaseID
+		pendingSession := m.fastMove.session
+		m.fastMove.pending = nil
+		if pending == nil {
+			m.fastMove.flushing = false
+			m.fastMove.mu.Unlock()
+			return
+		}
+		m.fastMove.mu.Unlock()
+		_ = m.injectFastPointer(ctx, pendingSession, pendingLease, *pending)
+	}
+}
+
+func (m *RemoteHostManager) injectFastPointer(ctx context.Context, sessionID, leaseID string, ev kongproto.RemoteHostInputEvent) error {
+	m.inputMu.Lock()
+	defer m.inputMu.Unlock()
+	m.mu.Lock()
+	curLease := m.leases[leaseID]
+	curSess := m.sessions[sessionID]
+	if curSess == nil || curSess.state != remoteHostStateConnected || curLease == nil ||
+		curLease.sessionID != sessionID || curSess.target.Kind != "display" {
+		m.mu.Unlock()
+		return nil
+	}
+	if ev.DisplayID == 0 {
+		ev.DisplayID = curSess.target.DisplayID
+	}
+	if ev.DisplayID != curSess.target.DisplayID {
+		m.mu.Unlock()
+		return kongproto.RemoteHostAPIError(kongproto.ErrCodeTargetNotFound, "The input display does not match this session.")
+	}
+	backend := m.env.Backend
+	m.mu.Unlock()
+
 	if ev.X < 0 {
 		ev.X = 0
 	} else if ev.X > 1 {
@@ -143,18 +200,6 @@ func (m *RemoteHostManager) SendInputFastMouseMove(ctx context.Context, subj rem
 	} else if ev.Y > 1 {
 		ev.Y = 1
 	}
-
-	m.inputMu.Lock()
-	defer m.inputMu.Unlock()
-	m.mu.Lock()
-	curLease := m.leases[leaseID]
-	curSess := m.sessions[sessionID]
-	if curSess == nil || curSess.state != remoteHostStateConnected || curLease == nil || curLease.sessionID != sessionID {
-		m.mu.Unlock()
-		return kongproto.RemoteHostAPIError(kongproto.ErrCodeControlLeaseRequired, "This control lease is no longer active.")
-	}
-	backend = m.env.Backend
-	m.mu.Unlock()
 
 	var batch [1]kongproto.RemoteHostInputEvent
 	batch[0] = ev

@@ -247,8 +247,6 @@ func (a *app) captureDiagnosticSnapshot() shellui.DiagnosticAppSnapshot {
 			"material":         matName,
 			"scheme":           a.prefs.Interface.Scheme,
 			"applied_vibrancy": string(a.winLifecycle.appliedVibrancy),
-			"tint":             a.prefs.Interface.Tint,
-			"glass_panes":      a.prefs.Interface.GlassPanes,
 			"light_theme_id":   a.prefs.Themes.LightID,
 			"dark_theme_id":    a.prefs.Themes.DarkID,
 			"density":          a.density,

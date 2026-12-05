@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
 import Darwin
+import ImageIO
 import IOKit.pwr_mgt
 import ScreenCaptureKit
 import Security
@@ -145,31 +146,63 @@ final class HostService: Service, @unchecked Sendable {
         input.release()
     }
 
+    private static let maxClipboardPNGBytes = 716_800
+    private static let maxClipboardInputBytes = 16_777_216
+
+    private static func downscaleClipboardPNG(from rawData: Data) -> Data {
+        guard !rawData.isEmpty, rawData.count <= maxClipboardInputBytes else { return Data() }
+        guard let src = CGImageSourceCreateWithData(rawData as CFData, nil) else { return Data() }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1280,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        guard let cgImg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary),
+              let out = CFDataCreateMutable(nil, 0),
+              let dest = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil) else {
+            return Data()
+        }
+        CGImageDestinationAddImage(dest, cgImg, nil)
+        guard CGImageDestinationFinalize(dest) else { return Data() }
+        let png = out as Data
+        return png.count <= maxClipboardPNGBytes ? png : Data()
+    }
+
     func getClipboard(lastChangeCount: Int64) async throws -> ClipboardSnapshot {
         try checkDesktop()
-        return await MainActor.run {
+        let rawSnap: (count: Int64, changed: Bool, text: String, png: Data, fallbackRaw: Data) = await MainActor.run {
             let pb = NSPasteboard.general
             let count = Int64(pb.changeCount)
             if lastChangeCount >= 0 && (count == lastChangeCount || Int(count) == self.lastWrittenPasteboardCount) {
-                return ClipboardSnapshot(changeCount: count, changed: false, text: "", imagePNG: Data())
+                return (count, false, "", Data(), Data())
             }
             var text = pb.string(forType: .string) ?? ""
             if text.utf8.count > 262_144 {
                 text = String(text.utf8.prefix(262_144)) ?? ""
             }
-            var imagePNG = Data()
+            var fastPNG = Data()
+            var fallbackRaw = Data()
             if text.isEmpty {
-                if let png = pb.data(forType: .png), png.count <= 4_194_304 {
-                    imagePNG = png
-                } else if let tiff = pb.data(forType: .tiff),
-                          let rep = NSBitmapImageRep(data: tiff),
-                          let png = rep.representation(using: .png, properties: [:]),
-                          png.count <= 4_194_304 {
-                    imagePNG = png
+                if let png = pb.data(forType: .png) {
+                    if png.count <= Self.maxClipboardPNGBytes {
+                        fastPNG = png
+                    } else if png.count <= Self.maxClipboardInputBytes {
+                        fallbackRaw = png
+                    }
+                } else if let tiff = pb.data(forType: .tiff), tiff.count <= Self.maxClipboardInputBytes {
+                    fallbackRaw = tiff
                 }
             }
-            return ClipboardSnapshot(changeCount: count, changed: true, text: text, imagePNG: imagePNG)
+            return (count, true, text, fastPNG, fallbackRaw)
         }
+        if !rawSnap.changed {
+            return ClipboardSnapshot(changeCount: rawSnap.count, changed: false, text: "", imagePNG: Data())
+        }
+        var imagePNG = rawSnap.png
+        if imagePNG.isEmpty && !rawSnap.fallbackRaw.isEmpty {
+            imagePNG = Self.downscaleClipboardPNG(from: rawSnap.fallbackRaw)
+        }
+        return ClipboardSnapshot(changeCount: rawSnap.count, changed: true, text: rawSnap.text, imagePNG: imagePNG)
     }
 
     func setClipboard(text: String) async throws {

@@ -53,7 +53,7 @@ func (r *Controller) renderDesktopClipboardPopover(c *ui.Context, ch rdChromePal
 					st.menusA.clipMenuOpen = false
 					r.remoteDesktopSyncClipboardToHost()
 				})
-				r.rdPopActionBtn(c, "rd-clip-pull", ch, tx.RemoteDesktopPullClipboard(), st.stream == nil, func() {
+				r.rdPopActionBtn(c, "rd-clip-pull", ch, tx.RemoteDesktopPullClipboard(), !st.hasActiveStreamOrApple(), func() {
 					st.menusA.clipMenuOpen = false
 					r.remoteDesktopPullClipboardFromHost()
 				})
@@ -101,6 +101,8 @@ func (r *Controller) renderDesktopMainStage(c *ui.Context, p kit.Palette, ch rdC
 		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopRemoteDisabledTitle(), tx.RemoteDesktopRemoteDisabledDetail(), r.remoteDesktopRetryConnect, closePanel)
 	case remoteDesktopNeedsPairing:
 		r.renderRDPairingStage(c, ch, tx, closePanel)
+	case remoteDesktopAppleShareAuth:
+		r.renderRDAppleShareAuthStage(c, p, ch, tx, closePanel)
 	case remoteDesktopError:
 		errMsg := r.remoteDesktopDetailText(tx)
 		if errMsg == "" {
@@ -154,6 +156,7 @@ func (r *Controller) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx l
 				ui.Text(c, detail).FontSize(12.5).LineHeight(1.5).TextColor(ch.fgMuted)
 			}
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Margin(4, 0, 0, 0).Children(func() {
+				r.renderRDNoticeModeSwitchButton(c, ch, tx, r.remoteDesktopState())
 				if closePanel != nil {
 					btn := ui.ButtonBase(c.Key("rd-notice-close")).Height(32).Padding(0, 14).Radius(8).Center().
 						Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopClose())
@@ -177,13 +180,13 @@ func (r *Controller) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx l
 
 func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
 	switch {
-	case st.surface != nil && st.codec.IsVideo():
+	case st.surface != nil && st.usesNativeVideoSurface():
 		// Embed the native open-screen-sharing RemoteSurface directly so AppKit
 		// (macOS) and UIKit (iOS) receive raw pointer, scroll, magnify, touch,
 		// pointer-lock, and hardware keyboard events natively, while MyGo
 		// overlays rendered below sit in Covers above it.
 		ui.NativeView(c, st.surface).Fill()
-		if st.stream != nil && !st.decoder.hasDecodedFrame && !st.switching {
+		if st.hasActiveStreamOrApple() && !st.decoder.hasDecodedFrame && !st.switching {
 			ui.Box(c.Key("rd-awaiting-frame-overlay")).Absolute().Fill().IgnoreInput(true).Center().Children(func() {
 				ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), r.host.MotionDisabled(c))
@@ -191,7 +194,7 @@ func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalett
 				})
 			})
 		}
-	case st.surface == nil && st.svc != nil && st.codec.IsVideo():
+	case st.surface == nil && (st.svc != nil || st.decoder.videoBitmap != nil) && st.usesNativeVideoSurface():
 		if st.decoder.videoBitmap != nil {
 			img := ui.Image(c, st.decoder.videoBitmap).Fill().Fit(ui.Contain)
 			if zoom := max(1.0, st.zoom); zoom > 1.001 && st.viewportHUD.lastCanvasW > 0 && st.viewportHUD.lastCanvasH > 0 {
@@ -200,7 +203,7 @@ func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalett
 				img.TransformOrigin(0.5, 0.5).Scale(float32(zoom), float32(zoom)).Translate(txPan, tyPan)
 			}
 		}
-		if st.stream != nil && !st.decoder.hasDecodedFrame && !st.switching {
+		if st.hasActiveStreamOrApple() && !st.decoder.hasDecodedFrame && !st.switching {
 			ui.Box(c.Key("rd-awaiting-frame-overlay")).Absolute().Fill().IgnoreInput(true).Center().Children(func() {
 				ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), r.host.MotionDisabled(c))
@@ -484,12 +487,12 @@ func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChro
 	if st.cursorClip.canvasPendingFocus && st.phase == remoteDesktopStreaming && !st.softKB.keyboardOpen {
 		st.cursorClip.canvasPendingFocus = false
 		st.cursorClip.canvasHandle.Focus(c)
-		if st.svc != nil && st.codec.IsVideo() {
+		if st.svc != nil && st.usesNativeVideoSurface() {
 			_ = st.svc.Focus()
 		}
 	}
 	surface.HandleInput(func(ev ui.InputEvent) bool {
-		nativeSurface := st.svc != nil && st.surface != nil && st.codec.IsVideo() && (runtime.GOOS == "darwin" || runtime.GOOS == "ios")
+		nativeSurface := st.svc != nil && st.surface != nil && st.usesNativeVideoSurface() && (runtime.GOOS == "darwin" || runtime.GOOS == "ios")
 		if ev.Kind == ui.InputPointerDown {
 			if st.appLib.miniMonitor.active && st.leaseID == "" && ev.Button == 0 && ev.Clicks >= 2 {
 				r.exitRDFloatingPiP(st)
@@ -866,6 +869,10 @@ func (r *Controller) renderRDDebugHUD(c *ui.Context, ch rdChromePalette, tx loca
 		pair(tx.RemoteDesktopHUDFEC(), ch.fgMuted, fmt.Sprintf("+%.1f%% · %d/%d", max(0.0, lnk.fecOverheadPct), lnk.fecRecoveredPkts, lnk.nackRecoveredPkts), ch.fgPrimary)
 		pair(tx.RemoteDesktopHUDAdaptive(), ch.fgMuted, formatRDAdaptiveTarget(lnk), ch.fgPrimary)
 		pair(tx.RemoteDesktopDebugBitrate(), ch.fgMuted, bitrateText, ch.fgPrimary)
+		if st.viewportHUD.txBytes > 0 || st.viewportHUD.rxBytes > 0 {
+			pair(tx.RemoteDesktopDebugTraffic(), ch.fgMuted,
+				"↑ "+kit.FormatBytesIEC(st.viewportHUD.txBytes)+" / ↓ "+kit.FormatBytesIEC(st.viewportHUD.rxBytes), ch.fgPrimary)
+		}
 		pair(tx.RemoteDesktopDebugScale(), ch.fgMuted, scaleLbl, ch.fgPrimary)
 		pair(tx.RemoteDesktopDebugInput(), ch.fgMuted, inputLbl, inputCol)
 		if st.viewportHUD.frameDecoded > 0 || st.viewportHUD.frameDrops > 0 || st.viewportHUD.stutters > 0 {

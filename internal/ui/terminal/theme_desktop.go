@@ -6,25 +6,6 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 )
 
-func (c *Controller) paddingFromPrefs() terminal.Padding {
-	ip := c.host.InterfacePrefs()
-	return terminal.Padding{
-		X: max(float32(0), float32(ip.PaddingX)),
-		Y: max(float32(0), float32(ip.PaddingY)),
-	}
-}
-
-func (c *Controller) paddingColorFromPrefs() terminal.PaddingColor {
-	switch c.host.InterfacePrefs().FillProgram {
-	case "Always":
-		return terminal.PaddingExtendAlways
-	case "Never":
-		return terminal.PaddingBackground
-	default:
-		return terminal.PaddingExtend
-	}
-}
-
 func (c *Controller) cursorStyleFromPrefs() terminal.CursorStyle {
 	switch c.host.TerminalPrefs().CursorStyle {
 	case "bar":
@@ -54,42 +35,24 @@ func (c *Controller) rightClickFromPrefs() terminal.RightClickAction {
 	}
 }
 
-func (c *Controller) scrollMultiplierFromPrefs() terminal.ScrollMultiplier {
-	s := float32(c.host.TerminalPrefs().ScrollSpeed)
-	if s <= 0 {
-		s = 1.0
-	}
-	return terminal.ScrollMultiplier{
-		Precision: s,
-		Discrete:  3 * s,
-	}
-}
-
 type appliedStructuralOpts struct {
-	transparent  bool
-	paddingX     float32
-	paddingY     float32
-	paddingColor terminal.PaddingColor
-	cursor       terminal.CursorStyle
-	noBlink      bool
-	optionAsAlt  bool
-	rightClick   terminal.RightClickAction
-	scrollback   int
+	transparent bool
+	cursor      terminal.CursorStyle
+	noBlink     bool
+	optionAsAlt bool
+	rightClick  terminal.RightClickAction
+	scrollback  int
 }
 
 func (c *Controller) currentStructuralOpts() appliedStructuralOpts {
 	tp := c.host.TerminalPrefs()
-	pad := c.paddingFromPrefs()
 	return appliedStructuralOpts{
-		transparent:  c.TransparentFromPrefs(),
-		paddingX:     pad.X,
-		paddingY:     pad.Y,
-		paddingColor: c.paddingColorFromPrefs(),
-		cursor:       c.cursorStyleFromPrefs(),
-		noBlink:      !tp.CursorBlink,
-		optionAsAlt:  tp.OptionAsAlt,
-		rightClick:   c.rightClickFromPrefs(),
-		scrollback:   c.ScrollbackBytesFromPrefs(),
+		transparent: c.TransparentFromPrefs(),
+		cursor:      c.cursorStyleFromPrefs(),
+		noBlink:     !tp.CursorBlink,
+		optionAsAlt: tp.OptionAsAlt,
+		rightClick:  c.rightClickFromPrefs(),
+		scrollback:  c.ScrollbackBytesFromPrefs(),
 	}
 }
 
@@ -102,11 +65,6 @@ func (c *Controller) ApplySettingsLive() {
 	light, dark := c.ResolvedThemes()
 	font := c.fontFromPrefs()
 	cos := c.copyOnSelectFromPrefs()
-	scrollMult := c.scrollMultiplierFromPrefs()
-	minContrast := float32(c.host.TerminalPrefs().MinContrast)
-	if minContrast < 1 {
-		minContrast = 1
-	}
 	wantStruct := c.currentStructuralOpts()
 
 	c.mu.Lock()
@@ -127,7 +85,5 @@ func (c *Controller) ApplySettingsLive() {
 		v.Term.SetTheme(light, dark)
 		v.Term.SetFont(font)
 		v.Term.SetCopyOnSelect(cos)
-		v.Term.SetScrollMultiplier(scrollMult)
-		v.Term.SetMinimumContrast(minContrast)
 	}
 }

@@ -302,6 +302,11 @@ func (ctl *Controller) renderTrayPanelRootBody(
 			return b
 		}
 
+		// Zone 0: Mini-Triage Urgent Strip (only when attention items exist)
+		if ctl.renderTrayTriageSection(c, fc) {
+			ui.Box(c).Height(1).Shrink(0).Margin(4, 9).Background(dividerColor)
+		}
+
 		// Zone 1: Kong Server >
 		makeFullRow(0)
 		if hovered[0] && moved {

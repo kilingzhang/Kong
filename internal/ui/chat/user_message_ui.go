@@ -38,6 +38,7 @@ func (a *Controller) renderAgentUserMessageBody(c *ui.Context, body ui.Element, 
 
 	mc := userMessageBodyRenderCtx{
 		Tones: tones, P: p, Tx: tx, Sv: sv,
+		pv:       args.Pv,
 		location: location, Item: item, itemKey: itemKey,
 		trimmedText: trimmedText, sidebarPreview: sidebarPreview,
 	}
@@ -327,7 +328,7 @@ func (a *Controller) renderAgentTouchRunningActions(
 		})
 
 		if st.showSendToQueue {
-			queueBtn := ui.ButtonBase(c.Key("composer-queue-send-"+blk.ID)).
+			queueBtn := ui.ButtonBase(c.Key("composer-queue-send-" + blk.ID)).
 				Height(st.actionSize).MinWidth(st.actionSize).Radius(st.actionSize / 2).
 				Center().Shrink(0).
 				Label(st.primaryLabel).Tooltip(st.primaryTooltip)
@@ -499,6 +500,7 @@ func (a *Controller) renderAgentScheduledPromptCard(c *ui.Context, args Schedule
 			body := ui.Box(c.Key("sched-prompt-body-"+userKey)).FillWidth().Padding(8, 14, 10, 14)
 			a.renderAgentUserMessageBody(c, body, agentUserMsgBodyArgs{
 				Tones: tones, P: p, Tx: tx, Sv: sv,
+				Pv:       args.Pv,
 				location: a.AgentMessageLocation(blockID, projectRoot), Item: item,
 			})
 		}

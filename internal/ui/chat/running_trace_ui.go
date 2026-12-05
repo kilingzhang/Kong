@@ -295,8 +295,7 @@ func (a *Controller) renderAgentMinimalRunningTrace(c *ui.Context, args agentMin
 			lastTextIdx = i
 		}
 	}
-	var foldedTextGroups, inlineTextGroups, liveSubagentGroups, leadingSchedulerEvents, trailingSchedulerEvents []AgentTimelineGroup
-	var allWorkItems []*AgentRenderItem
+	var foldedTextGroups, inlineTextGroups, timelineGroups, leadingSchedulerEvents, trailingSchedulerEvents []AgentTimelineGroup
 	seenNonScheduler := false
 	for i, g := range groups {
 		if g.Kind == AgentTimelineSchedulerEvent || g.Kind == agentTimelineAnsweredInput {
@@ -309,7 +308,7 @@ func (a *Controller) renderAgentMinimalRunningTrace(c *ui.Context, args agentMin
 		}
 		if g.Kind == agentTimelineSubagents {
 			seenNonScheduler = true
-			liveSubagentGroups = append(liveSubagentGroups, g)
+			timelineGroups = append(timelineGroups, g)
 			continue
 		}
 		if g.Kind == AgentTimelineText {
@@ -330,6 +329,14 @@ func (a *Controller) renderAgentMinimalRunningTrace(c *ui.Context, args agentMin
 			continue
 		}
 		seenNonScheduler = true
+		timelineGroups = append(timelineGroups, g)
+	}
+
+	var allWorkItems []*AgentRenderItem
+	for _, g := range timelineGroups {
+		if g.Kind == agentTimelineSubagents {
+			continue
+		}
 		allWorkItems = append(allWorkItems, g.Items...)
 	}
 
@@ -343,11 +350,18 @@ func (a *Controller) renderAgentMinimalRunningTrace(c *ui.Context, args agentMin
 	}
 
 	var activeTool *AgentRenderItem
+	var hasActiveCompaction bool
 	for i := len(allWorkItems) - 1; i >= 0; i-- {
 		it := allWorkItems[i]
-		if it != nil && it.Kind != "thought" && !(it.Kind == "plan" && it.Source != "proposed") && (!it.Completed || it.Status == "running") && !agentchat.ItemBackgroundRunning(it) {
-			activeTool = it
-			break
+		if it == nil || it.Kind == "thought" || (it.Kind == "plan" && it.Source != "proposed") || agentchat.ItemBackgroundRunning(it) {
+			continue
+		}
+		if !it.Completed || it.Status == "running" {
+			if it.Kind == "compaction" {
+				hasActiveCompaction = true
+			} else if activeTool == nil {
+				activeTool = it
+			}
 		}
 	}
 	var sessTurnStartMs int64
@@ -359,7 +373,7 @@ func (a *Controller) renderAgentMinimalRunningTrace(c *ui.Context, args agentMin
 	elapsedArgs := args
 	elapsedArgs.gs = sv.TimelineGroupState(traceKey + ":turn-clock")
 	elapsedArgs.sessTurnStart = sessTurnStartMs
-	elapsedArgs.tick = len(foldedTextGroups) > 0 || activeTool != nil || args.liveThought.running
+	elapsedArgs.tick = len(foldedTextGroups) > 0 || activeTool != nil || hasActiveCompaction || args.liveThought.running
 	elapsedMs := agentMinimalTurnElapsedMs(c, elapsedArgs)
 	if elapsedMs > 0 {
 		if sv.Disclosures.TraceLiveElapsedMs == nil {
@@ -389,24 +403,100 @@ func (a *Controller) renderAgentMinimalRunningTrace(c *ui.Context, args agentMin
 	if len(args.liveThought.items) > 0 {
 		a.renderAgentMinimalLiveThought(c, tcLive, mdOpts, args.liveThought)
 	}
-	ephExpanded, ephProg := a.renderAgentMinimalWorkGroup(c, args, agentMinimalWorkRenderArgs{
-		allWorkItems: allWorkItems, liveThought: args.liveThought,
-		activeTool: activeTool, mdOpts: mdOpts, elapsedMs: elapsedMs,
-	})
-	if !ephExpanded && ephProg <= 0.005 {
-		if bg := agentBackgroundRunningItems(seg.TraceItems); len(bg) > 0 {
-			for _, it := range bg {
-				a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, showStepTimer: true})
+	a.renderAgentMinimalWorkTimeline(c, args, mdOpts, timelineGroups, elapsedMs, args.liveThought)
+}
+
+// renderAgentMinimalWorkTimeline keeps subagent groups at their chronological
+// position instead of stacking them after the whole turn. Consecutive
+// non-subagent groups form one compact work phase; each subagent group renders
+// between the phases it actually followed.
+func (a *Controller) renderAgentMinimalWorkTimeline(
+	c *ui.Context,
+	args agentMinimalTraceArgs,
+	mdOpts *markdown.Options,
+	timelineGroups []AgentTimelineGroup,
+	elapsedMs int64,
+	liveThought agentLiveThoughtSpan,
+) {
+	hasWork := false
+	for _, g := range timelineGroups {
+		if g.Kind != agentTimelineSubagents {
+			hasWork = true
+			break
+		}
+	}
+	if !hasWork {
+		a.renderAgentMinimalWorkGroup(c, args, agentMinimalWorkRenderArgs{
+			stateKey: agentMinimalWorkPhaseKey(args.TraceKey, 0),
+			live:     true, mdOpts: mdOpts,
+		})
+	}
+	phaseIndex := 0
+	for i := 0; i < len(timelineGroups); {
+		g := timelineGroups[i]
+		if g.Kind == agentTimelineSubagents {
+			a.Host.Companion().RenderSubagentGroup(c, companionui.SubagentGroupArgs{
+				Theme: args.T, Palette: args.P, Tones: kit.AgentTones(args.Tones), Tx: args.Tx,
+				BlockID: args.BlockID, SessionView: args.Sv, TraceKey: args.TraceKey,
+				GroupKey: g.Key, Items: ToCompanionRenderItems(g.Items),
+			})
+			i++
+			continue
+		}
+		j := i
+		var phaseGroups []AgentTimelineGroup
+		for j < len(timelineGroups) && timelineGroups[j].Kind != agentTimelineSubagents {
+			phaseGroups = append(phaseGroups, timelineGroups[j])
+			j++
+		}
+		phaseItems := agentTimelineGroupItems(phaseGroups)
+		phaseLiveThought := agentLiveThoughtSpan{}
+		if j == len(timelineGroups) {
+			phaseLiveThought = liveThought
+		}
+		a.renderAgentMinimalWorkGroup(c, args, agentMinimalWorkRenderArgs{
+			stateKey:     agentMinimalWorkPhaseKey(args.TraceKey, phaseIndex),
+			live:         j == len(timelineGroups),
+			allWorkItems: phaseItems, liveThought: phaseLiveThought,
+			activeTool: agentLatestActiveWorkItem(phaseItems), mdOpts: mdOpts, elapsedMs: elapsedMs,
+		})
+		phaseIndex++
+		i = j
+	}
+}
+
+func agentTimelineGroupItems(groups []AgentTimelineGroup) []*AgentRenderItem {
+	var items []*AgentRenderItem
+	for _, g := range groups {
+		items = append(items, g.Items...)
+	}
+	return items
+}
+
+func agentMinimalWorkPhaseKey(traceKey string, index int) string {
+	if index == 0 {
+		return traceKey + ":ephemeral"
+	}
+	return traceKey + ":ephemeral:" + strconv.Itoa(index)
+}
+
+// agentLatestActiveWorkItem mirrors the live-row selection in the work group:
+// the last unfinished non-compaction item, skipping thoughts and the
+// background-running items that render as their own rows.
+func agentLatestActiveWorkItem(items []*AgentRenderItem) *AgentRenderItem {
+	var activeTool *AgentRenderItem
+	for i := len(items) - 1; i >= 0; i-- {
+		it := items[i]
+		if it == nil || it.Kind == "thought" || (it.Kind == "plan" && it.Source != "proposed") || agentchat.ItemBackgroundRunning(it) {
+			continue
+		}
+		if !it.Completed || it.Status == "running" {
+			if it.Kind != "compaction" && activeTool == nil {
+				activeTool = it
 			}
 		}
 	}
-	for _, sg := range liveSubagentGroups {
-		a.Host.Companion().RenderSubagentGroup(c, companionui.SubagentGroupArgs{
-			Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
-			BlockID: blockID, SessionView: sv, TraceKey: traceKey,
-			GroupKey: sg.Key, Items: ToCompanionRenderItems(sg.Items),
-		})
-	}
+	return activeTool
 }
 
 func (a *Controller) renderAgentMinimalUpdatesGroup(
@@ -483,10 +573,13 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 		wk.allWorkItems, wk.liveThought, wk.activeTool, wk.mdOpts, wk.elapsedMs
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	traceFont := a.Host.ScaledDocFont(13.5)
-	ephemeralKey := traceKey + ":ephemeral"
+	ephemeralKey := wk.stateKey
+	if ephemeralKey == "" {
+		ephemeralKey = traceKey + ":ephemeral"
+	}
 	ephGs := sv.TimelineGroupState(ephemeralKey)
 	workStats := inspectAgentWorkGroup(allWorkItems)
-	canExpand := workStats.toolCount > 0 || workStats.thoughtSpans > 1
+	canExpand := workStats.toolCount > 0 || workStats.thoughtSpans > 1 || workStats.compactionCount > 0
 	ephExpanded := canExpand && AgentResolveGroupExpanded(ephGs, false)
 
 	ephLabel := tx.AgentWorkingLive()
@@ -499,6 +592,9 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 			ephLabel = current
 		}
 		showLiveTimer = true
+	case workStats.activeCompaction != nil:
+		ephLabel = formatAgentCompactionNoticeText(tx, workStats.activeCompaction)
+		showLiveTimer = true
 	case liveThought.running:
 		rawMs := AgentLiveThinkingRawElapsedMs(c, ephGs, liveThought.activeID, liveThought.items)
 		if rawMs < 1000 {
@@ -510,20 +606,31 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 		showPostWorkWorking = ephExpanded
 	case workStats.toolCount > 0:
 		ephLabel = AgentToolGroupSummary(tx, projectRoot, allWorkItems)
-		ephShimmer = !ephExpanded
-		showPostWorkWorking = ephExpanded
+		ephShimmer = wk.live && !ephExpanded
+		showPostWorkWorking = wk.live && ephExpanded
 	default:
-		ephShimmer = !ephExpanded
-		showPostWorkWorking = ephExpanded
+		ephLabel = AgentToolGroupSummary(tx, projectRoot, allWorkItems)
+		if !wk.live && workStats.toolCount == 0 && workStats.compactionCount == 0 && workStats.thoughtSpans > 0 {
+			ephLabel = tx.AgentThinkingBare()
+		}
+		ephShimmer = wk.live && !ephExpanded
+		showPostWorkWorking = wk.live && ephExpanded
 	}
 
 	stepsSuffix := ""
 	if workStats.toolCount >= 2 {
 		stepsSuffix = tx.AgentTraceSteps(workStats.toolCount)
 	}
+	compactionSuffix := ""
+	if workStats.compactionCount > 0 && workStats.activeCompaction == nil {
+		compactionSuffix = tx.AgentTraceCompactions(workStats.compactionCount)
+	}
 	accessLabel := ephLabel
 	if stepsSuffix != "" {
 		accessLabel = ephLabel + " " + stepsSuffix
+	}
+	if compactionSuffix != "" {
+		accessLabel = accessLabel + " " + compactionSuffix
 	}
 	var ephProg float32
 	ui.Column(c.Key("timeline-group-" + ephemeralKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
@@ -554,6 +661,9 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 					kit.AgentShimmerStyle(t.Dark, p, color, ephShimmer, disableMotion)).Shrink(1)
 				if stepsSuffix != "" {
 					ui.Text(c, stepsSuffix).FontSize(traceFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
+				}
+				if compactionSuffix != "" {
+					ui.Text(c, compactionSuffix).FontSize(traceFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
 				}
 				if showLiveTimer && elapsedMs >= 1000 {
 					ui.Text(c, FormatAgentWorkDuration(elapsedMs)).FontSize(traceFont).
@@ -600,6 +710,13 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 				a.renderAgentWorkItemsChronological(c, tcEph, mdOpts, allWorkItems, false, 0)
 			})
 		}
+		if !ephExpanded && ephProg <= 0.005 {
+			if bg := agentBackgroundRunningItems(allWorkItems); len(bg) > 0 {
+				for _, it := range bg {
+					a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, showStepTimer: true})
+				}
+			}
+		}
 		if showPostWorkWorking {
 			a.renderAgentMinimalWorkingRow(c, blockID, traceKey, t, p, tx)
 		}
@@ -619,11 +736,13 @@ func (a *Controller) renderAgentTimelineGroups(c *ui.Context, tc AgentTimelineTr
 
 type agentWorkGroupStats struct {
 	toolCount          int
+	compactionCount    int
 	thoughtSpans       int
 	hasFailed          bool
 	failedExitCode     *int32
 	failedCount        int
 	activeTool         *AgentRenderItem
+	activeCompaction   *AgentRenderItem
 	lastTool           *AgentRenderItem
 	runningTailThought *AgentRenderItem
 }
@@ -639,6 +758,14 @@ func inspectAgentWorkGroup(items []*AgentRenderItem) agentWorkGroupStats {
 			if !inThought && agentThoughtHasRenderableContent(it) {
 				st.thoughtSpans++
 				inThought = true
+			}
+			continue
+		}
+		if it.Kind == "compaction" {
+			inThought = false
+			st.compactionCount++
+			if !it.Completed || it.Status == "running" {
+				st.activeCompaction = it
 			}
 			continue
 		}

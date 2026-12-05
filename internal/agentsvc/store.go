@@ -260,7 +260,9 @@ func (s *Store) agentStoreMetaLocked() kongdb.AgentStoreMeta {
 }
 
 func sessionRow(sess *agentproto.Session, idx int, background bool, nowMs int64) (kongdb.SessionRow, error) {
-	raw, err := json.Marshal(sess)
+	cp := *sess
+	cp.TopPending = nil
+	raw, err := json.Marshal(&cp)
 	if err != nil {
 		return kongdb.SessionRow{}, fmt.Errorf("encode session %s: %w", sess.ID, err)
 	}

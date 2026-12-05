@@ -53,19 +53,9 @@ func contrastTextColor(bg ui.Color) ui.Color {
 	return ui.Hex("#ffffff")
 }
 
-// ResolvedShellDark resolves effective dark-mode appearance for terminal surfaces.
-func (c *Controller) ResolvedShellDark(windowDark bool) bool {
-	if c == nil || c.host == nil {
-		return windowDark
-	}
-	switch c.host.InterfacePrefs().ShellTheme {
-	case "Light":
-		return false
-	case "Dark":
-		return true
-	default:
-		return windowDark
-	}
+// ResolvedThemes returns light and dark terminal themes.
+func (c *Controller) ResolvedThemes() (light, dark *Theme) {
+	return c.appTheme(false), c.appTheme(true)
 }
 
 func (c *Controller) appTheme(dark bool) *Theme {
@@ -123,20 +113,6 @@ func (c *Controller) appTheme(dark bool) *Theme {
 	return out
 }
 
-// ResolvedThemes returns light and dark terminal themes honoring ShellTheme.
-func (c *Controller) ResolvedThemes() (light, dark *Theme) {
-	l := c.appTheme(false)
-	d := c.appTheme(true)
-	switch c.host.InterfacePrefs().ShellTheme {
-	case "Light":
-		return l, l
-	case "Dark":
-		return d, d
-	default:
-		return l, d
-	}
-}
-
 // FontFromConfig converts TerminalPreferences into a renderer Font specification.
 func FontFromConfig(tp prefs.TerminalPreferences) Font {
 	size := float32(tp.FontSize)
@@ -147,16 +123,11 @@ func FontFromConfig(tp prefs.TerminalPreferences) Font {
 	if lineHeight <= 0 {
 		lineHeight = 1.15
 	}
-	cellWidth := float32(tp.CellWidth)
-	if cellWidth <= 0 {
-		cellWidth = 1.0
-	}
 	return Font{
 		Family:     strings.TrimSpace(tp.FontFamily),
 		Size:       size,
 		LineHeight: lineHeight,
-		CellWidth:  cellWidth,
-		Thicken:    tp.FontThicken,
+		CellWidth:  1.0,
 	}
 }
 
@@ -166,11 +137,7 @@ func (c *Controller) fontFromPrefs() Font {
 
 // TransparentFromPrefs reports whether desktop terminal surfaces should use glass transparency.
 func (c *Controller) TransparentFromPrefs() bool {
-	if c == nil || c.host == nil {
-		return false
-	}
-	ip := c.host.InterfacePrefs()
-	return c.host.Material() == 0 && ip.GlassPanes && ip.FillProgram != "Always"
+	return c != nil && c.host != nil && c.host.Material() == 0
 }
 
 // ScrollbackBytesFromPrefs converts ScrollbackMB preference into bytes.

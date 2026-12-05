@@ -9,13 +9,21 @@ import (
 	"time"
 )
 
+type sidebarRowDensity uint8
+
+const (
+	rowDensityFull sidebarRowDensity = iota
+	rowDensityCompactSettled
+	rowDensityCompactPinned
+)
+
 type sidebarRowFlags struct {
 	active            bool
 	phoneRoot         bool
-	compact           bool
 	glass             bool
 	searchHighlighted bool
 	hasProj           bool
+	hideProjectMeta   bool
 }
 
 type sidebarRowWorkFlags struct {
@@ -68,6 +76,7 @@ type sidebarRowRenderCtx struct {
 	recentPosition int
 	titleWeight    int
 	rowRole        sidebarRowRole
+	density        sidebarRowDensity
 	familyRootID   string
 	drag           *sidebarDragFrame
 	flags          sidebarRowFlags
@@ -79,9 +88,8 @@ func (s *Controller) renderSidebarSessionRenameRow(
 	c *ui.Context, m kit.UIMetrics, tx locales.Messages,
 	sess agentproto.Session, keyPrefix, renameSource string, sessRowH float32,
 ) {
-	if s.shelves.SidebarHoverCardID == sess.ID {
-		s.shelves.SidebarHoverCardID = ""
-		s.shelves.SidebarHoverCardSince = time.Time{}
+	if s.shelves.HoverCard.SessionID == sess.ID {
+		s.shelves.HoverCard = SidebarHoverCardState{}
 	}
 	finish := func(title string) {
 		if s.search.RenamingSessionID != sess.ID || s.search.RenamingSessionSource != renameSource {
@@ -129,7 +137,8 @@ func (s *Controller) buildSidebarSessionRowElement(
 	p := rc.p
 	sess, proj := rc.sess, rc.proj
 	keyPrefix, title := rc.keyPrefix, rc.title
-	active, phoneRoot, compact, hasProj := rc.flags.active, rc.flags.phoneRoot, rc.flags.compact, rc.flags.hasProj
+	active, phoneRoot, hasProj := rc.flags.active, rc.flags.phoneRoot, rc.flags.hasProj
+	compactSettled := rc.density == rowDensityCompactSettled
 	searchHighlighted := rc.flags.searchHighlighted
 	activelyRunning, turnRunning := rc.work.activelyRunning, rc.work.turnRunning
 	sideTones := rc.sideTones
@@ -154,18 +163,32 @@ func (s *Controller) buildSidebarSessionRowElement(
 	hoverExtras := rowHovered && !kit.IsPhoneWorkspace(c) && !draggingAny
 	if hoverExtras {
 		s.shelves.HoveredSessionID = sess.ID
-		if s.shelves.SidebarHoverCardID != sess.ID {
-			s.shelves.SidebarHoverCardID = sess.ID
-			s.shelves.SidebarHoverCardSince = c.Now()
+		if s.shelves.HoverCard.SessionID != sess.ID {
+			s.shelves.HoverCard = SidebarHoverCardState{
+				SessionID:  sess.ID,
+				Since:      c.Now(),
+				RowHovered: true,
+			}
+		} else {
+			s.shelves.HoverCard.RowHovered = true
+			s.shelves.HoverCard.CloseAt = time.Time{}
 		}
-		if elapsed := c.Now().Sub(s.shelves.SidebarHoverCardSince); elapsed < HoverCardDelay {
+		if elapsed := c.Now().Sub(s.shelves.HoverCard.Since); elapsed < HoverCardDelay {
 			c.After(HoverCardDelay - elapsed)
 		}
-		row.Bind(&s.shelves.SidebarHoverCardAnchor)
+		row.Bind(&s.shelves.HoverCard.Anchor)
 		rc.previews.hover = &sidebarHoverCardRequest{session: sess}
-	} else if s.shelves.SidebarHoverCardID == sess.ID {
-		s.shelves.SidebarHoverCardID = ""
-		s.shelves.SidebarHoverCardSince = time.Time{}
+	} else if s.shelves.HoverCard.SessionID == sess.ID {
+		s.shelves.HoverCard.RowHovered = false
+		if c.Now().Sub(s.shelves.HoverCard.Since) < HoverCardDelay {
+			s.shelves.HoverCard = SidebarHoverCardState{}
+		} else {
+			row.Bind(&s.shelves.HoverCard.Anchor)
+			if !s.shelves.HoverCard.CardHovered && s.shelves.HoverCard.CloseAt.IsZero() {
+				s.shelves.HoverCard.CloseAt = c.Now().Add(hoverCardCloseGrace)
+				c.After(hoverCardCloseGrace)
+			}
+		}
 	}
 	rc.fgBacking = fgBacking
 	rc.frame = sidebarRowFrameFlags{
@@ -195,10 +218,12 @@ func (s *Controller) buildSidebarSessionRowElement(
 			s.h.BindActivePaneToSession(sess.ID)
 		}
 		hasUnread := rc.statusLabel != ""
+		isFYI := sess.Triage != nil && sess.Triage.Tier == agentproto.TriageTierFYI && sess.Triage.LoopAlert == nil
+		urgentUnread := hasUnread && !isFYI
 		isError := sess.Status == "error"
-		shouldRecede := !phoneRoot && !active && !searchHighlighted && rc.pendingCount == 0 && !hasUnread && !isError
+		shouldRecede := !phoneRoot && !active && !searchHighlighted && rc.pendingCount == 0 && !urgentUnread && !isError
 		titleWeight := 500
-		if phoneRoot && (active || hasUnread || activelyRunning) {
+		if phoneRoot && (active || urgentUnread || activelyRunning) {
 			titleWeight = 600
 		} else if shouldRecede {
 			titleWeight = 400
@@ -207,13 +232,13 @@ func (s *Controller) buildSidebarSessionRowElement(
 		switch {
 		case rowHovered || searchHighlighted || active || rc.pendingCount > 0:
 			labelColor = sideTones.TitleActive
-		case compact && hasUnread:
+		case compactSettled && urgentUnread:
 			labelColor = sideTones.Section
-		case hasUnread:
+		case urgentUnread:
 			labelColor = sideTones.TitleActive
 		case isError:
 			labelColor = sideTones.TitleFailed
-		case compact:
+		case compactSettled:
 			labelColor = sideTones.Meta
 		case phoneRoot:
 			labelColor = sideTones.TitleActive
@@ -222,9 +247,12 @@ func (s *Controller) buildSidebarSessionRowElement(
 		}
 		rc.titleWeight = titleWeight
 		rc.labelColor = labelColor
-		if compact {
+		switch rc.density {
+		case rowDensityCompactSettled:
 			press = s.renderCompactSidebarSessionRow(c, row, rc, openSession)
-		} else {
+		case rowDensityCompactPinned:
+			press = s.renderCompactPinnedSidebarSessionRow(c, row, rc, openSession)
+		default:
 			branch := strings.TrimSpace(sess.Branch)
 			if wtLbl := s.h.WorktreeSidebarLabel(sess); wtLbl != "" {
 				branch = wtLbl
@@ -529,137 +557,15 @@ func (s *Controller) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *si
 	}
 }
 
-func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, openSession func()) ui.Element {
-	t, p, m, tx := rc.t, rc.p, rc.m, rc.tx
-	sess, proj := rc.sess, rc.proj
-	keyPrefix, title, projLabel, projText, hostLabel := rc.keyPrefix, rc.title, rc.projLabel, rc.projText, rc.hostLabel
-	statusTip, statusTone := rc.statusTip, rc.statusTone
-	sessRowH, sessRadius, monogramSize, monogramRadius, pinW, pinH, reopenSize := rc.sessRowH, rc.sessRadius, rc.monogramSize, rc.monogramRadius, rc.pinW, rc.pinH, rc.reopenSize
-	sideTones, labelColor, titleWeight := rc.sideTones, rc.labelColor, rc.titleWeight
-	active, glass := rc.flags.active, rc.flags.glass
-	hasFork := rc.work.hasFork
-	rowHovered := rc.frame.rowHovered
-	effEngine := sess.EffectiveEngine()
-	engineLabel := s.h.EngineDisplayLabel(tx, effEngine)
-	var btn, content ui.Element
-	sessionButton := func() ui.Element {
-		b := ui.ButtonBase(c.Key(keyPrefix + "btn-" + sess.ID)).Label(title).AccessSelected(active).OnClick(openSession)
-		b.Description(engineLabel)
-		kit.ApplyTouchPressScale(c, b, 0.985, kit.MotionDisabled(s.h.Motion(), c))
-		return b
-	}
-	monogram := func(size, radius, fontSize float32) {
-		kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: projLabel, Size: size, Radius: radius, FontSize: fontSize})
-	}
-	styleSidebarRowSurface := func(el ui.Element, pressed bool) {
-		s.styleSidebarRowSurface(c, el, rc, pressed)
-	}
-	btn = sessionButton().Height(sessRowH).Radius(sessRadius)
-	if !s.h.UseTouchUI(c) {
-		ref := s.h.BuildSessionReference(sess, strings.TrimSpace(proj.Name))
-		btn.Drag(ref)
-		s.trackDraggingRow(row, btn, rc)
-	}
-	content = btn
-	content.FillWidth().Shrink(0).MinWidth(0).Padding(0, 8, 0, 8).
-		Gap(6).AlignItems(ui.Center).Justify(ui.Start).Tooltip(projText)
-	showReopen := rowHovered || btn.Focused() || s.h.UseTouchUI(c)
-	metaFontSize := max(float32(11), m.FontSize-2)
-	compactHostLabel := ""
-	if hostLabel != "" && len(s.search.MachineFilterIDs) != 1 {
-		compactHostLabel = hostLabel
-	}
-	tsMs := max(sess.UpdatedAt, sess.CreatedAt)
-	age := ""
-	if !s.h.UseTouchUI(c) {
-		age = kit.FormatRelativeAge(tx, c.Now(), tsMs)
-	}
-	ageSlotMinW := max(reopenSize-4, metaFontSize*2.1)
-	var sepEl, ageSlot ui.Element
-	hasSep := false
-	content.Children(func() {
-		if active || rowHovered {
-			monogram(monogramSize, monogramRadius, 7.5)
-		} else {
-			kit.RenderMutedProjectMonogram(c, p, projLabel, monogramSize, monogramRadius, 7.5)
-		}
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-			if statusTip != "" {
-				ui.Box(c.Key(keyPrefix+"unread-"+sess.ID)).Size(5, 5).Radius(1.5).
-					Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
-			}
-			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(max(12, m.FontSize-0.5)).FontWeight(titleWeight).
-					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(labelColor)
-			})
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
-				if hasFork {
-					forkTone := sideTones.Section
-					if active || rowHovered {
-						forkTone = sideTones.TitleRecede
-					}
-					ui.Box(c.Key(keyPrefix+"fork-"+sess.ID)).Size(pinW, pinH).Center().Shrink(0).Children(func() {
-						kit.AgentForkIcon.StandardView(c, forkTone)
-					})
-				}
-				if displayHost := kit.DisplayHostLabel(compactHostLabel); displayHost != "" {
-					ui.Row(c).MaxWidth(84).MinWidth(0).Shrink(0).
-						AlignItems(ui.Center).Tooltip(tx.SidebarMachineScope(displayHost)).Children(func() {
-						ui.Text(c, displayHost).FontSize(metaFontSize).FontWeight(400).
-							TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0)
-					})
-					if age != "" {
-						sepEl = ui.Text(c, "·").FontSize(metaFontSize).FontWeight(400).
-							TextColor(sideTones.Meta.Alpha(0.55)).SingleLine().Shrink(0)
-						hasSep = true
-					}
-				}
-				ageSlot = ui.Row(c).MinWidth(ageSlotMinW).Shrink(0).
-					AlignItems(ui.Center).Justify(ui.End)
-				ageSlot.Children(func() {
-					if age != "" {
-						ui.Text(c, age).FontSize(metaFontSize).FontWeight(400).FontFeatures("tnum").
-							TextColor(sideTones.Meta).SingleLine().Shrink(0)
-					}
-				})
-			})
-		})
-	})
-	if glass {
-		row.Border(kit.SelectionRimWidth(t.Dark), ui.Color{})
-	}
-	styleSidebarRowSurface(row, btn.Pressed())
-	reopen := ui.ButtonBase(c.Key(keyPrefix+"reopen-"+sess.ID)).
-		Absolute().Right(4).Top((sessRowH-reopenSize)/2).Size(reopenSize, reopenSize).
-		Radius(5).Center().Label(tx.AgentReopenSession()).Tooltip(tx.AgentReopenSession())
-	if reopen.Pressed() {
-		reopen.Background(p.Pressed)
-	} else if reopen.Hovered() {
-		reopen.Background(p.Hover)
-	}
-	reopenVisible := showReopen || reopen.Focused()
-	if reopenVisible {
-		if hasSep {
-			sepEl.Opacity(0).AccessHidden(true)
-		}
-		ageSlot.Opacity(0).AccessHidden(true)
-	} else {
-		reopen.Opacity(0)
-	}
-	reopen.Children(func() { kit.AgentResetIcon.StandardView(c, sideTones.Section) })
-	reopen.OnClick(func() { s.h.SetSessionSettled(sess.ID, false) })
-	return btn
-}
-
 func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, branch string, openSession func()) ui.Element {
 	t, p, m, tx := rc.t, rc.p, rc.m, rc.tx
 	sess, proj := rc.sess, rc.proj
-	keyPrefix, title, projLabel, projText, hostLabel := rc.keyPrefix, rc.title, rc.projLabel, rc.projText, rc.hostLabel
+	keyPrefix, title, projLabel := rc.keyPrefix, rc.title, rc.projLabel
 	statusTip, statusTone := rc.statusTip, rc.statusTone
-	sessRowH, sessRadius, monogramSize, monogramRadius := rc.sessRowH, rc.sessRadius, rc.monogramSize, rc.monogramRadius
-	titleLineH, metaLineH, pinW, pinH := rc.titleLineH, rc.metaLineH, rc.pinW, rc.pinH
-	sideTones, statusColors := rc.sideTones, rc.statusColors
-	pendingCount, titleWeight, labelColor := rc.pendingCount, rc.titleWeight, rc.labelColor
+	sessRowH, sessRadius := rc.sessRowH, rc.sessRadius
+	titleLineH, pinW, pinH := rc.titleLineH, rc.pinW, rc.pinH
+	sideTones := rc.sideTones
+	titleWeight, labelColor := rc.titleWeight, rc.labelColor
 	active, phoneRoot, glass := rc.flags.active, rc.flags.phoneRoot, rc.flags.glass
 	activelyRunning, hasPin, hasFork := rc.work.activelyRunning, rc.work.hasPin, rc.work.hasFork
 	rowHovered, showAction := rc.frame.rowHovered, rc.frame.showAction
@@ -688,7 +594,6 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 		titleFontSize = max(15, m.FontSize+1.5)
 		metaFontSize = max(12.5, m.FontSize-0.5)
 		titleLineH = max(22, titleLineH+2)
-		metaLineH = max(18, metaLineH+2)
 	}
 	btn = sessionButton().Height(sessRowH).Radius(sessRadius)
 	if !s.h.UseTouchUI(c) {
@@ -759,11 +664,51 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 			})
 		})
 
-		meta := ui.Row(c.Key(keyPrefix+"meta-"+sess.ID)).FillWidth().Height(metaLineH).
-			Margin(1, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
-		meta.Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
-				monogram(monogramSize, monogramRadius, func() float32 {
+		s.renderFullSidebarSessionRowMeta(c, rc, branch, engineLabel, metaFontSize, monogram)
+	})
+	if glass {
+		row.Border(kit.SelectionRimWidth(t.Dark), ui.Color{})
+	}
+	styleSidebarRowSurface(row, btn.Pressed())
+	s.renderSidebarRowPinAndSettle(c, pinSlot, rc, rowPadV, rowPadH)
+	return btn
+}
+
+func (s *Controller) renderFullSidebarSessionRowMeta(
+	c *ui.Context,
+	rc *sidebarRowRenderCtx,
+	branch, engineLabel string,
+	metaFontSize float32,
+	monogram func(size, radius, fontSize float32),
+) {
+	t, m, tx := rc.t, rc.m, rc.tx
+	sess := rc.sess
+	keyPrefix, projText, hostLabel := rc.keyPrefix, rc.projText, rc.hostLabel
+	metaLineH, pinW := rc.metaLineH, rc.pinW
+	sideTones, statusColors := rc.sideTones, rc.statusColors
+	pendingCount := rc.pendingCount
+	active, phoneRoot, rowHovered := rc.flags.active, rc.flags.phoneRoot, rc.frame.rowHovered
+	if phoneRoot {
+		metaLineH = max(18, metaLineH+2)
+	}
+	effEngine := sess.EffectiveEngine()
+
+	meta := ui.Row(c.Key(keyPrefix+"meta-"+sess.ID)).FillWidth().Height(metaLineH).
+		Margin(1, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
+	meta.Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
+			if rc.flags.hideProjectMeta {
+				if branch != "" {
+					ui.Text(c, branch).FontSize(metaFontSize).FontWeight(400).TextColor(sideTones.Meta).
+						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).
+						Translate(0, -0.75)
+				} else {
+					ui.Text(c, engineLabel).FontSize(metaFontSize).FontWeight(400).TextColor(sideTones.Meta).
+						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).
+						Translate(0, -0.75)
+				}
+			} else {
+				monogram(rc.monogramSize, rc.monogramRadius, func() float32 {
 					if phoneRoot {
 						return 8.5
 					}
@@ -780,45 +725,45 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 						SingleLine().Ellipsis("…").Shrink(2).MinWidth(0).
 						Translate(0, -0.75)
 				}
+			}
+		})
+		if pendingCount > 0 {
+			badge := tx.AgentSidebarPendingBadge(pendingCount)
+			badgeBg := statusColors.PendingBackground
+			badgeFg := statusColors.Pending
+			if sess.TopPending != nil && sess.TopPending.RiskLevel == agentproto.ApprovalRiskHigh {
+				badgeBg = statusColors.Failed.Alpha(0.14)
+				badgeFg = statusColors.Failed
+			}
+			ui.Row(c.Key(keyPrefix+"pending-"+sess.ID)).
+				Padding(1, 5).Radius(99).Gap(3).AlignItems(ui.Center).Shrink(0).
+				Background(badgeBg).Border(0.5, badgeFg.Alpha(0.26)).
+				Tooltip(badge).Children(func() {
+				kit.RenderPixelPendingBeacon(c, 9, t.Dark, kit.SidebarStatusSpritePalette(badgeFg))
+				ui.Text(c, badge).FontSize(max(10, m.FontSize-3)).FontWeight(500).FontFeatures("tnum").
+					TextColor(badgeFg).SingleLine()
 			})
+		}
+		if displayHost := kit.DisplayHostLabel(hostLabel); displayHost != "" {
+			hostMaxW := float32(128)
 			if pendingCount > 0 {
-				badge := tx.AgentSidebarPendingBadge(pendingCount)
-				ui.Row(c.Key(keyPrefix+"pending-"+sess.ID)).
-					Padding(1, 5).Radius(99).Gap(3).AlignItems(ui.Center).Shrink(0).
-					Background(statusColors.PendingBackground).Border(0.5, statusColors.Pending.Alpha(0.26)).
-					Tooltip(badge).Children(func() {
-					kit.RenderPixelPendingBeacon(c, 9, t.Dark, kit.SidebarStatusSpritePalette(statusColors.Pending))
-					ui.Text(c, badge).FontSize(max(10, m.FontSize-3)).FontWeight(500).FontFeatures("tnum").
-						TextColor(statusColors.Pending).SingleLine()
-				})
+				hostMaxW = 76
 			}
-			if displayHost := kit.DisplayHostLabel(hostLabel); displayHost != "" {
-				hostMaxW := float32(128)
-				if pendingCount > 0 {
-					hostMaxW = 76
-				}
-				ui.Row(c).Shrink(0).MaxWidth(hostMaxW).AlignItems(ui.Center).Gap(2).
-					Tooltip(tx.SidebarMachineScope(displayHost)).Children(func() {
-					kit.SidebarMachineIcon.StandardView(c, sideTones.Meta).Shrink(0).
-						Label(tx.SidebarMachineScope(displayHost)).Translate(0, 0.25)
-					ui.Text(c, displayHost).FontSize(metaFontSize).FontWeight(400).
-						TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).
-						Translate(0, -0.75)
-				})
-			}
-			brandCol := EngineBrandColor(effEngine, t.Dark, sideTones.Meta, active || rowHovered, false)
-			ui.Box(c).Size(pinW, metaLineH).Center().Shrink(0).Children(func() {
-				kit.EngineBrandIcon(effEngine).DrawView(c, 13.5, brandCol, 0, false).
-					Label(engineLabel).Tooltip(engineLabel).Translate(0, 0.25)
+			ui.Row(c).Shrink(0).MaxWidth(hostMaxW).AlignItems(ui.Center).Gap(2).
+				Tooltip(tx.SidebarMachineScope(displayHost)).Children(func() {
+				kit.SidebarMachineIcon.StandardView(c, sideTones.Meta).Shrink(0).
+					Label(tx.SidebarMachineScope(displayHost)).Translate(0, 0.25)
+				ui.Text(c, displayHost).FontSize(metaFontSize).FontWeight(400).
+					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).
+					Translate(0, -0.75)
 			})
+		}
+		brandCol := EngineBrandColor(effEngine, t.Dark, sideTones.Meta, active || rowHovered, false)
+		ui.Box(c).Size(pinW, metaLineH).Center().Shrink(0).Children(func() {
+			kit.EngineBrandIcon(effEngine).DrawView(c, 13.5, brandCol, 0, false).
+				Label(engineLabel).Tooltip(engineLabel).Translate(0, 0.25)
 		})
 	})
-	if glass {
-		row.Border(kit.SelectionRimWidth(t.Dark), ui.Color{})
-	}
-	styleSidebarRowSurface(row, btn.Pressed())
-	s.renderSidebarRowPinAndSettle(c, pinSlot, rc, rowPadV, rowPadH)
-	return btn
 }
 
 func (s *Controller) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRenderCtx, metaFontSize float32) {

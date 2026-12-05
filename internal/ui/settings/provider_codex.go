@@ -1,0 +1,266 @@
+package settings
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+type CodexAuthUIState struct {
+	Busy map[string]bool
+	Err  map[string]string
+}
+
+func (s *Controller) codexAuthBusyForServer(serverID string) bool {
+	if s == nil || s.CodexAuth.Busy == nil {
+		return false
+	}
+	return s.CodexAuth.Busy[kit.NormalizeServerID(serverID)]
+}
+
+func (s *Controller) setCodexAuthBusy(serverID string, busy bool) {
+	if s.CodexAuth.Busy == nil {
+		s.CodexAuth.Busy = make(map[string]bool)
+	}
+	sid := kit.NormalizeServerID(serverID)
+	if busy {
+		s.CodexAuth.Busy[sid] = true
+		return
+	}
+	delete(s.CodexAuth.Busy, sid)
+}
+
+func (s *Controller) codexAuthErrorForServer(serverID string) string {
+	if s == nil || s.CodexAuth.Err == nil {
+		return ""
+	}
+	return s.CodexAuth.Err[kit.NormalizeServerID(serverID)]
+}
+
+func (s *Controller) setCodexAuthError(serverID, message string) {
+	if s.CodexAuth.Err == nil {
+		s.CodexAuth.Err = make(map[string]string)
+	}
+	sid := kit.NormalizeServerID(serverID)
+	if strings.TrimSpace(message) == "" {
+		delete(s.CodexAuth.Err, sid)
+		return
+	}
+	s.CodexAuth.Err[sid] = message
+}
+
+func codexPlanDisplayName(plan string) string {
+	switch strings.ToLower(strings.TrimSpace(plan)) {
+	case "":
+		return ""
+	case "free":
+		return "Free"
+	case "go":
+		return "Go"
+	case "plus":
+		return "Plus"
+	case "pro":
+		return "Pro"
+	case "promax", "pro_max":
+		return "Pro Max"
+	case "prolite", "pro_lite":
+		return "Pro Lite"
+	case "team":
+		return "Team"
+	case "business":
+		return "Business"
+	case "enterprise":
+		return "Enterprise"
+	case "edu":
+		return "Edu"
+	case "edu_plus":
+		return "Edu Plus"
+	case "edu_pro":
+		return "Edu Pro"
+	case "self_serve_business_usage_based":
+		return "Business usage-based"
+	case "enterprise_cbp_usage_based":
+		return "Enterprise usage-based"
+	case "unknown":
+		return ""
+	default:
+		return strings.ToUpper(plan[:1]) + plan[1:]
+	}
+}
+
+func codexAccountDetail(tx locales.Messages, st agentproto.DaemonStatus, loaded bool) string {
+	if !loaded {
+		return tx.CodexAccountChecking()
+	}
+	switch st.AuthState.Phase {
+	case agentproto.CodexAuthPhaseStarting:
+		return tx.CodexAccountStarting()
+	case agentproto.CodexAuthPhaseWaiting:
+		if code := strings.TrimSpace(st.AuthState.UserCode); code != "" {
+			return tx.CodexAccountWaitingCodeFmt(code)
+		}
+		return tx.CodexAccountWaiting()
+	case agentproto.CodexAuthPhaseFailed:
+		return kit.CodexAuthErrorMessage(tx, st.AuthState.Message)
+	case agentproto.CodexAuthPhaseCancelled:
+		return tx.CodexAccountSignInCancelled()
+	}
+	if !st.Account.SignedIn {
+		return tx.CodexAccountSignedOut()
+	}
+	label := strings.TrimSpace(st.Account.AccountLabel)
+	summary := tx.CodexAccountSignedIn()
+	if label != "" {
+		summary = tx.CodexAccountSignedInAsFmt(label)
+	}
+	meta := make([]string, 0, 2)
+	if plan := codexPlanDisplayName(st.Account.PlanType); plan != "" {
+		meta = append(meta, plan)
+	}
+	if workspace := strings.TrimSpace(st.Account.WorkspaceName); workspace != "" && workspace != label {
+		meta = append(meta, workspace)
+	}
+	if len(meta) > 0 {
+		summary += " · " + strings.Join(meta, " · ")
+	}
+	return summary
+}
+
+func (s *Controller) RunCodexAuthRPCForServer(serverID, method string, payload any, timeout time.Duration) {
+	sid := kit.NormalizeServerID(serverID)
+	if s.codexAuthBusyForServer(sid) {
+		return
+	}
+	s.setCodexAuthBusy(sid, true)
+	s.setCodexAuthError(sid, "")
+	s.host.InvalidateAllWindows()
+
+	gw := s.host.GWMgr()
+	if gw == nil || !gw.HasControlBackendFor(sid) {
+		s.setCodexAuthBusy(sid, false)
+		s.setCodexAuthError(sid, s.host.Msg().ServerDisconnected())
+		s.host.InvalidateAllWindows()
+		return
+	}
+	gen := gw.ServerGenFor(sid)
+	gw.RunAgentRPC(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		var snap agentproto.ProviderStatusSnapshot
+		_, err := gw.CallServerNode(ctx, sid, method, payload, &snap)
+		st, decoded := agentproto.DecodeProviderStatusDetail[agentproto.DaemonStatus](snap)
+		apply := func() {
+			if gw.ServerGenFor(sid) != gen || !gw.HasControlBackendFor(sid) {
+				s.setCodexAuthBusy(sid, false)
+				return
+			}
+			s.setCodexAuthBusy(sid, false)
+			if err != nil {
+				s.setCodexAuthError(sid, err.Error())
+				s.host.InvalidateAllWindows()
+				return
+			}
+			if !decoded {
+				s.setCodexAuthError(sid, "empty Codex provider status")
+				s.host.InvalidateAllWindows()
+				return
+			}
+			s.setCodexAuthError(sid, "")
+			s.host.ApplyCodexStatus(sid, st)
+			if method == "provider.auth.login" &&
+				st.AuthState.Phase == agentproto.CodexAuthPhaseWaiting &&
+				strings.TrimSpace(st.AuthState.VerificationURL) != "" {
+				s.host.OpenInternalBrowserURL(sid, strings.TrimSpace(st.AuthState.VerificationURL))
+			}
+			s.host.InvalidateAllWindows()
+		}
+		s.RunOnCodexBinaryMain(apply)
+	})
+}
+
+func (s *Controller) codexAccountSettingsSection(c *ui.Context, p kit.Palette, card ui.Color) {
+	tx := s.host.Tx(c)
+	sid := s.SettingsPreviewServerID()
+	st, loaded := s.host.CodexStatusForServer(sid)
+	if !loaded {
+		s.host.RefreshCodexStatusForServerAsync(sid)
+	}
+	bin := s.cliRuntimeBinarySnapshotForServer(sid, agentproto.EngineCodex).State
+	installed := st.Running || strings.TrimSpace(st.CodexPath) != "" || strings.TrimSpace(st.ServerVersion) != "" || bin.Installed
+	hasControl := s.host.HasControlBackendFor(sid)
+	busy := s.codexAuthBusyForServer(sid)
+	phase := st.AuthState.Phase
+	waiting := phase == agentproto.CodexAuthPhaseStarting || phase == agentproto.CodexAuthPhaseWaiting
+
+	kit.SettingsHeading(c, p, tx.CodexAccountHeading())
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsRow(c, p, tx.CodexAccountStatusTitle(), codexAccountDetail(tx, st, loaded), func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+				if waiting {
+					authURL := strings.TrimSpace(st.AuthState.VerificationURL)
+					if authURL != "" {
+						kit.SettingsPrimaryButton(c, "codex-acct-open-page", p, tx.CodexAccountOpenPageAction()).
+							OnClick(func() {
+								s.host.OpenInternalBrowserURL(sid, authURL)
+							})
+					}
+					if code := strings.TrimSpace(st.AuthState.UserCode); code != "" {
+						kit.SettingsButton(c, "codex-acct-copy-code", p, tx.CodexAccountCopyCodeAction()).
+							OnClick(func() {
+								c.Services().WriteClipboard(code)
+								s.host.QueueToast("success", tx.CodexAccountCodeCopied(), "")
+							})
+					}
+					kit.SettingsButton(c, "codex-acct-cancel-login", p, tx.CodexBinCancelAction()).
+						Disabled(busy || !hasControl).
+						OnClick(func() {
+							s.RunCodexAuthRPCForServer(sid, "provider.auth.cancel", map[string]any{"driver": agentproto.EngineCodex}, 10*time.Second)
+						})
+					return
+				}
+				if loaded && st.Account.SignedIn {
+					kit.SettingsButton(c, "codex-acct-refresh", p, tx.CodexAccountRefreshAction()).
+						Disabled(busy || !hasControl).
+						OnClick(func() {
+							s.host.RefreshCodexStatusForServerAsync(sid)
+						})
+					kit.SettingsDangerButton(c, "codex-acct-signout", p, tx.CodexAccountSignOutAction()).
+						Disabled(busy || !hasControl).
+						OnClick(func() {
+							s.RunCodexAuthRPCForServer(sid, "provider.auth.logout", map[string]any{"driver": agentproto.EngineCodex}, 20*time.Second)
+						})
+					return
+				}
+				label := tx.CodexAccountSignInAction()
+				if phase == agentproto.CodexAuthPhaseFailed || phase == agentproto.CodexAuthPhaseCancelled {
+					label = tx.CodexAccountRetryAction()
+				}
+				kit.SettingsPrimaryButton(c, "codex-acct-signin", p, label).
+					Disabled(busy || !hasControl || !installed).
+					OnClick(func() {
+						s.RunCodexAuthRPCForServer(sid, "provider.auth.login", map[string]any{"driver": agentproto.EngineCodex}, 30*time.Second)
+					})
+				kit.SettingsButton(c, "codex-acct-refresh", p, tx.CodexAccountRefreshAction()).
+					Disabled(busy || !hasControl).
+					OnClick(func() {
+						s.host.RefreshCodexStatusForServerAsync(sid)
+					})
+			})
+		})
+
+		if errText := s.codexAuthErrorForServer(sid); errText != "" {
+			kit.SettingsRule(c, p)
+			ui.Text(c, kit.CodexAuthErrorMessage(tx, errText)).FontSize(11.5).TextColor(p.Danger)
+		}
+		if loaded && !installed {
+			kit.SettingsRule(c, p)
+			ui.Text(c, tx.CodexAccountInstallHint()).FontSize(11.5).TextColor(p.Muted)
+		}
+	})
+}

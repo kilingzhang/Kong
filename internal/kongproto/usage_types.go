@@ -363,6 +363,12 @@ type AccountCredits struct {
 }
 
 // ProviderAccountLimits reports live rate-limit windows for one provider account on a host.
+// Provider limit unavailability reasons reported by host probes.
+const (
+	UnavailableReasonProbeFailed  = "probeFailed"
+	UnavailableReasonAuthRequired = "authRequired"
+)
+
 type ProviderAccountLimits struct {
 	Driver              ProviderKind    `json:"driver"`
 	AccountKey          string          `json:"accountKey"`

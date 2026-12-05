@@ -8,9 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The reference app draws its interface with SF Symbols, plus twelve custom symbols that
-// Apple does not ship. The custom symbols were recovered from the reference app's asset
-// catalog and flattened to currentColor fills by script/build-ui-icons.py.
+// Kong draws its interface with SF Symbols, supplemented by bundled SVG glyphs
+// in resources/ui/icons/ where a platform symbol is unavailable.
 
 var uiIconCache sync.Map
 
@@ -27,8 +26,7 @@ func SVG(name string) *ui.SVG {
 	return svg
 }
 
-// iconRef is one glyph in the reference app's icon language: a system symbol where the
-// system has one, and a recovered custom symbol where it does not.
+// IconRef references one glyph: an SF Symbol where available, with an SVG fallback.
 type IconRef struct {
 	Symbol       string
 	SVG          *ui.SVG
@@ -102,25 +100,6 @@ func (i IconRef) ActionView(c *ui.Context, color ui.Color) ui.Element {
 	return i.DrawView(c, size, color, i.ActionWeight, true)
 }
 
-// tabBadge draws the small terminal badge the reference app places in front of a session
-// row. the reference app builds it as two nested plates: an outer frame with a lit band at
-// its top edge, and an inset face with its own bevel and a glossy top
-// gradient, with the shell glyph centered inside.
-func TabBadge(c *ui.Context, dark bool, glyph IconRef, color ui.Color) ui.Element {
-	// The frame shows as a two point band around the inset plate, which is
-	// where the reference app's bevel bands and its inner hairline sit.
-	b := ui.Box(c).Size(21, 19).Shrink(0).Radius(5.5).Padding(1.5, 1, 1.5, 1).
-		LinearGradient(tabBadgeFrameFace(dark)).
-		BorderLinearGradient(tabBadgeFrameRim(dark)).Border(.5, ui.Color{})
-	b.Children(func() {
-		face := ui.Box(c).Size(18, 15).Radius(4).Center().
-			LinearGradient(tabBadgeFace(dark)).
-			BorderLinearGradient(tabBadgeInnerRim(dark)).Border(.5, ui.Color{})
-		face.Children(func() { glyph.View(c, 10.5, color) })
-	})
-	return b
-}
-
 var (
 	WorkspaceIcon = IconRef{
 		Symbol: "rectangle.grid.2x2",
@@ -131,15 +110,6 @@ var (
 				`<rect x="9" y="2.25" width="4.75" height="4.75" rx="1"/>` +
 				`<rect x="2.25" y="9" width="4.75" height="4.75" rx="1"/>` +
 				`<rect x="9" y="9" width="4.75" height="4.75" rx="1"/>` +
-				`</svg>`,
-		)),
-	}
-	appearanceIcon = IconRef{
-		Symbol: "circle.lefthalf.filled",
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">` +
-				`<circle cx="8" cy="8" r="5.75"/>` +
-				`<path d="M8 2.25A5.75 5.75 0 0 0 8 13.75Z" fill="currentColor" stroke="none"/>` +
 				`</svg>`,
 		)),
 	}
@@ -226,7 +196,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	shortcutIcon = IconRef{SVG: SVG("keys-shortcuts.svg")}
 	GlobeIcon    = IconRef{
 		Symbol: "globe",
 		Weight: sfsymbols.Medium,
@@ -238,14 +207,10 @@ var (
 				`</svg>`,
 		)),
 	}
-	themeIcon       = IconRef{SVG: SVG("paintpalette-gearshape.svg")}
-	newThemeIcon    = IconRef{SVG: SVG("paintpalette-plus.svg")}
-	systemIcon      = IconRef{SVG: SVG("systemsettings.svg")}
 	SplitHorizontal = IconRef{SVG: SVG("split-horizontal.svg")}
 	SplitVertical   = IconRef{SVG: SVG("split-vertical.svg")}
 	LayerFloating   = IconRef{SVG: SVG("layer-floating.svg")}
 	LayerTiled      = IconRef{SVG: SVG("layer-tiled.svg")}
-	closeCapsule    = IconRef{SVG: SVG("close-capsule.svg")}
 
 	MinimizeIcon = IconRef{
 		Symbol: "minus",
@@ -286,15 +251,6 @@ var (
 		)),
 	}
 	CloseIcon = IconRef{
-		Symbol: "xmark",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">` +
-				`<path d="M4 4l8 8M12 4l-8 8"/>` +
-				`</svg>`,
-		)),
-	}
-	TabCloseIcon = IconRef{
 		Symbol: "xmark",
 		Weight: sfsymbols.Medium,
 		SVG: ui.MustParseSVG([]byte(

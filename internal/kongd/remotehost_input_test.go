@@ -262,6 +262,84 @@ func TestRemoteHostSendInputFastMouseMoveUsesFastPathAndClampsCoords(t *testing.
 	}
 }
 
+func TestRemoteHostFastMouseMoveCoalescesPendingPositions(t *testing.T) {
+	env := newRemoteHostTestEnv(t, true)
+	env.addDevice("dev-coalesce", "Trackpad", true, true)
+	subj := env.desktop(env.mgr, "dev-coalesce")
+	res, err := env.mgr.StartCapture(context.Background(), subj, kongproto.RemoteHostCaptureOptions{
+		Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1},
+		Mode:   kongproto.RemoteHostCaptureLive,
+		Codec:  kongproto.RemoteHostCodecH264,
+	})
+	if err != nil {
+		t.Fatalf("StartCapture: %v", err)
+	}
+	viewer := newRemoteHostViewer(env.mgr, res.SessionID, subj, nil)
+	if err := env.mgr.AttachViewer(viewer); err != nil {
+		t.Fatalf("AttachViewer: %v", err)
+	}
+	defer env.mgr.DetachViewer(viewer)
+	if _, _, err := env.mgr.ControlAcquire(context.Background(), subj, res.SessionID); err != nil {
+		t.Fatalf("ControlAcquire: %v", err)
+	}
+
+	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	env.backend.inputHook = func() {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+	}
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- env.mgr.SendInputFastMouseMove(context.Background(), subj, res.SessionID, kongproto.RemoteHostInputEvent{
+			Kind: "mouse_move", X: 0.01, Y: 0.01,
+		})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first pointer move never reached the backend")
+	}
+
+	// A burst of 60 Hz moves while injection is blocked must not queue 20
+	// separate positions; only the newest one should survive.
+	for i := 1; i <= 20; i++ {
+		x := float64(i) / 20
+		if err := env.mgr.SendInputFastMouseMove(context.Background(), subj, res.SessionID, kongproto.RemoteHostInputEvent{
+			Kind: "mouse_move", X: x, Y: x,
+		}); err != nil {
+			t.Fatalf("coalesced move %d: %v", i, err)
+		}
+	}
+	close(release)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first move: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		env.backend.mu.Lock()
+		inputs := append([]kongproto.RemoteHostInputEvent(nil), env.backend.inputs...)
+		env.backend.mu.Unlock()
+		if len(inputs) >= 2 || time.Now().After(deadline) {
+			if len(inputs) > 3 {
+				t.Fatalf("expected coalesced pointer moves, got %d injections", len(inputs))
+			}
+			if len(inputs) < 2 {
+				t.Fatalf("expected first and newest pointer moves, got %d", len(inputs))
+			}
+			last := inputs[len(inputs)-1]
+			if last.X != 1 || last.Y != 1 {
+				t.Fatalf("expected newest coalesced position, got %+v", last)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestRemoteHostAppsStripsIconsWhenIncludeIconsFalse(t *testing.T) {
 	stateDir := remoteHostTempDir(t)
 	sock := filepath.Join(stateDir, "s.sock")

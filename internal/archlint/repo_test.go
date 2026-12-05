@@ -1,4 +1,3 @@
-// Active spec: docs/specs/architecture-harness.md
 package archlint
 
 import (

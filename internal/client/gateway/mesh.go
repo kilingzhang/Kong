@@ -242,6 +242,8 @@ type ServerConnState struct {
 	Routes               []EndpointRouteState
 	TransportKind        string
 	IrohPathKind         string
+	TailscaleRelay       string
+	TailscaleDirectAddr  string
 	RttMs                int64
 	Pinging              bool
 	PingErr              string
@@ -865,4 +867,53 @@ func (g *Manager) PingAllEndpointsAsync(serverID string) {
 
 func (g *Manager) PingSingleEndpointAsync(serverID string, _ int) {
 	g.PingRemoteHost(serverID)
+}
+
+// ActiveIngressLinkStats snapshots live link path, RTT, and cumulative bytes
+// for the client's direct connection to its active ingress gateway.
+func (g *Manager) ActiveIngressLinkStats() (kongrpc.LinkDirectionStats, bool) {
+	if g == nil {
+		return kongrpc.LinkDirectionStats{}, false
+	}
+	cli := g.ActiveKongdClient()
+	if cli == nil || !cli.Connected() {
+		return kongrpc.LinkDirectionStats{}, false
+	}
+	ls := cli.LinkStats()
+	_, _, gwRoute, gwRTT, _ := g.ActiveGatewaySummary()
+	tr := strings.ToLower(strings.TrimSpace(ls.Transport))
+	if tr == "" || tr == "tcp" || tr == "https" {
+		if r := strings.ToLower(strings.TrimSpace(gwRoute)); r != "" {
+			tr = r
+		}
+	}
+	if tr == "tsnet" || tr == "tailnet" || tr == "tailnet-serve" {
+		tr = "tailscale"
+	}
+	pathKind := strings.ToLower(strings.TrimSpace(ls.PathKind))
+	if pathKind == "" {
+		switch tr {
+		case "relay":
+			pathKind = "relay"
+		default:
+			pathKind = "direct"
+		}
+	}
+	rtt := ls.RTTMs
+	if rtt <= 0 && gwRTT > 0 {
+		rtt = int(gwRTT)
+	}
+	return kongrpc.LinkDirectionStats{
+		Connected:       true,
+		Transport:       tr,
+		PathKind:        pathKind,
+		RTTMs:           rtt,
+		TxBytes:         ls.TxBytes,
+		RxBytes:         ls.RxBytes,
+		ConnectedAtMs:   ls.ConnectedAtMs,
+		CurrentMTU:      ls.CurrentMTU,
+		SentPackets:     ls.SentPackets,
+		LostPackets:     ls.LostPackets,
+		BandwidthEstBps: ls.BandwidthEstBps,
+	}, true
 }

@@ -13,8 +13,13 @@ import (
 )
 
 func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, controlling bool) {
-	// 0. View Mode Segmented Control (Desktop | Apps — PC/iPad default Desktop, Phone default Apps).
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
+	// 0. Connection Mode Segmented Control (Kong Server | Apple Screen Sharing).
+	r.renderRDConnectionModeSwitch(c, ch, tx, st, true)
+	if st.isAppleShare() {
+		r.renderRDAppleShareInfoControls(c, ch, tx, st)
+	} else {
+		// 0b. View Mode Segmented Control (Desktop | Apps — PC/iPad default Desktop, Phone default Apps).
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Text(c, tx.RemoteDesktopViewMode()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
 		ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
 			isApp := r.remoteDesktopIsAppMode(st)
@@ -57,6 +62,7 @@ func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdCh
 			})
 		}
 	}
+	}
 
 	// 1. Interaction Mode Segmented Control (Trackpad | Direct | View-only).
 	if st.target.Kind == "display" {
@@ -92,8 +98,9 @@ func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdCh
 		})
 	}
 
-	// 2. Quality Segmented Control.
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
+	// 2. Quality Segmented Control (Kong Server only).
+	if !st.isAppleShare() {
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Text(c, tx.RemoteDesktopQualityLabel()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
 		ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
 			r.rdMobileSegment(c, "rd-mq-high", ch, tx.RemoteDesktopQualityHigh(), st.quality == rdQualityHigh || st.quality == "", func() {
@@ -130,6 +137,7 @@ func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdCh
 			})
 		})
 	})
+	}
 
 	// 2b. Pointer Size Segmented Control (1x / 1.5x / 2x) for small mobile screens.
 	if st.target.Kind == "display" {
@@ -154,7 +162,7 @@ func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdCh
 
 func (r *Controller) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, controlling bool) {
 	// 3. Screens & Windows list.
-	if len(st.displays) > 0 || len(st.windows) > 0 {
+	if !st.isAppleShare() && (len(st.displays) > 0 || len(st.windows) > 0) {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			ui.Text(c, tx.RemoteDesktopDisplays()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
 			if st.status.RemoteDesktopControl && st.status.AccessibilityReady {
@@ -286,7 +294,7 @@ func (r *Controller) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch r
 
 func (r *Controller) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChromePalette, st *remoteDesktopState) {
 	// 3b. UU-aligned Security Section (Auto-Unlock button + Auto-Lock + Keep Awake).
-	if st.status.RemoteDesktopControl {
+	if st.status.RemoteDesktopControl && !st.isAppleShare() {
 		rhText := func(key string) string {
 			return locales.Catalog.Format(r.host.EffectiveLocale(c), "remoteHost"+key, nil)
 		}
@@ -370,7 +378,18 @@ func (r *Controller) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChrom
 func (r *Controller) renderRDMobileQuickActionTiles(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, controlling bool) {
 	// 4. 2-Column 44pt Quick Action Tiles.
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		if st.target.Kind == "display" {
+		if st.target.Kind == "display" && st.appleShareSupportsAudio() {
+			auIc := kit.RDAudioOffIcon
+			auLbl := tx.RemoteDesktopAudioOff()
+			if st.avDisplay.audioEnabled {
+				auIc = kit.RDAudioOnIcon
+				auLbl = tx.RemoteDesktopAudioOn()
+			}
+			r.rdMobileActionTile(c, "rd-m-audio", ch, auIc, auLbl, false, func() {
+				r.remoteDesktopToggleAudio()
+			})
+		}
+		if st.target.Kind == "display" && !st.isAppleShare() {
 			ui.Row(c).FillWidth().Gap(8).Children(func() {
 				auIc := kit.RDAudioOffIcon
 				auLbl := tx.RemoteDesktopAudioOff()
@@ -408,7 +427,7 @@ func (r *Controller) renderRDMobileQuickActionTiles(c *ui.Context, ch rdChromePa
 				st.menusA.mobileSheetOpen = false
 				r.remoteDesktopSyncClipboardToHost()
 			})
-			r.rdMobileActionTile(c, "rd-mobile-pull-clip", ch, kit.RDClipboardIcon, tx.RemoteDesktopPullClipboard(), st.stream == nil, func() {
+			r.rdMobileActionTile(c, "rd-mobile-pull-clip", ch, kit.RDClipboardIcon, tx.RemoteDesktopPullClipboard(), !st.hasActiveStreamOrApple(), func() {
 				st.menusA.mobileSheetOpen = false
 				r.remoteDesktopPullClipboardFromHost()
 			})

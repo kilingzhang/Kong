@@ -118,6 +118,8 @@ type WSConn struct {
 	lastReadUnix  atomic.Int64
 	lastWriteUnix atomic.Int64
 	writing       atomic.Int32
+	wireBytesRx   atomic.Uint64
+	wireBytesTx   atomic.Uint64
 }
 
 func NewWSConn(conn net.Conn, br *bufio.Reader, isClient bool, subprotocol string, compress bool, maxBytes int, principal kongproto.Principal) *WSConn {
@@ -415,6 +417,14 @@ func (c *WSConn) Compressed() bool                  { return c.compress }
 func (c *WSConn) Principal() kongproto.Principal    { return c.principal }
 func (c *WSConn) SetReadDeadline(t time.Time) error { return c.conn.SetReadDeadline(t) }
 
+// WireBytes returns the cumulative WebSocket wire bytes written and read.
+func (c *WSConn) WireBytes() (tx, rx uint64) {
+	if c == nil {
+		return 0, 0
+	}
+	return c.wireBytesTx.Load(), c.wireBytesRx.Load()
+}
+
 // ReadMessage reads the next complete Text or Binary message, automatically
 // answering Ping frames and returning *WSCloseError on Close frames.
 func (c *WSConn) ReadMessage() (opcode byte, payload []byte, err error) {
@@ -576,6 +586,7 @@ func (c *WSConn) readFrame() (fin bool, rsv1 bool, op byte, payload []byte, err 
 		return false, false, 0, nil, errors.New("unmasked client frame")
 	}
 
+	wireBytes := uint64(2)
 	length := uint64(hdr[1] & 0x7F)
 	switch length {
 	case 126:
@@ -583,12 +594,14 @@ func (c *WSConn) readFrame() (fin bool, rsv1 bool, op byte, payload []byte, err 
 		if _, err = io.ReadFull(c.br, ext[:]); err != nil {
 			return false, false, 0, nil, err
 		}
+		wireBytes += 2
 		length = uint64(binary.BigEndian.Uint16(ext[:]))
 	case 127:
 		var ext [8]byte
 		if _, err = io.ReadFull(c.br, ext[:]); err != nil {
 			return false, false, 0, nil, err
 		}
+		wireBytes += 8
 		length = binary.BigEndian.Uint64(ext[:])
 	}
 
@@ -606,6 +619,7 @@ func (c *WSConn) readFrame() (fin bool, rsv1 bool, op byte, payload []byte, err 
 		if _, err = io.ReadFull(c.br, maskKey[:]); err != nil {
 			return false, false, 0, nil, err
 		}
+		wireBytes += 4
 	}
 
 	payload = make([]byte, int(length))
@@ -613,12 +627,14 @@ func (c *WSConn) readFrame() (fin bool, rsv1 bool, op byte, payload []byte, err 
 		if _, err = io.ReadFull(c.br, payload); err != nil {
 			return false, false, 0, nil, err
 		}
+		wireBytes += length
 	}
 	if masked {
 		for i := range payload {
 			payload[i] ^= maskKey[i&3]
 		}
 	}
+	c.wireBytesRx.Add(wireBytes)
 	c.lastReadUnix.Store(time.Now().UnixNano())
 	return fin, rsv1, op, payload, nil
 }
@@ -823,6 +839,7 @@ func (c *WSConn) writeRawFrameContext(ctx context.Context, fin bool, op byte, rs
 		}
 	}
 	if err == nil {
+		c.wireBytesTx.Add(uint64(len(hdr) + n))
 		c.lastWriteUnix.Store(time.Now().UnixNano())
 	}
 	return err

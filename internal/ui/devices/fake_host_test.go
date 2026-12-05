@@ -69,6 +69,8 @@ type fakeHost struct {
 	lastErrToast       error
 	nodeConfigs        map[string]kongproto.NodeConfig
 	savedProxies       []kongproto.NodeProxyConfig
+	ingressLinkStats   *kongrpc.LinkDirectionStats
+	mediaLinks         []MediaLinkInfo
 }
 
 func newFakeHost() *fakeHost {
@@ -347,4 +349,19 @@ func (f *fakeHost) SaveNodeProxyConfig(serverID string, cfg kongproto.NodeProxyC
 	nc.Proxy = cfg
 	f.nodeConfigs[serverID] = nc
 	f.savedProxies = append(f.savedProxies, cfg)
+}
+
+func (f *fakeHost) ActiveMediaLinks() []MediaLinkInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]MediaLinkInfo(nil), f.mediaLinks...)
+}
+
+func (f *fakeHost) ActiveIngressLinkStats() (kongrpc.LinkDirectionStats, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ingressLinkStats == nil {
+		return kongrpc.LinkDirectionStats{}, false
+	}
+	return *f.ingressLinkStats, true
 }

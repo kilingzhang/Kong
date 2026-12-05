@@ -932,20 +932,20 @@ func TestRemoteHostRTPSenderGCCRoutesThroughBudgetAndResetsNACKWindow(t *testing
 		t.Fatalf("expected applyGCCBitrate to route through budget (got %d vs budget %d)", gotBps, sender.budget.Last().VideoBitrateBps)
 	}
 
-	// NACK loss window must reset counters once sentInWindow >= 8 so loss ratio reflects delta intervals.
+	// Rolling NACK loss window must preserve recent sent packets and accumulate fresh NACKs cleanly.
+	now := time.Now()
 	sender.mu.Lock()
-	sender.sentInWindow = 20
+	sender.sendWindow.AddSent(now.Add(-time.Second), 20, 20_000, 10)
 	sender.mu.Unlock()
 	sender.recordNACKLoss(&rtcp.TransportLayerNack{
 		MediaSSRC: 4321,
 		Nacks:     []rtcp.NackPair{{PacketID: 1}},
 	})
 	sender.mu.Lock()
-	remSent := sender.sentInWindow
-	remNack := sender.nackInWindow
+	remSent, _, _, remNack, _ := sender.sendWindow.Snapshot(now)
 	sender.mu.Unlock()
-	if remSent != 0 || remNack != 0 {
-		t.Fatalf("expected recordNACKLoss to reset delta window counters, got sent=%d nack=%d", remSent, remNack)
+	if remSent != 20 || remNack != 1 {
+		t.Fatalf("expected rolling window to preserve sent=20 and record nack=1, got sent=%d nack=%d", remSent, remNack)
 	}
 }
 
@@ -1239,5 +1239,422 @@ func TestRemoteHostRTPReceiverNetworkStatsNACKRecovery(t *testing.T) {
 	}
 	if stats.EffectiveLossPct != 0 {
 		t.Fatalf("EffectiveLossPct = %.2f, want 0 after NACK recovery", stats.EffectiveLossPct)
+	}
+}
+
+func TestRemoteHostNACKPacerSuppressesWANDuplicates(t *testing.T) {
+	now := time.Unix(1_700_002_000, 0)
+	pacer := newRemoteHostNACKPacer(func() time.Time { return now })
+	pacer.SetRTT(80 * time.Millisecond) // cooldown = 68ms
+
+	nackPkt := &rtcp.TransportLayerNack{
+		SenderSSRC: 1,
+		MediaSSRC:  2,
+		Nacks:      []rtcp.NackPair{{PacketID: 100, LostPackets: 0x01}}, // seqs 100, 101
+	}
+	if got := pacer.Filter([]rtcp.Packet{nackPkt}); len(got) != 1 {
+		t.Fatalf("first NACK must pass immediately, got len=%d", len(got))
+	}
+
+	// Pion retries at +15ms, +30ms, +50ms must all be suppressed on an 80ms WAN link.
+	for _, delta := range []time.Duration{15 * time.Millisecond, 30 * time.Millisecond, 50 * time.Millisecond} {
+		now = time.Unix(1_700_002_000, 0).Add(delta)
+		if got := pacer.Filter([]rtcp.Packet{nackPkt}); len(got) != 0 {
+			t.Fatalf("expected duplicate NACK at +%v suppressed, got %+v", delta, got)
+		}
+	}
+
+	// After 0.85*RTT (68ms), retry passes cleanly.
+	now = time.Unix(1_700_002_000, 0).Add(70 * time.Millisecond)
+	if got := pacer.Filter([]rtcp.Packet{nackPkt}); len(got) != 1 {
+		t.Fatalf("expected retry NACK after RTT cooldown, got len=%d", len(got))
+	}
+}
+
+func TestRemoteHostRTPReassemblerSuppressesOrphanPFramesUntilIDR(t *testing.T) {
+	now := time.Unix(1_700_002_100, 0)
+	r := NewRemoteHostRTPReassembler(kongproto.RemoteHostCodecH264)
+	r.nowFn = func() time.Time { return now }
+	r.SetRTT(80 * time.Millisecond) // waitBudget = 200ms
+
+	makePFrame := func(n int) []byte {
+		nal := make([]byte, n)
+		nal[0] = 0x41
+		return makeAVCCSample(nal)
+	}
+	p := NewRemoteHostRTPPayloader(kongproto.RemoteHostCodecH264)
+
+	// Frame 1 complete -> sets nextStartSeq.
+	pl1 := p.Packetize(1100, makePFrame(64))
+	frames, needPLI := r.Push(&rtp.Packet{
+		Header:  rtp.Header{Version: 2, PayloadType: RemoteHostPayloadTypeH264, SequenceNumber: 1, Timestamp: 3000, Marker: true},
+		Payload: pl1[0],
+	})
+	if len(frames) != 1 || needPLI {
+		t.Fatalf("frame 1 got len=%d needPLI=%v", len(frames), needPLI)
+	}
+
+	// Frame 2 drops its first packet (seq 2 missing, only seq 3 marker arrives).
+	pl2 := p.Packetize(1100, makePFrame(2000))
+	if len(pl2) < 2 {
+		t.Fatalf("expected multi-packet P-frame, got %d", len(pl2))
+	}
+	frames, _ = r.Push(&rtp.Packet{
+		Header:  rtp.Header{Version: 2, PayloadType: RemoteHostPayloadTypeH264, SequenceNumber: 3, Timestamp: 6000, Marker: true},
+		Payload: pl2[1],
+	})
+	if len(frames) != 0 {
+		t.Fatalf("incomplete frame 2 should wait, got %d frames", len(frames))
+	}
+
+	// Advance past 200ms waitBudget and send orphan P-frame 3 -> expires frame 2, triggers PLI, suppresses orphan P-frame 3.
+	now = now.Add(250 * time.Millisecond)
+	pl3 := p.Packetize(1100, makePFrame(64))
+	frames, needPLI = r.Push(&rtp.Packet{
+		Header:  rtp.Header{Version: 2, PayloadType: RemoteHostPayloadTypeH264, SequenceNumber: 4, Timestamp: 9000, Marker: true},
+		Payload: pl3[0],
+	})
+	if !needPLI {
+		t.Fatal("expected needPLI=true on bucket expiry")
+	}
+	if len(frames) != 0 {
+		t.Fatalf("expected orphan post-gap P-frame suppressed, got %+v", frames)
+	}
+
+	// Another orphan P-frame 4 stays suppressed.
+	pl4 := p.Packetize(1100, makePFrame(64))
+	frames, _ = r.Push(&rtp.Packet{
+		Header:  rtp.Header{Version: 2, PayloadType: RemoteHostPayloadTypeH264, SequenceNumber: 5, Timestamp: 12000, Marker: true},
+		Payload: pl4[0],
+	})
+	if len(frames) != 0 {
+		t.Fatalf("expected subsequent orphan P-frame suppressed, got %d", len(frames))
+	}
+
+	// Fresh IDR clears waitIDR and subsequent P-frame resumes cleanly.
+	pl5 := p.Packetize(1100, makeH264IDRFrame(64))
+	frames, _ = r.Push(&rtp.Packet{
+		Header:  rtp.Header{Version: 2, PayloadType: RemoteHostPayloadTypeH264, SequenceNumber: 6, Timestamp: 15000, Marker: true},
+		Payload: pl5[0],
+	})
+	if len(frames) != 1 || !frames[0].Keyframe {
+		t.Fatalf("expected IDR frame delivered cleanly, got %+v", frames)
+	}
+	pl6 := p.Packetize(1100, makePFrame(64))
+	frames, _ = r.Push(&rtp.Packet{
+		Header:  rtp.Header{Version: 2, PayloadType: RemoteHostPayloadTypeH264, SequenceNumber: 7, Timestamp: 18000, Marker: true},
+		Payload: pl6[0],
+	})
+	if len(frames) != 1 || frames[0].Keyframe {
+		t.Fatalf("expected post-IDR P-frame delivered cleanly, got %+v", frames)
+	}
+}
+
+func TestRemoteHostRTPReassemblerKeepsLargeKeyframeAliveAtLowBitrate(t *testing.T) {
+	now := time.Unix(1_700_002_200, 0)
+	r := NewRemoteHostRTPReassembler(kongproto.RemoteHostCodecH264)
+	r.nowFn = func() time.Time { return now }
+	r.SetRTT(90 * time.Millisecond)
+	r.SetDrainBitrate(600_000)
+
+	p := NewRemoteHostRTPPayloader(kongproto.RemoteHostCodecH264)
+	pkts := p.Packetize(1100, makeH264IDRFrame(33_000))
+	if len(pkts) < 20 {
+		t.Fatalf("expected a large multi-packet keyframe, got %d packets", len(pkts))
+	}
+	missing := len(pkts) / 2
+	for i, payload := range pkts {
+		now = now.Add(5 * time.Millisecond)
+		if i == missing {
+			continue
+		}
+		frames, needPLI := r.Push(&rtp.Packet{
+			Header: rtp.Header{
+				Version: 2, PayloadType: RemoteHostPayloadTypeH264,
+				SequenceNumber: uint16(i + 1), Timestamp: 3000, Marker: i == len(pkts)-1,
+			},
+			Payload: payload,
+		})
+		if needPLI {
+			t.Fatalf("premature PLI at packet %d of %d", i, len(pkts))
+		}
+		if len(frames) != 0 {
+			t.Fatalf("incomplete keyframe emitted early: %d frames", len(frames))
+		}
+	}
+
+	// The retransmission arrives after the RTT-only budget (225ms) but well
+	// within the transmit time of this keyframe at 600 kbps.
+	now = now.Add(400 * time.Millisecond)
+	frames, needPLI := r.Push(&rtp.Packet{
+		Header: rtp.Header{
+			Version: 2, PayloadType: RemoteHostPayloadTypeH264,
+			SequenceNumber: uint16(missing + 1), Timestamp: 3000, Marker: missing == len(pkts)-1,
+		},
+		Payload: pkts[missing],
+	})
+	if needPLI {
+		t.Fatal("keyframe expired before its retransmission arrived")
+	}
+	if len(frames) != 1 || !frames[0].Keyframe {
+		t.Fatalf("expected completed keyframe, got %+v", frames)
+	}
+}
+
+func TestRemoteHostRTPReceiverPostNACKBurstZeroOverflow(t *testing.T) {
+	srvConn, cliConn := newPipeDgramPair(nil)
+	defer srvConn.Close()
+	defer cliConn.Close()
+	cliHub := newTestDgramHub(cliConn)
+	defer cliHub.Close()
+
+	var pliCalls atomic.Int32
+	recv, err := NewRemoteHostRTPReceiver(RemoteHostRTPReceiverConfig{
+		SessionID:   "burst-no-overflow",
+		Codec:       kongproto.RemoteHostCodecH264,
+		Hub:         cliHub,
+		SessionTag:  0x3141,
+		SSRC:        0x2718,
+		PayloadType: RemoteHostPayloadTypeH264,
+		OnPLIRequested: func() {
+			pliCalls.Add(1)
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRemoteHostRTPReceiver: %v", err)
+	}
+	defer recv.Close()
+	recv.SetRTT(80 * time.Millisecond)
+
+	p := NewRemoteHostRTPPayloader(kongproto.RemoteHostCodecH264)
+	makePFrame := func(n int) []byte {
+		nal := make([]byte, n)
+		nal[0] = 0x41
+		return makeAVCCSample(nal)
+	}
+
+	// Send IDR packet 0 + marker=false (hold packet 1 back to simulate NACK delay).
+	idrPayloads := p.Packetize(1100, makeH264IDRFrame(2000))
+	if len(idrPayloads) < 2 {
+		t.Fatalf("expected >=2 IDR packets, got %d", len(idrPayloads))
+	}
+	pushRTP := func(seq uint16, ts uint32, marker bool, payload []byte) {
+		pkt := &rtp.Packet{
+			Header:  rtp.Header{Version: 2, PayloadType: RemoteHostPayloadTypeH264, SequenceNumber: seq, Timestamp: ts, SSRC: 0x2718, Marker: marker},
+			Payload: payload,
+		}
+		raw, mErr := pkt.Marshal()
+		if mErr != nil {
+			t.Fatalf("marshal rtp: %v", mErr)
+		}
+		recv.IngestDatagram(kongproto.IrohDgramKindRTP, raw)
+	}
+
+	pushRTP(10, 90000, false, idrPayloads[0])
+	// Push 11 complete subsequent P-frames while IDR packet seq 11 is still in flight (~90ms NACK).
+	nextSeq := uint16(12)
+	for i := 1; i <= 11; i++ {
+		pl := p.Packetize(1100, makePFrame(64))
+		pushRTP(nextSeq, 90000+uint32(i)*1500, true, pl[0])
+		nextSeq++
+	}
+	// Deliver missing seq 11 -> releases all 12 frames at once into recv.Frames() (cap 32).
+	pushRTP(11, 90000, true, idrPayloads[1])
+
+	deadline := time.After(2 * time.Second)
+	for i := 0; i < 12; i++ {
+		select {
+		case <-recv.Frames():
+		case <-deadline:
+			t.Fatalf("timed out after receiving %d/12 burst frames", i)
+		}
+	}
+	if pliCalls.Load() != 0 {
+		t.Fatalf("expected 0 PLIs when post-NACK burst recovers cleanly, got %d", pliCalls.Load())
+	}
+}
+
+func TestRemoteHostRTPSenderProactiveWANKeyframeFEC(t *testing.T) {
+	aToB := make(chan []byte, 64)
+	bToA := make(chan []byte, 64)
+	hubA := newTestDgramHub(&fakeAlignDgramConn{tx: aToB, rx: bToA, maxMTU: 1200})
+	defer hubA.Close()
+
+	sender, err := NewRemoteHostRTPSender(RemoteHostRTPSenderConfig{
+		SessionID:  "wan-kf-fec",
+		Codec:      kongproto.RemoteHostCodecH264,
+		Hub:        hubA,
+		SessionTag: 0x6162,
+		SSRC:       0x7172,
+	})
+	if err != nil {
+		t.Fatalf("NewRemoteHostRTPSender: %v", err)
+	}
+	defer sender.Close()
+
+	sender.mu.Lock()
+	sender.isRelay = false
+	sender.lastPathRTTMs = 80
+	sender.mu.Unlock()
+
+	if err := sender.SendFrame(kongproto.RemoteHostFrame{
+		Codec:     kongproto.RemoteHostCodecH264,
+		Keyframe:  true,
+		PTSMicros: 100_000,
+		Data:      makeH264IDRFrame(4800),
+	}); err != nil {
+		t.Fatalf("SendFrame: %v", err)
+	}
+
+	fecCount := 0
+drainWAN:
+	for {
+		select {
+		case raw := <-aToB:
+			if len(raw) >= 2 && raw[0] == kongproto.IrohDgramMagic && raw[1] == kongproto.IrohDgramKindFEC {
+				fecCount++
+			}
+		default:
+			break drainWAN
+		}
+	}
+	if fecCount == 0 {
+		t.Fatal("expected proactive 1-row FEC parity packets on WAN keyframe (RTT 80ms)")
+	}
+}
+
+func TestRemoteHostRTPReassemblerDoesNotSkipGapOnLaterIndex(t *testing.T) {
+	now := time.Unix(1_700_002_200, 0)
+	r := NewRemoteHostRTPReassembler(kongproto.RemoteHostCodecHEVC)
+	r.nowFn = func() time.Time { return now }
+	r.SetRTT(80 * time.Millisecond)
+
+	makeHEVCPFrame := func(n int) []byte {
+		nal := make([]byte, n)
+		nal[0] = 1 << 1 // TRAIL_R P-slice
+		nal[1] = 0x01
+		return makeAVCCSample(nal)
+	}
+	p := NewRemoteHostRTPPayloader(kongproto.RemoteHostCodecHEVC)
+	pl0 := p.Packetize(1100, makeHEVCIDRFrame(64))
+	pl1 := p.Packetize(1100, makeHEVCPFrame(2000))
+	if len(pl1) < 2 {
+		t.Fatalf("expected multi-packet Frame 1, got %d packets", len(pl1))
+	}
+	pl2 := p.Packetize(1100, makeHEVCPFrame(64))
+	pl3 := p.Packetize(1100, makeHEVCPFrame(64))
+
+	// Frame 0 (seq=9) completes and establishes nextStartSeq = 10.
+	frames, needPLI := r.Push(&rtp.Packet{
+		Header:  rtp.Header{Version: 2, PayloadType: remoteHostPayloadTypeHEVC, SequenceNumber: 9, Timestamp: 1500, Marker: true},
+		Payload: pl0[0],
+	})
+	if len(frames) != 1 || needPLI {
+		t.Fatalf("Frame 0 got len=%d needPLI=%v", len(frames), needPLI)
+	}
+
+	// Frame 1 drops its leading packet (seq=10); tail packet seq=11 arrives,
+	// while Frame 2 (seq=12) is missing and Frame 3 (seq=13) already arrived.
+	frames, _ = r.Push(&rtp.Packet{
+		Header:  rtp.Header{Version: 2, PayloadType: remoteHostPayloadTypeHEVC, SequenceNumber: 11, Timestamp: 3000, Marker: true},
+		Payload: pl1[1],
+	})
+	if len(frames) != 0 {
+		t.Fatalf("expected partial Frame 1 buffered, got %d frames", len(frames))
+	}
+	frames, needPLI = r.Push(&rtp.Packet{
+		Header:  rtp.Header{Version: 2, PayloadType: remoteHostPayloadTypeHEVC, SequenceNumber: 13, Timestamp: 9000, Marker: true},
+		Payload: pl3[0],
+	})
+	if len(frames) != 0 || needPLI {
+		t.Fatalf("expected Frame 3 buffered behind Frame 1, got len=%d needPLI=%v", len(frames), needPLI)
+	}
+
+	// When Frame 1's leading seq=10 arrives, idx==0 completes Frame 1 (setting nextStartSeq=12)
+	// and idx==1 (Frame 3, seq=13) MUST still stay blocked until Frame 2 (seq=12) arrives.
+	frames, needPLI = r.Push(&rtp.Packet{
+		Header:  rtp.Header{Version: 2, PayloadType: remoteHostPayloadTypeHEVC, SequenceNumber: 10, Timestamp: 3000, Marker: false},
+		Payload: pl1[0],
+	})
+	if len(frames) != 1 || needPLI || frames[0].PTSMicros != 3000*1000/90 {
+		t.Fatalf("expected only Frame 1 emitted without skipping seq=12, got len=%d needPLI=%v frames=%+v", len(frames), needPLI, frames)
+	}
+
+	// Once Frame 2 (seq=12) arrives, Frame 2 and Frame 3 both release in chronological order.
+	frames, needPLI = r.Push(&rtp.Packet{
+		Header:  rtp.Header{Version: 2, PayloadType: remoteHostPayloadTypeHEVC, SequenceNumber: 12, Timestamp: 6000, Marker: true},
+		Payload: pl2[0],
+	})
+	if len(frames) != 2 || needPLI {
+		t.Fatalf("expected Frame 2 + Frame 3 together after gap filled, got len=%d needPLI=%v", len(frames), needPLI)
+	}
+	if frames[0].PTSMicros >= frames[1].PTSMicros {
+		t.Fatalf("expected increasing PTS order after recovery, got %d then %d", frames[0].PTSMicros, frames[1].PTSMicros)
+	}
+}
+
+func TestRemoteHostNACKDeduperMatches2sSendWindow(t *testing.T) {
+	var d remoteHostNACKDeduper
+	t0 := time.Unix(1_700_002_300, 0)
+	nackPkt := &rtcp.TransportLayerNack{
+		MediaSSRC: 4321,
+		Nacks:     []rtcp.NackPair{{PacketID: 80, LostPackets: 0x01}}, // seqs 80, 81
+	}
+	if got := d.CountNew(nackPkt, t0, 80*time.Millisecond); got != 2 {
+		t.Fatalf("first NACK count = %d, want 2", got)
+	}
+	// Duplicate NACK 500ms later (well past 2*RTT=160ms, still inside 2s send window) must count 0.
+	if got := d.CountNew(nackPkt, t0.Add(500*time.Millisecond), 80*time.Millisecond); got != 0 {
+		t.Fatalf("duplicate NACK at +500ms count = %d, want 0", got)
+	}
+	if got := d.CountNew(nackPkt, t0.Add(1500*time.Millisecond), 80*time.Millisecond); got != 0 {
+		t.Fatalf("duplicate NACK at +1500ms count = %d, want 0", got)
+	}
+	// After the 2s send window expires, a new occurrence may be counted.
+	if got := d.CountNew(nackPkt, t0.Add(2100*time.Millisecond), 80*time.Millisecond); got != 2 {
+		t.Fatalf("post-window NACK at +2100ms count = %d, want 2", got)
+	}
+}
+
+func TestRemoteHostRTPReceiverBackgroundSuppressesAutoPLI(t *testing.T) {
+	srvConn, cliConn := newPipeDgramPair(nil)
+	defer srvConn.Close()
+	defer cliConn.Close()
+	cliHub := newTestDgramHub(cliConn)
+	defer cliHub.Close()
+
+	var pliCalls atomic.Int32
+	recv, err := NewRemoteHostRTPReceiver(RemoteHostRTPReceiverConfig{
+		SessionID:   "bg-pli-suppress",
+		Codec:       kongproto.RemoteHostCodecH264,
+		Hub:         cliHub,
+		SessionTag:  0x4242,
+		SSRC:        0x5252,
+		PayloadType: RemoteHostPayloadTypeH264,
+		OnPLIRequested: func() {
+			pliCalls.Add(1)
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRemoteHostRTPReceiver: %v", err)
+	}
+	defer recv.Close()
+
+	recv.SetRTT(120 * time.Millisecond)
+	recv.SetBackground(true)
+	recv.sendAutoPLI()
+	if got := recv.PLISentCount(); got != 0 {
+		t.Fatalf("expected auto PLI suppressed in background, PLISentCount=%d", got)
+	}
+
+	recv.SetBackground(false)
+	recv.sendAutoPLI()
+	if got := recv.PLISentCount(); got != 1 {
+		t.Fatalf("expected auto PLI emitted in foreground, PLISentCount=%d", got)
+	}
+	// Second immediate PLI within 2*RTT=240ms (clamped to 350ms min) is throttled.
+	recv.sendAutoPLI()
+	if got := recv.PLISentCount(); got != 1 {
+		t.Fatalf("expected immediate repeat PLI throttled at 1, got %d", got)
 	}
 }

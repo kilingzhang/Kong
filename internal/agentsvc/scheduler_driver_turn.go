@@ -509,6 +509,7 @@ func (s *Service) observeStep(ctx context.Context, sessionID string, step StepEv
 			StderrTail: firstNonEmptyString(step.StderrTail, step.Output),
 		})
 	}
+	s.sched.loopRadar.noteStep(sid, step)
 	if len(step.Changes) > 0 {
 		files := make([]string, 0, len(step.Changes))
 		for _, ch := range step.Changes {

@@ -12,7 +12,7 @@ func (st *remoteDesktopState) hasVisualFrameReady() bool {
 	if st == nil {
 		return false
 	}
-	return !st.codec.IsVideo() || st.decoder.hasDecodedFrame || st.decoder.jpeg != nil || st.decoder.videoBitmap != nil
+	return (!st.codec.IsVideo() && !st.isAppleShare()) || st.decoder.hasDecodedFrame || st.decoder.jpeg != nil || st.decoder.videoBitmap != nil
 }
 
 func (r *Controller) closeMobileSoftKeyboard(c *ui.Context, st *remoteDesktopState) {
@@ -29,7 +29,7 @@ func (r *Controller) closeMobileSoftKeyboard(c *ui.Context, st *remoteDesktopSta
 	if c != nil && wasOpen {
 		r.host.BlurFocusedInputs(c)
 	}
-	if runtime.GOOS == "ios" && st.svc != nil && st.codec.IsVideo() {
+	if runtime.GOOS == "ios" && st.svc != nil && st.usesNativeVideoSurface() {
 		_ = st.svc.SetKeyboardVisible(false)
 	}
 }
@@ -102,7 +102,7 @@ func (r *Controller) renderRDMobileEmbeddedStage(c *ui.Context, p kit.Palette, t
 	top, right, bottom, left := c.SafeArea()
 	imeOpen := bottom >= kit.KeyboardIMEThreshold
 	isAppMode := r.remoteDesktopIsAppMode(st)
-	nativeIOSLift := runtime.GOOS == "ios" && st.surface != nil && st.codec.IsVideo()
+	nativeIOSLift := runtime.GOOS == "ios" && st.surface != nil && st.usesNativeVideoSurface()
 	viewW, viewH := r.host.ViewportSize(c)
 	if paneW > 0 {
 		viewW = paneW

@@ -126,7 +126,7 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	// already shows the queued turns, so no duplicate floating "1 条排队" pill appears.
 	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{{ID: "q1", Prompt: "follow up"}}
 	advanceAndFrame(tt, 24*time.Millisecond, 12)
-	qLabel := tx.MobileFloatingQueuedCount("1")
+	qLabel := "1 条排队"
 	if _, ok := tt.AccessByRole(ui.RoleButton, qLabel); ok {
 		t.Fatalf("expected no duplicate floating queued pill %q while composer queue deck is shown", qLabel)
 	}

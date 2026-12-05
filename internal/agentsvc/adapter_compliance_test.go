@@ -1,6 +1,5 @@
 //go:build !ios && !android
 
-// Active spec: docs/specs/scheduling-and-sessions.md
 package agentsvc_test
 
 import (

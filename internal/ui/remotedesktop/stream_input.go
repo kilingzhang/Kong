@@ -24,15 +24,21 @@ func (r *Controller) remoteDesktopReadLoop(gen uint64, client *kongrpc.Client, s
 	defer close(loopDone)
 	var frameCounter atomic.Int64
 	var stageTiming remoteview.StageTelemetryTracker
+	var keyframeDiagUnixMs atomic.Int64
 	h := rdReadLoopHandle{
 		gen: gen, client: client, stream: stream,
-		activeSvcPtr: activeSvcPtr, telemetryFlags: telemetryFlags, stageTiming: &stageTiming, snapshot: snapshot,
+		activeSvcPtr: activeSvcPtr, telemetryFlags: telemetryFlags, lastKFDiagMs: &keyframeDiagUnixMs, stageTiming: &stageTiming, snapshot: snapshot,
 	}
 	r.startRDTelemetryTicker(h, loopDone, &frameCounter)
 
 	var keyframeMisses atomic.Int32
 	decodeQ, decodeDone := startRDDecodeWorker(stream, &keyframeMisses)
-	decodeQ <- rdDecodeJob{timing: &stageTiming}
+	decodeQ <- rdDecodeJob{
+		timing: &stageTiming,
+		onKFReq: func(reason string, reliable bool) {
+			r.recordRDKeyframeRequest(&keyframeDiagUnixMs, reason, reliable)
+		},
+	}
 	defer func() {
 		close(decodeQ)
 		<-decodeDone
@@ -78,7 +84,11 @@ func (r *Controller) remoteDesktopReadLoop(gen uint64, client *kongrpc.Client, s
 		}
 		if frame.Codec != kongproto.RemoteHostCodecJPEG && !out.configure && svcConfigured && activeSvcPtr != nil {
 			if p := activeSvcPtr.Load(); p != nil && *p != nil {
+				wasDrop := readerDropWaitIDR
 				enqueueRDFastPathDecode(*p, decodeQ, stream, out, &readerDropWaitIDR)
+				if !wasDrop && readerDropWaitIDR {
+					r.recordRDKeyframeRequest(&keyframeDiagUnixMs, "decode_queue_drop", false)
+				}
 				continue
 			}
 		}
@@ -140,7 +150,8 @@ func (r *Controller) ensureRemoteDesktopVideoService(st *remoteDesktopState) err
 			st.surface = surface
 		}
 	}
-	if !st.decoder.svcVisible {
+	wantVisible := r.desiredSessionResidencyTier(st) == rdTierActive || st.appLib.miniMonitor.active || st.appShot.pipActive
+	if wantVisible && !st.decoder.svcVisible {
 		if err := st.svc.SetVisible(true); err != nil {
 			st.detail = err.Error()
 		} else {
@@ -166,10 +177,11 @@ func (r *Controller) applyRemoteDesktopFrame(st *remoteDesktopState, client *kon
 		return false, false
 	}
 	st.decoder.jpeg = nil
+	allowKF := st.decoder.svcVisible || r.desiredSessionResidencyTier(st) != rdTierBackground
 	if frame.configure {
 		if len(frame.avcc) == 0 {
 			st.decoder.decoderConfigured = false
-			if stream != nil {
+			if stream != nil && allowKF {
 				go func() {
 					_ = stream.RequestKeyframe()
 					_ = stream.RequestKeyframeReliable()
@@ -186,7 +198,7 @@ func (r *Controller) applyRemoteDesktopFrame(st *remoteDesktopState, client *kon
 		st.decoder.frameW, st.decoder.frameH = frame.width, frame.height
 	}
 	if !st.decoder.decoderConfigured {
-		if stream != nil {
+		if stream != nil && allowKF {
 			go func() {
 				_ = stream.RequestKeyframe()
 				_ = stream.RequestKeyframeReliable()
@@ -196,8 +208,13 @@ func (r *Controller) applyRemoteDesktopFrame(st *remoteDesktopState, client *kon
 	}
 	if err := st.svc.Decode(frame.data, frame.keyframe, frame.pts); err != nil {
 		if errors.Is(err, remoteview.ErrKeyframeRequired) {
-			if stream != nil {
-				go func() { _ = stream.RequestKeyframe() }()
+			if stream != nil && allowKF {
+				go func() {
+					_ = stream.RequestKeyframe()
+					if frame.configure {
+						_ = stream.RequestKeyframeReliable()
+					}
+				}()
 			}
 			return st.decoder.decoderConfigured && st.decoder.svcVisible, false
 		}
@@ -270,7 +287,7 @@ func (r *Controller) remoteDesktopCanAutoAcquire(st *remoteDesktopState) bool {
 		st.status.RemoteDesktopControl &&
 		st.status.AccessibilityReady &&
 		st.sessionID != "" &&
-		st.client != nil
+		(st.client != nil || st.isAppleShare())
 }
 
 func (r *Controller) remoteDesktopQueuePendingInput(st *remoteDesktopState, events []kongproto.RemoteHostInputEvent) bool {
@@ -278,7 +295,7 @@ func (r *Controller) remoteDesktopQueuePendingInput(st *remoteDesktopState, even
 		return false
 	}
 	now := time.Now()
-	if len(st.leaseInput.pendingInputs) > 0 && now.Sub(st.leaseInput.pendingInputAt) > 2*time.Second {
+	if len(st.leaseInput.pendingInputs) > 0 && now.Sub(st.leaseInput.pendingInputAt) > 3*time.Second {
 		st.leaseInput.pendingInputs = st.leaseInput.pendingInputs[:0]
 	}
 	if len(events) > 0 {
@@ -358,7 +375,7 @@ func (r *Controller) handleRemoteDesktopViewportAction(st *remoteDesktopState, g
 		st.zoom = act.Zoom
 		isZoomed := st.zoom > 1.01
 		isMax := st.zoom >= 3.99
-		if st.surface == nil || !st.codec.IsVideo() ||
+		if st.surface == nil || !st.usesNativeVideoSurface() ||
 			wasZoomed != isZoomed || wasMax != isMax ||
 			st.menusA.infoMenuOpen || st.unlockUI.showDebugHUD {
 			changed = true
@@ -377,6 +394,10 @@ func (r *Controller) handleRemoteDesktopViewportAction(st *remoteDesktopState, g
 		st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = float32(act.ViewWidth), float32(act.ViewHeight)
 		if r.remoteDesktopIsAppMode(st) {
 			st.appStage.appStageW, st.appStage.appStageH = float32(act.ViewWidth), float32(act.ViewHeight)
+		}
+		if st.isAppleShare() &&
+			!st.appShot.appShotCropping && !st.menusA.mobileSheetOpen && !st.softKB.keyboardOpen && !st.unlockUI.unlockModalOpen {
+			r.handleAppleShareViewportResize(st, gen, act.ViewWidth, act.ViewHeight)
 		}
 		if st.avDisplay.virtualDisplayOn && st.avDisplay.virtualDisplayID != 0 &&
 			st.target.Kind == "display" && st.target.DisplayID == st.avDisplay.virtualDisplayID && st.client != nil &&
@@ -473,15 +494,23 @@ func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen 
 				time.Sleep(1500 * time.Millisecond)
 				r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 					if cur.appShot.occluded && cur.appShot.occlusionGen == occGen && !cur.appShot.pipActive && !cur.appLib.miniMonitor.active {
+						wasOccluded := cur.residency.occluded
 						cur.residency.occluded = true
 						r.applySessionResidencyTier(cur)
+						if !wasOccluded {
+							r.recordRDOcclusionChanged(true, "background_grace", cur.residency.tier.String())
+						}
 					}
 				})
 			}()
 		} else {
+			wasOccluded := st.residency.occluded
 			st.appShot.occluded = false
 			st.residency.occluded = false
 			r.applySessionResidencyTier(st)
+			if wasOccluded {
+				r.recordRDOcclusionChanged(false, "window_notification", st.residency.tier.String())
+			}
 		}
 	case "aspect_size":
 		if r.isActiveSession(st) && !st.appShot.aspectSized && act.ViewWidth > 0 && act.ViewHeight > 0 {
@@ -664,7 +693,7 @@ func (r *Controller) bindRemoteDesktopNativeInput(gen uint64, svc remoteview.Ser
 
 func (r *Controller) remoteDesktopAcquireControl() {
 	st := r.remoteDesktopState()
-	if !st.open || st.client == nil || st.sessionID == "" || st.busy || st.leaseInput.acquiringLease {
+	if !st.open || st.sessionID == "" || st.busy || st.leaseInput.acquiringLease {
 		return
 	}
 	if st.target.Kind != "display" {
@@ -672,27 +701,54 @@ func (r *Controller) remoteDesktopAcquireControl() {
 		r.host.InvalidateAllWindows()
 		return
 	}
+	if st.isAppleShare() {
+		st.decoder.userViewOnly = false
+		st.leaseID = "appleshare"
+		st.detail = ""
+		st.cursorClip.canvasPendingFocus = true
+		pending := st.leaseInput.pendingInputs
+		st.leaseInput.pendingInputs = nil
+		st.leaseInput.pendingInputAt = time.Time{}
+		if st.leaseInput.pendingClipboardSync {
+			st.leaseInput.pendingClipboardSync = false
+			r.remoteDesktopSyncClipboardToHost()
+		}
+		for _, batch := range pending {
+			if len(batch) > 0 {
+				r.sendRemoteDesktopInput(batch)
+			}
+		}
+		r.syncRemoteDesktopNativeInteraction()
+		r.host.InvalidateAllWindows()
+		return
+	}
+	if st.client == nil {
+		return
+	}
 	st.decoder.userViewOnly = false
 	gen := st.gen
 	client := st.client
 	sessionID := st.sessionID
-	st.busy = true
 	st.leaseInput.acquiringLease = true
 	r.syncRemoteDesktopNativeInteraction()
 	r.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		var out struct {
 			LeaseID string `json:"lease_id"`
 		}
 		_, err := client.Call(ctx, "remotehost.control.acquire", map[string]any{"session_id": sessionID}, &out)
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-			st.busy = false
 			st.leaseInput.acquiringLease = false
 			if err != nil {
 				st.leaseInput.pendingInputs = nil
 				st.leaseInput.pendingClipboardSync = false
+				if st.stream != nil && st.client == client &&
+					(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, kongrpc.ErrControlClosed) || errors.Is(err, kongrpc.ErrNotConnected)) {
+					st.stream.AbortStalled(err)
+					return
+				}
 				if apiErr, ok := err.(*kongproto.APIError); ok {
 					switch apiErr.Code {
 					case kongproto.ErrCodeControlLeaseConflict:
@@ -722,7 +778,7 @@ func (r *Controller) remoteDesktopAcquireControl() {
 				queued := st.leaseInput.pendingInputs
 				queuedAt := st.leaseInput.pendingInputAt
 				st.leaseInput.pendingInputs = nil
-				if time.Since(queuedAt) <= 2*time.Second {
+				if time.Since(queuedAt) <= 3*time.Second {
 					for _, batch := range queued {
 						r.sendRemoteDesktopInput(batch)
 					}
@@ -734,7 +790,30 @@ func (r *Controller) remoteDesktopAcquireControl() {
 
 func (r *Controller) remoteDesktopReleaseControl() {
 	st := r.remoteDesktopState()
-	if !st.open || st.client == nil || st.sessionID == "" || st.leaseID == "" {
+	if !st.open || st.sessionID == "" || st.leaseID == "" {
+		return
+	}
+	if st.isAppleShare() {
+		if cancelled := st.cursorClip.touch.cancel(rdTouchPointArgs{
+			nx: st.cursorClip.cursorNX, ny: st.cursorClip.cursorNY, displayID: st.target.DisplayID,
+		}); len(cancelled) > 0 {
+			r.sendRemoteDesktopInput(cancelled)
+		}
+		st.decoder.userViewOnly = true
+		st.leaseID = ""
+		st.leaseInput.pressActive = false
+		st.leaseInput.pressDragged = false
+		st.leaseInput.trackpadDrag = false
+		st.appStage.pressAppScroll = false
+		r.releaseAppleShareAllKeys(st)
+		for name := range st.softKB.modifiers {
+			delete(st.softKB.modifiers, name)
+		}
+		r.syncRemoteDesktopNativeInteraction()
+		r.host.InvalidateAllWindows()
+		return
+	}
+	if st.client == nil {
 		return
 	}
 	if cancelled := st.cursorClip.touch.cancel(rdTouchPointArgs{
@@ -786,7 +865,7 @@ func (r *Controller) remoteDesktopHandleTouchInput(ev ui.InputEvent, view ui.Rec
 		return false
 	}
 	st := r.remoteDesktopState()
-	if st.phase != remoteDesktopStreaming || st.stream == nil || st.target.Kind != "display" {
+	if st.phase != remoteDesktopStreaming || (st.stream == nil && !st.isAppleShare()) || st.target.Kind != "display" {
 		return false
 	}
 	if st.cursorClip.trackpadMode || st.viewportHUD.zoomMode || st.leaseID == "" {

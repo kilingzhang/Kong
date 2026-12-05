@@ -10,6 +10,7 @@ import (
 	"kong/internal/kongproto"
 	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -75,6 +76,7 @@ func (t *tailnetService) monitor(ctx context.Context, node *tsnet.Server, lc *lo
 			if t.mu.TryLock() {
 				if t.node == node {
 					t.lastStatus = st
+					t.lastStatusAt = time.Now()
 					t.publish(t.reconcileLocked(st, node, lc))
 					peerChanged = t.updatePeerSnapshotLocked(st)
 				}
@@ -592,4 +594,145 @@ func authorizeAccount(who *apitype.WhoIsResponse, st *ipnstate.Status) error {
 		return errors.New("Account restriction is unavailable for tagged servers.")
 	}
 	return nil
+}
+
+// RefreshStatusOnce fetches a fresh Tailscale status snapshot at most once per
+// ~900ms so on-demand link stats inspection gets current CurAddr/Relay values
+// without spawning per-peer status calls inside loops.
+func (t *tailnetService) RefreshStatusOnce(ctx context.Context) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	lc := t.client
+	lastAt := t.lastStatusAt
+	hasLast := t.lastStatus != nil
+	closed := t.closed
+	t.mu.Unlock()
+	if closed || lc == nil || (hasLast && time.Since(lastAt) < 900*time.Millisecond) {
+		return
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	st, err := lc.Status(probeCtx)
+	cancel()
+	if err != nil || st == nil {
+		return
+	}
+	t.mu.Lock()
+	if t.client == lc && !t.closed {
+		t.lastStatus = st
+		t.lastStatusAt = time.Now()
+	}
+	t.mu.Unlock()
+}
+
+// PeerLinkInfo looks up cached Tailscale Direct (CurAddr) vs DERP relay state
+// for a peer matching any of the supplied endpoint URLs or host addresses.
+func (t *tailnetService) PeerLinkInfo(endpoints []string) tailnetPeerLinkInfo {
+	if t == nil || len(endpoints) == 0 {
+		return tailnetPeerLinkInfo{}
+	}
+	hosts := extractTailscaleLookupHosts(endpoints)
+	if len(hosts) == 0 {
+		return tailnetPeerLinkInfo{}
+	}
+	t.mu.Lock()
+	st := t.lastStatus
+	t.mu.Unlock()
+	if st == nil || len(st.Peer) == 0 {
+		return tailnetPeerLinkInfo{}
+	}
+
+	var shortFallback *ipnstate.PeerStatus
+	for _, peer := range st.Peer {
+		if peer == nil {
+			continue
+		}
+		if matchTailscalePeerExact(peer, hosts) {
+			return tailnetInfoFromPeerStatus(peer)
+		}
+		if shortFallback == nil && matchTailscalePeerShort(peer, hosts) {
+			shortFallback = peer
+		}
+	}
+	if shortFallback != nil {
+		return tailnetInfoFromPeerStatus(shortFallback)
+	}
+	return tailnetPeerLinkInfo{}
+}
+
+func extractTailscaleLookupHosts(endpoints []string) []string {
+	out := make([]string, 0, len(endpoints))
+	seen := make(map[string]bool, len(endpoints))
+	add := func(h string) {
+		h = strings.ToLower(strings.TrimSuffix(strings.Trim(strings.TrimSpace(h), "[]"), "."))
+		if h == "" || seen[h] {
+			return
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	for _, raw := range endpoints {
+		clean := strings.TrimSpace(raw)
+		if clean == "" {
+			continue
+		}
+		if strings.Contains(clean, "://") {
+			if u, err := url.Parse(clean); err == nil && u.Hostname() != "" {
+				add(u.Hostname())
+				continue
+			}
+		}
+		if h, _, err := net.SplitHostPort(clean); err == nil && h != "" {
+			add(h)
+			continue
+		}
+		add(clean)
+	}
+	return out
+}
+
+func matchTailscalePeerExact(peer *ipnstate.PeerStatus, hosts []string) bool {
+	dns := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(peer.DNSName), "."))
+	for _, cand := range hosts {
+		if dns != "" && cand == dns {
+			return true
+		}
+		for _, ip := range peer.TailscaleIPs {
+			if ip.IsValid() && strings.EqualFold(ip.String(), cand) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchTailscalePeerShort(peer *ipnstate.PeerStatus, hosts []string) bool {
+	dns := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(peer.DNSName), "."))
+	shortDNS := ""
+	if dns != "" {
+		shortDNS, _, _ = strings.Cut(dns, ".")
+	}
+	hostName := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(peer.HostName), "."))
+	for _, cand := range hosts {
+		if shortDNS != "" && cand == shortDNS {
+			return true
+		}
+		if hostName != "" && cand == hostName {
+			return true
+		}
+	}
+	return false
+}
+
+func tailnetInfoFromPeerStatus(peer *ipnstate.PeerStatus) tailnetPeerLinkInfo {
+	curAddr := strings.TrimSpace(peer.CurAddr)
+	return tailnetPeerLinkInfo{
+		Found:      true,
+		Direct:     curAddr != "",
+		DirectAddr: curAddr,
+		Relay:      strings.TrimSpace(peer.Relay),
+		RxBytes:    peer.RxBytes,
+		TxBytes:    peer.TxBytes,
+	}
 }

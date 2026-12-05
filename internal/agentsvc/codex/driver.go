@@ -1,7 +1,5 @@
 //go:build !ios && !android
 
-// Active spec: docs/specs/scheduling-and-sessions.md
-
 package codex
 
 import (
@@ -54,6 +52,7 @@ var (
 	_ agentsvc.ThreadGoalDriver          = (*Driver)(nil)
 	_ agentsvc.ThreadItemInjector        = (*Driver)(nil)
 	_ agentsvc.ReviewStarter             = (*Driver)(nil)
+	_ agentsvc.AuthProvider              = (*Driver)(nil)
 )
 
 // Options configures the shared-app-server Codex ProviderDriver.
@@ -88,6 +87,7 @@ type Driver struct {
 	closed              bool
 	procState           driverProcState
 	catalog             driverCatalogState
+	authState           agentproto.CodexAuthState
 	attachedClients     map[*protocol.Client]*attachedClientState
 	sessionsByThread    map[string]*Session
 	sessionsByID        map[string]*Session
@@ -112,6 +112,7 @@ func NewDriver(opts Options) *Driver {
 		sessionsByID:        make(map[string]*Session),
 		parentByChildThread: make(map[string]string),
 		dynamicTools:        make(map[string]DynamicToolHandler),
+		authState:           agentproto.CodexAuthState{Phase: agentproto.CodexAuthPhaseIdle},
 		procState: driverProcState{
 			serverProfile:       agentsvc.BuildProtocolProfile(agentproto.ParseCodexServerVersion("", initVer)),
 			loadedThreads:       make(map[string]bool),

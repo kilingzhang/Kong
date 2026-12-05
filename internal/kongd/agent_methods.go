@@ -241,6 +241,30 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 			"project": proj,
 			"index":   snap,
 		})
+
+	case "agent.project.approval_rule.remove":
+		var in struct {
+			ProjectID      string `json:"project_id"`
+			ProjectIDCamel string `json:"projectId"`
+			RuleID         string `json:"rule_id"`
+			RuleIDCamel    string `json:"ruleId"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+		}
+		pid := firstNonEmptyTrimmed(in.ProjectID, in.ProjectIDCamel)
+		rid := firstNonEmptyTrimmed(in.RuleID, in.RuleIDCamel)
+		if pid == "" || rid == "" {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "project_id and rule_id are required")
+		}
+		proj, snap, err := s.agent.RemoveProjectApprovalRule(pid, rid)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"project": proj,
+			"index":   snap,
+		})
 	default:
 		return nil, errAgentMethodUnhandled
 	}

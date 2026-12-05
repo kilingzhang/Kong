@@ -616,9 +616,9 @@ func (h *explorerHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfac
 	return h.a.agentSurfaces(t, p)
 }
 
-func (h *explorerHost) InactivePaneSurface(t *ui.Theme, p kit.Palette) (ui.Color, bool) {
+func (h *explorerHost) InactivePaneSurface(t *ui.Theme, p kit.Palette) ui.Color {
 	_, _, inactive, _ := h.a.mainSurfaces(t, p)
-	return inactive, h.a.prefs.Interface.Tint
+	return inactive
 }
 
 func (h *explorerHost) UIFontFamily() string {

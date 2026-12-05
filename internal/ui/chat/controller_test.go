@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -25,9 +26,9 @@ func (fakeGatewayHost) IsAgentIndexLoaded() bool { return false }
 func (fakeGatewayHost) FindSession(string) (agentproto.Session, bool) {
 	return agentproto.Session{}, false
 }
-func (fakeGatewayHost) InvalidateAllWindows()          {}
-func (fakeGatewayHost) ResetUsageForGatewaySwitch()    {}
-func (fakeGatewayHost) OnGatewayConnectedFlush()       {}
+func (fakeGatewayHost) InvalidateAllWindows()            {}
+func (fakeGatewayHost) ResetUsageForGatewaySwitch()      {}
+func (fakeGatewayHost) OnGatewayConnectedFlush()         {}
 func (fakeGatewayHost) OnRemoteServerOnlineFlush(string) {}
 
 func newTestChatController(host *fakeChatHost) (*Controller, *prefs.Preferences) {
@@ -61,13 +62,24 @@ func newFakeChatHost() *fakeChatHost {
 	}
 }
 
-func (h *fakeChatHost) RuntimeReady() bool                     { return h.runtimeReady }
-func (h *fakeChatHost) InvalidateAllWindows()                  { h.invalidated++ }
-func (h *fakeChatHost) PreferencesChanged()                    { h.prefsChanged++ }
-func (h *fakeChatHost) DiagEnabled() bool                      { return h.diagEnabled }
-func (h *fakeChatHost) Msg() locales.Messages                  { return locales.In("en") }
-func (h *fakeChatHost) EnsureLayout() *kit.WorkspaceLayout     { return h.layout }
-func (h *fakeChatHost) WorkspaceLayout() *kit.WorkspaceLayout  { return h.layout }
+func (h *fakeChatHost) RuntimeReady() bool                    { return h.runtimeReady }
+func (h *fakeChatHost) InvalidateAllWindows()                 { h.invalidated++ }
+func (h *fakeChatHost) PreferencesChanged()                   { h.prefsChanged++ }
+func (h *fakeChatHost) DiagEnabled() bool                     { return h.diagEnabled }
+func (h *fakeChatHost) Msg() locales.Messages                 { return locales.In("en") }
+func (h *fakeChatHost) Tx(*ui.Context) locales.Messages       { return locales.In("en") }
+func (h *fakeChatHost) EnsureLayout() *kit.WorkspaceLayout    { return h.layout }
+func (h *fakeChatHost) WorkspaceLayout() *kit.WorkspaceLayout { return h.layout }
+func (h *fakeChatHost) Viewport() kit.ViewportProfile {
+	return kit.ViewportProfile{WindowW: 900, WindowH: 700, UsableW: 900, UsableH: 700}
+}
+func (h *fakeChatHost) AgentMotionDisabled(*ui.Context) bool { return true }
+func (h *fakeChatHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
+	return kit.AgentSurfaces(0, t, p)
+}
+func (h *fakeChatHost) AgentChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
+	return kit.AgentChatTones(0, t, p)
+}
 func (h *fakeChatHost) SyncTurnDiffPreviewPanes(sid, d string) { h.syncedTurnDiffs[sid] = d }
 func (h *fakeChatHost) ClearAgentWorkingActivity(sid string) {
 	h.clearedWorkingIDs = append(h.clearedWorkingIDs, sid)

@@ -790,9 +790,9 @@ func (a *Controller) renderChatPaneTurnSegments(
 				ui.Column(c.Key("user-turn-" + userKey)).FillWidth().MinWidth(0).
 					AlignItems(ui.End).Gap(2).ZIndex(2).PassThrough().Children(func() {
 					if strings.TrimSpace(seg.UserItem.DetailMeta.ScheduledTaskID) != "" {
-						a.renderAgentScheduledPromptCard(c, ScheduledPromptCardArgs{Tones: tones, P: p, Tx: tx, Sv: sv, BlockID: blk.ID, SessionID: sess.ID, ProjectRoot: proj.RootPath, Item: seg.UserItem, PaneW: paneW})
+						a.renderAgentScheduledPromptCard(c, ScheduledPromptCardArgs{Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv, BlockID: blk.ID, SessionID: sess.ID, ProjectRoot: proj.RootPath, Item: seg.UserItem, PaneW: paneW})
 					} else {
-						a.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{Tones: tones, P: p, Tx: tx, Sv: sv, BlockID: blk.ID, ProjectRoot: proj.RootPath, Item: seg.UserItem, PaneW: paneW})
+						a.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv, BlockID: blk.ID, ProjectRoot: proj.RootPath, Item: seg.UserItem, PaneW: paneW})
 					}
 					if seg.UserItem.DetailMeta.DetailTruncated {
 						a.RenderAgentItemPullStatus(c, AgentItemPullStatusArgs{T: t, P: p, Tones: tones, Tx: tx, SessionID: sess.ID, Sv: sv, Item: seg.UserItem, Key: "user-pull-" + userKey})

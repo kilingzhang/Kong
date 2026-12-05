@@ -17,6 +17,8 @@ type agentSidebarFamilyCardSpec struct {
 	activeSessionID string
 	keyPrefix       string
 	compact         bool
+	compactPinned   bool
+	hideProjectMeta bool
 	recentPosition  int
 	previews        *sidebarPreviewRequests
 	drag            *sidebarDragFrame
@@ -45,10 +47,17 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 	parent := fam.Parent
 	keyPrefix := spec.keyPrefix
 	phoneRoot := s.h.UsesPhoneSessionRoot()
-	cardPad, childTopPad, childGap, _, rowH := s.familyCardMetrics(c, m, spec.compact)
+	density := rowDensityFull
+	if spec.compact {
+		density = rowDensityCompactSettled
+	} else if spec.compactPinned && !phoneRoot {
+		density = rowDensityCompactPinned
+	}
+	compactChrome := density != rowDensityFull
+	cardPad, childTopPad, childGap, _, rowH := s.familyCardMetricsForDensity(c, m, density)
 
 	cardRadius := float32(8)
-	if spec.compact {
+	if compactChrome {
 		cardRadius = 6
 		if phoneRoot {
 			cardRadius = 10
@@ -71,18 +80,20 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 
 	card.Children(func() {
 		s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{
-			t:              t,
-			p:              p,
-			m:              m,
-			tx:             tx,
-			sess:           parent,
-			active:         parent.ID == spec.activeSessionID,
-			keyPrefix:      keyPrefix,
-			recentPosition: spec.recentPosition,
-			previews:       spec.previews,
-			rowRole:        rowFamilyParent,
-			familyRootID:   parent.ID,
-			drag:           spec.drag,
+			t:               t,
+			p:               p,
+			m:               m,
+			tx:              tx,
+			sess:            parent,
+			active:          parent.ID == spec.activeSessionID,
+			keyPrefix:       keyPrefix,
+			recentPosition:  spec.recentPosition,
+			previews:        spec.previews,
+			rowRole:         rowFamilyParent,
+			familyRootID:    parent.ID,
+			drag:            spec.drag,
+			compactPinned:   spec.compactPinned,
+			hideProjectMeta: spec.hideProjectMeta,
 		})
 
 		ui.Box(c).FillWidth().Height(2).Padding(0.5, 6, 1, 6).Children(func() {
@@ -96,6 +107,7 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 			if phoneRoot {
 				indentLeft = 12
 			}
+			visibleChildren, foldedQuiet := s.splitFamilyVisibleChildren(fam, spec.activeSessionID)
 			clip := ui.Column(c.Key(keyPrefix + "fam-children-" + parent.ID)).FillWidth().MinWidth(0).Shrink(0)
 			var content ui.Element
 			clip.Children(func() {
@@ -108,32 +120,81 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 						Width(1.5).Radius(1).Background(railColor).IgnoreInput(true)
 					ui.Column(c.Key(keyPrefix+"fam-rows-"+parent.ID)).
 						FillWidth().MinWidth(0).Gap(childGap).Shrink(0).Children(func() {
-						for i := range fam.Children {
-							child := fam.Children[i]
+						for i := range visibleChildren {
+							child := visibleChildren[i]
 							s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{
-								t:              t,
-								p:              p,
-								m:              m,
-								tx:             tx,
-								sess:           child,
-								active:         child.ID == spec.activeSessionID,
-								keyPrefix:      keyPrefix + "child-",
-								recentPosition: spec.recentPosition,
-								previews:       spec.previews,
-								rowRole:        rowFamilyChild,
-								familyRootID:   parent.ID,
-								drag:           spec.drag,
+								t:               t,
+								p:               p,
+								m:               m,
+								tx:              tx,
+								sess:            child,
+								active:          child.ID == spec.activeSessionID,
+								keyPrefix:       keyPrefix + "child-",
+								recentPosition:  spec.recentPosition,
+								previews:        spec.previews,
+								rowRole:         rowFamilyChild,
+								familyRootID:    parent.ID,
+								drag:            spec.drag,
+								compactPinned:   spec.compactPinned,
+								hideProjectMeta: spec.hideProjectMeta,
 							})
+						}
+						if foldedQuiet > 0 {
+							s.renderFamilyQuietFoldRow(c, spec, parent.ID, foldedQuiet, compactChrome)
 						}
 					})
 				})
 			})
 			if prog < 0.999 {
-				childrenH := childTopPad + float32(len(fam.Children))*rowH + float32(max(0, len(fam.Children)-1))*childGap
+				childrenH := childTopPad + float32(len(visibleChildren))*rowH + float32(max(0, len(visibleChildren)-1))*childGap
+				if foldedQuiet > 0 {
+					childrenH += childGap + s.sidebarFamilyQuietBarHeight(c, m, compactChrome)
+				}
 				contentH := max(content.LayoutBounds().H, childrenH)
 				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!expanded)
 			}
 		}
+	})
+}
+
+func (s *Controller) renderFamilyQuietFoldRow(
+	c *ui.Context,
+	spec agentSidebarFamilyCardSpec,
+	parentID string,
+	foldedQuiet int,
+	compactChrome bool,
+) {
+	t, p, m, tx := spec.t, spec.p, spec.m, spec.tx
+	sideTones := kit.AgentSidebarTextTones(t, p)
+	surf := s.h.AgentSurfaces(t, p)
+	barH := s.sidebarFamilyQuietBarHeight(c, m, compactChrome)
+	label := tx.SidebarFamilyQuietFolded(foldedQuiet)
+	btn := ui.ButtonBase(c.Key(spec.keyPrefix+"fam-quiet-"+parentID)).
+		FillWidth().Height(barH).Radius(5).
+		Padding(0, 8, 0, 8).Gap(4).
+		AlignItems(ui.Center).Justify(ui.Start).
+		Label(label)
+	hovered := kit.TouchHover(c, btn)
+	tone := sideTones.Meta
+	if btn.Pressed() {
+		btn.Background(p.Pressed)
+		tone = p.Text
+	} else if hovered {
+		btn.Background(surf.RowHover)
+		tone = sideTones.TitleRecede
+	}
+	kit.ApplyTouchPressScale(c, btn, 0.985, kit.MotionDisabled(s.h.Motion(), c))
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(max(11, m.FontSize-2)).FontWeight(400).
+			FontFeatures("tnum").TextColor(tone).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		kit.RenderDisclosureChevron(c, 10, 0.68, 0, tone)
+	})
+	btn.OnClick(func() {
+		s.h.TouchHapticSelection(c)
+		if s.shelves.Triage.FamilyQuietExpanded == nil {
+			s.shelves.Triage.FamilyQuietExpanded = make(map[string]bool)
+		}
+		s.shelves.Triage.FamilyQuietExpanded[parentID] = true
 	})
 }
 
@@ -153,9 +214,10 @@ func (s *Controller) renderFamilyToggleBar(
 	surf := s.h.AgentSurfaces(t, p)
 	disableMotion := kit.MotionDisabled(s.h.Motion(), c)
 
-	barH := s.sidebarFamilyBarHeight(c, m, spec.compact)
+	compactChrome := spec.compact || (spec.compactPinned && !phoneRoot)
+	barH := s.sidebarFamilyBarHeight(c, m, compactChrome)
 	barRadius := float32(5)
-	if spec.compact {
+	if compactChrome {
 		barRadius = 4
 		if phoneRoot {
 			barRadius = 7

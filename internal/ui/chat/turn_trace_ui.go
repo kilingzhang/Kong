@@ -216,8 +216,13 @@ func AgentToolGroupSummary(tx locales.Messages, projectRoot string, items []*Age
 	}
 	if len(parts) == 0 {
 		for i := len(items) - 1; i >= 0; i-- {
-			if items[i] != nil && items[i].Kind != "thought" {
+			if items[i] != nil && items[i].Kind != "thought" && items[i].Kind != "compaction" {
 				return AgentToolStepLabel(tx, projectRoot, items[i])
+			}
+		}
+		for i := len(items) - 1; i >= 0; i-- {
+			if items[i] != nil && items[i].Kind == "compaction" {
+				return formatAgentCompactionNoticeText(tx, items[i])
 			}
 		}
 		return tx.AgentThinkingLive()
@@ -276,8 +281,7 @@ func syncSettledTurnTraceState(
 	if sv.Disclosures.TraceWasRunning[traceKey] {
 		sv.Disclosures.TraceWasRunning[traceKey] = false
 		if !sv.Disclosures.TraceAutoInherited[traceKey] && !sv.Disclosures.WorkedFor[traceKey] {
-			eph := sv.TimelineGroups[traceKey+":ephemeral"]
-			userExpandedLive := eph != nil && eph.Override > 0
+			userExpandedLive := agentAnyEphemeralGroupExpanded(sv, traceKey)
 			if !userExpandedLive {
 				userExpandedLive = slices.ContainsFunc(seg.TraceItems, func(it *AgentRenderItem) bool {
 					if it != nil && it.Kind == "thought" {
@@ -320,6 +324,26 @@ func syncSettledTurnTraceState(
 		delete(sv.Disclosures.TraceCompletedAt, traceKey)
 	}
 	return workedExpanded, glintProg
+}
+
+// agentAnyEphemeralGroupExpanded reports whether the user expanded any live
+// work phase. Minimal streaming renders one expandable row per chronological
+// work phase, so inheriting expansion must check every phase key, not only the
+// first one.
+func agentAnyEphemeralGroupExpanded(sv *SessionView, traceKey string) bool {
+	if sv == nil {
+		return false
+	}
+	if gs := sv.TimelineGroups[traceKey+":ephemeral"]; gs != nil && gs.Override > 0 {
+		return true
+	}
+	prefix := traceKey + ":ephemeral:"
+	for key, gs := range sv.TimelineGroups {
+		if strings.HasPrefix(key, prefix) && gs != nil && gs.Override > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Controller) renderRunningTurnTrace(
@@ -398,19 +422,7 @@ func (a *Controller) renderWorkedForDisclosure(
 	traceFont := a.Host.ScaledDocFont(13.5)
 	forceGroupsOpen := sv.Disclosures.ExpandedThoughts[traceKey]
 	workedGroups := groups
-	var standaloneSubagents, nonSubagent, standaloneRichGroups []AgentTimelineGroup
-	for _, g := range workedGroups {
-		if g.Kind == agentTimelineSubagents {
-			standaloneSubagents = append(standaloneSubagents, g)
-		} else {
-			nonSubagent = append(nonSubagent, g)
-		}
-	}
-	if len(standaloneSubagents) > 0 && len(nonSubagent) > 0 {
-		workedGroups = nonSubagent
-	} else {
-		standaloneSubagents = nil
-	}
+	var standaloneRichGroups []AgentTimelineGroup
 	if a.prefs.Developer.MinimalStream {
 		var nonRich []AgentTimelineGroup
 		for _, g := range workedGroups {
@@ -441,14 +453,33 @@ func (a *Controller) renderWorkedForDisclosure(
 	if !answerStreaming && duration > 0 {
 		label = tx.AgentWorkedFor(FormatAgentWorkDuration(duration))
 	}
+	compactionSuffix := ""
+	if sum.CompactionCount > 0 {
+		compactionSuffix = tx.AgentTraceCompactions(sum.CompactionCount)
+	}
 	col := ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0)
 	bodyProg := a.Host.AgentProgress(col, "worked-open-"+traceKey, workedExpanded, c)
 	if pv != nil && ((workedExpanded && bodyProg < 0.999) || (!workedExpanded && bodyProg > 0.005)) {
 		pv.ScrollAnchor.DisclosureAnimating = true
 	}
+	var bodyGroups, collapsedSubagents []AgentTimelineGroup
+	if workedExpanded || bodyProg > 0.005 {
+		bodyGroups = workedGroups
+	} else {
+		for _, g := range workedGroups {
+			if g.Kind == agentTimelineSubagents {
+				collapsedSubagents = append(collapsedSubagents, g)
+			} else {
+				bodyGroups = append(bodyGroups, g)
+			}
+		}
+	}
 	col.Children(func() {
 		ui.Column(c.Key("worked-disclosure-" + traceKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 			accessLabel := kit.FirstNonEmptyString(agentTraceSummaryLabel(tx, seg.TraceItems), label)
+			if compactionSuffix != "" {
+				accessLabel += " " + compactionSuffix
+			}
 			ui.Row(c.Key("worked-for-wrap-" + traceKey)).FillWidth().MinWidth(0).Children(func() {
 				row := ui.ButtonBase(c.Key("worked-for-"+traceKey)).MaxWidthPercent(100).MinHeight(kit.WorkspaceControlSize(c, 26)).
 					Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
@@ -465,6 +496,9 @@ func (a *Controller) renderWorkedForDisclosure(
 					chevCol := kit.AgentTraceMetaColor(t.Dark, p, activeRow)
 					labelmotion.RenderMorphLabel(c, "worked-label-"+traceKey, label, traceFont, labelCol,
 						labelmotion.Style{DisableMotion: disableMotion}).Shrink(1)
+					if compactionSuffix != "" {
+						ui.Text(c, compactionSuffix).FontSize(traceFont).TextColor(chevCol).FontFeatures("tnum").SingleLine().Shrink(0)
+					}
 					kit.RenderAgentTraceChevron(c, bodyProg*90, chevCol)
 				})
 				row.OnClick(func() {
@@ -493,7 +527,7 @@ func (a *Controller) renderWorkedForDisclosure(
 					inner.Translate(0, (1-bodyProg)*-4)
 					inner.Opacity(max(0, min(1, bodyProg)))
 					inner.Children(func() {
-						a.renderAgentTimelineGroups(c, tc, workedGroups, forceGroupsOpen, true, 0)
+						a.renderAgentTimelineGroups(c, tc, bodyGroups, forceGroupsOpen, true, 0)
 					})
 				})
 				if bodyProg < 0.999 {
@@ -514,7 +548,7 @@ func (a *Controller) renderWorkedForDisclosure(
 				}
 			}
 		}
-		for _, sg := range standaloneSubagents {
+		for _, sg := range collapsedSubagents {
 			a.RenderAgentTimelineGroup(c, tc, sg, false, false, 0)
 		}
 		for _, rg := range standaloneRichGroups {

@@ -294,7 +294,7 @@ if [ "$SKIP_INSTALLER" -eq 1 ]; then
 fi
 
 # Windows has no app bundle to nest a server helper in, and the desktop entry
-# no longer carries the server CLI (see docs/specs/architecture-harness.md).
+# no longer carries the server CLI.
 # Ship ./cmd/kong next to Kong.exe as KongServer.exe, which daemonctl prefers
 # over the desktop executable. The file name must match
 # daemonctl.ServerHelperExeName. mygo packages resources/windows-<arch>/ into

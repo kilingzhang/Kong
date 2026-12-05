@@ -477,7 +477,7 @@ func (a *Controller) renderClaudeMCPAuthBanners(c *ui.Context, p kit.Palette, tx
 				cbH = 28
 			}
 			cbIn := ui.TextInputBase(c.Key("claude-mcp-cb-"+pKey), &prompt.callbackURL).
-				Grow(1).MinWidth(120).Height(cbH).Padding(0, 10).Radius(cbH / 2).
+				Grow(1).MinWidth(120).Height(cbH).Padding(0, 10).Radius(cbH/2).
 				FontSize(11.5).TextColor(p.Text).PlaceholderColor(p.Muted).
 				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
 				Placeholder(tx.ClaudeBannerMCPAuthCallbackPlaceholder()).
@@ -640,14 +640,8 @@ func (a *Controller) renderRuntimeSetupBanners(
 		return
 	}
 	if normEngine != agentproto.EngineAntigravity {
-		if sid == gateway.LocalServerID {
-			if a.State.ProviderStat.DaemonLoaded {
-				if a.State.ProviderStat.Daemon.CodexPath == "" {
-					a.renderCodexMissingBinaryBanner(c, p, tx)
-				} else if a.State.ProviderStat.Daemon.Account.RequiresOpenaiAuth && !a.State.ProviderStat.Daemon.Account.SignedIn {
-					a.RenderAgentNoticeBanner(c, p, "codex-auth-required", "warning", tx.CodexStatusAuthRequired())
-				}
-			}
+		if normEngine == agentproto.EngineCodex {
+			a.renderCodexComposerBanner(c, p, tx, blk, sid)
 			if a.State.ProviderStat.DaemonErr != "" {
 				a.renderAgentDaemonErrBanner(c, p, tx)
 			}

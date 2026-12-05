@@ -336,3 +336,146 @@ func TestRemoteHostViewerPreferenceLimitsHotSwitch(t *testing.T) {
 		t.Fatalf("expected active limits restored immediately, got %+v", last)
 	}
 }
+
+type blockingInputBackend struct {
+	*fakeAdaptBackend
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingInputBackend) SendInput(ctx context.Context, events []kongproto.RemoteHostInputEvent) error {
+	b.once.Do(func() { close(b.entered) })
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return b.fakeAdaptBackend.SendInput(ctx, events)
+}
+
+func TestRemoteHostViewerPreferenceLimitsClearUsesPresetBitrate(t *testing.T) {
+	env := newRemoteHostTestEnv(t, true)
+	env.addDevice("dd_clear_preset", "MacBook Pro", true, false)
+	adapt := &fakeAdaptBackend{fakeRemoteHostBackend: env.backend}
+	env.mgr.env.Backend = adapt
+
+	subj := env.desktop(env.mgr, "dd_clear_preset")
+	res, err := env.mgr.StartCapture(context.Background(), subj, kongproto.RemoteHostCaptureOptions{
+		Preset: "high",
+		Mode:   kongproto.RemoteHostCaptureLive,
+		Codec:  kongproto.RemoteHostCodecHEVC,
+		Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1},
+	})
+	if err != nil {
+		t.Fatalf("StartCapture: %v", err)
+	}
+	v := newRemoteHostViewer(env.mgr, res.SessionID, subj, nil)
+	if err := env.mgr.AttachViewer(v); err != nil {
+		t.Fatalf("AttachViewer: %v", err)
+	}
+	defer env.mgr.DetachViewer(v)
+
+	if err := env.mgr.SetViewerPreferenceLimits(context.Background(), res.SessionID, 5, 1_200_000, 0.5); err != nil {
+		t.Fatalf("set background preference limits: %v", err)
+	}
+	// Clear background caps without any prior GCC SetBitrate sample: must recover to
+	// preset/WAN-safe bitrate (<=18 Mbps for >60fps high SDR), never 60 Mbps max.
+	if err := env.mgr.SetViewerPreferenceLimits(context.Background(), res.SessionID, 0, 0, 0); err != nil {
+		t.Fatalf("clear viewer preference limits: %v", err)
+	}
+	last, _ := adapt.lastLimit()
+	if last.bps >= remotertp.RemoteHostBitrateMaxBps || last.bps != 18_000_000 {
+		t.Fatalf("expected preset initial recovery bitrate 18000000 (< max %d), got %+v", remotertp.RemoteHostBitrateMaxBps, last)
+	}
+
+	// When viewer initial decision is seeded (e.g. 8 Mbps WAN floor), clearing must honor it.
+	v.setLastDecision(remotertp.StreamProtectionDecision{VideoBitrateBps: 8_000_000})
+	if err := env.mgr.SetViewerPreferenceLimits(context.Background(), res.SessionID, 5, 1_200_000, 0.5); err != nil {
+		t.Fatalf("set background preference limits again: %v", err)
+	}
+	if err := env.mgr.SetViewerPreferenceLimits(context.Background(), res.SessionID, 0, 0, 0); err != nil {
+		t.Fatalf("clear viewer preference limits second time: %v", err)
+	}
+	last, _ = adapt.lastLimit()
+	if last.bps != 8_000_000 {
+		t.Fatalf("expected seeded viewer bitrate 8000000 on clear, got %+v", last)
+	}
+}
+
+func TestRemoteHostReadLoopPingNotBlockedBySlowInput(t *testing.T) {
+	cConn, sConn := net.Pipe()
+	defer cConn.Close()
+	defer sConn.Close()
+
+	cWS := kongrpc.NewWSConn(cConn, bufio.NewReader(cConn), true, kongproto.RemoteHostProtocol, false, 1<<20, kongproto.Principal{})
+	sWS := kongrpc.NewWSConn(sConn, bufio.NewReader(sConn), false, kongproto.RemoteHostProtocol, false, 1<<20, kongproto.Principal{})
+
+	env := newRemoteHostTestEnv(t, true)
+	env.addDevice("dd_slow_in", "MacBook Pro", true, true)
+	blocking := &blockingInputBackend{
+		fakeAdaptBackend: &fakeAdaptBackend{fakeRemoteHostBackend: env.backend},
+		entered:          make(chan struct{}),
+		release:          make(chan struct{}),
+	}
+	env.mgr.env.Backend = blocking
+
+	subj := env.desktop(env.mgr, "dd_slow_in")
+	res, err := env.mgr.StartCapture(context.Background(), subj, kongproto.RemoteHostCaptureOptions{
+		Preset: "high",
+		Mode:   kongproto.RemoteHostCaptureLive,
+		Codec:  kongproto.RemoteHostCodecHEVC,
+		Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1},
+	})
+	if err != nil {
+		t.Fatalf("StartCapture: %v", err)
+	}
+	v := newRemoteHostViewer(env.mgr, res.SessionID, subj, sWS)
+	if err := env.mgr.AttachViewer(v); err != nil {
+		t.Fatalf("AttachViewer: %v", err)
+	}
+	defer env.mgr.DetachViewer(v)
+	leaseID, _, err := env.mgr.ControlAcquire(context.Background(), subj, res.SessionID)
+	if err != nil {
+		t.Fatalf("ControlAcquire: %v", err)
+	}
+	go v.readLoop()
+
+	inputMsg, _ := json.Marshal(map[string]any{
+		"type":       "input",
+		"session_id": res.SessionID,
+		"lease_id":   leaseID,
+		"events":     []kongproto.RemoteHostInputEvent{{Kind: "text", Text: "a"}},
+	})
+	if err := cWS.WriteText(inputMsg); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	select {
+	case <-blocking.entered:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for SendInput to start")
+	}
+
+	pingMsg, _ := json.Marshal(map[string]any{
+		"type":       "stream.ping",
+		"session_id": res.SessionID,
+		"t":          4242,
+	})
+	if err := cWS.WriteText(pingMsg); err != nil {
+		t.Fatalf("write ping while input blocked: %v", err)
+	}
+	_ = cWS.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	op, raw, err := cWS.ReadMessage()
+	_ = cWS.SetReadDeadline(time.Time{})
+	close(blocking.release)
+	if err != nil {
+		t.Fatalf("expected stream.pong while SendInput blocked, got err=%v", err)
+	}
+	if op != kongrpc.WsOpText {
+		t.Fatalf("unexpected opcode %v", op)
+	}
+	var pong map[string]any
+	if err := json.Unmarshal(raw, &pong); err != nil || pong["type"] != "stream.pong" || pong["t"] != float64(4242) {
+		t.Fatalf("unexpected pong while input blocked: %s", string(raw))
+	}
+}

@@ -311,11 +311,7 @@ func (ctrl *Controller) ScreensaverView(c *ui.Context, frame OverlayFrame) {
 	}
 	ctrl.Screensaver.prevRunningCount = runningCount
 
-	pr := ctrl.host.Prefs()
 	rootLabel := tx.ScreensaverDismissHint()
-	if !pr.Interface.ScreensaverShowHUD {
-		rootLabel = tx.MenuScreensaver()
-	}
 
 	c.OnShortcut(0, ui.KeyEscape, func() {
 		ctrl.StopScreensaver(c.Now())
@@ -329,7 +325,7 @@ func (ctrl *Controller) ScreensaverView(c *ui.Context, frame OverlayFrame) {
 		c.OnShortcut(mods, key, ctrl.host.ToggleMainWindowFullScreen)
 	}
 
-	if disableMotion && !surfaceHidden && pr.Interface.ScreensaverShowHUD && ctrl.Screensaver.ClockOverride == "" {
+	if disableMotion && !surfaceHidden && ctrl.Screensaver.ClockOverride == "" {
 		nextMinute := now.Truncate(time.Minute).Add(time.Minute)
 		if rem := nextMinute.Sub(now); rem > 0 {
 			c.After(rem)
@@ -377,12 +373,10 @@ func (ctrl *Controller) ScreensaverView(c *ui.Context, frame OverlayFrame) {
 		if ctrl.handleScreensaverDismissInput(c, root, layer, now, disableMotion) {
 			return
 		}
-		if pr.Interface.ScreensaverShowHUD {
-			ctrl.renderScreensaverHUD(c, screensaverHUDArgs{
-				p: p, tones: tones, tx: tx, now: now, winW: winW,
-				running: runningCount, pendingTotal: pendingTotal, firstPendingSessionID: firstPendingSessID,
-			})
-		}
+		ctrl.renderScreensaverHUD(c, screensaverHUDArgs{
+			p: p, tones: tones, tx: tx, now: now, winW: winW,
+			running: runningCount, pendingTotal: pendingTotal, firstPendingSessionID: firstPendingSessID,
+		})
 	})
 }
 

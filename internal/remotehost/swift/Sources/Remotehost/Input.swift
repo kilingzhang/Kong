@@ -19,7 +19,12 @@ private func axPID(_ element: AXUIElement) -> pid_t? {
 // secure keyboard entry, and system dialogs remain controllable.
 private func safeFocus() throws -> pid_t {
     try checkDesktop()
+    if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, pid > 0 {
+        try checkNotKongServer(pid)
+        return pid
+    }
     let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 0.03)
     if let app: AXUIElement = axAttribute(system, kAXFocusedApplicationAttribute),
        let pid = axPID(app) {
         try checkNotKongServer(pid)
@@ -49,41 +54,7 @@ private struct DesktopWindow {
         self.frame = frame
     }
 
-    static func find(_ id: CGWindowID) -> DesktopWindow? {
-        let objects = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
-        return objects?.compactMap(DesktopWindow.init).first { $0.id == id }
-    }
-
     static func hitTest(_ point: CGPoint) throws -> DesktopWindow {
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.2)
-        var element: AXUIElement?
-        if AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &element) == .success,
-           let element {
-            var pid: pid_t = 0
-            if AXUIElementGetPid(element, &pid) == .success, pid > 0 {
-                try checkNotKongServer(pid)
-                if let windowID: UInt32 = axAttribute(element, "AXWindowNumber"),
-                   let window = DesktopWindow.find(windowID), window.pid == pid, window.frame.contains(point) {
-                    return window
-                }
-                if let objects = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
-                    as? [[String: Any]] {
-                    for info in objects {
-                        guard (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-                              let window = DesktopWindow(info), window.pid == pid, window.frame.contains(point) else { continue }
-                        return window
-                    }
-                }
-                // The pixel belongs to an actionable application (e.g. Finder desktop
-                // wallpaper, Dock, or system dialog) whose backing surface is a desktop element.
-                return DesktopWindow(id: 0, pid: pid, frame: CGRect(origin: point, size: .zero))
-            }
-        }
-        // Fallback when AXUIElementCopyElementAtPosition cannot resolve a
-        // Metal/GPU window, MachService dialog (e.g. SecurityAgent), or desktop
-        // region: check the front-to-back window stack so Kong Server's own UI
-        // stays protected while ordinary apps and system dialogs stay controllable.
         for options in [CGWindowListOption([.optionOnScreenOnly, .excludeDesktopElements]),
                         CGWindowListOption([.optionOnScreenOnly])] {
             guard let objects = CGWindowListCopyWindowInfo(options, 0) as? [[String: Any]] else { continue }
@@ -178,11 +149,11 @@ final class InputController: @unchecked Sendable {
     private func cachedHitTest(_ point: CGPoint, forceFresh: Bool) throws -> DesktopWindow {
         let now = CFAbsoluteTimeGetCurrent()
         if !forceFresh, let cached = cachedHitWindow {
-            if cached.id != 0, (now - cachedHitAt) < 0.10, cached.frame.contains(point) {
+            if cached.id != 0, (now - cachedHitAt) < 0.25, cached.frame.contains(point) {
                 return cached
             }
-            if cached.id == 0, (now - cachedHitAt) < 0.05,
-               abs(point.x - cachedHitPoint.x) <= 6, abs(point.y - cachedHitPoint.y) <= 6 {
+            if cached.id == 0, (now - cachedHitAt) < 0.12,
+               abs(point.x - cachedHitPoint.x) <= 12, abs(point.y - cachedHitPoint.y) <= 12 {
                 return cached
             }
         }
@@ -248,7 +219,7 @@ final class InputController: @unchecked Sendable {
                                 continue
                             }
                         }
-                        let window = try cachedHitTest(point, forceFresh: true)
+                        let window = try cachedHitTest(point, forceFresh: event.kind == "mouse_down")
                         try sendPointer(event, point, window.pid)
                         pointer = point
                     case "key_down", "key_up":

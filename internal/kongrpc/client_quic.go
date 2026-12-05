@@ -63,6 +63,85 @@ func (c *Client) IrohPathInfo() (irohp2p.ConnInfo, bool) {
 	return info, true
 }
 
+// ClientLinkStats reports transport path, latency, and cumulative wire counters
+// for an active Client connection.
+type ClientLinkStats struct {
+	Transport       string
+	PathKind        string
+	RTTMs           int
+	TxBytes         uint64
+	RxBytes         uint64
+	ConnectedAtMs   int64
+	CurrentMTU      int64
+	SentPackets     uint64
+	LostPackets     uint64
+	BandwidthEstBps uint64
+	Bidirectional   bool
+}
+
+// LinkStats snapshots live transport path metadata, RTT, and cumulative bytes.
+func (c *Client) LinkStats() ClientLinkStats {
+	if c == nil {
+		return ClientLinkStats{}
+	}
+	c.mu.Lock()
+	ic := c.irohConn
+	bidi := c.irohBidirectional
+	resolved := strings.TrimSpace(c.resolvedTransport)
+	ep := c.endpoint
+	ws := c.ws
+	c.mu.Unlock()
+
+	transport := kongproto.TransportForEndpoint(ep)
+	if transport == "" || (resolved != "" && transport != "p2p" && transport != "relay") {
+		if resolved != "" {
+			transport = resolved
+		}
+	}
+	out := ClientLinkStats{
+		Transport:     transport,
+		RTTMs:         c.LatestRTTMs(),
+		ConnectedAtMs: c.connectedAtUnix.Load(),
+		Bidirectional: bidi,
+	}
+	if ic != nil {
+		if st, err := ic.Stats(); err == nil {
+			out.PathKind = strings.TrimSpace(st.PathKind)
+			if st.RTTMs > 0 {
+				out.RTTMs = int(st.RTTMs)
+			}
+			out.CurrentMTU = st.CurrentMTU
+			out.SentPackets = st.SentPackets
+			out.LostPackets = st.LostPackets
+			out.BandwidthEstBps = st.BandwidthEstimate
+			if st.UDPBytesTx > 0 || st.UDPBytesRx > 0 {
+				out.TxBytes = st.UDPBytesTx
+				out.RxBytes = st.UDPBytesRx
+			} else {
+				out.TxBytes = max(st.SentBytes, c.txBytes.Load())
+				out.RxBytes = c.rxBytes.Load()
+			}
+		} else if info, iErr := ic.Info(); iErr == nil {
+			out.PathKind = strings.TrimSpace(info.PathKind)
+			if info.RTTMs > 0 {
+				out.RTTMs = int(info.RTTMs)
+			}
+			out.TxBytes = c.txBytes.Load()
+			out.RxBytes = c.rxBytes.Load()
+		}
+		if out.TxBytes == 0 && out.RxBytes == 0 && ws != nil {
+			out.TxBytes, out.RxBytes = ws.WireBytes()
+		}
+		return out
+	}
+	out.TxBytes = c.txBytes.Load()
+	out.RxBytes = c.rxBytes.Load()
+	if out.TxBytes == 0 && out.RxBytes == 0 && ws != nil {
+		out.TxBytes, out.RxBytes = ws.WireBytes()
+	}
+	return out
+}
+
 func (c *Client) dialP2PEndpoint(ctx context.Context) (net.Conn, error) {
 	c.mu.Lock()
 	ic := c.irohConn

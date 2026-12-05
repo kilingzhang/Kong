@@ -3,6 +3,7 @@ package devices
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -32,6 +33,7 @@ type remoteHostRoutesCtx struct {
 	p             kit.Palette
 	tx            locales.Messages
 	hostRec       kongproto.HostRecord
+	conn          RemoteConnInfo
 	segmentColor  ui.Color
 	activeRowWash ui.Color
 	routeDivider  ui.Color
@@ -310,10 +312,16 @@ func (d *Controller) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostR
 		})
 	}
 
-	routeBadge := kit.TransportBadgeText(tx, route.Transport)
-	if route.Transport == "p2p" && route.IrohPathKind == "relay" {
-		routeBadge = tx.RemoteTransportP2PRelay()
+	irohKind := route.IrohPathKind
+	if irohKind == "" && route.Active {
+		irohKind = rc.conn.IrohPathKind
 	}
+	tsRelay, tsDirect := "", ""
+	if route.Active && strings.EqualFold(route.Transport, "tailscale") {
+		tsRelay = rc.conn.TailscaleRelay
+		tsDirect = rc.conn.TailscaleDirectAddr
+	}
+	routeBadge, isRelay := kit.TransportPathBadge(tx, route.Transport, irohKind, tsRelay, tsDirect, route.Active && rc.conn.Connected)
 	renderRouteBadge := func() {
 		badge := ui.Box(c).Height(20).Padding(0, 7).Radius(5).Center().Shrink(0)
 		if desktop {
@@ -321,8 +329,13 @@ func (d *Controller) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostR
 		}
 		badgeTextColor := p.Text.Alpha(.82)
 		if route.Active {
-			badge.Background(p.SuccessContainer).Border(1, p.Success.Alpha(.24))
-			badgeTextColor = p.SuccessOnContainer
+			if isRelay {
+				badge.Background(p.WarningContainer).Border(1, p.Warning.Alpha(.24))
+				badgeTextColor = p.WarningOnContainer
+			} else {
+				badge.Background(p.SuccessContainer).Border(1, p.Success.Alpha(.24))
+				badgeTextColor = p.SuccessOnContainer
+			}
 		} else {
 			badge.Background(t.Text.Alpha(.055)).Border(1, t.Text.Alpha(.08))
 		}

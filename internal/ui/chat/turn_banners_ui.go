@@ -75,19 +75,31 @@ func (a *Controller) renderAgentTurnOmittedControl(c *ui.Context, args agentTurn
 		label = tx.AgentTurnLoadingEarlierSteps()
 	}
 	key := "chat-turn-omitted-" + sessionID + "-" + turnID
-	ui.Row(c.Key(key)).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Grow(1).Height(1).Shrink(0).Background(tones.CardBorder)
-		btn := ui.ButtonBase(c.Key(key+"-btn")).Height(kit.WorkspaceControlSize(c, 24)).Padding(0, 10).Radius(12).
+	disableMotion := a.Host.AgentMotionDisabled(c)
+	ui.Row(c.Key(key)).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
+		btn := ui.ButtonBase(c.Key(key+"-btn")).Height(kit.WorkspaceControlSize(c, 24)).
+			Padding(0, 10, 0, 8).Radius(12).Gap(5).
 			AlignItems(ui.Center).Justify(ui.Center).Label(label)
-		if btn.Hovered() && !om.Busy {
+		switch {
+		case btn.Pressed() && !om.Busy:
+			btn.Background(p.Pressed)
+		case btn.Hovered() && !om.Busy:
 			btn.Background(p.Hover)
+		default:
+			btn.Background(tones.CardBg.Alpha(0.65))
 		}
+		btn.Border(0.5, tones.CardBorder)
 		btn.Children(func() {
 			color := tones.Secondary
-			if btn.Hovered() && !om.Busy {
+			if (btn.Hovered() || btn.Pressed()) && !om.Busy {
 				color = p.Text
 			}
-			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(color).SingleLine()
+			if om.Busy {
+				kit.RenderPixelOrbitSpinner(c, 11, c.Theme().Dark, p, disableMotion)
+			} else {
+				kit.AgentHistoryUpIcon.DrawView(c, 11, color, 0, false).Shrink(0)
+			}
+			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(color).FontFeatures("tnum").SingleLine()
 		})
 		btn.OnClick(func() {
 			if om.Busy {
@@ -99,7 +111,6 @@ func (a *Controller) renderAgentTurnOmittedControl(c *ui.Context, args agentTurn
 			}
 			a.agentLoadTurnItems(sessionID, turnID)
 		})
-		ui.Box(c).Grow(1).Height(1).Shrink(0).Background(tones.CardBorder)
 	})
 }
 

@@ -1,5 +1,4 @@
 // Package resourcediag provides native process-tree resource attribution and pressure monitoring.
-// Active spec: docs/specs/resource-protection.md
 package resourcediag
 
 import "errors"

@@ -34,10 +34,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func resolveMarkdownImageCandidates(rawURL, baseDir string) []string {
-	return resolveMarkdownImageCandidatesForFS(rawURL, baseDir, false)
-}
-
 // makeM2TestWAV creates a valid 16kHz PCM16 mono RIFF/WAVE payload with a non-zero 440Hz sine wave.
 func makeM2TestWAV(durationMs int) []byte {
 	if durationMs <= 0 {
@@ -80,61 +76,6 @@ func makeM2TestWAV(durationMs int) []byte {
 	return buf
 }
 
-// codexToolStepIcon picks the semantic step icon and calm tone shown beside the
-// disclosure chevron in the trace rail.
-func agentToolStepIcon(item *chat.AgentRenderItem, p kit.Palette, tones agentTones, active, running, failed, declined bool) (kit.IconRef, ui.Color) {
-	var ic kit.IconRef
-	switch item.Kind {
-	case "command":
-		ic = kit.AgentTerminalIcon
-		for _, act := range item.Actions {
-			switch act.Kind {
-			case "read":
-				ic = kit.ToolFileIcon(kit.FirstNonEmptyString(act.Path, act.Name))
-			case "list_files":
-				ic = agentFolderIcon
-			case "search":
-				ic = agentSearchIcon
-			default:
-				continue
-			}
-			break
-		}
-	case "file_change":
-		ic = kit.DiffIcon
-	case "mcp_tool":
-		ic = kit.AgentMcpIcon
-	case "web_search":
-		ic = kit.GlobeIcon
-	case "image_view":
-		ic = agentVisionIcon
-	case "plan":
-		ic = kit.AgentPlanIcon
-	case "collab":
-		ic = kit.AgentCollabIcon
-	case "compaction":
-		ic = kit.AgentCompactIcon
-	default:
-		if ic2, col2, ok := agentBatch1StepIcon(item, p, tones, active, running, failed, declined); ok {
-			return ic2, col2
-		}
-		ic = kit.FileDocIcon
-	}
-
-	col := tones.Tertiary
-	switch {
-	case running:
-		col = p.Accent
-	case failed:
-		col = p.Danger
-	case declined:
-		col = p.Warning
-	case active:
-		col = tones.Secondary
-	}
-	return ic, col
-}
-
 func writeRender(t *testing.T, dir, name string, tt interface{ Image() *image.RGBA }) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -148,16 +89,6 @@ func writeRender(t *testing.T, dir, name string, tt interface{ Image() *image.RG
 	if err := png.Encode(f, tt.Image()); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func clickAccessLabel(t *testing.T, tt *testpreview.Tester, role ui.Role, label string) {
-	t.Helper()
-	info, ok := tt.AccessByRole(role, label)
-	if !ok {
-		t.Fatalf("missing %d %q (texts=%v)", role, label, tt.Texts())
-	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
-	tt.Frame()
 }
 
 func hasTextFragment(tt *testpreview.Tester, sub string) bool {
@@ -299,14 +230,6 @@ func setupFilePreviewFixtures(t *testing.T, repoDir string) (serviceGoPath, read
 		t.Fatal(err)
 	}
 	return serviceGoPath, readmePath, imagePath, binPath
-}
-
-func assertDotColor(t *testing.T, tt *testpreview.Tester, bounds ui.Rect, want ui.Color) {
-	t.Helper()
-	got := tt.Image().RGBAAt(int(bounds.X+bounds.W/2), int(bounds.Y+bounds.H/2))
-	if got != (color.RGBA{R: want.R, G: want.G, B: want.B, A: 255}) {
-		t.Fatalf("status dot color = %+v, want %+v", got, want)
-	}
 }
 
 func saveSnapshot(t *testing.T, tt *testpreview.Tester, name string) {
@@ -737,10 +660,6 @@ func (d *richTestVideoDecoder) Rewind() error {
 }
 
 func (d *richTestVideoDecoder) Duration() time.Duration { return 12 * time.Second }
-
-func (a *app) resetAllSettings(now time.Time) {
-	a.settingsCtrl().ResetAllSettingsForTarget(localServerID, now)
-}
 
 func (a *app) orchestratorGlobalSlotModels(tx locales.Messages) (plannerName, executorName string) {
 	plannerName = tx.SchedProfilesSlotPlanner()

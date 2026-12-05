@@ -10,6 +10,8 @@ import (
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
 	mobileclient "kong/internal/client/mobile"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	approvalsui "kong/internal/ui/chat/approvals"
 	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/chat/gitpanel"
@@ -22,8 +24,6 @@ import (
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/chat/wireinspector"
 	worktreeui "kong/internal/ui/chat/worktree"
-	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -214,6 +214,8 @@ type SettingsHost interface {
 	RefreshClaudeStatusAsync()
 	RefreshClaudeStatusForServerAsync(serverID string, force bool)
 	RunClaudeRPCForServer(serverID, method string, payload any, timeout time.Duration)
+
+	RunCodexAuthRPCForServer(serverID, method string, payload any, timeout time.Duration)
 
 	AntigravitySlashCommandsForServer(serverID string) []string
 	AntigravitySendBlockReason(tx locales.Messages, serverID, engine, modelID string) string

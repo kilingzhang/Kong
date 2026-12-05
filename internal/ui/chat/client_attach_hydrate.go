@@ -754,6 +754,8 @@ func (a *Controller) resetSessionPaneRenderCaches(sessionID string) {
 		pv.MdLayout.traceMdOptsKeyDark = AgentMdOptsKey{}
 		pv.MdLayout.cardMdOptsKeyLight = AgentMdOptsKey{}
 		pv.MdLayout.cardMdOptsKeyDark = AgentMdOptsKey{}
+		pv.MdLayout.userMdOptsKeyLight = AgentMdOptsKey{}
+		pv.MdLayout.userMdOptsKeyDark = AgentMdOptsKey{}
 		pv.ScrollAnchor.LastMaxY = 0
 	}
 }

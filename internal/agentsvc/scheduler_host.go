@@ -366,7 +366,7 @@ func (s *Service) SessionDiffAndCommands(sessionID string) (unifiedDiff string, 
 				continue
 			}
 			it := entry.item
-			if it.Kind == "commandExecution" && strings.TrimSpace(it.Command) != "" && len(recent) < maxRecentCommandsPerSession {
+			if (it.Kind == "commandExecution" || it.Kind == "command") && strings.TrimSpace(it.Command) != "" && len(recent) < maxRecentCommandsPerSession {
 				code := 0
 				if it.ExitCode != nil {
 					code = int(*it.ExitCode)

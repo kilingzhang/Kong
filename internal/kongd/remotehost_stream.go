@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const remoteHostStreamQueueFrames = 6
+const remoteHostStreamQueueFrames = 24
 const remoteHostStreamQueueBytes = 16 << 20
 
 func remoteHostClipboardImageDigest(raw []byte) string {
@@ -61,6 +61,8 @@ type remoteHostViewer struct {
 	lastCaptureUs   int64
 	lastEncodeUs    int64
 	fastMove        viewerFastMoveQueue
+	controlWork     viewerControlWork
+	diag            viewerDiagState
 }
 
 type viewerFastMoveQueue struct {
@@ -80,6 +82,7 @@ func newRemoteHostViewer(mgr *RemoteHostManager, sessionID string, subj remoteHo
 		audioQ:        make(chan kongproto.RemoteHostFrame, 16),
 		closed:        make(chan struct{}),
 		lastClipCount: -1,
+		controlWork:   newViewerControlWork(),
 	}
 }
 
@@ -146,7 +149,24 @@ func (v *remoteHostViewer) SendFrame(frame kongproto.RemoteHostFrame) {
 	if frame.Keyframe {
 		v.waitIDR = false
 	}
-	needKeyframe := false
+	var (
+		needKeyframe bool
+		emitDrop     bool
+		dropTotal    uint64
+		dropQLen     int
+		dropQBytes   int64
+		dropWaitIDR  bool
+	)
+	noteDrop := func() {
+		logIt, total := v.noteQueueDropLocked(time.Now())
+		if logIt {
+			emitDrop = true
+			dropTotal = total
+			dropQLen = len(v.q)
+			dropQBytes = v.qBytes
+			dropWaitIDR = v.waitIDR
+		}
+	}
 	for {
 		if len(v.q) < cap(v.q) && v.qBytes+int64(len(frame.Data)) <= remoteHostStreamQueueBytes {
 			break
@@ -158,12 +178,17 @@ func (v *remoteHostViewer) SendFrame(frame kongproto.RemoteHostFrame) {
 				v.waitIDR = true
 				needKeyframe = true
 			}
+			noteDrop()
 		default:
 			if frame.Codec.IsVideo() && !frame.Keyframe {
 				v.waitIDR = true
 				needKeyframe = true
+				noteDrop()
 				v.mu.Unlock()
-				v.requestKeyframe()
+				v.requestKeyframe("qdrop")
+				if emitDrop {
+					v.emitQueueDrop(dropQLen, dropQBytes, dropWaitIDR, dropTotal)
+				}
 				return
 			}
 			goto enqueueCheck
@@ -176,7 +201,10 @@ enqueueCheck:
 	if v.waitIDR && frame.Codec.IsVideo() && !frame.Keyframe {
 		v.mu.Unlock()
 		if needKeyframe {
-			v.requestKeyframe()
+			v.requestKeyframe("qdrop")
+		}
+		if emitDrop {
+			v.emitQueueDrop(dropQLen, dropQBytes, dropWaitIDR, dropTotal)
 		}
 		return
 	}
@@ -188,21 +216,43 @@ enqueueCheck:
 			v.waitIDR = true
 			needKeyframe = true
 		}
+		noteDrop()
 	}
 	v.mu.Unlock()
+	if emitDrop {
+		v.emitQueueDrop(dropQLen, dropQBytes, dropWaitIDR, dropTotal)
+	}
 	if needKeyframe {
-		v.requestKeyframe()
+		v.requestKeyframe("qdrop")
 	}
 }
 
-func (v *remoteHostViewer) requestKeyframe() {
+func (v *remoteHostViewer) requestKeyframe(source string) {
+	v.mu.Lock()
+	rtpSender := v.rtp
+	v.mu.Unlock()
+
+	throttle := 300 * time.Millisecond
+	if rtpSender != nil {
+		if rttMs := rtpSender.LastRTTMs(); rttMs > 0 {
+			rttDur := time.Duration(rttMs) * time.Millisecond
+			if rttDur > throttle {
+				throttle = rttDur
+			}
+			if throttle > 900*time.Millisecond {
+				throttle = 900 * time.Millisecond
+			}
+		}
+	}
+
 	v.mu.Lock()
 	now := time.Now()
-	if now.Sub(v.lastKeyframeReq) < 300*time.Millisecond {
+	if !v.lastKeyframeReq.IsZero() && now.Sub(v.lastKeyframeReq) < throttle {
 		v.mu.Unlock()
 		return
 	}
 	v.lastKeyframeReq = now
+	v.noteKeyframeReqLocked(source)
 	v.mu.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -237,6 +287,7 @@ func (v *remoteHostViewer) SendControlReleased(leaseID, reason string) {
 // Close stops the viewer. Safe to call from any goroutine.
 func (v *remoteHostViewer) Close(reason string) {
 	v.once.Do(func() {
+		v.logStreamDetached(reason)
 		close(v.closed)
 		if v.rtp != nil {
 			v.rtp.Close()
@@ -255,6 +306,7 @@ func (v *remoteHostViewer) Close(reason string) {
 // locks or on unbuffered pipes.
 func (v *remoteHostViewer) closeAfterError() {
 	v.once.Do(func() {
+		v.logStreamDetached("error")
 		close(v.closed)
 		if v.rtp != nil {
 			v.rtp.Close()
@@ -290,6 +342,11 @@ func (v *remoteHostViewer) writeLoop(cfg remotertp.RemoteHostStreamConfigMessage
 		v.qBytes -= int64(len(frame.Data))
 		v.frameID++
 		frameID := v.frameID
+		v.diag.framesSent++
+		v.diag.bytesSent += uint64(len(frame.Data))
+		if frame.Keyframe {
+			v.diag.keyframesSent++
+		}
 		v.mu.Unlock()
 		if nextCfg, ok := remoteHostNextStreamConfig(lastCfg, v.sessionID, frame); ok {
 			cfgRaw, _ := json.Marshal(nextCfg)
@@ -408,11 +465,15 @@ func (v *remoteHostViewer) metaLoop() {
 	}
 	clipTick := time.NewTicker(900 * time.Millisecond)
 	defer clipTick.Stop()
+	summaryTick := time.NewTicker(10 * time.Second)
+	defer summaryTick.Stop()
 
 	for {
 		select {
 		case <-v.closed:
 			return
+		case <-summaryTick.C:
+			v.logStreamSummary()
 		case <-cursorCh:
 			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 			cur, err := v.mgr.CursorState(ctx, v.sessionID)
@@ -544,6 +605,7 @@ func (m *RemoteHostManager) session(sessionID string) *remoteHostSession {
 
 func (v *remoteHostViewer) readLoop() {
 	defer v.Close("read_end")
+	v.startControlLoops()
 	for {
 		op, payload, err := v.ws.ReadMessage()
 		if err != nil {
@@ -583,128 +645,37 @@ func (v *remoteHostViewer) readLoop() {
 			if msg.SessionID != v.sessionID {
 				continue
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = v.mgr.SetViewerPreferenceLimits(ctx, v.sessionID, msg.MaxFPS, msg.MaxBitrateBps, msg.Scale)
-			cancel()
+			v.enqueueLimits(msg.MaxFPS, msg.MaxBitrateBps, msg.Scale)
 		case "stream.request_keyframe":
 			if msg.SessionID != v.sessionID {
 				continue
 			}
-			v.requestKeyframe()
+			v.requestKeyframe("ws")
 		case "clipboard.set":
 			if msg.SessionID != v.sessionID {
 				continue
 			}
-			if msg.ImagePNGB64 != "" {
-				if rawImg, dErr := base64.StdEncoding.DecodeString(msg.ImagePNGB64); dErr == nil && len(rawImg) > 0 {
-					imgDigest := remoteHostClipboardImageDigest(rawImg)
-					v.mu.Lock()
-					v.lastClipImgHash = imgDigest
-					v.mu.Unlock()
-					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-					err := v.mgr.SetClipboardImage(ctx, v.subject, v.sessionID, msg.LeaseID, rawImg)
-					cancel()
-					if err != nil {
-						if apiErr, ok := err.(*kongproto.APIError); ok && apiErr.Code == kongproto.ErrCodeControlLeaseRequired {
-							v.SendControlReleased(msg.LeaseID, "expired")
-						}
-					}
-				}
-				continue
-			}
-			v.mu.Lock()
-			v.lastClipPushed = msg.Text
-			v.mu.Unlock()
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			err := v.mgr.SetClipboard(ctx, v.subject, v.sessionID, msg.LeaseID, msg.Text)
-			cancel()
-			if err != nil {
-				if apiErr, ok := err.(*kongproto.APIError); ok {
-					if apiErr.Code == kongproto.ErrCodeControlLeaseRequired {
-						v.SendControlReleased(msg.LeaseID, "expired")
-					} else if remoteHostInputErrorIsFatal(apiErr.Code) {
-						v.SendError(apiErr)
-					}
-				}
-			}
+			v.enqueueWork(remoteHostViewerWorkItem{
+				kind:        "clipboard.set",
+				leaseID:     msg.LeaseID,
+				text:        msg.Text,
+				imagePNGB64: msg.ImagePNGB64,
+			})
 		case "clipboard.get":
 			if msg.SessionID != v.sessionID {
 				continue
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			snap, err := v.mgr.GetClipboard(ctx, v.subject, v.sessionID, -1)
-			cancel()
-			if err == nil && (snap.Text != "" || len(snap.ImagePNG) > 0) {
-				outPayload := map[string]string{
-					"type": "clipboard.update", "session_id": v.sessionID,
-				}
-				v.mu.Lock()
-				v.lastClipCount = snap.ChangeCount
-				if snap.Text != "" {
-					v.lastClipPushed = snap.Text
-					outPayload["text"] = snap.Text
-				}
-				if len(snap.ImagePNG) > 0 && len(snap.ImagePNG) <= 700*1024 {
-					v.lastClipImgHash = remoteHostClipboardImageDigest(snap.ImagePNG)
-					outPayload["image_png_b64"] = base64.StdEncoding.EncodeToString(snap.ImagePNG)
-				}
-				v.mu.Unlock()
-				out, _ := json.Marshal(outPayload)
-				_ = v.writeText(out)
-			}
+			v.triggerClipboardGet()
 		case "input":
 			if msg.SessionID != v.sessionID {
 				continue
 			}
-			// Causal pointer ordering: when a reliable WS batch carries pointer
-			// coordinates (msg.Seq > 0), advance fastMoveSeq so any older in-flight
-			// QUIC datagram move (seq <= wsSeq) is rejected without ever holding off
-			// newer post-click drag datagrams or concurrent scroll/key movements.
-			if msg.Seq > 0 {
-				wsSeq := uint32(msg.Seq)
-				v.fastMove.fastMoveMu.Lock()
-				if !v.fastMove.hasFastSeq || int32(wsSeq-v.fastMove.fastMoveSeq) > 0 {
-					v.fastMove.fastMoveSeq = wsSeq
-					v.fastMove.hasFastSeq = true
-				}
-				fch := v.fastMove.fastMoveCh
-				v.fastMove.fastMoveMu.Unlock()
-				if fch != nil {
-					select {
-					case item := <-fch:
-						if int32(item.seq-wsSeq) > 0 {
-							select {
-							case fch <- item:
-							default:
-							}
-						}
-					default:
-					}
-				}
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			err := v.mgr.SendInput(ctx, v.subject, v.sessionID, msg.LeaseID, msg.Events)
-			cancel()
-			if err != nil {
-				v.mu.Lock()
-				shouldLog := time.Since(v.lastInputErrLog) >= time.Second
-				if shouldLog {
-					v.lastInputErrLog = time.Now()
-				}
-				v.mu.Unlock()
-				if apiErr, ok := err.(*kongproto.APIError); ok {
-					if shouldLog && v.mgr.logger != nil {
-						v.mgr.logger.Printf("input rejected: session=%s code=%s message=%s", v.sessionID, apiErr.Code, apiErr.Message)
-					}
-					if apiErr.Code == kongproto.ErrCodeControlLeaseRequired {
-						v.SendControlReleased(msg.LeaseID, "expired")
-					} else if remoteHostInputErrorIsFatal(apiErr.Code) {
-						v.SendError(apiErr)
-					}
-				} else if shouldLog && v.mgr.logger != nil {
-					v.mgr.logger.Printf("input rejected: session=%s err=%v", v.sessionID, err)
-				}
-			}
+			v.advanceFastMoveSeq(msg.Seq)
+			v.enqueueWork(remoteHostViewerWorkItem{
+				kind:    "input",
+				leaseID: msg.LeaseID,
+				events:  msg.Events,
+			})
 		}
 	}
 }
@@ -769,14 +740,16 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg, _ := mgr.EncoderConfig(sessionID)
+	initialRelay := false
+	initialRTTMs := int64(0)
+	initialBitrate := 0
 	if wantIrohRTP && kongproto.RemoteHostCodec(cfg.Codec).IsVideo() {
 		if hub := meshconn.IrohDatagramHubFromContext(r.Context()); hub != nil {
 			if maxPayload := hub.MaxPayloadSize(); maxPayload >= remotertp.RemoteHostRTPMinDatagramMTU {
-				isRelay := false
-				initialBitrate := 0
 				if pi, ok := hub.PathInfo(); ok {
-					isRelay = pi.PathKind == "relay"
-					if !isRelay && pi.RTTMs >= 60 {
+					initialRelay = pi.PathKind == "relay"
+					initialRTTMs = pi.RTTMs
+					if !initialRelay && pi.RTTMs >= 60 {
 						initialBitrate = 8_000_000
 					}
 				}
@@ -796,9 +769,11 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 							if stale {
 								continue
 							}
+							inStart := time.Now()
 							ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 							_ = mgr.SendInputFastMouseMove(ctx, subj, sessionID, item.ev)
 							cancel()
+							viewer.logSlowInput(time.Since(inStart), 1, "mouse_move")
 						}
 					}
 				}()
@@ -809,10 +784,11 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 					SessionTag:     clientSessionTag,
 					MaxPayload:     maxPayload,
 					InitialBitrate: initialBitrate,
-					IsRelay:        isRelay,
-					OnPLI:          viewer.requestKeyframe,
+					IsRelay:        initialRelay,
+					OnPLI:          func() { viewer.requestKeyframe("pli") },
 					OnAdapt: func(dec remotertp.StreamProtectionDecision) {
 						viewer.setLastDecision(dec)
+						viewer.logAdaptDecision(dec)
 						ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 						defer cancel()
 						_ = mgr.SetStreamLimits(ctx, sessionID, dec)
@@ -843,6 +819,11 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 				})
 				if rErr == nil {
 					viewer.rtp = rtpSender
+					if initialBitrate > 0 {
+						viewer.setLastDecision(remotertp.StreamProtectionDecision{
+							VideoBitrateBps: initialBitrate,
+						})
+					}
 					cfg.Transport = "iroh_rtp"
 					cfg.SessionTag = rtpSender.SessionTag()
 					cfg.SSRC = rtpSender.SSRC()
@@ -852,6 +833,7 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	viewer.logStreamAttached(cfg, initialRelay, initialRTTMs, initialBitrate)
 	go viewer.readLoop()
 	viewer.writeLoop(cfg)
 	mgr.DetachViewer(viewer)
@@ -864,6 +846,16 @@ func (v *remoteHostViewer) setLastDecision(dec remotertp.StreamProtectionDecisio
 	v.mu.Lock()
 	v.lastDec = dec
 	v.mu.Unlock()
+}
+
+func (v *remoteHostViewer) lastDecisionBitrate() int {
+	if v == nil {
+		return 0
+	}
+	v.mu.Lock()
+	bps := v.lastDec.VideoBitrateBps
+	v.mu.Unlock()
+	return bps
 }
 
 func (v *remoteHostViewer) telemetrySnapshot() kongproto.RemoteHostStreamTelemetry {

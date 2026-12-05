@@ -276,8 +276,8 @@ func (f *fakeHost) CardColors(*ui.Theme, kit.Palette, kit.PreviewTones) kit.Prev
 func (f *fakeHost) AgentSurfaces(*ui.Theme, kit.Palette) kit.AgentSurfaceSpec {
 	return kit.AgentSurfaceSpec{}
 }
-func (f *fakeHost) InactivePaneSurface(*ui.Theme, kit.Palette) (ui.Color, bool) {
-	return ui.Transparent, false
+func (f *fakeHost) InactivePaneSurface(*ui.Theme, kit.Palette) ui.Color {
+	return ui.Transparent
 }
 func (f *fakeHost) UIFontFamily() string       { return f.uiFont }
 func (f *fakeHost) MonoFontFamily() string     { return f.monoFont }

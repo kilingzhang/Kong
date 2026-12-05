@@ -301,12 +301,16 @@ type paneMarkdownLayoutCache struct {
 	traceMdOptsDark       *markdown.Options
 	cardMdOptsLight       *markdown.Options
 	cardMdOptsDark        *markdown.Options
+	userMdOptsLight       *markdown.Options
+	userMdOptsDark        *markdown.Options
 	mdOptsKeyLight        AgentMdOptsKey
 	mdOptsKeyDark         AgentMdOptsKey
 	traceMdOptsKeyLight   AgentMdOptsKey
 	traceMdOptsKeyDark    AgentMdOptsKey
 	cardMdOptsKeyLight    AgentMdOptsKey
 	cardMdOptsKeyDark     AgentMdOptsKey
+	userMdOptsKeyLight    AgentMdOptsKey
+	userMdOptsKeyDark     AgentMdOptsKey
 	mdFrameServices       ui.Services
 	mdFrameTx             locales.Messages
 	codeLinkCacheRoot     string
@@ -358,4 +362,19 @@ type paneCitationState struct {
 	ComposerCitationRects     []ui.Rect
 	draftRestoredKey          string
 	LastSyncedDraft           agentchat.DraftSnapshot
+}
+
+type paneComposerChipState struct {
+	Rects []ui.Rect
+}
+
+// paneComposerTypingState remembers the draft and caret the composer built
+// last, so a marker typed at a line start can take the space Markdown wants.
+type paneComposerTypingState struct {
+	draft    string
+	caret    int
+	seen     bool
+	fixDraft string
+	fixCaret int
+	fixSet   bool
 }

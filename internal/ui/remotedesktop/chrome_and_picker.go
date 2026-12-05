@@ -124,7 +124,16 @@ func (r *Controller) remoteDesktopTelemetrySummary(tx locales.Messages) string {
 }
 
 func (r *Controller) remoteDesktopTransportKind() string {
-	st := r.remoteDesktopState()
+	return r.remoteDesktopTransportKindFor(r.remoteDesktopState())
+}
+
+func (r *Controller) remoteDesktopTransportKindFor(st *remoteDesktopState) string {
+	if st == nil {
+		return "wss"
+	}
+	if st.isAppleShare() {
+		return "appleshare"
+	}
 	if st.decoder.transportName == "iroh_rtp" {
 		pathKind := st.decoder.irohPathKind
 		if pathKind == "" && st.client != nil {
@@ -155,7 +164,13 @@ func (r *Controller) remoteDesktopTransportKind() string {
 }
 
 func (r *Controller) remoteDesktopRouteSummary(tx locales.Messages) string {
+	st := r.remoteDesktopState()
 	switch r.remoteDesktopTransportKind() {
+	case "appleshare":
+		if st.apple != nil && st.apple.hpStatus.Active {
+			return tx.RemoteDesktopRouteAppleShareHP()
+		}
+		return tx.RemoteDesktopRouteAppleShare()
 	case "quic_p2p":
 		return tx.RemoteDesktopRouteDirect()
 	case "quic_relay":
@@ -166,7 +181,13 @@ func (r *Controller) remoteDesktopRouteSummary(tx locales.Messages) string {
 }
 
 func (r *Controller) remoteDesktopHUDTransportLabel() string {
+	st := r.remoteDesktopState()
 	switch r.remoteDesktopTransportKind() {
+	case "appleshare":
+		if st.apple != nil && st.apple.hpStatus.Active {
+			return "Apple HP"
+		}
+		return "Apple RFB"
 	case "quic_p2p":
 		return "QUIC P2P"
 	case "quic_relay":
@@ -185,15 +206,45 @@ func (r *Controller) remoteDesktopRetryConnectSession(st *remoteDesktopState) {
 		return
 	}
 	rec := r.remoteHostRecord(st.recordID)
+	pref := st.applePreferredMode()
+	if (st.apple == nil || st.apple.preferredMode == "") && rec.RemoteDesktopMode != "" {
+		pref = kongproto.NormalizeRemoteDesktopMode(rec.RemoteDesktopMode)
+	}
 	oldClient := st.client
 	oldSession := st.sessionID
 	oldLease := st.leaseID
+	releaseOld := func() {
+		if oldClient == nil {
+			return
+		}
+		cCtx, cCancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+		if oldLease != "" && oldSession != "" {
+			_, _ = oldClient.Call(cCtx, "remotehost.control.release", map[string]any{
+				"session_id": oldSession, "lease_id": oldLease,
+			}, nil)
+		}
+		if oldSession != "" {
+			_, _ = oldClient.Call(cCtx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
+		}
+		cCancel()
+		oldClient.Close(context.Background())
+	}
 	st.client = nil
 	st.softKB.pausedAt = time.Time{}
 	st.softKB.pausedForBackground = false
 	st.teardownLocal()
 	st.gen = r.allocateGen()
 	gen := st.gen
+	if pref == kongproto.RemoteDesktopModeAppleShare {
+		if oldClient != nil {
+			go releaseOld()
+		}
+		as := st.ensureApple()
+		as.preferredMode = kongproto.RemoteDesktopModeAppleShare
+		as.mode = kongproto.RemoteDesktopModeAppleShare
+		r.startAppleShareConnect(st, true)
+		return
+	}
 	st.phase = remoteDesktopConnecting
 	st.detail = ""
 	st.errText = ""
@@ -223,20 +274,15 @@ func (r *Controller) remoteDesktopRetryConnectSession(st *remoteDesktopState) {
 		r.syncRemoteDesktopNativeInteraction()
 	}
 	r.host.InvalidateAllWindows()
-	go func() {
+	if pref == kongproto.RemoteDesktopModeAuto {
 		if oldClient != nil {
-			cCtx, cCancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
-			if oldLease != "" && oldSession != "" {
-				_, _ = oldClient.Call(cCtx, "remotehost.control.release", map[string]any{
-					"session_id": oldSession, "lease_id": oldLease,
-				}, nil)
-			}
-			if oldSession != "" {
-				_, _ = oldClient.Call(cCtx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
-			}
-			cCancel()
-			oldClient.Close(context.Background())
+			go releaseOld()
 		}
+		r.startRemoteDesktopAutoConnect(st, rec)
+		return
+	}
+	go func() {
+		releaseOld()
 		r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir, clientLabel)
 	}()
 }

@@ -601,6 +601,22 @@ func (p *p2pListenerService) PromoteInboundPeer(ctx context.Context) (remoteID s
 	return entry.remoteID, false
 }
 
+// PeerLinkSnapshot returns live Iroh QUIC connection metrics for remoteID when
+// present in this listener's bidirectional pool.
+func (p *p2pListenerService) PeerLinkSnapshot(remoteID string) (irohp2p.ConnStats, bool, time.Time, bool) {
+	if p == nil {
+		return irohp2p.ConnStats{}, false, time.Time{}, false
+	}
+	p.mu.Lock()
+	pool := p.irohPool
+	closed := p.closed
+	p.mu.Unlock()
+	if closed || pool == nil {
+		return irohp2p.ConnStats{}, false, time.Time{}, false
+	}
+	return pool.PeerLinkSnapshot(remoteID)
+}
+
 func (p *p2pListenerService) stopLocked() {
 	if p.irohPool != nil {
 		p.irohPool.CloseAll()

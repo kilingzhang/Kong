@@ -364,50 +364,47 @@ func TestCollapsedPaneRetainsSymmetricOuterInsets(t *testing.T) {
 		180 * time.Millisecond,
 		260 * time.Millisecond,
 	}
-	for _, layout := range []int{1, 2} {
-		for _, mode := range []kit.MotionMode{kit.MotionSnappy, kit.MotionNatural, kit.MotionOff} {
-			a := newApp()
-			a.prefs.Interface.Language = "en"
-			a.prefs.Interface.Layout = layout
-			a.motion = int(mode)
-			tt := newTester(t, a)
-			gap := kit.Metrics(false).PaneGap
-			check := func(settled bool) {
-				t.Helper()
-				r, ok := tt.Find("Content Pane")
-				if !ok {
-					t.Fatal("missing content pane")
-				}
-				left, right := r.X, float32(1100)-r.X-r.W
-				if left < gap-.1 || right < gap-.1 {
-					t.Fatalf("layout=%d mode=%d clipped edge: left=%v right=%v", layout, mode, left, right)
-				}
-				if settled && (left > gap+.1 || right > gap+.1) {
-					t.Fatalf("layout=%d mode=%d asymmetric collapsed insets: left=%v right=%v", layout, mode, left, right)
-				}
+	for _, mode := range []kit.MotionMode{kit.MotionSnappy, kit.MotionNatural, kit.MotionOff} {
+		a := newApp()
+		a.prefs.Interface.Language = "en"
+		a.motion = int(mode)
+		tt := newTester(t, a)
+		gap := kit.Metrics(false).PaneGap
+		check := func(settled bool) {
+			t.Helper()
+			r, ok := tt.Find("Content Pane")
+			if !ok {
+				t.Fatal("missing content pane")
 			}
-			click(t, tt, "Hide Sidebar")
-			if mode == kit.MotionOff {
-				check(true)
-			} else {
-				for _, d := range checkpoints {
-					tt.Advance(d)
-					check(false)
-				}
-				tt.Advance(300 * time.Millisecond)
-				check(true)
+			left, right := r.X, float32(1100)-r.X-r.W
+			if left < gap-.1 || right < gap-.1 {
+				t.Fatalf("mode=%d clipped edge: left=%v right=%v", mode, left, right)
 			}
-			click(t, tt, "Show Sidebar")
-			if mode == kit.MotionOff {
-				check(false)
-			} else {
-				for _, d := range checkpoints {
-					tt.Advance(d)
-					check(false)
-				}
-				tt.Advance(300 * time.Millisecond)
+			if settled && (left > gap+.1 || right > gap+.1) {
+				t.Fatalf("mode=%d asymmetric collapsed insets: left=%v right=%v", mode, left, right)
+			}
+		}
+		click(t, tt, "Hide Sidebar")
+		if mode == kit.MotionOff {
+			check(true)
+		} else {
+			for _, d := range checkpoints {
+				tt.Advance(d)
 				check(false)
 			}
+			tt.Advance(300 * time.Millisecond)
+			check(true)
+		}
+		click(t, tt, "Show Sidebar")
+		if mode == kit.MotionOff {
+			check(false)
+		} else {
+			for _, d := range checkpoints {
+				tt.Advance(d)
+				check(false)
+			}
+			tt.Advance(300 * time.Millisecond)
+			check(false)
 		}
 	}
 }
@@ -715,52 +712,6 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 		click(t, tt, m.HideSidebar())
 		if tg, ok := tt.Find(m.ShowSidebar()); !ok || tg.X != 84 {
 			t.Fatalf("ReduceMotion did not jump immediately to X=84: %+v", tg)
-		}
-	})
-
-	t.Run("above-and-right-layouts", func(t *testing.T) {
-		a := setupApp(t)
-		a.motion = int(kit.MotionOff)
-		tt := newTester(t, a)
-		tt.SetSize(960, 520)
-		m := a.msg()
-
-		for _, layout := range []int{0, 2} {
-			a.collapsed = false
-			a.prefs.Interface.Layout = layout
-			tt.Frame()
-
-			for _, collapsed := range []bool{false, true} {
-				if collapsed {
-					click(t, tt, m.HideSidebar())
-				}
-				label := m.HideSidebar()
-				if collapsed {
-					label = m.ShowSidebar()
-				}
-				toggle, ok := tt.Find(label)
-				if !ok || toggle.X != 84 || math.Abs(float64((toggle.Y+toggle.H/2)-18)) > 0.1 {
-					t.Fatalf("layout=%d collapsed=%v unexpected toggle: %+v", layout, collapsed, toggle)
-				}
-				ko, ok := tt.Find("KO")
-				if !ok {
-					t.Fatalf("layout=%d collapsed=%v missing KO badge", layout, collapsed)
-				}
-				if layout == 2 {
-					if _, hasBack := tt.Find(m.NavBack()); hasBack {
-						t.Fatalf("layout=2 collapsed=%v unexpected NavBack button", collapsed)
-					}
-					if _, hasFwd := tt.Find(m.NavForward()); hasFwd {
-						t.Fatalf("layout=2 collapsed=%v unexpected NavForward button", collapsed)
-					}
-					if ko.X-(toggle.X+toggle.W) < 14 {
-						t.Fatalf("layout=2 collapsed=%v pane header overlapped toggle: koX=%.1f toggleRight=%.1f", collapsed, ko.X, toggle.X+toggle.W)
-					}
-				}
-				if layout == 0 && ko.Y < toggle.Y+toggle.H {
-					t.Fatalf("layout=0 collapsed=%v pane header overlapped top bar toggle: koY=%.1f toggleBottom=%.1f", collapsed, ko.Y, toggle.Y+toggle.H)
-				}
-			}
 		}
 	})
 }

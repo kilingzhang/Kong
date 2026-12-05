@@ -59,24 +59,29 @@ final class FrameTelemetry: @unchecked Sendable {
 
             advanceBucketsLocked(now: now)
             if lastFrameAt > 0 {
-                let wallGapMs = (now - lastFrameAt) * 1000.0
-                // Compare arrival gap against source capture PTS delta so
-                // ScreenCaptureKit static-desktop pauses are never falsely
-                // counted as network/decode stutters.
-                var expectedMs = shownFPS > 10 ? (1000.0 / max(shownFPS, 24.0)) : 33.3
-                if hasLastPTS && ptsMicros > lastPTSMicros {
-                    let ptsGapMs = Double(ptsMicros - lastPTSMicros) / 1000.0
-                    if ptsGapMs > 0 && ptsGapMs < 5000.0 {
-                        expectedMs = max(expectedMs, ptsGapMs)
+                if hasLastPTS && ptsMicros > 0 && ptsMicros <= lastPTSMicros {
+                    // Non-monotonic PTS (stream switch or 32-bit RTP timestamp wrap):
+                    // realign gap baseline instead of counting a false stutter.
+                } else {
+                    let wallGapMs = (now - lastFrameAt) * 1000.0
+                    // Compare arrival gap against source capture PTS delta so
+                    // ScreenCaptureKit static-desktop pauses are never falsely
+                    // counted as network/decode stutters.
+                    var expectedMs = shownFPS > 10 ? (1000.0 / max(shownFPS, 24.0)) : 33.3
+                    if hasLastPTS && ptsMicros > lastPTSMicros {
+                        let ptsGapMs = Double(ptsMicros - lastPTSMicros) / 1000.0
+                        if ptsGapMs > 0 && ptsGapMs < 5000.0 {
+                            expectedMs = max(expectedMs, ptsGapMs)
+                        }
                     }
-                }
-                if wallGapMs < 2000.0 {
-                    let lateness = max(0, wallGapMs - expectedMs)
-                    if lateness >= Self.stutterThresholdMs {
-                        stutters += 1
+                    if wallGapMs < 2000.0 {
+                        let lateness = max(0, wallGapMs - expectedMs)
+                        if lateness >= Self.stutterThresholdMs {
+                            stutters += 1
+                        }
+                        let idx = buckets.count - 1
+                        buckets[idx] = min(Self.maxTimelineMs, max(buckets[idx], lateness))
                     }
-                    let idx = buckets.count - 1
-                    buckets[idx] = min(Self.maxTimelineMs, max(buckets[idx], lateness))
                 }
             }
             lastFrameAt = now
@@ -114,6 +119,14 @@ final class FrameTelemetry: @unchecked Sendable {
 
     func currentRenderMs() -> Double {
         lock.withLock { renderMsAvg }
+    }
+
+    func resetGap() {
+        lock.withLock {
+            lastFrameAt = 0
+            lastPTSMicros = 0
+            hasLastPTS = false
+        }
     }
 
     func reset() {

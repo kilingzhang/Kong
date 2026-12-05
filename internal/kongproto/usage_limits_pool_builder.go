@@ -15,7 +15,7 @@ type limitWinKeyEntry struct {
 	label string
 }
 
-func deduplicateHostLimitAccounts(raw []HostLimitAccount) (map[ProviderKind][]HostLimitAccount, map[ProviderKind][]string, map[string]string) {
+func deduplicateHostLimitAccounts(raw []HostLimitAccount) (map[ProviderKind][]HostLimitAccount, map[ProviderKind][]string, map[ProviderKind][]string, map[string]string) {
 	resolveKey := newAccountKeyResolver(raw)
 
 	type mergedLimitEntry struct {
@@ -47,11 +47,12 @@ func deduplicateHostLimitAccounts(raw []HostLimitAccount) (map[ProviderKind][]Ho
 	dedupedMap := make(map[string]*mergedLimitEntry)
 	dedupOrder := make([]string, 0, len(raw))
 	errorsByDriver := make(map[ProviderKind][]string)
+	authByDriver := make(map[ProviderKind][]string)
 	var failedItems []HostLimitAccount
 
 	for _, item := range raw {
 		if item.Account.UnavailableReason != "" && len(item.Account.Windows) == 0 && !item.Account.ZeroSpendCap && !HasDisplayableCredits(item.Account.Credits) {
-			if item.Account.Message != "" {
+			if item.Account.Message != "" || item.Account.UnavailableReason == UnavailableReasonAuthRequired {
 				failedItems = append(failedItems, item)
 			}
 			continue
@@ -135,6 +136,10 @@ func deduplicateHostLimitAccounts(raw []HostLimitAccount) (map[ProviderKind][]Ho
 		if _, satisfied := dedupedMap[k]; satisfied {
 			continue
 		}
+		if item.Account.UnavailableReason == UnavailableReasonAuthRequired {
+			authByDriver[item.Account.Driver] = appendUniqueLabel(authByDriver[item.Account.Driver], item.ServerLabel)
+			continue
+		}
 		errorsByDriver[item.Account.Driver] = append(errorsByDriver[item.Account.Driver], item.ServerLabel+": "+item.Account.Message)
 	}
 
@@ -185,7 +190,20 @@ func deduplicateHostLimitAccounts(raw []HostLimitAccount) (map[ProviderKind][]Ho
 		byDriver[merged.Account.Driver] = append(byDriver[merged.Account.Driver], merged)
 	}
 
-	return byDriver, errorsByDriver, dedupKeyByHost
+	return byDriver, errorsByDriver, authByDriver, dedupKeyByHost
+}
+
+func appendUniqueLabel(labels []string, label string) []string {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		return labels
+	}
+	for _, existing := range labels {
+		if existing == label {
+			return labels
+		}
+	}
+	return append(labels, label)
 }
 
 func sortDriverLimitAccounts(driver ProviderKind, accs []HostLimitAccount, dedupKeyByHost map[string]string, nowMs int64) {

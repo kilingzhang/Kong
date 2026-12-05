@@ -26,8 +26,8 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 
 	root.Children(func() {
 		if fadeContent {
-			_, _, inact, _ := kit.MainSurfaces(a.Host.Material(), a.Host.IsDesktopPlatform(), a.prefs.Interface.GlassPanes, a.prefs.Interface.Tint, t, p)
-			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, inact, a.prefs.Interface.Tint)
+			_, _, inact, _ := kit.MainSurfaces(a.Host.Material(), a.Host.IsDesktopPlatform(), t, p)
+			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, inact)
 		}
 		defer a.Host.RenderTDResidentOverlay(c, TDResidentOverlayOpts{Theme: t, Palette: p, Tx: tx, Block: blk, PaneW: paneW})
 		a.Host.ReconcilePaneProjectPicker(blk)

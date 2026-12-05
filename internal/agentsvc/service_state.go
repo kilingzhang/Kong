@@ -82,6 +82,8 @@ type schedCoordinatorState struct {
 	schedEventsMu          sync.Mutex
 	schedEventsBySess      map[string][]persistedSchedulerEvent
 	proposals              *sessionProposalStore
+	loopRadar              *turnLoopRadar
+	triage                 *turnTriageService
 }
 
 type tokenTelemetryState struct {

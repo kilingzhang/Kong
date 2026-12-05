@@ -39,11 +39,13 @@ type sidebarSectionArgs struct {
 }
 
 type agentSidebarDrawerHeaderSpec struct {
-	key      string
-	label    string
-	count    int
-	prog     float32
-	onToggle func()
+	key            string
+	label          string
+	count          int
+	prog           float32
+	alerts         DrawerAlertSummary
+	trailingAction func(hdrHovered bool)
+	onToggle       func()
 }
 
 func (s *Controller) renderAgentPinnedShelf(c *ui.Context, sec sidebarSectionArgs) {
@@ -65,8 +67,48 @@ func (s *Controller) renderAgentRecentsShelf(c *ui.Context, sec sidebarSectionAr
 	}
 	if len(sec.families) > 0 {
 		rowsTopY := sec.sectionY + s.sidebarShelfHeaderHeight() + rowGap
+		var settleIDs []string
+		if !s.h.UsesPhoneSessionRoot() {
+			settleIDs = s.recentsSettleableIDs(sec.families)
+		}
 		ui.Column(c.Key("sidebar-recents-section")).Gap(rowGap).MinWidth(0).Shrink(0).Children(func() {
-			s.renderAgentShelfHeader(c, sec.sideTones, sec.m, "sidebar-recents-hdr", sec.tx.SidebarRecentsShelf())
+			if s.h.UsesPhoneSessionRoot() {
+				s.renderAgentShelfHeader(c, sec.sideTones, sec.m, "sidebar-recents-hdr", sec.tx.SidebarRecentsShelf())
+			} else {
+				var settleAction func(bool)
+				if len(settleIDs) > 0 {
+					ids := settleIDs
+					settleAction = func(hdrHovered bool) {
+						tip := sec.tx.SidebarSettleReadTooltip(len(ids))
+						btn := ui.ButtonBase(c.Key("sidebar-recents-settle-read")).
+							Height(18).Padding(0, 6).Radius(5).Gap(3).
+							AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
+							Label(sec.tx.SidebarSettleRead()).Tooltip(tip)
+						tone := sec.sideTones.Meta
+						if hdrHovered {
+							tone = sec.sideTones.TitleRecede
+						}
+						if btn.Pressed() {
+							btn.Background(sec.p.Pressed)
+							tone = sec.p.Text
+						} else if btn.Hovered() {
+							btn.Background(sec.p.Hover)
+							tone = sec.p.Text
+						}
+						btn.Children(func() {
+							kit.AgentSettleCheckIcon.DrawView(c, 11, tone, 0, true)
+							ui.Text(c, sec.tx.SidebarSettleRead()).
+								FontSize(max(10.5, sec.m.FontSize-2.5)).FontWeight(500).
+								TextColor(tone).SingleLine().Shrink(0)
+						})
+						btn.OnClick(func() {
+							s.h.TouchHapticSelection(c)
+							s.h.BatchSettleSessions(ids)
+						})
+					}
+				}
+				s.renderDesktopShelfHeaderWithCount(c, sec, "sidebar-recents-hdr", sec.tx.SidebarRecentsShelf(), len(sec.families), settleAction)
+			}
 			s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, families: sec.families, activeSessionID: sec.activeSessionID, keyPrefix: "sess-", compact: false, trackRecentPos: true, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
 		})
 	} else if sec.showEmptyHint {
@@ -76,18 +118,83 @@ func (s *Controller) renderAgentRecentsShelf(c *ui.Context, sec sidebarSectionAr
 	}
 }
 
-func (s *Controller) renderAgentCollapsibleDrawer(
+func (s *Controller) renderDesktopShelfHeaderWithCount(
 	c *ui.Context,
 	sec sidebarSectionArgs,
-	drawerKey string,
-	progKey string,
-	expanded *bool,
-	hdrKey string,
-	rowsPrefix string,
+	key string,
+	label string,
+	count int,
+	trailingAction func(hdrHovered bool),
+) {
+	hdr := ui.Row(c.Key(key)).Height(20).Padding(0, 8).Gap(5).AlignItems(ui.Center)
+	hovered := hdr.Hovered()
+	hdr.Children(func() {
+		ui.Text(c, label).FontSize(max(11, sec.m.FontSize-2)).FontWeight(500).
+			TextColor(sec.sideTones.Section).SingleLine().Grow(1).MinWidth(0)
+		if trailingAction != nil {
+			trailingAction(hovered)
+		}
+		if count > 0 {
+			ui.Text(c, strconv.Itoa(count)).FontSize(max(10.5, sec.m.FontSize-2.5)).FontWeight(400).
+				FontFeatures("tnum").TextColor(sec.sideTones.Meta).SingleLine().Shrink(0)
+		}
+	})
+}
+
+func (s *Controller) renderDrawerAlertBadges(c *ui.Context, sec sidebarSectionArgs, alerts DrawerAlertSummary, showRunning bool) {
+	statusColors := kit.SidebarSessionStatusColors(sec.t.Dark)
+	fontSize := max(float32(10.5), sec.m.FontSize-2.5)
+	attn := alerts.Pending + alerts.Stalled
+	if attn > 0 {
+		ui.Row(c).Gap(2.5).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Pending).Shrink(0)
+			ui.Text(c, strconv.Itoa(attn)).FontSize(fontSize).FontWeight(500).
+				FontFeatures("tnum").TextColor(statusColors.Pending).SingleLine()
+		})
+	}
+	if alerts.Failed > 0 {
+		ui.Row(c).Gap(2.5).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Failed).Shrink(0)
+			ui.Text(c, strconv.Itoa(alerts.Failed)).FontSize(fontSize).FontWeight(500).
+				FontFeatures("tnum").TextColor(statusColors.Failed).SingleLine()
+		})
+	}
+	if showRunning && alerts.Running > 0 {
+		ui.Row(c).Gap(2.5).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Running).Shrink(0)
+			ui.Text(c, strconv.Itoa(alerts.Running)).FontSize(fontSize).FontWeight(500).
+				FontFeatures("tnum").TextColor(statusColors.Running).SingleLine()
+		})
+	}
+	if alerts.Unread > 0 && attn == 0 && alerts.Failed == 0 {
+		ui.Row(c).Gap(2.5).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Completed).Shrink(0)
+			ui.Text(c, strconv.Itoa(alerts.Unread)).FontSize(fontSize).FontWeight(500).
+				FontFeatures("tnum").TextColor(statusColors.Completed).SingleLine()
+		})
+	}
+}
+
+type agentCollapsibleDrawerSpec struct {
+	drawerKey  string
+	progKey    string
+	isOpen     bool
+	hdrKey     string
+	rowsPrefix string
+	alerts     DrawerAlertSummary
+	onToggle   func()
+}
+
+func (s *Controller) renderAgentCollapsibleDrawerVal(
+	c *ui.Context,
+	sec sidebarSectionArgs,
+	spec agentCollapsibleDrawerSpec,
 ) {
 	const rowGap = 2
+	drawerKey, progKey, isOpen := spec.drawerKey, spec.progKey, spec.isOpen
+	hdrKey, rowsPrefix, alerts, onToggle := spec.hdrKey, spec.rowsPrefix, spec.alerts, spec.onToggle
 	group := s.agentSidebarDrawer(c, sec.p, drawerKey)
-	prog := kit.Progress(group, progKey, *expanded, s.h.Motion(), c)
+	prog := kit.Progress(group, progKey, isOpen, s.h.Motion(), c)
 	rowsTopY := sec.sectionY + 3 + s.h.TouchControlSize(c, RowHeight) + 1
 	label := sec.tx.SidebarWorkingShelf()
 	switch progKey {
@@ -99,15 +206,16 @@ func (s *Controller) renderAgentCollapsibleDrawer(
 	group.Children(func() {
 		s.renderAgentDrawerHeader(c, sec, agentSidebarDrawerHeaderSpec{
 			key: hdrKey, label: label, count: len(sec.families), prog: prog,
-			onToggle: func() { *expanded = !*expanded },
+			alerts: alerts, onToggle: onToggle,
 		})
-		if *expanded || prog > 0.005 {
+		if isOpen || prog > 0.005 {
 			clip := ui.Column(c.Key(drawerKey + "-rows")).MinWidth(0).Shrink(0)
-			if progKey == "sched-open" {
+			switch progKey {
+			case "sched-open":
 				clip = ui.Column(c.Key("sidebar-scheduled-rows")).MinWidth(0).Shrink(0)
-			} else if progKey == "older-open" {
+			case "older-open":
 				clip = ui.Column(c.Key("sidebar-older-rows")).MinWidth(0).Shrink(0)
-			} else if progKey == "work-open" {
+			case "work-open":
 				clip = ui.Column(c.Key("sidebar-working-rows")).MinWidth(0).Shrink(0)
 			}
 			var content ui.Element
@@ -128,22 +236,45 @@ func (s *Controller) renderAgentCollapsibleDrawer(
 			})
 			if prog < 0.999 {
 				contentH := max(content.LayoutBounds().H, s.sectionFamiliesHeight(c, sec.m, false, sec.families, rowGap, sec.activeSessionID))
-				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!*expanded)
+				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!isOpen)
 			}
 		}
 	})
 }
 
 func (s *Controller) renderAgentScheduledDrawer(c *ui.Context, sec sidebarSectionArgs) {
-	s.renderAgentCollapsibleDrawer(c, sec, "sidebar-scheduled-drawer", "sched-open", &s.shelves.ScheduledExpanded, "sidebar-scheduled-hdr", "sched-sess-")
+	var alerts DrawerAlertSummary
+	if !s.shelves.ScheduledExpanded {
+		alerts = s.summarizeBucketAlerts(sec.families)
+	}
+	s.renderAgentCollapsibleDrawerVal(c, sec, agentCollapsibleDrawerSpec{
+		drawerKey: "sidebar-scheduled-drawer", progKey: "sched-open",
+		isOpen: s.shelves.ScheduledExpanded, hdrKey: "sidebar-scheduled-hdr",
+		rowsPrefix: "sched-sess-", alerts: alerts,
+		onToggle: func() { s.shelves.ScheduledExpanded = !s.shelves.ScheduledExpanded },
+	})
 }
 
 func (s *Controller) renderAgentOlderDrawer(c *ui.Context, sec sidebarSectionArgs) {
-	s.renderAgentCollapsibleDrawer(c, sec, "sidebar-older-drawer", "older-open", &s.shelves.OlderExpanded, "sidebar-older-hdr", "older-sess-")
+	s.renderAgentCollapsibleDrawerVal(c, sec, agentCollapsibleDrawerSpec{
+		drawerKey: "sidebar-older-drawer", progKey: "older-open",
+		isOpen: s.shelves.OlderExpanded, hdrKey: "sidebar-older-hdr",
+		rowsPrefix: "older-sess-",
+		onToggle:   func() { s.shelves.OlderExpanded = !s.shelves.OlderExpanded },
+	})
 }
 
 func (s *Controller) renderAgentWorkingDrawer(c *ui.Context, sec sidebarSectionArgs) {
-	s.renderAgentCollapsibleDrawer(c, sec, "sidebar-working-section", "work-open", &s.shelves.WorkingExpanded, "sidebar-working-hdr", "work-sess-")
+	var alerts DrawerAlertSummary
+	if !s.shelves.WorkingExpanded {
+		alerts = s.summarizeBucketAlerts(sec.families)
+	}
+	s.renderAgentCollapsibleDrawerVal(c, sec, agentCollapsibleDrawerSpec{
+		drawerKey: "sidebar-working-section", progKey: "work-open",
+		isOpen: s.shelves.WorkingExpanded, hdrKey: "sidebar-working-hdr",
+		rowsPrefix: "work-sess-", alerts: alerts,
+		onToggle: func() { s.shelves.WorkingExpanded = !s.shelves.WorkingExpanded },
+	})
 }
 
 type sidebarSessionPriority int
@@ -189,33 +320,51 @@ func (s *Controller) renderAgentDrawerHeader(
 	p, sideTones, m := sec.p, sec.sideTones, sec.m
 	key, label, count, prog, onToggle := hdrSpec.key, hdrSpec.label, hdrSpec.count, hdrSpec.prog, hdrSpec.onToggle
 	hdrH := s.h.TouchControlSize(c, RowHeight)
-	hdr := ui.ButtonBase(c.Key(key)).FillWidth().Height(hdrH).Radius(8).Padding(0, 8, 0, 8).Gap(4).
-		AlignItems(ui.Center).Justify(ui.Start).Label(label)
-	tone := sideTones.Section
-	countTone := sideTones.Meta
-	chevronTone := sideTones.Meta
-	if hdr.Pressed() {
-		hdr.Background(p.Pressed)
-		tone = p.Text
-		countTone = sideTones.Section
-		chevronTone = sideTones.Section
-	} else if kit.TouchHover(c, hdr) {
-		tone = p.Text
-		countTone = sideTones.Section
-		chevronTone = sideTones.Section
-	}
-	kit.ApplyTouchPressScale(c, hdr, 0.98, kit.MotionDisabled(s.h.Motion(), c))
-	hdr.Children(func() {
-		ui.Text(c, label).FontSize(max(11, m.FontSize-1.5)).FontWeight(500).TextColor(tone).Grow(1).MinWidth(0).SingleLine()
-		ui.Text(c, strconv.Itoa(count)).FontSize(max(11, m.FontSize-1.5)).FontWeight(400).FontFeatures("tnum").TextColor(countTone).SingleLine().Shrink(0)
-		kit.RenderDisclosureChevron(c, 16, 0.78, prog*90, chevronTone)
-	})
-	if onToggle != nil {
-		hdr.OnClick(func() {
-			s.h.TouchHapticSelection(c)
-			onToggle()
+	drawHeaderButton := func(fillWidth bool) {
+		hdr := ui.ButtonBase(c.Key(key)).Height(hdrH).Radius(8).Padding(0, 8, 0, 8).Gap(4).
+			AlignItems(ui.Center).Justify(ui.Start).Label(label)
+		if fillWidth {
+			hdr.FillWidth()
+		} else {
+			hdr.Grow(1).MinWidth(0)
+		}
+		tone := sideTones.Section
+		countTone := sideTones.Meta
+		chevronTone := sideTones.Meta
+		if hdr.Pressed() {
+			hdr.Background(p.Pressed)
+			tone = p.Text
+			countTone = sideTones.Section
+			chevronTone = sideTones.Section
+		} else if kit.TouchHover(c, hdr) {
+			tone = p.Text
+			countTone = sideTones.Section
+			chevronTone = sideTones.Section
+		}
+		kit.ApplyTouchPressScale(c, hdr, 0.98, kit.MotionDisabled(s.h.Motion(), c))
+		hdr.Children(func() {
+			ui.Text(c, label).FontSize(max(11, m.FontSize-1.5)).FontWeight(500).TextColor(tone).Grow(1).MinWidth(0).SingleLine()
+			s.renderDrawerAlertBadges(c, sec, hdrSpec.alerts, key == "sidebar-scheduled-hdr")
+			ui.Text(c, strconv.Itoa(count)).FontSize(max(11, m.FontSize-1.5)).FontWeight(400).FontFeatures("tnum").TextColor(countTone).SingleLine().Shrink(0)
+			kit.RenderDisclosureChevron(c, 16, 0.78, prog*90, chevronTone)
 		})
+		if onToggle != nil {
+			hdr.OnClick(func() {
+				s.h.TouchHapticSelection(c)
+				onToggle()
+			})
+		}
 	}
+	if hdrSpec.trailingAction == nil {
+		drawHeaderButton(true)
+		return
+	}
+	wrap := ui.Row(c.Key(key+"-wrap")).FillWidth().Height(hdrH).AlignItems(ui.Center).Gap(2)
+	hovered := wrap.Hovered()
+	wrap.Children(func() {
+		drawHeaderButton(false)
+		hdrSpec.trailingAction(hovered)
+	})
 }
 
 func (s *Controller) renderAgentShelfHeader(c *ui.Context, sideTones kit.AgentSidebarTones, m kit.UIMetrics, key, label string) {
@@ -367,6 +516,32 @@ func (s *Controller) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.
 
 			if desktop && !phoneRoot {
 				s.h.RenderSidebarExtensionActions(c, t, p, buttonSize, btnRadius, actionGap, disableMotion)
+			}
+
+			if connInd := s.h.ConnectionsMonitorIndicator(); connInd.Visible {
+				connBtn := ui.ButtonBase(c.Key("sidebar-connections-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().
+					Label(tx.SidebarOpenConnections()).Tooltip(tx.SidebarOpenConnections())
+				if connBtn.Pressed() || connInd.Open {
+					connBtn.Background(p.Pressed)
+				} else if kit.TouchHover(c, connBtn) {
+					connBtn.Background(p.Hover)
+				}
+				kit.ApplyTouchPressScale(c, connBtn, 0.92, disableMotion)
+				connBtn.Children(func() {
+					kit.NetworkLinksIcon.StandardView(c, footerIconTone(kit.TouchHover(c, connBtn) || connBtn.Pressed() || connInd.Open))
+					if connInd.AnyRelay || connInd.AnyOnline {
+						dotColor := p.Success
+						if connInd.AnyRelay {
+							dotColor = p.Warning
+						}
+						ui.Box(c.Key("sidebar-connections-dot")).Absolute().Bottom(5).Right(5).Size(6, 6).Radius(3).
+							Background(dotColor).IgnoreInput(true)
+					}
+				})
+				kit.BindTouchClick(c, connBtn, func() {
+					s.h.TouchHapticSelection(c)
+					s.h.OpenConnectionsMonitor()
+				})
 			}
 
 			usageBtn := ui.ButtonBase(c.Key("sidebar-usage-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().

@@ -460,6 +460,44 @@ func (p *irohConnPool) DialOrReuse(
 	}
 }
 
+// PeerLinkSnapshot returns live Iroh QUIC statistics, whether outbound and
+// inbound traffic currently share the pooled connection, and its creation time.
+func (p *irohConnPool) PeerLinkSnapshot(remoteID string) (stats irohp2p.ConnStats, sharedBidi bool, createdAt time.Time, ok bool) {
+	if p == nil {
+		return irohp2p.ConnStats{}, false, time.Time{}, false
+	}
+	normID := strings.ToLower(strings.TrimSpace(remoteID))
+	if normID == "" {
+		return irohp2p.ConnStats{}, false, time.Time{}, false
+	}
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return irohp2p.ConnStats{}, false, time.Time{}, false
+	}
+	entry := p.byPeer[normID]
+	if entry == nil || entry.dead || entry.raw == nil {
+		p.mu.Unlock()
+		return irohp2p.ConnStats{}, false, time.Time{}, false
+	}
+	raw := entry.raw
+	sharedBidi = entry.promoted && entry.outboundRefs > 0 && entry.inboundStreams > 0
+	createdAt = entry.createdAt
+	p.mu.Unlock()
+
+	st, err := raw.Stats()
+	if err != nil {
+		if info, iErr := raw.Info(); iErr == nil {
+			return irohp2p.ConnStats{
+				PathKind: info.PathKind,
+				RTTMs:    info.RTTMs,
+			}, sharedBidi, createdAt, true
+		}
+		return irohp2p.ConnStats{}, sharedBidi, createdAt, true
+	}
+	return st, sharedBidi, createdAt, true
+}
+
 // CloseAll shuts down every live connection tracked by this pool.
 func (p *irohConnPool) CloseAll() {
 	if p == nil {

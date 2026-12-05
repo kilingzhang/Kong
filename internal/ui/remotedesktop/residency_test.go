@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/remoteview"
+	"kong/internal/ui/kit"
 )
 
 func dialMockStreamSession(t *testing.T) (*kongrpc.Client, *kongrpc.RemoteHostStream, <-chan map[string]any) {
@@ -226,6 +229,16 @@ func TestResidencyBackgroundTierCloseAndPrefs(t *testing.T) {
 	}
 }
 
+func TestQuitClosesRemoteDesktopWindowInsteadOfParking(t *testing.T) {
+	r, h := newTestController(t)
+	st, _, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-quit", HostID: "host-quit", Label: "Mac Studio"})
+	st.open = true
+	h.appQuitting = true
+	if prevented := r.HandleDedicatedWindowCloseRequest(); prevented {
+		t.Fatal("a quitting app must close the remote desktop window, not park the session")
+	}
+}
+
 func TestResidencyInfiniteReconnectAndWakeup(t *testing.T) {
 	r, _ := newTestController(t)
 	st, key, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-rec", HostID: "host-rec", Label: "Mac mini"})
@@ -377,4 +390,265 @@ func TestFloatingPiPAndReconnectingPillRenderSnapshots(t *testing.T) {
 		}
 	}
 	saveRemoteHostSnapshot(t, ttPiP, "rd-floating-pip-reconnecting")
+}
+
+func TestResidencyVisibilityTransitionRequestsKeyframeEvenWhenLimitsMatch(t *testing.T) {
+	r, h := newTestController(t)
+	h.keepBackgroundFullFPS = true
+	cli, stream, streamMsgs := dialMockStreamSession(t)
+	svc := &fakeRemoteViewService{surf: fakeRemoteSurface{h: 12}}
+
+	st, _, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-vis", HostID: "host-vis", Label: "Mac Studio"})
+	st.open = true
+	st.gen = r.allocateGen()
+	st.hostID = "host-vis"
+	st.recordID = "rec-vis"
+	st.label = "Mac Studio"
+	st.phase = remoteDesktopStreaming
+	st.client = cli
+	st.stream = stream
+	st.sessionID = "rhs-test"
+	st.svc = svc
+	st.surface = svc.surf
+	st.decoder.svcVisible = false
+	st.residency.tierApplied = true
+	st.residency.appliedTier = rdTierActive
+	st.residency.appliedFPS = 0
+	st.residency.appliedBps = 0
+	st.residency.appliedScale = 0
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.softKB.modifiers = map[string]bool{}
+
+	r.applySessionResidencyTier(st)
+	if !st.decoder.svcVisible || !svc.visible {
+		t.Fatalf("expected service visibility enabled, state=%v svc=%v", st.decoder.svcVisible, svc.visible)
+	}
+	_ = waitStreamLimitMsg(t, streamMsgs, "stream.request_keyframe")
+}
+
+func TestForegroundFocusCancelsPendingOcclusionTimer(t *testing.T) {
+	r, _ := newTestController(t)
+	st, key, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-occ", HostID: "host-occ", Label: "Mac mini"})
+	st.open = true
+	st.gen = r.allocateGen()
+	st.connMeta.sessionKey = key
+	st.hostID = "host-occ"
+	st.recordID = "rec-occ"
+	st.phase = remoteDesktopStreaming
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+
+	r.handleRemoteDesktopStateAction(st, st.gen, remoteview.InputAction{Kind: "occlusion", Active: true})
+	if !st.appShot.occluded || st.appShot.occlusionGen == 0 {
+		t.Fatalf("expected pending occlusion armed, occluded=%v gen=%d", st.appShot.occluded, st.appShot.occlusionGen)
+	}
+	armedGen := st.appShot.occlusionGen
+
+	r.handleRemoteDesktopWindowFocus()
+	if st.appShot.occluded || st.residency.occluded || st.appShot.occlusionGen <= armedGen {
+		t.Fatalf("expected focus to clear occlusion and advance occlusionGen (>%d), got occluded=%v/%v gen=%d",
+			armedGen, st.appShot.occluded, st.residency.occluded, st.appShot.occlusionGen)
+	}
+
+	// Verify embedded tab activation also invalidates pending occlusion.
+	st.connMeta.embeddedRPBlockID = "rp-1"
+	st.connMeta.embeddedSurfaceID = "surf-1"
+	r.handleRemoteDesktopStateAction(st, st.gen, remoteview.InputAction{Kind: "occlusion", Active: true})
+	armedGen = st.appShot.occlusionGen
+	r.OnEmbeddedTabActivated("rp-1", "surf-1")
+	if st.appShot.occluded || st.residency.occluded || st.appShot.occlusionGen <= armedGen {
+		t.Fatalf("expected OnEmbeddedTabActivated to clear occlusion and advance gen (>%d), got occluded=%v/%v gen=%d",
+			armedGen, st.appShot.occluded, st.residency.occluded, st.appShot.occlusionGen)
+	}
+}
+
+func TestActiveWatchdogAbortsStalledStreamIntoReconnect(t *testing.T) {
+	origTick := rdTelemetryTickPeriod
+	origPing := rdActivePingInterval
+	origStall := rdActiveStallTimeout
+	origResume := rdResumeStallTimeout
+	rdTelemetryTickPeriod = 20 * time.Millisecond
+	rdActivePingInterval = 40 * time.Millisecond
+	rdActiveStallTimeout = 100 * time.Millisecond
+	rdResumeStallTimeout = 100 * time.Millisecond
+	defer func() {
+		rdTelemetryTickPeriod = origTick
+		rdActivePingInterval = origPing
+		rdActiveStallTimeout = origStall
+		rdResumeStallTimeout = origResume
+	}()
+
+	r, ah := newAsyncTestController(t)
+	cli, stream, streamMsgs := dialMockStreamSession(t)
+	defer ah.syncUI(t, func() { r.Close(false) })
+
+	var (
+		st             *remoteDesktopState
+		gen            uint64
+		audioSvcPtr    *atomic.Pointer[remoteview.Service]
+		telemetryFlags *atomic.Uint32
+	)
+	ah.syncUI(t, func() {
+		var key string
+		st, key, _ = r.activatePoolKey(kongproto.HostRecord{ID: "rec-stall", HostID: "host-stall", Label: "Mac Studio"})
+		st.open = true
+		st.gen = r.allocateGen()
+		gen = st.gen
+		st.connMeta.sessionKey = key
+		st.hostID = "host-stall"
+		st.recordID = "rec-stall"
+		st.phase = remoteDesktopStreaming
+		st.client = cli
+		st.stream = stream
+		st.sessionID = "rhs-stall"
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+		st.unlockUI.showDebugHUD = false
+		audioSvcPtr = st.ensureAudioSvcPtr()
+		telemetryFlags = st.ensureTelemetryFlags()
+		st.syncTelemetryFlags()
+	})
+
+	go r.remoteDesktopReadLoop(gen, cli, stream, audioSvcPtr, telemetryFlags, false)
+
+	// Verify active heartbeat pings run even with Debug HUD closed.
+	_ = waitStreamLimitMsg(t, streamMsgs, "stream.ping")
+
+	// Because the mock server never replies stream.pong, the watchdog must abort
+	// the stalled stream and transition into visible reconnect within < 1s.
+	waitUntilOnAsyncUI(t, ah, func() bool {
+		return st.residency.reconnecting && st.stream == nil
+	})
+}
+
+func TestAcquireControlDoesNotBlockReconnect(t *testing.T) {
+	acquiredCalled := make(chan struct{}, 1)
+	releaseHandler := make(chan struct{})
+	t.Cleanup(func() { close(releaseHandler) })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
+			AllowedSubprotocols: []string{kongproto.ControlProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer ws.ForceClose()
+		if _, _, err := ws.ReadMessage(); err != nil {
+			return
+		}
+		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
+			Type:        "welcome",
+			Protocol:    kongproto.ControlProtocol,
+			APIRevision: kongproto.CurrentAPIRevision,
+			Features:    []string{kongproto.FeatureRemoteHostV1},
+			Client:      &kongproto.WelcomeClient{ID: "mock-client"},
+		})
+		_ = ws.WriteText(welcome)
+		for {
+			op, raw, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			if op != kongrpc.WsOpText {
+				continue
+			}
+			var req kongproto.RequestMessage
+			if json.Unmarshal(raw, &req) == nil && req.Method == "remotehost.control.acquire" {
+				select {
+				case acquiredCalled <- struct{}{}:
+				default:
+				}
+				<-releaseHandler
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Endpoint:  "ws://" + addr,
+		AutoStart: false,
+		CustomDial: func(dCtx context.Context) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(dCtx, "tcp", addr)
+		},
+	})
+	if err != nil {
+		t.Fatalf("ConnectControl: %v", err)
+	}
+	defer cli.Close(context.Background())
+
+	r, _ := newTestController(t)
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = r.allocateGen()
+	st.phase = remoteDesktopStreaming
+	st.client = cli
+	st.sessionID = "rhs-acq"
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+
+	r.remoteDesktopAcquireControl()
+	select {
+	case <-acquiredCalled:
+	case <-time.After(time.Second):
+		t.Fatal("expected control.acquire RPC")
+	}
+	if !st.leaseInput.acquiringLease {
+		t.Fatal("expected acquiringLease=true during in-flight acquire")
+	}
+	if st.busy {
+		t.Fatal("remoteDesktopAcquireControl must not set st.busy (would block stream reconnect)")
+	}
+}
+
+func TestRenderEmbeddedSurfacePreservesOSOcclusionAndVisibility(t *testing.T) {
+	r, h := newTestController(t)
+	svc := &fakeRemoteViewService{surf: fakeRemoteSurface{h: 19}}
+	st, _, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-emb-occ", HostID: "host-emb-occ", Label: "Mac Studio"})
+	st.open = true
+	st.gen = r.allocateGen()
+	st.hostID = "host-emb-occ"
+	st.recordID = "rec-emb-occ"
+	st.label = "Mac Studio"
+	st.phase = remoteDesktopStreaming
+	st.sessionID = "rhs-emb-occ"
+	st.svc = svc
+	st.surface = svc.surf
+	st.decoder.svcVisible = false
+	st.connMeta.embeddedRPBlockID = "rp-1"
+	st.connMeta.embeddedSurfaceID = "surf-1"
+	st.residency.occluded = true
+	st.appShot.occluded = true
+	st.residency.tier = rdTierBackground
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.softKB.modifiers = map[string]bool{}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		r.RenderEmbeddedSurface(c, EmbeddedSurfaceOpts{
+			Palette:      kit.Colors(true),
+			Tx:           h.Tx(c),
+			RightPanelID: "rp-1",
+			SurfaceID:    "surf-1",
+			ContentPaneW: 520,
+			OnClose:      func() {},
+			OnPopOut:     func() {},
+		})
+	}, 640, 480)
+	tt.Frame()
+
+	if !st.residency.occluded || !st.appShot.occluded {
+		t.Fatalf("passive RenderEmbeddedSurface cleared OS occlusion: residency=%v appShot=%v",
+			st.residency.occluded, st.appShot.occluded)
+	}
+	if got := r.desiredSessionResidencyTier(st); got != rdTierBackground {
+		t.Fatalf("desired tier while occluded = %v, want background", got)
+	}
+	if err := r.ensureRemoteDesktopVideoService(st); err != nil {
+		t.Fatalf("ensureRemoteDesktopVideoService: %v", err)
+	}
+	if st.decoder.svcVisible || svc.visible {
+		t.Fatalf("ensureRemoteDesktopVideoService forced SetVisible(true) while occluded: state=%v svc=%v",
+			st.decoder.svcVisible, svc.visible)
+	}
 }

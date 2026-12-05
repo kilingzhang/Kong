@@ -1,7 +1,5 @@
 //go:build !ios && !android
 
-// Active spec: docs/specs/scheduling-and-sessions.md
-
 // Command record-codex-replay records live Codex CLI app-server interactions into
 // NDJSON transcripts (`codex_transcript.ndjson`) compatible with `appserver/replay`.
 //

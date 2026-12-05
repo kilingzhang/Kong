@@ -162,7 +162,7 @@ func (w *Controller) renderWorkspaceSplit(
 		firstBox.Children(func() { firstFn(firstW) })
 
 		div := ui.Box(c.Key("split-div-" + node.ID)).Shrink(0).Focusable().
-			Role(ui.RoleSplitter).Label(w.host.Tx(c).ShortcutActionPaneResize())
+			Role(ui.RoleSplitter).Label(w.host.Tx(c).WorkspacePaneResize())
 		if vertical {
 			div.Height(1)
 		} else {

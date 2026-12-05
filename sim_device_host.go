@@ -352,11 +352,11 @@ func (a *app) themePaletteWithPreview(dark bool, p kit.Palette, preview bool) ki
 }
 
 func (a *app) sidebarEdgeColor(dark bool, p kit.Palette) (ui.Color, float32) {
-	return kit.SidebarEdgeColor(a.material, a.prefs.Interface.Tint, dark, p)
+	return kit.SidebarEdgeColor(a.material, dark, p)
 }
 
 func (a *app) mainSurfaces(t *ui.Theme, p kit.Palette) (sidebar, active, inactive, selected ui.Color) {
-	return kit.MainSurfaces(a.material, a.wsCtrl().IsDesktopPlatform(), a.prefs.Interface.GlassPanes, a.prefs.Interface.Tint, t, p)
+	return kit.MainSurfaces(a.material, a.wsCtrl().IsDesktopPlatform(), t, p)
 }
 
 func (a *app) agentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
@@ -406,29 +406,28 @@ func (a *app) resolvedUIZoom() float32 {
 }
 
 func (a *app) contentMaxWidthSetting() float64 {
-	return kit.ContentMaxWidthSetting(a.prefs.Interface.ContentMaxWidth, a.prefs.Interface.ContentWidth)
+	return kit.ContentMaxWidthSetting(a.prefs.Interface.ContentMaxWidth)
 }
 
 func (a *app) contentWidthDisplay(tx locales.Messages) string {
-	return kit.ContentWidthDisplay(tx, a.prefs.Interface.ContentMaxWidth, a.prefs.Interface.ContentWidth)
+	return kit.ContentWidthDisplay(tx, a.prefs.Interface.ContentMaxWidth)
 }
 
 func (a *app) stepContentWidth(delta float64) {
 	a.prefs.Interface.ContentMaxWidth = max(float64(kit.MinContentMaxWidth), min(float64(kit.MaxContentMaxWidth), a.contentMaxWidthSetting()+delta))
-	a.prefs.Interface.ContentWidth = ""
 	a.preferencesChanged()
 }
 
 func (a *app) agentChatColumnMaxWidth(_ float32) float32 {
-	return kit.AgentChatColumnMaxWidth(a.prefs.Interface.ContentMaxWidth, a.prefs.Interface.ContentWidth)
+	return kit.AgentChatColumnMaxWidth(a.prefs.Interface.ContentMaxWidth)
 }
 
 func (a *app) agentNewSessionMaxWidth(paneW float32) float32 {
-	return kit.AgentNewSessionMaxWidth(a.prefs.Interface.ContentMaxWidth, a.prefs.Interface.ContentWidth, paneW)
+	return kit.AgentNewSessionMaxWidth(a.prefs.Interface.ContentMaxWidth, paneW)
 }
 
 func (a *app) agentUserBubbleMaxWidth(paneW float32) float32 {
-	return kit.AgentUserBubbleMaxWidth(a.prefs.Interface.ContentMaxWidth, a.prefs.Interface.ContentWidth, paneW)
+	return kit.AgentUserBubbleMaxWidth(a.prefs.Interface.ContentMaxWidth, paneW)
 }
 
 func (a *app) filePreviewMarkdownMaxWidth(paneW float32) float32 {
@@ -450,8 +449,7 @@ func (a *app) hasCustomTypography() bool {
 		a.contentFontSize() != 14 ||
 		math.Abs(float64(a.proseLineHeight()-kit.DefaultProseLineHeight)) >= 0.005 ||
 		math.Abs(float64(a.resolvedUIZoom()-1)) >= 0.005 ||
-		a.contentMaxWidthSetting() != kit.DefaultContentMaxWidth ||
-		f.SidebarText > 13
+		a.contentMaxWidthSetting() != kit.DefaultContentMaxWidth
 }
 
 func (a *app) resetTypography() {
@@ -462,8 +460,6 @@ func (a *app) resetTypography() {
 	f.LineHeight = kit.DefaultProseLineHeight
 	f.UIScale = 100
 	f.ContentMaxWidth = kit.DefaultContentMaxWidth
-	f.ContentWidth = ""
-	f.SidebarText = 13
 	a.preferencesChanged()
 }
 

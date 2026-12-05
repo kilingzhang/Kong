@@ -232,15 +232,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	rdQuickInputIcon = IconRef{
-		Symbol: "text.insert",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M2.5 4h11M2.5 8h7M2.5 12h5M11.5 9.5v4M9.5 11.5h4"/>` +
-				`</svg>`,
-		)),
-	}
 	RDIMEIcon = IconRef{
 		Symbol: "globe",
 		Weight: sfsymbols.Medium,
@@ -257,16 +248,6 @@ var (
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M8 2l1.4 3.6L13 7l-3.6 1.4L8 12l-1.4-3.6L3 7l3.6-1.4L8 2z"/>` +
 				`<path d="M12.75 11.25l.5 1.25 1.25.5-1.25.5-.5 1.25-.5-1.25-1.25-.5 1.25-.5.5-1.25z"/>` +
-				`</svg>`,
-		)),
-	}
-	rdVirtualDisplayIcon = IconRef{
-		Symbol: "rectangle.badge.plus",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<rect x="1.75" y="2.75" width="12.5" height="8.5" rx="1.75"/>` +
-				`<path d="M5.5 13.75h5M8 11.25v2.5M6 7h4M8 5v4"/>` +
 				`</svg>`,
 		)),
 	}
@@ -576,15 +557,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	tdSparklesIcon = IconRef{
-		Symbol: "sparkles",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M8 2l1.4 3.6L13 7l-3.6 1.4L8 12l-1.4-3.6L3 7l3.6-1.4L8 2z"/><path d="M12.75 11.25l.5 1.25 1.25.5-1.25.5-.5 1.25-.5-1.25-1.25-.5 1.25-.5.5-1.25z"/>` +
-				`</svg>`,
-		)),
-	}
 	TdStopIcon = IconRef{
 		Symbol: "stop.fill",
 		Weight: sfsymbols.Medium,
@@ -742,6 +714,15 @@ var (
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M2.5 3.75A1.75 1.75 0 0 1 4.25 2h7.5A1.75 1.75 0 0 1 13.5 3.75v5.5A1.75 1.75 0 0 1 11.75 11H7.2l-2.7 2.5V11h-.25A1.75 1.75 0 0 1 2.5 9.25z"/>` +
 				`<path d="M5.25 5.5h5.5M5.25 8h3.75"/>` +
+				`</svg>`,
+		)),
+	}
+	NetworkLinksIcon = IconRef{
+		Symbol: "arrow.up.arrow.down",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M5 13V3m0 0L2.75 5.25M5 3l2.25 2.25M11 3v10m0 0 2.25-2.25M11 13l-2.25-2.25"/>` +
 				`</svg>`,
 		)),
 	}

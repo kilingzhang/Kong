@@ -73,49 +73,188 @@ type sidebarHoverCardRequest struct {
 
 const (
 	HoverCardDelay                  = 150 * time.Millisecond
+	hoverCardCloseGrace             = 180 * time.Millisecond
 	agentSidebarHoverCardSideGap    = float32(4)
 	agentSidebarHoverCardEdgeMargin = float32(8)
-	HoverCardMinWidth               = float32(220)
+	HoverCardMinWidth               = float32(236)
 	HoverCardMaxWidth               = float32(400)
 )
 
-
-// renderAgentSidebarHoverCard shows the T3-style thread card beside the
-// hovered session row: aligned to its top edge, offset by the popover side
-// gap, and never taking pointer input away from the row underneath.
+// renderAgentSidebarHoverCard shows an interactive thread preview card beside
+// the hovered session row, bridging the side gap for direct inline actions.
 func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, req *sidebarHoverCardRequest) {
-	if req == nil {
+	if s.palette.DecisionDeck.Open {
+		s.shelves.HoverCard = SidebarHoverCardState{}
 		return
 	}
-	sess := req.session
-	if s.shelves.SidebarHoverCardID != sess.ID {
+	now := c.Now()
+	var sess agentproto.Session
+	if req != nil {
+		sess = req.session
+	} else if s.shelves.HoverCard.SessionID != "" &&
+		(s.shelves.HoverCard.CardHovered || (!s.shelves.HoverCard.CloseAt.IsZero() && now.Before(s.shelves.HoverCard.CloseAt))) {
+		found, ok := s.h.FindSession(s.shelves.HoverCard.SessionID)
+		if !ok {
+			s.shelves.HoverCard = SidebarHoverCardState{}
+			return
+		}
+		sess = found
+	} else {
+		s.shelves.HoverCard = SidebarHoverCardState{}
 		return
 	}
-	anchor := c.Resolve(s.shelves.SidebarHoverCardAnchor)
+	if s.shelves.HoverCard.SessionID != sess.ID {
+		return
+	}
+	anchor := c.Resolve(s.shelves.HoverCard.Anchor)
 	if anchor.Bounds().H <= 0 {
 		return
 	}
-	if elapsed := c.Now().Sub(s.shelves.SidebarHoverCardSince); elapsed < HoverCardDelay {
+	if elapsed := now.Sub(s.shelves.HoverCard.Since); elapsed < HoverCardDelay {
 		c.After(HoverCardDelay - elapsed)
 		return
 	}
+
 	anchorBox := anchor.Bounds()
 	winW, _ := c.Size()
 	rightRoom := winW - (anchorBox.X + anchorBox.W + agentSidebarHoverCardSideGap) - agentSidebarHoverCardEdgeMargin
 	leftRoom := anchorBox.X - agentSidebarHoverCardSideGap - agentSidebarHoverCardEdgeMargin
 	cardMaxWidth := max(HoverCardMinWidth, min(HoverCardMaxWidth, max(rightRoom, leftRoom)))
 
-	title := s.h.SessionTitleText(sess.Title)
-	if title == "" {
-		title = tx.AgentUntitledSession()
-	}
-	proj, hasProj := s.h.FindProject(sess.ProjectID)
+	meta := s.hoverCardSessionMeta(tx, sess)
+	title, proj, hasProj, branch, effEngine, engineLabel, modelLabel, hostLabel := meta.title, meta.proj, meta.hasProj, meta.branch, meta.effEngine, meta.engineLabel, meta.modelLabel, meta.hostLabel
 	projectName := tx.AgentProjectFolder()
 	projectBadge := ""
 	if hasProj {
 		projectName = kit.ProjectDisplayName(tx, proj)
 		projectBadge = strings.TrimSpace(proj.Name)
 	}
+	prev := s.h.SessionPreviewInfo(sess.ID)
+	statusColors := kit.SidebarSessionStatusColors(t.Dark)
+	disableMotion := kit.MotionDisabled(s.h.Motion(), c)
+
+	sideTones := kit.AgentSidebarTextTones(t, p)
+	surf := s.h.AgentSurfaces(t, p)
+	bg := surf.PopoverBg
+	bg.A = 255
+	hasPreviewSection := prev.StatusTitle != "" || prev.Snippet != "" || prev.ChangedFiles > 0 ||
+		prev.AddedLines+prev.DeletedLines > 0 || prev.TestStatus != "" ||
+		prev.CanQuickApprove || prev.CanRetry || prev.CanSettle
+
+	var panel ui.Element
+	actionHovered := false
+	ui.Overlay(c, func() {
+		panel = ui.Column(c.Key("session-hover-card")).
+			Role(ui.RolePopup).
+			Label(title).
+			MinWidth(HoverCardMinWidth).
+			MaxWidth(cardMaxWidth).
+			Padding(12).
+			Gap(7).
+			Radius(9).
+			Background(bg).
+			Border(0.5, surf.PopoverBorder).
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.22)).
+			AttachTo(anchor, ui.AnchorTopRight, ui.AnchorTopLeft).
+			Margin(0, 0, 0, agentSidebarHoverCardSideGap).
+			AttachEdgeMargin(agentSidebarHoverCardEdgeMargin).
+			TransformOrigin(0, 0.2)
+		if !disableMotion {
+			glideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 190 * time.Millisecond, Bounce: 0.06, Precision: 0.25}}
+			panel.Transition(ui.ElementTransition{
+				Position:     true,
+				Size:         true,
+				Animation:    &glideAnim,
+				ExitDuration: 95 * time.Millisecond,
+				ExitEase:     kit.MotionEaseOut,
+				Enter:        &ui.Motion{X: -6, Scale: 0.96, Opacity: 0, Flip: true},
+				Exit:         &ui.Motion{X: -4, Scale: 0.97, Opacity: 0, Flip: true},
+			})
+		}
+
+		panel.Children(func() {
+			ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(sideTones.TitleActive).
+				MaxLines(2).Ellipsis("…").MinWidth(0)
+			ui.Column(c).Gap(4).MinWidth(0).Children(func() {
+				if hasProj || branch != "" {
+					ui.Row(c).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
+						if hasProj {
+							kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: projectBadge, Size: 13, Radius: 3.5, FontSize: 7})
+							ui.Text(c, projectName).FontSize(11.5).TextColor(sideTones.TitleRecede).
+								SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+						}
+						if branch != "" {
+							if hasProj {
+								ui.Text(c, "·").FontSize(11.5).TextColor(sideTones.Meta).SingleLine().Shrink(0)
+							}
+							ui.Text(c, branch).FontSize(11.5).TextColor(sideTones.Meta).
+								SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
+						}
+					})
+				}
+				ui.Row(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).MinWidth(0).Gap(5).AlignItems(ui.Center).Grow(1).Children(func() {
+						kit.EngineBrandIcon(effEngine).StandardView(c, sideTones.Section).Shrink(0).Label(engineLabel)
+						ui.Text(c, modelLabel).FontSize(11.5).TextColor(sideTones.Meta).
+							SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					})
+					if hostLabel != "" {
+						ui.Row(c).MinWidth(0).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+							kit.SidebarMachineIcon.StandardView(c, sideTones.Meta).Shrink(0)
+							ui.Text(c, kit.DisplayHostLabel(hostLabel)).FontSize(11.5).TextColor(sideTones.Meta).
+								SingleLine().Ellipsis("…").MinWidth(0)
+						})
+					}
+				})
+			})
+			if hasPreviewSection {
+				ui.Box(c).FillWidth().Height(0.5).Margin(1, 0).Background(p.Border.Alpha(0.65))
+				actionHovered = s.renderHoverCardPreviewSection(c, hoverCardPreviewSpec{
+					t:             t,
+					p:             p,
+					surf:          surf,
+					tx:            tx,
+					sess:          sess,
+					sideTones:     sideTones,
+					statusColors:  statusColors,
+					prev:          prev,
+					disableMotion: disableMotion,
+				})
+			}
+		})
+	})
+
+	cardHovered := kit.TouchHover(c, panel) || actionHovered
+	s.shelves.HoverCard.CardHovered = cardHovered
+	if cardHovered {
+		s.shelves.HoverCard.CloseAt = time.Time{}
+	} else if req == nil {
+		if s.shelves.HoverCard.CloseAt.IsZero() {
+			s.shelves.HoverCard.CloseAt = now.Add(hoverCardCloseGrace)
+		}
+		if rem := s.shelves.HoverCard.CloseAt.Sub(now); rem > 0 {
+			c.After(rem)
+		}
+	}
+}
+
+type hoverCardMeta struct {
+	title       string
+	proj        agentproto.Project
+	hasProj     bool
+	branch      string
+	effEngine   string
+	engineLabel string
+	modelLabel  string
+	hostLabel   string
+}
+
+func (s *Controller) hoverCardSessionMeta(tx locales.Messages, sess agentproto.Session) hoverCardMeta {
+	title := s.h.SessionTitleText(sess.Title)
+	if title == "" {
+		title = tx.AgentUntitledSession()
+	}
+	proj, hasProj := s.h.FindProject(sess.ProjectID)
 	hostLabel := ""
 	if sid := kit.AgentSessionServerID(sess); sid != kit.LocalServerID {
 		hostLabel = s.h.ServerLabel(sid)
@@ -138,72 +277,220 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 		modelLabel += " · " + kit.AgentEffortLabel(tx, effort)
 	}
 	effEngine := sess.EffectiveEngine()
+	return hoverCardMeta{
+		title:       title,
+		proj:        proj,
+		hasProj:     hasProj,
+		branch:      branch,
+		effEngine:   effEngine,
+		engineLabel: s.h.EngineDisplayLabel(tx, effEngine),
+		modelLabel:  modelLabel,
+		hostLabel:   hostLabel,
+	}
+}
 
-	sideTones := kit.AgentSidebarTextTones(t, p)
-	surf := s.h.AgentSurfaces(t, p)
-	bg := surf.PopoverBg
-	bg.A = 255
-	ui.Overlay(c, func() {
-		panel := ui.Column(c.Key("session-hover-card")).
-			Role(ui.RolePopup).
-			Label(title).
-			MinWidth(HoverCardMinWidth).
-			MaxWidth(cardMaxWidth).
-			Padding(12).
-			Gap(8).
-			Radius(8).
-			Background(bg).
-			Border(0.5, surf.PopoverBorder).
-			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.22)).
-			AttachTo(anchor, ui.AnchorTopRight, ui.AnchorTopLeft).
-			Margin(0, 0, 0, agentSidebarHoverCardSideGap).
-			AttachEdgeMargin(agentSidebarHoverCardEdgeMargin).
-			TransformOrigin(0, 0.2).
-			IgnoreInput(true)
-		if !kit.MotionDisabled(s.h.Motion(), c) {
-			glideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 190 * time.Millisecond, Bounce: 0.06, Precision: 0.25}}
-			panel.Transition(ui.ElementTransition{
-				Position:     true,
-				Size:         true,
-				Animation:    &glideAnim,
-				ExitDuration: 95 * time.Millisecond,
-				ExitEase:     kit.MotionEaseOut,
-				Enter:        &ui.Motion{X: -6, Scale: 0.96, Opacity: 0, Flip: true},
-				Exit:         &ui.Motion{X: -4, Scale: 0.97, Opacity: 0, Flip: true},
+type hoverCardPreviewSpec struct {
+	t             *ui.Theme
+	p             kit.Palette
+	surf          kit.AgentSurfaceSpec
+	tx            locales.Messages
+	sess          agentproto.Session
+	sideTones     kit.AgentSidebarTones
+	statusColors  kit.SidebarSessionColors
+	prev          SessionPreview
+	disableMotion bool
+}
+
+func (s *Controller) renderHoverCardPreviewSection(c *ui.Context, spec hoverCardPreviewSpec) bool {
+	t, p, tx := spec.t, spec.p, spec.tx
+	sideTones, statusColors, prev := spec.sideTones, spec.statusColors, spec.prev
+	disableMotion := spec.disableMotion
+	statusColor := sideTones.Section
+	switch prev.StatusKind {
+	case "pending":
+		statusColor = statusColors.Pending
+		if prev.RiskLevel == agentproto.ApprovalRiskHigh {
+			statusColor = statusColors.Failed
+		}
+	case "loop", "stalled", "decision":
+		statusColor = statusColors.Pending
+	case "running":
+		statusColor = statusColors.Running
+	case "error":
+		statusColor = statusColors.Failed
+	case "review":
+		statusColor = statusColors.Completed
+	case "fyi":
+		statusColor = sideTones.Meta
+	}
+
+	actionHovered := false
+	ui.Column(c.Key("session-hover-card-preview")).Gap(5).MinWidth(0).Children(func() {
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+			switch prev.StatusKind {
+			case "pending":
+				kit.RenderPixelPendingBeacon(c, 8, t.Dark, kit.SidebarStatusSpritePalette(statusColor))
+			case "running":
+				kit.RenderPixelOrbitSpinner(c, 10, t.Dark, kit.SidebarStatusSpritePalette(statusColor), disableMotion)
+			case "loop", "stalled", "error", "decision", "review":
+				ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColor).Shrink(0)
+			}
+			if prev.StatusTitle != "" {
+				ui.Text(c, prev.StatusTitle).FontSize(11).FontWeight(600).
+					TextColor(statusColor).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			} else {
+				ui.Spacer(c)
+			}
+			if prev.StatusKind == "pending" && prev.RiskLevel != "" {
+				renderApprovalRiskPill(c, t, p, tx, prev.RiskLevel, prev.RiskReason)
+			}
+		})
+		if prev.ChangedFiles > 0 || prev.AddedLines > 0 || prev.DeletedLines > 0 || prev.TestStatus != "" {
+			renderTriageDiffTestChips(c, p, sideTones, statusColors, tx, prev)
+		}
+		if prev.Snippet != "" {
+			snippetTone := sideTones.TitleRecede
+			if prev.StatusKind == "error" || prev.StatusKind == "loop" {
+				snippetTone = statusColor
+			}
+			ui.Text(c, prev.Snippet).FontSize(11.5).LineHeight(1.42).
+				TextColor(snippetTone).MaxLines(3).Ellipsis("…").MinWidth(0)
+		}
+		actionHovered = s.renderHoverCardActions(c, spec)
+	})
+	return actionHovered
+}
+
+func renderTriageDiffTestChips(
+	c *ui.Context,
+	p kit.Palette,
+	sideTones kit.AgentSidebarTones,
+	statusColors kit.SidebarSessionColors,
+	tx locales.Messages,
+	prev SessionPreview,
+) {
+	ui.Row(c).Gap(5).Wrap().AlignItems(ui.Center).MinWidth(0).Children(func() {
+		if prev.AddedLines > 0 || prev.DeletedLines > 0 {
+			ui.Row(c).Padding(1, 5).Radius(4).Shrink(0).
+				Background(p.Text.Alpha(0.06)).Children(func() {
+				ui.Text(c, tx.DecisionDeckDiffStats(prev.AddedLines, prev.DeletedLines)).
+					FontSize(10.5).FontWeight(500).FontFeatures("tnum").
+					TextColor(sideTones.TitleRecede).SingleLine()
 			})
 		}
+		if prev.ChangedFiles > 0 {
+			ui.Row(c).Padding(1, 5).Radius(4).Shrink(0).
+				Background(p.Text.Alpha(0.06)).Children(func() {
+				ui.Text(c, tx.SidebarPreviewChangedFiles(prev.ChangedFiles)).
+					FontSize(10.5).FontWeight(500).FontFeatures("tnum").
+					TextColor(sideTones.TitleRecede).SingleLine()
+			})
+		}
+		if prev.TestStatus == "passed" || prev.TestStatus == "failed" {
+			lbl := tx.DecisionDeckTestsPassed()
+			fg := statusColors.Completed
+			if prev.TestStatus == "failed" {
+				lbl = tx.DecisionDeckTestsFailed()
+				fg = statusColors.Failed
+			}
+			ui.Row(c).Padding(1, 5).Radius(4).Shrink(0).
+				Background(fg.Alpha(0.14)).Children(func() {
+				ui.Text(c, lbl).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
+			})
+		}
+	})
+}
 
-		panel.Children(func() {
-			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(sideTones.TitleActive).
-				SingleLine().Ellipsis("…").MinWidth(0)
-			ui.Column(c).Gap(6).MinWidth(0).Children(func() {
-				if hasProj {
-					ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-						kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: projectBadge, Size: 14, Radius: 4, FontSize: 7.5})
-						ui.Text(c, projectName).FontSize(12).TextColor(sideTones.TitleRecede).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+func (s *Controller) renderHoverCardActions(c *ui.Context, spec hoverCardPreviewSpec) bool {
+	p, tx, sess, prev := spec.p, spec.tx, spec.sess, spec.prev
+	surf, statusColors := spec.surf, spec.statusColors
+	anyHovered := false
+	addBtn := func(key, label string, fg, bg, border ui.Color, run func()) {
+		btn := ui.ButtonBase(c.Key(key)).
+			Height(22).Padding(0, 8).Radius(5).Center().Shrink(0).
+			Background(bg).Label(label)
+		if border.A > 0 {
+			btn.Border(0.5, border)
+		}
+		if btn.Pressed() {
+			btn.Background(p.Pressed)
+		} else if btn.Hovered() {
+			anyHovered = true
+			if bg == p.Accent {
+				btn.Opacity(0.9)
+			} else {
+				btn.Background(p.Hover)
+			}
+		}
+		btn.Children(func() {
+			ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+		})
+		btn.OnClick(func() {
+			s.h.TouchHapticSelection(c)
+			s.shelves.HoverCard = SidebarHoverCardState{}
+			run()
+		})
+	}
+	openSession := func() {
+		s.h.SetCompactSidebarOpen(false)
+		s.h.EnterPhoneThreadView()
+		s.h.BindActivePaneToSession(sess.ID)
+	}
+
+	switch {
+	case prev.StatusKind == "pending" && prev.CanQuickApprove:
+		ui.Row(c.Key("hover-card-actions")).FillWidth().Margin(2, 0, 0, 0).Gap(5).Wrap().AlignItems(ui.Center).Children(func() {
+			addBtn("hover-allow-"+sess.ID, tx.SidebarHoverAllow(), ui.RGBA(255, 255, 255, 1), p.Accent, ui.Color{}, func() {
+				s.h.RespondPendingQuick(QuickRespondRequest{
+					SessionID: sess.ID,
+					RequestID: prev.PendingRequestID,
+					Action:    "accept",
+				})
+			})
+			if prev.CanRememberRule && prev.PendingRulePattern != "" {
+				addBtn("hover-allow-rule-"+sess.ID, tx.SidebarHoverAllowRemember(), p.Text, surf.SegmentTrackBg, surf.PopoverBorder, func() {
+					s.h.RespondPendingQuick(QuickRespondRequest{
+						SessionID:          sess.ID,
+						RequestID:          prev.PendingRequestID,
+						Action:             "accept",
+						RememberForProject: true,
+						RulePattern:        prev.PendingRulePattern,
 					})
-				}
-				if hostLabel != "" {
-					ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-						kit.SidebarMachineIcon.StandardView(c, sideTones.Section).Shrink(0)
-						ui.Text(c, hostLabel).FontSize(12).TextColor(sideTones.TitleRecede).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					})
-				}
-				if branch != "" {
-					ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-						kit.AgentBranchIcon.StandardView(c, sideTones.Section).Shrink(0)
-						ui.Text(c, branch).FontSize(12).TextColor(sideTones.TitleRecede).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					})
-				}
-				ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-					kit.EngineBrandIcon(effEngine).StandardView(c, sideTones.Section).Shrink(0)
-					ui.Text(c, modelLabel).FontSize(12).TextColor(sideTones.TitleRecede).
-						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				})
+			}
+			addBtn("hover-deny-"+sess.ID, tx.SidebarHoverDeny(), statusColors.Failed, surf.SegmentTrackBg, statusColors.Failed.Alpha(0.32), func() {
+				s.h.RespondPendingQuick(QuickRespondRequest{
+					SessionID: sess.ID,
+					RequestID: prev.PendingRequestID,
+					Action:    "decline",
 				})
 			})
 		})
-	})
+	case prev.StatusKind == "pending" && !prev.CanQuickApprove:
+		ui.Row(c.Key("hover-card-actions")).FillWidth().Margin(2, 0, 0, 0).Gap(5).AlignItems(ui.Center).Children(func() {
+			addBtn("hover-open-reply-"+sess.ID, tx.SidebarHoverOpenReply(), ui.RGBA(255, 255, 255, 1), p.Accent, ui.Color{}, openSession)
+		})
+	case prev.StatusKind == "loop" || prev.StatusKind == "error":
+		ui.Row(c.Key("hover-card-actions")).FillWidth().Margin(2, 0, 0, 0).Gap(5).Wrap().AlignItems(ui.Center).Children(func() {
+			if prev.CanRetry {
+				addBtn("hover-retry-"+sess.ID, tx.SidebarHoverRetry(), ui.RGBA(255, 255, 255, 1), p.Accent, ui.Color{}, func() {
+					s.h.RetrySessionQuick(sess.ID, "", "", "")
+				})
+			}
+			if prev.CanSettle {
+				addBtn("hover-settle-"+sess.ID, tx.SidebarHoverSettle(), p.Text, surf.SegmentTrackBg, surf.PopoverBorder, func() {
+					s.h.SetSessionSettled(sess.ID, true)
+				})
+			}
+			addBtn("hover-open-"+sess.ID, tx.SidebarHoverOpen(), p.Text, surf.SegmentTrackBg, surf.PopoverBorder, openSession)
+		})
+	case prev.CanSettle:
+		ui.Row(c.Key("hover-card-actions")).FillWidth().Margin(2, 0, 0, 0).Gap(5).Wrap().AlignItems(ui.Center).Children(func() {
+			addBtn("hover-settle-"+sess.ID, tx.SidebarHoverSettle(), ui.RGBA(255, 255, 255, 1), p.Accent, ui.Color{}, func() {
+				s.h.SetSessionSettled(sess.ID, true)
+			})
+			addBtn("hover-open-"+sess.ID, tx.SidebarHoverOpen(), p.Text, surf.SegmentTrackBg, surf.PopoverBorder, openSession)
+		})
+	}
+	return anyHovered
 }

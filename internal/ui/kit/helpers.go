@@ -52,6 +52,80 @@ func TransportBadgeText(tx locales.Messages, kind string) string {
 	}
 }
 
+// TransportPathBadge returns the user-facing path label and whether the active
+// path currently traverses a relay or DERP server.
+func TransportPathBadge(tx locales.Messages, transport, irohPathKind, tsRelay, tsDirectAddr string, connected bool) (label string, isRelay bool) {
+	tr := strings.ToLower(strings.TrimSpace(transport))
+	pk := strings.ToLower(strings.TrimSpace(irohPathKind))
+	relay := strings.TrimSpace(tsRelay)
+	direct := strings.TrimSpace(tsDirectAddr)
+	switch tr {
+	case "lan":
+		return tx.RemoteTransportLANDirect(), false
+	case "p2p":
+		if connected && pk == "relay" {
+			return tx.RemoteTransportP2PRelay(), true
+		}
+		return tx.RemoteTransportP2PDirect(), false
+	case "tailscale":
+		if connected && direct == "" && relay != "" {
+			return tx.RemoteTransportTailscaleDERPFmt(relay), true
+		}
+		if connected && direct != "" {
+			return tx.RemoteTransportTailscaleDirect(), false
+		}
+		return "Tailscale", false
+	case "relay":
+		return tx.RemoteTransportRelay(), true
+	case "ssh":
+		return "SSH", false
+	default:
+		return TransportBadgeText(tx, transport), false
+	}
+}
+
+// FormatBytesIEC formats a cumulative byte count using compact units.
+func FormatBytesIEC(b uint64) string {
+	const (
+		kb = 1024.0
+		mb = 1024.0 * 1024.0
+		gb = 1024.0 * 1024.0 * 1024.0
+	)
+	v := float64(b)
+	switch {
+	case b < 1024:
+		return fmt.Sprintf("%d B", b)
+	case v < mb:
+		return fmt.Sprintf("%.1f KB", v/kb)
+	case v < gb:
+		return fmt.Sprintf("%.2f MB", v/mb)
+	default:
+		return fmt.Sprintf("%.2f GB", v/gb)
+	}
+}
+
+// FormatBytesRate formats a transfer speed in bytes per second.
+func FormatBytesRate(bytesPerSec float64) string {
+	if bytesPerSec <= 0 {
+		return "0 B/s"
+	}
+	const (
+		kb = 1024.0
+		mb = 1024.0 * 1024.0
+		gb = 1024.0 * 1024.0 * 1024.0
+	)
+	switch {
+	case bytesPerSec < kb:
+		return fmt.Sprintf("%.0f B/s", bytesPerSec)
+	case bytesPerSec < mb:
+		return fmt.Sprintf("%.1f KB/s", bytesPerSec/kb)
+	case bytesPerSec < gb:
+		return fmt.Sprintf("%.2f MB/s", bytesPerSec/mb)
+	default:
+		return fmt.Sprintf("%.2f GB/s", bytesPerSec/gb)
+	}
+}
+
 func FormatUptime(start time.Time) string {
 	return FormatUptimeAt(start, time.Now())
 }

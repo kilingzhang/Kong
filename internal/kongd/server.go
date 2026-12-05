@@ -122,12 +122,13 @@ type controlRequest struct {
 }
 
 type controlConn struct {
-	ws        *kongrpc.WSConn
-	rev       int
-	principal kongproto.Principal
-	client    *clientState
-	logger    *log.Logger
-	features  map[string]bool
+	ws          *kongrpc.WSConn
+	rev         int
+	principal   kongproto.Principal
+	client      *clientState
+	logger      *log.Logger
+	features    map[string]bool
+	connectedAt time.Time
 
 	mu              sync.Mutex
 	seq             uint64
@@ -152,12 +153,13 @@ func newControlConn(ws *kongrpc.WSConn, rev int, p kongproto.Principal, cl *clie
 		}
 	}
 	return &controlConn{
-		ws:        ws,
-		rev:       rev,
-		principal: p,
-		client:    cl,
-		features:  featMap,
-		inflight:  make(map[string]struct{}),
+		ws:          ws,
+		rev:         rev,
+		principal:   p,
+		client:      cl,
+		features:    featMap,
+		connectedAt: time.Now(),
+		inflight:    make(map[string]struct{}),
 		outCh:     make(chan []byte, 512),
 		orderedCh: make(chan orderedWork, 128),
 		doneCh:    make(chan struct{}),

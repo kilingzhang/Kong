@@ -614,8 +614,6 @@ func (ctl *Controller) ObserveRenderDiagnostics(c *ui.Context, dark bool) {
 	var flags uint16 = 1 << 0
 	for idx, on := range [...]bool{
 		dark,
-		appPrefs.Interface.Tint,
-		appPrefs.Interface.GlassPanes,
 		cPrefs.ReduceMotion,
 		cPrefs.ReduceTransparency,
 		cPrefs.HighContrast,
@@ -654,8 +652,6 @@ func (ctl *Controller) ObserveRenderDiagnostics(c *ui.Context, dark bool) {
 		"scheme":              appPrefs.Interface.Scheme,
 		"material":            matName,
 		"vibrancy":            renv.AppliedVibrancy,
-		"tint":                appPrefs.Interface.Tint,
-		"glass_panes":         appPrefs.Interface.GlassPanes,
 		"theme_id":            themeID,
 		"ui_scale":            appPrefs.Interface.UIScale,
 		"font_size":           appPrefs.Interface.FontSize,

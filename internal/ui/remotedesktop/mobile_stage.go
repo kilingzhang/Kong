@@ -301,7 +301,7 @@ func (r *Controller) remoteDesktopMobileStage(c *ui.Context, p kit.Palette, tx l
 			// 1. Main full-bleed stage. On iOS with native RemoteSurface, ViewIOS.swift
 			// uses keyboardLayoutGuide + liftAboveKeyboard() so the remote screen shifts
 			// smoothly without squishing; non-native fallback shrinks above the keyboard.
-			nativeIOSLift := runtime.GOOS == "ios" && st.surface != nil && st.codec.IsVideo()
+			nativeIOSLift := runtime.GOOS == "ios" && st.surface != nil && st.usesNativeVideoSurface()
 			stageTopPad := float32(0)
 			if st.phase != remoteDesktopStreaming && st.phase != remoteDesktopReady {
 				stageTopPad = top

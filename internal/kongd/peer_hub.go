@@ -35,7 +35,10 @@ type peerEntry struct {
 	activeRoute          string
 	activeEndpoint       string
 	irohPathKind         string
+	tailscaleRelay       string
+	tailscaleDirectAddr  string
 	rttMs                int
+	connectedAt          time.Time
 	disconnectCount      int
 	lastDisconnectReason string
 	authFailed           bool
@@ -473,6 +476,15 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 		return
 	}
 
+	route := out.Channel
+	if route == "" {
+		route = kongproto.TransportForEndpoint(out.Endpoint)
+	}
+	var tsInfo tailnetPeerLinkInfo
+	if route == meshconn.ChannelTailscale && h.server != nil && h.server.transports.tailnet != nil {
+		tsInfo = h.server.transports.tailnet.PeerLinkInfo([]string{out.Endpoint})
+	}
+
 	var prevCli *kongrpc.Client
 	p.mu.Lock()
 	if p.closed {
@@ -484,16 +496,20 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 	p.client = sess.cli
 	p.online = true
 	p.connecting = false
-	p.activeRoute = out.Channel
-	if p.activeRoute == "" {
-		p.activeRoute = kongproto.TransportForEndpoint(out.Endpoint)
-	}
+	p.connectedAt = time.Now()
+	p.activeRoute = route
 	p.activeEndpoint = out.Endpoint
 	p.irohPathKind = ""
 	if sess.cli != nil {
 		if pi, ok := sess.cli.IrohPathInfo(); ok {
 			p.irohPathKind = strings.TrimSpace(pi.PathKind)
 		}
+	}
+	p.tailscaleRelay = ""
+	p.tailscaleDirectAddr = ""
+	if p.activeRoute == meshconn.ChannelTailscale && tsInfo.Found {
+		p.tailscaleRelay = tsInfo.Relay
+		p.tailscaleDirectAddr = tsInfo.DirectAddr
 	}
 	p.rttMs = out.RTTMs
 	p.authFailed = false
@@ -586,6 +602,10 @@ func (h *peerHub) handlePeerDisconnectedOutcome(p *peerEntry, dErr error, status
 	p.client = nil
 	p.online = false
 	p.connecting = false
+	p.irohPathKind = ""
+	p.tailscaleRelay = ""
+	p.tailscaleDirectAddr = ""
+	p.connectedAt = time.Time{}
 	p.disconnectCount++
 	if conn != nil {
 		p.presence = peerPresenceState{
@@ -629,6 +649,10 @@ func (h *peerHub) handlePeerStateChanged(p *peerEntry, state meshconn.HostState,
 	p.connecting = state == meshconn.HostStateDialing
 	if state != meshconn.HostStateConnected {
 		p.online = false
+		p.irohPathKind = ""
+		p.tailscaleRelay = ""
+		p.tailscaleDirectAddr = ""
+		p.connectedAt = time.Time{}
 	}
 	if conn != nil {
 		p.presence = peerPresenceState{

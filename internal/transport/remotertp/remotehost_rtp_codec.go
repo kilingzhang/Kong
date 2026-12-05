@@ -14,15 +14,16 @@ import (
 )
 
 const (
-	remoteHostRTPClockRate       = 90000
-	RemoteHostRTPMinFrameWait    = 120 * time.Millisecond
-	RemoteHostRTPMaxFrameWaitCap = 1500 * time.Millisecond
-	RemoteHostRTPMinBuckets      = 6
-	RemoteHostRTPMaxBucketsCap   = 64
-	remoteHostRTPMaxMTU          = 1380
-	RemoteHostRTPMinDatagramMTU  = 512
-	remoteHostFECGroupSize       = 4
-	RemoteHostFECHeaderSize      = 6
+	remoteHostRTPClockRate         = 90000
+	RemoteHostRTPMinFrameWait      = 120 * time.Millisecond
+	RemoteHostRTPMaxFrameWaitCap   = 1500 * time.Millisecond
+	RemoteHostRTPMaxFrameWaitTotal = 5 * time.Second
+	RemoteHostRTPMinBuckets        = 6
+	RemoteHostRTPMaxBucketsCap     = 64
+	remoteHostRTPMaxMTU            = 1380
+	RemoteHostRTPMinDatagramMTU    = 512
+	remoteHostFECGroupSize         = 4
+	RemoteHostFECHeaderSize        = 6
 )
 
 // avccToAnnexB converts 4-byte length-prefixed NAL units (Apple VideoToolbox
@@ -166,8 +167,10 @@ type remoteHostRTPReassembler struct {
 	hasLastDone  bool
 	nextStartSeq uint16
 	hasNextStart bool
+	waitIDR      bool
 	maxFrameWait time.Duration
 	maxBuckets   int
+	drainBps     int
 	nowFn        func() time.Time
 }
 
@@ -177,7 +180,11 @@ func NewRemoteHostRTPReassembler(codec kongproto.RemoteHostCodec) *remoteHostRTP
 		buckets:      make(map[uint32]*RtpFrameBucket),
 		maxFrameWait: RemoteHostRTPMinFrameWait,
 		maxBuckets:   RemoteHostRTPMinBuckets,
-		nowFn:        time.Now,
+		// Video bitrate floors at 600 kbps; assume that until telemetry
+		// reports a higher rate so large keyframes survive transmission even
+		// when host telemetry is disabled.
+		drainBps: 600_000,
+		nowFn:    time.Now,
 	}
 }
 
@@ -203,6 +210,53 @@ func (r *remoteHostRTPReassembler) SetRTT(rtt time.Duration) {
 	r.maxBuckets = buckets
 }
 
+// SetDrainBitrate records the current video bitrate so frame-completion
+// deadlines include the time needed to serialize a frame at that rate. At
+// 600 kbps a full keyframe can span a second or more; an RTT-only budget of
+// 120-1500 ms would discard it mid-transmission and trigger an endless PLI
+// keyframe storm.
+func (r *remoteHostRTPReassembler) SetDrainBitrate(bps int) {
+	if r == nil {
+		return
+	}
+	if bps < 64_000 {
+		bps = 64_000
+	}
+	r.drainBps = bps
+}
+
+// frameWaitBudget extends the RTT-derived NACK budget by the estimated
+// serialization time of the frame. Completeness is still checked on every
+// incoming packet, so this only delays the decision to discard an incomplete
+// frame.
+func (r *remoteHostRTPReassembler) frameWaitBudget(b *RtpFrameBucket) time.Duration {
+	wait := r.maxFrameWait
+	if wait <= 0 {
+		wait = RemoteHostRTPMinFrameWait
+	}
+	if b == nil || r.drainBps <= 0 {
+		return wait
+	}
+	packets := len(b.packets)
+	if b.hasMinSeq && b.hasMarker {
+		if span := int(b.markerSeq - b.minSeq + 1); span > packets {
+			packets = span
+		}
+	} else {
+		packets += 4
+	}
+	if packets <= 0 {
+		return wait
+	}
+	const approxPacketBytes = 1200
+	serialization := time.Duration(float64(packets*approxPacketBytes*8) / float64(r.drainBps) * float64(time.Second))
+	wait += serialization
+	if wait > RemoteHostRTPMaxFrameWaitTotal {
+		wait = RemoteHostRTPMaxFrameWaitTotal
+	}
+	return wait
+}
+
 func (r *remoteHostRTPReassembler) SetCodec(codec kongproto.RemoteHostCodec) {
 	if r.codec == codec {
 		return
@@ -215,6 +269,7 @@ func (r *remoteHostRTPReassembler) Reset() {
 	clear(r.buckets)
 	r.hasLastDone = false
 	r.hasNextStart = false
+	r.waitIDR = false
 }
 
 // seqBefore returns true when a precedes b in 16-bit modular RTP sequence space.
@@ -283,7 +338,7 @@ func (r *remoteHostRTPReassembler) Push(pkt *rtp.Packet) (frames []kongproto.Rem
 		if cur == nil {
 			continue
 		}
-		startSeq, ok := r.frameStartSeq(cur, tss)
+		startSeq, ok := r.frameStartSeq(cur, tss[idx:])
 		if ok && cur.hasMarker && r.bucketComplete(cur, startSeq, cur.markerSeq) {
 			var frame kongproto.RemoteHostFrame
 			var err error
@@ -302,8 +357,14 @@ func (r *remoteHostRTPReassembler) Push(pkt *rtp.Packet) (frames []kongproto.Rem
 			r.nextStartSeq = cur.markerSeq + 1
 			r.hasNextStart = true
 			if err == nil && len(frame.Data) > 0 {
-				frames = append(frames, frame)
+				if frame.Keyframe {
+					r.waitIDR = false
+					frames = append(frames, frame)
+				} else if !r.waitIDR {
+					frames = append(frames, frame)
+				}
 			} else {
+				r.waitIDR = true
 				needPLI = true
 			}
 			continue
@@ -333,6 +394,7 @@ func (r *remoteHostRTPReassembler) Push(pkt *rtp.Packet) (frames []kongproto.Rem
 				r.hasLastDone = true
 				r.nextStartSeq = cur.markerSeq + 1
 				r.hasNextStart = true
+				r.waitIDR = false
 				frames = append(frames, frame)
 				continue
 			}
@@ -349,10 +411,7 @@ func (r *remoteHostRTPReassembler) Push(pkt *rtp.Packet) (frames []kongproto.Rem
 
 		// If this bucket exceeded the RTT-adapted NACK wait budget / max bucket cap,
 		// evict it cleanly and request a fresh keyframe.
-		waitBudget := r.maxFrameWait
-		if waitBudget <= 0 {
-			waitBudget = RemoteHostRTPMinFrameWait
-		}
+		waitBudget := r.frameWaitBudget(cur)
 		bucketCap := r.maxBuckets
 		if bucketCap <= 0 {
 			bucketCap = RemoteHostRTPMinBuckets
@@ -371,6 +430,7 @@ func (r *remoteHostRTPReassembler) Push(pkt *rtp.Packet) (frames []kongproto.Rem
 				r.hasLastDone = true
 				r.hasNextStart = false
 			}
+			r.waitIDR = true
 			needPLI = true
 			continue
 		}

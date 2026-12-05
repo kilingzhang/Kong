@@ -592,7 +592,14 @@ func (r *Controller) remoteDesktopPullClipboardFromHost() {
 }
 
 func (r *Controller) remoteDesktopPullClipboardSession(st *remoteDesktopState) {
-	if st == nil || st.stream == nil {
+	if st == nil {
+		return
+	}
+	if st.isAppleShare() {
+		r.pullAppleShareClipboard(st)
+		return
+	}
+	if st.stream == nil {
 		return
 	}
 	stream := st.stream
@@ -689,7 +696,7 @@ func (r *Controller) remoteDesktopDispatchVirtualText(text string) {
 
 func (r *Controller) remoteDesktopStepZoom(delta float64) {
 	st := r.remoteDesktopState()
-	if st.surface != nil && st.svc != nil && st.codec.IsVideo() {
+	if st.surface != nil && st.svc != nil && st.usesNativeVideoSurface() {
 		factor := 1.25
 		if delta < 0 {
 			factor = 0.8

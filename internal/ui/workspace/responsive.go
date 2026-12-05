@@ -273,9 +273,8 @@ func (w *Controller) IsCompactSidebarTrackpadSwipe(ev ui.InputEvent) bool {
 	if w.NavB.TouchInputActive || !w.IsDesktopPlatform() {
 		return false
 	}
-	f := w.host.InterfacePrefs()
 	swipeDX := TrackpadSwipeDX(ev)
-	if !w.NavA.CompactWorkspace || w.NavA.CompactSidebarOpen || !f.Trackpad || f.Gesture == "Off" ||
+	if !w.NavA.CompactWorkspace || w.NavA.CompactSidebarOpen ||
 		ev.Kind != ui.InputScroll || !ev.Precise || ev.Momentum || ev.Mods != 0 ||
 		-swipeDX <= 1.5*max(ev.DY, -ev.DY) {
 		return false
@@ -287,9 +286,8 @@ func (w *Controller) isCompactSidebarTrackpadClose(ev ui.InputEvent) bool {
 	if w.NavB.TouchInputActive || !w.IsDesktopPlatform() {
 		return false
 	}
-	f := w.host.InterfacePrefs()
 	swipeDX := TrackpadSwipeDX(ev)
-	return w.NavA.CompactWorkspace && w.NavA.CompactSidebarOpen && f.Trackpad && f.Gesture != "Off" &&
+	return w.NavA.CompactWorkspace && w.NavA.CompactSidebarOpen &&
 		ev.Kind == ui.InputScroll && ev.Precise && !ev.Momentum && ev.Mods == 0 &&
 		swipeDX > 1.5*max(ev.DY, -ev.DY)
 }
@@ -399,9 +397,6 @@ func (w *Controller) CompactSidebarToggle(c *ui.Context, p kit.Palette, closeDra
 }
 
 func (w *Controller) CompactSidebarTogglePane() string {
-	if w.host.InterfacePrefs().HeaderBehavior != "Always show" {
-		return ""
-	}
 	wl := w.EnsureLayout()
 	if win := wl.ActiveWindow(); win != nil {
 		for _, layer := range win.Layers {

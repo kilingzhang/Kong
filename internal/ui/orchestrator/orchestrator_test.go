@@ -83,6 +83,9 @@ func TestResolveSchedulerEventCopyAndHelpers(t *testing.T) {
 	if !IsSchedulerHandoffPromptPrefix("[plan review due] 30 invocations") {
 		t.Fatalf("expected IsSchedulerHandoffPromptPrefix to match")
 	}
+	if !IsSchedulerHandoffPromptPrefix("Coordinate the Swarm collaboration for this goal: take a look") {
+		t.Fatalf("expected IsSchedulerHandoffPromptPrefix to match the internal swarm start prompt")
+	}
 }
 
 func TestSessionStatusLabel(t *testing.T) {

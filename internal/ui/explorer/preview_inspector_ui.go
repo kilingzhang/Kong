@@ -213,8 +213,8 @@ func (ex *Controller) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.P
 
 	root.Children(func() {
 		if fadeContent {
-			inact, tinted := ex.host.InactivePaneSurface(t, p)
-			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, inact, tinted)
+			inact := ex.host.InactivePaneSurface(t, p)
+			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, inact)
 		}
 		if fp.path == "" {
 			ex.renderEmptyCard(c, p, tx, kit.FolderIcon, tx.FilePreviewPaneTitle(), "", nil)

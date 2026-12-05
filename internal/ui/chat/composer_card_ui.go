@@ -184,6 +184,9 @@ func (a *Controller) renderComposerInputRow(
 				in.ReplaceText(r.Start, r.End, r.Text)
 				fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, fc.Sv, fc.Running, fc.isDraft)
 			}
+			if !voiceLocked {
+				autoSpaceComposerMarkerInput(in, pv)
+			}
 			if !voiceLocked && (in.Focused() || pv.TriggerUI.ComposerSelTracked) {
 				anchor, caret := in.TextAnchorCaret()
 				start := min(anchor, caret)
@@ -220,12 +223,21 @@ func (a *Controller) renderComposerInputRow(
 
 			a.applyComposerPointerAndFocusGlow(c, fc, inputBody, card, in)
 
+			var tokenChips []agentComposerTokenChip
+			var tokenChipArgs agentComposerTokenChipArgs
+			tokenChipDraft := pv.Draft
 			if !voiceLocked {
+				tokenChipArgs = agentComposerTokenChipArgs{
+					T: t, P: p, Blk: blk, Pv: pv, Proj: fc.Proj, HasProj: fc.HasProj,
+				}
+				a.snapAgentComposerTokenChipSelection(in, tokenChipArgs)
 				trig, trigItems = a.syncAgentComposerTrigger(in, AgentComposerTriggerArgs{
 					Blk: blk, Pv: pv, Proj: fc.Proj, HasProj: fc.HasProj,
 					EffModel: fc.EffModel, ShownEffort: fc.ShownEffort, Tx: tx, local: fc.local,
 				})
 				popupOpen = trig.Kind != ""
+				tokenChipArgs.Trig = trig
+				tokenChips = a.renderAgentComposerTokenChips(c, inSlot, in, tokenChipArgs)
 				a.renderAgentComposerSkillPreview(c, in, inSlot, agentComposerSkillPreviewArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: fc.Proj, HasProj: fc.HasProj, popupOpen: popupOpen, local: fc.local})
 			}
 
@@ -233,7 +245,13 @@ func (a *Controller) renderComposerInputRow(
 				if len(chips) > 0 && handleComposerCitationKey(k, citationDraft, chips) {
 					return true
 				}
-				return a.handleComposerTextKey(c, fc, k, popupOpen, trig, trigItems)
+				if len(tokenChips) > 0 && a.handleComposerTokenChipKey(k, tokenChipDraft, tokenChips, tokenChipArgs) {
+					return true
+				}
+				if a.handleComposerTextKey(c, fc, k, popupOpen, trig, trigItems) {
+					return true
+				}
+				return a.handleComposerMarkdownNewline(k, fc)
 			})
 		})
 

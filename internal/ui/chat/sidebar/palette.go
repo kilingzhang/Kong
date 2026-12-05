@@ -120,7 +120,7 @@ func (s *Controller) buildQuickPaletteSectionsWithState(c *ui.Context, t *ui.The
 }
 
 func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildCtx) []PaletteEntry {
-	t, tx, ws := pc.t, pc.tx, pc.ws
+	tx, ws := pc.tx, pc.ws
 	activeSess, hasActiveSess, ql := pc.activeSess, pc.hasActiveSess, pc.ql
 	var cmds []PaletteEntry
 	addCmd := func(key, title, badge string, fn func()) {
@@ -207,12 +207,13 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 				})
 			}
 		}
+		settleShortcut := s.h.ShortcutDisplayFor("session.settle")
 		if activeSess.SettledAt != nil {
-			addCmd("cmd-reopen", tx.PaletteCmdReopenSession(), "", func() {
+			addCmd("cmd-reopen", tx.PaletteCmdReopenSession(), settleShortcut, func() {
 				s.h.SetSessionSettled(sessID, false)
 			})
 		} else if !activeSess.HasActiveWork() {
-			addCmd("cmd-settle", tx.PaletteCmdSettleSession(), "", func() {
+			addCmd("cmd-settle", tx.PaletteCmdSettleSession(), settleShortcut, func() {
 				s.h.SetSessionSettled(sessID, true)
 			})
 		}
@@ -221,8 +222,35 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 		addCmd("cmd-toggle-sidebar", tx.PaletteCmdToggleSidebar(), s.h.ShortcutDisplayFor("client.sidebar.toggle"), func() {
 			s.h.ToggleSidebar()
 		})
+		addCmd("cmd-decision-deck", tx.PaletteCmdDecisionDeck(), s.h.ShortcutDisplayFor("session.decision_deck"), func() {
+			s.OpenDecisionDeck()
+		})
+		addCmd("cmd-next-attention", tx.PaletteCmdNextAttention(), s.h.ShortcutDisplayFor("session.next_attention"), func() {
+			s.h.ExecuteShortcut("session.next_attention")
+		})
+		groupTitle := tx.SidebarGroupByProject()
+		if s.shelves.Triage.GroupMode == SidebarGroupByProject {
+			groupTitle = tx.SidebarGroupByStatus()
+		}
+		addCmd("cmd-toggle-group-mode", groupTitle, "", func() {
+			s.toggleDesktopGroupMode()
+		})
+		_, _, recents, _, _, _, _ := s.FamilyBuckets(c.Now())
+		if ids := s.recentsSettleableIDs(recents); len(ids) > 0 {
+			addCmd("cmd-settle-read", tx.PaletteCmdSettleRead(), "", func() {
+				s.h.BatchSettleSessions(ids)
+			})
+		}
 	}
 	s.appendPaletteActiveBlockCommands(c, pc, addCmd, panePalette)
+	s.appendPaletteAppAndLayoutCommands(pc, addCmd, panePalette)
+	return cmds
+}
+
+func (s *Controller) appendPaletteAppAndLayoutCommands(
+	pc paletteBuildCtx, addCmd func(string, string, string, func()), panePalette bool,
+) {
+	t, tx := pc.t, pc.tx
 	isDark := t.Dark
 	addCmd("cmd-appearance", tx.PaletteCmdToggleAppearance(), "", func() {
 		if isDark {
@@ -278,8 +306,6 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 	addCmd("cmd-screensaver", tx.PaletteCmdScreensaver(), s.h.ShortcutDisplayFor("client.screensaver"), func() {
 		s.h.StartScreensaver()
 	})
-
-	return cmds
 }
 
 func (s *Controller) appendPaletteActiveBlockCommands(

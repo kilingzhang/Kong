@@ -320,6 +320,7 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 		},
 		Sessions: []agentproto.Session{
 			{ID: "s-idle", ProjectID: "proj-1", Title: "Idle Session", Status: "idle", UpdatedAt: nowMs},
+			{ID: "s-unread", ProjectID: "proj-1", Title: "Unread Session", Status: "idle", HasUnread: true, UpdatedAt: nowMs - 500},
 			{ID: "s-run", ProjectID: "proj-1", Title: "Running Session", Status: "running", UpdatedAt: nowMs - 1000},
 			{ID: "s-appr", ProjectID: "proj-1", Title: "Approval Session", Status: "idle", PendingCount: 1, UpdatedAt: nowMs - 2000},
 			{ID: "s-done", ProjectID: "proj-1", Title: "Settled Session", Status: "idle", SettledAt: &settledMs, UpdatedAt: settledMs},
@@ -351,17 +352,38 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 	}
 	a.settings.Window.InWindowOpen = false
 	tt.Frame()
-	for _, lbl := range []string{tx.MobileFilterAll(), tx.MobileFilterRunning(), tx.MobileFilterApproval(), tx.MobileFilterSettled()} {
+	for _, lbl := range []string{tx.MobileFilterAll(), tx.MobileFilterUnread(), tx.MobileFilterRunning(), tx.MobileFilterApproval(), tx.MobileFilterSettled()} {
 		if _, ok := tt.AccessByRole(ui.RoleTab, lbl); !ok {
 			t.Fatalf("missing session status filter pill %q; texts=%v", lbl, tt.Texts())
 		}
 	}
-	if settledBtn, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarSettledShelf()); ok {
-		if dockTab, dOk := tt.AccessByRole(ui.RoleTab, tx.MobileTabSessions()); dOk && settledBtn.Bounds.Y+settledBtn.Bounds.H > dockTab.Bounds.Y {
-			t.Fatalf("expected bottom drawer above dock, got settled=%+v dock=%+v", settledBtn.Bounds, dockTab.Bounds)
+	for _, hiddenHeader := range []string{tx.SidebarWorkingShelf(), tx.SidebarScheduledShelf(), tx.SidebarOlderShelf()} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, hiddenHeader); ok {
+			t.Fatalf("expected %q bucket header to be replaced by top filter pills; texts=%v", hiddenHeader, tt.Texts())
 		}
 	}
+	if !tt.HasText("Running Session") || !tt.HasText("Idle Session") || !tt.HasText("Unread Session") || !tt.HasText("Approval Session") {
+		t.Fatalf("expected active sessions in the flat All list; texts=%v", tt.Texts())
+	}
+	if tt.HasText("Settled Session") {
+		t.Fatalf("did not expect settled sessions in All; texts=%v", tt.Texts())
+	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-all", tt)
+
+	// Unread filter shows only sessions with unread results.
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterUnread())
+	if a.chatCtrl().State.SidebarSearch.PhoneStatusFilter != kit.PhoneFilterUnread {
+		t.Fatalf("expected PhoneFilterUnread, got %v", a.chatCtrl().State.SidebarSearch.PhoneStatusFilter)
+	}
+	if _, ok := tt.Find("Unread Session"); !ok {
+		t.Fatalf("expected Unread Session under unread filter; texts=%v", tt.Texts())
+	}
+	for _, hidden := range []string{"Idle Session", "Running Session", "Approval Session", "Settled Session"} {
+		if _, ok := tt.Find(hidden); ok {
+			t.Fatalf("did not expect %q under unread filter", hidden)
+		}
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-unread", tt)
 
 	// Running filter shows only Running Session.
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterRunning())
@@ -371,9 +393,14 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 	if _, ok := tt.Find("Running Session"); !ok {
 		t.Fatalf("expected Running Session under running filter; texts=%v", tt.Texts())
 	}
-	for _, hidden := range []string{"Idle Session", "Approval Session", "Settled Session"} {
+	for _, hidden := range []string{"Idle Session", "Unread Session", "Approval Session", "Settled Session"} {
 		if _, ok := tt.Find(hidden); ok {
 			t.Fatalf("did not expect %q under running filter", hidden)
+		}
+	}
+	for _, hiddenHeader := range []string{tx.SidebarWorkingShelf(), tx.SidebarRecentsShelf(), tx.SidebarSettledShelf()} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, hiddenHeader); ok {
+			t.Fatalf("did not expect %q shelf header under running filter", hiddenHeader)
 		}
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-running", tt)
@@ -386,7 +413,7 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 	if _, ok := tt.Find("Approval Session"); !ok {
 		t.Fatalf("expected Approval Session under approval filter; texts=%v", tt.Texts())
 	}
-	for _, hidden := range []string{"Idle Session", "Running Session", "Settled Session"} {
+	for _, hidden := range []string{"Idle Session", "Unread Session", "Running Session", "Settled Session"} {
 		if _, ok := tt.Find(hidden); ok {
 			t.Fatalf("did not expect %q under approval filter", hidden)
 		}
@@ -400,27 +427,51 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 	if _, ok := tt.Find("Settled Session"); !ok {
 		t.Fatalf("expected Settled Session under settled filter; texts=%v", tt.Texts())
 	}
-	for _, hidden := range []string{"Idle Session", "Running Session", "Approval Session"} {
+	for _, hidden := range []string{"Idle Session", "Unread Session", "Running Session", "Approval Session"} {
 		if _, ok := tt.Find(hidden); ok {
 			t.Fatalf("did not expect %q under settled filter", hidden)
 		}
 	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarSettledShelf()); ok {
+		t.Fatal("expected settled sessions to render directly under the settled filter, not behind a drawer header")
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-settled", tt)
 
-	// Back to All restores active rows and collapsible drawers without altering SettledExpanded.
+	// Back to All restores the flat active list without any status bucket drawers.
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterAll())
 	if a.chatCtrl().State.SidebarSearch.PhoneStatusFilter != kit.PhoneFilterAll || a.chatCtrl().State.SidebarShelves.SettledExpanded {
 		t.Fatalf("unexpected state returning to All filter: filter=%v settledExpanded=%v",
 			a.chatCtrl().State.SidebarSearch.PhoneStatusFilter, a.chatCtrl().State.SidebarShelves.SettledExpanded)
 	}
-	for _, shown := range []string{"Idle Session", "Approval Session", tx.SidebarWorkingShelf()} {
+	for _, shown := range []string{"Idle Session", "Unread Session", "Approval Session", "Running Session"} {
 		if _, ok := tt.Find(shown); !ok {
 			t.Fatalf("expected %q restored under All filter; texts=%v", shown, tt.Texts())
 		}
 	}
-	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
-	if _, ok := tt.Find("Running Session"); !ok {
-		t.Fatalf("expected Running Session when opening restored Working drawer; texts=%v", tt.Texts())
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarWorkingShelf()); ok {
+		t.Fatal("expected no Working drawer after returning to All")
 	}
+
+	// Empty filter results show a plain hint instead of an empty shelf header.
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
+		Revision: 2,
+		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
+		Sessions: []agentproto.Session{{ID: "s-idle", ProjectID: "proj-1", Title: "Idle Session", Status: "idle", UpdatedAt: nowMs}},
+	})
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterUnread())
+	if _, ok := tt.Find(tx.MobileFilterUnreadEmpty()); !ok {
+		t.Fatalf("expected unread empty hint; texts=%v", tt.Texts())
+	}
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterRunning())
+	if _, ok := tt.Find(tx.MobileFilterRunningEmpty()); !ok {
+		t.Fatalf("expected running empty hint; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-running-empty", tt)
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterSettled())
+	if _, ok := tt.Find(tx.AgentSettledEmpty()); !ok {
+		t.Fatalf("expected settled empty hint; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-settled-empty", tt)
 }
 
 type nodesRecordingWorkspaceHost struct {
@@ -564,21 +615,21 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	}
 }
 
-type capturedCreateRPC struct {
-	NodeID            string `json:"-"`
-	ProjectID         string `json:"project_id"`
-	Engine            string `json:"engine"`
-	WorkspaceStrategy *struct {
-		Type    string `json:"type"`
-		BaseRef string `json:"base_ref"`
-	} `json:"workspace_strategy"`
-	InitialTurn *struct {
-		Prompt string `json:"prompt"`
-	} `json:"initial_turn"`
-}
-
-func TestMobileHomeTabsNewTaskSheetSubmit(t *testing.T) {
+func TestMobileHomeTabsNewTaskSheetOpensNewSession(t *testing.T) {
 	a, gw, tt, tx := newMobileHomeTestApp(t)
+	gw.Handle("provider.status", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		var in struct {
+			Driver string `json:"driver"`
+		}
+		_ = json.Unmarshal(raw, &in)
+		if agentproto.NormalizeEngine(in.Driver) != agentproto.EngineCodex {
+			return agentproto.ProviderStatusSnapshot{Driver: in.Driver}, nil
+		}
+		return agentproto.BuildCodexProviderStatusSnapshot(agentproto.DaemonStatus{
+			Running:   true,
+			CodexPath: "/usr/local/bin/codex",
+		}), nil
+	})
 	a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{
 		Hosts: []kongproto.HostRecord{
 			{
@@ -603,30 +654,6 @@ func TestMobileHomeTabsNewTaskSheetSubmit(t *testing.T) {
 		Projects: []agentproto.Project{{ID: "proj-remote", Name: "Kong Studio", RootPath: "/Users/dev/studio"}},
 	})
 
-	var created capturedCreateRPC
-	var createCalls int
-	gw.Handle("agent.session.create", func(_ context.Context, nodeID string, params json.RawMessage) (any, error) {
-		createCalls++
-		if err := json.Unmarshal(params, &created); err != nil {
-			return nil, err
-		}
-		created.NodeID = nodeID
-		return map[string]any{
-			"session": agentproto.Session{
-				ID:            "sess-created",
-				ProjectID:     "proj-remote",
-				Title:         "Ship mobile tabs",
-				Status:        "running",
-				UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineClaude},
-				UpdatedAt:     time.Now().UnixMilli(),
-			},
-			"attached":     true,
-			"last_seq":     1,
-			"turn_started": true,
-			"turn_id":      "turn-1",
-		}, nil
-	})
-
 	tt.Frame()
 	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNewTaskOrb())
 	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalNewTask {
@@ -648,7 +675,7 @@ func TestMobileHomeTabsNewTaskSheetSubmit(t *testing.T) {
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-new-task-sheet", tt)
 
-	// Select remote project, enable worktree, set branch, pick Claude engine, enter prompt, submit.
+	// Select remote project, enable worktree, set branch, then continue into the new session page.
 	clickAccessCenter(t, tt, ui.RoleButton, "Kong Studio")
 	if got := a.wsCtrl().PhoneShell.NewTask.ProjectID; got != "@mac-studio/proj-remote" {
 		t.Fatalf("expected selected project @mac-studio/proj-remote, got %q", got)
@@ -663,35 +690,29 @@ func TestMobileHomeTabsNewTaskSheetSubmit(t *testing.T) {
 	tt.Type("feat/wt1-test")
 	tt.Frame()
 
-	claudeLbl := a.settingsCtrl().EngineDisplayLabel(tx, agentproto.EngineClaude)
-	clickAccessCenter(t, tt, ui.RoleButton, claudeLbl)
-	if a.wsCtrl().PhoneShell.NewTask.Engine != agentproto.EngineClaude {
-		t.Fatalf("expected EngineClaude selected, got %q", a.wsCtrl().PhoneShell.NewTask.Engine)
-	}
-
-	clickAccessCenter(t, tt, ui.RoleTextField, tx.MobileNewTaskPromptPlaceholder())
-	tt.Type("Ship mobile tabs")
-	tt.Frame()
-
-	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNewTaskStart())
+	clickAccessCenter(t, tt, ui.RoleButton, tx.AgentNewSession())
 	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalNone {
-		t.Fatalf("expected sheet modal closed after submit, got %v", a.wsCtrl().PhoneShell.ActiveModal)
+		t.Fatalf("expected sheet modal closed after continuing, got %v", a.wsCtrl().PhoneShell.ActiveModal)
 	}
 	if a.wsCtrl().NavA.PhoneOnSessionList {
-		t.Fatal("expected New Task submission to navigate into thread view")
+		t.Fatal("expected New Task continuation to navigate into the new session page")
 	}
-	if createCalls != 1 {
-		t.Fatalf("expected 1 agent.session.create RPC call, got %d", createCalls)
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
+	blk := a.chatCtrl().PrimaryChatBlockInWindow(win)
+	if blk == nil {
+		t.Fatal("expected an active chat block for the new session page")
 	}
-	if created.NodeID != "mac-studio" || created.ProjectID != "proj-remote" || created.Engine != agentproto.EngineClaude {
-		t.Fatalf("unexpected create target metadata: %+v", created)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	if pv.TargetProjectID != "@mac-studio/proj-remote" {
+		t.Fatalf("expected new session page bound to @mac-studio/proj-remote, got %q", pv.TargetProjectID)
 	}
-	if created.WorkspaceStrategy == nil || created.WorkspaceStrategy.Type != agentproto.WorkspaceStrategyWorktree || created.WorkspaceStrategy.BaseRef != "feat/wt1-test" {
-		t.Fatalf("unexpected worktree strategy sent: %+v", created.WorkspaceStrategy)
+	if pv.WtPicker.Mode != agentproto.WorkspaceStrategyWorktree || pv.WtPicker.BaseBranch != "feat/wt1-test" {
+		t.Fatalf("unexpected worktree picker state: mode=%q base=%q", pv.WtPicker.Mode, pv.WtPicker.BaseBranch)
 	}
-	if created.InitialTurn == nil || created.InitialTurn.Prompt != "Ship mobile tabs" {
-		t.Fatalf("unexpected initial prompt sent: %+v", created.InitialTurn)
+	if pv.Draft != "" || pv.PickerUI.EngineOverride != "" {
+		t.Fatalf("expected a blank session composer, got draft=%q engine=%q", pv.Draft, pv.PickerUI.EngineOverride)
 	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-new-session-page", tt)
 }
 
 func TestMobileOpenSessionInThreadHydratesSession(t *testing.T) {

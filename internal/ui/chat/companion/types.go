@@ -109,13 +109,12 @@ type CompanionTabStripArgs struct {
 
 // SubagentRowArgs configures rendering an individual subagent timeline row.
 type SubagentRowArgs struct {
-	Theme    *ui.Theme
-	Palette  kit.Palette
-	Tones    kit.AgentTones
-	Tx       locales.Messages
-	BlockID  string
-	Item     *RenderItem
-	Indented bool
+	Theme   *ui.Theme
+	Palette kit.Palette
+	Tones   kit.AgentTones
+	Tx      locales.Messages
+	BlockID string
+	Item    *RenderItem
 }
 
 // SubagentGroupArgs configures rendering a collapsible group of subagent timeline rows.

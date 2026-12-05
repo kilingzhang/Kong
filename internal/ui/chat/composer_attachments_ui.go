@@ -829,6 +829,7 @@ func (a *Controller) renderAgentUserBubbleBox(c *ui.Context, args agentUserBubbl
 	}
 	a.renderAgentUserMessageBody(c, bubble, agentUserMsgBodyArgs{
 		Tones: tones, P: p, Tx: tx, Sv: sv,
+		Pv:       args.Pv,
 		location: a.AgentMessageLocation(blockID, projectRoot), Item: item,
 	})
 }

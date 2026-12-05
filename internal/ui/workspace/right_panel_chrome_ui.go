@@ -76,7 +76,7 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 	touch := w.UseTouchUI(c)
 
 	headerActionTone := p.Muted
-	if w.host.Material() == 0 && w.host.InterfacePrefs().GlassPanes {
+	if w.host.Material() == 0 {
 		headerActionTone = p.Text.Alpha(kit.ChromeFaintAlpha)
 	}
 	hdrHeight := opts.HeaderHeight

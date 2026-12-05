@@ -38,7 +38,6 @@ func (h *terminalHost) BlurFocusedInputs(c *ui.Context)            { h.a.wsCtrl(
 func (h *terminalHost) Tx(c *ui.Context) locales.Messages          { return h.a.tx(c) }
 func (h *terminalHost) Msg() locales.Messages                      { return h.a.msg() }
 func (h *terminalHost) Material() int                              { return h.a.material }
-func (h *terminalHost) InterfacePrefs() prefs.InterfacePreferences { return h.a.prefs.Interface }
 func (h *terminalHost) TerminalPrefs() prefs.TerminalPreferences   { return h.a.prefs.Terminal }
 func (h *terminalHost) NotificationPrefs() prefs.NotificationPreferences {
 	return h.a.prefs.Notifications
@@ -175,14 +174,6 @@ func (h *terminalHost) ResolveRestartCwd(blockID string) string {
 }
 func (h *terminalHost) IsBlockFocusedAndActive(blockID string) bool {
 	return h.a.isTerminalBlockFocusedAndActive(blockID)
-}
-func (h *terminalHost) FocusBlockOnHover(blockID string) {
-	if h.a.layout == nil {
-		return
-	}
-	if win := h.a.layout.ActiveWindow(); win != nil && win.FocusedBlockID != blockID {
-		win.FocusedBlockID = blockID
-	}
 }
 func (h *terminalHost) FocusTerminalBySessionID(terminalID string) {
 	h.a.focusTerminalBySessionID(terminalID)
@@ -489,7 +480,7 @@ func (a *app) openNewTerminalInWorkspace(mode, direction string) string {
 				direction = "horizontal"
 			}
 			newID = wl.SplitBlock(anchor.ID, direction, blockKindTerminal)
-			if a.prefs.Interface.AutoBalance && win != nil {
+			if win != nil {
 				for _, l := range win.Layers {
 					kit.BalanceSplitTree(l.Layout)
 				}

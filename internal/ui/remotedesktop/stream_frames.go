@@ -15,6 +15,7 @@ type rdReadLoopHandle struct {
 	stream         *kongrpc.RemoteHostStream
 	activeSvcPtr   *atomic.Pointer[remoteview.Service]
 	telemetryFlags *atomic.Uint32
+	lastKFDiagMs   *atomic.Int64
 	stageTiming    *remoteview.StageTelemetryTracker
 	snapshot       bool
 }
@@ -28,6 +29,9 @@ type rdTickerTelemetrySample struct {
 	srvTel        kongproto.RemoteHostStreamTelemetry
 	pipeTiming    kongproto.RemoteHostPipelineTiming
 	reportedRTTMs int64
+	txBytes       uint64
+	rxBytes       uint64
+	hasWireBytes  bool
 }
 
 func collectRDTelemetrySample(h rdReadLoopHandle, hudOrInfoOpen, debugHUD bool) rdTickerTelemetrySample {
@@ -37,6 +41,10 @@ func collectRDTelemetrySample(h rdReadLoopHandle, hudOrInfoOpen, debugHUD bool) 
 			sample.stats = (*p).Stats()
 			sample.hasStats = true
 		}
+	}
+	if h.stream != nil {
+		sample.txBytes, sample.rxBytes = h.stream.WireBytes()
+		sample.hasWireBytes = true
 	}
 	if h.client != nil {
 		if pi, ok := h.client.IrohPathInfo(); ok {
@@ -107,7 +115,159 @@ type rdDecodeJob struct {
 	keyframe bool
 	pts      int64
 	timing   *remoteview.StageTelemetryTracker
+	onKFReq  func(reason string, reliable bool)
 	barrier  chan struct{}
+}
+
+var (
+	rdActivePingInterval  = 3 * time.Second
+	rdActiveStallTimeout  = 6500 * time.Millisecond
+	rdResumeStallTimeout  = 4 * time.Second
+	rdTelemetryTickPeriod = time.Second
+)
+
+var errRemoteHostStreamStalled = errors.New("remotehost: stream stalled")
+
+func sendStreamPingAsync(stream *kongrpc.RemoteHostStream) {
+	if stream == nil {
+		return
+	}
+	go func() {
+		if err := stream.Ping(time.Now().UnixMicro()); err != nil && !errors.Is(err, kongrpc.ErrRemoteHostStreamEnded) {
+			stream.AbortStalled(err)
+		}
+	}()
+}
+
+type rdLivenessState struct {
+	pendingPingSince time.Time
+	lastPingSentAt   time.Time
+	pingTicks        int
+}
+
+// tickRDStreamLiveness sends keepalive pings when streaming and aborts
+// stalled streams when resume probes or active pings time out. Returns true
+// when the stream was aborted and the ticker goroutine should exit.
+func (r *Controller) tickRDStreamLiveness(
+	h rdReadLoopHandle,
+	activeStream bool,
+	debugHUD bool,
+	transport string,
+	pathKind string,
+	st *rdLivenessState,
+) bool {
+	st.pingTicks++
+	if h.stream == nil {
+		return false
+	}
+	h.stream.SetTelemetryEnabled(debugHUD)
+	if !activeStream {
+		st.pendingPingSince = time.Time{}
+		h.stream.ClearResumeProbe()
+		if debugHUD && st.pingTicks%3 == 1 {
+			sendStreamPingAsync(h.stream)
+		}
+		return false
+	}
+	now := time.Now()
+	lastPong := h.stream.LastPongAt()
+	if !st.pendingPingSince.IsZero() && !lastPong.Before(st.pendingPingSince) {
+		st.pendingPingSince = time.Time{}
+	}
+	if resumeProbeAt := h.stream.ResumeProbeAt(); !resumeProbeAt.IsZero() {
+		if !lastPong.Before(resumeProbeAt) {
+			h.stream.ClearResumeProbe()
+		} else if now.Sub(resumeProbeAt) >= rdResumeStallTimeout {
+			r.recordRDStallDetected(rdStallDiagInput{
+				kind: "resume_probe", stalledMs: now.Sub(resumeProbeAt).Milliseconds(),
+				lastPongAgeMs: rdLastPongAgeMs(h.stream, now), transport: transport, pathKind: pathKind,
+			})
+			h.stream.AbortStalled(errRemoteHostStreamStalled)
+			return true
+		} else if now.Sub(resumeProbeAt) >= rdResumeStallTimeout/2 && now.Sub(st.lastPingSentAt) >= time.Second {
+			st.lastPingSentAt = now
+			sendStreamPingAsync(h.stream)
+		}
+	}
+	if debugHUD || st.lastPingSentAt.IsZero() || now.Sub(st.lastPingSentAt) >= rdActivePingInterval {
+		st.lastPingSentAt = now
+		if st.pendingPingSince.IsZero() {
+			st.pendingPingSince = now
+		}
+		sendStreamPingAsync(h.stream)
+	}
+	if !st.pendingPingSince.IsZero() && lastPong.Before(st.pendingPingSince) && now.Sub(st.pendingPingSince) >= rdActiveStallTimeout {
+		r.recordRDStallDetected(rdStallDiagInput{
+			kind: "active_ping", stalledMs: now.Sub(st.pendingPingSince).Milliseconds(),
+			lastPongAgeMs: rdLastPongAgeMs(h.stream, now), transport: transport, pathKind: pathKind,
+		})
+		h.stream.AbortStalled(errRemoteHostStreamStalled)
+		return true
+	}
+	return false
+}
+
+// postRDTelemetryUIUpdate applies sampled FPS, path, frame stats, and debug
+// telemetry onto the hub UI state when visible values changed.
+func (r *Controller) postRDTelemetryUIUpdate(
+	h rdReadLoopHandle,
+	fps int,
+	transport string,
+	pathKind string,
+	debugHUD bool,
+	sample rdTickerTelemetrySample,
+) {
+	r.host.PostHubUIUpdate(func() {
+		st := r.sessionByGen(h.gen)
+		if st == nil || !st.open || st.gen != h.gen || st.stream != h.stream {
+			return
+		}
+		uiChanged := false
+		if st.decoder.measuredFPS != fps {
+			st.decoder.measuredFPS = fps
+			uiChanged = true
+		}
+		if transport != "" && st.decoder.transportName != transport {
+			st.decoder.transportName = transport
+			uiChanged = true
+		}
+		if pathKind != "" && st.decoder.irohPathKind != pathKind {
+			st.decoder.irohPathKind = pathKind
+			uiChanged = true
+		}
+		if sample.hasStats {
+			stats := sample.stats
+			if int(st.viewportHUD.shownFPS+0.5) != int(stats.ShownFPS+0.5) {
+				uiChanged = true
+			}
+			if (st.unlockUI.showDebugHUD || st.menusA.infoMenuOpen) &&
+				(st.viewportHUD.frameDecoded != stats.Decoded || st.viewportHUD.frameDrops != stats.Dropped ||
+					st.viewportHUD.shownFPS != stats.ShownFPS || st.viewportHUD.stutters != stats.Stutters ||
+					st.viewportHUD.bitrateBps != stats.BitrateBps) {
+				uiChanged = true
+			}
+			st.viewportHUD.frameDecoded = stats.Decoded
+			st.viewportHUD.frameDrops = stats.Dropped
+			st.viewportHUD.shownFPS = stats.ShownFPS
+			st.viewportHUD.decodeMs = stats.DecodeMs
+			st.viewportHUD.bitrateBps = stats.BitrateBps
+			st.viewportHUD.stutters = stats.Stutters
+			st.viewportHUD.stutterTimeline = stats.Timeline
+		}
+		if sample.hasWireBytes && (st.viewportHUD.txBytes != sample.txBytes || st.viewportHUD.rxBytes != sample.rxBytes) {
+			st.viewportHUD.txBytes = sample.txBytes
+			st.viewportHUD.rxBytes = sample.rxBytes
+			if st.unlockUI.showDebugHUD || st.menusA.infoMenuOpen {
+				uiChanged = true
+			}
+		}
+		if debugHUD && st.unlockUI.showDebugHUD {
+			applyRDDebugTelemetry(st, sample)
+		}
+		if uiChanged || st.unlockUI.showDebugHUD {
+			r.invalidateRemoteDesktopWindow()
+		}
+	})
 }
 
 func (r *Controller) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan struct{}, frameCounter *atomic.Int64) {
@@ -115,21 +275,23 @@ func (r *Controller) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan 
 		return
 	}
 	go func() {
-		tick := time.NewTicker(time.Second)
+		tick := time.NewTicker(rdTelemetryTickPeriod)
 		defer tick.Stop()
 		lastReportedFPS := -1
 		lastTransport := ""
 		lastPathKind := ""
+		hadPathObs := false
 		lastShownFPSInt := -1
 		var lastHUDStats remoteview.FrameStats
 		hasLastHUDStats := false
-		pingTicks := 0
+		diagSummaryTicks := 0
+		var lastPLISent uint64
+		var liveness rdLivenessState
 		for {
 			select {
 			case <-loopDone:
 				return
 			case <-tick.C:
-				pingTicks++
 				fps := int(frameCounter.Swap(0))
 				var flags uint32
 				if h.telemetryFlags != nil {
@@ -137,6 +299,7 @@ func (r *Controller) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan 
 				}
 				hudOrInfoOpen := flags&rdTelemetryFlagHUDOrInfo != 0
 				debugHUD := flags&rdTelemetryFlagDebugHUD != 0
+				activeStream := flags&rdTelemetryFlagActive != 0
 				sample := collectRDTelemetrySample(h, hudOrInfoOpen, debugHUD)
 				stats, hasStats := sample.stats, sample.hasStats
 				transport := ""
@@ -149,11 +312,8 @@ func (r *Controller) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan 
 						pathKind = pi.PathKind
 					}
 				}
-				if h.stream != nil {
-					h.stream.SetTelemetryEnabled(debugHUD)
-					if debugHUD || (sample.reportedRTTMs <= 0 && pingTicks%3 == 1) {
-						go func() { _ = h.stream.Ping(time.Now().UnixMicro()) }()
-					}
+				if r.tickRDStreamLiveness(h, activeStream, debugHUD, transport, pathKind, &liveness) {
+					return
 				}
 
 				changed := false
@@ -167,13 +327,49 @@ func (r *Controller) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan 
 						changed = true
 					}
 				}
+				prevTransport, prevPathKind := lastTransport, lastPathKind
+				pathTransition := false
 				if transport != "" && transport != lastTransport {
 					lastTransport = transport
 					changed = true
+					pathTransition = true
 				}
 				if pathKind != "" && pathKind != lastPathKind {
 					lastPathKind = pathKind
 					changed = true
+					pathTransition = true
+				}
+				if pathTransition {
+					if hadPathObs {
+						r.recordRDPathChanged(rdPathChangeInput{
+							transport: lastTransport, prevTransport: prevTransport,
+							pathKind: lastPathKind, prevPathKind: prevPathKind,
+							rttMs: sample.reportedRTTMs,
+						})
+					} else if lastTransport != "" || lastPathKind != "" {
+						hadPathObs = true
+					}
+				}
+				if activeStream {
+					diagSummaryTicks++
+					if diagSummaryTicks >= 10 {
+						diagSummaryTicks = 0
+						var statsPtr *remoteview.FrameStats
+						if hasStats {
+							statsPtr = &stats
+						}
+						var curPLI, pliDelta uint64
+						if h.stream != nil {
+							curPLI = h.stream.PLISentCount()
+						}
+						if curPLI >= lastPLISent {
+							pliDelta = curPLI - lastPLISent
+						}
+						lastPLISent = curPLI
+						r.recordRDStreamSummary(h, fps, transport, pathKind, sample.reportedRTTMs, statsPtr, pliDelta)
+					}
+				} else {
+					diagSummaryTicks = 0
 				}
 				if hasStats {
 					if shownInt := int(stats.ShownFPS + 0.5); shownInt != lastShownFPSInt {
@@ -194,55 +390,14 @@ func (r *Controller) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan 
 				if !changed && !debugHUD {
 					continue
 				}
-				r.host.PostHubUIUpdate(func() {
-					st := r.sessionByGen(h.gen)
-					if st == nil || !st.open || st.gen != h.gen || st.stream != h.stream {
-						return
-					}
-					uiChanged := false
-					if st.decoder.measuredFPS != fps {
-						st.decoder.measuredFPS = fps
-						uiChanged = true
-					}
-					if transport != "" && st.decoder.transportName != transport {
-						st.decoder.transportName = transport
-						uiChanged = true
-					}
-					if pathKind != "" && st.decoder.irohPathKind != pathKind {
-						st.decoder.irohPathKind = pathKind
-						uiChanged = true
-					}
-					if hasStats {
-						if int(st.viewportHUD.shownFPS+0.5) != int(stats.ShownFPS+0.5) {
-							uiChanged = true
-						}
-						if (st.unlockUI.showDebugHUD || st.menusA.infoMenuOpen) &&
-							(st.viewportHUD.frameDecoded != stats.Decoded || st.viewportHUD.frameDrops != stats.Dropped ||
-								st.viewportHUD.shownFPS != stats.ShownFPS || st.viewportHUD.stutters != stats.Stutters ||
-								st.viewportHUD.bitrateBps != stats.BitrateBps) {
-							uiChanged = true
-						}
-						st.viewportHUD.frameDecoded = stats.Decoded
-						st.viewportHUD.frameDrops = stats.Dropped
-						st.viewportHUD.shownFPS = stats.ShownFPS
-						st.viewportHUD.decodeMs = stats.DecodeMs
-						st.viewportHUD.bitrateBps = stats.BitrateBps
-						st.viewportHUD.stutters = stats.Stutters
-						st.viewportHUD.stutterTimeline = stats.Timeline
-					}
-					if debugHUD && st.unlockUI.showDebugHUD {
-						applyRDDebugTelemetry(st, sample)
-					}
-					if uiChanged || st.unlockUI.showDebugHUD {
-						r.invalidateRemoteDesktopWindow()
-					}
-				})
+				r.postRDTelemetryUIUpdate(h, fps, transport, pathKind, debugHUD, sample)
 			}
 		}
 	}()
 }
 
 const (
+	rdDecodeQueueCapacity  = 64
 	rdMaxDecodeBatchFrames = 8
 	rdMaxDecodeBatchWindow = 4 * time.Millisecond
 )
@@ -251,6 +406,7 @@ func runRDDecodeJob(
 	stream *kongrpc.RemoteHostStream,
 	keyframeMisses *atomic.Int32,
 	timing *remoteview.StageTelemetryTracker,
+	onKFReq func(reason string, reliable bool),
 	job rdDecodeJob,
 	present bool,
 ) {
@@ -269,6 +425,9 @@ func runRDDecodeJob(
 	if derr != nil {
 		if errors.Is(derr, remoteview.ErrKeyframeRequired) {
 			misses := keyframeMisses.Add(1)
+			if onKFReq != nil {
+				onKFReq("decode_keyframe_miss", misses >= 2)
+			}
 			if stream != nil {
 				go func() {
 					_ = stream.RequestKeyframe()
@@ -291,11 +450,12 @@ func runRDDecodeJob(
 }
 
 func startRDDecodeWorker(stream *kongrpc.RemoteHostStream, keyframeMisses *atomic.Int32) (chan rdDecodeJob, <-chan struct{}) {
-	decodeQ := make(chan rdDecodeJob, rdMaxDecodeBatchFrames)
+	decodeQ := make(chan rdDecodeJob, rdDecodeQueueCapacity)
 	decodeDone := make(chan struct{})
 	go func() {
 		defer close(decodeDone)
 		timing := &remoteview.StageTelemetryTracker{}
+		var onKFReq func(reason string, reliable bool)
 		var pending *rdDecodeJob
 		for {
 			var cur rdDecodeJob
@@ -316,6 +476,9 @@ func startRDDecodeWorker(stream *kongrpc.RemoteHostStream, keyframeMisses *atomi
 			if cur.svc == nil {
 				if cur.timing != nil {
 					timing = cur.timing
+				}
+				if cur.onKFReq != nil {
+					onKFReq = cur.onKFReq
 				}
 				continue
 			}
@@ -338,7 +501,7 @@ func startRDDecodeWorker(stream *kongrpc.RemoteHostStream, keyframeMisses *atomi
 					}
 				}
 				if !hasNext || next.barrier != nil || next.svc != cur.svc {
-					runRDDecodeJob(stream, keyframeMisses, timing, cur, true)
+					runRDDecodeJob(stream, keyframeMisses, timing, onKFReq, cur, true)
 					if hasNext {
 						if next.barrier != nil {
 							close(next.barrier)
@@ -353,7 +516,7 @@ func startRDDecodeWorker(stream *kongrpc.RemoteHostStream, keyframeMisses *atomi
 				}
 				// Preserve reference chain in strict FIFO order without presenting
 				// superseded catch-up frames.
-				runRDDecodeJob(stream, keyframeMisses, timing, cur, false)
+				runRDDecodeJob(stream, keyframeMisses, timing, onKFReq, cur, false)
 				processed++
 				cur = next
 			}
@@ -366,6 +529,11 @@ func (r *Controller) handleRDStreamReadError(h rdReadLoopHandle, err error) {
 	r.remoteDesktopApply(h.gen, func(st *remoteDesktopState) {
 		if st.stream != h.stream {
 			return
+		}
+		sessID := st.sessionID
+		tr := ""
+		if h.stream != nil {
+			tr = h.stream.Transport()
 		}
 		closeRemoteHostStreamAsync(h.stream)
 		st.stream = nil
@@ -381,10 +549,12 @@ func (r *Controller) handleRDStreamReadError(h rdReadLoopHandle, err error) {
 		if h.snapshot && st.decoder.jpeg != nil {
 			st.phase = remoteDesktopReady
 			st.detail = ""
+			r.recordRDStreamError(sessID, tr, err, false, true)
 			return
 		}
 		if !h.snapshot && st.targetValid() {
 			r.scheduleSessionReconnect(st, err)
+			r.recordRDStreamError(sessID, tr, err, st.residency.reconnecting, false)
 			return
 		}
 		phase, detail := remoteDesktopPhaseForError(err)
@@ -393,6 +563,7 @@ func (r *Controller) handleRDStreamReadError(h rdReadLoopHandle, err error) {
 		st.decoder.jpeg = nil
 		st.phase = phase
 		st.detail = detail
+		r.recordRDStreamError(sessID, tr, err, false, h.snapshot)
 	})
 }
 
@@ -479,6 +650,7 @@ func (r *Controller) applyRDSlowPathFrame(
 		keyframeMisses.Store(0)
 	} else if !res.decoded && codec != kongproto.RemoteHostCodecJPEG {
 		if keyframeMisses.Add(1) >= 2 {
+			r.recordRDKeyframeRequest(h.lastKFDiagMs, "slow_path_miss", true)
 			go func() { _ = h.stream.RequestKeyframeReliable() }()
 		}
 	}

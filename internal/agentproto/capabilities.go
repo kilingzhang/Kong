@@ -1,4 +1,3 @@
-// Active spec: docs/specs/scheduling-and-sessions.md
 // Package agentproto provides zero-dependency engine identifiers and
 // declarative capability contracts shared across UI, client adapters, and L1/L2 drivers.
 package agentproto
@@ -51,28 +50,40 @@ type ProviderCapabilities struct {
 	PreserveBackgroundOnIdle      bool `json:"preserve_background_on_idle,omitempty"`
 }
 
-// NormalizeEngine maps raw or empty engine strings to a canonical runtime identifier.
-func NormalizeEngine(raw string) string {
+// ParseEngine maps a canonical engine slug or supported alias to its canonical runtime identifier.
+// It returns ("", false) when raw is empty or unrecognized instead of silently defaulting to Codex.
+func ParseEngine(raw string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case EngineCodex, "codex:default":
+		return EngineCodex, true
 	case EngineAntigravity, "agy", "acp:antigravity", "acp:agy":
-		return EngineAntigravity
+		return EngineAntigravity, true
 	case EngineClaude, "claude:default":
-		return EngineClaude
+		return EngineClaude, true
 	case EngineOpenCode, "acp:opencode":
-		return EngineOpenCode
+		return EngineOpenCode, true
 	case EngineGrok, "acp:grok":
-		return EngineGrok
+		return EngineGrok, true
 	case EnginePi, "acp:pi", "pi:default":
-		return EnginePi
+		return EnginePi, true
 	case EngineKimi, "acp:kimi":
-		return EngineKimi
+		return EngineKimi, true
 	case EngineCursor, "cursor-agent", "acp:cursor":
-		return EngineCursor
+		return EngineCursor, true
 	case EngineFake, "fake:default":
-		return EngineFake
+		return EngineFake, true
 	default:
-		return EngineCodex
+		return "", false
 	}
+}
+
+// NormalizeEngine maps raw or empty engine strings to a canonical runtime identifier,
+// falling back to EngineCodex for unrecognized inputs.
+func NormalizeEngine(raw string) string {
+	if eng, ok := ParseEngine(raw); ok {
+		return eng
+	}
+	return EngineCodex
 }
 
 // DefaultCapabilitiesForEngine returns baseline declarative capabilities for an engine slug

@@ -27,9 +27,8 @@ func (a *app) handleSidebarGestureWithContext(c *ui.Context, ev ui.InputEvent) b
 	if a.wsCtrl().NavB.TouchInputActive || !a.wsCtrl().IsDesktopPlatform() {
 		return false
 	}
-	f := &a.prefs.Interface
 	// Pinch is deliberately not consumed: this preview has no pane zoom runtime.
-	if !f.Trackpad || ev.Kind != ui.InputScroll || !ev.Precise || ev.Momentum || ev.Mods&ui.Alt != 0 || f.Gesture == "Off" {
+	if ev.Kind != ui.InputScroll || !ev.Precise || ev.Momentum || ev.Mods&ui.Alt != 0 {
 		return false
 	}
 	if ev.Phase == ui.ScrollPhaseEnded || ev.Phase == ui.ScrollPhaseCanceled {
@@ -74,10 +73,6 @@ func (a *app) handleSidebarGestureWithContext(c *ui.Context, ev ui.InputEvent) b
 	}
 	a.winLifecycle.gestureTime = ev.Time
 	swipeDX := workspace.TrackpadSwipeDX(ev)
-	if f.Layout == 2 {
-		// Right-docked sidebar hides on swipe right and opens on swipe left.
-		swipeDX = -swipeDX
-	}
 	a.winLifecycle.gestureX += swipeDX
 	if a.winLifecycle.gestureX > 80 {
 		if !a.collapsed {
@@ -109,8 +104,7 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 	// At phone width the same two-finger back swipe leaves the conversation
 	// for the session list, as the edge drag and the Back button do.
 	phone := a.wsCtrl().UsesPhoneSessionRoot()
-	f := &a.prefs.Interface
-	if !f.Trackpad || ev.Kind != ui.InputScroll || !ev.Precise || ev.Mods != 0 {
+	if ev.Kind != ui.InputScroll || !ev.Precise || ev.Mods != 0 {
 		return false
 	}
 	if ev.Momentum {
@@ -141,7 +135,7 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 	}
 	swipeDX := workspace.TrackpadSwipeDX(ev)
 	// Preserve the left-edge trackpad swipe to reopen a collapsed left sidebar.
-	if !phone && a.collapsed && f.Layout == 1 && f.Gesture != "Off" && ev.X < 48 && swipeDX < 0 && !a.chatCtrl().State.PaletteNav.SwipeLocked {
+	if !phone && a.collapsed && ev.X < 48 && swipeDX < 0 && !a.chatCtrl().State.PaletteNav.SwipeLocked {
 		return false
 	}
 	if a.chatCtrl().State.PaletteNav.SwipeIgnored {

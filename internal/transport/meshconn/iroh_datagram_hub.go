@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 
 	"kong/internal/irohp2p"
 	"kong/internal/kongproto"
@@ -34,6 +35,8 @@ type IrohDatagramHub struct {
 	handlers   map[uint32]func(kind byte, payload []byte)
 	readCancel context.CancelFunc
 	closed     bool
+	txBytes    atomic.Uint64
+	rxBytes    atomic.Uint64
 }
 
 func NewIrohDatagramHub(conn irohDgramConn) *IrohDatagramHub {
@@ -145,6 +148,9 @@ func (h *IrohDatagramHub) Send(tag uint32, kind byte, payload []byte) error {
 		copy(buf[kongproto.IrohDgramHeaderSize:], payload)
 		err := h.conn.SendDatagram(buf)
 		irohDgramSendPool.Put(bp)
+		if err == nil {
+			h.txBytes.Add(uint64(total))
+		}
 		return err
 	}
 	buf := make([]byte, total)
@@ -152,7 +158,19 @@ func (h *IrohDatagramHub) Send(tag uint32, kind byte, payload []byte) error {
 	buf[1] = kind
 	binary.BigEndian.PutUint32(buf[2:6], tag)
 	copy(buf[kongproto.IrohDgramHeaderSize:], payload)
-	return h.conn.SendDatagram(buf)
+	err := h.conn.SendDatagram(buf)
+	if err == nil {
+		h.txBytes.Add(uint64(total))
+	}
+	return err
+}
+
+// WireBytes returns the total datagram bytes transmitted and received via this hub.
+func (h *IrohDatagramHub) WireBytes() (tx, rx uint64) {
+	if h == nil {
+		return 0, 0
+	}
+	return h.txBytes.Load(), h.rxBytes.Load()
 }
 
 // Close tears down the datagram reader loop and rejects further registrations.
@@ -186,6 +204,7 @@ func (h *IrohDatagramHub) readLoop(ctx context.Context, myCancel context.CancelF
 		if err != nil {
 			return
 		}
+		h.rxBytes.Add(uint64(len(raw)))
 		if len(raw) <= kongproto.IrohDgramHeaderSize || raw[0] != kongproto.IrohDgramMagic {
 			continue
 		}

@@ -408,3 +408,199 @@ func TestRemoteHostStreamSendInputAsyncCoalescesScrollAndProtectsKeyUp(t *testin
 		t.Fatalf("expected merged 2-event input batch, got %+v", msg)
 	}
 }
+
+func TestRemoteHostStreamApplyConfigReplaysRecentKeyframeOnSwitchRace(t *testing.T) {
+	s := &RemoteHostStream{
+		sessionID: "sess-config-race",
+		reasm:     remotertp.NewRemoteHostFrameReassembler("sess-config-race"),
+		frames:    make(chan kongproto.RemoteHostFrame, 32),
+		done:      make(chan struct{}),
+	}
+	defer close(s.done)
+
+	// Initial config established.
+	s.applyConfig(remotertp.RemoteHostStreamConfigMessage{
+		Type:      "stream.config",
+		SessionID: "sess-config-race",
+		Codec:     string(kongproto.RemoteHostCodecHEVC),
+		Transport: "ws_frames",
+		Width:     1920,
+		Height:    1080,
+		FPS:       60,
+		AVCC:      "AQIDBA==",
+	})
+
+	// 12-frame post-NACK burst (1 IDR + 11 P-frames) must fit without dropWaitIDR overflow.
+	s.deliverFrame(kongproto.RemoteHostFrame{Codec: kongproto.RemoteHostCodecHEVC, Keyframe: true, PTSMicros: 1000, Data: []byte{0x26, 0x01}})
+	for i := 1; i <= 11; i++ {
+		s.deliverFrame(kongproto.RemoteHostFrame{Codec: kongproto.RemoteHostCodecHEVC, Keyframe: false, PTSMicros: int64(1000 + i*16667), Data: []byte{0x02, byte(i)}})
+	}
+	if len(s.frames) != 12 || s.dropWaitIDR.Load() {
+		t.Fatalf("expected all 12 burst frames queued with zero overflow, len=%d dropWaitIDR=%v", len(s.frames), s.dropWaitIDR.Load())
+	}
+	for range 12 {
+		<-s.frames
+	}
+
+	// Simulate race: new-resolution IDR arrives right before updated stream.config.
+	newIDR := kongproto.RemoteHostFrame{
+		Codec:     kongproto.RemoteHostCodecHEVC,
+		Keyframe:  true,
+		PTSMicros: 250_000,
+		Data:      []byte{0x26, 0x01, 0xab},
+	}
+	s.deliverFrame(newIDR)
+	gotEarly := <-s.frames
+	if !bytes.Equal(gotEarly.Data, newIDR.Data) {
+		t.Fatalf("unexpected early keyframe: %x", gotEarly.Data)
+	}
+
+	// Now updated stream.config arrives with changed scale/dimensions/HVCC: recent keyframe is replayed cleanly.
+	s.applyConfig(remotertp.RemoteHostStreamConfigMessage{
+		Type:      "stream.config",
+		SessionID: "sess-config-race",
+		Codec:     string(kongproto.RemoteHostCodecHEVC),
+		Transport: "ws_frames",
+		Width:     960,
+		Height:    540,
+		FPS:       24,
+		AVCC:      "AQIDBQ==",
+	})
+	select {
+	case replayed := <-s.frames:
+		if !replayed.Keyframe || replayed.Width != 960 || replayed.Height != 540 || !bytes.Equal(replayed.Data, newIDR.Data) {
+			t.Fatalf("expected replayed keyframe with 960x540 dimensions, got %+v", replayed)
+		}
+	default:
+		t.Fatal("expected applyConfig to replay cached recent keyframe after resolution/AVCC switch")
+	}
+}
+
+func TestRemoteHostStreamClipboardImageSizeCap(t *testing.T) {
+	cConn, sConn := net.Pipe()
+	defer cConn.Close()
+	defer sConn.Close()
+
+	cWS := NewWSConn(cConn, bufio.NewReader(cConn), true, kongproto.RemoteHostProtocol, false, kongproto.MaxMessageBytes, kongproto.Principal{})
+	sWS := NewWSConn(sConn, bufio.NewReader(sConn), false, kongproto.RemoteHostProtocol, false, kongproto.MaxMessageBytes, kongproto.Principal{})
+
+	stream := &RemoteHostStream{
+		ws:        cWS,
+		sessionID: "sess-clip-cap",
+		frames:    make(chan kongproto.RemoteHostFrame, 4),
+		done:      make(chan struct{}),
+		inputSender: RemoteHostInputSender{
+			inputWake: make(chan struct{}, 1),
+		},
+	}
+	go stream.inputLoop()
+	defer stream.Close()
+
+	// Oversized image (> RemoteHostMaxClipboardImageBytes) must be dropped without breaking WS.
+	oversized := bytes.Repeat([]byte{0x41}, RemoteHostMaxClipboardImageBytes+1)
+	if err := stream.SetClipboardImage("lease-1", oversized); err != nil {
+		t.Fatalf("SetClipboardImage oversized: %v", err)
+	}
+	stream.SendClipboardAsync("lease-1", nil, oversized)
+
+	// Valid image within RemoteHostMaxClipboardImageBytes must be delivered and decoded cleanly.
+	validPNG := bytes.Repeat([]byte{0x42}, 512)
+	stream.SendClipboardAsync("lease-1", nil, validPNG)
+
+	_ = sWS.SetReadDeadline(time.Now().Add(time.Second))
+	_, raw, err := sWS.ReadMessage()
+	_ = sWS.SetReadDeadline(time.Time{})
+	if err != nil {
+		t.Fatalf("ReadMessage valid clipboard: %v", err)
+	}
+	var msg map[string]any
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		t.Fatalf("unmarshal clipboard message: %v", err)
+	}
+	if msg["type"] != "clipboard.set" {
+		t.Fatalf("expected only valid clipboard.set after oversized skipped, got %s", string(raw))
+	}
+}
+
+func TestRemoteHostStreamProbeAndAbortStalled(t *testing.T) {
+	cConn, sConn := net.Pipe()
+	defer cConn.Close()
+	defer sConn.Close()
+
+	cWS := NewWSConn(cConn, bufio.NewReader(cConn), true, kongproto.RemoteHostProtocol, false, kongproto.MaxMessageBytes, kongproto.Principal{})
+	sWS := NewWSConn(sConn, bufio.NewReader(sConn), false, kongproto.RemoteHostProtocol, false, kongproto.MaxMessageBytes, kongproto.Principal{})
+
+	stream := &RemoteHostStream{
+		ws:        cWS,
+		sessionID: "sess-probe",
+		reasm:     remotertp.NewRemoteHostFrameReassembler("sess-probe"),
+		frames:    make(chan kongproto.RemoteHostFrame, 4),
+		done:      make(chan struct{}),
+	}
+	nowUnix := time.Now().UnixNano()
+	stream.lastWSReadUnix.Store(nowUnix)
+	stream.lastPongUnix.Store(nowUnix)
+	go stream.wsReadLoop()
+	defer stream.Close()
+
+	pingReadCh := make(chan error, 1)
+	go func() {
+		// Read ping on unbuffered net.Pipe concurrently and reply pong immediately.
+		_ = sWS.SetReadDeadline(time.Now().Add(time.Second))
+		_, rawPing, rErr := sWS.ReadMessage()
+		_ = sWS.SetReadDeadline(time.Time{})
+		if rErr != nil {
+			pingReadCh <- rErr
+			return
+		}
+		var pingMsg map[string]any
+		if json.Unmarshal(rawPing, &pingMsg) != nil || pingMsg["type"] != "stream.ping" {
+			pingReadCh <- errors.New("unexpected ping payload: " + string(rawPing))
+			return
+		}
+		pongRaw, _ := json.Marshal(map[string]any{
+			"type":       "stream.pong",
+			"session_id": "sess-probe",
+			"t":          pingMsg["t"],
+		})
+		pingReadCh <- sWS.WriteText(pongRaw)
+	}()
+
+	if err := stream.ProbeLiveness(); err != nil {
+		t.Fatalf("ProbeLiveness: %v", err)
+	}
+	if stream.ResumeProbeAt().IsZero() {
+		t.Fatal("expected ResumeProbeAt to be armed after ProbeLiveness")
+	}
+	if rErr := <-pingReadCh; rErr != nil {
+		t.Fatalf("server ping/pong exchange: %v", rErr)
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if stream.ResumeProbeAt().IsZero() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !stream.ResumeProbeAt().IsZero() {
+		t.Fatal("expected stream.pong to clear ResumeProbeAt")
+	}
+
+	// AbortStalled immediately wakes ReadFrame with the stall error.
+	wantErr := errors.New("remotehost: stalled test")
+	readErrCh := make(chan error, 1)
+	go func() {
+		_, rErr := stream.ReadFrame(context.Background())
+		readErrCh <- rErr
+	}()
+	stream.AbortStalled(wantErr)
+	select {
+	case gotErr := <-readErrCh:
+		if !errors.Is(gotErr, wantErr) {
+			t.Fatalf("ReadFrame err = %v, want %v", gotErr, wantErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for ReadFrame to return after AbortStalled")
+	}
+}

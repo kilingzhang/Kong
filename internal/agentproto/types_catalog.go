@@ -406,18 +406,21 @@ type AccountStatus struct {
 	SignedIn           bool   `json:"signed_in"`
 	AuthMode           string `json:"auth_mode,omitempty"`
 	AccountLabel       string `json:"account_label,omitempty"`
+	PlanType           string `json:"plan_type,omitempty"`
+	WorkspaceName      string `json:"workspace_name,omitempty"`
 	RequiresOpenaiAuth bool   `json:"requires_openai_auth"`
 }
 
 // DaemonStatus summarizes shared Codex app-server health, account info, and available models.
 type DaemonStatus struct {
-	Running       bool          `json:"running"`
-	CodexPath     string        `json:"codex_path,omitempty"`
-	ServerVersion string        `json:"server_version,omitempty"`
-	ProtocolMode  string        `json:"protocol_mode,omitempty"`
-	Error         string        `json:"error,omitempty"`
-	Account       AccountStatus `json:"account"`
-	Models        []ModelOption `json:"models,omitempty"`
+	Running       bool           `json:"running"`
+	CodexPath     string         `json:"codex_path,omitempty"`
+	ServerVersion string         `json:"server_version,omitempty"`
+	ProtocolMode  string         `json:"protocol_mode,omitempty"`
+	Error         string         `json:"error,omitempty"`
+	Account       AccountStatus  `json:"account"`
+	AuthState     CodexAuthState `json:"auth_state"`
+	Models        []ModelOption  `json:"models,omitempty"`
 }
 
 // CommandActionMeta describes one structured action parsed from a shell command.
@@ -551,6 +554,8 @@ type PendingRequest struct {
 type RequestDecision struct {
 	Action             string              `json:"action"`
 	GrantScope         string              `json:"grantScope,omitempty"`
+	RememberForProject bool                `json:"rememberForProject,omitempty"`
+	RulePattern        string              `json:"rulePattern,omitempty"`
 	Answers            map[string][]string `json:"answers,omitempty"`
 	HandlerAttribution string              `json:"handlerAttribution,omitempty"`
 }

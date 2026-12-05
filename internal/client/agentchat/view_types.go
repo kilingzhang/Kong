@@ -171,6 +171,7 @@ type TurnTraceSummary struct {
 	AnyTraceRunning    bool
 	HasExpandableSteps bool
 	ToolCount          int
+	CompactionCount    int
 	ReadCount          int
 	EditCount          int
 	TraceDurMs         int64

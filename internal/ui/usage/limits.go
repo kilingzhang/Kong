@@ -235,10 +235,14 @@ func (u *Controller) renderUsageLimitsSection(
 	}
 
 	hasWindows := false
+	var authErrors []string
 	var poolErrors []string
 	for _, pool := range pools {
 		if len(pool.Windows) > 0 || pool.HasCredits {
 			hasWindows = true
+		}
+		if len(pool.AuthRequired) > 0 {
+			authErrors = append(authErrors, usageAuthRequiredText(tx, pool.Driver, pool.AuthRequired))
 		}
 		for _, msg := range pool.Errors {
 			if trimmed := strings.TrimSpace(msg); trimmed != "" {
@@ -246,6 +250,10 @@ func (u *Controller) renderUsageLimitsSection(
 			}
 		}
 	}
+	allErrors := make([]string, 0, len(authErrors)+len(hostErrors)+len(poolErrors))
+	allErrors = append(allErrors, authErrors...)
+	allErrors = append(allErrors, hostErrors...)
+	allErrors = append(allErrors, poolErrors...)
 
 	if !hasWindows && loading {
 		ui.Column(c).FillWidth().Gap(12).Children(func() {
@@ -259,15 +267,14 @@ func (u *Controller) renderUsageLimitsSection(
 
 	if !hasWindows {
 		if antigravityAuthUnavailable && len(poolErrors) == 1 {
-			poolErrors = nil
+			allErrors = append(append([]string(nil), authErrors...), hostErrors...)
 		}
-		u.renderUsageLimitsEmptyState(c, p, tx, antigravityAuthUnavailable, onlyAPIKey, append(hostErrors, poolErrors...))
+		u.renderUsageLimitsEmptyState(c, p, tx, antigravityAuthUnavailable, onlyAPIKey, allErrors)
 		return
 	}
 
 	ui.Column(c.Key("usage-limits-pools")).FillWidth().Gap(20).Children(func() {
 		u.renderUsageLimitsRedeemBanner(c, p, tx)
-		allErrors := append(append([]string(nil), hostErrors...), poolErrors...)
 		for _, pool := range pools {
 			if len(pool.Windows) == 0 && !pool.HasCredits {
 				continue
@@ -325,6 +332,14 @@ func (u *Controller) renderUsageLimitsSection(
 			})
 		}
 	})
+}
+
+func usageAuthRequiredText(tx locales.Messages, prov kongproto.ProviderKind, hosts []string) string {
+	name := usageProviderDisplayName(prov)
+	if len(hosts) == 1 {
+		return tx.UsageLimitsAuthExpiredOne(name, hosts[0])
+	}
+	return tx.UsageLimitsAuthExpiredMany(name, strings.Join(hosts, ", "))
 }
 
 func (u *Controller) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, winCount int) {

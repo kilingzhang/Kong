@@ -68,7 +68,7 @@ func (d *Controller) renderRemoteHostRoutes(c *ui.Context, p kit.Palette, card u
 			actH = 34
 		}
 		rc := &remoteHostRoutesCtx{
-			t: t, p: p, tx: tx, hostRec: hostRec,
+			t: t, p: p, tx: tx, hostRec: hostRec, conn: conn,
 			segmentColor: segmentColor, activeRowWash: activeRowWash, routeDivider: routeDivider,
 			actH: actH, routeCount: len(routeList),
 			desktop: desktop, canReorder: !hostRec.RegistryManaged && len(routeList) > 1,
@@ -199,6 +199,32 @@ func (d *Controller) renderRemoteHostAuthSection(c *ui.Context, p kit.Palette, t
 		ui.Text(c, tx.RemoteFieldToken()).FontSize(12).FontWeight(500).TextColor(p.Text)
 		kit.SettingsTextField(c, "remote-editor-token", &st.DraftToken, tx.RemoteFieldToken(), tx.RemoteFieldTokenPlaceholder(), 0).
 			FillWidth().Password()
+	})
+	d.renderRemoteHostAppleShareSection(c, p, tx, st)
+}
+
+func (d *Controller) renderRemoteHostAppleShareSection(c *ui.Context, p kit.Palette, tx locales.Messages, st *RemoteHostsUIState) {
+	mode := string(kongproto.NormalizeRemoteDesktopMode(st.AppleShare.Mode))
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, tx.RemoteDesktopConnModeLabel()).FontSize(12).FontWeight(500).TextColor(p.Text)
+		kit.SettingsSelect(c.Key("remote-editor-rd-mode"), &mode, []kit.SelectOption{
+			{Value: string(kongproto.RemoteDesktopModeAuto), Label: tx.RemoteDesktopConnModeAuto()},
+			{Value: string(kongproto.RemoteDesktopModeKong), Label: tx.RemoteDesktopConnModeKong()},
+			{Value: string(kongproto.RemoteDesktopModeAppleShare), Label: tx.RemoteDesktopConnModeAppleShare()},
+		}).FillWidth().OnChange(func() {
+			st.AppleShare.Mode = kongproto.NormalizeRemoteDesktopMode(kongproto.RemoteDesktopMode(mode))
+			d.host.InvalidateAllWindows()
+		})
+	})
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, tx.RemoteFieldAppleShareAddr()).FontSize(12).FontWeight(500).TextColor(p.Text)
+		kit.SettingsTextField(c, "remote-editor-as-addr", &st.AppleShare.Addr, tx.RemoteFieldAppleShareAddr(), tx.RemoteFieldAppleShareAddrPlaceholder(), 0).
+			FillWidth()
+	})
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, tx.RemoteFieldAppleShareUser()).FontSize(12).FontWeight(500).TextColor(p.Text)
+		kit.SettingsTextField(c, "remote-editor-as-user", &st.AppleShare.User, tx.RemoteFieldAppleShareUser(), tx.RemoteFieldAppleShareUserPlaceholder(), 0).
+			FillWidth()
 	})
 }
 

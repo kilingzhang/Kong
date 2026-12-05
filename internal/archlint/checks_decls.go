@@ -1,4 +1,3 @@
-// Active spec: docs/specs/architecture-harness.md
 package archlint
 
 import (
@@ -293,7 +292,7 @@ func inspectRuntimeInvariants(pf *parsedFile, body *ast.BlockStmt, isTest bool, 
 					Col:         pos.Column,
 					Code:        CodeDriverBypass,
 					Summary:     fmt.Sprintf("禁止通过逃生口 %q 绕过 ProviderDriver 直通 Service 内部实现", node.Name),
-					Rule:        "所有引擎（含 Codex / Antigravity / Claude）必须通过 ProviderDriver / ProviderSession 和可选能力接口执行，禁止绕过逃生口（docs/specs/scheduling-and-sessions.md）。",
+					Rule:        "所有引擎（含 Codex / Antigravity / Claude）必须通过 ProviderDriver / ProviderSession 和可选能力接口执行，禁止绕过逃生口。",
 					Remediation: "请将引擎差异封装在各自驱动包内，并通过 internal/agentsvc/driver_capabilities.go 中的窄接口暴露能力。",
 				})
 			}
@@ -341,7 +340,7 @@ func inspectKongdStringLit(pf *parsedFile, node *ast.BasicLit, violations *[]Vio
 			Col:         pos.Column,
 			Code:        CodeDriverBypass,
 			Summary:     fmt.Sprintf("禁止使用按引擎拆分的旧推送事件 %q", unq),
-			Rule:        "所有引擎状态与二进制推送事件必须统一使用 `provider_status_changed` / `provider_binary_changed`（docs/specs/scheduling-and-sessions.md）。",
+			Rule:        "所有引擎状态与二进制推送事件必须统一使用 `provider_status_changed` / `provider_binary_changed`。",
 			Remediation: "请改用统一事件名 `provider_status_changed`（ProviderStatusSnapshot）或 `provider_binary_changed`（ProviderBinaryState）。",
 		})
 		return
@@ -354,7 +353,7 @@ func inspectKongdStringLit(pf *parsedFile, node *ast.BasicLit, violations *[]Vio
 				Col:         pos.Column,
 				Code:        CodeDriverBypass,
 				Summary:     fmt.Sprintf("禁止在 kongd 中路由按引擎拆分的旧 RPC %q", unq),
-				Rule:        "引擎状态、认证、二进制、模型、技能和外部会话导入必须统一通过 `provider.*` RPC 路由（docs/specs/scheduling-and-sessions.md）。",
+				Rule:        "引擎状态、认证、二进制、模型、技能和外部会话导入必须统一通过 `provider.*` RPC 路由。",
 				Remediation: "请在 internal/kongd/provider_methods.go 通过 `provider.*` 暴露能力，并在驱动侧实现对应可选能力接口。",
 			})
 			return

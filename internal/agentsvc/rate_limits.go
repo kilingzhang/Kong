@@ -226,7 +226,10 @@ func (s *Service) buildProviderLimitsLocked(now time.Time) kongproto.ProviderAcc
 	out.AccountKey = key
 
 	if d.Error != "" && len(out.Windows) == 0 && !kongproto.HasDisplayableCredits(out.Credits) {
-		out.UnavailableReason = "probeFailed"
+		out.UnavailableReason = kongproto.UnavailableReasonProbeFailed
+		if kongproto.IsProviderAuthError(d.Error) {
+			out.UnavailableReason = kongproto.UnavailableReasonAuthRequired
+		}
 		out.Message = d.Error
 	} else if d.AuthMode != "" && d.AuthMode != "chatgpt" && len(out.Windows) == 0 && !kongproto.HasDisplayableCredits(out.Credits) {
 		out.UnavailableReason = "apiKey"
@@ -345,11 +348,15 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) kongproto.Provi
 			return out
 		}
 		s.codex.limits.mu.Unlock()
+		reason := "unavailable"
+		if kongproto.IsProviderAuthError(data.Error) {
+			reason = kongproto.UnavailableReasonAuthRequired
+		}
 		return kongproto.ProviderAccountLimits{
 			Driver:            kongproto.ProviderCodex,
 			AccountKey:        "codex-default",
 			CheckedAt:         now.Format(time.RFC3339),
-			UnavailableReason: "unavailable",
+			UnavailableReason: reason,
 			Message:           data.Error,
 		}
 	}

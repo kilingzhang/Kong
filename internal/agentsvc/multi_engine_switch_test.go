@@ -344,6 +344,77 @@ func TestSetSessionSelectionPersistenceAndGuards(t *testing.T) {
 	}
 }
 
+func TestSwitchAgentAfterFullRewindStartsFreshSession(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		keepStale bool
+	}{
+		{name: "rewound_session_without_bindings"},
+		{name: "rewound_session_with_stale_binding", keepStale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, err := New(Options{StateDir: t.TempDir()})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			defer func() { _ = svc.Close() }()
+
+			workspace := t.TempDir()
+			proj, _, err := svc.AddProject("proj", workspace)
+			if err != nil {
+				t.Fatalf("AddProject: %v", err)
+			}
+			created, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+				ProjectID: proj.ID,
+				Engine:    agentproto.EngineCodex,
+				Model:     "gpt-5.4",
+			})
+			if err != nil {
+				t.Fatalf("CreateSessionWithOptions: %v", err)
+			}
+			sess, _, err := svc.store.UpdateSession(created.ID, func(st *agentproto.Session) {
+				st.MessageCount = 0
+				if tc.keepStale {
+					st.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "codex-thr-empty", 1000)
+				} else {
+					st.ProviderThreads = nil
+					st.ActiveThreadRef = ""
+				}
+			})
+			if err != nil {
+				t.Fatalf("UpdateSession: %v", err)
+			}
+
+			profile := agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
+				Driver:             agentproto.DriverACP,
+				ProviderInstanceID: "acp:antigravity",
+				Model:              "gemini-4-neon",
+			})
+			resolved, err := svc.resolveTurnHandoffAndMCP(context.Background(), turnHandoffResolveArgs{
+				sess:       sess,
+				proj:       proj,
+				cwd:        workspace,
+				prompt:     "Start over on Antigravity",
+				opts:       agentproto.TurnOptions{},
+				decision:   TransitionDecision{Kind: TransitionCreateWithHandoff, TargetProfile: profile},
+				effProfile: profile,
+			})
+			if err != nil {
+				t.Fatalf("resolveTurnHandoffAndMCP: %v", err)
+			}
+			if resolved.emitSwitchNotice {
+				t.Fatal("expected no provider switch notice for a fully rewound session")
+			}
+			if resolved.switchNoticeStrat != "" {
+				t.Fatalf("expected no switch handoff strategy, got %q", resolved.switchNoticeStrat)
+			}
+			if resolved.handoff != nil {
+				t.Fatalf("expected no context handoff for an empty session, got %+v", resolved.handoff)
+			}
+		})
+	}
+}
+
 type crossEngineSteerMockDriver struct {
 	name            string
 	mu              sync.Mutex

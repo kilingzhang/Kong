@@ -169,6 +169,8 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 			st.TransportKind = summary.ActiveRoute
 			st.ActiveEndpoint = summary.ActiveEndpoint
 			st.IrohPathKind = summary.IrohPathKind
+			st.TailscaleRelay = summary.TailscaleRelay
+			st.TailscaleDirectAddr = summary.TailscaleDirectAddr
 			st.RttMs = int64(summary.RTTMs)
 			st.DisconnectCount = summary.DisconnectCount
 			st.LastDisconnectReason = summary.LastDisconnectReason

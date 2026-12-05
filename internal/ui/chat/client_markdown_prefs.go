@@ -173,6 +173,7 @@ type AgentMarkdownStyle uint8
 const (
 	AgentMarkdownChatStyle AgentMarkdownStyle = iota
 	agentMarkdownExcerptStyle
+	agentMarkdownUserStyle
 )
 
 func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneView, blockID, projectRoot string, tx locales.Messages, style AgentMarkdownStyle) *markdown.Options {
@@ -198,8 +199,10 @@ func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneVi
 		cardBorder:  tones.CardBorder,
 	}
 	compact := style == agentMarkdownExcerptStyle
+	userBubble := style == agentMarkdownUserStyle
 	compactViewport := !compact && a.Host.Viewport().IsCompact()
 	key.compactViewport = compactViewport
+	key.userBubble = userBubble
 	if compact {
 		key.fontSize = a.Host.ScaledDocFont(11)
 		key.lineHeight = max(1.25, a.Host.ProseLineHeight()-0.18)
@@ -214,6 +217,14 @@ func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneVi
 			slot = &pv.MdLayout.MdOptsDark
 			cachedKey = &pv.MdLayout.mdOptsKeyDark
 		}
+		if userBubble {
+			slot = &pv.MdLayout.userMdOptsLight
+			cachedKey = &pv.MdLayout.userMdOptsKeyLight
+			if t.Dark {
+				slot = &pv.MdLayout.userMdOptsDark
+				cachedKey = &pv.MdLayout.userMdOptsKeyDark
+			}
+		}
 		opts = acquireAgentMarkdownOptionsSlot(slot, cachedKey, blockID, serverID, projectRoot, remoteFS, false)
 		pv.MdLayout.mdFrameServices = c.Services()
 		pv.MdLayout.mdFrameTx = tx
@@ -224,9 +235,9 @@ func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneVi
 		}
 	}
 	if !compact {
-		opts.WrapCode = compactViewport
+		opts.WrapCode = compactViewport || userBubble
 	}
-	if compact || a.Host.AgentMotionDisabled(c) {
+	if compact || userBubble || a.Host.AgentMotionDisabled(c) {
 		opts.Reveal = agentInstantReveal
 	} else {
 		opts.Reveal = agentStreamReveal
@@ -287,13 +298,20 @@ func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneVi
 			opts.Theme.CodeSize = 0.86
 			opts.Theme.CodeBlockPadding = 0.70
 		}
-		a.Host.Markdown().ConfigureCodeBlock(opts, blockID)
-		opts.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){
-			"mermaid": func(mc *ui.Context, b *markdown.CodeBlockView) {
-				curDark := mc.Theme().Dark
-				curP := a.Host.ThemePalette(curDark, kit.Colors(curDark))
-				a.Host.RenderMermaidBlock(mc, curP, b)
-			},
+		if userBubble {
+			// A user's own message shows code as written: no Run button and
+			// no diagram editor in their bubble.
+			opts.CodeBlock = nil
+			opts.Code = nil
+		} else {
+			a.Host.Markdown().ConfigureCodeBlock(opts, blockID)
+			opts.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){
+				"mermaid": func(mc *ui.Context, b *markdown.CodeBlockView) {
+					curDark := mc.Theme().Dark
+					curP := a.Host.ThemePalette(curDark, kit.Colors(curDark))
+					a.Host.RenderMermaidBlock(mc, curP, b)
+				},
+			}
 		}
 	}
 	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{

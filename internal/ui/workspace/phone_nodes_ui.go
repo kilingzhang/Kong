@@ -85,6 +85,22 @@ func (w *Controller) renderPhoneNodesTopBar(
 		ui.Text(c, tx.MobileNodesTitle()).FontSize(20).FontWeight(700).TextColor(p.Text).SingleLine()
 		ui.Spacer(c)
 
+		connBtnBg := p.Text.Alpha(0.06)
+		connBtn := ui.ButtonBase(c.Key("phone-nodes-connections-btn")).MinHeight(kit.MinTouchTarget).MinWidth(kit.MinTouchTarget).
+			Radius(12).Center().Shrink(0).Label(tx.ConnMonitorTitle())
+		if connBtn.Pressed() {
+			connBtnBg = p.Text.Alpha(0.14)
+		}
+		connBtn.Background(connBtnBg).Border(0.5, p.Border)
+		kit.ApplyTouchPressScale(c, connBtn, 0.94, disableMotion)
+		connBtn.Children(func() {
+			kit.NetworkLinksIcon.StandardView(c, p.Text)
+		})
+		kit.BindTouchClick(c, connBtn, func() {
+			w.TouchHapticSelection(c)
+			w.host.MobileOpenConnectionsMonitor()
+		})
+
 		pairBg := p.AccentContainer
 		if pairBg.A == 0 {
 			pairBg = p.Accent.Alpha(0.14)

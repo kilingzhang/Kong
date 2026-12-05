@@ -307,13 +307,21 @@ func TestRemoteDesktopCanvasInputDoesNotUseExpiredElement(t *testing.T) {
 }
 
 type fakeRemoteViewService struct {
-	surf        remoteview.Surface
-	configured  int
-	decoded     int
-	decodeErr   error
-	closed      int
-	visible     bool
-	interaction remoteview.InteractionState
+	surf          remoteview.Surface
+	configured    int
+	decoded       int
+	decodedStripe int
+	audioPackets  int
+	lastAudioCodec string
+	audioEnabled  bool
+	presentedRGBA int
+	lastRGBAW     int
+	lastRGBAH     int
+	lastRGBA      []byte
+	decodeErr     error
+	closed        int
+	visible       bool
+	interaction   remoteview.InteractionState
 }
 
 func (f *fakeRemoteViewService) Surface() (remoteview.Surface, error)       { return f.surf, nil }
@@ -326,10 +334,21 @@ func (f *fakeRemoteViewService) SetRemoteCursor(float64, float64, string, bool) 
 func (f *fakeRemoteViewService) SetScaleMode(bool) error                              { return nil }
 func (f *fakeRemoteViewService) StepZoom(float64) error                               { return nil }
 func (f *fakeRemoteViewService) SetKeyboardVisible(bool) error                        { return nil }
-func (f *fakeRemoteViewService) SetAudioEnabled(bool) error                           { return nil }
-func (f *fakeRemoteViewService) SetPiPEnabled(bool) error                             { return nil }
-func (f *fakeRemoteViewService) StartPiP() error                                      { return nil }
-func (f *fakeRemoteViewService) DecodeAudio([]byte, int64) error                      { return nil }
+func (f *fakeRemoteViewService) SetAudioEnabled(on bool) error {
+	f.audioEnabled = on
+	return nil
+}
+func (f *fakeRemoteViewService) SetPiPEnabled(bool) error { return nil }
+func (f *fakeRemoteViewService) StartPiP() error          { return nil }
+func (f *fakeRemoteViewService) DecodeAudio([]byte, int64) error {
+	f.audioPackets++
+	return nil
+}
+func (f *fakeRemoteViewService) DecodeAudioFormat(codec string, _ []byte, _ int64) error {
+	f.audioPackets++
+	f.lastAudioCodec = codec
+	return nil
+}
 func (f *fakeRemoteViewService) ReadClipboardImage() ([]byte, error)                  { return nil, nil }
 func (f *fakeRemoteViewService) WriteClipboardImage([]byte) error                     { return nil }
 func (f *fakeRemoteViewService) Focus() error                                         { return nil }
@@ -349,6 +368,21 @@ func (f *fakeRemoteViewService) Decode(_ []byte, _ bool, _ int64) error {
 }
 func (f *fakeRemoteViewService) DecodeReference(data []byte, keyframe bool, pts int64) error {
 	return f.Decode(data, keyframe, pts)
+}
+func (f *fakeRemoteViewService) DecodeStriped(_ remoteview.StripedFrame) error {
+	if f.decodeErr != nil {
+		return f.decodeErr
+	}
+	f.decodedStripe++
+	f.decoded++
+	return nil
+}
+func (f *fakeRemoteViewService) PresentRGBA(w, h int, rgba []byte, _ int64) error {
+	f.presentedRGBA++
+	f.lastRGBAW = w
+	f.lastRGBAH = h
+	f.lastRGBA = append(f.lastRGBA[:0], rgba...)
+	return nil
 }
 func (f *fakeRemoteViewService) SetVisible(v bool) error {
 	f.visible = v

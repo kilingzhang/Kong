@@ -229,6 +229,11 @@ func (a *Controller) renderAgentWorkItemsChronological(
 			i = j
 			continue
 		}
+		if it.Kind == "compaction" {
+			a.renderAgentInlineCompactionRow(c, tc, it)
+			i++
+			continue
+		}
 		a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, glintProg: gp, showStepTimer: true})
 		i++
 	}
@@ -403,7 +408,7 @@ func (a *Controller) renderAgentTimelineToolsGroup(c *ui.Context, tc AgentTimeli
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	traceFont := a.Host.ScaledDocFont(13.5)
 	st := inspectAgentWorkGroup(g.Items)
-	if st.toolCount == 1 && !g.Running {
+	if st.toolCount == 1 && st.compactionCount == 0 && !g.Running {
 		a.renderAgentWorkItemsChronological(c, tc, mdOpts, g.Items, forceOpen, glintProg)
 		return
 	}
@@ -437,6 +442,9 @@ func (a *Controller) renderAgentTimelineToolsGroup(c *ui.Context, tc AgentTimeli
 					sv.Disclosures.TraceLiveElapsedMs[traceKey] = groupLiveMs
 				}
 			}
+		case st.activeCompaction != nil:
+			label = formatAgentCompactionNoticeText(tx, st.activeCompaction)
+			groupShimmer = true
 		case st.runningTailThought != nil:
 			rawMs := AgentLiveThinkingRawElapsedMs(c, gs, agentchat.ItemKey(st.runningTailThought), []*AgentRenderItem{st.runningTailThought})
 			if rawMs < 1000 && st.toolCount > 0 {
@@ -774,6 +782,13 @@ func (a *Controller) RenderAgentTraceToolStep(c *ui.Context, args AgentTraceTool
 			Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
 			BlockID: blockID, Item: ToCompanionRenderItem(item),
 		})
+		return
+	}
+	if item != nil && item.Kind == "compaction" {
+		a.renderAgentInlineCompactionRow(c, AgentTimelineTraceCtx{
+			T: t, P: p, Tones: tones, Tx: tx, Pv: pv,
+			BlockID: blockID, Sv: sv, ProjectRoot: projectRoot,
+		}, item)
 		return
 	}
 	label, _ := agentToolStepLabelParts(tx, projectRoot, item)

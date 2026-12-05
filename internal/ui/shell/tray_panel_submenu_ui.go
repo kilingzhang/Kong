@@ -28,7 +28,8 @@ func (ctl *Controller) trayServerSubmenuView(c *ui.Context) {
 		ctl.TrayPanel.SubKeyboard = false
 		ctl.TrayPanel.SubOpen = true
 	}
-	if exited && ctl.TrayPanel.SubOpen && !ctl.TrayPanel.SubKeyboard && !(ctl.TrayPanel.pointerOver && ctl.TrayPanel.pointerY < trayServerDividerY) {
+	srvTop, srvDivY := ctl.trayServerRowBoundsY()
+	if exited && ctl.TrayPanel.SubOpen && !ctl.TrayPanel.SubKeyboard && !(ctl.TrayPanel.pointerOver && ctl.TrayPanel.pointerY >= srvTop && ctl.TrayPanel.pointerY < srvDivY) {
 		ctl.armSubmenuCloseGrace(now)
 	}
 

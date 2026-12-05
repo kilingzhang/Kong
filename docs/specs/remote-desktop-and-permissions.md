@@ -7,6 +7,7 @@
 
 - **Native Host Capture & Input**: [remotehost.go](../../internal/remotehost/remotehost.go) (macOS Swift), [winhost.go](../../internal/remotehost/winhost/winhost.go) (Windows Rust DXGI/WGC/Media Foundation/WASAPI/`SendInput`), `internal/remotehostsvc`, [ui.go](../../internal/serverui/ui.go) (`ui_darwin.go`, `ui_windows.go`)
 - **Host Session, Peer Creds & Lease Manager**: `internal/kongd/remotehost_*.go`, [peercred_darwin.go](../../internal/kongd/peercred_darwin.go), [peercred_windows.go](../../internal/kongd/peercred_windows.go)
+- **Apple Screen Sharing Client**: [session.go](../../internal/transport/appleshare/session.go) (RFB 003.889 + Adaptive Media `0x1c`/`0x3f2` SRTP HEVC/H.264/AAC-ELD), [appleshare_session.go](../../internal/ui/remotedesktop/appleshare_session.go), [appleshare_pumps.go](../../internal/ui/remotedesktop/appleshare_pumps.go)
 - **Native Client Video/Audio View**: [remoteview.go](../../internal/remoteview/remoteview.go), [mfdec.go](../../internal/remoteview/mfdec/mfdec.go) (Windows DXVA/MFT decode + NV12 GPU upload)
 - **Remote Desktop & Permission UI**: [controller.go](../../internal/ui/remotedesktop/controller.go), [app_mode.go](../../internal/ui/remotedesktop/app_mode.go), [remote_desktop_host.go](../../remote_desktop_host.go), [devices_host.go](../../devices_host.go), `internal/ui/devices/`
 
@@ -20,6 +21,7 @@
    - Windows viewers decode live H.264/HEVC streams into NV12 textures rendered through GPU YUV (`ui.Bitmap.UpdateYUV`), play AAC audio over WASAPI, sync PNG clipboard, and support pointer lock and cross-OS key/IME mapping.
    - Active screen-share viewers and held input control leases mark the host busy and show a native menu bar or Win32 tray indicator (`internal/serverui`).
    - Re-acquiring control from the same paired client device (`subj.key` or `pairedClientID`) supersedes that client's stale lease (`supersedeSameSubjectLeasesLocked`) rather than failing with `control_lease_conflict`, while keeping conflicts enforced across distinct devices; video viewers wait for a decoded frame (`hasVisualFrameReady`) before showing emerald `In control` chrome.
+   - **Startup auto-selection (`RemoteDesktopModeAuto`)**: Default host mode connects directly via Kong Server with zero probe overhead when no Apple Screen Sharing credentials are saved, probes RFB `003.889` (`450ms` timeout) when saved credentials exist, and automatically falls back to Kong Server on an unreachable port or rejected credentials.
 3. **Uninterrupted Lock-Screen & Wake Access**:
    - Host lock state and macOS Secure Event Input report passively in `RemoteHostStatus` (`screen_locked`, `secure_input`); locking the macOS screen never terminates an active paired stream.
 

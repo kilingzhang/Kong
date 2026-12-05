@@ -11,8 +11,8 @@ import (
 
 const phoneNewTaskSheetKey = "phone-new-task-sheet"
 
-// RenderPhoneNewTaskSheet presents the bottom sheet for launching a new
-// cross-device session with project, worktree, engine, and prompt fields.
+// RenderPhoneNewTaskSheet presents the workspace setup sheet for a new
+// cross-device session. Engine and prompt selection happen on the session page.
 func (w *Controller) RenderPhoneNewTaskSheet(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
 	wasOpen := w.PhoneShell.ActiveModal == kit.PhoneModalNewTask
 	isOpen := wasOpen
@@ -25,7 +25,7 @@ func (w *Controller) RenderPhoneNewTaskSheet(c *ui.Context, t *ui.Theme, p kit.P
 	surf := w.host.AgentSurfaces(t, p)
 	projects := w.host.MobileUserProjects()
 	draft := &w.PhoneShell.NewTask
-	engines := w.syncNewTaskDraftDefaults(draft, projects, tx)
+	w.syncNewTaskDraftDefaults(draft, projects)
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 
 	anchor := ui.Box(c.Key("phone-new-task-anchor")).Absolute().Right(20).Bottom(20).
@@ -47,12 +47,10 @@ func (w *Controller) RenderPhoneNewTaskSheet(c *ui.Context, t *ui.Theme, p kit.P
 				Padding(4, 2, 10, 2).Gap(14).Children(func() {
 				w.renderNewTaskProjectGroup(c, t, p, tx, draft, projects, disableMotion)
 				w.renderNewTaskWorktreeGroup(c, t, p, tx, draft)
-				w.renderNewTaskEngineGroup(c, p, tx, draft, engines, disableMotion)
-				w.renderNewTaskPromptGroup(c, t, p, tx, draft)
 			})
 		})
 
-		w.renderNewTaskSubmitFooter(c, p, tx, draft, &isOpen, disableMotion)
+		w.renderNewTaskContinueFooter(c, p, tx, draft, &isOpen, disableMotion)
 	})
 
 	if wasOpen && !isOpen && w.PhoneShell.ActiveModal == kit.PhoneModalNewTask {
@@ -62,9 +60,9 @@ func (w *Controller) RenderPhoneNewTaskSheet(c *ui.Context, t *ui.Theme, p kit.P
 	}
 }
 
-func (w *Controller) syncNewTaskDraftDefaults(draft *NewMobileTaskDraft, projects []agentproto.Project, tx locales.Messages) []kit.MobileEngineOption {
+func (w *Controller) syncNewTaskDraftDefaults(draft *NewMobileTaskDraft, projects []agentproto.Project) {
 	if draft == nil {
-		return nil
+		return
 	}
 	prevProjID := draft.ProjectID
 	hasProj := false
@@ -91,18 +89,6 @@ func (w *Controller) syncNewTaskDraftDefaults(draft *NewMobileTaskDraft, project
 	if draft.ProjectID != "" && draft.ProjectID != prevProjID {
 		w.host.MobileEnsureEnginesForProject(draft.ProjectID)
 	}
-	engines := w.host.MobileAvailableEngines(tx, draft.ProjectID)
-	hasEngine := false
-	for _, opt := range engines {
-		if opt.ID == draft.Engine {
-			hasEngine = true
-			break
-		}
-	}
-	if !hasEngine && len(engines) > 0 {
-		draft.Engine = engines[0].ID
-	}
-	return engines
 }
 
 func (w *Controller) renderNewTaskSheetHeader(
@@ -270,7 +256,7 @@ func (w *Controller) renderNewTaskProjectGroup(
 							draft.ProjectID = projItem.ID
 							w.PhoneShell.NewTaskProjectExpanded = false
 							w.host.MobileEnsureEnginesForProject(projItem.ID)
-							w.syncNewTaskDraftDefaults(draft, projects, tx)
+							w.syncNewTaskDraftDefaults(draft, projects)
 						})
 					}
 				})
@@ -320,87 +306,7 @@ func (w *Controller) renderNewTaskWorktreeGroup(
 	})
 }
 
-func (w *Controller) renderNewTaskEngineGroup(
-	c *ui.Context,
-	p kit.Palette,
-	tx locales.Messages,
-	draft *NewMobileTaskDraft,
-	engines []kit.MobileEngineOption,
-	disableMotion bool,
-) {
-	if len(engines) == 0 {
-		return
-	}
-	ui.Column(c.Key("new-task-engine-group")).FillWidth().MinWidth(0).Gap(6).Children(func() {
-		ui.Text(c, tx.MobileNewTaskEngine()).FontSize(12.5).FontWeight(600).
-			TextColor(p.Muted).Padding(0, 4)
-		ui.Row(c.Key("new-task-engines")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-			for _, opt := range engines {
-				eng := opt
-				active := draft.Engine == eng.ID
-				pill := ui.ButtonBase(c.Key("new-task-engine-"+eng.ID)).MinHeight(40).
-					Padding(0, 12).Radius(20).Gap(6).AlignItems(ui.Center).
-					AccessSelected(active).Label(eng.Label)
-				bg := p.SurfaceSubtle
-				border := p.Border.Alpha(0.8)
-				fg := p.Text
-				weight := 500
-				if active {
-					bg = p.AccentContainer
-					if bg.A == 0 {
-						bg = p.Accent.Alpha(0.16)
-					}
-					border = p.Accent.Alpha(0.50)
-					fg = p.Accent
-					weight = 600
-				} else if pill.Pressed() {
-					bg = p.Pressed
-				}
-				pill.Background(bg).Border(0.75, border)
-				kit.ApplyTouchPressScale(c, pill, 0.95, disableMotion)
-				pill.Children(func() {
-					kit.EngineBrandIcon(eng.ID).DrawView(c, 15, fg, 0, false)
-					ui.Text(c, eng.Label).FontSize(13).FontWeight(weight).TextColor(fg).SingleLine()
-				})
-				pill.OnClick(func() {
-					w.TouchHapticSelection(c)
-					draft.Engine = eng.ID
-				})
-			}
-		})
-	})
-}
-
-func (w *Controller) renderNewTaskPromptGroup(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	tx locales.Messages,
-	draft *NewMobileTaskDraft,
-) {
-	fieldBg := p.SurfaceRaised
-	if t.Dark {
-		fieldBg = p.Canvas.Mix(ui.Hex("#ffffff"), 0.06)
-	}
-	fieldBorder := p.BorderStrong
-	if fieldBorder.A == 0 {
-		fieldBorder = p.Border
-	}
-	promptBox := ui.Box(c.Key("new-task-prompt-box")).FillWidth().MinWidth(0).
-		Padding(10, 12).Radius(12).Background(fieldBg).Border(1, fieldBorder)
-	promptBox.Children(func() {
-		in := ui.TextAreaBase(c.Key("new-task-prompt-in"), &draft.Prompt).
-			FillWidth().MinWidth(0).Lines(3, 6).
-			FontSize(14).TextColor(p.Text).
-			Placeholder(tx.MobileNewTaskPromptPlaceholder()).PlaceholderColor(p.Muted).
-			Label(tx.MobileNewTaskPromptPlaceholder())
-		if in.Focused() {
-			promptBox.Border(1.25, p.Accent.Alpha(0.65))
-		}
-	})
-}
-
-func (w *Controller) renderNewTaskSubmitFooter(
+func (w *Controller) renderNewTaskContinueFooter(
 	c *ui.Context,
 	p kit.Palette,
 	tx locales.Messages,
@@ -408,8 +314,8 @@ func (w *Controller) renderNewTaskSubmitFooter(
 	isOpen *bool,
 	disableMotion bool,
 ) {
-	btn := ui.ButtonBase(c.Key("new-task-submit-btn")).FillWidth().Height(46).
-		Radius(12).Center().Shrink(0).Label(tx.MobileNewTaskStart())
+	btn := ui.ButtonBase(c.Key("new-task-continue-btn")).FillWidth().Height(46).
+		Radius(12).Center().Shrink(0).Label(tx.AgentNewSession())
 	bg := p.Accent
 	if btn.Pressed() {
 		bg = p.Accent.Mix(ui.Hex("#000000"), 0.14)
@@ -423,20 +329,17 @@ func (w *Controller) renderNewTaskSubmitFooter(
 		fg = ui.Hex("#ffffff")
 	}
 	btn.Children(func() {
-		ui.Text(c, tx.MobileNewTaskStart()).FontSize(15).FontWeight(600).TextColor(fg).SingleLine()
+		ui.Text(c, tx.AgentNewSession()).FontSize(15).FontWeight(600).TextColor(fg).SingleLine()
 	})
 	kit.BindTouchClick(c, btn, func() {
 		projID := draft.ProjectID
 		branch := strings.TrimSpace(draft.Branch)
-		engine := draft.Engine
-		prompt := strings.TrimSpace(draft.Prompt)
 		useWT := draft.UseWorktree
 		w.TouchHapticMedium(c)
 		*isOpen = false
 		w.PhoneShell.ActiveModal = kit.PhoneModalNone
 		kit.ClearPhoneModalUnderlayProgress(c, phoneNewTaskSheetKey)
-		if targetID := w.host.MobileCreateCrossDeviceSession(projID, branch, engine, prompt, useWT); targetID != "" {
-			draft.Prompt = ""
+		if targetID := w.host.MobileCreateCrossDeviceSession(projID, branch, useWT); targetID != "" {
 			draft.Branch = ""
 		}
 	})

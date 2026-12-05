@@ -335,12 +335,8 @@ func (w *Controller) renderLeafSplitActions(
 	tx, wl, layer, blk := hc.tx, hc.wl, hc.layer, hc.blk
 	leafW, headerActionTone := hc.leafW, hc.headerActionTone
 	isCreationPane, isSideChatPane := hc.vis.isCreationPane, hc.vis.isSideChatPane
-	peerSplitPct := float32(50)
-	if w.host.InterfacePrefs().GoldenSplits {
-		peerSplitPct = kit.GoldenSplitPct
-	}
 	addAction(headerActionTone, "split-h-"+blk.ID, kit.SplitHorizontal, tx.LayoutSplitH(), func() {
-		newID := wl.SplitBlockWithPercent(blk.ID, "horizontal", splitKind, peerSplitPct)
+		newID := wl.SplitBlockWithPercent(blk.ID, "horizontal", splitKind, 50)
 		if newID != "" && splitKind == kit.BlockKindTerminal {
 			w.host.InitTerminalBlockDefaults(wl.Blocks[newID], blk)
 			w.host.TerminalMarkPendingFocus(newID, false)
@@ -348,13 +344,11 @@ func (w *Controller) renderLeafSplitActions(
 		if newID != "" && splitKind == kit.BlockKindExplorer {
 			w.host.InitExplorerSplit(wl.Blocks[newID].ID, blk.ID)
 		}
-		if w.host.InterfacePrefs().AutoBalance && !w.host.InterfacePrefs().GoldenSplits {
-			kit.BalanceSplitTree(layer.Layout)
-		}
+		kit.BalanceSplitTree(layer.Layout)
 		w.host.RecordWorkspaceNav()
 	})
 	addAction(headerActionTone, "split-v-"+blk.ID, kit.SplitVertical, tx.LayoutSplitV(), func() {
-		newID := wl.SplitBlockWithPercent(blk.ID, "vertical", splitKind, peerSplitPct)
+		newID := wl.SplitBlockWithPercent(blk.ID, "vertical", splitKind, 50)
 		if newID != "" && splitKind == kit.BlockKindTerminal {
 			w.host.InitTerminalBlockDefaults(wl.Blocks[newID], blk)
 			w.host.TerminalMarkPendingFocus(newID, false)
@@ -362,9 +356,7 @@ func (w *Controller) renderLeafSplitActions(
 		if newID != "" && splitKind == kit.BlockKindExplorer {
 			w.host.InitExplorerSplit(wl.Blocks[newID].ID, blk.ID)
 		}
-		if w.host.InterfacePrefs().AutoBalance && !w.host.InterfacePrefs().GoldenSplits {
-			kit.BalanceSplitTree(layer.Layout)
-		}
+		kit.BalanceSplitTree(layer.Layout)
 		w.host.RecordWorkspaceNav()
 	})
 	if blk.Kind != kit.BlockKindTerminal && (leafW <= 0 || leafW >= 200) {

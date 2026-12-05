@@ -247,9 +247,6 @@ func (s *Controller) renderTerminalSettingsPreview(c *ui.Context, _ kit.Palette,
 		family = "monospace"
 	}
 	weight := 400
-	if th.Thicken {
-		weight = 500
-	}
 	lineH := max(float32(16), th.FontSize*th.LineHeight)
 
 	bg := th.Background

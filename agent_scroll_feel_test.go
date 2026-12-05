@@ -273,7 +273,6 @@ func TestScrollFeelCodeBlockAxisAndHistoryDisambiguation(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Trackpad = true
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Code-Swipe", h.repoDir)
@@ -368,9 +367,6 @@ func TestScrollFeelTraditionalDirectionGesturesAndTerminalMultiplier(t *testing.
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Trackpad = true
-	a.prefs.Interface.Gesture = "Auto"
-	a.prefs.Interface.Layout = 1
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
@@ -412,22 +408,6 @@ func TestScrollFeelTraditionalDirectionGesturesAndTerminalMultiplier(t *testing.
 	}) || a.collapsed {
 		t.Fatalf("traditional physical swipe RIGHT should expand left sidebar (collapsed=%v)", a.collapsed)
 	}
-
-	// Right-docked sidebar mirrors physical direction: swipe RIGHT collapses, swipe LEFT opens.
-	a.prefs.Interface.Layout = 2
-	if !a.handleSidebarGesture(ui.InputEvent{
-		Kind: ui.InputScroll, Precise: true, DX: 95,
-		Phase: ui.ScrollPhaseBegan, ScrollDirection: ui.ScrollDirectionTraditional, Time: now.Add(800 * time.Millisecond),
-	}) || !a.collapsed {
-		t.Fatalf("traditional physical swipe RIGHT should collapse right sidebar (collapsed=%v)", a.collapsed)
-	}
-	if !a.handleSidebarGesture(ui.InputEvent{
-		Kind: ui.InputScroll, Precise: true, DX: -95,
-		Phase: ui.ScrollPhaseBegan, ScrollDirection: ui.ScrollDirectionTraditional, Time: now.Add(1200 * time.Millisecond),
-	}) || a.collapsed {
-		t.Fatalf("traditional physical swipe LEFT should expand right sidebar (collapsed=%v)", a.collapsed)
-	}
-	a.prefs.Interface.Layout = 1
 
 	// Content history navigation under Traditional Scrolling: physical swipe RIGHT goes BACK (sess2 -> sess1),
 	// physical swipe LEFT goes FORWARD (sess1 -> sess2).

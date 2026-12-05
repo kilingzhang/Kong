@@ -328,12 +328,15 @@ private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @u
     /// Hot-updates FPS cap and resolution scale via SCStream.updateConfiguration
     /// without tearing down the running capture stream. Scale changes trigger
     /// reconfiguration only on >= 0.1 delta to avoid churn.
-    func updateStreamLimits(maxFPS: Int, scale: Double) {
+    @discardableResult
+    func updateStreamLimits(maxFPS: Int, scale: Double) -> Int? {
         let clampedScale = scale > 0 ? min(1.0, max(0.25, scale)) : 1.0
+        var resolvedFPS: Int?
         let update: (SCStream, SCStreamConfiguration, UInt64)? = lock.withLock {
             guard failure == nil, let resolved = baseResolved else { return nil }
             let baseFPS = max(1, resolved.key.fps)
             let clampedFPS = min(max(maxFPS > 0 ? maxFPS : baseFPS, 5), baseFPS)
+            resolvedFPS = clampedFPS
             let nextScale = abs(clampedScale - currentLimitScale) >= 0.1 ? clampedScale : currentLimitScale
             if clampedFPS == currentLimitMaxFPS && nextScale == currentLimitScale {
                 return nil
@@ -344,11 +347,13 @@ private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @u
             guard let stream = activeStream else { return nil }
             return (stream, resolved.configuration(maxFPS: clampedFPS, scale: nextScale), limitGeneration)
         }
-        guard let (stream, cfg, gen) = update else { return }
-        Task { [weak self] in
-            guard let self, self.lock.withLock({ self.failure == nil && self.limitGeneration == gen }) else { return }
-            try? await stream.updateConfiguration(cfg)
+        if let (stream, cfg, gen) = update {
+            Task { [weak self] in
+                guard let self, self.lock.withLock({ self.failure == nil && self.limitGeneration == gen }) else { return }
+                try? await stream.updateConfiguration(cfg)
+            }
         }
+        return resolvedFPS
     }
 
     func updatePrivacyCurtain(windowID: UInt32) async {
@@ -577,11 +582,14 @@ final class CaptureSources: @unchecked Sendable {
     }
 
     func setStreamLimits(_ id: String, bps: Int, maxFPS: Int, scale: Double) {
-        if bps > 0 {
-            setBitrate(id, bps: bps)
+        let (control, source) = lock.withLock { (encoders[id], encoderSources[id]) }
+        let effectiveFPS = source?.updateStreamLimits(maxFPS: maxFPS, scale: scale)
+        if let fps = effectiveFPS ?? (maxFPS > 0 ? maxFPS : nil) {
+            control?.setExpectedFrameRate(fps)
         }
-        let source = lock.withLock { encoderSources[id] }
-        source?.updateStreamLimits(maxFPS: maxFPS, scale: scale)
+        if bps > 0 {
+            control?.setBitrate(bps)
+        }
     }
 
     func close() {

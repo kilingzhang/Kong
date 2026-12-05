@@ -12,6 +12,7 @@ import (
 )
 
 type fakeRemoteHostBackend struct {
+	inputHook func()
 	mu        sync.Mutex
 	displays  []kongproto.RemoteHostDisplay
 	windows   []kongproto.RemoteHostWindow
@@ -62,6 +63,9 @@ func (f *fakeRemoteHostBackend) RequestKeyframe(context.Context, string) error {
 }
 
 func (f *fakeRemoteHostBackend) SendInput(_ context.Context, events []kongproto.RemoteHostInputEvent) error {
+	if f.inputHook != nil {
+		f.inputHook()
+	}
 	f.mu.Lock()
 	f.inputs = append(f.inputs, events...)
 	f.mu.Unlock()

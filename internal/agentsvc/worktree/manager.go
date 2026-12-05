@@ -1,7 +1,6 @@
 //go:build !ios && !android
 
 // Package worktree manages isolated Git worktrees across interactive sessions and schedulers.
-// Active spec: docs/specs/worktrees.md
 package worktree
 
 import (

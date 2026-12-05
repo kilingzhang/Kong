@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
+	"kong/internal/kongproto"
 	"testing"
 	"time"
 )
@@ -125,7 +126,7 @@ func TestUsageLimitsRetriesTransientTransportError(t *testing.T) {
 					ID: req.ID,
 					Error: &agentsvc.MockJSONRPCError{
 						Code:    -32603,
-						Message: "chatgpt authentication required to read rate limits",
+						Message: `failed to fetch codex rate limits: GET https://chatgpt.com/backend-api/wham/usage failed: 401 Unauthorized; body={"error":{"code":"token_revoked"}}`,
 					},
 				}, nil
 			}
@@ -137,8 +138,8 @@ func TestUsageLimitsRetriesTransientTransportError(t *testing.T) {
 		if rateLimitsCalls != 1 {
 			t.Fatalf("expected 1 account/rateLimits/read attempt for auth error, got %d", rateLimitsCalls)
 		}
-		if got.UnavailableReason != "probeFailed" {
-			t.Fatalf("expected probeFailed for auth error, got %+v", got)
+		if got.UnavailableReason != kongproto.UnavailableReasonAuthRequired {
+			t.Fatalf("expected authRequired for revoked token, got %+v", got)
 		}
 	})
 }

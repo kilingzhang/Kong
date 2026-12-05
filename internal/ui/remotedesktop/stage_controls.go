@@ -79,14 +79,18 @@ func (r *Controller) renderRDDesktopInfoAndTarget(
 			ui.Text(c, hostTitle).FontSize(12.5).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().MaxWidth(hostMaxW).Ellipsis("…")
 			if !compact && st.phase == remoteDesktopStreaming {
 				fps := st.decoder.measuredFPS
-				if fps <= 0 && (st.decoder.hasDecodedFrame || st.stream == nil) {
+				if fps <= 0 && (st.decoder.hasDecodedFrame || (st.stream == nil && !st.isAppleShare())) {
 					fps = st.decoder.streamFPS
 				}
+				codecTag := strings.ToUpper(string(st.codec))
+				if codecTag == "" && st.isAppleShare() {
+					codecTag = "RFB"
+				}
 				shortMeta := ""
-				if st.codec != "" && fps > 0 {
-					shortMeta = fmt.Sprintf("%s %dfps", strings.ToUpper(string(st.codec)), fps)
-				} else if st.codec != "" {
-					shortMeta = strings.ToUpper(string(st.codec))
+				if codecTag != "" && fps > 0 {
+					shortMeta = fmt.Sprintf("%s %dfps", codecTag, fps)
+				} else if codecTag != "" {
+					shortMeta = codecTag
 				} else if fps > 0 {
 					shortMeta = fmt.Sprintf("%dfps", fps)
 				}
@@ -275,7 +279,7 @@ func (r *Controller) renderRDDesktopStreamActions(
 		}})
 	}
 
-	if !r.host.IsToolbarItemHidden("audio") && st.target.Kind == "display" {
+	if (!st.isAppleShare() || st.appleShareSupportsAudio()) && !r.host.IsToolbarItemHidden("audio") && st.target.Kind == "display" {
 		auIcon := kit.RDAudioOffIcon
 		auTip := tx.RemoteDesktopAudioOff()
 		if st.avDisplay.audioEnabled {
@@ -287,7 +291,7 @@ func (r *Controller) renderRDDesktopStreamActions(
 		}})
 	}
 
-	if !r.host.IsToolbarItemHidden("privacy") && st.target.Kind == "display" {
+	if !st.isAppleShare() && !r.host.IsToolbarItemHidden("privacy") && st.target.Kind == "display" {
 		r.renderRDDesktopPrivacyControl(c, ch, st, tx)
 	}
 

@@ -67,6 +67,8 @@ func normalizeHandlerAttribution(raw string) string {
 		return "user"
 	case "dispatcher":
 		return "dispatcher"
+	case "rule":
+		return "rule"
 	default:
 		return ""
 	}
@@ -85,25 +87,38 @@ type sessionPendingCounts struct {
 	approvals int
 }
 
-func (s *Service) pendingCountsBySession() map[string]sessionPendingCounts {
+func (s *Service) pendingCountsBySession() (map[string]sessionPendingCounts, map[string]*agentproto.PendingRequestSummary) {
 	s.reqs.reqMu.Lock()
 	defer s.reqs.reqMu.Unlock()
 	if len(s.reqs.pendingReqs) == 0 {
-		return nil
+		return nil, nil
 	}
 	counts := make(map[string]sessionPendingCounts, len(s.reqs.pendingReqs))
+	earliest := make(map[string]agentproto.PendingRequest, len(s.reqs.pendingReqs))
 	for _, entry := range s.reqs.pendingReqs {
-		if entry.req.SessionID == "" {
+		sid := entry.req.SessionID
+		if sid == "" {
 			continue
 		}
-		count := counts[entry.req.SessionID]
+		count := counts[sid]
 		count.total++
 		if entry.req.Kind != agentproto.PendingRequestUserInput {
 			count.approvals++
 		}
-		counts[entry.req.SessionID] = count
+		counts[sid] = count
+		if cur, ok := earliest[sid]; !ok ||
+			entry.req.CreatedAt < cur.CreatedAt ||
+			(entry.req.CreatedAt == cur.CreatedAt && entry.req.ID < cur.ID) {
+			earliest[sid] = entry.req
+		}
 	}
-	return counts
+	top := make(map[string]*agentproto.PendingRequestSummary, len(earliest))
+	for sid, req := range earliest {
+		if sum := agentproto.SummarizePendingRequestForIndex(req); sum != nil {
+			top[sid] = sum
+		}
+	}
+	return counts, top
 }
 
 func (s *Service) pendingCountForSession(sessionID string) int {
@@ -171,13 +186,14 @@ func (s *Service) enrichIndexSessions(sessions []agentproto.Session) {
 	if len(sessions) == 0 {
 		return
 	}
-	counts := s.pendingCountsBySession()
+	counts, topPending := s.pendingCountsBySession()
 	bgStates := s.backgroundTaskStatesBySession()
 	for i := range sessions {
 		sess := &sessions[i]
 		count := counts[sess.ID]
 		sess.PendingCount = count.total
 		sess.PendingApprovalCount = count.approvals
+		sess.TopPending = agentproto.ClonePendingRequestSummary(topPending[sess.ID])
 		s.applySessionBackgroundState(sess, bgStates[sess.ID])
 	}
 }
@@ -219,6 +235,9 @@ func (s *Service) waitPendingRequest(
 	}
 	if req.CreatedAt == 0 {
 		req.CreatedAt = time.Now().UnixMilli()
+	}
+	if autoResp, autoOK := s.tryAutoApproveByProjectRule(req, resolve); autoOK {
+		return autoResp, nil
 	}
 
 	entry := &pendingRequestEntry{
@@ -338,6 +357,7 @@ func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID strin
 	replyCh := entry.replyCh
 	s.reqs.reqMu.Unlock()
 
+	s.maybeSaveProjectApprovalRule(req, decision)
 	s.refreshSessionAwaitingInput(req.SessionID)
 	if req.SubagentSessionID != "" && req.SubagentSessionID != req.SessionID {
 		s.refreshSessionAwaitingInput(req.SubagentSessionID)

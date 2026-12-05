@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/workbench"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ type userMessageBodyRenderCtx struct {
 	P              kit.Palette
 	Tx             locales.Messages
 	Sv             *SessionView
+	pv             *PaneView
 	location       UserMessageLocation
 	Item           *AgentRenderItem
 	itemKey        string
@@ -376,13 +378,11 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 	fontSize := a.Host.ContentFontSize()
 	lineHeight := a.Host.ProseLineHeight()
 	if sv == nil {
-		text := displayText
 		if sidebarPreview {
-			text = strings.Join(strings.Fields(text), " ")
-		}
-		prose := ui.Text(c, text).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text)
-		if sidebarPreview {
-			prose.SingleLine().Ellipsis("…")
+			text := strings.Join(strings.Fields(displayText), " ")
+			ui.Text(c, text).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text).SingleLine().Ellipsis("…")
+		} else {
+			a.renderUserMessageMarkdown(c, mc, displayText)
 		}
 		a.Host.Translation().RenderUserSubtext(c, tones.Tertiary, tx.ChatTransEnglishPrefix(), a.TranslationSnapshotForBlock(location.BlockID, item), sidebarPreview)
 		return ui.Element{}, false, nil
@@ -422,7 +422,7 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 
 	recordOverflow = record
 	if !clamp {
-		full := ui.Text(c, displayText).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text)
+		full := a.renderUserMessageMarkdown(c, mc, displayText)
 		if candidate && !expanded {
 			measureEl, hasMeasure = full, true
 		}
@@ -432,8 +432,8 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 	} else {
 		if !measured {
 			// Invisible full copy, laid out at the same width, tells whether
-			// MaxLines actually cuts anything. A resize clears UserMsgMeasured.
-			hidden := ui.Text(c, displayText).FontSize(fontSize).LineHeight(lineHeight).
+			// the clamp actually cuts anything. A resize clears UserMsgMeasured.
+			hidden := a.renderUserMessageMarkdown(c, mc, displayText).
 				Absolute().Left(0).Right(0).Top(0).Opacity(0).IgnoreInput(true).AccessHidden(true)
 			measureEl, hasMeasure = hidden, true
 		}
@@ -443,9 +443,9 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 		expandBtn.Children(func() {
 			clamped := ui.Box(c.Key("user-msg-clamp-" + itemKey)).FillWidth().MinWidth(0)
 			clamped.Children(func() {
-				ui.Text(c, displayText).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text).
-					MaxLines(maxLines).Ellipsis("​")
+				a.renderUserMessageMarkdown(c, mc, displayText).IgnoreInput(true)
 			})
+			clamped.Height(clampH).Clip()
 		})
 		expandBtn.OnClick(func() { toggle(false) })
 		if measured && overflow {
@@ -454,4 +454,12 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 	}
 	a.Host.Translation().RenderUserSubtext(c, tones.Tertiary, tx.ChatTransEnglishPrefix(), a.TranslationSnapshotForBlock(location.BlockID, item), sidebarPreview)
 	return measureEl, hasMeasure, recordOverflow
+}
+
+// renderUserMessageMarkdown renders a user's own text with the same Markdown
+// view the transcript uses for replies, so lists, emphasis, code and links
+// read as they were written.
+func (a *Controller) renderUserMessageMarkdown(c *ui.Context, mc userMessageBodyRenderCtx, text string) ui.Element {
+	opts := a.AgentMarkdownOptions(c, c.Theme(), mc.pv, mc.location.BlockID, mc.location.ProjectRoot, mc.Tx, agentMarkdownUserStyle)
+	return workbench.RenderMarkdown(c, text, opts, false)
 }

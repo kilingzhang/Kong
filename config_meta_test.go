@@ -28,7 +28,7 @@ func TestConfigMetadataCoversEveryPreference(t *testing.T) {
 	critical := []string{
 		"interface.language",
 		"interface.motion",
-		"interface.glassPanes",
+		"interface.material",
 		"terminal.shellMode",
 		"updates.automation",
 		"developer.enabled",
@@ -49,7 +49,6 @@ func TestConfigCategoriesFollowSettingsIA(t *testing.T) {
 		{"developer.promptSuggestions", "labs"},
 		{"developer.metalHUD", "labs"},
 		{"developer.metalHUDLayout", "labs"},
-		{"developer.metalHUDScale", "labs"},
 		{"updates.automation", "advanced"},
 		{"composer.projects", "advanced"},
 		{"interface.language", "interface"},
@@ -122,15 +121,15 @@ func TestConfigCategoryLoadsOneSection(t *testing.T) {
 }
 
 func TestConfigRelatedResolvesDependencies(t *testing.T) {
-	related, ok := prefs.DefaultConfigMetaRegistry.Related("interface.glassPanes")
+	related, ok := prefs.DefaultConfigMetaRegistry.Related("developer.metalHUDLayout")
 	if !ok {
-		t.Fatal("expected metadata for interface.glassPanes")
+		t.Fatal("expected metadata for developer.metalHUDLayout")
 	}
 	deps, ok := related["dependsOn"].([]configmeta.SettingMeta)
 	if !ok || len(deps) == 0 {
 		t.Fatalf("expected resolved dependencies, got %+v", related["dependsOn"])
 	}
-	if deps[0].Key != "interface.material" {
+	if deps[0].Key != "developer.metalHUD" {
 		t.Fatalf("unexpected dependency: %+v", deps)
 	}
 }

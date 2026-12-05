@@ -35,6 +35,7 @@ type ScheduledPromptCardArgs struct {
 	P           kit.Palette
 	Tx          locales.Messages
 	Sv          *SessionView
+	Pv          *PaneView
 	BlockID     string
 	SessionID   string
 	ProjectRoot string

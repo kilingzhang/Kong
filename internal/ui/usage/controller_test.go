@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -10,6 +11,22 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
+
+func TestUsageAuthRequiredTextListsHosts(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	one := usageAuthRequiredText(tx, kongproto.ProviderCodex, []string{"dev"})
+	for _, part := range []string{"Codex", "dev", "登录已失效"} {
+		if !strings.Contains(one, part) {
+			t.Fatalf("single-host auth message %q missing %q", one, part)
+		}
+	}
+	many := usageAuthRequiredText(tx, kongproto.ProviderCodex, []string{"dev", "game"})
+	for _, part := range []string{"dev", "game", "这些主机"} {
+		if !strings.Contains(many, part) {
+			t.Fatalf("multi-host auth message %q missing %q", many, part)
+		}
+	}
+}
 
 func TestPriceDialogDefaultsToLocalTarget(t *testing.T) {
 	h := newFakeHost()

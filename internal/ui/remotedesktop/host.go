@@ -102,6 +102,10 @@ type HostTransportPort interface {
 	IngressHostSnapshot() IngressHostSnapshot
 	HostEnrichmentSnapshot() HostEnrichmentSnapshot
 	PersistPairedHost(rec kongproto.HostRecord)
+	AppleSharePassword(hostKey string) string
+	SaveAppleSharePassword(hostKey, password string) error
+	DeleteAppleSharePassword(hostKey string) error
+	SaveHostRemoteDesktopPrefs(rec kongproto.HostRecord)
 }
 
 // ShellWindowPort abstracts platform windows, UI scheduling, themes, and adaptive dialogs.
@@ -129,6 +133,7 @@ type ShellWindowPort interface {
 	IsDedicatedFullScreen() bool
 	ResizeDedicatedWindowToAspect(frameW, frameH int)
 	QueueToast(kind, title, body string)
+	RecordDiagnostic(category, event string, fields map[string]any)
 	BindAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, cfg AdaptiveDialogConfig) (sheet bool, bodyMaxH float32, dismissed bool)
 	ActiveSessionReplyNotice(tx locales.Messages) (label string, sessionID string, active bool)
 	SendSnapshotToActiveSession(pngBytes []byte, windowTitle string) bool
@@ -163,10 +168,17 @@ type PrefsAndLocalePort interface {
 	AutoPiPOnMinimize() bool
 }
 
+// AppLifecyclePort reports whether the app has committed to quitting, so a
+// window close ends its session rather than parking it.
+type AppLifecyclePort interface {
+	AppQuitting() bool
+}
+
 // Host is the complete shell port required by the Remote Desktop UI feature controller.
 type Host interface {
 	HostTransportPort
 	ShellWindowPort
 	EmbeddedPanelPort
 	PrefsAndLocalePort
+	AppLifecyclePort
 }

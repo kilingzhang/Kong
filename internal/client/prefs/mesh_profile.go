@@ -20,14 +20,10 @@ func ApplyMeshInterfaceToPrefs(dst *Preferences, src kongproto.MeshInterfaceConf
 	dst.Interface.Scheme = src.Scheme
 	dst.Interface.Material = src.Material
 	dst.Interface.Motion = src.Motion
-	dst.Interface.Tint = src.Tint
-	dst.Interface.GlassPanes = src.GlassPanes
 	dst.Interface.FontFamily = src.FontFamily
 	dst.Interface.MonoFontFamily = src.MonoFontFamily
 	dst.Interface.FontSize = src.FontSize
 	dst.Interface.LineHeight = src.LineHeight
-	dst.Interface.TabColor = src.TabColor
-	dst.Interface.ShellTheme = src.ShellTheme
 	dst.Interface.FavoriteModels = favoriteModels
 	dst.Interface.FastMode = src.FastMode
 	dst.Interface.OnboardingCompleted = onboardingCompleted
@@ -47,11 +43,8 @@ func ApplyMeshAuxiliaryToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 	dst.Terminal.FontFamily = mp.Terminal.FontFamily
 	dst.Terminal.FontSize = mp.Terminal.FontSize
 	dst.Terminal.LineHeight = mp.Terminal.LineHeight
-	dst.Terminal.CellWidth = mp.Terminal.CellWidth
-	dst.Terminal.FontThicken = mp.Terminal.FontThicken
 	dst.Terminal.CursorStyle = mp.Terminal.CursorStyle
 	dst.Terminal.CursorBlink = mp.Terminal.CursorBlink
-	dst.Terminal.MinContrast = mp.Terminal.MinContrast
 
 	dst.Developer.Enabled = mp.Developer.Enabled
 	dst.Developer.PromptSuggestions = mp.Developer.PromptSuggestions
@@ -110,12 +103,10 @@ func ApplyMeshProfileToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 		}
 	}
 	dst.Themes = ThemePreferences{
-		LightExtended: mp.Themes.LightExtended,
-		DarkExtended:  mp.Themes.DarkExtended,
-		LightID:       mp.Themes.LightID,
-		DarkID:        mp.Themes.DarkID,
-		Custom:        customThemes,
-		DeletedIDs:    maps.Clone(mp.Themes.DeletedIDs),
+		LightID:    mp.Themes.LightID,
+		DarkID:     mp.Themes.DarkID,
+		Custom:     customThemes,
+		DeletedIDs: maps.Clone(mp.Themes.DeletedIDs),
 	}
 
 	ApplyMeshAuxiliaryToPrefs(dst, mp)
@@ -128,14 +119,10 @@ func interfacePrefsToMeshConfig(src InterfacePreferences) kongproto.MeshInterfac
 		Scheme:                        src.Scheme,
 		Material:                      src.Material,
 		Motion:                        src.Motion,
-		Tint:                          src.Tint,
-		GlassPanes:                    src.GlassPanes,
 		FontFamily:                    src.FontFamily,
 		MonoFontFamily:                src.MonoFontFamily,
 		FontSize:                      src.FontSize,
 		LineHeight:                    src.LineHeight,
-		TabColor:                      src.TabColor,
-		ShellTheme:                    src.ShellTheme,
 		FastMode:                      src.FastMode,
 		HideModelServiceTierWarnings:  src.HideModelServiceTierWarnings,
 		AutoContinueRestartedSessions: src.AutoContinueRestartedSessions,
@@ -153,11 +140,8 @@ func auxiliaryPrefsToMeshProfile(p Preferences, out *kongproto.MeshProfile) {
 		FontFamily:  p.Terminal.FontFamily,
 		FontSize:    p.Terminal.FontSize,
 		LineHeight:  p.Terminal.LineHeight,
-		CellWidth:   p.Terminal.CellWidth,
-		FontThicken: p.Terminal.FontThicken,
 		CursorStyle: p.Terminal.CursorStyle,
 		CursorBlink: p.Terminal.CursorBlink,
-		MinContrast: p.Terminal.MinContrast,
 	}
 	out.Developer = kongproto.MeshDeveloperConfig{
 		Enabled:           p.Developer.Enabled,
@@ -231,12 +215,10 @@ func PrefsToMeshProfile(p Preferences, base kongproto.MeshProfile) kongproto.Mes
 		mergedDeleted = nil
 	}
 	out.Themes = kongproto.MeshThemesConfig{
-		LightExtended: p.Themes.LightExtended,
-		DarkExtended:  p.Themes.DarkExtended,
-		LightID:       p.Themes.LightID,
-		DarkID:        p.Themes.DarkID,
-		Custom:        custom,
-		DeletedIDs:    mergedDeleted,
+		LightID:    p.Themes.LightID,
+		DarkID:     p.Themes.DarkID,
+		Custom:     custom,
+		DeletedIDs: mergedDeleted,
 	}
 
 	auxiliaryPrefsToMeshProfile(p, &out)

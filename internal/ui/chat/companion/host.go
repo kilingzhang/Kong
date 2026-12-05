@@ -1,4 +1,3 @@
-// Active spec: docs/specs/scheduling-and-sessions.md
 package companion
 
 import (

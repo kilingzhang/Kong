@@ -373,7 +373,7 @@ func (r *Controller) remoteDesktopInputScrollOrKey(st *remoteDesktopState, ev ui
 
 func (r *Controller) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 	st := r.remoteDesktopState()
-	if st.phase != remoteDesktopStreaming || st.stream == nil {
+	if st.phase != remoteDesktopStreaming || (st.stream == nil && !st.isAppleShare()) {
 		return false
 	}
 	zoom := max(1.0, st.zoom)

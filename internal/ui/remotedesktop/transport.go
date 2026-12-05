@@ -11,6 +11,7 @@ import (
 
 	"kong/internal/transport/sshaskpass"
 
+	"kong/internal/client/gateway"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -116,24 +117,27 @@ func (r *Controller) mobileIngressRemoteDesktopHost() (kongproto.HostRecord, boo
 	var matchedID, matchedHostID, matchedLabel, matchedTLSFP, matchedIrohRelay, matchedRelayURL, matchedToken, matchedSource string
 	var matchedEndpoints, matchedDirectAddrs []string
 	var matchedCard *kongproto.NodeCard
+	var matchedMode kongproto.RemoteDesktopMode
+	var matchedAppleAddr, matchedAppleUser string
 	found := false
-	setMatched := func(id, hID, lbl, tlsFP, irohURL, rURL, tok, src string, eps, direct []string, card *kongproto.NodeCard) {
-		matchedID, matchedHostID, matchedLabel = id, hID, lbl
-		matchedTLSFP, matchedIrohRelay, matchedRelayURL, matchedToken, matchedSource = tlsFP, irohURL, rURL, tok, src
-		matchedEndpoints, matchedDirectAddrs, matchedCard = eps, direct, card
+	setMatched := func(g gateway.BootstrapGateway) {
+		matchedID, matchedHostID, matchedLabel = g.ID, g.HostID, g.Label
+		matchedTLSFP, matchedIrohRelay, matchedRelayURL, matchedToken, matchedSource = g.TLSFingerprint, g.IrohRelayURL, g.RelayURL, g.Token, g.Source
+		matchedEndpoints, matchedDirectAddrs, matchedCard = g.Endpoints, g.IrohDirectAddrs, g.Card
+		matchedMode, matchedAppleAddr, matchedAppleUser = g.RemoteDesktopMode, g.AppleShareAddr, g.AppleShareUser
 		found = true
 	}
 	for _, g := range snap.Store.List() {
 		if snap.ActiveID != "" && (strings.EqualFold(g.ID, snap.ActiveID) || (g.HostID != "" && strings.EqualFold(g.HostID, snap.ActiveID))) {
-			setMatched(g.ID, g.HostID, g.Label, g.TLSFingerprint, g.IrohRelayURL, g.RelayURL, g.Token, g.Source, g.Endpoints, g.IrohDirectAddrs, g.Card)
+			setMatched(g)
 			break
 		}
 		if hostID != "" && g.HostID != "" && strings.EqualFold(g.HostID, hostID) {
-			setMatched(g.ID, g.HostID, g.Label, g.TLSFingerprint, g.IrohRelayURL, g.RelayURL, g.Token, g.Source, g.Endpoints, g.IrohDirectAddrs, g.Card)
+			setMatched(g)
 			break
 		}
 		if !found && selectedID != "" && strings.EqualFold(g.ID, selectedID) {
-			setMatched(g.ID, g.HostID, g.Label, g.TLSFingerprint, g.IrohRelayURL, g.RelayURL, g.Token, g.Source, g.Endpoints, g.IrohDirectAddrs, g.Card)
+			setMatched(g)
 		}
 	}
 	if !found {
@@ -159,17 +163,20 @@ func (r *Controller) mobileIngressRemoteDesktopHost() (kongproto.HostRecord, boo
 	}
 	lbl := kit.FirstDisplayHostLabel(snap.ActiveLabel, matchedLabel, cardLabel, cardHostname, snap.ServerLabel)
 	return r.enrichRemoteDesktopHostRecord(kongproto.HostRecord{
-		ID:              matchedID,
-		HostID:          kit.FirstNonEmptyString(matchedHostID, hostID),
-		Label:           lbl,
-		Endpoints:       eps,
-		TLSFingerprint:  kit.FirstNonEmptyString(matchedTLSFP, snap.ServerTLSFP),
-		IrohRelayURL:    kit.FirstNonEmptyString(matchedIrohRelay, snap.ServerIrohURL),
-		IrohDirectAddrs: slices.Clone(matchedDirectAddrs),
-		RelayURL:        matchedRelayURL,
-		Token:           matchedToken,
-		Source:          matchedSource,
-		Card:            card,
+		ID:                matchedID,
+		HostID:            kit.FirstNonEmptyString(matchedHostID, hostID),
+		Label:             lbl,
+		Endpoints:         eps,
+		TLSFingerprint:    kit.FirstNonEmptyString(matchedTLSFP, snap.ServerTLSFP),
+		IrohRelayURL:      kit.FirstNonEmptyString(matchedIrohRelay, snap.ServerIrohURL),
+		IrohDirectAddrs:   slices.Clone(matchedDirectAddrs),
+		RelayURL:          matchedRelayURL,
+		Token:             matchedToken,
+		Source:            matchedSource,
+		Card:              card,
+		RemoteDesktopMode: matchedMode,
+		AppleShareAddr:    matchedAppleAddr,
+		AppleShareUser:    matchedAppleUser,
 	}), true
 }
 
@@ -242,6 +249,19 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 	if snap.Store != nil {
 		entries := snap.Store.List()
 		for _, g := range entries {
+			if matchesIdentity(g.ID, g.HostID, g.TLSFingerprint) {
+				if rec.RemoteDesktopMode == "" && g.RemoteDesktopMode != "" {
+					rec.RemoteDesktopMode = g.RemoteDesktopMode
+				}
+				if strings.TrimSpace(rec.AppleShareAddr) == "" && g.AppleShareAddr != "" {
+					rec.AppleShareAddr = g.AppleShareAddr
+				}
+				if strings.TrimSpace(rec.AppleShareUser) == "" && g.AppleShareUser != "" {
+					rec.AppleShareUser = g.AppleShareUser
+				}
+			}
+		}
+		for _, g := range entries {
 			if strings.TrimSpace(g.Token) == "" {
 				continue
 			}
@@ -272,6 +292,15 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 	// 3. Fall back to the gateway host list cache (preserves desktop tokens).
 	for _, h := range snap.GatewayHosts {
 		if matchesIdentity(h.ID, h.HostID, h.TLSFingerprint) {
+			if rec.RemoteDesktopMode == "" && h.RemoteDesktopMode != "" {
+				rec.RemoteDesktopMode = h.RemoteDesktopMode
+			}
+			if strings.TrimSpace(rec.AppleShareAddr) == "" && h.AppleShareAddr != "" {
+				rec.AppleShareAddr = h.AppleShareAddr
+			}
+			if strings.TrimSpace(rec.AppleShareUser) == "" && h.AppleShareUser != "" {
+				rec.AppleShareUser = h.AppleShareUser
+			}
 			mergeFields(h.HostID, h.Token, h.RelayURL, h.TLSFingerprint, h.IrohRelayURL, h.IrohDirectAddrs, h.Endpoints, h.Card)
 		}
 	}

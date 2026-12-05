@@ -304,10 +304,10 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	if _, ok := tt.Find(a.msg().SchedOrcConfigureRolesAction()); ok {
 		t.Fatalf("expected Configure Roles button removed from Orchestrator pane")
 	}
-	if _, ok := tt.Find(a.msg().SchedOrcDisableAction()); ok {
+	if _, ok := tt.Find("Disable"); ok {
 		t.Fatalf("expected Disable button removed from Orchestrator pane")
 	}
-	if _, ok := tt.Find(a.msg().SchedOrcForceReviewAction()); ok {
+	if _, ok := tt.Find("Force Review"); ok {
 		t.Fatalf("expected Force Review button removed from Orchestrator pane")
 	}
 

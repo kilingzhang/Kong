@@ -217,28 +217,20 @@ func (w *Controller) AttachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element,
 	if wl == nil || win == nil || layer == nil || blk == nil {
 		return
 	}
-	peerSplitPct := float32(50)
-	if w.host.InterfacePrefs().GoldenSplits {
-		peerSplitPct = kit.GoldenSplitPct
-	}
 	items := []kit.ActionSheetItem{
 		{
 			Label: tx.LayoutSplitH(),
 			Run: func() {
-				wl.SplitBlockWithPercent(blk.ID, "horizontal", kit.BlockKindAgentChat, peerSplitPct)
-				if w.host.InterfacePrefs().AutoBalance && !w.host.InterfacePrefs().GoldenSplits {
-					kit.BalanceSplitTree(layer.Layout)
-				}
+				wl.SplitBlockWithPercent(blk.ID, "horizontal", kit.BlockKindAgentChat, 50)
+				kit.BalanceSplitTree(layer.Layout)
 				w.host.RecordWorkspaceNav()
 			},
 		},
 		{
 			Label: tx.LayoutSplitV(),
 			Run: func() {
-				wl.SplitBlockWithPercent(blk.ID, "vertical", kit.BlockKindAgentChat, peerSplitPct)
-				if w.host.InterfacePrefs().AutoBalance && !w.host.InterfacePrefs().GoldenSplits {
-					kit.BalanceSplitTree(layer.Layout)
-				}
+				wl.SplitBlockWithPercent(blk.ID, "vertical", kit.BlockKindAgentChat, 50)
+				kit.BalanceSplitTree(layer.Layout)
 				w.host.RecordWorkspaceNav()
 			},
 		},

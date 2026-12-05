@@ -123,7 +123,24 @@ func normalizeHostRecord(in kongproto.HostRecord, defaultSource string) (kongpro
 			cleanEndpoints = append(cleanEndpoints, ep)
 		}
 	}
-	if len(cleanEndpoints) == 0 && !out.RegistryManaged {
+	out.AppleShareAddr = strings.TrimSpace(out.AppleShareAddr)
+	out.AppleShareUser = strings.TrimSpace(out.AppleShareUser)
+	if rawMode := strings.TrimSpace(string(out.RemoteDesktopMode)); rawMode != "" {
+		switch {
+		case strings.EqualFold(rawMode, string(kongproto.RemoteDesktopModeAuto)):
+			out.RemoteDesktopMode = kongproto.RemoteDesktopModeAuto
+		case strings.EqualFold(rawMode, string(kongproto.RemoteDesktopModeKong)):
+			out.RemoteDesktopMode = kongproto.RemoteDesktopModeKong
+		case strings.EqualFold(rawMode, string(kongproto.RemoteDesktopModeAppleShare)):
+			out.RemoteDesktopMode = kongproto.RemoteDesktopModeAppleShare
+		default:
+			return out, errors.New("unsupported remote_desktop_mode (expected auto, kong, or appleshare)")
+		}
+	} else {
+		out.RemoteDesktopMode = ""
+	}
+	allowEmptyEndpoints := out.RegistryManaged || ((out.RemoteDesktopMode == kongproto.RemoteDesktopModeAppleShare || out.RemoteDesktopMode == kongproto.RemoteDesktopModeAuto) && out.AppleShareAddr != "")
+	if len(cleanEndpoints) == 0 && !allowEmptyEndpoints {
 		return out, errors.New("at least one endpoint is required")
 	}
 	if len(cleanEndpoints) > 16 {
@@ -445,6 +462,93 @@ func (hs *hostStore) setAuthFailureForToken(id, expectedToken string, authFailed
 	return kongproto.HostsListOutput{Hosts: pub, Hash: hash}, changed, nil
 }
 
+func mergeMatchedHostRecord(in, ex kongproto.HostRecord, mergeEndpoints bool) kongproto.HostRecord {
+	in.ID = ex.ID
+	if in.HostID == "" && ex.HostID != "" {
+		in.HostID = ex.HostID
+	}
+	if strings.TrimSpace(in.Label) == "" && ex.Label != "" {
+		in.Label = ex.Label
+	}
+	if strings.TrimSpace(in.Source) == "" && ex.Source != "" {
+		in.Source = ex.Source
+	}
+	incomingFP := ""
+	if fp := strings.TrimSpace(in.TLSFingerprint); fp != "" {
+		if normalized, ok := kongproto.NormalizeTLSFingerprint(fp); ok {
+			incomingFP = normalized
+		}
+	}
+	existingFP := ""
+	if fp := strings.TrimSpace(ex.TLSFingerprint); fp != "" {
+		if normalized, ok := kongproto.NormalizeTLSFingerprint(fp); ok {
+			existingFP = normalized
+		}
+	}
+	sameIdentity := incomingFP == "" || existingFP == "" || incomingFP == existingFP
+	if in.Token == "" && ex.Token != "" && sameIdentity {
+		in.Token = ex.Token
+	}
+	if strings.TrimSpace(in.RelayURL) == "" && ex.RelayURL != "" && sameIdentity {
+		in.RelayURL = ex.RelayURL
+	}
+	if !sameIdentity {
+		in.RegistryCredentialVersion = ""
+		in.RegistryCredentialIssuedAtUnix = 0
+	}
+	if strings.TrimSpace(in.TLSFingerprint) == "" && ex.TLSFingerprint != "" {
+		in.TLSFingerprint = ex.TLSFingerprint
+	}
+	if strings.TrimSpace(in.Icon) == "" && ex.Icon != "" {
+		in.Icon = ex.Icon
+	}
+	if strings.TrimSpace(in.SSHAgent) == "" && ex.SSHAgent != "" {
+		in.SSHAgent = ex.SSHAgent
+	}
+	if len(in.TransportSelections) == 0 && len(ex.TransportSelections) > 0 {
+		in.TransportSelections = slices.Clone(ex.TransportSelections)
+	}
+	if strings.TrimSpace(string(in.RemoteDesktopMode)) == "" && ex.RemoteDesktopMode != "" {
+		in.RemoteDesktopMode = ex.RemoteDesktopMode
+	}
+	if strings.TrimSpace(in.AppleShareAddr) == "" && ex.AppleShareAddr != "" {
+		in.AppleShareAddr = ex.AppleShareAddr
+	}
+	if strings.TrimSpace(in.AppleShareUser) == "" && ex.AppleShareUser != "" {
+		in.AppleShareUser = ex.AppleShareUser
+	}
+	if !in.RegistryManaged && ex.RegistryManaged {
+		in.RegistryManaged = true
+	}
+	if strings.TrimSpace(in.RegistryAccount) == "" && ex.RegistryAccount != "" && sameIdentity {
+		in.RegistryAccount = ex.RegistryAccount
+	}
+	if strings.TrimSpace(in.RegistryCredentialVersion) == "" &&
+		ex.RegistryCredentialVersion != "" &&
+		sameIdentity {
+		in.RegistryCredentialVersion = ex.RegistryCredentialVersion
+		in.RegistryCredentialIssuedAtUnix = ex.RegistryCredentialIssuedAtUnix
+	}
+	if mergeEndpoints && !in.RegistryManaged {
+		var combined []string
+		for _, ep := range in.Endpoints {
+			if ep = strings.TrimSpace(ep); ep != "" {
+				combined = kongproto.AppendUniqueString(combined, ep)
+			}
+		}
+		for _, ep := range ex.Endpoints {
+			if len(combined) >= 16 {
+				break
+			}
+			if ep = strings.TrimSpace(ep); ep != "" {
+				combined = kongproto.AppendUniqueString(combined, ep)
+			}
+		}
+		in.Endpoints = combined
+	}
+	return in
+}
+
 func (hs *hostStore) put(in kongproto.HostRecord, includeSecrets bool) (kongproto.HostRecord, kongproto.HostsListOutput, bool, error) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
@@ -458,83 +562,6 @@ func (hs *hostStore) put(in kongproto.HostRecord, includeSecrets bool) (kongprot
 	trimmedHostID := strings.TrimSpace(in.HostID)
 	trimmedLabel := strings.ToLower(strings.TrimSpace(in.Label))
 
-	mergeMatchedRecord := func(ex kongproto.HostRecord, mergeEndpoints bool) {
-		in.ID = ex.ID
-		if in.HostID == "" && ex.HostID != "" {
-			in.HostID = ex.HostID
-		}
-		if strings.TrimSpace(in.Label) == "" && ex.Label != "" {
-			in.Label = ex.Label
-		}
-		if strings.TrimSpace(in.Source) == "" && ex.Source != "" {
-			in.Source = ex.Source
-		}
-		incomingFP := ""
-		if fp := strings.TrimSpace(in.TLSFingerprint); fp != "" {
-			if normalized, ok := kongproto.NormalizeTLSFingerprint(fp); ok {
-				incomingFP = normalized
-			}
-		}
-		existingFP := ""
-		if fp := strings.TrimSpace(ex.TLSFingerprint); fp != "" {
-			if normalized, ok := kongproto.NormalizeTLSFingerprint(fp); ok {
-				existingFP = normalized
-			}
-		}
-		sameIdentity := incomingFP == "" || existingFP == "" || incomingFP == existingFP
-		if in.Token == "" && ex.Token != "" && sameIdentity {
-			in.Token = ex.Token
-		}
-		if strings.TrimSpace(in.RelayURL) == "" && ex.RelayURL != "" && sameIdentity {
-			in.RelayURL = ex.RelayURL
-		}
-		if !sameIdentity {
-			in.RegistryCredentialVersion = ""
-			in.RegistryCredentialIssuedAtUnix = 0
-		}
-		if strings.TrimSpace(in.TLSFingerprint) == "" && ex.TLSFingerprint != "" {
-			in.TLSFingerprint = ex.TLSFingerprint
-		}
-		if strings.TrimSpace(in.Icon) == "" && ex.Icon != "" {
-			in.Icon = ex.Icon
-		}
-		if strings.TrimSpace(in.SSHAgent) == "" && ex.SSHAgent != "" {
-			in.SSHAgent = ex.SSHAgent
-		}
-		if len(in.TransportSelections) == 0 && len(ex.TransportSelections) > 0 {
-			in.TransportSelections = slices.Clone(ex.TransportSelections)
-		}
-		if !in.RegistryManaged && ex.RegistryManaged {
-			in.RegistryManaged = true
-		}
-		if strings.TrimSpace(in.RegistryAccount) == "" && ex.RegistryAccount != "" && sameIdentity {
-			in.RegistryAccount = ex.RegistryAccount
-		}
-		if strings.TrimSpace(in.RegistryCredentialVersion) == "" &&
-			ex.RegistryCredentialVersion != "" &&
-			sameIdentity {
-			in.RegistryCredentialVersion = ex.RegistryCredentialVersion
-			in.RegistryCredentialIssuedAtUnix = ex.RegistryCredentialIssuedAtUnix
-		}
-		if mergeEndpoints && !in.RegistryManaged {
-			var combined []string
-			for _, ep := range in.Endpoints {
-				if ep = strings.TrimSpace(ep); ep != "" {
-					combined = kongproto.AppendUniqueString(combined, ep)
-				}
-			}
-			for _, ep := range ex.Endpoints {
-				if len(combined) >= 16 {
-					break
-				}
-				if ep = strings.TrimSpace(ep); ep != "" {
-					combined = kongproto.AppendUniqueString(combined, ep)
-				}
-			}
-			in.Endpoints = combined
-		}
-	}
-
 	if trimmedID != "" {
 		checkID := trimmedID
 		if !strings.HasPrefix(checkID, "host:") {
@@ -542,14 +569,14 @@ func (hs *hostStore) put(in kongproto.HostRecord, includeSecrets bool) (kongprot
 		}
 		for _, ex := range existingRecords {
 			if ex.ID == checkID {
-				mergeMatchedRecord(ex, false)
+				in = mergeMatchedHostRecord(in, ex, false)
 				break
 			}
 		}
 	} else if trimmedHostID != "" {
 		for _, ex := range existingRecords {
 			if ex.HostID == trimmedHostID {
-				mergeMatchedRecord(ex, true)
+				in = mergeMatchedHostRecord(in, ex, true)
 				if strings.TrimSpace(ex.Label) != "" {
 					in.Label = ex.Label
 				}
@@ -563,7 +590,7 @@ func (hs *hostStore) put(in kongproto.HostRecord, includeSecrets bool) (kongprot
 	if strings.TrimSpace(in.ID) == "" && trimmedLabel != "" {
 		for _, ex := range existingRecords {
 			if strings.ToLower(ex.Label) == trimmedLabel {
-				mergeMatchedRecord(ex, false)
+				in = mergeMatchedHostRecord(in, ex, false)
 				break
 			}
 		}

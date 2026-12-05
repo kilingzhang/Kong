@@ -174,3 +174,115 @@ func TestProxyRawWebSocketRelayHandshake401Callback(t *testing.T) {
 		t.Fatalf("unexpected OnHandshakeResponse statuses: %v", statuses)
 	}
 }
+
+func TestWSConnWireBytesTracksExactFrameLengths(t *testing.T) {
+	cRaw, sRaw := net.Pipe()
+	defer cRaw.Close()
+	defer sRaw.Close()
+
+	cWS := NewWSConn(cRaw, bufio.NewReader(cRaw), true, "", false, 1<<20, kongproto.Principal{})
+	sWS := NewWSConn(sRaw, bufio.NewReader(sRaw), false, "", false, 1<<20, kongproto.Principal{})
+
+	errCh := make(chan error, 2)
+	go func() {
+		op, payload, err := sWS.ReadMessage()
+		if err != nil {
+			errCh <- err
+			return
+		}
+		if op != WsOpText || string(payload) != "hello" {
+			errCh <- errors.New("unexpected server text payload")
+			return
+		}
+		errCh <- sWS.WriteBinary(bytes.Repeat([]byte("x"), 200))
+	}()
+
+	if err := cWS.WriteText([]byte("hello")); err != nil {
+		t.Fatalf("client WriteText: %v", err)
+	}
+	op, payload, err := cWS.ReadMessage()
+	if err != nil {
+		t.Fatalf("client ReadMessage: %v", err)
+	}
+	if op != wsOpBinary || len(payload) != 200 {
+		t.Fatalf("unexpected binary reply op=%d len=%d", op, len(payload))
+	}
+	if err := <-errCh; err != nil {
+		t.Fatalf("server side error: %v", err)
+	}
+
+	cTx, cRx := cWS.WireBytes()
+	sTx, sRx := sWS.WireBytes()
+	// Client text frame: 2 header + 4 mask + 5 payload = 11 bytes.
+	// Server binary frame (len=200): 2 header + 2 extended length + 200 payload = 204 bytes.
+	if cTx != 11 || sRx != 11 {
+		t.Fatalf("unexpected client->server wire bytes: cTx=%d sRx=%d (want 11)", cTx, sRx)
+	}
+	if sTx != 204 || cRx != 204 {
+		t.Fatalf("unexpected server->client wire bytes: sTx=%d cRx=%d (want 204)", sTx, cRx)
+	}
+}
+
+func TestClientLinkStats(t *testing.T) {
+	cRaw, sRaw := net.Pipe()
+	defer cRaw.Close()
+	defer sRaw.Close()
+
+	cWS := NewWSConn(cRaw, bufio.NewReader(cRaw), true, "", false, 1<<20, kongproto.Principal{})
+	sWS := NewWSConn(sRaw, bufio.NewReader(sRaw), false, "", false, 1<<20, kongproto.Principal{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, _ = sWS.ReadMessage()
+	}()
+	if err := cWS.WriteText([]byte("ping")); err != nil {
+		t.Fatalf("WriteText: %v", err)
+	}
+	<-done
+
+	cli := &Client{
+		endpoint: "tailnet://mac-studio",
+		ws:       cWS,
+	}
+	cli.connectedAtUnix.Store(1700000123000)
+
+	// Zero socket counters fall back to WSConn wire bytes.
+	st := cli.LinkStats()
+	if st.Transport != "tailscale" || st.ConnectedAtMs != 1700000123000 {
+		t.Fatalf("unexpected LinkStats metadata: %+v", st)
+	}
+	if st.TxBytes != 10 { // 2 + 4 + 4
+		t.Fatalf("expected fallback WSConn TxBytes=10, got %d", st.TxBytes)
+	}
+
+	// Non-zero socket counters take precedence.
+	cli.txBytes.Store(4096)
+	cli.rxBytes.Store(8192)
+	st2 := cli.LinkStats()
+	if st2.TxBytes != 4096 || st2.RxBytes != 8192 {
+		t.Fatalf("expected atomic socket counters 4096/8192, got %d/%d", st2.TxBytes, st2.RxBytes)
+	}
+
+	// wrapCountingConn / countingNetConn tracks Read and Write bytes directly onto Client counters.
+	rawA, rawB := net.Pipe()
+	defer rawA.Close()
+	defer rawB.Close()
+	c3 := &Client{endpoint: "ws://127.0.0.1:7633/ws"}
+	cc := c3.wrapCountingConn(rawA)
+	go func() {
+		buf := make([]byte, 5)
+		_, _ = io.ReadFull(rawB, buf)
+		_, _ = rawB.Write([]byte("world!"))
+	}()
+	if _, err := cc.Write([]byte("hello")); err != nil {
+		t.Fatalf("counting write: %v", err)
+	}
+	reply := make([]byte, 6)
+	if _, err := io.ReadFull(cc, reply); err != nil {
+		t.Fatalf("counting read: %v", err)
+	}
+	st3 := c3.LinkStats()
+	if st3.TxBytes != 5 || st3.RxBytes != 6 {
+		t.Fatalf("expected wrapped tx=5 rx=6, got tx=%d rx=%d", st3.TxBytes, st3.RxBytes)
+	}
+}

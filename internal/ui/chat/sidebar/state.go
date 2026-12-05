@@ -58,6 +58,52 @@ type SidebarDragState struct {
 	HoverSince    time.Time
 }
 
+// DesktopStatusFilter selects which focus pill is active in the desktop sidebar.
+type DesktopStatusFilter uint8
+
+const (
+	DesktopFilterAll DesktopStatusFilter = iota
+	DesktopFilterAttention
+	DesktopFilterRunning
+)
+
+// SidebarGroupMode selects how active desktop sidebar sessions are grouped.
+type SidebarGroupMode uint8
+
+const (
+	SidebarGroupByStatus SidebarGroupMode = iota
+	SidebarGroupByProject
+)
+
+// DrawerToggleState captures an optional user override over automatic drawer/density behavior.
+type DrawerToggleState uint8
+
+const (
+	DrawerAuto DrawerToggleState = iota
+	DrawerExpanded
+	DrawerCollapsed
+)
+
+// DesktopTriageState owns desktop sidebar triage filters, grouping, density, and collapse maps.
+type DesktopTriageState struct {
+	Filter              DesktopStatusFilter
+	GroupMode           SidebarGroupMode
+	PinnedToggle        DrawerToggleState
+	PinnedDensity       DrawerToggleState
+	ProjectCollapsed    map[string]bool
+	FamilyQuietExpanded map[string]bool
+}
+
+// SidebarHoverCardState tracks pointer dwell, bridge grace across the anchor gap, and inline card hover.
+type SidebarHoverCardState struct {
+	SessionID   string
+	Since       time.Time
+	CloseAt     time.Time
+	Anchor      ui.Handle
+	CardHovered bool
+	RowHovered  bool
+}
+
 // ShelfState owns sidebar shelf drawer expansion, scroll positions, hover card, and cache state.
 type ShelfState struct {
 	WorkingExpanded           bool
@@ -74,12 +120,11 @@ type ShelfState struct {
 	SidebarBucketsCache       BucketsCacheState
 	HoveredSessionID          string
 	HoveredProjectID          string
-	SidebarHoverCardID        string
-	SidebarHoverCardSince     time.Time
-	SidebarHoverCardAnchor    ui.Handle
+	HoverCard                 SidebarHoverCardState
 	SidebarRefresh            ui.RefreshState
 	SidebarRefreshSeq         uint64
 	Drag                      SidebarDragState
+	Triage                    DesktopTriageState
 	virtTopsBuf               []float32
 	virtHeightsBuf            []float32
 }
@@ -114,7 +159,21 @@ type BucketsCacheState struct {
 	FiltSettled        []SessionFamily
 }
 
-// PaletteState owns quick-palette open/query/scroll/cache state.
+// DecisionDeckState holds UI state for the standalone modal Decision Deck overlay.
+type DecisionDeckState struct {
+	Open               bool
+	SelectedID         string
+	SteerDraft         string
+	ReplyDraft         string
+	ModelPickerOpen    bool
+	RulesExpanded      bool
+	SteerHandle        ui.Handle
+	ReplyHandle        ui.Handle
+	Scroll             ui.ScrollState
+	SessionIDsSnapshot []string
+}
+
+// PaletteState owns quick-palette open/query/scroll/cache and decision-deck overlay state.
 type PaletteState struct {
 	PaletteScroll         ui.ScrollState
 	PaletteCache          QuickPaletteCacheState
@@ -126,6 +185,7 @@ type PaletteState struct {
 	PalettePendingFocus   bool
 	PaletteShown          string
 	PaletteShownQuery     string
+	DecisionDeck          DecisionDeckState
 }
 
 // PaletteEntryKind classifies rows displayed inside the quick palette.

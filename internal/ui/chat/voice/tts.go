@@ -1,5 +1,3 @@
-// Active spec: docs/specs/extensions.md
-
 package voice
 
 import (

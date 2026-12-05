@@ -27,6 +27,13 @@ func (s *Server) registerPeerMethods() {
 		}, nil
 	})
 
+	s.RegisterMethod("mesh.links.stats", "Return live outbound/inbound link path, latency, and traffic counters for all mesh peers and connected clients.", false, func(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+		if !canManageDevice(p) {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Inspecting mesh link stats requires an authenticated owner or paired device.")
+		}
+		return s.collectMeshLinksStats(ctx), nil
+	})
+
 	s.RegisterMethod("mesh.profile.sync", "Reconcile a MeshProfile update received from a mesh peer.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Synchronizing mesh profile requires an authenticated owner or paired device.")

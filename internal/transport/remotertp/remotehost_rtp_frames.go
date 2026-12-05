@@ -10,6 +10,7 @@ import (
 	"github.com/pion/rtp"
 	"kong/internal/kongproto"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -47,67 +48,16 @@ func (s *RemoteHostRTPSender) SendFrame(frame kongproto.RemoteHostFrame) error {
 		s.seq += uint16(len(payloads))
 		s.mu.Unlock()
 
-		// AIMD micro-burst pacer: keep LAN (<25ms) P-frames under 24 packets at
-		// zero-sleep so local 60fps never pays OS timer jitter. On WAN direct
-		// links (>=25ms RTT), smooth medium P-frames (>=10 packets) into 2-4
-		// short batches so ISP buffers do not drop micro-bursts and trigger GCC
-		// backoff. Cap sleep count (<= 4 batches) and bound elapsed wall time.
-		batchSize := remoteHostBurstSizeDefault
-		baseWindowMs := 4
-		congState := "normal"
-		if s.budget != nil {
-			dec := s.budget.Last()
-			if dec.BurstSize >= RemoteHostBurstSizeMin {
-				batchSize = dec.BurstSize
-			}
-			if dec.PacingWindowMs > 0 {
-				baseWindowMs = dec.PacingWindowMs
-			}
-			if dec.CongestionState != "" {
-				congState = dec.CongestionState
-			}
-		}
 		relayNow, pathRTTMs := s.pathState()
 		wanDirect := !relayNow && pathRTTMs >= 25
-		if wanDirect && batchSize > 5 {
-			batchSize = 5
+		if frame.Keyframe && wanDirect && len(payloads) >= 2 {
+			s.mu.Lock()
+			s.fecState.keyframeStartSeq = baseSeq
+			s.fecState.keyframeEndSeq = baseSeq + uint16(len(payloads)-1)
+			s.fecState.keyframeActive = true
+			s.mu.Unlock()
 		}
-		paceInterval := time.Duration(0)
-		maxPaceWindow := time.Duration(0)
-		shouldPace := frame.Keyframe || relayNow || congState != "normal" || len(payloads) >= 24 || (wanDirect && len(payloads) >= 10)
-		if shouldPace && len(payloads) >= batchSize*2 {
-			// Cap to at most 4 sleep batches per frame so macOS/iOS timer
-			// overshoots cannot turn a 4ms window into a 20ms+ stall, and keep
-			// pacing inside < 40% of the active frame interval for 120-144Hz.
-			effectiveBatch := max(batchSize, (len(payloads)+3)/4)
-			batchSize = effectiveBatch
-			batches := (len(payloads) + batchSize - 1) / batchSize
-			if batches > 1 {
-				targetWindow := time.Duration(baseWindowMs) * time.Millisecond
-				if frame.Keyframe {
-					targetWindow = time.Duration(baseWindowMs+2) * time.Millisecond
-				}
-				if congState == "normal" && !relayNow && targetWindow > 6*time.Millisecond {
-					targetWindow = 6 * time.Millisecond
-				}
-				if s.budget != nil {
-					if maxFPS := s.budget.Last().TargetMaxFPS; maxFPS > 60 {
-						budgetCap := (time.Second / time.Duration(maxFPS)) / 3
-						if budgetCap < time.Millisecond {
-							budgetCap = time.Millisecond
-						}
-						if targetWindow > budgetCap {
-							targetWindow = budgetCap
-						}
-					}
-				}
-				maxPaceWindow = targetWindow
-				paceInterval = targetWindow / time.Duration(batches-1)
-				if paceInterval > 1500*time.Microsecond {
-					paceInterval = 1500 * time.Microsecond
-				}
-			}
-		}
+		batchSize, paceInterval, maxPaceWindow := computeRemoteHostFramePacing(len(payloads), frame.Keyframe, relayNow, pathRTTMs, s.budget)
 
 		shrank := false
 		paceStart := time.Now()
@@ -147,12 +97,7 @@ func (s *RemoteHostRTPSender) SendFrame(frame kongproto.RemoteHostFrame) error {
 			sentBytes += len(p)
 		}
 		s.mu.Lock()
-		if s.gccWindowStart.IsZero() {
-			s.gccWindowStart = time.Now()
-		}
-		s.sentInWindow += len(payloads)
-		s.sentBytesInWindow += int64(sentBytes)
-		s.framesSentInWindow++
+		s.sendWindow.AddSent(time.Now(), len(payloads), int64(sentBytes), 1)
 		if frame.Timing.CaptureDelayUs > 0 {
 			s.lastCaptureUs = frame.Timing.CaptureDelayUs
 		}
@@ -230,41 +175,47 @@ type RemoteHostRTPReceiver struct {
 	streamInfo *interceptor.StreamInfo
 	rtpReader  interceptor.RTPReader
 	rtcpWriter interceptor.RTCPWriter
+	nackPacer  *remoteHostNACKPacer
 	reasm      *remoteHostRTPReassembler
 	fecMu      sync.Mutex
 	fecDec     *remoteHostFECDecoder
 
-	inDgrams    chan RemoteHostBufferedDatagram
-	inRTP       chan []byte
-	frames      chan kongproto.RemoteHostFrame
-	onAudio     func(data []byte, ptsMicros int64)
-	audioJitter *remoteHostAudioJitterBuffer
-	unregister  func()
-	closed      chan struct{}
-	once        sync.Once
+	inDgrams       chan RemoteHostBufferedDatagram
+	inRTP          chan []byte
+	frames         chan kongproto.RemoteHostFrame
+	onAudio        func(data []byte, ptsMicros int64)
+	onPLIRequested func()
+	audioJitter    *remoteHostAudioJitterBuffer
+	unregister     func()
+	closed         chan struct{}
+	once           sync.Once
 
 	mu           sync.Mutex
 	width        int
 	height       int
+	lastRTT      time.Duration
 	lastPLISent  time.Time
 	firstPktAt   map[uint32]time.Time
 	latestTiming kongproto.RemoteHostPipelineTiming
 	netStats     *remoteHostReceiverNetTracker
 	nowFn        func() time.Time
+	background   atomic.Bool
+	pliSent      atomic.Uint64
 }
 
 type RemoteHostRTPReceiverConfig struct {
-	SessionID     string
-	Codec         kongproto.RemoteHostCodec
-	Hub           DatagramHub
-	SessionTag    uint32
-	SSRC          uint32
-	PayloadType   uint8
-	Width         int
-	Height        int
-	PreBuffered   []RemoteHostBufferedDatagram
-	DeferRegister bool
-	OnAudio       func(data []byte, ptsMicros int64)
+	SessionID      string
+	Codec          kongproto.RemoteHostCodec
+	Hub            DatagramHub
+	SessionTag     uint32
+	SSRC           uint32
+	PayloadType    uint8
+	Width          int
+	Height         int
+	PreBuffered    []RemoteHostBufferedDatagram
+	DeferRegister  bool
+	OnAudio        func(data []byte, ptsMicros int64)
+	OnPLIRequested func()
 }
 
 func NewRemoteHostRTPReceiver(cfg RemoteHostRTPReceiverConfig) (*RemoteHostRTPReceiver, error) {
@@ -279,8 +230,8 @@ func NewRemoteHostRTPReceiver(cfg RemoteHostRTPReceiverConfig) (*RemoteHostRTPRe
 
 	nackGenFactory, err := nack.NewGeneratorInterceptor(
 		nack.GeneratorSize(2048),
-		nack.GeneratorInterval(10*time.Millisecond),
-		nack.GeneratorMaxNacksPerPacket(3),
+		nack.GeneratorInterval(15*time.Millisecond),
+		nack.GeneratorMaxNacksPerPacket(12),
 	)
 	if err != nil {
 		return nil, err
@@ -302,35 +253,44 @@ func NewRemoteHostRTPReceiver(cfg RemoteHostRTPReceiverConfig) (*RemoteHostRTPRe
 	}
 
 	r := &RemoteHostRTPReceiver{
-		hub:         cfg.Hub,
-		sessionTag:  cfg.SessionTag,
-		ssrc:        cfg.SSRC,
-		localSSRC:   RandomUint32NonZero(),
-		pt:          pt,
-		codec:       cfg.Codec,
-		chain:       chain,
-		streamInfo:  info,
-		reasm:       NewRemoteHostRTPReassembler(cfg.Codec),
-		fecDec:      NewRemoteHostFECDecoder(),
-		inDgrams:    make(chan RemoteHostBufferedDatagram, 2048),
-		inRTP:       make(chan []byte, 2048),
-		frames:      make(chan kongproto.RemoteHostFrame, 6),
-		onAudio:     cfg.OnAudio,
-		audioJitter: NewRemoteHostAudioJitterBuffer(),
-		closed:      make(chan struct{}),
-		width:       cfg.Width,
-		height:      cfg.Height,
-		firstPktAt:  make(map[uint32]time.Time),
-		nowFn:       time.Now,
+		hub:            cfg.Hub,
+		sessionTag:     cfg.SessionTag,
+		ssrc:           cfg.SSRC,
+		localSSRC:      RandomUint32NonZero(),
+		pt:             pt,
+		codec:          cfg.Codec,
+		chain:          chain,
+		streamInfo:     info,
+		reasm:          NewRemoteHostRTPReassembler(cfg.Codec),
+		fecDec:         NewRemoteHostFECDecoder(),
+		inDgrams:       make(chan RemoteHostBufferedDatagram, 2048),
+		inRTP:          make(chan []byte, 2048),
+		frames:         make(chan kongproto.RemoteHostFrame, 32),
+		onAudio:        cfg.OnAudio,
+		onPLIRequested: cfg.OnPLIRequested,
+		audioJitter:    NewRemoteHostAudioJitterBuffer(),
+		closed:         make(chan struct{}),
+		width:          cfg.Width,
+		height:         cfg.Height,
+		firstPktAt:     make(map[uint32]time.Time),
+		nowFn:          time.Now,
 	}
-	r.netStats = newRemoteHostReceiverNetTracker(cfg.SSRC, func() time.Time {
+	recvNow := func() time.Time {
 		if r.nowFn != nil {
 			return r.nowFn()
 		}
 		return time.Now()
-	})
+	}
+	r.nackPacer = newRemoteHostNACKPacer(recvNow)
+	r.netStats = newRemoteHostReceiverNetTracker(cfg.SSRC, recvNow)
 
 	baseRTCPWriter := interceptor.RTCPWriterFunc(func(pkts []rtcp.Packet, _ interceptor.Attributes) (int, error) {
+		if r.nackPacer != nil {
+			pkts = r.nackPacer.Filter(pkts)
+			if len(pkts) == 0 {
+				return 0, nil
+			}
+		}
 		raw, mErr := rtcp.Marshal(pkts)
 		if mErr != nil {
 			return 0, mErr
@@ -523,7 +483,23 @@ func (r *RemoteHostRTPReceiver) SetRTT(rtt time.Duration) {
 		return
 	}
 	r.mu.Lock()
+	r.lastRTT = rtt
 	r.reasm.SetRTT(rtt)
+	r.mu.Unlock()
+	if r.nackPacer != nil {
+		r.nackPacer.SetRTT(rtt)
+	}
+}
+
+// SetBitrate propagates the host-side target video bitrate to the frame
+// reassembler so low-bandwidth links keep large keyframes in flight instead of
+// expiring them before their packets finish arriving.
+func (r *RemoteHostRTPReceiver) SetBitrate(bps int) {
+	if r == nil || bps <= 0 {
+		return
+	}
+	r.mu.Lock()
+	r.reasm.SetDrainBitrate(bps)
 	r.mu.Unlock()
 }
 
@@ -564,7 +540,7 @@ func (r *RemoteHostRTPReceiver) readLoop() {
 		}
 		r.mu.Unlock()
 		if needPLI {
-			_ = r.SendPLI()
+			r.sendAutoPLI()
 		}
 		for _, frame := range completed {
 			frame.Width = w
@@ -608,11 +584,35 @@ func (r *RemoteHostRTPReceiver) readLoop() {
 					// Do not drop a single mid-GOP P-frame and corrupt reference
 					// frames; wait cleanly for the next IDR keyframe instead.
 					dropWaitIDR = true
-					_ = r.SendPLI()
+					r.sendAutoPLI()
 				}
 			}
 		}
 	}
+}
+
+// SetBackground marks whether the viewer stream is currently hidden in background
+// so automatic PLI recovery requests are suppressed until foreground focus returns.
+func (r *RemoteHostRTPReceiver) SetBackground(bg bool) {
+	if r == nil {
+		return
+	}
+	r.background.Store(bg)
+}
+
+// PLISentCount returns the total number of RTCP PLI packets sent by this receiver.
+func (r *RemoteHostRTPReceiver) PLISentCount() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.pliSent.Load()
+}
+
+func (r *RemoteHostRTPReceiver) sendAutoPLI() {
+	if r == nil || r.background.Load() {
+		return
+	}
+	_ = r.SendPLI()
 }
 
 // SendPLI sends a throttled RTCP Picture Loss Indication to ask the sender for
@@ -622,8 +622,18 @@ func (r *RemoteHostRTPReceiver) SendPLI() error {
 		return nil
 	}
 	r.mu.Lock()
+	throttle := 350 * time.Millisecond
+	if r.lastRTT > 0 {
+		throttle = r.lastRTT * 2
+		if throttle < 350*time.Millisecond {
+			throttle = 350 * time.Millisecond
+		}
+		if throttle > 1200*time.Millisecond {
+			throttle = 1200 * time.Millisecond
+		}
+	}
 	now := time.Now()
-	if now.Sub(r.lastPLISent) < 250*time.Millisecond {
+	if !r.lastPLISent.IsZero() && now.Sub(r.lastPLISent) < throttle {
 		r.mu.Unlock()
 		return nil
 	}
@@ -634,6 +644,12 @@ func (r *RemoteHostRTPReceiver) SendPLI() error {
 		MediaSSRC:  r.ssrc,
 	}
 	_, err := r.rtcpWriter.Write([]rtcp.Packet{pli}, interceptor.Attributes{})
+	if err == nil {
+		r.pliSent.Add(1)
+		if r.onPLIRequested != nil {
+			go r.onPLIRequested()
+		}
+	}
 	return err
 }
 

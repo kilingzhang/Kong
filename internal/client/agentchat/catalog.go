@@ -1,4 +1,3 @@
-// Active spec: docs/specs/scheduling-and-sessions.md
 // Package agentchat provides the headless L3-Client conversation port and
 // declarative provider capability catalog consumed by the pure UI layer.
 package agentchat

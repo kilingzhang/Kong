@@ -102,17 +102,11 @@ func (p *NotificationPreferences) ActivityPolicy(status string, hasProgress bool
 	}
 }
 
-// Recorded overrides precede file bindings and built-in defaults. An empty
+// Recorded overrides take precedence over built-in defaults. An empty
 // override explicitly disables an action's default binding.
 type ShortcutPreferences struct {
-	Recorded     map[string]string `json:"recorded,omitempty"`
-	Order        []string          `json:"order,omitempty"`
-	FileBindings []ShortcutBinding `json:"fileBindings,omitempty"`
-}
-
-type ShortcutBinding struct {
-	Action string `json:"action"`
-	Key    string `json:"key"`
+	Recorded map[string]string `json:"recorded,omitempty"`
+	Order    []string          `json:"order,omitempty"`
 }
 
 func DefaultShortcutPreferences() ShortcutPreferences {

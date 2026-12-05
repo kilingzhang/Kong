@@ -46,14 +46,10 @@ type MeshInterfaceConfig struct {
 	Scheme         int     `json:"scheme"`
 	Material       int     `json:"material"`
 	Motion         int     `json:"motion"`
-	Tint           bool    `json:"tint"`
-	GlassPanes     bool    `json:"glass_panes"`
 	FontFamily     string  `json:"font_family,omitempty"`
 	MonoFontFamily string  `json:"mono_font_family,omitempty"`
 	FontSize       float64 `json:"font_size"`
 	LineHeight     float64 `json:"line_height"`
-	TabColor       string  `json:"tab_color"`
-	ShellTheme     string  `json:"shell_theme"`
 	// FavoriteModels is deprecated on MeshProfile (model favorites are now strictly
 	// per-device in NodeConfig.Integrations.FavoriteModels). Retained only for
 	// legacy JSON decoding during one-time origin-host adoption and cleared during normalization.
@@ -82,23 +78,18 @@ type MeshCustomTheme struct {
 }
 
 type MeshThemesConfig struct {
-	LightExtended bool              `json:"light_extended"`
-	DarkExtended  bool              `json:"dark_extended"`
-	LightID       string            `json:"light_id"`
-	DarkID        string            `json:"dark_id"`
-	Custom        []MeshCustomTheme `json:"custom,omitempty"`
-	DeletedIDs    map[string]int64  `json:"deleted_ids,omitempty"`
+	LightID    string            `json:"light_id"`
+	DarkID     string            `json:"dark_id"`
+	Custom     []MeshCustomTheme `json:"custom,omitempty"`
+	DeletedIDs map[string]int64  `json:"deleted_ids,omitempty"`
 }
 
 type MeshTerminalConfig struct {
 	FontFamily  string  `json:"font_family,omitempty"`
 	FontSize    float64 `json:"font_size"`
 	LineHeight  float64 `json:"line_height"`
-	CellWidth   float64 `json:"cell_width"`
-	FontThicken bool    `json:"font_thicken"`
 	CursorStyle string  `json:"cursor_style"`
 	CursorBlink bool    `json:"cursor_blink"`
-	MinContrast float64 `json:"min_contrast"`
 }
 
 //archlint:allow ARCH-STATE flat JSON serialization schema for developer settings
@@ -269,29 +260,21 @@ func DefaultMeshProfile() MeshProfile {
 			Scheme:                        0,
 			Material:                      1,
 			Motion:                        0,
-			Tint:                          true,
-			GlassPanes:                    true,
 			FontSize:                      14,
 			LineHeight:                    1.62,
-			TabColor:                      "Never",
-			ShellTheme:                    "Use theme",
 			AutoContinueRestartedSessions: true,
 			DefaultGitAction:              "commit_push",
 			FollowUpBehavior:              "queue",
 		},
 		Themes: MeshThemesConfig{
-			LightExtended: true,
-			DarkExtended:  true,
-			LightID:       "starlight-mist",
-			DarkID:        "obsidian-dusk",
+			LightID: "starlight-mist",
+			DarkID:  "obsidian-dusk",
 		},
 		Terminal: MeshTerminalConfig{
 			FontSize:    13,
 			LineHeight:  1.15,
-			CellWidth:   1.0,
 			CursorStyle: "block",
 			CursorBlink: true,
-			MinContrast: 1.0,
 		},
 		Usage: MeshUsageConfig{
 			Metric:       "limits",

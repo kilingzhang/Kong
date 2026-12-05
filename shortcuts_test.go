@@ -20,11 +20,10 @@ import (
 )
 
 func TestShortcutInventoryAndResolution(t *testing.T) {
-	if len(shortcutsui.Actions) != 127 {
-		t.Fatalf("expected 127 observed actions, got %d", len(shortcutsui.Actions))
+	if len(shortcutsui.Actions) != 65 {
+		t.Fatalf("expected 65 observed actions, got %d", len(shortcutsui.Actions))
 	}
 	p := prefs.DefaultShortcutPreferences()
-	p.FileBindings = []prefs.ShortcutBinding{{Action: "client.settings", Key: "cmd+k"}}
 	p.Set("client.sidebar.toggle", "Command+Shift+K")
 	p.Set("client.settings", "shift+cmd+k")
 	if shortcutsui.Winner(p, "cmd+shift+k") != "client.settings" {
@@ -38,7 +37,7 @@ func TestShortcutInventoryAndResolution(t *testing.T) {
 	if shortcutsui.Key(p, "client.settings") != "" || shortcutsui.Winner(p, "cmd+shift+k") != "client.sidebar.toggle" {
 		t.Fatal("explicit removal fell back to default or blocked another action")
 	}
-	if len(shortcutsui.SortedIn(p, "create workspace window", "en")) == 0 {
+	if len(shortcutsui.SortedIn(p, "dismiss this window", "en")) == 0 {
 		t.Fatal("description search omitted the action keywords")
 	}
 	wantSupportedPane := map[string]bool{
@@ -94,7 +93,7 @@ func TestShortcutInventoryAndResolution(t *testing.T) {
 func TestShortcutSerializationAndLua(t *testing.T) {
 	p := prefs.DefaultShortcutPreferences()
 	p.Set("client.settings", "cmd+k")
-	p.Set("client.window.new", "")
+	p.Set("client.screensaver", "")
 	p.Set("client.sidebar.toggle", "cmd+k")
 	b, err := json.Marshal(p)
 	if err != nil {
@@ -104,7 +103,7 @@ func TestShortcutSerializationAndLua(t *testing.T) {
 	if err = json.Unmarshal(b, &restored); err != nil {
 		t.Fatal(err)
 	}
-	if shortcutsui.Winner(restored, "cmd+k") != "client.sidebar.toggle" || shortcutsui.Key(restored, "client.window.new") != "" {
+	if shortcutsui.Winner(restored, "cmd+k") != "client.sidebar.toggle" || shortcutsui.Key(restored, "client.screensaver") != "" {
 		t.Fatal("roundtrip lost precedence or removal")
 	}
 }
@@ -273,9 +272,8 @@ func TestShortcutNativeMenuTracksRecordingAndConflicts(t *testing.T) {
 	if item.Accelerator != "CmdOrCtrl+," {
 		t.Fatal("native menu did not restore default after reset")
 	}
-	old := a.prefs.Interface.Layout
-	if !a.executeShortcut("client.tab_style.toggle") || a.prefs.Interface.Layout != (old+1)%3 {
-		t.Fatal("toolbar layout did not change")
+	if shortcutsui.Supported("client.tab_style.toggle") || a.executeShortcut("client.tab_style.toggle") {
+		t.Fatal("retired client.tab_style.toggle shortcut should not be supported or executed")
 	}
 }
 
@@ -316,10 +314,13 @@ func TestShortcutUnavailableActionsAreDisabled(t *testing.T) {
 	}
 	tt := testpreview.NewTester(t, view, 900, 580)
 	if _, ok := tt.Find("Change the shortcut for New Window"); ok {
-		t.Fatal("unavailable New Window placeholder should be hidden from Shortcuts UI")
+		t.Fatal("removed New Window placeholder should be hidden from Shortcuts UI")
 	}
 	if tt.HasText("New Window") {
-		t.Fatalf("unavailable New Window should not appear in Shortcuts UI, texts=%v", tt.Texts())
+		t.Fatalf("removed New Window should not appear in Shortcuts UI, texts=%v", tt.Texts())
+	}
+	if _, ok := shortcutsui.ActionByID("client.window.new"); ok || shortcutsui.Supported("client.window.new") {
+		t.Fatal("removed client.window.new should not remain in bundled actions or Supported")
 	}
 	a.shortcuts().SetRecording("client.window.new")
 	if a.shortcuts().Recording != "" {
@@ -369,16 +370,16 @@ func TestShortcutDisabledLegacyBindingDoesNotMaskWorkingAction(t *testing.T) {
 	p := prefs.DefaultShortcutPreferences()
 	p.Set("client.settings", "cmd+k")
 	p.Set("client.host.switch", "cmd+k")
-	if shortcutsui.Winner(p, "cmd+k") != "client.host.switch" {
-		t.Fatal("search reference priority changed")
+	if shortcutsui.Winner(p, "cmd+k") != "client.settings" {
+		t.Fatal("stale removed action masked client.settings in Winner")
 	}
 	if shortcutsui.ExecutableWinner(p, "cmd+k") != "client.settings" {
-		t.Fatal("disabled backend action masked an available shortcut")
+		t.Fatal("stale removed action masked client.settings in ExecutableWinner")
 	}
 	a := newApp()
 	a.prefs.Shortcuts = p
 	if a.shortcuts().SettingsMenuAccelerator() != "CmdOrCtrl+K" {
-		t.Fatal("disabled action removed the working native menu binding")
+		t.Fatal("stale removed action cleared the working native menu binding")
 	}
 }
 
@@ -665,10 +666,6 @@ func TestWindowsShortcutDefaultsAvoidCtrlConflicts(t *testing.T) {
 	if !ok {
 		t.Fatal("missing client.screensaver action")
 	}
-	ins, ok := shortcutsui.ActionByID("pane.insert_path")
-	if !ok {
-		t.Fatal("missing pane.insert_path action")
-	}
 
 	if got := shortcutsui.DefaultKeyForOS(fs, "darwin"); got != "ctrl+cmd+f" {
 		t.Fatalf("darwin fullscreen default = %q, want ctrl+cmd+f", got)
@@ -682,9 +679,6 @@ func TestWindowsShortcutDefaultsAvoidCtrlConflicts(t *testing.T) {
 	if got := shortcutsui.DefaultKeyForOS(ss, "ios"); got != "ctrl+cmd+s" {
 		t.Fatalf("ios screensaver default = %q, want ctrl+cmd+s", got)
 	}
-	if got := shortcutsui.DefaultKeyForOS(ins, "ios"); got != ins.Default {
-		t.Fatalf("ios insert_path default = %q, want %q", got, ins.Default)
-	}
 	if disp := shortcutsui.DisplayForOS("cmd+k", "ios"); disp != "⌘K" {
 		t.Fatalf("ios cmd+k display = %q, want ⌘K", disp)
 	}
@@ -694,9 +688,8 @@ func TestWindowsShortcutDefaultsAvoidCtrlConflicts(t *testing.T) {
 
 	winFS := shortcutsui.DefaultKeyForOS(fs, "windows")
 	winSS := shortcutsui.DefaultKeyForOS(ss, "windows")
-	winIns := shortcutsui.DefaultKeyForOS(ins, "windows")
-	if winFS != "f11" || winSS != "ctrl+alt+s" || winIns != "ctrl+alt+i" {
-		t.Fatalf("unexpected windows defaults: fs=%q ss=%q ins=%q", winFS, winSS, winIns)
+	if winFS != "f11" || winSS != "ctrl+alt+s" {
+		t.Fatalf("unexpected windows defaults: fs=%q ss=%q", winFS, winSS)
 	}
 	if disp := shortcutsui.DisplayForOS(winFS, "windows"); disp != "F11" {
 		t.Fatalf("windows fullscreen display = %q, want F11", disp)
@@ -704,7 +697,7 @@ func TestWindowsShortcutDefaultsAvoidCtrlConflicts(t *testing.T) {
 	if disp := shortcutsui.DisplayForOS(winSS, "windows"); disp != "Ctrl+Alt+S" {
 		t.Fatalf("windows screensaver display = %q, want Ctrl+Alt+S", disp)
 	}
-	for _, k := range []string{winFS, winSS, winIns} {
+	for _, k := range []string{winFS, winSS} {
 		if _, _, ok := shortcutsui.Parse(k); !ok {
 			t.Fatalf("shortcutsui.Parse(%q) failed", k)
 		}

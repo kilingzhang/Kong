@@ -100,15 +100,16 @@ func (ctl *Controller) TrayMenu() *mygo.Menu {
 	if ctl.Screensaver.Open {
 		screensaverLabel = m.TrayExitScreensaver()
 	}
-	items := []*mygo.MenuItem{
-		{ID: "tray-server-status", Label: m.ServerTitle(), Subtitle: subtitle, Icon: icon, Submenu: submenu},
+	items := ctl.appendTrayTriageMenuItems(nil, m)
+	items = append(items,
+		&mygo.MenuItem{ID: "tray-server-status", Label: m.ServerTitle(), Subtitle: subtitle, Icon: icon, Submenu: submenu},
 		mygo.Separator(),
-		{ID: "tray-version", Label: "Kong " + ctl.AppVersion(), Subtitle: "Kong Server " + version, ToolTip: m.ServerCopyVersions(), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(versionInfo) }},
+		&mygo.MenuItem{ID: "tray-version", Label: "Kong " + ctl.AppVersion(), Subtitle: "Kong Server " + version, ToolTip: m.ServerCopyVersions(), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(versionInfo) }},
 		mygo.Separator(),
-		{ID: "tray-open", Label: m.TrayOpenKong(), Click: func(*mygo.MenuItem, *mygo.Window) { ctl.host.OpenMainWindow() }},
-		{ID: "tray-screensaver", Label: screensaverLabel, Checked: ctl.Screensaver.Open, Accelerator: ctl.host.ShortcutMenuAccelerator("client.screensaver"), Click: func(*mygo.MenuItem, *mygo.Window) { ctl.ToggleScreensaver() }},
-		{ID: "tray-usage", Label: m.MenuUsage(), Accelerator: ctl.host.ShortcutMenuAccelerator("client.usage.open"), Click: func(*mygo.MenuItem, *mygo.Window) { ctl.host.OpenUsageFromTray() }},
-	}
+		&mygo.MenuItem{ID: "tray-open", Label: m.TrayOpenKong(), Click: func(*mygo.MenuItem, *mygo.Window) { ctl.host.OpenMainWindow() }},
+		&mygo.MenuItem{ID: "tray-screensaver", Label: screensaverLabel, Checked: ctl.Screensaver.Open, Accelerator: ctl.host.ShortcutMenuAccelerator("client.screensaver"), Click: func(*mygo.MenuItem, *mygo.Window) { ctl.ToggleScreensaver() }},
+		&mygo.MenuItem{ID: "tray-usage", Label: m.MenuUsage(), Accelerator: ctl.host.ShortcutMenuAccelerator("client.usage.open"), Click: func(*mygo.MenuItem, *mygo.Window) { ctl.host.OpenUsageFromTray() }},
+	)
 	items = ctl.appendTrayRemoteDesktopMenuItems(items, m)
 	items = append(items,
 		mygo.Separator(),

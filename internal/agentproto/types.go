@@ -510,8 +510,9 @@ type Project struct {
 	PinnedAt              *int64            `json:"pinned_at,omitempty"`
 	ArchivedAt            *int64            `json:"archived_at,omitempty"`
 	Meta                  map[string]string `json:"meta,omitempty"`
-	Scripts               []ProjectScript   `json:"scripts,omitempty"`
-	TrackedRepos          []string          `json:"tracked_repos,omitempty"`
+	Scripts               []ProjectScript       `json:"scripts,omitempty"`
+	ApprovalRules         []ProjectApprovalRule `json:"approval_rules,omitempty"`
+	TrackedRepos          []string              `json:"tracked_repos,omitempty"`
 	WorktreeLayoutCommand string            `json:"worktree_layout_command,omitempty"`
 }
 
@@ -579,7 +580,9 @@ type Session struct {
 	PendingApprovalCount int `json:"pendingApprovalCount,omitempty"`
 	SessionBackgroundState
 	SessionPinState
-	TurnStartedAt *int64 `json:"turn_started_at,omitempty"`
+	Triage        *SessionTriageState    `json:"triage,omitempty"`
+	TopPending    *PendingRequestSummary `json:"top_pending,omitempty"`
+	TurnStartedAt *int64                 `json:"turn_started_at,omitempty"`
 	SettledAt     *int64 `json:"settled_at,omitempty"`
 	LastSettledAt *int64 `json:"last_settled_at,omitempty"`
 	CreatedAt     int64  `json:"created_at"`
@@ -846,6 +849,13 @@ func (s *Session) ClearActiveProviderThread() {
 // EffectiveEngine returns the canonical UI/runtime engine slug ("codex", "claude", "antigravity", ...).
 func (s Session) EffectiveEngine() string {
 	return EngineForProfile(s.UserSelection)
+}
+
+// HasConversationHistory reports whether the session retains at least one dispatched turn.
+// Rewinding the first turn to an empty timeline resets MessageCount to zero, so the session
+// then behaves like a brand-new session when the user switches agents.
+func (s Session) HasConversationHistory() bool {
+	return s.MessageCount > 0
 }
 
 // EnsureSideChatState returns s.SideChat, allocating it on demand if nil.

@@ -231,17 +231,20 @@ func (r *Controller) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx 
 			if st.errText != "" {
 				ui.Text(c, st.errText).FontSize(11.5).TextColor(ch.danger).Selectable()
 			}
-			if closePanel != nil {
+			if closePanel != nil || st != nil {
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Margin(4, 0, 0, 0).Children(func() {
-					btn := ui.ButtonBase(c.Key("rd-pairing-close")).Height(34).Padding(0, 16).Radius(8).Center().
-						Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopClose())
-					if btn.Hovered() || btn.Pressed() {
-						btn.Background(ch.pillHover)
+					r.renderRDNoticeModeSwitchButton(c, ch, tx, st)
+					if closePanel != nil {
+						btn := ui.ButtonBase(c.Key("rd-pairing-close")).Height(34).Padding(0, 16).Radius(8).Center().
+							Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopClose())
+						if btn.Hovered() || btn.Pressed() {
+							btn.Background(ch.pillHover)
+						}
+						btn.Children(func() {
+							ui.Text(c, tx.RemoteDesktopClose()).FontSize(12.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+						})
+						btn.OnClick(closePanel)
 					}
-					btn.Children(func() {
-						ui.Text(c, tx.RemoteDesktopClose()).FontSize(12.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
-					})
-					btn.OnClick(closePanel)
 				})
 			}
 		})

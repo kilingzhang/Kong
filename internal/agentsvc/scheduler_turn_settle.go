@@ -21,6 +21,7 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 
 	switch ev.Type {
 	case "turn_started":
+		s.sched.loopRadar.noteTurnStarted(sessionID, ev.TurnID)
 		if ev.TurnID != "" {
 			if !s.hasActiveOrStartingTurn(sessionID) {
 				s.promoteOutOfTurnDriverTurnStart(sessionID, ev.TurnID)
@@ -139,6 +140,7 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 			if itemStartsAtResponseEnd(ev.Item.Kind) || ev.Item.Kind == "subagent" {
 				s.onStepToolCompleted(sessionID, ev.Item.ID, time.Now())
 			}
+			s.sched.loopRadar.noteItemCompleted(sessionID, firstNonEmptyString(ev.TurnID, s.activeTurn(sessionID)), ev.Item)
 		}
 		s.emitEvent(ev)
 		return
@@ -227,6 +229,8 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	// channel. Otherwise the stall monitor's fallback can consume the reason first and
 	// this interrupted completion then overwrites the auto-stop error with "interrupted".
 	stallKind, stallReason, stallTimedOut := s.stallMonitor.consumeTimeoutReason(sessionID, ev.TurnID)
+	s.sched.loopRadar.noteTurnEnded(sessionID, ev.TurnID)
+	loopAlert, hasLoopAlert := s.sched.loopRadar.consumeTriggeredAlert(sessionID, ev.TurnID)
 	elapsedMs := s.completeTurnRuntime(sessionID, ev.TurnID)
 	durMs := ev.DurationMs
 	if durMs <= 0 {
@@ -269,6 +273,12 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	}
 	if errMsg == "" && tr != nil {
 		errMsg = strings.TrimSpace(tr.lastError)
+	}
+	if hasLoopAlert && !stallTimedOut {
+		nextStatus = "idle"
+		if errMsg == "" {
+			errMsg = loopAlert.Reason
+		}
 	}
 
 	sess, _, ok := s.store.FindSession(sessionID)
@@ -320,7 +330,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 		terminalStatus: nextStatus,
 		errMsg:         errMsg,
 		errActionURL:   strings.TrimSpace(ev.VerificationURL),
-		suppressUnread: status == "interrupted" || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
+		suppressUnread: (!hasLoopAlert && status == "interrupted") || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
 		markSideChat:   status == "completed",
 	}, willDrainQueue, schedHandlesPostTurn)
 	if hasBgWork && !holdRunning && !s.hasBackgroundWorkForSession(sessionID, time.Now()) {
@@ -497,6 +507,9 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 		}
 		threadID := sess.ActiveNativeThreadID()
 		completedOK := strings.EqualFold(strings.TrimSpace(outcome.Status), "completed")
+		if !sess.IsSubagent() && (completedOK || outcome.Status == "failed") && outcome.TurnID != "" && !willDrainQueue {
+			s.sched.triage.updateTurnTriageOnSettled(sess, settledEpoch, outcome)
+		}
 		if !sess.IsSubagent() && completedOK && outcome.TurnID != "" {
 			titleStarted := s.maybeGenerateSessionTitle(sess, threadID, outcome.TurnID)
 			if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {

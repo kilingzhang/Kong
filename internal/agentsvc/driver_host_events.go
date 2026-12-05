@@ -1,6 +1,5 @@
 //go:build !ios && !android
 
-// Active spec: docs/specs/scheduling-and-sessions.md
 package agentsvc
 
 import (
@@ -115,7 +114,7 @@ func (s *Service) codexWorkSessionIDs(now time.Time) []string {
 		return nil
 	}
 	active := s.activeSessionIDs(now)
-	counts := s.pendingCountsBySession()
+	counts, _ := s.pendingCountsBySession()
 	snap := s.store.Snapshot()
 	ids := make([]string, 0, 4)
 	for _, sess := range snap.Sessions {

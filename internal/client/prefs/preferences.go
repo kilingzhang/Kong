@@ -112,9 +112,6 @@ func DifferFromDefaults(p Preferences) bool {
 	if len(p.Shortcuts.Order) == 0 {
 		p.Shortcuts.Order = nil
 	}
-	if len(p.Shortcuts.FileBindings) == 0 {
-		p.Shortcuts.FileBindings = nil
-	}
 	if len(p.RemoteDesktop.QuickInputs) == 0 {
 		p.RemoteDesktop.QuickInputs = nil
 	}

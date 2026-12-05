@@ -69,7 +69,7 @@ func rdMobilePiPDotColor(ch rdChromePalette, st *remoteDesktopState) ui.Color {
 func (r *Controller) renderMobilePiPPreviewCanvas(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
 	ui.Box(c.Key("rd-mobile-pip-preview")).Grow(1).FillWidth().MinHeight(0).Background(ch.stageBg).Clip().Children(func() {
 		switch {
-		case st.surface != nil && st.codec.IsVideo():
+		case st.surface != nil && st.usesNativeVideoSurface():
 			ui.NativeView(c, st.surface).Fill()
 		case st.decoder.videoBitmap != nil:
 			ui.Image(c, st.decoder.videoBitmap).Fill().Fit(ui.Contain)

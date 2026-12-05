@@ -71,6 +71,52 @@ type SessionViewInfo struct {
 	HasSwarmBoard   bool
 }
 
+// ConnectionsIndicator summarizes connection link health for the sidebar monitor button.
+type ConnectionsIndicator struct {
+	Visible   bool
+	AnyRelay  bool
+	AnyOnline bool
+	Open      bool
+}
+
+// RetryModelOption represents an alternate engine/model option offered in Decision Deck.
+type RetryModelOption struct {
+	Engine string
+	Model  string
+	Label  string
+}
+
+// QuickRespondRequest carries an inline approval or denial response submitted from Hover Card, Decision Deck, or Tray.
+type QuickRespondRequest struct {
+	SessionID          string
+	RequestID          string
+	Action             string
+	RememberForProject bool
+	RulePattern        string
+	SteerNote          string
+}
+
+// SessionPreview summarizes in-memory live progress or latest reply for the sidebar hover card and Decision Deck.
+type SessionPreview struct {
+	StatusKind         string // "pending" | "loop" | "stalled" | "running" | "error" | "decision" | "review" | "fyi" | "idle"
+	StatusTitle        string
+	Snippet            string
+	ChangedFiles       int
+	AddedLines         int
+	DeletedLines       int
+	TestStatus         string // "" | "passed" | "failed"
+	TriageTier         string // "" | "decision" | "review" | "fyi"
+	RiskLevel          agentproto.ApprovalRiskLevel
+	RiskReason         string
+	PendingRequestID   string
+	PendingRulePattern string
+	CanQuickApprove    bool
+	CanRememberRule    bool
+	CanRetry           bool
+	CanSettle          bool
+	LoopAlert          *agentproto.SessionLoopAlert
+}
+
 // Host supplies application services, stores, and cross-subsystem actions to the sidebar and palette package.
 type Host interface {
 	Tx(c *ui.Context) locales.Messages
@@ -93,7 +139,6 @@ type Host interface {
 	CompactSidebarOpen() bool
 	SetCompactSidebarOpen(open bool)
 	SetPreferencesScheme(scheme int)
-	PreferencesLayout() int
 	PreferencesChanged()
 
 	IndexRevision() uint64
@@ -104,6 +149,7 @@ type Host interface {
 	IndexSessions() []agentproto.Session
 	IndexArchivedSessions() []agentproto.Session
 	SessionViewInfo(sessionID string) SessionViewInfo
+	SessionPreviewInfo(sessionID string) SessionPreview
 	ConfirmedOfflineRemoteHostsHash() uint64
 	FindProject(id string) (agentproto.Project, bool)
 	FindSession(id string) (agentproto.Session, bool)
@@ -175,8 +221,14 @@ type Host interface {
 	ToggleSessionPin(sessionID string)
 	SetSessionSettled(sessionID string, settled bool)
 	ToggleSessionSettled(sessionID string)
+	BatchSettleSessions(sessionIDs []string)
 	SetSessionUnread(sessionID string, unread bool)
 	ToggleSessionUnread(sessionID string)
+	RespondPendingQuick(req QuickRespondRequest)
+	RetrySessionQuick(sessionID, engine, model, prompt string)
+	SendQuickReply(sessionID, prompt string)
+	AlternateModelsForSession(sess agentproto.Session) []RetryModelOption
+	RemoveProjectApprovalRule(projectID, ruleID string)
 	TriggerShortcutNewSession()
 	TriggerSidebarPullRefresh()
 	CanOpenInLocalHostShell(serverID string) bool
@@ -192,6 +244,8 @@ type Host interface {
 	OpenAppearanceTypographySettings()
 	OpenUsageModal()
 	UsageOpen() bool
+	ConnectionsMonitorIndicator() ConnectionsIndicator
+	OpenConnectionsMonitor()
 	OpenScheduledTasks()
 	OpenCreationSession(forceNew bool)
 	OpenCreationWorkshop()

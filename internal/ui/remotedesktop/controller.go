@@ -49,6 +49,7 @@ const (
 	remoteDesktopNeedsRestart
 	remoteDesktopNeedsPairing
 	remoteDesktopRemoteDisabled
+	remoteDesktopAppleShareAuth
 	remoteDesktopError
 )
 
@@ -124,12 +125,14 @@ type remoteDesktopState struct {
 	softKB         rdSoftKeyboardState
 	residency      rdResidencyState
 	privacy        *rdPrivacyUIState
+	apple          *rdAppleShareState
 	zoom           float64
 }
 
 const (
 	rdTelemetryFlagHUDOrInfo uint32 = 1 << 0
 	rdTelemetryFlagDebugHUD  uint32 = 1 << 1
+	rdTelemetryFlagActive    uint32 = 1 << 2
 )
 
 func (st *remoteDesktopState) ensureTelemetryFlags() *atomic.Uint32 {
@@ -157,7 +160,20 @@ func (st *remoteDesktopState) syncTelemetryFlags() {
 	if st.unlockUI.showDebugHUD {
 		bits |= rdTelemetryFlagDebugHUD
 	}
+	if st.open && (st.appLib.miniMonitor.active || st.appShot.pipActive ||
+		(!st.residency.parkedInBackground && !st.residency.occluded && (!st.residency.tierApplied || st.residency.tier != rdTierBackground))) {
+		bits |= rdTelemetryFlagActive
+	}
 	st.softKB.telemetryFlags.Store(bits)
+}
+
+func (st *remoteDesktopState) clearOcclusion() {
+	if st == nil {
+		return
+	}
+	st.appShot.occlusionGen++
+	st.appShot.occluded = false
+	st.residency.occluded = false
 }
 
 func closeRemoteHostStreamAsync(stream *kongrpc.RemoteHostStream) {
@@ -222,7 +238,7 @@ func (st *remoteDesktopState) ensurePrivacyUIState() *rdPrivacyUIState {
 }
 
 func (st *remoteDesktopState) needsCleanup() bool {
-	return st.open || st.hostID != "" || st.client != nil || st.stream != nil || st.svc != nil || st.sessionID != "" || len(st.softKB.windowOff) > 0
+	return st.open || st.hostID != "" || st.client != nil || st.stream != nil || st.svc != nil || st.sessionID != "" || len(st.softKB.windowOff) > 0 || (st.apple != nil && st.apple.session != nil)
 }
 
 func (st *remoteDesktopState) clearVideoSurface() {
@@ -301,6 +317,7 @@ func (st *remoteDesktopState) teardownLocalWith(closeClient bool) {
 			closeKongClientAsync(client)
 		}
 	}
+	st.teardownAppleShare()
 	st.leaseID = ""
 	st.sessionID = ""
 	st.leaseInput.acquiringLease = false
@@ -725,7 +742,8 @@ func (r *Controller) RenderEmbeddedSurface(c *ui.Context, opts EmbeddedSurfaceOp
 	if opts.SetTitle != nil && strings.TrimSpace(st.label) != "" {
 		opts.SetTitle(strings.TrimSpace(st.label))
 	}
-	if st.residency.parkedInBackground || (!st.softKB.pausedAt.IsZero() && st.softKB.pausedForBackground) {
+	if !st.residency.occluded && !st.appShot.occluded &&
+		(st.residency.parkMode == rdParkEmbeddedHidden || (!st.softKB.pausedAt.IsZero() && st.softKB.pausedForBackground && st.residency.parkMode != rdParkOSBackground)) {
 		st.setParked(rdParkNone)
 		r.resumeRemoteDesktop()
 		r.applySessionResidencyTier(st)
@@ -812,12 +830,20 @@ func (r *Controller) OnEmbeddedTabActivated(rpID, surfID string) {
 	if !r.IsEmbeddedAt(rpID, surfID) {
 		return
 	}
+	wasOccluded := st.residency.occluded || st.appShot.occluded
+	st.clearOcclusion()
 	st.setParked(rdParkNone)
+	if wasOccluded {
+		r.recordRDOcclusionChanged(false, "embedded_tab_activated", r.desiredSessionResidencyTier(st).String())
+	}
 	if !st.softKB.pausedAt.IsZero() && st.softKB.pausedForBackground {
 		r.resumeRemoteDesktop()
 	}
 	r.applySessionResidencyTier(st)
 	st.cursorClip.canvasPendingFocus = true
+	if r.isActiveSession(st) && st.leaseID == "" && r.remoteDesktopCanAutoAcquire(st) && !st.leaseInput.acquiringLease && !st.busy {
+		r.remoteDesktopAcquireControl()
+	}
 	r.syncRemoteDesktopNativeInteraction()
 }
 

@@ -1,7 +1,5 @@
 //go:build !ios && !android
 
-// Active spec: docs/specs/scheduling-and-sessions.md
-
 package codex
 
 import (
@@ -164,6 +162,10 @@ func (d *Driver) attachClientListeners(client *protocol.Client, acceptLegacy boo
 		func() func() {
 			client.OnAccountRateLimitsUpdated(d.onAccountRateLimitsUpdated)
 			return func() { client.OnAccountRateLimitsUpdated(nil) }
+		}(),
+		func() func() {
+			client.OnAccountLoginCompleted(d.onAccountLoginCompleted)
+			return func() { client.OnAccountLoginCompleted(nil) }
 		}(),
 		client.AddSkillsChangedListener(func(protocol.SkillsChangedNotification) {
 			if d.svc != nil {

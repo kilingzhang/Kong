@@ -39,12 +39,14 @@ type Host interface {
 	OpenSettings()
 	OpenDiagnosticsSettings()
 	OpenShortcutsSettings()
-	OpenUpdateSettings()
 	ToggleSidebar()
 	FocusSidebarSearch() bool
 	NavigateHistory(delta int) bool
 	TriggerNewSession()
 	ToggleActiveOrSelectedPin() bool
+	SettleActiveOrSelectedSession() bool
+	JumpNextAttentionSession() bool
+	ToggleDecisionDeck() bool
 	ToggleQuickPalette(commandMode bool)
 	ToggleScreensaver()
 	ToggleLayoutGuides()

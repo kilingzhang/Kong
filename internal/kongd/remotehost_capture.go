@@ -398,7 +398,7 @@ func (m *RemoteHostManager) dropViewerEncoderLocked(sess *remoteHostSession, vie
 	}
 	targetBps, targetFPS, targetScale := remoteHostAggregateLimitsLocked(enc)
 	if targetBps == 0 && enc.lastBitrate > 0 {
-		targetBps = remotertp.RemoteHostBitrateMaxBps
+		targetBps = remoteHostDefaultRecoveryBitrateLocked(enc)
 	}
 	changedBps := targetBps > 0 && targetBps != enc.lastBitrate
 	changedLimit := (targetFPS > 0 && targetFPS != enc.lastMaxFPS) || (targetScale > 0 && targetScale != enc.lastScale)

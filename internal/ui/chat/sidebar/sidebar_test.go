@@ -47,10 +47,37 @@ type testHost struct {
 	disced       []string
 	activeID     string
 	boundIDs     []string
-	onBind       func(string)
-	motion       int
-	material     int
-	localeTag    string
+	onBind            func(string)
+	previews          map[string]SessionPreview
+	batchSettled      [][]string
+	hasRemoteHosts    bool
+	serverLabels      map[string]string
+	executedShortcuts []string
+	shortcutDisplays  map[string]string
+	motion            int
+	material          int
+	localeTag         string
+	quickResponds     []QuickRespondRequest
+	quickRetries      []struct {
+		id     string
+		engine string
+		model  string
+		prompt string
+	}
+	quickReplies []struct {
+		id     string
+		prompt string
+	}
+	altModels    map[string][]RetryModelOption
+	removedRules []struct {
+		projectID string
+		ruleID    string
+	}
+	settledCalls []struct {
+		id      string
+		settled bool
+	}
+	onRespondPending func(QuickRespondRequest)
 }
 
 func (h *testHost) Tx(*ui.Context) locales.Messages {
@@ -61,7 +88,9 @@ func (h *testHost) Tx(*ui.Context) locales.Messages {
 }
 func (h *testHost) IsDesktopPlatform() bool                { return true }
 func (h *testHost) UseTouchUI(*ui.Context) bool            { return false }
-func (h *testHost) UsesPhoneSessionRoot() bool             { return false }
+func (h *testHost) UsesPhoneSessionRoot() bool { return false }
+func (h *testHost) PhoneWorkspace() bool       { return false }
+func (h *testHost) CreationModeEnabled() bool  { return false }
 func (h *testHost) TouchControlSize(_ *ui.Context, d float32) float32 { return d }
 func (h *testHost) TouchHapticSelection(*ui.Context)       {}
 func (h *testHost) Material() int                          { return h.material }
@@ -157,13 +186,27 @@ func (h *testHost) BuildSessionReference(sess agentproto.Session, _ string) any 
 	sid, raw := kit.SplitServerEntityID(sess.ID)
 	return testSessionDragRef{rawID: raw, serverID: sid}
 }
-func (h *testHost) HasRemoteHosts() bool                          { return false }
-func (h *testHost) HasIngressGatewayTarget() bool                 { return false }
-func (h *testHost) RemoteHosts() []RemoteHostInfo                 { return nil }
-func (h *testHost) ServerLabel(id string) string                  { return id }
+func (h *testHost) HasRemoteHosts() bool          { return h.hasRemoteHosts }
+func (h *testHost) HasIngressGatewayTarget() bool { return false }
+func (h *testHost) RemoteHosts() []RemoteHostInfo { return nil }
+func (h *testHost) ServerLabel(id string) string {
+	if h.serverLabels != nil {
+		if lbl, ok := h.serverLabels[id]; ok {
+			return lbl
+		}
+	}
+	return id
+}
 func (h *testHost) ActiveSidebarSessionID() string                { return h.activeID }
 func (h *testHost) PaletteCacheKey() (int, int, string, string, string) {
 	return 0, 0, "", "", h.activeID
+}
+func (h *testHost) PaletteWorkspaceState() PaletteWorkspaceState {
+	sess, ok := findSessionByID(h.sessions, h.activeID)
+	return PaletteWorkspaceState{
+		HasActiveSession: ok,
+		ActiveSession:    sess,
+	}
 }
 func (h *testHost) BindActivePaneToSession(id string) {
 	h.activeID = id
@@ -174,8 +217,21 @@ func (h *testHost) BindActivePaneToSession(id string) {
 }
 func (h *testHost) SetCompactSidebarOpen(bool)                    {}
 func (h *testHost) EnterPhoneThreadView()                         {}
-func (h *testHost) ShortcutDisplayFor(string) string              { return "" }
+func (h *testHost) ShortcutDisplayFor(id string) string {
+	if h.shortcutDisplays != nil {
+		return h.shortcutDisplays[id]
+	}
+	return ""
+}
+func (h *testHost) ExecuteShortcut(id string) bool {
+	h.executedShortcuts = append(h.executedShortcuts, id)
+	return true
+}
 func (h *testHost) UsageOpen() bool                               { return false }
+func (h *testHost) ConnectionsMonitorIndicator() ConnectionsIndicator {
+	return ConnectionsIndicator{}
+}
+func (h *testHost) OpenConnectionsMonitor()                       {}
 func (h *testHost) FeedbackState() (bool, bool)                   { return false, false }
 func (h *testHost) DrainCreationMain()                            {}
 func (h *testHost) RenderSidebarUpdateButton(*ui.Context, *ui.Theme, kit.Palette, locales.Messages) {}
@@ -192,12 +248,44 @@ func (h *testHost) SetSessionUnread(sessionID string, unread bool) {
 		id     string
 		unread bool
 	}{id: sessionID, unread: unread})
+	for i := range h.sessions {
+		if h.sessions[i].ID == sessionID {
+			h.sessions[i].HasUnread = unread
+		}
+	}
 }
 func (h *testHost) ToggleSessionUnread(sessionID string) {
 	h.unreadToggles = append(h.unreadToggles, sessionID)
 }
+func (h *testHost) SetSessionSettled(sessionID string, settled bool) {
+	h.settledCalls = append(h.settledCalls, struct {
+		id      string
+		settled bool
+	}{id: sessionID, settled: settled})
+	var ts *int64
+	if settled {
+		now := time.Now().UnixMilli()
+		ts = &now
+	}
+	for i := range h.sessions {
+		if h.sessions[i].ID == sessionID {
+			h.sessions[i].SettledAt = ts
+		}
+	}
+}
 func (h *testHost) SessionViewInfo(sessionID string) SessionViewInfo {
 	return SessionViewInfo{PendingRequests: h.pending[sessionID]}
+}
+func (h *testHost) SessionPreviewInfo(sessionID string) SessionPreview {
+	if h.previews != nil {
+		if pv, ok := h.previews[sessionID]; ok {
+			return pv
+		}
+	}
+	return SessionPreview{}
+}
+func (h *testHost) BatchSettleSessions(sessionIDs []string) {
+	h.batchSettled = append(h.batchSettled, append([]string(nil), sessionIDs...))
 }
 func (h *testHost) ResidentRemoteDesktops() []ResidentRemoteDesktopItem { return h.rdItems }
 func (h *testHost) FocusRemoteDesktopSession(key string)                { h.focused = append(h.focused, key) }
@@ -205,6 +293,70 @@ func (h *testHost) ToggleRemoteDesktopPiP(key string)                   { h.pipp
 func (h *testHost) DisconnectRemoteDesktopSession(key string)           { h.disced = append(h.disced, key) }
 func (h *testHost) PhoneBottomDockActive() bool                         { return false }
 func (h *testHost) IngressPresenceState() kongproto.NodePresenceState   { return "" }
+func (h *testHost) RespondPendingQuick(req QuickRespondRequest) {
+	h.quickResponds = append(h.quickResponds, req)
+	if h.onRespondPending != nil {
+		h.onRespondPending(req)
+	}
+}
+func (h *testHost) RetrySessionQuick(sessionID, engine, model, prompt string) {
+	h.quickRetries = append(h.quickRetries, struct {
+		id     string
+		engine string
+		model  string
+		prompt string
+	}{id: sessionID, engine: engine, model: model, prompt: prompt})
+}
+func (h *testHost) SendQuickReply(sessionID, prompt string) {
+	h.quickReplies = append(h.quickReplies, struct {
+		id     string
+		prompt string
+	}{id: sessionID, prompt: prompt})
+}
+func (h *testHost) AlternateModelsForSession(sess agentproto.Session) []RetryModelOption {
+	if h.altModels != nil {
+		return h.altModels[sess.ID]
+	}
+	return nil
+}
+func (h *testHost) RemoveProjectApprovalRule(projectID, ruleID string) {
+	h.removedRules = append(h.removedRules, struct {
+		projectID string
+		ruleID    string
+	}{projectID: projectID, ruleID: ruleID})
+	for pi := range h.projects {
+		if h.projects[pi].ID != projectID {
+			continue
+		}
+		var kept []agentproto.ProjectApprovalRule
+		for _, r := range h.projects[pi].ApprovalRules {
+			if r.ID != ruleID {
+				kept = append(kept, r)
+			}
+		}
+		h.projects[pi].ApprovalRules = kept
+	}
+}
+func (h *testHost) Viewport() kit.ViewportProfile {
+	return kit.ViewportProfile{WindowW: 1120, WindowH: 820, UsableW: 1120, UsableH: 820}
+}
+func (h *testHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32) {
+	winW, winH := c.Size()
+	backdrop.Padding(20, 16, 16, 16).AlignItems(ui.Center).Justify(ui.Center)
+	targetW := min(maxDesktopW, max(float32(280), winW-32))
+	availH := max(float32(240), winH-36)
+	panel.Width(targetW).MaxHeight(availH)
+	return false, max(float32(160), availH-136)
+}
+func (h *testHost) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
+	if opts.DesktopRadius > 0 {
+		panel.Radius(opts.DesktopRadius)
+	}
+	panel.Border(1, opts.BorderColor).Padding(opts.TopPad, opts.HorizPad, opts.BottomPad, opts.HorizPad)
+}
+func (h *testHost) BindAdaptiveSheetGesture(_ *ui.Context, _, _ ui.Element, _ kit.AdaptiveSheetGestureOpts) bool {
+	return false
+}
 
 func TestBucketsSplitsAndCachesSessions(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)

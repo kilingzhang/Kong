@@ -409,6 +409,9 @@ type Host interface {
 	FocusRemoteDesktopSession(key string)
 	ToggleRemoteDesktopPiP(key string)
 	DisconnectRemoteDesktopSession(key string)
+	TrayTriageItems(limit int) ([]TrayTriageItem, int)
+	ExecuteTrayTriageAction(act TrayTriageAction)
+	OpenDecisionDeckFromTray()
 
 	ClientDataDirFallback() string
 	ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics)

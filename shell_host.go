@@ -2,6 +2,7 @@ package main
 
 import (
 	chat "kong/internal/ui/chat"
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"context"
 	"kong/internal/client/gateway"
 	"log"
@@ -519,6 +520,80 @@ func (h *shellHost) OpenSettingsFromTray() {
 	h.a.openSettings()
 }
 func (h *shellHost) QuitFromTray()                 { h.a.quitFromTray() }
+func (h *shellHost) TrayTriageItems(limit int) ([]shellui.TrayTriageItem, int) {
+	ranked := h.a.chatCtrl().RankedAttentionSessions()
+	total := len(ranked)
+	if total == 0 {
+		return nil, 0
+	}
+	if limit > 0 && len(ranked) > limit {
+		ranked = ranked[:limit]
+	}
+	tx := h.Messages(nil)
+	out := make([]shellui.TrayTriageItem, 0, len(ranked))
+	for _, sess := range ranked {
+		prev := h.a.chatCtrl().AgentSessionPreviewInfo(sess.ID)
+		statusLabel := prev.StatusTitle
+		if prev.StatusKind == "loop" {
+			statusLabel = tx.SidebarStatusLoopAlert()
+		}
+		diffSummary := ""
+		if prev.AddedLines > 0 || prev.DeletedLines > 0 {
+			diffSummary = tx.DecisionDeckDiffStats(prev.AddedLines, prev.DeletedLines)
+		}
+		out = append(out, shellui.TrayTriageItem{
+			SessionID:          sess.ID,
+			Title:              kit.FirstNonEmptyString(chat.AgentSessionTitleText(sess.Title), tx.AgentUntitledSession()),
+			StatusKind:         prev.StatusKind,
+			StatusLabel:        statusLabel,
+			Snippet:            prev.Snippet,
+			DiffSummary:        diffSummary,
+			RequestID:          prev.PendingRequestID,
+			RiskLevel:          string(prev.RiskLevel),
+			CanQuickApprove:    prev.CanQuickApprove,
+			CanRememberRule:    prev.CanRememberRule,
+			PendingRulePattern: prev.PendingRulePattern,
+			CanRetry:           prev.CanRetry,
+			CanSettle:          prev.CanSettle,
+		})
+	}
+	return out, total
+}
+func (h *shellHost) ExecuteTrayTriageAction(act shellui.TrayTriageAction) {
+	switch act.Kind {
+	case "approve":
+		h.a.chatCtrl().AgentQuickRespondPending(sidebarui.QuickRespondRequest{
+			SessionID: act.SessionID, RequestID: act.RequestID, Action: "accept",
+		})
+	case "allow_remember":
+		h.a.chatCtrl().AgentQuickRespondPending(sidebarui.QuickRespondRequest{
+			SessionID: act.SessionID, RequestID: act.RequestID, Action: "accept",
+			RememberForProject: true, RulePattern: act.RulePattern,
+		})
+	case "deny":
+		h.a.chatCtrl().AgentQuickRespondPending(sidebarui.QuickRespondRequest{
+			SessionID: act.SessionID, RequestID: act.RequestID, Action: "decline",
+		})
+	case "retry":
+		h.a.chatCtrl().AgentRetrySession(act.SessionID, "", "", "")
+	case "settle":
+		h.a.chatCtrl().AgentSetSessionSettled(act.SessionID, true)
+	case "open":
+		h.a.backgrounded = false
+		h.a.shell().UpdateDockVisibility()
+		h.a.wsCtrl().OpenMainWindow()
+		h.a.chatCtrl().BindActivePaneToSession(act.SessionID)
+	}
+	h.a.shell().SyncTrayMenu()
+}
+func (h *shellHost) OpenDecisionDeckFromTray() {
+	h.a.shell().CloseTrayPanel()
+	h.a.backgrounded = false
+	h.a.shell().UpdateDockVisibility()
+	h.a.wsCtrl().OpenMainWindow()
+	h.a.sidebarUI().OpenDecisionDeck()
+	h.a.invalidateAllWindows()
+}
 func (h *shellHost) ResidentRemoteDesktops() []shellui.TrayRemoteDesktopItem {
 	src := h.a.remoteDesktop().ResidentSessions()
 	if len(src) == 0 {

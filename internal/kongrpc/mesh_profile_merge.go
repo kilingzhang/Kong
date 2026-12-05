@@ -94,9 +94,6 @@ func normalizeMeshProfileInterfaceAndThemes(p *kongproto.MeshProfile) {
 		iface.LineHeight = 1.62
 	}
 	iface.LineHeight = max(1.2, min(2.0, math.Round(iface.LineHeight*100)/100))
-	if strings.TrimSpace(iface.ShellTheme) == "" {
-		iface.ShellTheme = "Use theme"
-	}
 	switch strings.ToLower(strings.TrimSpace(iface.DefaultGitAction)) {
 	case "commit", "create_pr":
 		iface.DefaultGitAction = strings.ToLower(strings.TrimSpace(iface.DefaultGitAction))
@@ -151,20 +148,12 @@ func normalizeMeshProfileTerminal(p *kongproto.MeshProfile) {
 		term.LineHeight = 1.15
 	}
 	term.LineHeight = max(0.9, min(2.0, term.LineHeight))
-	if term.CellWidth <= 0 {
-		term.CellWidth = 1.0
-	}
-	term.CellWidth = max(0.7, min(1.5, term.CellWidth))
 	switch strings.ToLower(strings.TrimSpace(term.CursorStyle)) {
 	case "bar", "underline":
 		term.CursorStyle = strings.ToLower(strings.TrimSpace(term.CursorStyle))
 	default:
 		term.CursorStyle = "block"
 	}
-	if term.MinContrast <= 0 {
-		term.MinContrast = 1.0
-	}
-	term.MinContrast = max(1.0, min(21.0, term.MinContrast))
 }
 
 func normalizeMeshProfileUsageAndNetwork(p *kongproto.MeshProfile) {

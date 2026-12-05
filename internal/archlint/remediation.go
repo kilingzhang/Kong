@@ -21,6 +21,8 @@ const (
 	CodeOrphanPkg    = "ARCH-ORPHAN-PKG"
 	CodeDirective    = "ARCH-DIRECTIVE"
 	CodeDriverBypass = "ARCH-DRIVER-BYPASS"
+	CodeUnsafeExec   = "ARCH-UNSAFE-EXEC"
+	CodeScrollGuard  = "ARCH-SCROLL-GUARD"
 )
 
 // Violation represents an architectural invariant failure paired with concrete,

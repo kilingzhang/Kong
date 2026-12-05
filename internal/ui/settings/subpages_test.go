@@ -117,7 +117,7 @@ func TestExecutionProfilesApplyModelSelectionAndRender(t *testing.T) {
 		t.Fatalf("expected Claude-only extras cleared on Codex switch: %+v", got)
 	}
 
-	s.Navigate(CategoryIndex("integrations"))
+	s.Navigate(CategoryIndex("agents"))
 	s.Nav.Subpage = "agent_profiles"
 	tt := ui.NewTester(func(c *ui.Context) {
 		_, p, _ := host.ApplyTheme(c)
@@ -220,7 +220,7 @@ func TestCLIRuntimesAndArtideckSubpageRender(t *testing.T) {
 		}},
 	}
 	s := New(host)
-	s.Navigate(CategoryIndex("integrations"))
+	s.Navigate(CategoryIndex("agents"))
 	s.ConfirmCodexBinaryUninstall()
 	if !s.CLIRuntimes.CodexConfirmOpen {
 		t.Fatal("expected Codex uninstall confirm dialog to open")

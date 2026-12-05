@@ -223,6 +223,10 @@ func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method stri
 			Decision           *agentproto.RequestDecision `json:"decision"`
 			Action             string                      `json:"action"`
 			GrantScope         string                      `json:"grantScope"`
+			RememberForProject bool                        `json:"rememberForProject"`
+			RememberSnake      bool                        `json:"remember_for_project"`
+			RulePattern        string                      `json:"rulePattern"`
+			RulePatternSnake   string                      `json:"rule_pattern"`
 			Answers            map[string][]string         `json:"answers"`
 			HandlerAttribution string                      `json:"handlerAttribution"`
 		}
@@ -244,9 +248,15 @@ func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method stri
 		if in.Decision != nil {
 			dec = *in.Decision
 		} else {
+			pattern := strings.TrimSpace(in.RulePattern)
+			if pattern == "" {
+				pattern = strings.TrimSpace(in.RulePatternSnake)
+			}
 			dec = agentproto.RequestDecision{
 				Action:             in.Action,
 				GrantScope:         in.GrantScope,
+				RememberForProject: in.RememberForProject || in.RememberSnake,
+				RulePattern:        pattern,
 				Answers:            in.Answers,
 				HandlerAttribution: in.HandlerAttribution,
 			}

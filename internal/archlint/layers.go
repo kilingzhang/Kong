@@ -1,4 +1,3 @@
-// Active spec: docs/specs/architecture-harness.md
 package archlint
 
 import (
@@ -190,7 +189,7 @@ func classifyPackage(pkgRel string) (pkgRole, bool) {
 	}
 }
 
-const yLayerRuleSummary = "Kong 采用 Y 字形 5 层单向依赖（L0 基础原语 -> L1 领域核心 -> [L2 引擎驱动 -> L3-Server 服务端] || [L3-Client 客户端状态] -> L4 入口），严禁未归层包、跨层越权或同层非法互导（docs/specs/architecture-harness.md）。"
+const yLayerRuleSummary = "Kong 采用 Y 字形 5 层单向依赖（L0 基础原语 -> L1 领域核心 -> [L2 引擎驱动 -> L3-Server 服务端] || [L3-Client 客户端状态] -> L4 入口），严禁未归层包、跨层越权或同层非法互导。"
 
 func checkPkgClassification(pp *parsedPkg) *Violation {
 	if pp.relDir == "internal/archlint" {

@@ -1,6 +1,5 @@
 // Package clientcache implements a disposable, one-way local mirror cache
 // (<clientDataDir>/client-cache.db) shared by Kong desktop and mobile clients.
-// Active spec: docs/specs/mesh-and-store.md
 //
 // Business state (preferences, drafts, credentials, history truth) stays on
 // kongd. This cache stores only server-delivered snapshots (node AgentIndexes

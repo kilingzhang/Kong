@@ -152,12 +152,7 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 
 // FinishSessionRewind resets local runtime state after an upstream rewind and rehydrates the session.
 func (s *Service) FinishSessionRewind(ctx context.Context, sess agentproto.Session, nextStatus string) (agentproto.HydrateResult, error) {
-	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
-	s.clearActiveTurn(sess.ID)
-	s.clearSessionRuntimeMeta(sess.ID)
-	s.clearSessionTurnDiff(sess.ID)
-	s.invalidatePromptSuggestion(sess.ID)
-	s.resetSessionLiveStreamBuffers(sess.ID)
+	s.ResetSessionRuntimeForRewind(sess.ID)
 
 	if nextStatus == "" {
 		nextStatus = "idle"
@@ -186,6 +181,8 @@ func (s *Service) FinishSessionRewind(ctx context.Context, sess agentproto.Sessi
 	hasEarlier := res.Truncated || (res.HasEarlierTurns != nil && *res.HasEarlierTurns)
 	if updated, snap, changed, uErr := s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
 		prevMsgCount := st.MessageCount
+		prevThreadCount := len(st.ProviderThreads)
+		prevActiveRef := st.ActiveThreadRef
 		prevCompleted := ""
 		prevOwnLen := 0
 		if st.SideChat != nil {
@@ -194,6 +191,13 @@ func (s *Service) FinishSessionRewind(ctx context.Context, sess agentproto.Sessi
 		}
 		if !hasEarlier {
 			st.MessageCount = len(res.Turns)
+			if st.MessageCount == 0 {
+				// A fully rewound thread keeps no conversation. Drop stale native thread
+				// bindings so the next turn opens a fresh agent thread instead of resuming
+				// an empty one and reporting a phantom context handoff.
+				st.ProviderThreads = nil
+				st.ActiveThreadRef = ""
+			}
 		}
 		syncSideChatAfterRewind(st, res.Turns, hasEarlier)
 		nextCompleted := ""
@@ -202,7 +206,11 @@ func (s *Service) FinishSessionRewind(ctx context.Context, sess agentproto.Sessi
 			nextCompleted = st.SideChat.CompletedTurnID
 			nextOwnLen = len(st.SideChat.OwnTurnIDs)
 		}
-		return st.MessageCount != prevMsgCount || nextCompleted != prevCompleted || nextOwnLen != prevOwnLen
+		return st.MessageCount != prevMsgCount ||
+			nextCompleted != prevCompleted ||
+			nextOwnLen != prevOwnLen ||
+			len(st.ProviderThreads) != prevThreadCount ||
+			st.ActiveThreadRef != prevActiveRef
 	}); uErr == nil && changed {
 		updated.PendingCount = res.Session.PendingCount
 		s.applySessionBackgroundState(&updated, s.backgroundTaskStateForSession(sess.ID))

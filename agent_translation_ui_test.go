@@ -136,7 +136,7 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	if _, ok := tt.Find(tx.ChatTransStatusSessionOff()); !ok {
 		t.Fatalf("expected explicit session-off status %q, texts=%v", tx.ChatTransStatusSessionOff(), tt.Texts())
 	}
-	if _, ok := tt.Find(tx.ChatTransScopeResetSessionFmt(agentLabel)); ok {
+	if _, ok := tt.Find("Reset to " + agentLabel + " default"); ok {
 		t.Fatalf("expected confusing reset line removed from side orb popover, texts=%v", tt.Texts())
 	}
 

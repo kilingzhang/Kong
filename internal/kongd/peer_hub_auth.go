@@ -64,9 +64,10 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, channel, en
 		},
 		OnRTT: func(rttMs int) {
 			var (
-				hc        *meshconn.HostConnector[*peerConnectedSession]
-				isRelayed bool
-				hasPath   bool
+				hc          *meshconn.HostConnector[*peerConnectedSession]
+				isRelayed   bool
+				hasPath     bool
+				pathChanged bool
 			)
 			if sessCli != nil {
 				if pi, ok := sessCli.IrohPathInfo(); ok {
@@ -75,16 +76,33 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, channel, en
 					isRelayed = strings.EqualFold(kind, "relay")
 					p.mu.Lock()
 					if p.client == sessCli {
-						p.irohPathKind = kind
+						if p.irohPathKind != kind {
+							p.irohPathKind = kind
+							pathChanged = true
+						}
 					}
 					hc = p.connector
 					p.mu.Unlock()
 				}
 			}
 			if !hasPath {
-				p.mu.RLock()
+				var tsInfo tailnetPeerLinkInfo
+				if channel == meshconn.ChannelTailscale && h.server != nil && h.server.transports.tailnet != nil {
+					tsInfo = h.server.transports.tailnet.PeerLinkInfo([]string{endpoint})
+				}
+				p.mu.Lock()
+				if p.client == sessCli && channel == meshconn.ChannelTailscale && tsInfo.Found {
+					if p.tailscaleDirectAddr != tsInfo.DirectAddr || p.tailscaleRelay != tsInfo.Relay {
+						p.tailscaleDirectAddr = tsInfo.DirectAddr
+						p.tailscaleRelay = tsInfo.Relay
+						pathChanged = true
+					}
+				}
 				hc = p.connector
-				p.mu.RUnlock()
+				p.mu.Unlock()
+			}
+			if pathChanged {
+				h.scheduleMeshNodesChanged()
 			}
 			if hc != nil {
 				if hasPath {

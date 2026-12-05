@@ -102,13 +102,13 @@ func RenderPreviewShellButton(c *ui.Context, p Palette, key string, icon IconRef
 	btn.OnClick(onClick)
 }
 
-func RenderInactivePaneFadeScrim(c *ui.Context, dark bool, p Palette, inactive ui.Color, tinted bool) {
+func RenderInactivePaneFadeScrim(c *ui.Context, dark bool, p Palette, inactive ui.Color) {
 	base := inactive
 	if base.A < 255 {
 		if dark {
 			base = p.Canvas
 		} else {
-			base = ShellGlassBackdrop(false, p, tinted).Mix(p.Text, 0.10)
+			base = ShellGlassBackdrop(p).Mix(p.Text, 0.10)
 		}
 	}
 	ui.Box(c).Absolute().Fill().IgnoreInput(true).AccessHidden(true).Background(base.Alpha(0.32))

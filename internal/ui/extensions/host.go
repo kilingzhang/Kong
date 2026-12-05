@@ -1,4 +1,3 @@
-// Active spec: docs/specs/extensions.md
 package extensions
 
 import (

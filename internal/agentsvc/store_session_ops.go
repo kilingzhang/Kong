@@ -766,6 +766,7 @@ func cloneProject(p agentproto.Project) agentproto.Project {
 	} else {
 		p.Scripts = append([]agentproto.ProjectScript(nil), p.Scripts...)
 	}
+	p.ApprovalRules = agentproto.CloneProjectApprovalRules(p.ApprovalRules)
 	p.TrackedRepos = slices.Clone(p.TrackedRepos)
 	return p
 }

@@ -111,7 +111,7 @@ func (h *workspaceHost) ResolvedUIZoom() float32                   { return h.a.
 func (h *workspaceHost) MonoFontFamily() string                    { return h.a.monoFontFamily() }
 
 func (h *workspaceHost) MainSurfaces(t *ui.Theme, p kit.Palette) (sidebar, active, inactive, selected ui.Color) {
-	return kit.MainSurfaces(h.a.material, h.a.wsCtrl().IsDesktopPlatform(), h.a.prefs.Interface.GlassPanes, h.a.prefs.Interface.Tint, t, p)
+	return kit.MainSurfaces(h.a.material, h.a.wsCtrl().IsDesktopPlatform(), t, p)
 }
 
 func (h *workspaceHost) AgentChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
@@ -123,11 +123,11 @@ func (h *workspaceHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfa
 }
 
 func (h *workspaceHost) SidebarEdgeColor(dark bool, p kit.Palette) (ui.Color, float32) {
-	return kit.SidebarEdgeColor(h.a.material, h.a.prefs.Interface.Tint, dark, p)
+	return kit.SidebarEdgeColor(h.a.material, dark, p)
 }
 
 func (h *workspaceHost) SplitDividerColor(dark bool, p kit.Palette) ui.Color {
-	return kit.SplitDividerColor(h.a.material, h.a.prefs.Interface.GlassPanes, h.a.prefs.Interface.Tint, dark, p)
+	return kit.SplitDividerColor(h.a.material, dark, p)
 }
 
 func (h *workspaceHost) Window() *mygo.Window              { return h.a.win }
@@ -576,9 +576,6 @@ func (h *workspaceHost) TerminalHasUnreadBell(blockID string) bool {
 	}
 	return false
 }
-func (h *workspaceHost) TerminalResolvedShellDark(dark bool) bool {
-	return h.a.term.ResolvedShellDark(dark)
-}
 func (h *workspaceHost) TerminalClearIcon() kit.IconRef { return h.a.termClearIcon() }
 func (h *workspaceHost) InitTerminalBlockDefaults(dst, src *kit.UIBlock) {
 	h.a.initTerminalBlockDefaults(dst, src)
@@ -596,7 +593,6 @@ func (h *workspaceHost) TerminalBlurAllViews(c *ui.Context) bool { return h.a.te
 func (h *workspaceHost) TerminalBlockCwd(blk *kit.UIBlock) string {
 	return h.a.terminalBlockCwd(blk)
 }
-func (h *workspaceHost) OpenTerminalTab() { h.a.openNewTerminalInWorkspace("tab", "") }
 func (h *workspaceHost) TerminalStageInput(blockID, cmd string, autoRun, focus bool) {
 	h.a.term.StageInput(blockID, cmd, autoRun, focus)
 }

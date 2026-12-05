@@ -66,7 +66,6 @@ type TerminalPreviewTheme struct {
 	Cursor      ui.Color
 	Palette     [16]ui.Color
 	Transparent bool
-	Thicken     bool
 	ShellDark   bool
 	FontFamily  string
 	FontSize    float32
@@ -317,6 +316,7 @@ type Host interface {
 	CodexStatusForServer(serverID string) (agentproto.DaemonStatus, bool)
 	CodexLoadingForServer(serverID string) bool
 	RefreshCodexStatusForServerAsync(serverID string)
+	ApplyCodexStatus(serverID string, st agentproto.DaemonStatus)
 	AntigravityStatusForServer(serverID string) (agentproto.AntigravityStatus, bool)
 	AntigravityLoadingForServer(serverID string) bool
 	ApplyAntigravityStatus(serverID string, st agentproto.AntigravityStatus)

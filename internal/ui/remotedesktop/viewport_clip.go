@@ -52,6 +52,10 @@ func (r *Controller) sendRemoteDesktopInput(events []kongproto.RemoteHostInputEv
 	if len(events) == 0 || st.leaseID == "" {
 		return
 	}
+	if st.isAppleShare() {
+		r.sendAppleShareInputEvents(st, events)
+		return
+	}
 	stream := st.stream
 	client := st.client
 	sessionID := st.sessionID
@@ -226,7 +230,7 @@ func remoteDesktopActualScale(st *remoteDesktopState) float64 {
 
 func (r *Controller) remoteDesktopToggleScale() {
 	st := r.remoteDesktopState()
-	if st.surface != nil && st.svc != nil && st.codec.IsVideo() {
+	if st.surface != nil && st.svc != nil && st.usesNativeVideoSurface() {
 		nextActual := st.zoom <= 1.01
 		st.viewportHUD.scaleActual = nextActual
 		_ = st.svc.SetScaleMode(nextActual)
@@ -425,7 +429,7 @@ func (r *Controller) remoteDesktopShowToastSession(st *remoteDesktopState, text 
 
 func (r *Controller) remoteDesktopSyncClipboardToHost() {
 	st := r.remoteDesktopState()
-	if st.stream == nil || st.leaseID == "" {
+	if st.leaseID == "" || (st.stream == nil && !st.isAppleShare()) {
 		return
 	}
 	stream := st.stream
@@ -433,6 +437,14 @@ func (r *Controller) remoteDesktopSyncClipboardToHost() {
 	text := ""
 	if st.cursorClip.readClipboard != nil {
 		text = st.cursorClip.readClipboard()
+	}
+	if st.isAppleShare() {
+		if text != "" {
+			st.cursorClip.lastClipboard = text
+			r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopToastClipboardSent())
+			r.sendAppleShareClipboard(st, text)
+		}
+		return
 	}
 	if text != "" {
 		st.cursorClip.lastClipboard = text
@@ -460,7 +472,17 @@ func (r *Controller) remoteDesktopToggleAudio() {
 	st := r.remoteDesktopState()
 	st.avDisplay.audioEnabled = !st.avDisplay.audioEnabled
 	if st.svc != nil {
-		_ = st.svc.SetAudioEnabled(st.avDisplay.audioEnabled && st.phase == remoteDesktopStreaming)
+		on := st.avDisplay.audioEnabled && st.phase == remoteDesktopStreaming && (!st.isAppleShare() || st.appleShareSupportsAudio())
+		_ = st.svc.SetAudioEnabled(on)
+	}
+	if st.isAppleShare() {
+		if st.apple != nil && st.apple.session != nil {
+			sess := st.apple.session
+			enabled := st.avDisplay.audioEnabled
+			go sess.SetAudioEnabled(enabled)
+		}
+		r.host.InvalidateAllWindows()
+		return
 	}
 	// If audio is enabled now but the active stream didn't enable host audio capture,
 	// restart the capture so ScreenCaptureKit starts streaming AAC audio.
