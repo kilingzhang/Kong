@@ -302,12 +302,23 @@ func (m *Manager) ReclaimOrphans(ctx context.Context, activeLeaseIDs map[string]
 	// NEVER reclaim user session worktrees (Origin == "session") or Creation Mode worktrees during startup orphan sweep;
 	// user worktrees are governed exclusively by explicit deletion or WorktreeCleanupService rules.
 	m.mu.RLock()
+	isLive := func(id string, lease agentsvc.WorktreeLease) bool {
+		return activeLeaseIDs[id] || lease.Origin == agentproto.WorktreeOriginSession || lease.Origin == agentproto.WorktreeOriginCreation
+	}
+	// A directory that any live lease points at is off limits, even when a stale lease
+	// record happens to reference the same path.
+	livePaths := make(map[string]bool)
 	for id, lease := range m.leases {
-		if activeLeaseIDs[id] || lease.Origin == agentproto.WorktreeOriginSession || lease.Origin == agentproto.WorktreeOriginCreation {
-			seen[canonicalPath(lease.Path)] = true
+		if isLive(id, lease) {
+			livePaths[canonicalPath(lease.Path)] = true
+		}
+	}
+	for id, lease := range m.leases {
+		leasePath := canonicalPath(lease.Path)
+		seen[leasePath] = true
+		if isLive(id, lease) || livePaths[leasePath] {
 			continue
 		}
-		seen[canonicalPath(lease.Path)] = true
 		candidates = append(candidates, candidate{
 			leaseID:     id,
 			projectID:   lease.ProjectID,

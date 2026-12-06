@@ -307,10 +307,12 @@ func (m *TaskFolderManager) AddRepository(ctx context.Context, taskFolderRoot, a
 
 // Find discovers all linked Git worktrees inside taskFolderRoot along with their current branches.
 func (m *TaskFolderManager) Find(taskFolderRoot string) ([]TaskFolderRepoStatus, error) {
-	root := filepath.Clean(strings.TrimSpace(taskFolderRoot))
-	if root == "" {
+	trimmed := strings.TrimSpace(taskFolderRoot)
+	if trimmed == "" {
+		// filepath.Clean("") is ".", which would walk the process working directory.
 		return nil, nil
 	}
+	root := filepath.Clean(trimmed)
 	var out []TaskFolderRepoStatus
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
@@ -406,6 +408,9 @@ func (m *TaskFolderManager) Restore(ctx context.Context, plan TaskFolderPlan, br
 
 // Remove safely removes all linked worktrees inside taskFolderRoot and then removes taskFolderRoot itself.
 func (m *TaskFolderManager) Remove(ctx context.Context, taskFolderRoot string, force bool) error {
+	if strings.TrimSpace(taskFolderRoot) == "" {
+		return nil
+	}
 	repos, err := m.Find(taskFolderRoot)
 	if err != nil && !os.IsNotExist(err) {
 		return err

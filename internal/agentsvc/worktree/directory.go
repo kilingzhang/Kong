@@ -167,8 +167,14 @@ func AllocateWorktreePath(parentDir, repoRoot, gitCommonDir, targetBranch string
 	basePath := filepath.Join(filepath.Clean(parentDir), repoName, fmt.Sprintf("%s-%s", prefix, hashHex))
 	candidate := basePath
 	for suffix := 2; ; suffix++ {
-		if _, statErr := os.Lstat(candidate); os.IsNotExist(statErr) {
+		_, statErr := os.Lstat(candidate)
+		if os.IsNotExist(statErr) {
 			return candidate, nil
+		}
+		if statErr != nil {
+			// A probe that fails for any other reason (invalid name, a non-directory ancestor,
+			// missing permission) fails the same way for every suffix, so stop instead of spinning.
+			return "", fmt.Errorf("probe worktree path %q: %w", candidate, statErr)
 		}
 		candidate = fmt.Sprintf("%s-%d", basePath, suffix)
 	}
