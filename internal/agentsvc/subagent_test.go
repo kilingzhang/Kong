@@ -540,9 +540,24 @@ func TestSubagentIdleParentWake(t *testing.T) {
 	if len(gotPrompts) != 1 || !strings.Contains(gotPrompts[0], "Wake Worker") || !strings.Contains(gotPrompts[0], "Finished auditing tokens.") {
 		t.Fatalf("expected 1 wake turn on idle parent, got %v", gotPrompts)
 	}
-	// WakeTurnID must be persisted on the child session.
-	updatedChild, _, ok := svc.TestStore().FindSessionAny(child.ID)
-	if !ok || updatedChild.ProviderSubagent == nil || updatedChild.ProviderSubagent.WakeTurnID != "turn-wake" {
+	// WakeTurnID must be persisted on the child session. The service records
+	// it when the wake turn start returns, which can trail the parent's
+	// active-turn update by a few scheduler ticks, so wait for the value
+	// instead of assuming it is already visible.
+	var updatedChild agentproto.Session
+	var foundChild bool
+	wakeDeadline := time.Now().Add(2 * time.Second)
+	for {
+		updatedChild, _, foundChild = svc.TestStore().FindSessionAny(child.ID)
+		if foundChild && updatedChild.ProviderSubagent != nil && updatedChild.ProviderSubagent.WakeTurnID == "turn-wake" {
+			break
+		}
+		if time.Now().After(wakeDeadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !foundChild || updatedChild.ProviderSubagent == nil || updatedChild.ProviderSubagent.WakeTurnID != "turn-wake" {
 		t.Fatalf("expected WakeTurnID=turn-wake persisted on child, got %+v", updatedChild.ProviderSubagent)
 	}
 
