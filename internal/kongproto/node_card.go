@@ -208,7 +208,7 @@ func (c NodeCard) Normalized() NodeCard {
 		out.Capabilities.RemoteDesktopEnabled = true
 	}
 	out.Channels.LAN.Endpoints = cleanHTTPSChannelEndpoints(out.Channels.LAN.Endpoints)
-	out.Channels.Tailscale.DNSName = strings.TrimSuffix(strings.TrimSpace(out.Channels.Tailscale.DNSName), ".")
+	out.Channels.Tailscale.DNSName = trimDNSNameRoot(out.Channels.Tailscale.DNSName)
 	out.Channels.Tailscale.Endpoints = cleanHTTPSChannelEndpoints(out.Channels.Tailscale.Endpoints)
 	// Re-bucket any Tailscale/Headscale MagicDNS endpoints that were previously
 	// placed under LAN (e.g., custom Headscale *.ts.<domain> endpoints).
@@ -219,7 +219,7 @@ func (c NodeCard) Normalized() NodeCard {
 				out.Channels.Tailscale.Enabled = true
 				out.Channels.Tailscale.Endpoints = AppendUniqueString(out.Channels.Tailscale.Endpoints, ep)
 				if net.ParseIP(u.Hostname()) == nil && out.Channels.Tailscale.DNSName == "" {
-					out.Channels.Tailscale.DNSName = u.Hostname()
+					out.Channels.Tailscale.DNSName = trimDNSNameRoot(u.Hostname())
 				}
 				continue
 			}
@@ -247,6 +247,12 @@ func (c NodeCard) Normalized() NodeCard {
 		out.Presence.StateChangedMs = 0
 	}
 	return out
+}
+
+// trimDNSNameRoot drops surrounding space and every trailing root dot, so a
+// name reads the same however often the card is normalized.
+func trimDNSNameRoot(name string) string {
+	return strings.TrimRight(strings.TrimSpace(name), ". ")
 }
 
 // EffectivePresence evaluates the card's reported presence plus heartbeat

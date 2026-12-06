@@ -577,6 +577,13 @@ func (r *DB) decodeLeafCellFiltered(
 		if sz < 0 {
 			return 0, nil, false, fmt.Errorf("unsupported sqlite serial type %d", st)
 		}
+		// A column cannot be larger than what is left of the payload. Checking
+		// each size against the remainder also keeps the running sum from
+		// overflowing: serial types near 2^63 declare sizes near 2^62, and two
+		// of them used to wrap the sum negative and slip past ensureBytes.
+		if sz > payloadSize-hdrLen-fullBody {
+			return 0, nil, false, errors.New("sqlite record exceeds payload size")
+		}
 		colIdx := len(serialTypes)
 		serialTypes = append(serialTypes, st)
 		serialSizes = append(serialSizes, sz)
