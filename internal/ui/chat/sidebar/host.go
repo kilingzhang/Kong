@@ -272,7 +272,6 @@ type Host interface {
 	ReopenOnboarding()
 	StartScreensaver()
 	RenderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages)
-	RenderSidebarExtensionActions(c *ui.Context, t *ui.Theme, p kit.Palette, buttonSize, btnRadius, actionGap float32, disableMotion bool)
 	OpenFeedbackDialog(hasPendingCrash bool)
 	FeedbackState() (open bool, hasPendingCrash bool)
 	AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []kit.ActionSheetItem)

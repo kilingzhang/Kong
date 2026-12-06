@@ -163,7 +163,6 @@ type Service struct {
 	queue              turnQueueState
 	subagents          subagentRuntimeState
 	skills             skillCatalogCache
-	extInbox           *extensionSessionInbox
 	httpClient         *http.Client
 	localHist          localHistoryStore
 	archiveSweep       archiveSweepState
@@ -221,7 +220,6 @@ func New(opts Options) (*Service, error) {
 		codex:              newCodexHostState(opts, configuredVer),
 		extCLI:             newExtCLIRuntimeState(opts),
 		kongCLI:            newKongCLIState(opts),
-		extInbox:           newExtensionSessionInbox(),
 		dismissedWarnings:  dismissedWarnings,
 		httpClient:         opts.HTTPClient,
 		profiles:           NewProfileRegistry(store.Profiles()...),
@@ -787,11 +785,6 @@ func (s *Service) sessionToolEnvironment(sessionID string) map[string]string {
 	}
 	if s.serverEndpoint != "" {
 		out["KONG_SERVER"] = s.serverEndpoint
-	}
-	for k, v := range s.extensionAgentEnv() {
-		if k != "" && v != "" {
-			out[k] = v
-		}
 	}
 	return out
 }

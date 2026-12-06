@@ -53,7 +53,7 @@ type Options struct {
 	ModelCatalog                   []agentproto.ModelOption               // Optional static/discovered model list.
 	SkillCatalogProvider           func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
 	SkillCatalogForInstance        func(ctx context.Context, providerInstanceID, cwd string) ([]agentproto.SkillMeta, error)
-	PluginDirsProvider             func(cwd string) []string // Optional read-only synthesized extension --plugin-dir provider.
+	PluginDirsProvider             func(cwd string) []string // Optional read-only synthesized --plugin-dir provider.
 	ProbeFunc                      agentproto.ClaudeProbeFunc
 	OnStatusChanged                func(agentproto.ClaudeStatus)
 	WaitForFirstProbeOnBoot        bool
@@ -556,22 +556,6 @@ func (d *Driver) clearMCPAuthAnnounced(instanceID, threadOrSessionID, serverName
 	}
 }
 
-// Close terminates all active Claude sessions and their process groups.
-// RecycleIdleSessions gracefully closes idle warm Claude processes and marks busy ones
-// to recycle as soon as they finish so updated extension --plugin-dir skill views take
-// effect immediately on the next resumed turn.
-func (d *Driver) RecycleIdleSessions() {
-	d.mu.RLock()
-	sessions := make([]*Session, 0, len(d.sessions))
-	for s := range d.sessions {
-		sessions = append(sessions, s)
-	}
-	d.mu.RUnlock()
-	for _, s := range sessions {
-		s.recycleForExtensionChangeNow()
-	}
-}
-
 func (d *Driver) runtimePluginDirs(cwd string) []string {
 	if d != nil && d.pluginDirs != nil {
 		return d.pluginDirs(cwd)
@@ -582,6 +566,7 @@ func (d *Driver) runtimePluginDirs(cwd string) []string {
 	return nil
 }
 
+// Close terminates all active Claude sessions and their process groups.
 func (d *Driver) Close() error {
 	d.closeClaudeRuntime()
 	d.mu.Lock()

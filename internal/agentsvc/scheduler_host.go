@@ -18,11 +18,10 @@ const (
 )
 
 type persistedSchedulerEvent struct {
-	ID            string                        `json:"id"`
-	TurnID        string                        `json:"turn_id,omitempty"`
-	Meta          agentproto.SchedulerEventMeta `json:"meta"`
-	Item          *agentproto.TurnItem          `json:"item,omitempty"`
-	ExtensionWake string                        `json:"extension_wake,omitempty"`
+	ID     string                        `json:"id"`
+	TurnID string                        `json:"turn_id,omitempty"`
+	Meta   agentproto.SchedulerEventMeta `json:"meta"`
+	Item   *agentproto.TurnItem          `json:"item,omitempty"`
 }
 
 var (
@@ -508,6 +507,8 @@ func (s *Service) loadPersistedSchedulerEventsLocked(sessionID string) []persist
 	if json.Unmarshal([]byte(raw), &list) != nil {
 		return nil
 	}
+	// Older stores hold plugin cards under this module. Nothing renders them.
+	list = slices.DeleteFunc(list, func(rec persistedSchedulerEvent) bool { return rec.Meta.Module == "extension" })
 	if s.sched.schedEventsBySess == nil {
 		s.sched.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
 	}
@@ -536,7 +537,7 @@ func boundSchedulerEventHistory(records []persistedSchedulerEvent) []persistedSc
 	firstRecent := len(records)
 	for firstRecent > 0 && remaining > 0 {
 		firstRecent--
-		if !keepExtensionHistory(records[firstRecent]) {
+		if !keepsSessionProposal(records[firstRecent]) {
 			remaining--
 		}
 	}
@@ -545,7 +546,7 @@ func boundSchedulerEventHistory(records []persistedSchedulerEvent) []persistedSc
 	}
 	pos := 0
 	for _, rec := range records[:firstRecent] {
-		if keepExtensionHistory(rec) {
+		if keepsSessionProposal(rec) {
 			records[pos] = rec
 			pos++
 		}
@@ -555,12 +556,9 @@ func boundSchedulerEventHistory(records []persistedSchedulerEvent) []persistedSc
 	return records[:pos]
 }
 
-func keepExtensionHistory(rec persistedSchedulerEvent) bool {
-	item := rec.Item
-	return item != nil && (item.ArtifactCard != nil ||
-		item.SessionProposal != nil ||
-		item.ExtensionEvent != nil && (item.ExtensionEvent.Withdrawal != nil ||
-			item.ExtensionEvent.Artifact != nil && item.ExtensionEvent.Artifact.Feedback != nil))
+// keepsSessionProposal exempts session proposal cards from the history cap.
+func keepsSessionProposal(rec persistedSchedulerEvent) bool {
+	return rec.Item != nil && rec.Item.SessionProposal != nil
 }
 
 func (s *Service) savePersistedSchedulerEventsLocked(sessionID string, records []persistedSchedulerEvent) error {
@@ -578,24 +576,6 @@ func (s *Service) savePersistedSchedulerEventsLocked(sessionID string, records [
 	}
 	s.sched.schedEventsBySess[sessionID] = records
 	return nil
-}
-
-func newPersistedExtensionItem(turnID string, item agentproto.TurnItem) persistedSchedulerEvent {
-	cp := item
-	cp.ArtifactCard = item.ArtifactCard.Clone()
-	cp.ExtensionEvent = item.ExtensionEvent.Clone()
-	return persistedSchedulerEvent{
-		ID:     cp.ID,
-		TurnID: turnID,
-		Meta: agentproto.SchedulerEventMeta{
-			Module:       "extension",
-			EventKind:    cp.Kind,
-			Title:        cp.Text,
-			TargetTurnID: turnID,
-			CreatedAtMs:  cp.StartedAtMs,
-		},
-		Item: &cp,
-	}
 }
 
 func (s *Service) loadPersistedSchedulerEvents(sessionID string) []persistedSchedulerEvent {
@@ -781,23 +761,11 @@ func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []agen
 	if len(records) == 0 {
 		return turns
 	}
-	latestArtifacts := make(map[string]*agentproto.TurnItem)
-	for _, rec := range records {
-		if rec.Item == nil || rec.Item.ArtifactCard == nil {
-			continue
-		}
-		if latest := latestArtifacts[rec.ID]; latest == nil || rec.Item.ArtifactCard.UpdatedAtMs >= latest.ArtifactCard.UpdatedAtMs {
-			latestArtifacts[rec.ID] = rec.Item
-		}
-	}
 	seenIDs := make(map[string]bool, len(records))
-	for turnIndex := range turns {
-		for itemIndex, it := range turns[turnIndex].Items {
+	for _, turn := range turns {
+		for _, it := range turn.Items {
 			if it.ID != "" {
 				seenIDs[it.ID] = true
-			}
-			if latest := latestArtifacts[it.ID]; it.ArtifactCard != nil && latest != nil {
-				turns[turnIndex].Items[itemIndex] = cloneTurnItem(*latest)
 			}
 		}
 	}
@@ -805,9 +773,6 @@ func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []agen
 	out := turns
 	for _, rec := range records {
 		if rec.ID != "" && seenIDs[rec.ID] {
-			continue
-		}
-		if latest := latestArtifacts[rec.ID]; latest != nil && latest != rec.Item {
 			continue
 		}
 		ti := schedulerTimelineItem(rec)

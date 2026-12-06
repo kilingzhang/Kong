@@ -224,7 +224,7 @@ func (s *Server) handleNodeLoopbackHTTP(w http.ResponseWriter, r *http.Request) 
 
 // handleMeshNodeProxyHTTP forwards `/api/mesh/node/<nodeID>/<innerPath...>`
 // from the ingress Server A to target direct peer Server B over PeerHub,
-// supporting HTTP, streaming Range downloads, and WebSocket upgrades (HMR, Artideck, Device Hub).
+// supporting HTTP, streaming Range downloads, and WebSocket upgrades (HMR, Device Hub).
 func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
 	if !s.checkAdmission(p) || !canManageDevice(p) {
@@ -253,8 +253,6 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 		switch {
 		case strings.HasPrefix(innerPath, "/api/node/loopback/"):
 			s.handleNodeLoopbackHTTP(w, localReq)
-		case strings.HasPrefix(innerPath, "/ext/"):
-			s.handleExtHTTP(w, localReq)
 		case strings.HasPrefix(innerPath, "/api/device-hub/"):
 			s.handleDeviceHubHTTP(w, localReq)
 		case innerPath == "/api/data":
@@ -290,7 +288,7 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		forwardRawWebSocket(w, r, cli.DialRaw, "localhost", upstreamPath, r.URL.RawQuery, func(hdr http.Header) {
 			dummy := &http.Request{Header: hdr}
-			cli.PrepareExtensionHTTPRequest(dummy)
+			cli.PrepareNodeHTTPRequest(dummy)
 			hdr.Set(meshForwardedHeader, "1")
 		})
 		return
@@ -306,7 +304,7 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 			req.URL.RawPath = ""
 			req.URL.RawQuery = r.URL.RawQuery
 			req.Header.Del("Authorization")
-			cli.PrepareExtensionHTTPRequest(req)
+			cli.PrepareNodeHTTPRequest(req)
 			req.Header.Set(meshForwardedHeader, "1")
 		},
 	}
@@ -316,7 +314,6 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 func isAllowedMeshProxyPath(p string) bool {
 	return strings.HasPrefix(p, "/api/node/loopback/") ||
 		p == "/api/portfwd/tunnel" ||
-		strings.HasPrefix(p, "/ext/") ||
 		strings.HasPrefix(p, "/api/device-hub/") ||
 		p == "/api/data" ||
 		strings.HasPrefix(p, "/api/fs/upload") ||

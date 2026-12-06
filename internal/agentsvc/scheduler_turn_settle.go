@@ -306,8 +306,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 		promptToRetry = tr.prompt
 	}
 	schedHandlesPostTurn := !resourcePaused && !hasBgWork &&
-		((s.HookChain() != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault)) ||
-			s.HasPendingExtensionInbox(sessionID))
+		s.HookChain() != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault)
 	if !hasBgWork && !schedHandlesPostTurn {
 		s.clearTurnCycleStartedAt(sessionID)
 	}
@@ -450,7 +449,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 		return
 	}
 
-	sess, proj, ok := s.store.FindSession(sessionID)
+	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
 		s.clearHeldTurnCompletion(sessionID)
 		return
@@ -459,17 +458,6 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 		return
 	}
-	if extBridge := s.ExtensionBridge(); extBridge != nil && extBridge.HasActiveExtensions() {
-		extBridge.NotifyTurnSettled(ExtensionSettledInput{
-			SessionID:   sessionID,
-			ProjectID:   proj.ID,
-			ProjectRoot: proj.RootPath,
-			Cwd:         s.resolveSessionCwd(sess, proj),
-			Engine:      sess.EffectiveEngine(),
-			Outcome:     outcome,
-		})
-	}
-
 	// Zero overhead on default single-model direct chat unless P1 fault recovery applies.
 	if hc := s.HookChain(); hc != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault) {
 		handled, updatedDrain := s.runSettledHookContinuation(ctx, hc, sess, settledEpoch, outcome, retryPrompt, willDrainQueue)
@@ -481,24 +469,6 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 
 	restoreItems := s.takePendingContextRestoreItems(sessionID)
 	if s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
-		if s.HasPendingExtensionInbox(sessionID) {
-			nextEpoch, reserved := s.tryReserveTurnSlot(sessionID, settledEpoch, true)
-			if reserved {
-				if len(restoreItems) > 0 {
-					s.restoreCompactedDeveloperContext(sessionID, sess.ActiveNativeThreadID(), restoreItems)
-					restoreItems = nil
-				}
-				nextOpts := agentproto.TurnOptions{
-					RuntimeMode:          sess.RuntimeMode,
-					IsSchedulerTurn:      true,
-					SkipTranslation:      true,
-					ExtensionInboxPrompt: true,
-				}
-				if _, turnID, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, "", nextOpts, nextEpoch); startErr == nil && turnID != "" {
-					return
-				}
-			}
-		}
 		s.clearTurnCycleStartedAt(sessionID)
 		if s.hasPendingDaemonRecycle() {
 			_ = s.maybeRecycleDeferredDaemon()

@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"time"
 	"unsafe"
@@ -129,22 +128,4 @@ func terminateProcess(pid int) {
 	if p, err := os.FindProcess(pid); err == nil && p != nil {
 		_ = p.Kill()
 	}
-}
-
-func SignalExtProcessGroup(pid int) {
-	KillExtProcessGroup(pid)
-}
-
-func KillExtProcessGroup(pid int) {
-	if pid <= 1 {
-		return
-	}
-	tk := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid))
-	tk.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
-	_ = tk.Run()
-	terminateProcess(pid)
-}
-
-func CheckSafeUnixSocketDir(string) bool {
-	return true
 }

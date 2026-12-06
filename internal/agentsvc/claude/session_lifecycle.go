@@ -468,7 +468,6 @@ func (s *Session) recordStartedProcess(info claudeProcessStartInfo) {
 	s.procState.startedPinnedAlias = info.pinnedAlias
 	s.procState.startedContextWindow = info.contextWindow
 	s.procState.startedPluginDirs = slices.Clone(info.pluginDirs)
-	s.procState.recycleForExtensionChange = false
 	s.usage.modelLedger = make(protocol.ModelLedger)
 }
 
@@ -623,43 +622,12 @@ func (s *Session) armIdleTimer() {
 		s.mu.Unlock()
 		return
 	}
-	if s.procState.recycleForExtensionChange && s.runningBackgroundTaskCountLocked() == 0 && !s.hasPendingWakeupLocked(time.Now()) {
-		proc := s.proc
-		s.proc = nil
-		s.procState.idleExited = true
-		s.procState.idlePinStartedAt = time.Time{}
-		s.procState.recycleForExtensionChange = false
-		s.mu.Unlock()
-		go func() { _ = proc.Close() }()
-		return
-	}
 	if s.runningBackgroundTaskCountLocked() > 0 {
 		s.rearmBgWatchdogLocked(time.Now())
 	}
 	timeout := s.driver.idleTimeout
 	s.procState.idleTimer = time.AfterFunc(timeout, s.onIdleTimeout)
 	s.mu.Unlock()
-}
-
-func (s *Session) recycleForExtensionChangeNow() {
-	s.mu.Lock()
-	if s.closed || s.proc == nil {
-		s.mu.Unlock()
-		return
-	}
-	s.procState.recycleForExtensionChange = true
-	if s.turn.activeTurnID != "" || s.runningBackgroundTaskCountLocked() > 0 || s.hasPendingWakeupLocked(time.Now()) {
-		s.mu.Unlock()
-		return
-	}
-	s.stopIdleTimerLocked()
-	proc := s.proc
-	s.proc = nil
-	s.procState.idleExited = true
-	s.procState.idlePinStartedAt = time.Time{}
-	s.procState.recycleForExtensionChange = false
-	s.mu.Unlock()
-	_ = proc.Close()
 }
 
 func (s *Session) onIdleTimeout() {

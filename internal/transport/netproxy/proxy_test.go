@@ -81,7 +81,7 @@ func TestResolveRequestProxyModesAndBypass(t *testing.T) {
 	}
 
 	// System mode routes public HTTPS via OS proxy.
-	u, err := resolveRequestProxy(mustReq("https://registry.npmjs.org/artideck/latest"), kongproto.NodeProxyConfig{Mode: kongproto.ProxyModeSystem}, sys, envProxy)
+	u, err := resolveRequestProxy(mustReq("https://registry.npmjs.org/example/latest"), kongproto.NodeProxyConfig{Mode: kongproto.ProxyModeSystem}, sys, envProxy)
 	if err != nil || u == nil || u.String() != "http://127.0.0.1:7890" {
 		t.Fatalf("system public proxy = %v, %v", u, err)
 	}
@@ -102,20 +102,20 @@ func TestResolveRequestProxyModesAndBypass(t *testing.T) {
 	}
 
 	// System mode falls back to env proxy when no OS proxy is enabled.
-	u, err = resolveRequestProxy(mustReq("https://api.github.com/repos/Innei/artideck"), kongproto.NodeProxyConfig{Mode: kongproto.ProxyModeSystem}, systemProxySnapshot{}, envProxy)
+	u, err = resolveRequestProxy(mustReq("https://api.github.com/repos/example/example"), kongproto.NodeProxyConfig{Mode: kongproto.ProxyModeSystem}, systemProxySnapshot{}, envProxy)
 	if err != nil || u == nil || u.String() != "http://env-proxy:8080" {
 		t.Fatalf("system env fallback = %v, %v", u, err)
 	}
 
 	// Off mode forces direct even when OS and env proxies exist.
-	u, err = resolveRequestProxy(mustReq("https://registry.npmjs.org/artideck/latest"), kongproto.NodeProxyConfig{Mode: kongproto.ProxyModeOff}, sys, envProxy)
+	u, err = resolveRequestProxy(mustReq("https://registry.npmjs.org/example/latest"), kongproto.NodeProxyConfig{Mode: kongproto.ProxyModeOff}, sys, envProxy)
 	if err != nil || u != nil {
 		t.Fatalf("off mode = %v, %v, want nil", u, err)
 	}
 
 	// Manual mode uses custom URL (including socks5) and respects NoProxy.
 	manual := kongproto.NodeProxyConfig{Mode: kongproto.ProxyModeManual, URL: "socks5://127.0.0.1:1080", NoProxy: "internal.corp, *.skip.test"}
-	u, err = resolveRequestProxy(mustReq("https://registry.npmjs.org/artideck/latest"), manual, sys, envProxy)
+	u, err = resolveRequestProxy(mustReq("https://registry.npmjs.org/example/latest"), manual, sys, envProxy)
 	if err != nil || u == nil || u.String() != "socks5://127.0.0.1:1080" {
 		t.Fatalf("manual proxy = %v, %v", u, err)
 	}

@@ -39,11 +39,11 @@ func (w *Controller) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanel
 			if sid != "" && sid != kit.LocalServerID {
 				hostLbl = kit.FirstDisplayHostLabel(w.host.MobileServerLabel(sid), tx.DevicesPairedUnnamed())
 			}
-			activeSurf.Page = w.host.ExtRenderBrowserSurface(c, activeSurf.Page, ExtBrowserRenderOpts{
+			activeSurf.Page = w.host.BrowserRenderPanel(c, activeSurf.Page, BrowserRenderOpts{
 				Theme: t, Pal: p, Tones: tones, Surf: surf, Tx: tx,
 				SurfID: activeSurf.ID, ServerID: sid, AnchorBlockID: anchorID, HostLabel: hostLbl,
 				DevPorts: devPorts, MonoFont: w.host.MonoFontFamily(),
-				OnSync: func() { w.host.ExtSyncSurfaceTitle(activeSurf) },
+				OnSync: func() { w.syncBrowserTitle(activeSurf) },
 			})
 		case RPKindTerminal:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {

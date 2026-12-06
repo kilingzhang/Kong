@@ -12,9 +12,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	chat "kong/internal/ui/chat"
-	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
@@ -50,7 +48,6 @@ func (a *app) renderInWindowSettings(c *ui.Context, p kit.Palette) {
 type settingsHost struct {
 	a                  *app
 	modelEffortSliders map[string]*chat.AgentEffortSliderState
-	artideckLANPending map[string]bool
 }
 
 func (h *settingsHost) GWMgr() *gateway.Manager { return h.a.gwMgr() }
@@ -259,54 +256,6 @@ func (h *settingsHost) ApplyServerMeshProfileLive(mp kongproto.MeshProfile) {
 func (h *settingsHost) ApplyRemoteWorktreeSettings(serverID string, settings agentproto.WorktreeSettings) {
 	h.a.worktreeUI().ApplyServerSettings(serverID, settings)
 }
-func (h *settingsHost) RefreshLocalExtensionCatalogAsync() {
-	h.a.subsystems.extUI.RefreshCatalogAsync()
-}
-func (h *settingsHost) LocalExtensionCatalogSnapshot() settingsui.ExtensionCatalogSnapshot {
-	extSnap := h.a.subsystems.extUI.CatalogSnapshot()
-	return settingsui.ExtensionCatalogSnapshot{
-		PreviewSID:     localServerID,
-		Catalog:        extSnap.Catalog,
-		Installed:      extSnap.Installed,
-		BusyID:         extSnap.BusyID,
-		BusyAction:     extSnap.BusyAction,
-		ErrPluginID:    extSnap.ErrPluginID,
-		ErrText:        extSnap.ErrText,
-		DoctorPluginID: extSnap.DoctorPluginID,
-		DoctorChecks:   extSnap.DoctorChecks,
-	}
-}
-func (h *settingsHost) RunLocalExtensionAction(pluginID, action string, timeout time.Duration, method string, payload any) {
-	h.a.subsystems.extUI.RunRPC(pluginID, action, timeout, func(ctx context.Context, cli extensionsui.NodeCallClient) (func(), error) {
-		_, err := cli.Call(ctx, method, payload, nil)
-		return nil, err
-	})
-}
-func (h *settingsHost) RunLocalExtensionDoctor(pluginID string) {
-	h.a.subsystems.extUI.RunRPC(pluginID, "doctor", 10*time.Second, func(ctx context.Context, cli extensionsui.NodeCallClient) (func(), error) {
-		var out kongrpc.PluginDoctorOutput
-		_, err := cli.Call(ctx, "plugin.doctor", kongrpc.PluginDoctorInput{ID: pluginID}, &out)
-		if err != nil {
-			return nil, err
-		}
-		return func() {
-			h.a.subsystems.extUI.SetDoctorResult(pluginID, out.Healthy, out.Checks)
-		}, nil
-	})
-}
-func (h *settingsHost) ApplyLocalExtensionSnapshot(exts []kongrpc.ExtensionStatusInfo, cat []kongrpc.OfficialCatalogEntry) {
-	h.a.subsystems.extUI.ApplySnapshot(exts, cat)
-}
-func (h *settingsHost) SetLocalExtensionDoctorResult(pluginID string, healthy bool, checks []kongrpc.PluginDoctorCheck) {
-	h.a.subsystems.extUI.SetDoctorResult(pluginID, healthy, checks)
-}
-func (h *settingsHost) ReloadExtensionPreviews(serverID, pluginID string) {
-	h.a.subsystems.extUI.ReloadPreviews(serverID, pluginID)
-}
-func (h *settingsHost) InvalidateAgentSkillsForServer(serverID string) {
-	h.a.chatCtrl().InvalidateAgentSkillsForServer(serverID)
-}
-
 func (h *settingsHost) RenderCreationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.creation.RenderSettings(c, p, card)
 }

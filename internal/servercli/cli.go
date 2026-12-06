@@ -67,14 +67,14 @@ func isCLIGroup(cmd string) bool {
 		return true
 	}
 	switch cmd {
-	case "server", "api", "mcp", "plugin", "hosts", "relay", "inspect", "remote", "creation", "update", "state", "__internal":
+	case "server", "api", "mcp", "hosts", "relay", "inspect", "remote", "creation", "update", "state", "__internal":
 		return true
 	default:
 		return false
 	}
 }
 
-// Run dispatches server, api, plugin, hosts, creation, inspect, state, and __internal CLI subcommands
+// Run dispatches server, api, hosts, creation, inspect, state, and __internal CLI subcommands
 // and returns whether args matched.
 func Run(args []string) (bool, int) {
 	if os.Getenv(sshaskpass.EnvInternalMode) == "askpass" {
@@ -107,8 +107,6 @@ func Run(args []string) (bool, int) {
 		return true, dispatchAPIGroup(target, rest[1:])
 	case "session", "schedule", "worktree", "device", "swarm":
 		return true, dispatchCapabilityDomainGroup(target, rest[0], rest[1:])
-	case "plugin":
-		return true, dispatchPluginGroup(target, rest[1:])
 	case "hosts":
 		return true, dispatchHostsGroup(target, rest[1:])
 	case "relay":
@@ -318,12 +316,11 @@ func dispatchServerGroup(target cliTarget, args []string) int {
 }
 
 func printServerUsage(w io.Writer) {
-	fmt.Fprintln(w, "Manage the persistent Kong server, remote hosts, API, and extensions")
+	fmt.Fprintln(w, "Manage the persistent Kong server, remote hosts, and API")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] server  <run|start|status|p2p|stop|reload|install> [flags]")
 	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] hosts   <list|add|remove|check> [flags]")
-	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] plugin  <list|reload> [flags]")
 	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] api     <list|call|llms> [flags]")
 	fmt.Fprintln(w, "  Kong creation <pack-source|bootstrap|toolchain-setup|verify-and-build|status> [flags]")
 	fmt.Fprintln(w, "  Kong inspect  <status|config|store|logs> [flags]")
@@ -529,8 +526,8 @@ func statusServerCommand(target cliTarget, args []string) int {
 			_ = json.NewEncoder(os.Stdout).Encode(st)
 			return 0
 		}
-		fmt.Printf("Kong server is running\n  host_id: %s\n  pid: %d\n  instance_id: %s\n  endpoint: %s\n  clients: %d\n  plugins: %d\n",
-			st.HostID, st.PID, st.InstanceID, opts.Endpoint, st.ClientCount, st.Config.PluginCount)
+		fmt.Printf("Kong server is running\n  host_id: %s\n  pid: %d\n  instance_id: %s\n  endpoint: %s\n  clients: %d\n",
+			st.HostID, st.PID, st.InstanceID, opts.Endpoint, st.ClientCount)
 		return 0
 	}
 
@@ -546,8 +543,8 @@ func statusServerCommand(target cliTarget, args []string) int {
 		fmt.Printf("Kong server is stopped (%s)\n", st.SocketPath)
 		return 1
 	}
-	fmt.Printf("Kong server is running\n  host_id: %s\n  pid: %d\n  instance_id: %s\n  endpoint: %s\n  clients: %d\n  plugins: %d\n",
-		st.HostID, st.PID, st.InstanceID, st.Endpoint, st.ClientCount, st.Config.PluginCount)
+	fmt.Printf("Kong server is running\n  host_id: %s\n  pid: %d\n  instance_id: %s\n  endpoint: %s\n  clients: %d\n",
+		st.HostID, st.PID, st.InstanceID, st.Endpoint, st.ClientCount)
 	return 0
 }
 

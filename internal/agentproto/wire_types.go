@@ -34,7 +34,6 @@ type TurnOptions struct {
 	FallbackTitleSeed    string             `json:"-"`
 	RuntimeModeOverride  string             `json:"-"`
 	AppendPrompt         string             `json:"-"`
-	ExtensionInboxPrompt bool               `json:"-"`
 	ResourceDiagnosticID string             `json:"-"`
 	SubagentWake         *SubagentStateMeta `json:"-"`
 }

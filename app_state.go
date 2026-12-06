@@ -21,7 +21,7 @@ import (
 	worktreeui "kong/internal/ui/chat/worktree"
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/explorer"
-	extensionsui "kong/internal/ui/extensions"
+	browserui "kong/internal/ui/browser"
 	"kong/internal/ui/kit"
 	orchestratorui "kong/internal/ui/orchestrator"
 	"kong/internal/ui/remotedesktop"
@@ -145,8 +145,7 @@ type appFeatureSubsystems struct {
 	chat            *chat.Controller
 	themes          settingsui.ThemeCache
 	shortcuts       *shortcutsui.Controller
-	extUI           *extensionsui.Controller
-	extDispatchMain func(func())
+	browser         *browserui.Controller
 	simDevices      *simdevices.Controller
 	translation      *translationui.Controller
 	voice            *voiceui.Controller

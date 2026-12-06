@@ -3,7 +3,6 @@
 package kongd
 
 import (
-	"context"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"net/http"
@@ -71,18 +70,14 @@ type agentSubscriptionState struct {
 }
 
 type serverLifecycleState struct {
-	stopping               bool
-	shutdownCh             chan struct{}
-	stopOnce               sync.Once
-	sawClient              bool
-	emptySince             time.Time
-	listenStartedAt        time.Time
-	exitEmptyOverrides     exitEmptyTiming
-	stopReason             string
-	presenceState          kongproto.NodePresenceState
-	presenceChangedMs      int64
-	artideckUpdateRequests chan struct{}
-	artideckIdleSignals    chan struct{}
-	artideckUpdateContext  context.Context
-	artideckUpdateCancel   context.CancelFunc
+	stopping           bool
+	shutdownCh         chan struct{}
+	stopOnce           sync.Once
+	sawClient          bool
+	emptySince         time.Time
+	listenStartedAt    time.Time
+	exitEmptyOverrides exitEmptyTiming
+	stopReason         string
+	presenceState      kongproto.NodePresenceState
+	presenceChangedMs  int64
 }

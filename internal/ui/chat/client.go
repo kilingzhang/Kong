@@ -262,7 +262,6 @@ func NewFrontendState() FrontendState {
 			GitSummaryCache:         make(map[string]*agentGitSummaryEntry),
 			SkillsByProject:         make(map[string][]agentproto.SkillMeta),
 			SkillsLoading:           make(map[string]bool),
-			SkillsCacheGen:          make(map[string]uint64),
 			runtimeModeLimits:       make(map[string]*agentRuntimeModeLimitEntry),
 		},
 		BinExtB: gateway.NewExtCLIBinState(),

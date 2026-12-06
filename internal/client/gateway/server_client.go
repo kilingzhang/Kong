@@ -22,7 +22,6 @@ type ServerRuntime struct {
 	Ops          SrvOpState
 	PrefsSync    SrvSettingsSyncState
 	State        kongproto.StateSnapshot
-	Plugins      []kongproto.PluginInfo
 	Cfg          daemonctl.Config
 	Client       *kongrpc.Client
 	Connecting   bool
@@ -289,8 +288,6 @@ func (g *Manager) ConnectServerAsync() {
 				"adopted":      adopted,
 				"resumed":      resumed,
 			})
-			g.srv.Plugins = boot.Plugins
-			g.host.ApplyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
 			g.ApplyServerState(boot.State)
 			g.host.OnAgentServerConnected(g.ResolveBootstrapAgentIndex(boot), sameEpoch)
 			g.host.OnTerminalsServerConnected(boot.Terminals)
@@ -377,8 +374,6 @@ func (g *Manager) handleGatewaySequencedEventOnMain(ev kongrpc.SequencedEvent) {
 		g.host.HandleTerminalServerEvent(ev.Type, ev.Data)
 	case "creation_changed":
 		g.host.HandleCreationEvent(ev.Data)
-	case "extensions_changed":
-		g.host.HandleExtensionsChangedEvent(ev.Data)
 	case "device_state_changed":
 		g.host.HandleDeviceStateChangedEvent(LocalServerID, ev.Data)
 	case "mesh_profile_changed":

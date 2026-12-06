@@ -137,12 +137,11 @@ func listDriverSkillsForInstance(d *Driver, providerInstanceID, cwd string) []ag
 		LaunchArgs: cfg.LaunchArgs,
 		Env:        cfg.Env,
 	})
-	var universalSkills, extSkills []agentproto.SkillMeta
+	var universalSkills []agentproto.SkillMeta
 	if d != nil && d.svc != nil {
 		universalSkills = d.svc.ListUniversalAgentsSkills(cwd)
-		extSkills = d.svc.ExtensionSkillsForCwd(cwd)
 	}
-	if len(universalSkills) == 0 && len(extSkills) == 0 {
+	if len(universalSkills) == 0 {
 		return base
 	}
 	seen := make(map[string]bool, len(base))
@@ -153,12 +152,6 @@ func listDriverSkillsForInstance(d *Driver, providerInstanceID, cwd string) []ag
 		if !seen[strings.ToLower(usk.Name)] {
 			seen[strings.ToLower(usk.Name)] = true
 			base = append(base, usk)
-		}
-	}
-	for _, esk := range extSkills {
-		if !seen[strings.ToLower(esk.Name)] {
-			seen[strings.ToLower(esk.Name)] = true
-			base = append(base, esk)
 		}
 	}
 	return base

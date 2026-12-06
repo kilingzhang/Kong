@@ -10,8 +10,8 @@ import (
 // BootstrapInput configures server.bootstrap payload projection.
 type BootstrapInput struct {
 	WantDataTickets bool `json:"want_data_tickets,omitempty"`
-	// Lite omits heavyweight desktop-only fields (hosts, extension catalog,
-	// plugins, and shared key-value state) for remote multi-host connections
+	// Lite omits heavyweight desktop-only fields (hosts and shared key-value
+	// state) for remote multi-host connections
 	// and fast-resume reconnects that only consume server_status, agent_index,
 	// terminals, and data_tickets.
 	Lite bool `json:"lite,omitempty"`
@@ -42,9 +42,6 @@ type BootstrapOutput struct {
 	ClientID            string                              `json:"client_id"`
 	ServerStatus        kongproto.ServerStatus              `json:"server_status"`
 	State               kongproto.StateSnapshot             `json:"state"`
-	Plugins             []kongproto.PluginInfo              `json:"plugins,omitempty"`
-	Extensions          []ExtensionStatusInfo               `json:"extensions,omitempty"`
-	ExtCatalog          []OfficialCatalogEntry              `json:"ext_catalog,omitempty"`
 	AgentIndex          agentproto.IndexSnapshot            `json:"agent_index"`
 	AgentIndexUnchanged bool                                `json:"agent_index_unchanged,omitempty"`
 	AgentIndexDeltas    []agentproto.IndexDelta             `json:"agent_index_deltas,omitempty"`

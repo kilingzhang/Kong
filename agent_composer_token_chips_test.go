@@ -132,10 +132,10 @@ func TestAgentComposerTokenChipsRenderCommandsAndSkills(t *testing.T) {
 	}
 
 	a.chatCtrl().State.StatCaches.SkillsByProject[sess.ProjectID] = []agentproto.SkillMeta{{
-		Name: "artideck", Path: filepath.Join(root, ".agents", "skills", "artideck", "SKILL.md"),
-		Description: "Build art decks", Enabled: true,
+		Name: "slides", Path: filepath.Join(root, ".agents", "skills", "slides", "SKILL.md"),
+		Description: "Build slide decks", Enabled: true,
 	}}
-	pv.Draft = "$artideck plan the deck"
+	pv.Draft = "$slides plan the deck"
 	tt.Frame()
 	tt.Frame()
 	if len(pv.ComposerChips.Rects) != 1 {
@@ -144,7 +144,7 @@ func TestAgentComposerTokenChipsRenderCommandsAndSkills(t *testing.T) {
 	verifyChipInternalSymmetryAndExternalGap(t, tt.Image(), pv.ComposerChips.Rects[0])
 	saveSnapshot(t, tt, "composer-token-chips-skill")
 
-	pv.Draft = "/swarm $artideck fix it"
+	pv.Draft = "/swarm $slides fix it"
 	tt.Frame()
 	tt.Frame()
 	if len(pv.ComposerChips.Rects) != 2 {

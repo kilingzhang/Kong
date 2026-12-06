@@ -307,7 +307,7 @@ func (s *Server) sendResponse(cc *controlConn, req controlRequest, resp kongprot
 	cc.mu.Unlock()
 }
 
-// Server is the persistent, business-agnostic Kong control & extension daemon.
+// Server is the persistent, business-agnostic Kong control daemon.
 type Server struct {
 	resources       *resourcediag.Recorder
 	protection      *hostResourceProtection
@@ -316,7 +316,6 @@ type Server struct {
 	network         kongproto.NetworkStatus
 	transports      networkTransportRuntime
 	remoteHost      *RemoteHostManager
-	extMgr          *ExtensionManager
 	overlays        *OverlayStore
 	translator      *translatePlugin
 	db              *kongdb.DB
@@ -488,11 +487,10 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		return nil, err
 	}
 	s.registerCoreModulesAndDevices(db, resolved, logger)
-	if err := s.initNetworkAndExtensions(resolved, logger); err != nil {
+	if err := s.initNetworkServices(resolved, logger); err != nil {
 		return nil, err
 	}
 	agentSvc.ReconcilePendingSessionWakes()
-	agentSvc.ReconcilePendingExtensionWakes()
 	if s.sched != nil && s.sched.Swarm != nil {
 		s.sched.Swarm.ReconcilePendingSwarms(agentSvc.SchedulerContext(), 0)
 	}

@@ -70,14 +70,9 @@ func (a *Controller) buildAgentComposerSkillItems(args AgentComposerTriggerArgs,
 		if !sk.Enabled {
 			continue
 		}
-		extID := agentchat.SkillExtensionID(sk)
-		baseName := agentchat.SkillBaseName(sk, extID)
+		ns := agentchat.SkillNamespace(sk)
 		lowerName := strings.ToLower(strings.TrimSpace(sk.Name))
-		lowerBase := strings.ToLower(baseName)
-		namespaced := ""
-		if extID != "" && lowerBase != "" {
-			namespaced = extID + ":" + lowerBase
-		}
+		lowerBase := strings.ToLower(agentchat.SkillBaseName(sk, ns))
 		shortDesc := strings.TrimSpace(sk.ShortDescription)
 		fullDesc := strings.TrimSpace(sk.Description)
 		desc := shortDesc
@@ -87,25 +82,25 @@ func (a *Controller) buildAgentComposerSkillItems(args AgentComposerTriggerArgs,
 
 		tier := 0
 		if q != "" {
-			isPrimaryExt := extID != "" && (lowerBase == extID || lowerBase == "using-"+extID || lowerBase == "artifacts")
+			primary := ns != "" && (lowerBase == ns || lowerBase == "using-"+ns)
 			switch {
-			case lowerName == q || lowerBase == q || (namespaced != "" && namespaced == q):
+			case lowerName == q || lowerBase == q:
 				tier = 0
-			case extID != "" && (extID == q || q == extID+":"):
-				if isPrimaryExt {
+			case ns != "" && (ns == q || q == ns+":"):
+				if primary {
 					tier = 0
 				} else {
 					tier = 1
 				}
-			case strings.HasPrefix(lowerName, q) || strings.HasPrefix(lowerBase, q) || (namespaced != "" && strings.HasPrefix(namespaced, q)):
+			case strings.HasPrefix(lowerName, q) || strings.HasPrefix(lowerBase, q):
 				tier = 1
-			case extID != "" && strings.HasPrefix(extID, q):
-				if isPrimaryExt {
+			case ns != "" && strings.HasPrefix(ns, q):
+				if primary {
 					tier = 1
 				} else {
 					tier = 2
 				}
-			case strings.Contains(lowerName, q) || (namespaced != "" && strings.Contains(namespaced, q)) || (extID != "" && strings.Contains(extID, q)):
+			case strings.Contains(lowerName, q):
 				tier = 2
 			case strings.Contains(strings.ToLower(shortDesc), q) || strings.Contains(strings.ToLower(fullDesc), q):
 				tier = 3
@@ -120,7 +115,7 @@ func (a *Controller) buildAgentComposerSkillItems(args AgentComposerTriggerArgs,
 				Kind:     "$",
 				Title:    sk.Name,
 				subtitle: desc,
-				extBadge: extID,
+				nsBadge: ns,
 				skill:    sk,
 			},
 		})

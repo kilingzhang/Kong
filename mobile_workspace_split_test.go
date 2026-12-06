@@ -16,7 +16,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
-	extensionsui "kong/internal/ui/extensions"
+	browserui "kong/internal/ui/browser"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/workspace"
 )
@@ -321,12 +321,12 @@ func TestMobileWorkspaceFullScreenPageAndAllSideSplitSurfaces(t *testing.T) {
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt2-phone-workspace-browser-light", tt)
 
 	// Verify responsive mobile URL bar collapses Go into Reload + Open External when loaded and draft matches, and switches back when draft is edited.
-	browserPage, ok := rp.Surfaces[1].Page.(*extensionsui.PageSurface)
-	if !ok || browserPage == nil {
+	page, ok := rp.Surfaces[1].Page.(*browserui.PageSurface)
+	if !ok || page == nil {
 		t.Fatalf("expected Browser PageSurface on tab, got %T", rp.Surfaces[1].Page)
 	}
-	browserPage.BrowserURL = "http://localhost:3000"
-	browserPage.BrowserDraft = browserPage.BrowserURL
+	page.BrowserURL = "http://localhost:3000"
+	page.BrowserDraft = page.BrowserURL
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RpBrowserGo()); ok {
 		t.Fatal("expected Go button to collapse into Reload when URL is committed and unfocused")
@@ -337,7 +337,7 @@ func TestMobileWorkspaceFullScreenPageAndAllSideSplitSurfaces(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RpBrowserOpenExternal()); !ok {
 		t.Fatalf("expected Open External button in mobile Browser bar (texts=%v)", tt.Texts())
 	}
-	browserPage.BrowserDraft = "https://example.com"
+	page.BrowserDraft = "https://example.com"
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RpBrowserGo()); !ok {
 		t.Fatal("expected Go button to reappear when URL draft differs from loaded URL")
@@ -345,7 +345,7 @@ func TestMobileWorkspaceFullScreenPageAndAllSideSplitSurfaces(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RpBrowserReload()); ok {
 		t.Fatal("expected Reload button to yield to Go when URL draft is edited")
 	}
-	browserPage.BrowserDraft = browserPage.BrowserURL
+	page.BrowserDraft = page.BrowserURL
 	tt.Frame()
 
 	// Open Terminal tab.
@@ -575,7 +575,7 @@ func TestMobileNoSplitRailOrOverviewMapWhenDesktopSplitSynced(t *testing.T) {
 
 	// Opening an owned RightPanel surface also keeps chat top chrome free of any secondary split rail.
 	rpID := a.wsCtrl().EnsureWorkspaceRightPanelOpen(chatBlk.ID)
-	a.wsCtrl().OpenRightPanelSurfaceInPane(rpID, chatBlk.ID, "diff", "HEAD", nil, nil)
+	a.wsCtrl().OpenRightPanelSurfaceInPane(rpID, chatBlk.ID, "diff", "HEAD", nil)
 	win.FocusedBlockID = chatBlk.ID
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.MobileWorkspacePillCount(1)); !ok {

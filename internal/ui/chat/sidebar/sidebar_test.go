@@ -237,7 +237,6 @@ func (h *testHost) OpenConnectionsMonitor()                       {}
 func (h *testHost) FeedbackState() (bool, bool)                   { return false, false }
 func (h *testHost) DrainCreationMain()                            {}
 func (h *testHost) RenderSidebarUpdateButton(*ui.Context, *ui.Theme, kit.Palette, locales.Messages) {}
-func (h *testHost) RenderSidebarExtensionActions(*ui.Context, *ui.Theme, kit.Palette, float32, float32, float32, bool) {}
 func (h *testHost) AttachAdaptiveContextMenu(*ui.Context, kit.Palette, ui.Element, string, string, []kit.ActionSheetItem) {}
 func (h *testHost) AttachAdaptiveContextMenuLazy(_ *ui.Context, _ kit.Palette, _ ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
 	if h.menuBuilders == nil {

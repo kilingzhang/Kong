@@ -473,8 +473,7 @@ func (d *Driver) buildAntigravityPostTurnOutcome(ts *agyActiveTurnState, in agyO
 	}
 	agyOutcome.TurnItems = append([]agentproto.TurnItem(nil), in.finalItems...)
 	schedHandlesPostTurn := !in.resourcePaused && in.foundSess && !(in.hasBgWork && in.out.turnStatus == "completed") &&
-		((d.svc.HookChain() != nil && (!agentsvc.AllSchedulersNil(&in.sess) || agyOutcome.IsRateLimited || agyOutcome.IsTransientFault)) ||
-			d.svc.HasPendingExtensionInbox(ts.sessionID))
+		d.svc.HookChain() != nil && (!agentsvc.AllSchedulersNil(&in.sess) || agyOutcome.IsRateLimited || agyOutcome.IsTransientFault)
 	return tr, agyOutcome, schedHandlesPostTurn
 }
 

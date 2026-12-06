@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
 	"cmp"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -29,7 +28,7 @@ func (sv *SessionView) CachedDisplayTurnsFor(activeTurnID string, resource *agen
 		sv.TurnCache.CachedDisplayTurns != nil {
 		return sv.TurnCache.CachedDisplayTurns
 	}
-	items := sv.projectAnsweredUserInputs(ProjectResourceDiagnosticAnswers(sv.ProjectArtideckReviews(), diagnosis))
+	items := sv.projectAnsweredUserInputs(ProjectResourceDiagnosticAnswers(sv.Items, diagnosis))
 	turns := GroupAgentDisplayTurns(GroupAgentTurnSegments(items, activeTurnID))
 	labels := make([]string, len(turns))
 	for i, turn := range turns {
@@ -578,7 +577,7 @@ func BuildAgentTimelineGroups(items []*AgentRenderItem) []AgentTimelineGroup {
 				Running:    false,
 				DurationMs: it.DurationMs,
 			})
-		case agentproto.TurnItemKindExtensionArtifact, agentproto.TurnItemKindExtensionEvent, agentproto.TurnItemKindSessionProposal:
+		case agentproto.TurnItemKindSessionProposal:
 			flushSpan()
 			flushSubagents()
 			groups = append(groups, AgentTimelineGroup{
@@ -786,173 +785,4 @@ func agentThoughtGroupBody(items []*AgentRenderItem) string {
 		b.WriteString(body)
 	}
 	return b.String()
-}
-
-// Keep legacy links as display data. The provider's transcript is also used for
-// copying, rewinding and exporting, and must retain the original message.
-type artideckMessageLinks = agentchat.ArtideckMessageLinks
-
-func AgentItemLegacyReviewCards(item *AgentRenderItem) []*AgentRenderItem {
-	if item.Kind != "assistant" || !item.Completed || !strings.Contains(item.Text, ":273") {
-		return nil
-	}
-	if item.ReviewLinks != nil && item.ReviewLinks.Text == item.Text {
-		return item.ReviewLinks.Cards
-	}
-	links := &artideckMessageLinks{Text: item.Text}
-	item.ReviewLinks = links
-	for _, card := range kit.ExtractLegacyReviewCards(item.Text) {
-		c := card
-		links.Cards = append(links.Cards, &AgentRenderItem{
-			ID: "artitem-" + c.ID, Kind: agentproto.TurnItemKindExtensionArtifact,
-			TurnID: item.TurnID, Completed: true, Status: "completed",
-			CompletedAtMs: item.CompletedAtMs,
-			ArtifactCard:  &c,
-		})
-	}
-	return links.Cards
-}
-
-func (sv *SessionView) ArtideckReviewItem(kind, slug string) *AgentRenderItem {
-	return sv.ArtideckReviewItems[kind+"/"+slug]
-}
-
-// Older transcripts can contain both a Hub URL and a named CLI card. A
-// later receipt may be the first record that relates those two identifiers.
-func artideckReviewAliases(items []*AgentRenderItem) map[string]string {
-	var aliases map[string]string
-	for _, item := range items {
-		if item == nil {
-			continue
-		}
-		card := item.ArtifactCard
-		if card == nil && item.ExtensionEvent != nil {
-			card = item.ExtensionEvent.Artifact
-		}
-		if card == nil || card.OpaqueID == "" || !kit.IsInlineArtideckArtifact(card) {
-			continue
-		}
-		if aliases == nil {
-			aliases = make(map[string]string)
-		}
-		aliases[card.Kind+"/"+card.OpaqueID] = card.Kind + "/" + card.Slug
-	}
-	return aliases
-}
-
-// Build once with the display-turn cache. One slot per artifact preserves its
-// first chronological position even when a later turn announces an update.
-func (sv *SessionView) ProjectArtideckReviews() []*AgentRenderItem {
-	sv.LatestArtideckReview = nil
-	clear(sv.ArtideckReviewItems)
-	var out []*AgentRenderItem
-	type candidate struct {
-		slot *AgentRenderItem
-		at   int64
-		row  int
-	}
-	var candidates []candidate
-	lastUserRow := -1
-	var lastUserAtMs int64
-	var aliases map[string]string
-	find := func(card *agentproto.ArtifactCardMeta) *AgentRenderItem {
-		path := card.Kind + "/" + card.Slug
-		if canonical := aliases[path]; canonical != "" {
-			path = canonical
-		}
-		return sv.ArtideckReviewItems[path]
-	}
-	index := func(slot *AgentRenderItem, card *agentproto.ArtifactCardMeta) {
-		path := card.Kind + "/" + card.Slug
-		sv.ArtideckReviewItems[path] = slot
-		if canonical := aliases[path]; canonical != "" {
-			sv.ArtideckReviewItems[canonical] = slot
-		}
-		if card.OpaqueID != "" {
-			sv.ArtideckReviewItems[card.Kind+"/"+card.OpaqueID] = slot
-		}
-	}
-	add := func(item *AgentRenderItem, legacy bool, row int) {
-		card := item.ArtifactCard
-		slot := find(card)
-		if slot == nil {
-			projected := *item
-			slot = &projected
-			out = append(out, slot)
-		} else if !legacy {
-			slot.ArtifactCard = card
-			slot.Text, slot.Status = item.Text, item.Status
-		}
-		index(slot, card)
-		at := max(card.UpdatedAtMs, card.CreatedAtMs, item.CompletedAtMs)
-		candidates = append(candidates, candidate{slot, at, row})
-	}
-	for i, it := range sv.Items {
-		if it == nil {
-			if out != nil {
-				out = append(out, it)
-			}
-			continue
-		}
-		if it.Kind == "user" {
-			lastUserRow, lastUserAtMs = i, max(it.SentAtMs, it.StartedAtMs)
-		}
-		legacy := AgentItemLegacyReviewCards(it)
-		structured := it.Kind == agentproto.TurnItemKindExtensionArtifact && kit.IsInlineArtideckArtifact(it.ArtifactCard)
-		suppressedComment := it.ExtensionEvent != nil &&
-			(agentproto.IsArtideckPluginID(it.ExtensionEvent.PluginID) || strings.TrimSpace(it.ExtensionEvent.PluginID) == "") &&
-			it.ExtensionEvent.EventType == "ryugi-comments"
-		if out == nil {
-			if !structured && len(legacy) == 0 && !suppressedComment {
-				continue
-			}
-			out = make([]*AgentRenderItem, i, len(sv.Items)+len(legacy))
-			copy(out, sv.Items[:i])
-			aliases = artideckReviewAliases(sv.Items)
-			if sv.ArtideckReviewItems == nil {
-				sv.ArtideckReviewItems = make(map[string]*AgentRenderItem)
-			}
-		}
-		if suppressedComment {
-			continue
-		}
-		if structured {
-			add(it, false, i)
-			continue
-		}
-		if ev := it.ExtensionEvent; ev != nil && kit.IsInlineArtideckArtifact(ev.Artifact) {
-			if slot := find(ev.Artifact); slot != nil {
-				if updated, handled := kit.MergeArtideckReviewEvent(slot.ArtifactCard, ev); handled {
-					if updated != nil {
-						slot.ArtifactCard = updated
-					}
-					index(slot, ev.Artifact)
-					if ev.Withdrawal != nil && slot.ArtifactCard.Feedback == nil && slot.ArtifactCard.UpdatedAtMs == ev.Artifact.UpdatedAtMs {
-						candidates = append(candidates, candidate{slot, ev.Artifact.UpdatedAtMs, i})
-					}
-					continue
-				}
-			}
-		}
-		out = append(out, it)
-		for _, card := range legacy {
-			add(card, true, i)
-		}
-	}
-	var latestAtMs int64
-	for _, c := range candidates {
-		if c.row < lastUserRow && (lastUserAtMs == 0 || c.at <= lastUserAtMs) {
-			continue
-		}
-		switch c.slot.ArtifactCard.Status {
-		case "", "ready", "review_requested", "commented":
-			if c.at == 0 || c.at >= latestAtMs {
-				sv.LatestArtideckReview, latestAtMs = c.slot, c.at
-			}
-		}
-	}
-	if out == nil {
-		return sv.Items
-	}
-	return out
 }

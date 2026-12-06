@@ -322,18 +322,6 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 	case AgentTimelineSchedulerEvent:
 		if len(g.Items) > 0 && g.Items[0] != nil {
 			switch g.Items[0].Kind {
-			case agentproto.TurnItemKindExtensionArtifact:
-				a.Host.RenderExtensionArtifactCard(c, ExtensionArtifactCardOpts{
-					Theme: t, Palette: p, CardBorder: tones.CardBorder, Secondary: tones.Secondary,
-					Tx: tx, BlockID: blockID, ItemKey: agentchat.ItemKey(g.Items[0]),
-					Card: g.Items[0].ArtifactCard, AutoOpen: g.Items[0] == sv.LatestArtideckReview,
-					StatusLabel: a.Host.ArtideckReviewStatus(g.Items[0].ArtifactCard, tx),
-				})
-			case agentproto.TurnItemKindExtensionEvent:
-				a.Host.RenderExtensionEventCard(c, ExtensionEventCardOpts{
-					Palette: p, CardBorder: tones.CardBorder, Secondary: tones.Secondary,
-					Tx: tx, BlockID: blockID, ItemKey: agentchat.ItemKey(g.Items[0]), Event: g.Items[0].ExtensionEvent,
-				})
 			case agentproto.TurnItemKindSessionProposal:
 				sessID := ""
 				if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {

@@ -5,10 +5,7 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"kong/internal/agentproto"
-	"kong/internal/agentsvc"
 	"strings"
 	"sync"
 	"testing"
@@ -342,110 +339,7 @@ func TestAntigravitySessionWakeOnDoneAndBackgroundDeferral(t *testing.T) {
 	})
 }
 
-type agyTestExtBridge struct {
-	mu      sync.Mutex
-	settled []agentsvc.ExtensionSettledInput
-}
-
-func (b *agyTestExtBridge) HasActiveExtensions() bool { return true }
-func (b *agyTestExtBridge) EnabledSkillDirs(string, string) []agentsvc.ExtensionSkillDirSpec {
-	return nil
-}
-func (b *agyTestExtBridge) ClaudePluginViewDirs(string, string) []string { return nil }
-func (b *agyTestExtBridge) RunBeforeTurnStart(context.Context, agentsvc.ExtensionBeforeTurnInput) ([]agentsvc.ExtensionContextBlock, error) {
-	return nil, nil
-}
-func (b *agyTestExtBridge) NotifyStepObserved(agentsvc.ExtensionStepInput)        {}
-func (b *agyTestExtBridge) NotifyApprovalRequest(agentsvc.ExtensionApprovalInput) {}
-func (b *agyTestExtBridge) NotifyTurnSettled(in agentsvc.ExtensionSettledInput) {
-	b.mu.Lock()
-	b.settled = append(b.settled, in)
-	b.mu.Unlock()
-}
-func (b *agyTestExtBridge) EnsureSessionMonitors(string, string, string) {}
-
-func TestAntigravityPostTurnSettlesExtensionsAndDrainsBgQueue(t *testing.T) {
-	t.Run("ordinary_turn_notifies_extension_and_drains_midturn_inbox", func(t *testing.T) {
-		ctx := context.Background()
-		peer := newMockACPPeer(t)
-		svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-		if _, err := mustAgyDriver(t, svc).configureAuth(ctx, agentproto.AntigravityAuthConfig{
-			Method: agentproto.AntigravityAuthGeminiAPIKey,
-			APIKey: "AIzaSyAgyExtSettle",
-		}); err != nil {
-			t.Fatalf("configureAuth: %v", err)
-		}
-		bridge := &agyTestExtBridge{}
-		svc.SetExtensionBridge(bridge)
-
-		root := t.TempDir()
-		proj, _, err := svc.AddProject("AgyExt", root)
-		if err != nil {
-			t.Fatalf("AddProject: %v", err)
-		}
-		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
-			ProjectID:   proj.ID,
-			Title:       "Agy Ordinary",
-			Engine:      agentproto.EngineAntigravity,
-			Model:       "gemini-4-carbon",
-			RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
-		})
-		if err != nil {
-			t.Fatalf("CreateSession: %v", err)
-		}
-
-		promptsCh := make(chan string, 4)
-		peer.mu.Lock()
-		peer.promptHandler = func(c *mockACPPeerConn, sessionID string, blocks []map[string]any) (string, error) {
-			prompt := ""
-			if len(blocks) > 0 {
-				prompt, _ = blocks[0]["text"].(string)
-			}
-			promptsCh <- prompt
-			if !strings.Contains(prompt, "kong_extension_event") {
-				canceled, cancel := context.WithCancel(ctx)
-				cancel()
-				if _, delivErr := svc.DeliverExtensionEvent(canceled, "Artideck", agentproto.DeliverExtensionEventInput{
-					Protocol:    1,
-					Host:        "kong",
-					Session:     sess.ID,
-					Project:     root,
-					Artifact:    "document/spec",
-					Type:        "ryugi-answers",
-					WakeMessage: "Mid-turn feedback note",
-					Event:       json.RawMessage(fmt.Sprintf(`{"type":"ryugi-answers","project":%q,"artifact":"document/spec","submit":"mid","questions":1}`, root)),
-				}); !errors.Is(delivErr, context.Canceled) {
-					t.Errorf("expected context.Canceled from mid-turn DeliverExtensionEvent, got %v", delivErr)
-				}
-			}
-			return "end_turn", nil
-		}
-		peer.mu.Unlock()
-
-		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "First turn", agentproto.TurnOptions{SkipTranslation: true}); err != nil {
-			t.Fatalf("StartTurn: %v", err)
-		}
-
-		var got []string
-		deadline := time.Now().Add(5 * time.Second)
-		for len(got) < 2 && time.Now().Before(deadline) {
-			select {
-			case p := <-promptsCh:
-				got = append(got, p)
-			case <-time.After(50 * time.Millisecond):
-			}
-		}
-		if len(got) != 2 || !strings.Contains(got[1], "Mid-turn feedback note") {
-			t.Fatalf("expected second turn to drain pending extension inbox automatically, got %q", got)
-		}
-		bridge.mu.Lock()
-		settledLen := len(bridge.settled)
-		bridge.mu.Unlock()
-		if settledLen < 1 {
-			t.Fatalf("expected ExtensionRuntimeBridge.NotifyTurnSettled called on ordinary Antigravity turn, got %d", settledLen)
-		}
-	})
-
+func TestAntigravityPostTurnDrainsBgQueue(t *testing.T) {
 	t.Run("expired_wakeup_and_detached_bg_drain_queued_turns", func(t *testing.T) {
 		ctx := context.Background()
 		peer := newMockACPPeer(t)

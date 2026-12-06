@@ -56,9 +56,6 @@ func (s *Server) buildAgentServiceOptions(
 			if s.terms != nil {
 				s.terms.CloseByAgentSession(sessionID)
 			}
-			if s.extMgr != nil {
-				s.extMgr.StopSessionMonitors(sessionID)
-			}
 		},
 		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			if s.overlays != nil && ev.Item != nil && ev.Item.Kind == "user" {
@@ -311,8 +308,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 	}
 }
 
-func (s *Server) initNetworkAndExtensions(resolved daemonctl.Config, logger *log.Logger) error {
-	agentSvc := s.agent
+func (s *Server) initNetworkServices(resolved daemonctl.Config, logger *log.Logger) error {
 	s.network.State = "disabled"
 	directSvc, tlsFP, err := newDirectListenerService(s)
 	if err != nil {
@@ -355,42 +351,11 @@ func (s *Server) initNetworkAndExtensions(resolved daemonctl.Config, logger *log
 	}
 	s.remoteHost = remoteHostMgr
 	s.registerRemoteHostMethods()
-	extMgr, err := NewExtensionManager(ExtensionManagerOptions{
-		Config: resolved,
-		Logger: logger,
-		Agent:  agentSvc,
-		MergedPathFunc: func() string {
-			return agentSvc.MergedRuntimePath(context.Background())
-		},
-		OnSkillsChanged: func() {
-			agentSvc.InvalidateAllExtensionCaches()
-		},
-		OnChanged: func() {
-			if s.extMgr == nil {
-				return
-			}
-			snap := s.extMgr.CatalogSnapshot(context.Background())
-			s.mu.Lock()
-			snap.Plugins = s.listPluginsLocked()
-			s.broadcastAllLocked("extensions_changed", snap)
-			s.mu.Unlock()
-		},
-	})
-	if err != nil {
-		_ = agentSvc.Close()
-		return err
-	}
-	s.extMgr = extMgr
 	if overlayStore, oErr := NewOverlayStore(resolved.StateDir, defaultOverlayMaxEntries); oErr == nil {
 		s.overlays = overlayStore
 	} else {
 		logger.Printf("warning: failed to initialize overlay store: %v", oErr)
 	}
-	s.lifecycle.artideckUpdateRequests = make(chan struct{}, 1)
-	s.lifecycle.artideckIdleSignals = make(chan struct{}, 1)
-	s.lifecycle.artideckUpdateContext, s.lifecycle.artideckUpdateCancel = context.WithCancel(context.Background())
-	agentSvc.SetExtensionBridge(extMgr)
-	s.registerExtensionMethods()
 	s.commandResults = make(map[string]kongproto.CommandResult)
 	return nil
 }

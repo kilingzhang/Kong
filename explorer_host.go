@@ -734,7 +734,6 @@ func (h *companionHost) ApplySideChatClose(serverID, sessionID string, snap *age
 	}
 	h.a.chatCtrl().AgentCleanupSessionPastedImages(sessionID)
 	h.a.closeTerminalsForSession(sessionID)
-	h.a.subsystems.extUI.CloseInlineArtideckSession(sessionID)
 	delete(h.a.chatCtrl().State.Sessions, sessionID)
 	h.a.gwMgr().RecordMutationAgentIndex(serverID, snap)
 	h.a.chatCtrl().PruneStaleBlockSessions()

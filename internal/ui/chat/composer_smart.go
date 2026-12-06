@@ -46,7 +46,7 @@ type AgentComposerPopupItem struct {
 	Kind          string
 	Title         string
 	subtitle      string
-	extBadge      string
+	nsBadge       string
 	indices       []int
 	fileHit       agentproto.FuzzyFileHit
 	skill         agentproto.SkillMeta
@@ -698,10 +698,10 @@ func (a *Controller) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Elem
 								ui.Text(c, "$").FontSize(11).FontWeight(600).TextColor(p.Accent).SingleLine()
 							})
 							ui.Text(c, it.Title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
-							if it.extBadge != "" && !strings.HasPrefix(strings.ToLower(it.Title), it.extBadge+":") {
+							if it.nsBadge != "" && !strings.HasPrefix(strings.ToLower(it.Title), it.nsBadge+":") {
 								ui.Box(c).Padding(1, 5).Radius(4).Shrink(0).
 									Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Children(func() {
-									ui.Text(c, it.extBadge).FontSize(10).FontWeight(500).TextColor(p.Accent).SingleLine()
+									ui.Text(c, it.nsBadge).FontSize(10).FontWeight(500).TextColor(p.Accent).SingleLine()
 								})
 							}
 							if it.subtitle != "" {

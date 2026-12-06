@@ -67,8 +67,6 @@ func (g *Manager) ReconnectLoop(gen uint64) {
 					"instance_id": boot.ServerStatus.InstanceID,
 					"resumed":     g.srv.ConnLife.Resumed,
 				})
-				g.srv.Plugins = boot.Plugins
-				g.host.ApplyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
 				g.ApplyServerState(boot.State)
 				g.host.OnAgentServerConnected(g.ResolveBootstrapAgentIndex(boot), sameEpoch)
 				g.host.OnTerminalsServerConnected(boot.Terminals)

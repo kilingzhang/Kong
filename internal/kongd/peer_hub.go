@@ -55,7 +55,6 @@ type peerEntry struct {
 	terminals            []kongproto.SessionInfo
 	drafts               map[string]agentproto.ComposerDraft
 	nodeConfig           *kongproto.NodeConfig
-	extensions           []kongrpc.ExtensionStatusInfo
 	proxyTransport       kongrpc.ClientTransportCache
 	tsBootstrapping      bool
 	closed               bool
@@ -542,7 +541,6 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 		p.drafts = make(map[string]agentproto.ComposerDraft)
 	}
 	p.nodeConfig = boot.NodeConfig
-	p.extensions = slices.Clone(boot.Extensions)
 	if boot.NodeConfig != nil {
 		p.caps.translateReady = boot.NodeConfig.Translation.Enabled
 		p.caps.allowBorrow = boot.NodeConfig.Translation.AllowMeshBorrow

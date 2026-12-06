@@ -758,10 +758,6 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 				s.handleMeshNodeProxyHTTP(w, r)
 				return
 			}
-			if strings.HasPrefix(r.URL.Path, "/ext/") {
-				s.handleExtHTTP(w, r)
-				return
-			}
 			http.NotFound(w, r)
 		}
 	})

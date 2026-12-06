@@ -51,7 +51,7 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 	if sess.Status == "running" {
 		if _, proj, okProj := s.store.FindSession(opts.SessionID); okProj {
 			cwd := s.resolveSessionCwd(sess, proj)
-			opts.Skills = s.ResolveInlinePromptSkills(proj.ID, cwd, opts.Prompt, opts.Skills)
+			opts.Skills = s.ResolveInlinePromptSkills(cwd, opts.Prompt, opts.Skills)
 			cleanSkills = normalizeSkillInputs(opts.Skills)
 		}
 	}
@@ -455,12 +455,6 @@ func (s *Service) ListSkillsForEngine(ctx context.Context, projectID, engine str
 		if !seenLocal[strings.ToLower(csk.Name)] {
 			seenLocal[strings.ToLower(csk.Name)] = true
 			localSkills = append(localSkills, csk)
-		}
-	}
-	for _, esk := range s.ExtensionSkillsForProject(proj.ID, proj.RootPath) {
-		if !seenLocal[strings.ToLower(esk.Name)] {
-			seenLocal[strings.ToLower(esk.Name)] = true
-			localSkills = append(localSkills, esk)
 		}
 	}
 	return storeAndReturn(localSkills)

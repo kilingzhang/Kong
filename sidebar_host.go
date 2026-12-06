@@ -557,9 +557,6 @@ func (h *sidebarHost) StartScreensaver()                  { h.a.shell().StartScr
 func (h *sidebarHost) RenderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
 	h.a.shell().RenderSidebarUpdateButton(c, t, p, tx)
 }
-func (h *sidebarHost) RenderSidebarExtensionActions(c *ui.Context, t *ui.Theme, p kit.Palette, buttonSize, btnRadius, actionGap float32, disableMotion bool) {
-	h.a.subsystems.extUI.RenderSidebarActions(c, t, p, buttonSize, btnRadius, actionGap, disableMotion)
-}
 func (h *sidebarHost) OpenFeedbackDialog(hasPendingCrash bool) {
 	h.a.shell().OpenFeedbackDialogWithTrigger(hasPendingCrash, false, "sidebar")
 }

@@ -25,7 +25,7 @@ while IFS= read -r line; do
   case "$line" in
     *'"subtype":"initialize"'*)
       req_id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
-      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"commands":[{"name":"artideck:artifacts","description":"Create interactive artifacts"}],"models":[{"value":"claude-sonnet-4-6","displayName":"Claude Sonnet 4.6"}]}}}\n' "$req_id"
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"commands":[{"name":"agents-skills:outline","description":"Draft an outline"}],"models":[{"value":"claude-sonnet-4-6","displayName":"Claude Sonnet 4.6"}]}}}\n' "$req_id"
       exit 0
       ;;
   esac
@@ -35,7 +35,7 @@ done
 		t.Fatal(err)
 	}
 
-	pluginView := filepath.Join(tmp, "artideck-artifacts_only")
+	pluginView := filepath.Join(tmp, "agents-view")
 	if err := os.MkdirAll(pluginView, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ done
 	if !strings.Contains(string(rawArgs), "--plugin-dir\n"+pluginView) {
 		t.Fatalf("expected --plugin-dir %s in claude probe argv, got:\n%s", pluginView, rawArgs)
 	}
-	if !slices.Contains(probe.SlashCommands, "artideck:artifacts") {
-		t.Fatalf("expected artideck:artifacts in probed SlashCommands, got %v", probe.SlashCommands)
+	if !slices.Contains(probe.SlashCommands, "agents-skills:outline") {
+		t.Fatalf("expected agents-skills:outline in probed SlashCommands, got %v", probe.SlashCommands)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"kong/internal/citation"
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
-	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"math"
 	"strings"
@@ -852,30 +851,6 @@ func (a *Controller) agentSearchFilesAsync(blockID, projectID, query string) {
 	dispatch()
 }
 
-// invalidateAgentSkillsForServer clears cached project skills for serverID and
-// bumps the server's skills generation so in-flight RPC responses from before
-// an extension profile/enable/uninstall change cannot repopulate stale skills.
-func (a *Controller) InvalidateAgentSkillsForServer(serverID string) {
-	if a == nil {
-		return
-	}
-	targetSID := pathfmt.NormalizeServerID(serverID)
-	if a.State.StatCaches.SkillsCacheGen == nil {
-		a.State.StatCaches.SkillsCacheGen = make(map[string]uint64)
-	}
-	a.State.StatCaches.SkillsCacheGen[targetSID]++
-	for pid := range a.State.StatCaches.SkillsByProject {
-		if sid, _ := kit.SplitServerEntityID(pid); sid == targetSID {
-			delete(a.State.StatCaches.SkillsByProject, pid)
-		}
-	}
-	for pid := range a.State.StatCaches.SkillsLoading {
-		if sid, _ := kit.SplitServerEntityID(pid); sid == targetSID {
-			delete(a.State.StatCaches.SkillsLoading, pid)
-		}
-	}
-}
-
 func (a *Controller) agentEnsureSkillsLoadedForEngine(projectID, engine string, force bool) []agentproto.SkillMeta {
 	if projectID == "" {
 		return nil
@@ -885,9 +860,6 @@ func (a *Controller) agentEnsureSkillsLoadedForEngine(projectID, engine string, 
 	}
 	if a.State.StatCaches.SkillsLoading == nil {
 		a.State.StatCaches.SkillsLoading = make(map[string]bool)
-	}
-	if a.State.StatCaches.SkillsCacheGen == nil {
-		a.State.StatCaches.SkillsCacheGen = make(map[string]uint64)
 	}
 	normEngine := strings.TrimSpace(engine)
 	if normEngine != "" {
@@ -913,11 +885,7 @@ func (a *Controller) agentEnsureSkillsLoadedForEngine(projectID, engine string, 
 	a.State.StatCaches.SkillsLoading[cacheKey] = true
 
 	sid, _ := kit.SplitServerEntityID(projectID)
-	skillsGen := a.State.StatCaches.SkillsCacheGen[sid]
 	applyResult := func(skills []agentproto.SkillMeta, err error) {
-		if a.State.StatCaches.SkillsCacheGen[sid] != skillsGen {
-			return
-		}
 		delete(a.State.StatCaches.SkillsLoading, cacheKey)
 		if err == nil {
 			if skills == nil {

@@ -2,7 +2,6 @@ package settings
 
 import (
 	"context"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -11,7 +10,6 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -58,7 +56,6 @@ type fakeHost struct {
 	upsertedProf  []agentproto.ExecutionProfile
 	schedTasks    map[string]ScheduledTasksServerSnapshot
 	kongCLI       map[string]KongCLIStatusSnapshot
-	extSnap       ExtensionCatalogSnapshot
 	serverRT      gateway.ServerRuntime
 	providerStat  agentchat.ProviderStatusState
 	claude        agentproto.ClaudeStatus
@@ -70,10 +67,6 @@ type fakeHost struct {
 	extBin        gateway.ExtCLIBinState
 	toasts        []string
 	openedURLs    []string
-
-	artideckLANEdits   []kongrpc.ArtideckLANConfig
-	artideckLANCopies  int
-	artideckLANPending bool
 }
 
 func newFakeHost() *fakeHost {
@@ -198,19 +191,8 @@ func (f *fakeHost) ShowDevicePairingModal(_ string, _ kongproto.PairingInfo, _ *
 func (f *fakeHost) ApplyServerMeshProfileLive(_ kongproto.MeshProfile)                     {}
 func (f *fakeHost) ApplyRemoteWorktreeSettings(_ string, _ agentproto.WorktreeSettings) {
 }
-func (f *fakeHost) RefreshLocalExtensionCatalogAsync() {}
-func (f *fakeHost) LocalExtensionCatalogSnapshot() ExtensionCatalogSnapshot {
-	return f.extSnap
-}
-func (f *fakeHost) RunLocalExtensionAction(_, _ string, _ time.Duration, _ string, _ any) {}
-func (f *fakeHost) RunLocalExtensionDoctor(_ string)                                      {}
-func (f *fakeHost) ApplyLocalExtensionSnapshot(_ []kongrpc.ExtensionStatusInfo, _ []kongrpc.OfficialCatalogEntry) {
-}
-func (f *fakeHost) SetLocalExtensionDoctorResult(_ string, _ bool, _ []kongrpc.PluginDoctorCheck) {}
-func (f *fakeHost) ReloadExtensionPreviews(_, _ string)                                           {}
-func (f *fakeHost) InvalidateAgentSkillsForServer(_ string)                                       {}
-func (f *fakeHost) RenderCreationSettings(_ *ui.Context, _ kit.Palette, _ ui.Color)               {}
-func (f *fakeHost) RenderCreationWorkshopSubpage(_ *ui.Context, _ kit.Palette, _ ui.Color)        {}
+func (f *fakeHost) RenderCreationSettings(_ *ui.Context, _ kit.Palette, _ ui.Color)        {}
+func (f *fakeHost) RenderCreationWorkshopSubpage(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
 func (f *fakeHost) RenderSystemDebugAdvancedSection(_ *ui.Context, _ kit.Palette, _ ui.Color) {
 }
 func (f *fakeHost) RenderPendingCrashBanner(_ *ui.Context, _ kit.Palette)         {}
@@ -461,20 +443,8 @@ func (f *fakeHost) KongCLIStatusForServer(serverID string) KongCLIStatusSnapshot
 	}
 	return KongCLIStatusSnapshot{}
 }
-func (f *fakeHost) RefreshKongCLIStatusAsync(_ string, _ bool)     {}
-func (f *fakeHost) RunKongCLIRPC(_, _ string)                      {}
-func (f *fakeHost) ConfigureTargetExtensionSetting(_, _, _ string) {}
-func (f *fakeHost) ConfigureTargetArtideckLAN(enabled bool, network string) {
-	f.artideckLANEdits = append(f.artideckLANEdits, kongrpc.ArtideckLANConfig{Enabled: enabled, Network: network})
-}
-func (f *fakeHost) CopyTargetArtideckLANLink() { f.artideckLANCopies++ }
-func (f *fakeHost) IssueTargetArtideckLANLink(onDone func(string, error)) {
-	f.artideckLANCopies++
-	if onDone != nil {
-		onDone("http://192.168.1.20:3456/?kong_artideck_access=testtoken", nil)
-	}
-}
-func (f *fakeHost) ArtideckLANActionPending(_ string) bool { return f.artideckLANPending }
+func (f *fakeHost) RefreshKongCLIStatusAsync(_ string, _ bool) {}
+func (f *fakeHost) RunKongCLIRPC(_, _ string)                  {}
 func (f *fakeHost) NotificationPermission() (string, string, error) {
 	return f.notifPerm, f.notifProblem, f.notifErr
 }

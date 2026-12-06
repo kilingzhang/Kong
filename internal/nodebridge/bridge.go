@@ -98,13 +98,11 @@ type mediaProxyInstance struct {
 }
 
 // Bridge unifies all client-side on-demand loopback HTTP/WebSocket bridges
-// (target-node localhost:<port> web apps, /ext/* plugin views like Artideck,
-// remote device hub streams, and AVPlayer media Range downloads) over a single
-// ingress Gateway connection with strict Web Origin isolation and zero open
-// ports when idle.
+// (target-node localhost:<port> web apps, remote device hub streams, and
+// AVPlayer media Range downloads) over a single ingress Gateway connection with
+// strict Web Origin isolation and zero open ports when idle.
 type Bridge struct {
 	mu            sync.Mutex
-	extInstances  map[[3]string]*extLoopbackInstance // server, plugin, project
 	ports         map[loopbackKey]*loopbackPortProxy
 	devices       map[string]*deviceLoopbackProxy // normalized nodeID -> listener
 	deviceHTML    string
@@ -151,8 +149,13 @@ func ParseLocalhostURL(raw string) (port int, subpath string, ok bool) {
 	return port, sub, true
 }
 
+// SetLocale makes bridged web apps see Kong's display language.
 func (b *Bridge) SetLocale(appLocale string) {
-	_, header, _ := BrowserLocale(appLocale)
+	header := "en-US,en;q=0.9"
+	norm := strings.ToLower(strings.TrimSpace(appLocale))
+	if norm == "zh" || strings.HasPrefix(norm, "zh-") || strings.HasPrefix(norm, "zh_") {
+		header = "zh-CN,zh;q=0.9,en;q=0.8"
+	}
 	b.acceptLang.Store(&header)
 }
 
@@ -376,7 +379,7 @@ func (b *Bridge) newLoopbackHandler(inst *loopbackPortProxy, gateway GatewayProv
 				req.URL.Path = upPath
 				req.URL.RawPath = ""
 				req.URL.RawQuery = r.URL.RawQuery
-				cli.PrepareExtensionHTTPRequest(req)
+				cli.PrepareNodeHTTPRequest(req)
 				req.Header.Set("X-Kong-Loopback-Ticket", ticket)
 				if al := b.acceptLang.Load(); al != nil && *al != "" {
 					req.Header.Set("Accept-Language", *al)
@@ -500,7 +503,7 @@ func (b *Bridge) newDeviceHandler(inst *deviceLoopbackProxy, gateway GatewayProv
 					req.URL.Path = upPath
 					req.URL.RawPath = ""
 					req.URL.RawQuery = q.Encode()
-					cli.PrepareExtensionHTTPRequest(req)
+					cli.PrepareNodeHTTPRequest(req)
 					req.Header.Set("X-Kong-Device-Ticket", ticket)
 				},
 				ModifyResponse: func(resp *http.Response) error {
@@ -534,16 +537,15 @@ func (inst *deviceLoopbackProxy) invalidateTicket(bad string) {
 }
 
 type nodeWSProxyRequest struct {
-	Client         *kongrpc.Client
-	DialTimeout    time.Duration
-	DialErrMsg     string
-	UpstreamHost   string
-	UpstreamPath   string
-	RawQuery       string
-	TicketHeader   string
-	Ticket         string
-	AcceptLanguage string
-	OnHandshake    func(statusCode int)
+	Client       *kongrpc.Client
+	DialTimeout  time.Duration
+	DialErrMsg   string
+	UpstreamHost string
+	UpstreamPath string
+	RawQuery     string
+	TicketHeader string
+	Ticket       string
+	OnHandshake  func(statusCode int)
 }
 
 func proxyNodeWebSocket(w http.ResponseWriter, r *http.Request, req nodeWSProxyRequest) {
@@ -557,12 +559,9 @@ func proxyNodeWebSocket(w http.ResponseWriter, r *http.Request, req nodeWSProxyR
 		RelayHandshake:      true,
 		OnHandshakeResponse: req.OnHandshake,
 		PrepareHeaders: func(hdr http.Header) {
-			req.Client.PrepareExtensionHTTPRequest(&http.Request{Header: hdr})
+			req.Client.PrepareNodeHTTPRequest(&http.Request{Header: hdr})
 			if req.TicketHeader != "" && req.Ticket != "" {
 				hdr.Set(req.TicketHeader, req.Ticket)
-			}
-			if req.AcceptLanguage != "" {
-				hdr.Set("Accept-Language", req.AcceptLanguage)
 			}
 		},
 	})
@@ -628,7 +627,7 @@ func (b *Bridge) MediaStreamURL(gateway GatewayProvider, nodeID, remotePath stri
 					req.Host = "localhost"
 					req.URL.Path = upPath
 					req.URL.RawQuery = q.Encode()
-					cli.PrepareExtensionHTTPRequest(req)
+					cli.PrepareNodeHTTPRequest(req)
 				},
 			}
 			rp.ServeHTTP(w, r)
@@ -661,10 +660,10 @@ func (b *Bridge) LoopbackPortCount() int {
 }
 
 // ActiveListenerCount returns the total count of open ephemeral loopback listeners
-// across ports, device viewers, extensions, and media proxy (0 when idle).
+// across ports, device viewers, and media proxy (0 when idle).
 func (b *Bridge) ActiveListenerCount() int {
 	b.mu.Lock()
-	n := len(b.ports) + len(b.devices) + len(b.extInstances)
+	n := len(b.ports) + len(b.devices)
 	if b.media != nil {
 		n++
 	}
@@ -706,12 +705,10 @@ func (b *Bridge) CloseDeviceNode(nodeID string) {
 	}
 }
 
-// CloseAll tears down every active loopback listener (ports, devices, extensions,
-// and media), ensuring zero open client ports when previews are closed.
+// CloseAll tears down every active loopback listener (ports, devices, and media),
+// ensuring zero open client ports when previews are closed.
 func (b *Bridge) CloseAll() {
 	b.mu.Lock()
-	extInsts := b.extInstances
-	b.extInstances = nil
 	ports := b.ports
 	b.ports = nil
 	devices := b.devices
@@ -719,10 +716,6 @@ func (b *Bridge) CloseAll() {
 	media := b.media
 	b.media = nil
 	b.mu.Unlock()
-
-	for _, inst := range extInsts {
-		inst.close()
-	}
 
 	for _, inst := range ports {
 		if inst.srv != nil {

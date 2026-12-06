@@ -367,10 +367,6 @@ func agentTraceItemHasBody(it *AgentRenderItem) bool {
 		return strings.TrimSpace(it.Text) != ""
 	case "scheduler_event":
 		return !toolcards.IsSuppressedGoalTimelineEvent(ToToolCardItem(it))
-	case agentproto.TurnItemKindExtensionArtifact:
-		return it.ArtifactCard != nil
-	case agentproto.TurnItemKindExtensionEvent:
-		return it.ExtensionEvent != nil
 	case agentproto.TurnItemKindSessionProposal:
 		return it.SessionProposal != nil
 	case agentproto.TurnItemKindAnsweredInput:

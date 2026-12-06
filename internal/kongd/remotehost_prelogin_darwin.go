@@ -16,6 +16,10 @@ import (
 
 const preLoginLaunchAgentPath = "/Library/LaunchAgents/app.kong.server.prelogin.plist"
 
+func shellQuoteSingle(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 func isPreLoginAgentInstalled() bool {
 	info, err := os.Stat(preLoginLaunchAgentPath)
 	return err == nil && !info.IsDir()

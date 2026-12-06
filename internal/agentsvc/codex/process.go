@@ -36,8 +36,6 @@ type driverProcState struct {
 	loadedThreads       map[string]bool
 	pendingLocalReverts map[string]time.Time
 	devInstrBySession   map[string]devInstrAttachment
-	extraSkillRoots     []string
-	extraSkillRootsSet  bool
 }
 
 func (d *Driver) currentProc() (*appserver.Process, string, bool) {
@@ -217,8 +215,6 @@ func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, string,
 	d.procState.loadedThreads = make(map[string]bool)
 	d.procState.pendingLocalReverts = make(map[string]time.Time)
 	d.procState.devInstrBySession = make(map[string]devInstrAttachment)
-	d.procState.extraSkillRoots = nil
-	d.procState.extraSkillRootsSet = false
 	finalPath := d.procState.binPath
 	d.mu.Unlock()
 
@@ -233,7 +229,6 @@ func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, string,
 		}
 		d.svc.ClearCachedCodexModels()
 		d.svc.ResetThreadToolConfigs()
-		d.svc.SyncCodexExtensionSkillRoots(ctx, "")
 	}
 	if watch {
 		go d.watchProcess(proc)
@@ -297,8 +292,6 @@ func (d *Driver) ensureCustomProviderProcess(ctx context.Context) (*appserver.Pr
 	d.procState.loadedThreads = make(map[string]bool)
 	d.procState.pendingLocalReverts = make(map[string]time.Time)
 	d.procState.devInstrBySession = make(map[string]devInstrAttachment)
-	d.procState.extraSkillRoots = nil
-	d.procState.extraSkillRootsSet = false
 	finalPath := d.procState.binPath
 	d.mu.Unlock()
 
@@ -405,8 +398,6 @@ func (d *Driver) watchProcess(proc *appserver.Process) {
 		d.procState.loadedThreads = make(map[string]bool)
 		d.procState.pendingLocalReverts = make(map[string]time.Time)
 		d.procState.devInstrBySession = make(map[string]devInstrAttachment)
-		d.procState.extraSkillRoots = nil
-		d.procState.extraSkillRootsSet = false
 		if st := d.attachedClients[proc.Client]; st != nil {
 			unsubs = append(unsubs, st.unsubs...)
 			delete(d.attachedClients, proc.Client)
@@ -492,8 +483,6 @@ func (d *Driver) RecycleIdleProcess(onlyIfInside string) (recycled bool, deferre
 	d.procState.loadedThreads = make(map[string]bool)
 	d.procState.pendingLocalReverts = make(map[string]time.Time)
 	d.procState.devInstrBySession = make(map[string]devInstrAttachment)
-	d.procState.extraSkillRoots = nil
-	d.procState.extraSkillRootsSet = false
 	d.mu.Unlock()
 
 	for _, unsub := range unsubs {

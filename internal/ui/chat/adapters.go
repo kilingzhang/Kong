@@ -24,9 +24,6 @@ func IsInternalSchedulerHandoffPrompt(text string) bool {
 	if trimmed == "" {
 		return false
 	}
-	if _, ok := kit.ParseExtensionEventMessage(trimmed); ok {
-		return false
-	}
 	return ResourceDiagnosticPromptIncident(trimmed) != "" || kit.IsSchedulerHandoffPromptPrefix(trimmed)
 }
 

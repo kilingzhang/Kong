@@ -752,9 +752,9 @@ func TestPeerHubICloudAuthRefreshRaceAndManualRetry(t *testing.T) {
 	if _, err := peerCli.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{}, &peerBoot); err != nil {
 		t.Fatalf("mesh_peer server.bootstrap: %v", err)
 	}
-	if len(peerBoot.MeshNodes) != 0 || len(peerBoot.Hosts) != 0 || len(peerBoot.Plugins) != 0 {
-		t.Fatalf("expected mesh_peer bootstrap to omit transitive MeshNodes/Hosts/Plugins, got nodes=%d hosts=%d plugins=%d",
-			len(peerBoot.MeshNodes), len(peerBoot.Hosts), len(peerBoot.Plugins))
+	if len(peerBoot.MeshNodes) != 0 || len(peerBoot.Hosts) != 0 {
+		t.Fatalf("expected mesh_peer bootstrap to omit transitive MeshNodes/Hosts, got nodes=%d hosts=%d",
+			len(peerBoot.MeshNodes), len(peerBoot.Hosts))
 	}
 	if peerBoot.ServerStatus.HostID != srvB.hostID || peerBoot.NodeConfig == nil {
 		t.Fatalf("expected mesh_peer bootstrap to preserve ServerStatus and NodeConfig, got hostID=%q nodeCfg=%v",

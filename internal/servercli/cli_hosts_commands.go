@@ -423,10 +423,6 @@ func hostsCheckCommand(target cliTarget, args []string) int {
 	return 0
 }
 
-func dispatchPluginGroup(target cliTarget, args []string) int {
-	return dispatchPluginSubcommands(target, args)
-}
-
 func dispatchAPIGroup(target cliTarget, args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "Usage: Kong api <list|call|llms> [args]")

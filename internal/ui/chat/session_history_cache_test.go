@@ -118,8 +118,6 @@ func TestDetachedSessionHistoryBudgetKeepsRecentAndPreservesSessionState(t *test
 	old.TurnCache = agentchat.SessionTurnCache{TurnMetaFirst: item, TurnFirstUserPtr: map[string]*AgentRenderItem{"t": item},
 		CachedTraceGroups:  map[string][]AgentTimelineGroup{"t": {{Items: old.Items}}},
 		CachedDisplayTurns: [][]AgentTurnSegment{{{AnswerItem: item}}}}
-	old.ArtideckReviewItems = map[string]*AgentRenderItem{"t": item}
-	old.LatestArtideckReview = item
 	old.TurnDiff = "settled diff"
 	old.LastSeq = 99
 	old.Hydration.NeedsHydrate = true
@@ -133,7 +131,7 @@ func TestDetachedSessionHistoryBudgetKeepsRecentAndPreservesSessionState(t *test
 		t.Fatal("small and more recent views fit together and should remain warm")
 	}
 	if len(old.Items) != 0 || old.LookupRenderItem(item.TurnID, item.ID) != nil || old.TurnCache.TurnMetaFirst != nil ||
-		old.TurnCache.CachedTraceGroups != nil || old.TurnCache.CachedDisplayTurns != nil || old.LatestArtideckReview != nil ||
+		old.TurnCache.CachedTraceGroups != nil || old.TurnCache.CachedDisplayTurns != nil ||
 		old.TurnDiff != "" || old.LastSeq != 0 || old.Hydration.Hydrated || !old.needsHistoryHydrate() {
 		t.Fatalf("the oldest view should release all heavyweight timeline references and require hydration")
 	}

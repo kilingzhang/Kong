@@ -41,27 +41,24 @@ func TestMaskAnsweredUserInputRedactsSecret(t *testing.T) {
 	}
 }
 
-func TestScanArtideckSkillAlias(t *testing.T) {
-	const route = "artideck:route"
+func TestScanSkillNamespaceAlias(t *testing.T) {
 	skills := []agentproto.SkillMeta{
-		{Name: "artideck:artifacts", Enabled: true},
-		{Name: "artideck:using-adeck", Enabled: true},
-		{Name: "artideck:executing-specs", Enabled: true},
+		{Name: "slides:outline", Enabled: true},
+		{Name: "slides:using-slides", Enabled: true},
 	}
-	if tokens := ScanSkillTokens("$artideck", skills); len(tokens) != 0 {
-		t.Fatalf("$artideck resolved without a route skill: %+v", tokens)
+	if tokens := ScanSkillTokens("$slides", skills); len(tokens) != 1 || tokens[0].Name != "slides:using-slides" {
+		t.Fatalf("$slides resolved to %+v, want slides:using-slides", tokens)
 	}
-	skills = append(skills, agentproto.SkillMeta{Name: route, Enabled: true})
-	if tokens := ScanSkillTokens("$artideck", skills); len(tokens) != 1 || tokens[0].Name != route {
-		t.Fatalf("$artideck resolved to %+v, want %s", tokens, route)
+	if tokens := ScanSkillTokens("$outline", skills); len(tokens) != 1 || tokens[0].Name != "slides:outline" {
+		t.Fatalf("$outline resolved to %+v, want slides:outline", tokens)
 	}
 }
 
 func TestScanSkillTokensAndSummarizeTurnError(t *testing.T) {
-	tokens := ScanSkillTokens("run $artideck:plan please", []agentproto.SkillMeta{
-		{Name: "artideck:plan", Enabled: true, Description: "Plan steps"},
+	tokens := ScanSkillTokens("run $slides:plan please", []agentproto.SkillMeta{
+		{Name: "slides:plan", Enabled: true, Description: "Plan steps"},
 	})
-	if len(tokens) != 1 || tokens[0].Name != "artideck:plan" || tokens[0].Desc != "Plan steps" {
+	if len(tokens) != 1 || tokens[0].Name != "slides:plan" || tokens[0].Desc != "Plan steps" {
 		t.Fatalf("unexpected skill tokens: %+v", tokens)
 	}
 	tx := locales.In("en")

@@ -504,10 +504,6 @@ func (s *Controller) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.
 				s.h.OpenFeedbackDialog(hasPendingCrash)
 			})
 
-			if desktop && !phoneRoot {
-				s.h.RenderSidebarExtensionActions(c, t, p, buttonSize, btnRadius, actionGap, disableMotion)
-			}
-
 			if connInd := s.h.ConnectionsMonitorIndicator(); connInd.Visible {
 				connBtn := ui.ButtonBase(c.Key("sidebar-connections-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().
 					Label(tx.SidebarOpenConnections()).Tooltip(tx.SidebarOpenConnections())

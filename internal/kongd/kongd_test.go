@@ -247,7 +247,7 @@ func TestGoMethodRegistry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	c, boot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
+	c, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "go-method-tester",
 		AutoStart:   false,
@@ -256,16 +256,6 @@ func TestGoMethodRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close(ctx)
-
-	foundGo := false
-	for _, pl := range boot.Plugins {
-		if pl.Name == "go.host" && pl.Runtime == "go" {
-			foundGo = true
-		}
-	}
-	if !foundGo {
-		t.Fatalf("expected go.host plugin, got %+v", boot.Plugins)
-	}
 
 	var echoOut struct {
 		Runtime string `json:"runtime"`

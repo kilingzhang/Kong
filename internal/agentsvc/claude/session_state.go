@@ -11,16 +11,15 @@ import (
 )
 
 type claudeProcLifecycle struct {
-	idleExited                bool
-	idleTimer                 *time.Timer
-	idlePinStartedAt          time.Time
-	procEnv                   []string
-	startedBinaryRealPath     string
-	startedWithModel          string
-	startedPinnedAlias        string
-	startedContextWindow      string
-	startedPluginDirs         []string
-	recycleForExtensionChange bool
+	idleExited            bool
+	idleTimer             *time.Timer
+	idlePinStartedAt      time.Time
+	procEnv               []string
+	startedBinaryRealPath string
+	startedWithModel      string
+	startedPinnedAlias    string
+	startedContextWindow  string
+	startedPluginDirs     []string
 }
 
 type claudeMCPSessionState struct {

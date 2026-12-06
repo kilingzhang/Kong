@@ -133,7 +133,7 @@ func (a *Controller) ApplyAgentSchedulerEvent(sv *SessionView, ev agentproto.Ses
 	sv.ContentSeq++
 }
 
-func (a *Controller) applyAgentExtensionTimelineEvent(sv *SessionView, ev agentproto.SessionEvent) {
+func applySessionProposalEvent(sv *SessionView, ev agentproto.SessionEvent) {
 	if sv == nil || ev.Item == nil {
 		return
 	}
@@ -149,8 +149,6 @@ func (a *Controller) applyAgentExtensionTimelineEvent(sv *SessionView, ev agentp
 	if existing := sv.LookupRenderItem(turnID, itemID); existing != nil {
 		existing.Text = it.Text
 		existing.Status = it.Status
-		existing.ArtifactCard = it.ArtifactCard.Clone()
-		existing.ExtensionEvent = it.ExtensionEvent.Clone()
 		existing.SessionProposal = it.SessionProposal.Clone()
 		existing.Completed = true
 		sv.UpdatePendingBackgroundCommand(existing)
@@ -167,30 +165,11 @@ func (a *Controller) applyAgentExtensionTimelineEvent(sv *SessionView, ev agentp
 		StartedAtMs:     it.StartedAtMs,
 		CompletedAtMs:   it.CompletedAtMs,
 		Completed:       true,
-		ArtifactCard:    it.ArtifactCard.Clone(),
-		ExtensionEvent:  it.ExtensionEvent.Clone(),
 		SessionProposal: it.SessionProposal.Clone(),
 	}
 	sv.Items = append(sv.Items, ri)
 	sv.IndexRenderItem(ri)
 	sv.ContentSeq++
-
-	card := it.ArtifactCard
-	if it.Kind != agentproto.TurnItemKindExtensionArtifact || card == nil || a.Host.WindowMinimized() || a.Host.IsBackgrounded() {
-		return
-	}
-	blk := a.findChatBlockForSession(ev.SessionID)
-	if blk == nil || !a.Host.InlineArtideckBlockVisible(blk.ID) {
-		return
-	}
-	serverID := a.Host.BlockWorkspaceServerID(blk)
-	installed := a.Host.InstalledExtensions()
-	if serverID != gateway.LocalServerID {
-		if a.Host.HasRemoteDeviceSettings(serverID) {
-			installed = a.Host.RemoteInstalledExtensions(serverID)
-		}
-	}
-	a.Host.AutoOpenIncomingArtifact(blk.ID, serverID, *card, installed)
 }
 
 func (a *Controller) findChatBlockForSession(sessionID string) *kit.UIBlock {

@@ -296,21 +296,10 @@ func (s *Service) evaluateSchedulerApproval(ctx context.Context, sess agentproto
 }
 
 func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, req ApprovalRequest) (agentproto.RequestDecision, error) {
-	sess, proj, ok := s.store.FindSession(sessionID)
+	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return agentproto.RequestDecision{Action: "decline"}, nil
 	}
-	if extBridge := s.ExtensionBridge(); extBridge != nil && extBridge.HasActiveExtensions() {
-		extBridge.NotifyApprovalRequest(ExtensionApprovalInput{
-			SessionID:   sessionID,
-			ProjectID:   proj.ID,
-			ProjectRoot: proj.RootPath,
-			Cwd:         req.Cwd,
-			Engine:      sess.EffectiveEngine(),
-			Request:     req,
-		})
-	}
-
 	isUserInput := req.IsUserInput || req.Kind == agentproto.PendingRequestUserInput || strings.EqualFold(strings.TrimSpace(req.ToolName), "AskUserQuestion")
 	if !isUserInput {
 		dec, err := s.evaluateSchedulerApproval(ctx, sess, req)
@@ -533,19 +522,9 @@ func (s *Service) observeStep(ctx context.Context, sessionID string, step StepEv
 		s.sched.schedMu.Unlock()
 	}
 
-	sess, proj, ok := s.store.FindSession(sid)
+	sess, _, ok := s.store.FindSession(sid)
 	if !ok {
 		return
-	}
-	if extBridge := s.ExtensionBridge(); extBridge != nil && extBridge.HasActiveExtensions() {
-		extBridge.NotifyStepObserved(ExtensionStepInput{
-			SessionID:   sid,
-			ProjectID:   proj.ID,
-			ProjectRoot: proj.RootPath,
-			Cwd:         step.Cwd,
-			Engine:      sess.EffectiveEngine(),
-			Step:        step,
-		})
 	}
 	if allSchedulersNil(&sess) {
 		return

@@ -198,7 +198,7 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 // client can hide desktop sharing instead of failing at the first call.
 func (s *Server) welcomeFeatures() []string {
 	features := []string{
-		"extension_bundles", "reverse_rpc",
+		"reverse_rpc",
 		"permessage_deflate", "data_tickets", "hosts_overlay", "workspace_fs",
 		kongproto.FeatureChunkedMessages, kongproto.FeatureAgentIndexDelta, kongproto.FeatureOmitMutationIndex, kongproto.FeatureMeshRouting,
 	}

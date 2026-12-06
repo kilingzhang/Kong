@@ -201,7 +201,7 @@ func TestBinaryUploadResumableAcrossInterrupt(t *testing.T) {
 	// Part 1: upload first 37,000 bytes with final=0 (simulating interrupted transfer).
 	hc, baseURL := cli.HTTPClient(10 * time.Second)
 	req1, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/fs/upload?filename=archive.bin&upload_id="+uploadID+"&offset=0&final=0", bytes.NewReader(fullData[:split]))
-	cli.PrepareExtensionHTTPRequest(req1)
+	cli.PrepareNodeHTTPRequest(req1)
 	resp1, err := hc.Do(req1)
 	if err != nil || resp1.StatusCode != http.StatusOK {
 		t.Fatalf("part 1 upload failed: resp=%v err=%v", resp1, err)

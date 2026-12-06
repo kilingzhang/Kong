@@ -340,7 +340,6 @@ func (s *Service) drainPendingSystemEvents(sessionID string, sess agentproto.Ses
 	}
 	for _, rec := range batch {
 		s.onQueuedSessionWakeDispatched(rec.Event.ID)
-		s.onQueuedExtensionWakeDispatched(rec.Event.ID)
 	}
 	if turnID == "" && s.hasQueuedTurns(sessionID) {
 		return true, nil

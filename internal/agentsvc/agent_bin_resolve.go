@@ -53,6 +53,12 @@ func (s *Service) BuildBaseEnvironment(ctx context.Context) (env []string, merge
 	return s.buildBaseEnvironment(ctx)
 }
 
+// MergedRuntimePath returns Kong's merged shell PATH string for probing runtimes.
+func (s *Service) MergedRuntimePath(ctx context.Context) string {
+	_, merged := s.buildBaseEnvironment(ctx)
+	return merged
+}
+
 func (s *Service) buildBaseEnvironment(ctx context.Context) (env []string, mergedPath string) {
 	if s.envProbes.purePATHOnly {
 		mergedPath = s.withManagedBinPath(os.Getenv("PATH"))
@@ -96,11 +102,6 @@ func (s *Service) withServerEnv(env []string) []string {
 	}
 	if s.serverEndpoint != "" {
 		env = replaceOrSetEnv(env, "KONG_SERVER", s.serverEndpoint)
-	}
-	for k, v := range s.extensionAgentEnv() {
-		if k != "" && v != "" {
-			env = replaceOrSetEnv(env, k, v)
-		}
 	}
 	return env
 }

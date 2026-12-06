@@ -40,7 +40,7 @@ func (s *stubGateway) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error
 	return kongrpc.BootstrapOutput{}, nil
 }
 func (s *stubGateway) DialRaw(context.Context) (net.Conn, error) { return nil, nil }
-func (s *stubGateway) PrepareExtensionHTTPRequest(*http.Request) {}
+func (s *stubGateway) PrepareNodeHTTPRequest(*http.Request)      {}
 func (s *stubGateway) RawClient() *kongrpc.Client                { return nil }
 func (s *stubGateway) HostID() string                            { return s.hostID }
 func (s *stubGateway) Endpoint() string                          { return "stub://" }

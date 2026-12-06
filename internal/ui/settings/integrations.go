@@ -121,12 +121,7 @@ func (s *Controller) toolsSettings(c *ui.Context, p kit.Palette, card ui.Color) 
 	s.host.EnsureTranslationSettingsDrafts(target)
 
 	switch s.Nav.Subpage {
-	case "plugin_artideck":
-		if hasRemoteOrDesktop {
-			s.artideckPluginSubpage(c, p, card)
-			return
-		}
-	case "plugin_translation":
+	case "translation":
 		kit.SettingsCard(c, card, func() {
 			s.host.RenderTranslationSettingsMainCard(c, p, card)
 		})
@@ -149,14 +144,12 @@ func (s *Controller) toolsSettings(c *ui.Context, p kit.Palette, card ui.Color) 
 		return
 	}
 
-	kit.SettingsHeading(c, p, tx.ExtPluginsHeading(), true)
+	kit.SettingsHeading(c, p, tx.ToolsFeaturesHeading(), true)
 	kit.SettingsCard(c, card, func() {
+		s.host.RenderTranslationSummaryRow(c, p)
 		if hasRemoteOrDesktop {
-			s.extensionBundlesSummaryRows(c, p)
 			kit.SettingsRule(c, p)
 			s.host.RenderMobileDevicesSummaryRow(c, p)
-		} else {
-			s.host.RenderTranslationSummaryRow(c, p)
 		}
 	})
 

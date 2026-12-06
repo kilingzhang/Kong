@@ -138,12 +138,8 @@ func (h *fakeWorkspaceHost) UseGlassMaterial() bool                            {
 func (h *fakeWorkspaceHost) CreationModeEnabled() bool                         { return false }
 func (h *fakeWorkspaceHost) BlurChatInputs(*ui.Context) bool                   { return false }
 func (h *fakeWorkspaceHost) TerminalBlurAllViews(*ui.Context) bool             { return false }
-func (h *fakeWorkspaceHost) ExtMatchesSidebarAction(any, string, string) bool { return false }
 func (h *fakeWorkspaceHost) ThreadDetailsOpenWorkspacePopover(_ *ui.Context, blockID, _ string) {
 	h.threadDetailsCalls = append(h.threadDetailsCalls, blockID)
-}
-func (h *fakeWorkspaceHost) ExtEnabledSidebarActions(string) []RightPanelExtensionAction {
-	return nil
 }
 
 func TestToggleWorkspaceTerminalSplitOpensAndClosesOwnedTerminal(t *testing.T) {

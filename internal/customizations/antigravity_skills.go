@@ -266,8 +266,8 @@ func scanAntigravityPluginsDir(pluginsDir, scope string) []SkillEntry {
 
 // ScanAntigravitySkillsWithProfile resolves skills visible to an Antigravity session, including
 // instance-profile `$GEMINI_HOME/config/skills.json` (#46439), plugin manifest skill paths (#43588),
-// symlink-loop protection (#46375), universal `.agents/skills`, and active Kong extensions.
-func ScanAntigravitySkillsWithProfile(profileDir, projectRoot, homeDir string, purePATHOnly bool, extSources []ExtensionSkillSource) []SkillEntry {
+// symlink-loop protection (#46375), and universal `.agents/skills`.
+func ScanAntigravitySkillsWithProfile(profileDir, projectRoot, homeDir string, purePATHOnly bool) []SkillEntry {
 	cleanProfile := strings.TrimSpace(profileDir)
 	cleanHome := strings.TrimSpace(homeDir)
 	cleanProj := strings.TrimSpace(projectRoot)
@@ -313,7 +313,6 @@ func ScanAntigravitySkillsWithProfile(profileDir, projectRoot, homeDir string, p
 	if cleanHome != "" && !purePATHOnly {
 		addSkills(scanAntigravityPluginsDir(filepath.Join(cleanHome, ".gemini", "config", "plugins"), "user"))
 	}
-	addSkills(FilterExtensionSkills(extSources))
 
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

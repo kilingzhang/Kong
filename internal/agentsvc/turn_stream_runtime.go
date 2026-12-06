@@ -116,8 +116,6 @@ func cloneTurnItem(it agentproto.TurnItem) agentproto.TurnItem {
 	if it.SchedulerEvent != nil {
 		cp.SchedulerEvent = agentproto.CloneSchedulerEventMeta(it.SchedulerEvent)
 	}
-	cp.ArtifactCard = it.ArtifactCard.Clone()
-	cp.ExtensionEvent = it.ExtensionEvent.Clone()
 	if it.AnsweredInput != nil {
 		recCopy := cloneAnsweredInputRecord(*it.AnsweredInput)
 		cp.AnsweredInput = &recCopy

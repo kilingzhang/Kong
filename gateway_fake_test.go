@@ -326,8 +326,8 @@ func (f *FakeGateway) DialRaw(context.Context) (net.Conn, error) {
 	return nil, errors.New("fake gateway does not support raw TCP dialing")
 }
 
-func (f *FakeGateway) PrepareExtensionHTTPRequest(*http.Request) {}
-func (f *FakeGateway) IsInlineTestDouble() bool                  { return true }
+func (f *FakeGateway) PrepareNodeHTTPRequest(*http.Request) {}
+func (f *FakeGateway) IsInlineTestDouble() bool             { return true }
 func (f *FakeGateway) RawClient() *kongrpc.Client {
 	f.mu.Lock()
 	defer f.mu.Unlock()

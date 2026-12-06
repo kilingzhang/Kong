@@ -27,7 +27,7 @@ func (sv *SessionCore) EstimateDetachedHistoryBytes() int64 {
 		n += renderHistoryItemBytes(item)
 	}
 	n += historyMapSlotBytes * (len(sv.ItemByID) + len(sv.ItemByTurnAndID) + len(sv.TurnStatus) +
-		len(sv.TurnServerItemCount) + len(sv.OlderPull.TurnOmitted) + len(sv.ArtideckReviewItems) +
+		len(sv.TurnServerItemCount) + len(sv.OlderPull.TurnOmitted) +
 		len(sv.Disclosures.ToolCompactHeights) + len(sv.Disclosures.UserMsgMeasured) + len(sv.Disclosures.UserMsgOverflow) +
 		len(sv.Disclosures.TurnStartedAtMs) + len(sv.Disclosures.TurnCompletedAtMs) + len(sv.Disclosures.TurnDurationMs))
 	for _, offsets := range sv.Disclosures.ToolSectionOffsets {
@@ -94,12 +94,6 @@ func nestedHistoryItemBytes(it *RenderItem) int {
 			n += historyStringBytes(entry.Path, entry.Note)
 		}
 	}
-	if card := it.ArtifactCard; card != nil {
-		n += int(unsafe.Sizeof(*card)) + historyStringBytes(card.Title, card.Summary, card.PreviewRoute, card.ArtifactPath)
-	}
-	if event := it.ExtensionEvent; event != nil {
-		n += int(unsafe.Sizeof(*event)) + historyStringBytes(event.Title, event.Body, event.DisplaySummary)
-	}
 	if it.SchedulerEvent != nil {
 		n += int(unsafe.Sizeof(*it.SchedulerEvent)) // Title and Detail are also in Text and Output.
 	}
@@ -113,14 +107,6 @@ func nestedHistoryItemBytes(it *RenderItem) int {
 		}
 		for _, answers := range rec.Answers {
 			n += historyMapSlotBytes + cap(answers)*stringHeader + historyStringBytes(answers...)
-		}
-	}
-	if links := it.ReviewLinks; links != nil {
-		n += int(unsafe.Sizeof(*links)) + cap(links.Cards)*int(unsafe.Sizeof((*RenderItem)(nil)))
-		for _, card := range links.Cards {
-			if card != nil {
-				n += renderHistoryItemBytes(card)
-			}
 		}
 	}
 	return n

@@ -665,8 +665,6 @@ func turnItemFromRenderItem(ri *agentchat.RenderItem) agentproto.TurnItem {
 		DetailTruncated:     ri.DetailMeta.DetailTruncated,
 		HasDetail:           ri.DetailMeta.HasDetail,
 		SchedulerEvent:      agentchat.CloneSchedulerEventMeta(ri.SchedulerEvent),
-		ArtifactCard:        ri.ArtifactCard.Clone(),
-		ExtensionEvent:      ri.ExtensionEvent.Clone(),
 		AnsweredInput:       agentchat.CloneAnsweredInputRecord(ri.AnsweredInput),
 		ExtensionOverlays:   agentproto.CloneOverlayMap(ri.ExtensionOverlays),
 	}

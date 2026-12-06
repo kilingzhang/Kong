@@ -393,13 +393,12 @@ func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools
 		var staleProc *claudeSDK.Session
 		s.mu.Lock()
 		if s.proc != nil && s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 &&
-			(s.procState.recycleForExtensionChange || !slices.Equal(s.procState.startedPluginDirs, wantPluginDirs)) {
+			!slices.Equal(s.procState.startedPluginDirs, wantPluginDirs) {
 			s.stopIdleTimerLocked()
 			staleProc = s.proc
 			s.proc = nil
 			s.procState.idleExited = true
 			s.procState.idlePinStartedAt = time.Time{}
-			s.procState.recycleForExtensionChange = false
 		}
 		s.mu.Unlock()
 		if staleProc != nil {
@@ -661,8 +660,6 @@ func (s *Session) resolveSkillTargets(ctx context.Context) map[string]protocol.S
 		return nil
 	}
 	out := make(map[string]protocol.SkillTarget, len(skills)*2)
-	byExt := make(map[string][]agentproto.SkillMeta)
-	var extOrder []string
 	for _, sk := range skills {
 		if !sk.Enabled {
 			continue
@@ -673,20 +670,8 @@ func (s *Session) resolveSkillTargets(ctx context.Context) map[string]protocol.S
 		}
 		scope := strings.TrimSpace(sk.Scope)
 		cmdName := ""
-		extID := ""
-		if strings.HasPrefix(strings.ToLower(scope), "extension:") {
-			extID = strings.ToLower(strings.TrimSpace(scope[len("extension:"):]))
-			base := name
-			if extID != "" && strings.HasPrefix(strings.ToLower(base), extID+":") {
-				base = strings.TrimSpace(base[len(extID)+1:])
-			}
-			if extID != "" && base != "" {
-				cmdName = extID + ":" + base
-			}
-		} else if scope == "repo-agents" || scope == "user-agents" {
-			if !strings.Contains(name, ":") {
-				cmdName = "agents-skills:" + name
-			}
+		if (scope == "repo-agents" || scope == "user-agents") && !strings.Contains(name, ":") {
+			cmdName = "agents-skills:" + name
 		}
 		target := protocol.SkillTarget{
 			Path:               strings.TrimSpace(sk.Path),
@@ -698,36 +683,6 @@ func (s *Session) resolveSkillTargets(ctx context.Context) map[string]protocol.S
 			if _, exists := out[cmdName]; !exists {
 				out[cmdName] = target
 			}
-		}
-		if extID != "" {
-			if _, seen := byExt[extID]; !seen {
-				extOrder = append(extOrder, extID)
-			}
-			byExt[extID] = append(byExt[extID], sk)
-		}
-	}
-	for _, extID := range extOrder {
-		if _, exists := out[extID]; exists {
-			continue
-		}
-		list := byExt[extID]
-		chosen := list[0]
-		for _, sk := range list {
-			if strings.EqualFold(sk.Name, "using-"+extID) || strings.EqualFold(sk.Name, extID) {
-				chosen = sk
-				break
-			}
-		}
-		if !strings.EqualFold(chosen.Name, "using-"+extID) && !strings.EqualFold(chosen.Name, extID) {
-			for _, sk := range list {
-				if strings.EqualFold(sk.Name, "artifacts") {
-					chosen = sk
-					break
-				}
-			}
-		}
-		if target, ok := out[strings.TrimSpace(chosen.Name)]; ok {
-			out[extID] = target
 		}
 	}
 	return out

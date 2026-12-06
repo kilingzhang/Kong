@@ -181,13 +181,7 @@ func (h *workspaceHost) OnSettingsLeftFullScreen(entered bool) {
 }
 
 func (h *workspaceHost) StopAllAudioAndRecording() { h.a.voice().StopAllAudioAndRecording() }
-func (h *workspaceHost) CloseMobileAndInlinePreviews() {
-	h.a.subsystems.extUI.CloseMobilePreview()
-	h.a.subsystems.extUI.CloseAllInlineArtideck()
-}
-func (h *workspaceHost) SyncActionFullScreenSpaces() {
-	h.a.subsystems.extUI.SyncActionFullScreenSpaces()
-}
+func (h *workspaceHost) CloseMobileBrowser() { h.a.subsystems.browser.CloseMobilePreview() }
 
 func (h *workspaceHost) OverlaysBlockingShortcuts() (paletteOpen, anyBlocking bool) {
 	paletteOpen = h.a.chatCtrl().State.PaletteNav.PaletteOpen

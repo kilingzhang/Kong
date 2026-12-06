@@ -39,7 +39,7 @@ func (c *settleStubGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapO
 	return kongrpc.BootstrapOutput{}, nil
 }
 func (c *settleStubGatewayClient) DialRaw(context.Context) (net.Conn, error) { return nil, nil }
-func (c *settleStubGatewayClient) PrepareExtensionHTTPRequest(*http.Request) {}
+func (c *settleStubGatewayClient) PrepareNodeHTTPRequest(*http.Request) {}
 
 func (c *settleStubGatewayClient) CallNode(ctx context.Context, nodeID, method string, params, out any) (uint64, error) {
 	raw, _, err := c.CallNodeRaw(ctx, nodeID, method, params)

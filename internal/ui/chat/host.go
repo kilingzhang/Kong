@@ -35,7 +35,7 @@ type Host interface {
 	SettingsHost
 	ThreadDetailsPort
 	OrchestratorPort
-	ExtensionsPort
+	BrowserTranslationPort
 	ExplorerPort
 	DevicesPort
 	ShellAlertsPort
@@ -180,8 +180,6 @@ type SettingsHost interface {
 	FormatClaudeCompactTokenCount(n int64) string
 	ClearRemoteAntigravityCallbackURL(serverID string)
 	SetRemoteExecutionProfiles(serverID string, profiles []agentproto.ExecutionProfile)
-	RemoteInstalledExtensions(serverID string) []kongrpc.ExtensionStatusInfo
-	HasRemoteDeviceSettings(serverID string) bool
 	InvalidateArchiveCache()
 	ExecutionProfilesList() []agentproto.ExecutionProfile
 	UsageLimitSnapshot(serverID string) (kongproto.LimitsSnapshot, bool)

@@ -198,7 +198,7 @@ func TestResumableUploadRetainsPartOnDisconnectAndNoFallbackOnError(t *testing.T
 		t.Fatal(err)
 	}
 	req.ContentLength = int64(len(payload))
-	cli.PrepareExtensionHTTPRequest(req)
+	cli.PrepareNodeHTTPRequest(req)
 	if resp, dErr := hc.Do(req); dErr == nil {
 		_ = resp.Body.Close()
 		t.Fatal("expected aborted request body error")

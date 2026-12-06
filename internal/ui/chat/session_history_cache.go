@@ -174,7 +174,6 @@ func (a *Controller) pruneDetachedSessionHistory(budget int64) {
 func (sv *SessionView) evictDetachedHistory() {
 	sv.streamedReply.release()
 	sv.ResetTimelineItems()
-	sv.ArtideckReviewItems, sv.LatestArtideckReview = nil, nil
 	sv.TurnCache = agentchat.SessionTurnCache{}
 	sv.TurnServerItemCount, sv.TurnStatus = nil, nil
 	sv.TurnDiff = ""

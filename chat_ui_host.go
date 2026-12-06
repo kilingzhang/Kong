@@ -8,11 +8,9 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	chat "kong/internal/ui/chat"
 	creationui "kong/internal/ui/creation"
 	devicesui "kong/internal/ui/devices"
-	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	orchestratorui "kong/internal/ui/orchestrator"
 	settingsui "kong/internal/ui/settings"
@@ -36,17 +34,8 @@ func (h *chatHost) ClearRemoteAntigravityCallbackURL(serverID string) {
 func (h *chatHost) SetRemoteExecutionProfiles(serverID string, profiles []agentproto.ExecutionProfile) {
 	if r := h.a.settingsCtrl().RemoteDeviceSettings(serverID); r != nil {
 		r.Profiles = profiles
-		r.ExtCatalogState.ProfilesLoaded = true
+		r.ProfilesLoaded = true
 	}
-}
-func (h *chatHost) RemoteInstalledExtensions(serverID string) []kongrpc.ExtensionStatusInfo {
-	if r := h.a.settingsCtrl().RemoteDeviceSettings(serverID); r != nil {
-		return r.ExtCatalogState.Extensions
-	}
-	return nil
-}
-func (h *chatHost) HasRemoteDeviceSettings(serverID string) bool {
-	return h.a.settingsCtrl().RemoteDeviceSettings(serverID) != nil
 }
 func (h *chatHost) InvalidateArchiveCache() { h.a.settings.ArchiveCache.Valid = false }
 func (h *chatHost) ExecutionProfilesList() []agentproto.ExecutionProfile {
@@ -242,46 +231,9 @@ func (h *chatHost) SwarmBoardJumpToSeq(sessionID string, seq int64) {
 	st.PinnedBottom = false
 }
 
-// Extensions & Translation hooks
-func (h *chatHost) HasPendingInlineArtideckReveal(blockID, sessionID string) bool {
-	return h.a.subsystems.extUI.HasPendingInlineArtideckReveal(blockID, sessionID)
-}
-func (h *chatHost) ReconcileInlineArtideckChoice(blockID string) {
-	h.a.subsystems.extUI.ReconcileInlineArtideckChoice(blockID)
-}
-func (h *chatHost) InlineArtideckBlockVisible(blockID string) bool {
-	return h.a.subsystems.extUI.InlineArtideckBlockVisible(blockID)
-}
-func (h *chatHost) InstalledExtensions() []kongrpc.ExtensionStatusInfo {
-	return h.a.subsystems.extUI.InstalledExtensions()
-}
-func (h *chatHost) AutoOpenIncomingArtifact(blockID, serverID string, card agentproto.ArtifactCardMeta, installed []kongrpc.ExtensionStatusInfo) {
-	h.a.subsystems.extUI.AutoOpenIncomingArtifact(blockID, serverID, card, installed)
-}
-func (h *chatHost) OpenArtifactLink(blockID, serverID, dest string) bool {
-	return h.a.subsystems.extUI.OpenArtifactLink(blockID, serverID, dest)
-}
+// Browser & Translation hooks
 func (h *chatHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	return h.a.openInternalBrowserURL(anchorBlockID, serverID, rawURL)
-}
-func (h *chatHost) CloseInlineArtideckSession(sessionID string) {
-	h.a.subsystems.extUI.CloseInlineArtideckSession(sessionID)
-}
-func (h *chatHost) ArtideckReviewStatus(card *agentproto.ArtifactCardMeta, tx locales.Messages) string {
-	return extensionsui.ArtideckReviewStatus(card, tx)
-}
-func (h *chatHost) RenderExtensionArtifactCard(c *ui.Context, opts chat.ExtensionArtifactCardOpts) {
-	h.a.subsystems.extUI.RenderArtifactCard(c, extensionsui.ArtifactCardRenderOpts{
-		Theme: opts.Theme, Palette: opts.Palette, CardBorder: opts.CardBorder, Secondary: opts.Secondary,
-		Tx: opts.Tx, BlockID: opts.BlockID, ItemKey: opts.ItemKey, Card: opts.Card,
-		AutoOpen: opts.AutoOpen, StatusLabel: opts.StatusLabel,
-	})
-}
-func (h *chatHost) RenderExtensionEventCard(c *ui.Context, opts chat.ExtensionEventCardOpts) {
-	h.a.subsystems.extUI.RenderEventCard(c, extensionsui.EventCardRenderOpts{
-		Palette: opts.Palette, CardBorder: opts.CardBorder, Secondary: opts.Secondary,
-		Tx: opts.Tx, BlockID: opts.BlockID, ItemKey: opts.ItemKey, Event: opts.Event,
-	})
 }
 func (h *chatHost) RecordComposerTranslationSendFailure(blockID, prompt string, steerNow bool, errMsg string) {
 	h.a.recordComposerTranslationSendFailure(blockID, prompt, steerNow, errMsg)

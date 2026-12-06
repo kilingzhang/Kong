@@ -217,9 +217,6 @@ type Controller struct {
 	CodexAuth              CodexAuthUIState
 	RemoteDevices          map[string]*RemoteDeviceSettingsState
 	BinarySettingsScroll   ui.ScrollState
-	ConfirmExtUninstallID  string
-	artideckLANPicker      artideckLANPickerState
-	artideckLANQR          artideckLANQRState
 	searchIndex            map[string]string
 }
 
@@ -271,9 +268,6 @@ func (s *Controller) ClearTransientDialogs() {
 	s.CLIRuntimes.AgyConfirmOpen = false
 	s.CLIRuntimes.ExtConfirmOpen = false
 	s.CLIRuntimes.ExtConfirmDriver = ""
-	s.ConfirmExtUninstallID = ""
-	s.artideckLANPicker = artideckLANPickerState{}
-	s.artideckLANQR = artideckLANQRState{}
 }
 
 func (s *Controller) InvalidateArchiveCache() {
@@ -405,9 +399,7 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 		return tx.HistoryImportHeading()
 	case "worktrees":
 		return tx.CatWorktrees()
-	case "plugin_artideck":
-		return "Artideck"
-	case "plugin_translation":
+	case "translation":
 		return tx.ExtTransName()
 	case "mobile_devices":
 		return tx.DevSettingsHeading()

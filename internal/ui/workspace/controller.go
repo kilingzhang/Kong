@@ -171,25 +171,14 @@ type ClosedSideChatDraftSnapshot struct {
 
 // ClosedRightPanelTab records closed right-panel tab metadata for Cmd+Shift+T reopen.
 type ClosedRightPanelTab struct {
-	Kind        string
-	Title       string
-	Arg         string
-	FilePath    string
-	PRNumber    int
-	BrowserURL  string
-	Device      any
-	ExtPreview  any
-	ExtPluginID string
-	ExtActionID string
-	DraftSide   *ClosedSideChatDraftSnapshot
-}
-
-// RightPanelExtensionAction describes an enabled extension sidebar action offered in the right-panel launcher.
-type RightPanelExtensionAction struct {
-	PluginID string
-	ActionID string
-	Label    string
-	Icon     kit.IconRef
+	Kind       string
+	Title      string
+	Arg        string
+	FilePath   string
+	PRNumber   int
+	BrowserURL string
+	Device     any
+	DraftSide  *ClosedSideChatDraftSnapshot
 }
 
 type rightPanelTabDrag struct {
@@ -300,8 +289,7 @@ type Host interface {
 	SyncMetalHUD(w *mygo.Window)
 	OnSettingsLeftFullScreen(entered bool)
 	StopAllAudioAndRecording()
-	CloseMobileAndInlinePreviews()
-	SyncActionFullScreenSpaces()
+	CloseMobileBrowser()
 	OverlaysBlockingShortcuts() (paletteOpen, anyBlocking bool)
 	OverlaysBlockingNavigation() bool
 	SidebarToggleShortcut() (mods ui.Modifiers, key ui.Key, valid bool)
@@ -435,26 +423,12 @@ type Host interface {
 	ThreadDetailsOpenWorkspacePopover(c *ui.Context, blockID, tab string)
 	CachedLocalDevServerPorts(chatBlockID string) []int
 
-	ExtDetachSurface(page any) bool
-	ExtDestroyPageResources(page any)
-	ExtNewPageFromPreview(title, url, browserNodeID string, extPreview any) (newPage any, relPath string)
-	ExtNavigateBrowser(page any, rawURL string)
-	ExtReloadBrowser(page any)
-	ExtPageTitle(page any) string
-	ExtResolvedTabTitle(page any, currentTitle string) string
-	ExtSamePreview(page, extPreview any) bool
-	ExtInlineArtideckRightPanelID(page any) string
-	ExtUsesEmbeddedPageChrome(page any) bool
-	ExtBrowserRefreshing(page any) bool
-	ExtSetPreview(page, extPreview any)
-	ExtExtractBrowserInfo(page any) (browserURL string, extPreview any)
-	ExtSyncSurfaceTitle(s *RightPanelSurface)
-	ExtRenderBrowserSurface(c *ui.Context, pageAny any, opts ExtBrowserRenderOpts) any
-	ExtEnabledSidebarActions(serverID string) []RightPanelExtensionAction
-	ExtMatchesSidebarAction(page any, pluginID, actionID string) bool
-	ExtSidebarActionOf(page any) (pluginID, actionID string, ok bool)
-	ExtCreateSidebarActionPage(anchorBlockID, pluginID, actionID string) any
-	ExtSurfaceIcon(page any) (kit.IconRef, bool)
+	BrowserNewPage(title, url, nodeID string) any
+	BrowserDestroyPage(page any)
+	BrowserNavigate(page any, rawURL string)
+	BrowserPageTitle(page any) string
+	BrowserPageURL(page any) string
+	BrowserRenderPanel(c *ui.Context, page any, opts BrowserRenderOpts) any
 	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
 
 	SimDevDetachView(devView *any)
@@ -589,7 +563,7 @@ type TDHeaderActionsOpts struct {
 	LeafW        float32
 }
 
-type ExtBrowserRenderOpts struct {
+type BrowserRenderOpts struct {
 	Theme         *ui.Theme
 	Pal           kit.Palette
 	Tones         kit.AgentTones

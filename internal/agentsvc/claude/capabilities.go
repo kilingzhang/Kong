@@ -31,7 +31,6 @@ var (
 	_ agentsvc.InstanceConfigDirResolver = (*Driver)(nil)
 	_ agentsvc.SessionTitleGenerator     = (*Driver)(nil)
 	_ agentsvc.ResumeAnchorProvider      = (*Driver)(nil)
-	_ agentsvc.ProbeCacheInvalidator     = (*Driver)(nil)
 	_ agentsvc.BinaryChangeObserver      = (*Driver)(nil)
 	_ agentsvc.TurnSettledObserver       = (*Driver)(nil)
 )
@@ -297,13 +296,6 @@ func (d *Driver) ResolveResumeSessionAt(sess agentproto.Session, keptTurnCount i
 	}
 	cfgDir := d.ResolveConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
 	return ResolveClaudeResumeSessionAt(cfgDir, claudeTID, keptTurnCount)
-}
-
-func (d *Driver) InvalidateProbeCache() {
-	if d == nil || d.rt == nil {
-		return
-	}
-	d.invalidateClaudeProbeCacheForExtensions()
 }
 
 func (d *Driver) OnExternalCLIBinaryChanged() {

@@ -55,8 +55,6 @@ type TurnItem struct {
 	SystemEvents        []PendingSystemEvent        `json:"system_events,omitempty"`
 	SchedulerEvent      *SchedulerEventMeta         `json:"scheduler_event,omitempty"`
 	SessionProposal     *SessionProposalMeta        `json:"session_proposal,omitempty"`
-	ArtifactCard        *ArtifactCardMeta           `json:"artifact_card,omitempty"`
-	ExtensionEvent      *ExtensionEventMeta         `json:"extension_event,omitempty"`
 	AnsweredInput       *AnsweredInputRecord        `json:"answered_input,omitempty"`
 	ExtensionOverlays   map[string]*TurnItemOverlay `json:"extension_overlays,omitempty"`
 	ApprovalOutcome     string                      `json:"approvalOutcome,omitempty"`
@@ -225,7 +223,7 @@ type KnownTurnFingerprint struct {
 	OverlayVersion *int64 `json:"overlay_version,omitempty"`
 }
 
-// SupplementalHistoryItem is a durable extension item with its original turn,
+// SupplementalHistoryItem is a durable timeline item with its original turn,
 // when known. It can be merged even when provider history is unavailable.
 type SupplementalHistoryItem struct {
 	TurnID string   `json:"turn_id,omitempty"`
@@ -280,12 +278,10 @@ type SessionEventRetry struct {
 	RetryDelayMs     int64 `json:"retry_delay_ms,omitempty"`
 }
 
-// SessionEventExtensions carries optional artifact, extension, overlay, and swarm payloads.
+// SessionEventExtensions carries optional overlay and swarm payloads.
 type SessionEventExtensions struct {
-	ArtifactCard   *ArtifactCardMeta   `json:"artifact_card,omitempty"`
-	ExtensionEvent *ExtensionEventMeta `json:"extension_event,omitempty"`
-	Overlay        *TurnItemOverlay    `json:"overlay,omitempty"`
-	SwarmDelta     *SwarmBoardDelta    `json:"swarm_delta,omitempty"`
+	Overlay    *TurnItemOverlay `json:"overlay,omitempty"`
+	SwarmDelta *SwarmBoardDelta `json:"swarm_delta,omitempty"`
 }
 
 // SessionEvent is a live streamed update emitted to attached session subscribers.
@@ -310,21 +306,21 @@ type SessionEvent struct {
 	Error          string `json:"error,omitempty"`
 	SessionEventErrorMeta
 	SessionEventRetry
-	WillContinue            bool                `json:"will_continue,omitempty"`
-	BackgroundTaskCount     int                 `json:"background_task_count,omitempty"`
-	BackgroundWakeupPending bool                `json:"background_wakeup_pending,omitempty"`
-	Item                    *TurnItem           `json:"item,omitempty"`
+	WillContinue            bool                 `json:"will_continue,omitempty"`
+	BackgroundTaskCount     int                  `json:"background_task_count,omitempty"`
+	BackgroundWakeupPending bool                 `json:"background_wakeup_pending,omitempty"`
+	Item                    *TurnItem            `json:"item,omitempty"`
 	TurnItems               []TurnItem           `json:"turn_items,omitempty"`
 	QueuedTurns             []QueuedTurn         `json:"queued_turns,omitempty"`
 	PendingSystemEvents     []PendingSystemEvent `json:"pending_system_events,omitempty"`
 	Request                 *PendingRequest      `json:"request,omitempty"`
-	RequestID               string              `json:"requestId,omitempty"`
-	RequestKind             PendingRequestKind  `json:"requestKind,omitempty"`
-	Outcome                 string              `json:"outcome,omitempty"`
-	HandlerAttribution      string              `json:"handlerAttribution,omitempty"`
-	TokenUsage              *TokenUsageSnapshot `json:"tokenUsage,omitempty"`
-	Goal                    *GoalState          `json:"goal,omitempty"`
-	SchedulerEvent          *SchedulerEventMeta `json:"scheduler_event,omitempty"`
+	RequestID               string               `json:"requestId,omitempty"`
+	RequestKind             PendingRequestKind   `json:"requestKind,omitempty"`
+	Outcome                 string               `json:"outcome,omitempty"`
+	HandlerAttribution      string               `json:"handlerAttribution,omitempty"`
+	TokenUsage              *TokenUsageSnapshot  `json:"tokenUsage,omitempty"`
+	Goal                    *GoalState           `json:"goal,omitempty"`
+	SchedulerEvent          *SchedulerEventMeta  `json:"scheduler_event,omitempty"`
 	SessionEventExtensions
 	RawEvent json.RawMessage `json:"rawEvent,omitempty"`
 }
@@ -570,12 +566,4 @@ func CloneTokenUsage(u *TokenUsageSnapshot) *TokenUsageSnapshot {
 		cp.ModelContextWindow = &v
 	}
 	return &cp
-}
-
-// ArtideckPluginID is the canonical extension ID for Artideck.
-const ArtideckPluginID = "artideck"
-
-// IsArtideckPluginID reports whether id identifies Artideck.
-func IsArtideckPluginID(id string) bool {
-	return strings.EqualFold(strings.TrimSpace(id), ArtideckPluginID)
 }

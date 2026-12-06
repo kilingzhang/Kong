@@ -31,7 +31,7 @@ func (c *draftSyncGatewayClient) Close(context.Context) error   { return nil }
 func (c *draftSyncGatewayClient) DialRaw(context.Context) (net.Conn, error) {
 	return nil, nil
 }
-func (c *draftSyncGatewayClient) PrepareExtensionHTTPRequest(*http.Request) {}
+func (c *draftSyncGatewayClient) PrepareNodeHTTPRequest(*http.Request) {}
 func (c *draftSyncGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error) {
 	return kongrpc.BootstrapOutput{}, nil
 }

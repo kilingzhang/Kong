@@ -36,30 +36,12 @@ func EffectiveSkillCommandName(matchedName string, sk SkillTarget) string {
 	return matchedName
 }
 
-// InferPluginCommandName derives a `<plugin>:<skill>` command name from an extension/plugin SKILL.md path.
+// InferPluginCommandName derives a `<plugin>:<skill>` command name from a synthesized plugin view SKILL.md path.
 func InferPluginCommandName(name, path string) string {
 	if name == "" || strings.Contains(name, ":") || path == "" {
 		return ""
 	}
 	slash := filepath.ToSlash(path)
-	if idx := strings.Index(slash, "/extensions/"); idx >= 0 {
-		rest := slash[idx+len("/extensions/"):]
-		if s := strings.IndexByte(rest, '/'); s > 0 {
-			return strings.ToLower(rest[:s]) + ":" + name
-		}
-	}
-	if idx := strings.Index(slash, "/claude-plugin-view/"); idx >= 0 {
-		rest := slash[idx+len("/claude-plugin-view/"):]
-		if s := strings.IndexByte(rest, '/'); s > 0 {
-			seg := rest[:s]
-			if d := strings.IndexByte(seg, '-'); d > 0 {
-				seg = seg[:d]
-			}
-			if seg != "" {
-				return strings.ToLower(seg) + ":" + name
-			}
-		}
-	}
 	if strings.Contains(slash, "/.agents/skills/") || strings.Contains(slash, "/claude-agents-view/") {
 		return "agents-skills:" + name
 	}

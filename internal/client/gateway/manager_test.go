@@ -44,7 +44,7 @@ func (c *stubGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput,
 	return kongrpc.BootstrapOutput{}, nil
 }
 func (c *stubGatewayClient) DialRaw(context.Context) (net.Conn, error) { return nil, nil }
-func (c *stubGatewayClient) PrepareExtensionHTTPRequest(*http.Request) {}
+func (c *stubGatewayClient) PrepareNodeHTTPRequest(*http.Request)      {}
 func (c *stubGatewayClient) RawClient() *kongrpc.Client                { return nil }
 func (c *stubGatewayClient) HostID() string                            { return c.hostID }
 func (c *stubGatewayClient) Endpoint() string                          { return c.endpoint }
@@ -119,20 +119,17 @@ func (h *stubGatewayHost) HandleTerminalServerEvent(string, json.RawMessage)    
 func (h *stubGatewayHost) HandleTerminalEvent(kongproto.Event)                               {}
 func (h *stubGatewayHost) ApplyUsageSettingsEvent(string, kongproto.UsageSettings)           {}
 func (h *stubGatewayHost) ApplyUsageRateLimitsEvent(string, kongproto.ProviderAccountLimits) {}
-func (h *stubGatewayHost) ApplyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo, []kongrpc.OfficialCatalogEntry) {
-}
-func (h *stubGatewayHost) HandleExtensionsChangedEvent(json.RawMessage)               {}
-func (h *stubGatewayHost) HandleDeviceStateChangedEvent(string, json.RawMessage)      {}
-func (h *stubGatewayHost) NotePairedClientConnected(string, string)                   {}
-func (h *stubGatewayHost) StopPairCountdownLocked()                                   {}
-func (h *stubGatewayHost) AdoptServerIrohRelaysIfPrefsEmpty(kongproto.ServerSettings) {}
-func (h *stubGatewayHost) SyncTailscaleStatus(kongproto.ServerStatus, bool)           {}
-func (h *stubGatewayHost) SyncPersonalIrohRelaysToServer()                            {}
-func (h *stubGatewayHost) IsTailscaleBusy() bool                                      { return false }
-func (h *stubGatewayHost) SSHAskpassHandler(string, string) sshaskpass.PromptHandler  { return nil }
-func (h *stubGatewayHost) ResetLiveActivitySyncState()                                {}
-func (h *stubGatewayHost) SyncLiveActivityTokensToAllServers()                        {}
-func (h *stubGatewayHost) SyncKeepAlive()                                             {}
+func (h *stubGatewayHost) HandleDeviceStateChangedEvent(string, json.RawMessage)             {}
+func (h *stubGatewayHost) NotePairedClientConnected(string, string)                          {}
+func (h *stubGatewayHost) StopPairCountdownLocked()                                          {}
+func (h *stubGatewayHost) AdoptServerIrohRelaysIfPrefsEmpty(kongproto.ServerSettings)        {}
+func (h *stubGatewayHost) SyncTailscaleStatus(kongproto.ServerStatus, bool)                  {}
+func (h *stubGatewayHost) SyncPersonalIrohRelaysToServer()                                   {}
+func (h *stubGatewayHost) IsTailscaleBusy() bool                                             { return false }
+func (h *stubGatewayHost) SSHAskpassHandler(string, string) sshaskpass.PromptHandler         { return nil }
+func (h *stubGatewayHost) ResetLiveActivitySyncState()                                       {}
+func (h *stubGatewayHost) SyncLiveActivityTokensToAllServers()                               {}
+func (h *stubGatewayHost) SyncKeepAlive()                                                    {}
 func (h *stubGatewayHost) EnsureCloudMeshNetSnapshot(context.Context) (meshconn.LocalNetSnapshot, bool) {
 	return meshconn.LocalNetSnapshot{}, false
 }
@@ -188,7 +185,6 @@ func (h *stubGatewayHost) AgentSessionEventRequiresRedraw(agentproto.SessionEven
 func (h *stubGatewayHost) AttachSession(string, bool)                                              {}
 func (h *stubGatewayHost) SyncAgentAttachments()                                                   { h.syncAttachCalls++ }
 func (h *stubGatewayHost) PruneStaleBlockSessions()                                                { h.pruneStaleCalls++ }
-func (h *stubGatewayHost) InvalidateAgentSkillsForServer(string)                                   {}
 func (h *stubGatewayHost) HandleServerDraftChangedEvent(string, json.RawMessage)                   {}
 func (h *stubGatewayHost) ComposerDraftsState() *agentchat.ComposerDraftsState {
 	if h != nil && h.draftsState != nil {

@@ -9,7 +9,7 @@ import (
 	"kong/internal/kongrpc"
 	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/chat/wireinspector"
-	extensionsui "kong/internal/ui/extensions"
+	browserui "kong/internal/ui/browser"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/remotedesktop"
 	"kong/internal/ui/simdevices"
@@ -133,154 +133,33 @@ func (h *workspaceHost) CloseWireInspectorBlock(blk *kit.UIBlock) {
 	h.a.closeWireInspectorBlock(blk)
 }
 
-func (h *workspaceHost) ExtDetachSurface(pageAny any) bool {
-	page, _ := pageAny.(*extensionsui.PageSurface)
-	if page == nil {
-		return false
-	}
-	return h.a.subsystems.extUI.DetachInlineArtideckSurface(page)
+func (h *workspaceHost) BrowserNewPage(title, url, nodeID string) any {
+	return &browserui.PageSurface{Title: title, BrowserURL: url, BrowserDraft: url, BrowserNodeID: nodeID}
 }
-func (h *workspaceHost) ExtDestroyPageResources(pageAny any) {
-	page, _ := pageAny.(*extensionsui.PageSurface)
-	if page != nil {
-		h.a.subsystems.extUI.DestroyRightPanelPageResources(page)
-	}
+func (h *workspaceHost) BrowserDestroyPage(page any) {
+	h.a.subsystems.browser.Destroy(browserPage(page))
 }
-func (h *workspaceHost) ExtNewPageFromPreview(title, rawURL, browserNodeID string, extPreviewAny any) (any, string) {
-	preview, _ := extPreviewAny.(*extensionsui.ArtifactPreview)
-	page := &extensionsui.PageSurface{
-		Title:            title,
-		ExtensionPreview: preview,
-		BrowserNodeID:    browserNodeID,
-		BrowserURL:       rawURL,
-		BrowserDraft:     rawURL,
-	}
-	relPath := ""
-	if preview != nil {
-		relPath = "ext:" + preview.Card.PluginID
-		page.RelPath = relPath
-	}
-	return page, relPath
+func (h *workspaceHost) BrowserNavigate(page any, rawURL string) {
+	h.a.subsystems.browser.Navigate(browserPage(page), rawURL)
 }
-func (h *workspaceHost) ExtNavigateBrowser(pageAny any, rawURL string) {
-	if page, _ := pageAny.(*extensionsui.PageSurface); page != nil {
-		h.a.subsystems.extUI.NavigateRightPanelBrowser(page, rawURL)
-	}
-}
-func (h *workspaceHost) ExtReloadBrowser(pageAny any) {
-	if page, _ := pageAny.(*extensionsui.PageSurface); page != nil {
-		h.a.subsystems.extUI.ReloadRightPanelBrowser(page)
-	}
-}
-func (h *workspaceHost) ExtPageTitle(pageAny any) string {
-	if page, _ := pageAny.(*extensionsui.PageSurface); page != nil {
-		return strings.TrimSpace(page.Title)
+func (h *workspaceHost) BrowserPageTitle(page any) string {
+	if p := browserPage(page); p != nil {
+		return strings.TrimSpace(p.Title)
 	}
 	return ""
 }
-func (h *workspaceHost) ExtResolvedTabTitle(pageAny any, currentTitle string) string {
-	page, _ := pageAny.(*extensionsui.PageSurface)
-	if page != nil {
-		if page.ExtensionPreview != nil {
-			if t := h.a.subsystems.extUI.ResolvedInlineArtideckTitle(page.ExtensionPreview); t != "" {
-				return t
-			}
-		} else if t := strings.TrimSpace(page.Title); t != "" {
-			return t
-		}
-	}
-	return currentTitle
-}
-func (h *workspaceHost) ExtSamePreview(pageAny, extPreviewAny any) bool {
-	page, _ := pageAny.(*extensionsui.PageSurface)
-	preview, _ := extPreviewAny.(*extensionsui.ArtifactPreview)
-	return page != nil && preview != nil && page.ExtensionPreview == preview
-}
-func (h *workspaceHost) ExtInlineArtideckRightPanelID(pageAny any) string {
-	page, _ := pageAny.(*extensionsui.PageSurface)
-	if page != nil && page.InlineArtideck != nil {
-		return page.InlineArtideck.RightPanelID
+func (h *workspaceHost) BrowserPageURL(page any) string {
+	if p := browserPage(page); p != nil {
+		return p.BrowserURL
 	}
 	return ""
 }
-func (h *workspaceHost) ExtUsesEmbeddedPageChrome(pageAny any) bool {
-	page, _ := pageAny.(*extensionsui.PageSurface)
-	return page != nil && (page.InlineArtideck != nil || page.SidebarAction != nil)
-}
-func (h *workspaceHost) ExtEnabledSidebarActions(serverID string) []workspace.RightPanelExtensionAction {
-	entries := h.a.subsystems.extUI.EnabledSidebarActionsForServer(serverID)
-	if len(entries) == 0 {
-		return nil
-	}
-	out := make([]workspace.RightPanelExtensionAction, 0, len(entries))
-	for _, entry := range entries {
-		out = append(out, workspace.RightPanelExtensionAction{
-			PluginID: entry.PluginID,
-			ActionID: entry.Action.ID,
-			Label:    entry.Action.Label,
-			Icon:     extensionsui.SidebarActionIcon(entry.Action.Icon),
-		})
-	}
-	return out
-}
-func (h *workspaceHost) ExtMatchesSidebarAction(pageAny any, pluginID, actionID string) bool {
-	page, _ := pageAny.(*extensionsui.PageSurface)
-	return extensionsui.MatchesSidebarAction(page, pluginID, actionID)
-}
-func (h *workspaceHost) ExtSidebarActionOf(pageAny any) (string, string, bool) {
-	page, _ := pageAny.(*extensionsui.PageSurface)
-	return extensionsui.SidebarActionOf(page)
-}
-func (h *workspaceHost) ExtCreateSidebarActionPage(anchorBlockID, pluginID, actionID string) any {
-	return h.a.subsystems.extUI.CreateSidebarActionPage(anchorBlockID, pluginID, actionID)
-}
-func (h *workspaceHost) ExtSurfaceIcon(pageAny any) (kit.IconRef, bool) {
-	page, _ := pageAny.(*extensionsui.PageSurface)
-	return extensionsui.SurfaceIcon(page)
-}
-func (h *workspaceHost) ExtBrowserRefreshing(pageAny any) bool {
-	page, _ := pageAny.(*extensionsui.PageSurface)
-	return page != nil && page.BrowserRefreshing
-}
-func (h *workspaceHost) ExtSetPreview(pageAny, extPreviewAny any) {
-	page, _ := pageAny.(*extensionsui.PageSurface)
-	preview, _ := extPreviewAny.(*extensionsui.ArtifactPreview)
-	if page != nil {
-		page.ExtensionPreview = preview
-	}
-}
-func (h *workspaceHost) ExtExtractBrowserInfo(pageAny any) (string, any) {
-	page, _ := pageAny.(*extensionsui.PageSurface)
+func (h *workspaceHost) BrowserRenderPanel(c *ui.Context, pageAny any, opts workspace.BrowserRenderOpts) any {
+	page := browserPage(pageAny)
 	if page == nil {
-		return "", nil
+		page = &browserui.PageSurface{}
 	}
-	var preview any
-	if page.ExtensionPreview != nil {
-		preview = page.ExtensionPreview
-	}
-	return page.BrowserURL, preview
-}
-func (h *workspaceHost) ExtSyncSurfaceTitle(s *workspace.RightPanelSurface) {
-	if s == nil {
-		return
-	}
-	page, _ := s.Page.(*extensionsui.PageSurface)
-	if page == nil {
-		return
-	}
-	if strings.TrimSpace(page.Title) != "" {
-		s.Title = page.Title
-	}
-	if strings.TrimSpace(page.RelPath) != "" {
-		s.RelPath = page.RelPath
-	}
-}
-func (h *workspaceHost) ExtRenderBrowserSurface(c *ui.Context, pageAny any, opts workspace.ExtBrowserRenderOpts) any {
-	page, _ := pageAny.(*extensionsui.PageSurface)
-	if page == nil {
-		page = &extensionsui.PageSurface{}
-	}
-	h.a.subsystems.extUI.RenderRightPanelBrowserSurface(c, page, extensionsui.RightPanelBrowserRenderOpts{
+	h.a.subsystems.browser.RenderPanel(c, page, browserui.PanelOpts{
 		Theme:          opts.Theme,
 		Palette:        opts.Pal,
 		SecondaryTone:  opts.Tones.Secondary,
@@ -295,7 +174,7 @@ func (h *workspaceHost) ExtRenderBrowserSurface(c *ui.Context, pageAny any, opts
 		HostLabel:      opts.HostLabel,
 		MonoFont:       opts.MonoFont,
 		DevServerPorts: opts.DevPorts,
-		OnSyncSurface: func(_ *extensionsui.PageSurface) {
+		OnSyncSurface: func(_ *browserui.PageSurface) {
 			if opts.OnSync != nil {
 				opts.OnSync()
 			}

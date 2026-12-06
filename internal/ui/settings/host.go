@@ -11,7 +11,6 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -159,19 +158,6 @@ type CLIRuntimeAccountHints struct {
 	AgyAllowManage    bool
 }
 
-// ExtensionCatalogSnapshot captures official plugin catalog and install status for the active target.
-type ExtensionCatalogSnapshot struct {
-	PreviewSID     string
-	Catalog        []kongrpc.OfficialCatalogEntry
-	Installed      []kongrpc.ExtensionStatusInfo
-	BusyID         string
-	BusyAction     string
-	ErrPluginID    string
-	ErrText        string
-	DoctorPluginID string
-	DoctorChecks   []kongrpc.PluginDoctorCheck
-}
-
 // ProviderRuntime bundles pointers to client-owned provider, gateway, and binary
 // state accessed by the Settings package without introducing circular imports.
 type ProviderRuntime struct {
@@ -262,15 +248,6 @@ type Host interface {
 	ShowDevicePairingModal(serverID string, pair kongproto.PairingInfo, bitmap *ui.Bitmap)
 	ApplyServerMeshProfileLive(mp kongproto.MeshProfile)
 	ApplyRemoteWorktreeSettings(serverID string, settings agentproto.WorktreeSettings)
-
-	RefreshLocalExtensionCatalogAsync()
-	LocalExtensionCatalogSnapshot() ExtensionCatalogSnapshot
-	RunLocalExtensionAction(pluginID, action string, timeout time.Duration, method string, payload any)
-	RunLocalExtensionDoctor(pluginID string)
-	ApplyLocalExtensionSnapshot(exts []kongrpc.ExtensionStatusInfo, cat []kongrpc.OfficialCatalogEntry)
-	SetLocalExtensionDoctorResult(pluginID string, healthy bool, checks []kongrpc.PluginDoctorCheck)
-	ReloadExtensionPreviews(serverID, pluginID string)
-	InvalidateAgentSkillsForServer(serverID string)
 
 	RenderCreationSettings(c *ui.Context, p kit.Palette, card ui.Color)
 	RenderCreationWorkshopSubpage(c *ui.Context, p kit.Palette, card ui.Color)
@@ -366,13 +343,6 @@ type Host interface {
 	KongCLIStatusForServer(serverID string) KongCLIStatusSnapshot
 	RefreshKongCLIStatusAsync(serverID string, force bool)
 	RunKongCLIRPC(serverID, method string)
-
-	// Extensions / Artideck
-	ConfigureTargetExtensionSetting(pluginID, key, value string)
-	ConfigureTargetArtideckLAN(enabled bool, network string)
-	CopyTargetArtideckLANLink()
-	IssueTargetArtideckLANLink(onDone func(url string, err error))
-	ArtideckLANActionPending(serverID string) bool
 
 	// Notifications
 	NotificationPermission() (state, problem string, err error)

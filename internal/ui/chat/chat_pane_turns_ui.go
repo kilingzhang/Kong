@@ -30,7 +30,6 @@ type chatPaneRenderFlags struct {
 	hasMobileOutbox       bool
 	sessionChanged        bool
 	holdingDisclosure     bool
-	pendingArtideckReveal bool
 	followBottom          bool
 }
 
@@ -165,12 +164,11 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 
 	prevMaxY := pv.ScrollAnchor.LastMaxY
 	holdingDisclosure := pv.ScrollAnchor.HoldScrollFrames > 0
-	pendingArtideckReveal := a.Host.HasPendingInlineArtideckReveal(blk.ID, sess.ID)
 	if holdingDisclosure && a.Host.AgentMotionDisabled(c) {
 		c.After(time.Millisecond)
 	}
-	maxYGrewWhilePinned := !holdingDisclosure && !pendingArtideckReveal && pv.Creating.PinnedBottom && pv.Scroll.MaxY > prevMaxY && pv.Scroll.Y >= prevMaxY-1 && pv.Scroll.Y < pv.Scroll.MaxY-1
-	if !sessionChanged && !pv.Scroll.Scrolling() && !maxYGrewWhilePinned && !holdingDisclosure && !pendingArtideckReveal {
+	maxYGrewWhilePinned := !holdingDisclosure && pv.Creating.PinnedBottom && pv.Scroll.MaxY > prevMaxY && pv.Scroll.Y >= prevMaxY-1 && pv.Scroll.Y < pv.Scroll.MaxY-1
+	if !sessionChanged && !pv.Scroll.Scrolling() && !maxYGrewWhilePinned && !holdingDisclosure {
 		if pv.Scroll.MaxY <= 1 {
 			pv.Creating.PinnedBottom = true
 		} else {
@@ -192,7 +190,6 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 	rc.prevScrollY = prevScrollY
 	rc.flags.sessionChanged = sessionChanged
 	rc.flags.holdingDisclosure = holdingDisclosure
-	rc.flags.pendingArtideckReveal = pendingArtideckReveal
 	rc.flags.followBottom = followBottom
 }
 
@@ -364,7 +361,7 @@ func (a *Controller) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneR
 			kit.RenderMobileTopScrollEdge(c, "chat-top-edge-"+blk.ID, p.Canvas, 18, a.Host.IsDesktopPlatform(), a.Host.Material() == 0)
 		}
 		followStream := pv.ScrollAnchor.StreamRevealFrames > 0
-		if pv.Creating.PinnedBottom && !pv.Scroll.Active() && !touchActive && !holdingDisclosure && !rc.flags.pendingArtideckReveal && !pv.MdLayout.HasChatSelection && (followBottom || followStream) {
+		if pv.Creating.PinnedBottom && !pv.Scroll.Active() && !touchActive && !holdingDisclosure && !pv.MdLayout.HasChatSelection && (followBottom || followStream) {
 			pv.Scroll.Y = math.MaxFloat32
 		}
 		if pv.ScrollAnchor.DisclosureAnimating && !pv.Creating.PinnedBottom {
@@ -561,7 +558,6 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 		}
 	}
 	displayTurns := sv.CachedDisplayTurnsFor(effectiveActiveTurnID, sess.ResourceProtection)
-	a.Host.ReconcileInlineArtideckChoice(blk.ID)
 	a.renderChatPaneDisplayTurns(c, rc, displayTurns, effectiveActiveTurnID, seenAnswered, &lastAssistantInterrupted)
 
 	if sv != nil {
@@ -598,7 +594,6 @@ func (a *Controller) renderChatPaneDisplayTurns(
 ) {
 	blk, pv, sv, sess := rc.Blk, rc.Pv, rc.Sv, rc.Sess
 	bottomPad := rc.bottomPad
-	pendingArtideckReveal := rc.flags.pendingArtideckReveal
 	lastAssistantInterrupted := *lastInterruptedPtr
 	if len(displayTurns) > 0 {
 		if pv.MdLayout.seenTurnKeys == nil {
@@ -632,7 +627,6 @@ func (a *Controller) renderChatPaneDisplayTurns(
 			pv.Citations.citationPendingReveal == nil &&
 			pv.Citations.CitationHighlight.MessageID == "" &&
 			!pv.ItemReveal.active() &&
-			!pendingArtideckReveal &&
 			!pv.ScrollAnchor.prependAnchor
 		effectiveScrollY := pv.Scroll.Y
 		seededInitial := false

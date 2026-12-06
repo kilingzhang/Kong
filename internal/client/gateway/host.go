@@ -119,8 +119,6 @@ type Host interface {
 
 	ApplyUsageSettingsEvent(sid string, st kongproto.UsageSettings)
 	ApplyUsageRateLimitsEvent(sid string, lim kongproto.ProviderAccountLimits)
-	ApplyExtensionsSnapshot(exts []kongrpc.ExtensionStatusInfo, cat []kongrpc.OfficialCatalogEntry)
-	HandleExtensionsChangedEvent(data json.RawMessage)
 	HandleDeviceStateChangedEvent(sid string, data json.RawMessage)
 	NotePairedClientConnected(sid, label string)
 	StopPairCountdownLocked()
@@ -168,7 +166,6 @@ type Host interface {
 	AttachSession(sessionID string, hydrate bool)
 	SyncAgentAttachments()
 	PruneStaleBlockSessions()
-	InvalidateAgentSkillsForServer(sid string)
 	HandleServerDraftChangedEvent(nodeID string, raw json.RawMessage)
 	ComposerDraftsState() *agentchat.ComposerDraftsState
 	ApplyProviderStatusSnapshot(sid string, snap agentproto.ProviderStatusSnapshot) bool

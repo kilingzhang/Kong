@@ -30,14 +30,11 @@ func (w *Controller) DestroyRightPanelSurfaceResources(rpBlockID string, s *Righ
 	if w == nil || s == nil {
 		return
 	}
-	if s.Page != nil && w.host.ExtDetachSurface(s.Page) {
-		return
-	}
 	if s.Kind == RPKindRemoteDesktop {
 		w.host.RDCloseIfEmbedded(rpBlockID, s.ID, true)
 	}
 	w.host.SimDevDetachView(&s.DevView)
-	w.host.ExtDestroyPageResources(s.Page)
+	w.host.BrowserDestroyPage(s.Page)
 	if s.SubBlockID != "" {
 		subID := s.SubBlockID
 		delete(w.RPSubBlockParents, subID)

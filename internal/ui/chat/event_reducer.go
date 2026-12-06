@@ -647,7 +647,7 @@ func (a *Controller) ApplyAgentUserEventItem(sv *SessionView, ev agentproto.Sess
 }
 
 // agentMergeTypedSkills extracts inline $skill, $plugin:skill, and $plugin tokens
-// (such as $artideck or $artideck:artifacts) typed directly in prompt and merges them
+// (such as $slides or $slides:outline) typed directly in prompt and merges them
 // into selected without duplicating already-attached skill chips.
 func AgentMergeTypedSkills(prompt string, catalog []agentproto.SkillMeta, selected []agentproto.SkillInput) []agentproto.SkillInput {
 	out := agentchat.CloneSkills(selected)
