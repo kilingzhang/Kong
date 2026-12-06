@@ -6,15 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
-	"os"
-	"os/signal"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"kong/internal/kongproto"
@@ -183,59 +179,4 @@ func RunPortForwardSession(
 	<-ctx.Done()
 	lm.CloseAll()
 	return nil
-}
-
-// RunRemotePortForwardCommand implements `kong [-S <host>] remote port-forward <[localHost:]localPort:[targetHost:]targetPort>`.
-func RunRemotePortForwardCommand(target cliTarget, args []string) int {
-	fs := flag.NewFlagSet("remote port-forward", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	stateDir := fs.String("state-dir", target.stateDir, "persistent state directory")
-	serverFlag := fs.String("server", target.serverSelector, "target host label or endpoint")
-	nodeFlag := fs.String("node", "", "optional mesh node ID behind ingress server")
-	idleFlag := fs.Duration("idle-timeout", portfwd.DefaultIdleTimeout, "idle stream timeout")
-	jsonOut := fs.Bool("json", false, "output JSON status line")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	pos := fs.Args()
-	if len(pos) != 1 {
-		fmt.Fprintln(os.Stderr, "Usage: kong [-S <host>] remote port-forward [--node <id>] [--json] <[localHost:]localPort:[targetHost:]targetPort>")
-		return 2
-	}
-	localBind, targetHost, targetPort, err := ParsePortForwardArg(pos[0])
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "kong remote port-forward: %v\n", err)
-		return 2
-	}
-
-	dialCtx, dialCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	sel := effectiveServerSelector(*stateDir, *serverFlag)
-	candidates, err := resolveClientCandidates(*stateDir, sel)
-	if err != nil {
-		dialCancel()
-		fmt.Fprintf(os.Stderr, "resolve target: %v\n", err)
-		return 1
-	}
-	client, _, err := connectControlCandidates(dialCtx, candidates)
-	dialCancel()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "connect server: %v\n", err)
-		return 1
-	}
-	defer client.Close(context.Background())
-
-	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	if err := RunPortForwardSession(sigCtx, client, PortForwardCLIOptions{
-		LocalBind:   localBind,
-		TargetHost:  targetHost,
-		TargetPort:  targetPort,
-		NodeID:      *nodeFlag,
-		IdleTimeout: *idleFlag,
-		JSON:        *jsonOut,
-	}, os.Stdout, os.Stderr); err != nil {
-		return 1
-	}
-	return 0
 }

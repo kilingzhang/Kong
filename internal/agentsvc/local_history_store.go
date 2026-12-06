@@ -404,11 +404,6 @@ func validSessionHistoryKey(sessionID string) string {
 	return cleanKey
 }
 
-// ValidSessionHistoryKey returns the safe cache/database history key for sessionID.
-func ValidSessionHistoryKey(sessionID string) string {
-	return validSessionHistoryKey(sessionID)
-}
-
 func (s *Service) deleteLocalHistory(namespace, sessionID string) {
 	ns := strings.TrimSpace(namespace)
 	if ns == "" {

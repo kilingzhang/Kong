@@ -4,8 +4,6 @@ package codex
 
 import (
 	"context"
-	"strconv"
-	"strings"
 	"syscall"
 )
 
@@ -14,37 +12,6 @@ type ProcessEntry struct {
 	PID  int
 	PPID int
 	Comm string
-}
-
-// ParseProcessTable parses `ps -axo pid=,ppid=,comm=` output lines into ProcessEntry records.
-func ParseProcessTable(raw string) []ProcessEntry {
-	lines := strings.Split(raw, "\n")
-	entries := make([]ProcessEntry, 0, len(lines))
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		fields := strings.Fields(trimmed)
-		if len(fields) < 2 {
-			continue
-		}
-		pid, err1 := strconv.Atoi(fields[0])
-		ppid, err2 := strconv.Atoi(fields[1])
-		if err1 != nil || err2 != nil || pid <= 0 {
-			continue
-		}
-		comm := ""
-		if len(fields) >= 3 {
-			comm = strings.Join(fields[2:], " ")
-		}
-		entries = append(entries, ProcessEntry{
-			PID:  pid,
-			PPID: ppid,
-			Comm: comm,
-		})
-	}
-	return entries
 }
 
 // DescendantPIDSet returns all transitive child PIDs strictly below rootPID (excluding rootPID itself).

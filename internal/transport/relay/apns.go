@@ -437,11 +437,6 @@ func (a *APNSRelay) buildAndValidateAPNSPayload(req *APNSLiveActivityRequest, no
 	return token, env, body, priority, expiration, nil
 }
 
-// Forward signs a fresh/cached ES256 provider JWT and delivers the Live Activity payload to Apple APNs.
-func (a *APNSRelay) Forward(ctx context.Context, tokenHex, env string, body []byte, priority int, now time.Time) (APNSLiveActivityResponse, int) {
-	return a.forwardWithExpiration(ctx, tokenHex, env, body, priority, now.Unix()+apnsUpdateExpirationSeconds, now)
-}
-
 func (a *APNSRelay) forwardWithExpiration(ctx context.Context, tokenHex, env string, body []byte, priority int, expiration int64, now time.Time) (APNSLiveActivityResponse, int) {
 	jwt, err := a.providerJWT(now)
 	if err != nil {

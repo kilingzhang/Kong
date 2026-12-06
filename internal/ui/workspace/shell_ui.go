@@ -327,8 +327,6 @@ func (w *Controller) Group(c *ui.Context, t *ui.Theme, p kit.Palette, children f
 	ui.Column(c).Radius(12).Background(card).Clip().Children(children)
 }
 
-func Divider(c *ui.Context, p kit.Palette) { ui.Box(c).Height(1).Margin(0, 10).Background(p.Border) }
-
 func (w *Controller) SyncMainWindowMaterial() {
 	win := w.host.Window()
 	if win == nil || win.IsDestroyed() {

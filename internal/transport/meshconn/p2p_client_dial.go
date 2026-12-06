@@ -330,20 +330,6 @@ func NotifyIrohClientNetworkChanged() {
 	}()
 }
 
-// CloseSharedIrohClientEndpoint shuts down the lazy shared client Iroh endpoint.
-func CloseSharedIrohClientEndpoint() {
-	sharedIrohClientMu.Lock()
-	ep := sharedIrohClientEP
-	sharedIrohClientEP = nil
-	sharedIrohClientInfo = irohp2p.EndpointInfo{}
-	sharedIrohClientProxyURL = ""
-	sharedIrohClientReprobeAt = time.Time{}
-	sharedIrohClientMu.Unlock()
-	if ep != nil {
-		_ = ep.Close()
-	}
-}
-
 // IrohDialOptions describes one target-specific Iroh hybrid P2P connection.
 type IrohDialOptions struct {
 	EndpointID  string

@@ -40,11 +40,6 @@ var AllProviders = []ProviderKind{
 	ProviderMuse,
 }
 
-// IsValidProvider reports whether kind is a known provider identifier.
-func IsValidProvider(kind ProviderKind) bool {
-	return slices.Contains(AllProviders, kind)
-}
-
 // Resolution selects daily or hourly bucketing.
 type Resolution string
 

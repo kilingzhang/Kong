@@ -130,12 +130,6 @@ func stripFencedAndInlineCode(text string) string {
 	return b.String()
 }
 
-// EnglishReplyGuidance returns the concise Kong-layer session instruction requesting
-// English replies while preserving explicitly requested deliverable languages.
-func EnglishReplyGuidance() string {
-	return "Use English for your reasoning, explanations, questions, plans, and conversation replies. Kong's translation layer supplies Chinese translations separately. Preserve the language explicitly requested for deliverables, quoted text, app copy, documents, or code content. A user request for Chinese content does not change the conversation language. Do not add translations or vocabulary lessons yourself."
-}
-
 // ReadingTranslation removes fenced code blocks from translation that are verbatim
 // duplicates of fenced code blocks already shown in original, so bilingual mode
 // renders code only once.

@@ -19,18 +19,6 @@ const (
 	FeatureRemoteHostIrohRTPV1     = "remotehost_iroh_rtp_v1"
 )
 
-// RemoteHostFeatures is the full set advertised when a remoteHost backend is present.
-func RemoteHostFeatures() []string {
-	return []string{
-		FeatureRemoteHostV1,
-		FeatureRemoteHostPermissionsV1,
-		FeatureRemoteHostStreamV1,
-		FeatureRemoteHostInputV1,
-		FeatureRemoteHostHEVCV1,
-		FeatureRemoteHostIrohRTPV1,
-	}
-}
-
 // RemoteHost-specific error codes (spec §11).
 const (
 	ErrCodePermissionRequired      = "permission_required"

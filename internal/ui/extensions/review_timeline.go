@@ -10,11 +10,6 @@ import (
 	"kong/locales"
 )
 
-// ExtractLegacyReviewCards extracts inline Artideck review cards referenced by legacy loopback URLs.
-func ExtractLegacyReviewCards(text string) []agentproto.ArtifactCardMeta {
-	return kit.ExtractLegacyReviewCards(text)
-}
-
 // ArtideckReviewStatus returns the localized status subtitle for a submitted artifact review.
 func ArtideckReviewStatus(card *agentproto.ArtifactCardMeta, tx locales.Messages) string {
 	if card == nil || card.Status != "submitted" {
@@ -24,12 +19,6 @@ func ArtideckReviewStatus(card *agentproto.ArtifactCardMeta, tx locales.Messages
 		return tx.ExtArtifactSubmittedSummary(card.Feedback.Summary)
 	}
 	return tx.ExtArtifactSubmitted()
-}
-
-// MergeArtideckReviewEvent merges a verified submission or matching withdrawal
-// into current. Other events keep their own chronological entry.
-func MergeArtideckReviewEvent(current *agentproto.ArtifactCardMeta, ev *agentproto.ExtensionEventMeta) (updated *agentproto.ArtifactCardMeta, handled bool) {
-	return kit.MergeArtideckReviewEvent(current, ev)
 }
 
 // ParsedFeedback is the normalized user feedback parsed from a wake prompt XML payload.

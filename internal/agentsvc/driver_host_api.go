@@ -579,10 +579,6 @@ func RecordCodexRolloutPath(threadID, rolloutPath string) {
 	recordCodexRolloutPath(threadID, rolloutPath)
 }
 
-func ResolveCodexRolloutSegments(threadID string, createdAtMs int64) []string {
-	return resolveCodexRolloutSegmentsFromDisk(threadID, createdAtMs)
-}
-
 func HydrateCompactionItemsFromRollout(rolloutPath string, turns []agentproto.HydrateTurn) {
 	hydrateCompactionItemsFromRollout(rolloutPath, turns)
 }

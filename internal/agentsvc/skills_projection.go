@@ -54,11 +54,6 @@ func listSkillDirectory(dir, scope string) []agentproto.SkillMeta {
 	return out
 }
 
-// ListSkillDirectory discovers skills under dir and tags them with scope.
-func ListSkillDirectory(dir, scope string) []agentproto.SkillMeta {
-	return listSkillDirectory(dir, scope)
-}
-
 func parseSkillFrontmatter(content, fallbackName string) (name, description string) {
 	name = fallbackName
 	trimmed := strings.TrimLeft(content, "\ufeff \t\r\n")
