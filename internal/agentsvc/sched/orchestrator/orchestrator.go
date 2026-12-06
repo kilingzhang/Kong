@@ -86,15 +86,6 @@ func WithReviewCadence(n int) Option {
 	}
 }
 
-// WithMaxConsecutiveFailures overrides the consecutive verification failure threshold (default 2).
-func WithMaxConsecutiveFailures(n int) Option {
-	return func(m *Module) {
-		if n > 0 {
-			m.maxConsecutiveFailures = n
-		}
-	}
-}
-
 // WithClock overrides the wall clock used for event timestamps (for tests).
 func WithClock(now func() time.Time) Option {
 	return func(m *Module) {
@@ -269,14 +260,6 @@ func EnterPlanModeDescriptor() agentproto.ToolDescriptor {
 		Name:        ToolEnterPlanMode,
 		Description: "Hand execution back to planner for plan review with a concise summary of completed work, checks run, or blockers.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"reason":{"type":"string","minLength":1,"description":"Why execution is handing back to planner (completed, review due, user follow-up, or blocked/two-failure escalation)."},"handoff":{"type":"string","description":"Optional concise 10-20 line cross-agent handoff brief (goal, completed changes, modified files & functions, verification results, remaining blockers & next step) when planner runs on a different agent runtime."}},"required":["reason"],"additionalProperties":false}`),
-	}
-}
-
-// ToolDescriptors returns both symmetrical Orchestrator control tool descriptors.
-func ToolDescriptors() []agentproto.ToolDescriptor {
-	return []agentproto.ToolDescriptor{
-		ExitPlanModeDescriptor(),
-		EnterPlanModeDescriptor(),
 	}
 }
 

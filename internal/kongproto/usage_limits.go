@@ -555,13 +555,15 @@ func MaskEmail(email string) string {
 	if at <= 0 {
 		return trimmed
 	}
-	local := trimmed[:at]
 	domain := trimmed[at:]
-	if len([]rune(local)) <= 2 {
-		return local[:1] + "***" + domain
+	// Cut on characters, never bytes: a short non-ASCII local part must not be
+	// split in the middle of a character.
+	runes := []rune(trimmed[:at])
+	keep := 2
+	if len(runes) <= 2 {
+		keep = 1
 	}
-	runes := []rune(local)
-	return string(runes[:2]) + "***" + domain
+	return string(runes[:keep]) + "***" + domain
 }
 
 var agyVerificationURLRe = regexp.MustCompile(`^https://accounts\.google\.com/(?:v3/)?signin/continue\?[^\s\\#]+$`)

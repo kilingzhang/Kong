@@ -209,6 +209,23 @@ func (m *turnStallMonitor) noteTurnStarted(sessionID, turnID string) {
 	}
 }
 
+// closeEndedLocked fires a turn-ended signal once. setTimeoutReason can hand the live
+// tracker's signal to a pending timeout record, so both may hold the same channel;
+// every holder forgets it here before it is closed.
+func (m *turnStallMonitor) closeEndedLocked(sessionID string, ch chan struct{}) {
+	if ch == nil {
+		return
+	}
+	if cur := m.sessions[sessionID]; cur != nil && cur.endedCh == ch {
+		cur.endedCh = nil
+	}
+	if rec, ok := m.timeoutReasons[sessionID]; ok && rec.endedCh == ch {
+		rec.endedCh = nil
+		m.timeoutReasons[sessionID] = rec
+	}
+	close(ch)
+}
+
 func (m *turnStallMonitor) noteTurnEnded(sessionID, turnID string) {
 	if m == nil || strings.TrimSpace(sessionID) == "" {
 		return
@@ -216,17 +233,12 @@ func (m *turnStallMonitor) noteTurnEnded(sessionID, turnID string) {
 	clearedStall := false
 	m.mu.Lock()
 	if rec, ok := m.timeoutReasons[sessionID]; ok && rec.endedCh != nil && (turnID == "" || rec.turnID == "" || rec.turnID == turnID) {
-		close(rec.endedCh)
-		rec.endedCh = nil
-		m.timeoutReasons[sessionID] = rec
+		m.closeEndedLocked(sessionID, rec.endedCh)
 	}
 	cur := m.sessions[sessionID]
 	if cur != nil && (turnID == "" || cur.turnID == "" || cur.turnID == turnID) {
 		clearedStall = cur.stall != nil
-		if cur.endedCh != nil {
-			close(cur.endedCh)
-			cur.endedCh = nil
-		}
+		m.closeEndedLocked(sessionID, cur.endedCh)
 		delete(m.sessions, sessionID)
 		if len(m.sessions) == 0 && m.stopCh != nil {
 			close(m.stopCh)
@@ -663,10 +675,7 @@ func (m *turnStallMonitor) commitOutcomes(outcomes []stallEvalOutcome, now time.
 			if cur.stall != nil {
 				indexDirty = true
 			}
-			if cur.endedCh != nil {
-				close(cur.endedCh)
-				cur.endedCh = nil
-			}
+			m.closeEndedLocked(out.sessionID, cur.endedCh)
 			delete(m.sessions, out.sessionID)
 			continue
 		}
@@ -727,6 +736,19 @@ func (m *turnStallMonitor) commitOutcomes(outcomes []stallEvalOutcome, now time.
 	return indexDirty, timeouts, len(m.sessions) == 0
 }
 
+// stalledTurnStillRunning reports whether the turn a stall timeout was raised for is
+// still the session's turn. Asking only whether the session has a turn is not enough:
+// once the stalled turn has settled, a retry or a new message may already be running,
+// and force-finishing would settle that newer turn with the old turn's error.
+func (s *Service) stalledTurnStillRunning(sessionID, turnID string) bool {
+	if turnID == "" {
+		return s.hasActiveOrStartingTurn(sessionID)
+	}
+	s.turnRT.runtimeMu.Lock()
+	defer s.turnRT.runtimeMu.Unlock()
+	return s.turnRT.activeTurnBySession[sessionID] == turnID
+}
+
 func (s *Service) executeStalledTurnTimeout(act stallTimeoutAction) {
 	if s == nil || s.closed.Load() {
 		return
@@ -777,7 +799,7 @@ func (s *Service) executeStalledTurnTimeout(act stallTimeoutAction) {
 		}
 	}
 
-	if s.hasActiveOrStartingTurn(act.sessionID) {
+	if s.stalledTurnStillRunning(act.sessionID, act.turnID) {
 		s.finishDriverTurn(act.sessionID, agentproto.SessionEvent{
 			Type:      "turn_completed",
 			SessionID: act.sessionID,

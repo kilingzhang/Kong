@@ -115,6 +115,9 @@ func (r *WorktreeSetupScriptRunner) Start(ctx context.Context, input WorktreeSet
 	}
 
 	doneCh := make(chan WorktreeSetupScriptCompletion, 1)
+	// finishedCh tells the context watchdog below that the run is over. The watchdog
+	// must not wait on doneCh: a receive there would take the caller's completion.
+	finishedCh := make(chan struct{})
 	startedAt := time.Now()
 	var (
 		mu       sync.Mutex
@@ -129,6 +132,7 @@ func (r *WorktreeSetupScriptRunner) Start(ctx context.Context, input WorktreeSet
 		}
 		finished = true
 		mu.Unlock()
+		close(finishedCh)
 		if detacher, ok := r.pty.(interface{ DetachOutput(string) }); ok {
 			detacher.DetachOutput(termID)
 		}
@@ -210,7 +214,7 @@ func (r *WorktreeSetupScriptRunner) Start(ctx context.Context, input WorktreeSet
 			select {
 			case <-ctx.Done():
 				finishOnce(nil)
-			case <-doneCh:
+			case <-finishedCh:
 			}
 		}()
 	}

@@ -423,7 +423,14 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentproto.Session, step
 
 	if *step.ExitCode == 0 {
 		m.mu.Lock()
-		if st := m.failureTrack[s.ID]; st != nil {
+		st := m.failureTrack[s.ID]
+		if st == nil && itemID != "" {
+			// Remember successes seen before any failure too: replayed after a
+			// later failure, they must not reset the count a second time.
+			st = &verifyFailureState{seenItemIDs: make(map[string]bool)}
+			m.failureTrack[s.ID] = st
+		}
+		if st != nil {
 			if itemID != "" {
 				if st.seenItemIDs == nil {
 					st.seenItemIDs = make(map[string]bool)

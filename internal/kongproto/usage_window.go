@@ -144,6 +144,10 @@ func EnumerateHourStarts(sinceTime, untilTime time.Time) []string {
 // FormatCount formats an integer with comma thousands separators.
 func FormatCount(v int64) string {
 	if v < 0 {
+		if v == math.MinInt64 {
+			// -v overflows back to itself; group the digits of the magnitude instead.
+			return "-" + FormatCount(math.MaxInt64/1000) + "," + strconv.FormatInt(math.MaxInt64%1000+1, 10)
+		}
 		return "-" + FormatCount(-v)
 	}
 	s := strconv.FormatInt(v, 10)
@@ -169,6 +173,10 @@ func FormatCount(v int64) string {
 // values < 1000 render as integers; >= 1000 pick suffix after rounding so 999,999 -> "1M".
 func FormatTokens(value int64) string {
 	if value < 0 {
+		if value == math.MinInt64 {
+			// -value overflows back to itself; the rounded display is the same one unit up.
+			value++
+		}
 		return "-" + FormatTokens(-value)
 	}
 	if value < 1000 {

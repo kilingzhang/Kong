@@ -72,10 +72,6 @@ func ExtractInlineTranscriptAttachments(text string) (string, []agentproto.Media
 	return extractInlineTranscriptAttachments(text)
 }
 
-func ListShallowWorkspaceFiles(rootPath string, limit int) []agentproto.FuzzyFileHit {
-	return listShallowWorkspaceFiles(rootPath, limit)
-}
-
 func NormalizeFileChangeDiff(kind, raw string, rawIsPlainContent bool) (normalized string, add, del int) {
 	return normalizeFileChangeDiff(kind, raw, rawIsPlainContent)
 }

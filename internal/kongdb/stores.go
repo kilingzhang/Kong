@@ -195,6 +195,9 @@ func upsertPeerNodeTx(tx *sql.Tx, r PeerNodeRow) error {
 		r.NodeCardJSON = "{}"
 	}
 	r.Source = normalizePeerSource(r.Source)
+	// Reads, deletes and auth-failure updates trim the id, so store it trimmed too;
+	// otherwise a padded id would name a row no accessor can reach.
+	r.ID = strings.TrimSpace(r.ID)
 	if cleanHostID := strings.TrimSpace(r.HostID); cleanHostID != "" {
 		_, _ = tx.Exec(`DELETE FROM peer_nodes WHERE host_id = ? AND id != ?`, cleanHostID, r.ID)
 	}
@@ -287,130 +290,6 @@ func (db *DB) SetPeerNodeAuthFailure(id string, failed bool, authErr string, now
 }
 
 // --- 3. Paired Devices ---
-
-func normalizePairedKind(kind string) string {
-	if strings.EqualFold(strings.TrimSpace(kind), "icloud") {
-		return "icloud"
-	}
-	return "paired"
-}
-
-func upsertPairedDeviceTx(tx *sql.Tx, r PairedDeviceRow) error {
-	nowMs := time.Now().UnixMilli()
-	if r.CreatedAtMs <= 0 {
-		r.CreatedAtMs = nowMs
-	}
-	if r.AuthzVersion <= 0 {
-		r.AuthzVersion = 1
-	}
-	r.Kind = normalizePairedKind(r.Kind)
-	if r.Kind != "icloud" {
-		r.TokenPlaintext = ""
-	} else {
-		r.PairingDeviceKey = ""
-	}
-	_, err := tx.Exec(`
-		INSERT INTO paired_devices (
-			id, token_sha256, token_plaintext, kind, device_id, pairing_device_key, label,
-			screen_view, desktop_control, authz_version, created_at_ms, last_seen_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-			token_sha256 = excluded.token_sha256,
-			token_plaintext = excluded.token_plaintext,
-			kind = excluded.kind,
-			device_id = excluded.device_id,
-			pairing_device_key = excluded.pairing_device_key,
-			label = excluded.label,
-			screen_view = excluded.screen_view,
-			desktop_control = excluded.desktop_control,
-			authz_version = excluded.authz_version,
-			last_seen_at_ms = excluded.last_seen_at_ms
-	`,
-		r.ID, r.TokenSHA256, r.TokenPlaintext, r.Kind, r.DeviceID, r.PairingDeviceKey, r.Label,
-		boolToInt(r.ScreenView), boolToInt(r.DesktopControl), r.AuthzVersion,
-		r.CreatedAtMs, r.LastSeenAtMs,
-	)
-	return err
-}
-
-func (db *DB) ListPairedDevices() ([]PairedDeviceRow, error) {
-	if db == nil || db.core == nil {
-		return nil, errors.New("kongdb: nil database handle")
-	}
-	rows, err := db.core.sqlDB.Query(`
-		SELECT id, token_sha256, token_plaintext, kind, device_id, pairing_device_key, label,
-		       screen_view, desktop_control, authz_version, created_at_ms, last_seen_at_ms
-		FROM paired_devices
-		ORDER BY created_at_ms ASC, id ASC
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []PairedDeviceRow
-	for rows.Next() {
-		var r PairedDeviceRow
-		var sv, dc int
-		if err := rows.Scan(
-			&r.ID, &r.TokenSHA256, &r.TokenPlaintext, &r.Kind, &r.DeviceID, &r.PairingDeviceKey, &r.Label,
-			&sv, &dc, &r.AuthzVersion, &r.CreatedAtMs, &r.LastSeenAtMs,
-		); err != nil {
-			return nil, err
-		}
-		r.ScreenView = sv != 0
-		r.DesktopControl = dc != 0
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-func (db *DB) UpsertPairedDevice(r PairedDeviceRow) error {
-	return db.withWriteTx(func(tx *sql.Tx) error {
-		return upsertPairedDeviceTx(tx, r)
-	})
-}
-
-func (db *DB) ReplacePairedDevices(rows []PairedDeviceRow) error {
-	return db.withWriteTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM paired_devices`); err != nil {
-			return err
-		}
-		for _, r := range rows {
-			if err := upsertPairedDeviceTx(tx, r); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func (db *DB) DeletePairedDevice(id string) (bool, error) {
-	var deleted bool
-	err := db.withWriteTx(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`DELETE FROM paired_devices WHERE id = ?`, strings.TrimSpace(id))
-		if err != nil {
-			return err
-		}
-		n, _ := res.RowsAffected()
-		deleted = n > 0
-		return nil
-	})
-	return deleted, err
-}
-
-func (db *DB) DeletePairedDevicesByKind(kind string) (int64, error) {
-	var count int64
-	err := db.withWriteTx(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`DELETE FROM paired_devices WHERE kind = ?`, normalizePairedKind(kind))
-		if err != nil {
-			return err
-		}
-		count, _ = res.RowsAffected()
-		return nil
-	})
-	return count, err
-}
 
 // --- 4. Structured Configs ---
 

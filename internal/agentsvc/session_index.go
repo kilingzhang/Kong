@@ -4,8 +4,9 @@ package agentsvc
 
 import "kong/internal/agentproto"
 
-// updateTurnSession publishes the changed row after a turn lifecycle commit.
-// A revision gap or an observer that needs snapshots retains the full path.
+// updateTurnSession commits a change confined to one active session row (turn
+// lifecycle, triage) and publishes only that row. A revision gap or an
+// observer that needs snapshots retains the full path.
 func (s *Service) updateTurnSession(sessionID string, mutate func(*agentproto.Session)) (agentproto.Session, error) {
 	sess, revision, err := s.store.updateSession(sessionID, mutate)
 	if err != nil {

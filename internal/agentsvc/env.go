@@ -20,27 +20,6 @@ const (
 	pathProbeSuffix = "__END__"
 )
 
-// ResolveEnvironment discovers a usable PATH (including login-shell tools and
-// Homebrew paths under launchd) and locates the codex CLI binary.
-func ResolveEnvironment(ctx context.Context) (codexPath string, env []string, err error) {
-	return resolveEnvironmentWith(ctx, os.Getenv, os.Environ, os.UserHomeDir, probeShellPath)
-}
-
-func resolveEnvironmentWith(
-	ctx context.Context,
-	getenv func(string) string,
-	environ func() []string,
-	homeDirFn func() (string, error),
-	shellProbe func(context.Context, string) string,
-) (string, []string, error) {
-	mergedPath, env := buildMergedPathEnv(ctx, getenv, environ, homeDirFn, shellProbe)
-	codexPath, err := findBinaryInPath(mergedPath, "codex")
-	if err != nil {
-		return "", env, err
-	}
-	return codexPath, env, nil
-}
-
 func buildMergedPathEnv(
 	ctx context.Context,
 	getenv func(string) string,
@@ -228,20 +207,6 @@ func envKeyEquals(a, b string) bool {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
-}
-
-// PathHasRelativeOrEmptyEntry reports whether a POSIX PATH string contains an empty or relative
-// directory entry (which would make bare executable names resolve relative to cwd; T3 Code #41393).
-func PathHasRelativeOrEmptyEntry(raw string) bool {
-	if runtime.GOOS == "windows" || raw == "" {
-		return false
-	}
-	for _, entry := range strings.Split(raw, string(os.PathListSeparator)) {
-		if entry == "" || !filepath.IsAbs(entry) {
-			return true
-		}
-	}
-	return false
 }
 
 func splitPathList(raw string) []string {

@@ -141,12 +141,6 @@ func FilterExtensionSkills(sources []ExtensionSkillSource) []SkillEntry {
 	return out
 }
 
-// ScanAntigravitySkills resolves skills visible to an Antigravity session in projectRoot
-// following Antigravity's customization precedence plus `~/.agents/skills` and active extensions.
-func ScanAntigravitySkills(projectRoot, homeDir string, purePATHOnly bool, extSources []ExtensionSkillSource) []SkillEntry {
-	return ScanAntigravitySkillsWithProfile("", projectRoot, homeDir, purePATHOnly, extSources)
-}
-
 // DiscoverUniversalRules returns ordered `.agents` rule files (`AGENTS.md` and `.agents/rules/*.md`)
 // across global `<homeDir>/.agents/` and `<cwd>/.agents/`.
 func DiscoverUniversalRules(cwd, homeDir string, purePATHOnly bool) []string {

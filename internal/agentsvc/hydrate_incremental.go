@@ -117,6 +117,14 @@ func TrimHydrateResultForKnownTurns(res *agentproto.HydrateResult, known []agent
 		return
 	}
 
+	// The client holds a different turn right after the matched prefix: a turn the
+	// server rolled back and replaced. A delta would be spliced in after the wrong
+	// turn, so send the full authoritative window here as well.
+	if matched < len(res.Turns) && startIdx+matched < len(known) &&
+		strings.TrimSpace(known[startIdx+matched].TurnID) != strings.TrimSpace(res.Turns[matched].TurnID) {
+		return
+	}
+
 	lastMatchedID := res.Turns[matched-1].TurnID
 	res.IncrementalPrefixTurns = matched
 	res.PreviousTurnID = lastMatchedID

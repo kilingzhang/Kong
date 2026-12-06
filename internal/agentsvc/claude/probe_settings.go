@@ -664,12 +664,6 @@ func ResolveClaudeUpdateRequiredModels(version string) []agentproto.ClaudeUpdate
 	return out
 }
 
-// FormatClaudeVersionUpgradeMessage builds a concise upgrade advisory when the local CLI is older
-// than the minimum version required by newer Claude models (matching T3 Code ClaudeModelCatalog.ts).
-func FormatClaudeVersionUpgradeMessage(version string) string {
-	return FormatClaudeVersionUpgradeMessageForChannel(version, "", "")
-}
-
 // FormatClaudeVersionUpgradeMessageForChannel scopes upgrade guidance to the user's install channel
 // (matching T3 Code ClaudeModelCatalog:352-378): picks the lowest unavailable minVersion, instructs
 // `brew uninstall --cask claude-code && brew install --cask claude-code@latest` when Homebrew stable

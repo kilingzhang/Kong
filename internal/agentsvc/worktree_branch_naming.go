@@ -54,25 +54,6 @@ func BuildTemporaryWorktreeBranchName(mode, staticPrefix string) string {
 	return tempWorktreeBranchPrefix + tag
 }
 
-// IsTemporaryWorktreeBranch reports whether branch looks like an auto-generated placeholder branch.
-func IsTemporaryWorktreeBranch(branch string) bool {
-	trimmed := strings.TrimSpace(branch)
-	if strings.HasPrefix(trimmed, tempWorktreeBranchPrefix) {
-		return true
-	}
-	idx := strings.LastIndex(trimmed, "wt-")
-	if idx >= 0 && len(trimmed)-(idx+3) == 8 {
-		tail := trimmed[idx+3:]
-		for _, ch := range tail {
-			if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
-				return false
-			}
-		}
-		return true
-	}
-	return false
-}
-
 // SanitizeBranchName converts raw text into a safe, valid Git branch ref segment/path.
 func SanitizeBranchName(raw string) string {
 	s := strings.TrimSpace(raw)

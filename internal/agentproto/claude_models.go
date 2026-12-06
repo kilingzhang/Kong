@@ -396,23 +396,6 @@ func CompareClaudeSemver(a, b string) (int, bool) {
 	return 0, true
 }
 
-// EvaluateClaudeCLICompatibility classifies an installed Claude CLI version against T3 Code's manifest policy.
-func EvaluateClaudeCLICompatibility(cliVersion string) string {
-	if _, _, _, ok := ParseClaudeSemver(cliVersion); !ok {
-		return ClaudeCompatSupported
-	}
-	if cmp, ok := CompareClaudeSemver(cliVersion, ClaudeMinRecommendedVersion); ok && cmp >= 0 {
-		return ClaudeCompatRecommended
-	}
-	if cmp, ok := CompareClaudeSemver(cliVersion, ClaudeMinSupportedVersion); ok && cmp >= 0 {
-		return ClaudeCompatSupported
-	}
-	if cmp, ok := CompareClaudeSemver(cliVersion, ClaudeMinGracefulVersion); ok && cmp >= 0 {
-		return ClaudeCompatGraceful
-	}
-	return ClaudeCompatUnsupported
-}
-
 // ClaudeModelSupportedForVersion reports whether model m satisfies its minVersion / maxVersionExclusive gates.
 func ClaudeModelSupportedForVersion(m ModelOption, cliVersion string) bool {
 	if _, _, _, ok := ParseClaudeSemver(cliVersion); !ok {

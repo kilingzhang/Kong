@@ -273,17 +273,6 @@ func resolveClaudeProbeCwd(preferred string) string {
 	return ""
 }
 
-// ProbeClaudeWorkspaceSnapshot runs a zero-token capability probe anchored at a specific project cwd
-// to capture project-level `.claude/settings.json` model routes, effort caps, and settings fingerprint.
-func ProbeClaudeWorkspaceSnapshot(
-	ctx context.Context,
-	binaryPath, configDir, cwd string,
-	baseEnv []string,
-	configuredEnv map[string]string,
-) (agentproto.ClaudeCapabilitiesProbe, error) {
-	return probeClaudeCapabilitiesWithOptions(ctx, binaryPath, configDir, cwd, baseEnv, configuredEnv, nil)
-}
-
 type claudeProbeProcHandle struct {
 	cmd                *exec.Cmd
 	stdin              io.WriteCloser

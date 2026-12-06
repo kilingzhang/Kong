@@ -184,19 +184,30 @@ func MergeAndFilterDiscoveredHosts(selfHostID string, saved []HostRecord, lists 
 		}
 	}
 
-	out := make([]DiscoveredHost, 0, len(byKey))
-	for _, item := range byKey {
-		out = append(out, *item)
+	// Hosts without an ID are keyed by their first endpoint, so the merge key is
+	// the final tie-break: without it, same-label hosts would come back in map
+	// order and the list would reshuffle between identical calls.
+	keys := make([]string, 0, len(byKey))
+	for key := range byKey {
+		keys = append(keys, key)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].RequiresPairing != out[j].RequiresPairing {
-			return !out[i].RequiresPairing
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := byKey[keys[i]], byKey[keys[j]]
+		if a.RequiresPairing != b.RequiresPairing {
+			return !a.RequiresPairing
 		}
-		if out[i].Label != out[j].Label {
-			return out[i].Label < out[j].Label
+		if a.Label != b.Label {
+			return a.Label < b.Label
 		}
-		return out[i].HostID < out[j].HostID
+		if a.HostID != b.HostID {
+			return a.HostID < b.HostID
+		}
+		return keys[i] < keys[j]
 	})
+	out := make([]DiscoveredHost, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, *byKey[key])
+	}
 	return out
 }
 

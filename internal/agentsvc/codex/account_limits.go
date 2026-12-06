@@ -5,6 +5,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"kong/internal/agentproto"
 	"strings"
 	"time"
@@ -57,7 +58,7 @@ func isCodexCredentialRevoked(err error) bool {
 }
 
 func isTransientRateLimitsError(err error) bool {
-	if err == nil || err == context.Canceled {
+	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
 	lower := strings.ToLower(err.Error())

@@ -8,19 +8,16 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 )
 
 // WorktreeBranchSync synchronizes Git HEAD branch names across all sessions sharing
 // a worktree or checkout without spawning external git subprocesses on every tick.
-// It is event-driven and pauseable so hidden/idle apps do zero background work.
+// It is event-driven so hidden/idle apps do zero background work.
 type WorktreeBranchSync struct {
 	svc *Service
 
 	mu         sync.Mutex
 	lastBranch map[string]string
-	paused     atomic.Bool
-	stopped    atomic.Bool
 }
 
 // NewWorktreeBranchSync constructs an event-driven branch synchronizer for svc.
@@ -31,41 +28,11 @@ func NewWorktreeBranchSync(svc *Service) *WorktreeBranchSync {
 	}
 }
 
-// Pause suspends automatic HEAD checks while the app is hidden or idle.
-func (w *WorktreeBranchSync) Pause() {
-	if w != nil {
-		w.paused.Store(true)
-	}
-}
-
-// Resume re-enables HEAD checks when a window becomes active.
-func (w *WorktreeBranchSync) Resume() {
-	if w != nil {
-		w.paused.Store(false)
-	}
-}
-
-// Paused reports whether background sync is currently paused.
-func (w *WorktreeBranchSync) Paused() bool {
-	return w == nil || w.paused.Load()
-}
-
-// Stop marks the synchronizer stopped and releases cached state.
-func (w *WorktreeBranchSync) Stop() {
-	if w == nil {
-		return
-	}
-	w.stopped.Store(true)
-	w.mu.Lock()
-	clear(w.lastBranch)
-	w.mu.Unlock()
-}
-
 // SyncWorktree reads HEAD directly from worktreePath's .git metadata and updates every
 // session bound to worktreePath if the branch changed. Returns true only when at least
 // one session's branch actually changed (dirty-check invariant).
 func (w *WorktreeBranchSync) SyncWorktree(worktreePath string) bool {
-	if w == nil || w.svc == nil || w.stopped.Load() {
+	if w == nil || w.svc == nil {
 		return false
 	}
 	norm := normalizeWorktreePathKey(worktreePath)
@@ -105,30 +72,6 @@ func (w *WorktreeBranchSync) SyncWorktree(worktreePath string) bool {
 		}
 	}
 	return changed
-}
-
-// SyncAll sweeps all distinct active session worktree paths once when not paused.
-func (w *WorktreeBranchSync) SyncAll() int {
-	if w == nil || w.svc == nil || w.paused.Load() || w.stopped.Load() {
-		return 0
-	}
-	snap := w.svc.Index()
-	seen := make(map[string]struct{})
-	updated := 0
-	for _, sess := range snap.Sessions {
-		p := normalizeWorktreePathKey(sess.WorktreePath)
-		if p == "" {
-			continue
-		}
-		if _, dup := seen[p]; dup {
-			continue
-		}
-		seen[p] = struct{}{}
-		if w.SyncWorktree(p) {
-			updated++
-		}
-	}
-	return updated
 }
 
 // readGitHeadBranchDirect reads the active branch name from dir's .git file/directory

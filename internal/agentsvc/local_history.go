@@ -6,6 +6,7 @@ import (
 	"context"
 	"kong/internal/agentproto"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -320,25 +321,41 @@ func (s *Service) persistProviderTurnSnapshot(sessionID string, sess agentproto.
 	if !built || completedTurn == nil {
 		return
 	}
-	doc := s.loadLocalHistory(ns, sessionID)
 	nativeThreadID := sess.ActiveNativeThreadID()
 	if ns == LocalHistoryNamespaceClaude {
 		nativeThreadID = sess.NativeThreadIDForEngine(agentproto.EngineClaude)
 	}
-	if tid := firstNonEmptyString(nativeThreadID, strings.TrimSpace(ev.ThreadID)); tid != "" {
-		doc.ThreadID = tid
+	threadID := firstNonEmptyString(nativeThreadID, strings.TrimSpace(ev.ThreadID))
+	usage := s.tokenUsageForSession(sessionID)
+	diff := s.sessionTurnDiff(sessionID)
+	s.commitLocalHistoryTurn(ns, sessionID, *completedTurn, func(doc *PersistedSessionHistory) {
+		if threadID != "" {
+			doc.ThreadID = threadID
+		}
+		if usage != nil {
+			doc.TokenUsage = cloneTokenUsage(usage)
+		}
+		if diff != "" {
+			doc.TurnDiff = diff
+		}
+		if ns == LocalHistoryNamespaceClaude {
+			doc.ResumeSessionAt = "" // cleared once a new turn advances the conversation
+		}
+	})
+}
+
+// commitLocalHistoryTurn upserts one completed turn copy-on-write: the new
+// document shares every untouched stored turn with the cached one instead of
+// deep-copying the whole history on each turn. update may only reassign
+// top-level fields; it must never write through the document's slices or
+// pointers, which other readers of the cache still see.
+func (s *Service) commitLocalHistoryTurn(ns, sessionID string, turn agentproto.HydrateTurn, update func(*PersistedSessionHistory)) {
+	doc := s.loadSharedLocalHistory(ns, sessionID)
+	doc.Turns = upsertPersistedTurn(slices.Clone(doc.Turns), turn)
+	if update != nil {
+		update(&doc)
 	}
-	doc.Turns = upsertPersistedTurn(doc.Turns, *completedTurn)
-	if usage := s.tokenUsageForSession(sessionID); usage != nil {
-		doc.TokenUsage = cloneTokenUsage(usage)
-	}
-	if diff := s.sessionTurnDiff(sessionID); diff != "" {
-		doc.TurnDiff = diff
-	}
-	if ns == LocalHistoryNamespaceClaude {
-		doc.ResumeSessionAt = "" // cleared once a new turn advances the conversation
-	}
-	s.saveLocalHistory(ns, sessionID, doc)
+	s.storeLocalHistory(ns, sessionID, doc)
 }
 
 func upsertPersistedTurn(turns []agentproto.HydrateTurn, completed agentproto.HydrateTurn) []agentproto.HydrateTurn {

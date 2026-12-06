@@ -105,7 +105,7 @@ func TestDeltaBatcherOrderingAndUTF8Chunking(t *testing.T) {
 	}
 }
 
-func TestResolveEnvironmentFallbackFindBinary(t *testing.T) {
+func TestMergedPathEnvFindsShellProbedBinary(t *testing.T) {
 	tmp := t.TempDir()
 	binDir := filepath.Join(tmp, "shellbin")
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
@@ -116,7 +116,7 @@ func TestResolveEnvironmentFallbackFindBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gotBin, gotEnv, err := resolveEnvironmentWith(
+	mergedPath, gotEnv := buildMergedPathEnv(
 		context.Background(),
 		func(k string) string {
 			if k == "SHELL" {
@@ -128,8 +128,9 @@ func TestResolveEnvironmentFallbackFindBinary(t *testing.T) {
 		func() (string, error) { return tmp, nil },
 		func(context.Context, string) string { return binDir + ":/usr/local/bin" },
 	)
+	gotBin, err := findBinaryInPath(mergedPath, "codex")
 	if err != nil {
-		t.Fatalf("resolveEnvironmentWith: %v", err)
+		t.Fatalf("findBinaryInPath: %v", err)
 	}
 	if gotBin != fakeCodex {
 		t.Fatalf("codexPath=%q, want %q", gotBin, fakeCodex)

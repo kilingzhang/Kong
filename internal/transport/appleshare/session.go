@@ -371,11 +371,7 @@ func (s *Session) readFramebufferUpdate() error {
 func (s *Session) readRect(x, y, w, h int, enc Encoding) error {
 	switch enc {
 	case EncodingRaw:
-		buf := make([]byte, w*h*4)
-		if err := s.w.readFull(buf); err != nil {
-			return err
-		}
-		return blitRaw(s.fb, x, y, w, h, buf)
+		return readRawRows(s.w.readFull, s.fb, x, y, w, h)
 	case EncodingCopyRect:
 		sx, err := s.w.readU16()
 		if err != nil {
@@ -456,9 +452,18 @@ func readCutText(w *wire) (string, error) {
 	return string(b), nil
 }
 
+// skip discards n bytes through a fixed buffer, so a length taken from the
+// wire never turns into an allocation of that size.
 func skip(w *wire, n int) error {
-	_, err := w.readBytes(n)
-	return err
+	var buf [4096]byte
+	for n > 0 {
+		chunk := min(n, len(buf))
+		if err := w.readFull(buf[:chunk]); err != nil {
+			return err
+		}
+		n -= chunk
+	}
+	return nil
 }
 
 func (s *Session) notifyFrame() {

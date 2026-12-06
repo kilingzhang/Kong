@@ -1,3 +1,5 @@
+//go:build !ios && !android
+
 // Package agentinspect implements the read-only perception surface exposed to
 // the Creation Mode agent. Every command returns bounded, redacted metadata;
 // it never writes to the store, never accepts raw SQL or arbitrary file paths,

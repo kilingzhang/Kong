@@ -22,6 +22,10 @@ go tool mygo vet .
 ./script/test.sh
 ```
 
+When a change adds files, build tags, or platform-specific code, also run
+`./script/check-build-matrix.sh`. It type-checks Windows, Linux, iOS, and the
+tagged macOS builds that the macOS test run does not compile.
+
 For user-facing copy, update every locale and run
 `go tool mygo generate .` before the checks above.
 

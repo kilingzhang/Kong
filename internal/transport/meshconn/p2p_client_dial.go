@@ -337,22 +337,6 @@ func NotifyIrohClientNetworkChanged() {
 	}()
 }
 
-// CloseSharedIrohClientEndpoint shuts down the lazy shared client Iroh endpoint.
-func CloseSharedIrohClientEndpoint() {
-	sharedIrohClientMu.Lock()
-	ep := sharedIrohClientEP
-	sharedIrohClientEP = nil
-	sharedIrohClientInfo = irohp2p.EndpointInfo{}
-	sharedIrohClientProxyURL = ""
-	sharedIrohClientReprobeAt = time.Time{}
-	relayOnly := takeSharedIrohRelayOnlyEPsLocked()
-	sharedIrohClientMu.Unlock()
-	if ep != nil {
-		_ = ep.Close()
-	}
-	closeIrohEndpoints(relayOnly)
-}
-
 // takeSharedIrohRelayOnlyEPsLocked detaches every cached relay-only endpoint
 // so the caller can close them without holding the mutex. Must be called with
 // sharedIrohClientMu held.

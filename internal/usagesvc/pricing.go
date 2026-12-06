@@ -499,16 +499,6 @@ func LookupRate(table RateTable, model string) (ModelRate, bool) {
 	return ModelRate{}, false
 }
 
-// IsUnlistedModel reports whether model looks priceable but is missing from table.
-func IsUnlistedModel(table RateTable, model string) bool {
-	bare := bareModelName(stripVariantSuffix(normalizeRateKey(model)))
-	if bare == "" || unpriceableModels[bare] {
-		return false
-	}
-	_, ok := LookupRate(table, model)
-	return !ok
-}
-
 func ratesAt(rate ModelRate, speed kongproto.Speed, totals kongproto.TokenTotals) TokenRates {
 	prompt := totals.UncachedInputTokens + totals.CachedInputTokens + totals.CacheCreationTokens
 	var tier *SpeedRates

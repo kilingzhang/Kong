@@ -1,6 +1,6 @@
 # codex-sdk-go
 
-Idiomatic Go SDK for the [OpenAI Codex](https://github.com/openai/codex) JSON-RPC 2.0 protocol, app-server runtime helpers, and Codex login helpers. Stdlib only, zero external dependencies.
+Idiomatic Go SDK for the [OpenAI Codex](https://github.com/openai/codex) JSON-RPC 2.0 protocol and app-server runtime helpers. Stdlib only, zero external dependencies.
 
 Built against the [Codex app-server protocol schemas](appserver/protocol/schema/json/). Schema-derived coverage tests keep the typed request, notification, and server-request surfaces aligned with the checked-in protocol.
 
@@ -33,8 +33,6 @@ required. CI reads the Go version from `go.mod`.
 | `appserver/transport` | Newline-delimited JSON-RPC stdio transport and notification ordering | `codex-rs/app-server-transport/src/transport` |
 | `appserver` | `codex app-server --listen stdio://` process startup, client lifecycle, single-turn `Run`, streamed turns, and persistent conversations | `codex-rs/app-server`, `codex-rs/app-server-client` |
 | `appserver/replay` | Offline NDJSON transcript parser, workspace redactor, in-memory stdio replay peer, and deterministic scenario runner | Kong / T3 Code fixtures |
-| `login` | Codex OAuth authorization-code flow with PKCE and local/manual callback handling | `codex-rs/login` |
-| `login/auth` | Credential storage, JWT claim extraction, redaction, and `chatgptAuthTokens` payload helpers | `codex-rs/login`, `codex-rs/app-server-protocol` |
 
 ## Documentation
 
@@ -159,88 +157,6 @@ The stdlib-only `appserver/replay` package parses and redacts these NDJSON trans
 GOWORK=off go test -v -count=1 ./appserver/...
 ```
 
-## Codex OAuth
-
-Use `login` and `login/auth` to obtain ChatGPT/Codex subscription-backed tokens and pass them to the app-server as `chatgptAuthTokens`.
-
-```go
-import (
-	"context"
-	"fmt"
-	"sync"
-
-	codex "github.com/dominicnunez/codex-sdk-go/appserver/protocol"
-	"github.com/dominicnunez/codex-sdk-go/login"
-	"github.com/dominicnunez/codex-sdk-go/login/auth"
-)
-
-func loginWithAuthTokens(ctx context.Context, client *codex.Client, credentialPath string) error {
-	creds, err := login.Login(ctx, login.LoginOptions{
-		Config: login.Config{Originator: "my-codex-client"},
-		OnAuthURL: func(ctx context.Context, authURL string) error {
-			fmt.Println("Open this URL:", authURL)
-			return nil
-		},
-		ManualCode: func(ctx context.Context, prompt login.AuthPrompt) (string, error) {
-			fmt.Println(prompt.Message)
-			var input string
-			_, err := fmt.Scanln(&input)
-			return input, err
-		},
-	})
-	if err != nil {
-		return err
-	}
-	if err := auth.SaveCredentials(credentialPath, creds); err != nil {
-		return err
-	}
-
-	var credsMu sync.Mutex
-	client.SetApprovalHandlers(codex.ApprovalHandlers{
-		OnChatgptAuthTokensRefresh: func(ctx context.Context, params codex.ChatgptAuthTokensRefreshParams) (codex.ChatgptAuthTokensRefreshResponse, error) {
-			credsMu.Lock()
-			defer credsMu.Unlock()
-
-			refreshed, err := login.Refresh(ctx, login.Config{Originator: "my-codex-client"}, creds.RefreshToken)
-			if err != nil {
-				return codex.ChatgptAuthTokensRefreshResponse{}, err
-			}
-			if err := auth.SaveCredentials(credentialPath, refreshed); err != nil {
-				return codex.ChatgptAuthTokensRefreshResponse{}, err
-			}
-			creds = refreshed
-
-			payload, err := auth.NewAuthTokensRefreshResponse(refreshed)
-			if err != nil {
-				return codex.ChatgptAuthTokensRefreshResponse{}, err
-			}
-			return codex.ChatgptAuthTokensRefreshResponse{
-				AccessToken:      payload.AccessToken,
-				ChatgptAccountID: payload.ChatGPTAccountID,
-				ChatgptPlanType:  payload.ChatGPTPlanType,
-			}, nil
-		},
-	})
-
-	credsMu.Lock()
-	payload, err := auth.NewAuthTokensLoginParams(creds)
-	credsMu.Unlock()
-	if err != nil {
-		return err
-	}
-
-	_, err = client.Account.Login(ctx, &codex.ChatgptAuthTokensLoginAccountParams{
-		Type:             payload.Type,
-		AccessToken:      payload.AccessToken,
-		ChatgptAccountId: payload.ChatGPTAccountID,
-		ChatgptPlanType:  payload.ChatGPTPlanType,
-	})
-	return err
-}
-```
-
-This is a Codex app-server auth bridge. It is not OpenAI Platform API-key auth and it does not make ChatGPT subscriptions usable with generic `api.openai.com` API endpoints.
-
 ## Approval Handlers
 
 Codex is bidirectional — the server sends requests back to the client for approval. Register handlers to respond:
@@ -274,43 +190,12 @@ Services: `client.Thread`, `client.Turn`, `client.Account`, `client.Config`, `cl
 Runtime helpers import the protocol package instead of redefining schema-owned
 types, so `appserver/protocol/schema/json/` remains the canonical definition for the app-server contract.
 
-Process helpers reject relative binary paths. Pass credentials through supported environment variables or `login/auth` payloads instead of command-line arguments.
+Process helpers reject relative binary paths. Pass credentials through supported environment variables instead of command-line arguments.
 
 ## Origin
 
-Built from the JSON schemas in the [OpenAI Codex](https://github.com/openai/codex) app-server protocol and selected upstream login/runtime behavior. Local package structure follows the upstream `codex-rs/` owner paths where practical while preserving Go package boundaries. This is an unofficial community SDK.
+Built from the JSON schemas in the [OpenAI Codex](https://github.com/openai/codex) app-server protocol and selected upstream runtime behavior. Local package structure follows the upstream `codex-rs/` owner paths where practical while preserving Go package boundaries. This is an unofficial community SDK.
 
 ## Contributing
 
 Issues and PRs welcome on GitHub.
-
-### Local Hooks
-
-This repo uses shared Git hooks in `.githooks/`.
-
-Install hooks once after cloning:
-
-```bash
-git config --local core.hooksPath .githooks
-```
-
-Verify the setting:
-
-```bash
-git config --local --get core.hooksPath
-```
-
-Hook behavior:
-
-- `pre-commit`: checks formatting and lint against a private copy of the staged snapshot. It leaves working files and staging unchanged; files needing formatting must be formatted and staged before committing.
-- `pre-push`: runs `go test ./...`, `go test -race ./...`, `golangci-lint run ./...`, and `go mod tidy -diff` against a private copy of clean, checked-out `HEAD`. Other revisions and tracked edits are rejected before checks; working files and staging remain unchanged.
-
-The hook runner reuses only golangci-lint v2.14.0, matching CI, and installs that
-version with Go when needed. Hooks preserve caller-supplied Go experiments.
-Nix is optional; without it, hooks use the current environment's
-Go toolchain, which must meet the Go 1.27.3 minimum.
-
-[Hook verification](docs/hooks.md) describes staged-file selection, lint scope,
-supported file identities and verification cases.
-
-To bypass hooks intentionally for a one-off operation, use Git's standard `--no-verify` flag.

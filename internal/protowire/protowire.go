@@ -2,6 +2,7 @@ package protowire
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"unicode/utf8"
 )
@@ -146,6 +147,8 @@ func TimestampMs(m Fields) *int64 {
 }
 
 // TimestampNs decodes a google.protobuf.Timestamp message into Unix nanoseconds.
+// Timestamps past the int64 nanosecond range (after 2262-04-11) are reported
+// as absent instead of wrapping around to a negative value.
 func TimestampNs(m Fields) *int64 {
 	if m == nil {
 		return nil
@@ -154,6 +157,10 @@ func TimestampNs(m Fields) *int64 {
 	if sec <= 0 {
 		return nil
 	}
-	ns := sec*1_000_000_000 + NumberAt(m, 2)
+	nanos := NumberAt(m, 2)
+	if nanos < 0 || sec > (math.MaxInt64-nanos)/1_000_000_000 {
+		return nil
+	}
+	ns := sec*1_000_000_000 + nanos
 	return &ns
 }
