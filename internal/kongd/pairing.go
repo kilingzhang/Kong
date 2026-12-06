@@ -128,6 +128,12 @@ func newPairingService(dir string) *pairingService {
 		kind := "paired"
 		if strings.EqualFold(strings.TrimSpace(r.Kind), "icloud") {
 			kind = "icloud"
+		} else if strings.HasPrefix(r.PairingDeviceKey, remoteExecMeshKeyPrefix) {
+			// paired_devices stores only "paired" and "icloud". A Tailscale mesh
+			// credential is recognised by its device key, so it is still a mesh
+			// credential after a restart: it has to be trusted before it may run
+			// commands, and re-bootstrapping the peer replaces it.
+			kind = remoteExecTailscaleKind
 		}
 		if hasSharedICloud && kind == "icloud" && strings.TrimSpace(r.DeviceID) != "" {
 			needsPersist = true
