@@ -96,7 +96,17 @@ func (s *secureLayer) readRecord(r *bufio.Reader) error {
 	return nil
 }
 
+// maxRecordMessage is the largest message one record can carry: the 16-bit
+// record length must cover the 2-byte body length, the body, and the SHA-1
+// trailer in whole AES blocks.
+const maxRecordMessage = 0xFFF0 - 2 - sha1.Size
+
 func (s *secureLayer) writeMessage(w *bufio.Writer, msg []byte) error {
+	if len(msg) > maxRecordMessage {
+		// Both length fields are 16 bits wide. Writing a longer message would
+		// wrap them and desynchronise the record stream for the whole session.
+		return fmt.Errorf("appleshare: message of %d bytes exceeds the %d-byte record limit", len(msg), maxRecordMessage)
+	}
 	plainLen := 2 + len(msg) + sha1.Size
 	filler := (aes.BlockSize - plainLen%aes.BlockSize) % aes.BlockSize
 	plain := make([]byte, 2+len(msg)+filler+sha1.Size)

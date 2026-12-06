@@ -686,6 +686,20 @@ func (d *remoteHostFECDecoder) PushFEC(fecRaw []byte) [][]byte {
 	return d.tryRecover()
 }
 
+// retireFECEntries marks parity entries as consumed and releases their bodies.
+func (d *remoteHostFECDecoder) retireFECEntries(entries []*remoteHostFECEntry) {
+	for _, e := range entries {
+		if e.used {
+			continue
+		}
+		e.used = true
+		e.body = nil
+		if d.activeFECCount > 0 {
+			d.activeFECCount--
+		}
+	}
+}
+
 func (d *remoteHostFECDecoder) tryRecover() [][]byte {
 	d.expireStaleFEC()
 	if d.activeFECCount == 0 {
@@ -732,23 +746,18 @@ func (d *remoteHostFECDecoder) tryRecover() [][]byte {
 		entries := groupEntries[gi][:groupCounts[gi]]
 		var missingBuf [16]int
 		missingCols := missingBuf[:0]
+		maxKnownLen := 0
 		for col := 0; col < gk.count; col++ {
 			s := gk.baseSeq + uint16(col)
 			slot := &d.rtpRing[s&0x1ff]
 			if !slot.ok || slot.seq != s {
 				missingCols = append(missingCols, col)
+			} else if len(slot.raw) > maxKnownLen {
+				maxKnownLen = len(slot.raw)
 			}
 		}
 		if len(missingCols) == 0 {
-			for _, e := range entries {
-				if !e.used {
-					e.used = true
-					e.body = nil
-					if d.activeFECCount > 0 {
-						d.activeFECCount--
-					}
-				}
-			}
+			d.retireFECEntries(entries)
 			continue
 		}
 		// Deduplicate distinct parity rows available for this window.
@@ -765,6 +774,14 @@ func (d *remoteHostFECDecoder) tryRecover() [][]byte {
 			if len(e.body) > maxBodyLen {
 				maxBodyLen = len(e.body)
 			}
+		}
+		if maxKnownLen > maxBodyLen {
+			// The encoder sizes every parity body to the longest source packet
+			// of its window, so parity shorter than a received source packet was
+			// not computed over these packets. Discard it: subtracting the
+			// longer packet would index past the equation rows.
+			d.retireFECEntries(entries)
+			continue
 		}
 		m := len(missingCols)
 		if len(eqs) < m || maxBodyLen == 0 {
@@ -806,14 +823,7 @@ func (d *remoteHostFECDecoder) tryRecover() [][]byte {
 		if !solveGF256LinearSystem(aMat, bMat) {
 			continue
 		}
-		for _, e := range entries {
-			if !e.used {
-				e.used = true
-				if d.activeFECCount > 0 {
-					d.activeFECCount--
-				}
-			}
-		}
+		d.retireFECEntries(entries)
 		for j, missCol := range missingCols {
 			recLen := int(binary.BigEndian.Uint16(bMat[j][0:2]))
 			if recLen <= 0 || recLen > maxBodyLen {

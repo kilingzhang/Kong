@@ -25,6 +25,9 @@ func setPixel(img *image.RGBA, x, y int, r, g, b byte) {
 	img.Pix[off+3] = 0xFF
 }
 
+// blitRaw copies a w x h block of 4-byte pixels to (x, y). The part of the
+// block that falls outside the framebuffer is dropped, so a rectangle the
+// server sized for a different display can never index past the pixel buffer.
 func blitRaw(img *image.RGBA, x, y, w, h int, src []byte) error {
 	if w <= 0 || h <= 0 {
 		return nil
@@ -33,16 +36,43 @@ func blitRaw(img *image.RGBA, x, y, w, h int, src []byte) error {
 		return errors.New("appleshare: short raw rectangle")
 	}
 	for row := 0; row < h; row++ {
-		di := (y+row)*img.Stride + x*4
-		si := row * w * 4
-		for col := 0; col < w; col++ {
-			img.Pix[di] = src[si]
-			img.Pix[di+1] = src[si+1]
-			img.Pix[di+2] = src[si+2]
-			img.Pix[di+3] = 0xFF
-			di += 4
-			si += 4
+		blitRawRow(img, x, y+row, w, src[row*w*4:(row+1)*w*4])
+	}
+	return nil
+}
+
+// blitRawRow writes one row of w 4-byte pixels at (x, y), clipped to the
+// framebuffer.
+func blitRawRow(img *image.RGBA, x, y, w int, src []byte) {
+	if y < 0 || y >= img.Rect.Dy() {
+		return
+	}
+	first := max(0, -x)
+	last := min(w, img.Rect.Dx()-x)
+	di := y*img.Stride + (x+first)*4
+	for col := first; col < last; col++ {
+		si := col * 4
+		img.Pix[di] = src[si]
+		img.Pix[di+1] = src[si+1]
+		img.Pix[di+2] = src[si+2]
+		img.Pix[di+3] = 0xFF
+		di += 4
+	}
+}
+
+// readRawRows reads h rows of w 4-byte pixels one row at a time and blits
+// them clipped. Reading by row keeps the stream in sync for any rectangle
+// while bounding the allocation a rectangle header can request to one row.
+func readRawRows(readFull func([]byte) error, img *image.RGBA, x, y, w, h int) error {
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	row := make([]byte, w*4)
+	for i := 0; i < h; i++ {
+		if err := readFull(row); err != nil {
+			return err
 		}
+		blitRawRow(img, x, y+i, w, row)
 	}
 	return nil
 }
@@ -60,8 +90,7 @@ func copyRect(img *image.RGBA, x, y, w, h, srcX, srcY int) error {
 		copy(tmp[row*w*4:(row+1)*w*4], img.Pix[si:si+w*4])
 	}
 	for row := 0; row < h; row++ {
-		di := (y+row)*img.Stride + x*4
-		copy(img.Pix[di:di+w*4], tmp[row*w*4:(row+1)*w*4])
+		blitRawRow(img, x, y+row, w, tmp[row*w*4:(row+1)*w*4])
 	}
 	return nil
 }
@@ -219,11 +248,12 @@ func readZlibRaw(z *zlibStream, img *image.RGBA, x, y, w, h int) error {
 	if err != nil {
 		return err
 	}
-	buf := make([]byte, w*h*4)
-	if _, err := io.ReadFull(r, buf); err != nil {
-		return fmtShortRead("zlib rectangle", err)
-	}
-	return blitRaw(img, x, y, w, h, buf)
+	return readRawRows(func(row []byte) error {
+		if _, err := io.ReadFull(r, row); err != nil {
+			return fmtShortRead("zlib rectangle", err)
+		}
+		return nil
+	}, img, x, y, w, h)
 }
 
 func readZRLE(z *zlibStream, img *image.RGBA, x, y, w, h int) error {
@@ -306,6 +336,9 @@ func readZRLEPalette(r io.Reader, img *image.RGBA, tr tileRect, size int, rle bo
 			return err
 		}
 		if !rle {
+			if value >= len(palette) {
+				return fmt.Errorf("appleshare: ZRLE palette index %d out of range", value)
+			}
 			setPixel(img, tr.x+pos%tr.w, tr.y+pos/tr.w, palette[value][0], palette[value][1], palette[value][2])
 			pos++
 			continue
@@ -408,7 +441,7 @@ func fillRect(img *image.RGBA, x, y, w, h int, p [3]byte) error {
 func skipCursor(w *wire, width, height int) error {
 	pixels := width * height * 4
 	mask := ((width + 7) / 8) * height
-	if _, err := w.readBytes(pixels + mask); err != nil {
+	if err := skip(w, pixels+mask); err != nil {
 		return fmtShortRead("cursor", err)
 	}
 	return nil
