@@ -255,7 +255,15 @@ func (s *Service) sessionHasDeferredNativeFork(sess agentproto.Session) bool {
 	return s.loadLocalHistory(ns, sess.ID).PendingNativeFork != nil
 }
 
+// loadLocalHistory returns a private deep copy the caller may mutate freely.
 func (s *Service) loadLocalHistory(namespace, sessionID string) PersistedSessionHistory {
+	return clonePersistedSessionHistory(s.loadSharedLocalHistory(namespace, sessionID))
+}
+
+// loadSharedLocalHistory returns the cached history without copying it. Cached
+// documents are immutable: a caller may reassign the returned struct's fields,
+// but must never write through its slices or pointers.
+func (s *Service) loadSharedLocalHistory(namespace, sessionID string) PersistedSessionHistory {
 	ns := strings.TrimSpace(namespace)
 	key := localHistoryCacheKey{namespace: ns, sessionID: sessionID}
 	cleanKey := validSessionHistoryKey(sessionID)
@@ -264,7 +272,7 @@ func (s *Service) loadLocalHistory(namespace, sessionID string) PersistedSession
 		mem, ok := s.localHist.cache[key]
 		s.localHist.mu.Unlock()
 		if ok {
-			return clonePersistedSessionHistory(mem)
+			return mem
 		}
 		return PersistedSessionHistory{SessionID: sessionID}
 	}
@@ -280,13 +288,13 @@ func (s *Service) loadLocalHistory(namespace, sessionID string) PersistedSession
 		if cur, ok := s.localHist.stamps[key]; ok && cur == stamp {
 			if mem, hasMem := s.localHist.cache[key]; hasMem {
 				s.localHist.mu.Unlock()
-				return clonePersistedSessionHistory(mem)
+				return mem
 			}
 		}
 	} else if !errors.Is(metaErr, kongdb.ErrUnsupported) {
 		if mem, hasMem := s.localHist.cache[key]; hasMem {
 			s.localHist.mu.Unlock()
-			return clonePersistedSessionHistory(mem)
+			return mem
 		}
 	}
 	s.localHist.mu.Unlock()
@@ -301,13 +309,13 @@ func (s *Service) loadLocalHistory(namespace, sessionID string) PersistedSession
 		if cur, ok := s.localHist.stamps[key]; ok && cur == stamp {
 			if mem, hasMem := s.localHist.cache[key]; hasMem {
 				s.localHist.mu.Unlock()
-				return clonePersistedSessionHistory(mem)
+				return mem
 			}
 		}
 	} else if getErr != nil {
 		if mem, hasMem := s.localHist.cache[key]; hasMem {
 			s.localHist.mu.Unlock()
-			return clonePersistedSessionHistory(mem)
+			return mem
 		}
 	}
 	s.localHist.mu.Unlock()
@@ -320,7 +328,7 @@ func (s *Service) loadLocalHistory(namespace, sessionID string) PersistedSession
 		mem, ok := s.localHist.cache[key]
 		s.localHist.mu.Unlock()
 		if ok {
-			return clonePersistedSessionHistory(mem)
+			return mem
 		}
 		return PersistedSessionHistory{SessionID: sessionID}
 	}
@@ -345,14 +353,21 @@ func (s *Service) loadLocalHistory(namespace, sessionID string) PersistedSession
 				}
 			}
 		}
-		s.localHist.cache[key] = clonePersistedSessionHistory(doc)
+		s.localHist.cache[key] = doc
 		s.localHist.stamps[key] = stamp
 	}
 	s.localHist.mu.Unlock()
 	return doc
 }
 
+// saveLocalHistory persists a copy of doc; the caller keeps ownership of doc.
 func (s *Service) saveLocalHistory(namespace, sessionID string, doc PersistedSessionHistory) {
+	s.storeLocalHistory(namespace, sessionID, clonePersistedSessionHistory(doc))
+}
+
+// storeLocalHistory persists doc and caches it as is, taking ownership: neither
+// the caller nor anyone else may write through doc's slices or pointers again.
+func (s *Service) storeLocalHistory(namespace, sessionID string, doc PersistedSessionHistory) {
 	ns := strings.TrimSpace(namespace)
 	if ns == "" {
 		return
@@ -376,7 +391,7 @@ func (s *Service) saveLocalHistory(namespace, sessionID string, doc PersistedSes
 			}
 		}
 	}
-	s.localHist.cache[key] = clonePersistedSessionHistory(doc)
+	s.localHist.cache[key] = doc
 	if s.db == nil || cleanKey == "" {
 		return
 	}

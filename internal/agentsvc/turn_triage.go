@@ -138,7 +138,8 @@ func (t *turnTriageService) updateTurnTriageOnSettled(sess agentproto.Session, s
 		showLoopReason(state.LoopAlert.Reason)
 	}
 
-	if _, snap, err := t.svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+	// Triage lives on one session row, so it takes the row-only publication path.
+	_, _ = t.svc.updateTurnSession(sess.ID, func(st *agentproto.Session) {
 		if st.Triage != nil && st.Triage.LoopAlert != nil && state.LoopAlert == nil {
 			la := *st.Triage.LoopAlert
 			state.LoopAlert = &la
@@ -148,9 +149,7 @@ func (t *turnTriageService) updateTurnTriageOnSettled(sess agentproto.Session, s
 			}
 		}
 		st.Triage = agentproto.CloneSessionTriageState(&state)
-	}); err == nil {
-		t.svc.notifyIndexChanged(snap)
-	}
+	})
 
 	if existingLoop != nil || outcome.Status != "completed" || strings.TrimSpace(outcome.AssistantText) == "" {
 		return
@@ -209,7 +208,7 @@ func (t *turnTriageService) refineWithSystemOne(
 	if latest.Triage != nil && latest.Triage.LoopAlert != nil {
 		return
 	}
-	if _, snap, uErr := t.svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+	_, _ = t.svc.updateTurnSession(sess.ID, func(st *agentproto.Session) {
 		if st.Triage == nil || st.Triage.TurnID != baseline.TurnID || st.Triage.LoopAlert != nil {
 			return
 		}
@@ -218,9 +217,7 @@ func (t *turnTriageService) refineWithSystemOne(
 		cp.Source = "systemone"
 		cp.UpdatedAtMs = t.currentTime().UnixMilli()
 		st.Triage = cp
-	}); uErr == nil {
-		t.svc.notifyIndexChanged(snap)
-	}
+	})
 }
 
 type systemOneTriageInput struct {
