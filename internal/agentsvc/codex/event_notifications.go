@@ -26,33 +26,8 @@ func (d *Driver) attachNotificationListeners(client *protocol.Client, acceptLega
 
 func (d *Driver) attachThreadLifecycleListeners(client *protocol.Client) []func() {
 	return []func(){
-		client.AddTurnDiffUpdatedListener(func(n protocol.TurnDiffUpdatedNotification) {
-			if d.svc == nil {
-				if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
-					openSess.setTurnRuntimeMeta(nil, n.Diff)
-					openSess.emitSessionEvent(agentproto.SessionEvent{
-						Type: "turn_diff_updated", ThreadID: n.ThreadID, TurnID: n.TurnID, Text: n.Diff,
-					})
-				}
-				return
-			}
-			sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID)
-			if !ok {
-				return
-			}
-			capped, changed := d.svc.SetSessionTurnDiff(sess.ID, n.Diff)
-			if !changed {
-				return
-			}
-			d.svc.EmitSessionEvent(agentproto.SessionEvent{
-				Type:      "turn_diff_updated",
-				SessionID: sess.ID,
-				ThreadID:  n.ThreadID,
-				TurnID:    n.TurnID,
-				Text:      capped,
-			})
-		}),
 		client.AddThreadRevertedListener(func(n protocol.ThreadRevertedNotification) {
+			d.clearTurnDiff(n.ThreadID)
 			if d.svc != nil {
 				if d.consumeLocalThreadRevert(n.ThreadID) {
 					return
@@ -69,6 +44,7 @@ func (d *Driver) attachThreadLifecycleListeners(client *protocol.Client) []func(
 		}),
 		client.AddThreadDeletedListener(func(n protocol.ThreadDeletedNotification) {
 			d.unmarkThreadLoaded(n.ThreadID)
+			d.clearTurnDiff(n.ThreadID)
 			if d.svc != nil {
 				d.svc.HandleUpstreamThreadDeleted(n.ThreadID)
 			}
@@ -85,6 +61,7 @@ func (d *Driver) attachThreadLifecycleListeners(client *protocol.Client) []func(
 		}),
 		client.AddThreadClosedListener(func(n protocol.ThreadClosedNotification) {
 			d.unmarkThreadLoaded(n.ThreadID)
+			d.clearTurnDiff(n.ThreadID)
 		}),
 		client.AddThreadStatusChangedListener(func(n protocol.ThreadStatusChangedNotification) {
 			if d.svc != nil {

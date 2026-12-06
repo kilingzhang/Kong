@@ -502,7 +502,7 @@ func (c *Controller) ArtifactPreviewFor(anchorBlockID, serverID string, card age
 	if card.ProjectRoot == "" && exists {
 		card.ProjectRoot = c.host.BlockEffectiveProjectRoot(anchorBlockID)
 	}
-	card.PluginID = agentproto.CanonicalArtideckPluginID(strings.TrimSpace(card.PluginID))
+	card.PluginID = strings.TrimSpace(card.PluginID)
 	if card.PluginID == "" {
 		card.PluginID = agentproto.ArtideckPluginID
 	}
@@ -561,9 +561,9 @@ func (p *ArtifactPreview) browserURL(bridgeURL string) (string, error) {
 // LAN link in the local external browser when open_mode is "external_browser"
 // and the remote host has Artideck LAN Access enabled.
 func (c *Controller) AutoOpenIncomingArtifact(blockID, serverID string, card agentproto.ArtifactCardMeta, installed []kongrpc.ExtensionStatusInfo) {
-	cardPluginID := agentproto.CanonicalArtideckPluginID(card.PluginID)
+	cardPluginID := strings.TrimSpace(card.PluginID)
 	for _, ext := range installed {
-		if agentproto.CanonicalArtideckPluginID(ext.Record.ID) != cardPluginID {
+		if strings.TrimSpace(ext.Record.ID) != cardPluginID {
 			continue
 		}
 		switch ext.Record.EffectiveSetting(card.ProjectID, "open_mode", "timeline_card_only") {

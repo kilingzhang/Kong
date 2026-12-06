@@ -41,6 +41,16 @@ func (s *Server) registerCapabilityMethods() {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
+		// remote_exec runs a command on this device for a local target without
+		// going through the remote.exec RPC, so the device-side rule applies here.
+		if isRemoteExecInvoke(req) {
+			apiErr := s.authorizeRemoteExec(principal)
+			if apiErr != nil {
+				s.auditRemoteExecDenied(principal)
+				return nil, apiErr
+			}
+			ctx = context.WithValue(ctx, remoteExecPrincipalKey{}, principal)
+		}
 		res, err := s.sched.Gateway.InvokeCapability(ctx, req)
 		if err != nil {
 			return nil, mapCapabilityInvokeError(err)
@@ -50,6 +60,10 @@ func (s *Server) registerCapabilityMethods() {
 }
 
 func mapCapabilityInvokeError(err error) *kongproto.APIError {
+	var apiErr *kongproto.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr
+	}
 	switch {
 	case errors.Is(err, ctrlmcp.ErrToolNotFound):
 		return kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, err.Error())

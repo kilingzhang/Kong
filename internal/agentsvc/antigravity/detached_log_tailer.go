@@ -323,6 +323,7 @@ func (d *Driver) evaluateAntigravityDetachedLogStall(in agyDetachedLogStallInput
 			timeoutAt = lastOutputAt.Add(stallTimeout)
 		}
 		nextStall := agentsvc.BuildSessionStallState(stallKind, lastOutputAt, now, timeoutAt, cmdTitle, act, actOK)
+		nextStall.ItemID = st.toolCallID
 		changed := false
 		d.agy.rt.mu.Lock()
 		if d.agy.rt.detachedTools[st.threadID] != nil && d.agy.rt.detachedTools[st.threadID][st.toolCallID] == st.ref && !st.ref.isDaemon {

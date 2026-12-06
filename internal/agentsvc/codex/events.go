@@ -650,6 +650,9 @@ func (d *Driver) onItemCompleted(n protocol.ItemCompletedNotification) {
 	}
 	if ti.Kind == "file_change" && ti.ID != "" {
 		d.svc.DeleteLiveFileChanges(sess.ID, n.TurnID, ti.ID)
+		if ti.Status != "failed" && ti.Status != "declined" {
+			d.recordTurnDiffChanges(n.ThreadID, n.TurnID, ti.Changes)
+		}
 	}
 	d.svc.ApplyTrackedItemMeta(sess.ID, n.TurnID, clientID, &ti)
 	if ti.Kind == "compaction" {
@@ -717,6 +720,9 @@ func (d *Driver) onStandaloneItemCompleted(n protocol.ItemCompletedNotification)
 		return
 	}
 	sess.noteItemPhaseAndChanges(n.TurnID, ti.ID, ti.Phase, ti.Kind, ti.Changes)
+	if ti.Kind == "file_change" && ti.Status != "failed" && ti.Status != "declined" {
+		d.recordTurnDiffChanges(n.ThreadID, n.TurnID, ti.Changes)
+	}
 	emitStandaloneStep(sess, n.TurnID, ti)
 	tiCopy := ti
 	sess.emitSessionEvent(agentproto.SessionEvent{

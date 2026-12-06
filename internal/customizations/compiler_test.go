@@ -54,15 +54,15 @@ func TestCompilerPrecedenceManifestAndRuleDiscovery(t *testing.T) {
 
 	// Verify SyncAntigravitySkillsJSON dirty check & removal when empty.
 	profileDir := filepath.Join(state, "agy")
-	extDir := filepath.Join(t.TempDir(), "ryugi-skills")
+	extDir := filepath.Join(t.TempDir(), "artideck-skills")
 	writeSkill(extDir, "artifacts", "artifacts", "Artifacts")
 	SyncAntigravitySkillsJSON(profileDir, home, false, []ExtensionSkillSource{{
-		PluginID:     "ryugi",
+		PluginID:     "artideck",
 		Dir:          extDir,
 		IncludeNames: []string{"interface-craft", "artifacts"},
 	}}, true)
 	mf := BuildAntigravitySkillsManifest(home, false, []ExtensionSkillSource{{
-		PluginID:     "ryugi",
+		PluginID:     "artideck",
 		Dir:          extDir,
 		IncludeNames: []string{"interface-craft", "artifacts"},
 	}})

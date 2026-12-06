@@ -8,21 +8,22 @@ import (
 
 // Preferences is the versioned, application-owned settings document.
 type Preferences struct {
-	Server        ServerClientPreferences      `json:"server"`
-	Version       int                          `json:"version"`
-	Network       NetworkPreferences           `json:"network,omitempty"`
-	Interface     InterfacePreferences         `json:"interface"`
-	Themes        ThemePreferences             `json:"themes"`
-	Shortcuts     ShortcutPreferences          `json:"shortcuts"`
-	Notifications NotificationPreferences      `json:"notifications"`
-	Integrations  IntegrationPreferences       `json:"integrations"`
-	Updates       UpdatePreferences            `json:"updates"`
-	Terminal      TerminalPreferences          `json:"terminal"`
-	Composer      ComposerPreferences          `json:"composer"`
-	Developer     DeveloperPreferences         `json:"developer"`
-	Usage         UsagePreferences             `json:"usage,omitempty"`
-	RemoteDesktop RemoteDesktopPreferences     `json:"remoteDesktop,omitempty"`
-	Archive       ArchivePreferences           `json:"archive,omitempty"`
+	Server        ServerClientPreferences  `json:"server"`
+	Version       int                      `json:"version"`
+	Network       NetworkPreferences       `json:"network,omitempty"`
+	Interface     InterfacePreferences     `json:"interface"`
+	Themes        ThemePreferences         `json:"themes"`
+	Shortcuts     ShortcutPreferences      `json:"shortcuts"`
+	Notifications NotificationPreferences  `json:"notifications"`
+	Integrations  IntegrationPreferences   `json:"integrations"`
+	Updates       UpdatePreferences        `json:"updates"`
+	Terminal      TerminalPreferences      `json:"terminal"`
+	Composer      ComposerPreferences      `json:"composer"`
+	Developer     DeveloperPreferences     `json:"developer"`
+	Usage         UsagePreferences         `json:"usage,omitempty"`
+	RemoteDesktop RemoteDesktopPreferences `json:"remoteDesktop,omitempty"`
+	Archive       ArchivePreferences       `json:"archive,omitempty"`
+	Agent         AgentPreferences         `json:"agent,omitempty"`
 }
 
 // Default returns a normalized Preferences document initialized with platform defaults.
@@ -47,6 +48,7 @@ func Default() Preferences {
 		Developer:     DeveloperPreferences{Enabled: true, MetalHUDLayout: MetalHUDLayoutStandard},
 		Usage:         DefaultUsagePreferences(),
 		Archive:       DefaultArchivePreferences(),
+		Agent:         DefaultAgentPreferences(),
 	}
 }
 
@@ -68,6 +70,7 @@ func NormalizeAll(p *Preferences) {
 	p.Developer.Normalize()
 	p.RemoteDesktop.Normalize()
 	p.Archive.Normalize()
+	p.Agent.Normalize()
 }
 
 // DifferFromDefaults reports whether any user-configurable setting in p differs

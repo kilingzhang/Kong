@@ -108,15 +108,17 @@ func TestParseCodexServerVersionAndProfile(t *testing.T) {
 			}
 			initParams := BuildInitializeParams("0.2.2", sv)
 			if tc.wantMode == agentsvc.ProtocolModeV2 {
-				if initParams.Capabilities == nil || !initParams.Capabilities.ExperimentalAPI || !initParams.Capabilities.RequestAttestation {
+				if initParams.Capabilities == nil || !initParams.Capabilities.ExperimentalAPI {
 					t.Fatalf("expected v2 capabilities set, got %+v", initParams.Capabilities)
 				}
-				if _, ok := initParams.Capabilities.Extensions["openai/form"]; !ok {
-					t.Fatalf("expected openai/form extension declared on v2")
+				if initParams.Capabilities.RequestAttestation {
+					t.Fatalf("Kong has no client attestation provider and must not opt into attestation/generate, got %+v", initParams.Capabilities)
 				}
-				if !slices.Contains(initParams.Capabilities.OptOutNotificationMethods, protocol.NotifyFileChangeOutputDelta) ||
-					!slices.Contains(initParams.Capabilities.OptOutNotificationMethods, protocol.NotifyThreadCompacted) {
-					t.Fatalf("expected deprecated notifications opted out, got %v", initParams.Capabilities.OptOutNotificationMethods)
+				if len(initParams.Capabilities.Extensions) != 0 {
+					t.Fatalf("Kong declares no initialize extensions before MCP apps land, got %v", initParams.Capabilities.Extensions)
+				}
+				if !slices.Equal(initParams.Capabilities.OptOutNotificationMethods, []string{protocol.NotifyTurnDiffUpdated}) {
+					t.Fatalf("expected only turn/diff/updated opted out like T3 Code, got %v", initParams.Capabilities.OptOutNotificationMethods)
 				}
 			} else if initParams.Capabilities != nil {
 				t.Fatalf("expected legacy initialize capabilities omitted, got %+v", initParams.Capabilities)
@@ -468,11 +470,17 @@ func TestRealCodexBinaryHandshakeV2Profile(t *testing.T) {
 		t.Fatalf("expected active process after Status")
 	}
 	initParams, initOK := proc.Client.InitializedParams()
-	if !initOK || initParams.Capabilities == nil || !initParams.Capabilities.ExperimentalAPI || !initParams.Capabilities.RequestAttestation {
+	if !initOK || initParams.Capabilities == nil || !initParams.Capabilities.ExperimentalAPI {
 		t.Fatalf("expected initialized v2 capabilities recorded on client, ok=%v params=%+v", initOK, initParams)
 	}
-	if _, hasForm := initParams.Capabilities.Extensions["openai/form"]; !hasForm {
-		t.Fatalf("expected openai/form in initialized extensions, got %+v", initParams.Capabilities.Extensions)
+	if initParams.Capabilities.RequestAttestation {
+		t.Fatalf("expected client attestation to stay opt-out on the wire, got %+v", initParams.Capabilities)
+	}
+	if len(initParams.Capabilities.Extensions) != 0 {
+		t.Fatalf("expected no initialized extensions, got %+v", initParams.Capabilities.Extensions)
+	}
+	if !slices.Equal(initParams.Capabilities.OptOutNotificationMethods, []string{protocol.NotifyTurnDiffUpdated}) {
+		t.Fatalf("expected only turn/diff/updated opted out on the wire, got %v", initParams.Capabilities.OptOutNotificationMethods)
 	}
 
 	proj, _, err := svc.AddProject("RealProbe", repoDir)

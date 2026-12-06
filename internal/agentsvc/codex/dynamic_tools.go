@@ -159,14 +159,3 @@ func (d *Driver) handleChatgptAuthTokensRefresh(ctx context.Context, params prot
 		ChatgptPlanType:  planType,
 	}, nil
 }
-
-func (d *Driver) handleAttestationGenerate(ctx context.Context, _ protocol.AttestationGenerateParams) (protocol.AttestationGenerateResponse, error) {
-	if d.svc == nil {
-		return protocol.AttestationGenerateResponse{}, errors.New("client attestation provider not configured")
-	}
-	tok, err := d.svc.GenerateClientAttestation(ctx)
-	if err != nil {
-		return protocol.AttestationGenerateResponse{}, err
-	}
-	return protocol.AttestationGenerateResponse{Token: tok}, nil
-}

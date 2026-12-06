@@ -461,7 +461,7 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 			}
 			a.renderAgentConnectionNotice(c, p, tx, sessSID)
 			if sess.ID != "" {
-				bCtx := agentComposerBannerCtx{T: t, P: p, Tones: tones, Tx: tx, BlockID: blk.ID, Sess: sess, AvailW: lane.Width}
+				bCtx := agentComposerBannerCtx{T: t, P: p, Tones: tones, Tx: tx, BlockID: blk.ID, Sess: sess, AvailW: lane.Width, Pv: pv, Sv: sv}
 				if sess.BackgroundTaskCount > 0 && (sv == nil || sv.ActiveTurnID == "") {
 					a.renderAgentBackgroundTasksBanner(c, bCtx)
 				} else if kit.SessionHasActiveTurnStall(sess) {
@@ -497,6 +497,8 @@ type agentComposerBannerCtx struct {
 	BlockID string
 	Sess    agentproto.Session
 	AvailW  float32
+	Pv      *PaneView
+	Sv      *SessionView
 }
 
 type agentBannerAction struct {
@@ -507,15 +509,17 @@ type agentBannerAction struct {
 }
 
 type agentStatusBannerArgs struct {
-	T       *ui.Theme
-	P       kit.Palette
-	Tones   kit.AgentTones
-	Tx      locales.Messages
-	Key     string
-	Text    string
-	Warning bool
-	AvailW  float32
-	Actions []agentBannerAction
+	T           *ui.Theme
+	P           kit.Palette
+	Tones       kit.AgentTones
+	Tx          locales.Messages
+	Key         string
+	Text        string
+	Warning     bool
+	AvailW      float32
+	Actions     []agentBannerAction
+	OnTextClick func()
+	JumpLabel   string
 }
 
 // renderAgentBackgroundTasksBanner keeps finite background commands running
@@ -540,13 +544,21 @@ func (a *Controller) renderAgentBackgroundTasksBanner(c *ui.Context, b agentComp
 		count        int
 		stalledSince int64
 	}{b.Sess.BackgroundTaskCount, b.Sess.BackgroundTaskStalledSinceMs}
+	var onTextClick func()
+	jumpLabel := ""
+	if target := agentchat.BackgroundTaskRevealItem(b.Sv.core(), b.Sess.BackgroundTaskItemID); target != nil {
+		onTextClick = func() { a.agentRevealTimelineItem(c, b.Pv, b.Sv, target) }
+		jumpLabel = b.Tx.AgentJumpToBackgroundTask()
+	}
 	renderAgentSessionStatusBanner(a, c, agentStatusBannerArgs{
 		T: b.T, P: b.P, Tones: b.Tones, Tx: b.Tx,
-		Key:     "bg-tasks-banner-" + b.BlockID + "-" + b.Sess.ID,
-		Text:    bannerText,
-		Warning: stalled,
-		AvailW:  b.AvailW,
-		Actions: actions,
+		Key:         "bg-tasks-banner-" + b.BlockID + "-" + b.Sess.ID,
+		Text:        bannerText,
+		Warning:     stalled,
+		AvailW:      b.AvailW,
+		Actions:     actions,
+		OnTextClick: onTextClick,
+		JumpLabel:   jumpLabel,
 	}, occ, func() {
 		if stalled && !c.WindowHidden() {
 			c.After(time.Minute)
@@ -646,6 +658,13 @@ func renderAgentSessionStatusBanner[T comparable](
 			OnClick:       act.OnClick,
 		})
 	}
+	pillH := rowH - 8
+	if stacked {
+		pillH = 22
+		if touch {
+			pillH = 28
+		}
+	}
 
 	if !stacked {
 		padEnd := float32(5)
@@ -655,11 +674,7 @@ func renderAgentSessionStatusBanner[T comparable](
 		container.FillWidth().MinWidth(0).MinHeight(rowH).Padding(4, padEnd, 4, 12).Gap(7).AlignItems(ui.Center)
 		container.Children(func() {
 			renderIndicator()
-			txt := ui.Text(c, args.Text).FontSize(12).FontWeight(500).FontFeatures("tnum").
-				TextColor(style.Text).Grow(1).MinWidth(0)
-			if !hasTwoActions {
-				txt.SingleLine().Ellipsis("…").Tooltip(args.Text)
-			}
+			a.renderAgentBannerMessage(c, args, style, pillH, !hasTwoActions)
 			for _, act := range args.Actions {
 				renderAction(act)
 			}
@@ -672,8 +687,7 @@ func renderAgentSessionStatusBanner[T comparable](
 	container.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 			renderIndicator()
-			ui.Text(c, args.Text).FontSize(12).FontWeight(500).FontFeatures("tnum").
-				TextColor(style.Text).Grow(1).MinWidth(0)
+			a.renderAgentBannerMessage(c, args, style, pillH, false)
 			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
 		})
 		ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(func() {
@@ -682,6 +696,43 @@ func renderAgentSessionStatusBanner[T comparable](
 			}
 		})
 	})
+}
+
+// renderAgentBannerMessage draws a banner message across its text channel. A
+// message that jumps somewhere is a transparent button filling the channel; its
+// hover pill and the trailing chevron hug the text, so only the chevron makes
+// the message wider.
+func (a *Controller) renderAgentBannerMessage(c *ui.Context, args agentStatusBannerArgs, style kit.NoticeSurfaceStyle, pillH float32, singleLine bool) {
+	text := func() ui.Element {
+		el := ui.Text(c, args.Text).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(style.Text).MinWidth(0)
+		if singleLine {
+			el.SingleLine().Ellipsis("…").Tooltip(args.Text)
+		}
+		return el
+	}
+	if args.OnTextClick == nil {
+		text().Grow(1)
+		return
+	}
+	p, tones := args.P, args.Tones
+	disableMotion := a.Host.AgentMotionDisabled(c)
+	btn := ui.ButtonBase(c.Key(args.Key + "-jump")).Grow(1).MinWidth(0).MinHeight(pillH).
+		Justify(ui.Start).AlignItems(ui.Center).KeepFocus().Label(args.Text).Tooltip(args.JumpLabel)
+	kit.ApplyTouchPressScale(c, btn, 0.985, disableMotion)
+	btn.Children(func() {
+		pill := ui.Row(c.Key(args.Key+"-jump-pill")).MaxWidthPercent(100).MinWidth(0).MinHeight(pillH).
+			Padding(0, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center)
+		if btn.Pressed() {
+			pill.Background(p.Pressed)
+		} else if btn.Hovered() {
+			pill.Background(p.Hover)
+		}
+		pill.Children(func() {
+			text().Shrink(1)
+			kit.RenderAgentTraceChevron(c, 0, tones.Secondary)
+		})
+	})
+	btn.OnClick(args.OnTextClick)
 }
 
 func FormatAgentTurnStallText(tx locales.Messages, now time.Time, st *agentproto.SessionStallState) string {

@@ -75,7 +75,7 @@ const (
 	SidebarGroupByProject
 )
 
-// DrawerToggleState captures an optional user override over automatic drawer/density behavior.
+// DrawerToggleState captures an optional user override over automatic drawer behavior.
 type DrawerToggleState uint8
 
 const (
@@ -89,7 +89,7 @@ type DesktopTriageState struct {
 	Filter              DesktopStatusFilter
 	GroupMode           SidebarGroupMode
 	PinnedToggle        DrawerToggleState
-	PinnedDensity       DrawerToggleState
+	CompactRows         bool
 	ProjectCollapsed    map[string]bool
 	FamilyQuietExpanded map[string]bool
 }
@@ -171,6 +171,13 @@ type DecisionDeckState struct {
 	ReplyHandle        ui.Handle
 	Scroll             ui.ScrollState
 	SessionIDsSnapshot []string
+}
+
+// SettleReadConfirmState holds the batch settle-read confirmation dialog state.
+type SettleReadConfirmState struct {
+	Open   bool
+	IDs    []string
+	Cancel ui.Handle
 }
 
 // PaletteState owns quick-palette open/query/scroll/cache and decision-deck overlay state.

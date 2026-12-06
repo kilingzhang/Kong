@@ -32,7 +32,6 @@ func (d *Driver) buildApprovalHandlers(acceptLegacy bool) protocol.ApprovalHandl
 		OnMcpServerElicitationRequest:     d.handleMcpElicitation,
 		OnDynamicToolCall:                 d.handleDynamicToolCall,
 		OnChatgptAuthTokensRefresh:        d.handleChatgptAuthTokensRefresh,
-		OnAttestationGenerate:             d.handleAttestationGenerate,
 	}
 	if acceptLegacy {
 		h.OnExecCommandApproval = d.handleLegacyExecCommandApproval

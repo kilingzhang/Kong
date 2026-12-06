@@ -208,3 +208,39 @@ func TestCollectMeshLinksStatsTailscaleAndClientDedup(t *testing.T) {
 		t.Fatalf("unexpected merged client entry: %+v", out.Peers[0])
 	}
 }
+
+func TestApplyIrohAddrAndRelay(t *testing.T) {
+	directDir := kongrpc.LinkDirectionStats{
+		Connected:  true,
+		Transport:  meshconn.ChannelP2P,
+		PathKind:   "direct",
+		RemoteAddr: "p2p://ac4095fd2b0c",
+	}
+	applyIrohAddrAndRelay(
+		&directDir,
+		"203.0.113.67:50425",
+		"https://aps1-1.relay.n0.iroh.link./",
+		"",
+		"https://198.51.100.20:7842/",
+	)
+	if directDir.RemoteAddr != "203.0.113.67:50425" || directDir.RelayNode != "aps1-1.relay.n0.iroh.link" {
+		t.Fatalf("unexpected direct Iroh metadata: %+v", directDir)
+	}
+
+	relayDir := kongrpc.LinkDirectionStats{
+		Connected:  true,
+		Transport:  meshconn.ChannelP2P,
+		PathKind:   "relay",
+		RemoteAddr: "p2p://ac4095fd2b0c",
+	}
+	applyIrohAddrAndRelay(
+		&relayDir,
+		"https://fra1-1.relay.n0.iroh.link./",
+		"",
+		"",
+		"https://198.51.100.20:7842/",
+	)
+	if relayDir.RelayNode != "fra1-1.relay.n0.iroh.link" || relayDir.RemoteAddr != "p2p://ac4095fd2b0c" {
+		t.Fatalf("unexpected relay Iroh metadata: %+v", relayDir)
+	}
+}

@@ -161,7 +161,7 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 
 	// Turn 1: bootstrap + selection_context + ExtraContext.
 	bridge.setBlocks(
-		agentsvc.ExtensionContextBlock{PluginID: "artideck", Label: "session_bootstrap", Content: "using-ryugi bootstrap instructions"},
+		agentsvc.ExtensionContextBlock{PluginID: "artideck", Label: "session_bootstrap", Content: "artideck bootstrap instructions"},
 		agentsvc.ExtensionContextBlock{PluginID: "artideck", Label: "selection_context", Content: `<kong_extension_context plugin="artideck" label="selection_context">Unread 1</kong_extension_context>`},
 	)
 	turnOpts1 := agentsvc.ExportToTurnOptions(agentproto.StartTurnOptions{
@@ -216,7 +216,7 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 	}
 
 	// Verify each turn received its own per-turn context in the user turn input and strips cleanly for display.
-	if !strings.Contains(turnInputTexts[0], "using-ryugi bootstrap instructions") ||
+	if !strings.Contains(turnInputTexts[0], "artideck bootstrap instructions") ||
 		!strings.Contains(turnInputTexts[0], "Unread 1") ||
 		!strings.Contains(turnInputTexts[0], "Reply in English.") {
 		t.Fatalf("turn 1 missing expected UserTurnContext:\n%s", turnInputTexts[0])
@@ -225,7 +225,7 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 		t.Fatalf("turn 1 stripped prompt = %q, want %q", got, "First prompt")
 	}
 
-	if strings.Contains(turnInputTexts[1], "using-ryugi bootstrap instructions") ||
+	if strings.Contains(turnInputTexts[1], "artideck bootstrap instructions") ||
 		!strings.Contains(turnInputTexts[1], "Unread 2") ||
 		strings.Contains(turnInputTexts[1], "Reply in English.") {
 		t.Fatalf("turn 2 unexpected UserTurnContext:\n%s", turnInputTexts[1])

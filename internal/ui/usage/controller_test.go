@@ -5,12 +5,58 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
+
+func TestFetchLimitsCooldownSuppressesRetryAfterRPCError(t *testing.T) {
+	h := newFakeHost()
+	u := New(h)
+	h.rpcHandler = func(context.Context, string, string, any, any) error {
+		return fmt.Errorf("usage probe failed")
+	}
+
+	u.FetchLimits(false)
+	if len(h.rpcCalls) != 1 {
+		t.Fatalf("initial FetchLimits(false) RPC calls = %d, want 1", len(h.rpcCalls))
+	}
+	u.FetchLimits(false)
+	if len(h.rpcCalls) != 1 {
+		t.Fatalf("failed fetch retried inside cooldown: RPC calls = %d, want 1", len(h.rpcCalls))
+	}
+
+	u.HostData.LimitsLastAutoAt[kit.LocalServerID] = time.Now().Add(-usageAutoLimitsCooldown - time.Second)
+	u.FetchLimits(false)
+	if len(h.rpcCalls) != 2 {
+		t.Fatalf("FetchLimits(false) after cooldown RPC calls = %d, want 2", len(h.rpcCalls))
+	}
+}
+
+func TestFetchLimitsSkipsAutoRefreshWhenSignInRequired(t *testing.T) {
+	h := newFakeHost()
+	u := New(h)
+	u.Limits[kit.LocalServerID] = kongproto.LimitsSnapshot{
+		HostID: kit.LocalServerID,
+		Accounts: []kongproto.ProviderAccountLimits{{
+			Driver:            kongproto.ProviderCodex,
+			UnavailableReason: kongproto.UnavailableReasonAuthRequired,
+		}},
+	}
+
+	u.FetchLimits(false)
+	if len(h.rpcCalls) != 0 {
+		t.Fatalf("auto refresh queried while sign-in is required: %v", h.rpcCalls)
+	}
+
+	u.FetchLimits(true)
+	if len(h.rpcCalls) != 1 {
+		t.Fatalf("explicit refresh RPC calls = %d, want 1", len(h.rpcCalls))
+	}
+}
 
 func TestUsageAuthRequiredTextListsHosts(t *testing.T) {
 	tx := locales.In("zh-Hans")

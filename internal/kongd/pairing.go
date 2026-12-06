@@ -341,11 +341,18 @@ func (p *pairingService) issueCredentialLocked(cred pairedCredential) (string, k
 		return "", kongproto.PairedClientSummary{}, nil, errors.New("Client label is too long.")
 	}
 	var previous map[string]pairedCredential
-	if cred.Kind == "paired" && cred.PairingDeviceKey != "" {
+	if (cred.Kind == "paired" || cred.Kind == "tailscale") && cred.PairingDeviceKey != "" {
 		previous = make(map[string]pairedCredential)
 		for hash, existing := range p.credentials {
-			if existing.Kind == "paired" && existing.PairingDeviceKey == cred.PairingDeviceKey {
+			if existing.Kind == cred.Kind && existing.PairingDeviceKey == cred.PairingDeviceKey {
 				previous[hash] = existing
+			}
+		}
+		if cred.Kind == "tailscale" {
+			for _, existing := range previous {
+				cred.HostScreenView = existing.HostScreenView
+				cred.HostDesktopControl = existing.HostDesktopControl
+				break
 			}
 		}
 	}
@@ -401,6 +408,32 @@ func (p *pairingService) mint(label string) (string, kongproto.PairedClientSumma
 		return "", kongproto.PairedClientSummary{}, p.loadErr
 	}
 	token, summary, _, err := p.issueCredentialLocked(pairedCredential{Label: label, Kind: "paired"})
+	return token, summary, err
+}
+
+func (p *pairingService) ensureTailscalePeerToken(peerHostID, label string) (string, kongproto.PairedClientSummary, error) {
+	hid := strings.ToLower(strings.TrimSpace(peerHostID))
+	if hid == "" {
+		return "", kongproto.PairedClientSummary{}, errors.New("peer_host_id is required")
+	}
+	lbl := strings.TrimSpace(label)
+	if lbl == "" {
+		lbl = hid
+	}
+	if len(lbl) > 128 {
+		lbl = lbl[:128]
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.loadErr != nil {
+		return "", kongproto.PairedClientSummary{}, p.loadErr
+	}
+	token, summary, _, err := p.issueCredentialLocked(pairedCredential{
+		Label:            lbl,
+		Kind:             "tailscale",
+		Purpose:          kongproto.PairingPurposeGeneral,
+		PairingDeviceKey: "ts-mesh:" + hid,
+	})
 	return token, summary, err
 }
 

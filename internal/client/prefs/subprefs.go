@@ -149,6 +149,30 @@ func (p *ArchivePreferences) Normalize() {
 	p.AutoArchiveSettledAfter = agentproto.NormalizeAutoArchiveSettledAfter(p.AutoArchiveSettledAfter)
 }
 
+type AgentPreferences struct {
+	LoopGuardMode        string `json:"loopGuardMode,omitempty"`
+	LoopGuardRepeatCount int    `json:"loopGuardRepeatCount,omitempty"`
+}
+
+func DefaultAgentPreferences() AgentPreferences {
+	return AgentPreferences{
+		LoopGuardMode:        kongproto.LoopGuardModeBlock,
+		LoopGuardRepeatCount: kongproto.DefaultLoopGuardRepeatCount,
+	}
+}
+
+func (p *AgentPreferences) Normalize() {
+	if p == nil {
+		return
+	}
+	cfg := kongproto.NormalizeLoopGuardConfig(kongproto.LoopGuardConfig{
+		Mode:        p.LoopGuardMode,
+		RepeatCount: p.LoopGuardRepeatCount,
+	})
+	p.LoopGuardMode = cfg.Mode
+	p.LoopGuardRepeatCount = cfg.RepeatCount
+}
+
 type RDQuickInput struct {
 	ID    string `json:"id"`
 	Label string `json:"label,omitempty"`

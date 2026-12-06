@@ -197,13 +197,25 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	tr.emitNotify(ctx, "turn/diff/updated", map[string]any{
-		"threadId": "thr-m2",
-		"turnId":   "turn-m2-1",
-		"diff":     "--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n",
+	tr.emitNotify(ctx, "item/completed", map[string]any{
+		"threadId":      "thr-m2",
+		"turnId":        "turn-m2-1",
+		"completedAtMs": 1700000600,
+		"item": map[string]any{
+			"type":   "fileChange",
+			"id":     "fc-m2-diff-1",
+			"status": "completed",
+			"changes": []any{
+				map[string]any{
+					"path": "x.go",
+					"kind": map[string]any{"type": "update"},
+					"diff": "--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n",
+				},
+			},
+		},
 	})
 	batch1SessionEventWait(t, evCh, func(e agentproto.SessionEvent) bool {
-		return e.Type == "turn_diff_updated" && strings.Contains(e.Text, "+new")
+		return e.Type == "turn_diff_updated" && strings.HasPrefix(e.Text, "diff --git a/x.go b/x.go\n") && strings.Contains(e.Text, "+new")
 	})
 
 	tr.emitNotify(ctx, "warning", map[string]any{
@@ -342,10 +354,22 @@ func TestCodexGoalNotificationsIgnoredWhenCrossEngineSchedulerActive(t *testing.
 		},
 	})
 
-	tr.emitNotify(ctx, "turn/diff/updated", map[string]any{
-		"diff":     "diff --git a/x b/x",
-		"threadId": "thr-m2",
-		"turnId":   "turn-check",
+	tr.emitNotify(ctx, "item/completed", map[string]any{
+		"threadId":      "thr-m2",
+		"turnId":        "turn-check",
+		"completedAtMs": 1700000700,
+		"item": map[string]any{
+			"type":   "fileChange",
+			"id":     "fc-check-1",
+			"status": "completed",
+			"changes": []any{
+				map[string]any{
+					"path": "x",
+					"kind": map[string]any{"type": "update"},
+					"diff": "@@ -1 +1 @@\n-a\n+b\n",
+				},
+			},
+		},
 	})
 	batch1SessionEventWait(t, evCh, func(e agentproto.SessionEvent) bool {
 		if e.Type == "thread_goal_cleared" || e.Type == "thread_goal_updated" {

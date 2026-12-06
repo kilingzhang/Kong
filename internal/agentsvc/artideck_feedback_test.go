@@ -43,7 +43,7 @@ func TestArtideckFeedbackReceiptPersistsOnOriginalCard(t *testing.T) {
 		}
 		return out
 	}
-	artifactRoot := filepath.Join(root, ".ryugi", "artifacts")
+	artifactRoot := filepath.Join(root, ".artideck", "artifacts")
 	write := func(path, content string) {
 		t.Helper()
 		fullPath := filepath.Join(artifactRoot, path)
@@ -87,7 +87,7 @@ func TestArtideckFeedbackReceiptPersistsOnOriginalCard(t *testing.T) {
 	deliver("ryugi-comments", "document/review", `"unread":1`, "ordinary comment")
 	deliver("ryugi-answers", "document/review", `"submit":"ask-1","withdrawn":true`, "withdrawn answers")
 	accepted := deliver("ryugi-choices", "artboard/review", `"submit":"review-1","round":"r1","groups":2`,
-		"Ryugi choices artboard/review round r1 submitted (review-1, 2 groups). Draw the next round from these choices and the threads.\nComment list artboard/review\nGroups · 2 items\n  Navigation: Sidebar\n  Density: Compact\nMore: follow-up command")
+		"Artideck choices artboard/review round r1 submitted (review-1, 2 groups). Draw the next round from these choices and the threads.\nComment list artboard/review\nGroups · 2 items\n  Navigation: Sidebar\n  Density: Compact\nMore: follow-up command")
 	if out := announce("artboard"); out.ItemID != card.ItemID || out.Artifact.Feedback == nil {
 		t.Fatalf("re-announcing should preserve the receipt: %+v", out)
 	}

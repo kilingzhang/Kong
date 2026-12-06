@@ -502,18 +502,18 @@ func InferProjectScriptIcon(name, command string) string {
 
 // Project represents a workspace folder tracked by Kong for Agent sessions.
 type Project struct {
-	ID                    string            `json:"id"`
-	Name                  string            `json:"name"`
-	RootPath              string            `json:"root_path"`
-	CreatedAt             int64             `json:"created_at"`
-	UpdatedAt             int64             `json:"updated_at"`
-	PinnedAt              *int64            `json:"pinned_at,omitempty"`
-	ArchivedAt            *int64            `json:"archived_at,omitempty"`
-	Meta                  map[string]string `json:"meta,omitempty"`
+	ID                    string                `json:"id"`
+	Name                  string                `json:"name"`
+	RootPath              string                `json:"root_path"`
+	CreatedAt             int64                 `json:"created_at"`
+	UpdatedAt             int64                 `json:"updated_at"`
+	PinnedAt              *int64                `json:"pinned_at,omitempty"`
+	ArchivedAt            *int64                `json:"archived_at,omitempty"`
+	Meta                  map[string]string     `json:"meta,omitempty"`
 	Scripts               []ProjectScript       `json:"scripts,omitempty"`
 	ApprovalRules         []ProjectApprovalRule `json:"approval_rules,omitempty"`
 	TrackedRepos          []string              `json:"tracked_repos,omitempty"`
-	WorktreeLayoutCommand string            `json:"worktree_layout_command,omitempty"`
+	WorktreeLayoutCommand string                `json:"worktree_layout_command,omitempty"`
 }
 
 // IsCreation reports whether the project is the internal Creation Mode system workspace.
@@ -532,6 +532,7 @@ type SessionUnreadState struct {
 type SessionBackgroundState struct {
 	BackgroundTaskCount          int                `json:"background_task_count,omitempty"`
 	BackgroundTaskStalledSinceMs int64              `json:"background_task_stalled_since_ms,omitempty"`
+	BackgroundTaskItemID         string             `json:"background_task_item_id,omitempty"`
 	TurnStall                    *SessionStallState `json:"turn_stall,omitempty"`
 	BackgroundWakeupPending      bool               `json:"background_wakeup_pending,omitempty"`
 }
@@ -583,11 +584,11 @@ type Session struct {
 	Triage        *SessionTriageState    `json:"triage,omitempty"`
 	TopPending    *PendingRequestSummary `json:"top_pending,omitempty"`
 	TurnStartedAt *int64                 `json:"turn_started_at,omitempty"`
-	SettledAt     *int64 `json:"settled_at,omitempty"`
-	LastSettledAt *int64 `json:"last_settled_at,omitempty"`
-	CreatedAt     int64  `json:"created_at"`
-	UpdatedAt     int64  `json:"updated_at"`
-	ArchivedAt    *int64 `json:"archived_at,omitempty"`
+	SettledAt     *int64                 `json:"settled_at,omitempty"`
+	LastSettledAt *int64                 `json:"last_settled_at,omitempty"`
+	CreatedAt     int64                  `json:"created_at"`
+	UpdatedAt     int64                  `json:"updated_at"`
+	ArchivedAt    *int64                 `json:"archived_at,omitempty"`
 	SessionErrorState
 }
 
@@ -614,6 +615,9 @@ type SessionStallState struct {
 	ProcessPID  int     `json:"process_pid,omitempty"`
 	CPUPercent  float64 `json:"cpu_percent,omitempty"`
 	Command     string  `json:"command,omitempty"`
+	// ItemID names the timeline step the stall belongs to when the driver
+	// knows it, such as the command that launched a stalled background task.
+	ItemID string `json:"item_id,omitempty"`
 }
 
 func CloneSessionStallState(st *SessionStallState) *SessionStallState {

@@ -80,6 +80,16 @@ func clickAccessCenter(t *testing.T, tt *ui.Tester, role ui.Role, label string) 
 	return node.Bounds
 }
 
+func countTestText(tt *ui.Tester, text string) int {
+	count := 0
+	for _, shown := range tt.Texts() {
+		if shown == text {
+			count++
+		}
+	}
+	return count
+}
+
 func clickAccessBelow(t *testing.T, tt *ui.Tester, role ui.Role, label string, minY float32) ui.Rect {
 	t.Helper()
 	for _, info := range tt.AccessAll() {
@@ -309,6 +319,7 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 	a, _, tt, tx := newMobileHomeTestApp(t)
 	nowMs := time.Now().UnixMilli()
 	settledMs := nowMs - 60_000
+	pinnedMs := nowMs - 10_000
 
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	a.wsCtrl().PhoneShell.TabAutoSeeded = true
@@ -319,6 +330,7 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 			{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"},
 		},
 		Sessions: []agentproto.Session{
+			{ID: "s-pin", ProjectID: "proj-1", Title: "Pinned Session", Status: "idle", HasUnread: true, PinnedAt: &pinnedMs, UpdatedAt: nowMs - 3000},
 			{ID: "s-idle", ProjectID: "proj-1", Title: "Idle Session", Status: "idle", UpdatedAt: nowMs},
 			{ID: "s-unread", ProjectID: "proj-1", Title: "Unread Session", Status: "idle", HasUnread: true, UpdatedAt: nowMs - 500},
 			{ID: "s-run", ProjectID: "proj-1", Title: "Running Session", Status: "running", UpdatedAt: nowMs - 1000},
@@ -357,30 +369,65 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 			t.Fatalf("missing session status filter pill %q; texts=%v", lbl, tt.Texts())
 		}
 	}
-	for _, hiddenHeader := range []string{tx.SidebarWorkingShelf(), tx.SidebarScheduledShelf(), tx.SidebarOlderShelf()} {
-		if _, ok := tt.AccessByRole(ui.RoleButton, hiddenHeader); ok {
-			t.Fatalf("expected %q bucket header to be replaced by top filter pills; texts=%v", hiddenHeader, tt.Texts())
+	if !tt.HasText(tx.SidebarPinnedShelf()) || !tt.HasText(tx.SidebarRecentsShelf()) {
+		t.Fatalf("expected Pinned and Recents sections under All; texts=%v", tt.Texts())
+	}
+	for _, label := range []string{tx.SidebarWorkingShelf(), tx.SidebarSettledShelf()} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, label); !ok {
+			t.Fatalf("expected %q drawer under All; texts=%v", label, tt.Texts())
 		}
 	}
-	if !tt.HasText("Running Session") || !tt.HasText("Idle Session") || !tt.HasText("Unread Session") || !tt.HasText("Approval Session") {
-		t.Fatalf("expected active sessions in the flat All list; texts=%v", tt.Texts())
+	for _, hidden := range []string{tx.SidebarScheduledShelf(), tx.SidebarOlderShelf()} {
+		if tt.HasText(hidden) {
+			t.Fatalf("did not expect empty %q section under All; texts=%v", hidden, tt.Texts())
+		}
 	}
-	if tt.HasText("Settled Session") {
-		t.Fatalf("did not expect settled sessions in All; texts=%v", tt.Texts())
+	for _, shown := range []string{"Pinned Session", "Idle Session", "Unread Session", "Approval Session"} {
+		if !tt.HasText(shown) {
+			t.Fatalf("expected %q in its section under All; texts=%v", shown, tt.Texts())
+		}
+	}
+	for _, hidden := range []string{"Running Session", "Settled Session"} {
+		if tt.HasText(hidden) {
+			t.Fatalf("did not expect %q before opening its drawer; texts=%v", hidden, tt.Texts())
+		}
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-all", tt)
+
+	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
+	if !tt.HasText("Running Session") {
+		t.Fatalf("expected Running Session after opening Working drawer; texts=%v", tt.Texts())
+	}
+	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarSettledShelf())
+	if !tt.HasText("Settled Session") {
+		t.Fatalf("expected Settled Session after opening Settled drawer; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-all-expanded", tt)
 
 	// Unread filter shows only sessions with unread results.
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterUnread())
 	if a.chatCtrl().State.SidebarSearch.PhoneStatusFilter != kit.PhoneFilterUnread {
 		t.Fatalf("expected PhoneFilterUnread, got %v", a.chatCtrl().State.SidebarSearch.PhoneStatusFilter)
 	}
-	if _, ok := tt.Find("Unread Session"); !ok {
-		t.Fatalf("expected Unread Session under unread filter; texts=%v", tt.Texts())
+	for _, shown := range []string{"Pinned Session", "Unread Session"} {
+		if !tt.HasText(shown) {
+			t.Fatalf("expected %q under unread filter; texts=%v", shown, tt.Texts())
+		}
 	}
 	for _, hidden := range []string{"Idle Session", "Running Session", "Approval Session", "Settled Session"} {
 		if _, ok := tt.Find(hidden); ok {
 			t.Fatalf("did not expect %q under unread filter", hidden)
+		}
+	}
+	if countTestText(tt, tx.SidebarPinnedShelf()) != 1 || countTestText(tt, tx.SidebarRecentsShelf()) != 1 {
+		t.Fatalf("expected only populated Pinned and Recents sections under unread filter; texts=%v", tt.Texts())
+	}
+	if countTestText(tt, tx.SidebarWorkingShelf()) != 2 {
+		t.Fatalf("did not expect an empty Working section under unread filter; texts=%v", tt.Texts())
+	}
+	for _, hidden := range []string{tx.SidebarScheduledShelf(), tx.SidebarOlderShelf(), tx.SidebarSettledShelf()} {
+		if tt.HasText(hidden) {
+			t.Fatalf("did not expect empty %q section under unread filter; texts=%v", hidden, tt.Texts())
 		}
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-unread", tt)
@@ -398,9 +445,15 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 			t.Fatalf("did not expect %q under running filter", hidden)
 		}
 	}
-	for _, hiddenHeader := range []string{tx.SidebarWorkingShelf(), tx.SidebarRecentsShelf(), tx.SidebarSettledShelf()} {
-		if _, ok := tt.AccessByRole(ui.RoleButton, hiddenHeader); ok {
-			t.Fatalf("did not expect %q shelf header under running filter", hiddenHeader)
+	if countTestText(tt, tx.SidebarWorkingShelf()) != 3 {
+		t.Fatalf("expected one Working section header plus its tab under running filter; texts=%v", tt.Texts())
+	}
+	if countTestText(tt, tx.SidebarRecentsShelf()) != 0 {
+		t.Fatalf("did not expect an empty Recents section under running filter; texts=%v", tt.Texts())
+	}
+	for _, hidden := range []string{tx.SidebarScheduledShelf(), tx.SidebarOlderShelf(), tx.SidebarSettledShelf()} {
+		if tt.HasText(hidden) {
+			t.Fatalf("did not expect empty %q section under running filter; texts=%v", hidden, tt.Texts())
 		}
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-running", tt)
@@ -418,6 +471,17 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 			t.Fatalf("did not expect %q under approval filter", hidden)
 		}
 	}
+	if countTestText(tt, tx.SidebarRecentsShelf()) != 1 {
+		t.Fatalf("expected the populated Recents section under approval filter; texts=%v", tt.Texts())
+	}
+	if countTestText(tt, tx.SidebarWorkingShelf()) != 2 {
+		t.Fatalf("did not expect an empty Working section under approval filter; texts=%v", tt.Texts())
+	}
+	for _, hidden := range []string{tx.SidebarScheduledShelf(), tx.SidebarOlderShelf(), tx.SidebarSettledShelf()} {
+		if tt.HasText(hidden) {
+			t.Fatalf("did not expect empty %q section under approval filter; texts=%v", hidden, tt.Texts())
+		}
+	}
 
 	// Settled filter shows Settled Session even with SettledExpanded == false.
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterSettled())
@@ -432,27 +496,53 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 			t.Fatalf("did not expect %q under settled filter", hidden)
 		}
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarSettledShelf()); ok {
-		t.Fatal("expected settled sessions to render directly under the settled filter, not behind a drawer header")
+	if countTestText(tt, tx.SidebarSettledShelf()) != 1 {
+		t.Fatalf("expected one Settled section header under settled filter; texts=%v", tt.Texts())
+	}
+	if countTestText(tt, tx.SidebarRecentsShelf()) != 0 {
+		t.Fatalf("did not expect an empty Recents section under settled filter; texts=%v", tt.Texts())
+	}
+	if countTestText(tt, tx.SidebarWorkingShelf()) != 2 {
+		t.Fatalf("did not expect an empty Working section under settled filter; texts=%v", tt.Texts())
+	}
+	for _, hidden := range []string{tx.SidebarScheduledShelf(), tx.SidebarOlderShelf()} {
+		if tt.HasText(hidden) {
+			t.Fatalf("did not expect empty %q section under settled filter; texts=%v", hidden, tt.Texts())
+		}
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-settled", tt)
 
-	// Back to All restores the flat active list without any status bucket drawers.
+	// Back to All restores every populated section and its drawer.
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = false
+	a.chatCtrl().State.SidebarShelves.SettledExpanded = false
+	tt.Frame()
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterAll())
 	if a.chatCtrl().State.SidebarSearch.PhoneStatusFilter != kit.PhoneFilterAll || a.chatCtrl().State.SidebarShelves.SettledExpanded {
 		t.Fatalf("unexpected state returning to All filter: filter=%v settledExpanded=%v",
 			a.chatCtrl().State.SidebarSearch.PhoneStatusFilter, a.chatCtrl().State.SidebarShelves.SettledExpanded)
 	}
-	for _, shown := range []string{"Idle Session", "Unread Session", "Approval Session", "Running Session"} {
-		if _, ok := tt.Find(shown); !ok {
+	for _, shown := range []string{"Pinned Session", "Idle Session", "Unread Session", "Approval Session"} {
+		if !tt.HasText(shown) {
 			t.Fatalf("expected %q restored under All filter; texts=%v", shown, tt.Texts())
 		}
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarWorkingShelf()); ok {
-		t.Fatal("expected no Working drawer after returning to All")
+	for _, hidden := range []string{"Running Session", "Settled Session"} {
+		if tt.HasText(hidden) {
+			t.Fatalf("did not expect %q while its drawer is collapsed; texts=%v", hidden, tt.Texts())
+		}
 	}
+	for _, label := range []string{tx.SidebarWorkingShelf(), tx.SidebarSettledShelf()} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, label); !ok {
+			t.Fatalf("expected %q drawer after returning to All; texts=%v", label, tt.Texts())
+		}
+	}
+	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
+	if !tt.HasText("Running Session") {
+		t.Fatalf("expected Running Session after reopening the Working drawer; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-all-restored", tt)
 
-	// Empty filter results show a plain hint instead of an empty shelf header.
+	// Empty filter results show the centered empty state without empty section headers.
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 2,
 		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
@@ -462,14 +552,23 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 	if _, ok := tt.Find(tx.MobileFilterUnreadEmpty()); !ok {
 		t.Fatalf("expected unread empty hint; texts=%v", tt.Texts())
 	}
+	if tt.HasText(tx.SidebarPinnedShelf()) || tt.HasText(tx.SidebarRecentsShelf()) || tt.HasText(tx.SidebarSettledShelf()) {
+		t.Fatalf("did not expect section headers in the empty unread state; texts=%v", tt.Texts())
+	}
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterRunning())
 	if _, ok := tt.Find(tx.MobileFilterRunningEmpty()); !ok {
 		t.Fatalf("expected running empty hint; texts=%v", tt.Texts())
+	}
+	if tt.HasText(tx.SidebarRecentsShelf()) || tt.HasText(tx.SidebarSettledShelf()) {
+		t.Fatalf("did not expect section headers in the empty running state; texts=%v", tt.Texts())
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-running-empty", tt)
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileFilterSettled())
 	if _, ok := tt.Find(tx.AgentSettledEmpty()); !ok {
 		t.Fatalf("expected settled empty hint; texts=%v", tt.Texts())
+	}
+	if tt.HasText(tx.SidebarRecentsShelf()) || tt.HasText(tx.SidebarPinnedShelf()) {
+		t.Fatalf("did not expect section headers in the empty settled state; texts=%v", tt.Texts())
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-settled-empty", tt)
 }

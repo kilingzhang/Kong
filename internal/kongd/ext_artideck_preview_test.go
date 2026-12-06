@@ -42,7 +42,7 @@ func TestArtideckViewTicketRestoresLegacyPreview(t *testing.T) {
 	srv.extMgr.mu.Lock()
 	srv.extMgr.index.Items["artideck"] = kongrpc.ExtensionRecord{
 		ID: "artideck", Source: "official_catalog", Enabled: true, State: kongrpc.ExtStateActive,
-		GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP, kongrpc.ExtPermFSProjectDotDirPfx + ".ryugi", kongrpc.ExtPermNetworkNPMRegistry, kongrpc.ExtPermSessionReviewWake},
+		GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP, kongrpc.ExtPermFSProjectDotDirPfx + ".artideck", kongrpc.ExtPermNetworkNPMRegistry, kongrpc.ExtPermSessionReviewWake},
 	}
 	srv.extMgr.mu.Unlock()
 	srv.extMgr.hasActive.Store(true)
@@ -59,7 +59,7 @@ func TestArtideckViewTicketRestoresLegacyPreview(t *testing.T) {
 	staleURL := staleHub.URL
 	staleHub.Close()
 
-	serverInfo := filepath.Join(project.RootPath, ".ryugi", "artifacts", ".state", "server-info")
+	serverInfo := filepath.Join(project.RootPath, ".artideck", "artifacts", ".state", "server-info")
 	writeFile := func(path, content string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -146,12 +146,12 @@ func TestArtideckManagedHubIgnoresExternalProjectServerInfoFlip(t *testing.T) {
 	if err := os.MkdirAll(managedDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	externalInfo := filepath.Join(projRoot, ".ryugi", "artifacts", ".state", "server-info")
+	externalInfo := filepath.Join(projRoot, ".artideck", "artifacts", ".state", "server-info")
 	if err := os.MkdirAll(filepath.Dir(externalInfo), 0700); err != nil {
 		t.Fatal(err)
 	}
 
-	// Write external hub (e.g. ~/.ryugi 1.105.8 on 27319) into project server-info.
+	// Write an external Hub started outside Kong (port 27319) into the project server-info.
 	if err := os.WriteFile(externalInfo, []byte(`{"url":"http://localhost:27319/","port":27319,"boardPort":27329}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestArtideckManagedHubIgnoresExternalProjectServerInfoFlip(t *testing.T) {
 
 	// An unregistered project cleanly falls back to the project's own server-info.
 	otherRoot := t.TempDir()
-	otherInfo := filepath.Join(otherRoot, ".ryugi", "artifacts", ".state", "server-info")
+	otherInfo := filepath.Join(otherRoot, ".artideck", "artifacts", ".state", "server-info")
 	if err := os.MkdirAll(filepath.Dir(otherInfo), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -219,8 +219,7 @@ func TestArtideckAgentIsolationEnvAndSelectionRewrite(t *testing.T) {
 		t.Fatalf("expected empty ExtensionAgentEnv when Artideck is not installed, got %v", env)
 	}
 
-	// Simulate an already-installed legacy Artideck bundle without pinned cli.cjs,
-	// plus a cached 1.105.2 runtime in Kong's extension data cache.
+	// Simulate an already-installed Artideck bundle without a pinned runtime.
 	ver := "1.105.3-kong.1"
 	bundleDir := srv.extMgr.versionBundleDir("artideck", ver)
 	writeFile := func(path, content string) {
@@ -241,10 +240,6 @@ func TestArtideckAgentIsolationEnvAndSelectionRewrite(t *testing.T) {
 	if err := atomicSymlink(filepath.Join("versions", ver), srv.extMgr.currentBundleDir("artideck")); err != nil {
 		t.Fatal(err)
 	}
-	cacheRoot := filepath.Join(srv.extMgr.pluginDataDir("artideck"), "cache", "ryugi", "artifacts")
-	writeFile(filepath.Join(cacheRoot, "latest.json"), `{"version":"1.105.2","checkedAt":1}`)
-	writeFile(filepath.Join(cacheRoot, "1.105.2", "node_modules", "ryugi-artifacts", "package.json"), `{"name":"ryugi-artifacts","version":"1.105.2"}`)
-	writeFile(filepath.Join(cacheRoot, "1.105.2", "node_modules", "ryugi-artifacts", "dist", "cli.cjs"), "// cli\n")
 
 	srv.extMgr.mu.Lock()
 	srv.extMgr.index.Items["artideck"] = kongrpc.ExtensionRecord{
@@ -263,9 +258,6 @@ func TestArtideckAgentIsolationEnvAndSelectionRewrite(t *testing.T) {
 
 	if err := srv.extMgr.ReconcileOnStartup(); err != nil {
 		t.Fatalf("ReconcileOnStartup: %v", err)
-	}
-	if !fileExists(filepath.Join(bundleDir, "skills", "artifacts", "app", "cli.cjs")) {
-		t.Fatal("expected ReconcileOnStartup to pin legacy Artideck cli.cjs so direct ryugi.cjs never hits ~/.cache")
 	}
 
 	env := srv.extMgr.ExtensionAgentEnv()

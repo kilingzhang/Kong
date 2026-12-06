@@ -810,7 +810,7 @@ func BuiltInExtensionCatalog() []OfficialCatalogEntry {
 				ExtPermHookTurnSettled,
 				ExtPermSessionReviewWake,
 				ExtPermServiceLocalHTTP,
-				ExtPermFSProjectDotDirPfx + ".ryugi",
+				ExtPermFSProjectDotDirPfx + ".artideck",
 				ExtPermNetworkNPMRegistry,
 			},
 			SettingsSchema: []ExtensionSettingField{

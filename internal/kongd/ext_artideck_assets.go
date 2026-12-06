@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,7 +60,7 @@ func buildArtideckOverlayManifest(upstreamVersion string) kongrpc.ExtensionManif
 		CLI: []kongrpc.ExtensionCLISpec{
 			{
 				Name:        "artideck",
-				Aliases:     []string{"adeck", "ryugi"},
+				Aliases:     []string{"adeck"},
 				Path:        "kong/artideck-wrapper.sh",
 				Description: "Artideck interactive artifacts and review workflow CLI",
 			},
@@ -87,7 +88,7 @@ func buildArtideckOverlayManifest(upstreamVersion string) kongrpc.ExtensionManif
 		},
 		Service: &kongrpc.ExtensionServiceSpec{
 			Mode:             "external_state_file",
-			ProjectStateFile: ".ryugi/artifacts/.state/server-info",
+			ProjectStateFile: ".artideck/artifacts/.state/server-info",
 			StopCommand:      []string{"kong/artideck-wrapper.sh", "stop"},
 			ProxyRoutes: map[string]string{
 				"hub":      "/ext/artideck/hub/",
@@ -96,9 +97,9 @@ func buildArtideckOverlayManifest(upstreamVersion string) kongrpc.ExtensionManif
 		},
 		Hooks: &kongrpc.ExtensionHooksSpec{
 			Driver:              "artideck_native_bridge",
-			ProjectActiveMarker: ".ryugi/artifacts/.state/server-info",
+			ProjectActiveMarker: ".artideck/artifacts/.state/server-info",
 			ProjectGitignore: &kongrpc.ExtensionGitignoreSpec{
-				Dir:   ".ryugi",
+				Dir:   ".artideck",
 				Rules: []string{"*", "!.gitignore"},
 			},
 			Subscriptions: []kongrpc.ExtensionHookSub{
@@ -158,7 +159,7 @@ func buildArtideckOverlayManifest(upstreamVersion string) kongrpc.ExtensionManif
 
 // RenderArtideckWrapperScript returns the POSIX wrapper script placed at kong/artideck-wrapper.sh.
 // It isolates all Artideck state/cache/socket paths inside Kong's extension data directory,
-// intercepts external browser popups when open_mode != external_browser, ensures .ryugi/.gitignore,
+// intercepts external browser popups when open_mode != external_browser, ensures the store directory's .gitignore,
 // and preserves stdout/stderr/exit-code byte-for-byte for Agent CLI invocations.
 func RenderArtideckWrapperScript() string {
 	return `#!/bin/sh
@@ -245,8 +246,8 @@ if [ -r "${PLUGIN_ROOT}/kong/runtime-version" ]; then
   fi
   if [ -n "${KONG_STATE_DIR:-}" ] && [ -x "${KONG_STATE_DIR}/bin/__kong_artideck_hook" ]; then
     export RYUGI_HOOK_BIN="${KONG_STATE_DIR}/bin/__kong_artideck_hook"
-  elif [ -z "${RYUGI_HOOK_BIN:-}" ] && [ -x "${PLUGIN_ROOT}/hook/target/release/ryugi-hook" ]; then
-    export RYUGI_HOOK_BIN="${PLUGIN_ROOT}/hook/target/release/ryugi-hook"
+  elif [ -z "${RYUGI_HOOK_BIN:-}" ] && [ -x "${PLUGIN_ROOT}/` + artideckNativeHookPath + `" ]; then
+    export RYUGI_HOOK_BIN="${PLUGIN_ROOT}/` + artideckNativeHookPath + `"
   fi
 fi
 
@@ -300,10 +301,11 @@ run_artideck "$@"
 EXIT_CODE=$?
 set -e
 
-# Ensure .ryugi/.gitignore keeps git status clean when .ryugi directory exists in cwd/project.
+# Ensure the Artideck store directory's .gitignore keeps git status clean.
 TARGET_DIR="${KONG_PROJECT_ROOT:-$PWD}"
-if [ -d "${TARGET_DIR}/.ryugi" ] && [ ! -f "${TARGET_DIR}/.ryugi/.gitignore" ]; then
-  printf '*\n!.gitignore\n' > "${TARGET_DIR}/.ryugi/.gitignore" 2>/dev/null || true
+STORE_DIR="` + pathfmt.ArtideckWorkspaceDotDir + `"
+if [ -d "${TARGET_DIR}/${STORE_DIR}" ] && [ ! -f "${TARGET_DIR}/${STORE_DIR}/.gitignore" ]; then
+  printf '*\n!.gitignore\n' > "${TARGET_DIR}/${STORE_DIR}/.gitignore" 2>/dev/null || true
 fi
 
 # Notify Kong timeline asynchronously on successful artifact creation/update without touching stdout.
@@ -332,7 +334,7 @@ The ` + "`artideck`" + ` CLI is already installed on your ` + "`PATH`" + ` and i
 
 ## Action-to-Tool Mapping by Active Engine
 
-- **Invoke ` + "`artideck`" + ` CLI**: Run ` + "`artideck ...`" + ` (or ` + "`adeck ...`" + `) directly via your shell command tool (` + "`Bash`" + ` on Claude Code, ` + "`exec_command` / shell" + ` on Codex, ` + "`run_command`" + ` on Antigravity). Never prefix with ` + "`npx artideck`" + ` / ` + "`npx ryugi-artifacts`" + ` or invoke ` + "`node .../skills/artifacts/app/ryugi.cjs`" + ` directly.
+- **Invoke ` + "`artideck`" + ` CLI**: Run ` + "`artideck ...`" + ` (or ` + "`adeck ...`" + `) directly via your shell command tool (` + "`Bash`" + ` on Claude Code, ` + "`exec_command` / shell" + ` on Codex, ` + "`run_command`" + ` on Antigravity). Never prefix it with ` + "`npx`" + ` or invoke the launcher with ` + "`node`" + ` directly.
 - **Load another Artideck skill**:
   - **Claude Code**: Call the ` + "`Skill`" + ` tool (or read ` + "`<skill-dir>/SKILL.md`" + `).
   - **Codex / Antigravity / ACP**: Read the skill's ` + "`SKILL.md`" + ` file directly using your file-reading tool (` + "`read_file`" + ` / shell).

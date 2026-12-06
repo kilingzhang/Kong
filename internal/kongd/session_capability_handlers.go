@@ -84,6 +84,7 @@ func (s *Server) registerSessionCapabilityHandlers() {
 		res, err := svc.HandleSessionDeleteMCP(ctx, caller.SessionID, args)
 		return res, mapSessionCapErr(ctrlmcp.ToolSessionDelete, err)
 	})
+	_ = gw.SetToolHandler(ctrlmcp.ToolRemoteExec, s.handleRemoteExecCapability)
 }
 
 type sessionTargetInfo struct {

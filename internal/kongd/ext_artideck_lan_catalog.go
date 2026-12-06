@@ -16,7 +16,6 @@ import (
 	"sync"
 
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 )
 
 type artideckLANUpstream struct {
@@ -122,7 +121,7 @@ func (m *ExtensionManager) artideckLANSourceAllowed(b *artideckLANBinding, sourc
 	m.mu.RLock()
 	record := m.index.Items["artideck"]
 	ok := m.artideck.lan.binding == b && record.EffectiveEnabledForProject(source.projectID) &&
-		slices.Contains(record.GrantedPermissions, kongrpc.ExtPermFSProjectDotDirPfx+".ryugi")
+		slices.Contains(record.GrantedPermissions, artideckProjectDotDirPermission)
 	m.mu.RUnlock()
 	if !ok {
 		return false

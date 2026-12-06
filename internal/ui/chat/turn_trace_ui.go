@@ -540,9 +540,7 @@ func (a *Controller) renderWorkedForDisclosure(
 			deliv := agentCollapsedDeliverableItems(sv, seg)
 			if len(bg) > 0 || len(deliv) > 0 {
 				mdOpts := a.AgentTraceMarkdownOptions(c, AgentMarkdownOptsArgs{T: t, P: p, Tones: tones, Pv: pv, BlockID: blockID, ProjectRoot: projectRoot, Tx: tx})
-				for _, it := range bg {
-					a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, showStepTimer: true})
-				}
+				a.renderAgentBackgroundRunningSection(c, tc, mdOpts, bg, traceKey+":bg")
 				for _, it := range deliv {
 					a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, showStepTimer: true})
 				}
@@ -616,7 +614,15 @@ func (a *Controller) RenderAgentTurnTrace(c *ui.Context, tc AgentTimelineTraceCt
 		})
 		return
 	}
-	a.renderWorkedForDisclosure(c, tc, seg, sum, groups, workedExpanded)
+	revealOpen := agentRevealPendingTargets(tc.Pv, seg.TraceItems)
+	if revealOpen {
+		// A pending banner reveal opens the settled trace and leaves it open.
+		if sv.Disclosures.WorkedFor == nil {
+			sv.Disclosures.WorkedFor = make(map[string]bool)
+		}
+		sv.Disclosures.WorkedFor[traceKey] = true
+	}
+	a.renderWorkedForDisclosure(c, tc, seg, sum, groups, workedExpanded || revealOpen)
 }
 
 func agentIsMarkdownHeadingLine(line string) bool {

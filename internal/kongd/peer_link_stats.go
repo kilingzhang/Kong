@@ -235,7 +235,11 @@ func (s *Server) buildOutboundPeerLinkStats(p *peerEntry, snap outboundPeerSnaps
 	switch tr {
 	case meshconn.ChannelP2P:
 		dir.PathKind = normalizeIrohPathKind(ls.PathKind, irohPathKind)
-		dir.RelayNode = hostFromURL(rec.IrohRelayURL)
+		var localRelayURL string
+		if s.transports.p2p != nil {
+			localRelayURL = s.transports.p2p.IrohInfo().RelayURL
+		}
+		applyIrohAddrAndRelay(&dir, ls.SelectedAddr, ls.RelayURL, rec.IrohRelayURL, localRelayURL)
 		if s.transports.p2p != nil && peerIrohID != "" {
 			if st, sharedBidi, _, ok := s.transports.p2p.PeerLinkSnapshot(peerIrohID); ok {
 				if sharedBidi {
@@ -244,6 +248,7 @@ func (s *Server) buildOutboundPeerLinkStats(p *peerEntry, snap outboundPeerSnaps
 				if pk := normalizeIrohPathKind(st.PathKind, ""); pk != "" {
 					dir.PathKind = pk
 				}
+				applyIrohAddrAndRelay(&dir, st.SelectedAddr, st.RelayURL, rec.IrohRelayURL, localRelayURL)
 				if st.UDPBytesTx > 0 || st.UDPBytesRx > 0 {
 					dir.TxBytes = st.UDPBytesTx
 					dir.RxBytes = st.UDPBytesRx
@@ -311,11 +316,18 @@ func (s *Server) buildInboundPeerLinkStats(in inboundConnSnapshot, rec kongproto
 		if id, _, ok := kongproto.ParseP2PTarget(in.remoteAddr); ok && id != "" {
 			inIrohID = id
 		}
-		dir.RelayNode = hostFromURL(rec.IrohRelayURL)
+		var localRelayURL string
+		if s.transports.p2p != nil {
+			localRelayURL = s.transports.p2p.IrohInfo().RelayURL
+		}
 		if s.transports.p2p != nil && inIrohID != "" {
 			if st, sharedBidi, _, ok := s.transports.p2p.PeerLinkSnapshot(inIrohID); ok {
 				dir.SharedBidirectional = sharedBidi
 				dir.PathKind = normalizeIrohPathKind(st.PathKind, "")
+				if dir.PathKind == "" {
+					dir.PathKind = "direct"
+				}
+				applyIrohAddrAndRelay(&dir, st.SelectedAddr, st.RelayURL, rec.IrohRelayURL, localRelayURL)
 				if st.RTTMs > 0 {
 					dir.RTTMs = int(st.RTTMs)
 				}
@@ -333,6 +345,9 @@ func (s *Server) buildInboundPeerLinkStats(in inboundConnSnapshot, rec kongproto
 		}
 		if dir.PathKind == "" {
 			dir.PathKind = "direct"
+		}
+		if dir.RelayNode == "" {
+			applyIrohAddrAndRelay(&dir, "", "", rec.IrohRelayURL, localRelayURL)
 		}
 	case meshconn.ChannelTailscale:
 		dir.PathKind = "direct"
@@ -511,6 +526,29 @@ func hostFromURL(raw string) string {
 		return strings.TrimSuffix(u.Hostname(), ".")
 	}
 	return strings.TrimSuffix(clean, ".")
+}
+
+func applyIrohAddrAndRelay(dir *kongrpc.LinkDirectionStats, selectedAddr, liveRelayURL, peerRelayURL, localRelayURL string) {
+	if dir == nil {
+		return
+	}
+	if strings.EqualFold(dir.PathKind, "relay") {
+		dir.RelayNode = firstNonEmptyString(
+			hostFromURL(selectedAddr),
+			hostFromURL(liveRelayURL),
+			hostFromURL(peerRelayURL),
+			hostFromURL(localRelayURL),
+		)
+		return
+	}
+	if clean := strings.TrimSpace(selectedAddr); clean != "" && !strings.Contains(clean, "://") {
+		dir.RemoteAddr = clean
+	}
+	dir.RelayNode = firstNonEmptyString(
+		hostFromURL(liveRelayURL),
+		hostFromURL(peerRelayURL),
+		hostFromURL(localRelayURL),
+	)
 }
 
 func firstNonEmptyString(vals ...string) string {

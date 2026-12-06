@@ -46,6 +46,30 @@ func TestChunkRoundTripAndLimits(t *testing.T) {
 	}
 }
 
+func TestNormalizeLoopGuardConfig(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		in   LoopGuardConfig
+		want LoopGuardConfig
+	}{
+		{name: "empty defaults to block and four repeats", in: LoopGuardConfig{}, want: LoopGuardConfig{Mode: LoopGuardModeBlock, RepeatCount: 4}},
+		{name: "observe is preserved", in: LoopGuardConfig{Mode: " OBSERVE ", RepeatCount: 6}, want: LoopGuardConfig{Mode: LoopGuardModeObserve, RepeatCount: 6}},
+		{name: "unknown mode falls back to block", in: LoopGuardConfig{Mode: "off", RepeatCount: 3}, want: LoopGuardConfig{Mode: LoopGuardModeBlock, RepeatCount: 3}},
+		{name: "low count is clamped", in: LoopGuardConfig{Mode: LoopGuardModeBlock, RepeatCount: 1}, want: LoopGuardConfig{Mode: LoopGuardModeBlock, RepeatCount: MinLoopGuardRepeatCount}},
+		{name: "high count is clamped", in: LoopGuardConfig{Mode: LoopGuardModeObserve, RepeatCount: 99}, want: LoopGuardConfig{Mode: LoopGuardModeObserve, RepeatCount: MaxLoopGuardRepeatCount}},
+	}
+	for _, tc := range cases {
+		if got := NormalizeLoopGuardConfig(tc.in); got != tc.want {
+			t.Errorf("%s: NormalizeLoopGuardConfig() = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+	if got := DefaultMeshProfile().Agent; got != (LoopGuardConfig{Mode: LoopGuardModeBlock, RepeatCount: DefaultLoopGuardRepeatCount}) {
+		t.Fatalf("DefaultMeshProfile().Agent = %+v", got)
+	}
+}
+
 func TestAPIErrorFormatting(t *testing.T) {
 	err := NewAPIError(ErrCodeRefused, 403, "local unix required")
 	if got := err.Error(); got != "refused (403): local unix required" {

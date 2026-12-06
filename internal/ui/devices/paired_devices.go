@@ -65,6 +65,8 @@ func pairedDeviceSubtitle(tx locales.Messages, device kongproto.PairedClientSumm
 	source := tx.DevicesPairedSourceManual()
 	if strings.TrimSpace(device.ICloudPeerID) != "" || strings.EqualFold(strings.TrimSpace(device.Kind), "icloud") {
 		source = tx.DevicesPairedSourceICloud()
+	} else if strings.EqualFold(strings.TrimSpace(device.Kind), "tailscale") {
+		source = "Tailscale"
 	}
 	switch {
 	case !device.LastSeenAt.IsZero():

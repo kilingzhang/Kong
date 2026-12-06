@@ -14,7 +14,7 @@ type sidebarRowDensity uint8
 const (
 	rowDensityFull sidebarRowDensity = iota
 	rowDensityCompactSettled
-	rowDensityCompactPinned
+	rowDensityCompact
 )
 
 type sidebarRowFlags struct {
@@ -250,8 +250,8 @@ func (s *Controller) buildSidebarSessionRowElement(
 		switch rc.density {
 		case rowDensityCompactSettled:
 			press = s.renderCompactSidebarSessionRow(c, row, rc, openSession)
-		case rowDensityCompactPinned:
-			press = s.renderCompactPinnedSidebarSessionRow(c, row, rc, openSession)
+		case rowDensityCompact:
+			press = s.renderCompactActiveSidebarSessionRow(c, row, rc, openSession)
 		default:
 			branch := strings.TrimSpace(sess.Branch)
 			if wtLbl := s.h.WorktreeSidebarLabel(sess); wtLbl != "" {

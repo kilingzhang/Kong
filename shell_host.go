@@ -362,6 +362,7 @@ func (h *shellHost) RunHubUIUpdate(fn func())   { h.a.gwMgr().RunHubUIUpdate(fn)
 func (h *shellHost) PaperclipIcon() kit.IconRef { return agentPaperclipIcon }
 func (h *shellHost) DefaultAppVersion() string  { return kongproto.Version }
 func (h *shellHost) CoreBuildID() string        { return CoreBuildID }
+func (h *shellHost) ServerDomain() string       { return strings.TrimSpace(KongServerDomainSHA256) }
 func (h *shellHost) CurrentLocale() string      { return h.a.currentLocale() }
 func (h *shellHost) ShortcutMenuAccelerator(id string) string {
 	return h.a.shortcuts().MenuAccelerator(id)

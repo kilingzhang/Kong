@@ -299,6 +299,11 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if wantEffort != "" {
 		effEffort = wantEffort
 	}
+	if !agentsvc.IsNativeSlashCommandPrompt(req.Prompt) {
+		if prefix := s.takeForkFallbackPrefix(); prefix != "" {
+			req.Prompt = prefix + agentproto.ConversationContextSeparator + req.Prompt
+		}
+	}
 	injectClaudePromptEffort(&req.Prompt, effModel, effEffort)
 
 	s.emitEvent(agentproto.SessionEvent{

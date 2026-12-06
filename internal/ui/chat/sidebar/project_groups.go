@@ -20,58 +20,64 @@ type projectSidebarGroup struct {
 }
 
 func (s *Controller) projectGroupMatchesFilter(fam SessionFamily) bool {
-	switch s.shelves.Triage.Filter {
-	case DesktopFilterAttention:
+	if s.shelves.Triage.Filter == DesktopFilterAttention {
 		_, ok := s.familyAttentionRank(fam)
 		return ok
-	case DesktopFilterRunning:
-		return s.familyBucketMetrics(fam).hasActiveWork
-	default:
-		return true
 	}
+	return true
 }
 
 func (s *Controller) buildDesktopProjectGroups(args sidebarSessionListsArgs) []projectSidebarGroup {
 	tx := args.baseSec.tx
 	byProj := make(map[string]*projectSidebarGroup)
-	seen := make(map[string]bool)
-	for _, bucket := range [][]SessionFamily{args.pinned, args.working, args.recents, args.scheduled} {
-		for _, fam := range bucket {
-			if seen[fam.Parent.ID] {
-				continue
-			}
-			seen[fam.Parent.ID] = true
-			if !s.projectGroupMatchesFilter(fam) {
-				continue
-			}
-			pid := fam.Parent.ProjectID
-			grp := byProj[pid]
-			if grp == nil {
-				title := tx.AgentProjectFolder()
-				mono := title
-				if proj, ok := s.h.FindProject(pid); ok {
-					title = kit.ProjectDisplayName(tx, proj)
-					if name := strings.TrimSpace(proj.Name); name != "" {
-						mono = name
-					} else {
-						mono = title
-					}
+	addFamily := func(fam SessionFamily) {
+		pid := fam.Parent.ProjectID
+		grp := byProj[pid]
+		if grp == nil {
+			title := tx.AgentProjectFolder()
+			mono := title
+			if proj, ok := s.h.FindProject(pid); ok {
+				title = kit.ProjectDisplayName(tx, proj)
+				if name := strings.TrimSpace(proj.Name); name != "" {
+					mono = name
+				} else {
+					mono = title
 				}
-				hostLbl := ""
-				if sid := kit.AgentSessionServerID(fam.Parent); sid != kit.LocalServerID && len(s.search.MachineFilterIDs) != 1 {
-					hostLbl = kit.DisplayHostLabel(s.h.ServerLabel(sid))
-				}
-				grp = &projectSidebarGroup{
-					id:        pid,
-					title:     title,
-					monoName:  mono,
-					hostLabel: hostLbl,
-				}
-				byProj[pid] = grp
 			}
-			grp.families = append(grp.families, fam)
-			if act := s.familyBucketMetrics(fam).maxActMs; act > grp.maxActMs {
-				grp.maxActMs = act
+			hostLbl := ""
+			if sid := kit.AgentSessionServerID(fam.Parent); sid != kit.LocalServerID && len(s.search.MachineFilterIDs) != 1 {
+				hostLbl = kit.DisplayHostLabel(s.h.ServerLabel(sid))
+			}
+			grp = &projectSidebarGroup{
+				id:        pid,
+				title:     title,
+				monoName:  mono,
+				hostLabel: hostLbl,
+			}
+			byProj[pid] = grp
+		}
+		grp.families = append(grp.families, fam)
+		if act := s.familyBucketMetrics(fam).maxActMs; act > grp.maxActMs {
+			grp.maxActMs = act
+		}
+	}
+
+	if s.shelves.Triage.Filter == DesktopFilterRunning {
+		for _, fam := range s.desktopRunningFamilies(args.working, args.pinned, args.recents, args.scheduled) {
+			addFamily(fam)
+		}
+	} else {
+		seen := make(map[string]bool)
+		for _, bucket := range [][]SessionFamily{args.pinned, args.working, args.recents, args.scheduled} {
+			for _, fam := range bucket {
+				if seen[fam.Parent.ID] {
+					continue
+				}
+				seen[fam.Parent.ID] = true
+				if !s.projectGroupMatchesFilter(fam) {
+					continue
+				}
+				addFamily(fam)
 			}
 		}
 	}

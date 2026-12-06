@@ -77,57 +77,108 @@ func TestSidebarDesktopTriageAttentionOrderingAndShelves(t *testing.T) {
 		if capturePalette {
 			paletteEntries = ctrl.QuickPaletteEntries(c, tTheme, tx, ">")
 		}
+		ctrl.RenderSettleReadConfirmOverlay(c, tTheme, p, m)
 	}, 288, 1200)
 	tt.Frame()
 
-	// Verify Attention shelf order: pending > stalled > unread error > unread result.
-	bPending, ok1 := tt.AccessByRole(ui.RoleButton, "Pending Question Task")
-	bStalled, ok2 := tt.AccessByRole(ui.RoleButton, "Stalled Approval Task")
-	bErr, ok3 := tt.AccessByRole(ui.RoleButton, "Unread Failed Task")
-	bOK, ok4 := tt.AccessByRole(ui.RoleButton, "Unread Completed Task")
-	if !ok1 || !ok2 || !ok3 || !ok4 {
-		t.Fatalf("expected all 4 attention items rendered; ok=%v,%v,%v,%v texts=%v", ok1, ok2, ok3, ok4, tt.Texts())
+	// Verify default All view keeps sessions in their stable buckets: no Attention shelf above Pinned,
+	// running pending/stalled sessions stay inside collapsed Working drawer, and no sidebar Decision Deck button exists.
+	if _, ok := tt.AccessByRole(ui.RoleTab, tx.SidebarFilterAttention()); !ok {
+		t.Fatalf("expected top Attention filter tab; texts=%v", tt.Texts())
 	}
-	if !(bPending.Bounds.Y < bStalled.Bounds.Y && bStalled.Bounds.Y < bErr.Bounds.Y && bErr.Bounds.Y < bOK.Bounds.Y) {
-		t.Fatalf("expected Attention priority order Y, got pending=%.1f stalled=%.1f err=%.1f ok=%.1f",
-			bPending.Bounds.Y, bStalled.Bounds.Y, bErr.Bounds.Y, bOK.Bounds.Y)
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.DecisionDeckTitle()); ok {
+		t.Fatal("expected no Decision Deck button in sidebar All view")
 	}
-
-	// Verify Working is collapsed by default at the bottom below Attention -> Pinned -> Recents.
-	if _, ok := tt.AccessByRole(ui.RoleButton, "Steady Running Turn"); ok {
-		t.Fatal("expected Steady Running Turn collapsed by default at bottom")
+	for _, hiddenTitle := range []string{"Pending Question Task", "Stalled Approval Task", "Steady Running Turn"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, hiddenTitle); ok {
+			t.Fatalf("expected %q to remain inside collapsed Working drawer in All view", hiddenTitle)
+		}
 	}
 	bPin1, okPin := tt.AccessByRole(ui.RoleButton, "Pinned Focus One")
+	bErr, okErr := tt.AccessByRole(ui.RoleButton, "Unread Failed Task")
+	bOK, okOK := tt.AccessByRole(ui.RoleButton, "Unread Completed Task")
 	bRec1, okRec := tt.AccessByRole(ui.RoleButton, "Idle Read One")
 	bWorkHdr, okWork := tt.AccessByRole(ui.RoleButton, tx.SidebarWorkingShelf())
-	if !okPin || !okRec || !okWork {
-		t.Fatalf("expected Pinned, Recents, and Working header rendered; ok=%v,%v,%v", okPin, okRec, okWork)
+	if !okPin || !okErr || !okOK || !okRec || !okWork {
+		t.Fatalf("expected Pinned, Recents, and Working header rendered; ok=%v,%v,%v,%v,%v texts=%v",
+			okPin, okErr, okOK, okRec, okWork, tt.Texts())
 	}
-	if !(bOK.Bounds.Y < bPin1.Bounds.Y && bPin1.Bounds.Y < bRec1.Bounds.Y && bRec1.Bounds.Y < bWorkHdr.Bounds.Y) {
-		t.Fatalf("expected Attention < Pinned < Recents < Working header order, got %.1f < %.1f < %.1f < %.1f",
-			bOK.Bounds.Y, bPin1.Bounds.Y, bRec1.Bounds.Y, bWorkHdr.Bounds.Y)
-	}
-
-	// Verify expanding Working shows Steady Running Turn below Recents, and collapsing hides it again.
-	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
-	bRun, okRun := tt.AccessByRole(ui.RoleButton, "Steady Running Turn")
-	if !okRun || bRun.Bounds.Y <= bRec1.Bounds.Y {
-		t.Fatalf("expected Steady Running Turn expanded below Recents (%.1f), ok=%v y=%.1f", bRec1.Bounds.Y, okRun, bRun.Bounds.Y)
-	}
-	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
-	if _, stillVisible := tt.AccessByRole(ui.RoleButton, "Steady Running Turn"); stillVisible {
-		t.Fatal("expected Steady Running Turn hidden when Working drawer collapsed")
-	}
-	if !tt.HasText("1") {
-		t.Fatalf("expected collapsed Working alert summary count, texts=%v", tt.Texts())
+	if !(bPin1.Bounds.Y < bOK.Bounds.Y && bPin1.Bounds.Y < bErr.Bounds.Y && bPin1.Bounds.Y < bRec1.Bounds.Y && bOK.Bounds.Y < bWorkHdr.Bounds.Y && bRec1.Bounds.Y < bWorkHdr.Bounds.Y) {
+		t.Fatalf("expected Pinned < Recents < Working header order, got pin=%.1f ok=%.1f err=%.1f rec=%.1f work=%.1f",
+			bPin1.Bounds.Y, bOK.Bounds.Y, bErr.Bounds.Y, bRec1.Bounds.Y, bWorkHdr.Bounds.Y)
 	}
 
-	// Verify Pinned auto-compacts with >=4 items and density toggle expands row height.
-	compactH := bPin1.Bounds.H
-	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarPinnedComfortable())
-	bPin1Comf, okComf := tt.AccessByRole(ui.RoleButton, "Pinned Focus One")
-	if !okComf || bPin1Comf.Bounds.H <= compactH {
-		t.Fatalf("expected comfortable pinned height > compact height %.1f, got %.1f", compactH, bPin1Comf.Bounds.H)
+	// Verify Attention filter tab shows pending > stalled > unread error > unread result, without a Decision Deck button.
+	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterAttention())
+	if ctrl.shelves.Triage.Filter != DesktopFilterAttention {
+		t.Fatalf("expected Attention filter active, got %v", ctrl.shelves.Triage.Filter)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.DecisionDeckTitle()); ok {
+		t.Fatal("expected no Decision Deck button in sidebar Attention tab")
+	}
+	bPending, ok1 := tt.AccessByRole(ui.RoleButton, "Pending Question Task")
+	bStalled, ok2 := tt.AccessByRole(ui.RoleButton, "Stalled Approval Task")
+	bTabErr, ok3 := tt.AccessByRole(ui.RoleButton, "Unread Failed Task")
+	bTabOK, ok4 := tt.AccessByRole(ui.RoleButton, "Unread Completed Task")
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		t.Fatalf("expected all 4 attention items in Attention tab; ok=%v,%v,%v,%v texts=%v", ok1, ok2, ok3, ok4, tt.Texts())
+	}
+	if !(bPending.Bounds.Y < bStalled.Bounds.Y && bStalled.Bounds.Y < bTabErr.Bounds.Y && bTabErr.Bounds.Y < bTabOK.Bounds.Y) {
+		t.Fatalf("expected Attention priority order Y, got pending=%.1f stalled=%.1f err=%.1f ok=%.1f",
+			bPending.Bounds.Y, bStalled.Bounds.Y, bTabErr.Bounds.Y, bTabOK.Bounds.Y)
+	}
+
+	// Switch back to All view and verify expanding Working shows all 3 active turns below Recents.
+	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterAll())
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
+	for _, runTitle := range []string{"Pending Question Task", "Stalled Approval Task", "Steady Running Turn"} {
+		bRun, okRun := tt.AccessByRole(ui.RoleButton, runTitle)
+		if !okRun || bRun.Bounds.Y <= bRec1.Bounds.Y {
+			t.Fatalf("expected %q expanded below Recents (%.1f), ok=%v y=%.1f", runTitle, bRec1.Bounds.Y, okRun, bRun.Bounds.Y)
+		}
+	}
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
+	for _, runTitle := range []string{"Pending Question Task", "Stalled Approval Task", "Steady Running Turn"} {
+		if _, stillVisible := tt.AccessByRole(ui.RoleButton, runTitle); stillVisible {
+			t.Fatalf("expected %q hidden when Working drawer collapsed", runTitle)
+		}
+	}
+	if !tt.HasText("2") || !tt.HasText("3") {
+		t.Fatalf("expected collapsed Working alert (2) and total count (3), texts=%v", tt.Texts())
+	}
+
+	// Verify global density toggle compacts and expands across Pinned, Recents, Attention tab, and Project groups.
+	fullPinH := bPin1.Bounds.H
+	fullRecH := bRec1.Bounds.H
+	bDensity, okDens := tt.AccessByRole(ui.RoleButton, tx.SidebarRowsCompact())
+	if !okDens || bDensity.Bounds.Y >= bPin1.Bounds.Y {
+		t.Fatalf("expected global density toggle in header above Pinned (%.1f), ok=%v y=%.1f", bPin1.Bounds.Y, okDens, bDensity.Bounds.Y)
+	}
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarRowsCompact())
+	bPinCompact, okPC := tt.AccessByRole(ui.RoleButton, "Pinned Focus One")
+	bRecCompact, okRC := tt.AccessByRole(ui.RoleButton, "Idle Read One")
+	if !okPC || !okRC || bPinCompact.Bounds.H >= fullPinH || bRecCompact.Bounds.H >= fullRecH {
+		t.Fatalf("expected compact height < full across Pinned (%.1f -> %.1f) and Recents (%.1f -> %.1f), ok=%v,%v",
+			fullPinH, bPinCompact.Bounds.H, fullRecH, bRecCompact.Bounds.H, okPC, okRC)
+	}
+	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterAttention())
+	bAttnCompact, okAC := tt.AccessByRole(ui.RoleButton, "Pending Question Task")
+	if !okAC || bAttnCompact.Bounds.H >= fullRecH {
+		t.Fatalf("expected Attention tab row compact (%.1f < %.1f), ok=%v", bAttnCompact.Bounds.H, fullRecH, okAC)
+	}
+	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterAll())
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarGroupByProject())
+	bProjCompact, okPrC := tt.AccessByRole(ui.RoleButton, "Idle Read One")
+	if !okPrC || bProjCompact.Bounds.H >= fullRecH {
+		t.Fatalf("expected project-grouped row compact (%.1f < %.1f), ok=%v", bProjCompact.Bounds.H, fullRecH, okPrC)
+	}
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarGroupByStatus())
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarRowsComfortable())
+	bPinExpanded, _ := tt.AccessByRole(ui.RoleButton, "Pinned Focus One")
+	bRecExpanded, _ := tt.AccessByRole(ui.RoleButton, "Idle Read One")
+	if bPinExpanded.Bounds.H != fullPinH || bRecExpanded.Bounds.H != fullRecH {
+		t.Fatalf("expected comfortable toggle to restore full heights pin=%.1f/%.1f rec=%.1f/%.1f",
+			bPinExpanded.Bounds.H, fullPinH, bRecExpanded.Bounds.H, fullRecH)
 	}
 
 	// Verify collapsing Pinned hides pinned rows.
@@ -136,8 +187,17 @@ func TestSidebarDesktopTriageAttentionOrderingAndShelves(t *testing.T) {
 		t.Fatal("expected Pinned Focus One hidden when Pinned drawer collapsed")
 	}
 
-	// Verify Recents Settle Read only settles idle read recents.
+	// Verify Recents Settle Read asks for confirmation and only settles idle read recents.
 	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarSettleRead())
+	if len(host.batchSettled) != 0 {
+		t.Fatalf("expected no BatchSettleSessions call before confirmation, got %+v", host.batchSettled)
+	}
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.ServerCancel())
+	if len(host.batchSettled) != 0 {
+		t.Fatalf("expected cancel to skip BatchSettleSessions, got %+v", host.batchSettled)
+	}
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarSettleRead())
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarSettleReadConfirmAction())
 	if len(host.batchSettled) != 1 {
 		t.Fatalf("expected 1 BatchSettleSessions call, got %+v", host.batchSettled)
 	}
@@ -154,6 +214,7 @@ func TestSidebarDesktopTriageAttentionOrderingAndShelves(t *testing.T) {
 	capturePalette = false
 	var cmdIDs []string
 	var nextAttnShortcut, settleShortcut string
+	var paletteSettleReadRun func()
 	for _, e := range paletteEntries {
 		cmdIDs = append(cmdIDs, e.Key)
 		if e.Key == "cmd-next-attention" {
@@ -163,8 +224,11 @@ func TestSidebarDesktopTriageAttentionOrderingAndShelves(t *testing.T) {
 		if e.Key == "cmd-settle" {
 			settleShortcut = e.badge
 		}
+		if e.Key == "cmd-settle-read" {
+			paletteSettleReadRun = e.Run
+		}
 	}
-	for _, wantKey := range []string{"cmd-decision-deck", "cmd-next-attention", "cmd-toggle-group-mode", "cmd-settle-read", "cmd-settle"} {
+	for _, wantKey := range []string{"cmd-decision-deck", "cmd-next-attention", "cmd-toggle-group-mode", "cmd-toggle-compact-rows", "cmd-settle-read", "cmd-settle"} {
 		if !slices.Contains(cmdIDs, wantKey) {
 			t.Fatalf("expected palette command %q in %v", wantKey, cmdIDs)
 		}
@@ -175,6 +239,18 @@ func TestSidebarDesktopTriageAttentionOrderingAndShelves(t *testing.T) {
 	if !slices.Equal(host.executedShortcuts, []string{"session.next_attention"}) {
 		t.Fatalf("expected cmd-next-attention to trigger shortcut, got %v", host.executedShortcuts)
 	}
+	if paletteSettleReadRun == nil {
+		t.Fatal("expected a runnable palette settle-read command")
+	}
+	paletteSettleReadRun()
+	if len(host.batchSettled) != 1 {
+		t.Fatalf("expected palette settle-read to wait for confirmation, got %+v", host.batchSettled)
+	}
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarSettleReadConfirmAction()); !ok {
+		t.Fatalf("expected palette settle-read to open the confirmation dialog; texts=%v", tt.Texts())
+	}
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.ServerCancel())
 
 	// Verify filter pills (Attention, Running, and empty-state reset).
 	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterRunning())
@@ -490,9 +566,25 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 
 	savePNG("sidebar-triage-status-light.png", host, ShelfState{}, false, 288, 780, nil)
 	savePNG("sidebar-triage-status-dark.png", host, ShelfState{}, true, 288, 780, nil)
+	savePNG("sidebar-triage-compact-light.png", host, ShelfState{}, false, 288, 780, func(tt *ui.Tester, ctrl *Controller) {
+		clickRoleAtCenter(t, tt, ui.RoleButton, locales.In("zh-Hans").SidebarRowsCompact())
+	})
+	savePNG("sidebar-triage-compact-dark.png", host, ShelfState{}, true, 288, 780, func(tt *ui.Tester, ctrl *Controller) {
+		clickRoleAtCenter(t, tt, ui.RoleButton, locales.In("zh-Hans").SidebarRowsCompact())
+	})
+	savePNG("sidebar-triage-running-light.png", host, ShelfState{}, false, 288, 780, func(tt *ui.Tester, ctrl *Controller) {
+		clickRoleAtCenter(t, tt, ui.RoleTab, locales.In("zh-Hans").SidebarFilterRunning())
+		if !tt.HasText("订单结算状态同步核对") {
+			t.Fatalf("expected running child directly visible in Running tab; texts=%v", tt.Texts())
+		}
+		if tt.HasText("代号：样例") || tt.HasText("样例历史子任务 #1") {
+			t.Fatalf("expected parent folder and idle children omitted in Running tab; texts=%v", tt.Texts())
+		}
+	})
 	savePNG("sidebar-triage-project-light.png", host, ShelfState{Triage: DesktopTriageState{GroupMode: SidebarGroupByProject}}, false, 288, 780, nil)
 	savePNG("sidebar-triage-project-dark.png", host, ShelfState{Triage: DesktopTriageState{GroupMode: SidebarGroupByProject}}, true, 288, 780, nil)
 	savePNG("sidebar-triage-attention-hover-light.png", host, ShelfState{}, false, 680, 780, func(tt *ui.Tester, ctrl *Controller) {
+		clickRoleAtCenter(t, tt, ui.RoleTab, locales.In("zh-Hans").SidebarFilterAttention())
 		btn, ok := tt.AccessByRole(ui.RoleButton, "Remote Desktop Performance Optimization")
 		if !ok {
 			t.Fatalf("missing attention target button; texts=%v", tt.Texts())
@@ -578,25 +670,39 @@ func TestSemanticTriageHoverActionsAndGraceBridge(t *testing.T) {
 	}, 720, 760)
 	tt.Frame()
 
-	// 1. Semantic ordering: Loop ranks above Error and Review; FYI stays inside Recents below Active Work.
-	bLoop, okL := tt.AccessByRole(ui.RoleButton, "Looping Build Fix")
-	bErr, okE := tt.AccessByRole(ui.RoleButton, "Compile Failure")
-	bRev, okR := tt.AccessByRole(ui.RoleButton, "Review Triage Spec")
-	bActive, okA := tt.AccessByRole(ui.RoleButton, "Active Primary Work")
-	bFYI, okF := tt.AccessByRole(ui.RoleButton, "Quiet FYI Query")
-	if !okL || !okE || !okR || !okA || !okF {
-		t.Fatalf("missing session buttons; ok=%v,%v,%v,%v,%v texts=%v", okL, okE, okR, okA, okF, tt.Texts())
+	// 1. Default All view keeps Recents sessions together and leaves running pending work in Working drawer;
+	// switching to the Attention tab applies semantic ordering (Pending > Loop > Error > Review) and excludes FYI.
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Approve Test Run"); ok {
+		t.Fatalf("expected pending running row to stay in collapsed Working drawer in All view; texts=%v", tt.Texts())
 	}
-	if !(bLoop.Bounds.Y < bErr.Bounds.Y && bErr.Bounds.Y < bRev.Bounds.Y && bRev.Bounds.Y < bFYI.Bounds.Y && bFYI.Bounds.Y < bActive.Bounds.Y) {
-		t.Fatalf("unexpected semantic Y order loop=%.1f err=%.1f rev=%.1f fyi=%.1f active=%.1f",
-			bLoop.Bounds.Y, bErr.Bounds.Y, bRev.Bounds.Y, bFYI.Bounds.Y, bActive.Bounds.Y)
+	for _, title := range []string{"Looping Build Fix", "Compile Failure", "Review Triage Spec", "Quiet FYI Query", "Active Primary Work"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, title); !ok {
+			t.Fatalf("expected %q in Recents in All view; texts=%v", title, tt.Texts())
+		}
 	}
 	if !tt.HasText(tx.SidebarStatusFyi()) {
 		t.Fatalf("expected calm FYI status pill in Recents; texts=%v", tt.Texts())
 	}
 
+	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterAttention())
+	bPend, okP := tt.AccessByRole(ui.RoleButton, "Approve Test Run")
+	bLoop, okL := tt.AccessByRole(ui.RoleButton, "Looping Build Fix")
+	bErr, okE := tt.AccessByRole(ui.RoleButton, "Compile Failure")
+	bRev, okR := tt.AccessByRole(ui.RoleButton, "Review Triage Spec")
+	if !okP || !okL || !okE || !okR {
+		t.Fatalf("missing attention session buttons; ok=%v,%v,%v,%v texts=%v", okP, okL, okE, okR, tt.Texts())
+	}
+	if !(bPend.Bounds.Y < bLoop.Bounds.Y && bLoop.Bounds.Y < bErr.Bounds.Y && bErr.Bounds.Y < bRev.Bounds.Y) {
+		t.Fatalf("unexpected semantic Y order pend=%.1f loop=%.1f err=%.1f rev=%.1f",
+			bPend.Bounds.Y, bLoop.Bounds.Y, bErr.Bounds.Y, bRev.Bounds.Y)
+	}
+	for _, excluded := range []string{"Quiet FYI Query", "Active Primary Work"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, excluded); ok {
+			t.Fatalf("expected %q excluded from Attention tab; texts=%v", excluded, tt.Texts())
+		}
+	}
+
 	// 2. Hover pending row -> card shows Risk Pill + inline action buttons.
-	bPend, _ := tt.AccessByRole(ui.RoleButton, "Approve Test Run")
 	tt.Move(bPend.Bounds.X+bPend.Bounds.W/2, bPend.Bounds.Y+bPend.Bounds.H/2)
 	tt.Frame()
 	shelves.HoverCard.Since = time.Now().Add(-time.Second)
@@ -631,6 +737,85 @@ func TestSemanticTriageHoverActionsAndGraceBridge(t *testing.T) {
 	}
 	if host.activeID != "sess-read-active" {
 		t.Fatalf("hover card action must not switch active session, got %q", host.activeID)
+	}
+}
+
+func TestHoverCardRendersLatestReplyAsMarkdown(t *testing.T) {
+	now := time.Now()
+	t1 := now.Add(-1 * time.Minute).UnixMilli()
+	const title = "示例服务器流量统计异常排查"
+	longReply := strings.Repeat("**先说明计算方式**：示例机网卡上的收发都会统计，所以“内容量”约为账单的一半。\n\n", 20)
+	host := &testHost{
+		motion:   int(kit.MotionOff),
+		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
+		sessions: []agentproto.Session{{ID: "sess-md", ProjectID: "proj-1", Title: title, Status: "idle", HasUnread: true, UpdatedAt: t1}},
+		previews: map[string]SessionPreview{
+			"sess-md": {
+				StatusKind:      "decision",
+				StatusTitle:     locales.In("zh-Hans").SidebarStatusDecision(),
+				Snippet:         "**先说明计算方式**：示例机网卡上的收发都会统计，所以“内容量”约为账单的一半。 **先说明计算方式**：…",
+				SnippetMarkdown: longReply,
+				CanSettle:       true,
+			},
+		},
+	}
+	shelves := ShelfState{}
+	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
+	tx := locales.In("zh-Hans")
+	tt := ui.NewTester(func(c *ui.Context) {
+		tTheme := &ui.Theme{Dark: false}
+		p := kit.Colors(false)
+		m := kit.Metrics(false)
+		ui.Row(c).Fill().Background(p.Canvas).Children(func() {
+			ui.Box(c).Width(288).FillHeight().Background(p.SurfaceSubtle).Children(func() {
+				ctrl.RenderBody(c, tTheme, p, m, 10)
+			})
+			ui.Box(c).Grow(1).FillHeight().Background(p.Canvas)
+		})
+	}, 720, 760)
+	tt.Frame()
+
+	row, ok := tt.AccessByRole(ui.RoleButton, title)
+	if !ok {
+		t.Fatalf("missing session row; texts=%v", tt.Texts())
+	}
+	tt.Move(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+	tt.Frame()
+	shelves.HoverCard.Since = time.Now().Add(-time.Second)
+	tt.Frame()
+
+	card, ok := tt.AccessByRole(ui.RolePopup, title)
+	if !ok {
+		t.Fatalf("missing hover card; texts=%v", tt.Texts())
+	}
+	if !tt.HasText("先说明计算方式") {
+		t.Fatalf("expected the reply text on the card; texts=%v", tt.Texts())
+	}
+	for _, text := range tt.Texts() {
+		if strings.Contains(text, "**") {
+			t.Fatalf("hover card must render Markdown rather than its markers; texts=%v", tt.Texts())
+		}
+	}
+	// Twenty paragraphs would need several hundred points unclamped; the card
+	// keeps its three-line preview budget.
+	if card.Bounds.H > 260 {
+		t.Fatalf("hover card grew past its preview budget: height=%.1f", card.Bounds.H)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarHoverOpen()); !ok {
+		t.Fatalf("hover card actions must still render below the Markdown preview; texts=%v", tt.Texts())
+	}
+	if renderDir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); renderDir != "" {
+		if err := os.MkdirAll(renderDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(renderDir, "sidebar-hover-card-markdown.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -717,10 +902,18 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 	}, 920, 720)
 	tt.Frame()
 
-	// 1. Open Decision Deck from Attention shelf header button.
-	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarOpenDecisionDeck())
+	// 1. Sidebar does not render a Decision Deck button (All or Attention tab); open Deck directly.
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.DecisionDeckTitle()); ok {
+		t.Fatal("expected no Decision Deck button in sidebar All view")
+	}
+	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterAttention())
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.DecisionDeckTitle()); ok {
+		t.Fatal("expected no Decision Deck button in sidebar Attention tab")
+	}
+	ctrl.OpenDecisionDeck()
+	tt.Frame()
 	if !ctrl.DecisionDeckOpen() {
-		t.Fatal("expected Decision Deck open after clicking shelf button")
+		t.Fatal("expected Decision Deck open")
 	}
 	if !tt.HasText("Approval Card Task") || !tt.HasText("1 / 3") {
 		t.Fatalf("expected card 1 / 3 Approval Card Task; texts=%v", tt.Texts())
@@ -787,5 +980,187 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 	tt.Frame()
 	if ctrl.DecisionDeckOpen() {
 		t.Fatal("expected Escape to close Decision Deck")
+	}
+}
+
+type globalCompactTestHost struct {
+	*testHost
+	phoneRoot bool
+}
+
+func (h *globalCompactTestHost) UsesPhoneSessionRoot() bool { return h.phoneRoot }
+
+func (h *globalCompactTestHost) MatchingSessions(query string) []agentproto.Session {
+	q := strings.ToLower(strings.TrimSpace(query))
+	var out []agentproto.Session
+	for _, sess := range h.sessions {
+		if q == "" || strings.Contains(strings.ToLower(sess.Title), q) {
+			out = append(out, sess)
+		}
+	}
+	return out
+}
+
+func TestSidebarGlobalCompactAppliesToSearchDrawersAndDesktopOnly(t *testing.T) {
+	now := time.Now()
+	tRun := now.Add(-1 * time.Minute).UnixMilli()
+	tRecent := now.Add(-2 * time.Minute).UnixMilli()
+	tOlder := now.Add(-10 * 24 * time.Hour).UnixMilli()
+	tSettled := now.Add(-3 * time.Minute).UnixMilli()
+
+	host := &globalCompactTestHost{
+		testHost: &testHost{
+			motion:   int(kit.MotionOff),
+			projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
+			sessions: []agentproto.Session{
+				{ID: "sess-work", ProjectID: "proj-1", Title: "Drawer Working Task", Status: "running", TurnStartedAt: &tRun, UpdatedAt: tRun},
+				{ID: "sess-sched", ProjectID: "proj-1", Title: "Drawer Scheduled Task", Status: "idle", ScheduledTaskID: "sched-1", UpdatedAt: tRecent},
+				{ID: "sess-old", ProjectID: "proj-1", Title: "Drawer Older Task", Status: "idle", UpdatedAt: tOlder},
+				{ID: "sess-settled", ProjectID: "proj-1", Title: "Drawer Settled Task", Status: "idle", SettledAt: &tSettled, UpdatedAt: tSettled},
+			},
+		},
+	}
+
+	shelves := ShelfState{
+		WorkingExpanded:   true,
+		ScheduledExpanded: true,
+		OlderExpanded:     true,
+		SettledExpanded:   true,
+	}
+	searchQuery := ""
+	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, &searchQuery)
+	tx := locales.In("zh-Hans")
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		tTheme := &ui.Theme{Dark: false}
+		p := kit.Colors(false)
+		m := kit.Metrics(false)
+		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
+			ctrl.RenderBody(c, tTheme, p, m, 10)
+		})
+	}, 288, 900)
+	tt.Frame()
+
+	mustBounds := func(label string) ui.Rect {
+		t.Helper()
+		info, ok := tt.AccessByRole(ui.RoleButton, label)
+		if !ok {
+			t.Fatalf("missing button %q; texts=%v", label, tt.Texts())
+		}
+		return info.Bounds
+	}
+
+	fullWorkH := mustBounds("Drawer Working Task").H
+	fullSchedH := mustBounds("Drawer Scheduled Task").H
+	fullOldH := mustBounds("Drawer Older Task").H
+	settledH := mustBounds("Drawer Settled Task").H
+
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarRowsCompact())
+	if h := mustBounds("Drawer Working Task").H; h >= fullWorkH {
+		t.Fatalf("expected Working drawer compact height %.1f < %.1f", h, fullWorkH)
+	}
+	if h := mustBounds("Drawer Scheduled Task").H; h >= fullSchedH {
+		t.Fatalf("expected Scheduled drawer compact height %.1f < %.1f", h, fullSchedH)
+	}
+	if h := mustBounds("Drawer Older Task").H; h >= fullOldH {
+		t.Fatalf("expected Older drawer compact height %.1f < %.1f", h, fullOldH)
+	}
+	if h := mustBounds("Drawer Settled Task").H; h != settledH {
+		t.Fatalf("expected Settled drawer height unchanged %.1f != %.1f", h, settledH)
+	}
+
+	// Verify Search results also follow global compact rows vs expanded rows.
+	searchQuery = "Drawer Scheduled"
+	tt.Frame()
+	compactSearchH := mustBounds("Drawer Scheduled Task").H
+	if compactSearchH >= fullSchedH {
+		t.Fatalf("expected search row compact height %.1f < %.1f", compactSearchH, fullSchedH)
+	}
+
+	// Verify Phone layout hides header toggle and ignores desktop CompactRows.
+	searchQuery = ""
+	host.phoneRoot = true
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarRowsComfortable()); ok {
+		t.Fatal("expected phone sidebar header to omit desktop density toggle")
+	}
+	if h := mustBounds("Drawer Scheduled Task").H; h <= compactSearchH {
+		t.Fatalf("expected phone rows to ignore CompactRows, got %.1f <= %.1f", h, compactSearchH)
+	}
+}
+
+func TestSidebarRunningTabFlattensRunningChildWithoutFolder(t *testing.T) {
+	now := time.Now()
+	t1 := now.Add(-1 * time.Minute).UnixMilli()
+	t2 := now.Add(-2 * time.Minute).UnixMilli()
+	t3 := now.Add(-3 * time.Minute).UnixMilli()
+	pinTs := now.Add(-24 * time.Hour).UnixMilli()
+
+	host := &testHost{
+		motion: int(kit.MotionOff),
+		projects: []agentproto.Project{
+			{ID: "proj-kong", Name: "Kong"},
+			{ID: "proj-p1", Name: "P1"},
+			{ID: "proj-p1-remote", Name: "p1-remote"},
+		},
+		sessions: []agentproto.Session{
+			{ID: "sess-standalone", ProjectID: "proj-kong", Title: "Standalone Running Task", Status: "running", TurnStartedAt: &t1, UpdatedAt: t1},
+			{ID: "parent-omega", ProjectID: "proj-p1", Title: "代号：样例", Status: "idle", PinnedAt: &pinTs, PinOrderKey: "1", UpdatedAt: t3},
+			{ID: "child-run-1", ProjectID: "proj-p1-remote", Title: "P1 项目现状梳理", Status: "running", TurnStartedAt: &t2, UpdatedAt: t2, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
+			{ID: "child-run-2", ProjectID: "proj-p1", Title: "订单结算状态同步核对", Status: "running", TurnStartedAt: &t3, UpdatedAt: t3, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
+			{ID: "child-idle-1", ProjectID: "proj-p1", Title: "Idle Child 1", Status: "idle", UpdatedAt: t3 - 10_000, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
+			{ID: "child-idle-2", ProjectID: "proj-p1", Title: "Idle Child 2", Status: "idle", UpdatedAt: t3 - 20_000, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
+			{ID: "child-idle-3", ProjectID: "proj-p1", Title: "Idle Child 3", Status: "idle", UpdatedAt: t3 - 30_000, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
+		},
+	}
+
+	shelves := ShelfState{}
+	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
+	tx := locales.In("zh-Hans")
+	tt := ui.NewTester(func(c *ui.Context) {
+		tTheme := &ui.Theme{Dark: false}
+		p := kit.Colors(false)
+		m := kit.Metrics(false)
+		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
+			ctrl.RenderBody(c, tTheme, p, m, 10)
+		})
+	}, 288, 900)
+	tt.Frame()
+
+	// Top Running tab pill counts all 3 distinct running sessions across standalone + folder children.
+	runTab, okTab := tt.AccessByRole(ui.RoleTab, tx.SidebarFilterRunning())
+	if !okTab {
+		t.Fatalf("missing Running tab; texts=%v", tt.Texts())
+	}
+	if !tt.HasText("3") {
+		t.Fatalf("expected Running tab badge count 3, tab=%+v texts=%v", runTab, tt.Texts())
+	}
+
+	assertRunningOnly := func(modeLabel string) {
+		t.Helper()
+		for _, want := range []string{"Standalone Running Task", "P1 项目现状梳理", "订单结算状态同步核对"} {
+			if _, ok := tt.AccessByRole(ui.RoleButton, want); !ok {
+				t.Fatalf("%s: expected running session %q rendered; texts=%v", modeLabel, want, tt.Texts())
+			}
+		}
+		for _, forbidden := range []string{"代号：样例", "Idle Child 1", "Idle Child 2", "Idle Child 3"} {
+			if _, ok := tt.AccessByRole(ui.RoleButton, forbidden); ok {
+				t.Fatalf("%s: expected folder/idle session %q omitted in Running tab; texts=%v", modeLabel, forbidden, tt.Texts())
+			}
+		}
+		if tt.HasText(tx.SidebarFamilyChildrenCount(5)) {
+			t.Fatalf("%s: expected no folder children bar in Running tab; texts=%v", modeLabel, tt.Texts())
+		}
+	}
+
+	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterRunning())
+	assertRunningOnly("status-mode")
+
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarGroupByProject())
+	assertRunningOnly("project-mode")
+	for _, projName := range []string{"Kong", "P1", "p1-remote"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, projName); !ok {
+			t.Fatalf("project-mode: expected project header %q for running child; texts=%v", projName, tt.Texts())
+		}
 	}
 }

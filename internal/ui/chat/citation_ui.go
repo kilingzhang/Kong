@@ -438,6 +438,35 @@ func (a *Controller) agentScrollToCitation(c *ui.Context, pv *PaneView, rect ui.
 	pv.Creating.PinnedBottom = false
 }
 
+// agentHighlightFrame returns the accent alpha of a highlight that started
+// elapsed ago and ends at citationHighlightTime, scheduling the frame the next
+// phase needs. done is true once the highlight has ended.
+func agentHighlightFrame(pt *ui.Painter, elapsed time.Duration, disableMotion bool) (alpha float32, done bool) {
+	if elapsed >= citationHighlightTime {
+		return 0, true
+	}
+	if disableMotion {
+		pt.After(citationHighlightTime - elapsed)
+		return 0.22, false
+	}
+	if elapsed < citationPulseDuration {
+		const halfPulse = 325 * time.Millisecond
+		phase := elapsed % (2 * halfPulse)
+		if phase > halfPulse {
+			phase = 2*halfPulse - phase
+		}
+		fraction := float32(phase) / float32(halfPulse)
+		pt.AnimationFrame()
+		return 0.22 * (0.3 + 0.7*fraction*fraction*(3-2*fraction)), false
+	}
+	if elapsed < citationHighlightHold {
+		pt.After(citationHighlightHold - elapsed)
+		return 0.22, false
+	}
+	pt.AnimationFrame()
+	return 0.22 * float32(citationHighlightTime-elapsed) / float32(citationHighlightTime-citationHighlightHold), false
+}
+
 func (a *Controller) RenderAgentCitationHighlight(c *ui.Context, p kit.Palette, pv *PaneView, messageID string, root uint64, el ui.Element) {
 	cit := pv.Citations.CitationHighlight
 	altCit := pv.Citations.CitationHighlightAlt
@@ -484,25 +513,9 @@ func (a *Controller) RenderAgentCitationHighlight(c *ui.Context, p kit.Palette, 
 		alpha := float32(0.22)
 		if !commenting {
 			elapsed := citationHighlightTime - until.Sub(pt.Now())
-			if elapsed >= citationHighlightTime {
+			var done bool
+			if alpha, done = agentHighlightFrame(pt, elapsed, disableMotion); done {
 				return
-			}
-			if disableMotion {
-				pt.After(citationHighlightTime - elapsed)
-			} else if elapsed < citationPulseDuration {
-				const halfPulse = 325 * time.Millisecond
-				phase := elapsed % (2 * halfPulse)
-				if phase > halfPulse {
-					phase = 2*halfPulse - phase
-				}
-				fraction := float32(phase) / float32(halfPulse)
-				alpha *= 0.3 + 0.7*fraction*fraction*(3-2*fraction)
-				pt.AnimationFrame()
-			} else if elapsed < citationHighlightHold {
-				pt.After(citationHighlightHold - elapsed)
-			} else {
-				alpha *= float32(citationHighlightTime-elapsed) / float32(citationHighlightTime-citationHighlightHold)
-				pt.AnimationFrame()
 			}
 		}
 		for _, rect := range rects {

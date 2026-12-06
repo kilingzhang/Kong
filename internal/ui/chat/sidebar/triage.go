@@ -106,37 +106,29 @@ func (s *Controller) summarizeBucketAlerts(families []SessionFamily) DrawerAlert
 	return sum
 }
 
-func (s *Controller) partitionDesktopStatusView(
-	working, pinned, recents, scheduled []SessionFamily,
-) (attention, remWorking, remPinned, remRecents, remScheduled []SessionFamily) {
+func (s *Controller) desktopAttentionFamilies(working, pinned, recents, scheduled []SessionFamily) []SessionFamily {
 	type rankedFamily struct {
 		fam      SessionFamily
 		rank     int
 		maxActMs int64
 	}
 	var attnRanked []rankedFamily
-	extract := func(src []SessionFamily) []SessionFamily {
-		if len(src) == 0 {
-			return nil
-		}
-		var kept []SessionFamily
-		for _, fam := range src {
+	seen := make(map[string]bool)
+	for _, bucket := range [][]SessionFamily{pinned, working, recents, scheduled} {
+		for _, fam := range bucket {
+			if seen[fam.Parent.ID] {
+				continue
+			}
+			seen[fam.Parent.ID] = true
 			if rank, ok := s.familyAttentionRank(fam); ok {
 				attnRanked = append(attnRanked, rankedFamily{
 					fam:      fam,
 					rank:     rank,
 					maxActMs: s.familyBucketMetrics(fam).maxActMs,
 				})
-				continue
 			}
-			kept = append(kept, fam)
 		}
-		return kept
 	}
-	remPinned = extract(pinned)
-	remWorking = extract(working)
-	remRecents = extract(recents)
-	remScheduled = extract(scheduled)
 
 	slices.SortStableFunc(attnRanked, func(a, b rankedFamily) int {
 		if a.rank != b.rank {
@@ -150,45 +142,52 @@ func (s *Controller) partitionDesktopStatusView(
 		}
 		return strings.Compare(a.fam.Parent.ID, b.fam.Parent.ID)
 	})
-	attention = make([]SessionFamily, len(attnRanked))
+	attention := make([]SessionFamily, len(attnRanked))
 	for i := range attnRanked {
 		attention[i] = attnRanked[i].fam
 	}
-	return attention, remWorking, remPinned, remRecents, remScheduled
+	return attention
 }
 
-func (s *Controller) desktopRunningFamilies(working, pinned, scheduled []SessionFamily) []SessionFamily {
-	type rankedFamily struct {
-		fam     SessionFamily
-		metrics familyBucketMetrics
+func (s *Controller) desktopRunningFamilies(working, pinned, recents, scheduled []SessionFamily) []SessionFamily {
+	type rankedSession struct {
+		sess     agentproto.Session
+		priority sidebarSessionPriority
+		actMs    int64
 	}
-	var out []rankedFamily
+	var out []rankedSession
 	seen := make(map[string]bool)
-	for _, bucket := range [][]SessionFamily{working, pinned, scheduled} {
+	addSession := func(sess agentproto.Session) {
+		if seen[sess.ID] || !kit.SessionHasActiveWork(sess) {
+			return
+		}
+		seen[sess.ID] = true
+		out = append(out, rankedSession{
+			sess:     sess,
+			priority: sidebarPriority(sess, s.SessionPendingCount(sess)),
+			actMs:    max(sess.UpdatedAt, sess.CreatedAt),
+		})
+	}
+	for _, bucket := range [][]SessionFamily{working, pinned, recents, scheduled} {
 		for _, fam := range bucket {
-			if seen[fam.Parent.ID] {
-				continue
+			addSession(fam.Parent)
+			for i := range fam.Children {
+				addSession(fam.Children[i])
 			}
-			m := s.familyBucketMetrics(fam)
-			if !m.hasActiveWork {
-				continue
-			}
-			seen[fam.Parent.ID] = true
-			out = append(out, rankedFamily{fam: fam, metrics: m})
 		}
 	}
-	slices.SortStableFunc(out, func(a, b rankedFamily) int {
-		if a.metrics.bestPriority != b.metrics.bestPriority {
-			return int(a.metrics.bestPriority - b.metrics.bestPriority)
+	slices.SortStableFunc(out, func(a, b rankedSession) int {
+		if a.priority != b.priority {
+			return int(a.priority - b.priority)
 		}
-		if cmp := compareInt64Desc(a.metrics.maxActMs, b.metrics.maxActMs); cmp != 0 {
+		if cmp := compareInt64Desc(a.actMs, b.actMs); cmp != 0 {
 			return cmp
 		}
-		return strings.Compare(a.fam.Parent.ID, b.fam.Parent.ID)
+		return strings.Compare(a.sess.ID, b.sess.ID)
 	})
 	res := make([]SessionFamily, len(out))
 	for i := range out {
-		res[i] = out[i].fam
+		res[i] = SessionFamily{Parent: out[i].sess}
 	}
 	return res
 }
@@ -223,23 +222,19 @@ func (s *Controller) togglePinnedDrawer() {
 	s.shelves.Triage.PinnedToggle = DrawerExpanded
 }
 
-func (s *Controller) isPinnedCompact(count int) bool {
-	switch s.shelves.Triage.PinnedDensity {
-	case DrawerExpanded:
-		return false
-	case DrawerCollapsed:
-		return true
-	default:
-		return count >= 4
-	}
+func (s *Controller) isCompactRows() bool {
+	return !s.h.UsesPhoneSessionRoot() && s.shelves.Triage.CompactRows
 }
 
-func (s *Controller) togglePinnedDensity(count int) {
-	if s.isPinnedCompact(count) {
-		s.shelves.Triage.PinnedDensity = DrawerExpanded
-		return
+func (s *Controller) toggleCompactRows() {
+	s.shelves.Triage.CompactRows = !s.shelves.Triage.CompactRows
+}
+
+func (s *Controller) activeRowDensity() sidebarRowDensity {
+	if s.isCompactRows() {
+		return rowDensityCompact
 	}
-	s.shelves.Triage.PinnedDensity = DrawerCollapsed
+	return rowDensityFull
 }
 
 func (s *Controller) toggleDesktopGroupMode() {
@@ -253,26 +248,36 @@ func (s *Controller) toggleDesktopGroupMode() {
 
 func (s *Controller) computeDesktopTriageCounts(working, pinned, recents, scheduled []SessionFamily) desktopTriageCounts {
 	var counts desktopTriageCounts
-	seen := make(map[string]bool)
+	seenFam := make(map[string]bool)
+	seenSess := make(map[string]bool)
+	considerRunning := func(sess agentproto.Session) {
+		if seenSess[sess.ID] {
+			return
+		}
+		seenSess[sess.ID] = true
+		if kit.SessionHasActiveWork(sess) {
+			counts.RunningCount++
+		}
+	}
 	for _, bucket := range [][]SessionFamily{working, pinned, recents, scheduled} {
 		for _, fam := range bucket {
-			if seen[fam.Parent.ID] {
-				continue
-			}
-			seen[fam.Parent.ID] = true
-			if rank, ok := s.familyAttentionRank(fam); ok {
-				counts.AttentionCount++
-				switch rank {
-				case 0:
-					counts.AttentionHasPending = true
-				case 1:
-					counts.AttentionHasStall = true
-				case 2:
-					counts.AttentionHasFailed = true
+			if !seenFam[fam.Parent.ID] {
+				seenFam[fam.Parent.ID] = true
+				if rank, ok := s.familyAttentionRank(fam); ok {
+					counts.AttentionCount++
+					switch rank {
+					case 0:
+						counts.AttentionHasPending = true
+					case 1:
+						counts.AttentionHasStall = true
+					case 2:
+						counts.AttentionHasFailed = true
+					}
 				}
 			}
-			if s.familyBucketMetrics(fam).hasActiveWork {
-				counts.RunningCount++
+			considerRunning(fam.Parent)
+			for i := range fam.Children {
+				considerRunning(fam.Children[i])
 			}
 		}
 	}
@@ -433,38 +438,8 @@ func (s *Controller) renderDesktopTriageBar(
 func (s *Controller) renderAgentAttentionShelf(c *ui.Context, sec sidebarSectionArgs) {
 	const rowGap = float32(2)
 	rowsTopY := sec.sectionY + s.sidebarShelfHeaderHeight() + rowGap
-	deckAction := func(hdrHovered bool) {
-		tip := sec.tx.SidebarOpenDecisionDeck()
-		if sc := s.h.ShortcutDisplayFor("session.decision_deck"); sc != "" {
-			tip += " (" + sc + ")"
-		}
-		btn := ui.ButtonBase(c.Key("sidebar-open-decision-deck")).
-			Height(18).Padding(0, 6).Radius(5).Gap(3).
-			AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
-			Label(sec.tx.SidebarOpenDecisionDeck()).Tooltip(tip)
-		tone := sec.sideTones.Meta
-		if hdrHovered {
-			tone = sec.sideTones.TitleRecede
-		}
-		if btn.Pressed() {
-			btn.Background(sec.p.Pressed)
-			tone = sec.p.Text
-		} else if btn.Hovered() {
-			btn.Background(sec.p.Hover)
-			tone = sec.p.Text
-		}
-		btn.Children(func() {
-			ui.Text(c, sec.tx.SidebarOpenDecisionDeck()).
-				FontSize(max(10.5, sec.m.FontSize-2.5)).FontWeight(500).
-				TextColor(tone).SingleLine().Shrink(0)
-		})
-		btn.OnClick(func() {
-			s.h.TouchHapticSelection(c)
-			s.OpenDecisionDeck()
-		})
-	}
 	ui.Column(c.Key("sidebar-attention-section")).Gap(rowGap).MinWidth(0).Shrink(0).Children(func() {
-		s.renderDesktopShelfHeaderWithCount(c, sec, "sidebar-attention-hdr", sec.tx.SidebarAttentionShelf(), len(sec.families), deckAction)
+		s.renderDesktopShelfHeaderWithCount(c, sec, "sidebar-attention-hdr", sec.tx.SidebarAttentionShelf(), len(sec.families), nil)
 		s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
 			t:               sec.t,
 			p:               sec.p,
@@ -488,7 +463,6 @@ func (s *Controller) renderAgentDesktopPinnedDrawer(c *ui.Context, sec sidebarSe
 	const rowGap = float32(2)
 	pinned := sec.families
 	expanded := s.isPinnedDrawerExpanded()
-	compactPinned := s.isPinnedCompact(len(pinned))
 	group := s.agentSidebarDrawer(c, sec.p, "sidebar-pinned-section")
 	prog := kit.Progress(group, "pin-open", expanded, s.h.Motion(), c)
 	rowsTopY := sec.sectionY + 3 + s.h.TouchControlSize(c, RowHeight) + 1
@@ -496,45 +470,14 @@ func (s *Controller) renderAgentDesktopPinnedDrawer(c *ui.Context, sec sidebarSe
 	if !expanded {
 		alerts = s.summarizeBucketAlerts(pinned)
 	}
-	densityToggle := func(hdrHovered bool) {
-		showToggle := hdrHovered || len(pinned) >= 4 || s.shelves.Triage.PinnedDensity != DrawerAuto
-		if !showToggle {
-			return
-		}
-		tip := sec.tx.SidebarPinnedCompact()
-		icon := kit.UnzoomIcon
-		if compactPinned {
-			tip = sec.tx.SidebarPinnedComfortable()
-			icon = kit.ZoomIcon
-		}
-		btn := ui.ButtonBase(c.Key("sidebar-pinned-density-toggle")).
-			Size(20, 20).Radius(5).Center().Shrink(0).
-			Label(tip).Tooltip(tip)
-		tone := sec.sideTones.Meta
-		if btn.Pressed() {
-			btn.Background(sec.p.Pressed)
-			tone = sec.p.Text
-		} else if btn.Hovered() {
-			btn.Background(sec.p.Hover)
-			tone = sec.p.Text
-		}
-		btn.Children(func() {
-			icon.DrawView(c, 12, tone, 0, true)
-		})
-		btn.OnClick(func() {
-			s.h.TouchHapticSelection(c)
-			s.togglePinnedDensity(len(pinned))
-		})
-	}
 	group.Children(func() {
 		s.renderAgentDrawerHeader(c, sec, agentSidebarDrawerHeaderSpec{
-			key:            "sidebar-pinned-hdr",
-			label:          sec.tx.SidebarPinnedShelf(),
-			count:          len(pinned),
-			prog:           prog,
-			alerts:         alerts,
-			trailingAction: densityToggle,
-			onToggle:       s.togglePinnedDrawer,
+			key:      "sidebar-pinned-hdr",
+			label:    sec.tx.SidebarPinnedShelf(),
+			count:    len(pinned),
+			prog:     prog,
+			alerts:   alerts,
+			onToggle: s.togglePinnedDrawer,
 		})
 		if expanded || prog > 0.005 {
 			clip := ui.Column(c.Key("sidebar-pinned-rows")).MinWidth(0).Shrink(0)
@@ -550,7 +493,6 @@ func (s *Controller) renderAgentDesktopPinnedDrawer(c *ui.Context, sec sidebarSe
 						families:        pinned,
 						activeSessionID: sec.activeSessionID,
 						keyPrefix:       "pin-sess-",
-						compactPinned:   compactPinned,
 						previews:        sec.previews,
 						scrollY:         sec.scrollY,
 						viewH:           sec.viewH,
@@ -561,11 +503,7 @@ func (s *Controller) renderAgentDesktopPinnedDrawer(c *ui.Context, sec sidebarSe
 				})
 			})
 			if prog < 0.999 {
-				density := rowDensityFull
-				if compactPinned {
-					density = rowDensityCompactPinned
-				}
-				contentH := max(content.LayoutBounds().H, s.sectionFamiliesHeightForDensity(c, sec.m, density, pinned, rowGap, sec.activeSessionID))
+				contentH := max(content.LayoutBounds().H, s.sectionFamiliesHeight(c, sec.m, false, pinned, rowGap, sec.activeSessionID))
 				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!expanded)
 			}
 		}
@@ -574,18 +512,30 @@ func (s *Controller) renderAgentDesktopPinnedDrawer(c *ui.Context, sec sidebarSe
 
 func (s *Controller) renderDesktopFilterEmptyState(c *ui.Context, sec sidebarSectionArgs) {
 	tx, p, sideTones := sec.tx, sec.p, sec.sideTones
+	surf := s.h.AgentSurfaces(sec.t, p)
 	msg := tx.SidebarFilterAttentionEmpty()
 	if s.shelves.Triage.Filter == DesktopFilterRunning {
 		msg = tx.SidebarFilterRunningEmpty()
 	}
-	ui.Column(c.Key("sidebar-desktop-filter-empty")).FillWidth().Padding(18, 12).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, msg).FontSize(max(12, sec.m.FontSize-1)).TextColor(sideTones.Section)
-		btn := ui.Button(c.Key("sidebar-desktop-filter-reset"), tx.SidebarShowAllSessions()).
-			Height(24).Radius(6).Padding(0, 10).FontSize(max(11.5, sec.m.FontSize-1.5))
-		if btn.Hovered() {
-			btn.Background(p.Hover)
+	showAll := tx.SidebarShowAllSessions()
+	ui.Column(c.Key("sidebar-desktop-filter-empty")).FillWidth().Padding(24, 8).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, msg).FontSize(max(12, sec.m.FontSize-1)).TextColor(sideTones.Section).TextAlign(ui.Center)
+		btn := ui.ButtonBase(c.Key("sidebar-desktop-filter-reset")).
+			Height(24).Radius(6).Padding(0, 10).Center().Shrink(0).
+			Border(0.5, p.Border).Label(showAll)
+		tone := sideTones.TitleRecede
+		if btn.Pressed() {
+			btn.Background(p.Pressed)
+			tone = p.Text
+		} else if btn.Hovered() {
+			btn.Background(surf.RowHover)
+			tone = p.Text
 		}
+		btn.Children(func() {
+			ui.Text(c, showAll).FontSize(max(11.5, sec.m.FontSize-1.5)).FontWeight(500).TextColor(tone).SingleLine()
+		})
 		btn.OnClick(func() {
+			s.h.TouchHapticSelection(c)
 			s.shelves.Triage.Filter = DesktopFilterAll
 			s.shelves.SidebarListScroll.Y = 0
 		})

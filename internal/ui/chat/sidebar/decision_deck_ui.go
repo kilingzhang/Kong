@@ -260,7 +260,7 @@ func (s *Controller) renderDecisionDeckPendingSection(c *ui.Context, dc decision
 	if prev.Snippet != "" {
 		ui.Box(c.Key("deck-pending-cmd-"+sess.ID)).FillWidth().Padding(10, 12).Radius(8).
 			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
-			ui.Text(c, prev.Snippet).FontSize(12.5).LineHeight(1.45).TextColor(p.Text).MaxLines(5).Ellipsis("…").MinWidth(0)
+			s.renderSessionPreviewSnippet(c, t, sess, prev, previewSnippetOpts{maxLines: 5, fontSize: 12.5, lineHeight: 1.45}, p.Text)
 		})
 	}
 
@@ -420,7 +420,7 @@ func (s *Controller) renderDecisionDeckLoopOrErrorSection(c *ui.Context, dc deci
 		ui.Text(c, kit.FirstNonEmptyString(prev.StatusTitle, tx.SidebarPreviewFailed())).
 			FontSize(12.5).FontWeight(600).TextColor(tone).SingleLine()
 		if prev.Snippet != "" {
-			ui.Text(c, prev.Snippet).FontSize(12.5).LineHeight(1.45).TextColor(p.Text).MaxLines(4).Ellipsis("…").MinWidth(0)
+			s.renderSessionPreviewSnippet(c, dc.t, sess, prev, previewSnippetOpts{maxLines: 4, fontSize: 12.5, lineHeight: 1.45}, p.Text)
 		}
 	})
 
@@ -506,7 +506,7 @@ func (s *Controller) renderDecisionDeckReviewSection(c *ui.Context, dc decisionD
 	if prev.Snippet != "" {
 		ui.Box(c.Key("deck-review-summary-"+sess.ID)).FillWidth().Padding(10, 12).Radius(8).
 			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
-			ui.Text(c, prev.Snippet).FontSize(12.5).LineHeight(1.48).TextColor(p.Text).MaxLines(4).Ellipsis("…").MinWidth(0)
+			s.renderSessionPreviewSnippet(c, dc.t, sess, prev, previewSnippetOpts{maxLines: 4, fontSize: 12.5, lineHeight: 1.48}, p.Text)
 		})
 	}
 

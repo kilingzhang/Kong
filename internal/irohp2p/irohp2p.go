@@ -58,9 +58,11 @@ type PeerAddr struct {
 
 // ConnInfo reports the live path metadata of an established Iroh connection.
 type ConnInfo struct {
-	RemoteID string
-	PathKind string // "direct", "relay", or "mixed"
-	RTTMs    int64
+	RemoteID     string
+	PathKind     string // "direct", "relay", or "mixed"
+	RTTMs        int64
+	SelectedAddr string // selected UDP socket ip:port or relay URL
+	RelayURL     string // attached Iroh relay URL on this connection
 }
 
 // ConnStats reports live transport counters and path telemetry for blackhole
@@ -68,6 +70,8 @@ type ConnInfo struct {
 type ConnStats struct {
 	PathKind           string // "direct", "relay", or "p2p"
 	RTTMs              int64
+	SelectedAddr       string
+	RelayURL           string
 	SentPackets        uint64
 	LostPackets        uint64
 	SentBytes          uint64

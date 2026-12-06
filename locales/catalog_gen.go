@@ -164,16 +164,6 @@ func (msgs Messages) DeviceLabelsHint() string {
 	return Catalog.Format(msgs.locale, "deviceLabelsHint", nil)
 }
 
-// DeviceLabelsEmpty says "No labels yet"
-// in the language the app shows.
-func DeviceLabelsEmpty() string { return In(i18n.Locale()).DeviceLabelsEmpty() }
-
-// DeviceLabelsEmpty says "No labels yet"
-// in the language of msgs.
-func (msgs Messages) DeviceLabelsEmpty() string {
-	return Catalog.Format(msgs.locale, "deviceLabelsEmpty", nil)
-}
-
 // DeviceLabelsNew says "New label"
 // in the language the app shows.
 func DeviceLabelsNew() string { return In(i18n.Locale()).DeviceLabelsNew() }
@@ -9042,6 +9032,16 @@ func (msgs Messages) AgentBackgroundTasksNoOutput(count int, duration string) st
 	return Catalog.Format(msgs.locale, "agentBackgroundTasksNoOutput", map[string]any{"count": count, "duration": duration})
 }
 
+// AgentJumpToBackgroundTask says "View background task"
+// in the language the app shows.
+func AgentJumpToBackgroundTask() string { return In(i18n.Locale()).AgentJumpToBackgroundTask() }
+
+// AgentJumpToBackgroundTask says "View background task"
+// in the language of msgs.
+func (msgs Messages) AgentJumpToBackgroundTask() string {
+	return Catalog.Format(msgs.locale, "agentJumpToBackgroundTask", nil)
+}
+
 // AgentBackgroundTaskStalledTooltip says "No output for {duration}"
 // in the language the app shows.
 func AgentBackgroundTaskStalledTooltip(duration string) string {
@@ -12144,6 +12144,36 @@ func (msgs Messages) UpdatesChannelBeta() string {
 	return Catalog.Format(msgs.locale, "updatesChannelBeta", nil)
 }
 
+// UpdatesSwitchToBeta says "Switch to Beta"
+// in the language the app shows.
+func UpdatesSwitchToBeta() string { return In(i18n.Locale()).UpdatesSwitchToBeta() }
+
+// UpdatesSwitchToBeta says "Switch to Beta"
+// in the language of msgs.
+func (msgs Messages) UpdatesSwitchToBeta() string {
+	return Catalog.Format(msgs.locale, "updatesSwitchToBeta", nil)
+}
+
+// UpdatesPrereleaseOnStable says "This is a pre-release build, but the update channel is Stable. Switch to Beta to receive newer pre-release updates."
+// in the language the app shows.
+func UpdatesPrereleaseOnStable() string { return In(i18n.Locale()).UpdatesPrereleaseOnStable() }
+
+// UpdatesPrereleaseOnStable says "This is a pre-release build, but the update channel is Stable. Switch to Beta to receive newer pre-release updates."
+// in the language of msgs.
+func (msgs Messages) UpdatesPrereleaseOnStable() string {
+	return Catalog.Format(msgs.locale, "updatesPrereleaseOnStable", nil)
+}
+
+// UpdatesStatusUpToDateStable says "Up to date on Stable. Pre-release updates arrive on Beta."
+// in the language the app shows.
+func UpdatesStatusUpToDateStable() string { return In(i18n.Locale()).UpdatesStatusUpToDateStable() }
+
+// UpdatesStatusUpToDateStable says "Up to date on Stable. Pre-release updates arrive on Beta."
+// in the language of msgs.
+func (msgs Messages) UpdatesStatusUpToDateStable() string {
+	return Catalog.Format(msgs.locale, "updatesStatusUpToDateStable", nil)
+}
+
 // UpdatesPillChecking says "Checking for updates"
 // in the language the app shows.
 func UpdatesPillChecking() string { return In(i18n.Locale()).UpdatesPillChecking() }
@@ -12174,6 +12204,18 @@ func UpdatesPillUpToDateBody(version string) string {
 // in the language of msgs.
 func (msgs Messages) UpdatesPillUpToDateBody(version string) string {
 	return Catalog.Format(msgs.locale, "updatesPillUpToDateBody", map[string]any{"version": version})
+}
+
+// UpdatesPillUpToDateStableBody says "Kong {version} is the newest version on the Stable channel. Pre-release updates arrive on Beta."
+// in the language the app shows.
+func UpdatesPillUpToDateStableBody(version string) string {
+	return In(i18n.Locale()).UpdatesPillUpToDateStableBody(version)
+}
+
+// UpdatesPillUpToDateStableBody says "Kong {version} is the newest version on the Stable channel. Pre-release updates arrive on Beta."
+// in the language of msgs.
+func (msgs Messages) UpdatesPillUpToDateStableBody(version string) string {
+	return Catalog.Format(msgs.locale, "updatesPillUpToDateStableBody", map[string]any{"version": version})
 }
 
 // UpdatesPillAvailable says "Kong {version} available"
@@ -35738,11 +35780,11 @@ func (msgs Messages) SearchKeywordsSessions() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsSessions", nil)
 }
 
-// SearchKeywordsTools says "plugins tools extensions artideck lan access local network private ip subnet network interface ryugi phrase translate…"
+// SearchKeywordsTools says "plugins tools extensions artideck lan access adeck local network private ip subnet network interface phrase translate…"
 // in the language the app shows.
 func SearchKeywordsTools() string { return In(i18n.Locale()).SearchKeywordsTools() }
 
-// SearchKeywordsTools says "plugins tools extensions artideck lan access local network private ip subnet network interface ryugi phrase translate…"
+// SearchKeywordsTools says "plugins tools extensions artideck lan access adeck local network private ip subnet network interface phrase translate…"
 // in the language of msgs.
 func (msgs Messages) SearchKeywordsTools() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsTools", nil)
@@ -39298,6 +39340,86 @@ func (msgs Messages) SessionsBehaviorHint() string {
 	return Catalog.Format(msgs.locale, "sessionsBehaviorHint", nil)
 }
 
+// SessionsLoopGuardHeading says "Loop protection"
+// in the language the app shows.
+func SessionsLoopGuardHeading() string { return In(i18n.Locale()).SessionsLoopGuardHeading() }
+
+// SessionsLoopGuardHeading says "Loop protection"
+// in the language of msgs.
+func (msgs Messages) SessionsLoopGuardHeading() string {
+	return Catalog.Format(msgs.locale, "sessionsLoopGuardHeading", nil)
+}
+
+// SessionsLoopGuardMode says "When a loop is suspected"
+// in the language the app shows.
+func SessionsLoopGuardMode() string { return In(i18n.Locale()).SessionsLoopGuardMode() }
+
+// SessionsLoopGuardMode says "When a loop is suspected"
+// in the language of msgs.
+func (msgs Messages) SessionsLoopGuardMode() string {
+	return Catalog.Format(msgs.locale, "sessionsLoopGuardMode", nil)
+}
+
+// SessionsLoopGuardModeDesc says "Observe flags the thread and lets it continue. Block pauses the thread."
+// in the language the app shows.
+func SessionsLoopGuardModeDesc() string { return In(i18n.Locale()).SessionsLoopGuardModeDesc() }
+
+// SessionsLoopGuardModeDesc says "Observe flags the thread and lets it continue. Block pauses the thread."
+// in the language of msgs.
+func (msgs Messages) SessionsLoopGuardModeDesc() string {
+	return Catalog.Format(msgs.locale, "sessionsLoopGuardModeDesc", nil)
+}
+
+// SessionsLoopGuardModeObserve says "Observe"
+// in the language the app shows.
+func SessionsLoopGuardModeObserve() string { return In(i18n.Locale()).SessionsLoopGuardModeObserve() }
+
+// SessionsLoopGuardModeObserve says "Observe"
+// in the language of msgs.
+func (msgs Messages) SessionsLoopGuardModeObserve() string {
+	return Catalog.Format(msgs.locale, "sessionsLoopGuardModeObserve", nil)
+}
+
+// SessionsLoopGuardModeBlock says "Block"
+// in the language the app shows.
+func SessionsLoopGuardModeBlock() string { return In(i18n.Locale()).SessionsLoopGuardModeBlock() }
+
+// SessionsLoopGuardModeBlock says "Block"
+// in the language of msgs.
+func (msgs Messages) SessionsLoopGuardModeBlock() string {
+	return Catalog.Format(msgs.locale, "sessionsLoopGuardModeBlock", nil)
+}
+
+// SessionsLoopGuardCount says "Trigger after repeats"
+// in the language the app shows.
+func SessionsLoopGuardCount() string { return In(i18n.Locale()).SessionsLoopGuardCount() }
+
+// SessionsLoopGuardCount says "Trigger after repeats"
+// in the language of msgs.
+func (msgs Messages) SessionsLoopGuardCount() string {
+	return Catalog.Format(msgs.locale, "sessionsLoopGuardCount", nil)
+}
+
+// SessionsLoopGuardCountDesc says "How many times the same command or file must repeat before a loop is suspected."
+// in the language the app shows.
+func SessionsLoopGuardCountDesc() string { return In(i18n.Locale()).SessionsLoopGuardCountDesc() }
+
+// SessionsLoopGuardCountDesc says "How many times the same command or file must repeat before a loop is suspected."
+// in the language of msgs.
+func (msgs Messages) SessionsLoopGuardCountDesc() string {
+	return Catalog.Format(msgs.locale, "sessionsLoopGuardCountDesc", nil)
+}
+
+// SessionsLoopGuardCountUnit says "times"
+// in the language the app shows.
+func SessionsLoopGuardCountUnit() string { return In(i18n.Locale()).SessionsLoopGuardCountUnit() }
+
+// SessionsLoopGuardCountUnit says "times"
+// in the language of msgs.
+func (msgs Messages) SessionsLoopGuardCountUnit() string {
+	return Catalog.Format(msgs.locale, "sessionsLoopGuardCountUnit", nil)
+}
+
 // ToolsCLITerminalHeading says "Command-Line & Terminal"
 // in the language the app shows.
 func ToolsCLITerminalHeading() string { return In(i18n.Locale()).ToolsCLITerminalHeading() }
@@ -41858,6 +41980,30 @@ func (msgs Messages) ConnMonitorLossFmt(pct string) string {
 	return Catalog.Format(msgs.locale, "connMonitorLossFmt", map[string]any{"pct": pct})
 }
 
+// ConnMonitorStandbyRelayFmt says "Relay {relay}"
+// in the language the app shows.
+func ConnMonitorStandbyRelayFmt(relay string) string {
+	return In(i18n.Locale()).ConnMonitorStandbyRelayFmt(relay)
+}
+
+// ConnMonitorStandbyRelayFmt says "Relay {relay}"
+// in the language of msgs.
+func (msgs Messages) ConnMonitorStandbyRelayFmt(relay string) string {
+	return Catalog.Format(msgs.locale, "connMonitorStandbyRelayFmt", map[string]any{"relay": relay})
+}
+
+// ConnMonitorStandbyDERPFmt says "DERP {relay}"
+// in the language the app shows.
+func ConnMonitorStandbyDERPFmt(relay string) string {
+	return In(i18n.Locale()).ConnMonitorStandbyDERPFmt(relay)
+}
+
+// ConnMonitorStandbyDERPFmt says "DERP {relay}"
+// in the language of msgs.
+func (msgs Messages) ConnMonitorStandbyDERPFmt(relay string) string {
+	return Catalog.Format(msgs.locale, "connMonitorStandbyDERPFmt", map[string]any{"relay": relay})
+}
+
 // ConnMonitorRelayViaFmt says "Via {relay}"
 // in the language the app shows.
 func ConnMonitorRelayViaFmt(relay string) string {
@@ -41980,24 +42126,24 @@ func (msgs Messages) SidebarGroupByStatus() string {
 	return Catalog.Format(msgs.locale, "sidebarGroupByStatus", nil)
 }
 
-// SidebarPinnedCompact says "Compact pinned list"
+// SidebarRowsCompact says "Compact session list"
 // in the language the app shows.
-func SidebarPinnedCompact() string { return In(i18n.Locale()).SidebarPinnedCompact() }
+func SidebarRowsCompact() string { return In(i18n.Locale()).SidebarRowsCompact() }
 
-// SidebarPinnedCompact says "Compact pinned list"
+// SidebarRowsCompact says "Compact session list"
 // in the language of msgs.
-func (msgs Messages) SidebarPinnedCompact() string {
-	return Catalog.Format(msgs.locale, "sidebarPinnedCompact", nil)
+func (msgs Messages) SidebarRowsCompact() string {
+	return Catalog.Format(msgs.locale, "sidebarRowsCompact", nil)
 }
 
-// SidebarPinnedComfortable says "Expanded pinned list"
+// SidebarRowsComfortable says "Expanded session list"
 // in the language the app shows.
-func SidebarPinnedComfortable() string { return In(i18n.Locale()).SidebarPinnedComfortable() }
+func SidebarRowsComfortable() string { return In(i18n.Locale()).SidebarRowsComfortable() }
 
-// SidebarPinnedComfortable says "Expanded pinned list"
+// SidebarRowsComfortable says "Expanded session list"
 // in the language of msgs.
-func (msgs Messages) SidebarPinnedComfortable() string {
-	return Catalog.Format(msgs.locale, "sidebarPinnedComfortable", nil)
+func (msgs Messages) SidebarRowsComfortable() string {
+	return Catalog.Format(msgs.locale, "sidebarRowsComfortable", nil)
 }
 
 // SidebarSettleRead says "Settle read"
@@ -42020,6 +42166,40 @@ func SidebarSettleReadTooltip(count int) string {
 // in the language of msgs.
 func (msgs Messages) SidebarSettleReadTooltip(count int) string {
 	return Catalog.Format(msgs.locale, "sidebarSettleReadTooltip", map[string]any{"count": count})
+}
+
+// SidebarSettleReadConfirmTitle says "Settle read sessions?"
+// in the language the app shows.
+func SidebarSettleReadConfirmTitle() string { return In(i18n.Locale()).SidebarSettleReadConfirmTitle() }
+
+// SidebarSettleReadConfirmTitle says "Settle read sessions?"
+// in the language of msgs.
+func (msgs Messages) SidebarSettleReadConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "sidebarSettleReadConfirmTitle", nil)
+}
+
+// SidebarSettleReadConfirmDetail says "{count, plural, one {This settles # read session. You can reopen it from Settled later.} other {This settles # read s…"
+// in the language the app shows.
+func SidebarSettleReadConfirmDetail(count int) string {
+	return In(i18n.Locale()).SidebarSettleReadConfirmDetail(count)
+}
+
+// SidebarSettleReadConfirmDetail says "{count, plural, one {This settles # read session. You can reopen it from Settled later.} other {This settles # read s…"
+// in the language of msgs.
+func (msgs Messages) SidebarSettleReadConfirmDetail(count int) string {
+	return Catalog.Format(msgs.locale, "sidebarSettleReadConfirmDetail", map[string]any{"count": count})
+}
+
+// SidebarSettleReadConfirmAction says "Settle"
+// in the language the app shows.
+func SidebarSettleReadConfirmAction() string {
+	return In(i18n.Locale()).SidebarSettleReadConfirmAction()
+}
+
+// SidebarSettleReadConfirmAction says "Settle"
+// in the language of msgs.
+func (msgs Messages) SidebarSettleReadConfirmAction() string {
+	return Catalog.Format(msgs.locale, "sidebarSettleReadConfirmAction", nil)
 }
 
 // SidebarFamilyQuietFolded says "{count, plural, one {# quiet child session} other {# quiet child sessions}}"
@@ -42168,6 +42348,16 @@ func (msgs Messages) SidebarLoopPausedTitle() string {
 	return Catalog.Format(msgs.locale, "sidebarLoopPausedTitle", nil)
 }
 
+// SidebarLoopObservedTitle says "Suspected loop detected"
+// in the language the app shows.
+func SidebarLoopObservedTitle() string { return In(i18n.Locale()).SidebarLoopObservedTitle() }
+
+// SidebarLoopObservedTitle says "Suspected loop detected"
+// in the language of msgs.
+func (msgs Messages) SidebarLoopObservedTitle() string {
+	return Catalog.Format(msgs.locale, "sidebarLoopObservedTitle", nil)
+}
+
 // SidebarLoopReasonCommand says "Command failed {count} times: {target}"
 // in the language the app shows.
 func SidebarLoopReasonCommand(count int, target string) string {
@@ -42204,11 +42394,11 @@ func (msgs Messages) SidebarLoopReasonScope(count int, target string) string {
 	return Catalog.Format(msgs.locale, "sidebarLoopReasonScope", map[string]any{"count": count, "target": target})
 }
 
-// SidebarStatusLoopAlert says "Loop paused"
+// SidebarStatusLoopAlert says "Suspected loop"
 // in the language the app shows.
 func SidebarStatusLoopAlert() string { return In(i18n.Locale()).SidebarStatusLoopAlert() }
 
-// SidebarStatusLoopAlert says "Loop paused"
+// SidebarStatusLoopAlert says "Suspected loop"
 // in the language of msgs.
 func (msgs Messages) SidebarStatusLoopAlert() string {
 	return Catalog.Format(msgs.locale, "sidebarStatusLoopAlert", nil)
@@ -42242,16 +42432,6 @@ func SidebarStatusFyi() string { return In(i18n.Locale()).SidebarStatusFyi() }
 // in the language of msgs.
 func (msgs Messages) SidebarStatusFyi() string {
 	return Catalog.Format(msgs.locale, "sidebarStatusFyi", nil)
-}
-
-// SidebarOpenDecisionDeck says "Decision Deck"
-// in the language the app shows.
-func SidebarOpenDecisionDeck() string { return In(i18n.Locale()).SidebarOpenDecisionDeck() }
-
-// SidebarOpenDecisionDeck says "Decision Deck"
-// in the language of msgs.
-func (msgs Messages) SidebarOpenDecisionDeck() string {
-	return Catalog.Format(msgs.locale, "sidebarOpenDecisionDeck", nil)
 }
 
 // SidebarHoverAllow says "Allow"

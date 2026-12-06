@@ -26,6 +26,10 @@ type backgroundTaskStallSession interface {
 	BackgroundTaskStallState() (int64, *agentproto.SessionStallState)
 }
 
+type backgroundTaskItemSession interface {
+	BackgroundTaskItemID() string
+}
+
 type backgroundTaskExtendSession interface {
 	ExtendBackgroundTasks(now time.Time, dur time.Duration) bool
 }
@@ -47,8 +51,35 @@ func providerSessionBackgroundState(ps ProviderSession) SessionBackgroundSnapsho
 		if ss, ok := ps.(backgroundTaskStallSession); ok {
 			st.StalledSinceMs, st.Stall = ss.BackgroundTaskStallState()
 		}
+		if is, ok := ps.(backgroundTaskItemSession); ok {
+			st.ItemID = is.BackgroundTaskItemID()
+		}
 	}
 	return st
+}
+
+// mergeSessionBackgroundState folds a driver-owned background state into acc,
+// keeping the earlier stall and the step it names as the reveal target.
+func mergeSessionBackgroundState(acc, st SessionBackgroundSnapshot) SessionBackgroundSnapshot {
+	acc.Count += st.Count
+	acc.WakeupPending = acc.WakeupPending || st.WakeupPending
+	if st.StalledSinceMs > 0 && (acc.StalledSinceMs == 0 || st.StalledSinceMs < acc.StalledSinceMs) {
+		acc.StalledSinceMs = st.StalledSinceMs
+	}
+	acc.Stall = pickEarlierSessionStall(acc.Stall, st.Stall)
+	if acc.ItemID == "" {
+		acc.ItemID = st.ItemID
+	}
+	return acc
+}
+
+// revealItemID returns the timeline step a merged background state reveals: the
+// stalled step while a stall is active, otherwise the provider's earliest task.
+func revealItemID(st SessionBackgroundSnapshot) string {
+	if st.Stall != nil && st.Stall.ItemID != "" {
+		return st.Stall.ItemID
+	}
+	return st.ItemID
 }
 
 func (s *Service) providerBackgroundStatesBySession() map[string]SessionBackgroundSnapshot {
@@ -110,12 +141,8 @@ func (s *Service) backgroundTaskStatesBySession() map[string]SessionBackgroundSn
 				states = make(map[string]SessionBackgroundSnapshot, 1)
 			}
 			cur := states[sid]
-			cur.Count += st.Count
-			cur.WakeupPending = cur.WakeupPending || st.WakeupPending
-			if st.StalledSinceMs > 0 && (cur.StalledSinceMs == 0 || st.StalledSinceMs < cur.StalledSinceMs) {
-				cur.StalledSinceMs = st.StalledSinceMs
-			}
-			cur.Stall = pickEarlierSessionStall(cur.Stall, st.Stall)
+			cur = mergeSessionBackgroundState(cur, st)
+			cur.ItemID = revealItemID(cur)
 			states[sid] = cur
 		}
 	}
@@ -130,13 +157,9 @@ func (s *Service) backgroundTaskStateForSession(sessionID string) SessionBackgro
 	now := time.Now()
 	for _, bg := range s.registeredBackgroundWorkProviders() {
 		dst := bg.BackgroundStateForSession(sessionID, now)
-		st.Count += dst.Count
-		st.WakeupPending = st.WakeupPending || dst.WakeupPending
-		if dst.StalledSinceMs > 0 && (st.StalledSinceMs == 0 || dst.StalledSinceMs < st.StalledSinceMs) {
-			st.StalledSinceMs = dst.StalledSinceMs
-		}
-		st.Stall = pickEarlierSessionStall(st.Stall, dst.Stall)
+		st = mergeSessionBackgroundState(st, dst)
 	}
+	st.ItemID = revealItemID(st)
 	return st
 }
 

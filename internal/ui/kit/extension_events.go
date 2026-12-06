@@ -19,7 +19,7 @@ type ParsedFeedback struct {
 var (
 	extEventOpenTagRe       = regexp.MustCompile(`^<kong_extension_event\b([^>]*)>`)
 	extEventAttrRe          = regexp.MustCompile(`([a-zA-Z0-9_-]+)="([^"]*)"`)
-	artideckCommentHeadRe   = regexp.MustCompile(`^(?:Artideck|Ryugi) comments\s+\S+\s+\([^)]+\)\.\s*`)
+	artideckCommentHeadRe   = regexp.MustCompile(`^Artideck comments\s+\S+\s+\([^)]+\)\.\s*`)
 	artideckThreadPrefixRe  = regexp.MustCompile(`^[A-Za-z0-9_-]+\s+\[(?:open|resolved)\](?:\s+[A-Za-z0-9_-]+)?\s*·\s*`)
 	artideckMessagePrefixRe = regexp.MustCompile(`^[A-Za-z0-9_-]+\s+.*?\b\d{2}:\d{2}:\s*`)
 )
@@ -175,8 +175,7 @@ func cleanArtideckCommentBody(body string) string {
 func cleanArtideckSubmissionBody(body string) string {
 	first, rest, hasRest := strings.Cut(body, "\n")
 	lowerFirst := strings.ToLower(strings.TrimSpace(first))
-	isSubHeader := strings.HasPrefix(lowerFirst, "artideck answers ") || strings.HasPrefix(lowerFirst, "artideck choices ") ||
-		strings.HasPrefix(lowerFirst, "ryugi answers ") || strings.HasPrefix(lowerFirst, "ryugi choices ")
+	isSubHeader := strings.HasPrefix(lowerFirst, "artideck answers ") || strings.HasPrefix(lowerFirst, "artideck choices ")
 	if hasRest && isSubHeader {
 		body = strings.TrimSpace(rest)
 	} else if isSubHeader {

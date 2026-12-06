@@ -257,7 +257,7 @@ func isCompressibleExtContentType(contentType string) bool {
 }
 
 // maybeGzipExtResponse streams gzip-compressed JS/CSS/HTML/JSON/WASM payloads
-// when the upstream extension hub serves them uncompressed (for example Ryugi's
+// when the upstream extension hub serves them uncompressed (for example Artideck's
 // 7.7 MB document editor bundle), cutting remote/mobile transfer size ~4x.
 func maybeGzipExtResponse(resp *http.Response) {
 	if resp == nil || resp.StatusCode != http.StatusOK || resp.Body == nil ||

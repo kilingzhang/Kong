@@ -61,3 +61,23 @@ func TestPatchMetadataAndMultiplePlainFiles(t *testing.T) {
 		t.Fatal("ordinary text parsed as patch")
 	}
 }
+
+// The Codex driver renders its own turn diff from applied fileChange items in
+// this layout now that turn/diff/updated is opted out.
+func TestPatchParsePreviewCodexTurnDiffLayout(t *testing.T) {
+	moved := ParsePatchPreview("diff --git a/old/name.go b/new/name.go\n--- a/old/name.go\n+++ b/new/name.go\n@@ -1 +1 @@\n-a\n+b\n")
+	if len(moved.Files) != 1 {
+		t.Fatalf("moved = %+v", moved)
+	}
+	f := moved.Files[0]
+	if f.OldPath != "old/name.go" || f.NewPath != "new/name.go" || f.DisplayPath != "new/name.go" ||
+		!f.HasHunks || f.Additions != 1 || f.Deletions != 1 {
+		t.Fatalf("moved file = %+v", f)
+	}
+
+	deleted := ParsePatchPreview("diff --git a/gone.md b/gone.md\ndeleted file mode 100644\n--- a/gone.md\n+++ /dev/null\n")
+	if len(deleted.Files) != 1 || deleted.Files[0].Status != "delete" || deleted.Files[0].NewPath != "" ||
+		deleted.Files[0].DisplayPath != "gone.md" || deleted.Files[0].HasHunks {
+		t.Fatalf("deleted without body = %+v", deleted)
+	}
+}

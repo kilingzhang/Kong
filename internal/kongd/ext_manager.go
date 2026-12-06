@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"kong/internal/agentsvc"
@@ -232,7 +231,6 @@ func (m *ExtensionManager) ReconcileOnStartup() error {
 	if m.index.Items == nil {
 		m.index.Items = make(map[string]kongrpc.ExtensionRecord)
 	}
-	m.migrateLegacyRyugiInstallLocked()
 
 	for id, rec := range m.index.Items {
 		curDir := m.currentBundleDir(id)
@@ -277,98 +275,6 @@ func (m *ExtensionManager) ReconcileOnStartup() error {
 	}
 	m.refreshArtideckLANLocked()
 	return nil
-}
-
-// migrateLegacyRyugiInstallLocked moves an existing local "ryugi" plugin record
-// and directories to "artideck" in place while preserving user settings and data.
-func (m *ExtensionManager) migrateLegacyRyugiInstallLocked() {
-	old, hasOld := m.index.Items["ryugi"]
-	if !hasOld {
-		return
-	}
-	binDir := filepath.Join(m.cfg.StateDir, "bin")
-	oldMarker := extShimMarkerPrefix + "ryugi"
-	if entries, err := os.ReadDir(binDir); err == nil {
-		for _, ent := range entries {
-			if ent.IsDir() {
-				continue
-			}
-			p := filepath.Join(binDir, ent.Name())
-			if raw, rErr := os.ReadFile(p); rErr == nil && strings.Contains(string(raw), oldMarker) {
-				_ = os.Remove(p)
-			}
-		}
-	}
-	_ = os.Remove(filepath.Join(binDir, "__kong_ryugi_hook"))
-
-	if _, hasNew := m.index.Items["artideck"]; hasNew {
-		delete(m.index.Items, "ryugi")
-		return
-	}
-
-	oldExtDir := filepath.Join(m.cfg.ExtensionsDir(), "ryugi")
-	newExtDir := filepath.Join(m.cfg.ExtensionsDir(), "artideck")
-	if _, err := os.Stat(oldExtDir); err == nil {
-		if _, newErr := os.Stat(newExtDir); errors.Is(newErr, os.ErrNotExist) {
-			if err := os.Rename(oldExtDir, newExtDir); err != nil {
-				m.logger.Printf("extmgr: failed to migrate extensions/ryugi -> extensions/artideck: %v", err)
-				return
-			}
-		}
-	}
-
-	oldDataDir := filepath.Join(m.cfg.ExtensionsDataDir(), "ryugi")
-	newDataDir := filepath.Join(m.cfg.ExtensionsDataDir(), "artideck")
-	if _, err := os.Stat(oldDataDir); err == nil {
-		if _, newErr := os.Stat(newDataDir); errors.Is(newErr, os.ErrNotExist) {
-			if err := os.Rename(oldDataDir, newDataDir); err != nil {
-				m.logger.Printf("extmgr: failed to migrate extensions-data/ryugi -> extensions-data/artideck: %v", err)
-			}
-		}
-	}
-
-	curDir := m.currentBundleDir("artideck")
-	if old.CurrentVersion != "" && fileExists(filepath.Join(m.versionBundleDir("artideck", old.CurrentVersion), "plugin.json")) {
-		_ = atomicSymlink(filepath.Join("versions", old.CurrentVersion), curDir)
-	}
-	upVer := firstNonEmptyExt(old.UpstreamVersion, upstreamArtideckBundleVersion(curDir))
-	if upVer != "" && fileExists(filepath.Join(curDir, artideckBootstrapSkill)) && fileExists(filepath.Join(curDir, "LICENSE")) {
-		mf := buildArtideckOverlayManifest(upVer)
-		if old.CurrentVersion != "" {
-			mf.Version = old.CurrentVersion
-		}
-		if fileExists(filepath.Join(curDir, artideckNativeHookPath)) && mf.Hooks != nil {
-			for i := range mf.Hooks.Subscriptions {
-				if mf.Hooks.Subscriptions[i].Event == "before_turn_start" {
-					mf.Hooks.Subscriptions[i].Command = []string{artideckNativeHookPath, "context"}
-				}
-			}
-		}
-		kongDir := filepath.Join(curDir, "kong")
-		if err := os.MkdirAll(kongDir, 0755); err == nil {
-			_ = atomicWriteFile(filepath.Join(kongDir, "artideck-wrapper.sh"), []byte(RenderArtideckWrapperScript()), 0755)
-			_ = atomicWriteFile(filepath.Join(kongDir, "kong-tools.md"), []byte(RenderArtideckKongToolsMD()), 0644)
-			_ = os.Remove(filepath.Join(kongDir, "ryugi-wrapper.sh"))
-		}
-		if mfBytes, err := json.MarshalIndent(mf, "", "  "); err == nil {
-			_ = atomicWriteFile(filepath.Join(curDir, "plugin.json"), append(mfBytes, '\n'), 0644)
-		}
-		old.Description = mf.Description
-		old.Publisher = mf.Publisher
-	} else if mf, err := readAndValidateManifest(curDir); err == nil {
-		mf.ID = "artideck"
-		if strings.EqualFold(mf.Name, "Ryugi") || mf.Name == "" {
-			mf.Name = "Artideck"
-		}
-		if mfBytes, err := json.MarshalIndent(mf, "", "  "); err == nil {
-			_ = atomicWriteFile(filepath.Join(curDir, "plugin.json"), append(mfBytes, '\n'), 0644)
-		}
-	}
-
-	old.ID = "artideck"
-	old.Name = "Artideck"
-	m.index.Items["artideck"] = old
-	delete(m.index.Items, "ryugi")
 }
 
 // upgradeLegacyArtideckArtifactsProfile aligns previously installed Artideck manifests whose

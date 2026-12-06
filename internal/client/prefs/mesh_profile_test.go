@@ -64,6 +64,23 @@ func TestMeshProfileCarriesOnlyAccountWideSettings(t *testing.T) {
 	}
 }
 
+func TestLoopGuardSettingsRoundTripMeshProfile(t *testing.T) {
+	p := Default()
+	p.Agent.LoopGuardMode = kongproto.LoopGuardModeObserve
+	p.Agent.LoopGuardRepeatCount = 7
+
+	mp := PrefsToMeshProfile(p, kongproto.DefaultMeshProfile())
+	if mp.Agent.Mode != kongproto.LoopGuardModeObserve || mp.Agent.RepeatCount != 7 {
+		t.Fatalf("mesh profile loop guard = %+v, want observe with 7 repeats", mp.Agent)
+	}
+
+	back := Default()
+	ApplyMeshProfileToPrefs(&back, mp)
+	if back.Agent.LoopGuardMode != kongproto.LoopGuardModeObserve || back.Agent.LoopGuardRepeatCount != 7 {
+		t.Fatalf("round-tripped loop guard = %+v", back.Agent)
+	}
+}
+
 func TestDevicePreferencesStayOutOfMeshProfileAndSurviveProjection(t *testing.T) {
 	p := Default()
 	p.Interface.MobileMaterial = nil

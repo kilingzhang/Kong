@@ -11,7 +11,6 @@ import (
 
 var sidebarGlyphs = map[string]kit.IconRef{
 	"artideck": {SVG: kit.SVG("artideck-mark.svg")},
-	"ryugi":    {SVG: kit.SVG("artideck-mark.svg")},
 }
 
 // SidebarActionIcon resolves the icon for a registered extension sidebar action.

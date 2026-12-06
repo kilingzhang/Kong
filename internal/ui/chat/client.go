@@ -147,6 +147,7 @@ type PaneView struct {
 	WtPicker                 paneWorktreePickerState
 	MdLayout                 paneMarkdownLayoutCache
 	Citations                paneCitationState
+	ItemReveal               paneItemRevealState
 	ComposerChips            paneComposerChipState
 	ComposerTyping           paneComposerTypingState
 }

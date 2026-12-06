@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -948,5 +949,450 @@ func TestClaudeRewindFallsBackToPortableDigestWhenTranscriptMissing(t *testing.T
 	evMu.Unlock()
 	if !sawReverted {
 		t.Fatalf("expected thread_reverted event emitted on Claude rewind")
+	}
+}
+
+// --- Deferred Claude fork runtime ---
+
+type claudeForkRuntime struct {
+	svc    *agentsvc.Service
+	cfgDir string
+	proj   agentproto.Project
+	events func() []agentproto.SessionEvent
+}
+
+func newClaudeForkRuntime(t *testing.T, fake *fakeClaudeCLI) claudeForkRuntime {
+	t.Helper()
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	tmp := t.TempDir()
+	cfgDir := filepath.Join(tmp, "claude-cfg")
+	t.Setenv("CLAUDE_CONFIG_DIR", cfgDir)
+	var (
+		evMu   sync.Mutex
+		events []agentproto.SessionEvent
+	)
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir: filepath.Join(tmp, "state"),
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
+			evMu.Lock()
+			events = append(events, ev)
+			evMu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	drv := NewDriver(Options{
+		Service:          svc,
+		ExecutablePath:   "/fake/claude",
+		DefaultConfigDir: cfgDir,
+		BaseEnv:          []string{"PATH=/usr/bin:/bin", "CLAUDE_CONFIG_DIR=" + cfgDir},
+		ProcessFactory:   fake.factory,
+	})
+	svc.RegisterDriver(drv)
+	proj, _, err := svc.AddProject("ForkDemo", tmp)
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	return claudeForkRuntime{
+		svc:    svc,
+		cfgDir: cfgDir,
+		proj:   proj,
+		events: func() []agentproto.SessionEvent {
+			evMu.Lock()
+			defer evMu.Unlock()
+			return append([]agentproto.SessionEvent(nil), events...)
+		},
+	}
+}
+
+// writeClaudeTurnTranscript writes a native transcript with one user/assistant pair per turn,
+// chained by parentUuid, so each turn's last chain entry is the assistant UUID.
+func writeClaudeTurnTranscript(t *testing.T, cfgDir, sessionID string, turns ...[2]string) {
+	t.Helper()
+	marshal := func(v map[string]any) string {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	var lines []string
+	prev := ""
+	for i, turn := range turns {
+		user := map[string]any{
+			"type":      "user",
+			"uuid":      turn[0],
+			"sessionId": sessionID,
+			"cwd":       "/tmp/repo",
+			"message":   map[string]any{"role": "user", "content": fmt.Sprintf("Question %d", i+1)},
+		}
+		if prev != "" {
+			user["parentUuid"] = prev
+		}
+		lines = append(lines,
+			marshal(user),
+			marshal(map[string]any{
+				"type":       "assistant",
+				"uuid":       turn[1],
+				"parentUuid": turn[0],
+				"sessionId":  sessionID,
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": []map[string]any{{"type": "text", "text": fmt.Sprintf("Answer %d", i+1)}},
+				},
+			}),
+		)
+		prev = turn[1]
+	}
+	projDir := filepath.Join(cfgDir, "projects", "-tmp-repo")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, sessionID+".jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// seedClaudeNativeSession creates a Claude session bound to nativeID whose local history holds
+// one turn per user/assistant UUID pair.
+func seedClaudeNativeSession(t *testing.T, rt claudeForkRuntime, nativeID string, turns ...[2]string) agentproto.Session {
+	t.Helper()
+	sess, _, err := rt.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: rt.proj.ID,
+		Title:     "Claude " + nativeID,
+		Engine:    agentproto.EngineClaude,
+		Model:     "claude-sonnet-4-6",
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+	now := time.Now().UnixMilli()
+	hist := agentsvc.PersistedSessionHistory{SessionID: sess.ID, ThreadID: nativeID}
+	for i, turn := range turns {
+		hist.Turns = append(hist.Turns, agentproto.HydrateTurn{
+			TurnID:      turn[0],
+			Status:      "completed",
+			StartedAtMs: now - int64(len(turns)-i)*1000,
+			Items: []agentproto.TurnItem{
+				{ID: turn[0] + "-user", Kind: "user", Text: fmt.Sprintf("Question %d", i+1)},
+				{ID: turn[1] + "-assistant", Kind: "assistant", Text: fmt.Sprintf("Answer %d", i+1)},
+			},
+		})
+	}
+	sess, _, err = rt.svc.UpdateSessionWithIndex(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", nativeID, now)
+		st.MessageCount = len(hist.Turns)
+	})
+	if err != nil {
+		t.Fatalf("UpdateSessionWithIndex: %v", err)
+	}
+	rt.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sess.ID, hist)
+	return sess
+}
+
+func runClaudeRuntimeTurn(t *testing.T, rt claudeForkRuntime, sessionID, prompt string) {
+	t.Helper()
+	_, turnID, err := rt.svc.StartTurnWithOptions(context.Background(), sessionID, prompt, agentproto.TurnOptions{
+		Engine: agentproto.EngineClaude,
+		Model:  "claude-sonnet-4-6",
+	})
+	if err != nil {
+		t.Fatalf("StartTurnWithOptions(%q): %v", prompt, err)
+	}
+	waitForCondition(t, 5*time.Second, "Claude turn "+turnID+" to settle", func() bool {
+		latest, _, ok := rt.svc.FindSessionByID(sessionID)
+		return ok && latest.Status != "running"
+	})
+}
+
+func fakeSpawnArgs(fake *fakeClaudeCLI) [][]string {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	out := make([][]string, 0, len(fake.spawns))
+	for _, spec := range fake.spawns {
+		out = append(out, append([]string(nil), spec.Args...))
+	}
+	return out
+}
+
+func fakeLastUserText(fake *fakeClaudeCLI) string {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.userMessages) == 0 {
+		return ""
+	}
+	message, _ := fake.userMessages[len(fake.userMessages)-1]["message"].(map[string]any)
+	switch content := message["content"].(type) {
+	case string:
+		return content
+	case []any:
+		var sb strings.Builder
+		for _, block := range content {
+			if m, ok := block.(map[string]any); ok {
+				if text, ok := m["text"].(string); ok {
+					sb.WriteString(text)
+				}
+			}
+		}
+		return sb.String()
+	}
+	return ""
+}
+
+func (f *fakeClaudeCLI) rejectConversation(nativeID string) {
+	f.mu.Lock()
+	if f.missingConversations == nil {
+		f.missingConversations = make(map[string]bool)
+	}
+	f.missingConversations[nativeID] = true
+	f.mu.Unlock()
+}
+
+func claudeForkHist(t *testing.T, rt claudeForkRuntime, sessionID string) agentsvc.PersistedSessionHistory {
+	t.Helper()
+	return rt.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sessionID)
+}
+
+func latestClaudeSession(t *testing.T, rt claudeForkRuntime, sessionID string) agentproto.Session {
+	t.Helper()
+	sess, _, ok := rt.svc.FindSessionByID(sessionID)
+	if !ok {
+		t.Fatalf("session %s not found", sessionID)
+	}
+	return sess
+}
+
+func TestClaudeForkDefersNativeForkUntilFirstTurn(t *testing.T) {
+	fake := &fakeClaudeCLI{}
+	rt := newClaudeForkRuntime(t, fake)
+	writeClaudeTurnTranscript(t, rt.cfgDir, "parent-native", [2]string{"u1", "a1"}, [2]string{"u2", "a2"})
+	parent := seedClaudeNativeSession(t, rt, "parent-native", [2]string{"u1", "a1"}, [2]string{"u2", "a2"})
+	ctx := context.Background()
+
+	forked, _, err := rt.svc.ForkSession(ctx, agentproto.ForkSessionOptions{SessionID: parent.ID})
+	if err != nil {
+		t.Fatalf("ForkSession: %v", err)
+	}
+	if got := len(fakeSpawnArgs(fake)); got != 0 {
+		t.Fatalf("fork spawned %d Claude process(es); the native fork must wait for the forked session's first message", got)
+	}
+	if forked.ActiveNativeThreadID() != "" {
+		t.Fatalf("fork must not bind a native thread before its first message, got %q", forked.ActiveNativeThreadID())
+	}
+	forkHist := claudeForkHist(t, rt, forked.ID)
+	if forkHist.PendingNativeFork == nil || forkHist.PendingNativeFork.ParentThreadID != "parent-native" || forkHist.PendingNativeFork.InheritedTurns != 2 || len(forkHist.Turns) != 2 {
+		t.Fatalf("unexpected deferred fork state: %+v", forkHist)
+	}
+
+	// A fork of the still-unmaterialized fork branches from the same parent for its kept prefix.
+	nested, _, err := rt.svc.ForkSession(ctx, agentproto.ForkSessionOptions{SessionID: forked.ID, LastTurnID: "u1"})
+	if err != nil {
+		t.Fatalf("ForkSession(nested): %v", err)
+	}
+	nestedHist := claudeForkHist(t, rt, nested.ID)
+	if nestedHist.PendingNativeFork == nil || nestedHist.PendingNativeFork.ParentThreadID != "parent-native" || nestedHist.PendingNativeFork.InheritedTurns != 1 || len(nestedHist.Turns) != 1 {
+		t.Fatalf("unexpected nested deferred fork state: %+v", nestedHist)
+	}
+
+	runClaudeRuntimeTurn(t, rt, forked.ID, "Continue from the fork")
+	spawns := fakeSpawnArgs(fake)
+	if len(spawns) != 1 {
+		t.Fatalf("expected the forked session's first turn to spawn exactly one process, got %d", len(spawns))
+	}
+	if !slices.Contains(spawns[0], "--fork-session") || flagValue(spawns[0], "--resume") != "parent-native" || flagValue(spawns[0], "--resume-session-at") != "a2" {
+		t.Fatalf("first turn must fork natively from the parent at the inherited head, got args %v", spawns[0])
+	}
+	forkedNative := latestClaudeSession(t, rt, forked.ID).ActiveNativeThreadID()
+	if forkedNative == "" || forkedNative == "parent-native" {
+		t.Fatalf("expected the forked session bound to its own native thread, got %q", forkedNative)
+	}
+	forkHist = claudeForkHist(t, rt, forked.ID)
+	if forkHist.ForkHeadUUID != "a2" || len(forkHist.Turns) != 3 {
+		t.Fatalf("expected fork anchor a2 and 3 persisted turns after the first turn, got %+v", forkHist)
+	}
+	if text := fakeLastUserText(fake); !strings.Contains(text, "Continue from the fork") || strings.Contains(text, "Context handoff") {
+		t.Fatalf("a native fork must carry context natively, without an inline summary: %q", text)
+	}
+
+	// Claude persists the forked transcript on that first message. Reopening afterwards resumes it
+	// as an ordinary thread and retires the deferred fork.
+	writeClaudeTurnTranscript(t, rt.cfgDir, forkedNative, [2]string{"u1", "a1"}, [2]string{"u2", "a2"}, [2]string{"u3", "a3"})
+	if _, err := rt.svc.RollbackSession(ctx, forked.ID, 1); err != nil {
+		t.Fatalf("RollbackSession: %v", err)
+	}
+	runClaudeRuntimeTurn(t, rt, forked.ID, "After rewind")
+	spawns = fakeSpawnArgs(fake)
+	reopen := spawns[len(spawns)-1]
+	if slices.Contains(reopen, "--fork-session") || flagValue(reopen, "--resume") != forkedNative || flagValue(reopen, "--resume-session-at") != "a2" {
+		t.Fatalf("expected a plain resume of the forked thread at the rewind anchor, got args %v", reopen)
+	}
+	if forkHist = claudeForkHist(t, rt, forked.ID); forkHist.PendingNativeFork != nil {
+		t.Fatalf("deferred fork must be retired once its native thread is bound, got %+v", forkHist.PendingNativeFork)
+	}
+}
+
+func TestClaudeRewindBeforeDeferredForkKeepsAnchorAligned(t *testing.T) {
+	fake := &fakeClaudeCLI{}
+	rt := newClaudeForkRuntime(t, fake)
+	writeClaudeTurnTranscript(t, rt.cfgDir, "parent-native", [2]string{"u1", "a1"}, [2]string{"u2", "a2"})
+	parent := seedClaudeNativeSession(t, rt, "parent-native", [2]string{"u1", "a1"}, [2]string{"u2", "a2"})
+	ctx := context.Background()
+
+	forked, _, err := rt.svc.ForkSession(ctx, agentproto.ForkSessionOptions{SessionID: parent.ID})
+	if err != nil {
+		t.Fatalf("ForkSession: %v", err)
+	}
+	if _, err := rt.svc.RollbackSession(ctx, forked.ID, 1); err != nil {
+		t.Fatalf("RollbackSession: %v", err)
+	}
+	rewound := latestClaudeSession(t, rt, forked.ID)
+	if rewound.SideChat != nil && strings.TrimSpace(rewound.SideChat.ContextDigest) != "" {
+		t.Fatalf("rewinding an unmaterialized fork must not replace the native fork with a text digest: %+v", rewound.SideChat)
+	}
+	forkHist := claudeForkHist(t, rt, forked.ID)
+	if forkHist.PendingNativeFork == nil || forkHist.PendingNativeFork.InheritedTurns != 2 || len(forkHist.Turns) != 1 {
+		t.Fatalf("expected the deferred fork to survive the rewind with 1 kept turn, got %+v", forkHist)
+	}
+
+	runClaudeRuntimeTurn(t, rt, forked.ID, "Continue from turn one")
+	spawns := fakeSpawnArgs(fake)
+	if len(spawns) != 1 || !slices.Contains(spawns[0], "--fork-session") || flagValue(spawns[0], "--resume") != "parent-native" || flagValue(spawns[0], "--resume-session-at") != "a1" {
+		t.Fatalf("expected the fork anchored at the kept turn a1, got spawns %v", spawns)
+	}
+	if text := fakeLastUserText(fake); strings.Contains(text, "Context handoff") {
+		t.Fatalf("a deferred fork must not add an inline summary: %q", text)
+	}
+	if forkHist = claudeForkHist(t, rt, forked.ID); forkHist.ForkHeadUUID != "a1" {
+		t.Fatalf("expected fork anchor a1, got %q", forkHist.ForkHeadUUID)
+	}
+
+	// Rewinding every inherited turn retires the deferred fork: the session then starts fresh.
+	cleared, _, err := rt.svc.ForkSession(ctx, agentproto.ForkSessionOptions{SessionID: parent.ID})
+	if err != nil {
+		t.Fatalf("ForkSession(cleared): %v", err)
+	}
+	if _, err := rt.svc.RollbackSession(ctx, cleared.ID, 2); err != nil {
+		t.Fatalf("RollbackSession(cleared): %v", err)
+	}
+	runClaudeRuntimeTurn(t, rt, cleared.ID, "Start over")
+	spawns = fakeSpawnArgs(fake)
+	last := spawns[len(spawns)-1]
+	if flagValue(last, "--resume") != "" || slices.Contains(last, "--fork-session") {
+		t.Fatalf("expected a fresh conversation after every inherited turn was rewound, got args %v", last)
+	}
+	if clearedHist := claudeForkHist(t, rt, cleared.ID); clearedHist.PendingNativeFork != nil {
+		t.Fatalf("expected the deferred fork retired, got %+v", clearedHist.PendingNativeFork)
+	}
+}
+
+func TestClaudeDanglingForkRepairsFromParentBeforeFirstTurn(t *testing.T) {
+	fake := &fakeClaudeCLI{}
+	fake.rejectConversation("dangling-fork")
+	rt := newClaudeForkRuntime(t, fake)
+	writeClaudeTurnTranscript(t, rt.cfgDir, "parent-native", [2]string{"u1", "a1"}, [2]string{"u2", "a2"})
+	parent := seedClaudeNativeSession(t, rt, "parent-native", [2]string{"u1", "a1"}, [2]string{"u2", "a2"})
+
+	// Reproduce the legacy state: a thread ID Claude never wrote, bound to a fork whose local
+	// history is entirely inherited from its parent.
+	legacy, _, err := rt.svc.CreateForkedSession(parent, "dangling-fork", "Legacy fork", "claude-sonnet-4-6", "", agentproto.RuntimeModeFullAccess, false)
+	if err != nil {
+		t.Fatalf("CreateForkedSession: %v", err)
+	}
+	parentHist := claudeForkHist(t, rt, parent.ID)
+	rt.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceClaude, legacy.ID, agentsvc.PersistedSessionHistory{
+		SessionID: legacy.ID,
+		ThreadID:  "dangling-fork",
+		Turns:     parentHist.Turns,
+	})
+	if _, _, err := rt.svc.UpdateSessionWithIndex(legacy.ID, func(st *agentproto.Session) { st.MessageCount = len(parentHist.Turns) }); err != nil {
+		t.Fatalf("UpdateSessionWithIndex: %v", err)
+	}
+
+	runClaudeRuntimeTurn(t, rt, legacy.ID, "Continue the legacy fork")
+	spawns := fakeSpawnArgs(fake)
+	if len(spawns) != 1 {
+		t.Fatalf("expected one process for the repaired fork, got %d: %v", len(spawns), spawns)
+	}
+	if !slices.Contains(spawns[0], "--fork-session") || flagValue(spawns[0], "--resume") != "parent-native" || flagValue(spawns[0], "--resume-session-at") != "a2" {
+		t.Fatalf("expected the dangling fork to be rebuilt from the parent, got args %v", spawns[0])
+	}
+	repaired := latestClaudeSession(t, rt, legacy.ID)
+	if repaired.HasNativeThreadID("dangling-fork") || repaired.ActiveNativeThreadID() == "" || repaired.ActiveNativeThreadID() == "parent-native" {
+		t.Fatalf("expected the dangling binding replaced by the forked thread, got %+v", repaired.ProviderThreads)
+	}
+	if text := fakeLastUserText(fake); !strings.Contains(text, "Continue the legacy fork") || strings.Contains(text, "Context handoff") {
+		t.Fatalf("a repaired fork must carry context natively, without an inline summary: %q", text)
+	}
+	for _, ev := range rt.events() {
+		if ev.Type == "warning" && strings.Contains(ev.Text, "could not find this conversation's transcript") {
+			t.Fatalf("a repaired fork must not report a missing transcript: %q", ev.Text)
+		}
+	}
+}
+
+func TestClaudeMissingTranscriptFallsBackToFreshConversationWithSummary(t *testing.T) {
+	fake := &fakeClaudeCLI{}
+	fake.rejectConversation("vanished-native")
+	rt := newClaudeForkRuntime(t, fake)
+	vanished := seedClaudeNativeSession(t, rt, "vanished-native", [2]string{"u1", "a1"}, [2]string{"u2", "a2"})
+
+	runClaudeRuntimeTurn(t, rt, vanished.ID, "Keep going")
+	spawns := fakeSpawnArgs(fake)
+	if len(spawns) != 2 || flagValue(spawns[0], "--resume") != "vanished-native" {
+		t.Fatalf("expected a rejected resume followed by a fresh process, got %v", spawns)
+	}
+	if flagValue(spawns[1], "--resume") != "" || slices.Contains(spawns[1], "--fork-session") {
+		t.Fatalf("expected the fallback to start a fresh conversation, got args %v", spawns[1])
+	}
+	text := fakeLastUserText(fake)
+	if !strings.HasPrefix(text, "Context handoff (full_thread_summary):") || !strings.Contains(text, "Question 1") || !strings.HasSuffix(text, agentproto.ConversationContextSeparator+"Keep going") {
+		t.Fatalf("expected the local history summary carried in front of the user message, got %q", text)
+	}
+	if fresh := latestClaudeSession(t, rt, vanished.ID).ActiveNativeThreadID(); fresh == "" || fresh == "vanished-native" {
+		t.Fatalf("expected the session rebound to the fresh conversation, got %q", fresh)
+	}
+	sawWarning := false
+	for _, ev := range rt.events() {
+		if ev.Type == "warning" && strings.Contains(ev.Text, "could not find this conversation's transcript") && strings.Contains(ev.Text, "summary of the earlier history") {
+			sawWarning = true
+		}
+	}
+	if !sawWarning {
+		t.Fatalf("expected a warning event explaining the fallback, got %+v", rt.events())
+	}
+	// The summary is delivered exactly once.
+	runClaudeRuntimeTurn(t, rt, vanished.ID, "Next message")
+	if text := fakeLastUserText(fake); text != "Next message" {
+		t.Fatalf("expected the second message without a summary prefix, got %q", text)
+	}
+
+	// A deferred fork whose parent transcript disappears before its first turn takes the same
+	// fallback instead of failing the turn.
+	writeClaudeTurnTranscript(t, rt.cfgDir, "doomed-parent", [2]string{"d1", "b1"}, [2]string{"d2", "b2"})
+	doomed := seedClaudeNativeSession(t, rt, "doomed-parent", [2]string{"d1", "b1"}, [2]string{"d2", "b2"})
+	forked, _, err := rt.svc.ForkSession(context.Background(), agentproto.ForkSessionOptions{SessionID: doomed.ID})
+	if err != nil {
+		t.Fatalf("ForkSession: %v", err)
+	}
+	if err := os.Remove(filepath.Join(rt.cfgDir, "projects", "-tmp-repo", "doomed-parent.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	fake.rejectConversation("doomed-parent")
+
+	runClaudeRuntimeTurn(t, rt, forked.ID, "Continue the doomed fork")
+	spawns = fakeSpawnArgs(fake)
+	if len(spawns) != 4 || !slices.Contains(spawns[2], "--fork-session") || flagValue(spawns[2], "--resume") != "doomed-parent" || flagValue(spawns[3], "--resume") != "" {
+		t.Fatalf("expected a rejected fork followed by a fresh process, got %v", spawns)
+	}
+	text = fakeLastUserText(fake)
+	if !strings.HasPrefix(text, "Context handoff (full_thread_summary):") || !strings.Contains(text, "Question 1") || !strings.HasSuffix(text, agentproto.ConversationContextSeparator+"Continue the doomed fork") {
+		t.Fatalf("expected the inherited history summarized in front of the user message, got %q", text)
+	}
+	if forkHist := claudeForkHist(t, rt, forked.ID); forkHist.PendingNativeFork != nil || forkHist.ForkHeadUUID != "" {
+		t.Fatalf("expected the deferred fork and its anchor retired by the fallback, got %+v", forkHist)
 	}
 }

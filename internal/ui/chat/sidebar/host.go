@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	HeaderHeight     float32 = 30
-	RowHeight float32 = 26
+	HeaderHeight float32 = 30
+	RowHeight    float32 = 26
 )
 
 // RemoteHostInfo describes a configured remote server host and its live connectivity.
@@ -98,9 +98,14 @@ type QuickRespondRequest struct {
 
 // SessionPreview summarizes in-memory live progress or latest reply for the sidebar hover card and Decision Deck.
 type SessionPreview struct {
-	StatusKind         string // "pending" | "loop" | "stalled" | "running" | "error" | "decision" | "review" | "fyi" | "idle"
-	StatusTitle        string
-	Snippet            string
+	StatusKind  string // "pending" | "loop" | "stalled" | "running" | "error" | "decision" | "review" | "fyi" | "idle"
+	StatusTitle string
+	Snippet     string
+	// SnippetMarkdown is the Markdown source behind Snippet when Snippet is a
+	// reply, for surfaces that render it as the transcript does. It is empty
+	// for a command, an error, or other plain text, which those surfaces show
+	// as text.
+	SnippetMarkdown    string
 	ChangedFiles       int
 	AddedLines         int
 	DeletedLines       int
@@ -150,6 +155,10 @@ type Host interface {
 	IndexArchivedSessions() []agentproto.Session
 	SessionViewInfo(sessionID string) SessionViewInfo
 	SessionPreviewInfo(sessionID string) SessionPreview
+	// RenderSessionPreviewMarkdown renders the Markdown source of a session's
+	// latest reply as the chat transcript renders replies, in textColor and cut
+	// to maxLines of its text.
+	RenderSessionPreviewMarkdown(c *ui.Context, t *ui.Theme, sess agentproto.Session, src string, maxLines int, textColor ui.Color) ui.Element
 	ConfirmedOfflineRemoteHostsHash() uint64
 	FindProject(id string) (agentproto.Project, bool)
 	FindSession(id string) (agentproto.Session, bool)
@@ -275,11 +284,12 @@ type Host interface {
 
 // Controller manages the sidebar session list, project filter, project picker, and quick palette.
 type Controller struct {
-	h           Host
-	search      *SearchState
-	shelves     *ShelfState
-	palette     *PaletteState
-	searchQuery *string
+	h                 Host
+	search            *SearchState
+	shelves           *ShelfState
+	palette           *PaletteState
+	searchQuery       *string
+	settleReadConfirm SettleReadConfirmState
 }
 
 // New constructs a Controller sharing search, shelf, and palette state owned by the app.

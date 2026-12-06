@@ -291,14 +291,6 @@ func (s *Service) RefreshChatGPTAuthTokens(ctx context.Context, params ChatGPTAu
 	return s.hooks.authRefreshHandler(ctx, params)
 }
 
-// GenerateClientAttestation invokes the configured client attestation callback, if any.
-func (s *Service) GenerateClientAttestation(ctx context.Context) (string, error) {
-	if s == nil || s.hooks.attestationHandler == nil {
-		return "", errors.New("client attestation provider not configured")
-	}
-	return s.hooks.attestationHandler(ctx)
-}
-
 // RecordItemApproval stores an approval decision outcome and attribution onto an interactive item.
 func (s *Service) RecordItemApproval(sessionID, itemID, outcome, attribution string) {
 	s.recordItemApproval(sessionID, itemID, outcome, attribution)

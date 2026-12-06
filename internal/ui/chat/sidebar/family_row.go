@@ -17,7 +17,6 @@ type agentSidebarFamilyCardSpec struct {
 	activeSessionID string
 	keyPrefix       string
 	compact         bool
-	compactPinned   bool
 	hideProjectMeta bool
 	recentPosition  int
 	previews        *sidebarPreviewRequests
@@ -47,11 +46,9 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 	parent := fam.Parent
 	keyPrefix := spec.keyPrefix
 	phoneRoot := s.h.UsesPhoneSessionRoot()
-	density := rowDensityFull
+	density := s.activeRowDensity()
 	if spec.compact {
 		density = rowDensityCompactSettled
-	} else if spec.compactPinned && !phoneRoot {
-		density = rowDensityCompactPinned
 	}
 	compactChrome := density != rowDensityFull
 	cardPad, childTopPad, childGap, _, rowH := s.familyCardMetricsForDensity(c, m, density)
@@ -92,7 +89,6 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 			rowRole:         rowFamilyParent,
 			familyRootID:    parent.ID,
 			drag:            spec.drag,
-			compactPinned:   spec.compactPinned,
 			hideProjectMeta: spec.hideProjectMeta,
 		})
 
@@ -135,7 +131,6 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 								rowRole:         rowFamilyChild,
 								familyRootID:    parent.ID,
 								drag:            spec.drag,
-								compactPinned:   spec.compactPinned,
 								hideProjectMeta: spec.hideProjectMeta,
 							})
 						}
@@ -214,7 +209,7 @@ func (s *Controller) renderFamilyToggleBar(
 	surf := s.h.AgentSurfaces(t, p)
 	disableMotion := kit.MotionDisabled(s.h.Motion(), c)
 
-	compactChrome := spec.compact || (spec.compactPinned && !phoneRoot)
+	compactChrome := spec.compact || s.isCompactRows()
 	barH := s.sidebarFamilyBarHeight(c, m, compactChrome)
 	barRadius := float32(5)
 	if compactChrome {

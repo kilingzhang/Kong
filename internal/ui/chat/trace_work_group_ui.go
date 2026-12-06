@@ -421,6 +421,12 @@ func (a *Controller) renderAgentTimelineToolsGroup(c *ui.Context, tc AgentTimeli
 	}
 	stateKey := traceKey + ":tools:" + g.Key
 	gs := sv.TimelineGroupState(stateKey)
+	if agentRevealPendingTargets(pv, g.Items) {
+		// A pending banner reveal opens this group and leaves it open.
+		if gs.Override != 1 {
+			gs.Override = 1
+		}
+	}
 	expanded := AgentResolveGroupExpanded(gs, forceOpen || anyChildExpanded)
 	label := AgentToolGroupSummary(tx, projectRoot, g.Items)
 	groupShimmer := false
@@ -542,9 +548,7 @@ func (a *Controller) renderAgentTimelineToolsGroup(c *ui.Context, tc AgentTimeli
 			bg := agentBackgroundRunningItems(g.Items)
 			deliv := agentGroupCollapsedDeliverableItems(g.Items)
 			if len(bg) > 0 || len(deliv) > 0 {
-				for _, it := range bg {
-					a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tc.Tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, showStepTimer: true})
-				}
+				a.renderAgentBackgroundRunningSection(c, tc, mdOpts, bg, stateKey+":bg")
 				for _, it := range deliv {
 					a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tc.Tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, showStepTimer: true})
 				}
@@ -807,6 +811,7 @@ func (a *Controller) RenderAgentTraceToolStep(c *ui.Context, args AgentTraceTool
 	itemKey := agentchat.ItemKey(item)
 	stepExpanded := sv.isToolExpanded(item)
 	stepCol := ui.Column(c.Key("trace-step-" + itemKey)).Gap(0).MinWidth(0)
+	a.applyAgentItemReveal(c, p, pv, item, stepCol)
 	tcItem := ToToolCardItem(item)
 	var image *toolcards.ImageView
 	if item.Kind == "image_view" && hasDetail {

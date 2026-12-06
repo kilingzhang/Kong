@@ -41,6 +41,8 @@ type fakeHost struct {
 	uiFont            string
 	monoFont          string
 	shortcuts         map[string]string
+	serverDomain      string
+	appVersion        string
 	bindings          map[string]struct {
 		mods ui.Modifiers
 		key  ui.Key
@@ -162,8 +164,14 @@ func (f *fakeHost) FormatAppError(err error) string {
 	}
 	return err.Error()
 }
-func (f *fakeHost) DefaultAppVersion() string                        { return "0.0.0-test" }
+func (f *fakeHost) DefaultAppVersion() string {
+	if f.appVersion != "" {
+		return f.appVersion
+	}
+	return "0.0.0-test"
+}
 func (f *fakeHost) CoreBuildID() string                              { return "test-core" }
+func (f *fakeHost) ServerDomain() string                             { return f.serverDomain }
 func (f *fakeHost) CurrentLocale() string                            { return f.language }
 func (f *fakeHost) FeedbackEndpointDefaults() (string, string)       { return "", "" }
 func (f *fakeHost) ActiveProjectRedactions() []ProjectRedaction      { return f.projectRedactions }

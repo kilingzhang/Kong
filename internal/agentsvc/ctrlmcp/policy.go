@@ -27,6 +27,7 @@ const (
 	ToolDeviceOpen       = "device_open"
 	ToolDeviceScreenshot = "device_screenshot"
 	ToolDeviceClose      = "device_close"
+	ToolRemoteExec       = "remote_exec"
 	ToolScheduleList     = "schedule_list"
 	ToolScheduleSave     = "schedule_save"
 	ToolScheduleRun      = "schedule_run"
@@ -235,6 +236,8 @@ var (
 	schemaDeviceTarget = json.RawMessage(`{"type":"object","properties":{"device_id":{"type":"string","description":"Device. Default: the last one opened here."},"host_id":{"type":"string","description":"Optional device host id."}},"additionalProperties":false}`)
 
 	schemaDeviceClose = json.RawMessage(`{"type":"object","properties":{"device_id":{"type":"string","description":"Device to close. None: close all here."},"host_id":{"type":"string","description":"Optional device host id."},"shutdown":{"type":"boolean","description":"Also turn it off. Default false."}},"additionalProperties":false}`)
+
+	schemaRemoteExec = json.RawMessage(`{"type":"object","properties":{"command":{"type":"array","items":{"type":"string"},"minItems":1,"description":"Program and arguments to run without a TTY, for example [\"git\",\"status\"]. With shell set, pass exactly one element holding the script text."},"host":{"type":"string","description":"Target Kong device ID, host ID or label. Defaults to this device."},"shell":{"type":"string","description":"Run the single command element as a script through this shell, for example /bin/zsh or powershell. Use \"default\" for the login shell of the target device."},"cwd":{"type":"string","description":"Absolute working directory on the target device. Defaults to the user home directory."},"env":{"type":"object","additionalProperties":{"type":"string"},"description":"Extra environment variables for the command."},"stdin":{"type":"string","description":"Text piped to the command (at most 65536 bytes)."},"timeout_ms":{"type":"integer","minimum":1000,"maximum":600000,"description":"Overall time limit in milliseconds (default 120000)."},"max_output_bytes":{"type":"integer","minimum":1024,"maximum":8388608,"description":"Per-stream output cap in bytes (default 65536 for sessions)."}},"required":["command"],"additionalProperties":false}`)
 )
 
 // BuiltInToolDecls returns the canonical built-in control tool declarations.
@@ -388,6 +391,17 @@ func builtInCoreToolDecls() []ToolDecl {
 			InputSchema:   schemaDeviceClose,
 			ExposeToModel: func(*agentproto.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
+		},
+		{
+			Name:          ToolRemoteExec,
+			Domain:        "remote",
+			Action:        "exec",
+			Description:   "Run a non-interactive command on this device or on another connected Kong device (host ID or label) and return its stdout, stderr and exit code. Output is capped, so prefer commands with compact output.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    true,
+			InputSchema:   schemaRemoteExec,
+			ExposeToModel: exposeRootSessionCapability,
+			TargetCheck:   TargetSessionCapability,
 		},
 	}
 }

@@ -13,6 +13,26 @@ import (
 )
 
 const usageAutoLimitsCooldown = 30 * time.Second
+const usageAutoLimitsAuthSkipTTL = 10 * time.Minute
+
+// usageLimitsNeedAuth reports whether every account in snap is waiting for a
+// provider sign-in. Automatic refreshes are pointless in that state; an
+// explicit refresh or a re-login push re-enables them.
+func usageLimitsNeedAuth(snap kongproto.LimitsSnapshot, now time.Time) bool {
+	if len(snap.Accounts) == 0 {
+		return false
+	}
+	for _, acct := range snap.Accounts {
+		if acct.UnavailableReason != kongproto.UnavailableReasonAuthRequired {
+			return false
+		}
+	}
+	readAt, err := time.Parse(time.RFC3339Nano, snap.ReadAt)
+	if err != nil || readAt.IsZero() {
+		return true
+	}
+	return now.Sub(readAt) < usageAutoLimitsAuthSkipTTL
+}
 
 type PriceDraftRow struct {
 	Key        string
@@ -611,10 +631,13 @@ func (u *Controller) FetchLimits(force bool) {
 			if u.HostData.LimitsLoading[sid] {
 				continue
 			}
-			if _, has := u.Limits[sid]; has {
-				if last, ok := u.HostData.LimitsLastAutoAt[sid]; ok && now.Sub(last) < usageAutoLimitsCooldown {
-					continue
-				}
+			if snap, ok := u.Limits[sid]; ok && usageLimitsNeedAuth(snap, now) {
+				continue
+			}
+			// Apply the cooldown to failed probes as well. Otherwise a failed
+			// usage.limits RPC retries on every render of a visible card.
+			if last, ok := u.HostData.LimitsLastAutoAt[sid]; ok && now.Sub(last) < usageAutoLimitsCooldown {
+				continue
 			}
 		}
 		queued = append(queued, sid)

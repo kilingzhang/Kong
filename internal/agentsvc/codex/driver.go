@@ -74,6 +74,13 @@ type driverCatalogState struct {
 	lastAccount  agentproto.AccountStatus
 }
 
+// turnDiffTracker owns the per-thread turn diff state behind its own lock so
+// notification handlers can record applied changes independent of Driver.mu.
+type turnDiffTracker struct {
+	mu       sync.Mutex
+	byThread map[string]*turnDiffState
+}
+
 // Driver implements agentsvc.ProviderDriver and all optional Codex capabilities over a shared app-server.
 type Driver struct {
 	svc           *agentsvc.Service
@@ -88,10 +95,12 @@ type Driver struct {
 	procState           driverProcState
 	catalog             driverCatalogState
 	authState           agentproto.CodexAuthState
+	credentialCleanupAt time.Time
 	attachedClients     map[*protocol.Client]*attachedClientState
 	sessionsByThread    map[string]*Session
 	sessionsByID        map[string]*Session
 	parentByChildThread map[string]string
+	turnDiffs           turnDiffTracker
 	dynamicTools        map[string]DynamicToolHandler
 }
 
@@ -111,6 +120,7 @@ func NewDriver(opts Options) *Driver {
 		sessionsByThread:    make(map[string]*Session),
 		sessionsByID:        make(map[string]*Session),
 		parentByChildThread: make(map[string]string),
+		turnDiffs:           turnDiffTracker{byThread: make(map[string]*turnDiffState)},
 		dynamicTools:        make(map[string]DynamicToolHandler),
 		authState:           agentproto.CodexAuthState{Phase: agentproto.CodexAuthPhaseIdle},
 		procState: driverProcState{
@@ -354,6 +364,7 @@ func (d *Driver) Close() error {
 	d.procState.loadedThreads = nil
 	d.procState.pendingLocalReverts = nil
 	d.mu.Unlock()
+	d.turnDiffs.clearAll()
 
 	for _, st := range attached {
 		if st == nil {

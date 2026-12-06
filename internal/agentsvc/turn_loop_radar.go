@@ -4,22 +4,41 @@ package agentsvc
 
 import (
 	"context"
-	"kong/internal/agentproto"
-	"kong/locales"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"kong/internal/agentproto"
+	"kong/internal/kongproto"
+	"kong/locales"
 )
 
 const (
-	loopRepeatCmdConsecLimit   = 3
-	loopRepeatCmdTotalLimit    = 4
-	loopRepeatFileWithFailMin  = 4
 	loopRepeatFileFailToolsMin = 2
-	loopRepeatFilePureLimit    = 6
 	loopScopeDriftLimit        = 2
 )
+
+type loopGuardThresholds struct {
+	mode         string
+	repeatCount  int
+	cmdTotal     int
+	fileWithFail int
+	filePure     int
+}
+
+func loopGuardThresholdsFor(cfg kongproto.LoopGuardConfig) loopGuardThresholds {
+	cfg = kongproto.NormalizeLoopGuardConfig(cfg)
+	n := cfg.RepeatCount
+	return loopGuardThresholds{
+		mode:         cfg.Mode,
+		repeatCount:  n,
+		cmdTotal:     max(2, n),
+		fileWithFail: max(2, n),
+		filePure:     max(2, n),
+	}
+}
 
 type loopRadarTriggerRecord struct {
 	turnID string
@@ -29,8 +48,6 @@ type loopRadarTriggerRecord struct {
 type trackedTurnLoop struct {
 	turnID          string
 	seenItemIDs     map[string]bool
-	lastFailedCmd   string
-	consecFailedCmd int
 	totalCmdFails   map[string]int
 	failedTools     int
 	fileEditCounts  map[string]int
@@ -45,14 +62,42 @@ type turnLoopRadar struct {
 	svc       *Service
 	turns     map[string]*trackedTurnLoop
 	triggered map[string]loopRadarTriggerRecord
+	settings  atomic.Pointer[loopGuardThresholds]
 }
 
 func newTurnLoopRadar(svc *Service) *turnLoopRadar {
-	return &turnLoopRadar{
+	r := &turnLoopRadar{
 		svc:       svc,
 		turns:     make(map[string]*trackedTurnLoop),
 		triggered: make(map[string]loopRadarTriggerRecord),
 	}
+	r.configure(kongproto.LoopGuardConfig{})
+	return r
+}
+
+func (r *turnLoopRadar) configure(cfg kongproto.LoopGuardConfig) {
+	if r == nil {
+		return
+	}
+	th := loopGuardThresholdsFor(cfg)
+	r.settings.Store(&th)
+}
+
+func (r *turnLoopRadar) currentThresholds() loopGuardThresholds {
+	if r != nil {
+		if th := r.settings.Load(); th != nil {
+			return *th
+		}
+	}
+	return loopGuardThresholdsFor(kongproto.LoopGuardConfig{})
+}
+
+func (r *turnLoopRadar) config() kongproto.LoopGuardConfig {
+	th := r.currentThresholds()
+	return kongproto.NormalizeLoopGuardConfig(kongproto.LoopGuardConfig{
+		Mode:        th.mode,
+		RepeatCount: th.repeatCount,
+	})
 }
 
 func (r *turnLoopRadar) currentTime() time.Time {
@@ -115,8 +160,7 @@ func (r *turnLoopRadar) noteItemCompleted(sessionID, turnID string, item *agentp
 	switch item.Kind {
 	case "command", "commandExecution":
 		failed := strings.EqualFold(strings.TrimSpace(item.Status), "failed") || (item.ExitCode != nil && *item.ExitCode != 0)
-		succeeded := strings.EqualFold(strings.TrimSpace(item.Status), "completed") && (item.ExitCode == nil || *item.ExitCode == 0)
-		r.observeCommand(sessionID, turnID, item.ID, item.Command, failed, succeeded)
+		r.observeCommand(sessionID, turnID, item.ID, item.Command, failed)
 	case "file_change", "fileChange":
 		r.observeFileChanges(sessionID, turnID, item.ID, item.Changes)
 	case "mcp_tool", "dynamic_tool":
@@ -136,7 +180,7 @@ func (r *turnLoopRadar) noteStep(sessionID string, step StepEvent) {
 			return
 		}
 		failed := *step.ExitCode != 0
-		r.observeCommand(sessionID, step.TurnID, step.ItemID, step.Command, failed, !failed)
+		r.observeCommand(sessionID, step.TurnID, step.ItemID, step.Command, failed)
 	case StepKindFileChange:
 		if len(step.Changes) > 0 {
 			r.observeFileChanges(sessionID, step.TurnID, step.ItemID, step.Changes)
@@ -185,7 +229,7 @@ func (r *turnLoopRadar) observeToolFailure(sessionID, turnID, itemID string) {
 	r.mu.Unlock()
 }
 
-func (r *turnLoopRadar) observeCommand(sessionID, turnID, itemID, rawCmd string, failed, succeeded bool) {
+func (r *turnLoopRadar) observeCommand(sessionID, turnID, itemID, rawCmd string, failed bool) {
 	cmd := strings.Join(strings.Fields(strings.TrimSpace(rawCmd)), " ")
 	if cmd == "" {
 		return
@@ -199,24 +243,15 @@ func (r *turnLoopRadar) observeCommand(sessionID, turnID, itemID, rawCmd string,
 	}
 	if failed {
 		cur.failedTools++
-		if cur.lastFailedCmd == cmd {
-			cur.consecFailedCmd++
-		} else {
-			cur.lastFailedCmd = cmd
-			cur.consecFailedCmd = 1
-		}
 		cur.totalCmdFails[cmd]++
 		total := cur.totalCmdFails[cmd]
-		if cur.consecFailedCmd >= loopRepeatCmdConsecLimit || total >= loopRepeatCmdTotalLimit {
-			cnt := max(cur.consecFailedCmd, total)
-			alert := r.buildLoopAlert(agentproto.LoopAlertRepeatCommandFail, cnt, cmd)
+		th := r.currentThresholds()
+		if total >= th.cmdTotal {
+			alert := r.buildLoopAlert(agentproto.LoopAlertRepeatCommandFail, total, cmd)
 			cur.triggered = true
 			r.triggered[sessionID] = loopRadarTriggerRecord{turnID: cur.turnID, alert: alert}
 			triggeredAlert = &alert
 		}
-	} else if succeeded {
-		cur.lastFailedCmd = ""
-		cur.consecFailedCmd = 0
 	}
 	r.mu.Unlock()
 	if triggeredAlert != nil {
@@ -265,8 +300,9 @@ func (r *turnLoopRadar) observeFileChanges(sessionID, turnID, itemID string, cha
 			cur.consecSameFile = 1
 		}
 		editCount := cur.fileEditCounts[clean]
-		if (editCount >= loopRepeatFileWithFailMin && cur.failedTools >= loopRepeatFileFailToolsMin) ||
-			cur.consecSameFile >= loopRepeatFilePureLimit {
+		th := r.currentThresholds()
+		if (editCount >= th.fileWithFail && cur.failedTools >= loopRepeatFileFailToolsMin) ||
+			cur.consecSameFile >= th.filePure {
 			cnt := max(editCount, cur.consecSameFile)
 			alert := r.buildLoopAlert(agentproto.LoopAlertRepeatFileEdit, cnt, filepath.Base(clean))
 			cur.triggered = true
@@ -303,7 +339,7 @@ func (r *turnLoopRadar) buildLoopAlert(kind string, count int, target string) ag
 		Count:        count,
 		Target:       trimmedTarget,
 		Reason:       reason,
-		PausedTurn:   true,
+		PausedTurn:   r.currentThresholds().mode == kongproto.LoopGuardModeBlock,
 		DetectedAtMs: r.currentTime().UnixMilli(),
 	}
 }
@@ -335,15 +371,35 @@ func (r *turnLoopRadar) dispatchLoopTrigger(sessionID, turnID string, alert agen
 	}); err == nil {
 		s.notifyIndexChanged(snap)
 	}
+	title := tx.SidebarLoopObservedTitle()
+	if alert.PausedTurn {
+		title = tx.SidebarLoopPausedTitle()
+	}
 	s.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
 		Module:       "kernel",
 		EventKind:    "loop_radar",
-		Title:        tx.SidebarLoopPausedTitle(),
+		Title:        title,
 		Detail:       alert.Reason,
 		TargetTurnID: turnID,
 		CreatedAtMs:  alert.DetectedAtMs,
 	})
-	go s.interruptLoopingTurn(sessionID)
+	if alert.PausedTurn {
+		go s.interruptLoopingTurn(sessionID)
+	}
+}
+
+func (s *Service) ConfigureLoopGuard(cfg kongproto.LoopGuardConfig) {
+	if s == nil {
+		return
+	}
+	s.sched.loopRadar.configure(cfg)
+}
+
+func (s *Service) LoopGuard() kongproto.LoopGuardConfig {
+	if s == nil || s.sched.loopRadar == nil {
+		return kongproto.NormalizeLoopGuardConfig(kongproto.LoopGuardConfig{})
+	}
+	return s.sched.loopRadar.config()
 }
 
 func (s *Service) interruptLoopingTurn(sessionID string) {

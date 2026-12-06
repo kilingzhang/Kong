@@ -203,6 +203,35 @@ func SettingsDisclosureCustomRow(c *ui.Context, key string, p Palette, label str
 	})
 }
 
+func SettingsExpandCustomRow(c *ui.Context, key string, p Palette, label string, open bool, onClick func(), body func()) {
+	minH := Metrics(false).SettingsRowHeight
+	if UsesTouchControls(c) {
+		minH = max(minH, 48)
+	}
+	row := ui.ButtonBase(c.Key(key)).Label(label).AlignSelf(ui.Stretch).MinHeight(minH-6).
+		Margin(3, -10).Padding(6, 10).Radius(8).Gap(10).AlignItems(ui.Center).Justify(ui.Start)
+	if row.Pressed() {
+		row.Background(p.Pressed)
+	} else if TouchHover(c, row) {
+		row.Background(p.Hover)
+	}
+	ApplyTouchPressScale(c, row, 0.985, c.Preferences().ReduceMotion)
+	row.Children(func() {
+		body()
+		degrees := float32(0)
+		if open {
+			degrees = 90
+		}
+		RenderDisclosureChevron(c, 12, 0.75, degrees, p.Muted)
+	})
+	row.OnClick(func() {
+		PlayTouchHapticSelection(c)
+		if onClick != nil {
+			onClick()
+		}
+	})
+}
+
 func SettingsDrillRow(c *ui.Context, key string, p Palette, title, detail, summary string, onClick func()) {
 	SettingsDisclosureCustomRow(c, key, p, title, onClick, func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {

@@ -68,6 +68,8 @@ func (c *Client) IrohPathInfo() (irohp2p.ConnInfo, bool) {
 type ClientLinkStats struct {
 	Transport       string
 	PathKind        string
+	SelectedAddr    string
+	RelayURL        string
 	RTTMs           int
 	TxBytes         uint64
 	RxBytes         uint64
@@ -107,6 +109,8 @@ func (c *Client) LinkStats() ClientLinkStats {
 	if ic != nil {
 		if st, err := ic.Stats(); err == nil {
 			out.PathKind = strings.TrimSpace(st.PathKind)
+			out.SelectedAddr = strings.TrimSpace(st.SelectedAddr)
+			out.RelayURL = strings.TrimSpace(st.RelayURL)
 			if st.RTTMs > 0 {
 				out.RTTMs = int(st.RTTMs)
 			}
@@ -123,6 +127,8 @@ func (c *Client) LinkStats() ClientLinkStats {
 			}
 		} else if info, iErr := ic.Info(); iErr == nil {
 			out.PathKind = strings.TrimSpace(info.PathKind)
+			out.SelectedAddr = strings.TrimSpace(info.SelectedAddr)
+			out.RelayURL = strings.TrimSpace(info.RelayURL)
 			if info.RTTMs > 0 {
 				out.RTTMs = int(info.RTTMs)
 			}

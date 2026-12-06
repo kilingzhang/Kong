@@ -13,7 +13,6 @@
   "deviceAttributeMemory": "内存",
   "deviceLabelsTitle": "设备标签",
   "deviceLabelsHint": "标签会共享给已连接的设备，每次添加一个标签。",
-  "deviceLabelsEmpty": "暂无标签",
   "deviceLabelsNew": "新标签",
   "deviceLabelsAdd": "添加标签",
   "deviceLabelsRemove": "移除标签",
@@ -209,6 +208,22 @@
   "@connMonitorLossFmt": {
     "placeholders": {
       "pct": {
+        "type": "String"
+      }
+    }
+  },
+  "connMonitorStandbyRelayFmt": "信令中继 {relay}",
+  "@connMonitorStandbyRelayFmt": {
+    "placeholders": {
+      "relay": {
+        "type": "String"
+      }
+    }
+  },
+  "connMonitorStandbyDERPFmt": "备用 DERP {relay}",
+  "@connMonitorStandbyDERPFmt": {
+    "placeholders": {
+      "relay": {
         "type": "String"
       }
     }
@@ -1026,6 +1041,7 @@
   "agentReqOutcomeAnswered": "已回答",
   "agentBackgroundTasksRunning": "{count} 个后台任务运行中",
   "agentBackgroundTasksNoOutput": "{count} 个后台任务 · 已 {duration} 无输出",
+  "agentJumpToBackgroundTask": "查看后台任务",
   "agentBackgroundTaskStalledTooltip": "已 {duration} 无输出",
   "agentTurnStallSilentOutput": "已 {duration} 无输出",
   "agentTurnStallSilentOutputCmd": "已 {duration} 无输出 · {command}",
@@ -1325,9 +1341,13 @@
   "updatesChannelDesc": "稳定版接收正式发布版本；测试版包含预发布构建。",
   "updatesChannelStable": "稳定版",
   "updatesChannelBeta": "测试版（预发布）",
+  "updatesSwitchToBeta": "切换到测试版",
+  "updatesPrereleaseOnStable": "当前是预发布版本，但更新通道是稳定版。切换到测试版才能收到更新的预发布版本。",
+  "updatesStatusUpToDateStable": "稳定版已是最新。预发布更新只在测试版提供。",
   "updatesPillChecking": "正在检查更新",
   "updatesPillUpToDate": "已是最新版本",
   "updatesPillUpToDateBody": "当前运行的 Kong {version} 已是可用最新版本。",
+  "updatesPillUpToDateStableBody": "Kong {version} 已是稳定版通道的最新版本。预发布更新只在测试版提供。",
   "updatesPillAvailable": "发现新版本 Kong {version}",
   "updatesPillDownloading": "正在下载 Kong {version}",
   "updatesPillReady": "Kong {version} 已就绪",
@@ -4436,8 +4456,8 @@
   "catSessions": "会话与工作区",
   "catTools": "插件与工具",
   "searchKeywordsAgents": "编码代理 代理 命令行 运行时 codex claude antigravity agy cursor opencode grok pi kimi 安装 更新 卸载 账户 账号 档案 登录 角色槽位 编排 planner executor verifier researcher",
-  "searchKeywordsSessions": "会话 工作区 发送 排队 引导 语音 麦克风 内置 归档 已归档 自动归档 已完结 3天 7天 30天 恢复 删除 导入 历史 同步 worktree git 分支 工作树 清理 资源保护 cpu 内存 重启 自动继续 隐藏警告 提示词预测 输入预测 输入提示预测 极简流式",
-  "searchKeywordsTools": "插件 工具 扩展 artideck 局域网访问 内网访问 本地网络 私有 IP 子网 网络接口 ryugi phrase 翻译 双语 移动设备 模拟器 ios android 仿真器 设备中心 ssh 主机 kong 命令行 cli path 终端 shell zsh bash 光标 闪烁 复制 右键 回滚 退出",
+  "searchKeywordsSessions": "会话 工作区 发送 排队 引导 语音 麦克风 内置 归档 已归档 自动归档 已完结 3天 7天 30天 恢复 删除 导入 历史 同步 worktree git 分支 工作树 清理 资源保护 cpu 内存 重启 自动继续 隐藏警告 提示词预测 输入预测 输入提示预测 极简流式 循环保护 循环 观察 阻止 次数 疑似循环",
+  "searchKeywordsTools": "插件 工具 扩展 artideck 局域网访问 adeck 内网访问 本地网络 私有 IP 子网 网络接口 phrase 翻译 双语 移动设备 模拟器 ios android 仿真器 设备中心 ssh 主机 kong 命令行 cli path 终端 shell zsh bash 光标 闪烁 复制 右键 回滚 退出",
   "resourceDiagnosticCPUReading": "CPU {used}%（上限 {limit}%；100% = 1 个逻辑核心）",
   "@resourceDiagnosticCPUReading": {
     "placeholders": {
@@ -4851,6 +4871,14 @@
   "sessionsWorkspaceAdvancedHeading": "工作区与行为",
   "sessionsImportHistoryDesc": "从 Codex 或 Claude 导入历史会话。",
   "sessionsBehaviorHint": "自动继续 · 隐藏警告 · 输入预测 · 极简流式",
+  "sessionsLoopGuardHeading": "循环保护",
+  "sessionsLoopGuardMode": "发现疑似循环时",
+  "sessionsLoopGuardModeDesc": "只观察：标记会话并继续运行。阻止：暂停该会话。",
+  "sessionsLoopGuardModeObserve": "只观察",
+  "sessionsLoopGuardModeBlock": "阻止",
+  "sessionsLoopGuardCount": "触发次数",
+  "sessionsLoopGuardCountDesc": "同一命令或文件重复多少次后判定为疑似循环。",
+  "sessionsLoopGuardCountUnit": "次",
   "toolsCLITerminalHeading": "命令行与终端",
   "toolsConfigureAction": "配置",
   "toolsMobileDevicesSummaryOn": "设备中心已开启",
@@ -5081,10 +5109,20 @@
   "sidebarShowAllSessions": "查看全部",
   "sidebarGroupByProject": "按项目分组",
   "sidebarGroupByStatus": "按状态分组",
-  "sidebarPinnedCompact": "紧凑显示置顶",
-  "sidebarPinnedComfortable": "展开显示置顶",
+  "sidebarRowsCompact": "紧凑显示会话",
+  "sidebarRowsComfortable": "展开显示会话",
   "sidebarSettleRead": "清理已读",
   "sidebarSettleReadTooltip": "完结 {count} 个已读会话",
+  "sidebarSettleReadConfirmTitle": "清理已读会话？",
+  "sidebarSettleReadConfirmDetail": "将完结 {count} 个已读会话，之后可在“已完结”中重新打开。",
+  "@sidebarSettleReadConfirmDetail": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarSettleReadConfirmAction": "清理",
   "sidebarFamilyQuietFolded": "其余 {count} 个静默子会话",
   "sidebarPreviewChangedFiles": "改动 {count} 个文件",
   "sidebarPreviewPending": "等待确认",
@@ -5099,6 +5137,7 @@
   "shortcutAction_session_settle": "完结或重新打开会话",
   "shortcutAction_session_next_attention": "跳到下一条待处理会话",
   "sidebarLoopPausedTitle": "疑似循环已暂停",
+  "sidebarLoopObservedTitle": "发现疑似循环",
   "sidebarLoopReasonCommand": "命令已连续失败 {count} 次：{target}",
   "sidebarLoopReasonFile": "已反复修改 {target} {count} 次且无进展",
   "sidebarLoopReasonScope": "改动了 {count} 个工作区外文件：{target}",
@@ -5106,7 +5145,6 @@
   "sidebarStatusDecision": "待拍板",
   "sidebarStatusReview": "待验收",
   "sidebarStatusFyi": "顺手看",
-  "sidebarOpenDecisionDeck": "拍板流",
   "sidebarHoverAllow": "允许",
   "sidebarHoverAllowRemember": "允许并记住",
   "sidebarHoverDeny": "拒绝",

@@ -39,13 +39,26 @@ const (
 // AppServerDomain returns the server source domain embedded in this app
 // bundle. It identifies the server inputs the bundle was built from, so a
 // running server with the same domain does not need a restart for a UI-only
-// update. Older bundles and dev builds carry no domain and disable detection.
+// update. Builds without a bundle Info.plist carry it in the binary instead.
+// Older bundles and dev builds carry no domain and disable detection.
 func (ctl *Controller) AppServerDomain() string {
 	u := &ctl.ServerUpdate
 	if u.LocalDomainReady {
 		return u.LocalDomain
 	}
 	u.LocalDomainReady = true
+	domain := strings.TrimSpace(ctl.host.ServerDomain())
+	if domain == "" {
+		domain = bundleServerDomainFromExecutable()
+	}
+	u.LocalDomain = domain
+	return domain
+}
+
+// bundleServerDomainFromExecutable reads the server build domain from the
+// Info.plist of the macOS app bundle holding this executable. Other platforms
+// have no bundle and inject the domain into the binary instead.
+func bundleServerDomainFromExecutable() string {
 	exe, err := os.Executable()
 	if err != nil {
 		return ""
@@ -54,12 +67,7 @@ func (ctl *Controller) AppServerDomain() string {
 	if filepath.Base(macOSDir) != "MacOS" {
 		return ""
 	}
-	domain := bundleServerDomain(filepath.Join(filepath.Dir(macOSDir), "Info.plist"))
-	if domain == "" {
-		return ""
-	}
-	u.LocalDomain = domain
-	return domain
+	return bundleServerDomain(filepath.Join(filepath.Dir(macOSDir), "Info.plist"))
 }
 
 // bundleServerDomain reads the server build domain from a bundle's Info.plist.

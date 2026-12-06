@@ -215,7 +215,7 @@ func (m *ExtensionManager) registerArtideckLANLibraryProjects(ctx context.Contex
 		if mounted[root] || !m.artideckLANSourceAllowed(b, source) {
 			continue
 		}
-		dir := filepath.Join(root, pathfmt.ArtideckWorkspaceDotDir(root), "artifacts")
+		dir := filepath.Join(root, pathfmt.ArtideckWorkspaceDotDir, "artifacts")
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			_ = m.registerArtideckHubProject(ctx, root)
 		}

@@ -39,13 +39,12 @@ type sidebarSectionArgs struct {
 }
 
 type agentSidebarDrawerHeaderSpec struct {
-	key            string
-	label          string
-	count          int
-	prog           float32
-	alerts         DrawerAlertSummary
-	trailingAction func(hdrHovered bool)
-	onToggle       func()
+	key      string
+	label    string
+	count    int
+	prog     float32
+	alerts   DrawerAlertSummary
+	onToggle func()
 }
 
 func (s *Controller) renderAgentPinnedShelf(c *ui.Context, sec sidebarSectionArgs) {
@@ -103,7 +102,7 @@ func (s *Controller) renderAgentRecentsShelf(c *ui.Context, sec sidebarSectionAr
 						})
 						btn.OnClick(func() {
 							s.h.TouchHapticSelection(c)
-							s.h.BatchSettleSessions(ids)
+							s.RequestBatchSettleRead(ids)
 						})
 					}
 				}
@@ -355,16 +354,7 @@ func (s *Controller) renderAgentDrawerHeader(
 			})
 		}
 	}
-	if hdrSpec.trailingAction == nil {
-		drawHeaderButton(true)
-		return
-	}
-	wrap := ui.Row(c.Key(key+"-wrap")).FillWidth().Height(hdrH).AlignItems(ui.Center).Gap(2)
-	hovered := wrap.Hovered()
-	wrap.Children(func() {
-		drawHeaderButton(false)
-		hdrSpec.trailingAction(hovered)
-	})
+	drawHeaderButton(true)
 }
 
 func (s *Controller) renderAgentShelfHeader(c *ui.Context, sideTones kit.AgentSidebarTones, m kit.UIMetrics, key, label string) {

@@ -33,6 +33,12 @@ import (
 // CoreBuildID identifies the active libKongCore.dylib build ("factory" for stock builds).
 var CoreBuildID = "factory"
 
+// KongServerDomainSHA256 identifies the server source inputs this app was
+// built with, matching kongd.ServerDomainHash of the bundled server. Windows
+// builds inject it because they have no Info.plist to carry it; an empty value
+// leaves the server-domain comparison to the bundle lookup or disables it.
+var KongServerDomainSHA256 string
+
 // LaunchOptions captures host-validated slot, canary, and continuity options.
 type LaunchOptions struct {
 	Slot                string
@@ -701,6 +707,7 @@ func (a *app) view(c *ui.Context) {
 	a.usage.RenderOverlay(c, t, p, m)
 	a.sidebarUI().RenderQuickPaletteOverlay(c, t, p, m)
 	a.sidebarUI().RenderDecisionDeckOverlay(c, t, p, m)
+	a.sidebarUI().RenderSettleReadConfirmOverlay(c, t, p, m)
 	a.chatCtrl().AgentRollbackOverlay(c, t, p)
 	a.companion().RenderSideChatDeleteOverlay(c, t, p)
 	a.worktreeUI().RenderOrphanDeleteModal(c, t, p, kit.AgentTones(a.agentChatTones(t, p)), a.agentSurfaces(t, p), a.tx(c))

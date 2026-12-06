@@ -57,6 +57,7 @@ type peerEntry struct {
 	nodeConfig           *kongproto.NodeConfig
 	extensions           []kongrpc.ExtensionStatusInfo
 	proxyTransport       kongrpc.ClientTransportCache
+	tsBootstrapping      bool
 	closed               bool
 }
 
@@ -554,6 +555,14 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 	wasAuthFailed := p.record.AuthFailed
 	p.record.AuthFailed = false
 	p.record.AuthError = ""
+	needTSBootstrap := h.server != nil && h.server.transports.hosts != nil &&
+		strings.EqualFold(strings.TrimSpace(p.record.Source), "tailscale") &&
+		route == meshconn.ChannelTailscale &&
+		(strings.TrimSpace(p.record.Token) == "" || wasAuthFailed) &&
+		!p.tsBootstrapping
+	if needTSBootstrap {
+		p.tsBootstrapping = true
+	}
 	p.mu.Unlock()
 
 	if prevCli != nil && prevCli != sess.cli {
@@ -565,6 +574,9 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 		}
 	}
 	go h.syncMeshProfileWithPeer(parent, peerSyncID, sess.cli)
+	if needTSBootstrap {
+		go h.bootstrapTailscalePeerChannels(parent, p, sess.cli)
+	}
 	if bootCard != nil && h.server != nil && h.server.transports.hosts != nil {
 		cardCopy := *bootCard
 		go func() {
@@ -582,6 +594,45 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 		h.broadcastPeerConnectedSnapshot(recID, boot)
 	}
 	h.broadcastMeshNodesChanged()
+}
+
+func (h *peerHub) bootstrapTailscalePeerChannels(parent context.Context, p *peerEntry, cli *kongrpc.Client) {
+	if h == nil || h.server == nil || p == nil || cli == nil {
+		return
+	}
+	defer func() {
+		p.mu.Lock()
+		p.tsBootstrapping = false
+		p.mu.Unlock()
+	}()
+	if strings.TrimSpace(h.server.hostID) == "" || h.server.transports.hosts == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 6*time.Second)
+	defer cancel()
+	var out kongrpc.MeshTailscaleBootstrapOutput
+	_, err := cli.Call(ctx, "mesh.tailscale.bootstrap", kongrpc.MeshTailscaleBootstrapInput{
+		PeerHostID: h.server.hostID,
+		PeerLabel:  h.server.currentHostLabelSafe(),
+	}, &out)
+	if err != nil || strings.TrimSpace(out.Token) == "" {
+		return
+	}
+	p.mu.RLock()
+	targetHostID := strings.TrimSpace(p.hostID)
+	if targetHostID == "" {
+		targetHostID = strings.TrimSpace(p.record.HostID)
+	}
+	p.mu.RUnlock()
+	if targetHostID == "" {
+		targetHostID = strings.TrimSpace(out.Card.HostID)
+	}
+	if targetHostID == "" {
+		return
+	}
+	if changed, listOut := h.server.transports.hosts.applyTailscaleBootstrap(targetHostID, out.Token, out.Card); changed {
+		h.server.broadcastHostsChanged(listOut)
+	}
 }
 
 func (h *peerHub) handlePeerDisconnectedOutcome(p *peerEntry, dErr error, statuses []meshconn.ChannelStatus) {

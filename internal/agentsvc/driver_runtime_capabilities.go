@@ -26,9 +26,6 @@ type ChatGPTAuthTokensRefreshResult struct {
 // AuthTokensRefreshHandler supplies fresh ChatGPT OAuth tokens when requested by a driver.
 type AuthTokensRefreshHandler func(ctx context.Context, params ChatGPTAuthTokensRefreshParams) (ChatGPTAuthTokensRefreshResult, error)
 
-// AttestationHandler supplies a client attestation token when requested by a driver.
-type AttestationHandler func(ctx context.Context) (string, error)
-
 // DynamicToolHandler handles a server->client dynamic tool call request programmatically.
 type DynamicToolHandler func(ctx context.Context, sessionID, callID, tool string, arguments any) (text string, success bool, err error)
 
@@ -276,6 +273,9 @@ type SessionBackgroundSnapshot struct {
 	StalledSinceMs int64
 	WakeupPending  bool
 	Stall          *agentproto.SessionStallState
+	// ItemID names the timeline step the background banner reveals, when the
+	// driver knows which command or tool launched the stalled background work.
+	ItemID string
 }
 
 // BackgroundWorkProvider exposes driver-owned detached background work and pending-wakeup polling.

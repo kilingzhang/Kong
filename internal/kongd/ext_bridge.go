@@ -548,7 +548,7 @@ func (m *ExtensionManager) DeliverEvent(
 	if agentSvc == nil {
 		return agentproto.DeliverExtensionEventOutput{}, errors.New("agent service unavailable")
 	}
-	pid := agentproto.CanonicalArtideckPluginID(in.PluginID)
+	pid := strings.TrimSpace(in.PluginID)
 	if pid == "" {
 		pid = agentproto.ArtideckPluginID
 	}
@@ -590,7 +590,7 @@ func (m *ExtensionManager) NotifyArtifact(
 	if agentSvc == nil {
 		return agentproto.NotifyArtifactOutput{}, nil
 	}
-	pid := agentproto.CanonicalArtideckPluginID(in.PluginID)
+	pid := strings.TrimSpace(in.PluginID)
 	if pid == "" {
 		pid = agentproto.ArtideckPluginID
 	}

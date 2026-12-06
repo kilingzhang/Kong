@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/internal/workbench"
 	"kong/locales"
 )
 
@@ -284,6 +286,20 @@ func (h *testHost) SessionPreviewInfo(sessionID string) SessionPreview {
 	}
 	return SessionPreview{}
 }
+
+func (h *testHost) RenderSessionPreviewMarkdown(c *ui.Context, _ *ui.Theme, _ agentproto.Session, src string, maxLines int, textColor ui.Color) ui.Element {
+	const fontSize, lineHeight = 11.5, 1.42
+	opts := &markdown.Options{Theme: &markdown.Theme{FontSize: fontSize, LineHeight: lineHeight, Text: textColor, Strong: textColor}}
+	opts.Theme.BlockSpacing = 0.01
+	opts.Theme.ItemSpacing = 0.01
+	for i := range opts.Theme.Headings {
+		opts.Theme.Headings[i].Size = 1
+	}
+	opts.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
+	return workbench.RenderMarkdown(c, src, opts, true).
+		FillWidth().MinWidth(0).MaxHeight(float32(maxLines) * fontSize * (lineHeight + 0.01)).Clip()
+}
+
 func (h *testHost) BatchSettleSessions(sessionIDs []string) {
 	h.batchSettled = append(h.batchSettled, append([]string(nil), sessionIDs...))
 }

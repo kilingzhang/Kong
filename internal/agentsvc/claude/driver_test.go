@@ -24,21 +24,37 @@ import (
 )
 
 type fakeClaudeCLI struct {
-	mu                 sync.Mutex
-	spawns             []transport.LaunchSpec
-	controlRequests    []map[string]any
-	userMessages       []map[string]any
-	controlResponses   []protocol.ControlResponsePayload
-	currentModel       string
-	currentEffort      string
-	mismatchEffort     string
-	rejectMCPSetName   bool // rejects "mcp_set_servers" so fallback to "set_mcp_servers" is exercised
-	emitAskUserOnTurn  bool
-	emitBashToolOnTurn bool
-	forkReturnID       string
-	nextSessionSeq     int
-	liveCount          atomic.Int32
+	mu                   sync.Mutex
+	spawns               []transport.LaunchSpec
+	controlRequests      []map[string]any
+	userMessages         []map[string]any
+	controlResponses     []protocol.ControlResponsePayload
+	currentModel         string
+	currentEffort        string
+	mismatchEffort       string
+	rejectMCPSetName     bool // rejects "mcp_set_servers" so fallback to "set_mcp_servers" is exercised
+	emitAskUserOnTurn    bool
+	emitBashToolOnTurn   bool
+	forkReturnID         string
+	missingConversations map[string]bool // --resume IDs rejected like Claude's missing-transcript error
+	nextSessionSeq       int
+	liveCount            atomic.Int32
 }
+
+// observedReader reports how many bytes the SDK consumed so the fake can close stdout only after
+// its stderr error line was captured (the SDK reads stderr asynchronously).
+type observedReader struct {
+	r        io.Reader
+	consumed atomic.Int64
+}
+
+func (o *observedReader) Read(p []byte) (int, error) {
+	n, err := o.r.Read(p)
+	o.consumed.Add(int64(n))
+	return n, err
+}
+
+func (o *observedReader) Close() error { return nil }
 
 func (f *fakeClaudeCLI) factory(_ context.Context, spec transport.LaunchSpec) (transport.ProcessPipes, error) {
 	f.mu.Lock()
@@ -47,6 +63,10 @@ func (f *fakeClaudeCLI) factory(_ context.Context, spec transport.LaunchSpec) (t
 	seq := f.nextSessionSeq
 	isFork := slices.Contains(spec.Args, "--fork-session")
 	resumeID := flagValue(spec.Args, "--resume")
+	if f.missingConversations[resumeID] {
+		f.mu.Unlock()
+		return f.missingConversationPipes(resumeID), nil
+	}
 	sessionID := fmt.Sprintf("claude-native-%d", seq)
 	if resumeID != "" && !isFork {
 		sessionID = resumeID
@@ -82,6 +102,43 @@ func (f *fakeClaudeCLI) factory(_ context.Context, spec transport.LaunchSpec) (t
 			return nil
 		},
 	}, nil
+}
+
+// missingConversationPipes mimics `claude --resume <id>` for a transcript Claude cannot find: the
+// error goes to stderr, nothing answers initialize, and the process exits.
+func (f *fakeClaudeCLI) missingConversationPipes(resumeID string) transport.ProcessPipes {
+	stdinR, stdinW := io.Pipe()
+	stdoutR, stdoutW := io.Pipe()
+	stderrR, stderrW := io.Pipe()
+	stderr := &observedReader{r: stderrR}
+	msg := "Error: No conversation found with session ID: " + resumeID + "\n"
+
+	f.liveCount.Add(1)
+	go func() {
+		defer f.liveCount.Add(-1)
+		go func() { _, _ = io.Copy(io.Discard, stdinR) }()
+		_, _ = io.WriteString(stderrW, msg)
+		for stderr.consumed.Load() < int64(len(msg)) {
+			time.Sleep(time.Millisecond)
+		}
+		_ = stdoutW.Close()
+		_ = stderrW.Close()
+	}()
+
+	return transport.ProcessPipes{
+		Stdin:  stdinW,
+		Stdout: stdoutR,
+		Stderr: stderr,
+		Wait: func() error {
+			_ = stdinR.Close()
+			return nil
+		},
+		Kill: func() error {
+			_ = stdoutW.Close()
+			_ = stderrW.Close()
+			return nil
+		},
+	}
 }
 
 func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID string) {

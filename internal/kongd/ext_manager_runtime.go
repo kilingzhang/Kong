@@ -117,6 +117,7 @@ func (m *ExtensionManager) materializeExtensionRuntimeLocked(id string, rec kong
 
 	// Write <StateDir>/bin/<cmd> shims for CLI commands declared in manifest.
 	if slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermCLIPath) {
+		m.removeRetiredPluginShimsLocked(id, mf)
 		openMode := rec.EffectiveSetting("", "open_mode", "timeline_card_only")
 		curBundle := m.currentBundleDir(id)
 		for _, cliSpec := range mf.CLI {
@@ -200,7 +201,7 @@ func renderArtideckHookHelperScript(kongLauncher, stateDir, serverEndpoint, hook
 		`    exit 0`,
 		`    ;;`,
 		`  --version)`,
-		`    printf 'ryugi-hook ` + version + `\n'`,
+		`    printf '` + artideckNativeHookName + ` ` + version + `\n'`,
 		`    exit 0`,
 		`    ;;`,
 		`esac`,
@@ -231,6 +232,36 @@ func (m *ExtensionManager) removePluginShimsLocked(id string, mf *kongrpc.Extens
 			if raw, rErr := os.ReadFile(p); rErr == nil && strings.Contains(string(raw), marker) {
 				_ = os.Remove(p)
 			}
+		}
+	}
+}
+
+// removeRetiredPluginShimsLocked deletes shims that carry the plugin marker but are
+// no longer declared by the manifest, such as commands renamed by an upgrade.
+// The shared helpers are rewritten by materializeExtensionRuntimeLocked and are kept.
+func (m *ExtensionManager) removeRetiredPluginShimsLocked(id string, mf kongrpc.ExtensionManifest) {
+	binDir := filepath.Join(m.cfg.StateDir, "bin")
+	marker := extShimMarkerPrefix + id
+	keep := map[string]bool{extOpenHelperName: true, extArtideckHookHelperName: true, extArtideckOpenHelperName: true}
+	for _, cliSpec := range mf.CLI {
+		for _, cmdName := range append([]string{cliSpec.Name}, cliSpec.Aliases...) {
+			cmdName = strings.TrimSpace(cmdName)
+			if cmdName != "" && !kongrpc.IsReservedCLICommand(cmdName) {
+				keep[cmdName] = true
+			}
+		}
+	}
+	entries, err := os.ReadDir(binDir)
+	if err != nil {
+		return
+	}
+	for _, ent := range entries {
+		if ent.IsDir() || keep[ent.Name()] {
+			continue
+		}
+		p := filepath.Join(binDir, ent.Name())
+		if raw, err := os.ReadFile(p); err == nil && strings.Contains(string(raw), marker) {
+			_ = os.Remove(p)
 		}
 	}
 }

@@ -141,7 +141,7 @@ func TestArtideckLANGrantExpiryAndSingleUse(t *testing.T) {
 func artideckLANFixtureRecord() kongrpc.ExtensionRecord {
 	return kongrpc.ExtensionRecord{
 		ID: "artideck", Source: "official_catalog", Enabled: true, State: kongrpc.ExtStateActive,
-		GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP, kongrpc.ExtPermFSProjectDotDirPfx + ".ryugi"},
+		GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP, kongrpc.ExtPermFSProjectDotDirPfx + ".artideck"},
 	}
 }
 

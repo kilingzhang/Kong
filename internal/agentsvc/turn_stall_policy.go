@@ -60,7 +60,24 @@ func pickEarlierSessionStall(a, b *agentproto.SessionStallState) *agentproto.Ses
 	if b.SinceMs > 0 && (a.SinceMs == 0 || b.SinceMs < a.SinceMs) {
 		return agentproto.CloneSessionStallState(b)
 	}
+	// Work that fell silent at the same instant resolves to one step, so the
+	// background banner keeps revealing the same timeline item across checks.
+	if b.SinceMs == a.SinceMs && stallNamesEarlierStep(*a, *b) {
+		return agentproto.CloneSessionStallState(b)
+	}
 	return a
+}
+
+// stallNamesEarlierStep reports whether b identifies a more stable reveal step
+// than a: a named step beats an unnamed one, and the lower ID breaks a tie.
+func stallNamesEarlierStep(a, b agentproto.SessionStallState) bool {
+	switch {
+	case a.ItemID == "" && b.ItemID != "":
+		return true
+	case a.ItemID != "" && b.ItemID != "":
+		return b.ItemID < a.ItemID
+	}
+	return false
 }
 
 const (

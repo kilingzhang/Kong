@@ -192,7 +192,60 @@ func (s *Service) clearCodexRateLimits() {
 	s.codex.limits.mu.Lock()
 	s.codex.limits.probed = false
 	s.codex.limits.data = CodexRateLimitsData{}
+	s.codex.limits.authFailedAt = time.Time{}
+	s.codex.limits.authError = ""
 	s.codex.limits.mu.Unlock()
+}
+
+const codexAuthFailureCacheTTL = 10 * time.Minute
+
+// ClearCodexAuthFailure drops the cached auth failure after a successful sign-in.
+func (s *Service) ClearCodexAuthFailure() {
+	if s == nil {
+		return
+	}
+	s.codex.limits.mu.Lock()
+	s.codex.limits.authFailedAt = time.Time{}
+	s.codex.limits.authError = ""
+	s.codex.limits.mu.Unlock()
+}
+
+// ReportCodexAuthFailure caches a rejected sign-in and drops the stale identity
+// and quota snapshot. Non-forced reads reuse the cached result instead of
+// probing credentials the server already rejected.
+func (s *Service) ReportCodexAuthFailure(message string) {
+	if s == nil {
+		return
+	}
+	s.codex.limits.mu.Lock()
+	s.codex.limits.probed = false
+	s.codex.limits.data = CodexRateLimitsData{}
+	s.codex.limits.authFailedAt = time.Now().UTC()
+	s.codex.limits.authError = strings.TrimSpace(message)
+	s.codex.limits.mu.Unlock()
+}
+
+func (s *Service) codexAuthFailureCached(now time.Time) (string, bool) {
+	s.codex.limits.mu.Lock()
+	defer s.codex.limits.mu.Unlock()
+	if s.codex.limits.authFailedAt.IsZero() || now.Sub(s.codex.limits.authFailedAt) >= codexAuthFailureCacheTTL {
+		return "", false
+	}
+	return s.codex.limits.authError, true
+}
+
+func codexAuthRequiredLimits(now time.Time, message string) kongproto.ProviderAccountLimits {
+	reason := "unavailable"
+	if kongproto.IsProviderAuthError(message) {
+		reason = kongproto.UnavailableReasonAuthRequired
+	}
+	return kongproto.ProviderAccountLimits{
+		Driver:            kongproto.ProviderCodex,
+		AccountKey:        "codex-default",
+		CheckedAt:         now.Format(time.RFC3339),
+		UnavailableReason: reason,
+		Message:           message,
+	}
 }
 
 func (s *Service) buildProviderLimitsLocked(now time.Time) kongproto.ProviderAccountLimits {
@@ -316,6 +369,11 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) kongproto.Provi
 		return out
 	}
 	s.codex.limits.mu.Unlock()
+	if !refresh {
+		if message, ok := s.codexAuthFailureCached(now); ok {
+			return codexAuthRequiredLimits(now, message)
+		}
+	}
 
 	drv, _ := s.DriverForEngine(agentproto.EngineCodex)
 	arp, ok := drv.(AccountRateLimitsProvider)
@@ -341,6 +399,10 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) kongproto.Provi
 		data.CheckedAt = now
 	}
 	if !data.HasSnapshot && !data.Probed && data.Error != "" && data.AuthMode == "" && data.Email == "" && data.AccountID == "" {
+		if kongproto.IsProviderAuthError(data.Error) {
+			s.ReportCodexAuthFailure(data.Error)
+			return codexAuthRequiredLimits(now, data.Error)
+		}
 		s.codex.limits.mu.Lock()
 		if s.codex.limits.data.HasSnapshot {
 			out := s.buildProviderLimitsLocked(now)
@@ -348,15 +410,11 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) kongproto.Provi
 			return out
 		}
 		s.codex.limits.mu.Unlock()
-		reason := "unavailable"
-		if kongproto.IsProviderAuthError(data.Error) {
-			reason = kongproto.UnavailableReasonAuthRequired
-		}
 		return kongproto.ProviderAccountLimits{
 			Driver:            kongproto.ProviderCodex,
 			AccountKey:        "codex-default",
 			CheckedAt:         now.Format(time.RFC3339),
-			UnavailableReason: reason,
+			UnavailableReason: "unavailable",
 			Message:           data.Error,
 		}
 	}
@@ -376,7 +434,9 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) kongproto.Provi
 	}
 
 	// Fallback to local Codex auth.json when account/read omits email or fails transiently.
-	if strings.TrimSpace(data.Email) == "" || data.PlanType == "" || strings.TrimSpace(data.AccountID) == "" {
+	// A rejected sign-in must not resurrect its identity from the stale auth file.
+	if !kongproto.IsProviderAuthError(data.Error) &&
+		(strings.TrimSpace(data.Email) == "" || data.PlanType == "" || strings.TrimSpace(data.AccountID) == "") {
 		fbEmail, fbAccountID, fbPlan, fbAuthMode := limits.ReadCodexAuthIdentity("")
 		if fbAuthMode == "" || fbAuthMode == "chatgpt" {
 			if strings.TrimSpace(data.AccountID) == "" && fbAccountID != "" {
@@ -399,6 +459,11 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) kongproto.Provi
 
 	s.codex.limits.mu.Lock()
 	if data.Error != "" {
+		if kongproto.IsProviderAuthError(data.Error) {
+			s.codex.limits.mu.Unlock()
+			s.ReportCodexAuthFailure(data.Error)
+			return codexAuthRequiredLimits(now, data.Error)
+		}
 		next := s.codex.limits.data
 		if data.AuthMode != "" {
 			next.AuthMode = data.AuthMode

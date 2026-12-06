@@ -451,7 +451,7 @@ func (c *Controller) bindBrowserPageHandlers(s *PageSurface, wv *mygo.WebView) {
 			return
 		}
 		if s.ExtensionPreview != nil && s.SidebarAction == nil {
-			if title == "Artideck" || title == "Artifacts · Artideck" || title == "Ryugi" || title == "Artifacts · Ryugi" {
+			if title == "Artideck" || title == "Artifacts · Artideck" {
 				return
 			}
 			s.Title = title
@@ -612,7 +612,7 @@ func (c *Controller) openArtideckArtifactExternal(
 	if openURL == nil {
 		openURL = c.host.OpenExternalURL
 	}
-	if preview == nil || agentproto.CanonicalArtideckPluginID(preview.Card.PluginID) != agentproto.ArtideckPluginID || preview.ServerID == "" {
+	if preview == nil || strings.TrimSpace(preview.Card.PluginID) != agentproto.ArtideckPluginID || preview.ServerID == "" {
 		if fallbackURL != "" {
 			openURL(fallbackURL)
 		}

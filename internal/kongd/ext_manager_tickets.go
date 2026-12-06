@@ -208,7 +208,7 @@ func (m *ExtensionManager) isolatedExtensionEnv(id, bundleDir, nodeBin, sessionI
 		if hookHelper := filepath.Join(m.cfg.StateDir, "bin", extArtideckHookHelperName); fileExists(hookHelper) {
 			set("RYUGI_HOOK_BIN", hookHelper)
 			set("RYUGI_PLUGIN_ROOT", bundleDir)
-		} else if hook := filepath.Join(bundleDir, artideckNativeHookPath); fileExists(hook) {
+		} else if hook := filepath.Join(bundleDir, filepath.FromSlash(artideckNativeHookPath)); fileExists(hook) {
 			set("RYUGI_HOOK_BIN", hook)
 			set("RYUGI_PLUGIN_ROOT", bundleDir)
 		}

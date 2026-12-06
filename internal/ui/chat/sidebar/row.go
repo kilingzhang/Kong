@@ -23,7 +23,6 @@ type agentSidebarSessionRowSpec struct {
 	rowRole           sidebarRowRole
 	familyRootID      string
 	drag              *sidebarDragFrame
-	compactPinned     bool
 	hideProjectMeta   bool
 }
 
@@ -50,12 +49,9 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		sideTones = kit.AgentSidebarTextTones(t, p)
 		statusColors = kit.SidebarSessionStatusColors(t.Dark)
 	}
-	density := rowDensityFull
-	switch {
-	case strings.HasPrefix(keyPrefix, "settled-sess-"):
+	density := s.activeRowDensity()
+	if strings.HasPrefix(keyPrefix, "settled-sess-") {
 		density = rowDensityCompactSettled
-	case spec.compactPinned && !phoneRoot:
-		density = rowDensityCompactPinned
 	}
 	compact := density == rowDensityCompactSettled
 	sessRowH := s.sidebarSessionRowHeightForDensity(c, m, density)
@@ -84,8 +80,12 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	statusLabel, statusTip := "", ""
 	statusTone := statusColors.Completed
 	if sess.Triage != nil && sess.Triage.LoopAlert != nil && !sess.HasActiveWork() {
+		loopTitle := tx.SidebarLoopObservedTitle()
+		if sess.Triage.LoopAlert.PausedTurn {
+			loopTitle = tx.SidebarLoopPausedTitle()
+		}
 		statusLabel = tx.SidebarStatusLoopAlert()
-		statusTip = kit.FirstNonEmptyString(sess.Triage.LoopAlert.Reason, tx.SidebarLoopPausedTitle())
+		statusTip = kit.FirstNonEmptyString(sess.Triage.LoopAlert.Reason, loopTitle)
 		statusTone = statusColors.Pending
 	} else {
 		switch priority {

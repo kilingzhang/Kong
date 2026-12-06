@@ -1,9 +1,6 @@
 package sidebar
 
 import (
-	"slices"
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -14,6 +11,14 @@ type mobileFilterPillSpec struct {
 	key   string
 	kind  kit.PhoneSessionFilter
 	label string
+}
+
+type phoneFilteredShelfSpec struct {
+	secKey     string
+	hdrKey     string
+	label      string
+	rowsPrefix string
+	compact    bool
 }
 
 func (s *Controller) renderMobileStatusFilterPills(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
@@ -119,99 +124,154 @@ func (s *Controller) filterPhoneSessionBuckets(
 		s.filterFamilySlice(filter, settled)
 }
 
-type phoneFamilyRank struct {
-	fam     SessionFamily
-	metrics familyBucketMetrics
-}
-
-// mergePhoneSessionFamilies flattens every non-settled bucket into one list so the
-// top filter pills remain the only status grouping. Needs-input families stay on
-// top, then active work, then the rest by most recent activity.
-func (s *Controller) mergePhoneSessionFamilies(buckets ...[]SessionFamily) []SessionFamily {
-	total := 0
-	for _, bucket := range buckets {
-		total += len(bucket)
-	}
-	if total == 0 {
-		return nil
-	}
-	ranked := make([]phoneFamilyRank, 0, total)
-	for _, bucket := range buckets {
-		for i := range bucket {
-			ranked = append(ranked, phoneFamilyRank{fam: bucket[i], metrics: s.familyBucketMetrics(bucket[i])})
-		}
-	}
-	slices.SortStableFunc(ranked, func(a, b phoneFamilyRank) int {
-		if a.metrics.bestPriority != b.metrics.bestPriority {
-			return int(a.metrics.bestPriority) - int(b.metrics.bestPriority)
-		}
-		if a.metrics.hasActiveWork != b.metrics.hasActiveWork {
-			if a.metrics.hasActiveWork {
-				return -1
-			}
-			return 1
-		}
-		if cmp := compareInt64Desc(a.metrics.maxActMs, b.metrics.maxActMs); cmp != 0 {
-			return cmp
-		}
-		if cmp := compareInt64Desc(a.fam.Parent.CreatedAt, b.fam.Parent.CreatedAt); cmp != 0 {
-			return cmp
-		}
-		return strings.Compare(a.fam.Parent.ID, b.fam.Parent.ID)
-	})
-	out := make([]SessionFamily, len(ranked))
-	for i := range ranked {
-		out[i] = ranked[i].fam
-	}
-	return out
-}
-
 func (s *Controller) renderPhoneSessionLists(c *ui.Context, args sidebarSessionListsArgs) {
+	if s.search.PhoneStatusFilter == kit.PhoneFilterAll {
+		s.renderPhoneAllSessionLists(c, args)
+		return
+	}
+	s.renderPhoneFilteredSessionLists(c, args)
+}
+
+func (s *Controller) renderPhoneAllSessionLists(c *ui.Context, args sidebarSessionListsArgs) {
 	base := args.baseSec
 	activeSessionID := base.activeSessionID
 	const rowGap float32 = 6
+	hdrH := s.sidebarShelfHeaderHeight()
 	curY := float32(0)
+	rendered := false
+
 	if len(args.pinned) > 0 {
 		sec := base
 		sec.families, sec.sectionY = args.pinned, curY
 		s.renderAgentPinnedShelf(c, sec)
-		curY += s.sidebarShelfHeaderHeight() + rowGap + s.sectionFamiliesHeight(c, base.m, false, args.pinned, rowGap, activeSessionID) + args.listGap
+		curY += hdrH + rowGap + s.sectionFamiliesHeight(c, base.m, false, args.pinned, rowGap, activeSessionID) + args.listGap
+		rendered = true
+	}
+	if len(args.recents) > 0 {
+		sec := base
+		sec.families, sec.sectionY = args.recents, curY
+		s.renderAgentRecentsShelf(c, sec)
+		curY += hdrH + rowGap + s.sectionFamiliesHeight(c, base.m, false, args.recents, rowGap, activeSessionID) + args.listGap
+		rendered = true
 	}
 
-	families := args.settled
-	compact := true
-	keyPrefix := "settled-sess-"
-	if s.search.PhoneStatusFilter != kit.PhoneFilterSettled {
-		families = s.mergePhoneSessionFamilies(args.recents, args.working, args.scheduled, args.older)
-		families = s.KeepActiveSidebarRecentFamilies(activeSessionID, families)
-		compact = false
-		keyPrefix = "phone-sess-"
+	drawerHdrH := s.h.TouchControlSize(c, RowHeight)
+	if len(args.working) > 0 {
+		sec := base
+		sec.families, sec.sectionY = args.working, curY
+		s.renderAgentWorkingDrawer(c, sec)
+		curY += 4 + drawerHdrH + args.listGap
+		if s.shelves.WorkingExpanded {
+			curY += 1 + s.sectionFamiliesHeight(c, base.m, false, args.working, 2, activeSessionID)
+		}
+		rendered = true
+	} else {
+		s.shelves.WorkingExpanded = false
+	}
+	if len(args.scheduled) > 0 {
+		sec := base
+		sec.families, sec.sectionY = args.scheduled, curY
+		s.renderAgentScheduledDrawer(c, sec)
+		curY += 4 + drawerHdrH + args.listGap
+		if s.shelves.ScheduledExpanded {
+			curY += 1 + s.sectionFamiliesHeight(c, base.m, false, args.scheduled, 2, activeSessionID)
+		}
+		rendered = true
+	} else {
+		s.shelves.ScheduledExpanded = false
+	}
+	if len(args.older) > 0 {
+		sec := base
+		sec.families, sec.sectionY = args.older, curY
+		s.renderAgentOlderDrawer(c, sec)
+		curY += 4 + drawerHdrH + args.listGap
+		if s.shelves.OlderExpanded {
+			curY += 1 + s.sectionFamiliesHeight(c, base.m, false, args.older, 2, activeSessionID)
+		}
+		rendered = true
+	} else {
+		s.shelves.OlderExpanded = false
+	}
+	if len(args.settled) > 0 || s.shelves.SettledExpanded {
+		sec := base
+		sec.families, sec.sectionY = args.settled, curY
+		s.renderAgentSettledDrawer(c, sec)
+		rendered = true
 	}
 
-	if len(families) == 0 {
-		s.renderPhoneSessionEmptyState(c, base, args, curY)
-		return
+	if !rendered {
+		s.renderPhoneSessionEmptyState(c, base, args, 0)
 	}
-	rowsTopY := curY
-	ui.Column(c.Key("sidebar-phone-session-rows")).Gap(rowGap).MinWidth(0).Shrink(0).Children(func() {
+}
+
+func (s *Controller) renderPhoneFilteredSessionLists(c *ui.Context, args sidebarSessionListsArgs) {
+	base := args.baseSec
+	curY := float32(0)
+	sections := 0
+	render := func(families []SessionFamily, spec phoneFilteredShelfSpec) {
+		if len(families) == 0 {
+			return
+		}
+		sec := base
+		sec.families, sec.sectionY = families, curY
+		curY += s.renderPhoneFilteredShelf(c, sec, spec) + args.listGap
+		sections++
+	}
+	tx := base.tx
+	render(args.pinned, phoneFilteredShelfSpec{
+		secKey: "phone-pinned-section", hdrKey: "phone-pinned-header",
+		label: tx.SidebarPinnedShelf(), rowsPrefix: "phone-pinned-row-",
+	})
+	render(args.recents, phoneFilteredShelfSpec{
+		secKey: "sidebar-recents-filtered", hdrKey: "sidebar-recents-hdr",
+		label: tx.SidebarRecentsShelf(), rowsPrefix: "sess-",
+	})
+	render(args.working, phoneFilteredShelfSpec{
+		secKey: "sidebar-working-filtered", hdrKey: "sidebar-working-filtered-hdr",
+		label: tx.SidebarWorkingShelf(), rowsPrefix: "work-sess-",
+	})
+	render(args.scheduled, phoneFilteredShelfSpec{
+		secKey: "sidebar-scheduled-filtered", hdrKey: "sidebar-scheduled-hdr",
+		label: tx.SidebarScheduledShelf(), rowsPrefix: "sched-sess-",
+	})
+	render(args.older, phoneFilteredShelfSpec{
+		secKey: "sidebar-older-filtered", hdrKey: "sidebar-older-hdr",
+		label: tx.SidebarOlderShelf(), rowsPrefix: "older-sess-",
+	})
+	render(args.settled, phoneFilteredShelfSpec{
+		secKey: "sidebar-settled-filtered", hdrKey: "sidebar-settled-filtered-hdr",
+		label: tx.SidebarSettledShelf(), rowsPrefix: "settled-sess-", compact: true,
+	})
+	if sections == 0 {
+		s.renderPhoneSessionEmptyState(c, base, args, 0)
+	}
+}
+
+func (s *Controller) renderPhoneFilteredShelf(c *ui.Context, sec sidebarSectionArgs, spec phoneFilteredShelfSpec) float32 {
+	const rowGap float32 = 6
+	hdrH := s.sidebarShelfHeaderHeight()
+	rowsTopY := sec.sectionY + hdrH + rowGap
+	ui.Column(c.Key(spec.secKey)).Gap(rowGap).MinWidth(0).Shrink(0).Children(func() {
+		s.renderAgentShelfHeader(c, sec.sideTones, sec.m, spec.hdrKey, spec.label)
 		s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
-			t:               base.t,
-			p:               base.p,
-			m:               base.m,
-			tx:              base.tx,
-			families:        families,
-			activeSessionID: activeSessionID,
-			keyPrefix:       keyPrefix,
-			compact:         compact,
-			trackRecentPos:  !compact,
-			previews:        base.previews,
-			scrollY:         base.scrollY,
-			viewH:           base.viewH,
+			t:               sec.t,
+			p:               sec.p,
+			m:               sec.m,
+			tx:              sec.tx,
+			families:        sec.families,
+			activeSessionID: sec.activeSessionID,
+			keyPrefix:       spec.rowsPrefix,
+			compact:         spec.compact,
+			trackRecentPos:  false,
+			previews:        sec.previews,
+			scrollY:         sec.scrollY,
+			viewH:           sec.viewH,
 			rowsTopY:        rowsTopY,
 			rowGap:          rowGap,
-			drag:            base.drag,
+			drag:            sec.drag,
 		})
 	})
+	return hdrH + rowGap + s.sectionFamiliesHeight(c, sec.m, spec.compact, sec.families, rowGap, sec.activeSessionID)
 }
 
 func (s *Controller) renderPhoneSessionEmptyState(c *ui.Context, sec sidebarSectionArgs, args sidebarSessionListsArgs, curY float32) {

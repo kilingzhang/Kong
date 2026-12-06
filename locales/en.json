@@ -13,7 +13,6 @@
   "deviceAttributeMemory": "Memory",
   "deviceLabelsTitle": "Device labels",
   "deviceLabelsHint": "Labels are shared with your connected devices. Add one label at a time.",
-  "deviceLabelsEmpty": "No labels yet",
   "deviceLabelsNew": "New label",
   "deviceLabelsAdd": "Add label",
   "deviceLabelsRemove": "Remove label",
@@ -1750,6 +1749,7 @@
       }
     }
   },
+  "agentJumpToBackgroundTask": "View background task",
   "agentBackgroundTaskStalledTooltip": "No output for {duration}",
   "@agentBackgroundTaskStalledTooltip": {
     "placeholders": {
@@ -2522,10 +2522,21 @@
   "updatesChannelDesc": "Stable receives verified releases; Beta includes pre-release builds.",
   "updatesChannelStable": "Stable",
   "updatesChannelBeta": "Beta (Pre-release)",
+  "updatesSwitchToBeta": "Switch to Beta",
+  "updatesPrereleaseOnStable": "This is a pre-release build, but the update channel is Stable. Switch to Beta to receive newer pre-release updates.",
+  "updatesStatusUpToDateStable": "Up to date on Stable. Pre-release updates arrive on Beta.",
   "updatesPillChecking": "Checking for updates",
   "updatesPillUpToDate": "Kong is up to date",
   "updatesPillUpToDateBody": "Kong {version} is currently the newest version available.",
   "@updatesPillUpToDateBody": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesPillUpToDateStableBody": "Kong {version} is the newest version on the Stable channel. Pre-release updates arrive on Beta.",
+  "@updatesPillUpToDateStableBody": {
     "placeholders": {
       "version": {
         "type": "String"
@@ -6815,8 +6826,8 @@
   "catSessions": "Sessions",
   "catTools": "Plugins & Tools",
   "searchKeywordsAgents": "agents coding agents cli runtime binary codex claude antigravity agy cursor opencode grok pi kimi install update uninstall account profile login auth role slots planner executor verifier researcher orchestrator",
-  "searchKeywordsSessions": "sessions workspaces follow-up queue steer running send voice microphone built-in archive archived threads auto-archive settled 3d 7d 30d restore delete import history sync worktree git branch cleanup resource protection cpu memory budget auto continue restart hide warnings prompt suggestions minimal stream",
-  "searchKeywordsTools": "plugins tools extensions artideck lan access local network private ip subnet network interface ryugi phrase translate translation bilingual mobile devices simulator ios android emulator device hub agent-device ssh host kong cli path terminal shell zsh bash powershell font size line height cursor blink option alt copy right click scrollback exit",
+  "searchKeywordsSessions": "sessions workspaces follow-up queue steer running send voice microphone built-in archive archived threads auto-archive settled 3d 7d 30d restore delete import history sync worktree git branch cleanup resource protection cpu memory budget auto continue restart hide warnings prompt suggestions minimal stream loop protection observe block repeat suspected",
+  "searchKeywordsTools": "plugins tools extensions artideck lan access adeck local network private ip subnet network interface phrase translate translation bilingual mobile devices simulator ios android emulator device hub agent-device ssh host kong cli path terminal shell zsh bash powershell font size line height cursor blink option alt copy right click scrollback exit",
   "resourceDiagnosticCPUReading": "CPU {used}% (limit {limit}%; 100% = one logical core)",
   "@resourceDiagnosticCPUReading": {
     "placeholders": {
@@ -7268,6 +7279,14 @@
   "sessionsWorkspaceAdvancedHeading": "Workspace & Behavior",
   "sessionsImportHistoryDesc": "Import past conversations from Codex or Claude.",
   "sessionsBehaviorHint": "Auto-continue · Warnings · Suggestions · Minimal stream",
+  "sessionsLoopGuardHeading": "Loop protection",
+  "sessionsLoopGuardMode": "When a loop is suspected",
+  "sessionsLoopGuardModeDesc": "Observe flags the thread and lets it continue. Block pauses the thread.",
+  "sessionsLoopGuardModeObserve": "Observe",
+  "sessionsLoopGuardModeBlock": "Block",
+  "sessionsLoopGuardCount": "Trigger after repeats",
+  "sessionsLoopGuardCountDesc": "How many times the same command or file must repeat before a loop is suspected.",
+  "sessionsLoopGuardCountUnit": "times",
   "toolsCLITerminalHeading": "Command-Line & Terminal",
   "toolsConfigureAction": "Configure",
   "toolsMobileDevicesSummaryOn": "Device hub on",
@@ -7791,6 +7810,22 @@
       }
     }
   },
+  "connMonitorStandbyRelayFmt": "Relay {relay}",
+  "@connMonitorStandbyRelayFmt": {
+    "placeholders": {
+      "relay": {
+        "type": "String"
+      }
+    }
+  },
+  "connMonitorStandbyDERPFmt": "DERP {relay}",
+  "@connMonitorStandbyDERPFmt": {
+    "placeholders": {
+      "relay": {
+        "type": "String"
+      }
+    }
+  },
   "connMonitorRelayViaFmt": "Via {relay}",
   "@connMonitorRelayViaFmt": {
     "placeholders": {
@@ -7810,8 +7845,8 @@
   "sidebarShowAllSessions": "Show all",
   "sidebarGroupByProject": "Group by project",
   "sidebarGroupByStatus": "Group by status",
-  "sidebarPinnedCompact": "Compact pinned list",
-  "sidebarPinnedComfortable": "Expanded pinned list",
+  "sidebarRowsCompact": "Compact session list",
+  "sidebarRowsComfortable": "Expanded session list",
   "sidebarSettleRead": "Settle read",
   "sidebarSettleReadTooltip": "{count, plural, one {Settle # read session} other {Settle # read sessions}}",
   "@sidebarSettleReadTooltip": {
@@ -7821,6 +7856,16 @@
       }
     }
   },
+  "sidebarSettleReadConfirmTitle": "Settle read sessions?",
+  "sidebarSettleReadConfirmDetail": "{count, plural, one {This settles # read session. You can reopen it from Settled later.} other {This settles # read sessions. You can reopen them from Settled later.}}",
+  "@sidebarSettleReadConfirmDetail": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarSettleReadConfirmAction": "Settle",
   "sidebarFamilyQuietFolded": "{count, plural, one {# quiet child session} other {# quiet child sessions}}",
   "@sidebarFamilyQuietFolded": {
     "placeholders": {
@@ -7849,6 +7894,7 @@
   "shortcutAction_session_settle": "Settle or Reopen Session",
   "shortcutAction_session_next_attention": "Next Needs-Attention Session",
   "sidebarLoopPausedTitle": "Paused suspected loop",
+  "sidebarLoopObservedTitle": "Suspected loop detected",
   "sidebarLoopReasonCommand": "Command failed {count} times: {target}",
   "@sidebarLoopReasonCommand": {
     "placeholders": {
@@ -7882,11 +7928,10 @@
       }
     }
   },
-  "sidebarStatusLoopAlert": "Loop paused",
+  "sidebarStatusLoopAlert": "Suspected loop",
   "sidebarStatusDecision": "Needs decision",
   "sidebarStatusReview": "Ready to review",
   "sidebarStatusFyi": "Note",
-  "sidebarOpenDecisionDeck": "Decision Deck",
   "sidebarHoverAllow": "Allow",
   "sidebarHoverAllowRemember": "Allow & remember",
   "sidebarHoverDeny": "Deny",

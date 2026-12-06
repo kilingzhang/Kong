@@ -25,6 +25,7 @@ import (
 
 	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"kong/internal/resourcediag"
 )
 
@@ -229,7 +230,7 @@ func (m *ExtensionManager) artideckHubSocketCandidates() []string {
 	}
 	serverHome := filepath.Clean(filepath.Join(m.pluginDataDir("artideck"), "server"))
 	homeDir, _ := os.UserHomeDir()
-	defaultHome := filepath.Clean(filepath.Join(homeDir, ".ryugi", "server"))
+	defaultHome := filepath.Clean(filepath.Join(homeDir, pathfmt.ArtideckWorkspaceDotDir, "server"))
 	own := ""
 	if serverHome != defaultHome {
 		sum := sha256.Sum256([]byte(serverHome))
@@ -738,7 +739,7 @@ func firstNonEmptyExt(vals ...string) string {
 }
 
 // reapLegacyArtideckWatchWorkers cleans up obsolete external `watch-comments`
-// OS processes left over by older versions or bypassed `ryugi-hook` invocations.
+// OS processes left over by older versions or bypassed native hook invocations.
 func (m *ExtensionManager) reapLegacyArtideckWatchWorkers() {
 	reapDir := func(workersDir string, requireOwnedThread bool) {
 		entries, err := os.ReadDir(workersDir)
@@ -771,7 +772,7 @@ func (m *ExtensionManager) reapLegacyArtideckWatchWorkers() {
 	reapDir(filepath.Join(m.pluginDataDir("artideck"), "data", "cmd-comment-watch", "workers", "kong"), false)
 	reapDir(filepath.Join(m.pluginDataDir("artideck"), "data", "agy-comment-watch", "workers"), false)
 	for _, projDir := range artideckManagedProjectDirs(filepath.Join(m.pluginDataDir("artideck"), "server")) {
-		reapDir(filepath.Join(projDir, ".ryugi", "artifacts", ".state", "agy-comment-watch", "workers"), true)
+		reapDir(filepath.Join(projDir, pathfmt.ArtideckWorkspaceDotDir, "artifacts", ".state", "agy-comment-watch", "workers"), true)
 	}
 }
 
@@ -800,5 +801,5 @@ func isLikelyArtideckWatcherProcess(pid int) bool {
 		return false
 	}
 	cmd := strings.ToLower(strings.TrimSpace(cmdLine))
-	return strings.Contains(cmd, "ryugi") || strings.Contains(cmd, "artideck") || strings.Contains(cmd, "watch-comments") || strings.Contains(cmd, "cmd-comment-watch")
+	return strings.Contains(cmd, "artideck") || strings.Contains(cmd, "watch-comments") || strings.Contains(cmd, "cmd-comment-watch")
 }

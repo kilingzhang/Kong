@@ -23,6 +23,7 @@ func (d *Driver) BackgroundStateForSession(sessionID string, now time.Time) agen
 	}
 	var st agentsvc.SessionBackgroundSnapshot
 	var check *agyPendingWakeupCheck
+	var earliest *agyDetachedToolRef
 	expired := false
 	d.agy.rt.mu.Lock()
 	if d.hasAnyAntigravityClientLocked() {
@@ -36,6 +37,7 @@ func (d *Driver) BackgroundStateForSession(sessionID string, now time.Time) agen
 					st.StalledSinceMs = ref.stalledSinceMs
 				}
 				st.Stall = agentsvc.PickEarlierSessionStall(st.Stall, ref.stallState)
+				earliest = earlierAntigravityDetachedTool(earliest, ref)
 			}
 		}
 		for tid, meta := range d.agy.rt.loadedSessions {
@@ -71,7 +73,30 @@ func (d *Driver) BackgroundStateForSession(sessionID string, now time.Time) agen
 			st.WakeupPending = true
 		})
 	}
+	st.ItemID = detachedToolRevealItemID(st.Stall, earliest)
 	return st
+}
+
+// earlierAntigravityDetachedTool keeps the detached tool that started first so
+// a session with several background tools reveals a stable step.
+func earlierAntigravityDetachedTool(cur, ref *agyDetachedToolRef) *agyDetachedToolRef {
+	if cur == nil || ref.startedAt.Before(cur.startedAt) ||
+		(ref.startedAt.Equal(cur.startedAt) && ref.toolCallID < cur.toolCallID) {
+		return ref
+	}
+	return cur
+}
+
+// detachedToolRevealItemID names the step the background banner reveals: the
+// stalled tool while a stall is active, otherwise the one that started first.
+func detachedToolRevealItemID(stall *agentproto.SessionStallState, earliest *agyDetachedToolRef) string {
+	if stall != nil && stall.ItemID != "" {
+		return stall.ItemID
+	}
+	if earliest == nil {
+		return ""
+	}
+	return earliest.toolCallID
 }
 
 func (d *Driver) BackgroundStatesBySession() map[string]agentsvc.SessionBackgroundSnapshot {
@@ -80,6 +105,7 @@ func (d *Driver) BackgroundStatesBySession() map[string]agentsvc.SessionBackgrou
 	}
 	now := time.Now()
 	var states map[string]agentsvc.SessionBackgroundSnapshot
+	var earliest map[string]*agyDetachedToolRef
 	var checks []agyPendingWakeupCheck
 	var expired []string
 	d.agy.rt.mu.Lock()
@@ -98,6 +124,11 @@ func (d *Driver) BackgroundStatesBySession() map[string]agentsvc.SessionBackgrou
 					cur.StalledSinceMs = ref.stalledSinceMs
 				}
 				cur.Stall = agentsvc.PickEarlierSessionStall(cur.Stall, ref.stallState)
+				if earliest == nil {
+					earliest = make(map[string]*agyDetachedToolRef, len(d.agy.rt.detachedTools))
+				}
+				earliest[ref.sessionID] = earlierAntigravityDetachedTool(earliest[ref.sessionID], ref)
+				cur.ItemID = detachedToolRevealItemID(cur.Stall, earliest[ref.sessionID])
 				states[ref.sessionID] = cur
 			}
 		}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -41,7 +42,7 @@ func (d *Controller) RenderConnectionsMonitorDialog(c *ui.Context, p kit.Palette
 			borderAlpha = .18
 		}
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, bodyMaxH := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 620)
+		sheet, bodyMaxH := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 660)
 		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(12).Clip()
 		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
 			Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 14, TopPad: 18, HorizPad: 18, BottomPad: 18,
@@ -56,9 +57,9 @@ func (d *Controller) RenderConnectionsMonitorDialog(c *ui.Context, p kit.Palette
 			agg := d.computeConnMonitorAggregate(tx)
 			d.renderConnMonitorHeader(c, p, tx, agg.anyOnline, dismiss)
 			d.renderConnMonitorSummaryStrip(c, p, tx, cardColor, agg)
-			scrollMaxH := float32(460)
+			scrollMaxH := float32(500)
 			if bodyMaxH > 0 {
-				scrollMaxH = min(float32(460), max(float32(180), bodyMaxH-110))
+				scrollMaxH = min(float32(500), max(float32(180), bodyMaxH-110))
 			}
 			d.renderConnMonitorBody(c, p, tx, cardColor, scrollMaxH)
 		})
@@ -214,12 +215,12 @@ func (d *Controller) renderConnIngressCard(c *ui.Context, p kit.Palette, tx loca
 		})
 		d.renderConnDirectionRow(c, p, tx, "→", tx.ConnMonitorDirOutbound(), ing, rate)
 		renderConnCardTrafficFooter(c, p, tx, connTrafficFooterSpec{
-			Pts:      pts,
-			TxBps:    rate.TxBps,
-			RxBps:    rate.RxBps,
-			TotalTx:  ing.TxBytes,
-			TotalRx:  ing.RxBytes,
-			TechNote: connDirTechFootnote(tx, ing),
+			Pts:       pts,
+			TxBps:     rate.TxBps,
+			RxBps:     rate.RxBps,
+			TotalTx:   ing.TxBytes,
+			TotalRx:   ing.RxBytes,
+			TechItems: connDirTechItems(tx, ing),
 		})
 	})
 }
@@ -284,14 +285,13 @@ func (d *Controller) renderConnPeerCard(c *ui.Context, p kit.Palette, tx locales
 			}
 		})
 
-		techNote := connPeerTechFootnote(tx, peer, sharedBidi)
 		renderConnCardTrafficFooter(c, p, tx, connTrafficFooterSpec{
-			Pts:      pts,
-			TxBps:    totalRate.TxBps,
-			RxBps:    totalRate.RxBps,
-			TotalTx:  peerTx,
-			TotalRx:  peerRx,
-			TechNote: techNote,
+			Pts:       pts,
+			TxBps:     totalRate.TxBps,
+			RxBps:     totalRate.RxBps,
+			TotalTx:   peerTx,
+			TotalRx:   peerRx,
+			TechItems: connPeerTechItems(tx, peer, sharedBidi),
 		})
 		if peer.LastError != "" && !peer.Online {
 			ui.Text(c, peer.LastError).FontSize(11).TextColor(p.Warning).SingleLine().Ellipsis("…")
@@ -385,28 +385,32 @@ func (d *Controller) renderConnMediaRow(c *ui.Context, p kit.Palette, tx locales
 }
 
 type connTrafficFooterSpec struct {
-	Pts      []ConnRatePoint
-	TxBps    float64
-	RxBps    float64
-	TotalTx  uint64
-	TotalRx  uint64
-	TechNote string
+	Pts       []ConnRatePoint
+	TxBps     float64
+	RxBps     float64
+	TotalTx   uint64
+	TotalRx   uint64
+	TechItems []string
 }
 
 func renderConnCardTrafficFooter(c *ui.Context, p kit.Palette, tx locales.Messages, spec connTrafficFooterSpec) {
-	ui.Column(c).FillWidth().Gap(5).Padding(4, 0, 0, 0).Children(func() {
+	ui.Column(c).FillWidth().Gap(6).Padding(4, 0, 0, 0).Children(func() {
 		renderConnSparkline(c, p, spec.Pts)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Justify(ui.SpaceBetween).AlignItems(ui.Center).GapX(12).GapY(3).Children(func() {
 			speedStr := fmt.Sprintf("↑ %s  ↓ %s", kit.FormatBytesRate(spec.TxBps), kit.FormatBytesRate(spec.RxBps))
 			ui.Text(c, speedStr).FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(p.Text).SingleLine()
-			if spec.TechNote != "" {
-				ui.Text(c, "· "+spec.TechNote).FontSize(10.5).FontFeatures("tnum").TextColor(p.Tertiary).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			} else {
-				ui.Spacer(c)
-			}
 			totStr := fmt.Sprintf("%s ↑%s ↓%s", tx.ConnMonitorTotalPrefix(), kit.FormatBytesIEC(spec.TotalTx), kit.FormatBytesIEC(spec.TotalRx))
-			ui.Text(c, totStr).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+			ui.Text(c, totStr).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 		})
+		if len(spec.TechItems) > 0 {
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).GapX(6).GapY(5).Children(func() {
+				for _, item := range spec.TechItems {
+					ui.Box(c).Padding(2, 7).Radius(4).Background(p.Text.Alpha(.045)).Children(func() {
+						ui.Text(c, item).FontSize(10.5).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+					})
+				}
+			})
+		}
 	})
 }
 
@@ -543,7 +547,8 @@ func mergedSharedBidiDir(out, in kongrpc.LinkDirectionStats, txB, rxB uint64) ko
 	if merged.RelayNode == "" {
 		merged.RelayNode = in.RelayNode
 	}
-	if merged.RemoteAddr == "" {
+	if merged.RemoteAddr == "" || (strings.HasPrefix(strings.ToLower(merged.RemoteAddr), "p2p://") &&
+		in.RemoteAddr != "" && !strings.HasPrefix(strings.ToLower(in.RemoteAddr), "p2p://")) {
 		merged.RemoteAddr = in.RemoteAddr
 	}
 	if merged.RTTMs == 0 {
@@ -569,10 +574,13 @@ func connDirectionTargetSummary(tx locales.Messages, dir kongrpc.LinkDirectionSt
 			return addr[:18] + "…"
 		}
 	}
+	if kongproto.IsIrohEndpointID(addr) {
+		return addr[:10] + "…" + addr[len(addr)-6:]
+	}
 	return addr
 }
 
-func connDirTechFootnote(tx locales.Messages, dir kongrpc.LinkDirectionStats) string {
+func connDirTechItems(tx locales.Messages, dir kongrpc.LinkDirectionStats) []string {
 	var parts []string
 	if dir.CurrentMTU > 0 {
 		parts = append(parts, fmt.Sprintf("MTU %d", dir.CurrentMTU))
@@ -581,15 +589,34 @@ func connDirTechFootnote(tx locales.Messages, dir kongrpc.LinkDirectionStats) st
 		pct := float64(dir.LostPackets) * 100 / float64(dir.SentPackets)
 		parts = append(parts, tx.ConnMonitorLossFmt(fmt.Sprintf("%.1f", pct)))
 	}
-	return strings.Join(parts, " · ")
+	if dir.Connected && !strings.EqualFold(dir.PathKind, "relay") && strings.TrimSpace(dir.RelayNode) != "" {
+		tr := strings.ToLower(strings.TrimSpace(dir.Transport))
+		switch tr {
+		case "p2p":
+			parts = append(parts, tx.ConnMonitorStandbyRelayFmt(dir.RelayNode))
+		case "tailscale":
+			parts = append(parts, tx.ConnMonitorStandbyDERPFmt(dir.RelayNode))
+		}
+	}
+	return parts
 }
 
-func connPeerTechFootnote(tx locales.Messages, peer kongrpc.MeshPeerLinkStats, sharedBidi bool) string {
-	note := connDirTechFootnote(tx, peer.Outbound)
-	if note == "" && !sharedBidi {
-		note = connDirTechFootnote(tx, peer.Inbound)
+func connPeerTechItems(tx locales.Messages, peer kongrpc.MeshPeerLinkStats, sharedBidi bool) []string {
+	items := connDirTechItems(tx, peer.Outbound)
+	if sharedBidi {
+		return items
 	}
-	return note
+	seen := make(map[string]bool, len(items))
+	for _, it := range items {
+		seen[it] = true
+	}
+	for _, it := range connDirTechItems(tx, peer.Inbound) {
+		if !seen[it] {
+			seen[it] = true
+			items = append(items, it)
+		}
+	}
+	return items
 }
 
 func formatMediaMetaSummary(ml MediaLinkInfo) string {

@@ -34,7 +34,7 @@ var (
 		".mygo":        true,
 		"DerivedData":  true,
 		".agents":      true,
-		".ryugi":       true,
+		".artideck":    true,
 		".claude":      true,
 		".cursor":      true,
 		"vendor":       true,

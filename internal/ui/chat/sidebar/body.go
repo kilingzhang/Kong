@@ -58,8 +58,8 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			s.shelves.LastAutoExpandedChildID = ""
 		}
 		working, pinned, recents, scheduled, older, settled, _ := s.FamilyBuckets(c.Now())
+		recents = s.KeepActiveSidebarRecentFamilies(activeSessionID, recents)
 		if !phoneRoot {
-			recents = s.KeepActiveSidebarRecentFamilies(activeSessionID, recents)
 			s.renderDesktopTriageBar(c, t, p, m, tx, s.computeDesktopTriageCounts(working, pinned, recents, scheduled))
 		}
 		statusFiltered := phoneRoot && s.search.PhoneStatusFilter != kit.PhoneFilterAll
@@ -163,12 +163,10 @@ func (s *Controller) renderDesktopSessionLists(c *ui.Context, args sidebarSessio
 	}
 	baseSec := args.baseSec
 	m, activeSessionID, listGap := baseSec.m, baseSec.activeSessionID, args.listGap
-	attention, working, pinned, recents, scheduled := s.partitionDesktopStatusView(
-		args.working, args.pinned, args.recents, args.scheduled,
-	)
 
 	switch s.shelves.Triage.Filter {
 	case DesktopFilterAttention:
+		attention := s.desktopAttentionFamilies(args.working, args.pinned, args.recents, args.scheduled)
 		if len(attention) == 0 {
 			s.renderDesktopFilterEmptyState(c, baseSec)
 			return
@@ -178,7 +176,7 @@ func (s *Controller) renderDesktopSessionLists(c *ui.Context, args sidebarSessio
 		s.renderAgentAttentionShelf(c, sec)
 		return
 	case DesktopFilterRunning:
-		running := s.desktopRunningFamilies(args.working, args.pinned, args.scheduled)
+		running := s.desktopRunningFamilies(args.working, args.pinned, args.recents, args.scheduled)
 		if len(running) == 0 {
 			s.renderDesktopFilterEmptyState(c, baseSec)
 			return
@@ -203,37 +201,27 @@ func (s *Controller) renderDesktopSessionLists(c *ui.Context, args sidebarSessio
 	drawerHdrH := s.h.TouchControlSize(c, RowHeight)
 	const shelfGap = float32(2)
 
-	if len(attention) > 0 {
+	if len(args.pinned) > 0 {
 		sec := baseSec
-		sec.families, sec.sectionY = attention, curY
-		s.renderAgentAttentionShelf(c, sec)
-		curY += hdrH + shelfGap + s.sectionFamiliesHeight(c, m, false, attention, shelfGap, activeSessionID) + listGap
-	}
-	if len(pinned) > 0 {
-		sec := baseSec
-		sec.families, sec.sectionY = pinned, curY
+		sec.families, sec.sectionY = args.pinned, curY
 		s.renderAgentDesktopPinnedDrawer(c, sec)
 		curY += 4 + drawerHdrH + listGap
 		if s.isPinnedDrawerExpanded() {
-			density := rowDensityFull
-			if s.isPinnedCompact(len(pinned)) {
-				density = rowDensityCompactPinned
-			}
-			curY += 1 + s.sectionFamiliesHeightForDensity(c, m, density, pinned, 2, activeSessionID)
+			curY += 1 + s.sectionFamiliesHeight(c, m, false, args.pinned, 2, activeSessionID)
 		}
 	}
 	recSec := baseSec
-	recSec.families, recSec.sectionY = recents, curY
-	recSec.showEmptyHint = len(attention)+len(pinned)+len(working)+len(scheduled)+len(args.older)+len(args.settled) == 0
+	recSec.families, recSec.sectionY = args.recents, curY
+	recSec.showEmptyHint = len(args.pinned)+len(args.working)+len(args.scheduled)+len(args.older)+len(args.settled) == 0
 	s.renderAgentRecentsShelf(c, recSec)
-	if len(recents) > 0 {
-		curY += hdrH + shelfGap + s.sectionFamiliesHeight(c, m, false, recents, shelfGap, activeSessionID) + listGap
+	if len(args.recents) > 0 {
+		curY += hdrH + shelfGap + s.sectionFamiliesHeight(c, m, false, args.recents, shelfGap, activeSessionID) + listGap
 	}
 	ui.Spacer(c)
 	s.renderDesktopBottomDrawers(c, baseSec, desktopBottomDrawersSpec{
 		curY:      curY,
-		working:   working,
-		scheduled: scheduled,
+		working:   args.working,
+		scheduled: args.scheduled,
 		older:     args.older,
 		settled:   args.settled,
 		listGap:   listGap,
@@ -312,7 +300,7 @@ func (s *Controller) sidebarSessionRowHeight(c *ui.Context, m kit.UIMetrics, com
 	if compact {
 		return s.sidebarSessionRowHeightForDensity(c, m, rowDensityCompactSettled)
 	}
-	return s.sidebarSessionRowHeightForDensity(c, m, rowDensityFull)
+	return s.sidebarSessionRowHeightForDensity(c, m, s.activeRowDensity())
 }
 
 func (s *Controller) sidebarSessionRowHeightForDensity(c *ui.Context, m kit.UIMetrics, density sidebarRowDensity) float32 {
@@ -324,7 +312,7 @@ func (s *Controller) sidebarSessionRowHeightForDensity(c *ui.Context, m kit.UIMe
 			h = max(48, h)
 		}
 		return h
-	case rowDensityCompactPinned:
+	case rowDensityCompact:
 		if phoneRoot {
 			return max(58, m.FontSize*2+28)
 		}

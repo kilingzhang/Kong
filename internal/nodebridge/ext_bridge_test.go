@@ -224,7 +224,7 @@ func TestExtBridgeHTTPAndWS403InvalidatesAndRenewsTicket(t *testing.T) {
 	}))
 	defer hub.Close()
 
-	stateFile := filepath.Join(projDir, ".ryugi", "artifacts", ".state", "server-info")
+	stateFile := filepath.Join(projDir, ".artideck", "artifacts", ".state", "server-info")
 	if err := os.MkdirAll(filepath.Dir(stateFile), 0o700); err != nil {
 		t.Fatalf("mkdir artideck state: %v", err)
 	}

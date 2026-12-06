@@ -132,6 +132,7 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 		pv.ScrollAnchor.HoldScrollFrames = 0
 		pv.ScrollAnchor.StreamRevealFrames = 0
 		clearAgentDisclosureAnchor(pv)
+		pv.ItemReveal = paneItemRevealState{}
 		pv.Creating.pendingChipLabel = ""
 		pv.Creating.pendingChipError = false
 		pv.MdLayout.HasChatSelection = false
@@ -630,6 +631,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 			!pv.MdLayout.HasChatSelection &&
 			pv.Citations.citationPendingReveal == nil &&
 			pv.Citations.CitationHighlight.MessageID == "" &&
+			!pv.ItemReveal.active() &&
 			!pendingArtideckReveal &&
 			!pv.ScrollAnchor.prependAnchor
 		effectiveScrollY := pv.Scroll.Y

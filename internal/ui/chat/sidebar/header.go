@@ -269,6 +269,27 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 			})
 		}
 		if hasProjects {
+			if !spec.phoneRoot {
+				compact := s.isCompactRows()
+				densityLabel := tx.SidebarRowsCompact()
+				densityIcon := kit.UnzoomIcon
+				if compact {
+					densityLabel = tx.SidebarRowsComfortable()
+					densityIcon = kit.ZoomIcon
+				}
+				densityBtn := ui.ButtonBase(c.Key("sidebar-density-toggle")).
+					Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
+					Label(densityLabel).Tooltip(densityLabel)
+				densityTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, densityBtn, spec, compact)
+				kit.ApplyTouchPressScale(c, densityBtn, 0.92, disableMotion)
+				densityBtn.Children(func() {
+					densityIcon.StandardView(c, densityTone)
+				})
+				kit.BindTouchClick(c, densityBtn, func() {
+					s.h.TouchHapticSelection(c)
+					s.toggleCompactRows()
+				})
+			}
 			filterLabel := tx.SidebarProjectFilter()
 			if len(scopedProjects) == 1 {
 				filterLabel = tx.SidebarProjectFilterActive(kit.ProjectDisplayName(tx, scopedProjects[0]))

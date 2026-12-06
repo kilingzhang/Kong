@@ -279,6 +279,34 @@ func (s *Service) hydrateSessionFresh(ctx context.Context, sessionID string) (ag
 	return res, err
 }
 
+// backfillTriageSummaryMarkdown gives a session whose digest was persisted
+// before SummaryMarkdown existed the Markdown source of the reply that digest
+// describes, taken from the history a hydrate just loaded.
+func (s *Service) backfillTriageSummaryMarkdown(sessionID string, turns []agentproto.HydrateTurn) {
+	sess, _, ok := s.store.FindSession(sessionID)
+	if !ok || sess.HasActiveWork() || sess.Triage == nil || sess.Triage.LoopAlert != nil ||
+		sess.Triage.Summary == "" || sess.Triage.SummaryMarkdown != "" {
+		return
+	}
+	reply := agentproto.AssistantReplyInTurns(turns, sess.Triage.TurnID)
+	if reply == "" {
+		return
+	}
+	summaryMarkdown := agentproto.PreviewMarkdownSource(reply)
+	// The digest is derived data, so the session keeps its place in the index.
+	if _, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
+		if st.Triage == nil || st.Triage.SummaryMarkdown != "" || st.Triage.TurnID != sess.Triage.TurnID {
+			return false
+		}
+		cp := agentproto.CloneSessionTriageState(st.Triage)
+		cp.SummaryMarkdown = summaryMarkdown
+		st.Triage = cp
+		return true
+	}); err == nil && changed {
+		s.notifyIndexChanged(snap)
+	}
+}
+
 // HydrateSessionWithKnownTurns hydrates a session while skipping already-known
 // settled historical turns. For paginated Codex threads, known turns are pushed
 // down into pagination so the server avoids unnecessary thread/items/list RPCs;
@@ -371,6 +399,14 @@ func (s *Service) hydrateWithoutProviderHistory(res agentproto.HydrateResult) ag
 }
 
 func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, known []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
+	res, err := s.loadSessionOnce(ctx, sessionID, known)
+	if err == nil {
+		s.backfillTriageSummaryMarkdown(sessionID, res.Turns)
+	}
+	return res, err
+}
+
+func (s *Service) loadSessionOnce(ctx context.Context, sessionID string, known []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
 	s.FlushSession(sessionID)
 	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
@@ -392,15 +428,15 @@ func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, know
 	}
 	sess.PendingCount = s.pendingCountForSession(sessionID)
 	res := agentproto.HydrateResult{
-		Session:         sess,
-		ActiveTurnID:    s.activeTurn(sessionID),
-		PendingRequests: s.PendingRequests(sessionID),
-		AnsweredInputs:  s.answeredInputsForSession(sessionID),
+		Session:             sess,
+		ActiveTurnID:        s.activeTurn(sessionID),
+		PendingRequests:     s.PendingRequests(sessionID),
+		AnsweredInputs:      s.answeredInputsForSession(sessionID),
 		QueuedTurns:         s.QueuedTurns(sessionID),
 		PendingSystemEvents: s.PendingSystemEvents(sessionID),
 		TokenUsage:          s.tokenUsageForSession(sessionID),
-		Goal:            agentproto.CloneGoal(sess.Schedulers.Goal),
-		LastSeq:         s.SessionLastSeq(sessionID),
+		Goal:                agentproto.CloneGoal(sess.Schedulers.Goal),
+		LastSeq:             s.SessionLastSeq(sessionID),
 	}
 	return s.hydrateWithoutProviderHistory(res), nil
 }

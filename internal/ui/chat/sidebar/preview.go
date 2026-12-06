@@ -353,12 +353,29 @@ func (s *Controller) renderHoverCardPreviewSection(c *ui.Context, spec hoverCard
 			if prev.StatusKind == "error" || prev.StatusKind == "loop" {
 				snippetTone = statusColor
 			}
-			ui.Text(c, prev.Snippet).FontSize(11.5).LineHeight(1.42).
-				TextColor(snippetTone).MaxLines(3).Ellipsis("…").MinWidth(0)
+			s.renderSessionPreviewSnippet(c, t, spec.sess, prev, previewSnippetOpts{maxLines: 3, fontSize: 11.5, lineHeight: 1.42}, snippetTone)
 		}
 		actionHovered = s.renderHoverCardActions(c, spec)
 	})
 	return actionHovered
+}
+
+// previewSnippetOpts sizes a preview snippet on its surface.
+type previewSnippetOpts struct {
+	maxLines   int
+	fontSize   float32
+	lineHeight float32
+}
+
+// renderSessionPreviewSnippet shows a preview snippet as the transcript
+// renders replies when its Markdown source is known, and as text otherwise.
+func (s *Controller) renderSessionPreviewSnippet(c *ui.Context, t *ui.Theme, sess agentproto.Session, prev SessionPreview, o previewSnippetOpts, textColor ui.Color) {
+	if prev.SnippetMarkdown != "" {
+		s.h.RenderSessionPreviewMarkdown(c, t, sess, prev.SnippetMarkdown, o.maxLines, textColor)
+		return
+	}
+	ui.Text(c, prev.Snippet).FontSize(o.fontSize).LineHeight(o.lineHeight).
+		TextColor(textColor).MaxLines(o.maxLines).Ellipsis("…").MinWidth(0)
 }
 
 func renderTriageDiffTestChips(

@@ -46,7 +46,7 @@ func TestScanArtideckSkillAlias(t *testing.T) {
 	skills := []agentproto.SkillMeta{
 		{Name: "artideck:artifacts", Enabled: true},
 		{Name: "artideck:using-adeck", Enabled: true},
-		{Name: "artideck:using-ryugi", Enabled: true},
+		{Name: "artideck:executing-specs", Enabled: true},
 	}
 	if tokens := ScanSkillTokens("$artideck", skills); len(tokens) != 0 {
 		t.Fatalf("$artideck resolved without a route skill: %+v", tokens)

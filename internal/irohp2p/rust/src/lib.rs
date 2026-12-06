@@ -15,7 +15,7 @@ use iroh::endpoint::{
 };
 use iroh::{
     Endpoint as IrohEndpoint, EndpointAddr, EndpointId, RelayConfig, RelayMode, RelayUrl,
-    SecretKey, Watcher,
+    SecretKey, TransportAddr, Watcher,
 };
 use mygo::*;
 use noq_proto::congestion::Bbr3Config;
@@ -677,26 +677,55 @@ impl Conn for NativeConn {
         let paths = self.conn.paths();
         let mut path_kind = "p2p".to_string();
         let mut rtt_ms: i64 = 0;
+        let mut selected_addr = String::new();
+        let mut relay_url = String::new();
+
+        for p in paths.iter() {
+            if let TransportAddr::Relay(url) = p.remote_addr() {
+                relay_url = url.to_string();
+                break;
+            }
+        }
 
         if let Some(sel) = paths.iter().find(|p| p.is_selected()) {
-            if sel.is_ip() {
-                path_kind = "direct".to_string();
-            } else if sel.is_relay() {
-                path_kind = "relay".to_string();
+            match sel.remote_addr() {
+                TransportAddr::Ip(sock) => {
+                    path_kind = "direct".to_string();
+                    selected_addr = sock.to_string();
+                }
+                TransportAddr::Relay(url) => {
+                    path_kind = "relay".to_string();
+                    let u = url.to_string();
+                    selected_addr = u.clone();
+                    relay_url = u;
+                }
+                other => {
+                    selected_addr = format!("{other:?}");
+                }
             }
             if let Some(rtt) = self.conn.rtt(sel.id()) {
                 rtt_ms = rtt.as_millis() as i64;
             }
-        } else if paths.iter().any(|p| p.is_ip()) {
+        } else if let Some(ip_path) = paths.iter().find(|p| p.is_ip()) {
             path_kind = "direct".to_string();
-        } else if paths.iter().any(|p| p.is_relay()) {
+            if let TransportAddr::Ip(sock) = ip_path.remote_addr() {
+                selected_addr = sock.to_string();
+            }
+        } else if let Some(relay_path) = paths.iter().find(|p| p.is_relay()) {
             path_kind = "relay".to_string();
+            if let TransportAddr::Relay(url) = relay_path.remote_addr() {
+                let u = url.to_string();
+                selected_addr = u.clone();
+                relay_url = u;
+            }
         }
 
         Ok(ConnInfo {
             remote_id: self.conn.remote_id().to_string(),
             path_kind,
             rtt_ms,
+            selected_addr,
+            relay_url,
         })
     }
 
@@ -715,6 +744,8 @@ impl Conn for NativeConn {
         Ok(ConnStats {
             path_kind: info.path_kind,
             rtt_ms: info.rtt_ms,
+            selected_addr: info.selected_addr,
+            relay_url: info.relay_url,
             sent_packets: cs.sent_packets,
             lost_packets: cs.lost_packets,
             sent_bytes: cs.sent_bytes,

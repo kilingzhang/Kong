@@ -156,6 +156,9 @@ func (h *sidebarHost) SessionViewInfo(sessionID string) sidebarui.SessionViewInf
 func (h *sidebarHost) SessionPreviewInfo(sessionID string) sidebarui.SessionPreview {
 	return h.a.chatCtrl().AgentSessionPreviewInfo(sessionID)
 }
+func (h *sidebarHost) RenderSessionPreviewMarkdown(c *ui.Context, t *ui.Theme, sess agentproto.Session, src string, maxLines int, textColor ui.Color) ui.Element {
+	return h.a.chatCtrl().AgentPreviewMarkdown(c, t, sess, src, maxLines, textColor)
+}
 
 func (h *sidebarHost) HasRemoteHosts() bool          { return h.a.gwMgr().HasRemoteHosts() }
 func (h *sidebarHost) HasIngressGatewayTarget() bool { return h.a.gwMgr().HasIngressGatewayTarget() }

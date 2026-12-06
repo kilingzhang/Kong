@@ -570,6 +570,9 @@ func TestIrohPriorityResetStopStatsAndMemoryLookup(t *testing.T) {
 	if stats.SentPackets == 0 || stats.SentBytes == 0 || stats.CurrentMTU <= 0 {
 		t.Fatalf("expected non-zero QUIC conn stats, got %+v", stats)
 	}
+	if stats.PathKind != "direct" || stats.SelectedAddr == "" {
+		t.Fatalf("expected selected direct socket address in Stats(), got %+v", stats)
+	}
 
 	// Verify Reset and StopSending on a fresh stream do not panic or hang.
 	st2, err := conn.OpenStream(ctx)

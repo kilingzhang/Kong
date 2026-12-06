@@ -321,6 +321,65 @@ func (f *fakeShellUpdaterBackend) Install(ctx context.Context, cand *UpdateCandi
 }
 func (f *fakeShellUpdaterBackend) Relaunch() { f.relaunched++ }
 
+func TestIsPrereleaseVersion(t *testing.T) {
+	cases := map[string]bool{
+		"0.2.52-beta.1": true,
+		"0.2.52-rc.2":   true,
+		"0.2.43":        false,
+		"":              false,
+		"-":             false,
+	}
+	for version, want := range cases {
+		if got := isPrereleaseVersion(version); got != want {
+			t.Errorf("isPrereleaseVersion(%q) = %v, want %v", version, got, want)
+		}
+	}
+}
+
+func TestPrereleaseBuildOnStableChannelOffersBetaSwitch(t *testing.T) {
+	fh := newFakeHost()
+	ctl := New(fh)
+	fb := &fakeShellUpdaterBackend{enabled: true}
+	ctl.Updater.Backend = fb
+	if !ctl.prereleaseOnStableChannel() {
+		t.Fatal("a pre-release build on the stable channel must be flagged")
+	}
+
+	ctl.Updater.Phase = UpdatePhaseUpToDate
+	tx := fh.Messages(nil)
+	if got := ctl.UpdateStatusDetail(tx); got != tx.UpdatesStatusUpToDateStable() {
+		t.Fatalf("status detail = %q, want the stable-channel explanation", got)
+	}
+	ctl.postUpdatePillForPhase()
+	toast := ctl.Notices.Toast
+	if toast == nil || toast.OnAction == nil || toast.ActionLabel != tx.UpdatesSwitchToBeta() {
+		t.Fatalf("up-to-date pill must offer the Beta switch: %+v", toast)
+	}
+
+	ctl.switchToUpdateChannelBeta()
+	if fh.prefs.Updates.Channel != "beta" || ctl.prereleaseOnStableChannel() {
+		t.Fatalf("switchToUpdateChannelBeta left channel=%q", fh.prefs.Updates.Channel)
+	}
+	if len(fb.prereleases) == 0 || !fb.prereleases[len(fb.prereleases)-1] {
+		t.Fatal("switching to Beta must enable prereleases on the updater backend")
+	}
+}
+
+func TestStableBuildOrBetaChannelHasNoPrereleaseNotice(t *testing.T) {
+	fh := newFakeHost()
+	ctl := New(fh)
+	fh.appVersion = "0.2.43"
+	if ctl.prereleaseOnStableChannel() {
+		t.Fatal("a stable release on the stable channel needs no warning")
+	}
+
+	fh.appVersion = "0.2.52-beta.1"
+	fh.prefs.Updates.Channel = "beta"
+	if ctl.prereleaseOnStableChannel() {
+		t.Fatal("a pre-release build on the Beta channel needs no warning")
+	}
+}
+
 func TestUpdaterBackgroundCheckAndChannelReset(t *testing.T) {
 	fh := newFakeHost()
 	fh.prefs.Updates.Automation = "check"

@@ -125,3 +125,17 @@ type MeshLinksStatsOutput struct {
 	IngressLabel  string              `json:"ingress_label,omitempty"`
 	Peers         []MeshPeerLinkStats `json:"peers"`
 }
+
+// MeshTailscaleBootstrapInput requests a peer-scoped token and full channel manifest
+// over an already Tailscale-authenticated control link.
+type MeshTailscaleBootstrapInput struct {
+	PeerHostID string `json:"peer_host_id"`
+	PeerLabel  string `json:"peer_label,omitempty"`
+}
+
+// MeshTailscaleBootstrapOutput carries a scoped peer token and full NodeCard
+// (LAN, Tailscale, P2P, Relay) for automatic multi-channel upgrade.
+type MeshTailscaleBootstrapOutput struct {
+	Token string             `json:"token"`
+	Card  kongproto.NodeCard `json:"card"`
+}

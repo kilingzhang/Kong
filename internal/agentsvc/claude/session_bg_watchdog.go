@@ -26,6 +26,52 @@ func (s *Session) BackgroundTaskStallState() (int64, *agentproto.SessionStallSta
 	return s.tasks.bgTaskStalledSinceMs, agentproto.CloneSessionStallState(s.tasks.bgTaskStall)
 }
 
+// BackgroundTaskItemID returns the timeline step ID of the background task the
+// background banner should reveal: the stalled task while a stall is active,
+// otherwise the task that started earliest. It returns an empty string when no
+// active task maps to a timeline step.
+func (s *Session) BackgroundTaskItemID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || len(s.tasks.activeBgTasks) == 0 {
+		return ""
+	}
+	if stall := s.tasks.bgTaskStall; stall != nil && stall.ItemID != "" {
+		tid := s.tasks.toolUseToTaskID[stall.ItemID]
+		if _, active := s.tasks.activeBgTasks[tid]; tid != "" && active && s.bgTaskItemIDLocked(tid) != "" {
+			return stall.ItemID
+		}
+	}
+	var bestID, bestTaskID string
+	var bestStart time.Time
+	for tid := range s.tasks.activeBgTasks {
+		itemID := s.bgTaskItemIDLocked(tid)
+		if itemID == "" {
+			continue
+		}
+		startedAt := s.tasks.bgTaskStartedAt[tid]
+		if bestID == "" || startedAt.Before(bestStart) || (startedAt.Equal(bestStart) && tid < bestTaskID) {
+			bestID, bestTaskID, bestStart = itemID, tid, startedAt
+		}
+	}
+	return bestID
+}
+
+// bgTaskItemIDLocked maps a background task to the tool_use ID of the command
+// step that launched it. Subagent tasks have no command step, so they map to "".
+func (s *Session) bgTaskItemIDLocked(taskID string) string {
+	if s.tasks.subagents[taskID] != nil {
+		return ""
+	}
+	best := ""
+	for toolUseID, mapped := range s.tasks.toolUseToTaskID {
+		if mapped == taskID && (best == "" || toolUseID < best) {
+			best = toolUseID
+		}
+	}
+	return best
+}
+
 func (s *Session) ExtendBackgroundTasks(now time.Time, dur time.Duration) bool {
 	s.mu.Lock()
 	if s.closed || len(s.tasks.activeBgTasks) == 0 {
@@ -277,6 +323,7 @@ func (s *Session) onBgWatchdogTick(gen uint64) {
 				timeoutAt = lastAct.Add(stallTimeout)
 			}
 			cand := agentsvc.BuildSessionStallState(stallKind, lastAct, now, timeoutAt, desc, act, actOK)
+			cand.ItemID = s.bgTaskItemIDLocked(tid)
 			nextStall = agentsvc.PickEarlierSessionStall(nextStall, cand)
 			if sinceMs := lastAct.UnixMilli(); sinceMs > 0 && (nextStalledMs == 0 || sinceMs < nextStalledMs) {
 				nextStalledMs = sinceMs

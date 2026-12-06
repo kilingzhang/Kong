@@ -93,6 +93,18 @@ func (s *Service) RecordCodexStatusCache(binPath, serverVer string, acct agentpr
 	s.codex.catalog.mu.Unlock()
 }
 
+// RecordCodexSignedOut replaces the cached account with an explicit signed-out
+// status without touching the cached model catalog.
+func (s *Service) RecordCodexSignedOut() {
+	if s == nil {
+		return
+	}
+	s.codex.catalog.mu.Lock()
+	s.codex.catalog.cachedAccount = agentproto.AccountStatus{RequiresOpenaiAuth: true}
+	s.saveCodexModelsCacheLocked()
+	s.codex.catalog.mu.Unlock()
+}
+
 // MaybeBroadcastCodexStatus emits OnCodexStatusChanged only when serialized status changes.
 func (s *Service) MaybeBroadcastCodexStatus(status agentproto.DaemonStatus) {
 	if s == nil {

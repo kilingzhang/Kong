@@ -223,7 +223,9 @@ final class NativeIrohConn: Conn, @unchecked Sendable {
         return ConnInfo(
             remoteID: conn.remoteId().description,
             pathKind: pathKind,
-            rttMs: rttMs
+            rttMs: rttMs,
+            selectedAddr: "",
+            relayURL: ""
         )
     }
 
@@ -232,6 +234,8 @@ final class NativeIrohConn: Conn, @unchecked Sendable {
         return ConnStats(
             pathKind: ci.pathKind,
             rttMs: ci.rttMs,
+            selectedAddr: ci.selectedAddr,
+            relayURL: ci.relayURL,
             sentPackets: 0,
             lostPackets: 0,
             sentBytes: 0,

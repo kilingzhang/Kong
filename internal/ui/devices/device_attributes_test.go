@@ -33,6 +33,15 @@ func TestDeviceAttributesUseNodeCardAndMeshUpdates(t *testing.T) {
 			controller.renderDeviceAttributes(c, kit.Colors(false), ui.Hex("#ffffff"), host.Msg(), view)
 		})
 	}, 360, 900)
+	if tester.HasText("Mac Studio") {
+		t.Fatalf("hardware details must stay collapsed until the summary row is opened: %v", tester.Texts())
+	}
+	if !tester.HasText("M4 Max · 64 GiB") {
+		t.Fatalf("missing collapsed summary: %v", tester.Texts())
+	}
+	if err := tester.Click(host.Msg().DeviceAttributesTitle()); err != nil {
+		t.Fatal(err)
+	}
 	for _, value := range []string{"Mac Studio", "M4 Max", "Apple GPU", "16", "64 GiB", "build", "quiet"} {
 		if !tester.HasText(value) {
 			t.Fatalf("missing actual attribute %q: %v", value, tester.Texts())

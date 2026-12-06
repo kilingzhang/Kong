@@ -18,6 +18,44 @@ func rateLimitsRetryDelay() time.Duration {
 	return 200 * time.Millisecond
 }
 
+// codexAuthErrorMarkers match account failures that mean the stored sign-in is
+// unusable. They must not match transient transport or upstream failures.
+var codexAuthErrorMarkers = []string{
+	"authentication required", "unauthorized", "invalid_token", "token_revoked",
+	"invalidated oauth token", "invalid oauth token", "not logged in",
+	"login required", "token has expired", "token expired",
+	"refresh token expired", "invalid refresh token",
+	"401 unauthorized", "status 401", "403 forbidden", "status 403",
+}
+
+// codexCredentialRevokedMarkers match definitive credential revocations. Only
+// these allow Kong to clear the stored Codex credentials automatically.
+var codexCredentialRevokedMarkers = []string{
+	"token_revoked", "invalid_token", "invalidated oauth token",
+	"invalid oauth token", "refresh token expired", "invalid refresh token",
+}
+
+func errorContainsAny(err error, markers []string) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	for _, marker := range markers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isCodexAuthError(err error) bool {
+	return errorContainsAny(err, codexAuthErrorMarkers)
+}
+
+func isCodexCredentialRevoked(err error) bool {
+	return errorContainsAny(err, codexCredentialRevokedMarkers)
+}
+
 func isTransientRateLimitsError(err error) bool {
 	if err == nil || err == context.Canceled {
 		return false
@@ -62,7 +100,15 @@ func (d *Driver) ProbeAccountRateLimits(ctx context.Context, refresh bool) agent
 
 	var acctSummary agentproto.AccountStatus
 	var chatgptAcct *protocol.ChatgptAccount
-	if acctResp, aErr := proc.Client.Account.Get(rpcCtx, protocol.GetAccountParams{}); aErr == nil {
+	if acctResp, aErr := proc.Client.Account.Get(rpcCtx, protocol.GetAccountParams{}); aErr != nil {
+		if isCodexAuthError(aErr) {
+			// The stored sign-in is already unusable. Calling rateLimits with the
+			// same credentials only produces another upstream 401.
+			out.Error = aErr.Error()
+			d.handleAuthFailure(aErr, isCodexCredentialRevoked(aErr))
+			return out
+		}
+	} else {
 		acctSummary = summarizeAccount(acctResp)
 		out.AuthMode = acctSummary.AuthMode
 		if acctResp.Account != nil && acctResp.Account.Value != nil {
@@ -75,11 +121,17 @@ func (d *Driver) ProbeAccountRateLimits(ctx context.Context, refresh bool) agent
 				out.PlanType = string(cp.PlanType)
 			}
 		}
-	}
 
-	if acctSummary.AuthMode != "" && acctSummary.AuthMode != "chatgpt" {
-		out.Probed = true
-		return out
+		if acctSummary.AuthMode != "" && acctSummary.AuthMode != "chatgpt" {
+			out.Probed = true
+			return out
+		}
+		if !acctSummary.SignedIn {
+			// No ChatGPT account is signed in, so the quota endpoint cannot
+			// answer. Report the known state instead of probing it.
+			out.Error = "codex authentication required: no ChatGPT account signed in"
+			return out
+		}
 	}
 
 	resp, rErr := proc.Client.Account.GetRateLimits(rpcCtx)
@@ -103,6 +155,9 @@ func (d *Driver) ProbeAccountRateLimits(ctx context.Context, refresh bool) agent
 	}
 	if rErr != nil {
 		out.Error = rErr.Error()
+		if isCodexCredentialRevoked(rErr) {
+			d.handleAuthFailure(rErr, true)
+		}
 		return out
 	}
 
@@ -126,6 +181,70 @@ func (d *Driver) ProbeAccountRateLimits(ctx context.Context, refresh bool) agent
 	}
 	out.Probed = true
 	return out
+}
+
+// handleAuthFailure marks the cached Codex account signed out and drops cached
+// quota and identity. Definitive credential revocations also clear the stored
+// auth file so the next probe reports a signed-out account instead of a 401.
+func (d *Driver) handleAuthFailure(err error, clearCredentials bool) {
+	if err == nil {
+		return
+	}
+	d.markCodexSignedOut()
+	if d.svc != nil {
+		d.svc.ReportCodexAuthFailure(err.Error())
+	}
+	if !clearCredentials {
+		return
+	}
+
+	d.mu.Lock()
+	if !d.credentialCleanupAt.IsZero() && time.Since(d.credentialCleanupAt) < 30*time.Second {
+		d.mu.Unlock()
+		return
+	}
+	d.credentialCleanupAt = time.Now()
+	phase := d.authState.Phase
+	proc := d.procState.proc
+	closed := d.closed
+	d.mu.Unlock()
+
+	if closed || proc == nil || proc.Client == nil {
+		return
+	}
+	// Never clear credentials while a sign-in flow is in progress; the user may
+	// be replacing the revoked token right now.
+	if phase == agentproto.CodexAuthPhaseStarting || phase == agentproto.CodexAuthPhaseWaiting {
+		return
+	}
+	go func() {
+		d.mu.Lock()
+		phase := d.authState.Phase
+		closed := d.closed
+		d.mu.Unlock()
+		if closed || phase == agentproto.CodexAuthPhaseStarting || phase == agentproto.CodexAuthPhaseWaiting {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = proc.Client.Account.Logout(ctx)
+	}()
+}
+
+// markCodexSignedOut replaces the cached signed-in account with an explicit
+// signed-out status and broadcasts it so every surface stops showing a session.
+func (d *Driver) markCodexSignedOut() {
+	d.mu.Lock()
+	alreadySignedOut := !d.catalog.lastAccount.SignedIn && d.catalog.lastAccount.RequiresOpenaiAuth
+	d.catalog.lastAccount = agentproto.AccountStatus{RequiresOpenaiAuth: true}
+	d.mu.Unlock()
+	if alreadySignedOut {
+		return
+	}
+	if d.svc != nil {
+		d.svc.RecordCodexSignedOut()
+	}
+	d.broadcastCachedCodexStatus()
 }
 
 // ConsumeResetCredit redeems one Codex reset credit using idempotencyKey.

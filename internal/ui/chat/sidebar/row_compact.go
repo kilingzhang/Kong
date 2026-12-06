@@ -127,7 +127,7 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 	return btn
 }
 
-func (s *Controller) renderCompactPinnedSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, openSession func()) ui.Element {
+func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, openSession func()) ui.Element {
 	t, p, m, tx := rc.t, rc.p, rc.m, rc.tx
 	sess := rc.sess
 	keyPrefix, title, projLabel, projText := rc.keyPrefix, rc.title, rc.projLabel, rc.projText

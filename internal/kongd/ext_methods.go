@@ -55,7 +55,7 @@ func (s *Server) registerExtensionCatalogMethods() {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Checking for extension updates requires an owner or local peer session.")
 		}
 		var in kongrpc.PluginCheckUpdateInput
-		if err := json.Unmarshal(payload, &in); err != nil || agentproto.CanonicalArtideckPluginID(in.ID) != "artideck" {
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) != "artideck" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id must be artideck")
 		}
 		status, err := s.extMgr.Status(ctx, "artideck")
@@ -235,7 +235,7 @@ func (s *Server) registerExtensionRuntimeMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.PluginID) == "" || strings.TrimSpace(in.Ticket) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "plugin_id and ticket are required")
 		}
-		id := agentproto.CanonicalArtideckPluginID(in.PluginID)
+		id := strings.TrimSpace(in.PluginID)
 		revoked := s.extMgr.RevokeViewTicket(id, in.Ticket)
 		if revoked && id == "artideck" && s.extMgr.IsWaitingForArtideckUpdate() {
 			s.signalArtideckIdle()
@@ -251,7 +251,7 @@ func (s *Server) registerExtensionRuntimeMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.PluginID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "plugin_id is required")
 		}
-		in.PluginID = agentproto.CanonicalArtideckPluginID(in.PluginID)
+		in.PluginID = strings.TrimSpace(in.PluginID)
 		if in.SidebarActionID != "" {
 			out, apiErr := s.extMgr.issueSidebarViewTicket(ctx, in, p)
 			if apiErr != nil {
@@ -289,9 +289,9 @@ func (s *Server) registerExtensionRuntimeMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
-		pid := agentproto.CanonicalArtideckPluginID(in.PluginID)
+		pid := strings.TrimSpace(in.PluginID)
 		if pid == "" {
-			pid = agentproto.CanonicalArtideckPluginID(in.Event.PluginID)
+			pid = strings.TrimSpace(in.Event.PluginID)
 		}
 		if pid == "" {
 			pid = agentproto.ArtideckPluginID

@@ -150,8 +150,10 @@ func (s *Service) applySessionBackgroundState(sess *agentproto.Session, state se
 	}
 	sess.BackgroundTaskCount = state.Count
 	sess.BackgroundWakeupPending = state.WakeupPending
+	sess.BackgroundTaskItemID = ""
 	if state.Count > 0 {
 		sess.BackgroundTaskStalledSinceMs = state.StalledSinceMs
+		sess.BackgroundTaskItemID = state.ItemID
 	} else {
 		sess.BackgroundTaskStalledSinceMs = 0
 	}

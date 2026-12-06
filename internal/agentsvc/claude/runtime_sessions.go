@@ -237,16 +237,6 @@ func (d *Driver) invalidateClaudeProbeCacheForExtensions() {
 
 // --- Claude Session Persistence, Hydration, Compact, Fork, Rollback, and External Import ---
 
-// PrepareClaudeTurnOpen cancels pending Claude idle compaction timers and populates ResumeAtTurnID
-// on cfg when resuming an existing native Claude thread.
-func (d *Driver) PrepareClaudeTurnOpen(sessionID string, cfg *agentsvc.ProviderSessionConfig) {
-	d.cancelClaudeIdleCompactionTimer(sessionID)
-	if cfg != nil && strings.TrimSpace(cfg.ResumeNativeThreadID) != "" && strings.TrimSpace(cfg.ResumeAtTurnID) == "" {
-		hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sessionID)
-		cfg.ResumeAtTurnID = strings.TrimSpace(hist.ResumeSessionAt)
-	}
-}
-
 // HydrateClaudeDriverSession hydrates a Claude session via the unified HistoryProvider contract.
 func (d *Driver) HydrateClaudeDriverSession(ctx context.Context, sess agentproto.Session) (agentproto.HydrateResult, error) {
 	return d.svc.HydrateLocalSession(ctx, sess, agentsvc.LocalHistoryNamespaceClaude)
@@ -282,148 +272,6 @@ func (d *Driver) compactClaudeSession(ctx context.Context, sess agentproto.Sessi
 		return fmt.Errorf("compact claude session: %w", err)
 	}
 	return nil
-}
-
-func (d *Driver) forkClaudeSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
-	effModel := agentsvc.FirstNonEmptyString(opts.Model, sess.UserSelection.Model)
-	effEffort := agentsvc.FirstNonEmptyString(opts.ReasoningEffort, sess.UserSelection.Effort)
-	effRuntime := agentproto.NormalizeRuntimeMode(agentsvc.FirstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
-
-	title := strings.TrimSpace(opts.Title)
-	titleAuto := title == ""
-	if titleAuto {
-		title = agentsvc.ForkPlaceholderTitle(sess.Title)
-	}
-
-	var forkedTurns []agentproto.HydrateTurn
-	srcHist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sess.ID)
-	allTurns := srcHist.Turns
-	keepCount := len(allTurns)
-	lastTurn := strings.TrimSpace(opts.LastTurnID)
-	if !opts.ExcludeTurns {
-		if lastTurn != "" {
-			for i, t := range allTurns {
-				if t.TurnID == lastTurn {
-					keepCount = i + 1
-					break
-				}
-			}
-		}
-		forkedTurns = make([]agentproto.HydrateTurn, keepCount)
-		for i := 0; i < keepCount; i++ {
-			forkedTurns[i] = agentsvc.CloneTurnForBudget(allTurns[i])
-		}
-	} else {
-		keepCount = 0
-	}
-
-	newNativeThreadID := ""
-	forkHeadUUID := ""
-	var fallbackHandoff *agentproto.PendingHandoffState
-	srcNativeID := sess.ActiveNativeThreadID()
-	instCfgDir := d.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-	if srcNativeID != "" && !opts.ExcludeTurns {
-		turnBusy := sess.Status == "running" || d.svc.IsTurnActive(sess.ID)
-		bgBusy := d.svc.HasBackgroundWorkForSession(sess.ID, time.Now())
-		resumeAt := resolveClaudeForkResumeAt(instCfgDir, srcNativeID, srcHist.ResumeSessionAt, lastTurn, keepCount, turnBusy, bgBusy)
-		// Native Claude fork spawns an isolated temporary CLI process (`--resume --fork-session`)
-		// without closing the source session's live process. While a turn is actively running,
-		// require a completed-turn `--resume-session-at` anchor so we never fork mid-turn onto
-		// an unmatched tool_use block; otherwise fall back to PendingHandoffState below.
-		if !turnBusy || resumeAt != "" {
-			if drv, ok := d.svc.Driver(agentproto.DriverClaude); ok {
-				ps, openErr := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
-					SessionID:              sess.ID + "-fork-tmp",
-					ProviderInstanceID:     agentsvc.FirstNonEmptyString(sess.UserSelection.ProviderInstanceID, "claude:default"),
-					ServerID:               sess.UserSelection.ServerID,
-					Cwd:                    proj.RootPath,
-					RuntimeMode:            effRuntime,
-					Profile:                sess.UserSelection.Clone(),
-					ForkFromNativeThreadID: srcNativeID,
-					ResumeAtTurnID:         resumeAt,
-				})
-				if openErr == nil {
-					cand := strings.TrimSpace(ps.NativeThreadID())
-					_ = ps.Close()
-					if cand != "" && cand != srcNativeID {
-						newNativeThreadID = cand
-					}
-				}
-			}
-		}
-		if newNativeThreadID != "" {
-			if _, heads := ReadClaudeTranscriptTurns(instCfgDir, newNativeThreadID); len(heads) > 0 {
-				for i := len(heads) - 1; i >= 0; i-- {
-					if strings.TrimSpace(heads[i]) != "" {
-						forkHeadUUID = strings.TrimSpace(heads[i])
-						break
-					}
-				}
-			}
-		} else if len(forkedTurns) > 0 {
-			// Native fork skipped, failed, or returned the same session ID: preserve portable
-			// conversation context via PendingHandoffState (`full_thread_summary`) instead of
-			// silently starting empty.
-			fallbackHandoff = &agentproto.PendingHandoffState{
-				FromEngine:  agentproto.EngineClaude,
-				ToEngine:    agentproto.EngineClaude,
-				Strategy:    "full_thread_summary",
-				CreatedAtMs: time.Now().UnixMilli(),
-			}
-		}
-	}
-
-	forked, snap, err := d.svc.CreateForkedSession(sess, newNativeThreadID, title, effModel, effEffort, effRuntime, titleAuto)
-	if err != nil {
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
-	}
-	if fallbackHandoff != nil {
-		if u, uSnap, uErr := d.svc.UpdateSessionWithIndex(forked.ID, func(st *agentproto.Session) {
-			st.PendingHandoff = fallbackHandoff
-		}); uErr == nil {
-			forked = u
-			snap = uSnap
-		}
-	}
-	if len(forkedTurns) > 0 || forkHeadUUID != "" {
-		d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceClaude, forked.ID, agentsvc.PersistedSessionHistory{
-			SessionID:    forked.ID,
-			ThreadID:     newNativeThreadID,
-			ForkHeadUUID: forkHeadUUID,
-			Turns:        forkedTurns,
-		})
-	}
-	d.svc.NotifyIndexChanged(snap)
-	return forked, d.svc.WithPendingCounts(snap), nil
-}
-
-func resolveClaudeForkResumeAt(configDir, nativeSessionID, persistedResumeAt, lastTurn string, keepCount int, turnBusy, bgBusy bool) string {
-	if keepCount <= 0 {
-		return ""
-	}
-	if lastTurn != "" || turnBusy || bgBusy {
-		_, heads := ReadClaudeTranscriptTurns(configDir, nativeSessionID)
-		if turnBusy && len(heads) < keepCount {
-			return ""
-		}
-		return resolveClaudeResumeAtFromHeads(heads, keepCount)
-	}
-	return strings.TrimSpace(persistedResumeAt)
-}
-
-func resolveClaudeResumeAtFromHeads(heads []string, keepTurns int) string {
-	if keepTurns <= 0 || len(heads) == 0 {
-		return ""
-	}
-	if keepTurns > len(heads) {
-		keepTurns = len(heads)
-	}
-	for i := keepTurns - 1; i >= 0; i-- {
-		if id := strings.TrimSpace(heads[i]); id != "" {
-			return id
-		}
-	}
-	return ""
 }
 
 func (d *Driver) rollbackClaudeSession(ctx context.Context, sess agentproto.Session, numTurns uint32) (agentproto.HydrateResult, error) {
@@ -490,7 +338,8 @@ func (d *Driver) applyClaudeRewind(ctx context.Context, sess agentproto.Session,
 		hist.ResumeSessionAt = ""
 		if keep == 0 {
 			hist.TokenUsage = nil
-		} else {
+		} else if hist.PendingNativeFork == nil {
+			// A deferred fork still inherits the kept turns natively when its first turn opens.
 			rewindDigest = agentsvc.BuildPortableHistoryHandoff(
 				"rewind_history",
 				sess.ID,

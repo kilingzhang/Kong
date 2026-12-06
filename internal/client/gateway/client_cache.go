@@ -345,6 +345,7 @@ func (g *Manager) applyCachedSessionHydrate(sessionID string, cached clientcache
 			hyd.Session.TurnStartedAt = nil
 			hyd.Session.BackgroundTaskCount = 0
 			hyd.Session.BackgroundWakeupPending = false
+			hyd.Session.BackgroundTaskItemID = ""
 			hyd.ActiveTurnID = ""
 		}
 	}

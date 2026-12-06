@@ -211,6 +211,7 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 		testStatus   string
 		triageTier   string
 		summary      string
+		digestMd     string
 		loopAlert    *agentproto.SessionLoopAlert
 	)
 	if ok && sess.Triage != nil {
@@ -219,7 +220,8 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 		deletedLines = sess.Triage.DeletedLines
 		testStatus = sess.Triage.TestStatus
 		triageTier = sess.Triage.Tier
-		summary = strings.TrimSpace(sess.Triage.Summary)
+		summary = strings.TrimSpace(agentproto.PlainDigestText(sess.Triage.Summary))
+		digestMd = sess.Triage.SummaryMarkdown
 		if sess.Triage.LoopAlert != nil {
 			la := *sess.Triage.LoopAlert
 			loopAlert = &la
@@ -235,6 +237,11 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 		if changedFiles == 0 {
 			changedFiles = countPreviewFileChangeItems(sv)
 		}
+	}
+	// A session whose transcript is not loaded previews from the persisted
+	// digest; once items are in memory they are the newer source.
+	if sv != nil && len(sv.Items) > 0 {
+		digestMd = ""
 	}
 
 	var topSum *agentproto.PendingRequestSummary
@@ -269,48 +276,56 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 	canRetry := ok && !sess.HasActiveWork() && !sess.IsProviderNativeSubagent()
 	canSettle := ok && !sess.HasActiveWork() && sess.SettledAt == nil
 	if loopAlert != nil {
+		loopTitle := tx.SidebarLoopObservedTitle()
+		if loopAlert.PausedTurn {
+			loopTitle = tx.SidebarLoopPausedTitle()
+		}
 		return sidebarui.SessionPreview{
 			StatusKind:   "loop",
-			StatusTitle:  tx.SidebarLoopPausedTitle(),
+			StatusTitle:  loopTitle,
 			Snippet:      kit.FirstNonEmptyString(loopAlert.Reason, summary),
 			ChangedFiles: changedFiles,
 			AddedLines:   addedLines,
 			DeletedLines: deletedLines,
 			TestStatus:   testStatus,
 			TriageTier:   agentproto.TriageTierDecision,
-			CanRetry:     canRetry,
+			CanRetry:     canRetry && loopAlert.PausedTurn,
 			CanSettle:    canSettle,
 			LoopAlert:    loopAlert,
 		}
 	}
 	if ok && (kit.SessionHasActiveTurnStall(sess) || (sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0)) {
 		title := tx.SidebarPreviewStalled()
+		snippet, snippetMarkdown := previewRunningSnippet(sv, summary, digestMd)
 		if sess.TurnStall != nil {
 			if formatted := FormatAgentTurnStallText(tx, time.Now(), sess.TurnStall); formatted != "" {
 				title = formatted
 			}
 		}
 		return sidebarui.SessionPreview{
-			StatusKind:   "stalled",
-			StatusTitle:  title,
-			Snippet:      kit.FirstNonEmptyString(previewRunningStepSnippet(sv), summary),
-			ChangedFiles: changedFiles,
-			AddedLines:   addedLines,
-			DeletedLines: deletedLines,
-			TestStatus:   testStatus,
-			TriageTier:   triageTier,
+			StatusKind:      "stalled",
+			StatusTitle:     title,
+			Snippet:         snippet,
+			SnippetMarkdown: snippetMarkdown,
+			ChangedFiles:    changedFiles,
+			AddedLines:      addedLines,
+			DeletedLines:    deletedLines,
+			TestStatus:      testStatus,
+			TriageTier:      triageTier,
 		}
 	}
 	if ok && sess.HasActiveWork() {
+		snippet, snippetMarkdown := previewRunningSnippet(sv, summary, digestMd)
 		return sidebarui.SessionPreview{
-			StatusKind:   "running",
-			StatusTitle:  tx.SidebarPreviewRunning(),
-			Snippet:      kit.FirstNonEmptyString(previewRunningStepSnippet(sv), summary),
-			ChangedFiles: changedFiles,
-			AddedLines:   addedLines,
-			DeletedLines: deletedLines,
-			TestStatus:   testStatus,
-			TriageTier:   triageTier,
+			StatusKind:      "running",
+			StatusTitle:     tx.SidebarPreviewRunning(),
+			Snippet:         snippet,
+			SnippetMarkdown: snippetMarkdown,
+			ChangedFiles:    changedFiles,
+			AddedLines:      addedLines,
+			DeletedLines:    deletedLines,
+			TestStatus:      testStatus,
+			TriageTier:      triageTier,
 		}
 	}
 	if (ok && sess.Status == "error") || (sv != nil && strings.TrimSpace(sv.TurnError) != "") {
@@ -331,37 +346,47 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 			CanSettle:    canSettle,
 		}
 	}
-	reply := kit.FirstNonEmptyString(previewLatestAssistantSnippet(sv), summary)
+	reply, replyMarkdown := previewLatestReply(sv)
+	replyMarkdown = kit.FirstNonEmptyString(replyMarkdown, digestMd)
+	reply = kit.FirstNonEmptyString(reply, summary)
 	if reply != "" || changedFiles > 0 || testStatus != "" || (ok && sess.HasUnread) {
-		kind := "idle"
-		title := tx.SidebarPreviewLatestReply()
-		if ok && sess.HasUnread {
-			switch triageTier {
-			case agentproto.TriageTierReview:
-				kind = "review"
-				title = tx.SidebarStatusReview()
-			case agentproto.TriageTierFYI:
-				kind = "fyi"
-				title = tx.SidebarStatusFyi()
-			default:
-				kind = "decision"
-				title = tx.SidebarStatusDecision()
-			}
-		}
+		kind, title := a.settledPreviewStatus(ok && sess.HasUnread, triageTier)
 		return sidebarui.SessionPreview{
-			StatusKind:   kind,
-			StatusTitle:  title,
-			Snippet:      reply,
-			ChangedFiles: changedFiles,
-			AddedLines:   addedLines,
-			DeletedLines: deletedLines,
-			TestStatus:   testStatus,
-			TriageTier:   triageTier,
-			CanRetry:     canRetry,
-			CanSettle:    canSettle,
+			StatusKind:      kind,
+			StatusTitle:     title,
+			Snippet:         reply,
+			SnippetMarkdown: replyMarkdown,
+			ChangedFiles:    changedFiles,
+			AddedLines:      addedLines,
+			DeletedLines:    deletedLines,
+			TestStatus:      testStatus,
+			TriageTier:      triageTier,
+			CanRetry:        canRetry,
+			CanSettle:       canSettle,
 		}
 	}
 	return sidebarui.SessionPreview{}
+}
+
+// settledPreviewStatus names the status a settled session's preview shows. An
+// unread session is labelled by the tier the server classified its last turn
+// with; a turn that has not been classified says nothing about a decision, so
+// the card makes no claim and matches its sidebar row.
+func (a *Controller) settledPreviewStatus(unread bool, triageTier string) (kind, title string) {
+	tx := a.Host.Msg()
+	if !unread {
+		return "idle", tx.SidebarPreviewLatestReply()
+	}
+	switch triageTier {
+	case agentproto.TriageTierReview:
+		return "review", tx.SidebarStatusReview()
+	case agentproto.TriageTierFYI:
+		return "fyi", tx.SidebarStatusFyi()
+	case agentproto.TriageTierDecision:
+		return "decision", tx.SidebarStatusDecision()
+	default:
+		return "idle", tx.SidebarUnreadResult()
+	}
 }
 
 func summarizePendingSummary(sum *agentproto.PendingRequestSummary) string {
@@ -696,25 +721,33 @@ func previewRunningStepSnippet(sv *SessionView) string {
 	return ""
 }
 
-func previewLatestAssistantSnippet(sv *SessionView) string {
+// previewLatestReply returns the latest assistant reply, or the latest
+// commentary when a turn has none yet, as a plain snippet for surfaces that
+// show text only and as Markdown source cut to agentproto.PreviewMarkdownBudget
+// for surfaces that render it as the transcript does.
+func previewLatestReply(sv *SessionView) (snippet, markdown string) {
 	if sv == nil || len(sv.Items) == 0 {
-		return ""
+		return "", ""
 	}
-	for i := len(sv.Items) - 1; i >= 0; i-- {
-		it := sv.Items[i]
-		if it != nil && it.Kind == "assistant" {
-			if snippet := collapsePreviewText(it.Text, 140); snippet != "" {
-				return snippet
+	for _, kind := range []string{"assistant", "commentary"} {
+		for i := len(sv.Items) - 1; i >= 0; i-- {
+			it := sv.Items[i]
+			if it == nil || it.Kind != kind {
+				continue
+			}
+			if snippet = collapsePreviewText(it.Text, 140); snippet != "" {
+				return snippet, agentproto.PreviewMarkdownSource(it.Text)
 			}
 		}
 	}
-	for i := len(sv.Items) - 1; i >= 0; i-- {
-		it := sv.Items[i]
-		if it != nil && it.Kind == "commentary" {
-			if snippet := collapsePreviewText(it.Text, 140); snippet != "" {
-				return snippet
-			}
-		}
+	return "", ""
+}
+
+// previewRunningSnippet describes what a running session is doing as the
+// transcript shows it, and otherwise falls back to the persisted digest.
+func previewRunningSnippet(sv *SessionView, summary, summaryMarkdown string) (string, string) {
+	if step := previewRunningStepSnippet(sv); step != "" {
+		return step, ""
 	}
-	return ""
+	return summary, summaryMarkdown
 }

@@ -418,6 +418,64 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongproto.DiscoveredHo
 	}
 }
 
+func (hs *hostStore) applyTailscaleBootstrap(hostID, token string, card kongproto.NodeCard) (bool, kongproto.HostsListOutput) {
+	hid := strings.TrimSpace(hostID)
+	tok := strings.TrimSpace(token)
+	norm := card.Normalized()
+	if hid == "" || tok == "" {
+		return false, kongproto.HostsListOutput{}
+	}
+	if norm.HostID == "" {
+		norm.HostID = hid
+	}
+	hs.mu.Lock()
+	defer hs.mu.Unlock()
+	records, err := hs.loadRecordsLocked()
+	if err != nil {
+		return false, kongproto.HostsListOutput{}
+	}
+	idx := -1
+	for i, r := range records {
+		if strings.EqualFold(strings.TrimSpace(r.HostID), hid) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false, kongproto.HostsListOutput{}
+	}
+	rec := records[idx]
+	if !strings.EqualFold(strings.TrimSpace(rec.Source), "tailscale") {
+		return false, kongproto.HostsListOutput{}
+	}
+	rec.Token = tok
+	rec.AuthFailed = false
+	rec.AuthError = ""
+	rec.Card = &norm
+	if norm.TLSFP != "" {
+		rec.TLSFingerprint = norm.TLSFP
+	}
+	if norm.Channels.P2P.RelayURL != "" {
+		rec.IrohRelayURL = norm.Channels.P2P.RelayURL
+	}
+	rec.IrohDirectAddrs = norm.Channels.P2P.DirectAddrs
+	if eps := norm.AllEndpoints(); len(eps) > 0 {
+		rec.Endpoints = eps
+	}
+	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	records[idx] = rec
+	if err := hs.saveRecordsLocked(records); err != nil {
+		return false, kongproto.HostsListOutput{}
+	}
+	publicHash := computeHostsHash(redactHostsForCaller(records, false))
+	changed := publicHash != hs.lastHash
+	hs.lastHash = publicHash
+	return changed, kongproto.HostsListOutput{
+		Hosts: redactHostsForCaller(records, false),
+		Hash:  publicHash,
+	}
+}
+
 func (hs *hostStore) clearTailscalePeers() (bool, kongproto.HostsListOutput) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()

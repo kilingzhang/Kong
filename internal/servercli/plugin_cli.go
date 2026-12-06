@@ -89,7 +89,7 @@ func dispatchPluginSubcommands(target cliTarget, args []string) int {
 			AutoGrant:      *yes,
 			SkipPrewarm:    *skipPrewarm,
 		}
-		if arg := strings.TrimSpace(fs.Arg(0)); arg == "artideck" || arg == "ryugi" {
+		if strings.TrimSpace(fs.Arg(0)) == "artideck" {
 			in.ID = "artideck"
 		}
 		raw, _ := json.Marshal(in)
@@ -370,7 +370,7 @@ func runPluginNotifyArtifactCLI(target cliTarget, args []string) int {
 	pluginID := fs.String("plugin", "artideck", "plugin ID")
 	cwd := fs.String("cwd", "", "project cwd")
 	rawArgs := fs.String("args", "", "cli args")
-	prepare := fs.Bool("prepare", false, "emit hook subscription JSON for ryugi.cjs launch-prepare")
+	prepare := fs.Bool("prepare", false, "emit hook subscription JSON for the Artideck launcher launch-prepare")
 	hookJSON := fs.String("hook-json", "", "hook subscription JSON passed to subscribe")
 	if err := fs.Parse(args); err != nil {
 		return 0
@@ -566,7 +566,7 @@ func artideckStartedBrowserURL(argv []string) string {
 	if err != nil || json.Unmarshal(raw, &info) != nil {
 		return ""
 	}
-	artifactRoot, err := os.OpenRoot(filepath.Join(project, pathfmt.ArtideckWorkspaceDotDir(project), "artifacts"))
+	artifactRoot, err := os.OpenRoot(filepath.Join(project, pathfmt.ArtideckWorkspaceDotDir, "artifacts"))
 	if err != nil {
 		return ""
 	}
@@ -599,7 +599,7 @@ func artideckStartWorkspace(dir string) string {
 	var nearest string
 	for current := dir; filepath.Dir(current) != current; current = filepath.Dir(current) {
 		if nearest == "" {
-			if info, err := os.Stat(filepath.Join(current, pathfmt.ArtideckWorkspaceDotDir(current), "artifacts")); err == nil && info.IsDir() {
+			if info, err := os.Stat(filepath.Join(current, pathfmt.ArtideckWorkspaceDotDir, "artifacts")); err == nil && info.IsDir() {
 				nearest = current
 			}
 		}

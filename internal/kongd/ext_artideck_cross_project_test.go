@@ -43,7 +43,7 @@ func TestArtideckViewTicketOpensOriginalAcrossProjects(t *testing.T) {
 	}
 	record := kongrpc.ExtensionRecord{
 		ID: "artideck", Enabled: true, State: kongrpc.ExtStateActive,
-		GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP, kongrpc.ExtPermFSProjectDotDirPfx + ".ryugi", kongrpc.ExtPermSessionReviewWake},
+		GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP, kongrpc.ExtPermFSProjectDotDirPfx + ".artideck", kongrpc.ExtPermSessionReviewWake},
 	}
 	srv.extMgr.mu.Lock()
 	srv.extMgr.index.Items[record.ID] = record
@@ -74,8 +74,8 @@ func TestArtideckViewTicketOpensOriginalAcrossProjects(t *testing.T) {
 	write(source.RootPath, diskDir+"/doc.xml", doc)
 	write(source.RootPath, diskDir+"/asset.txt", asset)
 	otherRoot := t.TempDir()
-	// A project that Artideck has yet to open still stores its files here.
-	write(otherRoot, ".ryugi/artifacts/document/shared-plan/.artifact-id", opaqueID+"\n")
+	// A project that Artideck has yet to open only stores the opaque-ID mapping here.
+	write(otherRoot, ".artideck/artifacts/document/shared-plan/.artifact-id", opaqueID+"\n")
 
 	var subscriptions atomic.Int32
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +106,7 @@ func TestArtideckViewTicketOpensOriginalAcrossProjects(t *testing.T) {
 	t.Cleanup(hub.Close)
 	const serverInfo = ".artideck/artifacts/.state/server-info"
 	info := fmt.Sprintf(`{"url":%q}`, hub.URL+"/?key=fixture-key")
-	write(viewer.RootPath, ".ryugi/artifacts/.state/server-info", info) // The viewer's Hub has no copy of the document.
+	write(viewer.RootPath, ".artideck/artifacts/.state/server-info", info) // The viewer's Hub has no copy of the document.
 	write(srv.extMgr.currentBundleDir("artideck"), "skills/artifacts/app/cli.cjs", "// pinned test runtime")
 	write(srv.extMgr.currentBundleDir("artideck"), "skills/artifacts/app/ryugi.cjs", fmt.Sprintf(`
 const fs = require('node:fs');

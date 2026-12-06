@@ -56,7 +56,7 @@ func (s *Service) resolveExtensionDeliveryTarget(
 		return extDeliveryTarget{}, &agentproto.DeliverExtensionEventOutput{SessionID: sid, SessionClosed: true, Unsubscribe: true}, nil
 	}
 
-	pluginID := agentproto.CanonicalArtideckPluginID(in.PluginID)
+	pluginID := strings.TrimSpace(in.PluginID)
 	if pluginID == "" {
 		pluginID = agentproto.ArtideckPluginID
 	}
@@ -771,7 +771,7 @@ func (s *Service) NotifyExtensionArtifact(_ context.Context, in agentproto.Notif
 	if projRoot == "" {
 		projRoot = firstNonEmptyString(sess.WorktreePath, proj.RootPath)
 	}
-	in.PluginID = agentproto.CanonicalArtideckPluginID(in.PluginID)
+	in.PluginID = strings.TrimSpace(in.PluginID)
 	if root := extensionWorkspace(sess, proj, projRoot); root != "" {
 		projRoot = root
 	} else if agentproto.IsArtideckPluginID(in.PluginID) {
@@ -784,8 +784,8 @@ func (s *Service) NotifyExtensionArtifact(_ context.Context, in agentproto.Notif
 	if card.PluginID == "" {
 		card.PluginID = in.PluginID
 	}
-	card.PluginID = agentproto.CanonicalArtideckPluginID(card.PluginID)
-	if agentproto.IsArtideckPluginID(card.PluginID) && (strings.TrimSpace(card.PluginName) == "" || strings.EqualFold(strings.TrimSpace(card.PluginName), "ryugi")) {
+	card.PluginID = strings.TrimSpace(card.PluginID)
+	if agentproto.IsArtideckPluginID(card.PluginID) && strings.TrimSpace(card.PluginName) == "" {
 		card.PluginName = "Artideck"
 	}
 	if card.Kind == "" || card.Slug == "" {

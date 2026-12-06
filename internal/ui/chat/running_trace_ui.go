@@ -580,6 +580,9 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 	ephGs := sv.TimelineGroupState(ephemeralKey)
 	workStats := inspectAgentWorkGroup(allWorkItems)
 	canExpand := workStats.toolCount > 0 || workStats.thoughtSpans > 1 || workStats.compactionCount > 0
+	if agentRevealPendingTargets(pv, allWorkItems) {
+		ephGs.Override = 1
+	}
 	ephExpanded := canExpand && AgentResolveGroupExpanded(ephGs, false)
 
 	ephLabel := tx.AgentWorkingLive()
@@ -712,9 +715,10 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 		}
 		if !ephExpanded && ephProg <= 0.005 {
 			if bg := agentBackgroundRunningItems(allWorkItems); len(bg) > 0 {
-				for _, it := range bg {
-					a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, showStepTimer: true})
-				}
+				a.renderAgentBackgroundRunningSection(c, AgentTimelineTraceCtx{
+					T: t, P: p, Tones: tones, Tx: tx, Pv: pv,
+					BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, TraceKey: traceKey,
+				}, mdOpts, bg, ephemeralKey+":bg")
 			}
 		}
 		if showPostWorkWorking {

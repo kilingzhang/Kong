@@ -37,7 +37,7 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 		if ev.Delta != "" {
 			s.sched.schedMu.Lock()
 			if tr := s.sched.turnTrackBySess[sessionID]; tr != nil {
-				tr.assistantText.WriteString(ev.Delta)
+				tr.appendAssistantDelta(ev.ItemID, ev.Delta)
 			}
 			s.sched.schedMu.Unlock()
 		}
@@ -274,7 +274,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	if errMsg == "" && tr != nil {
 		errMsg = strings.TrimSpace(tr.lastError)
 	}
-	if hasLoopAlert && !stallTimedOut {
+	if hasLoopAlert && loopAlert.PausedTurn && !stallTimedOut {
 		nextStatus = "idle"
 		if errMsg == "" {
 			errMsg = loopAlert.Reason
@@ -293,6 +293,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 		(status == "completed" || (status == "interrupted" && s.hasQueuedPriorityTurn(sessionID)))
 
 	outcome := s.buildTurnOutcome(sessionID, ev.TurnID, status, errMsg, durMs, tr, sess)
+	outcome.AssistantItemText = agentproto.FinalAssistantReply(ev.TurnItems)
 	if outcome.AssistantText == "" {
 		for _, item := range ev.TurnItems {
 			if item.Kind == "assistant" && item.Text != "" {
@@ -318,6 +319,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	// Persist the completed turn before marking the session idle so callers
 	// observing Status=="idle" immediately see the turn in HydrateSession.
 	s.persistProviderTurnSnapshot(sessionID, sess, ev, tr)
+	outcome.TurnItems = s.completedTurnItems(sessionID, ev.TurnID, ev.TurnItems)
 	if hasBgWork && !willDrainQueue && status != "interrupted" && !sess.IsHiddenChild() {
 		s.setDeferredBackgroundUnread(sessionID, ev.TurnID)
 	} else {
@@ -330,7 +332,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 		terminalStatus: nextStatus,
 		errMsg:         errMsg,
 		errActionURL:   strings.TrimSpace(ev.VerificationURL),
-		suppressUnread: (!hasLoopAlert && status == "interrupted") || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
+		suppressUnread: (!(hasLoopAlert && loopAlert.PausedTurn) && status == "interrupted") || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
 		markSideChat:   status == "completed",
 	}, willDrainQueue, schedHandlesPostTurn)
 	if hasBgWork && !holdRunning && !s.hasBackgroundWorkForSession(sessionID, time.Now()) {

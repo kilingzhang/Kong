@@ -453,7 +453,7 @@ func (s *Controller) estimateFamilyHeightWithDensity(c *ui.Context, m kit.UIMetr
 }
 
 func (s *Controller) sectionFamiliesHeight(c *ui.Context, m kit.UIMetrics, compact bool, families []SessionFamily, rowGap float32, activeSessionID string) float32 {
-	density := rowDensityFull
+	density := s.activeRowDensity()
 	if compact {
 		density = rowDensityCompactSettled
 	}
@@ -488,20 +488,9 @@ type agentSidebarFamilyRowsArgs struct {
 	rowsTopY        float32
 	rowGap          float32
 	compact         bool
-	compactPinned   bool
 	hideProjectMeta bool
 	trackRecentPos  bool
 	drag            *sidebarDragFrame
-}
-
-func (args agentSidebarFamilyRowsArgs) effectiveDensity() sidebarRowDensity {
-	if args.compact {
-		return rowDensityCompactSettled
-	}
-	if args.compactPinned {
-		return rowDensityCompactPinned
-	}
-	return rowDensityFull
 }
 
 func (s *Controller) renderFamilySlot(c *ui.Context, args agentSidebarFamilyRowsArgs, fam SessionFamily, recentPos int) {
@@ -518,7 +507,6 @@ func (s *Controller) renderFamilySlot(c *ui.Context, args agentSidebarFamilyRows
 			previews:        args.previews,
 			rowRole:         rowStandalone,
 			drag:            args.drag,
-			compactPinned:   args.compactPinned,
 			hideProjectMeta: args.hideProjectMeta,
 		})
 		return
@@ -532,7 +520,6 @@ func (s *Controller) renderFamilySlot(c *ui.Context, args agentSidebarFamilyRows
 		activeSessionID: args.activeSessionID,
 		keyPrefix:       args.keyPrefix,
 		compact:         args.compact,
-		compactPinned:   args.compactPinned,
 		hideProjectMeta: args.hideProjectMeta,
 		recentPosition:  recentPos,
 		previews:        args.previews,
@@ -578,13 +565,17 @@ func (s *Controller) renderAgentSidebarFamilyRows(c *ui.Context, args agentSideb
 	}
 	tops := s.shelves.virtTopsBuf[:n]
 	heights := s.shelves.virtHeightsBuf[:n]
+	density := s.activeRowDensity()
+	if args.compact {
+		density = rowDensityCompactSettled
+	}
 	var cur float32
 	for i := range args.families {
 		if i > 0 {
 			cur += args.rowGap
 		}
 		tops[i] = cur
-		heights[i] = s.estimateFamilyHeightWithDensity(c, args.m, args.effectiveDensity(), args.families[i], args.activeSessionID)
+		heights[i] = s.estimateFamilyHeightWithDensity(c, args.m, density, args.families[i], args.activeSessionID)
 		cur += heights[i]
 	}
 	totalH := cur

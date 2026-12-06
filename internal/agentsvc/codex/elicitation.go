@@ -132,7 +132,7 @@ func (d *Driver) handleMcpElicitationHost(ctx context.Context, params protocol.M
 		ServerName:        params.ServerName,
 		ElicitationMode:   string(params.Mode),
 		ElicitationURL:    derefStr(params.URL),
-		ElicitationFields: agentsvc.ParseMCPElicitationFields(string(params.Mode), stdProps, stdReq, params.OpenAIRequestedSchema),
+		ElicitationFields: agentsvc.ParseMCPElicitationFields(string(params.Mode), stdProps, stdReq, nil),
 	}
 	agentsvc.ApplySubagentAttribution(&req, subagent)
 

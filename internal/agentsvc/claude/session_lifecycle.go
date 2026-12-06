@@ -40,6 +40,7 @@ type Session struct {
 	procState             claudeProcLifecycle
 	nativeThreadID        string
 	resumeAtTurnID        string
+	forkFallbackPrefix    string
 	model                 string
 	effort                string
 	serviceTier           string
@@ -355,10 +356,24 @@ func (s *Session) startProcess(ctx context.Context, resumeID, resumeAt string, f
 		}
 		proc, reqPerm, err = s.bootProcessAttempt(ctx, startCfg, rt, freshSID, resumeID, resumeAt, forkSession)
 	}
+	fallbackSID := ""
+	if err != nil && strings.TrimSpace(resumeID) != "" && protocol.DetectConversationMissing(err.Error()) {
+		// Claude cannot find the transcript behind resumeID: a forked session ID it never
+		// persisted, or a transcript removed by cleanup. Continue as a fresh conversation that
+		// carries the local history as an inline summary instead of failing the turn.
+		fallbackSID = protocol.GenerateUUIDv4()
+		proc, reqPerm, err = s.bootProcessAttempt(ctx, startCfg, rt, fallbackSID, "", "", false)
+		if err != nil {
+			fallbackSID = ""
+		}
+	}
 	if err != nil {
 		return err
 	}
-	s.captureInitMetadata(proc, forkSession)
+	s.captureInitMetadata(proc, forkSession || fallbackSID != "")
+	if fallbackSID != "" {
+		s.adoptFallbackConversation()
+	}
 	s.recordStartedProcess(claudeProcessStartInfo{
 		proc:          proc,
 		freshSID:      freshSID,
@@ -374,6 +389,40 @@ func (s *Session) startProcess(ctx context.Context, resumeID, resumeAt string, f
 	})
 	go s.checkExternalMCPAuthAsync(proc)
 	return nil
+}
+
+// adoptFallbackConversation records that the session's native conversation could not be restored
+// and it continues as the fresh process just booted. Nothing was inherited natively, so a pending
+// deferred fork and its rewind anchor are dropped, and the local history is carried into the next
+// user message as an inline summary.
+func (s *Session) adoptFallbackConversation() {
+	prefix := s.driver.buildClaudeFallbackPrefix(s.sessionID)
+	s.mu.Lock()
+	s.resumeAtTurnID = ""
+	s.forkFallbackPrefix = prefix
+	nativeThreadID := s.nativeThreadID
+	s.mu.Unlock()
+	s.driver.completeClaudeFallback(s.sessionID, nativeThreadID)
+	text := "Claude Code could not find this conversation's transcript, so this session continues in a new conversation."
+	if prefix != "" {
+		text = "Claude Code could not find this conversation's transcript, so this session continues in a new conversation that carries a summary of the earlier history."
+	}
+	s.emitEvent(agentproto.SessionEvent{
+		Type:      "warning",
+		SessionID: s.sessionID,
+		ThreadID:  nativeThreadID,
+		Text:      text,
+	})
+}
+
+// takeForkFallbackPrefix returns and clears the inline history summary that the next user message
+// must carry because the native conversation could not be restored.
+func (s *Session) takeForkFallbackPrefix() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prefix := s.forkFallbackPrefix
+	s.forkFallbackPrefix = ""
+	return prefix
 }
 
 type claudeProcessStartInfo struct {

@@ -659,6 +659,13 @@ func (g *Gateway) CallTool(ctx context.Context, callerSessionID, toolName string
 	return g.executeToolCall(ctx, callerSessionID, nil, toolName, args)
 }
 
+// CheckSessionCapabilityAccess applies the session-domain read/write policy to
+// a caller that reaches a tool handler outside CallTool, such as a
+// session-bound InvokeCapability call from the stdio MCP bridge.
+func CheckSessionCapabilityAccess(toolName string, risk agentproto.CapabilityRisk, sess *agentproto.Session, args json.RawMessage) error {
+	return checkSessionCapabilityAccess(toolName, risk, sess, args)
+}
+
 func (g *Gateway) executeToolCall(
 	ctx context.Context,
 	callerSessionID string,

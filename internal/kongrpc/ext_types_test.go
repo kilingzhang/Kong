@@ -32,7 +32,7 @@ func TestExtensionManifestValidation(t *testing.T) {
 		},
 		Hooks: &ExtensionHooksSpec{
 			ProjectGitignore: &ExtensionGitignoreSpec{
-				Dir:   ".ryugi",
+				Dir:   ".artideck",
 				Rules: []string{"*"},
 			},
 		},
@@ -43,7 +43,7 @@ func TestExtensionManifestValidation(t *testing.T) {
 			ExtPermHookBeforeTurnStart,
 			ExtPermSessionReviewWake,
 			ExtPermServiceLocalHTTP,
-			ExtPermFSProjectDotDirPfx + ".ryugi",
+			ExtPermFSProjectDotDirPfx + ".artideck",
 			ExtPermNetworkNPMRegistry,
 		},
 	}

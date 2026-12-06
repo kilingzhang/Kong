@@ -706,7 +706,7 @@ func claudeSettledBgTaskStopIDs(sv *SessionView) []string {
 			}
 		}
 	}
-	const bgIDMarker = "background with ID:"
+	const bgIDMarker = agentchat.BackgroundCommandIDMarker
 	commandMayBeBgRunning := func(it *AgentRenderItem) bool {
 		if it == nil || it.Kind != "command" {
 			return false

@@ -39,7 +39,6 @@ type hookRegistryState struct {
 	hookMu                sync.RWMutex
 	dynamicTools          map[string]DynamicToolHandler
 	authRefreshHandler    AuthTokensRefreshHandler
-	attestationHandler    AttestationHandler
 	switcher              *ProviderSwitchService
 	drivers               map[string]ProviderDriver
 	hookChain             HookChain
@@ -243,9 +242,11 @@ type codexBinaryState struct {
 }
 
 type codexRateLimitsState struct {
-	mu     sync.Mutex
-	probed bool
-	data   CodexRateLimitsData
+	mu           sync.Mutex
+	probed       bool
+	data         CodexRateLimitsData
+	authFailedAt time.Time
+	authError    string
 }
 
 func (s *Service) clearAllSharedMCPAttachments() {

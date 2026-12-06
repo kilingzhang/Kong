@@ -36,6 +36,7 @@ func (hc *HostConnector[T]) UpdateInput(in HostDialInput, resetAuth bool) {
 
 	var shouldWake bool
 	var notifyOfflineChange bool
+	var triggerLANProbe bool
 	var offlineStatuses []ChannelStatus
 	var offlineLastErr string
 
@@ -55,6 +56,14 @@ func (hc *HostConnector[T]) UpdateInput(in HostDialInput, resetAuth bool) {
 		hc.authResetGen++
 	}
 	credsOrEndpointsChanged := hostDialInputChanged(prevInput, norm)
+	lanEndpointsAdded := norm.Card.Channels.LAN.Enabled && len(norm.Card.Channels.LAN.Endpoints) > 0 &&
+		(!prevInput.Card.Channels.LAN.Enabled || !slices.Equal(prevInput.Card.Channels.LAN.Endpoints, norm.Card.Channels.LAN.Endpoints))
+	if hc.state == HostStateConnected && hc.activeChannel != ChannelLAN && hc.activeChannel != ChannelSSH && lanEndpointsAdded {
+		hc.lanCooldownSig = ""
+		hc.connectedSnap.HasLAN = false
+		enableLANStatus(&hc.statuses)
+		triggerLANProbe = true
+	}
 
 	switch {
 	case kongproto.IsDormantPresenceState(nextState):
@@ -149,9 +158,32 @@ func (hc *HostConnector[T]) UpdateInput(in HostDialInput, resetAuth bool) {
 	if notifyOfflineChange && hc.cfg.OnStateChanged != nil {
 		hc.cfg.OnStateChanged(HostStateOffline, offlineStatuses, offlineLastErr)
 	}
+	if triggerLANProbe {
+		hc.NotifyNetworkChanged()
+	}
 	if shouldWake {
 		hc.signalWake()
 	}
+}
+
+func enableLANStatus(statuses *[]ChannelStatus) {
+	if statuses == nil {
+		return
+	}
+	for i := range *statuses {
+		if (*statuses)[i].Channel == ChannelLAN {
+			(*statuses)[i].Enabled = true
+			(*statuses)[i].Eligible = true
+			(*statuses)[i].SkippedReason = ""
+			(*statuses)[i].LastError = ""
+			return
+		}
+	}
+	*statuses = append(*statuses, ChannelStatus{
+		Channel:  ChannelLAN,
+		Enabled:  true,
+		Eligible: true,
+	})
 }
 
 // NotifyRemotePresence applies a live presence signal (such as server_stopping,

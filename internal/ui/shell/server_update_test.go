@@ -2,6 +2,30 @@ package shell
 
 import "testing"
 
+func TestNoteServerUpdateStatusUsesHostServerDomain(t *testing.T) {
+	host := newFakeHost()
+	host.serverDomain = "app-server-domain"
+	ctl := New(host)
+
+	ctl.NoteServerUpdateStatus("older-server-domain")
+	if !ctl.ServerUpdate.UpdatePending {
+		t.Fatal("a server built from older inputs must stay pending until it restarts")
+	}
+
+	ctl.NoteServerUpdateStatus("app-server-domain")
+	if ctl.ServerUpdate.UpdatePending {
+		t.Fatal("a server reporting the app's own domain must not be restarted")
+	}
+}
+
+func TestNoteServerUpdateStatusIgnoresMissingServerDomain(t *testing.T) {
+	ctl := New(newFakeHost())
+	ctl.NoteServerUpdateStatus("some-server-domain")
+	if ctl.ServerUpdate.UpdatePending {
+		t.Fatal("an app that cannot identify its server build must not restart anything")
+	}
+}
+
 func TestRelaunchForInstallUsesExitThenOpenOrFallback(t *testing.T) {
 	prevRelaunch := relaunchInstalledBundleFn
 	prevQuit := relaunchQuitFn

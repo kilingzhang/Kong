@@ -84,24 +84,15 @@ func (d *artideckExtensionDriver) AgentEnv(rec kongrpc.ExtensionRecord) map[stri
 
 func (d *artideckExtensionDriver) OnReconcile(curDir string, rec *kongrpc.ExtensionRecord, mf *kongrpc.ExtensionManifest) bool {
 	mutated := upgradeLegacyArtideckArtifactsProfile(curDir, mf)
-	if artideckBundleRuntimeVersion(curDir) == "" && rec.CurrentVersion != "" {
-		_ = d.mgr.pinLegacyArtideck(*rec)
-	}
 	wrapperPath := filepath.Join(curDir, "kong", "artideck-wrapper.sh")
-	legacyWrapperPath := filepath.Join(curDir, "kong", "ryugi-wrapper.sh")
 	want := RenderArtideckWrapperScript()
 	if existing, err := os.ReadFile(wrapperPath); err == nil {
-		if strings.HasPrefix(string(existing), "#!/bin/sh\n# Kong Official Integration Wrapper for Artideck") ||
-			strings.HasPrefix(string(existing), "#!/bin/sh\n# Kong Official Integration Wrapper for Ryugi") {
+		if strings.HasPrefix(string(existing), "#!/bin/sh\n# Kong Official Integration Wrapper for Artideck") {
 			if string(existing) != want {
 				_ = atomicWriteFile(wrapperPath, []byte(want), 0755)
 			}
 		}
-	} else if legacy, err := os.ReadFile(legacyWrapperPath); err == nil &&
-		strings.HasPrefix(string(legacy), "#!/bin/sh\n# Kong Official Integration Wrapper for Ryugi") {
-		_ = atomicWriteFile(wrapperPath, []byte(want), 0755)
 	}
-	_ = os.Remove(legacyWrapperPath)
 	rec.RuntimeVersion = artideckBundleRuntimeVersion(curDir)
 	d.mgr.reapLegacyArtideckWatchWorkers()
 	return mutated
@@ -112,7 +103,7 @@ func (d *artideckExtensionDriver) OnBeforeTurn(_ context.Context, rec kongrpc.Ex
 		return
 	}
 	ownedRefs := d.mgr.sessionArtifactRefs(in.SessionID, "artideck")
-	dotDir := filepath.Join(projRoot, pathfmt.ArtideckWorkspaceDotDir(projRoot))
+	dotDir := filepath.Join(projRoot, pathfmt.ArtideckWorkspaceDotDir)
 	serverInfo := filepath.Join(dotDir, "artifacts", ".state", "server-info")
 	// Start the Hub for published documents so cloud comments reach the session.
 	if slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermServiceLocalHTTP) &&
@@ -257,7 +248,7 @@ func hasArtideckSelectionOrOwnedReminders(projRoot, bundleDir string, ownedRefs 
 	}
 	// Synthetic test bundles without upstream Artideck modules may use custom hook scripts.
 	if bundleDir != "" && !fileExists(filepath.Join(bundleDir, "skills", "artifacts", "app", "comment-threads.cjs")) &&
-		!fileExists(filepath.Join(bundleDir, artideckNativeHookPath)) {
+		!fileExists(filepath.Join(bundleDir, filepath.FromSlash(artideckNativeHookPath))) {
 		return true
 	}
 	stateRoot := filepath.Dir(artideckProjectServerInfoPath(projRoot))
@@ -538,7 +529,7 @@ func (m *ExtensionManager) readArtideckServerInfo(projectRoot string) (hubURL *u
 }
 
 func artideckProjectServerInfoPath(projectRoot string) string {
-	return filepath.Join(projectRoot, pathfmt.ArtideckWorkspaceDotDir(projectRoot), "artifacts", ".state", "server-info")
+	return filepath.Join(projectRoot, pathfmt.ArtideckWorkspaceDotDir, "artifacts", ".state", "server-info")
 }
 
 func readArtideckServerInfoVerified(projectRoot string) (hubURL *url.URL, boardURL *url.URL, key string, err error) {
@@ -669,7 +660,7 @@ func artideckArtifactExists(projectRoot, ref string) bool {
 	if projectRoot == "" || strings.Count(ref, "/") != 1 || !fs.ValidPath(ref) || !filepath.IsLocal(filepath.FromSlash(ref)) {
 		return false
 	}
-	info, err := os.Stat(filepath.Join(projectRoot, pathfmt.ArtideckWorkspaceDotDir(projectRoot), "artifacts", filepath.FromSlash(ref)))
+	info, err := os.Stat(filepath.Join(projectRoot, pathfmt.ArtideckWorkspaceDotDir, "artifacts", filepath.FromSlash(ref)))
 	return err == nil && info.IsDir() || agentsvc.ResolveArtideckReviewRef(projectRoot, ref) != ""
 }
 
@@ -681,7 +672,7 @@ func (m *ExtensionManager) prepareArtideckPreview(ctx context.Context, scope art
 	m.mu.RUnlock()
 	if !rec.EffectiveEnabledForProject(scope.projectID) ||
 		!slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermServiceLocalHTTP) ||
-		!slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermFSProjectDotDirPfx+".ryugi") {
+		!slices.Contains(rec.GrantedPermissions, artideckProjectDotDirPermission) {
 		if scope.owner.ID == "" {
 			return kongproto.NewAPIError(kongproto.ErrCodeRefused, http.StatusForbidden, `extension "artideck" is not active`)
 		}

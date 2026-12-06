@@ -125,12 +125,21 @@ func (ctl *Controller) postUpdatePillForPhase() {
 			Persist: true,
 		})
 	case UpdatePhaseUpToDate:
+		body := tx.UpdatesPillUpToDateBody(ctl.AppVersion())
+		var action func()
+		var actionLabel string
+		if ctl.prereleaseOnStableChannel() {
+			body = tx.UpdatesPillUpToDateStableBody(ctl.AppVersion())
+			actionLabel = tx.UpdatesSwitchToBeta()
+			action = ctl.switchToUpdateChannelBeta
+		}
 		ctl.HandleActivity(ActivityEvent{
-			ID:      UpdatePillID,
-			Title:   tx.UpdatesPillUpToDate(),
-			Body:    tx.UpdatesPillUpToDateBody(ctl.AppVersion()),
-			Status:  "success",
-			Persist: false,
+			ID:          UpdatePillID,
+			Title:       tx.UpdatesPillUpToDate(),
+			Body:        body,
+			Status:      "success",
+			ActionLabel: actionLabel,
+			OnAction:    action,
 		})
 	case UpdatePhaseAvailable:
 		ctl.HandleActivity(ActivityEvent{
@@ -239,6 +248,9 @@ func (ctl *Controller) UpdateStatusDetail(tx locales.Messages) string {
 	case UpdatePhaseError:
 		return ctl.updateErrorDetail(tx)
 	case UpdatePhaseUpToDate:
+		if ctl.prereleaseOnStableChannel() {
+			return tx.UpdatesStatusUpToDateStable()
+		}
 		if ts := ctl.formattedLastChecked(); ts != "" {
 			return tx.UpdatesStatusLastChecked(ts)
 		}
@@ -283,6 +295,63 @@ func updateChannelOptions(tx locales.Messages) []kit.SelectOption {
 		{Value: "stable", Label: tx.UpdatesChannelStable()},
 		{Value: "beta", Label: tx.UpdatesChannelBeta()},
 	}
+}
+
+// isPrereleaseVersion reports whether a version carries a pre-release suffix,
+// such as "0.2.52-beta.1". A stable release has none.
+func isPrereleaseVersion(version string) bool {
+	core, suffix, found := strings.Cut(strings.TrimSpace(version), "-")
+	return found && core != "" && suffix != ""
+}
+
+// prereleaseOnStableChannel reports whether this pre-release build follows the
+// stable feed. That feed only serves stable releases, so it answers "up to
+// date" while newer pre-release builds exist.
+func (ctl *Controller) prereleaseOnStableChannel() bool {
+	return isPrereleaseVersion(ctl.AppVersion()) && strings.TrimSpace(ctl.host.Prefs().Updates.Channel) != "beta"
+}
+
+// switchToUpdateChannelBeta moves a pre-release build onto the Beta feed and
+// checks again, so a device that was told it is up to date finds the newer
+// pre-release it was built from.
+func (ctl *Controller) switchToUpdateChannelBeta() {
+	u := &ctl.host.Prefs().Updates
+	if strings.TrimSpace(u.Channel) == "beta" {
+		return
+	}
+	u.Channel = "beta"
+	ctl.updateChannelChanged()
+}
+
+// renderPrereleaseChannelNotice explains why a pre-release build sees no
+// updates on the stable feed and offers the switch to Beta in one step.
+func (ctl *Controller) renderPrereleaseChannelNotice(c *ui.Context, p kit.Palette, tx locales.Messages) {
+	stacked := kit.NoticeCompactStack(c, 0)
+	var banner ui.Element
+	if stacked {
+		banner = ui.Column(c.Key("updates-prerelease-channel-notice")).FillWidth().Padding(8, 12).Margin(4, 0, 10, 0).Gap(8)
+	} else {
+		banner = ui.Row(c.Key("updates-prerelease-channel-notice")).FillWidth().MinHeight(kit.NoticeRowHeight(c)).Padding(6, 10, 6, 12).Margin(4, 0, 10, 0).Gap(10).AlignItems(ui.Center)
+	}
+	style := kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{
+		Palette: p, BaseBg: p.SurfaceRaised, Tone: kit.NoticeToneWarning, Radius: 11, Flat: true,
+	})
+	switchBeta := func() {
+		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+			Palette: p, Key: "updates-switch-to-beta", Label: tx.UpdatesSwitchToBeta(),
+			Variant: kit.NoticeActionWarningTint, DisableMotion: ctl.host.MotionDisabled(c),
+			OnClick: ctl.switchToUpdateChannelBeta,
+		})
+	}
+	banner.Children(func() {
+		if !stacked {
+			ui.Text(c, tx.UpdatesPrereleaseOnStable()).FontSize(11.5).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0)
+			switchBeta()
+			return
+		}
+		ui.Text(c, tx.UpdatesPrereleaseOnStable()).FontSize(11.5).FontWeight(500).TextColor(style.Text).FillWidth().MinWidth(0)
+		ui.Row(c).FillWidth().MinWidth(0).Justify(ui.End).Children(switchBeta)
+	})
 }
 
 func (ctl *Controller) UpdatesSubpageSettings(c *ui.Context, p kit.Palette, card ui.Color) {
@@ -421,6 +490,11 @@ func (ctl *Controller) RenderUpdatesSettingsCard(c *ui.Context, p kit.Palette, c
 			kit.SettingsSelect(c.Key("updates-channel"), &u.Channel, updateChannelOptions(tx)).
 				MinWidth(160).Label(tx.UpdatesChannelLabel()).OnChange(ctl.updateChannelChanged)
 		})
+		// Development builds cannot update on any channel, so the feed
+		// mismatch only matters where the updater is live.
+		if ctl.updateBackend().Enabled() && ctl.prereleaseOnStableChannel() {
+			ctl.renderPrereleaseChannelNotice(c, p, tx)
+		}
 	})
 }
 

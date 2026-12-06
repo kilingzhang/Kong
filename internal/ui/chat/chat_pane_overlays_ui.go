@@ -185,6 +185,7 @@ func (a *Controller) renderChatPaneViewportOverlays(c *ui.Context, timelineWrap 
 				c.Invalidate()
 			}
 		}
+		a.reconcileAgentItemReveal(c, pv)
 		a.renderCitationToolbar(c, timelineWrap, citationToolbarArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv})
 		if a.Host.Viewport().DockedComposer {
 			if blk != nil && pv != nil {

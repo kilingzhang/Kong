@@ -109,6 +109,9 @@ func (d *Driver) Logout(ctx context.Context, _ string) (agentproto.ProviderStatu
 	d.authState = agentproto.CodexAuthState{Phase: agentproto.CodexAuthPhaseIdle}
 	d.catalog.lastAccount = agentproto.AccountStatus{RequiresOpenaiAuth: true}
 	d.mu.Unlock()
+	if d.svc != nil {
+		d.svc.ReportCodexAuthFailure("authentication required: signed out")
+	}
 
 	refreshCtx, refreshCancel := context.WithTimeout(context.Background(), 15*time.Second)
 	st := d.DaemonStatus(refreshCtx)
@@ -124,6 +127,9 @@ func (d *Driver) onAccountLoginCompleted(n protocol.AccountLoginCompletedNotific
 	}
 	if n.Success {
 		d.authState = agentproto.CodexAuthState{Phase: agentproto.CodexAuthPhaseIdle}
+		if d.svc != nil {
+			d.svc.ClearCodexAuthFailure()
+		}
 	} else {
 		// Cancelling the flow is authoritative. The app-server may still report
 		// the aborted attempt afterwards; do not turn that into a failed sign-in.

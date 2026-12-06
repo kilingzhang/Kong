@@ -85,7 +85,7 @@ func (c *Controller) RenderArtifactCard(uc *ui.Context, opts ArtifactCardRenderO
 		kindBadge = "ARTIFACT"
 	}
 	pluginLabel := strings.TrimSpace(card.PluginName)
-	if pluginLabel == "" || (agentproto.IsArtideckPluginID(card.PluginID) && strings.EqualFold(pluginLabel, "ryugi")) {
+	if pluginLabel == "" {
 		pluginLabel = "Artideck"
 	}
 	title := strings.TrimSpace(card.Title)
@@ -141,7 +141,7 @@ func (c *Controller) RenderEventCard(uc *ui.Context, opts EventCardRenderOpts) {
 	}
 	ev, p, tx := opts.Event, opts.Palette, opts.Tx
 	pluginLabel := strings.TrimSpace(ev.PluginName)
-	if pluginLabel == "" || (agentproto.IsArtideckPluginID(ev.PluginID) && strings.EqualFold(pluginLabel, "ryugi")) {
+	if pluginLabel == "" {
 		pluginLabel = "Artideck"
 	}
 

@@ -45,7 +45,7 @@ func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 	srv.extMgr.mu.Lock()
 	srv.extMgr.index.Items["artideck"] = kongrpc.ExtensionRecord{
 		ID: "artideck", Enabled: true, State: kongrpc.ExtStateActive,
-		GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP, kongrpc.ExtPermFSProjectDotDirPfx + ".ryugi", kongrpc.ExtPermSessionReviewWake},
+		GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP, kongrpc.ExtPermFSProjectDotDirPfx + ".artideck", kongrpc.ExtPermSessionReviewWake},
 	}
 	srv.extMgr.mu.Unlock()
 
@@ -87,7 +87,7 @@ func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 	}))
 	defer hub.Close()
 	for _, root := range []string{project.RootPath, worktree} {
-		stateFile := filepath.Join(root, ".ryugi", "artifacts", ".state", "server-info")
+		stateFile := filepath.Join(root, ".artideck", "artifacts", ".state", "server-info")
 		if err := os.MkdirAll(filepath.Dir(stateFile), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +95,7 @@ func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	artifactDir := filepath.Join(worktree, ".ryugi", "artifacts", "document", "remote-plan")
+	artifactDir := filepath.Join(worktree, ".artideck", "artifacts", "document", "remote-plan")
 	if err := os.MkdirAll(artifactDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func assertRemoteArtideckPreviewDoesNotDiscover(ctx context.Context, t *testing.
 		t.Fatal(err)
 	}
 	in.Subpath = "document/not-in-this-session"
-	if err := os.MkdirAll(filepath.Join(other.RootPath, ".ryugi", "artifacts", in.Subpath), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(other.RootPath, ".artideck", "artifacts", in.Subpath), 0700); err != nil {
 		t.Fatal(err)
 	}
 	var out kongrpc.PluginIssueViewTicketOutput

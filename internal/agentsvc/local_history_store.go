@@ -28,9 +28,21 @@ type PersistedSessionHistory struct {
 	ExternalAppDataDir string                         `json:"external_app_data_dir,omitempty"`
 	ResumeSessionAt    string                         `json:"resume_session_at,omitempty"`
 	ForkHeadUUID       string                         `json:"fork_head_uuid,omitempty"`
+	PendingNativeFork  *PendingNativeFork             `json:"pending_native_fork,omitempty"`
 	Turns              []agentproto.HydrateTurn       `json:"turns,omitempty"`
 	TokenUsage         *agentproto.TokenUsageSnapshot `json:"token_usage,omitempty"`
 	TurnDiff           string                         `json:"turn_diff,omitempty"`
+}
+
+// PendingNativeFork records the native parent thread a forked session must be branched from when
+// its first turn opens, and how many leading local turns were inherited from that parent. Claude
+// Code only writes a forked session's transcript once that session receives a message, so the fork
+// cannot be materialized eagerly at fork time. The chain anchor is resolved from the parent
+// transcript when the fork is applied, so rewinds that happen before the first turn stay aligned
+// with the local history.
+type PendingNativeFork struct {
+	ParentThreadID string `json:"parent_thread_id"`
+	InheritedTurns int    `json:"inherited_turns"`
 }
 
 const (
@@ -147,6 +159,7 @@ func clonePersistedSessionHistory(in PersistedSessionHistory) PersistedSessionHi
 		ExternalAppDataDir: in.ExternalAppDataDir,
 		ResumeSessionAt:    in.ResumeSessionAt,
 		ForkHeadUUID:       in.ForkHeadUUID,
+		PendingNativeFork:  clonePendingNativeFork(in.PendingNativeFork),
 		TokenUsage:         cloneTokenUsage(in.TokenUsage),
 		TurnDiff:           in.TurnDiff,
 	}
@@ -157,6 +170,14 @@ func clonePersistedSessionHistory(in PersistedSessionHistory) PersistedSessionHi
 		}
 	}
 	return out
+}
+
+func clonePendingNativeFork(in *PendingNativeFork) *PendingNativeFork {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	return &out
 }
 
 func isNonAntigravityACPEngine(engine string) bool {
@@ -220,6 +241,18 @@ func (s *Service) localHistoryNamespaceForSession(sess agentproto.Session) (stri
 	default:
 		return "", false
 	}
+}
+
+// sessionHasDeferredNativeFork reports whether the session's provider history still has to be
+// branched natively from its parent on its next turn. The provider then carries the conversation
+// context itself (natively, or through its own summary fallback), so no cross-engine handoff may
+// inject the same context a second time.
+func (s *Service) sessionHasDeferredNativeFork(sess agentproto.Session) bool {
+	ns, ok := s.localHistoryNamespaceForSession(sess)
+	if !ok {
+		return false
+	}
+	return s.loadLocalHistory(ns, sess.ID).PendingNativeFork != nil
 }
 
 func (s *Service) loadLocalHistory(namespace, sessionID string) PersistedSessionHistory {

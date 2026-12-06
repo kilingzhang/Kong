@@ -556,6 +556,9 @@ func (a *Controller) setAgentSessionBackgroundState(sessionID string, count int,
 	a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
 		s.BackgroundTaskCount = count
 		s.BackgroundWakeupPending = wakeupPending
+		if count == 0 {
+			s.BackgroundTaskItemID = ""
+		}
 		if (count > 0 || wakeupPending) && s.Status == "idle" {
 			s.Status = "running"
 		}
@@ -616,6 +619,14 @@ func (a *Controller) ReconcileAgentSessionRuntimeStatus(sessionID string, author
 			}
 			if s.BackgroundTaskStalledSinceMs != authoritative.BackgroundTaskStalledSinceMs {
 				s.BackgroundTaskStalledSinceMs = authoritative.BackgroundTaskStalledSinceMs
+				changed = true
+			}
+			revealID := ""
+			if authoritative.BackgroundTaskCount > 0 {
+				revealID = authoritative.BackgroundTaskItemID
+			}
+			if s.BackgroundTaskItemID != revealID {
+				s.BackgroundTaskItemID = revealID
 				changed = true
 			}
 			if !equalAgentTurnStall(s.TurnStall, authoritative.TurnStall) {

@@ -300,12 +300,22 @@ fi
 # daemonctl.ServerHelperExeName. mygo packages resources/windows-<arch>/ into
 # the app, so the helper lands in the portable .zip, the NSIS installer, and
 # the update archive.
+# The helper and the app embed the same server source domain, so the app can
+# tell that a running server was built from older inputs and restart it after
+# an update. Windows has no Info.plist, so the app receives the hash through
+# MYGO_LDFLAGS instead. It is computed once for every target.
+SERVER_DOMAIN_SHA="$(CGO_ENABLED=0 GOOS=windows GOARCH="${ARCHES%%,*}" "$SCRIPT_DIR/server-domain-hash.sh")"
+if ! printf '%s' "$SERVER_DOMAIN_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
+  echo "error: invalid server domain hash: $SERVER_DOMAIN_SHA" >&2
+  exit 1
+fi
+export MYGO_LDFLAGS="${MYGO_LDFLAGS:+$MYGO_LDFLAGS }-X main.KongServerDomainSHA256=$SERVER_DOMAIN_SHA"
 for arch in ${ARCHES//,/ }; do
   helper_dir="$REPO_ROOT/resources/windows-${arch}"
   mkdir -p "$helper_dir"
   echo "==> Building bundled Windows server helper for windows/${arch}"
   CGO_ENABLED=0 GOOS=windows GOARCH="$arch" GOWORK=off \
-    go build -trimpath -ldflags "-s -w" -o "$helper_dir/KongServer.exe" ./cmd/kong
+    go build -trimpath -ldflags "-s -w -X kong/internal/kongd.ServerDomainHash=$SERVER_DOMAIN_SHA" -o "$helper_dir/KongServer.exe" ./cmd/kong
   # Winhost.dll belongs to the server closure (remote desktop host), so it
   # ships beside the helper and staging copies it into the version directory.
   winhost_src=""

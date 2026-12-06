@@ -66,6 +66,7 @@ type activeTurnTracking struct {
 	isSubagentWake       bool
 	resourceDiagnosticID string
 	assistantText        strings.Builder
+	lastDeltaItemID      string
 	tokensUsed           int64
 	startedAt            time.Time
 	controlSignal        string
@@ -74,6 +75,16 @@ type activeTurnTracking struct {
 	lastError            string
 	isRateLimited        bool
 	isTransientFault     bool
+}
+
+// appendAssistantDelta records streamed assistant text. Items are separated by
+// a blank line so the turn's text keeps the line structure of each item.
+func (tr *activeTurnTracking) appendAssistantDelta(itemID, delta string) {
+	if tr.assistantText.Len() > 0 && itemID != "" && itemID != tr.lastDeltaItemID {
+		tr.assistantText.WriteString("\n\n")
+	}
+	tr.assistantText.WriteString(delta)
+	tr.lastDeltaItemID = itemID
 }
 
 // RegisterSlashCommandHandler installs an all-engine slash command router (/goal, /orchestrator, /orc, /swarm).

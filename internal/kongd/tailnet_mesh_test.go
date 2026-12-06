@@ -13,6 +13,7 @@ import (
 
 	"kong/internal/applecloud"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 )
 
 func TestReconcileTailscalePeersSurvivesICloudSyncAndPreservesNonTailscaleHosts(t *testing.T) {
@@ -293,4 +294,138 @@ func TestInboundTailscaleMeshPeerWakesAutoMesh(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("expected inbound-magic peer to be reconciled into hostStore")
+}
+
+func TestTailscaleBootstrapUpgradesToLANAndP2PAndRejectsNonTailscale(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Remote node B (target) advertises LAN + Tailscale + P2P capabilities.
+	srvB := managementServer(t)
+	srvB.mu.Lock()
+	srvB.hostID = "hostid:magic-b"
+	srvB.network.State = "connected"
+	srvB.network.Address = "https://magic-b.ts.example.net"
+	srvB.network.LANAddresses = []string{"https://192.168.199.169:8421"}
+	srvB.network.TailscaleAddresses = []string{"https://magic-b.ts.example.net"}
+	srvB.network.IrohEndpointID = "d92a48bafada51aae20c327c061112582df1760722ebc16c6567cba490d17582"
+	srvB.network.IrohRelayURL = "https://198.51.100.20:7842/"
+	srvB.settings.LANEnabled = true
+	srvB.settings.P2PEnabled = true
+	srvB.settings.TailscaleEnabled = true
+	srvB.settings.TailscaleMode = "tsnet"
+	srvB.mu.Unlock()
+
+	srvB.mu.Lock()
+	handler := srvB.goMethods["mesh.tailscale.bootstrap"].handler
+	srvB.mu.Unlock()
+	if handler == nil {
+		t.Fatal("mesh.tailscale.bootstrap method not registered")
+	}
+
+	reqBody, _ := json.Marshal(kongrpc.MeshTailscaleBootstrapInput{
+		PeerHostID: "hostid:dev-a",
+		PeerLabel:  "kong-dev",
+	})
+
+	// 1. Non-Tailscale callers must be rejected.
+	if _, apiErr := handler(ctx, kongproto.Principal{
+		Kind:      kongproto.PrincipalKindExternal,
+		Admission: kongproto.AdmissionPairedBearer,
+	}, reqBody); apiErr == nil || apiErr.Code != kongproto.ErrCodeRefused {
+		t.Fatalf("expected ErrCodeRefused for non-Tailscale external caller, got %+v", apiErr)
+	}
+	if _, apiErr := handler(ctx, kongproto.Principal{
+		Kind:      kongproto.PrincipalKindLocal,
+		Transport: "unix",
+	}, reqBody); apiErr == nil || apiErr.Code != kongproto.ErrCodeRefused {
+		t.Fatalf("expected ErrCodeRefused for non-Tailscale local caller, got %+v", apiErr)
+	}
+
+	// 2. Empty or self PeerHostID returns BadRequest.
+	if _, apiErr := handler(ctx, kongproto.Principal{
+		Kind:      kongproto.PrincipalKindExternal,
+		Admission: kongproto.AdmissionTailscale,
+	}, []byte(`{"peer_host_id":"hostid:magic-b"}`)); apiErr == nil || apiErr.Code != kongproto.ErrCodeBadRequest {
+		t.Fatalf("expected ErrCodeBadRequest for self peer_host_id, got %+v", apiErr)
+	}
+
+	// 3. Authenticated Tailscale peer receives token + full NodeCard, and repeat calls deduplicate to 1 credential.
+	tsPrincipal := kongproto.Principal{
+		Kind:        kongproto.PrincipalKindExternal,
+		Admission:   kongproto.AdmissionTailscale,
+		Transport:   "tsnet",
+		TailnetNode: "kong-dev.ts.example.net",
+	}
+	raw1, apiErr := handler(ctx, tsPrincipal, reqBody)
+	if apiErr != nil {
+		t.Fatalf("first bootstrap call failed: %+v", apiErr)
+	}
+	boot1 := raw1.(kongrpc.MeshTailscaleBootstrapOutput)
+	if boot1.Token == "" || !boot1.Card.Channels.LAN.Enabled || !boot1.Card.Channels.P2P.Enabled {
+		t.Fatalf("expected token and enabled LAN/P2P channels, got %+v", boot1)
+	}
+	if !slices.Equal(boot1.Card.Channels.LAN.Endpoints, []string{"https://192.168.199.169:8421"}) {
+		t.Fatalf("unexpected LAN endpoints: %v", boot1.Card.Channels.LAN.Endpoints)
+	}
+	if _, ok := srvB.transports.pairing.markAuthenticated(boot1.Token); !ok {
+		t.Fatal("expected issued token to authenticate paired_bearer/LAN requests")
+	}
+
+	raw2, apiErr := handler(ctx, tsPrincipal, reqBody)
+	if apiErr != nil {
+		t.Fatalf("second bootstrap call failed: %+v", apiErr)
+	}
+	boot2 := raw2.(kongrpc.MeshTailscaleBootstrapOutput)
+	clients, err := srvB.transports.pairing.list()
+	if err != nil {
+		t.Fatalf("pairing.list: %v", err)
+	}
+	tsCredCount := 0
+	for _, cl := range clients {
+		if cl.Kind == "tailscale" {
+			tsCredCount++
+		}
+	}
+	if tsCredCount != 1 {
+		t.Fatalf("expected 1 deduplicated tailscale credential, got %d", tsCredCount)
+	}
+
+	// 4. Local node A reconciles Tailscale peer initially (Tailscale-only), then applies bootstrap -> LAN+P2P added and survives reconcileTailscalePeers.
+	srvA := managementServer(t)
+	srvA.hostID = "hostid:dev-a"
+	discovered := []kongproto.DiscoveredHost{{
+		HostID:         "hostid:magic-b",
+		Label:          "kong-build-pc",
+		Endpoints:      []string{"https://magic-b.ts.example.net"},
+		TLSFingerprint: boot2.Card.TLSFP,
+		Source:         "tailscale",
+	}}
+	if changed, _ := srvA.transports.hosts.reconcileTailscalePeers(discovered, srvA.hostID, nil); !changed {
+		t.Fatal("expected initial reconcileTailscalePeers to add magic-b")
+	}
+	if changed, _ := srvA.transports.hosts.applyTailscaleBootstrap("hostid:magic-b", boot2.Token, boot2.Card); !changed {
+		t.Fatal("expected applyTailscaleBootstrap to upgrade magic-b record")
+	}
+	// Subsequent Tailscale sweep must keep LAN + P2P + token intact.
+	if changed, _ := srvA.transports.hosts.reconcileTailscalePeers(discovered, srvA.hostID, nil); changed {
+		t.Fatal("expected reconcileTailscalePeers to preserve bootstrapped Tailscale peer untouched")
+	}
+	listed, err := srvA.transports.hosts.list(true)
+	if err != nil {
+		t.Fatalf("hosts.list: %v", err)
+	}
+	if len(listed.Hosts) != 1 {
+		t.Fatalf("expected 1 host, got %d", len(listed.Hosts))
+	}
+	rec := listed.Hosts[0]
+	if rec.Token != boot2.Token || rec.Source != "tailscale" || !rec.RegistryManaged {
+		t.Fatalf("unexpected bootstrapped HostRecord metadata: %+v", rec)
+	}
+	if rec.Card == nil || !rec.Card.Channels.LAN.Enabled || !rec.Card.Channels.P2P.Enabled {
+		t.Fatalf("expected LAN and P2P channels enabled after bootstrap: %+v", rec.Card)
+	}
+	if len(rec.Endpoints) == 0 || rec.Endpoints[0] != "https://192.168.199.169:8421" {
+		t.Fatalf("expected LAN endpoint prioritized first after bootstrap, got %v", rec.Endpoints)
+	}
 }

@@ -13,8 +13,9 @@ import (
 	"strings"
 )
 
-// ParseMCPElicitationFields extracts UI form fields from a standard MCP elicitation schema or raw OpenAI schema.
-func ParseMCPElicitationFields(mode string, stdProps map[string]any, stdRequired []string, openAIRaw json.RawMessage) []agentproto.ElicitationField {
+// ParseMCPElicitationFields extracts UI form fields from a standard MCP elicitation schema,
+// falling back to a raw JSON schema when no typed properties are supplied.
+func ParseMCPElicitationFields(mode string, stdProps map[string]any, stdRequired []string, rawSchema json.RawMessage) []agentproto.ElicitationField {
 	var (
 		props        map[string]any
 		requiredList []string
@@ -24,7 +25,7 @@ func ParseMCPElicitationFields(mode string, stdProps map[string]any, stdRequired
 	if len(stdProps) > 0 {
 		props = stdProps
 		requiredList = append([]string(nil), stdRequired...)
-	} else if trimmed := bytes.TrimSpace(openAIRaw); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+	} else if trimmed := bytes.TrimSpace(rawSchema); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 		dec := json.NewDecoder(bytes.NewReader(trimmed))
 		dec.UseNumber()
 		var root map[string]any

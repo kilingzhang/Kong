@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -147,7 +148,8 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 			Connected:     true,
 			Transport:     "p2p",
 			PathKind:      "direct",
-			RemoteAddr:    "p2p://12D3KooWIngress",
+			RemoteAddr:    "203.0.113.30:4924",
+			RelayNode:     "198.51.100.20",
 			RTTMs:         12,
 			TxBytes:       520 * 1024,
 			RxBytes:       1840 * 1024,
@@ -172,7 +174,7 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 
 		d := New(fh)
 		d.ConnMonitor.Open = true
-		d.ConnMonitor.FocusHostID = "rec-studio"
+		d.ConnMonitor.FocusHostID = "rec-linux"
 		d.ConnMonitor.IngressLink = *fh.ingressLinkStats
 		d.ConnMonitor.MediaLinks = fh.mediaLinks
 		d.ConnMonitor.Snapshot = kongrpc.MeshLinksStatsOutput{
@@ -215,10 +217,11 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 						SharedBidirectional: true,
 						Transport:           "p2p",
 						PathKind:            "direct",
-						RemoteAddr:          "p2p://nodelinux8842",
+						RemoteAddr:          "203.0.113.67:50425",
+						RelayNode:           "aps1-1.relay.n0.iroh.link",
 						RTTMs:               26,
-						CurrentMTU:          1380,
-						SentPackets:         2000,
+						CurrentMTU:          1452,
+						SentPackets:         1000,
 						LostPackets:         6,
 						TxBytes:             1_200_000,
 						RxBytes:             4_800_000,
@@ -299,12 +302,18 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 				ui.Box(c).Fill().Background(p.Canvas).Children(func() {
 					d.RenderConnectionsMonitorDialog(c, p)
 				})
-			}, 760, 820, ui.TesterOptions{Dark: tc.dark})
+			}, 800, 860, ui.TesterOptions{Dark: tc.dark})
 			tt.Frame()
 
 			for _, want := range []string{
 				tx.ConnMonitorTitle(),
 				"Mac Studio M4",
+				"203.0.113.30:4924",
+				tx.ConnMonitorStandbyRelayFmt("198.51.100.20"),
+				"203.0.113.67:50425",
+				"MTU 1452",
+				tx.ConnMonitorLossFmt("0.6"),
+				tx.ConnMonitorStandbyRelayFmt("aps1-1.relay.n0.iroh.link"),
 				tx.RemoteTransportLANDirect(),
 				tx.RemoteTransportTailscaleDERPFmt("sfo"),
 				tx.ConnMonitorDirBidirectional(),
@@ -332,5 +341,56 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 				_ = f.Close()
 			}
 		})
+	}
+}
+
+func TestConnPeerTechItemsAndTargetSummary(t *testing.T) {
+	tx := locales.In("zh-Hans")
+
+	peer := kongrpc.MeshPeerLinkStats{
+		Outbound: kongrpc.LinkDirectionStats{
+			Connected:   true,
+			Transport:   "p2p",
+			PathKind:    "direct",
+			RelayNode:   "aps1-1.relay.n0.iroh.link",
+			CurrentMTU:  1452,
+			SentPackets: 1000,
+			LostPackets: 6,
+		},
+		Inbound: kongrpc.LinkDirectionStats{
+			Connected:   true,
+			Transport:   "tailscale",
+			PathKind:    "direct",
+			RelayNode:   "ap-east",
+			CurrentMTU:  1452,
+			SentPackets: 1000,
+			LostPackets: 6,
+		},
+	}
+	wantItems := []string{
+		"MTU 1452",
+		tx.ConnMonitorLossFmt("0.6"),
+		tx.ConnMonitorStandbyRelayFmt("aps1-1.relay.n0.iroh.link"),
+		tx.ConnMonitorStandbyDERPFmt("ap-east"),
+	}
+	gotItems := connPeerTechItems(tx, peer, false)
+	if !slices.Equal(gotItems, wantItems) {
+		t.Fatalf("connPeerTechItems mismatch:\ngot:  %v\nwant: %v", gotItems, wantItems)
+	}
+
+	sharedItems := connPeerTechItems(tx, peer, true)
+	if !slices.Equal(sharedItems, wantItems[:3]) {
+		t.Fatalf("shared connPeerTechItems mismatch:\ngot:  %v\nwant: %v", sharedItems, wantItems[:3])
+	}
+
+	rawID := "22780c374b03763352249af72593a716d68fcce77ec68b8b1122334455667788"
+	if got := connDirectionTargetSummary(tx, kongrpc.LinkDirectionStats{Transport: "p2p", PathKind: "direct", RemoteAddr: rawID}); got != "22780c374b…667788" {
+		t.Fatalf("expected compacted 64-hex EndpointID, got %q", got)
+	}
+	if got := connDirectionTargetSummary(tx, kongrpc.LinkDirectionStats{Transport: "p2p", PathKind: "direct", RemoteAddr: "203.0.113.67:50425"}); got != "203.0.113.67:50425" {
+		t.Fatalf("expected UDP IP:Port intact, got %q", got)
+	}
+	if got := connDirectionTargetSummary(tx, kongrpc.LinkDirectionStats{Transport: "lan", PathKind: "direct", RemoteAddr: "https://192.168.199.169:8421"}); got != "https://192.168.199.169:8421" {
+		t.Fatalf("expected LAN URL intact, got %q", got)
 	}
 }

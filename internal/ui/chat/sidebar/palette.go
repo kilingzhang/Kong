@@ -235,10 +235,17 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 		addCmd("cmd-toggle-group-mode", groupTitle, "", func() {
 			s.toggleDesktopGroupMode()
 		})
+		densityTitle := tx.SidebarRowsCompact()
+		if s.isCompactRows() {
+			densityTitle = tx.SidebarRowsComfortable()
+		}
+		addCmd("cmd-toggle-compact-rows", densityTitle, "", func() {
+			s.toggleCompactRows()
+		})
 		_, _, recents, _, _, _, _ := s.FamilyBuckets(c.Now())
 		if ids := s.recentsSettleableIDs(recents); len(ids) > 0 {
 			addCmd("cmd-settle-read", tx.PaletteCmdSettleRead(), "", func() {
-				s.h.BatchSettleSessions(ids)
+				s.RequestBatchSettleRead(ids)
 			})
 		}
 	}

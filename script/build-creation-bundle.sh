@@ -214,28 +214,7 @@ rm -f "$OUT_ABS/Contents/Helpers/mygo" "$OUT_ABS/Contents/Helpers/kong-server" "
 # Info.plist and the server reports it at runtime, so an update that only
 # touched UI code keeps the running server instead of restarting it.
 echo "==> Hashing server source domain"
-SERVER_DOMAIN_SHA="$(
-  cd "$REPO_ROOT"
-  {
-    {
-      GOWORK=off go list -deps -f '{{.Dir}}' ./cmd/kong | grep -F "$REPO_ROOT/" | sort -u | while IFS= read -r dir; do
-        find "$dir" -maxdepth 1 -type f \( -name '*.go' -o -name '*.c' -o -name '*.h' -o -name '*.m' -o -name '*.mm' -o -name '*.s' -o -name '*.swift' \) -print
-      done
-      printf '%s\n' "$REPO_ROOT/go.mod" "$REPO_ROOT/go.sum"
-      # Native remote-desktop host, Apple CloudKit, and Iroh P2P sources participate in the server binary:
-      # a change here must restart the server.
-      for pkg in internal/remotehost internal/remotehostsvc internal/irohp2p internal/applecloud; do
-        [ -d "$REPO_ROOT/$pkg" ] || continue
-        find "$REPO_ROOT/$pkg" -type f \( -name '*.go' -o -name '*.swift' -o -name 'Package.swift' -o -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) \
-          -not -path '*/.build/*' -not -path '*/target/*' -print
-      done
-    } | sed "s#^$REPO_ROOT/##" | LC_ALL=C sort -u | while IFS= read -r f; do
-      [ -f "$f" ] || continue
-      printf '%s  %s\n' "$(/usr/bin/shasum -a 256 "$f" | cut -d' ' -f1)" "$f"
-    done
-    printf 'toolchain  %s\n' "$(GOWORK=off go version 2>/dev/null | /usr/bin/shasum -a 256 | cut -d' ' -f1)"
-  } | /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}'
-)"
+SERVER_DOMAIN_SHA="$("$SCRIPT_DIR/server-domain-hash.sh")"
 if ! printf '%s' "$SERVER_DOMAIN_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
   echo "error: invalid server domain hash: $SERVER_DOMAIN_SHA" >&2
   exit 1

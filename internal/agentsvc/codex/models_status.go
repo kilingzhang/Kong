@@ -261,12 +261,22 @@ func (d *Driver) DaemonStatus(ctx context.Context) agentproto.DaemonStatus {
 		st.Account = summarizeAccount(accResp)
 		if st.Account.SignedIn {
 			st.AuthState = d.settleSignedInAuthState()
+			if d.svc != nil {
+				d.svc.ClearCodexAuthFailure()
+			}
 		}
 		d.mu.Lock()
 		d.catalog.lastAccount = st.Account
 		d.mu.Unlock()
 	} else {
 		st.Error = err.Error()
+		if isCodexAuthError(err) {
+			// The app-server rejected the stored sign-in. Stop reporting the
+			// cached account as valid; definitive revocations also remove the
+			// unusable credentials instead of retrying them on every refresh.
+			st.Account = agentproto.AccountStatus{RequiresOpenaiAuth: true}
+			d.handleAuthFailure(err, isCodexCredentialRevoked(err))
+		}
 	}
 	if models, mErr := listAllModels(rpcCtx, proc.Client); mErr == nil {
 		st.Models = models

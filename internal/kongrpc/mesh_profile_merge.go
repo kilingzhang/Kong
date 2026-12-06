@@ -76,6 +76,7 @@ func NormalizeMeshProfile(p *kongproto.MeshProfile) {
 	normalizeMeshProfileInterfaceAndThemes(p)
 	normalizeMeshProfileTerminal(p)
 	normalizeMeshProfileUsageAndNetwork(p)
+	p.Agent = kongproto.NormalizeLoopGuardConfig(p.Agent)
 }
 
 func normalizeMeshProfileInterfaceAndThemes(p *kongproto.MeshProfile) {
@@ -428,6 +429,9 @@ func ReconcileClientMeshProfileSet(cur kongproto.MeshProfile, base *kongproto.Me
 	}
 	if !meshSectionJSONEqual(b.Archive, next.Archive) {
 		out.Archive = next.Archive
+	}
+	if !meshSectionJSONEqual(b.Agent, next.Agent) {
+		out.Agent = next.Agent
 	}
 	if !meshSectionJSONEqual(b.Network, next.Network) {
 		out.Network = next.Network

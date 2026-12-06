@@ -41,13 +41,14 @@ func (d *Driver) Capabilities() agentproto.ProviderCapabilities {
 	return agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude)
 }
 
-// BeforeTurnPrepare cancels any pending idle compaction timer and fills ResumeAtTurnID
-// from persisted Claude history before opening or resuming a session.
+// BeforeTurnPrepare cancels any pending idle compaction timer, resolves deferred native forks,
+// repairs dangling fork thread IDs, and fills ResumeAtTurnID from persisted Claude history
+// before opening or resuming a session.
 func (d *Driver) BeforeTurnPrepare(_ context.Context, sess agentproto.Session, cfg *agentsvc.ProviderSessionConfig) {
 	if d == nil || d.rt == nil {
 		return
 	}
-	d.PrepareClaudeTurnOpen(sess.ID, cfg)
+	d.PrepareClaudeTurnOpen(sess, cfg)
 }
 
 func (d *Driver) Status(ctx context.Context, opts agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {

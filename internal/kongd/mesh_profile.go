@@ -202,6 +202,7 @@ func (s *Server) applyMeshProfileSideEffects(p kongproto.MeshProfile) {
 		s.agent.ConfigureArchivePolicy(context.Background(), agentproto.ArchivePolicyConfig{
 			SettledAfter: p.Archive.AutoArchiveSettledAfter,
 		})
+		s.agent.ConfigureLoopGuard(p.Agent)
 	}
 	if p.Network.IrohRelaysUpdatedAtUnix > 0 || len(p.Network.IrohRelays) > 0 || p.Network.IrohDisableDefaultRelays {
 		s.applyMeshNetworkRelays(p.Network)

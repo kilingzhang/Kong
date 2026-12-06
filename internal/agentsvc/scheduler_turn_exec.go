@@ -255,6 +255,10 @@ func (s *Service) resolveTurnHandoffAndMCP(
 		case handoff == nil && !hasConversation:
 			// The first turn was rewound, so there is nothing to carry. Open the newly
 			// selected agent as a fresh session without a synthetic context handoff.
+		case handoff == nil && s.sessionHasDeferredNativeFork(sess):
+			// The provider branches this session natively from its parent on this turn (and
+			// summarizes the history itself when the parent transcript is gone), so the context
+			// must not be injected a second time as a handoff.
 		case handoff == nil:
 			if isSlashCmd {
 				// Native slash commands (e.g. /compact, /clear) must open the provider prompt

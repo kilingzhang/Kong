@@ -1405,3 +1405,59 @@ func TestHostConnectorRelayedP2PRescuesToTailscale(t *testing.T) {
 		t.Fatalf("expected exactly 2 TS dials total (initial + one-shot rescue), got %d", dials)
 	}
 }
+
+func TestUpdateInputTriggersImmediateLANUpgradeWhenTailscaleConnected(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	initialCard := kongproto.NodeCard{
+		Version: kongproto.NodeCardVersion,
+		HostID:  "hostid:magic-b",
+		Channels: kongproto.NodeChannelManifest{
+			Tailscale: kongproto.TailscaleChannelInfo{
+				Enabled:   true,
+				Endpoints: []string{"https://magic-b.ts.example.net"},
+			},
+		},
+	}
+
+	connected := make(chan HostDialOutcome[string], 4)
+	hc := NewHostConnector(HostConnectorConfig[string]{
+		InitialInput: HostDialInput{Card: initialCard},
+		LocalNet: func(context.Context) LocalNetSnapshot {
+			return LocalNetSnapshot{HasAnyNetwork: true, HasLAN: true, TailscaleReady: true, PathSignature: "sig:lan1"}
+		},
+		DialEndpoint: func(_ context.Context, ch, ep string) (string, error) {
+			return ch + "@" + ep, nil
+		},
+		MeasureRTT: func(conn string) (int, bool) {
+			if strings.HasPrefix(conn, ChannelLAN+"@") {
+				return 1, true
+			}
+			return 2, true
+		},
+		OnConnected: func(out HostDialOutcome[string], _ bool) {
+			connected <- out
+		},
+	})
+	hc.Start(ctx)
+	defer hc.Stop()
+
+	first := <-connected
+	if first.Channel != ChannelTailscale {
+		t.Fatalf("expected initial connection via tailscale, got %+v", first)
+	}
+
+	// Simulate mesh.tailscale.bootstrap upgrading the NodeCard to include LAN endpoints.
+	upgradedCard := initialCard
+	upgradedCard.Channels.LAN = kongproto.LANChannelInfo{
+		Enabled:   true,
+		Endpoints: []string{"https://192.168.199.169:8421"},
+	}
+	hc.UpdateInput(HostDialInput{Card: upgradedCard}, false)
+
+	second := <-connected
+	if second.Channel != ChannelLAN || second.Endpoint != "https://192.168.199.169:8421" {
+		t.Fatalf("expected immediate upgrade to LAN channel after UpdateInput, got %+v", second)
+	}
+}

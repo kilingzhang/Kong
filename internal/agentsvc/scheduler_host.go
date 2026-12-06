@@ -389,6 +389,38 @@ func (s *Service) SessionDiffAndCommands(sessionID string) (unifiedDiff string, 
 	return unifiedDiff, recent, touchedFiles
 }
 
+// completedTurnItems returns the items of the turn that has just settled as
+// its transcript shows them: the items the driver attached to its
+// turn_completed event, or else the items the live stream still holds for
+// that turn. The live stream drops a turn's items once turn_completed is
+// delivered, so callers must read them before that.
+func (s *Service) completedTurnItems(sessionID, turnID string, attached []agentproto.TurnItem) []agentproto.TurnItem {
+	if len(attached) > 0 {
+		return attached
+	}
+	turnID = strings.TrimSpace(turnID)
+	if turnID == "" {
+		return nil
+	}
+	prefix := streamItemMapKey(turnID, "")
+	s.streams.streamMu.Lock()
+	defer s.streams.streamMu.Unlock()
+	st := s.streams.streamBySession[sessionID]
+	if st == nil {
+		return nil
+	}
+	var items []agentproto.TurnItem
+	for _, key := range st.liveOrder {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		if entry := st.liveItems[key]; entry != nil && entry.item.ID != "" {
+			items = append(items, cloneTurnItem(entry.item))
+		}
+	}
+	return items
+}
+
 // EmitSchedulerEvent broadcasts a live SchedulerEventMeta timeline update to session subscribers
 // and persists it per session so Goal/Orchestrator/Swarm milestone cards survive app & daemon restarts.
 func (s *Service) EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerEventMeta) {

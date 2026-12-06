@@ -365,6 +365,7 @@ type Host interface {
 
 	DefaultAppVersion() string
 	CoreBuildID() string
+	ServerDomain() string
 	CurrentLocale() string
 	FeedbackEndpointDefaults() (defaultURL, defaultToken string)
 	ActiveProjectRedactions() []ProjectRedaction

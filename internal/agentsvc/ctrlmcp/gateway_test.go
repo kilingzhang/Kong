@@ -29,6 +29,7 @@ func toolNames(tools []agentproto.ToolDescriptor) []string {
 
 func rootSessionTools() []string {
 	return []string{
+		ToolRemoteExec,
 		ToolSessionList,
 		ToolSessionRead,
 		ToolSessionSearch,
@@ -52,7 +53,7 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 	}
 	defer func() { _ = gw.Close() }()
 
-	// 1. Default single-model root session exposes baseline session_* tools only (0 mode-specific scheduler tools).
+	// 1. Default single-model root session exposes baseline root tools only (0 mode-specific scheduler tools).
 	defaultSess := &agentproto.Session{ID: "sess-default"}
 	if got := toolNames(gw.VisibleTools(defaultSess)); !slices.Equal(got, rootSessionTools()) {
 		t.Fatalf("default root session expected %v, got %v", rootSessionTools(), got)

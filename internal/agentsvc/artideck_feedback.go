@@ -115,7 +115,7 @@ func readArtideckArtifactOpaqueID(workspace, ref string) string {
 }
 
 func artideckArtifactsRelDir(workspace string) string {
-	return filepath.Join(pathfmt.ArtideckWorkspaceDotDir(workspace), "artifacts")
+	return filepath.Join(pathfmt.ArtideckWorkspaceDotDir, "artifacts")
 }
 
 func readArtideckArtifactOpaqueIDInRoot(root *os.Root, artifactsDir, ref string) string {
@@ -184,7 +184,7 @@ func readArtideckDocumentTitle(workspace, ref string) string {
 }
 
 func sameExtensionArtifact(card, target *agentproto.ArtifactCardMeta) bool {
-	if card == nil || target == nil || agentproto.CanonicalArtideckPluginID(card.PluginID) != agentproto.CanonicalArtideckPluginID(target.PluginID) || card.Kind != target.Kind ||
+	if card == nil || target == nil || strings.TrimSpace(card.PluginID) != strings.TrimSpace(target.PluginID) || card.Kind != target.Kind ||
 		(card.ProjectRoot != target.ProjectRoot &&
 			normalizeExtensionWorkspace(card.ProjectRoot) != normalizeExtensionWorkspace(target.ProjectRoot)) {
 		return false
@@ -204,7 +204,7 @@ func (s *Service) persistExtensionNotice(sessionID string, notice persistedSched
 	ev := notice.Item.ExtensionEvent
 	for _, rec := range records {
 		if rec.Item != nil && rec.Item.ExtensionEvent != nil &&
-			agentproto.CanonicalArtideckPluginID(rec.Item.ExtensionEvent.PluginID) == agentproto.CanonicalArtideckPluginID(ev.PluginID) &&
+			strings.TrimSpace(rec.Item.ExtensionEvent.PluginID) == strings.TrimSpace(ev.PluginID) &&
 			rec.Item.ExtensionEvent.EventID == ev.EventID {
 			return updated, rec, nil
 		}

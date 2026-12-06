@@ -305,7 +305,7 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 		}
 	}
 	mustWrite("LICENSE", 0o644, "Artideck License 1.1\nCopyright (c) 2026 Innei\n")
-	mustWrite(".claude-plugin/plugin.json", 0o644, `{"name":"ryugi","version":"1.102.9"}`)
+	mustWrite(".claude-plugin/plugin.json", 0o644, `{"name":"artideck","version":"1.102.9"}`)
 	for _, sk := range []string{"route", "artifacts", "artboard"} {
 		mustWrite(filepath.Join("skills", sk, "SKILL.md"), 0o644, "---\nname: "+sk+"\ndescription: test\n---\n")
 	}
@@ -465,7 +465,7 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	}
 	t.Setenv("KONG_SESSION_ID", "")
 	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "75979b49-bcca-4c35-b794-fd94232355e7")
-	docXmlDir := filepath.Join(root, ".ryugi", "artifacts", "document", "hook-doc")
+	docXmlDir := filepath.Join(root, ".artideck", "artifacts", "document", "hook-doc")
 	if err := os.MkdirAll(docXmlDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +487,7 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 
 	// Verify positional `-- <argv...>` preserves paths with spaces and notify-url falls back to cwd + provider thread ID.
 	spacedRoot := filepath.Join(t.TempDir(), "My Spaced Project")
-	if err := os.MkdirAll(filepath.Join(spacedRoot, ".ryugi", "artifacts", "document", "spaced-doc"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(spacedRoot, ".artideck", "artifacts", "document", "spaced-doc"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	spacedProj, _, err := srv.AgentService().AddProject("Spaced Project", spacedRoot)

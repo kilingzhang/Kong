@@ -4,7 +4,6 @@ package codex
 
 import (
 	"context"
-	"encoding/json"
 	"kong/internal/agentproto"
 	"strings"
 
@@ -28,15 +27,8 @@ func BuildInitializeParams(clientVersion string, versionHint agentproto.Semver) 
 	}
 	if !versionHint.Known || versionHint.AtLeast(0, 115, 0) {
 		params.Capabilities = &protocol.InitializeCapabilities{
-			ExperimentalAPI:    true,
-			RequestAttestation: true,
-			Extensions: map[string]json.RawMessage{
-				"openai/form": json.RawMessage(`{}`),
-			},
-			OptOutNotificationMethods: []string{
-				protocol.NotifyFileChangeOutputDelta,
-				protocol.NotifyThreadCompacted,
-			},
+			ExperimentalAPI:           true,
+			OptOutNotificationMethods: []string{protocol.NotifyTurnDiffUpdated},
 		}
 	}
 	return params

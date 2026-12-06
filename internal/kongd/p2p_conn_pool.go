@@ -489,8 +489,10 @@ func (p *irohConnPool) PeerLinkSnapshot(remoteID string) (stats irohp2p.ConnStat
 	if err != nil {
 		if info, iErr := raw.Info(); iErr == nil {
 			return irohp2p.ConnStats{
-				PathKind: info.PathKind,
-				RTTMs:    info.RTTMs,
+				PathKind:     info.PathKind,
+				RTTMs:        info.RTTMs,
+				SelectedAddr: info.SelectedAddr,
+				RelayURL:     info.RelayURL,
 			}, sharedBidi, createdAt, true
 		}
 		return irohp2p.ConnStats{}, sharedBidi, createdAt, true

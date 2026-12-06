@@ -139,3 +139,78 @@ func TestClaudeIdleTimeoutCapsNativeBgPin(t *testing.T) {
 		t.Fatalf("expected background_tasks_changed(0), got %+v", events)
 	}
 }
+
+func TestClaudeBackgroundTaskItemIDNamesStalledThenEarliestCommand(t *testing.T) {
+	prevPolicy := claudeDetachedStallPolicyFn
+	claudeDetachedStallPolicyFn = func(resourcediag.SessionActivity, bool) (time.Duration, time.Duration, string) {
+		return 40 * time.Millisecond, time.Hour, agentproto.StallKindSilentOutput
+	}
+	t.Cleanup(func() { claudeDetachedStallPolicyFn = prevPolicy })
+
+	s := &Session{
+		sessionID:      "sess-claude-bg-item",
+		nativeThreadID: "native-claude-bg-item",
+		onEvent:        func(agentproto.SessionEvent) {},
+	}
+	t.Cleanup(func() {
+		s.mu.Lock()
+		s.stopBgWatchdogLocked()
+		s.mu.Unlock()
+	})
+	startCommand := func(taskID, toolUseID string) {
+		s.handleTaskStartedFrame("turn-1", "native-claude-bg-item", protocol.TaskStartedFrame{
+			TaskID: taskID, ToolUseID: toolUseID, TaskType: "local_bash", IsBackgrounded: true,
+		})
+	}
+
+	startCommand("bg-early", "toolu_early")
+	startCommand("bg-late", "toolu_late")
+	// A background subagent maps to a tool_use ID too, but it has no command step.
+	s.mu.Lock()
+	s.tasks.activeBgTasks["bg-agent"] = "helper"
+	s.tasks.subagents = map[string]*claudeSubagentRecord{"bg-agent": {taskID: "bg-agent"}}
+	s.tasks.toolUseToTaskID["toolu_agent"] = "bg-agent"
+	s.mu.Unlock()
+
+	// Without a stall the earliest started command wins.
+	if got := s.BackgroundTaskItemID(); got != "toolu_early" {
+		t.Fatalf("BackgroundTaskItemID before stall = %q, want toolu_early", got)
+	}
+
+	// Fresh output on the first command leaves the second as the stalled task.
+	time.Sleep(5 * time.Millisecond)
+	s.noteBgTaskActivity("bg-early", time.Now())
+	deadline := time.Now().Add(2 * time.Second)
+	var stall *agentproto.SessionStallState
+	for time.Now().Before(deadline) {
+		if _, st := s.BackgroundTaskStallState(); st != nil {
+			stall = st
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if stall == nil {
+		t.Fatal("expected the second background command to stall")
+	}
+	if stall.ItemID != "toolu_late" {
+		t.Fatalf("stall ItemID = %q, want toolu_late", stall.ItemID)
+	}
+	if got := s.BackgroundTaskItemID(); got != "toolu_late" {
+		t.Fatalf("BackgroundTaskItemID while stalled = %q, want toolu_late", got)
+	}
+
+	// Extending clears the stall, so the earliest started command is named again.
+	if !s.ExtendBackgroundTasks(time.Now(), time.Hour) {
+		t.Fatal("expected ExtendBackgroundTasks to return true")
+	}
+	if got := s.BackgroundTaskItemID(); got != "toolu_early" {
+		t.Fatalf("BackgroundTaskItemID after extend = %q, want toolu_early", got)
+	}
+
+	s.mu.Lock()
+	s.tasks.activeBgTasks = nil
+	s.mu.Unlock()
+	if got := s.BackgroundTaskItemID(); got != "" {
+		t.Fatalf("BackgroundTaskItemID without tasks = %q, want empty", got)
+	}
+}

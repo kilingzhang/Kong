@@ -575,17 +575,7 @@ func CloneTokenUsage(u *TokenUsageSnapshot) *TokenUsageSnapshot {
 // ArtideckPluginID is the canonical extension ID for Artideck.
 const ArtideckPluginID = "artideck"
 
-// IsArtideckPluginID reports whether id identifies Artideck or its legacy Ryugi ID.
+// IsArtideckPluginID reports whether id identifies Artideck.
 func IsArtideckPluginID(id string) bool {
-	norm := strings.ToLower(strings.TrimSpace(id))
-	return norm == ArtideckPluginID || norm == "ryugi"
-}
-
-// CanonicalArtideckPluginID normalizes legacy Ryugi plugin IDs to ArtideckPluginID.
-func CanonicalArtideckPluginID(id string) string {
-	trimmed := strings.TrimSpace(id)
-	if IsArtideckPluginID(trimmed) {
-		return ArtideckPluginID
-	}
-	return trimmed
+	return strings.EqualFold(strings.TrimSpace(id), ArtideckPluginID)
 }

@@ -55,7 +55,7 @@ func (m *ExtensionManager) stageInstallSource(ctx context.Context, req extInstal
 	)
 
 	switch {
-	case source == "artideck" || source == "ryugi" || (targetID == "artideck" && (source == "artideck" || source == "ryugi")):
+	case source == "artideck":
 		bundleURL := strings.TrimSpace(os.Getenv("KONG_ARTIDECK_BUNDLE_URL"))
 		if bundleURL != "" && !req.artideck.automatic {
 			mf, err = m.stageSignedArchiveSource(ctx, bundleURL, "artideck", stageDir, unpackDir, prevRec, in.AllowDowngrade)
@@ -295,12 +295,6 @@ func (m *ExtensionManager) revalidateAndLockExtensionCommit(
 			return nil, nil, errArtideckUpdateBusy
 		}
 		release = func() { m.artideck.useMu.Unlock() }
-		if curRec.RuntimeVersion == "" && curRec.Source == "official_catalog" {
-			if err := m.pinLegacyArtideck(*curRec); err != nil {
-				return nil, release, err
-			}
-			curRec.RuntimeVersion = artideckBundleRuntimeVersion(m.currentBundleDir(mf.ID))
-		}
 	}
 	return nil, release, nil
 }
