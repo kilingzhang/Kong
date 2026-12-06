@@ -144,6 +144,27 @@ func EffectiveIrohRelayDialCSV(relays []kongproto.CustomIrohRelay, legacyCSV str
 	return strings.Join(urls, ", ")
 }
 
+// IrohRelayDialConfig resolves the relay CSV and default-relay flag for an
+// endpoint. A non-empty fixedURL pins this machine to exactly that home relay
+// and always disables the default relay map so Iroh cannot benchmark another
+// node first. Pinning a disabled custom relay falls back to automatic selection.
+func IrohRelayDialConfig(relays []kongproto.CustomIrohRelay, legacyCSV, fixedURL string, disableDefaults bool) (csv string, disable bool) {
+	fixed := strings.TrimSpace(fixedURL)
+	if fixed == "" {
+		return EffectiveIrohRelayDialCSV(relays, legacyCSV), disableDefaults
+	}
+	if match, ok := MatchCustomIrohRelay(fixed, relays); ok {
+		if !match.Enabled {
+			return EffectiveIrohRelayDialCSV(relays, legacyCSV), disableDefaults
+		}
+		return attachRelayAuthToken(match.URL, match.Token), true
+	}
+	if normalized, err := ValidateIrohRelayURL(fixed); err == nil {
+		return normalized, true
+	}
+	return EffectiveIrohRelayDialCSV(relays, legacyCSV), disableDefaults
+}
+
 func attachRelayAuthToken(rawURL, token string) string {
 	trimmed := strings.TrimSpace(rawURL)
 	tok := strings.TrimSpace(token)

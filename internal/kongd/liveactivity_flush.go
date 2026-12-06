@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/pathfmt"
 	"kong/internal/transport/relay"
 	"net/http"
 	"net/url"
@@ -538,8 +539,10 @@ func (p *liveActivityPusher) computeContentState(
 	}
 
 	headerTitle := str.activeCount(len(cands))
-	if rec.MultiHost && rec.HostLabel != "" {
-		headerTitle = headerTitle + " · " + rec.HostLabel
+	if rec.MultiHost {
+		if hostLabel := pathfmt.DisplayHostLabel(rec.HostLabel); hostLabel != "" {
+			headerTitle = headerTitle + " · " + hostLabel
+		}
 	}
 
 	return relay.APNSLiveActivityContentState{
@@ -622,8 +625,10 @@ func buildCompletedLiveActivityState(rec *liveActivityDeviceRecord, str liveActi
 		headline = str.completed
 	}
 	completedHeader := str.completed
-	if rec.MultiHost && rec.HostLabel != "" {
-		completedHeader = completedHeader + " · " + rec.HostLabel
+	if rec.MultiHost {
+		if hostLabel := pathfmt.DisplayHostLabel(rec.HostLabel); hostLabel != "" {
+			completedHeader = completedHeader + " · " + hostLabel
+		}
 	}
 	return relay.APNSLiveActivityContentState{
 		ActiveCount:    0,

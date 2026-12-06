@@ -207,7 +207,7 @@ func (s *Controller) renderDecisionDeckCardBody(c *ui.Context, dc decisionDeckRe
 		projectName = kit.ProjectDisplayName(tx, dc.proj)
 	}
 	branch := strings.TrimSpace(sess.Branch)
-	effEngine := sess.EffectiveEngine()
+	effEngine := s.effectiveSessionEngine(sess)
 	engineLabel := s.h.EngineDisplayLabel(tx, effEngine)
 
 	inputFocused := false
@@ -250,8 +250,13 @@ func (s *Controller) renderDecisionDeckPendingSection(c *ui.Context, dc decision
 	dd := &s.palette.DecisionDeck
 	inputFocused := false
 
+	pendingTitle := kit.FirstNonEmptyString(prev.StatusTitle, tx.SidebarPreviewPending())
+	pendingColor := statusColors.Pending
+	if !prev.CanQuickApprove {
+		pendingColor = statusColors.AwaitingInput
+	}
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Text(c, tx.SidebarPreviewPending()).FontSize(12.5).FontWeight(600).TextColor(statusColors.Pending).SingleLine()
+		ui.Text(c, pendingTitle).FontSize(12.5).FontWeight(600).TextColor(pendingColor).SingleLine()
 		if prev.RiskLevel != "" {
 			renderApprovalRiskPill(c, t, p, tx, prev.RiskLevel, prev.RiskReason)
 		}
@@ -484,19 +489,35 @@ func (s *Controller) renderDecisionDeckLoopOrErrorSection(c *ui.Context, dc deci
 	}
 }
 
+func decisionDeckReviewStatus(tx locales.Messages, sess agentproto.Session, prev SessionPreview, statusColors kit.SidebarSessionColors) (string, ui.Color) {
+	isPlanReady := prev.StatusKind == "plan_ready" || (prev.StatusKind == "" && kit.SessionHasPlanReady(sess))
+	statusColor := statusColors.Completed
+	if isPlanReady {
+		statusColor = statusColors.PlanReady
+	}
+	if prev.StatusTitle != "" {
+		return prev.StatusTitle, statusColor
+	}
+	switch {
+	case isPlanReady:
+		return tx.SidebarStatusPlanReady(), statusColor
+	case sess.HasUnread:
+		return tx.SidebarUnreadResult(), statusColor
+	default:
+		return tx.SidebarPreviewLatestReply(), statusColor
+	}
+}
+
 func (s *Controller) renderDecisionDeckReviewSection(c *ui.Context, dc decisionDeckRenderCtx) bool {
 	p, surf, tx, prev, sess := dc.p, dc.surf, dc.tx, dc.prev, dc.sess
 	tones := dc.tones
 	dd := &s.palette.DecisionDeck
 	inputFocused := false
 
-	statusColor := dc.statusColors.Completed
-	if prev.StatusKind == "decision" {
-		statusColor = dc.statusColors.Pending
-	}
+	statusTitle, statusColor := decisionDeckReviewStatus(tx, sess, prev, dc.statusColors)
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(statusColor).Shrink(0)
-		ui.Text(c, kit.FirstNonEmptyString(prev.StatusTitle, tx.SidebarStatusDecision())).
+		ui.Text(c, statusTitle).
 			FontSize(12.5).FontWeight(600).TextColor(statusColor).SingleLine()
 	})
 

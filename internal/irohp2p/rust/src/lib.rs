@@ -390,6 +390,9 @@ impl Endpoint for NativeEndpoint {
             if cfg.disable_discovery {
                 builder = builder.clear_address_lookup();
             }
+            if cfg.clear_ip_transports {
+                builder = builder.clear_ip_transports();
+            }
             // Always attach in-memory lookup so LAN multicast discovery and mesh
             // roster updates can inject direct UDP coordinates dynamically.
             builder = builder.address_lookup(ml_for_builder);

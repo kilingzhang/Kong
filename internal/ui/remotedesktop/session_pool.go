@@ -204,7 +204,7 @@ func (r *Controller) ResidentSessions() []ResidentSessionSummary {
 	}
 	var fallbackLabels map[string]string
 	resolveLabel := func(st *remoteDesktopState) string {
-		if lbl := kit.DisplayHostLabel(st.label); lbl != "" {
+		if lbl := kit.DisplayHostLabel(st.label); lbl != "" && !kit.IsSyntheticHostLabel(lbl) {
 			return lbl
 		}
 		if fallbackLabels == nil {
@@ -479,7 +479,7 @@ func (r *Controller) ActiveMediaLinks() []ActiveMediaLinkSummary {
 			Key:           key,
 			RecordID:      st.recordID,
 			HostID:        st.hostID,
-			Label:         kit.FirstNonEmptyString(st.label, r.remoteDesktopHostLabelFromSnapshots(st)),
+			Label:         kit.FirstDisplayHostLabel(st.label, r.remoteDesktopHostLabelFromSnapshots(st)),
 			TransportKind: tk,
 			PathKind:      pk,
 			RTTMs:         rttMs,

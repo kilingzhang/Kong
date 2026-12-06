@@ -66,9 +66,10 @@ type PaletteWorkspaceState struct {
 
 // SessionViewInfo summarizes per-session client view state needed by sidebar shelves/rows.
 type SessionViewInfo struct {
-	PendingRequests int
-	Goal            *agentproto.GoalState
-	HasSwarmBoard   bool
+	PendingRequests  int
+	PendingApprovals int
+	Goal             *agentproto.GoalState
+	HasSwarmBoard    bool
 }
 
 // ConnectionsIndicator summarizes connection link health for the sidebar monitor button.
@@ -96,9 +97,18 @@ type QuickRespondRequest struct {
 	SteerNote          string
 }
 
+// SessionSelectionDisplay describes the effective agent/model/effort shown for a session
+// in sidebar surfaces, reflecting persisted selection and any staged composer overrides.
+type SessionSelectionDisplay struct {
+	Engine       string
+	ModelLabel   string
+	Effort       string
+	Orchestrator bool
+}
+
 // SessionPreview summarizes in-memory live progress or latest reply for the sidebar hover card and Decision Deck.
 type SessionPreview struct {
-	StatusKind  string // "pending" | "loop" | "stalled" | "running" | "error" | "decision" | "review" | "fyi" | "idle"
+	StatusKind  string // "pending" | "loop" | "stalled" | "running" | "error" | "plan_ready" | "idle"
 	StatusTitle string
 	Snippet     string
 	// SnippetMarkdown is the Markdown source behind Snippet when Snippet is a
@@ -110,7 +120,6 @@ type SessionPreview struct {
 	AddedLines         int
 	DeletedLines       int
 	TestStatus         string // "" | "passed" | "failed"
-	TriageTier         string // "" | "decision" | "review" | "fyi"
 	RiskLevel          agentproto.ApprovalRiskLevel
 	RiskReason         string
 	PendingRequestID   string
@@ -182,6 +191,8 @@ type Host interface {
 	SyncPending(c *ui.Context, projectID string) bool
 	WorktreeSidebarLabel(sess agentproto.Session) string
 	EngineDisplayLabel(tx locales.Messages, engine string) string
+	EffectiveSessionEngine(sess agentproto.Session) string
+	SessionSelectionDisplay(tx locales.Messages, sess agentproto.Session) SessionSelectionDisplay
 	SessionTitleText(title string) string
 	TitleRegenBlockedReason(tx locales.Messages, sess agentproto.Session, turnRunning bool) string
 	IsUntouchedEmptySession(sess agentproto.Session) bool

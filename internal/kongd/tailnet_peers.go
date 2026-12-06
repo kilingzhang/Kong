@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/kongproto"
+	"kong/internal/pathfmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"sort"
 	"strconv"
@@ -27,6 +29,13 @@ func networkStatus(st *ipnstate.Status) kongproto.NetworkStatus {
 		State:    strings.ToLower(st.BackendState),
 		SignedIn: st.HaveNodeKey,
 		AuthURL:  st.AuthURL,
+	}
+	if st.BackendState == "Running" {
+		localPrefixes := make([]netip.Prefix, 0, 2)
+		for _, entry := range lanIPv4Inventory() {
+			localPrefixes = append(localPrefixes, entry.prefix)
+		}
+		n.SubnetRoutes = advertisedSubnetRoutes(st, localPrefixes)
 	}
 	if small, required, recommended := detectSmallMTUCached(); len(small) > 0 {
 		n.SmallMTUWarning = true
@@ -53,6 +62,50 @@ func networkStatus(st *ipnstate.Status) kongproto.NetworkStatus {
 		n.NeedsMachineAuth = true
 	}
 	return n
+}
+
+// advertisedSubnetRoutes lists approved subnet routes offered by other peers
+// that are not already attached to this host. A private address inside one of
+// these prefixes is reached through Tailscale rather than the local LAN.
+func advertisedSubnetRoutes(st *ipnstate.Status, localPrefixes []netip.Prefix) []string {
+	if st == nil {
+		return nil
+	}
+	seen := make(map[netip.Prefix]struct{})
+	routes := make([]string, 0, 4)
+	for _, peer := range st.Peer {
+		if peer == nil || !peer.Online || peer.PrimaryRoutes == nil {
+			continue
+		}
+		for _, prefix := range peer.PrimaryRoutes.All() {
+			if !prefix.IsValid() {
+				continue
+			}
+			prefix = prefix.Masked()
+			if prefix.Bits() == 0 || prefixOverlapsAny(prefix, localPrefixes) {
+				continue
+			}
+			if _, dup := seen[prefix]; dup {
+				continue
+			}
+			seen[prefix] = struct{}{}
+			routes = append(routes, prefix.String())
+		}
+	}
+	sort.Strings(routes)
+	if len(routes) == 0 {
+		return nil
+	}
+	return routes
+}
+
+func prefixOverlapsAny(prefix netip.Prefix, others []netip.Prefix) bool {
+	for _, other := range others {
+		if prefix.Overlaps(other) {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *tailnetService) monitor(ctx context.Context, node *tsnet.Server, lc *local.Client, done chan struct{}) {
@@ -381,9 +434,9 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]kongproto.Discove
 				return
 			}
 			remoteSt := hit.status
-			lbl := strings.TrimSpace(remoteSt.HostLabel)
+			lbl := strings.TrimSpace(pathfmt.DisplayHostLabel(remoteSt.HostLabel))
 			if lbl == "" {
-				lbl = pt.label
+				lbl = strings.TrimSpace(pathfmt.DisplayHostLabel(pt.label))
 			}
 			if lbl == "" {
 				lbl = remoteSt.HostID

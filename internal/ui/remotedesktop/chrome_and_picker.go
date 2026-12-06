@@ -344,7 +344,7 @@ func (r *Controller) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette)
 					for _, rec := range hosts {
 						hostRec := rec
 						conn, _ := r.host.HostConnSnapshot(hostRec.ID)
-						label := kit.DisplayHostLabel(hostRec.Label)
+						label := remoteDesktopRecordDisplayLabel(hostRec)
 						if label == "" {
 							label = tx.DevicesPairedUnnamed()
 						}

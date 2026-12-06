@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"kong/internal/aiprovider"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/translate"
@@ -23,8 +24,10 @@ const (
 )
 
 type nodeSecretsFile struct {
-	Version           int    `json:"version"`
-	TranslationAPIKey string `json:"translation_api_key,omitempty"`
+	Version           int               `json:"version"`
+	TranslationAPIKey string            `json:"translation_api_key,omitempty"`
+	AIProviderAPIKeys map[string]string `json:"ai_provider_api_keys,omitempty"`
+	SystemOneToken    string            `json:"systemone_token,omitempty"`
 }
 
 func (s *Server) loadNodeSecretsLocked() nodeSecretsFile {
@@ -72,6 +75,44 @@ func (s *Server) SetTranslationAPIKey(key string) error {
 	}
 	sec.TranslationAPIKey = clean
 	return s.saveNodeSecretsLocked(sec)
+}
+
+// AIProviderAPIKey returns the node-local API key for providerID from the 0600 secret store.
+func (s *Server) AIProviderAPIKey(providerID string) string {
+	id := strings.TrimSpace(providerID)
+	if id == "" {
+		return ""
+	}
+	s.docs.configMu.Lock()
+	defer s.docs.configMu.Unlock()
+	return strings.TrimSpace(s.loadNodeSecretsLocked().AIProviderAPIKeys[id])
+}
+
+// AIProviderAPIKeysSnapshot returns a cloned map of stored provider API keys.
+func (s *Server) AIProviderAPIKeysSnapshot() map[string]string {
+	s.docs.configMu.Lock()
+	defer s.docs.configMu.Unlock()
+	return maps.Clone(s.loadNodeSecretsLocked().AIProviderAPIKeys)
+}
+
+// SystemOneToken returns this node's SystemOne bearer token from the 0600 secret store.
+func (s *Server) SystemOneToken() string {
+	s.docs.configMu.Lock()
+	defer s.docs.configMu.Unlock()
+	return strings.TrimSpace(s.loadNodeSecretsLocked().SystemOneToken)
+}
+
+func applyNodeSecretMetadataLocked(cfg *kongproto.NodeConfig, sec nodeSecretsFile) {
+	if cfg == nil {
+		return
+	}
+	kongproto.StripNodeConfigSecrets(cfg)
+	cfg.Translation.HasAPIKey = strings.TrimSpace(sec.TranslationAPIKey) != ""
+	for i := range cfg.AI.Providers {
+		id := strings.TrimSpace(cfg.AI.Providers[i].ID)
+		cfg.AI.Providers[i].HasAPIKey = id != "" && strings.TrimSpace(sec.AIProviderAPIKeys[id]) != ""
+	}
+	cfg.AI.SystemOne.HasToken = strings.TrimSpace(sec.SystemOneToken) != ""
 }
 
 func (s *Server) loadNodeConfigLocked() kongproto.NodeConfig {
@@ -188,10 +229,7 @@ func (s *Server) loadNodeConfigLocked() kongproto.NodeConfig {
 		}
 	}
 	// Never keep write-only secrets in NodeConfig struct memory or JSON.
-	cfg.Network.AuthKey = ""
-	cfg.Translation.APIKey = ""
-	cfg.Translation.ClearAPIKey = false
-	cfg.Translation.HasAPIKey = strings.TrimSpace(s.loadNodeSecretsLocked().TranslationAPIKey) != ""
+	applyNodeSecretMetadataLocked(&cfg, s.loadNodeSecretsLocked())
 	s.nodeConfig = cfg
 	return s.nodeConfig
 }
@@ -208,11 +246,9 @@ func (s *Server) TranslationConfigSnapshot() kongproto.NodeTranslationServiceCon
 }
 
 func (s *Server) saveNodeConfigLocked(cfg kongproto.NodeConfig) error {
+	cfg = kongproto.CloneNodeConfig(cfg)
 	kongrpc.NormalizeNodeConfig(&cfg)
-	cfg.Network.AuthKey = ""
-	cfg.Translation.APIKey = ""
-	cfg.Translation.ClearAPIKey = false
-	cfg.Translation.HasAPIKey = strings.TrimSpace(s.loadNodeSecretsLocked().TranslationAPIKey) != ""
+	applyNodeSecretMetadataLocked(&cfg, s.loadNodeSecretsLocked())
 
 	if s.db != nil {
 		rev := cfg.Revision
@@ -228,17 +264,14 @@ func (s *Server) saveNodeConfigLocked(cfg kongproto.NodeConfig) error {
 	return nil
 }
 
-// RedactedNodeConfig returns this node's NodeConfig with HasAPIKey populated
-// and write-only secrets cleared.
+// RedactedNodeConfig returns this node's NodeConfig with secret presence flags
+// populated and write-only secrets cleared.
 func (s *Server) RedactedNodeConfig() kongproto.NodeConfig {
 	s.docs.configMu.Lock()
 	defer s.docs.configMu.Unlock()
-	cfg := s.loadNodeConfigLocked()
+	cfg := kongproto.CloneNodeConfig(s.loadNodeConfigLocked())
 	cfg.Network = s.currentNetworkSettingsSnapshot()
-	cfg.Network.AuthKey = ""
-	cfg.Translation.APIKey = ""
-	cfg.Translation.ClearAPIKey = false
-	cfg.Translation.HasAPIKey = strings.TrimSpace(s.loadNodeSecretsLocked().TranslationAPIKey) != ""
+	applyNodeSecretMetadataLocked(&cfg, s.loadNodeSecretsLocked())
 	return cfg
 }
 
@@ -252,15 +285,95 @@ func (s *Server) currentNetworkSettingsSnapshot() kongproto.ServerSettings {
 	return st
 }
 
+type nodeSecretMutationInput struct {
+	aiAbsent          bool
+	providers         []kongproto.AIProviderConfig
+	newAPIKey         string
+	clearAPIKey       bool
+	newProviderKeys   map[string]string
+	clearProviderKeys map[string]bool
+	newSysToken       string
+	clearSysToken     bool
+}
+
+func applyNodeSecretMutations(sec *nodeSecretsFile, in nodeSecretMutationInput) bool {
+	if sec == nil {
+		return false
+	}
+	changed := false
+	if in.clearAPIKey {
+		if sec.TranslationAPIKey != "" {
+			sec.TranslationAPIKey = ""
+			changed = true
+		}
+	} else if in.newAPIKey != "" && sec.TranslationAPIKey != in.newAPIKey {
+		sec.TranslationAPIKey = in.newAPIKey
+		changed = true
+	}
+
+	for id := range in.clearProviderKeys {
+		if sec.AIProviderAPIKeys != nil && sec.AIProviderAPIKeys[id] != "" {
+			delete(sec.AIProviderAPIKeys, id)
+			changed = true
+		}
+	}
+	for id, k := range in.newProviderKeys {
+		if sec.AIProviderAPIKeys == nil {
+			sec.AIProviderAPIKeys = make(map[string]string)
+		}
+		if sec.AIProviderAPIKeys[id] != k {
+			sec.AIProviderAPIKeys[id] = k
+			changed = true
+		}
+	}
+	if !in.aiAbsent && len(sec.AIProviderAPIKeys) > 0 {
+		keep := make(map[string]bool, len(in.providers))
+		for _, p := range in.providers {
+			if id := strings.TrimSpace(p.ID); id != "" {
+				keep[id] = true
+			}
+		}
+		for id := range sec.AIProviderAPIKeys {
+			if !keep[id] {
+				delete(sec.AIProviderAPIKeys, id)
+				changed = true
+			}
+		}
+	}
+
+	if in.clearSysToken {
+		if sec.SystemOneToken != "" {
+			sec.SystemOneToken = ""
+			changed = true
+		}
+	} else if in.newSysToken != "" && sec.SystemOneToken != in.newSysToken {
+		sec.SystemOneToken = in.newSysToken
+		changed = true
+	}
+	return changed
+}
+
 func nodeConfigContentEqual(a, b kongproto.NodeConfig) bool {
+	a = kongproto.CloneNodeConfig(a)
+	b = kongproto.CloneNodeConfig(b)
 	a.Revision, b.Revision = 0, 0
 	a.UpdatedAtUnixMs, b.UpdatedAtUnixMs = 0, 0
-	a.Network.AuthKey, b.Network.AuthKey = "", ""
-	a.Translation.APIKey, b.Translation.APIKey = "", ""
-	a.Translation.ClearAPIKey, b.Translation.ClearAPIKey = false, false
+	kongproto.StripNodeConfigSecrets(&a)
+	kongproto.StripNodeConfigSecrets(&b)
 	ab, errA := json.Marshal(a)
 	bb, errB := json.Marshal(b)
 	return errA == nil && errB == nil && bytes.Equal(ab, bb)
+}
+
+func nodeAIConfigZero(ai kongproto.NodeAIConfig) bool {
+	return strings.TrimSpace(ai.DefaultProviderID) == "" &&
+		len(ai.Providers) == 0 &&
+		!ai.SystemOne.Enabled &&
+		strings.TrimSpace(ai.SystemOne.Endpoint) == "" &&
+		strings.TrimSpace(ai.SystemOne.Model) == "" &&
+		ai.SystemOne.TimeoutMs == 0 &&
+		strings.TrimSpace(ai.SystemOne.Token) == "" &&
+		!ai.SystemOne.ClearToken
 }
 
 // nodeTranslationPluginZero reports whether p carries no Phrase Translate
@@ -273,23 +386,73 @@ func nodeTranslationPluginZero(p kongproto.NodeTranslationPluginConfig) bool {
 		len(p.AgentOverrides) == 0 && len(p.SessionOverrides) == 0
 }
 
-func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeConfig) (kongproto.NodeConfig, *kongproto.APIError) {
-	pluginAbsent := nodeTranslationPluginZero(incoming.Translation.Plugin)
-	// Validate translation base URL when provided.
+func extractAndValidateNodeConfigInputs(incoming *kongproto.NodeConfig) (nodeSecretMutationInput, *kongproto.APIError) {
 	if rawURL := strings.TrimSpace(incoming.Translation.BaseURL); rawURL != "" {
 		normURL, err := translate.ValidateBaseURL(rawURL)
 		if err != nil {
-			return kongproto.NodeConfig{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+			return nodeSecretMutationInput{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		incoming.Translation.BaseURL = normURL
+	}
+	for i := range incoming.AI.Providers {
+		if rawURL := strings.TrimSpace(incoming.AI.Providers[i].BaseURL); rawURL != "" {
+			normURL, err := aiprovider.ValidateEndpointURL(rawURL, "AI provider base URL")
+			if err != nil {
+				return nodeSecretMutationInput{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+			}
+			incoming.AI.Providers[i].BaseURL = normURL
+		}
+	}
+	if rawEP := strings.TrimSpace(incoming.AI.SystemOne.Endpoint); rawEP != "" {
+		normEP, err := aiprovider.ValidateEndpointURL(rawEP, "SystemOne endpoint")
+		if err != nil {
+			return nodeSecretMutationInput{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+		}
+		incoming.AI.SystemOne.Endpoint = normEP
 	}
 	if strings.EqualFold(strings.TrimSpace(incoming.Proxy.Mode), kongproto.ProxyModeManual) && strings.TrimSpace(incoming.Proxy.URL) != "" {
 		normProxyURL, err := netproxy.ValidateManualURL(incoming.Proxy.URL)
 		if err != nil {
-			return kongproto.NodeConfig{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+			return nodeSecretMutationInput{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		incoming.Proxy.URL = normProxyURL
 	}
+
+	secIn := nodeSecretMutationInput{
+		newAPIKey:     strings.TrimSpace(incoming.Translation.APIKey),
+		clearAPIKey:   incoming.Translation.ClearAPIKey,
+		newSysToken:   strings.TrimSpace(incoming.AI.SystemOne.Token),
+		clearSysToken: incoming.AI.SystemOne.ClearToken,
+	}
+	for i := range incoming.AI.Providers {
+		id := strings.TrimSpace(incoming.AI.Providers[i].ID)
+		if id == "" {
+			continue
+		}
+		if k := strings.TrimSpace(incoming.AI.Providers[i].APIKey); k != "" {
+			if secIn.newProviderKeys == nil {
+				secIn.newProviderKeys = make(map[string]string)
+			}
+			secIn.newProviderKeys[id] = k
+		} else if incoming.AI.Providers[i].ClearAPIKey {
+			if secIn.clearProviderKeys == nil {
+				secIn.clearProviderKeys = make(map[string]bool)
+			}
+			secIn.clearProviderKeys[id] = true
+		}
+	}
+	return secIn, nil
+}
+
+func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeConfig) (kongproto.NodeConfig, *kongproto.APIError) {
+	incoming = kongproto.CloneNodeConfig(incoming)
+	pluginAbsent := nodeTranslationPluginZero(incoming.Translation.Plugin)
+	aiAbsent := nodeAIConfigZero(incoming.AI)
+	secIn, apiErr := extractAndValidateNodeConfigInputs(&incoming)
+	if apiErr != nil {
+		return kongproto.NodeConfig{}, apiErr
+	}
+	secIn.aiAbsent = aiAbsent
 
 	// Preserve existing network settings if caller sent zero-value Network block.
 	if strings.TrimSpace(incoming.Network.Hostname) == "" && strings.TrimSpace(incoming.Network.ControlURL) == "" {
@@ -310,11 +473,9 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 		}
 	}
 
-	newAPIKey := strings.TrimSpace(incoming.Translation.APIKey)
-	clearAPIKey := incoming.Translation.ClearAPIKey
-	incoming.Translation.APIKey = ""
-	incoming.Translation.ClearAPIKey = false
+	kongproto.StripNodeConfigSecrets(&incoming)
 	kongrpc.NormalizeNodeConfig(&incoming)
+	secIn.providers = incoming.AI.Providers
 
 	s.docs.configMu.Lock()
 	cur := s.loadNodeConfigLocked()
@@ -323,33 +484,23 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 	if pluginAbsent && cur.Translation.Plugin.Configured {
 		incoming.Translation.Plugin = cur.Translation.Plugin
 	}
+	// Preserve existing AI config when an older client omits it completely.
+	if aiAbsent {
+		incoming.AI = kongproto.CloneNodeConfig(cur).AI
+	}
 	// Keep local onboarding completion monotonic across partial or older-client updates.
 	if cur.OnboardingCompleted {
 		incoming.OnboardingCompleted = true
 	}
-	secretChanged := false
-	if clearAPIKey {
-		sec := s.loadNodeSecretsLocked()
-		if sec.TranslationAPIKey != "" {
-			sec.TranslationAPIKey = ""
-			if err := s.saveNodeSecretsLocked(sec); err != nil {
-				s.docs.configMu.Unlock()
-				return kongproto.NodeConfig{}, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
-			}
-			secretChanged = true
-		}
-	} else if newAPIKey != "" {
-		sec := s.loadNodeSecretsLocked()
-		if sec.TranslationAPIKey != newAPIKey {
-			sec.TranslationAPIKey = newAPIKey
-			if err := s.saveNodeSecretsLocked(sec); err != nil {
-				s.docs.configMu.Unlock()
-				return kongproto.NodeConfig{}, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
-			}
-			secretChanged = true
+	sec := s.loadNodeSecretsLocked()
+	secretChanged := applyNodeSecretMutations(&sec, secIn)
+	if secretChanged {
+		if err := s.saveNodeSecretsLocked(sec); err != nil {
+			s.docs.configMu.Unlock()
+			return kongproto.NodeConfig{}, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
 		}
 	}
-	incoming.Translation.HasAPIKey = strings.TrimSpace(s.loadNodeSecretsLocked().TranslationAPIKey) != ""
+	applyNodeSecretMetadataLocked(&incoming, sec)
 	if !secretChanged && nodeConfigContentEqual(cur, incoming) {
 		s.docs.configMu.Unlock()
 		return cur, nil
@@ -362,6 +513,8 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 		return kongproto.NodeConfig{}, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
 	}
 	s.docs.configMu.Unlock()
+
+	s.syncAIProviderRegistry()
 
 	if proxyChanged {
 		netproxy.ApplyConfig(incoming.Proxy)

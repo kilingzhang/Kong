@@ -17,6 +17,8 @@ func hostDialInputChanged(prev, next HostDialInput) bool {
 	if prev.SSHEndpoint != next.SSHEndpoint ||
 		prev.RelaySecret != next.RelaySecret ||
 		prev.AllowSSH != next.AllowSSH ||
+		prev.RoutePolicy != next.RoutePolicy ||
+		prev.P2PPolicy != next.P2PPolicy ||
 		prev.Card.TLSFP != next.Card.TLSFP ||
 		!slices.Equal(prev.RawEndpoints, next.RawEndpoints) ||
 		!slices.Equal(prev.Card.AllEndpoints(), next.Card.AllEndpoints()) {
@@ -48,6 +50,9 @@ func (hc *HostConnector[T]) UpdateInput(in HostDialInput, resetAuth bool) {
 	prevSeenMs := hc.presence.lastSeenMs
 	wasDormant := hc.presence.dormant
 	authCleared := resetAuth && hc.authFailed
+	policyChanged := prevInput.RoutePolicy != norm.RoutePolicy || prevInput.P2PPolicy != norm.P2PPolicy
+	prevRoutePolicy := prevInput.RoutePolicy
+	prevP2PPolicy := prevInput.P2PPolicy
 
 	hc.input = norm
 	if resetAuth {
@@ -58,7 +63,8 @@ func (hc *HostConnector[T]) UpdateInput(in HostDialInput, resetAuth bool) {
 	credsOrEndpointsChanged := hostDialInputChanged(prevInput, norm)
 	lanEndpointsAdded := norm.Card.Channels.LAN.Enabled && len(norm.Card.Channels.LAN.Endpoints) > 0 &&
 		(!prevInput.Card.Channels.LAN.Enabled || !slices.Equal(prevInput.Card.Channels.LAN.Endpoints, norm.Card.Channels.LAN.Endpoints))
-	if hc.state == HostStateConnected && hc.activeChannel != ChannelLAN && hc.activeChannel != ChannelSSH && lanEndpointsAdded {
+	if hc.state == HostStateConnected && hc.activeChannel != ChannelLAN && hc.activeChannel != ChannelSSH &&
+		norm.RoutePolicy.FixedChannel() == "" && lanEndpointsAdded {
 		hc.lanCooldownSig = ""
 		hc.connectedSnap.HasLAN = false
 		enableLANStatus(&hc.statuses)
@@ -163,6 +169,9 @@ func (hc *HostConnector[T]) UpdateInput(in HostDialInput, resetAuth bool) {
 	}
 	if shouldWake {
 		hc.signalWake()
+	}
+	if policyChanged {
+		hc.applyRoutePolicyChange(prevRoutePolicy, prevP2PPolicy, norm.RoutePolicy, norm.P2PPolicy)
 	}
 }
 

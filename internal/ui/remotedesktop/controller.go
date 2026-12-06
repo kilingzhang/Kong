@@ -427,7 +427,7 @@ func (r *Controller) enabledRemoteHosts() []kongproto.HostRecord {
 	seenHostID := make(map[string]bool)
 	records := r.host.RemoteHostsSnapshot()
 	if ingress, ok := r.mobileIngressRemoteDesktopHost(); ok {
-		if kit.DisplayHostLabel(ingress.Label) == "" {
+		if lbl := remoteDesktopRecordDisplayLabel(ingress); lbl == "" || kit.IsSyntheticHostLabel(lbl) {
 			for _, rec := range records {
 				idMatch := ingress.ID != "" && strings.EqualFold(strings.TrimSpace(ingress.ID), strings.TrimSpace(rec.ID))
 				hostMatch := ingress.HostID != "" && strings.EqualFold(strings.TrimSpace(ingress.HostID), strings.TrimSpace(rec.HostID))
@@ -506,7 +506,7 @@ func (r *Controller) isRemoteDesktopActiveForBlock(blockID string) bool {
 
 func (r *Controller) remoteDesktopTooltipForBlock(tx locales.Messages, blockID string) string {
 	if rec, ok := r.sessionRemoteDesktopHost(blockID); ok {
-		lbl := kit.DisplayHostLabel(rec.Label)
+		lbl := remoteDesktopRecordDisplayLabel(rec)
 		if lbl != "" {
 			return tx.RemoteDesktopSessionHostTooltip(lbl)
 		}
@@ -602,7 +602,7 @@ func (r *Controller) openRemoteDesktopHost(rec kongproto.HostRecord) {
 }
 
 func (r *Controller) openRemoteDesktopHostEmbedded(rec kongproto.HostRecord, anchorBlockID string) string {
-	title := kit.DisplayHostLabel(rec.Label)
+	title := remoteDesktopRecordDisplayLabel(rec)
 	if title == "" {
 		title = r.host.Msg().RpSurfaceRemoteDesktop()
 	}
@@ -668,7 +668,7 @@ func (r *Controller) dockRemoteDesktopToRightPanel() {
 	if anchorID == "" {
 		return
 	}
-	title := strings.TrimSpace(st.label)
+	title := kit.FirstDisplayHostLabel(st.label)
 	if title == "" {
 		title = r.host.Msg().RpSurfaceRemoteDesktop()
 	}
@@ -699,8 +699,10 @@ func (r *Controller) openRemoteDesktopHostInWindow(rec kongproto.HostRecord, inS
 // WindowTitle returns the localized OS window title for the active Remote Desktop session.
 func (r *Controller) WindowTitle() string {
 	title := r.host.Msg().RemoteDesktopTitle()
-	if st := r.remoteDesktopState(); r != nil && st.label != "" {
-		title = st.label + " — " + title
+	if st := r.remoteDesktopState(); r != nil {
+		if label := kit.FirstDisplayHostLabel(st.label); label != "" {
+			title = label + " — " + title
+		}
 	}
 	return title
 }
@@ -739,8 +741,10 @@ func (r *Controller) RenderEmbeddedSurface(c *ui.Context, opts EmbeddedSurfaceOp
 	if !st.open || st.connMeta.embeddedRPBlockID != opts.RightPanelID || st.connMeta.embeddedSurfaceID != opts.SurfaceID {
 		return false
 	}
-	if opts.SetTitle != nil && strings.TrimSpace(st.label) != "" {
-		opts.SetTitle(strings.TrimSpace(st.label))
+	if opts.SetTitle != nil {
+		if label := kit.FirstDisplayHostLabel(st.label); label != "" {
+			opts.SetTitle(label)
+		}
 	}
 	if !st.residency.occluded && !st.appShot.occluded &&
 		(st.residency.parkMode == rdParkEmbeddedHidden || (!st.softKB.pausedAt.IsZero() && st.softKB.pausedForBackground && st.residency.parkMode != rdParkOSBackground)) {
@@ -801,8 +805,10 @@ func (r *Controller) IsCoveringMainWindow() bool {
 // EmbeddedTitle returns the live connected host label when the Right Panel tab owns this session.
 func (r *Controller) EmbeddedTitle(rpID, surfID string) (string, bool) {
 	st := r.remoteDesktopState()
-	if r.IsEmbeddedAt(rpID, surfID) && strings.TrimSpace(st.label) != "" {
-		return strings.TrimSpace(st.label), true
+	if r.IsEmbeddedAt(rpID, surfID) {
+		if label := kit.FirstDisplayHostLabel(st.label); label != "" {
+			return label, true
+		}
 	}
 	return "", false
 }

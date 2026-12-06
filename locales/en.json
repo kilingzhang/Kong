@@ -1858,9 +1858,6 @@
   "agentSlashHeader": "Commands",
   "agentSlashCompactDesc": "Summarize & compact conversation context",
   "agentSlashNewDesc": "Start a new session",
-  "agentSlashModelDesc": "Switch model or reasoning effort",
-  "agentSlashSandboxDesc": "Cycle sandbox permissions",
-  "agentSlashFastDesc": "Toggle Fast mode",
   "agentSlashClearDesc": "Clear current draft & attachments",
   "agentDropFilesHint": "Drop files or images to attach",
   "agentPastedImageLabel": "Pasted image",
@@ -2380,7 +2377,6 @@
   },
   "screensaverTasksCompleted": "All sessions completed",
   "trayExitScreensaver": "Exit ScreenSaver",
-  "agentSlashEffortDesc": "Cycle reasoning effort",
   "agentReqSuggestedRule": "Suggested rule",
   "agentReqAllowAlwaysRule": "Always allow rule",
   "agentReqOutcomeAcceptedRule": "Approved · rule saved",
@@ -5026,6 +5022,19 @@
   "serverIrohRelaySyncICloud": "Synced privately across your devices via iCloud",
   "serverIrohRelaySyncLocal": "Saved locally on this device",
   "serverIrohRelayCopyAll": "Copy URLs",
+  "serverIrohRelayAutoSelect": "Automatically pick the fastest",
+  "serverIrohRelayAutoDetail": "Uses the lowest-latency relay from your relay pool.",
+  "serverIrohRelayFixedTag": "Fixed",
+  "serverIrohRelayUseFixed": "Use",
+  "serverIrohRelayFixedMergeNote": "A fixed relay is used alone; other relays are not merged.",
+  "serverIrohRelayFixedNoteFmt": "Pinned to {relay}",
+  "@serverIrohRelayFixedNoteFmt": {
+    "placeholders": {
+      "relay": {
+        "type": "String"
+      }
+    }
+  },
   "serverIrohPrivateDiscoveryLabel": "Private Discovery Only",
   "serverIrohPrivateDiscoveryDetail": "Disable public Iroh DNS discovery and rely on iCloud Mesh, pairing bundles, and local network only.",
   "serverThisDeviceHeading": "This Device",
@@ -6118,6 +6127,7 @@
   "schedTaskRunStatusRunning": "Running",
   "schedTaskRunStatusSucceeded": "Succeeded",
   "schedTaskRunStatusFailed": "Failed",
+  "schedTaskRunStatusPaused": "Loop paused",
   "schedTaskOpenThread": "Open thread",
   "schedTaskEnableLabelFmt": "Enable {title}",
   "@schedTaskEnableLabelFmt": {
@@ -6825,7 +6835,7 @@
   "catAgents": "Agents",
   "catSessions": "Sessions",
   "catTools": "Plugins & Tools",
-  "searchKeywordsAgents": "agents coding agents cli runtime binary codex claude antigravity agy cursor opencode grok pi kimi install update uninstall account profile login auth role slots planner executor verifier researcher orchestrator",
+  "searchKeywordsAgents": "agents coding agents cli runtime binary codex claude antigravity agy cursor opencode grok pi kimi install update uninstall account profile login auth role slots planner executor verifier researcher orchestrator ai provider openai model endpoint api key systemone noul",
   "searchKeywordsSessions": "sessions workspaces follow-up queue steer running send voice microphone built-in archive archived threads auto-archive settled 3d 7d 30d restore delete import history sync worktree git branch cleanup resource protection cpu memory budget auto continue restart hide warnings prompt suggestions minimal stream loop protection observe block repeat suspected",
   "searchKeywordsTools": "plugins tools extensions artideck lan access adeck local network private ip subnet network interface phrase translate translation bilingual mobile devices simulator ios android emulator device hub agent-device ssh host kong cli path terminal shell zsh bash powershell font size line height cursor blink option alt copy right click scrollback exit",
   "resourceDiagnosticCPUReading": "CPU {used}% (limit {limit}%; 100% = one logical core)",
@@ -6865,6 +6875,28 @@
   "remoteRoutesTestAll": "Test All",
   "remoteRouteCopy": "Copy Address",
   "remoteRouteCopied": "Copied",
+  "remoteRoutePolicyTitle": "Connection route",
+  "remoteRoutePolicyAuto": "Auto",
+  "remoteRoutePolicyAutoDetail": "Automatically picks the fastest available route.",
+  "remoteRoutePolicyFixedFmt": "Fixed · {channel}",
+  "@remoteRoutePolicyFixedFmt": {
+    "placeholders": {
+      "channel": {
+        "type": "String"
+      }
+    }
+  },
+  "remoteRoutePolicyFixedHint": "Fixed (no automatic fallback)",
+  "remoteRoutePolicyFixedDetail": "Only the fixed route is dialed; automatic switching is off.",
+  "remoteRoutePolicyPin": "Fix",
+  "remoteRoutePolicyPinned": "Fixed",
+  "remoteRoutePolicyPinTooltip": "Always use this route for this device",
+  "remoteChannelSkipFixedOther": "Fixed to another route",
+  "remoteP2PPolicyTitle": "P2P path",
+  "remoteP2PPolicyAuto": "Auto (prefer direct)",
+  "remoteP2PRelayPeerDetail": "Peer's current relay",
+  "remoteP2PRelayNeedsPeer": "The peer must also use this relay",
+  "remoteP2PRelayNone": "The peer has not advertised a relay yet",
   "remoteStatusAuthFailed": "Authentication failed — re-pair required",
   "remoteChannelSkipDisabledOnPeer": "Disabled on host",
   "remoteChannelSkipNoLocalLAN": "No local Wi-Fi or Ethernet",
@@ -7767,6 +7799,15 @@
       }
     }
   },
+  "remoteTransportTailscaleSubnet": "Tailscale Subnet",
+  "remoteTransportTailscaleSubnetDERPFmt": "Tailscale Subnet · {relay}",
+  "@remoteTransportTailscaleSubnetDERPFmt": {
+    "placeholders": {
+      "relay": {
+        "type": "String"
+      }
+    }
+  },
   "remoteDesktopMetricTraffic": "Traffic",
   "remoteDesktopDebugTraffic": "Traffic",
   "sidebarOpenConnections": "Connections",
@@ -7847,6 +7888,9 @@
   "sidebarGroupByStatus": "Group by status",
   "sidebarRowsCompact": "Compact session list",
   "sidebarRowsComfortable": "Expanded session list",
+  "sidebarHideIdleEnable": "Only show active & attention",
+  "sidebarHideIdleDisable": "Show idle sessions",
+  "sidebarHideIdleEmpty": "No running or attention sessions",
   "sidebarSettleRead": "Settle read",
   "sidebarSettleReadTooltip": "{count, plural, one {Settle # read session} other {Settle # read sessions}}",
   "@sidebarSettleReadTooltip": {
@@ -7917,7 +7961,7 @@
       }
     }
   },
-  "sidebarLoopReasonScope": "Modified {count} files outside workspace: {target}",
+  "sidebarLoopReasonScope": "Modified {count} files outside workspace. Latest change: {target}",
   "@sidebarLoopReasonScope": {
     "placeholders": {
       "count": {
@@ -7929,9 +7973,8 @@
     }
   },
   "sidebarStatusLoopAlert": "Suspected loop",
-  "sidebarStatusDecision": "Needs decision",
-  "sidebarStatusReview": "Ready to review",
-  "sidebarStatusFyi": "Note",
+  "sidebarStatusAwaitingInput": "Awaiting input",
+  "sidebarStatusPlanReady": "Plan ready",
   "sidebarHoverAllow": "Allow",
   "sidebarHoverAllowRemember": "Allow & remember",
   "sidebarHoverDeny": "Deny",
@@ -8026,5 +8069,120 @@
   "trayTriageSettle": "Settle",
   "trayTriageOpen": "Open",
   "shortcutAction_session_decision_deck": "Open Decision Deck",
-  "paletteCmdDecisionDeck": "Open Decision Deck"
+  "paletteCmdDecisionDeck": "Open Decision Deck",
+  "agentsModelServicesHeading": "Model Services",
+  "aiProvidersTitle": "AI Providers",
+  "aiProvidersDesc": "Configure OpenAI-compatible endpoints shared by extensions and agent tools.",
+  "aiProvidersSummaryEmpty": "Not configured",
+  "aiProvidersSummaryCountFmt": "{count} enabled",
+  "@aiProvidersSummaryCountFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "aiProvidersSummaryDefaultFmt": "{count} enabled · {name}",
+  "@aiProvidersSummaryDefaultFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "aiProvidersListHeading": "Configured Providers",
+  "aiProvidersAddAction": "Add Provider",
+  "aiProvidersEmptyHint": "No AI providers configured yet. Add an OpenAI-compatible gateway (such as local Magpie, OpenAI, DeepSeek, or Ollama) so extensions can reuse it.",
+  "aiProvidersProtocolLabel": "Protocol",
+  "aiProvidersProtocolOpenAI": "OpenAI-compatible",
+  "aiProvidersDefaultBadge": "Default",
+  "aiProvidersDisabledBadge": "Disabled",
+  "aiProvidersSetDefaultAction": "Set Default",
+  "aiProvidersEditAction": "Edit",
+  "aiProvidersCloseAction": "Close",
+  "aiProvidersDeleteAction": "Delete",
+  "aiProvidersEditorNewHeading": "New AI Provider",
+  "aiProvidersEditorEditHeading": "Edit AI Provider",
+  "aiProvidersNameLabel": "Name",
+  "aiProvidersNamePlaceholder": "Local Magpie",
+  "aiProvidersEnabledLabel": "Enabled",
+  "aiProvidersBaseURLLabel": "Base URL",
+  "aiProvidersModelLabel": "Default Model",
+  "aiProvidersModelPlaceholder": "Auto-select from /models",
+  "aiProvidersAPIKeyLabel": "API Key",
+  "aiProvidersAPIKeySaved": "Saved",
+  "aiProvidersAPIKeyClear": "Clear",
+  "aiProvidersAllowMeshBorrowLabel": "Allow mesh nodes to borrow",
+  "aiProvidersSaveAction": "Save",
+  "aiProvidersCancelAction": "Cancel",
+  "aiProvidersTestAction": "Test Connection",
+  "aiProvidersTestingAction": "Testing…",
+  "aiProvidersRefreshModelsAction": "Fetch Models",
+  "aiProvidersTestOKFmt": "Connected · {model} ({ms}ms)",
+  "@aiProvidersTestOKFmt": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "aiProvidersValidationRequired": "Name and Base URL are required.",
+  "systemOneTitle": "SystemOne",
+  "systemOneDesc": "Configure the SystemOne Noul endpoint for fast structured checks and future extensions.",
+  "systemOneSummaryDisabled": "Disabled",
+  "systemOneSummaryEnabledFmt": "Enabled · {model}",
+  "@systemOneSummaryEnabledFmt": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "systemOneEnabledLabel": "Enable SystemOne",
+  "systemOneEnabledDesc": "Allow extensions and future tools to query this node's SystemOne endpoint.",
+  "systemOneEndpointLabel": "Endpoint URL",
+  "systemOneModelLabel": "Model",
+  "systemOneTimeoutLabel": "Timeout (ms)",
+  "systemOneTokenLabel": "Bearer Token",
+  "systemOneTestOKFmt": "Connected · {model} ({ms}ms)",
+  "@systemOneTestOKFmt": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "systemOneFootnote": "SystemOne runs only when explicitly invoked by a feature; it does not change structured session runtime statuses.",
+  "extTransBackendSourceLabel": "Model Service",
+  "extTransBackendSourceDesc": "Reuse an AI Provider from Agents settings, or enter a dedicated endpoint below.",
+  "extTransBackendCustomOption": "Custom endpoint",
+  "extTransBackendDefaultFmt": "Default AI Provider ({name})",
+  "@extTransBackendDefaultFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extTransBackendDefaultNone": "Default AI Provider",
+  "extTransBackendManageAction": "Manage AI Providers",
+  "extTransBackendMissingWarn": "The selected AI Provider was deleted. Choose another provider or switch to Custom endpoint.",
+  "extTransBackendDisabledWarn": "This AI Provider is currently disabled in Agents settings.",
+  "extTransModelFollowProviderFmt": "Provider default ({model})",
+  "@extTransModelFollowProviderFmt": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  }
 }

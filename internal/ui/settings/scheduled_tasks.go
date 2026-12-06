@@ -572,12 +572,23 @@ func (s *Controller) renderScheduledTaskRow(
 					s.renderScheduledRunStatusBadge(c, p, tx, task.LastRunStatus)
 				}
 
+				linkSessID := ""
+				linkLabel := tx.SchedTaskOpenThread()
 				if task.SessionID != "" && agentproto.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID) != agentproto.ScheduledThreadModeNewThread {
-					qualSessID := kit.QualifyServerEntityID(serverID, task.SessionID)
-					linkLabel := tx.SchedTaskOpenThread()
-					if sess, ok := s.host.FindSessionAny(qualSessID); ok && strings.TrimSpace(sess.Title) != "" {
+					linkSessID = kit.QualifyServerEntityID(serverID, task.SessionID)
+					if sess, ok := s.host.FindSessionAny(linkSessID); ok && strings.TrimSpace(sess.Title) != "" {
 						linkLabel = sess.Title
 					}
+				} else if lastSessID := strings.TrimSpace(task.LastRunSessionID); lastSessID != "" {
+					qualLastSessID := kit.QualifyServerEntityID(serverID, lastSessID)
+					if sess, ok := s.host.FindSessionAny(qualLastSessID); ok {
+						linkSessID = qualLastSessID
+						if strings.TrimSpace(sess.Title) != "" {
+							linkLabel = sess.Title
+						}
+					}
+				}
+				if linkSessID != "" {
 					linkBtn := ui.ButtonBase(c.Key("sched-task-thread-"+taskKey)).Label(linkLabel).
 						Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.10)).Center()
 					if kit.TouchHover(c, linkBtn) {
@@ -587,7 +598,7 @@ func (s *Controller) renderScheduledTaskRow(
 						ui.Text(c, linkLabel).FontSize(11).TextColor(p.Accent).SingleLine().Ellipsis("…").MaxWidth(180)
 					})
 					linkBtn.OnClick(func() {
-						s.host.BindActivePaneToSession(qualSessID)
+						s.host.BindActivePaneToSession(linkSessID)
 						s.Window.InWindowOpen = false
 						s.host.CloseSettingsWindow()
 						s.host.ShowMainWindow()
@@ -597,7 +608,11 @@ func (s *Controller) renderScheduledTaskRow(
 			})
 
 			if strings.TrimSpace(task.LastRunError) != "" {
-				ui.Text(c, task.LastRunError).FontSize(11.5).TextColor(p.Danger).Selectable()
+				errColor := p.Danger
+				if task.LastRunStatus == agentproto.ScheduledRunStatusPaused {
+					errColor = p.Warning
+				}
+				ui.Text(c, task.LastRunError).FontSize(11.5).TextColor(errColor).Selectable()
 			}
 		})
 
@@ -673,6 +688,10 @@ func (s *Controller) renderScheduledRunStatusBadge(c *ui.Context, p kit.Palette,
 		label = tx.SchedTaskRunStatusFailed()
 		fg = p.Danger
 		bg = p.Danger.Alpha(.13)
+	case agentproto.ScheduledRunStatusPaused:
+		label = tx.SchedTaskRunStatusPaused()
+		fg = p.Warning
+		bg = p.Warning.Alpha(.13)
 	default:
 		return
 	}

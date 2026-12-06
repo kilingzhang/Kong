@@ -22,7 +22,7 @@ func (s *Server) registerTranslationMethods() {
 		if len(payload) > 0 {
 			_ = json.Unmarshal(payload, &in)
 		}
-		cl, base, _ := s.translator.localClient(in.BaseURL, "", in.APIKey)
+		cl, base, _ := s.translator.localClient(in.ProviderID, in.BaseURL, "", in.APIKey)
 		models, err := cl.ListModels(ctx)
 		if err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 502, err.Error())
@@ -47,7 +47,7 @@ func (s *Server) registerTranslationMethods() {
 		if len(payload) > 0 {
 			_ = json.Unmarshal(payload, &in)
 		}
-		cl, base, _ := s.translator.localClient(in.BaseURL, in.Model, in.APIKey)
+		cl, base, _ := s.translator.localClient(in.ProviderID, in.BaseURL, in.Model, in.APIKey)
 		models, chosen, err := cl.TestConnection(ctx)
 		if err != nil {
 			return kongrpc.TranslationTestOutput{
@@ -60,8 +60,10 @@ func (s *Server) registerTranslationMethods() {
 			s.translator.cacheResolvedModel(base, in.Model, models[0])
 		}
 		fullNC := s.RedactedNodeConfig()
+		res := kongproto.ResolveTranslationBackend(fullNC)
 		configuredBase := strings.TrimRight(strings.TrimSpace(fullNC.Translation.BaseURL), "/")
-		if !fullNC.Translation.Enabled && (strings.TrimSpace(in.BaseURL) == "" || strings.EqualFold(base, configuredBase)) {
+		if !res.UsingProvider && strings.TrimSpace(in.ProviderID) == "" &&
+			!fullNC.Translation.Enabled && (strings.TrimSpace(in.BaseURL) == "" || strings.EqualFold(base, configuredBase)) {
 			fullNC.Translation.Enabled = true
 			_, _ = s.updateNodeConfig(ctx, fullNC)
 		}
@@ -128,9 +130,9 @@ func (s *Server) registerTranslationMethods() {
 				return cached, nil
 			}
 		}
-		nc := s.RedactedNodeConfig().Translation
+		backend := kongproto.ResolveTranslationBackend(s.RedactedNodeConfig())
 		var localErr *kongproto.APIError
-		if nc.Enabled {
+		if backend.Enabled {
 			out, apiErr := s.translator.executeLocal(ctx, in, false)
 			if apiErr == nil {
 				return out, nil
@@ -161,8 +163,8 @@ func (s *Server) registerTranslationMethods() {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Mesh translation invoke requires an authenticated mesh peer.")
 		}
-		nc := s.RedactedNodeConfig().Translation
-		if !nc.Enabled || !nc.AllowMeshBorrow {
+		backend := kongproto.ResolveTranslationBackend(s.RedactedNodeConfig())
+		if !backend.Enabled || !backend.AllowMeshBorrow {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotSupported, 503, "this node does not offer mesh translation borrowing")
 		}
 		var in kongrpc.MeshTranslateInvokeInput
@@ -184,13 +186,12 @@ func (tp *translatePlugin) executeLocal(ctx context.Context, in kongrpc.MeshTran
 			return cached, nil
 		}
 	}
-	nc := tp.server.RedactedNodeConfig().Translation
-	cl, base, _ := tp.localClient("", "", "")
+	cl, base, configuredModel := tp.localClient("", "", "", "")
 	resolvedModel, err := cl.ResolveModel(ctx)
 	if err != nil {
 		return kongrpc.MeshTranslateInvokeOutput{}, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 502, err.Error())
 	}
-	tp.cacheResolvedModel(base, nc.Model, resolvedModel)
+	tp.cacheResolvedModel(base, configuredModel, resolvedModel)
 	provPrefix := base
 	if meshBorrow {
 		provPrefix = "mesh:" + tp.server.hostID

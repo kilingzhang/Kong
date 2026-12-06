@@ -2,6 +2,7 @@ package devices
 
 import (
 	"context"
+	"hash/fnv"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -135,6 +136,59 @@ func TestConnectionsMonitorOpenCloseLifecycle(t *testing.T) {
 	if d.ConnMonitor.Open || d.ConnMonitor.StopCh != nil {
 		t.Fatalf("expected CloseConnectionsMonitor to stop polling and close state")
 	}
+}
+
+func TestConnectionsMonitorHeaderKeepsRefreshButtonStable(t *testing.T) {
+	fh := newFakeHost()
+	fh.desktop = true
+	fh.locale = "zh-Hans"
+	d := New(fh)
+	tx := locales.In("zh-Hans")
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(false)
+		ui.Box(c).FillWidth().Background(p.Canvas).Children(func() {
+			d.renderConnMonitorHeader(c, p, tx, true, func() {})
+		})
+	}, 800, 120)
+	tt.Frame()
+	idleRect, ok := tt.Find(tx.ConnMonitorRefresh())
+	if !ok {
+		t.Fatalf("idle refresh button missing")
+	}
+	tt.Move(idleRect.X+idleRect.W/2, idleRect.Y+idleRect.H/2)
+	tt.Frame()
+	hoverRect, ok := tt.Find(tx.ConnMonitorRefresh())
+	if !ok {
+		t.Fatalf("hovered refresh button missing")
+	}
+	hoverHash := refreshButtonPixelHash(tt, hoverRect)
+
+	d.ConnMonitor.Loading = true
+	tt.Frame()
+	busyRect, ok := tt.Find(tx.ConnMonitorRefresh())
+	if !ok {
+		t.Fatalf("loading refresh button label changed; visible=%v", tt.Texts())
+	}
+	if idleRect.W != busyRect.W || hoverRect.W != busyRect.W {
+		t.Fatalf("refresh button width jumped: idle=%v hover=%v loading=%v", idleRect, hoverRect, busyRect)
+	}
+	if busyHash := refreshButtonPixelHash(tt, busyRect); hoverHash != busyHash {
+		t.Fatalf("refresh button flashed while polling under the pointer: hover=%x loading=%x", hoverHash, busyHash)
+	}
+}
+
+func refreshButtonPixelHash(tt *ui.Tester, rect ui.Rect) uint64 {
+	img := tt.Image()
+	x0, y0 := max(0, int(rect.X)), max(0, int(rect.Y))
+	x1, y1 := min(img.Bounds().Dx(), int(rect.X+rect.W)), min(img.Bounds().Dy(), int(rect.Y+rect.H))
+	hash := fnv.New64a()
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			pixel := img.RGBAAt(x, y)
+			_, _ = hash.Write([]byte{pixel.R, pixel.G, pixel.B, pixel.A})
+		}
+	}
+	return hash.Sum64()
 }
 
 func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {

@@ -14,36 +14,59 @@ import (
 	"kong/internal/ui/kit"
 )
 
-func (a *Controller) sessionEffectivePendingCount(sess agentproto.Session) int {
-	pending := sess.PendingCount
-	if sv := a.State.Sessions[sess.ID]; sv != nil && len(sv.PendingRequests) > pending {
-		pending = len(sv.PendingRequests)
+const (
+	attentionRankPendingApproval = iota
+	attentionRankAwaitingInput
+	attentionRankLoopOrStall
+	attentionRankError
+	attentionRankPlanReady
+	attentionRankUnread
+	attentionRankNone = 99
+)
+
+func (a *Controller) sessionEffectivePendingCounts(sess agentproto.Session) (total, approvals int) {
+	total = sess.PendingCount
+	approvals = sess.PendingApprovalCount
+	if sv := a.State.Sessions[sess.ID]; sv != nil && len(sv.PendingRequests) > 0 {
+		svApprovals := 0
+		for _, req := range sv.PendingRequests {
+			if !agentproto.PendingRequestIsUserInput(req) {
+				svApprovals++
+			}
+		}
+		if len(sv.PendingRequests) >= total {
+			total = len(sv.PendingRequests)
+			approvals = svApprovals
+		} else if svApprovals > approvals {
+			approvals = svApprovals
+		}
 	}
-	return pending
+	return total, approvals
 }
 
 func (a *Controller) attentionRank(sess agentproto.Session) (int, bool) {
-	if a.sessionEffectivePendingCount(sess) > 0 {
-		return 0, true
+	pending, approvals := a.sessionEffectivePendingCounts(sess)
+	if pending > 0 {
+		if kit.SessionHasPendingApproval(sess, pending, approvals) {
+			return attentionRankPendingApproval, true
+		}
+		return attentionRankAwaitingInput, true
 	}
-	if (sess.Triage != nil && sess.Triage.LoopAlert != nil) ||
+	if (sess.HasUnread && sess.Triage != nil && sess.Triage.LoopAlert != nil) ||
 		(sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0) ||
 		kit.SessionHasActiveTurnStall(sess) {
-		return 1, true
+		return attentionRankLoopOrStall, true
 	}
 	if !sess.HasActiveWork() && sess.HasUnread && sess.Status == "error" {
-		return 2, true
+		return attentionRankError, true
+	}
+	if kit.SessionHasPlanReady(sess) {
+		return attentionRankPlanReady, true
 	}
 	if !sess.HasActiveWork() && sess.HasUnread {
-		if sess.Triage != nil && sess.Triage.Tier == agentproto.TriageTierFYI {
-			return 99, false
-		}
-		if sess.Triage != nil && sess.Triage.Tier == agentproto.TriageTierReview {
-			return 4, true
-		}
-		return 3, true
+		return attentionRankUnread, true
 	}
-	return 99, false
+	return attentionRankNone, false
 }
 
 // RankedAttentionSessions exports sessions needing user attention sorted by triage priority.
@@ -209,7 +232,7 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 		addedLines   int
 		deletedLines int
 		testStatus   string
-		triageTier   string
+		planReady    bool
 		summary      string
 		digestMd     string
 		loopAlert    *agentproto.SessionLoopAlert
@@ -219,7 +242,7 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 		addedLines = sess.Triage.AddedLines
 		deletedLines = sess.Triage.DeletedLines
 		testStatus = sess.Triage.TestStatus
-		triageTier = sess.Triage.Tier
+		planReady = sess.Triage.PlanReady
 		summary = strings.TrimSpace(agentproto.PlainDigestText(sess.Triage.Summary))
 		digestMd = sess.Triage.SummaryMarkdown
 		if sess.Triage.LoopAlert != nil {
@@ -254,15 +277,18 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 		pendingSnippet = summarizePendingSummary(topSum)
 	}
 	if topSum != nil {
+		statusTitle := tx.SidebarPreviewPending()
+		if agentproto.PendingSummaryIsUserInput(topSum) {
+			statusTitle = tx.SidebarStatusAwaitingInput()
+		}
 		return sidebarui.SessionPreview{
 			StatusKind:         "pending",
-			StatusTitle:        tx.SidebarPreviewPending(),
+			StatusTitle:        statusTitle,
 			Snippet:            pendingSnippet,
 			ChangedFiles:       changedFiles,
 			AddedLines:         addedLines,
 			DeletedLines:       deletedLines,
 			TestStatus:         testStatus,
-			TriageTier:         triageTier,
 			RiskLevel:          topSum.RiskLevel,
 			RiskReason:         topSum.RiskReason,
 			PendingRequestID:   topSum.ID,
@@ -275,7 +301,7 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 
 	canRetry := ok && !sess.HasActiveWork() && !sess.IsProviderNativeSubagent()
 	canSettle := ok && !sess.HasActiveWork() && sess.SettledAt == nil
-	if loopAlert != nil {
+	if loopAlert != nil && (sess.HasUnread || sess.HasActiveWork()) {
 		loopTitle := tx.SidebarLoopObservedTitle()
 		if loopAlert.PausedTurn {
 			loopTitle = tx.SidebarLoopPausedTitle()
@@ -288,7 +314,6 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 			AddedLines:   addedLines,
 			DeletedLines: deletedLines,
 			TestStatus:   testStatus,
-			TriageTier:   agentproto.TriageTierDecision,
 			CanRetry:     canRetry && loopAlert.PausedTurn,
 			CanSettle:    canSettle,
 			LoopAlert:    loopAlert,
@@ -311,7 +336,6 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 			AddedLines:      addedLines,
 			DeletedLines:    deletedLines,
 			TestStatus:      testStatus,
-			TriageTier:      triageTier,
 		}
 	}
 	if ok && sess.HasActiveWork() {
@@ -325,7 +349,6 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 			AddedLines:      addedLines,
 			DeletedLines:    deletedLines,
 			TestStatus:      testStatus,
-			TriageTier:      triageTier,
 		}
 	}
 	if (ok && sess.Status == "error") || (sv != nil && strings.TrimSpace(sv.TurnError) != "") {
@@ -341,7 +364,6 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 			AddedLines:   addedLines,
 			DeletedLines: deletedLines,
 			TestStatus:   testStatus,
-			TriageTier:   triageTier,
 			CanRetry:     canRetry,
 			CanSettle:    canSettle,
 		}
@@ -350,7 +372,7 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 	replyMarkdown = kit.FirstNonEmptyString(replyMarkdown, digestMd)
 	reply = kit.FirstNonEmptyString(reply, summary)
 	if reply != "" || changedFiles > 0 || testStatus != "" || (ok && sess.HasUnread) {
-		kind, title := a.settledPreviewStatus(ok && sess.HasUnread, triageTier)
+		kind, title := a.settledPreviewStatus(ok && sess.HasUnread, planReady)
 		return sidebarui.SessionPreview{
 			StatusKind:      kind,
 			StatusTitle:     title,
@@ -360,7 +382,6 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 			AddedLines:      addedLines,
 			DeletedLines:    deletedLines,
 			TestStatus:      testStatus,
-			TriageTier:      triageTier,
 			CanRetry:        canRetry,
 			CanSettle:       canSettle,
 		}
@@ -368,25 +389,17 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 	return sidebarui.SessionPreview{}
 }
 
-// settledPreviewStatus names the status a settled session's preview shows. An
-// unread session is labelled by the tier the server classified its last turn
-// with; a turn that has not been classified says nothing about a decision, so
-// the card makes no claim and matches its sidebar row.
-func (a *Controller) settledPreviewStatus(unread bool, triageTier string) (kind, title string) {
+// settledPreviewStatus names the status a settled session's preview shows
+// based on structured unread and proposed-plan state.
+func (a *Controller) settledPreviewStatus(unread, planReady bool) (kind, title string) {
 	tx := a.Host.Msg()
 	if !unread {
 		return "idle", tx.SidebarPreviewLatestReply()
 	}
-	switch triageTier {
-	case agentproto.TriageTierReview:
-		return "review", tx.SidebarStatusReview()
-	case agentproto.TriageTierFYI:
-		return "fyi", tx.SidebarStatusFyi()
-	case agentproto.TriageTierDecision:
-		return "decision", tx.SidebarStatusDecision()
-	default:
-		return "idle", tx.SidebarUnreadResult()
+	if planReady {
+		return "plan_ready", tx.SidebarStatusPlanReady()
 	}
+	return "idle", tx.SidebarUnreadResult()
 }
 
 func summarizePendingSummary(sum *agentproto.PendingRequestSummary) string {

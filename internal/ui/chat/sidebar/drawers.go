@@ -285,11 +285,23 @@ const (
 	sidebarOrdinarySession
 )
 
-func (s *Controller) SessionPendingCount(sess agentproto.Session) int {
+func (s *Controller) SessionPendingCounts(sess agentproto.Session) (total, approvals int) {
+	total = sess.PendingCount
+	approvals = sess.PendingApprovalCount
 	if info := s.h.SessionViewInfo(sess.ID); info.PendingRequests > 0 {
-		return max(sess.PendingCount, info.PendingRequests)
+		if info.PendingRequests >= total {
+			total = info.PendingRequests
+			approvals = info.PendingApprovals
+		} else if info.PendingApprovals > approvals {
+			approvals = info.PendingApprovals
+		}
 	}
-	return sess.PendingCount
+	return total, approvals
+}
+
+func (s *Controller) SessionPendingCount(sess agentproto.Session) int {
+	total, _ := s.SessionPendingCounts(sess)
+	return total
 }
 
 func sidebarPriority(sess agentproto.Session, pending int) sidebarSessionPriority {

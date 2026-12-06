@@ -117,7 +117,7 @@ func (d *Controller) OpenCloudImportDialog(target kongproto.DiscoveredHost) {
 func (d *Controller) OpenCloudMethodEditor(rec kongproto.HostRecord) {
 	target := kongproto.DiscoveredHost{
 		HostID:         rec.HostID,
-		Label:          kit.DisplayHostLabel(rec.Label),
+		Label:          kit.HostRecordDisplayLabel(rec),
 		Endpoints:      slices.Clone(rec.Endpoints),
 		TLSFingerprint: rec.TLSFingerprint,
 		IrohRelayURL:   rec.IrohRelayURL,
@@ -651,6 +651,9 @@ func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBoot
 				if epText != "" {
 					metaTxt.Tooltip(epText)
 				}
+				rec := bootstrapGatewayHostRecord(gw)
+				conn, _ := d.host.RemoteConnSnapshot(gw.ID)
+				d.renderRemoteRoutePolicyButton(c, p, tx, rec, conn, 20, "bootstrap-route-policy")
 			})
 		})
 		ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -705,6 +708,8 @@ func remoteChannelSkipReasonText(tx locales.Messages, reason string) string {
 		return tx.RemoteChannelSkipClientUnsupported()
 	case meshconn.SkipNoNetwork:
 		return tx.RemoteChannelSkipNoNetwork()
+	case meshconn.SkipFixedOtherChannel:
+		return tx.RemoteChannelSkipFixedOther()
 	default:
 		return strings.TrimSpace(reason)
 	}

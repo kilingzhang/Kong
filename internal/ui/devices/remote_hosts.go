@@ -247,7 +247,7 @@ func (d *Controller) renderRemoteHostRow(
 				summary.FillWidth()
 			}
 			summary.Children(func() {
-				hostDisplay := kit.FirstDisplayHostLabel(hostRec.Label, tx.DevicesPairedUnnamed())
+				hostDisplay := kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(hostRec), tx.DevicesPairedUnnamed())
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, hostDisplay).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
 					if d.host.IsCurrentSettingsDevice(hostRec) {
@@ -260,8 +260,13 @@ func (d *Controller) renderRemoteHostRow(
 							ui.Text(c, srcLabel).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
 						})
 					}
-					if tk := d.host.HostTransportKind(hostRec, conn); tk != "" && !strings.EqualFold(tk, hostRec.Source) {
-						tkBadge, isRelay := kit.TransportPathBadge(tx, tk, conn.IrohPathKind, conn.TailscaleRelay, conn.TailscaleDirectAddr, conn.Connected)
+					tk := d.host.HostTransportKind(hostRec, conn)
+					subnetRouted := d.host.HostTailnetSubnetRouted(hostRec, conn)
+					if tk != "" && (!strings.EqualFold(tk, hostRec.Source) || subnetRouted) {
+						tkBadge, isRelay := kit.TransportPathBadgeWithSubnet(
+							tx, tk, conn.IrohPathKind, conn.TailscaleRelay, conn.TailscaleDirectAddr,
+							conn.Connected, subnetRouted,
+						)
 						bg, bd, fg := trackColor, t.Text.Alpha(.09), p.Muted
 						if conn.Connected {
 							if isRelay {
@@ -360,7 +365,7 @@ func (d *Controller) renderRemoteHostRow(
 				}
 				kit.SettingsDangerButton(c, "remote-remove-"+hostRec.ID, p, tx.RemoteRemove()).
 					OnClick(func() {
-						d.ConfirmModal.ConfirmTitle = tx.RemoteRemoveConfirmTitle(kit.FirstDisplayHostLabel(hostRec.Label, tx.DevicesPairedUnnamed()))
+						d.ConfirmModal.ConfirmTitle = tx.RemoteRemoveConfirmTitle(kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(hostRec), tx.DevicesPairedUnnamed()))
 						d.ConfirmModal.ConfirmDetail = tx.RemoteRemoveConfirmDetail()
 						d.ConfirmModal.ConfirmLabel = tx.RemoteRemove()
 						d.ConfirmModal.ConfirmAction = func() { d.host.RemoveRemoteHostAsync(hostRec) }

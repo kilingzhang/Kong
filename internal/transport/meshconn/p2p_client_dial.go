@@ -3,6 +3,7 @@ package meshconn
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -43,6 +44,8 @@ var (
 	sharedIrohClientReprobing            atomic.Bool
 	sharedIrohClientDisableDiscovery     bool
 	sharedIrohClientDisableDefaultRelays bool
+	//archlint:allow ARCH-GLOBAL-MAP bounded per-relay endpoint cache closed whenever the shared client endpoint resets
+	sharedIrohRelayOnlyEPs               map[string]irohp2p.Endpoint
 )
 
 // LoadOrCreateClientIrohSecretKey loads an existing persistent 32-byte Ed25519
@@ -97,10 +100,12 @@ func SetSharedIrohClientSecretKey(secretHex string) {
 	old := sharedIrohClientEP
 	sharedIrohClientEP = nil
 	sharedIrohClientInfo = irohp2p.EndpointInfo{}
+	relayOnly := takeSharedIrohRelayOnlyEPsLocked()
 	sharedIrohClientMu.Unlock()
 	if old != nil {
 		_ = old.Close()
 	}
+	closeIrohEndpoints(relayOnly)
 }
 
 // AddSharedIrohPeerAddr injects freshly discovered LAN/direct or relay
@@ -139,10 +144,12 @@ func SetSharedIrohClientOptions(rawURL string, disablePublicDiscovery bool, disa
 	old := sharedIrohClientEP
 	sharedIrohClientEP = nil
 	sharedIrohClientInfo = irohp2p.EndpointInfo{}
+	relayOnly := takeSharedIrohRelayOnlyEPsLocked()
 	sharedIrohClientMu.Unlock()
 	if old != nil {
 		_ = old.Close()
 	}
+	closeIrohEndpoints(relayOnly)
 }
 
 // SharedIrohClientStatus returns the cached status of the process-wide client Iroh
@@ -338,10 +345,103 @@ func CloseSharedIrohClientEndpoint() {
 	sharedIrohClientInfo = irohp2p.EndpointInfo{}
 	sharedIrohClientProxyURL = ""
 	sharedIrohClientReprobeAt = time.Time{}
+	relayOnly := takeSharedIrohRelayOnlyEPsLocked()
 	sharedIrohClientMu.Unlock()
 	if ep != nil {
 		_ = ep.Close()
 	}
+	closeIrohEndpoints(relayOnly)
+}
+
+// takeSharedIrohRelayOnlyEPsLocked detaches every cached relay-only endpoint
+// so the caller can close them without holding the mutex. Must be called with
+// sharedIrohClientMu held.
+func takeSharedIrohRelayOnlyEPsLocked() []irohp2p.Endpoint {
+	if len(sharedIrohRelayOnlyEPs) == 0 {
+		return nil
+	}
+	eps := make([]irohp2p.Endpoint, 0, len(sharedIrohRelayOnlyEPs))
+	for key, ep := range sharedIrohRelayOnlyEPs {
+		if ep != nil {
+			eps = append(eps, ep)
+		}
+		delete(sharedIrohRelayOnlyEPs, key)
+	}
+	return eps
+}
+
+func closeIrohEndpoints(eps []irohp2p.Endpoint) {
+	for _, ep := range eps {
+		if ep != nil {
+			_ = ep.Close()
+		}
+	}
+}
+
+func deriveRelayOnlySecretKey(baseHex, salt string) string {
+	raw, err := hex.DecodeString(strings.ToLower(strings.TrimSpace(baseHex)))
+	if err != nil || len(raw) != 32 {
+		return ""
+	}
+	sum := sha256.Sum256(append(raw, []byte("kong-relay-only:"+strings.TrimSpace(salt))...))
+	return hex.EncodeToString(sum[:])
+}
+
+// SharedIrohRelayOnlyEndpoint returns a cached Iroh endpoint with direct IP
+// transports disabled. Connections from this endpoint can only traverse the
+// configured relay, which makes per-peer relay-only P2P dials deterministic.
+func SharedIrohRelayOnlyEndpoint(ctx context.Context, relayURL string) (irohp2p.Endpoint, irohp2p.EndpointInfo, error) {
+	normalized, err := ValidateIrohRelayURL(relayURL)
+	if err != nil {
+		return nil, irohp2p.EndpointInfo{}, err
+	}
+	key := normalized
+	sharedIrohClientMu.Lock()
+	if ep := sharedIrohRelayOnlyEPs[key]; ep != nil {
+		info, infoErr := ep.Info()
+		if infoErr == nil && info.EndpointID != "" {
+			sharedIrohClientMu.Unlock()
+			return ep, info, nil
+		}
+		delete(sharedIrohRelayOnlyEPs, key)
+		_ = ep.Close()
+	}
+	baseSecret := sharedIrohClientSecretKeyHex
+	sharedIrohClientMu.Unlock()
+
+	ep, err := irohp2p.NewEndpoint()
+	if err != nil {
+		return nil, irohp2p.EndpointInfo{}, fmt.Errorf("initialize relay-only iroh endpoint: %w", err)
+	}
+	proxyURL := ResolveAdaptiveIrohProxy(ctx, normalized, true)
+	startCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	info, err := ep.Start(startCtx, irohp2p.EndpointConfig{
+		SecretKeyHex:         deriveRelayOnlySecretKey(baseSecret, normalized),
+		RelayURL:             normalized,
+		ProxyURL:             proxyURL,
+		DisableDefaultRelays: true,
+		DisableDiscovery:     true,
+		ClearIPTransports:    true,
+	})
+	cancel()
+	if err != nil {
+		_ = ep.Close()
+		return nil, irohp2p.EndpointInfo{}, err
+	}
+
+	sharedIrohClientMu.Lock()
+	if existing := sharedIrohRelayOnlyEPs[key]; existing != nil {
+		sharedIrohClientMu.Unlock()
+		_ = ep.Close()
+		live, _ := existing.Info()
+		return existing, live, nil
+	}
+	if sharedIrohRelayOnlyEPs == nil {
+		sharedIrohRelayOnlyEPs = make(map[string]irohp2p.Endpoint)
+	}
+	sharedIrohRelayOnlyEPs[key] = ep
+	sharedIrohClientMu.Unlock()
+	return ep, info, nil
 }
 
 // IrohDialOptions describes one target-specific Iroh hybrid P2P connection.
@@ -349,6 +449,9 @@ type IrohDialOptions struct {
 	EndpointID  string
 	RelayURL    string
 	DirectAddrs []string
+	// RelayOnly uses a dedicated endpoint with direct IP transports cleared so
+	// this peer's P2P traffic can only traverse RelayURL.
+	RelayOnly bool
 }
 
 // DialIrohP2P connects to a remote Kong server over Iroh hybrid P2P (Ed25519-authenticated
@@ -357,6 +460,29 @@ func DialIrohP2P(ctx context.Context, ep irohp2p.Endpoint, opts IrohDialOptions)
 	targetID := strings.ToLower(strings.TrimSpace(opts.EndpointID))
 	if !kongproto.IsIrohEndpointID(targetID) {
 		return P2PDialResult{}, fmt.Errorf("invalid iroh endpoint id %q", opts.EndpointID)
+	}
+	if opts.RelayOnly {
+		relayURL := strings.TrimSpace(opts.RelayURL)
+		if relayURL == "" {
+			return P2PDialResult{}, fmt.Errorf("relay-only P2P requires a relay URL")
+		}
+		relayEP, info, err := SharedIrohRelayOnlyEndpoint(ctx, relayURL)
+		if err != nil {
+			return P2PDialResult{}, fmt.Errorf("initialize relay-only iroh endpoint: %w", err)
+		}
+		conn, err := relayEP.Connect(ctx, irohp2p.PeerAddr{
+			EndpointID: targetID,
+			RelayURL:   relayURL,
+		}, p2p.ALPN)
+		if err != nil {
+			return P2PDialResult{}, fmt.Errorf("iroh relay-only P2P connect: %w", err)
+		}
+		return P2PDialResult{
+			IrohConn:     conn,
+			IrohLocalID:  info.EndpointID,
+			IrohRemoteID: targetID,
+			PathKind:     "relay",
+		}, nil
 	}
 	localID := ""
 	if ep == nil {

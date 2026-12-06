@@ -133,6 +133,7 @@ func (a *Controller) agentSetSessionSelectionFull(sessionID string, upd agentpro
 			s.UserSelection = updated.UserSelection
 			return true
 		})
+		a.reconcilePaneSelectionAfterSessionUpdate("", updated)
 		if wl := a.Host.EnsureLayout(); wl != nil {
 			for _, blk := range wl.Blocks {
 				if blk != nil && blk.SessionID == sessionID {
@@ -195,8 +196,28 @@ func (a *Controller) reconcilePaneSelectionAfterSessionUpdate(blockID string, up
 	if a == nil || updated.ID == "" {
 		return
 	}
+	if sv := a.State.Sessions[updated.ID]; sv != nil && sv.SavedPane.HasSavedPaneState {
+		if sv.SavedPane.SavedEngineOverride != "" && agentproto.NormalizeEngine(sv.SavedPane.SavedEngineOverride) == updated.EffectiveEngine() {
+			sv.SavedPane.SavedEngineOverride = ""
+		}
+		if sv.SavedPane.SavedEngineOverride == "" {
+			if sv.SavedPane.SavedModelOverride != "" && sv.SavedPane.SavedModelOverride == updated.UserSelection.Model {
+				sv.SavedPane.SavedModelOverride = ""
+			}
+			if sv.SavedPane.SavedEffortOverride != "" && sv.SavedPane.SavedEffortOverride == updated.UserSelection.Effort {
+				sv.SavedPane.SavedEffortOverride = ""
+			}
+		}
+	}
 	if blockID == "" {
 		return
+	}
+	if a.Host != nil {
+		if wl := a.Host.EnsureLayout(); wl != nil {
+			if blk := wl.Blocks[blockID]; blk != nil && blk.SessionID != updated.ID {
+				return
+			}
+		}
 	}
 	pv := a.State.Panes[blockID]
 	if pv == nil {

@@ -7,7 +7,6 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
-	"kong/internal/ui/kit"
 	"runtime"
 	"strings"
 	"sync"
@@ -72,7 +71,7 @@ func (r *Controller) startRemoteDesktopHostSession(rec kongproto.HostRecord, inS
 		st.recordID = st.hostID
 	}
 	st.connMeta.tlsFingerprint = rec.TLSFingerprint
-	st.label = kit.DisplayHostLabel(rec.Label)
+	st.label = remoteDesktopRecordDisplayLabel(rec)
 	st.endpoints = append([]string(nil), rec.Endpoints...)
 	st.phase = remoteDesktopConnecting
 	st.quality = rdQualityHigh
@@ -265,7 +264,7 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 		LocalNet:        r.host.LocalNetSnapshot(),
 		ClientLabel:     clientLabel(ctx),
 		PairingDevice:   device,
-		AskpassHandler:  r.host.AskpassHandlerForHost(rec.ID, kit.DisplayHostLabel(rec.Label)),
+		AskpassHandler:  r.host.AskpassHandlerForHost(rec.ID, remoteDesktopRecordDisplayLabel(rec)),
 		P2PDialFor:      r.host.P2PDialFor,
 	})
 	if errors.Is(err, errRemoteDesktopNoEncryptedRoute) {

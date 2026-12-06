@@ -2,7 +2,6 @@ package shell
 
 import (
 	"strconv"
-	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -73,7 +72,7 @@ func (ctl *Controller) renderTrayRemoteDesktops(c *ui.Context, fc *trayPanelFram
 		for _, item := range items {
 			it := item
 			dotCol, statusLbl := ctl.trayRemoteDesktopStatus(tx, p, it)
-			label := strings.TrimSpace(it.Label)
+			label := kit.FirstDisplayHostLabel(it.Label)
 			if label == "" {
 				label = tx.RemoteDesktopTitle()
 			}
@@ -129,7 +128,7 @@ func (ctl *Controller) appendTrayRemoteDesktopMenuItems(items []*mygo.MenuItem, 
 	items = append(items, mygo.Separator())
 	for _, item := range rdItems {
 		it := item
-		label := strings.TrimSpace(it.Label)
+		label := kit.FirstDisplayHostLabel(it.Label)
 		if label == "" {
 			label = m.RemoteDesktopTitle()
 		}

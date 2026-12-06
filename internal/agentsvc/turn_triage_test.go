@@ -8,6 +8,7 @@ import (
 	"kong/internal/agentproto"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -128,11 +129,22 @@ func TestHydrateBackfillsTriageSummaryMarkdownWithoutTouchingIndexOrder(t *testi
 	}
 }
 
-func TestTurnTriageBaselineAndSystemOneTruthTable(t *testing.T) {
+func TestTurnTriageStructuredRuntimeAndStandaloneSystemOne(t *testing.T) {
 	t.Parallel()
 
-	t.Run("deterministic_baseline", func(t *testing.T) {
-		svc, err := New(Options{StateDir: t.TempDir()})
+	t.Run("structured_runtime_without_reply_heuristics", func(t *testing.T) {
+		var sysOneCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sysOneCalls.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		svc, err := New(Options{
+			StateDir:          t.TempDir(),
+			SystemOneEndpoint: srv.URL,
+			SystemOneToken:    "test-tok",
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -141,18 +153,18 @@ func TestTurnTriageBaselineAndSystemOneTruthTable(t *testing.T) {
 		proj, _, _ := svc.AddProject("TriageBase", t.TempDir())
 		sess, _, _ := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineClaude})
 
-		// Pure lookup answer -> FYI
+		// Plain lookup answer records digest without heuristic tier or SystemOne auto-call.
 		svc.sched.triage.updateTurnTriageOnSettled(sess, 0, TurnOutcome{
 			TurnID:        "t1",
 			Status:        "completed",
 			AssistantText: "Yes, this repository contains only Go code.",
 		})
 		got1, _, _ := svc.store.FindSession(sess.ID)
-		if got1.Triage == nil || got1.Triage.Tier != agentproto.TriageTierFYI || got1.Triage.Source != "heuristic" {
-			t.Fatalf("expected FYI triage, got %+v", got1.Triage)
+		if got1.Triage == nil || got1.Triage.Tier != "" || got1.Triage.Source != "" || got1.Triage.PlanReady {
+			t.Fatalf("expected structured-only triage without Tier/Source, got %+v", got1.Triage)
 		}
 
-		// Code diff + passing tests -> Review with diff stats & testStatus
+		// Code diff + passing tests records diff stats and testStatus without heuristic tier.
 		svc.sched.triage.updateTurnTriageOnSettled(sess, 0, TurnOutcome{
 			TurnID:        "t2",
 			Status:        "completed",
@@ -163,25 +175,29 @@ func TestTurnTriageBaselineAndSystemOneTruthTable(t *testing.T) {
 			},
 		})
 		got2, _, _ := svc.store.FindSession(sess.ID)
-		if got2.Triage == nil || got2.Triage.Tier != agentproto.TriageTierReview ||
+		if got2.Triage == nil || got2.Triage.Tier != "" || got2.Triage.Source != "" ||
 			got2.Triage.ChangedFiles != 1 || got2.Triage.AddedLines != 2 || got2.Triage.DeletedLines != 1 ||
 			got2.Triage.TestStatus != "passed" {
-			t.Fatalf("unexpected review triage: %+v", got2.Triage)
+			t.Fatalf("unexpected structured review evidence: %+v", got2.Triage)
 		}
 
-		// Question asking user -> Decision
+		// Reply text ending with a question does not classify as decision.
 		svc.sched.triage.updateTurnTriageOnSettled(sess, 0, TurnOutcome{
 			TurnID:        "t3",
 			Status:        "completed",
 			AssistantText: "I found two options. Which approach do you prefer?",
 		})
+		time.Sleep(80 * time.Millisecond)
 		got3, _, _ := svc.store.FindSession(sess.ID)
-		if got3.Triage == nil || got3.Triage.Tier != agentproto.TriageTierDecision {
-			t.Fatalf("expected decision triage, got %+v", got3.Triage)
+		if got3.Triage == nil || got3.Triage.Tier != "" || got3.Triage.Source != "" {
+			t.Fatalf("expected no reply-text decision tier, got %+v", got3.Triage)
+		}
+		if sysOneCalls.Load() != 0 {
+			t.Fatalf("updateTurnTriageOnSettled must not query SystemOne automatically, got %d calls", sysOneCalls.Load())
 		}
 	})
 
-	t.Run("systemone_refinement_and_error_fallback", func(t *testing.T) {
+	t.Run("systemone_client_retained_standalone", func(t *testing.T) {
 		var mode atomic.Int32 // 0=ok decision, 1=http 500
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "Bearer test-tok" {
@@ -219,31 +235,99 @@ func TestTurnTriageBaselineAndSystemOneTruthTable(t *testing.T) {
 			st.HasUnread = true
 		})
 
+		const reply = "Please let me know whether to keep the legacy endpoint."
 		svc.sched.triage.updateTurnTriageOnSettled(updated, svc.sessionTurnEpoch(sess.ID), TurnOutcome{
 			TurnID:        "t-sys-1",
 			Status:        "completed",
-			AssistantText: "Please let me know whether to keep the legacy endpoint.",
+			AssistantText: reply,
 		})
-		got := waitForSessionIndex(t, svc, sess.ID, 3*time.Second, func(s agentproto.Session) bool {
-			return s.Triage != nil && s.Triage.Source == "systemone"
-		})
-		if got.Triage.Tier != agentproto.TriageTierDecision {
-			t.Fatalf("expected systemone tier=decision, got %+v", got.Triage)
+		settled, _, _ := svc.store.FindSession(sess.ID)
+		svc.sched.triage.refineWithSystemOne(settled, svc.sessionTurnEpoch(sess.ID), *settled.Triage, reply)
+		got, _, _ := svc.store.FindSession(sess.ID)
+		if got.Triage == nil || got.Triage.Tier != agentproto.TriageTierDecision || got.Triage.Source != "systemone" {
+			t.Fatalf("expected retained standalone systemone tier=decision, got %+v", got.Triage)
 		}
 
-		// HTTP 500 keeps deterministic baseline cleanly.
+		// HTTP 500 keeps settled state without setting systemone source.
 		mode.Store(1)
 		svc.sched.triage.updateTurnTriageOnSettled(updated, svc.sessionTurnEpoch(sess.ID), TurnOutcome{
 			TurnID:        "t-sys-2",
 			Status:        "completed",
 			AssistantText: "Only 3 files match.",
 		})
-		time.Sleep(100 * time.Millisecond)
+		settled2, _, _ := svc.store.FindSession(sess.ID)
+		svc.sched.triage.refineWithSystemOne(settled2, svc.sessionTurnEpoch(sess.ID), *settled2.Triage, "Only 3 files match.")
 		got2, _, _ := svc.store.FindSession(sess.ID)
-		if got2.Triage == nil || got2.Triage.Tier != agentproto.TriageTierFYI || got2.Triage.Source != "heuristic" {
-			t.Fatalf("expected fallback to heuristic FYI on 500, got %+v", got2.Triage)
+		if got2.Triage == nil || got2.Triage.Tier != "" || got2.Triage.Source != "" {
+			t.Fatalf("expected clean state on 500, got %+v", got2.Triage)
 		}
 	})
+}
+
+func TestTurnTriageSetsPlanReadyFromProposedPlanOnly(t *testing.T) {
+	t.Parallel()
+
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	proj, _, _ := svc.AddProject("PlanReady", t.TempDir())
+	sess, _, _ := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineClaude})
+
+	// Completed turn with applied proposed plan -> PlanReady=true.
+	svc.sched.triage.updateTurnTriageOnSettled(sess, 0, TurnOutcome{
+		TurnID:        "t-plan",
+		Status:        "completed",
+		AssistantText: "Proposed a migration plan.",
+		TurnItems: []agentproto.TurnItem{
+			{ID: "p1", Kind: "plan", Source: "proposed", Status: "completed", Text: "# Migration\n\n1. Update store"},
+		},
+	})
+	got, _, _ := svc.store.FindSession(sess.ID)
+	if got.Triage == nil || !got.Triage.PlanReady || got.Triage.Tier != "" {
+		t.Fatalf("expected PlanReady=true and empty Tier for completed proposed plan, got %+v", got.Triage)
+	}
+
+	// Subsequent normal completed turn clears PlanReady.
+	svc.sched.triage.updateTurnTriageOnSettled(got, 0, TurnOutcome{
+		TurnID:        "t-exec",
+		Status:        "completed",
+		AssistantText: "Applied the migration.",
+	})
+	got2, _, _ := svc.store.FindSession(sess.ID)
+	if got2.Triage == nil || got2.Triage.PlanReady {
+		t.Fatalf("expected PlanReady cleared on next settled turn, got %+v", got2.Triage)
+	}
+
+	// Checklist plan does not mark PlanReady.
+	svc.sched.triage.updateTurnTriageOnSettled(got2, 0, TurnOutcome{
+		TurnID:        "t-check",
+		Status:        "completed",
+		AssistantText: "Working through checklist.",
+		TurnItems: []agentproto.TurnItem{
+			{ID: "p2", Kind: "plan", Source: "checklist", Status: "completed", Text: "- [x] Step 1"},
+		},
+	})
+	got3, _, _ := svc.store.FindSession(sess.ID)
+	if got3.Triage == nil || got3.Triage.PlanReady {
+		t.Fatalf("checklist plan must not set PlanReady, got %+v", got3.Triage)
+	}
+
+	// Failed turn does not mark PlanReady even if a proposed plan item exists.
+	svc.sched.triage.updateTurnTriageOnSettled(got3, 0, TurnOutcome{
+		TurnID:    "t-fail",
+		Status:    "failed",
+		ErrorText: "stopped",
+		TurnItems: []agentproto.TurnItem{
+			{ID: "p3", Kind: "plan", Source: "proposed", Status: "completed", Text: "# Draft"},
+		},
+	})
+	got4, _, _ := svc.store.FindSession(sess.ID)
+	if got4.Triage == nil || got4.Triage.PlanReady {
+		t.Fatalf("failed turn must not set PlanReady, got %+v", got4.Triage)
+	}
 }
 
 func TestTurnTriageJudgesOnlyTheSettledTurnsOwnWork(t *testing.T) {
@@ -271,9 +355,9 @@ func TestTurnTriageJudgesOnlyTheSettledTurnsOwnWork(t *testing.T) {
 		AssistantText: "Added the metric.",
 	})
 	got, _, _ := svc.store.FindSession(sess.ID)
-	if got.Triage == nil || got.Triage.Tier != agentproto.TriageTierDecision ||
+	if got.Triage == nil || got.Triage.Tier != "" ||
 		got.Triage.TestStatus != "failed" || got.Triage.ChangedFiles != 1 {
-		t.Fatalf("a failing test in the turn must mark the turn as decision, got %+v", got.Triage)
+		t.Fatalf("the implementation turn must carry its own failing test and edit, got %+v", got.Triage)
 	}
 
 	// A later read-only answer in the same session. Handoff context still
@@ -295,7 +379,7 @@ func TestTurnTriageJudgesOnlyTheSettledTurnsOwnWork(t *testing.T) {
 		AssistantText: "Yes, relays are picked automatically.",
 	})
 	got, _, _ = svc.store.FindSession(sess.ID)
-	if got.Triage == nil || got.Triage.Tier != agentproto.TriageTierFYI || got.Triage.TestStatus != "" ||
+	if got.Triage == nil || got.Triage.Tier != "" || got.Triage.TestStatus != "" ||
 		got.Triage.ChangedFiles != 0 || got.Triage.AddedLines != 0 || got.Triage.DeletedLines != 0 {
 		t.Fatalf("an earlier turn's edit and failed test must not decide this answer, got %+v", got.Triage)
 	}
@@ -337,10 +421,11 @@ func TestTurnTriageSendsOnlyTheSettledTurnsEvidenceToSystemOne(t *testing.T) {
 		st.HasUnread = true
 	})
 
+	const reply = "Yes, relays are picked automatically."
 	svc.sched.triage.updateTurnTriageOnSettled(updated, svc.sessionTurnEpoch(sess.ID), TurnOutcome{
 		TurnID:        "t-scope",
 		Status:        "completed",
-		AssistantText: "Yes, relays are picked automatically.",
+		AssistantText: reply,
 		UnifiedDiff:   "diff --git a/a.go b/a.go\n@@ -1,2 +1,3 @@\n-old\n+new1\n+new2\n",
 		RecentCommands: []agentproto.CommandSummary{
 			{Command: "go test ./...", ExitCode: 1},
@@ -349,14 +434,14 @@ func TestTurnTriageSendsOnlyTheSettledTurnsEvidenceToSystemOne(t *testing.T) {
 			{ID: "g1", Kind: "command", Command: "grep -rn Relay internal/", Status: "completed"},
 		},
 	})
-	got := waitForSessionIndex(t, svc, sess.ID, 3*time.Second, func(s agentproto.Session) bool {
-		return s.Triage != nil && s.Triage.Source == "systemone"
-	})
+	settled, _, _ := svc.store.FindSession(sess.ID)
+	svc.sched.triage.refineWithSystemOne(settled, svc.sessionTurnEpoch(sess.ID), *settled.Triage, reply)
+	got, _, _ := svc.store.FindSession(sess.ID)
 	state := sent.Load()
 	if state == nil || state.ChangedFiles != 0 || state.TestStatus != "" {
 		t.Fatalf("systemone must describe only the settled turn, got %+v", state)
 	}
-	if got.Triage.Tier != agentproto.TriageTierFYI {
+	if got.Triage == nil || got.Triage.Source != "systemone" || got.Triage.Tier != agentproto.TriageTierFYI {
 		t.Fatalf("expected systemone tier=fyi, got %+v", got.Triage)
 	}
 }
@@ -404,46 +489,58 @@ func TestDetectTurnTestStatusFollowsEachCommandsLastRun(t *testing.T) {
 			commands: []agentproto.CommandSummary{{Command: "go test ./b", ExitCode: 1}, {Command: "go test ./a", ExitCode: 0}},
 			want:     "failed",
 		},
+		{
+			name: "standalone failure cleared by passing compound command",
+			commands: []agentproto.CommandSummary{
+				{Command: "CI=true ./script/test.sh . -run 'TestSidebar'", ExitCode: 1},
+				{Command: "go tool mygo vet . && CI=true ./script/test.sh ./internal/ui/chat/sidebar && CI=true ./script/test.sh . -run 'TestSidebar'", ExitCode: 1},
+				{Command: "echo '== vet' && go tool mygo vet . && CI=true KONG_RENDER_DIR=/tmp/shots ./script/test.sh ./internal/ui/chat/sidebar && CI=true ./script/test.sh . -run 'TestSidebar'", ExitCode: 0},
+			},
+			want: "passed",
+		},
+		{
+			name: "failing compound resolved when all parts pass individually afterwards",
+			commands: []agentproto.CommandSummary{
+				{Command: "go vet ./... && go test ./a", ExitCode: 1},
+				{Command: "go vet ./...", ExitCode: 0},
+				{Command: "go test ./a", ExitCode: 0},
+			},
+			want: "passed",
+		},
+		{
+			name: "failing compound stays failed when only one part passes afterwards",
+			commands: []agentproto.CommandSummary{
+				{Command: "go vet ./... && go test ./a", ExitCode: 1},
+				{Command: "go vet ./...", ExitCode: 0},
+			},
+			want: "failed",
+		},
+		{
+			name: "failing compound stays failed when a part only passed before the failure",
+			commands: []agentproto.CommandSummary{
+				{Command: "go vet ./...", ExitCode: 0},
+				{Command: "go vet ./... && go test ./a", ExitCode: 1},
+				{Command: "go test ./a", ExitCode: 0},
+			},
+			want: "failed",
+		},
+		{
+			name: "fallback || true does not clear prior test failure",
+			commands: []agentproto.CommandSummary{
+				{Command: "go test ./a", ExitCode: 1},
+				{Command: "go test ./a || true", ExitCode: 0},
+			},
+			want: "failed",
+		},
+		{
+			name:     "read-only grep exiting 1 for go test string is ignored",
+			commands: []agentproto.CommandSummary{{Command: "rg -n 'go test' internal/", ExitCode: 1}},
+			want:     "",
+		},
 	}
 	for _, tc := range cases {
 		if got := detectTurnTestStatus(tc.commands); got != tc.want {
 			t.Errorf("%s: detectTurnTestStatus = %q, want %q", tc.name, got, tc.want)
-		}
-	}
-}
-
-func TestAssistantAsksForDecisionDistinguishesClosingOffers(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name  string
-		reply string
-		want  bool
-	}{
-		{
-			name:  "closing offer to start new work after a complete answer",
-			reply: "对，你的判断基本全中：\n\n1. 中继选择：目前只有整机全局池\n\n需要我按这个方向直接设计实现吗？",
-			want:  false,
-		},
-		{name: "english closing offer", reply: "I've added the tests and they pass. Want me to update the docs as well?", want: false},
-		{name: "offer to go ahead", reply: "Should I go ahead and design this?", want: false},
-		{name: "offer to keep going after finishing", reply: "功能已实现，测试全部通过。需要我继续补文档吗？", want: false},
-		{name: "english offer to keep going after finishing", reply: "The fix is in and the tests pass. Want me to continue with the docs?", want: false},
-		{name: "courtesy question", reply: "以上就是全部改动，还有需要调整的地方吗？", want: false},
-		{name: "statement without a question", reply: "Relays are picked automatically.", want: false},
-		{name: "choice between approaches", reply: "I found two options. Which approach do you prefer?", want: true},
-		{name: "confirm a destructive choice", reply: "迁移做了一半，旧接口要不要保留？", want: true},
-		{name: "approval to proceed", reply: "I stopped before dropping the old column. Do you want me to proceed with the migration?", want: true},
-		{name: "stopped halfway and asks to continue", reply: "迁移做到一半，我先停在这里，还没有删旧表。\n\n需要我继续吗？", want: true},
-		{name: "english stopped halfway", reply: "I've paused before deleting the old table. Should I continue?", want: true},
-		{name: "waiting on the user without a question mark", reply: "改动已备好，等你确认。", want: true},
-		{name: "blocked on a choice", reply: "修法有两种：改超时，或者改重试次数。你要哪种？", want: true},
-		{name: "clarification", reply: "你说的“中继”是指 Iroh 自建中继，还是 Tailscale 的 DERP 节点？", want: true},
-		{name: "blocked without a question mark", reply: "我没有 API key，无法继续。", want: true},
-	}
-	for _, tc := range cases {
-		if got := assistantAsksForDecision(tc.reply); got != tc.want {
-			t.Errorf("%s: assistantAsksForDecision = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
@@ -553,14 +650,287 @@ func TestSettledDriverTurnIsTriagedFromItsOwnItems(t *testing.T) {
 			{Path: "metric.go", Kind: "update", Additions: 4, Deletions: 1},
 		}},
 	)
-	if first.Triage.Tier != agentproto.TriageTierDecision || first.Triage.TestStatus != "failed" || first.Triage.ChangedFiles != 1 {
+	if first.Triage.Tier != "" || first.Triage.TestStatus != "failed" || first.Triage.ChangedFiles != 1 {
 		t.Fatalf("the implementation turn must carry its own failing test and edit, got %+v", first.Triage)
 	}
 
 	second := runTurn("are relays automatic?", "Yes, relays are picked automatically.",
 		agentproto.TurnItem{ID: "cmd-grep", Kind: "command", Command: "grep -rn Relay internal/", Status: "completed", ExitCode: &exitOK},
 	)
-	if second.Triage.Tier != agentproto.TriageTierFYI || second.Triage.TestStatus != "" || second.Triage.ChangedFiles != 0 {
+	if second.Triage.Tier != "" || second.Triage.TestStatus != "" || second.Triage.ChangedFiles != 0 {
 		t.Fatalf("a later answer must not inherit the earlier turn's failed test and edit, got %+v", second.Triage)
+	}
+}
+
+func TestApplySystemOneTriageTruthTable(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name                string
+		scores              systemOneNoulScores
+		changedFiles        int
+		testStatus          string
+		fallbackTier        string
+		nonDecisionFallback string
+		want                string
+	}{
+		{
+			name:                "low decision/blocker with mid deliverable demotes false decision to fyi",
+			scores:              systemOneNoulScores{NeedsHumanDecision: 0.12, HasDeliverableToReview: 0.45, ReportsBlockerOrRisk: 0.08},
+			fallbackTier:        agentproto.TriageTierDecision,
+			nonDecisionFallback: agentproto.TriageTierFYI,
+			want:                agentproto.TriageTierFYI,
+		},
+		{
+			name:                "low decision/blocker with mid deliverable demotes false decision to review",
+			scores:              systemOneNoulScores{NeedsHumanDecision: 0.10, HasDeliverableToReview: 0.50, ReportsBlockerOrRisk: 0.05},
+			fallbackTier:        agentproto.TriageTierDecision,
+			nonDecisionFallback: agentproto.TriageTierReview,
+			want:                agentproto.TriageTierReview,
+		},
+		{
+			name:                "low decision/blocker keeps existing review baseline",
+			scores:              systemOneNoulScores{NeedsHumanDecision: 0.10, HasDeliverableToReview: 0.50, ReportsBlockerOrRisk: 0.05},
+			fallbackTier:        agentproto.TriageTierReview,
+			nonDecisionFallback: agentproto.TriageTierFYI,
+			want:                agentproto.TriageTierReview,
+		},
+		{
+			name:                "low decision/blocker keeps existing fyi baseline",
+			scores:              systemOneNoulScores{NeedsHumanDecision: 0.10, HasDeliverableToReview: 0.50, ReportsBlockerOrRisk: 0.05},
+			fallbackTier:        agentproto.TriageTierFYI,
+			nonDecisionFallback: agentproto.TriageTierReview,
+			want:                agentproto.TriageTierFYI,
+		},
+		{
+			name:                "uncertain decision score preserves heuristic decision",
+			scores:              systemOneNoulScores{NeedsHumanDecision: 0.55, HasDeliverableToReview: 0.20, ReportsBlockerOrRisk: 0.10},
+			fallbackTier:        agentproto.TriageTierDecision,
+			nonDecisionFallback: agentproto.TriageTierFYI,
+			want:                agentproto.TriageTierDecision,
+		},
+		{
+			name:                "failed test always stays decision even with low systemone scores",
+			scores:              systemOneNoulScores{NeedsHumanDecision: 0.05, HasDeliverableToReview: 0.05, ReportsBlockerOrRisk: 0.05},
+			testStatus:          "failed",
+			fallbackTier:        agentproto.TriageTierDecision,
+			nonDecisionFallback: agentproto.TriageTierFYI,
+			want:                agentproto.TriageTierDecision,
+		},
+		{
+			name:                "passed test returns review when decision and blocker are below threshold",
+			scores:              systemOneNoulScores{NeedsHumanDecision: 0.10, HasDeliverableToReview: 0.20, ReportsBlockerOrRisk: 0.10},
+			testStatus:          "passed",
+			fallbackTier:        agentproto.TriageTierReview,
+			nonDecisionFallback: agentproto.TriageTierReview,
+			want:                agentproto.TriageTierReview,
+		},
+	}
+
+	for _, tc := range cases {
+		if got := applySystemOneTriageTruthTable(tc.scores, tc.changedFiles, tc.testStatus, tc.fallbackTier, tc.nonDecisionFallback); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRefineWithSystemOneDemotesFalseClosingQuestionByDeliverable(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "typesafe/jev-latest",
+			"answers": map[string]any{
+				"needs_human_decision":      map[string]any{"type": "noul", "noul": 0.10},
+				"has_deliverable_to_review": map[string]any{"type": "noul", "noul": 0.45},
+				"reports_blocker_or_risk":   map[string]any{"type": "noul", "noul": 0.05},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	svc, err := New(Options{
+		StateDir:          t.TempDir(),
+		SystemOneEndpoint: srv.URL,
+		SystemOneToken:    "test-tok",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	proj, _, _ := svc.AddProject("SysOneDemote", t.TempDir())
+	makeUnreadSession := func(title string) agentproto.Session {
+		sess, _, _ := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+			ProjectID: proj.ID,
+			Engine:    agentproto.EngineClaude,
+			Title:     title,
+		})
+		updated, _, _ := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+			st.HasUnread = true
+		})
+		return updated
+	}
+
+	sessBrief := makeUnreadSession("Brief Closing Question")
+	const briefReply = "当前路由已改为直连。先这样收尾可以吗？"
+	svc.sched.triage.updateTurnTriageOnSettled(sessBrief, svc.sessionTurnEpoch(sessBrief.ID), TurnOutcome{
+		TurnID:        "t-brief",
+		Status:        "completed",
+		AssistantText: briefReply,
+	})
+	settledBrief, _, _ := svc.store.FindSession(sessBrief.ID)
+	baselineBrief := *settledBrief.Triage
+	baselineBrief.Tier = agentproto.TriageTierDecision
+	svc.sched.triage.refineWithSystemOne(settledBrief, svc.sessionTurnEpoch(sessBrief.ID), baselineBrief, briefReply)
+	gotBrief, _, _ := svc.store.FindSession(sessBrief.ID)
+	if gotBrief.Triage == nil || gotBrief.Triage.Source != "systemone" || gotBrief.Triage.Tier != agentproto.TriageTierFYI {
+		t.Fatalf("brief closing question must be demoted to fyi, got %+v", gotBrief.Triage)
+	}
+
+	sessReport := makeUnreadSession("Report Closing Question")
+	report := "排查结果如下：\n\n## 现状说明\n" +
+		strings.Repeat("目前全部节点均通过直连通道传输，没有触发备用中继转发。\n", 6) +
+		"\n这样排查结果足够清楚了吗？"
+	svc.sched.triage.updateTurnTriageOnSettled(sessReport, svc.sessionTurnEpoch(sessReport.ID), TurnOutcome{
+		TurnID:        "t-report",
+		Status:        "completed",
+		AssistantText: report,
+	})
+	settledReport, _, _ := svc.store.FindSession(sessReport.ID)
+	baselineReport := *settledReport.Triage
+	baselineReport.Tier = agentproto.TriageTierDecision
+	svc.sched.triage.refineWithSystemOne(settledReport, svc.sessionTurnEpoch(sessReport.ID), baselineReport, report)
+	gotReport, _, _ := svc.store.FindSession(sessReport.ID)
+	if gotReport.Triage == nil || gotReport.Triage.Source != "systemone" || gotReport.Triage.Tier != agentproto.TriageTierReview {
+		t.Fatalf("deliverable report with unmatched closing question must be demoted to review, got %+v", gotReport.Triage)
+	}
+}
+
+func TestTurnTriageClearsResolvedLoopAlertOnCompletedTurn(t *testing.T) {
+	t.Parallel()
+
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	proj, _, _ := svc.AddProject("TriageLoopResolve", t.TempDir())
+	codeOK := int32(0)
+	codeFail := int32(1)
+
+	makeWithAlert := func(title string, alert agentproto.SessionLoopAlert) agentproto.Session {
+		sess, _, _ := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+			ProjectID: proj.ID,
+			Engine:    agentproto.EngineAntigravity,
+			Title:     title,
+		})
+		updated, _, _ := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+			st.HasUnread = true
+			al := alert
+			st.Triage = &agentproto.SessionTriageState{
+				Tier:      agentproto.TriageTierDecision,
+				Summary:   alert.Reason,
+				LoopAlert: &al,
+			}
+		})
+		return updated
+	}
+
+	// 1. RepeatFileEdit + completed + no failed tests -> clears LoopAlert and classifies normally.
+	sEdit := makeWithAlert("Repeat File Resolved", agentproto.SessionLoopAlert{
+		Kind:   agentproto.LoopAlertRepeatFileEdit,
+		Count:  4,
+		Target: "header.go",
+		Reason: "已反复修改 header.go 4 次且无进展",
+	})
+	svc.sched.triage.updateTurnTriageOnSettled(sEdit, 0, TurnOutcome{
+		TurnID:        "t-edit-ok",
+		Status:        "completed",
+		AssistantText: "已调整图标布局并恢复按钮尺寸，所有测试通过。",
+		TurnItems: []agentproto.TurnItem{
+			{ID: "f1", Kind: "file_change", Status: "completed", Changes: []agentproto.FileChangeMeta{{Path: "header.go", Additions: 4, Deletions: 2}}},
+			{ID: "c1", Kind: "command", Command: "go test ./internal/ui/chat/sidebar", ExitCode: &codeOK, Status: "completed"},
+		},
+	})
+	gotEdit, _, _ := svc.store.FindSession(sEdit.ID)
+	if gotEdit.Triage == nil || gotEdit.Triage.LoopAlert != nil || gotEdit.Triage.Tier != "" ||
+		gotEdit.Triage.Summary != "已调整图标布局并恢复按钮尺寸，所有测试通过。" {
+		t.Fatalf("expected RepeatFileEdit cleared, got %+v", gotEdit.Triage)
+	}
+
+	// 2. RepeatCommandFail + completed + testStatus=="passed" -> clears LoopAlert.
+	sCmdPass := makeWithAlert("Repeat Cmd Resolved", agentproto.SessionLoopAlert{
+		Kind:   agentproto.LoopAlertRepeatCommandFail,
+		Count:  4,
+		Target: "go test ./pkg",
+		Reason: "同一检查命令连续 4 次未通过",
+	})
+	svc.sched.triage.updateTurnTriageOnSettled(sCmdPass, 0, TurnOutcome{
+		TurnID:        "t-cmd-ok",
+		Status:        "completed",
+		AssistantText: "已修复失败用例，校验通过。",
+		TurnItems: []agentproto.TurnItem{
+			{ID: "c1", Kind: "command", Command: "go test ./pkg", ExitCode: &codeOK, Status: "completed"},
+		},
+	})
+	gotCmdPass, _, _ := svc.store.FindSession(sCmdPass.ID)
+	if gotCmdPass.Triage == nil || gotCmdPass.Triage.LoopAlert != nil || gotCmdPass.Triage.TestStatus != "passed" {
+		t.Fatalf("expected RepeatCommandFail cleared when tests passed, got %+v", gotCmdPass.Triage)
+	}
+
+	// 3. RepeatCommandFail + completed + testStatus=="failed" -> keeps LoopAlert.
+	sCmdFail := makeWithAlert("Repeat Cmd Unresolved", agentproto.SessionLoopAlert{
+		Kind:   agentproto.LoopAlertRepeatCommandFail,
+		Count:  4,
+		Target: "go test ./pkg",
+		Reason: "同一检查命令连续 4 次未通过",
+	})
+	svc.sched.triage.updateTurnTriageOnSettled(sCmdFail, 0, TurnOutcome{
+		TurnID:        "t-cmd-fail",
+		Status:        "completed",
+		AssistantText: "测试仍然失败。",
+		TurnItems: []agentproto.TurnItem{
+			{ID: "c1", Kind: "command", Command: "go test ./pkg", ExitCode: &codeFail, Status: "completed"},
+		},
+	})
+	gotCmdFail, _, _ := svc.store.FindSession(sCmdFail.ID)
+	if gotCmdFail.Triage == nil || gotCmdFail.Triage.LoopAlert == nil || gotCmdFail.Triage.TestStatus != "failed" {
+		t.Fatalf("expected RepeatCommandFail kept when test failed, got %+v", gotCmdFail.Triage)
+	}
+
+	// 4. RepeatFileEdit + interrupted (PausedTurn: true) -> keeps LoopAlert.
+	sPaused := makeWithAlert("Repeat File Interrupted", agentproto.SessionLoopAlert{
+		Kind:       agentproto.LoopAlertRepeatFileEdit,
+		Count:      4,
+		Target:     "header.go",
+		Reason:     "已反复修改 header.go 4 次且无进展",
+		PausedTurn: true,
+	})
+	svc.sched.triage.updateTurnTriageOnSettled(sPaused, 0, TurnOutcome{
+		TurnID: "t-paused",
+		Status: "interrupted",
+	})
+	gotPaused, _, _ := svc.store.FindSession(sPaused.ID)
+	if gotPaused.Triage == nil || gotPaused.Triage.LoopAlert == nil || !gotPaused.Triage.LoopAlert.PausedTurn {
+		t.Fatalf("expected interrupted RepeatFileEdit LoopAlert kept, got %+v", gotPaused.Triage)
+	}
+
+	// 5. ScopeDrift + completed -> keeps LoopAlert.
+	sScope := makeWithAlert("Scope Drift Kept", agentproto.SessionLoopAlert{
+		Kind:   agentproto.LoopAlertScopeDrift,
+		Count:  2,
+		Target: "/outside/file.go",
+		Reason: "连续修改工作区外文件",
+	})
+	svc.sched.triage.updateTurnTriageOnSettled(sScope, 0, TurnOutcome{
+		TurnID:        "t-scope",
+		Status:        "completed",
+		AssistantText: "已完成修改。",
+	})
+	gotScope, _, _ := svc.store.FindSession(sScope.ID)
+	if gotScope.Triage == nil || gotScope.Triage.LoopAlert == nil {
+		t.Fatalf("expected ScopeDrift LoopAlert kept on completed turn, got %+v", gotScope.Triage)
 	}
 }

@@ -91,7 +91,9 @@ func (c *Controller) RenderSummaryRow(ctx *ui.Context, p kit.Palette) {
 
 type settingsCardState struct {
 	target        string
+	nodeCfg       kongproto.NodeConfig
 	nodeTrans     kongproto.NodeTranslationServiceConfig
+	resolved      kongproto.ResolvedTranslationBackend
 	hasKey        bool
 	keyErr        string
 	models        []string
@@ -114,7 +116,9 @@ func (c *Controller) RenderSettingsMainCard(ctx *ui.Context, p kit.Palette, _ ui
 	c.Mu.Lock()
 	st := settingsCardState{
 		target:        target,
+		nodeCfg:       nc,
 		nodeTrans:     nodeTrans,
+		resolved:      kongproto.ResolveTranslationBackend(nc),
 		hasKey:        c.HasAPIKey || nodeTrans.HasAPIKey,
 		keyErr:        c.APIKeyErr,
 		models:        append([]string(nil), c.TestProbe.Models...),
@@ -166,43 +170,58 @@ func (c *Controller) renderMainCardHeader(ctx *ui.Context, p kit.Palette, t *ui.
 
 func (c *Controller) renderNodeBackendSection(ctx *ui.Context, p kit.Palette, tx locales.Messages, st settingsCardState, testOK bool) {
 	nodeTrans := st.nodeTrans
+	resolved := st.resolved
 	ui.Row(ctx.Key("ext-trans-node-hdr")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(ctx, tx.ExtTransNodeBackendHeadingFmt(c.host.SettingsTargetLabel(tx, st.target))).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
-		if strings.TrimSpace(nodeTrans.BaseURL) != "" && (testOK || st.hasKey) {
+		ready := strings.TrimSpace(resolved.BaseURL) != "" && !resolved.MissingProvider
+		if resolved.UsingProvider {
+			ready = ready && resolved.Enabled && (testOK || resolved.HasAPIKey)
+		} else {
+			ready = ready && (testOK || st.hasKey)
+		}
+		if ready {
 			ui.Box(ctx).Padding(1, 6).Radius(5).Background(p.Success.Alpha(.14)).Shrink(0).Children(func() {
 				ui.Text(ctx, tx.ExtTransNodeReadyBadge()).FontSize(10.5).FontWeight(500).TextColor(p.Success).SingleLine()
 			})
 		}
 	})
 
-	ui.Row(ctx.Key("ext-trans-baseurl-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
-		ui.Column(ctx).Grow(1).MinWidth(180).Gap(2).Children(func() {
-			ui.Text(ctx, tx.ExtTransBaseURLLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-			ui.Text(ctx, tx.ExtTransBaseURLDesc()).FontSize(11.5).TextColor(p.Muted)
+	c.renderTranslationProviderSelectorRow(ctx, p, tx, st)
+
+	if resolved.UsingProvider {
+		c.renderBoundProviderSummaryRows(ctx, p, tx, resolved)
+	} else {
+		ui.Row(ctx.Key("ext-trans-baseurl-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+			ui.Column(ctx).Grow(1).MinWidth(180).Gap(2).Children(func() {
+				ui.Text(ctx, tx.ExtTransBaseURLLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(ctx, tx.ExtTransBaseURLDesc()).FontSize(11.5).TextColor(p.Muted)
+			})
+			urlField := kit.SettingsTextField(ctx, "ext-trans-baseurl-in", &c.BaseURLDraft, tx.ExtTransBaseURLLabel(), translate.DefaultBaseURL, 260)
+			urlField.OnChange(func() {
+				next := strings.TrimSpace(c.BaseURLDraft)
+				if next == "" {
+					next = translate.DefaultBaseURL
+				}
+				if next != nodeTrans.BaseURL {
+					c.Mu.Lock()
+					c.AutoResolvedBase = ""
+					c.AutoResolvedModel = ""
+					c.TestProbe.Models = nil
+					c.TestProbe.ModelsErr = ""
+					c.Mu.Unlock()
+					c.CommitNodeConfig(st.target, func(nt *kongproto.NodeTranslationServiceConfig) {
+						nt.BaseURL = next
+						nt.Enabled = true
+					})
+				}
+			})
 		})
-		urlField := kit.SettingsTextField(ctx, "ext-trans-baseurl-in", &c.BaseURLDraft, tx.ExtTransBaseURLLabel(), translate.DefaultBaseURL, 260)
-		urlField.OnChange(func() {
-			next := strings.TrimSpace(c.BaseURLDraft)
-			if next == "" {
-				next = translate.DefaultBaseURL
-			}
-			if next != nodeTrans.BaseURL {
-				c.Mu.Lock()
-				c.AutoResolvedBase = ""
-				c.AutoResolvedModel = ""
-				c.TestProbe.Models = nil
-				c.TestProbe.ModelsErr = ""
-				c.Mu.Unlock()
-				c.CommitNodeConfig(st.target, func(nt *kongproto.NodeTranslationServiceConfig) {
-					nt.BaseURL = next
-					nt.Enabled = true
-				})
-			}
-		})
-	})
+	}
 
 	c.renderSettingsModelRow(ctx, p, tx, st)
-	c.renderSettingsAPIKeyRow(ctx, p, tx, st)
+	if !resolved.UsingProvider {
+		c.renderSettingsAPIKeyRow(ctx, p, tx, st)
+	}
 
 	ui.Row(ctx.Key("ext-trans-allow-borrow-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 		ui.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -217,6 +236,81 @@ func (c *Controller) renderNodeBackendSection(ctx *ui.Context, p kit.Palette, tx
 			})
 			c.host.InvalidateAllWindows()
 		})
+	})
+}
+
+func (c *Controller) renderTranslationProviderSelectorRow(ctx *ui.Context, p kit.Palette, tx locales.Messages, st settingsCardState) {
+	opts := []kit.SelectOption{{Value: kongproto.TranslationProviderCustom, Label: tx.ExtTransBackendCustomOption()}}
+	if len(st.nodeCfg.AI.Providers) > 0 {
+		defLabel := tx.ExtTransBackendDefaultNone()
+		if defProv, ok := kongproto.ResolveAIProvider(st.nodeCfg.AI, kongproto.TranslationProviderDefault); ok && strings.TrimSpace(defProv.Name) != "" {
+			defLabel = tx.ExtTransBackendDefaultFmt(defProv.Name)
+		}
+		opts = append(opts, kit.SelectOption{Value: kongproto.TranslationProviderDefault, Label: defLabel})
+		for _, prov := range st.nodeCfg.AI.Providers {
+			lbl := strings.TrimSpace(prov.Name)
+			if lbl == "" {
+				lbl = prov.ID
+			}
+			opts = append(opts, kit.SelectOption{Value: prov.ID, Label: lbl})
+		}
+	}
+	curProv := strings.TrimSpace(st.nodeTrans.ProviderID)
+	if curProv != "" && curProv != kongproto.TranslationProviderDefault && st.resolved.MissingProvider {
+		opts = append(opts, kit.SelectOption{Value: curProv, Label: curProv})
+	}
+
+	ui.Row(ctx.Key("ext-trans-provider-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+		ui.Column(ctx).Grow(1).MinWidth(180).Gap(2).Children(func() {
+			ui.Text(ctx, tx.ExtTransBackendSourceLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+			ui.Text(ctx, tx.ExtTransBackendSourceDesc()).FontSize(11.5).TextColor(p.Muted)
+		})
+		ui.Row(ctx).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			selVal := curProv
+			kit.SettingsSelect(ctx.Key("ext-trans-provider-sel"), &selVal, opts).
+				Label(tx.ExtTransBackendSourceLabel()).
+				OnChange(func() {
+					chosen := strings.TrimSpace(selVal)
+					c.Mu.Lock()
+					c.AutoResolvedBase = ""
+					c.AutoResolvedModel = ""
+					c.TestProbe.Models = nil
+					c.TestProbe.ModelsErr = ""
+					c.TestProbe.TestOK = false
+					c.TestProbe.TestMsg = ""
+					c.Mu.Unlock()
+					c.CommitNodeConfig(st.target, func(nt *kongproto.NodeTranslationServiceConfig) {
+						nt.ProviderID = chosen
+					})
+					if c.host.TranslationPrefs(st.target).Enabled && st.nodeOnline && c.host.RuntimeReady() {
+						c.RefreshModelsAsync()
+					}
+					c.host.InvalidateAllWindows()
+				})
+			kit.SettingsButton(ctx, "ext-trans-manage-providers", p, tx.ExtTransBackendManageAction()).
+				OnClick(func() {
+					c.host.OpenSettingsCategory("agents")
+					c.host.NavigateSubpage("agent_ai_providers")
+				})
+		})
+	})
+}
+
+func (c *Controller) renderBoundProviderSummaryRows(ctx *ui.Context, p kit.Palette, tx locales.Messages, resolved kongproto.ResolvedTranslationBackend) {
+	ui.Column(ctx.Key("ext-trans-bound-summary")).FillWidth().Gap(4).Children(func() {
+		if resolved.BaseURL != "" {
+			ui.Row(ctx).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(ctx, resolved.BaseURL).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				if resolved.HasAPIKey {
+					kit.SettingsTagBadge(ctx, p, tx.ExtTransAPIKeySaved())
+				}
+			})
+		}
+		if resolved.MissingProvider {
+			ui.Text(ctx, tx.ExtTransBackendMissingWarn()).FontSize(11.5).TextColor(p.Danger)
+		} else if !resolved.Enabled {
+			ui.Text(ctx, tx.ExtTransBackendDisabledWarn()).FontSize(11.5).TextColor(p.Warning)
+		}
 	})
 }
 
@@ -249,7 +343,13 @@ func (c *Controller) renderSettingsModelRow(ctx *ui.Context, p kit.Palette, tx l
 			})
 			ui.Row(ctx).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				autoLabel := tx.ExtTransModelAutoOption()
-				if st.autoModel != "" {
+				if st.resolved.UsingProvider {
+					if prov, ok := kongproto.ResolveAIProvider(st.nodeCfg.AI, st.nodeTrans.ProviderID); ok && strings.TrimSpace(prov.DefaultModel) != "" {
+						autoLabel = tx.ExtTransModelFollowProviderFmt(strings.TrimSpace(prov.DefaultModel))
+					} else if st.autoModel != "" {
+						autoLabel = tx.ExtTransModelAutoResolvedFmt(st.autoModel)
+					}
+				} else if st.autoModel != "" {
 					autoLabel = tx.ExtTransModelAutoResolvedFmt(st.autoModel)
 				}
 				opts := []kit.SelectOption{{Value: "", Label: autoLabel}}
@@ -271,7 +371,9 @@ func (c *Controller) renderSettingsModelRow(ctx *ui.Context, p kit.Palette, tx l
 					c.ModelDraft = chosen
 					c.CommitNodeConfig(st.target, func(nt *kongproto.NodeTranslationServiceConfig) {
 						nt.Model = chosen
-						nt.Enabled = true
+						if !st.resolved.UsingProvider {
+							nt.Enabled = true
+						}
 					})
 					c.host.InvalidateAllWindows()
 				})

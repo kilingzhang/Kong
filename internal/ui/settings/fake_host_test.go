@@ -51,6 +51,7 @@ type fakeHost struct {
 
 	nodeOS        string
 	nodeConfigs   map[string]kongproto.NodeConfig
+	callNodeFn    func(ctx context.Context, serverID, method string, params, out any) error
 	themes        []prefs.AppTheme
 	selectedTheme prefs.AppTheme
 	deletedThemes []string
@@ -255,7 +256,46 @@ func (f *fakeHost) RefreshAgentArchivePolicyAsync()                      {}
 func (f *fakeHost) RefreshAgentExperimentalStatusAsync()                 {}
 func (f *fakeHost) EnsureNodeConfigLoadedAsync(_ string, _ bool)         {}
 func (f *fakeHost) PushNodeConfigAsync(_ string, _ kongproto.NodeConfig) {}
-func (f *fakeHost) MutateNodeConfigAsync(_ string, _ func(*kongproto.NodeConfig)) {
+func (f *fakeHost) MutateNodeConfigAsync(serverID string, mutate func(*kongproto.NodeConfig)) {
+	f.MutateNodeConfigWithCallback(serverID, mutate, nil)
+}
+func (f *fakeHost) MutateNodeConfigWithCallback(serverID string, mutate func(*kongproto.NodeConfig), onDone func(kongproto.NodeConfig, error)) {
+	if f.nodeConfigs == nil {
+		f.nodeConfigs = make(map[string]kongproto.NodeConfig)
+	}
+	sid := kit.NormalizeServerID(serverID)
+	nc, ok := f.nodeConfigs[sid]
+	if !ok {
+		nc = kongproto.DefaultNodeConfig(kongproto.ServerSettings{})
+	}
+	nc = kongproto.CloneNodeConfig(nc)
+	if mutate != nil {
+		mutate(&nc)
+	}
+	for i := range nc.AI.Providers {
+		if nc.AI.Providers[i].ClearAPIKey {
+			nc.AI.Providers[i].HasAPIKey = false
+		} else if nc.AI.Providers[i].APIKey != "" {
+			nc.AI.Providers[i].HasAPIKey = true
+		}
+	}
+	if nc.AI.SystemOne.ClearToken {
+		nc.AI.SystemOne.HasToken = false
+	} else if nc.AI.SystemOne.Token != "" {
+		nc.AI.SystemOne.HasToken = true
+	}
+	kongproto.StripNodeConfigSecrets(&nc)
+	kongrpc.NormalizeNodeConfig(&nc)
+	f.nodeConfigs[sid] = nc
+	if onDone != nil {
+		onDone(kongproto.CloneNodeConfig(nc), nil)
+	}
+}
+func (f *fakeHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
+	if f.callNodeFn != nil {
+		return f.callNodeFn(ctx, serverID, method, params, out)
+	}
+	return nil
 }
 func (f *fakeHost) CodexStatusForServer(_ string) (agentproto.DaemonStatus, bool) {
 	return f.codexStatus, f.codexLoaded

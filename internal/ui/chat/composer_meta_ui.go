@@ -32,6 +32,26 @@ type composerModelEffortControlArgs struct {
 	DisableMotion bool
 }
 
+func (a *Controller) agentComposerModelDisplayLabel(tx locales.Messages, serverID, engine, effModel string) string {
+	modelLabel := tx.AgentModelDefault()
+	if effModel != "" {
+		modelLabel = effModel
+		if a != nil && a.Host != nil {
+			for _, opt := range a.Host.ModelSelectOptionsForEngine(tx, serverID, engine) {
+				if opt.Value == effModel {
+					modelLabel = opt.Label
+					break
+				}
+			}
+		}
+	} else if a != nil && a.Host != nil && !a.Host.ProviderCapabilitiesForServer(serverID, engine).SupportsDeveloperInstructions {
+		if defMod, ok := a.Host.ModelOptionForEngine(serverID, engine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
+			modelLabel = strings.TrimSpace(defMod.DisplayName)
+		}
+	}
+	return modelLabel
+}
+
 func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args composerModelEffortControlArgs) {
 	t, p, tones, surf, tx := args.T, args.P, args.Tones, args.Surf, args.Tx
 	blk, pv, sv, metaSID := args.Blk, args.Pv, args.Sv, args.metaSID
@@ -40,20 +60,7 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 	desktopRow := !a.Host.Viewport().DockedComposer
 	disableMotion := args.DisableMotion
 
-	modelLabel := tx.AgentModelDefault()
-	if effModel != "" {
-		modelLabel = effModel
-		for _, opt := range a.Host.ModelSelectOptionsForEngine(tx, metaSID, effEngine) {
-			if opt.Value == effModel {
-				modelLabel = opt.Label
-				break
-			}
-		}
-	} else if !a.Host.ProviderCapabilitiesForServer(metaSID, effEngine).SupportsDeveloperInstructions {
-		if defMod, ok := a.Host.ModelOptionForEngine(metaSID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
-			modelLabel = strings.TrimSpace(defMod.DisplayName)
-		}
-	}
+	modelLabel := a.agentComposerModelDisplayLabel(tx, metaSID, effEngine, effModel)
 	effortLabel := kit.AgentEffortLabel(tx, shownEffort)
 	combinedLabel := modelLabel
 	if effortLabel != "" {

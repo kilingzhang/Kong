@@ -280,6 +280,10 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 		}
 		conn, _ := h.a.gwMgr().RemoteConnSnapshot(rec.ID)
 		kind := h.a.gwMgr().HostTransportKind(rec, conn)
+		transportLabel, _ := kit.TransportPathBadgeWithSubnet(
+			tx, kind, conn.IrohPathKind, conn.TailscaleRelay, conn.TailscaleDirectAddr,
+			conn.Connected, h.a.gwMgr().HostTailnetSubnetRouted(rec, conn),
+		)
 		card := rec.Card
 		if card == nil {
 			card = conn.Status.NodeCard
@@ -298,7 +302,7 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 			hostID:         hostID,
 			conn:           conn,
 			card:           card,
-			transportLabel: kit.TransportBadgeText(tx, kind),
+			transportLabel: transportLabel,
 			runningCount:   runningByServer[rec.ID],
 			rdActive:       rdActive,
 		})
@@ -375,8 +379,19 @@ func (h *workspaceHost) mobileBootstrapHostCards(tx locales.Messages, runningByS
 			conn.Connected = false
 		}
 		route := h.a.gwMgr().HostTransportKind(rec, conn)
+		subnetRouted := h.a.gwMgr().HostTailnetSubnetRouted(rec, conn)
 		if isSelected && strings.TrimSpace(gwRoute) != "" {
-			route = strings.TrimSpace(gwRoute)
+			nextRoute := strings.TrimSpace(gwRoute)
+			if nextRoute == "lan" && subnetRouted {
+				route = "tailscale"
+			} else {
+				route = nextRoute
+				subnetRouted = false
+			}
+		}
+		transportLabel := kit.TransportBadgeText(tx, route)
+		if route == "tailscale" && subnetRouted {
+			transportLabel = tx.RemoteTransportTailscaleSubnet()
 		}
 		var cardLabel, cardHostname string
 		if gw.Card != nil {
@@ -398,7 +413,7 @@ func (h *workspaceHost) mobileBootstrapHostCards(tx locales.Messages, runningByS
 			hostID:         hostID,
 			conn:           conn,
 			card:           gw.Card,
-			transportLabel: kit.TransportBadgeText(tx, route),
+			transportLabel: transportLabel,
 			runningCount:   running,
 			rdActive:       rdActive,
 		})

@@ -294,22 +294,22 @@ func TestResidencyInfiniteReconnectAndWakeup(t *testing.T) {
 func TestMultiHostSessionPoolIsolation(t *testing.T) {
 	r, _ := newTestController(t)
 
-	stA, keyA, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-a", HostID: "host-a", Label: "MacBook A"})
+	stA, keyA, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-a", HostID: "host-a", Label: "Kong-Kong-MacBook A"})
 	stA.open = true
 	stA.gen = r.allocateGen()
 	stA.hostID = "host-a"
 	stA.recordID = "rec-a"
-	stA.label = "MacBook A"
+	stA.label = "Kong-Kong-MacBook A"
 	stA.phase = remoteDesktopStreaming
 	stA.sessionID = "sess-a"
 	stA.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
 
-	stB, keyB, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-b", HostID: "host-b", Label: "Mac Studio B"})
+	stB, keyB, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-b", HostID: "host-b", Label: "Kong-Mac Studio B"})
 	stB.open = true
 	stB.gen = r.allocateGen()
 	stB.hostID = "host-b"
 	stB.recordID = "rec-b"
-	stB.label = "Mac Studio B"
+	stB.label = "Kong-Mac Studio B"
 	stB.phase = remoteDesktopStreaming
 	stB.sessionID = "sess-b"
 	stB.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
@@ -320,6 +320,9 @@ func TestMultiHostSessionPoolIsolation(t *testing.T) {
 	list := r.ResidentSessions()
 	if len(list) != 2 || list[0].Key != keyA || list[1].Key != keyB || list[0].Active || !list[1].Active {
 		t.Fatalf("unexpected ResidentSessions: %+v", list)
+	}
+	if list[0].Label != "MacBook A" || list[1].Label != "Mac Studio B" {
+		t.Fatalf("resident labels must strip kong- prefixes: %+v", list)
 	}
 
 	// Switch back to Host A: A becomes active without closing B.

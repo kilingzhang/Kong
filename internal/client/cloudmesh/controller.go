@@ -13,6 +13,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/irohp2p"
 	"kong/internal/kongproto"
+	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
 )
 
@@ -184,13 +185,13 @@ func cloudRegistryFromBootstrapStore(store *gateway.BootstrapGatewayStore, local
 		} else {
 			card = kongproto.NodeCard{
 				HostID: hid,
-				Label:  gw.Label,
+				Label:  pathfmt.DisplayHostLabel(gw.Label),
 				TLSFP:  gw.TLSFingerprint,
 			}
 		}
 		out = append(out, CloudRegistryHost{
 			HostID:          hid,
-			Label:           strings.TrimSpace(gw.Label),
+			Label:           pathfmt.DisplayHostLabel(gw.Label),
 			Endpoints:       slices.Clone(gw.Endpoints),
 			TLSFingerprint:  strings.TrimSpace(gw.TLSFingerprint),
 			IrohRelayURL:    strings.TrimSpace(gw.IrohRelayURL),
@@ -238,7 +239,7 @@ func (c *Controller) ingestPeerEntries(
 			_ = store.Put(gateway.BootstrapGateway{
 				ID:              "icloud:" + card.HostID,
 				HostID:          card.HostID,
-				Label:           card.Label,
+				Label:           pathfmt.DisplayHostLabel(card.Label),
 				Endpoints:       eps,
 				TLSFingerprint:  card.TLSFP,
 				IrohRelayURL:    card.Channels.P2P.RelayURL,
@@ -251,7 +252,7 @@ func (c *Controller) ingestPeerEntries(
 		}
 		reg = append(reg, CloudRegistryHost{
 			HostID:          card.HostID,
-			Label:           card.Label,
+			Label:           pathfmt.DisplayHostLabel(card.Label),
 			Endpoints:       eps,
 			TLSFingerprint:  card.TLSFP,
 			IrohRelayURL:    card.Channels.P2P.RelayURL,
@@ -567,7 +568,7 @@ func (c *Controller) DiscoveredHosts() []kongproto.DiscoveredHost {
 	out := make([]kongproto.DiscoveredHost, 0, len(reg))
 	for _, h := range reg {
 		out = append(out, kongproto.DiscoveredHost{
-			Label:          h.Label,
+			Label:          pathfmt.DisplayHostLabel(h.Label),
 			HostID:         h.HostID,
 			Endpoints:      append([]string(nil), h.Endpoints...),
 			TLSFingerprint: h.TLSFingerprint,

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/aiprovider"
 	"kong/internal/daemonctl"
 	"kong/internal/devicesvc"
 	_ "kong/internal/fdlimit"
@@ -319,6 +320,7 @@ type Server struct {
 	extMgr          *ExtensionManager
 	overlays        *OverlayStore
 	translator      *translatePlugin
+	aiProviders     *aiprovider.Registry
 	db              *kongdb.DB
 	commandResults  map[string]kongproto.CommandResult
 	cfg             daemonctl.Config
@@ -437,6 +439,8 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		_ = db.Close()
 		return nil, err
 	}
+	s.aiProviders = aiprovider.NewRegistry(nil)
+	s.syncAIProviderRegistry()
 	netproxy.InstallDefaultTransport()
 	netproxy.ApplyConfig(s.RedactedNodeConfig().Proxy)
 	s.pruneObsoletePreSQLiteFiles()

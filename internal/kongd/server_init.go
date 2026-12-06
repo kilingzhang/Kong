@@ -39,6 +39,7 @@ func (s *Server) buildAgentServiceOptions(
 	return agentsvc.Options{
 		SelectTaskDevice:        s.selectTaskDevice,
 		CreationModeEnabled:     s.creationModeEnabled,
+		AIProviders:             s.aiProviders,
 		DB:                      db,
 		ResourceEvent:           recordResource,
 		ResourceMarkers:         markers,
@@ -270,6 +271,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 		return nil
 	}))
 	_ = s.RegisterModule(newFuncServerModule("translation", func(srv *Server) error { srv.registerTranslationMethods(); return nil }, nil))
+	_ = s.RegisterModule(newFuncServerModule("ai_providers", func(srv *Server) error { srv.registerAIProviderMethods(); return nil }, nil))
 	s.transports.loopbackTickets = newLoopbackTicketStore()
 	_ = s.RegisterModule(newFuncServerModule("workspace_ports", func(srv *Server) error { srv.registerWorkspacePortMethods(); return nil }, nil))
 	_ = s.RegisterModule(newFuncServerModule("node_proxy", func(srv *Server) error { srv.registerNodeProxyMethods(); return nil }, nil))

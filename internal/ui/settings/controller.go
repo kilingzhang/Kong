@@ -215,6 +215,7 @@ type Controller struct {
 	SchedTasks             ScheduledTasksState
 	CLIRuntimes            CLIRuntimesUIState
 	CodexAuth              CodexAuthUIState
+	AIProviders            AIProvidersUIState
 	RemoteDevices          map[string]*RemoteDeviceSettingsState
 	BinarySettingsScroll   ui.ScrollState
 	ConfirmExtUninstallID  string
@@ -272,6 +273,7 @@ func (s *Controller) ClearTransientDialogs() {
 	s.CLIRuntimes.ExtConfirmOpen = false
 	s.CLIRuntimes.ExtConfirmDriver = ""
 	s.ConfirmExtUninstallID = ""
+	s.AIProviders.ClearTransient()
 	s.artideckLANPicker = artideckLANPickerState{}
 	s.artideckLANQR = artideckLANQRState{}
 }
@@ -399,6 +401,10 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 		return tx.AgyBinTitle()
 	case "agent_profiles":
 		return tx.SchedProfilesBuiltInHeading()
+	case "agent_ai_providers":
+		return tx.AiProvidersTitle()
+	case "agent_systemone":
+		return tx.SystemOneTitle()
 	case "archive":
 		return tx.CatArchive()
 	case "import_history":

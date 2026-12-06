@@ -16,6 +16,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"kong/internal/transport/portfwd"
 )
 
@@ -272,8 +273,8 @@ func remoteWakeCommand(target cliTarget, args []string, out, errOut io.Writer) i
 		return writeRemoteJSON(out, errOut, resp)
 	}
 	label := resp.TargetNodeID
-	if resp.TargetLabel != "" && resp.TargetLabel != resp.TargetNodeID {
-		label = fmt.Sprintf("%s (%s)", resp.TargetLabel, resp.TargetNodeID)
+	if displayLabel := pathfmt.DisplayHostLabel(resp.TargetLabel); displayLabel != "" && displayLabel != resp.TargetNodeID {
+		label = fmt.Sprintf("%s (%s)", displayLabel, resp.TargetNodeID)
 	}
 	if resp.RelayedVia != "" {
 		fmt.Fprintf(out, "sent %d wake packet(s) to %s via relay %s\n", resp.PacketsSent, label, resp.RelayedVia)

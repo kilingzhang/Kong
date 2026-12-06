@@ -33,16 +33,18 @@ type BootstrapSecretStore interface {
 
 // BootstrapGateway holds minimal dial coordinates + NodeCard for one mobile ingress Kong Server.
 type BootstrapGateway struct {
-	ID              string              `json:"id"`
-	HostID          string              `json:"host_id,omitempty"`
-	Label           string              `json:"label,omitempty"`
-	Endpoints       []string            `json:"endpoints,omitempty"`
-	TLSFingerprint  string              `json:"tls_fingerprint,omitempty"`
-	IrohRelayURL    string              `json:"iroh_relay_url,omitempty"`
-	IrohDirectAddrs []string            `json:"iroh_direct_addrs,omitempty"`
-	Card            *kongproto.NodeCard `json:"card,omitempty"`
-	Source          string              `json:"source,omitempty"` // "paired" | "icloud" | "manual"
-	Preferred       bool                `json:"preferred,omitempty"`
+	ID                string                      `json:"id"`
+	HostID            string                      `json:"host_id,omitempty"`
+	Label             string                      `json:"label,omitempty"`
+	Endpoints         []string                    `json:"endpoints,omitempty"`
+	TLSFingerprint    string                      `json:"tls_fingerprint,omitempty"`
+	IrohRelayURL      string                      `json:"iroh_relay_url,omitempty"`
+	IrohDirectAddrs   []string                    `json:"iroh_direct_addrs,omitempty"`
+	Card              *kongproto.NodeCard         `json:"card,omitempty"`
+	Source            string                      `json:"source,omitempty"` // "paired" | "icloud" | "manual"
+	Preferred         bool                        `json:"preferred,omitempty"`
+	RoutePolicy       kongproto.HostRoutePolicy   `json:"route_policy,omitempty"`
+	P2PPolicy         kongproto.HostP2PPolicy     `json:"p2p_policy,omitempty"`
 	AuthFailed        bool                        `json:"auth_failed,omitempty"`
 	AuthError         string                      `json:"auth_error,omitempty"`
 	LastConnected     int64                       `json:"last_connected_ms,omitempty"`
@@ -120,6 +122,8 @@ func (s *BootstrapGatewayStore) Load() error {
 		if g.ID == "" {
 			continue
 		}
+		g.RoutePolicy = kongproto.NormalizeHostRoutePolicy(g.RoutePolicy)
+		g.P2PPolicy = kongproto.NormalizeHostP2PPolicy(g.P2PPolicy)
 		if s.secrets != nil {
 			if tok, err := s.secrets.Get(g.ID); err == nil && len(tok) > 0 {
 				g.Token = strings.TrimSpace(string(tok))
@@ -241,6 +245,19 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 	if gw.ID == "" {
 		return errors.New("bootstrap gateway id is required")
 	}
+	// Unspecified policies inherit the stored choice; an explicit "auto"
+	// (Mode auto) replaces it. Capture this before normalization fills Mode in.
+	routeUnset := strings.TrimSpace(string(gw.RoutePolicy.Mode)) == ""
+	p2pUnset := strings.TrimSpace(string(gw.P2PPolicy.Mode)) == ""
+	gw.RoutePolicy = kongproto.NormalizeHostRoutePolicy(gw.RoutePolicy)
+	gw.P2PPolicy = kongproto.NormalizeHostP2PPolicy(gw.P2PPolicy)
+	if gw.P2PPolicy.RelayURL != "" {
+		normalized, err := meshconn.ValidateIrohRelayURL(gw.P2PPolicy.RelayURL)
+		if err != nil {
+			return err
+		}
+		gw.P2PPolicy.RelayURL = normalized
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -282,6 +299,12 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 			}
 			if len(gw.IrohDirectAddrs) == 0 {
 				gw.IrohDirectAddrs = s.entries[i].IrohDirectAddrs
+			}
+			if routeUnset {
+				gw.RoutePolicy = s.entries[i].RoutePolicy
+			}
+			if p2pUnset {
+				gw.P2PPolicy = s.entries[i].P2PPolicy
 			}
 			if gw.RemoteDesktopMode == "" {
 				gw.RemoteDesktopMode = s.entries[i].RemoteDesktopMode
@@ -510,6 +533,8 @@ func DialInputForBootstrapGateway(gw BootstrapGateway) meshconn.HostDialInput {
 		RawEndpoints: slices.Clone(gw.Endpoints),
 		RelaySecret:  strings.TrimSpace(gw.RelayURL),
 		AllowSSH:     false, // Mobile never runs OpenSSH ControlMaster
+		RoutePolicy:  gw.RoutePolicy,
+		P2PPolicy:    gw.P2PPolicy,
 	}
 }
 

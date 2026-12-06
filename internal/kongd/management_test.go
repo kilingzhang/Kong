@@ -42,8 +42,8 @@ func (f *fakeTailnet) DiscoverPeers(ctx context.Context) ([]kongproto.Discovered
 	}
 	return nil, nil
 }
-func (*fakeTailnet) RefreshAddresses() error { return nil }
-func (*fakeTailnet) RefreshStatusOnce(context.Context) {}
+func (*fakeTailnet) RefreshAddresses() error                   { return nil }
+func (*fakeTailnet) RefreshStatusOnce(context.Context)         {}
 func (*fakeTailnet) PeerLinkInfo([]string) tailnetPeerLinkInfo { return tailnetPeerLinkInfo{} }
 func (f *fakeTailnet) Authorize(context.Context, string) (kongproto.Principal, error) {
 	if f.denied {
@@ -470,6 +470,12 @@ func TestPairedCredentialLabelProtectionAndRepair(t *testing.T) {
 	if got := observedPairedDeviceLabel(&kongproto.ClientSelfInfo{Kind: "app", Label: "iPhone 17"}); got != "iPhone 17" {
 		t.Fatalf("expected iPhone 17 label, got %q", got)
 	}
+	if got := observedPairedDeviceLabel(&kongproto.ClientSelfInfo{Kind: "app", Label: "Kong-Kong-iPhone 17"}); got != "iPhone 17" {
+		t.Fatalf("expected stripped iPhone 17 label, got %q", got)
+	}
+	if got := summaryFromCredential(pairedCredential{Label: "Kong-Studio Mac"}).Label; got != "Studio Mac" {
+		t.Fatalf("expected stripped summary label Studio Mac, got %q", got)
+	}
 
 	p := newPairingService(t.TempDir())
 	_, shared, _, err := p.ensureSharedICloudToken("iCloud Mesh", "")
@@ -607,6 +613,17 @@ func TestPairedCredentialLabelProtectionAndRepair(t *testing.T) {
 	afterRevoke, _ := reloaded.list()
 	if len(afterRevoke) != 1 || afterRevoke[0].ID != "manual-1" {
 		t.Fatalf("expected only manual-1 after revokeAllICloud, got %+v", afterRevoke)
+	}
+}
+
+func TestCurrentHostLabelStripsKongPrefixWithoutChangingSettingsHostname(t *testing.T) {
+	s := &Server{}
+	s.settings.Hostname = "Kong-Kong-dev"
+	if got := s.currentHostLabelLocked(); got != "dev" {
+		t.Fatalf("currentHostLabelLocked = %q, want dev", got)
+	}
+	if s.settings.Hostname != "Kong-Kong-dev" {
+		t.Fatalf("settings hostname was mutated: %q", s.settings.Hostname)
 	}
 }
 

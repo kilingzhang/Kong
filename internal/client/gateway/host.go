@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"runtime"
+	"sync"
 	"time"
 
 	"kong/internal/agentproto"
@@ -213,13 +214,16 @@ type ManagerConfig struct {
 // Manager coordinates the active ingress gateway, local/mesh server state, client cache,
 // external CLI binaries, and synced client preferences.
 type Manager struct {
-	rt         *Runtime
-	srv        *ServerRuntime
-	extB       *ExtCLIBinState
-	fsCache    *FSCacheState
-	prefs      *prefs.Preferences
-	nodeBridge *nodebridge.Bridge
-	host       Host
+	rt                 *Runtime
+	srv                *ServerRuntime
+	extB               *ExtCLIBinState
+	fsCache            *FSCacheState
+	prefs              *prefs.Preferences
+	nodeBridge         *nodebridge.Bridge
+	host               Host
+	localNameMu        sync.Mutex
+	localName          string
+	localNameCheckedAt time.Time
 }
 
 // NewManager constructs a gateway Manager from cfg.

@@ -116,6 +116,12 @@ func (h *sidebarHost) WorktreeSidebarLabel(sess agentproto.Session) string {
 func (h *sidebarHost) EngineDisplayLabel(tx locales.Messages, engine string) string {
 	return h.a.settingsCtrl().EngineDisplayLabel(tx, engine)
 }
+func (h *sidebarHost) EffectiveSessionEngine(sess agentproto.Session) string {
+	return h.a.chatCtrl().AgentSessionEffectiveEngine(sess)
+}
+func (h *sidebarHost) SessionSelectionDisplay(tx locales.Messages, sess agentproto.Session) sidebarui.SessionSelectionDisplay {
+	return h.a.chatCtrl().AgentSessionSelectionDisplay(tx, sess)
+}
 func (h *sidebarHost) SessionTitleText(title string) string { return chat.AgentSessionTitleText(title) }
 func (h *sidebarHost) TitleRegenBlockedReason(tx locales.Messages, sess agentproto.Session, turnRunning bool) string {
 	return chat.AgentTitleRegenBlockedReason(tx, sess, turnRunning)
@@ -147,10 +153,17 @@ func (h *sidebarHost) SessionViewInfo(sessionID string) sidebarui.SessionViewInf
 	if sv == nil {
 		return sidebarui.SessionViewInfo{}
 	}
+	approvals := 0
+	for _, req := range sv.PendingRequests {
+		if !agentproto.PendingRequestIsUserInput(req) {
+			approvals++
+		}
+	}
 	return sidebarui.SessionViewInfo{
-		PendingRequests: len(sv.PendingRequests),
-		Goal:            sv.Goal,
-		HasSwarmBoard:   sv.SwarmBoard != nil,
+		PendingRequests:  len(sv.PendingRequests),
+		PendingApprovals: approvals,
+		Goal:             sv.Goal,
+		HasSwarmBoard:    sv.SwarmBoard != nil,
 	}
 }
 func (h *sidebarHost) SessionPreviewInfo(sessionID string) sidebarui.SessionPreview {
@@ -180,7 +193,7 @@ func (h *sidebarHost) RemoteHosts() []sidebarui.RemoteHostInfo {
 		conn, _ := h.a.gwMgr().RemoteConnSnapshot(rec.ID)
 		out[i] = sidebarui.RemoteHostInfo{
 			ID:               rec.ID,
-			Label:            rec.Label,
+			Label:            kit.HostRecordDisplayLabel(rec),
 			Disabled:         rec.Disabled,
 			Connected:        conn.Connected,
 			Connecting:       conn.Connecting,
@@ -242,7 +255,7 @@ func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {
 					_, root, _, hasProj := h.a.wsCtrl().AgentBlockEffectiveServerAndRoot(chatBlk)
 					remoteLabel := ""
 					if hostRec, ok := h.a.remoteDesktop().SessionHost(chatBlk.ID); ok {
-						remoteLabel = hostRec.Label
+						remoteLabel = kit.HostRecordDisplayLabel(hostRec)
 					}
 					canSideChat := false
 					if chatBlk.SessionID != "" {

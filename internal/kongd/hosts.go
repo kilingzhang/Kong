@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"kong/internal/kongdb"
 	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
 	"kong/internal/transport/relay"
 	"net/url"
 	"slices"
@@ -175,6 +176,15 @@ func normalizeHostRecord(in kongproto.HostRecord, defaultSource string) (kongpro
 		}
 	}
 	out.TransportSelections = kongproto.NormalizeTransportSelections(out.TransportSelections)
+	out.RoutePolicy = kongproto.NormalizeHostRoutePolicy(out.RoutePolicy)
+	out.P2PPolicy = kongproto.NormalizeHostP2PPolicy(out.P2PPolicy)
+	if out.P2PPolicy.RelayURL != "" {
+		relayURL, err := meshconn.ValidateIrohRelayURL(out.P2PPolicy.RelayURL)
+		if err != nil {
+			return out, errors.New("invalid p2p relay URL")
+		}
+		out.P2PPolicy.RelayURL = relayURL
+	}
 	if out.Source == "" {
 		out.Source = defaultSource
 	}
@@ -507,6 +517,12 @@ func mergeMatchedHostRecord(in, ex kongproto.HostRecord, mergeEndpoints bool) ko
 	}
 	if len(in.TransportSelections) == 0 && len(ex.TransportSelections) > 0 {
 		in.TransportSelections = slices.Clone(ex.TransportSelections)
+	}
+	if in.RoutePolicy.Mode == "" {
+		in.RoutePolicy = ex.RoutePolicy
+	}
+	if in.P2PPolicy.Mode == "" {
+		in.P2PPolicy = ex.P2PPolicy
 	}
 	if strings.TrimSpace(string(in.RemoteDesktopMode)) == "" && ex.RemoteDesktopMode != "" {
 		in.RemoteDesktopMode = ex.RemoteDesktopMode

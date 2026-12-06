@@ -51,6 +51,7 @@ type testHost struct {
 	boundIDs     []string
 	onBind            func(string)
 	previews          map[string]SessionPreview
+	selections        map[string]SessionSelectionDisplay
 	batchSettled      [][]string
 	hasRemoteHosts    bool
 	serverLabels      map[string]string
@@ -180,6 +181,26 @@ func (h *testHost) EngineDisplayLabel(_ locales.Messages, e string) string {
 		return "Codex"
 	}
 	return e
+}
+func (h *testHost) EffectiveSessionEngine(sess agentproto.Session) string {
+	if h.selections != nil {
+		if sel, ok := h.selections[sess.ID]; ok && strings.TrimSpace(sel.Engine) != "" {
+			return strings.TrimSpace(sel.Engine)
+		}
+	}
+	return sess.EffectiveEngine()
+}
+func (h *testHost) SessionSelectionDisplay(_ locales.Messages, sess agentproto.Session) SessionSelectionDisplay {
+	if h.selections != nil {
+		if sel, ok := h.selections[sess.ID]; ok {
+			return sel
+		}
+	}
+	return SessionSelectionDisplay{
+		Engine:     sess.EffectiveEngine(),
+		ModelLabel: strings.TrimSpace(sess.UserSelection.Model),
+		Effort:     strings.TrimSpace(sess.UserSelection.Effort),
+	}
 }
 func (h *testHost) SessionTitleText(title string) string          { return strings.TrimSpace(title) }
 func (h *testHost) IsUntouchedEmptySession(agentproto.Session) bool { return false }
@@ -584,6 +605,58 @@ func TestShelfFamilyBucketsGroupingAndHoisting(t *testing.T) {
 	}
 	if !foundAInRecents {
 		t.Fatalf("expected a-parent family back in recents once children settled, got %+v", recents)
+	}
+}
+
+func TestSettledShelfRendersSessionsWithoutFolders(t *testing.T) {
+	now := time.Now()
+	baseMs := now.Add(-30 * time.Minute).UnixMilli()
+	settledAt := now.Add(-5 * time.Minute).UnixMilli()
+	proj := agentproto.Project{ID: "proj-1", Name: "P1", RootPath: "/tmp/p1"}
+	host := &testHost{
+		projects: []agentproto.Project{proj},
+		motion:   int(kit.MotionOff),
+		sessions: []agentproto.Session{
+			{ID: "settled-parent", ProjectID: proj.ID, Title: "已完结父会话", Status: "idle", SettledAt: &settledAt, CreatedAt: baseMs - 60000, UpdatedAt: baseMs - 50000},
+			{ID: "settled-child", ProjectID: proj.ID, Title: "已完结子会话", Status: "idle", SettledAt: &settledAt, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "settled-parent"}, CreatedAt: baseMs - 40000, UpdatedAt: baseMs - 30000},
+		},
+	}
+	shelves := ShelfState{SettledExpanded: true}
+	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
+
+	_, _, _, _, _, settled, _ := ctrl.FamilyBuckets(now)
+	if len(settled) != 2 {
+		t.Fatalf("expected settled sessions to stay flat, got %+v", settled)
+	}
+	for _, fam := range settled {
+		if len(fam.Children) != 0 {
+			t.Fatalf("expected no settled folder grouping, got %+v", fam)
+		}
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		tTheme := &ui.Theme{Dark: false}
+		p := kit.Colors(false)
+		m := kit.Metrics(false)
+		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
+			ctrl.RenderBody(c, tTheme, p, m, 10)
+		})
+	}, 288, 600)
+	tt.Frame()
+	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
+		_ = os.MkdirAll(dir, 0o755)
+		if f, err := os.Create(filepath.Join(dir, "sidebar-settled-flat.png")); err == nil {
+			_ = png.Encode(f, tt.Image())
+			_ = f.Close()
+		}
+	}
+	for _, want := range []string{"已完结父会话", "已完结子会话"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected settled row %q to render, texts=%v", want, tt.Texts())
+		}
+	}
+	if tt.HasText("1 个子会话") {
+		t.Fatalf("expected no settled folder toggle, texts=%v", tt.Texts())
 	}
 }
 

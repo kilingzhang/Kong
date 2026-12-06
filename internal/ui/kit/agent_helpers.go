@@ -33,6 +33,8 @@ type SidebarSessionColors struct {
 	Running           ui.Color
 	Pending           ui.Color
 	PendingBackground ui.Color
+	AwaitingInput     ui.Color
+	PlanReady         ui.Color
 }
 
 // ProjectDisplayName returns the localized user-facing label for proj.
@@ -183,6 +185,8 @@ func SidebarSessionStatusColors(dark bool) SidebarSessionColors {
 			Running:           ui.Hex("#60a5fa"),
 			Pending:           ui.Hex("#fbbf24"),
 			PendingBackground: ui.Hex("#35270f"),
+			AwaitingInput:     ui.Hex("#a5b4fc"),
+			PlanReady:         ui.Hex("#c4b5fd"),
 		}
 	}
 	return SidebarSessionColors{
@@ -191,6 +195,8 @@ func SidebarSessionStatusColors(dark bool) SidebarSessionColors {
 		Running:           ui.Hex("#1d5ebd"),
 		Pending:           ui.Hex("#8a560d"),
 		PendingBackground: ui.Hex("#fff1ce"),
+		AwaitingInput:     ui.Hex("#4f46e5"),
+		PlanReady:         ui.Hex("#7c3aed"),
 	}
 }
 
@@ -256,4 +262,21 @@ func AgentSessionServerID(sess agentproto.Session) string {
 // SessionHasActiveTurnStall reports whether sess has an active stalled turn without stalled background tasks.
 func SessionHasActiveTurnStall(sess agentproto.Session) bool {
 	return agentproto.SessionHasActiveTurnStall(sess)
+}
+
+// SessionHasPendingApproval reports whether sess has at least one pending approval request.
+func SessionHasPendingApproval(sess agentproto.Session, effectivePending, effectiveApprovals int) bool {
+	return effectiveApprovals > 0 || sess.PendingApprovalCount > 0 ||
+		(effectivePending > 0 && (sess.TopPending == nil || !agentproto.PendingSummaryIsUserInput(sess.TopPending)))
+}
+
+// SessionHasPendingUserInput reports whether sess has open pending requests and all of them wait on user input.
+func SessionHasPendingUserInput(sess agentproto.Session, effectivePending, effectiveApprovals int) bool {
+	return effectivePending > 0 && !SessionHasPendingApproval(sess, effectivePending, effectiveApprovals)
+}
+
+// SessionHasPlanReady reports whether an idle unread session finished its latest turn with a proposed plan ready.
+func SessionHasPlanReady(sess agentproto.Session) bool {
+	return !SessionHasActiveWork(sess) && sess.HasUnread && sess.Status != "error" &&
+		sess.Triage != nil && sess.Triage.PlanReady && sess.Triage.LoopAlert == nil
 }

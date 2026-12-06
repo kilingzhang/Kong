@@ -3,24 +3,21 @@
 package agentsvc
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"flag"
-	"io"
 	"kong/internal/agentproto"
-	"net/http"
+	"kong/internal/aiprovider"
+	"kong/internal/kongproto"
 	"os"
 	"strings"
-	"sync"
 	"time"
 )
 
 const (
-	defaultSystemOneURL         = "http://127.0.0.1:3425/v1/systemone"
+	defaultSystemOneURL         = kongproto.DefaultSystemOneURL
 	defaultSystemOneToken       = "magpie"
-	systemOneModel              = "typesafe/jev-latest"
-	systemOneTimeout            = 1800 * time.Millisecond
+	systemOneModel              = kongproto.DefaultSystemOneModel
+	systemOneTimeout            = kongproto.DefaultSystemOneTimeoutMs * time.Millisecond
 	systemOneCircuitCooldown    = 5 * time.Minute
 	systemOneNoulTrueThreshold  = 0.7
 	systemOneNoulFalseThreshold = 0.3
@@ -29,12 +26,8 @@ const (
 )
 
 type turnTriageService struct {
-	mu               sync.Mutex
-	svc              *Service
-	endpoint         string
-	token            string
-	explicitEndpoint bool
-	circuitOpenUntil time.Time
+	svc               *Service
+	fallbackSystemOne *aiprovider.SystemOneProvider
 }
 
 func newTurnTriageService(svc *Service, opts Options) *turnTriageService {
@@ -58,11 +51,24 @@ func newTurnTriageService(svc *Service, opts Options) *turnTriageService {
 	if endpoint != "" && token == "" {
 		token = defaultSystemOneToken
 	}
+	var fallback *aiprovider.SystemOneProvider
+	if endpoint != "" {
+		var hc = svc.httpClient
+		if drv, err := aiprovider.NewSystemOneProvider(aiprovider.SystemOneDriverConfig{
+			Endpoint:         endpoint,
+			Model:            systemOneModel,
+			Token:            token,
+			Timeout:          systemOneTimeout,
+			CircuitCooldown:  systemOneCircuitCooldown,
+			ExplicitEndpoint: explicit,
+			HTTPClient:       hc,
+		}); err == nil {
+			fallback = drv
+		}
+	}
 	return &turnTriageService{
-		svc:              svc,
-		endpoint:         endpoint,
-		token:            token,
-		explicitEndpoint: explicit,
+		svc:               svc,
+		fallbackSystemOne: fallback,
 	}
 }
 
@@ -73,25 +79,40 @@ func (t *turnTriageService) currentTime() time.Time {
 	return time.Now()
 }
 
+func (t *turnTriageService) resolveSystemOneEvaluator() (aiprovider.NoulEvaluator, bool) {
+	if t == nil {
+		return nil, false
+	}
+	if t.svc != nil && t.svc.aiProviders != nil {
+		if eval, _, ok := t.svc.aiProviders.SystemOne(); ok {
+			return eval, true
+		}
+	}
+	if t.fallbackSystemOne != nil {
+		return t.fallbackSystemOne, true
+	}
+	return nil, false
+}
+
 func (t *turnTriageService) canQuerySystemOne(now time.Time) bool {
-	if t == nil || t.endpoint == "" {
+	eval, ok := t.resolveSystemOneEvaluator()
+	if !ok {
 		return false
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if !t.circuitOpenUntil.IsZero() && now.Before(t.circuitOpenUntil) {
-		return false
+	if sys, isSys := eval.(*aiprovider.SystemOneProvider); isSys {
+		return sys.CanEvaluate(now)
 	}
 	return true
 }
 
 func (t *turnTriageService) noteSystemOneFailure(now time.Time) {
-	if t == nil || t.explicitEndpoint {
+	eval, ok := t.resolveSystemOneEvaluator()
+	if !ok {
 		return
 	}
-	t.mu.Lock()
-	t.circuitOpenUntil = now.Add(systemOneCircuitCooldown)
-	t.mu.Unlock()
+	if sys, isSys := eval.(*aiprovider.SystemOneProvider); isSys {
+		sys.NoteFailure(now)
+	}
 }
 
 func (t *turnTriageService) updateTurnTriageOnSettled(sess agentproto.Session, settledEpoch uint64, outcome TurnOutcome) {
@@ -110,22 +131,26 @@ func (t *turnTriageService) updateTurnTriageOnSettled(sess agentproto.Session, s
 		summaryMarkdown = ""
 	}
 
+	planReady := turnHasProposedPlan(outcome)
+
 	var existingLoop *agentproto.SessionLoopAlert
-	if sess.Triage != nil && sess.Triage.LoopAlert != nil {
+	if sess.Triage != nil && sess.Triage.LoopAlert != nil &&
+		!loopAlertResolvedOnCompletedTurn(sess.Triage.LoopAlert, outcome.Status, testStatus) {
 		la := *sess.Triage.LoopAlert
 		existingLoop = &la
 	}
 
-	tier := classifyTurnTriageBaseline(outcome, files, testStatus, existingLoop)
+	// Structured runtime status derives solely from turn outcomes, pending requests,
+	// loop alerts, and proposed plans; do not run reply-text heuristic or SystemOne
+	// classification here (SystemOne client helpers remain retained below).
 	state := agentproto.SessionTriageState{
-		Tier:            tier,
 		Summary:         summary,
 		SummaryMarkdown: summaryMarkdown,
 		ChangedFiles:    files,
 		AddedLines:      added,
 		DeletedLines:    deleted,
 		TestStatus:      testStatus,
-		Source:          "heuristic",
+		PlanReady:       planReady,
 		TurnID:          outcome.TurnID,
 		UpdatedAtMs:     now.UnixMilli(),
 		LoopAlert:       existingLoop,
@@ -139,10 +164,10 @@ func (t *turnTriageService) updateTurnTriageOnSettled(sess agentproto.Session, s
 	}
 
 	if _, snap, err := t.svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		if st.Triage != nil && st.Triage.LoopAlert != nil && state.LoopAlert == nil {
+		if st.Triage != nil && st.Triage.LoopAlert != nil && state.LoopAlert == nil &&
+			!loopAlertResolvedOnCompletedTurn(st.Triage.LoopAlert, outcome.Status, testStatus) {
 			la := *st.Triage.LoopAlert
 			state.LoopAlert = &la
-			state.Tier = agentproto.TriageTierDecision
 			if strings.TrimSpace(la.Reason) != "" {
 				showLoopReason(la.Reason)
 			}
@@ -151,26 +176,18 @@ func (t *turnTriageService) updateTurnTriageOnSettled(sess agentproto.Session, s
 	}); err == nil {
 		t.svc.notifyIndexChanged(snap)
 	}
-
-	if existingLoop != nil || outcome.Status != "completed" || strings.TrimSpace(outcome.AssistantText) == "" {
-		return
-	}
-	if !t.canQuerySystemOne(now) {
-		return
-	}
-	t.svc.sched.schedWG.Add(1)
-	go func() {
-		defer t.svc.sched.schedWG.Done()
-		t.refineWithSystemOne(sess, settledEpoch, state, outcome.AssistantText)
-	}()
 }
 
+//archlint:keep SystemOne client retained standalone without wiring into structured runtime status
 func (t *turnTriageService) refineWithSystemOne(
 	sess agentproto.Session,
 	settledEpoch uint64,
 	baseline agentproto.SessionTriageState,
 	assistantText string,
 ) {
+	if !t.canQuerySystemOne(t.currentTime()) {
+		return
+	}
 	ctx := t.svc.sched.schedCtx
 	if ctx == nil {
 		ctx = context.Background()
@@ -195,7 +212,8 @@ func (t *turnTriageService) refineWithSystemOne(
 		return
 	}
 
-	nextTier := applySystemOneTriageTruthTable(ans, baseline.ChangedFiles, baseline.Tier)
+	nonDecisionFallback := classifyTurnNonDecisionBaseline(baseline.ChangedFiles, baseline.TestStatus, assistantText)
+	nextTier := applySystemOneTriageTruthTable(ans, baseline.ChangedFiles, baseline.TestStatus, baseline.Tier, nonDecisionFallback)
 	if nextTier == "" {
 		return
 	}
@@ -239,108 +257,74 @@ type systemOneNoulScores struct {
 }
 
 func (t *turnTriageService) querySystemOneNoul(ctx context.Context, in systemOneTriageInput) (systemOneNoulScores, error) {
+	eval, ok := t.resolveSystemOneEvaluator()
+	if !ok {
+		return systemOneNoulScores{}, aiprovider.ErrProviderNotFound
+	}
 	reply := strings.TrimSpace(in.AssistantReply)
 	if len(reply) > 3000 {
 		reply = agentproto.TruncateWireUTF8Bytes(reply, 3000)
 	}
 	in.AssistantReply = reply
 
-	body := map[string]any{
-		"model": systemOneModel,
-		"state": in,
-		"questions": map[string]any{
-			"needs_human_decision": map[string]any{
-				"type":         "noul",
-				"instructions": "Does `assistant_reply` wait on the user's answer before the assistant can finish what the user asked for?",
-				"criteria": map[string]any{
+	resp, err := eval.EvaluateNoul(ctx, aiprovider.NoulRequest{
+		Model: systemOneModel,
+		State: in,
+		Questions: map[string]aiprovider.NoulQuestion{
+			"needs_human_decision": {
+				Type:         "noul",
+				Instructions: "Does `assistant_reply` wait on the user's answer before the assistant can finish what the user asked for?",
+				Criteria: map[string]string{
 					"true":  "The assistant cannot complete the requested work until the user picks between approaches, answers a blocking question, or approves an action.",
 					"false": "The reply finishes what was asked, and any closing question only offers optional extra work, or asks whether the finished result is acceptable.",
 				},
 			},
-			"has_deliverable_to_review": map[string]any{
-				"type":         "noul",
-				"instructions": "Did this turn produce concrete work results (such as code edits, test verification, or an analysis report) ready for the user to review?",
-				"criteria": map[string]any{
+			"has_deliverable_to_review": {
+				Type:         "noul",
+				Instructions: "Did this turn produce concrete work results (such as code edits, test verification, or an analysis report) ready for the user to review?",
+				Criteria: map[string]string{
 					"true":  "The turn modified files, ran verification, or produced a structured deliverable.",
 					"false": "The turn is only a brief factual lookup or quick status answer with nothing to review.",
 				},
 			},
-			"reports_blocker_or_risk": map[string]any{
-				"type":         "noul",
-				"instructions": "Does `assistant_reply` report an unresolved error, failed test, or blocker requiring user attention?",
-				"criteria": map[string]any{
+			"reports_blocker_or_risk": {
+				Type:         "noul",
+				Instructions: "Does `assistant_reply` report an unresolved error, failed test, or blocker requiring user attention?",
+				Criteria: map[string]string{
 					"true":  "A command, build, or test remains broken, or a blocker prevents completion.",
 					"false": "All reported checks passed or no unresolved blocker is reported.",
 				},
 			},
 		},
-	}
-
-	payload, err := json.Marshal(body)
+	})
 	if err != nil {
-		return systemOneNoulScores{}, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return systemOneNoulScores{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if t.token != "" {
-		req.Header.Set("Authorization", "Bearer "+t.token)
-	}
-	client := t.svc.httpClient
-	if client == nil {
-		client = &http.Client{Timeout: systemOneTimeout}
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return systemOneNoulScores{}, err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
-	if err != nil {
-		return systemOneNoulScores{}, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return systemOneNoulScores{}, httpStatusError{code: resp.StatusCode}
-	}
-
-	var parsed struct {
-		Answers map[string]struct {
-			Type string  `json:"type"`
-			Noul float64 `json:"noul"`
-		} `json:"answers"`
-	}
-	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return systemOneNoulScores{}, err
 	}
 	return systemOneNoulScores{
-		NeedsHumanDecision:     parsed.Answers["needs_human_decision"].Noul,
-		HasDeliverableToReview: parsed.Answers["has_deliverable_to_review"].Noul,
-		ReportsBlockerOrRisk:   parsed.Answers["reports_blocker_or_risk"].Noul,
+		NeedsHumanDecision:     resp.Answers["needs_human_decision"].Noul,
+		HasDeliverableToReview: resp.Answers["has_deliverable_to_review"].Noul,
+		ReportsBlockerOrRisk:   resp.Answers["reports_blocker_or_risk"].Noul,
 	}, nil
 }
 
-type httpStatusError struct {
-	code int
-}
-
-func (e httpStatusError) Error() string {
-	return http.StatusText(e.code)
-}
-
-func applySystemOneTriageTruthTable(ans systemOneNoulScores, changedFiles int, fallbackTier string) string {
-	if ans.NeedsHumanDecision >= systemOneNoulTrueThreshold || ans.ReportsBlockerOrRisk >= systemOneNoulTrueThreshold {
+func applySystemOneTriageTruthTable(ans systemOneNoulScores, changedFiles int, testStatus, fallbackTier, nonDecisionFallback string) string {
+	if testStatus == "failed" || ans.NeedsHumanDecision >= systemOneNoulTrueThreshold || ans.ReportsBlockerOrRisk >= systemOneNoulTrueThreshold {
 		return agentproto.TriageTierDecision
 	}
-	if ans.HasDeliverableToReview >= systemOneNoulTrueThreshold || changedFiles > 0 {
+	if ans.HasDeliverableToReview >= systemOneNoulTrueThreshold || changedFiles > 0 || testStatus == "passed" {
 		return agentproto.TriageTierReview
 	}
 	if ans.NeedsHumanDecision <= systemOneNoulFalseThreshold &&
-		ans.HasDeliverableToReview <= systemOneNoulFalseThreshold &&
-		ans.ReportsBlockerOrRisk <= systemOneNoulFalseThreshold &&
-		changedFiles == 0 {
-		return agentproto.TriageTierFYI
+		ans.ReportsBlockerOrRisk <= systemOneNoulFalseThreshold {
+		if ans.HasDeliverableToReview <= systemOneNoulFalseThreshold {
+			return agentproto.TriageTierFYI
+		}
+		if fallbackTier == agentproto.TriageTierDecision {
+			if nonDecisionFallback != "" {
+				return nonDecisionFallback
+			}
+			return agentproto.TriageTierFYI
+		}
 	}
 	return fallbackTier
 }
@@ -400,131 +384,25 @@ func itemApplied(status string) bool {
 	}
 }
 
-func classifyTurnTriageBaseline(
-	outcome TurnOutcome,
-	changedFiles int,
-	testStatus string,
-	loopAlert *agentproto.SessionLoopAlert,
-) string {
-	if loopAlert != nil || outcome.Status == "failed" || testStatus == "failed" {
-		return agentproto.TriageTierDecision
+// turnHasProposedPlan reports whether the settled turn completed with an applied proposed plan.
+func turnHasProposedPlan(outcome TurnOutcome) bool {
+	if !strings.EqualFold(strings.TrimSpace(outcome.Status), "completed") {
+		return false
 	}
-	if assistantAsksForDecision(outcome.AssistantText) {
-		return agentproto.TriageTierDecision
+	for i := range outcome.TurnItems {
+		it := &outcome.TurnItems[i]
+		if it.Kind == "plan" && it.Source == "proposed" && itemApplied(it.Status) && strings.TrimSpace(it.Text) != "" {
+			return true
+		}
 	}
-	if changedFiles > 0 || testStatus == "passed" || looksLikeDeliverableReport(outcome.AssistantText) {
+	return false
+}
+
+func classifyTurnNonDecisionBaseline(changedFiles int, testStatus, assistantText string) string {
+	if changedFiles > 0 || testStatus == "passed" || looksLikeDeliverableReport(assistantText) {
 		return agentproto.TriageTierReview
 	}
 	return agentproto.TriageTierFYI
-}
-
-// assistantAsksForDecision reports whether the reply ends by asking the user
-// for something it cannot finish without: a choice, a clarification, or a
-// confirmation. A closing offer to start optional work ("需要我按这个方向实现吗？",
-// "Want me to add tests as well?") leaves the request fulfilled, so it is not
-// a decision. An offer to continue is a decision only when the reply says it
-// stopped short of the work ("I stopped before dropping the old column.").
-func assistantAsksForDecision(raw string) bool {
-	last := lastProseLine(raw)
-	if last == "" {
-		return false
-	}
-	low := strings.ToLower(last)
-	for _, cue := range []string{
-		"which option", "which approach", "which one do you", "which do you prefer",
-		"do you prefer", "choose between", "please confirm", "confirm whether",
-		"let me know which", "how should i proceed", "should we go with", "do you want to keep",
-		"cannot proceed", "can't proceed", "cannot continue", "can't continue",
-		"need you to", "waiting for your", "awaiting your",
-		"need your approval", "need your confirmation", "need your go-ahead",
-		"请确认", "请你确认", "需要你确认", "需要你决定", "需要你拍板", "需要你提供",
-		"你更倾向", "你更想要", "你选哪", "你要哪", "选哪个", "选哪种", "哪个方案", "哪种方案",
-		"你来定", "你决定", "要不要保留", "是否保留", "要不要删除", "是否删除",
-		"无法继续", "不能继续", "等你确认", "等你批准", "等你决定", "等你回复",
-	} {
-		if strings.Contains(low, cue) {
-			return true
-		}
-	}
-	asks := strings.HasSuffix(last, "?") || strings.HasSuffix(last, "？")
-	if asks && replyStoppedShort(raw) {
-		return true
-	}
-	if isClosingOffer(low) {
-		return false
-	}
-	return asks
-}
-
-// lastProseLine returns the last non-empty line of a reply that is not a code
-// fence marker.
-func lastProseLine(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	lines := strings.Split(trimmed, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.TrimSpace(lines[i])
-		if line != "" && !strings.HasPrefix(line, "```") {
-			return line
-		}
-	}
-	return ""
-}
-
-// isClosingOffer reports whether low, the lowercased last line of a reply, is
-// the assistant offering optional further work instead of asking the user
-// for an answer.
-func isClosingOffer(low string) bool {
-	for _, cue := range []string{
-		"want me to", "would you like me to", "shall i ", "shall i?", "should i go ahead", "should i also",
-		"i can also", "i can add", "i can help", "i can update", "i can make", "happy to",
-		"if you'd like", "if you want", "anything else",
-		"需要我", "要我", "要不要我", "如果需要", "需要的话", "随时告诉我",
-		"还有需要调整", "还有什么需要我", "其他问题吗", "需要调整的地方吗",
-	} {
-		if strings.Contains(low, cue) {
-			return true
-		}
-	}
-	return false
-}
-
-// replyStoppedShort reports whether the end of a reply says the assistant
-// held back part of the work. Its closing question is then an approval to
-// proceed rather than an offer of extra work.
-func replyStoppedShort(raw string) bool {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return false
-	}
-	lines := strings.Split(trimmed, "\n")
-	tail := make([]string, 0, 3)
-	for i := len(lines) - 1; i >= 0 && len(tail) < 3; i-- {
-		if line := strings.TrimSpace(lines[i]); line != "" {
-			tail = append(tail, strings.ToLower(line))
-		}
-	}
-	joined := strings.Join(tail, "\n")
-	for _, cue := range []string{
-		"i stopped", "i've stopped", "i have stopped", "i pause", "i've pause",
-		"stopped before", "paused before", "halfway", "half-way", "on hold",
-		"not finished", "isn't finished", "haven't finished", "hasn't finished",
-		"haven't run", "hasn't run", "have not run", "haven't executed", "haven't deleted",
-		"haven't removed", "haven't applied", "haven't made", "haven't changed",
-		"before deleting", "before removing", "before dropping", "before applying",
-		"before proceeding", "before i continue", "before continuing",
-		"到一半", "了一半", "我停在", "先停", "停在这里", "已暂停",
-		"未执行", "没有执行", "还没执行", "尚未执行", "先不执行",
-		"未运行", "没有运行", "还没运行", "未完成", "没有完成", "还没完成", "尚未完成",
-		"未删除", "没有删除", "还没删除", "未改动", "没有改动", "还没改",
-	} {
-		if strings.Contains(joined, cue) {
-			return true
-		}
-	}
-	return false
 }
 
 func looksLikeDeliverableReport(raw string) bool {
@@ -535,27 +413,96 @@ func looksLikeDeliverableReport(raw string) bool {
 	return strings.Contains(trimmed, "\n## ") || strings.Contains(trimmed, "\n### ")
 }
 
+// loopAlertResolvedOnCompletedTurn reports whether an earlier loop alert is
+// cleared once the turn finishes normally: a repeat-edit warning clears unless
+// tests failed, and a repeat-command-failure alert clears when tests passed.
+// Scope drift stays attached so out-of-workspace writes still get checked.
+func loopAlertResolvedOnCompletedTurn(la *agentproto.SessionLoopAlert, outcomeStatus, testStatus string) bool {
+	if la == nil || !strings.EqualFold(strings.TrimSpace(outcomeStatus), "completed") {
+		return false
+	}
+	switch la.Kind {
+	case agentproto.LoopAlertRepeatFileEdit:
+		return testStatus != "failed"
+	case agentproto.LoopAlertRepeatCommandFail:
+		return testStatus == "passed"
+	default:
+		return false
+	}
+}
+
 // detectTurnTestStatus reports the verification outcome a turn ended with.
-// Each distinct verification command counts by its last run, so a test that
-// failed and then passed after a fix ends the turn as passed, while a command
-// left failing keeps the turn failed.
+// Each distinct verification command counts by its last run, including when
+// re-run inside a passing && chain, so a test that failed and then passed
+// after a fix ends the turn as passed.
 func detectTurnTestStatus(commands []agentproto.CommandSummary) string {
+	type cmdRunOutcome struct {
+		exitCode int
+		seq      int
+	}
 	var order []string
-	lastExit := make(map[string]int)
-	for _, command := range commands {
-		key := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(command.Command))), " ")
-		if !isVerificationCommand(key) {
-			continue
-		}
-		if _, seen := lastExit[key]; !seen {
+	lastOutcome := make(map[string]cmdRunOutcome)
+	record := func(key string, code, seq int) {
+		if _, seen := lastOutcome[key]; !seen {
 			order = append(order, key)
 		}
-		lastExit[key] = command.ExitCode
+		lastOutcome[key] = cmdRunOutcome{exitCode: code, seq: seq}
+	}
+	for i, command := range commands {
+		unwrapped := unwrapLoopShellWrapper(strings.TrimSpace(command.Command))
+		if unwrapped == "" || isLoopReadOnlyCommand(unwrapped) {
+			continue
+		}
+		if segs, ok := splitAndChainSegments(unwrapped); ok && len(segs) > 0 {
+			var verifyKeys []string
+			for _, seg := range segs {
+				if key := canonicalVerificationKey(seg); key != "" {
+					verifyKeys = append(verifyKeys, key)
+				}
+			}
+			if len(verifyKeys) == 0 {
+				continue
+			}
+			if command.ExitCode == 0 {
+				for _, key := range verifyKeys {
+					record(key, 0, i)
+				}
+				if len(verifyKeys) > 1 {
+					compoundKey := strings.Join(verifyKeys, " && ")
+					if _, exists := lastOutcome[compoundKey]; exists {
+						record(compoundKey, 0, i)
+					}
+				}
+			} else if len(verifyKeys) == 1 {
+				record(verifyKeys[0], command.ExitCode, i)
+			} else {
+				record(strings.Join(verifyKeys, " && "), command.ExitCode, i)
+			}
+			continue
+		}
+		if key := canonicalVerificationKey(unwrapped); key != "" {
+			record(key, command.ExitCode, i)
+		}
 	}
 	for _, key := range order {
-		if lastExit[key] != 0 {
-			return "failed"
+		out := lastOutcome[key]
+		if out.exitCode == 0 {
+			continue
 		}
+		if strings.Contains(key, " && ") {
+			allResolvedAfter := true
+			for _, part := range strings.Split(key, " && ") {
+				po, ok := lastOutcome[part]
+				if !ok || po.exitCode != 0 || po.seq <= out.seq {
+					allResolvedAfter = false
+					break
+				}
+			}
+			if allResolvedAfter {
+				continue
+			}
+		}
+		return "failed"
 	}
 	if len(order) > 0 {
 		return "passed"

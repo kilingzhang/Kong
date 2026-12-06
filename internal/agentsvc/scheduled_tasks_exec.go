@@ -74,6 +74,7 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 	}
 	rec.Task.UpdatedAt = startedAtISO
 	rec.Task.LastRunAt = startedAtISO
+	rec.Task.LastRunSessionID = ""
 	rec.Task.LastRunStatus = agentproto.ScheduledRunStatusRunning
 	rec.Task.LastRunError = ""
 	_ = s.saveScheduledTasksLocked()
@@ -104,6 +105,9 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 		rec.Task.UpdatedAt = completedAtISO
 		rec.Task.LastRunStatus = status
 		rec.Task.LastRunError = errText
+		if sessionID != "" {
+			rec.Task.LastRunSessionID = sessionID
+		}
 		rec.Task.RunCount++
 		if rec.Task.Enabled {
 			// A manual run before a one-time run's scheduled instant must not consume it.
@@ -230,7 +234,7 @@ func (s *Service) bindScheduledTaskSession(task agentproto.ScheduledTask, sessio
 
 // handleScheduledTaskTurnCompleted records asynchronous provider turn outcomes for dispatched scheduled runs
 // and auto-deletes spent one-time tasks after successful completion (leaving the conversation thread intact).
-func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus, errMsg string) {
+func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus, errMsg string, loopPaused bool) {
 	if s == nil || s.schedTasks == nil || sessionID == "" {
 		return
 	}
@@ -250,6 +254,7 @@ func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus
 	}
 	if !ok {
 		m.mu.Unlock()
+		s.writeBackManualScheduledContinuation(sessionID, turnStatus)
 		return
 	}
 	delete(m.trackedTurns, key)
@@ -286,7 +291,11 @@ func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus
 			}
 			if rec.Task.LastRunStatus == agentproto.ScheduledRunStatusSucceeded ||
 				(rec.Task.LastRunStatus == agentproto.ScheduledRunStatusFailed && rec.Task.LastRunError == agentproto.HeldScheduledOccurrenceError) {
-				rec.Task.LastRunStatus = agentproto.ScheduledRunStatusFailed
+				nextStatus := agentproto.ScheduledRunStatusFailed
+				if loopPaused {
+					nextStatus = agentproto.ScheduledRunStatusPaused
+				}
+				rec.Task.LastRunStatus = nextStatus
 				rec.Task.LastRunError = reason
 				_ = s.saveScheduledTasksLocked()
 				changed = true
@@ -298,6 +307,44 @@ func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus
 		s.notifyScheduledTasksChanged()
 	}
 	s.rescheduleScheduledTasks()
+}
+
+// writeBackManualScheduledContinuation clears a failed or loop-paused run after the user resumes its
+// run session by hand and that turn completes successfully.
+func (s *Service) writeBackManualScheduledContinuation(sessionID, turnStatus string) {
+	if s == nil || s.schedTasks == nil || sessionID == "" {
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(turnStatus)) {
+	case "completed", "idle", "":
+	default:
+		return
+	}
+	sess, _, ok := s.store.FindSessionAny(sessionID)
+	if !ok {
+		return
+	}
+	taskID := strings.TrimSpace(sess.ScheduledTaskID)
+	if taskID == "" {
+		return
+	}
+	m := s.schedTasks
+	m.mu.Lock()
+	rec, exists := m.tasks[taskID]
+	changed := false
+	if exists && rec.Task.LastRunSessionID == sessionID &&
+		(rec.Task.LastRunStatus == agentproto.ScheduledRunStatusFailed ||
+			rec.Task.LastRunStatus == agentproto.ScheduledRunStatusPaused) {
+		rec.Task.UpdatedAt = agentproto.FormatScheduledISO(s.currentTime())
+		rec.Task.LastRunStatus = agentproto.ScheduledRunStatusSucceeded
+		rec.Task.LastRunError = ""
+		_ = s.saveScheduledTasksLocked()
+		changed = true
+	}
+	m.mu.Unlock()
+	if changed {
+		s.notifyScheduledTasksChanged()
+	}
 }
 
 // RecordScheduledTurnAttribution persists scheduled-task / fresh-context metadata for (sessionID, turnID)

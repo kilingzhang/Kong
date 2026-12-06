@@ -242,6 +242,13 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 		addCmd("cmd-toggle-compact-rows", densityTitle, "", func() {
 			s.toggleCompactRows()
 		})
+		hideIdleTitle := tx.SidebarHideIdleEnable()
+		if s.isHideIdle() {
+			hideIdleTitle = tx.SidebarHideIdleDisable()
+		}
+		addCmd("cmd-toggle-hide-idle", hideIdleTitle, "", func() {
+			s.toggleHideIdle()
+		})
 		_, _, recents, _, _, _, _ := s.FamilyBuckets(c.Now())
 		if ids := s.recentsSettleableIDs(recents); len(ids) > 0 {
 			addCmd("cmd-settle-read", tx.PaletteCmdSettleRead(), "", func() {

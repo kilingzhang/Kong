@@ -41,6 +41,30 @@ func TestTransportForEndpointRecognizesTailscaleCGNATAndRelay(t *testing.T) {
 	}
 }
 
+func TestHostInSubnetRoutes(t *testing.T) {
+	routes := []string{"192.168.50.0/24", "fd00:1::/64", "not-a-prefix"}
+	tests := []struct {
+		host string
+		want bool
+	}{
+		{"192.168.50.20", true},
+		{"192.168.51.20", false},
+		{"fd00:1::5", true},
+		{"[fd00:1::5]", true},
+		{"fd00:2::5", false},
+		{"nas.example.com", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		if got := HostInSubnetRoutes(tt.host, routes); got != tt.want {
+			t.Errorf("HostInSubnetRoutes(%q) = %v, want %v", tt.host, got, tt.want)
+		}
+	}
+	if HostInSubnetRoutes("192.168.50.20", nil) {
+		t.Fatal("empty routes matched")
+	}
+}
+
 func TestRelayEndpointRoundTripAndExplicitSelection(t *testing.T) {
 	const hostID = "hostid:0123456789abcdef"
 	endpoint := FormatRelayEndpoint(hostID)

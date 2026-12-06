@@ -194,7 +194,11 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 				}
 				ui.Row(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Row(c).MinWidth(0).Gap(5).AlignItems(ui.Center).Grow(1).Children(func() {
-						kit.EngineBrandIcon(effEngine).StandardView(c, sideTones.Section).Shrink(0).Label(engineLabel)
+						if meta.orchestrator {
+							kit.AgentPlanRunIcon.StandardView(c, sideTones.Section).Shrink(0).Label(engineLabel)
+						} else {
+							kit.EngineBrandIcon(effEngine).StandardView(c, sideTones.Section).Shrink(0).Label(engineLabel)
+						}
 						ui.Text(c, modelLabel).FontSize(11.5).TextColor(sideTones.Meta).
 							SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					})
@@ -239,14 +243,22 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 }
 
 type hoverCardMeta struct {
-	title       string
-	proj        agentproto.Project
-	hasProj     bool
-	branch      string
-	effEngine   string
-	engineLabel string
-	modelLabel  string
-	hostLabel   string
+	title        string
+	proj         agentproto.Project
+	hasProj      bool
+	branch       string
+	effEngine    string
+	engineLabel  string
+	modelLabel   string
+	hostLabel    string
+	orchestrator bool
+}
+
+func (s *Controller) effectiveSessionEngine(sess agentproto.Session) string {
+	if eng := strings.TrimSpace(s.h.EffectiveSessionEngine(sess)); eng != "" {
+		return eng
+	}
+	return sess.EffectiveEngine()
 }
 
 func (s *Controller) hoverCardSessionMeta(tx locales.Messages, sess agentproto.Session) hoverCardMeta {
@@ -269,23 +281,36 @@ func (s *Controller) hoverCardSessionMeta(tx locales.Messages, sess agentproto.S
 	if branch == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {
 		branch, _ = s.h.CachedGitBranchForProject(proj)
 	}
-	modelLabel := strings.TrimSpace(sess.UserSelection.Model)
-	if modelLabel == "" {
-		modelLabel = tx.AgentModelDefault()
+	sel := s.h.SessionSelectionDisplay(tx, sess)
+	effEngine := strings.TrimSpace(sel.Engine)
+	if effEngine == "" {
+		effEngine = s.effectiveSessionEngine(sess)
 	}
-	if effort := strings.TrimSpace(sess.UserSelection.Effort); effort != "" {
-		modelLabel += " · " + kit.AgentEffortLabel(tx, effort)
+	engineLabel := s.h.EngineDisplayLabel(tx, effEngine)
+	modelLabel := strings.TrimSpace(sel.ModelLabel)
+	if sel.Orchestrator {
+		engineLabel = tx.SchedOrcCapsuleLabel()
+		modelLabel = tx.SchedOrcCapsuleLabel()
+	} else {
+		if modelLabel == "" {
+			modelLabel = tx.AgentModelDefault()
+		}
+		if effort := strings.TrimSpace(sel.Effort); effort != "" {
+			if effortLbl := kit.AgentEffortLabel(tx, effort); effortLbl != "" {
+				modelLabel += " · " + effortLbl
+			}
+		}
 	}
-	effEngine := sess.EffectiveEngine()
 	return hoverCardMeta{
-		title:       title,
-		proj:        proj,
-		hasProj:     hasProj,
-		branch:      branch,
-		effEngine:   effEngine,
-		engineLabel: s.h.EngineDisplayLabel(tx, effEngine),
-		modelLabel:  modelLabel,
-		hostLabel:   hostLabel,
+		title:        title,
+		proj:         proj,
+		hasProj:      hasProj,
+		branch:       branch,
+		effEngine:    effEngine,
+		engineLabel:  engineLabel,
+		modelLabel:   modelLabel,
+		hostLabel:    hostLabel,
+		orchestrator: sel.Orchestrator,
 	}
 }
 
@@ -309,19 +334,23 @@ func (s *Controller) renderHoverCardPreviewSection(c *ui.Context, spec hoverCard
 	switch prev.StatusKind {
 	case "pending":
 		statusColor = statusColors.Pending
-		if prev.RiskLevel == agentproto.ApprovalRiskHigh {
+		if !prev.CanQuickApprove {
+			statusColor = statusColors.AwaitingInput
+		} else if prev.RiskLevel == agentproto.ApprovalRiskHigh {
 			statusColor = statusColors.Failed
 		}
-	case "loop", "stalled", "decision":
+	case "loop", "stalled":
 		statusColor = statusColors.Pending
 	case "running":
 		statusColor = statusColors.Running
 	case "error":
 		statusColor = statusColors.Failed
-	case "review":
-		statusColor = statusColors.Completed
-	case "fyi":
-		statusColor = sideTones.Meta
+	case "plan_ready":
+		statusColor = statusColors.PlanReady
+	case "idle":
+		if spec.sess.HasUnread {
+			statusColor = statusColors.Completed
+		}
 	}
 
 	actionHovered := false
@@ -332,8 +361,12 @@ func (s *Controller) renderHoverCardPreviewSection(c *ui.Context, spec hoverCard
 				kit.RenderPixelPendingBeacon(c, 8, t.Dark, kit.SidebarStatusSpritePalette(statusColor))
 			case "running":
 				kit.RenderPixelOrbitSpinner(c, 10, t.Dark, kit.SidebarStatusSpritePalette(statusColor), disableMotion)
-			case "loop", "stalled", "error", "decision", "review":
+			case "loop", "stalled", "error", "plan_ready":
 				ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColor).Shrink(0)
+			case "idle":
+				if spec.sess.HasUnread {
+					ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColor).Shrink(0)
+				}
 			}
 			if prev.StatusTitle != "" {
 				ui.Text(c, prev.StatusTitle).FontSize(11).FontWeight(600).

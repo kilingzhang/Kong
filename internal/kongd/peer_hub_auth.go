@@ -34,13 +34,26 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, channel, en
 	if channel == meshconn.ChannelP2P && h.server != nil && h.server.transports.p2p != nil {
 		if irohID, _, ok := kongproto.ParseP2PTarget(endpoint); ok && irohID != "" {
 			relayHint := strings.TrimSpace(curRec.IrohRelayURL)
+			if fixed := strings.TrimSpace(curRec.P2PPolicy.RelayURL); curRec.P2PPolicy.RelayOnly() && fixed != "" {
+				relayHint = fixed
+			}
 			p2pSvc := h.server.transports.p2p
-			p2pDial = func(dCtx context.Context) (meshconn.P2PDialResult, error) {
-				return p2pSvc.DialPeer(dCtx, meshconn.IrohDialOptions{
-					EndpointID:  irohID,
-					RelayURL:    relayHint,
-					DirectAddrs: directAddrs,
-				})
+			if curRec.P2PPolicy.RelayOnly() {
+				p2pDial = func(dCtx context.Context) (meshconn.P2PDialResult, error) {
+					return meshconn.DialIrohP2P(dCtx, nil, meshconn.IrohDialOptions{
+						EndpointID: irohID,
+						RelayURL:   relayHint,
+						RelayOnly:  true,
+					})
+				}
+			} else {
+				p2pDial = func(dCtx context.Context) (meshconn.P2PDialResult, error) {
+					return p2pSvc.DialPeer(dCtx, meshconn.IrohDialOptions{
+						EndpointID:  irohID,
+						RelayURL:    relayHint,
+						DirectAddrs: directAddrs,
+					})
+				}
 			}
 		}
 	}

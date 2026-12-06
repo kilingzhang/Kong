@@ -21,6 +21,7 @@ import (
 	"kong/internal/kongd"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 )
 
 const meshUpdatePartBytes = 24 << 20 // 24 MiB per uploaded part (< 32 MiB fs.upload_attachment limit)
@@ -229,6 +230,10 @@ func printUpdatePushReport(report meshPushReport, iosOnly bool) {
 			fmt.Printf("Mesh push complete for Kong %s (archive %.1f MiB, source %s):\n",
 				report.Version, float64(report.ArchiveBytes)/(1024*1024), shortSHA(report.SourceSHA256))
 			for _, r := range report.Results {
+				hostLabel := pathfmt.DisplayHostLabel(r.HostLabel)
+				if hostLabel == "" {
+					hostLabel = r.HostLabel
+				}
 				switch r.Status {
 				case "updated":
 					note := r.Note
@@ -236,28 +241,38 @@ func printUpdatePushReport(report meshPushReport, iosOnly bool) {
 						note = r.Install.Note
 					}
 					fmt.Printf("  ✓ %-20s updated in %.1fs (%s) — %s\n",
-						r.HostLabel, float64(r.DurationMs)/1000.0, r.Endpoint, note)
+						hostLabel, float64(r.DurationMs)/1000.0, r.Endpoint, note)
 				case "up_to_date":
-					fmt.Printf("  • %-20s already up to date (%s)\n", r.HostLabel, shortSHA(r.RemoteSourceSHA256))
+					fmt.Printf("  • %-20s already up to date (%s)\n", hostLabel, shortSHA(r.RemoteSourceSHA256))
 				case "skipped":
-					fmt.Printf("  - %-20s skipped — %s\n", r.HostLabel, r.Note)
+					fmt.Printf("  - %-20s skipped — %s\n", hostLabel, r.Note)
 				default:
-					fmt.Printf("  ✗ %-20s failed — %s\n", r.HostLabel, r.Error)
+					fmt.Printf("  ✗ %-20s failed — %s\n", hostLabel, r.Error)
 				}
 			}
 		}
 	}
 	if report.IOS != nil {
 		iosR := report.IOS
+		probed := make([]string, len(iosR.HostsProbed))
+		for i, host := range iosR.HostsProbed {
+			probed[i] = pathfmt.DisplayHostLabel(host)
+			if probed[i] == "" {
+				probed[i] = host
+			}
+		}
 		if len(iosR.Results) == 0 {
 			fmt.Printf("No reachable paired physical iOS devices found across probed Macs (%s).\n",
-				strings.Join(iosR.HostsProbed, ", "))
+				strings.Join(probed, ", "))
 		} else {
 			fmt.Printf("iOS mesh push complete for %s %s (%s) (%.1f MiB, probed: %s):\n",
 				iosR.BundleID, iosR.Version, iosR.BuildVersion, float64(iosR.ArchiveBytes)/(1024*1024),
-				strings.Join(iosR.HostsProbed, ", "))
+				strings.Join(probed, ", "))
 			for _, r := range iosR.Results {
-				routeDesc := r.ViaHost
+				routeDesc := pathfmt.DisplayHostLabel(r.ViaHost)
+				if routeDesc == "" {
+					routeDesc = r.ViaHost
+				}
 				if r.TransportType != "" {
 					routeDesc += "/" + r.TransportType
 				}

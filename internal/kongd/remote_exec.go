@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"kong/internal/kongproto"
+	"kong/internal/pathfmt"
 )
 
 const (
@@ -422,7 +423,7 @@ type remoteExecDevice struct {
 }
 
 func (d remoteExecDevice) name() string {
-	if label := strings.TrimSpace(d.Label); label != "" && label != d.ID {
+	if label := pathfmt.DisplayHostLabel(d.Label); label != "" && label != d.ID {
 		return label + " (" + d.ID + ")"
 	}
 	return d.ID
@@ -603,7 +604,7 @@ func (s *Server) handleRemoteTrust(_ context.Context, principal kongproto.Princi
 	return remoteTrustOutput{
 		Host:         device.name(),
 		HostID:       device.HostID,
-		Label:        device.Label,
+		Label:        pathfmt.DisplayHostLabel(device.Label),
 		Trusted:      trusted,
 		TrustedHosts: state.trustedHosts(),
 	}, nil

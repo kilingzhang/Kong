@@ -28,6 +28,7 @@ type pkgRole struct {
 }
 
 var foundationAllowedEdges = map[string]map[string]bool{
+	"internal/aiprovider":        {"internal/kongproto": true},
 	"internal/agentproto":          {"internal/kongproto": true, "internal/resourcediag": true},
 	"internal/citation":            {"internal/promptref": true},
 	"internal/pixelart":            {"internal/cosmos": true},
@@ -65,6 +66,7 @@ var foundationUIPkgs = map[string]bool{
 
 var foundationInfraPkgs = map[string]bool{
 	"internal/agentproto":      true,
+	"internal/aiprovider":      true,
 	"internal/applecloud":      true,
 	"internal/archlint":        true,
 	"internal/binmgr":          true,

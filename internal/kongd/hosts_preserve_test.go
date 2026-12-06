@@ -139,6 +139,64 @@ func TestHostStoreManualPutPreservesUserSource(t *testing.T) {
 	}
 }
 
+func TestHostStorePreservesRouteAndP2PPolicies(t *testing.T) {
+	hs := newHostStore(t.TempDir())
+	seeded, _, _, err := hs.put(kongproto.HostRecord{
+		HostID:    "peer-route",
+		Label:     "route-peer",
+		Endpoints: []string{"https://10.1.1.9:8421"},
+		Token:     "tok",
+		Source:    "icloud",
+		RoutePolicy: kongproto.HostRoutePolicy{
+			Mode:    kongproto.HostRouteModeFixed,
+			Channel: kongproto.HostRouteChannelP2P,
+		},
+		P2PPolicy: kongproto.HostP2PPolicy{
+			Mode:     kongproto.HostP2PRouteModeRelayOnly,
+			RelayURL: "https://relay-a.example:7842/",
+		},
+	}, true)
+	if err != nil {
+		t.Fatalf("seed put: %v", err)
+	}
+
+	// An iCloud refresh knows nothing about this device's local route choice.
+	synced, _, _, err := hs.put(kongproto.HostRecord{
+		HostID:    "peer-route",
+		Label:     "route-peer",
+		Endpoints: []string{"https://10.1.1.9:8421", "https://route-peer.tail.ts.net"},
+		Token:     "tok",
+		Source:    "icloud",
+	}, true)
+	if err != nil {
+		t.Fatalf("sync put: %v", err)
+	}
+	if synced.RoutePolicy != seeded.RoutePolicy {
+		t.Fatalf("sync overwrote route policy: %+v", synced.RoutePolicy)
+	}
+	if synced.P2PPolicy != seeded.P2PPolicy {
+		t.Fatalf("sync overwrote P2P policy: %+v", synced.P2PPolicy)
+	}
+
+	// An explicit user edit must replace both policies.
+	updated, _, _, err := hs.put(kongproto.HostRecord{
+		ID:          seeded.ID,
+		Label:       "route-peer",
+		Endpoints:   []string{"https://10.1.1.9:8421"},
+		RoutePolicy: kongproto.HostRoutePolicy{Mode: kongproto.HostRouteModeAuto},
+		P2PPolicy:   kongproto.HostP2PPolicy{Mode: kongproto.HostP2PRouteModeAuto},
+	}, true)
+	if err != nil {
+		t.Fatalf("update put: %v", err)
+	}
+	if updated.RoutePolicy.FixedChannel() != "" {
+		t.Fatalf("expected auto route after explicit update, got %+v", updated.RoutePolicy)
+	}
+	if updated.P2PPolicy.RelayOnly() {
+		t.Fatalf("expected auto P2P after explicit update, got %+v", updated.P2PPolicy)
+	}
+}
+
 func TestFilterSelfHostRecords(t *testing.T) {
 	in := []kongproto.HostRecord{
 		{ID: "host:self", HostID: "hostid:abc", Label: "dev-remote"},

@@ -335,3 +335,56 @@ func TestMergeMeshProfilesComposerProjects(t *testing.T) {
 		t.Fatalf("expected tombstone union with equal/different keys to report changed, changed=%v del=%+v", changedDel, mergedDel.Themes.DeletedIDs)
 	}
 }
+
+func TestNormalizeNodeConfigAIAndTranslationProvider(t *testing.T) {
+	t.Parallel()
+
+	nc := kongproto.DefaultNodeConfig(kongproto.ServerSettings{})
+	nc.Translation.ProviderID = "  default  "
+	nc.AI = kongproto.NodeAIConfig{
+		DefaultProviderID: "  missing  ",
+		Providers: []kongproto.AIProviderConfig{
+			{ID: "   ", Name: "EmptyID"},
+			{ID: " p1 ", Name: "  ", Protocol: "unknown", Enabled: false, BaseURL: " http://127.0.0.1:3425/v1/ ", DefaultModel: " m1 "},
+			{ID: "p2", Name: " Second ", Protocol: "", Enabled: true, BaseURL: "https://api.example/v1///", DefaultModel: " gpt-4o "},
+			{ID: "p2", Name: "Duplicate", Enabled: false, BaseURL: "https://dup.example/v1"},
+		},
+		SystemOne: kongproto.SystemOneConfig{
+			Enabled:   true,
+			Endpoint:  "  ",
+			Model:     " ",
+			TimeoutMs: 50,
+		},
+	}
+
+	NormalizeNodeConfig(&nc)
+	if nc.Translation.ProviderID != "default" {
+		t.Fatalf("Translation.ProviderID = %q, want default", nc.Translation.ProviderID)
+	}
+	if len(nc.AI.Providers) != 2 {
+		t.Fatalf("Providers len = %d, want 2: %+v", len(nc.AI.Providers), nc.AI.Providers)
+	}
+	if nc.AI.Providers[0].ID != "p1" || nc.AI.Providers[0].Name != "p1" ||
+		nc.AI.Providers[0].Protocol != kongproto.AIProtocolOpenAICompatible ||
+		nc.AI.Providers[0].BaseURL != "http://127.0.0.1:3425/v1" || nc.AI.Providers[0].DefaultModel != "m1" {
+		t.Fatalf("unexpected normalized p1: %+v", nc.AI.Providers[0])
+	}
+	if nc.AI.Providers[1].ID != "p2" || nc.AI.Providers[1].Name != "Second" ||
+		nc.AI.Providers[1].BaseURL != "https://api.example/v1" || nc.AI.Providers[1].DefaultModel != "gpt-4o" {
+		t.Fatalf("unexpected normalized p2: %+v", nc.AI.Providers[1])
+	}
+	if nc.AI.DefaultProviderID != "p2" {
+		t.Fatalf("DefaultProviderID = %q, want fallback to first enabled p2", nc.AI.DefaultProviderID)
+	}
+	if nc.AI.SystemOne.Endpoint != kongproto.DefaultSystemOneURL ||
+		nc.AI.SystemOne.Model != kongproto.DefaultSystemOneModel ||
+		nc.AI.SystemOne.TimeoutMs != kongproto.MinSystemOneTimeoutMs {
+		t.Fatalf("unexpected normalized SystemOne: %+v", nc.AI.SystemOne)
+	}
+
+	nc.AI.SystemOne.TimeoutMs = 999999
+	NormalizeNodeConfig(&nc)
+	if nc.AI.SystemOne.TimeoutMs != kongproto.MaxSystemOneTimeoutMs {
+		t.Fatalf("SystemOne.TimeoutMs = %d, want max %d", nc.AI.SystemOne.TimeoutMs, kongproto.MaxSystemOneTimeoutMs)
+	}
+}

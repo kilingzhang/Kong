@@ -263,6 +263,7 @@ type NetworkPreferences struct {
 	IrohRelays               []kongproto.CustomIrohRelay `json:"irohRelays,omitempty"`
 	IrohRelaysUpdatedAtUnix  int64                       `json:"irohRelaysUpdatedAtUnix,omitempty"`
 	IrohDisableDefaultRelays bool                        `json:"irohDisableDefaultRelays,omitempty"`
+	IrohFixedRelayURL        string                      `json:"irohFixedRelayURL,omitempty"`
 	BackgroundKeepAlive      bool                        `json:"backgroundKeepAlive"`
 }
 
@@ -294,6 +295,7 @@ func (p *NetworkPreferences) Normalize() {
 	if p.IrohRelaysUpdatedAtUnix < 0 {
 		p.IrohRelaysUpdatedAtUnix = 0
 	}
+	p.IrohFixedRelayURL = strings.TrimSpace(p.IrohFixedRelayURL)
 }
 
 type UsagePreferences struct {

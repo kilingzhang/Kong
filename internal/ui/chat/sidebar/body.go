@@ -181,18 +181,32 @@ func (s *Controller) renderDesktopSessionLists(c *ui.Context, args sidebarSessio
 			s.renderDesktopFilterEmptyState(c, baseSec)
 			return
 		}
-		const shelfGap = float32(2)
 		sec := baseSec
 		sec.families, sec.sectionY = running, 0
-		ui.Column(c.Key("sidebar-running-filtered")).Gap(shelfGap).MinWidth(0).Shrink(0).Children(func() {
-			s.renderDesktopShelfHeaderWithCount(c, sec, "sidebar-working-hdr", sec.tx.SidebarWorkingShelf(), len(running), nil)
-			s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
-				t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, families: running,
-				activeSessionID: activeSessionID, keyPrefix: "work-sess-",
-				previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH,
-				rowsTopY: s.sidebarShelfHeaderHeight() + shelfGap, rowGap: shelfGap, drag: sec.drag,
-			})
-		})
+		s.renderDesktopRunningShelf(c, sec, "sidebar-running-filtered")
+		return
+	}
+
+	if s.isHideIdle() {
+		attention, running := s.desktopFocusedBuckets(args.working, args.pinned, args.recents, args.scheduled)
+		if len(attention) == 0 && len(running) == 0 {
+			s.renderDesktopFilterEmptyState(c, baseSec)
+			return
+		}
+		curY := float32(0)
+		hdrH := s.sidebarShelfHeaderHeight()
+		const shelfGap = float32(2)
+		if len(attention) > 0 {
+			sec := baseSec
+			sec.families, sec.sectionY = attention, curY
+			s.renderAgentAttentionShelf(c, sec)
+			curY += hdrH + shelfGap + s.sectionFamiliesHeight(c, m, false, attention, shelfGap, activeSessionID) + listGap
+		}
+		if len(running) > 0 {
+			sec := baseSec
+			sec.families, sec.sectionY = running, curY
+			s.renderDesktopRunningShelf(c, sec, "sidebar-working-focused")
+		}
 		return
 	}
 
@@ -411,6 +425,7 @@ func (s *Controller) BucketsSignature() uint64 {
 		mix(uint64(sess.UpdatedAt))
 		mix(uint64(sess.CreatedAt))
 		mix(uint64(sess.PendingCount))
+		mix(uint64(sess.PendingApprovalCount))
 		mix(uint64(sess.BackgroundTaskCount))
 		mix(uint64(sess.BackgroundTaskStalledSinceMs))
 		var flags uint64
@@ -445,6 +460,21 @@ func (s *Controller) BucketsSignature() uint64 {
 			mix(uint64(sess.TurnStall.ProcessPID))
 			mix(uint64(int(sess.TurnStall.CPUPercent)))
 			mixStrFast(sess.TurnStall.Command)
+		}
+		if sess.TopPending != nil {
+			mixStrFast(string(sess.TopPending.Kind))
+			mixStrFast(string(sess.TopPending.RiskLevel))
+			if sess.TopPending.CanQuickApprove {
+				flags |= 256
+			}
+		}
+		if sess.Triage != nil {
+			if sess.Triage.PlanReady {
+				flags |= 512
+			}
+			if sess.Triage.LoopAlert != nil {
+				flags |= 1024
+			}
 		}
 		mix(flags)
 	}

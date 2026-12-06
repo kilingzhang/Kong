@@ -207,6 +207,7 @@ type NodeConfig struct {
 	Integrations        NodeIntegrationsConfig       `json:"integrations"`
 	Terminal            NodeTerminalConfig           `json:"terminal"`
 	Translation         NodeTranslationServiceConfig `json:"translation"`
+	AI                  NodeAIConfig                 `json:"ai"`
 	ClientState         NodeClientStateConfig        `json:"client_state,omitempty"`
 }
 
@@ -241,6 +242,7 @@ type NodeTerminalConfig struct {
 // in the node's 0600 secret store, never returned over the wire.
 type NodeTranslationServiceConfig struct {
 	Enabled         bool   `json:"enabled"`
+	ProviderID      string `json:"provider_id,omitempty"`
 	BaseURL         string `json:"base_url,omitempty"`
 	Model           string `json:"model,omitempty"`
 	HasAPIKey       bool   `json:"has_api_key,omitempty"`
@@ -360,6 +362,14 @@ func DefaultNodeConfig(network ServerSettings) NodeConfig {
 				SourceLang:     "zh-CN",
 				TargetLang:     "en",
 				ReadingMode:    "bilingual",
+			},
+		},
+		AI: NodeAIConfig{
+			SystemOne: SystemOneConfig{
+				Enabled:   false,
+				Endpoint:  DefaultSystemOneURL,
+				Model:     DefaultSystemOneModel,
+				TimeoutMs: DefaultSystemOneTimeoutMs,
 			},
 		},
 	}

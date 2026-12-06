@@ -89,6 +89,7 @@ type SessionTriageState struct {
 	AddedLines      int               `json:"added_lines,omitempty"`
 	DeletedLines    int               `json:"deleted_lines,omitempty"`
 	TestStatus      string            `json:"test_status,omitempty"` // "" | "passed" | "failed"
+	PlanReady       bool              `json:"plan_ready,omitempty"`
 	Source          string            `json:"source,omitempty"`      // "heuristic" | "systemone"
 	TurnID          string            `json:"turn_id,omitempty"`
 	UpdatedAtMs     int64             `json:"updated_at_ms,omitempty"`
@@ -403,6 +404,19 @@ func MatchesProjectApprovalRule(rule ProjectApprovalRule, req PendingRequest) bo
 	return strings.EqualFold(strings.TrimSpace(rule.Pattern), strings.TrimSpace(pattern))
 }
 
+// PendingRequestIsUserInput reports whether req waits on structured user input
+// (such as AskUserQuestion or an MCP elicitation form with fields) rather than a binary approval.
+func PendingRequestIsUserInput(req PendingRequest) bool {
+	return req.Kind == PendingRequestUserInput ||
+		(req.Kind == PendingRequestMcpElicitation && len(req.ElicitationFields) > 0)
+}
+
+// PendingSummaryIsUserInput reports whether a compact pending summary waits on user input
+// rather than a quick-approvable approval prompt.
+func PendingSummaryIsUserInput(sum *PendingRequestSummary) bool {
+	return sum != nil && (sum.Kind == PendingRequestUserInput || !sum.CanQuickApprove)
+}
+
 // SummarizePendingRequestForIndex converts a full PendingRequest into a bounded index summary.
 func SummarizePendingRequestForIndex(req PendingRequest) *PendingRequestSummary {
 	if strings.TrimSpace(req.ID) == "" {
@@ -413,8 +427,7 @@ func SummarizePendingRequestForIndex(req PendingRequest) *PendingRequestSummary 
 	if len(req.Changes) > 0 {
 		targetPath = strings.TrimSpace(req.Changes[0].Path)
 	}
-	canQuick := req.Kind != PendingRequestUserInput &&
-		!(req.Kind == PendingRequestMcpElicitation && len(req.ElicitationFields) > 0)
+	canQuick := !PendingRequestIsUserInput(req)
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" && len(req.Questions) > 0 {
 		reason = strings.TrimSpace(req.Questions[0].Question)

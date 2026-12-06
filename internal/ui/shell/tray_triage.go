@@ -19,7 +19,7 @@ const (
 type TrayTriageItem struct {
 	SessionID          string
 	Title              string
-	StatusKind         string // "pending" | "loop" | "error" | "stalled" | "decision" | "review"
+	StatusKind         string // "pending" | "loop" | "error" | "stalled" | "plan_ready" | "idle"
 	StatusLabel        string
 	Snippet            string
 	DiffSummary        string
@@ -97,7 +97,9 @@ func (ctl *Controller) renderTrayTriageItemRow(c *ui.Context, fc *trayPanelFrame
 	switch {
 	case it.StatusKind == "error" || (it.StatusKind == "pending" && it.RiskLevel == "high"):
 		dotCol = p.Danger
-	case it.StatusKind == "review":
+	case it.StatusKind == "plan_ready" || (it.StatusKind == "pending" && !it.CanQuickApprove):
+		dotCol = p.Accent
+	case it.StatusKind == "idle":
 		dotCol = p.Success
 	}
 	title := strings.TrimSpace(it.Title)

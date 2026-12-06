@@ -274,10 +274,11 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	if errMsg == "" && tr != nil {
 		errMsg = strings.TrimSpace(tr.lastError)
 	}
-	if hasLoopAlert && loopAlert.PausedTurn && !stallTimedOut {
+	loopPaused := hasLoopAlert && loopAlert.PausedTurn && !stallTimedOut
+	if loopPaused {
 		nextStatus = "idle"
-		if errMsg == "" {
-			errMsg = loopAlert.Reason
+		if reason := strings.TrimSpace(loopAlert.Reason); reason != "" {
+			errMsg = reason
 		}
 	}
 
@@ -332,8 +333,9 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 		terminalStatus: nextStatus,
 		errMsg:         errMsg,
 		errActionURL:   strings.TrimSpace(ev.VerificationURL),
-		suppressUnread: (!(hasLoopAlert && loopAlert.PausedTurn) && status == "interrupted") || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
+		suppressUnread: (!loopPaused && status == "interrupted") || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
 		markSideChat:   status == "completed",
+		loopPaused:     loopPaused,
 	}, willDrainQueue, schedHandlesPostTurn)
 	if hasBgWork && !holdRunning && !s.hasBackgroundWorkForSession(sessionID, time.Now()) {
 		s.flushDeferredBackgroundUnread(sessionID)
@@ -426,6 +428,7 @@ func (s *Service) scheduleTurnSettled(sessionID string, outcome TurnOutcome, ret
 	if s.closed.Load() {
 		return
 	}
+	s.sched.loopRadar.noteTurnEnded(sessionID, outcome.TurnID)
 
 	settledEpoch := s.sessionTurnEpoch(sessionID)
 	s.sched.schedWG.Add(1)

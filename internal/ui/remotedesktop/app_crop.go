@@ -15,7 +15,6 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
-	"strings"
 	"time"
 )
 
@@ -604,8 +603,10 @@ func rdActiveSnapshotTitle(st *remoteDesktopState, tx locales.Messages) string {
 			return lbl
 		}
 	}
-	if st != nil && strings.TrimSpace(st.label) != "" {
-		return strings.TrimSpace(st.label)
+	if st != nil {
+		if label := kit.FirstDisplayHostLabel(st.label); label != "" {
+			return label
+		}
 	}
 	return tx.RemoteDesktopTitle()
 }

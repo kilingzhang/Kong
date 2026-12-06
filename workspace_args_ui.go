@@ -1,8 +1,8 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
+	chat "kong/internal/ui/chat"
 	"os"
 	"strings"
 
@@ -75,7 +75,9 @@ func (h *threadDetailsHost) BlockEffectiveServerAndRoot(blockID string) (string,
 func (h *threadDetailsHost) FindProject(id string) (agentproto.Project, bool) {
 	return h.a.chatCtrl().AgentFindProject(id)
 }
-func (h *threadDetailsHost) UserProjects() []agentproto.Project { return h.a.chatCtrl().AgentUserProjects() }
+func (h *threadDetailsHost) UserProjects() []agentproto.Project {
+	return h.a.chatCtrl().AgentUserProjects()
+}
 func (h *threadDetailsHost) ProjectDisplayName(tx locales.Messages, p agentproto.Project) string {
 	return kit.ProjectDisplayName(tx, p)
 }
@@ -127,7 +129,9 @@ func (h *threadDetailsHost) EnvOptions() []threaddetails.EnvOption {
 	if hostName, err := os.Hostname(); err == nil {
 		hostName = strings.TrimSuffix(strings.TrimSpace(hostName), ".local")
 		if hostName != "" && h.a.prefs.Interface.Language != "zh-Hans" {
-			localLabel = hostName
+			if lbl := kit.FirstDisplayHostLabel(hostName); lbl != "" {
+				localLabel = lbl
+			}
 		}
 	}
 	out := []threaddetails.EnvOption{{ServerID: localServerID, Label: localLabel, IsLocal: true}}
@@ -135,7 +139,7 @@ func (h *threadDetailsHost) EnvOptions() []threaddetails.EnvOption {
 		if rec.Disabled {
 			continue
 		}
-		lbl := strings.TrimSpace(rec.Label)
+		lbl := kit.HostRecordDisplayLabel(rec)
 		if lbl == "" {
 			lbl = rec.ID
 		}
@@ -243,14 +247,18 @@ func (h *threadDetailsHost) RunProjectScriptInTerminal(blockID string, script ag
 func (h *threadDetailsHost) SelectProjectForPane(blockID, pid string) {
 	h.a.chatCtrl().AgentSelectProjectForPane(blockID, pid)
 }
-func (h *threadDetailsHost) OpenProjectPicker(blockID string) { h.a.chatCtrl().AgentOpenProjectPicker(blockID) }
+func (h *threadDetailsHost) OpenProjectPicker(blockID string) {
+	h.a.chatCtrl().AgentOpenProjectPicker(blockID)
+}
 func (h *threadDetailsHost) CheckoutPRInWorktree(blockID, sid, root, pid, sessionID, ref string) {
 	h.a.worktreeUI().CheckoutPR(blockID, sid, root, pid, sessionID, ref)
 }
 func (h *threadDetailsHost) RebindSessionToWorktree(blockID, sid, sessionID, wtPath, branch string) {
 	h.a.worktreeUI().RebindSession(blockID, sid, sessionID, wtPath, branch)
 }
-func (h *threadDetailsHost) ForceRefreshSession(sid string) { h.a.chatCtrl().AgentForceRefreshSession(sid) }
+func (h *threadDetailsHost) ForceRefreshSession(sid string) {
+	h.a.chatCtrl().AgentForceRefreshSession(sid)
+}
 func (h *threadDetailsHost) ToggleTerminalSplit(blockID string) {
 	h.a.wsCtrl().ToggleWorkspaceTerminalSplit(blockID)
 }

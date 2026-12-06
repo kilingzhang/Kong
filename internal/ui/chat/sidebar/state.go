@@ -90,6 +90,7 @@ type DesktopTriageState struct {
 	GroupMode           SidebarGroupMode
 	PinnedToggle        DrawerToggleState
 	CompactRows         bool
+	HideIdle            bool
 	ProjectCollapsed    map[string]bool
 	FamilyQuietExpanded map[string]bool
 }

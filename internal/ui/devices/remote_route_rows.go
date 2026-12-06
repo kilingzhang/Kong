@@ -19,6 +19,8 @@ type remoteRoutesToggleBarArgs struct {
 	p             kit.Palette
 	tx            locales.Messages
 	hostID        string
+	hostRec       kongproto.HostRecord
+	conn          RemoteConnInfo
 	toggleLbl     string
 	toggleH       float32
 	routeCount    int
@@ -58,7 +60,14 @@ func (d *Controller) mergeRemoteHostRouteList(hostRec kongproto.HostRecord, conn
 	}
 	coveredChannels := make(map[string]bool, len(routeList))
 	for i := range routeList {
+		// Active is a per-snapshot fact. Clearing it here prevents an old
+		// channel from keeping its active badge after traffic moved to a
+		// different route.
+		routeList[i].Active = false
 		key := normalizeRouteChannelKey(routeList[i].Transport)
+		if routeList[i].SubnetRouted {
+			key = meshconn.ChannelLAN
+		}
 		if key != "" {
 			coveredChannels[key] = true
 		}
@@ -139,6 +148,8 @@ func (d *Controller) renderRemoteRoutesToggleBar(c *ui.Context, args remoteRoute
 			})
 		})
 
+		d.renderRemoteRoutePolicyButton(c, p, tx, args.hostRec, args.conn, toggleH, "remote-route-policy")
+
 		if expanded && args.routeCount > 1 {
 			ui.Box(c).Grow(1)
 			allLbl := tx.RemoteRoutesTestAll()
@@ -211,6 +222,49 @@ func (d *Controller) renderRemoteRouteReorderButtons(c *ui.Context, rc *remoteHo
 	}
 	renderMoveBtn(fmt.Sprintf("remote-route-up-%s-%d", hostRec.ID, idxCopy), tx.RemoteRouteMoveUp(), -90, idxCopy == 0, -1)
 	renderMoveBtn(fmt.Sprintf("remote-route-down-%s-%d", hostRec.ID, idxCopy), tx.RemoteRouteMoveDown(), 90, idxCopy == rc.routeCount-1, +1)
+}
+
+// renderRemoteRoutePinButton pins this device to one route. Pinning is the
+// only alternative to Auto: a pinned route that cannot be dialed reports the
+// failure instead of falling back to another channel.
+func (d *Controller) renderRemoteRoutePinButton(c *ui.Context, rc *remoteHostRoutesCtx, key, channel string) {
+	p, tx, hostRec, actH, disableMotion := rc.p, rc.tx, rc.hostRec, rc.actH, rc.disableMotion
+	channel = normalizeRouteChannelKey(channel)
+	if channel == "" {
+		return
+	}
+	fixed := kongproto.NormalizeHostRoutePolicy(hostRec.RoutePolicy).FixedChannel()
+	pinned := fixed == channel
+	lbl := tx.RemoteRoutePolicyPin()
+	if pinned {
+		lbl = tx.RemoteRoutePolicyPinned()
+	}
+	btn := ui.ButtonBase(c.Key(key)).Height(actH).Padding(0, 8).Radius(6).Center().Shrink(0).
+		Label(lbl).Tooltip(tx.RemoteRoutePolicyPinTooltip())
+	if pinned {
+		btn.Background(p.Accent.Alpha(.16)).Border(1, p.Accent.Alpha(.38))
+	} else if btn.Pressed() {
+		btn.Background(p.Pressed)
+	} else if kit.TouchHover(c, btn) {
+		btn.Background(p.Hover)
+	}
+	if !pinned {
+		kit.ApplyInteractivePressScale(c, btn, 0.96, 0.95, disableMotion)
+	}
+	btn.OnClick(func() {
+		kit.PlayTouchHapticSelection(c)
+		d.setRemoteHostRoutePolicy(hostRec, kongproto.HostRoutePolicy{
+			Mode:    kongproto.HostRouteModeFixed,
+			Channel: channel,
+		})
+	})
+	btn.Children(func() {
+		col := p.Text
+		if pinned {
+			col = p.Accent
+		}
+		ui.Text(c, lbl).FontSize(11.5).FontWeight(500).TextColor(col).SingleLine()
+	})
 }
 
 func (d *Controller) renderRemoteRouteCopyAndTestButtons(c *ui.Context, rc *remoteHostRoutesCtx, idxCopy int, route RouteEndpointState) {
@@ -321,7 +375,10 @@ func (d *Controller) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostR
 		tsRelay = rc.conn.TailscaleRelay
 		tsDirect = rc.conn.TailscaleDirectAddr
 	}
-	routeBadge, isRelay := kit.TransportPathBadge(tx, route.Transport, irohKind, tsRelay, tsDirect, route.Active && rc.conn.Connected)
+	routeBadge, isRelay := kit.TransportPathBadgeWithSubnet(
+		tx, route.Transport, irohKind, tsRelay, tsDirect,
+		route.Active && rc.conn.Connected, route.SubnetRouted,
+	)
 	renderRouteBadge := func() {
 		badge := ui.Box(c).Height(20).Padding(0, 7).Radius(5).Center().Shrink(0)
 		if desktop {
@@ -376,6 +433,11 @@ func (d *Controller) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostR
 		}
 	}
 
+	pinChannel := route.Transport
+	if route.SubnetRouted {
+		pinChannel = meshconn.ChannelLAN
+	}
+
 	renderReorderButtons := func() { d.renderRemoteRouteReorderButtons(c, rc, idxCopy) }
 	renderCopyAndTestButtons := func() { d.renderRemoteRouteCopyAndTestButtons(c, rc, idxCopy, route) }
 
@@ -402,6 +464,7 @@ func (d *Controller) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostR
 				if canReorder {
 					renderReorderButtons()
 				}
+				d.renderRemoteRoutePinButton(c, rc, fmt.Sprintf("remote-route-pin-%s-%d", hostRec.ID, idxCopy), pinChannel)
 				renderCopyAndTestButtons()
 			})
 		})
@@ -434,6 +497,7 @@ func (d *Controller) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostR
 				ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
 					renderReorderButtons()
 					ui.Box(c).Grow(1)
+					d.renderRemoteRoutePinButton(c, rc, fmt.Sprintf("remote-route-pin-%s-%d", hostRec.ID, idxCopy), pinChannel)
 					renderCopyAndTestButtons()
 				})
 			} else {
@@ -441,7 +505,10 @@ func (d *Controller) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostR
 					ui.Text(c, route.Endpoint).FontSize(12).Font(d.host.MonoFontFamily()).
 						TextColor(p.Text).SingleLine().Ellipsis("…").Tooltip(route.Endpoint).
 						Grow(1).MinWidth(0)
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(renderCopyAndTestButtons)
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+						d.renderRemoteRoutePinButton(c, rc, fmt.Sprintf("remote-route-pin-%s-%d", hostRec.ID, idxCopy), pinChannel)
+						renderCopyAndTestButtons()
+					})
 				})
 				if route.LastErr != "" {
 					renderRouteStatus(false)
@@ -497,5 +564,6 @@ func (d *Controller) renderRemoteExtraChannelRow(c *ui.Context, rc *remoteHostRo
 			ui.Text(c, badgeLbl).FontSize(10.5).FontWeight(500).TextColor(p.Text.Alpha(.78)).SingleLine()
 		})
 		ui.Text(c, statusTxt).FontSize(11).TextColor(statusCol).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		d.renderRemoteRoutePinButton(c, rc, "remote-channel-pin-"+hostRec.ID+"-"+ch.Channel, ch.Channel)
 	})
 }

@@ -75,11 +75,11 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 			sessRadius = 10
 		}
 	}
-	pendingCount := s.SessionPendingCount(sess)
+	pendingCount, pendingApprovals := s.SessionPendingCounts(sess)
 	priority := sidebarPriority(sess, pendingCount)
 	statusLabel, statusTip := "", ""
 	statusTone := statusColors.Completed
-	if sess.Triage != nil && sess.Triage.LoopAlert != nil && !sess.HasActiveWork() {
+	if sess.HasUnread && sess.Triage != nil && sess.Triage.LoopAlert != nil && !sess.HasActiveWork() {
 		loopTitle := tx.SidebarLoopObservedTitle()
 		if sess.Triage.LoopAlert.PausedTurn {
 			loopTitle = tx.SidebarLoopPausedTitle()
@@ -95,19 +95,9 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 			statusTone = statusColors.Failed
 		case sidebarUnreadResult:
 			statusTip = tx.AgentUnreadBadgeTooltip()
-			if sess.Triage != nil {
-				switch sess.Triage.Tier {
-				case agentproto.TriageTierDecision:
-					statusLabel = tx.SidebarStatusDecision()
-					statusTone = statusColors.Pending
-				case agentproto.TriageTierReview:
-					statusLabel = tx.SidebarStatusReview()
-				case agentproto.TriageTierFYI:
-					statusLabel = tx.SidebarStatusFyi()
-					statusTone = sideTones.Meta
-				default:
-					statusLabel = tx.SidebarUnreadResult()
-				}
+			if sess.Triage != nil && sess.Triage.PlanReady {
+				statusLabel = tx.SidebarStatusPlanReady()
+				statusTone = statusColors.PlanReady
 			} else {
 				statusLabel = tx.SidebarUnreadResult()
 			}
@@ -156,8 +146,10 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		actionLabel: actionLabel, actionIcon: actionIcon, statusTone: statusTone,
 		sessRowH: sessRowH, sessRadius: sessRadius, monogramSize: monogramSize, monogramRadius: monogramRadius,
 		titleLineH: titleLineH, metaLineH: metaLineH, pinW: pinH, pinH: pinH,
-		reopenSize:   min(sessRowH, kit.WorkspaceControlSize(c, 20)),
-		pendingCount: pendingCount, recentPosition: recentPosition,
+		reopenSize:       min(sessRowH, kit.WorkspaceControlSize(c, 20)),
+		pendingCount:     pendingCount,
+		pendingApprovals: pendingApprovals,
+		recentPosition:   recentPosition,
 		rowRole: spec.rowRole, density: density, familyRootID: spec.familyRootID, drag: spec.drag,
 		flags: sidebarRowFlags{
 			active: active, phoneRoot: phoneRoot,

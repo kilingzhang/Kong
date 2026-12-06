@@ -145,7 +145,7 @@ func (s *Controller) LocalSettingsTargetLabelFor(tx locales.Messages, rawName st
 				name = strings.TrimSpace(kit.DisplayHostLabel(ingressLabel))
 			}
 		} else {
-			name = strings.TrimSpace(gw.LocalDeviceName())
+			name = strings.TrimSpace(kit.DisplayHostLabel(gw.LocalDeviceName()))
 		}
 	}
 	if name == "" || strings.EqualFold(name, "local") || gateway.IsGenericClientLabel(name) {
@@ -254,6 +254,7 @@ func (s *Controller) RefreshActiveSettingsTargetData(force bool) {
 				}
 			case "agents":
 				s.RefreshIntegrationsRuntimesAsync()
+				s.host.EnsureNodeConfigLoadedAsync(kit.LocalServerID, force)
 			case "tools":
 				if gw.TargetSupportsKongCLI(kit.LocalServerID) {
 					gw.RefreshKongCLIStatusAsync()

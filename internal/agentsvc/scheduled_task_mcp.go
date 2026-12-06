@@ -39,6 +39,7 @@ type mcpScheduledTaskSummary struct {
 	ThreadMode         string                           `json:"thread_mode"`
 	Schedule           agentproto.ScheduledTaskSchedule `json:"schedule"`
 	NextRunAt          string                           `json:"next_run_at,omitempty"`
+	LastRunSessionID   string                           `json:"last_run_session_id,omitempty"`
 	LastRunStatus      string                           `json:"last_run_status"`
 	WebhookURL         string                           `json:"webhook_url,omitempty"`
 	WebhookSignature   string                           `json:"webhook_signature,omitempty"`
@@ -57,6 +58,7 @@ func summarizeScheduledTaskForMCP(task agentproto.ScheduledTask, includeWebhookU
 		ThreadMode:         agentproto.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID),
 		Schedule:           task.Schedule,
 		NextRunAt:          task.NextRunAt,
+		LastRunSessionID:   task.LastRunSessionID,
 		LastRunStatus:      task.LastRunStatus,
 	}
 	if task.Webhook != nil {
@@ -470,11 +472,12 @@ func (s *Service) HandleRunScheduledTaskNowMCP(ctx context.Context, callerSessio
 		return nil, err
 	}
 	return json.Marshal(map[string]any{
-		"scheduled_task_id": res.Task.ID,
-		"session_id":        res.SessionID,
-		"last_run_status":   res.Task.LastRunStatus,
-		"last_run_error":    res.Task.LastRunError,
-		"run_count":         res.Task.RunCount,
-		"next_run_at":       res.Task.NextRunAt,
+		"scheduled_task_id":   res.Task.ID,
+		"session_id":          res.SessionID,
+		"last_run_session_id": res.Task.LastRunSessionID,
+		"last_run_status":     res.Task.LastRunStatus,
+		"last_run_error":      res.Task.LastRunError,
+		"run_count":           res.Task.RunCount,
+		"next_run_at":         res.Task.NextRunAt,
 	})
 }

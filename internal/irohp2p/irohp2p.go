@@ -38,6 +38,10 @@ type EndpointConfig struct {
 	DisableDefaultRelays bool
 	// DisableDiscovery disables DNS/Pkarr discovery (primarily for isolated local tests).
 	DisableDiscovery bool
+	// ClearIPTransports removes direct UDP/IP transports. When true, every path
+	// on this endpoint must traverse an Iroh relay, which is used for per-peer
+	// relay-only P2P dials.
+	ClearIPTransports bool
 }
 
 // EndpointInfo summarizes an active Iroh endpoint's identity and observed coordinates.

@@ -501,7 +501,7 @@ func (r *Controller) renderMobileSmartToolbar(c *ui.Context, args rdMobileToolba
 	case st.phase == remoteDesktopConnecting:
 		dotColor = ch.amber
 	}
-	hostLabel := st.label
+	hostLabel := kit.FirstDisplayHostLabel(st.label)
 	if hostLabel == "" {
 		hostLabel = tx.RemoteDesktopTitle()
 	}

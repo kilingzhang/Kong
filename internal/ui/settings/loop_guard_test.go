@@ -50,4 +50,50 @@ func TestLoopGuardSettingsCard(t *testing.T) {
 	if host.prefs.Agent.LoopGuardMode != kongproto.LoopGuardModeObserve {
 		t.Fatalf("loop guard mode after click = %q, want observe", host.prefs.Agent.LoopGuardMode)
 	}
+
+	if host.prefs.Agent.LoopGuardRepeatCount != kongproto.DefaultLoopGuardRepeatCount {
+		t.Fatalf("default loop guard repeat count = %d, want %d", host.prefs.Agent.LoopGuardRepeatCount, kongproto.DefaultLoopGuardRepeatCount)
+	}
+
+	inc, ok := tt.AccessByRole(ui.RoleButton, "Increase")
+	if !ok {
+		t.Fatalf("missing Increase button: %v", tt.Texts())
+	}
+	tt.ClickAt(inc.Bounds.X+inc.Bounds.W/2, inc.Bounds.Y+inc.Bounds.H/2)
+	tt.Frame()
+	if host.prefs.Agent.LoopGuardRepeatCount != 5 {
+		t.Fatalf("loop guard repeat count after Increase = %d, want 5", host.prefs.Agent.LoopGuardRepeatCount)
+	}
+
+	dec, ok := tt.AccessByRole(ui.RoleButton, "Decrease")
+	if !ok {
+		t.Fatalf("missing Decrease button: %v", tt.Texts())
+	}
+	tt.ClickAt(dec.Bounds.X+dec.Bounds.W/2, dec.Bounds.Y+dec.Bounds.H/2)
+	tt.Frame()
+	if host.prefs.Agent.LoopGuardRepeatCount != 4 {
+		t.Fatalf("loop guard repeat count after Decrease = %d, want 4", host.prefs.Agent.LoopGuardRepeatCount)
+	}
+
+	field, ok := tt.AccessByRole(ui.RoleTextField, "")
+	if !ok {
+		t.Fatalf("missing repeat count text field %q", tx.SessionsLoopGuardCount())
+	}
+	tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("10")
+	tt.Frame()
+	if host.prefs.Agent.LoopGuardRepeatCount != 10 {
+		t.Fatalf("loop guard repeat count after typing 10 = %d, want 10", host.prefs.Agent.LoopGuardRepeatCount)
+	}
+
+	host.prefs.Agent.LoopGuardRepeatCount = 7
+	tt.Frame()
+	synced, ok := tt.AccessByRole(ui.RoleTextField, "")
+	if !ok {
+		t.Fatalf("missing repeat count text field after external update")
+	}
+	if synced.Value != "7" {
+		t.Fatalf("loop guard repeat count displayed = %q, want %q", synced.Value, "7")
+	}
 }

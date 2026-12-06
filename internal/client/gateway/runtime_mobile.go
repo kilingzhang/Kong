@@ -425,6 +425,8 @@ func (g *Manager) DialMobileBootstrapEndpoint(
 		IrohDirectAddrs: slices.Clone(curGW.IrohDirectAddrs),
 		RelayURL:        curGW.RelayURL,
 		Token:           curGW.Token,
+		RoutePolicy:     curGW.RoutePolicy,
+		P2PPolicy:       curGW.P2PPolicy,
 	}
 	g.rt.Mu.RLock()
 	knownRev := g.rt.LocalAgentIndex.Revision

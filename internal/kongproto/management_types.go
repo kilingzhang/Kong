@@ -16,6 +16,7 @@ type ServerSettings struct {
 	IrohRelays                 []CustomIrohRelay `json:"iroh_relays,omitempty"`
 	IrohDisableDefaultRelays   bool              `json:"iroh_disable_default_relays,omitempty"`
 	IrohDisablePublicDiscovery bool              `json:"iroh_disable_public_discovery,omitempty"`
+	IrohFixedRelayURL          string            `json:"iroh_fixed_relay_url,omitempty"`
 	RelayURL                   string            `json:"relay_url,omitempty"`
 	APNSRelayURL               string            `json:"apns_relay_url,omitempty"`
 	APNSRelayToken             string            `json:"apns_relay_token,omitempty"`
@@ -40,6 +41,7 @@ func (a ServerSettings) Equal(b ServerSettings) bool {
 		slices.Equal(a.IrohRelays, b.IrohRelays) &&
 		a.IrohDisableDefaultRelays == b.IrohDisableDefaultRelays &&
 		a.IrohDisablePublicDiscovery == b.IrohDisablePublicDiscovery &&
+		a.IrohFixedRelayURL == b.IrohFixedRelayURL &&
 		a.RelayURL == b.RelayURL &&
 		a.APNSRelayURL == b.APNSRelayURL &&
 		a.APNSRelayToken == b.APNSRelayToken &&
@@ -92,7 +94,10 @@ type NetworkStatus struct {
 	DNSName             string              `json:"dns_name,omitempty"`
 	UserID              int64               `json:"user_id,omitempty"`
 	Tags                []string            `json:"tags,omitempty"`
-	Error               string              `json:"error,omitempty"`
+	// SubnetRoutes lists approved routes advertised by other tailnet peers and
+	// not already attached to this host.
+	SubnetRoutes []string `json:"subnet_routes,omitempty"`
+	Error        string   `json:"error,omitempty"`
 }
 
 type ClientInfo struct {

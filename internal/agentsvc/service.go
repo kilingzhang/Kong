@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/aiprovider"
 	_ "kong/internal/fdlimit"
 	"kong/internal/kongdb"
 	"kong/internal/kongproto"
@@ -100,6 +101,8 @@ type Options struct {
 	// Locale optionally returns the current UI BCP 47 locale tag (for example "zh-Hans" or "en")
 	// used for localized automatic prompts. Empty defaults to the catalog source locale ("en").
 	Locale func() string
+	// Optional AI provider registry injected by kongd (replaces static SystemOne endpoint when enabled).
+	AIProviders *aiprovider.Registry
 	// Optional System One (TypeSafe Jev) endpoint and bearer token for post-turn urgency triage.
 	SystemOneEndpoint string
 	SystemOneToken    string
@@ -165,6 +168,7 @@ type Service struct {
 	skills             skillCatalogCache
 	extInbox           *extensionSessionInbox
 	httpClient         *http.Client
+	aiProviders        *aiprovider.Registry
 	localHist          localHistoryStore
 	archiveSweep       archiveSweepState
 	drafts             *draftStore
@@ -224,6 +228,7 @@ func New(opts Options) (*Service, error) {
 		extInbox:           newExtensionSessionInbox(),
 		dismissedWarnings:  dismissedWarnings,
 		httpClient:         opts.HTTPClient,
+		aiProviders:        opts.AIProviders,
 		profiles:           NewProfileRegistry(store.Profiles()...),
 		callbacks: serviceEventCallbacks{
 			onIndexChanged:          opts.OnIndexChanged,

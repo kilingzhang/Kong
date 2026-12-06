@@ -13,6 +13,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
 )
 
@@ -49,7 +50,7 @@ func (s *Server) snapshotInboundControlConns() (hostID, hostLabel string, conns 
 		var kind, label, platform, appInst string
 		if cl.Info != nil {
 			kind = strings.TrimSpace(cl.Info.Kind)
-			label = strings.TrimSpace(cl.Info.Label)
+			label = strings.TrimSpace(pathfmt.DisplayHostLabel(cl.Info.Label))
 			platform = strings.TrimSpace(cl.Info.Platform)
 			appInst = strings.TrimSpace(cl.Info.AppInstanceID)
 		}
@@ -72,6 +73,7 @@ func (s *Server) snapshotInboundControlConns() (hostID, hostLabel string, conns 
 	if hostLabel == "" {
 		hostLabel, _ = os.Hostname()
 	}
+	hostLabel = pathfmt.DisplayHostLabel(hostLabel)
 	return hostID, hostLabel, conns
 }
 
@@ -132,6 +134,7 @@ func (s *Server) buildPeerLinkStats(p *peerEntry, inbounds []inboundConnSnapshot
 	if label == "" {
 		label = strings.TrimSpace(rec.Label)
 	}
+	label = pathfmt.DisplayHostLabel(label)
 	online := p.online
 	connecting := p.connecting
 	cli := p.client
@@ -399,7 +402,7 @@ func appendUnmatchedInboundClients(peers []kongrpc.MeshPeerLinkStats, s *Server,
 			}
 			continue
 		}
-		lbl := firstNonEmptyString(in.label, in.tailnetLogin, in.platform, "Remote Client")
+		lbl := pathfmt.DisplayHostLabel(firstNonEmptyString(in.label, in.tailnetLogin, in.platform, "Remote Client"))
 		byKey[dedupKey] = len(peers)
 		peers = append(peers, kongrpc.MeshPeerLinkStats{
 			ID:      "client:" + dedupKey,

@@ -66,6 +66,16 @@ func (s *Controller) buildDesktopProjectGroups(args sidebarSessionListsArgs) []p
 		for _, fam := range s.desktopRunningFamilies(args.working, args.pinned, args.recents, args.scheduled) {
 			addFamily(fam)
 		}
+	} else if s.isHideIdle() {
+		var focused []SessionFamily
+		if s.shelves.Triage.Filter == DesktopFilterAttention {
+			focused = s.desktopAttentionFamilies(args.working, args.pinned, args.recents, args.scheduled)
+		} else {
+			focused = s.filterFamiliesBySession(s.sessionIsFocused, args.pinned, args.working, args.recents, args.scheduled)
+		}
+		for _, fam := range focused {
+			addFamily(fam)
+		}
 	} else {
 		seen := make(map[string]bool)
 		for _, bucket := range [][]SessionFamily{args.pinned, args.working, args.recents, args.scheduled} {
@@ -174,7 +184,7 @@ func (s *Controller) renderDesktopProjectGroupedLists(c *ui.Context, args sideba
 	baseSec := args.baseSec
 	groups := s.buildDesktopProjectGroups(args)
 	if len(groups) == 0 {
-		if s.shelves.Triage.Filter != DesktopFilterAll {
+		if s.shelves.Triage.Filter != DesktopFilterAll || s.isHideIdle() {
 			s.renderDesktopFilterEmptyState(c, baseSec)
 			return
 		}
@@ -233,7 +243,7 @@ func (s *Controller) renderDesktopProjectGroupedLists(c *ui.Context, args sideba
 		}
 	}
 
-	if s.shelves.Triage.Filter == DesktopFilterAll {
+	if s.shelves.Triage.Filter == DesktopFilterAll && !s.isHideIdle() {
 		ui.Spacer(c)
 		s.renderDesktopBottomDrawers(c, baseSec, desktopBottomDrawersSpec{
 			curY:    curY,

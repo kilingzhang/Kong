@@ -405,6 +405,13 @@ func (h *settingsHost) PushNodeConfigAsync(serverID string, nc kongproto.NodeCon
 func (h *settingsHost) MutateNodeConfigAsync(serverID string, mutate func(*kongproto.NodeConfig)) {
 	h.a.profileSync().MutateNodeConfigAsync(serverID, mutate, nil, false, nil)
 }
+func (h *settingsHost) MutateNodeConfigWithCallback(serverID string, mutate func(*kongproto.NodeConfig), onDone func(kongproto.NodeConfig, error)) {
+	h.a.profileSync().MutateNodeConfigAsync(serverID, mutate, nil, false, onDone)
+}
+func (h *settingsHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
+	_, err := h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
+	return err
+}
 
 func (h *settingsHost) CodexStatusForServer(serverID string) (agentproto.DaemonStatus, bool) {
 	return h.a.chatCtrl().CodexStatusForServer(serverID)

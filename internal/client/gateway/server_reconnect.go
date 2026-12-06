@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"kong/internal/client/prefs"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -243,7 +244,29 @@ func (g *Manager) AcceptServerStatus(st kongproto.ServerStatus) {
 		strings.TrimSpace(prevStatus.HostLabel) != strings.TrimSpace(st.HostLabel) ||
 		strings.TrimSpace(prevStatus.Settings.Hostname) != strings.TrimSpace(st.Settings.Hostname) ||
 		serverStatusNodeCardName(prevStatus.NodeCard) != serverStatusNodeCardName(st.NodeCard)
+	routeNetChanged := !slices.Equal(prevNet.SubnetRoutes, st.Network.SubnetRoutes) ||
+		strings.TrimSpace(prevNet.DNSName) != strings.TrimSpace(st.Network.DNSName) ||
+		strings.TrimSpace(prevNet.Address) != strings.TrimSpace(st.Network.Address)
 	g.srv.Status = st
+	if routeNetChanged {
+		g.rt.Mu.Lock()
+		for _, node := range g.rt.Nodes {
+			if node == nil {
+				continue
+			}
+			for i := range node.Routes {
+				node.Routes[i].Transport = ClassifyEndpointTransportWithNetwork(node.Routes[i].Endpoint, st.Network)
+				node.Routes[i].SubnetRouted = EndpointUsesTailnetSubnet(node.Routes[i].Endpoint, st.Network)
+			}
+		}
+		g.rt.Mu.Unlock()
+		if !displayChanged {
+			g.BumpStateRev()
+		}
+		if g.host != nil {
+			g.host.InvalidateAllWindows()
+		}
+	}
 	if displayChanged {
 		if g.host != nil && !g.host.IsDesktopPlatform() {
 			if lbl := hostDisplayName(st.HostLabel, st.Settings.Hostname); lbl != "" {
@@ -258,8 +281,9 @@ func (g *Manager) AcceptServerStatus(st kongproto.ServerStatus) {
 	}
 	if changed {
 		g.host.AdoptServerIrohRelaysIfPrefsEmpty(st.Settings)
-		effCSV := meshconn.EffectiveIrohRelayDialCSV(st.Settings.IrohRelays, st.Settings.IrohRelayURL)
-		meshconn.SetSharedIrohClientOptions(effCSV, st.Settings.IrohDisablePublicDiscovery, st.Settings.IrohDisableDefaultRelays)
+		effCSV, disableDefaults := meshconn.IrohRelayDialConfig(
+			st.Settings.IrohRelays, st.Settings.IrohRelayURL, st.Settings.IrohFixedRelayURL, st.Settings.IrohDisableDefaultRelays)
+		meshconn.SetSharedIrohClientOptions(effCSV, st.Settings.IrohDisablePublicDiscovery, disableDefaults)
 	}
 	g.host.SyncTailscaleStatus(st, g.srv.Ops.Busy)
 	g.ObserveTailscaleNotifications(wasObserved, prevNet, st.Network, st.Settings)

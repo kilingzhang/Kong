@@ -159,7 +159,7 @@ func (d *Controller) pairMobileGateway(store *gateway.BootstrapGatewayStore, bun
 func saveMobilePairedGateway(store *gateway.BootstrapGatewayStore, rec kongproto.HostRecord) (string, error) {
 	gwID := kit.FirstNonEmptyString(rec.ID, rec.HostID)
 	return gwID, store.Put(gateway.BootstrapGateway{
-		ID: gwID, HostID: rec.HostID, Label: kit.DisplayHostLabel(rec.Label), Endpoints: rec.Endpoints,
+		ID: gwID, HostID: rec.HostID, Label: kit.HostRecordDisplayLabel(rec), Endpoints: rec.Endpoints,
 		TLSFingerprint: rec.TLSFingerprint, IrohRelayURL: rec.IrohRelayURL,
 		IrohDirectAddrs: rec.IrohDirectAddrs, Card: rec.Card, Source: "paired", Preferred: true,
 		Token: rec.Token, RelayURL: rec.RelayURL,
@@ -171,7 +171,7 @@ func (d *Controller) OpenEditRemoteHostModal(rec kongproto.HostRecord) {
 	st := &d.RemoteHosts
 	st.EditorOpen = true
 	st.EditingID = rec.ID
-	st.DraftLabel = kit.DisplayHostLabel(rec.Label)
+	st.DraftLabel = kit.HostRecordDisplayLabel(rec)
 	if len(rec.Endpoints) > 0 {
 		st.DraftEndpoints = slices.Clone(rec.Endpoints)
 	} else {
@@ -258,7 +258,7 @@ func (d *Controller) SaveRemoteHostDraft() {
 				gwID = "manual:appleshare:" + rec.AppleShareAddr
 			}
 		}
-		gwLabel := kit.DisplayHostLabel(rec.Label)
+		gwLabel := kit.HostRecordDisplayLabel(rec)
 		bStore := d.host.BootstrapStore()
 		if bStore == nil {
 			st.EditorErr = d.host.Msg().SidebarNotConnected()
@@ -703,7 +703,7 @@ func (d *Controller) ConnectDiscoveredTailscaleHost(item kongproto.DiscoveredHos
 		defer cancel()
 		out, err := store.PutHost(ctx, kongproto.HostRecord{
 			HostID:              item.HostID,
-			Label:               kit.DisplayHostLabel(item.Label),
+			Label:               kit.FirstDisplayHostLabel(item.Label),
 			Endpoints:           slices.Clone(item.Endpoints),
 			TLSFingerprint:      item.TLSFingerprint,
 			Source:              strings.ToLower(strings.TrimSpace(item.Source)),

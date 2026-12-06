@@ -36,6 +36,41 @@ func TestDisplayDeviceLabelHidesMachineIDs(t *testing.T) {
 	}
 }
 
+func TestDisplayHostLabelStripsEveryKongPrefix(t *testing.T) {
+	cases := map[string]string{
+		"Kong-dev":          "dev",
+		"KONG-dev":          "dev",
+		"Kong-Kong-dev":     "dev",
+		"  kong-KONG-dev  ": "dev",
+		"Kong-Studio-Mac":   "Studio-Mac",
+		"device-kong-proxy": "device-kong-proxy",
+		"kong-":             "kong-",
+		"Kong":              "Kong",
+		"":                  "",
+	}
+	for in, want := range cases {
+		if got := DisplayHostLabel(in); got != want {
+			t.Fatalf("DisplayHostLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestIsSyntheticHostLabel(t *testing.T) {
+	cases := map[string]bool{
+		"studio-remote": true,
+		"Studio-Remote": true,
+		"studio":        false,
+		"remote":        false,
+		"-remote":       false,
+		"my-remote-box": false,
+	}
+	for in, want := range cases {
+		if got := IsSyntheticHostLabel(in); got != want {
+			t.Fatalf("IsSyntheticHostLabel(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
 func TestShortenHome(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {

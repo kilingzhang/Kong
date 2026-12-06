@@ -147,10 +147,7 @@ func devicePlacementCardLabel(cards []kongproto.NodeCard, hostID, rawLabel strin
 		if !matchesHost && !matchesRaw {
 			continue
 		}
-		if label := DisplayHostLabel(card.Label); label != "" {
-			return label
-		}
-		if label := DisplayHostLabel(card.Capabilities.Hostname); label != "" {
+		if label := FirstDisplayHostLabel(card.Label, card.Capabilities.Hostname); label != "" {
 			return label
 		}
 	}

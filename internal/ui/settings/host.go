@@ -311,6 +311,8 @@ type Host interface {
 	EnsureNodeConfigLoadedAsync(serverID string, force bool)
 	PushNodeConfigAsync(serverID string, nc kongproto.NodeConfig)
 	MutateNodeConfigAsync(serverID string, mutate func(*kongproto.NodeConfig))
+	MutateNodeConfigWithCallback(serverID string, mutate func(*kongproto.NodeConfig), onDone func(kongproto.NodeConfig, error))
+	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
 
 	// Codex & Antigravity server status
 	CodexStatusForServer(serverID string) (agentproto.DaemonStatus, bool)

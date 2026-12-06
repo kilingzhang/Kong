@@ -26,10 +26,6 @@ const (
 var agentComposerBuiltinCommands = map[string]bool{
 	"compact":      true,
 	"new":          true,
-	"model":        true,
-	"effort":       true,
-	"sandbox":      true,
-	"fast":         true,
 	"clear":        true,
 	"review":       true,
 	"fork":         true,

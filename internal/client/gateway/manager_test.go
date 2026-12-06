@@ -256,6 +256,48 @@ func TestRemoteClientLabelUsesTheConnectingDevice(t *testing.T) {
 	}
 }
 
+func TestRemoteClientLabelStripsKongPrefix(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	host := &stubGatewayHost{systemDeviceName: "Kong-Kong-Travel iPad"}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostLabel: "Studio Mac"}},
+		Prefs: &p,
+		Host:  host,
+	})
+	if got := mgr.RemoteClientLabelLookup()(t.Context()); got != "Travel iPad" {
+		t.Fatalf("reported label = %q, want Travel iPad", got)
+	}
+	p.Server.ClientLabel = "Kong-Work tablet"
+	mgr = gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostLabel: "Studio Mac"}},
+		Prefs: &p,
+		Host:  host,
+	})
+	if got := mgr.RemoteClientLabelLookup()(t.Context()); got != "Work tablet" {
+		t.Fatalf("reported configured label = %q, want Work tablet", got)
+	}
+}
+
+func TestLocalDeviceNamePrefersSystemDeviceName(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostLabel: "kong-dev"}},
+		Prefs: &p,
+		Host:  &stubGatewayHost{desktop: true, systemDeviceName: "dev"},
+	})
+	if got := mgr.LocalDeviceName(); got != "dev" {
+		t.Fatalf("LocalDeviceName = %q, want system device name dev", got)
+	}
+	if got := mgr.IngressGatewayDisplayLabel(); got != "dev" {
+		t.Fatalf("IngressGatewayDisplayLabel = %q, want dev", got)
+	}
+}
+
 func TestManagerGatewaySummaryNodeConfigAndFavorites(t *testing.T) {
 	rt := gateway.NewRuntime()
 	srv := &gateway.ServerRuntime{}
@@ -1005,5 +1047,62 @@ func TestDeviceSnapshotsAreDeterministicAndDisplaySafe(t *testing.T) {
 		if !slices.Equal(ids, firstNodes) {
 			t.Fatalf("attempt %d mesh node order = %v, want stable %v", attempt, ids, firstNodes)
 		}
+	}
+}
+
+func TestAcceptServerStatusReclassifiesSubnetRoutes(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	host := &stubGatewayHost{}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostID: "hostid:self"}},
+		Prefs: &p,
+		Host:  host,
+	})
+	mgr.ApplyHostsListOutput(kongproto.HostsListOutput{
+		Hosts: []kongproto.HostRecord{{
+			ID:        "host:nas",
+			Endpoints: []string{"https://192.168.50.20:8421"},
+		}},
+	})
+	rt.Mu.Lock()
+	rt.Nodes["host:nas"].Routes[0].Active = true
+	rt.Nodes["host:nas"].Routes[0].RTTMs = 18
+	rt.Mu.Unlock()
+
+	snap, ok := mgr.RemoteConnSnapshot("host:nas")
+	if !ok || len(snap.Routes) != 1 {
+		t.Fatalf("initial snapshot = (%v, %d routes), want 1 route", ok, len(snap.Routes))
+	}
+	if snap.Routes[0].Transport != "lan" || snap.Routes[0].SubnetRouted {
+		t.Fatalf("initial route = %+v, want lan without SubnetRouted", snap.Routes[0])
+	}
+
+	revBefore := mgr.StateRev()
+	invBefore := host.invalidateCt
+	mgr.AcceptServerStatus(kongproto.ServerStatus{
+		HostID: "hostid:self",
+		Network: kongproto.NetworkStatus{
+			SubnetRoutes: []string{"192.168.50.0/24"},
+		},
+	})
+
+	snap, ok = mgr.RemoteConnSnapshot("host:nas")
+	if !ok || len(snap.Routes) != 1 {
+		t.Fatalf("updated snapshot = (%v, %d routes), want 1 route", ok, len(snap.Routes))
+	}
+	r := snap.Routes[0]
+	if r.Transport != "tailscale" || !r.SubnetRouted {
+		t.Fatalf("updated route = %+v, want tailscale with SubnetRouted", r)
+	}
+	if !r.Active || r.RTTMs != 18 {
+		t.Fatalf("updated route lost live state: %+v", r)
+	}
+	if mgr.StateRev() == revBefore {
+		t.Fatal("AcceptServerStatus did not bump StateRev after SubnetRoutes changed")
+	}
+	if host.invalidateCt <= invBefore {
+		t.Fatal("AcceptServerStatus did not invalidate windows after SubnetRoutes changed")
 	}
 }

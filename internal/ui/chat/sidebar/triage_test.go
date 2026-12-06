@@ -406,12 +406,12 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 
 	eng := func(e string) agentproto.ExecutionProfile { return agentproto.ExecutionProfile{Driver: e} }
 	sessions := []agentproto.Session{
-		// Needs Attention: pending + loop alert + error + unread decision + unread review
+		// Needs Attention: pending + loop alert + error + unread plan ready + unread completed
 		{ID: "sess-pending-dev", ProjectID: "proj-kong", Title: "Remote Desktop Performance Optimization", Branch: "perf/rd-hud", UserSelection: eng("claude"), Status: "running", TurnStartedAt: &m33, PendingCount: 1, TopPending: &agentproto.PendingRequestSummary{ID: "req-codesign", Kind: agentproto.PendingRequestCommandExecution, RiskLevel: agentproto.ApprovalRiskHigh}, UpdatedAt: m1},
-		{ID: "sess-loop-fix", ProjectID: "proj-kong", Title: "修复调度队列卡顿测试回归", Branch: "fix/triage-loop", UserSelection: eng("codex"), Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierDecision, LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatCommandFail, Count: 4, Target: "go test ./internal/agentsvc", Reason: "同一检查命令连续 4 次未通过"}}, UpdatedAt: m15 + 30_000},
+		{ID: "sess-loop-fix", ProjectID: "proj-kong", Title: "修复调度队列卡顿测试回归", Branch: "fix/triage-loop", UserSelection: eng("codex"), Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatCommandFail, Count: 4, Target: "go test ./internal/agentsvc", Reason: "同一检查命令连续 4 次未通过"}}, UpdatedAt: m15 + 30_000},
 		{ID: "@build-pc/sess-err-07", ProjectID: "@build-pc/proj-07", Title: "本地部署小模型的参数建议", UserSelection: eng("codex"), Status: "error", HasUnread: true, UpdatedAt: m15},
-		{ID: "sess-unread-done", ProjectID: "proj-kong", Title: "Check Dev Remote Connection", Branch: "main", UserSelection: eng("claude"), Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierDecision, Summary: "远程设备已恢复握手，但是否保留旧端口转发策略需要确认。"}, UpdatedAt: m3},
-		{ID: "sess-review-pr", ProjectID: "proj-kong", Title: "重构侧边栏拍板流与悬浮操作卡", Branch: "feat/triage-deck", UserSelection: eng("claude"), Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierReview, ChangedFiles: 6, AddedLines: 142, DeletedLines: 38, TestStatus: "passed", Summary: "完成拍板流弹窗、可交互悬浮预览卡与菜单栏迷你审批条，全部单元测试通过。"}, UpdatedAt: m15 + 15_000},
+		{ID: "sess-unread-done", ProjectID: "proj-kong", Title: "Check Dev Remote Connection", Branch: "main", UserSelection: eng("claude"), Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{PlanReady: true, Summary: "已完成连接恢复方案：建议保留独立隧道配置并下线旧端口转发。"}, UpdatedAt: m3},
+		{ID: "sess-review-pr", ProjectID: "proj-kong", Title: "重构侧边栏拍板流与悬浮操作卡", Branch: "feat/triage-deck", UserSelection: eng("claude"), Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{ChangedFiles: 6, AddedLines: 142, DeletedLines: 38, TestStatus: "passed", Summary: "完成拍板流弹窗、可交互悬浮预览卡与菜单栏迷你审批条，全部单元测试通过。"}, UpdatedAt: m15 + 15_000},
 
 		// Working (collapsed by default)
 		{ID: "sess-run-metrics", ProjectID: "proj-kong", Title: "Device Connection Status and Metrics", Branch: "main", UserSelection: eng("claude"), Status: "running", TurnStartedAt: &m15, UpdatedAt: m15},
@@ -427,11 +427,11 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 		{ID: "@game/pin-utility-x", ProjectID: "@game/proj-utility-x", Title: "示例模板整理、命令行对齐与依赖版本适配", UserSelection: eng("codex"), Status: "idle", PinnedAt: &d3, PinOrderKey: "5", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "pin-line"}, UpdatedAt: d3},
 		{ID: "@dev-remote/pin-mmo", ProjectID: "@dev-remote/proj-game", Title: "Single-player MMO design", UserSelection: eng("antigravity"), Status: "idle", PinnedAt: &d1, PinOrderKey: "6", UpdatedAt: d1},
 
-		// Recents (idle read + quiet FYI unread staying out of Attention)
+		// Recents (idle read)
 		{ID: "rec-rollback", ProjectID: "proj-kong", Title: "回滚首句后切换 agent 新建会话", Branch: "main", UserSelection: eng("codex"), Status: "idle", UpdatedAt: h1},
 		{ID: "rec-appeal", ProjectID: "proj-lab-local", Title: "示例账户设置迁移与确认推进", UserSelection: eng("codex"), Status: "idle", UpdatedAt: h3},
 		{ID: "@game/rec-sdk", ProjectID: "@game/proj-sdk", Title: "依赖库升级的兼容性与发布检查", UserSelection: eng("antigravity"), Status: "idle", UpdatedAt: h8},
-		{ID: "@game/rec-mono", ProjectID: "@game/proj-mono", Title: "核对仓库上下文是否仅含 Go", UserSelection: eng("codex"), Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierFYI, Summary: "仓库包含 Go 主程序与少量 Swift 原生模块。"}, UpdatedAt: h8 - 3_600_000},
+		{ID: "@game/rec-mono", ProjectID: "@game/proj-mono", Title: "核对仓库上下文是否仅含 Go", UserSelection: eng("codex"), Status: "idle", UpdatedAt: h8 - 3_600_000},
 
 		// Scheduled
 		{ID: "sched-daily", ProjectID: "proj-kong", Title: "夜间架构巡检与死代码报告", Branch: "main", UserSelection: eng("claude"), Status: "idle", ScheduledTaskID: "task-nightly", UpdatedAt: d1},
@@ -509,8 +509,8 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 				CanSettle:    true,
 			},
 			"sess-review-pr": {
-				StatusKind:   "review",
-				StatusTitle:  locales.In("zh-Hans").SidebarStatusReview(),
+				StatusKind:   "idle",
+				StatusTitle:  locales.In("zh-Hans").SidebarUnreadResult(),
 				Snippet:      "完成拍板流弹窗、可交互悬浮预览卡与菜单栏迷你审批条，全部单元测试通过。",
 				ChangedFiles: 6,
 				AddedLines:   142,
@@ -583,6 +583,9 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 	})
 	savePNG("sidebar-triage-project-light.png", host, ShelfState{Triage: DesktopTriageState{GroupMode: SidebarGroupByProject}}, false, 288, 780, nil)
 	savePNG("sidebar-triage-project-dark.png", host, ShelfState{Triage: DesktopTriageState{GroupMode: SidebarGroupByProject}}, true, 288, 780, nil)
+	savePNG("sidebar-triage-project-hide-idle-compact-light.png", host, ShelfState{Triage: DesktopTriageState{GroupMode: SidebarGroupByProject, CompactRows: true, HideIdle: true}}, false, 288, 780, nil)
+	savePNG("sidebar-triage-project-hide-idle-compact-dark.png", host, ShelfState{Triage: DesktopTriageState{GroupMode: SidebarGroupByProject, CompactRows: true, HideIdle: true}}, true, 288, 780, nil)
+	savePNG("sidebar-triage-status-hide-idle-light.png", host, ShelfState{Triage: DesktopTriageState{HideIdle: true}}, false, 288, 780, nil)
 	savePNG("sidebar-triage-attention-hover-light.png", host, ShelfState{}, false, 680, 780, func(tt *ui.Tester, ctrl *Controller) {
 		clickRoleAtCenter(t, tt, ui.RoleTab, locales.In("zh-Hans").SidebarFilterAttention())
 		btn, ok := tt.AccessByRole(ui.RoleButton, "Remote Desktop Performance Optimization")
@@ -632,10 +635,10 @@ func TestSemanticTriageHoverActionsAndGraceBridge(t *testing.T) {
 		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
 		sessions: []agentproto.Session{
 			{ID: "sess-pend", ProjectID: "proj-1", Title: "Approve Test Run", Status: "running", TurnStartedAt: &t1, PendingCount: 1, UpdatedAt: t1},
-			{ID: "sess-loop", ProjectID: "proj-1", Title: "Looping Build Fix", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierDecision, LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatCommandFail, Count: 3, Reason: "go test failed 3 times"}}, UpdatedAt: t2},
+			{ID: "sess-loop", ProjectID: "proj-1", Title: "Looping Build Fix", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatCommandFail, Count: 3, Reason: "go test failed 3 times"}}, UpdatedAt: t2},
 			{ID: "sess-err", ProjectID: "proj-1", Title: "Compile Failure", Status: "error", HasUnread: true, UpdatedAt: t1},
-			{ID: "sess-review", ProjectID: "proj-1", Title: "Review Triage Spec", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierReview, ChangedFiles: 2, AddedLines: 50, DeletedLines: 10, TestStatus: "passed"}, UpdatedAt: t3},
-			{ID: "sess-fyi", ProjectID: "proj-1", Title: "Quiet FYI Query", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierFYI, Summary: "Contains Go and Swift files."}, UpdatedAt: t1},
+			{ID: "sess-plan", ProjectID: "proj-1", Title: "Plan Triage Spec", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{PlanReady: true, ChangedFiles: 2, AddedLines: 50, DeletedLines: 10, TestStatus: "passed"}, UpdatedAt: t3},
+			{ID: "sess-unread", ProjectID: "proj-1", Title: "Unread Legacy FYI Query", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierFYI, Summary: "Contains Go and Swift files."}, UpdatedAt: t1},
 			{ID: "sess-read-active", ProjectID: "proj-1", Title: "Active Primary Work", Status: "idle", UpdatedAt: t3},
 		},
 		previews: map[string]SessionPreview{
@@ -670,36 +673,38 @@ func TestSemanticTriageHoverActionsAndGraceBridge(t *testing.T) {
 	}, 720, 760)
 	tt.Frame()
 
-	// 1. Default All view keeps Recents sessions together and leaves running pending work in Working drawer;
-	// switching to the Attention tab applies semantic ordering (Pending > Loop > Error > Review) and excludes FYI.
+	// 1. Default All view keeps sessions in their stable buckets and leaves running pending work in Working drawer;
+	// switching to the Attention tab applies structured priority (Pending > Loop > Error > Plan Ready > Unread) and excludes read sessions.
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Approve Test Run"); ok {
 		t.Fatalf("expected pending running row to stay in collapsed Working drawer in All view; texts=%v", tt.Texts())
 	}
-	for _, title := range []string{"Looping Build Fix", "Compile Failure", "Review Triage Spec", "Quiet FYI Query", "Active Primary Work"} {
+	for _, title := range []string{"Looping Build Fix", "Compile Failure", "Plan Triage Spec", "Unread Legacy FYI Query", "Active Primary Work"} {
 		if _, ok := tt.AccessByRole(ui.RoleButton, title); !ok {
 			t.Fatalf("expected %q in Recents in All view; texts=%v", title, tt.Texts())
 		}
 	}
-	if !tt.HasText(tx.SidebarStatusFyi()) {
-		t.Fatalf("expected calm FYI status pill in Recents; texts=%v", tt.Texts())
+	if !tt.HasText(tx.SidebarStatusPlanReady()) {
+		t.Fatalf("expected Plan Ready status pill in Recents; texts=%v", tt.Texts())
+	}
+	if !tt.HasText(tx.SidebarUnreadResult()) {
+		t.Fatalf("expected unread legacy FYI session to render %q in Recents; texts=%v", tx.SidebarUnreadResult(), tt.Texts())
 	}
 
 	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterAttention())
 	bPend, okP := tt.AccessByRole(ui.RoleButton, "Approve Test Run")
 	bLoop, okL := tt.AccessByRole(ui.RoleButton, "Looping Build Fix")
 	bErr, okE := tt.AccessByRole(ui.RoleButton, "Compile Failure")
-	bRev, okR := tt.AccessByRole(ui.RoleButton, "Review Triage Spec")
-	if !okP || !okL || !okE || !okR {
-		t.Fatalf("missing attention session buttons; ok=%v,%v,%v,%v texts=%v", okP, okL, okE, okR, tt.Texts())
+	bPlan, okPlan := tt.AccessByRole(ui.RoleButton, "Plan Triage Spec")
+	bUnread, okU := tt.AccessByRole(ui.RoleButton, "Unread Legacy FYI Query")
+	if !okP || !okL || !okE || !okPlan || !okU {
+		t.Fatalf("missing attention session buttons; ok=%v,%v,%v,%v,%v texts=%v", okP, okL, okE, okPlan, okU, tt.Texts())
 	}
-	if !(bPend.Bounds.Y < bLoop.Bounds.Y && bLoop.Bounds.Y < bErr.Bounds.Y && bErr.Bounds.Y < bRev.Bounds.Y) {
-		t.Fatalf("unexpected semantic Y order pend=%.1f loop=%.1f err=%.1f rev=%.1f",
-			bPend.Bounds.Y, bLoop.Bounds.Y, bErr.Bounds.Y, bRev.Bounds.Y)
+	if !(bPend.Bounds.Y < bLoop.Bounds.Y && bLoop.Bounds.Y < bErr.Bounds.Y && bErr.Bounds.Y < bPlan.Bounds.Y && bPlan.Bounds.Y < bUnread.Bounds.Y) {
+		t.Fatalf("unexpected structured Y order pend=%.1f loop=%.1f err=%.1f plan=%.1f unread=%.1f",
+			bPend.Bounds.Y, bLoop.Bounds.Y, bErr.Bounds.Y, bPlan.Bounds.Y, bUnread.Bounds.Y)
 	}
-	for _, excluded := range []string{"Quiet FYI Query", "Active Primary Work"} {
-		if _, ok := tt.AccessByRole(ui.RoleButton, excluded); ok {
-			t.Fatalf("expected %q excluded from Attention tab; texts=%v", excluded, tt.Texts())
-		}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Active Primary Work"); ok {
+		t.Fatalf("expected read session excluded from Attention tab; texts=%v", tt.Texts())
 	}
 
 	// 2. Hover pending row -> card shows Risk Pill + inline action buttons.
@@ -751,8 +756,8 @@ func TestHoverCardRendersLatestReplyAsMarkdown(t *testing.T) {
 		sessions: []agentproto.Session{{ID: "sess-md", ProjectID: "proj-1", Title: title, Status: "idle", HasUnread: true, UpdatedAt: t1}},
 		previews: map[string]SessionPreview{
 			"sess-md": {
-				StatusKind:      "decision",
-				StatusTitle:     locales.In("zh-Hans").SidebarStatusDecision(),
+				StatusKind:      "plan_ready",
+				StatusTitle:     locales.In("zh-Hans").SidebarStatusPlanReady(),
 				Snippet:         "**先说明计算方式**：示例机网卡上的收发都会统计，所以“内容量”约为账单的一半。 **先说明计算方式**：…",
 				SnippetMarkdown: longReply,
 				CanSettle:       true,
@@ -835,8 +840,8 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 		}},
 		sessions: []agentproto.Session{
 			{ID: "sess-1", ProjectID: "proj-1", Title: "Approval Card Task", Status: "running", TurnStartedAt: &t1, PendingCount: 1, UpdatedAt: t1},
-			{ID: "sess-2", ProjectID: "proj-1", Title: "Loop Recovery Task", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierDecision, LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatCommandFail, Count: 3, Reason: "go test failed 3 times"}}, UpdatedAt: t2},
-			{ID: "sess-3", ProjectID: "proj-1", Title: "Review Deliverable Task", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierReview, ChangedFiles: 3, AddedLines: 96, DeletedLines: 18, TestStatus: "passed", Summary: "Ready for final check"}, UpdatedAt: t3},
+			{ID: "sess-2", ProjectID: "proj-1", Title: "Loop Recovery Task", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatCommandFail, Count: 3, Reason: "go test failed 3 times"}}, UpdatedAt: t2},
+			{ID: "sess-3", ProjectID: "proj-1", Title: "Review Deliverable Task", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{PlanReady: true, ChangedFiles: 3, AddedLines: 96, DeletedLines: 18, TestStatus: "passed", Summary: "Ready for final check"}, UpdatedAt: t3},
 		},
 		altModels: map[string][]RetryModelOption{
 			"sess-2": {{Engine: agentproto.EngineClaude, Model: "claude-opus-4-6", Label: "Claude · Opus 4.6"}},
@@ -861,8 +866,8 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 				CanSettle:  true,
 			},
 			"sess-3": {
-				StatusKind:   "review",
-				StatusTitle:  locales.In("zh-Hans").SidebarStatusReview(),
+				StatusKind:   "plan_ready",
+				StatusTitle:  locales.In("zh-Hans").SidebarStatusPlanReady(),
 				Snippet:      "Ready for final check",
 				ChangedFiles: 3,
 				AddedLines:   96,
@@ -1162,5 +1167,438 @@ func TestSidebarRunningTabFlattensRunningChildWithoutFolder(t *testing.T) {
 		if _, ok := tt.AccessByRole(ui.RoleButton, projName); !ok {
 			t.Fatalf("project-mode: expected project header %q for running child; texts=%v", projName, tt.Texts())
 		}
+	}
+}
+
+func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
+	now := time.Now()
+	t1 := now.Add(-1 * time.Minute).UnixMilli()
+	t2 := now.Add(-2 * time.Minute).UnixMilli()
+	t3 := now.Add(-3 * time.Minute).UnixMilli()
+	t4 := now.Add(-4 * time.Minute).UnixMilli()
+	pinTs := now.Add(-10 * time.Minute).UnixMilli()
+	olderTs := now.Add(-48 * time.Hour).UnixMilli()
+	settledTs := now.Add(-5 * time.Minute).UnixMilli()
+
+	host := &globalCompactTestHost{
+		testHost: &testHost{
+			motion:  int(kit.MotionOff),
+			pending: map[string]int{"sess-pending": 1},
+			projects: []agentproto.Project{
+				{ID: "proj-kong", Name: "Kong"},
+				{ID: "proj-p1", Name: "P1"},
+				{ID: "proj-p1-remote", Name: "p1-remote"},
+				{ID: "proj-active-fam", Name: "ActiveFamily"},
+				{ID: "proj-idle", Name: "IdleOnlyRepo"},
+			},
+			sessions: []agentproto.Session{
+				// Attention + Working sessions in Kong (8 focused total, including unread with legacy FYI tier)
+				{ID: "sess-pending", ProjectID: "proj-kong", Title: "Pending Question Task", Status: "running", TurnStartedAt: &t4, PendingCount: 1, UpdatedAt: t4},
+				{ID: "sess-stalled", ProjectID: "proj-kong", Title: "Stalled Approval Task", Status: "running", TurnStartedAt: &t3, BackgroundTaskCount: 1, BackgroundTaskStalledSinceMs: t3, UpdatedAt: t3},
+				{ID: "sess-err", ProjectID: "proj-kong", Title: "Unread Failed Task", Status: "error", HasUnread: true, UpdatedAt: t2},
+				{ID: "sess-unread", ProjectID: "proj-kong", Title: "Unread Completed Task", Status: "idle", HasUnread: true, UpdatedAt: t1},
+				{ID: "sess-fyi", ProjectID: "proj-kong", Title: "Unread Legacy FYI Note", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierFYI}, UpdatedAt: t1 - 1000},
+				{ID: "sess-run", ProjectID: "proj-kong", Title: "Steady Running Turn", Status: "running", TurnStartedAt: &t1, UpdatedAt: t1},
+				{ID: "sess-pin-run", ProjectID: "proj-kong", Title: "Pinned Running Task", Status: "running", TurnStartedAt: &t2, PinnedAt: &pinTs, PinOrderKey: "1", UpdatedAt: t2},
+				{ID: "sess-sched-run", ProjectID: "proj-kong", Title: "Scheduled Running Task", Status: "running", TurnStartedAt: &t3, ScheduledTaskID: "sched-run", UpdatedAt: t3},
+
+				// Idle / Older / Settled sessions in Kong (all hidden when HideIdle is ON)
+				{ID: "sess-pin-idle", ProjectID: "proj-kong", Title: "Pinned Idle Focus", Status: "idle", PinnedAt: &pinTs, PinOrderKey: "2", UpdatedAt: t2},
+				{ID: "sess-sched-idle", ProjectID: "proj-kong", Title: "Scheduled Idle Task", Status: "idle", ScheduledTaskID: "sched-idle", UpdatedAt: t3},
+				{ID: "sess-recent-idle", ProjectID: "proj-kong", Title: "Idle Read Recent", Status: "idle", UpdatedAt: t2},
+				{ID: "sess-older-idle", ProjectID: "proj-kong", Title: "Older Idle Task", Status: "idle", UpdatedAt: olderTs},
+				{ID: "sess-settled", ProjectID: "proj-kong", Title: "Settled Idle Task", Status: "idle", SettledAt: &settledTs, UpdatedAt: settledTs},
+
+				// Idle parent in P1 with running & attention children in p1-remote + idle child in P1
+				{ID: "parent-omega", ProjectID: "proj-p1", Title: "Idle Parent Folder", Status: "idle", PinnedAt: &pinTs, PinOrderKey: "3", UpdatedAt: t3},
+				{ID: "child-p1-run", ProjectID: "proj-p1-remote", Title: "Promoted Running Child", Status: "running", TurnStartedAt: &t2, UpdatedAt: t2, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
+				{ID: "child-p1-attn", ProjectID: "proj-p1-remote", Title: "Promoted Error Child", Status: "error", HasUnread: true, UpdatedAt: t1, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
+				{ID: "child-p1-idle", ProjectID: "proj-p1", Title: "Idle Folder Child", Status: "idle", UpdatedAt: t4, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
+
+				// Active parent in ActiveFamily with 1 attention child, 1 running child, and 1 idle child
+				{ID: "active-fam-parent", ProjectID: "proj-active-fam", Title: "Active Family Parent", Status: "running", TurnStartedAt: &t1, UpdatedAt: t1},
+				{ID: "active-fam-child-attn", ProjectID: "proj-active-fam", Title: "Active Family Attention Child", Status: "idle", HasUnread: true, UpdatedAt: t2, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "active-fam-parent"}},
+				{ID: "active-fam-child-run", ProjectID: "proj-active-fam", Title: "Active Family Running Child", Status: "running", TurnStartedAt: &t3, UpdatedAt: t3, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "active-fam-parent"}},
+				{ID: "active-fam-child-idle", ProjectID: "proj-active-fam", Title: "Active Family Idle Child", Status: "idle", UpdatedAt: t4, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "active-fam-parent"}},
+
+				// Project with only idle / older / settled sessions
+				{ID: "idle-only-recent", ProjectID: "proj-idle", Title: "Idle Repo Recent", Status: "idle", UpdatedAt: t2},
+				{ID: "idle-only-older", ProjectID: "proj-idle", Title: "Idle Repo Older", Status: "idle", UpdatedAt: olderTs},
+				{ID: "idle-only-settled", ProjectID: "proj-idle", Title: "Idle Repo Settled", Status: "idle", SettledAt: &settledTs, UpdatedAt: settledTs},
+			},
+		},
+	}
+
+	shelves := ShelfState{}
+	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
+	tx := locales.In("zh-Hans")
+	var paletteEntries []PaletteEntry
+	capturePalette := false
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		tTheme := &ui.Theme{Dark: false}
+		p := kit.Colors(false)
+		m := kit.Metrics(false)
+		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
+			ctrl.RenderBody(c, tTheme, p, m, 10)
+		})
+		if capturePalette {
+			paletteEntries = ctrl.QuickPaletteEntries(c, tTheme, tx, ">")
+		}
+	}, 288, 1200)
+	tt.Frame()
+
+	// 1. Verify header placement: immediately left of density toggle, same Y, search box keeps positive width.
+	bHideIdle, okHide := tt.AccessByRole(ui.RoleButton, tx.SidebarHideIdleEnable())
+	bDensity, okDens := tt.AccessByRole(ui.RoleButton, tx.SidebarRowsCompact())
+	bSearch, okSearch := tt.AccessByRole(ui.RoleTextField, tx.SidebarSearchLabel())
+	if !okHide || !okDens || !okSearch {
+		t.Fatalf("missing header controls hideIdle=%v density=%v search=%v texts=%v", okHide, okDens, okSearch, tt.Texts())
+	}
+	if bHideIdle.Bounds.Y != bDensity.Bounds.Y || bHideIdle.Bounds.X+bHideIdle.Bounds.W > bDensity.Bounds.X {
+		t.Fatalf("expected hide-idle toggle immediately left of density toggle on same row; hide=%+v density=%+v",
+			bHideIdle.Bounds, bDensity.Bounds)
+	}
+	if bSearch.Bounds.W < 40 {
+		t.Fatalf("expected search field to retain usable width at 288px, got %.1f", bSearch.Bounds.W)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentAddProject()); ok {
+		t.Fatalf("expected sidebar header add-project button removed; texts=%v", tt.Texts())
+	}
+
+	// 2. Turn HideIdle ON in Status mode: verifies attention + expanded working sessions shown, idle/older/settled hidden,
+	// idle parents dropped with active children promoted, and active parent drops idle siblings.
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarHideIdleEnable())
+	if !ctrl.shelves.Triage.HideIdle {
+		t.Fatal("expected HideIdle enabled after header toggle click")
+	}
+
+	bAttnHdr, okAttnHdr := tt.AccessByRole(ui.RoleButton, "Pending Question Task")
+	bWorkHdr := tt.HasText(tx.SidebarWorkingShelf())
+	if !okAttnHdr || !bWorkHdr {
+		t.Fatalf("expected attention rows and expanded Working shelf in HideIdle status mode; okAttn=%v hasWork=%v texts=%v",
+			okAttnHdr, bWorkHdr, tt.Texts())
+	}
+	for _, want := range []string{
+		"Pending Question Task",
+		"Stalled Approval Task",
+		"Unread Failed Task",
+		"Unread Completed Task",
+		"Unread Legacy FYI Note",
+		"Promoted Error Child",
+		"Steady Running Turn",
+		"Pinned Running Task",
+		"Scheduled Running Task",
+		"Promoted Running Child",
+		"Active Family Parent",
+		"Active Family Attention Child",
+		"Active Family Running Child",
+	} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, want); !ok {
+			t.Fatalf("status HideIdle: expected %q visible; texts=%v", want, tt.Texts())
+		}
+	}
+	for _, forbidden := range []string{
+		"Pinned Idle Focus",
+		"Scheduled Idle Task",
+		"Idle Read Recent",
+		"Older Idle Task",
+		"Settled Idle Task",
+		"Idle Parent Folder",
+		"Idle Folder Child",
+		"Active Family Idle Child",
+		"Idle Repo Recent",
+		"Idle Repo Older",
+		"Idle Repo Settled",
+		tx.SidebarPinnedShelf(),
+		tx.SidebarRecentsShelf(),
+		tx.SidebarScheduledShelf(),
+		tx.SidebarOlderShelf(),
+		tx.SidebarSettledShelf(),
+	} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, forbidden); ok {
+			t.Fatalf("status HideIdle: expected %q button hidden; texts=%v", forbidden, tt.Texts())
+		}
+		if tt.HasText(forbidden) {
+			t.Fatalf("status HideIdle: expected %q text hidden; texts=%v", forbidden, tt.Texts())
+		}
+	}
+	// ActiveFamily should retain only its 2 focused children (dropping Active Family Idle Child).
+	if !tt.HasText(tx.SidebarFamilyChildrenCount(2)) || tt.HasText(tx.SidebarFamilyChildrenCount(3)) {
+		t.Fatalf("expected ActiveFamily folder to count 2 focused children, not 3; texts=%v", tt.Texts())
+	}
+	// Running items should render below attention items without duplicating ActiveFamily.
+	bSteadyRun, _ := tt.AccessByRole(ui.RoleButton, "Steady Running Turn")
+	bActiveFam, _ := tt.AccessByRole(ui.RoleButton, "Active Family Parent")
+	if bActiveFam.Bounds.Y >= bSteadyRun.Bounds.Y || bAttnHdr.Bounds.Y >= bSteadyRun.Bounds.Y {
+		t.Fatalf("expected Attention (incl. ActiveFamily) above Working; attn=%.1f fam=%.1f run=%.1f",
+			bAttnHdr.Bounds.Y, bActiveFam.Bounds.Y, bSteadyRun.Bounds.Y)
+	}
+
+	// 3. Switch to Project-group mode with HideIdle ON: only active projects remain, all-idle & Older/Settled hidden,
+	// promoted child moves to its own project, and Kong reports filtered count 7.
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarGroupByProject())
+	for _, wantProj := range []string{"Kong", "p1-remote", "ActiveFamily"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, wantProj); !ok {
+			t.Fatalf("project HideIdle: expected project %q visible; texts=%v", wantProj, tt.Texts())
+		}
+	}
+	for _, hiddenProj := range []string{"P1", "IdleOnlyRepo", tx.SidebarOlderShelf(), tx.SidebarSettledShelf()} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, hiddenProj); ok {
+			t.Fatalf("project HideIdle: expected %q hidden; texts=%v", hiddenProj, tt.Texts())
+		}
+	}
+	if !tt.HasText("8") {
+		t.Fatalf("project HideIdle: expected Kong header count 8 (not unfiltered count); texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Promoted Running Child"); !ok {
+		t.Fatalf("project HideIdle: expected promoted child under p1-remote; texts=%v", tt.Texts())
+	}
+	for _, forbidden := range []string{"Idle Parent Folder", "Idle Read Recent", "Active Family Idle Child", "Idle Repo Recent"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, forbidden); ok {
+			t.Fatalf("project HideIdle: expected idle row %q hidden; texts=%v", forbidden, tt.Texts())
+		}
+	}
+
+	// 4. Turning HideIdle ON from Running or Attention tab switches Filter back to DesktopFilterAll.
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarGroupByStatus())
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarHideIdleDisable())
+	if ctrl.shelves.Triage.HideIdle {
+		t.Fatal("expected HideIdle disabled after clicking active toggle")
+	}
+	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterRunning())
+	if ctrl.shelves.Triage.Filter != DesktopFilterRunning {
+		t.Fatalf("expected Running filter before toggle, got %v", ctrl.shelves.Triage.Filter)
+	}
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarHideIdleEnable())
+	if !ctrl.shelves.Triage.HideIdle || ctrl.shelves.Triage.Filter != DesktopFilterAll {
+		t.Fatalf("expected enabling HideIdle from Running tab to reset Filter=All, got hideIdle=%v filter=%v",
+			ctrl.shelves.Triage.HideIdle, ctrl.shelves.Triage.Filter)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Pending Question Task"); !ok {
+		t.Fatalf("expected attention session immediately visible after enabling HideIdle from Running tab; texts=%v", tt.Texts())
+	}
+
+	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterAttention())
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarHideIdleDisable())
+	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterAttention())
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarHideIdleEnable())
+	if !ctrl.shelves.Triage.HideIdle || ctrl.shelves.Triage.Filter != DesktopFilterAll {
+		t.Fatalf("expected enabling HideIdle from Attention tab to reset Filter=All, got hideIdle=%v filter=%v",
+			ctrl.shelves.Triage.HideIdle, ctrl.shelves.Triage.Filter)
+	}
+
+	// 5. Quick Palette includes cmd-toggle-hide-idle and toggles HideIdle.
+	capturePalette = true
+	tt.Frame()
+	capturePalette = false
+	var toggleHideIdleCmd *PaletteEntry
+	for i := range paletteEntries {
+		if paletteEntries[i].Key == "cmd-toggle-hide-idle" {
+			toggleHideIdleCmd = &paletteEntries[i]
+			break
+		}
+	}
+	if toggleHideIdleCmd == nil {
+		t.Fatalf("expected cmd-toggle-hide-idle in quick palette commands; got %+v", paletteEntries)
+	}
+	if toggleHideIdleCmd.Title != tx.SidebarHideIdleDisable() {
+		t.Fatalf("expected palette command title %q while HideIdle active, got %q", tx.SidebarHideIdleDisable(), toggleHideIdleCmd.Title)
+	}
+	toggleHideIdleCmd.Run()
+	tt.Frame()
+	if ctrl.shelves.Triage.HideIdle {
+		t.Fatal("expected cmd-toggle-hide-idle to disable HideIdle")
+	}
+	capturePalette = true
+	tt.Frame()
+	capturePalette = false
+	for _, e := range paletteEntries {
+		if e.Key == "cmd-toggle-hide-idle" {
+			if e.Title != tx.SidebarHideIdleEnable() {
+				t.Fatalf("expected palette command title %q while HideIdle inactive, got %q", tx.SidebarHideIdleEnable(), e.Title)
+			}
+			e.Run()
+			break
+		}
+	}
+	tt.Frame()
+	if !ctrl.shelves.Triage.HideIdle {
+		t.Fatal("expected cmd-toggle-hide-idle to enable HideIdle")
+	}
+
+	// 6. Phone layout omits the desktop toggle and ignores HideIdle.
+	host.phoneRoot = true
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarHideIdleEnable()); ok {
+		t.Fatal("expected phone header to omit hide-idle toggle")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarHideIdleDisable()); ok {
+		t.Fatal("expected phone header to omit active hide-idle toggle")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Idle Read Recent"); !ok {
+		t.Fatalf("expected phone sidebar to ignore HideIdle and still show idle recent sessions; texts=%v", tt.Texts())
+	}
+	host.phoneRoot = false
+	tt.Frame()
+
+	// 7. Empty state when all sessions become idle shows SidebarHideIdleEmpty and reset button restores all sessions.
+	for i := range host.sessions {
+		host.sessions[i].Status = "idle"
+		host.sessions[i].TurnStartedAt = nil
+		host.sessions[i].PendingCount = 0
+		host.sessions[i].HasUnread = false
+		host.sessions[i].BackgroundTaskCount = 0
+		host.sessions[i].BackgroundTaskStalledSinceMs = 0
+		host.sessions[i].BackgroundWakeupPending = false
+	}
+	host.pending = nil
+	tt.Frame()
+	if !tt.HasText(tx.SidebarHideIdleEmpty()) {
+		t.Fatalf("expected HideIdle empty state %q; texts=%v", tx.SidebarHideIdleEmpty(), tt.Texts())
+	}
+	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarShowAllSessions())
+	if ctrl.shelves.Triage.HideIdle || ctrl.shelves.Triage.Filter != DesktopFilterAll {
+		t.Fatalf("expected Show All CTA to clear HideIdle and Filter; hideIdle=%v filter=%v",
+			ctrl.shelves.Triage.HideIdle, ctrl.shelves.Triage.Filter)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Idle Read Recent"); !ok {
+		t.Fatalf("expected Show All CTA to restore idle sessions; texts=%v", tt.Texts())
+	}
+}
+
+func TestStructuredAttentionPriorityAndPlanReadyAndAwaitingInputUI(t *testing.T) {
+	now := time.Now()
+	tUnread := now.Add(-1 * time.Minute).UnixMilli()
+	tPlan := now.Add(-2 * time.Minute).UnixMilli()
+	tLegacy := now.Add(-3 * time.Minute).UnixMilli()
+	tInput := now.Add(-4 * time.Minute).UnixMilli()
+	tApproval := now.Add(-5 * time.Minute).UnixMilli()
+
+	host := &testHost{
+		motion:   int(kit.MotionOff),
+		pending:  map[string]int{"sess-approval": 1, "sess-input": 1},
+		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
+		sessions: []agentproto.Session{
+			{ID: "sess-unread", ProjectID: "proj-1", Title: "Plain Unread", Status: "idle", HasUnread: true, UpdatedAt: tUnread},
+			{ID: "sess-legacy-fyi", ProjectID: "proj-1", Title: "Legacy FYI Unread", Status: "idle", HasUnread: true, UpdatedAt: tLegacy, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierFYI}},
+			{ID: "sess-legacy-decision", ProjectID: "proj-1", Title: "Legacy Decision Unread", Status: "idle", HasUnread: true, UpdatedAt: tLegacy - 1000, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierDecision}},
+			{ID: "sess-plan", ProjectID: "proj-1", Title: "Plan Ready Unread", Status: "idle", HasUnread: true, UpdatedAt: tPlan, Triage: &agentproto.SessionTriageState{PlanReady: true}},
+			{ID: "sess-input", ProjectID: "proj-1", Title: "User Input Session", Status: "running", PendingCount: 1, PendingApprovalCount: 0, UpdatedAt: tInput, TopPending: &agentproto.PendingRequestSummary{ID: "req-ask", Kind: agentproto.PendingRequestUserInput, Reason: "Choose mode", CanQuickApprove: false}},
+			{ID: "sess-approval", ProjectID: "proj-1", Title: "Approval Session", Status: "running", PendingCount: 1, PendingApprovalCount: 1, UpdatedAt: tApproval, TopPending: &agentproto.PendingRequestSummary{ID: "req-ap", Kind: agentproto.PendingRequestCommandExecution, Command: "go test ./...", CanQuickApprove: true}},
+		},
+	}
+
+	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &ShelfState{}, &PaletteState{}, new(string))
+
+	queue := ctrl.decisionDeckQueue()
+	wantIDs := []string{"sess-approval", "sess-input", "sess-plan", "sess-unread", "sess-legacy-fyi", "sess-legacy-decision"}
+	if len(queue) != len(wantIDs) {
+		t.Fatalf("decisionDeckQueue len = %d, want %d; got=%v", len(queue), len(wantIDs), queue)
+	}
+	for i, wantID := range wantIDs {
+		if queue[i].ID != wantID {
+			t.Fatalf("decisionDeckQueue[%d] = %q, want %q", i, queue[i].ID, wantID)
+		}
+	}
+
+	recents := make([]SessionFamily, 0, len(host.sessions))
+	for _, s := range host.sessions {
+		recents = append(recents, SessionFamily{Parent: s})
+	}
+	attn := ctrl.desktopAttentionFamilies(nil, nil, recents, nil)
+	if len(attn) != len(wantIDs) {
+		t.Fatalf("desktopAttentionFamilies len = %d, want %d", len(attn), len(wantIDs))
+	}
+	for i, wantID := range wantIDs {
+		if attn[i].Parent.ID != wantID {
+			t.Fatalf("desktopAttentionFamilies[%d] = %q, want %q", i, attn[i].Parent.ID, wantID)
+		}
+	}
+
+	tx := locales.In("zh-Hans")
+	ttSidebar := ui.NewTester(func(c *ui.Context) {
+		tTheme := &ui.Theme{Dark: false}
+		p := kit.Colors(false)
+		m := kit.Metrics(false)
+		ui.Box(c).Width(288).FillHeight().Background(p.SurfaceSubtle).Children(func() {
+			ctrl.RenderBody(c, tTheme, p, m, 10)
+		})
+	}, 288, 760)
+	ttSidebar.Frame()
+	clickRoleAtCenter(t, ttSidebar, ui.RoleTab, tx.SidebarFilterAttention())
+	if !ttSidebar.HasText(tx.SidebarStatusAwaitingInput()) {
+		t.Fatalf("expected awaiting-input pill %q in Attention tab; texts=%v", tx.SidebarStatusAwaitingInput(), ttSidebar.Texts())
+	}
+	if !ttSidebar.HasText(tx.SidebarStatusPlanReady()) {
+		t.Fatalf("expected plan-ready badge %q in Attention tab; texts=%v", tx.SidebarStatusPlanReady(), ttSidebar.Texts())
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		tTheme := &ui.Theme{Dark: false}
+		p := kit.Colors(false)
+		m := kit.Metrics(false)
+		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
+			ctrl.RenderDecisionDeckOverlay(c, tTheme, p, m)
+		})
+	}, 920, 720)
+	ctrl.OpenDecisionDeck()
+	ctrl.palette.DecisionDeck.SelectedID = "sess-legacy-decision"
+	tt.Frame()
+	if !tt.HasText(tx.SidebarUnreadResult()) {
+		t.Fatalf("expected legacy-tier unread Decision Deck card to show %q; texts=%v", tx.SidebarUnreadResult(), tt.Texts())
+	}
+
+	ctrl.palette.DecisionDeck.SelectedID = "sess-plan"
+	tt.Frame()
+	if !tt.HasText(tx.SidebarStatusPlanReady()) {
+		t.Fatalf("expected plan-ready Decision Deck card to show %q; texts=%v", tx.SidebarStatusPlanReady(), tt.Texts())
+	}
+}
+
+func TestReadIdleLoopAlertExcludedFromSidebarBadgeAndAttention(t *testing.T) {
+	now := time.Now()
+	t1 := now.Add(-1 * time.Minute).UnixMilli()
+	host := &testHost{
+		motion:   int(kit.MotionOff),
+		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
+		sessions: []agentproto.Session{
+			{
+				ID: "sess-read-loop", ProjectID: "proj-1", Title: "Read Idle Loop", Status: "idle", HasUnread: false, UpdatedAt: t1,
+				Triage: &agentproto.SessionTriageState{
+					LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatFileEdit, Reason: "已反复修改 header.go 4 次且无进展"},
+				},
+			},
+		},
+	}
+
+	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &ShelfState{}, &PaletteState{}, new(string))
+	tx := locales.In("zh-Hans")
+
+	if q := ctrl.decisionDeckQueue(); len(q) != 0 {
+		t.Fatalf("read idle session with LoopAlert must be excluded from decisionDeckQueue, got %+v", q)
+	}
+	if attn := ctrl.desktopAttentionFamilies(nil, nil, []SessionFamily{{Parent: host.sessions[0]}}, nil); len(attn) != 0 {
+		t.Fatalf("read idle session with LoopAlert must be excluded from desktopAttentionFamilies, got %+v", attn)
+	}
+	if sum := ctrl.summarizeBucketAlerts([]SessionFamily{{Parent: host.sessions[0]}}); sum.Stalled != 0 {
+		t.Fatalf("read idle session with LoopAlert must not increment Stalled count, got %+v", sum)
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		tTheme := &ui.Theme{Dark: false}
+		p := kit.Colors(false)
+		m := kit.Metrics(false)
+		ui.Box(c).Width(288).FillHeight().Background(p.SurfaceSubtle).Children(func() {
+			ctrl.RenderBody(c, tTheme, p, m, 10)
+		})
+	}, 288, 760)
+	tt.Frame()
+
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Read Idle Loop"); !ok {
+		t.Fatalf("expected session row rendered in sidebar; texts=%v", tt.Texts())
+	}
+	if tt.HasText(tx.SidebarStatusLoopAlert()) {
+		t.Fatalf("read idle session must not show %q badge; texts=%v", tx.SidebarStatusLoopAlert(), tt.Texts())
 	}
 }

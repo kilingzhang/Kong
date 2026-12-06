@@ -242,6 +242,63 @@ func TestBootstrapStorePutPreservesMetadataAndCanonicalizesHostIDSelection(t *te
 	}
 }
 
+func TestBootstrapStoreRoutePoliciesSurviveRefreshAndExplicitReset(t *testing.T) {
+	store := gateway.NewBootstrapGatewayStore(
+		filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName), &memBootstrapSecrets{})
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:        "paired:studio",
+		HostID:    "hostid:studio",
+		Label:     "Mac Studio",
+		Endpoints: []string{"https://192.168.1.50:8421"},
+		Token:     "tok-1",
+		RoutePolicy: kongproto.HostRoutePolicy{
+			Mode:    kongproto.HostRouteModeFixed,
+			Channel: kongproto.HostRouteChannelP2P,
+		},
+		P2PPolicy: kongproto.HostP2PPolicy{
+			Mode:     kongproto.HostP2PRouteModeRelayOnly,
+			RelayURL: "https://relay-a.example:7842/",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// An iCloud refresh carries no local policy and must not reset it.
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:        "icloud:hostid:studio",
+		HostID:    "hostid:studio",
+		Endpoints: []string{"https://192.168.1.50:8421"},
+		Source:    "icloud",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	list := store.List()
+	if len(list) != 1 {
+		t.Fatalf("expected 1 entry, got %d", len(list))
+	}
+	if got := list[0].RoutePolicy; got.FixedChannel() != kongproto.HostRouteChannelP2P {
+		t.Fatalf("refresh reset route policy: %+v", got)
+	}
+	if !list[0].P2PPolicy.RelayOnly() {
+		t.Fatalf("refresh reset P2P policy: %+v", list[0].P2PPolicy)
+	}
+
+	// An explicit Auto choice must replace the stored policy.
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:          "icloud:hostid:studio",
+		HostID:      "hostid:studio",
+		Endpoints:   []string{"https://192.168.1.50:8421"},
+		RoutePolicy: kongproto.HostRoutePolicy{Mode: kongproto.HostRouteModeAuto},
+		P2PPolicy:   kongproto.HostP2PPolicy{Mode: kongproto.HostP2PRouteModeAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	list = store.List()
+	if list[0].RoutePolicy.FixedChannel() != "" || list[0].P2PPolicy.RelayOnly() {
+		t.Fatalf("explicit auto did not reset policies: %+v / %+v", list[0].RoutePolicy, list[0].P2PPolicy)
+	}
+}
+
 func TestBootstrapStoreBackgroundKeepAlivePersistence(t *testing.T) {
 	secrets := &memBootstrapSecrets{}
 	storePath := filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName)

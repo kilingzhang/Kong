@@ -8,8 +8,9 @@ import (
 const TranslationPluginID = "translation"
 
 type TranslationModelsInput struct {
-	BaseURL string `json:"base_url,omitempty"`
-	APIKey  string `json:"api_key,omitempty"`
+	ProviderID string `json:"provider_id,omitempty"`
+	BaseURL    string `json:"base_url,omitempty"`
+	APIKey     string `json:"api_key,omitempty"`
 }
 
 type TranslationModelsOutput struct {
@@ -20,9 +21,10 @@ type TranslationModelsOutput struct {
 }
 
 type TranslationTestInput struct {
-	BaseURL string `json:"base_url,omitempty"`
-	Model   string `json:"model,omitempty"`
-	APIKey  string `json:"api_key,omitempty"`
+	ProviderID string `json:"provider_id,omitempty"`
+	BaseURL    string `json:"base_url,omitempty"`
+	Model      string `json:"model,omitempty"`
+	APIKey     string `json:"api_key,omitempty"`
 }
 
 type TranslationTestOutput struct {

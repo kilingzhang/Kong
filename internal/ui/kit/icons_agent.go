@@ -418,6 +418,7 @@ var (
 				`</svg>`,
 		)),
 	}
+	SidebarFocusActiveIcon = MobilePulseIcon
 )
 
 // ToolFileIcon picks the icon for a path shown in tool-card badges or nav menus.

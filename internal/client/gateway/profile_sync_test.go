@@ -471,4 +471,72 @@ func TestProfileSyncOfflineDirtyRecoveryAndNodeConfigSerialization(t *testing.T)
 	if !gotClear {
 		t.Fatal("expected Config.Translation.ClearAPIKey=true sent over wire")
 	}
+
+	// Verify AI provider & SystemOne write-only secrets pass once on wire and never remain cached.
+	var gotAIKey, gotSysTok string
+	aiGW := &stubGatewayClient{
+		callFn: func(_ context.Context, _ string, method string, params, out any) (uint64, error) {
+			switch method {
+			case "config.node.get":
+				rpcMu.Lock()
+				*out.(*kongproto.NodeConfig) = kongproto.CloneNodeConfig(serverNC)
+				rpcMu.Unlock()
+			case "config.node.set":
+				in := kongproto.CloneNodeConfig(params.(kongproto.NodeConfigSetInput).Config)
+				rpcMu.Lock()
+				if len(in.AI.Providers) > 0 && in.AI.Providers[0].APIKey != "" {
+					gotAIKey = in.AI.Providers[0].APIKey
+					in.AI.Providers[0].HasAPIKey = true
+					in.AI.Providers[0].APIKey = ""
+				}
+				if in.AI.SystemOne.Token != "" {
+					gotSysTok = in.AI.SystemOne.Token
+					in.AI.SystemOne.HasToken = true
+					in.AI.SystemOne.Token = ""
+				}
+				in.Revision++
+				serverNC = kongproto.CloneNodeConfig(in)
+				*out.(*kongproto.NodeConfig) = in
+				rpcMu.Unlock()
+			}
+			return 1, nil
+		},
+	}
+	aiHost := &fakeProfileSyncHost{
+		prefs:     prefs.Default(),
+		configs:   map[string]kongproto.NodeConfig{"remote-ai": kongproto.CloneNodeConfig(serverNC)},
+		gw:        aiGW,
+		nonInline: true,
+		asyncRPC:  true,
+	}
+	psAI := NewProfileSync(aiHost)
+	doneWG.Add(1)
+	psAI.MutateNodeConfigAsync("remote-ai", func(nc *kongproto.NodeConfig) {
+		nc.AI.Providers = []kongproto.AIProviderConfig{{
+			ID:      "magpie",
+			Name:    "Magpie",
+			Enabled: true,
+			BaseURL: "http://127.0.0.1:3425/v1",
+			APIKey:  "sk-ai-wire-secret",
+		}}
+		nc.AI.SystemOne = kongproto.SystemOneConfig{
+			Enabled:  true,
+			Endpoint: kongproto.DefaultSystemOneURL,
+			Token:    "sys-wire-secret",
+		}
+	}, nil, false, func(out kongproto.NodeConfig, err error) {
+		defer doneWG.Done()
+		if err != nil {
+			t.Fatalf("MutateNodeConfigAsync AI secrets err: %v", err)
+		}
+	})
+	doneWG.Wait()
+	if gotAIKey != "sk-ai-wire-secret" || gotSysTok != "sys-wire-secret" {
+		t.Fatalf("expected AI secrets transmitted once over wire, got ai=%q sys=%q", gotAIKey, gotSysTok)
+	}
+	cachedAI, ok := aiHost.NodeConfigFor("remote-ai")
+	if !ok || len(cachedAI.AI.Providers) != 1 || !cachedAI.AI.Providers[0].HasAPIKey ||
+		cachedAI.AI.Providers[0].APIKey != "" || !cachedAI.AI.SystemOne.HasToken || cachedAI.AI.SystemOne.Token != "" {
+		t.Fatalf("expected secrets stripped from cached NodeConfig, got %+v", cachedAI.AI)
+	}
 }

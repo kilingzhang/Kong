@@ -240,9 +240,9 @@ func TestControllerTailscaleValidationAndP2PDiagnosticsReport(t *testing.T) {
 		HostID:    "hostid:local",
 		HostLabel: "Studio Mac",
 		Network: kongproto.NetworkStatus{
-			P2PEnabled:        true,
-			IrohEndpointID:    strings.Repeat("ab", 32),
-			IrohRelayURL:      "https://relay.example.com/",
+			P2PEnabled:         true,
+			IrohEndpointID:     strings.Repeat("ab", 32),
+			IrohRelayURL:       "https://relay.example.com/",
 			IrohRelayConnected: true,
 		},
 	}
@@ -346,9 +346,9 @@ func TestControllerRemoteFolderPickerLoadsAndCreatesSubfolder(t *testing.T) {
 
 type noopBootstrapSecrets struct{}
 
-func (noopBootstrapSecrets) Get(string) ([]byte, error)   { return nil, nil }
-func (noopBootstrapSecrets) Set(string, []byte) error     { return nil }
-func (noopBootstrapSecrets) Delete(string) error          { return nil }
+func (noopBootstrapSecrets) Get(string) ([]byte, error) { return nil, nil }
+func (noopBootstrapSecrets) Set(string, []byte) error   { return nil }
+func (noopBootstrapSecrets) Delete(string) error        { return nil }
 
 func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t *testing.T) {
 	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName), noopBootstrapSecrets{})

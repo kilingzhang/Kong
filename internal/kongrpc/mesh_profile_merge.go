@@ -285,12 +285,14 @@ func NormalizeNodeConfig(c *kongproto.NodeConfig) {
 	}
 	c.Terminal.CustomShell = strings.TrimSpace(c.Terminal.CustomShell)
 
+	c.Translation.ProviderID = strings.TrimSpace(c.Translation.ProviderID)
 	c.Translation.BaseURL = strings.TrimSpace(c.Translation.BaseURL)
 	if c.Translation.BaseURL == "" {
 		c.Translation.BaseURL = kongproto.DefaultTranslateBaseURL
 	}
 	c.Translation.Model = strings.TrimSpace(c.Translation.Model)
 	NormalizeNodeTranslationPlugin(&c.Translation.Plugin)
+	NormalizeNodeAIConfig(&c.AI)
 
 	switch strings.ToLower(strings.TrimSpace(c.Proxy.Mode)) {
 	case kongproto.ProxyModeOff:
@@ -339,6 +341,74 @@ func NormalizeNodeTranslationPlugin(tr *kongproto.NodeTranslationPluginConfig) {
 		tr.AgentOverrides = nil
 	}
 	tr.SessionOverrides = normalizeTranslationSessionOverrides(tr.SessionOverrides)
+}
+
+// NormalizeNodeAIConfig deduplicates configured AI providers, canonicalizes
+// protocols/defaults, and clamps SystemOne settings.
+func NormalizeNodeAIConfig(ai *kongproto.NodeAIConfig) {
+	if ai == nil {
+		return
+	}
+	var clean []kongproto.AIProviderConfig
+	var firstEnabledID string
+	var firstID string
+	seen := make(map[string]bool, len(ai.Providers))
+	for _, raw := range ai.Providers {
+		id := strings.TrimSpace(raw.ID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		p := raw
+		p.ID = id
+		p.Name = strings.TrimSpace(p.Name)
+		if p.Name == "" {
+			p.Name = id
+		}
+		switch strings.ToLower(strings.TrimSpace(p.Protocol)) {
+		case kongproto.AIProtocolOpenAICompatible, "":
+			p.Protocol = kongproto.AIProtocolOpenAICompatible
+		default:
+			p.Protocol = kongproto.AIProtocolOpenAICompatible
+		}
+		p.BaseURL = strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
+		p.DefaultModel = strings.TrimSpace(p.DefaultModel)
+		if firstID == "" {
+			firstID = id
+		}
+		if p.Enabled && firstEnabledID == "" {
+			firstEnabledID = id
+		}
+		clean = append(clean, p)
+	}
+	if len(clean) == 0 {
+		ai.Providers = nil
+		ai.DefaultProviderID = ""
+	} else {
+		ai.Providers = clean
+		defID := strings.TrimSpace(ai.DefaultProviderID)
+		if defID == "" || !seen[defID] {
+			if firstEnabledID != "" {
+				defID = firstEnabledID
+			} else {
+				defID = ""
+			}
+		}
+		ai.DefaultProviderID = defID
+	}
+
+	ai.SystemOne.Endpoint = strings.TrimRight(strings.TrimSpace(ai.SystemOne.Endpoint), "/")
+	if ai.SystemOne.Endpoint == "" {
+		ai.SystemOne.Endpoint = kongproto.DefaultSystemOneURL
+	}
+	ai.SystemOne.Model = strings.TrimSpace(ai.SystemOne.Model)
+	if ai.SystemOne.Model == "" {
+		ai.SystemOne.Model = kongproto.DefaultSystemOneModel
+	}
+	if ai.SystemOne.TimeoutMs <= 0 {
+		ai.SystemOne.TimeoutMs = kongproto.DefaultSystemOneTimeoutMs
+	}
+	ai.SystemOne.TimeoutMs = max(kongproto.MinSystemOneTimeoutMs, min(kongproto.MaxSystemOneTimeoutMs, ai.SystemOne.TimeoutMs))
 }
 
 func meshProfileWins(candidate, current kongproto.MeshProfile) bool {

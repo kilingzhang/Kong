@@ -28,35 +28,46 @@ type desktopTriageCounts struct {
 	AttentionHasFailed  bool
 }
 
+const (
+	sidebarAttentionPendingApproval = iota
+	sidebarAttentionAwaitingInput
+	sidebarAttentionLoopOrStall
+	sidebarAttentionError
+	sidebarAttentionPlanReady
+	sidebarAttentionUnread
+	sidebarAttentionNone = 99
+)
+
 func (s *Controller) sessionStalled(sess agentproto.Session) bool {
 	return (sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0) ||
 		kit.SessionHasActiveTurnStall(sess)
 }
 
 func (s *Controller) sessionAttentionRank(sess agentproto.Session) (int, bool) {
-	if s.SessionPendingCount(sess) > 0 {
-		return 0, true
+	pending, approvals := s.SessionPendingCounts(sess)
+	if pending > 0 {
+		if kit.SessionHasPendingApproval(sess, pending, approvals) {
+			return sidebarAttentionPendingApproval, true
+		}
+		return sidebarAttentionAwaitingInput, true
 	}
-	if (sess.Triage != nil && sess.Triage.LoopAlert != nil) || s.sessionStalled(sess) {
-		return 1, true
+	if (sess.HasUnread && sess.Triage != nil && sess.Triage.LoopAlert != nil) || s.sessionStalled(sess) {
+		return sidebarAttentionLoopOrStall, true
 	}
 	if !kit.SessionHasActiveWork(sess) && sess.HasUnread && sess.Status == "error" {
-		return 2, true
+		return sidebarAttentionError, true
+	}
+	if kit.SessionHasPlanReady(sess) {
+		return sidebarAttentionPlanReady, true
 	}
 	if !kit.SessionHasActiveWork(sess) && sess.HasUnread {
-		if sess.Triage != nil && sess.Triage.Tier == agentproto.TriageTierFYI {
-			return 99, false
-		}
-		if sess.Triage != nil && sess.Triage.Tier == agentproto.TriageTierReview {
-			return 4, true
-		}
-		return 3, true
+		return sidebarAttentionUnread, true
 	}
-	return 99, false
+	return sidebarAttentionNone, false
 }
 
 func (s *Controller) familyAttentionRank(fam SessionFamily) (int, bool) {
-	best := 99
+	best := sidebarAttentionNone
 	found := false
 	check := func(sess agentproto.Session) {
 		if r, ok := s.sessionAttentionRank(sess); ok && r < best {
@@ -78,7 +89,7 @@ func (s *Controller) summarizeBucketAlerts(families []SessionFamily) DrawerAlert
 			sum.Pending++
 			return
 		}
-		if (sess.Triage != nil && sess.Triage.LoopAlert != nil) || s.sessionStalled(sess) {
+		if (sess.HasUnread && sess.Triage != nil && sess.Triage.LoopAlert != nil) || s.sessionStalled(sess) {
 			sum.Stalled++
 			return
 		}
@@ -91,9 +102,6 @@ func (s *Controller) summarizeBucketAlerts(families []SessionFamily) DrawerAlert
 			return
 		}
 		if sess.HasUnread {
-			if sess.Triage != nil && sess.Triage.Tier == agentproto.TriageTierFYI {
-				return
-			}
 			sum.Unread++
 		}
 	}
@@ -106,27 +114,65 @@ func (s *Controller) summarizeBucketAlerts(families []SessionFamily) DrawerAlert
 	return sum
 }
 
-func (s *Controller) desktopAttentionFamilies(working, pinned, recents, scheduled []SessionFamily) []SessionFamily {
+func (s *Controller) sessionNeedsAttention(sess agentproto.Session) bool {
+	_, ok := s.sessionAttentionRank(sess)
+	return ok
+}
+
+func (s *Controller) sessionIsFocused(sess agentproto.Session) bool {
+	return kit.SessionHasActiveWork(sess) || s.sessionNeedsAttention(sess)
+}
+
+func (s *Controller) filterFamiliesBySession(pred func(agentproto.Session) bool, buckets ...[]SessionFamily) []SessionFamily {
+	var out []SessionFamily
+	seen := make(map[string]bool)
+	for _, bucket := range buckets {
+		for _, fam := range bucket {
+			parentSeen := seen[fam.Parent.ID]
+			seen[fam.Parent.ID] = true
+			keepParent := !parentSeen && pred(fam.Parent)
+			var keptChildren []agentproto.Session
+			for i := range fam.Children {
+				ch := fam.Children[i]
+				if seen[ch.ID] {
+					continue
+				}
+				seen[ch.ID] = true
+				if pred(ch) {
+					keptChildren = append(keptChildren, ch)
+				}
+			}
+			if keepParent {
+				out = append(out, SessionFamily{Parent: fam.Parent, Children: keptChildren})
+				continue
+			}
+			for i := range keptChildren {
+				out = append(out, SessionFamily{Parent: keptChildren[i]})
+			}
+		}
+	}
+	return out
+}
+
+func (s *Controller) sortAttentionFamilies(families []SessionFamily) []SessionFamily {
 	type rankedFamily struct {
 		fam      SessionFamily
 		rank     int
 		maxActMs int64
 	}
 	var attnRanked []rankedFamily
-	seen := make(map[string]bool)
-	for _, bucket := range [][]SessionFamily{pinned, working, recents, scheduled} {
-		for _, fam := range bucket {
-			if seen[fam.Parent.ID] {
-				continue
-			}
-			seen[fam.Parent.ID] = true
-			if rank, ok := s.familyAttentionRank(fam); ok {
-				attnRanked = append(attnRanked, rankedFamily{
-					fam:      fam,
-					rank:     rank,
-					maxActMs: s.familyBucketMetrics(fam).maxActMs,
-				})
-			}
+	seen := make(map[string]bool, len(families))
+	for _, fam := range families {
+		if seen[fam.Parent.ID] {
+			continue
+		}
+		seen[fam.Parent.ID] = true
+		if rank, ok := s.familyAttentionRank(fam); ok {
+			attnRanked = append(attnRanked, rankedFamily{
+				fam:      fam,
+				rank:     rank,
+				maxActMs: s.familyBucketMetrics(fam).maxActMs,
+			})
 		}
 	}
 
@@ -147,6 +193,41 @@ func (s *Controller) desktopAttentionFamilies(working, pinned, recents, schedule
 		attention[i] = attnRanked[i].fam
 	}
 	return attention
+}
+
+func (s *Controller) desktopAttentionFamilies(working, pinned, recents, scheduled []SessionFamily) []SessionFamily {
+	if s.isHideIdle() {
+		return s.sortAttentionFamilies(s.filterFamiliesBySession(s.sessionNeedsAttention, pinned, working, recents, scheduled))
+	}
+	cands := make([]SessionFamily, 0, len(pinned)+len(working)+len(recents)+len(scheduled))
+	for _, bucket := range [][]SessionFamily{pinned, working, recents, scheduled} {
+		cands = append(cands, bucket...)
+	}
+	return s.sortAttentionFamilies(cands)
+}
+
+func (s *Controller) desktopFocusedBuckets(working, pinned, recents, scheduled []SessionFamily) (attention, running []SessionFamily) {
+	focused := s.filterFamiliesBySession(s.sessionIsFocused, pinned, working, recents, scheduled)
+	var attnCands []SessionFamily
+	for _, fam := range focused {
+		if _, ok := s.familyAttentionRank(fam); ok {
+			attnCands = append(attnCands, fam)
+			continue
+		}
+		running = append(running, fam)
+	}
+	attention = s.sortAttentionFamilies(attnCands)
+	slices.SortStableFunc(running, func(a, b SessionFamily) int {
+		ma, mb := s.familyBucketMetrics(a), s.familyBucketMetrics(b)
+		if cmp := compareInt64Desc(ma.maxActMs, mb.maxActMs); cmp != 0 {
+			return cmp
+		}
+		if cmp := compareInt64Desc(a.Parent.CreatedAt, b.Parent.CreatedAt); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.Parent.ID, b.Parent.ID)
+	})
+	return attention, running
 }
 
 func (s *Controller) desktopRunningFamilies(working, pinned, recents, scheduled []SessionFamily) []SessionFamily {
@@ -237,6 +318,19 @@ func (s *Controller) activeRowDensity() sidebarRowDensity {
 	return rowDensityFull
 }
 
+func (s *Controller) isHideIdle() bool {
+	return !s.h.UsesPhoneSessionRoot() && s.shelves.Triage.HideIdle
+}
+
+func (s *Controller) toggleHideIdle() {
+	next := !s.shelves.Triage.HideIdle
+	s.shelves.Triage.HideIdle = next
+	if next && s.shelves.Triage.Filter != DesktopFilterAll {
+		s.shelves.Triage.Filter = DesktopFilterAll
+	}
+	s.shelves.SidebarListScroll.Y = 0
+}
+
 func (s *Controller) toggleDesktopGroupMode() {
 	if s.shelves.Triage.GroupMode == SidebarGroupByProject {
 		s.shelves.Triage.GroupMode = SidebarGroupByStatus
@@ -266,11 +360,11 @@ func (s *Controller) computeDesktopTriageCounts(working, pinned, recents, schedu
 				if rank, ok := s.familyAttentionRank(fam); ok {
 					counts.AttentionCount++
 					switch rank {
-					case 0:
+					case sidebarAttentionPendingApproval, sidebarAttentionAwaitingInput:
 						counts.AttentionHasPending = true
-					case 1:
+					case sidebarAttentionLoopOrStall:
 						counts.AttentionHasStall = true
-					case 2:
+					case sidebarAttentionError:
 						counts.AttentionHasFailed = true
 					}
 				}
@@ -459,6 +553,29 @@ func (s *Controller) renderAgentAttentionShelf(c *ui.Context, sec sidebarSection
 	})
 }
 
+func (s *Controller) renderDesktopRunningShelf(c *ui.Context, sec sidebarSectionArgs, key string) {
+	const shelfGap = float32(2)
+	rowsTopY := sec.sectionY + s.sidebarShelfHeaderHeight() + shelfGap
+	ui.Column(c.Key(key)).Gap(shelfGap).MinWidth(0).Shrink(0).Children(func() {
+		s.renderDesktopShelfHeaderWithCount(c, sec, "sidebar-working-hdr", sec.tx.SidebarWorkingShelf(), len(sec.families), nil)
+		s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
+			t:               sec.t,
+			p:               sec.p,
+			m:               sec.m,
+			tx:              sec.tx,
+			families:        sec.families,
+			activeSessionID: sec.activeSessionID,
+			keyPrefix:       "work-sess-",
+			previews:        sec.previews,
+			scrollY:         sec.scrollY,
+			viewH:           sec.viewH,
+			rowsTopY:        rowsTopY,
+			rowGap:          shelfGap,
+			drag:            sec.drag,
+		})
+	})
+}
+
 func (s *Controller) renderAgentDesktopPinnedDrawer(c *ui.Context, sec sidebarSectionArgs) {
 	const rowGap = float32(2)
 	pinned := sec.families
@@ -514,8 +631,11 @@ func (s *Controller) renderDesktopFilterEmptyState(c *ui.Context, sec sidebarSec
 	tx, p, sideTones := sec.tx, sec.p, sec.sideTones
 	surf := s.h.AgentSurfaces(sec.t, p)
 	msg := tx.SidebarFilterAttentionEmpty()
-	if s.shelves.Triage.Filter == DesktopFilterRunning {
+	switch {
+	case s.shelves.Triage.Filter == DesktopFilterRunning:
 		msg = tx.SidebarFilterRunningEmpty()
+	case s.shelves.Triage.Filter == DesktopFilterAll && s.isHideIdle():
+		msg = tx.SidebarHideIdleEmpty()
 	}
 	showAll := tx.SidebarShowAllSessions()
 	ui.Column(c.Key("sidebar-desktop-filter-empty")).FillWidth().Padding(24, 8).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -537,6 +657,7 @@ func (s *Controller) renderDesktopFilterEmptyState(c *ui.Context, sec sidebarSec
 		btn.OnClick(func() {
 			s.h.TouchHapticSelection(c)
 			s.shelves.Triage.Filter = DesktopFilterAll
+			s.shelves.Triage.HideIdle = false
 			s.shelves.SidebarListScroll.Y = 0
 		})
 	})

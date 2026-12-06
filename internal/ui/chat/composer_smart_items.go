@@ -138,31 +138,20 @@ func (a *Controller) buildAgentComposerSkillItems(args AgentComposerTriggerArgs,
 }
 
 func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs, q string) []AgentComposerPopupItem {
-	blk, pv, proj, hasProj, effModel, shownEffort, tx :=
-		args.Blk, args.Pv, args.Proj, args.HasProj, args.EffModel, args.ShownEffort, args.Tx
+	blk, pv, proj, hasProj, tx :=
+		args.Blk, args.Pv, args.Proj, args.HasProj, args.Tx
 	slashSID := a.Host.BlockWorkspaceServerID(blk)
 	if slashSID == gateway.LocalServerID && hasProj && proj.ID != "" {
 		slashSID, _ = kit.SplitServerEntityID(proj.ID)
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
-	effortDesc := tx.AgentSlashEffortDesc()
-	if shownEffort == "" {
-		shownEffort = a.Host.DefaultEffortForEngineModel(slashSID, effEngine, effModel)
-	}
-	if lbl := kit.AgentEffortLabel(tx, shownEffort); lbl != "" {
-		effortDesc += " · " + lbl
-	}
 	blkID := ""
 	if blk != nil {
 		blkID = blk.ID
 	}
 	btwDesc := tx.AgentSlashBtwDesc()
 	btwSubtitle := kit.FirstNonEmptyString(a.Host.Companion().SideChatDisabledReason(tx, blkID), btwDesc)
-	fastDesc := tx.AgentSlashFastDesc()
-	if !a.Host.ModelSupportsFastForEngine(slashSID, effEngine, effModel) {
-		fastDesc = tx.AgentFastModeUnsupported()
-	}
-	defs := make([]agentSlashDef, 0, 20)
+	defs := make([]agentSlashDef, 0, 16)
 	addBuiltIn := func(id AgentSlashCmdID, desc, searchDesc string) {
 		defs = append(defs, agentSlashDef{Id: id, desc: desc, searchDesc: searchDesc})
 	}
@@ -171,12 +160,6 @@ func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs,
 		addBuiltIn(AgentSlashCompact, tx.AgentSlashCompactDesc(), tx.AgentSlashCompactDesc())
 	}
 	addBuiltIn(agentSlashNew, tx.AgentSlashNewDesc(), tx.AgentSlashNewDesc())
-	addBuiltIn(agentSlashModel, tx.AgentSlashModelDesc(), tx.AgentSlashModelDesc())
-	addBuiltIn(agentSlashEffort, effortDesc, effortDesc)
-	addBuiltIn(agentSlashSandbox, tx.AgentSlashSandboxDesc(), tx.AgentSlashSandboxDesc())
-	if a.Host.ProviderCapabilitiesForServer(slashSID, effEngine).SupportsFastMode && !kit.IsSecondaryOptionalCLIDriver(effEngine) {
-		addBuiltIn(agentSlashFast, fastDesc, fastDesc)
-	}
 	addBuiltIn(agentSlashClear, tx.AgentSlashClearDesc(), tx.AgentSlashClearDesc())
 	if hasSession && a.Host.SupportsNativeReviewForServer(slashSID, effEngine) {
 		addBuiltIn(AgentSlashReview, tx.AgentSlashReviewDesc(), tx.AgentSlashReviewDesc())
@@ -220,6 +203,7 @@ func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs,
 func (a *Controller) appendProviderSlashDefs(
 	defs []agentSlashDef, slashSID, effEngine string, tx locales.Messages,
 ) []agentSlashDef {
+	// Keep model, effort, sandbox, and fast reserved because those controls live in the composer UI.
 	reserved := map[string]bool{
 		"compact": true, "clear": true, "new": true, "model": true, "effort": true,
 		"sandbox": true, "fast": true, "review": true, "fork": true, "btw": true,

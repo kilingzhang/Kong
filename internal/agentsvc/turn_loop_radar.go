@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -36,7 +37,7 @@ func loopGuardThresholdsFor(cfg kongproto.LoopGuardConfig) loopGuardThresholds {
 		repeatCount:  n,
 		cmdTotal:     max(2, n),
 		fileWithFail: max(2, n),
-		filePure:     max(2, n),
+		filePure:     max(2, n) + 2,
 	}
 }
 
@@ -53,8 +54,9 @@ type trackedTurnLoop struct {
 	fileEditCounts  map[string]int
 	lastEditedFile  string
 	consecSameFile  int
-	outOfScopeCount int
+	outOfScopePaths map[string]struct{}
 	triggered       bool
+	activeAlert     *agentproto.SessionLoopAlert
 }
 
 type turnLoopRadar struct {
@@ -107,17 +109,22 @@ func (r *turnLoopRadar) currentTime() time.Time {
 	return time.Now()
 }
 
+func newTrackedTurnLoop(turnID string) *trackedTurnLoop {
+	return &trackedTurnLoop{
+		turnID:          turnID,
+		seenItemIDs:     make(map[string]bool),
+		totalCmdFails:   make(map[string]int),
+		fileEditCounts:  make(map[string]int),
+		outOfScopePaths: make(map[string]struct{}),
+	}
+}
+
 func (r *turnLoopRadar) noteTurnStarted(sessionID, turnID string) {
 	if r == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	r.mu.Lock()
-	r.turns[sessionID] = &trackedTurnLoop{
-		turnID:         turnID,
-		seenItemIDs:    make(map[string]bool),
-		totalCmdFails:  make(map[string]int),
-		fileEditCounts: make(map[string]int),
-	}
+	r.turns[sessionID] = newTrackedTurnLoop(turnID)
 	delete(r.triggered, sessionID)
 	r.mu.Unlock()
 	if r.svc != nil {
@@ -159,8 +166,10 @@ func (r *turnLoopRadar) noteItemCompleted(sessionID, turnID string, item *agentp
 	}
 	switch item.Kind {
 	case "command", "commandExecution":
-		failed := strings.EqualFold(strings.TrimSpace(item.Status), "failed") || (item.ExitCode != nil && *item.ExitCode != 0)
-		r.observeCommand(sessionID, turnID, item.ID, item.Command, failed)
+		status := strings.ToLower(strings.TrimSpace(item.Status))
+		failed := status == "failed" || (item.ExitCode != nil && *item.ExitCode != 0)
+		succeeded := !failed && (status == "" || status == "completed") && (item.ExitCode == nil || *item.ExitCode == 0)
+		r.observeCommand(sessionID, turnID, item.ID, item.Command, failed, succeeded)
 	case "file_change", "fileChange":
 		r.observeFileChanges(sessionID, turnID, item.ID, item.Changes)
 	case "mcp_tool", "dynamic_tool":
@@ -180,7 +189,7 @@ func (r *turnLoopRadar) noteStep(sessionID string, step StepEvent) {
 			return
 		}
 		failed := *step.ExitCode != 0
-		r.observeCommand(sessionID, step.TurnID, step.ItemID, step.Command, failed)
+		r.observeCommand(sessionID, step.TurnID, step.ItemID, step.Command, failed, !failed)
 	case StepKindFileChange:
 		if len(step.Changes) > 0 {
 			r.observeFileChanges(sessionID, step.TurnID, step.ItemID, step.Changes)
@@ -191,12 +200,7 @@ func (r *turnLoopRadar) noteStep(sessionID string, step StepEvent) {
 func (r *turnLoopRadar) ensureTrackerLocked(sessionID, turnID string) *trackedTurnLoop {
 	cur := r.turns[sessionID]
 	if cur == nil || (turnID != "" && cur.turnID != "" && cur.turnID != turnID) {
-		cur = &trackedTurnLoop{
-			turnID:         turnID,
-			seenItemIDs:    make(map[string]bool),
-			totalCmdFails:  make(map[string]int),
-			fileEditCounts: make(map[string]int),
-		}
+		cur = newTrackedTurnLoop(turnID)
 		r.turns[sessionID] = cur
 	}
 	if cur.turnID == "" && turnID != "" {
@@ -205,8 +209,8 @@ func (r *turnLoopRadar) ensureTrackerLocked(sessionID, turnID string) *trackedTu
 	return cur
 }
 
-func (r *turnLoopRadar) claimStepLocked(cur *trackedTurnLoop, itemID string) bool {
-	if cur.triggered {
+func (r *turnLoopRadar) claimStepLocked(cur *trackedTurnLoop, itemID string, allowAfterTrigger bool) bool {
+	if cur.triggered && !allowAfterTrigger {
 		return false
 	}
 	if itemID != "" {
@@ -221,7 +225,7 @@ func (r *turnLoopRadar) claimStepLocked(cur *trackedTurnLoop, itemID string) boo
 func (r *turnLoopRadar) observeToolFailure(sessionID, turnID, itemID string) {
 	r.mu.Lock()
 	cur := r.ensureTrackerLocked(sessionID, turnID)
-	if !r.claimStepLocked(cur, itemID) {
+	if !r.claimStepLocked(cur, itemID, false) {
 		r.mu.Unlock()
 		return
 	}
@@ -229,33 +233,86 @@ func (r *turnLoopRadar) observeToolFailure(sessionID, turnID, itemID string) {
 	r.mu.Unlock()
 }
 
-func (r *turnLoopRadar) observeCommand(sessionID, turnID, itemID, rawCmd string, failed bool) {
+func (r *turnLoopRadar) observeCommand(sessionID, turnID, itemID, rawCmd string, failed, succeeded bool) {
 	cmd := strings.Join(strings.Fields(strings.TrimSpace(rawCmd)), " ")
 	if cmd == "" {
 		return
 	}
-	var triggeredAlert *agentproto.SessionLoopAlert
+	var (
+		triggeredAlert *agentproto.SessionLoopAlert
+		clearedAlert   bool
+	)
 	r.mu.Lock()
 	cur := r.ensureTrackerLocked(sessionID, turnID)
-	if !r.claimStepLocked(cur, itemID) {
+	if !r.claimStepLocked(cur, itemID, succeeded) {
 		r.mu.Unlock()
 		return
 	}
 	if failed {
-		cur.failedTools++
-		cur.totalCmdFails[cmd]++
-		total := cur.totalCmdFails[cmd]
-		th := r.currentThresholds()
-		if total >= th.cmdTotal {
-			alert := r.buildLoopAlert(agentproto.LoopAlertRepeatCommandFail, total, cmd)
-			cur.triggered = true
-			r.triggered[sessionID] = loopRadarTriggerRecord{turnID: cur.turnID, alert: alert}
-			triggeredAlert = &alert
+		if !isLoopReadOnlyCommand(cmd) {
+			cur.failedTools++
+			cur.totalCmdFails[cmd]++
+			total := cur.totalCmdFails[cmd]
+			th := r.currentThresholds()
+			if total >= th.cmdTotal {
+				alert := r.buildLoopAlert(agentproto.LoopAlertRepeatCommandFail, total, cmd)
+				cur.triggered = true
+				al := alert
+				cur.activeAlert = &al
+				r.triggered[sessionID] = loopRadarTriggerRecord{turnID: cur.turnID, alert: alert}
+				triggeredAlert = &alert
+			}
+		}
+	} else if succeeded {
+		if prev := cur.totalCmdFails[cmd]; prev > 0 {
+			delete(cur.totalCmdFails, cmd)
+			cur.failedTools = max(0, cur.failedTools-prev)
+		}
+		if segs, ok := splitAndChainSegments(unwrapLoopShellWrapper(cmd)); ok {
+			passedKeys := make(map[string]bool, len(segs))
+			for _, seg := range segs {
+				if key := canonicalCommandSegmentKey(seg); key != "" {
+					passedKeys[key] = true
+				}
+			}
+			if len(passedKeys) > 0 {
+				for failCmd, prev := range cur.totalCmdFails {
+					if key := canonicalCommandSegmentKey(failCmd); key != "" && passedKeys[key] {
+						delete(cur.totalCmdFails, failCmd)
+						cur.failedTools = max(0, cur.failedTools-prev)
+					}
+				}
+			}
+		}
+		if isLoopVerificationCommand(cmd) {
+			clear(cur.fileEditCounts)
+			cur.lastEditedFile = ""
+			cur.consecSameFile = 0
+			if len(cur.totalCmdFails) == 0 {
+				cur.failedTools = 0
+			}
+		}
+		if cur.triggered && cur.activeAlert != nil {
+			recovered := false
+			switch cur.activeAlert.Kind {
+			case agentproto.LoopAlertRepeatFileEdit:
+				recovered = isLoopVerificationCommand(cmd) && len(cur.totalCmdFails) == 0
+			case agentproto.LoopAlertRepeatCommandFail:
+				recovered = len(cur.totalCmdFails) == 0
+			}
+			if recovered {
+				cur.triggered = false
+				cur.activeAlert = nil
+				delete(r.triggered, sessionID)
+				clearedAlert = true
+			}
 		}
 	}
 	r.mu.Unlock()
 	if triggeredAlert != nil {
 		r.dispatchLoopTrigger(sessionID, turnID, *triggeredAlert)
+	} else if clearedAlert && r.svc != nil {
+		r.svc.clearSessionLoopAlert(sessionID)
 	}
 }
 
@@ -272,21 +329,31 @@ func (r *turnLoopRadar) observeFileChanges(sessionID, turnID, itemID string, cha
 	var triggeredAlert *agentproto.SessionLoopAlert
 	r.mu.Lock()
 	cur := r.ensureTrackerLocked(sessionID, turnID)
-	if !r.claimStepLocked(cur, itemID) {
+	if !r.claimStepLocked(cur, itemID, false) {
 		r.mu.Unlock()
 		return
 	}
+	seenInItem := make(map[string]bool, len(changes))
 	for _, ch := range changes {
 		p := strings.TrimSpace(ch.Path)
 		if p == "" {
 			continue
 		}
 		clean := filepath.Clean(p)
+		if seenInItem[clean] {
+			continue
+		}
+		seenInItem[clean] = true
 		if len(allowedRoots) > 0 && filepath.IsAbs(clean) && !pathWithinAnyRoot(clean, allowedRoots) {
-			cur.outOfScopeCount++
-			if cur.outOfScopeCount >= loopScopeDriftLimit {
-				alert := r.buildLoopAlert(agentproto.LoopAlertScopeDrift, cur.outOfScopeCount, clean)
+			canonical := resolvePathWithParentSymlinks(clean)
+			if _, counted := cur.outOfScopePaths[canonical]; !counted {
+				cur.outOfScopePaths[canonical] = struct{}{}
+			}
+			if len(cur.outOfScopePaths) >= loopScopeDriftLimit {
+				alert := r.buildLoopAlert(agentproto.LoopAlertScopeDrift, len(cur.outOfScopePaths), clean)
 				cur.triggered = true
+				al := alert
+				cur.activeAlert = &al
 				r.triggered[sessionID] = loopRadarTriggerRecord{turnID: cur.turnID, alert: alert}
 				triggeredAlert = &alert
 				break
@@ -306,6 +373,8 @@ func (r *turnLoopRadar) observeFileChanges(sessionID, turnID, itemID string, cha
 			cnt := max(editCount, cur.consecSameFile)
 			alert := r.buildLoopAlert(agentproto.LoopAlertRepeatFileEdit, cnt, filepath.Base(clean))
 			cur.triggered = true
+			al := alert
+			cur.activeAlert = &al
 			r.triggered[sessionID] = loopRadarTriggerRecord{turnID: cur.turnID, alert: alert}
 			triggeredAlert = &alert
 			break
@@ -361,7 +430,6 @@ func (r *turnLoopRadar) dispatchLoopTrigger(sessionID, turnID string, alert agen
 			triage = &agentproto.SessionTriageState{}
 		}
 		la := alert
-		triage.Tier = agentproto.TriageTierDecision
 		triage.Summary = alert.Reason
 		triage.UpdatedAtMs = alert.DetectedAtMs
 		triage.TurnID = firstNonEmptyString(turnID, triage.TurnID)
@@ -421,9 +489,16 @@ func (s *Service) clearSessionLoopAlert(sessionID string) {
 	}
 	if _, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 		if st.Triage != nil && st.Triage.LoopAlert != nil {
+			reason := st.Triage.LoopAlert.Reason
 			cp := agentproto.CloneSessionTriageState(st.Triage)
 			cp.LoopAlert = nil
+			if reason != "" && cp.Summary == reason {
+				cp.Summary = ""
+			}
 			st.Triage = cp
+			if st.HasActiveWork() {
+				st.HasUnread = false
+			}
 		}
 	}); err == nil {
 		s.notifyIndexChanged(snap)
@@ -447,6 +522,11 @@ func sessionAllowedRoots(sess agentproto.Session, proj agentproto.Project, state
 	add(sess.WorktreePath)
 	add(sess.TaskFolderRoot)
 	add(stateDir)
+	// Verification scripts and downloaded attachments commonly live in the
+	// system temporary directories. They are scratch space, not workspace drift.
+	add(os.TempDir())
+	add("/tmp")
+	add("/private/tmp")
 	for _, repo := range proj.TrackedRepos {
 		add(repo)
 	}

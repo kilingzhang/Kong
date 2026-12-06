@@ -65,6 +65,8 @@ func planRemoteDesktopEndpoints(rec kongproto.HostRecord, primaryEndpoint string
 		RawEndpoints: slices.Clone(rec.Endpoints),
 		RelaySecret:  strings.TrimSpace(rec.RelayURL),
 		AllowSSH:     allowSSH,
+		RoutePolicy:  rec.RoutePolicy,
+		P2PPolicy:    rec.P2PPolicy,
 	}
 	plan := meshconn.BuildHostDialPlan(in, snap, "")
 	for _, cand := range plan.Candidates {

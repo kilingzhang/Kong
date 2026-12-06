@@ -3,13 +3,18 @@ package translation
 import (
 	"context"
 	"errors"
+	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -29,6 +34,7 @@ type fakeTranslationHost struct {
 	invals     int
 	submitted  []string
 	submittedN int
+	callNodeFn func(ctx context.Context, nodeID, method string, params, out any) (uint64, error)
 }
 
 func newFakeTranslationHost() *fakeTranslationHost {
@@ -76,9 +82,12 @@ func (h *fakeTranslationHost) EffectiveSettingsTarget() string                  
 func (h *fakeTranslationHost) SettingsTargetLabel(_ locales.Messages, targetID string) string {
 	return targetID
 }
-func (h *fakeTranslationHost) HasControlBackendFor(string) bool { return false }
+func (h *fakeTranslationHost) HasControlBackendFor(string) bool { return true }
 func (h *fakeTranslationHost) TargetNodeID(id string) string    { return id }
-func (h *fakeTranslationHost) CallNode(context.Context, string, string, any, any) (uint64, error) {
+func (h *fakeTranslationHost) CallNode(ctx context.Context, nodeID, method string, params, out any) (uint64, error) {
+	if h.callNodeFn != nil {
+		return h.callNodeFn(ctx, nodeID, method, params, out)
+	}
 	return 0, nil
 }
 func (h *fakeTranslationHost) NavigateSubpage(string)               {}
@@ -182,5 +191,130 @@ func TestSendErrorsAndSelectionDirection(t *testing.T) {
 	}
 	if SelectionDirection("Explain this architecture") != "en_to_zh" {
 		t.Fatal("expected en_to_zh")
+	}
+}
+
+func TestTranslationSettingsAIProviderBindingAndSnapshots(t *testing.T) {
+	host := newFakeTranslationHost()
+	var gotModelsIn kongrpc.TranslationModelsInput
+	var gotTestIn kongrpc.TranslationTestInput
+	host.callNodeFn = func(_ context.Context, _ string, method string, params, out any) (uint64, error) {
+		switch method {
+		case "plugin.translation.models":
+			gotModelsIn = params.(kongrpc.TranslationModelsInput)
+			*out.(*kongrpc.TranslationModelsOutput) = kongrpc.TranslationModelsOutput{
+				Models:            []string{"magpie-qwen", "gpt-4o-mini"},
+				AutoResolvedModel: "magpie-qwen",
+			}
+		case "plugin.translation.test":
+			gotTestIn = params.(kongrpc.TranslationTestInput)
+			*out.(*kongrpc.TranslationTestOutput) = kongrpc.TranslationTestOutput{
+				OK:     true,
+				Models: []string{"magpie-qwen"},
+				Model:  "magpie-qwen",
+			}
+		}
+		return 1, nil
+	}
+
+	nc := kongproto.DefaultNodeConfig(kongproto.ServerSettings{})
+	nc.Translation.Plugin.Enabled = true
+	nc.Translation.Enabled = true
+	nc.AI = kongproto.NodeAIConfig{
+		DefaultProviderID: "magpie",
+		Providers: []kongproto.AIProviderConfig{{
+			ID:              "magpie",
+			Name:            "Local Magpie",
+			Protocol:        kongproto.AIProtocolOpenAICompatible,
+			Enabled:         true,
+			BaseURL:         "http://127.0.0.1:3425/v1",
+			DefaultModel:    "magpie-qwen",
+			AllowMeshBorrow: true,
+			HasAPIKey:       true,
+		}},
+	}
+	host.nodeCfg[localServerID] = nc
+
+	ctrl := NewController(host)
+	tx := locales.In("en")
+	renderBound := func(dark bool) *ui.Tester {
+		tt := ui.NewTesterWith(func(c *ui.Context) {
+			p := kit.Colors(c.Theme().Dark)
+			_, content, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
+			c.Root().Background(content)
+			ui.Column(c).Fill().Padding(16, 20).Children(func() {
+				kit.SettingsCard(c, card, func() {
+					ctrl.RenderSettingsMainCard(c, p, card)
+				})
+			})
+		}, 860, 560, ui.TesterOptions{
+			Preferences: ui.Preferences{ReduceMotion: true},
+		})
+		tt.SetDark(dark)
+		tt.Frame()
+		return tt
+	}
+
+	// 1. Custom mode shows BaseURL & APIKey fields.
+	tt := renderBound(false)
+	if !tt.HasText(tx.ExtTransBackendSourceLabel()) || !tt.HasText(tx.ExtTransBaseURLLabel()) || !tt.HasText(tx.ExtTransAPIKeyLabel()) {
+		t.Fatalf("expected Model Service selector plus custom BaseURL/APIKey fields, texts=%v", tt.Texts())
+	}
+
+	// 2. Bind to Default AI Provider -> hides standalone BaseURL & APIKey, renders provider summary & default model hint.
+	cur := host.nodeCfg[localServerID]
+	cur.Translation.ProviderID = kongproto.TranslationProviderDefault
+	host.nodeCfg[localServerID] = cur
+	tt.Frame()
+
+	if tt.HasText(tx.ExtTransBaseURLLabel()) || tt.HasText(tx.ExtTransAPIKeyLabel()) {
+		t.Fatalf("bound mode must hide standalone BaseURL/APIKey fields, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("http://127.0.0.1:3425/v1") || !tt.HasText(tx.ExtTransModelFollowProviderFmt("magpie-qwen")) {
+		t.Fatalf("expected bound provider endpoint & model hint, texts=%v", tt.Texts())
+	}
+
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "translation-bound.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+
+	// Trigger RefreshModelsAsync & TestConnectionAsync and verify ProviderID is forwarded with blank BaseURL/APIKey.
+	ctrl.RefreshModelsAsync()
+	ctrl.TestConnectionAsync()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && (gotModelsIn.ProviderID == "" || gotTestIn.ProviderID == "") {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if gotModelsIn.ProviderID != kongproto.TranslationProviderDefault || gotModelsIn.BaseURL != "" || gotModelsIn.APIKey != "" {
+		t.Fatalf("expected bound RefreshModelsAsync to send ProviderID only, got %+v", gotModelsIn)
+	}
+	if gotTestIn.ProviderID != kongproto.TranslationProviderDefault || gotTestIn.BaseURL != "" || gotTestIn.APIKey != "" {
+		t.Fatalf("expected bound TestConnectionAsync to send ProviderID only, got %+v", gotTestIn)
+	}
+
+	// 3. Disabled provider warning.
+	cur = host.nodeCfg[localServerID]
+	cur.AI.Providers[0].Enabled = false
+	host.nodeCfg[localServerID] = cur
+	tt.Frame()
+	if !tt.HasText(tx.ExtTransBackendDisabledWarn()) {
+		t.Fatalf("expected disabled provider warning, texts=%v", tt.Texts())
+	}
+
+	// 4. Missing provider warning.
+	cur = host.nodeCfg[localServerID]
+	cur.Translation.ProviderID = "deleted-provider"
+	host.nodeCfg[localServerID] = cur
+	tt.Frame()
+	if !tt.HasText(tx.ExtTransBackendMissingWarn()) {
+		t.Fatalf("expected missing provider warning, texts=%v", tt.Texts())
 	}
 }

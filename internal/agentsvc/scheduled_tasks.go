@@ -672,6 +672,7 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) agentproto.Schedu
 		}
 		task.CreatedAt = opts.existing.CreatedAt
 		task.LastRunAt = opts.existing.LastRunAt
+		task.LastRunSessionID = opts.existing.LastRunSessionID
 		task.LastRunStatus = opts.existing.LastRunStatus
 		task.LastRunError = opts.existing.LastRunError
 		task.RunCount = opts.existing.RunCount

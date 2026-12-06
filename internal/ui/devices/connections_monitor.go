@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	connRateHistoryMax     = 24
+	connRateHistoryMax      = 24
 	connMonitorPollInterval = time.Second
 )
 
@@ -254,7 +254,6 @@ func (d *Controller) RefreshConnectionsMonitorOnce() {
 		return
 	}
 	d.ConnMonitor.Loading = true
-	d.host.InvalidateAllWindows()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -343,12 +342,14 @@ func sortedConnMonitorPeers(peers []kongrpc.MeshPeerLinkStats, focusHostID strin
 		if aFocus != bFocus {
 			return aFocus
 		}
-		aOn := out[i].Online || out[i].Outbound.Connected || out[i].Inbound.Connected
-		bOn := out[j].Online || out[j].Outbound.Connected || out[j].Inbound.Connected
-		if aOn != bOn {
-			return aOn
+		aLabel := strings.ToLower(kit.DisplayHostLabel(out[i].Label))
+		bLabel := strings.ToLower(kit.DisplayHostLabel(out[j].Label))
+		if aLabel != bLabel {
+			return aLabel < bLabel
 		}
-		return strings.ToLower(out[i].Label) < strings.ToLower(out[j].Label)
+		aID := strings.ToLower(kit.FirstNonEmptyString(out[i].HostID, out[i].ID))
+		bID := strings.ToLower(kit.FirstNonEmptyString(out[j].HostID, out[j].ID))
+		return aID < bID
 	})
 	return out
 }
@@ -387,5 +388,5 @@ func matchingPeerMediaLinks(peer kongrpc.MeshPeerLinkStats, all []MediaLinkInfo,
 }
 
 func peerDirRateKey(peerID, dir string) string { return "peer:" + peerID + ":" + dir }
-func peerTotalRateKey(peerID string) string   { return "peer:" + peerID + ":total" }
-func mediaRateKey(ml MediaLinkInfo) string    { return "media:" + ml.Key }
+func peerTotalRateKey(peerID string) string    { return "peer:" + peerID + ":total" }
+func mediaRateKey(ml MediaLinkInfo) string     { return "media:" + ml.Key }

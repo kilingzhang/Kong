@@ -53,8 +53,8 @@ func (q *nodeConfigQueue) noteConfirmed(qKey string, nc kongproto.NodeConfig) {
 	if q == nil {
 		return
 	}
-	nc.Translation.APIKey = ""
-	nc.Translation.ClearAPIKey = false
+	nc = kongproto.CloneNodeConfig(nc)
+	kongproto.StripNodeConfigSecrets(&nc)
 	q.mu.Lock()
 	if q.confirmed == nil {
 		q.confirmed = make(map[string]kongproto.NodeConfig)
@@ -77,9 +77,8 @@ func (q *nodeConfigQueue) enqueue(qKey string, seed *kongproto.NodeConfig, task 
 	}
 	if seed != nil {
 		if _, ok := q.confirmed[qKey]; !ok {
-			cp := *seed
-			cp.Translation.APIKey = ""
-			cp.Translation.ClearAPIKey = false
+			cp := kongproto.CloneNodeConfig(*seed)
+			kongproto.StripNodeConfigSecrets(&cp)
 			q.confirmed[qKey] = cp
 		}
 	}
@@ -124,9 +123,8 @@ func (s *ProfileSync) MutateNodeConfigAsync(nodeID string, mutate func(*kongprot
 // PushNodeConfigAsync replaces machine-local NodeConfig on target nodeID via
 // config.node.set, serialized through the per-node mutation queue.
 func (s *ProfileSync) PushNodeConfigAsync(nodeID string, nc kongproto.NodeConfig, apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error)) {
-	nc.Translation.APIKey = ""
-	nc.Translation.ClearAPIKey = false
-	cp := nc
+	cp := kongproto.CloneNodeConfig(nc)
+	kongproto.StripNodeConfigSecrets(&cp)
 	s.enqueueNodeConfigTask(nodeID, &cp, nil, apiKey, clearAPIKey, onDone)
 }
 
@@ -155,12 +153,11 @@ func (s *ProfileSync) enqueueNodeConfigTask(nodeID string, replaceNC *kongproto.
 	var seedPtr *kongproto.NodeConfig
 	if replaceNC == nil && mutate != nil {
 		if cached, ok := s.host.NodeConfigFor(nodeID); ok {
-			seedCopy := cached
+			seedCopy := kongproto.CloneNodeConfig(cached)
 			seedPtr = &seedCopy
-			opt := cached
+			opt := kongproto.CloneNodeConfig(cached)
 			mutate(&opt)
-			opt.Translation.APIKey = ""
-			opt.Translation.ClearAPIKey = false
+			kongproto.StripNodeConfigSecrets(&opt)
 			s.host.StoreNodeConfig(nodeID, opt)
 		}
 	}
@@ -202,11 +199,12 @@ func (s *ProfileSync) drainNodeConfigQueue(q *nodeConfigQueue, qKey string) {
 		q.mu.Lock()
 		sameGen := s.currentGatewayGen() == task.gatewayGen
 		if err == nil && sameGen {
-			out.Translation.APIKey = ""
-			out.Translation.ClearAPIKey = false
-			q.confirmed[qKey] = out
+			out = kongproto.CloneNodeConfig(out)
+			kongproto.StripNodeConfigSecrets(&out)
+			q.confirmed[qKey] = kongproto.CloneNodeConfig(out)
 		}
 		rollbackNC, hasRollback := q.confirmed[qKey]
+		rollbackNC = kongproto.CloneNodeConfig(rollbackNC)
 		morePending := len(q.pending[qKey]) > 0
 		if !morePending {
 			delete(q.running, qKey)
@@ -294,21 +292,18 @@ func (s *ProfileSync) executeNodeConfigTask(q *nodeConfigQueue, qKey string, tas
 			if s.currentGatewayGen() != task.gatewayGen {
 				return kongproto.NodeConfig{}, context.Canceled
 			}
-			fetched.Translation.APIKey = ""
-			fetched.Translation.ClearAPIKey = false
+			fetched = kongproto.CloneNodeConfig(fetched)
+			kongproto.StripNodeConfigSecrets(&fetched)
 			q.noteConfirmed(qKey, fetched)
-			base = fetched
+			base = kongproto.CloneNodeConfig(fetched)
 		}
 	}
 
-	next := base
+	wireNC := kongproto.CloneNodeConfig(base)
+	kongproto.StripNodeConfigSecrets(&wireNC)
 	if task.mutate != nil {
-		task.mutate(&next)
+		task.mutate(&wireNC)
 	}
-	next.Translation.APIKey = ""
-	next.Translation.ClearAPIKey = false
-
-	wireNC := next
 	if task.apiKey != nil && strings.TrimSpace(*task.apiKey) != "" {
 		wireNC.Translation.APIKey = strings.TrimSpace(*task.apiKey)
 	}
@@ -343,8 +338,8 @@ func (s *ProfileSync) FetchNodeConfigAsync(nodeID string, onDone func(kongproto.
 			return
 		}
 		if err == nil {
-			out.Translation.APIKey = ""
-			out.Translation.ClearAPIKey = false
+			out = kongproto.CloneNodeConfig(out)
+			kongproto.StripNodeConfigSecrets(&out)
 			s.host.StoreNodeConfig(nodeID, out)
 			s.NoteServerNodeConfig(nodeID, out)
 		}

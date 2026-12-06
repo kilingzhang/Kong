@@ -10,6 +10,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
@@ -110,10 +111,11 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 	case "node_config_changed":
 		var nc kongproto.NodeConfig
 		if json.Unmarshal(ev.Data, &nc) == nil {
+			res := kongproto.ResolveTranslationBackend(nc)
 			p.mu.Lock()
 			p.nodeConfig = &nc
-			p.caps.translateReady = nc.Translation.Enabled
-			p.caps.allowBorrow = nc.Translation.AllowMeshBorrow
+			p.caps.translateReady = res.Enabled
+			p.caps.allowBorrow = res.AllowMeshBorrow
 			p.mu.Unlock()
 		}
 	case "extensions_changed":
@@ -708,6 +710,7 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 	if selfLabel == "" {
 		selfLabel, _ = os.Hostname()
 	}
+	selfLabel = pathfmt.DisplayHostLabel(selfLabel)
 
 	selfSummary := kongrpc.MeshNodeSummary{
 		ID:              "self",
@@ -724,8 +727,8 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 		LastSeenAtMs:    max(selfCard.Presence.HeartbeatAtMs, selfCard.UpdatedAtMs),
 		Capabilities:    selfCaps,
 		NodeCard:        &selfCard,
-		TranslateReady:  nc.Translation.Enabled,
-		AllowMeshBorrow: nc.Translation.AllowMeshBorrow,
+		TranslateReady:  kongproto.ResolveTranslationBackend(nc).Enabled,
+		AllowMeshBorrow: kongproto.ResolveTranslationBackend(nc).AllowMeshBorrow,
 		AgentIndex:      idx,
 		Terminals:       terms,
 		Drafts:          drafts,

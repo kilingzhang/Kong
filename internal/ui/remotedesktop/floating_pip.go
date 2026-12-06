@@ -2,7 +2,6 @@ package remotedesktop
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -186,7 +185,7 @@ func (r *Controller) renderRDFloatingPiPStage(
 		if hovered {
 			barAlpha = 0.90
 		}
-		hostName := strings.TrimSpace(st.label)
+		hostName := kit.FirstDisplayHostLabel(st.label)
 		if hostName == "" {
 			hostName = tx.RemoteDesktopTitle()
 		}

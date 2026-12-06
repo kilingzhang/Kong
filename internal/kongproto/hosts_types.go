@@ -49,6 +49,8 @@ type HostRecord struct {
 	RegistryCredentialVersion      string            `json:"registry_credential_version,omitempty"`
 	RegistryCredentialIssuedAtUnix int64             `json:"registry_credential_issued_at_unix,omitempty"`
 	TransportSelections            []string          `json:"transport_selections,omitempty"`
+	RoutePolicy                    HostRoutePolicy   `json:"route_policy,omitempty"`
+	P2PPolicy                      HostP2PPolicy     `json:"p2p_policy,omitempty"`
 	RemoteDesktopMode              RemoteDesktopMode `json:"remote_desktop_mode,omitempty"`
 	AppleShareAddr                 string            `json:"apple_share_addr,omitempty"`
 	AppleShareUser                 string            `json:"apple_share_user,omitempty"`

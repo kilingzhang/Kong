@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 )
 
@@ -199,9 +200,22 @@ func hostRecordDisplayLabel(record kongproto.HostRecord) string {
 	return hostDisplayName(values...)
 }
 
+func meshNodeSummaryDisplayLabel(node kongrpc.MeshNodeSummary) string {
+	values := []string{node.Label}
+	if node.Capabilities != nil {
+		values = append(values, node.Capabilities.Hostname)
+	}
+	if node.NodeCard != nil {
+		values = append(values, node.NodeCard.Label, node.NodeCard.Capabilities.Hostname)
+	}
+	return hostDisplayName(values...)
+}
+
 // hostDisplayName returns the first value that is a real device name, skipping
-// blank placeholders and raw machine identifiers.
+// blank placeholders, raw machine identifiers, and generated remote-node
+// labels when a better name is available.
 func hostDisplayName(values ...string) string {
+	fallback := ""
 	for _, value := range values {
 		if pathfmt.IsGenericHostLabel(value) {
 			continue
@@ -210,9 +224,15 @@ func hostDisplayName(values ...string) string {
 		if lbl == "" || IsGenericClientLabel(lbl) {
 			continue
 		}
+		if pathfmt.IsSyntheticHostLabel(lbl) {
+			if fallback == "" {
+				fallback = lbl
+			}
+			continue
+		}
 		return lbl
 	}
-	return ""
+	return fallback
 }
 
 // IsGenericClientLabel reports whether a label is a placeholder rather than a

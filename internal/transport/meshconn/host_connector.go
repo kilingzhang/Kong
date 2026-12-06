@@ -34,6 +34,7 @@ const (
 	SkipMissingRelaySecret = "missing_relay_secret"
 	SkipClientUnsupported  = "client_unsupported"
 	SkipNoNetwork          = "no_network"
+	SkipFixedOtherChannel  = "fixed_other_channel"
 )
 
 // HostState represents the disciplined reconnect state of a HostConnector.
@@ -91,6 +92,8 @@ type HostDialInput struct {
 	RelaySecret                string
 	AllowSSH                   bool
 	RespectSnapshotForLoopback bool
+	RoutePolicy                kongproto.HostRoutePolicy
+	P2PPolicy                  kongproto.HostP2PPolicy
 }
 
 // HostDialPlan contains the filtered candidate channels and full per-channel status table.
@@ -253,6 +256,8 @@ func NormalizeHostDialInput(in HostDialInput) HostDialInput {
 			}
 		}
 	}
+	out.RoutePolicy = kongproto.NormalizeHostRoutePolicy(out.RoutePolicy)
+	out.P2PPolicy = kongproto.NormalizeHostP2PPolicy(out.P2PPolicy)
 	out.Card = card
 	return out
 }
@@ -263,6 +268,7 @@ func BuildHostDialPlan(rawIn HostDialInput, snap LocalNetSnapshot, lanCooldownSi
 	in := NormalizeHostDialInput(rawIn)
 	card := in.Card
 	plan := HostDialPlan{Snapshot: snap}
+	fixedChannel := in.RoutePolicy.FixedChannel()
 
 	// Optional SSH channel (desktop/kongd server outbound only).
 	if sshEP := strings.TrimSpace(in.SSHEndpoint); sshEP != "" {
@@ -296,7 +302,7 @@ func BuildHostDialPlan(rawIn HostDialInput, snap LocalNetSnapshot, lanCooldownSi
 			st.SkippedReason = SkipNoNetwork
 		case !snap.HasLAN && !loopbackLAN:
 			st.SkippedReason = SkipNoLocalLAN
-		case lanCooldownSig != "" && snap.PathSignature != "" && lanCooldownSig == snap.PathSignature && !loopbackLAN:
+		case fixedChannel != ChannelLAN && lanCooldownSig != "" && snap.PathSignature != "" && lanCooldownSig == snap.PathSignature && !loopbackLAN:
 			st.SkippedReason = SkipLANPathCooldown
 		default:
 			st.Eligible = true
@@ -371,6 +377,24 @@ func BuildHostDialPlan(rawIn HostDialInput, snap LocalNetSnapshot, lanCooldownSi
 			})
 		}
 		plan.Statuses = append(plan.Statuses, st)
+	}
+
+	if fixedChannel != "" {
+		filtered := plan.Candidates[:0]
+		for _, cand := range plan.Candidates {
+			if cand.Channel == fixedChannel {
+				filtered = append(filtered, cand)
+			}
+		}
+		plan.Candidates = filtered
+		for i := range plan.Statuses {
+			if plan.Statuses[i].Channel == fixedChannel || !plan.Statuses[i].Enabled || !plan.Statuses[i].Eligible {
+				continue
+			}
+			plan.Statuses[i].Eligible = false
+			plan.Statuses[i].SkippedReason = SkipFixedOtherChannel
+			plan.Statuses[i].LastError = ""
+		}
 	}
 
 	return plan
@@ -641,6 +665,7 @@ func (hc *HostConnector[T]) NotifyNetworkChanged() {
 	shouldProbeLAN := hc.state == HostStateConnected &&
 		!hc.paused &&
 		!hc.upgradeRunning &&
+		hc.input.RoutePolicy.FixedChannel() == "" &&
 		hc.activeChannel != ChannelLAN &&
 		hc.activeChannel != ChannelSSH &&
 		hc.input.Card.Channels.LAN.Enabled &&
@@ -652,6 +677,7 @@ func (hc *HostConnector[T]) NotifyNetworkChanged() {
 		hc.state == HostStateConnected &&
 		!hc.paused &&
 		!hc.upgradeRunning &&
+		hc.input.RoutePolicy.FixedChannel() == "" &&
 		hc.activeChannel != ChannelLAN &&
 		hc.activeChannel != ChannelSSH &&
 		hc.activeChannel != ChannelTailscale &&

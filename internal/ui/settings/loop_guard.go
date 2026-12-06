@@ -58,7 +58,7 @@ func (s *Controller) loopGuardCard(c *ui.Context, p kit.Palette, card ui.Color) 
 				st.loaded = true
 			}
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				input := ui.NumberInput(c.Key("agent-loop-guard-count"), &st.value,
+				ui.NumberInput(c.Key("agent-loop-guard-count"), &st.value,
 					kongproto.MinLoopGuardRepeatCount, kongproto.MaxLoopGuardRepeatCount, 1).
 					Width(104).Label(tx.SessionsLoopGuardCount()).
 					OnChange(func() {
@@ -72,10 +72,6 @@ func (s *Controller) loopGuardCard(c *ui.Context, p kit.Palette, card ui.Color) 
 							onChange()
 						}
 					})
-				if !input.Focused() && int(math.Round(st.value)) != f.LoopGuardRepeatCount {
-					st.value = float64(f.LoopGuardRepeatCount)
-					st.pref = f.LoopGuardRepeatCount
-				}
 				ui.Text(c, tx.SessionsLoopGuardCountUnit()).FontSize(12).TextColor(p.Muted)
 			})
 		})

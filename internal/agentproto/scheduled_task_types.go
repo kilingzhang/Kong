@@ -59,6 +59,7 @@ const (
 	ScheduledRunStatusRunning   = "running"
 	ScheduledRunStatusSucceeded = "succeeded"
 	ScheduledRunStatusFailed    = "failed"
+	ScheduledRunStatusPaused    = "paused"
 )
 
 // Webhook delivery outcomes.
@@ -180,7 +181,8 @@ type ScheduledTask struct {
 	UpdatedAt          string                         `json:"updated_at"`
 	NextRunAt          string                         `json:"next_run_at,omitempty"`
 	LastRunAt          string                         `json:"last_run_at,omitempty"`
-	LastRunStatus      string                         `json:"last_run_status"` // "never" | "running" | "succeeded" | "failed"
+	LastRunSessionID   string                         `json:"last_run_session_id,omitempty"`
+	LastRunStatus      string                         `json:"last_run_status"` // "never" | "running" | "succeeded" | "failed" | "paused"
 	LastRunError       string                         `json:"last_run_error,omitempty"`
 	RunCount           int                            `json:"run_count"`
 	Webhook            *ScheduledTaskWebhookEndpoint  `json:"webhook,omitempty"`

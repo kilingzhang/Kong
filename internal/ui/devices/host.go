@@ -84,6 +84,7 @@ type PresenceView struct {
 type RouteEndpointState struct {
 	Endpoint      string
 	Transport     string
+	SubnetRouted  bool
 	IrohPathKind  string
 	Active        bool
 	Probing       bool
@@ -256,6 +257,7 @@ type Host interface {
 	RemoteConnSnapshot(serverID string) (RemoteConnInfo, bool)
 	ClearRemoteNodeErr(serverID string)
 	HostTransportKind(rec kongproto.HostRecord, conn RemoteConnInfo) string
+	HostTailnetSubnetRouted(rec kongproto.HostRecord, conn RemoteConnInfo) bool
 	IsInsecureRemoteEndpoint(ep string) bool
 	BuildInitialRouteStates(endpoints []string, localNet kongproto.NetworkStatus) []RouteEndpointState
 	RemoteHostStore() RemoteHostStore
@@ -266,6 +268,7 @@ type Host interface {
 	RetryRemoteHostAsync(serverID string)
 	RemoveRemoteHostAsync(rec kongproto.HostRecord)
 	ToggleRemoteHostDisabled(rec kongproto.HostRecord, disable bool)
+	SaveRemoteHostPolicies(rec kongproto.HostRecord, route kongproto.HostRoutePolicy, p2p kongproto.HostP2PPolicy)
 	PingRemoteHost(serverID string)
 	PingAllEndpointsAsync(serverID string)
 	PingSingleEndpointAsync(serverID string, idx int)
@@ -414,6 +417,7 @@ type RemoteHostsUIState struct {
 	SSHImport        RemoteSSHImportModalState
 	Disc             RemoteDiscoveryScanState
 	PinCloud         RemotePinCloudModalState
+	RoutePolicyOpen  map[string]*bool
 }
 
 // RemoteHostAppleShareDraft holds editable Apple Screen Sharing preferences in the host modal.

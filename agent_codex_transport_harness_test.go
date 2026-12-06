@@ -763,32 +763,10 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
-	// Check zh-Hans /fast slash command subtitle displays localized unavailable reason.
-	a.setLanguage("zh-Hans")
-	a.motion = 0
-	tt.Frame()
-	inZh, ok := tt.Find(a.msg().AgentComposerPlaceholder())
-	if !ok {
-		t.Fatalf("missing zh-Hans composer placeholder, texts=%v", tt.Texts())
-	}
-	tt.ClickAt(inZh.X+16, inZh.Y+14)
-	tt.Type("/fast")
-	tt.Frame()
-	if !tt.HasText(a.msg().AgentFastModeUnsupported()) {
-		t.Fatalf("expected /fast popup to show %q on unsupported model, texts=%v", a.msg().AgentFastModeUnsupported(), tt.Texts())
-	}
-	saveSnap("fast-mode-03-slash-unsupported-zh")
-	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if !a.prefs.Interface.FastMode {
-		t.Fatal("expected /fast Enter on unsupported model to keep FastMode=true")
-	}
-
 	// Submitting turn on unsupported model sends serviceTier:null despite FastMode=true.
 	sendPrompt("check unsupported turn")
 
 	// Switching back to GPT-6.2-Sol automatically restores active Fast mode.
-	a.setLanguage("en")
 	pv.PickerUI.ModelOverride = "gpt-6.2-sol"
 	tt.Frame()
 	sendPrompt("check supported fast")

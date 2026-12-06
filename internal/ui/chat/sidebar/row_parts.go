@@ -71,9 +71,10 @@ type sidebarRowRenderCtx struct {
 	metaLineH      float32
 	pinW           float32
 	pinH           float32
-	reopenSize     float32
-	pendingCount   int
-	recentPosition int
+	reopenSize       float32
+	pendingCount     int
+	pendingApprovals int
+	recentPosition   int
 	titleWeight    int
 	rowRole        sidebarRowRole
 	density        sidebarRowDensity
@@ -217,9 +218,7 @@ func (s *Controller) buildSidebarSessionRowElement(
 			s.h.EnterPhoneThreadView()
 			s.h.BindActivePaneToSession(sess.ID)
 		}
-		hasUnread := rc.statusLabel != ""
-		isFYI := sess.Triage != nil && sess.Triage.Tier == agentproto.TriageTierFYI && sess.Triage.LoopAlert == nil
-		urgentUnread := hasUnread && !isFYI
+		urgentUnread := rc.statusLabel != ""
 		isError := sess.Status == "error"
 		shouldRecede := !phoneRoot && !active && !searchHighlighted && rc.pendingCount == 0 && !urgentUnread && !isError
 		titleWeight := 500
@@ -569,7 +568,7 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 	active, phoneRoot, glass := rc.flags.active, rc.flags.phoneRoot, rc.flags.glass
 	activelyRunning, hasPin, hasFork := rc.work.activelyRunning, rc.work.hasPin, rc.work.hasFork
 	rowHovered, showAction := rc.frame.rowHovered, rc.frame.showAction
-	effEngine := sess.EffectiveEngine()
+	effEngine := s.effectiveSessionEngine(sess)
 	engineLabel := s.h.EngineDisplayLabel(tx, effEngine)
 	var btn, content ui.Element
 	sessionButton := func() ui.Element {
@@ -681,17 +680,17 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 	metaFontSize float32,
 	monogram func(size, radius, fontSize float32),
 ) {
-	t, m, tx := rc.t, rc.m, rc.tx
+	t, tx := rc.t, rc.tx
 	sess := rc.sess
 	keyPrefix, projText, hostLabel := rc.keyPrefix, rc.projText, rc.hostLabel
 	metaLineH, pinW := rc.metaLineH, rc.pinW
-	sideTones, statusColors := rc.sideTones, rc.statusColors
+	sideTones := rc.sideTones
 	pendingCount := rc.pendingCount
 	active, phoneRoot, rowHovered := rc.flags.active, rc.flags.phoneRoot, rc.frame.rowHovered
 	if phoneRoot {
 		metaLineH = max(18, metaLineH+2)
 	}
-	effEngine := sess.EffectiveEngine()
+	effEngine := s.effectiveSessionEngine(sess)
 
 	meta := ui.Row(c.Key(keyPrefix+"meta-"+sess.ID)).FillWidth().Height(metaLineH).
 		Margin(1, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
@@ -728,21 +727,7 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 			}
 		})
 		if pendingCount > 0 {
-			badge := tx.AgentSidebarPendingBadge(pendingCount)
-			badgeBg := statusColors.PendingBackground
-			badgeFg := statusColors.Pending
-			if sess.TopPending != nil && sess.TopPending.RiskLevel == agentproto.ApprovalRiskHigh {
-				badgeBg = statusColors.Failed.Alpha(0.14)
-				badgeFg = statusColors.Failed
-			}
-			ui.Row(c.Key(keyPrefix+"pending-"+sess.ID)).
-				Padding(1, 5).Radius(99).Gap(3).AlignItems(ui.Center).Shrink(0).
-				Background(badgeBg).Border(0.5, badgeFg.Alpha(0.26)).
-				Tooltip(badge).Children(func() {
-				kit.RenderPixelPendingBeacon(c, 9, t.Dark, kit.SidebarStatusSpritePalette(badgeFg))
-				ui.Text(c, badge).FontSize(max(10, m.FontSize-3)).FontWeight(500).FontFeatures("tnum").
-					TextColor(badgeFg).SingleLine()
-			})
+			s.renderSidebarPendingBadge(c, rc, 5, 3, 9)
 		}
 		if displayHost := kit.DisplayHostLabel(hostLabel); displayHost != "" {
 			hostMaxW := float32(128)
@@ -763,6 +748,32 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 			kit.EngineBrandIcon(effEngine).DrawView(c, 13.5, brandCol, 0, false).
 				Label(engineLabel).Tooltip(engineLabel).Translate(0, 0.25)
 		})
+	})
+}
+
+func (s *Controller) renderSidebarPendingBadge(c *ui.Context, rc *sidebarRowRenderCtx, padH, gap, beaconSize float32) {
+	t, m, tx, sess := rc.t, rc.m, rc.tx, rc.sess
+	statusColors := rc.statusColors
+	badge := tx.AgentSidebarPendingBadge(rc.pendingCount)
+	badgeBg := statusColors.PendingBackground
+	badgeFg := statusColors.Pending
+	if kit.SessionHasPendingUserInput(sess, rc.pendingCount, rc.pendingApprovals) {
+		badgeFg = statusColors.AwaitingInput
+		badgeBg = statusColors.AwaitingInput.Alpha(0.14)
+		if rc.pendingCount == 1 {
+			badge = tx.SidebarStatusAwaitingInput()
+		}
+	} else if sess.TopPending != nil && sess.TopPending.RiskLevel == agentproto.ApprovalRiskHigh {
+		badgeBg = statusColors.Failed.Alpha(0.14)
+		badgeFg = statusColors.Failed
+	}
+	ui.Row(c.Key(rc.keyPrefix+"pending-"+sess.ID)).
+		Padding(1, padH).Radius(99).Gap(gap).AlignItems(ui.Center).Shrink(0).
+		Background(badgeBg).Border(0.5, badgeFg.Alpha(0.26)).
+		Tooltip(badge).Children(func() {
+		kit.RenderPixelPendingBeacon(c, beaconSize, t.Dark, kit.SidebarStatusSpritePalette(badgeFg))
+		ui.Text(c, badge).FontSize(max(10, m.FontSize-3)).FontWeight(500).FontFeatures("tnum").
+			TextColor(badgeFg).SingleLine()
 	})
 }
 

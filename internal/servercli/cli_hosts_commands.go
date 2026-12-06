@@ -12,6 +12,7 @@ import (
 	"kong/internal/kongd"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"kong/internal/remotehost"
 	"kong/internal/resourcediag"
 	"kong/internal/transport/sshaskpass"
@@ -149,9 +150,21 @@ func hostsListCommand(target cliTarget, args []string) int {
 			state = "disabled"
 		}
 		ep := strings.Join(h.Endpoints, ",")
-		fmt.Printf("%-24s  %-18s  %-36s  [%s, %s]\n", h.ID, h.Label, ep, h.Source, state)
+		fmt.Printf("%-24s  %-18s  %-36s  [%s, %s]\n", h.ID, cliHostDisplayLabel(h), ep, h.Source, state)
 	}
 	return 0
+}
+
+func cliHostDisplayLabel(h kongproto.HostRecord) string {
+	label := pathfmt.DisplayHostLabel(h.Label)
+	if !pathfmt.IsSyntheticHostLabel(label) || h.Card == nil {
+		return label
+	}
+	if hostname := pathfmt.DisplayHostLabel(h.Card.Capabilities.Hostname); hostname != "" &&
+		!pathfmt.IsSyntheticHostLabel(hostname) {
+		return hostname
+	}
+	return label
 }
 
 func hostsAddCommand(target cliTarget, args []string) int {
@@ -213,7 +226,7 @@ func hostsAddCommand(target cliTarget, args []string) int {
 		_ = enc.Encode(out.Host)
 		return 0
 	}
-	fmt.Printf("Saved host %s (%s -> %s)\n", out.Host.ID, out.Host.Label, strings.Join(out.Host.Endpoints, ", "))
+	fmt.Printf("Saved host %s (%s -> %s)\n", out.Host.ID, cliHostDisplayLabel(out.Host), strings.Join(out.Host.Endpoints, ", "))
 	return 0
 }
 
@@ -349,7 +362,7 @@ func hostsCheckCommand(target cliTarget, args []string) int {
 		start := time.Now()
 		res := hostCheckResult{
 			ID:       h.ID,
-			Label:    h.Label,
+			Label:    cliHostDisplayLabel(h),
 			Endpoint: ep,
 		}
 		timeout := 5 * time.Second
@@ -730,11 +743,15 @@ func cliTTYAskpassHandler() sshaskpass.PromptHandler {
 		}
 		defer f.Close()
 
+		hostLabel := pathfmt.DisplayHostLabel(p.HostLabel)
+		if hostLabel == "" {
+			hostLabel = p.HostLabel
+		}
 		if p.TouchOnly {
-			fmt.Fprintf(f, "[Kong SSH %s] %s\n", p.HostLabel, p.RawPrompt)
+			fmt.Fprintf(f, "[Kong SSH %s] %s\n", hostLabel, p.RawPrompt)
 			return sshaskpass.Response{Value: ""}, nil
 		}
-		fmt.Fprintf(f, "[Kong SSH %s] %s ", p.HostLabel, p.RawPrompt)
+		fmt.Fprintf(f, "[Kong SSH %s] %s ", hostLabel, p.RawPrompt)
 		lineCh := make(chan string, 1)
 		errCh := make(chan error, 1)
 		go func() {

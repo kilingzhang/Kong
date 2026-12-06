@@ -1020,3 +1020,132 @@ func TestScheduledTaskUpdateMCPNoResurrectAttributionAndFreshSteerGuard(t *testi
 		t.Fatalf("expected persisted attribution stamped on hydrated user item, got %+v", got)
 	}
 }
+
+func TestScheduledTaskLoopPauseAndManualContinueWriteBack(t *testing.T) {
+	stateDir := t.TempDir()
+	repoDir := t.TempDir()
+	svc, err := New(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	proj, _, err := svc.AddProject("Demo", repoDir)
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "Digest", "", "")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	task, err := svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
+		Title:      "Nightly Digest",
+		Prompt:     "Summarize the day",
+		Enabled:    true,
+		ProjectID:  proj.ID,
+		SessionID:  sess.ID,
+		ThreadMode: agentproto.ScheduledThreadModeContinue,
+		Schedule: agentproto.ScheduledTaskUpsertSchedule{
+			Type:    agentproto.ScheduleTypeInterval,
+			EveryMs: 15 * 60_000,
+		},
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
+		RuntimeMode:       agentproto.RuntimeModeFullAccess,
+	})
+	if err != nil {
+		t.Fatalf("UpsertScheduledTask: %v", err)
+	}
+	if _, _, err := svc.store.SetSessionScheduledTaskID(sess.ID, task.ID); err != nil {
+		t.Fatalf("SetSessionScheduledTaskID: %v", err)
+	}
+
+	// Simulate a dispatched run that the loop guard paused mid-turn.
+	const loopReason = "Repeated the same command 3 times: go test ./..."
+	startedAtISO := agentproto.FormatScheduledISO(svc.currentTime())
+	key := sess.ID + "\x00turn-loop"
+	svc.schedTasks.mu.Lock()
+	svc.schedTasks.tasks[task.ID].Task.LastRunAt = startedAtISO
+	svc.schedTasks.tasks[task.ID].Task.LastRunSessionID = sess.ID
+	svc.schedTasks.tasks[task.ID].Task.LastRunStatus = agentproto.ScheduledRunStatusSucceeded
+	svc.schedTasks.tasks[task.ID].Task.RunCount = 1
+	svc.schedTasks.trackedTurns[key] = trackedScheduledTurn{taskID: task.ID, startedAtISO: startedAtISO}
+	svc.schedTasks.trackedSessionIndex[sess.ID] = map[string]struct{}{key: {}}
+	svc.schedTasks.mu.Unlock()
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.Triage = &agentproto.SessionTriageState{
+			TurnID: "turn-loop",
+			LoopAlert: &agentproto.SessionLoopAlert{
+				Kind:       agentproto.LoopAlertRepeatCommandFail,
+				Reason:     loopReason,
+				PausedTurn: true,
+			},
+		}
+	}); err != nil {
+		t.Fatalf("UpdateSession triage: %v", err)
+	}
+
+	svc.handleScheduledTaskTurnCompleted(sess.ID, "turn-loop", "interrupted", loopReason, true)
+	got := svc.ListScheduledTasks().Tasks[0]
+	if got.LastRunStatus != agentproto.ScheduledRunStatusPaused || got.LastRunError != loopReason {
+		t.Fatalf("loop guard stop must record paused with its reason, got status=%q err=%q", got.LastRunStatus, got.LastRunError)
+	}
+
+	// A non-loop interruption still records a failure.
+	key = sess.ID + "\x00turn-failed"
+	svc.schedTasks.mu.Lock()
+	svc.schedTasks.tasks[task.ID].Task.LastRunAt = agentproto.FormatScheduledISO(svc.currentTime())
+	svc.schedTasks.tasks[task.ID].Task.LastRunStatus = agentproto.ScheduledRunStatusSucceeded
+	svc.schedTasks.trackedTurns[key] = trackedScheduledTurn{taskID: task.ID, startedAtISO: svc.schedTasks.tasks[task.ID].Task.LastRunAt}
+	svc.schedTasks.trackedSessionIndex[sess.ID] = map[string]struct{}{key: {}}
+	svc.schedTasks.mu.Unlock()
+	svc.handleScheduledTaskTurnCompleted(sess.ID, "turn-failed", "interrupted", "", false)
+	if got = svc.ListScheduledTasks().Tasks[0]; got.LastRunStatus != agentproto.ScheduledRunStatusFailed || got.LastRunError != "The run was stopped." {
+		t.Fatalf("ordinary interruption must stay failed, got status=%q err=%q", got.LastRunStatus, got.LastRunError)
+	}
+
+	// Resuming the failed run session by hand and finishing successfully clears the failure.
+	svc.handleScheduledTaskTurnCompleted(sess.ID, "turn-manual", "completed", "", false)
+	got = svc.ListScheduledTasks().Tasks[0]
+	if got.LastRunStatus != agentproto.ScheduledRunStatusSucceeded || got.LastRunError != "" {
+		t.Fatalf("manual continuation must write back success, got status=%q err=%q", got.LastRunStatus, got.LastRunError)
+	}
+	if got.RunCount != 1 {
+		t.Fatalf("manual continuation must not count as a scheduled run, got run_count=%d", got.RunCount)
+	}
+
+	// Editing the task preserves the run session link.
+	edited, err := svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
+		ID:              task.ID,
+		RequireExisting: true,
+		Title:           "Nightly Digest v2",
+		Prompt:          "Summarize the day",
+		Enabled:         true,
+		ProjectID:       proj.ID,
+		SessionID:       sess.ID,
+		ThreadMode:      agentproto.ScheduledThreadModeContinue,
+		Schedule: agentproto.ScheduledTaskUpsertSchedule{
+			Type:    agentproto.ScheduleTypeInterval,
+			EveryMs: 15 * 60_000,
+		},
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
+		RuntimeMode:       agentproto.RuntimeModeFullAccess,
+	})
+	if err != nil {
+		t.Fatalf("UpsertScheduledTask edit: %v", err)
+	}
+	if edited.LastRunSessionID != sess.ID || edited.LastRunStatus != agentproto.ScheduledRunStatusSucceeded {
+		t.Fatalf("edit must preserve last run session and status, got session=%q status=%q", edited.LastRunSessionID, edited.LastRunStatus)
+	}
+
+	// The link survives a restart.
+	_ = svc.Close()
+	svc2, err := New(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("New reopen: %v", err)
+	}
+	defer func() { _ = svc2.Close() }()
+	reloaded := svc2.ListScheduledTasks().Tasks[0]
+	if reloaded.LastRunSessionID != sess.ID {
+		t.Fatalf("last run session must survive restart, got %q", reloaded.LastRunSessionID)
+	}
+}

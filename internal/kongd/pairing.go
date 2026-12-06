@@ -11,6 +11,7 @@ import (
 	"kong/internal/kongdb"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -329,7 +330,7 @@ func observedPairedDeviceLabel(info *kongproto.ClientSelfInfo) string {
 }
 
 func visiblePairedDeviceLabel(raw string) string {
-	label := truncatePairedLabel(raw)
+	label := truncatePairedLabel(pathfmt.DisplayHostLabel(raw))
 	if kongproto.IsGenericPairedClientLabel(label) || isInternalPeerLabel(label) {
 		return ""
 	}
@@ -388,7 +389,7 @@ func (p *pairingService) issueCredentialLocked(cred pairedCredential) (string, k
 func summaryFromCredential(c pairedCredential) kongproto.PairedClientSummary {
 	return kongproto.PairedClientSummary{
 		ID:                 c.ID,
-		Label:              c.Label,
+		Label:              pathfmt.DisplayHostLabel(c.Label),
 		Kind:               c.Kind,
 		CreatedAt:          c.CreatedAt,
 		LastSeenAt:         c.LastSeenAt,

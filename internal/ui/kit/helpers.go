@@ -55,6 +55,12 @@ func TransportBadgeText(tx locales.Messages, kind string) string {
 // TransportPathBadge returns the user-facing path label and whether the active
 // path currently traverses a relay or DERP server.
 func TransportPathBadge(tx locales.Messages, transport, irohPathKind, tsRelay, tsDirectAddr string, connected bool) (label string, isRelay bool) {
+	return TransportPathBadgeWithSubnet(tx, transport, irohPathKind, tsRelay, tsDirectAddr, connected, false)
+}
+
+// TransportPathBadgeWithSubnet additionally marks tailnet connections that
+// reach a private address through a subnet router.
+func TransportPathBadgeWithSubnet(tx locales.Messages, transport, irohPathKind, tsRelay, tsDirectAddr string, connected, subnetRouted bool) (label string, isRelay bool) {
 	tr := strings.ToLower(strings.TrimSpace(transport))
 	pk := strings.ToLower(strings.TrimSpace(irohPathKind))
 	relay := strings.TrimSpace(tsRelay)
@@ -68,6 +74,12 @@ func TransportPathBadge(tx locales.Messages, transport, irohPathKind, tsRelay, t
 		}
 		return tx.RemoteTransportP2PDirect(), false
 	case "tailscale":
+		if subnetRouted {
+			if connected && direct == "" && relay != "" {
+				return tx.RemoteTransportTailscaleSubnetDERPFmt(relay), true
+			}
+			return tx.RemoteTransportTailscaleSubnet(), false
+		}
 		if connected && direct == "" && relay != "" {
 			return tx.RemoteTransportTailscaleDERPFmt(relay), true
 		}
@@ -165,13 +177,37 @@ func DisplayHostLabel(label string) string {
 	return pathfmt.DisplayDeviceLabel(label)
 }
 
+// IsSyntheticHostLabel reports whether a label is a generated remote-node name.
+func IsSyntheticHostLabel(label string) bool {
+	return pathfmt.IsSyntheticHostLabel(label)
+}
+
 func FirstDisplayHostLabel(values ...string) string {
+	fallback := ""
 	for _, value := range values {
-		if label := DisplayHostLabel(value); label != "" {
-			return label
+		label := DisplayHostLabel(value)
+		if label == "" {
+			continue
 		}
+		if pathfmt.IsSyntheticHostLabel(label) {
+			if fallback == "" {
+				fallback = label
+			}
+			continue
+		}
+		return label
 	}
-	return ""
+	return fallback
+}
+
+// HostRecordDisplayLabel returns the user-facing name for a remote host,
+// preferring a real hostname over a generated "*-remote" label.
+func HostRecordDisplayLabel(rec kongproto.HostRecord) string {
+	values := []string{rec.Label}
+	if rec.Card != nil {
+		values = append(values, rec.Card.Label, rec.Card.Capabilities.Hostname)
+	}
+	return FirstDisplayHostLabel(values...)
 }
 
 func AbsF(v float32) float32 {

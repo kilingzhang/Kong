@@ -129,7 +129,7 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 		r.remoteDesktopDialog(c, kit.Colors(true))
 	}, 390, 844)
 	tt.Frame()
-	for _, want := range []string{"kong-dev-remote", "右键", "触控板区域"} {
+	for _, want := range []string{"dev-remote", "右键", "触控板区域"} {
 		if !tt.HasText(want) {
 			t.Fatalf("mobile portrait controlling missing %q; texts=%v", want, tt.Texts())
 		}

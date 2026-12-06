@@ -132,15 +132,25 @@ func (l *settingsTargetList) ingressTarget(n kongrpc.MeshNodeSummary) SettingsDe
 }
 
 func (l *settingsTargetList) peerTarget(n kongrpc.MeshNodeSummary) SettingsDeviceTarget {
+	tk := n.ActiveRoute
+	subnetRouted := false
+	if conn, ok := l.gw.RemoteConnSnapshot(n.ID); ok {
+		if resolved := l.gw.HostTransportKind(conn.Record, conn); resolved != "" {
+			tk = resolved
+		}
+		subnetRouted = tk == "tailscale" && l.gw.HostTailnetSubnetRouted(conn.Record, conn)
+	}
 	sub := l.tx.SettingsTargetOfflineBadge()
 	switch {
 	case n.Connecting:
 		sub = l.tx.SidebarConnecting()
 	case n.Online:
-		if n.ActiveRoute != "" {
-			sub = kit.TransportBadgeText(l.tx, n.ActiveRoute)
-		}
-		if sub == "" {
+		switch {
+		case subnetRouted:
+			sub = l.tx.RemoteTransportTailscaleSubnet()
+		case tk != "":
+			sub = kit.TransportBadgeText(l.tx, tk)
+		default:
 			sub = l.tx.SettingsTargetOnlineBadge()
 		}
 	}
@@ -151,7 +161,7 @@ func (l *settingsTargetList) peerTarget(n kongrpc.MeshNodeSummary) SettingsDevic
 		Subtitle:      sub,
 		Connected:     n.Online,
 		Connecting:    n.Connecting,
-		TransportKind: n.ActiveRoute,
+		TransportKind: tk,
 	}
 }
 
@@ -212,6 +222,7 @@ func (l *settingsTargetList) appendRemote(hosts []kongproto.HostRecord) {
 			continue
 		}
 		conn, _ := l.gw.RemoteConnSnapshot(h.ID)
+		tk := l.gw.HostTransportKind(h, conn)
 		sub := l.tx.SettingsTargetOfflineBadge()
 		switch {
 		case h.Disabled:
@@ -219,10 +230,12 @@ func (l *settingsTargetList) appendRemote(hosts []kongproto.HostRecord) {
 		case conn.Connecting:
 			sub = l.tx.SidebarConnecting()
 		case conn.Connected:
-			tk := l.gw.HostTransportKind(h, conn)
-			if tk != "" {
+			switch {
+			case tk == "tailscale" && l.gw.HostTailnetSubnetRouted(h, conn):
+				sub = l.tx.RemoteTransportTailscaleSubnet()
+			case tk != "":
 				sub = kit.TransportBadgeText(l.tx, tk)
-			} else {
+			default:
 				sub = l.tx.SettingsTargetOnlineBadge()
 			}
 		}
@@ -233,7 +246,7 @@ func (l *settingsTargetList) appendRemote(hosts []kongproto.HostRecord) {
 			Subtitle:      sub,
 			Connected:     conn.Connected,
 			Connecting:    conn.Connecting,
-			TransportKind: l.gw.HostTransportKind(h, conn),
+			TransportKind: tk,
 		})
 		l.markSeen(h.ID, h.HostID)
 	}

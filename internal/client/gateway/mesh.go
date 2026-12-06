@@ -68,13 +68,28 @@ func ClassifyEndpointTransport(ep string) string {
 	return kongproto.TransportForEndpoint(ep)
 }
 
+// EndpointUsesTailnetSubnet reports whether a private endpoint is reached
+// through a tailnet subnet router rather than the local LAN.
+func EndpointUsesTailnetSubnet(ep string, localNet kongproto.NetworkStatus) bool {
+	if len(localNet.SubnetRoutes) == 0 || ClassifyEndpointTransport(ep) != "lan" {
+		return false
+	}
+	return kongproto.HostInSubnetRoutes(endpointHostname(ep), localNet.SubnetRoutes)
+}
+
 func ClassifyEndpointTransportWithNetwork(ep string, localNet kongproto.NetworkStatus) string {
 	base := ClassifyEndpointTransport(ep)
-	if base != "https" {
+	if base != "https" && base != "lan" {
 		return base
 	}
 	host := endpointHostname(ep)
 	if host == "" {
+		return base
+	}
+	if base == "lan" {
+		if EndpointUsesTailnetSubnet(ep, localNet) {
+			return "tailscale"
+		}
 		return base
 	}
 	if suffix := tailnetDomainSuffix(localNet.DNSName); suffix != "" && strings.HasSuffix(host, "."+suffix) && len(host) > len(suffix)+1 {
@@ -118,7 +133,7 @@ func ClassifyConnectedTransport(ep string, status kongproto.ServerStatus) string
 
 func (g *Manager) HostTransportKind(rec kongproto.HostRecord, conn ServerConnState) string {
 	if conn.Connected {
-		if conn.TransportKind == "relay" || conn.TransportKind == "p2p" || conn.TransportKind == "ssh" || conn.TransportKind == "tailscale" || conn.TransportKind == "lan" {
+		if conn.TransportKind == "relay" || conn.TransportKind == "p2p" || conn.TransportKind == "ssh" || conn.TransportKind == "tailscale" {
 			return conn.TransportKind
 		}
 		ep := conn.ActiveEndpoint
@@ -126,14 +141,21 @@ func (g *Manager) HostTransportKind(rec kongproto.HostRecord, conn ServerConnSta
 			ep = rec.Endpoints[0]
 		}
 		if ep != "" {
-			return ClassifyConnectedTransport(ep, conn.Status)
+			kind := ClassifyConnectedTransport(ep, conn.Status)
+			if kind == "lan" && EndpointUsesTailnetSubnet(ep, g.srv.Status.Network) {
+				return "tailscale"
+			}
+			return kind
+		}
+		if conn.TransportKind == "lan" {
+			return conn.TransportKind
 		}
 	}
 	tk := conn.TransportKind
 	if tk == "" && len(rec.Endpoints) > 0 {
 		return ClassifyEndpointTransportWithNetwork(rec.Endpoints[0], g.srv.Status.Network)
 	}
-	if tk == "https" && len(rec.Endpoints) > 0 {
+	if (tk == "https" || tk == "lan") && len(rec.Endpoints) > 0 {
 		if upgraded := ClassifyEndpointTransportWithNetwork(rec.Endpoints[0], g.srv.Status.Network); upgraded == "tailscale" {
 			return upgraded
 		}
@@ -200,8 +222,9 @@ func BuildInitialRouteStates(endpoints []string, localNet kongproto.NetworkStatu
 			continue
 		}
 		routes = append(routes, EndpointRouteState{
-			Endpoint:  trimmed,
-			Transport: ClassifyEndpointTransportWithNetwork(trimmed, localNet),
+			Endpoint:     trimmed,
+			Transport:    ClassifyEndpointTransportWithNetwork(trimmed, localNet),
+			SubnetRouted: EndpointUsesTailnetSubnet(trimmed, localNet),
 		})
 	}
 	return routes
@@ -210,6 +233,7 @@ func BuildInitialRouteStates(endpoints []string, localNet kongproto.NetworkStatu
 type EndpointRouteState struct {
 	Endpoint      string
 	Transport     string
+	SubnetRouted  bool
 	IrohPathKind  string
 	Active        bool
 	Probing       bool
@@ -217,6 +241,36 @@ type EndpointRouteState struct {
 	LastErr       string
 	SkippedReason string
 	CheckedAt     time.Time
+}
+
+// HostTailnetSubnetRouted reports whether the active endpoint for a remote
+// host is reached through a tailnet subnet router.
+func (g *Manager) HostTailnetSubnetRouted(rec kongproto.HostRecord, conn ServerConnState) bool {
+	activeEP := strings.TrimSpace(conn.ActiveEndpoint)
+	fallbackEP := activeEP
+	if fallbackEP == "" && len(rec.Endpoints) > 0 {
+		fallbackEP = strings.TrimSpace(rec.Endpoints[0])
+	}
+	if conn.Connected {
+		switch conn.TransportKind {
+		case "relay", "p2p", "ssh":
+			return false
+		case "tailscale":
+			return EndpointUsesTailnetSubnet(activeEP, g.srv.Status.Network)
+		}
+		if fallbackEP == "" || ClassifyConnectedTransport(fallbackEP, conn.Status) != "lan" {
+			return false
+		}
+		return EndpointUsesTailnetSubnet(fallbackEP, g.srv.Status.Network)
+	}
+	switch conn.TransportKind {
+	case "", "lan", "https":
+		return EndpointUsesTailnetSubnet(fallbackEP, g.srv.Status.Network)
+	case "tailscale":
+		return EndpointUsesTailnetSubnet(activeEP, g.srv.Status.Network)
+	default:
+		return false
+	}
 }
 
 type HostPresenceView struct {
@@ -399,6 +453,8 @@ func (g *Manager) RemoteConnSnapshot(serverID string) (ServerConnState, bool) {
 				rec.IrohDirectAddrs = slices.Clone(gw.IrohDirectAddrs)
 				rec.Source = gw.Source
 				rec.Card = gw.Card
+				rec.RoutePolicy = gw.RoutePolicy
+				rec.P2PPolicy = gw.P2PPolicy
 			} else if gwID != "" {
 				rec.HostID = strings.TrimSpace(gwID)
 			}
@@ -601,6 +657,9 @@ func (g *Manager) UsesGatewayFS(serverID string) bool {
 
 func (g *Manager) LocalDeviceName() string {
 	if g != nil {
+		if system := pathfmt.DisplayHostLabel(g.localSystemDeviceName()); !IsGenericClientLabel(system) {
+			return system
+		}
 		if hl := pathfmt.DisplayHostLabel(g.srv.Status.HostLabel); !IsGenericClientLabel(hl) {
 			return hl
 		}
@@ -613,6 +672,7 @@ func (g *Manager) LocalDeviceName() string {
 	}
 	if hn, err := os.Hostname(); err == nil {
 		hn = strings.TrimSuffix(strings.TrimSpace(hn), ".local")
+		hn = pathfmt.DisplayHostLabel(hn)
 		if hn != "" && !IsGenericClientLabel(hn) {
 			return hn
 		}
@@ -628,7 +688,7 @@ func (g *Manager) LocalDeviceName() string {
 
 // RemoteClientLabelLookup captures UI state for a background pairing or connection.
 func (g *Manager) RemoteClientLabelLookup() func(context.Context) string {
-	if label := strings.TrimSpace(g.prefs.Server.ClientLabel); !kongproto.IsGenericPairedClientLabel(label) {
+	if label := strings.TrimSpace(pathfmt.DisplayHostLabel(g.prefs.Server.ClientLabel)); !kongproto.IsGenericPairedClientLabel(label) {
 		return func(context.Context) string { return label }
 	}
 	lookup := g.host.SystemDeviceNameLookup()
@@ -636,7 +696,7 @@ func (g *Manager) RemoteClientLabelLookup() func(context.Context) string {
 	return func(ctx context.Context) string {
 		if lookup != nil {
 			nameCtx, cancel := context.WithTimeout(ctx, time.Second)
-			name := strings.TrimSpace(lookup(nameCtx))
+			name := strings.TrimSpace(pathfmt.DisplayHostLabel(lookup(nameCtx)))
 			cancel()
 			if !kongproto.IsGenericPairedClientLabel(name) {
 				return name
@@ -647,6 +707,7 @@ func (g *Manager) RemoteClientLabelLookup() func(context.Context) string {
 		}
 		hostname, _ := os.Hostname()
 		label := strings.TrimSuffix(strings.TrimSpace(hostname), ".local")
+		label = pathfmt.DisplayHostLabel(label)
 		if kongproto.IsGenericPairedClientLabel(label) {
 			return ""
 		}

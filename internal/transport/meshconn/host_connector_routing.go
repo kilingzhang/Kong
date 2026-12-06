@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/kongproto"
 )
 
 const (
@@ -189,7 +191,107 @@ func (hc *HostConnector[T]) maybeTriggerChannelRescue(snap LocalNetSnapshot) {
 }
 
 func (hc *HostConnector[T]) maybeStartChannelRescueLocked(snap LocalNetSnapshot) bool {
+	if hc.input.RoutePolicy.FixedChannel() != "" {
+		return false
+	}
 	return hc.maybeStartP2PRescueLocked(snap) || hc.maybeStartTailscaleRescueLocked(snap)
+}
+
+// applyRoutePolicyChange switches an already-connected host to a newly pinned
+// route without dropping the current connection first. The replacement is only
+// promoted after it dials successfully; a failed probe keeps the existing path
+// alive and records the failure on the target channel.
+func (hc *HostConnector[T]) applyRoutePolicyChange(prevRoute kongproto.HostRoutePolicy, prevP2P kongproto.HostP2PPolicy, nextRoute kongproto.HostRoutePolicy, nextP2P kongproto.HostP2PPolicy) {
+	if hc == nil {
+		return
+	}
+	p2pPolicyChanged := prevP2P != nextP2P
+	if nextRoute.FixedChannel() == "" {
+		hc.mu.Lock()
+		hc.routing.resetRescueProbe()
+		if prevRoute.FixedChannel() != "" {
+			// Leaving fixed mode re-enables automatic upgrades. Mark the cached
+			// connection snapshot stale so NotifyNetworkChanged probes LAN and
+			// Tailscale instead of assuming they were already evaluated.
+			hc.connectedSnap.HasLAN = false
+			hc.connectedSnap.TailscaleReady = false
+		}
+		activeChannel := hc.activeChannel
+		connected := hc.state == HostStateConnected
+		paused := hc.paused
+		hc.mu.Unlock()
+		// Returning to auto keeps the current path. Automatic upgrades resume on
+		// the next network or presence signal. A live P2P path is re-dialed only
+		// when the P2P policy itself changed, so relay-only can fall back to
+		// direct.
+		if p2pPolicyChanged && connected && !paused && activeChannel == ChannelP2P {
+			hc.probeFixedRoute(ChannelP2P, hc.currentLocalNet(context.Background()))
+		}
+		if connected && !paused {
+			// Resume automatic LAN/Tailscale upgrades right away instead of
+			// waiting for the next network signal.
+			hc.NotifyNetworkChanged()
+		}
+		return
+	}
+	snap := hc.currentLocalNet(context.Background())
+	hc.mu.Lock()
+	activeChannel := hc.activeChannel
+	connected := hc.state == HostStateConnected
+	paused := hc.paused
+	hc.mu.Unlock()
+	if !connected || paused {
+		return
+	}
+	target := nextRoute.FixedChannel()
+	if target == activeChannel && !(target == ChannelP2P && p2pPolicyChanged) {
+		return
+	}
+	hc.probeFixedRoute(target, snap)
+}
+
+func (hc *HostConnector[T]) probeFixedRoute(channel string, snap LocalNetSnapshot) {
+	if hc == nil || !kongproto.IsHostRouteChannel(channel) {
+		return
+	}
+	hc.mu.Lock()
+	if hc.state != HostStateConnected || hc.paused || hc.upgradeRunning {
+		hc.mu.Unlock()
+		return
+	}
+	hc.upgradeRunning = true
+	input := hc.input
+	cooldown := hc.lanCooldownSig
+	hc.mu.Unlock()
+
+	plan := BuildHostDialPlan(input, snap, cooldown)
+	var endpoints []string
+	for _, cand := range plan.Candidates {
+		if cand.Channel == channel {
+			endpoints = append([]string(nil), cand.Endpoints...)
+			break
+		}
+	}
+	if len(endpoints) == 0 {
+		hc.mu.Lock()
+		hc.upgradeRunning = false
+		msg := "fixed route is not available"
+		for i := range hc.statuses {
+			if hc.statuses[i].Channel == channel {
+				hc.statuses[i].LastError = msg
+				break
+			}
+		}
+		statuses := slices.Clone(hc.statuses)
+		lastErr := hc.lastErr
+		hc.mu.Unlock()
+		if hc.cfg.OnStateChanged != nil {
+			hc.cfg.OnStateChanged(HostStateConnected, statuses, lastErr)
+		}
+		return
+	}
+	endpoints = hc.prioritizeChannelEndpoints(channel, cleanNonEmptyEndpoints(endpoints))
+	go hc.probeChannelUpgrade(channel, endpoints, hc.timeoutForChannel(channel), snap, false, true)
 }
 
 // maybeStartP2PRescueLocked triggers at most one background P2P dial when the

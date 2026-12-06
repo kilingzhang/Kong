@@ -92,14 +92,14 @@ func (h *remoteDesktopHost) IngressHostSnapshot() remotedesktop.IngressHostSnaps
 	h.a.gw.Mu.RLock()
 	store := h.a.gw.BootstrapStore
 	activeID := strings.TrimSpace(h.a.gw.ActiveGatewayID)
-	activeLabel := strings.TrimSpace(h.a.gw.ActiveGatewayLabel)
+	activeLabel := kit.FirstDisplayHostLabel(h.a.gw.ActiveGatewayLabel)
 	h.a.gw.Mu.RUnlock()
 	return remotedesktop.IngressHostSnapshot{
 		Store:          store,
 		ActiveID:       activeID,
 		ActiveLabel:    activeLabel,
 		ServerHostID:   strings.TrimSpace(h.a.server.Status.HostID),
-		ServerLabel:    h.a.server.Status.HostLabel,
+		ServerLabel:    kit.FirstDisplayHostLabel(h.a.server.Status.HostLabel),
 		ServerNodeCard: h.a.server.Status.NodeCard,
 		ServerTLSFP:    h.a.server.Status.Network.TLSFingerprint,
 		ServerIrohURL:  h.a.server.Status.Network.IrohRelayURL,
@@ -118,7 +118,7 @@ func (h *remoteDesktopHost) HostEnrichmentSnapshot() remotedesktop.HostEnrichmen
 	for i, e := range regCopy {
 		cloudEntries[i] = remotedesktop.CloudHostEntry{
 			HostID:          e.HostID,
-			Label:           e.Label,
+			Label:           kit.FirstDisplayHostLabel(e.Label),
 			Endpoints:       e.Endpoints,
 			TLSFingerprint:  e.TLSFingerprint,
 			IrohRelayURL:    e.IrohRelayURL,
@@ -162,7 +162,7 @@ func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
 			_ = store.Put(gateway.BootstrapGateway{
 				ID:              gwID,
 				HostID:          strings.TrimSpace(rec.HostID),
-				Label:           strings.TrimSpace(rec.Label),
+				Label:           kit.HostRecordDisplayLabel(rec),
 				Endpoints:       slices.Clone(rec.Endpoints),
 				TLSFingerprint:  strings.TrimSpace(rec.TLSFingerprint),
 				IrohRelayURL:    strings.TrimSpace(rec.IrohRelayURL),
@@ -275,7 +275,7 @@ func (h *remoteDesktopHost) SaveHostRemoteDesktopPrefs(rec kongproto.HostRecord)
 			_ = store.Put(gateway.BootstrapGateway{
 				ID:                gwID,
 				HostID:            strings.TrimSpace(rec.HostID),
-				Label:             strings.TrimSpace(rec.Label),
+				Label:             kit.HostRecordDisplayLabel(rec),
 				RemoteDesktopMode: mode,
 				AppleShareAddr:    addr,
 				AppleShareUser:    user,

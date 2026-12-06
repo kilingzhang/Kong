@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 )
 
 type iosDeviceInfo struct {
@@ -623,7 +624,7 @@ func pushIOSAcrossMesh(
 				client.Close(context.Background())
 				return
 			}
-			label := strings.TrimSpace(status.HostLabel)
+			label := pathfmt.DisplayHostLabel(status.HostLabel)
 			if label == "" {
 				label = selector
 			}

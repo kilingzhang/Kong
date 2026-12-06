@@ -102,7 +102,7 @@ func (s *Service) pendingCountsBySession() (map[string]sessionPendingCounts, map
 		}
 		count := counts[sid]
 		count.total++
-		if entry.req.Kind != agentproto.PendingRequestUserInput {
+		if !agentproto.PendingRequestIsUserInput(entry.req) {
 			count.approvals++
 		}
 		counts[sid] = count
@@ -137,7 +137,7 @@ func (s *Service) pendingCountsForSession(sessionID string) sessionPendingCounts
 			continue
 		}
 		count.total++
-		if entry.req.Kind != agentproto.PendingRequestUserInput {
+		if !agentproto.PendingRequestIsUserInput(entry.req) {
 			count.approvals++
 		}
 	}

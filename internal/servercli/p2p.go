@@ -14,6 +14,7 @@ import (
 	"kong/internal/kongd"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
 	"kong/internal/transport/relay"
 )
@@ -141,11 +142,13 @@ func configureP2PClientOptions(
 			opts.TLSFingerprint = fp
 		}
 		if strings.TrimSpace(rec.RelayURL) == "" {
-			return kongrpc.ClientOptions{}, fmt.Errorf("host %q has no relay_url credential configured", rec.Label)
+			label := pathfmt.FirstNonEmptyString(pathfmt.DisplayHostLabel(rec.Label), rec.Label, rec.ID)
+			return kongrpc.ClientOptions{}, fmt.Errorf("host %q has no relay_url credential configured", label)
 		}
 		cfg, pErr := relay.ParseURL(rec.RelayURL)
 		if pErr != nil {
-			return kongrpc.ClientOptions{}, fmt.Errorf("parse relay_url for %q: %w", rec.Label, pErr)
+			label := pathfmt.FirstNonEmptyString(pathfmt.DisplayHostLabel(rec.Label), rec.Label, rec.ID)
+			return kongrpc.ClientOptions{}, fmt.Errorf("parse relay_url for %q: %w", label, pErr)
 		}
 		targetHID := relayHostID
 		if strings.TrimSpace(rec.HostID) != "" {

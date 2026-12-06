@@ -42,10 +42,20 @@ func DialP2PHost(ctx context.Context, stateDir string, rec kongproto.HostRecord,
 	if !ok || irohID == "" {
 		return meshconn.P2PDialResult{}, errors.New("remote host has not published an Iroh P2P endpoint yet; update Kong on that host")
 	}
+	relayURL := strings.TrimSpace(rec.IrohRelayURL)
+	directAddrs := append([]string(nil), rec.IrohDirectAddrs...)
+	relayOnly := rec.P2PPolicy.RelayOnly()
+	if relayOnly {
+		if fixed := strings.TrimSpace(rec.P2PPolicy.RelayURL); fixed != "" {
+			relayURL = fixed
+		}
+		directAddrs = nil
+	}
 	return meshconn.DialIrohP2P(ctx, nil, meshconn.IrohDialOptions{
 		EndpointID:  irohID,
-		RelayURL:    strings.TrimSpace(rec.IrohRelayURL),
-		DirectAddrs: append([]string(nil), rec.IrohDirectAddrs...),
+		RelayURL:    relayURL,
+		DirectAddrs: directAddrs,
+		RelayOnly:   relayOnly,
 	})
 }
 

@@ -549,8 +549,13 @@ func (g *Manager) IngressGatewayDisplayLabel() string {
 	if g == nil {
 		return ""
 	}
+	if g.host != nil && g.host.IsDesktopPlatform() {
+		if name := pathfmt.DisplayDeviceLabel(g.LocalDeviceName()); name != "" {
+			return name
+		}
+	}
 	g.rt.Mu.RLock()
-	lbl := pathfmt.DisplayHostLabel(g.rt.ActiveGatewayLabel)
+	lbl := hostDisplayName(g.rt.ActiveGatewayLabel)
 	g.rt.Mu.RUnlock()
 	if g.srv != nil && g.srv.Connected {
 		if name := hostDisplayName(g.srv.Status.HostLabel, g.srv.Status.Settings.Hostname); name != "" {
@@ -650,7 +655,7 @@ func (g *Manager) IngressGatewayCandidates(tx locales.Messages) []IngressGateway
 			if n.IsIngress {
 				opts = append(opts, IngressGatewayOption{
 					ID:       pathfmt.FirstNonEmptyString(n.HostID, n.ID, activeID),
-					Label:    pathfmt.FirstNonEmptyString(n.Label, g.IngressGatewayDisplayLabel()),
+					Label:    pathfmt.FirstNonEmptyString(meshNodeSummaryDisplayLabel(n), g.IngressGatewayDisplayLabel()),
 					Subtitle: activeRouteLabel,
 					Active:   true,
 				})
@@ -665,7 +670,7 @@ func (g *Manager) IngressGatewayCandidates(tx locales.Messages) []IngressGateway
 			}
 			opts = append(opts, IngressGatewayOption{
 				ID:       n.ID,
-				Label:    pathfmt.FirstNonEmptyString(n.Label, g.ServerLabel(n.ID)),
+				Label:    pathfmt.FirstNonEmptyString(meshNodeSummaryDisplayLabel(n), g.ServerLabel(n.ID)),
 				Subtitle: sub,
 				Active:   false,
 			})

@@ -41,7 +41,7 @@ func (d *Controller) renderRemoteHostRoutes(c *ui.Context, p kit.Palette, card u
 
 	ui.Column(c.Key("remote-routes-section-" + hostRec.ID)).FillWidth().Gap(4).Children(func() {
 		d.renderRemoteRoutesToggleBar(c, remoteRoutesToggleBarArgs{
-			t: t, p: p, tx: tx, hostID: hostRec.ID, toggleLbl: toggleLbl,
+			t: t, p: p, tx: tx, hostID: hostRec.ID, hostRec: hostRec, conn: conn, toggleLbl: toggleLbl,
 			toggleH: toggleH, routeCount: len(routeList),
 			expanded: expanded, anyProbing: anyProbing, allProbing: allProbing, disableMotion: disableMotion,
 		})

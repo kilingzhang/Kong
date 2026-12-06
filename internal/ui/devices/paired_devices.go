@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -34,15 +35,17 @@ func (d *Controller) pairedDeviceLabel(tx locales.Messages, label, platform stri
 	}
 	if hostID != "" {
 		for _, node := range d.host.MeshNodesSnapshot() {
-			if (strings.EqualFold(strings.TrimSpace(node.HostID), hostID) || strings.EqualFold(strings.TrimSpace(node.ID), hostID)) &&
-				kit.DisplayHostLabel(node.Label) != "" {
-				return kit.DisplayHostLabel(node.Label)
+			if strings.EqualFold(strings.TrimSpace(node.HostID), hostID) || strings.EqualFold(strings.TrimSpace(node.ID), hostID) {
+				if label := meshNodeSummaryDisplayLabel(node); label != "" {
+					return label
+				}
 			}
 		}
 		for _, host := range d.host.RemoteHostsSnapshot() {
-			if (strings.EqualFold(strings.TrimSpace(host.HostID), hostID) || strings.EqualFold(strings.TrimSpace(host.ID), hostID)) &&
-				kit.DisplayHostLabel(host.Label) != "" {
-				return kit.DisplayHostLabel(host.Label)
+			if strings.EqualFold(strings.TrimSpace(host.HostID), hostID) || strings.EqualFold(strings.TrimSpace(host.ID), hostID) {
+				if label := kit.HostRecordDisplayLabel(host); label != "" {
+					return label
+				}
 			}
 		}
 		if resolved := kit.FirstDisplayHostLabel(d.host.ServerLabel(hostID)); resolved != "" &&
@@ -59,6 +62,17 @@ func (d *Controller) pairedDeviceLabel(tx locales.Messages, label, platform stri
 		return tx.DevicesPairedUnnamedMobile()
 	}
 	return tx.DevicesPairedUnnamed()
+}
+
+func meshNodeSummaryDisplayLabel(node kongrpc.MeshNodeSummary) string {
+	values := []string{node.Label}
+	if node.Capabilities != nil {
+		values = append(values, node.Capabilities.Hostname)
+	}
+	if node.NodeCard != nil {
+		values = append(values, node.NodeCard.Label, node.NodeCard.Capabilities.Hostname)
+	}
+	return kit.FirstDisplayHostLabel(values...)
 }
 
 func pairedDeviceSubtitle(tx locales.Messages, device kongproto.PairedClientSummary) string {

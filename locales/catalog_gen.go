@@ -9398,36 +9398,6 @@ func (msgs Messages) AgentSlashNewDesc() string {
 	return Catalog.Format(msgs.locale, "agentSlashNewDesc", nil)
 }
 
-// AgentSlashModelDesc says "Switch model or reasoning effort"
-// in the language the app shows.
-func AgentSlashModelDesc() string { return In(i18n.Locale()).AgentSlashModelDesc() }
-
-// AgentSlashModelDesc says "Switch model or reasoning effort"
-// in the language of msgs.
-func (msgs Messages) AgentSlashModelDesc() string {
-	return Catalog.Format(msgs.locale, "agentSlashModelDesc", nil)
-}
-
-// AgentSlashSandboxDesc says "Cycle sandbox permissions"
-// in the language the app shows.
-func AgentSlashSandboxDesc() string { return In(i18n.Locale()).AgentSlashSandboxDesc() }
-
-// AgentSlashSandboxDesc says "Cycle sandbox permissions"
-// in the language of msgs.
-func (msgs Messages) AgentSlashSandboxDesc() string {
-	return Catalog.Format(msgs.locale, "agentSlashSandboxDesc", nil)
-}
-
-// AgentSlashFastDesc says "Toggle Fast mode"
-// in the language the app shows.
-func AgentSlashFastDesc() string { return In(i18n.Locale()).AgentSlashFastDesc() }
-
-// AgentSlashFastDesc says "Toggle Fast mode"
-// in the language of msgs.
-func (msgs Messages) AgentSlashFastDesc() string {
-	return Catalog.Format(msgs.locale, "agentSlashFastDesc", nil)
-}
-
 // AgentSlashClearDesc says "Clear current draft & attachments"
 // in the language the app shows.
 func AgentSlashClearDesc() string { return In(i18n.Locale()).AgentSlashClearDesc() }
@@ -11672,16 +11642,6 @@ func TrayExitScreensaver() string { return In(i18n.Locale()).TrayExitScreensaver
 // in the language of msgs.
 func (msgs Messages) TrayExitScreensaver() string {
 	return Catalog.Format(msgs.locale, "trayExitScreensaver", nil)
-}
-
-// AgentSlashEffortDesc says "Cycle reasoning effort"
-// in the language the app shows.
-func AgentSlashEffortDesc() string { return In(i18n.Locale()).AgentSlashEffortDesc() }
-
-// AgentSlashEffortDesc says "Cycle reasoning effort"
-// in the language of msgs.
-func (msgs Messages) AgentSlashEffortDesc() string {
-	return Catalog.Format(msgs.locale, "agentSlashEffortDesc", nil)
 }
 
 // AgentReqSuggestedRule says "Suggested rule"
@@ -23906,6 +23866,68 @@ func (msgs Messages) ServerIrohRelayCopyAll() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayCopyAll", nil)
 }
 
+// ServerIrohRelayAutoSelect says "Automatically pick the fastest"
+// in the language the app shows.
+func ServerIrohRelayAutoSelect() string { return In(i18n.Locale()).ServerIrohRelayAutoSelect() }
+
+// ServerIrohRelayAutoSelect says "Automatically pick the fastest"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayAutoSelect() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayAutoSelect", nil)
+}
+
+// ServerIrohRelayAutoDetail says "Uses the lowest-latency relay from your relay pool."
+// in the language the app shows.
+func ServerIrohRelayAutoDetail() string { return In(i18n.Locale()).ServerIrohRelayAutoDetail() }
+
+// ServerIrohRelayAutoDetail says "Uses the lowest-latency relay from your relay pool."
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayAutoDetail() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayAutoDetail", nil)
+}
+
+// ServerIrohRelayFixedTag says "Fixed"
+// in the language the app shows.
+func ServerIrohRelayFixedTag() string { return In(i18n.Locale()).ServerIrohRelayFixedTag() }
+
+// ServerIrohRelayFixedTag says "Fixed"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayFixedTag() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayFixedTag", nil)
+}
+
+// ServerIrohRelayUseFixed says "Use"
+// in the language the app shows.
+func ServerIrohRelayUseFixed() string { return In(i18n.Locale()).ServerIrohRelayUseFixed() }
+
+// ServerIrohRelayUseFixed says "Use"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayUseFixed() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayUseFixed", nil)
+}
+
+// ServerIrohRelayFixedMergeNote says "A fixed relay is used alone; other relays are not merged."
+// in the language the app shows.
+func ServerIrohRelayFixedMergeNote() string { return In(i18n.Locale()).ServerIrohRelayFixedMergeNote() }
+
+// ServerIrohRelayFixedMergeNote says "A fixed relay is used alone; other relays are not merged."
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayFixedMergeNote() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayFixedMergeNote", nil)
+}
+
+// ServerIrohRelayFixedNoteFmt says "Pinned to {relay}"
+// in the language the app shows.
+func ServerIrohRelayFixedNoteFmt(relay string) string {
+	return In(i18n.Locale()).ServerIrohRelayFixedNoteFmt(relay)
+}
+
+// ServerIrohRelayFixedNoteFmt says "Pinned to {relay}"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayFixedNoteFmt(relay string) string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayFixedNoteFmt", map[string]any{"relay": relay})
+}
+
 // ServerIrohPrivateDiscoveryLabel says "Private Discovery Only"
 // in the language the app shows.
 func ServerIrohPrivateDiscoveryLabel() string {
@@ -32128,6 +32150,16 @@ func (msgs Messages) SchedTaskRunStatusFailed() string {
 	return Catalog.Format(msgs.locale, "schedTaskRunStatusFailed", nil)
 }
 
+// SchedTaskRunStatusPaused says "Loop paused"
+// in the language the app shows.
+func SchedTaskRunStatusPaused() string { return In(i18n.Locale()).SchedTaskRunStatusPaused() }
+
+// SchedTaskRunStatusPaused says "Loop paused"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRunStatusPaused() string {
+	return Catalog.Format(msgs.locale, "schedTaskRunStatusPaused", nil)
+}
+
 // SchedTaskOpenThread says "Open thread"
 // in the language the app shows.
 func SchedTaskOpenThread() string { return In(i18n.Locale()).SchedTaskOpenThread() }
@@ -35864,6 +35896,158 @@ func RemoteRouteCopied() string { return In(i18n.Locale()).RemoteRouteCopied() }
 // in the language of msgs.
 func (msgs Messages) RemoteRouteCopied() string {
 	return Catalog.Format(msgs.locale, "remoteRouteCopied", nil)
+}
+
+// RemoteRoutePolicyTitle says "Connection route"
+// in the language the app shows.
+func RemoteRoutePolicyTitle() string { return In(i18n.Locale()).RemoteRoutePolicyTitle() }
+
+// RemoteRoutePolicyTitle says "Connection route"
+// in the language of msgs.
+func (msgs Messages) RemoteRoutePolicyTitle() string {
+	return Catalog.Format(msgs.locale, "remoteRoutePolicyTitle", nil)
+}
+
+// RemoteRoutePolicyAuto says "Auto"
+// in the language the app shows.
+func RemoteRoutePolicyAuto() string { return In(i18n.Locale()).RemoteRoutePolicyAuto() }
+
+// RemoteRoutePolicyAuto says "Auto"
+// in the language of msgs.
+func (msgs Messages) RemoteRoutePolicyAuto() string {
+	return Catalog.Format(msgs.locale, "remoteRoutePolicyAuto", nil)
+}
+
+// RemoteRoutePolicyAutoDetail says "Automatically picks the fastest available route."
+// in the language the app shows.
+func RemoteRoutePolicyAutoDetail() string { return In(i18n.Locale()).RemoteRoutePolicyAutoDetail() }
+
+// RemoteRoutePolicyAutoDetail says "Automatically picks the fastest available route."
+// in the language of msgs.
+func (msgs Messages) RemoteRoutePolicyAutoDetail() string {
+	return Catalog.Format(msgs.locale, "remoteRoutePolicyAutoDetail", nil)
+}
+
+// RemoteRoutePolicyFixedFmt says "Fixed · {channel}"
+// in the language the app shows.
+func RemoteRoutePolicyFixedFmt(channel string) string {
+	return In(i18n.Locale()).RemoteRoutePolicyFixedFmt(channel)
+}
+
+// RemoteRoutePolicyFixedFmt says "Fixed · {channel}"
+// in the language of msgs.
+func (msgs Messages) RemoteRoutePolicyFixedFmt(channel string) string {
+	return Catalog.Format(msgs.locale, "remoteRoutePolicyFixedFmt", map[string]any{"channel": channel})
+}
+
+// RemoteRoutePolicyFixedHint says "Fixed (no automatic fallback)"
+// in the language the app shows.
+func RemoteRoutePolicyFixedHint() string { return In(i18n.Locale()).RemoteRoutePolicyFixedHint() }
+
+// RemoteRoutePolicyFixedHint says "Fixed (no automatic fallback)"
+// in the language of msgs.
+func (msgs Messages) RemoteRoutePolicyFixedHint() string {
+	return Catalog.Format(msgs.locale, "remoteRoutePolicyFixedHint", nil)
+}
+
+// RemoteRoutePolicyFixedDetail says "Only the fixed route is dialed; automatic switching is off."
+// in the language the app shows.
+func RemoteRoutePolicyFixedDetail() string { return In(i18n.Locale()).RemoteRoutePolicyFixedDetail() }
+
+// RemoteRoutePolicyFixedDetail says "Only the fixed route is dialed; automatic switching is off."
+// in the language of msgs.
+func (msgs Messages) RemoteRoutePolicyFixedDetail() string {
+	return Catalog.Format(msgs.locale, "remoteRoutePolicyFixedDetail", nil)
+}
+
+// RemoteRoutePolicyPin says "Fix"
+// in the language the app shows.
+func RemoteRoutePolicyPin() string { return In(i18n.Locale()).RemoteRoutePolicyPin() }
+
+// RemoteRoutePolicyPin says "Fix"
+// in the language of msgs.
+func (msgs Messages) RemoteRoutePolicyPin() string {
+	return Catalog.Format(msgs.locale, "remoteRoutePolicyPin", nil)
+}
+
+// RemoteRoutePolicyPinned says "Fixed"
+// in the language the app shows.
+func RemoteRoutePolicyPinned() string { return In(i18n.Locale()).RemoteRoutePolicyPinned() }
+
+// RemoteRoutePolicyPinned says "Fixed"
+// in the language of msgs.
+func (msgs Messages) RemoteRoutePolicyPinned() string {
+	return Catalog.Format(msgs.locale, "remoteRoutePolicyPinned", nil)
+}
+
+// RemoteRoutePolicyPinTooltip says "Always use this route for this device"
+// in the language the app shows.
+func RemoteRoutePolicyPinTooltip() string { return In(i18n.Locale()).RemoteRoutePolicyPinTooltip() }
+
+// RemoteRoutePolicyPinTooltip says "Always use this route for this device"
+// in the language of msgs.
+func (msgs Messages) RemoteRoutePolicyPinTooltip() string {
+	return Catalog.Format(msgs.locale, "remoteRoutePolicyPinTooltip", nil)
+}
+
+// RemoteChannelSkipFixedOther says "Fixed to another route"
+// in the language the app shows.
+func RemoteChannelSkipFixedOther() string { return In(i18n.Locale()).RemoteChannelSkipFixedOther() }
+
+// RemoteChannelSkipFixedOther says "Fixed to another route"
+// in the language of msgs.
+func (msgs Messages) RemoteChannelSkipFixedOther() string {
+	return Catalog.Format(msgs.locale, "remoteChannelSkipFixedOther", nil)
+}
+
+// RemoteP2PPolicyTitle says "P2P path"
+// in the language the app shows.
+func RemoteP2PPolicyTitle() string { return In(i18n.Locale()).RemoteP2PPolicyTitle() }
+
+// RemoteP2PPolicyTitle says "P2P path"
+// in the language of msgs.
+func (msgs Messages) RemoteP2PPolicyTitle() string {
+	return Catalog.Format(msgs.locale, "remoteP2PPolicyTitle", nil)
+}
+
+// RemoteP2PPolicyAuto says "Auto (prefer direct)"
+// in the language the app shows.
+func RemoteP2PPolicyAuto() string { return In(i18n.Locale()).RemoteP2PPolicyAuto() }
+
+// RemoteP2PPolicyAuto says "Auto (prefer direct)"
+// in the language of msgs.
+func (msgs Messages) RemoteP2PPolicyAuto() string {
+	return Catalog.Format(msgs.locale, "remoteP2PPolicyAuto", nil)
+}
+
+// RemoteP2PRelayPeerDetail says "Peer's current relay"
+// in the language the app shows.
+func RemoteP2PRelayPeerDetail() string { return In(i18n.Locale()).RemoteP2PRelayPeerDetail() }
+
+// RemoteP2PRelayPeerDetail says "Peer's current relay"
+// in the language of msgs.
+func (msgs Messages) RemoteP2PRelayPeerDetail() string {
+	return Catalog.Format(msgs.locale, "remoteP2PRelayPeerDetail", nil)
+}
+
+// RemoteP2PRelayNeedsPeer says "The peer must also use this relay"
+// in the language the app shows.
+func RemoteP2PRelayNeedsPeer() string { return In(i18n.Locale()).RemoteP2PRelayNeedsPeer() }
+
+// RemoteP2PRelayNeedsPeer says "The peer must also use this relay"
+// in the language of msgs.
+func (msgs Messages) RemoteP2PRelayNeedsPeer() string {
+	return Catalog.Format(msgs.locale, "remoteP2PRelayNeedsPeer", nil)
+}
+
+// RemoteP2PRelayNone says "The peer has not advertised a relay yet"
+// in the language the app shows.
+func RemoteP2PRelayNone() string { return In(i18n.Locale()).RemoteP2PRelayNone() }
+
+// RemoteP2PRelayNone says "The peer has not advertised a relay yet"
+// in the language of msgs.
+func (msgs Messages) RemoteP2PRelayNone() string {
+	return Catalog.Format(msgs.locale, "remoteP2PRelayNone", nil)
 }
 
 // RemoteStatusAuthFailed says "Authentication failed — re-pair required"
@@ -41756,6 +41940,30 @@ func (msgs Messages) RemoteTransportTailscaleDERPFmt(relay string) string {
 	return Catalog.Format(msgs.locale, "remoteTransportTailscaleDERPFmt", map[string]any{"relay": relay})
 }
 
+// RemoteTransportTailscaleSubnet says "Tailscale Subnet"
+// in the language the app shows.
+func RemoteTransportTailscaleSubnet() string {
+	return In(i18n.Locale()).RemoteTransportTailscaleSubnet()
+}
+
+// RemoteTransportTailscaleSubnet says "Tailscale Subnet"
+// in the language of msgs.
+func (msgs Messages) RemoteTransportTailscaleSubnet() string {
+	return Catalog.Format(msgs.locale, "remoteTransportTailscaleSubnet", nil)
+}
+
+// RemoteTransportTailscaleSubnetDERPFmt says "Tailscale Subnet · {relay}"
+// in the language the app shows.
+func RemoteTransportTailscaleSubnetDERPFmt(relay string) string {
+	return In(i18n.Locale()).RemoteTransportTailscaleSubnetDERPFmt(relay)
+}
+
+// RemoteTransportTailscaleSubnetDERPFmt says "Tailscale Subnet · {relay}"
+// in the language of msgs.
+func (msgs Messages) RemoteTransportTailscaleSubnetDERPFmt(relay string) string {
+	return Catalog.Format(msgs.locale, "remoteTransportTailscaleSubnetDERPFmt", map[string]any{"relay": relay})
+}
+
 // RemoteDesktopMetricTraffic says "Traffic"
 // in the language the app shows.
 func RemoteDesktopMetricTraffic() string { return In(i18n.Locale()).RemoteDesktopMetricTraffic() }
@@ -42146,6 +42354,36 @@ func (msgs Messages) SidebarRowsComfortable() string {
 	return Catalog.Format(msgs.locale, "sidebarRowsComfortable", nil)
 }
 
+// SidebarHideIdleEnable says "Only show active & attention"
+// in the language the app shows.
+func SidebarHideIdleEnable() string { return In(i18n.Locale()).SidebarHideIdleEnable() }
+
+// SidebarHideIdleEnable says "Only show active & attention"
+// in the language of msgs.
+func (msgs Messages) SidebarHideIdleEnable() string {
+	return Catalog.Format(msgs.locale, "sidebarHideIdleEnable", nil)
+}
+
+// SidebarHideIdleDisable says "Show idle sessions"
+// in the language the app shows.
+func SidebarHideIdleDisable() string { return In(i18n.Locale()).SidebarHideIdleDisable() }
+
+// SidebarHideIdleDisable says "Show idle sessions"
+// in the language of msgs.
+func (msgs Messages) SidebarHideIdleDisable() string {
+	return Catalog.Format(msgs.locale, "sidebarHideIdleDisable", nil)
+}
+
+// SidebarHideIdleEmpty says "No running or attention sessions"
+// in the language the app shows.
+func SidebarHideIdleEmpty() string { return In(i18n.Locale()).SidebarHideIdleEmpty() }
+
+// SidebarHideIdleEmpty says "No running or attention sessions"
+// in the language of msgs.
+func (msgs Messages) SidebarHideIdleEmpty() string {
+	return Catalog.Format(msgs.locale, "sidebarHideIdleEmpty", nil)
+}
+
 // SidebarSettleRead says "Settle read"
 // in the language the app shows.
 func SidebarSettleRead() string { return In(i18n.Locale()).SidebarSettleRead() }
@@ -42382,13 +42620,13 @@ func (msgs Messages) SidebarLoopReasonFile(count int, target string) string {
 	return Catalog.Format(msgs.locale, "sidebarLoopReasonFile", map[string]any{"count": count, "target": target})
 }
 
-// SidebarLoopReasonScope says "Modified {count} files outside workspace: {target}"
+// SidebarLoopReasonScope says "Modified {count} files outside workspace. Latest change: {target}"
 // in the language the app shows.
 func SidebarLoopReasonScope(count int, target string) string {
 	return In(i18n.Locale()).SidebarLoopReasonScope(count, target)
 }
 
-// SidebarLoopReasonScope says "Modified {count} files outside workspace: {target}"
+// SidebarLoopReasonScope says "Modified {count} files outside workspace. Latest change: {target}"
 // in the language of msgs.
 func (msgs Messages) SidebarLoopReasonScope(count int, target string) string {
 	return Catalog.Format(msgs.locale, "sidebarLoopReasonScope", map[string]any{"count": count, "target": target})
@@ -42404,34 +42642,24 @@ func (msgs Messages) SidebarStatusLoopAlert() string {
 	return Catalog.Format(msgs.locale, "sidebarStatusLoopAlert", nil)
 }
 
-// SidebarStatusDecision says "Needs decision"
+// SidebarStatusAwaitingInput says "Awaiting input"
 // in the language the app shows.
-func SidebarStatusDecision() string { return In(i18n.Locale()).SidebarStatusDecision() }
+func SidebarStatusAwaitingInput() string { return In(i18n.Locale()).SidebarStatusAwaitingInput() }
 
-// SidebarStatusDecision says "Needs decision"
+// SidebarStatusAwaitingInput says "Awaiting input"
 // in the language of msgs.
-func (msgs Messages) SidebarStatusDecision() string {
-	return Catalog.Format(msgs.locale, "sidebarStatusDecision", nil)
+func (msgs Messages) SidebarStatusAwaitingInput() string {
+	return Catalog.Format(msgs.locale, "sidebarStatusAwaitingInput", nil)
 }
 
-// SidebarStatusReview says "Ready to review"
+// SidebarStatusPlanReady says "Plan ready"
 // in the language the app shows.
-func SidebarStatusReview() string { return In(i18n.Locale()).SidebarStatusReview() }
+func SidebarStatusPlanReady() string { return In(i18n.Locale()).SidebarStatusPlanReady() }
 
-// SidebarStatusReview says "Ready to review"
+// SidebarStatusPlanReady says "Plan ready"
 // in the language of msgs.
-func (msgs Messages) SidebarStatusReview() string {
-	return Catalog.Format(msgs.locale, "sidebarStatusReview", nil)
-}
-
-// SidebarStatusFyi says "Note"
-// in the language the app shows.
-func SidebarStatusFyi() string { return In(i18n.Locale()).SidebarStatusFyi() }
-
-// SidebarStatusFyi says "Note"
-// in the language of msgs.
-func (msgs Messages) SidebarStatusFyi() string {
-	return Catalog.Format(msgs.locale, "sidebarStatusFyi", nil)
+func (msgs Messages) SidebarStatusPlanReady() string {
+	return Catalog.Format(msgs.locale, "sidebarStatusPlanReady", nil)
 }
 
 // SidebarHoverAllow says "Allow"
@@ -42982,4 +43210,592 @@ func PaletteCmdDecisionDeck() string { return In(i18n.Locale()).PaletteCmdDecisi
 // in the language of msgs.
 func (msgs Messages) PaletteCmdDecisionDeck() string {
 	return Catalog.Format(msgs.locale, "paletteCmdDecisionDeck", nil)
+}
+
+// AgentsModelServicesHeading says "Model Services"
+// in the language the app shows.
+func AgentsModelServicesHeading() string { return In(i18n.Locale()).AgentsModelServicesHeading() }
+
+// AgentsModelServicesHeading says "Model Services"
+// in the language of msgs.
+func (msgs Messages) AgentsModelServicesHeading() string {
+	return Catalog.Format(msgs.locale, "agentsModelServicesHeading", nil)
+}
+
+// AiProvidersTitle says "AI Providers"
+// in the language the app shows.
+func AiProvidersTitle() string { return In(i18n.Locale()).AiProvidersTitle() }
+
+// AiProvidersTitle says "AI Providers"
+// in the language of msgs.
+func (msgs Messages) AiProvidersTitle() string {
+	return Catalog.Format(msgs.locale, "aiProvidersTitle", nil)
+}
+
+// AiProvidersDesc says "Configure OpenAI-compatible endpoints shared by extensions and agent tools."
+// in the language the app shows.
+func AiProvidersDesc() string { return In(i18n.Locale()).AiProvidersDesc() }
+
+// AiProvidersDesc says "Configure OpenAI-compatible endpoints shared by extensions and agent tools."
+// in the language of msgs.
+func (msgs Messages) AiProvidersDesc() string {
+	return Catalog.Format(msgs.locale, "aiProvidersDesc", nil)
+}
+
+// AiProvidersSummaryEmpty says "Not configured"
+// in the language the app shows.
+func AiProvidersSummaryEmpty() string { return In(i18n.Locale()).AiProvidersSummaryEmpty() }
+
+// AiProvidersSummaryEmpty says "Not configured"
+// in the language of msgs.
+func (msgs Messages) AiProvidersSummaryEmpty() string {
+	return Catalog.Format(msgs.locale, "aiProvidersSummaryEmpty", nil)
+}
+
+// AiProvidersSummaryCountFmt says "{count} enabled"
+// in the language the app shows.
+func AiProvidersSummaryCountFmt(count int) string {
+	return In(i18n.Locale()).AiProvidersSummaryCountFmt(count)
+}
+
+// AiProvidersSummaryCountFmt says "{count} enabled"
+// in the language of msgs.
+func (msgs Messages) AiProvidersSummaryCountFmt(count int) string {
+	return Catalog.Format(msgs.locale, "aiProvidersSummaryCountFmt", map[string]any{"count": count})
+}
+
+// AiProvidersSummaryDefaultFmt says "{count} enabled · {name}"
+// in the language the app shows.
+func AiProvidersSummaryDefaultFmt(count int, name string) string {
+	return In(i18n.Locale()).AiProvidersSummaryDefaultFmt(count, name)
+}
+
+// AiProvidersSummaryDefaultFmt says "{count} enabled · {name}"
+// in the language of msgs.
+func (msgs Messages) AiProvidersSummaryDefaultFmt(count int, name string) string {
+	return Catalog.Format(msgs.locale, "aiProvidersSummaryDefaultFmt", map[string]any{"count": count, "name": name})
+}
+
+// AiProvidersListHeading says "Configured Providers"
+// in the language the app shows.
+func AiProvidersListHeading() string { return In(i18n.Locale()).AiProvidersListHeading() }
+
+// AiProvidersListHeading says "Configured Providers"
+// in the language of msgs.
+func (msgs Messages) AiProvidersListHeading() string {
+	return Catalog.Format(msgs.locale, "aiProvidersListHeading", nil)
+}
+
+// AiProvidersAddAction says "Add Provider"
+// in the language the app shows.
+func AiProvidersAddAction() string { return In(i18n.Locale()).AiProvidersAddAction() }
+
+// AiProvidersAddAction says "Add Provider"
+// in the language of msgs.
+func (msgs Messages) AiProvidersAddAction() string {
+	return Catalog.Format(msgs.locale, "aiProvidersAddAction", nil)
+}
+
+// AiProvidersEmptyHint says "No AI providers configured yet. Add an OpenAI-compatible gateway (such as local Magpie, OpenAI, DeepSeek, or Ollama) …"
+// in the language the app shows.
+func AiProvidersEmptyHint() string { return In(i18n.Locale()).AiProvidersEmptyHint() }
+
+// AiProvidersEmptyHint says "No AI providers configured yet. Add an OpenAI-compatible gateway (such as local Magpie, OpenAI, DeepSeek, or Ollama) …"
+// in the language of msgs.
+func (msgs Messages) AiProvidersEmptyHint() string {
+	return Catalog.Format(msgs.locale, "aiProvidersEmptyHint", nil)
+}
+
+// AiProvidersProtocolLabel says "Protocol"
+// in the language the app shows.
+func AiProvidersProtocolLabel() string { return In(i18n.Locale()).AiProvidersProtocolLabel() }
+
+// AiProvidersProtocolLabel says "Protocol"
+// in the language of msgs.
+func (msgs Messages) AiProvidersProtocolLabel() string {
+	return Catalog.Format(msgs.locale, "aiProvidersProtocolLabel", nil)
+}
+
+// AiProvidersProtocolOpenAI says "OpenAI-compatible"
+// in the language the app shows.
+func AiProvidersProtocolOpenAI() string { return In(i18n.Locale()).AiProvidersProtocolOpenAI() }
+
+// AiProvidersProtocolOpenAI says "OpenAI-compatible"
+// in the language of msgs.
+func (msgs Messages) AiProvidersProtocolOpenAI() string {
+	return Catalog.Format(msgs.locale, "aiProvidersProtocolOpenAI", nil)
+}
+
+// AiProvidersDefaultBadge says "Default"
+// in the language the app shows.
+func AiProvidersDefaultBadge() string { return In(i18n.Locale()).AiProvidersDefaultBadge() }
+
+// AiProvidersDefaultBadge says "Default"
+// in the language of msgs.
+func (msgs Messages) AiProvidersDefaultBadge() string {
+	return Catalog.Format(msgs.locale, "aiProvidersDefaultBadge", nil)
+}
+
+// AiProvidersDisabledBadge says "Disabled"
+// in the language the app shows.
+func AiProvidersDisabledBadge() string { return In(i18n.Locale()).AiProvidersDisabledBadge() }
+
+// AiProvidersDisabledBadge says "Disabled"
+// in the language of msgs.
+func (msgs Messages) AiProvidersDisabledBadge() string {
+	return Catalog.Format(msgs.locale, "aiProvidersDisabledBadge", nil)
+}
+
+// AiProvidersSetDefaultAction says "Set Default"
+// in the language the app shows.
+func AiProvidersSetDefaultAction() string { return In(i18n.Locale()).AiProvidersSetDefaultAction() }
+
+// AiProvidersSetDefaultAction says "Set Default"
+// in the language of msgs.
+func (msgs Messages) AiProvidersSetDefaultAction() string {
+	return Catalog.Format(msgs.locale, "aiProvidersSetDefaultAction", nil)
+}
+
+// AiProvidersEditAction says "Edit"
+// in the language the app shows.
+func AiProvidersEditAction() string { return In(i18n.Locale()).AiProvidersEditAction() }
+
+// AiProvidersEditAction says "Edit"
+// in the language of msgs.
+func (msgs Messages) AiProvidersEditAction() string {
+	return Catalog.Format(msgs.locale, "aiProvidersEditAction", nil)
+}
+
+// AiProvidersCloseAction says "Close"
+// in the language the app shows.
+func AiProvidersCloseAction() string { return In(i18n.Locale()).AiProvidersCloseAction() }
+
+// AiProvidersCloseAction says "Close"
+// in the language of msgs.
+func (msgs Messages) AiProvidersCloseAction() string {
+	return Catalog.Format(msgs.locale, "aiProvidersCloseAction", nil)
+}
+
+// AiProvidersDeleteAction says "Delete"
+// in the language the app shows.
+func AiProvidersDeleteAction() string { return In(i18n.Locale()).AiProvidersDeleteAction() }
+
+// AiProvidersDeleteAction says "Delete"
+// in the language of msgs.
+func (msgs Messages) AiProvidersDeleteAction() string {
+	return Catalog.Format(msgs.locale, "aiProvidersDeleteAction", nil)
+}
+
+// AiProvidersEditorNewHeading says "New AI Provider"
+// in the language the app shows.
+func AiProvidersEditorNewHeading() string { return In(i18n.Locale()).AiProvidersEditorNewHeading() }
+
+// AiProvidersEditorNewHeading says "New AI Provider"
+// in the language of msgs.
+func (msgs Messages) AiProvidersEditorNewHeading() string {
+	return Catalog.Format(msgs.locale, "aiProvidersEditorNewHeading", nil)
+}
+
+// AiProvidersEditorEditHeading says "Edit AI Provider"
+// in the language the app shows.
+func AiProvidersEditorEditHeading() string { return In(i18n.Locale()).AiProvidersEditorEditHeading() }
+
+// AiProvidersEditorEditHeading says "Edit AI Provider"
+// in the language of msgs.
+func (msgs Messages) AiProvidersEditorEditHeading() string {
+	return Catalog.Format(msgs.locale, "aiProvidersEditorEditHeading", nil)
+}
+
+// AiProvidersNameLabel says "Name"
+// in the language the app shows.
+func AiProvidersNameLabel() string { return In(i18n.Locale()).AiProvidersNameLabel() }
+
+// AiProvidersNameLabel says "Name"
+// in the language of msgs.
+func (msgs Messages) AiProvidersNameLabel() string {
+	return Catalog.Format(msgs.locale, "aiProvidersNameLabel", nil)
+}
+
+// AiProvidersNamePlaceholder says "Local Magpie"
+// in the language the app shows.
+func AiProvidersNamePlaceholder() string { return In(i18n.Locale()).AiProvidersNamePlaceholder() }
+
+// AiProvidersNamePlaceholder says "Local Magpie"
+// in the language of msgs.
+func (msgs Messages) AiProvidersNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "aiProvidersNamePlaceholder", nil)
+}
+
+// AiProvidersEnabledLabel says "Enabled"
+// in the language the app shows.
+func AiProvidersEnabledLabel() string { return In(i18n.Locale()).AiProvidersEnabledLabel() }
+
+// AiProvidersEnabledLabel says "Enabled"
+// in the language of msgs.
+func (msgs Messages) AiProvidersEnabledLabel() string {
+	return Catalog.Format(msgs.locale, "aiProvidersEnabledLabel", nil)
+}
+
+// AiProvidersBaseURLLabel says "Base URL"
+// in the language the app shows.
+func AiProvidersBaseURLLabel() string { return In(i18n.Locale()).AiProvidersBaseURLLabel() }
+
+// AiProvidersBaseURLLabel says "Base URL"
+// in the language of msgs.
+func (msgs Messages) AiProvidersBaseURLLabel() string {
+	return Catalog.Format(msgs.locale, "aiProvidersBaseURLLabel", nil)
+}
+
+// AiProvidersModelLabel says "Default Model"
+// in the language the app shows.
+func AiProvidersModelLabel() string { return In(i18n.Locale()).AiProvidersModelLabel() }
+
+// AiProvidersModelLabel says "Default Model"
+// in the language of msgs.
+func (msgs Messages) AiProvidersModelLabel() string {
+	return Catalog.Format(msgs.locale, "aiProvidersModelLabel", nil)
+}
+
+// AiProvidersModelPlaceholder says "Auto-select from /models"
+// in the language the app shows.
+func AiProvidersModelPlaceholder() string { return In(i18n.Locale()).AiProvidersModelPlaceholder() }
+
+// AiProvidersModelPlaceholder says "Auto-select from /models"
+// in the language of msgs.
+func (msgs Messages) AiProvidersModelPlaceholder() string {
+	return Catalog.Format(msgs.locale, "aiProvidersModelPlaceholder", nil)
+}
+
+// AiProvidersAPIKeyLabel says "API Key"
+// in the language the app shows.
+func AiProvidersAPIKeyLabel() string { return In(i18n.Locale()).AiProvidersAPIKeyLabel() }
+
+// AiProvidersAPIKeyLabel says "API Key"
+// in the language of msgs.
+func (msgs Messages) AiProvidersAPIKeyLabel() string {
+	return Catalog.Format(msgs.locale, "aiProvidersAPIKeyLabel", nil)
+}
+
+// AiProvidersAPIKeySaved says "Saved"
+// in the language the app shows.
+func AiProvidersAPIKeySaved() string { return In(i18n.Locale()).AiProvidersAPIKeySaved() }
+
+// AiProvidersAPIKeySaved says "Saved"
+// in the language of msgs.
+func (msgs Messages) AiProvidersAPIKeySaved() string {
+	return Catalog.Format(msgs.locale, "aiProvidersAPIKeySaved", nil)
+}
+
+// AiProvidersAPIKeyClear says "Clear"
+// in the language the app shows.
+func AiProvidersAPIKeyClear() string { return In(i18n.Locale()).AiProvidersAPIKeyClear() }
+
+// AiProvidersAPIKeyClear says "Clear"
+// in the language of msgs.
+func (msgs Messages) AiProvidersAPIKeyClear() string {
+	return Catalog.Format(msgs.locale, "aiProvidersAPIKeyClear", nil)
+}
+
+// AiProvidersAllowMeshBorrowLabel says "Allow mesh nodes to borrow"
+// in the language the app shows.
+func AiProvidersAllowMeshBorrowLabel() string {
+	return In(i18n.Locale()).AiProvidersAllowMeshBorrowLabel()
+}
+
+// AiProvidersAllowMeshBorrowLabel says "Allow mesh nodes to borrow"
+// in the language of msgs.
+func (msgs Messages) AiProvidersAllowMeshBorrowLabel() string {
+	return Catalog.Format(msgs.locale, "aiProvidersAllowMeshBorrowLabel", nil)
+}
+
+// AiProvidersSaveAction says "Save"
+// in the language the app shows.
+func AiProvidersSaveAction() string { return In(i18n.Locale()).AiProvidersSaveAction() }
+
+// AiProvidersSaveAction says "Save"
+// in the language of msgs.
+func (msgs Messages) AiProvidersSaveAction() string {
+	return Catalog.Format(msgs.locale, "aiProvidersSaveAction", nil)
+}
+
+// AiProvidersCancelAction says "Cancel"
+// in the language the app shows.
+func AiProvidersCancelAction() string { return In(i18n.Locale()).AiProvidersCancelAction() }
+
+// AiProvidersCancelAction says "Cancel"
+// in the language of msgs.
+func (msgs Messages) AiProvidersCancelAction() string {
+	return Catalog.Format(msgs.locale, "aiProvidersCancelAction", nil)
+}
+
+// AiProvidersTestAction says "Test Connection"
+// in the language the app shows.
+func AiProvidersTestAction() string { return In(i18n.Locale()).AiProvidersTestAction() }
+
+// AiProvidersTestAction says "Test Connection"
+// in the language of msgs.
+func (msgs Messages) AiProvidersTestAction() string {
+	return Catalog.Format(msgs.locale, "aiProvidersTestAction", nil)
+}
+
+// AiProvidersTestingAction says "Testing…"
+// in the language the app shows.
+func AiProvidersTestingAction() string { return In(i18n.Locale()).AiProvidersTestingAction() }
+
+// AiProvidersTestingAction says "Testing…"
+// in the language of msgs.
+func (msgs Messages) AiProvidersTestingAction() string {
+	return Catalog.Format(msgs.locale, "aiProvidersTestingAction", nil)
+}
+
+// AiProvidersRefreshModelsAction says "Fetch Models"
+// in the language the app shows.
+func AiProvidersRefreshModelsAction() string {
+	return In(i18n.Locale()).AiProvidersRefreshModelsAction()
+}
+
+// AiProvidersRefreshModelsAction says "Fetch Models"
+// in the language of msgs.
+func (msgs Messages) AiProvidersRefreshModelsAction() string {
+	return Catalog.Format(msgs.locale, "aiProvidersRefreshModelsAction", nil)
+}
+
+// AiProvidersTestOKFmt says "Connected · {model} ({ms}ms)"
+// in the language the app shows.
+func AiProvidersTestOKFmt(model string, ms int) string {
+	return In(i18n.Locale()).AiProvidersTestOKFmt(model, ms)
+}
+
+// AiProvidersTestOKFmt says "Connected · {model} ({ms}ms)"
+// in the language of msgs.
+func (msgs Messages) AiProvidersTestOKFmt(model string, ms int) string {
+	return Catalog.Format(msgs.locale, "aiProvidersTestOKFmt", map[string]any{"model": model, "ms": ms})
+}
+
+// AiProvidersValidationRequired says "Name and Base URL are required."
+// in the language the app shows.
+func AiProvidersValidationRequired() string { return In(i18n.Locale()).AiProvidersValidationRequired() }
+
+// AiProvidersValidationRequired says "Name and Base URL are required."
+// in the language of msgs.
+func (msgs Messages) AiProvidersValidationRequired() string {
+	return Catalog.Format(msgs.locale, "aiProvidersValidationRequired", nil)
+}
+
+// SystemOneTitle says "SystemOne"
+// in the language the app shows.
+func SystemOneTitle() string { return In(i18n.Locale()).SystemOneTitle() }
+
+// SystemOneTitle says "SystemOne"
+// in the language of msgs.
+func (msgs Messages) SystemOneTitle() string {
+	return Catalog.Format(msgs.locale, "systemOneTitle", nil)
+}
+
+// SystemOneDesc says "Configure the SystemOne Noul endpoint for fast structured checks and future extensions."
+// in the language the app shows.
+func SystemOneDesc() string { return In(i18n.Locale()).SystemOneDesc() }
+
+// SystemOneDesc says "Configure the SystemOne Noul endpoint for fast structured checks and future extensions."
+// in the language of msgs.
+func (msgs Messages) SystemOneDesc() string {
+	return Catalog.Format(msgs.locale, "systemOneDesc", nil)
+}
+
+// SystemOneSummaryDisabled says "Disabled"
+// in the language the app shows.
+func SystemOneSummaryDisabled() string { return In(i18n.Locale()).SystemOneSummaryDisabled() }
+
+// SystemOneSummaryDisabled says "Disabled"
+// in the language of msgs.
+func (msgs Messages) SystemOneSummaryDisabled() string {
+	return Catalog.Format(msgs.locale, "systemOneSummaryDisabled", nil)
+}
+
+// SystemOneSummaryEnabledFmt says "Enabled · {model}"
+// in the language the app shows.
+func SystemOneSummaryEnabledFmt(model string) string {
+	return In(i18n.Locale()).SystemOneSummaryEnabledFmt(model)
+}
+
+// SystemOneSummaryEnabledFmt says "Enabled · {model}"
+// in the language of msgs.
+func (msgs Messages) SystemOneSummaryEnabledFmt(model string) string {
+	return Catalog.Format(msgs.locale, "systemOneSummaryEnabledFmt", map[string]any{"model": model})
+}
+
+// SystemOneEnabledLabel says "Enable SystemOne"
+// in the language the app shows.
+func SystemOneEnabledLabel() string { return In(i18n.Locale()).SystemOneEnabledLabel() }
+
+// SystemOneEnabledLabel says "Enable SystemOne"
+// in the language of msgs.
+func (msgs Messages) SystemOneEnabledLabel() string {
+	return Catalog.Format(msgs.locale, "systemOneEnabledLabel", nil)
+}
+
+// SystemOneEnabledDesc says "Allow extensions and future tools to query this node's SystemOne endpoint."
+// in the language the app shows.
+func SystemOneEnabledDesc() string { return In(i18n.Locale()).SystemOneEnabledDesc() }
+
+// SystemOneEnabledDesc says "Allow extensions and future tools to query this node's SystemOne endpoint."
+// in the language of msgs.
+func (msgs Messages) SystemOneEnabledDesc() string {
+	return Catalog.Format(msgs.locale, "systemOneEnabledDesc", nil)
+}
+
+// SystemOneEndpointLabel says "Endpoint URL"
+// in the language the app shows.
+func SystemOneEndpointLabel() string { return In(i18n.Locale()).SystemOneEndpointLabel() }
+
+// SystemOneEndpointLabel says "Endpoint URL"
+// in the language of msgs.
+func (msgs Messages) SystemOneEndpointLabel() string {
+	return Catalog.Format(msgs.locale, "systemOneEndpointLabel", nil)
+}
+
+// SystemOneModelLabel says "Model"
+// in the language the app shows.
+func SystemOneModelLabel() string { return In(i18n.Locale()).SystemOneModelLabel() }
+
+// SystemOneModelLabel says "Model"
+// in the language of msgs.
+func (msgs Messages) SystemOneModelLabel() string {
+	return Catalog.Format(msgs.locale, "systemOneModelLabel", nil)
+}
+
+// SystemOneTimeoutLabel says "Timeout (ms)"
+// in the language the app shows.
+func SystemOneTimeoutLabel() string { return In(i18n.Locale()).SystemOneTimeoutLabel() }
+
+// SystemOneTimeoutLabel says "Timeout (ms)"
+// in the language of msgs.
+func (msgs Messages) SystemOneTimeoutLabel() string {
+	return Catalog.Format(msgs.locale, "systemOneTimeoutLabel", nil)
+}
+
+// SystemOneTokenLabel says "Bearer Token"
+// in the language the app shows.
+func SystemOneTokenLabel() string { return In(i18n.Locale()).SystemOneTokenLabel() }
+
+// SystemOneTokenLabel says "Bearer Token"
+// in the language of msgs.
+func (msgs Messages) SystemOneTokenLabel() string {
+	return Catalog.Format(msgs.locale, "systemOneTokenLabel", nil)
+}
+
+// SystemOneTestOKFmt says "Connected · {model} ({ms}ms)"
+// in the language the app shows.
+func SystemOneTestOKFmt(model string, ms int) string {
+	return In(i18n.Locale()).SystemOneTestOKFmt(model, ms)
+}
+
+// SystemOneTestOKFmt says "Connected · {model} ({ms}ms)"
+// in the language of msgs.
+func (msgs Messages) SystemOneTestOKFmt(model string, ms int) string {
+	return Catalog.Format(msgs.locale, "systemOneTestOKFmt", map[string]any{"model": model, "ms": ms})
+}
+
+// SystemOneFootnote says "SystemOne runs only when explicitly invoked by a feature; it does not change structured session runtime statuses."
+// in the language the app shows.
+func SystemOneFootnote() string { return In(i18n.Locale()).SystemOneFootnote() }
+
+// SystemOneFootnote says "SystemOne runs only when explicitly invoked by a feature; it does not change structured session runtime statuses."
+// in the language of msgs.
+func (msgs Messages) SystemOneFootnote() string {
+	return Catalog.Format(msgs.locale, "systemOneFootnote", nil)
+}
+
+// ExtTransBackendSourceLabel says "Model Service"
+// in the language the app shows.
+func ExtTransBackendSourceLabel() string { return In(i18n.Locale()).ExtTransBackendSourceLabel() }
+
+// ExtTransBackendSourceLabel says "Model Service"
+// in the language of msgs.
+func (msgs Messages) ExtTransBackendSourceLabel() string {
+	return Catalog.Format(msgs.locale, "extTransBackendSourceLabel", nil)
+}
+
+// ExtTransBackendSourceDesc says "Reuse an AI Provider from Agents settings, or enter a dedicated endpoint below."
+// in the language the app shows.
+func ExtTransBackendSourceDesc() string { return In(i18n.Locale()).ExtTransBackendSourceDesc() }
+
+// ExtTransBackendSourceDesc says "Reuse an AI Provider from Agents settings, or enter a dedicated endpoint below."
+// in the language of msgs.
+func (msgs Messages) ExtTransBackendSourceDesc() string {
+	return Catalog.Format(msgs.locale, "extTransBackendSourceDesc", nil)
+}
+
+// ExtTransBackendCustomOption says "Custom endpoint"
+// in the language the app shows.
+func ExtTransBackendCustomOption() string { return In(i18n.Locale()).ExtTransBackendCustomOption() }
+
+// ExtTransBackendCustomOption says "Custom endpoint"
+// in the language of msgs.
+func (msgs Messages) ExtTransBackendCustomOption() string {
+	return Catalog.Format(msgs.locale, "extTransBackendCustomOption", nil)
+}
+
+// ExtTransBackendDefaultFmt says "Default AI Provider ({name})"
+// in the language the app shows.
+func ExtTransBackendDefaultFmt(name string) string {
+	return In(i18n.Locale()).ExtTransBackendDefaultFmt(name)
+}
+
+// ExtTransBackendDefaultFmt says "Default AI Provider ({name})"
+// in the language of msgs.
+func (msgs Messages) ExtTransBackendDefaultFmt(name string) string {
+	return Catalog.Format(msgs.locale, "extTransBackendDefaultFmt", map[string]any{"name": name})
+}
+
+// ExtTransBackendDefaultNone says "Default AI Provider"
+// in the language the app shows.
+func ExtTransBackendDefaultNone() string { return In(i18n.Locale()).ExtTransBackendDefaultNone() }
+
+// ExtTransBackendDefaultNone says "Default AI Provider"
+// in the language of msgs.
+func (msgs Messages) ExtTransBackendDefaultNone() string {
+	return Catalog.Format(msgs.locale, "extTransBackendDefaultNone", nil)
+}
+
+// ExtTransBackendManageAction says "Manage AI Providers"
+// in the language the app shows.
+func ExtTransBackendManageAction() string { return In(i18n.Locale()).ExtTransBackendManageAction() }
+
+// ExtTransBackendManageAction says "Manage AI Providers"
+// in the language of msgs.
+func (msgs Messages) ExtTransBackendManageAction() string {
+	return Catalog.Format(msgs.locale, "extTransBackendManageAction", nil)
+}
+
+// ExtTransBackendMissingWarn says "The selected AI Provider was deleted. Choose another provider or switch to Custom endpoint."
+// in the language the app shows.
+func ExtTransBackendMissingWarn() string { return In(i18n.Locale()).ExtTransBackendMissingWarn() }
+
+// ExtTransBackendMissingWarn says "The selected AI Provider was deleted. Choose another provider or switch to Custom endpoint."
+// in the language of msgs.
+func (msgs Messages) ExtTransBackendMissingWarn() string {
+	return Catalog.Format(msgs.locale, "extTransBackendMissingWarn", nil)
+}
+
+// ExtTransBackendDisabledWarn says "This AI Provider is currently disabled in Agents settings."
+// in the language the app shows.
+func ExtTransBackendDisabledWarn() string { return In(i18n.Locale()).ExtTransBackendDisabledWarn() }
+
+// ExtTransBackendDisabledWarn says "This AI Provider is currently disabled in Agents settings."
+// in the language of msgs.
+func (msgs Messages) ExtTransBackendDisabledWarn() string {
+	return Catalog.Format(msgs.locale, "extTransBackendDisabledWarn", nil)
+}
+
+// ExtTransModelFollowProviderFmt says "Provider default ({model})"
+// in the language the app shows.
+func ExtTransModelFollowProviderFmt(model string) string {
+	return In(i18n.Locale()).ExtTransModelFollowProviderFmt(model)
+}
+
+// ExtTransModelFollowProviderFmt says "Provider default ({model})"
+// in the language of msgs.
+func (msgs Messages) ExtTransModelFollowProviderFmt(model string) string {
+	return Catalog.Format(msgs.locale, "extTransModelFollowProviderFmt", map[string]any{"model": model})
 }

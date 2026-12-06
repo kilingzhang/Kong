@@ -142,7 +142,8 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 		if err := json.Unmarshal(params, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
-		next := in.Config
+		next := kongproto.CloneNodeConfig(in.Config)
+		kongproto.StripNodeConfigSecrets(&next)
 		kongrpc.NormalizeNodeConfig(&next)
 		d.mu.Lock()
 		next.Revision = d.nodeConfig.Revision + 1

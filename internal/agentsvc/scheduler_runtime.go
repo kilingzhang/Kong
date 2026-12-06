@@ -495,6 +495,7 @@ type turnCompletionState struct {
 	suppressUnread bool
 	skipUnread     bool
 	markSideChat   bool
+	loopPaused     bool
 }
 
 type heldTurnCompletion struct {
@@ -583,7 +584,7 @@ func (s *Service) beginPostTurnSettlement(cfg turnCompletionState, willDrainQueu
 	}
 	s.sched.schedMu.Unlock()
 	s.applyTurnCompletionState(cfg, holdRunning)
-	s.handleScheduledTaskTurnCompleted(cfg.sessionID, cfg.turnID, cfg.turnStatus, cfg.errMsg)
+	s.handleScheduledTaskTurnCompleted(cfg.sessionID, cfg.turnID, cfg.turnStatus, cfg.errMsg, cfg.loopPaused)
 	return holdRunning
 }
 

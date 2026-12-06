@@ -39,16 +39,27 @@ func FirstNonEmptyString(values ...string) string {
 	return ""
 }
 
-// DisplayHostLabel trims a leading "kong-" prefix when rendering host labels.
+// DisplayHostLabel trims every leading "kong-" prefix when rendering host
+// labels.
 func DisplayHostLabel(label string) string {
 	label = strings.TrimSpace(label)
 	const prefix = "kong-"
-	if len(label) > len(prefix) && strings.EqualFold(label[:len(prefix)], prefix) {
-		if trimmed := strings.TrimSpace(label[len(prefix):]); trimmed != "" {
-			return trimmed
+	for len(label) > len(prefix) && strings.EqualFold(label[:len(prefix)], prefix) {
+		trimmed := strings.TrimSpace(label[len(prefix):])
+		if trimmed == "" {
+			break
 		}
+		label = trimmed
 	}
 	return label
+}
+
+// IsSyntheticHostLabel reports whether label is a generated remote-node name
+// rather than a human-readable device name.
+func IsSyntheticHostLabel(label string) bool {
+	lower := strings.ToLower(strings.TrimSpace(label))
+	const suffix = "-remote"
+	return len(lower) > len(suffix) && strings.HasSuffix(lower, suffix)
 }
 
 // IsRawHostLabel reports whether label is a machine identifier rather than a

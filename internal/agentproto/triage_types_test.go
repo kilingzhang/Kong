@@ -197,6 +197,21 @@ func TestSummarizePendingRequestAndParseDiffStatsAndWireProjection(t *testing.T)
 	if inputSum == nil || inputSum.CanQuickApprove || inputSum.CanRememberRule || inputSum.Reason != "Which branch?" {
 		t.Fatalf("unexpected user input summary: %+v", inputSum)
 	}
+	if !PendingRequestIsUserInput(inputReq) || !PendingSummaryIsUserInput(inputSum) {
+		t.Fatalf("expected user input helpers true for PendingRequestUserInput")
+	}
+	if PendingRequestIsUserInput(req) || PendingSummaryIsUserInput(sum) {
+		t.Fatalf("expected user input helpers false for command approval")
+	}
+	elicitReq := PendingRequest{
+		ID:                "req-3",
+		Kind:              PendingRequestMcpElicitation,
+		ElicitationFields: []ElicitationField{{Name: "token", Title: "Token"}},
+	}
+	elicitSum := SummarizePendingRequestForIndex(elicitReq)
+	if !PendingRequestIsUserInput(elicitReq) || !PendingSummaryIsUserInput(elicitSum) || elicitSum.CanQuickApprove {
+		t.Fatalf("expected MCP elicitation with fields treated as user input, got %+v", elicitSum)
+	}
 
 	diff := strings.Join([]string{
 		"diff --git a/a.go b/a.go",
@@ -228,6 +243,7 @@ func TestSummarizePendingRequestAndParseDiffStatsAndWireProjection(t *testing.T)
 			ID: "s1",
 			Triage: &SessionTriageState{
 				Tier:      TriageTierDecision,
+				PlanReady: true,
 				Summary:   strings.Repeat("a", 500),
 				LoopAlert: &SessionLoopAlert{Kind: LoopAlertRepeatCommandFail, Target: strings.Repeat("b", 300), Reason: strings.Repeat("c", 400)},
 			},
@@ -240,6 +256,9 @@ func TestSummarizePendingRequestAndParseDiffStatsAndWireProjection(t *testing.T)
 	}
 	if len(wired.Sessions[0].Triage.Summary) > 360 {
 		t.Fatalf("expected triage summary bounded, got %d bytes", len(wired.Sessions[0].Triage.Summary))
+	}
+	if !wired.Sessions[0].Triage.PlanReady {
+		t.Fatal("expected PlanReady preserved in wire projection")
 	}
 	wired.Projects[0].ApprovalRules[0].Pattern = "mutated"
 	if snap.Projects[0].ApprovalRules[0].Pattern == "mutated" {

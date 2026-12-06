@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/kongproto"
+	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
@@ -118,6 +119,11 @@ func validateServerSettings(v kongproto.ServerSettings) error {
 	} else if v.IrohRelayURL != "" {
 		if _, err := meshconn.ParseLegacyIrohRelayCSV(v.IrohRelayURL); err != nil {
 			return errors.New("iroh_relay_url must contain valid https:// or http:// URLs")
+		}
+	}
+	if v.IrohFixedRelayURL != "" {
+		if _, err := meshconn.ValidateIrohRelayURL(v.IrohFixedRelayURL); err != nil {
+			return errors.New("iroh_fixed_relay_url must be a valid https:// or http:// URL")
 		}
 	}
 	return nil
@@ -229,6 +235,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	v.RelayURL = strings.TrimSpace(v.RelayURL)
 	v.APNSRelayURL = strings.TrimSpace(v.APNSRelayURL)
 	v.APNSRelayToken = strings.TrimSpace(v.APNSRelayToken)
+	v.IrohFixedRelayURL = strings.TrimSpace(v.IrohFixedRelayURL)
 	v.AdvertiseTags = strings.Join(splitAdvertiseTags(v.AdvertiseTags), ",")
 	authKey := strings.TrimSpace(v.AuthKey)
 	v.AuthKey = "" // never persist one-time auth_key to disk or status
@@ -422,12 +429,12 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) currentHostLabelLocked() string {
 	if lbl := strings.TrimSpace(s.settings.Hostname); lbl != "" {
-		return lbl
+		return pathfmt.DisplayHostLabel(lbl)
 	}
 	if host, err := os.Hostname(); err == nil {
 		host = strings.TrimSpace(strings.TrimSuffix(host, ".local"))
 		if host != "" {
-			return host
+			return pathfmt.DisplayHostLabel(host)
 		}
 	}
 	return "Kong"
@@ -450,9 +457,9 @@ func (s *Server) reconcileDirectAndAddresses() {
 	s.mu.Lock()
 	wantLAN := s.settings.LANEnabled
 	wantP2P := s.settings.P2PEnabled
-	irohRelayURL := meshconn.EffectiveIrohRelayDialCSV(s.settings.IrohRelays, s.settings.IrohRelayURL)
+	irohRelayURL, irohDisableDefaultRelays := meshconn.IrohRelayDialConfig(
+		s.settings.IrohRelays, s.settings.IrohRelayURL, s.settings.IrohFixedRelayURL, s.settings.IrohDisableDefaultRelays)
 	irohDisableDiscovery := s.settings.IrohDisablePublicDiscovery
-	irohDisableDefaultRelays := s.settings.IrohDisableDefaultRelays
 	relayURL := strings.TrimSpace(s.settings.RelayURL)
 	wantTailscaled := s.network.ActiveTailscaleMode == "tailscaled" || (s.network.ActiveTailscaleMode == "tsnet" && s.settings.Serve)
 	explicitAddr := strings.TrimSpace(s.cfg.DirectListenAddr)

@@ -193,7 +193,12 @@ func (s *Controller) ShelfFamilyBucketsFull() (working, pinned, recents, schedul
 
 	overrides := s.h.SidebarSessionGroups()
 	activeFamilies := agentproto.BuildSessionFamilies(activePool, allByID, overrides, true)
-	settled = agentproto.BuildSessionFamilies(settledPool, allByID, overrides, false)
+	// Settled sessions are history entries, not working folders. Show each one as a
+	// standalone row so completed families never keep a folder toggle in the sidebar.
+	settled = make([]SessionFamily, 0, len(settledPool))
+	for i := range settledPool {
+		settled = append(settled, SessionFamily{Parent: settledPool[i]})
+	}
 
 	metricsByRoot := make(map[string]familyBucketMetrics, len(activeFamilies)+len(settled))
 	for i := range activeFamilies {

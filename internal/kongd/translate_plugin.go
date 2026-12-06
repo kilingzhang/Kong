@@ -102,23 +102,37 @@ func (tp *translatePlugin) enabledFor(sessionID, engine string) bool {
 	return tr.Plugin.DefaultEnabled
 }
 
-func (tp *translatePlugin) localClient(overrideBaseURL, overrideModel, overrideAPIKey string) (*translate.Client, string, string) {
-	nc := tp.server.RedactedNodeConfig().Translation
-	base := strings.TrimRight(strings.TrimSpace(overrideBaseURL), "/")
-	if base == "" {
-		base = strings.TrimRight(strings.TrimSpace(nc.BaseURL), "/")
+func (tp *translatePlugin) resolveEffectiveBackend(overrideProviderID, overrideBaseURL, overrideModel, overrideAPIKey string) (kongproto.ResolvedTranslationBackend, string) {
+	fullNC := tp.server.RedactedNodeConfig()
+	if pRef := strings.TrimSpace(overrideProviderID); pRef != "" {
+		fullNC.Translation.ProviderID = pRef
+	} else if strings.TrimSpace(overrideBaseURL) != "" || strings.TrimSpace(overrideAPIKey) != "" {
+		fullNC.Translation.ProviderID = ""
 	}
-	if base == "" {
-		base = translate.DefaultBaseURL
+	res := kongproto.ResolveTranslationBackend(fullNC)
+	if !res.UsingProvider {
+		if b := strings.TrimRight(strings.TrimSpace(overrideBaseURL), "/"); b != "" {
+			res.BaseURL = b
+		}
 	}
-	model := strings.TrimSpace(overrideModel)
-	if model == "" {
-		model = strings.TrimSpace(nc.Model)
+	if m := strings.TrimSpace(overrideModel); m != "" {
+		res.Model = m
 	}
 	apiKey := strings.TrimSpace(overrideAPIKey)
 	if apiKey == "" {
-		apiKey = tp.server.TranslationAPIKey()
+		if res.UsingProvider && res.ProviderID != "" {
+			apiKey = tp.server.AIProviderAPIKey(res.ProviderID)
+		} else {
+			apiKey = tp.server.TranslationAPIKey()
+		}
 	}
+	return res, apiKey
+}
+
+func (tp *translatePlugin) localClient(overrideProviderID, overrideBaseURL, overrideModel, overrideAPIKey string) (*translate.Client, string, string) {
+	res, apiKey := tp.resolveEffectiveBackend(overrideProviderID, overrideBaseURL, overrideModel, overrideAPIKey)
+	base := res.BaseURL
+	model := res.Model
 
 	tp.mu.Lock()
 	hc := tp.httpClient
@@ -133,7 +147,7 @@ func (tp *translatePlugin) localClient(overrideBaseURL, overrideModel, overrideA
 		APIKey:  apiKey,
 		LogFile: tp.logPath(),
 	}, hc)
-	return cl, base, model
+	return cl, base, res.Model
 }
 
 func (tp *translatePlugin) cacheResolvedModel(baseURL, explicitModel, resolved string) {
@@ -167,7 +181,7 @@ func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine
 	}
 
 	tr := tp.server.TranslationConfigSnapshot()
-	nc := tp.server.RedactedNodeConfig().Translation
+	backend := kongproto.ResolveTranslationBackend(tp.server.RedactedNodeConfig())
 
 	body, entries, hasCitations := citation.SplitProviderBlock(prompt)
 	if !hasCitations && len(citation.Collect(prompt)) > 0 {
@@ -177,7 +191,7 @@ func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine
 	var sentEN, provKey string
 	if hasCitations {
 		var ok bool
-		sentEN, provKey, ok, err = tp.translateCitationPrompt(ctx, nc.Enabled, tr.Plugin.LearningEnabled, body, entries)
+		sentEN, provKey, ok, err = tp.translateCitationPrompt(ctx, backend.Enabled, tr.Plugin.LearningEnabled, body, entries)
 		if err != nil {
 			return prompt, false, err
 		}
@@ -188,7 +202,7 @@ func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine
 		if !translate.ShouldTranslateInput(prompt) {
 			return prompt, false, nil
 		}
-		sentEN, provKey, err = tp.translateSingleSegment(ctx, nc.Enabled, tr.Plugin.LearningEnabled, translate.BatchSegment{Text: prompt}, "")
+		sentEN, provKey, err = tp.translateSingleSegment(ctx, backend.Enabled, tr.Plugin.LearningEnabled, translate.BatchSegment{Text: prompt}, "")
 		if err != nil {
 			return prompt, false, err
 		}
@@ -409,13 +423,12 @@ func (tp *translatePlugin) translateBatchLocal(
 	segs []translate.BatchSegment,
 	contextHint string,
 ) ([]string, string, string, error) {
-	nc := tp.server.RedactedNodeConfig().Translation
-	cl, base, _ := tp.localClient("", "", "")
+	cl, base, configuredModel := tp.localClient("", "", "", "")
 	resolvedModel, err := cl.ResolveModel(ctx)
 	if err != nil {
 		return nil, "", "", err
 	}
-	tp.cacheResolvedModel(base, nc.Model, resolvedModel)
+	tp.cacheResolvedModel(base, configuredModel, resolvedModel)
 	outs, err := cl.TranslateBatchToEnglish(ctx, segs, contextHint)
 	if err != nil {
 		return nil, "", "", err
@@ -542,7 +555,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 		defer cancel()
 
 		tr := tp.server.TranslationConfigSnapshot()
-		nc := tp.server.RedactedNodeConfig().Translation
+		backend := kongproto.ResolveTranslationBackend(tp.server.RedactedNodeConfig())
 
 		// Emit transient translating indicator to attached clients.
 		tp.emitFlightOverlay(flight, sid, iid, agentproto.TurnItemOverlay{
@@ -561,7 +574,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 		var lastErr error
 		stopRequested := func() bool { return tp.flightCanceled(flight) }
 
-		if nc.Enabled {
+		if backend.Enabled {
 			localOv, hash, model, lErr := tp.analyzeAssistantLocal(ctx, sid, iid, srcText, tr, force, flight)
 			if lErr == nil {
 				ov = localOv
@@ -705,13 +718,12 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 	force bool,
 	flight *translationFlight,
 ) (agentproto.TurnItemOverlay, string, string, error) {
-	nc := tp.server.RedactedNodeConfig().Translation
-	cl, base, _ := tp.localClient("", "", "")
+	cl, base, configuredModel := tp.localClient("", "", "", "")
 	resolvedModel, err := cl.ResolveModel(ctx)
 	if err != nil {
 		return agentproto.TurnItemOverlay{}, "", "", err
 	}
-	tp.cacheResolvedModel(base, nc.Model, resolvedModel)
+	tp.cacheResolvedModel(base, configuredModel, resolvedModel)
 	provKey := translate.ProviderKey(base, resolvedModel, tr.Plugin.LearningEnabled)
 	contentHash := translate.ContentHash(provKey, "en->zh", srcText)
 

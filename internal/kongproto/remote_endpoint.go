@@ -3,6 +3,7 @@ package kongproto
 import (
 	"errors"
 	"net"
+	"net/netip"
 	"net/url"
 	"strings"
 )
@@ -203,6 +204,33 @@ func TransportForEndpoint(endpoint string) string {
 		}
 		return "tcp"
 	}
+}
+
+// HostInSubnetRoutes reports whether host falls inside one of the tailnet's
+// advertised subnet routes.
+func HostInSubnetRoutes(host string, routes []string) bool {
+	if len(routes) == 0 {
+		return false
+	}
+	raw := strings.TrimSpace(host)
+	if zone := strings.IndexByte(raw, '%'); zone > 0 {
+		raw = raw[:zone]
+	}
+	addr, err := netip.ParseAddr(strings.Trim(raw, "[]"))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, route := range routes {
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(route))
+		if err != nil {
+			continue
+		}
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 // NormalizeTransportSelections removes duplicates and unsupported values while

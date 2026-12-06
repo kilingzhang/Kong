@@ -74,7 +74,8 @@ func (s *Server) currentNodeCardLocked() kongproto.NodeCard {
 
 	irohRelay := strings.TrimSpace(s.network.IrohRelayURL)
 	if irohRelay == "" {
-		irohRelay = meshconn.EffectiveIrohRelayDialCSV(s.settings.IrohRelays, s.settings.IrohRelayURL)
+		irohRelay, _ = meshconn.IrohRelayDialConfig(
+			s.settings.IrohRelays, s.settings.IrohRelayURL, s.settings.IrohFixedRelayURL, s.settings.IrohDisableDefaultRelays)
 	}
 	p2pEnabled := s.settings.P2PEnabled
 	var p2pInfo kongproto.P2PChannelInfo

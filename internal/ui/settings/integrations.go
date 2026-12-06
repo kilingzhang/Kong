@@ -44,9 +44,27 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 	case "agent_profiles":
 		s.executionProfilesSettingsSection(c, p, card, true)
 		return
+	case "agent_ai_providers":
+		s.aiProvidersSubpage(c, p, card)
+		return
+	case "agent_systemone":
+		s.systemOneSubpage(c, p, card)
+		return
 	}
 
 	s.cliRuntimesMainSection(c, p, card)
+
+	nc, _ := s.host.NodeConfigFor(previewSID)
+	kit.SettingsHeading(c, p, tx.AgentsModelServicesHeading())
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsDrillRow(c, "agents-open-ai-providers", p, tx.AiProvidersTitle(), tx.AiProvidersDesc(), aiProvidersSummaryText(tx, nc), func() {
+			s.NavigateSubpage("agent_ai_providers")
+		})
+		kit.SettingsRule(c, p)
+		kit.SettingsDrillRow(c, "agents-open-systemone", p, tx.SystemOneTitle(), tx.SystemOneDesc(), systemOneSummaryText(tx, nc), func() {
+			s.NavigateSubpage("agent_systemone")
+		})
+	})
 
 	kit.SettingsHeading(c, p, tx.AgentsOrchestrationHeading())
 	kit.SettingsCard(c, card, func() {

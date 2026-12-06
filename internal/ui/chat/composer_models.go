@@ -8,6 +8,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -102,6 +103,156 @@ func (a *Controller) effectivePaneEngine(blk *kit.UIBlock, pv *PaneView) string 
 		}
 	}
 	return agentproto.EngineCodex
+}
+
+func (a *Controller) sessionBoundPaneForSelection(sessionID string) (*kit.UIBlock, *PaneView) {
+	if a == nil || sessionID == "" || a.Host == nil {
+		return nil, nil
+	}
+	wl := a.Host.EnsureLayout()
+	if wl == nil {
+		return nil, nil
+	}
+	matchBlock := func(id string) (*kit.UIBlock, *PaneView) {
+		if id == "" {
+			return nil, nil
+		}
+		blk := wl.Blocks[id]
+		if blk == nil || blk.Kind != kit.BlockKindAgentChat || blk.SessionID != sessionID {
+			return nil, nil
+		}
+		pv := a.State.Panes[blk.ID]
+		if pv == nil {
+			return nil, nil
+		}
+		return blk, pv
+	}
+	activeWin := wl.ActiveWindow()
+	if activeWin != nil {
+		if blk, pv := matchBlock(activeWin.FocusedBlockID); blk != nil {
+			return blk, pv
+		}
+		for _, layer := range activeWin.Layers {
+			var ids []string
+			kit.CollectLeafBlockIDs(layer.Layout, &ids)
+			for _, id := range ids {
+				if blk, pv := matchBlock(id); blk != nil {
+					return blk, pv
+				}
+			}
+		}
+	}
+	for _, win := range wl.Windows {
+		if win == nil || win == activeWin {
+			continue
+		}
+		if blk, pv := matchBlock(win.FocusedBlockID); blk != nil {
+			return blk, pv
+		}
+		for _, layer := range win.Layers {
+			var ids []string
+			kit.CollectLeafBlockIDs(layer.Layout, &ids)
+			for _, id := range ids {
+				if blk, pv := matchBlock(id); blk != nil {
+					return blk, pv
+				}
+			}
+		}
+	}
+	var bestBlk *kit.UIBlock
+	var bestPV *PaneView
+	for id := range wl.Blocks {
+		blk, pv := matchBlock(id)
+		if blk == nil {
+			continue
+		}
+		if bestBlk == nil || blk.ID < bestBlk.ID {
+			bestBlk, bestPV = blk, pv
+		}
+	}
+	return bestBlk, bestPV
+}
+
+func (a *Controller) sessionEffectiveSelection(sess agentproto.Session) (effEngine, effModel, effEffort string, blk *kit.UIBlock) {
+	if a != nil {
+		if latest, ok := a.AgentFindSession(sess.ID); ok {
+			sess = latest
+		}
+	}
+	baseEngine := sess.EffectiveEngine()
+	effEngine = baseEngine
+	if sess.IsProviderNativeSubagent() {
+		return effEngine, strings.TrimSpace(sess.UserSelection.Model), strings.TrimSpace(sess.UserSelection.Effort), nil
+	}
+	var pv *PaneView
+	if a != nil {
+		blk, pv = a.sessionBoundPaneForSelection(sess.ID)
+	}
+	var engOv, modOv, effOv string
+	if pv != nil {
+		engOv = strings.TrimSpace(pv.PickerUI.EngineOverride)
+		modOv = strings.TrimSpace(pv.PickerUI.ModelOverride)
+		effOv = strings.TrimSpace(pv.PickerUI.EffortOverride)
+	} else if a != nil {
+		if sv := a.State.Sessions[sess.ID]; sv != nil && sv.SavedPane.HasSavedPaneState {
+			engOv = strings.TrimSpace(sv.SavedPane.SavedEngineOverride)
+			modOv = strings.TrimSpace(sv.SavedPane.SavedModelOverride)
+			effOv = strings.TrimSpace(sv.SavedPane.SavedEffortOverride)
+		}
+	}
+	canSwitch := !sess.IsHiddenChild() && !sess.IsCreation() && !sess.IsProviderNativeSubagent()
+	if canSwitch && engOv != "" {
+		effEngine = agentproto.NormalizeEngine(engOv)
+	}
+	sameEngine := effEngine == baseEngine
+	effModel = modOv
+	if effModel == "" && sameEngine {
+		effModel = strings.TrimSpace(sess.UserSelection.Model)
+	}
+	effEffort = effOv
+	if effEffort == "" && sameEngine {
+		effEffort = strings.TrimSpace(sess.UserSelection.Effort)
+	}
+	return effEngine, effModel, effEffort, blk
+}
+
+// AgentSessionEffectiveEngine returns the effective engine for sess, including any staged pane override.
+func (a *Controller) AgentSessionEffectiveEngine(sess agentproto.Session) string {
+	effEngine, _, _, _ := a.sessionEffectiveSelection(sess)
+	return effEngine
+}
+
+// AgentSessionSelectionDisplay resolves the display engine, model label, effort, and orchestrator state for sess.
+func (a *Controller) AgentSessionSelectionDisplay(tx locales.Messages, sess agentproto.Session) sidebarui.SessionSelectionDisplay {
+	if a != nil {
+		if latest, ok := a.AgentFindSession(sess.ID); ok {
+			sess = latest
+		}
+	}
+	effEngine, effModel, effEffort, blk := a.sessionEffectiveSelection(sess)
+	if a != nil {
+		sv := a.State.Sessions[sess.ID]
+		if orc := a.EffectiveSessionOrchestrator(sv, sess); orc != nil && orc.Enabled {
+			return sidebarui.SessionSelectionDisplay{
+				Engine:       effEngine,
+				Orchestrator: true,
+			}
+		}
+	}
+	sid := kit.AgentSessionServerID(sess)
+	if sid == gateway.LocalServerID && blk != nil && a != nil && a.Host != nil {
+		sid = a.Host.BlockWorkspaceServerID(blk)
+	}
+	modelLabel := a.agentComposerModelDisplayLabel(tx, sid, effEngine, effModel)
+	shownEffort := effEffort
+	if shownEffort == "" && a != nil && a.Host != nil {
+		shownEffort = a.Host.DefaultEffortForEngineModel(sid, effEngine, effModel)
+	}
+	return sidebarui.SessionSelectionDisplay{
+		Engine:     effEngine,
+		ModelLabel: modelLabel,
+		Effort:     shownEffort,
+	}
 }
 
 func (a *Controller) agentApplyModelOverrideForEngine(tx locales.Messages, serverID, engine string, pv *PaneView, modelID string) {

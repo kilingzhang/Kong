@@ -1,8 +1,6 @@
 package remotedesktop
 
 import (
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
@@ -165,7 +163,10 @@ func (r *Controller) RenderMobileInThreadPiPOverlay(c *ui.Context, p kit.Palette
 	tx := r.host.Tx(c)
 	ch := remoteDesktopChrome(p)
 	bindRemoteDesktopClipboardServices(st, c.Services())
-	hostLabel := kit.FirstNonEmptyString(strings.TrimSpace(st.label), tx.RemoteDesktopTitle())
+	hostLabel := kit.FirstDisplayHostLabel(st.label)
+	if hostLabel == "" {
+		hostLabel = tx.RemoteDesktopTitle()
+	}
 
 	ui.Overlay(c, func() {
 		card := ui.Column(c.Key("rd-mobile-inthread-pip")).Absolute().

@@ -116,6 +116,8 @@ func (c *Controller) RefreshModelsAsync() {
 		return
 	}
 	target := c.host.EffectiveSettingsTarget()
+	nc, _ := c.host.NodeConfigFor(target)
+	providerID := strings.TrimSpace(nc.Translation.ProviderID)
 	c.Mu.Lock()
 	if c.TestProbe.ModelsLoading {
 		c.Mu.Unlock()
@@ -125,6 +127,10 @@ func (c *Controller) RefreshModelsAsync() {
 	c.TestProbe.ModelsErr = ""
 	overrideBase := strings.TrimSpace(c.BaseURLDraft)
 	overrideKey := strings.TrimSpace(c.APIKeyDraft)
+	if providerID != "" {
+		overrideBase = ""
+		overrideKey = ""
+	}
 	c.Mu.Unlock()
 
 	go func() {
@@ -132,8 +138,9 @@ func (c *Controller) RefreshModelsAsync() {
 		defer cancel()
 		var out kongrpc.TranslationModelsOutput
 		_, err := c.host.CallNode(ctx, target, "plugin.translation.models", kongrpc.TranslationModelsInput{
-			BaseURL: overrideBase,
-			APIKey:  overrideKey,
+			ProviderID: providerID,
+			BaseURL:    overrideBase,
+			APIKey:     overrideKey,
 		}, &out)
 		c.PostUIUpdate(func() {
 			c.Mu.Lock()
@@ -160,6 +167,8 @@ func (c *Controller) TestConnectionAsync() {
 		return
 	}
 	target := c.host.EffectiveSettingsTarget()
+	nc, _ := c.host.NodeConfigFor(target)
+	providerID := strings.TrimSpace(nc.Translation.ProviderID)
 	c.Mu.Lock()
 	if c.TestProbe.TestBusy {
 		c.Mu.Unlock()
@@ -171,6 +180,10 @@ func (c *Controller) TestConnectionAsync() {
 	overrideBase := strings.TrimSpace(c.BaseURLDraft)
 	overrideModel := strings.TrimSpace(c.ModelDraft)
 	overrideKey := strings.TrimSpace(c.APIKeyDraft)
+	if providerID != "" {
+		overrideBase = ""
+		overrideKey = ""
+	}
 	c.Mu.Unlock()
 
 	go func() {
@@ -178,9 +191,10 @@ func (c *Controller) TestConnectionAsync() {
 		defer cancel()
 		var out kongrpc.TranslationTestOutput
 		_, err := c.host.CallNode(ctx, target, "plugin.translation.test", kongrpc.TranslationTestInput{
-			BaseURL: overrideBase,
-			Model:   overrideModel,
-			APIKey:  overrideKey,
+			ProviderID: providerID,
+			BaseURL:    overrideBase,
+			Model:      overrideModel,
+			APIKey:     overrideKey,
 		}, &out)
 		c.PostUIUpdate(func() {
 			c.Mu.Lock()

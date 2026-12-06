@@ -382,7 +382,7 @@ func (ctrl *Controller) renderHostUpdatesBanner(c *ui.Context, args panelArgs) {
 			continue
 		}
 		hostID := h.ID
-		hostLbl := strings.TrimSpace(h.Label)
+		hostLbl := strings.TrimSpace(kit.FirstDisplayHostLabel(h.Label))
 		if hostID == kongproto.LocalHostID || hostLbl == "" {
 			hostLbl = tx.DevHostLocal()
 		}
@@ -701,7 +701,7 @@ func (ctrl *Controller) renderPicker(c *ui.Context, args panelArgs) {
 
 	hostLabelByID := make(map[string]string, len(st.state.Hosts))
 	for _, h := range st.state.Hosts {
-		lbl := strings.TrimSpace(h.Label)
+		lbl := strings.TrimSpace(kit.FirstDisplayHostLabel(h.Label))
 		if h.ID == kongproto.LocalHostID || lbl == "" {
 			lbl = tx.DevHostLocal()
 		}

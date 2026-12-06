@@ -19,10 +19,6 @@ type AgentSlashCmdID string
 const (
 	AgentSlashCompact      AgentSlashCmdID = "compact"
 	agentSlashNew          AgentSlashCmdID = "new"
-	agentSlashModel        AgentSlashCmdID = "model"
-	agentSlashEffort       AgentSlashCmdID = "effort"
-	agentSlashSandbox      AgentSlashCmdID = "sandbox"
-	agentSlashFast         AgentSlashCmdID = "fast"
 	agentSlashClear        AgentSlashCmdID = "clear"
 	AgentSlashReview       AgentSlashCmdID = "review"
 	AgentSlashFork         AgentSlashCmdID = "fork"
@@ -165,42 +161,6 @@ func AgentComposerFileIcon(path string) kit.IconRef {
 	}
 }
 
-func (a *Controller) AgentCycleSandboxMode(tx locales.Messages, serverID, engine, cwd, current string) string {
-	opts, disabled := a.SandboxModesAndLimitsFor(tx, serverID, engine, cwd, current)
-	eff := agentproto.NormalizeRuntimeMode(current)
-	curIdx := -1
-	for i, opt := range opts {
-		if opt.Value == eff {
-			curIdx = i
-			break
-		}
-	}
-	for step := 1; step <= len(opts); step++ {
-		cand := opts[(curIdx+step+len(opts))%len(opts)].Value
-		if _, restricted := disabled[cand]; !restricted {
-			return cand
-		}
-	}
-	return eff
-}
-
-func (a *Controller) AgentCycleReasoningEffortForEngine(tx locales.Messages, serverID, engine, effModel, currentEffort string) string {
-	opts := a.Host.EffortSelectOptionsForEngine(tx, serverID, engine, effModel)
-	if len(opts) == 0 {
-		return currentEffort
-	}
-	cur := strings.TrimSpace(currentEffort)
-	if cur == "" {
-		cur = a.Host.DefaultEffortForEngineModel(serverID, engine, effModel)
-	}
-	for i, opt := range opts {
-		if opt.Value == cur {
-			return opts[(i+1)%len(opts)].Value
-		}
-	}
-	return opts[0].Value
-}
-
 func AgentPrepareSubmitText(pv *PaneView, text string) string {
 	if pv == nil {
 		return text
@@ -328,8 +288,8 @@ func (a *Controller) syncAgentComposerTrigger(
 }
 
 func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentComposerTriggerArgs) {
-	blk, pv, proj, effModel, shownEffort, effSandbox, trig, item, fromKey :=
-		args.Blk, args.Pv, args.Proj, args.EffModel, args.ShownEffort, args.effSandbox, args.Trig, args.Item, args.fromKey
+	blk, pv, proj, trig, item, fromKey :=
+		args.Blk, args.Pv, args.Proj, args.Trig, args.Item, args.fromKey
 	switch item.Kind {
 	case "@":
 		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
@@ -422,23 +382,6 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 		case agentSlashNew:
 			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 			a.AgentCreateSession(proj.ID, blk.ID)
-		case agentSlashModel:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			pv.PickerUI.ModelPickerOpen = true
-			pv.PickerUI.ModelPickerOpenedAt = c.Now()
-		case agentSlashEffort:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			pv.PickerUI.EffortOverride = a.AgentCycleReasoningEffortForEngine(a.Host.Tx(c), slashSID, effEngine, effModel, shownEffort)
-			a.AgentRememberComposerSelection(blk, pv)
-		case agentSlashSandbox:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			pv.PickerUI.SandboxOverride = a.AgentCycleSandboxMode(a.Host.Tx(c), slashSID, effEngine, proj.RootPath, effSandbox)
-			a.AgentRememberComposerSelection(blk, pv)
-		case agentSlashFast:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if a.Host.ModelSupportsFastForEngine(slashSID, effEngine, effModel) {
-				a.AgentSetPaneFastMode(pv, !a.AgentPaneFastMode(pv))
-			}
 		case agentSlashClear:
 			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 			pv.ClearDraftAll()
@@ -469,7 +412,7 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 	pv.TriggerUI.composerTriggerEnd = 0
 	pv.TriggerUI.composerTriggerIdx = 0
 	pv.TriggerUI.composerTriggerShown = ""
-	if !fromKey && item.SlashID != agentSlashModel && item.SlashID != AgentSlashReview {
+	if !fromKey && item.SlashID != AgentSlashReview {
 		pv.CompFocus.ComposerHandle.Focus(c)
 	}
 }

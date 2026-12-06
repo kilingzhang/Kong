@@ -582,8 +582,8 @@ func TestTrayPanelResidentRemoteDesktopSection(t *testing.T) {
 	}
 
 	fh.residentRD = []TrayRemoteDesktopItem{
-		{Key: "mac-studio", Label: "Mac Studio M4", Phase: "live", Tier: "background", Active: false},
-		{Key: "mac-mini", Label: "Mac mini", Phase: "reconnecting", Tier: "pip", ReconnectAttempt: 2, PiP: true},
+		{Key: "mac-studio", Label: "Kong-Kong-Mac Studio M4", Phase: "live", Tier: "background", Active: false},
+		{Key: "mac-mini", Label: "Kong-Mac mini", Phase: "reconnecting", Tier: "pip", ReconnectAttempt: 2, PiP: true},
 	}
 	wantExtra := trayRDHeaderHeight + 2*trayRDRowHeight + trayDividerHeight
 	if got := ctl.trayRemoteDesktopExtraHeight(); got != wantExtra {
@@ -646,10 +646,10 @@ func TestTrayPanelMiniTriageStripAndActions(t *testing.T) {
 			CanRetry:    true,
 		},
 		{
-			SessionID:   "sess-review-3",
+			SessionID:   "sess-plan-3",
 			Title:       "完成决策流交互卡片与单测",
-			StatusKind:  "review",
-			StatusLabel: "待验收",
+			StatusKind:  "plan_ready",
+			StatusLabel: "计划就绪",
 			DiffSummary: "+142 / -38",
 			Snippet:     "6 个文件已改 · 所有单元测试通过",
 			CanSettle:   true,

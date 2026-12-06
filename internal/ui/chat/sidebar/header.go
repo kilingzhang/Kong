@@ -245,10 +245,63 @@ func (s *Controller) renderSidebarFilterButtonContent(c *ui.Context, args sideba
 	}
 }
 
+func (s *Controller) renderSidebarHeaderDesktopToggles(c *ui.Context, args sidebarHeaderActionsArgs) {
+	t, p, surf, tx, spec := args.t, args.p, args.surf, args.tx, args.spec
+	btnSize, fieldRadius, disableMotion := spec.btnSize, spec.fieldRadius, spec.disableMotion
+
+	hideIdle := s.isHideIdle()
+	hideIdleLabel := tx.SidebarHideIdleEnable()
+	if hideIdle {
+		hideIdleLabel = tx.SidebarHideIdleDisable()
+	}
+	hideIdleBtn := ui.ButtonBase(c.Key("sidebar-hide-idle-toggle")).
+		Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
+		AccessSelected(hideIdle).Label(hideIdleLabel).Tooltip(hideIdleLabel)
+	hideIdleTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, hideIdleBtn, spec, false)
+	if hideIdle {
+		hideIdleTone = p.Accent
+		if !hideIdleBtn.Pressed() {
+			if hideIdleBtn.Hovered() {
+				hideIdleBtn.Background(p.Accent.Alpha(0.20))
+			} else {
+				hideIdleBtn.Background(p.Accent.Alpha(0.14))
+			}
+		}
+	}
+	kit.ApplyTouchPressScale(c, hideIdleBtn, 0.92, disableMotion)
+	hideIdleBtn.Children(func() {
+		kit.SidebarFocusActiveIcon.StandardView(c, hideIdleTone)
+	})
+	kit.BindTouchClick(c, hideIdleBtn, func() {
+		s.h.TouchHapticSelection(c)
+		s.toggleHideIdle()
+	})
+
+	compact := s.isCompactRows()
+	densityLabel := tx.SidebarRowsCompact()
+	densityIcon := kit.UnzoomIcon
+	if compact {
+		densityLabel = tx.SidebarRowsComfortable()
+		densityIcon = kit.ZoomIcon
+	}
+	densityBtn := ui.ButtonBase(c.Key("sidebar-density-toggle")).
+		Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
+		Label(densityLabel).Tooltip(densityLabel)
+	densityTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, densityBtn, spec, compact)
+	kit.ApplyTouchPressScale(c, densityBtn, 0.92, disableMotion)
+	densityBtn.Children(func() {
+		densityIcon.StandardView(c, densityTone)
+	})
+	kit.BindTouchClick(c, densityBtn, func() {
+		s.h.TouchHapticSelection(c)
+		s.toggleCompactRows()
+	})
+}
+
 func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow ui.Element, args sidebarHeaderActionsArgs) {
 	t, p, tones, surf, m, tx := args.t, args.p, args.tones, args.surf, args.m, args.tx
 	scopedProjects, spec := args.scopedProjects, args.spec
-	btnSize, fieldRadius, disableMotion := spec.btnSize, spec.fieldRadius, spec.disableMotion
+	btnSize, fieldRadius := spec.btnSize, spec.fieldRadius
 	hasProjects := len(s.h.IndexProjects()) > 0 || s.h.HasRemoteHosts()
 	actionGap := float32(2)
 	if spec.phoneRoot {
@@ -270,25 +323,7 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 		}
 		if hasProjects {
 			if !spec.phoneRoot {
-				compact := s.isCompactRows()
-				densityLabel := tx.SidebarRowsCompact()
-				densityIcon := kit.UnzoomIcon
-				if compact {
-					densityLabel = tx.SidebarRowsComfortable()
-					densityIcon = kit.ZoomIcon
-				}
-				densityBtn := ui.ButtonBase(c.Key("sidebar-density-toggle")).
-					Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
-					Label(densityLabel).Tooltip(densityLabel)
-				densityTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, densityBtn, spec, compact)
-				kit.ApplyTouchPressScale(c, densityBtn, 0.92, disableMotion)
-				densityBtn.Children(func() {
-					densityIcon.StandardView(c, densityTone)
-				})
-				kit.BindTouchClick(c, densityBtn, func() {
-					s.h.TouchHapticSelection(c)
-					s.toggleCompactRows()
-				})
+				s.renderSidebarHeaderDesktopToggles(c, args)
 			}
 			filterLabel := tx.SidebarProjectFilter()
 			if len(scopedProjects) == 1 {
@@ -336,49 +371,6 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 				}
 			})
 			s.renderAgentProjectFilterPopover(c, agentProjectFilterPopoverArgs{t: t, p: p, tones: tones, m: m, tx: tx}, filterBtn, headerRow)
-
-			addBtn := ui.ButtonBase(c.Key("sidebar-add-project")).
-				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
-				Label(tx.AgentAddProject()).Tooltip(tx.AgentAddProject())
-			addTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, addBtn, spec, false)
-			kit.ApplyTouchPressScale(c, addBtn, 0.92, disableMotion)
-			addBtn.Children(func() {
-				kit.AgentFolderPlusIcon.StandardView(c, addTone)
-			})
-			kit.BindTouchClick(c, addBtn, func() {
-				s.h.TouchHapticSelection(c)
-				s.search.ProjectFilterOpen = false
-				s.h.OpenProjectPicker("")
-			})
-			if s.h.HasRemoteHosts() {
-				s.h.AttachAdaptiveContextMenuLazy(c, p, addBtn, "sidebar-add-project-actions", tx.AgentAddProject(), func() []kit.ActionSheetItem {
-					folderIc := kit.AgentFolderPlusIcon
-					remoteIc := kit.SidebarMachineIcon
-					addItems := []kit.ActionSheetItem{{
-						Label: tx.AgentAddProject(),
-						Icon:  &folderIc,
-						Run: func() {
-							s.search.ProjectFilterOpen = false
-							s.h.OpenProjectPicker("")
-						},
-					}}
-					for _, rec := range s.h.RemoteHosts() {
-						hostRec := rec
-						if hostRec.Disabled || !hostRec.Connected {
-							continue
-						}
-						addItems = append(addItems, kit.ActionSheetItem{
-							Label: tx.RemoteOpenFolderOnHost(kit.FirstDisplayHostLabel(hostRec.Label, tx.DevicesPairedUnnamed())),
-							Icon:  &remoteIc,
-							Run: func() {
-								s.search.ProjectFilterOpen = false
-								s.h.OpenRemoteProjectPicker(hostRec.ID, "")
-							},
-						})
-					}
-					return addItems
-				})
-			}
 		}
 
 		if !s.h.UseTouchUI(c) {

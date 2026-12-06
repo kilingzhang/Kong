@@ -232,6 +232,8 @@ func dialInputFromHostRecord(rec kongproto.HostRecord) meshconn.HostDialInput {
 		SSHEndpoint:  sshEndpointFromRecord(rec),
 		RelaySecret:  strings.TrimSpace(rec.RelayURL),
 		AllowSSH:     true,
+		RoutePolicy:  rec.RoutePolicy,
+		P2PPolicy:    rec.P2PPolicy,
 	}
 }
 
@@ -290,6 +292,8 @@ func (h *peerHub) Reconcile() {
 			p.record.SSHAgent != rec.SSHAgent ||
 			p.record.AuthFailed != rec.AuthFailed ||
 			p.record.Label != rec.Label ||
+			p.record.RoutePolicy != rec.RoutePolicy ||
+			p.record.P2PPolicy != rec.P2PPolicy ||
 			cardChanged ||
 			hbAdvanced
 		if credOrCardChanged {
@@ -544,8 +548,9 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 	p.nodeConfig = boot.NodeConfig
 	p.extensions = slices.Clone(boot.Extensions)
 	if boot.NodeConfig != nil {
-		p.caps.translateReady = boot.NodeConfig.Translation.Enabled
-		p.caps.allowBorrow = boot.NodeConfig.Translation.AllowMeshBorrow
+		res := kongproto.ResolveTranslationBackend(*boot.NodeConfig)
+		p.caps.translateReady = res.Enabled
+		p.caps.allowBorrow = res.AllowMeshBorrow
 	}
 	recID := p.record.ID
 	peerSyncID := strings.TrimSpace(p.hostID)

@@ -11,7 +11,7 @@ func (s *Controller) compactRowButtonBase(
 	c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, openSession func(),
 ) ui.Element {
 	sess, proj := rc.sess, rc.proj
-	engineLabel := s.h.EngineDisplayLabel(rc.tx, sess.EffectiveEngine())
+	engineLabel := s.h.EngineDisplayLabel(rc.tx, s.effectiveSessionEngine(sess))
 	btn := ui.ButtonBase(c.Key(rc.keyPrefix + "btn-" + sess.ID)).
 		Label(rc.title).Description(engineLabel).
 		AccessSelected(rc.flags.active).OnClick(openSession)
@@ -128,7 +128,7 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 }
 
 func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, openSession func()) ui.Element {
-	t, p, m, tx := rc.t, rc.p, rc.m, rc.tx
+	t, p, m := rc.t, rc.p, rc.m
 	sess := rc.sess
 	keyPrefix, title, projLabel, projText := rc.keyPrefix, rc.title, rc.projLabel, rc.projText
 	statusTip, statusTone := rc.statusTip, rc.statusTone
@@ -177,16 +177,7 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 		}
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
 			if rc.pendingCount > 0 {
-				badge := tx.AgentSidebarPendingBadge(rc.pendingCount)
-				ui.Row(c.Key(keyPrefix+"pending-"+sess.ID)).
-					Padding(1, 4).Radius(99).Gap(2.5).AlignItems(ui.Center).Shrink(0).
-					Background(rc.statusColors.PendingBackground).
-					Border(0.5, rc.statusColors.Pending.Alpha(0.26)).
-					Tooltip(badge).Children(func() {
-					kit.RenderPixelPendingBeacon(c, 8, t.Dark, kit.SidebarStatusSpritePalette(rc.statusColors.Pending))
-					ui.Text(c, badge).FontSize(max(10, m.FontSize-3)).FontWeight(500).
-						FontFeatures("tnum").TextColor(rc.statusColors.Pending).SingleLine()
-				})
+				s.renderSidebarPendingBadge(c, rc, 4, 2.5, 8)
 			}
 			if !activelyRunning {
 				s.renderSidebarRowStatusBadge(c, rc, metaFontSize)

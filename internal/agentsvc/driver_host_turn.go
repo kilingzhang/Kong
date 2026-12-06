@@ -25,6 +25,7 @@ type BeginPostTurnSettlementInput struct {
 	SuppressUnread bool
 	SkipUnread     bool
 	MarkSideChat   bool
+	LoopPaused     bool
 }
 
 func BuildSessionStallState(kind string, since, warnedAt, timeoutAt time.Time, command string, act resourcediag.SessionActivity, actOK bool) *agentproto.SessionStallState {
@@ -162,6 +163,7 @@ func (s *Service) BeginPostTurnSettlement(in BeginPostTurnSettlementInput, willD
 		suppressUnread: in.SuppressUnread,
 		skipUnread:     in.SkipUnread,
 		markSideChat:   in.MarkSideChat,
+		loopPaused:     in.LoopPaused,
 	}, willDrainQueue, schedHandlesPostTurn)
 }
 

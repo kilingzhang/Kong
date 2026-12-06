@@ -71,6 +71,8 @@ type fakeHost struct {
 	savedProxies       []kongproto.NodeProxyConfig
 	ingressLinkStats   *kongrpc.LinkDirectionStats
 	mediaLinks         []MediaLinkInfo
+	savedRoutePolicies []kongproto.HostRoutePolicy
+	savedP2PPolicies   []kongproto.HostP2PPolicy
 }
 
 func newFakeHost() *fakeHost {
@@ -235,9 +237,9 @@ func (f *fakeHost) SetIngressPairedClients(clients []kongproto.PairedClientSumma
 func (f *fakeHost) IngressSwitchState() (bool, bool, string) {
 	return f.ingressMenuOpen, f.ingressSwitching, f.ingressSwitchErr
 }
-func (f *fakeHost) IngressSwitchMenuOpenPtr() *bool  { return &f.ingressMenuOpen }
-func (f *fakeHost) ToggleIngressSwitchMenuOpen()     { f.ingressMenuOpen = !f.ingressMenuOpen }
-func (f *fakeHost) ClearIngressSwitchErr()           { f.ingressSwitchErr = "" }
+func (f *fakeHost) IngressSwitchMenuOpenPtr() *bool { return &f.ingressMenuOpen }
+func (f *fakeHost) ToggleIngressSwitchMenuOpen()    { f.ingressMenuOpen = !f.ingressMenuOpen }
+func (f *fakeHost) ClearIngressSwitchErr()          { f.ingressSwitchErr = "" }
 func (f *fakeHost) SwitchIngressGatewayAsync(id string) {
 	f.switchGatewayIDs = append(f.switchGatewayIDs, id)
 }
@@ -259,6 +261,9 @@ func (f *fakeHost) HostTransportKind(rec kongproto.HostRecord, _ RemoteConnInfo)
 	}
 	return "lan"
 }
+func (f *fakeHost) HostTailnetSubnetRouted(kongproto.HostRecord, RemoteConnInfo) bool {
+	return false
+}
 func (f *fakeHost) IsInsecureRemoteEndpoint(string) bool { return false }
 func (f *fakeHost) BuildInitialRouteStates([]string, kongproto.NetworkStatus) []RouteEndpointState {
 	return nil
@@ -273,12 +278,24 @@ func (f *fakeHost) SyncRemoteHostsFromLocalServer()                     {}
 func (f *fakeHost) RetryRemoteHostAsync(string)                         {}
 func (f *fakeHost) RemoveRemoteHostAsync(kongproto.HostRecord)          {}
 func (f *fakeHost) ToggleRemoteHostDisabled(kongproto.HostRecord, bool) {}
-func (f *fakeHost) PingRemoteHost(string)                               {}
-func (f *fakeHost) PingAllEndpointsAsync(string)                        {}
-func (f *fakeHost) PingSingleEndpointAsync(string, int)                 {}
-func (f *fakeHost) MoveHostEndpoint(kongproto.HostRecord, int, int)     {}
-func (f *fakeHost) InstallRemoteServerOverSSH(string, func(error))      {}
-func (f *fakeHost) StartOrUpdateMobileHostConnector(bool)               { f.mobileRetryCount++ }
+func (f *fakeHost) SaveRemoteHostPolicies(rec kongproto.HostRecord, route kongproto.HostRoutePolicy, p2p kongproto.HostP2PPolicy) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.savedRoutePolicies = append(f.savedRoutePolicies, route)
+	f.savedP2PPolicies = append(f.savedP2PPolicies, p2p)
+	for i := range f.remoteHosts {
+		if f.remoteHosts[i].ID == rec.ID {
+			f.remoteHosts[i].RoutePolicy = route
+			f.remoteHosts[i].P2PPolicy = p2p
+		}
+	}
+}
+func (f *fakeHost) PingRemoteHost(string)                           {}
+func (f *fakeHost) PingAllEndpointsAsync(string)                    {}
+func (f *fakeHost) PingSingleEndpointAsync(string, int)             {}
+func (f *fakeHost) MoveHostEndpoint(kongproto.HostRecord, int, int) {}
+func (f *fakeHost) InstallRemoteServerOverSSH(string, func(error))  {}
+func (f *fakeHost) StartOrUpdateMobileHostConnector(bool)           { f.mobileRetryCount++ }
 func (f *fakeHost) AppleCloudStatusSnapshot() AppleCloudSnapshot {
 	f.mu.Lock()
 	defer f.mu.Unlock()

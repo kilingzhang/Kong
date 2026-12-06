@@ -12,7 +12,7 @@ import (
 func CountPendingApprovals(reqs []agentproto.PendingRequest) int {
 	n := 0
 	for _, r := range reqs {
-		if r.Kind != agentproto.PendingRequestUserInput {
+		if !agentproto.PendingRequestIsUserInput(r) {
 			n++
 		}
 	}
