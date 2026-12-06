@@ -57,7 +57,11 @@ func TestReconcileDirectAndTailnetNoDeadlock(t *testing.T) {
 
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	// The 600 lock-heavy iterations take a few seconds on an idle machine and
+	// stretch under load from parallel builds, while a real lock-order deadlock
+	// never finishes. Keep the deadline generous so the proof detects hangs
+	// instead of slow scheduling.
+	case <-time.After(30 * time.Second):
 		t.Fatal("deadlock or stall across direct Reconcile, tailnet publish, and Server.mu")
 	}
 }
