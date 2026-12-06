@@ -78,3 +78,8 @@ jobs:
           go build ./internal/notices ./internal/windowchrome ./cmd/kong ./internal/servercli ./locales
           go test -tags e2e -c -o "${RUNNER_TEMP}/kong.test" .
           go build -buildmode=c-shared -tags kong_core,e2e -o "${RUNNER_TEMP}/libKongCore.dylib" .
+
+      - name: Type-check every platform and tag configuration
+        env:
+          CGO_ENABLED: "1"
+        run: ./script/check-build-matrix.sh

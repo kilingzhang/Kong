@@ -755,25 +755,6 @@ func TestStopDetachedHelperAndWaitWaitsForExitBeforeReturning(t *testing.T) {
 	}
 }
 
-func TestParseLaunchdPrintPID(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("darwin launchctl output parser")
-	}
-	sample := `gui/501/app.kong.server.abc.trial = {
-	active count = 1
-	path = /tmp/job.plist
-	state = running
-	pid = 61339
-	last exit code = (never exited)
-}`
-	if got := ParseLaunchdPrintPID(sample); got != 61339 {
-		t.Fatalf("parseLaunchdPrintPID = %d, want 61339", got)
-	}
-	if got := ParseLaunchdPrintPID("state = not running\n"); got != 0 {
-		t.Fatalf("parseLaunchdPrintPID(no pid) = %d, want 0", got)
-	}
-}
-
 func TestWaitSocketGoneCleansDeadUnixSocketAndRejectsLiveListener(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix socket test")

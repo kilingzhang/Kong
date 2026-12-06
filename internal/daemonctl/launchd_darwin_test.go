@@ -118,3 +118,19 @@ func TestPersistentLaunchAgentPathGuardrails(t *testing.T) {
 		t.Fatalf("test process must never touch real ~/Library/LaunchAgents, got %q", p)
 	}
 }
+
+func TestParseLaunchdPrintPID(t *testing.T) {
+	sample := `gui/501/app.kong.server.abc.trial = {
+	active count = 1
+	path = /tmp/job.plist
+	state = running
+	pid = 61339
+	last exit code = (never exited)
+}`
+	if got := ParseLaunchdPrintPID(sample); got != 61339 {
+		t.Fatalf("parseLaunchdPrintPID = %d, want 61339", got)
+	}
+	if got := ParseLaunchdPrintPID("state = not running\n"); got != 0 {
+		t.Fatalf("parseLaunchdPrintPID(no pid) = %d, want 0", got)
+	}
+}
