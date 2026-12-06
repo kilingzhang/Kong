@@ -138,6 +138,29 @@ func (m *Manager) InvalidateHubCache() {
 	m.mu.Unlock()
 }
 
+// CachedLimits returns already-cached quota limits without performing network or CLI probes.
+func (m *Manager) CachedLimits() []kongproto.ProviderAccountLimits {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []kongproto.ProviderAccountLimits
+	for _, list := range [][]kongproto.ProviderAccountLimits{
+		m.claude.lastLimits,
+		m.grok.lastLimits,
+		m.openCode.lastLimits,
+		m.hub.lastLimits,
+	} {
+		for _, a := range list {
+			if a.Driver != "" {
+				out = append(out, kongproto.CloneProviderAccountLimit(a))
+			}
+		}
+	}
+	return out
+}
+
 // Limits returns live quota limits for all configured providers and CLIProxyAPI hubs on this host.
 func (m *Manager) Limits(ctx context.Context, refresh bool) kongproto.LimitsSnapshot {
 	now := m.now().UTC().Format(time.RFC3339Nano)

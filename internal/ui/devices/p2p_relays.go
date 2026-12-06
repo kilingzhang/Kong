@@ -32,36 +32,44 @@ func (d *Controller) PersonalIrohFixedRelaySnapshot() string {
 
 func (d *Controller) personalIrohConfigSnapshot() ([]kongproto.CustomIrohRelay, bool, string) {
 	prefs := d.host.Prefs()
+	fixed := strings.TrimSpace(prefs.Network.IrohFixedRelayURL)
+	if sid := d.host.EffectiveSettingsTarget(); sid != localServerID {
+		if r, ok := d.host.RemoteDeviceSnapshot(sid); ok {
+			fixed = strings.TrimSpace(r.Draft.IrohFixedRelayURL)
+		}
+	} else if snap := d.host.LocalServerSnapshot(); snap.DraftReady {
+		fixed = strings.TrimSpace(snap.Draft.IrohFixedRelayURL)
+	}
 	if len(prefs.Network.IrohRelays) > 0 || prefs.Network.IrohRelaysUpdatedAtUnix > 0 || prefs.Network.IrohFixedRelayURL != "" {
 		return append([]kongproto.CustomIrohRelay(nil), prefs.Network.IrohRelays...),
-			prefs.Network.IrohDisableDefaultRelays, strings.TrimSpace(prefs.Network.IrohFixedRelayURL)
+			prefs.Network.IrohDisableDefaultRelays, fixed
 	}
 	tryDraft := func(draft kongproto.ServerSettings) ([]kongproto.CustomIrohRelay, bool, string, bool) {
 		if len(draft.IrohRelays) > 0 {
 			return append([]kongproto.CustomIrohRelay(nil), draft.IrohRelays...),
-				draft.IrohDisableDefaultRelays, strings.TrimSpace(draft.IrohFixedRelayURL), true
+				draft.IrohDisableDefaultRelays, fixed, true
 		}
 		if strings.TrimSpace(draft.IrohRelayURL) != "" {
 			if parsed, err := meshconn.ParseLegacyIrohRelayCSV(draft.IrohRelayURL); err == nil && len(parsed) > 0 {
-				return parsed, draft.IrohDisableDefaultRelays, strings.TrimSpace(draft.IrohFixedRelayURL), true
+				return parsed, draft.IrohDisableDefaultRelays, fixed, true
 			}
 		}
-		if strings.TrimSpace(draft.IrohFixedRelayURL) != "" {
-			return nil, draft.IrohDisableDefaultRelays, strings.TrimSpace(draft.IrohFixedRelayURL), true
+		if fixed != "" {
+			return nil, draft.IrohDisableDefaultRelays, fixed, true
 		}
 		return nil, false, "", false
 	}
 	if sid := d.host.EffectiveSettingsTarget(); sid != localServerID {
 		if r, ok := d.host.RemoteDeviceSnapshot(sid); ok {
-			if relays, disableDef, fixed, ok := tryDraft(r.Draft); ok {
-				return relays, disableDef, fixed
+			if relays, disableDef, resolvedFixed, ok := tryDraft(r.Draft); ok {
+				return relays, disableDef, resolvedFixed
 			}
 		}
 	}
-	if relays, disableDef, fixed, ok := tryDraft(d.host.LocalServerSnapshot().Draft); ok {
-		return relays, disableDef, fixed
+	if relays, disableDef, resolvedFixed, ok := tryDraft(d.host.LocalServerSnapshot().Draft); ok {
+		return relays, disableDef, resolvedFixed
 	}
-	return nil, prefs.Network.IrohDisableDefaultRelays, strings.TrimSpace(prefs.Network.IrohFixedRelayURL)
+	return nil, prefs.Network.IrohDisableDefaultRelays, fixed
 }
 
 // FormatIrohRelayDisplay returns the user-facing name or shortened host label for an Iroh relay URL.
@@ -104,23 +112,20 @@ func (d *Controller) SyncPersonalIrohRelaysToServer() {
 	}
 	prefs := d.host.Prefs()
 	if prefs.Network.IrohRelaysUpdatedAtUnix == 0 && len(prefs.Network.IrohRelays) == 0 &&
-		!prefs.Network.IrohDisableDefaultRelays && prefs.Network.IrohFixedRelayURL == "" {
+		!prefs.Network.IrohDisableDefaultRelays {
 		return
 	}
 	wantRelays := append([]kongproto.CustomIrohRelay(nil), prefs.Network.IrohRelays...)
 	wantCSV := meshconn.EffectiveIrohRelayCSV(wantRelays, "")
 	wantDisableDef := prefs.Network.IrohDisableDefaultRelays
-	wantFixed := strings.TrimSpace(prefs.Network.IrohFixedRelayURL)
 
 	if !slices.Equal(snap.Draft.IrohRelays, wantRelays) ||
 		strings.TrimSpace(snap.Draft.IrohRelayURL) != wantCSV ||
-		snap.Draft.IrohDisableDefaultRelays != wantDisableDef ||
-		strings.TrimSpace(snap.Draft.IrohFixedRelayURL) != wantFixed {
+		snap.Draft.IrohDisableDefaultRelays != wantDisableDef {
 		d.host.UpdateLocalServerDraft(func(draft *kongproto.ServerSettings) {
 			draft.IrohRelays = wantRelays
 			draft.IrohRelayURL = wantCSV
 			draft.IrohDisableDefaultRelays = wantDisableDef
-			draft.IrohFixedRelayURL = wantFixed
 		})
 	}
 	if !snap.Ops.Connected || d.host.Gateway() == nil || snap.Ops.Connecting || snap.Ops.Stopping {
@@ -129,8 +134,7 @@ func (d *Controller) SyncPersonalIrohRelaysToServer() {
 	cur := snap.Status.Settings
 	if slices.Equal(cur.IrohRelays, wantRelays) &&
 		strings.TrimSpace(cur.IrohRelayURL) == wantCSV &&
-		cur.IrohDisableDefaultRelays == wantDisableDef &&
-		strings.TrimSpace(cur.IrohFixedRelayURL) == wantFixed {
+		cur.IrohDisableDefaultRelays == wantDisableDef {
 		return
 	}
 	d.host.ApplyServerSettings()
@@ -149,9 +153,11 @@ func (d *Controller) CommitPersonalIrohRelays(relays []kongproto.CustomIrohRelay
 	}
 	prefs.Network.IrohRelays = norm
 	prefs.Network.IrohDisableDefaultRelays = disableDefaultRelays
-	if fixed := strings.TrimSpace(prefs.Network.IrohFixedRelayURL); fixed != "" {
+	fixedCleared := false
+	if fixed := d.PersonalIrohFixedRelaySnapshot(); fixed != "" {
 		if match, ok := meshconn.MatchCustomIrohRelay(fixed, norm); ok && !match.Enabled {
 			prefs.Network.IrohFixedRelayURL = ""
+			fixedCleared = true
 		}
 	}
 	prefs.Network.IrohRelaysUpdatedAtUnix = nowUnix
@@ -161,10 +167,19 @@ func (d *Controller) CommitPersonalIrohRelays(relays []kongproto.CustomIrohRelay
 		draft.IrohRelays = append([]kongproto.CustomIrohRelay(nil), norm...)
 		draft.IrohRelayURL = csv
 		draft.IrohDisableDefaultRelays = disableDefaultRelays
-		draft.IrohFixedRelayURL = strings.TrimSpace(prefs.Network.IrohFixedRelayURL)
+		if fixedCleared {
+			draft.IrohFixedRelayURL = ""
+		}
 	})
 	d.ApplyPersonalIrohRelaysToClient()
 	d.SyncPersonalIrohRelaysToServer()
+	if fixedCleared {
+		snap := d.host.LocalServerSnapshot()
+		if snap.DraftReady && snap.Ops.Connected && !snap.Ops.Connecting && !snap.Ops.Stopping &&
+			strings.TrimSpace(snap.Status.Settings.IrohFixedRelayURL) != "" {
+			d.host.ApplyServerSettings()
+		}
+	}
 	d.host.InvalidateAllWindows()
 	return nil
 }
@@ -181,21 +196,20 @@ func (d *Controller) SetPersonalIrohFixedRelay(raw string) error {
 		fixed = normalized
 	}
 	prefs := d.host.Prefs()
-	if strings.EqualFold(strings.TrimSpace(prefs.Network.IrohFixedRelayURL), fixed) {
+	if strings.EqualFold(strings.TrimSpace(d.PersonalIrohFixedRelaySnapshot()), fixed) &&
+		strings.EqualFold(strings.TrimSpace(prefs.Network.IrohFixedRelayURL), fixed) {
 		return nil
 	}
-	nowUnix := time.Now().Unix()
-	if nowUnix <= prefs.Network.IrohRelaysUpdatedAtUnix {
-		nowUnix = prefs.Network.IrohRelaysUpdatedAtUnix + 1
-	}
 	prefs.Network.IrohFixedRelayURL = fixed
-	prefs.Network.IrohRelaysUpdatedAtUnix = nowUnix
-	d.host.PreferencesChanged()
 	d.host.UpdateLocalServerDraft(func(draft *kongproto.ServerSettings) {
 		draft.IrohFixedRelayURL = fixed
 	})
 	d.ApplyPersonalIrohRelaysToClient()
-	d.SyncPersonalIrohRelaysToServer()
+	snap := d.host.LocalServerSnapshot()
+	if snap.DraftReady && snap.Ops.Connected && !snap.Ops.Connecting && !snap.Ops.Stopping &&
+		strings.TrimSpace(snap.Status.Settings.IrohFixedRelayURL) != fixed {
+		d.host.ApplyServerSettings()
+	}
 	d.host.InvalidateAllWindows()
 	return nil
 }

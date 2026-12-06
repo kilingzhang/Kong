@@ -778,7 +778,7 @@ func (s *Controller) renderSettingsHeaderTargetPopover(c *ui.Context, pill ui.El
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				for _, tgt := range args.Targets {
 					item := tgt
-					isSel := item.ID == args.ActiveID
+					isSel := settingsDeviceIdentityMatches(item.ID, item.HostID, args.ActiveID)
 					row := ui.ButtonBase(c.Key("settings-hdr-target-opt-"+item.ID)).
 						FillWidth().MinHeight(rowH).Padding(rowPadY, 10).Radius(8).Gap(8).
 						AlignItems(ui.Center).Justify(ui.Start).Label(item.Label).AccessSelected(isSel)

@@ -3,8 +3,11 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +15,8 @@ import (
 	"github.com/kilingzhang/fake-agent-sdk-go/fakeagent"
 
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/ui/chat"
 	"kong/internal/ui/kit"
 )
@@ -501,4 +506,160 @@ func TestAgentGlobalBannersMobileHarmony(t *testing.T) {
 		t.Fatalf("expected Sign in & Refresh side-by-side without overlap: signIn=%+v refresh=%+v", signInBtn.Bounds, refreshBtn.Bounds)
 	}
 	saveMobileRenderPNG(t, dir, "global-banners-mobile-pill-actions-warm-clay", tt)
+}
+
+func TestAgentClaudePoolCooldownBannerRemoteSync(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+
+	const (
+		remoteNode1   = "host:remote-1"
+		remoteNode2   = "host:remote-2"
+		remoteNode3   = "host:remote-3"
+		remoteRawProj = "proj-r"
+		rawSess1      = "sess-r1"
+		rawSess2      = "sess-r2"
+	)
+	qualSess1 := qualifyServerEntityID(remoteNode1, rawSess1)
+	qualSess2 := qualifyServerEntityID(remoteNode2, rawSess2)
+	futureReset := time.Now().UTC().Add(3 * time.Minute).Format(time.RFC3339)
+
+	gw := newFakeGateway("hostid:local-dev")
+	sess1Meta := agentproto.Session{
+		ID:            rawSess1,
+		ProjectID:     remoteRawProj,
+		Title:         "Remote rate limited",
+		Status:        "idle",
+		MessageCount:  1,
+		LastError:     "Claude API rate limit reached. Try again later.",
+		UserSelection: agentproto.NewUserSelectionProfile(agentproto.EngineClaude, "claude-opus-4-6", "", ""),
+	}
+	sess2Meta := agentproto.Session{
+		ID:            rawSess2,
+		ProjectID:     remoteRawProj,
+		Title:         "Remote ClaudeStatus cooldown",
+		Status:        "idle",
+		MessageCount:  1,
+		UserSelection: agentproto.NewUserSelectionProfile(agentproto.EngineClaude, "claude-opus-4-6", "", ""),
+	}
+	gw.bootstrap.MeshNodes = []kongrpc.MeshNodeSummary{
+		{
+			ID:     remoteNode1,
+			HostID: "hostid:remote-1",
+			Label:  "Remote 1",
+			Online: true,
+			AgentIndex: agentproto.IndexSnapshot{
+				Projects: []agentproto.Project{{ID: remoteRawProj, Name: "Remote1", RootPath: "/srv/r1"}},
+				Sessions: []agentproto.Session{sess1Meta},
+			},
+		},
+		{
+			ID:     remoteNode2,
+			HostID: "hostid:remote-2",
+			Label:  "Remote 2",
+			Online: true,
+			AgentIndex: agentproto.IndexSnapshot{
+				Projects: []agentproto.Project{{ID: remoteRawProj, Name: "Remote2", RootPath: "/srv/r2"}},
+				Sessions: []agentproto.Session{sess2Meta},
+			},
+		},
+		{
+			ID:     remoteNode3,
+			HostID: "hostid:remote-3",
+			Label:  "Remote 3",
+			Online: true,
+			AccountLimits: []kongproto.ProviderAccountLimits{{
+				Driver:     kongproto.ProviderClaude,
+				AccountKey: "claude:r3@example.com",
+				CheckedAt:  time.Now().UTC().Format(time.RFC3339),
+				Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 100, ResetsAt: futureReset}},
+			}},
+		},
+	}
+
+	var limitsCalls1 atomic.Int32
+	var limitsCalls2 atomic.Int32
+	gw.Handle("provider.status", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		var in struct {
+			Driver string `json:"driver"`
+		}
+		_ = json.Unmarshal(raw, &in)
+		if agentproto.NormalizeEngine(in.Driver) == agentproto.EngineClaude {
+			return agentproto.BuildClaudeProviderStatusSnapshot("", agentproto.ClaudeStatus{
+				Installed: true,
+				Probed:    true,
+				Models:    []agentproto.ModelOption{{ID: "claude-opus-4-6", Model: "claude-opus-4-6", DisplayName: "Opus 4.6"}},
+			}), nil
+		}
+		return agentproto.ProviderStatusSnapshot{Driver: in.Driver}, nil
+	})
+	attachOrHydrate := func(_ context.Context, nodeID string, raw json.RawMessage) (any, error) {
+		if nodeID == remoteNode2 {
+			return agentproto.HydrateResult{Session: sess2Meta}, nil
+		}
+		return agentproto.HydrateResult{Session: sess1Meta}, nil
+	}
+	gw.Handle("agent.session.attach", attachOrHydrate)
+	gw.Handle("agent.session.hydrate", attachOrHydrate)
+	gw.Handle("usage.limits", func(_ context.Context, nodeID string, _ json.RawMessage) (any, error) {
+		if nodeID == remoteNode2 {
+			limitsCalls2.Add(1)
+		} else if nodeID == remoteNode1 {
+			limitsCalls1.Add(1)
+		}
+		return kongproto.LimitsSnapshot{
+			HostID: nodeID,
+			ReadAt: time.Now().UTC().Format(time.RFC3339),
+			Accounts: []kongproto.ProviderAccountLimits{{
+				Driver:     kongproto.ProviderClaude,
+				AccountKey: "claude:" + nodeID,
+				CheckedAt:  time.Now().UTC().Format(time.RFC3339),
+				Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 100, ResetsAt: futureReset}},
+			}},
+		}, nil
+	})
+
+	a := newApp()
+	a.setTestGateway(gw)
+	a.prefs.Interface.Language = "zh-Hans"
+	a.motion = int(kit.MotionOff)
+
+	// Bootstrap mesh node limits landed on remoteNode3 immediately.
+	if snap, ok := a.usage.Limits[remoteNode3]; !ok || len(snap.Accounts) != 1 || snap.Accounts[0].AccountKey != "claude:r3@example.com" {
+		t.Fatalf("expected bootstrap MeshNodes AccountLimits to populate %s, got ok=%v snap=%+v", remoteNode3, ok, snap)
+	}
+
+	// 1. Pre-populating remoteNode2 via ApplyClaudeStatus renders the cooldown banner with zero usage.limits RPCs.
+	a.settingsCtrl().ApplyClaudeStatus(remoteNode2, agentproto.ClaudeStatus{
+		Installed: true,
+		Probed:    true,
+		Models:    []agentproto.ModelOption{{ID: "claude-opus-4-6", Model: "claude-opus-4-6", DisplayName: "Opus 4.6"}},
+		UsageLimits: &kongproto.ProviderAccountLimits{
+			Driver:     kongproto.ProviderClaude,
+			AccountKey: "claude:r2@example.com",
+			CheckedAt:  time.Now().UTC().Format(time.RFC3339),
+			Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 100, ResetsAt: futureReset}},
+		},
+	})
+	tt := newTester(t, a)
+	a.chatCtrl().BindActivePaneToSession(qualSess2)
+	tt.Frame()
+	if !tt.HasText("Claude 账号池冷却中") {
+		t.Fatalf("expected Claude pool cooldown banner on %s after ApplyClaudeStatus, texts=%v", qualSess2, tt.Texts())
+	}
+	if limitsCalls2.Load() != 0 {
+		t.Fatalf("expected 0 usage.limits RPCs for %s when ClaudeStatus already supplied limits, got %d", remoteNode2, limitsCalls2.Load())
+	}
+
+	// 2. When remoteNode1 shows a Claude rate-limit turn error with empty usage.Limits, rendering triggers EnsureLimitsForServer and displays the banner.
+	a.chatCtrl().BindActivePaneToSession(qualSess1)
+	sv1 := a.chatCtrl().State.EnsureSessionView(qualSess1)
+	sv1.SetTurnError("Claude API rate limit reached. Try again later.", "", "")
+	tt.Frame()
+	if limitsCalls1.Load() != 1 {
+		t.Fatalf("expected 1 usage.limits fallback RPC for %s, got %d", remoteNode1, limitsCalls1.Load())
+	}
+	tt.Frame()
+	if !tt.HasText("Claude 账号池冷却中") {
+		t.Fatalf("expected Claude pool cooldown banner on %s after fallback fetch, texts=%v", qualSess1, tt.Texts())
+	}
 }

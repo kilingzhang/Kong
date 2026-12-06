@@ -179,13 +179,10 @@ func Start(ctx context.Context, cfg Config) (kongproto.StartResult, error) {
 		evictForeignSocketDaemon(ctx, resolved, st)
 	}
 
-	if rec, recErr := ReadRuntimeRecord(resolved.RuntimePath()); recErr == nil {
-		if !ProcessAlive(rec.PID) {
-			_ = os.Remove(resolved.RuntimePath())
-			_ = os.Remove(resolved.SocketPath)
-		}
-	} else if _, statErr := os.Lstat(resolved.SocketPath); statErr == nil {
-		_ = os.Remove(resolved.SocketPath)
+	if adopted, evictErr := reconcileExistingDaemonBeforeStart(ctx, resolved, expectedHID); evictErr != nil {
+		return kongproto.StartResult{}, evictErr
+	} else if adopted != nil {
+		return *adopted, nil
 	}
 
 	exePath, activation, adopted, err := stageDaemonHelperExecutable(ctx, resolved, expectedHID)
@@ -464,11 +461,17 @@ func Stop(ctx context.Context, cfg Config, opts StopOptions) error {
 	if callErr != nil {
 		var dialErr *unixDialError
 		if errors.As(callErr, &dialErr) && !opts.IfIdle {
-			if rec, recErr := ReadRuntimeRecord(resolved.RuntimePath()); recErr == nil && ProcessAlive(rec.PID) {
-				terminateProcess(rec.PID)
-			}
-			_ = launchctlBootout(ctx, resolved.Endpoint)
+			evictUnresponsiveOnStop(ctx, resolved)
 			return nil
+		}
+		if opts.Force && !opts.IfIdle {
+			pCtx, pCancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			_, probeErr := ProbeStatus(pCtx, resolved.SocketPath)
+			pCancel()
+			if probeErr != nil {
+				evictUnresponsiveOnStop(ctx, resolved)
+				return nil
+			}
 		}
 		return callErr
 	}

@@ -509,6 +509,7 @@ func (s *Session) resetClaudeTurnStateLocked(reqTurnIDHint string) (turnID, nati
 	s.stream.streamedText = false
 	s.tasks.inFlightTools = make(map[string]inFlightClaudeTool)
 	s.tasks.foregroundTasks = make(map[string]bool)
+	s.tasks.ignoredTaskIds = make(map[string]bool)
 	s.stream.compactionItemID = ""
 	s.tasks.turnHasSubagents = false
 	s.tasks.turnRootModels = make(map[string]bool)

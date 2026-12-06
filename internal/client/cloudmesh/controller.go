@@ -22,7 +22,7 @@ type diagnosticRecorder interface {
 	RecordDiag(category, event string, fields map[string]any)
 }
 
-// Controller manages iCloud mesh peer discovery, account-status probing, and relay selection syncing.
+// Controller manages iCloud mesh peer discovery and account-status probing.
 type Controller struct {
 	host            Host
 	Mu              sync.Mutex
@@ -577,26 +577,4 @@ func (c *Controller) DiscoveredHosts() []kongproto.DiscoveredHost {
 		})
 	}
 	return out
-}
-
-// SyncRelaySelectionIfNeeded synchronizes preferred custom relay URL onto the local desktop server.
-func (c *Controller) SyncRelaySelectionIfNeeded() {
-	if c == nil || c.host == nil || !c.host.IsDesktopBuild() {
-		return
-	}
-	draftReady, connected, busy, draftRelay, serverRelay := c.host.RelaySyncSnapshot()
-	if !draftReady {
-		return
-	}
-	want := strings.TrimSpace(c.host.EffectiveRelayURL())
-	if strings.TrimSpace(draftRelay) != want {
-		c.host.SetDraftRelayURL(want)
-	}
-	if !connected || busy {
-		return
-	}
-	if strings.TrimSpace(serverRelay) == want {
-		return
-	}
-	c.host.ApplyServerSettings()
 }

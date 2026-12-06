@@ -372,6 +372,19 @@ func (st *sessionStreamState) upsertLiveItemLocked(turnID, itemID string) *liveS
 	return li
 }
 
+func (st *sessionStreamState) lookupLiveItemLocked(turnID, itemID string) *liveStreamItem {
+	if itemID == "" {
+		return nil
+	}
+	if li := st.liveItems[streamItemMapKey(turnID, itemID)]; li != nil {
+		return li
+	}
+	if turnID != "" {
+		return st.liveItems[streamItemMapKey("", itemID)]
+	}
+	return nil
+}
+
 const liveTextTruncationMarker = "\n…"
 
 // appendLiveText keeps published strings immutable as the builder grows. On
@@ -497,7 +510,7 @@ func (st *sessionStreamState) noteLiveEventLocked(ev agentproto.SessionEvent) {
 		if ev.TurnID != "" && (st.activeTurnID == "" || ev.TurnID != st.activeTurnID) {
 			break
 		}
-		if li := st.upsertLiveItemLocked(turnID, ev.ItemID); li != nil {
+		if li := st.lookupLiveItemLocked(turnID, ev.ItemID); li != nil {
 			if li.item.Kind == "" {
 				li.item.Kind = "command"
 			}

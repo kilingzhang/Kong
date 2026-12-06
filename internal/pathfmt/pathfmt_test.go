@@ -55,19 +55,15 @@ func TestDisplayHostLabelStripsEveryKongPrefix(t *testing.T) {
 	}
 }
 
-func TestIsSyntheticHostLabel(t *testing.T) {
-	cases := map[string]bool{
-		"studio-remote": true,
-		"Studio-Remote": true,
-		"studio":        false,
-		"remote":        false,
-		"-remote":       false,
-		"my-remote-box": false,
+func TestFirstDisplayHostLabelStripsPrefixAndSkipsGeneric(t *testing.T) {
+	if got := FirstDisplayHostLabel("Kong-Kong-dev-remote", "other-host"); got != "dev-remote" {
+		t.Fatalf("FirstDisplayHostLabel = %q, want dev-remote", got)
 	}
-	for in, want := range cases {
-		if got := IsSyntheticHostLabel(in); got != want {
-			t.Fatalf("IsSyntheticHostLabel(%q) = %v, want %v", in, got, want)
-		}
+	if got := FirstDisplayHostLabel("Kong", "hostid:abc", "studio-pc"); got != "studio-pc" {
+		t.Fatalf("FirstDisplayHostLabel generic fallback = %q, want studio-pc", got)
+	}
+	if got := FirstDisplayHostLabel("Kong", ""); got != "" {
+		t.Fatalf("FirstDisplayHostLabel empty = %q, want empty", got)
 	}
 }
 

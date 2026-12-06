@@ -29,6 +29,7 @@ type settingsTargetList struct {
 	ingressRoute  string
 	srvConnected  bool
 	srvConnecting bool
+	hosts         []kongproto.HostRecord
 	targets       []SettingsDeviceTarget
 	seen          map[string]bool
 }
@@ -57,6 +58,7 @@ func (s *Controller) SettingsDeviceTargets(tx locales.Messages) []SettingsDevice
 		ingressRoute:  ingressRoute,
 		srvConnected:  srvConnected,
 		srvConnecting: srvConnecting,
+		hosts:         hosts,
 		targets:       make([]SettingsDeviceTarget, 0, len(nodes)+len(hosts)+1),
 		seen:          make(map[string]bool, (len(nodes)+len(hosts))*2),
 	}
@@ -82,14 +84,19 @@ func (l *settingsTargetList) appendMesh(nodes []kongrpc.MeshNodeSummary) bool {
 			l.markSeen(kit.LocalServerID, n.ID, n.HostID)
 			continue
 		}
-		l.targets = append(l.targets, l.peerTarget(n))
+		rec, hasRec := l.hostRecordForNode(n)
+		l.targets = append(l.targets, l.peerTarget(n, rec, hasRec))
 		l.markSeen(n.ID, n.HostID)
+		if hasRec {
+			l.markSeen(rec.ID, rec.HostID)
+		}
 	}
 	return hasIngress
 }
 
 func (l *settingsTargetList) ingressTarget(n kongrpc.MeshNodeSummary) SettingsDeviceTarget {
 	isLocal := n.IsLocalMachine && l.s.host.PlatformDesktop()
+	rec, hasRec := l.hostRecordForNode(n)
 	sub := l.tx.SettingsTargetOfflineBadge()
 	if isLocal {
 		sub = l.tx.ServerStopped()
@@ -111,9 +118,9 @@ func (l *settingsTargetList) ingressTarget(n kongrpc.MeshNodeSummary) SettingsDe
 	if isLocal {
 		sub = l.tx.SettingsRemoteThisDeviceBadge() + " · " + sub
 	}
-	lbl := settingsNodeTargetLabel(l.tx, l.gw, n)
+	lbl := l.nodeTargetLabel(n, rec, hasRec)
 	if isLocal {
-		lbl = l.s.LocalSettingsTargetLabelFor(l.tx, n.Label)
+		lbl = l.s.LocalSettingsTargetLabelFor(l.tx, lbl)
 	}
 	tk := l.ingressRoute
 	if isLocal {
@@ -131,7 +138,7 @@ func (l *settingsTargetList) ingressTarget(n kongrpc.MeshNodeSummary) SettingsDe
 	}
 }
 
-func (l *settingsTargetList) peerTarget(n kongrpc.MeshNodeSummary) SettingsDeviceTarget {
+func (l *settingsTargetList) peerTarget(n kongrpc.MeshNodeSummary, rec kongproto.HostRecord, hasRec bool) SettingsDeviceTarget {
 	tk := n.ActiveRoute
 	subnetRouted := false
 	if conn, ok := l.gw.RemoteConnSnapshot(n.ID); ok {
@@ -154,10 +161,14 @@ func (l *settingsTargetList) peerTarget(n kongrpc.MeshNodeSummary) SettingsDevic
 			sub = l.tx.SettingsTargetOnlineBadge()
 		}
 	}
+	targetID := strings.TrimSpace(n.ID)
+	if hasRec && strings.TrimSpace(rec.ID) != "" {
+		targetID = strings.TrimSpace(rec.ID)
+	}
 	return SettingsDeviceTarget{
-		ID:            n.ID,
+		ID:            targetID,
 		HostID:        n.HostID,
-		Label:         settingsNodeTargetLabel(l.tx, l.gw, n),
+		Label:         l.nodeTargetLabel(n, rec, hasRec),
 		Subtitle:      sub,
 		Connected:     n.Online,
 		Connecting:    n.Connecting,
@@ -242,7 +253,7 @@ func (l *settingsTargetList) appendRemote(hosts []kongproto.HostRecord) {
 		l.targets = append(l.targets, SettingsDeviceTarget{
 			ID:            h.ID,
 			HostID:        h.HostID,
-			Label:         kit.FirstDisplayHostLabel(h.Label, hostRecordCardLabel(h.Card), l.gw.ServerLabelOrEmpty(h.ID), l.tx.DevicesPairedUnnamed()),
+			Label:         l.hostTargetLabel(h),
 			Subtitle:      sub,
 			Connected:     conn.Connected,
 			Connecting:    conn.Connecting,
@@ -250,6 +261,70 @@ func (l *settingsTargetList) appendRemote(hosts []kongproto.HostRecord) {
 		})
 		l.markSeen(h.ID, h.HostID)
 	}
+}
+
+func (l *settingsTargetList) hostRecordForNode(n kongrpc.MeshNodeSummary) (kongproto.HostRecord, bool) {
+	var fallback kongproto.HostRecord
+	hasFallback := false
+	for _, h := range l.hosts {
+		match := false
+		if n.HostID != "" && h.HostID != "" {
+			match = strings.EqualFold(strings.TrimSpace(h.HostID), strings.TrimSpace(n.HostID))
+		}
+		if !match && n.ID != "" {
+			match = strings.EqualFold(strings.TrimSpace(h.ID), strings.TrimSpace(n.ID)) ||
+				(h.HostID != "" && strings.EqualFold(strings.TrimSpace(h.HostID), strings.TrimSpace(n.ID)))
+		}
+		if !match {
+			continue
+		}
+		if h.Card != nil {
+			return h, true
+		}
+		if !hasFallback {
+			fallback = h
+			hasFallback = true
+		}
+	}
+	return fallback, hasFallback
+}
+
+func (l *settingsTargetList) nodeTargetLabel(n kongrpc.MeshNodeSummary, rec kongproto.HostRecord, hasRec bool) string {
+	values := make([]string, 0, 10)
+	if hasRec {
+		values = append(values, hostRecordLabelValues(rec)...)
+	}
+	values = append(values, n.Label)
+	if n.Capabilities != nil {
+		values = append(values, n.Capabilities.Hostname)
+	}
+	if n.NodeCard != nil {
+		values = append(values, n.NodeCard.Label, n.NodeCard.Capabilities.Hostname)
+	}
+	if l.gw != nil {
+		values = append(values, l.gw.ServerLabelOrEmpty(n.ID), l.gw.ServerLabelOrEmpty(n.HostID))
+	}
+	fallback := l.tx.DevicesPairedUnnamed()
+	if n.IsIngress {
+		fallback = l.tx.GatewayIngressTitle()
+	}
+	return kit.FirstDisplayHostLabelOr(fallback, values...)
+}
+
+func (l *settingsTargetList) hostTargetLabel(rec kongproto.HostRecord) string {
+	values := hostRecordLabelValues(rec)
+	if l.gw != nil {
+		values = append(values, l.gw.ServerLabelOrEmpty(rec.ID), l.gw.ServerLabelOrEmpty(rec.HostID))
+	}
+	return kit.FirstDisplayHostLabelOr(l.tx.DevicesPairedUnnamed(), values...)
+}
+
+func hostRecordLabelValues(rec kongproto.HostRecord) []string {
+	values := []string{rec.Label}
+	if rec.Card != nil {
+		values = append(values, rec.Card.Label, rec.Card.Capabilities.Hostname)
+	}
+	return values
 }
 
 func (l *settingsTargetList) markSeen(values ...string) {
@@ -413,40 +488,27 @@ func (s *Controller) SettingsTargetLabel(tx locales.Messages, targetID string) s
 		return tx.GatewayIngressTitle()
 	default:
 		if gw != nil {
-			return kit.FirstDisplayHostLabel(gw.ServerLabel(targetID), tx.DevicesPairedUnnamed())
+			values := make([]string, 0, 10)
+			for _, h := range gw.RemoteHostsSnapshot() {
+				if settingsDeviceIdentityMatches(h.ID, h.HostID, targetID) {
+					values = append(values, hostRecordLabelValues(h)...)
+				}
+			}
+			for _, n := range gw.MeshNodesSnapshot() {
+				if !settingsDeviceIdentityMatches(n.ID, n.HostID, targetID) {
+					continue
+				}
+				values = append(values, n.Label)
+				if n.Capabilities != nil {
+					values = append(values, n.Capabilities.Hostname)
+				}
+				if n.NodeCard != nil {
+					values = append(values, n.NodeCard.Label, n.NodeCard.Capabilities.Hostname)
+				}
+			}
+			values = append(values, gw.ServerLabelOrEmpty(targetID))
+			return kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), values...)
 		}
-		return kit.FirstDisplayHostLabel(s.host.ServerLabel(targetID), tx.DevicesPairedUnnamed())
+		return kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), s.host.ServerLabel(targetID))
 	}
-}
-
-func settingsNodeTargetLabel(tx locales.Messages, gw *gateway.Manager, n kongrpc.MeshNodeSummary) string {
-	values := []string{n.Label}
-	if n.Capabilities != nil {
-		values = append(values, n.Capabilities.Hostname)
-	}
-	if n.NodeCard != nil {
-		values = append(values, n.NodeCard.Label, n.NodeCard.Capabilities.Hostname)
-	}
-	if gw != nil {
-		resolverID := strings.TrimSpace(n.ID)
-		if resolverID == "" {
-			resolverID = strings.TrimSpace(n.HostID)
-		}
-		if resolved := gw.ServerLabelOrEmpty(resolverID); resolved != "" {
-			values = append(values, resolved)
-		}
-	}
-	fallback := tx.DevicesPairedUnnamed()
-	if n.IsIngress {
-		fallback = tx.GatewayIngressTitle()
-	}
-	values = append(values, fallback)
-	return kit.FirstDisplayHostLabel(values...)
-}
-
-func hostRecordCardLabel(card *kongproto.NodeCard) string {
-	if card == nil {
-		return ""
-	}
-	return kit.FirstDisplayHostLabel(card.Label, card.Capabilities.Hostname)
 }

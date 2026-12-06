@@ -168,7 +168,7 @@ func (w *Controller) renderPhoneNodesResidentCard(
 		statusCol = p.Accent
 		badgeText = tx.MobileNodesInPiP()
 	}
-	label := kit.FirstDisplayHostLabel(rd.Label, tx.DevicesPairedUnnamed())
+	label := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), rd.Label)
 	cardKey := "phone-nodes-rd-" + kit.FirstNonEmptyString(rd.Key, rd.HostID)
 
 	ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Radius(14).Padding(12).Gap(10).
@@ -290,7 +290,7 @@ func (w *Controller) renderPhoneNodesHostCard(
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
-					ui.Text(c, kit.FirstDisplayHostLabel(card.Label, tx.DevicesPairedUnnamed())).FontSize(15).FontWeight(600).
+					ui.Text(c, kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), card.Label)).FontSize(15).FontWeight(600).
 						TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				})
 				if specLine != "" {

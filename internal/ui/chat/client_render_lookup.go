@@ -6,6 +6,7 @@ import (
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
 	"kong/internal/ui/kit"
+	"slices"
 	"strings"
 	"time"
 )
@@ -558,6 +559,7 @@ func (a *Controller) setAgentSessionBackgroundState(sessionID string, count int,
 		s.BackgroundWakeupPending = wakeupPending
 		if count == 0 {
 			s.BackgroundTaskItemID = ""
+			s.BackgroundTaskItemIDs = nil
 		}
 		if (count > 0 || wakeupPending) && s.Status == "idle" {
 			s.Status = "running"
@@ -622,11 +624,21 @@ func (a *Controller) ReconcileAgentSessionRuntimeStatus(sessionID string, author
 				changed = true
 			}
 			revealID := ""
+			var revealIDs []string
 			if authoritative.BackgroundTaskCount > 0 {
 				revealID = authoritative.BackgroundTaskItemID
+				revealIDs = authoritative.BackgroundTaskItemIDs
 			}
 			if s.BackgroundTaskItemID != revealID {
 				s.BackgroundTaskItemID = revealID
+				changed = true
+			}
+			if !slices.Equal(s.BackgroundTaskItemIDs, revealIDs) {
+				if len(revealIDs) == 0 {
+					s.BackgroundTaskItemIDs = nil
+				} else {
+					s.BackgroundTaskItemIDs = append([]string(nil), revealIDs...)
+				}
 				changed = true
 			}
 			if !equalAgentTurnStall(s.TurnStall, authoritative.TurnStall) {

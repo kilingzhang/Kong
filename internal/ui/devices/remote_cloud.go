@@ -117,7 +117,6 @@ func (d *Controller) OpenCloudImportDialog(target kongproto.DiscoveredHost) {
 func (d *Controller) OpenCloudMethodEditor(rec kongproto.HostRecord) {
 	target := kongproto.DiscoveredHost{
 		HostID:         rec.HostID,
-		Label:          kit.HostRecordDisplayLabel(rec),
 		Endpoints:      slices.Clone(rec.Endpoints),
 		TLSFingerprint: rec.TLSFingerprint,
 		IrohRelayURL:   rec.IrohRelayURL,
@@ -126,10 +125,12 @@ func (d *Controller) OpenCloudMethodEditor(rec kongproto.HostRecord) {
 		Source:         "icloud",
 		RecordID:       rec.ID,
 	}
+	labelValues := hostRecordDisplayValues(rec)
 	for _, host := range d.host.CloudRegistrySnapshot() {
 		if host.HostID != rec.HostID {
 			continue
 		}
+		labelValues = append(labelValues, host.Label, host.Card.Label, host.Card.Capabilities.Hostname)
 		target.Endpoints = d.host.NormalizeCloudEndpoints(append(target.Endpoints, host.Endpoints...))
 		if target.TLSFingerprint == "" {
 			target.TLSFingerprint = host.TLSFingerprint
@@ -145,6 +146,15 @@ func (d *Controller) OpenCloudMethodEditor(rec kongproto.HostRecord) {
 		}
 		break
 	}
+	unnamed := d.host.Msg().DevicesPairedUnnamed()
+	ingressTitle := d.host.Msg().GatewayIngressTitle()
+	for _, sid := range []string{rec.ID, rec.HostID} {
+		if srvLbl := strings.TrimSpace(d.host.ServerLabel(sid)); srvLbl != "" &&
+			!strings.EqualFold(srvLbl, unnamed) && !strings.EqualFold(srvLbl, ingressTitle) {
+			labelValues = append(labelValues, srvLbl)
+		}
+	}
+	target.Label = kit.FirstDisplayHostLabelOr(unnamed, labelValues...)
 	d.OpenCloudImportDialog(target)
 	d.RemoteHosts.PinCloud.CloudImportSelections = make(map[string]bool)
 	selected := kongproto.NormalizeTransportSelections(rec.TransportSelections)
@@ -158,6 +168,14 @@ func (d *Controller) OpenCloudMethodEditor(rec kongproto.HostRecord) {
 			d.RemoteHosts.PinCloud.CloudImportSelections[transport] = true
 		}
 	}
+}
+
+func hostRecordDisplayValues(rec kongproto.HostRecord) []string {
+	values := []string{rec.Label}
+	if rec.Card != nil {
+		values = append(values, rec.Card.Label, rec.Card.Capabilities.Hostname)
+	}
+	return values
 }
 
 // SubmitCloudImport persists selected transports for an imported or existing iCloud host.
@@ -273,10 +291,10 @@ func (d *Controller) RenderCloudImportDialog(c *ui.Context, p kit.Palette) {
 			c.OnShortcut(0, ui.KeyEscape, closeDialog)
 			if st.PinCloud.CloudImportTarget.RecordID != "" {
 				ui.Text(c, tx.DiscoverEditMethodsTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.DiscoverEditMethodsDetail(kit.FirstDisplayHostLabel(st.PinCloud.CloudImportTarget.Label, tx.DevicesPairedUnnamed()))).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.DiscoverEditMethodsDetail(kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), st.PinCloud.CloudImportTarget.Label))).FontSize(12).TextColor(p.Muted)
 			} else {
 				ui.Text(c, tx.DiscoverImportTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.DiscoverImportDetail(kit.FirstDisplayHostLabel(st.PinCloud.CloudImportTarget.Label, tx.DevicesPairedUnnamed()))).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.DiscoverImportDetail(kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), st.PinCloud.CloudImportTarget.Label))).FontSize(12).TextColor(p.Muted)
 			}
 			for _, transport := range st.PinCloud.CloudImportChoices {
 				selected := st.PinCloud.CloudImportSelections[transport]
@@ -342,7 +360,7 @@ func (d *Controller) RenderPINPairingDialog(c *ui.Context, p kit.Palette) {
 		}
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, closePIN)
-			hostLabel := kit.FirstDisplayHostLabel(st.PinCloud.PinModalTarget.Label, tx.DevicesPairedUnnamed())
+			hostLabel := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), st.PinCloud.PinModalTarget.Label)
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
 				ui.Text(c, tx.PinModalTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.PinModalPrompt(hostLabel)).FontSize(12).TextColor(p.Muted)
@@ -428,7 +446,7 @@ func (d *Controller) discoveredHostsSection(c *ui.Context, p kit.Palette, card u
 				ui.Row(c.Key("discovered-row-"+keySuffix)).FillWidth().Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, kit.FirstDisplayHostLabel(cur.Label, tx.DevicesPairedUnnamed())).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
+							ui.Text(c, kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), cur.Label)).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
 							ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Children(func() {
 								ui.Text(c, badgeLabel).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
 							})
@@ -564,7 +582,7 @@ func mobileBootstrapGatewayDisplayName(gw gateway.BootstrapGateway, tx locales.M
 		cardLabel = gw.Card.Label
 		cardHostname = gw.Card.Capabilities.Hostname
 	}
-	return kit.FirstDisplayHostLabel(gw.Label, cardLabel, cardHostname, tx.DevicesPairedUnnamed())
+	return kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), gw.Label, cardLabel, cardHostname)
 }
 
 func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBootstrapGatewayRowOpts) {

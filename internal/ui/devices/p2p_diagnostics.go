@@ -631,25 +631,25 @@ func (d *Controller) RenderP2PDiagnosticsDialog(c *ui.Context, p kit.Palette) {
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
 		sheet, _ := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 540)
 		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(12).Clip()
-		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 14, TopPad: 18, HorizPad: 18, BottomPad: 18})
+		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 14, TopPad: 18, HorizPad: 0, BottomPad: 18})
 		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "server-p2p-diag-modal", Sheet: sheet, Open: &d.P2PDiag.P2PDiagOpen, OnDismiss: dismiss, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, dismiss)
-			ui.Column(c).FillWidth().Gap(3).Children(func() {
+			ui.Column(c).FillWidth().Padding(0, 18).Gap(3).Children(func() {
 				ui.Text(c, tx.ServerP2PDiagTitle()).FontSize(15.5).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.ServerP2PDiagSubtitle()).FontSize(12).TextColor(p.Muted)
 			})
-			scroll := ui.Scroll(c.Key("p2p-diag-scroll")).Vertical().TrackScroll(&d.P2PDiag.P2PDiagScroll).FillWidth().MaxHeight(480)
+			scroll := ui.Scroll(c.Key("p2p-diag-scroll")).Vertical().TrackScroll(&d.P2PDiag.P2PDiagScroll).FillWidth().MaxHeight(480).ScrollbarInsets(0, 2, 2, 0)
 			scroll.Children(func() {
-				ui.Column(c).FillWidth().Gap(12).Padding(0, 2, 2, 0).Children(func() {
+				ui.Column(c).FillWidth().Gap(12).Padding(0, 18, 2, 18).Children(func() {
 					d.renderP2PDiagVerdictAndLocal(c, dc)
 					d.renderP2PDiagRelaysSection(c, dc)
 					d.renderP2PDiagPeersSection(c, dc)
 				})
 			})
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Padding(0, 18).Gap(8).AlignItems(ui.Center).Children(func() {
 				runLbl := tx.ServerP2PDiagRunAgain()
 				if d.P2PDiag.P2PProbing {
 					runLbl = tx.ServerP2PRefreshing()

@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/cloudmesh"
 	"kong/internal/client/gateway"
+	"kong/internal/client/hostsys"
 	mobileclient "kong/internal/client/mobile"
 	chat "kong/internal/ui/chat"
 	approvalsui "kong/internal/ui/chat/approvals"
@@ -47,6 +48,7 @@ type appWindowLifecycleState struct {
 	windowMinimized bool
 	windowUnfocused bool
 	windowChrome    windowchrome.Service
+	singleInstance  *hostsys.SingleInstanceGuard
 }
 
 type appAuxScrollState struct {

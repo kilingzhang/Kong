@@ -340,7 +340,7 @@ func (s *Controller) appendPaletteActiveBlockCommands(
 		chatID := chat.BlockID
 		desktopTitle := tx.PaletteCmdRemoteDesktop()
 		if lbl := strings.TrimSpace(chat.RemoteDesktopHost); lbl != "" {
-			desktopTitle = tx.PaletteCmdRemoteDesktopHost(kit.FirstDisplayHostLabel(lbl, tx.DevicesPairedUnnamed()))
+			desktopTitle = tx.PaletteCmdRemoteDesktopHost(kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), lbl))
 		}
 		addCmd("cmd-remote-desktop", desktopTitle, "", func() {
 			s.h.OpenRemoteDesktop(chatID)

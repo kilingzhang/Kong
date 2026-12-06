@@ -316,12 +316,12 @@ func (s *Session) handleClaudeAssistantToolUseBlock(nativeID, turnID string, wri
 	}
 
 	nowMs := time.Now().UnixMilli()
-	if strings.TrimSpace(blk.ID) != "" {
+	if toolID := strings.TrimSpace(blk.ID); toolID != "" {
 		s.mu.Lock()
 		if s.tasks.inFlightTools == nil {
 			s.tasks.inFlightTools = make(map[string]inFlightClaudeTool)
 		}
-		s.tasks.inFlightTools[blk.ID] = inFlightClaudeTool{
+		s.tasks.inFlightTools[toolID] = inFlightClaudeTool{
 			ItemKind:    itemKind,
 			StepKind:    stepKind,
 			ToolName:    blk.Name,
@@ -334,8 +334,7 @@ func (s *Session) handleClaudeAssistantToolUseBlock(nativeID, turnID string, wri
 		s.mu.Unlock()
 	}
 
-	lowerTool := strings.ToLower(strings.TrimSpace(blk.Name))
-	if lowerTool == "todowrite" || lowerTool == "taskcreate" || lowerTool == "taskupdate" || lowerTool == "tasklist" {
+	if isChecklistClaudeTool(blk.Name) {
 		return
 	}
 

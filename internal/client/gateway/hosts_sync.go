@@ -262,6 +262,11 @@ func (g *Manager) finalizeMeshNodesSnapshot(
 		if !summary.IsIngress && summary.Drafts != nil {
 			g.ApplyServerDraftsSnapshot(id, summary.Drafts)
 		}
+		if !summary.IsIngress && len(summary.AccountLimits) > 0 {
+			for _, lim := range summary.AccountLimits {
+				g.host.ApplyUsageRateLimitsEvent(id, lim)
+			}
+		}
 	}
 	g.RebuildMergedAgentIndex()
 	for _, id := range deltaMismatchPeers {
@@ -327,6 +332,9 @@ func (g *Manager) ApplyBootstrapSnapshot(boot kongrpc.BootstrapOutput) {
 	}
 	if boot.Drafts != nil {
 		g.ApplyServerDraftsSnapshot(LocalServerID, boot.Drafts)
+	}
+	for _, lim := range boot.AccountLimits {
+		g.host.ApplyUsageRateLimitsEvent(LocalServerID, lim)
 	}
 }
 

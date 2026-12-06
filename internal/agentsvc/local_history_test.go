@@ -811,3 +811,66 @@ func TestLocalHistoryRewindPrunesSchedulerEventsAndBlocksLateCloseEvents(t *test
 		t.Fatalf("late close event polluted session state: turns=%+v err=%q", hydAfter.Turns, hydAfter.Session.LastError)
 	}
 }
+
+func TestPersistProviderTurnSnapshotSettlesRunningNonSubagentItems(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer svc.Close()
+
+	proj, _, err := svc.AddProject("PersistSettleProj", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    agentproto.EngineClaude,
+		Model:     "claude-opus-4-6",
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+
+	ev := agentproto.SessionEvent{
+		Type:      "turn_completed",
+		SessionID: sess.ID,
+		TurnID:    "turn-failed-1",
+		Status:    "failed",
+		TurnItems: []agentproto.TurnItem{
+			{ID: "cmd-1", Kind: "command", Command: "echo hi", Status: "running"},
+			{ID: "mcp-1", Kind: "mcp_tool", ToolName: "SendMessage", Status: "inProgress"},
+			{ID: "cmp-1", Kind: "compaction", Status: "running"},
+			{ID: "sub-1", Kind: "subagent", Status: agentproto.SubagentStatusRunning},
+		},
+	}
+	svc.persistProviderTurnSnapshot(sess.ID, sess, ev, &activeTurnTracking{
+		turnID:      "turn-failed-1",
+		prompt:      "test settle",
+		startedAtMs: time.Now().UnixMilli(),
+	})
+
+	doc := svc.loadLocalHistory(LocalHistoryNamespaceClaude, sess.ID)
+	if len(doc.Turns) != 1 {
+		t.Fatalf("expected 1 persisted turn, got %d", len(doc.Turns))
+	}
+	gotByID := make(map[string]agentproto.TurnItem, len(doc.Turns[0].Items))
+	for _, it := range doc.Turns[0].Items {
+		gotByID[it.ID] = it
+	}
+	if gotByID["cmd-1"].Status != "completed" {
+		t.Fatalf("expected running command settled as completed, got %+v", gotByID["cmd-1"])
+	}
+	if gotByID["mcp-1"].Status != "completed" {
+		t.Fatalf("expected inProgress mcp_tool settled as completed, got %+v", gotByID["mcp-1"])
+	}
+	if gotByID["cmp-1"].Status != "failed" {
+		t.Fatalf("expected running compaction in failed turn settled as failed, got %+v", gotByID["cmp-1"])
+	}
+	if gotByID["sub-1"].Status != agentproto.SubagentStatusRunning {
+		t.Fatalf("expected active subagent status preserved in snapshot, got %+v", gotByID["sub-1"])
+	}
+}

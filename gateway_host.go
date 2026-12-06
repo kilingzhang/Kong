@@ -320,7 +320,6 @@ func (h *gatewayHost) PairPendingMobileURLIfAny() {
 		h.a.subsystems.devices.PairRemoteHostFromInput(pending)
 	}
 }
-func (h *gatewayHost) SyncRelaySelectionIfNeeded() { h.a.cloudMesh().SyncRelaySelectionIfNeeded() }
 func (h *gatewayHost) HandleScheduledTasksServerEvent(sid string, data json.RawMessage) bool {
 	return h.a.scheduledTasks().HandleServerEvent(sid, data)
 }

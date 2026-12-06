@@ -71,8 +71,14 @@ func (d *directListenerService) Port() int {
 	return d.port
 }
 
+func (d *directListenerService) Snapshot() (port int, bindHost, fp string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.port, d.bindHost, d.fp
+}
+
 // Reconcile starts or stops the direct TLS listener according to settings and tailscaled state.
-func (d *directListenerService) Reconcile(wantLAN, wantTailscaled bool) (int, error) {
+func (d *directListenerService) Reconcile(wantLAN, wantTailscaled bool, savedPort int) (int, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
@@ -98,10 +104,6 @@ func (d *directListenerService) Reconcile(wantLAN, wantTailscaled bool) (int, er
 	if explicitAddr != "" {
 		rawLn, err = net.Listen("tcp", explicitAddr)
 	} else {
-		d.owner.mu.Lock()
-		savedPort := d.owner.settings.DirectPort
-		d.owner.mu.Unlock()
-
 		tryPorts := []int{}
 		if savedPort > 0 {
 			tryPorts = append(tryPorts, savedPort)

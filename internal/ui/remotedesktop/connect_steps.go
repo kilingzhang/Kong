@@ -61,7 +61,7 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 		st.displays = displays
 		st.windows = windows
 		st.label = kit.DisplayHostLabel(st.label)
-		if st.label == "" || kit.IsSyntheticHostLabel(st.label) {
+		if st.label == "" {
 			if lbl := r.remoteDesktopHostLabelFromSnapshots(st); lbl != "" {
 				st.label = lbl
 			}

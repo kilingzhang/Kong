@@ -577,7 +577,11 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 		sv.Sched.SchedulerEvents = hydratedSchedEvents
 	}
 	sv.PendingItemApprovals = nil
-	agentchat.RecomputeBackgroundRunningTools(sv.core())
+	if agentchat.SessionUsesModelStepBackgroundPromotion(res.Session) {
+		agentchat.RecomputeBackgroundRunningTools(sv.core())
+	} else {
+		agentchat.SyncExplicitBackgroundCommands(sv.core(), res.Session.BackgroundTaskItemIDs)
+	}
 	agentchat.FinalizeStaleTurnItemsForSession(sv.core(), res.Session)
 	if force {
 		sv.historyRetention.paged = false
@@ -615,13 +619,21 @@ func AgentRenderItemFromHydrate(t agentproto.HydrateTurn, it agentproto.TurnItem
 	}
 	status := it.Status
 	completed := status != "running"
+	turnStatus := strings.ToLower(strings.TrimSpace(t.Status))
 	if it.Kind == agentproto.TurnItemKindNotification {
 		if status == "" || status == "running" || status == "inProgress" {
 			status = agentproto.SubagentStatusCompleted
 		}
 		completed = true
-	} else if t.Status == "interrupted" && (status == "" || status == "running" || status == "inProgress") {
+	} else if turnStatus == "interrupted" && (status == "" || status == "running" || status == "inProgress") {
 		status = "interrupted"
+		completed = true
+	} else if (turnStatus == "failed" || turnStatus == "error") && it.Kind != "subagent" && (status == "" || status == "running" || status == "inProgress") {
+		if it.Kind == "compaction" {
+			status = "failed"
+		} else {
+			status = "completed"
+		}
 		completed = true
 	}
 	acts := append([]agentproto.CommandActionMeta(nil), it.Actions...)

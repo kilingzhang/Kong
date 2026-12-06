@@ -193,3 +193,155 @@ func TestTextPreferencePreservesComposerCitationsAndFullText(t *testing.T) {
 		t.Fatal("clean composer form should replace provider wire citation form")
 	}
 }
+
+func TestFinalizeStaleTurnItemsForRunningSessionSettlesInactiveTurns(t *testing.T) {
+	// 1. Running Claude session: stale running/background commands in failed/completed
+	// Turn 1 are settled, active subagent in completed Turn 1 is preserved when
+	// BackgroundTaskCount > 0, and active Turn 2 items stay running.
+	claudeSess := agentproto.Session{
+		ID:                  "sess-claude-run",
+		Status:              "running",
+		BackgroundTaskCount: 1,
+		UserSelection: agentproto.ExecutionProfile{
+			Driver:             agentproto.DriverClaude,
+			ProviderInstanceID: "claude:default",
+		},
+	}
+	failedCmd := &RenderItem{ID: "cmd-f", TurnID: "turn-failed", Kind: "command", Status: "running", Background: true}
+	completedCmd := &RenderItem{ID: "cmd-c", TurnID: "turn-done", Kind: "command", Status: "running", Background: true}
+	completedSub := &RenderItem{ID: "sub-c", TurnID: "turn-done", Kind: "subagent", Status: agentproto.SubagentStatusRunning}
+	activeCmd := &RenderItem{ID: "cmd-live", TurnID: "turn-2", Kind: "command", Status: "running"}
+	svClaude := &SessionCore{
+		Status:       "running",
+		ActiveTurnID: "turn-2",
+		TurnStatus: map[string]string{
+			"turn-failed": "failed",
+			"turn-done":   "completed",
+			"turn-2":      "inProgress",
+		},
+		Items: []*RenderItem{failedCmd, completedCmd, completedSub, activeCmd},
+	}
+	svClaude.IndexRenderItem(failedCmd)
+	svClaude.IndexRenderItem(completedCmd)
+	svClaude.IndexRenderItem(completedSub)
+	svClaude.IndexRenderItem(activeCmd)
+
+	if !FinalizeStaleTurnItemsForSession(svClaude, claudeSess) {
+		t.Fatal("expected inactive Claude turn items to be settled")
+	}
+	if !failedCmd.Completed || failedCmd.Background || failedCmd.Status != "completed" {
+		t.Fatalf("failed Turn 1 command not settled: %+v", failedCmd)
+	}
+	if !completedCmd.Completed || completedCmd.Background || completedCmd.Status != "completed" {
+		t.Fatalf("completed Turn 1 command not settled for Claude: %+v", completedCmd)
+	}
+	if completedSub.Completed || completedSub.Status != agentproto.SubagentStatusRunning {
+		t.Fatalf("expected active subagent in completed Turn 1 preserved, got %+v", completedSub)
+	}
+	if activeCmd.Completed || activeCmd.Status != "running" {
+		t.Fatalf("expected active Turn 2 command to remain running, got %+v", activeCmd)
+	}
+
+	// 2. Running Codex session (PreserveBackgroundOnIdle: true): completed Turn 1 background
+	// command is preserved, while stale mcp_tool/thought in completed Turn 1 and command in
+	// failed Turn 1 are settled, and active Turn 2 stays running.
+	codexSess := agentproto.Session{
+		ID:     "sess-codex-run",
+		Status: "running",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver:             agentproto.DriverCodex,
+			ProviderInstanceID: "codex:default",
+		},
+	}
+	codexBgCmd := &RenderItem{ID: "codex-bg", TurnID: "turn-done", Kind: "command", Status: "running", Background: true}
+	codexMCP := &RenderItem{ID: "codex-mcp", TurnID: "turn-done", Kind: "mcp_tool", Status: "running"}
+	codexThought := &RenderItem{ID: "codex-th", TurnID: "turn-done", Kind: "thought", Status: "running"}
+	codexFailedCmd := &RenderItem{ID: "codex-fcmd", TurnID: "turn-failed", Kind: "command", Status: "running", Background: true}
+	codexLiveCmd := &RenderItem{ID: "codex-live", TurnID: "turn-2", Kind: "command", Status: "running"}
+	svCodex := &SessionCore{
+		Status:       "running",
+		ActiveTurnID: "turn-2",
+		TurnStatus: map[string]string{
+			"turn-done":   "completed",
+			"turn-failed": "failed",
+			"turn-2":      "inProgress",
+		},
+		Items: []*RenderItem{codexBgCmd, codexMCP, codexThought, codexFailedCmd, codexLiveCmd},
+	}
+	if !FinalizeStaleTurnItemsForSession(svCodex, codexSess) {
+		t.Fatal("expected stale Codex inactive turn items settled")
+	}
+	if codexBgCmd.Completed || !codexBgCmd.Background || codexBgCmd.Status != "running" {
+		t.Fatalf("expected Codex completed-turn background command preserved, got %+v", codexBgCmd)
+	}
+	if !codexMCP.Completed || !codexThought.Completed || !codexFailedCmd.Completed || codexFailedCmd.Background {
+		t.Fatalf("expected Codex non-preserved/failed inactive items settled: mcp=%+v th=%+v failed=%+v", codexMCP, codexThought, codexFailedCmd)
+	}
+	if codexLiveCmd.Completed || codexLiveCmd.Status != "running" {
+		t.Fatalf("expected Codex active Turn 2 command untouched, got %+v", codexLiveCmd)
+	}
+
+	// 3. Running session with empty ActiveTurnID: settled Turn 1 is finalized while
+	// inProgress Turn 2 stays untouched.
+	t1Cmd := &RenderItem{ID: "t1-cmd", TurnID: "turn-1", Kind: "command", Status: "running", Background: true}
+	t2Cmd := &RenderItem{ID: "t2-cmd", TurnID: "turn-2", Kind: "command", Status: "running"}
+	svEmptyActive := &SessionCore{
+		Status: "running",
+		TurnStatus: map[string]string{
+			"turn-1": "failed",
+			"turn-2": "inProgress",
+		},
+		Items: []*RenderItem{t1Cmd, t2Cmd},
+	}
+	if !FinalizeStaleTurnItemsForSession(svEmptyActive, claudeSess) {
+		t.Fatal("expected settled Turn 1 finalized when ActiveTurnID is empty")
+	}
+	if !t1Cmd.Completed || t1Cmd.Background {
+		t.Fatalf("expected Turn 1 command finalized, got %+v", t1Cmd)
+	}
+	if t2Cmd.Completed || t2Cmd.Status != "running" {
+		t.Fatalf("expected inProgress Turn 2 command untouched when ActiveTurnID is empty, got %+v", t2Cmd)
+	}
+}
+
+func TestSessionUsesModelStepBackgroundPromotionAndExplicitSync(t *testing.T) {
+	claudeSess := agentproto.Session{
+		ID: "s-claude",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver:             agentproto.DriverClaude,
+			ProviderInstanceID: "claude:default",
+		},
+	}
+	codexSess := agentproto.Session{
+		ID: "s-codex",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver:             agentproto.DriverCodex,
+			ProviderInstanceID: "codex:default",
+		},
+	}
+	if SessionUsesModelStepBackgroundPromotion(claudeSess) {
+		t.Fatal("Claude must not auto-promote commands on model step")
+	}
+	if !SessionUsesModelStepBackgroundPromotion(codexSess) {
+		t.Fatal("Codex should use model-step background promotion")
+	}
+
+	cmdA := &RenderItem{ID: "cmd-a", TurnID: "t1", Kind: "command", Status: "running", Background: false}
+	cmdB := &RenderItem{ID: "cmd-b", TurnID: "t1", Kind: "command", Status: "running", Background: true}
+	sv := &SessionCore{Items: []*RenderItem{cmdA, cmdB}}
+	sv.IndexRenderItem(cmdA)
+	sv.IndexRenderItem(cmdB)
+
+	if !SyncExplicitBackgroundCommands(sv, []string{"cmd-a"}) {
+		t.Fatal("expected SyncExplicitBackgroundCommands to report change")
+	}
+	if !cmdA.Background || cmdB.Background {
+		t.Fatalf("expected cmd-a Background=true and cmd-b Background=false, got cmdA=%v cmdB=%v", cmdA.Background, cmdB.Background)
+	}
+	if SyncExplicitBackgroundCommands(sv, []string{"cmd-a"}) {
+		t.Fatal("idempotent explicit sync must report changed=false")
+	}
+	if !SyncExplicitBackgroundCommands(sv, nil) || cmdA.Background {
+		t.Fatalf("expected empty activeItemIDs to clear Background on cmdA, got %v", cmdA.Background)
+	}
+}

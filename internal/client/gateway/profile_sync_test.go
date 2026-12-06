@@ -540,3 +540,20 @@ func TestProfileSyncOfflineDirtyRecoveryAndNodeConfigSerialization(t *testing.T)
 		t.Fatalf("expected secrets stripped from cached NodeConfig, got %+v", cachedAI.AI)
 	}
 }
+
+func TestApplyLocalNodeConfigToPrefsMirrorsIrohFixedRelay(t *testing.T) {
+	p := prefs.Default()
+	nc := kongproto.DefaultNodeConfig(kongproto.ServerSettings{
+		Hostname:          "studio",
+		IrohFixedRelayURL: " https://relay-a.example:7842/ ",
+	})
+	ApplyLocalNodeConfigToPrefs(&p, nc)
+	if p.Network.IrohFixedRelayURL != "https://relay-a.example:7842/" {
+		t.Fatalf("IrohFixedRelayURL = %q, want trimmed URL", p.Network.IrohFixedRelayURL)
+	}
+	ncCleared := kongproto.DefaultNodeConfig(kongproto.ServerSettings{Hostname: "studio"})
+	ApplyLocalNodeConfigToPrefs(&p, ncCleared)
+	if p.Network.IrohFixedRelayURL != "" {
+		t.Fatalf("expected cleared IrohFixedRelayURL, got %q", p.Network.IrohFixedRelayURL)
+	}
+}

@@ -694,6 +694,61 @@ func (u *Controller) FetchLimits(force bool) {
 	}
 }
 
+// EnsureLimitsForServer fetches a single server's usage.limits snapshot in the
+// background when needed, respecting the auto-refresh cooldown without canceling
+// concurrent fetches for other hosts.
+func (u *Controller) EnsureLimitsForServer(serverID string) {
+	if u == nil || u.host == nil {
+		return
+	}
+	sid := kit.NormalizeServerID(serverID)
+	conn, _, _ := u.host.HostReady(sid)
+	if !conn {
+		return
+	}
+	now := time.Now()
+	if u.HostData.LimitsLoading[sid] {
+		return
+	}
+	if snap, ok := u.Limits[sid]; ok && usageLimitsNeedAuth(snap, now) {
+		return
+	}
+	if last, ok := u.HostData.LimitsLastAutoAt[sid]; ok && now.Sub(last) < usageAutoLimitsCooldown {
+		return
+	}
+	gen := u.HostData.LimitsGen
+	u.HostData.LimitsLoading[sid] = true
+	delete(u.HostData.LimitsErr, sid)
+	u.HostData.LimitsLastAutoAt[sid] = now
+
+	u.host.RunAsync(func() {
+		var snap kongproto.LimitsSnapshot
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		err := u.host.CallUsageRPC(ctx, sid, "usage.limits", map[string]bool{"refresh": false}, &snap)
+		cancel()
+		u.host.PublishUI(func() {
+			if u.HostData.LimitsGen != gen {
+				return
+			}
+			delete(u.HostData.LimitsLoading, sid)
+			if err != nil {
+				if isUsageMethodNotFound(err) {
+					u.HostData.HostIncompatible[sid] = true
+					u.HostData.LimitsErr[sid] = u.host.Msg().UsageHostNeedsUpdate()
+				} else {
+					delete(u.HostData.HostIncompatible, sid)
+					u.HostData.LimitsErr[sid] = u.host.FormatAppError(u.host.Msg(), err)
+				}
+			} else {
+				delete(u.HostData.HostIncompatible, sid)
+				delete(u.HostData.LimitsErr, sid)
+				u.Limits[sid] = snap
+			}
+			u.host.InvalidateAllWindows()
+		})
+	})
+}
+
 func (u *Controller) ApplySettingsEvent(serverID string, settings kongproto.UsageSettings) {
 	sid := kit.NormalizeServerID(serverID)
 	u.HostData.SettingsByHost[sid] = settings.Clone()
@@ -704,73 +759,22 @@ func (u *Controller) ApplySettingsEvent(serverID string, settings kongproto.Usag
 }
 
 func (u *Controller) ApplyRateLimitsEvent(serverID string, acct kongproto.ProviderAccountLimits) {
+	if u == nil {
+		return
+	}
 	sid := kit.NormalizeServerID(serverID)
+	if u.Limits == nil {
+		u.Limits = make(map[string]kongproto.LimitsSnapshot)
+	}
 	snap := u.Limits[sid]
-	mergePreservingMeta := func(prev, next kongproto.ProviderAccountLimits) kongproto.ProviderAccountLimits {
-		if next.ResetCredits == nil {
-			next.ResetCredits = prev.ResetCredits
-		}
-		if next.Credits == nil {
-			next.Credits = prev.Credits
-		}
-		if next.Email == "" && prev.Email != "" {
-			next.Email = prev.Email
-		}
-		if next.WorkspaceID == "" && prev.WorkspaceID != "" {
-			next.WorkspaceID = prev.WorkspaceID
-		}
-		if next.WorkspaceName == "" && prev.WorkspaceName != "" {
-			next.WorkspaceName = prev.WorkspaceName
-		}
-		if next.PlanType == "" && prev.PlanType != "" {
-			next.PlanType = prev.PlanType
-		}
-		if next.AccountKey == "" || (next.AccountKey == "codex-default" && prev.AccountKey != "") {
-			next.AccountKey = prev.AccountKey
-		}
-		next.Redeemable = next.Redeemable || prev.Redeemable
-		next.SubscriptionSharing = next.SubscriptionSharing || prev.SubscriptionSharing
-		return next
+	next, updated := kongproto.UpsertProviderAccountLimit(snap.Accounts, acct)
+	if !updated {
+		return
 	}
-	wsCompatible := func(aWS, bWS string) bool {
-		aWS = strings.TrimSpace(aWS)
-		bWS = strings.TrimSpace(bWS)
-		return aWS == "" || bWS == "" || strings.EqualFold(aWS, bWS)
-	}
-	replaced := false
-	for i := range snap.Accounts {
-		cur := snap.Accounts[i]
-		if cur.Driver != acct.Driver || !wsCompatible(cur.WorkspaceID, acct.WorkspaceID) {
-			continue
-		}
-		if cur.AccountKey == acct.AccountKey || (acct.Email != "" && strings.EqualFold(cur.Email, acct.Email)) {
-			snap.Accounts[i] = mergePreservingMeta(cur, acct)
-			replaced = true
-			break
-		}
-	}
-	if !replaced && acct.Driver == kongproto.ProviderCodex && acct.Email == "" && acct.AccountKey == "codex-default" {
-		agentIdx := -1
-		codexCount := 0
-		for i := range snap.Accounts {
-			if snap.Accounts[i].Driver == kongproto.ProviderCodex {
-				agentIdx = i
-				codexCount++
-			}
-		}
-		if codexCount == 1 {
-			snap.Accounts[agentIdx] = mergePreservingMeta(snap.Accounts[agentIdx], acct)
-			replaced = true
-		} else if codexCount == 0 && acct.WorkspaceID == "" {
-			return
-		}
-	}
-	if !replaced {
-		snap.Accounts = append(snap.Accounts, acct)
-	}
+	snap.Accounts = next
 	snap.ReadAt = time.Now().UTC().Format(time.RFC3339Nano)
 	u.Limits[sid] = snap
-	if u.isVisible() && u.host.UsagePrefs().Metric == "limits" {
+	if u.host != nil && u.isVisible() && u.host.UsagePrefs().Metric == "limits" {
 		u.HostData.LimitsNow = time.Now()
 		u.host.InvalidateAllWindows()
 	}

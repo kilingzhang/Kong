@@ -40,10 +40,6 @@ type fakeCloudHost struct {
 	desktopPlatform bool
 	desktopBuild    bool
 	store           *gateway.BootstrapGatewayStore
-	relayURL        string
-	draftRelay      string
-	serverRelay     string
-	appliedSettings int
 }
 
 func (h *fakeCloudHost) WithE2E() bool                                { return false }
@@ -64,12 +60,6 @@ func (h *fakeCloudHost) NotifyNetworkPathChanged()          {}
 func (h *fakeCloudHost) UpdateMobileConnectorFromBootstrapStore() {}
 func (h *fakeCloudHost) TriggerMobileAutoConnectIfNeeded()  {}
 func (h *fakeCloudHost) InvalidateAllWindows()              {}
-func (h *fakeCloudHost) EffectiveRelayURL() string          { return h.relayURL }
-func (h *fakeCloudHost) RelaySyncSnapshot() (bool, bool, bool, string, string) {
-	return true, true, false, h.draftRelay, h.serverRelay
-}
-func (h *fakeCloudHost) SetDraftRelayURL(val string) { h.draftRelay = val }
-func (h *fakeCloudHost) ApplyServerSettings()        { h.appliedSettings++ }
 
 func TestFetchPeerHostsPopulatesRegistryAndStore(t *testing.T) {
 	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), "bootstrap.json"), nil)
@@ -182,15 +172,6 @@ func (b *flakyPeerBackend) callCount() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.calls
-}
-
-func TestSyncRelaySelectionIfNeeded(t *testing.T) {
-	h := &fakeCloudHost{desktopBuild: true, relayURL: "https://relay.example"}
-	ctrl := NewController(h)
-	ctrl.SyncRelaySelectionIfNeeded()
-	if h.draftRelay != "https://relay.example" || h.appliedSettings != 1 {
-		t.Fatalf("expected draft relay updated and server settings applied, got draft=%q applied=%d", h.draftRelay, h.appliedSettings)
-	}
 }
 
 func TestNormalizeCloudEndpoints(t *testing.T) {

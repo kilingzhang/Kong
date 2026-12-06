@@ -56,6 +56,7 @@ type BootstrapOutput struct {
 	WorkspaceLayout     *kongproto.WorkspaceLayoutDocument  `json:"workspace_layout,omitempty"`
 	Drafts              map[string]agentproto.ComposerDraft `json:"drafts"`
 	MeshNodes           []MeshNodeSummary                   `json:"mesh_nodes,omitempty"`
+	AccountLimits       []kongproto.ProviderAccountLimits   `json:"account_limits,omitempty"`
 	// LegacyDevicePreferences carries the pre-migration MeshProfile JSON for a
 	// client that still needs its one-time per-device settings adoption.
 	LegacyDevicePreferences json.RawMessage `json:"legacy_device_preferences,omitempty"`

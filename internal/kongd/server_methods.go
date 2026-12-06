@@ -271,9 +271,11 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 	var nodeCfg *kongproto.NodeConfig
 	var wsLayout *kongproto.WorkspaceLayoutDocument
 	var meshNodes []kongrpc.MeshNodeSummary
+	var accountLimits []kongproto.ProviderAccountLimits
 	if !in.Lite {
 		nc := s.RedactedNodeConfig()
 		nodeCfg = &nc
+		accountLimits = s.cachedAccountLimits()
 		if s.agent != nil {
 			drafts = s.agent.ListDrafts()
 			if drafts == nil {
@@ -316,6 +318,7 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 		out.Extensions = extSnap.Extensions
 		out.NodeConfig = nodeCfg
 		out.Drafts = drafts
+		out.AccountLimits = accountLimits
 		if !isMeshPeer {
 			out.Plugins = s.listPluginsLocked()
 			out.ExtCatalog = extSnap.Catalog

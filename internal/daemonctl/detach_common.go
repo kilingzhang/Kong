@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 )
 
@@ -58,5 +59,13 @@ func detachSpawn(job LaunchdJob) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	return cmd.Process.Release()
+	if runtime.GOOS == "windows" {
+		return cmd.Process.Release()
+	}
+	// Reap exited Unix daemons when spawned from a long-lived parent process so
+	// terminated children never linger as zombies.
+	go func() {
+		_ = cmd.Wait()
+	}()
+	return nil
 }

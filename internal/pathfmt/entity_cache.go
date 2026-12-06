@@ -54,14 +54,6 @@ func DisplayHostLabel(label string) string {
 	return label
 }
 
-// IsSyntheticHostLabel reports whether label is a generated remote-node name
-// rather than a human-readable device name.
-func IsSyntheticHostLabel(label string) bool {
-	lower := strings.ToLower(strings.TrimSpace(label))
-	const suffix = "-remote"
-	return len(lower) > len(suffix) && strings.HasSuffix(lower, suffix)
-}
-
 // IsRawHostLabel reports whether label is a machine identifier rather than a
 // human-readable device name.
 func IsRawHostLabel(label string) bool {
@@ -97,6 +89,17 @@ func DisplayDeviceLabel(label string) string {
 		return ""
 	}
 	return label
+}
+
+// FirstDisplayHostLabel returns the first real device name, skipping blank
+// placeholders and raw machine identifiers and stripping leading "kong-" prefixes.
+func FirstDisplayHostLabel(values ...string) string {
+	for _, value := range values {
+		if label := DisplayDeviceLabel(value); label != "" {
+			return label
+		}
+	}
+	return ""
 }
 
 // QualifyServerEntityID namespaces remote project/session/terminal IDs as

@@ -218,6 +218,9 @@ func (s *Server) bindServerListeners(ctx context.Context, wrappedMux http.Handle
 		if probeErr == nil {
 			return nil, fmt.Errorf("server already running at %s", s.cfg.SocketPath)
 		}
+		if cleanupErr := daemonctl.CleanupUnresponsiveServerForRun(ctx, s.cfg); cleanupErr != nil {
+			return nil, cleanupErr
+		}
 		_ = os.Remove(s.cfg.SocketPath)
 	}
 

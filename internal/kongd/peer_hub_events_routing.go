@@ -125,6 +125,13 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 			p.extensions = slices.Clone(snap.Extensions)
 			p.mu.Unlock()
 		}
+	case "account_rate_limits_updated":
+		var lim kongproto.ProviderAccountLimits
+		if json.Unmarshal(ev.Data, &lim) == nil && lim.Driver != "" {
+			p.mu.Lock()
+			p.accountLimits, _ = kongproto.UpsertProviderAccountLimit(p.accountLimits, lim)
+			p.mu.Unlock()
+		}
 	case "mesh_nodes_changed":
 		return
 	case "mesh_profile_changed":
@@ -687,6 +694,7 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 	var drafts map[string]agentproto.ComposerDraft
 	var terms []kongproto.SessionInfo
 	var exts []kongrpc.ExtensionStatusInfo
+	var selfLimits []kongproto.ProviderAccountLimits
 	if includeHeavyData && includeSelfHeavy {
 		if s.agent != nil {
 			idx = agentproto.ProjectIndexForWire(s.agent.Index())
@@ -701,6 +709,7 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 		if s.extMgr != nil {
 			exts = s.extMgr.CatalogSnapshot(context.Background()).Extensions
 		}
+		selfLimits = s.cachedAccountLimits()
 	}
 	s.mu.Lock()
 	selfLabel := s.currentHostLabelLocked()
@@ -734,6 +743,7 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 		Drafts:          drafts,
 		NodeConfig:      &nc,
 		Extensions:      exts,
+		AccountLimits:   selfLimits,
 	}
 
 	seenHostIDs := map[string]bool{}
@@ -810,6 +820,7 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 			summary.Terminals = slices.Clone(p.terminals)
 			summary.Drafts = p.drafts
 			summary.Extensions = slices.Clone(p.extensions)
+			summary.AccountLimits = kongproto.CloneProviderAccountLimits(p.accountLimits)
 		}
 		if hidKey != "" {
 			seenHostIDs[hidKey] = true

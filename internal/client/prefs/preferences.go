@@ -88,13 +88,11 @@ func DifferFromDefaults(p Preferences) bool {
 	p.Developer.LastReportedCrashKey = ""
 	// Relay refresh timestamps record when relays were last fetched, not a
 	// user setting; ResetAllSettingsForTarget stamps it while resetting.
+	// IrohFixedRelayURL is owned per node on the server, not client preferences.
 	p.Network.IrohRelaysUpdatedAtUnix = 0
+	p.Network.IrohFixedRelayURL = ""
 	p.Server = Default().Server
 	p.Network.Normalize()
-	if p.Network.RelaySource == "" {
-		// An unset source predates the explicit choice and behaves as off.
-		p.Network.RelaySource = RelaySourceOff
-	}
 	want := Default()
 	want.Themes.Custom = nil
 	want.Themes.DeletedIDs = nil
@@ -103,12 +101,9 @@ func DifferFromDefaults(p Preferences) bool {
 	want.Composer.LastProjectID = ""
 	want.Composer.Projects = nil
 	want.Network.IrohRelaysUpdatedAtUnix = 0
+	want.Network.IrohFixedRelayURL = ""
 	NormalizeAll(&want)
-	want.Network.RelaySource = RelaySourceOff
 	NormalizeAll(&p)
-	if p.Network.RelaySource == "" {
-		p.Network.RelaySource = RelaySourceOff
-	}
 	if len(p.Shortcuts.Recorded) == 0 {
 		p.Shortcuts.Recorded = nil
 	}

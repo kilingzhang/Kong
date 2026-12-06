@@ -383,7 +383,6 @@ func (h *settingsHost) ContentWidthDisplay(tx locales.Messages) string {
 }
 func (h *settingsHost) HasCustomTypography() bool   { return h.a.hasCustomTypography() }
 func (h *settingsHost) ResetTypography()            { h.a.resetTypography() }
-func (h *settingsHost) SyncRelaySelectionIfNeeded() { h.a.cloudMesh().SyncRelaySelectionIfNeeded() }
 func (h *settingsHost) SyncAgentExperimentalSettings() {
 	h.a.chatCtrl().SyncAgentExperimentalSettings()
 }
@@ -436,6 +435,9 @@ func (h *settingsHost) ApplyAntigravityStatus(serverID string, st agentproto.Ant
 }
 func (h *settingsHost) RefreshAntigravityStatusForServerAsync(serverID string) {
 	h.a.chatCtrl().RefreshAntigravityStatusForServerAsync(serverID)
+}
+func (h *settingsHost) ApplyUsageRateLimitsEvent(serverID string, lim kongproto.ProviderAccountLimits) {
+	h.a.usage.ApplyRateLimitsEvent(serverID, lim)
 }
 
 // Terminal

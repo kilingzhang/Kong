@@ -73,6 +73,7 @@ type fakeHost struct {
 	mediaLinks         []MediaLinkInfo
 	savedRoutePolicies []kongproto.HostRoutePolicy
 	savedP2PPolicies   []kongproto.HostP2PPolicy
+	gw                 gateway.Client
 }
 
 func newFakeHost() *fakeHost {
@@ -193,7 +194,7 @@ func (f *fakeHost) FlushServerEdits()                                           
 func (f *fakeHost) OpenServerUpdatePrompt()                                         {}
 func (f *fakeHost) RunServerOperation(func(context.Context, *kongrpc.Client) error) {}
 func (f *fakeHost) ActiveKongdClient() *kongrpc.Client                              { return nil }
-func (f *fakeHost) Gateway() gateway.Client                                         { return nil }
+func (f *fakeHost) Gateway() gateway.Client                                         { return f.gw }
 func (f *fakeHost) CallNodeRaw(ctx context.Context, target, method string, params any) (json.RawMessage, error) {
 	if f.callNodeRawFn != nil {
 		return f.callNodeRawFn(ctx, target, method, params)

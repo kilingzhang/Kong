@@ -88,6 +88,13 @@ func terminateProcess(pid int) {
 	}
 }
 
+func forceKillProcess(pid int) {
+	if pid <= 1 || pid == os.Getpid() {
+		return
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+}
+
 func SignalExtProcessGroup(pid int) {
 	if pid <= 1 || pid == os.Getpid() {
 		return

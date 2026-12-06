@@ -303,7 +303,6 @@ type Host interface {
 	ContentWidthDisplay(tx locales.Messages) string
 	HasCustomTypography() bool
 	ResetTypography()
-	SyncRelaySelectionIfNeeded()
 	SyncAgentExperimentalSettings()
 	SyncAgentArchivePolicySettings()
 	RefreshAgentArchivePolicyAsync()
@@ -323,6 +322,7 @@ type Host interface {
 	AntigravityLoadingForServer(serverID string) bool
 	ApplyAntigravityStatus(serverID string, st agentproto.AntigravityStatus)
 	RefreshAntigravityStatusForServerAsync(serverID string)
+	ApplyUsageRateLimitsEvent(serverID string, lim kongproto.ProviderAccountLimits)
 
 	// Terminal
 	NodeConfigFor(serverID string) (kongproto.NodeConfig, bool)

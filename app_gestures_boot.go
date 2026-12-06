@@ -403,6 +403,7 @@ func (a *app) configureLifecycle() {
 		a.allowQuit = false
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		a.releaseSingleInstance()
 		a.chatCtrl().FlushComposerDraftsSync(1500 * time.Millisecond)
 		a.remoteDesktop().CloseAll(true)
 		a.voice().CloseSpeechRuntime()
@@ -416,6 +417,30 @@ func (a *app) configureLifecycle() {
 	})
 }
 
+func shouldEnforceSingleInstance(opts LaunchOptions) bool {
+	if !kit.PlatformDesktop || opts.Canary || opts.CanaryUserDataDir != "" {
+		return false
+	}
+	if os.Getenv("MYGO_AUTOMATION") != "" || os.Getenv("KONG_ALLOW_MULTI_INSTANCE") == "1" || os.Getenv("KONG_TEST_AUTO_QUIT") != "" {
+		return false
+	}
+	if len(os.Args) > 0 {
+		base := strings.ToLower(filepath.Base(os.Args[0]))
+		if strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".test.exe") {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *app) releaseSingleInstance() {
+	if a == nil || a.winLifecycle.singleInstance == nil {
+		return
+	}
+	a.winLifecycle.singleInstance.Release()
+	a.winLifecycle.singleInstance = nil
+}
+
 func runMain(args []string, baseOpts LaunchOptions) int {
 	opts := parseLaunchOptions(args, baseOpts)
 	if opts.Canary && opts.CanaryUserDataDir == "" {
@@ -427,7 +452,20 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	if opts.CanaryUserDataDir != "" {
 		mygo.App.SetPath(mygo.PathUserData, opts.CanaryUserDataDir)
 	}
+	var singleInstance *hostsys.SingleInstanceGuard
+	if shouldEnforceSingleInstance(opts) {
+		guard, primary, err := hostsys.AcquireSingleInstance(hostsys.DefaultSingleInstanceScopeDir())
+		if err != nil {
+			log.Printf("Single instance check: %v", err)
+		} else if !primary {
+			return 0
+		} else {
+			singleInstance = guard
+		}
+	}
 	a := newApp()
+	a.winLifecycle.singleInstance = singleInstance
+	defer a.releaseSingleInstance()
 	defer a.chatCtrl().FlushComposerDraftsSync(1500 * time.Millisecond)
 	defer a.shell().CloseDiagnostics()
 	defer a.term.Shutdown()
@@ -482,6 +520,15 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	})
 	mygo.App.WhenReady(func() {
 		a.winLifecycle.runtimeReady = true
+		if a.winLifecycle.singleInstance != nil {
+			a.winLifecycle.singleInstance.SetActivateHandler(func() {
+				mygo.RunOnMain(func() {
+					if !a.allowQuit && a.winLifecycle.runtimeReady {
+						a.wsCtrl().OpenMainWindow()
+					}
+				})
+			})
+		}
 		if kit.PlatformDesktop {
 			mygo.App.SetMenu(a.applicationMenu())
 			a.shell().SetupTray()

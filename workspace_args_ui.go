@@ -347,7 +347,7 @@ func (h *threadDetailsHost) SetScheduledTaskBusy(taskKey string, busy bool) {
 }
 func (h *threadDetailsHost) FetchUsageLimits(force bool) { h.a.usage.FetchLimits(force) }
 func (h *threadDetailsHost) UsageLimitsSnapshot(sid string) kongproto.LimitsSnapshot {
-	return h.a.usage.Limits[sid]
+	return h.a.usage.Limits[normalizeServerID(sid)]
 }
 func (h *threadDetailsHost) OrchestratorStatusLabel(
 	tx locales.Messages, viewStatus, sessStatus string, hasItems bool, msgCount int, state *agentproto.OrchestratorState,

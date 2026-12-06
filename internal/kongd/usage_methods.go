@@ -37,7 +37,11 @@ func (s *Server) dispatchUsageMethod(ctx context.Context, _ *controlConn, method
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
-		return marshalResp(s.usage.Limits(ctx, in.Refresh))
+		snap := s.usage.Limits(ctx, in.Refresh)
+		s.mu.Lock()
+		s.recordAccountLimitsLocked(snap.Accounts...)
+		s.mu.Unlock()
+		return marshalResp(snap)
 
 	case "usage.limits.consumeResetCredit":
 		var in kongproto.ConsumeResetCreditInput

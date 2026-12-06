@@ -138,7 +138,6 @@ type Host interface {
 	EnsureCloudMeshNetSnapshot(ctx context.Context) (meshconn.LocalNetSnapshot, bool)
 	FetchCloudMeshPeerHosts(ctx context.Context) []applecloud.CloudNodeEntry
 	SystemDeviceNameLookup() func(context.Context) string
-	SyncRelaySelectionIfNeeded()
 	HandleScheduledTasksServerEvent(sid string, data json.RawMessage) bool
 	SetWorktreeSetupSnapshot(qualifiedSessionID string, snap *agentproto.WorktreeSetupSnapshot)
 	InvalidateThumbFreshnessForServer(sid string)

@@ -345,6 +345,7 @@ type Server struct {
 	agent           *agentsvc.Service
 	sched           *SchedulingRuntime
 	usage           *usagesvc.Service
+	accountLimits   []kongproto.ProviderAccountLimits
 	terms           *termsvc.Service
 	devices         *devicesvc.Service
 	docs            configDocStore
@@ -512,4 +513,40 @@ func (s *Server) RegisterMethod(name, description string, ordered bool, handler 
 		handler:     handler,
 	}
 	s.mu.Unlock()
+}
+
+func (s *Server) recordAccountLimitsLocked(list ...kongproto.ProviderAccountLimits) {
+	if s == nil {
+		return
+	}
+	for _, lim := range list {
+		s.accountLimits, _ = kongproto.UpsertProviderAccountLimit(s.accountLimits, lim)
+	}
+}
+
+// cachedAccountLimits returns already-cached quota limits across usagesvc,
+// agent drivers, and live server events without spawning subprocesses or
+// network probes. Callers must NOT hold s.mu.
+func (s *Server) cachedAccountLimits() []kongproto.ProviderAccountLimits {
+	if s == nil {
+		return nil
+	}
+	var out []kongproto.ProviderAccountLimits
+	if s.usage != nil {
+		for _, lim := range s.usage.CachedLimits() {
+			out, _ = kongproto.UpsertProviderAccountLimit(out, lim)
+		}
+	}
+	if s.agent != nil {
+		for _, lim := range s.agent.CachedDriverUsageLimits() {
+			out, _ = kongproto.UpsertProviderAccountLimit(out, lim)
+		}
+	}
+	s.mu.Lock()
+	stored := kongproto.CloneProviderAccountLimits(s.accountLimits)
+	s.mu.Unlock()
+	for _, lim := range stored {
+		out, _ = kongproto.UpsertProviderAccountLimit(out, lim)
+	}
+	return out
 }

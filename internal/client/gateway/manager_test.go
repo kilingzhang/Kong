@@ -64,6 +64,10 @@ type stubGatewayHost struct {
 	reattachCalls    []stubReattachCall
 	pruneStaleCalls  int
 	syncAttachCalls  int
+	rateLimitEvents  []struct {
+		sid string
+		lim kongproto.ProviderAccountLimits
+	}
 }
 
 type stubReattachCall struct {
@@ -118,7 +122,12 @@ func (h *stubGatewayHost) ApplyRemoteTerminalSessionIndex(string, []kongproto.Se
 func (h *stubGatewayHost) HandleTerminalServerEvent(string, json.RawMessage)                 {}
 func (h *stubGatewayHost) HandleTerminalEvent(kongproto.Event)                               {}
 func (h *stubGatewayHost) ApplyUsageSettingsEvent(string, kongproto.UsageSettings)           {}
-func (h *stubGatewayHost) ApplyUsageRateLimitsEvent(string, kongproto.ProviderAccountLimits) {}
+func (h *stubGatewayHost) ApplyUsageRateLimitsEvent(sid string, lim kongproto.ProviderAccountLimits) {
+	h.rateLimitEvents = append(h.rateLimitEvents, struct {
+		sid string
+		lim kongproto.ProviderAccountLimits
+	}{sid: sid, lim: lim})
+}
 func (h *stubGatewayHost) ApplyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo, []kongrpc.OfficialCatalogEntry) {
 }
 func (h *stubGatewayHost) HandleExtensionsChangedEvent(json.RawMessage)               {}
@@ -144,7 +153,6 @@ func (h *stubGatewayHost) SystemDeviceNameLookup() func(context.Context) string 
 	return func(context.Context) string { return name }
 }
 func (h *stubGatewayHost) PairPendingMobileURLIfAny()                                         {}
-func (h *stubGatewayHost) SyncRelaySelectionIfNeeded()                                        {}
 func (h *stubGatewayHost) HandleScheduledTasksServerEvent(string, json.RawMessage) bool       { return false }
 func (h *stubGatewayHost) SetWorktreeSetupSnapshot(string, *agentproto.WorktreeSetupSnapshot) {}
 func (h *stubGatewayHost) InvalidateThumbFreshnessForServer(string)                           {}
@@ -1104,5 +1112,101 @@ func TestAcceptServerStatusReclassifiesSubnetRoutes(t *testing.T) {
 	}
 	if host.invalidateCt <= invBefore {
 		t.Fatal("AcceptServerStatus did not invalidate windows after SubnetRoutes changed")
+	}
+}
+
+func TestApplyBootstrapAndMeshNodesIngestsAccountLimits(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	host := &stubGatewayHost{desktop: true}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostID: "hostid:self"}},
+		Prefs: &p,
+		Host:  host,
+	})
+
+	localLim := kongproto.ProviderAccountLimits{
+		Driver:     kongproto.ProviderClaude,
+		AccountKey: "claude:local@example.com",
+		CheckedAt:  "2026-12-06T10:00:00Z",
+		Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 50}},
+	}
+	peerLim := kongproto.ProviderAccountLimits{
+		Driver:     kongproto.ProviderClaude,
+		AccountKey: "claude:peer@example.com",
+		CheckedAt:  "2026-12-06T10:01:00Z",
+		Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 100}},
+	}
+
+	mgr.ApplyBootstrapSnapshot(kongrpc.BootstrapOutput{
+		AccountLimits: []kongproto.ProviderAccountLimits{localLim},
+		MeshNodes: []kongrpc.MeshNodeSummary{
+			{
+				ID:            "self",
+				IsIngress:     true,
+				Online:        true,
+				AccountLimits: []kongproto.ProviderAccountLimits{{Driver: kongproto.ProviderClaude, AccountKey: "ignored-self"}},
+			},
+			{
+				ID:            "host:peer-1",
+				HostID:        "hostid:peer-1",
+				Label:         "Peer 1",
+				Online:        true,
+				AccountLimits: []kongproto.ProviderAccountLimits{peerLim},
+			},
+		},
+	})
+
+	if len(host.rateLimitEvents) != 2 {
+		t.Fatalf("expected 2 ApplyUsageRateLimitsEvent calls, got %+v", host.rateLimitEvents)
+	}
+	if host.rateLimitEvents[0].sid != "host:peer-1" || host.rateLimitEvents[0].lim.AccountKey != "claude:peer@example.com" {
+		t.Fatalf("unexpected first rate limit event: %+v", host.rateLimitEvents[0])
+	}
+	if host.rateLimitEvents[1].sid != gateway.LocalServerID || host.rateLimitEvents[1].lim.AccountKey != "claude:local@example.com" {
+		t.Fatalf("unexpected second rate limit event: %+v", host.rateLimitEvents[1])
+	}
+}
+
+func TestAcceptServerStatusPreservesRelayURLAndMirrorsFixedRelay(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	host := &stubGatewayHost{desktop: true}
+	srv := &gateway.ServerRuntime{
+		Status: kongproto.ServerStatus{HostID: "hostid:self"},
+	}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   srv,
+		Prefs: &p,
+		Host:  host,
+	})
+
+	const (
+		relaySecret = "kong-relay://tok@relay.example:8443"
+		fixedIroh   = "https://relay-a.example:7842/"
+	)
+	mgr.AcceptServerStatus(kongproto.ServerStatus{
+		HostID: "hostid:self",
+		Settings: kongproto.ServerSettings{
+			Hostname:          "studio",
+			RelayURL:          relaySecret,
+			IrohFixedRelayURL: fixedIroh,
+		},
+	})
+
+	if p.Network.IrohFixedRelayURL != fixedIroh {
+		t.Fatalf("p.Network.IrohFixedRelayURL = %q, want %q", p.Network.IrohFixedRelayURL, fixedIroh)
+	}
+	if srv.PrefsSync.Draft.RelayURL != relaySecret {
+		t.Fatalf("Draft.RelayURL = %q, want %q", srv.PrefsSync.Draft.RelayURL, relaySecret)
+	}
+	if srv.PrefsSync.Draft.IrohFixedRelayURL != fixedIroh {
+		t.Fatalf("Draft.IrohFixedRelayURL = %q, want %q", srv.PrefsSync.Draft.IrohFixedRelayURL, fixedIroh)
+	}
+	if srv.PrefsSync.SettingsQueued || srv.PrefsSync.SettingsDirty {
+		t.Fatalf("AcceptServerStatus should not queue settings overwrite: queued=%v dirty=%v",
+			srv.PrefsSync.SettingsQueued, srv.PrefsSync.SettingsDirty)
 	}
 }

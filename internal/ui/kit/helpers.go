@@ -177,31 +177,22 @@ func DisplayHostLabel(label string) string {
 	return pathfmt.DisplayDeviceLabel(label)
 }
 
-// IsSyntheticHostLabel reports whether a label is a generated remote-node name.
-func IsSyntheticHostLabel(label string) bool {
-	return pathfmt.IsSyntheticHostLabel(label)
+func FirstDisplayHostLabel(values ...string) string {
+	return pathfmt.FirstDisplayHostLabel(values...)
 }
 
-func FirstDisplayHostLabel(values ...string) string {
-	fallback := ""
-	for _, value := range values {
-		label := DisplayHostLabel(value)
-		if label == "" {
-			continue
-		}
-		if pathfmt.IsSyntheticHostLabel(label) {
-			if fallback == "" {
-				fallback = label
-			}
-			continue
-		}
+// FirstDisplayHostLabelOr returns the first real display name from values,
+// falling back to fallback only when none of values yields a usable name.
+// Keeping fallback outside FirstDisplayHostLabel ensures localized placeholders
+// never override a valid device hostname such as "dev-remote".
+func FirstDisplayHostLabelOr(fallback string, values ...string) string {
+	if label := pathfmt.FirstDisplayHostLabel(values...); label != "" {
 		return label
 	}
-	return fallback
+	return strings.TrimSpace(fallback)
 }
 
-// HostRecordDisplayLabel returns the user-facing name for a remote host,
-// preferring a real hostname over a generated "*-remote" label.
+// HostRecordDisplayLabel returns the user-facing name for a remote host.
 func HostRecordDisplayLabel(rec kongproto.HostRecord) string {
 	values := []string{rec.Label}
 	if rec.Card != nil {

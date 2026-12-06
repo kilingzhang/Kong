@@ -19,6 +19,8 @@ func TestEmbeddedStructWireJSONFlatCompatibility(t *testing.T) {
 		SessionBackgroundState: SessionBackgroundState{
 			BackgroundTaskCount:          2,
 			BackgroundTaskStalledSinceMs: 999,
+			BackgroundTaskItemID:         "toolu_a",
+			BackgroundTaskItemIDs:        []string{"toolu_a", "toolu_b"},
 			TurnStall:                    &SessionStallState{Kind: StallKindSilentOutput, SinceMs: 888},
 			BackgroundWakeupPending:      true,
 		},
@@ -42,7 +44,7 @@ func TestEmbeddedStructWireJSONFlatCompatibility(t *testing.T) {
 	}
 	for _, key := range []string{
 		"has_unread", "last_unread_key", "acked_unread_key",
-		"background_task_count", "background_task_stalled_since_ms", "turn_stall", "background_wakeup_pending",
+		"background_task_count", "background_task_stalled_since_ms", "background_task_item_id", "background_task_item_ids", "turn_stall", "background_wakeup_pending",
 		"pinned_at", "pin_order_key",
 		"last_error", "last_error_action_url",
 	} {
@@ -56,6 +58,8 @@ func TestEmbeddedStructWireJSONFlatCompatibility(t *testing.T) {
 	}
 	if !roundSess.HasUnread || roundSess.LastUnreadKey != "turn:1" || roundSess.AckedUnreadKey != "turn:0" ||
 		roundSess.BackgroundTaskCount != 2 || !roundSess.BackgroundWakeupPending ||
+		roundSess.BackgroundTaskItemID != "toolu_a" ||
+		len(roundSess.BackgroundTaskItemIDs) != 2 || roundSess.BackgroundTaskItemIDs[0] != "toolu_a" || roundSess.BackgroundTaskItemIDs[1] != "toolu_b" ||
 		roundSess.PinnedAt == nil || *roundSess.PinnedAt != pinned || roundSess.PinOrderKey != "pin-a" ||
 		roundSess.LastError != "boom" || roundSess.LastErrorActionURL != "https://example.invalid/fix" {
 		t.Fatalf("Session round-trip mismatch: %+v", roundSess)

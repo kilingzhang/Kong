@@ -12,6 +12,11 @@ import (
 	"time"
 )
 
+type leftoverClaudeTool struct {
+	id   string
+	meta inFlightClaudeTool
+}
+
 type claudeResultTurnSnapshot struct {
 	ctxWindow           *int64
 	turnID              string
@@ -27,6 +32,7 @@ type claudeResultTurnSnapshot struct {
 	rootModels          []string
 	rejectedBuckets     map[string]int64
 	tails               []*activeTaskTail
+	leftoverTools       []leftoverClaudeTool
 	priorLedgerValid    bool
 	emittedText         bool
 	checkMCP            bool
@@ -116,6 +122,7 @@ func (s *Session) snapshotAndResetTurnResultStateLocked(reportedWindows map[stri
 		hadCompactionTokens: s.usage.hasCompactionTokens,
 		rootModels:          rootModels,
 		rejectedBuckets:     rejectedBuckets,
+		leftoverTools:       s.snapshotLeftoverInFlightToolsLocked(),
 	}
 	if turnID != "" {
 		s.turn.lastTurnID = turnID
@@ -140,6 +147,7 @@ func (s *Session) snapshotAndResetTurnResultStateLocked(reportedWindows map[stri
 	s.stream.compactionItemID = ""
 	s.turn.rejectedRateLimits = nil
 	s.tasks.inFlightTools = nil
+	s.tasks.ignoredTaskIds = nil
 	for tid := range s.tasks.inFlightSubagents {
 		if _, isBg := s.tasks.activeBgTasks[tid]; !isBg {
 			delete(s.tasks.inFlightSubagents, tid)
@@ -180,6 +188,69 @@ func (s *Session) emitOpenCompactionResult(snap *claudeResultTurnSnapshot, isErr
 			Status: st,
 		},
 	})
+}
+
+func (s *Session) snapshotLeftoverInFlightToolsLocked() []leftoverClaudeTool {
+	if len(s.tasks.inFlightTools) == 0 {
+		return nil
+	}
+	out := make([]leftoverClaudeTool, 0, len(s.tasks.inFlightTools))
+	for id, meta := range s.tasks.inFlightTools {
+		if isChecklistClaudeTool(meta.ToolName) {
+			continue
+		}
+		out = append(out, leftoverClaudeTool{id: id, meta: meta})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	slices.SortFunc(out, func(a, b leftoverClaudeTool) int {
+		if a.meta.StartedAtMs != b.meta.StartedAtMs {
+			if a.meta.StartedAtMs < b.meta.StartedAtMs {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	return out
+}
+
+func (s *Session) emitLeftoverInFlightToolResults(nativeID, turnID, turnStatus string, leftovers []leftoverClaudeTool) {
+	if len(leftovers) == 0 {
+		return
+	}
+	toolStatus := "failed"
+	if turnStatus == "interrupted" {
+		toolStatus = "interrupted"
+	}
+	nowMs := time.Now().UnixMilli()
+	for _, entry := range leftovers {
+		var durMs int64
+		if entry.meta.StartedAtMs > 0 && nowMs > entry.meta.StartedAtMs {
+			durMs = nowMs - entry.meta.StartedAtMs
+		}
+		s.emitEvent(agentproto.SessionEvent{
+			Type:      "item_completed",
+			SessionID: s.sessionID,
+			ThreadID:  nativeID,
+			TurnID:    turnID,
+			ItemID:    entry.id,
+			Status:    toolStatus,
+			Item: &agentproto.TurnItem{
+				ID:            entry.id,
+				Kind:          entry.meta.ItemKind,
+				ToolName:      entry.meta.ToolName,
+				Command:       entry.meta.Command,
+				Cwd:           entry.meta.Cwd,
+				Changes:       entry.meta.Changes,
+				Status:        toolStatus,
+				StartedAtMs:   entry.meta.StartedAtMs,
+				CompletedAtMs: nowMs,
+				DurationMs:    durMs,
+			},
+		})
+	}
 }
 
 func resolveClaudeResultTurnStatus(res *protocol.ResultFrame, tr string, rejectedBuckets map[string]int64) (string, string, string) {

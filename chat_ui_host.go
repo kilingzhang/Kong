@@ -53,8 +53,11 @@ func (h *chatHost) ExecutionProfilesList() []agentproto.ExecutionProfile {
 	return h.a.settings.ExecutionProfilesList()
 }
 func (h *chatHost) UsageLimitSnapshot(serverID string) (kongproto.LimitsSnapshot, bool) {
-	snap, ok := h.a.usage.Limits[serverID]
+	snap, ok := h.a.usage.Limits[normalizeServerID(serverID)]
 	return snap, ok
+}
+func (h *chatHost) EnsureUsageLimitsForServer(serverID string) {
+	h.a.usage.EnsureLimitsForServer(serverID)
 }
 func (h *chatHost) OpenSettingsCategory(catID string) { h.a.settingsCtrl().OpenSettingsCategory(catID) }
 func (h *chatHost) OpenDeviceSettingsForHost(serverID, categoryID string) {

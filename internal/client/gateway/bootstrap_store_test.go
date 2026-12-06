@@ -327,3 +327,87 @@ func TestBootstrapStoreBackgroundKeepAlivePersistence(t *testing.T) {
 		t.Fatal("expected reloaded2 BackgroundKeepAlive=true after persistence")
 	}
 }
+
+func TestBootstrapStoreICloudPutPreservesCustomLabelAndSettings(t *testing.T) {
+	store := gateway.NewBootstrapGatewayStore(
+		filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName), &memBootstrapSecrets{})
+
+	initialCard := &kongproto.NodeCard{
+		HostID: "hostid:mac-1",
+		Label:  "Mac-mini",
+	}
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:                "icloud:hostid:mac-1",
+		HostID:            "hostid:mac-1",
+		Label:             "My Custom Mac",
+		Endpoints:         []string{"https://10.0.0.10:8421"},
+		Source:            "icloud",
+		Card:              initialCard,
+		RoutePolicy:       kongproto.HostRoutePolicy{Mode: kongproto.HostRouteModeFixed, Channel: kongproto.HostRouteChannelLAN},
+		P2PPolicy:         kongproto.HostP2PPolicy{Mode: kongproto.HostP2PRouteModeRelayOnly, RelayURL: "https://relay-a.example:7842/"},
+		RemoteDesktopMode: kongproto.RemoteDesktopModeAppleShare,
+		AppleShareAddr:    "10.0.0.10:5900",
+		AppleShareUser:    "dev",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an iCloud refresh supplying the remote NodeCard label.
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:        "icloud:hostid:mac-1",
+		HostID:    "hostid:mac-1",
+		Label:     "Mac-mini-Renamed",
+		Endpoints: []string{"https://10.0.0.20:8421"},
+		Source:    "icloud",
+		Card:      &kongproto.NodeCard{HostID: "hostid:mac-1", Label: "Mac-mini-Renamed"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Also seed an uncustomized iCloud gateway matching its card label.
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:        "icloud:hostid:mac-2",
+		HostID:    "hostid:mac-2",
+		Label:     "Studio Old",
+		Endpoints: []string{"https://10.0.0.30:8421"},
+		Source:    "icloud",
+		Card:      &kongproto.NodeCard{HostID: "hostid:mac-2", Label: "Studio Old"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:        "icloud:hostid:mac-2",
+		HostID:    "hostid:mac-2",
+		Label:     "Studio New",
+		Endpoints: []string{"https://10.0.0.30:8421"},
+		Source:    "icloud",
+		Card:      &kongproto.NodeCard{HostID: "hostid:mac-2", Label: "Studio New"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	list := store.List()
+	if len(list) != 2 {
+		t.Fatalf("expected 2 entries, got %d", len(list))
+	}
+	var got1, got2 gateway.BootstrapGateway
+	for _, g := range list {
+		if g.HostID == "hostid:mac-1" {
+			got1 = g
+		} else if g.HostID == "hostid:mac-2" {
+			got2 = g
+		}
+	}
+	if got1.Label != "My Custom Mac" {
+		t.Fatalf("iCloud refresh overwrote custom label: got %q", got1.Label)
+	}
+	if got1.RoutePolicy.FixedChannel() != kongproto.HostRouteChannelLAN || !got1.P2PPolicy.RelayOnly() {
+		t.Fatalf("iCloud refresh reset route/p2p policy: %+v / %+v", got1.RoutePolicy, got1.P2PPolicy)
+	}
+	if got1.RemoteDesktopMode != kongproto.RemoteDesktopModeAppleShare || got1.AppleShareAddr != "10.0.0.10:5900" || got1.AppleShareUser != "dev" {
+		t.Fatalf("iCloud refresh reset Apple Share settings: %+v", got1)
+	}
+	if got2.Label != "Studio New" {
+		t.Fatalf("expected uncustomized iCloud label to follow remote rename to Studio New, got %q", got2.Label)
+	}
+}

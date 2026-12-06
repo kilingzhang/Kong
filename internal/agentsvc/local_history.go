@@ -221,10 +221,23 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 	hasPrimaryUser := false
 	existingIDs := make(map[string]bool, len(completedTurn.Items))
 	existingNotifs := make(map[string]bool, len(completedTurn.Items))
+	turnStatus := strings.ToLower(strings.TrimSpace(completedTurn.Status))
+	settleUnfinished := turnStatus == "completed" || turnStatus == "interrupted" || turnStatus == "failed" || turnStatus == "error"
 	for i := range completedTurn.Items {
 		it := &completedTurn.Items[i]
 		if it.ID != "" {
 			existingIDs[it.ID] = true
+		}
+		if settleUnfinished && it.Kind != "subagent" && it.Kind != agentproto.TurnItemKindNotification {
+			if it.Status == "running" || it.Status == "inProgress" || (it.Status == "" && turnStatus != "completed") {
+				if turnStatus == "interrupted" {
+					it.Status = "interrupted"
+				} else if (turnStatus == "failed" || turnStatus == "error") && it.Kind == "compaction" {
+					it.Status = "failed"
+				} else {
+					it.Status = "completed"
+				}
+			}
 		}
 		if it.Kind == agentproto.TurnItemKindNotification {
 			existingNotifs[it.Source+"\x00"+it.Text+"\x00"+it.Query] = true

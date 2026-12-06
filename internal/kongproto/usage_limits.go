@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -637,4 +638,165 @@ func WindowLimitsModel(windowID, modelID string) bool {
 	// Normalize punctuation so "claude-opus-4-6" matches "opus" or "opus_4_6".
 	normModel := strings.NewReplacer("-", "_", ".", "_", "/", "_").Replace(m)
 	return strings.Contains(normModel, scope)
+}
+
+// CloneProviderAccountLimit returns a deep copy of a ProviderAccountLimits entry.
+func CloneProviderAccountLimit(a ProviderAccountLimits) ProviderAccountLimits {
+	out := a
+	if len(a.Windows) > 0 {
+		out.Windows = slices.Clone(a.Windows)
+	}
+	if len(a.Models) > 0 {
+		out.Models = slices.Clone(a.Models)
+	}
+	if a.Credits != nil {
+		cp := *a.Credits
+		out.Credits = &cp
+	}
+	if a.ResetCredits != nil {
+		cp := *a.ResetCredits
+		if len(a.ResetCredits.Options) > 0 {
+			cp.Options = slices.Clone(a.ResetCredits.Options)
+		}
+		out.ResetCredits = &cp
+	}
+	return out
+}
+
+// CloneProviderAccountLimits returns deep copies of a slice of ProviderAccountLimits.
+func CloneProviderAccountLimits(list []ProviderAccountLimits) []ProviderAccountLimits {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]ProviderAccountLimits, len(list))
+	for i, item := range list {
+		out[i] = CloneProviderAccountLimit(item)
+	}
+	return out
+}
+
+func parseLimitCheckedAt(raw string) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, true
+	}
+	return time.Time{}, false
+}
+
+func isStaleProviderAccountLimit(cur, next ProviderAccountLimits) bool {
+	if len(cur.Windows) == 0 && !HasDisplayableCredits(cur.Credits) {
+		return false
+	}
+	prevAt, okPrev := parseLimitCheckedAt(cur.CheckedAt)
+	nextAt, okNext := parseLimitCheckedAt(next.CheckedAt)
+	return okPrev && okNext && nextAt.Before(prevAt)
+}
+
+func mergeProviderAccountLimitMeta(prev, next ProviderAccountLimits) ProviderAccountLimits {
+	out := CloneProviderAccountLimit(next)
+	if out.ResetCredits == nil && prev.ResetCredits != nil {
+		cp := *prev.ResetCredits
+		if len(prev.ResetCredits.Options) > 0 {
+			cp.Options = slices.Clone(prev.ResetCredits.Options)
+		}
+		out.ResetCredits = &cp
+	}
+	if out.Credits == nil && prev.Credits != nil {
+		cp := *prev.Credits
+		out.Credits = &cp
+	}
+	if out.Email == "" && prev.Email != "" {
+		out.Email = prev.Email
+	}
+	if out.WorkspaceID == "" && prev.WorkspaceID != "" {
+		out.WorkspaceID = prev.WorkspaceID
+	}
+	if out.WorkspaceName == "" && prev.WorkspaceName != "" {
+		out.WorkspaceName = prev.WorkspaceName
+	}
+	if out.PlanType == "" && prev.PlanType != "" {
+		out.PlanType = prev.PlanType
+	}
+	if out.AccountKey == "" || (out.AccountKey == "codex-default" && prev.AccountKey != "") {
+		out.AccountKey = prev.AccountKey
+	}
+	if out.SourceID == "" && prev.SourceID != "" {
+		out.SourceID = prev.SourceID
+	}
+	if out.SourceLabel == "" && prev.SourceLabel != "" {
+		out.SourceLabel = prev.SourceLabel
+	}
+	if out.SourceEndpoint == "" && prev.SourceEndpoint != "" {
+		out.SourceEndpoint = prev.SourceEndpoint
+	}
+	if out.HubAccountID == "" && prev.HubAccountID != "" {
+		out.HubAccountID = prev.HubAccountID
+	}
+	if len(out.Models) == 0 && len(prev.Models) > 0 {
+		out.Models = slices.Clone(prev.Models)
+	}
+	out.Redeemable = out.Redeemable || prev.Redeemable
+	out.SubscriptionSharing = out.SubscriptionSharing || prev.SubscriptionSharing
+	return out
+}
+
+// UpsertProviderAccountLimit merges acct into accounts, preserving existing account metadata
+// and ignoring older snapshots when a newer live reading with windows/credits is already present.
+func UpsertProviderAccountLimit(accounts []ProviderAccountLimits, acct ProviderAccountLimits) ([]ProviderAccountLimits, bool) {
+	if acct.Driver == "" {
+		return accounts, false
+	}
+	wsCompatible := func(aWS, bWS string) bool {
+		aWS = strings.TrimSpace(aWS)
+		bWS = strings.TrimSpace(bWS)
+		return aWS == "" || bWS == "" || strings.EqualFold(aWS, bWS)
+	}
+	sameSource := func(cur, next ProviderAccountLimits) bool {
+		return strings.TrimSpace(cur.SourceID) == strings.TrimSpace(next.SourceID) &&
+			strings.TrimSpace(cur.HubAccountID) == strings.TrimSpace(next.HubAccountID)
+	}
+	for i := range accounts {
+		cur := accounts[i]
+		if cur.Driver != acct.Driver || !wsCompatible(cur.WorkspaceID, acct.WorkspaceID) || !sameSource(cur, acct) {
+			continue
+		}
+		if cur.AccountKey == acct.AccountKey || (acct.Email != "" && strings.EqualFold(cur.Email, acct.Email)) {
+			if isStaleProviderAccountLimit(cur, acct) {
+				return accounts, false
+			}
+			out := slices.Clone(accounts)
+			out[i] = mergeProviderAccountLimitMeta(cur, acct)
+			return out, true
+		}
+	}
+	if acct.Driver == ProviderCodex && acct.Email == "" && acct.AccountKey == "codex-default" {
+		agentIdx := -1
+		codexCount := 0
+		for i := range accounts {
+			if accounts[i].Driver == ProviderCodex {
+				agentIdx = i
+				codexCount++
+			}
+		}
+		if codexCount == 1 {
+			cur := accounts[agentIdx]
+			if isStaleProviderAccountLimit(cur, acct) {
+				return accounts, false
+			}
+			out := slices.Clone(accounts)
+			out[agentIdx] = mergeProviderAccountLimitMeta(cur, acct)
+			return out, true
+		}
+		if codexCount == 0 && acct.WorkspaceID == "" {
+			return accounts, false
+		}
+	}
+	out := append(slices.Clone(accounts), CloneProviderAccountLimit(acct))
+	return out, true
 }

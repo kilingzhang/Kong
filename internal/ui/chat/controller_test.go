@@ -286,27 +286,37 @@ func TestControllerEventStreamTurnLifecycleAndBackgroundReconcile(t *testing.T) 
 	}
 }
 
-func TestControllerReplayPromotesCommandsWithoutStartEvents(t *testing.T) {
+func TestControllerReplayDropsOrphanCommandOutputAndPromotesStartedCommands(t *testing.T) {
 	ctrl, _ := newTestChatController(newFakeChatHost())
 	const sessionID = "replayed"
+	// Unstarted command_output_delta must not synthesize phantom commands.
 	ctrl.ApplyAgentReplayedEvents([]agentproto.SessionEvent{
-		{Seq: 1, SessionID: sessionID, Type: "command_output_delta", ItemID: "scoped", Delta: "part 1"},
-		{Seq: 2, SessionID: sessionID, Type: "command_output_delta", ItemID: "scoped", TurnID: "other", Delta: " part 2"},
-		{Seq: 3, SessionID: sessionID, Type: "command_output_delta", ItemID: "unscoped", Delta: "still running"},
-		{Seq: 4, SessionID: sessionID, Type: "reasoning_text_delta", ItemID: "thought", TurnID: "current", Delta: "next step"},
+		{Seq: 1, SessionID: sessionID, Type: "command_output_delta", ItemID: "ghost", Delta: "orphan output"},
 	})
 	sv := ctrl.State.Sessions[sessionID]
+	if len(sv.Items) != 0 {
+		t.Fatalf("expected orphan command_output_delta to create 0 items, got %+v", sv.Items)
+	}
+
+	ctrl.ApplyAgentReplayedEvents([]agentproto.SessionEvent{
+		{Seq: 2, SessionID: sessionID, Type: "item_started", ItemID: "scoped", Item: &agentproto.TurnItem{ID: "scoped", Kind: "command", Command: "pwd", Status: "running"}},
+		{Seq: 3, SessionID: sessionID, Type: "command_output_delta", ItemID: "scoped", Delta: "part 1"},
+		{Seq: 4, SessionID: sessionID, Type: "command_output_delta", ItemID: "scoped", TurnID: "other", Delta: " part 2"},
+		{Seq: 5, SessionID: sessionID, Type: "item_started", ItemID: "unscoped", Item: &agentproto.TurnItem{ID: "unscoped", Kind: "command", Command: "sleep 5", Status: "running"}},
+		{Seq: 6, SessionID: sessionID, Type: "command_output_delta", ItemID: "unscoped", Delta: "still running"},
+		{Seq: 7, SessionID: sessionID, Type: "reasoning_text_delta", ItemID: "thought", TurnID: "current", Delta: "next step"},
+	})
 	scoped := sv.LookupRenderItem("other", "scoped")
 	unscoped := sv.LookupRenderItem("", "unscoped")
 	if scoped == nil || scoped.TurnID != "other" || scoped.Output != "part 1 part 2" || scoped.Background {
 		t.Fatalf("command output lost its scope, output, or foreground status: %+v", scoped)
 	}
 	if unscoped == nil || !agentchat.ItemBackgroundRunning(unscoped) {
-		t.Fatal("a model delta should promote a running command without a turn ID or start event")
+		t.Fatal("a model delta should promote a started running command without a turn ID")
 	}
 
 	ctrl.ApplyAgentReplayedEvents([]agentproto.SessionEvent{
-		{Seq: 5, SessionID: sessionID, Type: "agent_delta", ItemID: "answer", Delta: "continuing"},
+		{Seq: 8, SessionID: sessionID, Type: "agent_delta", ItemID: "answer", Delta: "continuing"},
 	})
 	if !agentchat.ItemBackgroundRunning(scoped) {
 		t.Fatal("a model delta without a turn ID should promote a running command from any turn")
@@ -314,6 +324,86 @@ func TestControllerReplayPromotesCommandsWithoutStartEvents(t *testing.T) {
 	if len(sv.Items) != 4 || sv.Items[0] != scoped || sv.Items[1] != unscoped ||
 		sv.Items[2].ID != "thought" || sv.Items[3].ID != "answer" {
 		t.Fatal("replay changed the order of command and model steps")
+	}
+}
+
+func TestClaudeSessionSyncsExplicitBackgroundCommandsWithoutModelStepPromotion(t *testing.T) {
+	ctrl, _, _ := newHistoryTestController(t)
+	claudeSess := agentproto.Session{
+		ID:        "sess-claude-bg",
+		ProjectID: "proj-1",
+		Status:    "running",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver:             agentproto.DriverClaude,
+			ProviderInstanceID: "claude:default",
+		},
+	}
+	ctrl.State.Index = agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "proj-1", Name: "Demo", RootPath: "/tmp/demo"}},
+		Sessions: []agentproto.Session{claudeSess},
+	}
+
+	ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{
+		Seq:       1,
+		SessionID: claudeSess.ID,
+		TurnID:    "t1",
+		Type:      "turn_started",
+		Status:    "running",
+	})
+	ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{
+		Seq:       2,
+		SessionID: claudeSess.ID,
+		TurnID:    "t1",
+		ItemID:    "cmd-fg",
+		Type:      "item_started",
+		Item:      &agentproto.TurnItem{ID: "cmd-fg", Kind: "command", Command: "go test ./...", Status: "running"},
+	})
+	// Moving to the next model step must NOT auto-promote Claude foreground commands.
+	ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{
+		Seq:       3,
+		SessionID: claudeSess.ID,
+		TurnID:    "t1",
+		ItemID:    "ans-1",
+		Type:      "agent_delta",
+		Delta:     "checking",
+	})
+	sv := ctrl.State.EnsureSessionView(claudeSess.ID)
+	cmd := sv.LookupRenderItem("t1", "cmd-fg")
+	if cmd == nil || cmd.Background {
+		t.Fatalf("Claude foreground command must not be auto-promoted on model step, got %+v", cmd)
+	}
+
+	// Explicit index sync with BackgroundTaskItemIDs marks only listed commands as background.
+	claudeSess.BackgroundTaskCount = 1
+	claudeSess.BackgroundTaskItemID = "cmd-fg"
+	claudeSess.BackgroundTaskItemIDs = []string{"cmd-fg"}
+	ctrl.ApplyAgentIndex(agentproto.IndexSnapshot{
+		Projects: ctrl.State.Index.Projects,
+		Sessions: []agentproto.Session{claudeSess},
+	})
+	if !cmd.Background {
+		t.Fatalf("expected ApplyAgentIndex with BackgroundTaskItemIDs to mark cmd-fg as Background=true, got %+v", cmd)
+	}
+
+	// Re-hydrating without cmd-fg in BackgroundTaskItemIDs clears Background cleanly.
+	claudeSess.BackgroundTaskCount = 0
+	claudeSess.BackgroundTaskItemID = ""
+	claudeSess.BackgroundTaskItemIDs = nil
+	ctrl.ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+		Session:      claudeSess,
+		ActiveTurnID: "t1",
+		LastSeq:      3,
+		Turns: []agentproto.HydrateTurn{{
+			TurnID: "t1",
+			Status: "inProgress",
+			Items: []agentproto.TurnItem{
+				{ID: "cmd-fg", Kind: "command", Command: "go test ./...", Status: "running"},
+			},
+		}},
+	}, false, false)
+	cmdAfter := sv.LookupRenderItem("t1", "cmd-fg")
+	if cmdAfter == nil || cmdAfter.Background {
+		t.Fatalf("expected hydrate with empty BackgroundTaskItemIDs to keep Background=false, got %+v", cmdAfter)
 	}
 }
 

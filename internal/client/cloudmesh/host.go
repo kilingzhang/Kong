@@ -70,10 +70,6 @@ type Host interface {
 	UpdateMobileConnectorFromBootstrapStore()
 	TriggerMobileAutoConnectIfNeeded()
 	InvalidateAllWindows()
-	EffectiveRelayURL() string
-	RelaySyncSnapshot() (draftReady, connected, busy bool, draftRelay, serverRelay string)
-	SetDraftRelayURL(val string)
-	ApplyServerSettings()
 }
 
 // IsGoTestProcess reports whether the current process is running under `go test`.

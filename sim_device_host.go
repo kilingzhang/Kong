@@ -76,18 +76,6 @@ func (h *cloudMeshHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 func (h *cloudMeshHost) RecordDiag(category, event string, fields map[string]any) {
 	h.a.shell().RecordDiag(category, event, fields)
 }
-func (h *cloudMeshHost) EffectiveRelayURL() string {
-	if h.a.prefs.Network.RelaySource == prefs.RelaySourceCustom {
-		return strings.TrimSpace(h.a.prefs.Network.RelayURL)
-	}
-	return ""
-}
-func (h *cloudMeshHost) RelaySyncSnapshot() (draftReady, connected, busy bool, draftRelay, serverRelay string) {
-	busy = h.a.gateway() == nil || h.a.server.Connecting || h.a.server.Ops.Stopping || h.a.server.ConnLife.StopRequested
-	return h.a.server.PrefsSync.DraftReady, h.a.server.Connected, busy, h.a.server.PrefsSync.Draft.RelayURL, h.a.server.Status.Settings.RelayURL
-}
-func (h *cloudMeshHost) SetDraftRelayURL(val string) { h.a.server.PrefsSync.Draft.RelayURL = val }
-func (h *cloudMeshHost) ApplyServerSettings()        { h.a.gwMgr().ApplyServerSettings() }
 
 func (a *app) cloudMesh() *cloudmesh.Controller {
 	if a.subsystems.cloudMesh == nil {

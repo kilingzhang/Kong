@@ -458,3 +458,90 @@ func TestIsProviderAuthError(t *testing.T) {
 		}
 	}
 }
+
+func TestUpsertAndCloneProviderAccountLimits(t *testing.T) {
+	baseTS := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	orig := []ProviderAccountLimits{{
+		Driver:              ProviderCodex,
+		AccountKey:          "user@example.com",
+		Email:               "user@example.com",
+		WorkspaceID:         "ws-1",
+		WorkspaceName:       "Team One",
+		PlanType:            "pro",
+		CheckedAt:           baseTS.Format(time.RFC3339),
+		Windows:             []LimitWindow{{ID: "five_hour", UsedPercent: 80}},
+		Models:              []string{"gpt-5"},
+		Credits:             &AccountCredits{HasCredits: true, Balance: "50.00"},
+		ResetCredits:        &ResetCredits{AvailableCount: 2, Options: []ResetCreditOption{{CreditID: "session", Label: "5h"}}},
+		Redeemable:          true,
+		SubscriptionSharing: true,
+	}}
+
+	// Deep-copy isolation.
+	cloned := CloneProviderAccountLimits(orig)
+	cloned[0].Windows[0].UsedPercent = 10
+	cloned[0].Models[0] = "other"
+	cloned[0].Credits.Balance = "0"
+	cloned[0].ResetCredits.Options[0].CreditID = "full"
+	if orig[0].Windows[0].UsedPercent != 80 || orig[0].Models[0] != "gpt-5" || orig[0].Credits.Balance != "50.00" || orig[0].ResetCredits.Options[0].CreditID != "session" {
+		t.Fatalf("CloneProviderAccountLimits aliased nested fields: %+v", orig[0])
+	}
+
+	// Freshness guard blocks older CheckedAt when existing entry already has windows/credits.
+	stale := ProviderAccountLimits{
+		Driver:     ProviderCodex,
+		AccountKey: "user@example.com",
+		CheckedAt:  baseTS.Add(-1 * time.Minute).Format(time.RFC3339),
+		Windows:    []LimitWindow{{ID: "five_hour", UsedPercent: 12}},
+	}
+	if next, updated := UpsertProviderAccountLimit(orig, stale); updated || next[0].Windows[0].UsedPercent != 80 {
+		t.Fatalf("expected stale snapshot to be ignored, updated=%v next=%+v", updated, next)
+	}
+
+	// Codex single-account fallback merges codex-default and preserves metadata.
+	codexUpdate := ProviderAccountLimits{
+		Driver:     ProviderCodex,
+		AccountKey: "codex-default",
+		CheckedAt:  baseTS.Add(1 * time.Minute).Format(time.RFC3339),
+		Windows:    []LimitWindow{{ID: "five_hour", UsedPercent: 95}},
+	}
+	next, updated := UpsertProviderAccountLimit(orig, codexUpdate)
+	if !updated || len(next) != 1 {
+		t.Fatalf("expected codex-default merge, updated=%v len=%d", updated, len(next))
+	}
+	if next[0].AccountKey != "user@example.com" || next[0].Email != "user@example.com" ||
+		next[0].WorkspaceName != "Team One" || next[0].PlanType != "pro" ||
+		next[0].Credits == nil || next[0].Credits.Balance != "50.00" ||
+		next[0].ResetCredits == nil || next[0].ResetCredits.AvailableCount != 2 ||
+		!next[0].Redeemable || !next[0].SubscriptionSharing || next[0].Windows[0].UsedPercent != 95 {
+		t.Fatalf("merged codex entry lost metadata or failed to update window: %+v", next[0])
+	}
+
+	// SourceID / HubAccountID isolation prevents native vs hub email collision.
+	claudeNative := ProviderAccountLimits{
+		Driver:     ProviderClaude,
+		AccountKey: "claude:me@example.com",
+		Email:      "me@example.com",
+		CheckedAt:  baseTS.Format(time.RFC3339),
+		Windows:    []LimitWindow{{ID: "five_hour", UsedPercent: 100}},
+	}
+	claudeHub := ProviderAccountLimits{
+		Driver:       ProviderClaude,
+		AccountKey:   "hub:me@example.com",
+		Email:        "me@example.com",
+		SourceID:     "hub-1",
+		HubAccountID: "acct-1",
+		CheckedAt:    baseTS.Format(time.RFC3339),
+		Windows:      []LimitWindow{{ID: "five_hour", UsedPercent: 25}},
+	}
+	pool, _ := UpsertProviderAccountLimit(nil, claudeNative)
+	pool, _ = UpsertProviderAccountLimit(pool, claudeHub)
+	if len(pool) != 2 {
+		t.Fatalf("expected native and hub entries to remain separate, got %+v", pool)
+	}
+
+	// Unmatched codex-default with empty workspace and 0 existing Codex accounts is skipped.
+	if res, ok := UpsertProviderAccountLimit(nil, ProviderAccountLimits{Driver: ProviderCodex, AccountKey: "codex-default"}); ok || len(res) != 0 {
+		t.Fatalf("expected bare codex-default without existing account to be skipped, ok=%v res=%+v", ok, res)
+	}
+}

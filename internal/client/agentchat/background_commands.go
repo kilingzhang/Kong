@@ -79,3 +79,31 @@ func MarkBackgroundRunningTools(sv *SessionCore, turnID string) bool {
 	changed := p.markTurn(turnID)
 	return p.markTurn("") || changed
 }
+
+// SyncExplicitBackgroundCommands aligns the Background flag on unfinished commands
+// with explicit server-reported background command IDs (used for non-PTY engines like Claude).
+func SyncExplicitBackgroundCommands(sv *SessionCore, activeItemIDs []string) bool {
+	if sv == nil {
+		return false
+	}
+	active := make(map[string]bool, len(activeItemIDs))
+	for _, id := range activeItemIDs {
+		if id != "" {
+			active[id] = true
+		}
+	}
+	changed := false
+	for _, it := range sv.Items {
+		if !isRunningCommand(it) {
+			continue
+		}
+		want := active[it.ID]
+		if it.Background == want {
+			continue
+		}
+		it.Background = want
+		sv.UpdatePendingBackgroundCommand(it)
+		changed = true
+	}
+	return changed
+}

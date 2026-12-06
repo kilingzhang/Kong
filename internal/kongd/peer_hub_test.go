@@ -1294,3 +1294,142 @@ func TestConfigMeshSetMultiHopPropagationTimestampsAndNodeAPIKey(t *testing.T) {
 		t.Fatalf("expected Translation APIKey cleared: has=%v store=%q", ncCleared.Translation.HasAPIKey, srvA.TranslationAPIKey())
 	}
 }
+
+func TestPeerHubRateLimitsSyncOnConnectAndLateBootstrap(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	tcpA := findTCPListenerEndpoint(t, srvA)
+	tcpB := findTCPListenerEndpoint(t, srvB)
+
+	eventsA := make(chan kongrpc.SequencedEvent, 64)
+	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config: daemonctl.Config{
+			StateDir:   dirA,
+			SocketPath: filepath.Join(dirA, "s.sock"),
+			Endpoint:   "unix://" + filepath.Join(dirA, "s.sock"),
+		},
+		OnEvent: func(ev kongrpc.SequencedEvent) {
+			select {
+			case eventsA <- ev:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("connect A: %v", err)
+	}
+	t.Cleanup(func() { cliA.Close(context.Background()) })
+
+	cliB, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config: daemonctl.Config{
+			StateDir:   dirB,
+			SocketPath: filepath.Join(dirB, "s.sock"),
+			Endpoint:   "unix://" + filepath.Join(dirB, "s.sock"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("connect B: %v", err)
+	}
+	t.Cleanup(func() { cliB.Close(context.Background()) })
+
+	tokBforA, _, err := cliB.MintPairedClient(ctx, "Server A")
+	if err != nil {
+		t.Fatalf("mint B token: %v", err)
+	}
+	tokLateA, _, err := cliA.MintPairedClient(ctx, "Late UI")
+	if err != nil {
+		t.Fatalf("mint A late UI token: %v", err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	futureReset := now.Add(5 * time.Minute).Format(time.RFC3339)
+	limA := kongproto.ProviderAccountLimits{
+		Driver:     kongproto.ProviderClaude,
+		AccountKey: "claude:alpha@example.com",
+		Email:      "alpha@example.com",
+		CheckedAt:  now.Format(time.RFC3339),
+		Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 100, ResetsAt: futureReset}},
+	}
+	limB := kongproto.ProviderAccountLimits{
+		Driver:     kongproto.ProviderClaude,
+		AccountKey: "claude:beta@example.com",
+		Email:      "beta@example.com",
+		CheckedAt:  now.Format(time.RFC3339),
+		Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 100, ResetsAt: futureReset}},
+	}
+	srvA.agent.NotifyRateLimitsUpdated(limA)
+	srvB.agent.NotifyRateLimitsUpdated(limB)
+
+	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
+		Host: kongproto.HostRecord{
+			ID:        "host:node-b",
+			Label:     "Mac B",
+			Endpoints: []string{tcpB},
+			Token:     tokBforA,
+		},
+	}); err != nil {
+		t.Fatalf("A hosts.put B: %v", err)
+	}
+	waitForMeshNodeOnline(t, ctx, cliA, "host:node-b")
+
+	ev1 := waitForNodeEvent(t, eventsA, "host:node-b", "account_rate_limits_updated")
+	var gotEv1 kongproto.ProviderAccountLimits
+	if err := json.Unmarshal(ev1.Data, &gotEv1); err != nil || gotEv1.AccountKey != limB.AccountKey {
+		t.Fatalf("unexpected initial connected peer rate limit event: err=%v got=%+v", err, gotEv1)
+	}
+
+	// Emit a newer update on B while online and verify it propagates and replaces the cached peer snapshot.
+	laterReset := now.Add(10 * time.Minute).Format(time.RFC3339)
+	limB2 := kongproto.ProviderAccountLimits{
+		Driver:     kongproto.ProviderClaude,
+		AccountKey: "claude:beta@example.com",
+		Email:      "beta@example.com",
+		CheckedAt:  now.Add(1 * time.Minute).Format(time.RFC3339),
+		Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 100, ResetsAt: laterReset}},
+	}
+	srvB.agent.NotifyRateLimitsUpdated(limB2)
+	for {
+		ev2 := waitForNodeEvent(t, eventsA, "host:node-b", "account_rate_limits_updated")
+		var gotEv2 kongproto.ProviderAccountLimits
+		if err := json.Unmarshal(ev2.Data, &gotEv2); err == nil && gotEv2.CheckedAt == limB2.CheckedAt {
+			break
+		}
+	}
+
+	// Late-connecting UI client should receive both A's AccountLimits and B's updated AccountLimits on bootstrap.
+	lateCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config:      daemonctl.Config{StateDir: t.TempDir()},
+		Endpoint:    tcpA,
+		BearerToken: tokLateA,
+		ClientLabel: "Late Desktop",
+		ClientKind:  "app",
+	})
+	if err != nil {
+		t.Fatalf("connect late client to A: %v", err)
+	}
+	defer lateCli.Close(context.Background())
+
+	var boot kongrpc.BootstrapOutput
+	if _, err := lateCli.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{}, &boot); err != nil {
+		t.Fatalf("late client bootstrap: %v", err)
+	}
+	if len(boot.AccountLimits) != 1 || boot.AccountLimits[0].AccountKey != limA.AccountKey {
+		t.Fatalf("expected late bootstrap AccountLimits to contain A's cached limits, got %+v", boot.AccountLimits)
+	}
+	var foundNodeB bool
+	for _, n := range boot.MeshNodes {
+		if n.ID != "host:node-b" {
+			continue
+		}
+		foundNodeB = true
+		if len(n.AccountLimits) != 1 || n.AccountLimits[0].CheckedAt != limB2.CheckedAt || n.AccountLimits[0].Windows[0].ResetsAt != laterReset {
+			t.Fatalf("expected late bootstrap MeshNode B AccountLimits=%+v, got %+v", limB2, n.AccountLimits)
+		}
+	}
+	if !foundNodeB {
+		t.Fatalf("expected host:node-b in late bootstrap MeshNodes: %+v", boot.MeshNodes)
+	}
+}

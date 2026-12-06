@@ -322,6 +322,55 @@ func (s *Session) handleCompactBoundaryFrame(turnID, nativeID string, cb *protoc
 	s.emitStep(agentsvc.StepEvent{TurnID: turnID, ItemID: itemID, Kind: agentsvc.StepKindCompaction})
 }
 
+func isChecklistClaudeTool(toolName string) bool {
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "todowrite", "taskcreate", "taskupdate", "tasklist":
+		return true
+	}
+	return false
+}
+
+type claudeBashTailTarget struct {
+	sessionID      string
+	turnID         string
+	toolUseID      string
+	subagentTaskID string
+}
+
+// findClaudeBashTailTargetLocked locates an open command tool call in either the
+// main session's inFlightTools or an active subagent's child transcript projector.
+func (s *Session) findClaudeBashTailTargetLocked(toolUseID string) claudeBashTailTarget {
+	tuID := strings.TrimSpace(toolUseID)
+	if tuID == "" {
+		return claudeBashTailTarget{}
+	}
+	if meta, ok := s.tasks.inFlightTools[tuID]; ok && meta.ItemKind == "command" && !isChecklistClaudeTool(meta.ToolName) {
+		return claudeBashTailTarget{
+			sessionID: s.sessionID,
+			turnID:    s.turn.activeTurnID,
+			toolUseID: tuID,
+		}
+	}
+	for _, sub := range s.tasks.subagents {
+		if sub == nil || agentproto.IsSubagentSettledStatus(sub.status) || sub.projector == nil {
+			continue
+		}
+		childID := strings.TrimSpace(sub.childSessionID)
+		if childID == "" || !sub.projector.openToolIDs[tuID] {
+			continue
+		}
+		if idx, ok := sub.projector.itemIdx[tuID]; ok && idx >= 0 && idx < len(sub.projector.items) && sub.projector.items[idx].Kind == "command" {
+			return claudeBashTailTarget{
+				sessionID:      childID,
+				turnID:         "sub-turn-" + sub.taskID,
+				toolUseID:      tuID,
+				subagentTaskID: sub.taskID,
+			}
+		}
+	}
+	return claudeBashTailTarget{}
+}
+
 func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.TaskStartedFrame) {
 	taskID := strings.TrimSpace(ts.TaskID)
 	if taskID == "" {
@@ -364,6 +413,7 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 		}
 		s.tasks.foregroundTasks[taskID] = true
 	}
+	var tailTarget claudeBashTailTarget
 	if isSubagentTask {
 		s.tasks.turnHasSubagents = true
 		if effToolUseID != "" {
@@ -371,13 +421,23 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 				s.tasks.inFlightSubagents = make(map[string]string)
 			}
 			s.tasks.inFlightSubagents[taskID] = effToolUseID
+			if s.tasks.toolUseToTaskID == nil {
+				s.tasks.toolUseToTaskID = make(map[string]string)
+			}
+			s.tasks.toolUseToTaskID[effToolUseID] = taskID
 		}
-	}
-	if effToolUseID != "" {
-		if s.tasks.toolUseToTaskID == nil {
-			s.tasks.toolUseToTaskID = make(map[string]string)
+	} else {
+		if s.tasks.ignoredTaskIds == nil {
+			s.tasks.ignoredTaskIds = make(map[string]bool)
 		}
-		s.tasks.toolUseToTaskID[effToolUseID] = taskID
+		s.tasks.ignoredTaskIds[taskID] = true
+		tailTarget = s.findClaudeBashTailTargetLocked(effToolUseID)
+		if effToolUseID != "" && (ts.IsBackgrounded || isMonitorTask || isWakeupTask || (tailTarget.toolUseID != "" && tailTarget.subagentTaskID == "")) {
+			if s.tasks.toolUseToTaskID == nil {
+				s.tasks.toolUseToTaskID = make(map[string]string)
+			}
+			s.tasks.toolUseToTaskID[effToolUseID] = taskID
+		}
 	}
 	nextBgCount := s.runningBackgroundTaskCountLocked()
 	s.mu.Unlock()
@@ -395,25 +455,25 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 		})
 	}
 	isForegroundLocalBash := taskType == "local_bash" && !ts.IsBackgrounded
-	if !isSubagentTask && isForegroundLocalBash && effToolUseID != "" {
-		s.startForegroundBashTaskTail(turnID, taskID, effToolUseID, strings.TrimSpace(ts.SessionID))
+	if !isSubagentTask && isForegroundLocalBash && tailTarget.toolUseID != "" {
+		s.startForegroundBashTaskTail(tailTarget, taskID, strings.TrimSpace(ts.SessionID))
 	}
 }
 
-func (s *Session) startForegroundBashTaskTail(turnID, taskID, toolUseID, rawSessionID string) {
+func (s *Session) startForegroundBashTaskTail(target claudeBashTailTarget, taskID, rawSessionID string) {
 	s.mu.Lock()
 	procEnv := s.procState.procEnv
 	sessNative := firstNonEmptyString(rawSessionID, s.nativeThreadID)
 	if s.tasks.taskTails == nil {
 		s.tasks.taskTails = make(map[string]*activeTaskTail)
 	}
-	if _, exists := s.tasks.taskTails[toolUseID]; exists {
+	if _, exists := s.tasks.taskTails[target.toolUseID]; exists {
 		s.mu.Unlock()
 		return
 	}
 	tailCtx, tailCancel := context.WithCancel(context.Background())
 	tail := &activeTaskTail{cancel: tailCancel, done: make(chan struct{})}
-	s.tasks.taskTails[toolUseID] = tail
+	s.tasks.taskTails[target.toolUseID] = tail
 	if taskID != "" {
 		s.tasks.taskTails["task:"+taskID] = tail
 	}
@@ -424,14 +484,33 @@ func (s *Session) startForegroundBashTaskTail(turnID, taskID, toolUseID, rawSess
 		go func() {
 			defer close(tail.done)
 			transport.TailTaskOutput(tailCtx, root, sessNative, taskID, func(chunk string) {
-				s.emitEvent(agentproto.SessionEvent{
-					Type:      "command_output_delta",
-					SessionID: s.sessionID,
-					ThreadID:  sessNative,
-					TurnID:    turnID,
-					ItemID:    toolUseID,
-					Delta:     chunk,
-				})
+				s.mu.Lock()
+				cancelled := tailCtx.Err() != nil
+				stillOpen := false
+				if !cancelled {
+					if target.subagentTaskID == "" {
+						_, stillOpen = s.tasks.inFlightTools[target.toolUseID]
+					} else if sub := s.tasks.subagents[target.subagentTaskID]; sub != nil && sub.projector != nil {
+						stillOpen = sub.projector.openToolIDs[target.toolUseID]
+					}
+				}
+				s.mu.Unlock()
+				if cancelled || !stillOpen {
+					return
+				}
+				ev := agentproto.SessionEvent{
+					Type:     "command_output_delta",
+					ThreadID: sessNative,
+					TurnID:   target.turnID,
+					ItemID:   target.toolUseID,
+					Delta:    chunk,
+				}
+				if target.subagentTaskID == "" {
+					ev.SessionID = s.sessionID
+					s.emitEvent(ev)
+				} else if s.driver != nil && s.driver.svc != nil {
+					s.driver.svc.EmitSubagentSessionEvent(target.sessionID, ev)
+				}
 			})
 		}()
 	} else {
@@ -442,21 +521,15 @@ func (s *Session) startForegroundBashTaskTail(turnID, taskID, toolUseID, rawSess
 
 func (s *Session) handleTaskProgressFrame(turnID, nativeID string, tp protocol.TaskProgressFrame) {
 	s.noteBgTaskActivity(tp.TaskID, time.Now())
-	effTurn, handled := s.onClaudeTaskProgressSubagent(tp, nativeID, turnID)
-	if handled {
-		return
+	if tid := strings.TrimSpace(tp.TaskID); tid != "" {
+		s.mu.Lock()
+		ignored := s.tasks.ignoredTaskIds[tid]
+		s.mu.Unlock()
+		if ignored {
+			return
+		}
 	}
-	itemID := firstNonEmptyString(strings.TrimSpace(tp.ToolUseID), strings.TrimSpace(tp.TaskID))
-	if itemID != "" && strings.TrimSpace(tp.Description) != "" {
-		s.emitEvent(agentproto.SessionEvent{
-			Type:      "command_output_delta",
-			SessionID: s.sessionID,
-			ThreadID:  nativeID,
-			TurnID:    effTurn,
-			ItemID:    itemID,
-			Delta:     strings.TrimSpace(tp.Description) + "\n",
-		})
-	}
+	_, _ = s.onClaudeTaskProgressSubagent(tp, nativeID, turnID)
 }
 
 func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, tn protocol.TaskNotificationFrame) {

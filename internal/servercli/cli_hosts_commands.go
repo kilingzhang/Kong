@@ -156,15 +156,14 @@ func hostsListCommand(target cliTarget, args []string) int {
 }
 
 func cliHostDisplayLabel(h kongproto.HostRecord) string {
-	label := pathfmt.DisplayHostLabel(h.Label)
-	if !pathfmt.IsSyntheticHostLabel(label) || h.Card == nil {
+	values := []string{h.Label}
+	if h.Card != nil {
+		values = append(values, h.Card.Label, h.Card.Capabilities.Hostname)
+	}
+	if label := pathfmt.FirstDisplayHostLabel(values...); label != "" {
 		return label
 	}
-	if hostname := pathfmt.DisplayHostLabel(h.Card.Capabilities.Hostname); hostname != "" &&
-		!pathfmt.IsSyntheticHostLabel(hostname) {
-		return hostname
-	}
-	return label
+	return pathfmt.DisplayHostLabel(h.Label)
 }
 
 func hostsAddCommand(target cliTarget, args []string) int {

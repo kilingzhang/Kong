@@ -48,7 +48,7 @@ func (d *Controller) RenderConnectionsMonitorDialog(c *ui.Context, p kit.Palette
 		sheet, bodyMaxH := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 660)
 		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(12).Clip()
 		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-			Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 14, TopPad: 18, HorizPad: 18, BottomPad: 18,
+			Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 14, TopPad: 18, HorizPad: 0, BottomPad: 0,
 		})
 		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
 			Key: "connections-monitor-dialog", Sheet: sheet, Open: &d.ConnMonitor.Open, OnDismiss: dismiss, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha),
@@ -60,9 +60,9 @@ func (d *Controller) RenderConnectionsMonitorDialog(c *ui.Context, p kit.Palette
 			agg := d.computeConnMonitorAggregate(tx)
 			d.renderConnMonitorHeader(c, p, tx, agg.anyOnline, dismiss)
 			d.renderConnMonitorSummaryStrip(c, p, tx, cardColor, agg)
-			scrollMaxH := float32(500)
+			scrollMaxH := float32(518)
 			if bodyMaxH > 0 {
-				scrollMaxH = min(float32(500), max(float32(180), bodyMaxH-110))
+				scrollMaxH = min(float32(518), max(float32(180), bodyMaxH-92))
 			}
 			d.renderConnMonitorBody(c, p, tx, cardColor, scrollMaxH)
 		})
@@ -71,7 +71,7 @@ func (d *Controller) RenderConnectionsMonitorDialog(c *ui.Context, p kit.Palette
 
 func (d *Controller) renderConnMonitorHeader(c *ui.Context, p kit.Palette, tx locales.Messages, anyOnline bool, dismiss func()) {
 	disableMotion := d.host.MotionDisabled(c)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
+	ui.Row(c).FillWidth().Padding(0, 18).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
 		dotCol := p.Muted
 		if anyOnline {
 			dotCol = p.Success
@@ -114,7 +114,7 @@ func (d *Controller) renderConnMonitorSummaryStrip(c *ui.Context, p kit.Palette,
 	trafficVal := fmt.Sprintf("↑ %s  ↓ %s", kit.FormatBytesIEC(agg.totalTx), kit.FormatBytesIEC(agg.totalRx))
 
 	if !d.host.IsDesktopPlatform() {
-		ui.Column(c).FillWidth().Gap(6).Shrink(0).Children(func() {
+		ui.Column(c).FillWidth().Padding(0, 18).Gap(6).Shrink(0).Children(func() {
 			renderConnSummaryCard(c, p, cardColor, tx.ConnMonitorSummaryTopology(), topoVal, topoColor, false)
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
 				renderConnSummaryCard(c, p, cardColor, tx.ConnMonitorSummarySpeed(), speedVal, p.Text, true)
@@ -123,7 +123,7 @@ func (d *Controller) renderConnMonitorSummaryStrip(c *ui.Context, p kit.Palette,
 		})
 		return
 	}
-	ui.Row(c).FillWidth().Gap(8).Shrink(0).Children(func() {
+	ui.Row(c).FillWidth().Padding(0, 18).Gap(8).Shrink(0).Children(func() {
 		renderConnSummaryCard(c, p, cardColor, tx.ConnMonitorSummaryTopology(), topoVal, topoColor, true)
 		renderConnSummaryCard(c, p, cardColor, tx.ConnMonitorSummarySpeed(), speedVal, p.Text, true)
 		renderConnSummaryCard(c, p, cardColor, tx.ConnMonitorSummaryTraffic(), trafficVal, p.Text, true)
@@ -147,9 +147,9 @@ func (d *Controller) renderConnMonitorBody(c *ui.Context, p kit.Palette, tx loca
 	peers := sortedConnMonitorPeers(d.ConnMonitor.Snapshot.Peers, d.ConnMonitor.FocusHostID)
 	hasContent := d.ConnMonitor.IngressLink.Connected || len(peers) > 0 || len(d.ConnMonitor.MediaLinks) > 0
 
-	scroll := ui.Scroll(c.Key("conn-monitor-scroll")).Vertical().TrackScroll(&d.ConnMonitor.Scroll).FillWidth().MaxHeight(scrollMaxH)
+	scroll := ui.Scroll(c.Key("conn-monitor-scroll")).Vertical().TrackScroll(&d.ConnMonitor.Scroll).FillWidth().MaxHeight(scrollMaxH).ScrollbarInsets(0, 2, 12, 0)
 	scroll.Children(func() {
-		ui.Column(c).FillWidth().Gap(10).Padding(0, 2, 2, 0).Children(func() {
+		ui.Column(c).FillWidth().Gap(10).Padding(0, 18, 18, 18).Children(func() {
 			if d.ConnMonitor.Err != "" {
 				kit.ServerErrorRow(c, "conn-monitor-err", p, tx, d.ConnMonitor.Err, func() {
 					d.ConnMonitor.Err = ""

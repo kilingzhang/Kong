@@ -117,7 +117,7 @@ func (a *Controller) ApplyAgentOlderTurns(sessionID string, res agentproto.Older
 	sv.OlderPull.OlderError = false
 	sv.OlderPull.OlderDeferredActiveTurnID = ""
 	sv.OlderPull.PendingOlder = nil
-	sess, _ := a.AgentFindSession(sessionID)
+	sess, sessFound := a.AgentFindSession(sessionID)
 	seen := make(map[string]bool, len(sv.Items))
 	for _, existing := range sv.Items {
 		if existing != nil && existing.ID != "" {
@@ -166,6 +166,14 @@ func (a *Controller) ApplyAgentOlderTurns(sessionID string, res agentproto.Older
 	sv.historyRetention.paged = true
 	sv.Items = append(added, sv.Items...)
 	sv.RebuildItemIndexes()
+	if !sessFound || agentchat.SessionUsesModelStepBackgroundPromotion(sess) {
+		agentchat.RecomputeBackgroundRunningTools(sv.core())
+	} else {
+		agentchat.SyncExplicitBackgroundCommands(sv.core(), sess.BackgroundTaskItemIDs)
+	}
+	if sessFound {
+		agentchat.FinalizeStaleTurnItemsForSession(sv.core(), sess)
+	}
 	sv.ContentSeq++
 	a.agentScheduleAutoItemPulls(sessionID, sv)
 	a.markAgentPanesPrependAnchor(sessionID)

@@ -56,6 +56,7 @@ type peerEntry struct {
 	drafts               map[string]agentproto.ComposerDraft
 	nodeConfig           *kongproto.NodeConfig
 	extensions           []kongrpc.ExtensionStatusInfo
+	accountLimits        []kongproto.ProviderAccountLimits
 	proxyTransport       kongrpc.ClientTransportCache
 	tsBootstrapping      bool
 	closed               bool
@@ -539,7 +540,14 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 		bootCard = &nc
 	}
 	p.caps.capabilities = boot.ServerStatus.Capabilities
+	prevInstanceID := p.idx.lastInstanceID
 	needsResync := p.applyBootstrapIndexLocked(boot)
+	nextInstanceID := strings.TrimSpace(boot.ServerStatus.InstanceID)
+	if len(boot.AccountLimits) > 0 {
+		p.accountLimits = kongproto.CloneProviderAccountLimits(boot.AccountLimits)
+	} else if prevInstanceID != "" && nextInstanceID != "" && prevInstanceID != nextInstanceID {
+		p.accountLimits = nil
+	}
 	p.terminals = slices.Clone(boot.Terminals)
 	p.drafts = boot.Drafts
 	if p.drafts == nil && boot.NodeConfig != nil {
@@ -593,6 +601,7 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 	h.reattachPeerSubscriptions(parent, p, sess.cli, upgraded)
 	h.broadcastPeerDraftsSnapshot(recID, boot.Drafts)
 	if needsResync {
+		h.broadcastPeerAccountLimits(recID, boot.AccountLimits)
 		go h.resyncPeerAgentIndex(p, sess.cli)
 	} else {
 		h.schedulePeerIndexCacheSave(p)

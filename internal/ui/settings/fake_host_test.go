@@ -71,6 +71,10 @@ type fakeHost struct {
 	extBin        gateway.ExtCLIBinState
 	toasts        []string
 	openedURLs    []string
+	rateLimits    []struct {
+		serverID string
+		lim      kongproto.ProviderAccountLimits
+	}
 
 	artideckLANEdits   []kongrpc.ArtideckLANConfig
 	artideckLANCopies  int
@@ -249,7 +253,6 @@ func (f *fakeHost) ContentMaxWidthBounds() (float64, float64, float64) {
 func (f *fakeHost) ContentWidthDisplay(_ locales.Messages) string        { return "840" }
 func (f *fakeHost) HasCustomTypography() bool                            { return false }
 func (f *fakeHost) ResetTypography()                                     {}
-func (f *fakeHost) SyncRelaySelectionIfNeeded()                          {}
 func (f *fakeHost) SyncAgentExperimentalSettings()                       {}
 func (f *fakeHost) SyncAgentArchivePolicySettings()                      {}
 func (f *fakeHost) RefreshAgentArchivePolicyAsync()                      {}
@@ -310,6 +313,12 @@ func (f *fakeHost) AntigravityStatusForServer(_ string) (agentproto.AntigravityS
 func (f *fakeHost) AntigravityLoadingForServer(_ string) bool                       { return false }
 func (f *fakeHost) ApplyAntigravityStatus(_ string, _ agentproto.AntigravityStatus) {}
 func (f *fakeHost) RefreshAntigravityStatusForServerAsync(_ string)                 {}
+func (f *fakeHost) ApplyUsageRateLimitsEvent(serverID string, lim kongproto.ProviderAccountLimits) {
+	f.rateLimits = append(f.rateLimits, struct {
+		serverID string
+		lim      kongproto.ProviderAccountLimits
+	}{serverID: serverID, lim: lim})
+}
 func (f *fakeHost) NodeConfigFor(serverID string) (kongproto.NodeConfig, bool) {
 	if f.nodeConfigs == nil {
 		return kongproto.NodeConfig{}, false

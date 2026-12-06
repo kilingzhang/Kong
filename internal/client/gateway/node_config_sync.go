@@ -407,6 +407,7 @@ func ApplyLocalNodeConfigToPrefs(p *prefs.Preferences, nc kongproto.NodeConfig) 
 		p.Terminal.ShellMode = nc.Terminal.ShellMode
 	}
 	p.Terminal.CustomShell = nc.Terminal.CustomShell
+	p.Network.IrohFixedRelayURL = strings.TrimSpace(nc.Network.IrohFixedRelayURL)
 	if nc.ClientState.SkippedVersion != "" || p.Updates.SkippedVersion != "" {
 		p.Updates.SkippedVersion = nc.ClientState.SkippedVersion
 	}

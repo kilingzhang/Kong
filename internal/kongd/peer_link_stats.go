@@ -134,7 +134,11 @@ func (s *Server) buildPeerLinkStats(p *peerEntry, inbounds []inboundConnSnapshot
 	if label == "" {
 		label = strings.TrimSpace(rec.Label)
 	}
-	label = pathfmt.DisplayHostLabel(label)
+	var card *kongproto.NodeCard
+	if p.caps.card != nil {
+		cardCopy := *p.caps.card
+		card = &cardCopy
+	}
 	online := p.online
 	connecting := p.connecting
 	cli := p.client
@@ -145,6 +149,15 @@ func (s *Server) buildPeerLinkStats(p *peerEntry, inbounds []inboundConnSnapshot
 	connectedAt := p.connectedAt
 	lastErr := p.lastError
 	p.mu.RUnlock()
+
+	labelValues := []string{label, rec.Label}
+	if rec.Card != nil {
+		labelValues = append(labelValues, rec.Card.Label, rec.Card.Capabilities.Hostname)
+	}
+	if card != nil {
+		labelValues = append(labelValues, card.Label, card.Capabilities.Hostname)
+	}
+	label = pathfmt.FirstDisplayHostLabel(labelValues...)
 
 	peerIrohID := extractPeerIrohID(activeEP, rec.Endpoints)
 	outbound := s.buildOutboundPeerLinkStats(p, outboundPeerSnapshot{

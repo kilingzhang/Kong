@@ -98,6 +98,10 @@ func newTailnetService(s *Server) *tailnetService { return &tailnetService{owner
 func tailscaleSupportedOnBuild() bool { return true }
 
 func (t *tailnetService) publish(v kongproto.NetworkStatus) {
+	directPort := 0
+	if t.owner.transports.direct != nil {
+		directPort = t.owner.transports.direct.Port()
+	}
 	t.owner.mu.Lock()
 	if t.owner.transports.direct != nil {
 		v.TLSFingerprint = t.owner.network.TLSFingerprint
@@ -116,10 +120,6 @@ func (t *tailnetService) publish(v kongproto.NetworkStatus) {
 	v.RelayError = t.owner.network.RelayError
 	if v.Address == "" {
 		v.Address = primaryRemoteAddress(v)
-	}
-	directPort := 0
-	if t.owner.transports.direct != nil {
-		directPort = t.owner.transports.direct.Port()
 	}
 	needDirectKick := v.ActiveTailscaleMode == "tailscaled" && v.State == "connected" &&
 		t.owner.transports.direct != nil && directPort == 0 &&

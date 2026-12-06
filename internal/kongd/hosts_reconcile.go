@@ -188,7 +188,27 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 		if hadPrev && prev.ID != "" {
 			id = prev.ID
 		}
-		label := uniqueICloudPeerLabel(card.Label, card.HostID, kept, id)
+		sameIdentity := false
+		if hadPrev {
+			prevFP, _ := kongproto.NormalizeTLSFingerprint(prev.TLSFingerprint)
+			nextFP, _ := kongproto.NormalizeTLSFingerprint(card.TLSFP)
+			sameIdentity = prevFP == "" || nextFP == "" || prevFP == nextFP
+		}
+		desiredLabel := card.Label
+		if hadPrev && strings.TrimSpace(prev.Label) != "" {
+			prevCardLabel := ""
+			if prev.Card != nil {
+				prevCardLabel = strings.TrimSpace(prev.Card.Label)
+			}
+			remoteRenamed := prevCardLabel != "" &&
+				strings.EqualFold(strings.TrimSpace(prev.Label), prevCardLabel) &&
+				strings.TrimSpace(card.Label) != "" &&
+				!strings.EqualFold(strings.TrimSpace(card.Label), prevCardLabel)
+			if !remoteRenamed {
+				desiredLabel = prev.Label
+			}
+		}
+		label := uniqueICloudPeerLabel(desiredLabel, card.HostID, kept, id)
 		token := strings.TrimSpace(entry.AccessToken)
 		relaySecret := strings.TrimSpace(entry.RelaySecret)
 		if relaySecret != "" {
@@ -211,7 +231,7 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 			Endpoints:       card.AllEndpoints(),
 			TLSFingerprint:  card.TLSFP,
 			IrohRelayURL:    card.Channels.P2P.RelayURL,
-			IrohDirectAddrs: card.Channels.P2P.DirectAddrs,
+			IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
 			Token:           token,
 			RelayURL:        relaySecret,
 			Disabled:        hadPrev && prev.Disabled,
@@ -221,6 +241,21 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 			Source:          "icloud",
 			RegistryManaged: true,
 			UpdatedAt:       nowRFC,
+		}
+		if hadPrev {
+			rec.Icon = prev.Icon
+			rec.SSHAgent = prev.SSHAgent
+			rec.TransportSelections = slices.Clone(prev.TransportSelections)
+			rec.RoutePolicy = prev.RoutePolicy
+			rec.P2PPolicy = prev.P2PPolicy
+			rec.RemoteDesktopMode = prev.RemoteDesktopMode
+			rec.AppleShareAddr = prev.AppleShareAddr
+			rec.AppleShareUser = prev.AppleShareUser
+			if sameIdentity {
+				rec.RegistryAccount = prev.RegistryAccount
+				rec.RegistryCredentialVersion = prev.RegistryCredentialVersion
+				rec.RegistryCredentialIssuedAtUnix = prev.RegistryCredentialIssuedAtUnix
+			}
 		}
 		kept = append(kept, rec)
 	}

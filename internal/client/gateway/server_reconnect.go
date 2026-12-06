@@ -290,7 +290,9 @@ func (g *Manager) AcceptServerStatus(st kongproto.ServerStatus) {
 	if !g.srv.Ops.Busy && !g.srv.PrefsSync.SettingsDirty && !g.srv.PrefsSync.SettingsQueued && changed {
 		g.srv.PrefsSync.Draft = st.Settings
 		g.srv.PrefsSync.DraftReady = true
-
+		if g.prefs != nil {
+			g.prefs.Network.IrohFixedRelayURL = strings.TrimSpace(st.Settings.IrohFixedRelayURL)
+		}
 	}
 	for _, client := range st.Clients {
 		if client.ID == g.srv.ClientID {
@@ -299,7 +301,6 @@ func (g *Manager) AcceptServerStatus(st kongproto.ServerStatus) {
 			break
 		}
 	}
-	g.host.SyncRelaySelectionIfNeeded()
 	g.host.SyncPersonalIrohRelaysToServer()
 	g.host.NoteServerUpdateStatus(st.ServerDomain)
 }

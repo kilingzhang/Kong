@@ -140,11 +140,12 @@ static NSDictionary *readJSONDictNoFollow(NSString *path, size_t maxBytes) {
 static NSString *resolvePreferencesPath(void) {
     const char *override = getenv("KONG_PREFERENCES_PATH");
     if (override != NULL && override[0] != '\0') {
-        return [NSString stringWithUTF8String:override];
+        NSString *dir = [[NSString stringWithUTF8String:override] stringByDeletingLastPathComponent];
+        return [dir stringByAppendingPathComponent:@"client-preferences.json"];
     }
     NSArray<NSString *> *paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
     NSString *base = paths.firstObject ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support"];
-    return [[base stringByAppendingPathComponent:@"Kong"] stringByAppendingPathComponent:@"preferences.json"];
+    return [[base stringByAppendingPathComponent:@"Kong"] stringByAppendingPathComponent:@"client-preferences.json"];
 }
 
 static BOOL metalHUDEnabledInPreferences(void) {

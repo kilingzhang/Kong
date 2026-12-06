@@ -128,6 +128,7 @@ func (s *Session) finalizeResultFrame(res *protocol.ResultFrame, releasingHeld b
 	} else {
 		s.flushOpenStreamItemWithStatus(snap.nativeID, snap.turnID, "interrupted")
 	}
+	s.emitLeftoverInFlightToolResults(snap.nativeID, snap.turnID, status, snap.leftoverTools)
 
 	s.maybeEmitFallbackResultAssistant(res, &snap, status)
 	if strings.EqualFold(strings.TrimSpace(res.LocalCommand), "rename") && s.driver.onSessionTitleChanged != nil {

@@ -754,11 +754,13 @@ func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 	s.turn.wasSteered = false
 	s.turn.heldResult = nil
 	s.turn.retryBudgetErr = ""
+	leftoverTools := s.snapshotLeftoverInFlightToolsLocked()
 	s.tasks.inFlightTools = nil
 	s.tasks.pendingSubagentLaunches = nil
 	s.tasks.inFlightSubagents = nil
 	s.tasks.toolUseToTaskID = nil
 	s.tasks.foregroundTasks = nil
+	s.tasks.ignoredTaskIds = nil
 	s.tasks.activeBgTasks = nil
 	s.tasks.bgTaskStartedAt = nil
 	s.tasks.bgTaskLastActivityAt = nil
@@ -820,6 +822,7 @@ func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 			status = "interrupted"
 			errMsg = ""
 		}
+		s.emitLeftoverInFlightToolResults(nativeID, activeTurn, status, leftoverTools)
 		s.emitEvent(agentproto.SessionEvent{
 			Type:      "turn_completed",
 			SessionID: s.sessionID,

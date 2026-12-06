@@ -628,6 +628,14 @@ func (s *Service) Limits(ctx context.Context, refresh bool) kongproto.LimitsSnap
 	return s.limitsMgr.Limits(ctx, refresh)
 }
 
+// CachedLimits returns already-cached quota limits without performing network or CLI probes.
+func (s *Service) CachedLimits() []kongproto.ProviderAccountLimits {
+	if s == nil || s.limitsMgr == nil {
+		return nil
+	}
+	return s.limitsMgr.CachedLimits()
+}
+
 // ConsumeResetCredit redeems a rate-limit reset credit for a native provider or CLIProxyAPI hub.
 func (s *Service) ConsumeResetCredit(ctx context.Context, in kongproto.ConsumeResetCreditInput) (kongproto.ConsumeResetCreditResult, error) {
 	return s.limitsMgr.ConsumeResetCredit(ctx, in)

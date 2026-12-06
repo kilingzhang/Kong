@@ -275,7 +275,8 @@ type SessionBackgroundSnapshot struct {
 	Stall          *agentproto.SessionStallState
 	// ItemID names the timeline step the background banner reveals, when the
 	// driver knows which command or tool launched the stalled background work.
-	ItemID string
+	ItemID  string
+	ItemIDs []string
 }
 
 // BackgroundWorkProvider exposes driver-owned detached background work and pending-wakeup polling.

@@ -182,7 +182,7 @@ func (w *Controller) renderNewTaskProjectGroup(
 				}
 				curName := kit.ProjectDisplayName(tx, curProj)
 				curSID, _ := kit.SplitServerEntityID(curProj.ID)
-				curHost := kit.FirstDisplayHostLabel(w.host.MobileServerLabel(curSID), tx.DevicesPairedUnnamed())
+				curHost := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), w.host.MobileServerLabel(curSID))
 				expanded := w.PhoneShell.NewTaskProjectExpanded
 				summaryBtn := ui.ButtonBase(c.Key("new-task-proj-summary")).FillWidth().MinHeight(50).
 					Padding(8, 12).Gap(10).AlignItems(ui.Center).Justify(ui.Start).
@@ -220,7 +220,7 @@ func (w *Controller) renderNewTaskProjectGroup(
 						selected := draft.ProjectID == projItem.ID
 						projName := kit.ProjectDisplayName(tx, projItem)
 						sid, _ := kit.SplitServerEntityID(projItem.ID)
-						hostLbl := kit.FirstDisplayHostLabel(w.host.MobileServerLabel(sid), tx.DevicesPairedUnnamed())
+						hostLbl := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), w.host.MobileServerLabel(sid))
 
 						row := ui.ButtonBase(c.Key("new-task-proj-"+projItem.ID)).FillWidth().MinHeight(46).
 							Padding(8, 12).Gap(10).AlignItems(ui.Center).Justify(ui.Start).

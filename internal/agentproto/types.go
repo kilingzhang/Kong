@@ -533,6 +533,7 @@ type SessionBackgroundState struct {
 	BackgroundTaskCount          int                `json:"background_task_count,omitempty"`
 	BackgroundTaskStalledSinceMs int64              `json:"background_task_stalled_since_ms,omitempty"`
 	BackgroundTaskItemID         string             `json:"background_task_item_id,omitempty"`
+	BackgroundTaskItemIDs        []string           `json:"background_task_item_ids,omitempty"`
 	TurnStall                    *SessionStallState `json:"turn_stall,omitempty"`
 	BackgroundWakeupPending      bool               `json:"background_wakeup_pending,omitempty"`
 }

@@ -212,27 +212,9 @@ func meshNodeSummaryDisplayLabel(node kongrpc.MeshNodeSummary) string {
 }
 
 // hostDisplayName returns the first value that is a real device name, skipping
-// blank placeholders, raw machine identifiers, and generated remote-node
-// labels when a better name is available.
+// blank placeholders and raw machine identifiers and stripping leading "kong-" prefixes.
 func hostDisplayName(values ...string) string {
-	fallback := ""
-	for _, value := range values {
-		if pathfmt.IsGenericHostLabel(value) {
-			continue
-		}
-		lbl := pathfmt.DisplayHostLabel(value)
-		if lbl == "" || IsGenericClientLabel(lbl) {
-			continue
-		}
-		if pathfmt.IsSyntheticHostLabel(lbl) {
-			if fallback == "" {
-				fallback = lbl
-			}
-			continue
-		}
-		return lbl
-	}
-	return fallback
+	return pathfmt.FirstDisplayHostLabel(values...)
 }
 
 // IsGenericClientLabel reports whether a label is a placeholder rather than a

@@ -238,6 +238,11 @@ func (a *Controller) ApplyAgentIndex(snap agentproto.IndexSnapshot) {
 			sv.WorkingNotified = false
 			a.Host.ClearAgentWorkingActivity(sess.ID)
 		}
+		if !agentchat.SessionUsesModelStepBackgroundPromotion(sess) {
+			if agentchat.SyncExplicitBackgroundCommands(sv.core(), sess.BackgroundTaskItemIDs) {
+				sv.ContentSeq++
+			}
+		}
 		if sess.Status != "" && sess.Status != "running" {
 			sv.Compacting = false
 			agentchat.ClearSessionRetry(sv.core())

@@ -248,3 +248,38 @@ func TestStreamReplayReleasedOnArchiveAndDelete(t *testing.T) {
 	}
 	checkCache(0)
 }
+
+func TestCommandOutputDeltaRequiresStartedItem(t *testing.T) {
+	var s Service
+	st := s.ensureSessionStreamLocked("cmd-sess")
+	st.noteLiveEventLocked(agentproto.SessionEvent{Type: "turn_started", TurnID: "turn-1"})
+
+	// Orphan delta with unknown ItemID must not create a synthetic command item.
+	st.noteLiveEventLocked(agentproto.SessionEvent{
+		Type:   "command_output_delta",
+		TurnID: "turn-1",
+		ItemID: "ghost-subagent-cmd",
+		Delta:  "leaked chunk\n",
+	})
+	if len(st.liveItems) != 0 {
+		t.Fatalf("expected orphan command_output_delta to create 0 liveItems, got %+v", st.liveItems)
+	}
+
+	// Started command item receives subsequent deltas normally.
+	st.noteLiveEventLocked(agentproto.SessionEvent{
+		Type:   "item_started",
+		TurnID: "turn-1",
+		ItemID: "real-cmd",
+		Item:   &agentproto.TurnItem{ID: "real-cmd", Kind: "command", Command: "echo ok", Status: "running"},
+	})
+	st.noteLiveEventLocked(agentproto.SessionEvent{
+		Type:   "command_output_delta",
+		TurnID: "turn-1",
+		ItemID: "real-cmd",
+		Delta:  "ok\n",
+	})
+	li := st.liveItems[streamItemMapKey("turn-1", "real-cmd")]
+	if li == nil || li.item.Output != "ok\n" || li.item.Kind != "command" {
+		t.Fatalf("expected real-cmd output appended cleanly, got %+v", li)
+	}
+}

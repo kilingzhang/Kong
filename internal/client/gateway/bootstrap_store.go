@@ -16,6 +16,7 @@ import (
 	"kong/internal/applecloud"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
 )
 
@@ -281,6 +282,17 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 			}
 			if gw.Label == "" {
 				gw.Label = s.entries[i].Label
+			} else if strings.EqualFold(strings.TrimSpace(gw.Source), "icloud") && strings.TrimSpace(s.entries[i].Label) != "" {
+				prevCardLabel := ""
+				if s.entries[i].Card != nil {
+					prevCardLabel = pathfmt.DisplayHostLabel(s.entries[i].Card.Label)
+				}
+				remoteRenamed := prevCardLabel != "" &&
+					strings.EqualFold(strings.TrimSpace(s.entries[i].Label), strings.TrimSpace(prevCardLabel)) &&
+					!strings.EqualFold(strings.TrimSpace(gw.Label), strings.TrimSpace(prevCardLabel))
+				if !remoteRenamed {
+					gw.Label = s.entries[i].Label
+				}
 			}
 			if !gw.Preferred {
 				gw.Preferred = s.entries[i].Preferred

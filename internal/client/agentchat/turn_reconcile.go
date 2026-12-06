@@ -172,10 +172,7 @@ func SettleOvertakenThoughts(sv *SessionCore, now time.Time) []StaleThought {
 	return settled
 }
 
-// FinalizeStaleTurnItemsForSession settles unfinished items when sess is no longer
-// running, preserving background commands only when the engine and session state warrant it.
-func FinalizeStaleTurnItemsForSession(sv *SessionCore, sess agentproto.Session) bool {
-	preserveBg := true
+func sessionEngine(sess agentproto.Session) string {
 	engine := agentproto.EngineForProfile(sess.UserSelection)
 	if th, ok := sess.ActiveThread(); ok {
 		if strings.TrimSpace(th.ProviderInstanceID) != "" {
@@ -184,12 +181,89 @@ func FinalizeStaleTurnItemsForSession(sv *SessionCore, sess agentproto.Session) 
 			engine = agentproto.NormalizeEngine(th.Driver)
 		}
 	}
+	return engine
+}
+
+// SessionUsesModelStepBackgroundPromotion reports whether moving to a new model step
+// implicitly promotes still-running commands to background (true for PTY engines like Codex).
+func SessionUsesModelStepBackgroundPromotion(sess agentproto.Session) bool {
+	return agentproto.DefaultCapabilitiesForEngine(sessionEngine(sess)).PreserveBackgroundOnIdle
+}
+
+// FinalizeStaleTurnItemsForSession settles unfinished items when sess is no longer
+// running, preserving background commands only when the engine and session state warrant it.
+// When sess is still running, it settles leftover items from inactive historical turns.
+func FinalizeStaleTurnItemsForSession(sv *SessionCore, sess agentproto.Session) bool {
+	caps := agentproto.DefaultCapabilitiesForEngine(sessionEngine(sess))
+	if sess.Status == "running" {
+		activeTurnID := ""
+		if sv != nil {
+			activeTurnID = sv.ActiveTurnID
+		}
+		preserveSubagents := caps.PreserveBackgroundOnIdle || sess.BackgroundTaskCount > 0 || sess.BackgroundWakeupPending
+		return FinalizeInactiveTurnItems(sv, activeTurnID, caps.PreserveBackgroundOnIdle, preserveSubagents)
+	}
+	preserveBg := true
 	if sess.Status == "idle" &&
-		!agentproto.DefaultCapabilitiesForEngine(engine).PreserveBackgroundOnIdle &&
+		!caps.PreserveBackgroundOnIdle &&
 		sess.BackgroundTaskCount == 0 && !sess.BackgroundWakeupPending {
 		preserveBg = false
 	}
 	return FinalizeStaleTurnItemsWithBg(sv, sess.Status, preserveBg)
+}
+
+// FinalizeInactiveTurnItems settles unfinished items belonging to inactive or
+// settled historical turns while leaving activeTurnID untouched.
+func FinalizeInactiveTurnItems(sv *SessionCore, activeTurnID string, preserveCompletedCommands, preserveCompletedSubagents bool) bool {
+	if sv == nil {
+		return false
+	}
+	changed := false
+	activeID := strings.TrimSpace(activeTurnID)
+	for _, it := range sv.Items {
+		if it == nil || it.Completed {
+			continue
+		}
+		tid := strings.TrimSpace(it.TurnID)
+		if tid == "" || tid == activeID {
+			continue
+		}
+		turnStatus := strings.ToLower(strings.TrimSpace(sv.TurnStatus[tid]))
+		switch turnStatus {
+		case "completed", "interrupted", "failed", "error":
+		case "":
+			if activeID == "" {
+				continue
+			}
+		default:
+			continue
+		}
+		if turnStatus == "completed" || turnStatus == "" {
+			if it.Kind == "subagent" && preserveCompletedSubagents && ItemBackgroundRunning(it) {
+				continue
+			}
+			if it.Kind == "command" && preserveCompletedCommands && ItemBackgroundRunning(it) {
+				continue
+			}
+		}
+		itemStatus := "completed"
+		if turnStatus == "interrupted" {
+			itemStatus = "interrupted"
+		} else if (turnStatus == "failed" || turnStatus == "error") && it.Kind == "compaction" {
+			itemStatus = "failed"
+		}
+		it.Completed = true
+		it.Background = false
+		if it.Status == "" || it.Status == "running" || it.Status == "inProgress" {
+			it.Status = itemStatus
+		}
+		sv.UpdatePendingBackgroundCommand(it)
+		if len(sv.DiagStaleTools) > 0 {
+			delete(sv.DiagStaleTools, it.ID)
+		}
+		changed = true
+	}
+	return changed
 }
 
 // FinalizeStaleTurnItemsWithBg settles unfinished turn items for a non-running session status.

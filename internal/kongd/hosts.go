@@ -509,6 +509,18 @@ func mergeMatchedHostRecord(in, ex kongproto.HostRecord, mergeEndpoints bool) ko
 	if strings.TrimSpace(in.TLSFingerprint) == "" && ex.TLSFingerprint != "" {
 		in.TLSFingerprint = ex.TLSFingerprint
 	}
+	if sameIdentity {
+		if strings.TrimSpace(in.IrohRelayURL) == "" && strings.TrimSpace(ex.IrohRelayURL) != "" {
+			in.IrohRelayURL = ex.IrohRelayURL
+		}
+		if len(in.IrohDirectAddrs) == 0 && len(ex.IrohDirectAddrs) > 0 {
+			in.IrohDirectAddrs = slices.Clone(ex.IrohDirectAddrs)
+		}
+		if in.Card == nil && ex.Card != nil && (ex.RegistryManaged || len(in.Endpoints) == 0 || slices.Equal(in.Endpoints, ex.Endpoints)) {
+			cp := ex.Card.Normalized()
+			in.Card = &cp
+		}
+	}
 	if strings.TrimSpace(in.Icon) == "" && ex.Icon != "" {
 		in.Icon = ex.Icon
 	}
@@ -616,6 +628,10 @@ func (hs *hostStore) put(in kongproto.HostRecord, includeSecrets bool) (kongprot
 	norm, err := normalizeHostRecord(in, "user")
 	if err != nil {
 		return kongproto.HostRecord{}, kongproto.HostsListOutput{}, false, err
+	}
+	if peerSourceForHostRecord(norm) != "ssh" {
+		nc := kongproto.NodeCardFromHostRecord(norm)
+		norm.Card = &nc
 	}
 
 	for _, ex := range existingRecords {

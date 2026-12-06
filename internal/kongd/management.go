@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/irohp2p"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
@@ -457,6 +458,7 @@ func (s *Server) reconcileDirectAndAddresses() {
 	s.mu.Lock()
 	wantLAN := s.settings.LANEnabled
 	wantP2P := s.settings.P2PEnabled
+	savedPort := s.settings.DirectPort
 	irohRelayURL, irohDisableDefaultRelays := meshconn.IrohRelayDialConfig(
 		s.settings.IrohRelays, s.settings.IrohRelayURL, s.settings.IrohFixedRelayURL, s.settings.IrohDisableDefaultRelays)
 	irohDisableDiscovery := s.settings.IrohDisablePublicDiscovery
@@ -467,18 +469,27 @@ func (s *Server) reconcileDirectAndAddresses() {
 	hostLabel := s.currentHostLabelLocked()
 	s.mu.Unlock()
 
-	port, err := s.transports.direct.Reconcile(wantLAN, wantTailscaled)
+	port, err := s.transports.direct.Reconcile(wantLAN, wantTailscaled, savedPort)
 	if err != nil {
 		s.logger.Printf("reconcile direct TLS listener: %v", err)
 	}
+	_, bindHost, fp := s.transports.direct.Snapshot()
+	var lanAddrs []string
+	if wantLAN && port > 0 {
+		lanAddrs = enumerateLANAddresses(port, bindHost)
+	}
 
 	kickInitialProbe := false
+	var irohInfo irohp2p.EndpointInfo
 	if s.transports.p2p != nil {
 		if pErr := s.transports.p2p.Reconcile(wantP2P, irohRelayURL, irohDisableDiscovery, irohDisableDefaultRelays); pErr != nil {
 			s.logger.Printf("reconcile P2P Iroh listener: %v", pErr)
 		}
-		if wantP2P && strings.TrimSpace(s.transports.p2p.IrohInfo().EndpointID) != "" && !meshconn.IsTestBinary() && s.transports.p2p.LastProbe().ProbedAt.IsZero() {
-			kickInitialProbe = true
+		if wantP2P {
+			irohInfo = s.transports.p2p.IrohInfo()
+			if strings.TrimSpace(irohInfo.EndpointID) != "" && !meshconn.IsTestBinary() && s.transports.p2p.LastProbe().ProbedAt.IsZero() {
+				kickInitialProbe = true
+			}
 		}
 	}
 
@@ -489,31 +500,17 @@ func (s *Server) reconcileDirectAndAddresses() {
 		cp := s.settings
 		saveSettings = &cp
 	}
-	s.transports.direct.mu.Lock()
-	bindHost := s.transports.direct.bindHost
-	fp := s.transports.direct.fp
-	s.transports.direct.mu.Unlock()
 
 	next := s.network
 	next.TLSFingerprint = fp
-	if wantLAN && port > 0 {
-		next.LANAddresses = enumerateLANAddresses(port, bindHost)
-	} else {
-		next.LANAddresses = nil
-	}
+	next.LANAddresses = lanAddrs
 	next.P2PEnabled = wantP2P
 	if wantP2P {
-		var irohID, activeRelay, relayErr string
-		var directAddrs []string
-		var relayConnected bool
-		if s.transports.p2p != nil {
-			info := s.transports.p2p.IrohInfo()
-			irohID = strings.TrimSpace(info.EndpointID)
-			activeRelay = strings.TrimSpace(info.RelayURL)
-			directAddrs = kongproto.UniqueTrimmedStrings(info.DirectAddrs)
-			relayConnected = info.RelayConnected
-			relayErr = strings.TrimSpace(info.RelayError)
-		}
+		irohID := strings.TrimSpace(irohInfo.EndpointID)
+		activeRelay := strings.TrimSpace(irohInfo.RelayURL)
+		directAddrs := kongproto.UniqueTrimmedStrings(irohInfo.DirectAddrs)
+		relayConnected := irohInfo.RelayConnected
+		relayErr := strings.TrimSpace(irohInfo.RelayError)
 		pubAddrs, fakeIPTUN := kongproto.ClassifyIrohDirectAddrs(directAddrs)
 		next.IrohEndpointID = irohID
 		next.IrohRelayURL = activeRelay

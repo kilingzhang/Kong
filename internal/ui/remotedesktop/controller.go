@@ -427,7 +427,7 @@ func (r *Controller) enabledRemoteHosts() []kongproto.HostRecord {
 	seenHostID := make(map[string]bool)
 	records := r.host.RemoteHostsSnapshot()
 	if ingress, ok := r.mobileIngressRemoteDesktopHost(); ok {
-		if lbl := remoteDesktopRecordDisplayLabel(ingress); lbl == "" || kit.IsSyntheticHostLabel(lbl) {
+		if lbl := remoteDesktopRecordDisplayLabel(ingress); lbl == "" {
 			for _, rec := range records {
 				idMatch := ingress.ID != "" && strings.EqualFold(strings.TrimSpace(ingress.ID), strings.TrimSpace(rec.ID))
 				hostMatch := ingress.HostID != "" && strings.EqualFold(strings.TrimSpace(ingress.HostID), strings.TrimSpace(rec.HostID))

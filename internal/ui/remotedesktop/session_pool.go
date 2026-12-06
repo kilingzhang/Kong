@@ -204,7 +204,7 @@ func (r *Controller) ResidentSessions() []ResidentSessionSummary {
 	}
 	var fallbackLabels map[string]string
 	resolveLabel := func(st *remoteDesktopState) string {
-		if lbl := kit.DisplayHostLabel(st.label); lbl != "" && !kit.IsSyntheticHostLabel(lbl) {
+		if lbl := kit.DisplayHostLabel(st.label); lbl != "" {
 			return lbl
 		}
 		if fallbackLabels == nil {

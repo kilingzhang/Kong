@@ -641,3 +641,35 @@ func TestLimitsFallsBackToFreshCodexRolloutWhenLiveProbeFails(t *testing.T) {
 		}
 	})
 }
+
+func TestCachedLimitsZeroIO(t *testing.T) {
+	tmp := t.TempDir()
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	svc := New(Options{
+		HostID:  "hostid:test",
+		HomeDir: tmp,
+		Now:     func() time.Time { return now },
+	})
+	svc.mu.Lock()
+	svc.claude.lastLimits = []kongproto.ProviderAccountLimits{{
+		Driver:     kongproto.ProviderClaude,
+		AccountKey: "claude:a@example.com",
+		Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 100}},
+	}}
+	svc.hub.lastLimits = []kongproto.ProviderAccountLimits{{
+		Driver:     kongproto.ProviderClaude,
+		AccountKey: "hub:b@example.com",
+		SourceID:   "hub-1",
+		Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 40}},
+	}}
+	svc.mu.Unlock()
+
+	got := svc.CachedLimits()
+	if len(got) != 2 {
+		t.Fatalf("expected 2 cached limits, got %+v", got)
+	}
+	got[0].Windows[0].UsedPercent = 0
+	if svc.CachedLimits()[0].Windows[0].UsedPercent != 100 {
+		t.Fatalf("CachedLimits returned aliased Windows slice")
+	}
+}

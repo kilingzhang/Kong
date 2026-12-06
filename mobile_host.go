@@ -102,7 +102,7 @@ func (h *workspaceHost) MobilePendingApprovalItems(tx locales.Messages) []kit.Mo
 			continue
 		}
 		sid := kit.AgentSessionServerID(sess)
-		hostLbl := kit.FirstDisplayHostLabel(h.a.gwMgr().ServerLabelOrEmpty(sid), tx.DevicesPairedUnnamed())
+		hostLbl := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), h.a.gwMgr().ServerLabelOrEmpty(sid))
 		engLbl := h.a.settingsCtrl().EngineDisplayLabel(tx, sess.EffectiveEngine())
 		req := sv.PendingRequests[0]
 		title, summary, cmdPreview, danger := describeMobilePendingRequest(tx, req)
@@ -293,7 +293,7 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 			cardLabel = card.Label
 			cardHostname = card.Capabilities.Hostname
 		}
-		lbl := kit.FirstDisplayHostLabel(rec.Label, cardLabel, cardHostname, h.a.gwMgr().ServerLabelOrEmpty(rec.ID), tx.DevicesPairedUnnamed())
+		lbl := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), rec.Label, cardLabel, cardHostname, h.a.gwMgr().ServerLabelOrEmpty(rec.ID))
 		hostID := kit.FirstNonEmptyString(rec.HostID, rec.ID)
 		rdActive := rdActiveByHost[rec.ID] || rdActiveByHost[hostID]
 		item := buildMobileHostCard(mobileHostCardInput{
@@ -398,9 +398,9 @@ func (h *workspaceHost) mobileBootstrapHostCards(tx locales.Messages, runningByS
 			cardLabel = gw.Card.Label
 			cardHostname = gw.Card.Capabilities.Hostname
 		}
-		lbl := kit.FirstDisplayHostLabel(gw.Label, cardLabel, cardHostname, tx.DevicesPairedUnnamed())
+		lbl := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), gw.Label, cardLabel, cardHostname)
 		if isSelected && strings.TrimSpace(gwLabel) != "" {
-			lbl = kit.FirstDisplayHostLabel(gw.Label, cardLabel, cardHostname, gwLabel, tx.DevicesPairedUnnamed())
+			lbl = kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), gw.Label, cardLabel, cardHostname, gwLabel)
 		}
 		running := max(runningByServer[gw.ID], runningByServer[hostID])
 		if isSelected {

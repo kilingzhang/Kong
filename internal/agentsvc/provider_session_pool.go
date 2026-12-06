@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"kong/internal/agentproto"
+	"slices"
 	"strings"
 	"time"
 )
@@ -30,6 +31,10 @@ type backgroundTaskItemSession interface {
 	BackgroundTaskItemID() string
 }
 
+type backgroundTaskItemsSession interface {
+	BackgroundTaskItemIDs() []string
+}
+
 type backgroundTaskExtendSession interface {
 	ExtendBackgroundTasks(now time.Time, dur time.Duration) bool
 }
@@ -54,6 +59,11 @@ func providerSessionBackgroundState(ps ProviderSession) SessionBackgroundSnapsho
 		if is, ok := ps.(backgroundTaskItemSession); ok {
 			st.ItemID = is.BackgroundTaskItemID()
 		}
+		if itemsSess, ok := ps.(backgroundTaskItemsSession); ok {
+			st.ItemIDs = itemsSess.BackgroundTaskItemIDs()
+		} else if st.ItemID != "" {
+			st.ItemIDs = []string{st.ItemID}
+		}
 	}
 	return st
 }
@@ -69,6 +79,24 @@ func mergeSessionBackgroundState(acc, st SessionBackgroundSnapshot) SessionBackg
 	acc.Stall = pickEarlierSessionStall(acc.Stall, st.Stall)
 	if acc.ItemID == "" {
 		acc.ItemID = st.ItemID
+	}
+	if len(st.ItemIDs) > 0 {
+		seen := make(map[string]bool, len(acc.ItemIDs)+len(st.ItemIDs))
+		merged := make([]string, 0, len(acc.ItemIDs)+len(st.ItemIDs))
+		for _, id := range acc.ItemIDs {
+			if id != "" && !seen[id] {
+				seen[id] = true
+				merged = append(merged, id)
+			}
+		}
+		for _, id := range st.ItemIDs {
+			if id != "" && !seen[id] {
+				seen[id] = true
+				merged = append(merged, id)
+			}
+		}
+		slices.Sort(merged)
+		acc.ItemIDs = merged
 	}
 	return acc
 }

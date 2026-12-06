@@ -586,8 +586,6 @@ func (s *Controller) ResetAllSettingsForTarget(target string, now time.Time) {
 
 	*prefDoc = prefs.Default()
 	prefDoc.Server = serverPrefs
-	prefDoc.Network.RelaySource = prefs.RelaySourceOff
-	prefDoc.Network.RelayURL = ""
 	prefDoc.Network.IrohRelaysUpdatedAtUnix = now.Unix()
 	prefDoc.Themes.Custom = customThemes
 	prefDoc.Themes.DeletedIDs = deletedThemes
@@ -655,7 +653,6 @@ func (s *Controller) ResetAllSettingsForTarget(target string, now time.Time) {
 	}
 	s.host.SyncAgentExperimentalSettings()
 	s.host.SyncAgentArchivePolicySettings()
-	s.host.SyncRelaySelectionIfNeeded()
 	s.ResetConfirm.DoneTarget = kit.LocalServerID
 	s.ResetConfirm.DoneUntil = now.Add(2400 * time.Millisecond)
 	s.host.InvalidateAllWindows()

@@ -15,15 +15,25 @@ import (
 func TestConnectionsMonitorUsesDisplayDeviceNames(t *testing.T) {
 	fh := newFakeHost()
 	fh.locale = "en"
-	fh.remoteHosts = []kongproto.HostRecord{{
-		ID:     "rec-studio",
-		HostID: "hostid:studio",
-		Label:  "Kong-Studio-remote",
-		Card: &kongproto.NodeCard{
-			Label:        "Kong-Studio-remote",
-			Capabilities: kongproto.NodeCapabilities{Hostname: "studio-pc"},
+	fh.remoteHosts = []kongproto.HostRecord{
+		{
+			ID:     "rec-remote",
+			HostID: "hostid:remote",
+			Label:  "Kong-dev-remote",
+			Card: &kongproto.NodeCard{
+				Label:        "Kong-dev-remote",
+				Capabilities: kongproto.NodeCapabilities{Hostname: "other-host"},
+			},
 		},
-	}}
+		{
+			ID:     "rec-studio",
+			HostID: "hostid:studio",
+			Label:  "Kong",
+			Card: &kongproto.NodeCard{
+				Capabilities: kongproto.NodeCapabilities{Hostname: "studio-pc"},
+			},
+		},
+	}
 	d := New(fh)
 	d.ConnMonitor.Open = true
 	d.ConnMonitor.Snapshot.IngressLabel = "Kong-dev"
@@ -33,10 +43,10 @@ func TestConnectionsMonitorUsesDisplayDeviceNames(t *testing.T) {
 		Transport: "lan",
 		RTTMs:     3,
 	}
-	peer := kongrpc.MeshPeerLinkStats{
-		ID:     "rec-studio",
-		HostID: "hostid:studio",
-		Label:  "Kong-Studio-remote",
+	remotePeer := kongrpc.MeshPeerLinkStats{
+		ID:     "rec-remote",
+		HostID: "hostid:remote",
+		Label:  "Kong-dev-remote",
 		Online: true,
 		Outbound: kongrpc.LinkDirectionStats{
 			Connected:     true,
@@ -47,22 +57,40 @@ func TestConnectionsMonitorUsesDisplayDeviceNames(t *testing.T) {
 			ConnectedAtMs: time.Now().Add(-time.Minute).UnixMilli(),
 		},
 	}
+	studioPeer := kongrpc.MeshPeerLinkStats{
+		ID:     "rec-studio",
+		HostID: "hostid:studio",
+		Label:  "Kong",
+		Online: true,
+		Outbound: kongrpc.LinkDirectionStats{
+			Connected:     true,
+			Transport:     "lan",
+			PathKind:      "direct",
+			RemoteAddr:    "192.168.1.21:8421",
+			RTTMs:         5,
+			ConnectedAtMs: time.Now().Add(-time.Minute).UnixMilli(),
+		},
+	}
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
 		tx := locales.In("en")
 		ui.Column(c).FillWidth().Gap(10).Children(func() {
 			d.renderConnIngressCard(c, p, tx, ui.Hex("#ffffff"))
-			d.renderConnPeerCard(c, p, tx, ui.Hex("#ffffff"), peer, nil)
+			d.renderConnPeerCard(c, p, tx, ui.Hex("#ffffff"), remotePeer, nil)
+			d.renderConnPeerCard(c, p, tx, ui.Hex("#ffffff"), studioPeer, nil)
 		})
-	}, 620, 420)
+	}, 620, 620)
 	tt.Frame()
 
 	if !tt.HasText("Gateway: dev") {
 		t.Fatalf("ingress card did not strip the kong- prefix: %q", tt.Texts())
 	}
+	if _, ok := tt.Find("dev-remote"); !ok {
+		t.Fatalf("peer card did not preserve -remote label with kong- stripped: %q", tt.Texts())
+	}
 	if _, ok := tt.Find("studio-pc"); !ok {
-		t.Fatalf("peer card did not resolve the synthetic remote label: %q", tt.Texts())
+		t.Fatalf("peer card did not fall back from generic Kong label to hostname: %q", tt.Texts())
 	}
 	for _, text := range tt.Texts() {
 		if strings.Contains(strings.ToLower(text), "kong-") {

@@ -122,6 +122,7 @@ func (s *Server) buildAgentServiceOptions(
 		},
 		OnRateLimitsUpdated: func(lim kongproto.ProviderAccountLimits) {
 			s.mu.Lock()
+			s.recordAccountLimitsLocked(lim)
 			s.broadcastAllLocked("account_rate_limits_updated", lim)
 			s.mu.Unlock()
 		},

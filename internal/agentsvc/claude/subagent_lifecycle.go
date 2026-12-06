@@ -293,6 +293,11 @@ func (s *Session) onClaudeSubagentUserToolResultFrame(parentID string, rawConten
 	completedAtMs := sub.completedAtMs
 	s.mu.Unlock()
 
+	for _, it := range changedItems {
+		if it.ID != "" && it.Status != "running" {
+			s.stopTaskTail(it.ID)
+		}
+	}
 	if childID != "" && len(changedItems) > 0 {
 		s.syncClaudeSubagentChildSessionTranscript(taskID, childID, changedItems, status, startedAtMs, completedAtMs, false)
 	}

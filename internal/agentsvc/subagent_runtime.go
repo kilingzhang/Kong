@@ -81,6 +81,16 @@ func (s *Service) SyncSubagentChildTranscript(childSessionID string, turns []age
 	}
 }
 
+// EmitSubagentSessionEvent delivers one live SessionEvent directly to a subagent child session.
+func (s *Service) EmitSubagentSessionEvent(childSessionID string, ev agentproto.SessionEvent) {
+	sid := strings.TrimSpace(childSessionID)
+	if s == nil || sid == "" {
+		return
+	}
+	ev.SessionID = sid
+	s.emitEvent(ev)
+}
+
 func (s *Service) persistUpdatedSubagentTurnItem(sessionID, turnID string, item agentproto.TurnItem) {
 	sid := strings.TrimSpace(sessionID)
 	if s == nil || sid == "" || item.ID == "" {

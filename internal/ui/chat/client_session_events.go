@@ -10,6 +10,14 @@ import (
 	"time"
 )
 
+func (a *Controller) sessionUsesModelStepBackgroundPromotion(sessionID string) bool {
+	sess, ok := a.AgentFindSession(sessionID)
+	if !ok {
+		return true
+	}
+	return agentchat.SessionUsesModelStepBackgroundPromotion(sess)
+}
+
 func (a *Controller) ApplyAgentSessionEvent(ev agentproto.SessionEvent) {
 	if ev.SessionID == "" {
 		return
@@ -30,10 +38,13 @@ func (a *Controller) ApplyAgentSessionEvent(ev agentproto.SessionEvent) {
 	if (evStepKind == "" || evStepKind == "completed" || evStepKind == "running") && ev.Item != nil && ev.Item.Kind != "" {
 		evStepKind = ev.Item.Kind
 	}
+	promoteOnModelStep := a.sessionUsesModelStepBackgroundPromotion(ev.SessionID)
 	if agentchat.IsModelStepKind(evStepKind) && (ev.Type == "item_started" || ev.Type == "item_completed") {
 		a.recordAgentRunningToolsDiag(sv, ev)
-		agentchat.MarkBackgroundRunningTools(sv.core(), ev.TurnID)
-	} else if ev.Type == "turn_plan_updated" || ev.Type == "agent_delta" || ev.Type == "reasoning_text_delta" || ev.Type == "reasoning_summary_delta" {
+		if promoteOnModelStep {
+			agentchat.MarkBackgroundRunningTools(sv.core(), ev.TurnID)
+		}
+	} else if promoteOnModelStep && (ev.Type == "turn_plan_updated" || ev.Type == "agent_delta" || ev.Type == "reasoning_text_delta" || ev.Type == "reasoning_summary_delta") {
 		agentchat.MarkBackgroundRunningTools(sv.core(), ev.TurnID)
 	}
 	if a.applyAgentImmediateControlEvent(sv, ev) {
@@ -462,7 +473,17 @@ func (a *Controller) applyAgentStreamDeltaEvent(sv *SessionView, ev agentproto.S
 		sv.streamedReply.append(ri, ev.Delta)
 
 	case "command_output_delta":
-		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "command")
+		if ev.ItemID == "" {
+			return
+		}
+		ri := sv.LookupRenderItem(ev.TurnID, ev.ItemID)
+		if ri == nil {
+			return
+		}
+		if ev.TurnID != "" && ri.TurnID == "" {
+			ri.TurnID = ev.TurnID
+			sv.IndexRenderItem(ri)
+		}
 		ri.Output = appendBoundedOutput(ri.Output, ev.Delta)
 
 	case "file_change_delta":

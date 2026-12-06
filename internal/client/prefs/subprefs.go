@@ -250,16 +250,9 @@ func (p *RemoteDesktopPreferences) Normalize() {
 	}
 }
 
-const (
-	RelaySourceOff    = "off"
-	RelaySourceCustom = "custom"
-)
-
-// NetworkPreferences records this device's outgoing relay, personal Iroh relay
-// nodes, and mobile keep-alive choices.
+// NetworkPreferences records this device's personal Iroh relay nodes and mobile
+// keep-alive choices.
 type NetworkPreferences struct {
-	RelaySource              string                      `json:"relaySource,omitempty"`
-	RelayURL                 string                      `json:"relayURL,omitempty"`
 	IrohRelays               []kongproto.CustomIrohRelay `json:"irohRelays,omitempty"`
 	IrohRelaysUpdatedAtUnix  int64                       `json:"irohRelaysUpdatedAtUnix,omitempty"`
 	IrohDisableDefaultRelays bool                        `json:"irohDisableDefaultRelays,omitempty"`
@@ -269,7 +262,6 @@ type NetworkPreferences struct {
 
 func DefaultNetworkPreferences() NetworkPreferences {
 	return NetworkPreferences{
-		RelaySource:         RelaySourceOff,
 		BackgroundKeepAlive: true,
 	}
 }
@@ -277,15 +269,6 @@ func DefaultNetworkPreferences() NetworkPreferences {
 func (p *NetworkPreferences) Normalize() {
 	if p == nil {
 		return
-	}
-	p.RelayURL = strings.TrimSpace(p.RelayURL)
-	switch strings.ToLower(strings.TrimSpace(p.RelaySource)) {
-	case RelaySourceOff:
-		p.RelaySource = RelaySourceOff
-	case RelaySourceCustom:
-		p.RelaySource = RelaySourceCustom
-	default:
-		p.RelaySource = RelaySourceOff
 	}
 	if len(p.IrohRelays) > 0 {
 		if norm, _, err := meshconn.NormalizeCustomIrohRelays(p.IrohRelays, ""); err == nil {

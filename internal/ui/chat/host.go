@@ -185,6 +185,7 @@ type SettingsHost interface {
 	InvalidateArchiveCache()
 	ExecutionProfilesList() []agentproto.ExecutionProfile
 	UsageLimitSnapshot(serverID string) (kongproto.LimitsSnapshot, bool)
+	EnsureUsageLimitsForServer(serverID string)
 
 	OpenSettingsCategory(catID string)
 	OpenDeviceSettingsForHost(serverID, categoryID string)

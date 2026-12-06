@@ -460,7 +460,7 @@ func (w *Controller) renderPhonePulseRunningRow(
 	sid := kit.AgentSessionServerID(sess)
 	hostLabel := ""
 	if sid != kit.LocalServerID {
-		hostLabel = kit.FirstDisplayHostLabel(w.host.MobileServerLabel(sid), tx.DevicesPairedUnnamed())
+		hostLabel = kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), w.host.MobileServerLabel(sid))
 	}
 	projName := ""
 	if proj, ok := w.host.FindProject(sess.ProjectID); ok {

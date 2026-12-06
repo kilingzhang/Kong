@@ -7,7 +7,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -143,16 +142,15 @@ func TestResetAllSettingsForTargetHygiene(t *testing.T) {
 	host.prefs.Interface.Density = 1
 	host.prefs.Interface.Motion = int(kit.MotionOff)
 	host.prefs.Themes.DeletedIDs = map[string]int64{"retired-theme": 12345}
-	host.prefs.Network.RelaySource = prefs.RelaySourceCustom
-	host.prefs.Network.RelayURL = "https://relay.example"
+	host.prefs.Network.IrohDisableDefaultRelays = true
 
 	now := time.Unix(1760000000, 0)
 	ctrl := New(host)
 
 	// Resetting a remote host must leave local MeshProfile prefs intact.
 	ctrl.ResetAllSettingsForTarget("remote-1", now)
-	if host.prefs.Interface.Language != "ja" || host.prefs.Network.RelayURL != "https://relay.example" {
-		t.Fatalf("remote target reset modified local prefs: lang=%q relay=%q", host.prefs.Interface.Language, host.prefs.Network.RelayURL)
+	if host.prefs.Interface.Language != "ja" || !host.prefs.Network.IrohDisableDefaultRelays {
+		t.Fatalf("remote target reset modified local prefs: lang=%q disableDef=%v", host.prefs.Interface.Language, host.prefs.Network.IrohDisableDefaultRelays)
 	}
 
 	// Resetting local keeps DeletedIDs tombstones, stamps relay timestamp, updates *motSeg,

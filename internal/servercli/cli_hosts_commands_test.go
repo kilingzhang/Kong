@@ -6,7 +6,7 @@ import (
 	"kong/internal/kongproto"
 )
 
-func TestCLIHostDisplayLabelStripsKongPrefixAndSyntheticRemoteSuffix(t *testing.T) {
+func TestCLIHostDisplayLabelStripsKongPrefixAndFallsBackWhenGeneric(t *testing.T) {
 	cases := []struct {
 		name string
 		host kongproto.HostRecord
@@ -18,20 +18,25 @@ func TestCLIHostDisplayLabelStripsKongPrefixAndSyntheticRemoteSuffix(t *testing.
 			want: "dev",
 		},
 		{
-			name: "prefer card hostname over synthetic remote label",
+			name: "preserve -remote hostname while stripping kong prefix",
 			host: kongproto.HostRecord{
-				Label: "Kong-Studio-remote",
+				Label: "Kong-dev-remote",
 				Card: &kongproto.NodeCard{
-					Label:        "Kong-Studio-remote",
+					Label:        "Kong-dev-remote",
+					Capabilities: kongproto.NodeCapabilities{Hostname: "other-host"},
+				},
+			},
+			want: "dev-remote",
+		},
+		{
+			name: "fall back to card hostname when label is generic",
+			host: kongproto.HostRecord{
+				Label: "Kong",
+				Card: &kongproto.NodeCard{
 					Capabilities: kongproto.NodeCapabilities{Hostname: "studio-pc"},
 				},
 			},
 			want: "studio-pc",
-		},
-		{
-			name: "keep a synthetic label when no hostname exists",
-			host: kongproto.HostRecord{Label: "Kong-Studio-remote"},
-			want: "Studio-remote",
 		},
 	}
 	for _, tc := range cases {

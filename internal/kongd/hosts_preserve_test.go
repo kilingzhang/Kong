@@ -1,6 +1,8 @@
 package kongd
 
 import (
+	"encoding/json"
+	"kong/internal/applecloud"
 	"kong/internal/kongproto"
 	"slices"
 	"testing"
@@ -263,5 +265,154 @@ func TestHostStorePreservesRemoteDesktopModeAndAllowsAppleShareOnly(t *testing.T
 	}
 	if autoMode.RemoteDesktopMode != kongproto.RemoteDesktopModeAuto {
 		t.Fatalf("mode = %q, want auto", autoMode.RemoteDesktopMode)
+	}
+}
+
+func TestReconcileICloudPeersPreservesUserSettings(t *testing.T) {
+	hs := newHostStore(t.TempDir())
+
+	card1 := kongproto.NodeCard{
+		Version: kongproto.NodeCardVersion,
+		HostID:  "hostid:peer-mac",
+		Label:   "Mac-mini",
+		TLSFP:   "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Channels: kongproto.NodeChannelManifest{
+			LAN: kongproto.LANChannelInfo{Enabled: true, Endpoints: []string{"https://10.0.0.42:8421"}},
+			P2P: kongproto.P2PChannelInfo{
+				Enabled:    true,
+				EndpointID: "ac4095fd2b0cd3e7e1cf7437a01756f15ba86d772e435e4b257734908ed25b4b",
+				RelayURL:   "https://relay-old.example:7842/",
+			},
+		},
+	}.Normalized()
+
+	card2 := kongproto.NodeCard{
+		Version: kongproto.NodeCardVersion,
+		HostID:  "hostid:peer-studio",
+		Label:   "Studio-Old",
+		TLSFP:   "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		Channels: kongproto.NodeChannelManifest{
+			LAN: kongproto.LANChannelInfo{Enabled: true, Endpoints: []string{"https://10.0.0.43:8421"}},
+		},
+	}.Normalized()
+
+	marshalCard := func(c kongproto.NodeCard) string {
+		t.Helper()
+		b, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	changed, list1 := hs.reconcileICloudPeers([]applecloud.CloudNodeEntry{
+		{HostID: card1.HostID, NodeCardJSON: marshalCard(card1), AccessToken: "tok-1"},
+		{HostID: card2.HostID, NodeCardJSON: marshalCard(card2), AccessToken: "tok-2"},
+	}, "hostid:self", nil)
+	if !changed || len(list1.Hosts) != 2 {
+		t.Fatalf("initial reconcile failed: changed=%v hosts=%+v", changed, list1.Hosts)
+	}
+
+	var peerMacID string
+	for _, h := range list1.Hosts {
+		if h.HostID == card1.HostID {
+			peerMacID = h.ID
+			break
+		}
+	}
+	if peerMacID == "" {
+		t.Fatal("missing peer-mac ID after initial reconcile")
+	}
+
+	edited, _, _, err := hs.put(kongproto.HostRecord{
+		ID:                  peerMacID,
+		Label:               "GPU Rig",
+		Endpoints:           card1.AllEndpoints(),
+		Icon:                "desktop",
+		SSHAgent:            "auto",
+		Disabled:            true,
+		TransportSelections: []string{"p2p", "lan"},
+		RoutePolicy: kongproto.HostRoutePolicy{
+			Mode:    kongproto.HostRouteModeFixed,
+			Channel: kongproto.HostRouteChannelP2P,
+		},
+		P2PPolicy: kongproto.HostP2PPolicy{
+			Mode:     kongproto.HostP2PRouteModeRelayOnly,
+			RelayURL: "https://relay-a.example:7842/",
+		},
+		RemoteDesktopMode: kongproto.RemoteDesktopModeAppleShare,
+		AppleShareAddr:    "10.0.0.42:5900",
+		AppleShareUser:    "dev",
+	}, true)
+	if err != nil {
+		t.Fatalf("user edit put failed: %v", err)
+	}
+	if edited.Card == nil || edited.Card.Label != "Mac-mini" || edited.IrohRelayURL != "https://relay-old.example:7842/" {
+		t.Fatalf("hs.put dropped Card or IrohRelayURL: card=%+v relay=%q", edited.Card, edited.IrohRelayURL)
+	}
+
+	// Re-running reconcile with unchanged cards must report changed=false and keep every edit.
+	changedAgain, _ := hs.reconcileICloudPeers([]applecloud.CloudNodeEntry{
+		{HostID: card1.HostID, NodeCardJSON: marshalCard(card1), AccessToken: "tok-1"},
+		{HostID: card2.HostID, NodeCardJSON: marshalCard(card2), AccessToken: "tok-2"},
+	}, "hostid:self", nil)
+	if changedAgain {
+		t.Fatal("expected reconcile with unchanged cards to report changed=false")
+	}
+
+	// Simulate an endpoint update on peer-mac (same remote label) and a hostname rename on unrenamed peer-studio.
+	card1Updated := card1
+	card1Updated.Channels.LAN.Endpoints = []string{"https://10.0.0.99:8421"}
+	card1Updated = card1Updated.Normalized()
+	card2Renamed := card2
+	card2Renamed.Label = "Studio-New"
+	card2Renamed = card2Renamed.Normalized()
+
+	changedUpdate, _ := hs.reconcileICloudPeers([]applecloud.CloudNodeEntry{
+		{HostID: card1Updated.HostID, NodeCardJSON: marshalCard(card1Updated), AccessToken: "tok-1"},
+		{HostID: card2Renamed.HostID, NodeCardJSON: marshalCard(card2Renamed), AccessToken: "tok-2"},
+	}, "hostid:self", nil)
+	if !changedUpdate {
+		t.Fatal("expected reconcile after endpoint/label change to report changed=true")
+	}
+
+	listed, err := hs.list(true)
+	if err != nil {
+		t.Fatalf("hs.list: %v", err)
+	}
+	var gotMac, gotStudio *kongproto.HostRecord
+	for i := range listed.Hosts {
+		switch listed.Hosts[i].HostID {
+		case card1.HostID:
+			gotMac = &listed.Hosts[i]
+		case card2.HostID:
+			gotStudio = &listed.Hosts[i]
+		}
+	}
+	if gotMac == nil {
+		t.Fatal("missing peer-mac after update reconcile")
+	}
+	if gotMac.Label != "GPU Rig" {
+		t.Fatalf("reconcile overwrote custom label: got %q, want %q", gotMac.Label, "GPU Rig")
+	}
+	if gotMac.Icon != edited.Icon || gotMac.SSHAgent != edited.SSHAgent || !gotMac.Disabled {
+		t.Fatalf("reconcile lost basic edits: icon=%q sshAgent=%q disabled=%v", gotMac.Icon, gotMac.SSHAgent, gotMac.Disabled)
+	}
+	if !slices.Equal(gotMac.TransportSelections, []string{"p2p", "lan"}) {
+		t.Fatalf("reconcile lost TransportSelections: %+v", gotMac.TransportSelections)
+	}
+	if gotMac.RoutePolicy != edited.RoutePolicy || gotMac.P2PPolicy != edited.P2PPolicy {
+		t.Fatalf("reconcile lost route/p2p policy: route=%+v p2p=%+v", gotMac.RoutePolicy, gotMac.P2PPolicy)
+	}
+	if gotMac.RemoteDesktopMode != kongproto.RemoteDesktopModeAppleShare ||
+		gotMac.AppleShareAddr != "10.0.0.42:5900" || gotMac.AppleShareUser != "dev" {
+		t.Fatalf("reconcile lost remote desktop settings: mode=%q addr=%q user=%q",
+			gotMac.RemoteDesktopMode, gotMac.AppleShareAddr, gotMac.AppleShareUser)
+	}
+	if !slices.Contains(gotMac.Endpoints, "https://10.0.0.99:8421") {
+		t.Fatalf("reconcile did not update LAN endpoints: %+v", gotMac.Endpoints)
+	}
+	if gotStudio == nil || gotStudio.Label != "Studio-New" {
+		t.Fatalf("expected unrenamed iCloud peer to follow remote rename to Studio-New, got %+v", gotStudio)
 	}
 }

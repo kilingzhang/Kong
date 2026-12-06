@@ -132,7 +132,7 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 				cardLabel = altGW.Card.Label
 				cardHostname = altGW.Card.Capabilities.Hostname
 			}
-			switchLabel := tx.MobileSwitchOnlineGatewayFmt(kit.FirstDisplayHostLabel(altGW.Label, cardLabel, cardHostname, tx.DevicesPairedUnnamed()))
+			switchLabel := tx.MobileSwitchOnlineGatewayFmt(kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), altGW.Label, cardLabel, cardHostname))
 			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
 				Palette:       p,
 				CardBorder:    opts.CardBorder,

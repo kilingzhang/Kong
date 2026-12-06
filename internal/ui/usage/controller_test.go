@@ -342,3 +342,94 @@ func TestControllerEmbeddedPhoneTabLifecycle(t *testing.T) {
 	u.Dialogs.PriceDialogOpen = false
 	_ = context.Background()
 }
+
+func TestApplyRateLimitsFreshnessAndEnsureLimitsForServer(t *testing.T) {
+	h := newFakeHost()
+	h.hostIDs = []string{kit.LocalServerID, "host:remote-1", "host:remote-2"}
+	h.hostReady["host:remote-1"] = true
+	h.hostReady["host:remote-2"] = true
+	u := New(h)
+
+	// 1. Freshness guard preserves newer snapshot + metadata.
+	u.ApplyRateLimitsEvent("host:remote-1", kongproto.ProviderAccountLimits{
+		Driver:       kongproto.ProviderClaude,
+		AccountKey:   "claude:a@example.com",
+		Email:        "a@example.com",
+		PlanType:     "Max",
+		CheckedAt:    "2026-12-06T10:05:00Z",
+		Windows:      []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 100}},
+		ResetCredits: &kongproto.ResetCredits{AvailableCount: 1},
+	})
+	u.ApplyRateLimitsEvent("host:remote-1", kongproto.ProviderAccountLimits{
+		Driver:     kongproto.ProviderClaude,
+		AccountKey: "claude:a@example.com",
+		CheckedAt:  "2026-12-06T10:01:00Z",
+		Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 10}},
+	})
+	got := u.Limits["host:remote-1"].Accounts
+	if len(got) != 1 || got[0].Windows[0].UsedPercent != 100 || got[0].PlanType != "Max" {
+		t.Fatalf("stale event overwrote newer reading: %+v", got)
+	}
+
+	// 2. EnsureLimitsForServer fetches single target, respects cooldown, and isolates concurrent hosts.
+	var queuedPub []func()
+	asyncH := &deferredPublishHost{
+		fakeHost: newFakeHost(),
+		onPublish: func(fn func()) {
+			queuedPub = append(queuedPub, fn)
+		},
+	}
+	asyncH.hostIDs = []string{kit.LocalServerID, "host:remote-1", "host:remote-2"}
+	asyncH.hostReady["host:remote-1"] = true
+	asyncH.hostReady["host:remote-2"] = true
+	asyncH.rpcHandler = func(_ context.Context, hostID, _ string, _ any, out any) error {
+		snap := out.(*kongproto.LimitsSnapshot)
+		*snap = kongproto.LimitsSnapshot{
+			HostID: hostID,
+			Accounts: []kongproto.ProviderAccountLimits{{
+				Driver:     kongproto.ProviderClaude,
+				AccountKey: "claude:" + hostID,
+				Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 100}},
+			}},
+		}
+		return nil
+	}
+	u2 := New(asyncH)
+
+	u2.EnsureLimitsForServer("host:remote-1")
+	u2.EnsureLimitsForServer("host:remote-2")
+	u2.EnsureLimitsForServer("host:remote-1") // suppressed by in-flight LimitsLoading
+	if len(asyncH.rpcCalls) != 2 || len(queuedPub) != 2 {
+		t.Fatalf("expected 2 concurrent RPC calls and 2 queued publishes, got calls=%v pub=%d", asyncH.rpcCalls, len(queuedPub))
+	}
+	for _, fn := range queuedPub {
+		fn()
+	}
+	queuedPub = nil
+	if len(u2.Limits["host:remote-1"].Accounts) != 1 || len(u2.Limits["host:remote-2"].Accounts) != 1 {
+		t.Fatalf("expected both concurrent hosts populated, got r1=%+v r2=%+v", u2.Limits["host:remote-1"], u2.Limits["host:remote-2"])
+	}
+	u2.EnsureLimitsForServer("host:remote-1") // suppressed by cooldown after completion
+	if len(asyncH.rpcCalls) != 2 {
+		t.Fatalf("expected cooldown to suppress repeat EnsureLimitsForServer, got calls=%v", asyncH.rpcCalls)
+	}
+
+	// 3. ResetForGatewaySwitch increments LimitsGen and drops stale in-flight result.
+	u2.HostData.LimitsLastAutoAt["host:remote-1"] = time.Now().Add(-usageAutoLimitsCooldown - time.Second)
+	u2.EnsureLimitsForServer("host:remote-1")
+	if len(queuedPub) != 1 {
+		t.Fatalf("expected 1 queued publish after cooldown, got %d", len(queuedPub))
+	}
+	u2.ResetForGatewaySwitch()
+	queuedPub[0]()
+	if len(u2.Limits["host:remote-1"].Accounts) != 0 {
+		t.Fatalf("expected ResetForGatewaySwitch to discard stale EnsureLimitsForServer result, got %+v", u2.Limits["host:remote-1"])
+	}
+}
+
+type deferredPublishHost struct {
+	*fakeHost
+	onPublish func(func())
+}
+
+func (d *deferredPublishHost) PublishUI(fn func()) { d.onPublish(fn) }

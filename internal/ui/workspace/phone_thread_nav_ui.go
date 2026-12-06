@@ -149,7 +149,7 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 			sid = s
 		}
 	}
-	hostLbl := kit.FirstDisplayHostLabel(w.host.MobileServerLabel(sid), tx.DevicesPairedUnnamed())
+	hostLbl := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), w.host.MobileServerLabel(sid))
 
 	var gitSum kongrpc.FSGitSummaryOutput
 	gitErr := ""

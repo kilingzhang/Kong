@@ -135,17 +135,17 @@ func (s *Controller) ApplyClaudeStatus(serverID string, st agentproto.ClaudeStat
 		if rt.ProviderStat != nil {
 			rt.ProviderStat.ClaudeLoaded = true
 		}
-		return
+	} else if rt.GW != nil {
+		rt.GW.Mu.Lock()
+		if cur := rt.GW.Nodes[sid]; cur != nil {
+			cur.Providers.ClaudeStatus = st
+			cur.Providers.ClaudeLoaded = true
+		}
+		rt.GW.Mu.Unlock()
 	}
-	if rt.GW == nil {
-		return
+	if st.UsageLimits != nil && s.host != nil {
+		s.host.ApplyUsageRateLimitsEvent(sid, *st.UsageLimits)
 	}
-	rt.GW.Mu.Lock()
-	if cur := rt.GW.Nodes[sid]; cur != nil {
-		cur.Providers.ClaudeStatus = st
-		cur.Providers.ClaudeLoaded = true
-	}
-	rt.GW.Mu.Unlock()
 }
 
 func (s *Controller) ClaudeStatusForServer(serverID string) (agentproto.ClaudeStatus, bool) {

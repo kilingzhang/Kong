@@ -114,6 +114,7 @@ func stripMeshNodeHeavyData(nodes []kongrpc.MeshNodeSummary) []kongrpc.MeshNodeS
 		n.Terminals = nil
 		n.Drafts = nil
 		n.Extensions = nil
+		n.AccountLimits = nil
 		out[i] = n
 	}
 	return out
@@ -242,6 +243,31 @@ func (h *peerHub) broadcastPeerConnectedSnapshot(nodeID string, boot kongrpc.Boo
 			h.server.mu.Unlock()
 		}
 	}
+	h.broadcastPeerAccountLimits(nodeID, boot.AccountLimits)
+}
+
+func (h *peerHub) broadcastPeerAccountLimits(nodeID string, limits []kongproto.ProviderAccountLimits) {
+	if h == nil || h.server == nil || nodeID == "" || len(limits) == 0 {
+		return
+	}
+	h.server.mu.Lock()
+	hasUI := false
+	for _, cl := range h.server.clients {
+		if cl != nil && cl.ActiveConn != nil && !isMeshPeerClient(cl) {
+			hasUI = true
+			break
+		}
+	}
+	if !hasUI {
+		h.server.mu.Unlock()
+		return
+	}
+	for _, lim := range limits {
+		if rawLim, err := json.Marshal(lim); err == nil {
+			h.server.broadcastNodeEventRawLocked(nodeID, "account_rate_limits_updated", rawLim)
+		}
+	}
+	h.server.mu.Unlock()
 }
 
 func (h *peerHub) broadcastPeerDraftsSnapshot(nodeID string, drafts map[string]agentproto.ComposerDraft) {

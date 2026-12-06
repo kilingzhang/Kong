@@ -744,3 +744,71 @@ func TestNonForceHydratePreservesInFlightOlderAndTurnOmittedPulls(t *testing.T) 
 		}
 	}
 }
+
+func TestHydrateRunningSessionSettlesStaleHistoricalFailedTurnCommands(t *testing.T) {
+	a, _, _ := newHistoryTestController(t)
+	sess := agentproto.Session{
+		ID:                  "sess-hydrate-stale",
+		Status:              "running",
+		BackgroundTaskCount: 1,
+		UserSelection: agentproto.ExecutionProfile{
+			Driver:             agentproto.DriverClaude,
+			ProviderInstanceID: "claude:default",
+		},
+	}
+	a.State.Index.Sessions = []agentproto.Session{sess}
+
+	a.ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+		Session:      sess,
+		ActiveTurnID: "turn-2",
+		LastSeq:      42,
+		Turns: []agentproto.HydrateTurn{
+			{
+				TurnID: "turn-1",
+				Status: "failed",
+				Items: []agentproto.TurnItem{
+					{ID: "cmd-stale-1", Kind: "command", Status: "running", Command: "echo stale"},
+					{ID: "sub-keep-1", Kind: "subagent", Status: agentproto.SubagentStatusRunning},
+					{ID: "cmp-fail-1", Kind: "compaction", Status: "running"},
+				},
+			},
+			{
+				TurnID: "turn-2",
+				Status: "inProgress",
+				Items: []agentproto.TurnItem{
+					{ID: "cmd-live-2", Kind: "command", Status: "running", Command: "echo live"},
+				},
+			},
+		},
+	}, false, false)
+
+	sv := a.State.EnsureSessionView(sess.ID)
+	cmd1 := sv.LookupRenderItem("turn-1", "cmd-stale-1")
+	if cmd1 == nil || !cmd1.Completed || cmd1.Background || cmd1.Status != "completed" {
+		t.Fatalf("expected Turn 1 failed command settled and not marked background, got %+v", cmd1)
+	}
+	cmp1 := sv.LookupRenderItem("turn-1", "cmp-fail-1")
+	if cmp1 == nil || !cmp1.Completed || cmp1.Status != "failed" {
+		t.Fatalf("expected Turn 1 failed compaction settled as failed, got %+v", cmp1)
+	}
+	cmd2 := sv.LookupRenderItem("turn-2", "cmd-live-2")
+	if cmd2 == nil || cmd2.Completed || cmd2.Status != "running" {
+		t.Fatalf("expected active Turn 2 command to remain running, got %+v", cmd2)
+	}
+
+	// Older turn paging also settles stale historical running commands while running.
+	a.ApplyAgentOlderTurns(sess.ID, agentproto.OlderTurnsResult{
+		Turns: []agentproto.HydrateTurn{{
+			TurnID: "turn-0",
+			Status: "completed",
+			Items: []agentproto.TurnItem{
+				{ID: "cmd-older-0", Kind: "command", Status: "running"},
+				{ID: "th-older-0", Kind: "thought", Status: "completed"},
+			},
+		}},
+	})
+	cmd0 := sv.LookupRenderItem("turn-0", "cmd-older-0")
+	if cmd0 == nil || !cmd0.Completed || cmd0.Background || cmd0.Status != "completed" {
+		t.Fatalf("expected paged older Turn 0 stale command settled, got %+v", cmd0)
+	}
+}

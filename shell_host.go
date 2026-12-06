@@ -349,8 +349,11 @@ func (h *shellHost) AuxiliaryWindows() []*mygo.Window {
 	return []*mygo.Window{h.a.winLifecycle.settingsWin, h.a.settings.ThemeEditor.Editor}
 }
 
-func (h *shellHost) AllowQuit() bool          { return h.a.allowQuit }
-func (h *shellHost) AllowQuitBeforeRelaunch() { h.a.allowQuit = true }
+func (h *shellHost) AllowQuit() bool { return h.a.allowQuit }
+func (h *shellHost) AllowQuitBeforeRelaunch() {
+	h.a.allowQuit = true
+	h.a.releaseSingleInstance()
+}
 func (h *shellHost) UnhideForSettings() {
 	h.a.backgrounded = false
 	h.a.shell().UpdateDockVisibility()

@@ -8,6 +8,7 @@ import (
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"slices"
 	"strings"
 	"time"
 )
@@ -55,6 +56,31 @@ func (s *Session) BackgroundTaskItemID() string {
 		}
 	}
 	return bestID
+}
+
+// BackgroundTaskItemIDs returns the sorted tool_use IDs of all active non-subagent
+// background tasks so non-PTY UIs can mark running background commands explicitly.
+func (s *Session) BackgroundTaskItemIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || len(s.tasks.activeBgTasks) == 0 {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]bool, len(s.tasks.activeBgTasks))
+	for tid := range s.tasks.activeBgTasks {
+		itemID := s.bgTaskItemIDLocked(tid)
+		if itemID == "" || seen[itemID] {
+			continue
+		}
+		seen[itemID] = true
+		out = append(out, itemID)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	slices.Sort(out)
+	return out
 }
 
 // bgTaskItemIDLocked maps a background task to the tool_use ID of the command

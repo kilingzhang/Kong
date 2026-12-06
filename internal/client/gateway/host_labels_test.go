@@ -8,17 +8,27 @@ import (
 	"kong/internal/kongproto"
 )
 
-func TestRemoteHostsSnapshotPrefersHostnameOverSyntheticRemoteLabel(t *testing.T) {
+func TestRemoteHostsSnapshotStripsKongPrefixAndFallsBackWhenGeneric(t *testing.T) {
 	rt := gateway.NewRuntime()
-	rt.Hosts = []kongproto.HostRecord{{
-		ID:     "host:studio",
-		HostID: "hostid:studio",
-		Label:  "Kong-Studio-remote",
-		Card: &kongproto.NodeCard{
-			Label:        "Kong-Studio-remote",
-			Capabilities: kongproto.NodeCapabilities{Hostname: "studio-pc"},
+	rt.Hosts = []kongproto.HostRecord{
+		{
+			ID:     "host:remote",
+			HostID: "hostid:remote",
+			Label:  "Kong-dev-remote",
+			Card: &kongproto.NodeCard{
+				Label:        "Kong-dev-remote",
+				Capabilities: kongproto.NodeCapabilities{Hostname: "other-host"},
+			},
 		},
-	}}
+		{
+			ID:     "host:studio",
+			HostID: "hostid:studio",
+			Label:  "Kong",
+			Card: &kongproto.NodeCard{
+				Capabilities: kongproto.NodeCapabilities{Hostname: "studio-pc"},
+			},
+		},
+	}
 	p := prefs.Default()
 	mgr := gateway.NewManager(gateway.ManagerConfig{
 		RT:    &rt,
@@ -27,10 +37,13 @@ func TestRemoteHostsSnapshotPrefersHostnameOverSyntheticRemoteLabel(t *testing.T
 		Host:  &stubGatewayHost{desktop: true},
 	})
 	hosts := mgr.RemoteHostsSnapshot()
-	if len(hosts) != 1 {
-		t.Fatalf("remote hosts = %d, want 1", len(hosts))
+	if len(hosts) != 2 {
+		t.Fatalf("remote hosts = %d, want 2", len(hosts))
 	}
-	if got := hosts[0].Label; got != "studio-pc" {
-		t.Fatalf("synthetic remote label resolved to %q, want hostname studio-pc", got)
+	if got := hosts[0].Label; got != "dev-remote" {
+		t.Fatalf("hosts[0].Label = %q, want dev-remote", got)
+	}
+	if got := hosts[1].Label; got != "studio-pc" {
+		t.Fatalf("hosts[1].Label = %q, want studio-pc", got)
 	}
 }
