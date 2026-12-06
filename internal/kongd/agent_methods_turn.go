@@ -178,16 +178,10 @@ func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method stri
 		})
 
 	case "agent.turn.interrupt":
-		var in struct {
-			SessionID string `json:"session_id"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		if err := s.agent.InterruptTurn(ctx, in.SessionID); err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(map[string]any{"ok": true})
+		return s.handleAgentTurnInterruptMethod(ctx, payload, marshalResp)
+
+	case "agent.session.force_stop":
+		return s.handleAgentSessionForceStopMethod(ctx, payload, marshalResp)
 
 	case "agent.turn.extend_stall":
 		var in struct {
@@ -665,4 +659,41 @@ func (s *Server) dispatchAgentThreadsProfileMethod(ctx context.Context, method s
 	default:
 		return nil, errAgentMethodUnhandled
 	}
+}
+
+func (s *Server) handleAgentTurnInterruptMethod(ctx context.Context, payload json.RawMessage, marshalResp func(any) (json.RawMessage, *kongproto.APIError)) (json.RawMessage, *kongproto.APIError) {
+	var in struct {
+		SessionID  string `json:"session_id"`
+		Force      bool   `json:"force,omitempty"`
+		ClearQueue bool   `json:"clear_queue,omitempty"`
+	}
+	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+	}
+	if in.Force {
+		if err := s.agent.ForceStopSession(ctx, in.SessionID); err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"ok": true, "forced": true})
+	}
+	if in.ClearQueue {
+		s.agent.ClearQueuedTurns(in.SessionID)
+	}
+	if err := s.agent.InterruptTurn(ctx, in.SessionID); err != nil {
+		return nil, mapAgentError(err)
+	}
+	return marshalResp(map[string]any{"ok": true})
+}
+
+func (s *Server) handleAgentSessionForceStopMethod(ctx context.Context, payload json.RawMessage, marshalResp func(any) (json.RawMessage, *kongproto.APIError)) (json.RawMessage, *kongproto.APIError) {
+	var in struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+	}
+	if err := s.agent.ForceStopSession(ctx, in.SessionID); err != nil {
+		return nil, mapAgentError(err)
+	}
+	return marshalResp(map[string]any{"ok": true})
 }

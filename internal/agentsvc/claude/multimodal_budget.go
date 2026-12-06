@@ -56,12 +56,12 @@ func (c *claudeAttachmentCollector) appendImage(path, explicitMime string) bool 
 	if c.totalBase64Bytes+estB64 > protocol.MaxAttachmentBase64Bytes {
 		return false
 	}
-	mt := protocol.NormalizeImageMime(explicitMime, clean)
-	if mt == "" {
-		return false
-	}
 	data, err := readBoundedFile(clean, protocol.MaxAttachmentBase64Bytes)
 	if err != nil || len(data) == 0 {
+		return false
+	}
+	mt := protocol.ResolveImageMime(data, explicitMime, clean)
+	if mt == "" {
 		return false
 	}
 	actualB64 := protocol.Base64EncodedBlockBytes(int64(len(data)))

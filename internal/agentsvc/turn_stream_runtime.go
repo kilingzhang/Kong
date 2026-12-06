@@ -450,7 +450,7 @@ func (li *liveStreamItem) replaceItem(item agentproto.TurnItem) {
 	li.item = item
 }
 
-func (st *sessionStreamState) noteLiveEventLocked(ev agentproto.SessionEvent) {
+func (st *sessionStreamState) noteLiveEventWithOutputLocked(ev agentproto.SessionEvent, cmdOutput *CommandOutputHub) {
 	turnID := ev.TurnID
 	if turnID == "" {
 		turnID = st.activeTurnID
@@ -507,14 +507,11 @@ func (st *sessionStreamState) noteLiveEventLocked(ev agentproto.SessionEvent) {
 			appendLiveText(&li.item.ThoughtText, &li.thoughtText, ev.Delta, maxHydrateItemTextBytes)
 		}
 	case "command_output_delta":
-		if ev.TurnID != "" && (st.activeTurnID == "" || ev.TurnID != st.activeTurnID) {
-			break
-		}
-		if li := st.lookupLiveItemLocked(turnID, ev.ItemID); li != nil {
+		if li := st.lookupLiveCommandItemLocked(ev, turnID); li != nil {
 			if li.item.Kind == "" {
 				li.item.Kind = "command"
 			}
-			li.item.Output = truncateHeadTailUTF8Bytes(li.item.Output+ev.Delta, maxItemOutputBytes)
+			li.item.Output = cmdOutput.Append(ev.SessionID, ev.ItemID, li.item.Output, ev.Delta)
 		}
 	case "file_change_delta":
 		if li := st.upsertLiveItemLocked(turnID, ev.ItemID); li != nil {
@@ -554,6 +551,7 @@ func (st *sessionStreamState) noteLiveEventLocked(ev agentproto.SessionEvent) {
 		}
 	case "item_completed":
 		st.noteLiveItemCompletedLocked(ev, turnID)
+		cmdOutput.ClearItem(ev.SessionID, ev.ItemID)
 	case "turn_completed":
 		st.noteLiveTurnCompletedLocked(ev)
 	case "thread_reverted":
@@ -679,6 +677,64 @@ func (st *sessionStreamState) noteLiveTurnCompletedLocked(ev agentproto.SessionE
 	}
 }
 
+func (s *Service) pruneLiveStreamTurnItems(sessionID, turnID, status string, promptDropped bool, discardSteerIDs, discardItemIDs []string) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	discard := make(map[string]bool, len(discardSteerIDs)+len(discardItemIDs))
+	for _, id := range discardSteerIDs {
+		if clean := strings.TrimSpace(id); clean != "" {
+			discard[clean] = true
+		}
+	}
+	for _, id := range discardItemIDs {
+		if clean := strings.TrimSpace(id); clean != "" {
+			discard[clean] = true
+		}
+	}
+	turnStatus := strings.ToLower(strings.TrimSpace(status))
+	isAbort := turnStatus == "interrupted" || turnStatus == "failed" || turnStatus == "error"
+	if !promptDropped && len(discard) == 0 && !isAbort {
+		return
+	}
+	s.streams.streamMu.Lock()
+	defer s.streams.streamMu.Unlock()
+	st := s.streams.streamBySession[sessionID]
+	if st == nil {
+		return
+	}
+	prefix := turnID + "\x00"
+	kept := st.liveOrder[:0]
+	for _, k := range st.liveOrder {
+		if turnID != "" && !strings.HasPrefix(k, prefix) {
+			kept = append(kept, k)
+			continue
+		}
+		li := st.liveItems[k]
+		if li != nil {
+			if discard[li.item.ID] || (promptDropped && li.item.Kind == "user" && li.item.Phase != "steer") {
+				if s.batcher != nil {
+					s.batcher.DiscardItem(sessionID, turnID, li.item.ID)
+				}
+				s.streams.cmdOutput.ClearItem(sessionID, li.item.ID)
+				delete(st.liveItems, k)
+				continue
+			}
+			if isAbort && li.item.Kind == "plan" && (li.item.Status == "" || li.item.Status == "running" || li.item.Status == "inProgress") {
+				li.item.Status = turnStatus
+			}
+		}
+		kept = append(kept, k)
+	}
+	st.liveOrder = kept
+	if isAbort && turnID != "" {
+		if plan, ok := st.turnPlans[turnID]; ok && (plan.Status == "" || plan.Status == "running" || plan.Status == "inProgress") {
+			plan.Status = turnStatus
+			st.turnPlans[turnID] = plan
+		}
+	}
+}
+
 func (s *Service) deliverSessionEvent(ev agentproto.SessionEvent) {
 	if ev.Type == "turn_completed" && ev.CompletedAtMs <= 0 {
 		ev.CompletedAtMs = time.Now().UnixMilli()
@@ -720,7 +776,7 @@ func (s *Service) deliverSessionEvent(ev agentproto.SessionEvent) {
 		st := s.ensureSessionStreamLocked(ev.SessionID)
 		st.lastSeq++
 		ev.Seq = st.lastSeq
-		st.noteLiveEventLocked(ev)
+		st.noteLiveEventWithOutputLocked(ev, s.streams.cmdOutput)
 		s.streams.replay.record(&st.replay, ev)
 		s.streams.streamMu.Unlock()
 	}
@@ -886,6 +942,7 @@ func (s *Service) resetSessionLiveStreamBuffers(sessionID string) {
 		clear(st.reasoningPartIdx)
 	}
 	s.streams.streamMu.Unlock()
+	s.streams.cmdOutput.ClearSession(sessionID)
 }
 
 func (s *Service) clearSessionStreamState(sessionID string) {
@@ -898,6 +955,7 @@ func (s *Service) clearSessionStreamState(sessionID string) {
 		delete(s.streams.streamBySession, sessionID)
 	}
 	s.streams.streamMu.Unlock()
+	s.streams.cmdOutput.ClearSession(sessionID)
 }
 
 // noteReasoningContentChunk returns a leading separator if item/reasoning/textDelta moved to a new ContentIndex.

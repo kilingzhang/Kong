@@ -653,16 +653,20 @@ func (a *Controller) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 			a.SetAgentSessionStatus(sessionID, res.Session.Status, res.Session.LastError)
 		}
 		if it := findAgentItemByOptKey(sv, optID); it != nil {
-			oldTurnID := it.TurnID
-			if !res.Steered && it.Phase == "steer" {
-				it.Phase = ""
-				sv.ContentSeq++
-			}
-			if res.TurnID != "" && it.TurnID != res.TurnID {
-				sv.UnindexRenderItemID(oldTurnID, it.ID)
-				it.TurnID = res.TurnID
-				sv.IndexRenderItem(it)
-				sv.ContentSeq++
+			if !res.Steered && res.TurnID == "" {
+				removeUnacceptedOptimisticAgentItem(sv, optID)
+			} else {
+				oldTurnID := it.TurnID
+				if !res.Steered && it.Phase == "steer" {
+					it.Phase = ""
+					sv.ContentSeq++
+				}
+				if res.TurnID != "" && it.TurnID != res.TurnID {
+					sv.UnindexRenderItemID(oldTurnID, it.ID)
+					it.TurnID = res.TurnID
+					sv.IndexRenderItem(it)
+					sv.ContentSeq++
+				}
 			}
 		}
 		a.Host.InvalidateAllWindows()

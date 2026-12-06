@@ -378,6 +378,35 @@ func (s *ThreadService) ShellCommand(ctx context.Context, params ThreadShellComm
 	return ThreadShellCommandResponse{}, nil
 }
 
+// ThreadBackgroundTerminalsListParams lists active background terminals for a thread.
+type ThreadBackgroundTerminalsListParams struct {
+	ThreadID string `json:"threadId"`
+}
+
+// BackgroundTerminalInfo describes one active background terminal reported by thread/backgroundTerminals/list.
+type BackgroundTerminalInfo struct {
+	ProcessID string `json:"processId"`
+	Command   string `json:"command,omitempty"`
+}
+
+// ThreadBackgroundTerminalsListResponse is the response from thread/backgroundTerminals/list.
+type ThreadBackgroundTerminalsListResponse struct {
+	Terminals []BackgroundTerminalInfo `json:"terminals,omitempty"`
+	Data      []BackgroundTerminalInfo `json:"data,omitempty"`
+}
+
+// ListBackgroundTerminals returns running background terminals for the thread.
+func (s *ThreadService) ListBackgroundTerminals(ctx context.Context, params ThreadBackgroundTerminalsListParams) ([]BackgroundTerminalInfo, error) {
+	var response ThreadBackgroundTerminalsListResponse
+	if err := s.client.sendRequest(ctx, methodThreadBackgroundTerminalsList, params, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Terminals) > 0 {
+		return response.Terminals, nil
+	}
+	return response.Data, nil
+}
+
 // ThreadBackgroundTerminalsCleanParams selects the single thread to clean up.
 type ThreadBackgroundTerminalsCleanParams struct {
 	ThreadID string `json:"threadId"`

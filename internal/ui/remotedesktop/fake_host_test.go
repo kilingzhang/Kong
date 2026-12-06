@@ -38,6 +38,7 @@ type fakeHost struct {
 	conns                 map[string]HostConnInfo
 	ingress               IngressHostSnapshot
 	enrichment            HostEnrichmentSnapshot
+	p2pDialFor            func(rec kongproto.HostRecord, ep string) func(context.Context) (meshconn.P2PDialResult, error)
 	blockServers          map[string]string
 	quickInputs           []QuickInput
 	nextQuickSeq          int
@@ -100,7 +101,10 @@ func (h *fakeHost) FetchICloudPeerHosts(context.Context) {}
 func (h *fakeHost) AskpassHandlerForHost(string, string) sshaskpass.PromptHandler {
 	return nil
 }
-func (h *fakeHost) P2PDialFor(kongproto.HostRecord, string) func(context.Context) (meshconn.P2PDialResult, error) {
+func (h *fakeHost) P2PDialFor(rec kongproto.HostRecord, ep string) func(context.Context) (meshconn.P2PDialResult, error) {
+	if h != nil && h.p2pDialFor != nil {
+		return h.p2pDialFor(rec, ep)
+	}
 	return nil
 }
 func (h *fakeHost) IngressHostSnapshot() IngressHostSnapshot       { return h.ingress }

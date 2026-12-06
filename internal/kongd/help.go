@@ -86,6 +86,7 @@ func builtinMethodDocs() []kongproto.MethodDoc {
 		{Name: "agent.session.dismiss_warning", Description: "Dismiss a warning; stable configuration warnings stay dismissed across sessions and restarts."},
 		{Name: "agent.turn.start", Description: "Start a multi-turn Codex prompt in the target session."},
 		{Name: "agent.turn.interrupt", Description: "Interrupt an active turn in the target session."},
+		{Name: "agent.session.force_stop", Description: "Forcibly abort active and queued work and close the live session."},
 		{Name: "agent.turn.extend_stall", Description: "Snooze stall warning and extend the auto-stop deadline for an active turn or stalled background task."},
 		{Name: "creation.status", Description: "Inspect Creation Mode slot, toolchain, build, and creation patch status."},
 		{Name: "creation.open_session", Description: "Open the isolated creation Codex session (bootstraps local source when available)."},

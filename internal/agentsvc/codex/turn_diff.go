@@ -47,13 +47,60 @@ func (st *turnDiffState) render() string {
 	return b.String()
 }
 
+// quotedPatchPath formats a git patch header path with C-style quoting whenever
+// it contains spaces, quotes, backslashes, or control characters (#45994).
+func quotedPatchPath(prefix, path string) string {
+	needsQuote := false
+	for i := 0; i < len(path); i++ {
+		b := path[i]
+		if b <= 0x20 || b == 0x7f || b == '"' || b == '\\' {
+			needsQuote = true
+			break
+		}
+	}
+	raw := prefix + path
+	if !needsQuote {
+		return raw
+	}
+	var b strings.Builder
+	b.Grow(len(raw) + 8)
+	b.WriteByte('"')
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		switch ch {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		default:
+			if ch < 0x20 || ch == 0x7f {
+				fmt.Fprintf(&b, `\%03o`, ch)
+			} else {
+				b.WriteByte(ch)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
 // renderTurnDiffBlock renders one applied file change as a git-style unified
 // diff block in the same layout as a turn/diff/updated payload.
 func renderTurnDiffBlock(ch agentproto.FileChangeMeta) string {
 	oldPath := ch.Path
 	newPath := ch.Path
-	left := "a/" + oldPath
-	right := "b/" + newPath
+	left := quotedPatchPath("a/", oldPath)
+	right := quotedPatchPath("b/", newPath)
 	switch ch.Kind {
 	case "add":
 		left = "/dev/null"
@@ -62,12 +109,12 @@ func renderTurnDiffBlock(ch agentproto.FileChangeMeta) string {
 	default:
 		if ch.MovePath != "" {
 			newPath = ch.MovePath
-			right = "b/" + newPath
+			right = quotedPatchPath("b/", newPath)
 		}
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "diff --git a/%s b/%s\n", oldPath, newPath)
+	fmt.Fprintf(&b, "diff --git %s %s\n", quotedPatchPath("a/", oldPath), quotedPatchPath("b/", newPath))
 	switch ch.Kind {
 	case "add":
 		b.WriteString("new file mode 100644\n")

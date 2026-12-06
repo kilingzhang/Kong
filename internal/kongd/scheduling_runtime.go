@@ -30,6 +30,7 @@ import (
 	"kong/internal/agentsvc/worktree"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 )
 
 // SchedulingRuntimeOptions configures wiring concrete drivers, worktrees, ctrlmcp gateway,
@@ -700,9 +701,68 @@ func (s *Server) AgentService() *agentsvc.Service {
 	return s.agent
 }
 
+type plannedHostEndpoint struct {
+	channel  string
+	endpoint string
+}
+
+func (s *Server) localNetSnapshotForDial() meshconn.LocalNetSnapshot {
+	if s != nil && s.transports.peerHub != nil {
+		s.transports.peerHub.mu.RLock()
+		fn := s.transports.peerHub.localNetFn
+		s.transports.peerHub.mu.RUnlock()
+		if fn != nil {
+			return fn(context.Background())
+		}
+	}
+	snap := meshconn.DetectLocalNetSnapshot()
+	if s != nil && s.tailnetReady() {
+		snap.TailscaleReady = true
+		snap.HasAnyNetwork = true
+	}
+	return snap
+}
+
+func planRemoteAgentHostEndpoints(rec kongproto.HostRecord, snap meshconn.LocalNetSnapshot) ([]plannedHostEndpoint, error) {
+	plan := meshconn.BuildHostDialPlan(dialInputFromHostRecord(rec), snap, "")
+	var out []plannedHostEndpoint
+	seen := make(map[string]bool)
+	for _, cand := range plan.Candidates {
+		for _, rawEP := range cand.Endpoints {
+			ep := strings.TrimSpace(rawEP)
+			if ep == "" || seen[ep] {
+				continue
+			}
+			seen[ep] = true
+			out = append(out, plannedHostEndpoint{channel: cand.Channel, endpoint: ep})
+		}
+	}
+	fixed := kongproto.NormalizeHostRoutePolicy(rec.RoutePolicy).FixedChannel()
+	if len(out) == 0 {
+		if fixed != "" {
+			return nil, fmt.Errorf("remote host %q pinned route %q is unavailable", rec.Label, fixed)
+		}
+		for _, rawEP := range kongproto.SortEndpointsByPreference(rec.Endpoints) {
+			ep := strings.TrimSpace(rawEP)
+			if ep == "" || seen[ep] {
+				continue
+			}
+			seen[ep] = true
+			out = append(out, plannedHostEndpoint{
+				channel:  kongproto.TransportForEndpoint(ep),
+				endpoint: ep,
+			})
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("remote host %q has no dialable endpoint", rec.Label)
+	}
+	return out, nil
+}
+
 // dialRemoteAgentHost connects to a configured paired remote kongd host over kong.control.v1
 // for remote.Driver cross-host child execution, preferring the server's live PeerHub connection
-// and falling back to full multi-channel dialing (LAN, Tailnet, P2P, Relay, SSH).
+// and falling back to host-policy-filtered multi-channel dialing.
 func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remote.ControlClient, error) {
 	want := strings.TrimSpace(serverID)
 	if s.transports.peerHub != nil {
@@ -735,26 +795,32 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 			break
 		}
 	}
-	if found == nil || len(found.Endpoints) == 0 {
-		return nil, fmt.Errorf("remote host %q not found or has no endpoint", serverID)
+	if found == nil {
+		return nil, fmt.Errorf("remote host %q not found", serverID)
+	}
+	planned, pErr := planRemoteAgentHostEndpoints(*found, s.localNetSnapshotForDial())
+	if pErr != nil {
+		return nil, pErr
 	}
 
 	adapter := &remoteControlClientAdapter{
 		subs: make(map[uint64]remoteEventSub),
 	}
-	endpoints := kongproto.SortEndpointsByPreference(found.Endpoints)
 	var cli *kongrpc.Client
 	var lastErr error
-	for _, ep := range endpoints {
+	for _, cand := range planned {
+		tailnetDial, p2pDial, irohRelayURL, directAddrs := buildPeerTransportDialers(s, *found, cand.channel, cand.endpoint)
 		c, dErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-			Endpoint:        ep,
+			Endpoint:        cand.endpoint,
 			HostLabel:       found.Label,
 			BearerToken:     found.Token,
 			TLSFingerprint:  found.TLSFingerprint,
-			IrohRelayURL:    found.IrohRelayURL,
-			IrohDirectAddrs: found.IrohDirectAddrs,
+			IrohRelayURL:    irohRelayURL,
+			IrohDirectAddrs: directAddrs,
 			RelayURL:        found.RelayURL,
 			SSHAgent:        found.SSHAgent,
+			TailnetDial:     tailnetDial,
+			P2PDial:         p2pDial,
 			ClientLabel:     "kongd-remote-driver",
 			ClientKind:      "agent",
 			OnEvent:         adapter.onEvent,

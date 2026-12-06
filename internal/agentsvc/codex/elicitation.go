@@ -122,17 +122,23 @@ func (d *Driver) handleMcpElicitationHost(ctx context.Context, params protocol.M
 		stdProps = params.RequestedSchema.Properties
 		stdReq = params.RequestedSchema.Required
 	}
+	cwd := sess.WorktreePath
+	if _, proj, found := d.svc.FindSessionByID(sess.ID); found {
+		cwd = firstNonEmpty(d.svc.ResolveSessionCwd(sess, proj), cwd)
+	}
 	req := agentproto.PendingRequest{
 		Kind:              agentproto.PendingRequestMcpElicitation,
 		SessionID:         sess.ID,
 		ThreadID:          params.ThreadID,
 		TurnID:            d.svc.ResolveTurnIDForThread(sess, params.ThreadID, derefStr(params.TurnID)),
 		ItemID:            derefStr(params.ElicitationID),
+		Cwd:               cwd,
 		Reason:            params.Message,
 		ServerName:        params.ServerName,
 		ElicitationMode:   string(params.Mode),
 		ElicitationURL:    derefStr(params.URL),
 		ElicitationFields: agentsvc.ParseMCPElicitationFields(string(params.Mode), stdProps, stdReq, nil),
+		PushHooks:         agentsvc.DetectGitPushRepoHooks(cwd, params.Message),
 	}
 	agentsvc.ApplySubagentAttribution(&req, subagent)
 

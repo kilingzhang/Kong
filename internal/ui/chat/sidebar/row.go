@@ -79,28 +79,18 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	priority := sidebarPriority(sess, pendingCount)
 	statusLabel, statusTip := "", ""
 	statusTone := statusColors.Completed
-	if sess.HasUnread && sess.Triage != nil && sess.Triage.LoopAlert != nil && !sess.HasActiveWork() {
-		loopTitle := tx.SidebarLoopObservedTitle()
-		if sess.Triage.LoopAlert.PausedTurn {
-			loopTitle = tx.SidebarLoopPausedTitle()
-		}
-		statusLabel = tx.SidebarStatusLoopAlert()
-		statusTip = kit.FirstNonEmptyString(sess.Triage.LoopAlert.Reason, loopTitle)
-		statusTone = statusColors.Pending
-	} else {
-		switch priority {
-		case sidebarUnreadFailure:
-			statusLabel = tx.SidebarUnreadFailure()
-			statusTip = tx.AgentUnreadErrorBadgeTooltip()
-			statusTone = statusColors.Failed
-		case sidebarUnreadResult:
-			statusTip = tx.AgentUnreadBadgeTooltip()
-			if sess.Triage != nil && sess.Triage.PlanReady {
-				statusLabel = tx.SidebarStatusPlanReady()
-				statusTone = statusColors.PlanReady
-			} else {
-				statusLabel = tx.SidebarUnreadResult()
-			}
+	switch priority {
+	case sidebarUnreadFailure:
+		statusLabel = tx.SidebarUnreadFailure()
+		statusTip = tx.AgentUnreadErrorBadgeTooltip()
+		statusTone = statusColors.Failed
+	case sidebarUnreadResult:
+		statusTip = tx.AgentUnreadBadgeTooltip()
+		if sess.Triage != nil && sess.Triage.PlanReady {
+			statusLabel = tx.SidebarStatusPlanReady()
+			statusTone = statusColors.PlanReady
+		} else {
+			statusLabel = tx.SidebarUnreadResult()
 		}
 	}
 	proj, hasProj := s.h.FindProject(sess.ProjectID)

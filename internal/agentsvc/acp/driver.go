@@ -486,9 +486,18 @@ type Session struct {
 	turnHasUsageUpdate      bool
 	turnUsageUpdateSnap     agentproto.TokenUsageSnapshot
 	turnSawCompaction       bool
+	bg                      acpBackgroundState
+}
+
+const acpForceKillAfter = 5 * time.Second
+
+type acpBackgroundState struct {
+	outlivingBgTools   map[string]inFlightACPTool
+	carryoverSubagents map[string]struct{}
 }
 
 type inFlightACPTool struct {
+	TurnID      string
 	ItemKind    string
 	StepKind    agentsvc.StepKind
 	ToolName    string
@@ -524,6 +533,27 @@ func (s *Session) CurrentEffort() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.effort
+}
+
+// RunningBackgroundTaskCount reports tracked outliving background tools/subagents on s.
+func (s *Session) RunningBackgroundTaskCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.bg.outlivingBgTools) + len(s.bg.carryoverSubagents)
+}
+
+// BackgroundTaskItemIDs returns the IDs of outliving background tool items on s.
+func (s *Session) BackgroundTaskItemIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.bg.outlivingBgTools) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(s.bg.outlivingBgTools))
+	for id := range s.bg.outlivingBgTools {
+		out = append(out, id)
+	}
+	return out
 }
 
 func (s *Session) CurrentMode() string {

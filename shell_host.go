@@ -538,9 +538,6 @@ func (h *shellHost) TrayTriageItems(limit int) ([]shellui.TrayTriageItem, int) {
 	for _, sess := range ranked {
 		prev := h.a.chatCtrl().AgentSessionPreviewInfo(sess.ID)
 		statusLabel := prev.StatusTitle
-		if prev.StatusKind == "loop" {
-			statusLabel = tx.SidebarStatusLoopAlert()
-		}
 		diffSummary := ""
 		if prev.AddedLines > 0 || prev.DeletedLines > 0 {
 			diffSummary = tx.DecisionDeckDiffStats(prev.AddedLines, prev.DeletedLines)

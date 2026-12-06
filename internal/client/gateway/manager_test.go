@@ -68,6 +68,24 @@ type stubGatewayHost struct {
 		sid string
 		lim kongproto.ProviderAccountLimits
 	}
+	policyChanges []stubPolicyChange
+	routeSwitches []stubRouteSwitch
+}
+
+type stubPolicyChange struct {
+	recordID  string
+	hostID    string
+	prevRoute kongproto.HostRoutePolicy
+	nextRoute kongproto.HostRoutePolicy
+	prevP2P   kongproto.HostP2PPolicy
+	nextP2P   kongproto.HostP2PPolicy
+}
+
+type stubRouteSwitch struct {
+	recordID       string
+	hostID         string
+	activeChannel  string
+	activeEndpoint string
 }
 
 type stubReattachCall struct {
@@ -99,8 +117,26 @@ func (h *stubGatewayHost) RemoteMediaCacheDir() string                          
 func (h *stubGatewayHost) LocalSettingsTargetLabel(locales.Messages) string                  { return "This Mac" }
 func (h *stubGatewayHost) Msg() locales.Messages                                             { return locales.In("en") }
 func (h *stubGatewayHost) TransportBadgeText(locales.Messages, string) string                { return "TCP" }
-func (h *stubGatewayHost) InvalidateAgentCodeLinkCachesForServer(string)                     {}
-func (h *stubGatewayHost) NotifyRemoteDesktopNetworkOrHostReady(string)                      {}
+func (h *stubGatewayHost) InvalidateAgentCodeLinkCachesForServer(string) {}
+func (h *stubGatewayHost) NotifyRemoteDesktopNetworkOrHostReady(string)  {}
+func (h *stubGatewayHost) NotifyRemoteDesktopRoutePolicyChanged(recordID, hostID string, prevRoute, nextRoute kongproto.HostRoutePolicy, prevP2P, nextP2P kongproto.HostP2PPolicy) {
+	h.policyChanges = append(h.policyChanges, stubPolicyChange{
+		recordID:  recordID,
+		hostID:    hostID,
+		prevRoute: prevRoute,
+		nextRoute: nextRoute,
+		prevP2P:   prevP2P,
+		nextP2P:   nextP2P,
+	})
+}
+func (h *stubGatewayHost) NotifyRemoteDesktopHostRouteChanged(recordID, hostID, activeChannel, activeEndpoint string) {
+	h.routeSwitches = append(h.routeSwitches, stubRouteSwitch{
+		recordID:       recordID,
+		hostID:         hostID,
+		activeChannel:  activeChannel,
+		activeEndpoint: activeEndpoint,
+	})
+}
 func (h *stubGatewayHost) SyncTrayMenu()                                                     {}
 func (h *stubGatewayHost) SyncUIDispatchEvidence()                                           {}
 func (h *stubGatewayHost) RecordDiag(string, string, map[string]any)                         {}
@@ -1208,5 +1244,119 @@ func TestAcceptServerStatusPreservesRelayURLAndMirrorsFixedRelay(t *testing.T) {
 	if srv.PrefsSync.SettingsQueued || srv.PrefsSync.SettingsDirty {
 		t.Fatalf("AcceptServerStatus should not queue settings overwrite: queued=%v dirty=%v",
 			srv.PrefsSync.SettingsQueued, srv.PrefsSync.SettingsDirty)
+	}
+}
+
+func TestApplyHostsListOutputNotifiesRemoteDesktopOnPolicyChange(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	host := &stubGatewayHost{desktop: true}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostID: "hostid:self"}},
+		Prefs: &p,
+		Host:  host,
+	})
+
+	baseHost := kongproto.HostRecord{
+		ID:        "host:peer-1",
+		HostID:    "hostid:peer-1",
+		Label:     "Peer 1",
+		Endpoints: []string{"https://100.64.0.3:8421"},
+		RoutePolicy: kongproto.HostRoutePolicy{
+			Mode: kongproto.HostRouteModeAuto,
+		},
+		P2PPolicy: kongproto.HostP2PPolicy{
+			Mode: kongproto.HostP2PRouteModeAuto,
+		},
+	}
+
+	// Initial load must not fire change notifications.
+	mgr.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: []kongproto.HostRecord{baseHost}})
+	if len(host.policyChanges) != 0 {
+		t.Fatalf("initial ApplyHostsListOutput fired %d policy changes, want 0", len(host.policyChanges))
+	}
+
+	// Switching RoutePolicy to fixed P2P notifies Remote Desktop once.
+	fixedP2P := baseHost
+	fixedP2P.RoutePolicy = kongproto.HostRoutePolicy{Mode: kongproto.HostRouteModeFixed, Channel: kongproto.HostRouteChannelP2P}
+	mgr.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: []kongproto.HostRecord{fixedP2P}})
+	if len(host.policyChanges) != 1 {
+		t.Fatalf("expected 1 policy change after switching to fixed P2P, got %d", len(host.policyChanges))
+	}
+	ch1 := host.policyChanges[0]
+	if ch1.recordID != "host:peer-1" || ch1.hostID != "hostid:peer-1" ||
+		ch1.prevRoute.FixedChannel() != "" || ch1.nextRoute.FixedChannel() != kongproto.HostRouteChannelP2P {
+		t.Fatalf("unexpected first policy change: %+v", ch1)
+	}
+
+	// Echoed hosts_changed with identical policies must not fire duplicates.
+	mgr.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: []kongproto.HostRecord{fixedP2P}})
+	if len(host.policyChanges) != 1 {
+		t.Fatalf("identical ApplyHostsListOutput fired duplicate notification: got %d", len(host.policyChanges))
+	}
+
+	// Changing P2PPolicy while staying fixed on P2P notifies again.
+	relayOnly := fixedP2P
+	relayOnly.P2PPolicy = kongproto.HostP2PPolicy{Mode: kongproto.HostP2PRouteModeRelayOnly, RelayURL: "https://relay.example:7842"}
+	mgr.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: []kongproto.HostRecord{relayOnly}})
+	if len(host.policyChanges) != 2 {
+		t.Fatalf("expected 2 policy changes after P2PPolicy update, got %d", len(host.policyChanges))
+	}
+	if !host.policyChanges[1].nextP2P.RelayOnly() {
+		t.Fatalf("expected second policy change to record relay_only, got %+v", host.policyChanges[1])
+	}
+}
+
+func TestApplyMeshNodesSnapshotNotifiesRemoteDesktopOnActiveRouteSwitch(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	host := &stubGatewayHost{desktop: true}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostID: "hostid:self"}},
+		Prefs: &p,
+		Host:  host,
+	})
+
+	p2pEP := "p2p://" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{{
+		ID:             "host:peer-1",
+		HostID:         "hostid:peer-1",
+		Label:          "Peer 1",
+		Online:         true,
+		ActiveRoute:    "tailscale",
+		ActiveEndpoint: "https://100.64.0.3:8421",
+	}})
+	if len(host.routeSwitches) != 0 {
+		t.Fatalf("initial connect fired route switches: %+v", host.routeSwitches)
+	}
+
+	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{{
+		ID:             "host:peer-1",
+		HostID:         "hostid:peer-1",
+		Label:          "Peer 1",
+		Online:         true,
+		ActiveRoute:    "tailscale",
+		ActiveEndpoint: "https://100.64.0.3:8421",
+	}})
+	if len(host.routeSwitches) != 0 {
+		t.Fatalf("unchanged route fired route switches: %+v", host.routeSwitches)
+	}
+
+	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{{
+		ID:             "host:peer-1",
+		HostID:         "hostid:peer-1",
+		Label:          "Peer 1",
+		Online:         true,
+		ActiveRoute:    "p2p",
+		ActiveEndpoint: p2pEP,
+	}})
+	if len(host.routeSwitches) != 1 {
+		t.Fatalf("expected 1 route switch notification, got %+v", host.routeSwitches)
+	}
+	sw := host.routeSwitches[0]
+	if sw.recordID != "host:peer-1" || sw.hostID != "hostid:peer-1" || sw.activeChannel != "p2p" || sw.activeEndpoint != p2pEP {
+		t.Fatalf("unexpected route switch: %+v", sw)
 	}
 }

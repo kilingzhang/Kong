@@ -16,9 +16,8 @@ import (
 )
 
 const (
-	defaultMaxSchedulerContinuations = 64
-	schedulerContextOpenTag          = "<kong_scheduler_context>"
-	schedulerContextCloseTag         = "</kong_scheduler_context>"
+	schedulerContextOpenTag  = "<kong_scheduler_context>"
+	schedulerContextCloseTag = "</kong_scheduler_context>"
 )
 
 type managedProviderSession struct {
@@ -50,6 +49,14 @@ func (m *managedProviderSession) markDetached() {
 
 type selectionSwitchingSession interface {
 	SwitchSelectionInSession(ctx context.Context, profile agentproto.ExecutionProfile, runtimeMode string) error
+}
+
+type pendingSelectionQueueSession interface {
+	QueuePendingSelection(profile agentproto.ExecutionProfile)
+}
+
+type steerOwnTurnChecker interface {
+	SteerNeedsOwnTurn(ctx context.Context, req ProviderTurnRequest) bool
 }
 
 type activeTurnTracking struct {
@@ -122,27 +129,6 @@ func (s *Service) NotifyUserInterjection(sessionID, text string) {
 			fn(sid, text)
 		}
 	}
-}
-
-// SetMaxSchedulerContinuations overrides the loop-protection ceiling for automatic OnTurnSettled continuations.
-func (s *Service) SetMaxSchedulerContinuations(limit int) {
-	s.hooks.hookMu.Lock()
-	if limit > 0 {
-		s.hooks.maxSchedContinuations = limit
-	} else {
-		s.hooks.maxSchedContinuations = defaultMaxSchedulerContinuations
-	}
-	s.hooks.hookMu.Unlock()
-}
-
-func (s *Service) maxSchedulerContinuations() int {
-	s.hooks.hookMu.RLock()
-	limit := s.hooks.maxSchedContinuations
-	s.hooks.hookMu.RUnlock()
-	if limit <= 0 {
-		return defaultMaxSchedulerContinuations
-	}
-	return limit
 }
 
 // RecordControlSignal records an internal control tool invocation (goal_complete, plan_exit,
@@ -219,10 +205,14 @@ func (s *Service) EmitGoalState(sessionID string, goal *agentproto.GoalState) {
 
 func (s *Service) pauseActiveGoalOnKernelStop(sessionID, title, reason string) {
 	now := time.Now()
+	keepWake := s.sessionHasDelegatedWake(sessionID)
 	paused := false
 	updated, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 		if st.Schedulers.Goal != nil && agentproto.NormalizeThreadGoalStatus(st.Schedulers.Goal.Status) == "active" {
 			st.Schedulers.Goal.Status = "paused"
+			if keepWake {
+				st.Schedulers.Goal.ResumeOnWake = true
+			}
 			st.Schedulers.Goal.UpdatedAt = now.Unix()
 			paused = true
 		}
@@ -491,11 +481,12 @@ type turnCompletionState struct {
 	turnStatus     string
 	terminalStatus string
 	errMsg         string
+	errClass       string
+	errResetAt     string
 	errActionURL   string
 	suppressUnread bool
 	skipUnread     bool
 	markSideChat   bool
-	loopPaused     bool
 }
 
 type heldTurnCompletion struct {
@@ -523,11 +514,20 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 			st.Status = cfg.terminalStatus
 			st.TurnStartedAt = nil
 		}
-		st.LastError = cfg.errMsg
 		if cfg.errMsg != "" {
+			st.LastError = cfg.errMsg
+			st.LastErrorClass = cfg.errClass
+			st.LastErrorResetAt = cfg.errResetAt
 			st.LastErrorActionURL = cfg.errActionURL
 		} else {
-			st.LastErrorActionURL = ""
+			st.ClearErrorState()
+			if !holdRunning && cfg.terminalStatus == "idle" {
+				st.UsageLimitRecovery = nil
+				if st.RestartRecovery != nil {
+					st.RestartRecovery.ContinuationChain = 0
+					st.RestartRecovery.PendingRestartNote = ""
+				}
+			}
 		}
 		if !cfg.skipUnread {
 			turnKey := ""
@@ -558,6 +558,9 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 			st.EnsureSideChatState().CompletedTurnID = cfg.turnID
 		}
 	})
+	if !holdRunning && cfg.terminalStatus == "error" && cfg.errClass == "usage_limit" && cfg.errResetAt != "" {
+		s.maybeArmUsageLimitRecovery(cfg.sessionID, cfg.errMsg, cfg.errResetAt)
+	}
 }
 
 // beginPostTurnSettlement commits turn-end store state while keeping Status="running"
@@ -584,7 +587,7 @@ func (s *Service) beginPostTurnSettlement(cfg turnCompletionState, willDrainQueu
 	}
 	s.sched.schedMu.Unlock()
 	s.applyTurnCompletionState(cfg, holdRunning)
-	s.handleScheduledTaskTurnCompleted(cfg.sessionID, cfg.turnID, cfg.turnStatus, cfg.errMsg, cfg.loopPaused)
+	s.handleScheduledTaskTurnCompleted(cfg.sessionID, cfg.turnID, cfg.turnStatus, cfg.errMsg)
 	return holdRunning
 }
 

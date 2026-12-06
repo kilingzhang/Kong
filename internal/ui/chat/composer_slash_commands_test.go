@@ -110,3 +110,60 @@ func TestBuildAgentComposerSlashItemsExcludesComposerControls(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildAgentComposerSlashHidesClaudeSkillDuplicatesAndNonUserInvocable(t *testing.T) {
+	host := &slashPopupTestHost{
+		fakeChatHost: newFakeChatHost(),
+		claudeSlash:  []string{"/deploy", "/native-only"},
+	}
+	ctrl, _ := newTestChatController(host.fakeChatHost)
+	ctrl.Host = host
+	falseBool := false
+	trueBool := true
+	ctrl.State.StatCaches.SkillsByProject["proj-1\x00claude"] = []agentproto.SkillMeta{
+		{Name: "deploy", Enabled: true, UserInvocable: &trueBool, Scope: "project"},
+		{Name: "agent-secret", Enabled: true, UserInvocable: &falseBool, Scope: "project"},
+	}
+	pv := &PaneView{
+		PickerUI: PaneModelPickerState{EngineOverride: agentproto.EngineClaude},
+	}
+	proj := agentproto.Project{ID: "proj-1", RootPath: t.TempDir()}
+
+	slashItems := ctrl.BuildAgentComposerPopupItems(AgentComposerTriggerArgs{
+		Blk:     &kit.UIBlock{ID: "blk-1", Kind: kit.BlockKindAgentChat},
+		Pv:      pv,
+		Proj:    proj,
+		HasProj: true,
+		Tx:      locales.In("en"),
+		Trig:    AgentComposerTrigger{Kind: "/"},
+	})
+	for _, it := range slashItems {
+		if it.Title == "/deploy" {
+			t.Fatalf("expected duplicate Claude slash command /deploy hidden when deploy skill is user-invocable: %+v", slashItems)
+		}
+	}
+	foundNative := false
+	for _, it := range slashItems {
+		if it.Title == "/native-only" {
+			foundNative = true
+			break
+		}
+	}
+	if !foundNative {
+		t.Fatalf("expected /native-only preserved in Claude slash popup: %+v", slashItems)
+	}
+
+	skillItems := ctrl.BuildAgentComposerPopupItems(AgentComposerTriggerArgs{
+		Blk:     &kit.UIBlock{ID: "blk-1", Kind: kit.BlockKindAgentChat},
+		Pv:      pv,
+		Proj:    proj,
+		HasProj: true,
+		Tx:      locales.In("en"),
+		Trig:    AgentComposerTrigger{Kind: "$"},
+	})
+	for _, it := range skillItems {
+		if it.Title == "agent-secret" {
+			t.Fatalf("expected non-user-invocable skill excluded from $ menu: %+v", skillItems)
+		}
+	}
+}

@@ -45,14 +45,17 @@ func (d *Driver) handleCommandApproval(ctx context.Context, params protocol.Comm
 		Decision: protocol.CommandExecutionApprovalDecisionWrapper{Value: protocol.CommandExecutionApprovalDecisionDecline},
 	}
 	if d.svc == nil {
+		cmd := agentproto.UnwrapShellCommand(derefStr(params.Command))
+		cwd := derefStr(params.Cwd)
 		req := agentsvc.ApprovalRequest{
 			RequestID:      derefStr(params.ApprovalID),
 			TurnID:         params.TurnID,
 			ItemID:         params.ItemID,
 			Kind:           agentproto.PendingRequestCommandExecution,
-			Command:        agentproto.UnwrapShellCommand(derefStr(params.Command)),
-			Cwd:            derefStr(params.Cwd),
+			Command:        cmd,
+			Cwd:            cwd,
 			DecisionReason: derefStr(params.Reason),
+			PushHooks:      agentsvc.DetectGitPushRepoHooks(cwd, cmd),
 		}
 		if req.RequestID == "" {
 			req.RequestID = params.ItemID
@@ -93,6 +96,7 @@ func (d *Driver) handleCommandApproval(ctx context.Context, params protocol.Comm
 		}
 	}
 
+	pushHooks := agentsvc.DetectGitPushRepoHooks(cwd, cmd)
 	if dec, aErr := d.svc.EvaluateSchedulerApproval(ctx, sess, agentsvc.ApprovalRequest{
 		RequestID:      derefStr(params.ApprovalID),
 		TurnID:         turnID,
@@ -101,6 +105,7 @@ func (d *Driver) handleCommandApproval(ctx context.Context, params protocol.Comm
 		Command:        cmd,
 		Cwd:            cwd,
 		DecisionReason: reason,
+		PushHooks:      pushHooks,
 	}); aErr == nil && dec.Action != agentsvc.ApprovalPassThrough {
 		if dec.Action == agentsvc.ApprovalDeny {
 			d.svc.RecordItemApproval(firstNonEmpty(subagentSessionID(subagent), sess.ID), params.ItemID, "declined", dec.HandledBy)
@@ -123,6 +128,7 @@ func (d *Driver) handleCommandApproval(ctx context.Context, params protocol.Comm
 		Command:                cmd,
 		Cwd:                    cwd,
 		Reason:                 reason,
+		PushHooks:              pushHooks,
 		AllowSessionScope:      params.Kind != protocol.CommandExecutionApprovalKindHumanCommand,
 		ExecpolicyAmendment:    execAmendment,
 		NetworkPolicyAmendment: netAmendment,

@@ -121,6 +121,7 @@ type itemKey struct {
 
 type pendingTurnStart struct {
 	interruptRequested bool
+	startSent          bool
 	completedTurnIDs   map[string]bool
 	diagnosisID        string
 }
@@ -199,7 +200,7 @@ func New(opts Options) (*Service, error) {
 		store.now = opts.Now
 	}
 	// A fresh process owns none of the previous process's foreground or background work.
-	_, _ = store.RecoverRunningSessions()
+	recoveredSessions, _ := store.RecoverRunningSessions()
 	dismissedWarnings := make(map[string]bool)
 	for _, key := range store.DismissedWarningKeys() {
 		dismissedWarnings[key] = true
@@ -281,6 +282,7 @@ func New(opts Options) (*Service, error) {
 			steeredMarkers:             make(map[string][]steeredTurnMarker),
 			answeredInputsBySess:       make(map[string][]agentproto.AnsweredInputRecord),
 			streamBySession:            make(map[string]*sessionStreamState),
+			cmdOutput:                  NewCommandOutputHub(),
 		},
 		queue: turnQueueState{
 			queuedBySession:   make(map[string][]agentproto.QueuedTurn),
@@ -291,15 +293,14 @@ func New(opts Options) (*Service, error) {
 			parentThreadByChild: make(map[string]string),
 		},
 		hooks: hookRegistryState{
-			dynamicTools:          make(map[string]DynamicToolHandler),
-			switcher:              NewProviderSwitchService(),
-			drivers:               make(map[string]ProviderDriver),
-			hookChain:             opts.HookChain,
-			mcpGateway:            opts.MCPGateway,
-			worktreeMgr:           opts.Worktrees,
-			recentCommandsBySess:  make(map[string][]agentproto.CommandSummary),
-			touchedFilesBySess:    make(map[string][]string),
-			maxSchedContinuations: defaultMaxSchedulerContinuations,
+			dynamicTools:         make(map[string]DynamicToolHandler),
+			switcher:             NewProviderSwitchService(),
+			drivers:              make(map[string]ProviderDriver),
+			hookChain:            opts.HookChain,
+			mcpGateway:           opts.MCPGateway,
+			worktreeMgr:          opts.Worktrees,
+			recentCommandsBySess: make(map[string][]agentproto.CommandSummary),
+			touchedFilesBySess:   make(map[string][]string),
 		},
 		bgSearch: bgSearchRecoveryState{
 			searchInFlight: make(map[string]*inFlightFileSearch),
@@ -309,7 +310,6 @@ func New(opts Options) (*Service, error) {
 		},
 		sched: schedCoordinatorState{
 			turnTrackBySess: make(map[string]*activeTurnTracking),
-			schedLoopCount:  make(map[string]int),
 		},
 		wt: worktreeServiceState{
 			worktreeLaunches: make(map[string]*worktreeLaunchState),
@@ -344,8 +344,10 @@ func New(opts Options) (*Service, error) {
 		svc.deliverSessionEvent(ev)
 	})
 	svc.stallMonitor = newTurnStallMonitor(svc, opts.SessionResourceActivity)
-	svc.sched.loopRadar = newTurnLoopRadar(svc)
 	svc.sched.triage = newTurnTriageService(svc, opts)
+	svc.sched.usageLimitRecovery = newUsageLimitRecoveryWorker(svc)
+	svc.sched.usageLimitRecovery.rearmFromStore()
+	svc.settleRecoveredLocalTurns(recoveredSessions)
 	svc.initBinaryManager()
 	svc.initCodexModelsCache()
 	svc.initExternalCLIManager()
@@ -437,6 +439,11 @@ func (s *Service) SetSessionsSettled(sessionIDs []string, settled bool) ([]agent
 	sessions, snap, err := s.store.SetSessionsSettled(sessionIDs, settled)
 	if err != nil {
 		return nil, agentproto.IndexSnapshot{}, err
+	}
+	if settled && s.sched.usageLimitRecovery != nil {
+		for _, id := range sessionIDs {
+			s.sched.usageLimitRecovery.cancelTimer(id)
+		}
 	}
 	s.rescheduleAutoArchive()
 	for i := range sessions {
@@ -622,6 +629,7 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (agentpr
 			st.LastSettledAt = &preserved
 		}
 		st.SettledAt = nil
+		st.UsageLimitRecovery = nil
 		if g := st.Schedulers.Goal; g != nil && agentproto.NormalizeThreadGoalStatus(g.Status) == "active" {
 			g.Status = "paused"
 			g.UpdatedAt = nowMs / 1000
@@ -634,13 +642,13 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (agentpr
 	if pausedGoal {
 		s.EmitGoalState(sessionID, sess.Schedulers.Goal)
 	}
+	s.cancelUsageLimitRecovery(sessionID)
 	s.cancelPendingRequestsForSession(sessionID, "cancelled")
 	s.clearActiveTurn(sessionID)
 	s.clearTurnCycleStartedAt(sessionID)
 	s.closeLiveProviderSession(sessionID)
 	s.takeTurnTracking(sessionID)
 	s.clearTurnSlotState(sessionID)
-	s.resetSchedulerLoopCount(sessionID)
 	if gw := s.Gateway(); gw != nil {
 		gw.RevokeSession(sessionID)
 	}
@@ -740,16 +748,31 @@ func buildCodexThreadConfig(effort, mcpEndpoint, mcpToken string) json.RawMessag
 // session's Kong server and project variables travel with its own thread
 // instead of the shared app-server process.
 func buildCodexThreadConfigWithShellEnv(effort, mcpEndpoint, mcpToken string, shellEnv map[string]string) json.RawMessage {
-	cfg := make(map[string]any, 2)
+	cfg := make(map[string]any, 3)
 	if eff := strings.TrimSpace(effort); eff != "" {
 		cfg["model_reasoning_effort"] = eff
 	}
 	if ep := strings.TrimSpace(mcpEndpoint); ep != "" && strings.TrimSpace(mcpToken) != "" {
+		tok := strings.TrimSpace(mcpToken)
+		directTools := agentproto.CtrlMCPDirectToolNames()
 		cfg["mcp_servers"] = map[string]any{
 			"kong-ctrlmcp": map[string]any{
-				"url": ep,
+				"url":              ep,
+				"tool_timeout_sec": 3900,
+				"disabled_tools":   directTools,
 				"http_headers": map[string]string{
-					"Authorization": "Bearer " + strings.TrimSpace(mcpToken),
+					"Authorization":                "Bearer " + tok,
+					"X-Kong-Exclude-Direct-Tools":  "1",
+				},
+			},
+			"kong-ctrlmcp-direct": map[string]any{
+				"url":              ep,
+				"tool_timeout_sec": 3900,
+				"enabled_tools":    directTools,
+				"omit_tools_from":  []string{"code_mode", "deferred"},
+				"http_headers": map[string]string{
+					"Authorization":       "Bearer " + tok,
+					"X-Kong-Direct-Tools": "1",
 				},
 			},
 		}

@@ -355,6 +355,20 @@ func (s *Service) InterruptSubagentDescendants(ctx context.Context, sessionID st
 	}
 }
 
+// ActiveProviderSubagentDescendants returns active descendant subagent sessions of sessionID.
+func (s *Service) ActiveProviderSubagentDescendants(sessionID string) []agentproto.Session {
+	if s == nil || s.store == nil || sessionID == "" {
+		return nil
+	}
+	var out []agentproto.Session
+	for _, descID := range s.store.DescendantSessionIDs(sessionID) {
+		if desc, _, found := s.store.FindSession(descID); found && desc.IsProviderNativeSubagent() && desc.ProviderSubagent != nil && agentproto.IsSubagentActiveStatus(desc.ProviderSubagent.Status) {
+			out = append(out, desc)
+		}
+	}
+	return out
+}
+
 // HandleUpstreamTurnStarted applies upstream Codex turn/started state and returns whether the host owns a non-subagent session and queued an interrupt.
 func (s *Service) HandleUpstreamTurnStarted(threadID, turnID string) (sessionID string, isSubagent bool, wantInterrupt bool, found bool) {
 	if s == nil || s.store == nil {
@@ -377,6 +391,8 @@ func (s *Service) HandleUpstreamTurnStarted(threadID, turnID string) (sessionID 
 	s.clearInterruptedThreadMarker(threadID)
 	if s.hasActiveOrStartingTurn(sess.ID) {
 		wantInterrupt = s.onNotificationTurnStarted(sess.ID, turnID)
+	} else if s.consumeAbortedStartInterrupt(sess.ID) {
+		wantInterrupt = true
 	}
 	var existingOwnTurns []string
 	if sess.SideChat != nil {
@@ -403,7 +419,7 @@ func (s *Service) HandleUpstreamTurnStarted(threadID, turnID string) (sessionID 
 				st.TurnStartedAt = &v
 			}
 			st.SettledAt = nil
-			st.LastError = ""
+			st.ClearErrorState()
 		}); err == nil {
 			s.notifyIndexChanged(snap)
 		}
@@ -604,7 +620,7 @@ func (s *Service) RunInlineReviewStart(sessionID, threadID, resolvedModel, resol
 		st.AwaitingInput = false
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
-		st.LastError = ""
+		st.ClearErrorState()
 		if resolvedModel != "" && st.UserSelection.Model == "" {
 			st.UserSelection.Model = resolvedModel
 		}
@@ -622,10 +638,14 @@ func (s *Service) RunInlineReviewStart(sessionID, threadID, resolvedModel, resol
 	if startErr != nil {
 		s.abortTurnStart(sessionID, pending)
 		s.clearTurnCycleStartedAt(sessionID)
+		errClass := ClassifyErrorClass(startErr.Error())
 		failed, failSnap, _ := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 			st.Status = "error"
 			st.TurnStartedAt = nil
 			st.LastError = startErr.Error()
+			st.LastErrorClass = errClass
+			st.LastErrorResetAt = ""
+			st.LastErrorActionURL = ""
 		})
 		s.notifyIndexChanged(failSnap)
 		return failed, "", startErr

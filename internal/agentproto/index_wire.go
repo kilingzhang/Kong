@@ -165,6 +165,8 @@ func ProjectSessionForWire(sess Session) Session {
 	}
 	out.Triage = ProjectTriageForWire(sess.Triage)
 	out.TopPending = ProjectPendingSummaryForWire(sess.TopPending)
+	out.UsageLimitRecovery = CloneUsageLimitRecoveryState(sess.UsageLimitRecovery)
+	out.RestartRecovery = CloneRestartRecoveryState(sess.RestartRecovery)
 	return out
 }
 

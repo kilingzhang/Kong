@@ -160,3 +160,7 @@ func ntQueryProcessCommandLine(h windows.Handle) (string, bool) {
 	}
 	return "", false
 }
+
+func processHasEnvEntry(_ int, _ string) bool {
+	return false
+}

@@ -638,10 +638,10 @@ func TestTrayPanelMiniTriageStripAndActions(t *testing.T) {
 			PendingRulePattern: "prefix:codesign --force",
 		},
 		{
-			SessionID:   "sess-loop-2",
+			SessionID:   "sess-error-2",
 			Title:       "修复 scheduler 测试失败",
-			StatusKind:  "loop",
-			StatusLabel: "疑似循环",
+			StatusKind:  "error",
+			StatusLabel: "执行出错",
 			Snippet:     "命令连续 3 次失败: go test ./internal/agentsvc",
 			CanRetry:    true,
 		},

@@ -153,6 +153,9 @@ func (s *Service) recordDriverPromptSuggestion(sessionID, turnID, text string) b
 		return false
 	}
 	isFake := sess.EffectiveEngine() == agentproto.EngineFake
+	if s.RepeatsAttachmentPromptSuggestion(sessionID, clean) {
+		return false
+	}
 	activeOrHeld := s.hasHeldTurnCompletion(sessionID) || s.hasQueuedTurns(sessionID) || s.hasBackgroundWorkForSession(sessionID, time.Now()) || sess.Status != "idle"
 
 	s.turnRT.runtimeMu.Lock()
@@ -373,9 +376,10 @@ func (s *Service) maybeSamplePromptSuggestion(sess agentproto.Session, threadID,
 		stored := false
 		s.turnRT.runtimeMu.Lock()
 		stillValid := s.turnRT.inFlightSamples[sess.ID] == entry
+		repeats := stillValid && clean != "" && s.RepeatsAttachmentPromptSuggestion(sess.ID, clean)
 		if stillValid {
 			delete(s.turnRT.inFlightSamples, sess.ID)
-			if err == nil && !mismatch && clean != "" &&
+			if err == nil && !mismatch && clean != "" && !repeats &&
 				s.turnRT.experimentalCfg.PromptSuggestions &&
 				s.turnRT.activeTurnBySession[sess.ID] == "" &&
 				s.turnRT.startingTurnBySession[sess.ID] == nil {
@@ -421,6 +425,9 @@ func (s *Service) applyServerPredictionText(threadID, sourceTurnID, rawText stri
 	if !ok || sess.IsCreation() || sess.ArchivedAt != nil {
 		return
 	}
+	if s.RepeatsAttachmentPromptSuggestion(sess.ID, clean) {
+		return
+	}
 
 	var prevJob cancelPromptSampleJob
 	stored := false
@@ -451,4 +458,71 @@ func (s *Service) applyServerPredictionText(threadID, sourceTurnID, rawText stri
 		TurnID:    sourceTurnID,
 		Text:      clean,
 	})
+}
+
+func (s *Service) recordLastTurnUserPrompt(sessionID, turnID, rawPrompt string, hasAttachments bool, sess agentproto.Session) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	clean := strings.TrimSpace(agentproto.StripConversationContext(rawPrompt, sess))
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.lastTurnPromptBySession == nil {
+		s.turnRT.lastTurnPromptBySession = make(map[string]lastTurnUserPrompt)
+	}
+	s.turnRT.lastTurnPromptBySession[sessionID] = lastTurnUserPrompt{
+		TurnID:         strings.TrimSpace(turnID),
+		Text:           clean,
+		HasAttachments: hasAttachments,
+	}
+	s.turnRT.runtimeMu.Unlock()
+}
+
+func (s *Service) clearLastTurnUserPrompt(sessionID string) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	s.turnRT.runtimeMu.Lock()
+	delete(s.turnRT.lastTurnPromptBySession, sessionID)
+	s.turnRT.runtimeMu.Unlock()
+}
+
+// RepeatsAttachmentPromptSuggestion reports whether suggestion merely echoes the latest user
+// prompt when that turn carried file or image attachments (T3 Code #46759).
+func (s *Service) RepeatsAttachmentPromptSuggestion(sessionID, suggestion string) bool {
+	cleanSugg := strings.TrimSpace(suggestion)
+	if s == nil || sessionID == "" || cleanSugg == "" {
+		return false
+	}
+	s.turnRT.runtimeMu.Lock()
+	rec, ok := s.turnRT.lastTurnPromptBySession[sessionID]
+	s.turnRT.runtimeMu.Unlock()
+	if ok {
+		return rec.HasAttachments && rec.Text != "" && strings.EqualFold(rec.Text, cleanSugg)
+	}
+	sess, _, found := s.store.FindSession(sessionID)
+	if !found {
+		return false
+	}
+	ns, okNS := s.localHistoryNamespaceForSession(sess)
+	if !okNS {
+		return false
+	}
+	hist := s.loadSharedLocalHistory(ns, sessionID)
+	if len(hist.Turns) == 0 {
+		return false
+	}
+	lastTurn := hist.Turns[len(hist.Turns)-1]
+	for i := len(lastTurn.Items) - 1; i >= 0; i-- {
+		it := lastTurn.Items[i]
+		if it.Kind != "user" {
+			continue
+		}
+		hasAtt := len(it.Attachments) > 0 || len(it.Media) > 0
+		if !hasAtt {
+			return false
+		}
+		cleanUser := strings.TrimSpace(agentproto.StripConversationContext(it.Text, sess))
+		return cleanUser != "" && strings.EqualFold(cleanUser, cleanSugg)
+	}
+	return false
 }

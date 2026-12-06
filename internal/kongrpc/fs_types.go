@@ -199,13 +199,14 @@ type FSGitActionInput struct {
 }
 
 type FSGitActionOutput struct {
-	Action           string `json:"action"`
-	Branch           string `json:"branch,omitempty"`
-	CommitSHA        string `json:"commit_sha,omitempty"`
-	Summary          string `json:"summary,omitempty"`
-	Output           string `json:"output,omitempty"`
-	PRURL            string `json:"pr_url,omitempty"`
-	GeneratedMessage string `json:"generated_message,omitempty"`
+	Action           string   `json:"action"`
+	Branch           string   `json:"branch,omitempty"`
+	CommitSHA        string   `json:"commit_sha,omitempty"`
+	Summary          string   `json:"summary,omitempty"`
+	Output           string   `json:"output,omitempty"`
+	PRURL            string   `json:"pr_url,omitempty"`
+	GeneratedMessage string   `json:"generated_message,omitempty"`
+	PushHooks        []string `json:"push_hooks,omitempty"`
 }
 
 type FSGitPullRequestsInput struct {

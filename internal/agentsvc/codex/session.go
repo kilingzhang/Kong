@@ -150,8 +150,6 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if err != nil {
 		return "", err
 	}
-	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
-	defer cancel()
 
 	s.mu.Lock()
 	if !s.alive {
@@ -197,7 +195,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 
 	if s.driver.svc != nil && sid != "" {
 		var resolvedModel, resolvedEffort string
-		threadID, resolvedModel, resolvedEffort, err = s.prepareHostThread(rpcCtx, prepareHostThreadOptions{
+		threadID, resolvedModel, resolvedEffort, err = s.prepareHostThread(ctx, prepareHostThreadOptions{
 			proc:      proc,
 			req:       req,
 			effModel:  effModel,
@@ -208,7 +206,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 			toolsSig:  toolsSig,
 		})
 		if err != nil {
-			return "", err
+			return "", formatCodexRPCError(err)
 		}
 		if effModel == "" && resolvedModel != "" {
 			effModel = resolvedModel
@@ -232,7 +230,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		s.mu.Unlock()
 		s.driver.registerSession(s)
 	} else {
-		if err := s.driver.ensureClientReady(rpcCtx, proc); err != nil {
+		if err := s.driver.ensureClientReady(ctx, proc); err != nil {
 			return "", err
 		}
 	}
@@ -244,7 +242,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		}
 	}
 
-	params, promptText, appliedFast := s.buildTurnStartParams(rpcCtx, turnStartParamsInput{
+	params, promptText, appliedFast := s.buildTurnStartParams(ctx, turnStartParamsInput{
 		proc:      proc,
 		req:       req,
 		threadID:  threadID,
@@ -257,8 +255,14 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if s.driver.svc != nil && sid != "" {
 		s.driver.svc.RecordCodexWireRPC(sid, threadID, "turn/start", effModel, effEffort, "turn/start", promptText)
 	}
-	resp, err := proc.Client.Turn.Start(rpcCtx, params)
+	if req.OnTurnStartSent != nil && !req.OnTurnStartSent() {
+		return "", agentsvc.ErrTurnStartAbortedBeforeSend
+	}
+	resp, err := withAppServerDeadline(s.driver, ctx, proc, "turn/start", func(rpcCtx context.Context) (protocol.TurnStartResponse, error) {
+		return proc.Client.Turn.Start(rpcCtx, params)
+	})
 	if err != nil {
+		err = formatCodexRPCError(err)
 		if s.driver.svc != nil && sid != "" {
 			if sess, _, ok := s.driver.svc.FindSessionByID(sid); ok {
 				s.driver.svc.DiagOperationFailure("turn.start_failed", "turn/start", sess, err)
@@ -266,6 +270,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		}
 		return "", err
 	}
+	s.driver.turnTrack.markPromptPending(threadID, resp.Turn.ID)
 	s.mu.Lock()
 	s.activeTurnID = resp.Turn.ID
 	s.baselineDescendant = baseline
@@ -430,9 +435,15 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 
 	wirePrompt := buildTurnPrompt(req)
-	clientMsgID := randomClientID()
-	if isInternalSteer {
-		clientMsgID = agentsvc.NewEntityID("internal-steer")
+	clientMsgID := strings.TrimSpace(req.ClientMessageID)
+	if clientMsgID == "" {
+		clientMsgID = randomClientID()
+		if isInternalSteer {
+			clientMsgID = agentsvc.NewEntityID("internal-steer")
+		}
+	}
+	if !isInternalSteer {
+		s.driver.turnTrack.registerPendingSteer(threadID, expectedTurnID, clientMsgID)
 	}
 	if s.driver.svc != nil && sid != "" {
 		if isInternalSteer {
@@ -467,6 +478,9 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		ClientUserMessageID: protocol.Ptr(clientMsgID),
 	})
 	if err != nil {
+		if !isInternalSteer {
+			s.driver.turnTrack.removePendingSteer(threadID, expectedTurnID, clientMsgID)
+		}
 		if s.driver.svc != nil && sid != "" {
 			s.driver.svc.RemoveSteeredTurnMarker(sid, clientMsgID)
 			if isInactiveTurnError(err) {
@@ -476,6 +490,9 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		return "", false, err
 	}
 	turnID := firstNonEmpty(resp.TurnID, expectedTurnID)
+	if !isInternalSteer && turnID != expectedTurnID {
+		s.driver.turnTrack.updateSteerTurn(threadID, expectedTurnID, turnID, clientMsgID)
+	}
 	if s.driver.svc != nil && sid != "" && turnID != expectedTurnID {
 		s.driver.svc.UpdateSteeredTurnMarkerTurnID(sid, clientMsgID, turnID)
 	}
@@ -560,9 +577,7 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	if err != nil {
 		return "", err
 	}
-	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
-	defer cancel()
-	if err := s.driver.ensureClientReady(rpcCtx, proc); err != nil {
+	if err := s.driver.ensureClientReady(ctx, proc); err != nil {
 		return "", err
 	}
 	srcThreadID := firstNonEmpty(strings.TrimSpace(opts.SourceNativeThreadID), s.NativeThreadID())
@@ -580,15 +595,27 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	if strings.TrimSpace(opts.Model) != "" {
 		params.Model = protocol.Ptr(strings.TrimSpace(opts.Model))
 	}
-	if cfgJSON := ResumeEffortConfigJSON(opts.Effort); len(cfgJSON) > 0 {
+	if cfgJSON := ResumeEffortConfigJSON(s.driver.effectiveCodexEffort(opts.Model, opts.Effort)); len(cfgJSON) > 0 {
 		params.Config = cfgJSON
 	}
-	resp, err := proc.Client.Thread.Fork(rpcCtx, params)
+	resp, err := withAppServerDeadline(s.driver, ctx, proc, "thread/fork", func(rpcCtx context.Context) (protocol.ThreadForkResponse, error) {
+		return proc.Client.Thread.Fork(rpcCtx, params)
+	})
 	if err != nil {
-		return "", err
+		return "", formatCodexRPCError(err)
 	}
 	s.driver.markThreadLoaded(resp.Thread.ID)
 	return resp.Thread.ID, nil
+}
+
+func formatCodexRPCError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if formatted, ok := FormatManagedRequirementError(err.Error()); ok {
+		return errors.New(formatted)
+	}
+	return err
 }
 
 // Close marks the logical Codex session closed while keeping the shared app-server warm for siblings.

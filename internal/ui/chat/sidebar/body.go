@@ -472,9 +472,6 @@ func (s *Controller) BucketsSignature() uint64 {
 			if sess.Triage.PlanReady {
 				flags |= 512
 			}
-			if sess.Triage.LoopAlert != nil {
-				flags |= 1024
-			}
 		}
 		mix(flags)
 	}

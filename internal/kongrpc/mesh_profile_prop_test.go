@@ -86,7 +86,6 @@ func propMeshProfileGen() *rapid.Generator[kongproto.MeshProfile] {
 			WindowDays: rapid.SampledFrom([]int{0, 1, 7, 30, 31, 90}).Draw(t, "window"),
 		}
 		p.Archive.AutoArchiveSettledAfter = rapid.SampledFrom([]string{"", "3d", "never", "bogus"}).Draw(t, "archive")
-		p.Agent = kongproto.LoopGuardConfig{Mode: rapid.SampledFrom([]string{"", "observe", "block"}).Draw(t, "guard"), RepeatCount: rapid.IntRange(0, 30).Draw(t, "repeat")}
 		p.Composer.Projects = propSmallMapGen([]string{"p1", "p2", "p3"}, selection).Draw(t, "projects")
 		if rapid.Bool().Draw(t, "relays") {
 			p.Network.IrohRelays = []kongproto.CustomIrohRelay{{
@@ -234,7 +233,6 @@ func TestProp_MeshProfileReconcileKeepsUnrelatedServerState(t *testing.T) {
 			"developer": {result.Developer, want.Developer},
 			"usage":     {result.Usage, want.Usage},
 			"archive":   {result.Archive, want.Archive},
-			"agent":     {result.Agent, want.Agent},
 			"composer":  {result.Composer, want.Composer},
 			"network":   {result.Network, want.Network},
 		} {

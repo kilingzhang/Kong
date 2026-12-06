@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // T3 Code-aligned context handoff budget constants (packages/provider-core/src/server/handoffBudget.ts).
@@ -252,6 +253,7 @@ func historicalMessageFromItem(sessionID, turnID, turnStatus string, itemIdx int
 		if cmd == "" && out == "" {
 			return HistoricalMessage{}, false
 		}
+		out = capCommandOutputRunes(out, maxHandoffCommandOutputRunes)
 		exitStr := "unknown"
 		if item.ExitCode != nil {
 			exitStr = strconv.Itoa(int(*item.ExitCode))
@@ -641,4 +643,14 @@ func EnforceInlineContextBudget(contextText string, budgetIn HandoffBudgetInput)
 		result = truncateValidUTF8Prefix(result, maxPayloadBytes)
 	}
 	return result
+}
+
+const maxHandoffCommandOutputRunes = 2000
+
+func capCommandOutputRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	return "...[earlier output omitted]\n" + strings.TrimLeft(string(runes[len(runes)-maxRunes:]), "\r\n")
 }

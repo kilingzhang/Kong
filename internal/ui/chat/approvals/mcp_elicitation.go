@@ -665,6 +665,9 @@ func (ctrl *Controller) renderMcpElicitationHeader(c *ui.Context, rc reqRenderCt
 		if reason != "" {
 			ui.Text(c, reason).FontSize(12.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
 		}
+		if len(req.PushHooks) > 0 {
+			renderSessionScopeWarningRow(c, p, "req-mcp-push-hooks-"+req.ID, tx.AgentReqPushHooksWarningFmt(strings.Join(req.PushHooks, ", ")))
+		}
 		if rawURL != "" {
 			ctrl.renderMcpURLRow(c, rc)
 		}

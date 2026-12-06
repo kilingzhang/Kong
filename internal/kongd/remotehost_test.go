@@ -681,6 +681,131 @@ func TestRemoteHostViewerKeyframeRequestDedupe(t *testing.T) {
 	}
 }
 
+func TestRemoteHostViewerPurgingUnsentKeyframeClearsPendingForRecovery(t *testing.T) {
+	env := newRemoteHostTestEnv(t, true)
+	v := newViewer(env.mgr, "rhs_test", env.localUI(env.mgr))
+	keyframe := kongproto.RemoteHostFrame{Data: make([]byte, 100), Codec: kongproto.RemoteHostCodecH264, Keyframe: true}
+	pframe := kongproto.RemoteHostFrame{Data: make([]byte, 100), Codec: kongproto.RemoteHostCodecH264}
+
+	// Simulate an in-flight keyframe that is queued locally in v.q before the
+	// slow transport drains it.
+	v.requestKeyframe("qdrop")
+	v.SendFrame(keyframe)
+	for i := 1; i < remoteHostStreamQueueFrames; i++ {
+		v.SendFrame(pframe)
+	}
+	v.mu.Lock()
+	v.lastKeyframeReq = time.Now().Add(-400 * time.Millisecond)
+	v.mu.Unlock()
+
+	// Overflow purges the unsent keyframe from v.q. Because keyframeLeftQueue
+	// will never run for it, kfPending must be cleared so the immediate qdrop
+	// recovery request is not deduplicated away.
+	v.SendFrame(pframe)
+
+	v.mu.Lock()
+	qLen, waitIDR := len(v.q), v.waitIDR
+	qdrop, suppressed, pending := v.diag.kfReqQDrop, v.diag.kfReqSuppressed, v.kfPending
+	v.mu.Unlock()
+	if qLen != 0 || !waitIDR {
+		t.Fatalf("expected empty queue waiting for IDR: len=%d wait_idr=%v", qLen, waitIDR)
+	}
+	if qdrop != 2 || suppressed != 0 || !pending {
+		t.Fatalf("unsent keyframe purge must re-arm recovery: qdrop=%d suppressed=%d pending=%v", qdrop, suppressed, pending)
+	}
+}
+
+func TestRemoteHostViewerWaitIDRRecoveryRetries(t *testing.T) {
+	env := newRemoteHostTestEnv(t, true)
+	v := newViewer(env.mgr, "rhs_test", env.localUI(env.mgr))
+	pframe := kongproto.RemoteHostFrame{Data: make([]byte, 100), Codec: kongproto.RemoteHostCodecH264}
+
+	// Sub-case A: stalled kfPending must not suppress recovery past
+	// remoteHostWaitIDRRetryInterval, and discarded P-frames before the limit
+	// must not spam kfReqSuppressed or extra requests.
+	now := time.Now()
+	v.mu.Lock()
+	v.waitIDR = true
+	v.kfPending = true
+	v.lastKeyframeReq = now.Add(-500 * time.Millisecond)
+	v.waitIDRSince = now.Add(-500 * time.Millisecond)
+	v.mu.Unlock()
+
+	v.SendFrame(pframe)
+	v.mu.Lock()
+	qdrop, suppressed := v.diag.kfReqQDrop, v.diag.kfReqSuppressed
+	v.mu.Unlock()
+	if qdrop != 0 || suppressed != 0 {
+		t.Fatalf("before retry interval: qdrop=%d suppressed=%d, want 0/0", qdrop, suppressed)
+	}
+
+	v.mu.Lock()
+	v.lastKeyframeReq = time.Now().Add(-remoteHostWaitIDRRetryInterval - 100*time.Millisecond)
+	v.waitIDRSince = time.Now().Add(-remoteHostWaitIDRRetryInterval - 100*time.Millisecond)
+	v.mu.Unlock()
+
+	v.SendFrame(pframe)
+	v.mu.Lock()
+	qdrop, suppressed, pending := v.diag.kfReqQDrop, v.diag.kfReqSuppressed, v.kfPending
+	v.mu.Unlock()
+	if qdrop != 1 || suppressed != 0 || !pending {
+		t.Fatalf("past retry interval: qdrop=%d suppressed=%d pending=%v", qdrop, suppressed, pending)
+	}
+
+	v.SendFrame(pframe)
+	v.mu.Lock()
+	qdrop = v.diag.kfReqQDrop
+	v.mu.Unlock()
+	if qdrop != 1 {
+		t.Fatalf("immediate follow-up P-frame must not duplicate retry: qdrop=%d", qdrop)
+	}
+
+	// Sub-case B: an older IDR finishing slow write while waitIDR is already true
+	// must immediately trigger a fresh recovery keyframe request.
+	v.mu.Lock()
+	v.waitIDR = true
+	v.kfPending = true
+	v.lastKeyframeReq = time.Now().Add(-400 * time.Millisecond)
+	v.waitIDRSince = time.Now().Add(-400 * time.Millisecond)
+	v.mu.Unlock()
+
+	v.keyframeLeftQueue(kongproto.RemoteHostFrame{Keyframe: true})
+	v.mu.Lock()
+	qdrop, pending = v.diag.kfReqQDrop, v.kfPending
+	v.mu.Unlock()
+	if qdrop != 2 || !pending {
+		t.Fatalf("keyframeLeftQueue while waitIDR=true must trigger recovery: qdrop=%d pending=%v", qdrop, pending)
+	}
+
+	// Sub-case C: a rate-throttled qdrop (waitIDR=true, kfPending=false) must
+	// retry once the rate throttle passes.
+	v.mu.Lock()
+	v.waitIDR = true
+	v.kfPending = false
+	v.lastKeyframeReq = time.Now().Add(-100 * time.Millisecond)
+	v.waitIDRSince = time.Now().Add(-100 * time.Millisecond)
+	v.mu.Unlock()
+
+	v.SendFrame(pframe)
+	v.mu.Lock()
+	qdrop = v.diag.kfReqQDrop
+	v.mu.Unlock()
+	if qdrop != 2 {
+		t.Fatalf("throttled waitIDR must wait for throttle window: qdrop=%d", qdrop)
+	}
+
+	v.mu.Lock()
+	v.lastKeyframeReq = time.Now().Add(-400 * time.Millisecond)
+	v.mu.Unlock()
+	v.SendFrame(pframe)
+	v.mu.Lock()
+	qdrop, pending = v.diag.kfReqQDrop, v.kfPending
+	v.mu.Unlock()
+	if qdrop != 3 || !pending {
+		t.Fatalf("throttled waitIDR must retry past throttle window: qdrop=%d pending=%v", qdrop, pending)
+	}
+}
+
 func TestRemoteHostErrorMapping(t *testing.T) {
 	cases := map[string]int{
 		kongproto.ErrCodePermissionRequired: 403, kongproto.ErrCodePermissionNeedsRestart: 409, kongproto.ErrCodeSessionLimit: 429,

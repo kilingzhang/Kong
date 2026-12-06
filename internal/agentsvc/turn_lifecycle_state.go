@@ -3,6 +3,8 @@
 package agentsvc
 
 import (
+	"context"
+	"errors"
 	"time"
 )
 
@@ -18,6 +20,7 @@ func (s *Service) beginTurnStart(sessionID string, diagnosisIDs ...string) *pend
 		s.turnRT.runtimeMu.Unlock()
 		return nil
 	}
+	delete(s.turnRT.abortedStartInterrupt, sessionID)
 	s.turnRT.startingTurnBySession[sessionID] = p
 	s.beginTurnStepTimerLocked(sessionID, time.Now())
 	cancelJob := s.invalidatePromptSuggestionLocked(sessionID, true)
@@ -27,11 +30,48 @@ func (s *Service) beginTurnStart(sessionID string, diagnosisIDs ...string) *pend
 	return p
 }
 
+func (s *Service) markTurnStartSent(sessionID string, p *pendingTurnStart) bool {
+	if s == nil || p == nil {
+		return true
+	}
+	s.turnRT.runtimeMu.Lock()
+	defer s.turnRT.runtimeMu.Unlock()
+	if p.interruptRequested {
+		return false
+	}
+	p.startSent = true
+	return true
+}
+
+func (s *Service) consumeAbortedStartInterrupt(sessionID string) bool {
+	if s == nil || sessionID == "" {
+		return false
+	}
+	s.turnRT.runtimeMu.Lock()
+	defer s.turnRT.runtimeMu.Unlock()
+	exp, ok := s.turnRT.abortedStartInterrupt[sessionID]
+	if !ok {
+		return false
+	}
+	delete(s.turnRT.abortedStartInterrupt, sessionID)
+	return !exp.IsZero() && time.Now().Before(exp)
+}
+
 func (s *Service) abortTurnStart(sessionID string, p *pendingTurnStart) {
+	s.abortTurnStartWithErr(sessionID, p, nil)
+}
+
+func (s *Service) abortTurnStartWithErr(sessionID string, p *pendingTurnStart, startErr error) {
 	defer s.rescheduleAutoArchive()
 	s.turnRT.runtimeMu.Lock()
 	if s.turnRT.startingTurnBySession[sessionID] == p {
 		delete(s.turnRT.startingTurnBySession, sessionID)
+	}
+	if p != nil && p.startSent && (p.interruptRequested || errors.Is(startErr, context.Canceled) || errors.Is(startErr, context.DeadlineExceeded)) {
+		if s.turnRT.abortedStartInterrupt == nil {
+			s.turnRT.abortedStartInterrupt = make(map[string]time.Time)
+		}
+		s.turnRT.abortedStartInterrupt[sessionID] = time.Now().Add(30 * time.Second)
 	}
 	turnID := s.turnRT.activeTurnBySession[sessionID]
 	delete(s.turnRT.activeTurnBySession, sessionID)

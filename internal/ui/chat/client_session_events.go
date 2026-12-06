@@ -57,12 +57,15 @@ func (a *Controller) ApplyAgentSessionEvent(ev agentproto.SessionEvent) {
 
 	switch ev.Type {
 	case "turn_started":
+		sv.Startup = agentchat.SessionStartupState{}
 		a.applyAgentTurnStartedEvent(sv, ev)
 	case "item_started":
+		sv.Startup = agentchat.SessionStartupState{}
 		a.applyAgentItemStartedEvent(sv, ev, itemKind)
 	case "item_completed":
 		a.applyAgentItemCompletedEvent(sv, ev, itemKind)
 	case "turn_completed":
+		sv.Startup = agentchat.SessionStartupState{}
 		a.applyAgentTurnCompletedEvent(sv, ev)
 	case "thread_name_updated":
 		if ev.Title != "" {
@@ -142,6 +145,17 @@ func (a *Controller) applyAgentImmediateControlEvent(sv *SessionView, ev agentpr
 		}
 		a.AgentRehydrateSessionWithReset(ev.SessionID, true)
 		return true
+	case "stream_resync_required":
+		now := time.Now()
+		if a.lastResyncAt == nil {
+			a.lastResyncAt = make(map[string]time.Time)
+		}
+		if prev := a.lastResyncAt[ev.SessionID]; !prev.IsZero() && now.Sub(prev) < 500*time.Millisecond {
+			return true
+		}
+		a.lastResyncAt[ev.SessionID] = now
+		a.AgentRehydrateSessionWithReset(ev.SessionID, false)
+		return true
 	case "thread_goal_updated":
 		sv.Goal = agentchat.CloneThreadGoal(ev.Goal)
 		return true
@@ -200,6 +214,10 @@ func (a *Controller) applyAgentImmediateControlEvent(sv *SessionView, ev agentpr
 		if msg := strings.TrimSpace(ev.Text); msg != "" {
 			sv.ModelReroute = msg
 		}
+		return true
+	case "startup_phase":
+		sv.Startup.Phase = strings.TrimSpace(ev.Phase)
+		sv.Startup.Detail = strings.TrimSpace(ev.Text)
 		return true
 	case "prompt_suggestion":
 		if a.gwMgr.PromptSuggestionsEnabledForSession(ev.SessionID) {
@@ -484,7 +502,7 @@ func (a *Controller) applyAgentStreamDeltaEvent(sv *SessionView, ev agentproto.S
 			ri.TurnID = ev.TurnID
 			sv.IndexRenderItem(ri)
 		}
-		ri.Output = appendBoundedOutput(ri.Output, ev.Delta)
+		ri.Output = appendCommandOutputDelta(ri.Output, ev.Delta)
 
 	case "file_change_delta":
 		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "file_change")
@@ -517,12 +535,16 @@ func (a *Controller) applyAgentStreamDeltaEvent(sv *SessionView, ev agentproto.S
 		} else if ev.Status != "" {
 			planStatus = ev.Status
 		}
-		if ri.Source == "proposed" && (planStatus == "running" || planStatus == "inProgress" || planStatus == "pending") {
+		if planStatus == "running" || planStatus == "inProgress" || planStatus == "pending" {
 			ri.Completed = false
 			ri.Status = "running"
 		} else {
 			ri.Completed = true
-			ri.Status = "completed"
+			if planStatus != "" {
+				ri.Status = planStatus
+			} else {
+				ri.Status = "completed"
+			}
 		}
 		sv.UpdatePendingBackgroundCommand(ri)
 
@@ -593,6 +615,16 @@ func (a *Controller) applyAgentItemCompletedEvent(sv *SessionView, ev agentproto
 		if a.isSessionDisplayedInAnyPane(ev.SessionID) {
 			ownerSID, _ := kit.SplitServerEntityID(ev.SessionID)
 			a.Host.ToolCards().InvalidateThumbFreshnessForPaths(ownerSID, ri.Changes)
+		}
+	}
+	if a.State.ReplayingEvents == 0 && (sv.ActiveTurnID == "" || sv.Status != "running") && (ri.Kind == "file_change" || ri.Kind == "command") {
+		now := time.Now()
+		if a.lastLateGitRefreshAt == nil {
+			a.lastLateGitRefreshAt = make(map[string]time.Time)
+		}
+		if prev := a.lastLateGitRefreshAt[ev.SessionID]; prev.IsZero() || now.Sub(prev) >= 500*time.Millisecond {
+			a.lastLateGitRefreshAt[ev.SessionID] = now
+			a.refreshGitStateAfterTurn(ev.SessionID)
 		}
 	}
 	if ri.Kind == "assistant" {
@@ -686,6 +718,7 @@ func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto
 		}
 	}
 	a.reconcileAgentTurnCompletedItems(sv, ev)
+	pruneTurnCompletedDiscardedItems(sv, ev)
 	var lastTurnAssistant *AgentRenderItem
 	for _, it := range sv.Items {
 		if ev.TurnID == "" || it.TurnID == "" || it.TurnID == ev.TurnID {
@@ -700,7 +733,7 @@ func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto
 				if it.Status == "" || it.Status == "running" {
 					if ev.Status == "interrupted" {
 						it.Status = "interrupted"
-					} else if ev.Status == "failed" && it.Kind == "compaction" {
+					} else if ev.Status == "failed" && (it.Kind == "compaction" || it.Kind == "plan" || it.Kind == "assistant" || it.Kind == "thought") {
 						it.Status = "failed"
 					} else {
 						it.Status = "completed"
@@ -736,6 +769,45 @@ func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto
 	}
 	a.pruneHistoryAfterSessionWork(ev.SessionID)
 
+}
+
+func pruneTurnCompletedDiscardedItems(sv *SessionView, ev agentproto.SessionEvent) {
+	if sv == nil || len(sv.Items) == 0 {
+		return
+	}
+	if !ev.PromptDropped && len(ev.DiscardSteerIDs) == 0 && len(ev.DiscardItemIDs) == 0 {
+		return
+	}
+	discard := make(map[string]bool, len(ev.DiscardSteerIDs)+len(ev.DiscardItemIDs))
+	for _, id := range ev.DiscardSteerIDs {
+		if clean := strings.TrimSpace(id); clean != "" {
+			discard[clean] = true
+		}
+	}
+	for _, id := range ev.DiscardItemIDs {
+		if clean := strings.TrimSpace(id); clean != "" {
+			discard[clean] = true
+		}
+	}
+	kept := make([]*AgentRenderItem, 0, len(sv.Items))
+	removedAny := false
+	for _, it := range sv.Items {
+		if it == nil {
+			continue
+		}
+		dropDiscarded := it.ID != "" && discard[it.ID]
+		dropPrompt := ev.PromptDropped && ev.TurnID != "" && it.TurnID == ev.TurnID && it.Kind == "user" && it.Phase != "steer"
+		if dropDiscarded || dropPrompt {
+			sv.UnindexRenderItemID(it.TurnID, it.ID)
+			removedAny = true
+			continue
+		}
+		kept = append(kept, it)
+	}
+	if removedAny {
+		sv.Items = kept
+		sv.ContentSeq++
+	}
 }
 
 func pruneOptimisticSystemEventUserItem(sv *SessionView, notif *AgentRenderItem) {
@@ -815,4 +887,14 @@ func (a *Controller) applyAgentErrorEvent(sv *SessionView, ev agentproto.Session
 			})
 		}
 	}
+}
+
+func appendCommandOutputDelta(cur, delta string) string {
+	if agentproto.NeedsTerminalScreenState(cur) || agentproto.NeedsTerminalScreenState(delta) {
+		var st agentproto.TerminalOutputScreenState
+		st.Write(cur)
+		st.Write(delta)
+		return appendBoundedOutput("", st.String())
+	}
+	return appendBoundedOutput(cur, delta)
 }

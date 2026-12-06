@@ -1099,6 +1099,15 @@
   },
   "codexAccountSignedOut": "Not signed in",
   "codexAccountStarting": "Starting sign-in…",
+  "codexStartingResume": "Starting Codex session…",
+  "codexStartingMcpFmt": "Starting MCP server {name}…",
+  "@codexStartingMcpFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "codexAccountWaiting": "Finish signing in in your browser.",
   "codexAccountWaitingCodeFmt": "Enter code {code} in your browser.",
   "@codexAccountWaitingCodeFmt": {
@@ -1399,6 +1408,14 @@
   "sidebarWorkingShelf": "Working",
   "sidebarWaiting": "Waiting",
   "sidebarStalled": "Stalled",
+  "sidebarSubagentsRunningCount": "{count, plural, one {# subagent} other {# subagents}}",
+  "@sidebarSubagentsRunningCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sidebarPinnedShelf": "Pinned",
   "sidebarRecentsShelf": "Recents",
   "sidebarScheduledShelf": "Scheduled",
@@ -6127,7 +6144,6 @@
   "schedTaskRunStatusRunning": "Running",
   "schedTaskRunStatusSucceeded": "Succeeded",
   "schedTaskRunStatusFailed": "Failed",
-  "schedTaskRunStatusPaused": "Loop paused",
   "schedTaskOpenThread": "Open thread",
   "schedTaskEnableLabelFmt": "Enable {title}",
   "@schedTaskEnableLabelFmt": {
@@ -6836,7 +6852,7 @@
   "catSessions": "Sessions",
   "catTools": "Plugins & Tools",
   "searchKeywordsAgents": "agents coding agents cli runtime binary codex claude antigravity agy cursor opencode grok pi kimi install update uninstall account profile login auth role slots planner executor verifier researcher orchestrator ai provider openai model endpoint api key systemone noul",
-  "searchKeywordsSessions": "sessions workspaces follow-up queue steer running send voice microphone built-in archive archived threads auto-archive settled 3d 7d 30d restore delete import history sync worktree git branch cleanup resource protection cpu memory budget auto continue restart hide warnings prompt suggestions minimal stream loop protection observe block repeat suspected",
+  "searchKeywordsSessions": "sessions workspaces follow-up queue steer running send voice microphone built-in archive archived threads auto-archive settled 3d 7d 30d restore delete import history sync worktree git branch cleanup resource protection cpu memory budget auto continue restart hide warnings prompt suggestions minimal stream",
   "searchKeywordsTools": "plugins tools extensions artideck lan access adeck local network private ip subnet network interface phrase translate translation bilingual mobile devices simulator ios android emulator device hub agent-device ssh host kong cli path terminal shell zsh bash powershell font size line height cursor blink option alt copy right click scrollback exit",
   "resourceDiagnosticCPUReading": "CPU {used}% (limit {limit}%; 100% = one logical core)",
   "@resourceDiagnosticCPUReading": {
@@ -7311,14 +7327,6 @@
   "sessionsWorkspaceAdvancedHeading": "Workspace & Behavior",
   "sessionsImportHistoryDesc": "Import past conversations from Codex or Claude.",
   "sessionsBehaviorHint": "Auto-continue · Warnings · Suggestions · Minimal stream",
-  "sessionsLoopGuardHeading": "Loop protection",
-  "sessionsLoopGuardMode": "When a loop is suspected",
-  "sessionsLoopGuardModeDesc": "Observe flags the thread and lets it continue. Block pauses the thread.",
-  "sessionsLoopGuardModeObserve": "Observe",
-  "sessionsLoopGuardModeBlock": "Block",
-  "sessionsLoopGuardCount": "Trigger after repeats",
-  "sessionsLoopGuardCountDesc": "How many times the same command or file must repeat before a loop is suspected.",
-  "sessionsLoopGuardCountUnit": "times",
   "toolsCLITerminalHeading": "Command-Line & Terminal",
   "toolsConfigureAction": "Configure",
   "toolsMobileDevicesSummaryOn": "Device hub on",
@@ -7937,42 +7945,6 @@
   "paletteCmdNextAttention": "Next Needs-Attention Session",
   "shortcutAction_session_settle": "Settle or Reopen Session",
   "shortcutAction_session_next_attention": "Next Needs-Attention Session",
-  "sidebarLoopPausedTitle": "Paused suspected loop",
-  "sidebarLoopObservedTitle": "Suspected loop detected",
-  "sidebarLoopReasonCommand": "Command failed {count} times: {target}",
-  "@sidebarLoopReasonCommand": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      },
-      "target": {
-        "type": "String"
-      }
-    }
-  },
-  "sidebarLoopReasonFile": "Edited {target} {count} times without progress",
-  "@sidebarLoopReasonFile": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      },
-      "target": {
-        "type": "String"
-      }
-    }
-  },
-  "sidebarLoopReasonScope": "Modified {count} files outside workspace. Latest change: {target}",
-  "@sidebarLoopReasonScope": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      },
-      "target": {
-        "type": "String"
-      }
-    }
-  },
-  "sidebarStatusLoopAlert": "Suspected loop",
   "sidebarStatusAwaitingInput": "Awaiting input",
   "sidebarStatusPlanReady": "Plan ready",
   "sidebarHoverAllow": "Allow",
@@ -8181,6 +8153,14 @@
   "@extTransModelFollowProviderFmt": {
     "placeholders": {
       "model": {
+        "type": "String"
+      }
+    }
+  },
+  "agentReqPushHooksWarningFmt": "Pushing here may run repository git hooks ({hooks}).",
+  "@agentReqPushHooksWarningFmt": {
+    "placeholders": {
+      "hooks": {
         "type": "String"
       }
     }

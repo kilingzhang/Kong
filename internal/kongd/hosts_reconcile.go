@@ -669,11 +669,25 @@ type HostCandidate struct {
 	RelayURL        string
 	IrohRelayURL    string
 	IrohDirectAddrs []string
+	P2PPolicy       kongproto.HostP2PPolicy
+}
+
+func dialInputFromHostRecord(rec kongproto.HostRecord) meshconn.HostDialInput {
+	card := kongproto.NodeCardFromHostRecord(rec)
+	return meshconn.HostDialInput{
+		Card:         card,
+		RawEndpoints: slices.Clone(rec.Endpoints),
+		SSHEndpoint:  sshEndpointFromRecord(rec),
+		RelaySecret:  strings.TrimSpace(rec.RelayURL),
+		AllowSSH:     true,
+		RoutePolicy:  rec.RoutePolicy,
+		P2PPolicy:    rec.P2PPolicy,
+	}
 }
 
 // ResolveHostCandidates resolves a CLI `-S <label|host_id|endpoint>` or `KONG_SERVER` selector
-// into an ordered list of candidate endpoints (preferred transport first) so CLI commands
-// can automatically fall back from unreachable LAN endpoints to P2P/Tailscale/Relay/SSH.
+// into an ordered list of candidate endpoints respecting RoutePolicy so CLI commands match
+// PeerHub's channel selection and fallback behavior.
 func ResolveHostCandidates(stateDir, selector string) ([]HostCandidate, error) {
 	selector = strings.TrimSpace(selector)
 	if selector == "" || strings.EqualFold(selector, "local") {
@@ -691,8 +705,24 @@ func ResolveHostCandidates(stateDir, selector string) ([]HostCandidate, error) {
 	if !found {
 		return nil, fmt.Errorf("unknown host %q (use a configured host label or a unix:///https:///p2p:///ssh:// endpoint)", selector)
 	}
+	allReadySnap := meshconn.LocalNetSnapshot{HasAnyNetwork: true, HasLAN: true, TailscaleReady: true}
+	fixed := kongproto.NormalizeHostRoutePolicy(h.RoutePolicy).FixedChannel()
+	p2pPolicy := kongproto.NormalizeHostP2PPolicy(h.P2PPolicy)
 	var rawEndpoints []string
-	if len(h.TransportSelections) == 1 && h.TransportSelections[0] == "p2p" {
+	switch {
+	case fixed != "":
+		plan := meshconn.BuildHostDialPlan(dialInputFromHostRecord(h), allReadySnap, "")
+		for _, cand := range plan.Candidates {
+			for _, ep := range cand.Endpoints {
+				if trimmed := strings.TrimSpace(ep); trimmed != "" {
+					rawEndpoints = append(rawEndpoints, trimmed)
+				}
+			}
+		}
+		if len(rawEndpoints) == 0 {
+			return nil, fmt.Errorf("host %q has no usable endpoint for fixed route %q", h.Label, fixed)
+		}
+	case len(h.TransportSelections) == 1 && h.TransportSelections[0] == "p2p":
 		for _, candidate := range h.Endpoints {
 			if _, _, ok := kongproto.ParseP2PTarget(candidate); ok {
 				rawEndpoints = append(rawEndpoints, strings.TrimSpace(candidate))
@@ -701,8 +731,18 @@ func ResolveHostCandidates(stateDir, selector string) ([]HostCandidate, error) {
 		if len(rawEndpoints) == 0 && strings.TrimSpace(h.HostID) != "" {
 			rawEndpoints = append(rawEndpoints, kongproto.FormatP2PEndpoint(h.HostID))
 		}
-	} else {
+	default:
 		rawEndpoints = kongproto.SortEndpointsByPreference(h.Endpoints)
+		if len(rawEndpoints) == 0 {
+			plan := meshconn.BuildHostDialPlan(dialInputFromHostRecord(h), allReadySnap, "")
+			for _, cand := range plan.Candidates {
+				for _, ep := range cand.Endpoints {
+					if trimmed := strings.TrimSpace(ep); trimmed != "" {
+						rawEndpoints = append(rawEndpoints, trimmed)
+					}
+				}
+			}
+		}
 	}
 	if len(rawEndpoints) == 0 {
 		return nil, fmt.Errorf("host %q has no configured endpoints", h.Label)
@@ -719,6 +759,7 @@ func ResolveHostCandidates(stateDir, selector string) ([]HostCandidate, error) {
 			RelayURL:        h.RelayURL,
 			IrohRelayURL:    h.IrohRelayURL,
 			IrohDirectAddrs: append([]string(nil), h.IrohDirectAddrs...),
+			P2PPolicy:       p2pPolicy,
 		})
 	}
 	return out, nil

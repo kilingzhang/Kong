@@ -258,8 +258,8 @@ func FinalizeInactiveTurnItems(sv *SessionCore, activeTurnID string, preserveCom
 			it.Status = itemStatus
 		}
 		sv.UpdatePendingBackgroundCommand(it)
-		if len(sv.DiagStaleTools) > 0 {
-			delete(sv.DiagStaleTools, it.ID)
+		if len(sv.Diag.StaleTools) > 0 {
+			delete(sv.Diag.StaleTools, it.ID)
 		}
 		changed = true
 	}
@@ -297,8 +297,8 @@ func FinalizeStaleTurnItemsWithBg(sv *SessionCore, sessionStatus string, preserv
 			it.Status = itemStatus
 		}
 		sv.UpdatePendingBackgroundCommand(it)
-		if len(sv.DiagStaleTools) > 0 {
-			delete(sv.DiagStaleTools, it.ID)
+		if len(sv.Diag.StaleTools) > 0 {
+			delete(sv.Diag.StaleTools, it.ID)
 		}
 		changed = true
 	}
@@ -398,8 +398,8 @@ func MergeCompletedTurnItem(sv *SessionCore, ev agentproto.SessionEvent, ti agen
 		}
 		existing.Completed = true
 		existing.Background = false
-		if len(sv.DiagStaleTools) > 0 {
-			delete(sv.DiagStaleTools, existing.ID)
+		if len(sv.Diag.StaleTools) > 0 {
+			delete(sv.Diag.StaleTools, existing.ID)
 		}
 	}
 	if ti.Kind == "subagent" {
@@ -666,6 +666,30 @@ func ReconcileTurnCompletedItems(sv *SessionCore, ev agentproto.SessionEvent, op
 		}
 	}
 	items := ev.TurnItems
+	if ev.PromptDropped || len(ev.DiscardSteerIDs) > 0 || len(ev.DiscardItemIDs) > 0 {
+		discard := make(map[string]bool, len(ev.DiscardSteerIDs)+len(ev.DiscardItemIDs))
+		for _, id := range ev.DiscardSteerIDs {
+			if clean := strings.TrimSpace(id); clean != "" {
+				discard[clean] = true
+			}
+		}
+		for _, id := range ev.DiscardItemIDs {
+			if clean := strings.TrimSpace(id); clean != "" {
+				discard[clean] = true
+			}
+		}
+		filtered := make([]agentproto.TurnItem, 0, len(items))
+		for _, item := range items {
+			if item.ID != "" && discard[item.ID] {
+				continue
+			}
+			if ev.PromptDropped && item.Kind == "user" && item.Phase != "steer" {
+				continue
+			}
+			filtered = append(filtered, item)
+		}
+		items = filtered
+	}
 	if opts.NormalizeUserText != nil {
 		cloned := false
 		for i, item := range items {

@@ -92,6 +92,7 @@ type Driver struct {
 	mu                  sync.RWMutex
 	skillRootsMu        sync.Mutex
 	closed              bool
+	rpcTimeout          time.Duration
 	procState           driverProcState
 	catalog             driverCatalogState
 	authState           agentproto.CodexAuthState
@@ -101,6 +102,7 @@ type Driver struct {
 	sessionsByID        map[string]*Session
 	parentByChildThread map[string]string
 	turnDiffs           turnDiffTracker
+	turnTrack           codexTurnTracker
 	dynamicTools        map[string]DynamicToolHandler
 }
 
@@ -216,6 +218,38 @@ func (d *Driver) registerChildThread(parentThreadID, childThreadID string) {
 	}
 	d.parentByChildThread[child] = parent
 	d.mu.Unlock()
+}
+
+func (d *Driver) descendantChildThreads(parentThreadID string) []string {
+	parent := strings.TrimSpace(parentThreadID)
+	if parent == "" {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if len(d.parentByChildThread) == 0 {
+		return nil
+	}
+	childrenByParent := make(map[string][]string)
+	for child, p := range d.parentByChildThread {
+		if p != "" && child != "" && child != p {
+			childrenByParent[p] = append(childrenByParent[p], child)
+		}
+	}
+	seen := make(map[string]bool)
+	var out []string
+	queue := append([]string(nil), childrenByParent[parent]...)
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if seen[cur] || cur == parent {
+			continue
+		}
+		seen[cur] = true
+		out = append(out, cur)
+		queue = append(queue, childrenByParent[cur]...)
+	}
+	return out
 }
 
 func (d *Driver) resolveSessionByThreadID(threadID string) (*Session, bool) {
@@ -358,13 +392,25 @@ func (d *Driver) Close() error {
 	attached := d.attachedClients
 	d.attachedClients = nil
 	proc := d.procState.proc
+	rootPID := d.procState.rootPID
+	cliMarker := d.procState.cliMarker
 	unsubs := d.procState.unsubs
+	killFn := d.killFn
+	psFn := d.psFn
 	d.procState.proc = nil
+	d.procState.rootPID = 0
+	d.procState.cliMarker = ""
+	d.procState.startedAtUnix = 0
 	d.procState.unsubs = nil
 	d.procState.loadedThreads = nil
 	d.procState.pendingLocalReverts = nil
+	closedWaiters := d.clearThreadClosedWaitersLocked()
 	d.mu.Unlock()
 	d.turnDiffs.clearAll()
+
+	for _, ch := range closedWaiters {
+		close(ch)
+	}
 
 	for _, st := range attached {
 		if st == nil {
@@ -381,8 +427,10 @@ func (d *Driver) Close() error {
 			u()
 		}
 	}
+	var closeErr error
 	if proc != nil {
-		return proc.Close()
+		closeErr = proc.Close()
 	}
-	return nil
+	ReapCodexDaemonTree(context.Background(), rootPID, cliMarker, psFn, killFn)
+	return closeErr
 }

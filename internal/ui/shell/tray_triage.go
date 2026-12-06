@@ -19,7 +19,7 @@ const (
 type TrayTriageItem struct {
 	SessionID          string
 	Title              string
-	StatusKind         string // "pending" | "loop" | "error" | "stalled" | "plan_ready" | "idle"
+	StatusKind         string // "pending" | "error" | "stalled" | "plan_ready" | "idle"
 	StatusLabel        string
 	Snippet            string
 	DiffSummary        string
@@ -175,7 +175,7 @@ func (ctl *Controller) renderTrayTriageItemRow(c *ui.Context, fc *trayPanelFrame
 						})
 					case it.StatusKind == "pending" && !it.CanQuickApprove:
 						actionBtn("open", tx.TrayTriageOpen(), ui.RGBA(255, 255, 255, 1), p.Accent, ui.Color{}, openItem)
-					case (it.StatusKind == "loop" || it.StatusKind == "error") && it.CanRetry:
+					case it.StatusKind == "error" && it.CanRetry:
 						actionBtn("retry", tx.TrayTriageRetry(), ui.RGBA(255, 255, 255, 1), p.Accent, ui.Color{}, func() {
 							ctl.host.ExecuteTrayTriageAction(TrayTriageAction{SessionID: it.SessionID, Kind: "retry"})
 						})
@@ -216,7 +216,7 @@ func (ctl *Controller) appendTrayTriageMenuItems(items []*mygo.MenuItem, m local
 					ctl.host.ExecuteTrayTriageAction(TrayTriageAction{SessionID: it.SessionID, Kind: "deny", RequestID: it.RequestID})
 				}},
 			)
-		case (it.StatusKind == "loop" || it.StatusKind == "error") && it.CanRetry:
+		case it.StatusKind == "error" && it.CanRetry:
 			sub = append(sub, &mygo.MenuItem{ID: "tray-tri-retry-" + strconv.Itoa(i), Label: m.TrayTriageRetry(), Click: func(*mygo.MenuItem, *mygo.Window) {
 				ctl.host.ExecuteTrayTriageAction(TrayTriageAction{SessionID: it.SessionID, Kind: "retry"})
 			}})

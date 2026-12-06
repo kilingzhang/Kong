@@ -245,7 +245,6 @@ func TestSummarizePendingRequestAndParseDiffStatsAndWireProjection(t *testing.T)
 				Tier:      TriageTierDecision,
 				PlanReady: true,
 				Summary:   strings.Repeat("a", 500),
-				LoopAlert: &SessionLoopAlert{Kind: LoopAlertRepeatCommandFail, Target: strings.Repeat("b", 300), Reason: strings.Repeat("c", 400)},
 			},
 			TopPending: sum,
 		}},

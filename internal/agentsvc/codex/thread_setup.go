@@ -180,7 +180,7 @@ func (d *Driver) tryForkSideChatThread(
 		developerInstructions = protocol.Ptr(devInstr)
 	}
 	model := p.model
-	effort := p.effort
+	effort := d.effectiveCodexEffort(model, p.effort)
 
 	forkParams := protocol.ThreadForkParams{
 		ThreadID:              parent.ActiveNativeThreadID(),
@@ -195,10 +195,12 @@ func (d *Driver) tryForkSideChatThread(
 	if model != "" {
 		forkParams.Model = protocol.Ptr(model)
 	}
-	if cfg := agentsvc.BuildCodexThreadConfigWithShellEnv("", "", "", shellEnv); len(cfg) > 0 {
+	if cfg := agentsvc.BuildCodexThreadConfigWithShellEnv(effort, "", "", shellEnv); len(cfg) > 0 {
 		forkParams.Config = cfg
 	}
-	resp, forkErr := p.proc.Client.Thread.Fork(ctx, forkParams)
+	resp, forkErr := withAppServerDeadline(d, ctx, p.proc, "thread/fork", func(rpcCtx context.Context) (protocol.ThreadForkResponse, error) {
+		return p.proc.Client.Thread.Fork(rpcCtx, forkParams)
+	})
 	if forkErr != nil {
 		d.svc.DiagOperationFailure("sidechat.fork_fallback", "thread/fork", sess, forkErr)
 		return "", "", "", false, nil
@@ -253,28 +255,39 @@ func (d *Driver) startFreshThread(ctx context.Context, p codexThreadEnsureParams
 		developerInstructions = protocol.Ptr(devInstr)
 	}
 	model := p.model
-	effort := p.effort
+	effort := d.effectiveCodexEffort(model, p.effort)
 
+	threadSource := protocol.ThreadSourceUser
+	if sess.IsSubagent() {
+		threadSource = protocol.ThreadSourceSubagent
+	}
 	params := protocol.ThreadStartParams{
 		Cwd:                   protocol.Ptr(p.proj.RootPath),
 		DeveloperInstructions: developerInstructions,
 		ApprovalPolicy:        &approval,
 		Sandbox:               &sandbox,
+		ThreadSource:          &threadSource,
 	}
 	if model != "" {
 		params.Model = protocol.Ptr(model)
 	}
-	if cfg := agentsvc.BuildCodexThreadConfigWithShellEnv("", p.mcpEndpoint, p.mcpToken, shellEnv); len(cfg) > 0 {
+	if cfg := agentsvc.BuildCodexThreadConfigWithShellEnv(effort, p.mcpEndpoint, p.mcpToken, shellEnv); len(cfg) > 0 {
 		params.Config = cfg
 	}
-	resp, err := p.proc.Client.Thread.Start(ctx, params)
+	resp, err := withAppServerDeadline(d, ctx, p.proc, "thread/start", func(rpcCtx context.Context) (protocol.ThreadStartResponse, error) {
+		return p.proc.Client.Thread.Start(rpcCtx, params)
+	})
 	if err != nil {
+		err = formatCodexRPCError(err)
 		if d.svc != nil {
 			d.svc.DiagOperationFailure("thread.prepare_failed", "thread/start", sess, err)
 		}
 		return "", "", "", err
 	}
 	d.markThreadLoaded(resp.Thread.ID)
+	if names, ok := d.readStdioMcpServerNames(ctx, p.proc, p.proj.RootPath); ok {
+		d.turnTrack.setPinnedStdioMcp(resp.Thread.ID, names)
+	}
 	if d.svc != nil {
 		if resp.Thread.Path != nil {
 			agentsvc.RecordCodexRolloutPath(resp.Thread.ID, *resp.Thread.Path)
@@ -304,6 +317,15 @@ func (d *Driver) resumeOrReloadThread(ctx context.Context, curThreadID string, p
 	loaded := d.IsThreadLoaded(curThreadID)
 	mcpCurrent := true
 	toolCfgCurrent := true
+	stdioCurrent := true
+	var stdioMcp []string
+	var hasStdioCfg bool
+	if loaded {
+		stdioMcp, hasStdioCfg = d.readStdioMcpServerNames(ctx, p.proc, p.proj.RootPath)
+		if hasStdioCfg {
+			stdioCurrent = !d.turnTrack.stdioMcpServerRemoved(curThreadID, stdioMcp)
+		}
+	}
 	if d.svc != nil {
 		mcpCurrent = d.svc.IsSharedMCPAttached(sess.ID, curThreadID, p.mcpEndpoint, p.mcpToken, p.toolsSig)
 		toolCfgCurrent = d.svc.ToolConfigCurrent(sess.ID, curThreadID, toolSig, shellEnv)
@@ -319,10 +341,25 @@ func (d *Driver) resumeOrReloadThread(ctx context.Context, curThreadID string, p
 			devInstrCurrent = (hasPrevDevInstr && prevDevInstr == effectiveDevInstr) || (!hasPrevDevInstr && effectiveDevInstr == "")
 		}
 	}
-	if loaded && mcpCurrent && toolCfgCurrent && devInstrCurrent {
+	if loaded && mcpCurrent && toolCfgCurrent && devInstrCurrent && stdioCurrent {
 		return curThreadID, model, effort, nil
 	}
-	if loaded && (!mcpCurrent || !toolCfgCurrent || !devInstrCurrent) {
+	if d.svc != nil {
+		d.svc.EmitSessionEvent(agentproto.SessionEvent{
+			Type:      "startup_phase",
+			SessionID: sess.ID,
+			ThreadID:  curThreadID,
+			Phase:     "resume",
+		})
+		defer func() {
+			d.svc.EmitSessionEvent(agentproto.SessionEvent{
+				Type:      "startup_phase",
+				SessionID: sess.ID,
+				ThreadID:  curThreadID,
+			})
+		}()
+	}
+	if loaded && (!mcpCurrent || !toolCfgCurrent || !devInstrCurrent || !stdioCurrent) {
 		var reasons []string
 		if !mcpCurrent {
 			reasons = append(reasons, "mcp_changed")
@@ -333,12 +370,13 @@ func (d *Driver) resumeOrReloadThread(ctx context.Context, curThreadID string, p
 		if !devInstrCurrent {
 			reasons = append(reasons, "developer_instructions_changed")
 		}
+		if !stdioCurrent {
+			reasons = append(reasons, "stdio_mcp_removed")
+		}
 		if d.svc != nil {
 			d.svc.RecordCodexWireRPC(sess.ID, curThreadID, "thread/unsubscribe", model, effort, "thread/unsubscribe ("+strings.Join(reasons, ", ")+")", "Reload thread before thread/resume: "+strings.Join(reasons, ", "))
 		}
-		if _, uErr := p.proc.Client.Thread.Unsubscribe(ctx, protocol.ThreadUnsubscribeParams{
-			ThreadID: curThreadID,
-		}); uErr != nil && d.svc != nil {
+		if _, uErr := d.unsubscribeAndAwaitClosed(ctx, p.proc, curThreadID); uErr != nil && d.svc != nil {
 			d.svc.DiagOperationFailure("thread.unsubscribe_before_resume", "thread/unsubscribe", sess, uErr)
 		}
 		d.unmarkThreadLoaded(curThreadID)
@@ -365,11 +403,15 @@ func (d *Driver) resumeOrReloadThread(ctx context.Context, curThreadID string, p
 	if model != "" {
 		resumeParams.Model = protocol.Ptr(model)
 	}
-	if cfg := agentsvc.BuildCodexThreadConfigWithShellEnv(effort, p.mcpEndpoint, p.mcpToken, shellEnv); len(cfg) > 0 {
+	effEffort := d.effectiveCodexEffort(model, effort)
+	if cfg := agentsvc.BuildCodexThreadConfigWithShellEnv(effEffort, p.mcpEndpoint, p.mcpToken, shellEnv); len(cfg) > 0 {
 		resumeParams.Config = cfg
 	}
-	resp, err := p.proc.Client.Thread.Resume(ctx, resumeParams)
+	resp, err := withAppServerDeadline(d, ctx, p.proc, "thread/resume", func(rpcCtx context.Context) (protocol.ThreadResumeResponse, error) {
+		return p.proc.Client.Thread.Resume(rpcCtx, resumeParams)
+	})
 	if err != nil {
+		err = formatCodexRPCError(err)
 		if d.svc != nil {
 			d.svc.DiagOperationFailure("thread.prepare_failed", "thread/resume", sess, err)
 		}
@@ -379,6 +421,12 @@ func (d *Driver) resumeOrReloadThread(ctx context.Context, curThreadID string, p
 		return "", "", "", errors.New("Codex resumed a different native thread")
 	}
 	d.markThreadLoaded(resp.Thread.ID)
+	if !hasStdioCfg {
+		stdioMcp, hasStdioCfg = d.readStdioMcpServerNames(ctx, p.proc, p.proj.RootPath)
+	}
+	if hasStdioCfg {
+		d.turnTrack.setPinnedStdioMcp(resp.Thread.ID, stdioMcp)
+	}
 	if d.svc != nil {
 		if resp.Thread.Path != nil {
 			agentsvc.RecordCodexRolloutPath(resp.Thread.ID, *resp.Thread.Path)
@@ -439,7 +487,9 @@ func (d *Driver) openStandaloneNativeThread(
 		if cfgJSON := ResumeEffortConfigJSON(effort); len(cfgJSON) > 0 {
 			forkParams.Config = cfgJSON
 		}
-		resp, fErr := proc.Client.Thread.Fork(rpcCtx, forkParams)
+		resp, fErr := withAppServerDeadline(d, rpcCtx, proc, "thread/fork", func(ctx context.Context) (protocol.ThreadForkResponse, error) {
+			return proc.Client.Thread.Fork(ctx, forkParams)
+		})
 		if fErr != nil {
 			return "", "", "", fErr
 		}
@@ -469,7 +519,9 @@ func (d *Driver) openStandaloneNativeThread(
 		if cfgJSON := ResumeEffortConfigJSON(effort); len(cfgJSON) > 0 {
 			resumeParams.Config = cfgJSON
 		}
-		resp, rErr := proc.Client.Thread.Resume(rpcCtx, resumeParams)
+		resp, rErr := withAppServerDeadline(d, rpcCtx, proc, "thread/resume", func(ctx context.Context) (protocol.ThreadResumeResponse, error) {
+			return proc.Client.Thread.Resume(ctx, resumeParams)
+		})
 		if rErr != nil {
 			return "", "", "", rErr
 		}
@@ -497,7 +549,9 @@ func (d *Driver) openStandaloneNativeThread(
 		if cfgJSON := ResumeEffortConfigJSON(effort); len(cfgJSON) > 0 {
 			startParams.Config = cfgJSON
 		}
-		resp, sErr := proc.Client.Thread.Start(rpcCtx, startParams)
+		resp, sErr := withAppServerDeadline(d, rpcCtx, proc, "thread/start", func(ctx context.Context) (protocol.ThreadStartResponse, error) {
+			return proc.Client.Thread.Start(ctx, startParams)
+		})
 		if sErr != nil {
 			return "", "", "", sErr
 		}

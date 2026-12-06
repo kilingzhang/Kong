@@ -4,6 +4,7 @@ package claude
 
 import (
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -28,10 +29,16 @@ type procIdentity struct {
 	lstart string
 }
 
+type cliSpawnMeta struct {
+	marker        string
+	startedAtUnix int64
+}
+
 type claudeDescendantTracker struct {
 	mu          sync.Mutex
 	activeRoots map[int]int                  // rootPID -> active work refcount
 	tracked     map[int]map[procIdentity]int // rootPID -> seen escaped (pid, lstart) -> pgid
+	markers     map[int]cliSpawnMeta         // rootPID -> per-CLI env marker + spawn epoch (#49350)
 	polling     bool
 	stopPollCh  chan struct{}
 }
@@ -39,6 +46,27 @@ type claudeDescendantTracker struct {
 var sharedDescendantTracker = &claudeDescendantTracker{
 	activeRoots: make(map[int]int),
 	tracked:     make(map[int]map[procIdentity]int),
+	markers:     make(map[int]cliSpawnMeta),
+}
+
+// RegisterMarker binds a unique launch env marker (`KEY=VAL`) and baseline start timestamp
+// to rootPID so detached/reparented jobs started after CLI launch are found on exit (#49350).
+func (t *claudeDescendantTracker) RegisterMarker(rootPID int, marker string, fallbackStartedAtUnix int64) {
+	if rootPID <= 1 || strings.TrimSpace(marker) == "" {
+		return
+	}
+	startedUnix := fallbackStartedAtUnix
+	for _, r := range sampleUnixProcessTable() {
+		if r.pid == rootPID {
+			if parsed, err := strconv.ParseInt(r.lstart, 10, 64); err == nil && parsed > 0 {
+				startedUnix = parsed
+			}
+			break
+		}
+	}
+	t.mu.Lock()
+	t.markers[rootPID] = cliSpawnMeta{marker: marker, startedAtUnix: startedUnix}
+	t.mu.Unlock()
 }
 
 func (t *claudeDescendantTracker) MarkWorking(rootPID int) {
@@ -141,6 +169,8 @@ func (t *claudeDescendantTracker) CleanupOnExit(rootPID int) {
 	delete(t.activeRoots, rootPID)
 	seen := t.tracked[rootPID]
 	delete(t.tracked, rootPID)
+	meta, hasMeta := t.markers[rootPID]
+	delete(t.markers, rootPID)
 	if len(t.activeRoots) == 0 && t.polling {
 		t.polling = false
 		if t.stopPollCh != nil {
@@ -150,28 +180,56 @@ func (t *claudeDescendantTracker) CleanupOnExit(rootPID int) {
 	}
 	t.mu.Unlock()
 
-	if len(seen) == 0 {
-		return
-	}
 	rows := sampleUnixProcessTable()
 	if len(rows) == 0 {
 		return
 	}
 	liveByID := make(map[procIdentity]psProcRow, len(rows))
+	var startedSince []psProcRow
 	for _, r := range rows {
-		liveByID[procIdentity{pid: r.pid, lstart: r.lstart}] = r
-	}
-	for id := range seen {
-		if row, alive := liveByID[id]; alive && row.pid > 1 {
-			// Match T3 Code #37585: only signal -pgid when row is its own process-group leader (pgid == pid);
-			// otherwise kill row.pid directly so unrelated processes sharing a group are never killed.
-			if row.pgid == row.pid && row.pgid != rootPID && row.pgid > 1 {
-				_ = syscall.Kill(-row.pgid, syscall.SIGKILL)
-			} else {
-				_ = syscall.Kill(row.pid, syscall.SIGKILL)
+		id := procIdentity{pid: r.pid, lstart: r.lstart}
+		liveByID[id] = r
+		if hasMeta && meta.marker != "" && r.pid != rootPID && r.pid > 1 {
+			if _, already := seen[id]; !already {
+				if rowSec, err := strconv.ParseInt(r.lstart, 10, 64); err == nil && rowSec >= meta.startedAtUnix {
+					startedSince = append(startedSince, r)
+				}
 			}
 		}
 	}
+	for id := range seen {
+		if row, alive := liveByID[id]; alive && row.pid > 1 {
+			killClaudeDescendantRow(rootPID, row)
+		}
+	}
+	if len(startedSince) > 0 && meta.marker != "" {
+		for _, row := range filterRowsWithEnvMarker(startedSince, meta.marker) {
+			killClaudeDescendantRow(rootPID, row)
+		}
+	}
+}
+
+func killClaudeDescendantRow(rootPID int, row psProcRow) {
+	// Match T3 Code #37585: only signal -pgid when row is its own process-group leader (pgid == pid);
+	// otherwise kill row.pid directly so unrelated processes sharing a group are never killed.
+	if row.pgid == row.pid && row.pgid != rootPID && row.pgid > 1 {
+		_ = syscall.Kill(-row.pgid, syscall.SIGKILL)
+	} else if row.pid > 1 {
+		_ = syscall.Kill(row.pid, syscall.SIGKILL)
+	}
+}
+
+func filterRowsWithEnvMarker(rows []psProcRow, marker string) []psProcRow {
+	if len(rows) == 0 || marker == "" {
+		return nil
+	}
+	var matched []psProcRow
+	for _, r := range rows {
+		if resourcediag.ProcessHasEnvEntry(r.pid, marker) {
+			matched = append(matched, r)
+		}
+	}
+	return matched
 }
 
 func (t *claudeDescendantTracker) pollLoop(stopCh chan struct{}) {

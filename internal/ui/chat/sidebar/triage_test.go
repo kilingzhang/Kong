@@ -406,9 +406,9 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 
 	eng := func(e string) agentproto.ExecutionProfile { return agentproto.ExecutionProfile{Driver: e} }
 	sessions := []agentproto.Session{
-		// Needs Attention: pending + loop alert + error + unread plan ready + unread completed
+		// Needs Attention: pending + error + unread plan ready + unread completed
 		{ID: "sess-pending-dev", ProjectID: "proj-kong", Title: "Remote Desktop Performance Optimization", Branch: "perf/rd-hud", UserSelection: eng("claude"), Status: "running", TurnStartedAt: &m33, PendingCount: 1, TopPending: &agentproto.PendingRequestSummary{ID: "req-codesign", Kind: agentproto.PendingRequestCommandExecution, RiskLevel: agentproto.ApprovalRiskHigh}, UpdatedAt: m1},
-		{ID: "sess-loop-fix", ProjectID: "proj-kong", Title: "修复调度队列卡顿测试回归", Branch: "fix/triage-loop", UserSelection: eng("codex"), Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatCommandFail, Count: 4, Target: "go test ./internal/agentsvc", Reason: "同一检查命令连续 4 次未通过"}}, UpdatedAt: m15 + 30_000},
+		{ID: "sess-build-fix", ProjectID: "proj-kong", Title: "修复调度队列卡顿测试回归", Branch: "fix/triage-build", UserSelection: eng("codex"), Status: "error", HasUnread: true, LastError: "go test ./internal/agentsvc failed", UpdatedAt: m15 + 30_000},
 		{ID: "@build-pc/sess-err-07", ProjectID: "@build-pc/proj-07", Title: "本地部署小模型的参数建议", UserSelection: eng("codex"), Status: "error", HasUnread: true, UpdatedAt: m15},
 		{ID: "sess-unread-done", ProjectID: "proj-kong", Title: "Check Dev Remote Connection", Branch: "main", UserSelection: eng("claude"), Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{PlanReady: true, Summary: "已完成连接恢复方案：建议保留独立隧道配置并下线旧端口转发。"}, UpdatedAt: m3},
 		{ID: "sess-review-pr", ProjectID: "proj-kong", Title: "重构侧边栏拍板流与悬浮操作卡", Branch: "feat/triage-deck", UserSelection: eng("claude"), Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{ChangedFiles: 6, AddedLines: 142, DeletedLines: 38, TestStatus: "passed", Summary: "完成拍板流弹窗、可交互悬浮预览卡与菜单栏迷你审批条，全部单元测试通过。"}, UpdatedAt: m15 + 15_000},
@@ -479,7 +479,7 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 		},
 		sessions: sessions,
 		altModels: map[string][]RetryModelOption{
-			"sess-loop-fix": {
+			"sess-build-fix": {
 				{Engine: agentproto.EngineClaude, Model: "claude-opus-4-6", Label: "Claude · Opus 4.6"},
 				{Engine: agentproto.EngineCodex, Model: "gpt-5.4", Label: "Codex · GPT-5.4"},
 			},
@@ -497,9 +497,9 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 				CanQuickApprove:    true,
 				CanRememberRule:    true,
 			},
-			"sess-loop-fix": {
-				StatusKind:   "loop",
-				StatusTitle:  locales.In("zh-Hans").SidebarLoopPausedTitle(),
+			"sess-build-fix": {
+				StatusKind:   "error",
+				StatusTitle:  locales.In("zh-Hans").SidebarPreviewFailed(),
 				Snippet:      "同一检查命令连续 4 次未通过: go test ./internal/agentsvc",
 				ChangedFiles: 2,
 				AddedLines:   24,
@@ -609,9 +609,9 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 		ctrl.OpenDecisionDeck()
 		tt.Frame()
 	})
-	savePNG("decision-deck-loop-light.png", host, ShelfState{}, false, 860, 680, func(tt *ui.Tester, ctrl *Controller) {
+	savePNG("decision-deck-error-light.png", host, ShelfState{}, false, 860, 680, func(tt *ui.Tester, ctrl *Controller) {
 		ctrl.OpenDecisionDeck()
-		ctrl.palette.DecisionDeck.SelectedID = "sess-loop-fix"
+		ctrl.palette.DecisionDeck.SelectedID = "sess-build-fix"
 		ctrl.palette.DecisionDeck.ModelPickerOpen = true
 		tt.Frame()
 	})
@@ -635,7 +635,7 @@ func TestSemanticTriageHoverActionsAndGraceBridge(t *testing.T) {
 		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
 		sessions: []agentproto.Session{
 			{ID: "sess-pend", ProjectID: "proj-1", Title: "Approve Test Run", Status: "running", TurnStartedAt: &t1, PendingCount: 1, UpdatedAt: t1},
-			{ID: "sess-loop", ProjectID: "proj-1", Title: "Looping Build Fix", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatCommandFail, Count: 3, Reason: "go test failed 3 times"}}, UpdatedAt: t2},
+			{ID: "sess-retry", ProjectID: "proj-1", Title: "Retry Build Failure", Status: "error", HasUnread: true, UpdatedAt: t2},
 			{ID: "sess-err", ProjectID: "proj-1", Title: "Compile Failure", Status: "error", HasUnread: true, UpdatedAt: t1},
 			{ID: "sess-plan", ProjectID: "proj-1", Title: "Plan Triage Spec", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{PlanReady: true, ChangedFiles: 2, AddedLines: 50, DeletedLines: 10, TestStatus: "passed"}, UpdatedAt: t3},
 			{ID: "sess-unread", ProjectID: "proj-1", Title: "Unread Legacy FYI Query", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{Tier: agentproto.TriageTierFYI, Summary: "Contains Go and Swift files."}, UpdatedAt: t1},
@@ -674,11 +674,11 @@ func TestSemanticTriageHoverActionsAndGraceBridge(t *testing.T) {
 	tt.Frame()
 
 	// 1. Default All view keeps sessions in their stable buckets and leaves running pending work in Working drawer;
-	// switching to the Attention tab applies structured priority (Pending > Loop > Error > Plan Ready > Unread) and excludes read sessions.
+	// switching to the Attention tab applies structured priority (Pending > Stall > Error > Plan Ready > Unread) and excludes read sessions.
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Approve Test Run"); ok {
 		t.Fatalf("expected pending running row to stay in collapsed Working drawer in All view; texts=%v", tt.Texts())
 	}
-	for _, title := range []string{"Looping Build Fix", "Compile Failure", "Plan Triage Spec", "Unread Legacy FYI Query", "Active Primary Work"} {
+	for _, title := range []string{"Retry Build Failure", "Compile Failure", "Plan Triage Spec", "Unread Legacy FYI Query", "Active Primary Work"} {
 		if _, ok := tt.AccessByRole(ui.RoleButton, title); !ok {
 			t.Fatalf("expected %q in Recents in All view; texts=%v", title, tt.Texts())
 		}
@@ -692,16 +692,16 @@ func TestSemanticTriageHoverActionsAndGraceBridge(t *testing.T) {
 
 	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterAttention())
 	bPend, okP := tt.AccessByRole(ui.RoleButton, "Approve Test Run")
-	bLoop, okL := tt.AccessByRole(ui.RoleButton, "Looping Build Fix")
+	bRetry, okL := tt.AccessByRole(ui.RoleButton, "Retry Build Failure")
 	bErr, okE := tt.AccessByRole(ui.RoleButton, "Compile Failure")
 	bPlan, okPlan := tt.AccessByRole(ui.RoleButton, "Plan Triage Spec")
 	bUnread, okU := tt.AccessByRole(ui.RoleButton, "Unread Legacy FYI Query")
 	if !okP || !okL || !okE || !okPlan || !okU {
 		t.Fatalf("missing attention session buttons; ok=%v,%v,%v,%v,%v texts=%v", okP, okL, okE, okPlan, okU, tt.Texts())
 	}
-	if !(bPend.Bounds.Y < bLoop.Bounds.Y && bLoop.Bounds.Y < bErr.Bounds.Y && bErr.Bounds.Y < bPlan.Bounds.Y && bPlan.Bounds.Y < bUnread.Bounds.Y) {
-		t.Fatalf("unexpected structured Y order pend=%.1f loop=%.1f err=%.1f plan=%.1f unread=%.1f",
-			bPend.Bounds.Y, bLoop.Bounds.Y, bErr.Bounds.Y, bPlan.Bounds.Y, bUnread.Bounds.Y)
+	if !(bPend.Bounds.Y < bErr.Bounds.Y && bErr.Bounds.Y < bRetry.Bounds.Y && bRetry.Bounds.Y < bPlan.Bounds.Y && bPlan.Bounds.Y < bUnread.Bounds.Y) {
+		t.Fatalf("unexpected structured Y order pend=%.1f err=%.1f retry=%.1f plan=%.1f unread=%.1f",
+			bPend.Bounds.Y, bErr.Bounds.Y, bRetry.Bounds.Y, bPlan.Bounds.Y, bUnread.Bounds.Y)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Active Primary Work"); ok {
 		t.Fatalf("expected read session excluded from Attention tab; texts=%v", tt.Texts())
@@ -840,7 +840,7 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 		}},
 		sessions: []agentproto.Session{
 			{ID: "sess-1", ProjectID: "proj-1", Title: "Approval Card Task", Status: "running", TurnStartedAt: &t1, PendingCount: 1, UpdatedAt: t1},
-			{ID: "sess-2", ProjectID: "proj-1", Title: "Loop Recovery Task", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatCommandFail, Count: 3, Reason: "go test failed 3 times"}}, UpdatedAt: t2},
+			{ID: "sess-2", ProjectID: "proj-1", Title: "Retry Recovery Task", Status: "error", HasUnread: true, UpdatedAt: t2},
 			{ID: "sess-3", ProjectID: "proj-1", Title: "Review Deliverable Task", Status: "idle", HasUnread: true, Triage: &agentproto.SessionTriageState{PlanReady: true, ChangedFiles: 3, AddedLines: 96, DeletedLines: 18, TestStatus: "passed", Summary: "Ready for final check"}, UpdatedAt: t3},
 		},
 		altModels: map[string][]RetryModelOption{
@@ -859,11 +859,11 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 				CanRememberRule:    true,
 			},
 			"sess-2": {
-				StatusKind: "loop",
-				StatusTitle: locales.In("zh-Hans").SidebarLoopPausedTitle(),
-				Snippet:    "go test failed 3 times",
-				CanRetry:   true,
-				CanSettle:  true,
+				StatusKind:  "error",
+				StatusTitle: locales.In("zh-Hans").SidebarPreviewFailed(),
+				Snippet:     "go test failed 3 times",
+				CanRetry:    true,
+				CanSettle:   true,
 			},
 			"sess-3": {
 				StatusKind:   "plan_ready",
@@ -934,8 +934,8 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 	// 3. Keyboard Right / Left switches between cards.
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if !tt.HasText("Loop Recovery Task") || !tt.HasText("2 / 3") {
-		t.Fatalf("expected Right to move to 2 / 3 Loop Recovery Task; texts=%v", tt.Texts())
+	if !tt.HasText("Retry Recovery Task") || !tt.HasText("2 / 3") {
+		t.Fatalf("expected Right to move to 2 / 3 Retry Recovery Task; texts=%v", tt.Texts())
 	}
 	tt.Key(0, ui.KeyLeft)
 	tt.Frame()
@@ -943,7 +943,7 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 		t.Fatalf("expected Left to return to 1 / 3 Approval Card Task; texts=%v", tt.Texts())
 	}
 
-	// 4. Steer note + N declines & redirects and auto-advances to Loop Recovery Task (1 / 2).
+	// 4. Steer note + N declines & redirects and auto-advances to Retry Recovery Task (1 / 2).
 	ctrl.palette.DecisionDeck.SteerDraft = "skip integration tag"
 	tt.Frame()
 	tt.Key(0, ui.KeyN)
@@ -951,11 +951,11 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 	if len(host.quickResponds) != 1 || host.quickResponds[0].Action != "decline" || host.quickResponds[0].SteerNote != "skip integration tag" {
 		t.Fatalf("expected N to deny & steer, got %+v", host.quickResponds)
 	}
-	if !tt.HasText("Loop Recovery Task") || !tt.HasText("1 / 2") {
-		t.Fatalf("expected auto-advance to 1 / 2 Loop Recovery Task; texts=%v", tt.Texts())
+	if !tt.HasText("Retry Recovery Task") || !tt.HasText("1 / 2") {
+		t.Fatalf("expected auto-advance to 1 / 2 Retry Recovery Task; texts=%v", tt.Texts())
 	}
 
-	// 5. Switch model & retry on Loop card, then advance with J to Review card.
+	// 5. Switch model & retry on the failed card, then advance with J to Review card.
 	clickRoleAtCenter(t, tt, ui.RoleButton, tx.DecisionDeckSwitchModelRetry())
 	clickRoleAtCenter(t, tt, ui.RoleButton, "Claude · Opus 4.6")
 	if len(host.quickRetries) != 1 || host.quickRetries[0].engine != agentproto.EngineClaude || host.quickRetries[0].model != "claude-opus-4-6" {
@@ -1556,49 +1556,3 @@ func TestStructuredAttentionPriorityAndPlanReadyAndAwaitingInputUI(t *testing.T)
 	}
 }
 
-func TestReadIdleLoopAlertExcludedFromSidebarBadgeAndAttention(t *testing.T) {
-	now := time.Now()
-	t1 := now.Add(-1 * time.Minute).UnixMilli()
-	host := &testHost{
-		motion:   int(kit.MotionOff),
-		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
-		sessions: []agentproto.Session{
-			{
-				ID: "sess-read-loop", ProjectID: "proj-1", Title: "Read Idle Loop", Status: "idle", HasUnread: false, UpdatedAt: t1,
-				Triage: &agentproto.SessionTriageState{
-					LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatFileEdit, Reason: "已反复修改 header.go 4 次且无进展"},
-				},
-			},
-		},
-	}
-
-	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &ShelfState{}, &PaletteState{}, new(string))
-	tx := locales.In("zh-Hans")
-
-	if q := ctrl.decisionDeckQueue(); len(q) != 0 {
-		t.Fatalf("read idle session with LoopAlert must be excluded from decisionDeckQueue, got %+v", q)
-	}
-	if attn := ctrl.desktopAttentionFamilies(nil, nil, []SessionFamily{{Parent: host.sessions[0]}}, nil); len(attn) != 0 {
-		t.Fatalf("read idle session with LoopAlert must be excluded from desktopAttentionFamilies, got %+v", attn)
-	}
-	if sum := ctrl.summarizeBucketAlerts([]SessionFamily{{Parent: host.sessions[0]}}); sum.Stalled != 0 {
-		t.Fatalf("read idle session with LoopAlert must not increment Stalled count, got %+v", sum)
-	}
-
-	tt := ui.NewTester(func(c *ui.Context) {
-		tTheme := &ui.Theme{Dark: false}
-		p := kit.Colors(false)
-		m := kit.Metrics(false)
-		ui.Box(c).Width(288).FillHeight().Background(p.SurfaceSubtle).Children(func() {
-			ctrl.RenderBody(c, tTheme, p, m, 10)
-		})
-	}, 288, 760)
-	tt.Frame()
-
-	if _, ok := tt.AccessByRole(ui.RoleButton, "Read Idle Loop"); !ok {
-		t.Fatalf("expected session row rendered in sidebar; texts=%v", tt.Texts())
-	}
-	if tt.HasText(tx.SidebarStatusLoopAlert()) {
-		t.Fatalf("read idle session must not show %q badge; texts=%v", tx.SidebarStatusLoopAlert(), tt.Texts())
-	}
-}

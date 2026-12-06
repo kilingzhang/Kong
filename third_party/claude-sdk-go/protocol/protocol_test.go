@@ -305,4 +305,19 @@ func TestToolsDialogsWorkflowBudgetSkillsAndSidecars(t *testing.T) {
 	if !strings.Contains(string(sidecarRaw), "# Title") || !strings.Contains(string(sidecarRaw), "print(1)") {
 		t.Fatalf("sidecar content = %q", string(sidecarRaw))
 	}
+
+	if !ShouldRestoreModelLedgerOnResume("2.1.280") || !ShouldRestoreModelLedgerOnResume("v2.2.0-rc1") {
+		t.Fatal("expected ShouldRestoreModelLedgerOnResume true for >= 2.1.280")
+	}
+	if ShouldRestoreModelLedgerOnResume("2.1.279") || ShouldRestoreModelLedgerOnResume("") {
+		t.Fatal("expected ShouldRestoreModelLedgerOnResume false for < 2.1.280 or empty")
+	}
+
+	pngHdr := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0}
+	if got := ResolveImageMime(pngHdr, "", "misleading.txt"); got != "image/png" {
+		t.Fatalf("ResolveImageMime PNG bytes = %q, want image/png", got)
+	}
+	if got := ResolveImageMime([]byte("GIF89a..."), "image/png", "photo.jpg"); got != "image/gif" {
+		t.Fatalf("ResolveImageMime GIF bytes = %q, want image/gif", got)
+	}
 }

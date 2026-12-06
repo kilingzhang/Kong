@@ -28,6 +28,7 @@ type TurnItem struct {
 	ID                  string                      `json:"id"`
 	Kind                string                      `json:"kind"` // "user", "notification", "answered_input", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction", "scheduler_event"
 	Phase               string                      `json:"phase,omitempty"`
+	Delivery            string                      `json:"delivery,omitempty"`
 	Source              string                      `json:"source,omitempty"`
 	ProcessID           string                      `json:"process_id,omitempty"`
 	Text                string                      `json:"text,omitempty"`
@@ -78,6 +79,9 @@ type HydrateTurn struct {
 	CompletedAtMs  int64      `json:"completed_at_ms,omitempty"`
 	DurationMs     int64      `json:"duration_ms,omitempty"`
 	ErrorMessage   string     `json:"error_message,omitempty"`
+	ErrorClass     string     `json:"error_class,omitempty"`
+	ErrorResetAt   string     `json:"error_reset_at,omitempty"`
+	PromptDropped  bool       `json:"prompt_dropped,omitempty"`
 	Items          []TurnItem `json:"items"`
 	ItemsTruncated bool       `json:"items_truncated,omitempty"`
 	OmittedItems   int        `json:"omitted_items,omitempty"`
@@ -270,6 +274,7 @@ type SessionEventErrorMeta struct {
 	WarningKey      string `json:"warning_key,omitempty"`
 	VerificationURL string `json:"verification_url,omitempty"`
 	ResetAt         string `json:"reset_at,omitempty"`
+	ErrorClass      string `json:"error_class,omitempty"`
 }
 
 // SessionEventRetry carries retry backoff metadata for transient provider errors.
@@ -311,6 +316,9 @@ type SessionEvent struct {
 	SessionEventErrorMeta
 	SessionEventRetry
 	WillContinue            bool                `json:"will_continue,omitempty"`
+	PromptDropped           bool                `json:"prompt_dropped,omitempty"`
+	DiscardSteerIDs         []string            `json:"discard_steer_ids,omitempty"`
+	DiscardItemIDs          []string            `json:"discard_item_ids,omitempty"`
 	BackgroundTaskCount     int                 `json:"background_task_count,omitempty"`
 	BackgroundWakeupPending bool                `json:"background_wakeup_pending,omitempty"`
 	Item                    *TurnItem           `json:"item,omitempty"`

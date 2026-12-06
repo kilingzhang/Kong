@@ -20,6 +20,7 @@ type driverTurnPreparedInput struct {
 	mergeBackPrefix      string
 	deliveredSideContext string
 	deliverContext       bool
+	restartNote          string
 }
 
 func (s *Service) acquireManagedProviderSession(
@@ -222,6 +223,10 @@ func (s *Service) prepareDriverTurnPromptAndTitle(
 		}
 	}
 	isSlashCmd := isNativeSlashCommandPrompt(reqPrompt)
+	restartNote := ""
+	if !isSlashCmd {
+		restartNote = s.takePendingRestartNote(sessionID)
+	}
 	mergeBackPrefix := ""
 	deliveredSideContext := ""
 	deliverContext := false
@@ -255,6 +260,7 @@ func (s *Service) prepareDriverTurnPromptAndTitle(
 		mergeBackPrefix:      mergeBackPrefix,
 		deliveredSideContext: deliveredSideContext,
 		deliverContext:       deliverContext,
+		restartNote:          restartNote,
 	}
 }
 
@@ -282,8 +288,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 		st.ClearUnread()
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
-		st.LastError = ""
-		st.LastErrorActionURL = ""
+		st.ClearErrorState()
 		if strings.TrimSpace(plan.RuntimeModeOverride) == "" {
 			st.RuntimeMode = effRuntime
 		}
@@ -314,12 +319,30 @@ func (s *Service) persistAndDispatchDriverTurn(
 	if pending == nil {
 		return agentproto.Session{}, "", agentproto.ErrResourcePaused
 	}
+	turnReq.OnTurnStartSent = func() bool {
+		return s.markTurnStartSent(sessionID, pending)
+	}
 	turnID, startErr := managed.ps.StartTurn(ctx, turnReq)
 	if startErr != nil {
+		if errors.Is(startErr, ErrTurnStartAbortedBeforeSend) {
+			s.abortTurnStartWithErr(sessionID, pending, startErr)
+			s.releaseTurnSlot(sessionID)
+			s.clearTurnCycleStartedAt(sessionID)
+			interruptedSess, snap, updErr := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
+				st.Status = "interrupted"
+				st.TurnStartedAt = nil
+				st.ClearErrorState()
+			})
+			if updErr == nil {
+				s.notifyIndexChanged(s.withPendingCounts(snap))
+				return interruptedSess, "", startErr
+			}
+			return updated, "", startErr
+		}
 		if opts.ResourceDiagnosticID == "" && !s.resourceTurnAllowed(sessionID, "") {
 			startErr = errors.Join(startErr, agentproto.ErrResourceTurnStartUnconfirmed, s.markResourceTurnStartUnconfirmed(sessionID))
 		}
-		s.abortTurnStart(sessionID, pending)
+		s.abortTurnStartWithErr(sessionID, pending, startErr)
 		s.releaseTurnSlot(sessionID)
 		if opts.ResourceDiagnosticID != "" || errors.Is(startErr, agentproto.ErrResourceTurnStartUnconfirmed) || !s.resourceTurnAllowed(sessionID, "") {
 			return agentproto.Session{}, "", startErr
@@ -328,6 +351,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 	}
 
 	s.setTurnTrackingID(sessionID, turnID)
+	s.recordLastTurnUserPrompt(sessionID, turnID, prompt, len(cleanInput.attachments) > 0 || len(cleanInput.media) > 0, updated)
 	if wantInterrupt := s.finishTurnStart(sessionID, pending, turnID); wantInterrupt && turnID != "" {
 		intCtx, intCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_ = managed.ps.InterruptTurn(intCtx, turnID)
@@ -354,9 +378,15 @@ func buildProviderTurnRequest(
 	effProfile, effRuntime := in.effProfile, in.effRuntime
 	caps := CapabilitiesForDriver(in.drv)
 	appendCtx := append(slices.Clone(plan.AppendContext), plan.UserTurnContext...)
+	if strings.TrimSpace(prep.restartNote) != "" {
+		appendCtx = append([]string{strings.TrimSpace(prep.restartNote)}, appendCtx...)
+	}
 	var userTurnCtx []string
 	if caps.SupportsDeveloperInstructions {
 		appendCtx = slices.Clone(plan.AppendContext)
+		if strings.TrimSpace(prep.restartNote) != "" {
+			appendCtx = append([]string{strings.TrimSpace(prep.restartNote)}, appendCtx...)
+		}
 		userTurnCtx = slices.Clone(plan.UserTurnContext)
 	}
 	var profOverride *agentproto.ExecutionProfile

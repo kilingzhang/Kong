@@ -66,6 +66,7 @@ type ApprovalRequest struct {
 	BypassOverride          bool                          `json:"bypass_override,omitempty"`
 	DecisionReason          string                        `json:"decision_reason,omitempty"`
 	SuppressAlwaysAllowRule bool                          `json:"suppress_always_allow_rule,omitempty"`
+	PushHooks               []string                      `json:"push_hooks,omitempty"`
 }
 
 // ApprovalDecision reports whether a SchedulerModule intercepted or allowed an ApprovalRequest.
@@ -130,10 +131,11 @@ type TurnOutcome struct {
 	DurationMs        int64                       `json:"duration_ms,omitempty"`
 	ActiveProfile     agentproto.ExecutionProfile `json:"active_profile"`
 	GoalCompleted     bool                        `json:"goal_complete_called,omitempty"`
-	ControlSignal     string                      `json:"control_signal,omitempty"` // "plan_exit" | "plan_enter" | "swarm_wait" | "goal_complete"
-	ControlPayload    json.RawMessage             `json:"control_payload,omitempty"`
-	SwarmHasPending   bool                        `json:"swarm_has_pending,omitempty"`
-	ErrorText         string                      `json:"error_text,omitempty"`
+	ControlSignal        string                      `json:"control_signal,omitempty"` // "plan_exit" | "plan_enter" | "swarm_wait" | "goal_complete"
+	ControlPayload       json.RawMessage             `json:"control_payload,omitempty"`
+	SwarmHasPending      bool                        `json:"swarm_has_pending,omitempty"`
+	DelegatedWakePending bool                        `json:"delegated_wake_pending,omitempty"`
+	ErrorText            string                      `json:"error_text,omitempty"`
 	IsRateLimited     bool                        `json:"is_rate_limited,omitempty"`
 	IsTransientFault  bool                        `json:"is_transient_fault,omitempty"`
 }

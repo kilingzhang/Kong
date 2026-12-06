@@ -112,38 +112,49 @@ func (s *Service) handleSynchronousStartError(
 			sessCopy := agentproto.CloneSession(latest)
 			action, hcErr := s.HookChain().RunOnTurnSettled(ctx, &sessCopy, outcome)
 			if hcErr == nil && action.Kind == SettledRetryWithFailover && action.ProfileOverride != nil {
-				if s.incSchedulerLoopCount(sessionID) <= s.maxSchedulerContinuations() {
-					if action.TimelineEvent != nil {
-						s.EmitSchedulerEvent(sessionID, *action.TimelineEvent)
-					}
-					nextOpts := agentproto.TurnOptions{
-						RuntimeMode:     latest.RuntimeMode,
-						ProfileOverride: action.ProfileOverride,
-						Handoff:         action.Handoff,
-						AppendContext:   action.AppendContext,
-						UserTurnContext: action.UserTurnContext,
-						IsSchedulerTurn: true,
-					}
-					nextPrompt := strings.TrimSpace(action.NextPrompt)
-					if nextPrompt == "" {
-						nextPrompt = prompt
-					}
-					return s.executeScheduledOrDirectTurn(ctx, sessionID, nextPrompt, nextOpts)
+				if action.TimelineEvent != nil {
+					s.EmitSchedulerEvent(sessionID, *action.TimelineEvent)
 				}
+				nextOpts := agentproto.TurnOptions{
+					RuntimeMode:     latest.RuntimeMode,
+					ProfileOverride: action.ProfileOverride,
+					Handoff:         action.Handoff,
+					AppendContext:   action.AppendContext,
+					UserTurnContext: action.UserTurnContext,
+					IsSchedulerTurn: true,
+				}
+				nextPrompt := strings.TrimSpace(action.NextPrompt)
+				if nextPrompt == "" {
+					nextPrompt = prompt
+				}
+				return s.executeScheduledOrDirectTurn(ctx, sessionID, nextPrompt, nextOpts)
 			}
 		}
 	}
 
 	s.clearTurnCycleStartedAt(sessionID)
+	errClass := ClassifyErrorClass(startErr.Error())
+	errResetAt := ""
+	if errClass == "usage_limit" {
+		resolveCtx, resolveCancel := context.WithTimeout(s.SchedulerContext(), usageLimitResolveTimeout)
+		errResetAt = s.ResolveUsageLimitResetAt(resolveCtx, agentproto.EngineForProfile(effProfile), effProfile.ProviderInstanceID, effProfile.Model)
+		resolveCancel()
+	}
 	failed, failSnap, _ := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 		st.Status = "error"
 		st.TurnStartedAt = nil
 		st.LastError = startErr.Error()
+		st.LastErrorClass = errClass
+		st.LastErrorResetAt = errResetAt
+		st.LastErrorActionURL = ""
 		if !st.IsSideChat() {
 			st.HasUnread = true
 		}
 	})
 	s.notifyIndexChanged(s.withPendingCounts(failSnap))
+	if errClass == "usage_limit" && errResetAt != "" {
+		s.maybeArmUsageLimitRecovery(sessionID, startErr.Error(), errResetAt)
+	}
 	_ = isSchedulerTurn
 	return failed, "", startErr
 }
@@ -246,23 +257,6 @@ func (s *Service) setResourceDiagnosticTrackingID(sessionID, diagnosisID, turnID
 	}
 }
 
-func (s *Service) resetSchedulerLoopCount(sessionID string) {
-	s.sched.schedMu.Lock()
-	delete(s.sched.schedLoopCount, sessionID)
-	s.sched.schedMu.Unlock()
-}
-
-func (s *Service) incSchedulerLoopCount(sessionID string) int {
-	s.sched.schedMu.Lock()
-	if s.sched.schedLoopCount == nil {
-		s.sched.schedLoopCount = make(map[string]int)
-	}
-	s.sched.schedLoopCount[sessionID]++
-	n := s.sched.schedLoopCount[sessionID]
-	s.sched.schedMu.Unlock()
-	return n
-}
-
 func (s *Service) sessionHasDelegatedWake(sessionID string) bool {
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
@@ -354,6 +348,10 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 	} else if kind == "" {
 		kind = agentproto.PendingRequestDynamicToolCall
 	}
+	pushHooks := append([]string(nil), req.PushHooks...)
+	if len(pushHooks) == 0 && (kind == agentproto.PendingRequestCommandExecution || kind == agentproto.PendingRequestMcpElicitation) {
+		pushHooks = DetectGitPushRepoHooks(req.Cwd, req.Command)
+	}
 	pendingReq := agentproto.PendingRequest{
 		ID:                req.RequestID,
 		Kind:              kind,
@@ -367,6 +365,7 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 		Command:           req.Command,
 		Cwd:               req.Cwd,
 		ToolArguments:     string(req.Arguments),
+		PushHooks:         pushHooks,
 		AllowSessionScope: !isUserInput && !req.SuppressAlwaysAllowRule,
 	}
 	if isUserInput && len(req.Arguments) > 0 {
@@ -509,7 +508,6 @@ func (s *Service) observeStep(ctx context.Context, sessionID string, step StepEv
 			StderrTail: firstNonEmptyString(step.StderrTail, step.Output),
 		})
 	}
-	s.sched.loopRadar.noteStep(sid, step)
 	if len(step.Changes) > 0 {
 		files := make([]string, 0, len(step.Changes))
 		for _, ch := range step.Changes {

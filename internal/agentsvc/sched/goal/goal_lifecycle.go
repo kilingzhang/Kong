@@ -182,16 +182,23 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 		}, nil
 	}
 
-	// If Swarm is active and workers still have pending work, yield at zero token cost.
-	if s.Schedulers.Swarm != nil && strings.TrimSpace(s.Schedulers.Swarm.SwarmID) != "" {
-		insp := m.inspector()
-		if outcome.SwarmHasPending || (insp != nil && insp.HasPendingWork(s)) {
-			return agentsvc.SettledAction{
-				Kind:          agentsvc.SettledDeferredToSwarm,
-				Tier:          agentsvc.TierStopGuard,
-				GuardPriority: agentsvc.GuardPriorityGoal,
-			}, nil
+	// If Swarm or a delegated wake watcher still has pending work, yield at zero token cost
+	// and mark ResumeOnWake so the Goal automatically resumes if interrupted (#43504).
+	if outcome.DelegatedWakePending || (s.Schedulers.Swarm != nil && strings.TrimSpace(s.Schedulers.Swarm.SwarmID) != "" && (outcome.SwarmHasPending || (m.inspector() != nil && m.inspector().HasPendingWork(s)))) {
+		if m.host != nil && s.Schedulers.Goal != nil && !s.Schedulers.Goal.ResumeOnWake {
+			s.Schedulers.Goal.ResumeOnWake = true
+			_, _ = m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
+				if cur.Schedulers.Goal != nil {
+					cur.Schedulers.Goal.ResumeOnWake = true
+					cur.Schedulers.Goal.UpdatedAt = now.Unix()
+				}
+			})
 		}
+		return agentsvc.SettledAction{
+			Kind:          agentsvc.SettledDeferredToSwarm,
+			Tier:          agentsvc.TierStopGuard,
+			GuardPriority: agentsvc.GuardPriorityGoal,
+		}, nil
 	}
 
 	// Enforce (goal, stateSeq) idempotency watermark so identical turn state cannot loop endlessly.

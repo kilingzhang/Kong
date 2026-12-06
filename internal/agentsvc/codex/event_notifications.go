@@ -62,6 +62,7 @@ func (d *Driver) attachThreadLifecycleListeners(client *protocol.Client) []func(
 		client.AddThreadClosedListener(func(n protocol.ThreadClosedNotification) {
 			d.unmarkThreadLoaded(n.ThreadID)
 			d.clearTurnDiff(n.ThreadID)
+			d.signalThreadClosed(n.ThreadID)
 		}),
 		client.AddThreadStatusChangedListener(func(n protocol.ThreadStatusChangedNotification) {
 			if d.svc != nil {
@@ -180,6 +181,7 @@ func (d *Driver) attachReviewListeners(client *protocol.Client) []func() {
 			}
 			rationale := derefStr(n.Review.Rationale)
 			if strings.EqualFold(string(n.Review.Status), "denied") && rationale != "" {
+				d.turnTrack.recordDeniedRationale(n.ThreadID, derefStr(n.TargetItemID), rationale)
 				if d.svc.AppendSessionWarning(sess.ID, rationale) {
 					rawAction, _ := json.Marshal(n.Action)
 					d.svc.EmitSessionEvent(agentproto.SessionEvent{
@@ -376,7 +378,55 @@ func (d *Driver) attachHookAndNoticeListeners(client *protocol.Client) []func() 
 				d.svc.BroadcastGlobalWarning("warning", msg)
 			}
 		}),
+		d.attachMcpStartupStatusListener(client),
 	}
+}
+
+func (d *Driver) attachMcpStartupStatusListener(client *protocol.Client) func() {
+	return client.AddMcpServerStatusUpdatedListener(func(n protocol.McpServerStatusUpdatedNotification) {
+		if d.svc == nil || n.ThreadID == nil || strings.TrimSpace(*n.ThreadID) == "" {
+			return
+		}
+		tid := strings.TrimSpace(*n.ThreadID)
+		sess, _, ok := d.svc.FindSessionByThreadID(tid)
+		if !ok {
+			return
+		}
+		turnOpen := d.svc.ActiveTurnForSession(sess.ID) != ""
+		startingNames, changed := d.turnTrack.updateStartingMcpServer(tid, n.Name, n.Status == protocol.McpServerStartupStateStarting && !turnOpen)
+		if len(startingNames) > 0 || changed {
+			phase := ""
+			detail := ""
+			if len(startingNames) > 0 {
+				phase = "mcp"
+				detail = strings.Join(startingNames, ", ")
+			}
+			d.svc.EmitSessionEvent(agentproto.SessionEvent{
+				Type:      "startup_phase",
+				SessionID: sess.ID,
+				ThreadID:  tid,
+				Phase:     phase,
+				Text:      detail,
+			})
+		}
+		switch n.Status {
+		case protocol.McpServerStartupStateReady:
+			d.turnTrack.clearMcpFailureShown(tid, n.Name)
+		case protocol.McpServerStartupStateFailed:
+			msg := strings.TrimSpace(derefStr(n.Error))
+			if msg == "" {
+				msg = fmt.Sprintf("MCP server %s failed to start.", strings.TrimSpace(n.Name))
+			}
+			if d.turnTrack.markMcpFailureShown(tid, n.Name, msg) && d.svc.AppendSessionWarning(sess.ID, msg) {
+				d.svc.EmitSessionEvent(agentproto.SessionEvent{
+					Type:      "warning",
+					SessionID: sess.ID,
+					ThreadID:  tid,
+					Text:      msg,
+				})
+			}
+		}
+	})
 }
 
 func (d *Driver) attachLegacyListeners(client *protocol.Client) []func() {

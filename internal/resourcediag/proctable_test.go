@@ -33,4 +33,13 @@ func TestSnapshotProcessTableFindsSelfWithoutSubprocess(t *testing.T) {
 	if !ok || cmdLine == "" {
 		t.Fatalf("ProcessCommandLine(%d) returned (%q, %v)", selfPID, cmdLine, ok)
 	}
+
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		if envs := os.Environ(); len(envs) > 0 && !ProcessHasEnvEntry(selfPID, envs[0]) {
+			t.Fatalf("ProcessHasEnvEntry(%d, %q) = false, want true", selfPID, envs[0])
+		}
+		if ProcessHasEnvEntry(selfPID, "KONG_DEFINITELY_MISSING_MARKER_12345=1") {
+			t.Fatal("ProcessHasEnvEntry returned true for missing marker")
+		}
+	}
 }

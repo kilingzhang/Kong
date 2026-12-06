@@ -1,6 +1,9 @@
 package kit
 
-import "testing"
+import (
+	"kong/internal/agentproto"
+	"testing"
+)
 
 const patchTestDiff = `diff --git a/old.txt b/new.txt
 similarity index 60%
@@ -79,5 +82,21 @@ func TestPatchParsePreviewCodexTurnDiffLayout(t *testing.T) {
 	if len(deleted.Files) != 1 || deleted.Files[0].Status != "delete" || deleted.Files[0].NewPath != "" ||
 		deleted.Files[0].DisplayPath != "gone.md" || deleted.Files[0].HasHunks {
 		t.Fatalf("deleted without body = %+v", deleted)
+	}
+}
+
+func TestPatchParseQuotedControlCharsAndAddedPatchFile(t *testing.T) {
+	oldP, newP, ok := splitPatchDiffGitPair(`"a/dir name/file\t1.txt" "b/dir name/file\n2.txt"`)
+	if !ok || oldP != "dir name/file\t1.txt" || newP != "dir name/file\n2.txt" {
+		t.Fatalf("splitPatchDiffGitPair = (%q, %q, %v)", oldP, newP, ok)
+	}
+
+	rows, hasHunks, adds, dels := ParseFileChangeDiffRows(agentproto.FileChangeMeta{
+		Path: "patches/fix.patch",
+		Kind: "add",
+		Diff: "--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n",
+	})
+	if !hasHunks || adds != 5 || dels != 0 || len(rows) != 6 || rows[1].Raw != "+--- a/x.go" {
+		t.Fatalf("added .patch FileChangeDiffRows = hasHunks=%v adds=%d dels=%d rows=%+v", hasHunks, adds, dels, rows)
 	}
 }

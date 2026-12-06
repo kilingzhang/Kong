@@ -360,7 +360,7 @@ func (d *Driver) ensureHistoryThread(ctx context.Context, proc *appserver.Proces
 		if sess.UserSelection.Model != "" {
 			params.Model = protocol.Ptr(sess.UserSelection.Model)
 		}
-		if cfg := agentsvc.CodexResumeEffortConfig(sess.UserSelection.Effort); len(cfg) > 0 {
+		if cfg := agentsvc.CodexResumeEffortConfig(d.effectiveCodexEffort(sess.UserSelection.Model, sess.UserSelection.Effort)); len(cfg) > 0 {
 			params.Config = cfg
 		}
 	}

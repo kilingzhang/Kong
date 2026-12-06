@@ -108,7 +108,7 @@ type SessionSelectionDisplay struct {
 
 // SessionPreview summarizes in-memory live progress or latest reply for the sidebar hover card and Decision Deck.
 type SessionPreview struct {
-	StatusKind  string // "pending" | "loop" | "stalled" | "running" | "error" | "plan_ready" | "idle"
+	StatusKind  string // "pending" | "stalled" | "running" | "error" | "plan_ready" | "idle"
 	StatusTitle string
 	Snippet     string
 	// SnippetMarkdown is the Markdown source behind Snippet when Snippet is a
@@ -128,7 +128,6 @@ type SessionPreview struct {
 	CanRememberRule    bool
 	CanRetry           bool
 	CanSettle          bool
-	LoopAlert          *agentproto.SessionLoopAlert
 }
 
 // Host supplies application services, stores, and cross-subsystem actions to the sidebar and palette package.

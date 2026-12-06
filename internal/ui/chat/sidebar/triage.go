@@ -31,7 +31,7 @@ type desktopTriageCounts struct {
 const (
 	sidebarAttentionPendingApproval = iota
 	sidebarAttentionAwaitingInput
-	sidebarAttentionLoopOrStall
+	sidebarAttentionStall
 	sidebarAttentionError
 	sidebarAttentionPlanReady
 	sidebarAttentionUnread
@@ -51,8 +51,8 @@ func (s *Controller) sessionAttentionRank(sess agentproto.Session) (int, bool) {
 		}
 		return sidebarAttentionAwaitingInput, true
 	}
-	if (sess.HasUnread && sess.Triage != nil && sess.Triage.LoopAlert != nil) || s.sessionStalled(sess) {
-		return sidebarAttentionLoopOrStall, true
+	if s.sessionStalled(sess) {
+		return sidebarAttentionStall, true
 	}
 	if !kit.SessionHasActiveWork(sess) && sess.HasUnread && sess.Status == "error" {
 		return sidebarAttentionError, true
@@ -89,7 +89,7 @@ func (s *Controller) summarizeBucketAlerts(families []SessionFamily) DrawerAlert
 			sum.Pending++
 			return
 		}
-		if (sess.HasUnread && sess.Triage != nil && sess.Triage.LoopAlert != nil) || s.sessionStalled(sess) {
+		if s.sessionStalled(sess) {
 			sum.Stalled++
 			return
 		}
@@ -362,7 +362,7 @@ func (s *Controller) computeDesktopTriageCounts(working, pinned, recents, schedu
 					switch rank {
 					case sidebarAttentionPendingApproval, sidebarAttentionAwaitingInput:
 						counts.AttentionHasPending = true
-					case sidebarAttentionLoopOrStall:
+					case sidebarAttentionStall:
 						counts.AttentionHasStall = true
 					case sidebarAttentionError:
 						counts.AttentionHasFailed = true

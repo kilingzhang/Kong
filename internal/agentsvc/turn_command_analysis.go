@@ -7,22 +7,22 @@ import (
 	"strings"
 )
 
-type loopShellToken struct {
+type shellToken struct {
 	val              string
 	wasQuoted        bool
 	hasUnquotedRedir bool
 }
 
-// isLoopReadOnlyCommand reports whether rawCmd is composed solely of allowlisted
-// read-only inspection or search commands without side-effecting redirections or
-// command substitutions. Non-zero exits from such probes (for example rg/grep
-// returning 1 on zero matches) must not trigger loop protection.
-func isLoopReadOnlyCommand(rawCmd string) bool {
-	trimmed := unwrapLoopShellWrapper(strings.TrimSpace(rawCmd))
+// isReadOnlyInspectionCommand reports whether rawCmd is composed solely of
+// allowlisted read-only inspection or search commands without side-effecting
+// redirections or command substitutions. Non-zero exits from such probes (for
+// example rg/grep returning 1 on zero matches) are not verification failures.
+func isReadOnlyInspectionCommand(rawCmd string) bool {
+	trimmed := unwrapShellWrapper(strings.TrimSpace(rawCmd))
 	if trimmed == "" {
 		return false
 	}
-	segments, ok := splitLoopShellSegments(trimmed)
+	segments, ok := splitShellSegments(trimmed)
 	if !ok || len(segments) == 0 {
 		return false
 	}
@@ -31,7 +31,7 @@ func isLoopReadOnlyCommand(rawCmd string) bool {
 		if strings.TrimSpace(seg) == "" {
 			continue
 		}
-		args, segOK := parseLoopReadOnlySegmentArgs(seg)
+		args, segOK := parseReadOnlySegmentArgs(seg)
 		if !segOK {
 			return false
 		}
@@ -46,38 +46,13 @@ func isLoopReadOnlyCommand(rawCmd string) bool {
 	return validated > 0
 }
 
-// isLoopVerificationCommand reports whether cmd executes a build, vet, lint, or
-// test verification command (never matching read-only searches like rg 'go test').
-func isLoopVerificationCommand(cmd string) bool {
-	if isLoopReadOnlyCommand(cmd) {
-		return false
-	}
-	low := strings.ToLower(strings.TrimSpace(cmd))
-	if low == "" {
-		return false
-	}
-	if isVerificationCommand(low) {
-		return true
-	}
-	for _, pat := range []string{
-		"go build", "cargo check", "cargo clippy", "cargo build",
-		"vitest", "jest", "golangci-lint", "eslint", "tsc ",
-		"mypy", "ruff", "make test", "make check", "script/test.sh",
-	} {
-		if strings.Contains(low, pat) {
-			return true
-		}
-	}
-	return false
-}
-
-func unwrapLoopShellWrapper(s string) string {
+func unwrapShellWrapper(s string) string {
 	// Reject outer command substitution before stripping double-quoted wrappers
 	// such as `zsh -lc "echo '$(go test)'"`.
 	if hasUnquotedOuterSubstitution(s) {
 		return s
 	}
-	toks, ok := tokenizeLoopShellSegment(s)
+	toks, ok := tokenizeShellSegment(s)
 	if !ok || len(toks) != 3 {
 		return s
 	}
@@ -140,7 +115,7 @@ func hasUnquotedOuterSubstitution(s string) bool {
 	return false
 }
 
-func splitLoopShellSegments(cmd string) ([]string, bool) {
+func splitShellSegments(cmd string) ([]string, bool) {
 	var (
 		segments []string
 		buf      strings.Builder
@@ -225,8 +200,8 @@ func splitLoopShellSegments(cmd string) ([]string, bool) {
 	return segments, true
 }
 
-func tokenizeLoopShellSegment(seg string) ([]loopShellToken, bool) {
-	var tokens []loopShellToken
+func tokenizeShellSegment(seg string) ([]shellToken, bool) {
+	var tokens []shellToken
 	n := len(seg)
 	i := 0
 	for i < n {
@@ -296,7 +271,7 @@ func tokenizeLoopShellSegment(seg string) ([]loopShellToken, bool) {
 		if inSingle || inDouble || escaped {
 			return nil, false
 		}
-		tokens = append(tokens, loopShellToken{
+		tokens = append(tokens, shellToken{
 			val:              buf.String(),
 			wasQuoted:        wasQuoted,
 			hasUnquotedRedir: hasUnquotedRedir,
@@ -305,8 +280,8 @@ func tokenizeLoopShellSegment(seg string) ([]loopShellToken, bool) {
 	return tokens, true
 }
 
-func parseLoopReadOnlySegmentArgs(seg string) ([]string, bool) {
-	toks, ok := tokenizeLoopShellSegment(seg)
+func parseReadOnlySegmentArgs(seg string) ([]string, bool) {
+	toks, ok := tokenizeShellSegment(seg)
 	if !ok {
 		return nil, false
 	}
@@ -534,11 +509,11 @@ func splitAndChainSegments(cmd string) ([]string, bool) {
 }
 
 func canonicalCommandSegmentKey(rawSeg string) string {
-	seg := unwrapLoopShellWrapper(strings.TrimSpace(rawSeg))
-	if seg == "" || isLoopReadOnlyCommand(seg) {
+	seg := unwrapShellWrapper(strings.TrimSpace(rawSeg))
+	if seg == "" || isReadOnlyInspectionCommand(seg) {
 		return ""
 	}
-	toks, ok := tokenizeLoopShellSegment(seg)
+	toks, ok := tokenizeShellSegment(seg)
 	if !ok {
 		return strings.Join(strings.Fields(strings.ToLower(seg)), " ")
 	}

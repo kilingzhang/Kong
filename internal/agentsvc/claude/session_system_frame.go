@@ -6,10 +6,12 @@ import (
 	"context"
 	"fmt"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"github.com/kilingzhang/claude-sdk-go/settings"
 	"github.com/kilingzhang/claude-sdk-go/transport"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -64,10 +66,19 @@ func (s *Session) handleSystemEvent(ev protocol.Event) {
 }
 
 func (s *Session) handleSystemInitFrame(sysInit protocol.SystemInitFrame) {
+	var clearLedgerNativeID string
 	s.mu.Lock()
 	s.mcp.receivedInit = true
+	s.mcp.openedNativeThread = true
 	if strings.TrimSpace(sysInit.SessionID) != "" {
 		s.nativeThreadID = strings.TrimSpace(sysInit.SessionID)
+	}
+	if ver := strings.TrimSpace(sysInit.ClaudeCodeVersion); ver != "" {
+		s.procState.startedClaudeVersion = ver
+	}
+	if s.procState.resumedProcess && !protocol.ShouldRestoreModelLedgerOnResume(s.procState.startedClaudeVersion) {
+		s.usage.modelLedger = make(protocol.ModelLedger)
+		clearLedgerNativeID = s.nativeThreadID
 	}
 	if s.model == "" && strings.TrimSpace(sysInit.Model) != "" {
 		s.model = strings.TrimSpace(sysInit.Model)
@@ -104,6 +115,9 @@ func (s *Session) handleSystemInitFrame(sysInit protocol.SystemInitFrame) {
 		for _, name := range connectedMCP {
 			s.driver.clearMCPAuthAnnounced(instID, scopeKey, name)
 		}
+	}
+	if clearLedgerNativeID != "" && s.driver != nil {
+		s.driver.storeModelLedger(clearLedgerNativeID, nil)
 	}
 	if turnID != "" {
 		s.maybeAnnounceAutoFallback(turnID)
@@ -380,12 +394,18 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 	taskType := strings.ToLower(strings.TrimSpace(ts.TaskType))
 	effToolUseID, isForkedSkill := protocol.DetectForkedSkillToolUseID(taskType, toolUseID, ts.Description, ts.SpawnDepth)
 	isSubagentTask := taskType == "local_agent" || taskType == "subagent" || taskType == "agent" || taskType == "local_workflow"
-	isMonitorTask := taskType == "monitor" || strings.Contains(taskType, "monitor")
-	isSleepTimerTask := ts.IsBackgrounded && (taskType == "local_bash" || taskType == "command" || taskType == "bash") && protocol.IsSleepTimerCommand(ts.Description)
-	isWakeupTask := taskType == "schedule_wakeup" || strings.Contains(taskType, "wakeup") || isSleepTimerTask
 
 	s.mu.Lock()
 	prevBgCount := s.runningBackgroundTaskCountLocked()
+	isMonitorCall := toolUseID != "" && s.tasks.monitorCallIDs[toolUseID]
+	toolCmd := ""
+	if meta, ok := s.tasks.inFlightTools[toolUseID]; ok {
+		toolCmd = meta.Command
+	}
+	isMonitorTask := taskType == "monitor" || strings.Contains(taskType, "monitor") || isMonitorCall
+	isSleepTimerTask := ts.IsBackgrounded && (taskType == "local_bash" || taskType == "command" || taskType == "bash") &&
+		protocol.IsSleepTimerCommand(firstNonEmptyString(ts.Command, toolCmd, ts.Description))
+	isWakeupTask := taskType == "schedule_wakeup" || strings.Contains(taskType, "wakeup") || isSleepTimerTask
 	if ts.IsBackgrounded || isMonitorTask || isWakeupTask {
 		if s.tasks.activeBgTasks == nil {
 			s.tasks.activeBgTasks = make(map[string]string)
@@ -414,6 +434,7 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 		s.tasks.foregroundTasks[taskID] = true
 	}
 	var tailTarget claudeBashTailTarget
+	var subOutFile, procCfgDir, sessNativeForSub string
 	if isSubagentTask {
 		s.tasks.turnHasSubagents = true
 		if effToolUseID != "" {
@@ -426,6 +447,9 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 			}
 			s.tasks.toolUseToTaskID[effToolUseID] = taskID
 		}
+		subOutFile = strings.TrimSpace(ts.OutputFile)
+		sessNativeForSub = firstNonEmptyString(strings.TrimSpace(ts.SessionID), s.nativeThreadID, nativeID)
+		procCfgDir = settings.ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), s.procState.procEnv)
 	} else {
 		if s.tasks.ignoredTaskIds == nil {
 			s.tasks.ignoredTaskIds = make(map[string]bool)
@@ -444,6 +468,18 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 
 	if isSubagentTask {
 		s.registerClaudeSubagentStart(turnID, nativeID, effToolUseID, isForkedSkill, ts)
+		if effToolUseID != "" {
+			s.replayPendingSubagentFrames(effToolUseID)
+		}
+		if isForkedSkill {
+			txPath := subOutFile
+			if txPath == "" {
+				txPath = settings.LocateSubagentTranscriptPath(nil, procCfgDir, s.cwd, sessNativeForSub, taskID, "")
+			}
+			if txPath != "" {
+				s.startForkedSkillTranscriptPoller(taskID, effToolUseID, txPath)
+			}
+		}
 	}
 	if nextBgCount != prevBgCount {
 		s.emitEvent(agentproto.SessionEvent{
@@ -472,7 +508,17 @@ func (s *Session) startForegroundBashTaskTail(target claudeBashTailTarget, taskI
 		return
 	}
 	tailCtx, tailCancel := context.WithCancel(context.Background())
+	stopCh := make(chan struct{})
+	var stopOnce sync.Once
 	tail := &activeTaskTail{cancel: tailCancel, done: make(chan struct{})}
+	tail.stop = func() {
+		tail.mu.Lock()
+		tail.stopping = true
+		tail.mu.Unlock()
+		stopOnce.Do(func() {
+			close(stopCh)
+		})
+	}
 	s.tasks.taskTails[target.toolUseID] = tail
 	if taskID != "" {
 		s.tasks.taskTails["task:"+taskID] = tail
@@ -483,11 +529,14 @@ func (s *Session) startForegroundBashTaskTail(target claudeBashTailTarget, taskI
 	if root != "" && sessNative != "" {
 		go func() {
 			defer close(tail.done)
-			transport.TailTaskOutput(tailCtx, root, sessNative, taskID, func(chunk string) {
+			transport.TailTaskOutputWithStop(tailCtx, stopCh, root, sessNative, taskID, func(chunk string) {
+				tail.mu.Lock()
+				draining := tail.stopping
+				tail.mu.Unlock()
 				s.mu.Lock()
-				cancelled := tailCtx.Err() != nil
-				stillOpen := false
-				if !cancelled {
+				closed := s.closed || tailCtx.Err() != nil
+				stillOpen := draining
+				if !closed && !stillOpen {
 					if target.subagentTaskID == "" {
 						_, stillOpen = s.tasks.inFlightTools[target.toolUseID]
 					} else if sub := s.tasks.subagents[target.subagentTaskID]; sub != nil && sub.projector != nil {
@@ -495,7 +544,7 @@ func (s *Session) startForegroundBashTaskTail(target claudeBashTailTarget, taskI
 					}
 				}
 				s.mu.Unlock()
-				if cancelled || !stillOpen {
+				if closed || !stillOpen {
 					return
 				}
 				ev := agentproto.SessionEvent{
@@ -539,7 +588,9 @@ func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, tn protoc
 		return
 	}
 	s.stopTaskTail("task:" + tid)
-	effTurn := s.onClaudeTaskNotificationSubagent(claudeTaskNotificationInput{
+	s.stopAndDrainForkedSkillPoller(tid, strings.TrimSpace(tn.ToolUseID))
+
+	notifInput := claudeTaskNotificationInput{
 		TaskID:         tid,
 		ToolUseID:      tn.ToolUseID,
 		RawStatus:      tn.Status,
@@ -548,9 +599,30 @@ func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, tn protoc
 		NativeID:       nativeID,
 		FallbackTurnID: turnID,
 		Usage:          tn.Usage,
-	})
+	}
+
+	s.mu.Lock()
+	holdForked := false
+	if s.turn.activeTurnID != "" {
+		if sub := s.tasks.subagents[tid]; sub != nil && sub.isForkedSkill && !agentproto.IsSubagentSettledStatus(sub.status) {
+			if s.tasks.heldForkedSkillNotifications == nil {
+				s.tasks.heldForkedSkillNotifications = make(map[string]heldForkedSkillNotification)
+			}
+			s.tasks.heldForkedSkillNotifications[tid] = heldForkedSkillNotification{input: notifInput}
+			holdForked = true
+		}
+	}
+	s.mu.Unlock()
+
+	var effTurn string
+	if holdForked {
+		effTurn = turnID
+	} else {
+		effTurn = s.onClaudeTaskNotificationSubagent(notifInput)
+	}
 	s.mu.Lock()
 	prevBgCount := s.runningBackgroundTaskCountLocked()
+	_, wasActiveBg := s.tasks.activeBgTasks[tid]
 	delete(s.tasks.inFlightSubagents, tid)
 	if toolID := strings.TrimSpace(tn.ToolUseID); toolID != "" {
 		delete(s.tasks.toolUseToTaskID, toolID)
@@ -569,6 +641,12 @@ func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, tn protoc
 	delete(s.tasks.stopTaskWaiters, tid)
 	nextBgCount := s.runningBackgroundTaskCountLocked()
 	wasStopped := waiter != nil || protocol.IsStoppedTaskNotificationStatus(tn.Status)
+	if nextBgCount == 0 && !wasStopped && wasActiveBg && s.turn.activeTurnID != "" {
+		if s.tasks.heldWakeNotifications == nil {
+			s.tasks.heldWakeNotifications = make(map[string]bool)
+		}
+		s.tasks.heldWakeNotifications[tid] = true
+	}
 	if nextBgCount > 0 || wasStopped {
 		s.clearPendingWakeupLocked()
 	} else if prevBgCount > 0 && s.turn.activeTurnID == "" {
@@ -598,12 +676,15 @@ func (s *Session) handleAPIRetryFrame(turnID, nativeID string, ar protocol.APIRe
 	msg := ar.EffectiveMessage()
 	maxAtt := ar.EffectiveMaxAttempts()
 	s.mu.Lock()
-	if s.turn.activeTurnID != "" && s.turn.retryBudgetTimer == nil {
+	if s.turn.activeTurnID != "" {
+		// Reset the 10m retry budget deadline on every api_retry attempt (#48013).
+		s.stopRetryBudgetTimerLocked()
 		expectedTurn := s.turn.activeTurnID
+		gen := s.turn.retryBudgetGen
 		capturedErr := firstNonEmptyString(msg, "Claude API retry budget (10m) exhausted.")
 		s.turn.retryBudgetTimer = time.AfterFunc(protocol.DefaultRetryBudgetTimeout, func() {
 			s.mu.Lock()
-			if s.turn.activeTurnID != expectedTurn {
+			if s.turn.activeTurnID != expectedTurn || s.turn.retryBudgetGen != gen {
 				s.mu.Unlock()
 				return
 			}

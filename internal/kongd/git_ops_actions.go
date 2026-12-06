@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 	"os"
@@ -201,15 +202,17 @@ func GitAction(ctx context.Context, in kongrpc.FSGitActionInput, msgGen GitCommi
 		return gitActionCommitAndPush(ctx, action, root, in, summary, msgGen)
 
 	case "push":
+		hooks := agentsvc.DetectGitPushRepoHooks(root, "git push")
 		pushOut, err := executeGitPush(ctx, root, summary)
 		if err != nil {
 			return kongrpc.FSGitActionOutput{}, err
 		}
 		return kongrpc.FSGitActionOutput{
-			Action:  action,
-			Branch:  summary.Branch,
-			Summary: "Pushed to remote",
-			Output:  pushOut,
+			Action:    action,
+			Branch:    summary.Branch,
+			Summary:   "Pushed to remote",
+			Output:    pushOut,
+			PushHooks: hooks,
 		}, nil
 
 	case "pull":
@@ -294,6 +297,7 @@ func gitActionCommitAndPush(ctx context.Context, action, root string, in kongrpc
 	} else if summary.Ahead == 0 && summary.Upstream != "" {
 		return kongrpc.FSGitActionOutput{}, errors.New("working tree is clean and branch is up to date")
 	}
+	hooks := agentsvc.DetectGitPushRepoHooks(root, "git push")
 	pushOut, err := executeGitPush(ctx, root, summary)
 	if err != nil {
 		return kongrpc.FSGitActionOutput{}, err
@@ -309,6 +313,7 @@ func gitActionCommitAndPush(ctx context.Context, action, root string, in kongrpc
 		GeneratedMessage: usedMsg,
 		Summary:          sumText,
 		Output:           pushOut,
+		PushHooks:        hooks,
 	}, nil
 }
 

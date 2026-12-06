@@ -3,11 +3,14 @@
 package codex
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +31,8 @@ type driverProcState struct {
 	proc                *appserver.Process
 	binPath             string
 	rootPID             int
+	cliMarker           string
+	startedAtUnix       int64
 	needsRecycle        bool
 	forceRecycle        bool
 	childStderr         *agentsvc.StderrTail
@@ -38,6 +43,7 @@ type driverProcState struct {
 	devInstrBySession   map[string]devInstrAttachment
 	extraSkillRoots     []string
 	extraSkillRootsSet  bool
+	threadClosedWaiters map[string][]chan struct{}
 }
 
 func (d *Driver) currentProc() (*appserver.Process, string, bool) {
@@ -163,13 +169,15 @@ func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, string,
 	d.mu.RUnlock()
 
 	var (
-		proc    *appserver.Process
-		binPath string
-		rootPID int
-		profile agentproto.CodexProtocolProfile
-		stderr  *agentsvc.StderrTail
-		watch   bool
-		err     error
+		proc      *appserver.Process
+		binPath   string
+		rootPID   int
+		cliMarker string
+		startedAt int64
+		profile   agentproto.CodexProtocolProfile
+		stderr    *agentsvc.StderrTail
+		watch     bool
+		err       error
 	)
 
 	configuredVer := ""
@@ -181,7 +189,8 @@ func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, string,
 	case d.svc != nil && d.svc.CodexTransportFactory() != nil:
 		proc, binPath, profile, err = d.startMockFactoryProcess(ctx, d.svc.CodexTransportFactory(), configuredVer)
 	case d.svc != nil:
-		proc, binPath, rootPID, profile, stderr, err = d.spawnRealProcess(ctx)
+		startedAt = time.Now().Unix() - 1
+		proc, binPath, rootPID, cliMarker, profile, stderr, err = d.spawnRealProcess(ctx)
 		watch = true
 	default:
 		return nil, "", 0, errors.New("codex driver process provider is not configured")
@@ -207,6 +216,8 @@ func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, string,
 	}
 	d.procState.proc = proc
 	d.procState.rootPID = rootPID
+	d.procState.cliMarker = cliMarker
+	d.procState.startedAtUnix = startedAt
 	d.procState.needsRecycle = false
 	d.procState.forceRecycle = false
 	d.procState.childStderr = stderr
@@ -338,16 +349,27 @@ func (d *Driver) startMockFactoryProcess(
 	return proc, mockBinOrVer, profile, nil
 }
 
-func (d *Driver) spawnRealProcess(ctx context.Context) (*appserver.Process, string, int, agentproto.CodexProtocolProfile, *agentsvc.StderrTail, error) {
+func (d *Driver) spawnRealProcess(ctx context.Context) (*appserver.Process, string, int, string, agentproto.CodexProtocolProfile, *agentsvc.StderrTail, error) {
 	binPath, env, err := d.svc.ResolveRuntimeEnvironment(ctx)
 	if err != nil {
-		return nil, "", 0, agentproto.CodexProtocolProfile{}, nil, err
+		return nil, "", 0, "", agentproto.CodexProtocolProfile{}, nil, err
 	}
-	probed := d.svc.ProbeProviderBinaryVersion(ctx, binPath, env)
+	cliMarker := agentsvc.NewEntityID("cli")
+	cliEnvEntry := "KONG_CODEX_CLI=" + cliMarker
+	procEnv := make([]string, len(env), len(env)+1)
+	copy(procEnv, env)
+	procEnv = append(procEnv, cliEnvEntry)
+	probed := d.svc.ProbeProviderBinaryVersion(ctx, binPath, procEnv)
+	probedVer := agentproto.ParseCodexServerVersion("", probed.Raw)
+	var extraArgs []string
+	if probedVer.Known && probedVer.AtLeast(0, 154, 0) {
+		extraArgs = []string{"-c", "thread_unload_delay_secs=0"}
+	}
 	stderr := agentsvc.NewStderrTail(8192)
 	proc, err := appserver.StartProcess(ctx, &appserver.ProcessOptions{
 		BinaryPath:       binPath,
-		Env:              env,
+		Env:              procEnv,
+		ExtraArgs:        extraArgs,
 		InitializeParams: BuildInitializeParams(d.svc.ServiceVersion(), probed),
 		Stderr:           stderr,
 		ClientOptions: []appserver.ClientOption{
@@ -360,14 +382,14 @@ func (d *Driver) spawnRealProcess(ctx context.Context) (*appserver.Process, stri
 		},
 	})
 	if err != nil {
-		return nil, binPath, 0, agentproto.CodexProtocolProfile{}, stderr, fmt.Errorf("start codex app-server: %w", err)
+		return nil, binPath, 0, "", agentproto.CodexProtocolProfile{}, stderr, fmt.Errorf("start codex app-server: %w", err)
 	}
 	initCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	initResp, err := proc.Initialize(initCtx)
 	cancel()
 	if err != nil {
 		_ = proc.Close()
-		return nil, binPath, 0, agentproto.CodexProtocolProfile{}, stderr, fmt.Errorf("initialize codex app-server: %w", err)
+		return nil, binPath, 0, "", agentproto.CodexProtocolProfile{}, stderr, fmt.Errorf("initialize codex app-server: %w", err)
 	}
 	ver := agentproto.ParseCodexServerVersion(initResp.UserAgent, probed.Raw)
 	profile := agentsvc.BuildProtocolProfile(ver)
@@ -379,7 +401,7 @@ func (d *Driver) spawnRealProcess(ctx context.Context) (*appserver.Process, stri
 		"server_ver":  ver.Raw,
 		"paginated":   profile.UsePaginatedHydration,
 	})
-	return proc, binPath, proc.PID(), profile, stderr, nil
+	return proc, binPath, proc.PID(), cliEnvEntry, profile, stderr, nil
 }
 
 func (d *Driver) watchProcess(proc *appserver.Process) {
@@ -390,34 +412,35 @@ func (d *Driver) watchProcess(proc *appserver.Process) {
 
 	d.mu.Lock()
 	wasCurrent := d.procState.proc == proc && !d.closed
-	var unsubs []func()
-	var stderrTail *agentsvc.StderrTail
+	var (
+		unsubs        []func()
+		closedWaiters []chan struct{}
+		stderrTail    *agentsvc.StderrTail
+		rootPID       int
+		cliMarker     string
+		killFn        = d.killFn
+		psFn          = d.psFn
+	)
 	if wasCurrent {
-		d.procState.proc = nil
-		d.procState.rootPID = 0
-		d.procState.needsRecycle = false
-		d.procState.forceRecycle = false
-		d.authState = agentproto.CodexAuthState{Phase: agentproto.CodexAuthPhaseIdle}
-		stderrTail = d.procState.childStderr
-		d.procState.childStderr = nil
-		unsubs = d.procState.unsubs
-		d.procState.unsubs = nil
-		d.procState.loadedThreads = make(map[string]bool)
-		d.procState.pendingLocalReverts = make(map[string]time.Time)
-		d.procState.devInstrBySession = make(map[string]devInstrAttachment)
-		d.procState.extraSkillRoots = nil
-		d.procState.extraSkillRootsSet = false
-		if st := d.attachedClients[proc.Client]; st != nil {
-			unsubs = append(unsubs, st.unsubs...)
-			delete(d.attachedClients, proc.Client)
-		}
+		rootPID, cliMarker, stderrTail, unsubs, closedWaiters = d.resetProcStateLocked(proc)
 	}
 	d.mu.Unlock()
+
+	for _, ch := range closedWaiters {
+		close(ch)
+	}
 
 	for _, unsub := range unsubs {
 		if unsub != nil {
 			unsub()
 		}
+	}
+	if rootPID <= 0 && proc != nil {
+		rootPID = proc.PID()
+	}
+	ReapCodexDaemonTree(context.Background(), rootPID, cliMarker, psFn, killFn)
+	if proc != nil {
+		_ = proc.Close()
 	}
 	if !wasCurrent || d.svc == nil {
 		return
@@ -475,27 +498,15 @@ func (d *Driver) RecycleIdleProcess(onlyIfInside string) (recycled bool, deferre
 		d.mu.Unlock()
 		return false, false
 	}
-	unsubs := d.procState.unsubs
-	if proc.Client != nil {
-		if st := d.attachedClients[proc.Client]; st != nil {
-			unsubs = append(unsubs, st.unsubs...)
-			delete(d.attachedClients, proc.Client)
-		}
-	}
-	d.procState.proc = nil
-	d.procState.rootPID = 0
-	d.procState.needsRecycle = false
-	d.procState.forceRecycle = false
-	d.authState = agentproto.CodexAuthState{Phase: agentproto.CodexAuthPhaseIdle}
+	rootPID, cliMarker, _, unsubs, closedWaiters := d.resetProcStateLocked(proc)
+	killFn := d.killFn
+	psFn := d.psFn
 	d.procState.binPath = ""
-	d.procState.unsubs = nil
-	d.procState.loadedThreads = make(map[string]bool)
-	d.procState.pendingLocalReverts = make(map[string]time.Time)
-	d.procState.devInstrBySession = make(map[string]devInstrAttachment)
-	d.procState.extraSkillRoots = nil
-	d.procState.extraSkillRootsSet = false
 	d.mu.Unlock()
 
+	for _, ch := range closedWaiters {
+		close(ch)
+	}
 	for _, unsub := range unsubs {
 		if unsub != nil {
 			unsub()
@@ -505,7 +516,260 @@ func (d *Driver) RecycleIdleProcess(onlyIfInside string) (recycled bool, deferre
 		d.svc.InvalidateSkillsCache()
 	}
 	_ = proc.Close()
+	ReapCodexDaemonTree(context.Background(), rootPID, cliMarker, psFn, killFn)
 	return true, false
+}
+
+const appServerRPCTimeout = 2 * time.Minute
+
+func (d *Driver) effectiveRPCTimeout() time.Duration {
+	if d != nil && d.rpcTimeout > 0 {
+		return d.rpcTimeout
+	}
+	return appServerRPCTimeout
+}
+
+func (d *Driver) resetProcStateLocked(proc *appserver.Process) (rootPID int, cliMarker string, stderrTail *agentsvc.StderrTail, unsubs []func(), closedWaiters []chan struct{}) {
+	rootPID = d.procState.rootPID
+	cliMarker = d.procState.cliMarker
+	stderrTail = d.procState.childStderr
+	unsubs = d.procState.unsubs
+	if proc != nil && proc.Client != nil {
+		if st := d.attachedClients[proc.Client]; st != nil {
+			unsubs = append(unsubs, st.unsubs...)
+			delete(d.attachedClients, proc.Client)
+		}
+	}
+	d.procState.proc = nil
+	d.procState.rootPID = 0
+	d.procState.cliMarker = ""
+	d.procState.startedAtUnix = 0
+	d.procState.needsRecycle = false
+	d.procState.forceRecycle = false
+	d.procState.childStderr = nil
+	d.procState.unsubs = nil
+	d.procState.loadedThreads = make(map[string]bool)
+	d.procState.pendingLocalReverts = make(map[string]time.Time)
+	d.procState.devInstrBySession = make(map[string]devInstrAttachment)
+	d.procState.extraSkillRoots = nil
+	d.procState.extraSkillRootsSet = false
+	d.authState = agentproto.CodexAuthState{Phase: agentproto.CodexAuthPhaseIdle}
+	closedWaiters = d.clearThreadClosedWaitersLocked()
+	return rootPID, cliMarker, stderrTail, unsubs, closedWaiters
+}
+
+func (d *Driver) clearThreadClosedWaitersLocked() []chan struct{} {
+	if len(d.procState.threadClosedWaiters) == 0 {
+		return nil
+	}
+	var out []chan struct{}
+	for _, list := range d.procState.threadClosedWaiters {
+		out = append(out, list...)
+	}
+	d.procState.threadClosedWaiters = nil
+	return out
+}
+
+func (d *Driver) registerThreadClosedWaiter(threadID string) (chan struct{}, func()) {
+	ch := make(chan struct{})
+	tid := strings.TrimSpace(threadID)
+	if tid == "" {
+		close(ch)
+		return ch, func() {}
+	}
+	d.mu.Lock()
+	if d.procState.threadClosedWaiters == nil {
+		d.procState.threadClosedWaiters = make(map[string][]chan struct{})
+	}
+	d.procState.threadClosedWaiters[tid] = append(d.procState.threadClosedWaiters[tid], ch)
+	d.mu.Unlock()
+	cancel := func() {
+		d.mu.Lock()
+		list := d.procState.threadClosedWaiters[tid]
+		for i, c := range list {
+			if c == ch {
+				list = slices.Delete(list, i, i+1)
+				break
+			}
+		}
+		if len(list) == 0 {
+			delete(d.procState.threadClosedWaiters, tid)
+		} else {
+			d.procState.threadClosedWaiters[tid] = list
+		}
+		d.mu.Unlock()
+	}
+	return ch, cancel
+}
+
+func (d *Driver) signalThreadClosed(threadID string) {
+	tid := strings.TrimSpace(threadID)
+	if tid == "" {
+		return
+	}
+	d.mu.Lock()
+	list := d.procState.threadClosedWaiters[tid]
+	delete(d.procState.threadClosedWaiters, tid)
+	d.mu.Unlock()
+	for _, ch := range list {
+		close(ch)
+	}
+}
+
+func (d *Driver) unsubscribeAndAwaitClosed(ctx context.Context, proc *appserver.Process, threadID string) (protocol.ThreadUnsubscribeResponse, error) {
+	if proc == nil || proc.Client == nil || strings.TrimSpace(threadID) == "" {
+		return protocol.ThreadUnsubscribeResponse{}, nil
+	}
+	ch, cancel := d.registerThreadClosedWaiter(threadID)
+	defer cancel()
+	resp, err := withAppServerDeadline(d, ctx, proc, "thread/unsubscribe", func(rpcCtx context.Context) (protocol.ThreadUnsubscribeResponse, error) {
+		return proc.Client.Thread.Unsubscribe(rpcCtx, protocol.ThreadUnsubscribeParams{
+			ThreadID: threadID,
+		})
+	})
+	if err != nil || resp.Status != protocol.ThreadUnsubscribeStatusUnsubscribed {
+		return resp, err
+	}
+	waitDur := 25 * time.Millisecond
+	if proc.PID() > 0 {
+		waitDur = 5 * time.Second
+	}
+	timer := time.NewTimer(waitDur)
+	defer timer.Stop()
+	select {
+	case <-ch:
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	return resp, nil
+}
+
+func withAppServerDeadline[T any](d *Driver, ctx context.Context, proc *appserver.Process, opName string, fn func(context.Context) (T, error)) (T, error) {
+	var zero T
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	timeout := appServerRPCTimeout
+	if d != nil {
+		timeout = d.effectiveRPCTimeout()
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		if rem := time.Until(dl); rem < timeout {
+			timeout = rem
+		}
+	}
+	if timeout <= 0 {
+		timeout = time.Millisecond
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	type rpcResult struct {
+		val T
+		err error
+	}
+	done := make(chan rpcResult, 1)
+	go func() {
+		v, err := fn(rpcCtx)
+		done <- rpcResult{val: v, err: err}
+	}()
+
+	select {
+	case r := <-done:
+		if r.err != nil && ctx.Err() == nil && errors.Is(r.err, context.DeadlineExceeded) && errors.Is(rpcCtx.Err(), context.DeadlineExceeded) {
+			if d != nil {
+				d.retireWedgedProcess(proc, opName)
+			}
+		}
+		return r.val, r.err
+	case <-rpcCtx.Done():
+		if ctx.Err() == nil && errors.Is(rpcCtx.Err(), context.DeadlineExceeded) {
+			if d != nil {
+				d.retireWedgedProcess(proc, opName)
+			}
+			return zero, fmt.Errorf("%s timed out after %s; retired unresponsive codex app-server: %w", opName, timeout, rpcCtx.Err())
+		}
+		return zero, rpcCtx.Err()
+	}
+}
+
+func (d *Driver) retireWedgedProcess(proc *appserver.Process, opName string) {
+	if d == nil || proc == nil {
+		return
+	}
+	d.mu.Lock()
+	if d.closed || d.procState.proc != proc {
+		d.mu.Unlock()
+		return
+	}
+	rootPID, cliMarker, stderrTail, unsubs, closedWaiters := d.resetProcStateLocked(proc)
+	killFn := d.killFn
+	psFn := d.psFn
+	d.procState.binPath = ""
+	d.mu.Unlock()
+
+	for _, ch := range closedWaiters {
+		close(ch)
+	}
+	for _, u := range unsubs {
+		if u != nil {
+			u()
+		}
+	}
+	if rootPID <= 0 {
+		rootPID = proc.PID()
+	}
+	_ = proc.Close()
+	ReapCodexDaemonTree(context.Background(), rootPID, cliMarker, psFn, killFn)
+	if d.svc != nil {
+		tail := ""
+		if stderrTail != nil {
+			tail = stderrTail.Tail()
+		}
+		d.svc.OnCodexDaemonExited(fmt.Sprintf("codex app-server timed out during %s", opName), tail, false)
+	}
+}
+
+func (d *Driver) readStdioMcpServerNames(ctx context.Context, proc *appserver.Process, cwd string) ([]string, bool) {
+	if d == nil || proc == nil || proc.Client == nil || proc.Client.Config == nil {
+		return nil, false
+	}
+	params := protocol.ConfigReadParams{}
+	if trimmed := strings.TrimSpace(cwd); trimmed != "" {
+		params.Cwd = protocol.Ptr(trimmed)
+	}
+	resp, err := withAppServerDeadline(d, ctx, proc, "config/read", func(rpcCtx context.Context) (protocol.ConfigReadResponse, error) {
+		return proc.Client.Config.Read(rpcCtx, params)
+	})
+	if err != nil || resp.Config == nil {
+		return nil, false
+	}
+	var names []string
+	for name, raw := range resp.Config.McpServers {
+		if isEnabledStdioMcpServer(raw) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names, true
+}
+
+func isEnabledStdioMcpServer(raw json.RawMessage) bool {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return false
+	}
+	var entry struct {
+		Command string `json:"command"`
+		URL     string `json:"url"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		return false
+	}
+	if entry.Enabled != nil && !*entry.Enabled {
+		return false
+	}
+	return strings.TrimSpace(entry.Command) != "" && strings.TrimSpace(entry.URL) == ""
 }
 
 // HasPendingRecycle reports whether a binary update flagged the process for recycle.

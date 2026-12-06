@@ -3,24 +3,25 @@ package remotedesktop
 import (
 	"context"
 	"errors"
-	"kong/internal/ui/kit"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
-
-	"kong/internal/transport/sshaskpass"
 
 	"kong/internal/client/gateway"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
+	"kong/internal/transport/sshaskpass"
+	"kong/internal/ui/kit"
 )
 
 var (
-	errRemoteDesktopNoEncryptedRoute = errors.New("remotehost: no encrypted route available")
-	errRemoteDesktopNeedsPairing     = errors.New("remotehost: bearer token required")
+	errRemoteDesktopNoEncryptedRoute     = errors.New("remotehost: no encrypted route available")
+	errRemoteDesktopPinnedRouteUnavailable = errors.New("remotehost: pinned route channel unavailable")
+	errRemoteDesktopNeedsPairing         = errors.New("remotehost: bearer token required")
 )
 
 type remoteDesktopDialOptions struct {
@@ -58,8 +59,6 @@ func planRemoteDesktopEndpoints(rec kongproto.HostRecord, primaryEndpoint string
 		out = append(out, clean)
 	}
 
-	add(primaryEndpoint)
-
 	in := meshconn.HostDialInput{
 		Card:         kongproto.NodeCardFromHostRecord(rec),
 		RawEndpoints: slices.Clone(rec.Endpoints),
@@ -69,6 +68,28 @@ func planRemoteDesktopEndpoints(rec kongproto.HostRecord, primaryEndpoint string
 		P2PPolicy:    rec.P2PPolicy,
 	}
 	plan := meshconn.BuildHostDialPlan(in, snap, "")
+	fixed := kongproto.NormalizeHostRoutePolicy(rec.RoutePolicy).FixedChannel()
+	if fixed != "" {
+		allowed := make(map[string]bool)
+		for _, cand := range plan.Candidates {
+			for _, ep := range cand.Endpoints {
+				if clean := strings.TrimSpace(ep); clean != "" {
+					allowed[clean] = true
+				}
+			}
+		}
+		if cleanPrimary := strings.TrimSpace(primaryEndpoint); cleanPrimary != "" && allowed[cleanPrimary] {
+			add(cleanPrimary)
+		}
+		for _, cand := range plan.Candidates {
+			for _, ep := range cand.Endpoints {
+				add(ep)
+			}
+		}
+		return out
+	}
+
+	add(primaryEndpoint)
 	for _, cand := range plan.Candidates {
 		for _, ep := range cand.Endpoints {
 			add(ep)
@@ -83,6 +104,63 @@ func planRemoteDesktopEndpoints(rec kongproto.HostRecord, primaryEndpoint string
 		}
 	}
 	return out
+}
+
+func normalizeRemoteDesktopRouteChannel(raw string) string {
+	switch ch := strings.ToLower(strings.TrimSpace(raw)); ch {
+	case "tsnet", "tailnet", "tailnet-serve":
+		return kongproto.HostRouteChannelTailscale
+	default:
+		return ch
+	}
+}
+
+func remoteDesktopEndpointChannel(rec kongproto.HostRecord, ep string) string {
+	clean := strings.TrimSpace(ep)
+	if clean == "" {
+		return ""
+	}
+	card := kongproto.NodeCardFromHostRecord(rec)
+	for _, lanEP := range card.Channels.LAN.Endpoints {
+		if strings.EqualFold(strings.TrimSpace(lanEP), clean) {
+			return kongproto.HostRouteChannelLAN
+		}
+	}
+	for _, tsEP := range card.Channels.Tailscale.Endpoints {
+		if strings.EqualFold(strings.TrimSpace(tsEP), clean) {
+			return kongproto.HostRouteChannelTailscale
+		}
+	}
+	if epID := strings.ToLower(strings.TrimSpace(card.Channels.P2P.EndpointID)); epID != "" {
+		if strings.EqualFold("p2p://"+epID, clean) {
+			return kongproto.HostRouteChannelP2P
+		}
+	}
+	if relayEP := strings.TrimSpace(card.Channels.Relay.Endpoint); relayEP != "" {
+		if strings.EqualFold(relayEP, clean) {
+			return kongproto.HostRouteChannelRelay
+		}
+	}
+	return normalizeRemoteDesktopRouteChannel(kongproto.TransportForEndpoint(clean))
+}
+
+func remoteDesktopClientChannel(rec kongproto.HostRecord, cli *kongrpc.Client) string {
+	if cli == nil {
+		return ""
+	}
+	rt := normalizeRemoteDesktopRouteChannel(cli.ResolvedTransport())
+	if rt == kongproto.HostRouteChannelP2P || rt == kongproto.HostRouteChannelRelay {
+		return rt
+	}
+	return remoteDesktopEndpointChannel(rec, cli.Endpoint())
+}
+
+func remoteDesktopClientSatisfiesRoutePolicy(rec kongproto.HostRecord, cli *kongrpc.Client) bool {
+	fixed := kongproto.NormalizeHostRoutePolicy(rec.RoutePolicy).FixedChannel()
+	if fixed == "" {
+		return true
+	}
+	return remoteDesktopClientChannel(rec, cli) == fixed
 }
 
 // desktopEndpointsFor orders encrypted direct media routes for rec using the
@@ -121,12 +199,15 @@ func (r *Controller) mobileIngressRemoteDesktopHost() (kongproto.HostRecord, boo
 	var matchedCard *kongproto.NodeCard
 	var matchedMode kongproto.RemoteDesktopMode
 	var matchedAppleAddr, matchedAppleUser string
+	var matchedRoutePolicy kongproto.HostRoutePolicy
+	var matchedP2PPolicy kongproto.HostP2PPolicy
 	found := false
 	setMatched := func(g gateway.BootstrapGateway) {
 		matchedID, matchedHostID, matchedLabel = g.ID, g.HostID, g.Label
 		matchedTLSFP, matchedIrohRelay, matchedRelayURL, matchedToken, matchedSource = g.TLSFingerprint, g.IrohRelayURL, g.RelayURL, g.Token, g.Source
 		matchedEndpoints, matchedDirectAddrs, matchedCard = g.Endpoints, g.IrohDirectAddrs, g.Card
 		matchedMode, matchedAppleAddr, matchedAppleUser = g.RemoteDesktopMode, g.AppleShareAddr, g.AppleShareUser
+		matchedRoutePolicy, matchedP2PPolicy = g.RoutePolicy, g.P2PPolicy
 		found = true
 	}
 	for _, g := range snap.Store.List() {
@@ -179,6 +260,8 @@ func (r *Controller) mobileIngressRemoteDesktopHost() (kongproto.HostRecord, boo
 		RemoteDesktopMode: matchedMode,
 		AppleShareAddr:    matchedAppleAddr,
 		AppleShareUser:    matchedAppleUser,
+		RoutePolicy:       matchedRoutePolicy,
+		P2PPolicy:         matchedP2PPolicy,
 	}), true
 }
 
@@ -244,6 +327,24 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 		}
 	}
 
+	mergePrefs := func(mode kongproto.RemoteDesktopMode, addr, user string, route kongproto.HostRoutePolicy, p2p kongproto.HostP2PPolicy) {
+		if rec.RemoteDesktopMode == "" && mode != "" {
+			rec.RemoteDesktopMode = mode
+		}
+		if strings.TrimSpace(string(rec.RoutePolicy.Mode)) == "" && strings.TrimSpace(string(route.Mode)) != "" {
+			rec.RoutePolicy = route
+		}
+		if strings.TrimSpace(string(rec.P2PPolicy.Mode)) == "" && strings.TrimSpace(string(p2p.Mode)) != "" {
+			rec.P2PPolicy = p2p
+		}
+		if strings.TrimSpace(rec.AppleShareAddr) == "" && addr != "" {
+			rec.AppleShareAddr = addr
+		}
+		if strings.TrimSpace(rec.AppleShareUser) == "" && user != "" {
+			rec.AppleShareUser = user
+		}
+	}
+
 	snap := r.host.HostEnrichmentSnapshot()
 
 	// 1. Check BootstrapGatewayStore (Keychain-backed tokens on mobile). Prefer
@@ -252,15 +353,7 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 		entries := snap.Store.List()
 		for _, g := range entries {
 			if matchesIdentity(g.ID, g.HostID, g.TLSFingerprint) {
-				if rec.RemoteDesktopMode == "" && g.RemoteDesktopMode != "" {
-					rec.RemoteDesktopMode = g.RemoteDesktopMode
-				}
-				if strings.TrimSpace(rec.AppleShareAddr) == "" && g.AppleShareAddr != "" {
-					rec.AppleShareAddr = g.AppleShareAddr
-				}
-				if strings.TrimSpace(rec.AppleShareUser) == "" && g.AppleShareUser != "" {
-					rec.AppleShareUser = g.AppleShareUser
-				}
+				mergePrefs(g.RemoteDesktopMode, g.AppleShareAddr, g.AppleShareUser, g.RoutePolicy, g.P2PPolicy)
 			}
 		}
 		for _, g := range entries {
@@ -294,15 +387,7 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 	// 3. Fall back to the gateway host list cache (preserves desktop tokens).
 	for _, h := range snap.GatewayHosts {
 		if matchesIdentity(h.ID, h.HostID, h.TLSFingerprint) {
-			if rec.RemoteDesktopMode == "" && h.RemoteDesktopMode != "" {
-				rec.RemoteDesktopMode = h.RemoteDesktopMode
-			}
-			if strings.TrimSpace(rec.AppleShareAddr) == "" && h.AppleShareAddr != "" {
-				rec.AppleShareAddr = h.AppleShareAddr
-			}
-			if strings.TrimSpace(rec.AppleShareUser) == "" && h.AppleShareUser != "" {
-				rec.AppleShareUser = h.AppleShareUser
-			}
+			mergePrefs(h.RemoteDesktopMode, h.AppleShareAddr, h.AppleShareUser, h.RoutePolicy, h.P2PPolicy)
 			mergeFields(h.HostID, h.Token, h.RelayURL, h.TLSFingerprint, h.IrohRelayURL, h.IrohDirectAddrs, h.Endpoints, h.Card)
 		}
 	}
@@ -324,6 +409,9 @@ func (r *Controller) persistRemoteDesktopPairedHost(rec kongproto.HostRecord) {
 func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions) (*kongrpc.Client, error) {
 	candidates := planRemoteDesktopEndpoints(opts.Record, opts.PrimaryEndpoint, opts.LocalNet, opts.AllowSSH)
 	if len(candidates) == 0 {
+		if fixed := kongproto.NormalizeHostRoutePolicy(opts.Record.RoutePolicy).FixedChannel(); fixed != "" {
+			return nil, fmt.Errorf("%w: %s", errRemoteDesktopPinnedRouteUnavailable, fixed)
+		}
 		return nil, errRemoteDesktopNoEncryptedRoute
 	}
 	bearerToken := strings.TrimSpace(opts.Record.Token)

@@ -103,7 +103,7 @@ func (a *Controller) syncSessionMetaFromHydrate(sv *SessionView, res agentproto.
 				agentchat.ClearSessionRetry(sv.core())
 			}
 		}
-		sv.SetTurnError(res.Session.LastError, "", res.Session.LastErrorActionURL)
+		sv.SetTurnError(res.Session.LastError, hydrateErrorResetAt(res), res.Session.LastErrorActionURL)
 		sv.Interrupted = res.Session.Status == "interrupted"
 	}
 	sv.TurnDiff = res.TurnDiff
@@ -388,6 +388,9 @@ func (ms *agentHydrateMergeState) mergeHydratedTurns(res agentproto.HydrateResul
 		sv.recordHydrateTurnMetaWithForce(t, force)
 		var lastTurnAssistant *AgentRenderItem
 		for _, it := range t.Items {
+			if t.PromptDropped && it.Kind == "user" && it.Phase != "steer" {
+				continue
+			}
 			matchItem := it
 			if it.Kind == "user" {
 				matchItem.Text = AgentUserMessageText(it.Text, res.Session)
@@ -459,7 +462,11 @@ func (ms *agentHydrateMergeState) mergeHydratedTurns(res agentproto.HydrateResul
 				if t.ErrorMessage == res.Session.LastError {
 					actionURL = res.Session.LastErrorActionURL
 				}
-				sv.SetTurnError(t.ErrorMessage, sv.TurnErrorResetAt, actionURL)
+				sv.SetTurnError(
+					t.ErrorMessage,
+					kit.FirstNonEmptyString(strings.TrimSpace(t.ErrorResetAt), strings.TrimSpace(res.Session.LastErrorResetAt), sv.TurnErrorResetAt),
+					actionURL,
+				)
 			} else if t.Status == "completed" && res.Session.LastError == "" {
 				sv.ClearTurnError()
 			}
@@ -792,6 +799,21 @@ func firstAgentTurnID(turns []agentproto.HydrateTurn) string {
 	for _, t := range turns {
 		if t.TurnID != "" {
 			return t.TurnID
+		}
+	}
+	return ""
+}
+
+func hydrateErrorResetAt(res agentproto.HydrateResult) string {
+	if raw := strings.TrimSpace(res.Session.LastErrorResetAt); raw != "" {
+		return raw
+	}
+	for i := len(res.Turns) - 1; i >= 0; i-- {
+		if strings.TrimSpace(res.Turns[i].ErrorMessage) != "" {
+			if raw := strings.TrimSpace(res.Turns[i].ErrorResetAt); raw != "" {
+				return raw
+			}
+			break
 		}
 	}
 	return ""

@@ -115,8 +115,12 @@ func TestProp_CodexThreadConfigCarriesGatewayToken(t *testing.T) {
 		var cfg struct {
 			Effort  string `json:"model_reasoning_effort"`
 			Servers map[string]struct {
-				URL     string            `json:"url"`
-				Headers map[string]string `json:"http_headers"`
+				URL            string            `json:"url"`
+				ToolTimeoutSec int               `json:"tool_timeout_sec"`
+				EnabledTools   []string          `json:"enabled_tools"`
+				DisabledTools  []string          `json:"disabled_tools"`
+				OmitToolsFrom  []string          `json:"omit_tools_from"`
+				Headers        map[string]string `json:"http_headers"`
 			} `json:"mcp_servers"`
 		}
 		if err := json.Unmarshal(raw, &cfg); err != nil {
@@ -132,8 +136,13 @@ func TestProp_CodexThreadConfigCarriesGatewayToken(t *testing.T) {
 			return
 		}
 		srv, ok := cfg.Servers["kong-ctrlmcp"]
-		if !ok || len(cfg.Servers) != 1 || srv.URL != endpoint || srv.Headers["Authorization"] != "Bearer "+token {
-			t.Fatalf("gateway entry = %+v, want %s with bearer %s", cfg.Servers, endpoint, token)
+		direct, okDirect := cfg.Servers["kong-ctrlmcp-direct"]
+		if !ok || !okDirect || len(cfg.Servers) != 2 ||
+			srv.URL != endpoint || srv.ToolTimeoutSec != 3900 || srv.Headers["Authorization"] != "Bearer "+token ||
+			srv.Headers["X-Kong-Exclude-Direct-Tools"] != "1" || len(srv.DisabledTools) == 0 ||
+			direct.URL != endpoint || direct.ToolTimeoutSec != 3900 || direct.Headers["Authorization"] != "Bearer "+token ||
+			direct.Headers["X-Kong-Direct-Tools"] != "1" || len(direct.EnabledTools) == 0 {
+			t.Fatalf("gateway entries = %+v, want dual ctrl-mcp servers for %s with bearer %s", cfg.Servers, endpoint, token)
 		}
 	})
 }

@@ -379,6 +379,7 @@ type GoalState struct {
 	UsedTurns       int    `json:"used_turns"`
 	UsedTokens      int64  `json:"used_tokens"`
 	TimeUsedSeconds int64  `json:"time_used_seconds,omitempty"`
+	ResumeOnWake    bool   `json:"resume_on_wake,omitempty"`
 	CreatedAt       int64  `json:"created_at,omitempty"`
 	UpdatedAt       int64  `json:"updated_at,omitempty"`
 }
@@ -531,6 +532,7 @@ type SessionUnreadState struct {
 // SessionBackgroundState tracks finite background tasks, stall warnings, and pending wakeup handoffs.
 type SessionBackgroundState struct {
 	BackgroundTaskCount          int                `json:"background_task_count,omitempty"`
+	RunningSubagentCount         int                `json:"running_subagent_count,omitempty"`
 	BackgroundTaskStalledSinceMs int64              `json:"background_task_stalled_since_ms,omitempty"`
 	BackgroundTaskItemID         string             `json:"background_task_item_id,omitempty"`
 	BackgroundTaskItemIDs        []string           `json:"background_task_item_ids,omitempty"`
@@ -544,10 +546,20 @@ type SessionPinState struct {
 	PinOrderKey string `json:"pin_order_key,omitempty"`
 }
 
-// SessionErrorState stores the last terminal error and optional action URL.
+// SessionErrorState stores the last terminal error, classification, reset time, and optional action URL.
 type SessionErrorState struct {
 	LastError          string `json:"last_error,omitempty"`
+	LastErrorClass     string `json:"last_error_class,omitempty"`
+	LastErrorResetAt   string `json:"last_error_reset_at,omitempty"`
 	LastErrorActionURL string `json:"last_error_action_url,omitempty"`
+}
+
+// ClearErrorState resets all terminal error fields.
+func (e *SessionErrorState) ClearErrorState() {
+	e.LastError = ""
+	e.LastErrorClass = ""
+	e.LastErrorResetAt = ""
+	e.LastErrorActionURL = ""
 }
 
 // Session represents a Schema v2 multi-engine conversational Agent session tied to a Project.
@@ -569,10 +581,12 @@ type Session struct {
 	ScheduledTaskID       string                  `json:"scheduled_task_id,omitempty"`
 	ProviderThreads       []ProviderThreadBinding `json:"provider_threads"`
 	ActiveThreadRef       string                  `json:"active_thread_ref"`
-	PendingHandoff        *PendingHandoffState    `json:"pending_handoff,omitempty"`
-	OpeningThreadReadTool *bool                   `json:"-"`
-	Schedulers            SessionSchedulers       `json:"schedulers,omitempty"`
-	ResourceProtection    *ResourceProtection     `json:"resource_protection,omitempty"`
+	PendingHandoff        *PendingHandoffState     `json:"pending_handoff,omitempty"`
+	OpeningThreadReadTool *bool                    `json:"-"`
+	Schedulers            SessionSchedulers        `json:"schedulers,omitempty"`
+	ResourceProtection    *ResourceProtection      `json:"resource_protection,omitempty"`
+	UsageLimitRecovery    *UsageLimitRecoveryState `json:"usage_limit_recovery,omitempty"`
+	RestartRecovery       *RestartRecoveryState    `json:"restart_recovery,omitempty"`
 	Status                string                  `json:"status"` // "idle" | "running" | "error" | "interrupted" | "archived"
 	InterruptedByRestart  bool                    `json:"interrupted_by_restart,omitempty"`
 	AwaitingInput         bool                    `json:"awaiting_input,omitempty"`

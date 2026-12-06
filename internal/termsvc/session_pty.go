@@ -45,6 +45,7 @@ type session struct {
 	updatedAt      time.Time
 	closed         bool
 	gen            uint64
+	outputTail     []byte
 
 	resourceProcess       resourcediag.Event
 	resourceOwnershipFile string
@@ -298,6 +299,7 @@ func (s *session) readPTY(p ptyReadParams) {
 				prevFG = fg
 			}
 			term.Feed(buf[:n])
+			s.recordOutputTail(buf[:n])
 			s.emitRawOutput(buf[:n])
 			s.checkCwd(term)
 			s.notifyMirrors()
@@ -642,6 +644,32 @@ func (s *session) close() {
 	s.mirrorMu.Unlock()
 
 	terminateProcessAndTerm(oldTerm, oldProc, oldReadDone)
+}
+
+func (s *session) recordOutputTail(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	const maxTermOutputTailBytes = 64 << 10
+	s.mu.Lock()
+	if len(p) >= maxTermOutputTailBytes {
+		s.outputTail = append(s.outputTail[:0], p[len(p)-maxTermOutputTailBytes:]...)
+	} else {
+		combined := len(s.outputTail) + len(p)
+		if combined > maxTermOutputTailBytes {
+			drop := combined - maxTermOutputTailBytes
+			copy(s.outputTail, s.outputTail[drop:])
+			s.outputTail = s.outputTail[:len(s.outputTail)-drop]
+		}
+		s.outputTail = append(s.outputTail, p...)
+	}
+	s.mu.Unlock()
+}
+
+func (s *session) snapshotOutputTail() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.outputTail)
 }
 
 func (s *session) emitRawOutput(p []byte) {

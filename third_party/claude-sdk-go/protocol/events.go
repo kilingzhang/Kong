@@ -602,6 +602,7 @@ type UserMessagePayload struct {
 // UserEvent carries a `user` NDJSON frame (prompt echo or tool results).
 type UserEvent struct {
 	MetaData       FrameMeta
+	IsSynthetic    bool
 	Message        UserMessagePayload
 	ToolUseResult  json.RawMessage
 	ToolResultMeta json.RawMessage
@@ -754,6 +755,7 @@ func DecodeFrame(line []byte) (Event, error) {
 
 	case "user":
 		var f struct {
+			IsSynthetic    bool               `json:"isSynthetic"`
 			Message        UserMessagePayload `json:"message"`
 			ToolUseResult  json.RawMessage    `json:"tool_use_result,omitempty"`
 			ToolResultMeta json.RawMessage    `json:"tool_result_meta,omitempty"`
@@ -763,6 +765,7 @@ func DecodeFrame(line []byte) (Event, error) {
 		}
 		return UserEvent{
 			MetaData:       meta,
+			IsSynthetic:    f.IsSynthetic,
 			Message:        f.Message,
 			ToolUseResult:  f.ToolUseResult,
 			ToolResultMeta: f.ToolResultMeta,

@@ -138,6 +138,7 @@ type controlConn struct {
 	closed          bool
 	failureReported bool
 	inflight        map[string]struct{}
+	resyncSessions  map[string]bool
 	outCh           chan []byte
 	orderedCh       chan orderedWork
 	doneCh          chan struct{}
@@ -203,9 +204,67 @@ func (cc *controlConn) enqueueEvent(evType string, rawPayload json.RawMessage) {
 	cc.enqueueNodeEvent("", evType, rawPayload)
 }
 
+func (cc *controlConn) clearSessionResync(sessionID string) {
+	if cc == nil || sessionID == "" {
+		return
+	}
+	cc.mu.Lock()
+	delete(cc.resyncSessions, sessionID)
+	cc.mu.Unlock()
+}
+
+func droppableSessionEventID(evType string, raw json.RawMessage) (string, bool) {
+	if evType != "agent_session_event" || len(raw) == 0 {
+		return "", false
+	}
+	var meta struct {
+		SessionID string `json:"session_id"`
+		Type      string `json:"type"`
+	}
+	if json.Unmarshal(raw, &meta) != nil || meta.SessionID == "" {
+		return "", false
+	}
+	switch meta.Type {
+	case "agent_delta", "assistant_delta", "reasoning_summary_delta", "reasoning_text_delta",
+		"command_output_delta", "file_change_delta", "plan_delta":
+		return meta.SessionID, true
+	default:
+		return "", false
+	}
+}
+
+func (cc *controlConn) encodeResyncFrameLocked(nodeID, sessionID string) []byte {
+	payload, err := json.Marshal(agentproto.SessionEvent{
+		Type:      "stream_resync_required",
+		SessionID: sessionID,
+	})
+	if err != nil {
+		return nil
+	}
+	msg := kongproto.EventMessage{
+		Type: "event",
+		Seq:  cc.seq,
+		Payload: kongproto.ControlEvent{
+			Type:    "agent_session_event",
+			NodeID:  nodeID,
+			Payload: payload,
+		},
+	}
+	encoded, err := json.Marshal(msg)
+	if err != nil || len(encoded) > kongproto.MaxMessageBytes {
+		return nil
+	}
+	return encoded
+}
+
 func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.RawMessage) {
+	droppableSessID, isDroppable := droppableSessionEventID(evType, rawPayload)
 	cc.mu.Lock()
 	if cc.closed {
+		cc.mu.Unlock()
+		return
+	}
+	if isDroppable && cc.resyncSessions[droppableSessID] {
 		cc.mu.Unlock()
 		return
 	}
@@ -251,6 +310,24 @@ func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.R
 		frames = [][]byte{encoded}
 	}
 	if reason, ok := cc.enqueueFramesLocked(frames); !ok {
+		if isDroppable {
+			if cc.resyncSessions == nil {
+				cc.resyncSessions = make(map[string]bool)
+			}
+			firstDrop := !cc.resyncSessions[droppableSessID]
+			cc.resyncSessions[droppableSessID] = true
+			if firstDrop {
+				if resyncFrame := cc.encodeResyncFrameLocked(nodeID, droppableSessID); len(resyncFrame) > 0 {
+					select {
+					case cc.outCh <- resyncFrame:
+						cc.backlogBytes += len(resyncFrame)
+					default:
+					}
+				}
+			}
+			cc.mu.Unlock()
+			return
+		}
 		cc.closed = true
 		pending := len(cc.inflight)
 		cc.mu.Unlock()

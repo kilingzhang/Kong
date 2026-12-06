@@ -57,8 +57,6 @@ func ApplyMeshAuxiliaryToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 	}
 
 	dst.Archive.AutoArchiveSettledAfter = mp.Archive.AutoArchiveSettledAfter
-	dst.Agent.LoopGuardMode = mp.Agent.Mode
-	dst.Agent.LoopGuardRepeatCount = mp.Agent.RepeatCount
 
 	if len(mp.Composer.Projects) > 0 {
 		dst.Composer.Projects = make(map[string]ComposerProjectSelection, len(mp.Composer.Projects))
@@ -158,10 +156,6 @@ func auxiliaryPrefsToMeshProfile(p Preferences, out *kongproto.MeshProfile) {
 	out.Archive = kongproto.MeshArchiveConfig{
 		AutoArchiveSettledAfter: p.Archive.AutoArchiveSettledAfter,
 	}
-	out.Agent = kongproto.NormalizeLoopGuardConfig(kongproto.LoopGuardConfig{
-		Mode:        p.Agent.LoopGuardMode,
-		RepeatCount: p.Agent.LoopGuardRepeatCount,
-	})
 	if len(p.Composer.Projects) > 0 {
 		out.Composer.Projects = make(map[string]kongproto.MeshComposerProjectSelection, len(p.Composer.Projects))
 		for pid, sel := range p.Composer.Projects {

@@ -386,6 +386,18 @@ type SessionTurnCache struct {
 	CachedResourceDiagnosis ResourceDiagnosis
 }
 
+// SessionStartupState tracks Codex thread resume/MCP startup banner state.
+type SessionStartupState struct {
+	Phase  string
+	Detail string
+}
+
+// SessionDiagState tracks deduplication signatures and stale-tool timers for session render diagnostics.
+type SessionDiagState struct {
+	TraceSig   map[string]string
+	StaleTools map[string]time.Time
+}
+
 // SessionCore owns the headless timeline items, status, turn caches, and disclosure maps of a session.
 type SessionCore struct {
 	ArtideckReviewItems       map[string]*RenderItem
@@ -428,9 +440,9 @@ type SessionCore struct {
 	Sched                     SessionSchedCore
 	Warnings                  []string
 	ModelReroute              string
+	Startup                   SessionStartupState
 	PromptSuggestion          *agentproto.PromptSuggestion
 	LatestTurnID              string
 	RewindInFlight            int
-	DiagTraceSig              map[string]string
-	DiagStaleTools            map[string]time.Time
+	Diag                      SessionDiagState
 }

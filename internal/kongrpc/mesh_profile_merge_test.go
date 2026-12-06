@@ -127,29 +127,6 @@ func TestReconcileClientMeshProfileSetMergesSidebarSessionGroups(t *testing.T) {
 	}
 }
 
-func TestReconcileClientMeshProfileSetAppliesLoopGuardChange(t *testing.T) {
-	t.Parallel()
-
-	cur := kongproto.DefaultMeshProfile()
-	cur.Revision = 2
-	cur.Agent = kongproto.LoopGuardConfig{Mode: kongproto.LoopGuardModeBlock, RepeatCount: 4}
-	base := cur
-
-	next := base
-	next.Agent = kongproto.LoopGuardConfig{Mode: kongproto.LoopGuardModeObserve, RepeatCount: 6}
-	merged := ReconcileClientMeshProfileSet(cur, &base, next)
-	if merged.Agent.Mode != kongproto.LoopGuardModeObserve || merged.Agent.RepeatCount != 6 {
-		t.Fatalf("loop guard change was not applied: %+v", merged.Agent)
-	}
-
-	unrelated := base
-	unrelated.Archive.AutoArchiveSettledAfter = "7d"
-	merged = ReconcileClientMeshProfileSet(cur, &base, unrelated)
-	if merged.Agent.Mode != kongproto.LoopGuardModeBlock || merged.Agent.RepeatCount != 4 {
-		t.Fatalf("unrelated edit clobbered loop guard: %+v", merged.Agent)
-	}
-}
-
 func TestMergeMeshProfilesProtectsSidebarSessionGroups(t *testing.T) {
 	t.Parallel()
 

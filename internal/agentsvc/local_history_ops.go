@@ -48,6 +48,7 @@ func (s *Service) ResetSessionRuntimeForRewind(sessionID string) {
 	s.clearSessionRuntimeMeta(sessionID)
 	s.clearSessionTurnDiff(sessionID)
 	s.invalidatePromptSuggestion(sessionID)
+	s.clearLastTurnUserPrompt(sessionID)
 	s.resetSessionLiveStreamBuffers(sessionID)
 }
 
@@ -388,8 +389,8 @@ func (s *Service) commitRewoundSessionState(sess agentproto.Session, oldThreadID
 		st.Status = "idle"
 		st.AwaitingInput = false
 		st.TurnStartedAt = nil
-		st.LastError = ""
-		st.LastErrorActionURL = ""
+		st.ClearErrorState()
+		st.UsageLimitRecovery = nil
 		st.PendingHandoff = nil
 		st.MessageCount = messageCount
 		syncSideChatAfterRewind(st, keptTurns, false)

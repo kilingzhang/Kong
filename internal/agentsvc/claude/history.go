@@ -87,6 +87,7 @@ type claudeTranscriptLine struct {
 	IsMeta            bool   `json:"isMeta,omitempty"`
 	IsSidechain       bool   `json:"isSidechain,omitempty"`
 	IsCompactSummary  bool   `json:"isCompactSummary,omitempty"`
+	IsQueuedCommand   bool   `json:"isQueuedCommand,omitempty"`
 	CustomTitle       string `json:"customTitle,omitempty"`
 	AITitle           string `json:"aiTitle,omitempty"`
 	Message           *struct {
@@ -220,10 +221,12 @@ type transcriptUUIDEntry struct {
 	kind string // "user" | "assistant" | "tool_result" | "rejected_tool" | "interrupted_user" | "interrupted_tool_use"
 }
 
-// unwindTrailingClaudeAborts mirrors T3 Code's `claudeMessagesBeforeTrailingAborts`:
-// strips trailing interrupted user markers, and only unwinds a rejected tool_result + its
-// paired assistant message when paired with `[Request interrupted by user for tool use]`.
+// unwindTrailingClaudeAborts mirrors T3 Code's `claudeMessagesBeforeTrailingAborts` and
+// `claudeResumeSessionAt`: strips trailing interrupted user markers, only unwinds a rejected
+// tool_result + its paired assistant message when paired with `[Request interrupted by user for tool use]`,
+// and steps past trailing `isQueuedCommand` entries when selecting the resume UUID (#47447).
 func unwindTrailingClaudeAborts(stack []transcriptUUIDEntry) []transcriptUUIDEntry {
+	startLen := len(stack)
 	for len(stack) > 0 {
 		last := stack[len(stack)-1]
 		switch last.kind {
@@ -245,6 +248,11 @@ func unwindTrailingClaudeAborts(stack []transcriptUUIDEntry) []transcriptUUIDEnt
 				stack = stack[:len(stack)-1]
 			}
 		default:
+			if len(stack) < startLen {
+				for len(stack) > 0 && stack[len(stack)-1].kind == "queued_command" {
+					stack = stack[:len(stack)-1]
+				}
+			}
 			return stack
 		}
 	}
@@ -271,6 +279,9 @@ func (st *claudeTranscriptParseState) flushTurn() {
 		st.curTurn.DurationMs = st.curTurn.CompletedAtMs - st.curTurn.StartedAtMs
 	}
 	unwound := unwindTrailingClaudeAborts(st.curUUIDStack)
+	for len(unwound) > 0 && unwound[len(unwound)-1].kind == "queued_command" {
+		unwound = unwound[:len(unwound)-1]
+	}
 	head := ""
 	for i := len(unwound) - 1; i >= 0; i-- {
 		if unwound[i].uuid != "" {
@@ -573,6 +584,12 @@ func (st *claudeTranscriptParseState) applyUserRecord(rec claudeTranscriptLine, 
 				}
 				return
 			}
+			if rec.IsQueuedCommand {
+				if rec.onSpine && st.curTurn != nil && rec.UUID != "" {
+					st.curUUIDStack = append(st.curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "queued_command"})
+				}
+				return
+			}
 			joined, media := agentsvc.ParseAttachedFilesPrompt(joined)
 			if joined != "" || hasMedia || len(media) > 0 {
 				st.startUserTurn(rec.UUID, joined, media, tsMs, rec.onSpine)
@@ -593,6 +610,12 @@ func (st *claudeTranscriptParseState) applyUserRecord(rec claudeTranscriptLine, 
 			if isClaudeInterruptedUserText(txt) {
 				if rec.onSpine {
 					st.curUUIDStack = append(st.curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "interrupted_user"})
+				}
+				return
+			}
+			if rec.IsQueuedCommand {
+				if rec.onSpine && st.curTurn != nil && rec.UUID != "" {
+					st.curUUIDStack = append(st.curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "queued_command"})
 				}
 				return
 			}

@@ -143,8 +143,24 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 			return
 		}
 		visible := g.VisibleTools(liveSess)
+		directOnly := strings.TrimSpace(r.Header.Get("X-Kong-Direct-Tools")) == "1"
+		excludeDirect := strings.TrimSpace(r.Header.Get("X-Kong-Exclude-Direct-Tools")) == "1"
+		var directSet map[string]bool
+		if directOnly || excludeDirect {
+			directNames := DirectToolNames()
+			directSet = make(map[string]bool, len(directNames))
+			for _, n := range directNames {
+				directSet[n] = true
+			}
+		}
 		wireTools := make([]mcpToolWire, 0, len(visible))
 		for _, t := range visible {
+			if directOnly && !directSet[t.Name] {
+				continue
+			}
+			if excludeDirect && directSet[t.Name] {
+				continue
+			}
 			schema := t.InputSchema
 			if len(schema) == 0 {
 				schema = json.RawMessage(`{"type":"object"}`)

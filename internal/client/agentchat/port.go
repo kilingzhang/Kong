@@ -61,6 +61,7 @@ type Port interface {
 	EnqueueOrSteerTurn(ctx context.Context, serverID string, req agentproto.StartTurnOptions) (agentproto.EnqueueTurnResult, uint64, error)
 	SteerTurn(ctx context.Context, serverID string, req agentproto.StartTurnOptions) (SteerTurnResult, uint64, error)
 	InterruptTurn(ctx context.Context, serverID, sessionID string) error
+	ForceStopSession(ctx context.Context, serverID, sessionID string) error
 	ExtendTurnStall(ctx context.Context, serverID, sessionID string, duration time.Duration) error
 	RespondRequest(ctx context.Context, serverID, sessionID, requestID string, dec agentproto.RequestDecision) error
 	CompactSession(ctx context.Context, serverID, sessionID string) error
@@ -156,6 +157,13 @@ func (p *GatewayPort) SteerTurn(ctx context.Context, serverID string, req agentp
 
 func (p *GatewayPort) InterruptTurn(ctx context.Context, serverID, sessionID string) error {
 	_, err := p.call(ctx, serverID, "agent.turn.interrupt", map[string]any{
+		"session_id": sessionID,
+	}, nil)
+	return err
+}
+
+func (p *GatewayPort) ForceStopSession(ctx context.Context, serverID, sessionID string) error {
+	_, err := p.call(ctx, serverID, "agent.session.force_stop", map[string]any{
 		"session_id": sessionID,
 	}, nil)
 	return err

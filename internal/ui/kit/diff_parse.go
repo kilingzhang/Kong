@@ -153,7 +153,15 @@ func ParseUnifiedDiffRows(cleanedDiff string) ([]DiffRow, bool) {
 	return rows, hasHunk
 }
 
-func isUIUnifiedDiffText(raw, kind string) bool {
+func isUIPatchDocPath(path string) bool {
+	low := strings.ToLower(strings.TrimSpace(path))
+	return strings.HasSuffix(low, ".patch") || strings.HasSuffix(low, ".diff")
+}
+
+func isUIUnifiedDiffTextForPath(path, raw, kind string) bool {
+	if (kind == "add" || kind == "delete") && isUIPatchDocPath(path) {
+		return false
+	}
 	norm := strings.ReplaceAll(raw, "\r\n", "\n")
 	norm = strings.ReplaceAll(norm, "\r", "\n")
 	norm = strings.TrimSuffix(norm, "\n")
@@ -161,8 +169,45 @@ func isUIUnifiedDiffText(raw, kind string) bool {
 		return false
 	}
 	lines := strings.Split(norm, "\n")
-	if strings.HasPrefix(lines[0], "@@ ") || strings.HasPrefix(lines[0], "diff --git ") ||
+	hasHunkHeader := strings.HasPrefix(lines[0], "@@ ")
+	if hasHunkHeader || strings.HasPrefix(lines[0], "diff --git ") ||
 		(len(lines) >= 2 && strings.HasPrefix(lines[0], "--- ") && strings.HasPrefix(lines[1], "+++ ")) {
+		if kind != "add" && kind != "delete" {
+			return true
+		}
+		if hasHunkHeader || strings.Contains(norm, "\n@@ ") {
+			inHunk := false
+			for _, line := range lines {
+				if strings.HasPrefix(line, "@@ ") {
+					inHunk = true
+					continue
+				}
+				if !inHunk || line == "" || line == `\ No newline at end of file` {
+					continue
+				}
+				if kind == "add" && !strings.HasPrefix(line, "+") {
+					return false
+				}
+				if kind == "delete" && !strings.HasPrefix(line, "-") {
+					return false
+				}
+			}
+			return true
+		}
+		for _, line := range lines {
+			if line == "" ||
+				strings.HasPrefix(line, "--- ") ||
+				strings.HasPrefix(line, "+++ ") ||
+				strings.HasPrefix(line, "diff --git ") ||
+				strings.HasPrefix(line, "new file mode ") ||
+				strings.HasPrefix(line, "deleted file mode ") ||
+				strings.HasPrefix(line, "old mode ") ||
+				strings.HasPrefix(line, "new mode ") ||
+				strings.HasPrefix(line, "index ") {
+				continue
+			}
+			return false
+		}
 		return true
 	}
 	if kind != "add" && kind != "delete" {
@@ -190,7 +235,7 @@ func isUIUnifiedDiffText(raw, kind string) bool {
 
 func ParseFileChangeDiffRows(ch agentproto.FileChangeMeta) (rows []DiffRow, hasHunks bool, adds, dels int) {
 	kind := strings.TrimSpace(ch.Kind)
-	if (kind == "add" || kind == "delete") && ch.Diff != "" && !isUIUnifiedDiffText(ch.Diff, kind) {
+	if (kind == "add" || kind == "delete") && ch.Diff != "" && !isUIUnifiedDiffTextForPath(ch.Path, ch.Diff, kind) {
 		norm := strings.ReplaceAll(ch.Diff, "\r\n", "\n")
 		norm = strings.ReplaceAll(norm, "\r", "\n")
 		norm = strings.TrimSuffix(norm, "\n")
@@ -292,6 +337,38 @@ func patchPreviewPath(s string) string {
 	return s
 }
 
+func splitPatchDiffGitPair(pair string) (oldPath, newPath string, ok bool) {
+	if strings.HasPrefix(pair, `"`) {
+		endOld := -1
+		escaped := false
+		for i := 1; i < len(pair); i++ {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if pair[i] == '\\' {
+				escaped = true
+				continue
+			}
+			if pair[i] == '"' {
+				endOld = i + 1
+				break
+			}
+		}
+		if endOld > 0 && endOld < len(pair) && pair[endOld] == ' ' {
+			return patchPreviewPath(pair[:endOld]), patchPreviewPath(pair[endOld+1:]), true
+		}
+	}
+	sep := strings.LastIndex(pair, ` "b/`)
+	if sep < 0 {
+		sep = strings.LastIndex(pair, " b/")
+	}
+	if sep < 0 {
+		return "", "", false
+	}
+	return patchPreviewPath(pair[:sep]), patchPreviewPath(pair[sep+1:]), true
+}
+
 func ParsePatchPreview(text string) *PatchPreviewData {
 	data := &PatchPreviewData{Raw: text}
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
@@ -327,16 +404,12 @@ func ParsePatchPreview(text string) *PatchPreviewData {
 		sawOld = false
 	}
 	for i, line := range lines {
-		if strings.HasPrefix(line, "diff --git ") {
+	if strings.HasPrefix(line, "diff --git ") {
 			start()
 			pair := strings.TrimPrefix(line, "diff --git ")
-			sep := strings.LastIndex(pair, " b/")
-			if sep < 0 {
-				sep = strings.LastIndex(pair, ` "b/`)
-			}
-			if sep >= 0 {
-				file.OldPath = patchPreviewPath(pair[:sep])
-				file.NewPath = patchPreviewPath(pair[sep+1:])
+			if left, right, ok := splitPatchDiffGitPair(pair); ok {
+				file.OldPath = left
+				file.NewPath = right
 			}
 			continue
 		}

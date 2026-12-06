@@ -17,7 +17,7 @@ import (
 const (
 	attentionRankPendingApproval = iota
 	attentionRankAwaitingInput
-	attentionRankLoopOrStall
+	attentionRankStall
 	attentionRankError
 	attentionRankPlanReady
 	attentionRankUnread
@@ -52,10 +52,9 @@ func (a *Controller) attentionRank(sess agentproto.Session) (int, bool) {
 		}
 		return attentionRankAwaitingInput, true
 	}
-	if (sess.HasUnread && sess.Triage != nil && sess.Triage.LoopAlert != nil) ||
-		(sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0) ||
+	if (sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0) ||
 		kit.SessionHasActiveTurnStall(sess) {
-		return attentionRankLoopOrStall, true
+		return attentionRankStall, true
 	}
 	if !sess.HasActiveWork() && sess.HasUnread && sess.Status == "error" {
 		return attentionRankError, true
@@ -235,7 +234,6 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 		planReady    bool
 		summary      string
 		digestMd     string
-		loopAlert    *agentproto.SessionLoopAlert
 	)
 	if ok && sess.Triage != nil {
 		changedFiles = sess.Triage.ChangedFiles
@@ -245,10 +243,6 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 		planReady = sess.Triage.PlanReady
 		summary = strings.TrimSpace(agentproto.PlainDigestText(sess.Triage.Summary))
 		digestMd = sess.Triage.SummaryMarkdown
-		if sess.Triage.LoopAlert != nil {
-			la := *sess.Triage.LoopAlert
-			loopAlert = &la
-		}
 	}
 	if sv != nil {
 		if sv.TurnDiff != "" {
@@ -295,30 +289,11 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 			PendingRulePattern: topSum.RulePattern,
 			CanQuickApprove:    topSum.CanQuickApprove,
 			CanRememberRule:    topSum.CanRememberRule,
-			LoopAlert:          loopAlert,
 		}
 	}
 
 	canRetry := ok && !sess.HasActiveWork() && !sess.IsProviderNativeSubagent()
 	canSettle := ok && !sess.HasActiveWork() && sess.SettledAt == nil
-	if loopAlert != nil && (sess.HasUnread || sess.HasActiveWork()) {
-		loopTitle := tx.SidebarLoopObservedTitle()
-		if loopAlert.PausedTurn {
-			loopTitle = tx.SidebarLoopPausedTitle()
-		}
-		return sidebarui.SessionPreview{
-			StatusKind:   "loop",
-			StatusTitle:  loopTitle,
-			Snippet:      kit.FirstNonEmptyString(loopAlert.Reason, summary),
-			ChangedFiles: changedFiles,
-			AddedLines:   addedLines,
-			DeletedLines: deletedLines,
-			TestStatus:   testStatus,
-			CanRetry:     canRetry && loopAlert.PausedTurn,
-			CanSettle:    canSettle,
-			LoopAlert:    loopAlert,
-		}
-	}
 	if ok && (kit.SessionHasActiveTurnStall(sess) || (sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0)) {
 		title := tx.SidebarPreviewStalled()
 		snippet, snippetMarkdown := previewRunningSnippet(sv, summary, digestMd)

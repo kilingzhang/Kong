@@ -357,8 +357,8 @@ func (d *Driver) applyClaudeRewind(ctx context.Context, sess agentproto.Session,
 		st.Status = "idle"
 		st.TurnStartedAt = nil
 		st.AwaitingInput = false
-		st.LastError = ""
-		st.LastErrorActionURL = ""
+		st.ClearErrorState()
+		st.UsageLimitRecovery = nil
 		st.PendingHandoff = nil
 		st.MessageCount = keep
 		if resetThread {
@@ -766,5 +766,16 @@ func claudeConfigForInstance(cfg agentproto.ClaudeConfig, providerInstanceID str
 // ResolveClaudeConfigDirForInstance returns the resolved CLAUDE_CONFIG_DIR for a named Claude instance.
 func (d *Driver) ResolveClaudeConfigDirForInstance(providerInstanceID string) string {
 	cfg := d.ClaudeConfigForInstance(providerInstanceID)
-	return resolveClaudeConfigDir(cfg.ConfigDir)
+	if strings.TrimSpace(cfg.ConfigDir) != "" {
+		return resolveClaudeConfigDir(cfg.ConfigDir)
+	}
+	if d != nil {
+		if custom := strings.TrimSpace(d.configDirs[providerInstanceID]); custom != "" {
+			return resolveClaudeConfigDir(custom)
+		}
+		if def := strings.TrimSpace(d.defaultCfgDir); def != "" {
+			return resolveClaudeConfigDir(def)
+		}
+	}
+	return resolveClaudeConfigDir("")
 }

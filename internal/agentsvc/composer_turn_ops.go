@@ -60,7 +60,6 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 			return agentproto.Session{}, "", false, psErr
 		}
 		if psSteered {
-			s.resetSchedulerLoopCount(sess.ID)
 			s.NotifyUserInterjection(sess.ID, opts.Prompt)
 		}
 		return psSess, psTurnID, psSteered, nil

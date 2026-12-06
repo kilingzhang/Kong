@@ -202,13 +202,22 @@ func (r *Controller) remoteDesktopRetryConnect() {
 }
 
 func (r *Controller) remoteDesktopRetryConnectSession(st *remoteDesktopState) {
+	r.remoteDesktopRetryConnectSessionWithEndpoint(st, "")
+}
+
+func (r *Controller) remoteDesktopRetryConnectSessionWithEndpoint(st *remoteDesktopState, preferredEndpoint string) {
 	if st == nil || !st.open {
 		return
 	}
-	rec := r.remoteHostRecord(st.recordID)
+	rec := r.remoteHostRecord(kit.FirstNonEmptyString(st.recordID, st.hostID))
 	pref := st.applePreferredMode()
 	if (st.apple == nil || st.apple.preferredMode == "") && rec.RemoteDesktopMode != "" {
 		pref = kongproto.NormalizeRemoteDesktopMode(rec.RemoteDesktopMode)
+	}
+	if (pref == kongproto.RemoteDesktopModeAppleShare || pref == kongproto.RemoteDesktopModeAuto) &&
+		strings.TrimSpace(rec.AppleShareAddr) == "" && st.apple != nil {
+		// Re-derive the Apple Share address from the latest RoutePolicy and endpoints.
+		st.apple.addr = ""
 	}
 	oldClient := st.client
 	oldSession := st.sessionID
@@ -263,6 +272,12 @@ func (r *Controller) remoteDesktopRetryConnectSession(st *remoteDesktopState) {
 	st.residency.reconnecting = false
 	st.residency.reconnectAttempt = 0
 	st.residency.reconnectSeq++
+	if st.residency.reconnectWake != nil {
+		select {
+		case st.residency.reconnectWake <- struct{}{}:
+		default:
+		}
+	}
 	st.residency.lastDisconnectErr = ""
 	st.residency.tierApplied = false
 	st.viewportHUD.resetTelemetry()
@@ -278,12 +293,16 @@ func (r *Controller) remoteDesktopRetryConnectSession(st *remoteDesktopState) {
 		if oldClient != nil {
 			go releaseOld()
 		}
-		r.startRemoteDesktopAutoConnect(st, rec)
+		r.startRemoteDesktopAutoConnectWithEndpoint(st, rec, preferredEndpoint)
 		return
+	}
+	ep := strings.TrimSpace(preferredEndpoint)
+	if ep == "" {
+		ep = r.desktopEndpointFor(rec)
 	}
 	go func() {
 		releaseOld()
-		r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir, clientLabel)
+		r.remoteDesktopConnectAsync(gen, ep, rec, stateDir, clientLabel)
 	}()
 }
 

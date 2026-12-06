@@ -67,12 +67,13 @@ type InitModelOption struct {
 
 // SystemInitFrame decodes core fields of Claude's `system` (`subtype: "init"`) frame.
 type SystemInitFrame struct {
-	SessionID      string            `json:"session_id"`
-	Model          string            `json:"model"`
-	PermissionMode string            `json:"permissionMode"`
-	Capabilities   map[string]bool   `json:"capabilities,omitempty"`
-	Models         []InitModelOption `json:"models,omitempty"`
-	MCPServers     []MCPServerInfo   `json:"mcp_servers,omitempty"`
+	SessionID         string            `json:"session_id"`
+	ClaudeCodeVersion string            `json:"claude_code_version,omitempty"`
+	Model             string            `json:"model"`
+	PermissionMode    string            `json:"permissionMode"`
+	Capabilities      map[string]bool   `json:"capabilities,omitempty"`
+	Models            []InitModelOption `json:"models,omitempty"`
+	MCPServers        []MCPServerInfo   `json:"mcp_servers,omitempty"`
 }
 
 // TaskStartedFrame decodes `system` (`subtype: "task_started"`) subagent/background task frames.
@@ -82,6 +83,7 @@ type TaskStartedFrame struct {
 	SessionID      string `json:"session_id"`
 	TaskType       string `json:"task_type"`
 	Description    string `json:"description"`
+	Command        string `json:"command,omitempty"`
 	Prompt         string `json:"prompt"`
 	SubagentType   string `json:"subagent_type"`
 	WorkflowName   string `json:"workflow_name,omitempty"`
@@ -234,17 +236,92 @@ var (
 	claudeSleepTimerReportRE = regexp.MustCompile(`^[ \t]*(?:$|(?:date|echo|printf|true|:)(?:[ \t]|$))`)
 )
 
+// splitClaudeSleepTimerSteps splits a tail after `sleep ...` at unquoted `;`, `&&`, and `\n`
+// while rejecting non-report shell syntax (pipes, `||`, background `&`, subshells, `$'`, `${`, `#`, unbalanced quotes).
+func splitClaudeSleepTimerSteps(tail string) ([]string, bool) {
+	var steps []string
+	var step strings.Builder
+	var quote byte
+	for i := 0; i < len(tail); i++ {
+		ch := tail[i]
+		next := byte(0)
+		if i+1 < len(tail) {
+			next = tail[i+1]
+		}
+		if quote == '\'' {
+			if ch == '\'' {
+				quote = 0
+			}
+			step.WriteByte(ch)
+			continue
+		}
+		if ch == '\\' {
+			if i+1 >= len(tail) {
+				return nil, false
+			}
+			step.WriteByte(ch)
+			step.WriteByte(next)
+			i++
+			continue
+		}
+		if ch == '`' || (ch == '$' && next != 0 && strings.IndexByte("({'\"", next) >= 0) {
+			return nil, false
+		}
+		if quote == '"' {
+			if ch == '"' {
+				quote = 0
+			}
+			step.WriteByte(ch)
+			continue
+		}
+		switch {
+		case ch == '\'' || ch == '"':
+			quote = ch
+		case ch == ';' || ch == '\n':
+			steps = append(steps, step.String())
+			step.Reset()
+			continue
+		case ch == '&' && next == '&':
+			steps = append(steps, step.String())
+			step.Reset()
+			i++
+			continue
+		case ch == '&':
+			prev := byte(0)
+			if i > 0 {
+				prev = tail[i-1]
+			}
+			if next != '>' && prev != '>' {
+				return nil, false
+			}
+		case ch == '|' || ch == '(' || ch == ')' || ch == '<' || ch == '#':
+			return nil, false
+		}
+		step.WriteByte(ch)
+	}
+	if quote != 0 {
+		return nil, false
+	}
+	steps = append(steps, step.String())
+	return steps, true
+}
+
 // IsSleepTimerCommand reports whether a shell command is a sleep/delay timer (`sleep`,
 // `start-sleep`, `timeout`), including multi-duration GNU sleep (`sleep 1m 30s`),
 // leading-dot fractional durations (`sleep .5m`), quoted operands, and optional benign
 // trailing report commands (`; date`, `&& printf done`).
 func IsSleepTimerCommand(raw string) bool {
 	if m := claudeSleepTimerStartRE.FindStringIndex(raw); m != nil {
-		rest := strings.TrimRight(raw[m[1]:], "\r\n")
-		if strings.ContainsAny(rest, ";|&`\n\r") || strings.Contains(rest, "$(") {
+		steps, ok := splitClaudeSleepTimerSteps(raw[m[1]:])
+		if !ok {
 			return false
 		}
-		return claudeSleepTimerReportRE.MatchString(rest)
+		for _, step := range steps {
+			if !claudeSleepTimerReportRE.MatchString(step) {
+				return false
+			}
+		}
+		return true
 	}
 	cmd := strings.TrimSpace(raw)
 	if cmd == "" || strings.ContainsAny(cmd, ";|&`\n") {
@@ -262,4 +339,30 @@ func IsSleepTimerCommand(raw string) bool {
 	default:
 		return false
 	}
+}
+
+// ShouldRestoreModelLedgerOnResume reports whether a Claude Code version restores its
+// cumulative model ledger across `--resume` (>= 2.1.280; earlier versions reset to 0 per process).
+func ShouldRestoreModelLedgerOnResume(version string) bool {
+	v := strings.TrimSpace(strings.TrimPrefix(version, "v"))
+	if idx := strings.IndexAny(v, "-+"); idx >= 0 {
+		v = v[:idx]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) < 3 {
+		return false
+	}
+	maj, err1 := strconv.Atoi(parts[0])
+	minV, err2 := strconv.Atoi(parts[1])
+	patch, err3 := strconv.Atoi(parts[2])
+	if err1 != nil || err2 != nil || err3 != nil {
+		return false
+	}
+	if maj != 2 {
+		return maj > 2
+	}
+	if minV != 1 {
+		return minV > 1
+	}
+	return patch >= 280
 }

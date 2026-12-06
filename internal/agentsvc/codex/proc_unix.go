@@ -32,3 +32,13 @@ func SampleProcessTable(_ context.Context) ([]ProcessEntry, error) {
 	}
 	return out, nil
 }
+
+func processHasEnvMarker(pid int, marker string) bool {
+	return resourcediag.ProcessHasEnvEntry(pid, marker)
+}
+
+func killProcessGroup(pid int, sig syscall.Signal, killFn func(int, syscall.Signal) error) {
+	if pid > 1 && killFn != nil {
+		_ = killFn(-pid, sig)
+	}
+}

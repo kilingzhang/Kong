@@ -59,7 +59,6 @@ const (
 	ScheduledRunStatusRunning   = "running"
 	ScheduledRunStatusSucceeded = "succeeded"
 	ScheduledRunStatusFailed    = "failed"
-	ScheduledRunStatusPaused    = "paused"
 )
 
 // Webhook delivery outcomes.

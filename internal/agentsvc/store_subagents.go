@@ -559,6 +559,28 @@ func (s *Store) UnarchiveSession(sessionID string) (agentproto.Session, agentpro
 	return agentproto.CloneSession(next), s.snapshotLocked(), nil
 }
 
+func (s *Store) runningSubagentCountsByParent() map[string]int {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var counts map[string]int
+	for i := range s.sessions {
+		sess := s.sessions[i]
+		if sess.ArchivedAt != nil || sess.ProviderSubagent == nil || sess.Lineage.ParentSessionID == "" {
+			continue
+		}
+		if agentproto.IsSubagentActiveStatus(sess.ProviderSubagent.Status) {
+			if counts == nil {
+				counts = make(map[string]int)
+			}
+			counts[sess.Lineage.ParentSessionID]++
+		}
+	}
+	return counts
+}
+
 // DeleteSession permanently removes a session record from the store.
 func (s *Store) DeleteSession(sessionID string) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	s.mu.Lock()

@@ -203,6 +203,32 @@ func (b *AttachmentBudget) OnFullCompaction() {
 	b.committed = make(map[string]pdfBudgetReservation)
 }
 
+// DetectImageMimeFromBytes identifies supported Anthropic image MIME types from file magic bytes.
+func DetectImageMimeFromBytes(data []byte) string {
+	if len(data) >= 8 && bytes.Equal(data[:8], []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}) {
+		return "image/png"
+	}
+	if len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
+		return "image/jpeg"
+	}
+	if len(data) >= 6 && (bytes.Equal(data[:6], []byte("GIF87a")) || bytes.Equal(data[:6], []byte("GIF89a"))) {
+		return "image/gif"
+	}
+	if len(data) >= 12 && bytes.Equal(data[:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")) {
+		return "image/webp"
+	}
+	return ""
+}
+
+// ResolveImageMime resolves an Anthropic image MIME type, preferring magic bytes sniffed from
+// data and falling back to NormalizeImageMime(explicit, path) when the signature is unrecognized.
+func ResolveImageMime(data []byte, explicit, path string) string {
+	if sniffed := DetectImageMimeFromBytes(data); sniffed != "" {
+		return sniffed
+	}
+	return NormalizeImageMime(explicit, path)
+}
+
 // NormalizeImageMime resolves and normalizes supported Anthropic base64 image MIME types.
 func NormalizeImageMime(explicit, path string) string {
 	mt := strings.ToLower(strings.TrimSpace(explicit))

@@ -241,3 +241,103 @@ func TestDialRemoteDesktopControlStaggeredParallelRace(t *testing.T) {
 		t.Fatal("expected hung primary dial context to be cancelled after fallback won")
 	}
 }
+
+func TestPlanRemoteDesktopEndpointsRespectsFixedRoutePolicy(t *testing.T) {
+	p2pID := strings.Repeat("b", 64)
+	p2pEP := "p2p://" + p2pID
+	tsEP := "https://100.64.0.3:8421"
+	relayEP := kongproto.FormatRelayEndpoint(p2pID)
+
+	rec := kongproto.HostRecord{
+		ID:        "host:dev-remote",
+		HostID:    p2pID,
+		Label:     "dev-remote",
+		Token:     "tok-secret",
+		RelayURL:  "https://relay.example.com/r/secret",
+		Endpoints: []string{tsEP, p2pEP, relayEP},
+		RoutePolicy: kongproto.HostRoutePolicy{
+			Mode:    kongproto.HostRouteModeFixed,
+			Channel: kongproto.HostRouteChannelP2P,
+		},
+	}
+	snap := meshconn.LocalNetSnapshot{HasAnyNetwork: true, HasLAN: true, TailscaleReady: true}
+
+	// Stale primaryEndpoint on tailscale must be excluded when RoutePolicy fixes P2P.
+	routes := planRemoteDesktopEndpoints(rec, tsEP, snap, true)
+	if !slices.Equal(routes, []string{p2pEP}) {
+		t.Fatalf("fixed P2P routes with stale primary = %v, want [%s]", routes, p2pEP)
+	}
+
+	// Pinned channel unavailable locally must return empty without falling back to other channels.
+	lanFixed := rec
+	lanFixed.RoutePolicy = kongproto.HostRoutePolicy{Mode: kongproto.HostRouteModeFixed, Channel: kongproto.HostRouteChannelLAN}
+	lanFixed.Endpoints = []string{"https://192.168.1.50:8421", tsEP, p2pEP}
+	noLANSnap := meshconn.LocalNetSnapshot{HasAnyNetwork: true, HasLAN: false, TailscaleReady: true}
+	if got := planRemoteDesktopEndpoints(lanFixed, tsEP, noLANSnap, true); len(got) != 0 {
+		t.Fatalf("expected no fallback routes when pinned LAN is unavailable, got %v", got)
+	}
+
+	_, err := dialRemoteDesktopControl(context.Background(), remoteDesktopDialOptions{
+		Record:          lanFixed,
+		PrimaryEndpoint: tsEP,
+		LocalNet:        noLANSnap,
+		AllowSSH:        true,
+	})
+	if !errors.Is(err, errRemoteDesktopPinnedRouteUnavailable) {
+		t.Fatalf("expected errRemoteDesktopPinnedRouteUnavailable, got %v", err)
+	}
+	if errors.Is(err, errRemoteDesktopNoEncryptedRoute) {
+		t.Fatalf("pinned route unavailability must stay recoverable, got %v", err)
+	}
+}
+
+func TestRemoteDesktopHostRecordPreservesAndInheritsPolicies(t *testing.T) {
+	r, h := newTestController(t)
+	h.desktop = false
+
+	store := gateway.NewBootstrapGatewayStore(t.TempDir()+"/gateways.json", nil)
+	fixedP2P := kongproto.HostRoutePolicy{Mode: kongproto.HostRouteModeFixed, Channel: kongproto.HostRouteChannelP2P}
+	relayOnly := kongproto.HostP2PPolicy{Mode: kongproto.HostP2PRouteModeRelayOnly, RelayURL: "https://relay.example:7842"}
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:             "gw:dev-remote",
+		HostID:         "host-dev-remote",
+		Label:          "dev-remote",
+		Endpoints:      []string{"https://100.64.0.3:8421"},
+		TLSFingerprint: "sha256:fp",
+		Token:          "tok-mobile",
+		RoutePolicy:    fixedP2P,
+		P2PPolicy:      relayOnly,
+	}); err != nil {
+		t.Fatalf("store.Put: %v", err)
+	}
+	h.ingress = IngressHostSnapshot{
+		Store:    store,
+		ActiveID: "gw:dev-remote",
+	}
+	h.enrichment = HostEnrichmentSnapshot{Store: store}
+
+	ingressRec, ok := r.mobileIngressRemoteDesktopHost()
+	if !ok {
+		t.Fatal("expected mobileIngressRemoteDesktopHost to find active gateway")
+	}
+	if ingressRec.RoutePolicy != fixedP2P || ingressRec.P2PPolicy != relayOnly {
+		t.Fatalf("mobileIngressRemoteDesktopHost dropped policies: route=%+v p2p=%+v", ingressRec.RoutePolicy, ingressRec.P2PPolicy)
+	}
+
+	// Unset policies inherit from store, while an explicit Auto policy is preserved.
+	unsetEnriched := r.enrichRemoteDesktopHostRecord(kongproto.HostRecord{ID: "gw:dev-remote", HostID: "host-dev-remote"})
+	if unsetEnriched.RoutePolicy != fixedP2P || unsetEnriched.P2PPolicy != relayOnly {
+		t.Fatalf("expected unset policies inherited from store: route=%+v p2p=%+v", unsetEnriched.RoutePolicy, unsetEnriched.P2PPolicy)
+	}
+
+	explicitAuto := kongproto.HostRecord{
+		ID:          "gw:dev-remote",
+		HostID:      "host-dev-remote",
+		RoutePolicy: kongproto.HostRoutePolicy{Mode: kongproto.HostRouteModeAuto},
+		P2PPolicy:   kongproto.HostP2PPolicy{Mode: kongproto.HostP2PRouteModeAuto},
+	}
+	autoEnriched := r.enrichRemoteDesktopHostRecord(explicitAuto)
+	if autoEnriched.RoutePolicy.Mode != kongproto.HostRouteModeAuto || autoEnriched.P2PPolicy.Mode != kongproto.HostP2PRouteModeAuto {
+		t.Fatalf("explicit Auto policy was clobbered by stored fixed policy: route=%+v p2p=%+v", autoEnriched.RoutePolicy, autoEnriched.P2PPolicy)
+	}
+}

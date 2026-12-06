@@ -183,6 +183,7 @@ func buildClientOptionsForCandidate(resolvedLocal daemonctl.Config, selector str
 		TLSFingerprint:  cand.TLSFingerprint,
 		IrohRelayURL:    cand.IrohRelayURL,
 		IrohDirectAddrs: append([]string(nil), cand.IrohDirectAddrs...),
+		RelayURL:        cand.RelayURL,
 		SSHAgent:        cand.SSHAgent,
 		AskpassHandler:  askpass,
 		ClientLabel:     "kong-cli",

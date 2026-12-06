@@ -188,7 +188,7 @@ func (sv *SessionView) evictDetachedHistory() {
 	sv.Disclosures.TraceCompletedAt = nil
 	sv.Disclosures.UserMsgOverflow, sv.Disclosures.UserMsgMeasured = nil, nil
 	sv.Disclosures.ToolCompactHeights, sv.Disclosures.ToolSectionOffsets = nil, nil
-	sv.DiagTraceSig, sv.DiagStaleTools = nil, nil
+	sv.Diag.TraceSig, sv.Diag.StaleTools = nil, nil
 	sv.retainTimelineDisclosure()
 	sv.LastSeq = 0
 	sv.CacheDirty = false

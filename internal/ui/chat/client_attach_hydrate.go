@@ -709,8 +709,8 @@ func (sv *SessionView) resetRenderCaches() {
 	clear(sv.Disclosures.ToolCompactHeights)
 	clear(sv.Disclosures.UserMsgMeasured)
 	clear(sv.Disclosures.UserMsgOverflow)
-	clear(sv.DiagTraceSig)
-	clear(sv.DiagStaleTools)
+	clear(sv.Diag.TraceSig)
+	clear(sv.Diag.StaleTools)
 }
 
 func (a *Controller) isSessionDisplayedInAnyPane(sessionID string) bool {

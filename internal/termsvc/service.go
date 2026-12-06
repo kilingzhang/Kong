@@ -84,10 +84,14 @@ type Service struct {
 	toolLaunch    func(sessionID, path string, argv []string) (string, []string, bool, error)
 	toolLimitExit func(resourcediag.ToolLimitExit)
 
-	mu       sync.Mutex
-	closed   bool
-	sessions map[string]*session
+	mu                 sync.Mutex
+	closed             bool
+	sessions           map[string]*session
+	closedHistoryOrder []string
+	closedHistories    map[string][]byte
 }
+
+const maxClosedTermHistories = 16
 
 func NewService(onIndex func([]kongproto.SessionInfo), onEvent func(kongproto.Event)) *Service {
 	return NewServiceWithResourceEvents(onIndex, onEvent, nil)
@@ -353,11 +357,49 @@ func (s *Service) CloseSession(id string) bool {
 	if !ok {
 		return false
 	}
+	if hist := sess.snapshotOutputTail(); len(hist) > 0 {
+		s.mu.Lock()
+		s.recordClosedHistoryLocked(id, hist)
+		s.mu.Unlock()
+	}
 	sess.close()
 	if !closedSvc {
 		s.emitIndex()
 	}
 	return true
+}
+
+func (s *Service) recordClosedHistoryLocked(id string, hist []byte) {
+	if id == "" || len(hist) == 0 {
+		return
+	}
+	if s.closedHistories == nil {
+		s.closedHistories = make(map[string][]byte, maxClosedTermHistories)
+	}
+	if _, exists := s.closedHistories[id]; exists {
+		s.closedHistoryOrder = slices.DeleteFunc(s.closedHistoryOrder, func(v string) bool { return v == id })
+	}
+	for len(s.closedHistoryOrder) >= maxClosedTermHistories {
+		oldest := s.closedHistoryOrder[0]
+		s.closedHistoryOrder = s.closedHistoryOrder[1:]
+		delete(s.closedHistories, oldest)
+	}
+	s.closedHistoryOrder = append(s.closedHistoryOrder, id)
+	s.closedHistories[id] = slices.Clone(hist)
+}
+
+// ClosedHistory returns the bounded terminal output tail captured when session id closed.
+func (s *Service) ClosedHistory(id string) ([]byte, bool) {
+	if s == nil || id == "" {
+		return nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hist, ok := s.closedHistories[id]
+	if !ok {
+		return nil, false
+	}
+	return slices.Clone(hist), true
 }
 
 func (s *Service) Close() error {

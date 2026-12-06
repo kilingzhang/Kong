@@ -103,6 +103,15 @@ func (d *Driver) HydrateSession(
 	}
 
 	d.svc.FlushSession(sessionID)
+	if len(fetched.rawTurns) > 0 {
+		knownIDs := make([]string, 0, len(fetched.rawTurns))
+		for _, rt := range fetched.rawTurns {
+			if id := strings.TrimSpace(rt.ID); id != "" {
+				knownIDs = append(knownIDs, id)
+			}
+		}
+		d.turnTrack.recordKnownTurns(threadID, knownIDs, false)
+	}
 	turns := convertTurns(fetched.rawTurns)
 	d.enrichHydratedTurns(sessionID, threadID, fetched.rawTurns, turns)
 	d.svc.OverlayHydratedTurnMeta(sessionID, clientIDMapFromTurns(fetched.rawTurns), turns)
@@ -302,7 +311,7 @@ func (d *Driver) fetchThreadTurnsForHydrate(
 			if sess.UserSelection.Model != "" {
 				resumeParams.Model = protocol.Ptr(sess.UserSelection.Model)
 			}
-			if cfg := agentsvc.CodexResumeEffortConfig(sess.UserSelection.Effort); len(cfg) > 0 {
+			if cfg := agentsvc.CodexResumeEffortConfig(d.effectiveCodexEffort(sess.UserSelection.Model, sess.UserSelection.Effort)); len(cfg) > 0 {
 				resumeParams.Config = cfg
 			}
 		}

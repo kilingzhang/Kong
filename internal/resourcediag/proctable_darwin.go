@@ -130,3 +130,53 @@ func readDarwinProcArgs(pid int) (string, bool) {
 	}
 	return strings.Join(args, " "), true
 }
+
+// processHasEnvEntry parses XNU's `kern.procargs2` environment vector following argv[argc-1].
+func processHasEnvEntry(pid int, needle string) bool {
+	raw, err := unix.SysctlRaw("kern.procargs2", pid)
+	if err != nil || len(raw) <= 4 {
+		return false
+	}
+	argc := int(int32(binary.LittleEndian.Uint32(raw[:4])))
+	if argc < 0 || argc > 4096 {
+		return false
+	}
+	buf := raw[4:]
+	execEnd := bytes.IndexByte(buf, 0)
+	if execEnd < 0 {
+		return false
+	}
+	i := execEnd
+	for i < len(buf) && buf[i] == 0 {
+		i++
+	}
+	for skipped := 0; skipped < argc && i < len(buf); skipped++ {
+		end := bytes.IndexByte(buf[i:], 0)
+		if end < 0 {
+			return false
+		}
+		i += end + 1
+	}
+	want := []byte(needle)
+	for i < len(buf) {
+		for i < len(buf) && buf[i] == 0 {
+			i++
+		}
+		if i >= len(buf) {
+			break
+		}
+		end := bytes.IndexByte(buf[i:], 0)
+		var entry []byte
+		if end < 0 {
+			entry = buf[i:]
+			i = len(buf)
+		} else {
+			entry = buf[i : i+end]
+			i += end + 1
+		}
+		if bytes.Equal(entry, want) {
+			return true
+		}
+	}
+	return false
+}

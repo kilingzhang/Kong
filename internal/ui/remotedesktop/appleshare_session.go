@@ -175,27 +175,9 @@ func appleShareHostPort(raw string, keepExplicitPort bool) string {
 	return net.JoinHostPort(host, port)
 }
 
-func deriveAppleShareAddr(rec kongproto.HostRecord) string {
-	if addr := appleShareHostPort(rec.AppleShareAddr, true); addr != "" {
-		return addr
-	}
-	if rec.Card != nil && rec.Card.Channels.Tailscale.Enabled {
-		if dns := appleShareHostPort(rec.Card.Channels.Tailscale.DNSName, false); dns != "" {
-			return dns
-		}
-		for _, ep := range rec.Card.Channels.Tailscale.Endpoints {
-			if addr := appleShareHostPort(ep, false); addr != "" {
-				return addr
-			}
-		}
-	}
-	for _, ep := range rec.Endpoints {
-		if addr := appleShareHostPort(ep, false); addr != "" {
-			return addr
-		}
-	}
+func deriveAppleShareIrohDirectAddr(directAddrs []string) string {
 	var v6Fallback string
-	for _, da := range rec.IrohDirectAddrs {
+	for _, da := range directAddrs {
 		addr := appleShareHostPort(da, false)
 		if addr == "" {
 			continue
@@ -216,6 +198,77 @@ func deriveAppleShareAddr(rec kongproto.HostRecord) string {
 		return addr
 	}
 	return v6Fallback
+}
+
+func deriveAppleShareAddr(rec kongproto.HostRecord) string {
+	if addr := appleShareHostPort(rec.AppleShareAddr, true); addr != "" {
+		return addr
+	}
+	fixed := kongproto.NormalizeHostRoutePolicy(rec.RoutePolicy).FixedChannel()
+	tryTailscale := func() string {
+		if rec.Card != nil && rec.Card.Channels.Tailscale.Enabled {
+			if dns := appleShareHostPort(rec.Card.Channels.Tailscale.DNSName, false); dns != "" {
+				return dns
+			}
+			for _, ep := range rec.Card.Channels.Tailscale.Endpoints {
+				if addr := appleShareHostPort(ep, false); addr != "" {
+					return addr
+				}
+			}
+		}
+		for _, ep := range rec.Endpoints {
+			if kongproto.TransportForEndpoint(ep) == kongproto.HostRouteChannelTailscale {
+				if addr := appleShareHostPort(ep, false); addr != "" {
+					return addr
+				}
+			}
+		}
+		return ""
+	}
+	tryLAN := func() string {
+		if rec.Card != nil && rec.Card.Channels.LAN.Enabled {
+			for _, ep := range rec.Card.Channels.LAN.Endpoints {
+				if addr := appleShareHostPort(ep, false); addr != "" {
+					return addr
+				}
+			}
+		}
+		for _, ep := range rec.Endpoints {
+			if kongproto.TransportForEndpoint(ep) != kongproto.HostRouteChannelTailscale {
+				if addr := appleShareHostPort(ep, false); addr != "" {
+					return addr
+				}
+			}
+		}
+		return ""
+	}
+	switch fixed {
+	case kongproto.HostRouteChannelLAN:
+		if addr := tryLAN(); addr != "" {
+			return addr
+		}
+		return deriveAppleShareIrohDirectAddr(rec.IrohDirectAddrs)
+	case kongproto.HostRouteChannelTailscale:
+		if addr := tryTailscale(); addr != "" {
+			return addr
+		}
+	}
+	if rec.Card != nil && rec.Card.Channels.Tailscale.Enabled {
+		if dns := appleShareHostPort(rec.Card.Channels.Tailscale.DNSName, false); dns != "" {
+			return dns
+		}
+		for _, ep := range rec.Card.Channels.Tailscale.Endpoints {
+			if addr := appleShareHostPort(ep, false); addr != "" {
+				return addr
+			}
+		}
+	}
+	for _, ep := range rec.Endpoints {
+		if addr := appleShareHostPort(ep, false); addr != "" {
+			return addr
+		}
+	}
+	return deriveAppleShareIrohDirectAddr(rec.IrohDirectAddrs)
 }
 
 func deriveAppleShareUser(rec kongproto.HostRecord) string {
@@ -445,11 +498,31 @@ func (r *Controller) fallbackAutoToKong(gen uint64, rec kongproto.HostRecord, re
 }
 
 func (r *Controller) startRemoteDesktopAutoConnect(st *remoteDesktopState, rec kongproto.HostRecord) {
+	r.startRemoteDesktopAutoConnectWithEndpoint(st, rec, "")
+}
+
+func (r *Controller) startRemoteDesktopAutoConnectWithEndpoint(st *remoteDesktopState, rec kongproto.HostRecord, preferredEndpoint string) {
 	if st == nil || !st.open {
 		return
 	}
+	resolveEP := func() string {
+		if ep := strings.TrimSpace(preferredEndpoint); ep != "" {
+			return ep
+		}
+		return r.desktopEndpointFor(rec)
+	}
 	as := st.ensureApple()
 	as.preferredMode = kongproto.RemoteDesktopModeAuto
+	if fixed := kongproto.NormalizeHostRoutePolicy(rec.RoutePolicy).FixedChannel(); fixed == kongproto.HostRouteChannelP2P ||
+		fixed == kongproto.HostRouteChannelRelay ||
+		fixed == kongproto.HostRouteChannelSSH {
+		// Apple Screen Sharing (:5900) cannot traverse P2P/Relay/SSH; connect Kong directly.
+		as.mode = kongproto.RemoteDesktopModeKong
+		r.recordRDDiag("rd_auto_select", map[string]any{"choice": "kong", "reason": "fixed_route_policy", "channel": fixed})
+		r.host.InvalidateAllWindows()
+		go r.remoteDesktopConnectAsync(st.gen, resolveEP(), rec, r.host.StateDir(), r.host.ClientLabelLookup())
+		return
+	}
 	if strings.TrimSpace(as.addr) == "" {
 		as.addr = deriveAppleShareAddr(rec)
 	}
@@ -475,7 +548,7 @@ func (r *Controller) startRemoteDesktopAutoConnect(st *remoteDesktopState, rec k
 		as.mode = kongproto.RemoteDesktopModeKong
 		r.recordRDDiag("rd_auto_select", map[string]any{"choice": "kong", "reason": "no_saved_apple_creds"})
 		r.host.InvalidateAllWindows()
-		go r.remoteDesktopConnectAsync(gen, "", rec, stateDir, clientLabel)
+		go r.remoteDesktopConnectAsync(gen, resolveEP(), rec, stateDir, clientLabel)
 		return
 	}
 
@@ -510,7 +583,7 @@ func (r *Controller) startRemoteDesktopAutoConnect(st *remoteDesktopState, rec k
 			curApple.connecting = false
 			curApple.cancel = nil
 			curApple.mode = kongproto.RemoteDesktopModeKong
-			go r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir, clientLabel)
+			go r.remoteDesktopConnectAsync(gen, resolveEP(), rec, stateDir, clientLabel)
 		})
 	}()
 }

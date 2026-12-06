@@ -489,6 +489,11 @@ func (s *Server) triggerShutdown() {
 		if dhTr != nil {
 			dhTr.CloseIdleConnections()
 		}
+		if s.agent != nil {
+			shCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			s.agent.PrepareForShutdown(shCtx)
+			cancel()
+		}
 		s.closeModules()
 		close(s.lifecycle.shutdownCh)
 	})

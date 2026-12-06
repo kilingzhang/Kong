@@ -35,6 +35,28 @@ func drainDetachedTaskTails(tails []*activeTaskTail) {
 		if tail == nil {
 			continue
 		}
+		if tail.stop != nil {
+			tail.stop()
+		} else if tail.cancel != nil {
+			tail.cancel()
+		}
+		if tail.done != nil {
+			select {
+			case <-tail.done:
+			case <-time.After(1 * time.Second):
+			}
+		}
+		if tail.cancel != nil {
+			tail.cancel()
+		}
+	}
+}
+
+func abortDetachedTaskTails(tails []*activeTaskTail) {
+	for _, tail := range tails {
+		if tail == nil {
+			continue
+		}
 		if tail.cancel != nil {
 			tail.cancel()
 		}
@@ -71,6 +93,7 @@ func (s *Session) stopRetryBudgetTimerLocked() {
 		s.turn.retryBudgetTimer.Stop()
 		s.turn.retryBudgetTimer = nil
 	}
+	s.turn.retryBudgetGen++
 }
 
 func (s *Session) stopUnansweredTimerLocked() {
@@ -230,12 +253,14 @@ func (s *Session) Close() error {
 	s.stopBgWatchdogLocked()
 	s.stopRetryBudgetTimerLocked()
 	s.clearPendingWakeupLocked()
+	pollers := s.detachAllForkedSkillPollersLocked()
 	tails := s.detachAllTaskTailsLocked()
 	proc := s.proc
 	s.proc = nil
 	s.mu.Unlock()
 
-	drainDetachedTaskTails(tails)
+	stopForkedSkillPollers(pollers)
+	abortDetachedTaskTails(tails)
 
 	s.driver.mu.Lock()
 	delete(s.driver.sessions, s)
@@ -436,6 +461,9 @@ func (s *Session) handleClaudePromptSuggestion(ev protocol.PromptSuggestionEvent
 	if txt == "" {
 		return
 	}
+	if s.driver != nil && s.driver.shouldSuppressAttachmentPromptSuggestion(s.sessionID, txt) {
+		return
+	}
 	s.mu.Lock()
 	turnID := firstNonEmptyString(s.turn.activeTurnID, s.turn.lastTurnID)
 	nativeID := s.nativeThreadID
@@ -506,6 +534,9 @@ func (s *Session) absorbHeldResultSegment(res *protocol.ResultFrame) {
 	ledgerDelta := protocol.ComputeLedgerDelta(s.usage.modelLedger, curLedger)
 	if curLedger != nil {
 		s.usage.modelLedger = curLedger
+		if s.driver != nil {
+			s.driver.storeModelLedger(s.nativeThreadID, curLedger)
+		}
 	}
 	if ledgerDelta != nil && s.usage.steeredLedgerValid {
 		s.usage.steeredLedgerUsage.InputTokens += ledgerDelta.InputTokens

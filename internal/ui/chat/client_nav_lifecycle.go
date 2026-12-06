@@ -747,12 +747,26 @@ func (a *Controller) AgentInterruptTurn(sessionID string) {
 	}
 	sid, rawSessionID := kit.SplitServerEntityID(sessionID)
 	gen := a.gwMgr.ServerGenFor(sid)
+	now := time.Now()
+	escalateForce := false
+	sv := a.State.Sessions[sessionID]
+	sess, hasSess := a.AgentFindSession(sessionID)
+	stillBusy := (sv != nil && (sv.Status == "running" || sv.ActiveTurnID != "")) || (hasSess && (sess.Status == "running" || sess.BackgroundTaskCount > 0))
+	if a.lastInterruptAt == nil {
+		a.lastInterruptAt = make(map[string]time.Time)
+	}
+	if prev, ok := a.lastInterruptAt[sessionID]; ok && !prev.IsZero() && now.Sub(prev) <= 5*time.Second && stillBusy {
+		escalateForce = true
+		delete(a.lastInterruptAt, sessionID)
+	} else {
+		a.lastInterruptAt[sessionID] = now
+	}
 	var remoteBgTaskIDs []string
 	var remoteBgDriver string
-	if sid != gateway.LocalServerID && rawSessionID != "" {
-		if sess, ok := a.AgentFindSession(sessionID); ok && sess.BackgroundTaskCount > 0 &&
+	if !escalateForce && sid != gateway.LocalServerID && rawSessionID != "" {
+		if hasSess && sess.BackgroundTaskCount > 0 &&
 			a.Host.ProviderCapabilitiesForServer(sid, sess.EffectiveEngine()).SupportsStopTask {
-			if sv := a.State.Sessions[sessionID]; sv == nil || sv.ActiveTurnID == "" {
+			if sv == nil || sv.ActiveTurnID == "" {
 				remoteBgTaskIDs = claudeSettledBgTaskStopIDs(sv)
 				remoteBgDriver = strings.TrimSpace(sess.EffectiveEngine())
 			}
@@ -762,7 +776,12 @@ func (a *Controller) AgentInterruptTurn(sessionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		port := a.chatPort()
-		err := port.InterruptTurn(ctx, sid, sessionID)
+		var err error
+		if escalateForce {
+			err = port.ForceStopSession(ctx, sid, sessionID)
+		} else {
+			err = port.InterruptTurn(ctx, sid, sessionID)
+		}
 		if err == nil && len(remoteBgTaskIDs) > 0 {
 			time.Sleep(120 * time.Millisecond)
 			stillBgCh := make(chan bool, 1)

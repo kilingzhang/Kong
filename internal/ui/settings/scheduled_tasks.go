@@ -609,9 +609,6 @@ func (s *Controller) renderScheduledTaskRow(
 
 			if strings.TrimSpace(task.LastRunError) != "" {
 				errColor := p.Danger
-				if task.LastRunStatus == agentproto.ScheduledRunStatusPaused {
-					errColor = p.Warning
-				}
 				ui.Text(c, task.LastRunError).FontSize(11.5).TextColor(errColor).Selectable()
 			}
 		})
@@ -688,10 +685,6 @@ func (s *Controller) renderScheduledRunStatusBadge(c *ui.Context, p kit.Palette,
 		label = tx.SchedTaskRunStatusFailed()
 		fg = p.Danger
 		bg = p.Danger.Alpha(.13)
-	case agentproto.ScheduledRunStatusPaused:
-		label = tx.SchedTaskRunStatusPaused()
-		fg = p.Warning
-		bg = p.Warning.Alpha(.13)
 	default:
 		return
 	}

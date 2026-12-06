@@ -94,7 +94,6 @@ func (d *Driver) steerAntigravityTurn(ctx context.Context, sess agentproto.Sessi
 	if d.svc.PendingCountForSession(sess.ID) > 0 {
 		return agentproto.Session{}, "", false, errors.New("cannot steer while waiting for a permission or question answer; answer it or stop the turn first")
 	}
-	d.svc.ResetSchedulerLoopCount(sess.ID)
 	threadID := sess.ActiveNativeThreadID()
 	d.agy.rt.mu.Lock()
 	ts := d.agy.rt.activeTurns[threadID]
@@ -159,15 +158,15 @@ func (d *Driver) hydrateAntigravitySession(ctx context.Context, sess agentproto.
 	d.svc.ApplySessionBackgroundState(&sess, d.svc.BackgroundTaskStateForSession(sess.ID))
 
 	res := agentproto.HydrateResult{
-		Session:         sess,
-		ActiveTurnID:    d.svc.ActiveTurnForSession(sess.ID),
-		PendingRequests: d.svc.PendingRequests(sess.ID),
-		AnsweredInputs:  d.svc.AnsweredInputsForSession(sess.ID),
+		Session:             sess,
+		ActiveTurnID:        d.svc.ActiveTurnForSession(sess.ID),
+		PendingRequests:     d.svc.PendingRequests(sess.ID),
+		AnsweredInputs:      d.svc.AnsweredInputsForSession(sess.ID),
 		QueuedTurns:         d.svc.QueuedTurns(sess.ID),
 		PendingSystemEvents: d.svc.PendingSystemEvents(sess.ID),
 		TokenUsage:          d.svc.TokenUsageForSession(sess.ID),
-		Goal:            agentproto.CloneGoal(sess.Schedulers.Goal),
-		LastSeq:         d.svc.SessionLastSeq(sess.ID),
+		Goal:                agentproto.CloneGoal(sess.Schedulers.Goal),
+		LastSeq:             d.svc.SessionLastSeq(sess.ID),
 	}
 
 	preSeq := d.svc.SessionLastSeq(sess.ID)

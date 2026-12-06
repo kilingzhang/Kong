@@ -3,6 +3,7 @@
 package claude
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
@@ -32,34 +33,38 @@ func toAgentFileChanges(changes []protocol.FileEditChange) []agentproto.FileChan
 func (s *Session) handleSubagentAssistantFrame(parentID, msgUUID, model string, content []protocol.ContentBlock) {
 	s.mu.Lock()
 	turnID := s.turn.activeTurnID
-	nativeID := s.nativeThreadID
 	s.tasks.turnHasSubagents = true
 	s.mu.Unlock()
 	if _, handled := s.onClaudeSubagentAssistantFrame(parentID, msgUUID, model, content, turnID); handled {
 		return
 	}
-	var subLines []string
-	for _, blk := range content {
-		switch blk.Type {
-		case "tool_use":
-			if strings.TrimSpace(blk.Name) != "" {
-				subLines = append(subLines, fmt.Sprintf("  ▸ %s", strings.TrimSpace(blk.Name)))
-			}
-		case "text":
-			if t := strings.TrimSpace(blk.Text); t != "" {
-				subLines = append(subLines, "  "+protocol.TruncateUTF8Runes(t, 200))
+	// Subagent frames can arrive ahead of task_started; buffer them per parent_tool_use_id
+	// and replay into the child transcript once task_started registers the subagent.
+	s.mu.Lock()
+	s.bufferPendingSubagentFrameLocked(parentID, pendingSubagentFrame{
+		kind:    "assistant",
+		msgUUID: msgUUID,
+		model:   model,
+		content: append([]protocol.ContentBlock(nil), content...),
+		turnID:  turnID,
+	})
+	_, isPendingSub := s.tasks.pendingSubagentLaunches[parentID]
+	isPendingSub = isPendingSub || strings.HasPrefix(parentID, "forked-command-")
+	nativeID := s.nativeThreadID
+	s.mu.Unlock()
+	if !isPendingSub {
+		for _, blk := range content {
+			if blk.Type == "text" && blk.Text != "" {
+				s.emitEvent(agentproto.SessionEvent{
+					Type:      "command_output_delta",
+					SessionID: s.sessionID,
+					ThreadID:  nativeID,
+					TurnID:    turnID,
+					ItemID:    parentID,
+					Delta:     blk.Text,
+				})
 			}
 		}
-	}
-	if len(subLines) > 0 {
-		s.emitEvent(agentproto.SessionEvent{
-			Type:      "command_output_delta",
-			SessionID: s.sessionID,
-			ThreadID:  nativeID,
-			TurnID:    turnID,
-			ItemID:    parentID,
-			Delta:     strings.Join(subLines, "\n") + "\n",
-		})
 	}
 }
 
@@ -171,6 +176,7 @@ func (s *Session) prepareClaudeAssistantFrame(frame protocol.AssistantEvent) (cl
 		s.handleSubagentAssistantFrame(parentID, frame.MetaData.UUID, frame.Message.Model, frame.Message.Content)
 		return claudeAssistantFrameState{}, false
 	}
+	s.releaseAndSettleHeldForkedSkills()
 	if strings.EqualFold(strings.TrimSpace(frame.LocalCommand), "compact") ||
 		strings.EqualFold(strings.TrimSpace(frame.LocalCommandSource), "compact") {
 		return claudeAssistantFrameState{}, false
@@ -318,6 +324,12 @@ func (s *Session) handleClaudeAssistantToolUseBlock(nativeID, turnID string, wri
 	nowMs := time.Now().UnixMilli()
 	if toolID := strings.TrimSpace(blk.ID); toolID != "" {
 		s.mu.Lock()
+		if strings.EqualFold(strings.TrimSpace(blk.Name), "Monitor") {
+			if s.tasks.monitorCallIDs == nil {
+				s.tasks.monitorCallIDs = make(map[string]bool)
+			}
+			s.tasks.monitorCallIDs[toolID] = true
+		}
 		if s.tasks.inFlightTools == nil {
 			s.tasks.inFlightTools = make(map[string]inFlightClaudeTool)
 		}
@@ -426,9 +438,56 @@ func (s *Session) handleUserFrame(frame protocol.UserEvent) {
 		return
 	}
 	if parentID := strings.TrimSpace(frame.MetaData.ParentToolUseID); parentID != "" {
-		s.onClaudeSubagentUserToolResultFrame(parentID, frame.Message.Content, frame.ToolUseResult, frame.ToolResultMeta)
+		if !s.onClaudeSubagentUserToolResultFrame(parentID, frame.Message.Content, frame.ToolUseResult, frame.ToolResultMeta) {
+			s.mu.Lock()
+			s.bufferPendingSubagentFrameLocked(parentID, pendingSubagentFrame{
+				kind:              "user",
+				rawContent:        append(json.RawMessage(nil), frame.Message.Content...),
+				rawToolUseResult:  append(json.RawMessage(nil), frame.ToolUseResult...),
+				rawToolResultMeta: append(json.RawMessage(nil), frame.ToolResultMeta...),
+			})
+			s.mu.Unlock()
+		}
 		return
 	}
+	s.releaseAndSettleHeldForkedSkills()
+
+	if frame.IsSynthetic {
+		if fb := extractClaudeStopHookFeedback(frame.Message.Content); fb != "" {
+			s.mu.Lock()
+			turnID := s.turn.activeTurnID
+			nativeID := s.nativeThreadID
+			s.stream.itemSeq++
+			notifID := fmt.Sprintf("%s-stop-hook-%d", firstNonEmptyString(turnID, "claude"), s.stream.itemSeq)
+			if u := strings.TrimSpace(frame.MetaData.UUID); u != "" {
+				notifID = u
+			}
+			s.mu.Unlock()
+			s.flushOpenStreamItem(nativeID, turnID)
+			nowMs := time.Now().UnixMilli()
+			s.emitEvent(agentproto.SessionEvent{
+				Type:      "item_completed",
+				SessionID: s.sessionID,
+				ThreadID:  nativeID,
+				TurnID:    turnID,
+				ItemID:    notifID,
+				Status:    "completed",
+				Text:      fb,
+				Item: &agentproto.TurnItem{
+					ID:            notifID,
+					Kind:          agentproto.TurnItemKindNotification,
+					Source:        "system",
+					Query:         "Stop hook asked Claude to continue",
+					Text:          fb,
+					Status:        "completed",
+					StartedAtMs:   nowMs,
+					CompletedAtMs: nowMs,
+				},
+			})
+			return
+		}
+	}
+
 	blocks, ok := frame.DecodeToolResults()
 	if !ok {
 		return
@@ -439,6 +498,9 @@ func (s *Session) handleUserFrame(frame protocol.UserEvent) {
 	nativeID := s.nativeThreadID
 	s.stream.streamedThinking = false
 	s.stream.streamedText = false
+	if len(blocks) > 0 {
+		s.tasks.heldWakeNotifications = nil
+	}
 	s.mu.Unlock()
 
 	for _, blk := range blocks {
@@ -448,6 +510,39 @@ func (s *Session) handleUserFrame(frame protocol.UserEvent) {
 		isErr := blk.IsError || protocol.IsToolResultContentError(blk.Content)
 		s.emitToolResult(nativeID, turnID, strings.TrimSpace(blk.ToolUseID), blk.Content, isErr, frame.ToolUseResult, frame.ToolResultMeta)
 	}
+}
+
+func extractClaudeStopHookFeedback(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	var text string
+	if trimmed[0] == '"' {
+		if json.Unmarshal(trimmed, &text) != nil {
+			return ""
+		}
+	} else if trimmed[0] == '[' {
+		var parts []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(trimmed, &parts) != nil {
+			return ""
+		}
+		var b strings.Builder
+		for _, p := range parts {
+			if p.Type == "text" {
+				b.WriteString(p.Text)
+			}
+		}
+		text = b.String()
+	}
+	const prefix = "Stop hook feedback:\n"
+	if !strings.HasPrefix(text, prefix) {
+		return ""
+	}
+	return strings.TrimSpace(text[len(prefix):])
 }
 
 func (s *Session) emitToolResult(nativeID, turnID, toolUseID string, rawContent json.RawMessage, isError bool, rawToolUseResult, rawToolResultMeta json.RawMessage) {
@@ -532,15 +627,16 @@ func (s *Session) emitTaskChecklistUpdate(nativeID, turnID, lowerTool string, ra
 	if md == "" {
 		return
 	}
+	planID := firstNonEmptyString(strings.TrimSpace(turnID), "claude") + "-task-list"
 	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
 		TurnID:    turnID,
-		ItemID:    "claude-task-list",
+		ItemID:    planID,
 		Status:    "completed",
 		Item: &agentproto.TurnItem{
-			ID:     "claude-task-list",
+			ID:     planID,
 			Kind:   "plan",
 			Source: "checklist",
 			Text:   md,

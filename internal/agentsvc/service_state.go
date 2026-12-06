@@ -24,32 +24,39 @@ type turnRuntimeState struct {
 	turnDiffBySession     map[string]string
 	warningsBySession     map[string][]string
 	dismissedWarnBySess   map[string]map[string]bool
-	modelRerouteBySession map[string]string
-	experimentalCfg       agentproto.ExperimentalConfig
-	promptSuggestions     map[string]agentproto.PromptSuggestion
-	pendingDriverSugg     map[string]agentproto.PromptSuggestion
-	inFlightSamples       map[string]*inFlightPromptSample
-	sampleSeq             atomic.Uint64
-	titleSamples          map[string]*inFlightTitleSample
-	titleAttempts         map[string]int
-	titleSeq              atomic.Uint64
+	modelRerouteBySession   map[string]string
+	experimentalCfg         agentproto.ExperimentalConfig
+	promptSuggestions       map[string]agentproto.PromptSuggestion
+	pendingDriverSugg       map[string]agentproto.PromptSuggestion
+	inFlightSamples         map[string]*inFlightPromptSample
+	lastTurnPromptBySession map[string]lastTurnUserPrompt
+	abortedStartInterrupt   map[string]time.Time
+	sampleSeq               atomic.Uint64
+	titleSamples            map[string]*inFlightTitleSample
+	titleAttempts           map[string]int
+	titleSeq                atomic.Uint64
+}
+
+type lastTurnUserPrompt struct {
+	TurnID         string
+	Text           string
+	HasAttachments bool
 }
 
 type hookRegistryState struct {
-	hookMu                sync.RWMutex
-	dynamicTools          map[string]DynamicToolHandler
-	authRefreshHandler    AuthTokensRefreshHandler
-	switcher              *ProviderSwitchService
-	drivers               map[string]ProviderDriver
-	hookChain             HookChain
-	mcpGateway            MCPGateway
-	worktreeMgr           WorktreeManager
-	recentCommandsBySess  map[string][]agentproto.CommandSummary
-	touchedFilesBySess    map[string][]string
-	slashHandlers         []SlashCommandHandler
-	interjectionHandlers  []UserInterjectionHandler
-	maxSchedContinuations int
-	warmHandoff           atomic.Bool
+	hookMu               sync.RWMutex
+	dynamicTools         map[string]DynamicToolHandler
+	authRefreshHandler   AuthTokensRefreshHandler
+	switcher             *ProviderSwitchService
+	drivers              map[string]ProviderDriver
+	hookChain            HookChain
+	mcpGateway           MCPGateway
+	worktreeMgr          WorktreeManager
+	recentCommandsBySess map[string][]agentproto.CommandSummary
+	touchedFilesBySess   map[string][]string
+	slashHandlers        []SlashCommandHandler
+	interjectionHandlers []UserInterjectionHandler
+	warmHandoff          atomic.Bool
 }
 
 type providerSessionPool struct {
@@ -74,15 +81,14 @@ type schedCoordinatorState struct {
 	heldCompletionBySess   map[string]heldTurnCompletion
 	deferredBgUnreadBySess map[string]string
 	crossEngineSteerBySess map[string]*crossEngineSteerHandoff
-	schedLoopCount         map[string]int
 	schedCtx               context.Context
 	schedCancel            context.CancelFunc
 	schedWG                sync.WaitGroup
 	schedEventsMu          sync.Mutex
 	schedEventsBySess      map[string][]persistedSchedulerEvent
 	proposals              *sessionProposalStore
-	loopRadar              *turnLoopRadar
 	triage                 *turnTriageService
+	usageLimitRecovery     *usageLimitRecoveryWorker
 }
 
 type tokenTelemetryState struct {
@@ -105,6 +111,7 @@ type itemStreamState struct {
 	streamMu                   sync.Mutex
 	streamBySession            map[string]*sessionStreamState
 	replay                     streamReplayCache
+	cmdOutput                  *CommandOutputHub
 }
 
 type turnQueueState struct {

@@ -25,7 +25,6 @@ type BeginPostTurnSettlementInput struct {
 	SuppressUnread bool
 	SkipUnread     bool
 	MarkSideChat   bool
-	LoopPaused     bool
 }
 
 func BuildSessionStallState(kind string, since, warnedAt, timeoutAt time.Time, command string, act resourcediag.SessionActivity, actOK bool) *agentproto.SessionStallState {
@@ -159,7 +158,6 @@ func (s *Service) BeginPostTurnSettlement(in BeginPostTurnSettlementInput, willD
 		suppressUnread: in.SuppressUnread,
 		skipUnread:     in.SkipUnread,
 		markSideChat:   in.MarkSideChat,
-		loopPaused:     in.LoopPaused,
 	}, willDrainQueue, schedHandlesPostTurn)
 }
 
@@ -292,10 +290,6 @@ func (s *Service) PrunePersistedSchedulerEventsForTurns(sessionID string, droppe
 
 func (s *Service) RecordResourceSessionEvent(group string, ev agentproto.SessionEvent) {
 	s.recordResourceSessionEvent(group, ev)
-}
-
-func (s *Service) ResetSchedulerLoopCount(sessionID string) {
-	s.resetSchedulerLoopCount(sessionID)
 }
 
 func (s *Service) ResolveSessionModelContextWindow(sessionID string) int {

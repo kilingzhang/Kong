@@ -278,5 +278,5 @@ func SessionHasPendingUserInput(sess agentproto.Session, effectivePending, effec
 // SessionHasPlanReady reports whether an idle unread session finished its latest turn with a proposed plan ready.
 func SessionHasPlanReady(sess agentproto.Session) bool {
 	return !SessionHasActiveWork(sess) && sess.HasUnread && sess.Status != "error" &&
-		sess.Triage != nil && sess.Triage.PlanReady && sess.Triage.LoopAlert == nil
+		sess.Triage != nil && sess.Triage.PlanReady
 }

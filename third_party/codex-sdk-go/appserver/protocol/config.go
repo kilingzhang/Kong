@@ -68,6 +68,7 @@ type Config struct {
 	ServiceTier                     *string                                      `json:"service_tier,omitempty"`
 	SandboxWorkspaceWrite           *SandboxWorkspaceWrite                       `json:"sandbox_workspace_write,omitempty"`
 	Tools                           *ToolsV2                                     `json:"tools,omitempty"`
+	McpServers                      map[string]json.RawMessage                   `json:"mcp_servers,omitempty"`
 	WebSearch                       *WebSearchMode                               `json:"web_search,omitempty"`
 	// ForcedChatgptWorkspaceIDs retains the array branch; a nonnil pointer to a
 	// nil or empty slice marshals as an empty list without mutating the slice.

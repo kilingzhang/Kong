@@ -361,7 +361,11 @@ func (s *Store) SetSessionsSettled(sessionIDs []string, settled bool) ([]agentpr
 		prev := s.sessions[idx]
 		next := prev
 		if settled {
-			if next.SettledAt != nil && next.PinnedAt == nil && !next.HasUnread {
+			hadRecovery := next.UsageLimitRecovery != nil
+			hadRestart := next.InterruptedByRestart || next.RestartRecovery != nil
+			alreadySettled := next.SettledAt != nil && next.PinnedAt == nil && !next.HasUnread && !hadRecovery &&
+				(!hadRestart || (next.RestartRecovery != nil && next.RestartRecovery.SettledOverride == "settled"))
+			if alreadySettled {
 				continue
 			}
 			settledMs := nowMs
@@ -370,12 +374,22 @@ func (s *Store) SetSessionsSettled(sessionIDs []string, settled bool) ([]agentpr
 			next.LastSettledAt = &lastSettledMs
 			next.PinnedAt = nil
 			next.PinOrderKey = ""
+			next.UsageLimitRecovery = nil
+			if hadRestart {
+				if next.RestartRecovery == nil {
+					next.RestartRecovery = &agentproto.RestartRecoveryState{}
+				}
+				next.RestartRecovery.SettledOverride = "settled"
+			}
 			next.ClearUnread()
 		} else {
 			if next.SettledAt == nil {
 				continue
 			}
 			next.SettledAt = nil
+			if next.RestartRecovery != nil && next.RestartRecovery.SettledOverride == "settled" {
+				next.RestartRecovery.SettledOverride = ""
+			}
 		}
 		next.UpdatedAt = nowMs
 		changed = append(changed, sessionMutationUndo{idx: idx, prev: prev, next: next})
@@ -577,6 +591,8 @@ func (s *Store) FailSessions(sessionIDs []string, errText string) (agentproto.In
 		s.sessions[i].Status = "error"
 		s.sessions[i].TurnStartedAt = nil
 		s.sessions[i].LastError = errText
+		s.sessions[i].LastErrorClass = ""
+		s.sessions[i].LastErrorResetAt = ""
 		s.sessions[i].LastErrorActionURL = ""
 		if sub := s.sessions[i].ProviderSubagent; sub != nil && agentproto.IsSubagentActiveStatus(sub.Status) {
 			sub.Status = agentproto.SubagentStatusFailed
@@ -647,12 +663,38 @@ func (s *Store) RecoverRunningSessions() ([]agentproto.Session, agentproto.Index
 	for i := range s.sessions {
 		sess := &s.sessions[i]
 		_, background := slices.BinarySearch(s.backgroundSessionIDs, sess.ID)
-		wasWorking := sess.Status == "running" || (sess.Status == "idle" && background)
+		hadRecoveryWork := sess.RestartRecovery != nil && (sess.RestartRecovery.ActiveAtShutdown || len(sess.RestartRecovery.AwaitedBackgroundTasks) > 0)
+		wasWorking := sess.Status == "running" || (sess.Status == "idle" && background) || hadRecoveryWork
 		if sess.ArchivedAt != nil || !wasWorking {
 			continue
 		}
+		settledOverride := sess.RestartRecovery != nil && sess.RestartRecovery.SettledOverride == "settled"
+		wasActive := sess.Status == "running" || (sess.RestartRecovery != nil && sess.RestartRecovery.ActiveAtShutdown)
+		var awaited []agentproto.PersistedBackgroundTask
+		if sess.RestartRecovery != nil && len(sess.RestartRecovery.AwaitedBackgroundTasks) > 0 {
+			awaited = sess.RestartRecovery.AwaitedBackgroundTasks
+		}
+		rec := sess.RestartRecovery
+		if rec == nil {
+			rec = &agentproto.RestartRecoveryState{}
+		}
+		if !settledOverride {
+			rec.ContinuationChain++
+		}
+		if strings.TrimSpace(rec.PendingRestartNote) == "" {
+			rec.PendingRestartNote = buildShutdownRestartNote(wasActive, awaited, "Server restarted")
+		}
+		rec.ActiveAtShutdown = false
+		rec.AwaitedBackgroundTasks = nil
+		rec.LastRestartAtMs = nowMs
+		sess.RestartRecovery = rec
+
 		sess.Status = "interrupted"
-		sess.InterruptedByRestart = !sess.AwaitingInput
+		if settledOverride || rec.ContinuationChain > MaxRestartContinuationChain {
+			sess.InterruptedByRestart = false
+		} else {
+			sess.InterruptedByRestart = !sess.AwaitingInput
+		}
 		sess.AwaitingInput = false
 		sess.HasUnread = false
 		sess.TurnStartedAt = nil

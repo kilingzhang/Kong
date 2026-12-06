@@ -36,13 +36,6 @@ const (
 	TriageTierFYI      = "fyi"
 )
 
-// Loop alert kinds stored in SessionLoopAlert.Kind.
-const (
-	LoopAlertRepeatCommandFail = "repeat_command_fail"
-	LoopAlertRepeatFileEdit    = "repeat_file_edit"
-	LoopAlertScopeDrift        = "scope_drift"
-)
-
 // ProjectApprovalRule represents a project-scoped remembered auto-approve rule.
 type ProjectApprovalRule struct {
 	ID        string             `json:"id"`
@@ -70,17 +63,7 @@ type PendingRequestSummary struct {
 	CanQuickApprove bool               `json:"can_quick_approve,omitempty"`
 }
 
-// SessionLoopAlert records a loop or scope-drift diagnosis detected during a turn.
-type SessionLoopAlert struct {
-	Kind         string `json:"kind"`
-	Count        int    `json:"count"`
-	Target       string `json:"target,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	PausedTurn   bool   `json:"paused_turn,omitempty"`
-	DetectedAtMs int64  `json:"detected_at_ms,omitempty"`
-}
-
-// SessionTriageState stores precomputed post-turn urgency, summary, diff stats, and loop radar alerts.
+// SessionTriageState stores precomputed post-turn urgency, summary, and diff stats.
 type SessionTriageState struct {
 	Tier            string            `json:"tier,omitempty"` // "decision" | "review" | "fyi"
 	Summary         string            `json:"summary,omitempty"`
@@ -93,7 +76,6 @@ type SessionTriageState struct {
 	Source          string            `json:"source,omitempty"`      // "heuristic" | "systemone"
 	TurnID          string            `json:"turn_id,omitempty"`
 	UpdatedAtMs     int64             `json:"updated_at_ms,omitempty"`
-	LoopAlert       *SessionLoopAlert `json:"loop_alert,omitempty"`
 }
 
 // CloneProjectApprovalRules returns a shallow slice copy of rules (elements are value structs).
@@ -119,10 +101,6 @@ func CloneSessionTriageState(st *SessionTriageState) *SessionTriageState {
 		return nil
 	}
 	cp := *st
-	if st.LoopAlert != nil {
-		la := *st.LoopAlert
-		cp.LoopAlert = &la
-	}
 	return &cp
 }
 
@@ -154,14 +132,6 @@ func ProjectTriageForWire(st *SessionTriageState) *SessionTriageState {
 	}
 	if len(cp.SummaryMarkdown) > previewMarkdownWireMaxBytes {
 		cp.SummaryMarkdown = TruncateWireUTF8Bytes(cp.SummaryMarkdown, previewMarkdownWireMaxBytes)
-	}
-	if cp.LoopAlert != nil {
-		if len(cp.LoopAlert.Target) > 160 {
-			cp.LoopAlert.Target = TruncateWireUTF8Bytes(cp.LoopAlert.Target, 160)
-		}
-		if len(cp.LoopAlert.Reason) > 260 {
-			cp.LoopAlert.Reason = TruncateWireUTF8Bytes(cp.LoopAlert.Reason, 260)
-		}
 	}
 	return cp
 }

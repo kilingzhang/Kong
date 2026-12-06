@@ -135,6 +135,32 @@ func (b *DeltaBatcher) FlushSession(sessionID string) {
 	})
 }
 
+// DiscardItem drops buffered unflushed deltas matching sessionID, turnID, and itemID without emitting.
+func (b *DeltaBatcher) DiscardItem(sessionID, turnID, itemID string) {
+	if b == nil || sessionID == "" || itemID == "" {
+		return
+	}
+	b.mu.Lock()
+	if b.closed || len(b.order) == 0 {
+		b.mu.Unlock()
+		return
+	}
+	kept := b.order[:0]
+	for _, k := range b.order {
+		if k.sessionID == sessionID && k.itemID == itemID && (turnID == "" || k.turnID == "" || k.turnID == turnID) {
+			delete(b.items, k)
+			continue
+		}
+		kept = append(kept, k)
+	}
+	b.order = kept
+	if len(b.order) == 0 && b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
+	}
+	b.mu.Unlock()
+}
+
 // EmitOrdered flushes any pending buffered deltas for ev.SessionID and then emits ev
 // while holding emitMu, guaranteeing strict causal ordering between deltas and lifecycle events.
 func (b *DeltaBatcher) EmitOrdered(ev agentproto.SessionEvent) {

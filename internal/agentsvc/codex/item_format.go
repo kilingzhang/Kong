@@ -75,7 +75,12 @@ func extractDynamicToolMedia(items []protocol.DynamicToolCallOutputContentItemWr
 				continue
 			}
 			low := strings.ToLower(u)
-			if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "data:") {
+			if strings.HasPrefix(low, "data:") {
+				out = append(out, agentproto.MediaInput{
+					Kind:   agentproto.MediaKindImage,
+					Detail: formatStrippedDataMediaDetail("image", len(u)),
+				})
+			} else if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
 				out = append(out, agentproto.MediaInput{Kind: agentproto.MediaKindImage, URL: u})
 			} else {
 				out = append(out, agentproto.MediaInput{Kind: agentproto.MediaKindLocalImage, Path: u, Name: baseNameURI(u)})
@@ -89,7 +94,12 @@ func extractDynamicToolMedia(items []protocol.DynamicToolCallOutputContentItemWr
 				continue
 			}
 			low := strings.ToLower(u)
-			if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "data:") {
+			if strings.HasPrefix(low, "data:") {
+				out = append(out, agentproto.MediaInput{
+					Kind:   agentproto.MediaKindAudio,
+					Detail: formatStrippedDataMediaDetail("audio", len(u)),
+				})
+			} else if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
 				out = append(out, agentproto.MediaInput{Kind: agentproto.MediaKindAudio, URL: u})
 			} else {
 				out = append(out, agentproto.MediaInput{Kind: agentproto.MediaKindLocalAudio, Path: u, Name: baseNameURI(u)})
@@ -97,6 +107,10 @@ func extractDynamicToolMedia(items []protocol.DynamicToolCallOutputContentItemWr
 		}
 	}
 	return out
+}
+
+func formatStrippedDataMediaDetail(mediaKind string, rawBytes int) string {
+	return fmt.Sprintf("inline %s stripped (%d bytes)", mediaKind, rawBytes)
 }
 
 func convertCommandActions(actions []protocol.CommandActionWrapper) []agentproto.CommandActionMeta {
@@ -159,7 +173,7 @@ func convertFileChangesWithLimit(changes []protocol.FileUpdateChange, diffCap in
 			kind = "update"
 			movePath = derefStr(k.MovePath)
 		}
-		diff, add, del, trunc := agentsvc.NormalizeFileChangeDiffWithLimit(kind, ch.Diff, false, diffCap)
+		diff, add, del, trunc := agentsvc.NormalizeFileChangeDiffForPathWithLimit(ch.Path, kind, ch.Diff, false, diffCap)
 		if trunc {
 			anyTrunc = true
 		}

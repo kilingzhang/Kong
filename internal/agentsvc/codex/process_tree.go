@@ -66,3 +66,45 @@ func ReapNewDescendants(
 	}
 	return reaped, nil
 }
+
+// ReapCodexDaemonTree terminates descendants of rootPID and any detached child
+// processes carrying envMarker when app-server exits or shuts down (#47123).
+func ReapCodexDaemonTree(
+	ctx context.Context,
+	rootPID int,
+	envMarker string,
+	psFn func(context.Context) ([]ProcessEntry, error),
+	killFn func(int, syscall.Signal) error,
+) {
+	if rootPID <= 1 && envMarker == "" {
+		return
+	}
+	if killFn == nil {
+		killFn = defaultKillProcess
+	}
+	if rootPID > 1 {
+		killProcessGroup(rootPID, syscall.SIGTERM, killFn)
+	}
+	if psFn == nil {
+		psFn = SampleProcessTable
+	}
+	entries, err := psFn(ctx)
+	if err != nil {
+		return
+	}
+	if rootPID > 1 {
+		for pid := range DescendantPIDSet(entries, rootPID) {
+			_ = killFn(pid, syscall.SIGTERM)
+		}
+	}
+	if envMarker != "" {
+		for _, e := range entries {
+			if e.PID <= 1 || e.PID == rootPID {
+				continue
+			}
+			if processHasEnvMarker(e.PID, envMarker) {
+				_ = killFn(e.PID, syscall.SIGTERM)
+			}
+		}
+	}
+}

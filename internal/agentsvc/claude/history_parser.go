@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/pathfmt"
 	"os"
@@ -50,14 +51,50 @@ func extractClaudeTranscriptContent(raw json.RawMessage) string {
 // ResolveClaudeResumeSessionAt returns the last non-interrupted message UUID preceding the
 // rolled-back turns (matching T3 Code's claudeResumeSessionAt).
 func ResolveClaudeResumeSessionAt(configDir, nativeSessionID string, keepTurns int) string {
-	_, heads := ReadClaudeTranscriptTurns(configDir, nativeSessionID)
+	turns, heads := ReadClaudeTranscriptTurns(configDir, nativeSessionID)
+	return resolveClaudeResumeAtFromTurnsAndHeads(turns, heads, keepTurns)
+}
+
+func isClaudeCompactionTurn(turn agentproto.HydrateTurn) bool {
+	hasCompaction := false
+	for _, it := range turn.Items {
+		switch it.Kind {
+		case "compaction":
+			hasCompaction = true
+		case "user":
+			cmd := strings.TrimSpace(it.Text)
+			lower := strings.ToLower(cmd)
+			if cmd != "" && lower != "/compact" && !strings.HasPrefix(lower, "/compact ") {
+				return false
+			}
+		case "assistant", "command", "file_change", "mcp_tool", "web_search":
+			return false
+		}
+	}
+	return hasCompaction
+}
+
+func resolveClaudeResumeAtFromTurnsAndHeads(turns []agentproto.HydrateTurn, heads []string, keepTurns int) string {
 	if keepTurns <= 0 || len(heads) == 0 {
 		return ""
 	}
 	if keepTurns > len(heads) {
 		keepTurns = len(heads)
 	}
-	for i := keepTurns - 1; i >= 0; i-- {
+	boundaryIdx := keepTurns - 1
+	if id := strings.TrimSpace(heads[boundaryIdx]); id != "" {
+		return id
+	}
+	// Compaction turns without their own SDK message cursor step back to the prior turn's cursor
+	// so trailing history can still fork/rewind instead of losing the chain anchor (#47208).
+	if boundaryIdx < len(turns) && isClaudeCompactionTurn(turns[boundaryIdx]) {
+		for i := boundaryIdx - 1; i >= 0; i-- {
+			if id := strings.TrimSpace(heads[i]); id != "" {
+				return id
+			}
+		}
+	}
+	for i := boundaryIdx; i >= 0; i-- {
 		if id := strings.TrimSpace(heads[i]); id != "" {
 			return id
 		}

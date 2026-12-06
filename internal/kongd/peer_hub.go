@@ -225,19 +225,6 @@ func (h *peerHub) SetLocalSleeping(sleeping bool) {
 	}
 }
 
-func dialInputFromHostRecord(rec kongproto.HostRecord) meshconn.HostDialInput {
-	card := kongproto.NodeCardFromHostRecord(rec)
-	return meshconn.HostDialInput{
-		Card:         card,
-		RawEndpoints: slices.Clone(rec.Endpoints),
-		SSHEndpoint:  sshEndpointFromRecord(rec),
-		RelaySecret:  strings.TrimSpace(rec.RelayURL),
-		AllowSSH:     true,
-		RoutePolicy:  rec.RoutePolicy,
-		P2PPolicy:    rec.P2PPolicy,
-	}
-}
-
 // Reconcile aligns active peer connections with the server's HostStore.
 // When zero remote hosts are configured, zero goroutines are spawned.
 func (h *peerHub) Reconcile() {

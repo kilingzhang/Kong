@@ -9,3 +9,7 @@ func snapshotProcessTable(_ bool) ([]ProcEntry, error) {
 func processCommandLine(_ int) (string, bool) {
 	return "", false
 }
+
+func processHasEnvEntry(_ int, _ string) bool {
+	return false
+}

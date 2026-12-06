@@ -36,14 +36,79 @@ type TranscriptMessage struct {
 
 // TranscriptEntry represents one parsed `user` or `assistant` JSONL line from a subagent/workflow transcript.
 type TranscriptEntry struct {
-	Type           string             `json:"type"`
-	UUID           string             `json:"uuid,omitempty"`
-	Timestamp      string             `json:"timestamp,omitempty"`
-	IsMeta         bool               `json:"isMeta,omitempty"`
-	ToolDenialKind string             `json:"toolDenialKind,omitempty"`
-	Message        *TranscriptMessage `json:"message,omitempty"`
-	ToolUseResult  json.RawMessage    `json:"tool_use_result,omitempty"`
-	ToolResultMeta json.RawMessage    `json:"tool_result_meta,omitempty"`
+	Type            string             `json:"type"`
+	UUID            string             `json:"uuid,omitempty"`
+	Timestamp       string             `json:"timestamp,omitempty"`
+	IsMeta          bool               `json:"isMeta,omitempty"`
+	ParentToolUseID string             `json:"parent_tool_use_id,omitempty"`
+	ToolDenialKind  string             `json:"toolDenialKind,omitempty"`
+	Message         *TranscriptMessage `json:"message,omitempty"`
+	ToolUseResult   json.RawMessage    `json:"tool_use_result,omitempty"`
+	ToolResultMeta  json.RawMessage    `json:"tool_result_meta,omitempty"`
+}
+
+// ReadSubagentLaunchToolUseID inspects transcriptPath for the parent_tool_use_id that originally launched the subagent.
+func ReadSubagentLaunchToolUseID(transcriptPath string) string {
+	p := strings.TrimSpace(transcriptPath)
+	if p == "" {
+		return ""
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		raw := bytes.TrimSpace(sc.Bytes())
+		if len(raw) == 0 || raw[0] != '{' {
+			continue
+		}
+		var rec struct {
+			ParentToolUseID string `json:"parent_tool_use_id"`
+		}
+		if json.Unmarshal(raw, &rec) == nil && strings.TrimSpace(rec.ParentToolUseID) != "" {
+			return strings.TrimSpace(rec.ParentToolUseID)
+		}
+	}
+	return ""
+}
+
+// AdoptSessionTaskList copies a legacy session-keyed Claude task directory (<configDir>/tasks/<from>)
+// to <to> when target does not yet exist so /clear keeps the persistent task list across upgrades (#49420).
+func AdoptSessionTaskList(configDir, fromSessionID, toListID string) {
+	cfgDir := strings.TrimSpace(configDir)
+	fromID := strings.TrimSpace(fromSessionID)
+	toID := strings.TrimSpace(toListID)
+	if cfgDir == "" || fromID == "" || toID == "" || fromID == toID {
+		return
+	}
+	sanitize := func(s string) string {
+		return transcriptProjectSlugUnsafeRE.ReplaceAllString(s, "-")
+	}
+	target := filepath.Join(cfgDir, "tasks", sanitize(toID))
+	if _, err := os.Stat(target); err == nil {
+		return
+	}
+	source := filepath.Join(cfgDir, "tasks", sanitize(fromID))
+	entries, err := os.ReadDir(source)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(source, entry.Name()))
+		if err != nil {
+			continue
+		}
+		_ = os.WriteFile(filepath.Join(target, entry.Name()), data, 0o600)
+	}
 }
 
 // LocateSubagentTranscriptPath finds the regular `.jsonl` transcript file for taskID under

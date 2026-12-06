@@ -11,15 +11,73 @@ import (
 	"unicode/utf8"
 )
 
-func isUnifiedDiffText(clean, kind string) bool {
-	lines := strings.Split(clean, "\n")
+func isPatchDocPath(path string) bool {
+	low := strings.ToLower(strings.TrimSpace(path))
+	return strings.HasSuffix(low, ".patch") || strings.HasSuffix(low, ".diff")
+}
+
+func isHeaderOnlyUnifiedDiff(lines []string) bool {
+	hasPair := false
 	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "diff --git ") {
+			hasPair = true
+			continue
+		}
+		if strings.HasPrefix(line, "new file mode ") ||
+			strings.HasPrefix(line, "deleted file mode ") ||
+			strings.HasPrefix(line, "old mode ") ||
+			strings.HasPrefix(line, "new mode ") ||
+			strings.HasPrefix(line, "index ") {
+			continue
+		}
+		return false
+	}
+	return hasPair
+}
+
+func isUnifiedDiffTextForPath(path, clean, kind string) bool {
+	if (kind == "add" || kind == "delete") && isPatchDocPath(path) {
+		return false
+	}
+	lines := strings.Split(clean, "\n")
+	hasHunkHeader := false
+	for _, line := range lines {
+		if strings.HasPrefix(line, "@@ ") {
+			hasHunkHeader = true
+		}
 		if strings.HasPrefix(line, "@@ ") ||
 			strings.HasPrefix(line, "diff --git ") ||
 			strings.HasPrefix(line, "--- ") ||
 			strings.HasPrefix(line, "+++ ") {
-			return true
+			if kind != "add" && kind != "delete" {
+				return true
+			}
 		}
+	}
+	if !hasHunkHeader && (kind == "add" || kind == "delete") && isHeaderOnlyUnifiedDiff(lines) {
+		return true
+	}
+	if hasHunkHeader && (kind == "add" || kind == "delete") {
+		inHunk := false
+		for _, line := range lines {
+			if strings.HasPrefix(line, "@@ ") {
+				inHunk = true
+				continue
+			}
+			if !inHunk || line == "" || line == `\ No newline at end of file` {
+				continue
+			}
+			if kind == "add" && !strings.HasPrefix(line, "+") {
+				return false
+			}
+			if kind == "delete" && !strings.HasPrefix(line, "-") {
+				return false
+			}
+		}
+		return true
 	}
 	if kind != "add" && kind != "delete" {
 		return false
@@ -63,7 +121,7 @@ func normalizeFileChangeDiff(kind, raw string, rawIsPlainContent bool) (normaliz
 	return normalized, add, del
 }
 
-func normalizeFileChangeDiffWithLimit(kind, raw string, rawIsPlainContent bool, diffCap int) (normalized string, add, del int, truncated bool) {
+func NormalizeFileChangeDiffForPathWithLimit(path, kind, raw string, rawIsPlainContent bool, diffCap int) (normalized string, add, del int, truncated bool) {
 	if raw == "" {
 		return "", 0, 0, false
 	}
@@ -80,7 +138,7 @@ func normalizeFileChangeDiffWithLimit(kind, raw string, rawIsPlainContent bool, 
 		return truncateUTF8Bytes(clean, diffCap), add, del, diffCap > 0 && len(clean) > diffCap
 	}
 
-	if !rawIsPlainContent && isUnifiedDiffText(clean, kind) {
+	if !rawIsPlainContent && isUnifiedDiffTextForPath(path, clean, kind) {
 		add, del = countDiffLines(clean)
 		hasHunk := strings.HasPrefix(clean, "@@ ") || strings.Contains(clean, "\n@@ ")
 		if !hasHunk && (add > 0 || del > 0) {
@@ -116,6 +174,10 @@ func normalizeFileChangeDiffWithLimit(kind, raw string, rawIsPlainContent bool, 
 	}
 	full := b.String()
 	return truncateUTF8Bytes(full, diffCap), add, del, diffCap > 0 && len(full) > diffCap
+}
+
+func normalizeFileChangeDiffWithLimit(kind, raw string, rawIsPlainContent bool, diffCap int) (normalized string, add, del int, truncated bool) {
+	return NormalizeFileChangeDiffForPathWithLimit("", kind, raw, rawIsPlainContent, diffCap)
 }
 
 func truncateUTF8Bytes(s string, maxBytes int) string {

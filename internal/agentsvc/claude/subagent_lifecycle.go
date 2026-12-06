@@ -8,6 +8,7 @@ import (
 	"github.com/kilingzhang/claude-sdk-go/settings"
 	"kong/internal/agentproto"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -165,6 +166,9 @@ func (s *Session) registerClaudeSubagentStart(turnID, nativeID, effToolUseID str
 	hasWorkflowAgents := sub.workflow != nil && len(sub.workflow.Agents) > 0
 	s.mu.Unlock()
 
+	if !pending.suppressedToolCard && sub == nil {
+		// recoverResumedClaudeSubagent (#47447/resume mapping) omitted if unknown SendMessage fallback isn't hit; checked below when SendMessage is used.
+	}
 	if snapItem != nil && len(snapItem.Subagents) > 0 {
 		childID := s.upsertClaudeSubagentChildSession(taskID, snapTurn, snapNative, snapItem.Subagents[0], reopen)
 		if childID != "" {
@@ -262,16 +266,16 @@ func (s *Session) onClaudeSubagentAssistantFrame(parentID, msgUUID, msgModel str
 	return effTurn, true
 }
 
-func (s *Session) onClaudeSubagentUserToolResultFrame(parentID string, rawContent, rawToolUseResult, rawToolResultMeta json.RawMessage) {
+func (s *Session) onClaudeSubagentUserToolResultFrame(parentID string, rawContent, rawToolUseResult, rawToolResultMeta json.RawMessage) bool {
 	pid := strings.TrimSpace(parentID)
 	if pid == "" {
-		return
+		return false
 	}
 	s.mu.Lock()
 	sub, _ := s.resolveClaudeSubagentTurnLocked("", pid, "")
 	if sub == nil {
 		s.mu.Unlock()
-		return
+		return false
 	}
 	if sub.projector == nil {
 		sub.projector = newClaudeTranscriptProjector()
@@ -301,6 +305,7 @@ func (s *Session) onClaudeSubagentUserToolResultFrame(parentID string, rawConten
 	if childID != "" && len(changedItems) > 0 {
 		s.syncClaudeSubagentChildSessionTranscript(taskID, childID, changedItems, status, startedAtMs, completedAtMs, false)
 	}
+	return true
 }
 
 func (s *Session) onClaudeTaskProgressSubagent(tp protocol.TaskProgressFrame, nativeID, fallbackTurnID string) (string, bool) {
@@ -429,6 +434,9 @@ func (s *Session) settleAndSyncClaudeSubagentRecord(in claudeTaskNotificationInp
 	tid := strings.TrimSpace(in.TaskID)
 	s.mu.Lock()
 	sub := s.tasks.subagents[tid]
+	if sub == nil {
+		sub = s.recoverResumedClaudeSubagentLocked(in)
+	}
 	if sub == nil {
 		s.mu.Unlock()
 		return in.FallbackTurnID
@@ -677,4 +685,262 @@ func (s *Session) finalizeRunningSubagentsOnExit(nativeID string, graceful bool)
 func (s *Session) reconcileTurnSubagentMetaLocked() {
 	s.tasks.recentForkParents = nil
 	s.pruneSettledSubagentsLocked()
+}
+
+type pendingSubagentFrame struct {
+	kind              string // "assistant" | "user"
+	msgUUID           string
+	model             string
+	content           []protocol.ContentBlock
+	turnID            string
+	rawContent        json.RawMessage
+	rawToolUseResult  json.RawMessage
+	rawToolResultMeta json.RawMessage
+}
+
+type forkedSkillPoller struct {
+	stopCh chan struct{}
+	done   chan struct{}
+	once   sync.Once
+}
+
+func (p *forkedSkillPoller) stop() {
+	if p == nil {
+		return
+	}
+	p.once.Do(func() {
+		if p.stopCh != nil {
+			close(p.stopCh)
+		}
+	})
+}
+
+type heldForkedSkillNotification struct {
+	input claudeTaskNotificationInput
+}
+
+const (
+	maxPendingSubagentParents = 32
+	maxPendingSubagentFrames  = 64
+)
+
+func (s *Session) bufferPendingSubagentFrameLocked(parentToolUseID string, frame pendingSubagentFrame) {
+	pid := strings.TrimSpace(parentToolUseID)
+	if pid == "" {
+		return
+	}
+	if s.tasks.pendingSubagentFrames == nil {
+		s.tasks.pendingSubagentFrames = make(map[string][]pendingSubagentFrame)
+	}
+	if _, exists := s.tasks.pendingSubagentFrames[pid]; !exists && len(s.tasks.pendingSubagentFrames) >= maxPendingSubagentParents {
+		for k := range s.tasks.pendingSubagentFrames {
+			delete(s.tasks.pendingSubagentFrames, k)
+			break
+		}
+	}
+	list := s.tasks.pendingSubagentFrames[pid]
+	if len(list) >= maxPendingSubagentFrames {
+		return
+	}
+	s.tasks.pendingSubagentFrames[pid] = append(list, frame)
+}
+
+func (s *Session) replayPendingSubagentFrames(toolUseID string) {
+	tuID := strings.TrimSpace(toolUseID)
+	if tuID == "" {
+		return
+	}
+	s.mu.Lock()
+	frames := s.tasks.pendingSubagentFrames[tuID]
+	delete(s.tasks.pendingSubagentFrames, tuID)
+	s.mu.Unlock()
+	for _, f := range frames {
+		switch f.kind {
+		case "assistant":
+			_, _ = s.onClaudeSubagentAssistantFrame(tuID, f.msgUUID, f.model, f.content, f.turnID)
+		case "user":
+			_ = s.onClaudeSubagentUserToolResultFrame(tuID, f.rawContent, f.rawToolUseResult, f.rawToolResultMeta)
+		}
+	}
+}
+
+func (s *Session) startForkedSkillTranscriptPoller(taskID, toolUseID, txPath string) {
+	tid := strings.TrimSpace(taskID)
+	cleanPath := strings.TrimSpace(txPath)
+	if tid == "" || cleanPath == "" {
+		return
+	}
+	p := &forkedSkillPoller{
+		stopCh: make(chan struct{}),
+		done:   make(chan struct{}),
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	if prev := s.tasks.forkedSkillPollers[tid]; prev != nil {
+		prev.stop()
+	}
+	if s.tasks.forkedSkillPollers == nil {
+		s.tasks.forkedSkillPollers = make(map[string]*forkedSkillPoller)
+	}
+	s.tasks.forkedSkillPollers[tid] = p
+	s.mu.Unlock()
+
+	pollOnce := func() {
+		entries := settings.ReadTranscriptFileEntries(cleanPath)
+		if len(entries) == 0 {
+			return
+		}
+		s.mu.Lock()
+		sub := s.tasks.subagents[tid]
+		if s.closed || sub == nil || sub.transcriptFinished || sub.projector == nil {
+			s.mu.Unlock()
+			return
+		}
+		var changed []agentproto.TurnItem
+		for _, entry := range entries {
+			changed = append(changed, sub.projector.applyEntry(entry, sub.stopRequestedAtMs)...)
+		}
+		childID := sub.childSessionID
+		status := firstNonEmptyString(sub.status, agentproto.SubagentStatusRunning)
+		startedAtMs := sub.startedAtMs
+		completedAtMs := sub.completedAtMs
+		s.mu.Unlock()
+		if childID != "" && len(changed) > 0 {
+			s.syncClaudeSubagentChildSessionTranscript(tid, childID, changed, status, startedAtMs, completedAtMs, false)
+		}
+	}
+
+	go func() {
+		defer close(p.done)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-p.stopCh:
+				pollOnce()
+				return
+			case <-ticker.C:
+				pollOnce()
+			}
+		}
+	}()
+	_ = toolUseID
+}
+
+func (s *Session) stopAndDrainForkedSkillPoller(taskID, toolUseID string) {
+	tid := strings.TrimSpace(taskID)
+	s.mu.Lock()
+	var p *forkedSkillPoller
+	if tid != "" {
+		p = s.tasks.forkedSkillPollers[tid]
+		delete(s.tasks.forkedSkillPollers, tid)
+	}
+	if p == nil && toolUseID != "" {
+		if mapped := s.tasks.toolUseToTaskID[toolUseID]; mapped != "" {
+			p = s.tasks.forkedSkillPollers[mapped]
+			delete(s.tasks.forkedSkillPollers, mapped)
+		}
+	}
+	s.mu.Unlock()
+	if p != nil {
+		stopForkedSkillPollers([]*forkedSkillPoller{p})
+	}
+}
+
+func (s *Session) detachAllForkedSkillPollersLocked() []*forkedSkillPoller {
+	if len(s.tasks.forkedSkillPollers) == 0 {
+		return nil
+	}
+	out := make([]*forkedSkillPoller, 0, len(s.tasks.forkedSkillPollers))
+	for k, p := range s.tasks.forkedSkillPollers {
+		delete(s.tasks.forkedSkillPollers, k)
+		if p != nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func stopForkedSkillPollers(pollers []*forkedSkillPoller) {
+	for _, p := range pollers {
+		if p == nil {
+			continue
+		}
+		p.stop()
+		if p.done != nil {
+			select {
+			case <-p.done:
+			case <-time.After(1 * time.Second):
+			}
+		}
+	}
+}
+
+func (s *Session) releaseHeldForkedSkillNotificationsLocked() []heldForkedSkillNotification {
+	if len(s.tasks.heldForkedSkillNotifications) == 0 {
+		return nil
+	}
+	out := make([]heldForkedSkillNotification, 0, len(s.tasks.heldForkedSkillNotifications))
+	for k, v := range s.tasks.heldForkedSkillNotifications {
+		delete(s.tasks.heldForkedSkillNotifications, k)
+		out = append(out, v)
+	}
+	return out
+}
+
+func (s *Session) releaseAndSettleHeldForkedSkills() {
+	s.mu.Lock()
+	held := s.releaseHeldForkedSkillNotificationsLocked()
+	s.mu.Unlock()
+	for _, h := range held {
+		s.onClaudeTaskNotificationSubagent(h.input)
+	}
+}
+
+// recoverResumedClaudeSubagentLocked re-attaches a resumed subagent notified via SendMessage
+// to its existing transcript record using parent_tool_use_id on disk.
+func (s *Session) recoverResumedClaudeSubagentLocked(in claudeTaskNotificationInput) *claudeSubagentRecord {
+	tid := strings.TrimSpace(in.TaskID)
+	if tid == "" || s.driver == nil {
+		return nil
+	}
+	cfgDir := settings.ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), s.procState.procEnv)
+	sessNative := firstNonEmptyString(in.NativeID, s.nativeThreadID)
+	txPath := settings.LocateSubagentTranscriptPath(s.procState.procEnv, cfgDir, s.cwd, sessNative, tid, in.OutputFile)
+	if txPath == "" {
+		return nil
+	}
+	launchToolUseID := settings.ReadSubagentLaunchToolUseID(txPath)
+	if launchToolUseID == "" {
+		return nil
+	}
+	if existingTask := s.tasks.toolUseToTaskID[launchToolUseID]; existingTask != "" {
+		if rec := s.tasks.subagents[existingTask]; rec != nil {
+			return rec
+		}
+	}
+	if s.tasks.toolUseToTaskID == nil {
+		s.tasks.toolUseToTaskID = make(map[string]string)
+	}
+	if s.tasks.subagents == nil {
+		s.tasks.subagents = make(map[string]*claudeSubagentRecord)
+	}
+	nowMs := time.Now().UnixMilli()
+	rec := &claudeSubagentRecord{
+		taskID:          tid,
+		toolUseID:       launchToolUseID,
+		launchTurnID:    firstNonEmptyString(in.FallbackTurnID, s.turn.activeTurnID, s.turn.lastTurnID),
+		nativeSessionID: sessNative,
+		status:          agentproto.SubagentStatusCompleted,
+		outputFile:      strings.TrimSpace(in.OutputFile),
+		startedAtMs:     nowMs,
+		completedAtMs:   nowMs,
+		projector:       newClaudeTranscriptProjector(),
+	}
+	s.tasks.subagents[tid] = rec
+	s.tasks.toolUseToTaskID[launchToolUseID] = tid
+	return rec
 }

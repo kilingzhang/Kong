@@ -234,7 +234,7 @@ func (s *Service) bindScheduledTaskSession(task agentproto.ScheduledTask, sessio
 
 // handleScheduledTaskTurnCompleted records asynchronous provider turn outcomes for dispatched scheduled runs
 // and auto-deletes spent one-time tasks after successful completion (leaving the conversation thread intact).
-func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus, errMsg string, loopPaused bool) {
+func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus, errMsg string) {
 	if s == nil || s.schedTasks == nil || sessionID == "" {
 		return
 	}
@@ -291,11 +291,7 @@ func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus
 			}
 			if rec.Task.LastRunStatus == agentproto.ScheduledRunStatusSucceeded ||
 				(rec.Task.LastRunStatus == agentproto.ScheduledRunStatusFailed && rec.Task.LastRunError == agentproto.HeldScheduledOccurrenceError) {
-				nextStatus := agentproto.ScheduledRunStatusFailed
-				if loopPaused {
-					nextStatus = agentproto.ScheduledRunStatusPaused
-				}
-				rec.Task.LastRunStatus = nextStatus
+				rec.Task.LastRunStatus = agentproto.ScheduledRunStatusFailed
 				rec.Task.LastRunError = reason
 				_ = s.saveScheduledTasksLocked()
 				changed = true
@@ -309,7 +305,7 @@ func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus
 	s.rescheduleScheduledTasks()
 }
 
-// writeBackManualScheduledContinuation clears a failed or loop-paused run after the user resumes its
+// writeBackManualScheduledContinuation clears a failed run after the user resumes its
 // run session by hand and that turn completes successfully.
 func (s *Service) writeBackManualScheduledContinuation(sessionID, turnStatus string) {
 	if s == nil || s.schedTasks == nil || sessionID == "" {
@@ -333,8 +329,7 @@ func (s *Service) writeBackManualScheduledContinuation(sessionID, turnStatus str
 	rec, exists := m.tasks[taskID]
 	changed := false
 	if exists && rec.Task.LastRunSessionID == sessionID &&
-		(rec.Task.LastRunStatus == agentproto.ScheduledRunStatusFailed ||
-			rec.Task.LastRunStatus == agentproto.ScheduledRunStatusPaused) {
+		rec.Task.LastRunStatus == agentproto.ScheduledRunStatusFailed {
 		rec.Task.UpdatedAt = agentproto.FormatScheduledISO(s.currentTime())
 		rec.Task.LastRunStatus = agentproto.ScheduledRunStatusSucceeded
 		rec.Task.LastRunError = ""

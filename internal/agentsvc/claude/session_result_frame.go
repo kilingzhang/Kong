@@ -60,6 +60,9 @@ func (s *Session) finalizeResultFrame(res *protocol.ResultFrame, releasingHeld b
 	if sid := strings.TrimSpace(res.SessionID); sid != "" {
 		s.nativeThreadID = sid
 	}
+	if !res.IsError || res.Subtype == "success" {
+		s.mcp.openedNativeThread = true
+	}
 	if len(reportedWindows) > 0 {
 		if s.usage.contextWindows == nil {
 			s.usage.contextWindows = make(map[string]int64, len(reportedWindows))
@@ -69,8 +72,16 @@ func (s *Session) finalizeResultFrame(res *protocol.ResultFrame, releasingHeld b
 		}
 	}
 	ledgerDelta := protocol.ComputeLedgerDelta(s.usage.modelLedger, curLedger)
-	if ledgerDelta != nil || curLedger != nil {
+	if curLedger != nil && ledgerDelta == nil && len(s.usage.modelLedger) > 0 {
+		s.usage.modelLedger = nil
+		if s.driver != nil {
+			s.driver.storeModelLedger(s.nativeThreadID, nil)
+		}
+	} else if curLedger != nil || ledgerDelta != nil {
 		s.usage.modelLedger = curLedger
+		if s.driver != nil {
+			s.driver.storeModelLedger(s.nativeThreadID, curLedger)
+		}
 	}
 
 	if !s.turn.userInterrupted && s.turn.wasSteered && (tr == "aborted_streaming" || tr == "aborted_tools") {
@@ -87,6 +98,10 @@ func (s *Session) finalizeResultFrame(res *protocol.ResultFrame, releasingHeld b
 	}
 
 	if s.turn.activeTurnID == "" {
+		if isClaudeConversationNotFoundResult(res) {
+			s.mu.Unlock()
+			return
+		}
 		hasPayload := res.IsError || len(res.Errors) > 0 || strings.TrimSpace(res.Result) != "" || (res.Subtype != "" && res.Subtype != "success")
 		if !hasPayload {
 			wasWakeup := s.clearPendingWakeupLocked()
@@ -112,11 +127,17 @@ func (s *Session) finalizeResultFrame(res *protocol.ResultFrame, releasingHeld b
 
 	deferredThinking := s.stream.deferredThinkingText
 	s.stream.deferredThinkingText = ""
+	pollers := s.detachAllForkedSkillPollersLocked()
+	heldForkNotifs := s.releaseHeldForkedSkillNotificationsLocked()
 	snap := s.snapshotAndResetTurnResultStateLocked(reportedWindows)
 	if snap.proc != nil && snap.proc.PID() > 0 {
 		sharedDescendantTracker.MarkSettled(snap.proc.PID())
 	}
+	stopForkedSkillPollers(pollers)
 	drainDetachedTaskTails(snap.tails)
+	for _, fn := range heldForkNotifs {
+		s.settleAndSyncClaudeSubagentRecord(fn.input)
+	}
 	s.emitOpenCompactionResult(&snap, res.IsError)
 
 	status, errMsg, resetAt := resolveClaudeResultTurnStatus(res, tr, snap.rejectedBuckets)
@@ -139,6 +160,18 @@ func (s *Session) finalizeResultFrame(res *protocol.ResultFrame, releasingHeld b
 
 	s.finalizeClaudeResultUsage(res, &snap, ledgerDelta)
 	s.finishClaudeResultTurnAndSteers(&snap, status, errMsg, resetAt)
+}
+
+func isClaudeConversationNotFoundResult(res *protocol.ResultFrame) bool {
+	if res == nil || (res.Subtype == "success" && !res.IsError) {
+		return false
+	}
+	for _, errMsg := range res.Errors {
+		if protocol.DetectConversationMissing(errMsg) {
+			return true
+		}
+	}
+	return protocol.DetectConversationMissing(res.Result)
 }
 
 func (s *Session) claudeResultMatchesActiveTurnLocked(res *protocol.ResultFrame) bool {

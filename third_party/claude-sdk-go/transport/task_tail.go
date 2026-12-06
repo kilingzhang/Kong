@@ -94,17 +94,49 @@ func TailTaskOutput(
 	taskID string,
 	onChunk func(string),
 ) {
+	tailTaskOutput(context.Background(), ctx.Done(), root, sessionID, taskID, onChunk)
+}
+
+// TailTaskOutputWithStop polls Claude Code's task output file until either stopCh closes
+// (performing one final read + UTF-8 flush before returning) or ctx is cancelled (hard abort).
+func TailTaskOutputWithStop(
+	ctx context.Context,
+	stopCh <-chan struct{},
+	root string,
+	sessionID string,
+	taskID string,
+	onChunk func(string),
+) {
+	tailTaskOutput(ctx, stopCh, root, sessionID, taskID, onChunk)
+}
+
+func tailTaskOutput(
+	ctx context.Context,
+	stopCh <-chan struct{},
+	root string,
+	sessionID string,
+	taskID string,
+	onChunk func(string),
+) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if root == "" || sessionID == "" || taskID == "" || onChunk == nil {
 		return
 	}
 	var filePath string
 	for attempt := 0; attempt < taskOutputMaxLocateAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return
+		}
 		filePath = locateTaskOutputFile(root, sessionID, taskID)
 		if filePath != "" {
 			break
 		}
 		select {
 		case <-ctx.Done():
+			return
+		case <-stopCh:
 			return
 		case <-time.After(taskOutputPollInterval):
 		}
@@ -118,6 +150,9 @@ func TailTaskOutput(
 		pending []byte
 	)
 	drainOnce := func(final bool) {
+		if ctx.Err() != nil {
+			return
+		}
 		info, err := os.Stat(filePath)
 		if err != nil {
 			return
@@ -171,7 +206,7 @@ func TailTaskOutput(
 						if skipped && text != "" {
 							text = "\n" + text
 						}
-						if text != "" {
+						if text != "" && ctx.Err() == nil {
 							onChunk(text)
 						}
 					}
@@ -179,7 +214,7 @@ func TailTaskOutput(
 				_ = f.Close()
 			}
 		}
-		if final && len(pending) > 0 {
+		if final && len(pending) > 0 && ctx.Err() == nil {
 			onChunk(string(pending))
 			pending = nil
 		}
@@ -188,12 +223,16 @@ func TailTaskOutput(
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-stopCh:
 			drainOnce(true)
 			return
 		default:
 			drainOnce(false)
 			select {
 			case <-ctx.Done():
+				return
+			case <-stopCh:
 				drainOnce(true)
 				return
 			case <-time.After(taskOutputPollInterval):

@@ -2,7 +2,6 @@ package kongproto
 
 import (
 	"encoding/json"
-	"strings"
 )
 
 // SidebarSessionGroupDetached marks an explicitly detached session in SidebarSessionGroups
@@ -29,44 +28,8 @@ type MeshProfile struct {
 	Developer       MeshDeveloperConfig `json:"developer"`
 	Usage           MeshUsageConfig     `json:"usage"`
 	Archive         MeshArchiveConfig   `json:"archive"`
-	Agent           LoopGuardConfig     `json:"agent"`
 	Composer        MeshComposerPrefs   `json:"composer"`
 	Network         MeshNetworkConfig   `json:"network"`
-}
-
-// Loop guard modes stored in LoopGuardConfig.Mode.
-const (
-	LoopGuardModeObserve = "observe"
-	LoopGuardModeBlock   = "block"
-)
-
-const (
-	DefaultLoopGuardRepeatCount = 4
-	MinLoopGuardRepeatCount     = 2
-	MaxLoopGuardRepeatCount     = 20
-)
-
-// LoopGuardConfig controls how the turn loop radar responds when it suspects a
-// repeating command, a repeated file edit, or a scope drift. Observe records
-// the alert and lets the turn continue; block also interrupts the live turn.
-type LoopGuardConfig struct {
-	Mode        string `json:"mode,omitempty"`
-	RepeatCount int    `json:"repeat_count,omitempty"`
-}
-
-// NormalizeLoopGuardConfig canonicalizes cfg with defaults and safe bounds.
-func NormalizeLoopGuardConfig(cfg LoopGuardConfig) LoopGuardConfig {
-	switch strings.ToLower(strings.TrimSpace(cfg.Mode)) {
-	case LoopGuardModeObserve:
-		cfg.Mode = LoopGuardModeObserve
-	default:
-		cfg.Mode = LoopGuardModeBlock
-	}
-	if cfg.RepeatCount <= 0 {
-		cfg.RepeatCount = DefaultLoopGuardRepeatCount
-	}
-	cfg.RepeatCount = max(MinLoopGuardRepeatCount, min(MaxLoopGuardRepeatCount, cfg.RepeatCount))
-	return cfg
 }
 
 // MeshNetworkConfig holds personal, mesh-wide P2P relay preferences replicated
@@ -325,10 +288,6 @@ func DefaultMeshProfile() MeshProfile {
 		},
 		Archive: MeshArchiveConfig{
 			AutoArchiveSettledAfter: DefaultAutoArchiveSettledAfter,
-		},
-		Agent: LoopGuardConfig{
-			Mode:        LoopGuardModeBlock,
-			RepeatCount: DefaultLoopGuardRepeatCount,
 		},
 	}
 }

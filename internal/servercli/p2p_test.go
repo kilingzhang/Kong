@@ -4,6 +4,7 @@ package servercli
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -194,5 +195,105 @@ func TestResolveClientCandidatesMatchesRemoteAndLocalHostID(t *testing.T) {
 	}
 	if len(byHostID) != len(byLabel) || byHostID[0].Endpoint != lanEP || byHostID[0].Endpoint != byLabel[0].Endpoint {
 		t.Fatalf("remote HostID candidates = %+v, want match with %+v", byHostID, byLabel)
+	}
+}
+
+func TestConfigureP2PClientOptionsHonorsP2PPolicyRelayOnly(t *testing.T) {
+	stateDir := t.TempDir()
+	hostID := "hostid:0123456789abcdef0123456789abcdef"
+	irohID := strings.Repeat("d4", 32)
+	irohEP := kongproto.FormatIrohP2PEndpoint(irohID)
+	peerRelay := "https://peer-relay.example:7842"
+	pinnedRelay := "https://pinned-relay.example:7842"
+	directAddr := "192.168.1.50:41641"
+	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongproto.HostRecord{
+		ID:              "host:peer",
+		Label:           "peer",
+		HostID:          hostID,
+		Token:           "paired-token",
+		IrohRelayURL:    peerRelay,
+		IrohDirectAddrs: []string{directAddr},
+		Endpoints:       []string{irohEP},
+		P2PPolicy: kongproto.HostP2PPolicy{
+			Mode:     kongproto.HostP2PRouteModeRelayOnly,
+			RelayURL: pinnedRelay,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotOpts meshconn.IrohDialOptions
+	deps := p2pClientDependencies{
+		dial: func(_ context.Context, opts meshconn.IrohDialOptions) (meshconn.P2PDialResult, error) {
+			gotOpts = opts
+			return meshconn.P2PDialResult{PathKind: "relay"}, nil
+		},
+	}
+	opts, err := configureP2PClientOptions(kongrpc.ClientOptions{
+		Endpoint:        irohEP,
+		IrohRelayURL:    peerRelay,
+		IrohDirectAddrs: []string{directAddr},
+	}, daemonctl.Config{StateDir: stateDir}, "peer", deps)
+	if err != nil {
+		t.Fatalf("configureP2PClientOptions: %v", err)
+	}
+	if opts.IrohRelayURL != pinnedRelay {
+		t.Fatalf("opts.IrohRelayURL = %q, want %q", opts.IrohRelayURL, pinnedRelay)
+	}
+	if len(opts.IrohDirectAddrs) != 0 {
+		t.Fatalf("expected opts.IrohDirectAddrs cleared in relay_only mode, got %v", opts.IrohDirectAddrs)
+	}
+	if _, err := opts.P2PDial(t.Context()); err != nil {
+		t.Fatalf("P2PDial: %v", err)
+	}
+	if !gotOpts.RelayOnly || gotOpts.RelayURL != pinnedRelay || len(gotOpts.DirectAddrs) != 0 {
+		t.Fatalf("IrohDialOptions = %+v, want RelayOnly=true RelayURL=%q DirectAddrs=empty", gotOpts, pinnedRelay)
+	}
+}
+
+func TestResolveClientCandidatesRespectsFixedRoutePolicy(t *testing.T) {
+	stateDir := t.TempDir()
+	hostID := "hostid:0123456789abcdef0123456789abcdef"
+	irohID := strings.Repeat("e5", 32)
+	irohEP := kongproto.FormatIrohP2PEndpoint(irohID)
+	lanEP := "https://192.168.1.99:8421"
+	tsEP := "https://peer.tail123.ts.net"
+	pinnedRelay := "https://pinned-relay.example:7842"
+	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongproto.HostRecord{
+		ID:              "host:peer",
+		Label:           "peer",
+		HostID:          hostID,
+		Token:           "paired-token",
+		IrohRelayURL:    "https://peer-relay.example:7842",
+		IrohDirectAddrs: []string{"192.168.1.99:41641"},
+		Endpoints:       []string{lanEP, tsEP, irohEP},
+		RoutePolicy: kongproto.HostRoutePolicy{
+			Mode:    kongproto.HostRouteModeFixed,
+			Channel: kongproto.HostRouteChannelP2P,
+		},
+		P2PPolicy: kongproto.HostP2PPolicy{
+			Mode:     kongproto.HostP2PRouteModeRelayOnly,
+			RelayURL: pinnedRelay,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	candidates, err := resolveClientCandidates(stateDir, "peer")
+	if err != nil {
+		t.Fatalf("resolveClientCandidates: %v", err)
+	}
+	if len(candidates) != 1 || candidates[0].Endpoint != irohEP {
+		t.Fatalf("candidates = %+v, want only %q", candidates, irohEP)
+	}
+	c := candidates[0]
+	if c.P2PDial == nil {
+		t.Fatal("expected P2PDial wired for fixed P2P candidate")
+	}
+	if c.IrohRelayURL != pinnedRelay {
+		t.Fatalf("IrohRelayURL = %q, want %q", c.IrohRelayURL, pinnedRelay)
+	}
+	if len(c.IrohDirectAddrs) != 0 || slices.Contains([]string{c.Endpoint}, lanEP) {
+		t.Fatalf("expected DirectAddrs empty and no LAN fallback, got DirectAddrs=%v Endpoint=%q", c.IrohDirectAddrs, c.Endpoint)
 	}
 }

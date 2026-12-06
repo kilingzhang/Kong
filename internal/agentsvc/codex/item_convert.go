@@ -193,6 +193,10 @@ func convertCodexTextualThreadItem(raw protocol.ThreadItem, textCap int) (agentp
 		if it.Phase != nil {
 			phase = string(*it.Phase)
 		}
+		delivery := ""
+		if it.Delivery != nil {
+			delivery = string(*it.Delivery)
+		}
 		kind := "assistant"
 		if phase == string(protocol.MessagePhaseCommentary) {
 			kind = "commentary"
@@ -201,6 +205,7 @@ func convertCodexTextualThreadItem(raw protocol.ThreadItem, textCap int) (agentp
 			ID:              it.ID,
 			Kind:            kind,
 			Phase:           phase,
+			Delivery:        delivery,
 			Text:            agentsvc.TruncateUTF8Bytes(it.Text, textCap),
 			Citations:       convertMemoryCitation(it.MemoryCitation),
 			StartedAtMs:     derefInt64Ptr(it.StartedAtMs),

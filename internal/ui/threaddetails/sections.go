@@ -159,8 +159,6 @@ func (ctrl *Controller) renderScheduledTaskRow(
 		dotCol = p.Success
 	case agentproto.ScheduledRunStatusFailed:
 		dotCol = p.Danger
-	case agentproto.ScheduledRunStatusPaused:
-		dotCol = p.Warning
 	}
 	subLine := kit.FormatScheduledTaskScheduleLabel(tx, task.Schedule, schedTZ)
 	switch {

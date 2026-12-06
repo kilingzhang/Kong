@@ -235,8 +235,8 @@ func (s *Controller) renderDecisionDeckCardBody(c *ui.Context, dc decisionDeckRe
 		switch prev.StatusKind {
 		case "pending":
 			inputFocused = s.renderDecisionDeckPendingSection(c, dc)
-		case "loop", "error", "stalled":
-			s.renderDecisionDeckLoopOrErrorSection(c, dc)
+		case "error", "stalled":
+			s.renderDecisionDeckErrorSection(c, dc)
 		default:
 			inputFocused = s.renderDecisionDeckReviewSection(c, dc)
 		}
@@ -414,7 +414,7 @@ func (s *Controller) renderDecisionDeckProjectRulesStrip(c *ui.Context, dc decis
 	})
 }
 
-func (s *Controller) renderDecisionDeckLoopOrErrorSection(c *ui.Context, dc decisionDeckRenderCtx) {
+func (s *Controller) renderDecisionDeckErrorSection(c *ui.Context, dc decisionDeckRenderCtx) {
 	p, surf, tx, prev, sess := dc.p, dc.surf, dc.tx, dc.prev, dc.sess
 	tone := dc.statusColors.Pending
 	if prev.StatusKind == "error" {
@@ -602,7 +602,7 @@ func (s *Controller) renderDecisionDeckShortcutFooter(c *ui.Context, dc decision
 			hints = append(hints, "A "+tx.SidebarHoverAllowRemember())
 		}
 		hints = append(hints, "N "+tx.DecisionDeckDeny())
-	} else if (prev.StatusKind == "loop" || prev.StatusKind == "error") && prev.CanRetry {
+	} else if prev.StatusKind == "error" && prev.CanRetry {
 		hints = append(hints, "R "+tx.DecisionDeckRetry())
 	}
 	if prev.CanSettle {
@@ -664,7 +664,7 @@ func (s *Controller) bindDecisionDeckShortcuts(c *ui.Context, dc decisionDeckRen
 			})
 		})
 	}
-	if (prev.StatusKind == "loop" || prev.StatusKind == "error") && prev.CanRetry {
+	if prev.StatusKind == "error" && prev.CanRetry {
 		c.OnWindowShortcut(0, ui.KeyR, func() {
 			dd.ModelPickerOpen = false
 			s.h.RetrySessionQuick(sess.ID, "", "", "")

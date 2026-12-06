@@ -6106,6 +6106,26 @@ func (msgs Messages) CodexAccountStarting() string {
 	return Catalog.Format(msgs.locale, "codexAccountStarting", nil)
 }
 
+// CodexStartingResume says "Starting Codex session…"
+// in the language the app shows.
+func CodexStartingResume() string { return In(i18n.Locale()).CodexStartingResume() }
+
+// CodexStartingResume says "Starting Codex session…"
+// in the language of msgs.
+func (msgs Messages) CodexStartingResume() string {
+	return Catalog.Format(msgs.locale, "codexStartingResume", nil)
+}
+
+// CodexStartingMcpFmt says "Starting MCP server {name}…"
+// in the language the app shows.
+func CodexStartingMcpFmt(name string) string { return In(i18n.Locale()).CodexStartingMcpFmt(name) }
+
+// CodexStartingMcpFmt says "Starting MCP server {name}…"
+// in the language of msgs.
+func (msgs Messages) CodexStartingMcpFmt(name string) string {
+	return Catalog.Format(msgs.locale, "codexStartingMcpFmt", map[string]any{"name": name})
+}
+
 // CodexAccountWaiting says "Finish signing in in your browser."
 // in the language the app shows.
 func CodexAccountWaiting() string { return In(i18n.Locale()).CodexAccountWaiting() }
@@ -7344,6 +7364,18 @@ func SidebarStalled() string { return In(i18n.Locale()).SidebarStalled() }
 // in the language of msgs.
 func (msgs Messages) SidebarStalled() string {
 	return Catalog.Format(msgs.locale, "sidebarStalled", nil)
+}
+
+// SidebarSubagentsRunningCount says "{count, plural, one {# subagent} other {# subagents}}"
+// in the language the app shows.
+func SidebarSubagentsRunningCount(count int) string {
+	return In(i18n.Locale()).SidebarSubagentsRunningCount(count)
+}
+
+// SidebarSubagentsRunningCount says "{count, plural, one {# subagent} other {# subagents}}"
+// in the language of msgs.
+func (msgs Messages) SidebarSubagentsRunningCount(count int) string {
+	return Catalog.Format(msgs.locale, "sidebarSubagentsRunningCount", map[string]any{"count": count})
 }
 
 // SidebarPinnedShelf says "Pinned"
@@ -32150,16 +32182,6 @@ func (msgs Messages) SchedTaskRunStatusFailed() string {
 	return Catalog.Format(msgs.locale, "schedTaskRunStatusFailed", nil)
 }
 
-// SchedTaskRunStatusPaused says "Loop paused"
-// in the language the app shows.
-func SchedTaskRunStatusPaused() string { return In(i18n.Locale()).SchedTaskRunStatusPaused() }
-
-// SchedTaskRunStatusPaused says "Loop paused"
-// in the language of msgs.
-func (msgs Messages) SchedTaskRunStatusPaused() string {
-	return Catalog.Format(msgs.locale, "schedTaskRunStatusPaused", nil)
-}
-
 // SchedTaskOpenThread says "Open thread"
 // in the language the app shows.
 func SchedTaskOpenThread() string { return In(i18n.Locale()).SchedTaskOpenThread() }
@@ -39524,86 +39546,6 @@ func (msgs Messages) SessionsBehaviorHint() string {
 	return Catalog.Format(msgs.locale, "sessionsBehaviorHint", nil)
 }
 
-// SessionsLoopGuardHeading says "Loop protection"
-// in the language the app shows.
-func SessionsLoopGuardHeading() string { return In(i18n.Locale()).SessionsLoopGuardHeading() }
-
-// SessionsLoopGuardHeading says "Loop protection"
-// in the language of msgs.
-func (msgs Messages) SessionsLoopGuardHeading() string {
-	return Catalog.Format(msgs.locale, "sessionsLoopGuardHeading", nil)
-}
-
-// SessionsLoopGuardMode says "When a loop is suspected"
-// in the language the app shows.
-func SessionsLoopGuardMode() string { return In(i18n.Locale()).SessionsLoopGuardMode() }
-
-// SessionsLoopGuardMode says "When a loop is suspected"
-// in the language of msgs.
-func (msgs Messages) SessionsLoopGuardMode() string {
-	return Catalog.Format(msgs.locale, "sessionsLoopGuardMode", nil)
-}
-
-// SessionsLoopGuardModeDesc says "Observe flags the thread and lets it continue. Block pauses the thread."
-// in the language the app shows.
-func SessionsLoopGuardModeDesc() string { return In(i18n.Locale()).SessionsLoopGuardModeDesc() }
-
-// SessionsLoopGuardModeDesc says "Observe flags the thread and lets it continue. Block pauses the thread."
-// in the language of msgs.
-func (msgs Messages) SessionsLoopGuardModeDesc() string {
-	return Catalog.Format(msgs.locale, "sessionsLoopGuardModeDesc", nil)
-}
-
-// SessionsLoopGuardModeObserve says "Observe"
-// in the language the app shows.
-func SessionsLoopGuardModeObserve() string { return In(i18n.Locale()).SessionsLoopGuardModeObserve() }
-
-// SessionsLoopGuardModeObserve says "Observe"
-// in the language of msgs.
-func (msgs Messages) SessionsLoopGuardModeObserve() string {
-	return Catalog.Format(msgs.locale, "sessionsLoopGuardModeObserve", nil)
-}
-
-// SessionsLoopGuardModeBlock says "Block"
-// in the language the app shows.
-func SessionsLoopGuardModeBlock() string { return In(i18n.Locale()).SessionsLoopGuardModeBlock() }
-
-// SessionsLoopGuardModeBlock says "Block"
-// in the language of msgs.
-func (msgs Messages) SessionsLoopGuardModeBlock() string {
-	return Catalog.Format(msgs.locale, "sessionsLoopGuardModeBlock", nil)
-}
-
-// SessionsLoopGuardCount says "Trigger after repeats"
-// in the language the app shows.
-func SessionsLoopGuardCount() string { return In(i18n.Locale()).SessionsLoopGuardCount() }
-
-// SessionsLoopGuardCount says "Trigger after repeats"
-// in the language of msgs.
-func (msgs Messages) SessionsLoopGuardCount() string {
-	return Catalog.Format(msgs.locale, "sessionsLoopGuardCount", nil)
-}
-
-// SessionsLoopGuardCountDesc says "How many times the same command or file must repeat before a loop is suspected."
-// in the language the app shows.
-func SessionsLoopGuardCountDesc() string { return In(i18n.Locale()).SessionsLoopGuardCountDesc() }
-
-// SessionsLoopGuardCountDesc says "How many times the same command or file must repeat before a loop is suspected."
-// in the language of msgs.
-func (msgs Messages) SessionsLoopGuardCountDesc() string {
-	return Catalog.Format(msgs.locale, "sessionsLoopGuardCountDesc", nil)
-}
-
-// SessionsLoopGuardCountUnit says "times"
-// in the language the app shows.
-func SessionsLoopGuardCountUnit() string { return In(i18n.Locale()).SessionsLoopGuardCountUnit() }
-
-// SessionsLoopGuardCountUnit says "times"
-// in the language of msgs.
-func (msgs Messages) SessionsLoopGuardCountUnit() string {
-	return Catalog.Format(msgs.locale, "sessionsLoopGuardCountUnit", nil)
-}
-
 // ToolsCLITerminalHeading says "Command-Line & Terminal"
 // in the language the app shows.
 func ToolsCLITerminalHeading() string { return In(i18n.Locale()).ToolsCLITerminalHeading() }
@@ -42576,72 +42518,6 @@ func (msgs Messages) ShortcutActionSessionNextAttention() string {
 	return Catalog.Format(msgs.locale, "shortcutAction_session_next_attention", nil)
 }
 
-// SidebarLoopPausedTitle says "Paused suspected loop"
-// in the language the app shows.
-func SidebarLoopPausedTitle() string { return In(i18n.Locale()).SidebarLoopPausedTitle() }
-
-// SidebarLoopPausedTitle says "Paused suspected loop"
-// in the language of msgs.
-func (msgs Messages) SidebarLoopPausedTitle() string {
-	return Catalog.Format(msgs.locale, "sidebarLoopPausedTitle", nil)
-}
-
-// SidebarLoopObservedTitle says "Suspected loop detected"
-// in the language the app shows.
-func SidebarLoopObservedTitle() string { return In(i18n.Locale()).SidebarLoopObservedTitle() }
-
-// SidebarLoopObservedTitle says "Suspected loop detected"
-// in the language of msgs.
-func (msgs Messages) SidebarLoopObservedTitle() string {
-	return Catalog.Format(msgs.locale, "sidebarLoopObservedTitle", nil)
-}
-
-// SidebarLoopReasonCommand says "Command failed {count} times: {target}"
-// in the language the app shows.
-func SidebarLoopReasonCommand(count int, target string) string {
-	return In(i18n.Locale()).SidebarLoopReasonCommand(count, target)
-}
-
-// SidebarLoopReasonCommand says "Command failed {count} times: {target}"
-// in the language of msgs.
-func (msgs Messages) SidebarLoopReasonCommand(count int, target string) string {
-	return Catalog.Format(msgs.locale, "sidebarLoopReasonCommand", map[string]any{"count": count, "target": target})
-}
-
-// SidebarLoopReasonFile says "Edited {target} {count} times without progress"
-// in the language the app shows.
-func SidebarLoopReasonFile(count int, target string) string {
-	return In(i18n.Locale()).SidebarLoopReasonFile(count, target)
-}
-
-// SidebarLoopReasonFile says "Edited {target} {count} times without progress"
-// in the language of msgs.
-func (msgs Messages) SidebarLoopReasonFile(count int, target string) string {
-	return Catalog.Format(msgs.locale, "sidebarLoopReasonFile", map[string]any{"count": count, "target": target})
-}
-
-// SidebarLoopReasonScope says "Modified {count} files outside workspace. Latest change: {target}"
-// in the language the app shows.
-func SidebarLoopReasonScope(count int, target string) string {
-	return In(i18n.Locale()).SidebarLoopReasonScope(count, target)
-}
-
-// SidebarLoopReasonScope says "Modified {count} files outside workspace. Latest change: {target}"
-// in the language of msgs.
-func (msgs Messages) SidebarLoopReasonScope(count int, target string) string {
-	return Catalog.Format(msgs.locale, "sidebarLoopReasonScope", map[string]any{"count": count, "target": target})
-}
-
-// SidebarStatusLoopAlert says "Suspected loop"
-// in the language the app shows.
-func SidebarStatusLoopAlert() string { return In(i18n.Locale()).SidebarStatusLoopAlert() }
-
-// SidebarStatusLoopAlert says "Suspected loop"
-// in the language of msgs.
-func (msgs Messages) SidebarStatusLoopAlert() string {
-	return Catalog.Format(msgs.locale, "sidebarStatusLoopAlert", nil)
-}
-
 // SidebarStatusAwaitingInput says "Awaiting input"
 // in the language the app shows.
 func SidebarStatusAwaitingInput() string { return In(i18n.Locale()).SidebarStatusAwaitingInput() }
@@ -43798,4 +43674,16 @@ func ExtTransModelFollowProviderFmt(model string) string {
 // in the language of msgs.
 func (msgs Messages) ExtTransModelFollowProviderFmt(model string) string {
 	return Catalog.Format(msgs.locale, "extTransModelFollowProviderFmt", map[string]any{"model": model})
+}
+
+// AgentReqPushHooksWarningFmt says "Pushing here may run repository git hooks ({hooks})."
+// in the language the app shows.
+func AgentReqPushHooksWarningFmt(hooks string) string {
+	return In(i18n.Locale()).AgentReqPushHooksWarningFmt(hooks)
+}
+
+// AgentReqPushHooksWarningFmt says "Pushing here may run repository git hooks ({hooks})."
+// in the language of msgs.
+func (msgs Messages) AgentReqPushHooksWarningFmt(hooks string) string {
+	return Catalog.Format(msgs.locale, "agentReqPushHooksWarningFmt", map[string]any{"hooks": hooks})
 }

@@ -263,6 +263,9 @@ func (ctrl *Controller) renderCommandApprovalBody(c *ui.Context, rc reqRenderCtx
 			})
 		}
 
+		if len(req.PushHooks) > 0 {
+			renderSessionScopeWarningRow(c, p, "req-cmd-push-hooks-"+req.ID, tx.AgentReqPushHooksWarningFmt(strings.Join(req.PushHooks, ", ")))
+		}
 		if req.AllowSessionScope && strings.TrimSpace(req.SessionScopeWarning) != "" {
 			renderSessionScopeWarningRow(c, p, "req-cmd-warn-"+req.ID, strings.TrimSpace(req.SessionScopeWarning))
 		}

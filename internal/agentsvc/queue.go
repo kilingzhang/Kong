@@ -97,6 +97,11 @@ func (s *Service) replaceQueuedTurnsLocked(sessionID string, turns []agentproto.
 	return nil
 }
 
+// ClearQueuedTurns discards any pending queued turns and system events for sessionID.
+func (s *Service) ClearQueuedTurns(sessionID string) {
+	s.clearSessionQueue(sessionID)
+}
+
 func (s *Service) clearSessionQueue(sessionID string) {
 	if s == nil || sessionID == "" {
 		return
@@ -433,6 +438,33 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 			QueuedTurns: snap,
 		}, errors.New("fresh-context turns cannot be steered into an active turn")
 	}
+	busyForSteer := s.isSessionBusyForQueue(sessionID, sess)
+	s.queue.queueMu.Unlock()
+
+	if busyForSteer {
+		if res, handled, err := s.tryPromoteNonSteerableQueuedTurn(ctx, sess, sessionID, queueID, qt); handled {
+			return res, err
+		}
+	}
+
+	s.queue.queueMu.Lock()
+	cur = s.queue.queuedBySession[sessionID]
+	origIdx = -1
+	for i, item := range cur {
+		if item.ID == queueID {
+			origIdx = i
+			break
+		}
+	}
+	if origIdx < 0 {
+		snap := agentproto.CloneQueuedTurnSlice(cur)
+		s.queue.queueMu.Unlock()
+		return agentproto.SteerQueuedTurnResult{
+			Session:     sess,
+			QueuedTurns: snap,
+		}, errors.New("queued message not found")
+	}
+	qt = agentproto.CloneQueuedTurn(cur[origIdx])
 	next := slices.Delete(slices.Clone(cur), origIdx, origIdx+1)
 	if err := s.replaceQueuedTurnsLocked(sessionID, next); err != nil {
 		s.queue.queueMu.Unlock()
@@ -482,6 +514,81 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 		Steered:     steered,
 		QueuedTurns: s.QueuedTurns(sessionID),
 	}, nil
+}
+
+func (s *Service) tryPromoteNonSteerableQueuedTurn(
+	ctx context.Context,
+	sess agentproto.Session,
+	sessionID string,
+	queueID string,
+	qt agentproto.QueuedTurn,
+) (agentproto.SteerQueuedTurnResult, bool, error) {
+	isCmd := isNativeSlashCommandPrompt(qt.Prompt)
+	needsOwnTurn := false
+	if !isCmd {
+		if livePS := s.activeProviderSession(sessionID); livePS != nil && livePS.Alive() {
+			if checker, ok := livePS.(steerOwnTurnChecker); ok {
+				qtSkills := qt.Skills
+				if _, proj, okProj := s.store.FindSession(sessionID); okProj {
+					qtSkills = s.ResolveInlinePromptSkills(proj.ID, s.resolveSessionCwd(sess, proj), qt.Prompt, qt.Skills)
+				}
+				needsOwnTurn = checker.SteerNeedsOwnTurn(ctx, ProviderTurnRequest{
+					SessionID: sessionID,
+					Prompt:    qt.Prompt,
+					RawPrompt: qt.Prompt,
+					Skills:    normalizeSkillInputs(qtSkills),
+					Mentions:  qt.Mentions,
+				})
+			}
+		}
+	}
+	if !isCmd && !needsOwnTurn {
+		return agentproto.SteerQueuedTurnResult{}, false, nil
+	}
+	s.queue.queueMu.Lock()
+	curNow := s.queue.queuedBySession[sessionID]
+	curIdx := -1
+	for i, item := range curNow {
+		if item.ID == queueID {
+			curIdx = i
+			break
+		}
+	}
+	if curIdx < 0 {
+		s.queue.queueMu.Unlock()
+		return agentproto.SteerQueuedTurnResult{}, false, nil
+	}
+	if curIdx == 0 {
+		snap := agentproto.CloneQueuedTurnSlice(curNow)
+		s.queue.queueMu.Unlock()
+		if isCmd {
+			return agentproto.SteerQueuedTurnResult{
+				Session:     sess,
+				QueuedTurns: snap,
+			}, true, errors.New("Commands can't be sent into a running turn; it will run next.")
+		}
+		return agentproto.SteerQueuedTurnResult{
+			Session:     sess,
+			QueuedTurns: snap,
+		}, true, ErrSteerNeedsOwnTurn
+	}
+	movedItem := agentproto.CloneQueuedTurn(curNow[curIdx])
+	moved := slices.Insert(slices.Delete(slices.Clone(curNow), curIdx, curIdx+1), 0, movedItem)
+	if err := s.replaceQueuedTurnsLocked(sessionID, moved); err != nil {
+		s.queue.queueMu.Unlock()
+		return agentproto.SteerQueuedTurnResult{}, true, err
+	}
+	snap := agentproto.CloneQueuedTurnSlice(moved)
+	s.queue.queueMu.Unlock()
+	s.emitEvent(agentproto.SessionEvent{
+		Type:      "queue_updated",
+		SessionID: sessionID,
+		ThreadID:  sess.ActiveNativeThreadID(),
+	})
+	return agentproto.SteerQueuedTurnResult{
+		Session:     sess,
+		QueuedTurns: snap,
+	}, true, nil
 }
 
 func (s *Service) drainNextQueuedTurn(sessionID string) {

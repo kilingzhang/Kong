@@ -1021,7 +1021,7 @@ func TestScheduledTaskUpdateMCPNoResurrectAttributionAndFreshSteerGuard(t *testi
 	}
 }
 
-func TestScheduledTaskLoopPauseAndManualContinueWriteBack(t *testing.T) {
+func TestScheduledTaskInterruptionAndManualContinueWriteBack(t *testing.T) {
 	stateDir := t.TempDir()
 	repoDir := t.TempDir()
 	svc, err := New(Options{StateDir: stateDir})
@@ -1059,10 +1059,9 @@ func TestScheduledTaskLoopPauseAndManualContinueWriteBack(t *testing.T) {
 		t.Fatalf("SetSessionScheduledTaskID: %v", err)
 	}
 
-	// Simulate a dispatched run that the loop guard paused mid-turn.
-	const loopReason = "Repeated the same command 3 times: go test ./..."
+	// Simulate a dispatched run that was interrupted mid-turn.
 	startedAtISO := agentproto.FormatScheduledISO(svc.currentTime())
-	key := sess.ID + "\x00turn-loop"
+	key := sess.ID + "\x00turn-failed"
 	svc.schedTasks.mu.Lock()
 	svc.schedTasks.tasks[task.ID].Task.LastRunAt = startedAtISO
 	svc.schedTasks.tasks[task.ID].Task.LastRunSessionID = sess.ID
@@ -1071,40 +1070,14 @@ func TestScheduledTaskLoopPauseAndManualContinueWriteBack(t *testing.T) {
 	svc.schedTasks.trackedTurns[key] = trackedScheduledTurn{taskID: task.ID, startedAtISO: startedAtISO}
 	svc.schedTasks.trackedSessionIndex[sess.ID] = map[string]struct{}{key: {}}
 	svc.schedTasks.mu.Unlock()
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.Triage = &agentproto.SessionTriageState{
-			TurnID: "turn-loop",
-			LoopAlert: &agentproto.SessionLoopAlert{
-				Kind:       agentproto.LoopAlertRepeatCommandFail,
-				Reason:     loopReason,
-				PausedTurn: true,
-			},
-		}
-	}); err != nil {
-		t.Fatalf("UpdateSession triage: %v", err)
-	}
-
-	svc.handleScheduledTaskTurnCompleted(sess.ID, "turn-loop", "interrupted", loopReason, true)
+	svc.handleScheduledTaskTurnCompleted(sess.ID, "turn-failed", "interrupted", "")
 	got := svc.ListScheduledTasks().Tasks[0]
-	if got.LastRunStatus != agentproto.ScheduledRunStatusPaused || got.LastRunError != loopReason {
-		t.Fatalf("loop guard stop must record paused with its reason, got status=%q err=%q", got.LastRunStatus, got.LastRunError)
-	}
-
-	// A non-loop interruption still records a failure.
-	key = sess.ID + "\x00turn-failed"
-	svc.schedTasks.mu.Lock()
-	svc.schedTasks.tasks[task.ID].Task.LastRunAt = agentproto.FormatScheduledISO(svc.currentTime())
-	svc.schedTasks.tasks[task.ID].Task.LastRunStatus = agentproto.ScheduledRunStatusSucceeded
-	svc.schedTasks.trackedTurns[key] = trackedScheduledTurn{taskID: task.ID, startedAtISO: svc.schedTasks.tasks[task.ID].Task.LastRunAt}
-	svc.schedTasks.trackedSessionIndex[sess.ID] = map[string]struct{}{key: {}}
-	svc.schedTasks.mu.Unlock()
-	svc.handleScheduledTaskTurnCompleted(sess.ID, "turn-failed", "interrupted", "", false)
-	if got = svc.ListScheduledTasks().Tasks[0]; got.LastRunStatus != agentproto.ScheduledRunStatusFailed || got.LastRunError != "The run was stopped." {
-		t.Fatalf("ordinary interruption must stay failed, got status=%q err=%q", got.LastRunStatus, got.LastRunError)
+	if got.LastRunStatus != agentproto.ScheduledRunStatusFailed || got.LastRunError != "The run was stopped." {
+		t.Fatalf("interruption must record a failure, got status=%q err=%q", got.LastRunStatus, got.LastRunError)
 	}
 
 	// Resuming the failed run session by hand and finishing successfully clears the failure.
-	svc.handleScheduledTaskTurnCompleted(sess.ID, "turn-manual", "completed", "", false)
+	svc.handleScheduledTaskTurnCompleted(sess.ID, "turn-manual", "completed", "")
 	got = svc.ListScheduledTasks().Tasks[0]
 	if got.LastRunStatus != agentproto.ScheduledRunStatusSucceeded || got.LastRunError != "" {
 		t.Fatalf("manual continuation must write back success, got status=%q err=%q", got.LastRunStatus, got.LastRunError)

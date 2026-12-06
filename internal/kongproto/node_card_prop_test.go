@@ -380,12 +380,12 @@ func TestProp_SupersededSelfCardNeverClaimsLiveForeignDevice(t *testing.T) {
 	})
 }
 
-// Domain: the 19 fields of ServerSettings. Changing any single field makes two
+// Domain: the 20 fields of ServerSettings. Changing any single field makes two
 // otherwise equal settings unequal, so a settings change is never mistaken for
 // "nothing to save"; nil and empty relay lists stay equal.
 func TestProof_ServerSettingsEqualCoversEveryField(t *testing.T) {
 	typ := reflect.TypeOf(ServerSettings{})
-	if typ.NumField() != 19 {
+	if typ.NumField() != 20 {
 		t.Fatalf("ServerSettings has %d fields; update this proof's stated domain", typ.NumField())
 	}
 	for i := 0; i < typ.NumField(); i++ {

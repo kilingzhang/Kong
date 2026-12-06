@@ -61,6 +61,20 @@ func processCommandLine(pid int) (string, bool) {
 	return comm, ok && comm != ""
 }
 
+func processHasEnvEntry(pid int, needle string) bool {
+	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
+	if err != nil || len(data) == 0 {
+		return false
+	}
+	want := []byte(needle)
+	for _, entry := range bytes.Split(data, []byte{0}) {
+		if bytes.Equal(entry, want) {
+			return true
+		}
+	}
+	return false
+}
+
 func readLinuxCmdline(pid int) (string, bool) {
 	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
 	if err != nil || len(raw) == 0 {

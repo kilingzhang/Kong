@@ -164,6 +164,9 @@ func extractFinalSubagentReply(items []agentproto.TurnItem, errMsg string) strin
 }
 
 func (s *Service) handleChildTurnCompleted(sess agentproto.Session, turnStatus string, completedItems []agentproto.TurnItem, errMsg string) {
+	if s.hasQueuedTurns(sess.ID) {
+		return
+	}
 	subStatus := agentproto.SubagentStatusCompleted
 	switch turnStatus {
 	case "interrupted":

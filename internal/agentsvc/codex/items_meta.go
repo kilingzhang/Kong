@@ -49,6 +49,12 @@ func (d *Driver) enrichSessionThreadItem(sessionID, threadID string, raw protoco
 		return
 	}
 	d.recordChildThreadsFromItem(threadID, raw)
+	if ti.Kind == "command" && ti.Status == "declined" && strings.TrimSpace(ti.Output) == "" {
+		if rationale := d.turnTrack.deniedRationaleFor(threadID, ti.ID); rationale != "" {
+			ti.Output = "Auto-review denied this command: " + rationale
+			ti.HasDetail = true
+		}
+	}
 	img, ok := raw.(*protocol.ImageGenerationThreadItem)
 	if !ok || img == nil || d.svc == nil {
 		return

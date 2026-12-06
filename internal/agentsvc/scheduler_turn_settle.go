@@ -4,7 +4,6 @@ package agentsvc
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"kong/internal/agentproto"
 	"strings"
@@ -21,7 +20,6 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 
 	switch ev.Type {
 	case "turn_started":
-		s.sched.loopRadar.noteTurnStarted(sessionID, ev.TurnID)
 		if ev.TurnID != "" {
 			if !s.hasActiveOrStartingTurn(sessionID) {
 				s.promoteOutOfTurnDriverTurnStart(sessionID, ev.TurnID)
@@ -140,7 +138,6 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 			if itemStartsAtResponseEnd(ev.Item.Kind) || ev.Item.Kind == "subagent" {
 				s.onStepToolCompleted(sessionID, ev.Item.ID, time.Now())
 			}
-			s.sched.loopRadar.noteItemCompleted(sessionID, firstNonEmptyString(ev.TurnID, s.activeTurn(sessionID)), ev.Item)
 		}
 		s.emitEvent(ev)
 		return
@@ -215,8 +212,7 @@ func (s *Service) promoteOutOfTurnDriverTurnStart(sessionID, turnID string) {
 		st.AwaitingInput = false
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
-		st.LastError = ""
-		st.LastErrorActionURL = ""
+		st.ClearErrorState()
 	}); uErr == nil {
 		s.notifyIndexChanged(s.withPendingCounts(snap))
 	}
@@ -229,8 +225,6 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	// channel. Otherwise the stall monitor's fallback can consume the reason first and
 	// this interrupted completion then overwrites the auto-stop error with "interrupted".
 	stallKind, stallReason, stallTimedOut := s.stallMonitor.consumeTimeoutReason(sessionID, ev.TurnID)
-	s.sched.loopRadar.noteTurnEnded(sessionID, ev.TurnID)
-	loopAlert, hasLoopAlert := s.sched.loopRadar.consumeTriggeredAlert(sessionID, ev.TurnID)
 	elapsedMs := s.completeTurnRuntime(sessionID, ev.TurnID)
 	durMs := ev.DurationMs
 	if durMs <= 0 {
@@ -274,13 +268,6 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	if errMsg == "" && tr != nil {
 		errMsg = strings.TrimSpace(tr.lastError)
 	}
-	loopPaused := hasLoopAlert && loopAlert.PausedTurn && !stallTimedOut
-	if loopPaused {
-		nextStatus = "idle"
-		if reason := strings.TrimSpace(loopAlert.Reason); reason != "" {
-			errMsg = reason
-		}
-	}
 
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
@@ -312,11 +299,19 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	if !hasBgWork && !schedHandlesPostTurn {
 		s.clearTurnCycleStartedAt(sessionID)
 	}
+	errClass := ClassifyErrorClass(errMsg)
+	if errClass == "usage_limit" && strings.TrimSpace(ev.ResetAt) == "" {
+		resolveCtx, resolveCancel := context.WithTimeout(s.SchedulerContext(), usageLimitResolveTimeout)
+		ev.ResetAt = s.ResolveUsageLimitResetAt(resolveCtx, sess.EffectiveEngine(), sess.UserSelection.ProviderInstanceID, sess.UserSelection.Model)
+		resolveCancel()
+	}
+	ev.ErrorClass = errClass
 	ev.Status = status
 	ev.DurationMs = durMs
 	ev.Error = errMsg
 	ev.BackgroundTaskCount = bgState.Count
 	ev.BackgroundWakeupPending = bgState.WakeupPending
+	s.pruneLiveStreamTurnItems(sessionID, ev.TurnID, status, ev.PromptDropped, ev.DiscardSteerIDs, ev.DiscardItemIDs)
 	// Persist the completed turn before marking the session idle so callers
 	// observing Status=="idle" immediately see the turn in HydrateSession.
 	s.persistProviderTurnSnapshot(sessionID, sess, ev, tr)
@@ -332,10 +327,11 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 		turnStatus:     status,
 		terminalStatus: nextStatus,
 		errMsg:         errMsg,
+		errClass:       errClass,
+		errResetAt:     strings.TrimSpace(ev.ResetAt),
 		errActionURL:   strings.TrimSpace(ev.VerificationURL),
-		suppressUnread: (!loopPaused && status == "interrupted") || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
+		suppressUnread: status == "interrupted" || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
 		markSideChat:   status == "completed",
-		loopPaused:     loopPaused,
 	}, willDrainQueue, schedHandlesPostTurn)
 	if hasBgWork && !holdRunning && !s.hasBackgroundWorkForSession(sessionID, time.Now()) {
 		s.flushDeferredBackgroundUnread(sessionID)
@@ -388,14 +384,15 @@ func (s *Service) buildTurnOutcome(
 ) TurnOutcome {
 	diff, cmds, files := s.SessionDiffAndCommands(sessionID)
 	outcome := TurnOutcome{
-		TurnID:         turnID,
-		Status:         status,
-		UnifiedDiff:    diff,
-		TouchedFiles:   files,
-		RecentCommands: cmds,
-		DurationMs:     durMs,
-		ActiveProfile:  sess.UserSelection.Clone(),
-		ErrorText:      errMsg,
+		TurnID:               turnID,
+		Status:               status,
+		UnifiedDiff:          diff,
+		TouchedFiles:         files,
+		RecentCommands:       cmds,
+		DurationMs:           durMs,
+		ActiveProfile:        sess.UserSelection.Clone(),
+		DelegatedWakePending: s.sessionHasDelegatedWake(sessionID),
+		ErrorText:            errMsg,
 	}
 	if tr != nil {
 		if strings.TrimSpace(tr.activeProfile.Driver) != "" || strings.TrimSpace(tr.activeProfile.ID) != "" {
@@ -428,7 +425,6 @@ func (s *Service) scheduleTurnSettled(sessionID string, outcome TurnOutcome, ret
 	if s.closed.Load() {
 		return
 	}
-	s.sched.loopRadar.noteTurnEnded(sessionID, outcome.TurnID)
 
 	settledEpoch := s.sessionTurnEpoch(sessionID)
 	s.sched.schedWG.Add(1)
@@ -631,23 +627,6 @@ func (s *Service) runSettledHookContinuation(
 		if !reserved {
 			return true, willDrainQueue
 		}
-		if s.incSchedulerLoopCount(sessionID) > s.maxSchedulerContinuations() {
-			s.releaseTurnSlotIfEpoch(sessionID, nextEpoch)
-			s.clearTurnCycleStartedAt(sessionID)
-			detail := fmt.Sprintf("Stopped after %d consecutive automatic turns.", s.maxSchedulerContinuations())
-			s.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
-				Module:       "kernel",
-				EventKind:    "loop_guard",
-				Title:        "Scheduler continuation loop limit reached",
-				Detail:       detail,
-				TargetTurnID: outcome.TurnID,
-				CreatedAtMs:  time.Now().UnixMilli(),
-			})
-			s.pauseActiveGoalOnKernelStop(sessionID, "Goal paused: continuation limit reached", detail)
-			s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
-			s.triggerSessionWakeOnDone(sessionID, "failed", detail)
-			return true, willDrainQueue
-		}
 		nextPrompt := strings.TrimSpace(action.NextPrompt)
 		if nextPrompt == "" {
 			nextPrompt = strings.TrimSpace(retryPrompt)
@@ -763,10 +742,12 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	cleanMedia = s.prepareSessionMediaForSend(sess.ID, cleanMedia)
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
 
+	steerClientID := newID("steer")
 	req := ProviderTurnRequest{
-		SessionID:      sess.ID,
-		TurnIDHint:     expectedTurnID,
-		Prompt:         orchestratorExecuteSteerDirective(sess, opts.Prompt),
+		SessionID:       sess.ID,
+		TurnIDHint:      expectedTurnID,
+		ClientMessageID: steerClientID,
+		Prompt:          orchestratorExecuteSteerDirective(sess, opts.Prompt),
 		RawPrompt:      opts.Prompt,
 		Model:          firstNonEmptyString(opts.Model, model),
 		Effort:         firstNonEmptyString(opts.ReasoningEffort, effort),
@@ -802,6 +783,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	if steered && !strings.EqualFold(strings.TrimSpace(ps.Driver()), agentproto.DriverRemote) {
 		if steeredItem, ok := buildTrackedProviderUserItem(providerUserItemInput{
 			turnID:      turnID,
+			itemID:      steerClientID,
 			sess:        sess,
 			prompt:      opts.Prompt,
 			attachments: cleanAttachments,
@@ -812,6 +794,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 			phase:       "steer",
 		}); ok {
 			s.appendTurnTrackingSteer(sess.ID, steeredItem)
+			s.recordLastTurnUserPrompt(sess.ID, turnID, opts.Prompt, len(cleanAttachments) > 0 || len(cleanMedia) > 0, sess)
 			itemCopy := cloneTurnItem(steeredItem)
 			s.emitEvent(agentproto.SessionEvent{
 				Type:      "item_completed",
@@ -832,6 +815,9 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 // closeSchedulerRuntime shuts down in-flight settled hooks, live ProviderSessions, MCPGateway,
 // registered ProviderDrivers, and releases clean worktrees while preserving dirty ones.
 func (s *Service) closeSchedulerRuntime() {
+	if s.sched.usageLimitRecovery != nil {
+		s.sched.usageLimitRecovery.stop()
+	}
 	if s.sched.schedCancel != nil {
 		s.sched.schedCancel()
 	}

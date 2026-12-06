@@ -221,13 +221,13 @@ func (a *Controller) RecordAgentTraceRenderDiag(args AgentTraceDiagArgs) {
 		answerStatus = seg.AnswerItem.Status
 	}
 	sig := fmt.Sprintf("%t|%d|%d|%s|%t|%t|%d", running, len(seg.TraceItems), len(groups), strings.Join(groupKinds, ","), seg.AnswerItem != nil, workedExpanded, answerLen)
-	if sv.DiagTraceSig == nil {
-		sv.DiagTraceSig = make(map[string]string)
+	if sv.Diag.TraceSig == nil {
+		sv.Diag.TraceSig = make(map[string]string)
 	}
-	if sv.DiagTraceSig[traceKey] == sig {
+	if sv.Diag.TraceSig[traceKey] == sig {
 		return
 	}
-	sv.DiagTraceSig[traceKey] = sig
+	sv.Diag.TraceSig[traceKey] = sig
 	fields := map[string]any{
 		"session_id":      sessionID,
 		"trace_key":       traceKey,
@@ -291,7 +291,7 @@ func diagAgentRunningToolEntries(sv *SessionView, now time.Time) []map[string]an
 			"status":      it.Status,
 			"command_len": len(it.Command),
 		}
-		if at, ok := sv.DiagStaleTools[it.ID]; ok {
+		if at, ok := sv.Diag.StaleTools[it.ID]; ok {
 			entry["reported_ms"] = now.Sub(at).Milliseconds()
 		}
 		out = append(out, entry)
@@ -308,18 +308,18 @@ func (a *Controller) recordAgentRunningToolsDiag(sv *SessionView, ev agentproto.
 	if len(entries) == 0 {
 		return
 	}
-	if sv.DiagStaleTools == nil {
-		sv.DiagStaleTools = make(map[string]time.Time)
+	if sv.Diag.StaleTools == nil {
+		sv.Diag.StaleTools = make(map[string]time.Time)
 	}
 	for _, entry := range entries {
 		id, _ := entry["id"].(string)
 		if id == "" {
 			continue
 		}
-		if _, ok := sv.DiagStaleTools[id]; ok {
+		if _, ok := sv.Diag.StaleTools[id]; ok {
 			continue
 		}
-		sv.DiagStaleTools[id] = now
+		sv.Diag.StaleTools[id] = now
 		entry["first_report"] = true
 	}
 	a.Host.RecordDiag("session", "tools_running_on_model_step", map[string]any{
@@ -418,14 +418,14 @@ func (a *Controller) recordAgentSteerDiag(sv *SessionView, ev agentproto.Session
 }
 
 func (a *Controller) recordAgentToolSettledDiag(sv *SessionView, ev agentproto.SessionEvent, ri *AgentRenderItem) {
-	if !a.AgentDiagEnabled() || sv == nil || ri == nil || len(sv.DiagStaleTools) == 0 {
+	if !a.AgentDiagEnabled() || sv == nil || ri == nil || len(sv.Diag.StaleTools) == 0 {
 		return
 	}
-	at, ok := sv.DiagStaleTools[ri.ID]
+	at, ok := sv.Diag.StaleTools[ri.ID]
 	if !ok {
 		return
 	}
-	delete(sv.DiagStaleTools, ri.ID)
+	delete(sv.Diag.StaleTools, ri.ID)
 	a.Host.RecordDiag("session", "tool_completed_after_model_step", map[string]any{
 		"session_id":      ev.SessionID,
 		"thread_id":       ev.ThreadID,
@@ -439,12 +439,12 @@ func (a *Controller) recordAgentToolSettledDiag(sv *SessionView, ev agentproto.S
 }
 
 func (a *Controller) recordAgentTurnEndLeftoversDiag(sv *SessionView, ev agentproto.SessionEvent) {
-	if !a.AgentDiagEnabled() || sv == nil || len(sv.DiagStaleTools) == 0 {
+	if !a.AgentDiagEnabled() || sv == nil || len(sv.Diag.StaleTools) == 0 {
 		return
 	}
 	now := time.Now()
-	entries := make([]map[string]any, 0, len(sv.DiagStaleTools))
-	for id, at := range sv.DiagStaleTools {
+	entries := make([]map[string]any, 0, len(sv.Diag.StaleTools))
+	for id, at := range sv.Diag.StaleTools {
 		entry := map[string]any{
 			"id":          id,
 			"reported_ms": now.Sub(at).Milliseconds(),
@@ -456,10 +456,10 @@ func (a *Controller) recordAgentTurnEndLeftoversDiag(sv *SessionView, ev agentpr
 		}
 		entries = append(entries, entry)
 	}
-	for id := range sv.DiagStaleTools {
+	for id := range sv.Diag.StaleTools {
 		it := sv.ItemByID[id]
 		if ev.Status != "completed" || it == nil || !agentchat.ItemBackgroundRunning(it) {
-			delete(sv.DiagStaleTools, id)
+			delete(sv.Diag.StaleTools, id)
 		}
 	}
 	a.Host.RecordDiag("session", "tools_unsettled_at_turn_end", map[string]any{

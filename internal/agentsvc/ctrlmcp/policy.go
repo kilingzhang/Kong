@@ -13,16 +13,16 @@ import (
 
 // Canonical built-in control tool names exposed by the dynamically scoped gateway.
 const (
-	ToolGoalComplete     = "goal_complete"
-	ToolPlanExit         = "plan_exit"
-	ToolPlanEnter        = "plan_enter"
+	ToolGoalComplete     = agentproto.CtrlMCPToolGoalComplete
+	ToolPlanExit         = agentproto.CtrlMCPToolPlanExit
+	ToolPlanEnter        = agentproto.CtrlMCPToolPlanEnter
 	ToolSwarmManage      = "swarm_manage"
 	ToolSwarmPost        = "swarm_post"
 	ToolSwarmBoard       = "swarm_board"
-	ToolSwarmWait        = "swarm_wait"
+	ToolSwarmWait        = agentproto.CtrlMCPToolSwarmWait
 	ToolSessionRead      = "session_read"
 	ToolWorktreeStatus   = "worktree_status"
-	ToolWorktreeHandoff  = "worktree_handoff"
+	ToolWorktreeHandoff  = agentproto.CtrlMCPToolWorktreeHandoff
 	ToolDeviceList       = "device_list"
 	ToolDeviceOpen       = "device_open"
 	ToolDeviceScreenshot = "device_screenshot"
@@ -33,6 +33,12 @@ const (
 	ToolScheduleRun      = "schedule_run"
 	ToolScheduleDelete   = "schedule_delete"
 )
+
+// DirectToolNames returns the long-blocking / delegation tools exposed on the direct MCP entry
+// with longer timeouts and omitted from deferred/code-mode buckets (#49422).
+func DirectToolNames() []string {
+	return agentproto.CtrlMCPDirectToolNames()
+}
 
 // Machine-readable gateway error codes.
 const (

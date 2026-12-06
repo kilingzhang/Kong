@@ -67,7 +67,7 @@ func (a *Controller) buildAgentComposerSkillItems(args AgentComposerTriggerArgs,
 	}
 	ranked := make([]rankedSkillItem, 0, len(skills))
 	for _, sk := range skills {
-		if !sk.Enabled {
+		if !sk.Enabled || (sk.UserInvocable != nil && !*sk.UserInvocable) {
 			continue
 		}
 		extID := agentchat.SkillExtensionID(sk)
@@ -184,7 +184,11 @@ func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs,
 		addBuiltIn(AgentSlashOrchestrator, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc()+" orc")
 		addBuiltIn(AgentSlashSwarm, tx.AgentSlashSwarmDesc(), tx.AgentSlashSwarmDesc())
 	}
-	defs = a.appendProviderSlashDefs(defs, slashSID, effEngine, tx)
+	var projSkills []agentproto.SkillMeta
+	if hasProj && proj.ID != "" {
+		projSkills = a.agentEnsureSkillsLoadedForEngine(proj.ID, effEngine, false)
+	}
+	defs = a.appendProviderSlashDefs(defs, slashSID, effEngine, projSkills, tx)
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.IsHiddenChild() {
 			kept := defs[:0]
@@ -201,7 +205,7 @@ func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs,
 }
 
 func (a *Controller) appendProviderSlashDefs(
-	defs []agentSlashDef, slashSID, effEngine string, tx locales.Messages,
+	defs []agentSlashDef, slashSID, effEngine string, skills []agentproto.SkillMeta, tx locales.Messages,
 ) []agentSlashDef {
 	// Keep model, effort, sandbox, and fast reserved because those controls live in the composer UI.
 	reserved := map[string]bool{
@@ -231,6 +235,21 @@ func (a *Controller) appendProviderSlashDefs(
 		defs = append(defs, agentSlashDef{providerSlash: cmdName, desc: dDesc, searchDesc: dDesc})
 	}
 	if effEngine == agentproto.EngineClaude {
+		hiddenSkillCmds := make(map[string]bool)
+		for _, sk := range skills {
+			if !sk.Enabled || (sk.UserInvocable != nil && !*sk.UserInvocable) {
+				continue
+			}
+			if n := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(sk.Name), "/")); n != "" {
+				hiddenSkillCmds[n] = true
+			}
+			if extID := agentchat.SkillExtensionID(sk); extID != "" {
+				base := strings.ToLower(strings.TrimSpace(agentchat.SkillBaseName(sk, extID)))
+				if base != "" {
+					hiddenSkillCmds[extID+":"+base] = true
+				}
+			}
+		}
 		detailByCmd := make(map[string]agentproto.ClaudeSlashCommand)
 		if clSt, ok := a.Host.ClaudeStatusForServer(slashSID); ok {
 			for _, d := range clSt.SlashCommandDetails {
@@ -244,7 +263,7 @@ func (a *Controller) appendProviderSlashDefs(
 		for _, rawCmd := range a.Host.ClaudeSlashCommandsForServer(slashSID) {
 			cmdName := strings.TrimPrefix(strings.TrimSpace(rawCmd), "/")
 			lowerCmd := strings.ToLower(cmdName)
-			if cmdName == "" || reserved[lowerCmd] {
+			if cmdName == "" || reserved[lowerCmd] || hiddenSkillCmds[lowerCmd] {
 				continue
 			}
 			reserved[lowerCmd] = true

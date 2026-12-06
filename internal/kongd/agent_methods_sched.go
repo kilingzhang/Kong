@@ -399,6 +399,7 @@ func (s *Server) attachAgentSession(cc *controlConn, sessionID string) {
 	if cc == nil || sessionID == "" {
 		return
 	}
+	cc.clearSessionResync(sessionID)
 	s.agentSubState.agentSubMu.Lock()
 	defer s.agentSubState.agentSubMu.Unlock()
 	s.attachAgentSessionLocked(cc, sessionID)
@@ -429,6 +430,7 @@ func (s *Server) attachAndReplayAgentSession(cc *controlConn, sessionID string, 
 	s.agentSubState.agentSubMu.Lock()
 	defer s.agentSubState.agentSubMu.Unlock()
 	if cc != nil {
+		cc.clearSessionResync(sessionID)
 		s.attachAgentSessionLocked(cc, sessionID)
 	}
 	replayed, lastSeq, ok := s.agent.ReplayCommittedEventsSince(sessionID, afterSeq)
@@ -486,6 +488,7 @@ func (s *Server) detachAgentSession(cc *controlConn, sessionID string) {
 	if cc == nil || sessionID == "" {
 		return
 	}
+	cc.clearSessionResync(sessionID)
 	s.agentSubState.agentSubMu.Lock()
 	defer s.agentSubState.agentSubMu.Unlock()
 	if peers := s.agentSubState.agentSubs[sessionID]; peers != nil {

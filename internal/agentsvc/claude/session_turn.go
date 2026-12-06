@@ -578,6 +578,11 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		return turnID, false, err
 	}
 
+	skillTargets := s.resolveSkillTargets(ctx)
+	if claudePromptNeedsOwnTurn(req, skillTargets) {
+		return "", false, agentsvc.ErrSteerNeedsOwnTurn
+	}
+
 	if len(fgSubagents) > 0 {
 		bgCtx, bgCancel := context.WithTimeout(ctx, 5*time.Second)
 		var wg sync.WaitGroup
@@ -611,7 +616,6 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	effEffort := firstNonEmptyString(wantEffort, curEffort)
 	injectClaudePromptEffort(&req.Prompt, effModel, effEffort)
 
-	skillTargets := s.resolveSkillTargets(ctx)
 	steerUUID := protocol.GenerateUUIDv4()
 
 	s.mu.Lock()
@@ -651,6 +655,24 @@ func (s *Session) removePendingSteerLockedOrUnlock(steerUUID string) {
 		}
 	}
 	s.turn.pendingSteers = kept
+}
+
+func claudePromptNeedsOwnTurn(req agentsvc.ProviderTurnRequest, skillTargets map[string]protocol.SkillTarget) bool {
+	baseText, mentionsFrom := buildClaudePromptTextWithOffset(req)
+	mergedTargets, nextText := mergeClaudeSkillTargetsForTurn(skillTargets, req.Skills, baseText, mentionsFrom)
+	return protocol.PlanSkillDispatchFrom(nextText, mentionsFrom, mergedTargets) != nil
+}
+
+// SteerNeedsOwnTurn reports whether steering req mid-turn into a live Claude session
+// would fail to expand a skill block and must instead run as its own turn (#48547/#48965).
+func (s *Session) SteerNeedsOwnTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) bool {
+	if s == nil {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return claudePromptNeedsOwnTurn(req, s.resolveSkillTargets(ctx))
 }
 
 func (s *Session) resolveSkillTargets(ctx context.Context) map[string]protocol.SkillTarget {

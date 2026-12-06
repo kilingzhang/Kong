@@ -5,7 +5,6 @@ package claude
 import (
 	"context"
 	"fmt"
-	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"slices"
@@ -203,6 +202,10 @@ func (s *Session) bgTaskDeadlineLocked(tid string, now time.Time, warnAfter, sta
 		lastAct = startedAt
 	}
 	isLongLived := s.tasks.monitorTasks[tid] || s.tasks.scheduledWakeups[tid]
+	if isLongLived {
+		// Process-bound monitors and sleep/schedule timers are exempt from the 4h idle timeout (#49438).
+		return 0, false
+	}
 	consider := func(at time.Time) {
 		if at.IsZero() {
 			return
@@ -215,12 +218,6 @@ func (s *Session) bgTaskDeadlineLocked(tid string, now time.Time, warnAfter, sta
 			nextWake = rem
 			hasDeadline = true
 		}
-	}
-	if isLongLived {
-		if protocol.DefaultMaxIdlePinDuration > 0 {
-			consider(startedAt.Add(protocol.DefaultMaxIdlePinDuration))
-		}
-		return nextWake, hasDeadline
 	}
 	if maxDur := claudeDetachedTaskMaxDuration; maxDur > 0 {
 		consider(startedAt.Add(maxDur))
@@ -313,13 +310,6 @@ func (s *Session) onBgWatchdogTick(gen uint64) {
 		}
 		isLongLived := s.tasks.monitorTasks[tid] || s.tasks.scheduledWakeups[tid]
 		if isLongLived {
-			if protocol.DefaultMaxIdlePinDuration > 0 && now.Sub(startedAt) >= protocol.DefaultMaxIdlePinDuration {
-				expired = append(expired, claudeTimedOutBgTask{
-					taskID: tid,
-					kind:   agentproto.StallKindSilentOutput,
-					reason: fmt.Sprintf("Background task timed out after %v.", protocol.DefaultMaxIdlePinDuration),
-				})
-			}
 			continue
 		}
 		if maxDur := claudeDetachedTaskMaxDuration; maxDur > 0 && now.Sub(startedAt) >= maxDur {

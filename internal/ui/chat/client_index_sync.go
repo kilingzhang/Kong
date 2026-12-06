@@ -252,7 +252,11 @@ func (a *Controller) ApplyAgentIndex(snap agentproto.IndexSnapshot) {
 			agentchat.FinalizeStaleTurnItemsForSession(sv.core(), sess)
 		}
 		if sess.LastError != "" {
-			sv.SetTurnError(sess.LastError, sv.TurnErrorResetAt, sess.LastErrorActionURL)
+			sv.SetTurnError(
+				sess.LastError,
+				kit.FirstNonEmptyString(strings.TrimSpace(sess.LastErrorResetAt), sv.TurnErrorResetAt),
+				sess.LastErrorActionURL,
+			)
 		} else if a.State.Attached[sess.ID] && !sv.Hydration.HydrateError && (sess.Status == "running" || sess.Status == "idle") {
 			sv.ClearTurnError()
 		}

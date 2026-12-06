@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	acpSDK "github.com/kilingzhang/acp-sdk-go/acp"
 	"github.com/kilingzhang/acp-sdk-go/protocol"
 	"kong/internal/agentsvc"
 )
@@ -176,6 +177,8 @@ func (s *Session) finalizeTurnResult(nativeID, turnID string, res protocol.Promp
 	s.flushOpenStreamItemWithStatus(nativeID, turnID, itemStatus)
 	if status != "completed" {
 		s.closeUnfinishedInFlightTools(nativeID, turnID, status)
+	} else {
+		s.preserveOutlivingBackgroundTools(turnID)
 	}
 
 	if res.Usage != nil && (res.Usage.InputTokens > 0 || res.Usage.OutputTokens > 0 || res.Usage.CachedReadTokens > 0 || res.Usage.TotalTokens > 0) {
@@ -212,34 +215,21 @@ func (s *Session) finalizeTurnResult(nativeID, turnID string, res protocol.Promp
 	})
 }
 
-func (s *Session) closeUnfinishedInFlightTools(nativeID, turnID, finalStatus string) {
-	s.mu.Lock()
-	if len(s.inFlightTools) == 0 {
-		s.mu.Unlock()
-		return
-	}
-	type openTool struct {
-		id   string
-		meta inFlightACPTool
-	}
-	unfinished := make([]openTool, 0, len(s.inFlightTools))
-	for id, meta := range s.inFlightTools {
-		unfinished = append(unfinished, openTool{id: id, meta: meta})
-	}
-	s.inFlightTools = nil
-	s.mu.Unlock()
+type unfinishedACPToolEntry struct {
+	id   string
+	meta inFlightACPTool
+}
 
-	sort.Slice(unfinished, func(i, j int) bool {
-		if unfinished[i].meta.StartedAtMs != unfinished[j].meta.StartedAtMs {
-			return unfinished[i].meta.StartedAtMs < unfinished[j].meta.StartedAtMs
-		}
-		return unfinished[i].id < unfinished[j].id
-	})
+func (s *Session) emitTerminalACPTools(nativeID, defaultTurnID, finalStatus string, entries []unfinishedACPToolEntry) {
 	nowMs := time.Now().UnixMilli()
-	for _, entry := range unfinished {
+	for _, entry := range entries {
 		var durMs int64
 		if entry.meta.StartedAtMs > 0 && nowMs > entry.meta.StartedAtMs {
 			durMs = nowMs - entry.meta.StartedAtMs
+		}
+		tid := strings.TrimSpace(entry.meta.TurnID)
+		if tid == "" {
+			tid = defaultTurnID
 		}
 		item := &agentproto.TurnItem{
 			ID:            entry.id,
@@ -256,13 +246,103 @@ func (s *Session) closeUnfinishedInFlightTools(nativeID, turnID, finalStatus str
 			Type:       "item_completed",
 			SessionID:  s.sessionID,
 			ThreadID:   nativeID,
-			TurnID:     turnID,
+			TurnID:     tid,
 			ItemID:     entry.id,
 			Status:     finalStatus,
 			DurationMs: durMs,
 			Item:       item,
 		})
 	}
+}
+
+func (s *Session) closeUnfinishedInFlightTools(nativeID, turnID, finalStatus string) {
+	s.mu.Lock()
+	if len(s.inFlightTools) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	unfinished := make([]unfinishedACPToolEntry, 0, len(s.inFlightTools))
+	for id, meta := range s.inFlightTools {
+		unfinished = append(unfinished, unfinishedACPToolEntry{id: id, meta: meta})
+	}
+	s.inFlightTools = nil
+	s.mu.Unlock()
+
+	sort.Slice(unfinished, func(i, j int) bool {
+		if unfinished[i].meta.StartedAtMs != unfinished[j].meta.StartedAtMs {
+			return unfinished[i].meta.StartedAtMs < unfinished[j].meta.StartedAtMs
+		}
+		return unfinished[i].id < unfinished[j].id
+	})
+	s.emitTerminalACPTools(nativeID, turnID, finalStatus, unfinished)
+}
+
+func (s *Session) preserveOutlivingBackgroundTools(turnID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.inFlightTools) == 0 {
+		return
+	}
+	if s.bg.outlivingBgTools == nil {
+		s.bg.outlivingBgTools = make(map[string]inFlightACPTool)
+	}
+	for id, meta := range s.inFlightTools {
+		if meta.TurnID == "" {
+			meta.TurnID = turnID
+		}
+		s.bg.outlivingBgTools[id] = meta
+		lowerName := strings.ToLower(strings.TrimSpace(meta.ToolName))
+		if strings.Contains(lowerName, "agent") || meta.ItemKind == "subagent" {
+			if s.bg.carryoverSubagents == nil {
+				s.bg.carryoverSubagents = make(map[string]struct{})
+			}
+			s.bg.carryoverSubagents[id] = struct{}{}
+		}
+	}
+	s.inFlightTools = nil
+}
+
+func (s *Session) hasTrackedBackgroundTool(toolCallID string) bool {
+	if strings.TrimSpace(toolCallID) == "" {
+		return false
+	}
+	s.mu.Lock()
+	_, ok := s.bg.outlivingBgTools[toolCallID]
+	s.mu.Unlock()
+	return ok
+}
+
+func (s *Session) clearTerminatedBackgroundWork(nativeID, finalStatus string) {
+	s.mu.Lock()
+	if len(s.bg.outlivingBgTools) == 0 && len(s.bg.carryoverSubagents) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	entries := make([]unfinishedACPToolEntry, 0, len(s.bg.outlivingBgTools))
+	for id, meta := range s.bg.outlivingBgTools {
+		entries = append(entries, unfinishedACPToolEntry{id: id, meta: meta})
+	}
+	s.bg.outlivingBgTools = nil
+	s.bg.carryoverSubagents = nil
+	lastTurnID := s.lastTurnID
+	s.mu.Unlock()
+
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].meta.StartedAtMs != entries[j].meta.StartedAtMs {
+			return entries[i].meta.StartedAtMs < entries[j].meta.StartedAtMs
+		}
+		return entries[i].id < entries[j].id
+	})
+	s.emitTerminalACPTools(nativeID, lastTurnID, finalStatus, entries)
+}
+
+func (s *Session) clearSettledBackgroundWork(client *acpSDK.Client, nativeID string) error {
+	var cancelErr error
+	if client != nil && nativeID != "" {
+		cancelErr = client.Cancel(nativeID)
+	}
+	s.clearTerminatedBackgroundWork(nativeID, "interrupted")
+	return cancelErr
 }
 
 // SteerTurn interrupts an in-flight turn (if any) via `session/cancel` and starts the steered prompt.
@@ -297,8 +377,17 @@ func (s *Session) InterruptTurn(_ context.Context, _ string) error {
 	client := s.client
 	nativeID := s.nativeThreadID
 	cancel := s.activeTurnCancel
+	activeTurn := s.activeTurnID != ""
+	hasBg := len(s.bg.outlivingBgTools) > 0 || len(s.bg.carryoverSubagents) > 0
 	s.mu.Unlock()
 
+	if !activeTurn && hasBg {
+		err := s.clearSettledBackgroundWork(client, nativeID)
+		if cancel != nil {
+			cancel()
+		}
+		return err
+	}
 	var notifyErr error
 	if client != nil && nativeID != "" {
 		notifyErr = client.Cancel(nativeID)
@@ -373,23 +462,33 @@ func (s *Session) Close() error {
 	if cancel != nil {
 		cancel()
 	}
-	if client != nil && nativeID != "" && client.Alive() {
-		closeCtx, closeCancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = client.CloseSession(closeCtx, nativeID)
-		closeCancel()
-	}
+	s.clearTerminatedBackgroundWork(nativeID, "interrupted")
 
 	s.driver.mu.Lock()
 	delete(s.driver.sessions, s)
 	s.driver.mu.Unlock()
 
-	if client != nil {
-		return client.Close()
+	if client == nil {
+		return nil
 	}
-	return nil
+	closeDone := make(chan error, 1)
+	go func() {
+		if nativeID != "" && client.Alive() {
+			closeCtx, closeCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = client.CloseSession(closeCtx, nativeID)
+			closeCancel()
+		}
+		closeDone <- client.Close()
+	}()
+	select {
+	case err := <-closeDone:
+		return err
+	case <-time.After(acpForceKillAfter):
+		return errors.New("acp session close timed out after forceKillAfter")
+	}
 }
 
-func (s *Session) handleDisconnected(gen uint64, _ error) {
+func (s *Session) handleDisconnected(gen uint64, discErr error) {
 	s.mu.Lock()
 	if gen != s.clientGen {
 		s.mu.Unlock()
@@ -397,11 +496,17 @@ func (s *Session) handleDisconnected(gen uint64, _ error) {
 	}
 	s.alive = false
 	s.stopIdleTimerLocked()
+	nativeID := s.nativeThreadID
 	cancel := s.activeTurnCancel
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
+	bgStatus := "interrupted"
+	if discErr != nil {
+		bgStatus = "failed"
+	}
+	s.clearTerminatedBackgroundWork(nativeID, bgStatus)
 }
 
 func (s *Session) handleElicitationRequest(ctx context.Context, req protocol.ElicitationRequest) (any, error) {
@@ -520,7 +625,7 @@ func (s *Session) handleSessionUpdate(ev protocol.SessionUpdateEvent) {
 			s.streamTextChunk(nativeID, turnID, "assistant", "agent_delta", u.Text)
 		}
 	case protocol.ToolCallUpdate:
-		if turnID != "" {
+		if turnID != "" || s.hasTrackedBackgroundTool(u.ToolCallID) {
 			s.handleSessionToolCallUpdate(u, turnID, nativeID)
 		}
 	case protocol.UsageUpdate:

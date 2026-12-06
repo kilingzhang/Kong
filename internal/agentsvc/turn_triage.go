@@ -119,7 +119,7 @@ func (t *turnTriageService) updateTurnTriageOnSettled(sess agentproto.Session, s
 	if t == nil || t.svc == nil || sess.IsSubagent() || sess.IsSideChat() {
 		return
 	}
-	if outcome.Status == "interrupted" && (sess.Triage == nil || sess.Triage.LoopAlert == nil) {
+	if outcome.Status == "interrupted" {
 		return
 	}
 	now := t.currentTime()
@@ -133,16 +133,9 @@ func (t *turnTriageService) updateTurnTriageOnSettled(sess agentproto.Session, s
 
 	planReady := turnHasProposedPlan(outcome)
 
-	var existingLoop *agentproto.SessionLoopAlert
-	if sess.Triage != nil && sess.Triage.LoopAlert != nil &&
-		!loopAlertResolvedOnCompletedTurn(sess.Triage.LoopAlert, outcome.Status, testStatus) {
-		la := *sess.Triage.LoopAlert
-		existingLoop = &la
-	}
-
 	// Structured runtime status derives solely from turn outcomes, pending requests,
-	// loop alerts, and proposed plans; do not run reply-text heuristic or SystemOne
-	// classification here (SystemOne client helpers remain retained below).
+	// and proposed plans; do not run reply-text heuristic or SystemOne classification
+	// here (SystemOne client helpers remain retained below).
 	state := agentproto.SessionTriageState{
 		Summary:         summary,
 		SummaryMarkdown: summaryMarkdown,
@@ -153,26 +146,10 @@ func (t *turnTriageService) updateTurnTriageOnSettled(sess agentproto.Session, s
 		PlanReady:       planReady,
 		TurnID:          outcome.TurnID,
 		UpdatedAtMs:     now.UnixMilli(),
-		LoopAlert:       existingLoop,
-	}
-	showLoopReason := func(reason string) {
-		state.Summary = reason
-		state.SummaryMarkdown = ""
-	}
-	if state.LoopAlert != nil && strings.TrimSpace(state.LoopAlert.Reason) != "" {
-		showLoopReason(state.LoopAlert.Reason)
 	}
 
 	// Triage lives on one session row, so it takes the row-only publication path.
 	_, _ = t.svc.updateTurnSession(sess.ID, func(st *agentproto.Session) {
-		if st.Triage != nil && st.Triage.LoopAlert != nil && state.LoopAlert == nil &&
-			!loopAlertResolvedOnCompletedTurn(st.Triage.LoopAlert, outcome.Status, testStatus) {
-			la := *st.Triage.LoopAlert
-			state.LoopAlert = &la
-			if strings.TrimSpace(la.Reason) != "" {
-				showLoopReason(la.Reason)
-			}
-		}
 		st.Triage = agentproto.CloneSessionTriageState(&state)
 	})
 }
@@ -223,11 +200,8 @@ func (t *turnTriageService) refineWithSystemOne(
 	if !ok || !latest.HasUnread {
 		return
 	}
-	if latest.Triage != nil && latest.Triage.LoopAlert != nil {
-		return
-	}
 	_, _ = t.svc.updateTurnSession(sess.ID, func(st *agentproto.Session) {
-		if st.Triage == nil || st.Triage.TurnID != baseline.TurnID || st.Triage.LoopAlert != nil {
+		if st.Triage == nil || st.Triage.TurnID != baseline.TurnID {
 			return
 		}
 		cp := agentproto.CloneSessionTriageState(st.Triage)
@@ -410,24 +384,6 @@ func looksLikeDeliverableReport(raw string) bool {
 	return strings.Contains(trimmed, "\n## ") || strings.Contains(trimmed, "\n### ")
 }
 
-// loopAlertResolvedOnCompletedTurn reports whether an earlier loop alert is
-// cleared once the turn finishes normally: a repeat-edit warning clears unless
-// tests failed, and a repeat-command-failure alert clears when tests passed.
-// Scope drift stays attached so out-of-workspace writes still get checked.
-func loopAlertResolvedOnCompletedTurn(la *agentproto.SessionLoopAlert, outcomeStatus, testStatus string) bool {
-	if la == nil || !strings.EqualFold(strings.TrimSpace(outcomeStatus), "completed") {
-		return false
-	}
-	switch la.Kind {
-	case agentproto.LoopAlertRepeatFileEdit:
-		return testStatus != "failed"
-	case agentproto.LoopAlertRepeatCommandFail:
-		return testStatus == "passed"
-	default:
-		return false
-	}
-}
-
 // detectTurnTestStatus reports the verification outcome a turn ended with.
 // Each distinct verification command counts by its last run, including when
 // re-run inside a passing && chain, so a test that failed and then passed
@@ -446,8 +402,8 @@ func detectTurnTestStatus(commands []agentproto.CommandSummary) string {
 		lastOutcome[key] = cmdRunOutcome{exitCode: code, seq: seq}
 	}
 	for i, command := range commands {
-		unwrapped := unwrapLoopShellWrapper(strings.TrimSpace(command.Command))
-		if unwrapped == "" || isLoopReadOnlyCommand(unwrapped) {
+		unwrapped := unwrapShellWrapper(strings.TrimSpace(command.Command))
+		if unwrapped == "" || isReadOnlyInspectionCommand(unwrapped) {
 			continue
 		}
 		if segs, ok := splitAndChainSegments(unwrapped); ok && len(segs) > 0 {

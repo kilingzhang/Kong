@@ -80,6 +80,9 @@ type ProcessOptions struct {
 	// InitializeParams overrides the default initialize handshake.
 	// Nil uses the SDK default client info.
 	InitializeParams *InitializeParams
+
+	// ExtraArgs appends additional CLI flags/overrides before starting app-server.
+	ExtraArgs []string
 }
 
 // Process wraps a running Codex app-server child process and its connected Client.
@@ -264,7 +267,11 @@ func StartProcess(ctx context.Context, opts *ProcessOptions) (*Process, error) {
 }
 
 func (opts *ProcessOptions) buildArgs() []string {
-	return []string{appServerCommand, appServerListenFlag, appServerStdioListen}
+	args := []string{appServerCommand, appServerListenFlag, appServerStdioListen}
+	if opts != nil && len(opts.ExtraArgs) > 0 {
+		args = append(args, opts.ExtraArgs...)
+	}
+	return args
 }
 
 func defaultInitializeParams() InitializeParams {

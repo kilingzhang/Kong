@@ -78,40 +78,6 @@ func TestAgentSessionPreviewInfoUsesDigestMarkdownWithoutTranscript(t *testing.T
 	}
 }
 
-func TestAgentSessionPreviewInfoLoopAlertDistinguishesPausedAndObserved(t *testing.T) {
-	host := newFakeChatHost()
-	ctrl, _ := newTestChatController(host)
-	ctrl.State.Index = agentproto.IndexSnapshot{
-		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
-		Sessions: []agentproto.Session{
-			{
-				ID: "sess-paused", ProjectID: "proj-1", Title: "Paused Loop", Status: "idle", HasUnread: true,
-				Triage: &agentproto.SessionTriageState{
-					Tier:      agentproto.TriageTierDecision,
-					LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatFileEdit, Reason: "loop", PausedTurn: true},
-				},
-			},
-			{
-				ID: "sess-observed", ProjectID: "proj-1", Title: "Observed Loop", Status: "idle", HasUnread: true,
-				Triage: &agentproto.SessionTriageState{
-					Tier:      agentproto.TriageTierDecision,
-					LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatFileEdit, Reason: "loop"},
-				},
-			},
-		},
-	}
-
-	tx := locales.In("en")
-	paused := ctrl.AgentSessionPreviewInfo("sess-paused")
-	if paused.StatusKind != "loop" || paused.StatusTitle != tx.SidebarLoopPausedTitle() || !paused.CanRetry {
-		t.Fatalf("paused loop preview = %+v", paused)
-	}
-	observed := ctrl.AgentSessionPreviewInfo("sess-observed")
-	if observed.StatusKind != "loop" || observed.StatusTitle != tx.SidebarLoopObservedTitle() || observed.CanRetry {
-		t.Fatalf("observed loop preview = %+v", observed)
-	}
-}
-
 func TestAgentSessionPreviewInfoStructuredPendingPlanAndLegacyTierIgnored(t *testing.T) {
 	host := newFakeChatHost()
 	ctrl, _ := newTestChatController(host)
@@ -192,14 +158,14 @@ func TestRankedAttentionSessionsFollowsStructuredPriority(t *testing.T) {
 			{ID: "sess-unread", ProjectID: "proj-1", Title: "Unread", Status: "idle", HasUnread: true, UpdatedAt: 500},
 			{ID: "sess-plan", ProjectID: "proj-1", Title: "Plan Ready", Status: "idle", HasUnread: true, UpdatedAt: 400, Triage: &agentproto.SessionTriageState{PlanReady: true}},
 			{ID: "sess-error", ProjectID: "proj-1", Title: "Error", Status: "error", HasUnread: true, UpdatedAt: 300},
-			{ID: "sess-loop", ProjectID: "proj-1", Title: "Loop", Status: "idle", HasUnread: true, UpdatedAt: 250, Triage: &agentproto.SessionTriageState{LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatCommandFail, Reason: "failed"}}},
+			{ID: "sess-stall", ProjectID: "proj-1", Title: "Stall", Status: "idle", HasUnread: true, BackgroundTaskCount: 1, BackgroundTaskStalledSinceMs: 1, UpdatedAt: 250},
 			{ID: "sess-input", ProjectID: "proj-1", Title: "Input", Status: "running", PendingCount: 1, PendingApprovalCount: 0, UpdatedAt: 200, TopPending: &agentproto.PendingRequestSummary{ID: "req-in", Kind: agentproto.PendingRequestUserInput}},
 			{ID: "sess-approval", ProjectID: "proj-1", Title: "Approval", Status: "running", PendingCount: 1, PendingApprovalCount: 1, UpdatedAt: 100, TopPending: &agentproto.PendingRequestSummary{ID: "req-ap", Kind: agentproto.PendingRequestCommandExecution, CanQuickApprove: true}},
 		},
 	}
 
 	got := ctrl.RankedAttentionSessions()
-	wantOrder := []string{"sess-approval", "sess-input", "sess-loop", "sess-error", "sess-plan", "sess-unread-fyi", "sess-unread"}
+	wantOrder := []string{"sess-approval", "sess-input", "sess-stall", "sess-error", "sess-plan", "sess-unread-fyi", "sess-unread"}
 	if len(got) != len(wantOrder) {
 		t.Fatalf("RankedAttentionSessions len = %d, want %d: %+v", len(got), len(wantOrder), got)
 	}
@@ -207,45 +173,5 @@ func TestRankedAttentionSessionsFollowsStructuredPriority(t *testing.T) {
 		if got[i].ID != wantID {
 			t.Fatalf("RankedAttentionSessions[%d] = %q, want %q (full order: %+v)", i, got[i].ID, wantID, got)
 		}
-	}
-}
-
-func TestReadIdleLoopAlertExcludedFromAttentionAndPreview(t *testing.T) {
-	host := newFakeChatHost()
-	ctrl, _ := newTestChatController(host)
-	ctrl.State.Index = agentproto.IndexSnapshot{
-		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
-		Sessions: []agentproto.Session{
-			{
-				ID: "sess-read-loop", ProjectID: "proj-1", Title: "Read Loop Session", Status: "idle", HasUnread: false,
-				Triage: &agentproto.SessionTriageState{
-					Tier:      agentproto.TriageTierDecision,
-					LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatFileEdit, Reason: "loop"},
-				},
-			},
-			{
-				ID: "sess-running-loop", ProjectID: "proj-1", Title: "Running Loop Session", Status: "running", HasUnread: false,
-				Triage: &agentproto.SessionTriageState{
-					Tier:      agentproto.TriageTierDecision,
-					LoopAlert: &agentproto.SessionLoopAlert{Kind: agentproto.LoopAlertRepeatFileEdit, Reason: "loop"},
-				},
-			},
-		},
-	}
-	svRead := ctrl.State.EnsureSessionView("sess-read-loop")
-	svRead.Items = []*AgentRenderItem{{ID: "a1", Kind: "assistant", Text: "Done and verified.", Completed: true}}
-
-	ranked := ctrl.RankedAttentionSessions()
-	if len(ranked) != 0 {
-		t.Fatalf("RankedAttentionSessions = %+v, want none when HasUnread is false", ranked)
-	}
-
-	readPrev := ctrl.AgentSessionPreviewInfo("sess-read-loop")
-	if readPrev.StatusKind != "idle" || readPrev.Snippet != "Done and verified." {
-		t.Fatalf("read idle session with stale LoopAlert must preview latest reply, got %+v", readPrev)
-	}
-	runPrev := ctrl.AgentSessionPreviewInfo("sess-running-loop")
-	if runPrev.StatusKind != "loop" {
-		t.Fatalf("active running session with LoopAlert must preview as loop, got %+v", runPrev)
 	}
 }

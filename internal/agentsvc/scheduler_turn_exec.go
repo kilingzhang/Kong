@@ -32,9 +32,8 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 	cwd := s.resolveSessionCwd(sess, proj)
 	schedActive := !allSchedulersNil(&sess)
 
-	// Fresh user turns reset continuation loop counters and (only when schedulers are active) P3 watermarks.
+	// Fresh user turns reset P3 watermarks when schedulers are active.
 	if !opts.IsSchedulerTurn {
-		s.resetSchedulerLoopCount(sessionID)
 		if schedActive {
 			if hc := s.HookChain(); hc != nil {
 				hc.ResetSessionWatermarks(sessionID)

@@ -95,6 +95,8 @@ type Host interface {
 	TransportBadgeText(tx locales.Messages, kind string) string
 	InvalidateAgentCodeLinkCachesForServer(serverID string)
 	NotifyRemoteDesktopNetworkOrHostReady(hostID string)
+	NotifyRemoteDesktopRoutePolicyChanged(recordID, hostID string, prevRoute, nextRoute kongproto.HostRoutePolicy, prevP2P, nextP2P kongproto.HostP2PPolicy)
+	NotifyRemoteDesktopHostRouteChanged(recordID, hostID, activeChannel, activeEndpoint string)
 
 	SyncTrayMenu()
 	SyncUIDispatchEvidence()

@@ -239,6 +239,7 @@ func (d *Driver) onThreadStarted(n protocol.ThreadStartedNotification) {
 
 func (d *Driver) onTurnStarted(n protocol.TurnStartedNotification) {
 	if d.svc == nil {
+		d.turnTrack.markPromptPending(n.ThreadID, n.Turn.ID)
 		sess, isSubagent := d.resolveSessionByThreadID(n.ThreadID)
 		if sess == nil || isSubagent {
 			return
@@ -260,6 +261,12 @@ func (d *Driver) onTurnStarted(n protocol.TurnStartedNotification) {
 	sessID, isSubagent, wantInterrupt, found := d.svc.HandleUpstreamTurnStarted(n.ThreadID, n.Turn.ID)
 	if !found || isSubagent {
 		return
+	}
+	if d.svc.HasTrackedTurnStart(sessID, n.Turn.ID) {
+		d.turnTrack.markPromptPending(n.ThreadID, n.Turn.ID)
+	} else {
+		d.turnTrack.recordKnownTurns(n.ThreadID, []string{n.Turn.ID}, false)
+		d.turnTrack.clearRollbackAnchor(n.ThreadID)
 	}
 	if openSess := d.resolveSessionByIDOrThread(sessID, n.ThreadID); openSess != nil {
 		openSess.mu.Lock()
@@ -337,8 +344,26 @@ func (d *Driver) attachDeltaAndMetaListeners(client *protocol.Client) []func() {
 		client.AddTurnPlanUpdatedListener(onPlanUpdated(d)),
 		client.AddThreadTokenUsageUpdatedListener(d.onThreadTokenUsageUpdated),
 		client.AddErrorListener(func(n protocol.ErrorNotification) {
+			errMsg := n.Error.Message
+			if formatted, ok := FormatManagedRequirementError(errMsg); ok {
+				errMsg = formatted
+			}
+			if n.WillRetry {
+				if retryItem, ok := d.turnTrack.recordRetryError(n.ThreadID, n.TurnID, errMsg); ok {
+					itemCopy := retryItem
+					d.emitThreadDelta(n.ThreadID, agentproto.SessionEvent{
+						Type:     "item_completed",
+						ThreadID: n.ThreadID,
+						TurnID:   n.TurnID,
+						ItemID:   retryItem.ID,
+						Status:   retryItem.Kind,
+						Text:     retryItem.Text,
+						Item:     &itemCopy,
+					})
+				}
+			}
 			d.emitThreadDelta(n.ThreadID, agentproto.SessionEvent{
-				Type: "error", ThreadID: n.ThreadID, TurnID: n.TurnID, Error: n.Error.Message, WillRetry: n.WillRetry,
+				Type: "error", ThreadID: n.ThreadID, TurnID: n.TurnID, Error: errMsg, WillRetry: n.WillRetry,
 			})
 		}),
 	}
@@ -460,12 +485,24 @@ func onPlanUpdated(d *Driver) func(protocol.TurnPlanUpdatedNotification) {
 		}
 		planText := strings.Join(lines, "\n")
 		planID := firstNonEmpty(n.TurnID+"-plan", "codex-plan")
+		allDone := len(n.Plan) > 0
+		for _, st := range n.Plan {
+			if st.Status != protocol.TurnPlanStepStatusCompleted {
+				allDone = false
+				break
+			}
+		}
+		planStatus := "running"
+		if allDone {
+			planStatus = "completed"
+		}
+		d.turnTrack.onPlanUpdated(n.ThreadID, n.TurnID, planID)
 		item := agentproto.TurnItem{
 			ID:     planID,
 			Kind:   "plan",
 			Source: "checklist",
 			Text:   planText,
-			Status: "completed",
+			Status: planStatus,
 		}
 		ev := agentproto.SessionEvent{
 			Type:     "turn_plan_updated",
@@ -500,8 +537,10 @@ func (d *Driver) onItemStarted(n protocol.ItemStartedNotification) {
 	}
 	if ti.Kind == "user" {
 		if clientID != "" && d.svc.IsSteeredClientID(sess.ID, clientID) {
+			d.turnTrack.confirmPendingSteer(n.ThreadID, n.TurnID, clientID)
 			return
 		}
+		d.turnTrack.confirmPrompt(n.ThreadID, n.TurnID)
 		if clientID == "" && (d.svc.HasLiveUserItemForTurn(sess.ID, n.TurnID, ti.ID) || d.svc.HasTrackedTurnStart(sess.ID, n.TurnID)) {
 			d.svc.BindTrackedTurnUserItemID(sess.ID, n.TurnID, ti.ID)
 			return
@@ -540,6 +579,7 @@ func (d *Driver) onItemStarted(n protocol.ItemStartedNotification) {
 	if sess.IsSubagent() {
 		d.svc.ReportSubagentProgress(sess, ti)
 	}
+	d.turnTrack.onLiveItemStarted(n.ThreadID, n.TurnID, ti)
 	tiCopy := ti
 	d.emitForResolvedSession(sess.ID, n.ThreadID, agentproto.SessionEvent{
 		Type:               "item_started",
@@ -628,8 +668,10 @@ func (d *Driver) onItemCompleted(n protocol.ItemCompletedNotification) {
 	}
 	if ti.Kind == "user" {
 		if clientID != "" && d.svc.IsSteeredClientID(sess.ID, clientID) {
+			d.turnTrack.confirmPendingSteer(n.ThreadID, n.TurnID, clientID)
 			return
 		}
+		d.turnTrack.confirmPrompt(n.ThreadID, n.TurnID)
 		if clientID == "" && (d.svc.HasLiveUserItemForTurn(sess.ID, n.TurnID, ti.ID) || d.svc.HasTrackedTurnStart(sess.ID, n.TurnID)) {
 			d.svc.BindTrackedTurnUserItemID(sess.ID, n.TurnID, ti.ID)
 			return
@@ -672,6 +714,10 @@ func (d *Driver) onItemCompleted(n protocol.ItemCompletedNotification) {
 	})
 	if sess.IsSubagent() {
 		d.svc.ReportSubagentProgress(sess, ti)
+	}
+	d.turnTrack.onLiveItemCompleted(n.ThreadID, n.TurnID, ti)
+	if ti.Kind == "command" {
+		d.turnTrack.takeUnknownCommand(n.ThreadID, ti.ID)
 	}
 	d.emitStepForSession(sess.ID, n.ThreadID, n.TurnID, ti)
 	tiCopy := ti
@@ -791,134 +837,6 @@ func emitStandaloneStep(sess *Session, turnID string, ti agentproto.TurnItem) {
 			TurnID: turnID, ItemID: ti.ID, Kind: agentsvc.StepKindToolCall, ToolName: ti.ToolName, Output: ti.Output,
 		})
 	}
-}
-
-func (d *Driver) onTurnCompleted(n protocol.TurnCompletedNotification) {
-	if d.svc == nil {
-		d.onStandaloneTurnCompleted(n)
-		return
-	}
-	sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID)
-	if !ok {
-		return
-	}
-	d.svc.FlushTurn(sess.ID, n.Turn.ID)
-	d.svc.SettleAbortedCompactionItems(sess.ID, n.ThreadID, n.Turn.ID, compactionTerminalStatusFromTurn(n.Turn.Status))
-	durMs := derefInt64Ptr(n.Turn.DurationMs)
-	errMsg := ""
-	if n.Turn.Error != nil {
-		errMsg = n.Turn.Error.Message
-	}
-	completedTurnItems := d.collectCompletedTurnItems(sess, n, durMs, errMsg)
-	if openSess := d.resolveSessionByIDOrThread(sess.ID, n.ThreadID); openSess != nil {
-		openSess.clearActiveTurn()
-	}
-	d.emitForResolvedSession(sess.ID, n.ThreadID, agentproto.SessionEvent{
-		Type:       "turn_completed",
-		SessionID:  sess.ID,
-		ThreadID:   n.ThreadID,
-		TurnID:     n.Turn.ID,
-		Status:     string(n.Turn.Status),
-		DurationMs: durMs,
-		Error:      errMsg,
-		TurnItems:  completedTurnItems,
-	})
-}
-
-func (d *Driver) onStandaloneTurnCompleted(n protocol.TurnCompletedNotification) {
-	sess, isSubagent := d.resolveSessionByThreadID(n.ThreadID)
-	if sess == nil {
-		return
-	}
-	status := normalizedTurnStatus(n.Turn.Status)
-	if isSubagent {
-		subItem := agentproto.TurnItem{
-			ID:     "subagent:" + n.ThreadID,
-			Kind:   "subagent",
-			Status: status,
-			Subagents: []agentproto.SubagentStateMeta{{
-				SubagentID: "codex:" + n.ThreadID,
-				ThreadID:   n.ThreadID,
-				Origin:     "provider_native",
-				Status:     status,
-			}},
-		}
-		sess.emitSessionEvent(agentproto.SessionEvent{
-			Type: "subagent_updated", TurnID: sess.currentActiveTurnID(), ItemID: subItem.ID, Status: status, Item: &subItem,
-		})
-		return
-	}
-	turns := convertProtocolTurns(n.ThreadID, []protocol.Turn{n.Turn}, func(tid string, item protocol.ThreadItem) {
-		d.recordChildThreadsFromItem(tid, item)
-	})
-	var items []agentproto.TurnItem
-	if len(turns) == 1 {
-		items = turns[0].Items
-	}
-	if len(items) == 0 {
-		sess.mu.Lock()
-		for k, tr := range sess.liveItems {
-			if tr != nil && len(tr.changes) > 0 && strings.Contains(k, "\x00") {
-				itemID := strings.SplitN(k, "\x00", 2)[1]
-				items = append(items, agentproto.TurnItem{ID: itemID, Kind: "file_change", Changes: append([]agentproto.FileChangeMeta(nil), tr.changes...), Status: "completed"})
-			}
-		}
-		sess.mu.Unlock()
-	}
-	errMsg := ""
-	if n.Turn.Error != nil {
-		errMsg = n.Turn.Error.Message
-	}
-	sess.clearActiveTurn()
-	sess.emitSessionEvent(agentproto.SessionEvent{
-		Type:       "turn_completed",
-		ThreadID:   n.ThreadID,
-		TurnID:     n.Turn.ID,
-		Status:     status,
-		DurationMs: derefInt64Ptr(n.Turn.DurationMs),
-		Error:      errMsg,
-		TurnItems:  items,
-	})
-}
-
-func (d *Driver) collectCompletedTurnItems(sess agentproto.Session, n protocol.TurnCompletedNotification, durMs int64, errMsg string) []agentproto.TurnItem {
-	turnTurns := convertTurns([]protocol.Turn{n.Turn})
-	if len(turnTurns) != 1 {
-		return nil
-	}
-	d.enrichHydratedTurns(sess.ID, n.ThreadID, []protocol.Turn{n.Turn}, turnTurns)
-	d.svc.OverlayHydratedTurnMeta(sess.ID, clientIDMapFromTurns([]protocol.Turn{n.Turn}), turnTurns)
-	d.svc.ApplyFoldedSubagentTurns(sess, "", turnTurns, extractFoldedSubagentTurns(n.ThreadID, []protocol.Turn{n.Turn}, turnTurns))
-	agentsvc.StripConversationContextFromTurns(turnTurns, sess)
-	kinds, hasAnswer, answerLen, lastKind := agentsvc.DiagTurnItemStats(turnTurns[0].Items)
-	fields := map[string]any{
-		"session_id":    sess.ID,
-		"thread_id":     n.ThreadID,
-		"turn_id":       n.Turn.ID,
-		"status":        string(n.Turn.Status),
-		"duration_ms":   durMs,
-		"items":         len(turnTurns[0].Items),
-		"item_kinds":    kinds,
-		"has_answer":    hasAnswer,
-		"last_kind":     lastKind,
-		"turns_persist": true,
-	}
-	if hasAnswer {
-		fields["answer_len"] = answerLen
-	}
-	if errMsg != "" {
-		fields["error"] = redact.Line(errMsg)
-	}
-	d.svc.DiagEvent("agent", "turn.completed", fields)
-	if n.Turn.Status == protocol.TurnStatusCompleted && !hasAnswer && len(turnTurns[0].Items) > 0 {
-		d.svc.DiagEvent("agent", "turn.answer_missing", fields)
-	}
-	if len(turnTurns[0].Items) > 0 {
-		if trimmed, _ := agentsvc.TrimHydrateTurnsToBudget(sess, "", turnTurns, 256*1024); len(trimmed) == 1 {
-			return trimmed[0].Items
-		}
-	}
-	return nil
 }
 
 func (d *Driver) onRawItemCompleted(_ context.Context, notif protocol.Notification) {

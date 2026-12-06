@@ -783,6 +783,11 @@ func (s *Controller) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRe
 	pinW, pinH := rc.pinW, rc.pinH
 	sideTones, statusColors := rc.sideTones, rc.statusColors
 	activelyRunning, waitingBackground := rc.work.activelyRunning, rc.work.waitingBackground
+	if sess.RunningSubagentCount > 0 {
+		ui.Text(c, tx.SidebarSubagentsRunningCount(sess.RunningSubagentCount)).
+			FontSize(max(10, metaFontSize-1)).FontWeight(500).FontFeatures("tnum").
+			TextColor(statusColors.Running).SingleLine().Shrink(0)
+	}
 	if activelyRunning {
 		startMs := max(sess.UpdatedAt, sess.CreatedAt)
 		if sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {

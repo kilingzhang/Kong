@@ -5,6 +5,7 @@ package chat
 import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
+	"time"
 )
 
 // Controller owns all chat UI, pane, session, draft, and stream state.
@@ -16,8 +17,11 @@ type Controller struct {
 	State            FrontendState
 	PanelSelections  map[string]*PanelSelectionState
 	SelectionActions ChatSelectionActionRegistry
-	historyPins      map[string]struct{}
-	proposalBusy     map[string]string
+	historyPins          map[string]struct{}
+	proposalBusy         map[string]string
+	lastInterruptAt      map[string]time.Time
+	lastResyncAt         map[string]time.Time
+	lastLateGitRefreshAt map[string]time.Time
 }
 
 // New constructs a chat Controller wired to its platform/shell host and runtime.

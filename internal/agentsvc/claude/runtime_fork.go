@@ -41,15 +41,65 @@ func (d *Driver) PrepareClaudeTurnOpen(sess agentproto.Session, cfg *agentsvc.Pr
 		return
 	}
 	d.applyPendingClaudeFork(sess, cfg, hist)
+	if strings.TrimSpace(cfg.ForkFromNativeThreadID) == "" {
+		d.tryForkClaudeSideChat(sess, cfg)
+	}
+}
+
+func (d *Driver) tryForkClaudeSideChat(sess agentproto.Session, cfg *agentsvc.ProviderSessionConfig) {
+	if d == nil || d.svc == nil || cfg == nil || !sess.IsSideChat() || sess.SideChat == nil || !sess.SideChat.ForkPending {
+		return
+	}
+	if strings.TrimSpace(cfg.ResumeNativeThreadID) != "" || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
+		return
+	}
+	parent, _, found := d.svc.FindSessionByID(sess.Lineage.ParentSessionID)
+	if !found || parent.EffectiveEngine() != agentproto.EngineClaude || parent.Status == "running" || d.svc.HasBackgroundWorkOrQueuedTurns(parent.ID) {
+		return
+	}
+	srcNativeID := parent.ActiveNativeThreadID()
+	var (
+		turns []agentproto.HydrateTurn
+		heads []string
+		keep  int
+	)
+	if srcNativeID != "" {
+		turns, heads = d.claudeTranscriptTurnsAndHeads(parent.UserSelection.ProviderInstanceID, srcNativeID)
+		keep = len(heads)
+	} else {
+		parentHist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, parent.ID)
+		if pnf := parentHist.PendingNativeFork; pnf != nil && strings.TrimSpace(pnf.ParentThreadID) != "" && pnf.InheritedTurns > 0 {
+			srcNativeID = strings.TrimSpace(pnf.ParentThreadID)
+			turns, heads = d.claudeTranscriptTurnsAndHeads(parent.UserSelection.ProviderInstanceID, srcNativeID)
+			keep = min(pnf.InheritedTurns, len(heads))
+		}
+	}
+	anchor := resolveClaudeResumeAtFromTurnsAndHeads(turns, heads, keep)
+	if srcNativeID == "" || anchor == "" {
+		return
+	}
+	cfg.ForkFromNativeThreadID = srcNativeID
+	cfg.ResumeAtTurnID = anchor
+	_, _, _ = d.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+		sc := st.EnsureSideChatState()
+		sc.ForkPending = false
+		sc.ForkedFromParent = true
+		sc.ContextFraming = agentproto.SideChatFraming
+		return true
+	})
+}
+
+func (d *Driver) claudeTranscriptTurnsAndHeads(providerInstanceID, nativeThreadID string) ([]agentproto.HydrateTurn, []string) {
+	if strings.TrimSpace(nativeThreadID) == "" {
+		return nil, nil
+	}
+	return ReadClaudeTranscriptTurns(d.ResolveClaudeConfigDirForInstance(providerInstanceID), nativeThreadID)
 }
 
 // claudeTranscriptHeads returns the last chain-entry UUID of every turn in a native Claude
 // transcript, or nil when the transcript cannot be read.
 func (d *Driver) claudeTranscriptHeads(providerInstanceID, nativeThreadID string) []string {
-	if strings.TrimSpace(nativeThreadID) == "" {
-		return nil
-	}
-	_, heads := ReadClaudeTranscriptTurns(d.ResolveClaudeConfigDirForInstance(providerInstanceID), nativeThreadID)
+	_, heads := d.claudeTranscriptTurnsAndHeads(providerInstanceID, nativeThreadID)
 	return heads
 }
 
@@ -66,7 +116,8 @@ func (d *Driver) applyPendingClaudeFork(sess agentproto.Session, cfg *agentsvc.P
 	if keep > len(hist.Turns) {
 		keep = len(hist.Turns)
 	}
-	anchor := resolveClaudeResumeAtFromHeads(d.claudeTranscriptHeads(sess.UserSelection.ProviderInstanceID, pending.ParentThreadID), keep)
+	turns, heads := d.claudeTranscriptTurnsAndHeads(sess.UserSelection.ProviderInstanceID, pending.ParentThreadID)
+	anchor := resolveClaudeResumeAtFromTurnsAndHeads(turns, heads, keep)
 	if keep <= 0 {
 		// Every inherited turn was rewound away: the session starts fresh.
 		hist.PendingNativeFork = nil
@@ -149,6 +200,18 @@ func inheritedClaudeForkTurnCount(forkTurns, parentTurns []agentproto.HydrateTur
 func (d *Driver) buildClaudeFallbackPrefix(sessionID string) string {
 	if d == nil || d.svc == nil {
 		return ""
+	}
+	if sess, _, ok := d.svc.FindSessionByID(sessionID); ok && sess.IsSideChat() && sess.SideChat != nil && sess.SideChat.ForkedFromParent {
+		framing, full := d.svc.BuildSideChatContext(context.Background(), sess)
+		_, _, _ = d.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+			sc := st.EnsureSideChatState()
+			sc.ForkedFromParent = false
+			sc.ContextFraming = framing
+			sc.ContextDigest = full
+			sc.ContextDelivered = false
+			return true
+		})
+		return strings.TrimSpace(full)
 	}
 	turns := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sessionID).Turns
 	if len(turns) == 0 {
@@ -265,19 +328,4 @@ func (d *Driver) forkClaudeSession(_ context.Context, sess agentproto.Session, _
 	}
 	d.svc.NotifyIndexChanged(snap)
 	return forked, d.svc.WithPendingCounts(snap), nil
-}
-
-func resolveClaudeResumeAtFromHeads(heads []string, keepTurns int) string {
-	if keepTurns <= 0 || len(heads) == 0 {
-		return ""
-	}
-	if keepTurns > len(heads) {
-		keepTurns = len(heads)
-	}
-	for i := keepTurns - 1; i >= 0; i-- {
-		if id := strings.TrimSpace(heads[i]); id != "" {
-			return id
-		}
-	}
-	return ""
 }

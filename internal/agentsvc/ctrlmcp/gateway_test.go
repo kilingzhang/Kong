@@ -1000,6 +1000,77 @@ func TestLazyHTTPStartsOnlyOnActiveSchedulerAttach(t *testing.T) {
 	}
 }
 
+func TestCtrlMCPDirectToolsHeaderFiltering(t *testing.T) {
+	sess := &agentproto.Session{
+		ID: "sess-direct-filter",
+		Schedulers: agentproto.SessionSchedulers{
+			Goal: &agentproto.GoalState{Status: "active", Objective: "ship"},
+		},
+	}
+	gw, err := NewGateway(Options{
+		SessionLookup: func(id string) (*agentproto.Session, bool) {
+			if id == sess.ID {
+				cp := agentproto.CloneSession(*sess)
+				return &cp, true
+			}
+			return nil, false
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewGateway: %v", err)
+	}
+	defer func() { _ = gw.Close() }()
+
+	ep, tok, err := gw.AttachSession(sess)
+	if err != nil || ep == "" || tok == "" {
+		t.Fatalf("AttachSession: ep=%q tok=%q err=%v", ep, tok, err)
+	}
+
+	postList := func(hdrName, hdrVal string) []string {
+		req, err := http.NewRequest(http.MethodPost, ep, bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if hdrName != "" {
+			req.Header.Set(hdrName, hdrVal)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("Do(%s): %v", hdrName, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("tools/list (%s) status=%d", hdrName, resp.StatusCode)
+		}
+		var out struct {
+			Result struct {
+				Tools []struct {
+					Name string `json:"name"`
+				} `json:"tools"`
+			} `json:"result"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("decode tools/list: %v", err)
+		}
+		names := make([]string, 0, len(out.Result.Tools))
+		for _, tl := range out.Result.Tools {
+			names = append(names, tl.Name)
+		}
+		return names
+	}
+
+	directOnly := postList("X-Kong-Direct-Tools", "1")
+	excluded := postList("X-Kong-Exclude-Direct-Tools", "1")
+	if !slices.Contains(directOnly, ToolGoalComplete) || slices.Contains(directOnly, ToolSessionList) {
+		t.Fatalf("unexpected direct-only tools: %v", directOnly)
+	}
+	if slices.Contains(excluded, ToolGoalComplete) || !slices.Contains(excluded, ToolSessionList) {
+		t.Fatalf("unexpected excluded-direct tools: %v", excluded)
+	}
+}
+
 func postMCP(t *testing.T, endpoint, token, payload string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewBufferString(payload))

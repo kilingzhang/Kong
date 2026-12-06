@@ -823,8 +823,8 @@ func (s *Service) commitMultiEngineRewindState(ctx context.Context, sess agentpr
 		st.Status = "idle"
 		st.AwaitingInput = false
 		st.TurnStartedAt = nil
-		st.LastError = ""
-		st.LastErrorActionURL = ""
+		st.ClearErrorState()
+		st.UsageLimitRecovery = nil
 		st.PendingHandoff = nil
 		st.MessageCount = len(keptTurns)
 		syncSideChatAfterRewind(st, keptTurns, false)

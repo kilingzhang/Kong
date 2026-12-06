@@ -192,7 +192,7 @@ func (g *Manager) newMobileHostConnector(
 				_ = s.cli.Close(context.Background())
 			}
 		},
-		OnConnected: func(out meshconn.HostDialOutcome[*mobileConnectedSession], _ bool) {
+		OnConnected: func(out meshconn.HostDialOutcome[*mobileConnectedSession], upgraded bool) {
 			sess := out.Conn
 			if sess == nil || sess.cli == nil {
 				return
@@ -213,6 +213,9 @@ func (g *Manager) newMobileHostConnector(
 				}
 				g.rt.Mu.Unlock()
 				g.ApplyConnectedGateway(sess.cli, sess.boot, updated.ID, updated.Label, ClassifyEndpointTransport(out.Endpoint), int64(out.RTTMs))
+				if upgraded {
+					g.host.NotifyRemoteDesktopHostRouteChanged(updated.ID, updated.HostID, out.Channel, out.Endpoint)
+				}
 			})
 		},
 		OnDisconnected: func(dErr error, _ []meshconn.ChannelStatus) {

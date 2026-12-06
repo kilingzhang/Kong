@@ -37,6 +37,7 @@ type providerUserItemInput struct {
 	ps             ProviderSession
 	sess           agentproto.Session
 	turnID         string
+	itemID         string
 	threadID       string
 	prompt         string
 	attachments    []string
@@ -59,11 +60,14 @@ func buildTrackedProviderUserItem(in providerUserItemInput) (agentproto.TurnItem
 	if startedAtMs <= 0 {
 		startedAtMs = time.Now().UnixMilli()
 	}
-	itemID := turnID + "-user"
-	if phase == "steer" {
-		itemID = newID("steer")
-	} else if strings.TrimSpace(turnID) == "" {
-		itemID = newID("user")
+	itemID := strings.TrimSpace(in.itemID)
+	if itemID == "" {
+		itemID = turnID + "-user"
+		if phase == "steer" {
+			itemID = newID("steer")
+		} else if strings.TrimSpace(turnID) == "" {
+			itemID = newID("user")
+		}
 	}
 	return agentproto.TurnItem{
 		ID:          itemID,
@@ -212,6 +216,14 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 	if strings.TrimSpace(ev.Error) != "" && strings.TrimSpace(completedTurn.ErrorMessage) == "" {
 		completedTurn.ErrorMessage = truncateUTF8Bytes(strings.TrimSpace(ev.Error), 2048)
 	}
+	if strings.TrimSpace(completedTurn.ErrorMessage) != "" {
+		if strings.TrimSpace(completedTurn.ErrorClass) == "" {
+			completedTurn.ErrorClass = firstNonEmptyString(strings.TrimSpace(ev.ErrorClass), ClassifyErrorClass(completedTurn.ErrorMessage))
+		}
+		if strings.TrimSpace(completedTurn.ErrorResetAt) == "" {
+			completedTurn.ErrorResetAt = strings.TrimSpace(ev.ResetAt)
+		}
+	}
 	if completedTurn.StartedAtMs <= 0 && trackedStartMs > 0 {
 		completedTurn.StartedAtMs = trackedStartMs
 	}
@@ -219,6 +231,51 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 		completedTurn.CompletedAtMs = time.Now().UnixMilli()
 	}
 
+	s.mergeTurnSnapshotUserAndSteers(sessionID, sess, ev, completedTurn, tr, trackedUser, hasTrackedUser)
+	return completedTurn, true
+}
+
+func (s *Service) mergeTurnSnapshotUserAndSteers(
+	sessionID string,
+	sess agentproto.Session,
+	ev agentproto.SessionEvent,
+	completedTurn *agentproto.HydrateTurn,
+	tr *activeTurnTracking,
+	trackedUser agentproto.TurnItem,
+	hasTrackedUser bool,
+) {
+	if ev.PromptDropped {
+		completedTurn.PromptDropped = true
+	}
+	discardSet := make(map[string]bool, len(ev.DiscardSteerIDs)+len(ev.DiscardItemIDs))
+	for _, id := range ev.DiscardSteerIDs {
+		if clean := strings.TrimSpace(id); clean != "" {
+			discardSet[clean] = true
+		}
+	}
+	for _, id := range ev.DiscardItemIDs {
+		if clean := strings.TrimSpace(id); clean != "" {
+			discardSet[clean] = true
+		}
+	}
+	if len(discardSet) > 0 || ev.PromptDropped {
+		keptItems := completedTurn.Items[:0]
+		for _, it := range completedTurn.Items {
+			if it.ID != "" && discardSet[it.ID] {
+				continue
+			}
+			if ev.PromptDropped && it.Kind == "user" && it.Phase != "steer" {
+				continue
+			}
+			keptItems = append(keptItems, it)
+		}
+		completedTurn.Items = keptItems
+	}
+
+	var trackedSteers []agentproto.TurnItem
+	if tr != nil {
+		trackedSteers = tr.steeredUsers
+	}
 	hasPrimaryUser := false
 	existingIDs := make(map[string]bool, len(completedTurn.Items))
 	existingNotifs := make(map[string]bool, len(completedTurn.Items))
@@ -233,7 +290,7 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 			if it.Status == "running" || it.Status == "inProgress" || (it.Status == "" && turnStatus != "completed") {
 				if turnStatus == "interrupted" {
 					it.Status = "interrupted"
-				} else if (turnStatus == "failed" || turnStatus == "error") && it.Kind == "compaction" {
+				} else if (turnStatus == "failed" || turnStatus == "error") && (it.Kind == "compaction" || it.Kind == "plan" || it.Kind == "assistant" || it.Kind == "thought") {
 					it.Status = "failed"
 				} else {
 					it.Status = "completed"
@@ -272,7 +329,7 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 			}
 		}
 	}
-	if !hasPrimaryUser && hasTrackedUser {
+	if !hasPrimaryUser && hasTrackedUser && !ev.PromptDropped {
 		trackedUser.ID = completedTurn.TurnID + "-user"
 		if trackedUser.StartedAtMs <= 0 {
 			trackedUser.StartedAtMs = completedTurn.StartedAtMs
@@ -289,7 +346,7 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 		}
 	}
 	for _, st := range trackedSteers {
-		if st.ID != "" && existingIDs[st.ID] {
+		if st.ID != "" && (existingIDs[st.ID] || discardSet[st.ID]) {
 			continue
 		}
 		stCopy := cloneTurnItem(st)
@@ -306,7 +363,6 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 			existingNotifs[stCopy.Source+"\x00"+stCopy.Text+"\x00"+stCopy.Query] = true
 		}
 	}
-	return completedTurn, true
 }
 
 // persistProviderTurnSnapshot writes a completed turn from any ProviderSession-backed engine

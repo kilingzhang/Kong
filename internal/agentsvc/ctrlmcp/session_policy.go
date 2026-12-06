@@ -13,9 +13,9 @@ const (
 	ToolSessionList    = "session_list"
 	ToolSessionSearch  = "session_search"
 	ToolSessionTargets = "session_targets"
-	ToolSessionStart   = "session_start"
+	ToolSessionStart   = agentproto.CtrlMCPToolSessionStart
 	ToolSessionSend    = "session_send"
-	ToolSessionHandoff = "session_handoff"
+	ToolSessionHandoff = agentproto.CtrlMCPToolSessionHandoff
 	ToolSessionUpdate  = "session_update"
 	ToolSessionDelete  = "session_delete"
 )

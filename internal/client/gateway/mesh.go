@@ -749,6 +749,7 @@ func (g *Manager) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 			}
 		}
 	}
+	policyChanges := collectHostPolicyChanges(prevByID, prevByHostID, merged)
 	g.rt.Hosts = merged
 	g.rt.HostsHash = out.Hash
 	g.rt.HostsDiags = slices.Clone(out.Diagnostics)
@@ -778,6 +779,9 @@ func (g *Manager) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 
 	g.RebuildMergedAgentIndex()
 	g.host.InvalidateAllWindows()
+	for _, ch := range policyChanges {
+		g.host.NotifyRemoteDesktopRoutePolicyChanged(ch.recordID, ch.hostID, ch.prevRoute, ch.nextRoute, ch.prevP2P, ch.nextP2P)
+	}
 }
 
 // Refresh and reconcile mesh peer connections through the single active ingress server.

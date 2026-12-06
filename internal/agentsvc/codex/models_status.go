@@ -71,6 +71,14 @@ func (d *Driver) defaultReasoningEffortForModel(modelID string) string {
 	return ""
 }
 
+// effectiveCodexEffort resolves an explicit reasoning effort or falls back to the model's advertised default (#47811/#45953).
+func (d *Driver) effectiveCodexEffort(modelID, explicit string) string {
+	if eff := strings.TrimSpace(explicit); eff != "" {
+		return eff
+	}
+	return d.defaultReasoningEffortForModel(modelID)
+}
+
 func (d *Driver) agentModelSupportsFast(ctx context.Context, proc *appserver.Process, modelID string) bool {
 	if d.svc != nil {
 		models, _, _, _ := d.svc.CachedCodexCatalogSnapshot()

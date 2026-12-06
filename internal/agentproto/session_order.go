@@ -56,6 +56,8 @@ func CloneSession(s Session) Session {
 	s.ProviderThreads = slices.Clone(s.ProviderThreads)
 	s.Schedulers = s.Schedulers.Clone()
 	s.ResourceProtection = s.ResourceProtection.Clone()
+	s.UsageLimitRecovery = CloneUsageLimitRecoveryState(s.UsageLimitRecovery)
+	s.RestartRecovery = CloneRestartRecoveryState(s.RestartRecovery)
 	s.TurnStall = CloneSessionStallState(s.TurnStall)
 	s.Triage = CloneSessionTriageState(s.Triage)
 	s.TopPending = ClonePendingRequestSummary(s.TopPending)

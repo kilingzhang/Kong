@@ -53,3 +53,9 @@ func SampleProcessTable(ctx context.Context) ([]ProcessEntry, error) {
 	}
 	return entries, nil
 }
+
+func processHasEnvMarker(int, string) bool {
+	return false
+}
+
+func killProcessGroup(int, syscall.Signal, func(int, syscall.Signal) error) {}

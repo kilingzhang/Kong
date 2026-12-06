@@ -110,6 +110,7 @@ type Driver struct {
 	discoveredModel        map[string][]agentproto.ModelOption
 	announcedAutoFallbacks map[string]bool
 	announcedMCPAuth       map[string]map[string]bool
+	modelLedgers           map[string]protocol.ModelLedger
 }
 
 // NewDriver constructs a Claude Code ProviderDriver.
@@ -486,6 +487,71 @@ func (d *Driver) RuntimeModeLimits(_ context.Context, instanceID, cwd string) (a
 		},
 		Limits: limits,
 	}, nil
+}
+
+func (d *Driver) cloneModelLedger(nativeThreadID string) protocol.ModelLedger {
+	key := strings.TrimSpace(nativeThreadID)
+	if key == "" {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	src := d.modelLedgers[key]
+	if len(src) == 0 {
+		return nil
+	}
+	cp := make(protocol.ModelLedger, len(src))
+	for m, e := range src {
+		cp[m] = e
+	}
+	return cp
+}
+
+func (d *Driver) clearUnconfirmedClaudeThread(sessionID, nativeID string) {
+	if d == nil || d.svc == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(nativeID) == "" {
+		return
+	}
+	if _, snap, err := d.svc.UpdateSessionWithIndex(sessionID, func(st *agentproto.Session) {
+		st.DropProviderThreadByNativeID(nativeID)
+	}); err == nil {
+		d.svc.NotifyIndexChanged(d.svc.WithPendingCounts(snap))
+	}
+	hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sessionID)
+	if strings.TrimSpace(hist.ThreadID) == strings.TrimSpace(nativeID) {
+		hist.ThreadID = ""
+		d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sessionID, hist)
+	}
+}
+
+func (d *Driver) shouldSuppressAttachmentPromptSuggestion(sessionID, suggestion string) bool {
+	if d == nil || d.svc == nil || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	return d.svc.RepeatsAttachmentPromptSuggestion(sessionID, suggestion)
+}
+
+func (d *Driver) storeModelLedger(nativeThreadID string, ledger protocol.ModelLedger) {
+	key := strings.TrimSpace(nativeThreadID)
+	if key == "" {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if ledger == nil {
+		delete(d.modelLedgers, key)
+		return
+	}
+	if d.modelLedgers == nil {
+		d.modelLedgers = make(map[string]protocol.ModelLedger)
+	}
+	if len(d.modelLedgers) > 512 {
+		d.modelLedgers = make(map[string]protocol.ModelLedger)
+	}
+	cp := make(protocol.ModelLedger, len(ledger))
+	for m, e := range ledger {
+		cp[m] = e
+	}
+	d.modelLedgers[key] = cp
 }
 
 func (d *Driver) markAutoFallbackAnnounced(nativeThreadID string) bool {

@@ -306,13 +306,13 @@ func (s *Service) DeleteSessionWithOptions(ctx context.Context, sessionID string
 	if !ok {
 		return agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
+	s.cancelUsageLimitRecovery(sessionID)
 	s.cancelPendingRequestsForSession(sessionID, "cancelled")
 	s.clearActiveTurn(sessionID)
 	s.clearTurnCycleStartedAt(sessionID)
 	s.closeLiveProviderSession(sessionID)
 	s.takeTurnTracking(sessionID)
 	s.clearTurnSlotState(sessionID)
-	s.resetSchedulerLoopCount(sessionID)
 	if gw := s.Gateway(); gw != nil {
 		gw.RevokeSession(sessionID)
 	}
@@ -388,6 +388,7 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 	var rejectErr error
+	sameEngine := true
 	sess, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
 		if st.IsProviderNativeSubagent() {
 			rejectErr = errors.New("provider-native subagents run on their own")
@@ -398,6 +399,7 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 		if strings.TrimSpace(upd.Engine) != "" {
 			wantEngine = agentproto.NormalizeEngine(upd.Engine)
 		}
+		sameEngine = wantEngine == curEngine
 		if wantEngine != curEngine {
 			if st.HasActiveWork() || st.MessageCount > 0 || len(st.ProviderThreads) > 0 {
 				rejectErr = errors.New("cross-engine switch on a started session applies on the next sent message")
@@ -464,6 +466,13 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if changed {
+		if sameEngine {
+			if livePS := s.activeProviderSession(sessionID); livePS != nil && livePS.Alive() {
+				if q, ok := livePS.(pendingSelectionQueueSession); ok && s.isSessionBusyForQueue(sessionID, sess) {
+					q.QueuePendingSelection(sess.UserSelection)
+				}
+			}
+		}
 		s.notifyIndexChanged(snap)
 	}
 	return sess, s.withPendingCounts(snap), nil

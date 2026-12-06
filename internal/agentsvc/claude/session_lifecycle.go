@@ -55,8 +55,25 @@ type Session struct {
 }
 
 type activeTaskTail struct {
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu       sync.Mutex
+	stopping bool
+	stop     func()
+	cancel   context.CancelFunc
+	done     chan struct{}
+}
+
+// QueuePendingSelection records a mid-turn model/effort/tier selection change to apply
+// before subsequent autonomous wakes (#45824).
+func (s *Session) QueuePendingSelection(prof agentproto.ExecutionProfile) {
+	if s == nil {
+		return
+	}
+	cp := prof.Clone()
+	s.mu.Lock()
+	if !s.closed {
+		s.procState.pendingSelection = &cp
+	}
+	s.mu.Unlock()
 }
 
 type claudeStreamBlockState struct {
@@ -167,6 +184,7 @@ type claudeStartConfig struct {
 
 type claudeLaunchRuntime struct {
 	env               []string
+	cliMarker         string
 	pluginDirs        []string
 	cfgDir            string
 	cfg               agentproto.ClaudeConfig
@@ -211,13 +229,23 @@ func (s *Session) prepareStartConfigLocked() claudeStartConfig {
 }
 
 func (s *Session) resolveLaunchRuntime(ctx context.Context, resumeID string, startCfg *claudeStartConfig) claudeLaunchRuntime {
-	defaultOverrides := map[string]string{}
+	cliMarker := "KONG_CLAUDE_CLI=" + protocol.GenerateUUIDv4()
+	_, markerVal, _ := strings.Cut(cliMarker, "=")
+	defaultOverrides := map[string]string{
+		"KONG_CLAUDE_CLI": markerVal,
+	}
 	if strings.TrimSpace(resumeID) != "" {
 		defaultOverrides["MCP_CONNECTION_NONBLOCKING"] = "0"
 	}
 	env := s.driver.envForSession(s.providerInstanceID, s.cwd, defaultOverrides)
+	if !envHasKey(env, "KONG_CLAUDE_CLI") {
+		env = append(env, cliMarker)
+	}
 	if s.sessionID != "" {
 		env = append(env, "KONG_SESSION_ID="+s.sessionID)
+		if !envHasKey(env, "CLAUDE_CODE_TASK_LIST_ID") {
+			env = append(env, "CLAUDE_CODE_TASK_LIST_ID="+s.sessionID)
+		}
 	}
 	if s.cwd != "" {
 		env = append(env, "KONG_PROJECT_ROOT="+s.cwd)
@@ -227,6 +255,9 @@ func (s *Session) resolveLaunchRuntime(ctx context.Context, resumeID string, sta
 		pluginDirs = s.driver.pluginDirs(s.cwd)
 	}
 	cfgDir := settings.ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), env)
+	if strings.TrimSpace(resumeID) != "" && s.sessionID != "" {
+		settings.AdoptSessionTaskList(cfgDir, resumeID, s.sessionID)
+	}
 	cfg := s.driver.currentConfigForInstance(s.providerInstanceID)
 	parsedExtra := settings.ParseLaunchArgs(cfg.LaunchArgs, s.cwd)
 	bypassAvail := settings.ResolveBypassAvailability(cfgDir, s.cwd, parsedExtra.SettingsMap)
@@ -253,6 +284,7 @@ func (s *Session) resolveLaunchRuntime(ctx context.Context, resumeID string, sta
 	}
 	return claudeLaunchRuntime{
 		env:               env,
+		cliMarker:         cliMarker,
 		pluginDirs:        pluginDirs,
 		cfgDir:            cfgDir,
 		cfg:               cfg,
@@ -374,10 +406,15 @@ func (s *Session) startProcess(ctx context.Context, resumeID, resumeAt string, f
 	if fallbackSID != "" {
 		s.adoptFallbackConversation()
 	}
+	resumedExisting := strings.TrimSpace(resumeID) != "" && !forkSession && fallbackSID == ""
+	openedExisting := resumedExisting || forkSession || fallbackSID != ""
 	s.recordStartedProcess(claudeProcessStartInfo{
 		proc:          proc,
 		freshSID:      freshSID,
 		env:           rt.env,
+		cliMarker:     rt.cliMarker,
+		resumed:       resumedExisting,
+		preOpened:     openedExisting,
 		openedPerm:    rt.openedPerm,
 		reqPerm:       reqPerm,
 		resumeAt:      resumeAt,
@@ -429,6 +466,9 @@ type claudeProcessStartInfo struct {
 	proc          *claudeSDK.Session
 	freshSID      string
 	env           []string
+	cliMarker     string
+	resumed       bool
+	preOpened     bool
 	openedPerm    string
 	reqPerm       string
 	resumeAt      string
@@ -439,7 +479,25 @@ type claudeProcessStartInfo struct {
 	pluginDirs    []string
 }
 
+func envHasKey(env []string, key string) bool {
+	prefix := key + "="
+	for _, kv := range env {
+		if strings.HasPrefix(kv, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Session) recordStartedProcess(info claudeProcessStartInfo) {
+	spawnedAt := time.Now()
+	var prevLedger protocol.ModelLedger
+	if info.resumed && s.driver != nil {
+		prevLedger = s.driver.cloneModelLedger(s.NativeThreadID())
+	}
+	if info.proc != nil && info.proc.PID() > 0 && info.cliMarker != "" {
+		sharedDescendantTracker.RegisterMarker(info.proc.PID(), info.cliMarker, spawnedAt.Unix())
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.nativeThreadID == "" && info.freshSID != "" {
@@ -447,6 +505,11 @@ func (s *Session) recordStartedProcess(info claudeProcessStartInfo) {
 	}
 	s.proc = info.proc
 	s.procState.procEnv = info.env
+	s.procState.cliMarker = info.cliMarker
+	s.procState.cliSpawnedAt = spawnedAt
+	s.procState.resumedProcess = info.resumed
+	s.procState.startedClaudeVersion = ""
+	s.mcp.openedNativeThread = info.preOpened
 	s.procState.idleExited = false
 	s.procState.idlePinStartedAt = time.Time{}
 	if info.reqPerm != "" {
@@ -469,7 +532,11 @@ func (s *Session) recordStartedProcess(info claudeProcessStartInfo) {
 	s.procState.startedContextWindow = info.contextWindow
 	s.procState.startedPluginDirs = slices.Clone(info.pluginDirs)
 	s.procState.recycleForExtensionChange = false
-	s.usage.modelLedger = make(protocol.ModelLedger)
+	if prevLedger != nil {
+		s.usage.modelLedger = prevLedger
+	} else {
+		s.usage.modelLedger = make(protocol.ModelLedger)
+	}
 }
 
 func (s *Session) maybeAnnounceAutoFallback(turnID string) {
@@ -669,12 +736,17 @@ func (s *Session) onIdleTimeout() {
 		s.mu.Unlock()
 		return
 	}
-	hasNativeBg := s.runningBackgroundTaskCountLocked() > 0 || s.hasPendingWakeupLocked(time.Now())
+	hasProcessBoundBg := s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.heldWakeNotifications) > 0 || s.hasPendingWakeupLocked(time.Now())
 	guard := s.delegatedTaskWillWake
 	pinStart := s.procState.idlePinStartedAt
 	s.mu.Unlock()
 
-	if hasNativeBg || (guard != nil && guard()) {
+	if hasProcessBoundBg {
+		// Process-bound native Claude background tasks / held wakes stay alive while the CLI lives (#49438, #43854).
+		s.armIdleTimer()
+		return
+	}
+	if guard != nil && guard() {
 		now := time.Now()
 		s.mu.Lock()
 		if s.procState.idlePinStartedAt.IsZero() {
@@ -738,9 +810,13 @@ func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 	nativeID := s.nativeThreadID
 	idleExited := s.procState.idleExited
 	closed := s.closed
+	preInitFailure := !closed && !idleExited && !s.mcp.receivedInit && !s.mcp.openedNativeThread
+	if preInitFailure && s.nativeThreadID != "" {
+		s.nativeThreadID = ""
+	}
 	retryErr := s.turn.retryBudgetErr
 	unreadSteers := append([]pendingClaudeSteer(nil), s.turn.pendingSteers...)
-	hadBgTasks := s.runningBackgroundTaskCountLocked() > 0 || s.clearPendingWakeupLocked()
+	hadBgTasks := s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.heldWakeNotifications) > 0 || s.clearPendingWakeupLocked()
 	s.turn.activeTurnID = ""
 	s.turn.activeTurnDone = nil
 	s.turn.activePromptUUID = ""
@@ -757,14 +833,19 @@ func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 	leftoverTools := s.snapshotLeftoverInFlightToolsLocked()
 	s.tasks.inFlightTools = nil
 	s.tasks.pendingSubagentLaunches = nil
+	s.tasks.pendingSubagentFrames = nil
+	pollers := s.detachAllForkedSkillPollersLocked()
+	s.tasks.heldForkedSkillNotifications = nil
 	s.tasks.inFlightSubagents = nil
 	s.tasks.toolUseToTaskID = nil
 	s.tasks.foregroundTasks = nil
 	s.tasks.ignoredTaskIds = nil
 	s.tasks.activeBgTasks = nil
+	s.tasks.heldWakeNotifications = nil
 	s.tasks.bgTaskStartedAt = nil
 	s.tasks.bgTaskLastActivityAt = nil
 	s.tasks.bgTaskExtendedUntil = time.Time{}
+	s.tasks.monitorCallIDs = nil
 	s.tasks.monitorTasks = nil
 	s.tasks.scheduledWakeups = nil
 	s.stopBgWatchdogLocked()
@@ -789,7 +870,12 @@ func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 	s.usage.turnMeasuredSteps = 0
 	s.mu.Unlock()
 
+	stopForkedSkillPollers(pollers)
 	drainDetachedTaskTails(tails)
+	if preInitFailure && nativeID != "" && s.driver != nil {
+		s.driver.clearUnconfirmedClaudeThread(s.sessionID, nativeID)
+		nativeID = ""
+	}
 	s.finalizeRunningSubagentsOnExit(nativeID, closed || idleExited)
 
 	if hadBgTasks && activeTurn == "" {
@@ -824,12 +910,13 @@ func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 		}
 		s.emitLeftoverInFlightToolResults(nativeID, activeTurn, status, leftoverTools)
 		s.emitEvent(agentproto.SessionEvent{
-			Type:      "turn_completed",
-			SessionID: s.sessionID,
-			ThreadID:  nativeID,
-			TurnID:    activeTurn,
-			Status:    status,
-			Error:     errMsg,
+			Type:          "turn_completed",
+			SessionID:     s.sessionID,
+			ThreadID:      nativeID,
+			TurnID:        activeTurn,
+			Status:        status,
+			Error:         errMsg,
+			PromptDropped: preInitFailure,
 		})
 		if activeDone != nil {
 			close(activeDone)

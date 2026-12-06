@@ -102,6 +102,7 @@ func configureP2PClientOptions(
 		}
 		irohRelayHint := strings.TrimSpace(opts.IrohRelayURL)
 		irohDirectAddrs := append([]string(nil), opts.IrohDirectAddrs...)
+		var p2pPolicy kongproto.HostP2PPolicy
 		if rec, found, err := kongd.LookupHostRecord(localCfg.StateDir, selector); err == nil && found {
 			if strings.TrimSpace(opts.BearerToken) == "" {
 				opts.BearerToken = strings.TrimSpace(rec.Token)
@@ -115,6 +116,14 @@ func configureP2PClientOptions(
 			if len(rec.IrohDirectAddrs) > 0 {
 				irohDirectAddrs = append([]string(nil), rec.IrohDirectAddrs...)
 			}
+			p2pPolicy = kongproto.NormalizeHostP2PPolicy(rec.P2PPolicy)
+		}
+		relayOnly := p2pPolicy.RelayOnly()
+		if relayOnly {
+			if fixedRelay := strings.TrimSpace(p2pPolicy.RelayURL); fixedRelay != "" {
+				irohRelayHint = fixedRelay
+			}
+			irohDirectAddrs = nil
 		}
 		opts.IrohRelayURL = irohRelayHint
 		opts.IrohDirectAddrs = irohDirectAddrs
@@ -127,6 +136,7 @@ func configureP2PClientOptions(
 				EndpointID:  irohID,
 				RelayURL:    irohRelayHint,
 				DirectAddrs: irohDirectAddrs,
+				RelayOnly:   relayOnly,
 			})
 		}
 		return opts, nil

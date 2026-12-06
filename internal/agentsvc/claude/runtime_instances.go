@@ -586,7 +586,7 @@ func (d *Driver) scheduleClaudeIdleCompactionTimer(sessionID string) {
 	}
 	d.cancelClaudeIdleCompactionTimer(sid)
 	sess, _, ok := d.svc.FindSession(sid)
-	if !ok || sess.EffectiveEngine() != agentproto.EngineClaude || sess.ArchivedAt != nil {
+	if !ok || sess.EffectiveEngine() != agentproto.EngineClaude || sess.ArchivedAt != nil || sess.SettledAt != nil {
 		return
 	}
 	// Never auto-compact hidden subagent/sidechat children or sessions with pending approvals/merge-backs.
@@ -637,7 +637,7 @@ func (d *Driver) scheduleClaudeIdleCompactionTimer(sessionID string) {
 		delete(d.rt.idleCompactTimers, sid)
 		d.rt.mu.Unlock()
 		cur, _, found := d.svc.FindSession(sid)
-		if !found || cur.EffectiveEngine() != agentproto.EngineClaude || cur.ArchivedAt != nil || cur.Status == "running" ||
+		if !found || cur.EffectiveEngine() != agentproto.EngineClaude || cur.ArchivedAt != nil || cur.SettledAt != nil || cur.Status == "running" ||
 			d.svc.IsTurnActive(sid) || d.svc.PendingCountForSession(sid) > 0 ||
 			(cur.SideChat != nil && cur.SideChat.MergeBackPending) ||
 			d.svc.HasBackgroundWorkForSession(sid, time.Now()) || cur.UpdatedAt != expectedUpdatedAt {

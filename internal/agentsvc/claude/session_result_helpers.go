@@ -38,6 +38,7 @@ type claudeResultTurnSnapshot struct {
 	checkMCP            bool
 	hasSubagents        bool
 	hadCompactionTokens bool
+	armedHeldWakeup     bool
 }
 
 func (s *Session) finishSteeredAbortedSegmentLocked(res *protocol.ResultFrame, ledgerDelta *protocol.LedgerDeltaUsage) {
@@ -63,11 +64,10 @@ func (s *Session) finishSteeredAbortedSegmentLocked(res *protocol.ResultFrame, l
 	} else {
 		s.usage.steeredLedgerValid = false
 	}
-	if txt := strings.TrimSpace(res.Result); txt != "" {
-		if s.usage.steeredFallbackText != "" {
-			s.usage.steeredFallbackText += "\n\n" + txt
-		} else {
-			s.usage.steeredFallbackText = txt
+	immediateSegText := ""
+	if !s.stream.emittedAssistantText {
+		if txt := strings.TrimSpace(res.Result); txt != "" {
+			immediateSegText = txt
 		}
 	}
 	deferredThinking := s.stream.deferredThinkingText
@@ -75,6 +75,12 @@ func (s *Session) finishSteeredAbortedSegmentLocked(res *protocol.ResultFrame, l
 	s.stream.streamPromotedThinking = ""
 	turnID := s.turn.activeTurnID
 	nativeID := s.nativeThreadID
+	var segItemID string
+	if immediateSegText != "" {
+		s.stream.itemSeq++
+		segItemID = fmt.Sprintf("%s-assistant-%d", turnID, s.stream.itemSeq)
+	}
+	s.stream.emittedAssistantText = false
 	s.stream.streamedThinking = false
 	s.stream.streamedText = false
 	s.stream.streamBlocks = make(map[int]*claudeStreamBlockState)
@@ -89,6 +95,25 @@ func (s *Session) finishSteeredAbortedSegmentLocked(res *protocol.ResultFrame, l
 		s.streamTextChunk(nativeID, turnID, "thought", "reasoning_text_delta", deferredThinking)
 	}
 	s.flushOpenStreamItemWithStatus(nativeID, turnID, "interrupted")
+	if segItemID != "" {
+		nowMs := time.Now().UnixMilli()
+		s.emitEvent(agentproto.SessionEvent{
+			Type:      "item_completed",
+			SessionID: s.sessionID,
+			ThreadID:  nativeID,
+			TurnID:    turnID,
+			ItemID:    segItemID,
+			Status:    "completed",
+			Item: &agentproto.TurnItem{
+				ID:            segItemID,
+				Kind:          "assistant",
+				Text:          immediateSegText,
+				Status:        "completed",
+				StartedAtMs:   nowMs,
+				CompletedAtMs: nowMs,
+			},
+		})
+	}
 }
 
 func (s *Session) snapshotAndResetTurnResultStateLocked(reportedWindows map[string]int64) claudeResultTurnSnapshot {
@@ -163,6 +188,15 @@ func (s *Session) snapshotAndResetTurnResultStateLocked(reportedWindows map[stri
 	snap.tails = s.detachAllTaskTailsLocked()
 	s.stream.streamedThinking = false
 	s.stream.streamedText = false
+	heldWakeCount := len(s.tasks.heldWakeNotifications)
+	s.tasks.heldWakeNotifications = nil
+	s.tasks.heldForkedSkillNotifications = nil
+	s.tasks.monitorCallIDs = nil
+	armedHeldWake := false
+	if heldWakeCount > 0 && s.runningBackgroundTaskCountLocked() == 0 {
+		armedHeldWake = s.armPendingWakeupLocked()
+	}
+	snap.armedHeldWakeup = armedHeldWake
 	s.mu.Unlock()
 	return snap
 }
@@ -466,6 +500,16 @@ func (s *Session) finishClaudeResultTurnAndSteers(snap *claudeResultTurnSnapshot
 		Error:     errMsg,
 		ResetAt:   resetAt,
 	})
+	if snap.armedHeldWakeup {
+		s.emitEvent(agentproto.SessionEvent{
+			Type:                    "background_tasks_changed",
+			SessionID:               s.sessionID,
+			ThreadID:                snap.nativeID,
+			TurnID:                  snap.turnID,
+			BackgroundTaskCount:     0,
+			BackgroundWakeupPending: true,
+		})
+	}
 	if shouldRequeueUnread {
 		if status == "interrupted" || status == "cancelled" {
 			var texts []string

@@ -339,7 +339,7 @@ func (s *Controller) renderHoverCardPreviewSection(c *ui.Context, spec hoverCard
 		} else if prev.RiskLevel == agentproto.ApprovalRiskHigh {
 			statusColor = statusColors.Failed
 		}
-	case "loop", "stalled":
+	case "stalled":
 		statusColor = statusColors.Pending
 	case "running":
 		statusColor = statusColors.Running
@@ -361,7 +361,7 @@ func (s *Controller) renderHoverCardPreviewSection(c *ui.Context, spec hoverCard
 				kit.RenderPixelPendingBeacon(c, 8, t.Dark, kit.SidebarStatusSpritePalette(statusColor))
 			case "running":
 				kit.RenderPixelOrbitSpinner(c, 10, t.Dark, kit.SidebarStatusSpritePalette(statusColor), disableMotion)
-			case "loop", "stalled", "error", "plan_ready":
+			case "stalled", "error", "plan_ready":
 				ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColor).Shrink(0)
 			case "idle":
 				if spec.sess.HasUnread {
@@ -383,7 +383,7 @@ func (s *Controller) renderHoverCardPreviewSection(c *ui.Context, spec hoverCard
 		}
 		if prev.Snippet != "" {
 			snippetTone := sideTones.TitleRecede
-			if prev.StatusKind == "error" || prev.StatusKind == "loop" {
+			if prev.StatusKind == "error" {
 				snippetTone = statusColor
 			}
 			s.renderSessionPreviewSnippet(c, t, spec.sess, prev, previewSnippetOpts{maxLines: 3, fontSize: 11.5, lineHeight: 1.42}, snippetTone)
@@ -520,7 +520,7 @@ func (s *Controller) renderHoverCardActions(c *ui.Context, spec hoverCardPreview
 		ui.Row(c.Key("hover-card-actions")).FillWidth().Margin(2, 0, 0, 0).Gap(5).AlignItems(ui.Center).Children(func() {
 			addBtn("hover-open-reply-"+sess.ID, tx.SidebarHoverOpenReply(), ui.RGBA(255, 255, 255, 1), p.Accent, ui.Color{}, openSession)
 		})
-	case prev.StatusKind == "loop" || prev.StatusKind == "error":
+	case prev.StatusKind == "error":
 		ui.Row(c.Key("hover-card-actions")).FillWidth().Margin(2, 0, 0, 0).Gap(5).Wrap().AlignItems(ui.Center).Children(func() {
 			if prev.CanRetry {
 				addBtn("hover-retry-"+sess.ID, tx.SidebarHoverRetry(), ui.RGBA(255, 255, 255, 1), p.Accent, ui.Color{}, func() {

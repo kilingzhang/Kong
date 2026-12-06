@@ -203,66 +203,6 @@ func (s *Service) SpawnChildSession(ctx context.Context, opts SpawnChildSessionO
 	return child, nil
 }
 
-// WakeSession starts or enqueues a continuation turn on sessionID with optional profile override and handoff context.
-func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
-	_, err := s.wakeSessionDetailed(ctx, sessionID, prompt, override, handoff)
-	return err
-}
-
-func (s *Service) wakeSessionDetailed(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) (string, error) {
-	if err := s.checkSessionCreationPolicy(sessionID); err != nil {
-		return "", err
-	}
-	if ctx != nil && ctx.Err() != nil {
-		return "", ctx.Err()
-	}
-	sess, _, ok := s.store.FindSession(sessionID)
-	if !ok {
-		return "", ErrSessionNotFound
-	}
-	if sess.ResourcePaused() {
-		return "", agentproto.ErrResourcePaused
-	}
-	// Detach woken turn lifetime from transient caller contexts (e.g. HTTP /mcp tool requests)
-	// and bind it to the Service lifecycle instead.
-	wakeCtx := s.serviceRunCtx()
-	opts := agentproto.TurnOptions{
-		RuntimeMode:     sess.RuntimeMode,
-		IsSchedulerTurn: true,
-		SkipTranslation: true,
-	}
-	if override != nil {
-		cp := override.Clone()
-		opts.ProfileOverride = &cp
-	}
-	if handoff != nil {
-		hb := *handoff
-		hb.RecentCommands = slices.Clone(handoff.RecentCommands)
-		hb.TouchedFiles = slices.Clone(handoff.TouchedFiles)
-		hb.UserQueuedDelta = slices.Clone(handoff.UserQueuedDelta)
-		opts.Handoff = &hb
-	}
-	if sess.Schedulers.Swarm != nil {
-		// Swarm members must never have duplicate overlapping or queued wake turns:
-		// if a turn is already active/starting, unread board messages are caught by
-		// BeforeTurnStart, P3 ParkGuard [31], or P4 IdleObserver.
-		if s.isSessionBusyForQueue(sessionID, sess) {
-			return "", nil
-		}
-		epoch, reserved := s.tryReserveTurnSlot(sessionID, 0, false)
-		if !reserved {
-			return "", nil
-		}
-		_, _, err := s.executeScheduledOrDirectTurnWithEpoch(wakeCtx, sessionID, prompt, opts, epoch)
-		return "", err
-	}
-	if s.isSessionBusyForQueue(sessionID, sess) {
-		return s.enqueueSchedulerWakeTurnDetailed(sessionID, prompt, opts)
-	}
-	_, _, err := s.StartTurnWithOptions(wakeCtx, sessionID, prompt, opts)
-	return "", err
-}
-
 // InterruptSession cancels the currently running turn on sessionID, if any.
 func (s *Service) InterruptSession(ctx context.Context, sessionID string) error {
 	return s.InterruptTurn(ctx, sessionID)
@@ -281,7 +221,6 @@ func (s *Service) CloseChildSession(ctx context.Context, sessionID string, delet
 	s.closeLiveProviderSession(sessionID)
 	s.takeTurnTracking(sessionID)
 	s.clearTurnSlotState(sessionID)
-	s.resetSchedulerLoopCount(sessionID)
 	if gw := s.Gateway(); gw != nil {
 		gw.RevokeSession(sessionID)
 	}

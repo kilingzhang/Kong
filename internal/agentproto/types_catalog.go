@@ -534,6 +534,7 @@ type PendingRequest struct {
 	NetworkPolicyAmendment *NetworkPolicyRule  `json:"networkPolicyAmendment,omitempty"`
 	NetworkHost            string              `json:"networkHost,omitempty"`
 	NetworkProtocol        string              `json:"networkProtocol,omitempty"`
+	PushHooks              []string            `json:"pushHooks,omitempty"`
 	Changes                []FileChangeSummary `json:"changes,omitempty"`
 	Permissions            *PermissionSummary  `json:"permissions,omitempty"`
 	Questions              []PendingQuestion   `json:"questions,omitempty"`

@@ -35,6 +35,13 @@ var ErrUnsupportedCapability = errors.New("capability unsupported by provider")
 // in place and must be reopened/reloaded so control tools (e.g. goal_complete) are exposed.
 var ErrDynamicMCPNotSupported = errors.New("dynamic mcp server update not supported")
 
+// ErrSteerNeedsOwnTurn indicates a steer prompt contains skills that must start their own turn
+// rather than injecting mid-turn into a live session.
+var ErrSteerNeedsOwnTurn = errors.New("Skills can't join a running turn; this message will run when the turn ends.")
+
+// ErrTurnStartAbortedBeforeSend indicates a turn start was interrupted before dispatch on the wire.
+var ErrTurnStartAbortedBeforeSend = errors.New("turn start interrupted before dispatch")
+
 // ErrDriverClosed indicates a ProviderDriver has already been closed and cannot open or drive sessions.
 var ErrDriverClosed = errors.New("provider driver is closed")
 
@@ -52,6 +59,8 @@ const (
 type ProviderTurnRequest struct {
 	SessionID            string
 	TurnIDHint           string
+	ClientMessageID      string
+	OnTurnStartSent      func() bool
 	Prompt               string
 	RawPrompt            string
 	TitleSeed            string

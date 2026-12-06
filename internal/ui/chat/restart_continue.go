@@ -58,6 +58,11 @@ func AgentSessionCanAutoContinueAfterRestart(sess agentproto.Session, serverStar
 	if sess.ResourcePaused() || sess.Status != "interrupted" || !sess.InterruptedByRestart {
 		return false
 	}
+	if rec := sess.RestartRecovery; rec != nil {
+		if rec.SettledOverride == "settled" || rec.ContinuationChain > 3 {
+			return false
+		}
+	}
 	if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.IsCreation() {
 		return false
 	}

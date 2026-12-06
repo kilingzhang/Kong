@@ -42,6 +42,20 @@ func (a *Controller) renderCodexComposerBanner(
 		(st.Account.RequiresOpenaiAuth && !st.Account.SignedIn) {
 		a.renderCodexSignInBanner(c, p, tx, blkKey, serverID, st)
 	}
+	if blk != nil && blk.SessionID != "" {
+		if sv := a.State.Sessions[blk.SessionID]; sv != nil && sv.Startup.Phase != "" {
+			msg := tx.CodexStartingResume()
+			if sv.Startup.Phase == "mcp" && strings.TrimSpace(sv.Startup.Detail) != "" {
+				msg = tx.CodexStartingMcpFmt(strings.TrimSpace(sv.Startup.Detail))
+			}
+			a.renderAgentPillNotice(c, p, agentPillNotice{
+				key:        "codex-startup-phase-" + blkKey + "-" + blk.SessionID,
+				status:     "info",
+				message:    msg,
+				occurrence: sv.Startup.Phase + "|" + sv.Startup.Detail,
+			}, nil)
+		}
+	}
 }
 
 func (a *Controller) renderCodexSignInBanner(

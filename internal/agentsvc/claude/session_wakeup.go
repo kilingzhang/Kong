@@ -3,6 +3,7 @@
 package claude
 
 import (
+	"context"
 	"kong/internal/agentproto"
 	"time"
 )
@@ -101,9 +102,14 @@ func (s *Session) ensureAutonomousTurn() (turnID, nativeID string) {
 	turnID, nativeID, _, tails, _ = s.resetClaudeTurnStateLocked("")
 	s.turn.activePromptUUID = ""
 	s.turn.turnPromptUUIDs = nil
+	pendingSel := s.procState.pendingSelection
+	s.procState.pendingSelection = nil
 	proc := s.proc
 	s.mu.Unlock()
 
+	if pendingSel != nil {
+		go s.applyPendingSelectionBeforeWake(*pendingSel)
+	}
 	drainDetachedTaskTails(tails)
 	if proc != nil && proc.PID() > 0 {
 		sharedDescendantTracker.MarkWorking(proc.PID())
@@ -116,4 +122,10 @@ func (s *Session) ensureAutonomousTurn() (turnID, nativeID string) {
 		Status:    "running",
 	})
 	return turnID, nativeID
+}
+
+func (s *Session) applyPendingSelectionBeforeWake(sel agentproto.ExecutionProfile) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = s.SwitchSelectionInSession(ctx, sel.Model, sel.Effort, sel.ServiceTier, sel.ContextWindow, sel.AlwaysThinking, sel.Ultracode)
 }

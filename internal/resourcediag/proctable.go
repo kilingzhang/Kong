@@ -26,3 +26,12 @@ func ProcessCommandLine(pid int) (string, bool) {
 	}
 	return processCommandLine(pid)
 }
+
+// ProcessHasEnvEntry reports whether pid's process environment contains an exact `KEY=VALUE` entry,
+// using native OS inspection without spawning any subprocesses.
+func ProcessHasEnvEntry(pid int, entry string) bool {
+	if pid <= 0 || entry == "" {
+		return false
+	}
+	return processHasEnvEntry(pid, entry)
+}

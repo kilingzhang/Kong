@@ -715,12 +715,17 @@ func (a *app) saveRemoteHostPolicies(rec kongproto.HostRecord, route kongproto.H
 			if gw.ID != rec.ID {
 				continue
 			}
+			prevRoute := kongproto.NormalizeHostRoutePolicy(gw.RoutePolicy)
+			prevP2P := kongproto.NormalizeHostP2PPolicy(gw.P2PPolicy)
 			gw.RoutePolicy = route
 			gw.P2PPolicy = p2p
 			if err := store.Put(gw); err != nil {
 				return
 			}
 			a.gwMgr().StartOrUpdateMobileHostConnector(true)
+			if a.subsystems.remoteDesktop != nil && (prevRoute != route || prevP2P != p2p) {
+				a.subsystems.remoteDesktop.NotifyHostRoutePolicyChanged(gw.ID, gw.HostID, prevRoute, route, prevP2P, p2p)
+			}
 			a.invalidateAllWindows()
 			return
 		}

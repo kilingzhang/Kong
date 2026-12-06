@@ -182,6 +182,18 @@ func (h *gatewayHost) InvalidateAgentCodeLinkCachesForServer(sid string) {
 func (h *gatewayHost) NotifyRemoteDesktopNetworkOrHostReady(hostID string) {
 	h.a.remoteDesktop().NotifyNetworkOrHostReady(hostID)
 }
+func (h *gatewayHost) NotifyRemoteDesktopRoutePolicyChanged(recordID, hostID string, prevRoute, nextRoute kongproto.HostRoutePolicy, prevP2P, nextP2P kongproto.HostP2PPolicy) {
+	if h.a.subsystems.remoteDesktop == nil {
+		return
+	}
+	h.a.subsystems.remoteDesktop.NotifyHostRoutePolicyChanged(recordID, hostID, prevRoute, nextRoute, prevP2P, nextP2P)
+}
+func (h *gatewayHost) NotifyRemoteDesktopHostRouteChanged(recordID, hostID, activeChannel, activeEndpoint string) {
+	if h.a.subsystems.remoteDesktop == nil {
+		return
+	}
+	h.a.subsystems.remoteDesktop.NotifyHostActiveRouteChanged(recordID, hostID, activeChannel, activeEndpoint)
+}
 
 func (h *gatewayHost) SetWorkspaceSection(section string) error {
 	if section != sectionWorkspace && section != sectionAppearance {

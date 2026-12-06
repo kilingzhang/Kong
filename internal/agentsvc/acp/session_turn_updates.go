@@ -17,7 +17,10 @@ func (s *Session) handleSessionToolCallUpdate(tc protocol.ToolCallUpdate, turnID
 		return
 	}
 	status := strings.ToLower(strings.TrimSpace(tc.Status))
-	isTerminal := status == "completed" || status == "failed" || status == "error"
+	if status == "cancelled" {
+		status = "interrupted"
+	}
+	isTerminal := status == "completed" || status == "failed" || status == "error" || status == "interrupted"
 
 	deltaCmd, deltaCwd := protocol.ParseToolRawInput(tc.RawInput)
 	nowMs := time.Now().UnixMilli()
@@ -26,56 +29,32 @@ func (s *Session) handleSessionToolCallUpdate(tc protocol.ToolCallUpdate, turnID
 	if s.inFlightTools == nil {
 		s.inFlightTools = make(map[string]inFlightACPTool)
 	}
-	meta, hasMeta := s.inFlightTools[toolCallID]
-	shouldFlushOpen := !hasMeta && !s.hasOpenAssistantCodeBlockLocked()
+	meta, hasMeta, fromOutliving, resolvedTurnID, ok := s.lookupACPToolUpdateLocked(toolCallID, turnID, nowMs)
+	if !ok {
+		s.mu.Unlock()
+		return
+	}
+	turnID = resolvedTurnID
+	shouldFlushOpen := turnID != "" && !hasMeta && !s.hasOpenAssistantCodeBlockLocked()
 	var flushedEv agentproto.SessionEvent
 	var hasFlushed bool
 	if shouldFlushOpen {
 		flushedEv, hasFlushed = s.closeOpenStreamLocked(nativeID, turnID, "completed")
 	}
-	if !hasMeta {
-		meta = inFlightACPTool{
-			ItemKind:    "mcp_tool",
-			StepKind:    agentsvc.StepKindToolCall,
-			Cwd:         s.cwd,
-			StartedAtMs: nowMs,
-		}
-	} else if meta.StartedAtMs <= 0 {
-		meta.StartedAtMs = nowMs
-	}
-	if rawKind := strings.TrimSpace(tc.Kind); rawKind != "" {
-		switch strings.ToLower(rawKind) {
-		case "execute", "command", "bash", "shell":
-			meta.ItemKind = "command"
-			meta.StepKind = agentsvc.StepKindCommand
-		case "edit", "write", "file_change":
-			meta.ItemKind = "file_change"
-			meta.StepKind = agentsvc.StepKindFileChange
-		}
-	}
-	if title := strings.TrimSpace(tc.Title); title != "" {
-		meta.ToolName = title
-	}
-	if deltaCmd != "" {
-		meta.Command = deltaCmd
-	}
-	if deltaCwd != "" {
-		meta.Cwd = deltaCwd
-	}
-	if meta.Cwd == "" {
-		meta.Cwd = s.cwd
-	}
-	if meta.StepKind == agentsvc.StepKindCommand && meta.Command == "" && meta.ToolName != "" {
-		meta.Command = meta.ToolName
-	}
+	applyACPToolUpdateMetadata(&meta, tc, s.cwd, deltaCmd, deltaCwd)
 
 	alreadyStarted := meta.Started
 	if isTerminal {
 		delete(s.inFlightTools, toolCallID)
+		delete(s.bg.outlivingBgTools, toolCallID)
+		delete(s.bg.carryoverSubagents, toolCallID)
 		if status == "completed" && (strings.HasPrefix(toolCallID, "acp-compaction:") || strings.EqualFold(strings.TrimSpace(tc.Kind), "compaction")) {
 			s.turnSawCompaction = true
 			s.lastUsedTokens = 0
 		}
+	} else if fromOutliving {
+		meta.Started = true
+		s.bg.outlivingBgTools[toolCallID] = meta
 	} else {
 		meta.Started = true
 		s.inFlightTools[toolCallID] = meta
@@ -293,4 +272,66 @@ func (s *Session) handleSessionPlanUpdate(upd protocol.PlanUpdate, turnID, nativ
 			CompletedAtMs: nowMs,
 		},
 	})
+}
+
+func (s *Session) lookupACPToolUpdateLocked(toolCallID, turnID string, nowMs int64) (inFlightACPTool, bool, bool, string, bool) {
+	meta, hasMeta := s.inFlightTools[toolCallID]
+	fromOutliving := false
+	if !hasMeta && turnID == "" {
+		meta, hasMeta = s.bg.outlivingBgTools[toolCallID]
+		if !hasMeta {
+			return inFlightACPTool{}, false, false, "", false
+		}
+		fromOutliving = true
+		if meta.TurnID != "" {
+			turnID = meta.TurnID
+		} else {
+			turnID = s.lastTurnID
+		}
+	}
+	if !hasMeta {
+		meta = inFlightACPTool{
+			TurnID:      turnID,
+			ItemKind:    "mcp_tool",
+			StepKind:    agentsvc.StepKindToolCall,
+			Cwd:         s.cwd,
+			StartedAtMs: nowMs,
+		}
+	} else {
+		if meta.TurnID == "" && turnID != "" {
+			meta.TurnID = turnID
+		}
+		if meta.StartedAtMs <= 0 {
+			meta.StartedAtMs = nowMs
+		}
+	}
+	return meta, hasMeta, fromOutliving, turnID, true
+}
+
+func applyACPToolUpdateMetadata(meta *inFlightACPTool, tc protocol.ToolCallUpdate, defaultCwd, deltaCmd, deltaCwd string) {
+	if rawKind := strings.TrimSpace(tc.Kind); rawKind != "" {
+		switch strings.ToLower(rawKind) {
+		case "execute", "command", "bash", "shell":
+			meta.ItemKind = "command"
+			meta.StepKind = agentsvc.StepKindCommand
+		case "edit", "write", "file_change":
+			meta.ItemKind = "file_change"
+			meta.StepKind = agentsvc.StepKindFileChange
+		}
+	}
+	if title := strings.TrimSpace(tc.Title); title != "" {
+		meta.ToolName = title
+	}
+	if deltaCmd != "" {
+		meta.Command = deltaCmd
+	}
+	if deltaCwd != "" {
+		meta.Cwd = deltaCwd
+	}
+	if meta.Cwd == "" {
+		meta.Cwd = defaultCwd
+	}
+	if meta.StepKind == agentsvc.StepKindCommand && meta.Command == "" && meta.ToolName != "" {
+		meta.Command = meta.ToolName
+	}
 }

@@ -15,10 +15,15 @@ type claudeProcLifecycle struct {
 	idleTimer                 *time.Timer
 	idlePinStartedAt          time.Time
 	procEnv                   []string
+	cliMarker                 string
+	cliSpawnedAt              time.Time
+	resumedProcess            bool
+	pendingSelection          *agentproto.ExecutionProfile
 	startedBinaryRealPath     string
 	startedWithModel          string
 	startedPinnedAlias        string
 	startedContextWindow      string
+	startedClaudeVersion      string
 	startedPluginDirs         []string
 	recycleForExtensionChange bool
 }
@@ -35,6 +40,7 @@ type claudeMCPSessionState struct {
 	openedPermissionMode    string
 	activePermissionMode    string
 	receivedInit            bool
+	openedNativeThread      bool
 }
 
 type claudeTurnExecState struct {
@@ -53,6 +59,7 @@ type claudeTurnExecState struct {
 	unansweredTimer    *time.Timer
 	retryBudgetErr     string
 	retryBudgetTimer   *time.Timer
+	retryBudgetGen     uint64
 	rejectedRateLimits map[string]int64 // bucket -> resetsAt unix seconds
 	announcedLimits    map[string]bool
 }
@@ -79,34 +86,39 @@ type claudeStreamDecodeState struct {
 }
 
 type claudeTaskTrackerState struct {
-	wfProjectMu             sync.Mutex
-	inFlightTools           map[string]inFlightClaudeTool
-	pendingSubagentLaunches map[string]pendingClaudeSubagentLaunch
-	taskTails               map[string]*activeTaskTail
-	taskChecklist           protocol.TaskChecklistState
-	inFlightSubagents       map[string]string                // taskID -> toolUseID (foreground + background subagents)
-	toolUseToTaskID         map[string]string                // toolUseID -> taskID (subagents + background tasks)
-	subagents               map[string]*claudeSubagentRecord // taskID -> session-scoped subagent card metadata
-	recentForkParents       map[string]*claudeSubagentRecord // forked-command-<skill> -> settled subagent card until turn end
-	foregroundTasks         map[string]bool                  // taskID -> true (reconciled on turn end)
-	ignoredTaskIds          map[string]bool                  // non-subagent Claude taskIDs whose task_progress must not route into subagents
-	activeBgTasks           map[string]string                // taskID -> description (ONLY genuinely backgrounded commands/subagents/monitors/wakeups)
-	bgTaskStartedAt         map[string]time.Time
-	bgTaskLastActivityAt    map[string]time.Time
-	bgTaskExtendedUntil     time.Time
-	bgTaskStalledSinceMs    int64
-	bgTaskStall             *agentproto.SessionStallState
-	bgWatchdogTimer         *time.Timer
-	bgWatchdogGen           uint64
-	monitorTasks            map[string]bool
-	scheduledWakeups        map[string]bool
-	stopTaskWaiters         map[string]chan struct{}
-	pendingWakeupUntil      time.Time
-	pendingWakeupTimer      *time.Timer
-	pendingWakeupGen        uint64
-	turnStepCount           int
-	turnHasSubagents        bool
-	turnRootModels          map[string]bool
+	wfProjectMu                  sync.Mutex
+	inFlightTools                map[string]inFlightClaudeTool
+	pendingSubagentLaunches      map[string]pendingClaudeSubagentLaunch
+	pendingSubagentFrames        map[string][]pendingSubagentFrame
+	forkedSkillPollers           map[string]*forkedSkillPoller
+	heldForkedSkillNotifications map[string]heldForkedSkillNotification
+	taskTails                    map[string]*activeTaskTail
+	taskChecklist                protocol.TaskChecklistState
+	inFlightSubagents            map[string]string                // taskID -> toolUseID (foreground + background subagents)
+	toolUseToTaskID              map[string]string                // toolUseID -> taskID (subagents + background tasks)
+	subagents                    map[string]*claudeSubagentRecord // taskID -> session-scoped subagent card metadata
+	recentForkParents            map[string]*claudeSubagentRecord // forked-command-<skill> -> settled subagent card until turn end
+	foregroundTasks              map[string]bool                  // taskID -> true (reconciled on turn end)
+	ignoredTaskIds               map[string]bool                  // non-subagent Claude taskIDs whose task_progress must not route into subagents
+	activeBgTasks                map[string]string                // taskID -> description (ONLY genuinely backgrounded commands/subagents/monitors/wakeups)
+	heldWakeNotifications        map[string]bool                  // wake-eligible background taskIDs settled mid-reply that must keep idle pin across turn result
+	bgTaskStartedAt              map[string]time.Time
+	bgTaskLastActivityAt         map[string]time.Time
+	bgTaskExtendedUntil          time.Time
+	bgTaskStalledSinceMs         int64
+	bgTaskStall                  *agentproto.SessionStallState
+	bgWatchdogTimer              *time.Timer
+	bgWatchdogGen                uint64
+	monitorCallIDs               map[string]bool // tool_use IDs for Monitor calls even when reported as local_bash
+	monitorTasks                 map[string]bool
+	scheduledWakeups             map[string]bool
+	stopTaskWaiters              map[string]chan struct{}
+	pendingWakeupUntil           time.Time
+	pendingWakeupTimer           *time.Timer
+	pendingWakeupGen             uint64
+	turnStepCount                int
+	turnHasSubagents             bool
+	turnRootModels               map[string]bool
 }
 
 type claudeUsageLedgerState struct {

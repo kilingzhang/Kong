@@ -189,6 +189,7 @@ func (s *Session) evaluateCanUseTool(ctx context.Context, turnID string, payload
 		BypassOverride:          activePerm == "bypassPermissions" || activePerm == "auto" || hasMatchedAsk,
 		DecisionReason:          reason,
 		SuppressAlwaysAllowRule: payload.SuppressAlwaysAllowRule,
+		PushHooks:               agentsvc.DetectGitPushRepoHooks(s.cwd, commandStr),
 	})
 	if err != nil {
 		return denyWithToolUseID(payload.ToolUseID, err.Error())

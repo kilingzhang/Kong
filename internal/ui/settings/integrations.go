@@ -93,7 +93,6 @@ func (s *Controller) sessionsSettings(c *ui.Context, p kit.Palette, card ui.Colo
 		return
 	}
 	s.followUpBehaviorCard(c, p, card)
-	s.loopGuardCard(c, p, card)
 
 	archivedCount := len(s.archiveSettingsSessions())
 	kit.SettingsHeading(c, p, tx.CatArchive())

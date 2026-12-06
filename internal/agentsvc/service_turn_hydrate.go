@@ -24,7 +24,10 @@ func (s *Service) StartTurnWithOptions(ctx context.Context, sessionID, prompt st
 		return agentproto.Session{}, "", agentproto.ErrResourcePaused
 	}
 	s.consumeRestartInterruption(sessionID)
-	s.clearSessionLoopAlert(sessionID)
+	if !opts.IsSchedulerTurn {
+		s.cancelUsageLimitRecovery(sessionID)
+		s.resetRestartContinuationOnManualTurn(sessionID)
+	}
 	return s.startTurnWithScheduling(ctx, sessionID, prompt, opts)
 }
 
@@ -63,6 +66,7 @@ func (s *Service) interruptTurn(ctx context.Context, sessionID string, pauseGoal
 	if sess.ResourcePaused() {
 		return agentproto.ErrResourcePaused
 	}
+	s.cancelUsageLimitRecovery(sessionID)
 	if sess.IsSubagent() {
 		return s.interruptSubagentChild(ctx, sess)
 	}
@@ -284,7 +288,7 @@ func (s *Service) hydrateSessionFresh(ctx context.Context, sessionID string) (ag
 // describes, taken from the history a hydrate just loaded.
 func (s *Service) backfillTriageSummaryMarkdown(sessionID string, turns []agentproto.HydrateTurn) {
 	sess, _, ok := s.store.FindSession(sessionID)
-	if !ok || sess.HasActiveWork() || sess.Triage == nil || sess.Triage.LoopAlert != nil ||
+	if !ok || sess.HasActiveWork() || sess.Triage == nil ||
 		sess.Triage.Summary == "" || sess.Triage.SummaryMarkdown != "" {
 		return
 	}
