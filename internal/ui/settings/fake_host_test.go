@@ -61,6 +61,8 @@ type fakeHost struct {
 	serverRT      gateway.ServerRuntime
 	providerStat  agentchat.ProviderStatusState
 	claude        agentproto.ClaudeStatus
+	agyStatus     agentproto.AntigravityStatus
+	agyLoaded     bool
 	codexBin      agentchat.CodexBinUIState
 	codexStatus   agentproto.DaemonStatus
 	codexLoaded   bool
@@ -291,7 +293,7 @@ func (f *fakeHost) RefreshCodexStatusForServerAsync(_ string) {}
 func (f *fakeHost) ApplyCodexStatus(_ string, _ agentproto.DaemonStatus) {
 }
 func (f *fakeHost) AntigravityStatusForServer(_ string) (agentproto.AntigravityStatus, bool) {
-	return agentproto.AntigravityStatus{}, false
+	return f.agyStatus, f.agyLoaded
 }
 func (f *fakeHost) AntigravityLoadingForServer(_ string) bool                       { return false }
 func (f *fakeHost) ApplyAntigravityStatus(_ string, _ agentproto.AntigravityStatus) {}

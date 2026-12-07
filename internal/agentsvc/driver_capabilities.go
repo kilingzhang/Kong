@@ -33,6 +33,15 @@ type StatusProvider interface {
 	Configure(ctx context.Context, cfg json.RawMessage) (agentproto.ProviderStatusSnapshot, error)
 }
 
+// RuntimeRestarter is optionally implemented by a ProviderDriver that keeps long-lived
+// child processes and can restart them on demand so newly saved settings apply without
+// waiting for the next natural recycle. Without force, RestartRuntime only restarts when
+// no work is in flight and reports deferred=true otherwise; with force it interrupts
+// active work.
+type RuntimeRestarter interface {
+	RestartRuntime(force bool) (restarted bool, deferred bool)
+}
+
 // BinaryManagerProvider is optionally implemented by a ProviderDriver that manages
 // installing, updating, configuring, and removing its CLI runtime binary.
 type BinaryManagerProvider interface {
@@ -581,6 +590,27 @@ func (s *Service) ProviderBinaryUninstall(ctx context.Context, driver string) (a
 }
 
 // ProviderAuthConfigure updates authentication configuration for driver.
+// ProviderRestartRuntime restarts driver's long-lived child processes so saved settings
+// apply on the next turn, then returns a fresh status snapshot.
+func (s *Service) ProviderRestartRuntime(ctx context.Context, driver string, force bool) (agentproto.ProviderRuntimeRestartResponse, error) {
+	eng := agentproto.NormalizeEngine(driver)
+	drv, ok := s.DriverForEngine(eng)
+	if !ok {
+		return agentproto.ProviderRuntimeRestartResponse{}, ErrUnsupportedCapability
+	}
+	rr, ok := drv.(RuntimeRestarter)
+	if !ok {
+		return agentproto.ProviderRuntimeRestartResponse{}, ErrUnsupportedCapability
+	}
+	restarted, deferred := rr.RestartRuntime(force)
+	result := agentproto.ProviderRuntimeRestartResult{Driver: eng, Restarted: restarted, Deferred: deferred}
+	st, err := s.ProviderStatus(ctx, eng, agentproto.ProviderStatusOptions{})
+	if err != nil {
+		return agentproto.ProviderRuntimeRestartResponse{Result: result}, err
+	}
+	return agentproto.ProviderRuntimeRestartResponse{Result: result, Status: st}, nil
+}
+
 func (s *Service) ProviderAuthConfigure(ctx context.Context, driver string, rawCfg json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
 	drv, ok := s.DriverForEngine(driver)
 	if !ok {

@@ -698,6 +698,39 @@ func (s *Session) armIdleTimer() {
 	s.mu.Unlock()
 }
 
+func (s *Session) recycleForExtensionChangeNow() {
+	s.restartProcessNow(false)
+}
+
+// hasActiveWorkLocked reports whether a turn, background task, or scheduled wakeup is in flight.
+func (s *Session) hasActiveWorkLocked() bool {
+	return s.turn.activeTurnID != "" || s.runningBackgroundTaskCountLocked() > 0 || s.hasPendingWakeupLocked(time.Now())
+}
+
+// restartProcessNow closes this session's warm process so the next turn respawns it with
+// fresh settings. Without force a busy process is left alone and false is returned.
+func (s *Session) restartProcessNow(force bool) bool {
+	s.mu.Lock()
+	if s.closed || s.proc == nil {
+		s.mu.Unlock()
+		return false
+	}
+	s.procState.recycleForExtensionChange = true
+	if !force && s.hasActiveWorkLocked() {
+		s.mu.Unlock()
+		return false
+	}
+	s.stopIdleTimerLocked()
+	proc := s.proc
+	s.proc = nil
+	s.procState.idleExited = true
+	s.procState.idlePinStartedAt = time.Time{}
+	s.procState.recycleForExtensionChange = false
+	s.mu.Unlock()
+	_ = proc.Close()
+	return true
+}
+
 func (s *Session) onIdleTimeout() {
 	s.mu.Lock()
 	if s.closed || s.turn.activeTurnID != "" || s.proc == nil {

@@ -285,7 +285,7 @@ func (d *Controller) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, ca
 					if m.isIngress {
 						kit.SettingsButton(c, "server-p2p-diagnose", p, tx.ServerP2PDiagnose()).
 							Disabled(m.disabled).
-							OnClick(d.OpenP2PDiagnostics)
+							OnClick(d.OpenP2PDiagnosticsInSettings)
 					}
 					probeLbl := tx.ServerP2PRefresh()
 					if m.tsView.p2pProbing {

@@ -342,6 +342,7 @@ type P2PDiagState struct {
 	P2PProbing           bool
 	P2PProbe             p2p.ProbeResult
 	P2PDiagOpen          bool
+	OpenedInSettings     uint8
 	P2PDiagCopiedUntil   time.Time
 	P2PBypassCopiedUntil time.Time
 	P2PDiagScroll        ui.ScrollState

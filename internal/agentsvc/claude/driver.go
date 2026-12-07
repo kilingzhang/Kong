@@ -622,6 +622,54 @@ func (d *Driver) clearMCPAuthAnnounced(instanceID, threadOrSessionID, serverName
 	}
 }
 
+// Close terminates all active Claude sessions and their process groups.
+// RecycleIdleSessions gracefully closes idle warm Claude processes and marks busy ones
+// to recycle as soon as they finish so updated extension --plugin-dir skill views take
+// effect immediately on the next resumed turn.
+func (d *Driver) RecycleIdleSessions() {
+	d.mu.RLock()
+	sessions := make([]*Session, 0, len(d.sessions))
+	for s := range d.sessions {
+		sessions = append(sessions, s)
+	}
+	d.mu.RUnlock()
+	for _, s := range sessions {
+		s.recycleForExtensionChangeNow()
+	}
+}
+
+// RestartRuntime implements agentsvc.RuntimeRestarter. Without force it only closes idle
+// warm processes and reports deferred when any session is busy; with force it closes every
+// session process so the next turn respawns with fresh settings.
+func (d *Driver) RestartRuntime(force bool) (restarted bool, deferred bool) {
+	d.mu.RLock()
+	sessions := make([]*Session, 0, len(d.sessions))
+	for s := range d.sessions {
+		sessions = append(sessions, s)
+	}
+	closed := d.closed
+	d.mu.RUnlock()
+	if closed || len(sessions) == 0 {
+		return false, false
+	}
+	if !force {
+		for _, s := range sessions {
+			s.mu.Lock()
+			busy := s.hasActiveWorkLocked()
+			s.mu.Unlock()
+			if busy {
+				return false, true
+			}
+		}
+	}
+	for _, s := range sessions {
+		if s.restartProcessNow(force) {
+			restarted = true
+		}
+	}
+	return restarted, false
+}
+
 func (d *Driver) runtimePluginDirs(cwd string) []string {
 	if d != nil && d.pluginDirs != nil {
 		return d.pluginDirs(cwd)

@@ -12,6 +12,16 @@ const (
 	AntigravityAuthOAuthBusiness = "oauth-business"
 	AntigravityAuthGeminiAPIKey  = "gemini-api-key"
 	AntigravityAuthAgentPlatform = "agent-platform"
+
+	// AntigravityAutoCompactEnvKey is the environment variable `agy` reads as its conversation
+	// auto-compaction threshold.
+	AntigravityAutoCompactEnvKey = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
+
+	// AntigravityAutoCompactWindowMin and AntigravityAutoCompactWindowMax bound the threshold in
+	// tokens. `agy` summarizes a conversation back to a few tens of thousands of tokens, so a lower
+	// bound keeps compaction from retriggering immediately.
+	AntigravityAutoCompactWindowMin int64 = 100_000
+	AntigravityAutoCompactWindowMax int64 = 1_000_000
 )
 
 // NormalizeAntigravityAuthMethod returns a canonical Antigravity auth method ID.
@@ -41,12 +51,13 @@ const (
 
 // AntigravityAuthConfig configures how Kong authenticates `agy acp`.
 type AntigravityAuthConfig struct {
-	Method      string `json:"method"`
-	APIKey      string `json:"api_key,omitempty"`
-	ClearAPIKey bool   `json:"clear_api_key,omitempty"`
-	HasAPIKey   bool   `json:"has_api_key,omitempty"`
-	GCPProject  string `json:"gcp_project,omitempty"`
-	GCPLocation string `json:"gcp_location,omitempty"`
+	Method            string `json:"method"`
+	APIKey            string `json:"api_key,omitempty"`
+	ClearAPIKey       bool   `json:"clear_api_key,omitempty"`
+	HasAPIKey         bool   `json:"has_api_key,omitempty"`
+	GCPProject        string `json:"gcp_project,omitempty"`
+	GCPLocation       string `json:"gcp_location,omitempty"`
+	AutoCompactWindow int64  `json:"auto_compact_window,omitempty"`
 }
 
 // Redacted returns a copy safe for IPC status snapshots with raw API keys stripped.
@@ -59,6 +70,21 @@ func (c AntigravityAuthConfig) Redacted() AntigravityAuthConfig {
 	out.ClearAPIKey = false
 	out.Method = NormalizeAntigravityAuthMethod(out.Method)
 	return out
+}
+
+// NormalizeAntigravityAutoCompactWindow maps negative input to the `agy` default (0) and clamps a
+// positive threshold to the range `agy` can compact within.
+func NormalizeAntigravityAutoCompactWindow(window int64) int64 {
+	if window < 0 {
+		return 0
+	}
+	if window > 0 && window < AntigravityAutoCompactWindowMin {
+		return AntigravityAutoCompactWindowMin
+	}
+	if window > AntigravityAutoCompactWindowMax {
+		return AntigravityAutoCompactWindowMax
+	}
+	return window
 }
 
 // AntigravityAuthState reports an interactive OAuth sign-in flow in progress or recently settled.
@@ -83,6 +109,10 @@ type AntigravityStatus struct {
 	Models                []ModelOption         `json:"models,omitempty"`
 	SlashCommands         []string              `json:"slash_commands,omitempty"`
 	SupportedRuntimeModes []string              `json:"supported_runtime_modes,omitempty"`
+	// AutoCompactPending reports that a running `agy` process was started with a different
+	// auto-compaction window. The saved window applies once that process finishes its work and is
+	// replaced.
+	AutoCompactPending bool `json:"auto_compact_pending,omitempty"`
 }
 
 // AntigravitySpawnSpec describes an `agy acp` process launch request.

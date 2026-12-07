@@ -574,6 +574,9 @@ func (a *app) renderGlobalRemoteModals(c *ui.Context, p kit.Palette, inSettingsW
 	if !bothOpen || inSettingsWindow == (a.subsystems.devices.ConnMonitor.OpenedInSettings == 1) {
 		a.subsystems.devices.RenderConnectionsMonitorDialog(c, p)
 	}
+	if !bothOpen || inSettingsWindow == (a.subsystems.devices.P2PDiag.OpenedInSettings == 1) {
+		a.subsystems.devices.RenderP2PDiagnosticsDialog(c, p)
+	}
 	if bothOpen {
 		onRemoteSettings := a.settings.Nav.Selected >= 0 &&
 			a.settings.Nav.Selected < len(settingsui.Categories) &&

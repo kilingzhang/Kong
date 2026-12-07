@@ -150,7 +150,7 @@ func (d *Driver) ensureAntigravityClientForMode(ctx context.Context, projectRoot
 	}
 	_, slotPtr := resolveSlotLocked()
 	if cur := *slotPtr; cur != nil {
-		if wantDir == "" || filepath.Clean(cur.spec.Dir) == filepath.Clean(wantDir) || d.antigravityClientHasWorkLocked(cur, time.Now()) {
+		if !d.antigravityClientNeedsRespawnLocked(cur, wantDir) || d.antigravityClientHasWorkLocked(cur, time.Now()) {
 			d.agy.rt.mu.Unlock()
 			return cur, nil
 		}
@@ -173,7 +173,7 @@ func (d *Driver) ensureAntigravityClientForMode(ctx context.Context, projectRoot
 	}
 	useSkipPerms, slotPtr := resolveSlotLocked()
 	if cur := *slotPtr; cur != nil {
-		if wantDir == "" || filepath.Clean(cur.spec.Dir) == filepath.Clean(wantDir) || bgBusy || d.antigravityClientHasWorkLocked(cur, time.Now()) {
+		if !d.antigravityClientNeedsRespawnLocked(cur, wantDir) || bgBusy || d.antigravityClientHasWorkLocked(cur, time.Now()) {
 			d.agy.rt.mu.Unlock()
 			return cur, nil
 		}

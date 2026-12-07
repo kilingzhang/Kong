@@ -25,6 +25,7 @@ type persistedAntigravityAuth struct {
 	APIKey            string `json:"api_key,omitempty"`
 	GCPProject        string `json:"gcp_project,omitempty"`
 	GCPLocation       string `json:"gcp_location,omitempty"`
+	AutoCompactWindow int64  `json:"auto_compact_window,omitempty"`
 	AccountLabel      string `json:"account_label,omitempty"`
 	SignedIn          bool   `json:"signed_in,omitempty"`
 	ExplicitLoggedOut bool   `json:"explicit_logged_out,omitempty"`
@@ -72,6 +73,7 @@ func (d *Driver) initAntigravityRuntimeManager() {
 	var loaded persistedAntigravityAuth
 	if d.svc.ReadConfigJSON(antigravityAuthConfigKey, &loaded) {
 		loaded.Method = agentproto.NormalizeAntigravityAuthMethod(loaded.Method)
+		loaded.AutoCompactWindow = agentproto.NormalizeAntigravityAutoCompactWindow(loaded.AutoCompactWindow)
 		d.agy.auth.persisted = loaded
 	}
 	if acct := d.computeAntigravityAccountLocked(); acct.SignedIn {
@@ -272,6 +274,7 @@ func (d *Driver) prepareAntigravitySpawnSpecWithSlot(exePath string, baseEnv []s
 
 	env := buildIsolatedAntigravityEnv(baseEnv, profileDir, "")
 	env = agentsvc.ReplaceOrSetEnv(env, "BROWSER", browserScript)
+	env = applyAntigravityAutoCompactWindowEnv(env, agentproto.NormalizeAntigravityAutoCompactWindow(auth.AutoCompactWindow))
 	// Match T3 Code antigravityEnvironment: put GCP project/location only in settings.json;
 	// never inject GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION, or AGY_ACP_CCPA_PROJECT into env.
 	switch method {
@@ -615,12 +618,16 @@ func (d *Driver) antigravityStatus(ctx context.Context) agentproto.AntigravitySt
 		}
 	}
 	acct := d.computeAntigravityAccountLocked()
+	autoCompactWindow := agentproto.NormalizeAntigravityAutoCompactWindow(d.agy.auth.persisted.AutoCompactWindow)
 	authCfg := agentproto.AntigravityAuthConfig{
-		Method:      agentproto.NormalizeAntigravityAuthMethod(d.agy.auth.persisted.Method),
-		HasAPIKey:   strings.TrimSpace(d.agy.auth.persisted.APIKey) != "",
-		GCPProject:  d.agy.auth.persisted.GCPProject,
-		GCPLocation: d.agy.auth.persisted.GCPLocation,
+		Method:            agentproto.NormalizeAntigravityAuthMethod(d.agy.auth.persisted.Method),
+		HasAPIKey:         strings.TrimSpace(d.agy.auth.persisted.APIKey) != "",
+		GCPProject:        d.agy.auth.persisted.GCPProject,
+		GCPLocation:       d.agy.auth.persisted.GCPLocation,
+		AutoCompactWindow: autoCompactWindow,
 	}
+	autoCompactPending := antigravityClientBehindWindow(d.agy.rt.client, autoCompactWindow) ||
+		antigravityClientBehindWindow(d.agy.rt.restrictedClient, autoCompactWindow)
 	authState := d.agy.auth.state
 	if authState.Phase == "" {
 		authState.Phase = agentproto.AntigravityAuthPhaseIdle
@@ -652,6 +659,7 @@ func (d *Driver) antigravityStatus(ctx context.Context) agentproto.AntigravitySt
 		Models:                models,
 		SlashCommands:         slash,
 		SupportedRuntimeModes: supportedModes,
+		AutoCompactPending:    autoCompactPending,
 	}
 }
 
@@ -696,12 +704,21 @@ func (d *Driver) maybeBroadcastAntigravityStatus(ctx context.Context) agentproto
 	return st
 }
 
-// configureAuth updates the authentication method, API key, or GCP project/location for Antigravity.
+// antigravityAuthIdentity returns cfg without the auto-compaction window, so callers can tell a
+// credential change from a compaction-only change.
+func antigravityAuthIdentity(cfg persistedAntigravityAuth) persistedAntigravityAuth {
+	cfg.AutoCompactWindow = 0
+	return cfg
+}
+
+// configureAuth updates the authentication method, API key, GCP project/location, or conversation
+// auto-compaction window for Antigravity.
 func (d *Driver) configureAuth(ctx context.Context, cfg agentproto.AntigravityAuthConfig) (agentproto.AntigravityStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	nextMethod := agentproto.NormalizeAntigravityAuthMethod(cfg.Method)
+	nextWindow := agentproto.NormalizeAntigravityAutoCompactWindow(cfg.AutoCompactWindow)
 
 	d.agy.rt.mu.Lock()
 	prev := d.agy.auth.persisted
@@ -713,6 +730,7 @@ func (d *Driver) configureAuth(ctx context.Context, cfg agentproto.AntigravityAu
 	}
 	d.agy.auth.persisted.GCPProject = strings.TrimSpace(cfg.GCPProject)
 	d.agy.auth.persisted.GCPLocation = strings.TrimSpace(cfg.GCPLocation)
+	d.agy.auth.persisted.AutoCompactWindow = nextWindow
 	if prev.Method != nextMethod {
 		d.agy.auth.persisted.SignedIn = false
 		d.agy.auth.signedInMem = false
@@ -725,6 +743,7 @@ func (d *Driver) configureAuth(ctx context.Context, cfg agentproto.AntigravityAu
 		}
 	}
 	changed := prev != d.agy.auth.persisted
+	authChanged := antigravityAuthIdentity(prev) != antigravityAuthIdentity(d.agy.auth.persisted)
 	if changed {
 		d.agy.auth.lastErr = ""
 	}
@@ -733,8 +752,12 @@ func (d *Driver) configureAuth(ctx context.Context, cfg agentproto.AntigravityAu
 	if saveErr != nil {
 		return d.antigravityStatus(ctx), saveErr
 	}
-	if changed {
+	switch {
+	case !changed:
+	case authChanged:
 		d.recycleAntigravityClient()
+	default:
+		d.recycleIdleAntigravityClients()
 	}
 	return d.maybeBroadcastAntigravityStatus(ctx), nil
 }

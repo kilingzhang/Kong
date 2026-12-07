@@ -214,6 +214,7 @@ type Controller struct {
 	Profiles               ExecutionProfilesState
 	SchedTasks             ScheduledTasksState
 	CLIRuntimes            CLIRuntimesUIState
+	AgentRuntimeRestart    map[string]*agentRuntimeRestartUIState
 	CodexAuth              CodexAuthUIState
 	AIProviders            AIProvidersUIState
 	RemoteDevices          map[string]*RemoteDeviceSettingsState

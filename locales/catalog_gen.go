@@ -21604,6 +21604,60 @@ func (msgs Messages) AgyAccountCallbackDesc() string {
 	return Catalog.Format(msgs.locale, "agyAccountCallbackDesc", nil)
 }
 
+// AgyAccountAutoCompactTitle says "Auto-compact after"
+// in the language the app shows.
+func AgyAccountAutoCompactTitle() string { return In(i18n.Locale()).AgyAccountAutoCompactTitle() }
+
+// AgyAccountAutoCompactTitle says "Auto-compact after"
+// in the language of msgs.
+func (msgs Messages) AgyAccountAutoCompactTitle() string {
+	return Catalog.Format(msgs.locale, "agyAccountAutoCompactTitle", nil)
+}
+
+// AgyAccountAutoCompactDesc says "Summarize long threads after 100,000–1,000,000 tokens. Leave blank for the Antigravity default."
+// in the language the app shows.
+func AgyAccountAutoCompactDesc() string { return In(i18n.Locale()).AgyAccountAutoCompactDesc() }
+
+// AgyAccountAutoCompactDesc says "Summarize long threads after 100,000–1,000,000 tokens. Leave blank for the Antigravity default."
+// in the language of msgs.
+func (msgs Messages) AgyAccountAutoCompactDesc() string {
+	return Catalog.Format(msgs.locale, "agyAccountAutoCompactDesc", nil)
+}
+
+// AgyAccountAutoCompactPlaceholder says "e.g. 200000"
+// in the language the app shows.
+func AgyAccountAutoCompactPlaceholder() string {
+	return In(i18n.Locale()).AgyAccountAutoCompactPlaceholder()
+}
+
+// AgyAccountAutoCompactPlaceholder says "e.g. 200000"
+// in the language of msgs.
+func (msgs Messages) AgyAccountAutoCompactPlaceholder() string {
+	return Catalog.Format(msgs.locale, "agyAccountAutoCompactPlaceholder", nil)
+}
+
+// AgyAccountAutoCompactAppliedFmt says "Active: compacts at {n} tokens"
+// in the language the app shows.
+func AgyAccountAutoCompactAppliedFmt(n string) string {
+	return In(i18n.Locale()).AgyAccountAutoCompactAppliedFmt(n)
+}
+
+// AgyAccountAutoCompactAppliedFmt says "Active: compacts at {n} tokens"
+// in the language of msgs.
+func (msgs Messages) AgyAccountAutoCompactAppliedFmt(n string) string {
+	return Catalog.Format(msgs.locale, "agyAccountAutoCompactAppliedFmt", map[string]any{"n": n})
+}
+
+// AgyAccountAutoCompactPending says "Saved. Takes effect after the running task finishes."
+// in the language the app shows.
+func AgyAccountAutoCompactPending() string { return In(i18n.Locale()).AgyAccountAutoCompactPending() }
+
+// AgyAccountAutoCompactPending says "Saved. Takes effect after the running task finishes."
+// in the language of msgs.
+func (msgs Messages) AgyAccountAutoCompactPending() string {
+	return Catalog.Format(msgs.locale, "agyAccountAutoCompactPending", nil)
+}
+
 // HistoryImportAgentAntigravity says "Antigravity"
 // in the language the app shows.
 func HistoryImportAgentAntigravity() string { return In(i18n.Locale()).HistoryImportAgentAntigravity() }
@@ -37500,6 +37554,80 @@ func SettingsAdvancedOptions() string { return In(i18n.Locale()).SettingsAdvance
 // in the language of msgs.
 func (msgs Messages) SettingsAdvancedOptions() string {
 	return Catalog.Format(msgs.locale, "settingsAdvancedOptions", nil)
+}
+
+// AgentRuntimeRestartTitle says "Background process"
+// in the language the app shows.
+func AgentRuntimeRestartTitle() string { return In(i18n.Locale()).AgentRuntimeRestartTitle() }
+
+// AgentRuntimeRestartTitle says "Background process"
+// in the language of msgs.
+func (msgs Messages) AgentRuntimeRestartTitle() string {
+	return Catalog.Format(msgs.locale, "agentRuntimeRestartTitle", nil)
+}
+
+// AgentRuntimeRestartDesc says "Restart this agent's background process so saved settings apply right away. Asks first if a task is running."
+// in the language the app shows.
+func AgentRuntimeRestartDesc() string { return In(i18n.Locale()).AgentRuntimeRestartDesc() }
+
+// AgentRuntimeRestartDesc says "Restart this agent's background process so saved settings apply right away. Asks first if a task is running."
+// in the language of msgs.
+func (msgs Messages) AgentRuntimeRestartDesc() string {
+	return Catalog.Format(msgs.locale, "agentRuntimeRestartDesc", nil)
+}
+
+// AgentRuntimeRestartAction says "Restart now"
+// in the language the app shows.
+func AgentRuntimeRestartAction() string { return In(i18n.Locale()).AgentRuntimeRestartAction() }
+
+// AgentRuntimeRestartAction says "Restart now"
+// in the language of msgs.
+func (msgs Messages) AgentRuntimeRestartAction() string {
+	return Catalog.Format(msgs.locale, "agentRuntimeRestartAction", nil)
+}
+
+// AgentRuntimeRestartDone says "Restarted. New settings apply on the next message."
+// in the language the app shows.
+func AgentRuntimeRestartDone() string { return In(i18n.Locale()).AgentRuntimeRestartDone() }
+
+// AgentRuntimeRestartDone says "Restarted. New settings apply on the next message."
+// in the language of msgs.
+func (msgs Messages) AgentRuntimeRestartDone() string {
+	return Catalog.Format(msgs.locale, "agentRuntimeRestartDone", nil)
+}
+
+// AgentRuntimeRestartNothing says "No background process was running."
+// in the language the app shows.
+func AgentRuntimeRestartNothing() string { return In(i18n.Locale()).AgentRuntimeRestartNothing() }
+
+// AgentRuntimeRestartNothing says "No background process was running."
+// in the language of msgs.
+func (msgs Messages) AgentRuntimeRestartNothing() string {
+	return Catalog.Format(msgs.locale, "agentRuntimeRestartNothing", nil)
+}
+
+// AgentRuntimeRestartConfirmTitle says "Restart now and interrupt the running task?"
+// in the language the app shows.
+func AgentRuntimeRestartConfirmTitle() string {
+	return In(i18n.Locale()).AgentRuntimeRestartConfirmTitle()
+}
+
+// AgentRuntimeRestartConfirmTitle says "Restart now and interrupt the running task?"
+// in the language of msgs.
+func (msgs Messages) AgentRuntimeRestartConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "agentRuntimeRestartConfirmTitle", nil)
+}
+
+// AgentRuntimeRestartConfirmDetail says "This agent is running a task. Restarting stops it. The conversation is kept and you can continue afterwards."
+// in the language the app shows.
+func AgentRuntimeRestartConfirmDetail() string {
+	return In(i18n.Locale()).AgentRuntimeRestartConfirmDetail()
+}
+
+// AgentRuntimeRestartConfirmDetail says "This agent is running a task. Restarting stops it. The conversation is kept and you can continue afterwards."
+// in the language of msgs.
+func (msgs Messages) AgentRuntimeRestartConfirmDetail() string {
+	return Catalog.Format(msgs.locale, "agentRuntimeRestartConfirmDetail", nil)
 }
 
 // NotifTailscaleAlerts says "Tailscale alerts"

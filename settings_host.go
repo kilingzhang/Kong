@@ -178,7 +178,6 @@ func (h *settingsHost) RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette,
 	a.subsystems.devices.RenderConfirmation(c, p)
 	a.shell().RenderServerUpdateOverlay(c, p)
 	a.subsystems.devices.RenderPairingDialog(c, p)
-	a.subsystems.devices.RenderP2PDiagnosticsDialog(c, p)
 	a.subsystems.devices.RenderPINPairingDialog(c, p)
 	a.subsystems.devices.RenderCloudImportDialog(c, p)
 	if a.gwMgr().TargetSupportsSSHOutbound(target) {

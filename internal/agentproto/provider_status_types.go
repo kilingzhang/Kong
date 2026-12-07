@@ -41,6 +41,21 @@ type ProviderStatusSnapshot struct {
 	Detail                json.RawMessage        `json:"detail,omitempty"`
 }
 
+// ProviderRuntimeRestartResult reports what an on-demand runtime restart did.
+// Deferred is true when work was in flight and the caller did not force it.
+type ProviderRuntimeRestartResult struct {
+	Driver    string `json:"driver"`
+	Restarted bool   `json:"restarted"`
+	Deferred  bool   `json:"deferred"`
+}
+
+// ProviderRuntimeRestartResponse pairs the restart outcome with a fresh status snapshot
+// so clients can redraw pending-state badges from the post-restart truth.
+type ProviderRuntimeRestartResponse struct {
+	Result ProviderRuntimeRestartResult `json:"result"`
+	Status ProviderStatusSnapshot       `json:"status"`
+}
+
 func hasProviderSlashCommand(cmds []string, want string) bool {
 	for _, cmd := range cmds {
 		name := strings.TrimPrefix(strings.TrimSpace(cmd), "/")

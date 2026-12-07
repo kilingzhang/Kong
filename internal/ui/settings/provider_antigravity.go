@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,13 @@ func renderAntigravityAuthCredentialFields(
 	st, form := props.st, props.form
 	needsKey, needsGCP, needsLoc := props.needsKey, props.needsGCP, props.needsLoc
 	busy, hasControlBackend, runTargetAgy := props.busy, props.hasControlBackend, props.runTargetAgy
+	configureAuth := func(next agentproto.AntigravityAuthConfig) {
+		next.AutoCompactWindow = st.AuthConfig.AutoCompactWindow
+		runTargetAgy("provider.auth.configure", map[string]any{
+			"driver": agentproto.EngineAntigravity,
+			"config": next,
+		}, 10*time.Second, true)
+	}
 	showKey := needsKey || st.AuthConfig.HasAPIKey || strings.TrimSpace(form.APIKeyDraft) != ""
 	showGCP := needsGCP || strings.TrimSpace(st.AuthConfig.GCPProject) != "" || strings.TrimSpace(form.GCPProject) != ""
 	showLoc := needsLoc || strings.TrimSpace(st.AuthConfig.GCPLocation) != "" || strings.TrimSpace(form.GCPLocation) != ""
@@ -46,30 +54,24 @@ func renderAntigravityAuthCredentialFields(
 					Disabled(busy || !hasControlBackend || strings.TrimSpace(form.APIKeyDraft) == "")
 				saveKeyBtn.OnClick(func() {
 					key := strings.TrimSpace(form.APIKeyDraft)
-					runTargetAgy("provider.auth.configure", map[string]any{
-						"driver": agentproto.EngineAntigravity,
-						"config": agentproto.AntigravityAuthConfig{
-							Method:      form.AuthMethod,
-							APIKey:      key,
-							GCPProject:  form.GCPProject,
-							GCPLocation: form.GCPLocation,
-						},
-					}, 10*time.Second, true)
+					configureAuth(agentproto.AntigravityAuthConfig{
+						Method:      form.AuthMethod,
+						APIKey:      key,
+						GCPProject:  form.GCPProject,
+						GCPLocation: form.GCPLocation,
+					})
 				})
 				if st.AuthConfig.HasAPIKey {
 					clearBtn := kit.SettingsButton(c, "agy-account-clear-key", p, tx.AgyAccountClearKeyAction()).
 						Disabled(busy || !hasControlBackend)
 					clearBtn.OnClick(func() {
 						form.APIKeyDraft = ""
-						runTargetAgy("provider.auth.configure", map[string]any{
-							"driver": agentproto.EngineAntigravity,
-							"config": agentproto.AntigravityAuthConfig{
-								Method:      form.AuthMethod,
-								ClearAPIKey: true,
-								GCPProject:  form.GCPProject,
-								GCPLocation: form.GCPLocation,
-							},
-						}, 10*time.Second, true)
+						configureAuth(agentproto.AntigravityAuthConfig{
+							Method:      form.AuthMethod,
+							ClearAPIKey: true,
+							GCPProject:  form.GCPProject,
+							GCPLocation: form.GCPLocation,
+						})
 					})
 				}
 			})
@@ -85,14 +87,11 @@ func renderAntigravityAuthCredentialFields(
 					saveGCP := kit.SettingsButton(c, "agy-account-save-gcp", p, tx.AgyAccountSaveAction()).
 						Disabled(busy || !hasControlBackend)
 					saveGCP.OnClick(func() {
-						runTargetAgy("provider.auth.configure", map[string]any{
-							"driver": agentproto.EngineAntigravity,
-							"config": agentproto.AntigravityAuthConfig{
-								Method:      form.AuthMethod,
-								GCPProject:  strings.TrimSpace(form.GCPProject),
-								GCPLocation: strings.TrimSpace(form.GCPLocation),
-							},
-						}, 10*time.Second, true)
+						configureAuth(agentproto.AntigravityAuthConfig{
+							Method:      form.AuthMethod,
+							GCPProject:  strings.TrimSpace(form.GCPProject),
+							GCPLocation: strings.TrimSpace(form.GCPLocation),
+						})
 					})
 				}
 			})
@@ -107,14 +106,11 @@ func renderAntigravityAuthCredentialFields(
 				saveLoc := kit.SettingsButton(c, "agy-account-save-loc", p, tx.AgyAccountSaveAction()).
 					Disabled(busy || !hasControlBackend)
 				saveLoc.OnClick(func() {
-					runTargetAgy("provider.auth.configure", map[string]any{
-						"driver": agentproto.EngineAntigravity,
-						"config": agentproto.AntigravityAuthConfig{
-							Method:      form.AuthMethod,
-							GCPProject:  strings.TrimSpace(form.GCPProject),
-							GCPLocation: strings.TrimSpace(form.GCPLocation),
-						},
-					}, 10*time.Second, true)
+					configureAuth(agentproto.AntigravityAuthConfig{
+						Method:      form.AuthMethod,
+						GCPProject:  strings.TrimSpace(form.GCPProject),
+						GCPLocation: strings.TrimSpace(form.GCPLocation),
+					})
 				})
 			})
 		})
@@ -225,6 +221,7 @@ func (s *Controller) antigravityAccountSettingsSection(c *ui.Context, p kit.Pale
 		form.AuthMethod = agentproto.NormalizeAntigravityAuthMethod(st.AuthConfig.Method)
 		form.GCPProject = st.AuthConfig.GCPProject
 		form.GCPLocation = st.AuthConfig.GCPLocation
+		form.AutoCompactStr = antigravityAutoCompactInputFromSaved(st.AuthConfig.AutoCompactWindow)
 	}
 	if form.AuthMethod == "" {
 		form.AuthMethod = agentproto.AntigravityAuthOAuthPersonal
@@ -246,18 +243,22 @@ func (s *Controller) antigravityAccountSettingsSection(c *ui.Context, p kit.Pale
 
 	kit.SettingsHeading(c, p, tx.AgyAccountHeading())
 	kit.SettingsCard(c, card, func() {
+		configureAuth := func(next agentproto.AntigravityAuthConfig) {
+			next.AutoCompactWindow = st.AuthConfig.AutoCompactWindow
+			runTargetAgy("provider.auth.configure", map[string]any{
+				"driver": agentproto.EngineAntigravity,
+				"config": next,
+			}, 10*time.Second, true)
+		}
 		kit.SettingsRow(c, p, tx.AgyAccountMethodTitle(), tx.AgyAccountMethodDesc(), func() {
 			sel := kit.SettingsSelect(c.Key("agy-account-method"), &form.AuthMethod, methodOpts).
 				MinWidth(210).Label(tx.AgyAccountMethodTitle()).Disabled(busy || !hasControlBackend)
 			sel.OnChange(func() {
-				runTargetAgy("provider.auth.configure", map[string]any{
-					"driver": agentproto.EngineAntigravity,
-					"config": agentproto.AntigravityAuthConfig{
-						Method:      form.AuthMethod,
-						GCPProject:  form.GCPProject,
-						GCPLocation: form.GCPLocation,
-					},
-				}, 10*time.Second, true)
+				configureAuth(agentproto.AntigravityAuthConfig{
+					Method:      form.AuthMethod,
+					GCPProject:  form.GCPProject,
+					GCPLocation: form.GCPLocation,
+				})
 			})
 		})
 
@@ -331,6 +332,80 @@ func (s *Controller) antigravityAccountSettingsSection(c *ui.Context, p kit.Pale
 				ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(11.5).TextColor(p.Danger).Selectable()
 			})
 		}
+	})
+}
+
+// antigravityAutoCompactInputFromSaved renders a saved window as text field input.
+// Zero means "use agy default" and shows as an empty field.
+func antigravityAutoCompactInputFromSaved(window int64) string {
+	if window <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(window, 10)
+}
+
+// antigravityAutoCompactConfigFromDraft builds the next auth config from a saved
+// config and the advanced section draft. The second return value is the rejected
+// raw input when it is not a positive integer.
+func antigravityAutoCompactConfigFromDraft(saved agentproto.AntigravityAuthConfig, rawWindow string) (agentproto.AntigravityAuthConfig, string) {
+	next := saved
+	if raw := strings.TrimSpace(rawWindow); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n <= 0 {
+			return next, raw
+		}
+		next.AutoCompactWindow = n
+	} else {
+		next.AutoCompactWindow = 0
+	}
+	return next, ""
+}
+
+func (s *Controller) antigravityAccountAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color) {
+	tx := s.host.Tx(c)
+	previewSID := s.SettingsPreviewServerID()
+	st, _ := s.host.AntigravityStatusForServer(previewSID)
+	form := s.agyFormForServer(previewSID)
+	runTargetAgy := func(method string, payload any, timeout time.Duration, _ bool) {
+		s.RunAntigravityAuthRPCForServer(previewSID, method, payload, timeout)
+	}
+	hasControlBackend := s.host.HasControlBackendFor(previewSID)
+	busy := form.Busy || s.host.AntigravityLoadingForServer(previewSID)
+
+	saveCfg := func() {
+		next, badInput := antigravityAutoCompactConfigFromDraft(st.AuthConfig, form.AutoCompactStr)
+		if badInput != "" {
+			form.FeedbackErr = tx.AgyAccountAutoCompactTitle() + ": " + badInput
+			s.host.QueueToast("error", form.FeedbackErr, "")
+			s.host.InvalidateAllWindows()
+			return
+		}
+		runTargetAgy("provider.auth.configure", map[string]any{
+			"driver": agentproto.EngineAntigravity,
+			"config": next,
+		}, 10*time.Second, true)
+	}
+
+	kit.SettingsHeading(c, p, tx.SettingsAdvancedOptions())
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsRow(c, p, tx.AgyAccountAutoCompactTitle(), tx.AgyAccountAutoCompactDesc(), func() {
+			kit.SettingsTextField(c, "agy-settings-auto-compact", &form.AutoCompactStr,
+				tx.AgyAccountAutoCompactTitle(), tx.AgyAccountAutoCompactPlaceholder(), 220).
+				OnSubmit(saveCfg)
+		})
+
+		kit.SettingsRule(c, p)
+		ui.Row(c).FillWidth().Padding(9, 0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+			if st.AutoCompactPending {
+				ui.Text(c, tx.AgyAccountAutoCompactPending()).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			} else if st.AuthConfig.AutoCompactWindow > 0 {
+				ui.Text(c, tx.AgyAccountAutoCompactAppliedFmt(strconv.FormatInt(st.AuthConfig.AutoCompactWindow, 10))).FontSize(11.5).TextColor(p.Success).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			}
+			kit.SettingsPrimaryButton(c, "agy-settings-advanced-save", p, tx.AgyAccountSaveAction()).
+				Disabled(busy || !hasControlBackend).
+				OnClick(saveCfg)
+		})
+		s.renderAgentRuntimeRestartRow(c, p, agentproto.EngineAntigravity)
 	})
 }
 

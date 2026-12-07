@@ -264,3 +264,11 @@ func (s *Controller) codexAccountSettingsSection(c *ui.Context, p kit.Palette, c
 		}
 	})
 }
+
+func (s *Controller) codexAccountAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color) {
+	tx := s.host.Tx(c)
+	kit.SettingsHeading(c, p, tx.SettingsAdvancedOptions())
+	kit.SettingsCard(c, card, func() {
+		s.renderAgentRuntimeRestartRow(c, p, agentproto.EngineCodex)
+	})
+}

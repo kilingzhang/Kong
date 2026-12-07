@@ -7,15 +7,16 @@ import (
 
 // AntigravitySettingsFormState holds per-server Antigravity account auth form state.
 type AntigravitySettingsFormState struct {
-	Inited      bool
-	LastSynced  agentproto.AntigravityAuthConfig
-	AuthMethod  string
-	APIKeyDraft string
-	GCPProject  string
-	GCPLocation string
-	CallbackURL string
-	Busy        bool
-	FeedbackErr string
+	Inited         bool
+	LastSynced     agentproto.AntigravityAuthConfig
+	AuthMethod     string
+	APIKeyDraft    string
+	GCPProject     string
+	GCPLocation    string
+	CallbackURL    string
+	AutoCompactStr string
+	Busy           bool
+	FeedbackErr    string
 }
 
 // ClaudeStatusQuery tracks an in-flight or failed Claude status probe.

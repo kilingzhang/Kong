@@ -386,7 +386,7 @@ func (d *Controller) mobileDeviceStatusSection(c *ui.Context, p kit.Palette, car
 		}
 		kit.SettingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
 			kit.SettingsButton(c, "mobile-p2p-diagnose", p, tx.ServerP2PDiagnose()).
-				OnClick(d.OpenP2PDiagnostics)
+				OnClick(d.OpenP2PDiagnosticsInSettings)
 		})
 	})
 }

@@ -424,5 +424,6 @@ func (s *Controller) claudeAccountAdvancedSection(c *ui.Context, p kit.Palette, 
 				Disabled(busy || !hasControlBackend).
 				OnClick(saveCfg)
 		})
+		s.renderAgentRuntimeRestartRow(c, p, agentproto.EngineClaude)
 	})
 }

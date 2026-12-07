@@ -55,7 +55,22 @@ func (d *Controller) ProbeP2PAsync() {
 
 // OpenP2PDiagnostics opens the P2P diagnostics modal and kicks off a probe pass.
 func (d *Controller) OpenP2PDiagnostics() {
+	d.openP2PDiagnostics(0)
+}
+
+// OpenP2PDiagnosticsInSettings opens the P2P diagnostics modal anchored to the
+// Settings window on desktop.
+func (d *Controller) OpenP2PDiagnosticsInSettings() {
+	inSettings := uint8(0)
+	if d.host.IsDesktopPlatform() {
+		inSettings = 1
+	}
+	d.openP2PDiagnostics(inSettings)
+}
+
+func (d *Controller) openP2PDiagnostics(inSettings uint8) {
 	d.P2PDiag.P2PDiagOpen = true
+	d.P2PDiag.OpenedInSettings = inSettings
 	d.host.InvalidateAllWindows()
 	d.RunP2PDiagnosticsAsync()
 }

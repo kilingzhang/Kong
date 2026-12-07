@@ -280,6 +280,22 @@ func TestControllerTailscaleValidationAndP2PDiagnosticsReport(t *testing.T) {
 	}
 }
 
+func TestP2PDiagnosticsTracksOpeningWindow(t *testing.T) {
+	fh := newFakeHost()
+	d := New(fh)
+
+	d.OpenP2PDiagnostics()
+	if !d.P2PDiag.P2PDiagOpen || d.P2PDiag.OpenedInSettings != 0 {
+		t.Fatalf("expected main-window origin, open=%v origin=%d", d.P2PDiag.P2PDiagOpen, d.P2PDiag.OpenedInSettings)
+	}
+
+	d.P2PDiag.P2PDiagOpen = false
+	d.OpenP2PDiagnosticsInSettings()
+	if !d.P2PDiag.P2PDiagOpen || d.P2PDiag.OpenedInSettings != 1 {
+		t.Fatalf("expected settings-window origin, open=%v origin=%d", d.P2PDiag.P2PDiagOpen, d.P2PDiag.OpenedInSettings)
+	}
+}
+
 func TestControllerRemoteFolderPickerLoadsAndCreatesSubfolder(t *testing.T) {
 	h := newFakeHost()
 	var mu sync.Mutex

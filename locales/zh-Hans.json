@@ -2861,6 +2861,18 @@
   "agyAccountRefreshModelsAction": "刷新模型列表",
   "agyAccountCallbackTitle": "本地回调链接",
   "agyAccountCallbackDesc": "如果浏览器无法直接访问当前主机，请粘贴最终跳转的 http://127.0.0.1 链接。",
+  "agyAccountAutoCompactTitle": "自动压缩阈值",
+  "agyAccountAutoCompactDesc": "长对话达到 100,000–1,000,000 token 时自动总结。留空则使用 Antigravity 默认值。",
+  "agyAccountAutoCompactPlaceholder": "例如 200000",
+  "agyAccountAutoCompactAppliedFmt": "已生效：达到 {n} token 时压缩",
+  "@agyAccountAutoCompactAppliedFmt": {
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "agyAccountAutoCompactPending": "已保存，等正在运行的任务结束后生效",
   "historyImportAgentAntigravity": "Antigravity",
   "onboardingAgyReady": "Antigravity CLI 已就绪",
   "onboardingAgyAuthNeeded": "已安装 Antigravity CLI — 使用前请先登录",
@@ -4716,6 +4728,13 @@
   "devPermFaceID": "面容 ID",
   "rpDisabledDeviceRemoteRequired": "连接远程 Kong 服务器后即可在移动端控制模拟器。",
   "settingsAdvancedOptions": "高级选项",
+  "agentRuntimeRestartTitle": "后台进程",
+  "agentRuntimeRestartDesc": "重启此 Agent 的后台进程，让刚保存的设置立刻生效。有任务在运行时会先询问。",
+  "agentRuntimeRestartAction": "立即重启",
+  "agentRuntimeRestartDone": "已重启，新设置从下一条消息开始生效。",
+  "agentRuntimeRestartNothing": "当前没有在运行的后台进程。",
+  "agentRuntimeRestartConfirmTitle": "立即重启并中断正在运行的任务？",
+  "agentRuntimeRestartConfirmDetail": "此 Agent 正在运行任务，重启会中断它。对话记录会保留，之后可以继续。",
   "notifTailscaleAlerts": "Tailscale 状态提醒",
   "notifTailscaleAlertsDesc": "当 Tailscale 需要登录、审批或连接出错时提醒。",
   "notifStatusSectionTitle": "按状态开关",

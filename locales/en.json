@@ -4595,6 +4595,18 @@
   "agyAccountRefreshModelsAction": "Refresh models",
   "agyAccountCallbackTitle": "Loopback callback URL",
   "agyAccountCallbackDesc": "If your browser cannot reach this host directly, paste the final http://127.0.0.1 redirect URL.",
+  "agyAccountAutoCompactTitle": "Auto-compact after",
+  "agyAccountAutoCompactDesc": "Summarize long threads after 100,000–1,000,000 tokens. Leave blank for the Antigravity default.",
+  "agyAccountAutoCompactPlaceholder": "e.g. 200000",
+  "agyAccountAutoCompactAppliedFmt": "Active: compacts at {n} tokens",
+  "@agyAccountAutoCompactAppliedFmt": {
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "agyAccountAutoCompactPending": "Saved. Takes effect after the running task finishes.",
   "historyImportAgentAntigravity": "Antigravity",
   "onboardingAgyReady": "Antigravity CLI ready",
   "onboardingAgyAuthNeeded": "Antigravity CLI installed — sign in when ready",
@@ -7088,6 +7100,13 @@
   "devPermFaceID": "Face ID",
   "rpDisabledDeviceRemoteRequired": "Connect to a remote Kong server to control simulators.",
   "settingsAdvancedOptions": "Advanced",
+  "agentRuntimeRestartTitle": "Background process",
+  "agentRuntimeRestartDesc": "Restart this agent's background process so saved settings apply right away. Asks first if a task is running.",
+  "agentRuntimeRestartAction": "Restart now",
+  "agentRuntimeRestartDone": "Restarted. New settings apply on the next message.",
+  "agentRuntimeRestartNothing": "No background process was running.",
+  "agentRuntimeRestartConfirmTitle": "Restart now and interrupt the running task?",
+  "agentRuntimeRestartConfirmDetail": "This agent is running a task. Restarting stops it. The conversation is kept and you can continue afterwards.",
   "notifTailscaleAlerts": "Tailscale alerts",
   "notifTailscaleAlertsDesc": "Notify when Tailscale needs sign-in, approval, or hits an error.",
   "notifStatusSectionTitle": "Notification triggers",

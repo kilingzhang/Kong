@@ -479,7 +479,18 @@ func (d *Driver) NotifyBinaryPathChanged(binPath string, resolveFailed, forceRec
 
 // RecycleIdleProcess tears down the idle app-server process (unless inside is non-empty and does not match).
 func (d *Driver) RecycleIdleProcess(onlyIfInside string) (recycled bool, deferred bool) {
-	if d.svc != nil && d.svc.ActiveTurnCount() > 0 {
+	return d.recycleProcess(onlyIfInside, false)
+}
+
+// RestartRuntime implements agentsvc.RuntimeRestarter. Without force it only recycles
+// when no turn is active; with force it tears the app-server down regardless so newly
+// saved settings apply on the next turn.
+func (d *Driver) RestartRuntime(force bool) (restarted bool, deferred bool) {
+	return d.recycleProcess("", force)
+}
+
+func (d *Driver) recycleProcess(onlyIfInside string, force bool) (recycled bool, deferred bool) {
+	if !force && d.svc != nil && d.svc.ActiveTurnCount() > 0 {
 		return false, true
 	}
 	d.mu.Lock()
