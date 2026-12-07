@@ -440,7 +440,7 @@ func (fp *filePreviewPane) ensureDocView(ex *Controller) {
 		})
 	}
 	source := fp.mediaSourcePath()
-	if fp.kind == fileKindHTML && (fp.mediaView.localMediaPath == "" || !kit.FileExistsOnDisk(source)) && fp.textContent != "" {
+	if fp.kind == fileKindHTML && !ex.htmlLoadsFromDisk(fp) {
 		fp.richView.docView.Page().LoadHTML(fp.textContent, "")
 		fp.richView.docErr = ""
 		return
@@ -450,6 +450,13 @@ func (fp *filePreviewPane) ensureDocView(ex *Controller) {
 	} else {
 		fp.richView.docErr = ""
 	}
+}
+
+// htmlLoadsFromDisk reports whether the web view can open fp's page as a file,
+// which keeps its relative styles and images working. Another host's path
+// means nothing here, even when a file of that name exists.
+func (ex *Controller) htmlLoadsFromDisk(fp *filePreviewPane) bool {
+	return ex.host.CanOpenInLocalHostShell(fp.serverID) && kit.FileExistsOnDisk(fp.path)
 }
 
 // syncFilePreviewRichMedia keeps the native video player and web view in

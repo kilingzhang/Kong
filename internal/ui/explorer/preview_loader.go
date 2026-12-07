@@ -495,7 +495,8 @@ func (fp *filePreviewPane) applyLoadResult(ex *Controller, res fileLoadResult) {
 		fp.richView.htmlPreviewMode = false
 	}
 
-	ex.syncFilePreviewRichMedia(fp)
+	// Deferred: an HTML page may load from fp.textContent, set below.
+	defer ex.syncFilePreviewRichMedia(fp)
 
 	if res.kind != fileKindCode && res.kind != fileKindMarkdown && res.kind != fileKindCSV &&
 		res.kind != fileKindHTML && res.kind != fileKindJSONL && res.kind != fileKindNotebook &&
