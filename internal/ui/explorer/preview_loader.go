@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -34,42 +35,100 @@ func (ex *Controller) filePreviewGitDiffForServer(serverID string, info previewf
 	return previewfs.LoadGitDiff(ex.host.PreviewNodeCaller(serverID), info, targetPath)
 }
 
-func (ex *Controller) attachRemoteFilePreviewGit(serverID, path string, modTime time.Time, res fileLoadResult) fileLoadResult {
-	if !modTime.IsZero() {
-		res.git = ex.loadGitFileInfoForServer(serverID, path, modTime)
-	}
+// filePreviewDetails is what a remote preview shows after its content: Git
+// status, a skill folder scan and an agent instruction stack. Each costs one or
+// more round trips to the host, so the text never waits for them.
+type filePreviewDetails struct {
+	git          previewfs.GitFileInfo
+	agentContext *agentContextPreview
+	skill        *skillPackageScan
+}
+
+type skillPackageScan struct {
+	resources    []skillResource
+	missing      []string
+	folderTokens int
+}
+
+// remoteDetailsPending marks a loaded remote file whose details still need
+// loadFilePreviewDetailsRemote.
+func remoteDetailsPending(res fileLoadResult) fileLoadResult {
+	res.detailsPending = !res.modTime.IsZero()
 	return res
+}
+
+// loadFilePreviewDetailsRemote fetches Git status, the skill folder scan and
+// the agent instruction stack at the same time.
+func (ex *Controller) loadFilePreviewDetailsRemote(parentCtx context.Context, serverID, path string, res fileLoadResult) filePreviewDetails {
+	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
+	defer cancel()
+	var d filePreviewDetails
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		d.git = ex.loadGitFileInfoForServer(serverID, path, res.modTime)
+	}()
+	if res.kind == fileKindMarkdown {
+		pfs := ex.host.PreviewNodeFS(ctx, serverID)
+		if fm := res.frontMatter; fm != nil && fm.IsSkill {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				scan := &skillPackageScan{}
+				scan.resources, scan.missing, scan.folderTokens = scanSkillPackage(pfs, path, fm.Body)
+				d.skill = scan
+			}()
+		}
+		if isAgentInstructionFile(path) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				d.agentContext = parseAgentContextPreviewFS(pfs, path, res.text)
+			}()
+		}
+	}
+	wg.Wait()
+	return d
+}
+
+func (fp *filePreviewPane) applyLoadDetails(d filePreviewDetails) {
+	fp.git = d.git
+	fp.agentContext = d.agentContext
+	if fm := fp.frontMatter; d.skill != nil && fm != nil && fm.IsSkill {
+		fm.Resources, fm.MissingRefs, fm.FolderTokens = d.skill.resources, d.skill.missing, d.skill.folderTokens
+	}
 }
 
 func (ex *Controller) loadRemoteMediaPreviewData(parentCtx context.Context, serverID, path string, st kongrpc.FSStatOutput, modTime time.Time) (fileLoadResult, bool) {
 	if kit.IsVideoPreviewExt(path) {
 		if ex.host.RuntimeReady() {
 			if streamURL := ex.host.RemoteMediaStreamURL(serverID, path); streamURL != "" {
-				return ex.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+				return remoteDetailsPending(fileLoadResult{
 					kind: fileKindVideo, size: st.Size, modTime: modTime, localMediaPath: streamURL,
 				}), true
 			}
 		}
 		if st.Size > kit.FilePreviewMaxRemoteVideoSize {
-			return ex.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+			return remoteDetailsPending(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
 		}
 		localPath, dlErr := ex.host.FetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, kit.FilePreviewMaxRemoteVideoSize, ".mp4")
 		if dlErr != nil {
 			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}, true
 		}
-		return ex.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+		return remoteDetailsPending(fileLoadResult{
 			kind: fileKindVideo, size: st.Size, modTime: modTime, localMediaPath: localPath,
 		}), true
 	}
 
 	if kit.IsAudioPreviewExt(path) {
 		if ex.host.CanOpenInLocalHostShell(serverID) && kit.FileExistsOnDisk(path) {
-			return ex.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+			return remoteDetailsPending(fileLoadResult{
 				kind: fileKindAudio, size: st.Size, modTime: modTime,
 			}), true
 		}
 		if st.Size > kit.FilePreviewMaxRemoteAudioSize {
-			return ex.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+			return remoteDetailsPending(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
 		}
 		localPath, dlErr := ex.host.FetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, kit.FilePreviewMaxRemoteAudioSize, ".wav")
 		if dlErr != nil {
@@ -77,20 +136,20 @@ func (ex *Controller) loadRemoteMediaPreviewData(parentCtx context.Context, serv
 		}
 		key := kit.QualifyServerEntityID(kit.NormalizeServerID(serverID), path)
 		ex.host.CacheRemoteAudioPath(key, localPath)
-		return ex.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+		return remoteDetailsPending(fileLoadResult{
 			kind: fileKindAudio, size: st.Size, modTime: modTime, localMediaPath: localPath,
 		}), true
 	}
 
 	if kit.IsPDFPreviewExt(path) || st.Kind == "pdf" {
 		if st.Size > kit.FilePreviewMaxRemotePDFSize {
-			return ex.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+			return remoteDetailsPending(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
 		}
 		localPath, dlErr := ex.host.FetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, kit.FilePreviewMaxRemotePDFSize, ".pdf")
 		if dlErr != nil {
 			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}, true
 		}
-		return ex.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+		return remoteDetailsPending(fileLoadResult{
 			kind: fileKindPDF, size: st.Size, modTime: modTime, localMediaPath: localPath,
 		}), true
 	}
@@ -101,17 +160,17 @@ func (ex *Controller) loadRemoteMediaPreviewData(parentCtx context.Context, serv
 			if dlErr != nil {
 				return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}, true
 			}
-			return ex.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+			return remoteDetailsPending(fileLoadResult{
 				kind: fileKindSQLite, size: st.Size, modTime: modTime,
 				localMediaPath: localPath, sqlite: loadSQLitePreview(parentCtx, localPath),
 			}), true
 		}
-		return ex.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+		return remoteDetailsPending(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
 	}
 
 	if kit.IsImageFileExt(path) || st.Kind == "image" {
 		if st.Size > kit.FilePreviewMaxImageSize {
-			return ex.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+			return remoteDetailsPending(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
 		}
 		data, rErr := ex.host.ReadNodeFileBytesFast(parentCtx, serverID, path, st.Size, kit.FilePreviewMaxImageSize)
 		if rErr != nil {
@@ -125,10 +184,10 @@ func (ex *Controller) loadRemoteMediaPreviewData(parentCtx context.Context, serv
 			src, err = ui.DecodeBitmap(data)
 		}
 		if err != nil || src == nil {
-			return ex.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+			return remoteDetailsPending(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
 		}
 		w, h := ui.ImageSize(src)
-		return ex.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+		return remoteDetailsPending(fileLoadResult{
 			kind: fileKindImage, size: st.Size, modTime: modTime, imgSrc: src,
 			imgGIF: kit.ImagePreviewGIFData(data), imgW: int(w + 0.5), imgH: int(h + 0.5),
 			imgHash: sha256.Sum256(data), hasImgHash: true,
@@ -165,10 +224,26 @@ func (ex *Controller) loadRemotePlistPreviewData(parentCtx context.Context, serv
 	if res.text != "" {
 		res.tokens = estimateTextTokens(res.text)
 	}
-	return ex.attachRemoteFilePreviewGit(serverID, path, modTime, res), true
+	return remoteDetailsPending(res), true
 }
 
-func (ex *Controller) loadFilePreviewDataRemote(parentCtx context.Context, serverID, path string, targetLine int) fileLoadResult {
+// remotePreviewMayBeText reports whether path's extension leaves it on the
+// text path, so its first bytes can be requested before fs.stat answers.
+func remotePreviewMayBeText(path string) bool {
+	return !kit.IsVideoPreviewExt(path) && !kit.IsAudioPreviewExt(path) && !kit.IsPDFPreviewExt(path) &&
+		!previewfmt.IsSQLitePath(path) && !kit.IsImageFileExt(path) && !previewfmt.IsPlistPath(path)
+}
+
+type remoteTextRead struct {
+	raw       []byte
+	total     int64
+	truncated bool
+	err       error
+}
+
+// loadFilePreviewContentRemote loads what the pane needs to show the file.
+// Details that only decorate it come later from loadFilePreviewDetailsRemote.
+func (ex *Controller) loadFilePreviewContentRemote(parentCtx context.Context, serverID, path string, targetLine int) fileLoadResult {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
@@ -177,6 +252,22 @@ func (ex *Controller) loadFilePreviewDataRemote(parentCtx context.Context, serve
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 	defer cancel()
+
+	// Each request is a round trip to the host, so read a likely text file
+	// while fs.stat is in flight. The window matches the one chosen after
+	// stat below: a file at or under FilePreviewMaxBytes reads whole either way.
+	var early chan remoteTextRead
+	if remotePreviewMayBeText(path) {
+		limit := int64(kit.FilePreviewMaxBytes)
+		if targetLine > 0 {
+			limit = int64(kit.FilePreviewMaxLineBytes)
+		}
+		early = make(chan remoteTextRead, 1)
+		go func() {
+			raw, total, truncated, err := ex.host.ReadNodeFileBytes(ctx, serverID, path, limit)
+			early <- remoteTextRead{raw: raw, total: total, truncated: truncated, err: err}
+		}()
+	}
 
 	var st kongrpc.FSStatOutput
 	_, err := ex.host.CallServerNode(ctx, serverID, "fs.stat", kongrpc.FSStatInput{Path: path}, &st)
@@ -202,22 +293,28 @@ func (ex *Controller) loadFilePreviewDataRemote(parentCtx context.Context, serve
 		return res
 	}
 
-	limit := int64(kit.FilePreviewMaxBytes)
-	if targetLine > 0 && st.Size > limit {
-		limit = int64(kit.FilePreviewMaxLineBytes)
+	var rd remoteTextRead
+	if early != nil {
+		rd = <-early
+	} else {
+		limit := int64(kit.FilePreviewMaxBytes)
+		if targetLine > 0 && st.Size > limit {
+			limit = int64(kit.FilePreviewMaxLineBytes)
+		}
+		rd.raw, rd.total, rd.truncated, rd.err = ex.host.ReadNodeFileBytes(ctx, serverID, path, limit)
 	}
-	raw, totalSize, truncated, rErr := ex.host.ReadNodeFileBytes(ctx, serverID, path, limit)
-	if rErr != nil {
-		return fileLoadResult{kind: fileKindError, errText: rErr.Error()}
+	if rd.err != nil {
+		return fileLoadResult{kind: fileKindError, errText: rd.err.Error()}
 	}
+	totalSize := rd.total
 	if totalSize == 0 {
 		totalSize = st.Size
 	}
-	res := classifyLoadedTextBytesFS(ex.host.PreviewNodeFS(ctx, serverID), path, totalSize, modTime, raw, truncated)
+	res := classifyLoadedTextBytes(path, totalSize, modTime, rd.raw, rd.truncated)
 	if res.text != "" {
 		res.tokens = estimateTextTokens(res.text)
 	}
-	return ex.attachRemoteFilePreviewGit(serverID, path, modTime, res)
+	return remoteDetailsPending(res)
 }
 
 func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
@@ -329,11 +426,10 @@ func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
 	return classifyLoadedTextBytes(path, info.Size(), info.ModTime(), raw, truncated)
 }
 
+// classifyLoadedTextBytes classifies raw without touching any filesystem. A
+// skill's folder scan and an instruction file's @ references need the owning
+// host, so loadFilePreviewDetailsRemote adds them for remote previews.
 func classifyLoadedTextBytes(path string, size int64, modTime time.Time, raw []byte, truncated bool) fileLoadResult {
-	return classifyLoadedTextBytesFS(previewfs.NoopFS{}, path, size, modTime, raw, truncated)
-}
-
-func classifyLoadedTextBytesFS(pfs previewfs.FS, path string, size int64, modTime time.Time, raw []byte, truncated bool) fileLoadResult {
 	csvFile := kit.IsCSVPreviewExt(path)
 	sampleLen := min(len(raw), 8192)
 	if !csvFile && sampleLen > 0 && slices.Index(raw[:sampleLen], 0) >= 0 {
@@ -359,7 +455,6 @@ func classifyLoadedTextBytesFS(pfs previewfs.FS, path string, size int64, modTim
 	kind := fileKindCode
 	var csvData *csvPreviewData
 	var frontMatter *markdownFrontMatter
-	var agentContext *agentContextPreview
 	var jsonlData *jsonlPreviewData
 	var notebookData *notebookPreviewData
 	var patchData *kit.PatchPreviewData
@@ -368,8 +463,7 @@ func classifyLoadedTextBytesFS(pfs previewfs.FS, path string, size int64, modTim
 	switch {
 	case kit.IsMarkdownFileExt(path):
 		kind = fileKindMarkdown
-		frontMatter = parseMarkdownFrontMatterFS(pfs, path, text)
-		agentContext = parseAgentContextPreviewFS(pfs, path, text)
+		frontMatter = parseMarkdownFrontMatter(path, text)
 	case csvFile:
 		kind = fileKindCSV
 		csvData = parseCSVPreview(text, path)
@@ -392,19 +486,18 @@ func classifyLoadedTextBytesFS(pfs previewfs.FS, path string, size int64, modTim
 		envData = parseEnvPreview(text)
 	}
 	return fileLoadResult{
-		kind:         kind,
-		size:         size,
-		modTime:      modTime,
-		truncated:    truncated,
-		text:         text,
-		csv:          csvData,
-		frontMatter:  frontMatter,
-		agentContext: agentContext,
-		jsonl:        jsonlData,
-		notebook:     notebookData,
-		patch:        patchData,
-		config:       configData,
-		env:          envData,
+		kind:        kind,
+		size:        size,
+		modTime:     modTime,
+		truncated:   truncated,
+		text:        text,
+		csv:         csvData,
+		frontMatter: frontMatter,
+		jsonl:       jsonlData,
+		notebook:    notebookData,
+		patch:       patchData,
+		config:      configData,
+		env:         envData,
 	}
 }
 
@@ -427,8 +520,21 @@ func (fp *filePreviewPane) applyLoadResult(ex *Controller, res fileLoadResult) {
 	fp.modTime = res.modTime
 	fp.mediaView.localMediaPath = res.localMediaPath
 	fp.truncated = res.truncated
+	if res.detailsPending {
+		// Keep the last Git status, skill scan and instruction stack of this
+		// file on screen until loadFilePreviewDetailsRemote replaces them;
+		// openTarget already cleared them when the file changed.
+		if old := fp.frontMatter; old != nil && old.IsSkill && res.frontMatter != nil && res.frontMatter.IsSkill {
+			res.frontMatter.Resources, res.frontMatter.MissingRefs, res.frontMatter.FolderTokens = old.Resources, old.MissingRefs, old.FolderTokens
+		}
+		if res.kind != fileKindMarkdown {
+			fp.agentContext = nil
+		}
+	} else {
+		fp.git = previewfs.GitFileInfo{}
+		fp.agentContext = res.agentContext
+	}
 	fp.frontMatter = res.frontMatter
-	fp.agentContext = res.agentContext
 	fp.richView.jsonlData = res.jsonl
 	fp.richView.notebookData = res.notebook
 	fp.richView.patchData = res.patch
@@ -436,7 +542,6 @@ func (fp *filePreviewPane) applyLoadResult(ex *Controller, res fileLoadResult) {
 	fp.richView.configData = res.config
 	fp.richView.envData = res.env
 	fp.tokenEstimate = res.tokens
-	fp.git = res.git
 	fp.gitDiffLoading = false
 	fp.gitDiffErr = ""
 	fp.mediaView.imgSrc = res.imgSrc

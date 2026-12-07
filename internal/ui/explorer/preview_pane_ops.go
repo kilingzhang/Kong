@@ -198,7 +198,7 @@ func (fp *filePreviewPane) reloadDiskData(ex *Controller) {
 
 	loadOne := func() fileLoadResult {
 		if ex.host.HasControlBackendFor(sid) {
-			res := ex.loadFilePreviewDataRemote(loadCtx, sid, pth, wantLine)
+			res := ex.loadFilePreviewContentRemote(loadCtx, sid, pth, wantLine)
 			// Unsent composer attachments picked on this device exist locally before upload.
 			if (res.kind == fileKindNotFound || res.kind == fileKindError) && loadCtx.Err() == nil && kit.FileExistsOnDisk(pth) {
 				return loadFilePreviewData(pth, wantLine)
@@ -210,24 +210,48 @@ func (fp *filePreviewPane) reloadDiskData(ex *Controller) {
 
 	if !ex.host.RuntimeReady() {
 		res := loadOne()
+		fp.applyLoadResult(ex, res)
+		if res.detailsPending {
+			fp.applyLoadDetails(ex.loadFilePreviewDetailsRemote(loadCtx, sid, pth, res))
+		}
 		loadCancel()
 		if fp.loadGen == gen {
 			fp.loadCancel = nil
 		}
-		fp.applyLoadResult(ex, res)
 		return
 	}
 
 	fp.loading = true
 	go func(p string, g uint64) {
+		current := func() bool { return fp.loadGen == g && fp.path == p }
+		finish := func() {
+			loadCancel()
+			if current() {
+				fp.loadCancel = nil
+			}
+		}
 		res := loadOne()
 		mygo.RunOnMain(func() {
-			loadCancel()
-			if fp.loadGen != g || fp.path != p {
+			if !current() {
+				loadCancel()
 				return
 			}
-			fp.loadCancel = nil
+			if !res.detailsPending {
+				finish()
+			}
 			fp.applyLoadResult(ex, res)
+			ex.host.InvalidateAllWindows()
+		})
+		if !res.detailsPending || loadCtx.Err() != nil {
+			return
+		}
+		details := ex.loadFilePreviewDetailsRemote(loadCtx, sid, p, res)
+		mygo.RunOnMain(func() {
+			defer finish()
+			if !current() {
+				return
+			}
+			fp.applyLoadDetails(details)
 			ex.host.InvalidateAllWindows()
 		})
 	}(pth, gen)
@@ -364,6 +388,9 @@ func (fp *filePreviewPane) openTarget(ex *Controller, target kit.FilePreviewTarg
 
 	if !sameFile {
 		fp.crumbExpanded = false
+		fp.git = previewfs.GitFileInfo{}
+		fp.agentContext = nil
+		fp.frontMatter = nil
 	}
 	fp.path = target.Path
 	fp.projectRoot = projectRoot
@@ -430,7 +457,7 @@ type fileLoadResult struct {
 	imgHash        [32]byte
 	hasImgHash     bool
 	tokens         int
-	git            previewfs.GitFileInfo
+	detailsPending bool
 	jsonl          *jsonlPreviewData
 	notebook       *notebookPreviewData
 	patch          *kit.PatchPreviewData

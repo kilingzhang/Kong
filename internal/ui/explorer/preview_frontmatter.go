@@ -10,7 +10,6 @@ import (
 
 	"kong/locales"
 
-	"kong/internal/client/previewfs"
 	"kong/internal/ui/kit"
 )
 
@@ -117,10 +116,9 @@ func prettifyFrontMatterKey(key string) string {
 	return string(runes)
 }
 
-// parseMarkdownFrontMatterFS reads the header and checks a skill's package
-// through pfs, so a SKILL.md opened from a remote host lists and validates
-// its own references instead of this Mac's copy.
-func parseMarkdownFrontMatterFS(pfs previewfs.FS, path, text string) *markdownFrontMatter {
+// parseMarkdownFrontMatter reads the header. A skill's package scan is
+// separate (scanSkillPackage) because it reads the folder around the file.
+func parseMarkdownFrontMatter(path, text string) *markdownFrontMatter {
 	text = strings.TrimPrefix(text, "\uFEFF")
 	lines := strings.Split(text, "\n")
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
@@ -154,9 +152,6 @@ func parseMarkdownFrontMatterFS(pfs previewfs.FS, path, text string) *markdownFr
 	}
 	if fm.Title == "" {
 		fm.Title = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	}
-	if fm.IsSkill {
-		fm.Resources, fm.MissingRefs, fm.FolderTokens = scanSkillPackage(pfs, path, fm.Body)
 	}
 	return fm
 }

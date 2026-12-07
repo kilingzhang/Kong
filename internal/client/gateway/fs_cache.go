@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -224,47 +225,111 @@ func (g *Manager) AgentCachedFileExistsForServer(serverID, absPath string) (exis
 	return false, false
 }
 
+const (
+	nodeReadChunkLimit = 512 << 10
+	// nodeReadParallel bounds the fs.read chunks in flight for one file.
+	nodeReadParallel = 4
+)
+
+type nodeReadChunk struct {
+	data      []byte
+	size      int64
+	eof       bool
+	truncated bool
+	err       error
+}
+
+func (g *Manager) readNodeChunk(ctx context.Context, serverID, path string, offset int64, limit int) nodeReadChunk {
+	var out kongrpc.FSReadOutput
+	if _, err := g.CallServerNode(ctx, serverID, "fs.read", kongrpc.FSReadInput{
+		Path:   path,
+		Offset: offset,
+		Limit:  limit,
+	}, &out); err != nil {
+		return nodeReadChunk{err: err}
+	}
+	c := nodeReadChunk{size: out.Size, eof: out.EOF, truncated: out.Truncated}
+	if out.Encoding == "base64" {
+		data, err := base64.StdEncoding.DecodeString(out.Content)
+		if err != nil {
+			return nodeReadChunk{size: out.Size, err: err}
+		}
+		c.data = data
+	} else {
+		c.data = []byte(out.Content)
+	}
+	return c
+}
+
+// ReadNodeFileBytes reads up to maxBytes of path on serverID. Every fs.read
+// is a round trip to the host, so once the first chunk reports the file size
+// the rest of the window is requested in parallel instead of one by one.
 func (g *Manager) ReadNodeFileBytes(ctx context.Context, serverID, path string, maxBytes int64) (raw []byte, totalSize int64, truncated bool, err error) {
-	const chunkLimit = 512 << 10
-	var buf bytes.Buffer
-	var offset int64
-	for offset < maxBytes {
-		rem := maxBytes - offset
-		reqLimit := chunkLimit
-		if rem < int64(reqLimit) {
-			reqLimit = int(rem)
+	if maxBytes <= 0 {
+		return nil, 0, false, nil
+	}
+	first := g.readNodeChunk(ctx, serverID, path, 0, int(min(maxBytes, nodeReadChunkLimit)))
+	if first.err != nil {
+		return nil, 0, false, first.err
+	}
+	totalSize = first.size
+	buf := first.data
+	offset := int64(len(buf))
+	if first.eof || len(first.data) == 0 {
+		return buf, totalSize, false, nil
+	}
+	lastTruncated := first.truncated
+
+	if end := min(maxBytes, totalSize); offset < end {
+		var offsets []int64
+		for o := offset; o < end; o += nodeReadChunkLimit {
+			offsets = append(offsets, o)
 		}
-		var out kongrpc.FSReadOutput
-		_, rErr := g.CallServerNode(ctx, serverID, "fs.read", kongrpc.FSReadInput{
-			Path:   path,
-			Offset: offset,
-			Limit:  reqLimit,
-		}, &out)
-		if rErr != nil {
-			return nil, 0, false, rErr
+		chunks := make([]nodeReadChunk, len(offsets))
+		sem := make(chan struct{}, nodeReadParallel)
+		var wg sync.WaitGroup
+		for i, o := range offsets {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func() {
+				defer func() { <-sem; wg.Done() }()
+				chunks[i] = g.readNodeChunk(ctx, serverID, path, o, int(min(nodeReadChunkLimit, maxBytes-o)))
+			}()
 		}
-		totalSize = out.Size
-		var chunk []byte
-		if out.Encoding == "base64" {
-			chunk, err = base64.StdEncoding.DecodeString(out.Content)
-			if err != nil {
-				return nil, totalSize, false, err
+		wg.Wait()
+		for i, c := range chunks {
+			// A short chunk means the file changed size mid-read; the loop
+			// below continues from wherever the contiguous bytes end.
+			if offsets[i] != offset {
+				break
 			}
-		} else {
-			chunk = []byte(out.Content)
-		}
-		if len(chunk) > 0 {
-			buf.Write(chunk)
-			offset += int64(len(chunk))
-		}
-		if out.EOF || len(chunk) == 0 {
-			return buf.Bytes(), totalSize, false, nil
-		}
-		if offset >= maxBytes {
-			return buf.Bytes(), totalSize, offset < totalSize || out.Truncated, nil
+			if c.err != nil {
+				return nil, 0, false, c.err
+			}
+			totalSize = c.size
+			buf = append(buf, c.data...)
+			offset += int64(len(c.data))
+			lastTruncated = c.truncated
+			if c.eof || len(c.data) == 0 {
+				return buf, totalSize, false, nil
+			}
 		}
 	}
-	return buf.Bytes(), totalSize, offset < totalSize, nil
+
+	for offset < maxBytes {
+		c := g.readNodeChunk(ctx, serverID, path, offset, int(min(nodeReadChunkLimit, maxBytes-offset)))
+		if c.err != nil {
+			return nil, 0, false, c.err
+		}
+		totalSize = c.size
+		buf = append(buf, c.data...)
+		offset += int64(len(c.data))
+		lastTruncated = c.truncated
+		if c.eof || len(c.data) == 0 {
+			return buf, totalSize, false, nil
+		}
+	}
+	return buf, totalSize, offset < totalSize || lastTruncated, nil
 }
 
 func (g *Manager) RemoteMediaCacheRoot() string {

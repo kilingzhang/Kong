@@ -1,6 +1,7 @@
 package explorer
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -98,14 +99,21 @@ func TestSkillPreviewScansThePreviewFileSystem(t *testing.T) {
 		t.Fatalf("virtual path unexpectedly exists locally: %s", skillPath)
 	}
 
-	res := classifyLoadedTextBytesFS(
-		mappedPreviewFS{virtualRoot: virtualRoot, realRoot: root},
-		skillPath, int64(len(text)), time.Now(), []byte(text), false,
-	)
+	h := newRemoteLoadHost()
+	h.pfs = mappedPreviewFS{virtualRoot: virtualRoot, realRoot: root}
+	ex := New(h)
+	res := classifyLoadedTextBytes(skillPath, int64(len(text)), time.Now(), []byte(text), false)
 	if res.kind != fileKindMarkdown {
 		t.Fatalf("kind = %v, want markdown", res.kind)
 	}
-	fm := res.frontMatter
+	if res.frontMatter == nil || !res.frontMatter.IsSkill || res.frontMatter.Resources != nil {
+		t.Fatalf("content pass should parse the header and leave the folder scan for later: %+v", res.frontMatter)
+	}
+	fp := newFilePreviewPane()
+	fp.path = skillPath
+	fp.applyLoadResult(ex, remoteDetailsPending(res))
+	fp.applyLoadDetails(ex.loadFilePreviewDetailsRemote(context.Background(), "host-a", skillPath, res))
+	fm := fp.frontMatter
 	if fm == nil || !fm.IsSkill {
 		t.Fatalf("front matter = %+v", fm)
 	}

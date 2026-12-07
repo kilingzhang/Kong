@@ -122,7 +122,12 @@ func TestScanSkillPackage(t *testing.T) {
 	contextTestWrite(t, filepath.Join(skill, "references", "guide.md"), "# Guide\n\nUse the demo.\n")
 	contextTestWrite(t, filepath.Join(skill, "scripts", "run.sh"), "echo demo\n")
 
-	fm := parseMarkdownFrontMatterFS(testOSPreviewFS{}, filepath.Join(skill, "SKILL.md"), mustRead(t, filepath.Join(skill, "SKILL.md")))
+	skillPath := filepath.Join(skill, "SKILL.md")
+	fm := parseMarkdownFrontMatter(skillPath, mustRead(t, skillPath))
+	if fm == nil || !fm.IsSkill {
+		t.Fatalf("front matter = %+v", fm)
+	}
+	fm.Resources, fm.MissingRefs, fm.FolderTokens = scanSkillPackage(testOSPreviewFS{}, skillPath, fm.Body)
 	if fm == nil || !fm.IsSkill {
 		t.Fatalf("front matter = %+v", fm)
 	}

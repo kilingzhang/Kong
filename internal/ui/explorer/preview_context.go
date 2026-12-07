@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 
@@ -20,6 +21,9 @@ const (
 	agentContextMaxBytes = 1 * 1024 * 1024
 	skillResourceMax     = 80
 	skillResourceDepth   = 2
+	// skillResourceReadParallel bounds the reads in flight while a skill
+	// folder's token counts are estimated.
+	skillResourceReadParallel = 4
 )
 
 // agentContextPreview is the instruction stack an agent reads for a
@@ -61,6 +65,8 @@ func parseAgentContextPreviewFS(pfs previewfs.FS, path, text string) *agentConte
 	headingCount := make(map[string]int)
 	headingLabel := make(map[string]string)
 
+	// The root's text is already loaded and each @ file was checked by
+	// resolveAgentRefFS, so the only request per file is the read itself.
 	var addFile func(p string, root bool, depth int)
 	addFile = func(p string, root bool, depth int) {
 		if p == "" || depth > 5 || len(ctx.Files) >= agentContextMaxFiles {
@@ -73,16 +79,19 @@ func parseAgentContextPreviewFS(pfs previewfs.FS, path, text string) *agentConte
 		if seen[abs] {
 			return
 		}
-		info, err := pfs.Stat(abs)
-		if err != nil || !info.Exists || info.IsDir || info.Size > agentContextMaxBytes {
-			return
+		body := text
+		if root {
+			if len(text) > agentContextMaxBytes {
+				return
+			}
+		} else {
+			data, err := pfs.ReadFile(abs, agentContextMaxBytes)
+			if err != nil {
+				return
+			}
+			body = string(data)
 		}
 		seen[abs] = true
-		data, err := pfs.ReadFile(abs, agentContextMaxBytes)
-		if err != nil {
-			return
-		}
-		body := string(data)
 		display := filepath.ToSlash(filepath.Base(abs))
 		if !root {
 			if rel, err := filepath.Rel(filepath.Dir(path), abs); err == nil {
@@ -203,6 +212,7 @@ func scanSkillPackage(pfs previewfs.FS, skillPath, body string) (resources []ski
 		}
 	}
 
+	var tokenize []int
 	walk := func(dir string, depth int) {}
 	walk = func(dir string, depth int) {
 		if depth > skillResourceDepth || len(resources) >= skillResourceMax {
@@ -243,16 +253,31 @@ func scanSkillPackage(pfs previewfs.FS, skillPath, body string) (resources []ski
 				Referenced: referenced[rel],
 			}
 			if entry.Size <= agentContextMaxBytes && isTokenizablePreviewPath(abs) {
-				if data, err := pfs.ReadFile(abs, agentContextMaxBytes); err == nil {
-					res.Tokens = estimateTextTokens(string(data))
-					totalTokens += res.Tokens
-				}
+				tokenize = append(tokenize, len(resources))
 			}
 			existing[rel] = true
 			resources = append(resources, res)
 		}
 	}
 	walk(root, 0)
+	// On a remote host every read is a round trip, so count tokens for
+	// several files at once rather than one after another.
+	sem := make(chan struct{}, skillResourceReadParallel)
+	var wg sync.WaitGroup
+	for _, i := range tokenize {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			if data, err := pfs.ReadFile(resources[i].AbsPath, agentContextMaxBytes); err == nil {
+				resources[i].Tokens = estimateTextTokens(string(data))
+			}
+		}()
+	}
+	wg.Wait()
+	for _, res := range resources {
+		totalTokens += res.Tokens
+	}
 	for ref := range referenced {
 		if existing[ref] {
 			continue
