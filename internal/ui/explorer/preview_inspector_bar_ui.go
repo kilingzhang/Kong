@@ -356,6 +356,11 @@ func (ex *Controller) renderFilePreviewInspectorActions(c *ui.Context, args file
 		Gap(2).Wrap().AlignItems(ui.Center).Children(func() {
 		now := c.Now()
 		ex.renderFilePreviewGitPill(c, p, tx, blockID, fp)
+		if st.onDisk && ex.host.CanAddToChat(blockID) {
+			kit.LeafAction(c, p, p.Muted, "fp-add-to-chat-"+blockID, kit.AgentPaperclipIcon, tx.FilePreviewAddFileToChat(), func() {
+				ex.addPreviewFileToChat(c, blockID, fp)
+			})
+		}
 
 		type fpMenuItem = filePreviewOverflowItem
 		var overflowItems []fpMenuItem

@@ -271,3 +271,8 @@ func (f *fakeHost) AttachPanelSelectable(*ui.Context, string, kit.TextSelectionS
 }
 func (f *fakeHost) SyncPanelEditorSelection(*ui.Context, string, kit.TextSelectionSource, *editor.State, ui.Element) {
 }
+func (f *fakeHost) CanAddToChat(string) bool { return false }
+func (f *fakeHost) PanelSelection(string) (kit.TextSelectionSource, string, bool) {
+	return kit.TextSelectionSource{}, "", false
+}
+func (f *fakeHost) AddToChat(*ui.Context, string, kit.TextSelectionSource, string) {}

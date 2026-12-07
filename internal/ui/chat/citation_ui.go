@@ -108,6 +108,9 @@ func AssistantCitationCardSpans(cit citpkg.Citation, p kit.Palette, tones kit.Ag
 }
 
 func (a *Controller) renderAgentCitationCard(c *ui.Context, args agentCitationCardArgs) ui.Element {
+	if args.cit.IsFile() {
+		return a.renderAgentFileContextChip(c, args)
+	}
 	t, p, tones, tx, blockID, pv, cit, altCit, translatedQuote, translatedComment, key, sidebarPreview :=
 		args.T, args.P, args.Tones, args.Tx, args.BlockID, args.Pv, args.cit, args.altCit, args.translatedQuote, args.translatedComment, args.Key, args.sidebarPreview
 	var card ui.Element
@@ -212,11 +215,32 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 			}
 		}
 	}
+	isFile := func(i int) bool { return refs[i].Session == nil && refs[i].Citation.IsFile() }
 	cursor := 0
 	citIdx := 0
-	for i, match := range refs {
+	for i := 0; i < len(refs); i++ {
+		match := refs[i]
 		renderText(text[cursor:match.Start])
 		refKey := fmt.Sprintf("%s-%d", key, i)
+		if isFile(i) {
+			// Neighbouring files share a row instead of taking a line each.
+			last := i
+			for last+1 < len(refs) && isFile(last+1) && strings.TrimSpace(text[refs[last].End:refs[last+1].Start]) == "" {
+				last++
+			}
+			ui.Row(c.Key("user-file-refs-" + refKey)).Wrap().Gap(6).MinWidth(0).Children(func() {
+				for j := i; j <= last; j++ {
+					chip := a.renderAgentCitationCard(c, agentCitationCardArgs{
+						P: p, BlockID: blockID, cit: refs[j].Citation,
+						Key: fmt.Sprintf("%s-%d", key, j), sidebarPreview: sidebarPreview,
+					})
+					kit.KeepPreviewControlInView(chip, sidebarPreview)
+				}
+			})
+			citIdx += last - i + 1
+			cursor, i = refs[last].End, last
+			continue
+		}
 		if match.Session != nil {
 			label := a.agentPromptReferenceLabel(tx, match)
 			link := ui.ButtonBase(c.Key("user-session-reference-"+refKey)).
@@ -327,6 +351,12 @@ func (a *Controller) renderAgentAssistantBody(c *ui.Context, args agentCitationC
 }
 
 func (a *Controller) agentRevealCitation(c *ui.Context, blk *kit.UIBlock, pv *PaneView, cit citpkg.Citation, altCit *citpkg.Citation) {
+	if cit.IsFile() {
+		if blk != nil {
+			a.openFileCitation(blk.ID, cit)
+		}
+		return
+	}
 	if pv == nil {
 		return
 	}

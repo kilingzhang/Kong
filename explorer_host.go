@@ -517,6 +517,19 @@ func (h *explorerHost) SyncPanelEditorSelection(c *ui.Context, blockID string, s
 	h.a.chatCtrl().SyncPanelEditorSelection(c, blockID, source, ed, edEl)
 }
 
+func (h *explorerHost) CanAddToChat(blockID string) bool {
+	return h.a.chatCtrl().FileChatTarget(blockID) != nil
+}
+
+func (h *explorerHost) PanelSelection(blockID string) (kit.TextSelectionSource, string, bool) {
+	return h.a.chatCtrl().PanelSelection(blockID)
+}
+
+func (h *explorerHost) AddToChat(c *ui.Context, blockID string, source kit.TextSelectionSource, text string) {
+	chats := h.a.chatCtrl()
+	chats.AddFileToChat(c, chats.FileChatTarget(blockID), source, text)
+}
+
 var _ explorer.Host = (*explorerHost)(nil)
 
 func (a *app) companion() *companionui.Controller {

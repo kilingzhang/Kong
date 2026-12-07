@@ -882,10 +882,10 @@ func (a *Controller) renderAgentComposerCitations(
 		label := a.agentPromptReferenceLabel(tx, match)
 		text := label
 		chromeWidth := iconSize + gap
-		if match.Session == nil {
-			chromeWidth = 2*iconSize + 3*gap
-		} else {
+		if match.Session != nil {
 			text = "· " + match.Session.displayTitle(tx)
+		} else if !match.Citation.IsFile() {
+			chromeWidth = 2*iconSize + 3*gap
 		}
 		labelWidth, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: 500})
 		width := min(maxWidth, chromeWidth+float32(math.Ceil(float64(labelWidth))))
@@ -926,10 +926,13 @@ func (a *Controller) renderAgentComposerCitations(
 				FillHeight().MinWidth(0).Grow(1).Gap(gap).AlignItems(ui.Center).Radius(3).
 				Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(label)
 			link.Children(func() {
-				if match.Session == nil {
-					ui.Image(c, kit.CitationQuoteSVG).Size(iconSize, iconSize).Shrink(0).TextColor(ink)
-				} else {
+				switch {
+				case match.Session != nil:
 					kit.EngineBrandIcon(match.Session.AgentType).DrawView(c, iconSize, ink, 0, false).Shrink(0)
+				case match.Citation.IsFile():
+					fileCitationIcon(match.Citation).View(c, iconSize, ink).Shrink(0)
+				default:
+					ui.Image(c, kit.CitationQuoteSVG).Size(iconSize, iconSize).Shrink(0).TextColor(ink)
 				}
 				text := ui.Text(c, chip.Text).FontSize(fontSize).FontWeight(500).TextColor(ink).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
@@ -939,6 +942,10 @@ func (a *Controller) renderAgentComposerCitations(
 			})
 			if match.Session != nil {
 				a.configureAgentSessionReferenceLink(link, match.Session, label)
+				return
+			}
+			if match.Citation.IsFile() {
+				link.Tooltip(fileCitationTooltip(match.Citation)).OnClick(func() { a.openFileCitation(blk.ID, match.Citation) })
 				return
 			}
 			link.Tooltip(label).OnClick(func() { a.agentRevealCitation(c, blk, pv, match.Citation, nil) })

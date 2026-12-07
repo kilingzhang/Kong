@@ -13510,6 +13510,56 @@ func (msgs Messages) AgentSideChatPendingMerge() string {
 	return Catalog.Format(msgs.locale, "agentSideChatPendingMerge", nil)
 }
 
+// AgentAddToChat says "Add to Chat"
+// in the language the app shows.
+func AgentAddToChat() string { return In(i18n.Locale()).AgentAddToChat() }
+
+// AgentAddToChat says "Add to Chat"
+// in the language of msgs.
+func (msgs Messages) AgentAddToChat() string {
+	return Catalog.Format(msgs.locale, "agentAddToChat", nil)
+}
+
+// AgentAddedToChat says "Added to chat"
+// in the language the app shows.
+func AgentAddedToChat() string { return In(i18n.Locale()).AgentAddedToChat() }
+
+// AgentAddedToChat says "Added to chat"
+// in the language of msgs.
+func (msgs Messages) AgentAddedToChat() string {
+	return Catalog.Format(msgs.locale, "agentAddedToChat", nil)
+}
+
+// AgentAddToChatOtherMachine says "This file is on a different machine from the chat"
+// in the language the app shows.
+func AgentAddToChatOtherMachine() string { return In(i18n.Locale()).AgentAddToChatOtherMachine() }
+
+// AgentAddToChatOtherMachine says "This file is on a different machine from the chat"
+// in the language of msgs.
+func (msgs Messages) AgentAddToChatOtherMachine() string {
+	return Catalog.Format(msgs.locale, "agentAddToChatOtherMachine", nil)
+}
+
+// FilePreviewAddFileToChat says "Add File to Chat"
+// in the language the app shows.
+func FilePreviewAddFileToChat() string { return In(i18n.Locale()).FilePreviewAddFileToChat() }
+
+// FilePreviewAddFileToChat says "Add File to Chat"
+// in the language of msgs.
+func (msgs Messages) FilePreviewAddFileToChat() string {
+	return Catalog.Format(msgs.locale, "filePreviewAddFileToChat", nil)
+}
+
+// FilePreviewAddSelectionToChat says "Add Selection to Chat"
+// in the language the app shows.
+func FilePreviewAddSelectionToChat() string { return In(i18n.Locale()).FilePreviewAddSelectionToChat() }
+
+// FilePreviewAddSelectionToChat says "Add Selection to Chat"
+// in the language of msgs.
+func (msgs Messages) FilePreviewAddSelectionToChat() string {
+	return Catalog.Format(msgs.locale, "filePreviewAddSelectionToChat", nil)
+}
+
 // AgentCiteSelection says "Cite"
 // in the language the app shows.
 func AgentCiteSelection() string { return In(i18n.Locale()).AgentCiteSelection() }

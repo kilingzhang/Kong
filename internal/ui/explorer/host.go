@@ -199,6 +199,9 @@ type ShellChromePort interface {
 	QueueToast(kind, title, body string)
 	AttachPanelSelectable(c *ui.Context, blockID string, source kit.TextSelectionSource, el ui.Element)
 	SyncPanelEditorSelection(c *ui.Context, blockID string, source kit.TextSelectionSource, ed *editor.State, edEl ui.Element)
+	CanAddToChat(blockID string) bool
+	PanelSelection(blockID string) (source kit.TextSelectionSource, text string, ok bool)
+	AddToChat(c *ui.Context, blockID string, source kit.TextSelectionSource, text string)
 }
 
 type Host interface {

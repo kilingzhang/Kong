@@ -14,11 +14,14 @@ import (
 	"time"
 )
 
-func (ex *Controller) bindFilePreviewDiffContextMenu(c *ui.Context, sc ui.Element, tx locales.Messages, services ui.Services, fp *filePreviewPane, onDisk bool) {
+func (ex *Controller) bindFilePreviewDiffContextMenu(c *ui.Context, sc ui.Element, tx locales.Messages, services ui.Services, blockID string, fp *filePreviewPane, onDisk bool) {
 	if ex.host.UseTouchUI(c) {
 		return
 	}
 	sc.ContextMenu(func(menu *ui.Menu) {
+		if onDisk {
+			ex.appendAddToChatMenu(c, menu, tx, blockID, fp)
+		}
 		if fp.diffView.diffCopyText != "" && menu.Item(tx.AgentCopyDiff()).Chosen() {
 			services.WriteClipboard(fp.diffView.diffCopyText)
 			fp.diffView.diffCopiedAt = c.Now()
@@ -238,7 +241,7 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewV
 			sc = ui.ScrollBoth(c.Key("fp-diff-scroll-" + blockID))
 		}
 		sc.Fill().TrackScroll(&fp.diffView.diffScroll).ScrollbarAxes(!fp.softWrap, true).KeepScrollbars(true).MinWidth(0)
-		ex.bindFilePreviewDiffContextMenu(c, sc, tx, services, fp, onDisk)
+		ex.bindFilePreviewDiffContextMenu(c, sc, tx, services, blockID, fp, onDisk)
 		sc.Children(func() {
 			monoFont := ex.host.MonoFontFamily()
 			diffTextFont := ex.host.ScaledCardMonoFont(12)
@@ -271,7 +274,7 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewV
 			}
 
 			listCol := ui.Column(c.Key(fp.diffView.revision)).Bind(&rf.colHandle).Padding(6, 0).MinWidthPercent(100).Selectable()
-			ex.host.AttachPanelSelectable(c, blockID, kit.TextSelectionSource{Kind: "diff", FilePath: fp.path}, listCol)
+			ex.host.AttachPanelSelectable(c, blockID, ex.selectionSource(blockID, "diff"), listCol)
 			if fp.softWrap {
 				if rf.frozen && rf.frozenColW > 1 {
 					listCol.Width(rf.frozenColW).MinWidth(0).Shrink(0)
@@ -395,6 +398,7 @@ func (ex *Controller) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p ki
 		fp.edState.ContextMenu = nil
 	} else {
 		fp.edState.ContextMenu = func(menu *ui.Menu) {
+			ex.appendAddToChatMenu(c, menu, tx, blockID, fp)
 			if menu.Item(tx.FilePreviewGoToLine()).Chosen() {
 				fp.edState.Run(editor.GoToLine)
 			}
@@ -436,7 +440,7 @@ func (ex *Controller) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p ki
 		edEl = editor.View(c, &fp.edState).MinHeight(0).MinWidth(0)
 		return edEl
 	})
-	ex.host.SyncPanelEditorSelection(c, blockID, kit.TextSelectionSource{Kind: "file", FilePath: fp.path}, &fp.edState, edEl)
+	ex.host.SyncPanelEditorSelection(c, blockID, ex.selectionSource(blockID, "file"), &fp.edState, edEl)
 }
 
 func (ex *Controller) renderFilePreviewAudioView(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {

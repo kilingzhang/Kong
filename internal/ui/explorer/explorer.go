@@ -727,6 +727,13 @@ func (ex *Controller) renderExplorerRow(c *ui.Context, row ui.ListRow, p kit.Pal
 	if !interactiveRow {
 		return
 	}
+	rowEl.ContextMenu(func(menu *ui.Menu) {
+		if ex.host.CanAddToChat(blk.ID) && menu.Item(ex.host.Tx(c).AgentAddToChat()).Chosen() {
+			ex.host.AddToChat(c, blk.ID, kit.TextSelectionSource{
+				Kind: "file", FilePath: r.Path, ServerID: ep.serverID, IsDir: r.IsDir,
+			}, "")
+		}
+	})
 	if rowEl.RowClicked() {
 		ex.host.TouchHapticSelection(c)
 		ex.activateExplorerRow(c, blk, ep, root, rows, row.Index)

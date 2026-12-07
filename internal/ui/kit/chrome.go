@@ -13,6 +13,8 @@ import (
 type TextSelectionSource struct {
 	Kind      string // "chat", "file", "diff", "pr", "wire"
 	FilePath  string
+	ServerID  string // machine holding FilePath; empty means the chat's machine
+	IsDir     bool
 	StartLine int
 	EndLine   int
 }

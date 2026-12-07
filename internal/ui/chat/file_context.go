@@ -1,0 +1,207 @@
+package chat
+
+import (
+	"path/filepath"
+	"strings"
+	"unicode"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentproto"
+	citpkg "kong/internal/citation"
+	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
+)
+
+// FileChatTarget returns the chat that files picked in block blockID attach to,
+// or nil when no chat is open beside it.
+func (a *Controller) FileChatTarget(blockID string) *kit.UIBlock {
+	layout := a.Host.WorkspaceLayout()
+	if layout == nil {
+		return nil
+	}
+	// A Right Panel tab attaches to the chat its panel belongs to.
+	var owner *kit.UIBlock
+	if panel := layout.Blocks[a.Host.RightPanelOwningSubBlock(blockID)]; panel != nil {
+		owner = a.Host.OwningChatBlockInWindow(layout.WindowContainingBlock(panel.ID), panel)
+	}
+	return a.resolveSelectionTargetChat(layout.Blocks[blockID], owner)
+}
+
+// AddFileToChat attaches the file, folder or excerpt described by src and text
+// to target's composer. Empty text with no line range attaches the whole file.
+func (a *Controller) AddFileToChat(c *ui.Context, target *kit.UIBlock, src kit.TextSelectionSource, text string) {
+	if a == nil || target == nil || src.FilePath == "" {
+		return
+	}
+	chatServer, root, _, _ := a.Host.AgentBlockEffectiveServerAndRoot(target)
+	path := src.FilePath
+	if root != "" && !remoteAbsPath(path) {
+		path = strings.TrimRight(root, "/") + "/" + path
+	}
+	fileServer := kit.FirstNonEmptyString(src.ServerID, chatServer)
+	onThisMac := a.gwMgr.IsLocalMachineNode(fileServer)
+	sameMachine := kit.NormalizeServerID(fileServer) == kit.NormalizeServerID(chatServer) ||
+		onThisMac && a.gwMgr.IsLocalMachineNode(chatServer)
+
+	if strings.TrimSpace(text) == "" {
+		text = ""
+	}
+	text = strings.Trim(text, "\r\n")
+	if citpkg.RuneLen(text) > citpkg.MaxTextLength {
+		// A numbered range the agent can read itself stands in for its text.
+		if src.StartLine == 0 || !sameMachine {
+			a.Host.QueueToast("warning", a.Host.Msg().AgentCitationTooLong(), "")
+			return
+		}
+		text = ""
+	}
+
+	if text == "" && src.StartLine == 0 && !src.IsDir {
+		// Pictures and audio from this Mac go along as real attachments, so the
+		// model sees them. Other files travel as a path unless the chat runs
+		// elsewhere, in which case they have to be uploaded.
+		media := agentClassifyLocalMedia(path).Kind != agentproto.MediaKindFile
+		if onThisMac && (media || !sameMachine) {
+			a.AgentAttachFiles(target.ID, path)
+			a.revealComposerAddition(c, target)
+			return
+		}
+	}
+	if !sameMachine && text == "" {
+		a.Host.QueueToast("warning", a.Host.Msg().AgentAddToChatOtherMachine(), "")
+		return
+	}
+
+	cit := citpkg.Citation{
+		Version: citpkg.Version, Path: path, Text: text,
+		StartLine: src.StartLine, EndLine: max(src.StartLine, src.EndLine),
+		Diff: src.Kind == "diff" && text != "",
+	}
+	if src.IsDir {
+		cit.Path = strings.TrimRight(path, "/") + "/"
+	}
+	if !sameMachine {
+		cit.EnvironmentID = fileServer
+	}
+	if !cit.Valid() {
+		return
+	}
+	a.insertIntoComposer(c, target, citpkg.Serialize(cit)+" ", " ")
+}
+
+// remoteAbsPath accepts the absolute forms of every machine a chat can run on.
+func remoteAbsPath(path string) bool {
+	return filepath.IsAbs(path) || strings.HasPrefix(path, "/") || strings.HasPrefix(path, "~") ||
+		strings.HasPrefix(path, `\\`) || len(path) > 1 && path[1] == ':'
+}
+
+// insertIntoComposer places text at target's caret, set off by sep (a space or
+// a line break) from what is before it. A composer that was never focused or is
+// off screen appends.
+func (a *Controller) insertIntoComposer(c *ui.Context, target *kit.UIBlock, text, sep string) {
+	pv := a.State.EnsurePaneView(target.ID)
+	el := c.Resolve(pv.CompFocus.ComposerHandle)
+	runes := []rune(pv.Draft)
+	start, end := len(runes), len(runes)
+	if el.Valid() {
+		if from, to := el.TextSelection(); to > 0 || el.Focused() {
+			start = max(0, min(from, len(runes)))
+			end = max(start, min(to, len(runes)))
+		}
+	}
+	if start > 0 && runes[start-1] != '\n' && (sep == "\n" || !unicode.IsSpace(runes[start-1])) {
+		text = sep + text
+	}
+	if el.Valid() {
+		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: start, End: end, Text: text}
+	} else {
+		pv.Draft = string(runes[:start]) + text + string(runes[end:])
+	}
+	a.revealComposerAddition(c, target)
+}
+
+// revealComposerAddition focuses the composer that just gained content, or says
+// so when it is not on screen.
+func (a *Controller) revealComposerAddition(c *ui.Context, target *kit.UIBlock) {
+	pv := a.State.EnsurePaneView(target.ID)
+	if el := c.Resolve(pv.CompFocus.ComposerHandle); el.Valid() {
+		el.Focus()
+	} else {
+		a.Host.QueueToast("success", a.Host.Msg().AgentAddedToChat(), "")
+	}
+	if layout := a.Host.WorkspaceLayout(); layout != nil {
+		if win := layout.ActiveWindow(); win != nil {
+			win.FocusedBlockID = target.ID
+		}
+	}
+	a.Host.InvalidateAllWindows()
+	c.Invalidate()
+}
+
+func fileCitationTooltip(cit citpkg.Citation) string {
+	return pathfmt.ShortenHome(cit.Location())
+}
+
+func fileCitationIcon(cit citpkg.Citation) kit.IconRef {
+	if strings.HasSuffix(cit.Path, "/") {
+		return kit.FolderIcon
+	}
+	return kit.FilePreviewIconForPath(cit.Path)
+}
+
+// openFileCitation shows an attached file at its lines.
+func (a *Controller) openFileCitation(blockID string, cit citpkg.Citation) {
+	blk := a.Host.EnsureLayout().Blocks[blockID]
+	if blk == nil {
+		blk = a.focusedWorkspaceChat(a.Host.EnsureLayout().ActiveWindow())
+	}
+	if blk == nil {
+		return
+	}
+	server, root, _, _ := a.Host.AgentBlockEffectiveServerAndRoot(blk)
+	a.Host.OpenFilePreviewFromBlock(blk.ID, root, kit.FilePreviewTarget{
+		Path:     strings.TrimSuffix(cit.Path, "/"),
+		Line:     cit.StartLine,
+		EndLine:  cit.EndLine,
+		ServerID: kit.FirstNonEmptyString(cit.EnvironmentID, server),
+	})
+}
+
+// renderAgentFileContextChip is an attached file inside a sent message.
+func (a *Controller) renderAgentFileContextChip(c *ui.Context, args agentCitationCardArgs) ui.Element {
+	p, cit := args.P, args.cit
+	label := citpkg.Label(cit)
+	chip := ui.ButtonBase(c.Key("file-context-"+args.Key)).
+		AlignSelf(ui.Start).MaxWidth(480).MinWidth(0).
+		Padding(5, 8).Gap(5).AlignItems(ui.Center).Radius(8).
+		Background(p.Accent.Alpha(0.08)).Cursor(ui.CursorPointer).
+		Role(ui.RoleLink).Label(label).Tooltip(fileCitationTooltip(cit))
+	if args.sidebarPreview {
+		chip.Padding(0, 8).Height(kit.AgentSidebarPreviewControlHeight)
+	}
+	if chip.Hovered() || chip.FocusVisible() {
+		chip.Background(p.Accent.Alpha(0.15))
+	}
+	kit.ApplyTouchPressScale(c, chip, 0.98, a.Host.AgentMotionDisabled(c))
+	chip.OnClick(func() {
+		a.Host.TouchHapticSelection(c)
+		a.openFileCitation(args.BlockID, cit)
+	})
+	chip.Children(func() {
+		fileCitationIcon(cit).View(c, 14, p.AccentOnContainer).Shrink(0)
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.AccentOnContainer).
+			SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+	})
+	return chip
+}
+
+// PanelSelection returns the text selected in blockID's pane and where it came
+// from, when that is a file.
+func (a *Controller) PanelSelection(blockID string) (kit.TextSelectionSource, string, bool) {
+	st := a.PanelSelections[a.selectionHostBlockID(blockID)]
+	if st == nil || st.Text == "" || st.Source.FilePath == "" {
+		return kit.TextSelectionSource{}, "", false
+	}
+	return st.Source, st.Text, true
+}
