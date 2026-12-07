@@ -38,6 +38,9 @@ type PageSurface struct {
 	// LocalOnly keeps the page on this device after the user chose to open
 	// it here instead.
 	LocalOnly bool
+	// filePage marks an HTML file shown in a file tab rather than a browser
+	// tab: opening it here falls back to the file tab's own preview.
+	filePage bool
 }
 
 // Host provides narrow shell, workspace, and loopback bridges to Controller.
@@ -73,6 +76,9 @@ type Controller struct {
 
 	MobilePreview     *PageSurface
 	MobilePreviewBack []*PageSurface
+
+	// filePages are the streamed HTML files of file tabs, by tab key.
+	filePages map[string]*filePage
 }
 
 // New constructs a browser Controller backed by host.

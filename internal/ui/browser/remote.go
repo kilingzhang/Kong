@@ -78,7 +78,9 @@ func (c *Controller) OpenHere(page *PageSurface) {
 	page.Remote = nil
 	page.RemoteHost = ""
 	page.LocalOnly = true
-	c.Navigate(page, page.BrowserURL)
+	if !page.filePage {
+		c.Navigate(page, page.BrowserURL)
+	}
 	c.host.InvalidateAllWindows()
 }
 

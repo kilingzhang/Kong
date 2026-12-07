@@ -1,11 +1,13 @@
 package browser
 
 import (
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 )
 
@@ -44,6 +46,11 @@ func (e MygoPageHostEnv) NewPageWindow(rawURL string, events PageWindowEvents) (
 		post(func() { events.OnPopup(target) })
 		return nil
 	})
+	page.OnWillNavigate(func(ev *mygo.NavigateEvent) {
+		if ev != nil && blocksHostedNavigation(ev.URL, page.URL()) {
+			ev.PreventDefault()
+		}
+	})
 	page.OnPageTitleUpdated(func(ev *mygo.TitleEvent) {
 		if ev == nil {
 			return
@@ -77,7 +84,11 @@ func (e MygoPageHostEnv) NewPageWindow(rawURL string, events PageWindowEvents) (
 			events.OnGone(kit.FirstNonEmptyString(strings.TrimSpace(reason), "Web view process terminated."))
 		})
 	})
-	if err := page.LoadURL(rawURL); err != nil {
+	load := func() error { return page.LoadURL(rawURL) }
+	if p, isFile := kongproto.BrowserHostFilePath(rawURL); isFile {
+		load = func() error { return page.LoadFile(p) }
+	}
+	if err := load(); err != nil {
 		w.Destroy()
 		return nil, err
 	}
@@ -121,4 +132,33 @@ func (p *mygoPageWindow) Close() {
 	}
 	p.closed = true
 	p.win.Destroy()
+}
+
+// blocksHostedNavigation keeps a hosted page on the web, as the browser does
+// here: an app link (mailto:, zoommtg:, file:) would act on a Mac no one is
+// looking at. Links within the page's own origin, such as blob: URLs, pass,
+// as do links between files when the page is a file itself.
+func blocksHostedNavigation(rawURL, pageURL string) bool {
+	target := strings.TrimSpace(rawURL)
+	if target == "" {
+		return false
+	}
+	if u, err := url.Parse(target); err == nil && strings.EqualFold(u.Scheme, "about") {
+		return false
+	}
+	if _, ok := parseWebHTTPURL(target); ok {
+		return false
+	}
+	// An HTML file may link to the files beside it; the web view only lets
+	// it read its own folder.
+	if isFileURL(target) && isFileURL(pageURL) {
+		return false
+	}
+	origin := browserPageOrigin(target)
+	return origin == "" || origin != browserPageOrigin(pageURL)
+}
+
+func isFileURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	return err == nil && strings.EqualFold(u.Scheme, "file")
 }

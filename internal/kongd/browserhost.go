@@ -30,8 +30,8 @@ func (s *Server) browserHostOpen(ctx context.Context, p kongproto.Principal, pay
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
-	if !browserHostWebURL(in.URL) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "Only http:// and https:// addresses can be opened.")
+	if _, isFile := kongproto.BrowserHostFilePath(in.URL); !isFile && !browserHostWebURL(in.URL) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "Only http:// and https:// addresses and HTML files can be opened.")
 	}
 	if in.DisplayID == 0 {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "display_id is required")

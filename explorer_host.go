@@ -177,6 +177,15 @@ func (h *explorerHost) ShowOpenFileTab(blockID, projectRoot string, target kit.F
 	return ws.ShowOpenFileTab(ws.RightPanelOwningSubBlock(blockID), projectRoot, target)
 }
 
+func (h *explorerHost) UsesRemoteFilePage(key, serverID string) bool {
+	return h.a.subsystems.browser.UsesRemoteFilePage(key, serverID)
+}
+func (h *explorerHost) RenderRemoteFilePage(c *ui.Context, p kit.Palette, tx locales.Messages, anchorBlockID, key, serverID, path string) bool {
+	return h.a.subsystems.browser.RenderRemoteFilePage(c, p, tx, anchorBlockID, key, serverID, path)
+}
+func (h *explorerHost) CloseRemoteFilePage(key string) {
+	h.a.subsystems.browser.CloseRemoteFilePage(key)
+}
 func (h *explorerHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u == nil || u.Host == "" ||

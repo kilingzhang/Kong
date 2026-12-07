@@ -200,6 +200,9 @@ func (h *terminalHost) ReconcileServerSessionTerminals(list []kongproto.SessionI
 func (h *terminalHost) OpenFilePreviewFromBlock(blockID, baseDir string, target kit.FilePreviewTarget) {
 	h.a.explorer().OpenFilePreviewFromBlock(blockID, baseDir, target)
 }
+func (h *terminalHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
+	return h.a.openInternalBrowserURL(anchorBlockID, serverID, rawURL)
+}
 func (h *terminalHost) IsRemoteBlock(blockID string) bool {
 	if blk, _, _ := h.a.findTerminalBlock(blockID); blk != nil {
 		return kit.ServerIDForBlock(blk) != localServerID

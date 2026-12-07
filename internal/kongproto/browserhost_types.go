@@ -1,5 +1,11 @@
 package kongproto
 
+import (
+	"net/url"
+	"path"
+	"strings"
+)
+
 // FeatureBrowserHostV1 says the host can open web pages in its own Kong app
 // for a paired device to stream: browserhost.open, browserhost.command and
 // browserhost.state.
@@ -34,7 +40,9 @@ const (
 	BrowserHostCmdClose = "close"
 )
 
-// BrowserHostOpenInput opens URL in a new page that fills DisplayID.
+// BrowserHostOpenInput opens URL in a new page that fills DisplayID. URL is
+// an http(s) address, or the file:// URL of an HTML file on the host, which
+// may load the files in its folder.
 type BrowserHostOpenInput struct {
 	URL       string `json:"url"`
 	DisplayID uint32 `json:"display_id"`
@@ -77,4 +85,22 @@ type BrowserHostRequest struct {
 	Open    *BrowserHostOpenInput    `json:"open,omitempty"`
 	Command *BrowserHostCommandInput `json:"command,omitempty"`
 	State   *BrowserHostStateInput   `json:"state,omitempty"`
+}
+
+// BrowserHostFilePath returns the path of rawURL when it is the file:// URL
+// of an HTML file on this host.
+func BrowserHostFilePath(rawURL string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || !strings.EqualFold(u.Scheme, "file") || (u.Host != "" && !strings.EqualFold(u.Host, "localhost")) {
+		return "", false
+	}
+	p := path.Clean(u.Path)
+	if !path.IsAbs(p) {
+		return "", false
+	}
+	switch strings.ToLower(path.Ext(p)) {
+	case ".html", ".htm":
+		return p, true
+	}
+	return "", false
 }

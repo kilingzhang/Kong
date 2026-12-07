@@ -146,6 +146,11 @@ func (f *fakeHost) OpenFileInRightPanel(_ string, projectRoot string, target kit
 	return true
 }
 func (f *fakeHost) ShowOpenFileTab(string, string, kit.FilePreviewTarget) bool { return false }
+func (f *fakeHost) UsesRemoteFilePage(string, string) bool                     { return false }
+func (f *fakeHost) RenderRemoteFilePage(*ui.Context, kit.Palette, locales.Messages, string, string, string, string) bool {
+	return false
+}
+func (f *fakeHost) CloseRemoteFilePage(string) {}
 func (f *fakeHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	f.openedInternalURL = append(f.openedInternalURL, [3]string{anchorBlockID, serverID, rawURL})
 	return true

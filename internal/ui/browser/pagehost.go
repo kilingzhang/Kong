@@ -3,6 +3,7 @@ package browser
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -114,9 +115,9 @@ func (h *PageHost) Handle(req kongproto.BrowserHostRequest) (kongproto.BrowserHo
 }
 
 func (h *PageHost) open(in kongproto.BrowserHostOpenInput) (kongproto.BrowserHostPageState, error) {
-	rawURL, ok := parseWebHTTPURL(in.URL)
+	rawURL, ok := hostedPageURL(in.URL)
 	if !ok {
-		return kongproto.BrowserHostPageState{}, errors.New("only http:// and https:// addresses can be opened")
+		return kongproto.BrowserHostPageState{}, errors.New("only http:// and https:// addresses and HTML files can be opened")
 	}
 	bounds, ok := h.displayBounds(in.DisplayID)
 	if !ok {
@@ -267,6 +268,18 @@ func (h *PageHost) eventsFor(p *hostedPage) PageWindowEvents {
 			}
 		},
 	}
+}
+
+// hostedPageURL normalizes what a page may open with: a web address, or an
+// HTML file on this Mac.
+func hostedPageURL(raw string) (string, bool) {
+	if web, ok := parseWebHTTPURL(raw); ok {
+		return web, true
+	}
+	if p, ok := kongproto.BrowserHostFilePath(raw); ok {
+		return (&url.URL{Scheme: "file", Path: p}).String(), true
+	}
+	return "", false
 }
 
 func (h *PageHost) displayBounds(id uint32) (mygo.Rectangle, bool) {

@@ -248,3 +248,40 @@ func TestPageHostLimitsOpenPages(t *testing.T) {
 		t.Fatal("a failed window counted as a page")
 	}
 }
+
+func TestHostedPagesStayOnTheWeb(t *testing.T) {
+	page := "https://app.example.com/doc"
+	for raw, blocked := range map[string]bool{
+		"https://accounts.example.com/login": false,
+		"http://localhost:3000/":             false,
+		"about:blank":                        false,
+		"blob:https://app.example.com/1234":  false,
+		"blob:https://evil.example.net/1234": true,
+		"file:///Users/dev/site/about.html":  true,
+		"mailto:someone@example.com":         true,
+		"zoommtg://zoom.us/join?confno=1":    true,
+		"file:///Users/dev/.ssh/id_ed25519":  true,
+		"javascript:alert(1)":                true,
+	} {
+		if got := blocksHostedNavigation(raw, page); got != blocked {
+			t.Errorf("%s: blocked=%v, want %v", raw, got, blocked)
+		}
+	}
+}
+
+func TestPageHostOpensHTMLFilesWithTheirFolder(t *testing.T) {
+	env := newFakePageEnv()
+	h := NewPageHost(env)
+	st := openPage(t, h, "file:///Users/dev/site/index.html", 77)
+	if env.windows[0].url != "file:///Users/dev/site/index.html" || st.URL != "file:///Users/dev/site/index.html" {
+		t.Fatalf("opened %q, state %q", env.windows[0].url, st.URL)
+	}
+	for _, bad := range []string{"file:///Users/dev/.ssh/id_ed25519", "file://otherhost/Users/dev/site/index.html", "file:index.html"} {
+		if _, err := h.Handle(kongproto.BrowserHostRequest{Open: &kongproto.BrowserHostOpenInput{URL: bad, DisplayID: 77}}); err == nil {
+			t.Errorf("%s: opened", bad)
+		}
+	}
+	if blocksHostedNavigation("file:///Users/dev/site/about.html", "file:///Users/dev/site/index.html") {
+		t.Fatal("a file page could not follow a link to the file beside it")
+	}
+}

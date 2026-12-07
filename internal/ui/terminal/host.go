@@ -102,5 +102,8 @@ type Host interface {
 	RemoveStashedPane(blockID string)
 	ReconcileServerSessionTerminals(list []kongproto.SessionInfo)
 	OpenFilePreviewFromBlock(blockID, baseDir string, target kit.FilePreviewTarget)
+	// OpenInternalBrowserURL opens rawURL in the built-in browser beside
+	// anchorBlockID, on serverID's Mac when the session runs on another one.
+	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
 	IsRemoteBlock(blockID string) bool
 }
