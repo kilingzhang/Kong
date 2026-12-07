@@ -345,6 +345,10 @@ func (r *Controller) syncRemoteDesktopNativeInteraction() {
 	if st.svc == nil {
 		return
 	}
+	cursorScale := remoteDesktopEffectiveCursorScale(st.cursorClip.cursorScale)
+	if st.appLib.miniMonitor.active {
+		cursorScale = rdMiniCursorScale // a full size pointer dwarfs the small picture
+	}
 	next := remoteview.InteractionState{
 		Controlling:       activelyControlling,
 		ObserveOnly:       !activelyControlling && !canAutoAcquire,
@@ -357,7 +361,8 @@ func (r *Controller) syncRemoteDesktopNativeInteraction() {
 		NaturalScrolling:  true,
 		LocalIME:          st.cursorClip.localIME,
 		ShowCursorOverlay: runtime.GOOS == "ios" || !r.host.IsDesktopPlatform() || st.leaseID == "",
-		CursorScale:       remoteDesktopEffectiveCursorScale(st.cursorClip.cursorScale),
+		CursorScale:       cursorScale,
+		MiniMonitor:       st.appLib.miniMonitor.active && r.host.IsDesktopPlatform() && !r.host.PhoneWorkspace(),
 	}
 	if st.softKB.hasLastInteraction && st.softKB.lastInteraction == next {
 		return
@@ -513,10 +518,19 @@ func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen 
 			}
 		}
 	case "aspect_size":
-		if r.isActiveSession(st) && !st.appShot.aspectSized && act.ViewWidth > 0 && act.ViewHeight > 0 {
+		if r.isActiveSession(st) && !st.appShot.aspectSized && !st.appLib.miniMonitor.active && act.ViewWidth > 0 && act.ViewHeight > 0 {
 			st.appShot.aspectSized = true
 			r.host.ResizeDedicatedWindowToAspect(int(act.ViewWidth), int(act.ViewHeight))
 		}
+	case "hover":
+		if st.appLib.miniMonitor.pointerInside != act.Active {
+			st.appLib.miniMonitor.pointerInside = act.Active
+			if st.appLib.miniMonitor.active {
+				r.invalidateRemoteDesktopWindow()
+			}
+		}
+	case "mini_restore":
+		r.exitRDMiniMonitor(st)
 	case "drop_hover":
 		if st.cursorClip.dropHover != act.Active {
 			st.cursorClip.dropHover = act.Active
@@ -606,10 +620,6 @@ func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen 
 func (r *Controller) handleRemoteDesktopPointerOrKeyAction(st *remoteDesktopState, act remoteview.InputAction) {
 	switch act.Kind {
 	case "mouse_move", "mouse_down", "mouse_up", "scroll":
-		if act.Kind == "mouse_down" && act.Clicks >= 2 && st.appLib.miniMonitor.active && st.leaseID == "" {
-			r.exitRDFloatingPiP(st)
-			return
-		}
 		if st.target.Kind != "display" {
 			return
 		}

@@ -17,10 +17,8 @@ func (r *Controller) renderRDAppleShareAuthStage(c *ui.Context, p kit.Palette, c
 			closePanel()
 		}
 	})
-	ui.Box(c.Key("rd-appleshare-auth-stage")).Grow(1).FillWidth().Center().Padding(24).Children(func() {
-		ui.Column(c).Width(420).MaxWidth(420).Padding(22).Gap(14).Radius(16).
-			Background(ch.popBg).Border(1, ch.popBorder).
-			Shadow(0, 18, 42, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
+	rdCardStage(c, ch, "rd-appleshare-auth-stage", 420, func(card ui.Element) {
+		card.Padding(22).Gap(14).Children(func() {
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
 				ui.Text(c, tx.RemoteDesktopAppleShareAuthTitle()).FontSize(16).FontWeight(600).TextColor(ch.fgPrimary)
 				ui.Text(c, tx.RemoteDesktopAppleShareAuthDetail()).FontSize(12.5).TextColor(ch.fgMuted).MaxLines(3)
@@ -82,7 +80,7 @@ func (r *Controller) renderRDAppleShareAuthStage(c *ui.Context, p kit.Palette, c
 			}
 
 			canSubmit := strings.TrimSpace(as.addr) != "" && strings.TrimSpace(as.user) != "" && as.password != "" && !as.connecting
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				if rec := r.remoteHostRecord(st.recordID); len(rec.Endpoints) > 0 {
 					swBtn := ui.ButtonBase(c.Key("rd-as-switch-kong")).Height(32).Padding(0, 12).Radius(8).Center().
 						Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopSwitchToKong())

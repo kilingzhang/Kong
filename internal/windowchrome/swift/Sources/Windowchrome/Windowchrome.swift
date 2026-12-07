@@ -21,6 +21,12 @@ final class NativeService: Service {
         }
     }
 
+    @MainActor func setControlsHidden(win: NSWindow, hidden: Bool) throws {
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            win.standardWindowButton(button)?.isHidden = hidden
+        }
+    }
+
     @MainActor func setMetalHUD(win: NSWindow, enabled: Bool, elements: String, scale: Double, topInset: Double) throws {
         let key = ObjectIdentifier(win)
         hudLog("setMetalHUD win=\(win.windowNumber) enabled=\(enabled) elements=\(elements) scale=\(scale) topInset=\(topInset) existing=\(metalHUDControllers[key] != nil)")

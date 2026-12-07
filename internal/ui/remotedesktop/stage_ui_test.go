@@ -588,9 +588,9 @@ func TestRemoteDesktopPrivacyLabelsLocalizedAndMiniMonitorToggle(t *testing.T) {
 	if st.decoder.targetFPS < 15 || st.decoder.targetFPS > 30 {
 		t.Fatalf("mini monitor fps = %d, want in [15, 30]", st.decoder.targetFPS)
 	}
-	for _, want := range []string{h.Msg().RemoteDesktopMiniMonitorBadge(), h.Msg().RemoteDesktopMiniMonitorExit()} {
+	for _, want := range []string{"Mac mini", h.Msg().RemoteDesktopMiniMonitorExit(), h.Msg().RemoteDesktopDisconnect()} {
 		if !tt.HasText(want) {
-			t.Fatalf("mini monitor compact header missing %q; texts=%v", want, tt.Texts())
+			t.Fatalf("mini monitor bar missing %q; texts=%v", want, tt.Texts())
 		}
 	}
 

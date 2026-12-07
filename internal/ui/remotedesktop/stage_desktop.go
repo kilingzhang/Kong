@@ -13,6 +13,22 @@ import (
 
 // remoteDesktopDialog renders the remote desktop viewer inside the current
 // window when no dedicated OS window is used (iOS/mobile, or headless tests).
+// rdDarkTheme is the window's theme turned dark: the remote screen is dark in
+// either appearance, and its forms and menus follow it.
+func (r *Controller) rdDarkTheme(c *ui.Context) (*ui.Theme, kit.Palette) {
+	p := r.host.ThemePalette(true, kit.Colors(true))
+	cur := c.Theme()
+	if cur.Dark {
+		return cur, p
+	}
+	t := *ui.DarkTheme()
+	t.Font, t.FontSize, t.Radius, t.Spacing = cur.Font, cur.FontSize, cur.Radius, cur.Spacing
+	t.Background, t.Surface, t.Border, t.Text, t.TextMuted = p.Canvas, p.Pane, p.Border, p.Text, p.Muted
+	t.Accent, t.AccentHover, t.AccentPressed, t.AccentText, t.Focus = p.Accent, p.Accent, p.Accent, p.AccentOnSolid, p.Accent
+	t.Selection, t.SurfaceHover, t.SurfacePressed = p.Selection, p.Hover, p.Pressed
+	return &t, p
+}
+
 func (r *Controller) remoteDesktopDialog(c *ui.Context, p kit.Palette) {
 	st := r.remoteDesktopState()
 	if !st.open {
@@ -57,6 +73,29 @@ func (r *Controller) remoteDesktopDesktopStage(c *ui.Context, p kit.Palette, tx 
 }
 
 func (r *Controller) remoteDesktopDesktopStageMode(c *ui.Context, args rdDesktopStageArgs) {
+	theme, p := r.rdDarkTheme(c)
+	args.p = p
+	// Declared outside the dark scope: at a window's root these are the
+	// window's shortcuts, inside an element only that element's.
+	r.bindRDStageShortcuts(c, args)
+	ui.Themed(c, theme).Fill().Children(func() { r.renderRDDesktopStage(c, args) })
+}
+
+func (r *Controller) bindRDStageShortcuts(c *ui.Context, args rdDesktopStageArgs) {
+	st := r.remoteDesktopState()
+	if st.appLib.miniMonitor.active {
+		return // the small window has its own
+	}
+	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyW, func() {
+		r.DisconnectSession(st.connMeta.sessionKey, true)
+	})
+	// Never hijack Escape while actively controlling the remote Mac.
+	if st.phase != remoteDesktopStreaming || st.leaseID == "" || !st.hasVisualFrameReady() {
+		c.OnShortcut(0, ui.KeyEscape, func() { r.handleRDEscape(st, args) })
+	}
+}
+
+func (r *Controller) renderRDDesktopStage(c *ui.Context, args rdDesktopStageArgs) {
 	p, tx := args.p, args.tx
 	st := r.remoteDesktopState()
 	r.ensureRemoteDesktopDefaultViewMode(c)
@@ -70,31 +109,26 @@ func (r *Controller) remoteDesktopDesktopStageMode(c *ui.Context, args rdDesktop
 		return
 	}
 
-	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyW, func() {
-		r.DisconnectSession(st.connMeta.sessionKey, true)
-	})
-
-	// Never hijack Escape while actively controlling the remote Mac.
-	// In embedded split-pane mode, Escape only dismisses open popovers without tearing down the tab.
-	if !controlling {
-		c.OnShortcut(0, ui.KeyEscape, func() {
-			if st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen {
-				st.closeMenus()
-				r.host.InvalidateAllWindows()
-				return
-			}
-			if !args.embedded && args.closePanel != nil {
-				args.closePanel()
-			}
-		})
-	}
-
 	leftInset, rightInset, barHeight, barGap := float32(12), float32(12), float32(40), float32(7)
-	compact := args.embedded && (args.paneW <= 0 || args.paneW < 640)
+	roomW := rdToolbarRoom(c, st)
+	// Narrow, the toolbar drops the codec readout so the host's name stays whole.
+	compact := args.embedded && (args.paneW <= 0 || args.paneW < 640) || args.nativeWindow && roomW < 1060
+	// Narrower still, a docked panel drops the name its tab already shows.
+	nameless := args.embedded && args.paneW > 0 && args.paneW < 500
+	// Tightest, the display picker and zoom shrink to their icons.
+	tight := nameless || args.nativeWindow && roomW < 900
 	if args.embedded {
 		leftInset, rightInset, barHeight, barGap = 8, 8, 36, 5
-	} else if args.nativeWindow && runtime.GOOS == "darwin" && !r.host.IsDedicatedFullScreen() {
-		leftInset = 78 // Clear macOS traffic lights cleanly.
+		if args.paneW > 0 && args.paneW < 560 {
+			barGap = 3
+		}
+	} else if args.nativeWindow {
+		if tight {
+			barGap = 3
+		}
+		if runtime.GOOS == "darwin" && !r.host.IsDedicatedFullScreen() {
+			leftInset = 78 // Clear macOS traffic lights cleanly.
+		}
 	}
 
 	ui.Column(c.Key("rd-desktop-root")).Fill().Background(ch.stageBg).Gap(0).Children(func() {
@@ -104,10 +138,10 @@ func (r *Controller) remoteDesktopDesktopStageMode(c *ui.Context, args rdDesktop
 			Padding(0, rightInset, 0, leftInset).Gap(barGap).AlignItems(ui.Center).
 			Background(ch.barBg).BorderWidth(0, 0, 0.5, 0).BorderColor(ch.pillBorder)
 		hdr.Children(func() {
-			infoAnchor, hasInfoAnchor, targetAnchor, hasTargetAnchor = r.renderRDDesktopInfoAndTarget(c, ch, st, tx, compact, controlling)
+			infoAnchor, hasInfoAnchor, targetAnchor, hasTargetAnchor = r.renderRDDesktopInfoAndTarget(c, ch, st, tx, rdToolbarFit{compact: compact, tight: tight, nameless: nameless}, controlling)
 
 			spacerMinW := float32(12)
-			if args.embedded {
+			if args.embedded || tight {
 				spacerMinW = 4
 			}
 			spacer := ui.Box(c).Grow(1).FillHeight().MinWidth(spacerMinW)
@@ -116,7 +150,7 @@ func (r *Controller) remoteDesktopDesktopStageMode(c *ui.Context, args rdDesktop
 			}
 
 			renderStreamActions := func() {
-				clipAnchor, hasClipAnchor, cmdAnchor, hasCmdAnchor = r.renderRDDesktopStreamActions(c, ch, st, tx, controlling)
+				clipAnchor, hasClipAnchor, cmdAnchor, hasCmdAnchor = r.renderRDDesktopStreamActions(c, ch, st, tx, tight, controlling)
 			}
 			if st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady {
 				if args.embedded {
@@ -166,6 +200,35 @@ func (r *Controller) remoteDesktopDesktopStageMode(c *ui.Context, args rdDesktop
 		})
 		r.renderRDUnlockModal(c, p, ch, tx)
 	})
+}
+
+// rdToolbarRoom is the window's width less what the zoom stepper takes.
+func rdToolbarRoom(c *ui.Context, st *remoteDesktopState) float32 {
+	roomW, _ := c.Size()
+	if st.zoom > 1.01 {
+		roomW -= 80
+	}
+	return roomW
+}
+
+// handleRDEscape closes what is on top: a menu, then full screen. It never ends
+// a live screen in its own window, only an attempt that has not got that far.
+func (r *Controller) handleRDEscape(st *remoteDesktopState, args rdDesktopStageArgs) {
+	privacyOpen := st.privacy != nil && st.privacy.menuOpen
+	if st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen || privacyOpen {
+		st.closeMenus()
+		r.host.InvalidateAllWindows()
+		return
+	}
+	live := st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady || st.residency.reconnecting
+	switch {
+	case args.embedded:
+	case args.nativeWindow && r.host.IsDedicatedFullScreen():
+		r.host.ToggleDedicatedFullScreen()
+	case args.nativeWindow && live:
+	case args.closePanel != nil:
+		args.closePanel()
+	}
 }
 
 type rdChromeIconBtnOpts struct {

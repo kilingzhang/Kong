@@ -42,7 +42,8 @@ final class RemoteSurface: NativeView, Surface {
         naturalScrolling: true,
         localIME: false,
         showCursorOverlay: false,
-        cursorScale: 1.0
+        cursorScale: 1.0,
+        miniMonitor: false
     )
     private var surfaceVisible = false
     private var lastOccluded = false
@@ -60,6 +61,11 @@ final class RemoteSurface: NativeView, Surface {
     private var lastHoverSentAt: CFTimeInterval = 0
     private var lastFocusRequestAt: CFTimeInterval = 0
     private var trackingArea: NSTrackingArea?
+    // The mini monitor's controls follow the pointer even while another app is
+    // active, and its read-only picture drags the window.
+    private var hoverArea: NSTrackingArea?
+    private var pointerInside: Bool?
+    private var miniDragStart: NSEvent?
 
     // Scroll phase & fractional remainder tracking
     private var scrollRemainder = CGPoint.zero
@@ -192,6 +198,11 @@ final class RemoteSurface: NativeView, Surface {
         updatePointerLock()
         updateCursor()
         updateCursorOverlay()
+        if next.miniMonitor && !prev.miniMonitor {
+            pointerInside = nil
+            // After the window took its new size.
+            DispatchQueue.main.async { [weak self] in self?.syncHover() }
+        }
     }
 
     func setScaleMode(actualSize: Bool) {
@@ -530,6 +541,42 @@ final class RemoteSurface: NativeView, Surface {
         )
         addTrackingArea(area)
         trackingArea = area
+        if let hoverArea {
+            removeTrackingArea(hoverArea)
+        }
+        let hover = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(hover)
+        hoverArea = hover
+        syncHover()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if event.trackingArea === hoverArea {
+            reportHover(true)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if event.trackingArea === hoverArea {
+            reportHover(false)
+        }
+    }
+
+    private func syncHover() {
+        guard let window, interaction.miniMonitor else { return }
+        let point = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        reportHover(bounds.contains(point))
+    }
+
+    private func reportHover(_ inside: Bool) {
+        guard pointerInside != inside else { return }
+        pointerInside = inside
+        emitState(kind: "hover", active: inside)
     }
 
     override func resetCursorRects() {
@@ -927,6 +974,16 @@ final class RemoteSurface: NativeView, Surface {
         }
         let loc = convert(event.locationInWindow, from: nil)
 
+        miniDragStart = nil
+        if interaction.miniMonitor && !interaction.controlling && button == "left" {
+            if event.clickCount >= 2 {
+                emitState(kind: "mini_restore", active: true)
+            } else {
+                miniDragStart = event
+            }
+            return
+        }
+
         // Zoom Mode or zoomed Observe Mode: drag pans viewport, double-click toggles Fit <-> 2x
         if button == "left" && canPanViewport() {
             if interaction.zoomMode && event.clickCount == 2 {
@@ -966,6 +1023,11 @@ final class RemoteSurface: NativeView, Surface {
     }
 
     private func handleMouseDragged(event: NSEvent) {
+        if let start = miniDragStart {
+            miniDragStart = nil
+            window?.performDrag(with: start)
+            return
+        }
         let loc = convert(event.locationInWindow, from: nil)
         if draggingViewport {
             let delta = CGSize(width: loc.x - lastViewportDragPoint.x, height: loc.y - lastViewportDragPoint.y)

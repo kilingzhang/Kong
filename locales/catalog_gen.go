@@ -26522,14 +26522,44 @@ func (msgs Messages) RemoteDesktopPopOutWindow() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopPopOutWindow", nil)
 }
 
-// RemoteDesktopDockInSidebar says "Move to right panel"
+// RemoteDesktopDockInSidebar says "Back to main window"
 // in the language the app shows.
 func RemoteDesktopDockInSidebar() string { return In(i18n.Locale()).RemoteDesktopDockInSidebar() }
 
-// RemoteDesktopDockInSidebar says "Move to right panel"
+// RemoteDesktopDockInSidebar says "Back to main window"
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopDockInSidebar() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopDockInSidebar", nil)
+}
+
+// RemoteDesktopInWindowDetail says "This screen is open in its own window."
+// in the language the app shows.
+func RemoteDesktopInWindowDetail() string { return In(i18n.Locale()).RemoteDesktopInWindowDetail() }
+
+// RemoteDesktopInWindowDetail says "This screen is open in its own window."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopInWindowDetail() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopInWindowDetail", nil)
+}
+
+// RemoteDesktopShowWindow says "Show window"
+// in the language the app shows.
+func RemoteDesktopShowWindow() string { return In(i18n.Locale()).RemoteDesktopShowWindow() }
+
+// RemoteDesktopShowWindow says "Show window"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopShowWindow() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopShowWindow", nil)
+}
+
+// RemoteDesktopBringBack says "Bring back here"
+// in the language the app shows.
+func RemoteDesktopBringBack() string { return In(i18n.Locale()).RemoteDesktopBringBack() }
+
+// RemoteDesktopBringBack says "Bring back here"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopBringBack() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopBringBack", nil)
 }
 
 // RemoteDesktopFitWindow says "Fit to window"
@@ -28548,16 +28578,6 @@ func RemoteDesktopMiniMonitorExit() string { return In(i18n.Locale()).RemoteDesk
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopMiniMonitorExit() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopMiniMonitorExit", nil)
-}
-
-// RemoteDesktopMiniMonitorBadge says "Monitor · Read-only"
-// in the language the app shows.
-func RemoteDesktopMiniMonitorBadge() string { return In(i18n.Locale()).RemoteDesktopMiniMonitorBadge() }
-
-// RemoteDesktopMiniMonitorBadge says "Monitor · Read-only"
-// in the language of msgs.
-func (msgs Messages) RemoteDesktopMiniMonitorBadge() string {
-	return Catalog.Format(msgs.locale, "remoteDesktopMiniMonitorBadge", nil)
 }
 
 // RemoteDesktopTouchAntiDrag says "Slide to scroll · Hold to drag"

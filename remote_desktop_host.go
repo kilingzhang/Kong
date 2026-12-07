@@ -356,10 +356,23 @@ func (h *remoteDesktopHost) CloseInWindowSettings() {
 func (h *remoteDesktopHost) MainWindow() *mygo.Window      { return h.a.win }
 func (h *remoteDesktopHost) DedicatedWindow() *mygo.Window { return h.a.winLifecycle.desktopWin }
 func (h *remoteDesktopHost) SettingsWindow() *mygo.Window  { return h.a.winLifecycle.settingsWin }
+func (h *remoteDesktopHost) HasDedicatedWindow() bool {
+	w := h.a.winLifecycle.desktopWin
+	return w != nil && !w.IsDestroyed()
+}
 func (h *remoteDesktopHost) OpenDedicatedWindow(title string) bool {
 	return h.a.openRemoteDesktopWindow(title)
 }
-func (h *remoteDesktopHost) CloseDedicatedWindow()      { h.a.closeRemoteDesktopWindow() }
+func (h *remoteDesktopHost) CloseDedicatedWindow() { h.a.closeRemoteDesktopWindow() }
+func (h *remoteDesktopHost) SetDedicatedWindowControlsHidden(hidden bool) {
+	w := h.a.winLifecycle.desktopWin
+	if w == nil || w.IsDestroyed() {
+		return
+	}
+	if chrome := h.a.ensureWindowChrome(); chrome != nil {
+		_ = chrome.SetControlsHidden(w, hidden)
+	}
+}
 func (h *remoteDesktopHost) ToggleDedicatedFullScreen() { h.a.toggleRemoteDesktopFullScreen() }
 func (h *remoteDesktopHost) IsDedicatedFullScreen() bool {
 	return h.a.isRemoteDesktopFullScreen()
