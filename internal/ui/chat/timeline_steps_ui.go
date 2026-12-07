@@ -403,7 +403,7 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 
 	colMaxW := a.Host.AgentChatColumnMaxWidth(paneW)
 	sidePad := float32(16)
-	padTop := float32(4)
+	padTop := float32(8)
 	padBot := float32(12)
 	if a.Host.Viewport().DockedComposer {
 		padTop = 6
@@ -425,16 +425,15 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 	}
 	lane := a.Host.ResolveTDChatLane(c, blk, paneW, sidePad, colMaxW)
 	sideChatRow := sess.IsSideChat() && a.Host.IsDesktopPlatform() && !a.Host.Viewport().DockedComposer
-	wrap := ui.Row(c.Key("composer-wrap-"+blk.ID)).Justify(ui.Center).Padding(padTop, sidePad+lane.InsetEnd, padBot, sidePad+lane.InsetStart).MinWidth(0)
-	if a.Host.Viewport().DockedComposer {
-		wrap.FillWidth().Shrink(0).PassThrough()
-		if !a.Host.Viewport().IsCompactOrShort() {
-			wrap.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 0.5}, tones.CardBorder.Alpha(0.55), 0)
-			})
-		}
-	} else {
-		wrap.Absolute().Left(0).Right(0).Bottom(0).ZIndex(20).PassThrough()
+	// The composer takes its own space below the transcript. Floating it over the
+	// messages let text show through, because Glass pane surfaces are translucent.
+	wrap := ui.Row(c.Key("composer-wrap-"+blk.ID)).Justify(ui.Center).Padding(padTop, sidePad+lane.InsetEnd, padBot, sidePad+lane.InsetStart).FillWidth().MinWidth(0).Shrink(0).PassThrough()
+	if !a.Host.Viewport().DockedComposer {
+		wrap.ZIndex(20)
+	} else if !a.Host.Viewport().IsCompactOrShort() {
+		wrap.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 0.5}, tones.CardBorder.Alpha(0.55), 0)
+		})
 	}
 	wrap.Draw(func(_ *ui.Painter, r ui.Rect) {
 		if math.Abs(float64(pv.ComposerH-r.H)) > 0.5 {

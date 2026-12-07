@@ -876,19 +876,15 @@ func (a *Controller) renderSelectionToolbarBar(c *ui.Context, host ui.Element, a
 		selCenterX := (selMinX+selMaxX)/2 - hostBounds.X
 		x = max(inset, min(selCenterX-width/2, hostBounds.W-width-inset))
 		// Place cleanly below the selection handle, keeping above composer/IME.
-		bottomReserve := float32(inset)
-		if !a.Host.Viewport().DockedComposer && pv != nil && pv.ComposerH > 0 {
-			bottomReserve = max(float32(inset), pv.ComposerH+12)
-		}
 		y = selBottom + vertGap - hostBounds.Y
-		if y+height+bottomReserve > hostBounds.H {
+		if y+height+inset > hostBounds.H {
 			// If no room below selection, prefer above the native iOS Copy/Select All
 			// bar (~48pt tall) when space permits; otherwise dock above composer.
 			aboveNativeBar := selTop - height - 56 - hostBounds.Y
 			if aboveNativeBar >= inset {
 				y = aboveNativeBar
 			} else {
-				y = max(inset, hostBounds.H-height-bottomReserve)
+				y = max(inset, hostBounds.H-height-inset)
 			}
 		}
 	}

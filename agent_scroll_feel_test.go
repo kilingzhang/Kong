@@ -247,12 +247,8 @@ func TestScrollFeelThreeInputsAndReduceMotion(t *testing.T) {
 			}
 
 			// 3. Scrollbar thumb drag upward unpins and keeps position.
-			inR, ok := tt.Find(a.msg().AgentComposerPlaceholder())
-			if !ok {
-				t.Fatalf("%s: expected composer placeholder", motionName)
-			}
 			barX := vp.X + vp.W - 7
-			thumbY := inR.Y - 36
+			thumbY := vp.Y + vp.H - 20
 			tt.Move(barX, thumbY)
 			tt.Frame()
 			tt.Press(barX, thumbY)
@@ -847,12 +843,8 @@ func runScrollFeelUnpinDuringActiveRevealCheck(t *testing.T) {
 
 	// 3. Scrollbar thumb drag up during active reveal unpins cleanly.
 	pumpRevealBurstForUnpinTest(tt, pv, sv, live, "\n\nStreaming thumb drag burst with enough words to keep markdown reveal ticks active during drag.")
-	inR, ok := tt.Find(a.msg().AgentComposerPlaceholder())
-	if !ok {
-		t.Fatal("expected composer placeholder")
-	}
 	barX := vp.X + vp.W - 7
-	thumbY := inR.Y - 36
+	thumbY := vp.Y + vp.H - 20
 	tt.Move(barX, thumbY)
 	tt.Frame()
 	tt.Press(barX, thumbY)
@@ -1197,5 +1189,27 @@ func TestScrollUpNearTopPrefetchesOlderTurnsAndDefersWhileActive(t *testing.T) {
 	tt.Frame()
 	if !pv.Creating.PinnedBottom {
 		t.Fatalf("expected scrolling back to bottom to re-pin (Y=%.1f MaxY=%.1f)", pv.Scroll.Y, pv.Scroll.MaxY)
+	}
+}
+
+// Glass pane surfaces are translucent, so any transcript drawn behind the
+// composer shows through it.
+func TestDesktopTranscriptEndsAboveComposer(t *testing.T) {
+	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, true)
+	a.material = 0
+	seedLongScrollSession(t, a, sess.ID, t.TempDir(), 4)
+	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+
+	tt := ui.NewTester(a.view, 900, 640)
+	for range 3 {
+		tt.Frame()
+	}
+	viewport := pv.MdLayout.ChatViewportBounds
+	if viewport.H <= 0 || pv.ComposerH <= 0 {
+		t.Fatalf("expected laid out transcript and composer: viewport=%+v composerH=%.1f", viewport, pv.ComposerH)
+	}
+	if bottom := viewport.Y + viewport.H + pv.ComposerH; bottom > 640.5 {
+		t.Fatalf("transcript runs under the composer: viewport=%+v composerH=%.1f", viewport, pv.ComposerH)
 	}
 }

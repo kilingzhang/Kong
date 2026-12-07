@@ -51,7 +51,6 @@ type chatPaneRenderCtx struct {
 	sidePad      float32
 	prevMaxY     float32
 	prevScrollY  float32
-	effComposerH float32
 	bottomPad    float32
 	flags        chatPaneRenderFlags
 }
@@ -310,20 +309,13 @@ func (a *Controller) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneR
 	timelineWrap.Children(func() {
 		scroll := ui.Scroll(c.Key("chat-scroll-" + blk.ID)).Fill().TrackScroll(&pv.Scroll)
 		a.bindChatPaneScrollViewport(c, scroll, rc)
-		effComposerH := pv.ComposerH
-		if !a.Host.Viewport().DockedComposer && effComposerH <= 0 {
-			effComposerH = 112
-		}
-		rc.effComposerH = effComposerH
 		scroll.Children(func() {
-			bottomPad := 24 + effComposerH
+			bottomPad := float32(20)
 			if a.Host.Viewport().DockedComposer {
 				if a.Host.Viewport().IsShort() && a.Host.Viewport().KeyboardOpen {
 					bottomPad = 8
 				} else if a.Host.Viewport().KeyboardOpen {
 					bottomPad = 14
-				} else {
-					bottomPad = 20
 				}
 				bottomPad += a.mobileFloatingBottomClearance(c, tx, blk, pv, sv, sess.ID)
 			}
