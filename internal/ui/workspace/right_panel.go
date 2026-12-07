@@ -105,7 +105,8 @@ func (w *Controller) RegisterRightPanelSubBlock(rpBlockID string, kind string, o
 	return subBlk
 }
 
-func (w *Controller) ActiveRightPanelSideChatBlock(rpBlk *kit.UIBlock) *kit.UIBlock {
+// ActiveRightPanelSubBlock returns the block behind a Right Panel's active tab.
+func (w *Controller) ActiveRightPanelSubBlock(rpBlk *kit.UIBlock) *kit.UIBlock {
 	if w == nil || rpBlk == nil || rpBlk.Kind != kit.BlockKindRightPanel || w.host.Layout() == nil {
 		return nil
 	}
@@ -114,12 +115,17 @@ func (w *Controller) ActiveRightPanelSideChatBlock(rpBlk *kit.UIBlock) *kit.UIBl
 		return nil
 	}
 	for _, s := range rp.Surfaces {
-		if s.ID == rp.ActiveSurfaceID && s.Kind == RPKindSideChat && s.SubBlockID != "" {
-			if sub := w.host.Layout().Blocks[s.SubBlockID]; sub != nil && sub.Kind == kit.BlockKindAgentChat {
-				return sub
-			}
-			return nil
+		if s.ID == rp.ActiveSurfaceID && s.SubBlockID != "" {
+			return w.host.Layout().Blocks[s.SubBlockID]
 		}
+	}
+	return nil
+}
+
+func (w *Controller) ActiveRightPanelSideChatBlock(rpBlk *kit.UIBlock) *kit.UIBlock {
+	// Only side chat tabs are backed by a chat block.
+	if sub := w.ActiveRightPanelSubBlock(rpBlk); sub != nil && sub.Kind == kit.BlockKindAgentChat {
+		return sub
 	}
 	return nil
 }

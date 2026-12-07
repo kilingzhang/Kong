@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 		)
@@ -36,13 +35,7 @@ func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, 
 		}
 	}
 
-	explorerChrome := false
-	explorerRootPath := ""
-	if blk.Kind == kit.BlockKindExplorer {
-		explorerRootPath = w.host.ExplorerRoot(blk.ID)
-		explorerChrome = w.host.ExplorerHeaderChromeVisible(blk.ID)
-	}
-	if !showHeaderActions && !explorerChrome && !wsPopoverOpen {
+	if !showHeaderActions && !wsPopoverOpen {
 		return
 	}
 	actionGap := float32(6)
@@ -75,7 +68,7 @@ func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, 
 		kit.LeafAction(c, p, color, key, icon, label, run)
 	}
 	renderActions := func() {
-		w.renderLeafPaneActionItems(c, hc, explorerChrome, explorerRootPath, &overflow, addAction)
+		w.renderLeafPaneActionItems(c, hc, &overflow, addAction)
 	}
 	if w.NavA.CompactWorkspace {
 		renderActions()
@@ -191,8 +184,6 @@ func (w *Controller) appendCompactLeafOverflowActions(c *ui.Context, hc *leafHea
 func (w *Controller) renderLeafPaneActionItems(
 	c *ui.Context,
 	hc *leafHeaderCtx,
-	explorerChrome bool,
-	explorerRootPath string,
 	overflowPtr *[]paneOverflowAction,
 	addAction func(ui.Color, string, kit.IconRef, string, func()),
 ) {
@@ -201,35 +192,6 @@ func (w *Controller) renderLeafPaneActionItems(
 	isTiled, isSingleInLayer := hc.geo.isTiled, hc.geo.isSingleInLayer
 	showHeaderActions := hc.vis.showHeaderActions
 	w.appendCompactLeafOverflowActions(c, hc, overflowPtr)
-	if explorerChrome {
-		// These used to sit in a second header row inside
-		// the Explorer content. Keep them in the single
-		// pane header, left of the pane chrome.
-		addAction(p.Muted, "explorer-hidden-"+blk.ID, func() kit.IconRef {
-			if blk.ExplorerShowHidden {
-				return kit.EyeSlashIcon
-			}
-			return kit.EyeIcon
-		}(), func() string {
-			if blk.ExplorerShowHidden {
-				return tx.ExplorerHideHidden()
-			}
-			return tx.ExplorerShowHidden()
-		}(), func() {
-			blk.ExplorerShowHidden = !blk.ExplorerShowHidden
-			c.Services().Invalidate()
-		})
-		addAction(p.Muted, "explorer-refresh-"+blk.ID, kit.RefreshIcon, tx.ExplorerRefresh(), func() {
-			w.host.RefreshExplorerPane(blk.ID)
-		})
-		if w.host.CanOpenInLocalHostShell(w.host.ExplorerServerID(blk.ID)) {
-			addAction(p.Muted, "explorer-reveal-"+blk.ID, kit.FolderIcon, tx.ExplorerRevealRoot(), func() {
-				if w.host.RuntimeReady() {
-					go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(explorerRootPath)
-				}
-			})
-		}
-	}
 	if blk.Kind == kit.BlockKindGitChanges && showHeaderActions {
 		addAction(headerActionTone, "changes-refresh-"+blk.ID, kit.RefreshIcon, tx.ExplorerRefresh(), func() {
 			w.host.GitPanelRefreshPane(blk.ID, true)
@@ -265,16 +227,7 @@ func (w *Controller) renderLeafPaneActionItems(
 	if !showHeaderActions {
 		return
 	}
-	// The Explorer header also carries the Explorer's own
-	// chrome (hidden toggle, refresh, reveal). Pane chrome
-	// joins it only when the title still has room.
-	explorerRoom := func(minWidth float32) bool {
-		return blk.Kind != kit.BlockKindExplorer || leafW <= 0 || leafW >= minWidth
-	}
 	splitKind := kit.BlockKindAgentChat
-	if blk.Kind == kit.BlockKindExplorer {
-		splitKind = kit.BlockKindExplorer
-	}
 	if blk.Kind == kit.BlockKindTerminal {
 		splitKind = kit.BlockKindTerminal
 		if leafW <= 0 || leafW >= 200 {
@@ -286,16 +239,16 @@ func (w *Controller) renderLeafPaneActionItems(
 			})
 		}
 	}
-	showSplits := ((isSingleInLayer && (leafW <= 0 || leafW >= 140)) || (!isSingleInLayer && (leafW <= 0 || leafW >= 240))) && explorerRoom(430)
+	showSplits := ((isSingleInLayer && (leafW <= 0 || leafW >= 140)) || (!isSingleInLayer && (leafW <= 0 || leafW >= 240)))
 	if showSplits {
 		w.renderLeafSplitActions(hc, splitKind, addAction)
 	}
-	if isTiled && (leafW <= 0 || leafW >= 280) && explorerRoom(470) {
+	if isTiled && (leafW <= 0 || leafW >= 280) {
 		addAction(headerActionTone, "float-"+blk.ID, kit.LayerFloating, tx.LayoutAddFloat(), func() {
 			w.FloatBlockToNewLayer(wl, blk)
 		})
 	}
-	if !isSingleInLayer && (leafW <= 0 || leafW >= 155) && explorerRoom(360) {
+	if !isSingleInLayer && (leafW <= 0 || leafW >= 155) {
 		addAction(headerActionTone, "swap-"+blk.ID, kit.SwapIcon, tx.LayoutSwapNext(), func() {
 			wl.SwapWithNext(blk.ID)
 		})
@@ -341,9 +294,6 @@ func (w *Controller) renderLeafSplitActions(
 			w.host.InitTerminalBlockDefaults(wl.Blocks[newID], blk)
 			w.host.TerminalMarkPendingFocus(newID, false)
 		}
-		if newID != "" && splitKind == kit.BlockKindExplorer {
-			w.host.InitExplorerSplit(wl.Blocks[newID].ID, blk.ID)
-		}
 		kit.BalanceSplitTree(layer.Layout)
 		w.host.RecordWorkspaceNav()
 	})
@@ -352,9 +302,6 @@ func (w *Controller) renderLeafSplitActions(
 		if newID != "" && splitKind == kit.BlockKindTerminal {
 			w.host.InitTerminalBlockDefaults(wl.Blocks[newID], blk)
 			w.host.TerminalMarkPendingFocus(newID, false)
-		}
-		if newID != "" && splitKind == kit.BlockKindExplorer {
-			w.host.InitExplorerSplit(wl.Blocks[newID].ID, blk.ID)
 		}
 		kit.BalanceSplitTree(layer.Layout)
 		w.host.RecordWorkspaceNav()
@@ -369,8 +316,8 @@ func (w *Controller) renderLeafSplitActions(
 			w.host.RecordWorkspaceNav()
 		})
 	}
-	if blk.Kind != kit.BlockKindExplorer && (leafW <= 0 || leafW >= 200) {
-		addAction(headerActionTone, "split-explorer-"+blk.ID, kit.ExplorerIcon, tx.LayoutSplitExplorer(), func() {
+	if leafW <= 0 || leafW >= 200 {
+		addAction(headerActionTone, "open-files-"+blk.ID, kit.ExplorerIcon, tx.LayoutOpenFiles(), func() {
 			w.host.OpenExplorerInWorkspace(blk.ID, "")
 		})
 	}

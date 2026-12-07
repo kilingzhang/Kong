@@ -184,6 +184,26 @@ func TestMobileBrowserStack(t *testing.T) {
 	}
 }
 
+func TestOpenReusesTheTabAlreadyOnThePage(t *testing.T) {
+	fh := newFakeHost()
+	fh.desktop = true
+	ctrl := New(fh)
+	for _, tc := range []struct {
+		server, url string
+		pages       int
+	}{
+		{"node-a", "https://example.com", 1},
+		{"node-a", "https://Example.com/", 1},
+		{"node-a", "https://example.com/docs", 2},
+		{"node-b", "https://example.com", 3},
+		{"node-a", "https://example.com/docs", 3},
+	} {
+		if !ctrl.Open("blk-1", tc.server, tc.url) || len(fh.rpPages) != tc.pages {
+			t.Fatalf("after %s on %s: %d pages, want %d", tc.url, tc.server, len(fh.rpPages), tc.pages)
+		}
+	}
+}
+
 func TestLoopbackBridgeSharedAcrossTabs(t *testing.T) {
 	fh := newFakeHost()
 	fh.hasActiveKongd = true

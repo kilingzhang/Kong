@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/workspace"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,55 +37,95 @@ func explorerTestTree(t *testing.T, root string) string {
 	return filepath.Join(root, "src")
 }
 
-func TestFloatPaneShortcutKeepsExplorerRootWhenOnlyTiledPane(t *testing.T) {
+// A file card in a message opens as a Right Panel tab, never as a split pane of
+// its own, and reuses the tab that already shows the file.
+func TestMessageFileCardOpensRightPanelTab(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	explorerTestTree(t, proj.RootPath)
+	readme := filepath.Join(proj.RootPath, "README.md")
+	if err := os.WriteFile(readme, []byte("# Readme\n\n[Read the guide](docs/guide.md)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	tt := newTester(t, a)
 	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-
-	a.explorer().OpenExplorerInWorkspace(chatID, "")
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	chatID := win.FocusedBlockID
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: readme})
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
+		Session: s1,
+		LastSeq: 1,
+		Turns: []agentproto.HydrateTurn{{TurnID: "t1", Status: "completed", Items: []agentproto.TurnItem{{
+			ID: "u1", Kind: "user", Status: "completed", Text: "Discuss these",
+			Mentions: []agentproto.MentionInput{
+				{Name: "docs/guide.md", Path: "docs/guide.md"},
+				{Name: "README.md", Path: "README.md"},
+			},
+		}}}},
+	})
 	tt.Frame()
-	explorerBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindExplorer)
-	if explorerBlk == nil {
-		t.Fatal("missing Explorer block")
+	rpBlk := findTiledBlockByKind(wl, win, blockKindRightPanel)
+	if rpBlk == nil {
+		t.Fatal("missing Right Panel")
 	}
-	if !a.wsCtrl().EnsureLayout().CloseBlock(chatID) {
-		t.Fatal("failed to close the chat pane")
-	}
-	tt.Frame()
-	if a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID != explorerBlk.ID {
-		t.Fatal("expected the Explorer to be the focused remaining pane")
-	}
-
-	before := make(map[string]bool)
-	for id := range a.wsCtrl().EnsureLayout().Blocks {
-		before[id] = true
-	}
-	if !a.executeShortcut("pane.float") {
-		t.Fatal("pane.float shortcut returned false")
-	}
-	tt.Frame()
-	newID := ""
-	for id := range a.wsCtrl().EnsureLayout().Blocks {
-		if !before[id] {
-			newID = id
-			break
+	rp := a.wsCtrl().EnsureRightPanelPane(rpBlk.ID)
+	titles := func() string {
+		var out []string
+		for _, s := range rp.Surfaces {
+			title := s.Title
+			if s.ID == rp.ActiveSurfaceID {
+				title = "*" + title
+			}
+			out = append(out, title)
 		}
+		return strings.Join(out, " ")
 	}
-	if newID == "" {
-		t.Fatal("pane.float shortcut produced no floating copy")
+
+	// Following a link inside the preview renames the tab it happened in.
+	click(t, tt, "Read the guide")
+	tt.Frame()
+	if got := titles(); got != "*guide.md" {
+		t.Fatalf("after following the link, tabs = %q", got)
 	}
-	nb := a.wsCtrl().EnsureLayout().Blocks[newID]
-	if nb == nil || nb.Kind != blockKindExplorer {
-		t.Fatalf("floated block = %+v, want an Explorer", nb)
+	// So the card for that file lands on the same tab.
+	click(t, tt, "@docs/guide.md")
+	tt.Frame()
+	if got := titles(); got != "*guide.md" {
+		t.Fatalf("card for the file already shown, tabs = %q", got)
 	}
-	if nb.ProjectID != proj.ID || a.explorer().ExplorerRoot(nb.ID) != proj.RootPath {
-		t.Fatalf("floated Explorer root = project %q root %q, want %q", nb.ProjectID, a.explorer().ExplorerRoot(nb.ID), proj.RootPath)
+	// A file that is not open gets its own tab, and switching back reuses it.
+	click(t, tt, "@README.md")
+	tt.Frame()
+	click(t, tt, "@docs/guide.md")
+	tt.Frame()
+	if got := titles(); got != "*guide.md README.md" {
+		t.Fatalf("after opening both cards, tabs = %q", got)
 	}
-	if !tt.HasText("src") || !tt.HasText("README.md") {
-		t.Fatalf("floated Explorer rows missing, texts=%v", tt.Texts())
+	// A link to a file open elsewhere switches tabs instead of duplicating it.
+	click(t, tt, "@README.md")
+	tt.Frame()
+	click(t, tt, "Read the guide")
+	tt.Frame()
+	if got := titles(); got != "*guide.md README.md" {
+		t.Fatalf("link to an already open file, tabs = %q", got)
+	}
+
+	var ids []string
+	for _, layer := range win.Layers {
+		kit.CollectLeafBlockIDs(layer.Layout, &ids)
+	}
+	if len(ids) != 2 {
+		t.Fatalf("expected the chat and one Right Panel, got %v", ids)
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "file-card-right-panel.png"), buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -98,7 +139,7 @@ func TestExplorerBrowseExpandOpenAndHidden(t *testing.T) {
 
 	a.explorer().OpenExplorerInWorkspace(chatID, "")
 	tt.Frame()
-	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindExplorer)
+	blk := rightPanelTab(a, rpKindFiles)
 	if blk == nil {
 		t.Fatal("missing Explorer block")
 	}
@@ -120,18 +161,18 @@ func TestExplorerBrowseExpandOpenAndHidden(t *testing.T) {
 
 	click(t, tt, "main.go")
 	tt.Frame()
-	previewBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
+	previewBlk := rightPanelTab(a, workspace.RPKindFile)
 	if previewBlk == nil {
-		t.Fatal("clicking a file did not open a preview")
+		t.Fatal("clicking a file did not open a preview tab")
 	}
 	if snap, ok := a.explorer().PreviewSnapshot(previewBlk.ID); !ok || filepath.Base(snap.Path) != "main.go" {
 		t.Fatalf("preview snapshot = %+v ok=%v", snap, ok)
 	}
-	if previewBlk.LastBounds.W > 0 && previewBlk.LastBounds.W < 150 {
-		t.Fatalf("preview pane too narrow: %.1f", previewBlk.LastBounds.W)
-	}
-	if findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindExplorer) == nil {
-		t.Fatal("Explorer disappeared when the preview opened")
+	// Return to the Files tab beside the preview.
+	a.explorer().OpenExplorerInWorkspace(chatID, "")
+	tt.Frame()
+	if again := rightPanelTab(a, rpKindFiles); again == nil || again.ID != blk.ID || !again.ExplorerExpanded[srcDir] {
+		t.Fatalf("reopening Files should keep the tab and its expanded folders, got %+v", again)
 	}
 
 	click(t, tt, a.msg().ExplorerShowHidden())
@@ -166,10 +207,8 @@ func TestExplorerBrowseExpandOpenAndHidden(t *testing.T) {
 	}
 }
 
-// The Explorer used to draw its own header row under the pane header, so the
-// root name appeared twice with two different styles. It now keeps exactly one
-// title row and carries its own chrome in that row.
-func TestExplorerHeaderIsSingleTitleRow(t *testing.T) {
+// The Files tab carries the Explorer's own actions.
+func TestExplorerTabCarriesItsActions(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	explorerTestTree(t, proj.RootPath)
 	tt := newTester(t, a)
@@ -180,33 +219,20 @@ func TestExplorerHeaderIsSingleTitleRow(t *testing.T) {
 	a.explorer().OpenExplorerInWorkspace(chatID, "")
 	tt.Frame()
 
-	label := filepath.Base(proj.RootPath)
-	count := 0
-	for _, text := range tt.Texts() {
-		if text == label {
-			count++
-		}
-	}
-	if count != 1 {
-		t.Fatalf("explorer root title rendered %d times, want 1: %v", count, tt.Texts())
-	}
-	if titleBox, ok := tt.Find(label); !ok || titleBox.W < 24 {
-		t.Fatalf("explorer root title has no room in the header: %+v ok=%v", titleBox, ok)
-	}
 	for _, action := range []string{
 		a.msg().ExplorerShowHidden(),
 		a.msg().ExplorerRefresh(),
 		a.msg().ExplorerRevealRoot(),
 	} {
 		if _, ok := tt.Find(action); !ok {
-			t.Fatalf("explorer header missing %q: %v", action, tt.Texts())
+			t.Fatalf("Files tab missing %q: %v", action, tt.Texts())
 		}
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		f, err := os.Create(filepath.Join(dir, "explorer-single-header.png"))
+		f, err := os.Create(filepath.Join(dir, "explorer-files-tab.png"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -231,15 +257,12 @@ func TestExplorerPreviewGalleryAndSnapshots(t *testing.T) {
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.explorer().OpenExplorerInWorkspace(chatID, root)
 	tt.Frame()
-	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindExplorer)
+	blk := rightPanelTab(a, rpKindFiles)
 	if blk == nil || a.explorer().ExplorerRoot(blk.ID) != root {
 		t.Fatalf("gallery explorer = %+v", blk)
 	}
 	if !tt.HasText("docs") || !tt.HasText("skill") || !tt.HasText("AGENTS.md") {
 		t.Fatalf("gallery rows missing: %v", tt.Texts())
-	}
-	if title := a.wsCtrl().BlockTitle(a.msg(), blk); title != a.msg().ExplorerGalleryTitle() {
-		t.Fatalf("gallery title = %q", title)
 	}
 	if err := os.MkdirAll(filepath.Join(root, "skill"), 0o755); err == nil {
 		blk.ExplorerExpanded[filepath.Join(root, "skill")] = true

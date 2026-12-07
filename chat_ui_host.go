@@ -246,9 +246,6 @@ func (h *chatHost) SelectionTranslationTargetNode(blk *kit.UIBlock, pv *chat.Pan
 }
 
 // Explorer bridge
-func (h *chatHost) DestroyFilePreviewPane(blockID string) {
-	h.a.explorer().DestroyFilePreviewPane(blockID)
-}
 func (h *chatHost) OpenFilePreviewFromBlock(sourceBlockID, projectRoot string, target kit.FilePreviewTarget) {
 	h.a.explorer().OpenFilePreviewFromBlock(sourceBlockID, projectRoot, target)
 }

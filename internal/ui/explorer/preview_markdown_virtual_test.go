@@ -241,3 +241,78 @@ func BenchmarkDesktopFilePreviewMarkdownScrollGlass(b *testing.B) {
 		tt.Frame()
 	}
 }
+
+func TestReopeningTheShownFileKeepsTheReadingPlace(t *testing.T) {
+	code := strings.Repeat("// a line of source\n", 400)
+	for _, tc := range []struct{ name, body string }{
+		{"long.go", code},
+		{"long.md", buildLargeMarkdownFixture()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ex, _ := newTestController()
+			dir := t.TempDir()
+			path := filepath.Join(dir, tc.name)
+			if err := os.WriteFile(path, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			tt := testpreview.NewTester(t, func(c *ui.Context) {
+				ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
+					Theme: c.Theme(), Palette: kit.Colors(false), Metrics: kit.Metrics(false),
+					BlockID: "fp-1", PaneW: 900,
+				})
+			}, 1100, 820)
+			target := kit.FilePreviewTarget{Path: path}
+			ex.OpenFilePreviewFromBlock("chat-1", dir, target)
+			fp := ex.previews["fp-1"]
+			frames := func() {
+				for range 10 {
+					tt.Advance(40 * time.Millisecond)
+					tt.Frame()
+				}
+			}
+			place := func() float64 {
+				if fp.kind == fileKindMarkdown {
+					return float64(fp.mdView.mdScroll.Y)
+				}
+				return fp.edState.ScrollY()
+			}
+			frames()
+			for range 18 {
+				tt.Scroll(550, 410, 0, 120)
+				tt.Advance(16 * time.Millisecond)
+				tt.Frame()
+			}
+			frames()
+			before := place()
+			if before < 400 {
+				t.Fatalf("did not scroll: %.1f", before)
+			}
+
+			ex.OpenPreviewTarget("fp-1", target, dir)
+			frames()
+			if got := place(); got != before {
+				t.Fatalf("reopening moved the view from %.1f to %.1f", before, got)
+			}
+
+			// The file changed on disk since: it is read again, in place.
+			if err := os.WriteFile(path, []byte(tc.body+"\nnewly appended line\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			ex.OpenPreviewTarget("fp-1", target, dir)
+			frames()
+			if !strings.Contains(fp.textContent, "newly appended line") {
+				t.Fatal("the changed file was not read again")
+			}
+			if got := place(); got < before-40 || got > before+40 {
+				t.Fatalf("re-reading moved the view from %.1f to %.1f", before, got)
+			}
+
+			// Asking for a line still goes there.
+			ex.OpenPreviewTarget("fp-1", kit.FilePreviewTarget{Path: path, Line: 1}, dir)
+			frames()
+			if fp.kind == fileKindCode && place() != 0 {
+				t.Fatalf("going to line 1 left the view at %.1f", place())
+			}
+		})
+	}
+}

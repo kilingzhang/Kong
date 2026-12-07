@@ -30,6 +30,19 @@ func (ex *Controller) ensureFilePreviewPane(blockID string) *filePreviewPane {
 	return fp
 }
 
+// followPreviewLink goes to a file linked from a preview: to the tab already
+// showing it, or else to it in this tab.
+func (ex *Controller) followPreviewLink(blockID string, fp *filePreviewPane, target kit.FilePreviewTarget) {
+	if target.ServerID == "" {
+		target.ServerID = fp.serverID
+	}
+	if ex.host.ShowOpenFileTab(blockID, fp.projectRoot, target) {
+		ex.host.RecordWorkspaceNav()
+		return
+	}
+	ex.openPreviewTargetFromPane(blockID, fp, target, fp.projectRoot)
+}
+
 // openPreviewTargetFromPane switches a preview pane to another target and
 // keeps the block's path in sync so the pane header title and icon follow the
 // content the user is now looking at.
@@ -221,7 +234,8 @@ func (fp *filePreviewPane) reloadDiskData(ex *Controller) {
 		return
 	}
 
-	fp.loading = true
+	// Reading in place leaves the current content on screen until it lands.
+	fp.loading = fp.arrival != arriveInPlace
 	go func(p string, g uint64) {
 		current := func() bool { return fp.loadGen == g && fp.path == p }
 		finish := func() {
@@ -355,6 +369,9 @@ func (fp *filePreviewPane) openTarget(ex *Controller, target kit.FilePreviewTarg
 	fp.serverID = sid
 	sameDiff := fp.diffView.diffRaw == target.Diff && fp.diffView.diffKind == target.DiffKind && fp.diffView.diffMovePath == target.DiffMovePath
 	fp.turnDiffSessionID = target.TurnDiffSessionID
+	// Asking again for the file on screen, with nowhere in it to go, keeps the
+	// reader's place.
+	inPlace := sameFile && !fp.loading && fp.kind != fileKindEmpty && target.Line == 0 && target.Diff == "" && !target.PreferSource
 	fp.applyTargetDiff(target, !sameFile || !sameDiff)
 
 	if !ex.host.UsesGatewayFS(fp.serverID) {
@@ -373,7 +390,7 @@ func (fp *filePreviewPane) openTarget(ex *Controller, target kit.FilePreviewTarg
 					if target.PreferSource {
 						fp.setPreviewMode(false)
 					}
-					if !fp.isShowingDiff() {
+					if !fp.isShowingDiff() && !inPlace {
 						fp.triggerJump()
 					}
 					if prevShowingDiff != fp.isShowingDiff() {
@@ -395,8 +412,13 @@ func (fp *filePreviewPane) openTarget(ex *Controller, target kit.FilePreviewTarg
 	fp.path = target.Path
 	fp.projectRoot = projectRoot
 	fp.setTargetRange(target.Line, target.EndLine, target.Col)
-	fp.openSourceOnLoad = target.PreferSource
-	fp.mediaView.entrancePending = true
+	fp.arrival = arriveAtTarget
+	if target.PreferSource {
+		fp.arrival = arriveAsSource
+	} else if inPlace {
+		fp.arrival = arriveInPlace
+	}
+	fp.mediaView.entrancePending = !inPlace
 	fp.mediaView.entranceAt = time.Time{}
 	fp.reloadDiskData(ex)
 }

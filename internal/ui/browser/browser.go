@@ -45,6 +45,8 @@ type Host interface {
 	BlockInfo(blockID string) (exists bool, sessionID, workspaceServerID string)
 	RightPanelPages() []*PageSurface
 	OpenRightPanelBrowserPage(anchorBlockID string, page *PageSurface) string
+	// ShowRightPanelBrowserPage switches to an open tab whose page match accepts.
+	ShowRightPanelBrowserPage(anchorBlockID string, match func(*PageSurface) bool) bool
 
 	MainWindow() *mygo.Window
 	HasActiveKongdClient() bool
@@ -117,7 +119,25 @@ func browserPageOrigin(rawURL string) string {
 	return strings.ToLower(u.Scheme + "://" + u.Host)
 }
 
-// Open opens rawURL in a new browser page bound to anchorBlockID and serverID.
+// sameWebPage compares addresses the way a browser shows them, where a bare
+// host and its root path are one page.
+func sameWebPage(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	for _, u := range []*url.URL{ua, ub} {
+		u.Host = strings.ToLower(u.Host)
+		if u.Path == "" {
+			u.Path = "/"
+		}
+	}
+	return ua.String() == ub.String()
+}
+
+// Open shows rawURL beside anchorBlockID on serverID: in the tab already on it,
+// or else in a new browser page.
 func (c *Controller) Open(anchorBlockID, serverID, rawURL string) bool {
 	if c == nil || c.host == nil {
 		return false
@@ -136,6 +156,11 @@ func (c *Controller) Open(anchorBlockID, serverID, rawURL string) bool {
 	}
 	if sid == "" {
 		sid = kit.LocalServerID
+	}
+	if c.host.IsDesktopPlatform() && c.host.ShowRightPanelBrowserPage(anchorBlockID, func(open *PageSurface) bool {
+		return kit.NormalizeServerID(open.BrowserNodeID) == sid && sameWebPage(open.BrowserURL, norm)
+	}) {
+		return true
 	}
 	page := &PageSurface{
 		Title:                initialBrowserTitle(norm),

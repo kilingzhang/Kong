@@ -27,7 +27,7 @@ type fakeHost struct {
 	selectedProjectID string
 	invalidations     int
 	navRecords        int
-	openedInRight     []kit.FilePreviewTarget
+	ex                *Controller
 	openedInternalURL [][3]string
 	usesGateway       bool
 	hasBackend        bool
@@ -51,7 +51,8 @@ func newFakeHost() *fakeHost {
 
 func newTestController() (*Controller, *fakeHost) {
 	h := newFakeHost()
-	return New(h), h
+	h.ex = New(h)
+	return h.ex, h
 }
 
 func testClick(t *testing.T, tt *testpreview.Tester, label string) {
@@ -136,26 +137,25 @@ func (f *fakeHost) FindSession(id string) (agentproto.Session, bool) {
 	s, ok := f.sessions[id]
 	return s, ok
 }
-func (f *fakeHost) RightPanelOwningSubBlock(string) string { return "" }
-func (f *fakeHost) OpenFileInRightPanel(_ string, _ string, target kit.FilePreviewTarget) bool {
-	f.openedInRight = append(f.openedInRight, target)
-	return false
+func (f *fakeHost) OpenFileInRightPanel(_ string, projectRoot string, target kit.FilePreviewTarget) bool {
+	id := "fp-1"
+	if _, ok := f.blocks[id]; !ok {
+		f.blocks[id] = BlockRef{ID: id, Kind: "file_preview", ServerID: kit.LocalServerID}
+	}
+	f.ex.OpenPreviewTarget(id, target, projectRoot)
+	return true
 }
+func (f *fakeHost) ShowOpenFileTab(string, string, kit.FilePreviewTarget) bool { return false }
 func (f *fakeHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	f.openedInternalURL = append(f.openedInternalURL, [3]string{anchorBlockID, serverID, rawURL})
 	return true
 }
 func (f *fakeHost) EnterPhoneThreadView() {}
-func (f *fakeHost) EnsureTiledFilePreviewBlock(string) (string, string, bool) {
-	id := "fp-1"
-	if _, ok := f.blocks[id]; !ok {
-		f.blocks[id] = BlockRef{ID: id, Kind: "file_preview", ServerID: kit.LocalServerID}
-	}
-	return id, kit.LocalServerID, true
+func (f *fakeHost) EnsureRightPanel(string) (string, string, bool) {
+	return "rp-1", kit.LocalServerID, true
 }
-func (f *fakeHost) EnsureTiledExplorerBlock(_ string, rootOverride, serverID string) (string, bool, bool) {
+func (f *fakeHost) OpenRightPanelExplorer(_ string, rootOverride, serverID string) (string, bool) {
 	id := "exp-1"
-	_, existed := f.blocks[id]
 	f.blocks[id] = BlockRef{
 		ID:               id,
 		Kind:             "explorer",
@@ -163,37 +163,7 @@ func (f *fakeHost) EnsureTiledExplorerBlock(_ string, rootOverride, serverID str
 		ExplorerRoot:     rootOverride,
 		ExplorerExpanded: make(map[string]bool),
 	}
-	return id, existed, true
-}
-func (f *fakeHost) InitExplorerSplitMeta(newBlockID, srcBlockID string) (string, string, string, bool) {
-	src, ok := f.blocks[srcBlockID]
-	if !ok {
-		return "", "", "", false
-	}
-	f.blocks[newBlockID] = BlockRef{
-		ID:               newBlockID,
-		Kind:             "explorer",
-		ServerID:         src.ServerID,
-		ProjectID:        src.ProjectID,
-		ExplorerRoot:     src.ExplorerRoot,
-		ExplorerExpanded: make(map[string]bool),
-	}
-	return src.ServerID, src.ProjectID, src.ExplorerRoot, true
-}
-func (f *fakeHost) InitFilePreviewFloatMeta(newBlockID, srcBlockID string) (string, bool) {
-	src, ok := f.blocks[srcBlockID]
-	if !ok {
-		return "", false
-	}
-	f.blocks[newBlockID] = BlockRef{
-		ID:        newBlockID,
-		Kind:      "file_preview",
-		ServerID:  src.ServerID,
-		ProjectID: src.ProjectID,
-		SessionID: src.SessionID,
-		FilePath:  src.FilePath,
-	}
-	return src.ServerID, true
+	return id, true
 }
 func (f *fakeHost) SetExplorerServerID(id, sid string) {
 	b := f.blocks[id]
@@ -301,4 +271,3 @@ func (f *fakeHost) AttachPanelSelectable(*ui.Context, string, kit.TextSelectionS
 }
 func (f *fakeHost) SyncPanelEditorSelection(*ui.Context, string, kit.TextSelectionSource, *editor.State, ui.Element) {
 }
-func (f *fakeHost) RenderPanelSelectionOverlay(*ui.Context, ui.Element, SelectionOverlayOpts) {}

@@ -122,7 +122,6 @@ type RightPanelSurface struct {
 	Title      string
 	SubBlockID string
 	FilePath   string
-	RelPath    string
 	PRNumber   int
 	Page       any
 	DevView    any
@@ -374,13 +373,8 @@ type Host interface {
 
 	RenderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool, paneW float32)
 	RenderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool)
-	InitExplorerSplit(newBlockID, srcBlockID string)
-	InitFilePreviewFloat(newBlockID, srcBlockID string)
 	ExplorerRoot(blockID string) string
-	ExplorerRootLabel(blockID string) string
 	ExplorerServerID(blockID string) string
-	ExplorerHeaderChromeVisible(blockID string) bool
-	PreviewLineRange(blockID string) (start, end int)
 	RefreshExplorerPane(blockID string)
 	OpenExplorerInWorkspace(blockID, rootPath string)
 	OpenPreviewTarget(blockID string, target kit.FilePreviewTarget, projectRoot string)

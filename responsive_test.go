@@ -583,61 +583,23 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 		t.Fatalf("expected phoneWorkspace=true compactWorkspace=true on 390x844, got phone=%v compact=%v", a.wsCtrl().NavA.PhoneWorkspace, a.wsCtrl().NavA.CompactWorkspace)
 	}
 
-	// 1. Opening a File Preview on 390pt iPhone renders 100% full-width instead of a 241pt/149pt sliver split,
-	// exposes a >=44x44pt Back button, and lists open panes in the overflow menu.
+	// 1. Opening a File Preview on 390pt iPhone takes the whole screen as the
+	// workspace page instead of a sliver split, with a >=44x44pt Back button.
 	a.explorer().OpenFilePreviewFromBlock(chatID, projDir, kit.FilePreviewTarget{Path: sampleFile, Line: 6})
 	previewID = win.FocusedBlockID
 	if previewID == "" || previewID == chatID {
-		t.Fatalf("expected focused file preview block, got %q (chat=%q)", previewID, chatID)
+		t.Fatalf("expected the focused Right Panel, got %q (chat=%q)", previewID, chatID)
 	}
 	tt.Frame()
 	tt.Frame()
-	if previewBounds.W != 390 {
-		t.Fatalf("expected phone file preview to occupy full 390pt width, got %+v", previewBounds)
+	if !tt.HasText("main.go") {
+		t.Fatalf("expected the phone workspace page to show main.go, got %v", tt.Texts())
 	}
 	backBtn, ok := tt.AccessByRole(ui.RoleButton, tx.NavBack())
 	if !ok || backBtn.Bounds.W < kit.MinTouchTarget || backBtn.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("expected >=44pt Back button on secondary phone pane, got ok=%v %+v", ok, backBtn)
 	}
 	savePhoneSnapshotPNG(t, snapDir, "iphone-file-preview-390x844", tt)
-	if err := tt.Click(tx.LayoutPaneActions()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if len(tt.Menu()) > 0 {
-		t.Fatalf("phone overflow actions must use bottom sheet instead of native popup menu, got %v", tt.Menu())
-	}
-	if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); !ok {
-		t.Fatal("expected phone overflow bottom sheet dialog")
-	}
-	hasCheckedPreview := false
-	texts := tt.Texts()
-	inSheet := false
-	for i, item := range texts {
-		if item == tx.LayoutPaneActions() {
-			inSheet = true
-			continue
-		}
-		if inSheet && strings.Contains(item, "main.go") {
-			// Pane rows may carry a pane-number subtitle between the title and
-			// the checkmark, so look one or two entries ahead.
-			for j := i + 1; j < len(texts) && j <= i+2; j++ {
-				if texts[j] == "checkmark" {
-					hasCheckedPreview = true
-					break
-				}
-			}
-			if hasCheckedPreview {
-				break
-			}
-		}
-	}
-	if !hasCheckedPreview {
-		t.Fatalf("expected phone overflow bottom sheet to list active preview with checkmark, got %v", texts)
-	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-
 	// Tapping Back returns to Chat at full 390pt width while keeping the split tree intact for wider screens.
 	if err := tt.Click(tx.NavBack()); err != nil {
 		t.Fatal(err)

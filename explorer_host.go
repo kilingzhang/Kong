@@ -1,11 +1,9 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
 	"net/url"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -170,12 +168,13 @@ func (h *explorerHost) FindSession(sessionID string) (agentproto.Session, bool) 
 	return h.a.chatCtrl().AgentFindSession(sessionID)
 }
 
-func (h *explorerHost) RightPanelOwningSubBlock(blockID string) string {
-	return h.a.wsCtrl().RightPanelOwningSubBlock(blockID)
-}
-
 func (h *explorerHost) OpenFileInRightPanel(rpID, projectRoot string, target kit.FilePreviewTarget) bool {
 	return h.a.wsCtrl().OpenFileInRightPanel(rpID, projectRoot, target)
+}
+
+func (h *explorerHost) ShowOpenFileTab(blockID, projectRoot string, target kit.FilePreviewTarget) bool {
+	ws := h.a.wsCtrl()
+	return ws.ShowOpenFileTab(ws.RightPanelOwningSubBlock(blockID), projectRoot, target)
 }
 
 func (h *explorerHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
@@ -195,216 +194,72 @@ func (h *explorerHost) EnterPhoneThreadView() {
 	h.a.wsCtrl().EnterPhoneThreadView()
 }
 
-func (h *explorerHost) EnsureTiledFilePreviewBlock(sourceBlockID string) (blockID, defaultServerID string, ok bool) {
-	wl := h.a.wsCtrl().EnsureLayout()
+func (h *explorerHost) EnsureRightPanel(sourceBlockID string) (rpID, defaultServerID string, ok bool) {
+	ws := h.a.wsCtrl()
+	wl := ws.EnsureLayout()
 	win := wl.ActiveWindow()
 	if win == nil {
 		return "", "", false
 	}
-	var tiled *WindowLayer
-	for _, l := range win.Layers {
-		if l.Kind == layerKindTiled {
-			tiled = l
-			break
-		}
-	}
-	if tiled == nil {
-		return "", "", false
-	}
-	var tiledIDs []string
-	kit.CollectLeafBlockIDs(tiled.Layout, &tiledIDs)
-
-	var previewBlk *UIBlock
-	for _, id := range tiledIDs {
-		if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindFilePreview {
-			previewBlk = blk
-			break
-		}
-	}
-	if previewBlk == nil {
+	src := wl.Blocks[sourceBlockID]
+	if rpID = ws.RightPanelOwningSubBlock(sourceBlockID); rpID == "" {
 		anchorID := sourceBlockID
-		if anchorID == "" || !slices.Contains(tiledIDs, anchorID) {
-			if slices.Contains(tiledIDs, win.FocusedBlockID) {
-				anchorID = win.FocusedBlockID
-			} else if len(tiledIDs) > 0 {
-				anchorID = tiledIDs[len(tiledIDs)-1]
-			}
+		if src == nil {
+			anchorID = win.FocusedBlockID
 		}
-		var newID string
-		sourceBlk := wl.Blocks[sourceBlockID]
-		if sourceBlk != nil && sourceBlk.Kind == blockKindExplorer {
-			if ownerChat := h.a.wsCtrl().OwningChatBlockInWindow(win, sourceBlk); ownerChat != nil && slices.Contains(tiledIDs, ownerChat.ID) {
-				newID = wl.SplitBlockWithPercent(ownerChat.ID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
-			} else if chat := h.a.chatCtrl().PrimaryChatBlockInWindow(win); chat != nil && slices.Contains(tiledIDs, chat.ID) {
-				newID = wl.SplitBlockWithPercent(chat.ID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
-			} else {
-				newID = wl.SplitBlockSideWithPercent(anchorID, "left", blockKindFilePreview, 28)
-			}
-		} else {
-			newID = wl.SplitBlockWithPercent(anchorID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
-		}
-		if newID == "" {
-			return "", "", false
-		}
-		previewBlk = wl.Blocks[newID]
-		h.a.wsCtrl().BindAuxiliaryBlockOwnerFromAnchor(previewBlk, wl.Blocks[anchorID])
-	} else {
-		win.FocusedBlockID = previewBlk.ID
-		if win.ZoomedBlockID != "" && win.ZoomedBlockID != previewBlk.ID {
-			win.ZoomedBlockID = ""
-		}
-		if src := wl.Blocks[sourceBlockID]; src != nil {
-			h.a.wsCtrl().RebindAuxiliaryBlockOwnerFromAnchor(previewBlk, src)
-		}
+		rpID = ws.EnsureWorkspaceRightPanelOpen(anchorID)
 	}
-	if previewBlk == nil {
+	if src == nil {
+		src = wl.Blocks[rpID]
+	}
+	if src == nil {
 		return "", "", false
 	}
-	defSID := localServerID
-	if src := wl.Blocks[sourceBlockID]; src != nil {
-		defSID = h.a.blockWorkspaceServerID(src)
-	} else if chat := h.a.chatCtrl().PrimaryChatBlockInWindow(win); chat != nil {
-		defSID = h.a.blockWorkspaceServerID(chat)
-	}
-	return previewBlk.ID, defSID, true
+	return rpID, h.a.blockWorkspaceServerID(src), true
 }
 
-func (h *explorerHost) EnsureTiledExplorerBlock(sourceBlockID, rootOverride, serverID string) (blockID string, retargeted, ok bool) {
-	sid := normalizeServerID(serverID)
-	wl := h.a.wsCtrl().EnsureLayout()
-	win := wl.ActiveWindow()
-	if win == nil {
-		return "", false, false
-	}
-	var tiled *WindowLayer
-	for _, layer := range win.Layers {
-		if layer.Kind == layerKindTiled {
-			tiled = layer
-			break
-		}
-	}
-	if tiled == nil {
-		return "", false, false
-	}
-	h.a.wsCtrl().EnterPhoneThreadView()
-	var ids []string
-	kit.CollectLeafBlockIDs(tiled.Layout, &ids)
-
-	for _, id := range ids {
-		if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindExplorer && h.a.wsCtrl().BlockMatchesAnchorOwner(blk, sourceBlockID, win) {
-			win.FocusedBlockID = id
-			h.a.wsCtrl().BindAuxiliaryBlockOwnerFromAnchor(blk, wl.Blocks[sourceBlockID])
-			if strings.TrimSpace(rootOverride) != "" {
-				blk.ServerID = sid
-				blk.ProjectID = ""
-				blk.SessionID = ""
-				blk.ExplorerRoot = filepath.Clean(rootOverride)
-				blk.ExplorerExpanded = nil
-			} else {
-				blk.ExplorerRoot = ""
-				h.bindExplorerProject(blk, sourceBlockID, win)
-				blk.ExplorerExpanded = make(map[string]bool)
-			}
-			if win.ZoomedBlockID != "" && win.ZoomedBlockID != id {
-				win.ZoomedBlockID = ""
-			}
-			return id, true, true
-		}
-	}
-
-	anchorID := sourceBlockID
-	if anchorID == "" || !slices.Contains(ids, anchorID) {
-		if slices.Contains(ids, win.FocusedBlockID) {
-			anchorID = win.FocusedBlockID
-		} else if len(ids) > 0 {
-			anchorID = ids[len(ids)-1]
-		}
-	}
-	if anchorID == "" {
-		return "", false, false
-	}
-	newID := wl.SplitBlockWithPercent(anchorID, "horizontal", blockKindExplorer, kit.GoldenSplitPct)
-	if newID == "" {
-		return "", false, false
-	}
-	blk := wl.Blocks[newID]
-	if blk == nil {
-		return "", false, false
-	}
-	blk.ExplorerRoot = strings.TrimSpace(rootOverride)
-	blk.ExplorerExpanded = make(map[string]bool)
-	blk.ExplorerShowHidden = false
-	h.a.wsCtrl().BindAuxiliaryBlockOwnerFromAnchor(blk, wl.Blocks[anchorID])
-	if blk.ExplorerRoot != "" {
-		blk.ServerID = sid
-		blk.ProjectID = ""
-		blk.SessionID = ""
-	} else {
-		h.bindExplorerProject(blk, anchorID, win)
-	}
-	win.FocusedBlockID = newID
-	if win.ZoomedBlockID != "" {
-		win.ZoomedBlockID = ""
-	}
-	return newID, false, true
-}
-
-func (h *explorerHost) bindExplorerProject(blk *UIBlock, sourceBlockID string, win *WorkspaceWindow) {
-	if blk == nil {
-		return
-	}
-	wl := h.a.wsCtrl().EnsureLayout()
-	if sourceBlockID != "" {
-		if anchor := wl.Blocks[sourceBlockID]; anchor != nil {
-			blk.ServerID = kit.ServerIDForBlock(anchor)
-			if anchor.ProjectID != "" {
-				blk.ProjectID = anchor.ProjectID
-				blk.ServerID, _ = splitServerEntityID(anchor.ProjectID)
-			} else if anchor.Kind == blockKindAgentChat {
-				if proj, ok := h.a.chatCtrl().AgentPaneProject(anchor); ok {
-					blk.ProjectID = proj.ID
-					blk.ServerID, _ = splitServerEntityID(proj.ID)
-				}
-			}
-		}
-	}
-	if blk.ProjectID == "" && win != nil {
-		if chat := h.a.chatCtrl().PrimaryChatBlockInWindow(win); chat != nil {
-			blk.ServerID = kit.ServerIDForBlock(chat)
-			if proj, ok := h.a.chatCtrl().AgentPaneProject(chat); ok {
-				blk.ProjectID = proj.ID
-				blk.ServerID, _ = splitServerEntityID(proj.ID)
-			}
-		}
-	}
-}
-
-func (h *explorerHost) InitExplorerSplitMeta(newBlockID, srcBlockID string) (serverID, projectID, explorerRoot string, ok bool) {
-	wl := h.a.wsCtrl().EnsureLayout()
-	nb := wl.Blocks[newBlockID]
-	src := wl.Blocks[srcBlockID]
-	if nb == nil || src == nil {
-		return "", "", "", false
-	}
-	nb.ServerID = kit.ServerIDForBlock(src)
-	nb.ProjectID = src.ProjectID
-	nb.ExplorerRoot = src.ExplorerRoot
-	nb.ExplorerExpanded = make(map[string]bool)
-	return nb.ServerID, nb.ProjectID, nb.ExplorerRoot, true
-}
-
-func (h *explorerHost) InitFilePreviewFloatMeta(newBlockID, srcBlockID string) (serverID string, ok bool) {
-	wl := h.a.wsCtrl().EnsureLayout()
-	nb := wl.Blocks[newBlockID]
-	src := wl.Blocks[srcBlockID]
-	if nb == nil || src == nil {
+func (h *explorerHost) OpenRightPanelExplorer(sourceBlockID, rootOverride, serverID string) (string, bool) {
+	rpID, _, ok := h.EnsureRightPanel(sourceBlockID)
+	if !ok {
 		return "", false
 	}
-	nb.ServerID = kit.ServerIDForBlock(src)
-	nb.SessionID = src.SessionID
-	nb.ProjectID = src.ProjectID
-	nb.FilePath = src.FilePath
-	return nb.ServerID, true
+	ws := h.a.wsCtrl()
+	surfID := ws.OpenRightPanelSurfaceInPane(rpID, sourceBlockID, rpKindFiles, "", nil)
+	var blk *UIBlock
+	for _, s := range ws.EnsureRightPanelPane(rpID).Surfaces {
+		if s.ID == surfID {
+			blk = ws.EnsureLayout().Blocks[s.SubBlockID]
+		}
+	}
+	if blk == nil {
+		return "", false
+	}
+	if root := strings.TrimSpace(rootOverride); root != "" {
+		blk.ServerID = normalizeServerID(serverID)
+		blk.ProjectID = ""
+		blk.SessionID = ""
+		blk.ExplorerRoot = filepath.Clean(root)
+		blk.ExplorerExpanded = make(map[string]bool)
+		return blk.ID, true
+	}
+	// Otherwise the tab shows the thread's own folder (its worktree when it has
+	// one), keeping expanded folders while that folder is unchanged.
+	wl := ws.EnsureLayout()
+	anchor := ws.ResolveRightPanelOwnerChat(wl, wl.Blocks[rpID])
+	if anchor == nil {
+		anchor = wl.Blocks[sourceBlockID]
+	}
+	sid, root, proj, hasProj := ws.AgentBlockEffectiveServerAndRoot(anchor)
+	if root != blk.ExplorerRoot || blk.ExplorerExpanded == nil {
+		blk.ExplorerExpanded = make(map[string]bool)
+	}
+	blk.ServerID = sid
+	blk.ExplorerRoot = root
+	blk.ProjectID = ""
+	if hasProj {
+		blk.ProjectID = proj.ID
+	}
+	return blk.ID, true
 }
 
 func (h *explorerHost) SetExplorerServerID(blockID, serverID string) {
@@ -447,6 +302,7 @@ func (h *explorerHost) SetFilePreviewBlockMeta(blockID, serverID, filePath, turn
 		blk.FilePath = filePath
 		blk.TurnDiffSessionID = turnDiffSessionID
 	}
+	h.a.wsCtrl().SyncRightPanelFileTab(blockID, filePath)
 }
 
 func (h *explorerHost) RecordWorkspaceNav() {
@@ -659,17 +515,6 @@ func (h *explorerHost) AttachPanelSelectable(c *ui.Context, blockID string, sour
 
 func (h *explorerHost) SyncPanelEditorSelection(c *ui.Context, blockID string, source kit.TextSelectionSource, ed *editor.State, edEl ui.Element) {
 	h.a.chatCtrl().SyncPanelEditorSelection(c, blockID, source, ed, edEl)
-}
-
-func (h *explorerHost) RenderPanelSelectionOverlay(c *ui.Context, wrap ui.Element, opts explorer.SelectionOverlayOpts) {
-	h.a.chatCtrl().RenderPanelSelectionOverlay(c, wrap, chat.PanelSelectionOverlayArgs{
-		T:          opts.Theme,
-		P:          opts.Palette,
-		Tones:      agentTones(opts.Tones),
-		Tx:         opts.Tx,
-		Blk:        h.blockByID(opts.BlockID),
-		SurfaceKey: opts.SurfaceKey,
-	})
 }
 
 var _ explorer.Host = (*explorerHost)(nil)

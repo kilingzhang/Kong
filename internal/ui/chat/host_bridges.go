@@ -93,7 +93,6 @@ type BrowserTranslationPort interface {
 
 // ExplorerPort bridges chat to the sibling internal/ui/explorer file/diff preview panes.
 type ExplorerPort interface {
-	DestroyFilePreviewPane(blockID string)
 	OpenFilePreviewFromBlock(sourceBlockID, projectRoot string, target kit.FilePreviewTarget)
 	SyncTurnDiffPreviewPanes(sessionID, diff string)
 	SyncFilePreviewAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool)

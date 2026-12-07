@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"fmt"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
@@ -68,6 +69,22 @@ func (w *Controller) renderRightPanelFilesSurface(c *ui.Context, rc *rightPanelR
 			w.TouchHapticLight(c)
 			w.host.RefreshExplorerPane(subBlk.ID)
 		})
+
+		if root != "" && !w.UseTouchUI(c) && w.host.CanOpenInLocalHostShell(w.host.ExplorerServerID(subBlk.ID)) {
+			revealBtn := ui.ButtonBase(c.Key("rp-files-reveal-"+subBlk.ID)).Size(btnSz, btnSz).Radius(btnRadius).Center().Shrink(0).
+				Label(tx.ExplorerRevealRoot()).Tooltip(tx.ExplorerRevealRoot())
+			if revealBtn.Pressed() {
+				revealBtn.Background(p.Pressed)
+			} else if revealBtn.Hovered() {
+				revealBtn.Background(p.Hover)
+			}
+			revealBtn.Children(func() { kit.FolderIcon.ActionView(c, tones.Secondary) })
+			revealBtn.OnClick(func() {
+				if w.host.RuntimeReady() {
+					go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(root)
+				}
+			})
+		}
 	})
 	if surf.HeaderHairline.A > 0 {
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)

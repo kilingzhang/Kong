@@ -513,6 +513,8 @@ func trimIncompleteUTF8AndLastLine(b []byte) []byte {
 
 func (fp *filePreviewPane) applyLoadResult(ex *Controller, res fileLoadResult) {
 	prevKind, prevPath := fp.kind, fp.path
+	arrival := fp.arrival
+	fp.arrival = arriveAtTarget
 	fp.loading = false
 	fp.kind = res.kind
 	fp.errText = res.errText
@@ -552,7 +554,9 @@ func (fp *filePreviewPane) applyLoadResult(ex *Controller, res fileLoadResult) {
 	fp.mediaView.hasImgHash = res.hasImgHash
 	fp.mdView.mdAnchor = ""
 	fp.mdView.mdAnchorVer = 0
-	fp.mdView.mdScroll = ui.ScrollState{}
+	if arrival != arriveInPlace {
+		fp.mdView.mdScroll = ui.ScrollState{}
+	}
 	fp.mdView.mdVirtual.reset()
 	clear(fp.mdView.mdCodeLinkCache)
 
@@ -615,6 +619,10 @@ func (fp *filePreviewPane) applyLoadResult(ex *Controller, res fileLoadResult) {
 		return
 	}
 
+	scrollY := 0.0
+	if arrival == arriveInPlace && fp.edState.Buffer != nil {
+		scrollY = fp.edState.ScrollY()
+	}
 	fp.textContent = res.text
 	buf := editor.NewBuffer(res.text)
 	lang := editor.LanguageForText(filepath.Base(fp.path), res.text)
@@ -635,9 +643,13 @@ func (fp *filePreviewPane) applyLoadResult(ex *Controller, res fileLoadResult) {
 	if res.kind == fileKindMarkdown && (prevKind != fileKindMarkdown || prevPath != fp.path) {
 		fp.mdView.mdPreviewMode = true
 	}
-	if fp.openSourceOnLoad {
+	if arrival == arriveAsSource {
 		fp.setPreviewMode(false)
-		fp.openSourceOnLoad = false
+	}
+	if arrival == arriveInPlace {
+		// A new buffer starts at the top.
+		fp.edState.SetScrollY(scrollY)
+		return
 	}
 	fp.triggerJump()
 }

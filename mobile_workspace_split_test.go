@@ -187,7 +187,7 @@ func TestMobileWorkspaceFullScreenPageAndAllSideSplitSurfaces(t *testing.T) {
 		tx.LayoutSplitH(),
 		tx.LayoutSplitV(),
 		tx.LayoutSplitTerminal(),
-		tx.LayoutSplitExplorer(),
+		tx.LayoutOpenFiles(),
 		tx.LayoutAddFloat(),
 		tx.LayoutSwapNext(),
 		tx.LayoutZoom(),

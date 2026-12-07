@@ -454,7 +454,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 		}
 	}
 	if previewBlk == nil || previewBlk.FilePath != filepath.Join(h.repoDir, "README.md") {
-		t.Fatalf("expected View diff to open split blockKindFilePreview for README.md, got %+v", previewBlk)
+		t.Fatalf("expected View diff to open a Right Panel preview for README.md, got %+v", previewBlk)
 	}
 	click(t, tt, tx.AgentReqAllowOnce())
 	<-fcCh

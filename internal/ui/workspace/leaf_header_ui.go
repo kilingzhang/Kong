@@ -8,7 +8,6 @@ import (
 	"kong/locales"
 		"slices"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -204,7 +203,7 @@ func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 				ui.Box(c.Key("leaf-hdr-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(surf.HeaderHairline)
 			} else if blk.Kind == kit.BlockKindTerminal && surf.HeaderHairline.A > 0 {
 				ui.Box(c.Key("leaf-hdr-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(surf.HeaderHairline)
-			} else if blk.Kind == kit.BlockKindExplorer || blk.Kind == kit.BlockKindGitChanges {
+			} else if blk.Kind == kit.BlockKindGitChanges {
 				ui.Box(c.Key("leaf-hdr-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(p.Border.Alpha(0.85))
 			}
 		}
@@ -385,16 +384,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 				w.host.OpenQuickPalette(false)
 				c.Services().Invalidate()
 			})
-		} else if blk.Kind == kit.BlockKindExplorer {
-			// The Explorer keeps exactly one title row: this pane
-			// header, with the accent glyph and semibold root name
-			// that its old in-content header used.
-			kit.ExplorerIcon.StandardView(c, p.Accent).Shrink(0)
-			explorerTitle := ui.Text(c, w.BlockTitle(tx, blk)).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			if root := w.host.ExplorerRoot(blk.ID); root != "" {
-				explorerTitle.Tooltip(pathfmt.ShortenHome(root))
-			}
-		} else if blk.Kind == kit.BlockKindFilePreview || blk.Kind == kit.BlockKindGitChanges || blk.SessionID != "" {
+		} else if blk.Kind == kit.BlockKindGitChanges || blk.SessionID != "" {
 			hdrIcon := w.BlockIcon(blk)
 			hdrIcon.StandardView(c, hdrIconColor).Shrink(0)
 			ui.Text(c, w.BlockTitle(tx, blk)).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
@@ -404,15 +394,6 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 				w.host.RenderCreationHeaderStatusPill(c, CreationHeaderStatusPillOpts{
 					Theme: t, Pal: p, Met: m, Tx: tx, BlockID: blk.ID, PopoverOpen: popOpen, Layout: hc.creationHdr,
 				})
-			}
-		}
-		if blk.Kind == kit.BlockKindFilePreview {
-			if targetLine, targetEnd := w.host.PreviewLineRange(blk.ID); targetLine > 0 {
-				lineTag := ":" + strconv.Itoa(targetLine)
-				if targetEnd > targetLine {
-					lineTag += "-" + strconv.Itoa(targetEnd)
-				}
-				ui.Text(c, lineTag).FontSize(m.CaptionFont).TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
 			}
 		}
 	})

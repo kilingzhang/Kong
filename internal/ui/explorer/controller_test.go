@@ -59,26 +59,6 @@ new file mode 100644
 	}
 }
 
-func TestExplorerHeaderChromeVisibleInDotfilesOnlyDirectory(t *testing.T) {
-	ex, h := newTestController()
-	h.blocks["exp-1"] = BlockRef{ID: "exp-1", Kind: "explorer", ExplorerShowHidden: false}
-	ep := ex.ensureExplorerPane("exp-1")
-	ep.dirs["/tmp/dotfiles"] = &explorerDirData{
-		Entries: []explorerEntry{
-			{Name: ".env", Path: "/tmp/dotfiles/.env"},
-			{Name: ".gitignore", Path: "/tmp/dotfiles/.gitignore"},
-		},
-	}
-	blk := h.blocks["exp-1"]
-	if !ex.explorerHeaderChromeVisible(&blk, "/tmp/dotfiles") {
-		t.Fatalf("expected explorer header chrome to remain visible in dotfiles-only folder")
-	}
-	ep.dirs["/tmp/empty"] = &explorerDirData{Entries: nil}
-	if ex.explorerHeaderChromeVisible(&blk, "/tmp/empty") {
-		t.Fatalf("expected explorer header chrome to remain hidden in truly empty folder")
-	}
-}
-
 func TestControllerExplorerAndPreviewLifecycle(t *testing.T) {
 	ex, h := newTestController()
 	dir := t.TempDir()

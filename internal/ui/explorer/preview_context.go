@@ -316,7 +316,7 @@ func (ex *Controller) openPreviewFileFromCard(c *ui.Context, blockID string, fp 
 	if fp == nil || path == "" || path == fp.path {
 		return
 	}
-	ex.openPreviewTargetFromPane(blockID, fp, kit.FilePreviewTarget{Path: path}, fp.projectRoot)
+	ex.followPreviewLink(blockID, fp, kit.FilePreviewTarget{Path: path})
 	if c != nil {
 		c.Services().Invalidate()
 	}

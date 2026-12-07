@@ -246,7 +246,7 @@ func (w *Controller) AttachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element,
 			},
 		},
 		{
-			Label: tx.LayoutSplitExplorer(),
+			Label: tx.LayoutOpenFiles(),
 			Run:   func() { w.host.OpenExplorerInWorkspace(blk.ID, "") },
 		},
 	}

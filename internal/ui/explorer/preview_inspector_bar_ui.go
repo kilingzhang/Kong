@@ -204,8 +204,7 @@ func (ex *Controller) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args 
 			}
 		})
 	}
-	hideDupName := compactBar && (ex.host.IsPhoneWorkspace() || ex.host.RightPanelOwningSubBlock(blockID) != "")
-	if !hideDupName {
+	if !compactBar {
 		ui.Text(c, basePart).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().
 			Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(pathfmt.ShortenHome(displayPath))
 	} else {

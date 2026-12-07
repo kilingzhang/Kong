@@ -333,6 +333,59 @@ func (w *Controller) OpenRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg 
 	return surf.ID
 }
 
+// showTab switches rpID to its first tab that match accepts.
+func (w *Controller) showTab(rpID string, match func(*RightPanelSurface) bool) *RightPanelSurface {
+	rp := w.RightPanels[rpID]
+	if rp == nil {
+		return nil
+	}
+	for _, s := range rp.Surfaces {
+		if match(s) {
+			rp.ActiveSurfaceID = s.ID
+			rp.RevealSurfaceID = s.ID
+			w.host.InvalidateAllWindows()
+			return s
+		}
+	}
+	return nil
+}
+
+// ShowBrowserTab opens blockID's Right Panel on the browser tab whose page
+// match accepts.
+func (w *Controller) ShowBrowserTab(blockID string, match func(page any) bool) bool {
+	return w.showTab(w.EnsureWorkspaceRightPanelOpen(blockID), func(s *RightPanelSurface) bool {
+		return s.Kind == RPKindBrowser && match(s.Page)
+	}) != nil
+}
+
+// ShowOpenFileTab switches to the Right Panel tab already showing target's file.
+func (w *Controller) ShowOpenFileTab(rpID, projectRoot string, target kit.FilePreviewTarget) bool {
+	path := strings.TrimSpace(target.Path)
+	tab := w.showTab(rpID, func(s *RightPanelSurface) bool {
+		return s.Kind == RPKindFile && s.FilePath == path && s.SubBlockID != ""
+	})
+	if tab == nil {
+		return false
+	}
+	w.host.OpenPreviewTarget(tab.SubBlockID, target, projectRoot)
+	return true
+}
+
+// SyncRightPanelFileTab names a file tab after the file it now shows; following
+// a link inside a preview moves the tab to another file.
+func (w *Controller) SyncRightPanelFileTab(subBlockID, path string) {
+	rp := w.RightPanels[w.RightPanelOwningSubBlock(subBlockID)]
+	if rp == nil {
+		return
+	}
+	for _, s := range rp.Surfaces {
+		if s.Kind == RPKindFile && s.SubBlockID == subBlockID {
+			s.FilePath = path
+			s.Title = filepath.Base(path)
+		}
+	}
+}
+
 func (w *Controller) OpenFileInRightPanel(rpID string, projectRoot string, target kit.FilePreviewTarget) bool {
 	wl := w.EnsureLayout()
 	rpBlk := wl.Blocks[rpID]
@@ -344,20 +397,8 @@ func (w *Controller) OpenFileInRightPanel(rpID string, projectRoot string, targe
 	if cleanPath == "" {
 		return false
 	}
-	rel := cleanPath
-	if projectRoot != "" {
-		if r, err := filepath.Rel(projectRoot, cleanPath); err == nil && !strings.HasPrefix(r, "..") {
-			rel = filepath.ToSlash(r)
-		}
-	}
-	for _, existing := range rp.Surfaces {
-		if existing.Kind == RPKindFile && existing.FilePath == cleanPath && existing.SubBlockID != "" {
-			rp.ActiveSurfaceID = existing.ID
-			rp.RevealSurfaceID = existing.ID
-			w.host.OpenPreviewTarget(existing.SubBlockID, target, projectRoot)
-			w.host.InvalidateAllWindows()
-			return true
-		}
+	if w.ShowOpenFileTab(rpID, projectRoot, target) {
+		return true
 	}
 	ownerChat := w.ResolveRightPanelOwnerChat(wl, rpBlk)
 	subBlk := w.RegisterRightPanelSubBlock(rpID, kit.BlockKindFilePreview, ownerChat)
@@ -374,7 +415,6 @@ func (w *Controller) OpenFileInRightPanel(rpID string, projectRoot string, targe
 		Title:      filepath.Base(cleanPath),
 		SubBlockID: subBlk.ID,
 		FilePath:   cleanPath,
-		RelPath:    rel,
 	}
 	rp.Surfaces = append(rp.Surfaces, surf)
 	rp.ActiveSurfaceID = surf.ID
@@ -583,7 +623,8 @@ func (w *Controller) recordClosedRightPanelTab(rpID string, s *RightPanelSurface
 			entry.Arg = entry.BrowserURL
 		}
 	case RPKindFile:
-		if strings.TrimSpace(s.FilePath) == "" {
+		// A turn diff has no file to reopen; its own button brings it back.
+		if strings.TrimSpace(s.FilePath) == "" || (subBlk != nil && subBlk.TurnDiffSessionID != "") {
 			return
 		}
 		entry.FilePath = s.FilePath

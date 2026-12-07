@@ -59,6 +59,12 @@ func (h *browserHost) RightPanelPages() []*browserui.PageSurface {
 func (h *browserHost) OpenRightPanelBrowserPage(anchorBlockID string, page *browserui.PageSurface) string {
 	return h.a.wsCtrl().OpenRightPanelBrowserSurface(anchorBlockID, page)
 }
+func (h *browserHost) ShowRightPanelBrowserPage(anchorBlockID string, match func(*browserui.PageSurface) bool) bool {
+	return h.a.wsCtrl().ShowBrowserTab(anchorBlockID, func(v any) bool {
+		page := browserPage(v)
+		return page != nil && match(page)
+	})
+}
 func (h *browserHost) MainWindow() *mygo.Window   { return h.a.win }
 func (h *browserHost) HasActiveKongdClient() bool { return h.a.activeKongdClient() != nil }
 func (h *browserHost) TargetNodeID(serverID string) string {

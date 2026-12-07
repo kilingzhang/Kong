@@ -324,6 +324,10 @@ func (a *app) isValidDirForServer(serverID, dir string) bool {
 }
 
 func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) {
+	// A Right Panel showing a file or folder stands for that tab.
+	if tab := a.wsCtrl().ActiveRightPanelSubBlock(anchorBlk); tab != nil && (tab.Kind == blockKindFilePreview || tab.Kind == blockKindExplorer) {
+		anchorBlk = tab
+	}
 	targetSID := localServerID
 	if anchorBlk != nil {
 		targetSID = kit.ServerIDForBlock(anchorBlk)
@@ -368,7 +372,7 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 					return root, pid
 				}
 			}
-			if p := strings.TrimSpace(anchorBlk.FilePath); p != "" {
+			if p := strings.TrimSpace(anchorBlk.FilePath); p != "" && anchorBlk.TurnDiffSessionID == "" {
 				if dir := filepath.Dir(p); validDir(targetSID, dir) {
 					return dir, pid
 				}

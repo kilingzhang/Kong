@@ -12388,26 +12388,6 @@ func (msgs Messages) PaletteCmdPreviewGallery() string {
 	return Catalog.Format(msgs.locale, "paletteCmdPreviewGallery", nil)
 }
 
-// ExplorerTitle says "Explorer"
-// in the language the app shows.
-func ExplorerTitle() string { return In(i18n.Locale()).ExplorerTitle() }
-
-// ExplorerTitle says "Explorer"
-// in the language of msgs.
-func (msgs Messages) ExplorerTitle() string {
-	return Catalog.Format(msgs.locale, "explorerTitle", nil)
-}
-
-// ExplorerGalleryTitle says "Preview Gallery"
-// in the language the app shows.
-func ExplorerGalleryTitle() string { return In(i18n.Locale()).ExplorerGalleryTitle() }
-
-// ExplorerGalleryTitle says "Preview Gallery"
-// in the language of msgs.
-func (msgs Messages) ExplorerGalleryTitle() string {
-	return Catalog.Format(msgs.locale, "explorerGalleryTitle", nil)
-}
-
 // ExplorerEmptyTitle says "No Project Open"
 // in the language the app shows.
 func ExplorerEmptyTitle() string { return In(i18n.Locale()).ExplorerEmptyTitle() }
@@ -12518,14 +12498,14 @@ func (msgs Messages) ExplorerEntries(count int) string {
 	return Catalog.Format(msgs.locale, "explorerEntries", map[string]any{"count": count})
 }
 
-// LayoutSplitExplorer says "Split with Explorer"
+// LayoutOpenFiles says "Open Files"
 // in the language the app shows.
-func LayoutSplitExplorer() string { return In(i18n.Locale()).LayoutSplitExplorer() }
+func LayoutOpenFiles() string { return In(i18n.Locale()).LayoutOpenFiles() }
 
-// LayoutSplitExplorer says "Split with Explorer"
+// LayoutOpenFiles says "Open Files"
 // in the language of msgs.
-func (msgs Messages) LayoutSplitExplorer() string {
-	return Catalog.Format(msgs.locale, "layoutSplitExplorer", nil)
+func (msgs Messages) LayoutOpenFiles() string {
+	return Catalog.Format(msgs.locale, "layoutOpenFiles", nil)
 }
 
 // PaletteCmdSplitTerminalRight says "Split Terminal Right"

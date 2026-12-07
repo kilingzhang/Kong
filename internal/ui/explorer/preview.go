@@ -11,30 +11,27 @@ import (
 )
 
 // ============================================================================
-// Right-Split Preview Routing
+// Preview Routing
 // ============================================================================
 
+// openFilePreviewFromBlock shows target as a Right Panel tab beside the block
+// that asked for it.
 func (ex *Controller) openFilePreviewFromBlock(sourceBlockID, projectRoot string, target kit.FilePreviewTarget) {
 	if target.Path == "" {
 		return
 	}
 	ex.host.EnterPhoneThreadView()
-	if rpID := ex.host.RightPanelOwningSubBlock(sourceBlockID); rpID != "" {
-		if ex.host.OpenFileInRightPanel(rpID, projectRoot, target) {
-			return
-		}
-	}
-	blockID, defaultSID, ok := ex.host.EnsureTiledFilePreviewBlock(sourceBlockID)
+	rpID, defaultSID, ok := ex.host.EnsureRightPanel(sourceBlockID)
 	if !ok {
 		return
 	}
 	if target.ServerID == "" {
 		target.ServerID = defaultSID
 	}
-	fp := ex.ensureFilePreviewPane(blockID)
-	ex.openPreviewTargetFromPane(blockID, fp, target, projectRoot)
-	ex.host.RecordWorkspaceNav()
-	ex.host.InvalidateAllWindows()
+	if ex.host.OpenFileInRightPanel(rpID, projectRoot, target) {
+		ex.host.RecordWorkspaceNav()
+		ex.host.InvalidateAllWindows()
+	}
 }
 
 // ============================================================================
@@ -65,6 +62,15 @@ const (
 	fileKindError
 )
 
+// loadArrival says how freshly read content takes over the pane.
+type loadArrival uint8
+
+const (
+	arriveAtTarget loadArrival = iota // at the requested line, or the top
+	arriveAsSource                    // the same, in source view
+	arriveInPlace                     // the file already on screen: keep the reader's place
+)
+
 type filePreviewPane struct {
 	blockID           string
 	serverID          string
@@ -75,7 +81,7 @@ type filePreviewPane struct {
 	targetLine        int
 	targetEndLine     int
 	targetCol         int
-	openSourceOnLoad  bool
+	arrival           loadArrival
 	pendingJumpSeq    uint64
 	appliedJumpSeq    uint64
 	loadGen           uint64

@@ -225,6 +225,9 @@ func (h *chatHost) OwningChatBlockInWindow(win *kit.WorkspaceWindow, blk *kit.UI
 func (h *chatHost) ActiveRightPanelSideChatBlock(rpBlk *kit.UIBlock) *kit.UIBlock {
 	return h.a.wsCtrl().ActiveRightPanelSideChatBlock(rpBlk)
 }
+func (h *chatHost) ActiveRightPanelSubBlock(rpBlk *kit.UIBlock) *kit.UIBlock {
+	return h.a.wsCtrl().ActiveRightPanelSubBlock(rpBlk)
+}
 func (h *chatHost) RightPanelOwningSubBlock(subBlockID string) string {
 	return h.a.wsCtrl().RightPanelOwningSubBlock(subBlockID)
 }

@@ -24,8 +24,8 @@ func (a *Controller) CurrentWorkspaceNavEntry() (WorkspaceNavEntry, bool) {
 	}
 	blk := wl.Blocks[win.FocusedBlockID]
 	if blk != nil && blk.Kind == kit.BlockKindRightPanel {
-		if scBlk := a.Host.ActiveRightPanelSideChatBlock(blk); scBlk != nil && scBlk.SessionID != "" {
-			blk = scBlk
+		if sub := a.Host.ActiveRightPanelSubBlock(blk); sub != nil && (sub.Kind == kit.BlockKindFilePreview || (sub.Kind == kit.BlockKindAgentChat && sub.SessionID != "")) {
+			blk = sub
 		}
 	}
 	if blk != nil && blk.Kind == kit.BlockKindFilePreview && blk.FilePath != "" {
@@ -326,11 +326,6 @@ func (a *Controller) AgentCreateSession(projectID, bindBlockID string) {
 			wl.ActiveWindowID = win.ID
 		} else {
 			win = wl.ActiveWindow()
-		}
-		if blk.Kind == kit.BlockKindFilePreview {
-			blk.Kind = kit.BlockKindAgentChat
-			blk.FilePath = ""
-			a.Host.DestroyFilePreviewPane(blk.ID)
 		}
 		if win != nil {
 			win.FocusedBlockID = blk.ID

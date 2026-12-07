@@ -508,8 +508,8 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	tt.Key(ui.Super, ui.KeyBracketLeft)
 	tt.Frame()
 	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
-	if blk.Kind != blockKindFilePreview || blk.FilePath != previewFile {
-		t.Fatalf("Back #1 expected file preview %q, got kind=%q path=%q", previewFile, blk.Kind, blk.FilePath)
+	if tab := a.wsCtrl().ActiveRightPanelSubBlock(blk); tab == nil || tab.FilePath != previewFile {
+		t.Fatalf("Back #1 expected the Right Panel on %q, got kind=%q tab=%+v", previewFile, blk.Kind, tab)
 	}
 
 	tt.Key(0, ui.KeyBack)
@@ -540,7 +540,7 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	tt.Scroll(650, 320, 45, 0)
 	tt.Frame()
 	blk = a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
-	if blk.Kind != blockKindFilePreview {
+	if tab := a.wsCtrl().ActiveRightPanelSubBlock(blk); tab == nil || tab.Kind != blockKindFilePreview {
 		t.Fatalf("swipe forward expected File Preview, got kind=%q sess=%s", blk.Kind, blk.SessionID)
 	}
 

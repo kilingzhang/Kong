@@ -162,6 +162,7 @@ type WorkspaceHost interface {
 	IsUntouchedDraftSideChat(subBlk *kit.UIBlock) bool
 	OwningChatBlockInWindow(win *kit.WorkspaceWindow, blk *kit.UIBlock) *kit.UIBlock
 	ActiveRightPanelSideChatBlock(rpBlk *kit.UIBlock) *kit.UIBlock
+	ActiveRightPanelSubBlock(rpBlk *kit.UIBlock) *kit.UIBlock
 	RightPanelOwningSubBlock(subBlockID string) string
 	CloseRightPanelSubBlock(subBlockID string) bool
 	FindParkedOrHiddenBlock(blockID, sessionOwnerKey string) *kit.UIBlock

@@ -442,7 +442,6 @@ func (a *Controller) EnsureChatTargetInActiveWindow() (*kit.WorkspaceWindow, *ki
 	}
 	var blk *kit.UIBlock
 	var sideChatFallback *kit.UIBlock
-	var fallback *kit.UIBlock
 	for _, pass := range []bool{true, false} {
 		for _, l := range win.Layers {
 			if pass && l.Minimized {
@@ -465,9 +464,6 @@ func (a *Controller) EnsureChatTargetInActiveWindow() (*kit.WorkspaceWindow, *ki
 					blk = b
 					break
 				}
-				if b.Kind == kit.BlockKindFilePreview && fallback == nil {
-					fallback = b
-				}
 			}
 			if blk != nil {
 				break
@@ -483,12 +479,6 @@ func (a *Controller) EnsureChatTargetInActiveWindow() (*kit.WorkspaceWindow, *ki
 		} else {
 			blk = sideChatFallback
 		}
-	}
-	if blk == nil && fallback != nil {
-		blk = fallback
-		blk.Kind = kit.BlockKindAgentChat
-		blk.FilePath = ""
-		a.Host.DestroyFilePreviewPane(blk.ID)
 	}
 	if blk == nil {
 		for _, w := range wl.Windows {

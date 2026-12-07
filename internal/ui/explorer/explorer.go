@@ -420,35 +420,6 @@ func (ex *Controller) explorerRoot(blk *BlockRef) string {
 	return ""
 }
 
-func (ex *Controller) explorerRootLabel(blk *BlockRef, root string) string {
-	if root == "" {
-		return ex.host.Msg().ExplorerTitle()
-	}
-	if blk != nil && blk.ExplorerRoot != "" && filepath.Base(root) == "preview-demos" {
-		return ex.host.Msg().ExplorerGalleryTitle()
-	}
-	return filepath.Base(root)
-}
-
-// explorerHeaderChromeVisible reports whether the Explorer pane header should
-// carry the Explorer chrome (hidden toggle, refresh, reveal). That chrome used
-// to live in a second header row inside the content, which only appeared once
-// a real listing existed.
-func (ex *Controller) explorerHeaderChromeVisible(blk *BlockRef, root string) bool {
-	if blk == nil || root == "" {
-		return false
-	}
-	ep := ex.explorers[blk.ID]
-	if ep == nil {
-		return false
-	}
-	data := ep.dirs[root]
-	if data == nil || data.Err != "" {
-		return false
-	}
-	return len(data.Entries) > 0
-}
-
 func (ex *Controller) syncExplorersAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool) {
 	if !completed || len(changes) == 0 {
 		return
@@ -535,7 +506,7 @@ func (ex *Controller) openExplorerInWorkspace(sourceBlockID, rootOverride string
 }
 
 func (ex *Controller) openExplorerInWorkspaceForServer(sourceBlockID, rootOverride, serverID string) {
-	blockID, retargeted, ok := ex.host.EnsureTiledExplorerBlock(sourceBlockID, rootOverride, serverID)
+	blockID, ok := ex.host.OpenRightPanelExplorer(sourceBlockID, rootOverride, serverID)
 	if !ok {
 		return
 	}
@@ -543,23 +514,18 @@ func (ex *Controller) openExplorerInWorkspaceForServer(sourceBlockID, rootOverri
 	if !hasBlk {
 		return
 	}
-	ep := ex.ensureExplorerPane(blockID)
 	sid := ex.explorerServerID(&blk)
-	if retargeted && strings.TrimSpace(rootOverride) != "" {
-		sid = kit.NormalizeServerID(serverID)
-	} else {
-		ex.host.SetExplorerServerID(blockID, sid)
-	}
-	blk.ServerID = sid
+	ex.host.SetExplorerServerID(blockID, sid)
 	root := ex.explorerRoot(&blk)
-	ep.serverID = sid
-	ep.reset(root)
+	ep := ex.ensureExplorerPane(blockID)
+	if ep.root != root || ep.serverID != sid {
+		ep.serverID = sid
+		ep.reset(root)
+	}
 	if root != "" {
 		ep.ensureDir(ex, root, true)
 	}
-	if !retargeted {
-		ex.host.RecordWorkspaceNav()
-	}
+	ex.host.RecordWorkspaceNav()
 	ex.host.InvalidateAllWindows()
 }
 

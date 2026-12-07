@@ -2,6 +2,7 @@ package browser
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/egoist/mygo"
@@ -66,6 +67,11 @@ func (f *fakeHost) OpenRightPanelBrowserPage(anchorBlockID string, page *PageSur
 	f.openedBrowserPages = append(f.openedBrowserPages, openedBrowserCall{anchorBlockID: anchorBlockID, page: page})
 	f.rpPages = append(f.rpPages, page)
 	return "rp-1"
+}
+func (f *fakeHost) ShowRightPanelBrowserPage(_ string, match func(*PageSurface) bool) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.ContainsFunc(f.rpPages, match)
 }
 func (f *fakeHost) MainWindow() *mygo.Window      { return nil }
 func (f *fakeHost) HasActiveKongdClient() bool    { return f.hasActiveKongd }

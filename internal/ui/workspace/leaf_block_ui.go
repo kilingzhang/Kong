@@ -117,10 +117,6 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 		}
 
 		switch blk.Kind {
-		case kit.BlockKindFilePreview:
-			w.host.RenderFilePreviewBlock(c, t, p, m, blk.ID, fadeContent, contentPaneW)
-		case kit.BlockKindExplorer:
-			w.host.RenderExplorerBlock(c, t, p, m, blk.ID, fadeContent)
 		case kit.BlockKindTerminal:
 			w.host.TerminalRenderBlock(c, t, p, m, blk, fadeContent)
 		case kit.BlockKindSwarmBoard:
