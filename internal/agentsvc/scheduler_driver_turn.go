@@ -137,6 +137,7 @@ func (s *Service) handleSynchronousStartError(
 	s.clearTurnCycleStartedAt(sessionID)
 	failed, failSnap, _ := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 		st.Status = "error"
+		st.TurnStartPending = false
 		st.TurnStartedAt = nil
 		st.LastError = startErr.Error()
 		if !st.IsSideChat() {

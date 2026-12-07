@@ -16,6 +16,7 @@ type turnRuntimeState struct {
 	runtimeMu             sync.Mutex
 	activeTurnBySession   map[string]string
 	startingTurnBySession map[string]*pendingTurnStart
+	startTimeout          time.Duration
 	turnStartedAt         map[turnKey]time.Time
 	thoughtStartedAt      map[itemKey]time.Time
 	liveFileChanges       map[itemKey][]agentproto.FileChangeMeta

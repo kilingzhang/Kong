@@ -637,7 +637,11 @@ func (s *Store) saveBackgroundSessionIDsLocked(prev []string) error {
 	return s.db.SaveAgentStoreBackground(s.agentStoreMetaLocked(), s.now().UnixMilli(), started, finished)
 }
 
+// errTurnStartLostToRestart is recorded on a session whose message never reached the agent before a restart.
+const errTurnStartLostToRestart = "Kong Server restarted before the agent received your message. Send it again."
+
 // RecoverRunningSessions interrupts foreground turns and unfinished background work from the previous process.
+// A turn the provider never accepted fails instead, so nothing auto-continues work that never began.
 func (s *Store) RecoverRunningSessions() ([]agentproto.Session, agentproto.IndexSnapshot) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -651,10 +655,20 @@ func (s *Store) RecoverRunningSessions() ([]agentproto.Session, agentproto.Index
 		if sess.ArchivedAt != nil || !wasWorking {
 			continue
 		}
-		sess.Status = "interrupted"
-		sess.InterruptedByRestart = !sess.AwaitingInput
+		if sess.TurnStartPending && !sess.ResourcePaused() {
+			// The provider never accepted this turn, so there is no work to continue.
+			sess.Status = "error"
+			sess.InterruptedByRestart = false
+			sess.LastError = errTurnStartLostToRestart
+			sess.LastErrorActionURL = ""
+			sess.HasUnread = !sess.IsSideChat()
+		} else {
+			sess.Status = "interrupted"
+			sess.InterruptedByRestart = !sess.AwaitingInput
+			sess.HasUnread = false
+		}
+		sess.TurnStartPending = false
 		sess.AwaitingInput = false
-		sess.HasUnread = false
 		sess.TurnStartedAt = nil
 		sess.SettledAt = nil
 		if sub := sess.ProviderSubagent; sub != nil && agentproto.IsSubagentActiveStatus(sub.Status) {

@@ -512,6 +512,7 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 	}
 	nowMs := time.Now().UnixMilli()
 	_, _ = s.updateTurnSession(cfg.sessionID, func(st *agentproto.Session) {
+		st.TurnStartPending = false
 		if holdRunning {
 			st.Status = "running"
 			if st.TurnStartedAt == nil {

@@ -574,6 +574,7 @@ type Session struct {
 	ResourceProtection    *ResourceProtection     `json:"resource_protection,omitempty"`
 	Status                string                  `json:"status"` // "idle" | "running" | "error" | "interrupted" | "archived"
 	InterruptedByRestart  bool                    `json:"interrupted_by_restart,omitempty"`
+	TurnStartPending      bool                    `json:"turn_start_pending,omitempty"` // running, but the provider has not accepted the turn yet
 	AwaitingInput         bool                    `json:"awaiting_input,omitempty"`
 	SessionUnreadState
 	MessageCount         int `json:"message_count,omitempty"`
