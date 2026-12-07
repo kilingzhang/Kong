@@ -29,6 +29,15 @@ type PageSurface struct {
 	BrowserBridgedOrigin        string
 	BrowserBridgedLogicalOrigin string
 	BrowserCrashRecoveries      int
+
+	// Remote is set while the page runs on the Mac the session lives on,
+	// signed in as that Mac's user, and streams here.
+	Remote *RemotePage
+	// RemoteHost names that Mac.
+	RemoteHost string
+	// LocalOnly keeps the page on this device after the user chose to open
+	// it here instead.
+	LocalOnly bool
 }
 
 // Host provides narrow shell, workspace, and loopback bridges to Controller.
@@ -53,6 +62,9 @@ type Host interface {
 	TargetNodeID(serverID string) string
 	EnsureLoopbackPortURL(nodeID string, port int, subpath string) (string, error)
 	CloseLoopbackPort(nodeID string, port int)
+	// RemotePages opens pages on the Mac a session runs on; nil when this
+	// device cannot stream them.
+	RemotePages() *RemotePageManager
 }
 
 // Controller owns the phone browser stack and drives every browser page.

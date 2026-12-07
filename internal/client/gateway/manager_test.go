@@ -82,6 +82,9 @@ func (h *stubGatewayHost) SetWorkspaceSection(string) error                     
 func (h *stubGatewayHost) RefreshCreationStatus()                                            {}
 func (h *stubGatewayHost) HandleCreationEvent(json.RawMessage)                               {}
 func (h *stubGatewayHost) RelaunchForInstall()                                               {}
+func (h *stubGatewayHost) HostBrowserPage(kongproto.BrowserHostRequest) (kongproto.BrowserHostPageState, error) {
+	return kongproto.BrowserHostPageState{}, nil
+}
 func (h *stubGatewayHost) OpenExternalURL(string) error                                      { return nil }
 func (h *stubGatewayHost) ConfirmServerAction(string, string, string, func())                {}
 func (h *stubGatewayHost) PreferencesChanged()                                               {}

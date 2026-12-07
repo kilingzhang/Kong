@@ -34,6 +34,7 @@ type fakeHost struct {
 	blockExists        map[string]bool
 	blockServer        map[string]string
 	rpPages            []*PageSurface
+	remotePages        *RemotePageManager
 }
 
 func newFakeHost() *fakeHost {
@@ -82,6 +83,7 @@ func (f *fakeHost) EnsureLoopbackPortURL(nodeID string, port int, subpath string
 	f.bridgedPorts = append(f.bridgedPorts, loopbackCall{nodeID: nodeID, port: port, subpath: subpath})
 	return fmt.Sprintf("http://127.0.0.1:%d%s", 50000+port%10000, subpath), nil
 }
+func (f *fakeHost) RemotePages() *RemotePageManager { return f.remotePages }
 func (f *fakeHost) CloseLoopbackPort(nodeID string, port int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

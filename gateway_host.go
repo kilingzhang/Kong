@@ -159,7 +159,7 @@ func (h *gatewayHost) OpenSettings()                         { h.a.openSettings(
 func (h *gatewayHost) ClearBackgrounded()                    { h.a.backgrounded = false }
 func (h *gatewayHost) RelaunchForInstall()                   { h.a.shell().RelaunchForInstall() }
 func (h *gatewayHost) PreferencesChanged()                   { h.a.preferencesChanged() }
-func (h *gatewayHost) OnDevicePreferencesApplied()          { h.a.adoptDevicePreferences() }
+func (h *gatewayHost) OnDevicePreferencesApplied()           { h.a.adoptDevicePreferences() }
 func (h *gatewayHost) RefreshCreationStatus()                { h.a.creation.RefreshStatus() }
 func (h *gatewayHost) HandleCreationEvent(d json.RawMessage) { h.a.creation.HandleEvent(d) }
 func (h *gatewayHost) IsTestProcess() bool                   { return flag.Lookup("test.v") != nil }
@@ -625,4 +625,8 @@ func (a *app) handleServerOverlayUpdatedEvent(sid string, raw json.RawMessage) {
 	if sv.ContentSeq != beforeSeq {
 		a.invalidateAllWindows()
 	}
+}
+
+func (h *gatewayHost) HostBrowserPage(req kongproto.BrowserHostRequest) (kongproto.BrowserHostPageState, error) {
+	return h.a.hostBrowserPage(req)
 }

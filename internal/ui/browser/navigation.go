@@ -27,6 +27,12 @@ func (c *Controller) Navigate(s *PageSurface, rawURL string) {
 		s.BrowserErr = "Only http:// and https:// URLs are supported."
 		return
 	}
+	if c.navigateRemote(s, norm) {
+		if u.Host != "" {
+			s.Title = u.Host
+		}
+		return
+	}
 	window := c.host.MainWindow()
 	if c.host.RuntimeReady() && window != nil && !window.IsDestroyed() {
 		if s.BrowserView == nil || s.BrowserView.IsDestroyed() {
@@ -70,6 +76,11 @@ func (c *Controller) Reload(s *PageSurface) {
 		return
 	}
 	s.BrowserCrashRecoveries = 0
+	if s.Remote != nil {
+		s.BrowserErr = ""
+		s.Remote.Reload()
+		return
+	}
 	if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
 		s.BrowserErr = ""
 		s.BrowserView.Page().ReloadIgnoringCache()
@@ -82,6 +93,10 @@ func (c *Controller) Reload(s *PageSurface) {
 func (c *Controller) Destroy(page *PageSurface) {
 	if c == nil || page == nil {
 		return
+	}
+	if page.Remote != nil {
+		page.Remote.Close()
+		page.Remote = nil
 	}
 	if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
 		page.BrowserView.Destroy()

@@ -351,6 +351,7 @@ func (s *Server) initNetworkServices(resolved daemonctl.Config, logger *log.Logg
 	}
 	s.remoteHost = remoteHostMgr
 	s.registerRemoteHostMethods()
+	s.registerBrowserHostMethods()
 	if overlayStore, oErr := NewOverlayStore(resolved.StateDir, defaultOverlayMaxEntries); oErr == nil {
 		s.overlays = overlayStore
 	} else {

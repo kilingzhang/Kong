@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
@@ -63,12 +62,7 @@ func (c *Controller) RenderPanel(uc *ui.Context, page *PageSurface, opts PanelOp
 		}
 		uc.Services().Invalidate()
 	}
-	var canBack, canForward bool
-	if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
-		pg := page.BrowserView.Page()
-		canBack = pg.CanGoBack()
-		canForward = pg.CanGoForward()
-	}
+	canBack, canForward := page.navState()
 	touch := c.host.UseTouchUI(uc)
 	phoneBar := touch && kit.IsPhoneWorkspace(uc)
 	disableMotion := kit.MotionContextDisabled(uc)
@@ -76,7 +70,7 @@ func (c *Controller) RenderPanel(uc *ui.Context, page *PageSurface, opts PanelOp
 	if touch {
 		barH, btnSz, inputH, urlFont = 44, 36, 34, 13.5
 	}
-	renderNavBtn := func(key, label string, icon kit.IconRef, enabled bool, action func(*mygo.Page)) {
+	renderNavBtn := func(key, label string, icon kit.IconRef, enabled bool, action func()) {
 		b := ui.ButtonBase(uc.Key(key)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
 			Label(label).Tooltip(label).Disabled(!enabled)
 		tone := opts.SecondaryTone
@@ -91,17 +85,14 @@ func (c *Controller) RenderPanel(uc *ui.Context, page *PageSurface, opts PanelOp
 			kit.ApplyTouchPressScale(uc, b, 0.92, disableMotion)
 		}
 		b.Children(func() { icon.ActionView(uc, tone) })
-		b.OnClick(func() {
-			if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
-				action(page.BrowserView.Page())
-			}
-		})
+		b.OnClick(action)
 	}
 	ui.Row(uc.Key("rp-browser-bar-"+opts.SurfaceID)).FillWidth().Height(barH).Shrink(0).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-		renderNavBtn("rp-browser-back-"+opts.SurfaceID, tx.NavBack(), kit.NavBackIcon, canBack, func(pg *mygo.Page) { pg.GoBack() })
+		renderNavBtn("rp-browser-back-"+opts.SurfaceID, tx.NavBack(), kit.NavBackIcon, canBack, page.goBack)
 		if !phoneBar || canForward {
-			renderNavBtn("rp-browser-fwd-"+opts.SurfaceID, tx.NavForward(), kit.NavForwardIcon, canForward, func(pg *mygo.Page) { pg.GoForward() })
+			renderNavBtn("rp-browser-fwd-"+opts.SurfaceID, tx.NavForward(), kit.NavForwardIcon, canForward, page.goForward)
 		}
+		renderRemoteHostChip(uc, "rp-browser-host-"+opts.SurfaceID, page, p, opts.SecondaryTone, tx, touch)
 
 		inp := ui.TextInputBase(uc.Key("rp-browser-url-"+opts.SurfaceID), &page.BrowserDraft).
 			Placeholder(tx.RpBrowserURLPlaceholder()).PlaceholderColor(opts.TertiaryTone).
@@ -166,6 +157,14 @@ func (c *Controller) RenderPanel(uc *ui.Context, page *PageSurface, opts PanelOp
 		ui.Box(uc).FillWidth().Height(0.5).Shrink(0).Background(opts.HeaderHairline)
 	}
 
+	if page.Remote != nil && page.BrowserURL != "" {
+		c.renderRemoteBody(uc, page, remoteBodyOpts{
+			key: "rp-browser-remote-" + opts.SurfaceID, palette: p, tx: tx,
+			secondary: opts.SecondaryTone, tertiary: opts.TertiaryTone,
+			padding: 8, radius: 8, background: p.Canvas,
+		})
+		return
+	}
 	if page.BrowserView != nil && !page.BrowserView.IsDestroyed() && page.BrowserURL != "" {
 		ui.Column(uc.Key("rp-browser-wv-" + opts.SurfaceID)).Grow(1).FillWidth().MinHeight(0).Padding(8).Gap(6).Children(func() {
 			if page.BrowserErr != "" {
@@ -232,9 +231,18 @@ func (c *Controller) renderEmpty(uc *ui.Context, page *PageSurface, opts PanelOp
 	})
 }
 
-// renderPage renders the WebView or retry error surface for s.
+// renderPage renders the WebView, streamed page or retry error surface for s.
 func (c *Controller) renderPage(uc *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, s *PageSurface) {
+	bg := ui.Hex("#ffffff")
+	if t.Dark {
+		bg = ui.Hex("#141414")
+	}
 	switch {
+	case s.Remote != nil:
+		c.renderRemoteBody(uc, s, remoteBodyOpts{
+			key: "browser-page-remote", palette: p, tx: tx,
+			secondary: p.Muted, tertiary: p.Muted, background: bg,
+		})
 	case s.BrowserErr != "":
 		ui.Column(uc.Key("browser-page-error")).Grow(1).FillWidth().Center().Padding(7, 12).Gap(6).Children(func() {
 			ui.Text(uc, s.BrowserErr).FontSize(12).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
@@ -249,10 +257,6 @@ func (c *Controller) renderPage(uc *ui.Context, t *ui.Theme, p kit.Palette, tx l
 			b.Children(func() { ui.Text(uc, retry).FontSize(12).TextColor(p.Text) })
 		})
 	case s.BrowserView != nil && !s.BrowserView.IsDestroyed():
-		bg := ui.Hex("#ffffff")
-		if t.Dark {
-			bg = ui.Hex("#141414")
-		}
 		kit.RenderResizeSmoothWebView(uc, "browser-page-view", s.BrowserView, kit.ResizeSmoothWebViewOpts{
 			Background: bg,
 		})

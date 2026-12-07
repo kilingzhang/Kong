@@ -203,7 +203,7 @@ func (g *Manager) ConnectServerAsync() {
 			},
 			AutoStart:  true,
 			ClientKind: "app",
-			Actions:    []string{"open_settings", "open_main_window", "toggle_sidebar"},
+			Actions:    []string{"open_settings", "open_main_window", "toggle_sidebar", kongproto.BrowserHostAction},
 			OnFailure: func(f kongrpc.ClientFailure) {
 				g.host.RecordControlFailure(LocalServerID, f)
 			},

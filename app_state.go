@@ -6,6 +6,7 @@ import (
 	"kong/internal/client/cloudmesh"
 	"kong/internal/client/gateway"
 	mobileclient "kong/internal/client/mobile"
+	browserui "kong/internal/ui/browser"
 	chat "kong/internal/ui/chat"
 	approvalsui "kong/internal/ui/chat/approvals"
 	companionui "kong/internal/ui/chat/companion"
@@ -21,7 +22,6 @@ import (
 	worktreeui "kong/internal/ui/chat/worktree"
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/explorer"
-	browserui "kong/internal/ui/browser"
 	"kong/internal/ui/kit"
 	orchestratorui "kong/internal/ui/orchestrator"
 	"kong/internal/ui/remotedesktop"
@@ -142,34 +142,36 @@ type appWorkspacePaneMaps struct {
 }
 
 type appFeatureSubsystems struct {
-	chat            *chat.Controller
-	themes          settingsui.ThemeCache
-	shortcuts       *shortcutsui.Controller
-	browser         *browserui.Controller
-	simDevices      *simdevices.Controller
-	translation      *translationui.Controller
-	voice            *voiceui.Controller
-	devices          *devicesui.Controller
-	wireInspector    *wireinspector.Controller
-	approvals        *approvalsui.Controller
-	orchestrator     *orchestratorui.Controller
-	toolCards        *toolcards.Controller
-	worktree         *worktreeui.Controller
-	companion        *companionui.Controller
-	threadDetails    *threaddetails.Controller
-	gitPanel         *gitpanel.Controller
-	markdown         *markdownui.Controller
-	media            *mediaui.Controller
-	remoteDesktop    *remotedesktop.Controller
-	cloudMesh        *cloudmesh.Controller
-	mobile           *mobileclient.Controller
-	outbox           *outboxui.Controller
-	qrScanner        mobileQRScannerState
-	pendingOpenURL   string
-	shell            *shellui.Controller
-	sidebar          *sidebarui.Controller
-	gwMgr            *gateway.Manager
-	launchOpts       LaunchOptions
+	chat           *chat.Controller
+	themes         settingsui.ThemeCache
+	shortcuts      *shortcutsui.Controller
+	browser        *browserui.Controller
+	pageHost       *browserui.PageHost
+	remotePages    *browserui.RemotePageManager
+	simDevices     *simdevices.Controller
+	translation    *translationui.Controller
+	voice          *voiceui.Controller
+	devices        *devicesui.Controller
+	wireInspector  *wireinspector.Controller
+	approvals      *approvalsui.Controller
+	orchestrator   *orchestratorui.Controller
+	toolCards      *toolcards.Controller
+	worktree       *worktreeui.Controller
+	companion      *companionui.Controller
+	threadDetails  *threaddetails.Controller
+	gitPanel       *gitpanel.Controller
+	markdown       *markdownui.Controller
+	media          *mediaui.Controller
+	remoteDesktop  *remotedesktop.Controller
+	cloudMesh      *cloudmesh.Controller
+	mobile         *mobileclient.Controller
+	outbox         *outboxui.Controller
+	qrScanner      mobileQRScannerState
+	pendingOpenURL string
+	shell          *shellui.Controller
+	sidebar        *sidebarui.Controller
+	gwMgr          *gateway.Manager
+	launchOpts     LaunchOptions
 }
 
 type agentTones = kit.AgentTones

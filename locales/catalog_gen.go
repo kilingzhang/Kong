@@ -25646,6 +25646,158 @@ func (msgs Messages) RpBrowserOpenExternal() string {
 	return Catalog.Format(msgs.locale, "rpBrowserOpenExternal", nil)
 }
 
+// RpBrowserRemoteOpening says "Opening on {host}…"
+// in the language the app shows.
+func RpBrowserRemoteOpening(host string) string {
+	return In(i18n.Locale()).RpBrowserRemoteOpening(host)
+}
+
+// RpBrowserRemoteOpening says "Opening on {host}…"
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteOpening(host string) string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteOpening", map[string]any{"host": host})
+}
+
+// RpBrowserRemoteReconnecting says "Reconnecting to {host}…"
+// in the language the app shows.
+func RpBrowserRemoteReconnecting(host string) string {
+	return In(i18n.Locale()).RpBrowserRemoteReconnecting(host)
+}
+
+// RpBrowserRemoteReconnecting says "Reconnecting to {host}…"
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteReconnecting(host string) string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteReconnecting", map[string]any{"host": host})
+}
+
+// RpBrowserRemoteHostTooltip says "Runs on {host} with its sign-ins"
+// in the language the app shows.
+func RpBrowserRemoteHostTooltip(host string) string {
+	return In(i18n.Locale()).RpBrowserRemoteHostTooltip(host)
+}
+
+// RpBrowserRemoteHostTooltip says "Runs on {host} with its sign-ins"
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteHostTooltip(host string) string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteHostTooltip", map[string]any{"host": host})
+}
+
+// RpBrowserRemoteFailedTitle says "Can't show this page from {host}"
+// in the language the app shows.
+func RpBrowserRemoteFailedTitle(host string) string {
+	return In(i18n.Locale()).RpBrowserRemoteFailedTitle(host)
+}
+
+// RpBrowserRemoteFailedTitle says "Can't show this page from {host}"
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteFailedTitle(host string) string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteFailedTitle", map[string]any{"host": host})
+}
+
+// RpBrowserRemoteFailUnreachable says "{host} can't be reached right now."
+// in the language the app shows.
+func RpBrowserRemoteFailUnreachable(host string) string {
+	return In(i18n.Locale()).RpBrowserRemoteFailUnreachable(host)
+}
+
+// RpBrowserRemoteFailUnreachable says "{host} can't be reached right now."
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteFailUnreachable(host string) string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteFailUnreachable", map[string]any{"host": host})
+}
+
+// RpBrowserRemoteFailNeedsPairing says "Pair this device with {host} for remote desktop in Devices first."
+// in the language the app shows.
+func RpBrowserRemoteFailNeedsPairing(host string) string {
+	return In(i18n.Locale()).RpBrowserRemoteFailNeedsPairing(host)
+}
+
+// RpBrowserRemoteFailNeedsPairing says "Pair this device with {host} for remote desktop in Devices first."
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteFailNeedsPairing(host string) string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteFailNeedsPairing", map[string]any{"host": host})
+}
+
+// RpBrowserRemoteFailOutdated says "Update Kong on {host} so it can open pages for this device."
+// in the language the app shows.
+func RpBrowserRemoteFailOutdated(host string) string {
+	return In(i18n.Locale()).RpBrowserRemoteFailOutdated(host)
+}
+
+// RpBrowserRemoteFailOutdated says "Update Kong on {host} so it can open pages for this device."
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteFailOutdated(host string) string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteFailOutdated", map[string]any{"host": host})
+}
+
+// RpBrowserRemoteFailAppClosed says "Open Kong on {host}, then try again."
+// in the language the app shows.
+func RpBrowserRemoteFailAppClosed(host string) string {
+	return In(i18n.Locale()).RpBrowserRemoteFailAppClosed(host)
+}
+
+// RpBrowserRemoteFailAppClosed says "Open Kong on {host}, then try again."
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteFailAppClosed(host string) string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteFailAppClosed", map[string]any{"host": host})
+}
+
+// RpBrowserRemoteFailScreenRecording says "Allow Kong to record the screen on {host}, then try again."
+// in the language the app shows.
+func RpBrowserRemoteFailScreenRecording(host string) string {
+	return In(i18n.Locale()).RpBrowserRemoteFailScreenRecording(host)
+}
+
+// RpBrowserRemoteFailScreenRecording says "Allow Kong to record the screen on {host}, then try again."
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteFailScreenRecording(host string) string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteFailScreenRecording", map[string]any{"host": host})
+}
+
+// RpBrowserRemoteFailControl says "{host} doesn't let this device control it. Turn on remote control for this device on {host}."
+// in the language the app shows.
+func RpBrowserRemoteFailControl(host string) string {
+	return In(i18n.Locale()).RpBrowserRemoteFailControl(host)
+}
+
+// RpBrowserRemoteFailControl says "{host} doesn't let this device control it. Turn on remote control for this device on {host}."
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteFailControl(host string) string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteFailControl", map[string]any{"host": host})
+}
+
+// RpBrowserRemoteFailOther says "Something went wrong on {host}."
+// in the language the app shows.
+func RpBrowserRemoteFailOther(host string) string {
+	return In(i18n.Locale()).RpBrowserRemoteFailOther(host)
+}
+
+// RpBrowserRemoteFailOther says "Something went wrong on {host}."
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteFailOther(host string) string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteFailOther", map[string]any{"host": host})
+}
+
+// RpBrowserRemoteTryAgain says "Try again"
+// in the language the app shows.
+func RpBrowserRemoteTryAgain() string { return In(i18n.Locale()).RpBrowserRemoteTryAgain() }
+
+// RpBrowserRemoteTryAgain says "Try again"
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteTryAgain() string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteTryAgain", nil)
+}
+
+// RpBrowserRemoteOpenHere says "Open on this device"
+// in the language the app shows.
+func RpBrowserRemoteOpenHere() string { return In(i18n.Locale()).RpBrowserRemoteOpenHere() }
+
+// RpBrowserRemoteOpenHere says "Open on this device"
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteOpenHere() string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteOpenHere", nil)
+}
+
 // RpBrowserEmptyTitle says "Enter a local or web URL above to preview"
 // in the language the app shows.
 func RpBrowserEmptyTitle() string { return In(i18n.Locale()).RpBrowserEmptyTitle() }
