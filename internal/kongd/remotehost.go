@@ -259,6 +259,7 @@ type remoteHostUnlockState struct {
 	// double-type credentials into loginwindow.
 	unlockMu               sync.Mutex
 	unlockLastFailAt       time.Time
+	unlockLastFail         string // its Detail, repeated during the cooldown
 	unlockPasswordCached   bool
 	unlockPassword         string
 	unlockRFBAddr          string // injectable for tests; defaults to 127.0.0.1:5900

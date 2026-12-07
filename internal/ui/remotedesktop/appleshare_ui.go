@@ -77,7 +77,7 @@ func (r *Controller) renderRDAppleShareAuthStage(c *ui.Context, p kit.Palette, c
 			if as.authErr != "" {
 				ui.Box(c).FillWidth().Padding(8, 10).Radius(8).
 					Background(ch.dangerBg).Border(0.5, ch.dangerBorder).Children(func() {
-					ui.Text(c, as.authErr).FontSize(12).TextColor(ch.danger).MaxLines(3).Selectable()
+					ui.Text(c, as.authErr).FontSize(12).TextColor(ch.danger).MaxLines(6).Selectable()
 				})
 			}
 

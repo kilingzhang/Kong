@@ -8,12 +8,14 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"os/user"
+	"runtime"
 	"strings"
 	"time"
 )
 
 const (
 	remoteHostUnlockFailCooldown    = 5 * time.Second
+	remoteHostUnlockSettle          = 3 * time.Second
 	remoteHostScreenSharingCacheTTL = 5 * time.Second
 )
 
@@ -262,7 +264,7 @@ func (m *RemoteHostManager) TryAutoUnlockWithRequest(ctx context.Context, subj r
 	}
 	now := m.now()
 	if !explicitPassword && !m.unlockState.unlockLastFailAt.IsZero() && now.Sub(m.unlockState.unlockLastFailAt) < remoteHostUnlockFailCooldown {
-		return kongproto.RemoteHostUnlockResult{Unlocked: false, Detail: "cooldown"}, nil
+		return kongproto.RemoteHostUnlockResult{Unlocked: false, Detail: m.unlockState.unlockLastFail}, nil
 	}
 
 	password := req.Password
@@ -270,7 +272,7 @@ func (m *RemoteHostManager) TryAutoUnlockWithRequest(ctx context.Context, subj r
 		password = m.loadUnlockPasswordCached(ctx)
 	}
 	if password == "" {
-		return kongproto.RemoteHostUnlockResult{Unlocked: false, Detail: "no_password"}, nil
+		return kongproto.RemoteHostUnlockResult{Unlocked: false, Detail: kongproto.RemoteHostUnlockNoPassword}, nil
 	}
 	if ctx == nil {
 		var cancel context.CancelFunc
@@ -298,11 +300,20 @@ func (m *RemoteHostManager) TryAutoUnlockWithRequest(ctx context.Context, subj r
 	// via RFB 3.8 + Apple ARD (Type 30), with an independent timeout budget so
 	// timing out never starves the native HID fallback below.
 	var lastErr error
+	passwordSent := false
 	addr := m.rfbUnlockAddr()
-	if probeLocalScreenSharing(addr) {
+	screenSharing := probeLocalScreenSharing(addr)
+	if screenSharing {
 		rfbCtx, rfbCancel := context.WithTimeout(ctx, 4*time.Second)
 		err := unlockViaLocalRFB(rfbCtx, addr, currentHostUsername(), password, m.env.IsScreenLocked)
 		rfbCancel()
+		// A slow Mac may still be taking the password. Give it longer, and never
+		// type it a second time: that copy would land in whatever app is in
+		// front once the screen opens.
+		passwordSent = errors.Is(err, errRFBPasswordSent)
+		if passwordSent && waitUnlocked(ctx, m.env.IsScreenLocked, remoteHostUnlockSettle) {
+			err = nil
+		}
 		if err == nil {
 			m.unlockState.unlockLastFailAt = time.Time{}
 			saveOnSuccess()
@@ -317,7 +328,10 @@ func (m *RemoteHostManager) TryAutoUnlockWithRequest(ctx context.Context, subj r
 
 	// Channel 2: Native HID / LoginWindow fallback (effective when Kong Server
 	// runs in LoginWindow session or screensaver wake).
-	if nb, ok := backend.(remoteHostNativeUnlockBackend); ok && nb != nil {
+	if nb, ok := backend.(remoteHostNativeUnlockBackend); ok && nb != nil && !passwordSent {
+		if !m.env.IsScreenLocked() {
+			return kongproto.RemoteHostUnlockResult{Unlocked: true, Method: "already_unlocked"}, nil
+		}
 		hidCtx, hidCancel := context.WithTimeout(ctx, 4*time.Second)
 		err := nb.UnlockWithPassword(hidCtx, password)
 		if err == nil {
@@ -343,16 +357,33 @@ func (m *RemoteHostManager) TryAutoUnlockWithRequest(ctx context.Context, subj r
 		}
 	}
 
+	detail := unlockFailureDetail(screenSharing, lastErr)
 	m.unlockState.unlockLastFailAt = m.now()
-	detail := "unlock_failed"
-	if lastErr != nil {
-		detail = lastErr.Error()
-	}
-	m.audit.Write(kongproto.RemoteHostAuditRecord{
+	m.unlockState.unlockLastFail = detail
+	record := kongproto.RemoteHostAuditRecord{
 		Event: "remotehost.auto_unlock", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
 		Result: "failed", Detail: detail,
-	})
-	return kongproto.RemoteHostUnlockResult{Unlocked: false, Detail: detail}, lastErr
+	}
+	if lastErr != nil {
+		record.Detail = lastErr.Error()
+	}
+	m.audit.Write(record)
+	return kongproto.RemoteHostUnlockResult{Unlocked: false, Detail: detail}, nil
+}
+
+// unlockFailureDetail names why the host stayed locked, for the viewer to say.
+func unlockFailureDetail(screenSharing bool, err error) string {
+	switch {
+	case errors.Is(err, errRFBPasswordSent):
+		return kongproto.RemoteHostUnlockStillLocked
+	case errors.Is(err, errRFBRejected):
+		return kongproto.RemoteHostUnlockRejected
+	case !screenSharing && runtime.GOOS == "darwin":
+		return kongproto.RemoteHostUnlockScreenSharingOff
+	case err != nil:
+		return err.Error()
+	}
+	return ""
 }
 
 // LockScreen immediately locks this Mac's screen (local UI or paired controller).

@@ -661,7 +661,12 @@ func (r *Controller) handleAppleShareDialError(gen uint64, err error, opts apple
 			as.connecting = false
 			as.loadedFromKeychain = false
 			as.password = ""
-			r.openAppleShareAuthStage(cur, r.host.Msg().RemoteDesktopAppleShareAuthFailed())
+			msg := r.host.Msg().RemoteDesktopAppleShareAuthFailed()
+			// macOS sometimes says why.
+			if reason, ok := strings.CutPrefix(err.Error(), appleshare.ErrAuthFailed.Error()+": "); ok {
+				msg += "\n" + reason
+			}
+			r.openAppleShareAuthStage(cur, msg)
 		})
 		return
 	}

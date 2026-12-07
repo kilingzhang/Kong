@@ -639,9 +639,6 @@ func (s *Server) remoteHostUnlock(ctx context.Context, p kongproto.Principal, pa
 		}
 	}
 	res, err := s.remoteHost.TryAutoUnlockWithRequest(ctx, s.remoteHostSubjectOf(p), in)
-	if err != nil && !res.Unlocked {
-		return res, nil
-	}
 	if err != nil {
 		return nil, asAPIError(err)
 	}

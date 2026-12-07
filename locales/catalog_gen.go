@@ -25716,14 +25716,68 @@ func (msgs Messages) RemoteHostUnlockNow() string {
 	return Catalog.Format(msgs.locale, "remoteHostUnlockNow", nil)
 }
 
-// RemoteHostUnlockFailedHint says "Unable to unlock. Check or update the Mac login password."
+// RemoteHostUnlockFailed says "Couldn't unlock this Mac."
 // in the language the app shows.
-func RemoteHostUnlockFailedHint() string { return In(i18n.Locale()).RemoteHostUnlockFailedHint() }
+func RemoteHostUnlockFailed() string { return In(i18n.Locale()).RemoteHostUnlockFailed() }
 
-// RemoteHostUnlockFailedHint says "Unable to unlock. Check or update the Mac login password."
+// RemoteHostUnlockFailed says "Couldn't unlock this Mac."
 // in the language of msgs.
-func (msgs Messages) RemoteHostUnlockFailedHint() string {
-	return Catalog.Format(msgs.locale, "remoteHostUnlockFailedHint", nil)
+func (msgs Messages) RemoteHostUnlockFailed() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockFailed", nil)
+}
+
+// RemoteHostUnlockFailedReason says "Couldn't unlock this Mac: {reason}"
+// in the language the app shows.
+func RemoteHostUnlockFailedReason(reason string) string {
+	return In(i18n.Locale()).RemoteHostUnlockFailedReason(reason)
+}
+
+// RemoteHostUnlockFailedReason says "Couldn't unlock this Mac: {reason}"
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockFailedReason(reason string) string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockFailedReason", map[string]any{"reason": reason})
+}
+
+// RemoteHostUnlockNoPassword says "Couldn't read the saved password. Enter it again."
+// in the language the app shows.
+func RemoteHostUnlockNoPassword() string { return In(i18n.Locale()).RemoteHostUnlockNoPassword() }
+
+// RemoteHostUnlockNoPassword says "Couldn't read the saved password. Enter it again."
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockNoPassword() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockNoPassword", nil)
+}
+
+// RemoteHostUnlockRejected says "macOS rejected the sign-in. Check the password, and that this account may use Screen Sharing."
+// in the language the app shows.
+func RemoteHostUnlockRejected() string { return In(i18n.Locale()).RemoteHostUnlockRejected() }
+
+// RemoteHostUnlockRejected says "macOS rejected the sign-in. Check the password, and that this account may use Screen Sharing."
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockRejected() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockRejected", nil)
+}
+
+// RemoteHostUnlockStillLocked says "The password was accepted, but the screen is still locked. Try again in a moment."
+// in the language the app shows.
+func RemoteHostUnlockStillLocked() string { return In(i18n.Locale()).RemoteHostUnlockStillLocked() }
+
+// RemoteHostUnlockStillLocked says "The password was accepted, but the screen is still locked. Try again in a moment."
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockStillLocked() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockStillLocked", nil)
+}
+
+// RemoteHostUnlockScreenSharingOff says "Screen Sharing is off on this Mac. Turn it on in System Settings > General > Sharing."
+// in the language the app shows.
+func RemoteHostUnlockScreenSharingOff() string {
+	return In(i18n.Locale()).RemoteHostUnlockScreenSharingOff()
+}
+
+// RemoteHostUnlockScreenSharingOff says "Screen Sharing is off on this Mac. Turn it on in System Settings > General > Sharing."
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockScreenSharingOff() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockScreenSharingOff", nil)
 }
 
 // RemoteDesktopOpen says "Desktop"
@@ -26722,13 +26776,13 @@ func (msgs Messages) RemoteDesktopAppleShareMissingCreds() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopAppleShareMissingCreds", nil)
 }
 
-// RemoteDesktopAppleShareAuthFailed says "macOS username or password was rejected."
+// RemoteDesktopAppleShareAuthFailed says "macOS rejected the sign-in. Check the account name (not your Apple ID), the password, and that the account may use Sc…"
 // in the language the app shows.
 func RemoteDesktopAppleShareAuthFailed() string {
 	return In(i18n.Locale()).RemoteDesktopAppleShareAuthFailed()
 }
 
-// RemoteDesktopAppleShareAuthFailed says "macOS username or password was rejected."
+// RemoteDesktopAppleShareAuthFailed says "macOS rejected the sign-in. Check the account name (not your Apple ID), the password, and that the account may use Sc…"
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopAppleShareAuthFailed() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopAppleShareAuthFailed", nil)

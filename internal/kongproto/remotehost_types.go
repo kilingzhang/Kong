@@ -394,6 +394,15 @@ type RemoteHostUnlockRequest struct {
 	Save     bool   `json:"save,omitempty"`
 }
 
+// Why an unlock attempt left the host locked, sent in
+// RemoteHostUnlockResult.Detail. Any other Detail is the host's own error text.
+const (
+	RemoteHostUnlockNoPassword       = "no_password"
+	RemoteHostUnlockRejected         = "rejected"
+	RemoteHostUnlockStillLocked      = "still_locked"
+	RemoteHostUnlockScreenSharingOff = "screen_sharing_off"
+)
+
 // RemoteHostUnlockResult reports the outcome of an automatic or explicit unlock attempt.
 type RemoteHostUnlockResult struct {
 	Unlocked bool   `json:"unlocked"`
