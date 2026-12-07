@@ -374,10 +374,10 @@ func (s *Service) maybeSamplePromptSuggestion(sess agentproto.Session, threadID,
 		}
 
 		stored := false
+		// Takes runtimeMu itself, so it has to run before the lock below.
+		repeats := s.RepeatsAttachmentPromptSuggestion(sess.ID, clean)
 		s.turnRT.runtimeMu.Lock()
-		stillValid := s.turnRT.inFlightSamples[sess.ID] == entry
-		repeats := stillValid && clean != "" && s.RepeatsAttachmentPromptSuggestion(sess.ID, clean)
-		if stillValid {
+		if s.turnRT.inFlightSamples[sess.ID] == entry {
 			delete(s.turnRT.inFlightSamples, sess.ID)
 			if err == nil && !mismatch && clean != "" && !repeats &&
 				s.turnRT.experimentalCfg.PromptSuggestions &&
