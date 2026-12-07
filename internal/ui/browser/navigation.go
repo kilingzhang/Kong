@@ -1,0 +1,352 @@
+package browser
+
+import (
+	"net/url"
+	"strings"
+
+	"github.com/egoist/mygo"
+
+	"kong/internal/nodebridge"
+	"kong/internal/ui/kit"
+)
+
+// Navigate loads rawURL in s's WebView, creating the view and loopback bridge when needed.
+func (c *Controller) Navigate(s *PageSurface, rawURL string) {
+	if s == nil {
+		return
+	}
+	norm := NormalizeURL(rawURL)
+	s.BrowserURL = norm
+	s.BrowserDraft = norm
+	s.BrowserErr = ""
+	if norm == "" {
+		return
+	}
+	u, err := url.Parse(norm)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		s.BrowserErr = "Only http:// and https:// URLs are supported."
+		return
+	}
+	if c.navigateRemote(s, norm) {
+		if u.Host != "" {
+			s.Title = u.Host
+		}
+		return
+	}
+	window := c.host.MainWindow()
+	if c.host.RuntimeReady() && window != nil && !window.IsDestroyed() {
+		if s.BrowserView == nil || s.BrowserView.IsDestroyed() {
+			bgColor := "#ffffff"
+			if c.host.IsDarkTheme() {
+				bgColor = "#141414"
+			}
+			wv, wErr := window.NewWebView(mygo.WebViewOptions{BackgroundColor: bgColor, Page: mygo.PageOptions{Untrusted: true}})
+			if wErr != nil {
+				s.BrowserErr = wErr.Error()
+				return
+			}
+			s.BrowserView = wv
+			c.bindBrowserPageHandlers(s, wv)
+		}
+		loadTargetURL := norm
+		if port, subpath, ok := nodebridge.ParseLocalhostURL(norm); ok && c.host.HasActiveKongdClient() {
+			targetNode := c.host.TargetNodeID(s.BrowserNodeID)
+			bridgedURL, bErr := c.ensureLoopbackBridge(s, targetNode, port, subpath, norm)
+			if bErr != nil {
+				s.BrowserErr = bErr.Error()
+				return
+			}
+			loadTargetURL = bridgedURL
+		} else if s.BrowserBridgePort > 0 {
+			c.releaseLoopbackBridge(s)
+		}
+		if lErr := s.BrowserView.Page().LoadURL(loadTargetURL); lErr != nil {
+			s.BrowserErr = lErr.Error()
+			return
+		}
+	}
+	if u.Host != "" {
+		s.Title = u.Host
+	}
+}
+
+// Reload reloads s, or navigates again when its WebView is gone.
+func (c *Controller) Reload(s *PageSurface) {
+	if s == nil {
+		return
+	}
+	s.BrowserCrashRecoveries = 0
+	if s.Remote != nil {
+		s.BrowserErr = ""
+		s.Remote.Reload()
+		return
+	}
+	if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
+		s.BrowserErr = ""
+		s.BrowserView.Page().ReloadIgnoringCache()
+		return
+	}
+	c.Navigate(s, s.BrowserURL)
+}
+
+// Destroy tears down page's WebView and loopback bridge.
+func (c *Controller) Destroy(page *PageSurface) {
+	if c == nil || page == nil {
+		return
+	}
+	if page.Remote != nil {
+		page.Remote.Close()
+		page.Remote = nil
+	}
+	if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
+		page.BrowserView.Destroy()
+	}
+	page.BrowserView = nil
+	c.releaseLoopbackBridge(page)
+}
+
+func (s *PageSurface) displayURLForPageURL(pageURL string) string {
+	trimmed := strings.TrimSpace(pageURL)
+	if s == nil || s.BrowserBridgedOrigin == "" || s.BrowserBridgedLogicalOrigin == "" {
+		return trimmed
+	}
+	if browserPageOrigin(trimmed) != s.BrowserBridgedOrigin {
+		return trimmed
+	}
+	u, err := url.Parse(trimmed)
+	lu, lErr := url.Parse(s.BrowserBridgedLogicalOrigin)
+	if err != nil || lErr != nil || lu.Host == "" {
+		return trimmed
+	}
+	u.Scheme = lu.Scheme
+	u.Host = lu.Host
+	return u.String()
+}
+
+func (c *Controller) forEachActiveBrowserPage(fn func(*PageSurface) bool) {
+	if c == nil || fn == nil {
+		return
+	}
+	if c.host != nil {
+		for _, p := range c.host.RightPanelPages() {
+			if p != nil && !fn(p) {
+				return
+			}
+		}
+	}
+	if c.MobilePreview != nil && !fn(c.MobilePreview) {
+		return
+	}
+	for _, p := range c.MobilePreviewBack {
+		if p != nil && !fn(p) {
+			return
+		}
+	}
+}
+
+func (c *Controller) releaseLoopbackBridge(page *PageSurface) {
+	if c == nil || page == nil || page.BrowserBridgePort <= 0 {
+		return
+	}
+	nodeID, port := page.BrowserBridgeNodeID, page.BrowserBridgePort
+	page.BrowserBridgeNodeID = ""
+	page.BrowserBridgePort = 0
+	page.BrowserBridgedOrigin = ""
+	page.BrowserBridgedLogicalOrigin = ""
+	stillInUse := false
+	c.forEachActiveBrowserPage(func(other *PageSurface) bool {
+		if other != page && other.BrowserBridgePort == port && other.BrowserBridgeNodeID == nodeID {
+			stillInUse = true
+			return false
+		}
+		return true
+	})
+	if !stillInUse && c.host != nil {
+		c.host.CloseLoopbackPort(nodeID, port)
+	}
+}
+
+func (c *Controller) ensureLoopbackBridge(s *PageSurface, targetNode string, port int, subpath, logicalURL string) (string, error) {
+	if s.BrowserBridgePort > 0 && (s.BrowserBridgePort != port || s.BrowserBridgeNodeID != targetNode) {
+		c.releaseLoopbackBridge(s)
+	}
+	bridgedURL, err := c.host.EnsureLoopbackPortURL(targetNode, port, subpath)
+	if err != nil {
+		return "", err
+	}
+	s.BrowserBridgeNodeID = targetNode
+	s.BrowserBridgePort = port
+	s.BrowserBridgedOrigin = browserPageOrigin(bridgedURL)
+	s.BrowserBridgedLogicalOrigin = browserPageOrigin(logicalURL)
+	return bridgedURL, nil
+}
+
+// openFromSurface opens a link from s in a new page with the same target.
+func (c *Controller) openFromSurface(s *PageSurface, rawURL string) {
+	anchorBlockID, serverID := strings.TrimSpace(s.BrowserAnchorBlockID), strings.TrimSpace(s.BrowserNodeID)
+	c.host.PostUIUpdate(func() { c.Open(anchorBlockID, serverID, rawURL) })
+}
+
+func (c *Controller) handleBrowserWindowOpen(s *PageSurface, req mygo.WindowOpenRequest) *mygo.WindowOptions {
+	target, ok := parseWebHTTPURL(req.URL)
+	if s == nil || !ok {
+		return nil
+	}
+	if req.UserInitiated || (!c.host.IsDesktopPlatform() && !c.host.WindowMinimizedOrBackgrounded()) {
+		c.openFromSurface(s, target)
+	}
+	return nil
+}
+
+func (c *Controller) handleBrowserWillNavigate(s *PageSurface, e *mygo.NavigateEvent) {
+	if s == nil || e == nil {
+		return
+	}
+	rawURL := strings.TrimSpace(e.URL)
+	if rawURL == "" {
+		return
+	}
+	if u, err := url.Parse(rawURL); err == nil && strings.EqualFold(u.Scheme, "about") {
+		return
+	}
+	navOrigin := browserPageOrigin(rawURL)
+	sameOrigin := navOrigin != "" && (navOrigin == browserPageOrigin(s.BrowserURL) ||
+		(s.BrowserBridgedOrigin != "" && navOrigin == s.BrowserBridgedOrigin))
+	target, isHTTP := parseWebHTTPURL(rawURL)
+	if !isHTTP {
+		if !sameOrigin {
+			e.PreventDefault()
+		}
+		return
+	}
+	port, subpath, ok := nodebridge.ParseLocalhostURL(target)
+	if !ok || (s.BrowserBridgedOrigin != "" && navOrigin == s.BrowserBridgedOrigin) || !c.host.HasActiveKongdClient() {
+		return
+	}
+	e.PreventDefault()
+	origView := s.BrowserView
+	c.host.PostUIUpdate(func() {
+		if s.BrowserView != origView {
+			return
+		}
+		targetNode := c.host.TargetNodeID(s.BrowserNodeID)
+		bridgedURL, bErr := c.ensureLoopbackBridge(s, targetNode, port, subpath, target)
+		if bErr != nil {
+			s.BrowserErr = bErr.Error()
+			c.host.InvalidateAllWindows()
+			return
+		}
+		prevHost := initialBrowserTitle(s.BrowserURL)
+		s.BrowserURL = target
+		s.BrowserDraft = target
+		s.BrowserErr = ""
+		if nextHost := initialBrowserTitle(target); nextHost != "" &&
+			(s.Title == "" || strings.EqualFold(s.Title, prevHost)) {
+			s.Title = nextHost
+		}
+		if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
+			if lErr := s.BrowserView.Page().LoadURL(bridgedURL); lErr != nil {
+				s.BrowserErr = lErr.Error()
+			}
+		}
+		c.host.InvalidateAllWindows()
+	})
+}
+
+func (c *Controller) bindBrowserPageHandlers(s *PageSurface, wv *mygo.WebView) {
+	page := wv.Page()
+	page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+		if s.BrowserView != wv {
+			return nil
+		}
+		return c.handleBrowserWindowOpen(s, req)
+	})
+	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
+		if s.BrowserView != wv {
+			return
+		}
+		c.handleBrowserWillNavigate(s, e)
+	})
+	page.OnDidNavigate(func(navURL string) {
+		if s.BrowserView != wv {
+			return
+		}
+		trimmed := strings.TrimSpace(navURL)
+		if trimmed == "" {
+			return
+		}
+		if u, err := url.Parse(trimmed); err == nil && strings.EqualFold(u.Scheme, "about") {
+			return
+		}
+		c.host.PostUIUpdate(func() {
+			if s.BrowserView != wv {
+				return
+			}
+			prevHost := initialBrowserTitle(s.BrowserURL)
+			displayURL := s.displayURLForPageURL(trimmed)
+			s.BrowserURL = displayURL
+			s.BrowserDraft = displayURL
+			s.BrowserErr = ""
+			if u, err := url.Parse(displayURL); err == nil && u.Host != "" &&
+				(s.Title == "" || strings.EqualFold(s.Title, prevHost)) {
+				s.Title = u.Host
+			}
+			c.host.InvalidateAllWindows()
+		})
+	})
+	page.OnDidFinishLoad(func() {
+		if s.BrowserView == wv {
+			s.BrowserCrashRecoveries = 0
+		}
+	})
+	page.OnDidFailLoad(func(err *mygo.LoadError) {
+		if s.BrowserView == wv && matchesLoadError(s, err) {
+			s.BrowserErr = kit.FirstNonEmptyString(strings.TrimSpace(err.Description), "Failed to load page.")
+			c.host.InvalidateAllWindows()
+		}
+	})
+	page.OnRenderProcessGone(func(reason string) {
+		c.handleRenderProcessGone(s, wv, reason)
+	})
+	page.OnPageTitleUpdated(func(ev *mygo.TitleEvent) {
+		if s.BrowserView != wv || ev == nil {
+			return
+		}
+		title := strings.TrimSpace(ev.Title)
+		if title == "" || title == s.Title {
+			return
+		}
+		c.host.PostUIUpdate(func() {
+			if s.BrowserView == wv && title != s.Title {
+				s.Title = title
+				c.host.InvalidateAllWindows()
+			}
+		})
+	})
+}
+
+// matchesLoadError reports whether err belongs to the page s is showing, ignoring cancellations.
+func matchesLoadError(s *PageSurface, err *mygo.LoadError) bool {
+	if s == nil || err == nil || err.Code == -999 || err.Code == 102 {
+		return false
+	}
+	errURL := strings.TrimSpace(err.URL)
+	return errURL == "" || strings.TrimRight(errURL, "/") == strings.TrimRight(strings.TrimSpace(s.BrowserURL), "/")
+}
+
+func (c *Controller) handleRenderProcessGone(s *PageSurface, wv *mygo.WebView, reason string) {
+	if s == nil || s.BrowserView != wv {
+		return
+	}
+	if wv != nil && !wv.IsDestroyed() {
+		wv.Destroy()
+	}
+	s.BrowserView = nil
+	if s.BrowserCrashRecoveries < 2 && s.BrowserURL != "" {
+		s.BrowserCrashRecoveries++
+		c.Navigate(s, s.BrowserURL)
+	} else {
+		s.BrowserErr = kit.FirstNonEmptyString(strings.TrimSpace(reason), "Web view process terminated.")
+	}
+	c.host.InvalidateAllWindows()
+}

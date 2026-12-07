@@ -307,11 +307,6 @@ func (w *Controller) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRende
 					}
 				}
 				tabIcon := RightPanelSurfaceIcon(surfItem.Kind, surfItem.FilePath)
-				if surfItem.Kind == RPKindBrowser && surfItem.Page != nil {
-					if extIcon, ok := w.host.ExtSurfaceIcon(surfItem.Page); ok {
-						tabIcon = extIcon
-					}
-				}
 				tabFg := tones.Secondary
 				if isActive {
 					tabFg = p.Text
@@ -435,10 +430,8 @@ func (w *Controller) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem
 			tabTitle = tx.RpSurfaceRemoteDesktop()
 		}
 	} else if surfItem.Kind == RPKindBrowser && surfItem.Page != nil {
-		if resolved := w.host.ExtResolvedTabTitle(surfItem.Page, tabTitle); resolved != "" {
-			tabTitle = resolved
-		} else if pgTitle := w.host.ExtPageTitle(surfItem.Page); strings.TrimSpace(pgTitle) != "" && strings.TrimSpace(tabTitle) == "" {
-			tabTitle = strings.TrimSpace(pgTitle)
+		if title := w.host.BrowserPageTitle(surfItem.Page); title != "" {
+			tabTitle = title
 		}
 	}
 	return tabTitle
@@ -674,17 +667,10 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 
 func (w *Controller) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx) {
 	p, tx := rc.p, rc.tx
-	wl, win, blk, ownerChat, rp := rc.wl, rc.win, rc.blk, rc.ownerChat, rc.rp
+	wl, win, blk, ownerChat := rc.wl, rc.win, rc.blk, rc.ownerChat
 	headerActionTone, contentPaneW := rc.headerActionTone, rc.contentPaneW
 	touch := rc.flags.touch
-	// Right: [Reload ↻ (Artideck)] [Maximize ↗/↙] [Terminal _] [RightPanel |]
-	var activeTopSurf *RightPanelSurface
-	for _, s := range rp.Surfaces {
-		if s.ID == rp.ActiveSurfaceID {
-			activeTopSurf = s
-			break
-		}
-	}
+	// Right: [Maximize ↗/↙] [Terminal _] [RightPanel |]
 	rightGap := float32(4)
 	hdrBtnSize := w.TouchControlSize(c, 24)
 	if touch && (w.host.Viewport().SlideOverInspector || (contentPaneW > 0 && contentPaneW < 460)) {
@@ -718,32 +704,6 @@ func (w *Controller) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRe
 				if run != nil {
 					run()
 				}
-			})
-		}
-
-		if activeTopSurf != nil && activeTopSurf.Kind == RPKindBrowser && activeTopSurf.Page != nil && w.host.ExtUsesEmbeddedPageChrome(activeTopSurf.Page) {
-			artideckPage := activeTopSurf.Page
-			refreshing := w.host.ExtBrowserRefreshing(artideckPage)
-			reloadBtn := ui.ButtonBase(c.Key("rp-artideck-reload-"+activeTopSurf.ID)).Size(hdrBtnSize, hdrBtnSize).Radius(8).Center().Shrink(0).
-				Label(tx.RpBrowserReload()).Tooltip(tx.RpBrowserReload()).Disabled(refreshing)
-			fg := headerActionTone
-			if refreshing {
-				fg = headerActionTone.Alpha(0.42)
-			} else if reloadBtn.Pressed() {
-				reloadBtn.Background(p.Pressed)
-				fg = p.Text
-			} else if kit.TouchHover(c, reloadBtn) {
-				reloadBtn.Background(p.Hover)
-				fg = p.Text
-			}
-			kit.ApplyTouchPressScale(c, reloadBtn, 0.92, disableMotion)
-			reloadBtn.Children(func() {
-				kit.RefreshIcon.ActionView(c, fg)
-			})
-			reloadBtn.OnClick(func() {
-				w.TouchHapticSelection(c)
-				w.host.ExtReloadBrowser(artideckPage)
-				c.Services().Invalidate()
 			})
 		}
 

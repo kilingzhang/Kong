@@ -53,23 +53,23 @@ func TestPlanSkillDispatchAndMultimodalContent(t *testing.T) {
 		t.Fatalf("expected user-invocation-only path hint, got: %+v", planTwo)
 	}
 
-	skillsWithArtideck := map[string]protocol.SkillTarget{
-		"artideck":  {Path: "/tmp/extensions/artideck/current/skills/artifacts/SKILL.md", CommandName: "artideck:artifacts"},
-		"artifacts": {Path: "/tmp/extensions/artideck/current/skills/artifacts/SKILL.md", CommandName: "artideck:artifacts"},
+	skillsWithRoute := map[string]protocol.SkillTarget{
+		"slides":  {Path: "/tmp/plugins/slides/skills/outline/SKILL.md", CommandName: "slides:outline"},
+		"outline": {Path: "/tmp/plugins/slides/skills/outline/SKILL.md", CommandName: "slides:outline"},
 	}
-	planArtideck := protocol.PlanSkillDispatch("$artideck 画一个架构页", skillsWithArtideck)
-	if planArtideck == nil || planArtideck.CommandText != "/artideck:artifacts 画一个架构页" {
-		t.Fatalf("expected $artideck -> /artideck:artifacts, got %+v", planArtideck)
+	planRoute := protocol.PlanSkillDispatch("$slides 画一个架构页", skillsWithRoute)
+	if planRoute == nil || planRoute.CommandText != "/slides:outline 画一个架构页" {
+		t.Fatalf("expected $slides -> /slides:outline, got %+v", planRoute)
 	}
 	chipRaw := buildClaudeUserContent(agentsvc.ProviderTurnRequest{
 		Prompt: "画一个架构页",
 		Skills: []agentproto.SkillInput{{
-			Name: "artifacts",
-			Path: "/tmp/extensions/artideck/current/skills/artifacts/SKILL.md",
+			Name: "outline",
+			Path: "/tmp/repo/.agents/skills/outline/SKILL.md",
 		}},
 	}, nil)
-	if chipStr, ok := chipRaw.(string); !ok || chipStr != "/artideck:artifacts 画一个架构页" {
-		t.Fatalf("expected chip req.Skills to dispatch '/artideck:artifacts 画一个架构页', got %#v", chipRaw)
+	if chipStr, ok := chipRaw.(string); !ok || chipStr != "/agents-skills:outline 画一个架构页" {
+		t.Fatalf("expected chip req.Skills to dispatch '/agents-skills:outline 画一个架构页', got %#v", chipRaw)
 	}
 
 	req := agentsvc.ProviderTurnRequest{

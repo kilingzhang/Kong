@@ -59,26 +59,6 @@ func InstallDefaultTransport() {
 	}
 }
 
-// NewOutboundTransport returns a cloned outbound http.Transport backed by Kong's
-// dynamic proxy resolver with bounded connection/header timeouts suitable for
-// long-running downloads controlled by request contexts.
-func NewOutboundTransport() *http.Transport {
-	var tr *http.Transport
-	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
-		tr = base.Clone()
-	} else {
-		tr = &http.Transport{}
-	}
-	tr.Proxy = proxyFunc
-	tr.DialContext = (&net.Dialer{
-		Timeout:   20 * time.Second,
-		KeepAlive: 30 * time.Second,
-	}).DialContext
-	tr.TLSHandshakeTimeout = 15 * time.Second
-	tr.ResponseHeaderTimeout = 30 * time.Second
-	return tr
-}
-
 // CurrentConfig returns the active normalized proxy configuration.
 func CurrentConfig() kongproto.NodeProxyConfig {
 	globalProxy.mu.RLock()

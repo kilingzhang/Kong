@@ -19,7 +19,6 @@ type userMessageBodyRenderCtx struct {
 	location       UserMessageLocation
 	Item           *AgentRenderItem
 	itemKey        string
-	trimmedText    string
 	sidebarPreview bool
 }
 
@@ -338,33 +337,10 @@ func (a *Controller) renderUserMessageFileChips(c *ui.Context, mc userMessageBod
 }
 
 func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessageBodyRenderCtx) (ui.Element, bool, func(float32)) {
-	tones, p, tx, sv, location, item, itemKey, trimmedText, sidebarPreview := mc.Tones, mc.P, mc.Tx, mc.Sv, mc.location, mc.Item, mc.itemKey, mc.trimmedText, mc.sidebarPreview
+	tones, p, tx, sv, location, item, itemKey, sidebarPreview := mc.Tones, mc.P, mc.Tx, mc.Sv, mc.location, mc.Item, mc.itemKey, mc.sidebarPreview
 	var measureEl ui.Element
 	var hasMeasure bool
 	var recordOverflow func(float32)
-	if fb, ok := kit.ParseExtensionEventMessage(trimmedText); ok {
-		badge, heading, summary := kit.FormatFeedbackBubble(fb, tx)
-		fontSize := a.Host.ContentFontSize()
-		lineHeight := a.Host.ProseLineHeight()
-		if sidebarPreview {
-			previewText := heading
-			if summary != "" {
-				previewText = heading + " · " + strings.Join(strings.Fields(summary), " ")
-			}
-			ui.Text(c, previewText).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text).SingleLine().Ellipsis("…")
-			return ui.Element{}, false, nil
-		}
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Padding(2, 6).Radius(5).Background(p.Accent.Alpha(0.14)).Shrink(0).Children(func() {
-				ui.Text(c, badge).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
-			})
-			ui.Text(c, heading).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-		})
-		if summary != "" {
-			ui.Text(c, summary).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text)
-		}
-		return ui.Element{}, false, nil
-	}
 	displayText := a.Host.Translation().UserBubbleDisplayText(a.TranslationSnapshotForBlock(location.BlockID, item))
 	if refs := CollectAgentPromptReferences(displayText); len(refs) > 0 {
 		a.renderAgentUserCitationBody(c, agentCitationCardArgs{

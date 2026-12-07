@@ -79,6 +79,9 @@ type Host interface {
 	RefreshCreationStatus()
 	HandleCreationEvent(data json.RawMessage)
 	RelaunchForInstall()
+	// HostBrowserPage runs a browserhost request on this device's own pages
+	// for a paired device that streams them. It runs on the UI thread.
+	HostBrowserPage(req kongproto.BrowserHostRequest) (kongproto.BrowserHostPageState, error)
 	OpenExternalURL(rawURL string) error
 	ConfirmServerAction(title, detail, confirm string, onConfirm func())
 	PreferencesChanged()
@@ -122,8 +125,6 @@ type Host interface {
 
 	ApplyUsageSettingsEvent(sid string, st kongproto.UsageSettings)
 	ApplyUsageRateLimitsEvent(sid string, lim kongproto.ProviderAccountLimits)
-	ApplyExtensionsSnapshot(exts []kongrpc.ExtensionStatusInfo, cat []kongrpc.OfficialCatalogEntry)
-	HandleExtensionsChangedEvent(data json.RawMessage)
 	HandleDeviceStateChangedEvent(sid string, data json.RawMessage)
 	NotePairedClientConnected(sid, label string)
 	StopPairCountdownLocked()
@@ -170,7 +171,6 @@ type Host interface {
 	AttachSession(sessionID string, hydrate bool)
 	SyncAgentAttachments()
 	PruneStaleBlockSessions()
-	InvalidateAgentSkillsForServer(sid string)
 	HandleServerDraftChangedEvent(nodeID string, raw json.RawMessage)
 	ComposerDraftsState() *agentchat.ComposerDraftsState
 	ApplyProviderStatusSnapshot(sid string, snap agentproto.ProviderStatusSnapshot) bool

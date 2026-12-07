@@ -394,9 +394,9 @@ func (c *Client) DialRaw(ctx context.Context) (net.Conn, error) {
 	return c.wrapCountingConn(conn), nil
 }
 
-// PrepareExtensionHTTPRequest authenticates a request for the configured Kong
+// PrepareNodeHTTPRequest authenticates a request for the configured Kong
 // endpoint. Browser credentials must never pass through the loopback bridge.
-func (c *Client) PrepareExtensionHTTPRequest(req *http.Request) {
+func (c *Client) PrepareNodeHTTPRequest(req *http.Request) {
 	opts := c.buildWSDialOptions("")
 	req.Host = opts.Host
 	req.Header.Del("Cookie")

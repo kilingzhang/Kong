@@ -118,13 +118,6 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 			p.caps.allowBorrow = res.AllowMeshBorrow
 			p.mu.Unlock()
 		}
-	case "extensions_changed":
-		var snap kongrpc.PluginCatalogOutput
-		if json.Unmarshal(ev.Data, &snap) == nil {
-			p.mu.Lock()
-			p.extensions = slices.Clone(snap.Extensions)
-			p.mu.Unlock()
-		}
 	case "account_rate_limits_updated":
 		var lim kongproto.ProviderAccountLimits
 		if json.Unmarshal(ev.Data, &lim) == nil && lim.Driver != "" {
@@ -201,7 +194,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 	case "agent_index_changed", "agent_index_delta", "agent_title_event",
 		"terminal_index_changed", "terminal_event",
 		"draft_changed", "node_config_changed",
-		"extensions_changed", "device_state_changed",
+		"device_state_changed",
 		"usage_settings_changed", "account_rate_limits_updated",
 		"agent_scheduled_tasks_changed",
 		"worktree_setup_changed", "worktree_settings_changed",
@@ -677,7 +670,7 @@ func (h *peerHub) MeshNodes(includeSelfLocalFlag bool) []kongrpc.MeshNodeSummary
 }
 
 // MeshNodesForBootstrap returns the mesh summary for server.bootstrap without
-// duplicating the ingress server's own heavy AgentIndex/Terminals/Drafts/Extensions
+// duplicating the ingress server's own heavy AgentIndex/Terminals/Drafts
 // (which BootstrapOutput already carries at top level) and honoring KnownPeerRevisions
 // so unchanged or slightly-behind peers send 0 bytes or compact deltas.
 func (h *peerHub) MeshNodesForBootstrap(includeSelfLocalFlag bool, knownPeers map[string]kongproto.PeerIndexCursor, omitArchived bool) []kongrpc.MeshNodeSummary {
@@ -693,7 +686,6 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 	var idx agentproto.IndexSnapshot
 	var drafts map[string]agentproto.ComposerDraft
 	var terms []kongproto.SessionInfo
-	var exts []kongrpc.ExtensionStatusInfo
 	var selfLimits []kongproto.ProviderAccountLimits
 	if includeHeavyData && includeSelfHeavy {
 		if s.agent != nil {
@@ -705,9 +697,6 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 		}
 		if s.terms != nil {
 			terms = s.terms.List()
-		}
-		if s.extMgr != nil {
-			exts = s.extMgr.CatalogSnapshot(context.Background()).Extensions
 		}
 		selfLimits = s.cachedAccountLimits()
 	}
@@ -742,7 +731,6 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 		Terminals:       terms,
 		Drafts:          drafts,
 		NodeConfig:      &nc,
-		Extensions:      exts,
 		AccountLimits:   selfLimits,
 	}
 
@@ -819,7 +807,6 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 			p.populateSummaryAgentIndexLocked(&summary, knownPeers, omitArchived)
 			summary.Terminals = slices.Clone(p.terminals)
 			summary.Drafts = p.drafts
-			summary.Extensions = slices.Clone(p.extensions)
 			summary.AccountLimits = kongproto.CloneProviderAccountLimits(p.accountLimits)
 		}
 		if hidKey != "" {

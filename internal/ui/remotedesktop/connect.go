@@ -18,12 +18,13 @@ func (r *Controller) startRemoteDesktopHostSession(rec kongproto.HostRecord, inS
 	rec = r.enrichRemoteDesktopHostRecord(rec)
 	st, key, alreadyOpen := r.activatePoolKey(rec)
 	if alreadyOpen && (st.phase == remoteDesktopConnecting || st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) {
-		if embeddedRPBlockID == "" && st.connMeta.embeddedRPBlockID != "" && st.connMeta.embeddedSurfaceID != "" {
-			r.host.DetachEmbeddedTab(st.connMeta.embeddedRPBlockID, st.connMeta.embeddedSurfaceID)
-		}
+		prev := st.panelTab()
 		st.connMeta.openInSettings = inSettings
 		st.connMeta.embeddedRPBlockID = embeddedRPBlockID
 		st.connMeta.embeddedSurfaceID = embeddedSurfID
+		if embeddedRPBlockID == "" {
+			r.dropPanelTab(prev)
+		}
 		st.pickerOpen = false
 		st.connMeta.pickerTargetBlockID = ""
 		st.clearOcclusion()
@@ -45,11 +46,12 @@ func (r *Controller) startRemoteDesktopHostSession(rec kongproto.HostRecord, inS
 		r.host.InvalidateAllWindows()
 		return
 	}
-	if embeddedRPBlockID == "" && st.connMeta.embeddedRPBlockID != "" && st.connMeta.embeddedSurfaceID != "" {
-		r.host.DetachEmbeddedTab(st.connMeta.embeddedRPBlockID, st.connMeta.embeddedSurfaceID)
-	}
+	prev := st.panelTab()
 	st.connMeta.embeddedRPBlockID = ""
 	st.connMeta.embeddedSurfaceID = ""
+	if embeddedRPBlockID == "" {
+		r.dropPanelTab(prev)
+	}
 	r.disconnectSessionWith(st, true, false)
 	st, key, _ = r.activatePoolKey(rec)
 	gen := r.allocateGen()
@@ -233,7 +235,7 @@ func (st *remoteDesktopState) targetValid() bool {
 func (r *Controller) closeRemoteDesktop(notifyHost bool) {
 	st := r.remoteDesktopState()
 	r.disconnectSessionWith(st, notifyHost, true)
-	r.host.CloseDedicatedWindow()
+	r.closeOwnWindow()
 	r.host.MarkVisibleActiveSessionRead()
 }
 

@@ -39,8 +39,8 @@ func TestSystemEventNotificationRowsRenderAndInteract(t *testing.T) {
 			ItemKey: "ext-1",
 			Source:  agentproto.TurnItemSourceExtensionEvent,
 			Status:  agentproto.SubagentStatusCompleted,
-			Text:    "Artideck: document/unified-mcp",
-			Cwd:     "artideck · ryugi-answers",
+			Text:    "Review: document/unified-mcp",
+			Cwd:     "review · answers",
 			Output:  "default-session-exposure -> yes\nproposal-card-scope -> include-now",
 		},
 		{
@@ -140,7 +140,7 @@ func TestBatchedSystemEventNotificationRowRenderAndInteract(t *testing.T) {
 				Kind:   agentproto.TurnItemSourceExtensionEvent,
 				Status: agentproto.SubagentStatusFailed,
 				Title:  "Spec Review",
-				Detail: "artideck",
+				Detail: "review",
 				Body:   "Layout adjustments required.",
 			},
 		},
@@ -168,7 +168,7 @@ func TestBatchedSystemEventNotificationRowRenderAndInteract(t *testing.T) {
 	for _, want := range []string{
 		tx.SysNotifSessionWakeDoneFmt("Callback Wake Test 1"),
 		tx.SysNotifSessionWakeDoneFmt("Callback Wake Test 2"),
-		tx.SysNotifExtensionEventFmt("artideck") + " · Spec Review",
+		tx.SysNotifExtensionEventFmt("review") + " · Spec Review",
 	} {
 		if !tester.HasText(want) {
 			t.Fatalf("expected batched notification headline %q, got %v", want, tester.Texts())

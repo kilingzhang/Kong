@@ -12,6 +12,7 @@ import (
 	"kong/internal/client/gateway"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -871,13 +872,26 @@ func TestAgentReconnectPreservesLastSeqWithinSameServerEpochAndResetsOnRestart(t
 	}
 }
 
+// heldTurnGateway never answers the create and turn requests, so the screen can
+// be checked while they are in flight. A real answer races those checks: with no
+// coding agent installed it fails within milliseconds.
+type heldTurnGateway struct {
+	gateway.Client
+	done <-chan struct{}
+}
+
+func (g heldTurnGateway) CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error) {
+	if method == "agent.session.create" || method == "agent.turn.start" {
+		<-g.done
+		runtime.Goexit() // the app must never see a reply
+	}
+	return g.Client.CallNode(ctx, nodeID, method, params, out)
+}
+
 func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	localState := t.TempDir()
 	t.Setenv("KONG_STATE_DIR", localState)
-
-	createRelease := make(chan struct{})
-	createStarted := make(chan struct{}, 1)
 
 	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: localState})
 	if err != nil {
@@ -892,14 +906,6 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	done := make(chan error, 1)
 	go func() { done <- srv.Run(ctx) }()
 	defer func() {
-		closeIfOpen := func(ch chan struct{}) {
-			select {
-			case <-ch:
-			default:
-				close(ch)
-			}
-		}
-		closeIfOpen(createRelease)
 		cancel()
 		<-done
 	}()
@@ -938,6 +944,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	a.server.Client = cl
 	a.server.Connected = true
 	a.server.Gen = 1
+	a.gwMgr().SetActiveGateway(heldTurnGateway{Client: gateway.WrapKongdClient(cl), done: t.Context().Done()}, "", "", "local", 0)
 	a.gwMgr().ApplyServerState(boot.State)
 	a.chatCtrl().ApplyAgentIndex(projResp.Index)
 	a.chatCtrl().State.SidebarSearch.SelectedProjectID = projResp.Project.ID
@@ -960,14 +967,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	pv.TargetProjectID = projResp.Project.ID
 	tt.Frame()
 
-	// Pause server-side session creation briefly by holding server connection busy? Even simpler:
-	// inspect the exact Frame 0 render state immediately after codexSubmitPrompt while creatingSession is true!
-	_ = createRelease
-	_ = createStarted
 	pv.Draft = "Ship zero-frame New Session UX"
-
-	// Temporarily point server.gen so the background goroutine does not mutate pv before Frame 0 assertion,
-	// then restore and verify full handoff via bindCreatedCodexSessionAndStartTurnM2WithAttach.
 	a.chatCtrl().CreateAndSubmitAgentTurn(chat.AgentTurnSubmitRequest{
 		ProjectID:   projResp.Project.ID,
 		BlockID:     blk.ID,
@@ -978,8 +978,6 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 		t.Fatalf("expected optimistic creatingSessionView on submit, got creating=%v view=%v opt=%v", pv.Creating.CreatingSession, pv.Creating.CreatingSessionView, pv.Creating.CreatingOptItem)
 	}
 	optKey := pv.Creating.CreatingOptItem.UIKey
-	// Park the async RPC callback by bumping server.gen so Frame 0 is deterministic with zero races.
-	a.server.Gen++
 
 	tt.Frame()
 	if !tt.HasText("Ship zero-frame New Session UX") {
@@ -1007,12 +1005,10 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	pv.Creating.CreatingSession = false
 	pv.Creating.CreatingOptItem = nil
 	pv.Creating.CreatingSessionView = nil
-	// Park turn.start callback as well so we inspect synchronous handoff state cleanly.
 	a.bindCreatedAgentSessionAndSubmitTurnWithAttach(
 		projResp.Project.ID, blk.ID, "Ship zero-frame New Session UX", "", "", agentproto.RuntimeModeWorkspaceWrite, "",
 		nil, nil, nil, nil, createdOut.Session, createdOut.Index, createdOut.Attached, createdOut.LastSeq, handed,
 	)
-	a.server.Gen++
 
 	sv := a.chatCtrl().State.EnsureSessionView(createdOut.Session.ID)
 	if !a.chatCtrl().State.Attached[createdOut.Session.ID] || sv.Hydration.AttachInFlight {

@@ -165,8 +165,8 @@ func (a *Controller) applyAgentImmediateControlEvent(sv *SessionView, ev agentpr
 	case "scheduler_event":
 		a.ApplyAgentSchedulerEvent(sv, ev)
 		return true
-	case agentproto.SessionEventArtifactNotified, agentproto.SessionEventExtensionEvent, agentproto.SessionEventSessionProposal:
-		a.applyAgentExtensionTimelineEvent(sv, ev)
+	case agentproto.SessionEventSessionProposal:
+		applySessionProposalEvent(sv, ev)
 		return true
 	case agentproto.SessionEventExtensionOverlay:
 		a.Host.Translation().ApplyExtensionOverlayEvent(NewSessionOverlayTarget(sv, ev.SessionID), ev)

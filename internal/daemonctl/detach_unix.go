@@ -87,44 +87,9 @@ func terminateProcess(pid int) {
 		_ = p.Signal(syscall.SIGTERM)
 	}
 }
-
 func forceKillProcess(pid int) {
 	if pid <= 1 || pid == os.Getpid() {
 		return
 	}
 	_ = syscall.Kill(pid, syscall.SIGKILL)
-}
-
-func SignalExtProcessGroup(pid int) {
-	if pid <= 1 || pid == os.Getpid() {
-		return
-	}
-	if pgid, err := syscall.Getpgid(pid); err == nil && pgid > 1 && pgid != os.Getpid() && pgid != syscall.Getpgrp() {
-		_ = syscall.Kill(-pgid, syscall.SIGTERM)
-	}
-	_ = syscall.Kill(pid, syscall.SIGTERM)
-}
-
-func KillExtProcessGroup(pid int) {
-	if pid <= 1 || pid == os.Getpid() {
-		return
-	}
-	if pgid, err := syscall.Getpgid(pid); err == nil && pgid > 1 && pgid != os.Getpid() && pgid != syscall.Getpgrp() {
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-	}
-	_ = syscall.Kill(pid, syscall.SIGKILL)
-}
-
-func CheckSafeUnixSocketDir(dir string) bool {
-	st, err := os.Lstat(dir)
-	if err != nil {
-		return true
-	}
-	if !st.IsDir() || st.Mode().Perm()&0o022 != 0 {
-		return false
-	}
-	if stat, ok := st.Sys().(*syscall.Stat_t); ok {
-		return int(stat.Uid) == os.Getuid()
-	}
-	return true
 }

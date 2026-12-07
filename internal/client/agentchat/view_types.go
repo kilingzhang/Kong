@@ -42,12 +42,6 @@ type PaneDraft struct {
 	ReqMultiSelect           map[string]bool
 }
 
-// ArtideckMessageLinks caches synthesized review artifact cards parsed from an assistant message.
-type ArtideckMessageLinks struct {
-	Text  string
-	Cards []*RenderItem
-}
-
 // RenderDetailMeta holds lazy-loaded or compaction token detail metadata for a RenderItem.
 type RenderDetailMeta struct {
 	CompactedFromTokens int64
@@ -63,7 +57,6 @@ type RenderDetailMeta struct {
 
 // RenderItem represents a single normalized timeline entry in client view state.
 type RenderItem struct {
-	ReviewLinks        *ArtideckMessageLinks
 	ID                 string
 	TurnID             string
 	Kind               string // "user", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction"
@@ -98,8 +91,6 @@ type RenderItem struct {
 	SystemEvents       []agentproto.PendingSystemEvent
 	SchedulerEvent     *agentproto.SchedulerEventMeta
 	SessionProposal    *agentproto.SessionProposalMeta
-	ArtifactCard       *agentproto.ArtifactCardMeta
-	ExtensionEvent     *agentproto.ExtensionEventMeta
 	AnsweredInput      *agentproto.AnsweredInputRecord
 	ExtensionOverlays  map[string]*agentproto.TurnItemOverlay
 	ApprovalOutcome    string
@@ -400,8 +391,6 @@ type SessionDiagState struct {
 
 // SessionCore owns the headless timeline items, status, turn caches, and disclosure maps of a session.
 type SessionCore struct {
-	ArtideckReviewItems       map[string]*RenderItem
-	LatestArtideckReview      *RenderItem
 	Items                     []*RenderItem
 	ItemByID                  map[string]*RenderItem
 	ItemByTurnAndID           map[string]*RenderItem

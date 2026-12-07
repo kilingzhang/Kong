@@ -14,20 +14,18 @@ import (
 )
 
 type turnSetupPlanResult struct {
-	sess                  agentproto.Session
-	proj                  agentproto.Project
-	cwd                   string
-	plan                  TurnPlan
-	effProfile            agentproto.ExecutionProfile
-	effRuntime            string
-	isScheduledOverride   bool
-	pendingExtTraceBlocks []ExtensionContextBlock
-	finishExtensionInbox  func(bool)
-	abortedEarly          bool
-	abortedSess           agentproto.Session
+	sess                agentproto.Session
+	proj                agentproto.Project
+	cwd                 string
+	plan                TurnPlan
+	effProfile          agentproto.ExecutionProfile
+	effRuntime          string
+	isScheduledOverride bool
+	abortedEarly        bool
+	abortedSess         agentproto.Session
 }
 
-func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto.Session, proj agentproto.Project, prompt string, opts agentproto.TurnOptions, finishExtensionInbox func(bool)) (turnSetupPlanResult, error) {
+func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.TurnOptions) (turnSetupPlanResult, error) {
 	sessionID := sess.ID
 	cwd := s.resolveSessionCwd(sess, proj)
 	schedActive := !allSchedulersNil(&sess)
@@ -63,7 +61,7 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 		if hc := s.HookChain(); hc != nil {
 			sessCopy := agentproto.CloneSession(sess)
 			if err := hc.RunBeforeTurnStart(ctx, &sessCopy, &plan); err != nil {
-				return turnSetupPlanResult{abortedSess: sess, finishExtensionInbox: finishExtensionInbox}, err
+				return turnSetupPlanResult{abortedSess: sess}, err
 			}
 			if strings.TrimSpace(plan.AbortReason) != "" {
 				if plan.AbortAsPaused {
@@ -74,49 +72,16 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 					})
 					if uErr == nil {
 						s.notifyIndexChanged(s.withPendingCounts(snap))
-						return turnSetupPlanResult{abortedEarly: true, abortedSess: updated, finishExtensionInbox: finishExtensionInbox}, nil
+						return turnSetupPlanResult{abortedEarly: true, abortedSess: updated}, nil
 					}
-					return turnSetupPlanResult{abortedEarly: true, abortedSess: sess, finishExtensionInbox: finishExtensionInbox}, nil
+					return turnSetupPlanResult{abortedEarly: true, abortedSess: sess}, nil
 				}
-				return turnSetupPlanResult{abortedSess: sess, finishExtensionInbox: finishExtensionInbox}, errors.New(strings.TrimSpace(plan.AbortReason))
+				return turnSetupPlanResult{abortedSess: sess}, errors.New(strings.TrimSpace(plan.AbortReason))
 			}
 			if latest, latestProj, found := s.store.FindSession(sessionID); found {
 				sess = latest
 				proj = latestProj
 				cwd = s.resolveSessionCwd(sess, proj)
-			}
-		}
-	}
-
-	// Attach deferred feedback to this turn's input. For Codex this must
-	// stay out of thread-level developer instructions.
-	if !opts.ExtensionInboxPrompt {
-		var inboxBlocks []string
-		inboxBlocks, finishExtensionInbox = s.claimExtensionInboxPrompt(sessionID)
-		plan.UserTurnContext = append(plan.UserTurnContext, inboxBlocks...)
-	}
-
-	// Execute side-band ExtensionRuntimeBridge hooks ONLY when at least one extension bundle is active
-	// (single atomic bool read: zero overhead when no extension bundle is installed/enabled).
-	var pendingExtTraceBlocks []ExtensionContextBlock
-	if extBridge := s.ExtensionBridge(); extBridge != nil && extBridge.HasActiveExtensions() {
-		extBlocks, _ := extBridge.RunBeforeTurnStart(ctx, ExtensionBeforeTurnInput{
-			SessionID:       sessionID,
-			ProjectID:       proj.ID,
-			ProjectRoot:     proj.RootPath,
-			Cwd:             cwd,
-			Engine:          sess.EffectiveEngine(),
-			UserPrompt:      prompt,
-			IsSchedulerTurn: opts.IsSchedulerTurn,
-			IsFirstTurn:     sess.MessageCount == 0,
-		})
-		for _, blk := range extBlocks {
-			if strings.TrimSpace(blk.Content) != "" {
-				// Deliver per-turn / one-shot extension context (bootstrap, mode switches,
-				// selection_context) in UserTurnContext so Codex keeps thread-level
-				// developerInstructions stable for prompt KV caching.
-				plan.UserTurnContext = append(plan.UserTurnContext, blk.Content)
-				pendingExtTraceBlocks = append(pendingExtTraceBlocks, blk)
 			}
 		}
 	}
@@ -178,15 +143,13 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 		plan.ProfileOverride = &override
 	}
 	return turnSetupPlanResult{
-		sess:                  sess,
-		proj:                  proj,
-		cwd:                   cwd,
-		plan:                  plan,
-		effProfile:            effProfile,
-		effRuntime:            effRuntime,
-		isScheduledOverride:   isScheduledOverride,
-		pendingExtTraceBlocks: pendingExtTraceBlocks,
-		finishExtensionInbox:  finishExtensionInbox,
+		sess:                sess,
+		proj:                proj,
+		cwd:                 cwd,
+		plan:                plan,
+		effProfile:          effProfile,
+		effRuntime:          effRuntime,
+		isScheduledOverride: isScheduledOverride,
 	}, nil
 }
 
@@ -364,7 +327,6 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
 		return agentproto.Session{}, "", err
 	}
-	var finishExtensionInbox func(bool)
 	var clearPendingWake func()
 	if opts.SubagentWake != nil {
 		clearPendingWake = s.registerPendingSubagentWake(sessionID, prompt, *opts.SubagentWake)
@@ -374,9 +336,6 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 			clearPendingWake()
 		}
 		started := retErr == nil && strings.TrimSpace(retTurnID) != ""
-		if finishExtensionInbox != nil {
-			finishExtensionInbox(started)
-		}
 		if !started {
 			s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
 			return
@@ -388,14 +347,6 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 			s.RecordScheduledTurnAttribution(sessionID, retTurnID, opts.ScheduledTaskID, opts.FreshContext)
 		}
 	}()
-	if opts.ExtensionInboxPrompt {
-		var prompts []string
-		prompts, finishExtensionInbox = s.claimExtensionInboxPrompt(sessionID)
-		if len(prompts) == 0 {
-			return agentproto.Session{}, "", nil
-		}
-		prompt = strings.Join(prompts, "\n\n")
-	}
 	trimmedPrompt := strings.TrimSpace(prompt)
 	_, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanSkills := normalizeSkillInputs(opts.Skills)
@@ -443,11 +394,10 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		return agentproto.Session{}, "", fmt.Errorf("project directory unavailable: %w", err)
 	}
 	if !opts.IsSchedulerTurn {
-		opts.Skills = s.ResolveInlinePromptSkills(proj.ID, cwd, prompt, opts.Skills)
+		opts.Skills = s.ResolveInlinePromptSkills(cwd, prompt, opts.Skills)
 	}
 
-	setup, err := s.prepareTurnPlanAndProfile(ctx, sess, proj, prompt, opts, finishExtensionInbox)
-	finishExtensionInbox = setup.finishExtensionInbox
+	setup, err := s.prepareTurnPlanAndProfile(ctx, sess, proj, opts)
 	if err != nil {
 		return setup.abortedSess, "", err
 	}
@@ -478,17 +428,6 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	}
 	sess = resolved.sess
 
-	for _, blk := range setup.pendingExtTraceBlocks {
-		s.recordCodexWireRPC(
-			sessionID,
-			sess.ActiveNativeThreadID(),
-			"extension."+blk.Label,
-			setup.effProfile.Model,
-			setup.effProfile.Effort,
-			fmt.Sprintf("Extension %s (%s, %dms)", blk.PluginID, blk.Label, blk.DurationMs),
-			blk.Content,
-		)
-	}
 	drv, hasDrv := s.DriverForProfile(setup.effProfile)
 	if !hasDrv || drv == nil {
 		return sess, "", fmt.Errorf("provider driver %q is not registered", setup.effProfile.Driver)

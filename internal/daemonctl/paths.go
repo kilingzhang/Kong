@@ -248,26 +248,6 @@ func (c Config) LogPath() string {
 	return filepath.Join(c.StateDir, "servers", kongproto.EndpointHash(c.Endpoint)+".log")
 }
 
-func (c Config) ExtensionsDir() string {
-	return filepath.Join(c.StateDir, "extensions")
-}
-
-func (c Config) ExtensionsDataDir() string {
-	return filepath.Join(c.StateDir, "extensions-data")
-}
-
-func (c Config) ExtensionsStagingDir() string {
-	return filepath.Join(c.StateDir, "extensions-staging")
-}
-
-func (c Config) ExtensionsRuntimeDir() string {
-	return filepath.Join(c.StateDir, "extensions-runtime")
-}
-
-func (c Config) WorkshopExtensionsIndexPath() string {
-	return filepath.Join(c.StateDir, "workshop", "extensions_index.json")
-}
-
 func (c Config) HelperVersionsDir() string {
 	return filepath.Join(c.StateDir, "KongServer", "Versions")
 }

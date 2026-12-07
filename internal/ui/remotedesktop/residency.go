@@ -146,16 +146,13 @@ func (r *Controller) restoreSessionVisibility(st *remoteDesktopState) {
 	}
 	st.softKB.pausedAt = time.Time{}
 	st.softKB.pausedForBackground = false
-	if st.connMeta.embeddedRPBlockID != "" {
-		r.host.FocusEmbeddedTab(st.connMeta.embeddedRPBlockID)
+	if st.connMeta.embeddedRPBlockID != "" && !r.host.HasDedicatedWindow() && r.embedInPanel(st) {
+		r.showMainWindow()
 	} else {
+		r.leavePanel(st)
 		_ = r.host.OpenDedicatedWindow(r.WindowTitle())
-		if dw := r.host.DedicatedWindow(); dw != nil && !dw.IsDestroyed() {
-			dw.Show()
-			dw.Focus()
-		}
-		r.bindRemoteDesktopLifecycle()
 	}
+	r.bindRemoteDesktopLifecycle()
 	r.applySessionResidencyTier(st)
 	if r.isActiveSession(st) && st.leaseID == "" && r.remoteDesktopCanAutoAcquire(st) && !st.leaseInput.acquiringLease && !st.busy {
 		r.remoteDesktopAcquireControl()
@@ -181,13 +178,15 @@ func (r *Controller) ParkActiveToBackground() {
 	st.cursorClip.pointerLock.release()
 	st.viewportHUD.pointerLocked = false
 	st.viewportHUD.pointerLockHintUntil = time.Time{}
+	// Before leaving the mini monitor, which would otherwise take a window
+	// that came from full screen back there just to hide it.
+	if dw := r.host.DedicatedWindow(); dw != nil && !dw.IsDestroyed() {
+		r.mini.hide(dw)
+	}
 	if st.appLib.miniMonitor.active {
 		r.exitRDFloatingPiPStateOnly(st)
 	}
 	st.setParked(rdParkUser)
-	if dw := r.host.DedicatedWindow(); dw != nil && !dw.IsDestroyed() {
-		dw.Hide()
-	}
 	r.applySessionResidencyTier(st)
 	r.syncRemoteDesktopNativeInteraction()
 	r.host.InvalidateAllWindows()
@@ -210,6 +209,7 @@ func (r *Controller) HandleDedicatedWindowCloseRequest() bool {
 	if r.host.AppQuitting() {
 		// The app is quitting or relaunching: the session ends with it
 		// instead of being parked in a process that is going away.
+		r.mini.beforeClose()
 		return false
 	}
 	st := r.remoteDesktopState()
@@ -748,11 +748,14 @@ func (r *Controller) renderRDReconnectingPill(c *ui.Context, ch rdChromePalette,
 	}
 	n := max(1, st.residency.reconnectAttempt)
 	msg := tx.RemoteDesktopReconnectingAttempt(strconv.Itoa(n))
-	topOffset := float32(12)
-	if st.appLib.miniMonitor.active {
-		topOffset = 40
+	mini := st.appLib.miniMonitor.active
+	wrap := ui.Row(c.Key("rd-reconnecting-pill-wrap")).Absolute().Left(12).Right(12)
+	if mini {
+		wrap.Bottom(10).Justify(ui.Center)
+	} else {
+		wrap.Top(12).Justify(ui.End)
 	}
-	ui.Box(c.Key("rd-reconnecting-pill-wrap")).Absolute().Top(topOffset).Right(12).Children(func() {
+	wrap.PassThrough().Children(func() {
 		ui.Row(c.Key("rd-reconnecting-pill")).Padding(6, 10).Gap(8).Radius(16).AlignItems(ui.Center).
 			Background(ui.RGBA(17, 19, 27, 0.88)).Border(0.5, ch.amber.Alpha(0.5)).
 			Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
@@ -767,6 +770,9 @@ func (r *Controller) renderRDReconnectingPill(c *ui.Context, ch rdChromePalette,
 			retryBtn.OnClick(func() {
 				r.TriggerImmediateReconnect(st.connMeta.sessionKey)
 			})
+			if mini {
+				return
+			}
 
 			discBtn := ui.ButtonBase(c.Key("rd-reconnect-disconnect-btn")).Height(22).Padding(0, 8).Radius(11).Center().
 				Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopDisconnect())

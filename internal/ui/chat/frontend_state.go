@@ -87,7 +87,6 @@ type agentFrontendCaches struct {
 	GitSummaryCache         map[string]*agentGitSummaryEntry
 	SkillsByProject         map[string][]agentproto.SkillMeta
 	SkillsLoading           map[string]bool
-	SkillsCacheGen          map[string]uint64
 	runtimeModeLimits       map[string]*agentRuntimeModeLimitEntry
 }
 

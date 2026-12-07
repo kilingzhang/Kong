@@ -159,7 +159,7 @@ func (h *gatewayHost) OpenSettings()                         { h.a.openSettings(
 func (h *gatewayHost) ClearBackgrounded()                    { h.a.backgrounded = false }
 func (h *gatewayHost) RelaunchForInstall()                   { h.a.shell().RelaunchForInstall() }
 func (h *gatewayHost) PreferencesChanged()                   { h.a.preferencesChanged() }
-func (h *gatewayHost) OnDevicePreferencesApplied()          { h.a.adoptDevicePreferences() }
+func (h *gatewayHost) OnDevicePreferencesApplied()           { h.a.adoptDevicePreferences() }
 func (h *gatewayHost) RefreshCreationStatus()                { h.a.creation.RefreshStatus() }
 func (h *gatewayHost) HandleCreationEvent(d json.RawMessage) { h.a.creation.HandleEvent(d) }
 func (h *gatewayHost) IsTestProcess() bool                   { return flag.Lookup("test.v") != nil }
@@ -260,12 +260,6 @@ func (h *gatewayHost) ApplyUsageSettingsEvent(sid string, st kongproto.UsageSett
 }
 func (h *gatewayHost) ApplyUsageRateLimitsEvent(sid string, lim kongproto.ProviderAccountLimits) {
 	h.a.usage.ApplyRateLimitsEvent(sid, lim)
-}
-func (h *gatewayHost) ApplyExtensionsSnapshot(exts []kongrpc.ExtensionStatusInfo, cat []kongrpc.OfficialCatalogEntry) {
-	h.a.subsystems.extUI.ApplySnapshot(exts, cat)
-}
-func (h *gatewayHost) HandleExtensionsChangedEvent(data json.RawMessage) {
-	h.a.subsystems.extUI.HandleExtensionsChangedEvent(data)
 }
 func (h *gatewayHost) HandleDeviceStateChangedEvent(sid string, data json.RawMessage) {
 	h.a.subsystems.simDevices.HandleStateChangedEvent(sid, data)
@@ -494,9 +488,6 @@ func (h *gatewayHost) AttachSession(sessionID string, hydrate bool) {
 }
 func (h *gatewayHost) SyncAgentAttachments()    { h.a.chatCtrl().SyncAgentAttachments() }
 func (h *gatewayHost) PruneStaleBlockSessions() { h.a.chatCtrl().PruneStaleBlockSessions() }
-func (h *gatewayHost) InvalidateAgentSkillsForServer(sid string) {
-	h.a.chatCtrl().InvalidateAgentSkillsForServer(sid)
-}
 func (h *gatewayHost) HandleServerDraftChangedEvent(nid string, raw json.RawMessage) {
 	h.a.chatCtrl().HandleServerDraftChangedEvent(nid, raw)
 }
@@ -528,7 +519,7 @@ func (h *gatewayHost) HandleRemoteDeviceSettingsEvent(sid string, ev kongrpc.Seq
 func (h *gatewayHost) SetRemoteProfiles(sid string, profiles []agentproto.ExecutionProfile) {
 	if st := h.a.settingsCtrl().RemoteDevices[sid]; st != nil {
 		st.Profiles = profiles
-		st.ExtCatalogState.ProfilesLoaded = true
+		st.ProfilesLoaded = true
 	}
 }
 func (h *gatewayHost) GetKongCLIState(serverID string) (gateway.KongCLIState, bool) {
@@ -645,4 +636,8 @@ func (a *app) handleServerOverlayUpdatedEvent(sid string, raw json.RawMessage) {
 	if sv.ContentSeq != beforeSeq {
 		a.invalidateAllWindows()
 	}
+}
+
+func (h *gatewayHost) HostBrowserPage(req kongproto.BrowserHostRequest) (kongproto.BrowserHostPageState, error) {
+	return h.a.hostBrowserPage(req)
 }

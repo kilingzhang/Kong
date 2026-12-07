@@ -49,7 +49,7 @@ func ReadingModeLabel(tx locales.Messages, mode string) string {
 	}
 }
 
-// RenderSummaryRow renders a single compact row for Phrase Translate in Plugins & Tools.
+// RenderSummaryRow renders a single compact row for Phrase Translate in Tools.
 func (c *Controller) RenderSummaryRow(ctx *ui.Context, p kit.Palette) {
 	tx := c.host.Tx(ctx)
 	target := c.host.EffectiveSettingsTarget()
@@ -61,17 +61,14 @@ func (c *Controller) RenderSummaryRow(ctx *ui.Context, p kit.Palette) {
 	modelsLen := len(c.TestProbe.Models)
 	c.Mu.Unlock()
 
-	ui.Row(ctx.Key("ext-bundle-card-translation")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center).Children(func() {
+	ui.Row(ctx.Key("tools-translation-row")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center).Children(func() {
 		ui.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(ctx).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(ctx, tx.ExtTransName()).FontSize(13).TextColor(p.Text).SingleLine()
-				kit.SettingsTagBadge(ctx, p, tx.ExtTransBuiltinBadge())
-			})
+			ui.Text(ctx, tx.ExtTransName()).FontSize(13).TextColor(p.Text).SingleLine()
 			ui.Text(ctx, tx.ExtTransSummary()).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
 		})
 		ui.Row(ctx).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 			enabledVal := tp.Enabled
-			sw := kit.SettingsSwitchKeyed(ctx.Key("ext-enable-sw-translation"), &enabledVal).Label(tx.ExtPluginEnable())
+			sw := kit.SettingsSwitchKeyed(ctx.Key("tools-translation-enable"), &enabledVal).Label(tx.ExtTransName())
 			sw.OnChange(func() {
 				c.CommitPluginConfig(target, func(tr *kongproto.NodeTranslationServiceConfig) {
 					tr.Plugin.Enabled = enabledVal
@@ -81,9 +78,9 @@ func (c *Controller) RenderSummaryRow(ctx *ui.Context, p kit.Palette) {
 				}
 				c.host.InvalidateAllWindows()
 			})
-			cfgBtn := kit.SettingsButton(ctx, "ext-config-btn-translation", p, tx.ToolsConfigureAction())
+			cfgBtn := kit.SettingsButton(ctx, "tools-translation-configure", p, tx.ToolsConfigureAction())
 			cfgBtn.OnClick(func() {
-				c.host.NavigateSubpage("plugin_translation")
+				c.host.NavigateSubpage("translation")
 			})
 		})
 	})
@@ -132,8 +129,8 @@ func (c *Controller) RenderSettingsMainCard(ctx *ui.Context, p kit.Palette, _ ui
 	testMsg := c.TestProbe.TestMsg
 	c.Mu.Unlock()
 
-	ui.Column(ctx.Key("ext-bundle-card-translation")).FillWidth().Padding(12, 16).Gap(10).Children(func() {
-		c.renderMainCardHeader(ctx, p, t, tx, tp, st)
+	ui.Column(ctx.Key("translation-main-card")).FillWidth().Padding(12, 16).Gap(10).Children(func() {
+		c.renderMainCardHeader(ctx, p, tx, tp, st)
 		if !tp.Enabled {
 			return
 		}
@@ -143,19 +140,14 @@ func (c *Controller) RenderSettingsMainCard(ctx *ui.Context, p kit.Palette, _ ui
 	})
 }
 
-func (c *Controller) renderMainCardHeader(ctx *ui.Context, p kit.Palette, t *ui.Theme, tx locales.Messages, tp prefs.TranslationPluginPreferences, st settingsCardState) {
-	ui.Row(ctx.Key("ext-bundle-hdr-translation")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+func (c *Controller) renderMainCardHeader(ctx *ui.Context, p kit.Palette, tx locales.Messages, tp prefs.TranslationPluginPreferences, st settingsCardState) {
+	ui.Row(ctx.Key("translation-main-header")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Column(ctx).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(ctx).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(ctx, tx.ExtTransName()).FontSize(13.5).FontWeight(600).TextColor(p.Text).SingleLine()
-				ui.Box(ctx).Padding(2, 6).Radius(5).Background(p.SurfaceSubtle).Border(0.5, t.Text.Alpha(.10)).Children(func() {
-					ui.Text(ctx, tx.ExtTransBuiltinBadge()).FontSize(11).TextColor(p.Muted).SingleLine()
-				})
-			})
+			ui.Text(ctx, tx.ExtTransName()).FontSize(13.5).FontWeight(600).TextColor(p.Text).SingleLine()
 			ui.Text(ctx, tx.ExtTransSummary()).FontSize(12).TextColor(p.Muted)
 		})
 		enabledVal := tp.Enabled
-		sw := kit.SettingsSwitchKeyed(ctx.Key("ext-enable-sw-translation"), &enabledVal).Label(tx.ExtPluginEnable())
+		sw := kit.SettingsSwitchKeyed(ctx.Key("translation-main-enable"), &enabledVal).Label(tx.ExtTransName())
 		sw.OnChange(func() {
 			c.CommitPluginConfig(st.target, func(tr *kongproto.NodeTranslationServiceConfig) {
 				tr.Plugin.Enabled = enabledVal

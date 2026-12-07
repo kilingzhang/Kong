@@ -113,7 +113,6 @@ func stripMeshNodeHeavyData(nodes []kongrpc.MeshNodeSummary) []kongrpc.MeshNodeS
 		n.AgentIndex = agentproto.IndexSnapshot{}
 		n.Terminals = nil
 		n.Drafts = nil
-		n.Extensions = nil
 		n.AccountLimits = nil
 		out[i] = n
 	}

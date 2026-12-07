@@ -1,0 +1,6 @@
+*
+!.gitignore
+config.json
+artifacts/*
+!artifacts/document/
+artifacts/document/*/.artifact-id

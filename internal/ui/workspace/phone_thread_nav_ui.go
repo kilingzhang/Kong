@@ -634,30 +634,6 @@ func (w *Controller) buildPhoneFocusedPaneOverflowActions(tx locales.Messages, b
 				Run:   func() { w.host.TerminalClearBlock(blk.ID, blk.TerminalID) },
 			},
 		}
-	case kit.BlockKindExplorer:
-		hidIc := kit.EyeIcon
-		hidLbl := tx.ExplorerShowHidden()
-		if blk.ExplorerShowHidden {
-			hidIc = kit.EyeSlashIcon
-			hidLbl = tx.ExplorerHideHidden()
-		}
-		refIc := kit.RefreshIcon
-		return []kit.ActionSheetItem{
-			{
-				Label:   hidLbl,
-				Icon:    &hidIc,
-				Checked: blk.ExplorerShowHidden,
-				Run: func() {
-					blk.ExplorerShowHidden = !blk.ExplorerShowHidden
-					w.host.InvalidateAllWindows()
-				},
-			},
-			{
-				Label: tx.ExplorerRefresh(),
-				Icon:  &refIc,
-				Run:   func() { w.host.RefreshExplorerPane(blk.ID) },
-			},
-		}
 	case kit.BlockKindGitChanges:
 		wrapIc := kit.WrapLinesIcon
 		refIc := kit.RefreshIcon

@@ -266,3 +266,22 @@ func TestTerminalStepKeyboardFocusRetryCap(t *testing.T) {
 		t.Fatalf("expected 11 active StepKeyboardFocus attempts (0..10 retries), got %d", steps)
 	}
 }
+
+func TestWebLinksFromAnotherMacsTerminalOpenThere(t *testing.T) {
+	host := newFakeHost()
+	host.blocks["term-remote"] = BlockMeta{BlockID: "term-remote", ServerID: "host:mac"}
+	host.remote = map[string]bool{"term-remote": true}
+	c := New(host)
+
+	if !c.OpenLink("term-remote", "http://localhost:3000/") {
+		t.Fatal("a web link from another Mac's terminal was left to this Mac's browser")
+	}
+	if len(host.browserOpens) != 1 || host.browserOpens[0] != [3]string{"term-remote", "host:mac", "http://localhost:3000/"} {
+		t.Fatalf("opened %v", host.browserOpens)
+	}
+
+	host.blocks["term-local"] = BlockMeta{BlockID: "term-local"}
+	if c.OpenLink("term-local", "https://example.com/") || len(host.browserOpens) != 1 {
+		t.Fatal("a local terminal's web link no longer goes to the system browser")
+	}
+}

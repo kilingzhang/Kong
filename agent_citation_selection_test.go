@@ -325,7 +325,7 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 	}
 }
 
-// registerChatSelectionAction registers a plugin or feature action provider into
+// registerChatSelectionAction registers a feature action provider into
 // the floating chat text-selection tool card.
 func (a *app) registerChatSelectionAction(provider chat.ChatSelectionActionProvider) {
 	if a == nil || provider == nil {

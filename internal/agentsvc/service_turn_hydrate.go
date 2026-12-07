@@ -383,7 +383,7 @@ func (s *Service) hydrateWithoutProviderHistory(res agentproto.HydrateResult) ag
 	remaining := hydrateBudgetBytes - baseSize
 	for i := len(records) - 1; i >= 0; i-- {
 		rec := records[i]
-		if rec.Item == nil || (rec.Item.ArtifactCard == nil && rec.Item.ExtensionEvent == nil && rec.Meta.Module != "resource_protection") {
+		if rec.Item == nil || rec.Meta.Module != "resource_protection" {
 			continue
 		}
 		entry := agentproto.SupplementalHistoryItem{TurnID: rec.TurnID, Item: *rec.Item}

@@ -289,8 +289,6 @@ func (g *Manager) ApplyConnectedGateway(gw Client, boot kongrpc.BootstrapOutput,
 	g.ApplyBootstrapSnapshot(boot)
 	g.AcceptServerStatus(boot.ServerStatus)
 	g.srv.LastErr = ""
-	g.srv.Plugins = boot.Plugins
-	g.host.ApplyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
 	g.ApplyServerState(boot.State)
 	g.host.OnAgentServerConnected(g.ResolveBootstrapAgentIndex(boot), sameEpoch)
 	g.host.OnTerminalsServerConnected(boot.Terminals)
@@ -333,8 +331,6 @@ func (g *Manager) ApplyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.Boot
 	g.ApplyBootstrapSnapshot(boot)
 	g.AcceptServerStatus(boot.ServerStatus)
 	g.srv.LastErr = ""
-	g.srv.Plugins = boot.Plugins
-	g.host.ApplyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
 	g.ApplyServerState(boot.State)
 	g.host.ReconcileAgentServerConnected(g.ResolveBootstrapAgentIndex(boot), sameEpoch, !sameEpoch)
 	g.host.OnTerminalsServerConnected(boot.Terminals)

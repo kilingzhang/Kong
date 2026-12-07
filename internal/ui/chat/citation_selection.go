@@ -2,9 +2,7 @@ package chat
 
 import (
 	"kong/internal/client/gateway"
-	"fmt"
 	citpkg "kong/internal/citation"
-	"path/filepath"
 	"sort"
 	"strings"
 	"unicode"
@@ -14,7 +12,6 @@ import (
 
 	"kong/locales"
 
-	"kong/internal/pathfmt"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 )
@@ -144,6 +141,27 @@ func builtInCiteSelectionAction(a *Controller, tx locales.Messages, blk *kit.UIB
 	if targetChat == nil {
 		return nil
 	}
+	if sel.Source.FilePath != "" {
+		label := tx.AgentAddToChat()
+		tooLong := sel.Source.StartLine == 0 && citpkg.RuneLen(sel.Text) > citpkg.MaxTextLength
+		if tooLong {
+			label = tx.AgentCitationTooLong()
+		}
+		return &ChatSelectionAction{
+			ID:       "cite",
+			Label:    label,
+			Tooltip:  label,
+			Icon:     &kit.AgentPaperclipIcon,
+			Disabled: tooLong,
+			Order:    10,
+			OnInvoke: func(c *ui.Context, _ *kit.UIBlock, _ *PaneView, selCtx ChatSelectionContext) {
+				a.AddFileToChat(c, targetChat, selCtx.Source, selCtx.Text)
+				if selCtx.Clear != nil {
+					selCtx.Clear()
+				}
+			},
+		}
+	}
 	label := tx.AgentCiteSelection()
 	return &ChatSelectionAction{
 		ID:      "cite",
@@ -156,6 +174,21 @@ func builtInCiteSelectionAction(a *Controller, tx locales.Messages, blk *kit.UIB
 			a.citePanelSelectionToChat(c, targetChat, selCtx)
 		},
 	}
+}
+
+// joinPanelSelection joins exactly what is selected in a panel, one line per
+// paragraph, with indentation intact.
+func joinPanelSelection(parts []ui.SelectedText) string {
+	lines := make([]string, 0, len(parts))
+	for _, part := range parts {
+		runes := []rune(part.Text)
+		from := max(0, min(part.Start, len(runes)))
+		to := max(from, min(part.End, len(runes)))
+		if line := strings.TrimRight(string(runes[from:to]), " \t\r\n"); line != "" {
+			lines = append(lines, strings.TrimLeft(line, "\r\n"))
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func joinSelectedTextParts(parts []ui.SelectedText) string {
@@ -418,6 +451,8 @@ func (a *Controller) DestroyPanelSelection(blockID string) {
 	}
 }
 
+type panelSelectionHandleKey struct{}
+
 // attachPanelSelectable wires a MyGo Selectable() container in a right-panel or
 // split pane to the shared floating selection toolbar.
 func (a *Controller) AttachPanelSelectable(c *ui.Context, blockID string, source kit.TextSelectionSource, el ui.Element) {
@@ -426,14 +461,16 @@ func (a *Controller) AttachPanelSelectable(c *ui.Context, blockID string, source
 	}
 	hostID := a.selectionHostBlockID(blockID)
 	elID := el.ID()
-	var localHandle ui.Handle
-	el.Bind(&localHandle)
+	// The handle lives with the element, so the toolbar can still find the
+	// selection on later frames.
+	handle := ui.Local(el, panelSelectionHandleKey{}, func() ui.Handle { return ui.Handle{} })
+	el.Bind(handle)
 	el.OnSelectionChange(func(parts []ui.SelectedText) {
 		st := a.EnsurePanelSelection(hostID)
 		if st == nil {
 			return
 		}
-		joined := joinSelectedTextParts(parts)
+		joined := joinPanelSelection(parts)
 		if joined == "" {
 			if !st.EditorBound && st.elID == elID && st.Text != "" {
 				st.Text = ""
@@ -443,14 +480,14 @@ func (a *Controller) AttachPanelSelectable(c *ui.Context, blockID string, source
 			}
 			return
 		}
-		st.elHandle = localHandle
+		st.elHandle = *handle
 		st.elID = elID
 		st.Text = joined
 		st.rects = nil
 		st.EditorBound = false
 		st.Source = source
 		st.clearFn = func() {
-			if target := c.Resolve(localHandle); target.Valid() {
+			if target := c.Resolve(*handle); target.Valid() {
 				target.ClearSelection()
 			}
 			st.Text = ""
@@ -478,8 +515,8 @@ func (a *Controller) SyncPanelEditorSelection(c *ui.Context, blockID string, sou
 		}
 		return
 	}
-	text := strings.TrimSpace(ed.SelectedText())
-	if text == "" {
+	text := strings.Trim(ed.SelectedText(), "\r\n")
+	if strings.TrimSpace(text) == "" {
 		if st := a.PanelSelections[hostID]; st != nil && st.EditorBound {
 			st.Text = ""
 			st.rects = nil
@@ -585,103 +622,30 @@ func (a *Controller) resolveSelectionTargetChat(blk *kit.UIBlock, ownerChat *kit
 			return b
 		}
 	}
-	for _, b := range a.Host.WorkspaceLayout().Blocks {
-		if b != nil && b.Kind == kit.BlockKindAgentChat {
-			return b
-		}
-	}
-	return nil
+	return a.PrimaryChatBlockInWindow(a.Host.WorkspaceLayout().ActiveWindow())
 }
 
-func FormatPanelSelectionCitation(sel ChatSelectionContext, projectRoot string) string {
-	text := strings.TrimSpace(sel.Text)
+// FormatPanelSelectionQuote quotes a selection that has no file behind it.
+func FormatPanelSelectionQuote(text string) string {
+	text = strings.TrimSpace(text)
 	if text == "" {
 		return ""
 	}
-	if sel.Source.FilePath != "" {
-		displayPath := kit.FirstNonEmptyString(kit.RelPath(projectRoot, sel.Source.FilePath), pathfmt.ShortenHome(sel.Source.FilePath))
-		header := displayPath
-		if sel.Source.StartLine > 0 {
-			if sel.Source.EndLine > sel.Source.StartLine {
-				header = fmt.Sprintf("%s:%d-%d", displayPath, sel.Source.StartLine, sel.Source.EndLine)
-			} else {
-				header = fmt.Sprintf("%s:%d", displayPath, sel.Source.StartLine)
-			}
-		}
-		lang := strings.TrimPrefix(strings.ToLower(filepath.Ext(sel.Source.FilePath)), ".")
-		switch lang {
-		case "markdown":
-			lang = "md"
-		case "htm":
-			lang = "html"
-		}
-		if sel.Source.Kind == "diff" && lang == "" {
-			lang = "diff"
-		}
-		var b strings.Builder
-		b.WriteString(header)
-		b.WriteString("\n```")
-		if lang != "" {
-			b.WriteString(lang)
-		}
-		b.WriteByte('\n')
-		b.WriteString(text)
-		if !strings.HasSuffix(text, "\n") {
-			b.WriteByte('\n')
-		}
-		b.WriteString("```\n")
-		return b.String()
-	}
-	lines := strings.Split(text, "\n")
-	var b strings.Builder
-	for _, ln := range lines {
-		b.WriteString("> ")
-		b.WriteString(ln)
-		b.WriteByte('\n')
-	}
-	return b.String()
+	return "> " + strings.ReplaceAll(text, "\n", "\n> ") + "\n"
 }
 
 func (a *Controller) citePanelSelectionToChat(c *ui.Context, targetChat *kit.UIBlock, sel ChatSelectionContext) {
 	if a == nil || targetChat == nil {
 		return
 	}
-	pv := a.State.EnsurePaneView(targetChat.ID)
-	if pv == nil {
+	quoted := FormatPanelSelectionQuote(sel.Text)
+	if quoted == "" {
 		return
 	}
-	_, root, _, _ := a.Host.AgentBlockEffectiveServerAndRoot(targetChat)
-	formatted := FormatPanelSelectionCitation(sel, root)
-	if formatted == "" {
-		return
-	}
-	el := c.Resolve(pv.CompFocus.ComposerHandle)
-	runes := []rune(pv.Draft)
-	start, end := len(runes), len(runes)
-	if el.Valid() {
-		start, end = el.TextSelection()
-		start = max(0, min(start, len(runes)))
-		end = max(start, min(end, len(runes)))
-	}
-	insert := formatted
-	if start > 0 && runes[start-1] != '\n' {
-		insert = "\n" + insert
-	}
-	if el.Valid() {
-		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: start, End: end, Text: insert}
-		el.Focus()
-	} else {
-		pv.Draft = string(runes[:start]) + insert + string(runes[end:])
-	}
+	a.insertIntoComposer(c, targetChat, quoted, "\n")
 	if sel.Clear != nil {
 		sel.Clear()
 	}
-	if a.Host.WorkspaceLayout() != nil {
-		if win := a.Host.WorkspaceLayout().ActiveWindow(); win != nil {
-			win.FocusedBlockID = targetChat.ID
-		}
-	}
-	c.Invalidate()
 }
 
 func (a *Controller) RenderPanelSelectionOverlay(c *ui.Context, host ui.Element, args PanelSelectionOverlayArgs) {
@@ -726,8 +690,8 @@ func (a *Controller) RenderPanelSelectionOverlay(c *ui.Context, host ui.Element,
 			},
 		})
 	}
-	selText := strings.TrimSpace(st.Text)
-	if selText == "" {
+	selText := strings.Trim(st.Text, "\r\n")
+	if strings.TrimSpace(selText) == "" {
 		return
 	}
 	hostBounds := host.Bounds()
@@ -876,19 +840,15 @@ func (a *Controller) renderSelectionToolbarBar(c *ui.Context, host ui.Element, a
 		selCenterX := (selMinX+selMaxX)/2 - hostBounds.X
 		x = max(inset, min(selCenterX-width/2, hostBounds.W-width-inset))
 		// Place cleanly below the selection handle, keeping above composer/IME.
-		bottomReserve := float32(inset)
-		if !a.Host.Viewport().DockedComposer && pv != nil && pv.ComposerH > 0 {
-			bottomReserve = max(float32(inset), pv.ComposerH+12)
-		}
 		y = selBottom + vertGap - hostBounds.Y
-		if y+height+bottomReserve > hostBounds.H {
+		if y+height+inset > hostBounds.H {
 			// If no room below selection, prefer above the native iOS Copy/Select All
 			// bar (~48pt tall) when space permits; otherwise dock above composer.
 			aboveNativeBar := selTop - height - 56 - hostBounds.Y
 			if aboveNativeBar >= inset {
 				y = aboveNativeBar
 			} else {
-				y = max(inset, hostBounds.H-height-bottomReserve)
+				y = max(inset, hostBounds.H-height-inset)
 			}
 		}
 	}

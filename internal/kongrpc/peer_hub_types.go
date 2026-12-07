@@ -51,12 +51,11 @@ type MeshNodeSummary struct {
 	Terminals            []kongproto.SessionInfo             `json:"terminals,omitempty"`
 	Drafts               map[string]agentproto.ComposerDraft `json:"drafts"`
 	NodeConfig           *kongproto.NodeConfig               `json:"node_config,omitempty"`
-	Extensions           []ExtensionStatusInfo               `json:"extensions,omitempty"`
 	AccountLimits        []kongproto.ProviderAccountLimits   `json:"account_limits,omitempty"`
 }
 
 // MeshNodesListInput configures mesh.nodes.list. When StatusOnly is true, heavy
-// per-node AgentIndex/Terminals/Drafts/Extensions fields are omitted.
+// per-node AgentIndex/Terminals/Drafts fields are omitted.
 type MeshNodesListInput struct {
 	StatusOnly bool `json:"status_only,omitempty"`
 }

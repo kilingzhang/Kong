@@ -43,7 +43,7 @@ func ControlDiagnosticIdentifier(value string) string {
 }
 
 // ControlDiagnosticErrorCode retains standard API codes without recording
-// arbitrary values from remote servers or extensions.
+// arbitrary values from remote servers.
 func ControlDiagnosticErrorCode(code string) string {
 	switch code {
 	case kongproto.ErrCodeBadRequest, kongproto.ErrCodeNotFound, kongproto.ErrCodeMethodNotFound, kongproto.ErrCodeConflict, kongproto.ErrCodeNotSupported,

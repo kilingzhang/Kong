@@ -59,16 +59,12 @@ func TestNodeConfigProxyValidationStatusAndSubprocessEnv(t *testing.T) {
 		}
 		return ""
 	}
-	extEnv := srv.extMgr.isolatedExtensionEnv("artideck", t.TempDir(), "/usr/bin/node", "", "", "timeline_card_only")
-	if got := lookupEnv(extEnv, "HTTPS_PROXY"); got != "http://127.0.0.1:7890" {
-		t.Fatalf("extension HTTPS_PROXY = %q, want http://127.0.0.1:7890", got)
-	}
-	if np := lookupEnv(extEnv, "NO_PROXY"); !strings.Contains(np, "internal.example") || !strings.Contains(np, "127.0.0.1") {
-		t.Fatalf("extension NO_PROXY = %q", np)
-	}
 	agentEnv, _ := srv.agent.BuildBaseEnvironment(t.Context())
 	if got := lookupEnv(agentEnv, "HTTPS_PROXY"); got != "http://127.0.0.1:7890" {
 		t.Fatalf("agent HTTPS_PROXY = %q, want http://127.0.0.1:7890", got)
+	}
+	if np := lookupEnv(agentEnv, "NO_PROXY"); !strings.Contains(np, "internal.example") || !strings.Contains(np, "127.0.0.1") {
+		t.Fatalf("agent NO_PROXY = %q", np)
 	}
 
 	// Off mode strips proxy env from subprocesses and reports inactive.
@@ -83,8 +79,8 @@ func TestNodeConfigProxyValidationStatusAndSubprocessEnv(t *testing.T) {
 	if st.Proxy == nil || st.Proxy.Active || st.Proxy.Mode != kongproto.ProxyModeOff {
 		t.Fatalf("unexpected off ServerStatus.Proxy: %+v", st.Proxy)
 	}
-	extEnvOff := srv.extMgr.isolatedExtensionEnv("artideck", t.TempDir(), "/usr/bin/node", "", "", "timeline_card_only")
-	if got := lookupEnv(extEnvOff, "HTTPS_PROXY"); got != "" {
-		t.Fatalf("off mode left extension HTTPS_PROXY=%q", got)
+	agentEnvOff, _ := srv.agent.BuildBaseEnvironment(t.Context())
+	if got := lookupEnv(agentEnvOff, "HTTPS_PROXY"); got != "" {
+		t.Fatalf("off mode left agent HTTPS_PROXY=%q", got)
 	}
 }

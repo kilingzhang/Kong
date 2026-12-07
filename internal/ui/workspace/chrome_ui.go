@@ -5,7 +5,6 @@ import (
 	"github.com/egoist/mygo/ui"
 		"kong/internal/ui/kit"
 	"kong/locales"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -634,18 +633,6 @@ func (w *Controller) ReconcilePaneProjectPicker(blk *kit.UIBlock) {
 }
 
 func (w *Controller) BlockTitle(tx locales.Messages, blk *kit.UIBlock) string {
-	if blk != nil && blk.Kind == kit.BlockKindExplorer {
-		return w.host.ExplorerRootLabel(blk.ID)
-	}
-	if blk != nil && blk.Kind == kit.BlockKindFilePreview {
-		if blk.TurnDiffSessionID != "" {
-			return tx.AgentTurnDiffTitle()
-		}
-		if blk.FilePath != "" {
-			return filepath.Base(blk.FilePath)
-		}
-		return tx.FilePreviewPaneTitle()
-	}
 	if blk != nil && blk.Kind == kit.BlockKindTerminal {
 		return w.host.TerminalBlockTitle(tx, blk)
 	}
@@ -682,15 +669,6 @@ func (w *Controller) BlockTitle(tx locales.Messages, blk *kit.UIBlock) string {
 }
 
 func (w *Controller) BlockIcon(blk *kit.UIBlock) kit.IconRef {
-	if blk != nil && blk.Kind == kit.BlockKindExplorer {
-		return kit.ExplorerIcon
-	}
-	if blk != nil && blk.Kind == kit.BlockKindFilePreview {
-		if blk.TurnDiffSessionID != "" {
-			return kit.DiffIcon
-		}
-		return kit.FilePreviewIconForPath(blk.FilePath)
-	}
 	if blk != nil && blk.Kind == kit.BlockKindTerminal {
 		return kit.TerminalIcon
 	}

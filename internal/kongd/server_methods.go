@@ -68,8 +68,7 @@ func (s *Server) statusLocked(caller *kongproto.Principal) kongproto.ServerStatu
 		ExitEmpty:       s.cfg.ExitEmpty,
 		ClientCount:     len(s.clients),
 		Config: kongproto.ConfigSummary{
-			Generation:  s.configGen,
-			PluginCount: len(s.listPluginsLocked()),
+			Generation: s.configGen,
 		},
 		Listeners:     slices.Clone(s.listeners),
 		You:           youCopy,
@@ -230,17 +229,11 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 		}
 	}
 	var hosts []kongproto.HostRecord
-	var extSnap kongrpc.PluginCatalogOutput
 	if !in.Lite {
 		if !isMeshPeer && s.transports.hosts != nil {
 			if hOut, hErr := s.transports.hosts.list(sameUserManagement(p)); hErr == nil {
 				hosts = filterSelfHostRecords(hOut.Hosts, s.hostID)
 			}
-		}
-		if s.extMgr != nil {
-			extSnap = s.extMgr.CatalogSnapshot(ctx)
-		} else {
-			extSnap.Catalog = kongrpc.BuiltInExtensionCatalog()
 		}
 	}
 	omitArch := in.OmitArchived || isMeshPeer
@@ -315,13 +308,10 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 		}
 	}
 	if !in.Lite {
-		out.Extensions = extSnap.Extensions
 		out.NodeConfig = nodeCfg
 		out.Drafts = drafts
 		out.AccountLimits = accountLimits
 		if !isMeshPeer {
-			out.Plugins = s.listPluginsLocked()
-			out.ExtCatalog = extSnap.Catalog
 			out.Hosts = hosts
 			out.MeshProfile = meshProf
 			out.WorkspaceLayout = wsLayout
@@ -409,12 +399,8 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongprot
 		s.mu.Lock()
 		s.configGen++
 		gen := s.configGen
-		plugins := s.listPluginsLocked()
 		s.mu.Unlock()
-		return marshalResp(map[string]any{
-			"generation": gen,
-			"plugins":    plugins,
-		})
+		return marshalResp(map[string]any{"generation": gen})
 
 	case "help.all":
 		return marshalResp(s.buildHelpObject())
@@ -465,6 +451,11 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kon
 	if err := json.Unmarshal(payload, &in); err != nil || in.Action == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "action is required")
 	}
+	if in.Action == kongproto.BrowserHostAction {
+		// Hosted pages act with this host's sign-ins: only the browserhost
+		// methods, which check remote control permission, may ask for them.
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Use the browserhost methods to open pages.")
+	}
 
 	s.mu.Lock()
 	var target *clientState
@@ -511,19 +502,24 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kon
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Remote Control is disabled in the target client.")
 	}
 
+	var requester kongproto.ClientSummary
+	if cc != nil && cc.client != nil {
+		requester = s.clientSummaryLocked(cc.client)
+	} else {
+		requester = kongproto.ClientSummary{ClientID: "server", Connected: true, Principal: p}
+	}
+	return s.performOnClientLocked(ctx, target, requester, in.Action, in.Args)
+}
+
+// performOnClientLocked sends action to target's UI as a reverse RPC and waits
+// for its client.reply. The caller holds s.mu, which this releases.
+func (s *Server) performOnClientLocked(ctx context.Context, target *clientState, requester kongproto.ClientSummary, action string, args json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	reqID := "perform:" + randomHex(12)
 	replyCh := make(chan kongproto.ClientReplyInput, 1)
 	targetConn := target.ActiveConn
 	s.pendingPerforms[reqID] = pendingPerformEntry{
 		target: targetConn,
 		ch:     replyCh,
-	}
-
-	var requester kongproto.ClientSummary
-	if cc != nil && cc.client != nil {
-		requester = s.clientSummaryLocked(cc.client)
-	} else {
-		requester = kongproto.ClientSummary{ClientID: "server", Connected: true, Principal: p}
 	}
 	s.mu.Unlock()
 
@@ -535,8 +531,8 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kon
 
 	evBytes, _ := json.Marshal(kongproto.ClientPerformEvent{
 		RequestID: reqID,
-		Action:    in.Action,
-		Args:      in.Args,
+		Action:    action,
+		Args:      args,
 		Requester: requester,
 	})
 	targetConn.enqueueEvent("client_perform_requested", evBytes)

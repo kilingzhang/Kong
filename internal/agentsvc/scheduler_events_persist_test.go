@@ -4,7 +4,6 @@ package agentsvc
 
 import (
 	"context"
-	"encoding/json"
 	"kong/internal/agentproto"
 	"testing"
 )
@@ -102,48 +101,27 @@ func TestSchedulerEventsPersistAcrossServiceRestartAndHydrate(t *testing.T) {
 	}
 }
 
-func TestArtideckReviewHydratesBeforeProviderHistory(t *testing.T) {
+func TestRetiredPluginCardsAreDroppedOnLoad(t *testing.T) {
 	svc, err := New(Options{StateDir: t.TempDir(), Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer svc.Close()
-	root := t.TempDir()
-	proj, _, err := svc.AddProject("Review", root)
+	proj, _, err := svc.AddProject("Cards", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, _, err := svc.CreateSession(proj.ID, "Document", "", "")
+	session, _, err := svc.CreateSession(proj.ID, "Old chat", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
-	empty, err := svc.HydrateSession(ctx, session.ID)
-	if err != nil {
+	raw := `[{"id":"card","turn_id":"t1","meta":{"module":"extension","event_kind":"card","title":"Old card"},"item":{"id":"card","kind":"card"}},` +
+		`{"id":"goal","turn_id":"t1","meta":{"module":"goal","event_kind":"goal_set","title":"Goal activated"}}]`
+	if err := svc.db.PutEngineSessionState("scheduler_events", schedulerEventsSessionKey(session.ID), raw, 1); err != nil {
 		t.Fatal(err)
 	}
-	encoded, err := json.Marshal(empty)
-	var decoded agentproto.HydrateResult
-	if err != nil || json.Unmarshal(encoded, &decoded) != nil || decoded.SupplementalItems == nil {
-		t.Fatalf("empty additive history must survive transfer: %+v, %v", decoded, err)
-	}
-	notice, err := svc.NotifyExtensionArtifact(ctx, agentproto.NotifyArtifactInput{
-		PluginID: "artideck", SessionID: session.ID, ProjectRoot: root,
-		Artifact: agentproto.ArtifactCardMeta{Kind: "document", Slug: "review"},
-	}, "timeline_card_only")
-	if err != nil {
-		t.Fatal(err)
-	}
-	hyd, err := svc.HydrateSession(ctx, session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(hyd.Turns) != 0 || len(hyd.SupplementalItems) != 1 || hyd.SupplementalItems[0].Item.ID != notice.ItemID {
-		t.Fatalf("expected a supplemental review before provider history is available: %+v", hyd)
-	}
-	hyd.SupplementalItems[0].Item.ArtifactCard.Status = "client-change"
-	next, err := svc.HydrateSession(ctx, session.ID)
-	if err != nil || len(next.SupplementalItems) != 1 || next.SupplementalItems[0].Item.ArtifactCard.Status != "ready" {
-		t.Fatalf("the returned review shared mutable state with its source: %+v, %v", next.SupplementalItems, err)
+	records := svc.loadPersistedSchedulerEvents(session.ID)
+	if len(records) != 1 || records[0].ID != "goal" {
+		t.Fatalf("want only the goal event, got %+v", records)
 	}
 }

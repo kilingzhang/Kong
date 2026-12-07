@@ -8,9 +8,8 @@ import (
 	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
-	"slices"
-	"sync"
 	"testing"
+	"time"
 )
 
 type stubClaudeConfigDirDriver struct {
@@ -31,42 +30,6 @@ func (d stubClaudeConfigDirDriver) Close() error                              { 
 func (d stubClaudeConfigDirDriver) ResolveConfigDirForInstance(string) string { return d.cfgDir }
 func (d stubClaudeConfigDirDriver) AllConfigDirs() []string                   { return []string{d.cfgDir} }
 
-type stubProjectionExtBridge struct {
-	mu          sync.Mutex
-	active      bool
-	skillSpecs  []ExtensionSkillDirSpec
-	claudeViews []string
-	skillViews  []string
-}
-
-func (b *stubProjectionExtBridge) HasActiveExtensions() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.active
-}
-func (b *stubProjectionExtBridge) EnabledSkillDirs(string, string) []ExtensionSkillDirSpec {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return slices.Clone(b.skillSpecs)
-}
-func (b *stubProjectionExtBridge) ClaudePluginViewDirs(string, string) []string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return slices.Clone(b.claudeViews)
-}
-func (b *stubProjectionExtBridge) SkillViewDirs(string, string) []string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return slices.Clone(b.skillViews)
-}
-func (b *stubProjectionExtBridge) RunBeforeTurnStart(context.Context, ExtensionBeforeTurnInput) ([]ExtensionContextBlock, error) {
-	return nil, nil
-}
-func (b *stubProjectionExtBridge) NotifyStepObserved(ExtensionStepInput)        {}
-func (b *stubProjectionExtBridge) NotifyApprovalRequest(ExtensionApprovalInput) {}
-func (b *stubProjectionExtBridge) NotifyTurnSettled(ExtensionSettledInput)      {}
-func (b *stubProjectionExtBridge) EnsureSessionMonitors(string, string, string) {}
-
 func writeSkillMD(t *testing.T, root, folder, name, desc string) string {
 	t.Helper()
 	dir := filepath.Join(root, folder)
@@ -83,9 +46,6 @@ func writeSkillMD(t *testing.T, root, folder, name, desc string) string {
 func TestAntigravitySkillConfigProjectionAndDirtyCheck(t *testing.T) {
 	stateDir := t.TempDir()
 	homeDir := t.TempDir()
-	extSkillsRoot := filepath.Join(t.TempDir(), "artideck-skills")
-	writeSkillMD(t, extSkillsRoot, "artifacts", "artifacts", "Artifacts skill")
-	writeSkillMD(t, extSkillsRoot, "interface-craft", "interface-craft", "Interface craft skill")
 	writeSkillMD(t, filepath.Join(homeDir, ".agents", "skills"), "global-agents", "global-agents", "Universal skill")
 
 	userSkillsJSON := filepath.Join(homeDir, ".gemini", "config", "skills.json")
@@ -105,17 +65,6 @@ func TestAntigravitySkillConfigProjectionAndDirtyCheck(t *testing.T) {
 	}
 	defer svc.Close()
 
-	bridge := &stubProjectionExtBridge{
-		active: true,
-		skillSpecs: []ExtensionSkillDirSpec{{
-			PluginID:     "artideck",
-			Dir:          extSkillsRoot,
-			Scope:        "extension:artideck",
-			IncludeNames: []string{"interface-craft", "artifacts"},
-		}},
-	}
-	svc.SetExtensionBridge(bridge)
-
 	// Materialize Antigravity profile config/skills.json.
 	svc.syncAntigravitySkillConfig(true)
 	skillsJSONPath := filepath.Join(svc.AntigravityProfileRootDir(), "config", "skills.json")
@@ -130,32 +79,18 @@ func TestAntigravitySkillConfigProjectionAndDirtyCheck(t *testing.T) {
 	if len(doc.Inherits) != 1 || doc.Inherits[0].Path != userSkillsJSON {
 		t.Fatalf("expected user skills.json in inherits, got %+v", doc.Inherits)
 	}
-	if len(doc.Entries) != 2 {
-		t.Fatalf("expected 2 entries (~/.agents/skills + artideck), got %+v", doc.Entries)
-	}
-	if doc.Entries[0].Path != filepath.Join(homeDir, ".agents", "skills") || len(doc.Entries[0].IncludeOnly) != 0 {
-		t.Fatalf("unexpected first entry: %+v", doc.Entries[0])
-	}
-	if doc.Entries[1].Path != extSkillsRoot || !slices.Equal(doc.Entries[1].IncludeOnly, []string{"artifacts", "interface-craft"}) {
-		t.Fatalf("unexpected artideck entry: %+v", doc.Entries[1])
+	if len(doc.Entries) != 1 || doc.Entries[0].Path != filepath.Join(homeDir, ".agents", "skills") || len(doc.Entries[0].IncludeOnly) != 0 {
+		t.Fatalf("expected only ~/.agents/skills, got %+v", doc.Entries)
 	}
 
-	// Switch to full_workflow ("*") and invalidate -> include_only must disappear immediately.
-	bridge.mu.Lock()
-	bridge.skillSpecs[0].IncludeNames = []string{"*"}
-	bridge.mu.Unlock()
-	svc.InvalidateAllExtensionCaches()
-
-	rawAfter, err := os.ReadFile(skillsJSONPath)
-	if err != nil {
-		t.Fatalf("read updated skills.json: %v", err)
+	// An unchanged projection leaves the file alone.
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(skillsJSONPath, past, past); err != nil {
+		t.Fatal(err)
 	}
-	var docAfter antigravitySkillsJSONDoc
-	if err := json.Unmarshal(rawAfter, &docAfter); err != nil {
-		t.Fatalf("unmarshal updated skills.json: %v", err)
-	}
-	if len(docAfter.Entries) != 2 || len(docAfter.Entries[1].IncludeOnly) != 0 {
-		t.Fatalf("expected full_workflow entry without include_only, got %+v", docAfter.Entries)
+	svc.syncAntigravitySkillConfig(true)
+	if info, err := os.Stat(skillsJSONPath); err != nil || info.ModTime().After(past.Add(time.Minute)) {
+		t.Fatalf("unchanged skills.json was rewritten: %v, %v", info, err)
 	}
 }
 
@@ -171,13 +106,6 @@ func TestUniversalAgentsSkillsDiscoveryAndClaudePluginView(t *testing.T) {
 	writeSkillMD(t, filepath.Join(homeDir, ".agents", "skills"), "user-universal", "user-universal", "User .agents skill")
 	writeSkillMD(t, filepath.Join(repoDir, ".agents", "skills"), "repo-universal", "repo-universal", "Repo .agents skill")
 
-	extSkillsRoot := filepath.Join(t.TempDir(), "ext-skills")
-	writeSkillMD(t, extSkillsRoot, "artifacts", "artifacts", "Artideck artifacts")
-	claudeExtView := filepath.Join(stateDir, "extensions-runtime", "claude-plugin-view", "artideck-artifacts_only")
-	if err := os.MkdirAll(filepath.Join(claudeExtView, "skills"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
 	svc, err := New(Options{
 		StateDir:       stateDir,
 		KongCLIHomeDir: homeDir,
@@ -189,20 +117,7 @@ func TestUniversalAgentsSkillsDiscoveryAndClaudePluginView(t *testing.T) {
 
 	svc.RegisterDriver(stubClaudeConfigDirDriver{cfgDir: claudeCfgDir})
 
-	bridge := &stubProjectionExtBridge{
-		active: true,
-		skillSpecs: []ExtensionSkillDirSpec{{
-			PluginID:     "artideck",
-			Dir:          extSkillsRoot,
-			Scope:        "extension:artideck",
-			IncludeNames: []string{"artifacts"},
-		}},
-		claudeViews: []string{claudeExtView},
-		skillViews:  []string{filepath.Join(claudeExtView, "skills")},
-	}
-	svc.SetExtensionBridge(bridge)
-
-	// 1. Universal discovery (Pi/ACP SkillCatalogProvider) includes repo + user .agents + extensions.
+	// 1. Universal discovery (Pi/ACP SkillCatalogProvider) includes repo + user .agents.
 	univ, err := svc.ListUniversalSkills(context.Background(), repoDir)
 	if err != nil {
 		t.Fatalf("ListUniversalSkills: %v", err)
@@ -211,26 +126,26 @@ func TestUniversalAgentsSkillsDiscoveryAndClaudePluginView(t *testing.T) {
 	for _, sk := range univ {
 		univNames[sk.Name] = true
 	}
-	if !univNames["repo-universal"] || !univNames["user-universal"] || !univNames["artifacts"] {
-		t.Fatalf("expected repo + user .agents + extension skills, got %+v", univ)
+	if !univNames["repo-universal"] || !univNames["user-universal"] {
+		t.Fatalf("expected repo + user .agents skills, got %+v", univ)
 	}
 
-	// 2. Antigravity local listing includes ~/.agents/skills + repo .agents/skills + extensions.
+	// 2. Antigravity local listing includes ~/.agents/skills + repo .agents/skills.
 	agySkills := svc.listLocalAndAntigravitySkills(repoDir)
 	agyNames := make(map[string]bool)
 	for _, sk := range agySkills {
 		agyNames[sk.Name] = true
 	}
-	if !agyNames["repo-universal"] || !agyNames["user-universal"] || !agyNames["artifacts"] {
-		t.Fatalf("expected Antigravity listing to include universal .agents + extension skills, got %+v", agySkills)
+	if !agyNames["repo-universal"] || !agyNames["user-universal"] {
+		t.Fatalf("expected Antigravity listing to include universal .agents skills, got %+v", agySkills)
 	}
 
-	// 4. ClaudeRuntimePluginDirs exposes extension plugin view + synthesized .agents view without shadowed skills.
+	// 3. ClaudeRuntimePluginDirs exposes the synthesized .agents view without shadowed skills.
 	pluginDirs := svc.ClaudeRuntimePluginDirs(repoDir)
-	if len(pluginDirs) != 2 || pluginDirs[0] != claudeExtView {
-		t.Fatalf("expected [extView, agentsView], got %v", pluginDirs)
+	if len(pluginDirs) != 1 {
+		t.Fatalf("expected [agentsView], got %v", pluginDirs)
 	}
-	agentsView := pluginDirs[1]
+	agentsView := pluginDirs[0]
 	if _, err := os.Stat(filepath.Join(agentsView, ".claude-plugin", "plugin.json")); err != nil {
 		t.Fatalf("missing .claude-plugin/plugin.json in agents view: %v", err)
 	}
@@ -244,9 +159,4 @@ func TestUniversalAgentsSkillsDiscoveryAndClaudePluginView(t *testing.T) {
 		t.Fatalf("shadowed native Claude skill must not be duplicated into agents view, err=%v", err)
 	}
 
-	// 5. CodexExtensionSkillRoots returns synthesized skill-only views.
-	codexRoots := svc.CodexExtensionSkillRoots(repoDir)
-	if len(codexRoots) != 1 || codexRoots[0] != filepath.Join(claudeExtView, "skills") {
-		t.Fatalf("unexpected CodexExtensionSkillRoots: %v", codexRoots)
-	}
 }

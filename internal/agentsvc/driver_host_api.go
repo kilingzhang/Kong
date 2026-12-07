@@ -849,26 +849,6 @@ func (s *Service) ConfigDirsForDriver(driverName string) []string {
 	return nil
 }
 
-// InvalidateDriverProbeCaches notifies registered ProbeCacheInvalidator drivers after extension changes.
-func (s *Service) InvalidateDriverProbeCaches() {
-	if s == nil {
-		return
-	}
-	s.hooks.hookMu.RLock()
-	drivers := make([]ProviderDriver, 0, len(s.hooks.drivers))
-	for _, drv := range s.hooks.drivers {
-		if drv != nil {
-			drivers = append(drivers, drv)
-		}
-	}
-	s.hooks.hookMu.RUnlock()
-	for _, drv := range drivers {
-		if inv, ok := drv.(ProbeCacheInvalidator); ok {
-			inv.InvalidateProbeCache()
-		}
-	}
-}
-
 // NotifyExternalCLIBinaryChanged notifies engine's BinaryChangeObserver driver outside locks.
 func (s *Service) NotifyExternalCLIBinaryChanged(engine string) {
 	if drv, ok := s.DriverForEngine(engine); ok && drv != nil {

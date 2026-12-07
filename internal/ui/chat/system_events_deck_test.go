@@ -33,7 +33,7 @@ func TestPendingSystemEventsStrip(t *testing.T) {
 			Kind:        agentproto.TurnItemSourceExtensionEvent,
 			Status:      agentproto.SubagentStatusCompleted,
 			Title:       "Mobile Spec Review",
-			Detail:      "artideck",
+			Detail:      "review",
 			Body:        "choice -> approve layout",
 		},
 	}

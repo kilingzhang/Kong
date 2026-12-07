@@ -422,6 +422,25 @@ func (r *Controller) remoteDesktopOpenUnlockModal(mode string) {
 	r.host.InvalidateAllWindows()
 }
 
+// unlockFailureText says why the host stayed locked. detail is the host's
+// RemoteHostUnlockResult.Detail, or the error that kept its answer from us.
+func (r *Controller) unlockFailureText(detail string) string {
+	key := "remoteHostUnlockFailedReason"
+	switch detail {
+	case "":
+		key = "remoteHostUnlockFailed"
+	case kongproto.RemoteHostUnlockNoPassword:
+		key = "remoteHostUnlockNoPassword"
+	case kongproto.RemoteHostUnlockRejected:
+		key = "remoteHostUnlockRejected"
+	case kongproto.RemoteHostUnlockStillLocked:
+		key = "remoteHostUnlockStillLocked"
+	case kongproto.RemoteHostUnlockScreenSharingOff:
+		key = "remoteHostUnlockScreenSharingOff"
+	}
+	return locales.Catalog.Format(r.host.EffectiveLocale(nil), key, map[string]any{"reason": detail})
+}
+
 func (r *Controller) remoteDesktopAutoUnlockAsync(gen uint64, client *kongrpc.Client) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -439,15 +458,19 @@ func (r *Controller) remoteDesktopAutoUnlockAsync(gen uint64, client *kongrpc.Cl
 			st.unlockUI.unlockErr = ""
 			return
 		}
-		// Auto-unlock failed (e.g. password changed on the Mac): prompt user
-		// right over the remote screen to enter/update the Mac login password.
+		// Auto-unlock failed: say why, and prompt right over the remote screen
+		// for the Mac login password.
 		if st.status.ScreenLocked && st.status.RemoteDesktopControl {
 			st.unlockUI.unlockModalMode = "unlock"
 			st.unlockUI.unlockModalSave = true
 			st.unlockUI.unlockModalOpen = true
 			r.closeMobileSoftKeyboard(nil, st)
 			st.unlockUI.unlockPassDraft = ""
-			st.unlockUI.unlockErr = locales.Catalog.Format(r.host.EffectiveLocale(nil), "remoteHostUnlockFailedHint", nil)
+			detail := res.Detail
+			if err != nil {
+				detail = err.Error()
+			}
+			st.unlockUI.unlockErr = r.unlockFailureText(detail)
 			r.syncRemoteDesktopNativeInteraction()
 		}
 	})
@@ -503,11 +526,11 @@ func (r *Controller) remoteDesktopSubmitUnlockModal() {
 				st.status = status
 			}
 			if err != nil || !res.Unlocked {
+				detail := res.Detail
 				if err != nil {
-					st.unlockUI.unlockErr = err.Error()
-				} else {
-					st.unlockUI.unlockErr = locales.Catalog.Format(r.host.EffectiveLocale(nil), "remoteHostUnlockFailedHint", nil)
+					detail = err.Error()
 				}
+				st.unlockUI.unlockErr = r.unlockFailureText(detail)
 				return
 			}
 			st.status.ScreenLocked = false

@@ -12,10 +12,10 @@ import (
 func builtinMethodDocs() []kongproto.MethodDoc {
 	return []kongproto.MethodDoc{
 		{Name: "server.status", Description: "Report server PID, instance_id, listeners, config generation, and caller identity."},
-		{Name: "server.bootstrap", Description: "Fetch initial server status, agent index, extensions, and mesh state in one call."},
+		{Name: "server.bootstrap", Description: "Fetch initial server status, agent index, and mesh state in one call."},
 		{Name: "server.stop", Description: "Stop the server cleanly (supports if_idle: true)."},
-		{Name: "server.config_reload", Description: "Bump server configuration generation and list active plugins."},
-		{Name: "help.all", Description: "Return machine-readable API documentation for all built-in, Go, and extension methods."},
+		{Name: "server.config_reload", Description: "Bump server configuration generation."},
+		{Name: "help.all", Description: "Return machine-readable API documentation for all built-in and Go methods."},
 		{Name: "client.perform", Description: "Request a connected UI client to perform a client-side action (reverse RPC)."},
 		{Name: "client.reply", Description: "Answer a client_perform_requested reverse RPC without waiting behind ordered methods."},
 		{Name: "provider.status", Description: "Inspect unified provider health, authentication readiness, models, and driver-specific detail by driver slug."},
@@ -114,31 +114,17 @@ func (s *Server) allMethodDocs() []kongproto.MethodDoc {
 			Ordered:     entry.ordered,
 		})
 	}
-	plugins := s.listPluginsLocked()
 	s.mu.Unlock()
-
-	for _, p := range plugins {
-		for mName, desc := range p.Methods {
-			docs = append(docs, kongproto.MethodDoc{
-				Name:        p.Name + "." + mName,
-				Description: desc,
-			})
-		}
-	}
 	sort.Slice(docs, func(i, j int) bool { return docs[i].Name < docs[j].Name })
 	return docs
 }
 
 func (s *Server) buildHelpObject() map[string]any {
-	s.mu.Lock()
-	plugins := s.listPluginsLocked()
-	s.mu.Unlock()
 	return map[string]any{
 		"protocol":            kongproto.ControlProtocol,
 		"api_min_revision":    kongproto.MinAPIRevision,
 		"api_server_revision": kongproto.CurrentAPIRevision,
 		"methods":             s.allMethodDocs(),
-		"plugins":             plugins,
 	}
 }
 
@@ -146,7 +132,6 @@ func (s *Server) renderLLMsTxt() string {
 	var b strings.Builder
 	b.WriteString("# Kong Server API Reference\n\n")
 	fmt.Fprintf(&b, "- Control WebSocket: `GET /api/control` (subprotocol `%s`, API revisions `%d..%d`)\n", kongproto.ControlProtocol, kongproto.MinAPIRevision, kongproto.CurrentAPIRevision)
-	b.WriteString("- Extension Runtime: Built-in Go + Process-Level Extension Bundles\n\n")
 
 	b.WriteString("## Control Methods\n\n")
 	for _, m := range s.allMethodDocs() {
@@ -155,20 +140,6 @@ func (s *Server) renderLLMsTxt() string {
 			ord = " *(ordered)*"
 		}
 		fmt.Fprintf(&b, "### `%s`%s\n\n%s\n\n", m.Name, ord, m.Description)
-	}
-
-	s.mu.Lock()
-	plugins := s.listPluginsLocked()
-	s.mu.Unlock()
-	if len(plugins) > 0 {
-		b.WriteString("## Registered Plugins\n\n")
-		for _, p := range plugins {
-			fmt.Fprintf(&b, "### `%s` (`%s`)\n\n%s\n\n", p.Name, p.Runtime, p.Description)
-			for mName, desc := range p.Methods {
-				fmt.Fprintf(&b, "- `%s.%s`: %s\n", p.Name, mName, desc)
-			}
-			b.WriteString("\n")
-		}
 	}
 	return b.String()
 }

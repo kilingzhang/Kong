@@ -392,7 +392,6 @@ func (w *Controller) EnsureMainWindow() *mygo.Window {
 	})
 	win.OnLeaveFullScreen(func() {
 		w.host.SetFullScreen(false)
-		w.host.SyncActionFullScreenSpaces()
 		w.host.OnSettingsLeftFullScreen(false)
 		win.Invalidate()
 	})
@@ -400,7 +399,7 @@ func (w *Controller) EnsureMainWindow() *mygo.Window {
 		w.host.StopAllAudioAndRecording()
 		if w.host.Window() == win {
 			w.host.SetWindow(nil)
-			w.host.CloseMobileAndInlinePreviews()
+			w.host.CloseMobileBrowser()
 			w.host.SetWindowMinimized(false)
 			w.host.SetWindowUnfocused(false)
 			w.host.SetAppliedVibrancy("")

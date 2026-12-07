@@ -54,22 +54,12 @@ func TestCompilerPrecedenceManifestAndRuleDiscovery(t *testing.T) {
 
 	// Verify SyncAntigravitySkillsJSON dirty check & removal when empty.
 	profileDir := filepath.Join(state, "agy")
-	extDir := filepath.Join(t.TempDir(), "artideck-skills")
-	writeSkill(extDir, "artifacts", "artifacts", "Artifacts")
-	SyncAntigravitySkillsJSON(profileDir, home, false, []ExtensionSkillSource{{
-		PluginID:     "artideck",
-		Dir:          extDir,
-		IncludeNames: []string{"interface-craft", "artifacts"},
-	}}, true)
-	mf := BuildAntigravitySkillsManifest(home, false, []ExtensionSkillSource{{
-		PluginID:     "artideck",
-		Dir:          extDir,
-		IncludeNames: []string{"interface-craft", "artifacts"},
-	}})
-	if len(mf.Entries) != 2 || !slices.Equal(mf.Entries[1].IncludeOnly, []string{"artifacts", "interface-craft"}) {
+	SyncAntigravitySkillsJSON(profileDir, home, false, true)
+	mf := BuildAntigravitySkillsManifest(home, false)
+	if len(mf.Entries) != 1 || mf.Entries[0].Path != filepath.Join(home, ".agents", "skills") {
 		t.Fatalf("unexpected manifest entries: %+v", mf.Entries)
 	}
-	SyncAntigravitySkillsJSON(profileDir, "", true, nil, true)
+	SyncAntigravitySkillsJSON(profileDir, "", true, true)
 	if _, err := os.Stat(filepath.Join(profileDir, "config", "skills.json")); !os.IsNotExist(err) {
 		t.Fatalf("expected skills.json removed when empty, err=%v", err)
 	}
@@ -139,7 +129,7 @@ func TestAntigravitySkillsSymlinkLoopProfileSkillsJSONAndPluginManifests(t *test
 	writeSkill(filepath.Join(pAgentSchema, "skills", "allowed"), "plug-schema-default")
 	writeSkill(filepath.Join(pAgentSchema, "ignored", "blocked"), "plug-schema-ignored")
 
-	found := ScanAntigravitySkillsWithProfile(profile, repo, home, false, nil)
+	found := ScanAntigravitySkillsWithProfile(profile, repo, home, false)
 	names := make([]string, 0, len(found))
 	for _, sk := range found {
 		names = append(names, sk.Name)

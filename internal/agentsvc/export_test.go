@@ -18,7 +18,6 @@ const (
 	TestSideChatFraming                  = agentproto.SideChatFraming
 	TestSideChatContextMaxChars          = sideChatContextMaxChars
 	TestRolloutScanChunkSize             = rolloutScanChunkSize
-	TestMaxExtensionDeliveriesPerMinute  = maxExtensionDeliveriesPerMinute
 	TestSchedulerContextOpenTag          = schedulerContextOpenTag
 	TestSchedulerContextCloseTag         = schedulerContextCloseTag
 	TestHydrateBudgetBytes               = hydrateBudgetBytes
@@ -44,7 +43,6 @@ var (
 )
 
 type (
-	TestExtDeliveryRateState     = extDeliveryRateState
 	TestManagedProviderSession   = managedProviderSession
 	TestLiveStreamItem           = liveStreamItem
 	TestSessionStreamState       = sessionStreamState
@@ -52,7 +50,6 @@ type (
 	TestPersistedSessionHistory  = PersistedSessionHistory
 	antigravitySkillsJSONDoc     = customizations.AntigravitySkillsManifest
 	TestAntigravitySkillsJSONDoc = antigravitySkillsJSONDoc
-	TestStubProjectionExtBridge  = stubProjectionExtBridge
 )
 
 func (s *Service) setActiveTurn(sessionID, turnID string) {
@@ -158,14 +155,6 @@ func (s *Service) TestDrainNextQueuedTurn(sessionID string) {
 func (s *Service) TestEnqueueSchedulerWakeTurn(sessionID, text string, opts agentproto.TurnOptions) error {
 	return s.enqueueSchedulerWakeTurn(sessionID, text, opts)
 }
-func (s *Service) TestSetExtRateLimitExhausted(key string) {
-	now := time.Now()
-	s.extInbox.rates[key] = &extDeliveryRateState{
-		windowStart:   now,
-		countInWindow: maxExtensionDeliveriesPerMinute,
-		dedup:         make(map[string]time.Time),
-	}
-}
 func (s *Service) TestSessionTurnEpoch(sessionID string) uint64 {
 	return s.sessionTurnEpoch(sessionID)
 }
@@ -195,24 +184,6 @@ func ExportToTurnOptions(opts agentproto.StartTurnOptions) agentproto.TurnOption
 }
 func ExportSetStoreNow(st *Store, nowFn func() time.Time) {
 	st.now = nowFn
-}
-func ExportNewStubProjectionExtBridge(skillSpecs []ExtensionSkillDirSpec, claudeViews, skillViews []string) *stubProjectionExtBridge {
-	return &stubProjectionExtBridge{
-		active:      true,
-		skillSpecs:  skillSpecs,
-		claudeViews: claudeViews,
-		skillViews:  skillViews,
-	}
-}
-func (b *stubProjectionExtBridge) SetActive(active bool) {
-	b.mu.Lock()
-	b.active = active
-	b.mu.Unlock()
-}
-func (b *stubProjectionExtBridge) SetSkillViews(views ...string) {
-	b.mu.Lock()
-	b.skillViews = append([]string(nil), views...)
-	b.mu.Unlock()
 }
 
 var _ = (*json.RawMessage)(nil)

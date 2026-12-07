@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"kong/internal/agentproto"
-	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -33,31 +32,6 @@ type OrchestratorTopStripOpts struct {
 	HasItemsOrEvents bool
 	MessageCount     int
 	Orc              *agentproto.OrchestratorState
-}
-
-// ExtensionArtifactCardOpts configures rendering an Artideck artifact card.
-type ExtensionArtifactCardOpts struct {
-	Theme       *ui.Theme
-	Palette     kit.Palette
-	CardBorder  ui.Color
-	Secondary   ui.Color
-	Tx          locales.Messages
-	BlockID     string
-	ItemKey     string
-	Card        *agentproto.ArtifactCardMeta
-	AutoOpen    bool
-	StatusLabel string
-}
-
-// ExtensionEventCardOpts configures rendering an extension timeline event card.
-type ExtensionEventCardOpts struct {
-	Palette    kit.Palette
-	CardBorder ui.Color
-	Secondary  ui.Color
-	Tx         locales.Messages
-	BlockID    string
-	ItemKey    string
-	Event      *agentproto.ExtensionEventMeta
 }
 
 // ChatHostOfflineStripOpts configures the remote host offline status strip.
@@ -109,19 +83,9 @@ type OrchestratorPort interface {
 	SwarmBoardJumpToSeq(sessionID string, seq int64)
 }
 
-// ExtensionsPort bridges chat to the sibling internal/ui/extensions and translation hooks.
-type ExtensionsPort interface {
-	HasPendingInlineArtideckReveal(blockID, sessionID string) bool
-	ReconcileInlineArtideckChoice(blockID string)
-	InlineArtideckBlockVisible(blockID string) bool
-	InstalledExtensions() []kongrpc.ExtensionStatusInfo
-	AutoOpenIncomingArtifact(blockID, serverID string, card agentproto.ArtifactCardMeta, installed []kongrpc.ExtensionStatusInfo)
-	OpenArtifactLink(blockID, serverID, dest string) bool
+// BrowserTranslationPort bridges chat to the sibling internal/ui/browser and translation hooks.
+type BrowserTranslationPort interface {
 	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
-	CloseInlineArtideckSession(sessionID string)
-	ArtideckReviewStatus(card *agentproto.ArtifactCardMeta, tx locales.Messages) string
-	RenderExtensionArtifactCard(c *ui.Context, opts ExtensionArtifactCardOpts)
-	RenderExtensionEventCard(c *ui.Context, opts ExtensionEventCardOpts)
 	RecordComposerTranslationSendFailure(blockID, prompt string, steerNow bool, errMsg string)
 	RecordFollowUpSendError(sv *SessionView, blockID, prompt string, steerNow bool, err error)
 	SelectionTranslationTargetNode(blk *kit.UIBlock, pv *PaneView, sessionID string) string
@@ -129,7 +93,6 @@ type ExtensionsPort interface {
 
 // ExplorerPort bridges chat to the sibling internal/ui/explorer file/diff preview panes.
 type ExplorerPort interface {
-	DestroyFilePreviewPane(blockID string)
 	OpenFilePreviewFromBlock(sourceBlockID, projectRoot string, target kit.FilePreviewTarget)
 	SyncTurnDiffPreviewPanes(sessionID, diff string)
 	SyncFilePreviewAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool)

@@ -11,6 +11,11 @@ type Service interface {
 	//mygo:mainthread
 	Configure(win *mygo.Window, onExitFullScreen func()) error
 
+	// SetControlsHidden hides or shows the window's own title bar buttons, for a
+	// window whose content takes the whole of a small frame.
+	//mygo:mainthread
+	SetControlsHidden(win *mygo.Window, hidden bool) error
+
 	// SetMetalHUD shows or hides the system Metal performance HUD on the
 	// window's CAMetalLayers, now and on the layers MyGo creates later.
 	// elements is the MTL_HUD_ELEMENTS value; it is empty when disabled.

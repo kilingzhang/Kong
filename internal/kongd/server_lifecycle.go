@@ -17,37 +17,10 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
 )
-
-func (s *Server) listPluginsLocked() []kongproto.PluginInfo {
-	var out []kongproto.PluginInfo
-	if len(s.goMethods) > 0 {
-		methods := make(map[string]string, len(s.goMethods))
-		for k, v := range s.goMethods {
-			methods[k] = v.description
-		}
-		out = append(out, kongproto.PluginInfo{
-			Name:        "go.host",
-			Runtime:     "go",
-			Description: "Native Go methods registered on the server",
-			Methods:     methods,
-		})
-	}
-	if s.extMgr != nil {
-		out = append(out, s.extMgr.ListAsPluginInfos()...)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Runtime != out[j].Runtime {
-			return out[i].Runtime < out[j].Runtime
-		}
-		return out[i].Name < out[j].Name
-	})
-	return out
-}
 
 // validateSocketOwnership keeps a daemon from binding or unlinking a socket
 // that belongs to another state directory. Every legitimate local daemon
@@ -150,7 +123,7 @@ func (s *Server) Run(ctx context.Context) error {
 		s.cfg.Endpoint, os.Getpid(), s.instanceID)
 	s.signalReady()
 
-	artideckUpdateDone, stopPeerHub := s.startBackgroundServices(ctx, sigCh)
+	stopPeerHub := s.startBackgroundServices(ctx, sigCh)
 	defer stopPeerHub()
 
 	reapInterval := 10 * time.Second
@@ -177,7 +150,7 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}
 
-	s.shutdownServerSubsystems(bound, httpServers, artideckUpdateDone, stopResourceProtection)
+	s.shutdownServerSubsystems(bound, httpServers, stopResourceProtection)
 	return exitErr
 }
 
@@ -198,7 +171,6 @@ func (s *Server) buildServerHTTPHandler() http.Handler {
 	mux.HandleFunc("/api/device-hub/", s.handleDeviceHubHTTP)
 	mux.HandleFunc("/api/node/loopback/", s.handleNodeLoopbackHTTP)
 	mux.HandleFunc("/api/mesh/node/", s.handleMeshNodeProxyHTTP)
-	mux.HandleFunc("/ext/", s.handleExtHTTP)
 	mux.HandleFunc("/", http.NotFound)
 	s.registerManagementRoutes(mux)
 	return s.withBearerUpgrade(mux)
@@ -342,12 +314,9 @@ func (s *Server) bindServerListeners(ctx context.Context, wrappedMux http.Handle
 func (s *Server) shutdownServerSubsystems(
 	bound []serverBoundListener,
 	httpServers []*http.Server,
-	artideckUpdateDone <-chan struct{},
 	stopResourceProtection func(),
 ) {
 	s.triggerShutdown()
-	s.lifecycle.artideckUpdateCancel()
-	<-artideckUpdateDone
 	s.closeAllConnections()
 	s.stopTailscaleAutoMesh()
 	s.stopMeshRegistrar()
@@ -458,20 +427,12 @@ func (s *Server) triggerShutdown() {
 		s.mu.Lock()
 		s.setDefaultStopPresenceLocked()
 		s.mu.Unlock()
-		if s.lifecycle.artideckUpdateCancel != nil {
-			s.lifecycle.artideckUpdateCancel()
-		}
 		if s.transports.liveActivity != nil {
 			s.transports.liveActivity.Close()
 		}
 		if s.devices != nil {
 			shCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			s.devices.CloseAll(shCtx)
-			cancel()
-		}
-		if s.extMgr != nil {
-			shCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			s.extMgr.ShutdownAll(shCtx)
 			cancel()
 		}
 		if s.transports.peerHub != nil {
@@ -635,7 +596,7 @@ func (s *Server) handleHTTPLLMsTxt(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(s.renderLLMsTxt()))
 }
 
-func (s *Server) startBackgroundServices(ctx context.Context, sigCh <-chan os.Signal) (<-chan struct{}, func()) {
+func (s *Server) startBackgroundServices(ctx context.Context, sigCh <-chan os.Signal) func() {
 	stopping := func() bool {
 		if len(sigCh) > 0 {
 			return true
@@ -660,14 +621,5 @@ func (s *Server) startBackgroundServices(ctx context.Context, sigCh <-chan os.Si
 		s.transports.peerHub.Start(ctx)
 		stopPeerHub = s.transports.peerHub.Stop
 	}
-	artideckDone := make(chan struct{})
-	if !stopping() {
-		go func() {
-			defer close(artideckDone)
-			s.runArtideckUpdates(s.lifecycle.artideckUpdateContext)
-		}()
-	} else {
-		close(artideckDone)
-	}
-	return artideckDone, stopPeerHub
+	return stopPeerHub
 }

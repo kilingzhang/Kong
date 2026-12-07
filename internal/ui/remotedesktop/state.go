@@ -223,14 +223,18 @@ func (v *rdViewportTelemetryState) resetTelemetry() {
 }
 
 type rdMiniMonitorState struct {
-	active           bool
+	active bool
+	// fromPanel is set when it was shrunk straight from the side panel.
+	fromPanel        bool
 	savedViewMode    string
 	savedUserView    bool
 	savedAppModeHome bool
 	savedFPS         int
-	savedW           int
-	savedH           int
-	savedAlwaysOnTop bool
+	// The controls show while the pointer is over the window, and briefly
+	// after the mini monitor opens.
+	pointerInside bool
+	introUntil    time.Time
+	controlsShown bool
 }
 
 type rdAVVirtualDisplayState struct {

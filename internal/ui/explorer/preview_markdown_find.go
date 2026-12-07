@@ -197,7 +197,7 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 			}
 		}
 		if ok {
-			ex.openPreviewTargetFromPane(blockID, fp, target, fp.projectRoot)
+			ex.followPreviewLink(blockID, fp, target)
 			services.Invalidate()
 			return
 		}

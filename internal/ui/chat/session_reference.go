@@ -313,9 +313,12 @@ func AgentSessionTitleText(title string) string {
 		cursor := 0
 		for _, ref := range refs {
 			text.WriteString(title[cursor:ref.Start])
-			if ref.Session != nil {
+			switch {
+			case ref.Session != nil:
 				text.WriteString(ref.Session.Title)
-			} else {
+			case ref.Citation.IsFile():
+				text.WriteString(citation.Label(ref.Citation))
+			default:
 				text.WriteString(assistantCitationFlatText(ref.Citation.Text))
 			}
 			cursor = ref.End

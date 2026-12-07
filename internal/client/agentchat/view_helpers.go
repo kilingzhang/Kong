@@ -442,8 +442,8 @@ func isSkillNameRune(r rune) bool {
 
 func buildSkillLookup(skills []agentproto.SkillMeta) map[string]agentproto.SkillMeta {
 	byName := make(map[string]agentproto.SkillMeta, len(skills)*2)
-	byExt := make(map[string][]agentproto.SkillMeta)
-	var extOrder []string
+	byNamespace := make(map[string][]agentproto.SkillMeta)
+	var namespaces []string
 	for _, sk := range skills {
 		name := strings.TrimSpace(sk.Name)
 		if !sk.Enabled || name == "" {
@@ -453,103 +453,57 @@ func buildSkillLookup(skills []agentproto.SkillMeta) map[string]agentproto.Skill
 		if _, exists := byName[lowerName]; !exists {
 			byName[lowerName] = sk
 		}
-		if extID := SkillExtensionID(sk); extID != "" {
-			base := SkillBaseName(sk, extID)
-			lowerBase := strings.ToLower(base)
+		if ns := SkillNamespace(sk); ns != "" {
+			lowerBase := strings.ToLower(SkillBaseName(sk, ns))
 			if lowerBase != "" {
-				nsKey := extID + ":" + lowerBase
-				if _, exists := byName[nsKey]; !exists {
-					byName[nsKey] = sk
-				}
 				if _, exists := byName[lowerBase]; !exists {
 					byName[lowerBase] = sk
 				}
 			}
-			if _, seen := byExt[extID]; !seen {
-				extOrder = append(extOrder, extID)
+			if _, seen := byNamespace[ns]; !seen {
+				namespaces = append(namespaces, ns)
 			}
-			byExt[extID] = append(byExt[extID], sk)
+			byNamespace[ns] = append(byNamespace[ns], sk)
 		}
 	}
-	for _, extID := range extOrder {
-		if _, exists := byName[extID]; exists {
-			continue
-		}
-		if extID == agentproto.ArtideckPluginID {
-			if route, ok := byName[extID+":route"]; ok {
-				byName[extID] = route
-			}
-			continue
-		}
-		if primary, ok := primaryExtensionSkill(extID, byExt[extID]); ok {
-			byName[extID] = primary
+	for _, ns := range namespaces {
+		if _, exists := byName[ns]; !exists {
+			byName[ns] = primaryNamespaceSkill(ns, byNamespace[ns])
 		}
 	}
 	return byName
 }
 
-// SkillExtensionID returns the owning extension identifier for a skill metadata record.
-func SkillExtensionID(sk agentproto.SkillMeta) string {
-	scope := strings.TrimSpace(sk.Scope)
-	if strings.HasPrefix(strings.ToLower(scope), "extension:") {
-		if id := strings.ToLower(strings.TrimSpace(scope[len("extension:"):])); id != "" {
-			return id
-		}
-	}
-	if name := strings.TrimSpace(sk.Name); name != "" {
-		if idx := strings.IndexByte(name, ':'); idx > 0 {
-			ns := strings.ToLower(strings.TrimSpace(name[:idx]))
-			if ns != "" && ns != "agents-skills" {
-				return ns
-			}
-		}
-	}
-	slashPath := strings.ReplaceAll(strings.TrimSpace(sk.Path), "\\", "/")
-	if idx := strings.Index(slashPath, "/extensions/"); idx >= 0 {
-		rest := slashPath[idx+len("/extensions/"):]
-		if slash := strings.IndexByte(rest, '/'); slash > 0 {
-			return strings.ToLower(strings.TrimSpace(rest[:slash]))
-		}
-	}
-	if idx := strings.Index(slashPath, "/claude-plugin-view/"); idx >= 0 {
-		rest := slashPath[idx+len("/claude-plugin-view/"):]
-		if slash := strings.IndexByte(rest, '/'); slash > 0 {
-			seg := rest[:slash]
-			if dash := strings.IndexByte(seg, '-'); dash > 0 {
-				return strings.ToLower(strings.TrimSpace(seg[:dash]))
-			}
-			return strings.ToLower(strings.TrimSpace(seg))
+// SkillNamespace returns the plugin namespace of a "namespace:skill" name.
+// The synthesized universal-skills namespace does not count.
+func SkillNamespace(sk agentproto.SkillMeta) string {
+	name := strings.TrimSpace(sk.Name)
+	if idx := strings.IndexByte(name, ':'); idx > 0 {
+		if ns := strings.ToLower(strings.TrimSpace(name[:idx])); ns != "agents-skills" {
+			return ns
 		}
 	}
 	return ""
 }
 
-// SkillBaseName strips an extension namespace prefix from sk.Name when present.
-func SkillBaseName(sk agentproto.SkillMeta, extID string) string {
+// SkillBaseName strips the namespace prefix from sk.Name when present.
+func SkillBaseName(sk agentproto.SkillMeta, namespace string) string {
 	name := strings.TrimSpace(sk.Name)
-	if extID != "" && strings.HasPrefix(strings.ToLower(name), extID+":") {
-		return strings.TrimSpace(name[len(extID)+1:])
+	if namespace != "" && strings.HasPrefix(strings.ToLower(name), namespace+":") {
+		return strings.TrimSpace(name[len(namespace)+1:])
 	}
 	return name
 }
 
-func primaryExtensionSkill(extID string, extSkills []agentproto.SkillMeta) (agentproto.SkillMeta, bool) {
-	if len(extSkills) == 0 {
-		return agentproto.SkillMeta{}, false
-	}
-	wantUsing := "using-" + extID
-	for _, sk := range extSkills {
-		base := strings.ToLower(SkillBaseName(sk, extID))
-		if base == extID || base == wantUsing {
-			return sk, true
+// primaryNamespaceSkill picks the skill that a bare "$namespace" token refers to.
+func primaryNamespaceSkill(namespace string, skills []agentproto.SkillMeta) agentproto.SkillMeta {
+	for _, sk := range skills {
+		base := strings.ToLower(SkillBaseName(sk, namespace))
+		if base == namespace || base == "using-"+namespace {
+			return sk
 		}
 	}
-	for _, sk := range extSkills {
-		if strings.EqualFold(SkillBaseName(sk, extID), "artifacts") {
-			return sk, true
-		}
-	}
-	return extSkills[0], true
+	return skills[0]
 }
 
 // SummarizeTurnError extracts a concise localized HTTP or local-gateway summary for verbose turn errors.

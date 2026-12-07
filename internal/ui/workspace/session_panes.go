@@ -253,16 +253,6 @@ func (w *Controller) BindAuxiliaryBlockOwnerFromAnchor(blk, anchorBlk *kit.UIBlo
 	}
 }
 
-// rebindAuxiliaryBlockOwnerFromAnchor updates an existing auxiliary pane's owner
-// and server identity when reused from a new anchor block.
-func (w *Controller) RebindAuxiliaryBlockOwnerFromAnchor(blk, anchorBlk *kit.UIBlock) {
-	if blk == nil || anchorBlk == nil || (blk.Kind == kit.BlockKindAgentChat && !w.IsCompanionBlock(blk)) {
-		return
-	}
-	w.ClearAuxiliaryBlockOwner(blk)
-	w.BindAuxiliaryBlockOwnerFromAnchor(blk, anchorBlk)
-}
-
 // owningChatBlockInWindow resolves the primary chat pane in win that owns blk
 // without creating or switching workspace windows.
 func (w *Controller) OwningChatBlockInWindow(win *kit.WorkspaceWindow, blk *kit.UIBlock) *kit.UIBlock {
@@ -289,50 +279,6 @@ func (w *Controller) OwningChatBlockInWindow(win *kit.WorkspaceWindow, blk *kit.
 		return w.host.ChatBlockForSessionInWindow(win, ownerSess)
 	}
 	return nil
-}
-
-// blockMatchesAnchorOwner reports whether an existing auxiliary pane candidate
-// (such as a FilePreview or Explorer) belongs to the same session owner as
-// sourceBlockID so single-chat windows reuse one pane while multi-chat windows
-// keep per-session panes isolated.
-func (w *Controller) BlockMatchesAnchorOwner(candidate *kit.UIBlock, sourceBlockID string, win *kit.WorkspaceWindow) bool {
-	if candidate == nil || w == nil {
-		return false
-	}
-	if w.CountPrimaryChatBlocksInWindow(win) <= 1 {
-		return true
-	}
-	wl := w.EnsureLayout()
-	var anchor *kit.UIBlock
-	if sourceBlockID != "" {
-		anchor = wl.Blocks[sourceBlockID]
-	}
-	if anchor == nil && win != nil {
-		anchor = wl.Blocks[win.FocusedBlockID]
-	}
-	if anchor == nil {
-		anchor = w.host.PrimaryChatBlockInWindow(win)
-	}
-	var wantSess, wantDraft string
-	if anchor != nil {
-		if anchor.Kind == kit.BlockKindAgentChat && !w.IsCompanionBlock(anchor) {
-			if anchor.SessionID != "" {
-				wantSess = w.host.RootCompanionParentID(anchor.SessionID)
-			} else {
-				wantDraft = anchor.ID
-			}
-		} else {
-			wantSess, wantDraft, _, _ = w.BlockOwnerSlot(anchor)
-		}
-	}
-	candSess, candDraft, _, _ := w.BlockOwnerSlot(candidate)
-	if wantSess != "" || candSess != "" {
-		return wantSess != "" && candSess == wantSess
-	}
-	if wantDraft != "" || candDraft != "" {
-		return wantDraft != "" && candDraft == wantDraft
-	}
-	return true
 }
 
 // blockBelongsToChatSlot decides uniformly across all block kinds whether blk

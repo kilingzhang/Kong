@@ -35,7 +35,7 @@ type Host interface {
 	SettingsHost
 	ThreadDetailsPort
 	OrchestratorPort
-	ExtensionsPort
+	BrowserTranslationPort
 	ExplorerPort
 	DevicesPort
 	ShellAlertsPort
@@ -162,6 +162,7 @@ type WorkspaceHost interface {
 	IsUntouchedDraftSideChat(subBlk *kit.UIBlock) bool
 	OwningChatBlockInWindow(win *kit.WorkspaceWindow, blk *kit.UIBlock) *kit.UIBlock
 	ActiveRightPanelSideChatBlock(rpBlk *kit.UIBlock) *kit.UIBlock
+	ActiveRightPanelSubBlock(rpBlk *kit.UIBlock) *kit.UIBlock
 	RightPanelOwningSubBlock(subBlockID string) string
 	CloseRightPanelSubBlock(subBlockID string) bool
 	FindParkedOrHiddenBlock(blockID, sessionOwnerKey string) *kit.UIBlock
@@ -180,8 +181,6 @@ type SettingsHost interface {
 	FormatClaudeCompactTokenCount(n int64) string
 	ClearRemoteAntigravityCallbackURL(serverID string)
 	SetRemoteExecutionProfiles(serverID string, profiles []agentproto.ExecutionProfile)
-	RemoteInstalledExtensions(serverID string) []kongrpc.ExtensionStatusInfo
-	HasRemoteDeviceSettings(serverID string) bool
 	InvalidateArchiveCache()
 	ExecutionProfilesList() []agentproto.ExecutionProfile
 	UsageLimitSnapshot(serverID string) (kongproto.LimitsSnapshot, bool)

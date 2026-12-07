@@ -13,6 +13,10 @@ import (
 
 func (a *Controller) agentQueuedTurnLabel(tx locales.Messages, qt agentproto.QueuedTurn) string {
 	if refs := CollectAgentPromptReferences(qt.Prompt); len(refs) > 0 {
+		// An attached file is short enough to keep the typed request beside it.
+		if slices.ContainsFunc(refs, func(ref AgentPromptReference) bool { return ref.Citation.IsFile() }) {
+			return strings.Join(strings.Fields(AgentSessionTitleText(qt.Prompt)), " ")
+		}
 		return a.agentPromptReferenceLabel(tx, refs[0])
 	}
 	trimmed := strings.TrimSpace(qt.Prompt)

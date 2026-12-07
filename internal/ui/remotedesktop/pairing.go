@@ -174,10 +174,8 @@ func (r *Controller) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx 
 		}
 		return in
 	}
-	ui.Box(c.Key("remote-desktop-pairing")).Grow(1).FillWidth().Center().Padding(20).Children(func() {
-		ui.Column(c).MaxWidth(440).FillWidth().Padding(20, 22).Gap(12).Radius(16).
-			Background(ch.popBg).Border(1, ch.popBorder).AlignItems(ui.Start).
-			Shadow(0, 20, 48, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
+	rdCardStage(c, ch, "remote-desktop-pairing", 440, func(card ui.Element) {
+		card.Padding(20, 22).Gap(12).AlignItems(ui.Start).Children(func() {
 			// Place the non-input Close button first in modal focus order so
 			// DialogBase's focus trap never bounces focus back into the PIN
 			// TextInput and re-opens the iOS keyboard when the user dismisses it.
@@ -232,7 +230,7 @@ func (r *Controller) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx 
 				ui.Text(c, st.errText).FontSize(11.5).TextColor(ch.danger).Selectable()
 			}
 			if closePanel != nil || st != nil {
-				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Margin(4, 0, 0, 0).Children(func() {
+				ui.Row(c).FillWidth().Wrap().Gap(8).Justify(ui.End).Margin(4, 0, 0, 0).Children(func() {
 					r.renderRDNoticeModeSwitchButton(c, ch, tx, st)
 					if closePanel != nil {
 						btn := ui.ButtonBase(c.Key("rd-pairing-close")).Height(34).Padding(0, 16).Radius(8).Center().

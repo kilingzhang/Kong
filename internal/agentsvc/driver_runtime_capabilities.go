@@ -154,11 +154,6 @@ type WorkspaceFileSearcher interface {
 	SearchFiles(ctx context.Context, roots []string, query string, limit int) ([]agentproto.FuzzyFileHit, error)
 }
 
-// SkillRootsSyncDriver synchronizes active extension skill directories with a live driver process.
-type SkillRootsSyncDriver interface {
-	SyncExtensionSkillRoots(ctx context.Context, roots []string)
-}
-
 // SkillsReloadProvider lists per-project or union skills with explicit reload control.
 type SkillsReloadProvider interface {
 	ListProjectSkillsReload(ctx context.Context, cwd string, forceReload bool) ([]agentproto.SkillMeta, error)
@@ -232,11 +227,6 @@ type SessionTitleGenerator interface {
 // ResumeAnchorProvider resolves the native resume UUID anchor corresponding to keptTurnCount turns.
 type ResumeAnchorProvider interface {
 	ResolveResumeSessionAt(sess agentproto.Session, keptTurnCount int) string
-}
-
-// ProbeCacheInvalidator clears cached probe state when external extensions or skills change.
-type ProbeCacheInvalidator interface {
-	InvalidateProbeCache()
 }
 
 // BinaryChangeObserver reacts when the managed CLI binary configuration, path, or state changes.

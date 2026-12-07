@@ -215,8 +215,6 @@ func (a *Controller) agentPrepareRehydrateReset(sessionID string) {
 	sv.Disclosures.TurnDurationMs = nil
 	sv.Disclosures.TurnCompletedAtMs = nil
 	sv.Disclosures.TraceCompletedAt = nil
-	sv.ArtideckReviewItems = nil
-	sv.LatestArtideckReview = nil
 	sv.Hydration.RepairTurns = nil
 	sv.TurnDiff = ""
 	a.Host.SyncTurnDiffPreviewPanes(sessionID, "")
@@ -429,7 +427,6 @@ func (a *Controller) AgentDeleteSessionWithResult(sessionID string, done func(bo
 		}
 		a.AgentCleanupSessionPastedImages(sessionID)
 		a.Host.CloseTerminalsForSession(sessionID)
-		a.Host.CloseInlineArtideckSession(sessionID)
 		a.gwMgr.DeleteSessionFromClientCache(sessionID)
 		delete(a.State.Sessions, sessionID)
 		delIDs := make([]string, 0, len(deletedIDs))
@@ -441,7 +438,6 @@ func (a *Controller) AgentDeleteSessionWithResult(sessionID string, done func(bo
 			delIDs = append(delIDs, id)
 			a.AgentCleanupSessionPastedImages(id)
 			a.Host.CloseTerminalsForSession(id)
-			a.Host.CloseInlineArtideckSession(id)
 			a.gwMgr.DeleteSessionFromClientCache(id)
 			delete(a.State.Sessions, id)
 		}

@@ -112,7 +112,8 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         naturalScrolling: true,
         localIME: false,
         showCursorOverlay: true,
-        cursorScale: 1.0
+        cursorScale: 1.0,
+        miniMonitor: false
     )
     private var surfaceVisible = false
     private var lastSample: CMSampleBuffer?

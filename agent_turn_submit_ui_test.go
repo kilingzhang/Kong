@@ -454,7 +454,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 		}
 	}
 	if previewBlk == nil || previewBlk.FilePath != filepath.Join(h.repoDir, "README.md") {
-		t.Fatalf("expected View diff to open split blockKindFilePreview for README.md, got %+v", previewBlk)
+		t.Fatalf("expected View diff to open a Right Panel preview for README.md, got %+v", previewBlk)
 	}
 	click(t, tt, tx.AgentReqAllowOnce())
 	<-fcCh
@@ -1132,9 +1132,9 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 
 	tt.Move(midX, midY)
 	tt.Frame()
-	inR, _ := tt.Find(tx.AgentComposerPlaceholder())
+	viewport := pv.MdLayout.ChatViewportBounds
 	trackX := winW - 7
-	thumbStartY := inR.Y - 36
+	thumbStartY := viewport.Y + viewport.H - 20
 	tt.Move(trackX, thumbStartY)
 	tt.Frame()
 	tt.Press(trackX, thumbStartY)
@@ -1152,9 +1152,9 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	tt.Frame()
 	tt.Press(trackX, thumbStartY-120)
 	tt.Frame()
-	tt.Move(trackX, inR.Y-18)
+	tt.Move(trackX, viewport.Y+viewport.H)
 	tt.Frame()
-	tt.Release(trackX, inR.Y-18)
+	tt.Release(trackX, viewport.Y+viewport.H)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
 	if !pv.Creating.PinnedBottom {

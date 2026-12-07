@@ -38,7 +38,7 @@ final class CursorOverlayLayer: CALayer {
         if normalizedShape != currentShape {
             applyShape(normalizedShape)
         }
-        let clampedScale = min(max(cursorScale.isFinite && cursorScale > 0 ? cursorScale : 1.0, 0.75), 2.5)
+        let clampedScale = min(max(cursorScale.isFinite && cursorScale > 0 ? cursorScale : 1.0, 0.5), 2.5)
         currentScale = clampedScale
         CATransaction.begin()
         CATransaction.setDisableActions(true)

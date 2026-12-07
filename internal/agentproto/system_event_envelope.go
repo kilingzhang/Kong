@@ -11,7 +11,8 @@ const (
 	TurnItemSourceSessionHandoff = "session_handoff"
 	// TurnItemSourceSessionMessage identifies a cross-session session_send delivery turn.
 	TurnItemSourceSessionMessage = "session_message"
-	// TurnItemSourceExtensionEvent identifies an external extension/Artideck review feedback delivery turn.
+	// TurnItemSourceExtensionEvent identifies review feedback recorded in older transcripts by the
+	// retired extension system, so history still renders it as a system notification.
 	TurnItemSourceExtensionEvent = "extension_event"
 	// TurnItemSourceSchedulerRelay identifies an internal Goal/Orchestrator/Swarm relay or continuation turn.
 	TurnItemSourceSchedulerRelay = "scheduler_relay"

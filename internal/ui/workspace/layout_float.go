@@ -10,19 +10,14 @@ func (w *Controller) InitFloatedBlockCopy(newID string, src *kit.UIBlock) {
 	if nb == nil || src == nil {
 		return
 	}
-	switch src.Kind {
-	case kit.BlockKindTerminal:
+	if src.Kind == kit.BlockKindTerminal {
 		w.host.InitTerminalBlockDefaults(nb, src)
 		w.host.TerminalMarkPendingFocus(newID, false)
-	case kit.BlockKindExplorer:
-		w.host.InitExplorerSplit(nb.ID, src.ID)
-	case kit.BlockKindFilePreview:
-		w.host.InitFilePreviewFloat(nb.ID, src.ID)
 	}
 }
 
 // floatBlockToNewLayer floats a copy of src that keeps the current pane
-// content, including the file preview's loaded path and diff payload.
+// content.
 func (w *Controller) FloatBlockToNewLayer(wl *kit.WorkspaceLayout, src *kit.UIBlock) string {
 	if wl == nil || src == nil {
 		return ""

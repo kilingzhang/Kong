@@ -314,8 +314,19 @@ func (r *Controller) ToggleFloatingPiPForSession(key string) {
 		r.host.InvalidateAllWindows()
 		return
 	}
-	r.FocusSession(key)
-	r.enterRDMiniMonitor(st)
+	if r.activeKey != key {
+		r.parkActiveSessionForSwitch()
+		r.activeKey = key
+	}
+	if !r.host.HasDedicatedWindow() {
+		r.restoreSessionVisibility(st)
+		r.enterRDMiniMonitor(st)
+	} else {
+		// Shrink first: a window put away from full screen would otherwise
+		// show full screen for a moment.
+		r.enterRDMiniMonitor(st)
+		r.restoreSessionVisibility(st)
+	}
 	r.host.InvalidateAllWindows()
 }
 
@@ -336,7 +347,7 @@ func (r *Controller) DisconnectSession(key string, notifyHost bool) {
 	wasActive := r.isActiveSession(st)
 	r.disconnectSessionWith(st, notifyHost, true)
 	if wasActive {
-		r.host.CloseDedicatedWindow()
+		r.closeOwnWindow()
 		r.host.MarkVisibleActiveSessionRead()
 	}
 }
@@ -359,7 +370,7 @@ func (r *Controller) CloseAll(notifyHost bool) {
 		r.disconnectSessionWith(&r.idle, notifyHost, false)
 	}
 	r.activeKey = ""
-	r.host.CloseDedicatedWindow()
+	r.closeOwnWindow()
 	r.host.InvalidateAllWindows()
 }
 
@@ -380,12 +391,15 @@ func (r *Controller) disconnectSessionWith(st *remoteDesktopState, notifyHost, i
 	restoreWins := st.appLib.appModeUsed || len(st.appStage.desktopBroughtWinIDs) > 0
 	destroyVD := virtualDispID != 0 || st.avDisplay.virtualDisplayOn || st.appStage.appVirtualEnsuring || hasKongVirtualDisplay(st.displays)
 	client := st.client
-	prevRPID := st.connMeta.embeddedRPBlockID
-	prevSurfID := st.connMeta.embeddedSurfaceID
+	prevTab := st.panelTab()
 	shouldNotify := notifyHost && client != nil && (sessionID != "" || destroyVD || restoreWins)
 	st.softKB.pausedAt = time.Time{}
 	if r.isActiveSession(st) {
 		r.unbindRemoteDesktopLifecycle()
+		if st.appLib.miniMonitor.active {
+			r.mini.beforeClose()
+			r.host.SetDedicatedWindowControlsHidden(false)
+		}
 	} else {
 		r.unbindSessionLifecycle(st)
 	}
@@ -394,9 +408,7 @@ func (r *Controller) disconnectSessionWith(st *remoteDesktopState, notifyHost, i
 	if key != "" {
 		r.removeSessionFromPool(key)
 	}
-	if prevRPID != "" && prevSurfID != "" {
-		r.host.DetachEmbeddedTab(prevRPID, prevSurfID)
-	}
+	r.dropPanelTab(prevTab)
 	if invalidate {
 		r.host.InvalidateAllWindows()
 	}

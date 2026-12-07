@@ -60,7 +60,7 @@ func (ex *Controller) renderNotebookPreviewView(c *ui.Context, args notebookPrev
 		scViewH := sc.LayoutBounds().H
 		sc.Children(func() {
 			nbCol := ui.Column(c.Key("fp-notebook-col-" + blockID)).FillWidth().MinWidth(0).Padding(13).Gap(13).Selectable()
-			ex.host.AttachPanelSelectable(c, blockID, kit.TextSelectionSource{Kind: "file", FilePath: path}, nbCol)
+			ex.host.AttachPanelSelectable(c, blockID, ex.selectionSource(blockID, "file"), nbCol)
 			colW := nbCol.LayoutBounds().W
 			nbCol.Children(func() {
 				sectionY := float32(13)

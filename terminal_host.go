@@ -200,6 +200,9 @@ func (h *terminalHost) ReconcileServerSessionTerminals(list []kongproto.SessionI
 func (h *terminalHost) OpenFilePreviewFromBlock(blockID, baseDir string, target kit.FilePreviewTarget) {
 	h.a.explorer().OpenFilePreviewFromBlock(blockID, baseDir, target)
 }
+func (h *terminalHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
+	return h.a.openInternalBrowserURL(anchorBlockID, serverID, rawURL)
+}
 func (h *terminalHost) IsRemoteBlock(blockID string) bool {
 	if blk, _, _ := h.a.findTerminalBlock(blockID); blk != nil {
 		return kit.ServerIDForBlock(blk) != localServerID
@@ -324,6 +327,10 @@ func (a *app) isValidDirForServer(serverID, dir string) bool {
 }
 
 func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) {
+	// A Right Panel showing a file or folder stands for that tab.
+	if tab := a.wsCtrl().ActiveRightPanelSubBlock(anchorBlk); tab != nil && (tab.Kind == blockKindFilePreview || tab.Kind == blockKindExplorer) {
+		anchorBlk = tab
+	}
 	targetSID := localServerID
 	if anchorBlk != nil {
 		targetSID = kit.ServerIDForBlock(anchorBlk)
@@ -368,7 +375,7 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 					return root, pid
 				}
 			}
-			if p := strings.TrimSpace(anchorBlk.FilePath); p != "" {
+			if p := strings.TrimSpace(anchorBlk.FilePath); p != "" && anchorBlk.TurnDiffSessionID == "" {
 				if dir := filepath.Dir(p); validDir(targetSID, dir) {
 					return dir, pid
 				}

@@ -105,15 +105,6 @@ type RenderPreviewOpts struct {
 	PaneW       float32
 }
 
-type SelectionOverlayOpts struct {
-	Theme      *ui.Theme
-	Palette    kit.Palette
-	Tones      kit.PreviewTones
-	Tx         locales.Messages
-	BlockID    string
-	SurfaceKey string
-}
-
 type FilesystemPort interface {
 	RuntimeReady() bool
 	UsesGatewayFS(serverID string) bool
@@ -139,14 +130,25 @@ type WorkspacePort interface {
 	SelectedProjectID() string
 	FindProject(projectID string) (agentproto.Project, bool)
 	FindSession(sessionID string) (agentproto.Session, bool)
-	RightPanelOwningSubBlock(blockID string) string
 	OpenFileInRightPanel(rpID, projectRoot string, target kit.FilePreviewTarget) bool
+	// ShowOpenFileTab switches blockID's panel to the tab already showing target.
+	ShowOpenFileTab(blockID, projectRoot string, target kit.FilePreviewTarget) bool
 	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
+	// UsesRemoteFilePage reports whether the file tab key shows an HTML file
+	// of serverID's session from that Mac, which opens it with the files
+	// beside it, rather than drawing it here.
+	UsesRemoteFilePage(key, serverID string) bool
+	// RenderRemoteFilePage draws that page, streamed from the Mac; false
+	// means the tab draws the file here.
+	RenderRemoteFilePage(c *ui.Context, p kit.Palette, tx locales.Messages, anchorBlockID, key, serverID, path string) bool
+	CloseRemoteFilePage(key string)
 	EnterPhoneThreadView()
-	EnsureTiledFilePreviewBlock(sourceBlockID string) (blockID, defaultServerID string, ok bool)
-	EnsureTiledExplorerBlock(sourceBlockID, rootOverride, serverID string) (blockID string, retargeted, ok bool)
-	InitExplorerSplitMeta(newBlockID, srcBlockID string) (serverID, projectID, explorerRoot string, ok bool)
-	InitFilePreviewFloatMeta(newBlockID, srcBlockID string) (serverID string, ok bool)
+	// EnsureRightPanel opens the Right Panel that content requested by
+	// sourceBlockID lands in.
+	EnsureRightPanel(sourceBlockID string) (rpID, defaultServerID string, ok bool)
+	// OpenRightPanelExplorer shows the Files tab, rooted at rootOverride or at
+	// the source's project, and returns the tab's block.
+	OpenRightPanelExplorer(sourceBlockID, rootOverride, serverID string) (blockID string, ok bool)
 	SetExplorerServerID(blockID, serverID string)
 	SetExplorerExpanded(blockID string, expanded map[string]bool)
 	ToggleExplorerExpanded(blockID, path string) bool
@@ -205,7 +207,9 @@ type ShellChromePort interface {
 	QueueToast(kind, title, body string)
 	AttachPanelSelectable(c *ui.Context, blockID string, source kit.TextSelectionSource, el ui.Element)
 	SyncPanelEditorSelection(c *ui.Context, blockID string, source kit.TextSelectionSource, ed *editor.State, edEl ui.Element)
-	RenderPanelSelectionOverlay(c *ui.Context, wrap ui.Element, opts SelectionOverlayOpts)
+	CanAddToChat(blockID string) bool
+	PanelSelection(blockID string) (source kit.TextSelectionSource, text string, ok bool)
+	AddToChat(c *ui.Context, blockID string, source kit.TextSelectionSource, text string)
 }
 
 type Host interface {

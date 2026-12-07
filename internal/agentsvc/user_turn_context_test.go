@@ -14,33 +14,7 @@ import (
 	"testing"
 )
 
-type stubCodexExtBridge struct {
-	mu     sync.Mutex
-	blocks []agentsvc.ExtensionContextBlock
-}
-
-func (b *stubCodexExtBridge) setBlocks(blocks ...agentsvc.ExtensionContextBlock) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.blocks = append([]agentsvc.ExtensionContextBlock(nil), blocks...)
-}
-
-func (b *stubCodexExtBridge) HasActiveExtensions() bool { return true }
-func (b *stubCodexExtBridge) EnabledSkillDirs(string, string) []agentsvc.ExtensionSkillDirSpec {
-	return nil
-}
-func (b *stubCodexExtBridge) ClaudePluginViewDirs(string, string) []string { return nil }
-func (b *stubCodexExtBridge) RunBeforeTurnStart(context.Context, agentsvc.ExtensionBeforeTurnInput) ([]agentsvc.ExtensionContextBlock, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return append([]agentsvc.ExtensionContextBlock(nil), b.blocks...), nil
-}
-func (b *stubCodexExtBridge) NotifyStepObserved(agentsvc.ExtensionStepInput)        {}
-func (b *stubCodexExtBridge) NotifyApprovalRequest(agentsvc.ExtensionApprovalInput) {}
-func (b *stubCodexExtBridge) NotifyTurnSettled(agentsvc.ExtensionSettledInput)      {}
-func (b *stubCodexExtBridge) EnsureSessionMonitors(string, string, string)          {}
-
-func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *testing.T) {
+func TestCodexExtraContextStaysOutOfDeveloperInstructions(t *testing.T) {
 	stateDir := t.TempDir()
 	projDir := filepath.Join(stateDir, "proj")
 	if err := os.MkdirAll(projDir, 0o755); err != nil {
@@ -136,9 +110,6 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	defer svc.Close()
 
-	bridge := &stubCodexExtBridge{}
-	svc.SetExtensionBridge(bridge)
-
 	proj, _, err := svc.AddProject("Proj", projDir)
 	if err != nil {
 		t.Fatal(err)
@@ -159,11 +130,7 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 		})
 	}
 
-	// Turn 1: bootstrap + selection_context + ExtraContext.
-	bridge.setBlocks(
-		agentsvc.ExtensionContextBlock{PluginID: "artideck", Label: "session_bootstrap", Content: "artideck bootstrap instructions"},
-		agentsvc.ExtensionContextBlock{PluginID: "artideck", Label: "selection_context", Content: `<kong_extension_context plugin="artideck" label="selection_context">Unread 1</kong_extension_context>`},
-	)
+	// Turn 1 carries ExtraContext.
 	turnOpts1 := agentsvc.ExportToTurnOptions(agentproto.StartTurnOptions{
 		SessionID:    sess.ID,
 		Prompt:       "First prompt",
@@ -175,18 +142,14 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 	}
 	completeTurn(turn1)
 
-	// Turn 2: session_bootstrap gone, selection_context mutated, ExtraContext cleared.
-	bridge.setBlocks(
-		agentsvc.ExtensionContextBlock{PluginID: "artideck", Label: "selection_context", Content: `<kong_extension_context plugin="artideck" label="selection_context">Unread 2</kong_extension_context>`},
-	)
+	// Turn 2: ExtraContext cleared.
 	_, turn2, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Second prompt", agentproto.TurnOptions{})
 	if err != nil {
 		t.Fatalf("turn 2: %v", err)
 	}
 	completeTurn(turn2)
 
-	// Turn 3: no extension blocks, ExtraContext via EnqueueTurn path.
-	bridge.setBlocks()
+	// Turn 3: ExtraContext via EnqueueTurn path.
 	enq, err := svc.EnqueueTurn(context.Background(), agentproto.StartTurnOptions{
 		SessionID:    sess.ID,
 		Prompt:       "Third prompt",
@@ -206,7 +169,7 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 		t.Fatalf("thread/start count = %d, want 1", threadStarts)
 	}
 	if threadUnsubs != 0 || threadResumes != 0 {
-		t.Fatalf("expected zero thread reloads for per-turn extension/extra context, got unsubscribe=%d resume=%d", threadUnsubs, threadResumes)
+		t.Fatalf("expected zero thread reloads for per-turn extra context, got unsubscribe=%d resume=%d", threadUnsubs, threadResumes)
 	}
 	if len(devInstrSeen) != 1 || devInstrSeen[0] != "" {
 		t.Fatalf("expected empty Codex developerInstructions, got %#v", devInstrSeen)
@@ -216,26 +179,21 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 	}
 
 	// Verify each turn received its own per-turn context in the user turn input and strips cleanly for display.
-	if !strings.Contains(turnInputTexts[0], "artideck bootstrap instructions") ||
-		!strings.Contains(turnInputTexts[0], "Unread 1") ||
-		!strings.Contains(turnInputTexts[0], "Reply in English.") {
+	if !strings.Contains(turnInputTexts[0], "Reply in English.") {
 		t.Fatalf("turn 1 missing expected UserTurnContext:\n%s", turnInputTexts[0])
 	}
 	if got := agentproto.StripConversationContext(turnInputTexts[0], sess); got != "First prompt" {
 		t.Fatalf("turn 1 stripped prompt = %q, want %q", got, "First prompt")
 	}
 
-	if strings.Contains(turnInputTexts[1], "artideck bootstrap instructions") ||
-		!strings.Contains(turnInputTexts[1], "Unread 2") ||
-		strings.Contains(turnInputTexts[1], "Reply in English.") {
+	if strings.Contains(turnInputTexts[1], "Reply in English.") {
 		t.Fatalf("turn 2 unexpected UserTurnContext:\n%s", turnInputTexts[1])
 	}
 	if got := agentproto.StripConversationContext(turnInputTexts[1], sess); got != "Second prompt" {
 		t.Fatalf("turn 2 stripped prompt = %q, want %q", got, "Second prompt")
 	}
 
-	if strings.Contains(turnInputTexts[2], "Unread 2") ||
-		!strings.Contains(turnInputTexts[2], "Another per-turn hint.") {
+	if !strings.Contains(turnInputTexts[2], "Another per-turn hint.") {
 		t.Fatalf("turn 3 unexpected UserTurnContext:\n%s", turnInputTexts[2])
 	}
 	if got := agentproto.StripConversationContext(turnInputTexts[2], sess); got != "Third prompt" {
@@ -252,7 +210,7 @@ func TestStripConversationContextHandlesSideChatWrappingUserTurnContext(t *testi
 		},
 	}
 	userTurnPrompt := agentsvc.TestSchedulerContextOpenTag + "\n" +
-		`<kong_extension_context plugin="artideck" label="selection_context">Unread 1</kong_extension_context>` + "\n" +
+		"Reply in English." + "\n" +
 		agentsvc.TestSchedulerContextCloseTag + agentsvc.TestConversationContextSeparator + "What changed?"
 
 	// Side-chat framing wrapping UserTurnContext (Codex first side-chat turn).

@@ -1,14 +1,9 @@
 package explorer
 
 import (
-	"kong/internal/client/previewfs"
 	"strings"
 	"testing"
 )
-
-func parseMarkdownFrontMatter(path, text string) *markdownFrontMatter {
-	return parseMarkdownFrontMatterFS(previewfs.NoopFS{}, path, text)
-}
 
 func TestParseMarkdownFrontMatterSkill(t *testing.T) {
 	text := "---\n" +

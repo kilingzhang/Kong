@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -22,22 +21,7 @@ const (
 
 var fuzzySearchTokenSeq atomic.Uint64
 
-func (d *Driver) perCwdExtraRoots(cwd string) []protocol.SkillsListExtraRootsForCwd {
-	cleanCwd := filepath.Clean(strings.TrimSpace(cwd))
-	if d.svc == nil || cleanCwd == "" || cleanCwd == "." {
-		return nil
-	}
-	roots := d.svc.CodexExtensionSkillRoots(cleanCwd)
-	if len(roots) == 0 {
-		return nil
-	}
-	return []protocol.SkillsListExtraRootsForCwd{{
-		Cwd:            cleanCwd,
-		ExtraUserRoots: roots,
-	}}
-}
-
-// ListSkills returns Codex skills for cwd (merging universal and extension skills).
+// ListSkills returns Codex skills for cwd merged with universal skills.
 func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error) {
 	return d.ListProjectSkillsReload(ctx, cwd, false)
 }
@@ -68,9 +52,8 @@ func (d *Driver) ListProjectSkillsReload(ctx context.Context, cwd string, forceR
 	defer cancel()
 
 	resp, err := proc.Client.Skills.List(rpcCtx, protocol.SkillsListParams{
-		Cwds:                 []string{proj.RootPath},
-		ForceReload:          &forceReload,
-		PerCwdExtraUserRoots: d.perCwdExtraRoots(proj.RootPath),
+		Cwds:        []string{proj.RootPath},
+		ForceReload: &forceReload,
 	})
 	if err != nil {
 		return nil, err
@@ -82,7 +65,7 @@ func (d *Driver) ListProjectSkillsReload(ctx context.Context, cwd string, forceR
 	return initial, nil
 }
 
-// ListUnionProjectSkills returns merged Codex, workspace `.gemini`, universal `.agents`, extension, and Claude skills.
+// ListUnionProjectSkills returns merged Codex, workspace `.gemini`, universal `.agents`, and Claude skills.
 func (d *Driver) ListUnionProjectSkills(ctx context.Context, proj agentproto.Project, forceReload bool) ([]agentproto.SkillMeta, error) {
 	proc, _, _, err := d.ensureProcess(ctx)
 	if err != nil {
@@ -104,21 +87,14 @@ func (d *Driver) ListUnionProjectSkills(ctx context.Context, proj agentproto.Pro
 				localSkills = append(localSkills, csk)
 			}
 		}
-		for _, esk := range d.svc.ExtensionSkillsForProject(proj.ID, proj.RootPath) {
-			if !seenLocal[strings.ToLower(esk.Name)] {
-				seenLocal[strings.ToLower(esk.Name)] = true
-				localSkills = append(localSkills, esk)
-			}
-		}
 		return localSkills, nil
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, skillsListWaitTimeout)
 	defer cancel()
 
 	resp, err := proc.Client.Skills.List(rpcCtx, protocol.SkillsListParams{
-		Cwds:                 []string{proj.RootPath},
-		ForceReload:          &forceReload,
-		PerCwdExtraUserRoots: d.perCwdExtraRoots(proj.RootPath),
+		Cwds:        []string{proj.RootPath},
+		ForceReload: &forceReload,
 	})
 	if err != nil {
 		return nil, err
@@ -140,51 +116,6 @@ func (d *Driver) ListUnionProjectSkills(ctx context.Context, proj agentproto.Pro
 		}
 	}
 	return out, nil
-}
-
-// SyncExtensionSkillRoots pushes active extension skill roots to the live Codex process if changed.
-func (d *Driver) SyncExtensionSkillRoots(ctx context.Context, roots []string) {
-	d.skillRootsMu.Lock()
-	defer d.skillRootsMu.Unlock()
-	d.mu.Lock()
-	if d.procState.proc == nil || d.procState.proc.Client == nil {
-		d.mu.Unlock()
-		return
-	}
-	if len(roots) == 0 && !d.procState.extraSkillRootsSet {
-		d.mu.Unlock()
-		return
-	}
-	if d.procState.extraSkillRootsSet && slices.Equal(d.procState.extraSkillRoots, roots) {
-		d.mu.Unlock()
-		return
-	}
-	proc := d.procState.proc
-	prevRoots := slices.Clone(d.procState.extraSkillRoots)
-	prevSet := d.procState.extraSkillRootsSet
-	d.procState.extraSkillRoots = slices.Clone(roots)
-	d.procState.extraSkillRootsSet = true
-	d.mu.Unlock()
-
-	rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	_, err := proc.Client.Send(rpcCtx, protocol.Request{
-		JSONRPC: "2.0",
-		Method:  "skills/extraRoots/set",
-		Params:  mustMarshalJSON(protocol.SkillsExtraRootsSetParams{ExtraRoots: roots}),
-	})
-	cancel()
-	if err != nil {
-		d.mu.Lock()
-		if d.procState.proc == proc {
-			d.procState.extraSkillRoots = prevRoots
-			d.procState.extraSkillRootsSet = prevSet
-		}
-		d.mu.Unlock()
-		return
-	}
-	if d.svc != nil {
-		d.svc.InvalidateSkillsCache()
-	}
 }
 
 // SearchFiles executes fuzzy file search across workspace roots via codex app-server.

@@ -12,7 +12,6 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -25,7 +24,9 @@ type RemoteDeviceSettingsState struct {
 	FormState       RemoteDevFormState
 	LastErr         string
 	RemoteHost      kongproto.RemoteHostStatus
-	ExtCatalogState RemoteDevExtensionsState
+	RemoteHostBusy  bool
+	ProfilesLoaded  bool
+	ProfilesLoading bool
 	P2PProbing      bool
 	P2PProbe        p2p.ProbeResult
 	CodexAgyBins    RemoteDevCodexAgyBinsState
@@ -82,23 +83,6 @@ type RemoteDevExtKongBinsState struct {
 	KongCLIErrFallback string
 }
 
-type RemoteDevExtensionsState struct {
-	RemoteHostBusy    bool
-	ProfilesLoaded    bool
-	ProfilesLoading   bool
-	ExtLoaded         bool
-	ExtLoading        bool
-	ExtBusyID         string
-	ExtBusyAction     string
-	ExtErrText        string
-	ExtErrID          string
-	Extensions        []kongrpc.ExtensionStatusInfo
-	ExtCatalog        []kongrpc.OfficialCatalogEntry
-	ExtDoctorPluginID string
-	ExtDoctorHealthy  bool
-	ExtDoctorChecks   []kongrpc.PluginDoctorCheck
-}
-
 func (s *Controller) RemoteDeviceSettings(serverID string) *RemoteDeviceSettingsState {
 	sid := kit.NormalizeServerID(serverID)
 	if sid == kit.LocalServerID {
@@ -130,7 +114,7 @@ func (s *Controller) RemoteDeviceSettings(serverID string) *RemoteDeviceSettings
 func (s *Controller) StoreRemoteProfiles(serverID string, list []agentproto.ExecutionProfile) {
 	if r := s.RemoteDeviceSettings(kit.NormalizeServerID(serverID)); r != nil {
 		r.Profiles = list
-		r.ExtCatalogState.ProfilesLoaded = true
+		r.ProfilesLoaded = true
 	}
 }
 
@@ -215,8 +199,6 @@ func (s *Controller) setSettingsTarget(serverID string) {
 	if s.Scope.TargetServerID != serverID {
 		s.Scope.TargetServerID = serverID
 		s.Scope.TargetRevision++
-		s.artideckLANPicker = artideckLANPickerState{}
-		s.artideckLANQR = artideckLANQRState{}
 	}
 }
 
@@ -259,7 +241,6 @@ func (s *Controller) RefreshActiveSettingsTargetData(force bool) {
 				if gw.TargetSupportsKongCLI(kit.LocalServerID) {
 					gw.RefreshKongCLIStatusAsync()
 				}
-				s.host.RefreshLocalExtensionCatalogAsync()
 			case "scheduled_tasks":
 				s.host.RefreshScheduledTasksAsync(kit.LocalServerID)
 			case "sessions":
@@ -514,43 +495,16 @@ func (s *Controller) RefreshRemoteDeviceIntegrationsAsync(serverID string, force
 		}()
 	}
 
-	if !st.ExtCatalogState.ProfilesLoading && (!st.ExtCatalogState.ProfilesLoaded || force) {
-		st.ExtCatalogState.ProfilesLoading = true
+	if !st.ProfilesLoading && (!st.ProfilesLoaded || force) {
+		st.ProfilesLoading = true
 		s.host.ListProfilesAsync(serverID, func(list []agentproto.ExecutionProfile, err error) {
-			st.ExtCatalogState.ProfilesLoading = false
+			st.ProfilesLoading = false
 			if err == nil {
 				st.Profiles = list
-				st.ExtCatalogState.ProfilesLoaded = true
+				st.ProfilesLoaded = true
 			}
 			s.host.InvalidateAllWindows()
 		})
-	}
-
-	if !st.ExtCatalogState.ExtLoading && (!st.ExtCatalogState.ExtLoaded || force) {
-		st.ExtCatalogState.ExtLoading = true
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer cancel()
-			var out kongrpc.PluginCatalogOutput
-			_, err := gw.CallServerNode(ctx, serverID, "plugin.catalog", nil, &out)
-			gw.RunServerMain(func() {
-				if gw.ServerGenFor(serverID) != gen {
-					st.ExtCatalogState.ExtLoading = false
-					return
-				}
-				st.ExtCatalogState.ExtLoading = false
-				if err == nil {
-					st.ExtCatalogState.Extensions = out.Extensions
-					if len(out.Catalog) > 0 {
-						st.ExtCatalogState.ExtCatalog = out.Catalog
-					} else {
-						st.ExtCatalogState.ExtCatalog = kongrpc.BuiltInExtensionCatalog()
-					}
-					st.ExtCatalogState.ExtLoaded = true
-				}
-				s.host.InvalidateAllWindows()
-			})
-		}()
 	}
 
 	// Ensure Codex, Claude & Antigravity account/model statuses are fetched for this remote host.

@@ -10,9 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -162,31 +160,6 @@ func (s *Controller) cliRuntimeUpdatePolicyForServer(serverID string) (string, f
 		}
 	}
 	return policyVal, intervalVal
-}
-
-func (s *Controller) extensionCatalogSnapshot() ExtensionCatalogSnapshot {
-	previewSID := s.SettingsPreviewServerID()
-	var snap ExtensionCatalogSnapshot
-	if previewSID == kit.LocalServerID {
-		snap = s.host.LocalExtensionCatalogSnapshot()
-		snap.PreviewSID = previewSID
-	} else {
-		snap = ExtensionCatalogSnapshot{PreviewSID: previewSID}
-		if r := s.RemoteDeviceSettings(previewSID); r != nil {
-			snap.Catalog = r.ExtCatalogState.ExtCatalog
-			snap.Installed = r.ExtCatalogState.Extensions
-			snap.BusyID = r.ExtCatalogState.ExtBusyID
-			snap.BusyAction = r.ExtCatalogState.ExtBusyAction
-			snap.ErrPluginID = r.ExtCatalogState.ExtErrID
-			snap.ErrText = r.ExtCatalogState.ExtErrText
-			snap.DoctorPluginID = r.ExtCatalogState.ExtDoctorPluginID
-			snap.DoctorChecks = r.ExtCatalogState.ExtDoctorChecks
-		}
-	}
-	if len(snap.Catalog) == 0 {
-		snap.Catalog = kongrpc.BuiltInExtensionCatalog()
-	}
-	return snap
 }
 
 func (s *Controller) RunTargetBinaryRPC(driver, method string, payload any, timeout time.Duration) {
@@ -483,183 +456,6 @@ func (s *Controller) configureRemoteRuntimePolicies(remoteIDs []string, policy s
 	})
 }
 
-type nodeCallClient interface {
-	Call(ctx context.Context, method string, params, out any) (uint64, error)
-}
-
-type gwNodeCaller struct {
-	gw  *gateway.Manager
-	sid string
-}
-
-func (c gwNodeCaller) Call(ctx context.Context, method string, params, out any) (uint64, error) {
-	return c.gw.CallServerNode(ctx, c.sid, method, params, out)
-}
-
-func (s *Controller) runTargetExtensionAction(pluginID, action string, timeout time.Duration, method string, payload any) {
-	sids := s.SettingsMutationServerIDs()
-	if len(sids) == 1 && sids[0] == kit.LocalServerID {
-		s.host.RunLocalExtensionAction(pluginID, action, timeout, method, payload)
-		return
-	}
-	s.runTargetExtensionRPC(pluginID, action, timeout, func(ctx context.Context, cli nodeCallClient) (func(), error) {
-		_, err := cli.Call(ctx, method, payload, nil)
-		return nil, err
-	})
-}
-
-func (s *Controller) runTargetExtensionDoctor(serverID, pluginID string) {
-	targetSID := kit.NormalizeServerID(serverID)
-	sids := s.SettingsMutationServerIDs()
-	if len(sids) == 1 && sids[0] == kit.LocalServerID && targetSID == kit.LocalServerID {
-		s.host.RunLocalExtensionDoctor(pluginID)
-		return
-	}
-	s.runTargetExtensionRPC(pluginID, "doctor", 10*time.Second, func(ctx context.Context, cli nodeCallClient) (func(), error) {
-		var out kongrpc.PluginDoctorOutput
-		_, err := cli.Call(ctx, "plugin.doctor", kongrpc.PluginDoctorInput{ID: pluginID}, &out)
-		if err != nil {
-			return nil, err
-		}
-		return func() {
-			if targetSID == kit.LocalServerID {
-				s.host.SetLocalExtensionDoctorResult(pluginID, out.Healthy, out.Checks)
-			} else if r := s.RemoteDeviceSettings(targetSID); r != nil {
-				r.ExtCatalogState.ExtDoctorPluginID = pluginID
-				r.ExtCatalogState.ExtDoctorHealthy = out.Healthy
-				r.ExtCatalogState.ExtDoctorChecks = out.Checks
-			}
-		}, nil
-	})
-}
-
-func (s *Controller) runTargetExtensionRPC(pluginID, action string, timeout time.Duration, fn func(ctx context.Context, cli nodeCallClient) (func(), error)) {
-	gw := s.host.GWMgr()
-	if gw == nil {
-		return
-	}
-	sids := s.SettingsMutationServerIDs()
-	activeIDs := make([]string, 0, len(sids))
-	for _, sid := range sids {
-		if sid == kit.LocalServerID {
-			activeIDs = append(activeIDs, sid)
-			continue
-		}
-		if st := s.RemoteDeviceSettings(sid); st != nil {
-			if st.ExtCatalogState.ExtBusyID != "" {
-				continue
-			}
-			st.ExtCatalogState.ExtBusyID = pluginID
-			st.ExtCatalogState.ExtBusyAction = action
-			st.ExtCatalogState.ExtErrID = ""
-			st.ExtCatalogState.ExtErrText = ""
-			activeIDs = append(activeIDs, sid)
-		}
-	}
-	if len(activeIDs) == 0 {
-		return
-	}
-	s.host.InvalidateAllWindows()
-
-	s.FanOutDeviceMutationTimeout(activeIDs, timeout, func(ctx context.Context, sid string) error {
-		if sid == kit.LocalServerID {
-			if !gw.HasControlBackendFor(kit.LocalServerID) {
-				return fmt.Errorf("offline")
-			}
-			caller := gwNodeCaller{gw: gw, sid: kit.LocalServerID}
-			applyUI, err := fn(ctx, caller)
-			var snap kongrpc.PluginCatalogOutput
-			_, _ = caller.Call(ctx, "plugin.catalog", nil, &snap)
-			gw.RunServerMain(func() {
-				if len(snap.Catalog) > 0 || len(snap.Extensions) > 0 {
-					s.host.ApplyLocalExtensionSnapshot(snap.Extensions, snap.Catalog)
-				}
-				if err == nil && action != "doctor" {
-					s.host.InvalidateAgentSkillsForServer(kit.LocalServerID)
-				}
-				if err == nil && applyUI != nil {
-					applyUI()
-				}
-				s.host.InvalidateAllWindows()
-			})
-			return err
-		}
-		if !gw.HasControlBackendFor(sid) {
-			gw.RunServerMain(func() {
-				if st := s.RemoteDeviceSettings(sid); st != nil {
-					st.ExtCatalogState.ExtBusyID = ""
-					st.ExtCatalogState.ExtBusyAction = ""
-					st.ExtCatalogState.ExtErrID = pluginID
-					st.ExtCatalogState.ExtErrText = s.host.Msg().TrayServerDisconnected()
-				}
-				s.host.InvalidateAllWindows()
-			})
-			return fmt.Errorf("offline")
-		}
-		caller := gwNodeCaller{gw: gw, sid: sid}
-		applyUI, err := fn(ctx, caller)
-		var snap kongrpc.PluginCatalogOutput
-		_, _ = caller.Call(ctx, "plugin.catalog", nil, &snap)
-		gw.RunServerMain(func() {
-			if st := s.RemoteDeviceSettings(sid); st != nil {
-				st.ExtCatalogState.ExtBusyID = ""
-				st.ExtCatalogState.ExtBusyAction = ""
-				if len(snap.Catalog) > 0 || len(snap.Extensions) > 0 {
-					var prevVersions map[string][2]string
-					if st.ExtCatalogState.ExtLoaded {
-						prevVersions = make(map[string][2]string, len(st.ExtCatalogState.Extensions))
-						for _, ext := range st.ExtCatalogState.Extensions {
-							if ext.Record.Enabled {
-								prevVersions[ext.Record.ID] = [2]string{ext.Record.CurrentVersion, ext.RuntimeVersion}
-							}
-						}
-					}
-					st.ExtCatalogState.Extensions = snap.Extensions
-					if len(snap.Catalog) > 0 {
-						st.ExtCatalogState.ExtCatalog = snap.Catalog
-					}
-					st.ExtCatalogState.ExtLoaded = true
-					for _, ext := range st.ExtCatalogState.Extensions {
-						if !ext.Record.Enabled {
-							continue
-						}
-						if prev, ok := prevVersions[ext.Record.ID]; ok &&
-							(prev[0] != ext.Record.CurrentVersion || prev[1] != ext.RuntimeVersion) {
-							s.host.ReloadExtensionPreviews(sid, ext.Record.ID)
-						}
-					}
-					if st.ExtCatalogState.ExtDoctorPluginID != "" {
-						stillInstalled := false
-						for _, ext := range st.ExtCatalogState.Extensions {
-							if ext.Record.ID == st.ExtCatalogState.ExtDoctorPluginID {
-								stillInstalled = true
-								break
-							}
-						}
-						if !stillInstalled {
-							st.ExtCatalogState.ExtDoctorPluginID = ""
-							st.ExtCatalogState.ExtDoctorHealthy = false
-							st.ExtCatalogState.ExtDoctorChecks = nil
-						}
-					}
-				}
-				if err == nil && action != "doctor" {
-					s.host.InvalidateAgentSkillsForServer(sid)
-				}
-				if err == nil && applyUI != nil {
-					applyUI()
-				}
-				if err != nil {
-					st.ExtCatalogState.ExtErrID = pluginID
-					st.ExtCatalogState.ExtErrText = err.Error()
-				}
-			}
-			s.host.InvalidateAllWindows()
-		})
-		return err
-	})
-}
-
 // --- Target Switcher UI Components ---
 
 func settingsTargetDotColor(p kit.Palette, target SettingsDeviceTarget) ui.Color {
@@ -929,7 +725,7 @@ func (s *Controller) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.P
 		}
 		kit.SettingsRow(c, p, rhText("Sharing"), shareDetail, func() {
 			kit.SettingsDangerButton(c, "remote-rh-stop-all-"+serverID, p, rhText("StopSharing")).
-				Disabled(disabled || st.ExtCatalogState.RemoteHostBusy || st.RemoteHost.ActiveSessions == 0).
+				Disabled(disabled || st.RemoteHostBusy || st.RemoteHost.ActiveSessions == 0).
 				OnClick(func() { s.RemoteServerStopAllSharing(serverID) })
 		})
 		kit.SettingsRule(c, p)
@@ -937,7 +733,7 @@ func (s *Controller) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.P
 		kit.SettingsRow(c, p, rhText("KeepAwake"), rhText("KeepAwakeDetail"), func() {
 			kit.SettingsSwitchKeyed(c.Key("remote-rh-keep-awake-"+serverID), &keepAwake).
 				Label(rhText("KeepAwake")).
-				Disabled(disabled || st.ExtCatalogState.RemoteHostBusy).
+				Disabled(disabled || st.RemoteHostBusy).
 				OnChange(func() {
 					v := keepAwake
 					s.RemoteServerConfigureUnlock(serverID, kongproto.RemoteHostUnlockConfig{KeepAwake: &v})
@@ -956,7 +752,7 @@ func (s *Controller) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.P
 		kit.SettingsRow(c, p, rhText("AutoUnlock"), autoUnlockDetail, func() {
 			kit.SettingsSwitchKeyed(c.Key("remote-rh-auto-unlock-"+serverID), &autoUnlock).
 				Label(rhText("AutoUnlock")).
-				Disabled(disabled || st.ExtCatalogState.RemoteHostBusy || !st.RemoteHost.AutoUnlockPasswordSet).
+				Disabled(disabled || st.RemoteHostBusy || !st.RemoteHost.AutoUnlockPasswordSet).
 				OnChange(func() {
 					v := autoUnlock
 					s.RemoteServerConfigureUnlock(serverID, kongproto.RemoteHostUnlockConfig{AutoUnlockEnabled: &v})
@@ -967,7 +763,7 @@ func (s *Controller) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.P
 		kit.SettingsRow(c, p, rhText("AutoLockOnDisconnect"), rhText("AutoLockOnDisconnectDetail"), func() {
 			kit.SettingsSwitchKeyed(c.Key("remote-rh-auto-lock-"+serverID), &autoLock).
 				Label(rhText("AutoLockOnDisconnect")).
-				Disabled(disabled || st.ExtCatalogState.RemoteHostBusy).
+				Disabled(disabled || st.RemoteHostBusy).
 				OnChange(func() {
 					v := autoLock
 					s.RemoteServerConfigureUnlock(serverID, kongproto.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})

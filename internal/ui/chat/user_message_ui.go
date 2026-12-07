@@ -40,7 +40,7 @@ func (a *Controller) renderAgentUserMessageBody(c *ui.Context, body ui.Element, 
 		Tones: tones, P: p, Tx: tx, Sv: sv,
 		pv:       args.Pv,
 		location: location, Item: item, itemKey: itemKey,
-		trimmedText: trimmedText, sidebarPreview: sidebarPreview,
+		sidebarPreview: sidebarPreview,
 	}
 
 	var measureEl ui.Element

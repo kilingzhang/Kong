@@ -12,6 +12,7 @@ import (
 	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -198,7 +199,7 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 // client can hide desktop sharing instead of failing at the first call.
 func (s *Server) welcomeFeatures() []string {
 	features := []string{
-		"extension_bundles", "reverse_rpc",
+		"reverse_rpc",
 		"permessage_deflate", "data_tickets", "hosts_overlay", "workspace_fs",
 		kongproto.FeatureChunkedMessages, kongproto.FeatureAgentIndexDelta, kongproto.FeatureOmitMutationIndex, kongproto.FeatureMeshRouting,
 	}
@@ -209,6 +210,10 @@ func (s *Server) welcomeFeatures() []string {
 		features = append(features,
 			kongproto.FeatureRemoteHostStreamV1, kongproto.FeatureRemoteHostInputV1,
 			kongproto.FeatureRemoteHostHEVCV1, kongproto.FeatureRemoteHostIrohRTPV1)
+		if runtime.GOOS == "darwin" {
+			// Only the macOS app hosts pages for other devices to stream.
+			features = append(features, kongproto.FeatureBrowserHostV1)
+		}
 	}
 	return features
 }

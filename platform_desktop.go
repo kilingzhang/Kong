@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/remotedesktop"
 )
 
 type mobileQRScannerState struct{}
@@ -111,22 +112,40 @@ func (a *app) openRemoteDesktopWindow(title string) bool {
 		a.winLifecycle.desktopWin.Invalidate()
 		return true
 	}
-	w := mygo.NewWindow(mygo.WindowOptions{
+	var w *mygo.Window
+	w = mygo.NewWindow(mygo.WindowOptions{
 		Title:                title,
 		Width:                1240,
 		Height:               780,
-		MinWidth:             680,
-		MinHeight:            440,
+		MinWidth:             remotedesktop.WindowMinWidth,
+		MinHeight:            remotedesktop.WindowMinHeight,
 		TitleBarStyle:        mygo.TitleBarHiddenInset,
 		TitleBarHeight:       40,
 		TrafficLightPosition: &mygo.Point{X: 14, Y: 14},
 		StateKey:             "remote-desktop",
-		Content:              ui.View(a.remoteDesktop().WindowView),
-		Page:                 mygo.PageOptions{DevTools: mygo.DevToolsEnabled},
+		Content: ui.View(func(c *ui.Context) {
+			// A window on its way out draws nothing: the screen has moved on.
+			if a.winLifecycle.desktopWin == w {
+				a.remoteDesktop().WindowView(c)
+			}
+		}),
+		Page: mygo.PageOptions{DevTools: mygo.DevToolsEnabled},
 	})
 	a.winLifecycle.desktopWin = w
+	// A saved size below the minimum is a mini monitor's, kept by a process
+	// that ended while it was up.
+	if width, height := w.Size(); !w.IsFullScreen() && (width < remotedesktop.WindowMinWidth || height < remotedesktop.WindowMinHeight) {
+		w.SetSize(1240, 780)
+		w.Center()
+	}
 	w.OnClose(func(e *mygo.CloseEvent) {
-		if a.winLifecycle.desktopWin == w && a.remoteDesktop().HandleDedicatedWindowCloseRequest() {
+		if a.winLifecycle.desktopWin != w {
+			return
+		}
+		fullScreen := w.IsFullScreen()
+		// A full screen window the request let go of closes itself, once it
+		// is out of full screen.
+		if a.remoteDesktop().HandleDedicatedWindowCloseRequest() || fullScreen && a.winLifecycle.desktopWin != w {
 			e.PreventDefault()
 		}
 	})
@@ -151,6 +170,13 @@ func (a *app) closeRemoteDesktopWindow() {
 	if a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed() {
 		w := a.winLifecycle.desktopWin
 		a.winLifecycle.desktopWin = nil
+		if w.IsFullScreen() {
+			// Leave first, so that it is not remembered, and does not open
+			// over the main window next time, as a full screen window.
+			w.OnLeaveFullScreen(w.Close)
+			w.SetFullScreen(false)
+			return
+		}
 		w.Close()
 	}
 }
@@ -166,44 +192,16 @@ func (a *app) isRemoteDesktopFullScreen() bool {
 	return a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed() && a.winLifecycle.desktopWin.IsFullScreen()
 }
 
-// resizeRemoteDesktopWindowToAspect fits the dedicated macOS Remote Desktop
-// window cleanly to the remote display's aspect ratio (plus the 40pt top bar)
-// so there are no wasted black letterbox bars on initial connection.
+// resizeRemoteDesktopWindowToAspect fits the dedicated Remote Desktop window to
+// the remote display's shape on initial connection, so there are no black bars.
+// A full screen or maximized window already has the size the user asked for.
 func (a *app) resizeRemoteDesktopWindowToAspect(frameW, frameH int) {
-	if a.winLifecycle.desktopWin == nil || a.winLifecycle.desktopWin.IsDestroyed() || a.winLifecycle.desktopWin.IsFullScreen() {
+	w := a.winLifecycle.desktopWin
+	if w == nil || w.IsDestroyed() || w.IsFullScreen() || w.IsMaximized() {
 		return
 	}
-	if frameW <= 0 || frameH <= 0 {
-		return
+	cur := w.Bounds()
+	if next, ok := remotedesktop.AspectWindowFrame(cur, mygo.Screen.DisplayMatching(cur).WorkArea, frameW, frameH); ok {
+		w.SetBounds(next)
 	}
-	const chromeBarH = 40
-	curW, _ := a.winLifecycle.desktopWin.Size()
-	if curW < 760 {
-		curW = 1180
-	}
-	if curW > 1440 {
-		curW = 1440
-	}
-	aspect := float64(frameW) / float64(frameH)
-	if aspect < 0.5 || aspect > 4.0 {
-		return
-	}
-	targetW := curW
-	targetVideoH := int(float64(targetW)/aspect + 0.5)
-	const maxVideoH = 880
-	const minVideoH = 420
-	if targetVideoH > maxVideoH {
-		targetVideoH = maxVideoH
-		targetW = int(float64(targetVideoH)*aspect + 0.5)
-	} else if targetVideoH < minVideoH {
-		targetVideoH = minVideoH
-		targetW = int(float64(targetVideoH)*aspect + 0.5)
-	}
-	if targetW < 680 {
-		targetW = 680
-	}
-	if targetW > 1600 {
-		targetW = 1600
-	}
-	a.winLifecycle.desktopWin.SetSize(targetW, targetVideoH+chromeBarH)
 }

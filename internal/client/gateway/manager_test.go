@@ -44,7 +44,7 @@ func (c *stubGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput,
 	return kongrpc.BootstrapOutput{}, nil
 }
 func (c *stubGatewayClient) DialRaw(context.Context) (net.Conn, error) { return nil, nil }
-func (c *stubGatewayClient) PrepareExtensionHTTPRequest(*http.Request) {}
+func (c *stubGatewayClient) PrepareNodeHTTPRequest(*http.Request)      {}
 func (c *stubGatewayClient) RawClient() *kongrpc.Client                { return nil }
 func (c *stubGatewayClient) HostID() string                            { return c.hostID }
 func (c *stubGatewayClient) Endpoint() string                          { return c.endpoint }
@@ -93,17 +93,20 @@ type stubReattachCall struct {
 	sameEpoch bool
 }
 
-func (h *stubGatewayHost) PostHubUIUpdate(fn func())                                         { fn() }
-func (h *stubGatewayHost) InvalidateAllWindows()                                             { h.invalidateCt++ }
-func (h *stubGatewayHost) InvalidateSettingsViews()                                          {}
-func (h *stubGatewayHost) RefreshMain()                                                      { h.refreshCt++ }
-func (h *stubGatewayHost) OpenMainWindow()                                                   {}
-func (h *stubGatewayHost) OpenSettings()                                                     {}
-func (h *stubGatewayHost) ClearBackgrounded()                                                {}
-func (h *stubGatewayHost) SetWorkspaceSection(string) error                                  { return nil }
-func (h *stubGatewayHost) RefreshCreationStatus()                                            {}
-func (h *stubGatewayHost) HandleCreationEvent(json.RawMessage)                               {}
-func (h *stubGatewayHost) RelaunchForInstall()                                               {}
+func (h *stubGatewayHost) PostHubUIUpdate(fn func())           { fn() }
+func (h *stubGatewayHost) InvalidateAllWindows()               { h.invalidateCt++ }
+func (h *stubGatewayHost) InvalidateSettingsViews()            {}
+func (h *stubGatewayHost) RefreshMain()                        { h.refreshCt++ }
+func (h *stubGatewayHost) OpenMainWindow()                     {}
+func (h *stubGatewayHost) OpenSettings()                       {}
+func (h *stubGatewayHost) ClearBackgrounded()                  {}
+func (h *stubGatewayHost) SetWorkspaceSection(string) error    { return nil }
+func (h *stubGatewayHost) RefreshCreationStatus()              {}
+func (h *stubGatewayHost) HandleCreationEvent(json.RawMessage) {}
+func (h *stubGatewayHost) RelaunchForInstall()                 {}
+func (h *stubGatewayHost) HostBrowserPage(kongproto.BrowserHostRequest) (kongproto.BrowserHostPageState, error) {
+	return kongproto.BrowserHostPageState{}, nil
+}
 func (h *stubGatewayHost) OpenExternalURL(string) error                                      { return nil }
 func (h *stubGatewayHost) ConfirmServerAction(string, string, string, func())                {}
 func (h *stubGatewayHost) PreferencesChanged()                                               {}
@@ -164,9 +167,6 @@ func (h *stubGatewayHost) ApplyUsageRateLimitsEvent(sid string, lim kongproto.Pr
 		lim kongproto.ProviderAccountLimits
 	}{sid: sid, lim: lim})
 }
-func (h *stubGatewayHost) ApplyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo, []kongrpc.OfficialCatalogEntry) {
-}
-func (h *stubGatewayHost) HandleExtensionsChangedEvent(json.RawMessage)               {}
 func (h *stubGatewayHost) HandleDeviceStateChangedEvent(string, json.RawMessage)      {}
 func (h *stubGatewayHost) NotePairedClientConnected(string, string)                   {}
 func (h *stubGatewayHost) StopPairCountdownLocked()                                   {}
@@ -232,7 +232,6 @@ func (h *stubGatewayHost) AgentSessionEventRequiresRedraw(agentproto.SessionEven
 func (h *stubGatewayHost) AttachSession(string, bool)                                              {}
 func (h *stubGatewayHost) SyncAgentAttachments()                                                   { h.syncAttachCalls++ }
 func (h *stubGatewayHost) PruneStaleBlockSessions()                                                { h.pruneStaleCalls++ }
-func (h *stubGatewayHost) InvalidateAgentSkillsForServer(string)                                   {}
 func (h *stubGatewayHost) HandleServerDraftChangedEvent(string, json.RawMessage)                   {}
 func (h *stubGatewayHost) ComposerDraftsState() *agentchat.ComposerDraftsState {
 	if h != nil && h.draftsState != nil {

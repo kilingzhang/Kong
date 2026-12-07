@@ -403,7 +403,7 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 
 	colMaxW := a.Host.AgentChatColumnMaxWidth(paneW)
 	sidePad := float32(16)
-	padTop := float32(4)
+	padTop := float32(8)
 	padBot := float32(12)
 	if a.Host.Viewport().DockedComposer {
 		padTop = 6
@@ -425,16 +425,15 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 	}
 	lane := a.Host.ResolveTDChatLane(c, blk, paneW, sidePad, colMaxW)
 	sideChatRow := sess.IsSideChat() && a.Host.IsDesktopPlatform() && !a.Host.Viewport().DockedComposer
-	wrap := ui.Row(c.Key("composer-wrap-"+blk.ID)).Justify(ui.Center).Padding(padTop, sidePad+lane.InsetEnd, padBot, sidePad+lane.InsetStart).MinWidth(0)
-	if a.Host.Viewport().DockedComposer {
-		wrap.FillWidth().Shrink(0).PassThrough()
-		if !a.Host.Viewport().IsCompactOrShort() {
-			wrap.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 0.5}, tones.CardBorder.Alpha(0.55), 0)
-			})
-		}
-	} else {
-		wrap.Absolute().Left(0).Right(0).Bottom(0).ZIndex(20).PassThrough()
+	// The composer takes its own space below the transcript. Floating it over the
+	// messages let text show through, because Glass pane surfaces are translucent.
+	wrap := ui.Row(c.Key("composer-wrap-"+blk.ID)).Justify(ui.Center).Padding(padTop, sidePad+lane.InsetEnd, padBot, sidePad+lane.InsetStart).FillWidth().MinWidth(0).Shrink(0).PassThrough()
+	if !a.Host.Viewport().DockedComposer {
+		wrap.ZIndex(20)
+	} else if !a.Host.Viewport().IsCompactOrShort() {
+		wrap.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 0.5}, tones.CardBorder.Alpha(0.55), 0)
+		})
 	}
 	wrap.Draw(func(_ *ui.Painter, r ui.Rect) {
 		if math.Abs(float64(pv.ComposerH-r.H)) > 0.5 {
@@ -883,10 +882,10 @@ func (a *Controller) renderAgentComposerCitations(
 		label := a.agentPromptReferenceLabel(tx, match)
 		text := label
 		chromeWidth := iconSize + gap
-		if match.Session == nil {
-			chromeWidth = 2*iconSize + 3*gap
-		} else {
+		if match.Session != nil {
 			text = "· " + match.Session.displayTitle(tx)
+		} else if !match.Citation.IsFile() {
+			chromeWidth = 2*iconSize + 3*gap
 		}
 		labelWidth, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: 500})
 		width := min(maxWidth, chromeWidth+float32(math.Ceil(float64(labelWidth))))
@@ -927,10 +926,13 @@ func (a *Controller) renderAgentComposerCitations(
 				FillHeight().MinWidth(0).Grow(1).Gap(gap).AlignItems(ui.Center).Radius(3).
 				Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(label)
 			link.Children(func() {
-				if match.Session == nil {
-					ui.Image(c, kit.CitationQuoteSVG).Size(iconSize, iconSize).Shrink(0).TextColor(ink)
-				} else {
+				switch {
+				case match.Session != nil:
 					kit.EngineBrandIcon(match.Session.AgentType).DrawView(c, iconSize, ink, 0, false).Shrink(0)
+				case match.Citation.IsFile():
+					fileCitationIcon(match.Citation).View(c, iconSize, ink).Shrink(0)
+				default:
+					ui.Image(c, kit.CitationQuoteSVG).Size(iconSize, iconSize).Shrink(0).TextColor(ink)
 				}
 				text := ui.Text(c, chip.Text).FontSize(fontSize).FontWeight(500).TextColor(ink).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
@@ -940,6 +942,10 @@ func (a *Controller) renderAgentComposerCitations(
 			})
 			if match.Session != nil {
 				a.configureAgentSessionReferenceLink(link, match.Session, label)
+				return
+			}
+			if match.Citation.IsFile() {
+				link.Tooltip(fileCitationTooltip(match.Citation)).OnClick(func() { a.openFileCitation(blk.ID, match.Citation) })
 				return
 			}
 			link.Tooltip(label).OnClick(func() { a.agentRevealCitation(c, blk, pv, match.Citation, nil) })

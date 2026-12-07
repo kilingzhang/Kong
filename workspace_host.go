@@ -181,13 +181,7 @@ func (h *workspaceHost) OnSettingsLeftFullScreen(entered bool) {
 }
 
 func (h *workspaceHost) StopAllAudioAndRecording() { h.a.voice().StopAllAudioAndRecording() }
-func (h *workspaceHost) CloseMobileAndInlinePreviews() {
-	h.a.subsystems.extUI.CloseMobilePreview()
-	h.a.subsystems.extUI.CloseAllInlineArtideck()
-}
-func (h *workspaceHost) SyncActionFullScreenSpaces() {
-	h.a.subsystems.extUI.SyncActionFullScreenSpaces()
-}
+func (h *workspaceHost) CloseMobileBrowser() { h.a.subsystems.browser.CloseMobilePreview() }
 
 func (h *workspaceHost) OverlaysBlockingShortcuts() (paletteOpen, anyBlocking bool) {
 	paletteOpen = h.a.chatCtrl().State.PaletteNav.PaletteOpen
@@ -528,24 +522,8 @@ func (h *workspaceHost) RenderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pa
 		Theme: t, Palette: p, Metrics: m, BlockID: blockID, FadeContent: fadeContent,
 	})
 }
-func (h *workspaceHost) InitExplorerSplit(newID, srcID string) {
-	h.a.explorer().InitExplorerSplit(newID, srcID)
-}
-func (h *workspaceHost) InitFilePreviewFloat(newID, srcID string) {
-	h.a.explorer().InitFilePreviewFloat(newID, srcID)
-}
 func (h *workspaceHost) ExplorerRoot(blockID string) string      { return h.a.explorer().ExplorerRoot(blockID) }
-func (h *workspaceHost) ExplorerRootLabel(blockID string) string { return h.a.explorer().ExplorerRootLabel(blockID) }
 func (h *workspaceHost) ExplorerServerID(blockID string) string  { return h.a.explorer().ExplorerServerID(blockID) }
-func (h *workspaceHost) ExplorerHeaderChromeVisible(blockID string) bool {
-	return h.a.explorer().ExplorerHeaderChromeVisible(blockID)
-}
-func (h *workspaceHost) PreviewLineRange(blockID string) (int, int) {
-	if snap, ok := h.a.explorer().PreviewSnapshot(blockID); ok {
-		return snap.TargetLine, snap.TargetEndLine
-	}
-	return 0, 0
-}
 func (h *workspaceHost) RefreshExplorerPane(blockID string) {
 	h.a.explorer().RefreshExplorerPane(blockID)
 }

@@ -606,16 +606,10 @@ func (s *Server) handleAgentSessionArchive(ctx context.Context, payload json.Raw
 			if s.terms != nil {
 				s.terms.CloseByAgentSession(descID)
 			}
-			if s.extMgr != nil {
-				s.extMgr.StopSessionMonitors(descID)
-			}
 		}
 		s.dropSessionSubscribers(id)
 		if s.terms != nil {
 			s.terms.CloseByAgentSession(id)
-		}
-		if s.extMgr != nil {
-			s.extMgr.StopSessionMonitors(id)
 		}
 	}
 	return marshalResp(map[string]any{
@@ -661,9 +655,6 @@ func (s *Server) handleAgentSessionSettle(ctx context.Context, payload json.RawM
 	settledIDs := make([]string, 0, len(sessions))
 	for i := range sessions {
 		settledIDs = append(settledIDs, sessions[i].ID)
-		if in.Settled && s.extMgr != nil {
-			s.extMgr.StopSessionMonitors(sessions[i].ID)
-		}
 	}
 	_ = ctx
 	return marshalResp(map[string]any{

@@ -308,6 +308,37 @@ func TestMobileShortLandscapeComposer(t *testing.T) {
 	}
 }
 
+func TestMobileTapWrappedChatLinkOpensBrowser(t *testing.T) {
+	a, _, _, _, _, sv := newMobileAdaptiveTestApp(t, false)
+	const link = "http://127.0.0.1:8765/index.html"
+	sv.Items[len(sv.Items)-1].Text = "I put the two screens side by side and opened the page in a Keel tab, in the background: " + link
+	sv.ContentSeq++
+	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: coarsePrefs})
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+	tt.Frame()
+
+	// The link starts at the end of one line and ends at the start of the next.
+	for _, at := range []struct{ fromLeft, down float32 }{{0.9, 0.25}, {0.06, 0.75}} {
+		node, ok := tt.AccessByRole(ui.RoleLink, link)
+		if !ok || node.Bounds.H < 30 {
+			t.Fatalf("expected a link wrapped onto two lines, got %+v (found %v)", node.Bounds, ok)
+		}
+		x, y := node.Bounds.X+node.Bounds.W*at.fromLeft, node.Bounds.Y+node.Bounds.H*at.down
+		tt.Advance(time.Second)
+		tt.FingerDown(x, y)
+		tt.FingerUp(x, y)
+		tt.Frame()
+		if page := a.subsystems.browser.MobilePreview; page == nil || page.BrowserURL != link {
+			t.Fatalf("tap at (%.0f, %.0f) on the link did not open it: %+v", x, y, page)
+		}
+		a.subsystems.browser.CloseMobilePreview()
+		tt.Frame()
+		tt.Frame()
+	}
+}
+
 func TestMobileDockedComposerTrackScrollThreeInputs(t *testing.T) {
 	for _, reduceMotion := range []bool{false, true} {
 		name := "motion_on"

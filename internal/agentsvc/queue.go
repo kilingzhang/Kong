@@ -122,7 +122,6 @@ func (s *Service) clearSessionQueue(sessionID string) {
 	s.queue.queueMu.Unlock()
 	for _, qid := range removedIDs {
 		s.onQueuedSessionWakeDiscarded(qid)
-		s.onQueuedExtensionWakeDiscarded(qid)
 	}
 	if hadSysEvents {
 		s.emitSystemEventsUpdated(sessionID, "")
@@ -332,7 +331,6 @@ func (s *Service) RemoveQueuedTurn(sessionID, queueID string) (agentproto.Queued
 	snap := agentproto.CloneQueuedTurnSlice(next)
 	s.queue.queueMu.Unlock()
 	s.onQueuedSessionWakeDiscarded(removed.ID)
-	s.onQueuedExtensionWakeDiscarded(removed.ID)
 
 	s.emitEvent(agentproto.SessionEvent{
 		Type:      "queue_updated",
@@ -507,7 +505,6 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 	}
 
 	s.onQueuedSessionWakeDispatched(qt.ID)
-	s.onQueuedExtensionWakeDispatched(qt.ID)
 	return agentproto.SteerQueuedTurnResult{
 		Session:     updatedSess,
 		TurnID:      turnID,
@@ -530,7 +527,7 @@ func (s *Service) tryPromoteNonSteerableQueuedTurn(
 			if checker, ok := livePS.(steerOwnTurnChecker); ok {
 				qtSkills := qt.Skills
 				if _, proj, okProj := s.store.FindSession(sessionID); okProj {
-					qtSkills = s.ResolveInlinePromptSkills(proj.ID, s.resolveSessionCwd(sess, proj), qt.Prompt, qt.Skills)
+					qtSkills = s.ResolveInlinePromptSkills(s.resolveSessionCwd(sess, proj), qt.Prompt, qt.Skills)
 				}
 				needsOwnTurn = checker.SteerNeedsOwnTurn(ctx, ProviderTurnRequest{
 					SessionID: sessionID,
@@ -748,7 +745,6 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 		return
 	}
 	s.onQueuedSessionWakeDispatched(qt.ID)
-	s.onQueuedExtensionWakeDispatched(qt.ID)
 	if turnID == "" {
 		s.emitEvent(agentproto.SessionEvent{
 			Type:      "goal_command_completed",

@@ -264,7 +264,6 @@ func (r *ChunkReassembler) drop(id string) {
 type ConfigSummary struct {
 	Generation   uint64 `json:"generation"`
 	ScriptEngine string `json:"script_engine"` // "moejs"
-	PluginCount  int    `json:"plugin_count"`
 }
 
 type ServerStatus struct {
@@ -331,21 +330,6 @@ type MethodDoc struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Ordered     bool   `json:"ordered,omitempty"`
-}
-
-type PluginInfo struct {
-	ID             string            `json:"id,omitempty"`
-	Name           string            `json:"name"`
-	Runtime        string            `json:"runtime"` // "go" or "bundle"
-	Version        string            `json:"version,omitempty"`
-	Enabled        *bool             `json:"enabled,omitempty"`
-	State          string            `json:"state,omitempty"`
-	UpstreamAuthor string            `json:"upstream_author,omitempty"`
-	Homepage       string            `json:"homepage,omitempty"`
-	SourcePath     string            `json:"source_path,omitempty"`
-	Description    string            `json:"description,omitempty"`
-	Methods        map[string]string `json:"methods,omitempty"`
-	Events         []string          `json:"events,omitempty"`
 }
 
 type ClientSummary struct {

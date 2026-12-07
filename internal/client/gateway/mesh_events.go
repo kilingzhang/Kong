@@ -141,9 +141,6 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 			}
 		}
 		needRedraw = g.host.HandleRemoteDeviceSettingsEvent(sid, ev) || bin.Driver != ""
-	case "extensions_changed":
-		g.host.InvalidateAgentSkillsForServer(sid)
-		needRedraw = g.host.HandleRemoteDeviceSettingsEvent(sid, ev)
 	case "draft_changed":
 		g.host.HandleServerDraftChangedEvent(sid, ev.Data)
 	case "drafts_snapshot":

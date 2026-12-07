@@ -30,7 +30,7 @@ type InputAction struct {
 	//   State/UI:    "viewport", "pointer_lock", "keyboard", "occlusion",
 	//                "aspect_size", "drop_hover", "drop_files",
 	//                "focus_request", "clipboard_paste", "clipboard_copy",
-	//                "dismiss_chrome"
+	//                "dismiss_chrome", "hover", "mini_restore"
 	Kind        string
 	X           float64
 	Y           float64
@@ -73,6 +73,9 @@ type InteractionState struct {
 	LocalIME          bool
 	ShowCursorOverlay bool
 	CursorScale       float64
+	// MiniMonitor makes the read-only picture the handle of its small window:
+	// dragging moves it, and a double click asks for the full window back.
+	MiniMonitor bool
 }
 
 // Surface is the display owned by a Service. Pass it to ui.NativeView to

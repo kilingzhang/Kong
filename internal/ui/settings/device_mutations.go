@@ -82,30 +82,6 @@ func (s *Controller) HandleRemoteDeviceSettingsEvent(serverID string, ev kongrpc
 			}
 			return true
 		}
-	case "extensions_changed":
-		var snap kongrpc.PluginCatalogOutput
-		if json.Unmarshal(ev.Data, &snap) == nil {
-			st.ExtCatalogState.Extensions = snap.Extensions
-			if len(snap.Catalog) > 0 {
-				st.ExtCatalogState.ExtCatalog = snap.Catalog
-			}
-			st.ExtCatalogState.ExtLoaded = true
-			if st.ExtCatalogState.ExtDoctorPluginID != "" {
-				stillInstalled := false
-				for _, ext := range st.ExtCatalogState.Extensions {
-					if ext.Record.ID == st.ExtCatalogState.ExtDoctorPluginID {
-						stillInstalled = true
-						break
-					}
-				}
-				if !stillInstalled {
-					st.ExtCatalogState.ExtDoctorPluginID = ""
-					st.ExtCatalogState.ExtDoctorHealthy = false
-					st.ExtCatalogState.ExtDoctorChecks = nil
-				}
-			}
-			return true
-		}
 	case "node_config_changed":
 		var nc kongproto.NodeConfig
 		if json.Unmarshal(ev.Data, &nc) == nil {
@@ -551,10 +527,10 @@ func (s *Controller) RemoteServerSetDevicePermissions(serverID, clientID string,
 func (s *Controller) RemoteServerConfigureUnlock(serverID string, cfg kongproto.RemoteHostUnlockConfig) {
 	gw := s.host.GWMgr()
 	st := s.RemoteDeviceSettings(serverID)
-	if gw == nil || st == nil || !gw.HasControlBackendFor(serverID) || st.ExtCatalogState.RemoteHostBusy {
+	if gw == nil || st == nil || !gw.HasControlBackendFor(serverID) || st.RemoteHostBusy {
 		return
 	}
-	st.ExtCatalogState.RemoteHostBusy = true
+	st.RemoteHostBusy = true
 	st.SrvConn.RemoteHostErr = ""
 	gen := gw.ServerGenFor(serverID)
 	s.host.InvalidateAllWindows()
@@ -565,10 +541,10 @@ func (s *Controller) RemoteServerConfigureUnlock(serverID string, cfg kongproto.
 		_, err := gw.CallServerNode(ctx, serverID, "remotehost.unlock.configure", cfg, &status)
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
-				st.ExtCatalogState.RemoteHostBusy = false
+				st.RemoteHostBusy = false
 				return
 			}
-			st.ExtCatalogState.RemoteHostBusy = false
+			st.RemoteHostBusy = false
 			if err != nil {
 				st.SrvConn.RemoteHostErr = err.Error()
 			} else {
@@ -586,7 +562,7 @@ func (s *Controller) RemoteServerStopAllSharing(serverID string) {
 	if gw == nil || st == nil || !gw.HasControlBackendFor(serverID) {
 		return
 	}
-	st.ExtCatalogState.RemoteHostBusy = true
+	st.RemoteHostBusy = true
 	st.SrvConn.RemoteHostErr = ""
 	gen := gw.ServerGenFor(serverID)
 	s.host.InvalidateAllWindows()
@@ -596,10 +572,10 @@ func (s *Controller) RemoteServerStopAllSharing(serverID string) {
 		_, err := gw.CallServerNode(ctx, serverID, "remotehost.stop_all", map[string]any{}, nil)
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
-				st.ExtCatalogState.RemoteHostBusy = false
+				st.RemoteHostBusy = false
 				return
 			}
-			st.ExtCatalogState.RemoteHostBusy = false
+			st.RemoteHostBusy = false
 			if err != nil {
 				st.SrvConn.RemoteHostErr = err.Error()
 			}

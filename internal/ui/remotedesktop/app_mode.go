@@ -790,7 +790,12 @@ func (r *Controller) enterRDMiniMonitor(st *remoteDesktopState) {
 	r.enterRDFloatingPiP(st)
 }
 
+// exitRDMiniMonitor restores the screen to where it was shrunk from.
 func (r *Controller) exitRDMiniMonitor(st *remoteDesktopState) {
+	if st.appLib.miniMonitor.fromPanel && r.isActiveSession(st) && r.remoteDesktopWorkspaceAnchorBlockID() != "" {
+		r.dockRemoteDesktopToRightPanel()
+		return
+	}
 	r.exitRDFloatingPiP(st)
 }
 

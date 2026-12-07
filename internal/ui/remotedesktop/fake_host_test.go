@@ -29,6 +29,8 @@ import (
 
 type fakeHost struct {
 	desktop               bool
+	windowOpen            bool
+	windowShown           int
 	phone                 bool
 	lang                  string
 	stateDir              string
@@ -50,6 +52,7 @@ type fakeHost struct {
 	embeddedSurfID        string
 	embeddedVisible       bool
 	embeddedFocused       bool
+	windowControlsHidden  bool
 	openSettingsCat       string
 	persisted             []kongproto.HostRecord
 	savedPrefs            []kongproto.HostRecord
@@ -182,17 +185,23 @@ func (h *fakeHost) RunHubUIUpdate(fn func()) {
 		fn()
 	}
 }
-func (h *fakeHost) DeferInvalidate() bool                           { return false }
-func (h *fakeHost) InvalidateAllWindows()                           {}
-func (h *fakeHost) BlurFocusedInputs(*ui.Context)                   {}
-func (h *fakeHost) MarkVisibleActiveSessionRead()                   {}
-func (h *fakeHost) OpenSettingsCategory(id string)                  { h.openSettingsCat = id }
-func (h *fakeHost) CloseInWindowSettings()                          {}
-func (h *fakeHost) MainWindow() *mygo.Window                        { return nil }
-func (h *fakeHost) DedicatedWindow() *mygo.Window                   { return nil }
-func (h *fakeHost) SettingsWindow() *mygo.Window                    { return nil }
-func (h *fakeHost) OpenDedicatedWindow(string) bool                 { return false }
-func (h *fakeHost) CloseDedicatedWindow()                           {}
+func (h *fakeHost) DeferInvalidate() bool          { return false }
+func (h *fakeHost) InvalidateAllWindows()          {}
+func (h *fakeHost) BlurFocusedInputs(*ui.Context)  {}
+func (h *fakeHost) MarkVisibleActiveSessionRead()  {}
+func (h *fakeHost) OpenSettingsCategory(id string) { h.openSettingsCat = id }
+func (h *fakeHost) CloseInWindowSettings()         {}
+func (h *fakeHost) MainWindow() *mygo.Window       { return nil }
+func (h *fakeHost) DedicatedWindow() *mygo.Window  { return nil }
+func (h *fakeHost) SettingsWindow() *mygo.Window   { return nil }
+func (h *fakeHost) HasDedicatedWindow() bool       { return h.windowOpen }
+func (h *fakeHost) OpenDedicatedWindow(string) bool {
+	h.windowOpen = true
+	h.windowShown++
+	return true
+}
+func (h *fakeHost) CloseDedicatedWindow()                           { h.windowOpen = false }
+func (h *fakeHost) SetDedicatedWindowControlsHidden(hidden bool)    { h.windowControlsHidden = hidden }
 func (h *fakeHost) ToggleDedicatedFullScreen()                      {}
 func (h *fakeHost) IsDedicatedFullScreen() bool                     { return false }
 func (h *fakeHost) ResizeDedicatedWindowToAspect(int, int)          {}

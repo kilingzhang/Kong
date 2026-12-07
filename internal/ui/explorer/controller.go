@@ -49,53 +49,12 @@ func (ex *Controller) ExplorerRoot(blockID string) string {
 	return ex.explorerRoot(&blk)
 }
 
-func (ex *Controller) ExplorerRootLabel(blockID string) string {
-	blk, ok := ex.host.Block(blockID)
-	if !ok {
-		return ""
-	}
-	return ex.explorerRootLabel(&blk, ex.explorerRoot(&blk))
-}
-
-func (ex *Controller) ExplorerHeaderChromeVisible(blockID string) bool {
-	blk, ok := ex.host.Block(blockID)
-	if !ok {
-		return false
-	}
-	return ex.explorerHeaderChromeVisible(&blk, ex.explorerRoot(&blk))
-}
-
 func (ex *Controller) OpenExplorerInWorkspace(sourceBlockID, rootOverride string) {
 	ex.openExplorerInWorkspace(sourceBlockID, rootOverride)
 }
 
 func (ex *Controller) OpenExplorerInWorkspaceForServer(sourceBlockID, rootOverride, serverID string) {
 	ex.openExplorerInWorkspaceForServer(sourceBlockID, rootOverride, serverID)
-}
-
-func (ex *Controller) InitExplorerSplit(newBlockID, srcBlockID string) {
-	serverID, _, explorerRoot, ok := ex.host.InitExplorerSplitMeta(newBlockID, srcBlockID)
-	if !ok {
-		return
-	}
-	blk, hasBlk := ex.host.Block(newBlockID)
-	if !hasBlk {
-		return
-	}
-	sid := ex.explorerServerID(&blk)
-	if serverID != "" && blk.ExplorerRoot != "" {
-		sid = serverID
-	}
-	ex.host.SetExplorerServerID(newBlockID, sid)
-	blk.ServerID = sid
-	blk.ExplorerRoot = explorerRoot
-	root := ex.explorerRoot(&blk)
-	ep := ex.ensureExplorerPane(newBlockID)
-	ep.serverID = sid
-	ep.reset(root)
-	if root != "" {
-		ep.ensureDir(ex, root, true)
-	}
 }
 
 func (ex *Controller) SyncExplorersAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool) {
@@ -119,6 +78,7 @@ func (ex *Controller) DetachPreviewMedia(blockID string) {
 		fp.closeVideoPlayer(ex)
 		fp.closeDocView()
 	}
+	ex.host.CloseRemoteFilePage(remoteFilePageKey(blockID))
 }
 
 func (ex *Controller) OpenFilePreviewFromBlock(sourceBlockID, projectRoot string, target kit.FilePreviewTarget) {
@@ -128,34 +88,6 @@ func (ex *Controller) OpenFilePreviewFromBlock(sourceBlockID, projectRoot string
 func (ex *Controller) OpenPreviewTarget(blockID string, target kit.FilePreviewTarget, projectRoot string) {
 	fp := ex.ensureFilePreviewPane(blockID)
 	ex.openPreviewTargetFromPane(blockID, fp, target, projectRoot)
-}
-
-func (ex *Controller) InitFilePreviewFloat(newBlockID, srcBlockID string) {
-	if _, ok := ex.host.InitFilePreviewFloatMeta(newBlockID, srcBlockID); !ok {
-		return
-	}
-	srcFP := ex.previews[srcBlockID]
-	if srcFP == nil || srcFP.path == "" {
-		return
-	}
-	fp := ex.ensureFilePreviewPane(newBlockID)
-	fp.softWrap = srcFP.softWrap
-	ex.openPreviewTargetFromPane(newBlockID, fp, kit.FilePreviewTarget{
-		Path:              srcFP.path,
-		Line:              srcFP.targetLine,
-		EndLine:           srcFP.targetEndLine,
-		Col:               srcFP.targetCol,
-		Diff:              srcFP.diffView.diffRaw,
-		DiffKind:          srcFP.diffView.diffKind,
-		DiffMovePath:      srcFP.diffView.diffMovePath,
-		DiffAdditions:     srcFP.diffView.diffAdditions,
-		DiffDeletions:     srcFP.diffView.diffDeletions,
-		PreferDiff:        srcFP.diffView.diffHasPayload,
-		TurnDiffSessionID: srcFP.turnDiffSessionID,
-	}, srcFP.projectRoot)
-	if srcFP.diffView.diffHasPayload && !srcFP.isShowingDiff() {
-		fp.diffView.diffViewMode = false
-	}
 }
 
 func (ex *Controller) PauseAllVideoPreviews() {

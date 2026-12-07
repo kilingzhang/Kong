@@ -7,12 +7,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
-	"sort"
 	"strings"
 )
 
-// SkillEntry describes a discovered skill across universal `.agents/`, vendor directories, or extensions.
+// SkillEntry describes a discovered skill across universal `.agents/` and vendor directories.
 type SkillEntry struct {
 	Name             string
 	Description      string
@@ -21,15 +19,6 @@ type SkillEntry struct {
 	Scope            string
 	Enabled          bool
 	BrandColor       string
-}
-
-// ExtensionSkillSource describes an active extension's skill root and optional profile filter.
-type ExtensionSkillSource struct {
-	PluginID     string
-	Dir          string
-	Scope        string
-	IncludeNames []string // empty or ["*"] includes every skill in Dir
-	ViewDir      string   // optional pre-materialized pure-skill directory
 }
 
 // AntigravitySkillsRef represents one entry in Antigravity's `config/skills.json`.
@@ -116,31 +105,6 @@ func ScanUniversalAgentsSkills(cwd, homeDir string, purePATHOnly bool) []SkillEn
 	return out
 }
 
-// FilterExtensionSkills enumerates skills exposed by active extension sources after applying IncludeNames.
-func FilterExtensionSkills(sources []ExtensionSkillSource) []SkillEntry {
-	if len(sources) == 0 {
-		return nil
-	}
-	var out []SkillEntry
-	seen := make(map[string]bool)
-	for _, sp := range sources {
-		includeAll := len(sp.IncludeNames) == 0 || slices.Contains(sp.IncludeNames, "*")
-		for _, sk := range ScanSkillDirectory(sp.Dir, sp.Scope) {
-			folderName := filepath.Base(filepath.Dir(sk.Path))
-			if !includeAll && !slices.Contains(sp.IncludeNames, sk.Name) && !slices.Contains(sp.IncludeNames, folderName) {
-				continue
-			}
-			key := strings.ToLower(sk.Name)
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			out = append(out, sk)
-		}
-	}
-	return out
-}
-
 // DiscoverUniversalRules returns ordered `.agents` rule files (`AGENTS.md` and `.agents/rules/*.md`)
 // across global `<homeDir>/.agents/` and `<cwd>/.agents/`.
 func DiscoverUniversalRules(cwd, homeDir string, purePATHOnly bool) []string {
@@ -185,7 +149,7 @@ func DiscoverUniversalRules(cwd, homeDir string, purePATHOnly bool) []string {
 }
 
 // BuildAntigravitySkillsManifest compiles Antigravity's `config/skills.json` document.
-func BuildAntigravitySkillsManifest(homeDir string, purePATHOnly bool, extSources []ExtensionSkillSource) AntigravitySkillsManifest {
+func BuildAntigravitySkillsManifest(homeDir string, purePATHOnly bool) AntigravitySkillsManifest {
 	var doc AntigravitySkillsManifest
 	cleanHome := strings.TrimSpace(homeDir)
 	if cleanHome != "" && !purePATHOnly {
@@ -198,35 +162,12 @@ func BuildAntigravitySkillsManifest(homeDir string, purePATHOnly bool, extSource
 			doc.Entries = append(doc.Entries, AntigravitySkillsRef{Path: userAgentsSkills})
 		}
 	}
-	sorted := slices.Clone(extSources)
-	sort.Slice(sorted, func(i, j int) bool {
-		if sorted[i].PluginID != sorted[j].PluginID {
-			return sorted[i].PluginID < sorted[j].PluginID
-		}
-		return sorted[i].Dir < sorted[j].Dir
-	})
-	for _, sp := range sorted {
-		dir := strings.TrimSpace(sp.Dir)
-		if dir == "" {
-			continue
-		}
-		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-			continue
-		}
-		ref := AntigravitySkillsRef{Path: dir}
-		if len(sp.IncludeNames) > 0 && !slices.Contains(sp.IncludeNames, "*") {
-			inc := slices.Clone(sp.IncludeNames)
-			sort.Strings(inc)
-			ref.IncludeOnly = inc
-		}
-		doc.Entries = append(doc.Entries, ref)
-	}
 	return doc
 }
 
 // SyncAntigravitySkillsJSON writes or removes `<profileDir>/config/skills.json` atomically
 // with byte-for-byte dirty checking.
-func SyncAntigravitySkillsJSON(profileDir, homeDir string, purePATHOnly bool, extSources []ExtensionSkillSource, ensureDir bool) {
+func SyncAntigravitySkillsJSON(profileDir, homeDir string, purePATHOnly bool, ensureDir bool) {
 	cleanProfile := strings.TrimSpace(profileDir)
 	if cleanProfile == "" {
 		return
@@ -238,7 +179,7 @@ func SyncAntigravitySkillsJSON(profileDir, homeDir string, purePATHOnly bool, ex
 	}
 	cfgDir := filepath.Join(cleanProfile, "config")
 	skillsJSONPath := filepath.Join(cfgDir, "skills.json")
-	doc := BuildAntigravitySkillsManifest(homeDir, purePATHOnly, extSources)
+	doc := BuildAntigravitySkillsManifest(homeDir, purePATHOnly)
 	if len(doc.Inherits) == 0 && len(doc.Entries) == 0 {
 		_ = os.Remove(skillsJSONPath)
 		return

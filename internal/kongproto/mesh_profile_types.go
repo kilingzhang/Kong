@@ -132,7 +132,7 @@ const (
 )
 
 // NodeProxyConfig configures outbound HTTP/HTTPS/SOCKS proxy behavior for one
-// Kong node and its spawned extension/agent subprocesses.
+// Kong node and its spawned agent subprocesses.
 type NodeProxyConfig struct {
 	Mode    string `json:"mode,omitempty"`     // "system" (default), "off", "manual"
 	URL     string `json:"url,omitempty"`      // manual proxy URL (http://, https://, socks5://, socks5h://)

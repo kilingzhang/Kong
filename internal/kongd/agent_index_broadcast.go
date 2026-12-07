@@ -34,9 +34,6 @@ func (s *Server) notifyAgentIndexObservers(wireSnap agentproto.IndexSnapshot) {
 	if s.transports.liveActivity != nil {
 		s.transports.liveActivity.NotifyIndex(wireSnap)
 	}
-	if s.extMgr != nil && s.extMgr.IsWaitingForArtideckUpdate() && s.agent != nil && s.agent.ActiveTurnCount() == 0 {
-		s.signalArtideckIdle()
-	}
 }
 
 func (s *Server) broadcastAgentIndexLocked(wireSnap agentproto.IndexSnapshot) bool {

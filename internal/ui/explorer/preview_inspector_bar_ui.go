@@ -204,8 +204,7 @@ func (ex *Controller) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args 
 			}
 		})
 	}
-	hideDupName := compactBar && (ex.host.IsPhoneWorkspace() || ex.host.RightPanelOwningSubBlock(blockID) != "")
-	if !hideDupName {
+	if !compactBar {
 		ui.Text(c, basePart).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().
 			Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(pathfmt.ShortenHome(displayPath))
 	} else {
@@ -357,6 +356,11 @@ func (ex *Controller) renderFilePreviewInspectorActions(c *ui.Context, args file
 		Gap(2).Wrap().AlignItems(ui.Center).Children(func() {
 		now := c.Now()
 		ex.renderFilePreviewGitPill(c, p, tx, blockID, fp)
+		if st.onDisk && ex.host.CanAddToChat(blockID) {
+			kit.LeafAction(c, p, p.Muted, "fp-add-to-chat-"+blockID, kit.AgentPaperclipIcon, tx.FilePreviewAddFileToChat(), func() {
+				ex.addPreviewFileToChat(c, blockID, fp)
+			})
+		}
 
 		type fpMenuItem = filePreviewOverflowItem
 		var overflowItems []fpMenuItem

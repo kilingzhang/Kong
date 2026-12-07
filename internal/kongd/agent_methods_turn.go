@@ -418,9 +418,6 @@ func (s *Server) dispatchAgentSidechatForkMethod(ctx context.Context, method str
 			if s.overlays != nil {
 				_ = s.overlays.DeleteSession(in.SessionID)
 			}
-			if s.extMgr != nil {
-				s.extMgr.StopSessionMonitors(in.SessionID)
-			}
 		}
 		return marshalResp(map[string]any{
 			"index":   snap,
@@ -531,9 +528,6 @@ func (s *Server) dispatchAgentSessionMutationMethod(ctx context.Context, method 
 			}
 			if s.overlays != nil {
 				_ = s.overlays.DeleteSession(sessionID)
-			}
-			if s.extMgr != nil {
-				s.extMgr.StopSessionMonitors(sessionID)
 			}
 		}
 		return marshalResp(map[string]any{"index": snap})

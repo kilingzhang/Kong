@@ -255,13 +255,6 @@ func (ex *Controller) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.P
 		}
 		bodyWrap.Children(func() {
 			ex.renderFilePreviewBodyContent(c, filePreviewViewArgs{t: t, p: p, tx: tx, blockID: blk.ID, fp: fp, paneW: paneW}, m, blk, canOpenShell)
-			if ex.host.RightPanelOwningSubBlock(blk.ID) == "" {
-				viewKey := fmt.Sprintf("%s|%v|%v", fp.path, fp.isShowingDiff(), fp.mdView.mdPreviewMode)
-				ex.host.RenderPanelSelectionOverlay(c, bodyWrap, SelectionOverlayOpts{
-					Theme: t, Palette: p, Tones: ex.host.ChatTones(t, p),
-					Tx: tx, BlockID: blk.ID, SurfaceKey: viewKey,
-				})
-			}
 		})
 
 		if fp.isShowingDiff() || fp.kind == fileKindCode || fp.kind == fileKindMarkdown ||

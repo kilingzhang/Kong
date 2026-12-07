@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
 	companionui "kong/internal/ui/chat/companion"
@@ -177,17 +176,6 @@ func AgentDisplayTurnPreviewLabel(turn []AgentTurnSegment) string {
 	for _, seg := range turn {
 		if seg.UserItem != nil && !IsInternalSchedulerHandoffPrompt(seg.UserItem.Text) {
 			line := FirstSingleLine(seg.UserItem.Text)
-			if fb, ok := kit.ParseExtensionEventMessage(seg.UserItem.Text); ok {
-				line = FirstSingleLine(fb.Summary)
-				if line == "" {
-					p := strings.TrimSpace(fb.Plugin)
-					if p == "" || agentproto.IsArtideckPluginID(p) {
-						line = "Artideck"
-					} else {
-						line = p
-					}
-				}
-			}
 			if line == "" {
 				continue
 			}

@@ -367,12 +367,7 @@ func CopyBlockContentIdentity(dst, src *UIBlock) {
 	}
 	dst.ServerID = ServerIDForBlock(src)
 	InheritAuxiliaryBlockOwner(dst, src)
-	if src.Kind == BlockKindFilePreview {
-		dst.SessionID = src.SessionID
-		dst.ProjectID = src.ProjectID
-		dst.FilePath = src.FilePath
-		dst.TurnDiffSessionID = src.TurnDiffSessionID
-	} else if src.Kind == BlockKindGitChanges {
+	if src.Kind == BlockKindGitChanges {
 		dst.SessionID = src.SessionID
 		dst.ProjectID = src.ProjectID
 		dst.GitChangesBaseRef = src.GitChangesBaseRef

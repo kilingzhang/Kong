@@ -23,7 +23,7 @@ type Client interface {
 	CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error)
 	Bootstrap(ctx context.Context) (kongrpc.BootstrapOutput, error)
 	DialRaw(ctx context.Context) (net.Conn, error)
-	PrepareExtensionHTTPRequest(req *http.Request)
+	PrepareNodeHTTPRequest(req *http.Request)
 	RawClient() *kongrpc.Client
 	HostID() string
 	Endpoint() string
@@ -96,11 +96,11 @@ func (g *realGatewayClient) DialRaw(ctx context.Context) (net.Conn, error) {
 	return g.cli.DialRaw(ctx)
 }
 
-func (g *realGatewayClient) PrepareExtensionHTTPRequest(req *http.Request) {
+func (g *realGatewayClient) PrepareNodeHTTPRequest(req *http.Request) {
 	if g == nil || g.cli == nil || req == nil {
 		return
 	}
-	g.cli.PrepareExtensionHTTPRequest(req)
+	g.cli.PrepareNodeHTTPRequest(req)
 }
 
 func (g *realGatewayClient) RawClient() *kongrpc.Client {

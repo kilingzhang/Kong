@@ -30,7 +30,7 @@ func (c *stubGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput,
 	return kongrpc.BootstrapOutput{}, nil
 }
 func (c *stubGatewayClient) DialRaw(context.Context) (net.Conn, error) { return nil, nil }
-func (c *stubGatewayClient) PrepareExtensionHTTPRequest(*http.Request) {}
+func (c *stubGatewayClient) PrepareNodeHTTPRequest(*http.Request)      {}
 func (c *stubGatewayClient) RawClient() *kongrpc.Client                { return nil }
 func (c *stubGatewayClient) HostID() string                            { return "host:local" }
 func (c *stubGatewayClient) Endpoint() string                          { return "" }

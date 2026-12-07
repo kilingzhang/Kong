@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"strings"
 	"time"
 
@@ -220,8 +221,17 @@ func (c *Controller) RestartBlock(blockID string) {
 	c.host.InvalidateAllWindows()
 }
 
-// OpenLink resolves a clicked file link against blockID's live working directory.
+// OpenLink resolves a clicked file link against blockID's live working
+// directory. A web address printed by a terminal on another Mac belongs to
+// that Mac, so it opens in the built-in browser there, not in this Mac's.
 func (c *Controller) OpenLink(blockID, link string) bool {
+	if web, ok := webLink(link); ok {
+		if !c.host.IsRemoteBlock(blockID) {
+			return false
+		}
+		meta, _, _ := c.host.FindTerminalBlock(blockID)
+		return c.host.OpenInternalBrowserURL(blockID, meta.ServerID, web)
+	}
 	baseDir := ""
 	if meta, _, ok := c.host.FindTerminalBlock(blockID); ok {
 		baseDir = c.LiveCwd(blockID, meta.Cwd)
@@ -235,6 +245,14 @@ func (c *Controller) OpenLink(blockID, link string) bool {
 	}
 	c.host.OpenFilePreviewFromBlock(blockID, baseDir, target)
 	return true
+}
+
+func webLink(link string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(link))
+	if err != nil || u.Host == "" || (!strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https")) {
+		return "", false
+	}
+	return u.String(), true
 }
 
 func (c *Controller) applyTitle(blockID, title string) {

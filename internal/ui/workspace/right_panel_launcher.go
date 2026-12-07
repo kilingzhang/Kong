@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -524,23 +523,6 @@ func (w *Controller) buildRightPanelLauncherOptions(args rpLauncherArgs) []rpLau
 			run:            func() { w.OpenRightPanelSurface(anchorID, RPKindWire, wireSessID) },
 		},
 	}
-	if w.host.CanOpenInLocalHostShell(sid) || kit.NormalizeServerID(sid) != kit.LocalServerID {
-		for _, act := range w.host.ExtEnabledSidebarActions(sid) {
-			pluginID, actionID := act.PluginID, act.ActionID
-			shortcut := ""
-			if agentproto.IsArtideckPluginID(pluginID) && actionID == "home" {
-				shortcut = "A"
-			}
-			options = append(options, rpLauncherOption{
-				kind:      "ext:" + pluginID + ":" + actionID,
-				label:     act.Label,
-				shortcut:  shortcut,
-				icon:      act.Icon,
-				available: true,
-				run:       func() { w.OpenRightPanelExtensionAction(anchorID, pluginID, actionID) },
-			})
-		}
-	}
 	w.populateRightPanelLauncherMeta(rp, sum, options)
 	return options
 }
@@ -574,24 +556,9 @@ func (w *Controller) populateRightPanelLauncherMeta(rp *RightPanelPane, sum kong
 		case opt.kind == RPKindBrowser || opt.kind == RPKindTerminal || opt.kind == RPKindRemoteDesktop || opt.kind == RPKindSideChat:
 			count := 0
 			for _, s := range rp.Surfaces {
-				if s == nil || s.Kind != opt.kind {
-					continue
+				if s != nil && s.Kind == opt.kind {
+					count++
 				}
-				if opt.kind == RPKindBrowser && s.Page != nil {
-					isExt := false
-					for j := range options {
-						if strings.HasPrefix(options[j].kind, "ext:") {
-							if pid, aid, ok := strings.Cut(strings.TrimPrefix(options[j].kind, "ext:"), ":"); ok && w.host.ExtMatchesSidebarAction(s.Page, pid, aid) {
-								isExt = true
-								break
-							}
-						}
-					}
-					if isExt {
-						continue
-					}
-				}
-				count++
 			}
 			if count > 0 {
 				opt.alreadyOpen = true
@@ -603,16 +570,6 @@ func (w *Controller) populateRightPanelLauncherMeta(rp *RightPanelPane, sum kong
 			if rp.PROut.CurrentPR != nil {
 				for _, s := range rp.Surfaces {
 					if s != nil && s.Kind == RPKindPR && s.PRNumber == rp.PROut.CurrentPR.Number {
-						opt.alreadyOpen = true
-						break
-					}
-				}
-			}
-		case strings.HasPrefix(opt.kind, "ext:"):
-			rest := strings.TrimPrefix(opt.kind, "ext:")
-			if pluginID, actionID, ok := strings.Cut(rest, ":"); ok {
-				for _, s := range rp.Surfaces {
-					if s != nil && s.Kind == RPKindBrowser && s.Page != nil && w.host.ExtMatchesSidebarAction(s.Page, pluginID, actionID) {
 						opt.alreadyOpen = true
 						break
 					}

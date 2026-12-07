@@ -117,12 +117,12 @@ func (h *fakeChatHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL st
 func TestNarrowFeaturePortsSatisfiedByHost(t *testing.T) {
 	var h Host = newFakeChatHost()
 	var (
-		_ ThreadDetailsPort = h
-		_ OrchestratorPort  = h
-		_ ExtensionsPort    = h
-		_ ExplorerPort      = h
-		_ DevicesPort       = h
-		_ ShellAlertsPort   = h
+		_ ThreadDetailsPort      = h
+		_ OrchestratorPort       = h
+		_ BrowserTranslationPort = h
+		_ ExplorerPort           = h
+		_ DevicesPort            = h
+		_ ShellAlertsPort        = h
 	)
 }
 

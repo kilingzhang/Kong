@@ -235,7 +235,8 @@ func (tp *translatePlugin) translateCitationPrompt(
 	needComment := make([]bool, len(entries))
 	anyNeed := needBody
 	for i, entry := range entries {
-		if translate.ShouldTranslateQuote(entry.Citation.Text) {
+		// Attached excerpts are file contents and must reach the model verbatim.
+		if !entry.Citation.IsFile() && translate.ShouldTranslateQuote(entry.Citation.Text) {
 			needText[i] = true
 			anyNeed = true
 		}

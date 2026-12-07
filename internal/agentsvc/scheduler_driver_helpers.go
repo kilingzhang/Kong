@@ -284,6 +284,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 		}
 		st.Status = "running"
 		st.InterruptedByRestart = false
+		st.TurnStartPending = true
 		st.AwaitingInput = false
 		st.ClearUnread()
 		st.TurnStartedAt = &turnStartedAt
@@ -322,7 +323,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 	turnReq.OnTurnStartSent = func() bool {
 		return s.markTurnStartSent(sessionID, pending)
 	}
-	turnID, startErr := managed.ps.StartTurn(ctx, turnReq)
+	turnID, startErr := s.startProviderTurnBounded(ctx, sessionID, managed.ps, turnReq)
 	if startErr != nil {
 		if errors.Is(startErr, ErrTurnStartAbortedBeforeSend) {
 			s.abortTurnStartWithErr(sessionID, pending, startErr)
@@ -439,6 +440,7 @@ func (s *Service) recordDispatchedDriverTurn(
 ) agentproto.Session {
 	isSlashCmd := isNativeSlashCommandPrompt(prep.reqPrompt)
 	finalSess, err := s.updateTurnSession(in.sess.ID, func(st *agentproto.Session) {
+		st.TurnStartPending = false
 		st.MessageCount++
 		if !isSlashCmd && in.handoff != nil {
 			st.PendingHandoff = nil

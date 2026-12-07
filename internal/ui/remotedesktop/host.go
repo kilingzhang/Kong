@@ -127,8 +127,14 @@ type ShellWindowPort interface {
 	MainWindow() *mygo.Window
 	DedicatedWindow() *mygo.Window
 	SettingsWindow() *mygo.Window
+	// HasDedicatedWindow reports whether the screen's own window exists, shown
+	// or put away.
+	HasDedicatedWindow() bool
 	OpenDedicatedWindow(title string) bool
 	CloseDedicatedWindow()
+	// SetDedicatedWindowControlsHidden hides the window's own title bar
+	// buttons, which would otherwise sit on the mini monitor's picture.
+	SetDedicatedWindowControlsHidden(hidden bool)
 	ToggleDedicatedFullScreen()
 	IsDedicatedFullScreen() bool
 	ResizeDedicatedWindowToAspect(frameW, frameH int)

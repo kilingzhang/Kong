@@ -376,18 +376,13 @@ func TestFloatingPiPAndReconnectingPillRenderSnapshots(t *testing.T) {
 	}
 	saveRemoteHostSnapshot(t, ttDesktop, "rd-desktop-reconnecting-pill")
 
-	// 2. Floating PiP stage (400x225 aspect size) + micro-bar + non-overlapping Reconnecting pill.
-	w, pipH := rdFloatingPiPTargetSize(1920, 1080)
-	if w != 400 || pipH != 225 {
-		t.Fatalf("rdFloatingPiPTargetSize(1920,1080) = (%d,%d), want (400,225)", w, pipH)
-	}
+	// 2. Mini monitor: compact bar, and the reconnecting pill clear of it.
 	r.enterRDMiniMonitor(st)
 	ttPiP := ui.NewTester(func(c *ui.Context) {
 		r.remoteDesktopWindowView(c)
-	}, w, pipH)
-	ttPiP.Move(200, 110)
+	}, 400, 225)
 	ttPiP.Frame()
-	for _, want := range []string{"Studio M4", h.Msg().RemoteDesktopMiniMonitorBadge(), h.Msg().RemoteDesktopMiniMonitorExit(), "正在重连（第 3 次）…"} {
+	for _, want := range []string{"Studio M4", h.Msg().RemoteDesktopMiniMonitorExit(), h.Msg().RemoteDesktopDisconnect(), "正在重连（第 3 次）…"} {
 		if !ttPiP.HasText(want) {
 			t.Fatalf("floating PiP missing %q; texts=%v", want, ttPiP.Texts())
 		}

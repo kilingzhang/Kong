@@ -4,7 +4,6 @@ package codex
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"kong/internal/agentproto"
 	"strings"
@@ -184,9 +183,4 @@ func cloneAnswers(src map[string][]string) map[string][]string {
 		out[k] = append([]string(nil), v...)
 	}
 	return out
-}
-
-func mustMarshalJSON(v any) json.RawMessage {
-	b, _ := json.Marshal(v)
-	return b
 }

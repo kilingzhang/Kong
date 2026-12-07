@@ -769,3 +769,18 @@ func saveMobileRenderPNG(t *testing.T, dir, name string, tt *ui.Tester) {
 	}
 }
 
+// rightPanelTab returns the block behind the first Right Panel tab of kind in
+// the active window.
+func rightPanelTab(a *app, kind string) *UIBlock {
+	wl := a.wsCtrl().EnsureLayout()
+	rpBlk := findTiledBlockByKind(wl, wl.ActiveWindow(), blockKindRightPanel)
+	if rpBlk == nil {
+		return nil
+	}
+	for _, s := range a.wsCtrl().EnsureRightPanelPane(rpBlk.ID).Surfaces {
+		if s.Kind == kind {
+			return wl.Blocks[s.SubBlockID]
+		}
+	}
+	return nil
+}

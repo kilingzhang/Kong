@@ -22,8 +22,12 @@ type Controller struct {
 	sessions     map[string]*remoteDesktopState
 	sessionOrder []string
 	activeKey    string
-	idle         remoteDesktopState
-	nextGen      uint64
+	// away is the side panel tab left behind while the screen is in its own
+	// window.
+	away    rdPanelTab
+	idle    remoteDesktopState
+	nextGen uint64
+	mini    rdMiniWindow
 }
 
 // New constructs a Remote Desktop feature controller backed by the given shell Host.
@@ -31,6 +35,9 @@ func New(host Host) *Controller {
 	return &Controller{
 		host:     host,
 		sessions: make(map[string]*remoteDesktopState),
+		mini: rdMiniWindow{workArea: func(r mygo.Rectangle) mygo.Rectangle {
+			return mygo.Screen.DisplayMatching(r).WorkArea
+		}},
 	}
 }
 
@@ -475,15 +482,7 @@ func (r *Controller) sessionRemoteDesktopHost(blockID string) (kongproto.HostRec
 	if sid == "" || sid == kit.LocalServerID {
 		return r.mobileIngressRemoteDesktopHost()
 	}
-	for _, rec := range r.host.RemoteHostsSnapshot() {
-		if rec.Disabled {
-			continue
-		}
-		if rec.ID == sid || rec.HostID == sid {
-			return r.enrichRemoteDesktopHostRecord(rec), true
-		}
-	}
-	return kongproto.HostRecord{}, false
+	return r.HostForServer(sid)
 }
 
 func (r *Controller) canQuickOpenRemoteDesktop(blockID string) bool {
@@ -519,8 +518,7 @@ func (r *Controller) isEmbeddedRemoteDesktop() bool {
 		return false
 	}
 	st := r.remoteDesktopState()
-	dw := r.host.DedicatedWindow()
-	return st.open && st.connMeta.embeddedRPBlockID != "" && (dw == nil || dw.IsDestroyed())
+	return st.open && st.connMeta.embeddedRPBlockID != "" && !r.host.HasDedicatedWindow()
 }
 
 func (r *Controller) isEmbeddedRemoteDesktopVisible() bool {
@@ -561,6 +559,18 @@ func (r *Controller) openRemoteDesktopForBlock(blockID string) {
 	if anchorID == "" {
 		anchorID = r.remoteDesktopWorkspaceAnchorBlockID()
 	}
+	if r.screenInOwnWindow() {
+		// Opening again from the main window shows that window; a host picked
+		// by hand switches it.
+		if rec, ok := r.sessionRemoteDesktopHost(blockID); ok {
+			r.openRemoteDesktopHostInWindow(rec, false)
+			return
+		}
+		if len(r.enabledRemoteHosts()) < 2 {
+			r.restoreSessionVisibility(r.remoteDesktopState())
+			return
+		}
+	}
 	if rec, ok := r.sessionRemoteDesktopHost(blockID); ok {
 		if r.host.IsDesktopPlatform() && anchorID != "" {
 			r.openRemoteDesktopHostEmbedded(rec, anchorID)
@@ -585,7 +595,7 @@ func (r *Controller) openRemoteDesktopForBlock(blockID string) {
 }
 
 func (r *Controller) openRemoteDesktopHost(rec kongproto.HostRecord) {
-	if r.host.IsDesktopPlatform() {
+	if r.host.IsDesktopPlatform() && !r.screenInOwnWindow() {
 		if anchorID := r.remoteDesktopWorkspaceAnchorBlockID(); anchorID != "" {
 			r.host.CloseInWindowSettings()
 			r.openRemoteDesktopHostEmbedded(rec, anchorID)
@@ -611,6 +621,12 @@ func (r *Controller) openRemoteDesktopHostEmbedded(rec kongproto.HostRecord, anc
 		r.openRemoteDesktopHostInWindow(rec, false)
 		return ""
 	}
+	if r.screenInOwnWindow() {
+		r.setAwayTab(rdPanelTab{rpID: rpID, surfID: surfID})
+		r.openRemoteDesktopHostInWindow(rec, false)
+		return surfID
+	}
+	r.takeAwayTab(rdPanelTab{rpID: rpID, surfID: surfID})
 	if existing, existKey, ok := r.reusePoolMatch(rec); ok {
 		prevRP := existing.connMeta.embeddedRPBlockID
 		prevSurf := existing.connMeta.embeddedSurfaceID
@@ -618,6 +634,7 @@ func (r *Controller) openRemoteDesktopHostEmbedded(rec kongproto.HostRecord, anc
 			r.detachEmbeddedRemoteDesktopTab(prevRP, prevSurf)
 		}
 		if existing.appLib.miniMonitor.active {
+			r.mini.beforeClose()
 			r.exitRDFloatingPiPStateOnly(existing)
 		}
 		existing.connMeta.sessionKey = existKey
@@ -641,57 +658,6 @@ func (r *Controller) openRemoteDesktopHostEmbedded(rec kongproto.HostRecord, anc
 	return surfID
 }
 
-func (r *Controller) popOutRemoteDesktopToWindow() {
-	st := r.remoteDesktopState()
-	if !st.open {
-		return
-	}
-	prevRPID := st.connMeta.embeddedRPBlockID
-	prevSurfID := st.connMeta.embeddedSurfaceID
-	st.connMeta.embeddedRPBlockID = ""
-	st.connMeta.embeddedSurfaceID = ""
-	if prevRPID != "" && prevSurfID != "" {
-		r.detachEmbeddedRemoteDesktopTab(prevRPID, prevSurfID)
-	}
-	_ = r.host.OpenDedicatedWindow(r.WindowTitle())
-	r.bindRemoteDesktopLifecycle()
-	r.syncRemoteDesktopNativeInteraction()
-	r.host.InvalidateAllWindows()
-}
-
-func (r *Controller) dockRemoteDesktopToRightPanel() {
-	st := r.remoteDesktopState()
-	if !st.open {
-		return
-	}
-	anchorID := r.remoteDesktopWorkspaceAnchorBlockID()
-	if anchorID == "" {
-		return
-	}
-	title := kit.FirstDisplayHostLabel(st.label)
-	if title == "" {
-		title = r.host.Msg().RpSurfaceRemoteDesktop()
-	}
-	rpID, surfID, ok := r.host.EnsureEmbeddedTab(anchorID, title)
-	if !ok {
-		return
-	}
-	if st.connMeta.embeddedRPBlockID != "" && st.connMeta.embeddedRPBlockID != rpID && st.connMeta.embeddedSurfaceID != "" {
-		r.detachEmbeddedRemoteDesktopTab(st.connMeta.embeddedRPBlockID, st.connMeta.embeddedSurfaceID)
-	}
-	st.connMeta.embeddedRPBlockID = rpID
-	st.connMeta.embeddedSurfaceID = surfID
-	st.connMeta.openInSettings = false
-	r.host.CloseDedicatedWindow()
-	r.bindRemoteDesktopLifecycle()
-	r.syncRemoteDesktopNativeInteraction()
-	if mw := r.host.MainWindow(); mw != nil && !mw.IsDestroyed() {
-		mw.Show()
-		mw.Focus()
-	}
-	r.host.InvalidateAllWindows()
-}
-
 func (r *Controller) openRemoteDesktopHostInWindow(rec kongproto.HostRecord, inSettings bool) {
 	r.startRemoteDesktopHostSession(rec, inSettings, "", "", true)
 }
@@ -713,8 +679,7 @@ func (r *Controller) WindowView(c *ui.Context) { r.remoteDesktopWindowView(c) }
 // RenderGlobalOverlays syncs native interaction and renders modal/picker dialogs when not in a dedicated window.
 func (r *Controller) RenderGlobalOverlays(c *ui.Context, p kit.Palette, bothOpen, inSettingsWindow bool) {
 	st := r.remoteDesktopState()
-	dw := r.host.DedicatedWindow()
-	hasDedicatedWin := dw != nil && !dw.IsDestroyed()
+	hasDedicatedWin := r.host.HasDedicatedWindow()
 	isEmbedded := st.connMeta.embeddedRPBlockID != ""
 	if !inSettingsWindow && st.open && isEmbedded {
 		r.syncRemoteDesktopNativeInteraction()
@@ -738,7 +703,14 @@ func (r *Controller) RenderEmbeddedSurface(c *ui.Context, opts EmbeddedSurfaceOp
 	services := c.Services()
 	st.cursorClip.readClipboard = services.ReadClipboard
 	st.cursorClip.writeClipboard = services.WriteClipboard
-	if !st.open || st.connMeta.embeddedRPBlockID != opts.RightPanelID || st.connMeta.embeddedSurfaceID != opts.SurfaceID {
+	if r.isAwayTab(opts.RightPanelID, opts.SurfaceID) {
+		if opts.SetTitle != nil && strings.TrimSpace(st.label) != "" {
+			opts.SetTitle(strings.TrimSpace(st.label))
+		}
+		r.renderRDAwayTab(c, opts)
+		return true
+	}
+	if !r.IsEmbeddedAt(opts.RightPanelID, opts.SurfaceID) {
 		return false
 	}
 	if opts.SetTitle != nil {
@@ -795,8 +767,7 @@ func (r *Controller) IsCoveringMainWindow() bool {
 	if st.residency.parkedInBackground || st.appLib.miniMonitor.active {
 		return false
 	}
-	dw := r.host.DedicatedWindow()
-	hasDedicatedRDWin := dw != nil && !dw.IsDestroyed()
+	hasDedicatedRDWin := r.host.HasDedicatedWindow()
 	sw := r.host.SettingsWindow()
 	inSettingsRDWin := st.connMeta.openInSettings && sw != nil && !sw.IsDestroyed()
 	return !hasDedicatedRDWin && !inSettingsRDWin && st.connMeta.embeddedRPBlockID == ""
@@ -805,7 +776,7 @@ func (r *Controller) IsCoveringMainWindow() bool {
 // EmbeddedTitle returns the live connected host label when the Right Panel tab owns this session.
 func (r *Controller) EmbeddedTitle(rpID, surfID string) (string, bool) {
 	st := r.remoteDesktopState()
-	if r.IsEmbeddedAt(rpID, surfID) {
+	if r.IsEmbeddedAt(rpID, surfID) || r.isAwayTab(rpID, surfID) {
 		if label := kit.FirstDisplayHostLabel(st.label); label != "" {
 			return label, true
 		}
@@ -815,7 +786,7 @@ func (r *Controller) EmbeddedTitle(rpID, surfID string) (string, bool) {
 
 // EmbeddedHostArg returns the persisted host ID/record ID when the Right Panel tab owns this session.
 func (r *Controller) EmbeddedHostArg(rpID, surfID string) string {
-	if r.IsEmbeddedAt(rpID, surfID) {
+	if r.IsEmbeddedAt(rpID, surfID) || r.isAwayTab(rpID, surfID) {
 		return kit.FirstNonEmptyString(r.RecordID(), r.remoteDesktopState().hostID)
 	}
 	return ""
@@ -869,6 +840,11 @@ func (r *Controller) OnEmbeddedTabDeactivated(rpID, surfID string) {
 
 // CloseIfEmbedded closes the session when its owning Right Panel surface is destroyed.
 func (r *Controller) CloseIfEmbedded(rpID, surfID string, notifyHost bool) {
+	if r.isAwayTab(rpID, surfID) {
+		// Only the way back closes: the window keeps the screen.
+		r.away = rdPanelTab{}
+		return
+	}
 	if !r.IsEmbeddedAt(rpID, surfID) {
 		return
 	}

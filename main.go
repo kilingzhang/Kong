@@ -10,13 +10,13 @@ import (
 	_ "kong/internal/fdlimit"
 	"kong/internal/nodebridge"
 	"kong/internal/transport/netproxy"
+	browserui "kong/internal/ui/browser"
 	chat "kong/internal/ui/chat"
 	"kong/internal/ui/chat/gitpanel"
 	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/chat/wireinspector"
 	creationui "kong/internal/ui/creation"
 	devicesui "kong/internal/ui/devices"
-	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
@@ -138,7 +138,7 @@ func newApp() *app {
 	a.creation = creationui.New(&creationHost{a: a})
 	a.usage = usageui.New(&usageHost{a: a})
 	a.subsystems.simDevices = simdevices.New(&simDeviceHost{a: a})
-	a.subsystems.extUI = extensionsui.New(&extHost{a: a})
+	a.subsystems.browser = browserui.New(&browserHost{a: a})
 	a.subsystems.devices = devicesui.New(&devicesHost{a: a})
 	a.subsystems.wireInspector = wireinspector.New(&wireInspectorHost{a: a})
 	a.subsystems.gitPanel = gitpanel.New(&gitPanelHost{a: a})
@@ -325,7 +325,7 @@ func (a *app) refreshLocalizedChrome() {
 			a.settings.ThemeEditor.Editor.SetTitle(m.ThemesWindowTitle())
 		}
 	}
-	a.subsystems.extUI.RefreshPreviewLocales()
+	a.nodeBridge.SetLocale(a.currentLocale())
 	a.invalidateAllWindows()
 	if a.settings.ThemeEditor.Editor != nil && !a.settings.ThemeEditor.Editor.IsDestroyed() {
 		a.settings.ThemeEditor.Editor.Invalidate()
@@ -648,8 +648,8 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.shell().ObserveIdlePointerActivity(root, c)
 	a.shell().ArmScreensaverIdleTimer(c)
-	if a.subsystems.extUI.MobilePreview != nil {
-		a.subsystems.extUI.RenderMobilePreview(c, t, p, vp)
+	if a.subsystems.browser.MobilePreview != nil {
+		a.subsystems.browser.RenderMobilePreview(c, t, p, vp)
 		return
 	}
 	onboardProg := a.shell().OnboardingVisibilityProgress(root, c)
@@ -739,11 +739,11 @@ func (a *app) syncSettingsFullScreenSpace() {
 	a.syncWindowFullScreenSpace(a.winLifecycle.settingsWin)
 }
 
-// syncWindowFullScreenSpace lets an independent window (Settings, an
-// extension action) join the main window's full-screen Space as an ordinary
-// window while it is in full screen, instead of being taken full screen with
-// it. It also drops that behavior again once the main window leaves full
-// screen, so the window goes back to its own Space.
+// syncWindowFullScreenSpace lets an independent window such as Settings join
+// the main window's full-screen Space as an ordinary window while it is in full
+// screen, instead of being taken full screen with it. It also drops that
+// behavior again once the main window leaves full screen, so the window goes
+// back to its own Space.
 func (a *app) syncWindowFullScreenSpace(w *mygo.Window) {
 	if w == nil || w.IsDestroyed() {
 		return

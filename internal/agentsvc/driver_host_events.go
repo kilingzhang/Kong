@@ -617,6 +617,7 @@ func (s *Service) RunInlineReviewStart(sessionID, threadID, resolvedModel, resol
 		st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, nowMs)
 		st.Status = "running"
 		st.InterruptedByRestart = false
+		st.TurnStartPending = true
 		st.AwaitingInput = false
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
@@ -641,6 +642,7 @@ func (s *Service) RunInlineReviewStart(sessionID, threadID, resolvedModel, resol
 		errClass := ClassifyErrorClass(startErr.Error())
 		failed, failSnap, _ := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 			st.Status = "error"
+			st.TurnStartPending = false
 			st.TurnStartedAt = nil
 			st.LastError = startErr.Error()
 			st.LastErrorClass = errClass
@@ -651,5 +653,11 @@ func (s *Service) RunInlineReviewStart(sessionID, threadID, resolvedModel, resol
 		return failed, "", startErr
 	}
 	_ = s.finishTurnStart(sessionID, pending, turnID)
+	if accepted, acceptedSnap, aErr := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
+		st.TurnStartPending = false
+	}); aErr == nil {
+		updated = accepted
+		s.notifyIndexChanged(acceptedSnap)
+	}
 	return updated, turnID, nil
 }

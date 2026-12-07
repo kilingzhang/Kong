@@ -114,16 +114,24 @@ func (r *Controller) renderDesktopMainStage(c *ui.Context, p kit.Palette, ch rdC
 	}
 }
 
+// rdCardStage centers a card on the remote stage. The card never outgrows its
+// space: in a narrow panel or a short window it narrows and scrolls.
+func rdCardStage(c *ui.Context, ch rdChromePalette, key string, maxW float32, build func(card ui.Element)) {
+	ui.Column(c.Key(key)).Grow(1).FillWidth().MinHeight(0).Padding(16).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+		build(ui.Scroll(c.Key(key+"-card")).FillWidth().MaxWidth(maxW).Shrink(1).MinHeight(0).
+			Radius(16).Background(ch.popBg).Border(1, ch.popBorder).
+			Shadow(0, 20, 48, 0, ui.RGBA(0, 0, 0, 0.45)))
+	})
+}
+
 func (r *Controller) renderRDConnectingStage(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
 	st := r.remoteDesktopState()
 	stageMsg := tx.RemoteDesktopStageConnecting()
 	if st.client != nil {
 		stageMsg = tx.RemoteDesktopStageStarting()
 	}
-	ui.Box(c.Key("rd-connecting-stage")).Grow(1).FillWidth().Center().Padding(24).Children(func() {
-		ui.Column(c).MaxWidth(360).FillWidth().Padding(24, 24).Gap(14).Radius(16).
-			Background(ch.popBg).Border(1, ch.popBorder).AlignItems(ui.Center).
-			Shadow(0, 20, 48, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
+	rdCardStage(c, ch, "rd-connecting-stage", 360, func(card ui.Element) {
+		card.Padding(24).Gap(14).AlignItems(ui.Center).Children(func() {
 			darkP := kit.Colors(true)
 			kit.RenderPixelOrbitSpinner(c, 26, true, darkP, r.host.MotionDisabled(c))
 			ui.Column(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -144,10 +152,8 @@ func (r *Controller) renderRDConnectingStage(c *ui.Context, p kit.Palette, ch rd
 }
 
 func (r *Controller) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx locales.Messages, title, detail string, retry, closePanel func()) {
-	ui.Box(c.Key("remote-desktop-notice")).Grow(1).FillWidth().Center().Padding(24).Children(func() {
-		ui.Column(c).MaxWidth(420).FillWidth().Padding(22, 24).Gap(12).Radius(16).
-			Background(ch.popBg).Border(1, ch.popBorder).AlignItems(ui.Start).
-			Shadow(0, 20, 48, 0, ui.RGBA(0, 0, 0, 0.45)).Selectable().Children(func() {
+	rdCardStage(c, ch, "remote-desktop-notice", 420, func(card ui.Element) {
+		card.Padding(22, 24).Gap(12).AlignItems(ui.Start).Selectable().Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.WSRemoteDesktopIcon.StandardView(c, ch.accent).Shrink(0)
 				ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(ch.fgPrimary)
@@ -155,7 +161,7 @@ func (r *Controller) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx l
 			if detail != "" {
 				ui.Text(c, detail).FontSize(12.5).LineHeight(1.5).TextColor(ch.fgMuted)
 			}
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Margin(4, 0, 0, 0).Children(func() {
+			ui.Row(c).FillWidth().Wrap().Gap(8).Justify(ui.End).Margin(4, 0, 0, 0).Children(func() {
 				r.renderRDNoticeModeSwitchButton(c, ch, tx, r.remoteDesktopState())
 				if closePanel != nil {
 					btn := ui.ButtonBase(c.Key("rd-notice-close")).Height(32).Padding(0, 14).Radius(8).Center().
@@ -374,11 +380,6 @@ func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalet
 		}
 	}
 
-	// Compact floating read-only Mini Monitor header on mobile / non-desktop canvases.
-	if st.appLib.miniMonitor.active && st.phase == remoteDesktopStreaming && !r.host.IsDesktopPlatform() {
-		r.renderRDMiniMonitorCanvasBanner(c, ch, tx)
-	}
-
 	// Direct-touch anti-drag vs classic left-drag mode toggle pill on non-native touch canvases.
 	if showVirtualCursor && !(st.svc != nil && st.surface != nil && st.codec.IsVideo() && runtime.GOOS == "ios") && !st.cursorClip.trackpadMode && st.leaseID != "" && st.target.Kind == "display" &&
 		st.phase == remoteDesktopStreaming && !st.softKB.keyboardOpen && !st.menusA.mobileSheetOpen &&
@@ -495,7 +496,7 @@ func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChro
 		nativeSurface := st.svc != nil && st.surface != nil && st.usesNativeVideoSurface() && (runtime.GOOS == "darwin" || runtime.GOOS == "ios")
 		if ev.Kind == ui.InputPointerDown {
 			if st.appLib.miniMonitor.active && st.leaseID == "" && ev.Button == 0 && ev.Clicks >= 2 {
-				r.exitRDFloatingPiP(st)
+				r.exitRDMiniMonitor(st)
 				return true
 			}
 			if r.isEmbeddedRemoteDesktop() {
@@ -926,23 +927,6 @@ func renderRDHUDStutterChart(c *ui.Context, ch rdChromePalette, timeline []float
 				}
 				ui.Box(c).Grow(1).Height(chartH * frac).Radius(1).Background(col)
 			}
-		})
-	})
-}
-
-func (r *Controller) renderRDMiniMonitorCanvasBanner(c *ui.Context, ch rdChromePalette, tx locales.Messages) {
-	ui.Row(c.Key("rd-mini-monitor-banner")).Absolute().Top(12).Left(12).
-		Height(28).Padding(0, 10).Gap(8).Radius(14).AlignItems(ui.Center).
-		Background(ui.RGBA(17, 24, 34, 0.88)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(ch.info)
-		ui.Text(c, tx.RemoteDesktopMiniMonitorBadge()).FontSize(11).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
-		exit := ui.ButtonBase(c.Key("rd-mini-monitor-btn")).Height(20).Padding(0, 7).Radius(10).Center().
-			Background(ch.accent).Label(tx.RemoteDesktopMiniMonitorExit())
-		exit.Children(func() {
-			ui.Text(c, tx.RemoteDesktopMiniMonitorExit()).FontSize(10.5).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
-		})
-		exit.OnClick(func() {
-			r.remoteDesktopToggleMiniMonitor()
 		})
 	})
 }

@@ -23,67 +23,13 @@ func (w *Controller) ResolveRightPanelOwnerChat(wl *kit.WorkspaceLayout, rpBlk *
 }
 
 func (w *Controller) OpenRightPanelSurface(anchorBlockID string, kind string, arg string) string {
-	return w.OpenRightPanelSurfaceWithPreview(anchorBlockID, kind, arg, nil)
-}
-
-func (w *Controller) OpenRightPanelSurfaceWithPreview(anchorBlockID string, kind string, arg string, preview any) string {
 	rpID := w.EnsureWorkspaceRightPanelOpen(anchorBlockID)
-	return w.OpenRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg, preview, nil)
-}
-
-func (w *Controller) OpenRightPanelExtensionAction(anchorBlockID, pluginID, actionID string) string {
-	rpID := w.EnsureWorkspaceRightPanelOpen(anchorBlockID)
-	if rpID == "" {
-		return ""
-	}
-	rp := w.EnsureRightPanelPane(rpID)
-	for _, existing := range rp.Surfaces {
-		if existing.Kind == RPKindBrowser && existing.Page != nil && w.host.ExtMatchesSidebarAction(existing.Page, pluginID, actionID) {
-			rp.ActiveSurfaceID = existing.ID
-			rp.RevealSurfaceID = existing.ID
-			w.host.InvalidateAllWindows()
-			return existing.ID
-		}
-	}
-	page := w.host.ExtCreateSidebarActionPage(anchorBlockID, pluginID, actionID)
-	if page == nil {
-		return ""
-	}
-	return w.OpenRightPanelSurfaceInPane(rpID, anchorBlockID, RPKindBrowser, "", nil, page)
+	return w.OpenRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg, nil)
 }
 
 func (w *Controller) OpenRightPanelBrowserSurface(anchorBlockID string, page any) string {
-	if existingRPID := w.host.ExtInlineArtideckRightPanelID(page); existingRPID != "" {
-		if rp := w.RightPanels[existingRPID]; rp != nil {
-			wl := w.EnsureLayout()
-			if win := wl.WindowContainingBlock(existingRPID); win != nil {
-				for _, surf := range rp.Surfaces {
-					if surf != nil && surf.Page == page {
-						wl.FocusWorkspaceBlock(win, existingRPID)
-						rp.ActiveSurfaceID = surf.ID
-						rp.RevealSurfaceID = surf.ID
-						w.host.RecordWorkspaceNav()
-						return existingRPID
-					}
-				}
-			}
-			if restoredID := w.EnsureWorkspaceRightPanelOpen(anchorBlockID); restoredID == existingRPID {
-				for _, surf := range rp.Surfaces {
-					if surf != nil && surf.Page == page {
-						rp.ActiveSurfaceID = surf.ID
-						rp.RevealSurfaceID = surf.ID
-						w.host.RecordWorkspaceNav()
-						return existingRPID
-					}
-				}
-			}
-		}
-	}
 	rpID := w.EnsureWorkspaceRightPanelOpen(anchorBlockID)
-	var browserURL string
-	var extPreview any
-	browserURL, extPreview = w.host.ExtExtractBrowserInfo(page)
-	if w.OpenRightPanelSurfaceInPane(rpID, anchorBlockID, RPKindBrowser, browserURL, extPreview, page) == "" {
+	if w.OpenRightPanelSurfaceInPane(rpID, anchorBlockID, RPKindBrowser, w.host.BrowserPageURL(page), page) == "" {
 		return ""
 	}
 	return rpID
@@ -94,7 +40,6 @@ type rightPanelOpenArgs struct {
 	anchorBlockID string
 	kind          string
 	arg           string
-	preview       any
 	page          any
 }
 
@@ -102,28 +47,16 @@ func (w *Controller) openRightPanelRemoteDesktop(anchorBlockID, arg string, owne
 	return w.host.RDOpenHostEmbedded(arg, ownerChat, anchorBlockID)
 }
 
+// syncBrowserTitle copies the live page title onto its tab.
+func (w *Controller) syncBrowserTitle(s *RightPanelSurface) {
+	if title := w.host.BrowserPageTitle(s.Page); title != "" {
+		s.Title = title
+	}
+}
+
 func (w *Controller) tryReuseRightPanelSurface(wl *kit.WorkspaceLayout, rp *RightPanelPane, ownerChat *kit.UIBlock, args rightPanelOpenArgs) (string, bool) {
 	tx := w.host.Msg()
 	switch args.kind {
-	case RPKindBrowser:
-		for _, existing := range rp.Surfaces {
-			if existing.Kind != RPKindBrowser || existing.Page == nil || !w.host.ExtSamePreview(existing.Page, args.preview) {
-				continue
-			}
-			rp.ActiveSurfaceID = existing.ID
-			rp.RevealSurfaceID = existing.ID
-			if args.page != nil && existing.Page != args.page {
-				w.host.ExtDestroyPageResources(existing.Page)
-				existing.Page = args.page
-				w.host.ExtSyncSurfaceTitle(existing)
-			} else if args.page == nil && !w.host.ExtUsesEmbeddedPageChrome(existing.Page) && !w.host.ExtBrowserRefreshing(existing.Page) {
-				w.host.ExtSetPreview(existing.Page, args.preview)
-				w.host.ExtNavigateBrowser(existing.Page, args.arg)
-				w.host.ExtSyncSurfaceTitle(existing)
-			}
-			w.host.InvalidateAllWindows()
-			return existing.ID, true
-		}
 	case RPKindFiles, RPKindDiff, RPKindPRs, RPKindWire:
 		for _, existing := range rp.Surfaces {
 			if existing.Kind == args.kind {
@@ -233,7 +166,7 @@ func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit
 	case RPKindBrowser:
 		if args.page != nil {
 			surf.Page = args.page
-			w.host.ExtSyncSurfaceTitle(surf)
+			w.syncBrowserTitle(surf)
 			break
 		}
 		surf.Title = tx.RpSurfaceBrowser()
@@ -252,14 +185,10 @@ func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit
 		if nodeID == "" {
 			nodeID = kit.LocalServerID
 		}
-		page, relPath := w.host.ExtNewPageFromPreview(surf.Title, initURL, nodeID, args.preview)
-		if relPath != "" {
-			surf.RelPath = relPath
-		}
-		surf.Page = page
+		surf.Page = w.host.BrowserNewPage(surf.Title, initURL, nodeID)
 		if initURL != "" {
-			w.host.ExtNavigateBrowser(page, initURL)
-			w.host.ExtSyncSurfaceTitle(surf)
+			w.host.BrowserNavigate(surf.Page, initURL)
+			w.syncBrowserTitle(surf)
 		}
 	case RPKindTerminal:
 		surf.Title = tx.RpSurfaceTerminal()
@@ -345,7 +274,7 @@ func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit
 	}
 }
 
-func (w *Controller) OpenRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string, preview any, page any) string {
+func (w *Controller) OpenRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string, page any) string {
 	if rpID == "" {
 		return ""
 	}
@@ -377,7 +306,6 @@ func (w *Controller) OpenRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg 
 		anchorBlockID: anchorBlockID,
 		kind:          kind,
 		arg:           arg,
-		preview:       preview,
 		page:          page,
 	}
 	// Singleton surfaces reuse an existing tab unless kind allows multiple (terminal, browser, side-chat, file).
@@ -405,6 +333,59 @@ func (w *Controller) OpenRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg 
 	return surf.ID
 }
 
+// showTab switches rpID to its first tab that match accepts.
+func (w *Controller) showTab(rpID string, match func(*RightPanelSurface) bool) *RightPanelSurface {
+	rp := w.RightPanels[rpID]
+	if rp == nil {
+		return nil
+	}
+	for _, s := range rp.Surfaces {
+		if match(s) {
+			rp.ActiveSurfaceID = s.ID
+			rp.RevealSurfaceID = s.ID
+			w.host.InvalidateAllWindows()
+			return s
+		}
+	}
+	return nil
+}
+
+// ShowBrowserTab opens blockID's Right Panel on the browser tab whose page
+// match accepts.
+func (w *Controller) ShowBrowserTab(blockID string, match func(page any) bool) bool {
+	return w.showTab(w.EnsureWorkspaceRightPanelOpen(blockID), func(s *RightPanelSurface) bool {
+		return s.Kind == RPKindBrowser && match(s.Page)
+	}) != nil
+}
+
+// ShowOpenFileTab switches to the Right Panel tab already showing target's file.
+func (w *Controller) ShowOpenFileTab(rpID, projectRoot string, target kit.FilePreviewTarget) bool {
+	path := strings.TrimSpace(target.Path)
+	tab := w.showTab(rpID, func(s *RightPanelSurface) bool {
+		return s.Kind == RPKindFile && s.FilePath == path && s.SubBlockID != ""
+	})
+	if tab == nil {
+		return false
+	}
+	w.host.OpenPreviewTarget(tab.SubBlockID, target, projectRoot)
+	return true
+}
+
+// SyncRightPanelFileTab names a file tab after the file it now shows; following
+// a link inside a preview moves the tab to another file.
+func (w *Controller) SyncRightPanelFileTab(subBlockID, path string) {
+	rp := w.RightPanels[w.RightPanelOwningSubBlock(subBlockID)]
+	if rp == nil {
+		return
+	}
+	for _, s := range rp.Surfaces {
+		if s.Kind == RPKindFile && s.SubBlockID == subBlockID {
+			s.FilePath = path
+			s.Title = filepath.Base(path)
+		}
+	}
+}
+
 func (w *Controller) OpenFileInRightPanel(rpID string, projectRoot string, target kit.FilePreviewTarget) bool {
 	wl := w.EnsureLayout()
 	rpBlk := wl.Blocks[rpID]
@@ -416,20 +397,8 @@ func (w *Controller) OpenFileInRightPanel(rpID string, projectRoot string, targe
 	if cleanPath == "" {
 		return false
 	}
-	rel := cleanPath
-	if projectRoot != "" {
-		if r, err := filepath.Rel(projectRoot, cleanPath); err == nil && !strings.HasPrefix(r, "..") {
-			rel = filepath.ToSlash(r)
-		}
-	}
-	for _, existing := range rp.Surfaces {
-		if existing.Kind == RPKindFile && existing.FilePath == cleanPath && existing.SubBlockID != "" {
-			rp.ActiveSurfaceID = existing.ID
-			rp.RevealSurfaceID = existing.ID
-			w.host.OpenPreviewTarget(existing.SubBlockID, target, projectRoot)
-			w.host.InvalidateAllWindows()
-			return true
-		}
+	if w.ShowOpenFileTab(rpID, projectRoot, target) {
+		return true
 	}
 	ownerChat := w.ResolveRightPanelOwnerChat(wl, rpBlk)
 	subBlk := w.RegisterRightPanelSubBlock(rpID, kit.BlockKindFilePreview, ownerChat)
@@ -446,7 +415,6 @@ func (w *Controller) OpenFileInRightPanel(rpID string, projectRoot string, targe
 		Title:      filepath.Base(cleanPath),
 		SubBlockID: subBlk.ID,
 		FilePath:   cleanPath,
-		RelPath:    rel,
 	}
 	rp.Surfaces = append(rp.Surfaces, surf)
 	rp.ActiveSurfaceID = surf.ID
@@ -651,18 +619,12 @@ func (w *Controller) recordClosedRightPanelTab(rpID string, s *RightPanelSurface
 	switch s.Kind {
 	case RPKindBrowser:
 		if s.Page != nil {
-			if pluginID, actionID, ok := w.host.ExtSidebarActionOf(s.Page); ok {
-				entry.ExtPluginID = pluginID
-				entry.ExtActionID = actionID
-			} else {
-				bURL, extPrev := w.host.ExtExtractBrowserInfo(s.Page)
-				entry.BrowserURL = bURL
-				entry.Arg = bURL
-				entry.ExtPreview = extPrev
-			}
+			entry.BrowserURL = w.host.BrowserPageURL(s.Page)
+			entry.Arg = entry.BrowserURL
 		}
 	case RPKindFile:
-		if strings.TrimSpace(s.FilePath) == "" {
+		// A turn diff has no file to reopen; its own button brings it back.
+		if strings.TrimSpace(s.FilePath) == "" || (subBlk != nil && subBlk.TurnDiffSessionID != "") {
 			return
 		}
 		entry.FilePath = s.FilePath
@@ -796,13 +758,7 @@ func (w *Controller) ReopenLastClosedRightPanelTab(anchorBlockID string) bool {
 				reopenedID = w.OpenRightPanelSurface(anchorBlk.ID, RPKindDevice, "")
 			}
 		case RPKindBrowser:
-			if entry.ExtPluginID != "" && entry.ExtActionID != "" {
-				reopenedID = w.OpenRightPanelExtensionAction(anchorBlk.ID, entry.ExtPluginID, entry.ExtActionID)
-			} else if entry.ExtPreview != nil {
-				reopenedID = w.OpenRightPanelSurfaceWithPreview(anchorBlk.ID, RPKindBrowser, entry.BrowserURL, entry.ExtPreview)
-			} else {
-				reopenedID = w.OpenRightPanelSurface(anchorBlk.ID, RPKindBrowser, entry.BrowserURL)
-			}
+			reopenedID = w.OpenRightPanelSurface(anchorBlk.ID, RPKindBrowser, entry.BrowserURL)
 		case RPKindFile:
 			reopenedID = w.OpenRightPanelSurface(anchorBlk.ID, RPKindFile, entry.FilePath)
 		case RPKindSideChat:

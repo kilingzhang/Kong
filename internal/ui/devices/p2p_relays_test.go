@@ -24,7 +24,7 @@ func (stubDevicesGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOut
 	return kongrpc.BootstrapOutput{}, nil
 }
 func (stubDevicesGatewayClient) DialRaw(context.Context) (net.Conn, error)     { return nil, nil }
-func (stubDevicesGatewayClient) PrepareExtensionHTTPRequest(*http.Request)     {}
+func (stubDevicesGatewayClient) PrepareNodeHTTPRequest(*http.Request)          {}
 func (stubDevicesGatewayClient) RawClient() *kongrpc.Client                    { return nil }
 func (stubDevicesGatewayClient) HostID() string                                { return "hostid:self" }
 func (stubDevicesGatewayClient) Endpoint() string                              { return "" }

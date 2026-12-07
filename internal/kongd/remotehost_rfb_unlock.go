@@ -23,6 +23,13 @@ const (
 	rfbKeySymReturn               = 0xFF0D
 )
 
+var (
+	errRFBRejected = errors.New("macOS Screen Sharing rejected credentials")
+	// errRFBPasswordSent: macOS accepted the sign-in and the password was
+	// typed, but the screen has not opened yet.
+	errRFBPasswordSent = errors.New("macOS remained locked after Screen Sharing unlock attempt")
+)
+
 // probeLocalScreenSharing returns true if macOS built-in Screen Sharing
 // (screensharingd) is accepting loopback RFB connections on addr.
 func probeLocalScreenSharing(addr string) bool {
@@ -86,12 +93,12 @@ func unlockViaLocalRFB(
 
 	// Wake loginwindow with a pointer wiggle, then type password + Return via RFB KeyEvents.
 	if err := typePasswordViaRFB(ctx, conn, password, width, height); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errRFBPasswordSent, err)
 	}
 	if waitUnlocked(ctx, screenLocked, 3500*time.Millisecond) {
 		return nil
 	}
-	return errors.New("macOS remained locked after Screen Sharing unlock attempt")
+	return errRFBPasswordSent
 }
 
 func negotiateRFBARDHandshake(conn net.Conn) (uint16, []byte, []byte, error) {
@@ -213,11 +220,11 @@ func authenticateRFBAppleARD(conn net.Conn, username, password string, genVal ui
 			if rLen > 0 && rLen <= 1024 {
 				reason := make([]byte, rLen)
 				if _, rErr2 := io.ReadFull(conn, reason); rErr2 == nil {
-					return 0, 0, fmt.Errorf("macOS Screen Sharing rejected credentials: %s", strings.TrimSpace(string(reason)))
+					return 0, 0, fmt.Errorf("%w: %s", errRFBRejected, strings.TrimSpace(string(reason)))
 				}
 			}
 		}
-		return 0, 0, fmt.Errorf("macOS Screen Sharing rejected credentials (status=%d)", code)
+		return 0, 0, fmt.Errorf("%w (status=%d)", errRFBRejected, code)
 	}
 
 	// 6. ClientInit (shared=1) + ServerInit.

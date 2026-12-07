@@ -8,22 +8,24 @@ import (
 	"time"
 )
 
+// desktopPillBottom is the gap between floating pills and the transcript's bottom edge.
+const desktopPillBottom = float32(12)
+
 func (a *Controller) renderDesktopChatFloatingPills(
 	c *ui.Context, timelineWrap ui.Element, rc *chatPaneRenderCtx,
 	showJump bool, pendingLabel, noticeText string,
 ) {
 	t, p, tones, tx := rc.T, rc.P, rc.Tones, rc.Tx
 	blk, pv, sess, lane := rc.Blk, rc.Pv, rc.Sess, rc.lane
-	effComposerH, colMaxW := rc.effComposerH, rc.ColMaxW
+	colMaxW := rc.ColMaxW
 	jumpProg := a.Host.AgentProgress(timelineWrap, "jump-pill", showJump, c)
 	jumpSize := kit.WorkspaceControlSize(c, 32)
 	if showJump || jumpProg > 0.01 {
 		disableMotion := a.Host.AgentMotionDisabled(c)
-		jumpBottom := effComposerH + 16
 		liveStreamPill := pv.Creating.streamingActive
 		pillH := jumpSize
 		jp := ui.ButtonBase(c.Key("jump-latest-"+blk.ID)).
-			Absolute().Bottom(jumpBottom).ZIndex(10).
+			Absolute().Bottom(desktopPillBottom).ZIndex(10).
 			Center().
 			TranslatePercent(-50, 0).Translate(0, (1-jumpProg)*16).
 			Opacity(jumpProg).IgnoreInput(!showJump).
@@ -110,7 +112,7 @@ func (a *Controller) renderDesktopChatFloatingPills(
 	}
 	chipProg := a.Host.AgentProgress(timelineWrap, "pending-chip", chipLabel != "", c)
 	if chipLabel != "" || (pv.Creating.pendingChipLabel != "" && chipProg > 0.01) {
-		chipBottom := effComposerH + 16 + (jumpSize+8)*jumpProg
+		chipBottom := desktopPillBottom + (jumpSize+8)*jumpProg
 		chip := ui.Row(c.Key("pending-chip-"+blk.ID)).
 			Absolute().Bottom(chipBottom).ZIndex(9).
 			Height(28).Padding(0, 12).Gap(7).
@@ -150,30 +152,8 @@ func (a *Controller) renderDesktopChatFloatingPills(
 func (a *Controller) renderChatPaneViewportOverlays(c *ui.Context, timelineWrap ui.Element, rc *chatPaneRenderCtx) {
 	t, p, tones, tx := rc.T, rc.P, rc.Tones, rc.Tx
 	blk, pv, lane := rc.Blk, rc.Pv, rc.lane
-	effComposerH, colMaxW := rc.effComposerH, rc.ColMaxW
+	colMaxW := rc.ColMaxW
 	if pv != nil {
-		// Lightweight bottom feather scrim behind the floating desktop composer
-		// (replaces the expensive full-viewport scroll.Masks CPU bitmap).
-		if !a.Host.Viewport().DockedComposer && effComposerH > 20 {
-			_, activeSurface, _, _ := a.Host.MainSurfaces(t, p)
-			scrimCol := activeSurface
-			if scrimCol.A == 0 {
-				scrimCol = p.Canvas
-			}
-			if a.Host.Material() != 0 {
-				scrimCol.A = 255
-			}
-			scrimH := min(effComposerH+6, max(float32(48), pv.ScrollAnchor.LastViewportH*0.5))
-			fadeAt := min(float32(0.45), 34/max(scrimH, 34))
-			ui.Box(c.Key("chat-composer-scrim-" + blk.ID)).
-				Absolute().Left(0).Right(16).Bottom(0).Height(scrimH).ZIndex(1).
-				IgnoreInput(true).
-				LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-					{Color: scrimCol.Alpha(0), At: 0},
-					{Color: scrimCol, At: fadeAt},
-					{Color: scrimCol, At: 1},
-				}})
-		}
 		a.renderAgentTurnMinimap(c, agentTurnMinimapArgs{P: p, Tones: tones, Tx: tx, BlockID: blk.ID, Pv: pv, ColMaxW: colMaxW, lane: lane})
 		if pv.Citations.citationPendingReveal != nil {
 			cit := *pv.Citations.citationPendingReveal

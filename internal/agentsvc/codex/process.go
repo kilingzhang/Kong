@@ -228,8 +228,6 @@ func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, string,
 	d.procState.loadedThreads = make(map[string]bool)
 	d.procState.pendingLocalReverts = make(map[string]time.Time)
 	d.procState.devInstrBySession = make(map[string]devInstrAttachment)
-	d.procState.extraSkillRoots = nil
-	d.procState.extraSkillRootsSet = false
 	finalPath := d.procState.binPath
 	d.mu.Unlock()
 
@@ -244,7 +242,6 @@ func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, string,
 		}
 		d.svc.ClearCachedCodexModels()
 		d.svc.ResetThreadToolConfigs()
-		d.svc.SyncCodexExtensionSkillRoots(ctx, "")
 	}
 	if watch {
 		go d.watchProcess(proc)
@@ -308,8 +305,6 @@ func (d *Driver) ensureCustomProviderProcess(ctx context.Context) (*appserver.Pr
 	d.procState.loadedThreads = make(map[string]bool)
 	d.procState.pendingLocalReverts = make(map[string]time.Time)
 	d.procState.devInstrBySession = make(map[string]devInstrAttachment)
-	d.procState.extraSkillRoots = nil
-	d.procState.extraSkillRootsSet = false
 	finalPath := d.procState.binPath
 	d.mu.Unlock()
 

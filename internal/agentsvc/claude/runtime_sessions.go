@@ -208,31 +208,18 @@ func (d *Driver) LogoutClaudeForInstance(ctx context.Context, instanceID string)
 	return st, nil
 }
 
-// ListClaudeSkills returns managed, user, project, plugin, and active extension Claude Code skills discovered for cwd.
+// ListClaudeSkills returns managed, user, project, and plugin Claude Code skills discovered for cwd.
 func (d *Driver) ListClaudeSkills(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error) {
 	return d.ListClaudeSkillsForInstance(ctx, "", cwd)
 }
 
 // ListClaudeSkillsForInstance discovers Claude Code skills via the registered Claude driver,
-// falling back to universal `.agents/skills` and extension skills when running without drivers.
+// falling back to universal `.agents/skills` when running without drivers.
 func (d *Driver) ListClaudeSkillsForInstance(ctx context.Context, providerInstanceID, cwd string) ([]agentproto.SkillMeta, error) {
 	if d == nil {
 		return nil, nil
 	}
 	return listDriverSkillsForInstance(d, providerInstanceID, cwd), nil
-}
-
-func (d *Driver) invalidateClaudeProbeCacheForExtensions() {
-	if d == nil {
-		return
-	}
-	d.rt.mu.Lock()
-	for _, entry := range d.rt.probesByInstance {
-		if entry != nil {
-			entry.probedAt = time.Time{}
-		}
-	}
-	d.rt.mu.Unlock()
 }
 
 // --- Claude Session Persistence, Hydration, Compact, Fork, Rollback, and External Import ---

@@ -65,10 +65,6 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 			return
 		}
 		services := getServices()
-		if a.Host.OpenArtifactLink(blockID, sid, dest) {
-			services.Invalidate()
-			return
-		}
 		if target, ok := kit.ParseFilePreviewTarget(dest, projectRoot); ok {
 			a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, target)
 			services.Invalidate()
@@ -135,11 +131,7 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 			}
 		} else {
 			if m.Item(curTx.AgentOpenURL()).Chosen() {
-				if a.Host.OpenArtifactLink(blockID, sid, dest) {
-					services.Invalidate()
-				} else {
-					a.openMarkdownLink(blockID, sid, dest, services)
-				}
+				a.openMarkdownLink(blockID, sid, dest, services)
 			}
 			if m.Item(curTx.AgentCopyURL()).Chosen() {
 				services.WriteClipboard(dest)

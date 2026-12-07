@@ -180,7 +180,6 @@ func (sv *SessionView) ensureTurnMetaCache() {
 			}
 		} else {
 			if activeRootTurnID != "" && it.Kind != "compaction" && it.Kind != "scheduler_event" &&
-				it.Kind != agentproto.TurnItemKindExtensionArtifact && it.Kind != agentproto.TurnItemKindExtensionEvent &&
 				it.Kind != agentproto.TurnItemKindAnsweredInput && !activeSeen[tid] {
 				activeSeen[tid] = true
 				activeChain = append(activeChain, tid)
@@ -250,7 +249,6 @@ func agentRelayTurnChainFor(sv *SessionView, item *AgentRenderItem) ([]string, b
 			break
 		}
 		if it.TurnID != "" && it.Kind != "compaction" && it.Kind != "scheduler_event" &&
-			it.Kind != agentproto.TurnItemKindExtensionArtifact && it.Kind != agentproto.TurnItemKindExtensionEvent &&
 			it.Kind != agentproto.TurnItemKindAnsweredInput && !seen[it.TurnID] {
 			seen[it.TurnID] = true
 			chain = append(chain, it.TurnID)
