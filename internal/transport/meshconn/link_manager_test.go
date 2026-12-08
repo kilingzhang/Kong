@@ -366,7 +366,8 @@ func TestLinkLossyDirectMovesToCleanRoadAndBack(t *testing.T) {
 	// Clean: direct about 50 ms round trip, the tailnet about 80 ms, as a
 	// relay beside a good direct line. At 13% loss the direct road costs
 	// about 150 ms, so the tailnet is the better road while it lasts; clean
-	// again, the direct road is more than 20% cheaper and wins it back.
+	// again, the direct road is more than 20% cheaper and wins it back once
+	// the minute that shows its losses has passed.
 	clean := []irohp2p.FaultRule{{Road: "direct", DelayMs: 25}, {Road: "tailnet", DelayMs: 40}}
 	setFaults(t, clean...)
 	t.Cleanup(func() { setFaults(t) })
@@ -397,7 +398,7 @@ func TestLinkLossyDirectMovesToCleanRoadAndBack(t *testing.T) {
 	t.Logf("moved off the lossy direct road after %v", took)
 
 	setFaults(t, clean...)
-	back := waitPath(t, la, "direct", 40*time.Second)
+	back := waitPath(t, la, "direct", 90*time.Second)
 	t.Logf("returned to the direct road %v after it recovered", back)
 	if la.State() != LinkUp {
 		t.Fatalf("link state %v", la.State())

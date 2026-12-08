@@ -295,21 +295,22 @@ func TestLinkRequestsSentTogether(t *testing.T) {
 	}
 }
 
-// TestLinkMovesToTheLANPath: a link on a public address moves to the faster
-// LAN path within 20 s of learning it. This machine's own LAN address stands
-// in for the LAN, and the loopback address, 30 ms slower each way, for the
-// router's public address.
+// TestLinkMovesToTheLANPath: a link moves to the LAN path within 20 s of
+// learning it and then never leaves it, though the tailnet measures faster.
+// This machine's own LAN address stands in for the LAN, 3 ms slower each way;
+// the loopback address, 30 ms slower each way, for the router's public
+// address; the tailnet road runs over loopback with no delay.
 func TestLinkMovesToTheLANPath(t *testing.T) {
 	gateOnly(t)
-	setFaults(t, irohp2p.FaultRule{Road: "direct", IP: "127.0.0.1", DelayMs: 30})
-	t.Cleanup(func() { setFaults(t) })
 	a, b := newTestDevice(t), newTestDevice(t)
+	lanIP := ""
 	withLAN := func(d *testDevice) Device {
-		dev := d.device(true, false)
+		dev := d.device(true, true)
 		for _, addr := range d.info.DirectAddrs {
 			ap, err := netip.ParseAddrPort(addr)
 			if err == nil && ap.Addr().Is4() && ap.Addr().IsPrivate() {
 				dev.DirectAddrs = append(dev.DirectAddrs, addr)
+				lanIP = ap.Addr().String()
 				return dev
 			}
 		}
@@ -317,14 +318,16 @@ func TestLinkMovesToTheLANPath(t *testing.T) {
 		return dev
 	}
 	lanA, lanB := withLAN(a), withLAN(b)
-	a.mgr.SetDevices([]Device{b.device(true, false)})
-	b.mgr.SetDevices([]Device{a.device(true, false)})
+	setFaults(t, irohp2p.FaultRule{Road: "direct", IP: "127.0.0.1", DelayMs: 30}, irohp2p.FaultRule{Road: "direct", IP: lanIP, DelayMs: 3})
+	t.Cleanup(func() { setFaults(t) })
+	a.mgr.SetDevices([]Device{b.device(true, true)})
+	b.mgr.SetDevices([]Device{a.device(true, true)})
 	la := a.mgr.Link(b.info.EndpointID)
 	waitUp(t, la, 15*time.Second)
 	waitOneConnection(t, la, b.mgr.Link(a.info.EndpointID), 5*time.Second)
 	onLAN := func() bool {
 		info, ok := LinkPath(la)
-		return ok && info.PathKind == "direct" && !strings.HasPrefix(info.SelectedAddr, "127.")
+		return ok && info.PathKind == "direct" && strings.HasPrefix(info.SelectedAddr, lanIP+":")
 	}
 	if onLAN() {
 		t.Fatalf("link on the LAN before it knew the address: %s", describePaths(la))
@@ -342,10 +345,19 @@ func TestLinkMovesToTheLANPath(t *testing.T) {
 	if !onLAN() || took > 20*time.Second {
 		t.Fatalf("link not on the LAN path %v after learning it: %s", took, describePaths(la))
 	}
-	// It stays there.
-	time.Sleep(5 * time.Second)
-	if !onLAN() {
-		t.Fatalf("link left the LAN path: %s", describePaths(la))
+	// It stays there, though the tailnet measures faster. The event of the
+	// move onto the LAN may arrive after the path shows it.
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); {
+		echo(t, la, "probe")
+		if !onLAN() {
+			t.Fatalf("link left the LAN path: %s", describePaths(la))
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	for _, ev := range a.eventsOf("path_changed") {
+		if ev.At.After(start) && !strings.HasPrefix(ev.Addr, lanIP+":") {
+			t.Fatalf("link left the LAN path: %+v", ev)
+		}
 	}
 }
 

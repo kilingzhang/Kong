@@ -13,8 +13,10 @@
 //! one late sample from a smoothed RTT. The lowest sample is the path's own
 //! delay; what the losses cost is counted by the loss term. The current
 //! path's loss is read over at least 20 packets, so a quiet link does not
-//! leave on one lost probe; a candidate's losses count in full, so a path
-//! that carries only probes does not look cleaner than it is. The link moves
+//! leave on one lost probe. A candidate's loss is read over the last minute
+//! and counts in full, so a path that carries only probes does not look
+//! cleaner than it is, and what a path lost while it carried the link
+//! counts for a minute after the link left it. The link moves
 //! to another path only when that path has been at least 20% cheaper for
 //! 10 s, and at once when the current path dies (no packet received for
 //! 3 s). A path that turns cheaper while another is already waiting does
@@ -23,9 +25,15 @@
 //! one, and seen for 5 s (see `SETTLED_AFTER`), takes its place in the same
 //! wait. A move does not restart the wait for a better road either: when the
 //! path just moved to turns out worse than a third one within 5 s, the link
-//! moves on without another hold, but never straight back. Direct, tailnet and relay paths compete on
-//! cost, so a relay carries the traffic whenever it is clearly the better
-//! road, for example beside a direct line that loses packets.
+//! moves on without another hold, but never straight back. Direct, tailnet
+//! and relay paths compete on cost, so a relay carries the traffic whenever
+//! it is clearly the better road, for example beside a direct line that loses
+//! packets.
+//!
+//! Two devices on one LAN keep their traffic on it: while a LAN path answers
+//! and loses less than 6%, no other path is considered, and the link moves
+//! to it once it has answered for 5 s. Every other road between them crosses
+//! the same LAN and then more.
 //!
 //! A network path appears once per connection to the device, and two
 //! connections overlap while both sides dialed at once and the losing one
@@ -71,6 +79,19 @@ pub(crate) const SETTLED_AFTER: Duration = Duration::from_secs(5);
 /// each second and each probe is acknowledged, so 3 s of silence is about six
 /// lost packets in a row; iroh abandons the path itself after 6 s.
 pub(crate) const DEAD_AFTER: Duration = Duration::from_secs(3);
+/// A candidate's loss is measured over this window, the current path's over
+/// `WINDOW`. A path that carries only a probe a second has ten in `WINDOW`,
+/// so a line losing 4% showed no loss there most of the time: the link moved
+/// to the idle road, found it losing as much, and moved back, every 15 s to
+/// 2 min (dev-remote and game, 2026-12). Sixty probes show such a line's
+/// losses, and what a path lost while it carried the link counts for a
+/// minute after the link left it.
+pub(crate) const CANDIDATE_WINDOW: Duration = Duration::from_secs(60);
+/// A LAN path losing less than this carries the link whenever it answers;
+/// see `on_lan`. One lost probe on a quiet link reads 5% and keeps it there;
+/// a path losing 13% of its packets reads 9 to 11% while it carries the link,
+/// since a packet counts as lost only once later ones are acknowledged.
+const LAN_LOSS_LIMIT: f64 = 0.06;
 /// The current path's loss rate is computed over at least this many packets,
 /// so a quiet link that carries only a probe a second reads one lost probe as
 /// 5%, not 10%, and does not leave on it. A candidate's losses count in full
@@ -123,6 +144,25 @@ pub(crate) fn classify(path: &FourTuple) -> Option<PathKind> {
     }
 }
 
+/// Reports whether a path goes to a private address: the other device is on
+/// this device's LAN. Every other road between two devices on one LAN, the
+/// router's public address, the tailnet or a relay, crosses that LAN and
+/// then more, and they differ by a few milliseconds, less than the noise of
+/// their samples: chosen by cost, dev and build-pc's link moved between its
+/// LAN address, the router and the tailnet 82 times an hour (2026-12).
+fn on_lan(path: &FourTuple) -> bool {
+    let FourTuple::Ip { remote, .. } = path else {
+        return false;
+    };
+    match remote.ip().to_canonical() {
+        std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
+        std::net::IpAddr::V6(ip) => {
+            let s = ip.segments()[0];
+            (s & 0xfe00) == 0xfc00 || (s & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 /// Counters of one path at one moment.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Sample {
@@ -157,6 +197,9 @@ struct History {
     /// RTT samples of the window, rising from the front: the front is the
     /// lowest, and a sample is dropped once a lower one comes after it.
     rtt_floor: VecDeque<(Instant, Duration)>,
+    /// When the link last moved off this path after a wait, and the loss
+    /// the path had then.
+    left: Option<(Instant, f64)>,
 }
 
 impl History {
@@ -168,6 +211,7 @@ impl History {
             last: s,
             samples: VecDeque::from([(now, s)]),
             rtt_floor: VecDeque::new(),
+            left: None,
         };
         h.record_rtt(now, s.rtt_sample);
         h
@@ -188,7 +232,7 @@ impl History {
             self.samples.push_back((now, s));
         }
         while let Some((t, _)) = self.samples.front() {
-            if now.duration_since(*t) > WINDOW && self.samples.len() > 1 {
+            if now.duration_since(*t) > CANDIDATE_WINDOW && self.samples.len() > 1 {
                 self.samples.pop_front();
             } else {
                 break;
@@ -199,20 +243,32 @@ impl History {
     /// The loss rate over the window, computed over at least
     /// `MIN_LOSS_SAMPLE` packets: the current path's, and the one shown.
     fn loss(&self) -> f64 {
-        self.loss_over(MIN_LOSS_SAMPLE)
+        self.loss_over(WINDOW, MIN_LOSS_SAMPLE)
     }
 
-    /// A candidate's loss rate, its losses counted in full. A path that
-    /// carries only probes has about ten in the window; read over twenty, its
-    /// losses looked half as many, so a second path sharing a lossy line
-    /// (the LAN address beside the public one) looked clean until the link
-    /// moved to it, and the move to a clean road waited another hold.
+    /// A candidate's loss rate over `CANDIDATE_WINDOW`, its losses counted in
+    /// full, and for that long after the link left it at least the loss it
+    /// had then. Read over twenty packets, the ten probes of a path that
+    /// carries nothing else looked half as lossy, so a second path sharing a
+    /// lossy line (the LAN address beside the public one) looked clean until
+    /// the link moved to it, and the move to a clean road waited another
+    /// hold. Read over the window alone, a path that turned lossy after a
+    /// clean minute looked clean enough to return to at once.
     fn candidate_loss(&self) -> f64 {
-        self.loss_over(1)
+        let left = self
+            .left
+            .filter(|(at, _)| self.last_seen.duration_since(*at) <= CANDIDATE_WINDOW)
+            .map_or(0.0, |(_, loss)| loss);
+        self.loss_over(CANDIDATE_WINDOW, 1).max(left)
     }
 
-    fn loss_over(&self, min_sample: u64) -> f64 {
-        let Some((_, oldest)) = self.samples.front() else {
+    fn loss_over(&self, window: Duration, min_sample: u64) -> f64 {
+        let oldest = self
+            .samples
+            .iter()
+            .find(|(t, _)| self.last_seen.duration_since(*t) <= window)
+            .or(self.samples.back());
+        let Some((_, oldest)) = oldest else {
             return 0.0;
         };
         let sent = self.last.sent.saturating_sub(oldest.sent);
@@ -427,6 +483,17 @@ impl KongPathSelector {
             }
         }
 
+        // Two devices on one LAN keep their traffic on it (see `on_lan`). A
+        // LAN path counts once it has answered for `SETTLED_AFTER`, so an
+        // address on another subnet that never answers does not take the
+        // link for its first seconds; one losing `LAN_LOSS_LIMIT` or more
+        // competes on cost like any other path. The current path, when not
+        // on the LAN, then counts as gone and the link moves at once.
+        let lan_ok = |p: &FourTuple, m: &Measured| on_lan(p) && m.alive && m.settled && m.loss < LAN_LOSS_LIMIT;
+        if candidates.iter().any(|(p, m)| lan_ok(p, m)) {
+            candidates.retain(|(p, m)| lan_ok(p, m));
+        }
+
         let best = candidates
             .iter()
             .filter(|(_, m)| m.alive)
@@ -483,6 +550,9 @@ impl KongPathSelector {
                     if now.duration_since(p.since) >= SWITCH_HOLD {
                         let (next, waited_since) = (p.candidate.clone(), p.since);
                         st.pending.remove(cur);
+                        if let Some(h) = st.history.get_mut(cur) {
+                            h.left = Some((now, cur_m.loss));
+                        }
                         st.last_move = Some(LastMove { at: now, left: cur.clone(), to: next.clone(), waited_since });
                         return Some(next);
                     }
@@ -554,6 +624,13 @@ mod tests {
     use iroh::{RelayUrl, SecretKey};
 
     fn direct() -> FourTuple {
+        FourTuple::Ip {
+            remote: "203.0.113.20:4433".parse().unwrap(),
+            local: None,
+        }
+    }
+
+    fn lan() -> FourTuple {
         FourTuple::Ip {
             remote: "192.168.1.20:4433".parse().unwrap(),
             local: None,
@@ -670,10 +747,11 @@ mod tests {
         assert_eq!(sw.first().map(|(_, p)| p.clone()), Some(direct()), "first choice");
         let moved = sw.iter().find(|(_, p)| *p == relay()).expect("moved to relay");
         assert!(moved.0 <= 20, "moved after {}s, want within 20s", moved.0);
-        // Direct recovers.
+        // Direct recovers. The link returns once the minute that shows its
+        // losses has passed.
         paths[0].1.loss = 0.0;
         let before = sw.len();
-        run(&sel, start, 40, &mut cur, &mut paths, &mut sw, 30);
+        run(&sel, start, 90, &mut cur, &mut paths, &mut sw, 30);
         assert_eq!(cur, Some(direct()), "returned to direct: {sw:?}");
         assert_eq!(sw.len(), before + 1, "one switch back: {sw:?}");
     }
@@ -785,7 +863,7 @@ mod tests {
         let start = Instant::now();
         let mut cur = Some(direct());
         let mut sw = Vec::new();
-        let second = FourTuple::Ip { remote: "192.168.1.20:4433".parse().unwrap(), local: Some("192.168.1.5".parse().unwrap()) };
+        let second = FourTuple::Ip { remote: "203.0.113.20:4433".parse().unwrap(), local: Some("192.168.1.5".parse().unwrap()) };
         let mut paths = vec![(direct(), Sim::new(50, 100, 0.13)), (tailnet_road(), Sim::new(80, 1, 0.0))];
         run(&sel, start, 6, &mut cur, &mut paths, &mut sw, 0);
         let mut fresh = Sim::new(50, 100, 0.0);
@@ -903,12 +981,12 @@ mod tests {
         // address.
         let sel = KongPathSelector::default();
         let start = Instant::now();
-        let lan = FourTuple::Ip { remote: "192.168.1.30:4433".parse().unwrap(), local: None };
+        let second = FourTuple::Ip { remote: "203.0.113.30:4433".parse().unwrap(), local: None };
         let mut cur = Some(direct());
         let mut sw = Vec::new();
         let mut paths = vec![
             (direct(), Sim::new(55, 300, 0.22)),
-            (lan.clone(), Sim::new(57, 1, 0.0)),
+            (second.clone(), Sim::new(57, 1, 0.0)),
             (tailnet_road(), Sim::new(75, 1, 0.0)),
         ];
         for i in 0..30u64 {
@@ -917,7 +995,7 @@ mod tests {
             }
             run(&sel, start, 1, &mut cur, &mut paths, &mut sw, i);
         }
-        assert!(sw.iter().all(|(_, p)| *p != lan), "stopped on the second lossy path: {sw:?}");
+        assert!(sw.iter().all(|(_, p)| *p != second), "stopped on the second lossy path: {sw:?}");
         let moved = sw.iter().find(|(_, p)| *p == tailnet_road()).unwrap_or_else(|| panic!("never moved: {sw:?}"));
         assert!(moved.0 <= 20, "moved after {}s, want within 20s: {sw:?}", moved.0);
     }
@@ -931,12 +1009,12 @@ mod tests {
         // moves on to the tailnet within 20 s, not after another hold.
         let sel = KongPathSelector::default();
         let start = Instant::now();
-        let lan = FourTuple::Ip { remote: "192.168.1.30:4433".parse().unwrap(), local: None };
+        let second = FourTuple::Ip { remote: "203.0.113.30:4433".parse().unwrap(), local: None };
         let mut cur = Some(direct());
         let mut sw = Vec::new();
         let mut paths = vec![
             (direct(), Sim::new(55, 300, 0.22)),
-            (lan.clone(), Sim::new(57, 1, 0.0)),
+            (second.clone(), Sim::new(57, 1, 0.0)),
             (tailnet_road(), Sim::new(75, 1, 0.0)),
         ];
         for i in 0..40u64 {
@@ -949,10 +1027,114 @@ mod tests {
             }
             run(&sel, start, 1, &mut cur, &mut paths, &mut sw, i);
         }
-        assert_eq!(sw.first().map(|(_, p)| p.clone()), Some(lan), "{sw:?}");
+        assert_eq!(sw.first().map(|(_, p)| p.clone()), Some(second), "{sw:?}");
         let moved = sw.iter().find(|(_, p)| *p == tailnet_road()).unwrap_or_else(|| panic!("never moved: {sw:?}"));
         assert!(moved.0 <= 20, "on the tailnet after {}s, want within 20s: {sw:?}", moved.0);
         assert_eq!(cur, Some(tailnet_road()), "{sw:?}");
+    }
+
+    #[test]
+    fn two_devices_on_one_lan_stay_on_it() {
+        // On the LAN, 6 ms. The router's public address and the tailnet
+        // cross the same LAN, and their samples come in at 3 and 4 ms now and
+        // then, which by cost alone moved the link. It stays on the LAN.
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let mut cur = Some(lan());
+        let mut sw = Vec::new();
+        let mut paths = vec![
+            (lan(), Sim::new(6, 50, 0.0)),
+            (direct(), Sim::new(3, 1, 0.0)),
+            (tailnet_road(), Sim::new(4, 1, 0.0)),
+        ];
+        run(&sel, start, 120, &mut cur, &mut paths, &mut sw, 0);
+        assert!(sw.is_empty(), "left the LAN: {sw:?}");
+    }
+
+    #[test]
+    fn a_lan_path_takes_the_link_once_it_answers() {
+        // On the tailnet, 4 ms, when the LAN path opens at 8 ms. The link
+        // moves to the LAN once it has answered for 5 s, and stays.
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let mut cur = Some(tailnet_road());
+        let mut sw = Vec::new();
+        let mut paths = vec![(tailnet_road(), Sim::new(4, 50, 0.0))];
+        run(&sel, start, 5, &mut cur, &mut paths, &mut sw, 0);
+        paths.push((lan(), Sim::new(8, 1, 0.0)));
+        run(&sel, start, 40, &mut cur, &mut paths, &mut sw, 5);
+        assert_eq!(sw, vec![(10, lan())], "{sw:?}");
+    }
+
+    #[test]
+    fn a_lossy_lan_competes_on_cost_and_takes_the_link_back() {
+        // On the LAN, 4 ms, busy, when it starts losing 30%: the link moves
+        // to the clean tailnet (6 ms) after the hold. The LAN recovers, and
+        // once its last minute's losses are under 6% the link returns.
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let mut cur = Some(lan());
+        let mut sw = Vec::new();
+        let mut paths = vec![(lan(), Sim::new(4, 100, 0.0)), (tailnet_road(), Sim::new(6, 1, 0.0))];
+        run(&sel, start, 10, &mut cur, &mut paths, &mut sw, 0);
+        paths[0].1.loss = 0.3;
+        run(&sel, start, 20, &mut cur, &mut paths, &mut sw, 10);
+        assert_eq!(cur, Some(tailnet_road()), "stayed on the lossy LAN: {sw:?}");
+        paths[0].1.loss = 0.0;
+        run(&sel, start, 90, &mut cur, &mut paths, &mut sw, 30);
+        assert_eq!(cur, Some(lan()), "did not return to the LAN: {sw:?}");
+        assert_eq!(sw.len(), 2, "{sw:?}");
+    }
+
+    #[test]
+    fn a_lan_that_keeps_losing_does_not_take_the_link_back() {
+        // On the LAN, 4 ms, busy and clean for a minute; then it loses 30%,
+        // and while it carries only probes it loses one in three. The link
+        // moves to the tailnet (6 ms) and stays there: the clean minute
+        // before must not make the lossy LAN look good enough to return to.
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let mut cur = Some(lan());
+        let mut sw = Vec::new();
+        let mut paths = vec![(lan(), Sim::new(4, 100, 0.0)), (tailnet_road(), Sim::new(6, 1, 0.0))];
+        run(&sel, start, 60, &mut cur, &mut paths, &mut sw, 0);
+        for i in 60..180u64 {
+            let busy = cur == Some(lan());
+            let s = &mut paths[0].1;
+            s.pps = if busy { 100 } else { 1 };
+            s.loss = if busy { 0.3 } else if i % 3 == 0 { 1.0 } else { 0.0 };
+            run(&sel, start, 1, &mut cur, &mut paths, &mut sw, i);
+        }
+        assert_eq!(sw.len(), 1, "{sw:?}");
+        assert_eq!(cur, Some(tailnet_road()), "{sw:?}");
+    }
+
+    #[test]
+    fn a_shared_lossy_line_does_not_bounce_between_its_roads() {
+        // Direct 118 ms and tailnet 125 ms cross the same line, and each
+        // loses 4% of what it carries; the road that carries only probes
+        // loses one in 25. In ten minutes the link changes road at most once
+        // after its first choice.
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let mut cur = None;
+        let mut sw = Vec::new();
+        let mut paths = vec![(direct(), Sim::new(118, 1, 0.0)), (tailnet_road(), Sim::new(125, 1, 0.0))];
+        for i in 0..600u64 {
+            for (k, (p, s)) in paths.iter_mut().enumerate() {
+                let busy = cur.as_ref() == Some(&*p);
+                s.pps = if busy { 200 } else { 1 };
+                s.loss = if busy {
+                    0.04
+                } else if (i + 12 * k as u64) % 25 == 0 {
+                    1.0
+                } else {
+                    0.0
+                };
+            }
+            run(&sel, start, 1, &mut cur, &mut paths, &mut sw, i);
+        }
+        assert!(sw.len() <= 2, "{} moves in ten minutes: {sw:?}", sw.len());
     }
 
     #[test]

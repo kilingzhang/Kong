@@ -98,7 +98,7 @@ row "9  At most 1 path switch a minute on a steady network" \
   "./internal/transport/meshconn TestLinkSteadyNetworkKeepsItsPath"
 row "10 16 requests sent together: at most 4 round trips" \
   "./internal/transport/meshconn TestLinkRequestsSentTogether"
-row "11 Two devices on one LAN: on the LAN path within 20 s" \
+row "11 Two devices on one LAN: on the LAN within 20 s, never off it" \
   "./internal/transport/meshconn TestLinkMovesToTheLANPath"
 rust_row "12 Direct about as fast as the relay: on direct within 12 s" \
   path_select::tests::a_direct_path_about_as_fast_takes_over_from_a_relay
