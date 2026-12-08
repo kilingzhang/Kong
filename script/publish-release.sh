@@ -1147,6 +1147,9 @@ if [ -d "$REPO_ROOT/internal/remotehost/swift" ]; then
 fi
 
 if [ "$DO_PUBLISH" -eq 1 ]; then
+  # Timing rows must run alone, so the gate runs before the parallel suite.
+  step "Running the mesh network gate (docs/specs/mesh-network.md section 7)"
+  "$SCRIPT_DIR/mesh-gate.sh"
   step "Running full Kong test suite and iOS IPA build in parallel"
   run_parallel_failfast \
     "tests" "env -u KONG_SERVER_SOCK -u KONG_SERVER -u KONG_STATE_DIR -u KONG_PREFERENCES_PATH CI=true KONG_LIVE_PREVIEW=0 \"$SCRIPT_DIR/test.sh\"" \

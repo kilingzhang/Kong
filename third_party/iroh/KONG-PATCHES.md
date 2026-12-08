@@ -36,6 +36,15 @@ deliberately: copy the new release over `src/`, then reapply these patches.
    delay and to block direct paths. It is never set in production, where the
    check is one atomic load.
 
+6. **Which connection a path candidate belongs to**
+   (`PathSelectionData::path_key` in `src/socket/remote_map/remote_state.rs`).
+   The selector sees each network path once per connection to the remote,
+   with that connection's own counters. While two connections to one device
+   overlap (both dialed at once, and the losing one finishes its requests),
+   Kong's selector adds up each one's progress; without telling them apart,
+   switching from one connection's counters to the other's read as packets
+   received on a dead path and kept it selected until iroh abandoned it.
+
 Public additions: `iroh::endpoint::set_ip_socket_configurator`,
-`iroh::endpoint::set_ip_send_filter`, `iroh::endpoint::SendVerdict` and
-`iroh::endpoint::is_excluded_direct_ip`.
+`iroh::endpoint::set_ip_send_filter`, `iroh::endpoint::SendVerdict`,
+`iroh::endpoint::is_excluded_direct_ip` and `PathSelectionData::path_key`.

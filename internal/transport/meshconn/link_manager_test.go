@@ -130,6 +130,36 @@ func waitUp(t *testing.T, l Link, within time.Duration) {
 	t.Fatalf("link to %s not up after %v (state %v)", shortKey(l.Peer()), within, l.State())
 }
 
+// waitOneConnection waits until both sides of a pair that both dialed have
+// kept the same connection for half a second: the two may agree on one
+// before the lower key's own dial lands and takes its place.
+func waitOneConnection(t *testing.T, a, b Link, within time.Duration) {
+	t.Helper()
+	pa, pb := a.(*peerLink), b.(*peerLink)
+	var held *quicConn
+	var since time.Time
+	deadline := time.Now().Add(within)
+	for time.Now().Before(deadline) {
+		pa.mu.Lock()
+		ca := pa.conn
+		pa.mu.Unlock()
+		pb.mu.Lock()
+		cb := pb.conn
+		pb.mu.Unlock()
+		agreed := ca != nil && cb != nil && !ca.closed() && !cb.closed() && ca.initiator == cb.initiator
+		switch {
+		case !agreed:
+			held = nil
+		case ca != held:
+			held, since = ca, time.Now()
+		case time.Since(since) >= 500*time.Millisecond:
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("the two sides kept no common connection within %v", within)
+}
+
 func echo(t *testing.T, l Link, msg string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -289,6 +319,10 @@ func TestLinkBothDialKeepOneConnection(t *testing.T) {
 	if ups := len(a.eventsOf("up")) + len(b.eventsOf("up")); ups > 2 && ca.initiator != lower {
 		t.Fatalf("after a simultaneous dial the kept connection was dialed by %s, want the lower key %s", shortKey(ca.initiator), shortKey(lower))
 	}
+	// The connection one side closes for the other's is no outage.
+	if downs := append(a.eventsOf("down"), b.eventsOf("down")...); len(downs) > 0 {
+		t.Fatalf("a simultaneous dial reported the link down: %+v", downs)
+	}
 	echo(t, la, "a to b")
 	echo(t, lb, "b to a")
 }
@@ -328,9 +362,7 @@ func TestLinkPathDeathMovesWithoutDrop(t *testing.T) {
 }
 
 func TestLinkLossyDirectMovesToCleanRoadAndBack(t *testing.T) {
-	if testing.Short() {
-		t.Skip("takes about a minute")
-	}
+	gateOnly(t)
 	// Clean: direct about 50 ms round trip, the tailnet about 80 ms, as a
 	// relay beside a good direct line. At 13% loss the direct road costs
 	// about 150 ms, so the tailnet is the better road while it lasts; clean

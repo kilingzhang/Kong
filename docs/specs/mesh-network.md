@@ -51,7 +51,7 @@ Root cause in one sentence: Kong has routes but no link, and a message pipe but 
 
 ### 3.3 Link
 
-- One QUIC connection per device pair, used for both directions and by every feature. If both sides dial at once, the lower device key keeps its connection.
+- One QUIC connection per device pair, used for both directions and by every feature. If both sides dial at once, the lower device key keeps its connection. The other one takes no new requests but finishes those already on it: the other device may have sent some before it learned which connection stays. It closes, telling the other side it was replaced, once it has carried nothing for 2 s, and after 10 s at the latest (a subscription still on it resumes on the kept one). A device told "replaced" shows the link as connecting, not down, while the kept connection arrives. A newer connection that is not a simultaneous dial replaces the older one at once, since the older one is most likely half-open.
 - One link owner per device: the server on a computer, the app on a phone. The desktop app never dials another device; it reaches other devices only through its own server.
 - The session layer is written against one `Link` interface (`OpenStream`, `AcceptStream`, `SendDatagram`, `State`). It has exactly three implementations, and each provides independent, flow-controlled, cancellable streams:
 
@@ -62,7 +62,7 @@ Root cause in one sentence: Kong has routes but no link, and a message pipe but 
 | SSH | Hosts reached by plain SSH | One SSH channel to the remote server's socket |
 
 - Link states: `Connecting`, `Up`, `Restarting`, `UpdateRequired`, `Down`. Every transition is journaled with its reason.
-- Liveness belongs to the link and nowhere else. A path with no traffic for 6 s is abandoned. A link with no live path for 10 s is `Down`. The session layer has no ping.
+- Liveness belongs to the link and nowhere else. A path that hears nothing for 3 s is dead and the link moves off it; iroh abandons it at 6 s. A link that hears nothing for 10 s is `Down`, however many new paths it opens meanwhile: only a received packet keeps it alive (Kong patch to noq; upstream restarted the idle timer for each new path, which kept a dead link up for up to 45 s). The session layer has no ping.
 - Reconnection never stops while the device is in the registry: retry after 0, 1, 2, 5, 15 s, then every 60 s with jitter. A network change, contact from that device, a push, or a registry update retries at once.
 
 ### 3.4 Paths
@@ -169,6 +169,7 @@ All groups land on one branch as separate commits. Nothing ships until every gro
 7. **[Verification Gate: Mesh test under bad conditions]**
    - **Scope**: An automated mesh of in-process devices with injected delay, loss, path death, a Tailscale-only network, a lossy direct path beside a clean relay, link death, restart, and a flooding caller, run by the release script.
    - **Invariant**: Every row of section 7 passes; a failing row blocks the release.
+   - **Implemented** as `script/mesh-gate.sh`, which `script/publish-release.sh --publish` runs before the full suite. Each row runs alone, since CPU load from other tests upsets timing; a row whose test fails or skips fails the gate. In-process there is no relay server, so the tailnet road stands in for the clean relay of row 3: both are a second, separately measured path of the one connection. Of the bullets under the table, zero work at rest is a gate check; "nothing waits on iCloud" and "no network call on the UI thread" are not yet checked automatically.
 
 ## 6. Removed
 

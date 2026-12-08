@@ -3,6 +3,7 @@ package meshconn
 import (
 	"bufio"
 	"context"
+	"net"
 	"sync"
 	"time"
 
@@ -28,6 +29,12 @@ type quicConn struct {
 	// sendMu orders the frames written on the control stream.
 	sendMu sync.Mutex
 
+	// streams counts the open request streams (not the control stream);
+	// idleSince is when it last fell to zero.
+	streamsMu sync.Mutex
+	streams   int
+	idleSince time.Time
+
 	once sync.Once
 	done chan struct{}
 }
@@ -49,15 +56,66 @@ func (c *quicConn) sendControl(f controlFrame) error {
 }
 
 func newQUICConn(conn irohp2p.Conn, localID, remoteID, initiator string) *quicConn {
+	now := time.Now()
 	return &quicConn{
 		conn:      conn,
 		localID:   localID,
 		remoteID:  remoteID,
 		initiator: initiator,
-		createdAt: time.Now(),
+		createdAt: now,
+		idleSince: now,
 		done:      make(chan struct{}),
 	}
 }
+
+// track counts a request stream of this connection while it is open.
+func (c *quicConn) track(s Stream) Stream {
+	c.streamsMu.Lock()
+	c.streams++
+	c.streamsMu.Unlock()
+	return &connStream{Stream: s, c: c}
+}
+
+func (c *quicConn) streamEnded() {
+	c.streamsMu.Lock()
+	c.streams--
+	if c.streams == 0 {
+		c.idleSince = time.Now()
+	}
+	c.streamsMu.Unlock()
+}
+
+// idleFor reports how long the connection has had no open request stream.
+func (c *quicConn) idleFor(now time.Time) time.Duration {
+	c.streamsMu.Lock()
+	defer c.streamsMu.Unlock()
+	if c.streams > 0 {
+		return 0
+	}
+	return now.Sub(c.idleSince)
+}
+
+// connStream is a request stream counted by its connection while open.
+type connStream struct {
+	Stream
+	c    *quicConn
+	once sync.Once
+}
+
+func (s *connStream) Close() error {
+	err := s.Stream.Close()
+	s.once.Do(s.c.streamEnded)
+	return err
+}
+
+func (s *connStream) Reset() error {
+	err := s.Stream.Reset()
+	s.once.Do(s.c.streamEnded)
+	return err
+}
+
+// Unwrap returns the stream, so lane changes reach it.
+func (s *connStream) Unwrap() net.Conn { return s.Stream }
 
 func (c *quicConn) openStream(ctx context.Context, lane kongproto.Lane) (Stream, error) {
 	select {
@@ -86,6 +144,15 @@ func (c *quicConn) close() {
 	c.once.Do(func() {
 		close(c.done)
 		_ = c.conn.Close()
+	})
+}
+
+// replace closes the connection, telling the other device that another one
+// between the two takes its place.
+func (c *quicConn) replace() {
+	c.once.Do(func() {
+		close(c.done)
+		_ = c.conn.CloseReplaced()
 	})
 }
 

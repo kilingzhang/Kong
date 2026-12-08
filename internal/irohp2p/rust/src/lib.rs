@@ -14,7 +14,9 @@ mod tun_bypass;
 
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh::dns::{DnsResolver, NameserverConfig};
-use iroh::endpoint::{presets, Connection, QuicTransportConfig, RecvStream, SendStream, VarInt};
+use iroh::endpoint::{
+    presets, Connection, ConnectionError, QuicTransportConfig, RecvStream, SendStream, VarInt,
+};
 use iroh::{
     Endpoint as IrohEndpoint, EndpointAddr, EndpointId, RelayConfig, RelayMode, RelayUrl,
     SecretKey, TransportAddr, Watcher,
@@ -39,8 +41,13 @@ const ACCEPT_ENQUEUE_TIMEOUT: Duration = Duration::from_secs(5);
 const PATH_KEEPALIVE: Duration = Duration::from_secs(1);
 /// A path with no traffic for this long is abandoned.
 const PATH_IDLE_TIMEOUT: Duration = Duration::from_secs(6);
-/// A link with no live path for this long is down.
-const LINK_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+/// A link that hears nothing for 10 s is down. QUIC restarts this timer with
+/// the first keepalive sent after the last packet heard, up to one
+/// `PATH_KEEPALIVE` later, so it is set that much shorter.
+const LINK_IDLE_TIMEOUT: Duration = Duration::from_secs(9);
+/// The close code that says another connection between the same two devices
+/// takes this one's place.
+const CLOSE_REPLACED: u32 = 1;
 
 static PIN_PHYSICAL: Once = Once::new();
 
@@ -769,9 +776,7 @@ impl Conn for NativeConn {
     fn open_stream(&self, ctx: &Context) -> Result<Arc<dyn BiStream>, Error> {
         let conn = self.conn.clone();
         let (send, recv) = block_with_ctx(ctx, async move {
-            conn.open_bi()
-                .await
-                .map_err(|e| Error::other(format!("iroh open_bi: {e}")))
+            conn.open_bi().await.map_err(|e| conn_error("open_bi", e))
         })?;
         Ok(Arc::new(NativeStream::new(send, recv)))
     }
@@ -779,9 +784,7 @@ impl Conn for NativeConn {
     fn accept_stream(&self, ctx: &Context) -> Result<Arc<dyn BiStream>, Error> {
         let conn = self.conn.clone();
         let (send, recv) = block_with_ctx(ctx, async move {
-            conn.accept_bi()
-                .await
-                .map_err(|e| Error::other(format!("iroh accept_bi: {e}")))
+            conn.accept_bi().await.map_err(|e| conn_error("accept_bi", e))
         })?;
         Ok(Arc::new(NativeStream::new(send, recv)))
     }
@@ -806,9 +809,27 @@ impl Conn for NativeConn {
         Ok(self.conn.max_datagram_size().map(|n| n as i64).unwrap_or(0))
     }
 
+    fn close_replaced(&self) -> Result<(), Error> {
+        self.conn.close(CLOSE_REPLACED.into(), b"replaced");
+        Ok(())
+    }
+
     fn close(&self) -> Result<(), Error> {
         self.conn.close(0u32.into(), b"closed");
         Ok(())
+    }
+}
+
+/// A connection's end as Go sees it: the other device's replaced close is
+/// ErrReplaced, anything else says what happened.
+fn conn_error(op: &str, e: ConnectionError) -> Error {
+    match &e {
+        ConnectionError::ApplicationClosed(close)
+            if close.error_code == VarInt::from_u32(CLOSE_REPLACED) =>
+        {
+            Irohp2pError::Replaced.into()
+        }
+        _ => Error::other(format!("iroh {op}: {e}")),
     }
 }
 

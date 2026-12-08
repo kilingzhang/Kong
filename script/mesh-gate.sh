@@ -1,0 +1,87 @@
+#!/bin/sh
+# The mesh network gate: every row of docs/specs/mesh-network.md section 7,
+# checked on in-process devices with injected delay, loss, path death,
+# restarts and a flooding caller. Rows run one at a time, because CPU load
+# from other tests upsets their timing. A row that fails, or whose test
+# skips, blocks the release.
+#
+# The in-process mesh has no relay server: the tailnet road stands in for the
+# relay beside a lossy direct path (row 3), as both are a second, separately
+# measured path of the same connection.
+set -eu
+cd "$(dirname "$0")/.."
+unset KONG_SERVER_SOCK KONG_SERVER KONG_STATE_DIR KONG_SERVER_READY_PATH KONG_SERVER_APP_PATH \
+  KONG_SESSION_ID KONG_PROJECT_ROOT KONG_PREFERENCES_PATH MYGO_NATIVE_IROHP2P || true
+export CI=true KONG_LIVE_PREVIEW=0 KONG_MESH_GATE=1
+export GOGC="${GOGC:-50}"
+export GOMEMLIMIT="${GOMEMLIMIT:-1200MiB}"
+
+logs="$(mktemp -d "${TMPDIR:-/tmp}/kong-mesh-gate.XXXXXX")"
+failed=0
+n=0
+
+# row LABEL "PACKAGE TEST..." ...: passes when every named test passed.
+row() {
+  label=$1
+  shift
+  n=$((n + 1))
+  log="$logs/row-$n.log"
+  : >"$log"
+  status=PASS
+  started=$(date +%s)
+  for group in "$@"; do
+    # shellcheck disable=SC2086
+    set -- $group
+    pkg=$1
+    shift
+    pattern="^($(printf '%s|' "$@" | sed 's/|$//'))\$"
+    go test -count=1 -v -timeout 10m -run "$pattern" "$pkg" >>"$log" 2>&1 || true
+    for t in "$@"; do
+      if ! grep -q -- "^--- PASS: $t " "$log"; then
+        status=FAIL
+      fi
+    done
+  done
+  took=$(($(date +%s) - started))
+  printf '%-4s  %-60s %4ss\n' "$status" "$label" "$took"
+  if [ "$status" = FAIL ]; then
+    failed=1
+    grep -E -- '^(--- (FAIL|SKIP)|FAIL|panic:)|_test\.go:[0-9]+:' "$log" | tail -n 12 | sed 's/^/        /'
+    echo "        log: $log"
+  fi
+}
+
+echo "Kong mesh gate"
+row "1  One connection per device pair" \
+  "./internal/transport/meshconn TestLinkBothDialKeepOneConnection"
+row "2  Tailscale-only networks connect" \
+  "./internal/transport/meshconn TestLinkTailnetOnlyNetwork"
+row "3  13% loss: on the relay within 20 s, and back" \
+  "./internal/transport/meshconn TestLinkLossyDirectMovesToCleanRoadAndBack"
+row "4  No request alive past its deadline" \
+  "./internal/kongd TestSessionRequestEndsAtCallerDeadline TestSessionCancelReachesHandler TestSessionClosedClientEndsItsRequests"
+row "5  Lane limit; flood_detected within 60 s" \
+  "./internal/kongrpc TestBackgroundFloodInvariant"
+row "6  Dead path noticed in 6 s, link Down at 10 s" \
+  "./internal/transport/meshconn TestLinkPathDeathMovesWithoutDrop TestLinkDeathGoesDownAndComesBack"
+row "7  Planned restart: back within 5 s, no lost event" \
+  "./internal/transport/meshconn TestLinkRestartNoticeWaitsAndResumes" \
+  "./internal/kongd TestPlannedRestartHandsClientsOver TestSessionResumeLosesNoEvent"
+row "8  Interactive p95 <= 1.5 x RTT + 50 ms under bulk and flood" \
+  "./internal/transport/meshconn TestLinkInteractiveDuringBulkAndFlood"
+row "9  At most 1 path switch a minute on a steady network" \
+  "./internal/transport/meshconn TestLinkSteadyNetworkKeepsItsPath"
+row "10 One command explains a stall" \
+  "./internal/kongrpc TestOnRequestRecordsStallsOnly" \
+  "./internal/kongd TestMeshJournalHoldsTheEvidence" \
+  "./internal/client/gateway TestPhoneUploadsItsJournal" \
+  "./internal/servercli TestMeshDoctorAttributesAStall"
+row "   Zero work at rest; no stranger dialed" \
+  "./internal/transport/meshconn TestLinkAtRestOnlyKeepsAlive"
+
+if [ "$failed" -ne 0 ]; then
+  echo "mesh gate FAILED; logs in $logs" >&2
+  exit 1
+fi
+rm -rf "$logs"
+echo "mesh gate passed"

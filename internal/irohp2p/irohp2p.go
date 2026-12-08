@@ -17,6 +17,9 @@ var (
 	ErrTimeout = native.NewError("timeout")
 	// ErrWoken indicates a blocked read or write was woken due to a deadline change.
 	ErrWoken = native.NewError("woken")
+	// ErrReplaced indicates the other device closed the connection because it
+	// keeps another one between the two devices.
+	ErrReplaced = native.NewError("replaced")
 )
 
 // EndpointConfig configures an Iroh hybrid P2P endpoint.
@@ -153,6 +156,10 @@ type Conn interface {
 	ReadDatagram(ctx context.Context) ([]byte, error)
 	// MaxDatagramSize returns the current maximum datagram payload size in bytes, or 0 if unsupported.
 	MaxDatagramSize() (int, error)
+	// CloseReplaced closes the connection and tells the other device that
+	// another connection between the two takes its place: its stream opens
+	// and accepts end with ErrReplaced.
+	CloseReplaced() error
 	Close() error
 }
 

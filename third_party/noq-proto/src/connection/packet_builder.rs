@@ -317,8 +317,16 @@ impl<'a, 'b> PacketBuilder<'a, 'b> {
                 conn.spaces[space_id]
                     .for_path(path_id)
                     .time_of_last_ack_eliciting_packet = Some(now);
+                // Kong patch: a path restarts its own idle timer, but the
+                // connection's restarts only for the first ack-eliciting
+                // packet since anything was received. A new path opened on a
+                // dead link must not keep the link alive.
+                if conn.permit_conn_idle_reset {
+                    conn.reset_conn_idle_timeout(now, space_id.kind());
+                    conn.permit_conn_idle_reset = false;
+                }
                 if conn.path_data(path_id).permit_idle_reset {
-                    conn.reset_idle_timeout(now, space_id.kind(), path_id);
+                    conn.rearm_path_max_idle_timer(now, space_id.kind(), path_id);
                 }
                 conn.path_data_mut(path_id).permit_idle_reset = false;
                 conn.path_data_mut(path_id)

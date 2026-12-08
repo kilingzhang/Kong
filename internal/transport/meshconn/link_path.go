@@ -24,6 +24,11 @@ func (l *peerLink) watchPath(qc *quicConn) {
 			continue
 		}
 		l.mu.Lock()
+		if l.conn != qc {
+			// A connection that lost a simultaneous dial, closing.
+			l.mu.Unlock()
+			return
+		}
 		prev := l.path
 		l.path = info
 		loss := selectedLoss(info)

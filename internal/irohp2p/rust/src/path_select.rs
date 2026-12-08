@@ -19,6 +19,11 @@
 //! same terms, so a relay carries the traffic whenever it is the better road,
 //! for example beside a direct line that loses packets.
 //!
+//! A network path appears once per connection to the device, and two
+//! connections overlap while both sides dialed at once and the losing one
+//! finishes its requests. Each connection's counters run on their own, so a
+//! path's sample is the sum of what each one moved since it was last seen.
+//!
 //! Each side chooses the path it sends on. Acknowledgements travel on the
 //! other side's chosen path, so a candidate's measured RTT includes the
 //! current path's return leg; the selector compares round-trip estimates
@@ -35,6 +40,7 @@ use std::time::{Duration, Instant};
 use iroh::endpoint::transports::{
     FourTuple, PathSelection, PathSelectionContext, PathSelectionData, PathSelector,
 };
+use iroh::endpoint::PathId;
 
 use crate::tailnet::TAILNET_TRANSPORT_ID;
 
@@ -243,11 +249,19 @@ struct Pending {
     last_ok: Instant,
 }
 
+/// Which connection, and which path on it, a candidate is.
+type PathKey = (usize, PathId);
+
 #[derive(Debug, Default)]
 struct State {
     history: HashMap<FourTuple, History>,
     /// Keyed by the currently selected path.
     pending: HashMap<FourTuple, Pending>,
+    /// Each network path's counters on each connection as last seen, and
+    /// when.
+    seen: HashMap<FourTuple, HashMap<PathKey, (Sample, Instant)>>,
+    /// Each network path's counters summed over its connections.
+    totals: HashMap<FourTuple, Sample>,
 }
 
 /// The selector installed on every Kong endpoint.
@@ -273,6 +287,44 @@ impl KongPathSelector {
                 alive: h.alive(now),
             })
         })
+    }
+
+    /// Adds up each network path's samples over the connections it is on:
+    /// the counters gain what each connection's moved since it was last
+    /// seen; the smoothed RTT is the busiest connection's, the raw RTT
+    /// sample the lowest.
+    pub(crate) fn combine(
+        &self,
+        now: Instant,
+        candidates: HashMap<FourTuple, Vec<(PathKey, Sample)>>,
+    ) -> Vec<(FourTuple, Sample)> {
+        let mut st = self.state.lock().unwrap();
+        let State { seen, totals, .. } = &mut *st;
+        let mut out = Vec::with_capacity(candidates.len());
+        for (path, list) in candidates {
+            let conns = seen.entry(path.clone()).or_default();
+            let total = totals.entry(path.clone()).or_default();
+            let mut busiest: Option<Sample> = None;
+            let mut rtt_sample = Duration::ZERO;
+            for (key, s) in list {
+                let before = conns.get(&key).map(|(b, _)| *b).unwrap_or_default();
+                total.sent += s.sent.saturating_sub(before.sent);
+                total.lost += s.lost.saturating_sub(before.lost);
+                total.received += s.received.saturating_sub(before.received);
+                conns.insert(key, (s, now));
+                if busiest.is_none_or(|b| s.sent > b.sent) {
+                    busiest = Some(s);
+                }
+                if !s.rtt_sample.is_zero() && (rtt_sample.is_zero() || s.rtt_sample < rtt_sample) {
+                    rtt_sample = s.rtt_sample;
+                }
+            }
+            conns.retain(|_, (_, at)| now.duration_since(*at) < FORGET_AFTER);
+            total.rtt = busiest.map(|b| b.rtt).unwrap_or(total.rtt);
+            total.rtt_sample = rtt_sample;
+            out.push((path, *total));
+        }
+        out
     }
 
     /// Records samples and decides. Returns the path to select, or None to
@@ -302,6 +354,9 @@ impl KongPathSelector {
         }
         st.history
             .retain(|_, h| now.duration_since(h.last_seen) < FORGET_AFTER);
+        let State { history, seen, totals, .. } = &mut *st;
+        seen.retain(|path, _| history.contains_key(path));
+        totals.retain(|path, _| history.contains_key(path));
 
         // Each side sends its acknowledgements on its own selected path, so
         // every path measured here returns over the same leg: a candidate's
@@ -390,20 +445,22 @@ impl KongPathSelector {
 
 impl PathSelector for KongPathSelector {
     fn select(&self, ctx: &PathSelectionContext<'_>) -> PathSelection {
-        let mut observed: HashMap<FourTuple, Sample> = HashMap::new();
+        let mut candidates: HashMap<FourTuple, Vec<(PathKey, Sample)>> = HashMap::new();
         let mut data: HashMap<FourTuple, PathSelectionData<'_>> = HashMap::new();
         for p in ctx.paths() {
             let Some(stats) = p.stats() else { continue };
             let s = Sample::from_stats(&stats);
-            let key = p.network_path().clone();
-            // One path per connection: the busiest connection speaks for it.
-            if observed.get(&key).is_none_or(|prev| s.sent > prev.sent) {
-                observed.insert(key.clone(), s);
-                data.insert(key, p);
-            }
+            let path = p.network_path().clone();
+            candidates
+                .entry(path.clone())
+                .or_default()
+                .push((p.path_key().unwrap_or_default(), s));
+            data.entry(path).or_insert(p);
         }
+        let now = Instant::now();
+        let observed = self.combine(now, candidates);
         let mut selection = PathSelection::none();
-        if let Some(choice) = self.decide(Instant::now(), ctx.current(), observed.into_iter().collect()) {
+        if let Some(choice) = self.decide(now, ctx.current(), observed) {
             if let Some(p) = data.get(&choice) {
                 selection.set(p);
             }
@@ -769,5 +826,41 @@ mod tests {
         assert!(sw.is_empty(), "switched before the hold: {sw:?}");
         run(&sel, start, 3, &mut cur, &mut paths, &mut sw, 9);
         assert_eq!(cur, Some(direct()));
+    }
+
+    /// Two connections share the direct path; it dies. Their counters run on
+    /// their own, and the idle one's sent count passes the busy one's, which
+    /// once made the path look alive until iroh abandoned it.
+    #[test]
+    fn overlapping_connections_add_up() {
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let (busy, idle, other) = ((1, PathId::ZERO), (2, PathId::ZERO), (1, PathId::ZERO));
+        let mut moved = None;
+        for sec in 0u64..12 {
+            let now = start + Duration::from_secs(sec);
+            // Direct works for 4 s, then hears nothing.
+            let rx = sec.min(4);
+            let busy_s = Sample { rtt: ms(20), rtt_sample: ms(20), sent: 1000 + sec, lost: 0, received: 1000 + rx };
+            let idle_s = Sample { rtt: ms(20), rtt_sample: ms(20), sent: 900 + 40 * sec, lost: 0, received: 900 + rx };
+            let relay_s = Sample { rtt: ms(60), rtt_sample: ms(60), sent: 10 + sec, lost: 0, received: 10 + sec };
+            let observed = sel.combine(
+                now,
+                HashMap::from([
+                    (direct(), vec![(busy, busy_s), (idle, idle_s)]),
+                    (relay(), vec![(other, relay_s)]),
+                ]),
+            );
+            let total = observed.iter().find(|(p, _)| *p == direct()).unwrap().1;
+            assert_eq!(total.received, 1900 + 2 * rx, "direct received at {sec} s");
+            if let Some(next) = sel.decide(now, Some(&direct()), observed) {
+                moved = Some((sec, next));
+                break;
+            }
+        }
+        let (sec, next) = moved.expect("never left the dead direct path");
+        assert_eq!(next, relay());
+        assert!(sec <= 4 + 3, "left the dead direct path after {sec} s");
     }
 }

@@ -2,10 +2,10 @@
 
 This is noq-proto 1.5.0 from crates.io (MIT / Apache-2.0, see `LICENSE-MIT`
 and `LICENSE-APACHE`), the QUIC state machine under iroh, with its tests and
-benches removed and the patch below. It is used through `[patch.crates-io]`
+benches removed and the patches below. It is used through `[patch.crates-io]`
 in `internal/irohp2p/rust/Cargo.toml`. Upgrade it together with iroh: copy
 the new release over `src/` and `Cargo.toml`, drop `src/tests` and the
-`[[bench]]` target, then reapply the patch.
+`[[bench]]` target, then reapply the patches.
 
 1. **Each path's raw RTT sample** (`RttEstimator::sample` in
    `src/connection/paths.rs`, `PathStats::rtt_sample` in
@@ -17,3 +17,14 @@ the new release over `src/` and `Cargo.toml`, drop `src/tests` and the
    many seconds, and acknowledgements that come back over a lossy path run
    late most of the time, so judged by the smoothed RTT the link stayed on a
    lossy road or missed a recovered one.
+2. **Only a received packet keeps the connection alive**
+   (`Connection::permit_conn_idle_reset` in `src/connection/mod.rs`, used by
+   the packet builder in `src/connection/packet_builder.rs`). RFC 9000
+   §10.1 restarts the idle timer with the first ack-eliciting packet sent
+   since the last one received. Upstream tracked that per path, and every
+   new path starts allowed, so each path iroh opened on a dead link (its
+   road retries, holepunching) restarted the connection's idle timer: a
+   link whose every road had died stayed up for up to 45 s instead of
+   10 s. The connection-wide permission is now one flag, set on receive and
+   cleared by the first ack-eliciting send on any path; each path's own
+   idle timer still restarts per path.

@@ -714,124 +714,6 @@ func (l *peerLink) dialOnce(ctx context.Context) {
 	l.adopt(qc)
 }
 
-// keepNew decides between the connection a link has and a new one: within
-// the glare window the one dialed by the lower device key stays; otherwise
-// the newer replaces the older, which is most likely half-open.
-func keepNew(existing, fresh *quicConn, localKey, remoteKey string) bool {
-	if existing.initiator == fresh.initiator {
-		return true
-	}
-	if fresh.createdAt.Sub(existing.createdAt) > linkGlareWindow {
-		return true
-	}
-	lower := min(localKey, remoteKey)
-	return fresh.initiator == lower
-}
-
-func (l *peerLink) adopt(qc *quicConn) {
-	l.mu.Lock()
-	old := l.conn
-	if old != nil && !old.closed() && !keepNew(old, qc, l.m.cfg.LocalKey, l.key) {
-		l.mu.Unlock()
-		qc.close()
-		return
-	}
-	l.conn = qc
-	l.attempts = 0
-	l.lastErr = ""
-	l.restartUntil = time.Time{}
-	l.path = irohp2p.ConnInfo{}
-	l.setStateLocked(LinkUp)
-	l.mu.Unlock()
-	if old != nil {
-		old.close()
-	}
-	info, _ := qc.conn.Info()
-	l.m.emit(LinkEvent{
-		Peer: l.key, Event: "up", State: LinkUp, Reason: "dialed by " + shortKey(qc.initiator),
-		Path: info.PathKind, Addr: info.SelectedAddr, RTTMs: info.RTTMs,
-		PeerBuild: qc.peer.Build, PeerKind: qc.peer.Kind,
-	})
-	go l.acceptLoop(qc)
-	go l.watchPath(qc)
-	if qc.controlR != nil {
-		go l.controlLoop(qc)
-	}
-}
-
-func shortKey(k string) string {
-	if len(k) > 8 {
-		return k[:8]
-	}
-	return k
-}
-
-func (l *peerLink) acceptLoop(qc *quicConn) {
-	for {
-		s, err := qc.acceptStream(l.m.ctx)
-		if err != nil {
-			l.connEnded(qc, err)
-			return
-		}
-		tracked, ok := l.m.admitStream(s)
-		if !ok {
-			// This device is stopping: the caller's link layer retries the
-			// request once the device is back.
-			_ = s.Reset()
-			continue
-		}
-		s = tracked
-		if h := l.m.cfg.OnStream; h != nil {
-			go h(l, s)
-			continue
-		}
-		select {
-		case l.accepted <- s:
-		case <-qc.done:
-			_ = s.Reset()
-			return
-		}
-	}
-}
-
-func (l *peerLink) connEnded(qc *quicConn, err error) {
-	l.mu.Lock()
-	current := l.conn == qc
-	quiet := false
-	if current {
-		l.conn = nil
-		switch {
-		case l.state == LinkRestarting && time.Now().Before(l.restartUntil):
-			// The device restarts as it said: wait for it.
-			l.setStateLocked(LinkRestarting)
-			quiet = true
-		case l.state == LinkDown:
-			// Already down: it said it was going away.
-			l.setStateLocked(LinkDown)
-			quiet = true
-		default:
-			l.setStateLocked(LinkDown)
-		}
-	}
-	registered := l.registered
-	l.mu.Unlock()
-	qc.close()
-	if !current || quiet {
-		if current && !registered {
-			l.m.forget(l)
-		}
-		return
-	}
-	reason := "closed"
-	if err != nil && l.m.ctx.Err() == nil {
-		reason = err.Error()
-	}
-	l.m.emit(LinkEvent{Peer: l.key, Event: "down", State: LinkDown, Reason: reason})
-	if !registered {
-		l.m.forget(l)
-	}
-}
-
 func (l *peerLink) status() LinkStatus {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -890,7 +772,11 @@ func (l *peerLink) OpenStream(ctx context.Context, lane kongproto.Lane) (Stream,
 	if err != nil {
 		return nil, err
 	}
-	return c.openStream(ctx, lane)
+	s, err := c.openStream(ctx, lane)
+	if err != nil {
+		return nil, err
+	}
+	return c.track(s), nil
 }
 
 func (l *peerLink) AcceptStream(ctx context.Context) (Stream, error) {

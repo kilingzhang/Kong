@@ -179,8 +179,10 @@ func TestLinkRestartNoticeWaitsAndResumes(t *testing.T) {
 	if la.State() != LinkRestarting {
 		t.Fatalf("link is %v while b restarts, want restarting", la.State())
 	}
+	returned := time.Now()
 	b.mgr.Return()
-	waitUp(t, la, 10*time.Second)
+	waitUp(t, la, 5*time.Second)
+	t.Logf("resumed %v after b returned", time.Since(returned))
 	if err := <-waited; err != nil {
 		t.Fatalf("request after the restart: %v", err)
 	}
