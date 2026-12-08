@@ -5,6 +5,11 @@ func makeEndpoint() throws -> any Endpoint {
     NativeIrohEndpoint()
 }
 
+/// Fault injection is for the in-process mesh test, which runs on computers.
+func makeFaults() throws -> any Faults {
+    throw NativeError.unsupported
+}
+
 private func hexToData(_ hex: String) -> Data? {
     let clean = hex.trimmingCharacters(in: .whitespacesAndNewlines)
     guard clean.count % 2 == 0 else { return nil }
@@ -182,6 +187,13 @@ final class NativeIrohEndpoint: Endpoint, @unchecked Sendable {
         _ = try current()
     }
 
+    /// iroh-ffi has no custom transports, so the phone has no tailnet path of
+    /// its own; with the Tailscale app it reaches tailnet addresses as direct
+    /// ones.
+    func setTailnet(cfg: TailnetConfig) async throws -> TailnetInfo {
+        throw NativeError.unsupported
+    }
+
     func close() throws {
         lock.lock()
         let prev = ep
@@ -268,6 +280,10 @@ final class NativeIrohConn: Conn, @unchecked Sendable {
 
     func maxDatagramSize() throws -> Int {
         Int(conn.maxDatagramSize() ?? 0)
+    }
+
+    func closeReplaced() throws {
+        try? conn.close(errorCode: 1, reason: Data("replaced".utf8))
     }
 
     func close() throws {
