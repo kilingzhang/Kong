@@ -5371,8 +5371,6 @@
   "remoteDesktopReconnect": "Reconnect",
   "remoteDesktopHideKeyboard": "Hide keyboard",
   "remoteDesktopControlMode": "Interaction",
-  "remoteDesktopRouteDirect": "Iroh P2P · Direct",
-  "remoteDesktopRouteRelay": "Iroh P2P · Relay",
   "remoteDesktopRouteWS": "Encrypted WebSocket",
   "remoteDesktopRouteAppleShare": "Apple Screen Sharing",
   "remoteDesktopRouteAppleShareHP": "Apple Screen Sharing (High-Performance)",

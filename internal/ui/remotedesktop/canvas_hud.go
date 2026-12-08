@@ -668,7 +668,7 @@ func (r *Controller) computeRDHUDMetrics(ch rdChromePalette, st *remoteDesktopSt
 	routeLbl := r.remoteDesktopHUDTransportLabel()
 	routeCol := ch.fgPrimary
 	switch routeLbl {
-	case "QUIC P2P":
+	case "QUIC P2P", "QUIC Tailscale":
 		routeCol = ch.emerald
 		if st.viewportHUD.hasRTT && st.viewportHUD.rttUs >= 120_000 {
 			routeCol = ch.amber

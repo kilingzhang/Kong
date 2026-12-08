@@ -127,6 +127,8 @@ func (r *Controller) remoteDesktopTransportKind() string {
 	return r.remoteDesktopTransportKindFor(r.remoteDesktopState())
 }
 
+// remoteDesktopTransportKindFor names how the screen reaches the window:
+// "appleshare", "wss", or "link" for a stream on the device link.
 func (r *Controller) remoteDesktopTransportKindFor(st *remoteDesktopState) string {
 	if st == nil {
 		return "wss"
@@ -135,32 +137,32 @@ func (r *Controller) remoteDesktopTransportKindFor(st *remoteDesktopState) strin
 		return "appleshare"
 	}
 	if st.decoder.transportName == "iroh_rtp" {
-		pathKind := st.decoder.irohPathKind
-		if pathKind == "" && st.client != nil {
-			if pi, ok := st.client.IrohPathInfo(); ok {
-				pathKind = pi.PathKind
-			}
-		}
-		switch pathKind {
-		case "direct":
-			return "quic_p2p"
-		case "relay":
-			return "quic_relay"
-		}
-		// Fallback when PathKind is unavailable (e.g. headless unit tests):
-		// high measured RTT (>= 120ms) indicates relay; otherwise check endpoint.
-		if st.viewportHUD.hasRTT && st.viewportHUD.rttUs >= 120_000 {
-			return "quic_relay"
-		}
-		if conn, ok := r.host.HostConnSnapshot(st.recordID); ok && kit.IsLinkPath(conn.LinkPath) {
-			if kit.IsRelayPath(conn.LinkPath) {
-				return "quic_relay"
-			}
-			return "quic_p2p"
-		}
-		return "quic_relay"
+		return "link"
 	}
 	return "wss"
+}
+
+// remoteDesktopLinkPath is the path of the device link to the computer the
+// session shows: "direct", "tailnet" or "relay", or "" while it is not known.
+func (r *Controller) remoteDesktopLinkPath(st *remoteDesktopState) string {
+	if st == nil {
+		return ""
+	}
+	path := st.decoder.irohPathKind
+	if path == "" && st.client != nil {
+		if pi, ok := st.client.IrohPathInfo(); ok {
+			path = pi.PathKind
+		}
+	}
+	if path == "" {
+		if conn, ok := r.host.HostConnSnapshot(st.recordID); ok {
+			path = conn.LinkPath
+		}
+	}
+	if !kit.IsLinkPath(path) {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(path))
 }
 
 func (r *Controller) remoteDesktopRouteSummary(tx locales.Messages) string {
@@ -171,10 +173,11 @@ func (r *Controller) remoteDesktopRouteSummary(tx locales.Messages) string {
 			return tx.RemoteDesktopRouteAppleShareHP()
 		}
 		return tx.RemoteDesktopRouteAppleShare()
-	case "quic_p2p":
-		return tx.RemoteDesktopRouteDirect()
-	case "quic_relay":
-		return tx.RemoteDesktopRouteRelay()
+	case "link":
+		if path := kit.TransportBadgeText(tx, r.remoteDesktopLinkPath(st)); path != "" {
+			return "Iroh P2P · " + path
+		}
+		return "Iroh P2P"
 	default:
 		return tx.RemoteDesktopRouteWS()
 	}
@@ -188,10 +191,16 @@ func (r *Controller) remoteDesktopHUDTransportLabel() string {
 			return "Apple HP"
 		}
 		return "Apple RFB"
-	case "quic_p2p":
-		return "QUIC P2P"
-	case "quic_relay":
-		return "QUIC Relay"
+	case "link":
+		switch r.remoteDesktopLinkPath(st) {
+		case "direct":
+			return "QUIC P2P"
+		case "tailnet":
+			return "QUIC Tailscale"
+		case "relay":
+			return "QUIC Relay"
+		}
+		return "QUIC"
 	default:
 		return "WSS"
 	}

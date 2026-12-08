@@ -471,10 +471,9 @@ func (r *Controller) ActiveMediaLinks() []ActiveMediaLinkSummary {
 			return
 		}
 		tk := r.remoteDesktopTransportKindFor(st)
-		pk := "direct"
-		if tk == "quic_relay" {
-			pk = "relay"
-		}
+		// Every remote desktop runs on the one link to that computer, so
+		// its path is the link's.
+		pk := r.remoteDesktopLinkPath(st)
 		rttMs := st.viewportHUD.rttMs
 		if rttMs <= 0 && st.viewportHUD.rttUs > 0 {
 			rttMs = st.viewportHUD.rttUs / 1000

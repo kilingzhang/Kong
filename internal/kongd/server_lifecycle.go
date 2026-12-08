@@ -420,7 +420,7 @@ func (s *Server) withBearerUpgrade(next http.Handler) http.Handler {
 							Transport:      p.Transport,
 							Path:           p.Path,
 							Display:        disp,
-							RemoteAddr:     r.RemoteAddr,
+							RemoteAddr:     firstNonEmptyString(p.RemoteAddr, r.RemoteAddr),
 							PairedClientID: cred.ID,
 						}
 						ctx := context.WithValue(r.Context(), ctxKeyPrincipal{}, p)

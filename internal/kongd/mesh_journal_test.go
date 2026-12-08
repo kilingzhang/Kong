@@ -3,8 +3,11 @@
 package kongd
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -80,5 +83,36 @@ func TestMeshJournalHoldsTheEvidence(t *testing.T) {
 	}
 	if n := len(srv.meshLinksJournal().Phones); n != maxPhoneJournals {
 		t.Fatalf("kept %d phone journals, want %d", n, maxPhoneJournals)
+	}
+}
+
+// TestPairedPhoneOnALinkIsKnownByItsLink checks that a phone that signs in
+// with its paired token on its link keeps the link's p2p://<key> address, so
+// its journal upload is taken and the link statistics can find its link.
+func TestPairedPhoneOnALinkIsKnownByItsLink(t *testing.T) {
+	s := managementServer(t)
+	const phoneKey = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+	h := s.remoteServeHandler(func(*http.Request) (kongproto.Principal, error) {
+		return kongproto.Principal{
+			Kind: "anonymous", Admission: kongproto.AdmissionAnonymous,
+			Transport: "link", Path: "lan", Display: "lan", RemoteAddr: "p2p://" + phoneKey,
+		}, nil
+	})
+	pair, _ := s.transports.pairing.create(testPairingCard("Phone"))
+	token, err := s.transports.pairing.exchange(pair.Bundle.Token, "iPhone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(kongproto.MeshJournalUploadInput{Journal: kongproto.MeshJournal{Label: "iPhone", Kind: "phone"}})
+	r := httptest.NewRequest("POST", kongproto.RPCPathPrefix+"mesh.journal.upload", bytes.NewReader(body))
+	r.RemoteAddr = phoneKey // what the link listener reports: the bare key
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("journal upload on the link: %d %s", w.Code, w.Body.String())
+	}
+	if p := s.meshLinksJournal().Phones; len(p) != 1 || p[0].Device != phoneKey {
+		t.Fatalf("phone journals %+v, want one named by the link key", p)
 	}
 }

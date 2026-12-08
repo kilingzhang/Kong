@@ -3523,8 +3523,6 @@
   "remoteDesktopReconnect": "重新连接",
   "remoteDesktopHideKeyboard": "收起键盘",
   "remoteDesktopControlMode": "操作模式",
-  "remoteDesktopRouteDirect": "Iroh P2P · 直连",
-  "remoteDesktopRouteRelay": "Iroh P2P · 中继",
   "remoteDesktopRouteWS": "加密 WebSocket",
   "remoteDesktopRouteAppleShare": "Apple 屏幕共享",
   "remoteDesktopRouteAppleShareHP": "Apple 屏幕共享（高性能）",

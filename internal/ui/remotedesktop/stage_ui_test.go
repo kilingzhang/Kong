@@ -527,6 +527,20 @@ func TestRemoteDesktopTelemetryHUDCompactExpandedAndThresholds(t *testing.T) {
 		}
 	}
 
+	// A link on its Tailscale path is named so, not called a relay; the
+	// window's route line and the Connections Monitor say the same.
+	st.decoder.irohPathKind = "tailnet"
+	tt.Frame()
+	if !tt.HasText("QUIC Tailscale") || tt.HasText("QUIC Relay") {
+		t.Fatalf("tailnet HUD should say QUIC Tailscale; texts=%v", tt.Texts())
+	}
+	if got := r.remoteDesktopRouteSummary(h.Msg()); got != "Iroh P2P · Tailscale" {
+		t.Fatalf("route summary on the tailnet path = %q", got)
+	}
+	if got := r.remoteDesktopLinkPath(st); got != "tailnet" {
+		t.Fatalf("link path reported to the Connections Monitor = %q, want tailnet", got)
+	}
+
 	st.decoder.transportName = "ws_frames"
 	st.decoder.frameW, st.decoder.frameH = 3840, 2160
 	tt.Frame()

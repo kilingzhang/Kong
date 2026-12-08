@@ -615,12 +615,19 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 					}
 					transport := "tsnet"
 					pathName := "tailscale"
+					remoteAddr := r.RemoteAddr
 					if authErr == nil {
 						if baseP.Transport != "" {
 							transport = baseP.Transport
 						}
 						if baseP.Path != "" {
 							pathName = baseP.Path
+						}
+						// A request on a link names its device as p2p://<key>;
+						// the link statistics and the phone's journal upload
+						// find the device by it.
+						if baseP.RemoteAddr != "" {
+							remoteAddr = baseP.RemoteAddr
 						}
 					}
 					if authErr == nil && p.Admission == kongproto.AdmissionTailscale {
@@ -633,7 +640,7 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 							Transport:      transport,
 							Path:           pathName,
 							Display:        disp,
-							RemoteAddr:     r.RemoteAddr,
+							RemoteAddr:     remoteAddr,
 							PairedClientID: cred.ID,
 						}
 					}

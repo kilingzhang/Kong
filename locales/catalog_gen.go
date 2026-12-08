@@ -26624,26 +26624,6 @@ func (msgs Messages) RemoteDesktopControlMode() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopControlMode", nil)
 }
 
-// RemoteDesktopRouteDirect says "Iroh P2P · Direct"
-// in the language the app shows.
-func RemoteDesktopRouteDirect() string { return In(i18n.Locale()).RemoteDesktopRouteDirect() }
-
-// RemoteDesktopRouteDirect says "Iroh P2P · Direct"
-// in the language of msgs.
-func (msgs Messages) RemoteDesktopRouteDirect() string {
-	return Catalog.Format(msgs.locale, "remoteDesktopRouteDirect", nil)
-}
-
-// RemoteDesktopRouteRelay says "Iroh P2P · Relay"
-// in the language the app shows.
-func RemoteDesktopRouteRelay() string { return In(i18n.Locale()).RemoteDesktopRouteRelay() }
-
-// RemoteDesktopRouteRelay says "Iroh P2P · Relay"
-// in the language of msgs.
-func (msgs Messages) RemoteDesktopRouteRelay() string {
-	return Catalog.Format(msgs.locale, "remoteDesktopRouteRelay", nil)
-}
-
 // RemoteDesktopRouteWS says "Encrypted WebSocket"
 // in the language the app shows.
 func RemoteDesktopRouteWS() string { return In(i18n.Locale()).RemoteDesktopRouteWS() }
