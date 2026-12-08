@@ -474,6 +474,7 @@ func (g *Manager) onMobileStreamUp(cli *kongrpc.Client) {
 			return
 		}
 		g.srv.Connected = true
+		g.srv.Connecting = false
 		g.srv.ConnLife.Lost = false
 		g.srv.ConnLife.Resumed = true
 		g.srv.LastErr = ""

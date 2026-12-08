@@ -1,6 +1,7 @@
 package meshconn
 
 import (
+	"bufio"
 	"context"
 	"sync"
 	"time"
@@ -19,8 +20,32 @@ type quicConn struct {
 	initiator string // device key of the side that dialed
 	createdAt time.Time
 
+	// control is the connection's control stream, controlR reads it, and
+	// peer is the hello the other device sent on it.
+	control  Stream
+	controlR *bufio.Reader
+	peer     kongproto.Hello
+	// sendMu orders the frames written on the control stream.
+	sendMu sync.Mutex
+
 	once sync.Once
 	done chan struct{}
+}
+
+// controlWriteTimeout bounds writing one control frame.
+const controlWriteTimeout = 2 * time.Second
+
+// sendControl writes one frame on the control stream.
+func (c *quicConn) sendControl(f controlFrame) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if c.control == nil || c.closed() {
+		return ErrLinkDown
+	}
+	_ = c.control.SetWriteDeadline(time.Now().Add(controlWriteTimeout))
+	err := writeControl(c.control, f)
+	_ = c.control.SetWriteDeadline(time.Time{})
+	return err
 }
 
 func newQUICConn(conn irohp2p.Conn, localID, remoteID, initiator string) *quicConn {

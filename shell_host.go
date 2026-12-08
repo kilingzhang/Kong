@@ -451,7 +451,6 @@ func (h *shellHost) TrayServerSnapshot() shellui.TrayServerSnapshot {
 		Transition:     transition,
 		IsLocalUnix:    a.gwMgr().CanOpenInLocalHostShell(localServerID),
 		Version:        a.server.Status.Version,
-		APIRevision:    a.server.Status.APIRevision,
 		PID:            a.server.Status.PID,
 		StartedAt:      a.server.Status.StartedAt,
 		SocketPath:     a.server.Status.SocketPath,

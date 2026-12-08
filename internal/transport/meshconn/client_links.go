@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -153,6 +154,39 @@ func ClientLink(ctx context.Context, d Device) (Link, error) {
 // restarts.
 func PinnedClientLink(key string) Link { return &clientLinkHandle{key: normalizeKey(key)} }
 
+// SuspendClientLinks tells every server this client is about to be
+// suspended, lets requests the servers have in flight on it finish for up
+// to drain, and ends the links until ResumeClientLinks. The servers stop
+// waiting on a link that could not answer.
+func SuspendClientLinks(drain time.Duration) {
+	o := clientLinks
+	o.mu.Lock()
+	mgr := o.mgr
+	o.mu.Unlock()
+	if mgr == nil {
+		return
+	}
+	mgr.Leave(GoingAwaySuspend, 0)
+	ctx, cancel := context.WithTimeout(context.Background(), drain)
+	mgr.Drain(ctx)
+	cancel()
+	if mgr.Leaving() { // not back in the meantime
+		mgr.Disconnect()
+	}
+}
+
+// ResumeClientLinks links every server again after SuspendClientLinks;
+// otherwise it does nothing.
+func ResumeClientLinks() {
+	o := clientLinks
+	o.mu.Lock()
+	mgr := o.mgr
+	o.mu.Unlock()
+	if mgr != nil {
+		mgr.Return()
+	}
+}
+
 // KickClientLink redials a server's client link at once, for a manual retry.
 func KickClientLink(key string) {
 	o := clientLinks
@@ -180,6 +214,24 @@ func (h *clientLinkHandle) cur() (Link, <-chan struct{}) {
 		return nil, swapped
 	}
 	return mgr.Link(h.key), swapped
+}
+
+func (h *clientLinkHandle) peerHello() (kongproto.Hello, bool) {
+	l, _ := h.cur()
+	if l == nil {
+		return kongproto.Hello{}, false
+	}
+	return HelloOf(l)
+}
+
+// clientHello states a client process in its links' hello: the phone app or
+// a CLI, which serves no methods to other devices.
+func clientHello() kongproto.Hello {
+	kind := kongproto.DeviceKindComputer
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		kind = kongproto.DeviceKindPhone
+	}
+	return kongproto.NewHello(kongproto.Version, kind, nil)
 }
 
 func (h *clientLinkHandle) live(ctx context.Context) (Link, error) {
@@ -517,7 +569,7 @@ func (o *clientLinkOwner) manager(ctx context.Context) (*Manager, error) {
 		return nil, fmt.Errorf("start link endpoint: %w", err)
 	}
 	applyClientTailnet(ep)
-	mgr := NewManager(ManagerConfig{Endpoint: ep, LocalKey: info.EndpointID})
+	mgr := NewManager(ManagerConfig{Endpoint: ep, LocalKey: info.EndpointID, Hello: clientHello})
 
 	o.mu.Lock()
 	if o.gen != gen {

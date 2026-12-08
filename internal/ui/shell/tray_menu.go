@@ -15,7 +15,7 @@ func (ctl *Controller) VersionClipboardText(notStarted string) string {
 	if version == "" {
 		version = notStarted
 	}
-	text := fmt.Sprintf("Kong %s\nKong Server %s\nAPI %d", ctl.AppVersion(), version, snap.APIRevision)
+	text := fmt.Sprintf("Kong %s\nKong Server %s", ctl.AppVersion(), version)
 	if coreID := ctl.host.CoreBuildID(); coreID != "" && coreID != "factory" {
 		text += "\nCore Build " + coreID
 	}

@@ -82,7 +82,6 @@ type ConfigSummary struct {
 }
 
 type ServerStatus struct {
-	APIRevision     int            `json:"api_revision"`
 	HostID          string         `json:"host_id,omitempty"`
 	HostLabel       string         `json:"host_label,omitempty"`
 	Settings        ServerSettings `json:"settings"`

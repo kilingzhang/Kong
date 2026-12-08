@@ -110,6 +110,9 @@ type EventsWelcome struct {
 	Seq        uint64   `json:"seq"`
 	InstanceID string   `json:"instance_id,omitempty"`
 	Features   []string `json:"features,omitempty"`
+	// Hello states the server's build and the methods it serves. A client
+	// fails a call to any other method itself, without sending it.
+	Hello *Hello `json:"hello,omitempty"`
 }
 
 // EventsReset is sent in place of events that had to be dropped for a client

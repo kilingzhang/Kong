@@ -37898,16 +37898,6 @@ func (msgs Messages) ServerAfterRestart() string {
 	return Catalog.Format(msgs.locale, "serverAfterRestart", nil)
 }
 
-// ServerAPIRevision says "API revision"
-// in the language the app shows.
-func ServerAPIRevision() string { return In(i18n.Locale()).ServerAPIRevision() }
-
-// ServerAPIRevision says "API revision"
-// in the language of msgs.
-func (msgs Messages) ServerAPIRevision() string {
-	return Catalog.Format(msgs.locale, "serverAPIRevision", nil)
-}
-
 // ServerUpdatePendingDetail says "The new build changed Kong Server. Restart it to apply."
 // in the language the app shows.
 func ServerUpdatePendingDetail() string { return In(i18n.Locale()).ServerUpdatePendingDetail() }

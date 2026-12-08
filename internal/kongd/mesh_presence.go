@@ -118,6 +118,9 @@ func (s *Server) SetPowerSleeping(sleeping bool) {
 			s.flushClientEvents(flushCtx, connected)
 			cancel()
 		}
+		// Every linked device learns this computer is asleep, so its calls
+		// fail at once instead of waiting out a dead link.
+		s.transports.links.Suspend()
 		if reg != nil {
 			pubCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 			_ = reg.publishNow(pubCtx)
@@ -126,6 +129,7 @@ func (s *Server) SetPowerSleeping(sleeping bool) {
 		return
 	}
 
+	s.transports.links.Resume()
 	if reg != nil {
 		reg.wakeNow()
 	}

@@ -66,9 +66,9 @@ func (a *Controller) agentLoadOlderSessionWithMode(sessionID string, prefetched 
 			view.OlderPull.OlderBusy = false
 			a.recordAgentOlderTurnsDiag(sessionID, before, time.Since(started), res, prefetched, err)
 			if err != nil {
-				if AgentErrIsMethodNotFound(err) {
-					// The app updated before its server did: older-turn paging
-					// starts working once the server restarts on the new build.
+				if kongproto.IsUnsupportedByPeer(err) {
+					// The server runs a build without older-turn paging: it
+					// starts working once the server restarts on a newer build.
 					// Recording the server generation lets the control recover
 					// by itself after that restart, without a stale error state.
 					view.OlderPull.OlderUnsupportedGen = a.gwMgr.ServerGenFor(ownerSID)
@@ -220,16 +220,8 @@ func agentHydrateHasEarlierTurns(res agentproto.HydrateResult) bool {
 	return res.Truncated
 }
 
-// codexErrIsMethodNotFound reports whether err is the server's structured
-// method_not_found response, which a newer app sees while the running server
-// predates the method it is calling.
-func AgentErrIsMethodNotFound(err error) bool {
-	var apiErr *kongproto.APIError
-	return errors.As(err, &apiErr) && apiErr.Code == kongproto.ErrCodeMethodNotFound
-}
-
-// codexOlderUnsupported reports whether the server that owns sessionID answered
-// older-turn paging with method_not_found on the current connection. The check
+// AgentOlderUnsupported reports whether the server that owns sessionID does
+// not serve older-turn paging on the current connection. The check
 // is scoped to that server generation, so it clears by itself when the server
 // restarts or reconnects on a newer build.
 func (a *Controller) AgentOlderUnsupported(sessionID string, sv *SessionView) bool {
@@ -298,7 +290,7 @@ func (a *Controller) agentLoadTurnItems(sessionID, turnID string) {
 				a.recordAgentPullDiag("turn_items", sessionID, turnID, "", len(res.Items), elapsed, err)
 			}
 			if err != nil {
-				if AgentErrIsMethodNotFound(err) {
+				if kongproto.IsUnsupportedByPeer(err) {
 					view.OlderPull.PullUnsupportedGen = a.gwMgr.ServerGenFor(ownerSID)
 					view.ContentSeq++
 					a.Host.InvalidateAllWindows()
@@ -510,7 +502,7 @@ func (a *Controller) agentStartItemDetailPull(sessionID, turnID, itemID string, 
 				a.recordAgentPullDiag("item_detail", sessionID, effTurnID, itemID, len(rawBuf), elapsed, pullErr)
 			}
 			if pullErr != nil {
-				if AgentErrIsMethodNotFound(pullErr) {
+				if kongproto.IsUnsupportedByPeer(pullErr) {
 					view.OlderPull.PullUnsupportedGen = a.gwMgr.ServerGenFor(ownerSID)
 					if cur != nil {
 						cur.DetailMeta.DetailError = true

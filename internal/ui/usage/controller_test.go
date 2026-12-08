@@ -100,12 +100,6 @@ func TestPriceDialogDefaultsToLocalTarget(t *testing.T) {
 
 func TestLocalFallbackAndAntigravityLabels(t *testing.T) {
 	tx := locales.In("en")
-	if !isUsageMethodNotFound(&kongproto.APIError{Code: kongproto.ErrCodeMethodNotFound, Status: 404, Message: `unknown method "usage.limits"`}) {
-		t.Fatal("expected APIError method_not_found to match")
-	}
-	if isUsageMethodNotFound(fmt.Errorf("connection refused")) {
-		t.Fatal("unexpected match for unrelated error")
-	}
 	if got := usageWindowTitle(kongproto.PoolWindow{
 		PoolKey: "session:gemini-argon-5h",
 		Kind:    kongproto.LimitWindowSession,

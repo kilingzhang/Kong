@@ -170,7 +170,7 @@ func (s *Server) runRemoteExecOnPeer(ctx context.Context, plan remoteExecPlanner
 func remoteExecPeerError(device string, err error) error {
 	var apiErr *kongproto.APIError
 	if errors.As(err, &apiErr) {
-		if apiErr.Code == kongproto.ErrCodeMethodNotFound {
+		if apiErr.Code == kongproto.ErrCodeUnsupportedByPeer {
 			return kongproto.NewAPIError(kongproto.ErrCodeNotSupported, 501,
 				fmt.Sprintf("device %q runs a Kong version without remote command execution; update Kong on that device", device))
 		}

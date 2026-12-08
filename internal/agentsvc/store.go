@@ -403,14 +403,19 @@ func (s *Store) saveLocked() error {
 	return nil
 }
 
-// Close prevents further persistence after its service has stopped.
+// Close prevents further persistence after its service has stopped. It
+// keeps the revision runtime changes advanced without a write, so the next
+// process continues above every revision clients have seen.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	s.closed = true
 	db := s.db
 	s.db = nil
+	meta := s.agentStoreMetaLocked()
+	nowMs := s.now().UnixMilli()
 	s.mu.Unlock()
 	if db != nil {
+		_ = db.SaveAgentStoreMeta(meta, nowMs)
 		return db.Close()
 	}
 	return nil

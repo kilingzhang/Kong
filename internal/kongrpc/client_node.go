@@ -22,6 +22,7 @@ import (
 type nodeClientState struct {
 	nodeMu       sync.Mutex
 	nodeFeatures []string
+	nodeHello    *kongproto.Hello
 	nodeLink     kongproto.MeshLinkStatus
 	// localDG is the local link the client's media datagrams travel on.
 	localDG meshconn.Link
@@ -39,14 +40,19 @@ func (c *Client) Node() string {
 	return strings.TrimSpace(c.opts.Node)
 }
 
-// joinNode learns the node's features and where the server's link to it
-// stands.
+// joinNode learns the node's hello and features and where the server's link
+// to it stands.
 func (c *Client) joinNode(ctx context.Context) error {
+	var hello kongproto.Hello
+	if err := c.CallNode(ctx, c.Node(), "server.hello", nil, &hello); err != nil {
+		return err
+	}
 	var st kongproto.ServerStatus
 	if err := c.CallNode(ctx, c.Node(), "server.status", nil, &st); err != nil {
 		return err
 	}
 	c.nodeMu.Lock()
+	c.nodeHello = &hello
 	c.nodeFeatures = st.Features
 	c.nodeMu.Unlock()
 	c.refreshNodeLink(ctx)

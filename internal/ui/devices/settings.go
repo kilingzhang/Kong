@@ -298,13 +298,12 @@ func (d *Controller) renderDevicesNodeHeaderRow(c *ui.Context, p kit.Palette, tx
 					infoRows := [][2]string{
 						{text("RunningVersion"), s.Status.Version},
 						{text("AfterRestart"), kongproto.Version},
-						{text("APIRevision"), fmt.Sprint(s.Status.APIRevision)},
 					}
-					popoverH := float32(81)
 					if s.Status.HostID != "" {
 						infoRows = append(infoRows, [2]string{text("HostID"), s.Status.HostID})
-						popoverH = 104
 					}
+					// 15 pt rows, 8 pt apart, inside 10 pt padding.
+					popoverH := float32(20 + 15*len(infoRows) + 8*(len(infoRows)-1))
 					kit.PhonePopoverOrSheet(c, b, kit.PhonePopoverSheetOpts{
 						Key:              "server-info-sheet-" + m.serverID,
 						Open:             &d.PairModal.InfoOpen,
@@ -430,7 +429,7 @@ func (d *Controller) renderDevicesPrimaryNodeCard(c *ui.Context, p kit.Palette, 
 		}
 		if m.isLocalUnix {
 			s := d.host.LocalServerSnapshot()
-			available := m.connected && ((s.Status.Version != "" && s.Status.Version != kongproto.Version) || s.Status.APIRevision < kongproto.APIRevision)
+			available := m.connected && s.Status.Version != "" && s.Status.Version != kongproto.Version
 			if s.Ops.UpdatePending {
 				kit.SettingsRule(c, p)
 				kit.SettingsRow(c, p, text("UpdatePending"), text("UpdatePendingDetail"), func() {

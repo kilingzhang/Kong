@@ -840,7 +840,7 @@ func callFailure(err error) (RemoteFailure, string, bool) {
 		switch apiErr.Code {
 		case kongproto.ErrCodeBrowserHostAppUnavailable:
 			return RemoteFailAppClosed, "", false
-		case kongproto.ErrCodeBrowserHostAppOutdated, kongproto.ErrCodeMethodNotFound:
+		case kongproto.ErrCodeBrowserHostAppOutdated, kongproto.ErrCodeUnsupportedByPeer:
 			return RemoteFailOutdated, "", false
 		case kongproto.ErrCodePermissionRequired, kongproto.ErrCodePermissionDenied, kongproto.ErrCodePermissionNeedsRestart:
 			return RemoteFailControl, apiErr.Message, false

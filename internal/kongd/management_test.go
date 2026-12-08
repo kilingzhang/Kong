@@ -328,7 +328,7 @@ func TestClientManagementAPIsOverControlRPC(t *testing.T) {
 	}
 	defer c.Close(context.Background())
 	st, err := c.GetStatus(ctx)
-	if err != nil || len(st.Clients) != 1 || !st.Clients[0].RemoteControl || st.APIRevision != kongproto.CurrentAPIRevision {
+	if err != nil || len(st.Clients) != 1 || !st.Clients[0].RemoteControl {
 		t.Fatal(st, err)
 	}
 	st, err = c.UpdateClientPreferences(ctx, "Renamed desktop", false)

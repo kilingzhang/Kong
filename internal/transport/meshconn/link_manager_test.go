@@ -66,7 +66,7 @@ func setFaults(t *testing.T, rules ...irohp2p.FaultRule) {
 	}
 }
 
-func newTestDevice(t *testing.T) *testDevice {
+func newTestDevice(t *testing.T, opts ...func(*ManagerConfig)) *testDevice {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -93,7 +93,7 @@ func newTestDevice(t *testing.T) *testDevice {
 		t.Fatalf("tailnet: %v", err)
 	}
 	d := &testDevice{ep: ep, info: info, tailnet: tn.Addr}
-	d.mgr = NewManager(ManagerConfig{
+	cfg := ManagerConfig{
 		Endpoint: ep,
 		LocalKey: info.EndpointID,
 		OnStream: func(_ Link, s Stream) {
@@ -105,7 +105,11 @@ func newTestDevice(t *testing.T) *testDevice {
 			d.events = append(d.events, e)
 			d.mu.Unlock()
 		},
-	})
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	d.mgr = NewManager(cfg)
 	t.Cleanup(func() {
 		d.mgr.Close()
 		_ = ep.Close()

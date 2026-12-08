@@ -23,11 +23,9 @@ func (s *Server) allMethodDocs() []kongproto.MethodDoc {
 
 func (s *Server) buildHelpObject() map[string]any {
 	return map[string]any{
-		"rpc_path":            kongproto.RPCPathPrefix + "<method>",
-		"events_path":         kongproto.EventsPath,
-		"api_min_revision":    kongproto.MinAPIRevision,
-		"api_server_revision": kongproto.CurrentAPIRevision,
-		"methods":             s.allMethodDocs(),
+		"rpc_path":    kongproto.RPCPathPrefix + "<method>",
+		"events_path": kongproto.EventsPath,
+		"methods":     s.allMethodDocs(),
 	}
 }
 

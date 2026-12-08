@@ -190,6 +190,7 @@ func (l *linkService) startLocked(overrideProxy string, forceProxy bool) {
 			streamLn.Push(&meshconn.LinkConn{Stream: s, Link: link})
 		},
 		OnEvent: l.owner.recordLinkEvent,
+		Hello:   l.owner.linkHello,
 	})
 
 	l.ep = ep
@@ -257,6 +258,62 @@ func (l *linkService) stopLocked() {
 	l.tnSocket.Store("")
 	l.proxyURL = ""
 	l.started = false
+}
+
+// A planned stop lets the requests other devices have in flight finish for
+// up to linkDrainTimeout; going to sleep allows linkSuspendDrain.
+const (
+	linkDrainTimeout = 3 * time.Second
+	linkSuspendDrain = time.Second
+	// plannedRestartBack is when a restarting server tells its devices to
+	// expect it back.
+	plannedRestartBack = 10 * time.Second
+)
+
+func (l *linkService) manager() *meshconn.Manager {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.mgr
+}
+
+// Leave announces this computer's planned stop to every linked device and
+// refuses new streams from them; Drain waits for those in flight.
+func (l *linkService) Leave(reason string, backIn time.Duration) {
+	if mgr := l.manager(); mgr != nil {
+		mgr.Leave(reason, backIn)
+	}
+}
+
+// Drain waits up to d for the streams other devices have in flight.
+func (l *linkService) Drain(d time.Duration) {
+	if mgr := l.manager(); mgr != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), d)
+		defer cancel()
+		mgr.Drain(ctx)
+	}
+}
+
+// Suspend tells every linked device this computer goes to sleep, lets
+// requests in flight finish briefly, and ends the links until Resume.
+func (l *linkService) Suspend() {
+	mgr := l.manager()
+	if mgr == nil {
+		return
+	}
+	mgr.Leave(meshconn.GoingAwaySuspend, 0)
+	ctx, cancel := context.WithTimeout(context.Background(), linkSuspendDrain)
+	mgr.Drain(ctx)
+	cancel()
+	if mgr.Leaving() { // not awake again in the meantime
+		mgr.Disconnect()
+	}
+}
+
+// Resume links every device again after a sleep.
+func (l *linkService) Resume() {
+	if mgr := l.manager(); mgr != nil {
+		mgr.Return()
+	}
 }
 
 // Close tears every link down.

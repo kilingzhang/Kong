@@ -314,7 +314,7 @@ func TestRemoteExecPlannerResolve(t *testing.T) {
 }
 
 func TestRemoteExecPeerErrorMapping(t *testing.T) {
-	older := kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "method not found")
+	older := kongproto.ErrUnsupportedByPeer(remoteExecMethod)
 	mapped := remoteExecPeerError("Studio Mac", older)
 	apiErr, ok := mapped.(*kongproto.APIError)
 	if !ok || apiErr.Status != 501 || apiErr.Code != kongproto.ErrCodeNotSupported || !strings.Contains(apiErr.Message, "update Kong") {

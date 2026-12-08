@@ -11,6 +11,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
 	"os"
@@ -61,6 +62,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if err := s.validateSocketOwnership(); err != nil {
 		return err
 	}
+	s.takeClientHandover()
 	wrappedMux := s.buildServerHTTPHandler()
 	bound, err := s.bindServerListeners(ctx, wrappedMux)
 	if err != nil {
@@ -318,6 +320,8 @@ func (s *Server) shutdownServerSubsystems(
 ) {
 	s.triggerShutdown()
 	s.closeAllConnections()
+	// Requests other devices have in flight finish before the links close.
+	s.transports.links.Drain(linkDrainTimeout)
 	s.stopTailscaleAutoMesh()
 	s.stopMeshRegistrar()
 	s.shutdownCreation()
@@ -339,6 +343,14 @@ func (s *Server) shutdownServerSubsystems(
 		_ = hs.Shutdown(shutCtx)
 	}
 	cancel()
+	// Nothing reaches a client any more: hand their sessions to the next
+	// server process.
+	s.mu.Lock()
+	restarting := s.lifecycle.stopReason == kongproto.StopReasonRestarting
+	s.mu.Unlock()
+	if restarting {
+		s.handOverClients(s.lifecycle.handedRemote)
+	}
 	for _, b := range bound {
 		if b.cleanupPath != "" {
 			_ = os.Remove(b.cleanupPath)
@@ -426,7 +438,15 @@ func (s *Server) triggerShutdown() {
 	s.lifecycle.stopOnce.Do(func() {
 		s.mu.Lock()
 		s.setDefaultStopPresenceLocked()
+		restarting := s.lifecycle.stopReason == kongproto.StopReasonRestarting
 		s.mu.Unlock()
+		// Tell every linked device first: a restart keeps their requests
+		// waiting for this server instead of failing them.
+		if restarting {
+			s.transports.links.Leave(meshconn.GoingAwayRestart, plannedRestartBack)
+		} else {
+			s.transports.links.Leave(meshconn.GoingAwayShutdown, 0)
+		}
 		if s.transports.liveActivity != nil {
 			s.transports.liveActivity.Close()
 		}
@@ -436,6 +456,9 @@ func (s *Server) triggerShutdown() {
 			cancel()
 		}
 		if s.transports.peerHub != nil {
+			if restarting {
+				s.lifecycle.handedRemote = s.transports.peerHub.handOverRemoteSubs()
+			}
 			s.transports.peerHub.Stop()
 		}
 		s.mu.Lock()

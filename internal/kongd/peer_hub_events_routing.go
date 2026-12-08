@@ -352,6 +352,35 @@ func (h *peerHub) trackRemoteAttach(caller *clientState, nodeID, sessionID strin
 	h.mu.Unlock()
 }
 
+// handOverRemoteSubs lists, for a planned restart, the remote sessions each
+// client follows and the last event of each passed on.
+func (h *peerHub) handOverRemoteSubs() map[*clientState][]handedRemoteSession {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := make(map[*clientState][]handedRemoteSession, len(h.clientRemoteSub))
+	for caller, keys := range h.clientRemoteSub {
+		for key := range keys {
+			out[caller] = append(out[caller], handedRemoteSession{
+				Node: key.nodeID, Session: key.sessionID, LastSeq: h.remoteSubLastSeq[key],
+			})
+		}
+	}
+	return out
+}
+
+// restoreRemoteSubs takes back a handed-over client's remote sessions; the
+// hub attaches them again on each peer, after their last event when the
+// peer is still the same process.
+func (h *peerHub) restoreRemoteSubs(caller *clientState, subs []handedRemoteSession) {
+	for _, sub := range subs {
+		h.trackRemoteAttach(caller, sub.Node, sub.Session)
+		h.recordRemoteSubSeq(sub.Node, sub.Session, sub.LastSeq)
+	}
+}
+
 func (h *peerHub) trackRemoteDetach(caller *clientState, nodeID, sessionID string) bool {
 	if h == nil || caller == nil || nodeID == "" || sessionID == "" {
 		return false

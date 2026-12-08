@@ -118,6 +118,11 @@ type LinkStatus struct {
 	Paths        []irohp2p.PathInfo
 	Attempts     int
 	LastError    string
+	// PeerProtocol, PeerBuild and PeerKind come from the other device's
+	// hello on the current connection.
+	PeerProtocol int
+	PeerBuild    string
+	PeerKind     string
 }
 
 // ManagerConfig configures the link owner of a device.
@@ -131,6 +136,10 @@ type ManagerConfig struct {
 	OnStream func(l Link, s Stream)
 	// OnEvent receives every transition and path change.
 	OnEvent func(LinkEvent)
+	// Hello states this device in the hello of every new connection: its
+	// build, kind and the methods it serves. Without it the hello names
+	// only the protocol.
+	Hello func() kongproto.Hello
 }
 
 // Manager owns every link of a device: exactly one connection per device
@@ -143,15 +152,37 @@ type Manager struct {
 
 	mu    sync.Mutex
 	links map[string]*peerLink
+
+	// streamsMu guards the planned-stop state: while back is not nil the
+	// device announced a stop, refuses new connections and streams, and
+	// dials nobody; Return closes back. inflight counts the streams other
+	// devices opened that are still open, and idle is closed while there
+	// are none.
+	streamsMu sync.Mutex
+	back      chan struct{}
+	inflight  int
+	idle      chan struct{}
 }
 
 // NewManager starts the link owner and its accept loop.
 func NewManager(cfg ManagerConfig) *Manager {
 	cfg.LocalKey = normalizeKey(cfg.LocalKey)
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{cfg: cfg, ctx: ctx, cancel: cancel, links: make(map[string]*peerLink)}
+	idle := make(chan struct{})
+	close(idle)
+	m := &Manager{cfg: cfg, ctx: ctx, cancel: cancel, links: make(map[string]*peerLink), idle: idle}
 	go m.acceptLoop()
 	return m
+}
+
+func (m *Manager) allLinks() []*peerLink {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*peerLink, 0, len(m.links))
+	for _, l := range m.links {
+		out = append(out, l)
+	}
+	return out
 }
 
 func normalizeKey(k string) string { return strings.ToLower(strings.TrimSpace(k)) }
@@ -342,7 +373,7 @@ func (m *Manager) acceptLoop() {
 		backoff = 0
 		info, err := conn.Info()
 		remote := normalizeKey(info.RemoteID)
-		if err != nil || remote == "" || remote == m.cfg.LocalKey {
+		if err != nil || remote == "" || remote == m.cfg.LocalKey || m.leavingUntil() != nil {
 			_ = conn.Close()
 			continue
 		}
@@ -358,7 +389,14 @@ func (m *Manager) acceptLoop() {
 			m.links[remote] = l
 		}
 		m.mu.Unlock()
-		l.adopt(newQUICConn(conn, m.cfg.LocalKey, remote, remote))
+		qc := newQUICConn(conn, m.cfg.LocalKey, remote, remote)
+		go func() {
+			if _, err := m.handshake(m.ctx, qc); err != nil {
+				l.handshakeFailed(qc, err)
+				return
+			}
+			l.adopt(qc)
+		}()
 	}
 }
 
@@ -409,6 +447,10 @@ type peerLink struct {
 	reportedLoss int64
 	accepted     chan Stream
 	hub          *DatagramHub
+	// restartUntil is when a device that announced a restart said it would
+	// be back; until then its link stays Restarting and redials every
+	// linkRestartRedial.
+	restartUntil time.Time
 }
 
 func newPeerLink(m *Manager, key string) *peerLink {
@@ -547,6 +589,8 @@ func (l *peerLink) dialLoop(ctx context.Context) {
 		c := l.conn
 		ch := l.changed
 		attempt := l.attempts
+		st := l.state
+		restartUntil := l.restartUntil
 		l.mu.Unlock()
 		if c != nil && !c.closed() {
 			select {
@@ -557,21 +601,55 @@ func (l *peerLink) dialLoop(ctx context.Context) {
 			}
 			continue
 		}
-		if wait := reconnectDelay(attempt); wait > 0 {
-			t := time.NewTimer(wait)
+		if back := l.m.leavingUntil(); back != nil {
+			// This device announced a stop: it dials nobody until Return.
 			select {
 			case <-ctx.Done():
-				t.Stop()
+				return
+			case <-back:
+			}
+			continue
+		}
+		var wait time.Duration
+		var timer <-chan time.Time
+		switch {
+		case st == LinkUpdateRequired:
+			// Nothing is attempted until something changes: the other
+			// device dials once it updated, or a contact kicks.
+		case st == LinkRestarting:
+			left := time.Until(restartUntil)
+			if left <= 0 {
+				l.restartOver()
+				continue
+			}
+			wait = min(linkRestartRedial, left)
+		default:
+			wait = reconnectDelay(attempt)
+		}
+		if st == LinkUpdateRequired || wait > 0 {
+			var t *time.Timer
+			if st != LinkUpdateRequired {
+				t = time.NewTimer(wait)
+				timer = t.C
+			}
+			stop := func() {
+				if t != nil {
+					t.Stop()
+				}
+			}
+			select {
+			case <-ctx.Done():
+				stop()
 				return
 			case <-l.kick:
-				t.Stop()
+				stop()
 				l.mu.Lock()
 				l.attempts = 0
 				l.mu.Unlock()
 			case <-ch:
-				t.Stop()
+				stop()
 				continue
-			case <-t.C:
+			case <-timer:
 			}
 		}
 		l.dialOnce(ctx)
@@ -579,17 +657,25 @@ func (l *peerLink) dialLoop(ctx context.Context) {
 }
 
 func (l *peerLink) dialOnce(ctx context.Context) {
+	// This dial answers any kick that asked for one.
+	select {
+	case <-l.kick:
+	default:
+	}
 	l.mu.Lock()
 	if l.conn != nil && !l.conn.closed() {
 		l.mu.Unlock()
 		return
 	}
 	d := l.device
-	if l.state != LinkConnecting {
+	restarting := l.state == LinkRestarting
+	if !restarting && l.state != LinkConnecting {
 		l.setStateLocked(LinkConnecting)
 	}
 	l.mu.Unlock()
-	l.m.emit(LinkEvent{Peer: l.key, Event: "connecting", State: LinkConnecting})
+	if !restarting {
+		l.m.emit(LinkEvent{Peer: l.key, Event: "connecting", State: LinkConnecting})
+	}
 
 	dctx, cancel := context.WithTimeout(ctx, linkDialTimeout)
 	conn, err := l.m.cfg.Endpoint.Connect(dctx, d.peerAddr(), LinkALPN)
@@ -602,16 +688,22 @@ func (l *peerLink) dialOnce(ctx context.Context) {
 		l.attempts++
 		l.lastErr = err.Error()
 		live := l.conn != nil && !l.conn.closed()
-		if !live {
+		down := !live && l.state != LinkRestarting
+		if down {
 			l.setStateLocked(LinkDown)
 		}
 		l.mu.Unlock()
-		if !live {
+		if down {
 			l.m.emit(LinkEvent{Peer: l.key, Event: "down", State: LinkDown, Reason: "dial: " + err.Error()})
 		}
 		return
 	}
-	l.adopt(newQUICConn(conn, l.m.cfg.LocalKey, l.key, l.m.cfg.LocalKey))
+	qc := newQUICConn(conn, l.m.cfg.LocalKey, l.key, l.m.cfg.LocalKey)
+	if _, err := l.m.handshake(ctx, qc); err != nil {
+		l.handshakeFailed(qc, err)
+		return
+	}
+	l.adopt(qc)
 }
 
 // keepNew decides between the connection a link has and a new one: within
@@ -639,6 +731,7 @@ func (l *peerLink) adopt(qc *quicConn) {
 	l.conn = qc
 	l.attempts = 0
 	l.lastErr = ""
+	l.restartUntil = time.Time{}
 	l.path = irohp2p.ConnInfo{}
 	l.setStateLocked(LinkUp)
 	l.mu.Unlock()
@@ -646,9 +739,16 @@ func (l *peerLink) adopt(qc *quicConn) {
 		old.close()
 	}
 	info, _ := qc.conn.Info()
-	l.m.emit(LinkEvent{Peer: l.key, Event: "up", State: LinkUp, Reason: "dialed by " + shortKey(qc.initiator), Path: info.PathKind, Addr: info.SelectedAddr, RTTMs: info.RTTMs})
+	reason := "dialed by " + shortKey(qc.initiator)
+	if qc.peer.Build != "" {
+		reason += ", Kong " + qc.peer.Build
+	}
+	l.m.emit(LinkEvent{Peer: l.key, Event: "up", State: LinkUp, Reason: reason, Path: info.PathKind, Addr: info.SelectedAddr, RTTMs: info.RTTMs})
 	go l.acceptLoop(qc)
 	go l.watchPath(qc)
+	if qc.controlR != nil {
+		go l.controlLoop(qc)
+	}
 }
 
 func shortKey(k string) string {
@@ -665,6 +765,14 @@ func (l *peerLink) acceptLoop(qc *quicConn) {
 			l.connEnded(qc, err)
 			return
 		}
+		tracked, ok := l.m.admitStream(s)
+		if !ok {
+			// This device is stopping: the caller's link layer retries the
+			// request once the device is back.
+			_ = s.Reset()
+			continue
+		}
+		s = tracked
 		if h := l.m.cfg.OnStream; h != nil {
 			go h(l, s)
 			continue
@@ -681,14 +789,29 @@ func (l *peerLink) acceptLoop(qc *quicConn) {
 func (l *peerLink) connEnded(qc *quicConn, err error) {
 	l.mu.Lock()
 	current := l.conn == qc
+	quiet := false
 	if current {
 		l.conn = nil
-		l.setStateLocked(LinkDown)
+		switch {
+		case l.state == LinkRestarting && time.Now().Before(l.restartUntil):
+			// The device restarts as it said: wait for it.
+			l.setStateLocked(LinkRestarting)
+			quiet = true
+		case l.state == LinkDown:
+			// Already down: it said it was going away.
+			l.setStateLocked(LinkDown)
+			quiet = true
+		default:
+			l.setStateLocked(LinkDown)
+		}
 	}
 	registered := l.registered
 	l.mu.Unlock()
 	qc.close()
-	if !current {
+	if !current || quiet {
+		if current && !registered {
+			l.m.forget(l)
+		}
 		return
 	}
 	reason := "closed"
@@ -699,70 +822,6 @@ func (l *peerLink) connEnded(qc *quicConn, err error) {
 	if !registered {
 		l.m.forget(l)
 	}
-}
-
-// watchPath journals every change of the path in use.
-func (l *peerLink) watchPath(qc *quicConn) {
-	t := time.NewTicker(linkPathPoll)
-	defer t.Stop()
-	for {
-		select {
-		case <-qc.done:
-			return
-		case <-t.C:
-		}
-		info, err := qc.conn.Info()
-		if err != nil {
-			continue
-		}
-		l.mu.Lock()
-		prev := l.path
-		l.path = info
-		loss := selectedLoss(info)
-		var event, reason string
-		switch {
-		case prev.PathKind == "":
-			l.reportedRTT, l.reportedLoss = info.RTTMs, loss
-		case prev.PathKind != info.PathKind || prev.SelectedAddr != info.SelectedAddr:
-			event, reason = "path_changed", fmt.Sprintf("from %s %s", prev.PathKind, prev.SelectedAddr)
-		case measurementMoved(l.reportedRTT, info.RTTMs, l.reportedLoss, loss):
-			event = "measured"
-		}
-		if event != "" {
-			l.reportedRTT, l.reportedLoss = info.RTTMs, loss
-		}
-		l.mu.Unlock()
-		if event != "" {
-			l.m.emit(LinkEvent{Peer: l.key, Event: event, State: LinkUp, Reason: reason, Path: info.PathKind, Addr: info.SelectedAddr, RTTMs: info.RTTMs, LossPermille: loss})
-		}
-	}
-}
-
-func selectedLoss(info irohp2p.ConnInfo) int64 {
-	for _, p := range info.Paths {
-		if p.Selected {
-			return p.LossPermille
-		}
-	}
-	return 0
-}
-
-// measurementMoved reports a change in delay or loss worth telling the
-// device's apps: a quarter of the delay and at least 10 ms, or 2% loss. A
-// steady link reports nothing.
-func measurementMoved(lastRTT, rtt, lastLoss, loss int64) bool {
-	d := rtt - lastRTT
-	if d < 0 {
-		d = -d
-	}
-	if d >= 10 && d*4 >= lastRTT {
-		return true
-	}
-	dl := loss - lastLoss
-	if dl < 0 {
-		dl = -dl
-	}
-	return dl >= 20
 }
 
 func (l *peerLink) status() LinkStatus {
@@ -779,6 +838,9 @@ func (l *peerLink) status() LinkStatus {
 		Paths:      append([]irohp2p.PathInfo(nil), l.path.Paths...),
 		Attempts:   l.attempts,
 		LastError:  l.lastErr,
+	}
+	if l.conn != nil {
+		st.PeerProtocol, st.PeerBuild, st.PeerKind = l.conn.peer.Protocol, l.conn.peer.Build, l.conn.peer.Kind
 	}
 	st.LossPermille = selectedLoss(l.path)
 	return st
@@ -797,7 +859,10 @@ func (l *peerLink) current(ctx context.Context) (*quicConn, error) {
 		}
 		switch {
 		case st == LinkUpdateRequired:
-			return nil, fmt.Errorf("%w: update required", ErrLinkDown)
+			if lastErr != "" {
+				return nil, updateRequiredError(strings.TrimPrefix(lastErr, "hello: "))
+			}
+			return nil, updateRequiredError("the other device needs an update")
 		case st == LinkDown || !reg && c == nil:
 			if lastErr != "" {
 				return nil, fmt.Errorf("%w: %s", ErrLinkDown, lastErr)

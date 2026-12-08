@@ -64,12 +64,13 @@ func (db *DB) DeleteAgentSession(_ string, _ AgentStoreMeta, _ int64) error {
 func (db *DB) SaveAgentStoreBackground(_ AgentStoreMeta, _ int64, _, _ []string) error {
 	return ErrUnsupported
 }
-func (db *DB) ListDrafts() ([]DraftRow, error)                { return nil, ErrUnsupported }
-func (db *DB) PutDraft(_ DraftRow) error                      { return ErrUnsupported }
-func (db *DB) DeleteDraft(_ string) error                     { return ErrUnsupported }
-func (db *DB) ReplaceDrafts(_ []DraftRow) error               { return ErrUnsupported }
-func (db *DB) ListAllTurnOverlays() ([]TurnOverlayRow, error) { return nil, ErrUnsupported }
-func (db *DB) PutTurnOverlay(_, _, _ string, _ int64) error   { return ErrUnsupported }
+func (db *DB) SaveAgentStoreMeta(_ AgentStoreMeta, _ int64) error { return ErrUnsupported }
+func (db *DB) ListDrafts() ([]DraftRow, error)                    { return nil, ErrUnsupported }
+func (db *DB) PutDraft(_ DraftRow) error                          { return ErrUnsupported }
+func (db *DB) DeleteDraft(_ string) error                         { return ErrUnsupported }
+func (db *DB) ReplaceDrafts(_ []DraftRow) error                   { return ErrUnsupported }
+func (db *DB) ListAllTurnOverlays() ([]TurnOverlayRow, error)     { return nil, ErrUnsupported }
+func (db *DB) PutTurnOverlay(_, _, _ string, _ int64) error       { return ErrUnsupported }
 func (db *DB) GetEngineSessionState(_, _ string) (string, int64, bool, error) {
 	return "", 0, false, ErrUnsupported
 }

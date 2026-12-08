@@ -3,6 +3,7 @@
 package kongd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"sync"
@@ -296,6 +297,64 @@ func (o *eventOutbox) pending(after uint64) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.seq > after || o.gap
+}
+
+// outboxState is an outbox as a planned restart hands it to the next server
+// process: every event it keeps, so a client resumes from any cursor it could
+// have resumed from before.
+type outboxState struct {
+	Seq            uint64             `json:"seq"`
+	Written        uint64             `json:"written,omitempty"`
+	EvictedThrough uint64             `json:"evicted_through,omitempty"`
+	Gap            bool               `json:"gap,omitempty"`
+	Events         []outboxStateEvent `json:"events,omitempty"`
+	Resync         []string           `json:"resync,omitempty"`
+}
+
+type outboxStateEvent struct {
+	Seq     uint64          `json:"seq"`
+	Frame   json.RawMessage `json:"frame"`
+	Key     string          `json:"key,omitempty"`
+	Session string          `json:"session,omitempty"`
+}
+
+func (o *eventOutbox) state() outboxState {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	st := outboxState{Seq: o.seq, Written: o.written, EvictedThrough: o.evictedThrough, Gap: o.gap}
+	for _, ev := range o.events {
+		st.Events = append(st.Events, outboxStateEvent{
+			Seq: ev.seq, Frame: bytes.TrimSuffix(ev.frame, []byte("\n")), Key: ev.key, Session: ev.session,
+		})
+	}
+	for sid := range o.resync {
+		st.Resync = append(st.Resync, sid)
+	}
+	return st
+}
+
+// outboxFromState rebuilds a handed-over outbox. What its last stream wrote
+// counts as delivered.
+func outboxFromState(st outboxState) *eventOutbox {
+	o := newEventOutbox()
+	o.seq, o.written, o.delivered = st.Seq, st.Written, st.Written
+	o.evictedThrough, o.gap = st.EvictedThrough, st.Gap
+	for _, ev := range st.Events {
+		if ev.Seq == 0 || ev.Seq > st.Seq || len(ev.Frame) == 0 {
+			continue
+		}
+		frame := append(append(make([]byte, 0, len(ev.Frame)+1), ev.Frame...), '\n')
+		o.events = append(o.events, outboxEvent{seq: ev.Seq, frame: frame, key: ev.Key, session: ev.Session})
+		o.bytes += len(frame)
+	}
+	for _, sid := range st.Resync {
+		if o.resync == nil {
+			o.resync = make(map[string]bool)
+		}
+		o.resync[sid] = true
+	}
+	o.trimLocked()
+	return o
 }
 
 func droppableSessionEventID(evType string, raw json.RawMessage) (string, bool) {

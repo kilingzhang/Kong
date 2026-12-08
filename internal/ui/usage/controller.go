@@ -2,7 +2,6 @@ package usage
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
@@ -180,17 +179,6 @@ func (u *Controller) ResetForGatewaySwitch() {
 	if u.isVisible() && u.host != nil {
 		u.host.InvalidateAllWindows()
 	}
-}
-
-func isUsageMethodNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
-	var apiErr *kongproto.APIError
-	if errors.As(err, &apiErr) && apiErr != nil && apiErr.Code == kongproto.ErrCodeMethodNotFound {
-		return true
-	}
-	return strings.Contains(strings.ToLower(err.Error()), kongproto.ErrCodeMethodNotFound)
 }
 
 func (u *Controller) isVisible() bool {
@@ -592,7 +580,7 @@ func (u *Controller) fetchUsageSummaries(force bool) {
 				}
 				delete(u.HostData.SummaryLoading, hostID)
 				if err != nil {
-					if isUsageMethodNotFound(err) {
+					if kongproto.IsUnsupportedByPeer(err) {
 						u.HostData.HostIncompatible[hostID] = true
 						u.HostData.SummaryErr[hostID] = u.host.Msg().UsageHostNeedsUpdate()
 					} else {
@@ -672,7 +660,7 @@ func (u *Controller) FetchLimits(force bool) {
 				}
 				delete(u.HostData.LimitsLoading, hostID)
 				if err != nil {
-					if isUsageMethodNotFound(err) {
+					if kongproto.IsUnsupportedByPeer(err) {
 						u.HostData.HostIncompatible[hostID] = true
 						u.HostData.LimitsErr[hostID] = u.host.Msg().UsageHostNeedsUpdate()
 					} else {
@@ -732,7 +720,7 @@ func (u *Controller) EnsureLimitsForServer(serverID string) {
 			}
 			delete(u.HostData.LimitsLoading, sid)
 			if err != nil {
-				if isUsageMethodNotFound(err) {
+				if kongproto.IsUnsupportedByPeer(err) {
 					u.HostData.HostIncompatible[sid] = true
 					u.HostData.LimitsErr[sid] = u.host.Msg().UsageHostNeedsUpdate()
 				} else {

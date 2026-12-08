@@ -205,7 +205,7 @@ func remotePortForwardCommand(target cliTarget, args []string, out, errOut io.Wr
 	preflightCtx, preflightCancel := context.WithTimeout(context.Background(), remoteRPCTimeout)
 	_, ticketErr := client.PortForwardTicket(preflightCtx, strings.TrimSpace(*nodeFlag), targetHost, targetPort)
 	preflightCancel()
-	if ticketErr != nil && !isMethodNotFoundError(ticketErr) {
+	if ticketErr != nil && !kongproto.IsUnsupportedByPeer(ticketErr) {
 		fmt.Fprintln(errOut, ticketErr)
 		return classifyRemoteCLIExitCode(ticketErr, true)
 	}
@@ -476,17 +476,12 @@ func isOptionalPrivacyStatusError(err error) bool {
 	switch apiErr.Code {
 	case kongproto.ErrCodeDesktopIdentityRequired,
 		kongproto.ErrCodeRemoteHostUnsupported,
-		kongproto.ErrCodeMethodNotFound,
+		kongproto.ErrCodeUnsupportedByPeer,
 		kongproto.ErrCodeNotSupported:
 		return true
 	default:
 		return false
 	}
-}
-
-func isMethodNotFoundError(err error) bool {
-	var apiErr *kongproto.APIError
-	return errors.As(err, &apiErr) && apiErr.Code == kongproto.ErrCodeMethodNotFound
 }
 
 func containsAny(haystack string, needles ...string) bool {

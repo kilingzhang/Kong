@@ -47,7 +47,8 @@ func ControlDiagnosticIdentifier(value string) string {
 func ControlDiagnosticErrorCode(code string) string {
 	switch code {
 	case kongproto.ErrCodeBadRequest, kongproto.ErrCodeNotFound, kongproto.ErrCodeMethodNotFound, kongproto.ErrCodeConflict, kongproto.ErrCodeNotSupported,
-		kongproto.ErrCodeRefused, kongproto.ErrCodeClientUnavailable, kongproto.ErrCodeTooLarge, kongproto.ErrCodeRevisionTooLow, kongproto.ErrCodeTimeout, kongproto.ErrCodeInternal:
+		kongproto.ErrCodeRefused, kongproto.ErrCodeClientUnavailable, kongproto.ErrCodeTooLarge, kongproto.ErrCodeTimeout, kongproto.ErrCodeInternal,
+		kongproto.ErrCodeUnsupportedByPeer, kongproto.ErrCodeUpdateRequired:
 		return code
 	default:
 		return "unknown"

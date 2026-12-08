@@ -115,10 +115,19 @@ Root cause in one sentence: Kong has routes but no link, and a message pipe but 
 ### 3.9 Lifecycle
 
 - **Hello**: the first exchange on a new link states protocol number, build, device kind, and the methods the device serves. A call to a method the other side does not serve fails locally with `unsupported_by_peer`. A different protocol number closes the link as `UpdateRequired`, shown on the device card; nothing else is attempted.
+  - The hello travels on the link's control stream: the first stream of each connection, opened by the side that dialed, carrying one JSON line per frame. A device that sends no hello is a build from before it and needs an update.
+  - A client of a server learns the server's hello from its link, or from the events welcome when it has no link (the desktop app on the same computer). A node client asks its node with `server.hello`. What a third device serves is judged by the server that forwards to it.
+  - Feature code reads `unsupported_by_peer`; there is no API revision number.
 - **Restart notice**: before a planned stop the device sends `going_away` with a reason (`restart`, `shutdown`, `suspend`) and when it expects to be back. It stops accepting requests, lets requests in flight finish for up to 3 s, then closes.
-- **Other side**: the link becomes `Restarting`. New requests wait, within their own deadline, instead of failing. Redial runs every 250 ms until the expected return, then on the normal schedule. Subscriptions resume from their cursors. The app shows "Updating", not an error.
+  - A server restart says it is back in 10 s; a device that does not say is waited for 15 s.
+  - `shutdown` and `suspend` take the link `Down` at once instead of `Restarting`: nobody expects the device back soon, so requests fail at once rather than wait out their deadline. The device that left dials again itself when it returns.
+- **Other side**: the link becomes `Restarting`. New requests wait, within their own deadline, instead of failing. Redial runs every 250 ms until the expected return, then on the normal schedule. Subscriptions resume from their cursors. The app shows the device as restarting, not as an error (an update is one kind of restart).
+  - A planned restart hands every client's session to the next server process: identity, epoch, the events it keeps for resume, and the sessions it follows, here and on other computers. A client that returns within its grace period resumes from its cursor; one that does not is released as usual. The session list's revision is kept across the restart, and the next process sends each returning client the list and terminals whole, so nothing it holds goes stale.
+  - What is on a phone's screen stays while its computer restarts. Should its session not survive, the client fetches everything again, as after any reset.
 - **Updates restart only when idle**: no running turn, no screen viewer, no held control. "Restart now" overrides.
+  - The server refuses a stop without `force` while any of these holds; the app's automatic update asks without it, "Restart now" with it.
 - **Phone**: when iOS suspends the app the link closes with `going_away(suspend)`; a push or foreground return reopens it and subscriptions resume.
+  - Only when background keep-alive is off: with it on, the app keeps running and its links stay up.
 
 ### 3.10 Evidence
 

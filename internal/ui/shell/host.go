@@ -131,7 +131,6 @@ type TrayServerSnapshot struct {
 	Transition     string // "", "connecting", "busy", "stopping"
 	IsLocalUnix    bool
 	Version        string
-	APIRevision    int
 	PID            int
 	StartedAt      time.Time
 	SocketPath     string

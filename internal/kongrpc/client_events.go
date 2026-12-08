@@ -256,6 +256,7 @@ func (c *Client) streamEvents(ctx context.Context, first chan<- error) (upAt tim
 	c.cursor = welcome.Seq
 	c.resumed = welcome.Resumed
 	c.features = append(c.features[:0], welcome.Features...)
+	c.hello = welcome.Hello
 	c.connected = true
 	c.connectedAtUnix.Store(upAt.UnixMilli())
 	c.mu.Unlock()

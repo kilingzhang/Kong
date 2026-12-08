@@ -291,13 +291,12 @@ func (g *Manager) ConnectServerAsync() {
 			g.FinishLocalConnectWait(client)
 			g.host.NotifyRemoteDesktopNetworkOrHostReady("")
 			g.host.RecordDiag("server", "connected", map[string]any{
-				"server_id":    LocalServerID,
-				"client_id":    boot.ClientID,
-				"instance_id":  boot.ServerStatus.InstanceID,
-				"version":      boot.ServerStatus.Version,
-				"api_revision": boot.ServerStatus.APIRevision,
-				"adopted":      adopted,
-				"resumed":      resumed,
+				"server_id":   LocalServerID,
+				"client_id":   boot.ClientID,
+				"instance_id": boot.ServerStatus.InstanceID,
+				"version":     boot.ServerStatus.Version,
+				"adopted":     adopted,
+				"resumed":     resumed,
 			})
 			g.ApplyServerState(boot.State)
 			g.host.OnAgentServerConnected(g.ResolveBootstrapAgentIndex(boot), sameEpoch)
@@ -496,8 +495,13 @@ func (g *Manager) HandleGatewayStoppingEvent(gen uint64, data json.RawMessage) {
 		g.srv.Status.Running = false
 		g.srv.Status.ClientCount = 0
 		g.srv.Status.PID = 0
-		g.host.OnAgentServerDisconnected()
-		g.host.OnTerminalsServerDisconnected()
+		// A restarting computer hands this session to its next server
+		// process: what is on screen stays and resumes with the events
+		// stream. Should the session not survive, the reset fetches it all.
+		if state != kongproto.NodePresenceRestarting {
+			g.host.OnAgentServerDisconnected()
+			g.host.OnTerminalsServerDisconnected()
+		}
 		g.host.InvalidateAllWindows()
 		return
 	}

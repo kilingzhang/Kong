@@ -7092,7 +7092,6 @@
   "serverUpdateAvailable": "New API features are available",
   "serverRunningVersion": "Running Server",
   "serverAfterRestart": "After restart",
-  "serverAPIRevision": "API revision",
   "serverUpdatePendingDetail": "The new build changed Kong Server. Restart it to apply.",
   "serverSignOut": "Sign Out…",
   "serverSignOutTitle": "Sign out of Tailscale?",

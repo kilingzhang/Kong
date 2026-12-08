@@ -4683,7 +4683,6 @@
   "serverUpdateAvailable": "有可用的新 API 功能",
   "serverRunningVersion": "运行版本",
   "serverAfterRestart": "重启后版本",
-  "serverAPIRevision": "API 修订号",
   "serverUpdatePendingDetail": "新构建改动了 Kong Server，重启服务端后生效。",
   "serverSignOut": "退出登录…",
   "serverSignOutTitle": "退出 Tailscale 登录？",

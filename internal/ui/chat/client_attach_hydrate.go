@@ -5,6 +5,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
+	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"strings"
@@ -593,7 +594,7 @@ func (a *Controller) AgentForceRefreshSession(sessionID string) {
 		_, rpcGen, err := a.gwMgr.CallAgentRPCWithGeneration(ctx, ownerSID, "agent.session.refresh", map[string]any{
 			"session_id": sessionID,
 		}, &res)
-		if err != nil && AgentErrIsMethodNotFound(err) {
+		if kongproto.IsUnsupportedByPeer(err) {
 			res, rpcGen, err = a.chatPort().AttachSession(ctx, ownerSID, agentchat.AttachRequest{
 				SessionID: sessionID,
 				Hydrate:   true,

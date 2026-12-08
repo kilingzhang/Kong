@@ -285,6 +285,8 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		Features:   s.welcomeFeatures(),
 	}
 	s.mu.Unlock()
+	hello := s.linkHello()
+	welcome.Hello = &hello
 	if replaced != nil {
 		replaced.cancel()
 		<-replaced.done

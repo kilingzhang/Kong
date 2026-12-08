@@ -27,7 +27,7 @@ func newTrayTestController(lang string, motion kit.MotionMode) (*Controller, *fa
 
 func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 	ctl, fh := newTrayTestController("en", kit.MotionSnappy)
-	fh.serverSnap = TrayServerSnapshot{Connected: true, Running: true, Version: kongproto.Version, APIRevision: 2}
+	fh.serverSnap = TrayServerSnapshot{Connected: true, Running: true, Version: kongproto.Version}
 	tt := testpreview.NewTester(t, ctl.TrayPanelView, TrayPanelWidth, TrayPanelRootHeight)
 
 	for _, want := range []struct {
@@ -496,7 +496,6 @@ func TestTrayPanelRenderArtifacts(t *testing.T) {
 		Connected:      true,
 		Running:        true,
 		Version:        kongproto.Version,
-		APIRevision:    2,
 		StartedAt:      time.Now().Add(-24 * time.Minute),
 		SocketPath:     "/tmp/office-mac/server.sock",
 		NetworkAddress: "macbook.tail1234.ts.net",
@@ -527,7 +526,6 @@ func TestTrayPanelRenderArtifacts(t *testing.T) {
 		Connected:      true,
 		Running:        true,
 		Version:        kongproto.Version,
-		APIRevision:    2,
 		SocketPath:     "/tmp/office-mac/server.sock",
 		NetworkAddress: "macbook.tail1234.ts.net",
 	}
@@ -569,7 +567,7 @@ func TestTrayPanelSubmenuDisablesLocalActionsWhenNotLocalUnix(t *testing.T) {
 
 func TestTrayPanelResidentRemoteDesktopSection(t *testing.T) {
 	ctl, fh := newTrayTestController("zh-Hans", kit.MotionOff)
-	fh.serverSnap = TrayServerSnapshot{Connected: true, Running: true, Version: kongproto.Version, APIRevision: 2}
+	fh.serverSnap = TrayServerSnapshot{Connected: true, Running: true, Version: kongproto.Version}
 	if extra := ctl.trayRemoteDesktopExtraHeight(); extra != 0 {
 		t.Fatalf("expected 0 extra height when no resident remote desktops, got %d", extra)
 	}
@@ -622,7 +620,7 @@ func TestTrayPanelResidentRemoteDesktopSection(t *testing.T) {
 
 func TestTrayPanelMiniTriageStripAndActions(t *testing.T) {
 	ctl, fh := newTrayTestController("zh-Hans", kit.MotionOff)
-	fh.serverSnap = TrayServerSnapshot{Connected: true, Running: true, Version: kongproto.Version, APIRevision: 2}
+	fh.serverSnap = TrayServerSnapshot{Connected: true, Running: true, Version: kongproto.Version}
 	fh.triageTotal = 4
 	fh.triageItems = []TrayTriageItem{
 		{

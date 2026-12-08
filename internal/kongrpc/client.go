@@ -136,7 +136,9 @@ type Client struct {
 	lastPeerRevs   map[string]kongproto.PeerIndexCursor
 	dataTickets    map[string]cachedDataTicket
 	features       []string
-	mediaHTTP      *http.Client
+	// hello is the server's, from the latest welcome.
+	hello     *kongproto.Hello
+	mediaHTTP *http.Client
 
 	reqCounter      atomic.Uint64
 	txBytes         atomic.Uint64

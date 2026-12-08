@@ -512,6 +512,12 @@ func (db *DB) DeleteAgentSession(id string, meta AgentStoreMeta, updatedAtMs int
 	})
 }
 
+// SaveAgentStoreMeta persists the store's metadata alone, such as a revision
+// advanced by runtime changes.
+func (db *DB) SaveAgentStoreMeta(meta AgentStoreMeta, updatedAtMs int64) error {
+	return db.withAgentStoreWrite(meta, updatedAtMs, func(*sql.Tx) error { return nil })
+}
+
 // SaveAgentStoreBackground persists recovery metadata and updates only the changed background flags.
 func (db *DB) SaveAgentStoreBackground(meta AgentStoreMeta, updatedAtMs int64, started, finished []string) error {
 	return db.withAgentStoreWrite(meta, updatedAtMs, func(tx *sql.Tx) error {

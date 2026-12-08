@@ -167,7 +167,7 @@ func TestCallFailures(t *testing.T) {
 	for code, want := range map[string]RemoteFailure{
 		kongproto.ErrCodeBrowserHostAppUnavailable: RemoteFailAppClosed,
 		kongproto.ErrCodeBrowserHostAppOutdated:    RemoteFailOutdated,
-		kongproto.ErrCodeMethodNotFound:            RemoteFailOutdated,
+		kongproto.ErrCodeUnsupportedByPeer:         RemoteFailOutdated,
 		kongproto.ErrCodePermissionDenied:          RemoteFailControl,
 		kongproto.ErrCodeInternal:                  RemoteFailOther,
 	} {

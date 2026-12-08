@@ -26,6 +26,8 @@ type Request struct {
 // Other, or gets 404.
 type Server struct {
 	Features []string
+	// Hello is sent in the welcome; nil sends none.
+	Hello *kongproto.Hello
 	// Handle answers a request; a json.RawMessage result is sent as is.
 	Handle func(Request) (any, *kongproto.APIError)
 	Other  http.Handler
@@ -89,6 +91,7 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 		Resumed:    open.Epoch == "testrpc",
 		InstanceID: "testrpc",
 		Features:   s.Features,
+		Hello:      s.Hello,
 	})
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.WriteHeader(http.StatusOK)

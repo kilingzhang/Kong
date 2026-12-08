@@ -8,8 +8,6 @@ import ()
 const (
 	TerminalDataSubprotocol = "kong.terminal.v1"
 
-	MinAPIRevision     = 2
-	CurrentAPIRevision = 2
 	// MaxMessageBytes bounds one message on a WebSocket data stream.
 	MaxMessageBytes = 1 << 20 // 1 MiB
 
@@ -37,7 +35,6 @@ const (
 	ErrCodeRefused           = "refused"
 	ErrCodeClientUnavailable = "client_unavailable"
 	ErrCodeTooLarge          = "too_large"
-	ErrCodeRevisionTooLow    = "revision_too_low"
 	ErrCodeTimeout           = "timeout"
 	ErrCodeInternal          = "internal"
 	ErrCodeTranslationFailed = "translation_failed"

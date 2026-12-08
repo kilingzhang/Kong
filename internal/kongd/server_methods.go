@@ -49,7 +49,6 @@ func (s *Server) statusLocked(caller *kongproto.Principal) kongproto.ServerStatu
 	caps := card.Capabilities
 	proxySt := netproxy.EffectiveStatus()
 	return kongproto.ServerStatus{
-		APIRevision:     kongproto.CurrentAPIRevision,
 		HostID:          s.hostID,
 		HostLabel:       s.currentHostLabelLocked(),
 		Settings:        s.settings,
@@ -329,7 +328,7 @@ type methodBinding func(ctx context.Context, caller *clientState, p kongproto.Pr
 
 // builtinMethods are served by dispatchBuiltinMethod on every server.
 var builtinMethods = map[string]bool{
-	"server.status": true, "server.bootstrap": true, "server.stop": true, "server.config_reload": true,
+	"server.status": true, "server.hello": true, "server.bootstrap": true, "server.stop": true, "server.config_reload": true,
 	"help.all": true, "client.perform": true, "client.reply": true, "client.close": true,
 }
 
@@ -384,6 +383,17 @@ func (s *Server) handlerFor(method string) methodBinding {
 	return s.routerFor(method)
 }
 
+// linkHello states this computer in the hello of every link and events
+// stream: its build and the methods it serves.
+func (s *Server) linkHello() kongproto.Hello {
+	served := s.servedMethods()
+	names := make([]string, len(served))
+	for i, m := range served {
+		names[i] = m.Name
+	}
+	return kongproto.NewHello(kongproto.Version, kongproto.DeviceKindComputer, names)
+}
+
 // servedMethods lists the declared methods this server serves.
 func (s *Server) servedMethods() []kongproto.MethodSpec {
 	all := kongproto.Methods()
@@ -415,6 +425,9 @@ func (s *Server) dispatchBuiltinMethod(ctx context.Context, caller *clientState,
 		st := s.statusLocked(&p)
 		s.mu.Unlock()
 		return marshalResp(st)
+
+	case "server.hello":
+		return marshalResp(s.linkHello())
 
 	case "server.bootstrap":
 		return s.handleServerBootstrap(ctx, caller, p, payload)

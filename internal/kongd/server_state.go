@@ -80,4 +80,7 @@ type serverLifecycleState struct {
 	stopReason         string
 	presenceState      kongproto.NodePresenceState
 	presenceChangedMs  int64
+	// handedRemote holds, during a planned restart, the remote sessions each
+	// client followed, taken before the peer hub stopped.
+	handedRemote map[*clientState][]handedRemoteSession
 }

@@ -308,6 +308,7 @@ func (c *Controller) HandleKeepAliveStatus(st mobilekeepalive.Status) {
 
 	switch st.LastEvent {
 	case "foreground":
+		meshconn.ResumeClientLinks()
 		c.OnConnectionWake("keepalive_" + st.LastEvent)
 		c.host.RunUI(func() {
 			c.host.MarkVisibleActiveSessionRead()
@@ -327,11 +328,21 @@ func (c *Controller) OnPowerSuspend() {
 	c.KeepAlive.inBackground = true
 	c.KeepAlive.mu.Unlock()
 	c.SyncKeepAlive()
+	keepAlive := c.host.BackgroundKeepAliveEnabled()
 	c.host.RecordDiag("mobile", "background_entered", map[string]any{
-		"keepalive_enabled":  c.host.BackgroundKeepAliveEnabled(),
+		"keepalive_enabled":  keepAlive,
 		"active_connections": c.host.ActiveRemoteHostConnectionCount(),
 	})
+	if !keepAlive {
+		// iOS suspends the app next: each computer is told, so it stops
+		// waiting on links this phone cannot answer. Coming back reopens them.
+		go meshconn.SuspendClientLinks(clientLinkSuspendDrain)
+	}
 }
+
+// clientLinkSuspendDrain bounds how long requests a computer has in flight
+// on this phone may finish before the app is suspended.
+const clientLinkSuspendDrain = time.Second
 
 // OnPowerResume clears background state, syncs keep-alive, and wakes connections.
 func (c *Controller) OnPowerResume() {
@@ -341,6 +352,7 @@ func (c *Controller) OnPowerResume() {
 	c.KeepAlive.mu.Lock()
 	c.KeepAlive.inBackground = false
 	c.KeepAlive.mu.Unlock()
+	meshconn.ResumeClientLinks()
 	c.SyncKeepAlive()
 	c.OnConnectionWake("power_resume")
 	c.host.RunUI(func() {

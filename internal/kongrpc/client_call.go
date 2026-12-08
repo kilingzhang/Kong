@@ -108,6 +108,9 @@ type ForwardedReply struct {
 func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIndex bool, idempotencyKey string) (ForwardedReply, error) {
 	spec := methodSpec(method)
 	o := callOptions{forwarded: true, omitIndex: omitIndex, idempotencyKey: idempotencyKey}
+	if !c.peerServes("", method) {
+		return ForwardedReply{}, kongproto.ErrUnsupportedByPeer(method)
+	}
 	done, err := c.admit(ctx, "", spec)
 	if err != nil {
 		return ForwardedReply{}, err
@@ -278,6 +281,11 @@ func (c *Client) call(ctx context.Context, o callOptions, method string, params 
 	}
 
 	spec := methodSpec(method)
+	node := c.target(o)
+	if !c.peerServes(node, method) {
+		stage = "unsupported"
+		return nil, kongproto.ErrUnsupportedByPeer(method)
+	}
 	if spec.Ordered {
 		stage = "ordered_wait"
 		select {
@@ -291,7 +299,6 @@ func (c *Client) call(ctx context.Context, o callOptions, method string, params 
 	if !spec.Idempotent && o.idempotencyKey == "" {
 		o.idempotencyKey = newIdempotencyKey()
 	}
-	node := c.target(o)
 	var data json.RawMessage
 	if spec.Shared {
 		stage = "shared"

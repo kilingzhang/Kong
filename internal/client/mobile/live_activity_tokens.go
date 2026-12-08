@@ -292,7 +292,7 @@ func (c *Controller) registerTokensRPC(sid, sig string, cl *kongrpc.Client, in k
 	if err == nil {
 		return
 	}
-	isUnsupported := strings.Contains(err.Error(), kongproto.ErrCodeMethodNotFound) || strings.Contains(err.Error(), "(404)")
+	isUnsupported := kongproto.IsUnsupportedByPeer(err)
 	c.LiveActivity.mu.Lock()
 	if isUnsupported && cl != nil {
 		if c.LiveActivity.unsupportedClients == nil {

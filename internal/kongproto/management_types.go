@@ -5,8 +5,6 @@ import (
 	"time"
 )
 
-const APIRevision = CurrentAPIRevision
-
 //archlint:allow ARCH-STATE flat JSON-RPC management wire schema
 type ServerSettings struct {
 	IrohRelayURL               string            `json:"iroh_relay_url,omitempty"`

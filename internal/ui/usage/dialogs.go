@@ -646,7 +646,7 @@ func (u *Controller) savePriceOverrideDialog(tx locales.Messages) {
 			cancel()
 			u.host.PublishUI(func() {
 				if err != nil {
-					if isUsageMethodNotFound(err) {
+					if kongproto.IsUnsupportedByPeer(err) {
 						u.HostData.HostIncompatible[hostID] = true
 						if firstErr == "" {
 							firstErr = u.host.ServerLabel(hostID) + ": " + tx.UsageHostNeedsUpdate()

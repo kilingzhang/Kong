@@ -270,6 +270,7 @@ var methodTable = []MethodSpec{
 	{Name: "server.bootstrap", Lane: LaneNormal, Deadline: 20 * time.Second, Idempotent: true, Description: "Fetch initial server status, agent index, and mesh state in one call."},
 	{Name: "server.config_reload", Lane: LaneNormal, Description: "Bump server configuration generation."},
 	{Name: "server.status", Lane: LaneNormal, Idempotent: true, Shared: true, Description: "Report server PID, instance_id, listeners, config generation, and caller identity."},
+	{Name: "server.hello", Lane: LaneNormal, Idempotent: true, Shared: true, Description: "State this device's protocol, build, kind, and the methods it serves."},
 	{Name: "server.stop", Lane: LaneNormal, Description: "Stop the server cleanly (supports if_idle: true)."},
 	{Name: "ssh.agents.list", Lane: LaneNormal, Idempotent: true, Shared: true, Description: "Probe local and third-party SSH agent sockets on demand."},
 	{Name: "ssh.config.capabilities", Lane: LaneNormal, Idempotent: true, Description: "Detect local OpenSSH client version, SetEnv support, and TERM guard state."},
