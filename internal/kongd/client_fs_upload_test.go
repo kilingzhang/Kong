@@ -135,7 +135,7 @@ func TestFSStatTreatsNotDirAndNameTooLongAsMissing(t *testing.T) {
 	}
 
 	var out kongrpc.FSStatOutput
-	if _, err := cli.Call(ctx, "fs.stat", kongrpc.FSStatInput{Path: filepath.Join(regFile, "nested")}, &out); err != nil {
+	if err := cli.Call(ctx, "fs.stat", kongrpc.FSStatInput{Path: filepath.Join(regFile, "nested")}, &out); err != nil {
 		t.Fatalf("fs.stat ENOTDIR returned error instead of missing output: %v", err)
 	}
 	if out.Exists || out.Kind != "missing" {
@@ -144,7 +144,7 @@ func TestFSStatTreatsNotDirAndNameTooLongAsMissing(t *testing.T) {
 
 	longSeg := filepath.Join(dir, strings.Repeat("a", 5000))
 	var outLong kongrpc.FSStatOutput
-	if _, err := cli.Call(ctx, "fs.stat", kongrpc.FSStatInput{Path: longSeg}, &outLong); err != nil {
+	if err := cli.Call(ctx, "fs.stat", kongrpc.FSStatInput{Path: longSeg}, &outLong); err != nil {
 		t.Fatalf("fs.stat ENAMETOOLONG returned error instead of missing output: %v", err)
 	}
 	if outLong.Exists || outLong.Kind != "missing" {

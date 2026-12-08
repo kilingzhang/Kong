@@ -192,7 +192,7 @@ func (s *Controller) ApplyRemoteServerSettings(serverID string, next kongproto.S
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		var updated kongproto.ServerStatus
-		_, err := gw.CallServerNode(ctx, serverID, "management.settings.update", submitted, &updated)
+		err := gw.CallServerNode(ctx, serverID, "management.settings.update", submitted, &updated)
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
 				st.FormState.Busy = false
@@ -252,14 +252,14 @@ func (s *Controller) RemoteServerSubmitTailnetSignIn(serverID, normHost, normTag
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var updated kongproto.ServerStatus
-		_, err := gw.CallServerNode(ctx, serverID, "management.settings.update", next, &updated)
+		err := gw.CallServerNode(ctx, serverID, "management.settings.update", next, &updated)
 		var authURL string
 		if err == nil {
 			if authKey != "" {
 				for i := 0; i < 20 && !updated.Network.SignedIn && ctx.Err() == nil; i++ {
 					time.Sleep(150 * time.Millisecond)
 					var polled kongproto.ServerStatus
-					if _, pErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &polled); pErr == nil {
+					if pErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &polled); pErr == nil {
 						updated = polled
 					}
 				}
@@ -267,13 +267,13 @@ func (s *Controller) RemoteServerSubmitTailnetSignIn(serverID, normHost, normTag
 				var loginOut struct {
 					URL string `json:"url"`
 				}
-				_, err = gw.CallServerNode(ctx, serverID, "management.network.login", nil, &loginOut)
+				err = gw.CallServerNode(ctx, serverID, "management.network.login", nil, &loginOut)
 				authURL = loginOut.URL
 				if err == nil && authURL != "" {
 					_ = gw.OpenServerExternalURL(authURL)
 				}
 				var polled kongproto.ServerStatus
-				if _, sErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &polled); sErr == nil {
+				if sErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &polled); sErr == nil {
 					updated = polled
 				}
 			}
@@ -320,9 +320,9 @@ func (s *Controller) RemoteServerCancelTailscaleLogin(serverID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, err := gw.CallServerNode(ctx, serverID, "management.network.logout", nil, nil)
+		err := gw.CallServerNode(ctx, serverID, "management.network.logout", nil, nil)
 		var latest kongproto.ServerStatus
-		_, stErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &latest)
+		stErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &latest)
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
 				return
@@ -361,9 +361,9 @@ func (s *Controller) RemoteServerLogoutTailscale(serverID string, confirmed bool
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, err := gw.CallServerNode(ctx, serverID, "management.network.logout", nil, nil)
+		err := gw.CallServerNode(ctx, serverID, "management.network.logout", nil, nil)
 		var latest kongproto.ServerStatus
-		_, stErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &latest)
+		stErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &latest)
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
 				st.FormState.Busy = false
@@ -399,7 +399,7 @@ func (s *Controller) RemoteServerCreatePairing(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var pair kongproto.PairingInfo
-		_, err := gw.CallServerNode(ctx, serverID, "management.pairing.create", nil, &pair)
+		err := gw.CallServerNode(ctx, serverID, "management.pairing.create", nil, &pair)
 		var bitmap *ui.Bitmap
 		if err == nil {
 			if code, qErr := qrcode.New(pair.Code, qrcode.Medium); qErr == nil {
@@ -451,7 +451,7 @@ func (s *Controller) RemoteServerRevokePairedClient(serverID, pairedID string, c
 			Revoked bool                            `json:"revoked"`
 			Clients []kongproto.PairedClientSummary `json:"clients"`
 		}
-		_, err := gw.CallServerNode(ctx, serverID, "management.pairing.revoke", map[string]string{"id": pairedID}, &out)
+		err := gw.CallServerNode(ctx, serverID, "management.pairing.revoke", map[string]string{"id": pairedID}, &out)
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
 				st.FormState.Busy = false
@@ -484,7 +484,7 @@ func (s *Controller) RemoteServerSetDevicePermissions(serverID, clientID string,
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, err := gw.CallServerNode(ctx, serverID, "remotehost.device.set_permissions", map[string]any{
+		err := gw.CallServerNode(ctx, serverID, "remotehost.device.set_permissions", map[string]any{
 			"client_id":            clientID,
 			"host_screen_view":     view,
 			"host_desktop_control": control,
@@ -494,7 +494,7 @@ func (s *Controller) RemoteServerSetDevicePermissions(serverID, clientID string,
 		}
 		var listErr error
 		if err == nil {
-			_, listErr = gw.CallServerNode(ctx, serverID, "management.pairing.list", nil, &listOut)
+			listErr = gw.CallServerNode(ctx, serverID, "management.pairing.list", nil, &listOut)
 		}
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
@@ -529,7 +529,7 @@ func (s *Controller) RemoteServerConfigureUnlock(serverID string, cfg kongproto.
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var status kongproto.RemoteHostStatus
-		_, err := gw.CallServerNode(ctx, serverID, "remotehost.unlock.configure", cfg, &status)
+		err := gw.CallServerNode(ctx, serverID, "remotehost.unlock.configure", cfg, &status)
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
 				st.RemoteHostBusy = false
@@ -560,7 +560,7 @@ func (s *Controller) RemoteServerStopAllSharing(serverID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, err := gw.CallServerNode(ctx, serverID, "remotehost.stop_all", map[string]any{}, nil)
+		err := gw.CallServerNode(ctx, serverID, "remotehost.stop_all", map[string]any{}, nil)
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
 				st.RemoteHostBusy = false
@@ -589,7 +589,7 @@ func (s *Controller) RemoteServerProbeP2P(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var res p2p.ProbeResult
-		_, err := gw.CallServerNode(ctx, serverID, "p2p.probe", kongproto.P2PProbeInput{Force: true}, &res)
+		err := gw.CallServerNode(ctx, serverID, "p2p.probe", kongproto.P2PProbeInput{Force: true}, &res)
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
 				st.P2PProbing = false

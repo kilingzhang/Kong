@@ -276,7 +276,7 @@ func (s *ProfileSync) pushMeshProfileInline(gw Client, next, reqBase kongproto.M
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	var out kongproto.MeshProfile
-	if _, err := gw.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": next, "base": reqBase}, &out); err != nil {
+	if err := gw.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": next, "base": reqBase}, &out); err != nil {
 		return
 	}
 	kongrpc.NormalizeMeshProfile(&out)
@@ -323,7 +323,7 @@ func (s *ProfileSync) drainMeshProfileQueue() {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		var out kongproto.MeshProfile
-		_, err := curGW.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": profile, "base": reqBase}, &out)
+		err := curGW.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": profile, "base": reqBase}, &out)
 		cancel()
 
 		var syncOut *kongproto.MeshProfile

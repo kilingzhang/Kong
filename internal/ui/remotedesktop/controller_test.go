@@ -307,21 +307,21 @@ func TestRemoteDesktopCanvasInputDoesNotUseExpiredElement(t *testing.T) {
 }
 
 type fakeRemoteViewService struct {
-	surf          remoteview.Surface
-	configured    int
-	decoded       int
-	decodedStripe int
-	audioPackets  int
+	surf           remoteview.Surface
+	configured     int
+	decoded        int
+	decodedStripe  int
+	audioPackets   int
 	lastAudioCodec string
-	audioEnabled  bool
-	presentedRGBA int
-	lastRGBAW     int
-	lastRGBAH     int
-	lastRGBA      []byte
-	decodeErr     error
-	closed        int
-	visible       bool
-	interaction   remoteview.InteractionState
+	audioEnabled   bool
+	presentedRGBA  int
+	lastRGBAW      int
+	lastRGBAH      int
+	lastRGBA       []byte
+	decodeErr      error
+	closed         int
+	visible        bool
+	interaction    remoteview.InteractionState
 }
 
 func (f *fakeRemoteViewService) Surface() (remoteview.Surface, error)       { return f.surf, nil }
@@ -349,9 +349,9 @@ func (f *fakeRemoteViewService) DecodeAudioFormat(codec string, _ []byte, _ int6
 	f.lastAudioCodec = codec
 	return nil
 }
-func (f *fakeRemoteViewService) ReadClipboardImage() ([]byte, error)                  { return nil, nil }
-func (f *fakeRemoteViewService) WriteClipboardImage([]byte) error                     { return nil }
-func (f *fakeRemoteViewService) Focus() error                                         { return nil }
+func (f *fakeRemoteViewService) ReadClipboardImage() ([]byte, error) { return nil, nil }
+func (f *fakeRemoteViewService) WriteClipboardImage([]byte) error    { return nil }
+func (f *fakeRemoteViewService) Focus() error                        { return nil }
 func (f *fakeRemoteViewService) Configure(w, h int, avcc []byte) error {
 	return f.ConfigureCodec("h264", w, h, avcc)
 }
@@ -508,7 +508,7 @@ func TestCloseRemoteDesktopTeardownKeepsClientAliveForNotifyThenClosesAsync(t *t
 	}
 	probeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if _, err := cli1.Call(probeCtx, "server.status", map[string]any{}, nil); err != nil {
+	if err := cli1.Call(probeCtx, "server.status", map[string]any{}, nil); err != nil {
 		t.Fatalf("client closed prematurely before host notify RPCs: %v", err)
 	}
 	<-methods // drain server.status
@@ -531,7 +531,7 @@ func TestCloseRemoteDesktopTeardownKeepsClientAliveForNotifyThenClosesAsync(t *t
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		cCtx, cCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		_, callErr := cli2.Call(cCtx, "server.status", map[string]any{}, nil)
+		callErr := cli2.Call(cCtx, "server.status", map[string]any{}, nil)
 		cCancel()
 		if callErr != nil {
 			return

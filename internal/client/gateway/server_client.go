@@ -218,23 +218,15 @@ func (g *Manager) ConnectServerAsync() {
 					if g.srv.Gen != gen {
 						return
 					}
-					wasConnected := g.srv.Connected
-					g.srv.Connected = false
-					if wasConnected && !g.srv.ConnLife.StopRequested && !g.host.IsAllowQuit() {
-						g.srv.ConnLife.Lost = true
+					g.onServerStreamDown(dErr)
+				})
+			},
+			OnReconnect: func(reset bool) {
+				g.host.PostHubUIUpdate(func() {
+					if g.srv.Gen != gen {
+						return
 					}
-					g.host.OnAgentServerDisconnected()
-					g.host.OnTerminalsServerDisconnected()
-					if dErr != nil && !g.srv.ConnLife.StopRequested {
-						g.srv.LastErr = dErr.Error()
-					}
-					g.host.RecordDiag("server", "disconnected", map[string]any{"server_id": LocalServerID})
-					g.host.InvalidateAllWindows()
-					g.host.SyncTrayMenu()
-					if !g.srv.ConnLife.StopRequested && !g.host.IsAllowQuit() {
-						g.SuperviseLocalServer()
-						go g.ReconnectLoop(gen)
-					}
+					g.onServerStreamUp(gen, reset)
 				})
 			},
 		})

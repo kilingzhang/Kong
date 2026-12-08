@@ -80,13 +80,13 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 	var projOut struct {
 		Project agentproto.Project `json:"project"`
 	}
-	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projOut); err != nil {
+	if err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projOut); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 
 	// 1. List initially empty.
 	var initial agentproto.ScheduledTaskListResult
-	if _, err := cl.Call(ctx, "agent.scheduled_tasks.list", nil, &initial); err != nil {
+	if err := cl.Call(ctx, "agent.scheduled_tasks.list", nil, &initial); err != nil {
 		t.Fatalf("agent.scheduled_tasks.list: %v", err)
 	}
 	if len(initial.Tasks) != 0 || initial.TimeZone == "" {
@@ -97,7 +97,7 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 	var upsertOut struct {
 		Task agentproto.ScheduledTask `json:"task"`
 	}
-	if _, err := cl.Call(ctx, "agent.scheduled_tasks.upsert", agentproto.ScheduledTaskUpsertInput{
+	if err := cl.Call(ctx, "agent.scheduled_tasks.upsert", agentproto.ScheduledTaskUpsertInput{
 		Title:      "Deploy Hook",
 		Prompt:     "Inspect {{body.ref}}",
 		Enabled:    true,
@@ -150,7 +150,7 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 	var pauseOut struct {
 		Task agentproto.ScheduledTask `json:"task"`
 	}
-	if _, err := cl.Call(ctx, "agent.scheduled_tasks.set_enabled", agentproto.ScheduledTaskSetEnabledInput{
+	if err := cl.Call(ctx, "agent.scheduled_tasks.set_enabled", agentproto.ScheduledTaskSetEnabledInput{
 		ID:      task.ID,
 		Enabled: false,
 	}, &pauseOut); err != nil {
@@ -164,7 +164,7 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 
 	// List deliveries via RPC should include the disabled attempt.
 	var delivs agentproto.ScheduledTaskListWebhookDeliveriesResult
-	if _, err := cl.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.list", agentproto.ScheduledTaskListWebhookDeliveriesInput{
+	if err := cl.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.list", agentproto.ScheduledTaskListWebhookDeliveriesInput{
 		ID: task.ID,
 	}, &delivs); err != nil {
 		t.Fatalf("webhook_deliveries.list: %v", err)
@@ -174,7 +174,7 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 	}
 
 	var detail agentproto.ScheduledTaskGetWebhookDeliveryResult
-	if _, err := cl.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.get", agentproto.ScheduledTaskGetWebhookDeliveryInput{
+	if err := cl.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.get", agentproto.ScheduledTaskGetWebhookDeliveryInput{
 		ID:         task.ID,
 		DeliveryID: delivs.Deliveries[0].ID,
 	}, &detail); err != nil {
@@ -186,7 +186,7 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 
 	// Delete delivery via RPC (single and all).
 	var delDelivOut agentproto.ScheduledTaskDeleteWebhookDeliveriesResult
-	if _, err := cl.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.delete", agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
+	if err := cl.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.delete", agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 		ID:         task.ID,
 		DeliveryID: delivs.Deliveries[0].ID,
 	}, &delDelivOut); err != nil {
@@ -196,7 +196,7 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 		t.Fatalf("unexpected webhook_deliveries.delete result: %+v", delDelivOut)
 	}
 	var afterDelDelivs agentproto.ScheduledTaskListWebhookDeliveriesResult
-	if _, err := cl.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.list", agentproto.ScheduledTaskListWebhookDeliveriesInput{
+	if err := cl.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.list", agentproto.ScheduledTaskListWebhookDeliveriesInput{
 		ID: task.ID,
 	}, &afterDelDelivs); err != nil {
 		t.Fatalf("webhook_deliveries.list after delete: %v", err)
@@ -205,7 +205,7 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 		t.Fatalf("expected 0 deliveries after delete, got %+v", afterDelDelivs.Deliveries)
 	}
 	// Missing target should return 400.
-	if _, err := cl.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.delete", agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
+	if err := cl.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.delete", agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 		ID: task.ID,
 	}, &delDelivOut); err == nil {
 		t.Fatal("expected error when webhook_deliveries.delete has no target")
@@ -215,7 +215,7 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 	var rotOut struct {
 		Task agentproto.ScheduledTask `json:"task"`
 	}
-	if _, err := cl.Call(ctx, "agent.scheduled_tasks.rotate_webhook_token", agentproto.ScheduledTaskRotateWebhookTokenInput{
+	if err := cl.Call(ctx, "agent.scheduled_tasks.rotate_webhook_token", agentproto.ScheduledTaskRotateWebhookTokenInput{
 		ID: task.ID,
 	}, &rotOut); err != nil {
 		t.Fatalf("rotate_webhook_token: %v", err)
@@ -228,7 +228,7 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 	var delOut struct {
 		ID string `json:"id"`
 	}
-	if _, err := cl.Call(ctx, "agent.scheduled_tasks.delete", agentproto.ScheduledTaskDeleteInput{
+	if err := cl.Call(ctx, "agent.scheduled_tasks.delete", agentproto.ScheduledTaskDeleteInput{
 		ID: task.ID,
 	}, &delOut); err != nil {
 		t.Fatalf("delete: %v", err)

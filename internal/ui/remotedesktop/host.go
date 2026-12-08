@@ -8,7 +8,6 @@ import (
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
-	"kong/internal/transport/sshaskpass"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -93,7 +92,6 @@ type HostTransportPort interface {
 	HostConnSnapshot(hostID string) (HostConnInfo, bool)
 	ClientLabelLookup() func(context.Context) string
 	FetchICloudPeerHosts(ctx context.Context)
-	AskpassHandlerForHost(hostID, label string) sshaskpass.PromptHandler
 	IngressHostSnapshot() IngressHostSnapshot
 	HostEnrichmentSnapshot() HostEnrichmentSnapshot
 	PersistPairedHost(rec kongproto.HostRecord)

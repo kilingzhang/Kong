@@ -38,7 +38,7 @@ type fakeHost struct {
 	contentSize       float32
 	contentDelta      float32
 	proseLH           float32
-	callServerFn      func(ctx context.Context, serverID, method string, in, out any) (uint64, error)
+	callServerFn      func(ctx context.Context, serverID, method string, in, out any) error
 }
 
 func newFakeHost() *fakeHost {
@@ -66,7 +66,7 @@ func (f *fakeHost) RuntimeReady() bool                  { return false }
 func (f *fakeHost) UsesGatewayFS(string) bool           { return f.usesGateway }
 func (f *fakeHost) HasControlBackendFor(string) bool    { return f.hasBackend }
 func (f *fakeHost) CanOpenInLocalHostShell(string) bool { return !f.usesGateway }
-func (f *fakeHost) CallServerNode(ctx context.Context, sid, m string, in, out any) (uint64, error) {
+func (f *fakeHost) CallServerNode(ctx context.Context, sid, m string, in, out any) error {
 	if f.callServerFn != nil {
 		return f.callServerFn(ctx, sid, m, in, out)
 	}
@@ -75,7 +75,7 @@ func (f *fakeHost) CallServerNode(ctx context.Context, sid, m string, in, out an
 			if resp, ok := out.(*kongrpc.FSListOutput); ok {
 				entries, err := os.ReadDir(req.Path)
 				if err != nil {
-					return 0, err
+					return err
 				}
 				for _, de := range entries {
 					info, _ := de.Info()
@@ -93,11 +93,11 @@ func (f *fakeHost) CallServerNode(ctx context.Context, sid, m string, in, out an
 						ModTime: mod,
 					})
 				}
-				return 1, nil
+				return nil
 			}
 		}
 	}
-	return 0, nil
+	return nil
 }
 func (f *fakeHost) PreviewNodeCaller(string) previewfs.CallFunc { return f.previewCaller }
 func (f *fakeHost) PreviewNodeFS(context.Context, string) previewfs.FS {

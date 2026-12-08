@@ -129,14 +129,14 @@ func remoteStatusCommand(target cliTarget, args []string, out, errOut io.Writer)
 	defer client.Close(context.Background())
 
 	var doctor kongproto.RemoteHostDoctorReport
-	if _, err := client.Call(ctx, "remotehost.doctor", struct{}{}, &doctor); err != nil {
+	if err := client.Call(ctx, "remotehost.doctor", struct{}{}, &doctor); err != nil {
 		fmt.Fprintln(errOut, err)
 		return classifyRemoteCLIExitCode(err, false)
 	}
 	report := remoteStatusReport{RemoteHostDoctorReport: doctor}
 
 	var privacy kongproto.RemoteHostPrivacyState
-	if _, err := client.Call(ctx, "remotehost.privacy.status", struct{}{}, &privacy); err == nil {
+	if err := client.Call(ctx, "remotehost.privacy.status", struct{}{}, &privacy); err == nil {
 		report.Privacy = &privacy
 	} else if !isOptionalPrivacyStatusError(err) {
 		fmt.Fprintln(errOut, err)
@@ -267,7 +267,7 @@ func remoteWakeCommand(target cliTarget, args []string, out, errOut io.Writer) i
 	defer client.Close(context.Background())
 
 	var resp remoteWakeResponse
-	if _, err := client.Call(ctx, "mesh.wol.wake", map[string]any{"node_id": targetNode}, &resp); err != nil {
+	if err := client.Call(ctx, "mesh.wol.wake", map[string]any{"node_id": targetNode}, &resp); err != nil {
 		fmt.Fprintln(errOut, err)
 		return classifyRemoteCLIExitCode(err, false)
 	}

@@ -81,8 +81,6 @@ type Host interface {
 	NotifyNetworkPathChanged()
 	ProbeMobileIngressIfOffline()
 	DrainMobileOutboxForAllConnected()
-	ApplyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.BootstrapOutput)
-	NotifyMobileSessionLost(err error)
 	ConnectServerAsync()
 
 	IsLocalMachineNode(serverID string) bool
@@ -90,7 +88,7 @@ type Host interface {
 	LiveActivityMeshSnapshot() MeshSnapshot
 	HasControlBackendFor(serverID string) bool
 	ServerClientFor(serverID string) *kongrpc.Client
-	CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error)
+	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
 
 	LiveActivitySessionsSnapshot() []SessionActivityInfo
 	ResolveSessionID(rawID string) (string, bool)

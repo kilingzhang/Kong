@@ -74,7 +74,7 @@ func (r *Controller) remoteDesktopEnsureFocusVirtualDisplay(
 		var vdOut struct {
 			Display kongproto.RemoteHostDisplay `json:"display"`
 		}
-		_, vdErr := plan.client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
+		vdErr := plan.client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 			"width": wantW, "height": wantH, "hidpi": true,
 		}, &vdOut)
 		if vdErr != nil || vdOut.Display.ID == 0 {
@@ -178,7 +178,7 @@ func (r *Controller) remoteDesktopStepFocusMinWidth(
 	var stepOut struct {
 		Display kongproto.RemoteHostDisplay `json:"display"`
 	}
-	if _, stepErr := plan.client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
+	if stepErr := plan.client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 		"width": targetW, "height": targetH, "hidpi": true,
 	}, &stepOut); stepErr == nil && stepOut.Display.ID != 0 {
 		oldVD := vdID
@@ -219,7 +219,7 @@ func (r *Controller) remoteDesktopStepFocusMinWidth(
 		var refitOut struct {
 			Placement kongproto.RemoteHostWindowPlacement `json:"placement"`
 		}
-		if _, rErr := plan.client.Call(ctx, "remotehost.window.focus", map[string]any{
+		if rErr := plan.client.Call(ctx, "remotehost.window.focus", map[string]any{
 			"pid": plan.win.PID, "window_id": plan.win.ID, "display_id": vdID, "fit": true,
 		}, &refitOut); rErr == nil && refitOut.Placement.Fitted {
 			placement = refitOut.Placement
@@ -311,7 +311,7 @@ func (r *Controller) remoteDesktopFocusAppWindow(win kongproto.RemoteHostWindow)
 		var out struct {
 			Placement kongproto.RemoteHostWindowPlacement `json:"placement"`
 		}
-		_, err := plan.client.Call(ctx, "remotehost.window.focus", map[string]any{
+		err := plan.client.Call(ctx, "remotehost.window.focus", map[string]any{
 			"pid": win.PID, "window_id": win.ID, "display_id": vdID, "fit": true,
 		}, &out)
 		if err != nil || !out.Placement.Fitted {
@@ -424,7 +424,7 @@ func (r *Controller) remoteDesktopOpenRemoteApp(appEntry kongproto.RemoteHostApp
 			var pre struct {
 				Windows []kongproto.RemoteHostWindow `json:"windows"`
 			}
-			if _, err := client.Call(bCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &pre); err == nil {
+			if err := client.Call(bCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &pre); err == nil {
 				for _, w := range pre.Windows {
 					if w.IsOnScreen && !w.Minimized &&
 						((appEntry.BundleID != "" && strings.EqualFold(w.BundleID, appEntry.BundleID)) ||
@@ -437,7 +437,7 @@ func (r *Controller) remoteDesktopOpenRemoteApp(appEntry kongproto.RemoteHostApp
 		}
 
 		openCtx, openCancel := context.WithTimeout(context.Background(), 12*time.Second)
-		_, openErr := client.Call(openCtx, "remotehost.app.open", map[string]any{
+		openErr := client.Call(openCtx, "remotehost.app.open", map[string]any{
 			"bundle_id": appEntry.BundleID,
 			"path":      appEntry.Path,
 		}, nil)
@@ -466,7 +466,7 @@ func (r *Controller) remoteDesktopOpenRemoteApp(appEntry kongproto.RemoteHostApp
 			var winOut struct {
 				Windows []kongproto.RemoteHostWindow `json:"windows"`
 			}
-			_, wErr := client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
+			wErr := client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
 			pCancel()
 			if wErr != nil {
 				continue
@@ -553,7 +553,7 @@ func (r *Controller) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 			var pre struct {
 				Windows []kongproto.RemoteHostWindow `json:"windows"`
 			}
-			if _, err := client.Call(bCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &pre); err == nil {
+			if err := client.Call(bCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &pre); err == nil {
 				for _, w := range pre.Windows {
 					if w.PID == grp.pid && w.IsOnScreen && !w.Minimized {
 						beforeShown[w.ID] = true
@@ -564,7 +564,7 @@ func (r *Controller) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 		}
 
 		actCtx, actCancel := context.WithTimeout(context.Background(), 8*time.Second)
-		_, actErr := client.Call(actCtx, "remotehost.window.action", map[string]any{
+		actErr := client.Call(actCtx, "remotehost.window.action", map[string]any{
 			"pid":       grp.pid,
 			"window_id": uint32(0),
 			"action":    "new_window",
@@ -599,7 +599,7 @@ func (r *Controller) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 			var winOut struct {
 				Windows []kongproto.RemoteHostWindow `json:"windows"`
 			}
-			_, wErr := client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
+			wErr := client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
 			pCancel()
 			if wErr != nil {
 				continue

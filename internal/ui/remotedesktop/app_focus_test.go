@@ -3,6 +3,7 @@ package remotedesktop
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/testrpc"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -126,13 +127,13 @@ func waitUntilOnAsyncUI(t *testing.T, ah *asyncFakeHost, cond func() bool) {
 }
 
 type appFocusMockServer struct {
-	srv           *httptest.Server
-	addr          string
-	mu            sync.Mutex
-	methodCounts  map[string]int
-	windows       []kongproto.RemoteHostWindow
-	nextFocusWin  uint32
-	vdDisplay     kongproto.RemoteHostDisplay
+	srv          *httptest.Server
+	addr         string
+	mu           sync.Mutex
+	methodCounts map[string]int
+	windows      []kongproto.RemoteHostWindow
+	nextFocusWin uint32
+	vdDisplay    kongproto.RemoteHostDisplay
 }
 
 func startAppFocusMockServer(t *testing.T) *appFocusMockServer {
@@ -146,64 +147,29 @@ func startAppFocusMockServer(t *testing.T) *appFocusMockServer {
 			Height: 720,
 		},
 	}
-	m.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/host/stream") {
-			ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-				AllowedSubprotocols: []string{kongproto.RemoteHostProtocol},
-			})
-			if err != nil {
-				return
-			}
-			defer ws.ForceClose()
-			for {
-				if _, _, err := ws.ReadMessage(); err != nil {
+	m.srv = httptest.NewServer(&testrpc.Server{
+		Features: []string{kongproto.FeatureRemoteHostV1},
+		Other: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/api/host/stream") {
+				ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
+					AllowedSubprotocols: []string{kongproto.RemoteHostProtocol},
+				})
+				if err != nil {
 					return
 				}
+				defer ws.ForceClose()
+				for {
+					if _, _, err := ws.ReadMessage(); err != nil {
+						return
+					}
+				}
 			}
-		}
-		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-			AllowedSubprotocols: []string{kongproto.ControlProtocol},
-		})
-		if err != nil {
-			return
-		}
-		defer ws.ForceClose()
-		if _, _, err := ws.ReadMessage(); err != nil {
-			return
-		}
-		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
-			Type:        "welcome",
-			Protocol:    kongproto.ControlProtocol,
-			APIRevision: kongproto.CurrentAPIRevision,
-			Features:    []string{kongproto.FeatureRemoteHostV1},
-			Client:      &kongproto.WelcomeClient{ID: "mock-client"},
-		})
-		if err := ws.WriteText(welcome); err != nil {
-			return
-		}
-		for {
-			op, raw, err := ws.ReadMessage()
-			if err != nil {
-				return
-			}
-			if op != kongrpc.WsOpText {
-				continue
-			}
-			var req kongproto.RequestMessage
-			if json.Unmarshal(raw, &req) != nil || req.ID == "" {
-				continue
-			}
-			payload := m.handleMethod(req.Method, req.Payload)
-			resp, _ := json.Marshal(kongproto.ResponseMessage{
-				Type:    "response",
-				ID:      req.ID,
-				Payload: payload,
-			})
-			if err := ws.WriteText(resp); err != nil {
-				return
-			}
-		}
-	}))
+		}),
+		Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
+			payload := m.handleMethod(req.Method, req.Params)
+			return payload, nil
+		},
+	})
 	m.addr = strings.TrimPrefix(m.srv.URL, "http://")
 	t.Cleanup(m.srv.Close)
 	return m

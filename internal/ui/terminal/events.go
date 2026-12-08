@@ -160,7 +160,7 @@ func (c *Controller) ClearBlock(blockID, terminalID string) {
 	go func(nodeID, id string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_, _ = c.host.CallServerNode(ctx, nodeID, "terminal.clear", map[string]string{"terminal_id": id}, nil)
+		_ = c.host.CallServerNode(ctx, nodeID, "terminal.clear", map[string]string{"terminal_id": id}, nil)
 	}(sid, rawID)
 }
 
@@ -197,7 +197,7 @@ func (c *Controller) RestartBlock(blockID string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			var info kongproto.SessionInfo
-			_, err := c.host.CallServerNode(ctx, targetSID, "terminal.restart", params, &info)
+			err := c.host.CallServerNode(ctx, targetSID, "terminal.restart", params, &info)
 			qInfo := c.host.QualifySingleTerminalInfo(targetSID, info)
 			c.host.RunOnMain(func() {
 				if c.host.ServerGenFor(targetSID) != serverGen {

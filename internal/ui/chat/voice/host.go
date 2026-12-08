@@ -157,7 +157,7 @@ type Host interface {
 	UsesGatewayFS(serverID string) bool
 	CanOpenInLocalHostShell(serverID string) bool
 	HasControlBackendFor(serverID string) bool
-	CallServerNode(ctx context.Context, serverID, method string, in, out any) (uint64, error)
+	CallServerNode(ctx context.Context, serverID, method string, in, out any) error
 	FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error)
 
 	VoiceOwnerKey(blockID string) string

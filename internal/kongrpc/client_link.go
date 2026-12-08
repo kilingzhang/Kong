@@ -137,6 +137,10 @@ func (c *Client) datagramHub() *meshconn.DatagramHub {
 // "tailnet" or "relay" on a device link, "ssh", or "" for a local or plain
 // connection.
 func (c *Client) ResolvedTransport() string {
+	if c.Node() != "" {
+		info, _ := c.nodePath()
+		return info.PathKind
+	}
 	l := c.currentLink()
 	if l == nil {
 		return ""
@@ -152,6 +156,9 @@ func (c *Client) ResolvedTransport() string {
 
 // IrohPathInfo returns the live path of the device link this client is on.
 func (c *Client) IrohPathInfo() (irohp2p.ConnInfo, bool) {
+	if c.Node() != "" {
+		return c.nodePath()
+	}
 	l := c.currentLink()
 	if l == nil {
 		return irohp2p.ConnInfo{}, false
@@ -181,13 +188,8 @@ func (c *Client) LinkStats() ClientLinkStats {
 	if c == nil {
 		return ClientLinkStats{}
 	}
-	c.mu.Lock()
-	ep := c.endpoint
-	ws := c.ws
-	c.mu.Unlock()
 	out := ClientLinkStats{
-		Transport:     endpointTransport(ep),
-		RTTMs:         c.LatestRTTMs(),
+		Transport:     endpointTransport(c.endpoint),
 		ConnectedAtMs: c.connectedAtUnix.Load(),
 		TxBytes:       c.txBytes.Load(),
 		RxBytes:       c.rxBytes.Load(),
@@ -212,9 +214,6 @@ func (c *Client) LinkStats() ClientLinkStats {
 				out.RTTMs = int(info.RTTMs)
 			}
 		}
-	}
-	if out.TxBytes == 0 && out.RxBytes == 0 && ws != nil {
-		out.TxBytes, out.RxBytes = ws.WireBytes()
 	}
 	return out
 }

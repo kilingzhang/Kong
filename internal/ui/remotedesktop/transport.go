@@ -10,12 +10,11 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/transport/sshaskpass"
 	"kong/internal/ui/kit"
 )
 
 var (
-	errRemoteDesktopNoEncryptedRoute = errors.New("remotehost: the computer has no device key or SSH address")
+	errRemoteDesktopNoEncryptedRoute = errors.New("remotehost: the computer has no device key")
 	errRemoteDesktopNeedsPairing     = errors.New("remotehost: bearer token required")
 )
 
@@ -23,45 +22,37 @@ type remoteDesktopDialOptions struct {
 	Record          kongproto.HostRecord
 	PrimaryEndpoint string
 	StateDir        string
-	AllowSSH        bool
-	ClientLabel     string
-	PairingDevice   *kongproto.PairingDeviceProof
-	AskpassHandler  sshaskpass.PromptHandler
+	// ViaServer reaches the computer through this computer's own server,
+	// which owns the link to it (the desktop app). Otherwise the session
+	// uses the app's own link (the phone app).
+	ViaServer     bool
+	ClientLabel   string
+	PairingDevice *kongproto.PairingDeviceProof
 }
 
-// remoteDesktopEndpoints lists how a session reaches rec: preferred first,
-// then the computer's device link, then SSH where the platform allows it.
-func remoteDesktopEndpoints(rec kongproto.HostRecord, preferred string, allowSSH bool) []string {
+// remoteDesktopEndpoints lists how a phone session reaches rec: preferred
+// first, then the computer's device link.
+func remoteDesktopEndpoints(rec kongproto.HostRecord, preferred string) []string {
 	var out []string
 	add := func(ep string) {
 		clean := strings.TrimSpace(ep)
-		switch {
-		case clean == "" || slices.Contains(out, clean):
-		case strings.HasPrefix(clean, "p2p://"):
-			if _, ok := kongproto.ParseP2PEndpoint(clean); ok {
-				out = append(out, clean)
-			}
-		case strings.HasPrefix(clean, "ssh://"):
-			if allowSSH {
-				out = append(out, clean)
-			}
+		if clean == "" || slices.Contains(out, clean) || !strings.HasPrefix(clean, "p2p://") {
+			return
+		}
+		if _, ok := kongproto.ParseP2PEndpoint(clean); ok {
+			out = append(out, clean)
 		}
 	}
 	add(preferred)
 	if key := kongproto.NodeCardFromHostRecord(rec).DeviceKey(); key != "" {
 		add(kongproto.FormatIrohP2PEndpoint(key))
 	}
-	for _, ep := range rec.Endpoints {
-		if strings.HasPrefix(strings.TrimSpace(ep), "ssh://") {
-			add(ep)
-		}
-	}
 	return out
 }
 
-// desktopEndpointsFor lists how a session on this platform reaches rec.
+// desktopEndpointsFor lists how a phone session reaches rec.
 func (r *Controller) desktopEndpointsFor(rec kongproto.HostRecord) []string {
-	return remoteDesktopEndpoints(rec, "", r.host.IsDesktopPlatform())
+	return remoteDesktopEndpoints(rec, "")
 }
 
 func (r *Controller) desktopEndpointFor(rec kongproto.HostRecord) string {
@@ -278,9 +269,25 @@ func (r *Controller) persistRemoteDesktopPairedHost(rec kongproto.HostRecord) {
 }
 
 // dialRemoteDesktopControl opens the control session remote desktop streams
-// over: on the computer's device link, or over SSH when that is the only way.
+// over: through this computer's server on a desktop, on the app's own link
+// to the computer on a phone.
 func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions) (*kongrpc.Client, error) {
-	candidates := remoteDesktopEndpoints(opts.Record, opts.PrimaryEndpoint, opts.AllowSSH)
+	if opts.ViaServer {
+		node := strings.TrimSpace(opts.Record.HostID)
+		if node == "" {
+			node = strings.TrimSpace(opts.Record.ID)
+		}
+		if node == "" {
+			return nil, errRemoteDesktopNoEncryptedRoute
+		}
+		return kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+			Config:      daemonctl.Config{StateDir: opts.StateDir},
+			Node:        node,
+			ClientLabel: opts.ClientLabel,
+			ClientKind:  "app",
+		})
+	}
+	candidates := remoteDesktopEndpoints(opts.Record, opts.PrimaryEndpoint)
 	if len(candidates) == 0 {
 		return nil, errRemoteDesktopNoEncryptedRoute
 	}
@@ -292,17 +299,14 @@ func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions
 	var lastErr error
 	for _, ep := range candidates {
 		client, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-			Config:         daemonctl.Config{StateDir: opts.StateDir},
-			Endpoint:       ep,
-			HostLabel:      opts.Record.Label,
-			Card:           &card,
-			SSHAgent:       opts.Record.SSHAgent,
-			AskpassHandler: opts.AskpassHandler,
-			BearerToken:    bearerToken,
-			ClientLabel:    opts.ClientLabel,
-			PairingDevice:  opts.PairingDevice,
-			ClientKind:     "app",
-			AutoStart:      false,
+			Config:        daemonctl.Config{StateDir: opts.StateDir},
+			Endpoint:      ep,
+			HostLabel:     opts.Record.Label,
+			Card:          &card,
+			BearerToken:   bearerToken,
+			ClientLabel:   opts.ClientLabel,
+			PairingDevice: opts.PairingDevice,
+			ClientKind:    "app",
 		})
 		if err == nil {
 			return client, nil

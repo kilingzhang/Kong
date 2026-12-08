@@ -219,7 +219,7 @@ type Host interface {
 	ActiveKongdClient() *kongrpc.Client
 	Gateway() gateway.Client
 	CallNodeRaw(ctx context.Context, target, method string, params any) (json.RawMessage, error)
-	CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error)
+	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
 	ActiveGatewaySummary() (id, label, route string, rttMs int64, connected bool)
 	IngressPresence() PresenceView
 	IngressGatewayDisplayLabel() string

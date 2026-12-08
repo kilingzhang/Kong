@@ -138,7 +138,7 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 
 	// 1. worktree.settings.get returns defaults.
 	var gotSettings agentproto.WorktreeSettings
-	if _, err := client.Call(ctx, "worktree.settings.get", nil, &gotSettings); err != nil {
+	if err := client.Call(ctx, "worktree.settings.get", nil, &gotSettings); err != nil {
 		t.Fatalf("worktree.settings.get: %v", err)
 	}
 	if gotSettings.BranchNamingMode != agentproto.BranchNamingSemantic {
@@ -149,7 +149,7 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 	gotSettings.BranchNamingMode = agentproto.BranchNamingStatic
 	gotSettings.BranchNamePrefix = "dev/"
 	var updated agentproto.WorktreeSettings
-	if _, err := client.Call(ctx, "worktree.settings.update", map[string]any{
+	if err := client.Call(ctx, "worktree.settings.update", map[string]any{
 		"settings": gotSettings,
 	}, &updated); err != nil {
 		t.Fatalf("worktree.settings.update: %v", err)
@@ -168,7 +168,7 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 	var addProjResp struct {
 		Project agentproto.Project `json:"project"`
 	}
-	if _, err := client.Call(ctx, "agent.project.add", map[string]any{
+	if err := client.Call(ctx, "agent.project.add", map[string]any{
 		"name":      "wt-demo",
 		"root_path": repoDir,
 	}, &addProjResp); err != nil {
@@ -178,7 +178,7 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 		Session       agentproto.Session                `json:"session"`
 		SetupSnapshot *agentproto.WorktreeSetupSnapshot `json:"setup_snapshot"`
 	}
-	if _, err := client.Call(ctx, "agent.session.create", map[string]any{
+	if err := client.Call(ctx, "agent.session.create", map[string]any{
 		"project_id": addProjResp.Project.ID,
 		"title":      "WT RPC Test",
 		"attach":     true,
@@ -214,7 +214,7 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 	}
 
 	var cleanReport agentproto.WorktreeCleanupReport
-	if _, err := client.Call(ctx, "worktree.cleanup.run", map[string]any{
+	if err := client.Call(ctx, "worktree.cleanup.run", map[string]any{
 		"dry_run": true,
 	}, &cleanReport); err != nil {
 		t.Fatalf("worktree.cleanup.run: %v", err)

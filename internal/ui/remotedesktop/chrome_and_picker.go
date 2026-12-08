@@ -228,12 +228,12 @@ func (r *Controller) remoteDesktopRetryConnectSessionWithEndpoint(st *remoteDesk
 		}
 		cCtx, cCancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
 		if oldLease != "" && oldSession != "" {
-			_, _ = oldClient.Call(cCtx, "remotehost.control.release", map[string]any{
+			_ = oldClient.Call(cCtx, "remotehost.control.release", map[string]any{
 				"session_id": oldSession, "lease_id": oldLease,
 			}, nil)
 		}
 		if oldSession != "" {
-			_, _ = oldClient.Call(cCtx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
+			_ = oldClient.Call(cCtx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
 		}
 		cCancel()
 		oldClient.Close(context.Background())

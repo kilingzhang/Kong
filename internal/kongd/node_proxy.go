@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -177,8 +178,8 @@ func (s *Server) handleNodeLoopbackHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 
 	targetPath := "/" + strings.TrimLeft(subPath, "/")
-	if strings.HasPrefix(targetPath, "/api/control") {
-		http.Error(w, "forbidden control surface path", http.StatusForbidden)
+	if strings.HasPrefix(targetPath, kongproto.RPCPathPrefix) || targetPath == kongproto.EventsPath {
+		http.Error(w, "forbidden session path", http.StatusForbidden)
 		return
 	}
 	q := r.URL.Query()
@@ -221,7 +222,9 @@ func (s *Server) handleNodeLoopbackHTTP(w http.ResponseWriter, r *http.Request) 
 
 // handleMeshNodeProxyHTTP forwards `/api/mesh/node/<nodeID>/<innerPath...>`
 // from the ingress Server A to target direct peer Server B over PeerHub,
-// supporting HTTP, streaming Range downloads, and WebSocket upgrades (HMR, Device Hub).
+// supporting HTTP, streaming Range downloads, and WebSocket upgrades (HMR,
+// Device Hub, remote desktop host streams, whose datagrams it bridges to the
+// app's datagram channel).
 func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
 	if !s.checkAdmission(p) || !canManageDevice(p) {
@@ -260,6 +263,8 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 			s.handleFSDownloadBinary(w, localReq)
 		case strings.HasPrefix(innerPath, "/api/fs/image"):
 			s.handleFSImagePreview(w, localReq)
+		case innerPath == "/api/host/stream":
+			s.handleHostStream(w, localReq)
 		default:
 			http.Error(w, "forbidden mesh proxy target path", http.StatusForbidden)
 		}
@@ -283,9 +288,20 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 	upstreamPath := innerPath
 
 	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-		forwardRawWebSocket(w, r, cli.DialRaw, "localhost", upstreamPath, r.URL.RawQuery, func(hdr http.Header) {
+		rawQuery := r.URL.RawQuery
+		if upstreamPath == "/api/host/stream" {
+			var endMedia func()
+			var hub *meshconn.DatagramHub
+			if link := s.transports.peerHub.PeerLink(nodeID); link != nil {
+				hub = meshconn.LinkDatagrams(link)
+			}
+			rawQuery, endMedia = s.hostStreamMedia(r, hub)
+			defer endMedia()
+		}
+		forwardRawWebSocket(w, r, cli.DialRaw, "localhost", upstreamPath, rawQuery, func(hdr http.Header) {
 			dummy := &http.Request{Header: hdr}
 			cli.PrepareNodeHTTPRequest(dummy)
+			hdr.Del(kongproto.HeaderClient)
 			hdr.Set(meshForwardedHeader, "1")
 		})
 		return
@@ -310,6 +326,7 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 
 func isAllowedMeshProxyPath(p string) bool {
 	return strings.HasPrefix(p, "/api/node/loopback/") ||
+		p == "/api/host/stream" ||
 		p == "/api/portfwd/tunnel" ||
 		strings.HasPrefix(p, "/api/device-hub/") ||
 		p == "/api/data" ||

@@ -234,12 +234,12 @@ func (s *Controller) RunTargetBinaryRPC(driver, method string, payload any, time
 			return fmt.Errorf("offline")
 		}
 		var out agentproto.ProviderBinaryState
-		_, err := gw.CallServerNode(ctx, sid, method, payload, &out)
+		err := gw.CallServerNode(ctx, sid, method, payload, &out)
 		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			if _, rErr := gw.CallServerNode(refCtx, sid, "provider.binary.status", map[string]any{"driver": driver}, &refreshed); rErr == nil && refreshed.Driver != "" {
+			if rErr := gw.CallServerNode(refCtx, sid, "provider.binary.status", map[string]any{"driver": driver}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 			refCancel()
@@ -411,13 +411,13 @@ func (s *Controller) configureRemoteRuntimePolicies(remoteIDs []string, policy s
 		}
 		snap := snaps[sid]
 		var cOut agentproto.ProviderBinaryState
-		if _, err := gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineCodex, "config": snap.codex}, &cOut); err != nil {
+		if err := gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineCodex, "config": snap.codex}, &cOut); err != nil {
 			return reportErr(err)
 		}
 		var aOut agentproto.ProviderBinaryState
-		_, agyErr := gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineAntigravity, "config": snap.agy}, &aOut)
+		agyErr := gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineAntigravity, "config": snap.agy}, &aOut)
 		var extMap map[string]agentproto.ProviderBinaryState
-		_, extErr := gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{
+		extErr := gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{
 			"driver":               "*",
 			"update_policy":        policy,
 			"check_interval_hours": intervalHours,

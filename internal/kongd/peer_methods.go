@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"strings"
@@ -25,6 +26,21 @@ func (s *Server) registerPeerMethods() {
 			IngressHostID: s.hostID,
 			Nodes:         s.transports.peerHub.meshNodesSnapshot(sameUserManagement(p), !in.StatusOnly, !in.StatusOnly, nil, false),
 		}, nil
+	})
+
+	s.RegisterMethod("mesh.link.status", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+		if !canManageDevice(p) {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Inspecting a mesh link requires an authenticated owner or paired device.")
+		}
+		var in kongproto.MeshLinkStatusInput
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.NodeID) == "" {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "node_id is required")
+		}
+		st, ok := s.meshLinkStatus(in.NodeID)
+		if !ok {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, fmt.Sprintf("mesh node %q not found", in.NodeID))
+		}
+		return st, nil
 	})
 
 	s.RegisterMethod("mesh.links.stats", func(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {

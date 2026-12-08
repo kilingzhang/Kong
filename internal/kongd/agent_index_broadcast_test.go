@@ -25,13 +25,13 @@ func TestAgentSessionIndexBroadcast(t *testing.T) {
 		ArchivedSessions: []agentproto.Session{{ID: "archive", ProjectID: "project", ArchivedAt: &stamp}},
 	}
 	server.publishAgentIndex(initial)
-	legacy := newControlConn(nil, 0, kongproto.Principal{}, nil)
-	modern := newControlConn(nil, 0, kongproto.Principal{}, nil, kongproto.FeatureAgentIndexDelta)
-	server.clients = map[string]*clientState{"legacy": {ActiveConn: legacy}, "delta": {ActiveConn: modern}}
+	legacy := newTestConn("legacy", kongproto.Principal{}, nil)
+	modern := newTestConn("delta", kongproto.Principal{}, nil, kongproto.FeatureAgentIndexDelta)
+	server.clients = map[string]*clientState{"legacy": legacy.cl, "delta": modern.cl}
 
 	updated := initial.Sessions[1]
 	updated.SideChat = &agentproto.SideChatState{ContextDigest: "private context"}
-	if !server.publishAgentSessionIndex(updated, 11) || len(legacy.outCh) != 0 || len(modern.outCh) != 0 {
+	if !server.publishAgentSessionIndex(updated, 11) || legacy.queued() != 0 || modern.queued() != 0 {
 		t.Fatal("an internal-only change must advance the revision without an event")
 	}
 	updated.UpdatedAt = 3
@@ -80,24 +80,23 @@ func TestAgentSessionIndexBroadcast(t *testing.T) {
 		t.Fatal("a gap or a same-revision update requires the full snapshot")
 	}
 	if !server.publishAgentSessionIndex(updated, 11) || server.publishAgentSessionIndex(agentproto.Session{ID: "unknown"}, 13) ||
-		len(modern.outCh) != 0 || len(legacy.outCh) != 0 {
+		modern.queued() != 0 || legacy.queued() != 0 {
 		t.Fatal("stale and unknown rows must not be broadcast")
 	}
 }
 
-func readAgentIndexEvent(t *testing.T, cc *controlConn, wantType string, payload any) {
+func readAgentIndexEvent(t *testing.T, cc *testConn, wantType string, payload any) {
 	t.Helper()
-	select {
-	case raw := <-cc.outCh:
-		var event kongproto.EventMessage
-		if err := json.Unmarshal(raw, &event); err != nil || event.Payload.Type != wantType {
-			t.Fatalf("expected event %s, got %s: %v", wantType, raw, err)
-		}
-		if err := json.Unmarshal(event.Payload.Payload, payload); err != nil {
-			t.Fatal(err)
-		}
-	default:
+	raw, ok := cc.recv(0)
+	if !ok {
 		t.Fatalf("missing event %s", wantType)
+	}
+	var event kongproto.EventMessage
+	if err := json.Unmarshal(raw, &event); err != nil || event.Payload.Type != wantType {
+		t.Fatalf("expected event %s, got %s: %v", wantType, raw, err)
+	}
+	if err := json.Unmarshal(event.Payload.Payload, payload); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -117,7 +117,7 @@ func (s *Server) relayBrowserHost(ctx context.Context, p kongproto.Principal, re
 // reaches kongd over the unix socket. Pages never go to a remote client.
 func (s *Server) localAppClientLocked() *clientState {
 	for _, cl := range s.clients {
-		if cl.ActiveConn != nil && cl.Info != nil && cl.Info.Kind == "app" && cl.Principal.Transport == "unix" {
+		if cl.connected() && cl.Info != nil && cl.Info.Kind == "app" && cl.Principal.Transport == "unix" {
 			return cl
 		}
 	}

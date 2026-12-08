@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"log"
 	"os"
 	"path/filepath"
@@ -63,7 +64,7 @@ func TestExternalImportListAndSelectiveSyncRPC(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 
-	peer := &controlConn{outCh: make(chan []byte, 32)}
+	peer := newTestConn("test-peer", kongproto.Principal{}, nil).cl
 	call := func(method string, payload any) json.RawMessage {
 		t.Helper()
 		raw, _ := json.Marshal(payload)

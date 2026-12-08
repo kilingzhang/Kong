@@ -615,7 +615,7 @@ func TestSSHTunnelForwardAndZeroReauthStdioAndInstall(t *testing.T) {
 
 		// Open a binary `kong.terminal.v1` PTY stream over the SSH tunnel and verify live echo!
 		var created kongproto.SessionInfo
-		if _, err := cliFwd.Call(ctx, "terminal.create", kongproto.CreateParams{
+		if err := cliFwd.Call(ctx, "terminal.create", kongproto.CreateParams{
 			Cols: 80,
 			Rows: 24,
 		}, &created); err != nil {
@@ -652,7 +652,7 @@ func TestSSHTunnelForwardAndZeroReauthStdioAndInstall(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("timed out waiting for PTY output over ssh://")
 		}
-		_, _ = cliFwd.Call(ctx, "terminal.kill", map[string]any{"terminal_id": created.ID}, nil)
+		_ = cliFwd.Call(ctx, "terminal.kill", map[string]any{"terminal_id": created.ID}, nil)
 		cliFwd.Close(ctx)
 
 		// 2. Now start a SECOND sshd with `AllowStreamLocalForwarding no` and verify automatic

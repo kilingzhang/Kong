@@ -98,7 +98,7 @@ func remoteExecCommand(target cliTarget, args []string, stdin io.Reader, out, er
 	}
 	var result agentproto.CapabilityInvokeResult
 	req := agentproto.CapabilityInvokeRequest{Name: remoteExecToolName, Domain: "remote", Action: "exec", Args: rawArgs}
-	if _, err := client.Call(ctx, "capability.invoke", req, &result); err != nil {
+	if err := client.Call(ctx, "capability.invoke", req, &result); err != nil {
 		fmt.Fprintln(errOut, err)
 		return remoteExecRPCExitCode(err)
 	}
@@ -384,7 +384,7 @@ func remoteTrustCommand(target cliTarget, args []string, trusted bool, out, errO
 	defer client.Close(context.Background())
 
 	var res remoteTrustCLIOutput
-	if _, err := client.Call(ctx, "remote.trust", input, &res); err != nil {
+	if err := client.Call(ctx, "remote.trust", input, &res); err != nil {
 		fmt.Fprintln(errOut, err)
 		return remoteExecRPCExitCode(err)
 	}

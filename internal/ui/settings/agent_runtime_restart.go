@@ -66,7 +66,7 @@ func (s *Controller) runProviderRuntimeRestart(driver string, force bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var resp agentproto.ProviderRuntimeRestartResponse
-		_, err := gw.CallServerNode(ctx, sid, "provider.runtime.restart", map[string]any{
+		err := gw.CallServerNode(ctx, sid, "provider.runtime.restart", map[string]any{
 			"driver": driver,
 			"force":  force,
 		}, &resp)

@@ -37,12 +37,9 @@ func TestDeviceLabelsPersistRestartNoopAndLegacyConfig(t *testing.T) {
 	server := openDeviceInventoryTestServer(t, root, "node-a")
 	registrar := &meshRegistrar{wake: make(chan struct{}, 1)}
 	server.meshSync.meshRegistrar = registrar
-	local := newControlConn(nil, 1, kongproto.Principal{}, nil)
-	peer := newControlConn(nil, 1, kongproto.Principal{}, nil)
-	server.clients = map[string]*clientState{
-		"local": {ActiveConn: local},
-		"peer":  {ActiveConn: peer, Info: &kongproto.ClientSelfInfo{Kind: "mesh_peer"}},
-	}
+	local := newTestConn("local", kongproto.Principal{}, nil)
+	peer := newTestConn("peer", kongproto.Principal{}, &kongproto.ClientSelfInfo{Kind: "mesh_peer"})
+	server.clients = map[string]*clientState{"local": local.cl, "peer": peer.cl}
 	server.mu.Lock()
 	before := server.currentNodeCardLocked()
 	server.mu.Unlock()
@@ -59,16 +56,15 @@ func TestDeviceLabelsPersistRestartNoopAndLegacyConfig(t *testing.T) {
 	default:
 		t.Fatal("label change did not wake mesh publisher")
 	}
-	for _, connection := range []*controlConn{local, peer} {
-		select {
-		case raw := <-connection.outCh:
-			var event kongproto.EventMessage
-			var published kongproto.NodeCard
-			if json.Unmarshal(raw, &event) != nil || event.Payload.Type != "node_card_changed" || json.Unmarshal(event.Payload.Payload, &published) != nil || !reflect.DeepEqual(published.Labels, card.Labels) {
-				t.Fatalf("invalid mesh card event: %s", raw)
-			}
-		default:
+	for _, connection := range []*testConn{local, peer} {
+		raw, ok := connection.recv(0)
+		if !ok {
 			t.Fatal("label change was not broadcast immediately")
+		}
+		var event kongproto.EventMessage
+		var published kongproto.NodeCard
+		if json.Unmarshal(raw, &event) != nil || event.Payload.Type != "node_card_changed" || json.Unmarshal(event.Payload.Payload, &published) != nil || !reflect.DeepEqual(published.Labels, card.Labels) {
+			t.Fatalf("invalid mesh card event: %s", raw)
 		}
 	}
 	stored, _, err := server.db.GetConfig(server.deviceLabelsKey())
@@ -83,7 +79,7 @@ func TestDeviceLabelsPersistRestartNoopAndLegacyConfig(t *testing.T) {
 		t.Fatalf("identical update changed card: %+v, %v", noop, err)
 	}
 	storedAgain, _, err := server.db.GetConfig(server.deviceLabelsKey())
-	if err != nil || !reflect.DeepEqual(stored, storedAgain) || len(registrar.wake) != 0 || len(local.outCh) != 0 || len(peer.outCh) != 0 {
+	if err != nil || !reflect.DeepEqual(stored, storedAgain) || len(registrar.wake) != 0 || local.queued() != 0 || peer.queued() != 0 {
 		t.Fatal("identical update wrote storage or woke publisher")
 	}
 	if err := server.db.Close(); err != nil {

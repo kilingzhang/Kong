@@ -413,7 +413,7 @@ func (r *Controller) runSessionReconnectWait(args rdReconnectWaitArgs) {
 func (r *Controller) tryFastStreamRecover(gen, seq uint64, client *kongrpc.Client) bool {
 	pCtx, pCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	var probe kongproto.RemoteHostStatus
-	_, pErr := client.Call(pCtx, "remotehost.status", map[string]any{}, &probe)
+	pErr := client.Call(pCtx, "remotehost.status", map[string]any{}, &probe)
 	pCancel()
 	if pErr != nil {
 		return false
@@ -466,7 +466,7 @@ func (r *Controller) tryFastStreamRecover(gen, seq uint64, client *kongrpc.Clien
 		var tRes struct {
 			Ticket string `json:"ticket"`
 		}
-		_, tErr := client.Call(rCtx, "remotehost.ticket", map[string]any{"session_id": prevSessionID}, &tRes)
+		tErr := client.Call(rCtx, "remotehost.ticket", map[string]any{"session_id": prevSessionID}, &tRes)
 		if tErr == nil && tRes.Ticket != "" {
 			if stream, dErr := client.DialHostStream(rCtx, prevSessionID, tRes.Ticket); dErr == nil {
 				rCancel()
@@ -484,7 +484,7 @@ func (r *Controller) tryFastStreamRecover(gen, seq uint64, client *kongrpc.Clien
 		var dOut struct {
 			Displays []kongproto.RemoteHostDisplay `json:"displays"`
 		}
-		if _, dErr := client.Call(dCtx, "remotehost.displays", map[string]any{}, &dOut); dErr == nil && len(dOut.Displays) > 0 {
+		if dErr := client.Call(dCtx, "remotehost.displays", map[string]any{}, &dOut); dErr == nil && len(dOut.Displays) > 0 {
 			refreshedDisplays = dOut.Displays
 		}
 		dCancel()

@@ -19,8 +19,8 @@ const LocalServerID = "local"
 // paired gateway). Every RPC, stream, and mesh-routed event passes through this
 // interface; pure UI tests inject an in-memory FakeGateway with zero processes or disk.
 type Client interface {
-	CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error)
-	CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error)
+	CallNode(ctx context.Context, nodeID, method string, params any, out any) error
+	CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, error)
 	Bootstrap(ctx context.Context) (kongrpc.BootstrapOutput, error)
 	DialRaw(ctx context.Context) (net.Conn, error)
 	PrepareNodeHTTPRequest(req *http.Request)
@@ -64,16 +64,16 @@ func (g *realGatewayClient) normalizeTargetNode(nodeID string) string {
 	return n
 }
 
-func (g *realGatewayClient) CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error) {
+func (g *realGatewayClient) CallNode(ctx context.Context, nodeID, method string, params any, out any) error {
 	if g == nil || g.cli == nil {
-		return 0, errors.New("gateway is not connected")
+		return errors.New("gateway is not connected")
 	}
 	return g.cli.CallNode(ctx, g.normalizeTargetNode(nodeID), method, params, out)
 }
 
-func (g *realGatewayClient) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error) {
+func (g *realGatewayClient) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, error) {
 	if g == nil || g.cli == nil {
-		return nil, 0, errors.New("gateway is not connected")
+		return nil, errors.New("gateway is not connected")
 	}
 	return g.cli.CallNodeRaw(ctx, g.normalizeTargetNode(nodeID), method, params)
 }
@@ -82,7 +82,7 @@ func (g *realGatewayClient) Bootstrap(ctx context.Context) (kongrpc.BootstrapOut
 	if g == nil || g.cli == nil {
 		return kongrpc.BootstrapOutput{}, errors.New("gateway is not connected")
 	}
-	out, _, err := g.cli.Bootstrap(ctx)
+	out, err := g.cli.Bootstrap(ctx)
 	if err != nil {
 		return kongrpc.BootstrapOutput{}, err
 	}

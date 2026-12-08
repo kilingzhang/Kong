@@ -459,7 +459,7 @@ func (h *voiceHost) CanOpenInLocalHostShell(serverID string) bool {
 func (h *voiceHost) HasControlBackendFor(serverID string) bool {
 	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
-func (h *voiceHost) CallServerNode(ctx context.Context, serverID, method string, in, out any) (uint64, error) {
+func (h *voiceHost) CallServerNode(ctx context.Context, serverID, method string, in, out any) error {
 	return h.a.gwMgr().CallServerNode(ctx, serverID, method, in, out)
 }
 func (h *voiceHost) FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error) {

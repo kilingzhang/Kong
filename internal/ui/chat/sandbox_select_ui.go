@@ -97,7 +97,7 @@ func (a *Controller) ensureRuntimeModeLimitsAsync(serverID, engine, cwd string) 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var resp agentproto.RuntimeModeLimitsResponse
-		_, err := a.gwMgr.CallServerNode(ctx, sid, "provider.runtime_mode_limits", map[string]any{
+		err := a.gwMgr.CallServerNode(ctx, sid, "provider.runtime_mode_limits", map[string]any{
 			"driver": norm,
 			"cwd":    cleanCwd,
 		}, &resp)

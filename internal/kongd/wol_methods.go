@@ -37,9 +37,9 @@ func newWOLModule() *wolModule {
 	}
 }
 
-func (m *wolModule) Name() string          { return "wol" }
+func (m *wolModule) Name() string           { return "wol" }
 func (m *wolModule) Register(*Server) error { return nil }
-func (m *wolModule) Close() error          { return nil }
+func (m *wolModule) Close() error           { return nil }
 
 func (m *wolModule) senders() (wolSendPacketFunc, wolLocalTargetsFunc) {
 	m.mu.Lock()
@@ -474,7 +474,7 @@ func (s *Server) relayWOLWakeViaPeerHub(
 	for _, helper := range helpers {
 		relayCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		var out meshWOLWakeResult
-		_, err := helper.client.Call(relayCtx, "mesh.wol.wake", relayReq, &out)
+		err := helper.client.Call(relayCtx, "mesh.wol.wake", relayReq, &out)
 		cancel()
 		if err == nil {
 			out.RelayedVia = helper.id

@@ -19,43 +19,43 @@ import (
 
 func (c *Client) FSRead(ctx context.Context, in FSReadInput) (FSReadOutput, error) {
 	var out FSReadOutput
-	_, err := c.Call(ctx, "fs.read", in, &out)
+	err := c.Call(ctx, "fs.read", in, &out)
 	return out, err
 }
 
 func (c *Client) FSGitDiff(ctx context.Context, in FSGitDiffInput) (FSGitDiffOutput, error) {
 	var out FSGitDiffOutput
-	_, err := c.Call(ctx, "fs.git_diff", in, &out)
+	err := c.Call(ctx, "fs.git_diff", in, &out)
 	return out, err
 }
 
 func (c *Client) FSGitSummary(ctx context.Context, in FSGitSummaryInput) (FSGitSummaryOutput, error) {
 	var out FSGitSummaryOutput
-	_, err := c.Call(ctx, "fs.git_summary", in, &out)
+	err := c.Call(ctx, "fs.git_summary", in, &out)
 	return out, err
 }
 
 func (c *Client) FSGitBranches(ctx context.Context, path string) (FSGitBranchesOutput, error) {
 	var out FSGitBranchesOutput
-	_, err := c.Call(ctx, "fs.git_branches", FSGitBranchesInput{Path: path}, &out)
+	err := c.Call(ctx, "fs.git_branches", FSGitBranchesInput{Path: path}, &out)
 	return out, err
 }
 
 func (c *Client) FSGitCheckout(ctx context.Context, in FSGitCheckoutInput) (FSGitCheckoutOutput, error) {
 	var out FSGitCheckoutOutput
-	_, err := c.Call(ctx, "fs.git_checkout", in, &out)
+	err := c.Call(ctx, "fs.git_checkout", in, &out)
 	return out, err
 }
 
 func (c *Client) FSGitAction(ctx context.Context, in FSGitActionInput) (FSGitActionOutput, error) {
 	var out FSGitActionOutput
-	_, err := c.Call(ctx, "fs.git_action", in, &out)
+	err := c.Call(ctx, "fs.git_action", in, &out)
 	return out, err
 }
 
 func (c *Client) FSGitPullRequests(ctx context.Context, path string) (FSGitPullRequestsOutput, error) {
 	var out FSGitPullRequestsOutput
-	_, err := c.Call(ctx, "fs.git_prs", FSGitPullRequestsInput{Path: path}, &out)
+	err := c.Call(ctx, "fs.git_prs", FSGitPullRequestsInput{Path: path}, &out)
 	return out, err
 }
 
@@ -76,7 +76,7 @@ func (c *Client) tryBinaryUploadNode(ctx context.Context, nodeID, filename, mime
 	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	hc, baseURL := c.pooledMediaHTTPClient()
-	u := strings.TrimRight(baseURL, "/") + meshNodePathPrefix(nodeID) + "/api/fs/upload?filename=" + url.QueryEscape(filename)
+	u := strings.TrimRight(baseURL, "/") + c.nodePathPrefix(nodeID) + "/api/fs/upload?filename=" + url.QueryEscape(filename)
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, u, body)
 	if err != nil {
 		return "", false, err
@@ -133,8 +133,13 @@ func (c *Client) attachClientHTTPHeaders(req *http.Request) {
 	}
 }
 
-func meshNodePathPrefix(nodeID string) string {
+// nodePathPrefix is the path prefix of a file request for nodeID, or for a
+// node client's node when nodeID is empty.
+func (c *Client) nodePathPrefix(nodeID string) string {
 	n := strings.TrimSpace(nodeID)
+	if n == "" {
+		n = c.Node()
+	}
 	if n == "" || strings.EqualFold(n, "local") || strings.EqualFold(n, "self") {
 		return ""
 	}
@@ -163,7 +168,7 @@ func (c *Client) DownloadNodeImagePreview(ctx context.Context, nodeID, remotePat
 	if quality > 0 {
 		q.Set("q", strconv.Itoa(quality))
 	}
-	u := strings.TrimRight(baseURL, "/") + meshNodePathPrefix(nodeID) + "/api/fs/image?" + q.Encode()
+	u := strings.TrimRight(baseURL, "/") + c.nodePathPrefix(nodeID) + "/api/fs/image?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return ImagePreviewMeta{}, false, err
@@ -266,7 +271,7 @@ func (c *Client) DownloadNodeFileStream(ctx context.Context, nodeID, remotePath 
 		return 0, ErrNotConnected
 	}
 	hc, baseURL := c.pooledMediaHTTPClient()
-	u := strings.TrimRight(baseURL, "/") + meshNodePathPrefix(nodeID) + "/api/fs/download?path=" + url.QueryEscape(remotePath)
+	u := strings.TrimRight(baseURL, "/") + c.nodePathPrefix(nodeID) + "/api/fs/download?path=" + url.QueryEscape(remotePath)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return 0, err
@@ -304,7 +309,7 @@ func (c *Client) QueryNodeResumableUploadOffset(ctx context.Context, nodeID, upl
 	defer cancel()
 	hc, baseURL := c.pooledMediaHTTPClient()
 	u := fmt.Sprintf("%s%s/api/fs/upload?upload_id=%s&filename=%s",
-		strings.TrimRight(baseURL, "/"), meshNodePathPrefix(nodeID), url.QueryEscape(uploadID), url.QueryEscape(filename))
+		strings.TrimRight(baseURL, "/"), c.nodePathPrefix(nodeID), url.QueryEscape(uploadID), url.QueryEscape(filename))
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodHead, u, nil)
 	if err != nil {
 		return 0, err
@@ -371,7 +376,7 @@ func (c *Client) UploadNodeFileResumable(ctx context.Context, nodeID, localPath,
 	}
 	q.Set("offset", strconv.FormatInt(offset, 10))
 	q.Set("final", "1")
-	u := strings.TrimRight(baseURL, "/") + meshNodePathPrefix(nodeID) + "/api/fs/upload?" + q.Encode()
+	u := strings.TrimRight(baseURL, "/") + c.nodePathPrefix(nodeID) + "/api/fs/upload?" + q.Encode()
 	req, err := http.NewRequestWithContext(upCtx, http.MethodPost, u, f)
 	if err != nil {
 		return FSUploadAttachmentOutput{}, err
@@ -411,7 +416,7 @@ func (c *Client) UploadAttachmentBytes(ctx context.Context, filename, mime strin
 	}
 	if len(data) == 0 {
 		var out FSUploadAttachmentOutput
-		_, err := c.Call(ctx, "fs.upload_attachment", FSUploadAttachmentInput{
+		err := c.Call(ctx, "fs.upload_attachment", FSUploadAttachmentInput{
 			Filename: filename,
 			Mime:     mime,
 			Offset:   0,
@@ -427,7 +432,7 @@ func (c *Client) UploadAttachmentBytes(ctx context.Context, filename, mime strin
 		}
 		eof := end == len(data)
 		var out FSUploadAttachmentOutput
-		_, err := c.Call(ctx, "fs.upload_attachment", FSUploadAttachmentInput{
+		err := c.Call(ctx, "fs.upload_attachment", FSUploadAttachmentInput{
 			UploadID: uploadID,
 			Filename: filename,
 			Mime:     mime,
@@ -473,7 +478,7 @@ func (c *Client) UploadNodeAttachmentFile(ctx context.Context, nodeID, localPath
 	target := strings.TrimSpace(nodeID)
 	if totalSize == 0 {
 		var out FSUploadAttachmentOutput
-		_, err := c.CallNode(ctx, target, "fs.upload_attachment", FSUploadAttachmentInput{
+		err := c.CallNode(ctx, target, "fs.upload_attachment", FSUploadAttachmentInput{
 			Filename: filename,
 			Mime:     mime,
 			Offset:   0,
@@ -511,7 +516,7 @@ func (c *Client) UploadNodeAttachmentFile(ctx context.Context, nodeID, localPath
 		}
 		isLast := eof || offset+int64(n) >= totalSize
 		var out FSUploadAttachmentOutput
-		_, err := c.CallNode(ctx, target, "fs.upload_attachment", FSUploadAttachmentInput{
+		err := c.CallNode(ctx, target, "fs.upload_attachment", FSUploadAttachmentInput{
 			UploadID: uploadID,
 			Filename: filename,
 			Mime:     mime,

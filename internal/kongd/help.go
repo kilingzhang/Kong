@@ -23,7 +23,8 @@ func (s *Server) allMethodDocs() []kongproto.MethodDoc {
 
 func (s *Server) buildHelpObject() map[string]any {
 	return map[string]any{
-		"protocol":            kongproto.ControlProtocol,
+		"rpc_path":            kongproto.RPCPathPrefix + "<method>",
+		"events_path":         kongproto.EventsPath,
 		"api_min_revision":    kongproto.MinAPIRevision,
 		"api_server_revision": kongproto.CurrentAPIRevision,
 		"methods":             s.allMethodDocs(),
@@ -33,7 +34,8 @@ func (s *Server) buildHelpObject() map[string]any {
 func (s *Server) renderLLMsTxt() string {
 	var b strings.Builder
 	b.WriteString("# Kong Server API Reference\n\n")
-	fmt.Fprintf(&b, "- Control WebSocket: `GET /api/control` (subprotocol `%s`, API revisions `%d..%d`)\n", kongproto.ControlProtocol, kongproto.MinAPIRevision, kongproto.CurrentAPIRevision)
+	fmt.Fprintf(&b, "- Requests: `POST %s<method>` with the params as JSON; the reply is the result as JSON, or an error object with `code`, `message` and `status`. Header `%s` names the mesh node.\n", kongproto.RPCPathPrefix, kongproto.HeaderNode)
+	fmt.Fprintf(&b, "- Events: `POST %s` with `{\"client_id\": ...}`; the reply streams one JSON value per line, a welcome first.\n\n", kongproto.EventsPath)
 
 	b.WriteString("## Control Methods\n\n")
 	for _, m := range s.allMethodDocs() {

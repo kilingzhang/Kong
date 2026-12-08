@@ -142,7 +142,7 @@ func (g *Manager) AgentCachedFileExistsForServer(serverID, absPath string) (exis
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), remoteCodeLinkStatTimeout)
 		var st kongrpc.FSStatOutput
-		_, err := g.CallServerNode(ctx, sid, "fs.stat", kongrpc.FSStatInput{Path: absPath}, &st)
+		err := g.CallServerNode(ctx, sid, "fs.stat", kongrpc.FSStatInput{Path: absPath}, &st)
 		cancel()
 
 		finish := func() {
@@ -241,7 +241,7 @@ type nodeReadChunk struct {
 
 func (g *Manager) readNodeChunk(ctx context.Context, serverID, path string, offset int64, limit int) nodeReadChunk {
 	var out kongrpc.FSReadOutput
-	if _, err := g.CallServerNode(ctx, serverID, "fs.read", kongrpc.FSReadInput{
+	if err := g.CallServerNode(ctx, serverID, "fs.read", kongrpc.FSReadInput{
 		Path:   path,
 		Offset: offset,
 		Limit:  limit,
@@ -371,7 +371,7 @@ func (g *Manager) StreamNodeFileViaFSRead(ctx context.Context, serverID, path st
 			reqLimit = int(rem)
 		}
 		var out kongrpc.FSReadOutput
-		_, err := g.CallServerNode(ctx, serverID, "fs.read", kongrpc.FSReadInput{
+		err := g.CallServerNode(ctx, serverID, "fs.read", kongrpc.FSReadInput{
 			Path:   path,
 			Offset: offset,
 			Limit:  reqLimit,

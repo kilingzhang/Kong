@@ -198,10 +198,10 @@ func (h *devicesHost) RunServerOperation(work func(context.Context, *kongrpc.Cli
 func (h *devicesHost) ActiveKongdClient() *kongrpc.Client { return h.a.activeKongdClient() }
 func (h *devicesHost) Gateway() gateway.Client            { return h.a.gateway() }
 func (h *devicesHost) CallNodeRaw(ctx context.Context, target, method string, params any) (json.RawMessage, error) {
-	raw, _, err := h.a.gwMgr().CallNodeRaw(ctx, target, method, params)
+	raw, err := h.a.gwMgr().CallNodeRaw(ctx, target, method, params)
 	return raw, err
 }
-func (h *devicesHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+func (h *devicesHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
 	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
 }
 func (h *devicesHost) ActiveGatewaySummary() (id, label, route string, rttMs int64, connected bool) {
@@ -682,7 +682,7 @@ func (a *app) addRemoteProjectForBlock(serverID, remotePath, bindBlockID string)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		raw, _, err := a.gwMgr().CallNodeRaw(ctx, sid, "agent.project.add", map[string]any{
+		raw, err := a.gwMgr().CallNodeRaw(ctx, sid, "agent.project.add", map[string]any{
 			"name":      baseName,
 			"root_path": cleanPath,
 		})

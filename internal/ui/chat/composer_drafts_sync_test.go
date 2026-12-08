@@ -36,25 +36,25 @@ func (c *draftSyncGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOu
 	return kongrpc.BootstrapOutput{}, nil
 }
 
-func (c *draftSyncGatewayClient) CallNode(ctx context.Context, nodeID, method string, params, out any) (uint64, error) {
-	raw, _, err := c.CallNodeRaw(ctx, nodeID, method, params)
+func (c *draftSyncGatewayClient) CallNode(ctx context.Context, nodeID, method string, params, out any) error {
+	raw, err := c.CallNodeRaw(ctx, nodeID, method, params)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if out != nil && len(raw) > 0 && string(raw) != "null" {
 		if uErr := json.Unmarshal(raw, out); uErr != nil {
-			return 0, uErr
+			return uErr
 		}
 	}
-	return 1, nil
+	return nil
 }
 
-func (c *draftSyncGatewayClient) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error) {
+func (c *draftSyncGatewayClient) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, error) {
 	if c.callFn == nil {
-		return nil, 1, nil
+		return nil, nil
 	}
 	raw, err := c.callFn(ctx, nodeID, method, params)
-	return raw, 1, err
+	return raw, err
 }
 
 type draftSyncGatewayHost struct {

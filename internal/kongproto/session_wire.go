@@ -1,0 +1,190 @@
+package kongproto
+
+import (
+	"context"
+	"errors"
+	"net/http"
+)
+
+// Session protocol: every request is one HTTP/1.1 exchange on its own stream
+// (a link stream or a local socket connection), and a client's events arrive
+// on one long-lived events stream that resumes from its cursor.
+//
+// A request is `POST /api/rpc/<method>` with the params as its JSON body. The
+// reply is 200 with the result as JSON, or an error status with an APIError.
+// Closing the stream cancels the request on every hop.
+const (
+	RPCPathPrefix = "/api/rpc/"
+	EventsPath    = "/api/events"
+
+	// MaxRequestBytes bounds the params of one request.
+	MaxRequestBytes = 16 << 20
+)
+
+// Request headers.
+const (
+	// HeaderBudgetMs is the time the caller still waits for the reply, in
+	// milliseconds. It shrinks at every hop; the handler's context ends with it.
+	HeaderBudgetMs = "Kong-Budget-Ms"
+	// HeaderLane names the lane the request travels in.
+	HeaderLane = "Kong-Lane"
+	// HeaderClient names the calling client, whose events stream receives
+	// what the request subscribes to.
+	HeaderClient = "Kong-Client"
+	// HeaderNode names the mesh node the request is for; empty is the server
+	// that receives it.
+	HeaderNode = "Kong-Node"
+	// HeaderForwarded marks a request a server forwarded for one of its
+	// clients. A forwarded request runs as an external caller and is never
+	// forwarded again.
+	HeaderForwarded = "Kong-Forwarded"
+	// HeaderOmitIndex carries a forwarded caller's opt-in to mutation replies
+	// without the full agent index.
+	HeaderOmitIndex = "Kong-Omit-Index"
+)
+
+// Transport error codes. These are the only errors the session layer itself
+// produces; everything else comes from the handler.
+const (
+	ErrCodeDeadlineExceeded  = "deadline_exceeded"
+	ErrCodeCancelled         = "cancelled"
+	ErrCodeLinkLost          = "link_lost"
+	ErrCodeRestarting        = "restarting"
+	ErrCodeOverloaded        = "overloaded"
+	ErrCodeUnsupportedByPeer = "unsupported_by_peer"
+	ErrCodeUpdateRequired    = "update_required"
+)
+
+// IsTransportErrorCode reports whether code is one of the transport errors.
+func IsTransportErrorCode(code string) bool {
+	switch code {
+	case ErrCodeDeadlineExceeded, ErrCodeCancelled, ErrCodeLinkLost, ErrCodeRestarting,
+		ErrCodeOverloaded, ErrCodeUnsupportedByPeer, ErrCodeUpdateRequired:
+		return true
+	}
+	return false
+}
+
+// ErrDeadlineExceeded is the APIError a caller gets when its deadline passed.
+func ErrDeadlineExceeded(msg string) *APIError {
+	return &APIError{Code: ErrCodeDeadlineExceeded, Status: http.StatusGatewayTimeout, Message: msg}
+}
+
+// ErrLinkLost is the APIError a caller gets when the stream to the other
+// device broke before the reply.
+func ErrLinkLost(msg string) *APIError {
+	return &APIError{Code: ErrCodeLinkLost, Status: http.StatusBadGateway, Message: msg}
+}
+
+// EventsOpen is the body of `POST /api/events`, which opens (or reopens) the
+// events stream of a client. The reply streams one JSON value per line:
+// an EventsWelcome first, then EventMessage frames with increasing seq, and an
+// EventsReset whenever events had to be dropped.
+type EventsOpen struct {
+	// ClientID is chosen by the client and kept for its whole life.
+	ClientID string `json:"client_id"`
+	// Cursor is the seq of the last event the client received; 0 on first
+	// open.
+	Cursor uint64 `json:"cursor,omitempty"`
+	// Epoch is the welcome epoch the cursor belongs to.
+	Epoch         string              `json:"epoch,omitempty"`
+	Info          *ClientSelfInfo     `json:"info,omitempty"`
+	Features      []string            `json:"features,omitempty"`
+	PairingDevice *PairingDeviceProof `json:"pairing_device,omitempty"`
+}
+
+// EventsWelcome is the first frame of an events stream.
+type EventsWelcome struct {
+	Type     string `json:"type"` // "welcome"
+	ClientID string `json:"client_id"`
+	// Epoch changes whenever the server lost the client's state (a restart,
+	// or the client was away longer than its grace period). A client whose
+	// epoch changed must fetch its state again.
+	Epoch string `json:"epoch"`
+	// Resumed is true when every event after the cursor follows; false means
+	// events were lost and the client must fetch its state again.
+	Resumed bool `json:"resumed"`
+	// Seq is the seq the stream continues after: the cursor when resumed,
+	// otherwise the newest seq the server had. The client takes it as its
+	// cursor.
+	Seq        uint64   `json:"seq"`
+	InstanceID string   `json:"instance_id,omitempty"`
+	Features   []string `json:"features,omitempty"`
+}
+
+// EventsReset is sent in place of events that had to be dropped for a client
+// that did not keep up. The client must fetch its state again.
+type EventsReset struct {
+	Type string `json:"type"` // "reset"
+}
+
+// Frame types on an events stream.
+const (
+	EventsFrameWelcome = "welcome"
+	EventsFrameEvent   = "event"
+	EventsFrameReset   = "reset"
+)
+
+// Is lets errors.Is match a deadline or cancel the session layer reported
+// against the context errors callers already check for.
+func (e *APIError) Is(target error) bool {
+	if e == nil {
+		return false
+	}
+	switch target {
+	case context.DeadlineExceeded:
+		return e.Code == ErrCodeDeadlineExceeded
+	case context.Canceled:
+		return e.Code == ErrCodeCancelled
+	}
+	return false
+}
+
+// AsAPIError returns err as an APIError when it is one.
+func AsAPIError(err error) (*APIError, bool) {
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr != nil {
+		return apiErr, true
+	}
+	return nil, false
+}
+
+// IsLinkLost reports whether err is a request that failed because its link
+// or stream went away.
+func IsLinkLost(err error) bool {
+	apiErr, ok := AsAPIError(err)
+	return ok && apiErr.Code == ErrCodeLinkLost
+}
+
+// Media from another device reaches an app on a computer through its
+// server's link to that device. The app opens one datagram channel on its
+// local link: `POST /api/link/datagrams` upgraded to LinkDatagramsProtocol,
+// then datagrams both ways, each a 2-byte big-endian length and the bytes.
+// The server passes the datagrams of each media session (by its tag) between
+// the channel and the link the session's host stream went out on.
+const (
+	LinkDatagramsPath     = "/api/link/datagrams"
+	LinkDatagramsProtocol = "kong-datagrams"
+)
+
+// EventMeshLinkChanged reports the server's link to another device: when it
+// comes up or goes down, switches path, or its delay or loss moves.
+const EventMeshLinkChanged = "mesh_link_changed"
+
+// MeshLinkStatus is the server's link to one device, the payload of
+// EventMeshLinkChanged and the reply of mesh.link.status.
+type MeshLinkStatus struct {
+	NodeID    string `json:"node_id,omitempty"`
+	DeviceKey string `json:"device_key"`
+	// State is "connecting", "up", "restarting", "update_required" or "down".
+	State string `json:"state"`
+	// Path is "direct", "tailnet" or "relay" while the link is up.
+	Path         string `json:"path,omitempty"`
+	RTTMs        int64  `json:"rtt_ms,omitempty"`
+	LossPermille int64  `json:"loss_permille,omitempty"`
+}
+
+// MeshLinkStatusInput names the device of mesh.link.status.
+type MeshLinkStatusInput struct {
+	NodeID string `json:"node_id"`
+}

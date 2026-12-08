@@ -62,8 +62,8 @@ func (f *fakeHost) ConfigureDeviceViewerBridge(string, func(string, nodebridge.D
 func (f *fakeHost) EnsureDeviceViewerURL(nodebridge.DeviceViewerParams) (string, error) {
 	return "", nil
 }
-func (f *fakeHost) CallServerNode(context.Context, string, string, any, any) (uint64, error) {
-	return 0, context.Canceled
+func (f *fakeHost) CallServerNode(context.Context, string, string, any, any) error {
+	return context.Canceled
 }
 func (f *fakeHost) QueueToast(kind, title, body string) {
 	f.toasts = append(f.toasts, kind+":"+title+":"+body)

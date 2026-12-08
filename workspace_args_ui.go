@@ -210,7 +210,7 @@ func (h *threadDetailsHost) PostHubUIUpdate(fn func())  { h.a.postHubUIUpdate(fn
 func (h *threadDetailsHost) HasGateway() bool           { return h.a.gateway() != nil }
 func (h *threadDetailsHost) CallNodeWorkspacePortsList(ctx context.Context, sid, root string) ([]threaddetails.LocalDevServerEntry, error) {
 	var out kongrpc.WorkspacePortsListOutput
-	if _, err := h.a.gwMgr().CallNode(ctx, sid, "workspace.ports.list", kongrpc.WorkspacePortsListInput{RootPath: root}, &out); err != nil {
+	if err := h.a.gwMgr().CallNode(ctx, sid, "workspace.ports.list", kongrpc.WorkspacePortsListInput{RootPath: root}, &out); err != nil {
 		return nil, err
 	}
 	found := make([]threaddetails.LocalDevServerEntry, 0, len(out.Ports))
@@ -220,7 +220,7 @@ func (h *threadDetailsHost) CallNodeWorkspacePortsList(ctx context.Context, sid,
 	return found, nil
 }
 func (h *threadDetailsHost) CallNodeWorkspacePortStop(ctx context.Context, sid, root string, pid int) error {
-	_, _, err := h.a.gwMgr().CallNodeRaw(ctx, sid, "workspace.ports.stop", kongrpc.WorkspacePortStopInput{RootPath: root, PID: pid})
+	_, err := h.a.gwMgr().CallNodeRaw(ctx, sid, "workspace.ports.stop", kongrpc.WorkspacePortStopInput{RootPath: root, PID: pid})
 	return err
 }
 func (h *threadDetailsHost) GitSummaryForServer(sid, root, base string, force bool) (kongrpc.FSGitSummaryOutput, bool, string) {

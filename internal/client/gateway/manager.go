@@ -203,28 +203,28 @@ func (g *Manager) TargetNodeID(serverID string) string {
 }
 
 // callNode executes a typed RPC on target nodeID through the active gateway.
-func (g *Manager) CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error) {
+func (g *Manager) CallNode(ctx context.Context, nodeID, method string, params any, out any) error {
 	return g.CallServerNode(ctx, nodeID, method, params, out)
 }
 
 // callNodeRaw executes a raw JSON RPC on target nodeID through the single active gateway.
-func (g *Manager) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error) {
+func (g *Manager) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, error) {
 	gw := g.Gateway()
 	if gw == nil {
-		return nil, 0, errors.New("gateway is not connected")
+		return nil, errors.New("gateway is not connected")
 	}
 	return gw.CallNodeRaw(ctx, g.TargetNodeID(nodeID), method, params)
 }
 
 // callServerNode executes a typed RPC on target serverID strictly via GatewayClient.
-func (g *Manager) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+func (g *Manager) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
 	if gw := g.Gateway(); gw != nil {
 		return gw.CallNode(ctx, g.TargetNodeID(serverID), method, params, out)
 	}
 	if cli := g.ServerClientFor(serverID); cli != nil {
 		return cli.Call(ctx, method, params, out)
 	}
-	return 0, HostNotConnectedError{ServerID: pathfmt.NormalizeServerID(serverID)}
+	return HostNotConnectedError{ServerID: pathfmt.NormalizeServerID(serverID)}
 }
 
 // hasControlBackendFor reports whether a control backend (GatewayClient) is connected for serverID.
@@ -308,12 +308,11 @@ func (g *Manager) ApplyConnectedGateway(gw Client, boot kongrpc.BootstrapOutput,
 	g.host.SyncTrayMenu()
 }
 
-// applyFastResumedGateway reconciles client state after an in-place
-// reconnect_token resume. Although the clientID and kongd.Client are reused,
-// kongd replaces the underlying controlConn and drops all prior session and
-// peerHub subscriptions on the old connection, so agent sessions and terminals
-// must be re-attached on the resumed socket.
-func (g *Manager) ApplyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.BootstrapOutput) {
+// ApplyResetBootstrap reconciles client state after the session's events
+// stream came back without the events it missed: the server restarted, or it
+// dropped them. boot is a fresh bootstrap; agent sessions and terminals
+// attach again.
+func (g *Manager) ApplyResetBootstrap(boot kongrpc.BootstrapOutput) {
 	if g == nil {
 		return
 	}
@@ -321,9 +320,7 @@ func (g *Manager) ApplyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.Boot
 	g.BumpIngressConnEpoch()
 	g.srv.Connected = true
 	g.srv.ConnLife.Lost = false
-	if cli != nil {
-		_, _, g.srv.ConnLife.Resumed, _ = cli.Info()
-	}
+	g.srv.ConnLife.Resumed = false
 	g.srv.ClientID = boot.ClientID
 	g.ApplyBootstrapSnapshot(boot)
 	g.AcceptServerStatus(boot.ServerStatus)
@@ -365,7 +362,7 @@ func (g *Manager) RefreshIngressPairedClientsAsync() {
 		var out struct {
 			Clients []kongproto.PairedClientSummary `json:"clients"`
 		}
-		if _, err := g.CallServerNode(ctx, LocalServerID, "management.pairing.list", nil, &out); err != nil {
+		if err := g.CallServerNode(ctx, LocalServerID, "management.pairing.list", nil, &out); err != nil {
 			return
 		}
 		g.RunHubUIUpdate(func() {

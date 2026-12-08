@@ -14,11 +14,11 @@ import (
 
 type stubDevicesGatewayClient struct{}
 
-func (stubDevicesGatewayClient) CallNode(context.Context, string, string, any, any) (uint64, error) {
-	return 0, nil
+func (stubDevicesGatewayClient) CallNode(context.Context, string, string, any, any) error {
+	return nil
 }
-func (stubDevicesGatewayClient) CallNodeRaw(context.Context, string, string, any) (json.RawMessage, uint64, error) {
-	return nil, 0, nil
+func (stubDevicesGatewayClient) CallNodeRaw(context.Context, string, string, any) (json.RawMessage, error) {
+	return nil, nil
 }
 func (stubDevicesGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error) {
 	return kongrpc.BootstrapOutput{}, nil

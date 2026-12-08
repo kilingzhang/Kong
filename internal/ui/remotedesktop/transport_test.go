@@ -26,21 +26,17 @@ func TestRemoteDesktopEndpointsAreDeviceLinkThenSSH(t *testing.T) {
 		},
 	}
 
-	// A phone has no SSH: only the device link.
-	if got := remoteDesktopEndpoints(rec, "", false); !slices.Equal(got, []string{deviceEP}) {
+	// A phone reaches the computer on its device link only.
+	if got := remoteDesktopEndpoints(rec, ""); !slices.Equal(got, []string{deviceEP}) {
 		t.Fatalf("mobile endpoints = %v, want [%s]", got, deviceEP)
 	}
-	// A desktop falls back to SSH after the link.
-	if got, want := remoteDesktopEndpoints(rec, "", true), []string{deviceEP, "ssh://dev@mac-studio"}; !slices.Equal(got, want) {
-		t.Fatalf("desktop endpoints = %v, want %v", got, want)
-	}
-	// A preferred SSH endpoint goes first; nothing repeats.
-	if got, want := remoteDesktopEndpoints(rec, "ssh://dev@mac-studio", true), []string{"ssh://dev@mac-studio", deviceEP}; !slices.Equal(got, want) {
-		t.Fatalf("preferred endpoints = %v, want %v", got, want)
+	// A preferred endpoint goes first; nothing repeats.
+	if got := remoteDesktopEndpoints(rec, deviceEP); !slices.Equal(got, []string{deviceEP}) {
+		t.Fatalf("preferred endpoints = %v, want [%s]", got, deviceEP)
 	}
 	// The card alone names the device link.
 	cardOnly := kongproto.HostRecord{Card: &kongproto.NodeCard{Channels: kongproto.NodeChannelManifest{P2P: kongproto.P2PChannelInfo{EndpointID: key}}}}
-	if got := remoteDesktopEndpoints(cardOnly, "", false); !slices.Equal(got, []string{deviceEP}) {
+	if got := remoteDesktopEndpoints(cardOnly, ""); !slices.Equal(got, []string{deviceEP}) {
 		t.Fatalf("card-only endpoints = %v, want [%s]", got, deviceEP)
 	}
 

@@ -685,8 +685,8 @@ func (s *Server) emitDirtyCheckedSwarmBoardDelta(sessionID string, delta agentpr
 
 	s.agentSubState.agentSubMu.RLock()
 	peers := s.agentSubState.agentSubs[sessionID]
-	for cc := range peers {
-		cc.enqueueEvent("agent/swarmBoardDelta", raw)
+	for cl := range peers {
+		cl.enqueueEvent("agent/swarmBoardDelta", raw)
 	}
 	s.agentSubState.agentSubMu.RUnlock()
 }
@@ -785,7 +785,7 @@ type remoteControlClientAdapter struct {
 }
 
 func (a *remoteControlClientAdapter) Call(ctx context.Context, method string, params any, result any) error {
-	_, err := a.client.Call(ctx, method, params, result)
+	err := a.client.Call(ctx, method, params, result)
 	return err
 }
 

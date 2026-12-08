@@ -18,7 +18,7 @@ import (
 )
 
 type pendingPerformEntry struct {
-	target *controlConn
+	target *clientState
 	ch     chan kongproto.ClientReplyInput
 }
 
@@ -58,6 +58,7 @@ func (s *Server) statusLocked(caller *kongproto.Principal) kongproto.ServerStatu
 		Running:         true,
 		PID:             os.Getpid(),
 		InstanceID:      s.instanceID,
+		Features:        s.welcomeFeatures(),
 		Version:         kongproto.Version,
 		ResponsiblePath: s.responsiblePath,
 		Endpoint:        s.cfg.Endpoint,
@@ -93,7 +94,7 @@ func (s *Server) activeTurnCountLocked() int {
 func (s *Server) clientSummaryLocked(cl *clientState) kongproto.ClientSummary {
 	return kongproto.ClientSummary{
 		ClientID:  cl.ID,
-		Connected: cl.ActiveConn != nil,
+		Connected: cl.connected(),
 		Info:      cl.Info,
 		Principal: cl.Principal,
 	}
@@ -105,8 +106,8 @@ func isMeshPeerClient(cl *clientState) bool {
 
 func (s *Server) broadcastNodeEventRawLocked(nodeID, evType string, raw json.RawMessage) {
 	for _, cl := range s.clients {
-		if cl.ActiveConn != nil && !isMeshPeerClient(cl) {
-			cl.ActiveConn.enqueueNodeEvent(nodeID, evType, raw)
+		if !isMeshPeerClient(cl) {
+			cl.enqueueNodeEvent(nodeID, evType, raw)
 		}
 	}
 }
@@ -114,7 +115,8 @@ func (s *Server) broadcastNodeEventRawLocked(nodeID, evType string, raw json.Raw
 func shouldSkipBroadcastForMeshPeer(evType string) bool {
 	switch evType {
 	case "creation_changed", "workspace_layout_changed",
-		"hosts_changed", "client_joined", "client_left", "client_changed":
+		"hosts_changed", "client_joined", "client_left", "client_changed",
+		kongproto.EventMeshLinkChanged:
 		return true
 	default:
 		return false
@@ -131,13 +133,13 @@ func (s *Server) broadcastAllLocked(evType string, payload any) {
 	skipPeer := shouldSkipBroadcastForMeshPeer(evType)
 	var raw json.RawMessage
 	for _, cl := range s.clients {
-		if cl.ActiveConn == nil || (skipPeer && isMeshPeerClient(cl)) {
+		if skipPeer && isMeshPeerClient(cl) {
 			continue
 		}
 		if raw == nil {
 			raw, _ = json.Marshal(payload)
 		}
-		cl.ActiveConn.enqueueEvent(evType, raw)
+		cl.enqueueEvent(evType, raw)
 	}
 }
 
@@ -208,13 +210,13 @@ func marshalResp(v any) (json.RawMessage, *kongproto.APIError) {
 	return json.RawMessage(b), nil
 }
 
-func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p kongproto.Principal, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) handleServerBootstrap(ctx context.Context, caller *clientState, p kongproto.Principal, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	var in kongrpc.BootstrapInput
 	if len(payload) > 0 {
 		_ = json.Unmarshal(payload, &in)
 	}
-	isMeshPeer := in.PeerOnly || (cc != nil && cc.client != nil && cc.client.Info != nil &&
-		strings.EqualFold(strings.TrimSpace(cc.client.Info.Kind), "mesh_peer"))
+	isMeshPeer := in.PeerOnly || (caller != nil && caller.Info != nil &&
+		strings.EqualFold(strings.TrimSpace(caller.Info.Kind), "mesh_peer"))
 	var terminals []kongproto.SessionInfo
 	if s.terms != nil {
 		terminals = s.terms.List()
@@ -287,8 +289,8 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 	}
 	s.mu.Lock()
 	clientID := ""
-	if cc != nil && cc.client != nil {
-		clientID = cc.client.ID
+	if caller != nil {
+		clientID = caller.ID
 	}
 	out := kongrpc.BootstrapOutput{
 		ClientID:            clientID,
@@ -323,12 +325,12 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 }
 
 // methodBinding runs one declared method on this server.
-type methodBinding func(ctx context.Context, cc *controlConn, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError)
+type methodBinding func(ctx context.Context, caller *clientState, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError)
 
 // builtinMethods are served by dispatchBuiltinMethod on every server.
 var builtinMethods = map[string]bool{
 	"server.status": true, "server.bootstrap": true, "server.stop": true, "server.config_reload": true,
-	"help.all": true, "client.perform": true, "client.reply": true,
+	"help.all": true, "client.perform": true, "client.reply": true, "client.close": true,
 }
 
 // routerFor returns the prefix router that serves every declared method under
@@ -338,23 +340,23 @@ func (s *Server) routerFor(method string) methodBinding {
 	case strings.HasPrefix(method, "management."):
 		return s.dispatchManagement
 	case strings.HasPrefix(method, "agent."):
-		return func(ctx context.Context, cc *controlConn, _ kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
-			return s.dispatchAgentMethod(ctx, cc, method, payload)
+		return func(ctx context.Context, caller *clientState, _ kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchAgentMethod(ctx, caller, method, payload)
 		}
 	case strings.HasPrefix(method, "provider."):
-		return func(ctx context.Context, cc *controlConn, _ kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
-			return s.dispatchProviderMethod(ctx, cc, method, payload)
+		return func(ctx context.Context, caller *clientState, _ kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchProviderMethod(ctx, caller, method, payload)
 		}
 	case strings.HasPrefix(method, "kong.cli."):
-		return func(ctx context.Context, cc *controlConn, _ kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
-			return s.dispatchCLIRuntimeMethod(ctx, cc, method, payload)
+		return func(ctx context.Context, caller *clientState, _ kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchCLIRuntimeMethod(ctx, caller, method, payload)
 		}
 	case strings.HasPrefix(method, "usage."):
-		return func(ctx context.Context, cc *controlConn, _ kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
-			return s.dispatchUsageMethod(ctx, cc, method, payload)
+		return func(ctx context.Context, caller *clientState, _ kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchUsageMethod(ctx, caller, method, payload)
 		}
 	case strings.HasPrefix(method, "creation."):
-		return func(ctx context.Context, _ *controlConn, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+		return func(ctx context.Context, _ *clientState, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 			return s.dispatchCreationMethod(ctx, p, method, payload)
 		}
 	}
@@ -368,7 +370,7 @@ func (s *Server) handlerFor(method string) methodBinding {
 	entry, registered := s.goMethods[method]
 	s.mu.Unlock()
 	if registered {
-		return func(ctx context.Context, _ *controlConn, p kongproto.Principal, _ string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+		return func(ctx context.Context, _ *clientState, p kongproto.Principal, _ string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 			res, apiErr := entry.handler(ctx, p, payload)
 			if apiErr != nil {
 				return nil, apiErr
@@ -394,7 +396,7 @@ func (s *Server) servedMethods() []kongproto.MethodSpec {
 	return out
 }
 
-func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) dispatchMethod(ctx context.Context, caller *clientState, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	if _, declared := kongproto.LookupMethod(method); !declared {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
 	}
@@ -402,10 +404,10 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongprot
 	if h == nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, fmt.Sprintf("method %q is not served by this device", method))
 	}
-	return h(ctx, cc, p, method, payload)
+	return h(ctx, caller, p, method, payload)
 }
 
-func (s *Server) dispatchBuiltinMethod(ctx context.Context, cc *controlConn, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) dispatchBuiltinMethod(ctx context.Context, caller *clientState, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	// --- Server Lifecycle & Introspection ---
 	case "server.status":
@@ -415,7 +417,7 @@ func (s *Server) dispatchBuiltinMethod(ctx context.Context, cc *controlConn, p k
 		return marshalResp(st)
 
 	case "server.bootstrap":
-		return s.handleServerBootstrap(ctx, cc, p, payload)
+		return s.handleServerBootstrap(ctx, caller, p, payload)
 
 	case "server.stop":
 		if !sameUserManagement(p) && p.Transport != "internal" {
@@ -443,15 +445,15 @@ func (s *Server) dispatchBuiltinMethod(ctx context.Context, cc *controlConn, p k
 		}
 		if in.IfIdle {
 			callerID := ""
-			if cc != nil && cc.client != nil {
-				callerID = cc.client.ID
+			if caller != nil {
+				callerID = caller.ID
 			}
 			active := 0
 			for id, cl := range s.clients {
 				if id == callerID {
 					continue
 				}
-				if cl.ActiveConn != nil || (!cl.DisconnectedAt.IsZero() && time.Since(cl.DisconnectedAt) < s.reconnectGracePeriodFor(cl)) {
+				if cl.connected() || (!cl.DisconnectedAt.IsZero() && time.Since(cl.DisconnectedAt) < s.reconnectGracePeriodFor(cl)) {
 					active++
 				}
 			}
@@ -487,15 +489,19 @@ func (s *Server) dispatchBuiltinMethod(ctx context.Context, cc *controlConn, p k
 
 	// --- Reverse RPC ---
 	case "client.perform":
-		return s.handleClientPerform(ctx, cc, p, payload)
+		return s.handleClientPerform(ctx, caller, p, payload)
 
 	case "client.reply":
-		return s.handleClientReply(cc, payload)
+		return s.handleClientReply(caller, payload)
+
+	case "client.close":
+		s.closeClient(caller)
+		return marshalResp(map[string]any{"closed": caller != nil})
 	}
 	return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
 }
 
-func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kongproto.Principal, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) handleClientPerform(ctx context.Context, caller *clientState, p kongproto.Principal, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	var in kongproto.ClientPerformInput
 	if err := json.Unmarshal(payload, &in); err != nil || in.Action == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "action is required")
@@ -515,14 +521,14 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kon
 		// so local actions (such as relaunch_app during updates) never get
 		// routed to a remote/LAN/Tailscale/iOS client.
 		for _, cl := range s.clients {
-			if cl.ActiveConn != nil && cl.Info != nil && cl.Info.Kind == "app" && cl.Principal.Transport == "unix" {
+			if cl.connected() && cl.Info != nil && cl.Info.Kind == "app" && cl.Principal.Transport == "unix" {
 				target = cl
 				break
 			}
 		}
 		if target == nil && in.Action != "relaunch_app" {
 			for _, cl := range s.clients {
-				if cl.ActiveConn != nil && cl.Info != nil && cl.Info.Kind == "app" {
+				if cl.connected() && cl.Info != nil && cl.Info.Kind == "app" {
 					target = cl
 					break
 				}
@@ -530,7 +536,7 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kon
 		}
 		if target == nil && in.Action != "relaunch_app" {
 			for _, cl := range s.clients {
-				if cl.ActiveConn != nil {
+				if cl.connected() {
 					target = cl
 					break
 				}
@@ -541,19 +547,19 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kon
 		s.mu.Unlock()
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "target client not found")
 	}
-	if target.ActiveConn == nil {
+	if !target.connected() {
 		s.mu.Unlock()
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 409, "target client is disconnected")
 	}
-	isSelfCall := cc != nil && cc.client == target
+	isSelfCall := caller != nil && caller == target
 	if !isSelfCall && !sameUserManagement(p) && p.Transport != "internal" && !target.RemoteControl {
 		s.mu.Unlock()
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Remote Control is disabled in the target client.")
 	}
 
 	var requester kongproto.ClientSummary
-	if cc != nil && cc.client != nil {
-		requester = s.clientSummaryLocked(cc.client)
+	if caller != nil {
+		requester = s.clientSummaryLocked(caller)
 	} else {
 		requester = kongproto.ClientSummary{ClientID: "server", Connected: true, Principal: p}
 	}
@@ -565,9 +571,8 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kon
 func (s *Server) performOnClientLocked(ctx context.Context, target *clientState, requester kongproto.ClientSummary, action string, args json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	reqID := "perform:" + randomHex(12)
 	replyCh := make(chan kongproto.ClientReplyInput, 1)
-	targetConn := target.ActiveConn
 	s.pendingPerforms[reqID] = pendingPerformEntry{
-		target: targetConn,
+		target: target,
 		ch:     replyCh,
 	}
 	s.mu.Unlock()
@@ -584,7 +589,7 @@ func (s *Server) performOnClientLocked(ctx context.Context, target *clientState,
 		Args:      args,
 		Requester: requester,
 	})
-	targetConn.enqueueEvent("client_perform_requested", evBytes)
+	target.enqueueEvent("client_perform_requested", evBytes)
 
 	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -603,7 +608,7 @@ func (s *Server) performOnClientLocked(ctx context.Context, target *clientState,
 	}
 }
 
-func (s *Server) handleClientReply(cc *controlConn, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) handleClientReply(caller *clientState, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	var in kongproto.ClientReplyInput
 	if err := json.Unmarshal(payload, &in); err != nil || in.RequestID == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "request_id is required")
@@ -614,7 +619,7 @@ func (s *Server) handleClientReply(cc *controlConn, payload json.RawMessage) (js
 	if !ok {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "no pending perform request with that id")
 	}
-	if entry.target == nil || cc == nil || entry.target != cc {
+	if entry.target == nil || caller == nil || entry.target != caller {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "cannot reply to another client's perform request")
 	}
 	select {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"log"
 	"os"
 	"path/filepath"
@@ -79,9 +80,9 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 	defer cancel()
 
 	// Register a mock control peer to capture claude_status_changed broadcast frames.
-	peer := &controlConn{outCh: make(chan []byte, 32)}
+	peer := newTestConn("test-peer", kongproto.Principal{}, nil)
 	srv.mu.Lock()
-	srv.clients["test-peer"] = &clientState{ID: "test-peer", ActiveConn: peer}
+	srv.clients["test-peer"] = peer.cl
 	srv.mu.Unlock()
 	t.Cleanup(func() {
 		srv.mu.Lock()
@@ -99,7 +100,7 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 			}
 			rawParams = b
 		}
-		res, apiErr := srv.dispatchProviderMethod(ctx, peer, method, rawParams)
+		res, apiErr := srv.dispatchProviderMethod(ctx, peer.cl, method, rawParams)
 		if apiErr != nil {
 			t.Fatalf("RPC %s failed: %+v", method, apiErr)
 		}
@@ -203,16 +204,14 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 	}
 
 	// 7. Verify provider_status_changed broadcast arrived on peer.
-	sawBroadcast := false
-	deadline := time.After(2 * time.Second)
-	for !sawBroadcast {
-		select {
-		case frame := <-peer.outCh:
-			if strings.Contains(string(frame), `"provider_status_changed"`) {
-				sawBroadcast = true
-			}
-		case <-deadline:
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		frame, ok := peer.recv(time.Until(deadline))
+		if !ok {
 			t.Fatal("expected provider_status_changed event broadcast on control peer")
+		}
+		if strings.Contains(string(frame), `"provider_status_changed"`) {
+			break
 		}
 	}
 

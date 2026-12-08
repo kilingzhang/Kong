@@ -14,13 +14,11 @@ import (
 	_ "kong/internal/fdlimit"
 	"kong/internal/kongdb"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"kong/internal/resourcediag"
 	"kong/internal/termsvc"
 	"kong/internal/transport/netproxy"
 	"kong/internal/usagesvc"
 	"log"
-	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -34,10 +32,6 @@ const (
 	exitEmptyStartupGracePeriod   = 10 * time.Second
 	exitEmptyReapInterval         = 1 * time.Second
 	mobileReconnectGracePeriod    = 5 * time.Minute
-	helloTimeout                  = 5 * time.Second
-	keepalivePingEvery            = 25 * time.Second
-	keepalivePongWait             = 15 * time.Second
-	keepalivePongWaitRemote       = 20 * time.Second
 )
 
 type exitEmptyTiming struct {
@@ -100,287 +94,84 @@ type goMethodEntry struct {
 	handler MethodHandler
 }
 
+// clientState is one client of this server: who it is, what it opted into,
+// and the outbox its events wait in. It outlives any one events stream; it
+// ends when the client closes, or when it has had no events stream for its
+// grace period.
 type clientState struct {
-	RemoteControl  bool
-	ID             string
-	ReconnectToken string
-	Principal      kongproto.Principal
-	Info           *kongproto.ClientSelfInfo
-	ActiveConn     *controlConn
+	RemoteControl bool
+	ID            string
+	// Epoch names this incarnation of the state; a client that sees it
+	// change knows its events and subscriptions were lost.
+	Epoch     string
+	Principal kongproto.Principal
+	Info      *kongproto.ClientSelfInfo
+	features  map[string]bool
+	out       *eventOutbox
+	// stream is the events stream draining the outbox now, or nil. Guarded
+	// by Server.mu.
+	stream         *eventsStream
 	DisconnectedAt time.Time
-}
-
-type orderedWork struct {
-	ctx context.Context
-	req controlRequest
-}
-
-type controlRequest struct {
-	kongproto.RequestMessage
-	admittedAt time.Time
-}
-
-type controlConn struct {
-	ws          *kongrpc.WSConn
-	rev         int
-	principal   kongproto.Principal
-	client      *clientState
-	logger      *log.Logger
-	features    map[string]bool
+	// connectedAt is when the current events stream opened.
 	connectedAt time.Time
-
-	mu              sync.Mutex
-	seq             uint64
-	chunkSeq        uint64
-	backlogBytes    int
-	closed          bool
-	failureReported bool
-	inflight        map[string]struct{}
-	resyncSessions  map[string]bool
-	outCh           chan []byte
-	orderedCh       chan orderedWork
-	doneCh          chan struct{}
 }
 
-func newControlConn(ws *kongrpc.WSConn, rev int, p kongproto.Principal, cl *clientState, features ...string) *controlConn {
-	var featMap map[string]bool
-	if len(features) > 0 {
-		featMap = make(map[string]bool, len(features))
-		for _, f := range features {
-			if f = strings.TrimSpace(f); f != "" {
-				featMap[f] = true
+// eventsStream is one open events stream of a client.
+type eventsStream struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func newClientState(id string, p kongproto.Principal, info *kongproto.ClientSelfInfo, features []string) *clientState {
+	cl := &clientState{
+		ID:        id,
+		Epoch:     randomHex(8),
+		Principal: p,
+		Info:      info,
+		out:       newEventOutbox(),
+	}
+	cl.setFeatures(features)
+	return cl
+}
+
+func (cl *clientState) setFeatures(features []string) {
+	cl.features = nil
+	for _, f := range features {
+		if f = strings.TrimSpace(f); f != "" {
+			if cl.features == nil {
+				cl.features = make(map[string]bool, len(features))
 			}
+			cl.features[f] = true
 		}
 	}
-	return &controlConn{
-		ws:          ws,
-		rev:         rev,
-		principal:   p,
-		client:      cl,
-		features:    featMap,
-		connectedAt: time.Now(),
-		inflight:    make(map[string]struct{}),
-		outCh:       make(chan []byte, 512),
-		orderedCh:   make(chan orderedWork, 128),
-		doneCh:      make(chan struct{}),
-	}
 }
 
-func (cc *controlConn) supportsFeature(name string) bool {
-	return cc != nil && cc.features[name]
+// connected reports whether the client has an events stream now. The
+// caller holds Server.mu.
+func (cl *clientState) connected() bool {
+	return cl != nil && cl.stream != nil
 }
 
-func (cc *controlConn) enqueueFramesLocked(frames [][]byte) (string, bool) {
-	totalBytes := 0
-	for _, f := range frames {
-		totalBytes += len(f)
-	}
-	// Allow a single chunked transfer into an empty queue even if its encoded
-	// chunks exceed MaxEventBacklog, while still enforcing MaxEventBacklog when
-	// frames are already piling up on a stalled consumer.
-	allowSingleOversized := len(frames) > 1 && cc.backlogBytes == 0
-	if !allowSingleOversized && cc.backlogBytes+totalBytes > kongproto.MaxEventBacklog {
-		return "outbound_backlog_bytes", false
-	}
-	if len(cc.outCh)+len(frames) > cap(cc.outCh) {
-		return "outbound_backlog_frames", false
-	}
-	for _, f := range frames {
-		cc.outCh <- f
-	}
-	cc.backlogBytes += totalBytes
-	return "", true
+func (cl *clientState) supportsFeature(name string) bool {
+	return cl != nil && cl.features[name]
 }
 
-func (cc *controlConn) currentSeq() uint64 {
-	cc.mu.Lock()
-	defer cc.mu.Unlock()
-	return cc.seq
+func (cl *clientState) enqueueEvent(evType string, rawPayload json.RawMessage) {
+	cl.enqueueNodeEvent("", evType, rawPayload)
 }
 
-func (cc *controlConn) enqueueEvent(evType string, rawPayload json.RawMessage) {
-	cc.enqueueNodeEvent("", evType, rawPayload)
-}
-
-func (cc *controlConn) clearSessionResync(sessionID string) {
-	if cc == nil || sessionID == "" {
+func (cl *clientState) enqueueNodeEvent(nodeID, evType string, rawPayload json.RawMessage) {
+	if cl == nil {
 		return
 	}
-	cc.mu.Lock()
-	delete(cc.resyncSessions, sessionID)
-	cc.mu.Unlock()
+	cl.out.push(nodeID, evType, rawPayload)
 }
 
-func droppableSessionEventID(evType string, raw json.RawMessage) (string, bool) {
-	if evType != "agent_session_event" || len(raw) == 0 {
-		return "", false
-	}
-	var meta struct {
-		SessionID string `json:"session_id"`
-		Type      string `json:"type"`
-	}
-	if json.Unmarshal(raw, &meta) != nil || meta.SessionID == "" {
-		return "", false
-	}
-	switch meta.Type {
-	case "agent_delta", "assistant_delta", "reasoning_summary_delta", "reasoning_text_delta",
-		"command_output_delta", "file_change_delta", "plan_delta":
-		return meta.SessionID, true
-	default:
-		return "", false
-	}
-}
-
-func (cc *controlConn) encodeResyncFrameLocked(nodeID, sessionID string) []byte {
-	payload, err := json.Marshal(agentproto.SessionEvent{
-		Type:      "stream_resync_required",
-		SessionID: sessionID,
-	})
-	if err != nil {
-		return nil
-	}
-	msg := kongproto.EventMessage{
-		Type: "event",
-		Seq:  cc.seq,
-		Payload: kongproto.ControlEvent{
-			Type:    "agent_session_event",
-			NodeID:  nodeID,
-			Payload: payload,
-		},
-	}
-	encoded, err := json.Marshal(msg)
-	if err != nil || len(encoded) > kongproto.MaxMessageBytes {
-		return nil
-	}
-	return encoded
-}
-
-func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.RawMessage) {
-	droppableSessID, isDroppable := droppableSessionEventID(evType, rawPayload)
-	cc.mu.Lock()
-	if cc.closed {
-		cc.mu.Unlock()
+func (cl *clientState) clearSessionResync(sessionID string) {
+	if cl == nil || sessionID == "" {
 		return
 	}
-	if isDroppable && cc.resyncSessions[droppableSessID] {
-		cc.mu.Unlock()
-		return
-	}
-	cc.seq++
-	msg := kongproto.EventMessage{
-		Type: "event",
-		Seq:  cc.seq,
-		Payload: kongproto.ControlEvent{
-			Type:    evType,
-			NodeID:  nodeID,
-			Payload: rawPayload,
-		},
-	}
-	encoded, err := json.Marshal(msg)
-	if err != nil {
-		cc.mu.Unlock()
-		return
-	}
-	var frames [][]byte
-	if len(encoded) > kongproto.MaxMessageBytes {
-		if cc.supportsFeature(kongproto.FeatureChunkedMessages) && len(encoded) <= kongproto.MaxChunkedMessageBytes {
-			cc.chunkSeq++
-			chunkID := fmt.Sprintf("ev-%d", cc.chunkSeq)
-			chunked, cErr := kongproto.EncodeChunkedFrames(chunkID, encoded)
-			if cErr != nil {
-				cc.closed = true
-				pending := len(cc.inflight)
-				cc.mu.Unlock()
-				cc.logConnectionFailure("event_enqueue", "event_too_large", kongproto.WSCloseMessageTooBig, pending)
-				_ = cc.ws.CloseWithStatus(kongproto.WSCloseMessageTooBig, "event exceeds message limit")
-				return
-			}
-			frames = chunked
-		} else {
-			cc.closed = true
-			pending := len(cc.inflight)
-			cc.mu.Unlock()
-			cc.logConnectionFailure("event_enqueue", "event_too_large", kongproto.WSCloseMessageTooBig, pending)
-			_ = cc.ws.CloseWithStatus(kongproto.WSCloseMessageTooBig, "event exceeds message limit")
-			return
-		}
-	} else {
-		frames = [][]byte{encoded}
-	}
-	if reason, ok := cc.enqueueFramesLocked(frames); !ok {
-		if isDroppable {
-			if cc.resyncSessions == nil {
-				cc.resyncSessions = make(map[string]bool)
-			}
-			firstDrop := !cc.resyncSessions[droppableSessID]
-			cc.resyncSessions[droppableSessID] = true
-			if firstDrop {
-				if resyncFrame := cc.encodeResyncFrameLocked(nodeID, droppableSessID); len(resyncFrame) > 0 {
-					select {
-					case cc.outCh <- resyncFrame:
-						cc.backlogBytes += len(resyncFrame)
-					default:
-					}
-				}
-			}
-			cc.mu.Unlock()
-			return
-		}
-		cc.closed = true
-		pending := len(cc.inflight)
-		cc.mu.Unlock()
-		cc.logConnectionFailure("event_enqueue", reason, kongproto.WSClosePolicyViolation, pending)
-		_ = cc.ws.CloseWithStatus(kongproto.WSClosePolicyViolation, "event backlog exceeded")
-		return
-	}
-	cc.mu.Unlock()
-}
-
-func (s *Server) sendResponse(cc *controlConn, req controlRequest, resp kongproto.ResponseMessage) {
-	encoded, err := json.Marshal(resp)
-	if err != nil {
-		s.logRequestFailure(cc, req, "response_encode", "invalid_response", kongproto.ErrCodeInternal, http.StatusInternalServerError)
-		return
-	}
-	var frames [][]byte
-	if len(encoded) > kongproto.MaxMessageBytes {
-		if cc.supportsFeature(kongproto.FeatureChunkedMessages) && len(encoded) <= kongproto.MaxChunkedMessageBytes {
-			cc.mu.Lock()
-			cc.chunkSeq++
-			chunkID := fmt.Sprintf("resp-%d", cc.chunkSeq)
-			cc.mu.Unlock()
-			chunked, cErr := kongproto.EncodeChunkedFrames(chunkID, encoded)
-			if cErr == nil {
-				frames = chunked
-			}
-		}
-		if frames == nil {
-			s.logRequestFailure(cc, req, "response_encode", "response_too_large", kongproto.ErrCodeTooLarge, http.StatusRequestEntityTooLarge)
-			resp = kongproto.ResponseMessage{
-				Type:  "response",
-				ID:    resp.ID,
-				Seq:   resp.Seq,
-				Error: kongproto.NewAPIError(kongproto.ErrCodeTooLarge, 413, "response exceeds max_message_bytes"),
-			}
-			encoded, _ = json.Marshal(resp)
-			frames = [][]byte{encoded}
-		}
-	} else {
-		frames = [][]byte{encoded}
-	}
-	cc.mu.Lock()
-	if cc.closed {
-		cc.mu.Unlock()
-		return
-	}
-	if reason, ok := cc.enqueueFramesLocked(frames); !ok {
-		cc.closed = true
-		cc.mu.Unlock()
-		s.logRequestFailure(cc, req, "response_enqueue", reason, kongproto.ErrCodeClientUnavailable, 0)
-		_ = cc.ws.CloseWithStatus(kongproto.WSClosePolicyViolation, "event backlog exceeded")
-		return
-	}
-	cc.mu.Unlock()
+	cl.out.clearResync(sessionID)
 }
 
 // Server is the persistent, business-agnostic Kong control daemon.
@@ -413,7 +204,6 @@ type Server struct {
 	modules         []ServerModule
 	listeners       []kongproto.ListenerInfo
 	clients         map[string]*clientState
-	tokens          map[string]string // reconnectToken -> clientID
 	pendingPerforms map[string]pendingPerformEntry
 	agentSubState   agentSubscriptionState
 	agent           *agentsvc.Service
@@ -496,14 +286,13 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		configGen:       1,
 		goMethods:       make(map[string]goMethodEntry),
 		clients:         make(map[string]*clientState),
-		tokens:          make(map[string]string),
 		pendingPerforms: make(map[string]pendingPerformEntry),
 		transports: networkTransportRuntime{
 			hosts: newHostStoreWithDB(resolved.StateDir, db),
 		},
 		agentSubState: agentSubscriptionState{
-			agentSubs: make(map[string]map[*controlConn]struct{}),
-			connSubs:  make(map[*controlConn]map[string]struct{}),
+			agentSubs:  make(map[string]map[*clientState]struct{}),
+			clientSubs: make(map[*clientState]map[string]struct{}),
 		},
 		lifecycle: serverLifecycleState{
 			shutdownCh: make(chan struct{}),

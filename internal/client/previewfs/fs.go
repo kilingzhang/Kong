@@ -54,11 +54,11 @@ func (r NodeFS) call(method string, in any, out any) error {
 		ctx = context.Background()
 	}
 	if r.Gateway != nil {
-		_, err := r.Gateway.CallNode(ctx, r.NodeID, method, in, out)
+		err := r.Gateway.CallNode(ctx, r.NodeID, method, in, out)
 		return err
 	}
 	if r.Client != nil {
-		_, err := r.Client.CallNode(ctx, r.NodeID, method, in, out)
+		err := r.Client.CallNode(ctx, r.NodeID, method, in, out)
 		return err
 	}
 	return context.Canceled

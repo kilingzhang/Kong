@@ -56,7 +56,7 @@ func TestConnectionsMonitorOpenCloseLifecycle(t *testing.T) {
 	fh := newFakeHost()
 	var calls atomic.Int32
 	doneCh := make(chan struct{}, 4)
-	fh.callServerNodeFn = func(_ context.Context, _, method string, _, out any) (uint64, error) {
+	fh.callServerNodeFn = func(_ context.Context, _, method string, _, out any) error {
 		if method != "mesh.links.stats" {
 			t.Fatalf("unexpected method %q", method)
 		}
@@ -76,7 +76,7 @@ func TestConnectionsMonitorOpenCloseLifecycle(t *testing.T) {
 		case doneCh <- struct{}{}:
 		default:
 		}
-		return 1, nil
+		return nil
 	}
 
 	d := New(fh)

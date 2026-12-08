@@ -457,7 +457,7 @@ func Stop(ctx context.Context, cfg Config, opts StopOptions) error {
 	if reason := strings.TrimSpace(opts.Reason); reason != "" {
 		stopPayload["reason"] = reason
 	}
-	_, callErr := callUnixControlRPC(ctx, resolved.SocketPath, "kong-stop", "cli", "server.stop", stopPayload, nil)
+	callErr := callUnixRPC(ctx, resolved.SocketPath, "server.stop", stopPayload, nil)
 	if callErr != nil {
 		var dialErr *unixDialError
 		if errors.As(callErr, &dialErr) && !opts.IfIdle {

@@ -46,7 +46,7 @@ func (s *Server) selectTaskDevice(ctx context.Context, requirements kongproto.De
 	for i, peer := range peers {
 		probes.Go(func() {
 			var sample kongproto.DeviceResources
-			_, err := peer.client.Call(probeCtx, "mesh.device.resources", map[string]string{"project_root": projectRoot}, &sample)
+			err := peer.client.Call(probeCtx, "mesh.device.resources", map[string]string{"project_root": projectRoot}, &sample)
 			if err == nil && requirements.MatchesResources(sample) {
 				choices[i] = taskDeviceChoice{id: peer.id, activeTurns: sample.ActiveTurns}
 			}

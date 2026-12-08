@@ -18,13 +18,13 @@ type rewindTestGateway struct {
 	*historyTestGateway
 }
 
-func (g *rewindTestGateway) CallNodeRaw(_ context.Context, _, method string, params any) (json.RawMessage, uint64, error) {
+func (g *rewindTestGateway) CallNodeRaw(_ context.Context, _, method string, params any) (json.RawMessage, error) {
 	if g.call != nil {
 		if err := g.call(method, params, nil); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 	}
-	return json.RawMessage(`{}`), 0, nil
+	return json.RawMessage(`{}`), nil
 }
 
 type rewindTestHost struct {

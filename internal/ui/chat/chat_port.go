@@ -22,7 +22,7 @@ func (c appRPCCaller) Call(ctx context.Context, serverID, method string, params,
 		_, gen, err := c.app.gwMgr.CallAgentRPCWithGeneration(ctx, sid, method, params, out)
 		return gen, err
 	case "provider.task.stop":
-		return c.app.gwMgr.CallServerNode(ctx, sid, method, params, out)
+		return 0, c.app.gwMgr.CallServerNode(ctx, sid, method, params, out)
 	default:
 		_, err := c.app.gwMgr.CallAgentRPC(ctx, sid, method, params, out)
 		return 0, err

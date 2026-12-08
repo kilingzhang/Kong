@@ -755,6 +755,9 @@ func TestAppleShareAutoSelectFallsBackToKongOnUnreachablePort(t *testing.T) {
 	_ = deadLn.Close()
 
 	r, h := newTestController(t)
+	// On a phone the Kong path, lacking a token, stops at once at pairing,
+	// which marks the fallback.
+	h.desktop = false
 	rec := kongproto.HostRecord{
 		ID:                "rec-auto-unreach",
 		HostID:            "host-auto-unreach",
@@ -797,6 +800,9 @@ func TestAppleShareAutoSelectFallsBackToKongOnAuthFailure(t *testing.T) {
 	go runAutoProbeThenAppleServer(t, ln, "dev", "right-pass")
 
 	r, h := newTestController(t)
+	// On a phone the Kong path, lacking a token, stops at once at pairing,
+	// which marks the fallback.
+	h.desktop = false
 	rec := kongproto.HostRecord{
 		ID:                "rec-auto-auth",
 		HostID:            "host-auto-auth",
@@ -849,6 +855,9 @@ func TestAppleShareAutoSelectZeroOverheadWithoutCredsAndUISwitch(t *testing.T) {
 	}()
 
 	r, h := newTestController(t)
+	// On a phone the Kong path, lacking a token, stops at once at pairing,
+	// which marks the fallback.
+	h.desktop = false
 	rec := kongproto.HostRecord{
 		ID:                "rec-auto-nocred",
 		HostID:            "host-auto-nocred",

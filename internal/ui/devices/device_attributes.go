@@ -229,7 +229,7 @@ func (d *Controller) saveDeviceLabels(serverID string, draft *deviceLabelsDraft)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var card kongproto.NodeCard
-		_, err := d.host.CallServerNode(ctx, serverID, "mesh.device.labels.set", map[string]any{"labels": labels}, &card)
+		err := d.host.CallServerNode(ctx, serverID, "mesh.device.labels.set", map[string]any{"labels": labels}, &card)
 		d.host.RunHubUIUpdate(func() {
 			draft.Saving = false
 			if err != nil {

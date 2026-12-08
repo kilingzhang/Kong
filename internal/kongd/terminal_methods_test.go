@@ -126,7 +126,7 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 
 	dir := t.TempDir()
 	var created kongproto.SessionInfo
-	if _, err := c1.Call(ctx, "terminal.create", kongproto.CreateParams{
+	if err := c1.Call(ctx, "terminal.create", kongproto.CreateParams{
 		ProjectID: "p1",
 		Cwd:       dir,
 		Command:   []string{"/bin/sh"},
@@ -155,7 +155,7 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	var listResp struct {
 		Terminals []kongproto.SessionInfo `json:"terminals"`
 	}
-	if _, err := c1.Call(ctx, "terminal.list", nil, &listResp); err != nil {
+	if err := c1.Call(ctx, "terminal.list", nil, &listResp); err != nil {
 		t.Fatalf("terminal.list: %v", err)
 	}
 	if len(listResp.Terminals) != 1 || listResp.Terminals[0].ID != created.ID {
@@ -163,13 +163,13 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	}
 
 	var gotInfo kongproto.SessionInfo
-	if _, err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": created.ID}, &gotInfo); err != nil {
+	if err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": created.ID}, &gotInfo); err != nil {
 		t.Fatalf("terminal.get: %v", err)
 	}
 	if gotInfo.ID != created.ID {
 		t.Fatalf("unexpected terminal.get: %+v", gotInfo)
 	}
-	if _, err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": "missing-id"}, &gotInfo); err == nil {
+	if err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": "missing-id"}, &gotInfo); err == nil {
 		t.Fatal("expected error for missing terminal_id")
 	}
 
@@ -199,7 +199,7 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 
 	// Resize via RPC and verify PTY/client update.
 	var resized kongproto.SessionInfo
-	if _, err := c1.Call(ctx, "terminal.resize", kongproto.ResizeParams{
+	if err := c1.Call(ctx, "terminal.resize", kongproto.ResizeParams{
 		TerminalID: created.ID,
 		Cols:       110,
 		Rows:       32,
@@ -242,7 +242,7 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	var clearResp struct {
 		Cleared bool `json:"cleared"`
 	}
-	if _, err := c1.Call(ctx, "terminal.clear", map[string]string{"terminal_id": created.ID}, &clearResp); err != nil || !clearResp.Cleared {
+	if err := c1.Call(ctx, "terminal.clear", map[string]string{"terminal_id": created.ID}, &clearResp); err != nil || !clearResp.Cleared {
 		t.Fatalf("terminal.clear: resp=%+v err=%v", clearResp, err)
 	}
 	waitCond(t, 3*time.Second, "ws-live-ok cleared", func() bool {
@@ -265,7 +265,7 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	})
 
 	var restarted kongproto.SessionInfo
-	if _, err := c1.Call(ctx, "terminal.restart", kongproto.RestartParams{
+	if err := c1.Call(ctx, "terminal.restart", kongproto.RestartParams{
 		TerminalID: created.ID,
 		Command:    []string{"/bin/sh", "-c", "echo restarted-ws-ok; sleep 5"},
 	}, &restarted); err != nil {
@@ -295,7 +295,7 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	var closeResp struct {
 		Closed bool `json:"closed"`
 	}
-	if _, err := c1.Call(ctx, "terminal.close", map[string]string{"terminal_id": created.ID}, &closeResp); err != nil || !closeResp.Closed {
+	if err := c1.Call(ctx, "terminal.close", map[string]string{"terminal_id": created.ID}, &closeResp); err != nil || !closeResp.Closed {
 		t.Fatalf("terminal.close: resp=%+v err=%v", closeResp, err)
 	}
 
@@ -352,7 +352,7 @@ func TestDataWSAdmissionAndTeardown(t *testing.T) {
 	defer c.Close(ctx)
 
 	var created kongproto.SessionInfo
-	if _, err := c.Call(ctx, "terminal.create", kongproto.CreateParams{
+	if err := c.Call(ctx, "terminal.create", kongproto.CreateParams{
 		Cwd:     t.TempDir(),
 		Command: []string{"/bin/sh", "-c", "sleep 30"},
 	}, &created); err != nil {
@@ -412,10 +412,10 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 	var proj1Resp, proj2Resp struct {
 		Project agentproto.Project `json:"project"`
 	}
-	if _, err := c1.Call(ctx, "agent.project.add", map[string]any{"name": "P1", "root_path": dir1}, &proj1Resp); err != nil {
+	if err := c1.Call(ctx, "agent.project.add", map[string]any{"name": "P1", "root_path": dir1}, &proj1Resp); err != nil {
 		t.Fatalf("add P1: %v", err)
 	}
-	if _, err := c1.Call(ctx, "agent.project.add", map[string]any{"name": "P2", "root_path": dir2}, &proj2Resp); err != nil {
+	if err := c1.Call(ctx, "agent.project.add", map[string]any{"name": "P2", "root_path": dir2}, &proj2Resp); err != nil {
 		t.Fatalf("add P2: %v", err)
 	}
 
@@ -423,7 +423,7 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 		var resp struct {
 			Session agentproto.Session `json:"session"`
 		}
-		if _, callErr := c1.Call(ctx, "agent.session.create", map[string]any{"project_id": projID, "title": title}, &resp); callErr != nil {
+		if callErr := c1.Call(ctx, "agent.session.create", map[string]any{"project_id": projID, "title": title}, &resp); callErr != nil {
 			t.Fatalf("create session %s: %v", title, callErr)
 		}
 		return resp.Session.ID
@@ -433,7 +433,7 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 	sessC := createSess(proj2Resp.Project.ID, "Sess C")
 
 	var termA, termB, termC kongproto.SessionInfo
-	if _, err := c1.Call(ctx, "terminal.create", kongproto.CreateParams{
+	if err := c1.Call(ctx, "terminal.create", kongproto.CreateParams{
 		ProjectID:      proj1Resp.Project.ID,
 		AgentSessionID: sessA,
 		Cwd:            dir1,
@@ -441,7 +441,7 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 	}, &termA); err != nil {
 		t.Fatalf("create termA: %v", err)
 	}
-	if _, err := c1.Call(ctx, "terminal.create", kongproto.CreateParams{
+	if err := c1.Call(ctx, "terminal.create", kongproto.CreateParams{
 		ProjectID: proj1Resp.Project.ID,
 		Cwd:       dir1,
 		Command:   []string{"/bin/sh", "-c", "sleep 20"},
@@ -449,13 +449,13 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 		t.Fatalf("create termB: %v", err)
 	}
 	var boundB kongproto.SessionInfo
-	if _, err := c1.Call(ctx, "terminal.bind_session", map[string]any{
+	if err := c1.Call(ctx, "terminal.bind_session", map[string]any{
 		"terminal_id": termB.ID,
 		"session_id":  sessB,
 	}, &boundB); err != nil || boundB.AgentSessionID != sessB {
 		t.Fatalf("terminal.bind_session B: info=%+v err=%v", boundB, err)
 	}
-	if _, err := c1.Call(ctx, "terminal.create", kongproto.CreateParams{
+	if err := c1.Call(ctx, "terminal.create", kongproto.CreateParams{
 		ProjectID:      proj2Resp.Project.ID,
 		AgentSessionID: sessC,
 		Cwd:            dir2,
@@ -478,33 +478,33 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 	}
 
 	// Settling sessA preserves its bound terminal.
-	if _, err := c1.Call(ctx, "agent.session.settle", map[string]any{"session_id": sessA, "settled": true}, nil); err != nil {
+	if err := c1.Call(ctx, "agent.session.settle", map[string]any{"session_id": sessA, "settled": true}, nil); err != nil {
 		t.Fatalf("agent.session.settle: %v", err)
 	}
 	var gotA kongproto.SessionInfo
-	if _, err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": termA.ID}, &gotA); err != nil {
+	if err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": termA.ID}, &gotA); err != nil {
 		t.Fatalf("expected termA alive after settle: %v", err)
 	}
 
 	// Archiving sessA closes termA while keeping termB and termC alive.
-	if _, err := c1.Call(ctx, "agent.session.archive", map[string]any{"session_id": sessA}, nil); err != nil {
+	if err := c1.Call(ctx, "agent.session.archive", map[string]any{"session_id": sessA}, nil); err != nil {
 		t.Fatalf("agent.session.archive: %v", err)
 	}
-	if _, err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": termA.ID}, &gotA); err == nil {
+	if err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": termA.ID}, &gotA); err == nil {
 		t.Fatalf("expected termA closed after agent.session.archive")
 	}
-	if _, err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": termB.ID}, &gotA); err != nil {
+	if err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": termB.ID}, &gotA); err != nil {
 		t.Fatalf("expected termB still alive after archiving sessA: %v", err)
 	}
 
 	// Removing proj1 closes termB while keeping termC alive.
-	if _, err := c1.Call(ctx, "agent.project.remove", map[string]any{"project_id": proj1Resp.Project.ID}, nil); err != nil {
+	if err := c1.Call(ctx, "agent.project.remove", map[string]any{"project_id": proj1Resp.Project.ID}, nil); err != nil {
 		t.Fatalf("agent.project.remove: %v", err)
 	}
-	if _, err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": termB.ID}, &gotA); err == nil {
+	if err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": termB.ID}, &gotA); err == nil {
 		t.Fatalf("expected termB closed after agent.project.remove")
 	}
-	if _, err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": termC.ID}, &gotA); err != nil {
+	if err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": termC.ID}, &gotA); err != nil {
 		t.Fatalf("expected termC still alive after removing proj1: %v", err)
 	}
 }

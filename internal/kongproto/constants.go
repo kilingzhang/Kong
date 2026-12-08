@@ -1,25 +1,19 @@
 // Package kongproto defines the zero-dependency wire protocol constants,
-// error codes, permission tiers, WebSocket close codes, and JSON control frames
+// error codes, permission tiers, WebSocket close codes, and session wire types
 // shared across Kong desktop clients, mobile clients, CLI tools, and kongd.
 package kongproto
 
 import ()
 
 const (
-	ControlProtocol         = "kong.control.v1"
 	TerminalDataSubprotocol = "kong.terminal.v1"
 
 	MinAPIRevision     = 2
 	CurrentAPIRevision = 2
-	MaxMessageBytes    = 1 << 20 // 1 MiB
-	MaxEventBacklog    = 8 << 20 // 8 MiB
+	// MaxMessageBytes bounds one message on a WebSocket data stream.
+	MaxMessageBytes = 1 << 20 // 1 MiB
 
-	// FeatureChunkedMessages enables transparent application-level chunking
-	// (`type: "chunk"`) when an individual control response or event exceeds
-	// MaxMessageBytes, keeping every WebSocket message strictly under 1 MiB.
-	FeatureChunkedMessages = "chunked_messages"
-
-	// FeatureAgentIndexDelta opts a control connection into incremental
+	// FeatureAgentIndexDelta opts a client into incremental
 	// `agent_index_delta` events instead of full `agent_index_changed` snapshots.
 	FeatureAgentIndexDelta = "agent_index_delta"
 
@@ -31,14 +25,6 @@ const (
 	// FeatureMeshRouting advertises cross-node request routing (`node_id`),
 	// delegated principal checks, and aggregated mesh views over one gateway link.
 	FeatureMeshRouting = "mesh_routing_v1"
-
-	// MaxChunkedMessageBytes bounds a reassembled multi-chunk control message.
-	MaxChunkedMessageBytes = 16 << 20 // 16 MiB
-	// ChunkRawSliceBytes is the raw JSON byte slice carried per chunk frame
-	// (512 KiB raw -> ~684 KiB base64 JSON envelope, safely under 1 MiB).
-	ChunkRawSliceBytes = 512 << 10
-	// MaxConcurrentChunkAssemblies bounds in-flight partial chunk transfers.
-	MaxConcurrentChunkAssemblies = 16
 )
 
 // Error codes aligned with the control API specification.

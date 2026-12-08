@@ -423,19 +423,19 @@ func releaseAndStopRemoteSession(client *kongrpc.Client, sessionID, leaseID stri
 	defer cancel()
 	defer client.Close(ctx)
 	if leaseID != "" && sessionID != "" {
-		_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{
+		_ = client.Call(ctx, "remotehost.control.release", map[string]any{
 			"session_id": sessionID,
 			"lease_id":   leaseID,
 		}, nil)
 	}
 	if sessionID != "" {
-		_, _ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
+		_ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
 	}
 	if restoreWins {
-		_, _ = client.Call(ctx, "remotehost.window.restore", map[string]any{}, nil)
+		_ = client.Call(ctx, "remotehost.window.restore", map[string]any{}, nil)
 	}
 	if destroyVD {
-		_, _ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
+		_ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
 	}
 }
 

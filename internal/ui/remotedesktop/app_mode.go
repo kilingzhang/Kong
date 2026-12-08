@@ -243,7 +243,7 @@ func (r *Controller) remoteDesktopSetDefaultZoom(steps int) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = client.Call(ctx, "remotehost.window.action", map[string]any{
+		_ = client.Call(ctx, "remotehost.window.action", map[string]any{
 			"pid":       0,
 			"window_id": uint32(0),
 			"action":    fmt.Sprintf("set_default_zoom:%d", steps),
@@ -328,7 +328,7 @@ func (r *Controller) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 		var out struct {
 			Display kongproto.RemoteHostDisplay `json:"display"`
 		}
-		_, err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
+		err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 			"width": w, "height": h, "hidpi": true,
 		}, &out)
 		applied := make(chan bool, 1)
@@ -377,7 +377,7 @@ func (r *Controller) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 		if !<-applied && err == nil && out.Display.ID != 0 && client != nil {
 			dCtx, dCancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer dCancel()
-			_, _ = client.Call(dCtx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
+			_ = client.Call(dCtx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
 		}
 	}()
 }
@@ -561,7 +561,7 @@ func (r *Controller) remoteDesktopFetchAppIconsAsync(gen uint64, client *kongrpc
 		var appOut struct {
 			Apps []kongproto.RemoteHostApp `json:"apps"`
 		}
-		_, err := client.Call(ctx, "remotehost.apps", map[string]any{"include_icons": true}, &appOut)
+		err := client.Call(ctx, "remotehost.apps", map[string]any{"include_icons": true}, &appOut)
 		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 			if cur.client != client {
 				if cur.appLib.iconsPhase == rdAppIconsLoading {
@@ -606,13 +606,13 @@ func (r *Controller) remoteDesktopRefreshAppLibrarySession(st *remoteDesktopStat
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_, winErr = client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
+			winErr = client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
 		}()
 		go func() {
 			defer wg.Done()
 			// Fetch lightweight metadata first so the app list opens immediately;
 			// icons stream in separately without blocking selection.
-			_, appErr = client.Call(ctx, "remotehost.apps", map[string]any{"include_icons": false}, &appOut)
+			appErr = client.Call(ctx, "remotehost.apps", map[string]any{"include_icons": false}, &appOut)
 		}()
 		wg.Wait()
 		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {

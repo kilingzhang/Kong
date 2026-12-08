@@ -22,6 +22,7 @@ type networkTransportRuntime struct {
 	loopbackTickets *loopbackTicketStore
 	loopbackHTTP    *http.Transport
 	deviceHubHTTP   *http.Transport
+	datagramPorts   *datagramPorts
 }
 
 type meshOptOutState struct {
@@ -58,8 +59,8 @@ type configDocStore struct {
 
 type agentSubscriptionState struct {
 	agentSubMu        sync.RWMutex
-	agentSubs         map[string]map[*controlConn]struct{}
-	connSubs          map[*controlConn]map[string]struct{}
+	agentSubs         map[string]map[*clientState]struct{}
+	clientSubs        map[*clientState]map[string]struct{}
 	swarmDeltaMu      sync.Mutex
 	swarmDeltaDigests map[string][32]byte
 	lastWireIndex     agentproto.IndexSnapshot

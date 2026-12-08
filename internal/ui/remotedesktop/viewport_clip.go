@@ -41,7 +41,7 @@ func releaseRemoteKeys(client *kongrpc.Client, sessionID, leaseID string, mods m
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_, _ = client.Call(ctx, "remotehost.input.send", map[string]any{
+		_ = client.Call(ctx, "remotehost.input.send", map[string]any{
 			"session_id": sessionID, "lease_id": leaseID, "events": events,
 		}, nil)
 	}()
@@ -70,7 +70,7 @@ func (r *Controller) sendRemoteDesktopInput(events []kongproto.RemoteHostInputEv
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		_, _ = client.Call(ctx, "remotehost.input.send", map[string]any{
+		_ = client.Call(ctx, "remotehost.input.send", map[string]any{
 			"session_id": sessionID, "lease_id": leaseID, "events": events,
 		}, nil)
 	}()

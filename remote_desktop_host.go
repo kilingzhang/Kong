@@ -13,7 +13,6 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
-	"kong/internal/transport/sshaskpass"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/remotedesktop"
 	"kong/locales"
@@ -54,10 +53,6 @@ func (h *remoteDesktopHost) ClientLabelLookup() func(context.Context) string {
 
 func (h *remoteDesktopHost) FetchICloudPeerHosts(ctx context.Context) {
 	_ = h.a.cloudMesh().FetchPeerHosts(ctx)
-}
-
-func (h *remoteDesktopHost) AskpassHandlerForHost(hostID, label string) sshaskpass.PromptHandler {
-	return h.a.subsystems.devices.SSHPrompts.HandlerForHost(hostID, label)
 }
 
 func (h *remoteDesktopHost) IngressHostSnapshot() remotedesktop.IngressHostSnapshot {
@@ -144,7 +139,7 @@ func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
 			var out kongproto.HostsPutOutput
-			if _, err := gw.CallNode(ctx, "", "hosts.put", kongproto.HostsPutInput{Host: saveRec}, &out); err == nil && (len(out.Hosts) > 0 || out.Hash != "") && mgr != nil {
+			if err := gw.CallNode(ctx, "", "hosts.put", kongproto.HostsPutInput{Host: saveRec}, &out); err == nil && (len(out.Hosts) > 0 || out.Hash != "") && mgr != nil {
 				mgr.RunHubUIUpdate(func() {
 					mgr.ApplyHostsListOutput(kongproto.HostsListOutput{
 						Hosts: out.Hosts,
@@ -264,7 +259,7 @@ func (h *remoteDesktopHost) SaveHostRemoteDesktopPrefs(rec kongproto.HostRecord)
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
 			var out kongproto.HostsPutOutput
-			if _, err := gw.CallNode(ctx, "", "hosts.put", kongproto.HostsPutInput{Host: saveRec}, &out); err == nil && (len(out.Hosts) > 0 || out.Hash != "") && mgr != nil {
+			if err := gw.CallNode(ctx, "", "hosts.put", kongproto.HostsPutInput{Host: saveRec}, &out); err == nil && (len(out.Hosts) > 0 || out.Hash != "") && mgr != nil {
 				mgr.RunHubUIUpdate(func() {
 					mgr.ApplyHostsListOutput(kongproto.HostsListOutput{
 						Hosts: out.Hosts,

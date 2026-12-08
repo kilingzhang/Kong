@@ -29,7 +29,7 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 	defer localCli.Close(ctx)
 
 	var st kongproto.ServerStatus
-	if _, err := localCli.Call(ctx, "management.status", nil, &st); err != nil {
+	if err := localCli.Call(ctx, "management.status", nil, &st); err != nil {
 		t.Fatalf("management.status: %v", err)
 	}
 	if st.NodeCard == nil || st.NodeCard.Version != kongproto.NodeCardVersion || st.NodeCard.HostID == "" {
@@ -40,7 +40,7 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 	}
 
 	var pairInfo kongproto.PairingInfo
-	if _, err := localCli.Call(ctx, "management.pairing.create", nil, &pairInfo); err != nil {
+	if err := localCli.Call(ctx, "management.pairing.create", nil, &pairInfo); err != nil {
 		t.Fatalf("management.pairing.create: %v", err)
 	}
 	if pairInfo.Bundle.Card == nil || pairInfo.Bundle.Card.DeviceKey() != st.NodeCard.DeviceKey() {
@@ -102,7 +102,7 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 	nextSettings := st.Settings
 	nextSettings.Hostname = "renamed-kong"
 	var updatedSt kongproto.ServerStatus
-	if _, err := extCli.Call(ctx, "management.settings.update", nextSettings, &updatedSt); err != nil {
+	if err := extCli.Call(ctx, "management.settings.update", nextSettings, &updatedSt); err != nil {
 		t.Fatalf("PrincipalExternal management.settings.update failed: %v", err)
 	}
 	select {

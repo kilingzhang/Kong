@@ -35,6 +35,7 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/pathfmt":             {"internal/kongproto": true, "internal/agentproto": true},
 	"internal/workshopslot":        {"internal/kongproto": true},
 	"internal/translate":           {"internal/kongproto": true},
+	"internal/testrpc":             {"internal/kongproto": true},
 	"internal/daemonctl":           {"internal/kongproto": true, "internal/pathfmt": true, "internal/applecloud": true, "internal/fdlimit": true, "internal/resourcediag": true},
 	"internal/transport/remotertp": {"internal/kongproto": true},
 	"internal/transport/portfwd":   {"internal/kongproto": true},
@@ -88,6 +89,7 @@ var foundationInfraPkgs = map[string]bool{
 	"internal/resourcediag":    true,
 	"internal/speech":          true,
 	"internal/sqlitero":        true,
+	"internal/testrpc":         true,
 	"internal/translate":       true,
 	"internal/workshopslot":    true,
 }

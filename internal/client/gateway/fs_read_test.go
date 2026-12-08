@@ -24,9 +24,9 @@ type fsReadHost struct {
 	calls    atomic.Int32
 }
 
-func (h *fsReadHost) call(_ context.Context, _ string, method string, params, out any) (uint64, error) {
+func (h *fsReadHost) call(_ context.Context, _ string, method string, params, out any) error {
 	if method != "fs.read" {
-		return 0, nil
+		return nil
 	}
 	h.calls.Add(1)
 	n := h.inflight.Add(1)
@@ -44,7 +44,7 @@ func (h *fsReadHost) call(_ context.Context, _ string, method string, params, ou
 	o.Size = total
 	if in.Offset >= total {
 		o.EOF = true
-		return 1, nil
+		return nil
 	}
 	end := min(total, in.Offset+int64(in.Limit)+1)
 	chunk := h.content[in.Offset:end]
@@ -58,7 +58,7 @@ func (h *fsReadHost) call(_ context.Context, _ string, method string, params, ou
 	} else {
 		o.Encoding, o.Content = "base64", base64.StdEncoding.EncodeToString(chunk)
 	}
-	return 1, nil
+	return nil
 }
 
 func newFSReadManager(h *fsReadHost) *gateway.Manager {
@@ -123,11 +123,11 @@ func TestReadNodeFileBytesFollowsAFileThatGrowsMidRead(t *testing.T) {
 	h := &fsReadHost{content: bytes.Repeat([]byte("x"), 600<<10)}
 	var once sync.Once
 	rt := gateway.NewRuntime()
-	rt.Client = &stubGatewayClient{connected: true, callFn: func(ctx context.Context, nodeID, method string, params, out any) (uint64, error) {
-		seq, err := h.call(ctx, nodeID, method, params, out)
+	rt.Client = &stubGatewayClient{connected: true, callFn: func(ctx context.Context, nodeID, method string, params, out any) error {
+		err := h.call(ctx, nodeID, method, params, out)
 		// The file doubles after the first reply reported its size.
 		once.Do(func() { h.content = bytes.Repeat([]byte("x"), 1200<<10) })
-		return seq, err
+		return err
 	}}
 	mgr := gateway.NewManager(gateway.ManagerConfig{RT: &rt})
 	raw, total, truncated, err := mgr.ReadNodeFileBytes(context.Background(), "local", "/f", 2<<20)

@@ -126,7 +126,7 @@ func (h *translationHost) HasControlBackendFor(target string) bool {
 	return h.a.gwMgr().HasControlBackendFor(target)
 }
 func (h *translationHost) TargetNodeID(sid string) string { return h.a.gwMgr().TargetNodeID(sid) }
-func (h *translationHost) CallNode(ctx context.Context, nodeID, method string, params, out any) (uint64, error) {
+func (h *translationHost) CallNode(ctx context.Context, nodeID, method string, params, out any) error {
 	return h.a.gwMgr().CallNode(ctx, nodeID, method, params, out)
 }
 func (h *translationHost) NavigateSubpage(sub string) { h.a.settings.NavigateSubpage(sub) }

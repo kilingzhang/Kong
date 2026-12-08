@@ -119,20 +119,16 @@ func (s *Server) sendAgentIndexLocked(wireSnap agentproto.IndexSnapshot, delta a
 
 	var rawDelta, rawSnap json.RawMessage
 	for _, cl := range s.clients {
-		cc := cl.ActiveConn
-		if cc == nil {
-			continue
-		}
-		if hasDelta && cc.supportsFeature(kongproto.FeatureAgentIndexDelta) {
+		if hasDelta && cl.supportsFeature(kongproto.FeatureAgentIndexDelta) {
 			if rawDelta == nil {
 				rawDelta, _ = json.Marshal(delta)
 			}
-			cc.enqueueEvent("agent_index_delta", rawDelta)
+			cl.enqueueEvent("agent_index_delta", rawDelta)
 			continue
 		}
 		if rawSnap == nil {
 			rawSnap, _ = json.Marshal(wireSnap)
 		}
-		cc.enqueueEvent("agent_index_changed", rawSnap)
+		cl.enqueueEvent("agent_index_changed", rawSnap)
 	}
 }

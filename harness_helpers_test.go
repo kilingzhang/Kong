@@ -460,7 +460,7 @@ func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongrpc.Client, peerI
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		var list kongrpc.MeshNodesListOutput
-		if _, err := localCli.Call(ctx, "mesh.nodes.list", struct{}{}, &list); err == nil {
+		if err := localCli.Call(ctx, "mesh.nodes.list", struct{}{}, &list); err == nil {
 			for _, n := range list.Nodes {
 				if n.ID == putOut.Host.ID && n.Online {
 					return putOut.Host, st

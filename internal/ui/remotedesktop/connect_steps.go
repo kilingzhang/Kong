@@ -26,11 +26,11 @@ func remoteDesktopProbeHostCapabilities(ctx context.Context, client *kongrpc.Cli
 	bootWG.Add(2)
 	go func() {
 		defer bootWG.Done()
-		_, statusErr = client.Call(ctx, "remotehost.status", map[string]any{}, &status)
+		statusErr = client.Call(ctx, "remotehost.status", map[string]any{}, &status)
 	}()
 	go func() {
 		defer bootWG.Done()
-		_, displaysErr = client.Call(ctx, "remotehost.displays", map[string]any{}, &displays)
+		displaysErr = client.Call(ctx, "remotehost.displays", map[string]any{}, &displays)
 	}()
 	bootWG.Wait()
 	if statusErr != nil {
@@ -156,7 +156,7 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 			go func() {
 				dCtx, dCancel := context.WithTimeout(context.Background(), 6*time.Second)
 				defer dCancel()
-				_, _ = client.Call(dCtx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
+				_ = client.Call(dCtx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
 			}()
 		}
 		if !st.targetValid() && defaultTarget.Kind != "" {
@@ -176,7 +176,7 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 			var bgWins struct {
 				Windows []kongproto.RemoteHostWindow `json:"windows"`
 			}
-			if _, wErr := client.Call(wCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &bgWins); wErr == nil {
+			if wErr := client.Call(wCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &bgWins); wErr == nil {
 				r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 					if st.client == client && !r.remoteDesktopIsAppMode(st) {
 						st.windows = bgWins.Windows

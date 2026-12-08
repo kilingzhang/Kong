@@ -74,15 +74,15 @@ func (h *peerHub) scheduleMeshNodesChanged() {
 // stripRedundantIndexForDeltaConn removes the redundant full "index" snapshot from
 // mutation RPC responses when the caller explicitly opted into FeatureOmitMutationIndex
 // (or forwarded the opt-in across a mesh hop) alongside FeatureAgentIndexDelta.
-func stripRedundantIndexForDeltaConn(cc *controlConn, req kongproto.RequestMessage, raw json.RawMessage) json.RawMessage {
-	if cc == nil || !cc.supportsFeature(kongproto.FeatureAgentIndexDelta) || len(raw) < 64 {
+func stripRedundantIndexForDeltaConn(caller *clientState, req rpcRequest, raw json.RawMessage) json.RawMessage {
+	if caller == nil || !caller.supportsFeature(kongproto.FeatureAgentIndexDelta) || len(raw) < 64 {
 		return raw
 	}
 	if req.Forwarded {
 		if !req.OmitIndex {
 			return raw
 		}
-	} else if !cc.supportsFeature(kongproto.FeatureOmitMutationIndex) {
+	} else if !caller.supportsFeature(kongproto.FeatureOmitMutationIndex) {
 		return raw
 	}
 	if req.Method == "agent.index.list" || req.Method == "server.bootstrap" {
@@ -132,7 +132,7 @@ func (h *peerHub) broadcastMeshNodesChanged() {
 	hasRemote := false
 	h.server.mu.Lock()
 	for _, cl := range h.server.clients {
-		if cl == nil || cl.ActiveConn == nil || isMeshPeerClient(cl) {
+		if cl == nil || !cl.connected() || isMeshPeerClient(cl) {
 			continue
 		}
 		if sameUserManagement(cl.Principal) {
@@ -182,15 +182,15 @@ func (h *peerHub) broadcastMeshNodesChanged() {
 
 	h.server.mu.Lock()
 	for _, cl := range h.server.clients {
-		if cl == nil || cl.ActiveConn == nil || isMeshPeerClient(cl) {
+		if cl == nil || !cl.connected() || isMeshPeerClient(cl) {
 			continue
 		}
 		if sameUserManagement(cl.Principal) {
 			if sendLocal {
-				cl.ActiveConn.enqueueEvent("mesh_nodes_changed", localRaw)
+				cl.enqueueEvent("mesh_nodes_changed", localRaw)
 			}
 		} else if sendRemote {
-			cl.ActiveConn.enqueueEvent("mesh_nodes_changed", remoteRaw)
+			cl.enqueueEvent("mesh_nodes_changed", remoteRaw)
 		}
 	}
 	h.server.mu.Unlock()
@@ -206,7 +206,7 @@ func (h *peerHub) broadcastPeerConnectedSnapshot(nodeID string, boot kongrpc.Boo
 	hasUI := false
 	h.server.mu.Lock()
 	for _, cl := range h.server.clients {
-		if cl != nil && cl.ActiveConn != nil && !isMeshPeerClient(cl) {
+		if cl != nil && cl.connected() && !isMeshPeerClient(cl) {
 			hasUI = true
 			break
 		}
@@ -252,7 +252,7 @@ func (h *peerHub) broadcastPeerAccountLimits(nodeID string, limits []kongproto.P
 	h.server.mu.Lock()
 	hasUI := false
 	for _, cl := range h.server.clients {
-		if cl != nil && cl.ActiveConn != nil && !isMeshPeerClient(cl) {
+		if cl != nil && cl.connected() && !isMeshPeerClient(cl) {
 			hasUI = true
 			break
 		}
@@ -276,7 +276,7 @@ func (h *peerHub) broadcastPeerDraftsSnapshot(nodeID string, drafts map[string]a
 	hasUI := false
 	h.server.mu.Lock()
 	for _, cl := range h.server.clients {
-		if cl != nil && cl.ActiveConn != nil && !isMeshPeerClient(cl) {
+		if cl != nil && cl.connected() && !isMeshPeerClient(cl) {
 			hasUI = true
 			break
 		}
@@ -354,7 +354,7 @@ func (h *peerHub) reattachPeerSubscriptions(ctx context.Context, p *peerEntry, c
 				params["after_seq"] = t.lastSeq
 				params["batch_replay"] = true
 			}
-			_, _, _ = cli.CallNodeForwarded(aCtx, "", "agent.session.attach", params)
+			_ = cli.CallForwarded(aCtx, "agent.session.attach", params, nil)
 		}(tgt)
 	}
 	wg.Wait()

@@ -123,14 +123,14 @@ func (p *RemotePage) acquireControl(gen uint64) {
 		var out struct {
 			LeaseID string `json:"lease_id"`
 		}
-		_, err := client.Call(ctx, "remotehost.control.acquire", map[string]any{"session_id": sessionID}, &out)
+		err := client.Call(ctx, "remotehost.control.acquire", map[string]any{"session_id": sessionID}, &out)
 		p.host.PostUIUpdate(func() {
 			if gen != p.gen {
 				if err == nil && out.LeaseID != "" {
 					go func() {
 						rctx, rcancel := context.WithTimeout(context.Background(), 3*time.Second)
 						defer rcancel()
-						_, _ = client.Call(rctx, "remotehost.control.release", map[string]any{"session_id": sessionID, "lease_id": out.LeaseID}, nil)
+						_ = client.Call(rctx, "remotehost.control.release", map[string]any{"session_id": sessionID, "lease_id": out.LeaseID}, nil)
 					}()
 				}
 				return

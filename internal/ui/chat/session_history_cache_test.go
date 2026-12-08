@@ -23,8 +23,8 @@ type historyTestGateway struct {
 
 func (*historyTestGateway) Connected() bool { return true }
 func (*historyTestGateway) HostID() string  { return "test-ingress" }
-func (g *historyTestGateway) CallNode(_ context.Context, _, method string, params, out any) (uint64, error) {
-	return 0, g.call(method, params, out)
+func (g *historyTestGateway) CallNode(_ context.Context, _, method string, params, out any) error {
+	return g.call(method, params, out)
 }
 
 type historyTestHost struct {

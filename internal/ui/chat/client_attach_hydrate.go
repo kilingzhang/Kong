@@ -122,7 +122,7 @@ func (a *Controller) RefreshAntigravityStatusForServerAsync(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 		defer cancel()
 		var stSnap agentproto.ProviderStatusSnapshot
-		_, err := a.gwMgr.CallServerNode(ctx, sid, "provider.status", map[string]any{
+		err := a.gwMgr.CallServerNode(ctx, sid, "provider.status", map[string]any{
 			"driver": agentproto.EngineAntigravity,
 		}, &stSnap)
 		st, _ := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](stSnap)
@@ -181,7 +181,7 @@ func (a *Controller) RefreshAntigravityStatusForServerAsync(serverID string) {
 
 				refCtx, refCancel := context.WithTimeout(context.Background(), refreshTimeout)
 				var refSnap agentproto.ProviderStatusSnapshot
-				_, refErr := a.gwMgr.CallServerNode(refCtx, sid, "provider.refresh", map[string]any{
+				refErr := a.gwMgr.CallServerNode(refCtx, sid, "provider.refresh", map[string]any{
 					"driver":         agentproto.EngineAntigravity,
 					"refresh_models": true,
 				}, &refSnap)

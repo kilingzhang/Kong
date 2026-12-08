@@ -1002,7 +1002,7 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 	var createResp struct {
 		Session agentproto.Session `json:"session"`
 	}
-	if _, err := wsClient.Call(context.Background(), "agent.session.create", map[string]any{
+	if err := wsClient.Call(context.Background(), "agent.session.create", map[string]any{
 		"project_id": projID,
 		"engine":     agentproto.EngineCodex,
 		"model":      "gpt-5.3-codex",

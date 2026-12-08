@@ -78,20 +78,21 @@ type RemoteHostStream struct {
 	inputSender       RemoteHostInputSender
 }
 
-// DialHostStream opens /api/host/stream with the client's own credential and a
-// fresh one-time ticket. The media connection is authenticated independently
-// from the control connection.
+// DialHostStream opens /api/host/stream with the client's own credential, its
+// name (by which a node client's server bridges its media), and a fresh
+// one-time ticket.
 func (c *Client) DialHostStream(ctx context.Context, sessionID, ticket string) (*RemoteHostStream, error) {
 	if sessionID == "" || ticket == "" {
 		return nil, errors.New("remotehost: session id and ticket are required")
 	}
 	opts := c.buildWSDialOptions(kongproto.RemoteHostProtocol)
 	opts.DisableCompression = true
+	opts.Headers.Set(kongproto.HeaderClient, c.id)
 	q := url.Values{}
 	q.Set("session_id", sessionID)
 	q.Set("ticket", ticket)
 
-	hub := c.datagramHub()
+	hub := c.mediaDatagrams(ctx)
 	var (
 		preTag   uint32
 		preUnreg func()
@@ -121,7 +122,7 @@ func (c *Client) DialHostStream(ctx context.Context, sessionID, ticket string) (
 
 	ws, err := DialWebSocketWithOptions(ctx, func(dCtx context.Context) (net.Conn, error) {
 		return c.dialLane(dCtx, kongproto.LaneInteractive)
-	}, "/api/host/stream?"+q.Encode(), opts)
+	}, c.nodePathPrefix("")+"/api/host/stream?"+q.Encode(), opts)
 	if err != nil {
 		if preUnreg != nil {
 			preUnreg()
@@ -139,9 +140,9 @@ func (c *Client) DialHostStream(ctx context.Context, sessionID, ticket string) (
 	// for frames; connection ping keepalive proves liveness instead.
 	_ = ws.SetReadDeadline(time.Time{})
 
-	// Re-read active hub after dialWebSocketWithOptions in case an Iroh
-	// reconnect replaced the underlying connection and closed the earlier hub.
-	liveHub := c.datagramHub()
+	// Re-read the hub after the dial in case the client's link was replaced
+	// meanwhile and the earlier hub closed with it.
+	liveHub := c.currentMediaDatagrams()
 	needsKF := false
 	if liveHub != hub {
 		if preUnreg != nil {

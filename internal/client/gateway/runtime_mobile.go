@@ -184,22 +184,6 @@ func (g *Manager) StartMobileIngress(manualRetry bool) {
 	}()
 }
 
-// NotifyMobileSessionLost ends a session that stopped answering and opens a
-// new one at once.
-func (g *Manager) NotifyMobileSessionLost(err error) {
-	if g == nil || g.host.IsAllowQuit() {
-		return
-	}
-	g.rt.Mu.RLock()
-	ing := g.rt.MobileIngress
-	g.rt.Mu.RUnlock()
-	if ing != nil {
-		ing.sessionLost(err)
-		return
-	}
-	g.StartMobileIngress(true)
-}
-
 func (g *Manager) TriggerMobileAutoConnectIfNeeded() {
 	if g == nil || g.host.IsAllowQuit() || g.srv.Connected || g.srv.Connecting {
 		return

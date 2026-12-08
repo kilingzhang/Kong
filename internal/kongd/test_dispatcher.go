@@ -40,8 +40,8 @@ func NewInMemoryAgentDispatcher(svc *agentsvc.Service) *InMemoryAgentDispatcher 
 		goMethods: make(map[string]goMethodEntry),
 		clients:   make(map[string]*clientState),
 		agentSubState: agentSubscriptionState{
-			agentSubs: make(map[string]map[*controlConn]struct{}),
-			connSubs:  make(map[*controlConn]map[string]struct{}),
+			agentSubs:  make(map[string]map[*clientState]struct{}),
+			clientSubs: make(map[*clientState]map[string]struct{}),
 		},
 	}
 	if svc != nil {
@@ -101,7 +101,7 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 		Transport: "internal",
 		Display:   "in-memory-test",
 	}
-	cc := &controlConn{principal: owner}
+	caller := newClientState("in-memory", owner, nil, nil)
 	var (
 		raw    json.RawMessage
 		apiErr *kongproto.APIError
@@ -166,9 +166,9 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 		d.mu.Unlock()
 		raw, apiErr = marshalResp(in)
 	case strings.HasPrefix(method, "provider."):
-		raw, apiErr = d.srv.dispatchProviderMethod(ctx, cc, method, params)
+		raw, apiErr = d.srv.dispatchProviderMethod(ctx, caller, method, params)
 	case strings.HasPrefix(method, "kong.cli."):
-		raw, apiErr = d.srv.dispatchCLIRuntimeMethod(ctx, cc, method, params)
+		raw, apiErr = d.srv.dispatchCLIRuntimeMethod(ctx, caller, method, params)
 	case method == "draft.list":
 		raw, apiErr = marshalResp(DraftListOutput{Drafts: d.srv.agent.ListDrafts()})
 	case method == "draft.get":
@@ -217,7 +217,7 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 				raw, apiErr = marshalResp(res)
 			}
 		} else {
-			raw, apiErr = d.srv.dispatchAgentMethod(ctx, cc, method, params)
+			raw, apiErr = d.srv.dispatchAgentMethod(ctx, caller, method, params)
 		}
 	}
 	if apiErr != nil {

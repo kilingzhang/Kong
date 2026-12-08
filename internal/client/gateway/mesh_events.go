@@ -308,7 +308,7 @@ func (g *Manager) EnsureArchivedSessionsLoadedAsync(serverID string) {
 			Revision         uint64               `json:"revision"`
 			ArchivedSessions []agentproto.Session `json:"archived_sessions"`
 		}
-		_, err := g.CallServerNode(ctx, sid, "agent.index.archived.list", nil, &out)
+		err := g.CallServerNode(ctx, sid, "agent.index.archived.list", nil, &out)
 		g.host.PostHubUIUpdate(func() {
 			g.rt.Mu.Lock()
 			if g.rt.ArchivedLoading != nil {

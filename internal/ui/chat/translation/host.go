@@ -243,7 +243,7 @@ type Host interface {
 	SettingsTargetLabel(tx locales.Messages, targetID string) string
 	HasControlBackendFor(target string) bool
 	TargetNodeID(serverID string) string
-	CallNode(ctx context.Context, nodeID, method string, params, out any) (uint64, error)
+	CallNode(ctx context.Context, nodeID, method string, params, out any) error
 	NavigateSubpage(subpage string)
 	OpenSettingsCategory(catID string)
 

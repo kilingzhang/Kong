@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -399,15 +400,14 @@ func StopDetachedHelperAndWait(ctx context.Context, cfg Config) {
 // desktop build that cannot answer, or that loaded without its native
 // backend, is not a valid upgrade target.
 func probeRemoteHostHealthy(ctx context.Context, cfg Config, tag string) error {
-	var st kongproto.RemoteHostStatus
-	welcome, err := callUnixControlRPC(ctx, cfg.SocketPath, "kong-activation", "cli", "remotehost.status", map[string]any{}, &st)
-	if err != nil {
+	var st kongproto.ServerStatus
+	if err := callUnixRPC(ctx, cfg.SocketPath, "server.status", nil, &st); err != nil {
 		return err
 	}
 	// remotehost.status still answers after remoteHostBackendFor falls back to the
 	// unsupported backend, so a missing or broken libRemotehost.dylib is only
 	// visible in the advertised features.
-	if RemoteHostNativeExpected(cfg, tag) && !welcomeHasFeature(welcome, kongproto.FeatureRemoteHostStreamV1) {
+	if RemoteHostNativeExpected(cfg, tag) && !slices.Contains(st.Features, kongproto.FeatureRemoteHostStreamV1) {
 		return errors.New("trial helper did not load the native desktop backend")
 	}
 	return nil

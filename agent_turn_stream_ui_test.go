@@ -880,7 +880,7 @@ type heldTurnGateway struct {
 	done <-chan struct{}
 }
 
-func (g heldTurnGateway) CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error) {
+func (g heldTurnGateway) CallNode(ctx context.Context, nodeID, method string, params any, out any) error {
 	if method == "agent.session.create" || method == "agent.turn.start" {
 		<-g.done
 		runtime.Goexit() // the app must never see a reply
@@ -933,7 +933,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 		Project agentproto.Project       `json:"project"`
 		Index   agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "FastNewProj", "root_path": repoDir}, &projResp); err != nil {
+	if err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "FastNewProj", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 
@@ -994,7 +994,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 		Attached bool                     `json:"attached"`
 		LastSeq  uint64                   `json:"last_seq"`
 	}
-	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
+	if err := cl.Call(ctx, "agent.session.create", map[string]any{
 		"project_id": projResp.Project.ID,
 		"title":      "Zero Frame",
 		"attach":     true,
@@ -1089,7 +1089,7 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 	a.chatCtrl().SyncAgentExperimentalSettings()
 	time.Sleep(200 * time.Millisecond)
 	var remoteExp agentproto.ExperimentalState
-	if _, err := remoteClient.Call(ctx, "agent.experimental.status", nil, &remoteExp); err != nil {
+	if err := remoteClient.Call(ctx, "agent.experimental.status", nil, &remoteExp); err != nil {
 		t.Fatalf("agent.experimental.status: %v", err)
 	}
 	if remoteExp.Config.PromptSuggestions {

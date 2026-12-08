@@ -7,8 +7,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"kong/internal/testrpc"
 	"net"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -906,39 +906,9 @@ func TestRemoteDesktopVirtualDisplayTeardownRefreshesRenumberedDisplay(t *testin
 	var startDisplays []uint32
 	var destroyed bool
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-			AllowedSubprotocols: []string{kongproto.ControlProtocol},
-		})
-		if err != nil {
-			return
-		}
-		defer ws.ForceClose()
-		if _, _, err := ws.ReadMessage(); err != nil {
-			return
-		}
-		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
-			Type:        "welcome",
-			Protocol:    kongproto.ControlProtocol,
-			APIRevision: kongproto.CurrentAPIRevision,
-			Features:    []string{kongproto.FeatureRemoteHostV1},
-			Client:      &kongproto.WelcomeClient{ID: "mock-client"},
-		})
-		if err := ws.WriteText(welcome); err != nil {
-			return
-		}
-		for {
-			op, raw, err := ws.ReadMessage()
-			if err != nil {
-				return
-			}
-			if op != kongrpc.WsOpText {
-				continue
-			}
-			var req kongproto.RequestMessage
-			if err := json.Unmarshal(raw, &req); err != nil || req.ID == "" {
-				continue
-			}
+	srv := httptest.NewServer(&testrpc.Server{
+		Features: []string{kongproto.FeatureRemoteHostV1},
+		Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
 			var payload any = map[string]any{}
 			mu.Lock()
 			calls = append(calls, req.Method)
@@ -962,21 +932,13 @@ func TestRemoteDesktopVirtualDisplayTeardownRefreshesRenumberedDisplay(t *testin
 				}
 			case "remotehost.capture.start":
 				var in kongproto.RemoteHostCaptureOptions
-				_ = json.Unmarshal(req.Payload, &in)
+				_ = json.Unmarshal(req.Params, &in)
 				startDisplays = append(startDisplays, in.Target.DisplayID)
 			}
 			mu.Unlock()
-			rawPayload, _ := json.Marshal(payload)
-			resp, _ := json.Marshal(kongproto.ResponseMessage{
-				Type:    "response",
-				ID:      req.ID,
-				Payload: json.RawMessage(rawPayload),
-			})
-			if err := ws.WriteText(resp); err != nil {
-				return
-			}
-		}
-	}))
+			return payload, nil
+		},
+	})
 	t.Cleanup(srv.Close)
 
 	cli := dialAppModeTestControlClient(t, strings.TrimPrefix(srv.URL, "http://"))
@@ -1037,39 +999,9 @@ func TestRemoteDesktopVirtualDisplayTeardownPollsUntilLiveDisplay(t *testing.T) 
 	var displayCalls int
 	var startDisplays []uint32
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-			AllowedSubprotocols: []string{kongproto.ControlProtocol},
-		})
-		if err != nil {
-			return
-		}
-		defer ws.ForceClose()
-		if _, _, err := ws.ReadMessage(); err != nil {
-			return
-		}
-		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
-			Type:        "welcome",
-			Protocol:    kongproto.ControlProtocol,
-			APIRevision: kongproto.CurrentAPIRevision,
-			Features:    []string{kongproto.FeatureRemoteHostV1},
-			Client:      &kongproto.WelcomeClient{ID: "mock-client"},
-		})
-		if err := ws.WriteText(welcome); err != nil {
-			return
-		}
-		for {
-			op, raw, err := ws.ReadMessage()
-			if err != nil {
-				return
-			}
-			if op != kongrpc.WsOpText {
-				continue
-			}
-			var req kongproto.RequestMessage
-			if err := json.Unmarshal(raw, &req); err != nil || req.ID == "" {
-				continue
-			}
+	srv := httptest.NewServer(&testrpc.Server{
+		Features: []string{kongproto.FeatureRemoteHostV1},
+		Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
 			var payload any = map[string]any{}
 			mu.Lock()
 			switch req.Method {
@@ -1090,21 +1022,13 @@ func TestRemoteDesktopVirtualDisplayTeardownPollsUntilLiveDisplay(t *testing.T) 
 				}
 			case "remotehost.capture.start":
 				var in kongproto.RemoteHostCaptureOptions
-				_ = json.Unmarshal(req.Payload, &in)
+				_ = json.Unmarshal(req.Params, &in)
 				startDisplays = append(startDisplays, in.Target.DisplayID)
 			}
 			mu.Unlock()
-			rawPayload, _ := json.Marshal(payload)
-			resp, _ := json.Marshal(kongproto.ResponseMessage{
-				Type:    "response",
-				ID:      req.ID,
-				Payload: json.RawMessage(rawPayload),
-			})
-			if err := ws.WriteText(resp); err != nil {
-				return
-			}
-		}
-	}))
+			return payload, nil
+		},
+	})
 	t.Cleanup(srv.Close)
 
 	cli := dialAppModeTestControlClient(t, strings.TrimPrefix(srv.URL, "http://"))
@@ -1158,39 +1082,9 @@ func TestRemoteDesktopTargetNotFoundRecoverRemapsLiveDisplay(t *testing.T) {
 	var calls []string
 	var startDisplays []uint32
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-			AllowedSubprotocols: []string{kongproto.ControlProtocol},
-		})
-		if err != nil {
-			return
-		}
-		defer ws.ForceClose()
-		if _, _, err := ws.ReadMessage(); err != nil {
-			return
-		}
-		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
-			Type:        "welcome",
-			Protocol:    kongproto.ControlProtocol,
-			APIRevision: kongproto.CurrentAPIRevision,
-			Features:    []string{kongproto.FeatureRemoteHostV1},
-			Client:      &kongproto.WelcomeClient{ID: "mock-client"},
-		})
-		if err := ws.WriteText(welcome); err != nil {
-			return
-		}
-		for {
-			op, raw, err := ws.ReadMessage()
-			if err != nil {
-				return
-			}
-			if op != kongrpc.WsOpText {
-				continue
-			}
-			var req kongproto.RequestMessage
-			if err := json.Unmarshal(raw, &req); err != nil || req.ID == "" {
-				continue
-			}
+	srv := httptest.NewServer(&testrpc.Server{
+		Features: []string{kongproto.FeatureRemoteHostV1},
+		Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
 			var payload any = map[string]any{}
 			mu.Lock()
 			calls = append(calls, req.Method)
@@ -1210,21 +1104,13 @@ func TestRemoteDesktopTargetNotFoundRecoverRemapsLiveDisplay(t *testing.T) {
 				}
 			case "remotehost.capture.start":
 				var in kongproto.RemoteHostCaptureOptions
-				_ = json.Unmarshal(req.Payload, &in)
+				_ = json.Unmarshal(req.Params, &in)
 				startDisplays = append(startDisplays, in.Target.DisplayID)
 			}
 			mu.Unlock()
-			rawPayload, _ := json.Marshal(payload)
-			resp, _ := json.Marshal(kongproto.ResponseMessage{
-				Type:    "response",
-				ID:      req.ID,
-				Payload: json.RawMessage(rawPayload),
-			})
-			if err := ws.WriteText(resp); err != nil {
-				return
-			}
-		}
-	}))
+			return payload, nil
+		},
+	})
 	t.Cleanup(srv.Close)
 
 	cli := dialAppModeTestControlClient(t, strings.TrimPrefix(srv.URL, "http://"))

@@ -36,7 +36,7 @@ func TestTaskDeviceSelectionAcrossPairedServers(t *testing.T) {
 	}
 	localClient, workerClient := connect(local), connect(worker)
 	var card kongproto.NodeCard
-	if _, err := workerClient.Call(ctx, "mesh.device.labels.set", map[string][]string{"labels": {"iOS", " 构建 "}}, &card); err != nil {
+	if err := workerClient.Call(ctx, "mesh.device.labels.set", map[string][]string{"labels": {"iOS", " 构建 "}}, &card); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(card.Labels, "ios") || card.Hardware == nil || card.Hardware.CPUCores < 1 {
@@ -63,7 +63,7 @@ func TestTaskDeviceSelectionAcrossPairedServers(t *testing.T) {
 		var out struct {
 			Session agentproto.Session `json:"session"`
 		}
-		_, err := localClient.Call(ctx, "agent.session.create", map[string]any{
+		err := localClient.Call(ctx, "agent.session.create", map[string]any{
 			"project_id": project.ID, "device_requirements": req,
 		}, &out)
 		return pathfmt.NormalizeServerID(out.Session.UserSelection.ServerID), err

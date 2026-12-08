@@ -5,8 +5,8 @@ package servercli
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
+	"kong/internal/testrpc"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -59,47 +59,17 @@ func TestParsePortForwardArg(t *testing.T) {
 
 func TestRunPortForwardSessionForwardsAndCleansUpOnCancel(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/control", func(w http.ResponseWriter, r *http.Request) {
-		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-			AllowedSubprotocols: []string{kongproto.ControlProtocol},
-		})
-		if err != nil {
-			return
+	fake := &testrpc.Server{Other: mux, Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
+		if req.Method == "portfwd.ticket" {
+			return kongproto.PortForwardTicket{
+				Ticket:      "tkt-cli",
+				TargetHost:  "127.0.0.1",
+				TargetPort:  9999,
+				ExpiresAtMs: time.Now().Add(15 * time.Second).UnixMilli(),
+			}, nil
 		}
-		defer ws.ForceClose()
-		_, _, err = ws.ReadMessage()
-		if err != nil {
-			return
-		}
-		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
-			Type:        "welcome",
-			APIRevision: kongproto.CurrentAPIRevision,
-			Client:      &kongproto.WelcomeClient{ID: "cli-pf", ReconnectToken: "rt-pf"},
-		})
-		_ = ws.WriteText(welcome)
-		for {
-			_, raw, rErr := ws.ReadMessage()
-			if rErr != nil {
-				return
-			}
-			var req kongproto.RequestMessage
-			if json.Unmarshal(raw, &req) != nil {
-				continue
-			}
-			if req.Method == "portfwd.ticket" {
-				b, _ := json.Marshal(kongproto.PortForwardTicket{
-					Ticket:      "tkt-cli",
-					TargetHost:  "127.0.0.1",
-					TargetPort:  9999,
-					ExpiresAtMs: time.Now().Add(15 * time.Second).UnixMilli(),
-				})
-				resp, _ := json.Marshal(kongproto.ResponseMessage{
-					Type: "response", ID: req.ID, Seq: 1, Payload: b,
-				})
-				_ = ws.WriteText(resp)
-			}
-		}
-	})
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "unknown method")
+	}}
 	mux.HandleFunc("/api/portfwd/tunnel", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("ticket") != "tkt-cli" {
 			http.Error(w, "bad ticket", http.StatusForbidden)
@@ -114,14 +84,13 @@ func TestRunPortForwardSessionForwardsAndCleansUpOnCancel(t *testing.T) {
 		_, _ = conn.Write(append([]byte("cli:"), all...))
 	})
 
-	ts := httptest.NewServer(mux)
+	ts := httptest.NewServer(fake)
 	defer ts.Close()
 
 	dialCtx, dialCancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer dialCancel()
 	cli, err := kongrpc.ConnectControl(dialCtx, kongrpc.ClientOptions{
-		Endpoint:          ts.URL,
-		KeepAliveInterval: -1,
+		Endpoint: ts.URL,
 	})
 	if err != nil {
 		t.Fatalf("ConnectControl: %v", err)

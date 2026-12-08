@@ -144,21 +144,19 @@ func TestDaemonAdoptionAndSharedStateSync(t *testing.T) {
 	}
 }
 
-func TestReconnectTokenCausalSeqAndReverseRPC(t *testing.T) {
+func TestEventsResumeAndReverseRPC(t *testing.T) {
 	resolved := startTestDaemon(t, t.TempDir())
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	var events []kongrpc.SequencedEvent
+	reconnected := make(chan bool, 4)
 	c1, boot1, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "ui-app",
 		ClientKind:  "app",
 		Actions:     []string{"toggle_sidebar"},
 		AutoStart:   true,
-		OnEvent: func(ev kongrpc.SequencedEvent) {
-			events = append(events, ev)
-		},
+		OnReconnect: func(reset bool) { reconnected <- reset },
 		OnPerform: func(_ context.Context, action string, args json.RawMessage) (any, error) {
 			if action == "toggle_sidebar" {
 				return map[string]any{"collapsed": true, "echo": string(args)}, nil
@@ -171,16 +169,19 @@ func TestReconnectTokenCausalSeqAndReverseRPC(t *testing.T) {
 	}
 	defer c1.Close(ctx)
 
-	// Simulate abnormal transport drop (no 1000 close frame) and resume with reconnect_token.
-	c1.SimulateAbnormalDrop()
-	time.Sleep(40 * time.Millisecond)
-
-	bootResumed, err := c1.Reconnect(ctx)
-	if err != nil {
-		t.Fatalf("reconnect failed: %v", err)
+	// The events stream drops; the client reopens it and resumes from its
+	// cursor as the same client.
+	c1.DropEventsStream()
+	select {
+	case reset := <-reconnected:
+		if reset {
+			t.Fatal("a dropped stream reopened with a reset instead of resuming")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("events stream did not reopen")
 	}
 	cid, _, resumed, _ := c1.Info()
-	if !resumed || cid != boot1.ClientID || bootResumed.ClientID != boot1.ClientID {
+	if !resumed || cid != boot1.ClientID {
 		t.Fatalf("expected resumed client %s, got cid=%s resumed=%v", boot1.ClientID, cid, resumed)
 	}
 
@@ -198,7 +199,7 @@ func TestReconnectTokenCausalSeqAndReverseRPC(t *testing.T) {
 	var perfRes struct {
 		Collapsed bool `json:"collapsed"`
 	}
-	seq, err := c2.Call(ctx, "client.perform", kongproto.ClientPerformInput{
+	err = c2.Call(ctx, "client.perform", kongproto.ClientPerformInput{
 		ClientID: boot1.ClientID,
 		Action:   "toggle_sidebar",
 		Args:     json.RawMessage(`{"source":"cli"}`),
@@ -207,7 +208,7 @@ func TestReconnectTokenCausalSeqAndReverseRPC(t *testing.T) {
 		t.Fatalf("reverse RPC client.perform failed: %v", err)
 	}
 	if !perfRes.Collapsed {
-		t.Fatalf("unexpected reverse RPC result: %+v (seq=%d)", perfRes, seq)
+		t.Fatalf("unexpected reverse RPC result: %+v", perfRes)
 	}
 
 	if err := daemonctl.Stop(ctx, resolved, daemonctl.StopOptions{IfIdle: true}); err == nil {
@@ -260,7 +261,7 @@ func TestGoMethodRegistry(t *testing.T) {
 	var echoOut struct {
 		Runtime string `json:"runtime"`
 	}
-	if _, err := c.Call(ctx, "capability.invoke", map[string]any{"hello": "kong"}, &echoOut); err != nil || echoOut.Runtime != "go" {
+	if err := c.Call(ctx, "capability.invoke", map[string]any{"hello": "kong"}, &echoOut); err != nil || echoOut.Runtime != "go" {
 		t.Fatalf("capability.invoke failed: %+v err=%v", echoOut, err)
 	}
 
@@ -318,24 +319,20 @@ func TestDetachedChildSurvivesSpawningClientProcessExit(t *testing.T) {
 	}
 }
 
-func TestBidirectionalCompatTranslator(t *testing.T) {
+func TestSessionAdvertisesFeatures(t *testing.T) {
 	resolved := startTestDaemon(t, t.TempDir())
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// 1. A current rev-2 client auto-starts the daemon, negotiates CurrentAPIRevision, and sees mesh routing.
 	cNew, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
-		ClientLabel: "modern-rev2-client",
+		ClientLabel: "modern-client",
 		AutoStart:   true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cNew.Close(ctx)
-	if cNew.NegotiatedRevision() != kongproto.CurrentAPIRevision {
-		t.Fatalf("expected negotiated revision %d, got %d", kongproto.CurrentAPIRevision, cNew.NegotiatedRevision())
-	}
 	if !cNew.SupportsFeature(kongproto.FeatureMeshRouting) {
 		t.Fatalf("expected server welcome to advertise %q", kongproto.FeatureMeshRouting)
 	}
@@ -346,30 +343,9 @@ func TestBidirectionalCompatTranslator(t *testing.T) {
 	if _, err := cNew.CallRaw(ctx, "help.all", nil); err != nil {
 		t.Fatalf("help.all failed: %v", err)
 	}
-
-	// 2. Legacy revision-0/1 clients are rejected cleanly on handshake (MinAPIRevision == CurrentAPIRevision == 2).
-	rev0 := 0
-	if _, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config:      resolved,
-		ClientLabel: "legacy-rev0-client",
-		APIRevision: &rev0,
-	}); err == nil {
-		t.Fatal("expected handshake failure for legacy rev0 client")
-	}
-
-	// 3. A future client requiring api_min_revision: 99 must be rejected on handshake (1008).
-	min99 := 99
-	rev99 := 99
-	if _, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config:         resolved,
-		APIRevision:    &rev99,
-		APIMinRevision: &min99,
-	}); err == nil {
-		t.Fatal("expected handshake failure when client api_min_revision exceeds server")
-	}
 }
 
-func TestControlConnEventStreamDoesNotLeakBacklogBytes(t *testing.T) {
+func TestEventsStreamCarriesLargeBursts(t *testing.T) {
 	stateDir, err := os.MkdirTemp("", "kong-backlog-*")
 	if err != nil {
 		t.Fatal(err)
@@ -417,8 +393,9 @@ func TestControlConnEventStreamDoesNotLeakBacklogBytes(t *testing.T) {
 	}
 	defer c.Close(ctx)
 
-	// Stream 128 events x 96 KiB (> 12 MiB > MaxEventBacklog 8 MiB) in 4 bursts.
-	// A healthy reader must never trigger 1008 backlog disconnect once writes decrement backlogBytes.
+	// Stream 128 events x 96 KiB (> 12 MiB, more than the outbox budget) in
+	// 4 bursts. A reader that keeps up gets every event; the outbox gives up
+	// only events it already wrote, which narrows how far back a resume reaches.
 	chunk := strings.Repeat("x", 96*1024)
 	received := 0
 	for batch := range 4 {
@@ -445,36 +422,35 @@ func TestControlConnEventStreamDoesNotLeakBacklogBytes(t *testing.T) {
 	}
 
 	var status kongproto.ServerStatus
-	if _, err := c.Call(ctx, "server.status", nil, &status); err != nil {
+	if err := c.Call(ctx, "server.status", nil, &status); err != nil {
 		t.Fatalf("expected connection healthy after >12 MiB stream, got %v", err)
 	}
 
 	srv.mu.Lock()
-	var activeCC *controlConn
+	var out *eventOutbox
 	for _, cl := range srv.clients {
-		if cl.ActiveConn != nil {
-			activeCC = cl.ActiveConn
+		if cl.connected() {
+			out = cl.out
 			break
 		}
 	}
 	srv.mu.Unlock()
-	if activeCC == nil {
-		t.Fatal("expected active controlConn")
+	if out == nil {
+		t.Fatal("expected a connected client")
 	}
-
-	activeCC.mu.Lock()
-	rem := activeCC.backlogBytes
-	activeCC.mu.Unlock()
-	if rem != 0 {
-		t.Fatalf("expected drained backlogBytes=0, got %d", rem)
+	out.mu.Lock()
+	evicted, written, gap := out.evictedThrough, out.written, out.gap
+	out.mu.Unlock()
+	if evicted > written || gap {
+		t.Fatalf("a reader that kept up lost events: evicted through %d, written %d, gap %v", evicted, written, gap)
 	}
 
 	flushCtx, flushCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer flushCancel()
 	startFlush := time.Now()
-	activeCC.flushOutgoing(flushCtx)
+	out.waitWritten(flushCtx)
 	if elapsed := time.Since(startFlush); elapsed > 100*time.Millisecond {
-		t.Fatalf("expected flushOutgoing to return immediately on drained conn, took %v", elapsed)
+		t.Fatalf("expected a flush to return at once on a drained stream, took %v", elapsed)
 	}
 }
 
@@ -566,7 +542,7 @@ func TestServerExitEmptyLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c.SimulateAbnormalDrop()
+		c.Abandon()
 		select {
 		case err := <-done:
 			if err != nil {

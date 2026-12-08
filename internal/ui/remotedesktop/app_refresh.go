@@ -114,7 +114,7 @@ func (r *Controller) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongrpc
 	var winOut struct {
 		Windows []kongproto.RemoteHostWindow `json:"windows"`
 	}
-	if _, err := client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); err != nil {
+	if err := client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); err != nil {
 		return
 	}
 	r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {

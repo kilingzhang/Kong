@@ -27,7 +27,7 @@ type ScheduledTasksHost interface {
 	HasControlBackendFor(serverID string) bool
 	ServerIDs() []string
 	RunAgentRPC(fn func())
-	CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error)
+	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
 	PostUIUpdate(fn func())
 	InvalidateAllWindows()
 	OpenScheduledTasksSettingsUI(serverID string, editTask *agentproto.ScheduledTask)
@@ -114,7 +114,7 @@ func (c *ScheduledTasksController) RefreshForServerAsync(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var res agentproto.ScheduledTaskListResult
-		_, err := c.host.CallServerNode(ctx, sid, "agent.scheduled_tasks.list", nil, &res)
+		err := c.host.CallServerNode(ctx, sid, "agent.scheduled_tasks.list", nil, &res)
 		c.host.PostUIUpdate(func() {
 			cur := c.StateForServer(sid)
 			cur.Loading = false
@@ -144,7 +144,7 @@ func (c *ScheduledTasksController) callTaskNodeRPC(
 	c.host.RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		_, err := c.host.CallServerNode(ctx, sid, method, in, out)
+		err := c.host.CallServerNode(ctx, sid, method, in, out)
 		c.host.PostUIUpdate(func() {
 			if err == nil && refreshOnOK {
 				c.RefreshForServerAsync(sid)

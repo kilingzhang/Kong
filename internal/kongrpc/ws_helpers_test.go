@@ -224,38 +224,14 @@ func TestWSConnWireBytesTracksExactFrameLengths(t *testing.T) {
 }
 
 func TestClientLinkStats(t *testing.T) {
-	cRaw, sRaw := net.Pipe()
-	defer cRaw.Close()
-	defer sRaw.Close()
-
-	cWS := NewWSConn(cRaw, bufio.NewReader(cRaw), true, "", false, 1<<20, kongproto.Principal{})
-	sWS := NewWSConn(sRaw, bufio.NewReader(sRaw), false, "", false, 1<<20, kongproto.Principal{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _, _ = sWS.ReadMessage()
-	}()
-	if err := cWS.WriteText([]byte("ping")); err != nil {
-		t.Fatalf("WriteText: %v", err)
-	}
-	<-done
-
-	cli := &Client{
-		endpoint: "unix:///tmp/kong.sock",
-		ws:       cWS,
-	}
+	cli := &Client{endpoint: "unix:///tmp/kong.sock"}
 	cli.connectedAtUnix.Store(1700000123000)
-
-	// Zero socket counters fall back to WSConn wire bytes.
 	st := cli.LinkStats()
 	if st.Transport != "local" || st.ConnectedAtMs != 1700000123000 {
 		t.Fatalf("unexpected LinkStats metadata: %+v", st)
 	}
-	if st.TxBytes != 10 { // 2 + 4 + 4
-		t.Fatalf("expected fallback WSConn TxBytes=10, got %d", st.TxBytes)
-	}
 
-	// Non-zero socket counters take precedence.
+	// Socket counters are what the client reports.
 	cli.txBytes.Store(4096)
 	cli.rxBytes.Store(8192)
 	st2 := cli.LinkStats()

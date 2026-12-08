@@ -197,7 +197,7 @@ func requestAppRelaunch(client *kongrpc.Client) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	var out map[string]any
-	_, err := client.Call(ctx, "client.perform", kongproto.ClientPerformInput{Action: "relaunch_app"}, &out)
+	err := client.Call(ctx, "client.perform", kongproto.ClientPerformInput{Action: "relaunch_app"}, &out)
 	return err
 }
 

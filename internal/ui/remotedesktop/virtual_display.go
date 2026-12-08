@@ -266,13 +266,13 @@ func (r *Controller) remoteDesktopDestroyVirtualAndSwitchDisplay(st *remoteDeskt
 		defer cancel()
 		if oldSession != "" {
 			if oldLease != "" {
-				_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{
+				_ = client.Call(ctx, "remotehost.control.release", map[string]any{
 					"session_id": oldSession, "lease_id": oldLease,
 				}, nil)
 			}
-			_, _ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
+			_ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
 		}
-		_, _ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
+		_ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
 
 		var liveDisplays []kongproto.RemoteHostDisplay
 		for attempt := 0; attempt < 8 && ctx.Err() == nil; attempt++ {
@@ -290,7 +290,7 @@ func (r *Controller) remoteDesktopDestroyVirtualAndSwitchDisplay(st *remoteDeskt
 			var out struct {
 				Displays []kongproto.RemoteHostDisplay `json:"displays"`
 			}
-			if _, err := client.Call(ctx, "remotehost.displays", map[string]any{}, &out); err != nil {
+			if err := client.Call(ctx, "remotehost.displays", map[string]any{}, &out); err != nil {
 				continue
 			}
 			liveDisplays = liveDisplays[:0]
@@ -409,7 +409,7 @@ func (r *Controller) remoteDesktopToggleVirtualDisplay() {
 		var out struct {
 			Display kongproto.RemoteHostDisplay `json:"display"`
 		}
-		if _, err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
+		if err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 			"width": w, "height": h, "hidpi": true,
 		}, &out); err != nil {
 			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
@@ -456,7 +456,7 @@ func (r *Controller) remoteDesktopResizeVirtualDisplay(gen, resizeGen uint64, w,
 			var out struct {
 				Display kongproto.RemoteHostDisplay `json:"display"`
 			}
-			if _, err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
+			if err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 				"width": w, "height": h, "hidpi": true,
 			}, &out); err != nil {
 				return
@@ -497,7 +497,7 @@ func (r *Controller) remoteDesktopFetchDisplayModes(gen uint64, client *kongrpc.
 	var out struct {
 		Modes []kongproto.RemoteHostDisplayMode `json:"modes"`
 	}
-	if _, err := client.Call(ctx, "remotehost.display.modes", map[string]any{"display_id": displayID}, &out); err != nil {
+	if err := client.Call(ctx, "remotehost.display.modes", map[string]any{"display_id": displayID}, &out); err != nil {
 		return
 	}
 	r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
@@ -518,7 +518,7 @@ func (r *Controller) remoteDesktopSetDisplayMode(displayID uint32, w, h int, hid
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		if _, err := client.Call(ctx, "remotehost.display.set_mode", map[string]any{
+		if err := client.Call(ctx, "remotehost.display.set_mode", map[string]any{
 			"display_id": displayID, "width": w, "height": h, "hidpi": hidpi,
 		}, nil); err == nil {
 			r.remoteDesktopFetchDisplayModes(gen, client, displayID)
@@ -537,7 +537,7 @@ func (r *Controller) remoteDesktopRestoreDisplayModes() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		if _, err := client.Call(ctx, "remotehost.display.restore_modes", map[string]any{}, nil); err == nil && displayID != 0 {
+		if err := client.Call(ctx, "remotehost.display.restore_modes", map[string]any{}, nil); err == nil && displayID != 0 {
 			r.remoteDesktopFetchDisplayModes(gen, client, displayID)
 		}
 	}()
@@ -566,7 +566,7 @@ func (r *Controller) remoteDesktopUploadDroppedFiles(paths []string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			upPath, uErr := client.UploadAttachmentBytes(ctx, filepath.Base(p), "application/octet-stream", data)
 			if uErr == nil && upPath != "" {
-				if _, sErr := client.Call(ctx, "remotehost.file.save_desktop", map[string]any{
+				if sErr := client.Call(ctx, "remotehost.file.save_desktop", map[string]any{
 					"session_id":  sessionID,
 					"lease_id":    leaseID,
 					"upload_path": upPath,

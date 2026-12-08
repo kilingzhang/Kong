@@ -83,7 +83,7 @@ func (h *creationHost) CallLocalNode(ctx context.Context, method string, params,
 	if gw == nil {
 		return hostNotConnectedError{ServerID: localServerID}
 	}
-	_, err := gw.CallNode(ctx, "", method, params, out)
+	err := gw.CallNode(ctx, "", method, params, out)
 	return err
 }
 
@@ -498,7 +498,7 @@ func (h *scheduledTasksHost) ServerIDs() []string {
 	return ids
 }
 func (h *scheduledTasksHost) RunAgentRPC(fn func()) { h.a.gwMgr().RunAgentRPC(fn) }
-func (h *scheduledTasksHost) CallServerNode(ctx context.Context, sid, method string, params, out any) (uint64, error) {
+func (h *scheduledTasksHost) CallServerNode(ctx context.Context, sid, method string, params, out any) error {
 	return h.a.gwMgr().CallServerNode(ctx, sid, method, params, out)
 }
 func (h *scheduledTasksHost) PostUIUpdate(fn func()) { h.a.postHubUIUpdate(fn) }

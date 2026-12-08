@@ -40,9 +40,9 @@ func (d *Controller) ensureRemoteSSHProbeLoaded(force bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		var caps sshconfig.ClientCapabilities
-		_, _ = d.host.CallServerNode(ctx, targetSID, "ssh.config.capabilities", kongrpc.SSHConfigCapabilitiesInput{}, &caps)
+		_ = d.host.CallServerNode(ctx, targetSID, "ssh.config.capabilities", kongrpc.SSHConfigCapabilitiesInput{}, &caps)
 		var agOut kongrpc.SSHAgentsListOutput
-		_, _ = d.host.CallServerNode(ctx, targetSID, "ssh.agents.list", kongrpc.SSHAgentsListInput{CustomPaths: extraSock}, &agOut)
+		_ = d.host.CallServerNode(ctx, targetSID, "ssh.agents.list", kongrpc.SSHAgentsListInput{CustomPaths: extraSock}, &agOut)
 		apply := func() {
 			if d.host.ServerGenFor(targetSID) != gen {
 				st.ProbeLoading = false
@@ -350,7 +350,7 @@ func (d *Controller) OpenSSHConfigImportModal() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		var out kongrpc.SSHConfigHostsOutput
-		_, err := d.host.CallServerNode(ctx, targetSID, "ssh.config.hosts", kongrpc.SSHConfigHostsInput{}, &out)
+		err := d.host.CallServerNode(ctx, targetSID, "ssh.config.hosts", kongrpc.SSHConfigHostsInput{}, &out)
 		apply := func() {
 			if d.host.ServerGenFor(targetSID) != gen || !st.SSHImport.ImportOpen {
 				return
@@ -410,7 +410,7 @@ func (d *Controller) ImportSelectedSSHHosts() {
 				SSHAgent:  h.IdentityAgent,
 			}
 			var out kongproto.HostsPutOutput
-			if _, err := d.host.CallServerNode(ctx, targetSID, "hosts.put", kongproto.HostsPutInput{Host: rec}, &out); err != nil {
+			if err := d.host.CallServerNode(ctx, targetSID, "hosts.put", kongproto.HostsPutInput{Host: rec}, &out); err != nil {
 				firstErr = err
 				break
 			}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
@@ -27,24 +28,19 @@ func pairedDesktopPrincipal(deviceID string) kongproto.Principal {
 	return kongproto.Principal{Kind: "paired_bearer", Admission: kongproto.AdmissionPairedBearer, Transport: "tsnet", Path: "tailscale", PairedClientID: deviceID}
 }
 
-func addBrowserHostApp(srv *Server, id, transport string, actions ...string) *controlConn {
-	conn := &controlConn{outCh: make(chan []byte, 8)}
-	srv.clients[id] = &clientState{
-		ID:         id,
-		Info:       &kongproto.ClientSelfInfo{Label: id, Kind: "app", Actions: actions},
-		Principal:  kongproto.Principal{Transport: transport, Kind: "peer"},
-		ActiveConn: conn,
-	}
+func addBrowserHostApp(srv *Server, id, transport string, actions ...string) *testConn {
+	conn := newTestConn(id, kongproto.Principal{Transport: transport, Kind: "peer"}, &kongproto.ClientSelfInfo{Label: id, Kind: "app", Actions: actions})
+	srv.clients[id] = conn.cl
 	return conn
 }
 
 // replyToNextPerform answers the next reverse RPC queued on conn with result
 // or errText, and reports the request it saw.
-func replyToNextPerform(t *testing.T, srv *Server, conn *controlConn, result any, errText string) <-chan kongproto.ClientPerformEvent {
+func replyToNextPerform(t *testing.T, srv *Server, conn *testConn, result any, errText string) <-chan kongproto.ClientPerformEvent {
 	t.Helper()
 	seen := make(chan kongproto.ClientPerformEvent, 1)
 	go func() {
-		raw := <-conn.outCh
+		raw, _ := conn.recv(5 * time.Second)
 		var env kongproto.EventMessage
 		var ev kongproto.ClientPerformEvent
 		if json.Unmarshal(raw, &env) != nil || json.Unmarshal(env.Payload.Payload, &ev) != nil {
@@ -53,7 +49,7 @@ func replyToNextPerform(t *testing.T, srv *Server, conn *controlConn, result any
 		}
 		seen <- ev
 		out, _ := json.Marshal(result)
-		_, _ = srv.handleClientReply(conn, mustJSON(t, kongproto.ClientReplyInput{RequestID: ev.RequestID, Result: out, Error: errText}))
+		_, _ = srv.handleClientReply(conn.cl, mustJSON(t, kongproto.ClientReplyInput{RequestID: ev.RequestID, Result: out, Error: errText}))
 	}()
 	return seen
 }
@@ -81,8 +77,8 @@ func TestBrowserHostRequiresDesktopControl(t *testing.T) {
 	if apiErr == nil || apiErr.Code != kongproto.ErrCodeDesktopIdentityRequired {
 		t.Fatalf("unpaired device opened a page: %+v", apiErr)
 	}
-	if len(local.outCh) != 0 {
-		t.Fatalf("refused requests reached the app: %d", len(local.outCh))
+	if local.queued() != 0 {
+		t.Fatalf("refused requests reached the app: %d", local.queued())
 	}
 }
 
@@ -119,8 +115,8 @@ func TestBrowserHostRejectsBadInputBeforeRelay(t *testing.T) {
 			t.Errorf("%s: got %+v, want 400", name, e)
 		}
 	}
-	if len(local.outCh) != 0 {
-		t.Fatalf("bad requests reached the app: %d", len(local.outCh))
+	if local.queued() != 0 {
+		t.Fatalf("bad requests reached the app: %d", local.queued())
 	}
 }
 
@@ -140,7 +136,7 @@ func TestBrowserHostRelaysOnlyToLocalApp(t *testing.T) {
 	if _, e := srv.browserHostOpen(ctx, p, open); e == nil || e.Code != kongproto.ErrCodeBrowserHostAppOutdated {
 		t.Fatalf("with an app that cannot host pages: %+v, want outdated", e)
 	}
-	if len(old.outCh) != 0 {
+	if old.queued() != 0 {
 		t.Fatal("an app without browser_host got the request")
 	}
 	delete(srv.clients, "client:old")
@@ -161,7 +157,7 @@ func TestBrowserHostRelaysOnlyToLocalApp(t *testing.T) {
 	if ev.Action != kongproto.BrowserHostAction || json.Unmarshal(ev.Args, &req) != nil || req.Open == nil || req.Open.URL != "https://claude.ai/" {
 		t.Fatalf("app got %+v", ev)
 	}
-	if len(remote.outCh) != 0 {
+	if remote.queued() != 0 {
 		t.Fatal("a remote app got a page request")
 	}
 }
@@ -189,7 +185,7 @@ func TestClientPerformRefusesBrowserHost(t *testing.T) {
 	if e == nil || e.Code != kongproto.ErrCodeRefused {
 		t.Fatalf("client.perform browser_host: %+v, want refused", e)
 	}
-	if len(local.outCh) != 0 {
+	if local.queued() != 0 {
 		t.Fatal("client.perform reached the app with browser_host")
 	}
 }

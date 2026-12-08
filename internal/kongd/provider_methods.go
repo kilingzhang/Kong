@@ -11,7 +11,7 @@ import (
 	"kong/internal/kongproto"
 )
 
-func (s *Server) dispatchProviderMethod(ctx context.Context, _ *controlConn, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) dispatchProviderMethod(ctx context.Context, _ *clientState, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	if s.agent == nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "runtime service unavailable")
 	}

@@ -4,17 +4,12 @@ package kongd
 
 import (
 	"encoding/json"
-	"errors"
-	"io"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"log"
-	"net"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -26,7 +21,7 @@ func (s *Server) localResourceUIPIDs() []int {
 	defer s.mu.Unlock()
 	var pids []int
 	for _, cl := range s.clients {
-		if cl.ActiveConn == nil || cl.Info == nil || cl.Info.Kind != "app" || !slices.Contains(cl.Info.Actions, "open_main_window") {
+		if !cl.connected() || cl.Info == nil || cl.Info.Kind != "app" || !slices.Contains(cl.Info.Actions, "open_main_window") {
 			continue
 		}
 		p := cl.Principal
@@ -76,25 +71,26 @@ func logServerDiagnostic(logger *log.Logger, category, event string, fields map[
 	logger.Printf("diag %s", line)
 }
 
-func (s *Server) logRequestFailure(cc *controlConn, req controlRequest, stage, reason, code string, status int) {
+func (s *Server) logRequestFailure(caller *clientState, p kongproto.Principal, req rpcRequest, stage, code string, status int) {
 	// Routine file-existence probes via fs.read returning 404 not_found are
 	// expected control-flow misses rather than RPC transport failures.
 	if req.Method == "fs.read" && code == kongproto.ErrCodeNotFound && status == 404 {
 		return
 	}
 	fields := map[string]any{
-		"stage":        stage,
-		"method":       kongrpc.ControlDiagnosticIdentifier(req.Method),
-		"request_id":   kongrpc.ControlDiagnosticIdentifier(req.ID),
-		"client_id":    cc.diagnosticClientID(),
-		"api_revision": cc.rev,
-		"code":         kongrpc.ControlDiagnosticErrorCode(code),
+		"stage":     stage,
+		"method":    kongrpc.ControlDiagnosticIdentifier(req.Method),
+		"code":      kongrpc.ControlDiagnosticErrorCode(code),
+		"transport": p.Transport,
+	}
+	if caller != nil {
+		fields["client_id"] = kongrpc.ControlDiagnosticIdentifier(caller.ID)
 	}
 	if status != 0 {
 		fields["status"] = status
 	}
-	if reason != "" {
-		fields["reason"] = reason
+	if req.Budget > 0 {
+		fields["budget_ms"] = req.Budget.Milliseconds()
 	}
 	if !req.admittedAt.IsZero() {
 		fields["duration_ms"] = time.Since(req.admittedAt).Milliseconds()
@@ -102,101 +98,21 @@ func (s *Server) logRequestFailure(cc *controlConn, req controlRequest, stage, r
 	s.logDiagnostic("control_rpc", "request_failed", fields)
 }
 
-func (s *Server) logControlHandshakeFailure(p kongproto.Principal, stage, reason string, status int, closeCode uint16) {
-	fields := controlConnectionFields(p, stage, reason, closeCode)
-	if status != 0 {
-		fields["status"] = status
-	}
-	s.logDiagnostic("control_rpc", "connection_failed", fields)
-}
-
-func (cc *controlConn) logConnectionFailure(stage, reason string, closeCode uint16, pending int) {
-	fields := controlConnectionFields(cc.principal, stage, reason, closeCode)
-	fields["client_id"] = cc.diagnosticClientID()
-	fields["api_revision"] = cc.rev
-	fields["inflight_requests"] = pending
-	logServerDiagnostic(cc.logger, "control_rpc", "connection_failed", fields)
-}
-
-// Report the first failure if concurrent reads and writes lose the same connection.
-func (cc *controlConn) logConnectionFailureOnce(stage, reason string, closeCode uint16) {
-	cc.mu.Lock()
-	pending := len(cc.inflight)
-	quietDisconnect := stage == "read" && pending == 0 && cc.backlogBytes == 0 && (reason == "peer_disconnected" || closeCode == kongproto.WSCloseGoingAway)
-	if cc.closed || cc.failureReported || quietDisconnect {
-		cc.mu.Unlock()
-		return
-	}
-	cc.failureReported = true
-	cc.mu.Unlock()
-	cc.logConnectionFailure(stage, reason, closeCode, pending)
-}
-
-func (cc *controlConn) logReadFailure(err error) {
-	if errors.Is(err, net.ErrClosed) {
-		return
-	}
-	reason, closeCode := controlTransportFailure(err)
-	cc.logConnectionFailureOnce("read", reason, closeCode)
-}
-
-func (cc *controlConn) diagnosticClientID() string {
-	if cc.client != nil {
-		return cc.client.ID
-	}
-	return ""
-}
-
-func controlConnectionFields(p kongproto.Principal, stage, reason string, closeCode uint16) map[string]any {
-	fields := map[string]any{
+func controlConnectionFields(p kongproto.Principal, stage, reason string) map[string]any {
+	return map[string]any{
 		"stage":     stage,
 		"reason":    reason,
 		"transport": p.Transport,
 		"admission": p.Admission,
 	}
-	if closeCode != 0 {
-		fields["close_code"] = closeCode
-	}
-	return fields
 }
 
-func controlTransportFailure(err error) (reason string, closeCode uint16) {
-	var closeErr *kongrpc.WSCloseError
-	var netErr net.Error
-	switch {
-	case errors.As(err, &closeErr):
-		return "websocket_closed", closeErr.Code
-	case errors.Is(err, kongrpc.ErrWSFrameTooLarge):
-		return "frame_too_large", kongproto.WSCloseMessageTooBig
-	case errors.As(err, &netErr) && netErr.Timeout():
-		return "timeout", 0
-	case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
-		return "peer_disconnected", 0
-	case errors.Is(err, net.ErrClosed):
-		return "connection_closed", 0
-	default:
-		return "transport_error", 0
+func (s *Server) logAdmissionFailure(p kongproto.Principal, stage, reason string, status int) {
+	fields := controlConnectionFields(p, stage, reason)
+	if status != 0 {
+		fields["status"] = status
 	}
-}
-
-func controlUpgradeFailure(err error) (reason string, status int) {
-	// The WebSocket upgrade helper writes fixed HTTP errors for these cases.
-	// Hijack and transport errors may include arbitrary endpoint details.
-	switch err.Error() {
-	case "forbidden websocket origin":
-		return "forbidden_origin", http.StatusForbidden
-	case "missing websocket upgrade headers":
-		return "upgrade_required", http.StatusUpgradeRequired
-	case "unsupported websocket version":
-		return "unsupported_websocket_version", http.StatusBadRequest
-	case "missing Sec-WebSocket-Key":
-		return "missing_websocket_key", http.StatusBadRequest
-	case "http hijacker unsupported":
-		return "hijack_unsupported", http.StatusInternalServerError
-	default:
-		reason, _ = controlTransportFailure(err)
-		return reason, 0
-	}
+	s.logDiagnostic("control_rpc", "connection_failed", fields)
 }
 
 // High-frequency non-error agent item progress events inflate server.log on

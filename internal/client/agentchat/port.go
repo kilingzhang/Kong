@@ -68,14 +68,15 @@ type Port interface {
 	StopTask(ctx context.Context, serverID, driver, sessionID, taskID string) error
 }
 
-// RPCCaller executes a control RPC targeting a server ID and returns the generation/sequence token.
+// RPCCaller executes a control RPC targeting a server ID and returns the
+// client's connection generation for that server when the request began.
 type RPCCaller interface {
 	Call(ctx context.Context, serverID, method string, params, out any) (uint64, error)
 }
 
 // NodeClient is the minimal gateway transport interface needed by NewGatewayPort.
 type NodeClient interface {
-	CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error)
+	CallNode(ctx context.Context, nodeID, method string, params any, out any) error
 	HostID() string
 }
 
@@ -93,7 +94,7 @@ func (g gatewayCaller) Call(ctx context.Context, serverID, method string, params
 	} else if hid := strings.TrimSpace(g.client.HostID()); hid != "" && strings.EqualFold(hid, nodeID) {
 		nodeID = ""
 	}
-	return g.client.CallNode(ctx, nodeID, method, params, out)
+	return 0, g.client.CallNode(ctx, nodeID, method, params, out)
 }
 
 // GatewayPort implements Port on top of an RPCCaller transport.

@@ -107,7 +107,7 @@ func startBridgeTestKongd(t *testing.T, linked bool) (*kongd.Server, *kongrpc.Cl
 	}
 	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		var st kongproto.ServerStatus
-		if _, err := cli.Call(context.Background(), "server.status", struct{}{}, &st); err != nil {
+		if err := cli.Call(context.Background(), "server.status", struct{}{}, &st); err != nil {
 			t.Fatalf("server.status: %v", err)
 		}
 		if st.Network.IrohEndpointID != "" && len(st.Network.IrohDirectAddrs) > 0 {
@@ -148,7 +148,7 @@ func TestNodeBridgeEndToEndLoopbackWSAndMediaCleanup(t *testing.T) {
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		var list kongrpc.MeshNodesListOutput
-		if _, err := cliA.Call(ctx, "mesh.nodes.list", struct{}{}, &list); err == nil {
+		if err := cliA.Call(ctx, "mesh.nodes.list", struct{}{}, &list); err == nil {
 			online := false
 			for _, n := range list.Nodes {
 				if n.ID == "host:target-b" && n.Online {

@@ -244,7 +244,7 @@ func (a *Controller) RefreshCodexStatusForServerAsync(serverID string) {
 		if !alreadyHasModels {
 			fastCtx, fastCancel := context.WithTimeout(context.Background(), cachedTimeout)
 			var cachedSnap agentproto.ProviderStatusSnapshot
-			_, cacheErr := a.gwMgr.CallServerNode(fastCtx, sid, "provider.status", map[string]any{
+			cacheErr := a.gwMgr.CallServerNode(fastCtx, sid, "provider.status", map[string]any{
 				"driver": agentproto.EngineCodex,
 				"cached": true,
 			}, &cachedSnap)
@@ -283,7 +283,7 @@ func (a *Controller) RefreshCodexStatusForServerAsync(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
 		defer cancel()
 		var liveSnap agentproto.ProviderStatusSnapshot
-		_, err := a.gwMgr.CallServerNode(ctx, sid, "provider.status", map[string]any{
+		err := a.gwMgr.CallServerNode(ctx, sid, "provider.status", map[string]any{
 			"driver": agentproto.EngineCodex,
 		}, &liveSnap)
 		st, _ := agentproto.DecodeProviderStatusDetail[agentproto.DaemonStatus](liveSnap)
@@ -336,12 +336,12 @@ func (a *Controller) RefreshFakeProviderStatusForServerAsync(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var snap agentproto.ProviderStatusSnapshot
-		_, err := a.gwMgr.CallServerNode(ctx, sid, "provider.configure", map[string]any{
+		err := a.gwMgr.CallServerNode(ctx, sid, "provider.configure", map[string]any{
 			"driver": agentproto.EngineFake,
 			"config": map[string]any{"locale": locale},
 		}, &snap)
 		if err != nil {
-			_, err = a.gwMgr.CallServerNode(ctx, sid, "provider.status", map[string]any{
+			err = a.gwMgr.CallServerNode(ctx, sid, "provider.status", map[string]any{
 				"driver": agentproto.EngineFake,
 			}, &snap)
 		}

@@ -242,7 +242,7 @@ func (s *Controller) RefreshClaudeStatusForServerAsync(serverID string, force bo
 		if !force {
 			fastCtx, fastCancel := context.WithTimeout(context.Background(), fastTimeout)
 			var cachedSnap agentproto.ProviderStatusSnapshot
-			_, cacheErr := gw.CallServerNode(fastCtx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &cachedSnap)
+			cacheErr := gw.CallServerNode(fastCtx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &cachedSnap)
 			fastCancel()
 			if cacheErr == nil {
 				cached, _ = agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](cachedSnap)
@@ -270,14 +270,14 @@ func (s *Controller) RefreshClaudeStatusForServerAsync(serverID string, force bo
 		ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
 		defer cancel()
 		var liveSnap agentproto.ProviderStatusSnapshot
-		_, err = gw.CallServerNode(ctx, sid, "provider.refresh", map[string]any{"driver": agentproto.EngineClaude, "force": force}, &liveSnap)
+		err = gw.CallServerNode(ctx, sid, "provider.refresh", map[string]any{"driver": agentproto.EngineClaude, "force": force}, &liveSnap)
 		if err == nil {
 			st, _ = agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](liveSnap)
 		} else if haveCached {
 			st, err = cached, nil
 		} else {
 			var fbSnap agentproto.ProviderStatusSnapshot
-			if _, cacheErr := gw.CallServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &fbSnap); cacheErr == nil {
+			if cacheErr := gw.CallServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &fbSnap); cacheErr == nil {
 				if fallbackCached, ok := agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](fbSnap); ok {
 					st, err = fallbackCached, nil
 				}
@@ -327,19 +327,19 @@ func (s *Controller) RunClaudeRPCForServer(serverID, method string, payload any,
 				Imported int                       `json:"imported"`
 				Index    *agentproto.IndexSnapshot `json:"index,omitempty"`
 			}
-			_, err = gw.CallServerNode(ctx, sid, method, payload, &syncResp)
+			err = gw.CallServerNode(ctx, sid, method, payload, &syncResp)
 			if err == nil {
 				s.RunOnCodexBinaryMain(func() {
 					gw.RecordMutationAgentIndex(sid, syncResp.Index)
 				})
 			}
 			var snap agentproto.ProviderStatusSnapshot
-			if _, sErr := gw.CallServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &snap); sErr == nil {
+			if sErr := gw.CallServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &snap); sErr == nil {
 				st, _ = agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](snap)
 			}
 		} else {
 			var snap agentproto.ProviderStatusSnapshot
-			_, err = gw.CallServerNode(ctx, sid, method, payload, &snap)
+			err = gw.CallServerNode(ctx, sid, method, payload, &snap)
 			if err == nil {
 				st, _ = agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](snap)
 			}

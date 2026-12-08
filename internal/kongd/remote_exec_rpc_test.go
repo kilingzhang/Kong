@@ -23,7 +23,7 @@ import (
 // remoteExecRPC returns the API error of a failed call as a value so a test
 // can assert on refusals without treating them as fatal.
 func remoteExecRPC[T any](ctx context.Context, cli *kongrpc.Client, method string, params any, out *T) *kongproto.APIError {
-	_, err := cli.Call(ctx, method, params, out)
+	err := cli.Call(ctx, method, params, out)
 	if err == nil {
 		return nil
 	}
@@ -343,7 +343,7 @@ func TestRemoteExecSessionBoundInvokeFollowsRuntimeMode(t *testing.T) {
 	var projResp struct {
 		Project agentproto.Project `json:"project"`
 	}
-	if _, err := owner.Call(ctx, "agent.project.add", map[string]any{
+	if err := owner.Call(ctx, "agent.project.add", map[string]any{
 		"name": "Remote exec", "root_path": t.TempDir(),
 	}, &projResp); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
@@ -353,7 +353,7 @@ func TestRemoteExecSessionBoundInvokeFollowsRuntimeMode(t *testing.T) {
 		var resp struct {
 			Session agentproto.Session `json:"session"`
 		}
-		if _, err := owner.Call(ctx, "agent.session.create", map[string]any{
+		if err := owner.Call(ctx, "agent.session.create", map[string]any{
 			"project_id": projResp.Project.ID, "runtime_mode": mode,
 		}, &resp); err != nil {
 			t.Fatalf("agent.session.create %s: %v", mode, err)

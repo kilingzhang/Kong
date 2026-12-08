@@ -86,7 +86,7 @@ func (g *Manager) StopIsolatedServerIfIdle() {
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	if gw := g.Gateway(); gw != nil && g.srv.Status.ExitEmpty {
-		_, _, _ = gw.CallNodeRaw(ctx, "", "server.stop", map[string]any{"if_idle": true, "force": true})
+		_, _ = gw.CallNodeRaw(ctx, "", "server.stop", map[string]any{"if_idle": true, "force": true})
 		return
 	}
 	if g.Gateway() == nil && strings.TrimSpace(g.srv.Cfg.StateDir) != "" && pathfmt.IsIsolatedStateDir(g.srv.Cfg.StateDir) {
@@ -168,5 +168,4 @@ func (g *Manager) InstallRemoteServerOverSSH(serverID string, onDone func(error)
 }
 
 func (*Manager) StartMobileIngress(bool)                {}
-func (*Manager) NotifyMobileSessionLost(error)          {}
 func (*Manager) UpdateMobileIngressFromBootstrapStore() {}

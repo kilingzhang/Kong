@@ -3,19 +3,16 @@ package kongd
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"kong/internal/agentproto"
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"kong/internal/daemonctl"
-	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -28,130 +25,6 @@ func shortTempDir(t *testing.T) (string, string) {
 		t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	}
 	return dir, filepath.Join(dir, "s.sock")
-}
-
-func TestChunkedResponseAndEventExceedingMaxMessageBytes(t *testing.T) {
-	dir, sock := shortTempDir(t)
-	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: dir, SocketPath: sock, DisableMCPHTTP: true})
-	if err != nil {
-		t.Fatalf("ResolveConfig: %v", err)
-	}
-	srv, err := NewServer(resolved, log.New(io.Discard, "", 0))
-	if err != nil {
-		t.Fatalf("NewServer: %v", err)
-	}
-
-	largePayload := strings.Repeat("0123456789abcdef", 160*1024) // ~2.56 MiB (> 1 MiB MaxMessageBytes)
-	srv.RegisterMethod("fs.read", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		return map[string]string{"blob": largePayload}, nil
-	})
-	srv.RegisterMethod("fs.stat", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		srv.mu.Lock()
-		srv.broadcastAllLocked("test_large_event", map[string]string{"blob": largePayload})
-		srv.mu.Unlock()
-		return map[string]bool{"ok": true}, nil
-	})
-	srv.RegisterMethod("draft.put", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		var in map[string]string
-		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
-		}
-		return map[string]any{"len": len(in["blob"]), "prefix": in["blob"][:16]}, nil
-	})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-
-	// Wait until server is accepting connections.
-	evCh := make(chan string, 1)
-	var chunkClient *kongrpc.Client
-	var lastErr error
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		c, _, cErr := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-			Config:    resolved,
-			AutoStart: false,
-			OnEvent: func(ev kongrpc.SequencedEvent) {
-				if ev.Type == "test_large_event" {
-					var m map[string]string
-					if json.Unmarshal(ev.Data, &m) == nil {
-						evCh <- m["blob"]
-					}
-				}
-			},
-		})
-		if cErr == nil {
-			chunkClient = c
-			break
-		}
-		lastErr = cErr
-		time.Sleep(15 * time.Millisecond)
-	}
-	if chunkClient == nil {
-		t.Fatalf("failed to connect chunk-capable client: %v", lastErr)
-	}
-	defer chunkClient.Close(ctx)
-
-	if !chunkClient.SupportsFeature(kongproto.FeatureChunkedMessages) {
-		t.Fatalf("expected server welcome to advertise %q", kongproto.FeatureChunkedMessages)
-	}
-
-	// 1. Chunk-capable client receives >1 MiB response transparently.
-	var resp map[string]string
-	if _, err := chunkClient.Call(ctx, "fs.read", nil, &resp); err != nil {
-		t.Fatalf("chunked large response failed: %v", err)
-	}
-	if resp["blob"] != largePayload {
-		t.Fatalf("chunked response mismatch: got len=%d want len=%d", len(resp["blob"]), len(largePayload))
-	}
-
-	// 2. Chunk-capable client receives >1 MiB broadcast event transparently without disconnect.
-	if _, err := chunkClient.Call(ctx, "fs.stat", nil, nil); err != nil {
-		t.Fatalf("emit large event RPC failed: %v", err)
-	}
-	select {
-	case got := <-evCh:
-		if got != largePayload {
-			t.Fatalf("chunked event mismatch: got len=%d want len=%d", len(got), len(largePayload))
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for chunked large event")
-	}
-
-	// 2b. Chunk-capable client sends a >1 MiB request transparently to the server.
-	var echoResp struct {
-		Len    int    `json:"len"`
-		Prefix string `json:"prefix"`
-	}
-	if _, err := chunkClient.Call(ctx, "draft.put", map[string]string{"blob": largePayload}, &echoResp); err != nil {
-		t.Fatalf("chunked large request failed: %v", err)
-	}
-	if echoResp.Len != len(largePayload) || echoResp.Prefix != largePayload[:16] {
-		t.Fatalf("chunked request echo mismatch: got %+v want len=%d", echoResp, len(largePayload))
-	}
-
-	// 3. Legacy client without chunked_messages still receives 413 too_large on >1 MiB response.
-	legacyClient, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config:                 resolved,
-		AutoStart:              false,
-		DisableChunkedMessages: true,
-	})
-	if err != nil {
-		t.Fatalf("connect legacy client: %v", err)
-	}
-	defer legacyClient.Close(ctx)
-
-	var legacyResp map[string]string
-	_, err = legacyClient.Call(ctx, "fs.read", nil, &legacyResp)
-	var apiErr *kongproto.APIError
-	if !errors.As(err, &apiErr) || apiErr.Code != kongproto.ErrCodeTooLarge || apiErr.Status != 413 {
-		t.Fatalf("expected legacy client to receive 413 too_large, got %v", err)
-	}
 }
 
 func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
@@ -253,7 +126,7 @@ func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
 		Project agentproto.Project        `json:"project"`
 		Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 	}
-	if _, err := cLegacyDelta.Call(ctx, "agent.project.add", map[string]any{
+	if err := cLegacyDelta.Call(ctx, "agent.project.add", map[string]any{
 		"name":      "DeltaProj",
 		"root_path": t.TempDir(),
 	}, &addLegacyOut); err != nil {
@@ -268,7 +141,7 @@ func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
 		Project agentproto.Project        `json:"project"`
 		Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 	}
-	if _, err := cSlimDelta.Call(ctx, "agent.project.add", map[string]any{
+	if err := cSlimDelta.Call(ctx, "agent.project.add", map[string]any{
 		"name":      "SlimDeltaProj",
 		"root_path": t.TempDir(),
 	}, &addSlimOut); err != nil {

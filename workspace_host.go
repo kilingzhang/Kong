@@ -323,7 +323,7 @@ func (h *workspaceHost) CanOpenInLocalHostShell(serverID string) bool {
 func (h *workspaceHost) HasControlBackendFor(serverID string) bool {
 	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
-func (h *workspaceHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+func (h *workspaceHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
 	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
 }
 

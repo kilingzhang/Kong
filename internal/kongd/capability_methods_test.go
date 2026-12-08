@@ -71,7 +71,7 @@ func TestDispatchRegisteredAgentProposalRPCs(t *testing.T) {
 	srv.registerSessionProposalRPCs()
 
 	local := kongproto.Principal{Transport: "internal"}
-	cc := &controlConn{principal: local}
+	cc := newTestConn("local", local, nil).cl
 	for _, method := range []string{"agent.session.start_proposal", "agent.session.dismiss_proposal"} {
 		_, apiErr := srv.dispatchMethod(context.Background(), cc, local, method, json.RawMessage(`{"proposal_id":"prop-missing"}`))
 		if apiErr == nil {

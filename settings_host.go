@@ -355,7 +355,7 @@ func (h *settingsHost) MutateNodeConfigWithCallback(serverID string, mutate func
 	h.a.profileSync().MutateNodeConfigAsync(serverID, mutate, nil, false, onDone)
 }
 func (h *settingsHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
-	_, err := h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
+	err := h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
 	return err
 }
 
@@ -757,7 +757,7 @@ func (h *settingsHost) ProviderSyncExternalThreads(agent, projectID string, thre
 func (h *settingsHost) GatewayKey() any         { return h.a.gateway() }
 func (h *settingsHost) RunServerMain(fn func()) { h.a.gwMgr().RunServerMain(fn) }
 func (h *settingsHost) CallResourceProtection(ctx context.Context, host, method string, params, result any) error {
-	_, err := h.a.gwMgr().CallServerNode(ctx, host, method, params, result)
+	err := h.a.gwMgr().CallServerNode(ctx, host, method, params, result)
 	return err
 }
 func (h *settingsHost) AllSessionsIndex() ([]agentproto.Session, []agentproto.Session) {

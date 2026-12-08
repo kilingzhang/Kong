@@ -105,7 +105,7 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 	srvA.mu.Unlock()
 
 	var baseBoot kongrpc.BootstrapOutput
-	if _, err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{OmitArchived: true}, &baseBoot); err != nil {
+	if err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{OmitArchived: true}, &baseBoot); err != nil {
 		t.Fatalf("base bootstrap: %v", err)
 	}
 	baseRev := baseBoot.AgentIndex.Revision
@@ -122,7 +122,7 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 	srvA.mu.Unlock()
 
 	var deltaBoot kongrpc.BootstrapOutput
-	if _, err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{
+	if err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{
 		OmitArchived:       true,
 		KnownInstanceID:    baseBoot.ServerStatus.InstanceID,
 		KnownIndexRevision: baseRev,
@@ -215,7 +215,7 @@ func TestFastAttachMetadataAndSameRevisionDefensiveDelta(t *testing.T) {
 	// Fast attach (hydrate: false, after_seq: 0) must still return Goal.
 	var fastRes agentproto.HydrateResult
 	afterZero := uint64(0)
-	if _, err := cliA.Call(ctx, "agent.session.attach", map[string]any{
+	if err := cliA.Call(ctx, "agent.session.attach", map[string]any{
 		"session_id": sess.ID,
 		"hydrate":    false,
 		"after_seq":  afterZero,

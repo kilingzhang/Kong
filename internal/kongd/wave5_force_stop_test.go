@@ -121,24 +121,24 @@ func TestAgentSessionForceStopAndInterruptOptions(t *testing.T) {
 	var projResp struct {
 		Project agentproto.Project `json:"project"`
 	}
-	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "ForceRepo", "root_path": repoDir}, &projResp); err != nil {
+	if err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "ForceRepo", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var sessResp struct {
 		Session agentproto.Session `json:"session"`
 	}
-	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{"project_id": projResp.Project.ID, "title": "Force"}, &sessResp); err != nil {
+	if err := cl.Call(ctx, "agent.session.create", map[string]any{"project_id": projResp.Project.ID, "title": "Force"}, &sessResp); err != nil {
 		t.Fatalf("agent.session.create: %v", err)
 	}
 	sid := sessResp.Session.ID
 
-	if _, err := cl.Call(ctx, "agent.turn.start", map[string]any{"session_id": sid, "prompt": "run"}, nil); err != nil {
+	if err := cl.Call(ctx, "agent.turn.start", map[string]any{"session_id": sid, "prompt": "run"}, nil); err != nil {
 		t.Fatalf("agent.turn.start: %v", err)
 	}
 	if _, err := srv.agent.EnqueueTurn(ctx, agentproto.StartTurnOptions{SessionID: sid, Prompt: "queued-1"}); err != nil {
 		t.Fatalf("EnqueueTurn: %v", err)
 	}
-	if _, err := cl.Call(ctx, "agent.turn.interrupt", map[string]any{
+	if err := cl.Call(ctx, "agent.turn.interrupt", map[string]any{
 		"session_id":  sid,
 		"clear_queue": true,
 	}, nil); err != nil {
@@ -149,7 +149,7 @@ func TestAgentSessionForceStopAndInterruptOptions(t *testing.T) {
 	}
 
 	var resp map[string]any
-	if _, err := cl.Call(ctx, "agent.session.force_stop", map[string]any{"session_id": sid}, &resp); err != nil {
+	if err := cl.Call(ctx, "agent.session.force_stop", map[string]any{"session_id": sid}, &resp); err != nil {
 		t.Fatalf("agent.session.force_stop: %v", err)
 	}
 	if ok, _ := resp["ok"].(bool); !ok {
@@ -157,7 +157,7 @@ func TestAgentSessionForceStopAndInterruptOptions(t *testing.T) {
 	}
 
 	var forceViaInt map[string]any
-	if _, err := cl.Call(ctx, "agent.turn.interrupt", map[string]any{
+	if err := cl.Call(ctx, "agent.turn.interrupt", map[string]any{
 		"session_id": sid,
 		"force":      true,
 	}, &forceViaInt); err != nil {

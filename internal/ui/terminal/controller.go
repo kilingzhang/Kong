@@ -278,7 +278,7 @@ func (c *Controller) closeBackendSession(terminalID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		if c.host.HasControlBackendFor(nodeID) {
-			_, _ = c.host.CallServerNode(ctx, nodeID, "terminal.close", map[string]string{"terminal_id": id}, nil)
+			_ = c.host.CallServerNode(ctx, nodeID, "terminal.close", map[string]string{"terminal_id": id}, nil)
 		}
 	}(sid, rawID)
 }
@@ -497,13 +497,13 @@ func (c *Controller) AttachClient(meta BlockMeta, v *BlockView) {
 		var info kongproto.SessionInfo
 		var err error
 		if tryGet {
-			_, err = c.host.CallServerNode(ctx, targetSID, "terminal.get", map[string]string{"terminal_id": rawID}, &info)
+			err = c.host.CallServerNode(ctx, targetSID, "terminal.get", map[string]string{"terminal_id": rawID}, &info)
 			if err != nil {
 				tryGet = false
 			}
 		}
 		if !tryGet {
-			_, err = c.host.CallServerNode(ctx, targetSID, "terminal.create", params, &info)
+			err = c.host.CallServerNode(ctx, targetSID, "terminal.create", params, &info)
 			if err != nil {
 				c.host.RunOnMain(func() {
 					c.finishAttachError(targetSID, blockID, gen, serverGen, err)

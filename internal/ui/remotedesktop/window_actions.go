@@ -128,7 +128,7 @@ func (r *Controller) watchRDWindowCloseDialog(m rdWindowActionMeta) {
 		var winOut struct {
 			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
-		_, wErr := m.client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
+		wErr := m.client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
 		pCancel()
 		if wErr != nil {
 			if !r.remoteDesktopIsSessionLive(m.gen, m.client) {
@@ -215,11 +215,11 @@ func (r *Controller) watchRDAppQuitDialog(m rdWindowActionMeta) {
 		var appOut struct {
 			Apps []kongproto.RemoteHostApp `json:"apps"`
 		}
-		_, aErr := m.client.Call(pCtx, "remotehost.apps", map[string]any{"include_icons": false}, &appOut)
+		aErr := m.client.Call(pCtx, "remotehost.apps", map[string]any{"include_icons": false}, &appOut)
 		var winOut struct {
 			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
-		_, wErr := m.client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
+		wErr := m.client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
 		pCancel()
 		if aErr != nil {
 			if !r.remoteDesktopIsSessionLive(m.gen, m.client) {
@@ -311,7 +311,7 @@ func (r *Controller) watchRDAppQuitDialog(m rdWindowActionMeta) {
 		var appOut struct {
 			Apps []kongproto.RemoteHostApp `json:"apps"`
 		}
-		_, aErr := m.client.Call(pCtx, "remotehost.apps", map[string]any{"include_icons": false}, &appOut)
+		aErr := m.client.Call(pCtx, "remotehost.apps", map[string]any{"include_icons": false}, &appOut)
 		pCancel()
 		if aErr != nil {
 			if !r.remoteDesktopIsSessionLive(m.gen, m.client) {

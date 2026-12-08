@@ -77,7 +77,7 @@ func (d *Controller) LoadRemoteFolderPickerDir(targetPath string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out kongrpc.FSListOutput
-		_, err := d.host.CallServerNode(ctx, st.ServerID, "fs.list", kongrpc.FSListInput{
+		err := d.host.CallServerNode(ctx, st.ServerID, "fs.list", kongrpc.FSListInput{
 			Path:          cleanTarget,
 			IncludeHidden: includeHidden,
 			DirsOnly:      true,
@@ -145,7 +145,7 @@ func (d *Controller) CreateRemotePickerSubfolder() {
 		var created struct {
 			Path string `json:"path"`
 		}
-		_, err := d.host.CallServerNode(ctx, st.ServerID, "fs.mkdir", map[string]any{"path": fullPath}, &created)
+		err := d.host.CallServerNode(ctx, st.ServerID, "fs.mkdir", map[string]any{"path": fullPath}, &created)
 		apply := func() {
 			if !st.Open || st.Gen != gen {
 				return

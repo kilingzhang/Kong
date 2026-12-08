@@ -97,16 +97,14 @@ func (h *fakeMobileHost) TriggerCloudMeshSync()                       {}
 func (h *fakeMobileHost) NotifyNetworkPathChanged()                   {}
 func (h *fakeMobileHost) ProbeMobileIngressIfOffline()                { h.probeCalls++ }
 func (h *fakeMobileHost) DrainMobileOutboxForAllConnected()           { h.drainCalls++ }
-func (h *fakeMobileHost) ApplyFastResumedGateway(*kongrpc.Client, kongrpc.BootstrapOutput) {}
-func (h *fakeMobileHost) NotifyMobileSessionLost(error)               {}
 func (h *fakeMobileHost) ConnectServerAsync()                         {}
 func (h *fakeMobileHost) IsLocalMachineNode(string) bool              { return false }
 func (h *fakeMobileHost) ServerLabel(serverID string) string          { return serverID }
 func (h *fakeMobileHost) LiveActivityMeshSnapshot() MeshSnapshot      { return h.mesh }
 func (h *fakeMobileHost) HasControlBackendFor(string) bool            { return true }
 func (h *fakeMobileHost) ServerClientFor(string) *kongrpc.Client      { return nil }
-func (h *fakeMobileHost) CallServerNode(context.Context, string, string, any, any) (uint64, error) {
-	return 0, nil
+func (h *fakeMobileHost) CallServerNode(context.Context, string, string, any, any) error {
+	return nil
 }
 func (h *fakeMobileHost) LiveActivitySessionsSnapshot() []SessionActivityInfo {
 	return h.sessions

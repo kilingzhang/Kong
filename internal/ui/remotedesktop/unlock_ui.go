@@ -445,9 +445,9 @@ func (r *Controller) remoteDesktopAutoUnlockAsync(gen uint64, client *kongrpc.Cl
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var res kongproto.RemoteHostUnlockResult
-	_, err := client.Call(ctx, "remotehost.unlock", map[string]any{}, &res)
+	err := client.Call(ctx, "remotehost.unlock", map[string]any{}, &res)
 	var status kongproto.RemoteHostStatus
-	_, sErr := client.Call(ctx, "remotehost.status", map[string]any{}, &status)
+	sErr := client.Call(ctx, "remotehost.status", map[string]any{}, &status)
 	r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 		st.unlockUI.autoUnlocking = false
 		if sErr == nil {
@@ -495,7 +495,7 @@ func (r *Controller) remoteDesktopSubmitUnlockModal() {
 		if mode == "configure" {
 			on := true
 			var status kongproto.RemoteHostStatus
-			_, err := client.Call(ctx, "remotehost.unlock.configure", kongproto.RemoteHostUnlockConfig{
+			err := client.Call(ctx, "remotehost.unlock.configure", kongproto.RemoteHostUnlockConfig{
 				AutoUnlockEnabled: &on,
 				Password:          &pw,
 			}, &status)
@@ -514,12 +514,12 @@ func (r *Controller) remoteDesktopSubmitUnlockModal() {
 			return
 		}
 		var res kongproto.RemoteHostUnlockResult
-		_, err := client.Call(ctx, "remotehost.unlock", kongproto.RemoteHostUnlockRequest{
+		err := client.Call(ctx, "remotehost.unlock", kongproto.RemoteHostUnlockRequest{
 			Password: pw,
 			Save:     save,
 		}, &res)
 		var status kongproto.RemoteHostStatus
-		_, sErr := client.Call(ctx, "remotehost.status", map[string]any{}, &status)
+		sErr := client.Call(ctx, "remotehost.status", map[string]any{}, &status)
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.unlockUI.unlockBusy = false
 			if sErr == nil {
@@ -555,7 +555,7 @@ func (r *Controller) remoteDesktopToggleHostSecurity(cfg kongproto.RemoteHostUnl
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var status kongproto.RemoteHostStatus
-		_, err := client.Call(ctx, "remotehost.unlock.configure", cfg, &status)
+		err := client.Call(ctx, "remotehost.unlock.configure", cfg, &status)
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.unlockUI.unlockBusy = false
 			if err == nil {
@@ -581,7 +581,7 @@ func (r *Controller) remoteDesktopLockScreen() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := client.Call(ctx, "remotehost.lock", map[string]any{}, nil); err != nil {
+		if err := client.Call(ctx, "remotehost.lock", map[string]any{}, nil); err != nil {
 			if isWindowsHost {
 				return
 			}

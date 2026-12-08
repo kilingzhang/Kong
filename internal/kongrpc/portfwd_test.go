@@ -2,8 +2,8 @@ package kongrpc
 
 import (
 	"context"
-	"encoding/json"
 	"io"
+	"kong/internal/testrpc"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -128,64 +128,28 @@ func TestOpenPortForwardTunnelDirectAndMeshRoutes(t *testing.T) {
 
 func TestPortForwardRPCsAndDialFunc(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/control", func(w http.ResponseWriter, r *http.Request) {
-		ws, err := UpgradeWebSocketWithOptions(w, r, WsUpgradeOptions{
-			AllowedSubprotocols: []string{kongproto.ControlProtocol},
-		})
-		if err != nil {
-			return
+	fake := &testrpc.Server{Other: mux, Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
+		switch req.Method {
+		case "portfwd.ticket":
+			return kongproto.PortForwardTicket{
+				Ticket:      "tkt-rpc-1",
+				TargetHost:  "127.0.0.1",
+				TargetPort:  9000,
+				ExpiresAtMs: time.Now().Add(15 * time.Second).UnixMilli(),
+			}, nil
+		case "portfwd.list":
+			return []kongproto.PortForwardRuleStatus{{
+				RuleID: "r1", LocalAddr: "127.0.0.1:9000", TargetHost: "127.0.0.1", TargetPort: 9000,
+			}}, nil
+		case "portfwd.open":
+			return kongproto.PortForwardRuleStatus{
+				RuleID: "r1", LocalAddr: "127.0.0.1:9000", TargetHost: "127.0.0.1", TargetPort: 9000,
+			}, nil
+		case "portfwd.close":
+			return map[string]bool{"ok": true}, nil
 		}
-		defer ws.ForceClose()
-		_, _, err = ws.ReadMessage()
-		if err != nil {
-			return
-		}
-		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
-			Type:        "welcome",
-			APIRevision: kongproto.CurrentAPIRevision,
-			Client:      &kongproto.WelcomeClient{ID: "cli-1", ReconnectToken: "rt-1"},
-		})
-		_ = ws.WriteText(welcome)
-
-		for {
-			_, raw, rErr := ws.ReadMessage()
-			if rErr != nil {
-				return
-			}
-			var req kongproto.RequestMessage
-			if json.Unmarshal(raw, &req) != nil {
-				continue
-			}
-			var payload any
-			switch req.Method {
-			case "portfwd.ticket":
-				payload = kongproto.PortForwardTicket{
-					Ticket:      "tkt-rpc-1",
-					TargetHost:  "127.0.0.1",
-					TargetPort:  9000,
-					ExpiresAtMs: time.Now().Add(15 * time.Second).UnixMilli(),
-				}
-			case "portfwd.list":
-				payload = []kongproto.PortForwardRuleStatus{{
-					RuleID: "r1", LocalAddr: "127.0.0.1:9000", TargetHost: "127.0.0.1", TargetPort: 9000,
-				}}
-			case "portfwd.open":
-				payload = kongproto.PortForwardRuleStatus{
-					RuleID: "r1", LocalAddr: "127.0.0.1:9000", TargetHost: "127.0.0.1", TargetPort: 9000,
-				}
-			case "portfwd.close":
-				payload = map[string]bool{"ok": true}
-			}
-			b, _ := json.Marshal(payload)
-			resp, _ := json.Marshal(kongproto.ResponseMessage{
-				Type:    "response",
-				ID:      req.ID,
-				Seq:     1,
-				Payload: b,
-			})
-			_ = ws.WriteText(resp)
-		}
-	})
+		return nil, nil
+	}}
 	mux.HandleFunc("/api/mesh/node/node-b/api/portfwd/tunnel", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("ticket") != "tkt-rpc-1" {
 			http.Error(w, "bad ticket", http.StatusForbidden)
@@ -199,15 +163,14 @@ func TestPortForwardRPCsAndDialFunc(t *testing.T) {
 		_, _ = io.Copy(conn, conn)
 	})
 
-	ts := httptest.NewServer(mux)
+	ts := httptest.NewServer(fake)
 	defer ts.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	cli, err := ConnectControl(ctx, ClientOptions{
-		Endpoint:          ts.URL,
-		KeepAliveInterval: -1,
+		Endpoint: ts.URL,
 	})
 	if err != nil {
 		t.Fatalf("ConnectControl: %v", err)

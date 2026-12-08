@@ -335,7 +335,7 @@ func (s *Server) pairedDeviceConnectionsLocked(pairedID string) []kongproto.Pair
 	}
 	devices := make(map[string]kongproto.PairedDeviceConnection)
 	for _, cl := range s.clients {
-		if cl.ActiveConn == nil || pairedDeviceCredentialID(cl.Principal, cl.Info) != pairedID {
+		if !cl.connected() || pairedDeviceCredentialID(cl.Principal, cl.Info) != pairedID {
 			continue
 		}
 		device := pairedDeviceConnection(cl)
@@ -378,17 +378,17 @@ func (s *Server) broadcastPairedDeviceConnectionsChangeLocked(pairedID string, b
 	}
 }
 
-func (s *Server) recordPairedDeviceHello(r *http.Request, pairedID string, hello kongproto.HelloMessage) {
-	if pairedID == "" || s.transports.pairing == nil || hello.ClientInfo == nil {
+func (s *Server) recordPairedDeviceHello(r *http.Request, pairedID string, hello kongproto.EventsOpen) {
+	if pairedID == "" || s.transports.pairing == nil || hello.Info == nil {
 		return
 	}
 	var key string
-	if hello.PairingDevice != nil && hello.ClientInfo.Kind == "app" {
+	if hello.PairingDevice != nil && hello.Info.Kind == "app" {
 		if bearer, fromCookie := extractBearerOrSessionCookie(r); !fromCookie {
 			key = hello.PairingDevice.VerifiedKey(kongproto.PairingProofConnection, bearer)
 		}
 	}
-	label := observedPairedDeviceLabel(hello.ClientInfo)
+	label := observedPairedDeviceLabel(hello.Info)
 	if updated, labelChanged, err := s.transports.pairing.updatePairedDevice(pairedID, label, key); err == nil && labelChanged {
 		s.mu.Lock()
 		s.broadcastAllLocked("pairing_changed", map[string]any{"paired_client": updated})
@@ -408,20 +408,20 @@ func (s *Server) disconnectPairedClient(pairedID string) {
 	if pairedID == "" {
 		return
 	}
-	var toClose []*controlConn
+	type removed struct {
+		cl     *clientState
+		stream *eventsStream
+	}
+	var gone []removed
 	s.mu.Lock()
 	for _, cl := range s.clients {
 		if cl.Principal.PairedClientID == pairedID {
-			if cl.ActiveConn != nil {
-				toClose = append(toClose, cl.ActiveConn)
-			}
-			delete(s.tokens, cl.ReconnectToken)
-			delete(s.clients, cl.ID)
+			gone = append(gone, removed{cl: cl, stream: s.removeClientLocked(cl)})
 		}
 	}
 	s.mu.Unlock()
-	for _, cc := range toClose {
-		_ = cc.ws.CloseWithStatus(kongproto.WSClosePolicyViolation, "paired client revoked")
+	for _, r := range gone {
+		s.releaseClient(r.cl, r.stream)
 	}
 }
 
@@ -604,7 +604,7 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 		pairedOK := false
 		if s.transports.pairing != nil {
 			if tok, fromCookie := extractBearerOrSessionCookie(r); tok != "" {
-				if fromCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && !kongrpc.CheckWebSocketOrigin(r, s.cfg.WebSocketOriginPatterns) {
+				if fromCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && !kongrpc.CheckRequestOrigin(r, s.cfg.WebSocketOriginPatterns) {
 					http.Error(w, "forbidden origin", 403)
 					return
 				}
@@ -666,8 +666,8 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 				"host_id": s.hostID,
 				"ts":      time.Now().UnixMilli(),
 			})
-		case "/api/control":
-			s.handleControlWS(w, r)
+		case kongproto.EventsPath:
+			s.handleEvents(w, r)
 		case "/api/data":
 			s.handleDataWS(w, r)
 		case "/api/host/stream":
@@ -701,6 +701,10 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 		case "/api/fs/image":
 			s.handleFSImagePreview(w, r)
 		default:
+			if strings.HasPrefix(r.URL.Path, kongproto.RPCPathPrefix) {
+				s.handleRPC(w, r)
+				return
+			}
 			if strings.HasPrefix(r.URL.Path, "/api/device-hub/") {
 				s.handleDeviceHubHTTP(w, r)
 				return

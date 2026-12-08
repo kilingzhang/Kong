@@ -3,9 +3,7 @@
 package kongd
 
 import (
-	"bufio"
 	"context"
-	"net"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -73,7 +71,7 @@ func TestCollectMeshLinksStatsReportsOneLinkPerDevice(t *testing.T) {
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		var out kongrpc.MeshLinksStatsOutput
-		if _, err := cliA.Call(ctx, "mesh.links.stats", struct{}{}, &out); err == nil {
+		if err := cliA.Call(ctx, "mesh.links.stats", struct{}{}, &out); err == nil {
 			last = out
 			if len(out.Peers) == 1 {
 				p := out.Peers[0]
@@ -98,39 +96,10 @@ func TestCollectMeshLinksStatsReportsOneLinkPerDevice(t *testing.T) {
 func TestCollectMeshLinksStatsMergesAppInstallations(t *testing.T) {
 	srv, _, _ := startPhase1TestServer(t, daemonctl.Config{})
 
-	c1A, c1B := net.Pipe()
-	c2A, c2B := net.Pipe()
-	t.Cleanup(func() {
-		_ = c1A.Close()
-		_ = c1B.Close()
-		_ = c2A.Close()
-		_ = c2B.Close()
-	})
-	ws1 := kongrpc.NewWSConn(c1A, bufio.NewReader(c1A), false, "", false, 1<<20, kongproto.Principal{Transport: "tsnet", TailnetNode: "studio.ts.net"})
-	ws2 := kongrpc.NewWSConn(c2A, bufio.NewReader(c2A), false, "", false, 1<<20, kongproto.Principal{Transport: "tsnet", RemoteAddr: "100.64.0.12:5555"})
-
-	peerReaderDone := make(chan struct{})
-	go func() {
-		defer close(peerReaderDone)
-		tmp := make([]byte, 128)
-		_, _ = c1B.Read(tmp)
-	}()
-	_ = ws1.WriteText([]byte("hi"))
-	<-peerReaderDone
-
+	info := &kongproto.ClientSelfInfo{Kind: "app", Label: "My iPhone", Platform: "ios", AppInstanceID: "inst-phone-1"}
 	srv.mu.Lock()
-	cl1 := &clientState{
-		ID:   "c1",
-		Info: &kongproto.ClientSelfInfo{Kind: "app", Label: "My iPhone", Platform: "ios", AppInstanceID: "inst-phone-1"},
-	}
-	cl1.ActiveConn = newControlConn(ws1, 1, kongproto.Principal{Transport: "tsnet", TailnetNode: "studio.ts.net", TailnetLogin: "u@example.com"}, cl1)
-	cl2 := &clientState{
-		ID:   "c2",
-		Info: &kongproto.ClientSelfInfo{Kind: "app", Label: "My iPhone", Platform: "ios", AppInstanceID: "inst-phone-1"},
-	}
-	cl2.ActiveConn = newControlConn(ws2, 1, kongproto.Principal{Transport: "tsnet", RemoteAddr: "100.64.0.12:5555"}, cl2)
-	srv.clients["c1"] = cl1
-	srv.clients["c2"] = cl2
+	srv.clients["c1"] = newTestConn("c1", kongproto.Principal{Transport: "tsnet", TailnetNode: "studio.ts.net", TailnetLogin: "u@example.com"}, info).cl
+	srv.clients["c2"] = newTestConn("c2", kongproto.Principal{Transport: "tsnet", RemoteAddr: "100.64.0.12:5555"}, info).cl
 	srv.mu.Unlock()
 
 	out := srv.collectMeshLinksStats(context.Background())

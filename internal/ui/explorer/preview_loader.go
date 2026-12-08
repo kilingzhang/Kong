@@ -270,7 +270,7 @@ func (ex *Controller) loadFilePreviewContentRemote(parentCtx context.Context, se
 	}
 
 	var st kongrpc.FSStatOutput
-	_, err := ex.host.CallServerNode(ctx, serverID, "fs.stat", kongrpc.FSStatInput{Path: path}, &st)
+	err := ex.host.CallServerNode(ctx, serverID, "fs.stat", kongrpc.FSStatInput{Path: path}, &st)
 	if err != nil {
 		return fileLoadResult{kind: fileKindError, errText: err.Error()}
 	}

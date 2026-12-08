@@ -268,7 +268,7 @@ func (c *Controller) ToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		var st kongrpc.FSStatOutput
-		_, err := c.host.CallServerNode(ctx, sid, "fs.stat", kongrpc.FSStatInput{Path: source}, &st)
+		err := c.host.CallServerNode(ctx, sid, "fs.stat", kongrpc.FSStatInput{Path: source}, &st)
 		var localPath string
 		if err == nil {
 			if !st.Exists || st.IsDir {

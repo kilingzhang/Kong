@@ -24,29 +24,24 @@ type KeepAliveBackend interface {
 
 // KeepAliveState stores background assertion, audio session, and wake probe state.
 type KeepAliveState struct {
-	mu             sync.Mutex
-	initOnce       sync.Once
-	Backend        KeepAliveBackend
-	started        bool
-	inBackground   bool
-	configured     bool
-	lastConfig     mobilekeepalive.Config
-	lastStatus     mobilekeepalive.Status
-	watchCancel    context.CancelFunc
-	suspendOff     func()
-	resumeOff      func()
-	netOff         func()
-	lastWakeAt     time.Time
-	healthChecking bool
-	configCh       chan mobilekeepalive.Config
-	configDone     chan struct{}
-	ProbeTimeout   time.Duration
+	mu           sync.Mutex
+	initOnce     sync.Once
+	Backend      KeepAliveBackend
+	started      bool
+	inBackground bool
+	configured   bool
+	lastConfig   mobilekeepalive.Config
+	lastStatus   mobilekeepalive.Status
+	watchCancel  context.CancelFunc
+	suspendOff   func()
+	resumeOff    func()
+	netOff       func()
+	lastWakeAt   time.Time
+	configCh     chan mobilekeepalive.Config
+	configDone   chan struct{}
 }
 
-const (
-	mobileResumeProbeTimeout = 2500 * time.Millisecond
-	mobileWakeDebounceWindow = 500 * time.Millisecond
-)
+const mobileWakeDebounceWindow = 500 * time.Millisecond
 
 // EnsureKeepAliveBackend lazily initializes the platform keep-alive service.
 func (c *Controller) EnsureKeepAliveBackend() KeepAliveBackend {
@@ -464,57 +459,9 @@ func (c *Controller) verifyAndRecoverRemoteHosts(reason string) {
 		c.host.NotifyNetworkPathChanged()
 		return
 	}
-	c.KeepAlive.mu.Lock()
-	if c.KeepAlive.healthChecking {
-		c.KeepAlive.mu.Unlock()
-		return
-	}
-	c.KeepAlive.healthChecking = true
-	c.KeepAlive.mu.Unlock()
-
-	probeTimeout := c.KeepAlive.ProbeTimeout
-	if probeTimeout <= 0 {
-		probeTimeout = mobileResumeProbeTimeout
-	}
-	gen := c.host.ServerGen()
-	go func() {
-		defer func() {
-			c.KeepAlive.mu.Lock()
-			c.KeepAlive.healthChecking = false
-			c.KeepAlive.mu.Unlock()
-		}()
-		ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
-		err := cli.Ping(ctx)
-		cancel()
-		if err == nil {
-			return
-		}
-		c.host.RecordDiag("server", "zombie_detected", map[string]any{
-			"server_id": localServerID,
-			"reason":    reason,
-			"error":     truncateDiagError(err.Error(), 180),
-		})
-		reconnCtx, reconnCancel := context.WithTimeout(context.Background(), 12*time.Second)
-		boot, reconnErr := cli.Reconnect(reconnCtx)
-		reconnCancel()
-		if reconnErr == nil {
-			c.host.RunUI(func() {
-				if c.host.ServerGen() == gen && !c.host.AllowQuit() {
-					c.host.ApplyFastResumedGateway(cli, boot)
-				}
-			})
-			return
-		}
-		c.host.RunUI(func() {
-			if c.host.ServerGen() == gen && !c.host.AllowQuit() {
-				if !c.host.IsDesktopPlatform() {
-					c.host.NotifyMobileSessionLost(reconnErr)
-				} else {
-					c.host.ConnectServerAsync()
-				}
-			}
-		})
-	}()
+	// The session's link notices a dead path by itself and redials; the
+	// events stream reopens from its cursor once the link is back.
+	_ = cli
 }
 
 func shouldProbeOfflineGatewayOnWake(reason string) bool {

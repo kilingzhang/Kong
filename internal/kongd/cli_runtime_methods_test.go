@@ -131,13 +131,13 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	defer cl.Close(ctx)
 
 	var kSt agentproto.KongCLICommandState
-	if _, err := cl.Call(ctx, "kong.cli.install", nil, &kSt); err != nil {
+	if err := cl.Call(ctx, "kong.cli.install", nil, &kSt); err != nil {
 		t.Fatalf("kong.cli.install: %v", err)
 	}
 	if !kSt.Supported || kSt.InstalledPath == "" || !kSt.OnPath {
 		t.Fatalf("expected installed & OnPath Kong CLI over RPC, got %+v", kSt)
 	}
-	if _, err := cl.Call(ctx, "kong.cli.uninstall", nil, &kSt); err != nil {
+	if err := cl.Call(ctx, "kong.cli.uninstall", nil, &kSt); err != nil {
 		t.Fatalf("kong.cli.uninstall: %v", err)
 	}
 	if kSt.InstalledPath != "" {
@@ -145,7 +145,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	}
 
 	var listMap map[string]agentproto.ProviderBinaryState
-	if _, err := cl.Call(ctx, "provider.binary.list", nil, &listMap); err != nil {
+	if err := cl.Call(ctx, "provider.binary.list", nil, &listMap); err != nil {
 		t.Fatalf("provider.binary.list: %v", err)
 	}
 	if !listMap[agentproto.EngineClaude].Installed || listMap[agentproto.EngineClaude].InstalledVersion != "2.0.70" {
@@ -153,7 +153,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	}
 
 	var cSt agentproto.ProviderBinaryState
-	if _, err := cl.Call(ctx, "provider.binary.check_updates", map[string]any{"driver": "claude"}, &cSt); err != nil {
+	if err := cl.Call(ctx, "provider.binary.check_updates", map[string]any{"driver": "claude"}, &cSt); err != nil {
 		t.Fatalf("provider.binary.check_updates(claude): %v", err)
 	}
 	if !cSt.UpdateAvailable || cSt.LatestVersion != "2.0.81" {
@@ -161,7 +161,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	}
 
 	var uninstallSt agentproto.ProviderBinaryState
-	if _, err := cl.Call(ctx, "provider.binary.uninstall", map[string]any{"driver": "claude"}, &uninstallSt); err != nil {
+	if err := cl.Call(ctx, "provider.binary.uninstall", map[string]any{"driver": "claude"}, &uninstallSt); err != nil {
 		t.Fatalf("provider.binary.uninstall(claude): %v", err)
 	}
 	if uninstallSt.Installed || uninstallSt.CanRemove {

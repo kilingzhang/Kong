@@ -123,20 +123,20 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 	ncA.Translation.Plugin.LearningEnabled = true
 	ncA.Translation.BaseURL = magpieA.URL + "/v1"
 	ncA.Translation.AllowMeshBorrow = true
-	if _, err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncA}, nil); err != nil {
+	if err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncA}, nil); err != nil {
 		t.Fatalf("configure local Magpie on A: %v", err)
 	}
 
 	// Verify plugin.translation.models & plugin.translation.test on Node A.
 	var modelsOut kongrpc.TranslationModelsOutput
-	if _, err := cliA.Call(ctx, "plugin.translation.models", nil, &modelsOut); err != nil {
+	if err := cliA.Call(ctx, "plugin.translation.models", nil, &modelsOut); err != nil {
 		t.Fatalf("plugin.translation.models: %v", err)
 	}
 	if len(modelsOut.Models) != 1 || modelsOut.Models[0] != "magpie-qwen-fast" {
 		t.Fatalf("unexpected models: %+v", modelsOut)
 	}
 	var testOut kongrpc.TranslationTestOutput
-	if _, err := cliA.Call(ctx, "plugin.translation.test", nil, &testOut); err != nil || !testOut.OK {
+	if err := cliA.Call(ctx, "plugin.translation.test", nil, &testOut); err != nil || !testOut.OK {
 		t.Fatalf("plugin.translation.test failed: out=%+v err=%v", testOut, err)
 	}
 
@@ -173,7 +173,7 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 	ncB.Translation.Plugin.DefaultEnabled = true
 	ncB.Translation.Plugin.LearningEnabled = true
 	ncB.Translation.AllowMeshBorrow = true
-	if _, err := cliB.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncB}, nil); err != nil {
+	if err := cliB.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncB}, nil); err != nil {
 		t.Fatalf("enable translation plugin on B: %v", err)
 	}
 
@@ -384,7 +384,7 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 	ncA.Translation.Plugin.LearningEnabled = true
 	ncA.Translation.BaseURL = gw.server.URL + "/v1"
 	ncA.Translation.AllowMeshBorrow = true
-	if _, err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncA}, nil); err != nil {
+	if err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncA}, nil); err != nil {
 		t.Fatalf("config.node.set: %v", err)
 	}
 
@@ -404,7 +404,7 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 		t.Fatalf("expected 0 extra gateway calls on repeated BeforeTurnSend, got %d", got)
 	}
 	var selToEN kongrpc.MeshTranslateInvokeOutput
-	if _, err := cliA.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
+	if err := cliA.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
 		Op:   "to_english",
 		Text: prompt1,
 	}, &selToEN); err != nil {
@@ -455,7 +455,7 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 	enReply := "I fixed the cache invalidation bug and verified all tests pass."
 	callsBeforeReply := gw.chatCalls.Load()
 	var anOut1 kongrpc.MeshTranslateInvokeOutput
-	if _, err := cliA.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
+	if err := cliA.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
 		Op:       "analyze_chinese",
 		Text:     enReply,
 		Learning: true,
@@ -470,7 +470,7 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 	}
 
 	var anOut2 kongrpc.MeshTranslateInvokeOutput
-	if _, err := cliA.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
+	if err := cliA.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
 		Op:       "analyze_chinese",
 		Text:     enReply,
 		Learning: true,
@@ -482,7 +482,7 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 	}
 
 	var anOutNoLearn kongrpc.MeshTranslateInvokeOutput
-	if _, err := cliA.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
+	if err := cliA.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
 		Op:       "analyze_chinese",
 		Text:     enReply,
 		Learning: false,
@@ -495,7 +495,7 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 
 	// retranslate_item with Force=false returns ready overlay synchronously from cache with 0 LLM calls.
 	var retrOv agentproto.TurnItemOverlay
-	if _, err := cliA.Call(ctx, "plugin.translation.retranslate_item", kongrpc.TranslationRetranslateInput{
+	if err := cliA.Call(ctx, "plugin.translation.retranslate_item", kongrpc.TranslationRetranslateInput{
 		SessionID: "sess-cache-1",
 		ItemID:    "item-cache-1",
 		Text:      enReply,
@@ -524,7 +524,7 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 		t.Fatalf("expected ObserveSessionEvent to hydrate from cache with 0 LLM calls, ov=%+v calls=%d", ov, gw.chatCalls.Load())
 	}
 
-	if _, err := cliA.Call(ctx, "plugin.translation.retranslate_item", kongrpc.TranslationRetranslateInput{
+	if err := cliA.Call(ctx, "plugin.translation.retranslate_item", kongrpc.TranslationRetranslateInput{
 		SessionID: "sess-cache-1",
 		ItemID:    "item-cache-force",
 		Text:      enReply,
@@ -571,7 +571,7 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 	waitForMeshNodeOnline(t, ctx, cliB, "host:mac-cache-a")
 
 	var borrowOut1 kongrpc.MeshTranslateInvokeOutput
-	if _, err := cliB.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
+	if err := cliB.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
 		Op:       "analyze_chinese",
 		Text:     enReply,
 		Learning: true,
@@ -588,7 +588,7 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 
 	// Node B repeats the same request with A offline and gateway closed -> must hit Node B's own SQLite cache.
 	var borrowOut2 kongrpc.MeshTranslateInvokeOutput
-	if _, err := cliB.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
+	if err := cliB.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
 		Op:       "analyze_chinese",
 		Text:     enReply,
 		Learning: true,
@@ -609,7 +609,7 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 		t.Fatalf("expected BeforeTurnSend to hit persisted cache after restart, ok=%v sent=%q err=%v", okAfterRestart, sentAfterRestart, err)
 	}
 	var anAfterRestart kongrpc.MeshTranslateInvokeOutput
-	if _, err := cliA2.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
+	if err := cliA2.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
 		Op:       "analyze_chinese",
 		Text:     enReply,
 		Learning: true,
@@ -621,15 +621,15 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 	}
 
 	var statsOut kongrpc.TranslationCacheStatsOutput
-	if _, err := cliA2.Call(ctx, "plugin.translation.cache.stats", nil, &statsOut); err != nil || statsOut.Entries == 0 {
+	if err := cliA2.Call(ctx, "plugin.translation.cache.stats", nil, &statsOut); err != nil || statsOut.Entries == 0 {
 		t.Fatalf("expected non-zero cache stats after restart, out=%+v err=%v", statsOut, err)
 	}
 	var clearOut kongrpc.TranslationCacheClearOutput
-	if _, err := cliA2.Call(ctx, "plugin.translation.cache.clear", nil, &clearOut); err != nil || clearOut.Cleared != statsOut.Entries {
+	if err := cliA2.Call(ctx, "plugin.translation.cache.clear", nil, &clearOut); err != nil || clearOut.Cleared != statsOut.Entries {
 		t.Fatalf("expected cache clear to remove %d entries, out=%+v err=%v", statsOut.Entries, clearOut, err)
 	}
 	var statsAfterClear kongrpc.TranslationCacheStatsOutput
-	if _, err := cliA2.Call(ctx, "plugin.translation.cache.stats", nil, &statsAfterClear); err != nil || statsAfterClear.Entries != 0 {
+	if err := cliA2.Call(ctx, "plugin.translation.cache.stats", nil, &statsAfterClear); err != nil || statsAfterClear.Entries != 0 {
 		t.Fatalf("expected 0 entries after cache clear, out=%+v err=%v", statsAfterClear, err)
 	}
 }
@@ -790,26 +790,26 @@ func TestServerTranslationFailClosedQuotaPersistenceAndAttachOverlaySync(t *test
 	nc.Translation.Plugin.Configured = true
 	nc.Translation.Plugin.DefaultEnabled = true
 	nc.Translation.BaseURL = quotaGW.URL + "/v1"
-	if _, err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: nc}, nil); err != nil {
+	if err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: nc}, nil); err != nil {
 		t.Fatalf("config.node.set: %v", err)
 	}
 
 	var projOut struct {
 		Project agentproto.Project `json:"project"`
 	}
-	if _, err := cli.Call(ctx, "agent.project.add", map[string]any{"root_path": repoDir}, &projOut); err != nil {
+	if err := cli.Call(ctx, "agent.project.add", map[string]any{"root_path": repoDir}, &projOut); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var createOut struct {
 		Session agentproto.Session `json:"session"`
 	}
-	if _, err := cli.Call(ctx, "agent.session.create", map[string]any{"project_id": projOut.Project.ID}, &createOut); err != nil {
+	if err := cli.Call(ctx, "agent.session.create", map[string]any{"project_id": projOut.Project.ID}, &createOut); err != nil {
 		t.Fatalf("agent.session.create: %v", err)
 	}
 	sessID := createOut.Session.ID
 
 	rawPrompt := "1. 可以读取内存"
-	_, startErr := cli.Call(ctx, "agent.turn.start", map[string]any{
+	startErr := cli.Call(ctx, "agent.turn.start", map[string]any{
 		"session_id": sessID,
 		"prompt":     rawPrompt,
 	}, nil)
@@ -817,7 +817,7 @@ func TestServerTranslationFailClosedQuotaPersistenceAndAttachOverlaySync(t *test
 	if !errors.As(startErr, &apiErr) || apiErr.Code != kongproto.ErrCodeTranslationFailed || !strings.Contains(apiErr.Message, "429") {
 		t.Fatalf("expected ErrCodeTranslationFailed with HTTP 429 detail from agent.turn.start, got %v", startErr)
 	}
-	_, enqueueErr := cli.Call(ctx, "agent.turn.enqueue", map[string]any{
+	enqueueErr := cli.Call(ctx, "agent.turn.enqueue", map[string]any{
 		"session_id": sessID,
 		"prompt":     rawPrompt,
 	}, nil)
@@ -832,7 +832,7 @@ func TestServerTranslationFailClosedQuotaPersistenceAndAttachOverlaySync(t *test
 	}
 	mu.Unlock()
 
-	if _, err := cli.Call(ctx, "agent.turn.start", map[string]any{
+	if err := cli.Call(ctx, "agent.turn.start", map[string]any{
 		"session_id":       sessID,
 		"prompt":           rawPrompt,
 		"skip_translation": true,
@@ -879,7 +879,7 @@ func TestServerTranslationFailClosedQuotaPersistenceAndAttachOverlaySync(t *test
 	afterZero := uint64(0)
 	ovZero := int64(0)
 	var attachOut agentproto.HydrateResult
-	if _, err := cli.Call(ctx, "agent.session.attach", map[string]any{
+	if err := cli.Call(ctx, "agent.session.attach", map[string]any{
 		"session_id": sessID,
 		"hydrate":    false,
 		"after_seq":  afterZero,

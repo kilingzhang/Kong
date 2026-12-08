@@ -8,6 +8,7 @@ import (
 	"errors"
 	"kong/internal/agentproto"
 	"maps"
+	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
@@ -116,7 +117,7 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 	defer mobileCli.Close(context.Background())
 
 	var boot kongrpc.BootstrapOutput
-	if _, err := mobileCli.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{}, &boot); err != nil {
+	if err := mobileCli.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{}, &boot); err != nil {
 		t.Fatalf("mobile bootstrap: %v", err)
 	}
 	nodeMap := make(map[string]kongrpc.MeshNodeSummary, len(boot.MeshNodes))
@@ -133,7 +134,7 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 
 	// 2. Single-hop cross-node RPC routing (to B and C via A) + live node-attributed event fan-out.
 	var putOutB DraftPutOutput
-	if _, err := mobileCli.CallNode(ctx, "host:node-b", "draft.put", DraftPutInput{
+	if err := mobileCli.CallNode(ctx, "host:node-b", "draft.put", DraftPutInput{
 		Draft: agentproto.ComposerDraft{Key: "sess:on-b", SessionID: "on-b", Draft: "typed on iphone for B"},
 	}, &putOutB); err != nil {
 		t.Fatalf("1-hop draft.put to B: %v", err)
@@ -144,7 +145,7 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 	waitForNodeEvent(t, eventsA, "host:node-b", "draft_changed")
 
 	var putOutC DraftPutOutput
-	if _, err := mobileCli.CallNode(ctx, "host:node-c", "draft.put", DraftPutInput{
+	if err := mobileCli.CallNode(ctx, "host:node-c", "draft.put", DraftPutInput{
 		Draft: agentproto.ComposerDraft{Key: "sess:on-c", SessionID: "on-c", Draft: "1-hop draft to linux C"},
 	}, &putOutC); err != nil {
 		t.Fatalf("1-hop draft.put to C: %v", err)
@@ -157,7 +158,7 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 	profA := srvA.MeshProfileSnapshot()
 	profA.Interface.Scheme = 2
 	profA.Interface.FontSize = 18
-	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: profA}, nil); err != nil {
+	if err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: profA}, nil); err != nil {
 		t.Fatalf("config.mesh.set on A: %v", err)
 	}
 	deadline := time.Now().Add(4 * time.Second)
@@ -175,7 +176,7 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 	nodeA := srvA.RedactedNodeConfig()
 	nodeA.OnboardingCompleted = true
 	nodeA.Integrations.CodexBinaryPath = "/only/on/node-a/codex"
-	if _, err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: nodeA}, nil); err != nil {
+	if err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: nodeA}, nil); err != nil {
 		t.Fatalf("config.node.set on A: %v", err)
 	}
 	if got := srvB.RedactedNodeConfig().Integrations.CodexBinaryPath; got != "" {
@@ -188,7 +189,7 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 	// Updating MeshProfile on B and replicating back to A must NOT clear A's NodeConfig.OnboardingCompleted.
 	profB := srvB.MeshProfileSnapshot()
 	profB.Interface.FontSize = 16
-	if _, err := cliB.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: profB}, nil); err != nil {
+	if err := cliB.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: profB}, nil); err != nil {
 		t.Fatalf("config.mesh.set on B: %v", err)
 	}
 	deadline = time.Now().Add(4 * time.Second)
@@ -206,20 +207,22 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 	}
 
 	// 4. Cross-hop two-tier security invariant: neither external client nor local owner on A can call server.stop on B!
-	_, _, stopErr := mobileCli.CallNodeRaw(ctx, "host:node-b", "server.stop", map[string]any{"force": true})
+	_, stopErr := mobileCli.CallNodeRaw(ctx, "host:node-b", "server.stop", map[string]any{"force": true})
 	var apiErr *kongproto.APIError
 	if !errors.As(stopErr, &apiErr) || apiErr.Status != 403 {
 		t.Fatalf("expected 403 refused for cross-hop server.stop on B from mobile, got %v", stopErr)
 	}
-	_, _, localOwnerForwardStopErr := cliA.CallNodeRaw(ctx, "host:node-b", "server.stop", map[string]any{"force": true})
+	_, localOwnerForwardStopErr := cliA.CallNodeRaw(ctx, "host:node-b", "server.stop", map[string]any{"force": true})
 	if !errors.As(localOwnerForwardStopErr, &apiErr) || apiErr.Status != 403 {
 		t.Fatalf("expected 403 refused for cross-hop server.stop on B from A local owner, got %v", localOwnerForwardStopErr)
 	}
 
 	// 5. Single-hop Forwarded guard rejects any request that already carries Forwarded=true!
-	_, _, loopErr := cliA.CallNodeForwarded(ctx, "host:node-b", "server.status", nil)
-	if !errors.As(loopErr, &apiErr) || apiErr.Status != 400 {
-		t.Fatalf("expected 400 bad_request when re-forwarding already-forwarded request, got %v", loopErr)
+	if status, body := postTestRPC(t, unixHTTPClient(srvA.cfg.SocketPath), "http://localhost", "", "", "server.status", nil, http.Header{
+		kongproto.HeaderNode:      {"host:node-b"},
+		kongproto.HeaderForwarded: {"1"},
+	}); status != 400 {
+		t.Fatalf("expected 400 when re-forwarding an already-forwarded request, got %d %s", status, body)
 	}
 
 	// 6. Offline cached index preservation: shutting down B keeps B's cached projects readable in A's mesh.nodes.list.
@@ -228,7 +231,7 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 	var cachedNodeB kongrpc.MeshNodeSummary
 	for time.Now().Before(deadline) {
 		var list kongrpc.MeshNodesListOutput
-		if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &list); err == nil {
+		if err := cliA.Call(ctx, "mesh.nodes.list", nil, &list); err == nil {
 			for _, n := range list.Nodes {
 				if n.ID == "host:node-b" {
 					cachedNodeB = n
@@ -253,7 +256,7 @@ func waitForMeshNodeOnline(t *testing.T, ctx context.Context, cli *kongrpc.Clien
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		var list kongrpc.MeshNodesListOutput
-		if _, err := cli.Call(ctx, "mesh.nodes.list", nil, &list); err == nil {
+		if err := cli.Call(ctx, "mesh.nodes.list", nil, &list); err == nil {
 			for _, n := range list.Nodes {
 				if n.ID == nodeID && n.Online {
 					return
@@ -263,7 +266,7 @@ func waitForMeshNodeOnline(t *testing.T, ctx context.Context, cli *kongrpc.Clien
 		time.Sleep(35 * time.Millisecond)
 	}
 	var finalList kongrpc.MeshNodesListOutput
-	_, _ = cli.Call(ctx, "mesh.nodes.list", nil, &finalList)
+	_ = cli.Call(ctx, "mesh.nodes.list", nil, &finalList)
 	raw, _ := json.Marshal(finalList)
 	t.Fatalf("timed out waiting for mesh node %q online; nodes=%s", nodeID, string(raw))
 }
@@ -348,7 +351,7 @@ func TestPeerHubForwardsRemoteAgentSessionEventsAndBatchReplay(t *testing.T) {
 	waitForMeshNodeOnline(t, ctx, cliA, "host:node-b")
 
 	// 1. Client on A attaches to B's session via the real RPC method agent.session.attach.
-	if _, err := cliA.CallNode(ctx, "host:node-b", "agent.session.attach", map[string]any{
+	if err := cliA.CallNode(ctx, "host:node-b", "agent.session.attach", map[string]any{
 		"session_id": sessB.ID,
 		"hydrate":    false,
 	}, nil); err != nil {
@@ -394,7 +397,7 @@ func TestPeerHubForwardsRemoteAgentSessionEventsAndBatchReplay(t *testing.T) {
 	}
 
 	// 4. Detaching via agent.session.detach removes subscription so subsequent events stop forwarding.
-	if _, err := cliA.CallNode(ctx, "host:node-b", "agent.session.detach", map[string]any{
+	if err := cliA.CallNode(ctx, "host:node-b", "agent.session.detach", map[string]any{
 		"session_id": sessB.ID,
 	}, nil); err != nil {
 		t.Fatalf("agent.session.detach over mesh: %v", err)
@@ -468,7 +471,7 @@ func TestMeshProfileSyncsIrohRelaysAcrossPeersAndNodeConfig(t *testing.T) {
 		IrohDisableDefaultRelays: false,
 		IrohRelaysUpdatedAtUnix:  1795559999,
 	}
-	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: prof}, nil); err != nil {
+	if err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: prof}, nil); err != nil {
 		t.Fatalf("config.mesh.set on A: %v", err)
 	}
 
@@ -541,9 +544,9 @@ func TestPeerHubPrunesSelfHostRecordsAndExposesEndpoints(t *testing.T) {
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
 		var list kongrpc.MeshNodesListOutput
-		if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &list); err == nil {
+		if err := cliA.Call(ctx, "mesh.nodes.list", nil, &list); err == nil {
 			var hostsOut kongproto.HostsListOutput
-			if _, err := cliA.Call(ctx, "hosts.list", nil, &hostsOut); err == nil {
+			if err := cliA.Call(ctx, "hosts.list", nil, &hostsOut); err == nil {
 				hasStaleHost := false
 				for _, h := range hostsOut.Hosts {
 					if h.ID == "host:stale-self" {
@@ -569,9 +572,9 @@ func TestPeerHubPrunesSelfHostRecordsAndExposesEndpoints(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	var finalNodes kongrpc.MeshNodesListOutput
-	_, _ = cliA.Call(ctx, "mesh.nodes.list", nil, &finalNodes)
+	_ = cliA.Call(ctx, "mesh.nodes.list", nil, &finalNodes)
 	var finalHosts kongproto.HostsListOutput
-	_, _ = cliA.Call(ctx, "hosts.list", nil, &finalHosts)
+	_ = cliA.Call(ctx, "hosts.list", nil, &finalHosts)
 	t.Fatalf("expected stale self-loop record to be pruned; nodes=%+v hosts=%+v", finalNodes.Nodes, finalHosts.Hosts)
 }
 
@@ -667,7 +670,7 @@ func TestPeerHubICloudAuthRefreshRaceAndManualRetry(t *testing.T) {
 	latched := false
 	for time.Now().Before(authLatchDeadline) {
 		var list kongrpc.MeshNodesListOutput
-		if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &list); err == nil {
+		if err := cliA.Call(ctx, "mesh.nodes.list", nil, &list); err == nil {
 			for _, n := range list.Nodes {
 				if n.ID == peerID && !n.Online && n.AuthFailed {
 					latched = true
@@ -707,13 +710,13 @@ func TestPeerHubICloudAuthRefreshRaceAndManualRetry(t *testing.T) {
 	zone.mu.Unlock()
 
 	var recOut kongrpc.MeshNodesListOutput
-	if _, err := cliA.Call(ctx, "mesh.peers.reconcile", kongrpc.MeshPeersReconcileInput{HostID: peerID, Retry: true}, &recOut); err != nil {
+	if err := cliA.Call(ctx, "mesh.peers.reconcile", kongrpc.MeshPeersReconcileInput{HostID: peerID, Retry: true}, &recOut); err != nil {
 		t.Fatalf("mesh.peers.reconcile retry: %v", err)
 	}
 	waitForMeshNodeOnline(t, ctx, cliA, peerID)
 
 	var finalHosts kongproto.HostsListOutput
-	if _, err := cliA.Call(ctx, "hosts.list", nil, &finalHosts); err != nil {
+	if err := cliA.Call(ctx, "hosts.list", nil, &finalHosts); err != nil {
 		t.Fatalf("hosts.list after retry: %v", err)
 	}
 	for _, h := range finalHosts.Hosts {
@@ -737,7 +740,7 @@ func TestPeerHubICloudAuthRefreshRaceAndManualRetry(t *testing.T) {
 	defer peerCli.Close(context.Background())
 
 	var peerBoot kongrpc.BootstrapOutput
-	if _, err := peerCli.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{}, &peerBoot); err != nil {
+	if err := peerCli.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{}, &peerBoot); err != nil {
 		t.Fatalf("mesh_peer server.bootstrap: %v", err)
 	}
 	if len(peerBoot.MeshNodes) != 0 || len(peerBoot.Hosts) != 0 {
@@ -756,7 +759,7 @@ func TestPeerHubICloudAuthRefreshRaceAndManualRetry(t *testing.T) {
 		t.Fatalf("add project on A: %v", err)
 	}
 	var uiBoot kongrpc.BootstrapOutput
-	if _, err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{}, &uiBoot); err != nil {
+	if err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{}, &uiBoot); err != nil {
 		t.Fatalf("UI bootstrap on A: %v", err)
 	}
 	if len(uiBoot.AgentIndex.Projects) == 0 {
@@ -891,7 +894,7 @@ checkConditionalBootstrapAndArchive:
 
 	// First OmitArchived bootstrap on A omits archived sessions and returns the current revision/instance.
 	var omitBoot kongrpc.BootstrapOutput
-	if _, err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{OmitArchived: true}, &omitBoot); err != nil {
+	if err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{OmitArchived: true}, &omitBoot); err != nil {
 		t.Fatalf("OmitArchived bootstrap on A: %v", err)
 	}
 	if omitBoot.AgentIndexUnchanged {
@@ -905,7 +908,7 @@ checkConditionalBootstrapAndArchive:
 
 	// Second bootstrap with matching KnownIndexRevision + KnownInstanceID skips AgentIndex (0 bytes).
 	var cachedBoot kongrpc.BootstrapOutput
-	if _, err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{
+	if err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{
 		OmitArchived:       true,
 		KnownIndexRevision: omitBoot.AgentIndex.Revision,
 		KnownInstanceID:    omitBoot.ServerStatus.InstanceID,
@@ -919,7 +922,7 @@ checkConditionalBootstrapAndArchive:
 
 	// Mismatched instance ID forces full index transfer even with same revision.
 	var mismatchBoot kongrpc.BootstrapOutput
-	if _, err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{
+	if err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{
 		KnownIndexRevision: omitBoot.AgentIndex.Revision,
 		KnownInstanceID:    "different-instance-id",
 	}, &mismatchBoot); err != nil {
@@ -935,7 +938,7 @@ checkConditionalBootstrapAndArchive:
 		Revision         uint64               `json:"revision"`
 		ArchivedSessions []agentproto.Session `json:"archived_sessions"`
 	}
-	if _, err := cliA.CallNode(ctx, peerID, "agent.index.archived.list", nil, &archOut); err != nil {
+	if err := cliA.CallNode(ctx, peerID, "agent.index.archived.list", nil, &archOut); err != nil {
 		t.Fatalf("1-hop agent.index.archived.list to B: %v", err)
 	}
 	foundArch := false
@@ -1035,7 +1038,7 @@ func TestPeerHubForwardedMutationIndexStripping(t *testing.T) {
 		Project agentproto.Project        `json:"project"`
 		Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 	}
-	if _, err := cliLegacyDelta.CallNode(ctx, peerID, "agent.project.add", map[string]any{
+	if err := cliLegacyDelta.CallNode(ctx, peerID, "agent.project.add", map[string]any{
 		"name":      "ForwardedLegacy",
 		"root_path": t.TempDir(),
 	}, &legacyOut); err != nil {
@@ -1051,7 +1054,7 @@ func TestPeerHubForwardedMutationIndexStripping(t *testing.T) {
 		Project agentproto.Project        `json:"project"`
 		Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 	}
-	if _, err := cliSlimDelta.CallNode(ctx, peerID, "agent.project.add", map[string]any{
+	if err := cliSlimDelta.CallNode(ctx, peerID, "agent.project.add", map[string]any{
 		"name":      "ForwardedSlim",
 		"root_path": t.TempDir(),
 	}, &slimOut); err != nil {
@@ -1103,7 +1106,7 @@ func TestConfigMeshSetSidebarSessionGroupsTimestampAndPeerMerge(t *testing.T) {
 	setGroups := baseA
 	setGroups.Interface.SidebarSessionGroups = map[string]string{"sess-child": "sess-root"}
 	var stamped kongproto.MeshProfile
-	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{
+	if err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{
 		Profile: setGroups,
 		Base:    &baseA,
 	}, &stamped); err != nil {
@@ -1117,7 +1120,7 @@ func TestConfigMeshSetSidebarSessionGroupsTimestampAndPeerMerge(t *testing.T) {
 	unrelated := stamped
 	unrelated.Interface.FontSize = 18
 	var afterUnrelated kongproto.MeshProfile
-	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{
+	if err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{
 		Profile: unrelated,
 		Base:    &stamped,
 	}, &afterUnrelated); err != nil {
@@ -1158,7 +1161,7 @@ func TestConfigMeshSetSidebarSessionGroupsTimestampAndPeerMerge(t *testing.T) {
 	clearedReq := curA
 	clearedReq.Interface.SidebarSessionGroups = nil
 	var clearedRes kongproto.MeshProfile
-	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{
+	if err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{
 		Profile: clearedReq,
 		Base:    &curA,
 	}, &clearedRes); err != nil {
@@ -1236,7 +1239,7 @@ func TestConfigMeshSetMultiHopPropagationTimestampsAndNodeAPIKey(t *testing.T) {
 	req.Usage.Metric = "cost"
 	req.Themes.Custom = []kongproto.MeshCustomTheme{{ID: "custom-hop", Data: []byte(`{"id":"custom-hop","name":"Hop"}`)}}
 	var res kongproto.MeshProfile
-	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: req, Base: &baseA}, &res); err != nil {
+	if err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: req, Base: &baseA}, &res); err != nil {
 		t.Fatalf("config.mesh.set on A: %v", err)
 	}
 	if res.Usage.Metric != "cost" {
@@ -1262,7 +1265,7 @@ func TestConfigMeshSetMultiHopPropagationTimestampsAndNodeAPIKey(t *testing.T) {
 	ncReq.Translation.APIKey = "sk-test-secret"
 	ncReq.Translation.Enabled = true
 	var ncOut kongproto.NodeConfig
-	if _, err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncReq}, &ncOut); err != nil {
+	if err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncReq}, &ncOut); err != nil {
 		t.Fatalf("config.node.set APIKey: %v", err)
 	}
 	if !ncOut.Translation.HasAPIKey || ncOut.Translation.APIKey != "" || srvA.TranslationAPIKey() != "sk-test-secret" {
@@ -1272,7 +1275,7 @@ func TestConfigMeshSetMultiHopPropagationTimestampsAndNodeAPIKey(t *testing.T) {
 	ncClear := ncOut
 	ncClear.Translation.ClearAPIKey = true
 	var ncCleared kongproto.NodeConfig
-	if _, err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncClear}, &ncCleared); err != nil {
+	if err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncClear}, &ncCleared); err != nil {
 		t.Fatalf("config.node.set ClearAPIKey: %v", err)
 	}
 	if ncCleared.Translation.HasAPIKey || srvA.TranslationAPIKey() != "" {
@@ -1398,7 +1401,7 @@ func TestPeerHubRateLimitsSyncOnConnectAndLateBootstrap(t *testing.T) {
 	defer lateCli.Close(context.Background())
 
 	var boot kongrpc.BootstrapOutput
-	if _, err := lateCli.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{}, &boot); err != nil {
+	if err := lateCli.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{}, &boot); err != nil {
 		t.Fatalf("late client bootstrap: %v", err)
 	}
 	if len(boot.AccountLimits) != 1 || boot.AccountLimits[0].AccountKey != limA.AccountKey {

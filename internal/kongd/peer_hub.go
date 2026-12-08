@@ -22,8 +22,12 @@ type peerRemoteAttachKey struct {
 }
 
 type peerConnectedSession struct {
+	ctx  context.Context
 	cli  *kongrpc.Client
 	boot kongrpc.BootstrapOutput
+	// ended receives why the session cannot go on: the peer refused a
+	// reopen, or a refetch after a reset failed.
+	ended chan error
 }
 
 type peerEntry struct {
@@ -40,7 +44,6 @@ type peerEntry struct {
 	client               *kongrpc.Client
 	online               bool
 	connecting           bool
-	rttMs                int
 	connectedAt          time.Time
 	disconnectCount      int
 	lastDisconnectReason string
@@ -149,8 +152,8 @@ type peerHub struct {
 	ctx              context.Context
 	cancel           context.CancelFunc
 	peers            map[string]*peerEntry // recordID -> peerEntry
-	remoteSubs       map[peerRemoteAttachKey]map[*controlConn]struct{}
-	connRemoteSub    map[*controlConn]map[peerRemoteAttachKey]struct{}
+	remoteSubs       map[peerRemoteAttachKey]map[*clientState]struct{}
+	clientRemoteSub  map[*clientState]map[peerRemoteAttachKey]struct{}
 	remoteSubLastSeq map[peerRemoteAttachKey]uint64
 	nextObserverID   uint64
 	sessionObs       map[string]map[uint64]func(agentproto.SessionEvent)
@@ -161,8 +164,8 @@ func newPeerHub(s *Server) *peerHub {
 	return &peerHub{
 		server:           s,
 		peers:            make(map[string]*peerEntry),
-		remoteSubs:       make(map[peerRemoteAttachKey]map[*controlConn]struct{}),
-		connRemoteSub:    make(map[*controlConn]map[peerRemoteAttachKey]struct{}),
+		remoteSubs:       make(map[peerRemoteAttachKey]map[*clientState]struct{}),
+		clientRemoteSub:  make(map[*clientState]map[peerRemoteAttachKey]struct{}),
 		remoteSubLastSeq: make(map[peerRemoteAttachKey]uint64),
 		sessionObs:       make(map[string]map[uint64]func(agentproto.SessionEvent)),
 	}
@@ -199,8 +202,8 @@ func (h *peerHub) Stop() {
 		peers = append(peers, p)
 	}
 	h.peers = make(map[string]*peerEntry)
-	h.remoteSubs = make(map[peerRemoteAttachKey]map[*controlConn]struct{})
-	h.connRemoteSub = make(map[*controlConn]map[peerRemoteAttachKey]struct{})
+	h.remoteSubs = make(map[peerRemoteAttachKey]map[*clientState]struct{})
+	h.clientRemoteSub = make(map[*clientState]map[peerRemoteAttachKey]struct{})
 	h.remoteSubLastSeq = make(map[peerRemoteAttachKey]uint64)
 	h.mu.Unlock()
 	h.broadcast.stop()
@@ -433,7 +436,7 @@ func (h *peerHub) runPeerSession(ctx context.Context, p *peerEntry) {
 		}
 
 		h.setPeerConnecting(p)
-		sess, done, err := h.dialPeerSession(ctx, p, link)
+		sess, err := h.dialPeerSession(ctx, p, link)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -459,7 +462,14 @@ func (h *peerHub) runPeerSession(ctx context.Context, p *peerEntry) {
 		if !h.handlePeerConnected(ctx, p, sess) {
 			return
 		}
-		endErr := h.waitPeerSessionEnd(ctx, p, sess, done)
+		if !sess.cli.Connected() {
+			h.setPeerStreamDown(p, sess.cli, errors.New("events stream lost"))
+		}
+		endErr := h.waitPeerSessionEnd(ctx, p, sess, link)
+		if kongrpc.IsAuthRejection(endErr) && h.peerAuthRejected(ctx, p, endErr) {
+			h.handlePeerDisconnected(p, sess.cli, endErr)
+			continue
+		}
 		h.handlePeerDisconnected(p, sess.cli, endErr)
 	}
 }
@@ -470,18 +480,36 @@ func (p *peerEntry) usesSSHLink() bool {
 	return p.sshLink
 }
 
-// errCredentialChanged ends a session whose credential was replaced.
-var errCredentialChanged = errors.New("credential changed")
+// errCredentialChanged ends a session whose credential was replaced, and
+// errLinkReplaced one whose link the link owner replaced.
+var (
+	errCredentialChanged = errors.New("credential changed")
+	errLinkReplaced      = errors.New("link replaced")
+)
 
-// waitPeerSessionEnd waits until the session ends, the hub stops, or the
-// peer's credential changes (which needs a new session).
-func (h *peerHub) waitPeerSessionEnd(ctx context.Context, p *peerEntry, sess *peerConnectedSession, done <-chan error) error {
+// waitPeerSessionEnd waits until the session cannot go on, the hub stops,
+// the peer's credential changes, or the link owner replaced its link. A
+// dropped events stream does not end the session; it reopens by itself.
+func (h *peerHub) waitPeerSessionEnd(ctx context.Context, p *peerEntry, sess *peerConnectedSession, link meshconn.Link) error {
 	for {
+		var linkChanged <-chan struct{}
+		if !p.usesSSHLink() {
+			linkChanged = meshconn.LinkStateChanged(link)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case err := <-done:
+		case err := <-sess.ended:
+			sess.cli.Close(context.Background())
 			return err
+		case <-linkChanged:
+			p.mu.RLock()
+			key := p.linkKey
+			p.mu.RUnlock()
+			if key != "" && h.server.transports.links.Link(key) != link {
+				sess.cli.Close(context.Background())
+				return errLinkReplaced
+			}
 		case <-p.wake:
 			p.mu.RLock()
 			redial := p.record.Token != p.lastDialedToken
@@ -567,7 +595,6 @@ func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, sess
 	p.online = true
 	p.connecting = false
 	p.connectedAt = time.Now()
-	p.rttMs = sess.cli.HandshakeRTTMs()
 	p.authFailed = false
 	p.authError = ""
 	p.lastError = ""
@@ -686,7 +713,7 @@ func (h *peerHub) syncMeshProfileWithPeer(ctx context.Context, peerID string, cl
 	defer cancel()
 	localProf := h.server.MeshProfileSnapshot()
 	var out kongrpc.MeshProfileSyncOutput
-	if _, err := cli.Call(syncCtx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
+	if err := cli.Call(syncCtx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
 		Profile:      localProf,
 		Forwarded:    true,
 		SenderHostID: h.server.hostID,
@@ -750,7 +777,7 @@ func (h *peerHub) BroadcastMeshProfileExcept(profile kongproto.MeshProfile, excl
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			var out kongrpc.MeshProfileSyncOutput
-			if _, err := target.cli.Call(ctx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
+			if err := target.cli.Call(ctx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
 				Profile:      profile,
 				Forwarded:    true,
 				SenderHostID: h.server.hostID,

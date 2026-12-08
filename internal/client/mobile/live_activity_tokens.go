@@ -288,7 +288,7 @@ func (c *Controller) SyncLiveActivityTokensToServer(serverID string) {
 func (c *Controller) registerTokensRPC(sid, sig string, cl *kongrpc.Client, in kongrpc.LiveActivityRegisterInput) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := c.host.CallServerNode(ctx, sid, "liveactivity.register", in, nil)
+	err := c.host.CallServerNode(ctx, sid, "liveactivity.register", in, nil)
 	if err == nil {
 		return
 	}
@@ -334,7 +334,7 @@ func (c *Controller) unregisterLiveActivityOnAllServers(activityID string) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
-			_, _ = c.host.CallServerNode(ctx, targetSID, "liveactivity.unregister", in, nil)
+			_ = c.host.CallServerNode(ctx, targetSID, "liveactivity.unregister", in, nil)
 		}()
 	}
 }

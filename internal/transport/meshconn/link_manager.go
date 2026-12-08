@@ -89,9 +89,15 @@ func (d Device) peerAddr() irohp2p.PeerAddr {
 
 // LinkEvent is one link transition or path change, for the link journal.
 type LinkEvent struct {
-	At           time.Time
-	Peer         string
-	Event        string // "up", "down", "path_changed", "connecting", "restarting", "update_required"
+	At   time.Time
+	Peer string
+	// Event is "up", "down", "path_changed", "measured" (the path's delay
+	// or loss moved noticeably), "connecting", "restarting" or
+	// "update_required".
+	Event string
+	// State is where the link stands after the event, so a listener never
+	// has to ask the manager back.
+	State        LinkState
 	Reason       string
 	Path         string // "direct", "tailnet", "relay"
 	Addr         string
@@ -286,6 +292,17 @@ func (m *Manager) Statuses() []LinkStatus {
 	return out
 }
 
+// Status is the snapshot of the link to the device with key, if there is one.
+func (m *Manager) Status(key string) (LinkStatus, bool) {
+	m.mu.Lock()
+	l := m.links[normalizeKey(key)]
+	m.mu.Unlock()
+	if l == nil {
+		return LinkStatus{}, false
+	}
+	return l.status(), true
+}
+
 // Close tears every link down and stops the manager. The endpoint stays
 // the caller's to close.
 func (m *Manager) Close() {
@@ -387,8 +404,11 @@ type peerLink struct {
 	attempts   int
 	lastErr    string
 	path       irohp2p.ConnInfo
-	accepted   chan Stream
-	hub        *DatagramHub
+	// reported is the delay and loss last sent in an event.
+	reportedRTT  int64
+	reportedLoss int64
+	accepted     chan Stream
+	hub          *DatagramHub
 }
 
 func newPeerLink(m *Manager, key string) *peerLink {
@@ -510,7 +530,7 @@ func (l *peerLink) unregister(reason string) {
 	l.hub.Close()
 	if c != nil {
 		c.close()
-		l.m.emit(LinkEvent{Peer: l.key, Event: "down", Reason: reason})
+		l.m.emit(LinkEvent{Peer: l.key, Event: "down", State: LinkDown, Reason: reason})
 	}
 }
 
@@ -569,7 +589,7 @@ func (l *peerLink) dialOnce(ctx context.Context) {
 		l.setStateLocked(LinkConnecting)
 	}
 	l.mu.Unlock()
-	l.m.emit(LinkEvent{Peer: l.key, Event: "connecting"})
+	l.m.emit(LinkEvent{Peer: l.key, Event: "connecting", State: LinkConnecting})
 
 	dctx, cancel := context.WithTimeout(ctx, linkDialTimeout)
 	conn, err := l.m.cfg.Endpoint.Connect(dctx, d.peerAddr(), LinkALPN)
@@ -587,7 +607,7 @@ func (l *peerLink) dialOnce(ctx context.Context) {
 		}
 		l.mu.Unlock()
 		if !live {
-			l.m.emit(LinkEvent{Peer: l.key, Event: "down", Reason: "dial: " + err.Error()})
+			l.m.emit(LinkEvent{Peer: l.key, Event: "down", State: LinkDown, Reason: "dial: " + err.Error()})
 		}
 		return
 	}
@@ -626,7 +646,7 @@ func (l *peerLink) adopt(qc *quicConn) {
 		old.close()
 	}
 	info, _ := qc.conn.Info()
-	l.m.emit(LinkEvent{Peer: l.key, Event: "up", Reason: "dialed by " + shortKey(qc.initiator), Path: info.PathKind, Addr: info.SelectedAddr, RTTMs: info.RTTMs})
+	l.m.emit(LinkEvent{Peer: l.key, Event: "up", State: LinkUp, Reason: "dialed by " + shortKey(qc.initiator), Path: info.PathKind, Addr: info.SelectedAddr, RTTMs: info.RTTMs})
 	go l.acceptLoop(qc)
 	go l.watchPath(qc)
 }
@@ -675,7 +695,7 @@ func (l *peerLink) connEnded(qc *quicConn, err error) {
 	if err != nil && l.m.ctx.Err() == nil {
 		reason = err.Error()
 	}
-	l.m.emit(LinkEvent{Peer: l.key, Event: "down", Reason: reason})
+	l.m.emit(LinkEvent{Peer: l.key, Event: "down", State: LinkDown, Reason: reason})
 	if !registered {
 		l.m.forget(l)
 	}
@@ -698,21 +718,51 @@ func (l *peerLink) watchPath(qc *quicConn) {
 		l.mu.Lock()
 		prev := l.path
 		l.path = info
-		l.mu.Unlock()
-		if prev.PathKind == "" {
-			continue
+		loss := selectedLoss(info)
+		var event, reason string
+		switch {
+		case prev.PathKind == "":
+			l.reportedRTT, l.reportedLoss = info.RTTMs, loss
+		case prev.PathKind != info.PathKind || prev.SelectedAddr != info.SelectedAddr:
+			event, reason = "path_changed", fmt.Sprintf("from %s %s", prev.PathKind, prev.SelectedAddr)
+		case measurementMoved(l.reportedRTT, info.RTTMs, l.reportedLoss, loss):
+			event = "measured"
 		}
-		if prev.PathKind != info.PathKind || prev.SelectedAddr != info.SelectedAddr {
-			loss := int64(0)
-			for _, p := range info.Paths {
-				if p.Selected {
-					loss = p.LossPermille
-				}
-			}
-			reason := fmt.Sprintf("from %s %s", prev.PathKind, prev.SelectedAddr)
-			l.m.emit(LinkEvent{Peer: l.key, Event: "path_changed", Reason: reason, Path: info.PathKind, Addr: info.SelectedAddr, RTTMs: info.RTTMs, LossPermille: loss})
+		if event != "" {
+			l.reportedRTT, l.reportedLoss = info.RTTMs, loss
+		}
+		l.mu.Unlock()
+		if event != "" {
+			l.m.emit(LinkEvent{Peer: l.key, Event: event, State: LinkUp, Reason: reason, Path: info.PathKind, Addr: info.SelectedAddr, RTTMs: info.RTTMs, LossPermille: loss})
 		}
 	}
+}
+
+func selectedLoss(info irohp2p.ConnInfo) int64 {
+	for _, p := range info.Paths {
+		if p.Selected {
+			return p.LossPermille
+		}
+	}
+	return 0
+}
+
+// measurementMoved reports a change in delay or loss worth telling the
+// device's apps: a quarter of the delay and at least 10 ms, or 2% loss. A
+// steady link reports nothing.
+func measurementMoved(lastRTT, rtt, lastLoss, loss int64) bool {
+	d := rtt - lastRTT
+	if d < 0 {
+		d = -d
+	}
+	if d >= 10 && d*4 >= lastRTT {
+		return true
+	}
+	dl := loss - lastLoss
+	if dl < 0 {
+		dl = -dl
+	}
+	return dl >= 20
 }
 
 func (l *peerLink) status() LinkStatus {
@@ -730,11 +780,7 @@ func (l *peerLink) status() LinkStatus {
 		Attempts:   l.attempts,
 		LastError:  l.lastErr,
 	}
-	for _, p := range l.path.Paths {
-		if p.Selected {
-			st.LossPermille = p.LossPermille
-		}
-	}
+	st.LossPermille = selectedLoss(l.path)
 	return st
 }
 

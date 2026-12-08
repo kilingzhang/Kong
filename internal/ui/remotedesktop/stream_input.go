@@ -748,14 +748,14 @@ func (r *Controller) remoteDesktopAcquireControl() {
 		var out struct {
 			LeaseID string `json:"lease_id"`
 		}
-		_, err := client.Call(ctx, "remotehost.control.acquire", map[string]any{"session_id": sessionID}, &out)
+		err := client.Call(ctx, "remotehost.control.acquire", map[string]any{"session_id": sessionID}, &out)
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.leaseInput.acquiringLease = false
 			if err != nil {
 				st.leaseInput.pendingInputs = nil
 				st.leaseInput.pendingClipboardSync = false
 				if st.stream != nil && st.client == client &&
-					(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, kongrpc.ErrControlClosed) || errors.Is(err, kongrpc.ErrNotConnected)) {
+					(errors.Is(err, context.DeadlineExceeded) || kongproto.IsLinkLost(err) || errors.Is(err, kongrpc.ErrNotConnected)) {
 					st.stream.AbortStalled(err)
 					return
 				}
@@ -846,7 +846,7 @@ func (r *Controller) remoteDesktopReleaseControl() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{
+		_ = client.Call(ctx, "remotehost.control.release", map[string]any{
 			"session_id": sessionID, "lease_id": leaseID,
 		}, nil)
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {

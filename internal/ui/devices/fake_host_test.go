@@ -54,7 +54,7 @@ type fakeHost struct {
 
 	fetchICloudFn      func(context.Context)
 	callNodeRawFn      func(context.Context, string, string, any) (json.RawMessage, error)
-	callServerNodeFn   func(context.Context, string, string, any, any) (uint64, error)
+	callServerNodeFn   func(context.Context, string, string, any, any) error
 	openExternalURLFn  func(string) error
 	applySettingsCount int
 	connectCount       int
@@ -199,11 +199,11 @@ func (f *fakeHost) CallNodeRaw(ctx context.Context, target, method string, param
 	}
 	return nil, nil
 }
-func (f *fakeHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+func (f *fakeHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
 	if f.callServerNodeFn != nil {
 		return f.callServerNodeFn(ctx, serverID, method, params, out)
 	}
-	return 1, nil
+	return nil
 }
 
 func (f *fakeHost) AcceptDeviceNodeCard(serverID string, card kongproto.NodeCard) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/testrpc"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -23,72 +24,39 @@ import (
 func dialMockStreamSession(t *testing.T) (*kongrpc.Client, *kongrpc.RemoteHostStream, <-chan map[string]any) {
 	t.Helper()
 	streamMsgs := make(chan map[string]any, 32)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/host/stream") {
-			ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-				AllowedSubprotocols: []string{kongproto.RemoteHostProtocol},
-			})
-			if err != nil {
-				return
-			}
-			defer ws.ForceClose()
-			for {
-				op, raw, err := ws.ReadMessage()
+	srv := httptest.NewServer(&testrpc.Server{
+		Features: []string{kongproto.FeatureRemoteHostV1},
+		Other: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/api/host/stream") {
+				ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
+					AllowedSubprotocols: []string{kongproto.RemoteHostProtocol},
+				})
 				if err != nil {
 					return
 				}
-				if op != kongrpc.WsOpText {
-					continue
-				}
-				var m map[string]any
-				if json.Unmarshal(raw, &m) == nil {
-					select {
-					case streamMsgs <- m:
-					default:
+				defer ws.ForceClose()
+				for {
+					op, raw, err := ws.ReadMessage()
+					if err != nil {
+						return
+					}
+					if op != kongrpc.WsOpText {
+						continue
+					}
+					var m map[string]any
+					if json.Unmarshal(raw, &m) == nil {
+						select {
+						case streamMsgs <- m:
+						default:
+						}
 					}
 				}
 			}
-		}
-		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-			AllowedSubprotocols: []string{kongproto.ControlProtocol},
-		})
-		if err != nil {
-			return
-		}
-		defer ws.ForceClose()
-		if _, _, err := ws.ReadMessage(); err != nil {
-			return
-		}
-		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
-			Type:        "welcome",
-			Protocol:    kongproto.ControlProtocol,
-			APIRevision: kongproto.CurrentAPIRevision,
-			Features:    []string{kongproto.FeatureRemoteHostV1},
-			Client:      &kongproto.WelcomeClient{ID: "mock-client"},
-		})
-		if err := ws.WriteText(welcome); err != nil {
-			return
-		}
-		for {
-			op, raw, err := ws.ReadMessage()
-			if err != nil {
-				return
-			}
-			if op != kongrpc.WsOpText {
-				continue
-			}
-			var req kongproto.RequestMessage
-			if json.Unmarshal(raw, &req) != nil || req.ID == "" {
-				continue
-			}
-			resp, _ := json.Marshal(kongproto.ResponseMessage{
-				Type:    "response",
-				ID:      req.ID,
-				Payload: json.RawMessage(`{}`),
-			})
-			_ = ws.WriteText(resp)
-		}
-	}))
+		}),
+		Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
+			return json.RawMessage(`{}`), nil
+		},
+	})
 	t.Cleanup(srv.Close)
 
 	addr := strings.TrimPrefix(srv.URL, "http://")
@@ -522,44 +490,22 @@ func TestAcquireControlDoesNotBlockReconnect(t *testing.T) {
 	releaseHandler := make(chan struct{})
 	t.Cleanup(func() { close(releaseHandler) })
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-			AllowedSubprotocols: []string{kongproto.ControlProtocol},
-		})
-		if err != nil {
-			return
-		}
-		defer ws.ForceClose()
-		if _, _, err := ws.ReadMessage(); err != nil {
-			return
-		}
-		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
-			Type:        "welcome",
-			Protocol:    kongproto.ControlProtocol,
-			APIRevision: kongproto.CurrentAPIRevision,
-			Features:    []string{kongproto.FeatureRemoteHostV1},
-			Client:      &kongproto.WelcomeClient{ID: "mock-client"},
-		})
-		_ = ws.WriteText(welcome)
-		for {
-			op, raw, err := ws.ReadMessage()
-			if err != nil {
-				return
-			}
-			if op != kongrpc.WsOpText {
-				continue
-			}
-			var req kongproto.RequestMessage
-			if json.Unmarshal(raw, &req) == nil && req.Method == "remotehost.control.acquire" {
+	srv := httptest.NewServer(&testrpc.Server{
+		Features: []string{kongproto.FeatureRemoteHostV1},
+		Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
+			if req.Method == "remotehost.control.acquire" {
 				select {
 				case acquiredCalled <- struct{}{}:
 				default:
 				}
-				<-releaseHandler
-				return
+				select {
+				case <-releaseHandler:
+				case <-req.Ctx.Done():
+				}
 			}
-		}
-	}))
+			return nil, nil
+		},
+	})
 	defer srv.Close()
 
 	addr := strings.TrimPrefix(srv.URL, "http://")

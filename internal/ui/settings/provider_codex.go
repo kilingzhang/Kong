@@ -153,7 +153,7 @@ func (s *Controller) RunCodexAuthRPCForServer(serverID, method string, payload a
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var snap agentproto.ProviderStatusSnapshot
-		_, err := gw.CallServerNode(ctx, sid, method, payload, &snap)
+		err := gw.CallServerNode(ctx, sid, method, payload, &snap)
 		st, decoded := agentproto.DecodeProviderStatusDetail[agentproto.DaemonStatus](snap)
 		apply := func() {
 			if gw.ServerGenFor(sid) != gen || !gw.HasControlBackendFor(sid) {

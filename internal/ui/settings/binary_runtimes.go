@@ -112,7 +112,7 @@ func (s *Controller) RefreshCodexBinaryStatusAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var st agentproto.ProviderBinaryState
-		_, err := gw.CallServerNode(ctx, kit.LocalServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &st)
+		err := gw.CallServerNode(ctx, kit.LocalServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &st)
 		s.RunOnCodexBinaryMain(func() {
 			if rt.Server.Gen != gen {
 				return
@@ -139,12 +139,12 @@ func (s *Controller) RunCodexBinaryRPC(method string, payload any, timeout time.
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var st agentproto.ProviderBinaryState
-		_, err := gw.CallServerNode(ctx, kit.LocalServerID, method, payload, &st)
+		err := gw.CallServerNode(ctx, kit.LocalServerID, method, payload, &st)
 		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			if _, rErr := gw.CallServerNode(refCtx, kit.LocalServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &refreshed); rErr == nil && refreshed.Driver != "" {
+			if rErr := gw.CallServerNode(refCtx, kit.LocalServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 			refCancel()
@@ -280,7 +280,7 @@ func (s *Controller) RefreshAntigravityBinaryStatusAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var st agentproto.ProviderBinaryState
-		_, err := gw.CallServerNode(ctx, kit.LocalServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &st)
+		err := gw.CallServerNode(ctx, kit.LocalServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &st)
 		s.RunOnCodexBinaryMain(func() {
 			if rt.Server.Gen != gen {
 				return
@@ -307,12 +307,12 @@ func (s *Controller) RunAntigravityBinaryRPC(method string, payload any, timeout
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var st agentproto.ProviderBinaryState
-		_, err := gw.CallServerNode(ctx, kit.LocalServerID, method, payload, &st)
+		err := gw.CallServerNode(ctx, kit.LocalServerID, method, payload, &st)
 		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			if _, rErr := gw.CallServerNode(refCtx, kit.LocalServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &refreshed); rErr == nil && refreshed.Driver != "" {
+			if rErr := gw.CallServerNode(refCtx, kit.LocalServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 			refCancel()
@@ -490,7 +490,7 @@ func (s *Controller) AutoCheckCLIRuntimesForServerAsync(sid string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var allMap map[string]agentproto.ProviderBinaryState
-		_, allErr := gw.CallServerNode(ctx, sid, "provider.binary.auto_check", map[string]any{"driver": "*"}, &allMap)
+		allErr := gw.CallServerNode(ctx, sid, "provider.binary.auto_check", map[string]any{"driver": "*"}, &allMap)
 		cSt, hasC := allMap[agentproto.EngineCodex]
 		gSt, hasG := allMap[agentproto.EngineAntigravity]
 		cErr, gErr, extErr := allErr, allErr, allErr

@@ -2,7 +2,7 @@ package gateway
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,10 +14,12 @@ import (
 	"kong/locales"
 )
 
-// mobileIngress keeps the phone's control session with the computer the user
+// mobileIngress keeps the phone's session with the computer the user
 // selected. The phone's link owner keeps the one link to that computer up;
-// the ingress waits for the link, opens the session on it, and opens it again
-// whenever it ends. It never moves to another computer on its own.
+// the ingress waits for the link and opens the session on it. The session's
+// events stream reopens by itself after a drop; the ingress opens a new
+// session only when the computer refuses it or loses its state and cannot be
+// fetched again. It never moves to another computer on its own.
 type mobileIngress struct {
 	g     *Manager
 	store *BootstrapGatewayStore
@@ -26,7 +28,6 @@ type mobileIngress struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wake   chan struct{}
-	lost   chan error
 
 	mu        sync.Mutex
 	gw        BootstrapGateway
@@ -61,7 +62,6 @@ func newMobileIngress(g *Manager, store *BootstrapGatewayStore, gw BootstrapGate
 		ctx:    ctx,
 		cancel: cancel,
 		wake:   make(chan struct{}, 1),
-		lost:   make(chan error, 1),
 		gw:     gw,
 		paused: paused,
 	}
@@ -100,19 +100,6 @@ func (m *mobileIngress) kick(manual bool) {
 	case m.wake <- struct{}{}:
 	default:
 	}
-}
-
-// sessionLost ends the open session (it stopped answering) and opens a new
-// one at once.
-func (m *mobileIngress) sessionLost(err error) {
-	if err == nil {
-		err = errors.New("session lost")
-	}
-	select {
-	case m.lost <- err:
-	default:
-	}
-	m.kick(false)
 }
 
 // update takes the gateway's latest roads and credential. A new credential
@@ -186,12 +173,7 @@ func (m *mobileIngress) run() {
 		}
 		attempt = 0
 		m.onConnected(sess, boot, gw, link)
-		var lostErr error
-		select {
-		case <-ctx.Done():
-		case lostErr = <-ended:
-		case lostErr = <-m.lost:
-		}
+		lostErr := m.waitSessionEnd(ctx, gw, link, ended)
 		m.mu.Lock()
 		m.connected = false
 		m.shown = ingressNone
@@ -201,8 +183,35 @@ func (m *mobileIngress) run() {
 			return
 		}
 		m.g.onMobileIngressLost(lostErr)
+		if kongrpc.IsAuthRejection(lostErr) {
+			if !m.refreshCredential(ctx, gw) {
+				m.authRejected(gw, lostErr)
+			}
+		}
 	}
 }
+
+// waitSessionEnd waits until the session cannot go on, keeping the shown
+// round trip time current from the link meanwhile.
+func (m *mobileIngress) waitSessionEnd(ctx context.Context, gw BootstrapGateway, link meshconn.Link, ended <-chan error) error {
+	t := time.NewTicker(ingressRTTRefresh)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-ended:
+			return err
+		case <-t.C:
+			if info, ok := meshconn.LinkPath(link); ok {
+				m.g.UpdateActiveGatewayRTT(gw.ID, info.RTTMs)
+			}
+		}
+	}
+}
+
+// ingressRTTRefresh is how often the shown round trip time follows the link.
+const ingressRTTRefresh = 10 * time.Second
 
 // waitWake waits for a kick, for d when it is not zero, or until ctx ends.
 func (m *mobileIngress) waitWake(ctx context.Context, d time.Duration) bool {
@@ -246,8 +255,8 @@ func (m *mobileIngress) waitLinkUp(ctx context.Context, link meshconn.Link) bool
 	}
 }
 
-// open opens the control session on the link and bootstraps it. ended
-// receives the reason once the session ends.
+// open opens the session on the link and bootstraps it. ended receives the
+// reason once the session cannot go on.
 func (m *mobileIngress) open(ctx context.Context, gw BootstrapGateway, key string, link meshconn.Link) (Client, kongrpc.BootstrapOutput, <-chan error, error) {
 	g := m.g
 	g.rt.Mu.RLock()
@@ -262,6 +271,12 @@ func (m *mobileIngress) open(ctx context.Context, gw BootstrapGateway, key strin
 	}
 	var dialed atomic.Pointer[kongrpc.Client]
 	ended := make(chan error, 1)
+	end := func(err error) {
+		select {
+		case ended <- err:
+		default:
+		}
+	}
 	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Endpoint:        kongproto.FormatIrohP2PEndpoint(key),
 		Link:            link,
@@ -281,18 +296,38 @@ func (m *mobileIngress) open(ctx context.Context, gw BootstrapGateway, key strin
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			g.HandleGatewayClientEvent(dialed.Load(), ev)
 		},
-		OnRTT: func(rttMs int) {
-			if mine := dialed.Load(); mine != nil && g.ActiveKongdClient() == mine {
-				g.UpdateActiveGatewayRTT(gw.ID, int64(rttMs))
+		OnDisconnect: func(dErr error) {
+			if mine := dialed.Load(); mine != nil {
+				g.onMobileStreamDown(mine, dErr)
 			}
 		},
-		OnDisconnect: func(dErr error) {
-			if dErr == nil {
-				dErr = errors.New("session closed")
+		OnReconnect: func(reset bool) {
+			mine := dialed.Load()
+			if mine == nil {
+				return
 			}
-			select {
-			case ended <- dErr:
-			default:
+			if !reset {
+				g.onMobileStreamUp(mine)
+				return
+			}
+			go func() {
+				bootCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				boot, bErr := mine.Bootstrap(bootCtx)
+				cancel()
+				if bErr != nil {
+					end(fmt.Errorf("refetch after reset: %w", bErr))
+					return
+				}
+				g.host.PostHubUIUpdate(func() {
+					if g.ActiveKongdClient() == mine && !g.host.IsAllowQuit() {
+						g.ApplyResetBootstrap(boot)
+					}
+				})
+			}()
+		},
+		OnReopenError: func(rErr error) {
+			if kongrpc.IsAuthRejection(rErr) {
+				end(rErr)
 			}
 		},
 	})
@@ -411,6 +446,41 @@ func (m *mobileIngress) show(state ingressState, errText string) {
 		if changed {
 			g.host.InvalidateAllWindows()
 		}
+	})
+}
+
+// onMobileStreamDown shows that the session's events stream dropped; it
+// reopens by itself and the session's state stays.
+func (g *Manager) onMobileStreamDown(cli *kongrpc.Client, err error) {
+	g.host.PostHubUIUpdate(func() {
+		if g.ActiveKongdClient() != cli || g.host.IsAllowQuit() {
+			return
+		}
+		g.srv.Connected = false
+		g.srv.ConnLife.Lost = true
+		if err != nil {
+			g.srv.LastErr = err.Error()
+		}
+		g.host.InvalidateAllWindows()
+	})
+}
+
+// onMobileStreamUp takes the session back after its events stream reopened
+// with every event it missed.
+func (g *Manager) onMobileStreamUp(cli *kongrpc.Client) {
+	g.host.PostHubUIUpdate(func() {
+		if g.ActiveKongdClient() != cli || g.host.IsAllowQuit() {
+			return
+		}
+		g.srv.Connected = true
+		g.srv.ConnLife.Lost = false
+		g.srv.ConnLife.Resumed = true
+		g.srv.LastErr = ""
+		g.FlushServerEdits()
+		g.profileSync().FlushPending()
+		g.host.OnGatewayConnectedFlush()
+		g.host.SyncKeepAlive()
+		g.host.InvalidateAllWindows()
 	})
 }
 

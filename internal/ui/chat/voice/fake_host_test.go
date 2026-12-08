@@ -36,8 +36,8 @@ func (f *fakeHost) PauseAllVideoPreviews()                                {}
 func (f *fakeHost) UsesGatewayFS(string) bool                             { return false }
 func (f *fakeHost) CanOpenInLocalHostShell(string) bool                   { return false }
 func (f *fakeHost) HasControlBackendFor(string) bool                      { return false }
-func (f *fakeHost) CallServerNode(context.Context, string, string, any, any) (uint64, error) {
-	return 0, nil
+func (f *fakeHost) CallServerNode(context.Context, string, string, any, any) error {
+	return nil
 }
 func (f *fakeHost) FetchNodeMediaToCache(context.Context, string, string, int64, time.Time, int64, string) (string, error) {
 	return "", nil

@@ -28,17 +28,17 @@ type stubGatewayClient struct {
 	hostID    string
 	endpoint  string
 	connected bool
-	callFn    func(ctx context.Context, nodeID, method string, params, out any) (uint64, error)
+	callFn    func(ctx context.Context, nodeID, method string, params, out any) error
 }
 
-func (c *stubGatewayClient) CallNode(ctx context.Context, nodeID, method string, params, out any) (uint64, error) {
+func (c *stubGatewayClient) CallNode(ctx context.Context, nodeID, method string, params, out any) error {
 	if c.callFn != nil {
 		return c.callFn(ctx, nodeID, method, params, out)
 	}
-	return 0, nil
+	return nil
 }
-func (c *stubGatewayClient) CallNodeRaw(context.Context, string, string, any) (json.RawMessage, uint64, error) {
-	return nil, 0, nil
+func (c *stubGatewayClient) CallNodeRaw(context.Context, string, string, any) (json.RawMessage, error) {
+	return nil, nil
 }
 func (c *stubGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error) {
 	return kongrpc.BootstrapOutput{}, nil
@@ -377,14 +377,14 @@ func TestProfileSyncSidebarSessionGroups(t *testing.T) {
 	cli := &stubGatewayClient{
 		hostID:    "host:local",
 		connected: true,
-		callFn: func(_ context.Context, _ string, method string, params, out any) (uint64, error) {
+		callFn: func(_ context.Context, _ string, method string, params, out any) error {
 			if method == "config.mesh.set" {
 				req := params.(map[string]any)["profile"].(kongproto.MeshProfile)
 				req.Revision = uint64(len(pushed) + 2)
 				pushed = append(pushed, req)
 				*out.(*kongproto.MeshProfile) = req
 			}
-			return 1, nil
+			return nil
 		},
 	}
 	ps := gateway.NewProfileSync(&managerProfileSyncHost{gw: cli, prefs: &p})
@@ -771,12 +771,12 @@ func TestIngressConnEpochAdvancesOnGatewayConnectAndFastResume(t *testing.T) {
 		t.Fatalf("expected route upgrade ApplyConnectedGateway to advance IngressConnEpoch (%d -> %d)", e1, e2)
 	}
 
-	mgr.ApplyFastResumedGateway(nil, kongrpc.BootstrapOutput{
+	mgr.ApplyResetBootstrap(kongrpc.BootstrapOutput{
 		ServerStatus: kongproto.ServerStatus{InstanceID: "inst-1"},
 	})
 	e3 := mgr.IngressConnEpoch()
 	if e3 <= e2 {
-		t.Fatalf("expected ApplyFastResumedGateway to advance IngressConnEpoch (%d -> %d)", e2, e3)
+		t.Fatalf("expected ApplyResetBootstrap to advance IngressConnEpoch (%d -> %d)", e2, e3)
 	}
 }
 

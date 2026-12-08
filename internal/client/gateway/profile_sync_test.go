@@ -17,14 +17,14 @@ import (
 )
 
 type stubGatewayClient struct {
-	callFn func(ctx context.Context, nodeID, method string, params, out any) (uint64, error)
+	callFn func(ctx context.Context, nodeID, method string, params, out any) error
 }
 
-func (c *stubGatewayClient) CallNode(ctx context.Context, nodeID, method string, params, out any) (uint64, error) {
+func (c *stubGatewayClient) CallNode(ctx context.Context, nodeID, method string, params, out any) error {
 	return c.callFn(ctx, nodeID, method, params, out)
 }
-func (c *stubGatewayClient) CallNodeRaw(context.Context, string, string, any) (json.RawMessage, uint64, error) {
-	return nil, 0, nil
+func (c *stubGatewayClient) CallNodeRaw(context.Context, string, string, any) (json.RawMessage, error) {
+	return nil, nil
 }
 func (c *stubGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error) {
 	return kongrpc.BootstrapOutput{}, nil
@@ -121,7 +121,7 @@ func TestProfileSyncApplyPushAndNodeConfig(t *testing.T) {
 		prefs:   prefs.Default(),
 		configs: make(map[string]kongproto.NodeConfig),
 		gw: &stubGatewayClient{
-			callFn: func(_ context.Context, nodeID, method string, params, out any) (uint64, error) {
+			callFn: func(_ context.Context, nodeID, method string, params, out any) error {
 				methods = append(methods, method)
 				switch method {
 				case "config.mesh.set":
@@ -133,7 +133,7 @@ func TestProfileSyncApplyPushAndNodeConfig(t *testing.T) {
 					req.Version = 2
 					*out.(*kongproto.NodeConfig) = req
 				}
-				return 1, nil
+				return nil
 			},
 		},
 	}
@@ -184,13 +184,13 @@ func TestProfileSyncReconciledServerResponses(t *testing.T) {
 				nonInline: nonInline,
 				deferUI:   nonInline,
 				gw: &stubGatewayClient{
-					callFn: func(_ context.Context, _ string, method string, _ any, out any) (uint64, error) {
+					callFn: func(_ context.Context, _ string, method string, _ any, out any) error {
 						if method != "config.mesh.set" {
 							t.Fatalf("unexpected method %q", method)
 						}
 						// Simulate older server ignoring unknown sidebar_session_groups and returning unchanged rev.
 						*out.(*kongproto.MeshProfile) = initMP
-						return 1, nil
+						return nil
 					},
 				},
 			}
@@ -222,7 +222,7 @@ func TestProfileSyncReconciledServerResponses(t *testing.T) {
 				nonInline: nonInline,
 				deferUI:   nonInline,
 				gw: &stubGatewayClient{
-					callFn: func(_ context.Context, _ string, method string, params, out any) (uint64, error) {
+					callFn: func(_ context.Context, _ string, method string, params, out any) error {
 						if method != "config.mesh.set" {
 							t.Fatalf("unexpected method %q", method)
 						}
@@ -230,7 +230,7 @@ func TestProfileSyncReconciledServerResponses(t *testing.T) {
 						req.Revision = 12
 						req.Interface.FontSize = 18
 						*out.(*kongproto.MeshProfile) = req
-						return 1, nil
+						return nil
 					},
 				},
 			}
@@ -266,17 +266,17 @@ func TestProfileSyncReconciledServerResponses(t *testing.T) {
 			nonInline: true,
 			deferUI:   true,
 			gw: &stubGatewayClient{
-				callFn: func(_ context.Context, _ string, method string, params, out any) (uint64, error) {
+				callFn: func(_ context.Context, _ string, method string, params, out any) error {
 					n := callIdx.Add(1)
 					if n == 1 {
 						// Older server drops groups on push 1.
 						*out.(*kongproto.MeshProfile) = initMP
-						return 1, nil
+						return nil
 					}
 					req := params.(map[string]any)["profile"].(kongproto.MeshProfile)
 					req.Revision = 21
 					*out.(*kongproto.MeshProfile) = req
-					return 2, nil
+					return nil
 				},
 			},
 		}
@@ -317,17 +317,17 @@ func TestProfileSyncOfflineDirtyRecoveryAndNodeConfigSerialization(t *testing.T)
 	failPush := true
 	var pushed []kongproto.MeshProfile
 	gw := &stubGatewayClient{
-		callFn: func(_ context.Context, _ string, method string, params, out any) (uint64, error) {
+		callFn: func(_ context.Context, _ string, method string, params, out any) error {
 			if method == "config.mesh.set" {
 				if failPush {
-					return 0, errors.New("temporary offline")
+					return errors.New("temporary offline")
 				}
 				req := params.(map[string]any)["profile"].(kongproto.MeshProfile)
 				req.Revision = 15
 				pushed = append(pushed, req)
 				*out.(*kongproto.MeshProfile) = req
 			}
-			return 1, nil
+			return nil
 		},
 	}
 	host := &fakeProfileSyncHost{
@@ -381,7 +381,7 @@ func TestProfileSyncOfflineDirtyRecoveryAndNodeConfigSerialization(t *testing.T)
 	var doneWG sync.WaitGroup
 
 	nodeGW := &stubGatewayClient{
-		callFn: func(_ context.Context, _ string, method string, params, out any) (uint64, error) {
+		callFn: func(_ context.Context, _ string, method string, params, out any) error {
 			switch method {
 			case "config.node.get":
 				rpcMu.Lock()
@@ -413,7 +413,7 @@ func TestProfileSyncOfflineDirtyRecoveryAndNodeConfigSerialization(t *testing.T)
 				*out.(*kongproto.NodeConfig) = in
 				rpcMu.Unlock()
 			}
-			return 1, nil
+			return nil
 		},
 	}
 	asyncHost := &fakeProfileSyncHost{
@@ -475,7 +475,7 @@ func TestProfileSyncOfflineDirtyRecoveryAndNodeConfigSerialization(t *testing.T)
 	// Verify AI provider & SystemOne write-only secrets pass once on wire and never remain cached.
 	var gotAIKey, gotSysTok string
 	aiGW := &stubGatewayClient{
-		callFn: func(_ context.Context, _ string, method string, params, out any) (uint64, error) {
+		callFn: func(_ context.Context, _ string, method string, params, out any) error {
 			switch method {
 			case "config.node.get":
 				rpcMu.Lock()
@@ -499,7 +499,7 @@ func TestProfileSyncOfflineDirtyRecoveryAndNodeConfigSerialization(t *testing.T)
 				*out.(*kongproto.NodeConfig) = in
 				rpcMu.Unlock()
 			}
-			return 1, nil
+			return nil
 		},
 	}
 	aiHost := &fakeProfileSyncHost{

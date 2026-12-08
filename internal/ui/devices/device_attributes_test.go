@@ -60,7 +60,7 @@ func TestDeviceAttributesLabelsSaveOnOwningHost(t *testing.T) {
 	for _, failure := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "failure"}[failure], func(t *testing.T) {
 			host := &deviceAttributesTestHost{fakeHost: newFakeHost(), apply: make(chan func(), 1)}
-			host.callServerNodeFn = func(_ context.Context, serverID, method string, params, out any) (uint64, error) {
+			host.callServerNodeFn = func(_ context.Context, serverID, method string, params, out any) error {
 				if serverID != "peer" || method != "mesh.device.labels.set" {
 					t.Errorf("wrong owning-host RPC: %q %q", serverID, method)
 				}
@@ -69,10 +69,10 @@ func TestDeviceAttributesLabelsSaveOnOwningHost(t *testing.T) {
 					t.Errorf("clearing labels must send an empty array, got %#v", labels)
 				}
 				if failure {
-					return 1, errors.New("permission denied")
+					return errors.New("permission denied")
 				}
 				*out.(*kongproto.NodeCard) = kongproto.NodeCard{HostID: "peer", Labels: []string{}}
-				return 1, nil
+				return nil
 			}
 			host.meshNodes = []kongrpc.MeshNodeSummary{{ID: "peer", NodeCard: &kongproto.NodeCard{Labels: []string{"build"}}}}
 			controller := New(host)

@@ -219,7 +219,7 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 	var onlineOnA bool
 	for time.Now().Before(deadline) {
 		var meshOut kongrpc.MeshNodesListOutput
-		if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &meshOut); err == nil {
+		if err := cliA.Call(ctx, "mesh.nodes.list", nil, &meshOut); err == nil {
 			for _, n := range meshOut.Nodes {
 				if n.HostID == srvB.hostID && n.Online {
 					onlineOnA = true
@@ -536,7 +536,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	var bOnline bool
 	for time.Now().Before(deadline) {
 		var meshOut kongrpc.MeshNodesListOutput
-		if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &meshOut); err == nil {
+		if err := cliA.Call(ctx, "mesh.nodes.list", nil, &meshOut); err == nil {
 			for _, n := range meshOut.Nodes {
 				if n.HostID == srvB.hostID && n.Online {
 					bOnline = true

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/testrpc"
 	"net"
 	"net/http"
 	"os"
@@ -17,7 +18,6 @@ import (
 
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 )
 
 func captureStdout(t *testing.T, fn func() error) (string, error) {
@@ -119,56 +119,26 @@ func TestInspectRemoteHostLiveUnixDaemonRPC(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/control", func(w http.ResponseWriter, r *http.Request) {
-		ws, uErr := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-			AllowedSubprotocols: []string{kongproto.ControlProtocol},
-		})
-		if uErr != nil {
-			return
+	fake := &testrpc.Server{Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
+		if req.Method != "remotehost.doctor" {
+			return nil, nil
 		}
-		defer ws.ForceClose()
-		if _, _, rErr := ws.ReadMessage(); rErr != nil {
-			return
-		}
-		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
-			Type:        "welcome",
-			APIRevision: kongproto.CurrentAPIRevision,
-			Client:      &kongproto.WelcomeClient{ID: "cli-inspect", ReconnectToken: "rt-inspect"},
-		})
-		_ = ws.WriteText(welcome)
-		for {
-			_, raw, rErr := ws.ReadMessage()
-			if rErr != nil {
-				return
-			}
-			var req kongproto.RequestMessage
-			if json.Unmarshal(raw, &req) != nil {
-				continue
-			}
-			if req.Method == "remotehost.doctor" {
-				payload, _ := json.Marshal(kongproto.RemoteHostDoctorReport{
-					Platform:        "darwin",
-					Backend:         "darwin",
-					Permissions:     map[string]string{"screen_recording": "granted", "accessibility": "granted"},
-					HardwareEncoder: "videotoolbox",
-					Capabilities: kongproto.RemoteHostCapabilities{
-						HEVC: true, Chroma444: true, HDR: true, ZeroCopy: true, VirtualDisplay: true,
-					},
-					PrivacyModes:     []kongproto.RemoteHostPrivacyMode{kongproto.RemoteHostPrivacyOff, kongproto.RemoteHostPrivacyCurtain},
-					PortForwardReady: true,
-					GuardHealthy:     true,
-					ActiveSessions:   2,
-					ActiveLeases:     1,
-				})
-				resp, _ := json.Marshal(kongproto.ResponseMessage{
-					Type: "response", ID: req.ID, Seq: 1, Payload: payload,
-				})
-				_ = ws.WriteText(resp)
-			}
-		}
-	})
-	srv := &http.Server{Handler: mux}
+		return kongproto.RemoteHostDoctorReport{
+			Platform:        "darwin",
+			Backend:         "darwin",
+			Permissions:     map[string]string{"screen_recording": "granted", "accessibility": "granted"},
+			HardwareEncoder: "videotoolbox",
+			Capabilities: kongproto.RemoteHostCapabilities{
+				HEVC: true, Chroma444: true, HDR: true, ZeroCopy: true, VirtualDisplay: true,
+			},
+			PrivacyModes:     []kongproto.RemoteHostPrivacyMode{kongproto.RemoteHostPrivacyOff, kongproto.RemoteHostPrivacyCurtain},
+			PortForwardReady: true,
+			GuardHealthy:     true,
+			ActiveSessions:   2,
+			ActiveLeases:     1,
+		}, nil
+	}}
+	srv := &http.Server{Handler: fake}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 

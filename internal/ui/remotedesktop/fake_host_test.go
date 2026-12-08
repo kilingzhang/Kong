@@ -8,7 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"net/http"
+	"kong/internal/testrpc"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -20,8 +20,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
-	"kong/internal/transport/sshaskpass"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -95,10 +93,7 @@ func (h *fakeHost) ClientLabelLookup() func(context.Context) string {
 	label := h.clientLabel
 	return func(context.Context) string { return label }
 }
-func (h *fakeHost) FetchICloudPeerHosts(context.Context) {}
-func (h *fakeHost) AskpassHandlerForHost(string, string) sshaskpass.PromptHandler {
-	return nil
-}
+func (h *fakeHost) FetchICloudPeerHosts(context.Context)           {}
 func (h *fakeHost) IngressHostSnapshot() IngressHostSnapshot       { return h.ingress }
 func (h *fakeHost) HostEnrichmentSnapshot() HostEnrichmentSnapshot { return h.enrichment }
 func (h *fakeHost) PersistPairedHost(rec kongproto.HostRecord) {
@@ -341,54 +336,16 @@ func saveRemoteHostSnapshot(t *testing.T, tt *ui.Tester, name string) {
 func startMockControlWSServer(t *testing.T) (string, <-chan string) {
 	t.Helper()
 	methods := make(chan string, 16)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-			AllowedSubprotocols: []string{kongproto.ControlProtocol},
-		})
-		if err != nil {
-			return
-		}
-		defer ws.ForceClose()
-		// Read client hello.
-		if _, _, err := ws.ReadMessage(); err != nil {
-			return
-		}
-		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
-			Type:        "welcome",
-			Protocol:    kongproto.ControlProtocol,
-			APIRevision: kongproto.CurrentAPIRevision,
-			Features:    []string{kongproto.FeatureRemoteHostV1},
-			Client:      &kongproto.WelcomeClient{ID: "mock-client"},
-		})
-		if err := ws.WriteText(welcome); err != nil {
-			return
-		}
-		for {
-			op, raw, err := ws.ReadMessage()
-			if err != nil {
-				return
-			}
-			if op != kongrpc.WsOpText {
-				continue
-			}
-			var req kongproto.RequestMessage
-			if err := json.Unmarshal(raw, &req); err != nil || req.ID == "" {
-				continue
-			}
+	srv := httptest.NewServer(&testrpc.Server{
+		Features: []string{kongproto.FeatureRemoteHostV1},
+		Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
 			select {
 			case methods <- req.Method:
 			default:
 			}
-			resp, _ := json.Marshal(kongproto.ResponseMessage{
-				Type:    "response",
-				ID:      req.ID,
-				Payload: json.RawMessage(`{}`),
-			})
-			if err := ws.WriteText(resp); err != nil {
-				return
-			}
-		}
-	}))
+			return json.RawMessage(`{}`), nil
+		},
+	})
 	t.Cleanup(srv.Close)
 	return strings.TrimPrefix(srv.URL, "http://"), methods
 }

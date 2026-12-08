@@ -34,13 +34,12 @@ func TestResourceUIUsesOnlyConnectedLocalWindowPeers(t *testing.T) {
 	defer conn.Close()
 	p := identifyConn(conn, "unix")
 	info := &kongproto.ClientSelfInfo{Kind: "app", Actions: []string{"open_main_window"}}
-	active := &controlConn{}
 	remotePID := 123
 	server := &Server{clients: map[string]*clientState{
-		"desktop": {Principal: p, Info: info, ActiveConn: active},
-		"offline": {Principal: p, Info: info},
-		"cli":     {Principal: p, Info: &kongproto.ClientSelfInfo{Kind: "app"}, ActiveConn: active},
-		"remote":  {Principal: kongproto.Principal{Kind: "anonymous", Transport: "tcp", PID: &remotePID}, Info: info, ActiveConn: active},
+		"desktop": newTestConn("desktop", p, info).cl,
+		"offline": newClientState("offline", p, info, nil),
+		"cli":     newTestConn("cli", p, &kongproto.ClientSelfInfo{Kind: "app"}).cl,
+		"remote":  newTestConn("remote", kongproto.Principal{Kind: "anonymous", Transport: "tcp", PID: &remotePID}, info).cl,
 	}}
 	if got := server.localResourceUIPIDs(); !slices.Equal(got, []int{os.Getpid()}) {
 		t.Fatalf("connected desktop PIDs = %v, want only %d", got, os.Getpid())

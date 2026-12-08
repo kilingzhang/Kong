@@ -68,8 +68,8 @@ func (f *fakeHost) ServerGenFor(string) uint64          { return 1 }
 func (f *fakeHost) ServerLabel(s string) string         { return s }
 func (f *fakeHost) TargetNodeID(string) string          { return "" }
 func (f *fakeHost) ActiveKongdClient() *kongrpc.Client  { return nil }
-func (f *fakeHost) CallServerNode(context.Context, string, string, any, any) (uint64, error) {
-	return 0, context.Canceled
+func (f *fakeHost) CallServerNode(context.Context, string, string, any, any) error {
+	return context.Canceled
 }
 func (f *fakeHost) QualifySingleTerminalInfo(_ string, info kongproto.SessionInfo) kongproto.SessionInfo {
 	return info

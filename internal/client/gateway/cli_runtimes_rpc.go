@@ -178,7 +178,7 @@ func (g *Manager) RefreshExternalCLIBinariesForServerAsync(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var m map[string]agentproto.ProviderBinaryState
-		_, err := g.CallServerNode(ctx, sid, "provider.binary.list", nil, &m)
+		err := g.CallServerNode(ctx, sid, "provider.binary.list", nil, &m)
 		g.host.RunOnCodexBinaryMain(func() {
 			g.EnsureExtCLIMaps()
 			g.extB.ExtBinariesServerLoading[sid] = false
@@ -269,7 +269,7 @@ func (g *Manager) RefreshExternalEngineModelsAsync(serverID, engine string, refr
 			Driver string                   `json:"driver"`
 			Models []agentproto.ModelOption `json:"models"`
 		}
-		_, err := g.CallServerNode(ctx, sid, "provider.models.list", map[string]any{
+		err := g.CallServerNode(ctx, sid, "provider.models.list", map[string]any{
 			"driver":  eng,
 			"refresh": refresh,
 		}, &resp)
@@ -317,7 +317,7 @@ func (g *Manager) RefreshExternalCLIBinariesAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var m map[string]agentproto.ProviderBinaryState
-		_, err := g.CallServerNode(ctx, LocalServerID, "provider.binary.list", nil, &m)
+		err := g.CallServerNode(ctx, LocalServerID, "provider.binary.list", nil, &m)
 		g.host.RunOnCodexBinaryMain(func() {
 			if g.srv.Gen != gen {
 				return
@@ -345,7 +345,7 @@ func (g *Manager) ConfigureExternalCLISharedPolicy(policy string, intervalHours 
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var m map[string]agentproto.ProviderBinaryState
-		_, err := g.CallServerNode(ctx, LocalServerID, "provider.binary.configure", payload, &m)
+		err := g.CallServerNode(ctx, LocalServerID, "provider.binary.configure", payload, &m)
 		g.host.RunOnCodexBinaryMain(func() {
 			if g.srv.Gen != gen {
 				return
@@ -370,12 +370,12 @@ func (g *Manager) RunExternalCLIBinaryRPC(driver, method string, payload any, ti
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var st agentproto.ProviderBinaryState
-		_, err := g.CallServerNode(ctx, LocalServerID, method, payload, &st)
+		err := g.CallServerNode(ctx, LocalServerID, method, payload, &st)
 		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			if _, rErr := g.CallServerNode(refCtx, LocalServerID, "provider.binary.status", map[string]any{"driver": driver}, &refreshed); rErr == nil && refreshed.Driver != "" {
+			if rErr := g.CallServerNode(refCtx, LocalServerID, "provider.binary.status", map[string]any{"driver": driver}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 			refCancel()
@@ -470,7 +470,7 @@ func (g *Manager) RefreshKongCLIStatusForServerAsync(serverID string, force bool
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var st agentproto.KongCLICommandState
-		_, err := g.CallServerNode(ctx, sid, "kong.cli.status", nil, &st)
+		err := g.CallServerNode(ctx, sid, "kong.cli.status", nil, &st)
 		g.host.RunOnCodexBinaryMain(func() {
 			cur, curOK := g.host.GetKongCLIState(sid)
 			if curOK {
@@ -510,12 +510,12 @@ func (g *Manager) RunKongCLIRPCForServer(serverID, method string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var st agentproto.KongCLICommandState
-		_, err := g.CallServerNode(ctx, sid, method, nil, &st)
+		err := g.CallServerNode(ctx, sid, method, nil, &st)
 		var refreshed agentproto.KongCLICommandState
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			if _, rErr := g.CallServerNode(refCtx, sid, "kong.cli.status", nil, &refreshed); rErr == nil {
+			if rErr := g.CallServerNode(refCtx, sid, "kong.cli.status", nil, &refreshed); rErr == nil {
 				refreshedOK = true
 			}
 			refCancel()

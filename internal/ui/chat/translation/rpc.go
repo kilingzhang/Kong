@@ -137,7 +137,7 @@ func (c *Controller) RefreshModelsAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out kongrpc.TranslationModelsOutput
-		_, err := c.host.CallNode(ctx, target, "plugin.translation.models", kongrpc.TranslationModelsInput{
+		err := c.host.CallNode(ctx, target, "plugin.translation.models", kongrpc.TranslationModelsInput{
 			ProviderID: providerID,
 			BaseURL:    overrideBase,
 			APIKey:     overrideKey,
@@ -190,7 +190,7 @@ func (c *Controller) TestConnectionAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		var out kongrpc.TranslationTestOutput
-		_, err := c.host.CallNode(ctx, target, "plugin.translation.test", kongrpc.TranslationTestInput{
+		err := c.host.CallNode(ctx, target, "plugin.translation.test", kongrpc.TranslationTestInput{
 			ProviderID: providerID,
 			BaseURL:    overrideBase,
 			Model:      overrideModel,
@@ -243,7 +243,7 @@ func (c *Controller) RefreshCacheStatsAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out kongrpc.TranslationCacheStatsOutput
-		_, err := c.host.CallNode(ctx, target, "plugin.translation.cache.stats", nil, &out)
+		err := c.host.CallNode(ctx, target, "plugin.translation.cache.stats", nil, &out)
 		c.PostUIUpdate(func() {
 			c.Mu.Lock()
 			cur := &c.CacheState
@@ -287,7 +287,7 @@ func (c *Controller) ClearCacheAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out kongrpc.TranslationCacheClearOutput
-		_, err := c.host.CallNode(ctx, target, "plugin.translation.cache.clear", nil, &out)
+		err := c.host.CallNode(ctx, target, "plugin.translation.cache.clear", nil, &out)
 		c.PostUIUpdate(func() {
 			c.Mu.Lock()
 			cur := &c.CacheState
@@ -324,7 +324,7 @@ func (c *Controller) RequestItemTranslation(sessionID, _ string, itemID, fallbac
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var ov agentproto.TurnItemOverlay
-		_, err := c.host.CallNode(ctx, ownerSID, "plugin.translation.retranslate_item", kongrpc.TranslationRetranslateInput{
+		err := c.host.CallNode(ctx, ownerSID, "plugin.translation.retranslate_item", kongrpc.TranslationRetranslateInput{
 			SessionID: rawSessionID,
 			ItemID:    itemID,
 			Text:      text,
@@ -354,7 +354,7 @@ func (c *Controller) StopItemTranslation(sessionID, itemID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out kongrpc.TranslationCancelOutput
-		_, _ = c.host.CallNode(ctx, ownerSID, "plugin.translation.cancel_item", kongrpc.TranslationCancelInput{
+		_ = c.host.CallNode(ctx, ownerSID, "plugin.translation.cancel_item", kongrpc.TranslationCancelInput{
 			SessionID: rawSessionID,
 			ItemID:    itemID,
 		}, &out)
@@ -519,10 +519,10 @@ func (c *Controller) runSelectionTranslation(
 			Text:     text,
 			Learning: learning,
 		}
-		_, err := c.host.CallNode(ctx, targetNodeID, "plugin.translation.translate", req, &out)
+		err := c.host.CallNode(ctx, targetNodeID, "plugin.translation.translate", req, &out)
 		if err != nil && ctx.Err() == nil && c.host.TargetNodeID(targetNodeID) != "" {
 			var fallbackOut kongrpc.MeshTranslateInvokeOutput
-			if _, fbErr := c.host.CallNode(ctx, "", "plugin.translation.translate", req, &fallbackOut); fbErr == nil {
+			if fbErr := c.host.CallNode(ctx, "", "plugin.translation.translate", req, &fallbackOut); fbErr == nil {
 				out = fallbackOut
 				err = nil
 			}

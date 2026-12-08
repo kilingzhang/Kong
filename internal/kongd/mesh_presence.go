@@ -82,7 +82,7 @@ func (s *Server) SetPowerSleeping(sleeping bool) {
 	}
 	nowMs := time.Now().UnixMilli()
 	var ev kongproto.ServerPresenceEvent
-	var conns []*controlConn
+	var connected []*clientState
 
 	s.mu.Lock()
 	if s.lifecycle.stopping {
@@ -105,21 +105,17 @@ func (s *Server) SetPowerSleeping(sleeping bool) {
 	}
 	if raw, err := json.Marshal(ev); err == nil {
 		for _, cl := range s.clients {
-			if cl != nil && cl.ActiveConn != nil {
-				cl.ActiveConn.enqueueEvent("server_presence_changed", raw)
-				conns = append(conns, cl.ActiveConn)
-			}
+			cl.enqueueEvent("server_presence_changed", raw)
 		}
+		connected = s.connectedClientsLocked()
 	}
 	reg := s.meshSync.meshRegistrar
 	s.mu.Unlock()
 
 	if sleeping {
-		if len(conns) > 0 {
+		if len(connected) > 0 {
 			flushCtx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-			for _, cc := range conns {
-				cc.flushOutgoing(flushCtx)
-			}
+			s.flushClientEvents(flushCtx, connected)
 			cancel()
 		}
 		if reg != nil {

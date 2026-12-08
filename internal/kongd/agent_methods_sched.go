@@ -395,32 +395,32 @@ func (s *Server) findActiveSession(sessionID string) (agentproto.Session, bool) 
 	return agentproto.Session{}, false
 }
 
-func (s *Server) attachAgentSession(cc *controlConn, sessionID string) {
-	if cc == nil || sessionID == "" {
+func (s *Server) attachAgentSession(caller *clientState, sessionID string) {
+	if caller == nil || sessionID == "" {
 		return
 	}
-	cc.clearSessionResync(sessionID)
+	caller.clearSessionResync(sessionID)
 	s.agentSubState.agentSubMu.Lock()
 	defer s.agentSubState.agentSubMu.Unlock()
-	s.attachAgentSessionLocked(cc, sessionID)
+	s.attachAgentSessionLocked(caller, sessionID)
 }
 
-func (s *Server) attachAgentSessionLocked(cc *controlConn, sessionID string) {
+func (s *Server) attachAgentSessionLocked(caller *clientState, sessionID string) {
 	peers := s.agentSubState.agentSubs[sessionID]
 	if peers == nil {
-		peers = make(map[*controlConn]struct{})
+		peers = make(map[*clientState]struct{})
 		s.agentSubState.agentSubs[sessionID] = peers
 	}
-	peers[cc] = struct{}{}
-	sessions := s.agentSubState.connSubs[cc]
+	peers[caller] = struct{}{}
+	sessions := s.agentSubState.clientSubs[caller]
 	if sessions == nil {
 		sessions = make(map[string]struct{})
-		s.agentSubState.connSubs[cc] = sessions
+		s.agentSubState.clientSubs[caller] = sessions
 	}
 	sessions[sessionID] = struct{}{}
 }
 
-func (s *Server) attachAndReplayAgentSession(cc *controlConn, sessionID string, afterSeq uint64, batchReplay bool) ([]agentproto.SessionEvent, uint64, bool) {
+func (s *Server) attachAndReplayAgentSession(caller *clientState, sessionID string, afterSeq uint64, batchReplay bool) ([]agentproto.SessionEvent, uint64, bool) {
 	if s.agent == nil || sessionID == "" {
 		return nil, 0, false
 	}
@@ -429,15 +429,15 @@ func (s *Server) attachAndReplayAgentSession(cc *controlConn, sessionID string, 
 
 	s.agentSubState.agentSubMu.Lock()
 	defer s.agentSubState.agentSubMu.Unlock()
-	if cc != nil {
-		cc.clearSessionResync(sessionID)
-		s.attachAgentSessionLocked(cc, sessionID)
+	if caller != nil {
+		caller.clearSessionResync(sessionID)
+		s.attachAgentSessionLocked(caller, sessionID)
 	}
 	replayed, lastSeq, ok := s.agent.ReplayCommittedEventsSince(sessionID, afterSeq)
 	if !ok {
 		return nil, lastSeq, false
 	}
-	if cc != nil && len(replayed) > 0 {
+	if caller != nil && len(replayed) > 0 {
 		if batchReplay {
 			const (
 				replayBatchMaxEvents = 128
@@ -450,7 +450,7 @@ func (s *Server) attachAndReplayAgentSession(cc *controlConn, sessionID string, 
 					return
 				}
 				batchBuf = append(batchBuf, ']')
-				cc.enqueueEvent("agent_session_events_batch", batchBuf)
+				caller.enqueueEvent("agent_session_events_batch", batchBuf)
 				batchBuf = nil
 				batchCount = 0
 			}
@@ -477,50 +477,50 @@ func (s *Server) attachAndReplayAgentSession(cc *controlConn, sessionID string, 
 				if err != nil {
 					continue
 				}
-				cc.enqueueEvent("agent_session_event", raw)
+				caller.enqueueEvent("agent_session_event", raw)
 			}
 		}
 	}
 	return replayed, lastSeq, true
 }
 
-func (s *Server) detachAgentSession(cc *controlConn, sessionID string) {
-	if cc == nil || sessionID == "" {
+func (s *Server) detachAgentSession(caller *clientState, sessionID string) {
+	if caller == nil || sessionID == "" {
 		return
 	}
-	cc.clearSessionResync(sessionID)
+	caller.clearSessionResync(sessionID)
 	s.agentSubState.agentSubMu.Lock()
 	defer s.agentSubState.agentSubMu.Unlock()
 	if peers := s.agentSubState.agentSubs[sessionID]; peers != nil {
-		delete(peers, cc)
+		delete(peers, caller)
 		if len(peers) == 0 {
 			delete(s.agentSubState.agentSubs, sessionID)
 		}
 	}
-	if sessions := s.agentSubState.connSubs[cc]; sessions != nil {
+	if sessions := s.agentSubState.clientSubs[caller]; sessions != nil {
 		delete(sessions, sessionID)
 		if len(sessions) == 0 {
-			delete(s.agentSubState.connSubs, cc)
+			delete(s.agentSubState.clientSubs, caller)
 		}
 	}
 }
 
-func (s *Server) detachAllAgentSessions(cc *controlConn) {
-	if cc == nil {
+func (s *Server) detachAllAgentSessions(caller *clientState) {
+	if caller == nil {
 		return
 	}
 	s.agentSubState.agentSubMu.Lock()
 	defer s.agentSubState.agentSubMu.Unlock()
-	sessions := s.agentSubState.connSubs[cc]
+	sessions := s.agentSubState.clientSubs[caller]
 	for sid := range sessions {
 		if peers := s.agentSubState.agentSubs[sid]; peers != nil {
-			delete(peers, cc)
+			delete(peers, caller)
 			if len(peers) == 0 {
 				delete(s.agentSubState.agentSubs, sid)
 			}
 		}
 	}
-	delete(s.agentSubState.connSubs, cc)
+	delete(s.agentSubState.clientSubs, caller)
 }
 
 func (s *Server) dropSessionSubscribers(sessionID string) {
@@ -530,11 +530,11 @@ func (s *Server) dropSessionSubscribers(sessionID string) {
 	s.agentSubState.agentSubMu.Lock()
 	defer s.agentSubState.agentSubMu.Unlock()
 	peers := s.agentSubState.agentSubs[sessionID]
-	for cc := range peers {
-		if sessions := s.agentSubState.connSubs[cc]; sessions != nil {
+	for caller := range peers {
+		if sessions := s.agentSubState.clientSubs[caller]; sessions != nil {
 			delete(sessions, sessionID)
 			if len(sessions) == 0 {
-				delete(s.agentSubState.connSubs, cc)
+				delete(s.agentSubState.clientSubs, caller)
 			}
 		}
 	}
@@ -552,11 +552,11 @@ func (s *Server) pruneArchivedSessionSubs(snap agentproto.IndexSnapshot) {
 		if _, ok := active[sid]; ok {
 			continue
 		}
-		for cc := range peers {
-			if sessions := s.agentSubState.connSubs[cc]; sessions != nil {
+		for caller := range peers {
+			if sessions := s.agentSubState.clientSubs[caller]; sessions != nil {
 				delete(sessions, sid)
 				if len(sessions) == 0 {
-					delete(s.agentSubState.connSubs, cc)
+					delete(s.agentSubState.clientSubs, caller)
 				}
 			}
 		}
@@ -582,8 +582,8 @@ func (s *Server) emitAgentSessionEvent(ev agentproto.SessionEvent) {
 	if err != nil {
 		return
 	}
-	for cc := range peers {
-		cc.enqueueEvent("agent_session_event", raw)
+	for caller := range peers {
+		caller.enqueueEvent("agent_session_event", raw)
 	}
 }
 

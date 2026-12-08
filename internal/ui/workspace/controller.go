@@ -317,7 +317,7 @@ type Host interface {
 	ShowActionBlockedToast(title, reason string)
 	CanOpenInLocalHostShell(serverID string) bool
 	HasControlBackendFor(serverID string) bool
-	CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error)
+	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
 
 	FindProject(id string) (agentproto.Project, bool)
 	FindSession(id string) (agentproto.Session, bool)

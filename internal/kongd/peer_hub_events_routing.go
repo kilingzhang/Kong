@@ -5,12 +5,13 @@ package kongd
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"io"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	"kong/internal/transport/meshconn"
 	"net/http"
 	"os"
 	"slices"
@@ -299,7 +300,7 @@ func (h *peerHub) resyncPeerAgentIndex(p *peerEntry, cli *kongrpc.Client) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	var snap agentproto.IndexSnapshot
-	if _, err := cli.Call(ctx, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
+	if err := cli.Call(ctx, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
 		return
 	}
 	p.mu.Lock()
@@ -324,66 +325,66 @@ func (h *peerHub) forwardRemoteSessionEvent(nodeID, sessionID, evType string, ra
 	key := peerRemoteAttachKey{nodeID: nodeID, sessionID: sessionID}
 	h.mu.RLock()
 	subs := h.remoteSubs[key]
-	var conns []*controlConn
-	for cc := range subs {
-		conns = append(conns, cc)
+	var conns []*clientState
+	for caller := range subs {
+		conns = append(conns, caller)
 	}
 	h.mu.RUnlock()
-	for _, cc := range conns {
-		cc.enqueueNodeEvent(nodeID, evType, raw)
+	for _, caller := range conns {
+		caller.enqueueNodeEvent(nodeID, evType, raw)
 	}
 }
 
-func (h *peerHub) trackRemoteAttach(cc *controlConn, nodeID, sessionID string) {
-	if h == nil || cc == nil || nodeID == "" || sessionID == "" {
+func (h *peerHub) trackRemoteAttach(caller *clientState, nodeID, sessionID string) {
+	if h == nil || caller == nil || nodeID == "" || sessionID == "" {
 		return
 	}
 	key := peerRemoteAttachKey{nodeID: nodeID, sessionID: sessionID}
 	h.mu.Lock()
 	if h.remoteSubs[key] == nil {
-		h.remoteSubs[key] = make(map[*controlConn]struct{})
+		h.remoteSubs[key] = make(map[*clientState]struct{})
 	}
-	h.remoteSubs[key][cc] = struct{}{}
-	if h.connRemoteSub[cc] == nil {
-		h.connRemoteSub[cc] = make(map[peerRemoteAttachKey]struct{})
+	h.remoteSubs[key][caller] = struct{}{}
+	if h.clientRemoteSub[caller] == nil {
+		h.clientRemoteSub[caller] = make(map[peerRemoteAttachKey]struct{})
 	}
-	h.connRemoteSub[cc][key] = struct{}{}
+	h.clientRemoteSub[caller][key] = struct{}{}
 	h.mu.Unlock()
 }
 
-func (h *peerHub) trackRemoteDetach(cc *controlConn, nodeID, sessionID string) bool {
-	if h == nil || cc == nil || nodeID == "" || sessionID == "" {
+func (h *peerHub) trackRemoteDetach(caller *clientState, nodeID, sessionID string) bool {
+	if h == nil || caller == nil || nodeID == "" || sessionID == "" {
 		return false
 	}
 	key := peerRemoteAttachKey{nodeID: nodeID, sessionID: sessionID}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if set := h.remoteSubs[key]; set != nil {
-		delete(set, cc)
+		delete(set, caller)
 		if len(set) == 0 {
 			delete(h.remoteSubs, key)
 		}
 	}
-	if set := h.connRemoteSub[cc]; set != nil {
+	if set := h.clientRemoteSub[caller]; set != nil {
 		delete(set, key)
 		if len(set) == 0 {
-			delete(h.connRemoteSub, cc)
+			delete(h.clientRemoteSub, caller)
 		}
 	}
 	return len(h.remoteSubs[key]) == 0
 }
 
-func (h *peerHub) DetachAllForConn(cc *controlConn) {
-	if h == nil || cc == nil {
+func (h *peerHub) DetachAllForClient(caller *clientState) {
+	if h == nil || caller == nil {
 		return
 	}
 	h.mu.Lock()
-	keys := h.connRemoteSub[cc]
-	delete(h.connRemoteSub, cc)
+	keys := h.clientRemoteSub[caller]
+	delete(h.clientRemoteSub, caller)
 	var orphaned []peerRemoteAttachKey
 	for key := range keys {
 		if set := h.remoteSubs[key]; set != nil {
-			delete(set, cc)
+			delete(set, caller)
 			if len(set) == 0 {
 				delete(h.remoteSubs, key)
 				orphaned = append(orphaned, key)
@@ -406,7 +407,7 @@ func (h *peerHub) DetachAllForConn(cc *controlConn) {
 		go func(c *kongrpc.Client, sid string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			_, _, _ = c.CallNodeForwarded(ctx, "", "agent.session.detach", map[string]string{"session_id": sid})
+			_ = c.CallForwarded(ctx, "agent.session.detach", map[string]string{"session_id": sid}, nil)
 		}(cli, key.sessionID)
 	}
 }
@@ -455,21 +456,28 @@ func isPrincipalLocalOnlyMethod(method string) bool {
 	return false
 }
 
-// RouteRequest forwards a single-hop cross-node RPC to a direct peer with
-// strict Forwarded loop rejection and PrincipalLocal method blocking.
-func (h *peerHub) RouteRequest(ctx context.Context, cc *controlConn, req kongproto.RequestMessage) (json.RawMessage, *kongproto.APIError) {
+// ForwardRequest passes one request of this server's client to a direct
+// peer and the peer's reply straight back. The caller's remaining budget and
+// cancel travel with it, flow control passes through, and nothing is queued
+// here. A forwarded request is never forwarded again, and methods that need
+// a local caller never leave this server.
+func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, caller *clientState, req rpcRequest) {
 	if h == nil || h.server == nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "peer hub unavailable")
+		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "peer hub unavailable"))
+		return
 	}
 	if req.Forwarded {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "forwarded mesh request cannot be forwarded again")
+		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "forwarded mesh request cannot be forwarded again"))
+		return
 	}
 	if isPrincipalLocalOnlyMethod(req.Method) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, fmt.Sprintf("method %q requires a direct local unix connection", req.Method))
+		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, fmt.Sprintf("method %q requires a direct local unix connection", req.Method)))
+		return
 	}
 	peer := h.resolveDirectPeer(req.NodeID)
 	if peer == nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, fmt.Sprintf("mesh node %q not found", req.NodeID))
+		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, fmt.Sprintf("mesh node %q not found", req.NodeID)))
+		return
 	}
 	peer.mu.RLock()
 	cli := peer.client
@@ -477,69 +485,78 @@ func (h *peerHub) RouteRequest(ctx context.Context, cc *controlConn, req kongpro
 	targetCanonicalID := peer.record.ID
 	peer.mu.RUnlock()
 	if !online || cli == nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, fmt.Sprintf("mesh node %q is offline", req.NodeID))
+		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, fmt.Sprintf("mesh node %q is offline", req.NodeID)))
+		return
 	}
 
 	switch req.Method {
 	case "agent.session.attach", "agent.session.refresh":
-		var in struct {
-			SessionID string `json:"session_id"`
-		}
-		if json.Unmarshal(req.Payload, &in) == nil && strings.TrimSpace(in.SessionID) != "" {
-			h.trackRemoteAttach(cc, targetCanonicalID, strings.TrimSpace(in.SessionID))
+		if sid := payloadSessionID(req.Payload); sid != "" {
+			h.trackRemoteAttach(caller, targetCanonicalID, sid)
 		}
 	case "agent.session.detach":
-		var in struct {
-			SessionID string `json:"session_id"`
-		}
-		if json.Unmarshal(req.Payload, &in) == nil && strings.TrimSpace(in.SessionID) != "" {
-			if !h.trackRemoteDetach(cc, targetCanonicalID, strings.TrimSpace(in.SessionID)) {
-				return json.RawMessage(`{"detached":true}`), nil
+		if sid := payloadSessionID(req.Payload); sid != "" {
+			if !h.trackRemoteDetach(caller, targetCanonicalID, sid) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"detached":true}`))
+				return
 			}
 		}
 	}
 
-	omitIndex := cc != nil && cc.supportsFeature(kongproto.FeatureAgentIndexDelta) && cc.supportsFeature(kongproto.FeatureOmitMutationIndex)
-	raw, _, err := cli.CallNodeForwardedWithOmitIndex(ctx, "", req.Method, req.Payload, omitIndex)
+	omitIndex := caller.supportsFeature(kongproto.FeatureAgentIndexDelta) && caller.supportsFeature(kongproto.FeatureOmitMutationIndex)
+	reply, err := cli.Forward(ctx, req.Method, req.Payload, omitIndex)
 	if err != nil {
-		var apiErr *kongproto.APIError
-		if errors.As(err, &apiErr) {
-			return nil, apiErr
+		apiErr, ok := kongproto.AsAPIError(err)
+		if !ok {
+			apiErr = kongproto.ErrLinkLost(err.Error())
 		}
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 502, err.Error())
+		writeAPIError(w, apiErr)
+		return
 	}
-	if req.Method == "agent.session.create" && cc != nil {
+	defer reply.Body.Close()
+	w.Header().Set("Content-Type", "application/json")
+	if req.Method == "agent.session.create" && caller != nil && reply.Status == http.StatusOK {
+		raw, rErr := io.ReadAll(io.LimitReader(reply.Body, kongproto.MaxRequestBytes))
+		if rErr != nil {
+			writeAPIError(w, kongproto.ErrLinkLost(rErr.Error()))
+			return
+		}
 		var created struct {
 			Session struct {
 				ID string `json:"id"`
 			} `json:"session"`
 		}
 		if json.Unmarshal(raw, &created) == nil && strings.TrimSpace(created.Session.ID) != "" {
-			h.trackRemoteAttach(cc, targetCanonicalID, strings.TrimSpace(created.Session.ID))
+			h.trackRemoteAttach(caller, targetCanonicalID, strings.TrimSpace(created.Session.ID))
 		}
+		w.WriteHeader(reply.Status)
+		_, _ = w.Write(raw)
+		return
 	}
-	return raw, nil
+	w.WriteHeader(reply.Status)
+	_, _ = io.Copy(flushWriter{w}, reply.Body)
 }
 
-// effectivePrincipalForRequest enforces the two-tier cross-hop privilege boundary:
-// any forwarded request executes strictly as PrincipalExternal, never inheriting
-// local same-UID peer_credentials on the target host (even over SSH unix forwarding).
-func effectivePrincipalForRequest(connPrincipal kongproto.Principal, req kongproto.RequestMessage) kongproto.Principal {
-	if !req.Forwarded {
-		return connPrincipal
+// flushWriter passes each chunk of a joined reply on at once.
+type flushWriter struct{ w http.ResponseWriter }
+
+func (f flushWriter) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if fl, ok := f.w.(http.Flusher); ok {
+		fl.Flush()
 	}
-	pairedID := connPrincipal.PairedClientID
-	if pairedID == "" {
-		pairedID = "mesh:forwarded"
+	return n, err
+}
+
+func payloadSessionID(payload json.RawMessage) string {
+	var in struct {
+		SessionID string `json:"session_id"`
 	}
-	return kongproto.Principal{
-		Kind:           kongproto.PrincipalKindExternal,
-		Admission:      kongproto.AdmissionPairedBearer,
-		Transport:      "mesh_forward",
-		Path:           "mesh_forward",
-		Display:        connPrincipal.Display,
-		PairedClientID: pairedID,
+	if json.Unmarshal(payload, &in) != nil {
+		return ""
 	}
+	return strings.TrimSpace(in.SessionID)
 }
 
 // PeerClient returns the active direct *Client for nodeID.
@@ -556,6 +573,20 @@ func (h *peerHub) PeerClient(nodeID string) (*kongrpc.Client, bool) {
 		return nil, false
 	}
 	return cli, true
+}
+
+// PeerLink returns the link to the direct peer nodeID names, or nil.
+func (h *peerHub) PeerLink(nodeID string) meshconn.Link {
+	if h == nil {
+		return nil
+	}
+	peer := h.resolveDirectPeer(nodeID)
+	if peer == nil {
+		return nil
+	}
+	peer.mu.RLock()
+	defer peer.mu.RUnlock()
+	return peer.link
 }
 
 // PeerProxyTransport returns the active direct *Client and its pooled proxy *http.Transport for nodeID.
@@ -754,11 +785,7 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 			cp := *p.caps.card
 			cardPtr = &cp
 		}
-		linkState, linkPath, linkRTT, linkLoss := p.linkSnapshotLocked()
-		rtt := p.rttMs
-		if linkRTT > 0 {
-			rtt = linkRTT
-		}
+		linkState, linkPath, rtt, linkLoss := p.linkSnapshotLocked()
 		summary := kongrpc.MeshNodeSummary{
 			ID:                   p.record.ID,
 			HostID:               p.hostID,

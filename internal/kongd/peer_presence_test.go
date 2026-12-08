@@ -117,7 +117,7 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 		deadline := time.Now().Add(6 * time.Second)
 		for time.Now().Before(deadline) {
 			var out kongrpc.MeshNodesListOutput
-			if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &out); err == nil {
+			if err := cliA.Call(ctx, "mesh.nodes.list", nil, &out); err == nil {
 				for _, n := range out.Nodes {
 					if n.HostID == srvB.hostID &&
 						(anyOnline || n.Online == wantOnline) &&
@@ -130,7 +130,7 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 			time.Sleep(30 * time.Millisecond)
 		}
 		var out kongrpc.MeshNodesListOutput
-		_, _ = cliA.Call(ctx, "mesh.nodes.list", nil, &out)
+		_ = cliA.Call(ctx, "mesh.nodes.list", nil, &out)
 		t.Fatalf("timed out waiting for peer B online=%v state=%q dormant=%v in %+v", wantOnline, wantState, wantDormant, out.Nodes)
 		return kongrpc.MeshNodeSummary{}
 	}
@@ -288,7 +288,7 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 	connected := false
 	for time.Now().Before(deadline) {
 		var out kongrpc.MeshNodesListOutput
-		if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &out); err == nil {
+		if err := cliA.Call(ctx, "mesh.nodes.list", nil, &out); err == nil {
 			for _, n := range out.Nodes {
 				if n.HostID == srvB.hostID && n.Online && n.PresenceState == kongproto.NodePresenceOnline {
 					connected = true
@@ -303,7 +303,7 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 	}
 	if !connected {
 		var out kongrpc.MeshNodesListOutput
-		_, _ = cliA.Call(ctx, "mesh.nodes.list", nil, &out)
+		_ = cliA.Call(ctx, "mesh.nodes.list", nil, &out)
 		t.Fatalf("expected non-iCloud stale-heartbeat peer to probe once and connect on cold start, got %+v", out.Nodes)
 	}
 
@@ -343,7 +343,7 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 	stopDeadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(stopDeadline) {
 		var out kongrpc.MeshNodesListOutput
-		if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &out); err == nil {
+		if err := cliA.Call(ctx, "mesh.nodes.list", nil, &out); err == nil {
 			for i := range out.Nodes {
 				if out.Nodes[i].HostID == "hostid:paired-stopped" {
 					nodeCopy := out.Nodes[i]

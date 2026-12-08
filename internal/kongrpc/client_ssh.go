@@ -33,19 +33,19 @@ type SSHSetTermGuardInput struct {
 
 func (c *Client) ListSSHAgents(ctx context.Context, customPaths ...string) ([]sshagent.AgentInfo, error) {
 	var out SSHAgentsListOutput
-	_, err := c.Call(ctx, "ssh.agents.list", SSHAgentsListInput{CustomPaths: customPaths}, &out)
+	err := c.Call(ctx, "ssh.agents.list", SSHAgentsListInput{CustomPaths: customPaths}, &out)
 	return out.Agents, err
 }
 
 func (c *Client) DiscoverSSHConfigHosts(ctx context.Context, configPath string) ([]sshconfig.DiscoveredHost, error) {
 	var out SSHConfigHostsOutput
-	_, err := c.Call(ctx, "ssh.config.hosts", SSHConfigHostsInput{ConfigPath: configPath}, &out)
+	err := c.Call(ctx, "ssh.config.hosts", SSHConfigHostsInput{ConfigPath: configPath}, &out)
 	return out.Hosts, err
 }
 
 func (c *Client) SetSSHTermGuard(ctx context.Context, enabled bool, configPath string) (sshconfig.ClientCapabilities, error) {
 	var out sshconfig.ClientCapabilities
-	_, err := c.Call(ctx, "ssh.config.set_term_guard", SSHSetTermGuardInput{
+	err := c.Call(ctx, "ssh.config.set_term_guard", SSHSetTermGuardInput{
 		ConfigPath: configPath,
 		Enabled:    enabled,
 	}, &out)

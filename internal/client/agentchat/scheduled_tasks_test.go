@@ -40,7 +40,7 @@ func (f *fakeScheduledTasksHost) QualifyServerEntityID(sid, raw string) string {
 func (f *fakeScheduledTasksHost) HasControlBackendFor(string) bool { return true }
 func (f *fakeScheduledTasksHost) ServerIDs() []string              { return []string{localServerID} }
 func (f *fakeScheduledTasksHost) RunAgentRPC(fn func())            { fn() }
-func (f *fakeScheduledTasksHost) CallServerNode(_ context.Context, _, method string, _, out any) (uint64, error) {
+func (f *fakeScheduledTasksHost) CallServerNode(_ context.Context, _, method string, _, out any) error {
 	f.calls = append(f.calls, method)
 	if method == "agent.scheduled_tasks.list" && out != nil {
 		b, _ := json.Marshal(agentproto.ScheduledTaskListResult{
@@ -53,7 +53,7 @@ func (f *fakeScheduledTasksHost) CallServerNode(_ context.Context, _, method str
 		})
 		_ = json.Unmarshal(b, out)
 	}
-	return 1, nil
+	return nil
 }
 func (f *fakeScheduledTasksHost) PostUIUpdate(fn func()) { fn() }
 func (f *fakeScheduledTasksHost) InvalidateAllWindows()  {}

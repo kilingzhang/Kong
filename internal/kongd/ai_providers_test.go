@@ -108,7 +108,7 @@ func TestNodeConfigAIProvidersSecretsRPCsAndTranslationBinding(t *testing.T) {
 		},
 	}
 	var saved kongproto.NodeConfig
-	if _, err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: nc}, &saved); err != nil {
+	if err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: nc}, &saved); err != nil {
 		t.Fatalf("config.node.set AI providers: %v", err)
 	}
 	if len(saved.AI.Providers) != 2 || !saved.AI.Providers[0].HasAPIKey || saved.AI.Providers[0].APIKey != "" {
@@ -128,7 +128,7 @@ func TestNodeConfigAIProvidersSecretsRPCsAndTranslationBinding(t *testing.T) {
 
 	// 2. Test ai.provider.models & ai.provider.test using saved credentials + draft override.
 	var modelsOut kongrpc.AIProviderModelsOutput
-	if _, err := cli.Call(ctx, "ai.provider.models", kongrpc.AIProviderModelsInput{ProviderID: "magpie"}, &modelsOut); err != nil {
+	if err := cli.Call(ctx, "ai.provider.models", kongrpc.AIProviderModelsInput{ProviderID: "magpie"}, &modelsOut); err != nil {
 		t.Fatalf("ai.provider.models saved: %v", err)
 	}
 	if len(modelsOut.Models) != 2 || modelsOut.Models[0] != "magpie-qwen" {
@@ -136,11 +136,11 @@ func TestNodeConfigAIProvidersSecretsRPCsAndTranslationBinding(t *testing.T) {
 	}
 
 	var testOut kongrpc.AIProviderTestOutput
-	if _, err := cli.Call(ctx, "ai.provider.test", kongrpc.AIProviderTestInput{ProviderID: "magpie"}, &testOut); err != nil || !testOut.OK {
+	if err := cli.Call(ctx, "ai.provider.test", kongrpc.AIProviderTestInput{ProviderID: "magpie"}, &testOut); err != nil || !testOut.OK {
 		t.Fatalf("ai.provider.test saved failed: err=%v out=%+v", err, testOut)
 	}
 	var draftTestOut kongrpc.AIProviderTestOutput
-	if _, err := cli.Call(ctx, "ai.provider.test", kongrpc.AIProviderTestInput{
+	if err := cli.Call(ctx, "ai.provider.test", kongrpc.AIProviderTestInput{
 		Protocol: kongproto.AIProtocolOpenAICompatible,
 		BaseURL:  gw.URL + "/v1",
 		APIKey:   "sk-draft-override",
@@ -150,7 +150,7 @@ func TestNodeConfigAIProvidersSecretsRPCsAndTranslationBinding(t *testing.T) {
 
 	// 3. Test ai.systemone.test RPC.
 	var sysTest kongrpc.SystemOneTestOutput
-	if _, err := cli.Call(ctx, "ai.systemone.test", kongrpc.SystemOneTestInput{}, &sysTest); err != nil || !sysTest.OK || sysHits.Load() != 1 {
+	if err := cli.Call(ctx, "ai.systemone.test", kongrpc.SystemOneTestInput{}, &sysTest); err != nil || !sysTest.OK || sysHits.Load() != 1 {
 		t.Fatalf("ai.systemone.test failed: err=%v out=%+v hits=%d", err, sysTest, sysHits.Load())
 	}
 
@@ -162,12 +162,12 @@ func TestNodeConfigAIProvidersSecretsRPCsAndTranslationBinding(t *testing.T) {
 	boundNC.Translation.ProviderID = kongproto.TranslationProviderDefault
 	boundNC.Translation.Plugin.Configured = true
 	boundNC.Translation.Plugin.Enabled = true
-	if _, err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: boundNC}, nil); err != nil {
+	if err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: boundNC}, nil); err != nil {
 		t.Fatalf("bind translation to default provider: %v", err)
 	}
 
 	var trOut kongrpc.MeshTranslateInvokeOutput
-	if _, err := cli.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
+	if err := cli.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
 		Op:   "to_english",
 		Text: "请修复这个缓存问题",
 	}, &trOut); err != nil {
@@ -180,7 +180,7 @@ func TestNodeConfigAIProvidersSecretsRPCsAndTranslationBinding(t *testing.T) {
 	// 5. Invalid URL must return 400.
 	badNC := srv.RedactedNodeConfig()
 	badNC.AI.Providers[0].BaseURL = "ftp://invalid.example/v1"
-	if _, err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: badNC}, nil); err == nil {
+	if err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: badNC}, nil); err == nil {
 		t.Fatal("expected invalid provider BaseURL to be rejected")
 	}
 
@@ -188,7 +188,7 @@ func TestNodeConfigAIProvidersSecretsRPCsAndTranslationBinding(t *testing.T) {
 	olderNC := srv.RedactedNodeConfig()
 	olderNC.AI = kongproto.NodeAIConfig{}
 	var afterOlder kongproto.NodeConfig
-	if _, err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: olderNC}, &afterOlder); err != nil {
+	if err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: olderNC}, &afterOlder); err != nil {
 		t.Fatalf("older client update failed: %v", err)
 	}
 	if len(afterOlder.AI.Providers) != 2 || !afterOlder.AI.SystemOne.Enabled {
@@ -201,7 +201,7 @@ func TestNodeConfigAIProvidersSecretsRPCsAndTranslationBinding(t *testing.T) {
 	pruneNC.AI.Providers[0].ClearAPIKey = true
 	pruneNC.AI.SystemOne.ClearToken = true
 	var afterPrune kongproto.NodeConfig
-	if _, err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: pruneNC}, &afterPrune); err != nil {
+	if err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: pruneNC}, &afterPrune); err != nil {
 		t.Fatalf("prune & clear secrets failed: %v", err)
 	}
 	if afterPrune.AI.Providers[0].HasAPIKey || afterPrune.AI.SystemOne.HasToken {

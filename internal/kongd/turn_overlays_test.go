@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"log"
 	"os"
 	"path/filepath"
@@ -376,7 +377,7 @@ func TestAgentSessionRollbackAndRevertHydrateOverlays(t *testing.T) {
 		t.Fatalf("overlays.Put: %v", err)
 	}
 
-	peer := &controlConn{outCh: make(chan []byte, 16)}
+	peer := newTestConn("test-peer", kongproto.Principal{}, nil).cl
 	assertHydratedOverlay := func(method string, params any, wantTurns int) {
 		t.Helper()
 		payload, _ := json.Marshal(params)

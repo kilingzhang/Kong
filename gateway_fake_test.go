@@ -135,20 +135,20 @@ func (f *FakeGateway) EmitEvent(nodeID, eventType string, payload any) {
 	}
 }
 
-func (f *FakeGateway) CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error) {
-	raw, seq, err := f.CallNodeRaw(ctx, nodeID, method, params)
+func (f *FakeGateway) CallNode(ctx context.Context, nodeID, method string, params any, out any) error {
+	raw, err := f.CallNodeRaw(ctx, nodeID, method, params)
 	if err != nil {
-		return seq, err
+		return err
 	}
 	if out != nil && len(raw) > 0 && string(raw) != "null" {
 		if uErr := json.Unmarshal(raw, out); uErr != nil {
-			return seq, uErr
+			return uErr
 		}
 	}
-	return seq, nil
+	return nil
 }
 
-func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error) {
+func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, error) {
 	var rawParams json.RawMessage
 	if params != nil {
 		if existing, ok := params.(json.RawMessage); ok {
@@ -156,7 +156,7 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 		} else {
 			b, err := json.Marshal(params)
 			if err != nil {
-				return nil, 0, err
+				return nil, err
 			}
 			rawParams = b
 		}
@@ -164,10 +164,8 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 	f.mu.Lock()
 	if !f.connected {
 		f.mu.Unlock()
-		return nil, 0, errors.New("fake gateway disconnected")
+		return nil, errors.New("fake gateway disconnected")
 	}
-	f.seq++
-	seq := f.seq
 	f.calls = append(f.calls, FakeGatewayCall{NodeID: nodeID, Method: method, Params: rawParams})
 	var h FakeGatewayHandler
 	if nodeID != "" {
@@ -189,19 +187,19 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 		if fb != nil {
 			res, err := fb(ctx, nodeID, method, rawParams)
 			if err != nil {
-				return nil, seq, err
+				return nil, err
 			}
 			if res == nil {
-				return json.RawMessage(`{}`), seq, nil
+				return json.RawMessage(`{}`), nil
 			}
 			if rawRes, ok := res.(json.RawMessage); ok {
-				return rawRes, seq, nil
+				return rawRes, nil
 			}
 			b, err := json.Marshal(res)
 			if err != nil {
-				return nil, seq, err
+				return nil, err
 			}
-			return json.RawMessage(b), seq, nil
+			return json.RawMessage(b), nil
 		}
 		switch method {
 		case "config.mesh.get":
@@ -214,11 +212,11 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 			}
 			f.mu.Unlock()
 			b, _ := json.Marshal(mp)
-			return json.RawMessage(b), seq, nil
+			return json.RawMessage(b), nil
 		case "config.mesh.set":
 			var in kongproto.MeshProfileSetInput
 			if err := json.Unmarshal(rawParams, &in); err != nil {
-				return nil, seq, err
+				return nil, err
 			}
 			next := in.Profile
 			kongrpc.NormalizeMeshProfile(&next)
@@ -232,7 +230,7 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 			f.bootstrap.MeshProfile = &cp
 			f.mu.Unlock()
 			b, _ := json.Marshal(next)
-			return json.RawMessage(b), seq, nil
+			return json.RawMessage(b), nil
 		case "config.node.get":
 			f.mu.Lock()
 			nc := kongproto.DefaultNodeConfig(kongproto.ServerSettings{})
@@ -251,11 +249,11 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 			}
 			f.mu.Unlock()
 			b, _ := json.Marshal(nc)
-			return json.RawMessage(b), seq, nil
+			return json.RawMessage(b), nil
 		case "config.node.set":
 			var in kongproto.NodeConfigSetInput
 			if err := json.Unmarshal(rawParams, &in); err != nil {
-				return nil, seq, err
+				return nil, err
 			}
 			next := in.Config
 			kongrpc.NormalizeNodeConfig(&next)
@@ -289,25 +287,25 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 			}
 			f.mu.Unlock()
 			b, _ := json.Marshal(next)
-			return json.RawMessage(b), seq, nil
+			return json.RawMessage(b), nil
 		}
-		return nil, seq, fmt.Errorf("fake gateway: unhandled method %q (node=%q)", method, nodeID)
+		return nil, fmt.Errorf("fake gateway: unhandled method %q (node=%q)", method, nodeID)
 	}
 	res, err := h(ctx, nodeID, rawParams)
 	if err != nil {
-		return nil, seq, err
+		return nil, err
 	}
 	if res == nil {
-		return json.RawMessage(`{}`), seq, nil
+		return json.RawMessage(`{}`), nil
 	}
 	if rawRes, ok := res.(json.RawMessage); ok {
-		return rawRes, seq, nil
+		return rawRes, nil
 	}
 	b, err := json.Marshal(res)
 	if err != nil {
-		return nil, seq, err
+		return nil, err
 	}
-	return json.RawMessage(b), seq, nil
+	return json.RawMessage(b), nil
 }
 
 func (f *FakeGateway) Bootstrap(ctx context.Context) (kongrpc.BootstrapOutput, error) {

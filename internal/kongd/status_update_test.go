@@ -7,6 +7,7 @@ import (
 	"kong/internal/kongproto"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestStatusIncludesServerDomainAndActiveTurns(t *testing.T) {
@@ -41,13 +42,8 @@ func TestClientPerformRelaunchAppRequiresLocalUnixApp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	remoteConn := &controlConn{outCh: make(chan []byte, 4)}
-	srv.clients["client:remote-app"] = &clientState{
-		ID:         "client:remote-app",
-		Info:       &kongproto.ClientSelfInfo{Label: "kong-dev", Kind: "app"},
-		Principal:  kongproto.Principal{Transport: "p2p", Kind: "token"},
-		ActiveConn: remoteConn,
-	}
+	remoteConn := newTestConn("client:remote-app", kongproto.Principal{Transport: "p2p", Kind: "token"}, &kongproto.ClientSelfInfo{Label: "kong-dev", Kind: "app"})
+	srv.clients["client:remote-app"] = remoteConn.cl
 
 	uid := os.Getuid()
 	caller := kongproto.Principal{Transport: "unix", Kind: "peer", Admission: "peer_credentials", UID: &uid}
@@ -56,20 +52,15 @@ func TestClientPerformRelaunchAppRequiresLocalUnixApp(t *testing.T) {
 	if apiErr == nil || apiErr.Status != 404 {
 		t.Fatalf("expected 404 when only a remote app client is connected for relaunch_app, got %+v", apiErr)
 	}
-	if len(remoteConn.outCh) != 0 {
-		t.Fatalf("relaunch_app must never be sent to a remote client, got %d queued events", len(remoteConn.outCh))
+	if remoteConn.queued() != 0 {
+		t.Fatalf("relaunch_app must never be sent to a remote client, got %d queued events", remoteConn.queued())
 	}
 
-	localConn := &controlConn{outCh: make(chan []byte, 4)}
-	srv.clients["client:local-app"] = &clientState{
-		ID:         "client:local-app",
-		Info:       &kongproto.ClientSelfInfo{Label: "Kong.app", Kind: "app"},
-		Principal:  kongproto.Principal{Transport: "unix", Kind: "peer", UID: &uid},
-		ActiveConn: localConn,
-	}
+	localConn := newTestConn("client:local-app", kongproto.Principal{Transport: "unix", Kind: "peer", UID: &uid}, &kongproto.ClientSelfInfo{Label: "Kong.app", Kind: "app"})
+	srv.clients["client:local-app"] = localConn.cl
 
 	go func() {
-		raw := <-localConn.outCh
+		raw, _ := localConn.recv(5 * time.Second)
 		var env kongproto.EventMessage
 		var ev kongproto.ClientPerformEvent
 		if json.Unmarshal(raw, &env) == nil && json.Unmarshal(env.Payload.Payload, &ev) == nil && ev.RequestID != "" {
@@ -77,7 +68,7 @@ func TestClientPerformRelaunchAppRequiresLocalUnixApp(t *testing.T) {
 				RequestID: ev.RequestID,
 				Result:    json.RawMessage(`{"relaunching":true}`),
 			})
-			_, _ = srv.handleClientReply(localConn, replyRaw)
+			_, _ = srv.handleClientReply(localConn.cl, replyRaw)
 		}
 	}()
 
@@ -88,7 +79,7 @@ func TestClientPerformRelaunchAppRequiresLocalUnixApp(t *testing.T) {
 	if string(res) != `{"relaunching":true}` {
 		t.Fatalf("unexpected relaunch_app result: %s", string(res))
 	}
-	if len(remoteConn.outCh) != 0 {
-		t.Fatalf("remote app client must not receive relaunch_app, got %d queued events", len(remoteConn.outCh))
+	if remoteConn.queued() != 0 {
+		t.Fatalf("remote app client must not receive relaunch_app, got %d queued events", remoteConn.queued())
 	}
 }

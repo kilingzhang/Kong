@@ -3,15 +3,15 @@
 package daemonctl
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
-	"runtime"
-	"slices"
-
-	"github.com/coder/websocket"
+	"strconv"
+	"time"
 
 	"kong/internal/kongproto"
 )
@@ -21,116 +21,68 @@ type unixDialError struct{ err error }
 func (e *unixDialError) Error() string { return e.err.Error() }
 func (e *unixDialError) Unwrap() error { return e.err }
 
-func callUnixControlRPC(ctx context.Context, sockPath, label, kind, method string, params any, out any) (kongproto.WelcomeMessage, error) {
-	var welcome kongproto.WelcomeMessage
+// callUnixRPC sends one request to the server on its local socket.
+func callUnixRPC(ctx context.Context, sockPath, method string, params any, out any) error {
 	dialer := &net.Dialer{}
+	var dialErr error
 	httpClient := &http.Client{
 		Transport: &http.Transport{
+			DisableKeepAlives: true,
 			DialContext: func(dCtx context.Context, _, _ string) (net.Conn, error) {
-				return dialer.DialContext(dCtx, "unix", sockPath)
+				conn, err := dialer.DialContext(dCtx, "unix", sockPath)
+				if err != nil {
+					dialErr = err
+				}
+				return conn, err
 			},
 		},
 	}
-	conn, _, err := websocket.Dial(ctx, "ws://localhost/api/control", &websocket.DialOptions{
-		HTTPClient:   httpClient,
-		Subprotocols: []string{kongproto.ControlProtocol},
-	})
-	if err != nil {
-		return welcome, &unixDialError{err: err}
-	}
-	defer conn.CloseNow()
-	conn.SetReadLimit(kongproto.MaxChunkedMessageBytes)
-
-	rev := kongproto.CurrentAPIRevision
-	minRev := kongproto.MinAPIRevision
-	hello := kongproto.HelloMessage{
-		Type:           "hello",
-		Protocol:       kongproto.ControlProtocol,
-		APIRevision:    &rev,
-		APIMinRevision: &minRev,
-		ClientInfo: &kongproto.ClientSelfInfo{
-			Kind:     kind,
-			Platform: platformName(),
-			Name:     "kong",
-			Version:  kongproto.Version,
-			Label:    label,
-		},
-	}
-	helloBytes, err := json.Marshal(hello)
-	if err != nil {
-		return welcome, err
-	}
-	if err := conn.Write(ctx, websocket.MessageText, helloBytes); err != nil {
-		return welcome, err
-	}
-	_, welcomeBytes, err := conn.Read(ctx)
-	if err != nil {
-		return welcome, err
-	}
-	if err := json.Unmarshal(welcomeBytes, &welcome); err != nil {
-		return welcome, err
-	}
-	var payload json.RawMessage
+	var body []byte
 	if params != nil {
-		payload, err = json.Marshal(params)
+		b, err := json.Marshal(params)
 		if err != nil {
-			return welcome, err
+			return err
+		}
+		body = b
+	}
+	if spec, ok := kongproto.LookupMethod(method); ok && spec.Budget() > 0 {
+		if dl, hasDL := ctx.Deadline(); !hasDL || time.Until(dl) > spec.Budget() {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, spec.Budget())
+			defer cancel()
 		}
 	}
-	reqBytes, err := json.Marshal(kongproto.RequestMessage{
-		Type:    "request",
-		ID:      "ctl-1",
-		Method:  method,
-		Payload: payload,
-	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost"+kongproto.RPCPathPrefix+method, bytes.NewReader(body))
 	if err != nil {
-		return welcome, err
+		return err
 	}
-	if err := conn.Write(ctx, websocket.MessageText, reqBytes); err != nil {
-		return welcome, err
+	req.Header.Set("Content-Type", "application/json")
+	if dl, ok := ctx.Deadline(); ok {
+		req.Header.Set(kongproto.HeaderBudgetMs, strconv.FormatInt(max(1, time.Until(dl).Milliseconds()), 10))
 	}
-	for {
-		_, msgBytes, err := conn.Read(ctx)
-		if err != nil {
-			return welcome, err
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		if dialErr != nil {
+			return &unixDialError{err: err}
 		}
-		var env struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal(msgBytes, &env); err != nil || env.Type != "response" {
-			continue
-		}
-		var resp kongproto.ResponseMessage
-		if err := json.Unmarshal(msgBytes, &resp); err != nil {
-			return welcome, err
-		}
-		if resp.ID != "ctl-1" {
-			continue
-		}
-		if resp.Error != nil {
-			return welcome, resp.Error
-		}
-		if out != nil && len(resp.Payload) > 0 {
-			if err := json.Unmarshal(resp.Payload, out); err != nil {
-				return welcome, fmt.Errorf("decode %s response: %w", method, err)
-			}
-		}
-		_ = conn.Close(websocket.StatusNormalClosure, "")
-		return welcome, nil
+		return err
 	}
-}
-
-func welcomeHasFeature(w kongproto.WelcomeMessage, feature string) bool {
-	return slices.Contains(w.Features, feature)
-}
-
-func platformName() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "macos"
-	case "windows", "linux":
-		return runtime.GOOS
-	default:
-		return runtime.GOOS
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
 	}
+	if resp.StatusCode != http.StatusOK {
+		var apiErr kongproto.APIError
+		if json.Unmarshal(data, &apiErr) == nil && apiErr.Code != "" {
+			return &apiErr
+		}
+		return fmt.Errorf("%s: %s", method, resp.Status)
+	}
+	if out != nil && len(data) > 0 {
+		if err := json.Unmarshal(data, out); err != nil {
+			return fmt.Errorf("decode %s response: %w", method, err)
+		}
+	}
+	return nil
 }

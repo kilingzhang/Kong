@@ -185,7 +185,7 @@ func (h *simDeviceHost) QueueToast(kind, title, body string) {
 func (h *simDeviceHost) HasControlBackendFor(serverID string) bool {
 	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
-func (h *simDeviceHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+func (h *simDeviceHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
 	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
 }
 func (h *simDeviceHost) ConfigureDeviceViewerBridge(pageHTML string, onEvent func(nodeID string, ev nodebridge.DeviceViewerEvent)) {

@@ -560,7 +560,7 @@ func (r *Controller) remoteDesktopRefreshPrivacyStatus() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		var res kongproto.RemoteHostPrivacyState
-		if _, err := client.Call(ctx, "remotehost.privacy.status", map[string]any{}, &res); err != nil {
+		if err := client.Call(ctx, "remotehost.privacy.status", map[string]any{}, &res); err != nil {
 			return
 		}
 		r.applyPrivacyUIResult(gen, res)
@@ -591,7 +591,7 @@ func (r *Controller) callPrivacyRPC(method string, payload map[string]any) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var res kongproto.RemoteHostPrivacyState
-		_, err := client.Call(ctx, method, payload, &res)
+		err := client.Call(ctx, method, payload, &res)
 		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 			curPS := cur.ensurePrivacyUIState()
 			curPS.mu.Lock()

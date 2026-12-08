@@ -215,6 +215,13 @@ func (h *DatagramHub) readLoop(ctx context.Context) {
 // or a closed channel when the link cannot report changes.
 func LinkStateChanged(l Link) <-chan struct{} { return linkStateWait(l) }
 
+// LinkReportsState reports whether l announces its state changes, so a
+// caller can wait for one instead of polling.
+func LinkReportsState(l Link) bool {
+	_, ok := l.(interface{ stateChanged() <-chan struct{} })
+	return ok
+}
+
 func linkStateWait(l Link) <-chan struct{} {
 	if w, ok := l.(interface{ stateChanged() <-chan struct{} }); ok {
 		return w.stateChanged()

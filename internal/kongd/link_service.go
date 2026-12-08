@@ -351,6 +351,17 @@ func (l *linkService) Kick(key string) {
 	}
 }
 
+// Status snapshots the link to the device with key, if there is one.
+func (l *linkService) Status(key string) (meshconn.LinkStatus, bool) {
+	l.mu.Lock()
+	mgr := l.mgr
+	l.mu.Unlock()
+	if mgr == nil {
+		return meshconn.LinkStatus{}, false
+	}
+	return mgr.Status(key)
+}
+
 // Statuses snapshots every link.
 func (l *linkService) Statuses() []meshconn.LinkStatus {
 	l.mu.Lock()
@@ -549,9 +560,11 @@ func (l *linkService) Probe(ctx context.Context, force bool) p2p.ProbeResult {
 	return res
 }
 
-// recordLinkEvent notes a link transition or path change.
+// recordLinkEvent notes a link transition or path change, and tells this
+// server's apps.
 func (s *Server) recordLinkEvent(ev meshconn.LinkEvent) {
-	if s.logger == nil || ev.Event == "connecting" {
+	s.broadcastMeshLink(ev)
+	if s.logger == nil || ev.Event == "connecting" || ev.Event == "measured" {
 		return
 	}
 	peer := ev.Peer

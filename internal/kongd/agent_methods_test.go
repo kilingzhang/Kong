@@ -157,7 +157,7 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer := &controlConn{outCh: make(chan []byte, 16)}
+	peer := newTestConn("test-peer", kongproto.Principal{}, nil).cl
 	call := func(method, key, id string, out any) *kongproto.APIError {
 		t.Helper()
 		payload, err := json.Marshal(map[string]string{key: id})
@@ -284,8 +284,8 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 	if len(remainingIDs) != 2 || !slices.Contains(remainingIDs, side.ID) || !slices.Contains(remainingIDs, other.ID) {
 		t.Fatalf("parent deletion should keep promoted standalone %s and unrelated %s, got %+v", side.ID, other.ID, deleted.Index.Sessions)
 	}
-	if len(server.agentSubState.agentSubs) != 2 || len(server.agentSubState.agentSubs[side.ID]) != 1 || len(server.agentSubState.agentSubs[other.ID]) != 1 || len(server.agentSubState.connSubs[peer]) != 2 {
-		t.Fatalf("parent deletion left unexpected subscriptions: %+v %+v", server.agentSubState.agentSubs, server.agentSubState.connSubs)
+	if len(server.agentSubState.agentSubs) != 2 || len(server.agentSubState.agentSubs[side.ID]) != 1 || len(server.agentSubState.agentSubs[other.ID]) != 1 || len(server.agentSubState.clientSubs[peer]) != 2 {
+		t.Fatalf("parent deletion left unexpected subscriptions: %+v %+v", server.agentSubState.agentSubs, server.agentSubState.clientSubs)
 	}
 	if terminals := server.terms.List(); len(terminals) != 2 ||
 		!slices.ContainsFunc(terminals, func(info kongproto.SessionInfo) bool { return info.AgentSessionID == side.ID }) ||
@@ -528,35 +528,35 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 	var projResp struct {
 		Project agentproto.Project `json:"project"`
 	}
-	if _, err := c1.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
+	if err := c1.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var sessAResp, sessBResp struct {
 		Session agentproto.Session `json:"session"`
 	}
-	if _, err := c1.Call(ctx, "agent.session.create", map[string]any{"project_id": projResp.Project.ID, "title": "Sess A"}, &sessAResp); err != nil {
+	if err := c1.Call(ctx, "agent.session.create", map[string]any{"project_id": projResp.Project.ID, "title": "Sess A"}, &sessAResp); err != nil {
 		t.Fatalf("create sess A: %v", err)
 	}
-	if _, err := c2.Call(ctx, "agent.session.create", map[string]any{"project_id": projResp.Project.ID, "title": "Sess B"}, &sessBResp); err != nil {
+	if err := c2.Call(ctx, "agent.session.create", map[string]any{"project_id": projResp.Project.ID, "title": "Sess B"}, &sessBResp); err != nil {
 		t.Fatalf("create sess B: %v", err)
 	}
 	sessA := sessAResp.Session.ID
 	sessB := sessBResp.Session.ID
 
-	if _, err := c1.Call(ctx, "agent.session.attach", map[string]any{"session_id": sessA, "hydrate": true}, nil); err != nil {
+	if err := c1.Call(ctx, "agent.session.attach", map[string]any{"session_id": sessA, "hydrate": true}, nil); err != nil {
 		t.Fatalf("attach c1: %v", err)
 	}
-	if _, err := c2.Call(ctx, "agent.session.attach", map[string]any{"session_id": sessB, "hydrate": true}, nil); err != nil {
+	if err := c2.Call(ctx, "agent.session.attach", map[string]any{"session_id": sessB, "hydrate": true}, nil); err != nil {
 		t.Fatalf("attach c2: %v", err)
 	}
 
-	if _, err := c1.Call(ctx, "agent.turn.start", map[string]any{"session_id": sessA, "prompt": "run A"}, nil); err != nil {
+	if err := c1.Call(ctx, "agent.turn.start", map[string]any{"session_id": sessA, "prompt": "run A"}, nil); err != nil {
 		t.Fatalf("turn start A: %v", err)
 	}
-	if _, err := c2.Call(ctx, "agent.turn.start", map[string]any{"session_id": sessB, "prompt": "run B"}, nil); err != nil {
+	if err := c2.Call(ctx, "agent.turn.start", map[string]any{"session_id": sessB, "prompt": "run B"}, nil); err != nil {
 		t.Fatalf("turn start B: %v", err)
 	}
-	if _, err := c2.Call(ctx, "agent.turn.interrupt", map[string]any{"session_id": sessB}, nil); err != nil {
+	if err := c2.Call(ctx, "agent.turn.interrupt", map[string]any{"session_id": sessB}, nil); err != nil {
 		t.Fatalf("turn interrupt B: %v", err)
 	}
 
@@ -609,21 +609,21 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 
 	// Verify hydrate returns sessA's history.
 	var hyd agentproto.HydrateResult
-	if _, err := c1.Call(ctx, "agent.session.attach", map[string]any{"session_id": sessA, "hydrate": true}, &hyd); err != nil {
+	if err := c1.Call(ctx, "agent.session.attach", map[string]any{"session_id": sessA, "hydrate": true}, &hyd); err != nil {
 		t.Fatalf("re-attach hydrate A: %v", err)
 	}
 	if len(hyd.Turns) != 1 || len(hyd.Turns[0].Items) != 1 || hyd.Turns[0].Items[0].Text != "delta-thr-A" {
 		t.Fatalf("unexpected hydrated result: %+v", hyd)
 	}
 
-	if _, err := c1.Call(ctx, "agent.session.detach", map[string]any{"session_id": sessA}, nil); err != nil {
+	if err := c1.Call(ctx, "agent.session.detach", map[string]any{"session_id": sessA}, nil); err != nil {
 		t.Fatalf("detach c1: %v", err)
 	}
 	c1Mu.Lock()
 	beforeCount := len(c1Events)
 	c1Mu.Unlock()
 
-	if _, err := c1.Call(ctx, "agent.turn.start", map[string]any{"session_id": sessA, "prompt": "after detach"}, nil); err != nil {
+	if err := c1.Call(ctx, "agent.turn.start", map[string]any{"session_id": sessA, "prompt": "after detach"}, nil); err != nil {
 		t.Fatalf("turn start A after detach: %v", err)
 	}
 	time.Sleep(80 * time.Millisecond)
@@ -639,7 +639,7 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 	var sbSessResp struct {
 		Session agentproto.Session `json:"session"`
 	}
-	if _, err := c1.Call(ctx, "agent.session.create", map[string]any{
+	if err := c1.Call(ctx, "agent.session.create", map[string]any{
 		"project_id":   projResp.Project.ID,
 		"title":        "Runtime Mode Sess",
 		"runtime_mode": agentproto.RuntimeModeReadOnly,
@@ -653,7 +653,7 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		Session agentproto.Session `json:"session"`
 		TurnID  string             `json:"turn_id"`
 	}
-	if _, err := c1.Call(ctx, "agent.turn.start", map[string]any{
+	if err := c1.Call(ctx, "agent.turn.start", map[string]any{
 		"session_id":   sbSessResp.Session.ID,
 		"prompt":       "switch runtime mode",
 		"runtime_mode": agentproto.RuntimeModeFullAccess,
@@ -669,13 +669,13 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		Project agentproto.Project       `json:"project"`
 		Index   agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := c1.Call(ctx, "agent.project.pin", map[string]any{"project_id": projResp.Project.ID, "pinned": true}, &pinProjResp); err != nil {
+	if err := c1.Call(ctx, "agent.project.pin", map[string]any{"project_id": projResp.Project.ID, "pinned": true}, &pinProjResp); err != nil {
 		t.Fatalf("agent.project.pin: %v", err)
 	}
 	if pinProjResp.Project.PinnedAt == nil {
 		t.Fatalf("expected pinned project timestamp, got %+v", pinProjResp.Project)
 	}
-	if _, err := c1.Call(ctx, "agent.project.pin", map[string]any{"project_id": "", "pinned": true}, nil); err == nil {
+	if err := c1.Call(ctx, "agent.project.pin", map[string]any{"project_id": "", "pinned": true}, nil); err == nil {
 		t.Fatal("expected error for empty project_id on agent.project.pin")
 	}
 
@@ -683,10 +683,10 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		Session agentproto.Session       `json:"session"`
 		Index   agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := c1.Call(ctx, "agent.session.pin", map[string]any{"session_id": sessA, "pinned": true}, &pinSessA); err != nil {
+	if err := c1.Call(ctx, "agent.session.pin", map[string]any{"session_id": sessA, "pinned": true}, &pinSessA); err != nil {
 		t.Fatalf("agent.session.pin A: %v", err)
 	}
-	if _, err := c1.Call(ctx, "agent.session.pin", map[string]any{"session_id": sessB, "pinned": true}, &pinSessB); err != nil {
+	if err := c1.Call(ctx, "agent.session.pin", map[string]any{"session_id": sessB, "pinned": true}, &pinSessB); err != nil {
 		t.Fatalf("agent.session.pin B: %v", err)
 	}
 	if pinSessA.Session.PinnedAt == nil || pinSessB.Session.PinOrderKey <= pinSessA.Session.PinOrderKey {
@@ -696,7 +696,7 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		Session agentproto.Session       `json:"session"`
 		Index   agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := c1.Call(ctx, "agent.session.pin_move", map[string]any{"session_id": sessB, "delta": -1}, &moveResp); err != nil {
+	if err := c1.Call(ctx, "agent.session.pin_move", map[string]any{"session_id": sessB, "delta": -1}, &moveResp); err != nil {
 		t.Fatalf("agent.session.pin_move: %v", err)
 	}
 	if moveResp.Session.PinOrderKey >= pinSessA.Session.PinOrderKey {
@@ -707,7 +707,7 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		Session agentproto.Session       `json:"session"`
 		Index   agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := c1.Call(ctx, "agent.session.settle", map[string]any{"session_id": sessB, "settled": true}, &settleResp); err != nil {
+	if err := c1.Call(ctx, "agent.session.settle", map[string]any{"session_id": sessB, "settled": true}, &settleResp); err != nil {
 		t.Fatalf("agent.session.settle true: %v", err)
 	}
 	if settleResp.Session.SettledAt == nil || settleResp.Session.PinnedAt != nil || settleResp.Session.PinOrderKey != "" {
@@ -717,21 +717,21 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		Session agentproto.Session       `json:"session"`
 		Index   agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := c1.Call(ctx, "agent.session.settle", map[string]any{"session_id": sessB, "settled": false}, &unsettleResp); err != nil {
+	if err := c1.Call(ctx, "agent.session.settle", map[string]any{"session_id": sessB, "settled": false}, &unsettleResp); err != nil {
 		t.Fatalf("agent.session.settle false: %v", err)
 	}
 	if unsettleResp.Session.SettledAt != nil {
 		t.Fatalf("expected unsettled sessB, got %+v", unsettleResp.Session)
 	}
 
-	if _, err := c1.Call(ctx, "agent.session.settle", map[string]any{"session_id": sessB, "settled": true}, &settleResp); err != nil {
+	if err := c1.Call(ctx, "agent.session.settle", map[string]any{"session_id": sessB, "settled": true}, &settleResp); err != nil {
 		t.Fatalf("agent.session.settle true before unread: %v", err)
 	}
 	var unreadResp struct {
 		Session agentproto.Session       `json:"session"`
 		Index   agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := c1.Call(ctx, "agent.session.unread", map[string]any{"session_id": sessB, "unread": true}, &unreadResp); err != nil {
+	if err := c1.Call(ctx, "agent.session.unread", map[string]any{"session_id": sessB, "unread": true}, &unreadResp); err != nil {
 		t.Fatalf("agent.session.unread true: %v", err)
 	}
 	if unreadResp.Session.SettledAt != nil || !unreadResp.Session.HasUnread {
@@ -742,7 +742,7 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 	}) {
 		t.Fatalf("expected index snapshot to include unread reopened sessB")
 	}
-	if _, err := c1.Call(ctx, "agent.session.unread", map[string]any{"session_id": sessB, "unread": false}, &unreadResp); err != nil {
+	if err := c1.Call(ctx, "agent.session.unread", map[string]any{"session_id": sessB, "unread": false}, &unreadResp); err != nil {
 		t.Fatalf("agent.session.unread false: %v", err)
 	}
 	if unreadResp.Session.HasUnread {
@@ -833,10 +833,10 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 	defer cl.Close(ctx)
 
 	uid := os.Getuid()
-	local := &controlConn{principal: kongproto.Principal{Kind: "peer", Transport: "unix", UID: &uid}}
-	untrusted := &controlConn{principal: kongproto.Principal{Kind: "anonymous", Transport: "tcp"}}
-	paired := &controlConn{principal: kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionPairedBearer, PairedClientID: "paired-test-client", Transport: "tsnet"}}
-	configure := func(cc *controlConn, enabled bool) (agentproto.ExperimentalState, *kongproto.APIError) {
+	local := newTestConn("local", kongproto.Principal{Kind: "peer", Transport: "unix", UID: &uid}, nil).cl
+	untrusted := newTestConn("untrusted", kongproto.Principal{Kind: "anonymous", Transport: "tcp"}, nil).cl
+	paired := newTestConn("paired", kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionPairedBearer, PairedClientID: "paired-test-client", Transport: "tsnet"}, nil).cl
+	configure := func(cc *clientState, enabled bool) (agentproto.ExperimentalState, *kongproto.APIError) {
 		t.Helper()
 		payload, err := json.Marshal(agentproto.ExperimentalConfig{PromptSuggestions: enabled})
 		if err != nil {
@@ -1081,7 +1081,7 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 	var projResp struct {
 		Project agentproto.Project `json:"project"`
 	}
-	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
+	if err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 
@@ -1090,7 +1090,7 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 		Session  agentproto.Session `json:"session"`
 		Attached bool               `json:"attached"`
 	}
-	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
+	if err := cl.Call(ctx, "agent.session.create", map[string]any{
 		"project_id": projResp.Project.ID,
 		"title":      "Atomic Attach",
 		"attach":     true,
@@ -1101,11 +1101,11 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 		t.Fatal("expected attached=true from agent.session.create")
 	}
 
-	if _, err := cl.Call(ctx, "agent.session.detach", map[string]any{"session_id": createResp.Session.ID}, nil); err != nil {
+	if err := cl.Call(ctx, "agent.session.detach", map[string]any{"session_id": createResp.Session.ID}, nil); err != nil {
 		t.Fatalf("agent.session.detach: %v", err)
 	}
 	var idleAttach agentproto.HydrateResult
-	if _, err := cl.Call(ctx, "agent.session.attach", map[string]any{
+	if err := cl.Call(ctx, "agent.session.attach", map[string]any{
 		"session_id":   createResp.Session.ID,
 		"hydrate":      false,
 		"after_seq":    uint64(0),
@@ -1123,10 +1123,10 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 		t.Fatalf("expected 0 thread/read calls on after_seq=0 re-attach, got %d", reads)
 	}
 
-	if _, err := cl.Call(ctx, "agent.session.detach", map[string]any{"session_id": createResp.Session.ID}, nil); err != nil {
+	if err := cl.Call(ctx, "agent.session.detach", map[string]any{"session_id": createResp.Session.ID}, nil); err != nil {
 		t.Fatalf("agent.session.detach: %v", err)
 	}
-	if _, err := cl.Call(ctx, "agent.turn.start", map[string]any{"session_id": createResp.Session.ID, "prompt": "background"}, nil); err != nil {
+	if err := cl.Call(ctx, "agent.turn.start", map[string]any{"session_id": createResp.Session.ID, "prompt": "background"}, nil); err != nil {
 		t.Fatalf("agent.turn.start: %v", err)
 	}
 	waitDeadline := time.Now().Add(2 * time.Second)
@@ -1142,7 +1142,7 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 	evMu.Unlock()
 
 	var replayRes agentproto.HydrateResult
-	if _, err := cl.Call(ctx, "agent.session.attach", map[string]any{
+	if err := cl.Call(ctx, "agent.session.attach", map[string]any{
 		"session_id":   createResp.Session.ID,
 		"hydrate":      false,
 		"after_seq":    uint64(0),
@@ -1342,14 +1342,14 @@ func TestAgentSessionCreateWithInitialTurnAtomicAndRollback(t *testing.T) {
 	var projResp struct {
 		Project agentproto.Project `json:"project"`
 	}
-	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
+	if err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 
 	mu.Lock()
 	failThreadStart = true
 	mu.Unlock()
-	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
+	if err := cl.Call(ctx, "agent.session.create", map[string]any{
 		"project_id": projResp.Project.ID,
 		"title":      "Should Not Orphan",
 		"auto_title": true,
@@ -1375,7 +1375,7 @@ func TestAgentSessionCreateWithInitialTurnAtomicAndRollback(t *testing.T) {
 		TurnStarted bool                     `json:"turn_started"`
 		TurnID      string                   `json:"turn_id"`
 	}
-	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
+	if err := cl.Call(ctx, "agent.session.create", map[string]any{
 		"project_id": projResp.Project.ID,
 		"title":      "Atomic First Prompt",
 		"auto_title": true,
@@ -1483,7 +1483,7 @@ func TestAgentSessionSettleCascadeRPC(t *testing.T) {
 		SettledIDs []string                 `json:"settled_ids"`
 		Index      agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := cl.Call(ctx, "agent.session.settle", map[string]any{
+	if err := cl.Call(ctx, "agent.session.settle", map[string]any{
 		"session_id":  lineageChild.ID,
 		"session_ids": []string{lineageChild.ID},
 		"settled":     true,
@@ -1496,7 +1496,7 @@ func TestAgentSessionSettleCascadeRPC(t *testing.T) {
 	if got, _, _ := server.agent.FindSession(grandchild.ID); got.SettledAt != nil {
 		t.Fatalf("grandchild should remain unsettled when explicit session_ids=[lineageChild]")
 	}
-	if _, err := cl.Call(ctx, "agent.session.settle", map[string]any{
+	if err := cl.Call(ctx, "agent.session.settle", map[string]any{
 		"session_id": lineageChild.ID,
 		"settled":    false,
 	}, nil); err != nil {
@@ -1509,7 +1509,7 @@ func TestAgentSessionSettleCascadeRPC(t *testing.T) {
 		SettledIDs []string                 `json:"settled_ids"`
 		Index      agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := cl.Call(ctx, "agent.session.settle", map[string]any{
+	if err := cl.Call(ctx, "agent.session.settle", map[string]any{
 		"session_id": parent.ID,
 		"settled":    true,
 	}, &parentResp); err != nil {
@@ -1542,7 +1542,7 @@ func TestAgentSessionSettleCascadeRPC(t *testing.T) {
 		SettledIDs []string                 `json:"settled_ids"`
 		Index      agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := cl.Call(ctx, "agent.session.settle", map[string]any{
+	if err := cl.Call(ctx, "agent.session.settle", map[string]any{
 		"session_id": parent.ID,
 		"settled":    false,
 	}, &reopenResp); err != nil {
@@ -1641,7 +1641,7 @@ func TestAgentSessionFamilyArchiveUnreadUnarchiveRPC(t *testing.T) {
 		UpdatedIDs []string                 `json:"updated_ids"`
 		Index      agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := cl.Call(ctx, "agent.session.unread", map[string]any{
+	if err := cl.Call(ctx, "agent.session.unread", map[string]any{
 		"session_id":  parent.ID,
 		"session_ids": []string{parent.ID, child.ID, manual.ID},
 		"unread":      false,
@@ -1665,7 +1665,7 @@ func TestAgentSessionFamilyArchiveUnreadUnarchiveRPC(t *testing.T) {
 		ArchivedIDs []string                 `json:"archived_ids"`
 		Index       agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := cl.Call(ctx, "agent.session.archive", map[string]any{
+	if err := cl.Call(ctx, "agent.session.archive", map[string]any{
 		"session_id": parent.ID,
 	}, &archResp); err != nil {
 		t.Fatalf("archive parent cascade: %v", err)
@@ -1687,7 +1687,7 @@ func TestAgentSessionFamilyArchiveUnreadUnarchiveRPC(t *testing.T) {
 		UnarchivedIDs []string                 `json:"unarchived_ids"`
 		Index         agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := cl.Call(ctx, "agent.session.unarchive", map[string]any{
+	if err := cl.Call(ctx, "agent.session.unarchive", map[string]any{
 		"session_id":  parent.ID,
 		"session_ids": []string{parent.ID, child.ID, manual.ID},
 	}, &unarchResp); err != nil {

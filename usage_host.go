@@ -135,7 +135,7 @@ func (h *usageHost) ServerLabel(serverID string) string {
 
 func (h *usageHost) CallUsageRPC(ctx context.Context, hostID, method string, params, out any) error {
 	if h.a.gwMgr().HasControlBackendFor(hostID) {
-		_, err := h.a.gwMgr().CallServerNode(ctx, hostID, method, params, out)
+		err := h.a.gwMgr().CallServerNode(ctx, hostID, method, params, out)
 		return err
 	}
 	return hostNotConnectedError{ServerID: hostID}

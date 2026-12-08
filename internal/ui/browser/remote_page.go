@@ -322,7 +322,7 @@ func (p *RemotePage) Close() {
 			return
 		}
 		if pageID != "" {
-			_, _ = client.Call(ctx, "browserhost.command", kongproto.BrowserHostCommandInput{PageID: pageID, Command: kongproto.BrowserHostCmdClose}, nil)
+			_ = client.Call(ctx, "browserhost.command", kongproto.BrowserHostCommandInput{PageID: pageID, Command: kongproto.BrowserHostCmdClose}, nil)
 		}
 		stopCapture(ctx, client, sessionID, leaseID)
 		client.Close(ctx)
@@ -537,7 +537,7 @@ func (r connectResult) release(keepPageID string) {
 		}
 		stopCapture(ctx, r.client, r.start.SessionID, "")
 		if id := r.page.PageID; id != "" && id != keepPageID {
-			_, _ = r.client.Call(ctx, "browserhost.command", kongproto.BrowserHostCommandInput{PageID: id, Command: kongproto.BrowserHostCmdClose}, nil)
+			_ = r.client.Call(ctx, "browserhost.command", kongproto.BrowserHostCommandInput{PageID: id, Command: kongproto.BrowserHostCmdClose}, nil)
 		}
 		r.client.Close(ctx)
 	}()
@@ -563,7 +563,7 @@ func runConnect(job connectJob, host RemotePageHost) connectResult {
 		}
 	}
 	var status kongproto.RemoteHostStatus
-	if _, err := client.Call(ctx, "remotehost.status", map[string]any{}, &status); err != nil {
+	if err := client.Call(ctx, "remotehost.status", map[string]any{}, &status); err != nil {
 		res.failure, res.detail, res.retryable = callFailure(err)
 		return res
 	}
@@ -578,7 +578,7 @@ func runConnect(job connectJob, host RemotePageHost) connectResult {
 	var vd struct {
 		Display kongproto.RemoteHostDisplay `json:"display"`
 	}
-	if _, err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
+	if err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 		"width": job.width, "height": job.height, "hidpi": true,
 	}, &vd); err != nil {
 		res.failure, res.detail, res.retryable = callFailure(err)
@@ -586,7 +586,7 @@ func runConnect(job connectJob, host RemotePageHost) connectResult {
 	}
 	res.display = vd.Display
 	if job.pageID != "" {
-		_, err := client.Call(ctx, "browserhost.command", kongproto.BrowserHostCommandInput{
+		err := client.Call(ctx, "browserhost.command", kongproto.BrowserHostCommandInput{
 			PageID: job.pageID, Command: kongproto.BrowserHostCmdPlace, DisplayID: vd.Display.ID,
 		}, &res.page)
 		if err != nil && !isAPICode(err, kongproto.ErrCodeBrowserHostPageGone) {
@@ -599,7 +599,7 @@ func runConnect(job connectJob, host RemotePageHost) connectResult {
 		}
 	}
 	if job.pageID == "" {
-		if _, err := client.Call(ctx, "browserhost.open", kongproto.BrowserHostOpenInput{
+		if err := client.Call(ctx, "browserhost.open", kongproto.BrowserHostOpenInput{
 			URL: job.wantURL, DisplayID: vd.Display.ID,
 		}, &res.page); err != nil {
 			res.failure, res.detail, res.retryable = callFailure(err)
@@ -607,7 +607,7 @@ func runConnect(job connectJob, host RemotePageHost) connectResult {
 		}
 	}
 	opts := captureOptions(vd.Display, job.hevc && client.SupportsFeature(kongproto.FeatureRemoteHostHEVCV1), client.ResolvedTransport() == "relay")
-	if _, err := client.Call(ctx, "remotehost.capture.start", opts, &res.start); err != nil {
+	if err := client.Call(ctx, "remotehost.capture.start", opts, &res.start); err != nil {
 		res.failure, res.detail, res.retryable = callFailure(err)
 		return res
 	}
@@ -651,9 +651,9 @@ func stopCapture(ctx context.Context, client *kongrpc.Client, sessionID, leaseID
 		return
 	}
 	if leaseID != "" {
-		_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{"session_id": sessionID, "lease_id": leaseID}, nil)
+		_ = client.Call(ctx, "remotehost.control.release", map[string]any{"session_id": sessionID, "lease_id": leaseID}, nil)
 	}
-	_, _ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
+	_ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
 }
 
 // dropCapture forgets the current stream and stops it on the Mac. The page
@@ -687,7 +687,7 @@ func (p *RemotePage) pause() {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
-			_, _ = client.Call(ctx, "browserhost.command", kongproto.BrowserHostCommandInput{PageID: pageID, Command: kongproto.BrowserHostCmdHide}, nil)
+			_ = client.Call(ctx, "browserhost.command", kongproto.BrowserHostCommandInput{PageID: pageID, Command: kongproto.BrowserHostCmdHide}, nil)
 		}()
 	}
 	p.host.InvalidateAllWindows()
@@ -709,7 +709,7 @@ func (p *RemotePage) startPolling(gen uint64) {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
 			var st kongproto.BrowserHostPageState
-			_, err := client.Call(ctx, "browserhost.state", kongproto.BrowserHostStateInput{PageID: pageID}, &st)
+			err := client.Call(ctx, "browserhost.state", kongproto.BrowserHostStateInput{PageID: pageID}, &st)
 			p.host.PostUIUpdate(func() {
 				if gen != p.gen || p.closed {
 					p.pollRunning = false
@@ -762,7 +762,7 @@ func (p *RemotePage) command(in kongproto.BrowserHostCommandInput) {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		var st kongproto.BrowserHostPageState
-		_, err := client.Call(ctx, "browserhost.command", in, &st)
+		err := client.Call(ctx, "browserhost.command", in, &st)
 		p.host.PostUIUpdate(func() {
 			if gen != p.gen || p.closed {
 				return

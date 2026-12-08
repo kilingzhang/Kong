@@ -1,0 +1,492 @@
+//go:build !ios && !android
+
+package kongd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
+)
+
+// rpcRequest is one request as the session layer received it.
+type rpcRequest struct {
+	Method    string
+	NodeID    string
+	Forwarded bool
+	OmitIndex bool
+	Payload   json.RawMessage
+	// Budget is the time the caller still waits, or zero when it sent none.
+	Budget     time.Duration
+	admittedAt time.Time
+}
+
+// handleRPC serves `POST /api/rpc/<method>`: one request on its own stream.
+// The handler's context ends with the caller's budget or when the caller
+// closes the stream, on every hop.
+func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, http.StatusMethodNotAllowed, "POST required"))
+		return
+	}
+	p := principalFromContext(r.Context())
+	if !kongrpc.CheckRequestOrigin(r, s.cfg.WebSocketOriginPatterns) {
+		s.logAdmissionFailure(p, "origin", "cross_site_origin", http.StatusForbidden)
+		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeRefused, http.StatusForbidden, "origin not allowed"))
+		return
+	}
+	if !s.checkAdmission(p) {
+		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeRefused, http.StatusForbidden, "forbidden"))
+		return
+	}
+	req := rpcRequest{
+		Method:     strings.TrimPrefix(r.URL.Path, kongproto.RPCPathPrefix),
+		NodeID:     strings.TrimSpace(r.Header.Get(kongproto.HeaderNode)),
+		Forwarded:  r.Header.Get(kongproto.HeaderForwarded) == "1",
+		OmitIndex:  r.Header.Get(kongproto.HeaderOmitIndex) == "1",
+		admittedAt: time.Now(),
+	}
+	spec, declared := kongproto.LookupMethod(req.Method)
+	if declared {
+		meshconn.SetRequestLane(r.Context(), spec.Lane)
+	}
+	if ms, err := strconv.ParseInt(r.Header.Get(kongproto.HeaderBudgetMs), 10, 64); err == nil && ms > 0 {
+		req.Budget = time.Duration(ms) * time.Millisecond
+	}
+	payload, err := io.ReadAll(io.LimitReader(r.Body, kongproto.MaxRequestBytes+1))
+	if err != nil {
+		writeAPIError(w, kongproto.ErrLinkLost("request body: "+err.Error()))
+		return
+	}
+	if len(payload) > kongproto.MaxRequestBytes {
+		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeTooLarge, http.StatusRequestEntityTooLarge, "request exceeds the size limit"))
+		return
+	}
+	req.Payload = payload
+
+	ctx := r.Context()
+	budget := req.Budget
+	if budget <= 0 && declared {
+		budget = spec.Budget()
+	}
+	if budget > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, budget)
+		defer cancel()
+	}
+	caller := s.lookupClient(r.Header.Get(kongproto.HeaderClient), p)
+
+	if !s.IsLocalNodeID(req.NodeID) {
+		s.transports.peerHub.ForwardRequest(ctx, w, caller, req)
+		return
+	}
+
+	shutdownAfterResponse := false
+	ctx = context.WithValue(ctx, shutdownAfterResponseKey{}, &shutdownAfterResponse)
+	res, apiErr := s.dispatchMethod(ctx, caller, effectivePrincipalForRequest(p, req.Forwarded), req.Method, req.Payload)
+	if apiErr != nil {
+		apiErr = sessionErrorFor(ctx, apiErr)
+		s.logRequestFailure(caller, p, req, "dispatch", apiErr.Code, apiErr.Status)
+		writeAPIError(w, apiErr)
+		return
+	}
+	if len(res) == 0 {
+		res = json.RawMessage("{}")
+	} else {
+		res = stripRedundantIndexForDeltaConn(caller, req, res)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(res)
+	if shutdownAfterResponse {
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		go s.triggerShutdown()
+	}
+}
+
+// sessionErrorFor reports a handler error that came from the request's own
+// deadline or cancel as the transport error it is.
+func sessionErrorFor(ctx context.Context, apiErr *kongproto.APIError) *kongproto.APIError {
+	if ctx.Err() == nil || kongproto.IsTransportErrorCode(apiErr.Code) {
+		return apiErr
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return kongproto.ErrDeadlineExceeded(apiErr.Message)
+	}
+	return &kongproto.APIError{Code: kongproto.ErrCodeCancelled, Status: 499, Message: apiErr.Message}
+}
+
+// writeAPIError writes err as an APIError reply.
+func writeAPIError(w http.ResponseWriter, err error) {
+	apiErr, ok := kongproto.AsAPIError(err)
+	if !ok {
+		apiErr = kongproto.NewAPIError(kongproto.ErrCodeInternal, http.StatusInternalServerError, err.Error())
+	}
+	status := apiErr.Status
+	if status < 400 || status > 599 {
+		status = http.StatusInternalServerError
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(apiErr)
+}
+
+// lookupClient returns the registered client a request names, when the
+// request comes from the same identity that registered it.
+func (s *Server) lookupClient(id string, p kongproto.Principal) *clientState {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cl := s.clients[id]
+	if cl == nil || !s.samePrincipalIdentity(cl.Principal, p) {
+		return nil
+	}
+	return cl
+}
+
+// handleEvents serves `POST /api/events`: it registers the client (or finds
+// it again) and streams its outbox from the client's cursor until the client
+// goes away or opens a newer events stream.
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	p := principalFromContext(r.Context())
+	if !kongrpc.CheckRequestOrigin(r, s.cfg.WebSocketOriginPatterns) {
+		s.logAdmissionFailure(p, "origin", "cross_site_origin", http.StatusForbidden)
+		http.Error(w, "origin not allowed", http.StatusForbidden)
+		return
+	}
+	if !s.checkAdmission(p) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	var open kongproto.EventsOpen
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&open); err != nil || strings.TrimSpace(open.ClientID) == "" || len(open.ClientID) > 128 {
+		s.logEventsFailure(p, "open_decode", "invalid_open")
+		http.Error(w, "invalid events open", http.StatusBadRequest)
+		return
+	}
+	meshconn.SetRequestLane(r.Context(), kongproto.LaneNormal)
+	if open.Info != nil {
+		open.Info.AppInstanceID = boundedAppInstanceID(open.Info.AppInstanceID)
+	}
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stream := &eventsStream{cancel: cancel, done: make(chan struct{})}
+	defer close(stream.done)
+
+	s.mu.Lock()
+	if s.lifecycle.stopping {
+		s.mu.Unlock()
+		http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	if p.PairedClientID != "" && s.transports.pairing != nil {
+		// A pairing can be replaced while this client is opening its stream.
+		if _, ok := s.transports.pairing.pairedCredentialByID(p.PairedClientID); !ok {
+			s.mu.Unlock()
+			http.Error(w, "paired client revoked", http.StatusForbidden)
+			return
+		}
+	}
+	cl := s.clients[open.ClientID]
+	known := cl != nil && s.samePrincipalIdentity(cl.Principal, p)
+	if cl != nil && !known {
+		// Another identity cannot take over a client.
+		s.mu.Unlock()
+		http.Error(w, "client belongs to another caller", http.StatusForbidden)
+		return
+	}
+	pairedID := pairedDeviceCredentialID(p, open.Info)
+	rosterID := s.sharedICloudRosterIDLocked(pairedID)
+	rosterBefore := s.pairedDeviceConnectionsLocked(rosterID)
+	var replaced *eventsStream
+	if !known {
+		cl = newClientState(open.ClientID, p, open.Info, open.Features)
+		s.clients[cl.ID] = cl
+	} else {
+		cl.Principal = p
+		if open.Info != nil {
+			cl.Info = open.Info
+		}
+		cl.setFeatures(open.Features)
+		replaced = cl.stream
+	}
+	if open.Info != nil {
+		cl.RemoteControl = sameUserManagement(p) && open.Info.RemoteControl
+	}
+	cursor := open.Cursor
+	if known && open.Epoch != cl.Epoch {
+		cursor = ^uint64(0) // another incarnation's cursor: start over
+	}
+	start, resumed := cl.out.resume(cursor)
+	cl.stream = stream
+	cl.DisconnectedAt = time.Time{}
+	cl.connectedAt = time.Now()
+	s.lifecycle.sawClient = true
+	s.lifecycle.emptySince = time.Time{}
+	s.broadcastPairedDeviceConnectionsChangeLocked(rosterID, rosterBefore)
+	if known {
+		s.broadcastAllLocked("client_changed", s.clientSummaryLocked(cl))
+	} else {
+		s.broadcastAllLocked("client_joined", s.clientSummaryLocked(cl))
+	}
+	welcome := kongproto.EventsWelcome{
+		Type:       kongproto.EventsFrameWelcome,
+		ClientID:   cl.ID,
+		Epoch:      cl.Epoch,
+		Resumed:    resumed,
+		Seq:        start,
+		InstanceID: s.instanceID,
+		Features:   s.welcomeFeatures(),
+	}
+	s.mu.Unlock()
+	if replaced != nil {
+		replaced.cancel()
+		<-replaced.done
+	}
+
+	s.recordPairedDeviceHello(r, p.PairedClientID, open)
+	if open.Info != nil && strings.EqualFold(strings.TrimSpace(open.Info.Kind), "mesh_peer") && s.transports.peerHub != nil {
+		if peerHostID := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(open.Info.Label), "kongd-peer:")); peerHostID != "" {
+			// It is alive: our own session to it should not wait out a retry.
+			s.transports.peerHub.KickPeer(peerHostID)
+		}
+	}
+
+	err := s.writeEvents(ctx, w, cl, welcome)
+	if err != nil && ctx.Err() == nil {
+		s.logEventsFailure(p, "write", "stream_failed")
+	}
+	s.endEventsStream(cl, stream)
+}
+
+// writeEvents writes the welcome and then the client's events as they come.
+// A client that does not read only slows this stream: its outbox keeps
+// what it can and the sender never waits.
+func (s *Server) writeEvents(ctx context.Context, w http.ResponseWriter, cl *clientState, welcome kongproto.EventsWelcome) error {
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	line, _ := json.Marshal(welcome)
+	if _, err := w.Write(append(line, '\n')); err != nil {
+		return err
+	}
+	if flusher != nil {
+		flusher.Flush()
+	}
+	resetFrame, _ := json.Marshal(kongproto.EventsReset{Type: kongproto.EventsFrameReset})
+	resetFrame = append(resetFrame, '\n')
+	after := welcome.Seq
+	for {
+		frames, last, reset := cl.out.next(after)
+		if reset {
+			if _, err := w.Write(resetFrame); err != nil {
+				return err
+			}
+		}
+		for _, f := range frames {
+			if _, err := w.Write(f); err != nil {
+				return err
+			}
+		}
+		if (reset || len(frames) > 0) && flusher != nil {
+			flusher.Flush()
+		}
+		after = last
+		cl.out.markWritten(last)
+		if cl.out.pending(after) {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-cl.out.wake:
+		}
+	}
+}
+
+// endEventsStream records that a client's events stream ended. The client
+// stays registered for its grace period so a reopened stream resumes.
+func (s *Server) endEventsStream(cl *clientState, stream *eventsStream) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cl.stream != stream {
+		return
+	}
+	rosterID := s.sharedICloudRosterIDLocked(pairedDeviceCredentialID(cl.Principal, cl.Info))
+	rosterBefore := s.pairedDeviceConnectionsLocked(rosterID)
+	cl.stream = nil
+	if s.clients[cl.ID] != cl {
+		return
+	}
+	cl.DisconnectedAt = time.Now()
+	s.broadcastPairedDeviceConnectionsChangeLocked(rosterID, rosterBefore)
+	s.failClientCommandsLocked(cl.ID)
+	s.broadcastAllLocked("client_changed", s.clientSummaryLocked(cl))
+}
+
+// closeClient ends a client at its own request.
+func (s *Server) closeClient(cl *clientState) {
+	if cl == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.clients[cl.ID] != cl {
+		s.mu.Unlock()
+		return
+	}
+	stream := s.removeClientLocked(cl)
+	s.mu.Unlock()
+	s.releaseClient(cl, stream)
+}
+
+// removeClientLocked unregisters a client and returns its events stream for
+// the caller to end once s.mu is released.
+func (s *Server) removeClientLocked(cl *clientState) *eventsStream {
+	rosterID := s.sharedICloudRosterIDLocked(pairedDeviceCredentialID(cl.Principal, cl.Info))
+	rosterBefore := s.pairedDeviceConnectionsLocked(rosterID)
+	stream := cl.stream
+	cl.stream = nil
+	delete(s.clients, cl.ID)
+	if len(s.clients) == 0 {
+		s.lifecycle.emptySince = time.Now()
+	}
+	s.broadcastPairedDeviceConnectionsChangeLocked(rosterID, rosterBefore)
+	s.failClientCommandsLocked(cl.ID)
+	s.broadcastAllLocked("client_left", map[string]any{"client_id": cl.ID})
+	return stream
+}
+
+// releaseClient drops what a removed client held: its events stream and its
+// session subscriptions here and on peers.
+func (s *Server) releaseClient(cl *clientState, stream *eventsStream) {
+	if stream != nil {
+		stream.cancel()
+	}
+	s.detachAllAgentSessions(cl)
+	if s.transports.peerHub != nil {
+		s.transports.peerHub.DetachAllForClient(cl)
+	}
+}
+
+func (s *Server) shouldExitEmptyLocked(now time.Time) bool {
+	if !s.cfg.ExitEmpty || len(s.clients) > 0 {
+		return false
+	}
+	policy := s.exitEmptyPolicy()
+	if s.lifecycle.sawClient {
+		return !s.lifecycle.emptySince.IsZero() && now.Sub(s.lifecycle.emptySince) >= policy.cleanEmptyGrace
+	}
+	return !s.lifecycle.listenStartedAt.IsZero() && now.Sub(s.lifecycle.listenStartedAt) >= policy.startupGrace
+}
+
+func (s *Server) reapExpired() {
+	s.tickets.prune()
+	if s.remoteHost != nil {
+		s.remoteHost.Reap()
+	}
+	s.mu.Lock()
+	now := time.Now()
+	var expired []*clientState
+	for _, cl := range s.clients {
+		if !cl.connected() && !cl.DisconnectedAt.IsZero() && now.Sub(cl.DisconnectedAt) >= s.reconnectGracePeriodFor(cl) {
+			s.removeClientLocked(cl)
+			expired = append(expired, cl)
+		}
+	}
+	shouldExit := s.shouldExitEmptyLocked(now)
+	s.mu.Unlock()
+	for _, cl := range expired {
+		s.releaseClient(cl, nil)
+	}
+	if shouldExit {
+		s.triggerShutdown()
+	}
+}
+
+// welcomeFeatures lists what this server build and host can actually do. The
+// remoteHost entries appear only when the native desktop backend is present, so a
+// client can hide desktop sharing instead of failing at the first call.
+func (s *Server) welcomeFeatures() []string {
+	features := []string{
+		"reverse_rpc", "data_tickets", "hosts_overlay", "workspace_fs",
+		kongproto.FeatureAgentIndexDelta, kongproto.FeatureOmitMutationIndex, kongproto.FeatureMeshRouting,
+	}
+	if s.remoteHost != nil {
+		features = append(features, kongproto.FeatureRemoteHostV1, kongproto.FeatureRemoteHostPermissionsV1)
+	}
+	if s.remoteHost != nil && s.remoteHost.NativeAvailable() {
+		features = append(features,
+			kongproto.FeatureRemoteHostStreamV1, kongproto.FeatureRemoteHostInputV1,
+			kongproto.FeatureRemoteHostHEVCV1, kongproto.FeatureRemoteHostIrohRTPV1)
+		if runtime.GOOS == "darwin" {
+			// Only the macOS app hosts pages for other devices to stream.
+			features = append(features, kongproto.FeatureBrowserHostV1)
+		}
+	}
+	return features
+}
+
+// flushClientEvents waits, up to ctx, until every connected client's events
+// stream has written what is in its outbox now.
+func (s *Server) flushClientEvents(ctx context.Context, clients []*clientState) {
+	for _, cl := range clients {
+		cl.out.waitWritten(ctx)
+	}
+}
+
+// connectedClientsLocked lists the clients with an events stream.
+func (s *Server) connectedClientsLocked() []*clientState {
+	var out []*clientState
+	for _, cl := range s.clients {
+		if cl.connected() {
+			out = append(out, cl)
+		}
+	}
+	return out
+}
+
+// effectivePrincipalForRequest enforces the two-tier cross-hop privilege boundary:
+// any forwarded request executes strictly as PrincipalExternal, never inheriting
+// local same-UID peer_credentials on the target host (even over SSH unix forwarding).
+func effectivePrincipalForRequest(connPrincipal kongproto.Principal, forwarded bool) kongproto.Principal {
+	if !forwarded {
+		return connPrincipal
+	}
+	pairedID := connPrincipal.PairedClientID
+	if pairedID == "" {
+		pairedID = "mesh:forwarded"
+	}
+	return kongproto.Principal{
+		Kind:           kongproto.PrincipalKindExternal,
+		Admission:      kongproto.AdmissionPairedBearer,
+		Transport:      "mesh_forward",
+		Path:           "mesh_forward",
+		Display:        connPrincipal.Display,
+		PairedClientID: pairedID,
+	}
+}
+
+func (s *Server) logEventsFailure(p kongproto.Principal, stage, reason string) {
+	fields := controlConnectionFields(p, stage, reason)
+	logServerDiagnostic(s.logger, "control_rpc", "events_failed", fields)
+}

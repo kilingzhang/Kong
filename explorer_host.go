@@ -78,13 +78,13 @@ func (h *explorerHost) CanOpenInLocalHostShell(serverID string) bool {
 	return h.a.gwMgr().CanOpenInLocalHostShell(serverID)
 }
 
-func (h *explorerHost) CallServerNode(ctx context.Context, serverID, method string, in, out any) (uint64, error) {
+func (h *explorerHost) CallServerNode(ctx context.Context, serverID, method string, in, out any) error {
 	return h.a.gwMgr().CallServerNode(ctx, serverID, method, in, out)
 }
 
 func (h *explorerHost) PreviewNodeCaller(serverID string) previewfs.CallFunc {
 	return func(ctx context.Context, method string, in, out any) error {
-		_, err := h.a.gwMgr().CallServerNode(ctx, serverID, method, in, out)
+		err := h.a.gwMgr().CallServerNode(ctx, serverID, method, in, out)
 		return err
 	}
 }

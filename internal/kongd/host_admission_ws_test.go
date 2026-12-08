@@ -9,7 +9,6 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -154,7 +153,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 	var seededTerm struct {
 		ID string `json:"id"`
 	}
-	if _, err := localCli.Call(ctx, "terminal.create", map[string]any{
+	if err := localCli.Call(ctx, "terminal.create", map[string]any{
 		"cwd":     dir,
 		"cols":    80,
 		"rows":    24,
@@ -318,81 +317,38 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 	}
 }
 
-func TestCSWSHOriginValidationAndDeflateNegotiation(t *testing.T) {
+func TestSessionRejectsCrossSiteOrigin(t *testing.T) {
 	srv, _, _ := startPhase1TestServer(t, daemonctl.Config{
 		ExtraListeners:          []string{"tcp://127.0.0.1:0"},
 		WebSocketOriginPatterns: []string{"*.trusted.example"},
 		AllowAnonymous:          true,
 	})
-	tcpEP := findTCPListenerEndpoint(t, srv)
-	tcpAddr := strings.TrimPrefix(tcpEP, "tcp://")
+	base := "http://" + strings.TrimPrefix(findTCPListenerEndpoint(t, srv), "tcp://")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	dialRaw := func(ctx context.Context) (net.Conn, error) {
-		return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", tcpAddr)
+	evil := http.Header{"Origin": {"https://evil.attacker.invalid"}}
+	if status, _ := postTestRPC(t, nil, base, "", "", "help.all", nil, evil); status != http.StatusForbidden {
+		t.Fatalf("cross-site request: status %d, want 403", status)
+	}
+	good := http.Header{"Origin": {"https://dev.trusted.example"}}
+	if status, body := postTestRPC(t, nil, base, "", "", "help.all", nil, good); status != http.StatusOK || len(body) < 100 {
+		t.Fatalf("allowed origin: status %d, body %d bytes", status, len(body))
+	}
+	if status, _ := postTestRPC(t, nil, base, "", "", "help.all", nil, nil); status != http.StatusOK {
+		t.Fatalf("native client without an origin: status %d", status)
 	}
 
-	// 1. Cross-site Origin must be rejected with 403.
-	evilHdr := http.Header{}
-	evilHdr.Set("Origin", "https://evil.attacker.invalid")
-	if _, err := kongrpc.DialWebSocketWithOptions(ctx, dialRaw, "/api/control", kongrpc.WsDialOptions{
-		Host:        tcpAddr,
-		Headers:     evilHdr,
-		Subprotocol: kongproto.ControlProtocol,
-	}); err == nil || !strings.Contains(err.Error(), "403") {
-		t.Fatalf("expected 403 CSWSH rejection for evil Origin, got %v", err)
-	}
-
-	// 2. Pattern-whitelisted Origin + permessage-deflate negotiation succeeds and round-trips compressed JSON!
-	goodHdr := http.Header{}
-	goodHdr.Set("Origin", "https://dev.trusted.example")
-	ws, err := kongrpc.DialWebSocketWithOptions(ctx, dialRaw, "/api/control", kongrpc.WsDialOptions{
-		Host:        tcpAddr,
-		Headers:     goodHdr,
-		Subprotocol: kongproto.ControlProtocol,
-	})
+	req, err := http.NewRequest(http.MethodPost, base+kongproto.EventsPath, strings.NewReader(`{"client_id":"client:evil"}`))
 	if err != nil {
-		t.Fatalf("expected allowed Origin + deflate upgrade to succeed, got %v", err)
+		t.Fatal(err)
 	}
-	defer ws.ForceClose()
-
-	// Perform handshake + large help.all call over deflated WebSocket.
-	rev := kongproto.CurrentAPIRevision
-	minRev := kongproto.MinAPIRevision
-	hello := kongproto.HelloMessage{
-		Type:           "hello",
-		Protocol:       kongproto.ControlProtocol,
-		APIRevision:    &rev,
-		APIMinRevision: &minRev,
-		ClientInfo: &kongproto.ClientSelfInfo{
-			Name: "deflate-test",
-			Kind: "cli",
-		},
-	}
-	b, _ := json.Marshal(hello)
-	if err := ws.WriteText(b); err != nil {
-		t.Fatalf("write hello: %v", err)
-	}
-	if _, _, err := ws.ReadMessage(); err != nil {
-		t.Fatalf("read welcome: %v", err)
-	}
-	reqBytes, _ := json.Marshal(kongproto.RequestMessage{
-		Type:   "request",
-		ID:     "req-help",
-		Method: "help.all",
-	})
-	if err := ws.WriteText(reqBytes); err != nil {
-		t.Fatalf("write help.all: %v", err)
-	}
-	_, respBytes, err := ws.ReadMessage()
+	req.Header.Set("Origin", "https://evil.attacker.invalid")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("read compressed help.all response: %v", err)
+		t.Fatal(err)
 	}
-	var resp kongproto.ResponseMessage
-	if err := json.Unmarshal(respBytes, &resp); err != nil || resp.Error != nil {
-		t.Fatalf("invalid help.all response after inflate: err=%v apiErr=%v", err, resp.Error)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-site events stream: status %d, want 403", resp.StatusCode)
 	}
 }
 
@@ -421,43 +377,20 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 	}
 	defer cliA.Close(ctx)
 
-	// Use raw WSConn for Client B so we can delay client.reply until after Client C attempts a hijack!
-	dialUnix := func(ctx context.Context) (net.Conn, error) {
-		return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", sock)
-	}
-	wsB, err := kongrpc.DialWebSocketWithOptions(ctx, dialUnix, "/api/control", kongrpc.WsDialOptions{
-		Host:        "localhost",
-		Subprotocol: kongproto.ControlProtocol,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer wsB.ForceClose()
-
-	rev := kongproto.CurrentAPIRevision
-	minRev := kongproto.MinAPIRevision
-	helloB, _ := json.Marshal(kongproto.HelloMessage{
-		Type:           "hello",
-		Protocol:       kongproto.ControlProtocol,
-		APIRevision:    &rev,
-		APIMinRevision: &minRev,
-		ClientInfo: &kongproto.ClientSelfInfo{
+	// Client B speaks the protocol by hand so it can hold its reply until
+	// client C has tried to answer in its place.
+	unixHC := unixHTTPClient(sock)
+	evB, status := openTestEvents(t, unixHC, "http://localhost", "", kongproto.EventsOpen{
+		ClientID: "client:ui-with-rc",
+		Info: &kongproto.ClientSelfInfo{
 			Name:          "ui-with-rc",
 			Kind:          "app",
 			Actions:       []string{"echo"},
 			RemoteControl: true,
 		},
 	})
-	if err := wsB.WriteText(helloB); err != nil {
-		t.Fatal(err)
-	}
-	_, welcomeBytesB, err := wsB.ReadMessage()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var welcomeB kongproto.WelcomeMessage
-	if err := json.Unmarshal(welcomeBytesB, &welcomeB); err != nil || welcomeB.Client == nil {
-		t.Fatalf("welcomeB: %v", err)
+	if evB == nil {
+		t.Fatalf("open client B: status %d", status)
 	}
 
 	// Client C: remote paired bystander/attacker connection over TCP.
@@ -490,14 +423,14 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 		t.Fatalf("expected RemoteControl rejection on cliA, got %v", err)
 	}
 
-	// 2. Start client.perform against wsB, verify cliC cannot spoof client.reply!
+	// 2. Start client.perform against B, verify cliC cannot spoof client.reply.
 	performDone := make(chan struct {
 		raw json.RawMessage
 		err error
 	}, 1)
 	go func() {
 		raw, pErr := cliC.CallRaw(ctx, "client.perform", kongproto.ClientPerformInput{
-			ClientID: welcomeB.Client.ID,
+			ClientID: evB.welcome.ClientID,
 			Action:   "echo",
 		})
 		performDone <- struct {
@@ -507,41 +440,24 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 	}()
 
 	var reqEv kongproto.ClientPerformEvent
-	for {
-		_, rawB, rErr := wsB.ReadMessage()
-		if rErr != nil {
-			t.Fatalf("wsB read event: %v", rErr)
-		}
-		var ev kongproto.EventMessage
-		if json.Unmarshal(rawB, &ev) == nil && ev.Payload.Type == "client_perform_requested" {
-			if err := json.Unmarshal(ev.Payload.Payload, &reqEv); err != nil {
-				t.Fatal(err)
-			}
-			break
-		}
+	if err := json.Unmarshal(evB.next(t, "client_perform_requested").Payload.Payload, &reqEv); err != nil {
+		t.Fatal(err)
 	}
 
-	// Bystander cliC attempts to hijack reply using reqEv.RequestID -> MUST fail!
+	// Bystander cliC attempts to hijack the reply: it must fail.
 	if _, err := cliC.CallRaw(ctx, "client.reply", kongproto.ClientReplyInput{
 		RequestID: reqEv.RequestID,
 		Result:    json.RawMessage(`"hijacked"`),
 	}); err == nil {
-		t.Fatal("expected spoofed client.reply from wrong connection to fail")
+		t.Fatal("expected spoofed client.reply from another client to fail")
 	}
 
-	// Legitimate wsB replies -> succeeds!
-	replyPayload, _ := json.Marshal(kongproto.ClientReplyInput{
+	// B answers as itself and the caller gets B's answer.
+	if status, body := postTestRPC(t, unixHC, "http://localhost", "", evB.welcome.ClientID, "client.reply", kongproto.ClientReplyInput{
 		RequestID: reqEv.RequestID,
 		Result:    json.RawMessage(`"authentic"`),
-	})
-	replyReq, _ := json.Marshal(kongproto.RequestMessage{
-		Type:    "request",
-		ID:      "reply-1",
-		Method:  "client.reply",
-		Payload: replyPayload,
-	})
-	if err := wsB.WriteText(replyReq); err != nil {
-		t.Fatalf("wsB write reply: %v", err)
+	}, nil); status != http.StatusOK {
+		t.Fatalf("B reply: status %d, body %s", status, body)
 	}
 
 	res := <-performDone
@@ -678,11 +594,11 @@ func TestRemoteWorkspaceFSAndGitMethods(t *testing.T) {
 
 	// 1. fs.mkdir + fs.list
 	var mkdirOut map[string]any
-	if _, err := cli.Call(ctx, "fs.mkdir", kongrpc.FSMkdirInput{Path: filepath.Join(wsDir, "sub", "nested")}, &mkdirOut); err != nil {
+	if err := cli.Call(ctx, "fs.mkdir", kongrpc.FSMkdirInput{Path: filepath.Join(wsDir, "sub", "nested")}, &mkdirOut); err != nil {
 		t.Fatalf("fs.mkdir: %v", err)
 	}
 	var listOut kongrpc.FSListOutput
-	if _, err := cli.Call(ctx, "fs.list", kongrpc.FSListInput{Path: wsDir, IncludeHidden: false}, &listOut); err != nil {
+	if err := cli.Call(ctx, "fs.list", kongrpc.FSListInput{Path: wsDir, IncludeHidden: false}, &listOut); err != nil {
 		t.Fatalf("fs.list: %v", err)
 	}
 	if len(listOut.Entries) != 3 || !listOut.Entries[0].IsDir || listOut.Entries[0].Name != "sub" {
@@ -691,7 +607,7 @@ func TestRemoteWorkspaceFSAndGitMethods(t *testing.T) {
 
 	// 2. fs.stat + fs.read
 	var statSQL kongrpc.FSStatOutput
-	if _, err := cli.Call(ctx, "fs.stat", kongrpc.FSStatInput{Path: sqlitePath}, &statSQL); err != nil {
+	if err := cli.Call(ctx, "fs.stat", kongrpc.FSStatInput{Path: sqlitePath}, &statSQL); err != nil {
 		t.Fatalf("fs.stat sqlite: %v", err)
 	}
 	if statSQL.Kind != "sqlite" {
@@ -699,7 +615,7 @@ func TestRemoteWorkspaceFSAndGitMethods(t *testing.T) {
 	}
 
 	var readOut kongrpc.FSReadOutput
-	if _, err := cli.Call(ctx, "fs.read", kongrpc.FSReadInput{Path: readmePath, Limit: 64}, &readOut); err != nil {
+	if err := cli.Call(ctx, "fs.read", kongrpc.FSReadInput{Path: readmePath, Limit: 64}, &readOut); err != nil {
 		t.Fatalf("fs.read: %v", err)
 	}
 	if !strings.Contains(readOut.Content, "Modified line") || !readOut.EOF {
@@ -708,7 +624,7 @@ func TestRemoteWorkspaceFSAndGitMethods(t *testing.T) {
 
 	// 3. fs.git_info + fs.git_diff
 	var gitInfo kongrpc.FSGitInfoOutput
-	if _, err := cli.Call(ctx, "fs.git_info", kongrpc.FSGitInfoInput{Path: readmePath}, &gitInfo); err != nil {
+	if err := cli.Call(ctx, "fs.git_info", kongrpc.FSGitInfoInput{Path: readmePath}, &gitInfo); err != nil {
 		t.Fatalf("fs.git_info: %v", err)
 	}
 	if !gitInfo.IsRepo || gitInfo.Branch != "main" || len(gitInfo.Files) == 0 {
@@ -716,7 +632,7 @@ func TestRemoteWorkspaceFSAndGitMethods(t *testing.T) {
 	}
 
 	var gitDiff kongrpc.FSGitDiffOutput
-	if _, err := cli.Call(ctx, "fs.git_diff", kongrpc.FSGitDiffInput{Path: wsDir, File: readmePath}, &gitDiff); err != nil {
+	if err := cli.Call(ctx, "fs.git_diff", kongrpc.FSGitDiffInput{Path: wsDir, File: readmePath}, &gitDiff); err != nil {
 		t.Fatalf("fs.git_diff: %v", err)
 	}
 	if !strings.Contains(gitDiff.Diff, "+Modified line") {
@@ -725,7 +641,7 @@ func TestRemoteWorkspaceFSAndGitMethods(t *testing.T) {
 
 	// 4. fs.upload_attachment (2 chunks)
 	var up1, up2 kongrpc.FSUploadAttachmentOutput
-	if _, err := cli.Call(ctx, "fs.upload_attachment", kongrpc.FSUploadAttachmentInput{
+	if err := cli.Call(ctx, "fs.upload_attachment", kongrpc.FSUploadAttachmentInput{
 		Filename: "notes.txt",
 		DataB64:  base64.StdEncoding.EncodeToString([]byte("chunk-1-")),
 		Offset:   0,
@@ -733,7 +649,7 @@ func TestRemoteWorkspaceFSAndGitMethods(t *testing.T) {
 	}, &up1); err != nil {
 		t.Fatalf("upload chunk 1: %v", err)
 	}
-	if _, err := cli.Call(ctx, "fs.upload_attachment", kongrpc.FSUploadAttachmentInput{
+	if err := cli.Call(ctx, "fs.upload_attachment", kongrpc.FSUploadAttachmentInput{
 		UploadID: up1.UploadID,
 		Filename: "notes.txt",
 		DataB64:  base64.StdEncoding.EncodeToString([]byte("chunk-2")),

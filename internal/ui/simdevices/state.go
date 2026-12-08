@@ -325,7 +325,7 @@ func (c *Controller) EnsureStateLoaded(serverID string, force bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var snap kongproto.ServiceState
-		_, err := c.host.CallServerNode(ctx, sid, "device.state", nil, &snap)
+		err := c.host.CallServerNode(ctx, sid, "device.state", nil, &snap)
 		c.host.PostUIUpdate(func() {
 			cur := c.ensureServerState(sid)
 			cur.loading = false
@@ -370,7 +370,7 @@ func (c *Controller) refreshListAsync(serverID string, in kongproto.ListInput) {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var snap kongproto.ServiceState
-		_, err := c.host.CallServerNode(ctx, sid, "device.list", in, &snap)
+		err := c.host.CallServerNode(ctx, sid, "device.list", in, &snap)
 		c.host.PostUIUpdate(func() {
 			cur := c.ensureServerState(sid)
 			if cur.pendingOp == op {
@@ -406,7 +406,7 @@ func (c *Controller) configureAsync(serverID, kind string, in kongproto.Configur
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		var snap kongproto.ServiceState
-		_, err := c.host.CallServerNode(ctx, sid, "device.configure", in, &snap)
+		err := c.host.CallServerNode(ctx, sid, "device.configure", in, &snap)
 		c.host.PostUIUpdate(func() {
 			cur := c.ensureServerState(sid)
 			if cur.pendingOp == kind {
@@ -446,7 +446,7 @@ func (c *Controller) openForSurfaceAsync(title *string, view *SurfaceViewerState
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
 		var sess kongproto.DeviceSession
-		_, err := c.host.CallServerNode(ctx, sid, "device.open", kongproto.OpenInput{
+		err := c.host.CallServerNode(ctx, sid, "device.open", kongproto.OpenInput{
 			ThreadID: threadID,
 			HostID:   dev.HostID,
 			DeviceID: dev.ID,
@@ -494,7 +494,7 @@ func (c *Controller) closeSessionAsync(serverID, threadID, hostID, deviceID stri
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_, err := c.host.CallServerNode(ctx, sid, "device.close", kongproto.CloseInput{
+		err := c.host.CallServerNode(ctx, sid, "device.close", kongproto.CloseInput{
 			ThreadID: threadID,
 			HostID:   hostID,
 			DeviceID: deviceID,
@@ -531,7 +531,7 @@ func (c *Controller) RefreshDetailAsync(serverID, hostID, deviceID string, force
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var det kongproto.DeviceDetail
-		_, err := c.host.CallServerNode(ctx, sid, "device.detail", kongproto.DetailInput{HostID: hostID, DeviceID: deviceID}, &det)
+		err := c.host.CallServerNode(ctx, sid, "device.detail", kongproto.DetailInput{HostID: hostID, DeviceID: deviceID}, &det)
 		c.host.PostUIUpdate(func() {
 			cur := c.ensureServerState(sid)
 			cur.detailLoading[key] = false
@@ -566,7 +566,7 @@ func (c *Controller) runActionAsync(serverID, hostID, deviceID string, in kongpr
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		var det kongproto.DeviceDetail
-		_, err := c.host.CallServerNode(ctx, sid, "device.action", in, &det)
+		err := c.host.CallServerNode(ctx, sid, "device.action", in, &det)
 		c.host.PostUIUpdate(func() {
 			cur := c.ensureServerState(sid)
 			cur.actionBusy[key] = false
@@ -604,7 +604,7 @@ func (c *Controller) saveScreenshotAsync(serverID, hostID, deviceID, deviceName 
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 		var out kongproto.ScreenshotOutput
-		_, err := c.host.CallServerNode(ctx, sid, "device.screenshot", kongproto.ScreenshotInput{HostID: hostID, DeviceID: deviceID}, &out)
+		err := c.host.CallServerNode(ctx, sid, "device.screenshot", kongproto.ScreenshotInput{HostID: hostID, DeviceID: deviceID}, &out)
 		var savedPath string
 		if err == nil {
 			pngBytes, decErr := base64.StdEncoding.DecodeString(out.Data)

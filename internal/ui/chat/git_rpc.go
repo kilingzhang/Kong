@@ -179,7 +179,7 @@ func (a *Controller) AgentGitSummaryForServer(serverID, rootPath, baseRef string
 			var out kongrpc.FSGitSummaryOutput
 			var err error
 			if a.gwMgr.HasControlBackendFor(sid) {
-				_, err = a.gwMgr.CallServerNode(ctx, sid, "fs.git_summary", kongrpc.FSGitSummaryInput{Path: cleanRoot, BaseRef: base}, &out)
+				err = a.gwMgr.CallServerNode(ctx, sid, "fs.git_summary", kongrpc.FSGitSummaryInput{Path: cleanRoot, BaseRef: base}, &out)
 			} else {
 				err = errors.New("host disconnected")
 			}
@@ -279,7 +279,7 @@ func (a *Controller) FetchGitBranchesForServer(serverID, rootPath string, done f
 		var out kongrpc.FSGitBranchesOutput
 		var err error
 		if a.gwMgr.HasControlBackendFor(sid) {
-			_, err = a.gwMgr.CallServerNode(ctx, sid, "fs.git_branches", kongrpc.FSGitBranchesInput{Path: cleanRoot}, &out)
+			err = a.gwMgr.CallServerNode(ctx, sid, "fs.git_branches", kongrpc.FSGitBranchesInput{Path: cleanRoot}, &out)
 		} else {
 			err = errors.New("host disconnected")
 		}
@@ -314,7 +314,7 @@ func (a *Controller) CheckoutGitBranchForServer(serverID string, in kongrpc.FSGi
 		var out kongrpc.FSGitCheckoutOutput
 		var err error
 		if a.gwMgr.HasControlBackendFor(sid) {
-			_, err = a.gwMgr.CallServerNode(ctx, sid, "fs.git_checkout", in, &out)
+			err = a.gwMgr.CallServerNode(ctx, sid, "fs.git_checkout", in, &out)
 		} else {
 			err = errors.New("host disconnected")
 		}
@@ -353,7 +353,7 @@ func (a *Controller) ExecGitActionForServer(serverID string, in kongrpc.FSGitAct
 		var out kongrpc.FSGitActionOutput
 		var err error
 		if a.gwMgr.HasControlBackendFor(sid) {
-			_, err = a.gwMgr.CallServerNode(ctx, sid, "fs.git_action", in, &out)
+			err = a.gwMgr.CallServerNode(ctx, sid, "fs.git_action", in, &out)
 		} else {
 			err = errors.New("host disconnected")
 		}
@@ -388,7 +388,7 @@ func (a *Controller) FetchGitDiffForServer(serverID string, in kongrpc.FSGitDiff
 		var out kongrpc.FSGitDiffOutput
 		var err error
 		if a.gwMgr.HasControlBackendFor(sid) {
-			_, err = a.gwMgr.CallServerNode(ctx, sid, "fs.git_diff", in, &out)
+			err = a.gwMgr.CallServerNode(ctx, sid, "fs.git_diff", in, &out)
 		} else {
 			err = errors.New("host disconnected")
 		}

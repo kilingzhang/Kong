@@ -382,7 +382,7 @@ func TestRemoteExecCLIRunsOnAnotherKongdDevice(t *testing.T) {
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) && !online {
 			var list kongrpc.MeshNodesListOutput
-			if _, err := probe.cli.Call(ctx, "mesh.nodes.list", struct{}{}, &list); err == nil {
+			if err := probe.cli.Call(ctx, "mesh.nodes.list", struct{}{}, &list); err == nil {
 				for _, node := range list.Nodes {
 					if node.ID == probe.peerID && node.Online {
 						online = true

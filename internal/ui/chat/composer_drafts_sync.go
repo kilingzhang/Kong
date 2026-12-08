@@ -142,9 +142,9 @@ func (a *Controller) sendComposerDraftRPCMutations(ctx context.Context, ops []co
 		callCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		var err error
 		if op.put {
-			_, _, err = a.gwMgr.CallNodeRaw(callCtx, op.nodeID, "draft.put", map[string]any{"draft": op.Draft})
+			_, err = a.gwMgr.CallNodeRaw(callCtx, op.nodeID, "draft.put", map[string]any{"draft": op.Draft})
 		} else {
-			_, _, err = a.gwMgr.CallNodeRaw(callCtx, op.nodeID, "draft.delete", map[string]any{"key": op.Key})
+			_, err = a.gwMgr.CallNodeRaw(callCtx, op.nodeID, "draft.delete", map[string]any{"key": op.Key})
 		}
 		cancel()
 		a.finishComposerDraftRPCMutation(op.qualifiedKey, op.put, err != nil)

@@ -68,12 +68,11 @@ func tryLiveRemoteHostDoctor(ctx context.Context, cfg daemonctl.Config) (kongpro
 	defer cancel()
 
 	cli, err := kongrpc.ConnectControl(probeCtx, kongrpc.ClientOptions{
-		Config:            cfg,
-		Endpoint:          "unix://" + sock,
-		ClientLabel:       "kong-inspect",
-		ClientKind:        "cli",
-		KeepAliveInterval: -1,
-		AutoStart:         false,
+		Config:      cfg,
+		Endpoint:    "unix://" + sock,
+		ClientLabel: "kong-inspect",
+		ClientKind:  "cli",
+		AutoStart:   false,
 	})
 	if err != nil {
 		return kongproto.RemoteHostDoctorReport{}, false
@@ -81,7 +80,7 @@ func tryLiveRemoteHostDoctor(ctx context.Context, cfg daemonctl.Config) (kongpro
 	defer cli.Close(context.Background())
 
 	var rep kongproto.RemoteHostDoctorReport
-	if _, err := cli.Call(probeCtx, "remotehost.doctor", nil, &rep); err != nil {
+	if err := cli.Call(probeCtx, "remotehost.doctor", nil, &rep); err != nil {
 		return kongproto.RemoteHostDoctorReport{}, false
 	}
 	return rep, true

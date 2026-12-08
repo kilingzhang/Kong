@@ -63,7 +63,7 @@ func (r *Controller) remoteDesktopRunWindowAction(pid int, windowID uint32, acti
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_, err := meta.client.Call(ctx, "remotehost.window.action", map[string]any{
+		err := meta.client.Call(ctx, "remotehost.window.action", map[string]any{
 			"pid": pid, "window_id": windowID, "action": action,
 		}, nil)
 		cancel()
@@ -119,7 +119,7 @@ func (r *Controller) remoteDesktopRestoreAppWindows(showToast bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = client.Call(ctx, "remotehost.window.restore", map[string]any{}, nil)
+		_ = client.Call(ctx, "remotehost.window.restore", map[string]any{}, nil)
 	}()
 }
 
@@ -342,12 +342,12 @@ func (r *Controller) remoteDesktopTakeLosslessSnapshot() {
 			var out struct {
 				PNG []byte `json:"png"`
 			}
-			_, err := client.Call(ctx, "remotehost.window.snapshot", map[string]any{
+			err := client.Call(ctx, "remotehost.window.snapshot", map[string]any{
 				"window_id": wid,
 			}, &out)
 			if err != nil {
 				// Graceful fallback for older hosts without remotehost.window.snapshot.
-				_, fbErr := client.Call(ctx, "remotehost.window.action", map[string]any{
+				fbErr := client.Call(ctx, "remotehost.window.action", map[string]any{
 					"pid":       pid,
 					"window_id": wid,
 					"action":    "snapshot",
@@ -559,7 +559,7 @@ func (r *Controller) sendMobilePiPSnapshot(st *remoteDesktopState, hostLabel str
 			var out struct {
 				PNG []byte `json:"png"`
 			}
-			if _, err := client.Call(ctx, "remotehost.window.snapshot", map[string]any{"window_id": winID}, &out); err == nil {
+			if err := client.Call(ctx, "remotehost.window.snapshot", map[string]any{"window_id": winID}, &out); err == nil {
 				pngBytes = out.PNG
 			}
 		} else if target.Kind != "" {
@@ -570,10 +570,10 @@ func (r *Controller) sendMobilePiPSnapshot(st *remoteDesktopState, hostLabel str
 				Preset: "snapshot",
 			}
 			var res kongproto.RemoteHostStartResult
-			if _, err := client.Call(ctx, "remotehost.capture.start", opts, &res); err == nil && res.SessionID != "" {
+			if err := client.Call(ctx, "remotehost.capture.start", opts, &res); err == nil && res.SessionID != "" {
 				defer func() {
 					sCtx, sCancel := context.WithTimeout(context.Background(), 2*time.Second)
-					_, _ = client.Call(sCtx, "remotehost.capture.stop", map[string]any{"session_id": res.SessionID}, nil)
+					_ = client.Call(sCtx, "remotehost.capture.stop", map[string]any{"session_id": res.SessionID}, nil)
 					sCancel()
 				}()
 				if stream, dErr := client.DialHostStream(ctx, res.SessionID, res.Ticket); dErr == nil {

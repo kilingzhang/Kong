@@ -247,7 +247,7 @@ func (a *Controller) agentGitBranchForServer(serverID, rootPath string) (string,
 				if a.gwMgr.HasControlBackendFor(sid) {
 					ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 					var info kongrpc.FSGitInfoOutput
-					_, err := a.gwMgr.CallServerNode(ctx, sid, "fs.git_info", kongrpc.FSGitInfoInput{Path: target, BranchOnly: true}, &info)
+					err := a.gwMgr.CallServerNode(ctx, sid, "fs.git_info", kongrpc.FSGitInfoInput{Path: target, BranchOnly: true}, &info)
 					cancel()
 					if err == nil {
 						branch = info.Branch

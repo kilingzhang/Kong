@@ -6,6 +6,7 @@ import (
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"log"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ func TestAgentRequestRespondRememberAndRemoveApprovalRuleRPC(t *testing.T) {
 	t.Cleanup(func() { _ = server.agent.Close() })
 	t.Cleanup(func() { _ = server.terms.Close() })
 
-	peer := &controlConn{outCh: make(chan []byte, 16)}
+	peer := newTestConn("test-peer", kongproto.Principal{}, nil).cl
 	callRPC := func(method string, params, out any) {
 		t.Helper()
 		var payload json.RawMessage

@@ -29,13 +29,13 @@ func normalizeBatchSessionIDs(primary string, list []string) []string {
 	return out
 }
 
-func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) dispatchAgentMethod(ctx context.Context, caller *clientState, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	if s.agent == nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "codex service unavailable")
 	}
 	var principal kongproto.Principal
-	if cc != nil {
-		principal = cc.principal
+	if caller != nil {
+		principal = caller.Principal
 	}
 
 	if strings.HasPrefix(method, "agent.scheduled_tasks.") {
@@ -50,13 +50,13 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			return s.dispatchAgentConfigProjectMethod(ctx, principal, method, payload)
 		},
 		func() (json.RawMessage, *kongproto.APIError) {
-			return s.dispatchAgentSessionMetaMethod(ctx, cc, method, payload)
+			return s.dispatchAgentSessionMetaMethod(ctx, caller, method, payload)
 		},
 		func() (json.RawMessage, *kongproto.APIError) {
-			return s.dispatchAgentSessionHydrateMethod(ctx, cc, method, payload)
+			return s.dispatchAgentSessionHydrateMethod(ctx, caller, method, payload)
 		},
 		func() (json.RawMessage, *kongproto.APIError) {
-			return s.dispatchAgentSessionInspectMethod(ctx, cc, method, payload)
+			return s.dispatchAgentSessionInspectMethod(ctx, caller, method, payload)
 		},
 		func() (json.RawMessage, *kongproto.APIError) {
 			return s.dispatchAgentTurnQueueMethod(ctx, method, payload)
@@ -312,7 +312,7 @@ type agentSessionCreatePayload struct {
 	InitialTurn        *agentSessionInitialTurnPayload `json:"initial_turn"`
 }
 
-func (s *Server) handleAgentSessionCreate(ctx context.Context, cc *controlConn, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) handleAgentSessionCreate(ctx context.Context, caller *clientState, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	var in agentSessionCreatePayload
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "project_id is required")
@@ -373,8 +373,8 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, cc *controlConn, 
 		}
 		attached := false
 		var lastSeq uint64
-		if cc != nil && in.Attach {
-			s.attachAgentSession(cc, sess.ID)
+		if caller != nil && in.Attach {
+			s.attachAgentSession(caller, sess.ID)
 			attached = true
 		}
 		s.agent.FlushSession(sess.ID)
@@ -393,18 +393,18 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, cc *controlConn, 
 		}
 		return marshalResp(resp)
 	}
-	return s.handleAgentSessionDirectCreate(ctx, cc, in, createOpts)
+	return s.handleAgentSessionDirectCreate(ctx, caller, in, createOpts)
 }
 
-func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, cc *controlConn, in agentSessionCreatePayload, createOpts agentproto.CreateSessionOptions) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, caller *clientState, in agentSessionCreatePayload, createOpts agentproto.CreateSessionOptions) (json.RawMessage, *kongproto.APIError) {
 	sess, snap, err := s.agent.CreateSessionWithContext(ctx, createOpts)
 	if err != nil {
 		return nil, mapAgentError(err)
 	}
 	attached := false
 	var lastSeq uint64
-	if cc != nil && in.Attach {
-		s.attachAgentSession(cc, sess.ID)
+	if caller != nil && in.Attach {
+		s.attachAgentSession(caller, sess.ID)
 		attached = true
 		lastSeq = s.agent.SessionLastSeq(sess.ID)
 	}
@@ -421,7 +421,7 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, cc *control
 				return
 			}
 			if attached {
-				s.detachAgentSession(cc, sess.ID)
+				s.detachAgentSession(caller, sess.ID)
 			}
 			delCtx, delCancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer delCancel()
@@ -482,10 +482,10 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, cc *control
 	return marshalResp(resp)
 }
 
-func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, caller *clientState, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	case "agent.session.create":
-		return s.handleAgentSessionCreate(ctx, cc, payload)
+		return s.handleAgentSessionCreate(ctx, caller, payload)
 
 	case "agent.session.rename":
 		var in struct {
@@ -753,7 +753,7 @@ func (s *Server) hydrateSessionWithOverlaysAndKnownTurns(
 	return s.agent.HydrateSessionWithKnownTurnsAndOverlays(ctx, sessionID, known, skipPaginatedPrefix, hydrateOverlays)
 }
 
-func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, caller *clientState, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	case "agent.session.attach":
 		var in struct {
@@ -779,53 +779,53 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 			warnings := s.agent.WarningsForSession(in.SessionID)
 			modelReroute := s.agent.ModelRerouteForSession(in.SessionID)
 			if in.AfterSeq != nil {
-				replayed, lastSeq, ok := s.attachAndReplayAgentSession(cc, in.SessionID, *in.AfterSeq, in.BatchReplay)
+				replayed, lastSeq, ok := s.attachAndReplayAgentSession(caller, in.SessionID, *in.AfterSeq, in.BatchReplay)
 				if ok {
 					var respEvents []agentproto.SessionEvent
-					if cc == nil || !in.BatchReplay {
+					if caller == nil || !in.BatchReplay {
 						respEvents = replayed
 					}
 					return marshalResp(agentproto.HydrateResult{
-						Session:          sess,
-						Replayed:         true,
-						ReplayedEvents:   respEvents,
-						ActiveTurnID:     s.agent.ActiveTurnID(in.SessionID),
-						PendingRequests:  s.agent.PendingRequests(in.SessionID),
-						AnsweredInputs:   s.agent.AnsweredInputsForSession(in.SessionID),
+						Session:             sess,
+						Replayed:            true,
+						ReplayedEvents:      respEvents,
+						ActiveTurnID:        s.agent.ActiveTurnID(in.SessionID),
+						PendingRequests:     s.agent.PendingRequests(in.SessionID),
+						AnsweredInputs:      s.agent.AnsweredInputsForSession(in.SessionID),
 						QueuedTurns:         s.agent.QueuedTurns(in.SessionID),
 						PendingSystemEvents: s.agent.PendingSystemEvents(in.SessionID),
 						TokenUsage:          s.agent.TokenUsageForSession(in.SessionID),
-						TurnDiff:         turnDiff,
-						Goal:             goalCopy,
-						Warnings:         warnings,
-						ModelReroute:     modelReroute,
-						LastSeq:          lastSeq,
-						PromptSuggestion: s.agent.PromptSuggestionForAttach(in.SessionID),
+						TurnDiff:            turnDiff,
+						Goal:                goalCopy,
+						Warnings:            warnings,
+						ModelReroute:        modelReroute,
+						LastSeq:             lastSeq,
+						PromptSuggestion:    s.agent.PromptSuggestionForAttach(in.SessionID),
 					})
 				}
 				// Replay ring overflowed or restarted; fall through to full HydrateSession so no items are lost.
 			} else {
-				if cc != nil {
-					s.attachAgentSession(cc, in.SessionID)
+				if caller != nil {
+					s.attachAgentSession(caller, in.SessionID)
 				}
 				return marshalResp(agentproto.HydrateResult{
-					Session:          sess,
-					ActiveTurnID:     s.agent.ActiveTurnID(in.SessionID),
-					PendingRequests:  s.agent.PendingRequests(in.SessionID),
-					AnsweredInputs:   s.agent.AnsweredInputsForSession(in.SessionID),
+					Session:             sess,
+					ActiveTurnID:        s.agent.ActiveTurnID(in.SessionID),
+					PendingRequests:     s.agent.PendingRequests(in.SessionID),
+					AnsweredInputs:      s.agent.AnsweredInputsForSession(in.SessionID),
 					QueuedTurns:         s.agent.QueuedTurns(in.SessionID),
 					PendingSystemEvents: s.agent.PendingSystemEvents(in.SessionID),
 					TokenUsage:          s.agent.TokenUsageForSession(in.SessionID),
-					TurnDiff:         turnDiff,
-					Goal:             goalCopy,
-					Warnings:         warnings,
-					ModelReroute:     modelReroute,
-					LastSeq:          s.agent.SessionLastSeq(in.SessionID),
-					PromptSuggestion: s.agent.PromptSuggestionForAttach(in.SessionID),
+					TurnDiff:            turnDiff,
+					Goal:                goalCopy,
+					Warnings:            warnings,
+					ModelReroute:        modelReroute,
+					LastSeq:             s.agent.SessionLastSeq(in.SessionID),
+					PromptSuggestion:    s.agent.PromptSuggestionForAttach(in.SessionID),
 				})
 			}
-		} else if cc != nil {
-			s.attachAgentSession(cc, in.SessionID)
+		} else if caller != nil {
+			s.attachAgentSession(caller, in.SessionID)
 		}
 		hyd, err := s.hydrateSessionWithOverlaysAndKnownTurns(ctx, in.SessionID, in.KnownTurns)
 		if err != nil {
@@ -844,8 +844,8 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 		if _, found := s.findActiveSession(in.SessionID); !found {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, agentsvc.ErrSessionNotFound.Error())
 		}
-		if cc != nil {
-			s.attachAgentSession(cc, in.SessionID)
+		if caller != nil {
+			s.attachAgentSession(caller, in.SessionID)
 		}
 		hyd, err := s.hydrateSessionWithOverlaysAndKnownTurns(ctx, in.SessionID, in.KnownTurns)
 		if err != nil {
@@ -875,7 +875,7 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 	}
 }
 
-func (s *Server) dispatchAgentSessionInspectMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) dispatchAgentSessionInspectMethod(ctx context.Context, caller *clientState, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	case "agent.session.turn_items":
 		var in struct {
@@ -951,11 +951,11 @@ func (s *Server) dispatchAgentSessionInspectMethod(ctx context.Context, cc *cont
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
-		if cc != nil {
+		if caller != nil {
 			if strings.TrimSpace(in.SessionID) == "" {
-				s.detachAllAgentSessions(cc)
+				s.detachAllAgentSessions(caller)
 			} else {
-				s.detachAgentSession(cc, in.SessionID)
+				s.detachAgentSession(caller, in.SessionID)
 			}
 		}
 		return marshalResp(map[string]any{"ok": true})

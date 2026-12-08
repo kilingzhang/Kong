@@ -11,7 +11,7 @@ import (
 )
 
 // ClientBootstrapOptions configures server.bootstrap payload slimming and
-// conditional cache-hit / delta catch-up on connect and reconnect.
+// conditional cache-hit / delta catch-up on connect and after a reset.
 type ClientBootstrapOptions struct {
 	OmitArchived       bool
 	OmitMutationIndex  bool
@@ -33,7 +33,7 @@ func (c *Client) SetNeedLegacyDevicePreferences(need bool) {
 }
 
 // RecordAgentIndexRevision updates the client's cached AgentIndex revision so
-// subsequent Reconnect/Bootstrap calls can skip or delta-catch-up an index.
+// later Bootstrap calls can skip or delta-catch-up an index.
 func (c *Client) RecordAgentIndexRevision(rev uint64) {
 	if c == nil || rev == 0 {
 		return
@@ -46,7 +46,7 @@ func (c *Client) RecordAgentIndexRevision(rev uint64) {
 }
 
 // RecordPeerAgentIndexRevision updates the client's cached watermark for one
-// mesh peer so subsequent Reconnect/Bootstrap calls skip unchanged peer indexes
+// mesh peer so later Bootstrap calls skip unchanged peer indexes
 // or receive compact deltas inside MeshNodes.
 func (c *Client) RecordPeerAgentIndexRevision(nodeID, instanceID string, rev uint64) {
 	id := strings.TrimSpace(nodeID)
@@ -65,7 +65,7 @@ func (c *Client) RecordPeerAgentIndexRevision(nodeID, instanceID string, rev uin
 	c.mu.Unlock()
 }
 
-func (c *Client) Bootstrap(ctx context.Context) (BootstrapOutput, uint64, error) {
+func (c *Client) Bootstrap(ctx context.Context) (BootstrapOutput, error) {
 	var out BootstrapOutput
 	var in *BootstrapInput
 	c.mu.Lock()
@@ -97,12 +97,12 @@ func (c *Client) Bootstrap(ctx context.Context) (BootstrapOutput, uint64, error)
 			NeedLegacyDevicePreferences: needLegacy,
 		}
 	}
-	seq, err := c.Call(ctx, "server.bootstrap", in, &out)
+	err := c.Call(ctx, "server.bootstrap", in, &out)
 	if err != nil && !lite {
 		var apiErr *kongproto.APIError
 		if errors.As(err, &apiErr) && (apiErr.Code == kongproto.ErrCodeTooLarge || apiErr.Status == http.StatusRequestEntityTooLarge) {
 			var liteOut BootstrapOutput
-			liteSeq, liteErr := c.Call(ctx, "server.bootstrap", &BootstrapInput{
+			liteErr := c.Call(ctx, "server.bootstrap", &BootstrapInput{
 				WantDataTickets:             wantTickets,
 				Lite:                        true,
 				OmitArchived:                omitArch,
@@ -111,12 +111,12 @@ func (c *Client) Bootstrap(ctx context.Context) (BootstrapOutput, uint64, error)
 				NeedLegacyDevicePreferences: needLegacy,
 			}, &liteOut)
 			if liteErr == nil {
-				out, seq, err = liteOut, liteSeq, nil
+				out, err = liteOut, nil
 			}
 		}
 	}
 	if err != nil {
-		return out, seq, err
+		return out, err
 	}
 	now := time.Now()
 	c.mu.Lock()
@@ -174,5 +174,5 @@ func (c *Client) Bootstrap(ctx context.Context) (BootstrapOutput, uint64, error)
 		}
 	}
 	c.mu.Unlock()
-	return out, seq, nil
+	return out, nil
 }

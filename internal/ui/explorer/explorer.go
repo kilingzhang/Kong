@@ -172,7 +172,7 @@ func (ex *Controller) readExplorerDirRemote(serverID, dir string) *explorerDirDa
 		DirsOnly:      false,
 	}
 	var out kongrpc.FSListOutput
-	if _, err := ex.host.CallServerNode(ctx, serverID, "fs.list", in, &out); err != nil {
+	if err := ex.host.CallServerNode(ctx, serverID, "fs.list", in, &out); err != nil {
 		data.Err = err.Error()
 		return data
 	}

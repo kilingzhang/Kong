@@ -7,67 +7,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
+	"kong/internal/testrpc"
 	"net/http/httptest"
 	"strings"
 	"syscall"
 	"testing"
 
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"kong/internal/transport/portfwd"
 )
 
-func startMockRemoteControlServer(t *testing.T, handler func(kongproto.RequestMessage) (any, *kongproto.APIError)) *httptest.Server {
+func startMockRemoteControlServer(t *testing.T, handler func(testrpc.Request) (any, *kongproto.APIError)) *httptest.Server {
 	t.Helper()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/control", func(w http.ResponseWriter, r *http.Request) {
-		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-			AllowedSubprotocols: []string{kongproto.ControlProtocol},
-		})
-		if err != nil {
-			return
-		}
-		defer ws.ForceClose()
-		if _, _, err := ws.ReadMessage(); err != nil {
-			return
-		}
-		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
-			Type:        "welcome",
-			APIRevision: kongproto.CurrentAPIRevision,
-			Client:      &kongproto.WelcomeClient{ID: "cli-remote-test", ReconnectToken: "rt-remote"},
-		})
-		if err := ws.WriteText(welcome); err != nil {
-			return
-		}
-		for {
-			_, raw, rErr := ws.ReadMessage()
-			if rErr != nil {
-				return
-			}
-			var req kongproto.RequestMessage
-			if json.Unmarshal(raw, &req) != nil {
-				continue
-			}
-			respMsg := kongproto.ResponseMessage{
-				Type: "response",
-				ID:   req.ID,
-				Seq:  1,
-			}
-			payload, apiErr := handler(req)
-			if apiErr != nil {
-				respMsg.Error = apiErr
-			} else if payload != nil {
-				b, _ := json.Marshal(payload)
-				respMsg.Payload = b
-			}
-			rawResp, _ := json.Marshal(respMsg)
-			if err := ws.WriteText(rawResp); err != nil {
-				return
-			}
-		}
-	})
-	ts := httptest.NewServer(mux)
+	ts := httptest.NewServer(&testrpc.Server{Handle: handler})
 	t.Cleanup(ts.Close)
 	return ts
 }
@@ -100,7 +52,7 @@ func TestDispatchRemoteStatusJSONAndText(t *testing.T) {
 		GuardActive: true,
 	}
 
-	ts := startMockRemoteControlServer(t, func(req kongproto.RequestMessage) (any, *kongproto.APIError) {
+	ts := startMockRemoteControlServer(t, func(req testrpc.Request) (any, *kongproto.APIError) {
 		switch req.Method {
 		case "remotehost.doctor":
 			return wantDoctor, nil
@@ -149,12 +101,12 @@ func TestDispatchRemoteStatusJSONAndText(t *testing.T) {
 }
 
 func TestDispatchRemoteWakeJSONTextAndUsage(t *testing.T) {
-	ts := startMockRemoteControlServer(t, func(req kongproto.RequestMessage) (any, *kongproto.APIError) {
+	ts := startMockRemoteControlServer(t, func(req testrpc.Request) (any, *kongproto.APIError) {
 		if req.Method != "mesh.wol.wake" {
 			return nil, &kongproto.APIError{Code: kongproto.ErrCodeMethodNotFound, Message: "unknown"}
 		}
 		var params map[string]string
-		_ = json.Unmarshal(req.Payload, &params)
+		_ = json.Unmarshal(req.Params, &params)
 		return remoteWakeResponse{
 			OK:           true,
 			TargetNodeID: params["node_id"],
@@ -197,7 +149,7 @@ func TestDispatchRemoteWakeJSONTextAndUsage(t *testing.T) {
 }
 
 func TestDispatchRemotePortForwardPolicyAndUsage(t *testing.T) {
-	ts := startMockRemoteControlServer(t, func(req kongproto.RequestMessage) (any, *kongproto.APIError) {
+	ts := startMockRemoteControlServer(t, func(req testrpc.Request) (any, *kongproto.APIError) {
 		if req.Method == "portfwd.ticket" {
 			return nil, &kongproto.APIError{
 				Code:    kongproto.ErrCodeRefused,

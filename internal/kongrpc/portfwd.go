@@ -26,7 +26,7 @@ func (c *Client) PortForwardTicket(ctx context.Context, nodeID, targetHost strin
 		return kongproto.PortForwardTicket{}, err
 	}
 	var out kongproto.PortForwardTicket
-	_, err := c.CallNode(ctx, strings.TrimSpace(nodeID), "portfwd.ticket", map[string]any{
+	err := c.CallNode(ctx, strings.TrimSpace(nodeID), "portfwd.ticket", map[string]any{
 		"target_host": host,
 		"target_port": targetPort,
 	}, &out)
@@ -39,7 +39,7 @@ func (c *Client) PortForwardList(ctx context.Context, nodeID string) ([]kongprot
 		return nil, ErrNotConnected
 	}
 	var out []kongproto.PortForwardRuleStatus
-	_, err := c.CallNode(ctx, strings.TrimSpace(nodeID), "portfwd.list", nil, &out)
+	err := c.CallNode(ctx, strings.TrimSpace(nodeID), "portfwd.list", nil, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ func (c *Client) PortForwardOpen(ctx context.Context, spec kongproto.PortForward
 		return kongproto.PortForwardRuleStatus{}, ErrNotConnected
 	}
 	var out kongproto.PortForwardRuleStatus
-	_, err := c.Call(ctx, "portfwd.open", spec, &out)
+	err := c.Call(ctx, "portfwd.open", spec, &out)
 	return out, err
 }
 
@@ -64,7 +64,7 @@ func (c *Client) PortForwardClose(ctx context.Context, ruleID string) error {
 	if c == nil {
 		return ErrNotConnected
 	}
-	_, err := c.Call(ctx, "portfwd.close", map[string]string{"rule_id": strings.TrimSpace(ruleID)}, nil)
+	err := c.Call(ctx, "portfwd.close", map[string]string{"rule_id": strings.TrimSpace(ruleID)}, nil)
 	return err
 }
 

@@ -34,7 +34,7 @@ type fakeTranslationHost struct {
 	invals     int
 	submitted  []string
 	submittedN int
-	callNodeFn func(ctx context.Context, nodeID, method string, params, out any) (uint64, error)
+	callNodeFn func(ctx context.Context, nodeID, method string, params, out any) error
 }
 
 func newFakeTranslationHost() *fakeTranslationHost {
@@ -84,11 +84,11 @@ func (h *fakeTranslationHost) SettingsTargetLabel(_ locales.Messages, targetID s
 }
 func (h *fakeTranslationHost) HasControlBackendFor(string) bool { return true }
 func (h *fakeTranslationHost) TargetNodeID(id string) string    { return id }
-func (h *fakeTranslationHost) CallNode(ctx context.Context, nodeID, method string, params, out any) (uint64, error) {
+func (h *fakeTranslationHost) CallNode(ctx context.Context, nodeID, method string, params, out any) error {
 	if h.callNodeFn != nil {
 		return h.callNodeFn(ctx, nodeID, method, params, out)
 	}
-	return 0, nil
+	return nil
 }
 func (h *fakeTranslationHost) NavigateSubpage(string)               {}
 func (h *fakeTranslationHost) OpenSettingsCategory(string)          {}
@@ -198,7 +198,7 @@ func TestTranslationSettingsAIProviderBindingAndSnapshots(t *testing.T) {
 	host := newFakeTranslationHost()
 	var gotModelsIn kongrpc.TranslationModelsInput
 	var gotTestIn kongrpc.TranslationTestInput
-	host.callNodeFn = func(_ context.Context, _ string, method string, params, out any) (uint64, error) {
+	host.callNodeFn = func(_ context.Context, _ string, method string, params, out any) error {
 		switch method {
 		case "plugin.translation.models":
 			gotModelsIn = params.(kongrpc.TranslationModelsInput)
@@ -214,7 +214,7 @@ func TestTranslationSettingsAIProviderBindingAndSnapshots(t *testing.T) {
 				Model:  "magpie-qwen",
 			}
 		}
-		return 1, nil
+		return nil
 	}
 
 	nc := kongproto.DefaultNodeConfig(kongproto.ServerSettings{})

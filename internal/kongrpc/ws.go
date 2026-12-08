@@ -207,7 +207,11 @@ func normalizeOriginHost(scheme, hostport string) string {
 	return hostport
 }
 
-func CheckWebSocketOrigin(r *http.Request, allowedPatterns []string) bool {
+// CheckRequestOrigin reports whether a browser may make r: a request without
+// an Origin (native clients), from the server's own origin, or from an origin
+// matching allowedPatterns. It keeps other web pages from driving the server
+// through a visitor's browser.
+func CheckRequestOrigin(r *http.Request, allowedPatterns []string) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
 		// Non-browser clients (CLI, desktop, iOS native) do not send Origin.
@@ -252,7 +256,7 @@ func CheckWebSocketOrigin(r *http.Request, allowedPatterns []string) bool {
 }
 
 func UpgradeWebSocketWithOptions(w http.ResponseWriter, r *http.Request, opts WsUpgradeOptions) (*WSConn, error) {
-	if !CheckWebSocketOrigin(r, opts.AllowedOrigins) {
+	if !CheckRequestOrigin(r, opts.AllowedOrigins) {
 		http.Error(w, "forbidden websocket origin", http.StatusForbidden)
 		return nil, errors.New("forbidden websocket origin")
 	}

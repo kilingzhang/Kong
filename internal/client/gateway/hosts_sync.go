@@ -62,13 +62,13 @@ func (g *Manager) SyncRemoteHostsFromLocalServer() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		var out kongproto.HostsListOutput
-		if _, err := g.CallServerNode(ctx, LocalServerID, "hosts.list", nil, &out); err == nil {
+		if err := g.CallServerNode(ctx, LocalServerID, "hosts.list", nil, &out); err == nil {
 			g.host.PostHubUIUpdate(func() {
 				g.ApplyHostsListOutput(out)
 			})
 		}
 		var meshOut kongrpc.MeshNodesListOutput
-		if _, err := g.CallServerNode(ctx, LocalServerID, "mesh.nodes.list", kongrpc.MeshNodesListInput{StatusOnly: true}, &meshOut); err == nil && len(meshOut.Nodes) > 0 {
+		if err := g.CallServerNode(ctx, LocalServerID, "mesh.nodes.list", kongrpc.MeshNodesListInput{StatusOnly: true}, &meshOut); err == nil && len(meshOut.Nodes) > 0 {
 			g.host.PostHubUIUpdate(func() {
 				g.ApplyMeshNodesSnapshot(meshOut.Nodes)
 				g.host.InvalidateAllWindows()

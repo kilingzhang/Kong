@@ -81,7 +81,7 @@ type Host interface {
 	ServerLabel(serverID string) string
 	TargetNodeID(serverID string) string
 	ActiveKongdClient() *kongrpc.Client
-	CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error)
+	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
 	QualifySingleTerminalInfo(serverID string, info kongproto.SessionInfo) kongproto.SessionInfo
 	HostNotConnectedError(serverID string) error
 

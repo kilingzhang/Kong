@@ -181,7 +181,7 @@ func (s *Server) loadServerSettings() error {
 func (s *Server) clientInfosLocked() []kongproto.ClientInfo {
 	out := make([]kongproto.ClientInfo, 0, len(s.clients))
 	for _, c := range s.clients {
-		out = append(out, kongproto.ClientInfo{ID: c.ID, Label: clientLabel(c), Connected: c.ActiveConn != nil, RemoteControl: c.RemoteControl})
+		out = append(out, kongproto.ClientInfo{ID: c.ID, Label: clientLabel(c), Connected: c.connected(), RemoteControl: c.RemoteControl})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -341,7 +341,7 @@ func (s *Server) handleClientCommand(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.clients[cmd.TargetID]
-	if c == nil || c.ActiveConn == nil {
+	if c == nil || !c.connected() {
 		writeJSON(w, 409, map[string]string{"error": "The target client is not connected."})
 		return
 	}
@@ -362,7 +362,7 @@ func (s *Server) handleClientCommand(w http.ResponseWriter, r *http.Request) {
 	result := kongproto.CommandResult{ID: cmd.ID, TargetID: c.ID, State: "pending", CreatedAt: time.Now(), Requester: requestPrincipal(r)}
 	s.commandResults[cmd.ID] = result
 	raw, _ := json.Marshal(cmd)
-	c.ActiveConn.enqueueEvent("remote_command", raw)
+	c.enqueueEvent("remote_command", raw)
 	writeJSON(w, 202, result)
 }
 func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
@@ -667,10 +667,10 @@ func (w *managementResponse) Write(b []byte) (int, error) {
 	}
 	return w.body.Write(b)
 }
-func (s *Server) dispatchManagement(ctx context.Context, cc *controlConn, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) dispatchManagement(ctx context.Context, caller *clientState, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	if cc == nil || cc.client == nil {
+	if caller == nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Management requires an active control session.")
 	}
 	localOnly := method == "management.pairing.mint" ||
@@ -727,7 +727,7 @@ func (s *Server) dispatchManagement(ctx context.Context, cc *controlConn, p kong
 		var in struct {
 			ClientID string `json:"client_id"`
 		}
-		if json.Unmarshal(payload, &in) != nil || in.ClientID != cc.client.ID {
+		if json.Unmarshal(payload, &in) != nil || in.ClientID != caller.ID {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Cannot manage another client.")
 		}
 	}

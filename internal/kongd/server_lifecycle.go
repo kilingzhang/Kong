@@ -154,9 +154,11 @@ func (s *Server) Run(ctx context.Context) error {
 
 func (s *Server) buildServerHTTPHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/control", s.handleControlWS)
+	mux.HandleFunc(kongproto.RPCPathPrefix, s.handleRPC)
+	mux.HandleFunc(kongproto.EventsPath, s.handleEvents)
 	mux.HandleFunc("/api/data", s.handleDataWS)
 	mux.HandleFunc("/api/host/stream", s.handleHostStream)
+	mux.HandleFunc(kongproto.LinkDatagramsPath, s.handleLinkDatagrams)
 	mux.HandleFunc("/api/portfwd/tunnel", s.handlePortfwdTunnelHTTP)
 	mux.HandleFunc("/api/status", s.handleHTTPStatus)
 	mux.HandleFunc("/api/help", s.handleHTTPHelp)
@@ -394,7 +396,7 @@ func (s *Server) withBearerUpgrade(next http.Handler) http.Handler {
 		p := principalFromContext(r.Context())
 		if p.Kind == "anonymous" && s.transports.pairing != nil {
 			if tok, fromCookie := extractBearerOrSessionCookie(r); tok != "" {
-				if !fromCookie || r.Method == http.MethodGet || r.Method == http.MethodHead || kongrpc.CheckWebSocketOrigin(r, s.cfg.WebSocketOriginPatterns) {
+				if !fromCookie || r.Method == http.MethodGet || r.Method == http.MethodHead || kongrpc.CheckRequestOrigin(r, s.cfg.WebSocketOriginPatterns) {
 					if cred, ok := s.transports.pairing.markAuthenticated(tok); ok {
 						disp := cred.Label
 						if disp == "" {
@@ -469,22 +471,25 @@ func (s *Server) closeAllConnections() {
 	s.lifecycle.stopping = true
 	s.setDefaultStopPresenceLocked()
 	stoppingPayload := s.stoppingEventPayloadLocked()
-	var conns []*controlConn
 	for _, cl := range s.clients {
-		if cl.ActiveConn != nil {
-			cl.ActiveConn.enqueueEvent("server_stopping", stoppingPayload)
-			conns = append(conns, cl.ActiveConn)
-		}
+		cl.enqueueEvent("server_stopping", stoppingPayload)
 	}
+	connected := s.connectedClientsLocked()
 	s.mu.Unlock()
 
 	flushCtx, flushCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer flushCancel()
-	for _, cc := range conns {
-		cc.flushOutgoing(flushCtx)
+	s.flushClientEvents(flushCtx, connected)
+	s.mu.Lock()
+	var streams []*eventsStream
+	for _, cl := range connected {
+		if cl.stream != nil {
+			streams = append(streams, cl.stream)
+		}
 	}
-	for _, cc := range conns {
-		_ = cc.ws.CloseWithStatus(kongproto.WSCloseGoingAway, "server shutting down")
+	s.mu.Unlock()
+	for _, st := range streams {
+		st.cancel()
 	}
 }
 
@@ -563,7 +568,7 @@ func (s *Server) samePrincipalIdentity(a, b kongproto.Principal) bool {
 func (s *Server) handleHTTPStatus(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
 	if !s.checkAdmission(p) {
-		s.logControlHandshakeFailure(p, "admission", "forbidden", http.StatusForbidden, 0)
+		s.logAdmissionFailure(p, "admission", "forbidden", http.StatusForbidden)
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}

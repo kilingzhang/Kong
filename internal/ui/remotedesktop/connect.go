@@ -261,10 +261,9 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 		Record:          rec,
 		PrimaryEndpoint: primaryEndpoint,
 		StateDir:        stateDir,
-		AllowSSH:        r.host.IsDesktopPlatform(),
+		ViaServer:       r.host.IsDesktopPlatform(),
 		ClientLabel:     clientLabel(ctx),
 		PairingDevice:   device,
-		AskpassHandler:  r.host.AskpassHandlerForHost(rec.ID, remoteDesktopRecordDisplayLabel(rec)),
 	})
 	if errors.Is(err, errRemoteDesktopNoEncryptedRoute) {
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
@@ -323,7 +322,7 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 			defaultTarget = kongproto.RemoteHostTarget{Kind: "display", DisplayID: displays[0].ID}
 		}
 	} else {
-		_, _ = client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &windows)
+		_ = client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &windows)
 		if len(windows.Windows) > 0 {
 			win := windows.Windows[0]
 			defaultTarget = kongproto.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}
@@ -493,14 +492,14 @@ func (r *Controller) startRemoteDesktopTargetSession(st *remoteDesktopState, tar
 		defer cancel()
 		if oldSession != "" {
 			if oldLease != "" {
-				_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{
+				_ = client.Call(ctx, "remotehost.control.release", map[string]any{
 					"session_id": oldSession, "lease_id": oldLease,
 				}, nil)
 			}
-			_, _ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
+			_ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
 		}
 		var res kongproto.RemoteHostStartResult
-		if _, err := client.Call(ctx, "remotehost.capture.start", opts, &res); err != nil {
+		if err := client.Call(ctx, "remotehost.capture.start", opts, &res); err != nil {
 			r.handleRemoteDesktopStartFailure(gen, streamGen, client, snapshot, err)
 			return
 		}
@@ -508,7 +507,7 @@ func (r *Controller) startRemoteDesktopTargetSession(st *remoteDesktopState, tar
 		if err != nil {
 			if res.SessionID != "" {
 				sCtx, sCancel := context.WithTimeout(context.Background(), 3*time.Second)
-				_, _ = client.Call(sCtx, "remotehost.capture.stop", map[string]any{"session_id": res.SessionID}, nil)
+				_ = client.Call(sCtx, "remotehost.capture.stop", map[string]any{"session_id": res.SessionID}, nil)
 				sCancel()
 			}
 			r.handleRemoteDesktopStartFailure(gen, streamGen, client, snapshot, err)
@@ -793,7 +792,7 @@ func (r *Controller) attachRemoteHostStream(p remoteHostStreamAttachParams) {
 			go func() {
 				sCtx, sCancel := context.WithTimeout(context.Background(), 4*time.Second)
 				defer sCancel()
-				_, _ = client.Call(sCtx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
+				_ = client.Call(sCtx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
 			}()
 		}
 		return

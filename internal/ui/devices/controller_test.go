@@ -278,7 +278,7 @@ func TestControllerRemoteFolderPickerLoadsAndCreatesSubfolder(t *testing.T) {
 	h := newFakeHost()
 	var mu sync.Mutex
 	var createdPath string
-	h.callServerNodeFn = func(_ context.Context, _ string, method string, params, out any) (uint64, error) {
+	h.callServerNodeFn = func(_ context.Context, _ string, method string, params, out any) error {
 		switch method {
 		case "fs.list":
 			raw, _ := json.Marshal(map[string]any{
@@ -287,7 +287,7 @@ func TestControllerRemoteFolderPickerLoadsAndCreatesSubfolder(t *testing.T) {
 				"home_dir": "/srv",
 				"entries":  []map[string]any{{"name": "repo-a", "path": "/srv/work/repo-a", "is_dir": true}},
 			})
-			return 1, json.Unmarshal(raw, out)
+			return json.Unmarshal(raw, out)
 		case "fs.mkdir":
 			if m, ok := params.(map[string]any); ok {
 				if p, _ := m["path"].(string); p != "" {
@@ -297,9 +297,9 @@ func TestControllerRemoteFolderPickerLoadsAndCreatesSubfolder(t *testing.T) {
 				}
 			}
 			raw, _ := json.Marshal(map[string]any{"path": "/srv/work/new-dir"})
-			return 1, json.Unmarshal(raw, out)
+			return json.Unmarshal(raw, out)
 		}
-		return 1, nil
+		return nil
 	}
 
 	d := New(h)

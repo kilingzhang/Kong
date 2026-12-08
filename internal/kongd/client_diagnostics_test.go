@@ -25,18 +25,18 @@ func TestControlRPCClientDiagnostics(t *testing.T) {
 	t.Cleanup(func() { c.Close(context.Background()) })
 	clientID, _, _, _ := c.Info()
 
-	if _, err := c.Call(ctx, "server.status", nil, nil); err != nil {
+	if err := c.Call(ctx, "server.status", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Call(ctx, "agent.sidechat.create", nil, nil); err == nil {
+	if err := c.Call(ctx, "agent.sidechat.create", nil, nil); err == nil {
 		t.Fatal("missing parent ID should be rejected")
 	}
 	var target int
-	if _, err := c.Call(ctx, "server.status", nil, &target); err == nil {
+	if err := c.Call(ctx, "server.status", nil, &target); err == nil {
 		t.Fatal("status object should not decode as an integer")
 	}
 	c.Close(ctx)
-	if _, err := c.Call(ctx, "server.status", nil, nil); err == nil {
+	if err := c.Call(ctx, "server.status", nil, nil); err == nil {
 		t.Fatal("closed client should reject a request")
 	}
 
@@ -51,7 +51,8 @@ func TestControlRPCClientDiagnostics(t *testing.T) {
 	want := [][3]string{
 		{"response_error", "agent.sidechat.create", "2"},
 		{"response_decode", "server.status", "3"},
-		{"not_connected", "server.status", "4"},
+		// Request 4 is the close itself.
+		{"closed", "server.status", "5"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("client failure stages = %v, want %v", got, want)

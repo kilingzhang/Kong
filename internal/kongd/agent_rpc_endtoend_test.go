@@ -196,7 +196,7 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sources []agentproto.MemoryCitationSource
-	if _, err := c.Call(ctx, "agent.memory_citations.read", []agentproto.MemoryCitationEntryMeta{
+	if err := c.Call(ctx, "agent.memory_citations.read", []agentproto.MemoryCitationEntryMeta{
 		{Path: "MEMORY.md", LineStart: 2, LineEnd: 2},
 		{Path: "missing.md", LineStart: 1, LineEnd: 1},
 	}, &sources); err != nil {
@@ -210,16 +210,16 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 	var projOut struct {
 		Project agentproto.Project `json:"project"`
 	}
-	if _, err := c.Call(ctx, "agent.project.add", map[string]any{"name": "RPC", "root_path": repoDir}, &projOut); err != nil {
+	if err := c.Call(ctx, "agent.project.add", map[string]any{"name": "RPC", "root_path": repoDir}, &projOut); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var sessOut struct {
 		Session agentproto.Session `json:"session"`
 	}
-	if _, err := c.Call(ctx, "agent.session.create", map[string]any{"project_id": projOut.Project.ID, "title": "Base"}, &sessOut); err != nil {
+	if err := c.Call(ctx, "agent.session.create", map[string]any{"project_id": projOut.Project.ID, "title": "Base"}, &sessOut); err != nil {
 		t.Fatalf("agent.session.create: %v", err)
 	}
-	if _, err := c.Call(ctx, "agent.turn.start", map[string]any{"session_id": sessOut.Session.ID, "prompt": "hi"}, nil); err != nil {
+	if err := c.Call(ctx, "agent.turn.start", map[string]any{"session_id": sessOut.Session.ID, "prompt": "hi"}, nil); err != nil {
 		t.Fatalf("agent.turn.start: %v", err)
 	}
 
@@ -227,20 +227,20 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 		Session agentproto.Session       `json:"session"`
 		Index   agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := c.Call(ctx, "agent.session.fork", agentproto.ForkSessionOptions{SessionID: sessOut.Session.ID}, &forkOut); err != nil {
+	if err := c.Call(ctx, "agent.session.fork", agentproto.ForkSessionOptions{SessionID: sessOut.Session.ID}, &forkOut); err != nil {
 		t.Fatalf("agent.session.fork: %v", err)
 	}
 	if forkOut.Session.Lineage.ForkedFromID != sessOut.Session.ID {
 		t.Fatalf("expected forked_from_id=%q, got %+v", sessOut.Session.ID, forkOut.Session)
 	}
 
-	if _, err := c.Call(ctx, "agent.session.archive", map[string]any{"session_id": forkOut.Session.ID}, nil); err != nil {
+	if err := c.Call(ctx, "agent.session.archive", map[string]any{"session_id": forkOut.Session.ID}, nil); err != nil {
 		t.Fatalf("agent.session.archive: %v", err)
 	}
-	if _, err := c.Call(ctx, "agent.session.unarchive", map[string]any{"session_id": forkOut.Session.ID}, nil); err != nil {
+	if err := c.Call(ctx, "agent.session.unarchive", map[string]any{"session_id": forkOut.Session.ID}, nil); err != nil {
 		t.Fatalf("agent.session.unarchive: %v", err)
 	}
-	if _, err := c.Call(ctx, "agent.session.delete", map[string]any{"session_id": forkOut.Session.ID}, nil); err != nil {
+	if err := c.Call(ctx, "agent.session.delete", map[string]any{"session_id": forkOut.Session.ID}, nil); err != nil {
 		t.Fatalf("agent.session.delete: %v", err)
 	}
 
@@ -254,7 +254,7 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 		{"provider.external_sessions.sync", map[string]any{"driver": agentproto.EngineCodex, "project_id": projOut.Project.ID}},
 		{"agent.review.start", agentproto.ReviewStartOptions{SessionID: sessOut.Session.ID, TargetKind: "uncommittedChanges"}},
 	} {
-		if _, err := c.Call(ctx, call.method, call.params, nil); err != nil {
+		if err := c.Call(ctx, call.method, call.params, nil); err != nil {
 			t.Fatalf("%s failed: %v", call.method, err)
 		}
 	}

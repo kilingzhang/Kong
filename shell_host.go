@@ -822,12 +822,6 @@ func (h *mobileRuntimeHost) ProbeMobileIngressIfOffline() {
 func (h *mobileRuntimeHost) DrainMobileOutboxForAllConnected() {
 	h.a.outbox().DrainForAllConnected()
 }
-func (h *mobileRuntimeHost) ApplyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.BootstrapOutput) {
-	h.a.gwMgr().ApplyFastResumedGateway(cli, boot)
-}
-func (h *mobileRuntimeHost) NotifyMobileSessionLost(err error) {
-	h.a.gwMgr().NotifyMobileSessionLost(err)
-}
 func (h *mobileRuntimeHost) ConnectServerAsync() { h.a.gwMgr().ConnectServerAsync() }
 func (h *mobileRuntimeHost) IsLocalMachineNode(serverID string) bool {
 	return h.a.gwMgr().IsLocalMachineNode(serverID)
@@ -841,7 +835,7 @@ func (h *mobileRuntimeHost) HasControlBackendFor(serverID string) bool {
 func (h *mobileRuntimeHost) ServerClientFor(serverID string) *kongrpc.Client {
 	return h.a.gwMgr().ServerClientFor(serverID)
 }
-func (h *mobileRuntimeHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+func (h *mobileRuntimeHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
 	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
 }
 

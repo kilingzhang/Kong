@@ -621,7 +621,7 @@ func runRemoteEphemeralCommand(client *kongrpc.Client, shellScript string, timeo
 	defer cancel()
 
 	var created kongproto.SessionInfo
-	if _, err := client.Call(ctx, "terminal.create", kongproto.CreateParams{
+	if err := client.Call(ctx, "terminal.create", kongproto.CreateParams{
 		Command: []string{"/bin/sh", "-c", shellScript},
 		Cols:    120,
 		Rows:    30,
@@ -632,14 +632,14 @@ func runRemoteEphemeralCommand(client *kongrpc.Client, shellScript string, timeo
 	defer func() {
 		cCtx, cCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cCancel()
-		_, _ = client.Call(cCtx, "terminal.close", map[string]any{"terminal_id": termID}, nil)
+		_ = client.Call(cCtx, "terminal.close", map[string]any{"terminal_id": termID}, nil)
 	}()
 
 	ticker := time.NewTicker(350 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		var info kongproto.SessionInfo
-		if _, err := client.Call(ctx, "terminal.get", map[string]any{"terminal_id": termID}, &info); err != nil {
+		if err := client.Call(ctx, "terminal.get", map[string]any{"terminal_id": termID}, &info); err != nil {
 			return -1, fmt.Errorf("terminal.get: %w", err)
 		}
 		if info.Exited {

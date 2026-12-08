@@ -32,7 +32,7 @@ func (d *Controller) EnsureRemoteHostStatus(force bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		var status kongproto.RemoteHostStatus
-		_, err := d.host.CallServerNode(ctx, localServerID, "remotehost.status", map[string]any{}, &status)
+		err := d.host.CallServerNode(ctx, localServerID, "remotehost.status", map[string]any{}, &status)
 		apply := func() {
 			st.Loading = false
 			if d.host.LocalServerSnapshot().Gen != gen {
@@ -75,7 +75,7 @@ func (d *Controller) RemoteHostPermissionAction(perm, mode string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		_, err := d.host.CallServerNode(ctx, localServerID, method, map[string]any{"permission": perm}, nil)
+		err := d.host.CallServerNode(ctx, localServerID, method, map[string]any{"permission": perm}, nil)
 		apply := func() {
 			if d.host.LocalServerSnapshot().Gen != gen {
 				return
@@ -103,7 +103,7 @@ func (d *Controller) RemoteHostStopAll() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		_, err := d.host.CallServerNode(ctx, localServerID, "remotehost.stop_all", map[string]any{}, nil)
+		err := d.host.CallServerNode(ctx, localServerID, "remotehost.stop_all", map[string]any{}, nil)
 		d.host.RunHubUIUpdate(func() {
 			if err != nil {
 				d.RemoteHost.LastErr = err.Error()
@@ -132,7 +132,7 @@ func (d *Controller) RemoteHostConfigureUnlock(cfg kongproto.RemoteHostUnlockCon
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var status kongproto.RemoteHostStatus
-		_, err := d.host.CallServerNode(ctx, localServerID, "remotehost.unlock.configure", cfg, &status)
+		err := d.host.CallServerNode(ctx, localServerID, "remotehost.unlock.configure", cfg, &status)
 		apply := func() {
 			if d.host.LocalServerSnapshot().Gen != gen {
 				return
@@ -166,7 +166,7 @@ func (d *Controller) RemoteHostOpenScreenSharingSettings() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = d.host.CallServerNode(ctx, localServerID, "remotehost.screen_sharing.open", map[string]any{}, nil)
+		_ = d.host.CallServerNode(ctx, localServerID, "remotehost.screen_sharing.open", map[string]any{}, nil)
 	}()
 }
 
@@ -178,7 +178,7 @@ func (d *Controller) RemoteHostSetDevicePermissions(clientID string, view, contr
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		_, err := d.host.CallServerNode(ctx, localServerID, "remotehost.device.set_permissions", map[string]any{
+		err := d.host.CallServerNode(ctx, localServerID, "remotehost.device.set_permissions", map[string]any{
 			"client_id":            clientID,
 			"host_screen_view":     view,
 			"host_desktop_control": control,

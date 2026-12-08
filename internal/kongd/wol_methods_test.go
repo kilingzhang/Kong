@@ -442,7 +442,7 @@ func TestWOLPeerHubRelayAndInfiniteHopPrevention(t *testing.T) {
 
 	// Calling mesh.wol.wake on A must relay via PeerHub to B.
 	var res meshWOLWakeResult
-	if _, err := unixA.Call(ctx, "mesh.wol.wake", map[string]any{"node_id": "host:target-t"}, &res); err != nil {
+	if err := unixA.Call(ctx, "mesh.wol.wake", map[string]any{"node_id": "host:target-t"}, &res); err != nil {
 		t.Fatalf("relayed mesh.wol.wake failed: %v", err)
 	}
 	if !res.OK || res.RelayedVia != "host:peer-b" || res.PacketsSent != 2 {

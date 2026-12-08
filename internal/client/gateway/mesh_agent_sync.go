@@ -349,21 +349,21 @@ func (g *Manager) CallAgentRPCWithGeneration(ctx context.Context, defaultServerI
 					return json.Unmarshal(raw, target)
 				}
 			}
-			_, err := cli.CallWithDecoder(ctx, method, wireParams, decode)
+			err := cli.CallWithDecoder(ctx, method, wireParams, decode)
 			return sid, gen, err
 		}
 		return sid, gen, HostNotConnectedError{ServerID: sid}
 	}
 
 	if sid == LocalServerID {
-		_, err := gw.CallNode(ctx, "", method, wireParams, target)
+		err := gw.CallNode(ctx, "", method, wireParams, target)
 		return sid, gen, err
 	}
 	if target == nil {
-		_, err := gw.CallNode(ctx, g.TargetNodeID(sid), method, wireParams, nil)
+		err := gw.CallNode(ctx, g.TargetNodeID(sid), method, wireParams, nil)
 		return sid, gen, err
 	}
-	raw, _, err := gw.CallNodeRaw(ctx, g.TargetNodeID(sid), method, wireParams)
+	raw, err := gw.CallNodeRaw(ctx, g.TargetNodeID(sid), method, wireParams)
 	if err != nil {
 		return sid, gen, err
 	}

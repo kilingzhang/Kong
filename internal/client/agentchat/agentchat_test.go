@@ -17,7 +17,7 @@ type stubGateway struct {
 	calls  []string
 }
 
-func (s *stubGateway) CallNode(_ context.Context, nodeID, method string, params any, out any) (uint64, error) {
+func (s *stubGateway) CallNode(_ context.Context, nodeID, method string, params any, out any) error {
 	raw, _ := json.Marshal(params)
 	s.calls = append(s.calls, nodeID+":"+method+":"+string(raw))
 	switch method {
@@ -30,11 +30,11 @@ func (s *stubGateway) CallNode(_ context.Context, nodeID, method string, params 
 			*ptr = StartTurnResult{TurnID: "t-1"}
 		}
 	}
-	return 1, nil
+	return nil
 }
 
-func (s *stubGateway) CallNodeRaw(context.Context, string, string, any) (json.RawMessage, uint64, error) {
-	return nil, 0, nil
+func (s *stubGateway) CallNodeRaw(context.Context, string, string, any) (json.RawMessage, error) {
+	return nil, nil
 }
 func (s *stubGateway) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error) {
 	return kongrpc.BootstrapOutput{}, nil

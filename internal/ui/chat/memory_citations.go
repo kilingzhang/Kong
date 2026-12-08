@@ -55,7 +55,7 @@ func (a *Controller) readAgentMemorySources(card *AgentMemoryCitationCard, serve
 		defer cancel()
 		var sources []agentproto.MemoryCitationSource
 		if hasBackend {
-			if _, err := a.gwMgr.CallServerNode(ctx, serverID, "agent.memory_citations.read", entries, &sources); err != nil {
+			if err := a.gwMgr.CallServerNode(ctx, serverID, "agent.memory_citations.read", entries, &sources); err != nil {
 				sources = nil
 			}
 		} else if serverID == gateway.LocalServerID && !a.Host.RuntimeReady() {

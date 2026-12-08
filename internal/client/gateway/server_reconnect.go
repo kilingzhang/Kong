@@ -17,73 +17,74 @@ import (
 	"kong/internal/transport/meshconn"
 )
 
-func (g *Manager) ReconnectLoop(gen uint64) {
-	time.Sleep(time.Second)
-	mygo.RunOnMain(func() {
-		if g.srv.Gen != gen || g.srv.ConnLife.StopRequested || g.host.IsAllowQuit() || g.srv.Connected || g.srv.Connecting {
-			return
-		}
-		client := g.ActiveKongdClient()
-		if client == nil {
-			g.ConnectServerAsync()
-			return
-		}
-		g.srv.Connecting = true
-		g.BeginLocalConnectWait()
+// onServerStreamDown shows that the local server's events stream dropped.
+// The session itself lives on: the client reopens the stream from its cursor,
+// and the server keeps the session's subscriptions meanwhile. The supervisor
+// starts the server again if it is gone for good.
+func (g *Manager) onServerStreamDown(err error) {
+	wasConnected := g.srv.Connected
+	g.srv.Connected = false
+	if wasConnected && !g.srv.ConnLife.StopRequested && !g.host.IsAllowQuit() {
+		g.srv.ConnLife.Lost = true
+	}
+	if err != nil && !g.srv.ConnLife.StopRequested {
+		g.srv.LastErr = err.Error()
+	}
+	g.host.RecordDiag("server", "disconnected", map[string]any{"server_id": LocalServerID})
+	g.host.InvalidateAllWindows()
+	g.host.SyncTrayMenu()
+	if !g.srv.ConnLife.StopRequested && !g.host.IsAllowQuit() {
+		g.SuperviseLocalServer()
+	}
+}
+
+// onServerStreamUp takes the local server back after its events stream
+// reopened. Resumed, every missed event was replayed and nothing else is
+// needed; reset, the client fetches the server's state again.
+func (g *Manager) onServerStreamUp(gen uint64, reset bool) {
+	client := g.ActiveKongdClient()
+	if client == nil || g.srv.ConnLife.StopRequested || g.host.IsAllowQuit() {
+		return
+	}
+	g.StopLocalServerSupervisor()
+	if !reset {
+		g.srv.Connected = true
+		g.srv.ConnLife.Lost = false
+		g.srv.ConnLife.Resumed = true
+		g.srv.LastErr = ""
+		g.host.RecordDiag("server", "reconnected", map[string]any{"server_id": LocalServerID, "resumed": true})
+		g.FlushServerEdits()
+		g.profileSync().FlushPending()
 		g.host.InvalidateAllWindows()
 		g.host.SyncTrayMenu()
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			defer cancel()
-			boot, err := client.Reconnect(ctx)
-			mygo.RunOnMain(func() {
-				if g.srv.Gen != gen || g.srv.ConnLife.StopRequested || g.host.IsAllowQuit() {
-					if g.srv.Gen == gen {
-						g.srv.Connecting = false
-						g.FinishLocalConnectWait(nil)
-					}
-					return
-				}
-				g.srv.Connecting = false
-				if err != nil {
-					g.ConnectServerAsync()
-					return
-				}
-				sameEpoch := SameKongdProcessEpoch(g.srv.Status, boot.ServerStatus)
-				g.srv.Client = client
-				g.SetActiveGateway(WrapKongdClient(client), LocalServerID, g.ConnectServerLabel(), "local", 0)
-				g.srv.Connected = true
-				g.srv.ConnLife.Lost = false
-				g.StopLocalServerSupervisor()
-				_, _, g.srv.ConnLife.Resumed, _ = client.Info()
-				g.srv.ClientID = boot.ClientID
-				g.ApplyBootstrapSnapshot(boot)
-				g.AcceptServerStatus(boot.ServerStatus)
-				g.srv.LastErr = ""
-				g.FinishLocalConnectWait(client)
-				g.host.RecordDiag("server", "reconnected", map[string]any{
-					"server_id":   LocalServerID,
-					"client_id":   boot.ClientID,
-					"instance_id": boot.ServerStatus.InstanceID,
-					"resumed":     g.srv.ConnLife.Resumed,
-				})
-				g.ApplyServerState(boot.State)
-				g.host.OnAgentServerConnected(g.ResolveBootstrapAgentIndex(boot), sameEpoch)
-				g.host.OnTerminalsServerConnected(boot.Terminals)
-				if len(boot.Hosts) > 0 {
-					g.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
-				} else if len(boot.MeshNodes) == 0 {
-					g.SyncRemoteHostsFromLocalServer()
-				}
-				g.PollServerStatus(gen)
-				g.FlushServerEdits()
-				g.profileSync().FlushPending()
-				g.host.OnGatewayConnectedFlush()
-				g.host.InvalidateAllWindows()
-				g.host.SyncTrayMenu()
+		return
+	}
+	g.host.OnAgentServerDisconnected()
+	g.host.OnTerminalsServerDisconnected()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		boot, err := client.Bootstrap(ctx)
+		g.host.PostHubUIUpdate(func() {
+			if g.srv.Gen != gen || g.ActiveKongdClient() != client || g.srv.ConnLife.StopRequested || g.host.IsAllowQuit() {
+				return
+			}
+			if err != nil {
+				// Without the server's state the session is no use; start over.
+				g.srv.LastErr = err.Error()
+				g.ConnectServerAsync()
+				return
+			}
+			g.host.RecordDiag("server", "reconnected", map[string]any{
+				"server_id":   LocalServerID,
+				"client_id":   boot.ClientID,
+				"instance_id": boot.ServerStatus.InstanceID,
+				"resumed":     false,
 			})
-		}()
-	})
+			g.ApplyResetBootstrap(boot)
+			g.PollServerStatus(gen)
+		})
+	}()
 }
 
 func (g *Manager) StopServerAsync() {
@@ -284,8 +285,8 @@ func (g *Manager) PollServerStatus(gen uint64) {
 	g.srv.PollSeq++
 	if !g.host.IsTailscaleBusy() && !g.srv.Ops.Busy && g.srv.LastErr == "" {
 		// Healthy connected state relies on push events (server_settings_changed,
-		// network_changed, client_joined/left/changed) and WS keepalive; avoid
-		// periodic idle server.status RPC polling.
+		// network_changed, client_joined/left/changed); avoid periodic idle
+		// server.status polling.
 		return
 	}
 	seq := g.srv.PollSeq
@@ -327,9 +328,8 @@ func (g *Manager) RefreshServerStatus() {
 				g.srv.ConnLife.PollFailures++
 				g.srv.LastErrScope = serverErrScopeServer
 				g.srv.LastErr = err.Error()
-				// A dead socket can stay half-open for a long time, so the
-				// poll is what notices a vanished server. Recover instead of
-				// waiting for an OnDisconnect that may never arrive.
+				// A server that stopped answering is recovered here: start
+				// it again rather than wait on a stream that may never end.
 				if g.srv.ConnLife.PollFailures >= serverPollFailureLimit {
 					g.RecoverUnreachableServer(gen)
 					return
@@ -384,7 +384,7 @@ func (g *Manager) StopLocalServerSupervisor() {
 
 // superviseLocalServer arms a disconnected fallback timer that keeps the local daemon
 // alive when disconnected and the user did not stop the server. While connected,
-// zero periodic timers run; OnDisconnect, connect failure, or unreachable recovery
+// zero periodic timers run; a dropped events stream, connect failure, or unreachable recovery
 // re-arms the supervisor on demand.
 func (g *Manager) SuperviseLocalServer() {
 	if !g.host.IsDesktopPlatform() || g == nil || g.host.IsAllowQuit() || g.srv.ConnLife.StopRequested || g.srv.Ops.Stopping || g.srv.Connected {

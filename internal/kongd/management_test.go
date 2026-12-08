@@ -5,13 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"kong/internal/daemonctl"
 	"kong/internal/kongdb"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"log"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -156,9 +156,8 @@ func TestClientOwnershipAndRemoteRedaction(t *testing.T) {
 func TestCommandPermissionAcknowledgementAndOwnership(t *testing.T) {
 	s := managementServer(t)
 	uid := os.Getuid()
-	cl := &clientState{ID: "target", Principal: kongproto.Principal{Kind: "peer", Transport: "unix", UID: &uid}}
-	cc := newControlConn(nil, kongproto.CurrentAPIRevision, cl.Principal, cl)
-	cl.ActiveConn = cc
+	cc := newTestConn("target", kongproto.Principal{Kind: "peer", Transport: "unix", UID: &uid}, nil)
+	cl := cc.cl
 	s.clients[cl.ID] = cl
 	cmd := kongproto.ClientCommand{TargetID: cl.ID, Action: "app.show"}
 	h := http.HandlerFunc(s.handleClientCommand)
@@ -173,7 +172,8 @@ func TestCommandPermissionAcknowledgementAndOwnership(t *testing.T) {
 	var result kongproto.CommandResult
 	_ = json.Unmarshal(w.Body.Bytes(), &result)
 	var ev kongproto.EventMessage
-	_ = json.Unmarshal(<-cc.outCh, &ev)
+	frame, _ := cc.recv(5 * time.Second)
+	_ = json.Unmarshal(frame, &ev)
 	var delivered kongproto.ClientCommand
 	_ = json.Unmarshal(ev.Payload.Payload, &delivered)
 	if ev.Seq != 1 || ev.Payload.Type != "remote_command" || delivered.ID != result.ID {
@@ -230,28 +230,37 @@ func TestSettingsValidatePersistAndControlURLGuard(t *testing.T) {
 func TestRemoteRoutesDenyUnpairedAndPrivilegedAccess(t *testing.T) {
 	s := managementServer(t)
 	h := s.remoteServeHandler(s.authorizeLinkRequest)
-	for _, path := range []string{"/api/status", "/api/control", "/api/data"} {
-		if w := requestJSON(t, h, "GET", path, "", nil); w.Code != 401 {
-			t.Fatal(path, w.Code)
+	for _, route := range []struct{ method, path string }{
+		{"GET", "/api/status"},
+		{"GET", "/api/data"},
+		{"POST", kongproto.EventsPath},
+		{"POST", kongproto.RPCPathPrefix + "server.status"},
+	} {
+		if w := requestJSON(t, h, route.method, route.path, "", nil); w.Code != 401 {
+			t.Fatal(route.path, w.Code)
 		}
 	}
 	pair, _ := s.transports.pairing.create(testPairingCard("Remote"))
 	token, _ := s.transports.pairing.exchange(pair.Bundle.Token, "browser")
-	for _, path := range []string{"/api/bootstrap", "/api/events", "/api/call", "/api/settings", "/api/pairing", "/api/network/login", "/api/client/preferences"} {
+	post := func(path string) int {
 		r := httptest.NewRequest("POST", path, nil)
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		if w.Code != 404 {
-			t.Fatal(path, w.Code)
+		return w.Code
+	}
+	for _, path := range []string{"/api/control", "/api/bootstrap", "/api/call", "/api/settings", "/api/pairing", "/api/network/login", "/api/client/preferences"} {
+		if code := post(path); code != 404 {
+			t.Fatal(path, code)
 		}
 	}
-	r := httptest.NewRequest("GET", "/api/control", nil)
-	r.Header.Set("Authorization", "Bearer "+token)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code != http.StatusUpgradeRequired {
-		t.Fatalf("expected 426 on authenticated non-WS /api/control, got %d", w.Code)
+	// A paired device reaches the session endpoints, but not methods only
+	// the server's own user may call.
+	if code := post(kongproto.EventsPath); code != http.StatusBadRequest {
+		t.Fatalf("paired events open without a body: %d, want 400", code)
+	}
+	if code := post(kongproto.RPCPathPrefix + "server.stop"); code != http.StatusForbidden {
+		t.Fatalf("paired server.stop: %d, want 403", code)
 	}
 }
 func TestManagementHTTPRequiresSameUserUnixPeer(t *testing.T) {
@@ -644,27 +653,47 @@ func TestSharedICloudPairedDeviceRoster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	observer := &clientState{ID: "observer"}
-	observer.ActiveConn = newControlConn(nil, kongproto.CurrentAPIRevision, kongproto.Principal{}, observer)
+	observer := newTestConn("observer", kongproto.Principal{}, nil)
 	s := &Server{
 		cfg:        daemonctl.Config{StateDir: stateDir, AllowAnonymous: true},
 		remoteHost: remoteHost,
 		transports: networkTransportRuntime{pairing: pairing},
-		clients:    map[string]*clientState{observer.ID: observer},
-		tokens:     make(map[string]string),
+		clients:    map[string]*clientState{observer.cl.ID: observer.cl},
 	}
 	exited := make(chan struct{}, 12)
 	server := httptest.NewServer(s.withBearerUpgrade(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.handleControlWS(w, r)
+		s.handleEvents(w, r)
 		exited <- struct{}{}
 	})))
 	t.Cleanup(server.Close)
-	addr := server.Listener.Addr().String()
-	connect := func(token, reconnect string, info kongproto.ClientSelfInfo, wantChanges int) (*kongrpc.WSConn, kongproto.WelcomeClient) {
+	clientN := 0
+	connect := func(token, clientID string, info kongproto.ClientSelfInfo, wantChanges int) *testEvents {
 		t.Helper()
-		ws, client := connectPairedRosterClient(t, addr, token, reconnect, info)
-		assertPairedRosterEvents(t, observer.ActiveConn, wantChanges)
-		return ws, client
+		if clientID == "" {
+			clientN++
+			clientID = fmt.Sprintf("client:roster-%d", clientN)
+		}
+		h, status := openTestEvents(t, nil, server.URL, token, kongproto.EventsOpen{ClientID: clientID, Info: &info})
+		if h == nil {
+			// A refused open still counts as a handler run.
+			if status == http.StatusOK {
+				t.Fatal("open failed")
+			}
+			<-exited
+		}
+		assertPairedRosterEvents(t, observer, wantChanges)
+		return h
+	}
+	reconnect := func(token string, prev *testEvents, info kongproto.ClientSelfInfo) *testEvents {
+		t.Helper()
+		h, status := openTestEvents(t, nil, server.URL, token, kongproto.EventsOpen{
+			ClientID: prev.welcome.ClientID, Epoch: prev.welcome.Epoch, Cursor: prev.welcome.Seq, Info: &info,
+		})
+		if h == nil {
+			t.Fatalf("reopen refused: %d", status)
+		}
+		assertPairedRosterEvents(t, observer, 0)
+		return h
 	}
 	waitForExit := func() {
 		t.Helper()
@@ -676,25 +705,25 @@ func TestSharedICloudPairedDeviceRoster(t *testing.T) {
 	}
 
 	mac := kongproto.ClientSelfInfo{Kind: "app", Label: " Studio\nMac\x00 ", Platform: " Darwin ", AppInstanceID: "studio-1"}
-	_, first := connect(sharedToken, "", mac, 1)
-	macWS, replacement := connect(sharedToken, first.ReconnectToken, mac, 0)
-	if !replacement.Resumed || replacement.ID != first.ID {
-		t.Fatal("expected the original control client to resume")
+	first := connect(sharedToken, "", mac, 1)
+	macWS := reconnect(sharedToken, first, mac)
+	if !macWS.welcome.Resumed || macWS.welcome.ClientID != first.welcome.ClientID {
+		t.Fatal("expected the original client to resume")
 	}
 	waitForExit()
-	assertPairedRosterEvents(t, observer.ActiveConn, 0)
-	duplicate, _ := connect(sharedToken, "", kongproto.ClientSelfInfo{
+	assertPairedRosterEvents(t, observer, 0)
+	duplicate := connect(sharedToken, "", kongproto.ClientSelfInfo{
 		Kind: "app", Label: "Localhost", Platform: "macos", AppInstanceID: "studio-1",
 	}, 0)
 	connect(sharedToken, "", kongproto.ClientSelfInfo{
 		Kind: "app", Label: "Studio Mac", Platform: "macos", AppInstanceID: "studio-2",
 	}, 1)
-	_, browser := connect(sharedToken, "", kongproto.ClientSelfInfo{
+	browser := connect(sharedToken, "", kongproto.ClientSelfInfo{
 		Kind: "browser", Label: "kongd-peer:hostid:internal", Platform: " WEB ",
-	}, 1)
-	_, oversized := connect(sharedToken, "", kongproto.ClientSelfInfo{
+	}, 1).welcome
+	oversized := connect(sharedToken, "", kongproto.ClientSelfInfo{
 		Kind: "app", Label: " localhost ", Platform: "private-platform", AppInstanceID: strings.Repeat("x", 512),
-	}, 1)
+	}, 1).welcome
 	connect(sharedToken, "", kongproto.ClientSelfInfo{Kind: "mesh_peer", Label: "Mesh peer"}, 0)
 	connect(sharedToken, "", kongproto.ClientSelfInfo{Kind: "cli", Label: "CLI client"}, 0)
 	connect("invalid-bearer", "", kongproto.ClientSelfInfo{Kind: "app", Label: "Unauthenticated"}, 0)
@@ -732,15 +761,15 @@ func TestSharedICloudPairedDeviceRoster(t *testing.T) {
 			}
 			seen[device.ID] = true
 			switch {
-			case device.ID == browser.ID && device.Label == "" && device.Platform == "web":
-			case device.ID == oversized.ID && device.Label == "" && device.Platform == "":
+			case device.ID == browser.ClientID && device.Label == "" && device.Platform == "web":
+			case device.ID == oversized.ClientID && device.Label == "" && device.Platform == "":
 			case device.Label == "Studio Mac" && device.Platform == "macos":
 				named++
 			default:
 				t.Errorf("unexpected device on roster: %+v", device)
 			}
 		}
-		if named != wantNamed || !seen[browser.ID] || !seen[oversized.ID] || len(seen) != wantNamed+2 {
+		if named != wantNamed || !seen[browser.ClientID] || !seen[oversized.ClientID] || len(seen) != wantNamed+2 {
 			t.Fatalf("unexpected shared iCloud roster: %+v", summary.ConnectedDevices)
 		}
 	}
@@ -751,81 +780,30 @@ func TestSharedICloudPairedDeviceRoster(t *testing.T) {
 	if !patched.HostScreenView || patched.HostDesktopControl || patched.AuthzVersion != shared.AuthzVersion+1 {
 		t.Fatalf("PATCH did not apply permissions to the shared credential: %+v", patched)
 	}
-	assertPairedRosterEvents(t, observer.ActiveConn, 0)
+	assertPairedRosterEvents(t, observer, 0)
 	assertRoster(findRoster(http.MethodDelete, map[string]string{"id": manual.ID}, 1), 2)
 	waitForExit()
-	assertPairedRosterEvents(t, observer.ActiveConn, 0)
+	assertPairedRosterEvents(t, observer, 0)
 
-	_ = duplicate.CloseWithStatus(kongproto.WSCloseNormal, "")
+	duplicate.drop()
 	waitForExit()
-	assertPairedRosterEvents(t, observer.ActiveConn, 0)
-	_ = macWS.ForceClose()
+	assertPairedRosterEvents(t, observer, 0)
+	macWS.drop()
 	waitForExit()
-	assertPairedRosterEvents(t, observer.ActiveConn, 1)
+	assertPairedRosterEvents(t, observer, 1)
 	assertRoster(findRoster(http.MethodGet, nil, 1), 1)
 }
 
-func connectPairedRosterClient(t *testing.T, addr, token, reconnect string, info kongproto.ClientSelfInfo) (*kongrpc.WSConn, kongproto.WelcomeClient) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	ws, err := kongrpc.DialWebSocketWithOptions(ctx, func(ctx context.Context) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
-	}, "/api/control", kongrpc.WsDialOptions{
-		Host: addr, Subprotocol: kongproto.ControlProtocol, Headers: http.Header{"Authorization": {"Bearer " + token}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ws.ForceClose() })
-	deadline, _ := ctx.Deadline()
-	_ = ws.SetReadDeadline(deadline)
-	write := func(value any) {
-		t.Helper()
-		frame, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := ws.WriteText(frame); err != nil {
-			t.Fatal(err)
-		}
-	}
-	read := func(value any) {
-		t.Helper()
-		_, frame, err := ws.ReadMessage()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(frame, value); err != nil {
-			t.Fatal(err)
-		}
-	}
-	rev := kongproto.CurrentAPIRevision
-	write(kongproto.HelloMessage{
-		Type: "hello", Protocol: kongproto.ControlProtocol, APIRevision: &rev, ReconnectToken: reconnect, ClientInfo: &info,
-	})
-	var welcome kongproto.WelcomeMessage
-	read(&welcome)
-	if welcome.Type != "welcome" || welcome.Client == nil {
-		t.Fatal("expected control welcome with a client ID")
-	}
-	// A response confirms the server is through the connection lifecycle before checking events.
-	write(kongproto.RequestMessage{Type: "request", ID: "ready", Method: "management.pairing.list"})
-	for {
-		var response kongproto.ResponseMessage
-		read(&response)
-		if response.Type == "response" && response.ID == "ready" {
-			return ws, *welcome.Client
-		}
-	}
-}
-
-func assertPairedRosterEvents(t *testing.T, observer *controlConn, want int) {
+func assertPairedRosterEvents(t *testing.T, observer *testConn, want int) {
 	t.Helper()
 	count := 0
-	for len(observer.outCh) > 0 {
+	for {
+		raw, ok := observer.recv(0)
+		if !ok {
+			break
+		}
 		var event kongproto.EventMessage
-		if err := json.Unmarshal(<-observer.outCh, &event); err != nil {
+		if err := json.Unmarshal(raw, &event); err != nil {
 			t.Fatal(err)
 		}
 		if event.Payload.Type != "paired_device_connections_changed" {

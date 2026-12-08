@@ -637,7 +637,7 @@ func (a *Controller) SyncAgentExperimentalSettings() {
 	a.gwMgr.RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.experimental.configure", cfg, nil)
+		_ = a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.experimental.configure", cfg, nil)
 	})
 }
 
@@ -645,7 +645,7 @@ func (a *Controller) SyncAgentExperimentalSettings() {
 // race deterministic; it always targets the local server client.
 var AgentExperimentalStatusFetch = func(ctx context.Context, client *kongrpc.Client) (agentproto.ExperimentalState, error) {
 	var st agentproto.ExperimentalState
-	_, err := client.Call(ctx, "agent.experimental.status", nil, &st)
+	err := client.Call(ctx, "agent.experimental.status", nil, &st)
 	return st, err
 }
 
@@ -674,7 +674,7 @@ func (a *Controller) RefreshAgentExperimentalStatusAsync() {
 		if client != nil {
 			st, err = AgentExperimentalStatusFetch(ctx, client)
 		} else {
-			_, err = a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.experimental.status", nil, &st)
+			err = a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.experimental.status", nil, &st)
 		}
 		if err != nil {
 			return
@@ -717,9 +717,9 @@ func (a *Controller) SyncAgentArchivePolicySettings() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out agentproto.ArchivePolicyConfig
-		if _, err := a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.archive_policy.configure", cfg, &out); err == nil {
+		if err := a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.archive_policy.configure", cfg, &out); err == nil {
 			var idx agentproto.IndexSnapshot
-			if _, idxErr := a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &idx); idxErr == nil {
+			if idxErr := a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &idx); idxErr == nil {
 				a.AgentRunMain(func() {
 					a.gwMgr.RecordLocalAgentIndex(idx)
 					a.PruneStaleBlockSessions()
@@ -733,7 +733,7 @@ func (a *Controller) SyncAgentArchivePolicySettings() {
 
 var agentArchivePolicyFetch = func(ctx context.Context, client *kongrpc.Client) (agentproto.ArchivePolicyConfig, error) {
 	var cfg agentproto.ArchivePolicyConfig
-	_, err := client.Call(ctx, "agent.archive_policy.status", nil, &cfg)
+	err := client.Call(ctx, "agent.archive_policy.status", nil, &cfg)
 	return cfg, err
 }
 
@@ -757,7 +757,7 @@ func (a *Controller) RefreshAgentArchivePolicyAsync() {
 		if client != nil {
 			cfg, err = agentArchivePolicyFetch(ctx, client)
 		} else {
-			_, err = a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.archive_policy.status", nil, &cfg)
+			err = a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.archive_policy.status", nil, &cfg)
 		}
 		if err != nil {
 			return

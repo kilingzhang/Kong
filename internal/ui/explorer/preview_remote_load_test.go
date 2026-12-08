@@ -32,7 +32,7 @@ func (h *remoteLoadHost) UsesGatewayFS(string) bool           { return true }
 func (h *remoteLoadHost) HasControlBackendFor(string) bool    { return true }
 func (h *remoteLoadHost) CanOpenInLocalHostShell(string) bool { return false }
 
-func (h *remoteLoadHost) CallServerNode(_ context.Context, _ string, method string, in, out any) (uint64, error) {
+func (h *remoteLoadHost) CallServerNode(_ context.Context, _ string, method string, in, out any) error {
 	switch method {
 	case "fs.stat":
 		p := in.(kongrpc.FSStatInput).Path
@@ -51,12 +51,12 @@ func (h *remoteLoadHost) CallServerNode(_ context.Context, _ string, method stri
 	default:
 		h.fsCalls.Add(1)
 	}
-	return 1, nil
+	return nil
 }
 
 func (h *remoteLoadHost) PreviewNodeCaller(sid string) previewfs.CallFunc {
 	return func(ctx context.Context, method string, in, out any) error {
-		_, err := h.CallServerNode(ctx, sid, method, in, out)
+		err := h.CallServerNode(ctx, sid, method, in, out)
 		return err
 	}
 }

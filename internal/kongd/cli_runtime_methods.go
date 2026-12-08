@@ -8,7 +8,7 @@ import (
 	"kong/internal/kongproto"
 )
 
-func (s *Server) dispatchCLIRuntimeMethod(ctx context.Context, _ *controlConn, method string, _ json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) dispatchCLIRuntimeMethod(ctx context.Context, _ *clientState, method string, _ json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	if s.agent == nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "runtime service unavailable")
 	}

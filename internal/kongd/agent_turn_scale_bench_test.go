@@ -59,14 +59,16 @@ func seedArchivedAgentStore(b *testing.B, db *kongdb.DB, root string, n int) {
 	}
 }
 
-// drainControlConn discards queued frames so a connected client never stalls the broadcaster.
-func drainControlConn(cc *controlConn, stop <-chan struct{}) {
+// drainTestConn reads a client's events as its stream would, so the
+// outbox stays as small as for a client that keeps up.
+func drainTestConn(c *testConn, stop <-chan struct{}) {
 	for {
 		select {
-		case frame := <-cc.outCh:
-			cc.mu.Lock()
-			cc.backlogBytes = max(0, cc.backlogBytes-len(frame))
-			cc.mu.Unlock()
+		case <-c.cl.out.wake:
+			c.queued()
+			c.mu.Lock()
+			c.buf = nil
+			c.mu.Unlock()
 		case <-stop:
 			return
 		}
@@ -120,12 +122,12 @@ func BenchmarkAgentTurnScale(b *testing.B) {
 
 			stop := make(chan struct{})
 			defer close(stop)
-			desktop := newControlConn(nil, 0, kongproto.Principal{}, nil, kongproto.FeatureChunkedMessages, kongproto.FeatureAgentIndexDelta)
-			mobile := newControlConn(nil, 0, kongproto.Principal{}, nil, kongproto.FeatureChunkedMessages, kongproto.FeatureAgentIndexDelta)
-			go drainControlConn(desktop, stop)
-			go drainControlConn(mobile, stop)
+			desktop := newTestConn("desktop", kongproto.Principal{}, nil, kongproto.FeatureAgentIndexDelta)
+			mobile := newTestConn("mobile", kongproto.Principal{}, nil, kongproto.FeatureAgentIndexDelta)
+			go drainTestConn(desktop, stop)
+			go drainTestConn(mobile, stop)
 			server.mu.Lock()
-			server.clients = map[string]*clientState{"desktop": {ActiveConn: desktop}, "mobile": {ActiveConn: mobile}}
+			server.clients = map[string]*clientState{"desktop": desktop.cl, "mobile": mobile.cl}
 			server.mu.Unlock()
 			server.publishAgentIndex(agentproto.ProjectIndexForWire(svc.Index()))
 
@@ -137,7 +139,7 @@ func BenchmarkAgentTurnScale(b *testing.B) {
 				b.Fatal(err)
 			}
 			server.agentSubState.agentSubMu.Lock()
-			server.agentSubState.agentSubs = map[string]map[*controlConn]struct{}{sess.ID: {desktop: {}}}
+			server.agentSubState.agentSubs = map[string]map[*clientState]struct{}{sess.ID: {desktop.cl: {}}}
 			server.agentSubState.agentSubMu.Unlock()
 
 			runTurn := func() {

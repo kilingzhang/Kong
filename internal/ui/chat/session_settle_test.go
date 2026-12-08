@@ -41,25 +41,25 @@ func (c *settleStubGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapO
 func (c *settleStubGatewayClient) DialRaw(context.Context) (net.Conn, error) { return nil, nil }
 func (c *settleStubGatewayClient) PrepareNodeHTTPRequest(*http.Request) {}
 
-func (c *settleStubGatewayClient) CallNode(ctx context.Context, nodeID, method string, params, out any) (uint64, error) {
-	raw, _, err := c.CallNodeRaw(ctx, nodeID, method, params)
+func (c *settleStubGatewayClient) CallNode(ctx context.Context, nodeID, method string, params, out any) error {
+	raw, err := c.CallNodeRaw(ctx, nodeID, method, params)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if out != nil && len(raw) > 0 && string(raw) != "null" {
 		if uErr := json.Unmarshal(raw, out); uErr != nil {
-			return 0, uErr
+			return uErr
 		}
 	}
-	return 1, nil
+	return nil
 }
 
-func (c *settleStubGatewayClient) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error) {
+func (c *settleStubGatewayClient) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, error) {
 	if c.callFn == nil {
-		return nil, 1, nil
+		return nil, nil
 	}
 	raw, err := c.callFn(ctx, nodeID, method, params)
-	return raw, 1, err
+	return raw, err
 }
 
 type settleGatewayHost struct {

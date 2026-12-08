@@ -30,7 +30,7 @@ func (c *Client) GetStatus(ctx context.Context) (kongproto.ServerStatus, error) 
 
 func (c *Client) ServerStatus(ctx context.Context) (kongproto.ServerStatus, error) {
 	var st kongproto.ServerStatus
-	_, err := c.Call(ctx, "server.status", nil, &st)
+	err := c.Call(ctx, "server.status", nil, &st)
 	if err == nil {
 		c.rememberStatus(st)
 	}
@@ -95,9 +95,7 @@ func (c *Client) MintPairedClient(ctx context.Context, label string) (string, ko
 }
 
 func (c *Client) UpdateClientPreferences(ctx context.Context, label string, remoteControl bool) (kongproto.ServerStatus, error) {
-	c.mu.Lock()
-	id := c.clientID
-	c.mu.Unlock()
+	id := c.id
 	var st kongproto.ServerStatus
 	err := c.management(ctx, "client.preferences", kongproto.ClientPreferences{ClientID: id, Label: label, RemoteControl: remoteControl}, &st)
 	if err == nil {
@@ -111,9 +109,7 @@ func (c *Client) UpdateClientPreferences(ctx context.Context, label string, remo
 }
 
 func (c *Client) AckCommand(ctx context.Context, id string, commandErr error) error {
-	c.mu.Lock()
-	clientID := c.clientID
-	c.mu.Unlock()
+	clientID := c.id
 	message := ""
 	if commandErr != nil {
 		message = commandErr.Error()
@@ -123,31 +119,31 @@ func (c *Client) AckCommand(ctx context.Context, id string, commandErr error) er
 
 func (c *Client) ListHosts(ctx context.Context) (kongproto.HostsListOutput, error) {
 	var out kongproto.HostsListOutput
-	_, err := c.Call(ctx, "hosts.list", nil, &out)
+	err := c.Call(ctx, "hosts.list", nil, &out)
 	return out, err
 }
 
 func (c *Client) PutHost(ctx context.Context, host kongproto.HostRecord) (kongproto.HostsPutOutput, error) {
 	var out kongproto.HostsPutOutput
-	_, err := c.Call(ctx, "hosts.put", kongproto.HostsPutInput{Host: host}, &out)
+	err := c.Call(ctx, "hosts.put", kongproto.HostsPutInput{Host: host}, &out)
 	return out, err
 }
 
 func (c *Client) RemoveHost(ctx context.Context, id, label string) (kongproto.HostsRemoveOutput, error) {
 	var out kongproto.HostsRemoveOutput
-	_, err := c.Call(ctx, "hosts.remove", kongproto.HostsRemoveInput{ID: id, Label: label}, &out)
+	err := c.Call(ctx, "hosts.remove", kongproto.HostsRemoveInput{ID: id, Label: label}, &out)
 	return out, err
 }
 
 func (c *Client) PairHost(ctx context.Context, in kongproto.HostsPairInput) (kongproto.HostsPutOutput, error) {
 	var out kongproto.HostsPutOutput
-	_, err := c.Call(ctx, "hosts.pair", in, &out)
+	err := c.Call(ctx, "hosts.pair", in, &out)
 	return out, err
 }
 
 func (c *Client) DiscoverHosts(ctx context.Context) (kongproto.HostsDiscoverOutput, error) {
 	var out kongproto.HostsDiscoverOutput
-	_, err := c.Call(ctx, "hosts.discover", nil, &out)
+	err := c.Call(ctx, "hosts.discover", nil, &out)
 	if out.Hosts == nil {
 		out.Hosts = []kongproto.DiscoveredHost{}
 	}

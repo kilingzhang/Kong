@@ -93,7 +93,7 @@ func (h *terminalHost) TargetNodeID(serverID string) string {
 	return h.a.gwMgr().TargetNodeID(serverID)
 }
 func (h *terminalHost) ActiveKongdClient() *kongrpc.Client { return h.a.activeKongdClient() }
-func (h *terminalHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+func (h *terminalHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
 	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
 }
 func (h *terminalHost) QualifySingleTerminalInfo(serverID string, info kongproto.SessionInfo) kongproto.SessionInfo {

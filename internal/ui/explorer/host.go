@@ -110,7 +110,7 @@ type FilesystemPort interface {
 	UsesGatewayFS(serverID string) bool
 	HasControlBackendFor(serverID string) bool
 	CanOpenInLocalHostShell(serverID string) bool
-	CallServerNode(ctx context.Context, serverID, method string, in, out any) (uint64, error)
+	CallServerNode(ctx context.Context, serverID, method string, in, out any) error
 	PreviewNodeCaller(serverID string) previewfs.CallFunc
 	PreviewNodeFS(ctx context.Context, serverID string) previewfs.FS
 	ReadNodeFileBytes(ctx context.Context, serverID, path string, maxBytes int64) ([]byte, int64, bool, error)

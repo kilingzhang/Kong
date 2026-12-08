@@ -422,8 +422,7 @@ func TestPortfwdLocalServerHTTPHandlerTunnelUpgrade(t *testing.T) {
 	defer cancel()
 
 	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Endpoint:          ts.URL,
-		KeepAliveInterval: -1,
+		Endpoint: ts.URL,
 	})
 	if err != nil {
 		t.Fatalf("ConnectControl over buildServerHTTPHandler: %v", err)

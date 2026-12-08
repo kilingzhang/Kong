@@ -10,16 +10,24 @@ import (
 
 // localLink connects an app or CLI to its own server: every stream is one
 // Unix socket connection, which the server authenticates by peer credentials.
+// Datagrams travel on one more connection, the datagram channel, once a
+// client opens it (OpenLocalDatagrams).
 type localLink struct {
 	path string
 	once sync.Once
 	done chan struct{}
+	hub  *DatagramHub
+
+	dgMu sync.Mutex
+	dg   *localDatagrams
 }
 
 // LocalLink returns the link to the server listening on the Unix socket at
 // path.
 func LocalLink(path string) Link {
-	return &localLink{path: path, done: make(chan struct{})}
+	l := &localLink{path: path, done: make(chan struct{})}
+	l.hub = NewDatagramHub(l)
+	return l
 }
 
 func (l *localLink) OpenStream(ctx context.Context, _ kongproto.Lane) (Stream, error) {
@@ -37,11 +45,6 @@ func (l *localLink) OpenStream(ctx context.Context, _ kongproto.Lane) (Stream, e
 }
 
 func (l *localLink) AcceptStream(context.Context) (Stream, error) { return nil, ErrNoAccept }
-func (l *localLink) SendDatagram([]byte) error                    { return ErrNoDatagrams }
-func (l *localLink) ReadDatagram(context.Context) ([]byte, error) {
-	return nil, ErrNoDatagrams
-}
-func (l *localLink) MaxDatagramSize() int { return 0 }
 
 func (l *localLink) State() LinkState {
 	select {
@@ -57,7 +60,13 @@ func (l *localLink) Kind() string          { return "local" }
 func (l *localLink) Done() <-chan struct{} { return l.done }
 
 func (l *localLink) Close() error {
-	l.once.Do(func() { close(l.done) })
+	l.once.Do(func() {
+		close(l.done)
+		l.hub.Close()
+		if dg := l.datagrams(); dg != nil {
+			_ = dg.conn.Close()
+		}
+	})
 	return nil
 }
 

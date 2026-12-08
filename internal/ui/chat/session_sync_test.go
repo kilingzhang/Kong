@@ -33,13 +33,13 @@ func (*historyTestHost) FakeAgentSandboxEnabledForServer(string) bool   { return
 func (*historyTestHost) ProfileSync() *gateway.ProfileSync              { return nil }
 func (*historyTestHost) SyncTurnDiffPreviewPanes(string, string)        {}
 
-func (g *historyTestGateway) CallNodeRaw(_ context.Context, _, method string, params any) (json.RawMessage, uint64, error) {
+func (g *historyTestGateway) CallNodeRaw(_ context.Context, _, method string, params any) (json.RawMessage, error) {
 	var out agentproto.HydrateResult
 	if err := g.call(method, params, &out); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	raw, err := json.Marshal(out)
-	return raw, 0, err
+	return raw, err
 }
 
 func (h *historyTestGatewayHost) FindProject(projectID string) (agentproto.Project, bool) {

@@ -2,6 +2,7 @@ package kongrpc
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -19,29 +20,11 @@ import (
 	"time"
 )
 
-const (
-	// DefaultRemoteKeepAliveInterval sends lightweight WebSocket Ping frames
-	// whenever a remote control connection has been idle for this long, keeping
-	// cellular NAT / Wi-Fi / QUIC / relay pinholes warm and detecting silent
-	// half-open drops promptly.
-	DefaultRemoteKeepAliveInterval = 15 * time.Second
-	// DefaultRemoteKeepAliveTimeout bounds how long a Ping waits for its Pong
-	// before treating the underlying transport as dead.
-	DefaultRemoteKeepAliveTimeout = 15 * time.Second
-)
-
 var (
-	ErrNotConnected  = errors.New("not connected to kong server")
-	ErrControlClosed = errors.New("control connection closed before response")
+	ErrNotConnected = errors.New("not connected to kong server")
 )
 
-type controlWriteError struct{ error }
-
-func (e controlWriteError) Is(target error) bool { return target == ErrControlClosed }
-
-func (e controlWriteError) Unwrap() error { return e.error }
-
-// SequencedEvent pairs a server ControlEvent with its monotonic gapless connection seq.
+// SequencedEvent is one event from the client's events stream.
 type SequencedEvent struct {
 	Seq    uint64
 	Type   string
@@ -53,20 +36,18 @@ type ClientOptions struct {
 	RemoteControl   bool
 	WantDataTickets bool
 	LiteBootstrap   bool
-	// AgentIndexDelta opts into incremental `agent_index_delta` broadcasts
-	// instead of full `agent_index_changed` snapshots when supported by the server.
+	// AgentIndexDelta opts into incremental `agent_index_delta` events
+	// instead of full `agent_index_changed` snapshots.
 	AgentIndexDelta bool
 	// Bootstrap configures optional slimming and conditional cache-hit skipping.
-	Bootstrap ClientBootstrapOptions
-	// DisableChunkedMessages disables advertising FeatureChunkedMessages (used in tests).
-	DisableChunkedMessages bool
-	Config                 daemonctl.Config
-	Endpoint               string // unix://, tcp://, ws://, wss://, http://, https://, ssh://, p2p://<device key>
-	HostLabel              string
-	SSHAgent               string
-	AskpassHandler         sshaskpass.PromptHandler
-	SSHOptions             *clientSSHOptions
-	BearerToken            string
+	Bootstrap      ClientBootstrapOptions
+	Config         daemonctl.Config
+	Endpoint       string // unix://, tcp://, ws://, wss://, http://, https://, ssh://, p2p://<device key>
+	HostLabel      string
+	SSHAgent       string
+	AskpassHandler sshaskpass.PromptHandler
+	SSHOptions     *clientSSHOptions
+	BearerToken    string
 	// Card gives the roads a p2p:// device is first dialed on when the client
 	// resolves its link itself.
 	Card      *kongproto.NodeCard
@@ -75,27 +56,31 @@ type ClientOptions struct {
 	// Link carries every stream of the client: the device link owned by the
 	// server or the app. Without it, p2p:// and ssh:// endpoints resolve
 	// their own link.
-	Link           meshconn.Link
-	CustomDial     func(ctx context.Context) (net.Conn, error)
-	ClientLabel    string
-	PairingDevice  *kongproto.PairingDeviceProof
-	ClientKind     string // "app", "cli", "agent"
-	Actions        []string
-	APIRevision    *int
-	APIMinRevision *int
-	AutoStart      bool
-	// KeepAliveInterval enables client-side WebSocket Ping/Pong heartbeats.
-	// Zero auto-enables DefaultRemoteKeepAliveInterval for remote connections
-	// (leaving unix:// and CustomDial off by default). Negative disables it.
-	KeepAliveInterval time.Duration
-	// KeepAliveTimeout is the Pong wait timeout when keepalive is enabled
-	// (defaults to DefaultRemoteKeepAliveTimeout).
-	KeepAliveTimeout time.Duration
-	OnEvent          func(SequencedEvent)
-	OnPerform        func(ctx context.Context, action string, args json.RawMessage) (any, error)
-	OnDisconnect     func(error)
-	OnFailure        func(ClientFailure) // May be called concurrently.
-	OnRTT            func(rttMs int)     // Called when PingPong measures updated transport RTT.
+	Link meshconn.Link
+	// Node makes a node client: every request goes to this device through
+	// the server the client connects to, which must be this computer's own.
+	Node          string
+	CustomDial    func(ctx context.Context) (net.Conn, error)
+	ClientLabel   string
+	PairingDevice *kongproto.PairingDeviceProof
+	ClientKind    string // "app", "cli", "agent", "mesh_peer"
+	Actions       []string
+	AutoStart     bool
+	OnEvent       func(SequencedEvent)
+	OnPerform     func(ctx context.Context, action string, args json.RawMessage) (any, error)
+	// OnDisconnect reports that the events stream ended. The client reopens
+	// it by itself; OnReconnect follows when it is back.
+	OnDisconnect func(error)
+	// OnReconnect reports that the events stream is back. reset is true when
+	// events were lost meanwhile (the server restarted, or this client was
+	// away longer than its grace period, or did not keep up): the owner must
+	// fetch its state again. It is also called with reset=true when events
+	// had to be dropped while the stream stayed up.
+	OnReconnect func(reset bool)
+	// OnReopenError reports a failed reopen of the events stream; the client
+	// tries again on its schedule.
+	OnReopenError func(error)
+	OnFailure     func(ClientFailure) // May be called concurrently.
 }
 
 type cachedDataTicket struct {
@@ -103,70 +88,67 @@ type cachedDataTicket struct {
 	expiresAt time.Time
 }
 
-// Client speaks full-duplex `kong.control.v1` over WebSockets, maintaining causal
-// `seq` watermarks, automatic reverse-RPC replies, and `reconnect_token` resume.
+// Client talks to one Kong server: every request is its own stream, and the
+// server's events arrive on one events stream that the client keeps open and
+// resumes from its cursor whenever it breaks.
 type Client struct {
 	endpoint string
 	opts     ClientOptions
+	// id is chosen here and names this client to the server for its whole
+	// life, across reopened events streams.
+	id string
 
 	clientLinkState
+	nodeClientState
 
-	mu              sync.Mutex
-	ws              *WSConn
-	clientID        string
-	reconnectToken  string
-	adopted         bool
-	resumed         bool
-	negotiatedRev   int
-	lastEventSeq    uint64
-	status          kongproto.ServerStatus
-	state           kongproto.StateSnapshot
-	lastInstanceID  string
-	lastIndexRev    uint64
-	lastPeerRevs    map[string]kongproto.PeerIndexCursor
-	dataTickets     map[string]cachedDataTicket
-	connected       bool
-	closed          bool
+	rpcOnce sync.Once
+	rpc     *http.Client
+	// life ends when the client is closed or abandoned, and takes every
+	// request still in flight with it.
+	life    context.Context
+	endLife context.CancelFunc
+	// ordered holds one token: methods declared ordered run one at a time,
+	// in the order this client sent them.
+	ordered chan struct{}
+
+	mu             sync.Mutex
+	adopted        bool
+	resumed        bool
+	epoch          string
+	cursor         uint64
+	welcomed       bool
+	connected      bool
+	closed         bool
+	stopEvents     context.CancelFunc
+	dropStream     context.CancelFunc
+	status         kongproto.ServerStatus
+	state          kongproto.StateSnapshot
+	lastInstanceID string
+	lastIndexRev   uint64
+	lastPeerRevs   map[string]kongproto.PeerIndexCursor
+	dataTickets    map[string]cachedDataTicket
+	features       []string
+	mediaHTTP      *http.Client
+
 	reqCounter      atomic.Uint64
-	handshakeRTTMs  atomic.Int64
-	liveRTTMs       atomic.Int64
 	txBytes         atomic.Uint64
 	rxBytes         atomic.Uint64
 	connectedAtUnix atomic.Int64
 	// needLegacyDevicePrefs asks for the one-time per-device settings migration
 	// snapshot until the client has adopted it locally.
 	needLegacyDevicePrefs atomic.Bool
-	mediaHTTP             *http.Client
-	pending               map[string]chan kongproto.ResponseMessage
-	features              []string
-}
-
-// HandshakeRTTMs returns the initial hello->welcome control handshake RTT in ms.
-func (c *Client) HandshakeRTTMs() int {
-	if c == nil {
-		return 0
-	}
-	return int(c.handshakeRTTMs.Load())
-}
-
-// LatestRTTMs returns the most recent PingPong RTT in ms if measured, or the
-// initial handshake RTT otherwise.
-func (c *Client) LatestRTTMs() int {
-	if c == nil {
-		return 0
-	}
-	if rtt := int(c.liveRTTMs.Load()); rtt > 0 {
-		return rtt
-	}
-	return int(c.handshakeRTTMs.Load())
 }
 
 // SupportsFeature reports whether the server advertised a capability in its
-// welcome message. A client that has not read the welcome yet supports
-// nothing, which is the safe answer for capability gating.
+// latest welcome, or for a node client whether the node has it. A client that
+// has not heard yet supports nothing, which is the safe answer for
+// capability gating.
 func (c *Client) SupportsFeature(name string) bool {
 	if c == nil || name == "" {
 		return false
+	}
+	if c.Node() != "" {
+		return c.nodeSupportsFeature(name)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -178,7 +160,8 @@ func (c *Client) SupportsFeature(name string) bool {
 	return false
 }
 
-// ConnectControl opens a `kong.control.v1` WebSocket connection without running `server.bootstrap`.
+// ConnectControl opens the client's events stream and returns once the
+// server welcomed it, without running `server.bootstrap`.
 func ConnectControl(ctx context.Context, opts ClientOptions) (*Client, error) {
 	endpoint, adopted, err := prepareClientConnection(ctx, opts)
 	if err != nil {
@@ -191,25 +174,37 @@ func ConnectControl(ctx context.Context, opts ClientOptions) (*Client, error) {
 	c := &Client{
 		endpoint:    endpoint,
 		opts:        opts,
+		id:          "client:" + rand.Text(),
 		adopted:     adopted,
 		dataTickets: make(map[string]cachedDataTicket),
-		pending:     make(map[string]chan kongproto.ResponseMessage),
+		ordered:     make(chan struct{}, 1),
 	}
+	c.life, c.endLife = context.WithCancel(context.Background())
+	c.ordered <- struct{}{}
 	c.needLegacyDevicePrefs.Store(opts.Bootstrap.NeedLegacyDevicePreferences)
-	if err := c.dialAndHandshake(ctx, ""); err != nil {
+	if c.Node() != "" && !strings.HasPrefix(endpoint, "unix://") {
+		return nil, errNodeClientNeedsLocal
+	}
+	if err := c.startEvents(ctx); err != nil {
 		c.Close(ctx)
 		return nil, err
+	}
+	if c.Node() != "" {
+		if err := c.joinNode(ctx); err != nil {
+			c.Close(ctx)
+			return nil, err
+		}
 	}
 	return c, nil
 }
 
-// Connect establishes a `kong.control.v1` WebSocket connection AND runs `server.bootstrap`.
+// Connect opens the client's events stream AND runs `server.bootstrap`.
 func Connect(ctx context.Context, opts ClientOptions) (*Client, BootstrapOutput, error) {
 	c, err := ConnectControl(ctx, opts)
 	if err != nil {
 		return nil, BootstrapOutput{}, err
 	}
-	boot, _, err := c.Bootstrap(ctx)
+	boot, err := c.Bootstrap(ctx)
 	if err != nil {
 		c.Close(ctx)
 		return nil, BootstrapOutput{}, err
@@ -232,21 +227,29 @@ func (c *Client) endpointHostHeader() string {
 	return "localhost"
 }
 
-func (c *Client) buildWSDialOptions(subprotocol string) WsDialOptions {
+// authHeaders returns the configured headers plus the bearer token.
+func (c *Client) authHeaders() http.Header {
 	c.mu.Lock()
 	tok := strings.TrimSpace(c.opts.BearerToken)
 	baseHdr := c.opts.Headers
 	c.mu.Unlock()
+	if len(baseHdr) == 0 && tok == "" {
+		return nil
+	}
+	hdr := make(http.Header, len(baseHdr)+1)
+	for k, v := range baseHdr {
+		hdr[k] = append([]string(nil), v...)
+	}
+	if tok != "" && hdr.Get("Authorization") == "" {
+		hdr.Set("Authorization", "Bearer "+tok)
+	}
+	return hdr
+}
 
-	var hdr http.Header
-	if len(baseHdr) > 0 || tok != "" {
-		hdr = make(http.Header, len(baseHdr)+1)
-		for k, v := range baseHdr {
-			hdr[k] = append([]string(nil), v...)
-		}
-		if tok != "" && hdr.Get("Authorization") == "" {
-			hdr.Set("Authorization", "Bearer "+tok)
-		}
+func (c *Client) buildWSDialOptions(subprotocol string) WsDialOptions {
+	hdr := c.authHeaders()
+	if hdr == nil {
+		hdr = http.Header{}
 	}
 	return WsDialOptions{
 		Host:        c.endpointHostHeader(),
@@ -389,15 +392,36 @@ func (c *Client) DialRaw(ctx context.Context) (net.Conn, error) {
 // PrepareNodeHTTPRequest authenticates a request for the configured Kong
 // endpoint. Browser credentials must never pass through the loopback bridge.
 func (c *Client) PrepareNodeHTTPRequest(req *http.Request) {
-	opts := c.buildWSDialOptions("")
-	req.Host = opts.Host
+	req.Host = c.endpointHostHeader()
 	req.Header.Del("Cookie")
+	hdr := c.authHeaders()
 	for _, name := range []string{"Authorization", "X-Kong-Device-Cert"} {
 		req.Header.Del(name)
-		if value := opts.Headers.Get(name); value != "" {
+		if value := hdr.Get(name); value != "" {
 			req.Header.Set(name, value)
 		}
 	}
+}
+
+// sessionHTTP returns the HTTP client every request and the events stream
+// travel on. On a link each exchange gets its own stream, so a request's
+// lane sets its priority and closing it cancels only that request.
+func (c *Client) sessionHTTP() *http.Client {
+	c.rpcOnce.Do(func() {
+		onLink := c.usesLink()
+		c.rpc = &http.Client{
+			Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return c.dialLane(ctx, meshconn.LaneFrom(ctx))
+				},
+				DisableKeepAlives:   onLink,
+				MaxIdleConnsPerHost: 8,
+				IdleConnTimeout:     30 * time.Second,
+				DisableCompression:  true,
+			},
+		}
+	})
+	return c.rpc
 }
 
 // HTTPClient returns an *http.Client and base URL routed through this Client's active transport
@@ -554,61 +578,119 @@ func (c *ownedStreamConn) Close() error {
 	return err
 }
 
-func (c *Client) effectiveKeepAlive() (interval, timeout time.Duration) {
+func (c *Client) takeDataTicket(terminalID string) string {
+	now := time.Now()
 	c.mu.Lock()
-	kaInterval := c.opts.KeepAliveInterval
-	kaTimeout := c.opts.KeepAliveTimeout
-	customDial := c.opts.CustomDial
-	ep := c.endpoint
-	c.mu.Unlock()
-	// A link watches its own liveness.
-	onLink := c.usesLink()
-
-	if kaInterval < 0 {
-		return 0, 0
+	defer c.mu.Unlock()
+	entry, ok := c.dataTickets[terminalID]
+	if ok {
+		delete(c.dataTickets, terminalID)
 	}
-	if kaInterval > 0 {
-		interval = kaInterval
-	} else {
-		if customDial != nil || onLink || strings.HasPrefix(ep, "unix://") {
-			return 0, 0
+	if !ok || !now.Before(entry.expiresAt) {
+		return ""
+	}
+	return entry.token
+}
+
+// Close ends the client: the server drops its events stream and outbox at
+// once, and no stream of this client stays open.
+func (c *Client) Close(ctx context.Context) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	welcomed := c.welcomed
+	c.mu.Unlock()
+	if welcomed {
+		// Tell the server now instead of leaving it to the grace period.
+		byeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
+		_, _ = c.call(byeCtx, callOptions{local: true}, "client.close", nil, nil)
+		cancel()
+	}
+	c.Abandon()
+}
+
+// Abandon stops the client without telling the server, as a process that
+// died would; the server ends the client after its grace period.
+func (c *Client) Abandon() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.closed = true
+	c.connected = false
+	if c.endLife != nil {
+		c.endLife()
+	}
+	stop := c.stopEvents
+	c.stopEvents = nil
+	mediaHC := c.mediaHTTP
+	c.mediaHTTP = nil
+	rpc := c.rpc
+	c.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	for _, hc := range []*http.Client{mediaHC, rpc} {
+		if hc == nil {
+			continue
 		}
-		interval = DefaultRemoteKeepAliveInterval
+		if tr, ok := hc.Transport.(*http.Transport); ok && tr != nil {
+			tr.CloseIdleConnections()
+		}
 	}
-	timeout = kaTimeout
-	if timeout <= 0 {
-		timeout = DefaultRemoteKeepAliveTimeout
-	}
-	return interval, timeout
+	c.closeLink()
+	c.closeNode()
 }
 
-// Ping verifies control-channel liveness with a lightweight WebSocket Ping/Pong
-// round trip without incurring an application-level RPC.
-func (c *Client) Ping(ctx context.Context) error {
-	if c == nil {
-		return ErrNotConnected
-	}
-	c.mu.Lock()
-	ws := c.ws
-	ok := ws != nil && c.connected && !c.closed
-	c.mu.Unlock()
-	if !ok {
-		return ErrNotConnected
-	}
-	return ws.PingPong(ctx)
+func (c *Client) Endpoint() string {
+	return c.endpoint
 }
 
-// LastActivityAt returns the timestamp of the most recent frame received on the
-// active control WebSocket, or zero if not connected.
-func (c *Client) LastActivityAt() time.Time {
+// ID is the name this client goes by on the server.
+func (c *Client) ID() string {
 	if c == nil {
-		return time.Time{}
+		return ""
+	}
+	return c.id
+}
+
+func (c *Client) Info() (clientID string, adopted, resumed bool, st kongproto.ServerStatus) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.id, c.adopted, c.resumed, c.status
+}
+
+func (c *Client) ServerHostID() string {
+	if c == nil {
+		return ""
 	}
 	c.mu.Lock()
-	ws := c.ws
-	c.mu.Unlock()
-	if ws == nil {
-		return time.Time{}
+	defer c.mu.Unlock()
+	return strings.TrimSpace(c.status.HostID)
+}
+
+// Connected reports whether the events stream is up.
+func (c *Client) Connected() bool {
+	if c == nil {
+		return false
 	}
-	return ws.LastReadAt()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.connected && !c.closed
+}
+
+func mapGOOS(goos string) string {
+	if goos == "darwin" {
+		return "macos"
+	}
+	return goos
 }

@@ -874,13 +874,3 @@ func (v *remoteHostViewer) telemetrySnapshot() kongproto.RemoteHostStreamTelemet
 		CongestionState:  dec.CongestionState,
 	}
 }
-
-func writeAPIError(w http.ResponseWriter, err error) {
-	if apiErr, ok := err.(*kongproto.APIError); ok {
-		writeJSON(w, apiErr.Status, map[string]any{
-			"code": apiErr.Code, "message": apiErr.Message,
-		})
-		return
-	}
-	writeJSON(w, 500, map[string]any{"code": kongproto.ErrCodeInternal, "message": err.Error()})
-}

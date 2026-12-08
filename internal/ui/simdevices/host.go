@@ -114,7 +114,7 @@ type Host interface {
 	QueueToast(kind, title, body string)
 
 	HasControlBackendFor(serverID string) bool
-	CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error)
+	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
 	ConfigureDeviceViewerBridge(pageHTML string, onEvent func(nodeID string, ev nodebridge.DeviceViewerEvent))
 	EnsureDeviceViewerURL(params nodebridge.DeviceViewerParams) (string, error)
 	TargetNodeID(serverID string) string

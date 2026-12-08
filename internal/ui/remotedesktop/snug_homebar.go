@@ -516,7 +516,7 @@ func (r *Controller) remoteDesktopBringDesktopWindow(win kongproto.RemoteHostWin
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_, err := client.Call(ctx, "remotehost.window.action", map[string]any{
+		err := client.Call(ctx, "remotehost.window.action", map[string]any{
 			"pid":       win.PID,
 			"window_id": win.ID,
 			"action":    action,
@@ -532,7 +532,7 @@ func (r *Controller) remoteDesktopBringDesktopWindow(win kongproto.RemoteHostWin
 			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
 		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
-		if _, wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {
+		if wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {
 			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				cur.windows = winOut.Windows
 			})
@@ -554,7 +554,7 @@ func (r *Controller) remoteDesktopPutBackDesktopWindow(win kongproto.RemoteHostW
 	gen := st.gen
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_, err := client.Call(ctx, "remotehost.window.action", map[string]any{
+		err := client.Call(ctx, "remotehost.window.action", map[string]any{
 			"pid":       win.PID,
 			"window_id": win.ID,
 			"action":    "put_back",
@@ -576,7 +576,7 @@ func (r *Controller) remoteDesktopPutBackDesktopWindow(win kongproto.RemoteHostW
 			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
 		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
-		if _, wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {
+		if wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {
 			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				cur.windows = winOut.Windows
 			})
