@@ -154,6 +154,7 @@ func (g *Manager) StopServerAsyncWithForce(force bool) {
 			}
 			if err == nil {
 				g.srv.Connected = false
+				g.srv.Outdated = false
 				g.srv.Status.Running = false
 				g.srv.Status.PID = 0
 				g.srv.Status.InstanceID = ""

@@ -156,7 +156,7 @@ func (ctl *Controller) MaybeAdvanceServerUpdate() {
 		return
 	}
 	snap := ctl.host.ServerUpdateSnapshot()
-	if snap.Stopping || snap.Connecting || !snap.Connected {
+	if snap.Stopping || snap.Connecting || !(snap.Connected || snap.Outdated) {
 		return
 	}
 	active, known := ctl.ServerUpdateTurns()
@@ -186,6 +186,15 @@ func (ctl *Controller) MaybeAdvanceServerUpdate() {
 // it.
 func (ctl *Controller) ServerUpdateTurns() (int, bool) {
 	snap := ctl.host.ServerUpdateSnapshot()
+	if snap.Outdated {
+		// An older server sends this app no sessions; its status page
+		// still counts what a restart would interrupt.
+		active := snap.ActiveTurns
+		if snap.ScreenViewers > 0 || snap.ControlLeases > 0 {
+			active++
+		}
+		return active, true
+	}
 	if snap.ActiveTurns == 0 && !snap.IndexLoaded {
 		return 0, false
 	}
@@ -222,7 +231,7 @@ func (ctl *Controller) stopServerForUpdate(force bool) {
 func (ctl *Controller) applyServerUpdateNow() {
 	u := &ctl.ServerUpdate
 	snap := ctl.host.ServerUpdateSnapshot()
-	if !u.UpdatePending || !snap.Connected || snap.Stopping {
+	if !u.UpdatePending || !(snap.Connected || snap.Outdated) || snap.Stopping {
 		return
 	}
 	u.UpdatePromptOpen = false
@@ -241,7 +250,7 @@ func (ctl *Controller) applyServerUpdateNow() {
 func (ctl *Controller) applyServerUpdateAutomatically() {
 	u := &ctl.ServerUpdate
 	snap := ctl.host.ServerUpdateSnapshot()
-	if !u.UpdatePending || !snap.Connected || snap.Stopping {
+	if !u.UpdatePending || !(snap.Connected || snap.Outdated) || snap.Stopping {
 		return
 	}
 	u.UpdatePromptOpen = false

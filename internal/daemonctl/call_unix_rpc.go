@@ -77,6 +77,11 @@ func callUnixRPC(ctx context.Context, sockPath, method string, params any, out a
 		if json.Unmarshal(data, &apiErr) == nil && apiErr.Code != "" {
 			return &apiErr
 		}
+		if resp.StatusCode == http.StatusNotFound {
+			// A server of this protocol answers every method path, with an
+			// APIError at worst; a plain not-found page means an older one.
+			return kongproto.ErrOutdatedServer
+		}
 		return fmt.Errorf("%s: %s", method, resp.Status)
 	}
 	if out != nil && len(data) > 0 {

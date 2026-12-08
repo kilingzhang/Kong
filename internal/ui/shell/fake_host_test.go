@@ -23,6 +23,8 @@ type fakeHost struct {
 	persist       bool
 	allowQuit     bool
 	activeTurn    bool
+	updateSnap    ServerUpdateSnapshot
+	updateStops   []bool
 	material      int
 	motion        int
 	motionSeg     int
@@ -208,10 +210,10 @@ func (f *fakeHost) CreateServerPairing()                   {}
 func (f *fakeHost) ConnectServerAsync()                    {}
 func (f *fakeHost) ConfirmStopServer()                       {}
 func (f *fakeHost) ConfirmRestartServer()                    {}
-func (f *fakeHost) ServerUpdateSnapshot() ServerUpdateSnapshot { return ServerUpdateSnapshot{} }
+func (f *fakeHost) ServerUpdateSnapshot() ServerUpdateSnapshot { return f.updateSnap }
 func (f *fakeHost) LocalServerActiveTurns() int              { return 0 }
 func (f *fakeHost) MarkServerUpdateFailed()                  {}
-func (f *fakeHost) StopServerForUpdate(bool)                 {}
+func (f *fakeHost) StopServerForUpdate(force bool)           { f.updateStops = append(f.updateStops, force) }
 func (f *fakeHost) RefreshServerStatus()                     {}
 func (f *fakeHost) OpenUsageFromTray()                               {}
 func (f *fakeHost) OpenSettingsFromTray()                            {}

@@ -126,6 +126,7 @@ Root cause in one sentence: Kong has routes but no link, and a message pipe but 
   - What is on a phone's screen stays while its computer restarts. Should its session not survive, the client fetches everything again, as after any reset.
 - **Updates restart only when idle**: no running turn, no screen viewer, no held control. "Restart now" overrides.
   - The server refuses a stop without `force` while any of these holds; the app's automatic update asks without it, "Restart now" with it.
+  - A server from before this protocol (0.2.58 and older) still on the computer after the app updates takes no request, but its `/api/status` page states its build, running turns, screen viewers, and held control. The app and `kong server stop` read that page, apply the same rules, and end its process instead of calling `server.stop`.
 - **Phone**: when iOS suspends the app the link closes with `going_away(suspend)`; a push or foreground return reopens it and subscriptions resume.
   - Only when background keep-alive is off: with it on, the app keeps running and its links stay up.
 

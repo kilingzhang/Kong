@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
@@ -20,14 +21,18 @@ type ServerRuntime struct {
 	StatusSeq uint64
 	// StatusPoll refreshes the status while an operation runs or the last
 	// refresh failed.
-	StatusPoll   *kongrpc.Scheduled
-	Ops          SrvOpState
-	PrefsSync    SrvSettingsSyncState
-	State        kongproto.StateSnapshot
-	Cfg          daemonctl.Config
-	Client       *kongrpc.Client
-	Connecting   bool
-	Connected    bool
+	StatusPoll *kongrpc.Scheduled
+	Ops        SrvOpState
+	PrefsSync  SrvSettingsSyncState
+	State      kongproto.StateSnapshot
+	Cfg        daemonctl.Config
+	Client     *kongrpc.Client
+	Connecting bool
+	Connected  bool
+	// Outdated is set while this machine runs a server from before this
+	// protocol (kongproto.ErrOutdatedServer). The app cannot connect to it;
+	// Status holds what its status page reports, for the update policy.
+	Outdated     bool
 	ConnLife     SrvConnLifecycleState
 	Status       kongproto.ServerStatus
 	ClientID     string
@@ -256,6 +261,11 @@ func (g *Manager) ConnectServerAsync() {
 				})
 			},
 		})
+		outdated := errors.Is(err, kongproto.ErrOutdatedServer)
+		var outdatedStatus kongproto.ServerStatus
+		if outdated {
+			outdatedStatus, _ = daemonctl.Status(ctx, cfg)
+		}
 
 		g.host.PostHubUIUpdate(func() {
 			if g.srv.Gen != gen {
@@ -269,12 +279,16 @@ func (g *Manager) ConnectServerAsync() {
 				g.srv.Connected = false
 				g.srv.LastErr = err.Error()
 				g.FinishLocalConnectWait(nil)
-				g.host.RecordDiag("server", "connect_failed", map[string]any{"server_id": LocalServerID})
+				g.host.RecordDiag("server", "connect_failed", map[string]any{"server_id": LocalServerID, "outdated": outdated})
 				g.SuperviseLocalServer()
+				if outdated {
+					g.noteOutdatedServer(outdatedStatus)
+				}
 				g.host.InvalidateAllWindows()
 				g.host.SyncTrayMenu()
 				return
 			}
+			g.srv.Outdated = false
 			_, adopted, resumed, _ := client.Info()
 			sameEpoch := SameKongdProcessEpoch(g.srv.Status, boot.ServerStatus)
 			g.srv.Client = client
@@ -589,6 +603,23 @@ func (g *Manager) RecoverAfterUIUpdateDrop(dropped uint64) {
 			g.host.AttachSession(sid, true)
 		}
 	}
+}
+
+// noteOutdatedServer hands a server this app cannot connect to (one from
+// before this protocol) to the update policy, from its status page st: it
+// restarts on its own when idle and asks first when it has running work.
+// The supervisor keeps reconnecting, so st stays fresh until it is replaced.
+func (g *Manager) noteOutdatedServer(st kongproto.ServerStatus) {
+	g.srv.Outdated = true
+	g.srv.LastErr = g.host.Msg().ServerUpdatePendingDetail()
+	g.srv.Status.Running = st.Running
+	g.srv.Status.PID = st.PID
+	g.srv.Status.Version = st.Version
+	g.srv.Status.ServerDomain = st.ServerDomain
+	g.srv.Status.ActiveTurns = st.ActiveTurns
+	g.srv.Status.ScreenViewers = st.ScreenViewers
+	g.srv.Status.ControlLeases = st.ControlLeases
+	g.host.NoteServerUpdateStatus(st.ServerDomain)
 }
 
 func (g *Manager) RestartServerAsync() {

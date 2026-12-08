@@ -149,8 +149,12 @@ type LaunchEnvSnapshot struct {
 // ServerUpdateSnapshot exposes local server runtime fields needed to evaluate
 // and prompt for pending server domain updates.
 type ServerUpdateSnapshot struct {
-	Connected     bool
-	Connecting    bool
+	Connected  bool
+	Connecting bool
+	// Outdated marks a running server from before this protocol: not
+	// connected, but known from its status page (ActiveTurns,
+	// ScreenViewers, ControlLeases, ServerDomain), and replaceable.
+	Outdated      bool
 	Stopping      bool
 	ActiveTurns   int
 	ScreenViewers int

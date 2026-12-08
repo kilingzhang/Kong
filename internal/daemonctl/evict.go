@@ -266,3 +266,44 @@ func evictUnresponsiveOnStop(ctx context.Context, resolved Config) {
 	}
 	_ = launchctlBootout(ctx, resolved.Endpoint)
 }
+
+// stopOutdatedServer stops a server from before this protocol, which takes
+// no server.stop (kongproto.ErrOutdatedServer). Its status page st still
+// counts what server.stop refuses to cut, so the same refusals apply; then
+// its process ends the way an unresponsive server's does.
+func stopOutdatedServer(ctx context.Context, resolved Config, st kongproto.ServerStatus, opts StopOptions) error {
+	if !opts.Force {
+		if st.ActiveTurns > 0 {
+			return kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, fmt.Sprintf("server has %d active turn(s); stopping requires confirmation (force)", st.ActiveTurns))
+		}
+		if st.ScreenViewers > 0 || st.ControlLeases > 0 {
+			return kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, fmt.Sprintf("server is sharing the desktop (%d screen session(s), %d control lease(s)); stopping requires confirmation (force)", st.ScreenViewers, st.ControlLeases))
+		}
+	}
+	if opts.IfIdle {
+		active := 0
+		for _, c := range st.Clients {
+			if c.Connected {
+				active++
+			}
+		}
+		if active > 0 {
+			return kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, fmt.Sprintf("server is busy (%d other active clients)", active))
+		}
+	}
+	rec := kongproto.RuntimeRecord{PID: st.PID, Endpoint: resolved.Endpoint}
+	if rec.PID <= 0 {
+		if r, err := ReadRuntimeRecord(resolved.RuntimePath()); err == nil {
+			rec = r
+		}
+	}
+	_ = launchctlBootout(ctx, resolved.Endpoint)
+	if matched, err := verifyRuntimePIDBelongsToServer(rec, resolved); err == nil && matched {
+		_ = terminateAndWaitProcess(ctx, rec.PID)
+	}
+	if rec.PID > 0 && ProcessAlive(rec.PID) {
+		return fmt.Errorf("the older Kong Server (pid %d) did not stop", rec.PID)
+	}
+	removeStaleServerFiles(resolved, true)
+	return nil
+}

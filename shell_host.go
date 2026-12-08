@@ -490,6 +490,7 @@ func (h *shellHost) ServerUpdateSnapshot() shellui.ServerUpdateSnapshot {
 	return shellui.ServerUpdateSnapshot{
 		Connected:     s.Connected,
 		Connecting:    s.Connecting,
+		Outdated:      s.Outdated,
 		Stopping:      s.Ops.Stopping,
 		ActiveTurns:   s.Status.ActiveTurns,
 		ScreenViewers: s.Status.ScreenViewers,

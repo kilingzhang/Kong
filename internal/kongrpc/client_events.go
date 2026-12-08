@@ -95,6 +95,11 @@ func (c *Client) runEvents(ctx context.Context, first chan<- error) {
 	}
 }
 
+// ownServer reports a client of this machine's own server, over its socket.
+func (c *Client) ownServer() bool {
+	return strings.HasPrefix(c.endpoint, "unix://") && c.opts.CustomDial == nil
+}
+
 // reopenDelay is the wait before the attempt-th reopen of the events
 // stream: the link schedule for another device, a quicker one for this
 // machine's own server.
@@ -229,6 +234,11 @@ func (c *Client) streamEvents(ctx context.Context, first chan<- error) (upAt tim
 	if resp.StatusCode != http.StatusOK {
 		openTimer.Stop()
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if resp.StatusCode == http.StatusNotFound && c.ownServer() && !json.Valid(bytes.TrimSpace(data)) {
+			// Every server of this protocol has an events stream; only an
+			// older one answers its path with a plain not-found page.
+			return time.Time{}, kongproto.ErrOutdatedServer
+		}
 		return time.Time{}, decodeAPIError(resp.StatusCode, data)
 	}
 

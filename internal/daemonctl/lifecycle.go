@@ -464,6 +464,9 @@ func Stop(ctx context.Context, cfg Config, opts StopOptions) error {
 			evictUnresponsiveOnStop(ctx, resolved)
 			return nil
 		}
+		if errors.Is(callErr, kongproto.ErrOutdatedServer) {
+			return stopOutdatedServer(ctx, resolved, st, opts)
+		}
 		if opts.Force && !opts.IfIdle {
 			pCtx, pCancel := context.WithTimeout(ctx, 500*time.Millisecond)
 			_, probeErr := ProbeStatus(pCtx, resolved.SocketPath)

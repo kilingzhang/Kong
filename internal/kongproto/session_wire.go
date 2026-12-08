@@ -21,6 +21,12 @@ const (
 	MaxRequestBytes = 16 << 20
 )
 
+// ErrOutdatedServer reports a server on this machine from before this
+// protocol (Kong 0.2.58 and older). It still answers /api/status, which
+// carries its build and running turns, but has no events stream and takes no
+// request, so the only way to replace it is to end its process.
+var ErrOutdatedServer = errors.New("the Kong Server running on this computer is an older version and must restart to update")
+
 // Request headers.
 const (
 	// HeaderBudgetMs is the time the caller still waits for the reply, in
