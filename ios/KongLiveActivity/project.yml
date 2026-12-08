@@ -32,8 +32,8 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "0.2.58"
-        CURRENT_PROJECT_VERSION: "67"
+        MARKETING_VERSION: "0.2.59"
+        CURRENT_PROJECT_VERSION: "68"
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/Frameworks"
