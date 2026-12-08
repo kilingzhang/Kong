@@ -17,8 +17,10 @@ import (
 )
 
 type ServerRuntime struct {
-	StatusSeq    uint64
-	PollSeq      uint64
+	StatusSeq uint64
+	// StatusPoll refreshes the status while an operation runs or the last
+	// refresh failed.
+	StatusPoll   *kongrpc.Scheduled
 	Ops          SrvOpState
 	PrefsSync    SrvSettingsSyncState
 	State        kongproto.StateSnapshot
@@ -107,35 +109,58 @@ func (g *Manager) EnsureServerReadyForAction(serverID string) {
 	}
 }
 
-// scheduleExternalServerRestartProbes passively checks whether an external
-// caller restarted the local daemon after broadcasting server_stopping, without
-// auto-spawning a new server when the user intentionally ran `kong server stop`.
+// After an external stop the app looks for a local server that someone else
+// restarted every externalRestartProbeEvery for externalRestartProbeFor.
+const (
+	externalRestartProbeEvery = 1500 * time.Millisecond
+	externalRestartProbeFor   = 4500 * time.Millisecond
+)
+
+// ScheduleExternalServerRestartProbes checks, without starting a server
+// itself, whether an external caller restarted the local server after it
+// broadcast server_stopping. A user who ran `kong server stop` keeps it
+// stopped.
 func (g *Manager) ScheduleExternalServerRestartProbes(gen uint64) {
-	for _, delay := range []time.Duration{1500 * time.Millisecond, 4 * time.Second} {
-		d := delay
-		time.AfterFunc(d, func() {
+	kongrpc.Schedule(kongrpc.Job{
+		Feature: "gateway.server_restart_probe",
+		Every:   externalRestartProbeEvery,
+		Until:   time.Now().Add(externalRestartProbeFor),
+		Run: func(ctx context.Context) error {
+			var cfg daemonctl.Config
+			wanted := make(chan bool, 1)
 			mygo.RunOnMain(func() {
-				if g.srv.Gen != gen || g.host.IsAllowQuit() || g.srv.Connected || g.srv.Connecting || g.srv.Ops.Stopping {
-					return
+				ok := g.awaitingExternalRestart(gen)
+				if ok {
+					cfg = g.srv.Cfg
 				}
-				cfg := g.srv.Cfg
-				go func() {
-					pCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-					st, err := daemonctl.Status(pCtx, cfg)
-					cancel()
-					if err != nil || !st.Running {
-						return
-					}
-					mygo.RunOnMain(func() {
-						if g.srv.Gen != gen || g.host.IsAllowQuit() || g.srv.Connected || g.srv.Connecting || g.srv.Ops.Stopping {
-							return
-						}
-						g.ConnectServerAsync()
-					})
-				}()
+				wanted <- ok
 			})
-		})
-	}
+			select {
+			case ok := <-wanted:
+				if !ok {
+					return kongrpc.ErrJobDone
+				}
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			pCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			st, err := daemonctl.Status(pCtx, cfg)
+			cancel()
+			if err != nil || !st.Running {
+				return nil
+			}
+			mygo.RunOnMain(func() {
+				if g.awaitingExternalRestart(gen) {
+					g.ConnectServerAsync()
+				}
+			})
+			return kongrpc.ErrJobDone
+		},
+	})
+}
+
+func (g *Manager) awaitingExternalRestart(gen uint64) bool {
+	return g.srv.Gen == gen && !g.host.IsAllowQuit() && !g.srv.Connected && !g.srv.Connecting && !g.srv.Ops.Stopping
 }
 
 func (g *Manager) ConnectServerAsync() {
@@ -207,6 +232,7 @@ func (g *Manager) ConnectServerAsync() {
 			OnFailure: func(f kongrpc.ClientFailure) {
 				g.host.RecordControlFailure(LocalServerID, f)
 			},
+			OnFlood: g.recordFlood,
 			OnPerform: func(ctx context.Context, action string, args json.RawMessage) (any, error) {
 				return g.HandleClientPerformRequest(ctx, action, args)
 			},
@@ -244,13 +270,6 @@ func (g *Manager) ConnectServerAsync() {
 				g.srv.LastErr = err.Error()
 				g.FinishLocalConnectWait(nil)
 				g.host.RecordDiag("server", "connect_failed", map[string]any{"server_id": LocalServerID})
-				time.AfterFunc(3*time.Second, func() {
-					mygo.RunOnMain(func() {
-						if g.srv.Gen == gen && !g.srv.ConnLife.StopRequested && !g.host.IsAllowQuit() {
-							g.ConnectServerAsync()
-						}
-					})
-				})
 				g.SuperviseLocalServer()
 				g.host.InvalidateAllWindows()
 				g.host.SyncTrayMenu()
@@ -469,7 +488,7 @@ func (g *Manager) HandleGatewayStoppingEvent(gen uint64, data json.RawMessage) {
 		g.rt.SwitchErr = ""
 		g.rt.Mu.Unlock()
 		g.srv.StatusSeq++
-		g.srv.PollSeq++
+		g.stopStatusPoll()
 		g.srv.Connected = false
 		g.srv.Connecting = state == kongproto.NodePresenceRestarting
 		g.srv.ConnLife.Lost = false
@@ -484,7 +503,7 @@ func (g *Manager) HandleGatewayStoppingEvent(gen uint64, data json.RawMessage) {
 	}
 	externalStop := !g.srv.Ops.Stopping && !g.srv.ConnLife.StopRequested
 	g.srv.StatusSeq++
-	g.srv.PollSeq++
+	g.stopStatusPoll()
 	g.srv.Ops.Refreshing = false
 	g.srv.ConnLife.StopRequested = true
 	g.StopLocalServerSupervisor()

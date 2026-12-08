@@ -620,7 +620,7 @@ func (r *Controller) renderRDAppLibrary(c *ui.Context, p kit.Palette, ch rdChrom
 	st := r.remoteDesktopState()
 	// Ensure apps are fetched automatically once the control client connects
 	// and keep the 1.5s live refresh loop active while the App Library is shown.
-	if st.client != nil && !st.appLib.appRefreshRunning {
+	if st.client != nil && st.appLib.appRefresh == nil {
 		if len(st.appLib.remoteApps) == 0 && !st.appLib.appsLoading {
 			r.remoteDesktopRefreshAppLibrarySession(st)
 		}

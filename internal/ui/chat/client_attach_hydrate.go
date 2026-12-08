@@ -2,12 +2,9 @@ package chat
 
 import (
 	"context"
-	"errors"
-	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
-	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"strings"
@@ -342,16 +339,13 @@ func (a *Controller) agentAttachSession(sessionID string, hydrate, metadataOnly 
 		afterSeq = sv.LastSeq
 		knownTurns = BuildKnownTurnFingerprints(sv)
 		clearedBanner := false
-		if sv.Hydration.HydrateError || sv.Hydration.HydrateAttempt >= AgentAttachMaxAttempts {
-			// A fresh attach (reselected session or manual retry) gets a full retry
-			// budget and clears any stale attach-failure banner.
-			sv.Hydration.HydrateAttempt = 0
-			if sv.Hydration.HydrateError {
-				sv.Hydration.HydrateError = false
-				sv.ClearTurnError()
-				sv.ContentSeq++
-				clearedBanner = true
-			}
+		if sv.Hydration.HydrateError {
+			// A fresh attach (reselected session or manual retry) clears any
+			// stale attach-failure banner.
+			sv.Hydration.HydrateError = false
+			sv.ClearTurnError()
+			sv.ContentSeq++
+			clearedBanner = true
 		}
 		if hydrate && !sv.Hydration.Hydrated {
 			sv.Hydration.Hydrating = true
@@ -400,13 +394,12 @@ func (a *Controller) agentAttachSession(sessionID string, hydrate, metadataOnly 
 					a.Host.InvalidateAllWindows()
 					return
 				}
-				a.AgentAttachFailed(sessionID, hydrate || (metadataOnly && view.needsHistoryHydrate()), err)
+				a.AgentAttachFailed(sessionID, err)
 				return
 			}
 			var wasHydrateError bool
 			if !metadataOnly {
 				wasHydrateError = view.Hydration.HydrateError
-				view.Hydration.HydrateAttempt = 0
 				view.Hydration.HydrateError = false
 				view.Hydration.Hydrating = false
 				if wasHydrateError {
@@ -466,17 +459,10 @@ func (a *Controller) agentAttachSession(sessionID string, hydrate, metadataOnly 
 	}()
 }
 
-func isPermanentAgentAttachError(err error) bool {
-	var apiErr *kongproto.APIError
-	if errors.As(err, &apiErr) {
-		return apiErr.Status == 400 || apiErr.Status == 404
-	}
-	return false
-}
-
-// codexAttachFailed keeps the session usable through automatic retries and turns
-// the failure into an actionable banner with a manual retry after the last attempt.
-func (a *Controller) AgentAttachFailed(sessionID string, hydrate bool, err error) {
+// AgentAttachFailed turns a failed attach into an actionable banner with a
+// manual retry. The link layer already retried it once if the link broke,
+// and reconnecting attaches again by itself.
+func (a *Controller) AgentAttachFailed(sessionID string, err error) {
 	sv := a.State.EnsureSessionView(sessionID)
 	if _, stillAttached := a.State.Attached[sessionID]; !stillAttached {
 		sv.Hydration.Hydrating = false
@@ -493,52 +479,16 @@ func (a *Controller) AgentAttachFailed(sessionID string, hydrate bool, err error
 		a.Host.InvalidateAllWindows()
 		return
 	}
-	if isPermanentAgentAttachError(err) {
-		sv.Hydration.HydrateAttempt = AgentAttachMaxAttempts
-	} else {
-		sv.Hydration.HydrateAttempt++
-	}
-	if sv.Hydration.HydrateAttempt >= AgentAttachMaxAttempts {
-		sv.Hydration.Hydrating = false
-		sv.Hydration.HydrateError = true
-		sv.SetTurnError(a.gwMgr.FormatAppError(err), "", "")
-		sv.ContentSeq++
-		a.Host.RecordDiag("session", "hydrate_failed", map[string]any{
-			"session_id": sessionID,
-			"attempts":   sv.Hydration.HydrateAttempt,
-			"hydrated":   sv.Hydration.Hydrated,
-			"error":      err.Error(),
-		})
-		a.Host.InvalidateAllWindows()
-		return
-	}
+	sv.Hydration.Hydrating = false
+	sv.Hydration.HydrateError = true
+	sv.SetTurnError(a.gwMgr.FormatAppError(err), "", "")
 	sv.ContentSeq++
-	a.Host.InvalidateAllWindows()
-	gen := a.gwMgr.ServerGenFor(ownerSID)
-	seq := sv.Hydration.AttachSeq
-	delay := time.Duration(sv.Hydration.HydrateAttempt) * agentAttachRetryDelay
-	time.AfterFunc(delay, func() {
-		mygo.RunOnMain(func() {
-			if a.gwMgr.ServerGenFor(ownerSID) != gen {
-				return
-			}
-			view := a.State.EnsureSessionView(sessionID)
-			if _, stillAttached := a.State.Attached[sessionID]; !stillAttached || view.Hydration.AttachSeq != seq {
-				view.Hydration.Hydrating = false
-				a.Host.InvalidateAllWindows()
-				return
-			}
-			if !a.gwMgr.HasControlBackendFor(ownerSID) {
-				view.Hydration.Hydrating = false
-				if ownerSID != gateway.LocalServerID {
-					delete(a.State.Attached, sessionID)
-				}
-				a.Host.InvalidateAllWindows()
-				return
-			}
-			a.AgentAttachSession(sessionID, hydrate || view.needsHistoryHydrate())
-		})
+	a.Host.RecordDiag("session", "hydrate_failed", map[string]any{
+		"session_id": sessionID,
+		"hydrated":   sv.Hydration.Hydrated,
+		"error":      err.Error(),
 	})
+	a.Host.InvalidateAllWindows()
 }
 
 // codexRetryHydrateSession restarts history hydration after the automatic
@@ -563,7 +513,6 @@ func (a *Controller) agentRetryHydrateSession(sessionID string) {
 		return
 	}
 	if a.gwMgr.IsInlineTestGateway() {
-		sv.Hydration.HydrateAttempt = 0
 		sv.Hydration.HydrateError = false
 		sv.ClearTurnError()
 		sv.ContentSeq++
@@ -571,7 +520,6 @@ func (a *Controller) agentRetryHydrateSession(sessionID string) {
 		a.Host.InvalidateAllWindows()
 		return
 	}
-	sv.Hydration.HydrateAttempt = 0
 	sv.Hydration.HydrateError = false
 	sv.ClearTurnError()
 	sv.Hydration.AttachSeq++
@@ -595,7 +543,6 @@ func (a *Controller) AgentForceRefreshSession(sessionID string) {
 	ownerSID, _ := kit.SplitServerEntityID(sessionID)
 	if !a.gwMgr.HasControlBackendFor(ownerSID) {
 		sv.Hydration.NeedsHydrate = true
-		sv.Hydration.HydrateAttempt = 0
 		sv.Hydration.HydrateError = false
 		sv.ClearTurnError()
 		sv.ContentSeq++
@@ -608,7 +555,6 @@ func (a *Controller) AgentForceRefreshSession(sessionID string) {
 		return
 	}
 	if a.gwMgr.IsInlineTestGateway() {
-		sv.Hydration.HydrateAttempt = 0
 		sv.Hydration.HydrateError = false
 		sv.ClearTurnError()
 		var hyd agentproto.HydrateResult
@@ -632,7 +578,6 @@ func (a *Controller) AgentForceRefreshSession(sessionID string) {
 	sv.Hydration.AttachOp++
 	sv.Hydration.AttachSeq++
 	op := sv.Hydration.AttachOp
-	sv.Hydration.HydrateAttempt = 0
 	sv.Hydration.HydrateError = false
 	sv.ClearTurnError()
 	sv.Hydration.NeedsHydrate = false
@@ -677,10 +622,9 @@ func (a *Controller) AgentForceRefreshSession(sessionID string) {
 				return
 			}
 			if err != nil {
-				a.AgentAttachFailed(sessionID, true, err)
+				a.AgentAttachFailed(sessionID, err)
 				return
 			}
-			view.Hydration.HydrateAttempt = 0
 			view.Hydration.HydrateError = false
 			view.Hydration.Hydrating = false
 			deferredSeq := view.Hydration.DeferredLiveSeq

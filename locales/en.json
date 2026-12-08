@@ -621,17 +621,6 @@
   },
   "agentEmptySessionReady": "What should we work on?",
   "agentSessionLoading": "Loading conversation…",
-  "agentSessionLoadingRetryFmt": "Loading conversation… retrying ({attempt}/{max})",
-  "@agentSessionLoadingRetryFmt": {
-    "placeholders": {
-      "attempt": {
-        "type": "String"
-      },
-      "max": {
-        "type": "String"
-      }
-    }
-  },
   "agentSessionLoadFailed": "Couldn't load this conversation. Try again, or restart Kong if it keeps failing.",
   "agentProjectFolder": "Project folder",
   "agentGitBranchTooltip": "Git branch: {branch}",

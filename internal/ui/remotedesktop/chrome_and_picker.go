@@ -263,7 +263,8 @@ func (r *Controller) remoteDesktopRetryConnectSessionWithEndpoint(st *remoteDesk
 	st.appStage.appOpGen++
 	st.appStage.appVirtualEnsuring = false
 	st.appLib.appsLoading = false
-	st.appLib.appRefreshRunning = false
+	st.appLib.appRefresh.Stop()
+	st.appLib.appRefresh = nil
 	st.unlockUI.autoUnlocking = false
 	st.avDisplay.pipArmed = false
 	remoteDesktopClearAppBusy(st)

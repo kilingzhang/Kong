@@ -517,17 +517,6 @@
   "agentEmptyNoSessionBody": "在 {project} 下新建或选择一个会话开始对话。",
   "agentEmptySessionReady": "今天想推进什么？",
   "agentSessionLoading": "正在加载对话…",
-  "agentSessionLoadingRetryFmt": "正在加载对话…重试中（{attempt}/{max}）",
-  "@agentSessionLoadingRetryFmt": {
-    "placeholders": {
-      "attempt": {
-        "type": "String"
-      },
-      "max": {
-        "type": "String"
-      }
-    }
-  },
   "agentSessionLoadFailed": "会话加载失败，请重试；如果一直失败，可以重启 Kong。",
   "agentProjectFolder": "项目目录",
   "agentGitBranchTooltip": "Git 分支：{branch}",

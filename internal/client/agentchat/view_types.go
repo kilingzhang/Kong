@@ -243,7 +243,6 @@ type SessionHydrateState struct {
 	Hydrated       bool
 	NeedsHydrate   bool
 	Hydrating      bool
-	HydrateAttempt int
 	HydrateError   bool
 	AttachInFlight bool
 	AttachOp       uint64

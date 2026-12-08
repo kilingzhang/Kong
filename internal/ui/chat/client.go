@@ -33,10 +33,6 @@ const (
 	// when another attach on the same host is already in flight, avoiding piles
 	// of 450 KiB payloads while rapidly clicking or arrow-keying through sessions.
 	remoteAgentSwitchDebounce = 120 * time.Millisecond
-	// codexAttachMaxAttempts is the total number of hydration attempts
-	// (initial try plus automatic retries) before asking the user to retry.
-	AgentAttachMaxAttempts = 3
-	agentAttachRetryDelay  = 900 * time.Millisecond
 )
 
 func agentAttachTimeoutForServer(ownerSID string) time.Duration {

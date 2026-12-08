@@ -15,37 +15,27 @@ type rdAppRefreshTickDecision struct {
 	client *kongrpc.Client
 }
 
+// rdAppRefreshEvery is how often App Mode refreshes the App Library and
+// checks the placed window.
+const rdAppRefreshEvery = 1500 * time.Millisecond
+
 func (r *Controller) remoteDesktopEnsureAppLibraryRefreshLoopSession(st *remoteDesktopState) {
-	if st == nil || st.client == nil || st.appLib.appRefreshRunning || !st.open || !r.remoteDesktopIsAppMode(st) {
+	if st == nil || st.client == nil || st.appLib.appRefresh != nil || !st.open || !r.remoteDesktopIsAppMode(st) {
 		return
 	}
 	gen := st.gen
-	st.appLib.appRefreshRunning = true
-	go func() {
-		ticker := time.NewTicker(1500 * time.Millisecond)
-		defer ticker.Stop()
-		defer func() {
-			if r.host == nil {
-				return
-			}
-			r.host.PostHubUIUpdate(func() {
-				if cur := r.sessionByGen(gen); cur != nil && cur.gen == gen {
-					cur.appLib.appRefreshRunning = false
-				}
-			})
-		}()
-
-		tickCount := 0
-		for range ticker.C {
+	tickCount := 0
+	var job *kongrpc.Scheduled
+	job = kongrpc.Schedule(kongrpc.Job{
+		Feature: "remotedesktop.app_library",
+		Every:   rdAppRefreshEvery,
+		Run: func(context.Context) error {
 			tickCount++
 			wantVerify := tickCount%2 == 0
 			done := make(chan rdAppRefreshTickDecision, 1)
 			r.host.PostHubUIUpdate(func() {
 				cur := r.sessionByGen(gen)
 				if cur == nil || !cur.open || cur.gen != gen || cur.client == nil || !r.remoteDesktopIsAppMode(cur) {
-					if cur != nil {
-						cur.appLib.appRefreshRunning = false
-					}
 					done <- rdAppRefreshTickDecision{}
 					return
 				}
@@ -90,15 +80,28 @@ func (r *Controller) remoteDesktopEnsureAppLibraryRefreshLoopSession(st *remoteD
 			case dec = <-done:
 				timer.Stop()
 			case <-timer.C:
-				return
+				return kongrpc.ErrJobDone
 			}
 			if !dec.live || (dec.action != "" && dec.client == nil) {
-				return
+				return kongrpc.ErrJobDone
 			}
 			if dec.action == "verify_placed" {
 				r.remoteDesktopVerifyPlacedWindow(gen, dec.client)
 			}
+			return nil
+		},
+	})
+	st.appLib.appRefresh = job
+	go func() {
+		<-job.Done()
+		if r.host == nil {
+			return
 		}
+		r.host.PostHubUIUpdate(func() {
+			if cur := r.sessionByGen(gen); cur != nil && cur.gen == gen && cur.appLib.appRefresh == job {
+				cur.appLib.appRefresh = nil
+			}
+		})
 	}()
 }
 

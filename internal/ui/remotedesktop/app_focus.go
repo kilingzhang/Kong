@@ -50,6 +50,47 @@ func (r *Controller) remoteDesktopIsAppOpCurrent(ctx context.Context, gen, opGen
 	}
 }
 
+// rdWindowWaitEvery is how often an app operation checks the remote
+// host's windows while it waits for one; rdNewWindowWait bounds the wait
+// for an app's new window.
+const (
+	rdWindowWaitEvery = 150 * time.Millisecond
+	rdNewWindowWait   = 10 * time.Second
+)
+
+// remoteDesktopAwaitWindow checks the remote host's windows on the
+// scheduler every rdWindowWaitEvery, for up to limit, until one matches. It
+// returns the match and the window list it came from; stale reports that
+// the app operation was superseded while it waited.
+func (r *Controller) remoteDesktopAwaitWindow(
+	feature string, gen, opGen uint64, client *kongrpc.Client, limit time.Duration, match func(kongproto.RemoteHostWindow) bool,
+) (found *kongproto.RemoteHostWindow, windows []kongproto.RemoteHostWindow, stale bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	kongrpc.PollUntil(ctx, feature, rdWindowWaitEvery, limit, func(ctx context.Context) (bool, error) {
+		if !r.remoteDesktopIsAppOpCurrent(ctx, gen, opGen, client) {
+			stale = ctx.Err() == nil
+			return stale, nil
+		}
+		wCtx, wCancel := context.WithTimeout(ctx, 4*time.Second)
+		defer wCancel()
+		var out struct {
+			Windows []kongproto.RemoteHostWindow `json:"windows"`
+		}
+		if err := client.Call(wCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &out); err != nil {
+			return false, err
+		}
+		for i := range out.Windows {
+			if match(out.Windows[i]) {
+				found, windows = &out.Windows[i], out.Windows
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	return found, windows, stale
+}
+
 func (r *Controller) remoteDesktopEnsureFocusVirtualDisplay(
 	ctx context.Context, plan rdFocusWindowPlan, isCurrent func() bool,
 ) (uint32, int, int, int, bool) {
@@ -454,50 +495,29 @@ func (r *Controller) remoteDesktopOpenRemoteApp(appEntry kongproto.RemoteHostApp
 			return
 		}
 
-		deadline := time.Now().Add(waitLimit)
-		pollCtx, pollCancel := context.WithDeadline(context.Background(), deadline)
-		defer pollCancel()
-		for time.Now().Before(deadline) {
-			time.Sleep(150 * time.Millisecond)
-			if !r.remoteDesktopIsAppOpCurrent(pollCtx, gen, opGen, client) {
-				return
+		matched, windows, stale := r.remoteDesktopAwaitWindow("remotedesktop.app_open", gen, opGen, client, waitLimit, func(w kongproto.RemoteHostWindow) bool {
+			if w.Width < 80 || w.Height < 60 || w.Minimized {
+				return false
 			}
-			pCtx, pCancel := context.WithTimeout(context.Background(), 4*time.Second)
-			var winOut struct {
-				Windows []kongproto.RemoteHostWindow `json:"windows"`
+			if !((appEntry.BundleID != "" && strings.EqualFold(w.BundleID, appEntry.BundleID)) ||
+				strings.EqualFold(w.AppName, appEntry.Name)) {
+				return false
 			}
-			wErr := client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
-			pCancel()
-			if wErr != nil {
-				continue
-			}
-			var matched *kongproto.RemoteHostWindow
-			for i := range winOut.Windows {
-				w := winOut.Windows[i]
-				if w.Width < 80 || w.Height < 60 || w.Minimized {
-					continue
+			return len(beforeShown) == 0 || !beforeShown[w.ID]
+		})
+		if stale {
+			return
+		}
+		if matched != nil {
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				if cur.appStage.appOpGen != opGen {
+					return
 				}
-				if !((appEntry.BundleID != "" && strings.EqualFold(w.BundleID, appEntry.BundleID)) ||
-					strings.EqualFold(w.AppName, appEntry.Name)) {
-					continue
-				}
-				if len(beforeShown) == 0 || !beforeShown[w.ID] {
-					wCopy := w
-					matched = &wCopy
-					break
-				}
-			}
-			if matched != nil {
-				r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-					if cur.appStage.appOpGen != opGen {
-						return
-					}
-					cur.windows = winOut.Windows
-					r.remoteDesktopFocusAppWindow(*matched)
-				})
-				completed = true
-				return
-			}
+				cur.windows = windows
+				r.remoteDesktopFocusAppWindow(*matched)
+			})
+			completed = true
+			return
 		}
 
 		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
@@ -587,38 +607,22 @@ func (r *Controller) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 			return
 		}
 
-		deadline := time.Now().Add(10 * time.Second)
-		pollCtx, pollCancel := context.WithDeadline(context.Background(), deadline)
-		defer pollCancel()
-		for time.Now().Before(deadline) {
-			time.Sleep(150 * time.Millisecond)
-			if !r.remoteDesktopIsAppOpCurrent(pollCtx, gen, opGen, client) {
-				return
-			}
-			pCtx, pCancel := context.WithTimeout(context.Background(), 4*time.Second)
-			var winOut struct {
-				Windows []kongproto.RemoteHostWindow `json:"windows"`
-			}
-			wErr := client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
-			pCancel()
-			if wErr != nil {
-				continue
-			}
-			for i := range winOut.Windows {
-				w := winOut.Windows[i]
-				if w.PID == grp.pid && !w.Minimized && w.Width >= 80 && w.Height >= 60 && !beforeShown[w.ID] {
-					matched := w
-					r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-						if cur.appStage.appOpGen != opGen {
-							return
-						}
-						cur.windows = winOut.Windows
-						r.remoteDesktopFocusAppWindow(matched)
-					})
-					completed = true
+		matched, windows, stale := r.remoteDesktopAwaitWindow("remotedesktop.app_new_window", gen, opGen, client, rdNewWindowWait, func(w kongproto.RemoteHostWindow) bool {
+			return w.PID == grp.pid && !w.Minimized && w.Width >= 80 && w.Height >= 60 && !beforeShown[w.ID]
+		})
+		if stale {
+			return
+		}
+		if matched != nil {
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				if cur.appStage.appOpGen != opGen {
 					return
 				}
-			}
+				cur.windows = windows
+				r.remoteDesktopFocusAppWindow(*matched)
+			})
+			completed = true
+			return
 		}
 
 		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {

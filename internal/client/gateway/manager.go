@@ -187,6 +187,18 @@ func (g *Manager) UpdateActiveGatewayRTT(gatewayID string, rttMs int64) {
 	}
 }
 
+// recordFlood notes a flood_detected alarm: a feature of this app put more
+// calls on one device and method than the link takes.
+func (g *Manager) recordFlood(rec kongrpc.FloodRecord) {
+	g.host.RecordDiag("mesh", "flood_detected", map[string]any{
+		"node":     rec.Node,
+		"method":   rec.Method,
+		"feature":  rec.Feature,
+		"reason":   rec.Reason,
+		"rejected": rec.Rejected,
+	})
+}
+
 // targetNodeID maps a UI entity/server ID to the wire node_id expected by
 // GatewayClient.CallNode ("" targets the active ingress gateway directly).
 func (g *Manager) TargetNodeID(serverID string) string {

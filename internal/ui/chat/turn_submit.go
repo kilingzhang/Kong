@@ -68,7 +68,6 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 
 	sv.ClearTurnError()
 	sv.Hydration.HydrateError = false
-	sv.Hydration.HydrateAttempt = 0
 	sv.Interrupted = false
 	sv.Status = "running"
 	optItem := req.PrebuiltOpt

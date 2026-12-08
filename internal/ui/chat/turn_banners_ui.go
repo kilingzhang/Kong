@@ -332,13 +332,10 @@ func formatAgentReconnectNotice(tx locales.Messages, sv *SessionView) string {
 	return tx.AgentReconnectingDetailFmt(sv.Hydration.RetryNotice)
 }
 
-// renderCodexSessionLoading shows the first-load state while session history is
-// being hydrated, including which automatic retry attempt is running.
+// renderAgentSessionLoading shows the first-load state while session history
+// is being hydrated.
 func (a *Controller) renderAgentSessionLoading(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, sessID string, sv *SessionView) {
 	label := tx.AgentSessionLoading()
-	if sv.Hydration.HydrateAttempt > 0 {
-		label = tx.AgentSessionLoadingRetryFmt(strconv.Itoa(sv.Hydration.HydrateAttempt+1), strconv.Itoa(AgentAttachMaxAttempts))
-	}
 	ui.Column(c.Key("chat-session-loading-"+sessID)).FillWidth().Padding(48, 16, 24, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(20, 20).Center().Children(func() {
 			kit.RenderSessionLoadingSprite(c, sessID, 20, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))

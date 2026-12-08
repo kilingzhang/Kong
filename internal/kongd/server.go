@@ -176,12 +176,15 @@ func (cl *clientState) clearSessionResync(sessionID string) {
 
 // Server is the persistent, business-agnostic Kong control daemon.
 type Server struct {
-	resources       *resourcediag.Recorder
-	protection      *hostResourceProtection
-	managementMu    sync.Mutex
-	settings        kongproto.ServerSettings
-	network         kongproto.NetworkStatus
-	transports      networkTransportRuntime
+	resources    *resourcediag.Recorder
+	protection   *hostResourceProtection
+	managementMu sync.Mutex
+	settings     kongproto.ServerSettings
+	network      kongproto.NetworkStatus
+	transports   networkTransportRuntime
+	// rpcAdmission enforces lane limits on incoming requests and keeps the
+	// replies of requests sent with an idempotency key.
+	rpcAdmission    rpcAdmission
 	remoteHost      *RemoteHostManager
 	overlays        *OverlayStore
 	translator      *translatePlugin

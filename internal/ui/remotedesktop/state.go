@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"image"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
 	"sync/atomic"
 	"time"
@@ -261,27 +262,27 @@ const (
 )
 
 type rdAppLibraryState struct {
-	viewMode          string // "" (auto: PC/iPad->desktop, phone->app), "desktop", "app"
-	appModeHome       bool   // true when showing App Library home in App Mode
-	appModeUsed       bool   // true once any window was fitted in App Mode
-	remoteApps        []kongproto.RemoteHostApp
-	appsLoading       bool
-	appSearch         string
-	appTab            string // "running" | "all"
-	appSelectedKey    string
-	activeAppWindow   *kongproto.RemoteHostWindow
-	appConfirmKind    string // "" | "close" | "quit"
-	appConfirmKey     string // window ID or app key awaiting 2-tap confirm
-	appIconCache      map[string]*ui.Bitmap
-	appIconPending    map[string]struct{}
-	appOrderLocked    bool                // locks running app/window order while App Library stays visible (Snug AppList.keepingOrder)
-	appShownOrder     []string            // locked running app keys while library is open
-	appShownWinOrder  map[string][]uint32 // locked window IDs per running app key while library is open
-	appForgetGen      uint64              // incremented on optimistic close/quit/reset to discard stale in-flight refreshes
-	appRefreshRunning bool                // true while App Mode background refresh/verify loop is active
-	appsLoaded        bool                // true once first App Library refresh finishes (distinguishes Loading vs Empty)
-	iconsPhase        rdAppIconsPhase
-	miniMonitor       rdMiniMonitorState
+	viewMode         string // "" (auto: PC/iPad->desktop, phone->app), "desktop", "app"
+	appModeHome      bool   // true when showing App Library home in App Mode
+	appModeUsed      bool   // true once any window was fitted in App Mode
+	remoteApps       []kongproto.RemoteHostApp
+	appsLoading      bool
+	appSearch        string
+	appTab           string // "running" | "all"
+	appSelectedKey   string
+	activeAppWindow  *kongproto.RemoteHostWindow
+	appConfirmKind   string // "" | "close" | "quit"
+	appConfirmKey    string // window ID or app key awaiting 2-tap confirm
+	appIconCache     map[string]*ui.Bitmap
+	appIconPending   map[string]struct{}
+	appOrderLocked   bool                // locks running app/window order while App Library stays visible (Snug AppList.keepingOrder)
+	appShownOrder    []string            // locked running app keys while library is open
+	appShownWinOrder map[string][]uint32 // locked window IDs per running app key while library is open
+	appForgetGen     uint64              // incremented on optimistic close/quit/reset to discard stale in-flight refreshes
+	appRefresh       *kongrpc.Scheduled  // App Mode's refresh and verify job while it runs
+	appsLoaded       bool                // true once first App Library refresh finishes (distinguishes Loading vs Empty)
+	iconsPhase       rdAppIconsPhase
+	miniMonitor      rdMiniMonitorState
 }
 
 type rdAppStageState struct {

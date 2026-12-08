@@ -105,11 +105,11 @@ Root cause in one sentence: Kong has routes but no link, and a message pipe but 
 
 ### 3.8 Admission and retry
 
-- **Admission**: the caller's link layer checks the lane limits before opening a stream and answers `overloaded` at once when they are exceeded. The receiver enforces the same limits as a second defence.
+- **Admission**: the caller's link layer checks the lane limits before opening a stream. A request over its lane's limit waits in a short queue (16 per lane per link) within its own deadline; when that queue is full it is answered `overloaded` at once, with when to try again. The receiver enforces the same limits per caller and target device as a second defence, with a 2x margin for the time between the caller admitting a request and it arriving.
 - **Sharing**: identical in-flight calls to the same device for a method marked `shared` use one stream and one answer.
-- **Breaker**: five failures in a row for one device and method stop further calls for 5 s, doubling up to 5 min; calls in that window fail locally. One trial call reopens it.
+- **Breaker**: five failures in a row for one device and method (no answer in time, a lost link, `overloaded`, or an internal error; never the method's own errors) stop further calls for 5 s; calls in that window fail locally with `overloaded`. After the window one trial call goes through: success closes the breaker, failure opens it again for twice as long, up to 5 min.
 - **Retry has one owner**: the link layer retries a request once, only for methods marked `idempotent` or carrying an idempotency key, only after `link_lost` or `restarting`, and only inside the original deadline. The receiver remembers idempotency keys for 10 min and returns the first result. Feature code never retries a failed call in a loop.
-- **Polling has one owner**: every repeating call runs on one shared scheduler that applies interval, jitter, backoff after failure, and pauses while the link is not `Up` or the surface is not visible. `internal/archlint` rejects gateway calls driven by a private timer or loop.
+- **Polling has one owner**: every repeating call, and every wait for a condition, runs on one shared scheduler that applies interval, 10% jitter, backoff after failure (doubling up to 5 min, never sooner than an `overloaded` reply asks), and pauses a job while it reports it is not ready (its link is not `Up`, or its surface is not visible). `internal/archlint` (`ARCH-POLL`) rejects, in the app and its clients, a loop that waits on a timer and makes a call, and a timer callback that makes a call and schedules itself again.
 - **Alarm**: an open breaker, or more than 100 rejected calls in a minute for one device and method, writes `flood_detected` with the calling feature.
 
 ### 3.9 Lifecycle
@@ -216,6 +216,8 @@ Taken:
 - The relay accelerates. It is chosen by measurement whenever it is the better road, not only when the direct road fails.
 - The server owns the link on a computer, media included, so control and video share one congestion view and one path choice.
 - Single cutover. A compatibility mode would keep both stacks alive, which is the problem being removed.
+- Admission waits briefly before it refuses. Refusing at once dropped legitimate one-shot calls (a mesh profile sync, a fifth bulk transfer) that a short wait serves; a full queue still refuses at once, so a flood cannot build up.
+- Status reads a person waits for (`server.status`, `management.status`, provider status and lists, `hosts.discover`, port and capture lists, and the like) are on the Normal lane, not Background. Background is for work nobody watches: sync, presence, prefetch, journal upload, marking read.
 
 Needs the owner:
 

@@ -64,6 +64,7 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, link meshco
 		ClientLabel:     "kongd-peer:" + h.server.hostID,
 		ClientKind:      "mesh_peer",
 		AgentIndexDelta: true,
+		OnFlood:         h.server.recordFlood,
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			h.handlePeerEvent(p, ev)
 		},

@@ -68,8 +68,12 @@ func (c *Client) runEvents(ctx context.Context, first chan<- error) {
 		}
 		c.mu.Lock()
 		wasUp := c.connected
+		closing := c.closing
 		c.connected = false
 		c.mu.Unlock()
+		if closing {
+			return
+		}
 		if wasUp {
 			c.observeFailure(ClientFailure{Stage: "events", ClientID: c.id, Err: err})
 			if c.opts.OnDisconnect != nil {

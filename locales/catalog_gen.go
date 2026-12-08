@@ -4746,18 +4746,6 @@ func (msgs Messages) AgentSessionLoading() string {
 	return Catalog.Format(msgs.locale, "agentSessionLoading", nil)
 }
 
-// AgentSessionLoadingRetryFmt says "Loading conversation… retrying ({attempt}/{max})"
-// in the language the app shows.
-func AgentSessionLoadingRetryFmt(attempt string, max string) string {
-	return In(i18n.Locale()).AgentSessionLoadingRetryFmt(attempt, max)
-}
-
-// AgentSessionLoadingRetryFmt says "Loading conversation… retrying ({attempt}/{max})"
-// in the language of msgs.
-func (msgs Messages) AgentSessionLoadingRetryFmt(attempt string, max string) string {
-	return Catalog.Format(msgs.locale, "agentSessionLoadingRetryFmt", map[string]any{"attempt": attempt, "max": max})
-}
-
 // AgentSessionLoadFailed says "Couldn't load this conversation. Try again, or restart Kong if it keeps failing."
 // in the language the app shows.
 func AgentSessionLoadFailed() string { return In(i18n.Locale()).AgentSessionLoadFailed() }

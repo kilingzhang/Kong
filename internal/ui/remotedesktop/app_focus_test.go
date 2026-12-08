@@ -437,8 +437,8 @@ func TestRemoteDesktopAppFocusAndOpenWithAsyncUIUpdates(t *testing.T) {
 
 			// Start refresh loop under -race, then switch to Desktop Mode.
 			r.remoteDesktopEnsureAppLibraryRefreshLoopSession(st)
-			if !st.appLib.appRefreshRunning {
-				t.Fatal("expected appRefreshRunning=true after starting loop")
+			if st.appLib.appRefresh == nil {
+				t.Fatal("expected the App Mode refresh job to run after starting it")
 			}
 			prevOpGen := st.appStage.appOpGen
 			r.remoteDesktopSetViewMode(rdViewModeDesktop)
@@ -454,7 +454,7 @@ func TestRemoteDesktopAppFocusAndOpenWithAsyncUIUpdates(t *testing.T) {
 		})
 
 		waitUntilOnAsyncUI(t, ah, func() bool {
-			return !st.appLib.appRefreshRunning
+			return st.appLib.appRefresh == nil
 		})
 	})
 

@@ -3,8 +3,8 @@ package gateway
 import (
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"sync/atomic"
-	"time"
 )
 
 type SrvOpState struct {
@@ -34,6 +34,8 @@ type SrvConnLifecycleState struct {
 	Lost            bool
 	PollFailures    int
 	EnsureScheduled bool
-	SuperviseTimer  *time.Timer
-	ConnEpoch       atomic.Uint64
+	// Supervise keeps trying to reach the local server while it is
+	// disconnected and the user did not stop it.
+	Supervise *kongrpc.Scheduled
+	ConnEpoch atomic.Uint64
 }

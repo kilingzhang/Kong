@@ -14,6 +14,14 @@ import (
 	"unicode/utf8"
 )
 
+// After the virtual display goes away, the remote host's displays are
+// checked every rdDisplaysReturnEvery for up to rdDisplaysReturnWait until a
+// physical one is back.
+const (
+	rdDisplaysReturnEvery = 200 * time.Millisecond
+	rdDisplaysReturnWait  = 2 * time.Second
+)
+
 // remoteDesktopVirtualDisplayLogicalSize computes an aspect-matched logical
 // resolution for Kong's virtual display: long side >= 800pt, short side >= 526pt
 // (even-rounded up above macOS's 525pt HiDPI threshold so 2x Retina is always
@@ -274,24 +282,15 @@ func (r *Controller) remoteDesktopDestroyVirtualAndSwitchDisplay(st *remoteDeskt
 		}
 		_ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
 
+		// Wait for the physical displays to come back once the virtual one
+		// is gone.
 		var liveDisplays []kongproto.RemoteHostDisplay
-		for attempt := 0; attempt < 8 && ctx.Err() == nil; attempt++ {
-			if attempt > 0 {
-				timer := time.NewTimer(200 * time.Millisecond)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-				case <-timer.C:
-				}
-				if ctx.Err() != nil {
-					break
-				}
-			}
+		kongrpc.PollUntil(ctx, "remotedesktop.displays_after_virtual", rdDisplaysReturnEvery, rdDisplaysReturnWait, func(ctx context.Context) (bool, error) {
 			var out struct {
 				Displays []kongproto.RemoteHostDisplay `json:"displays"`
 			}
 			if err := client.Call(ctx, "remotehost.displays", map[string]any{}, &out); err != nil {
-				continue
+				return false, err
 			}
 			liveDisplays = liveDisplays[:0]
 			for _, d := range out.Displays {
@@ -300,10 +299,8 @@ func (r *Controller) remoteDesktopDestroyVirtualAndSwitchDisplay(st *remoteDeskt
 				}
 				liveDisplays = append(liveDisplays, d)
 			}
-			if len(liveDisplays) > 0 {
-				break
-			}
-		}
+			return len(liveDisplays) > 0, nil
+		})
 
 		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 			if cur.client != client || cur.streamGen != teardownGen {

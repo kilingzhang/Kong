@@ -16,6 +16,13 @@ import (
 	"kong/internal/ui/kit"
 )
 
+// An auth key signs in on its own: the device's status is checked every
+// tailscaleSignInPoll for up to tailscaleSignInWait.
+const (
+	tailscaleSignInPoll = 150 * time.Millisecond
+	tailscaleSignInWait = 3 * time.Second
+)
+
 // HandleRemoteDeviceSettingsEvent keeps cached remote device settings fresh on
 // live server push events without polling.
 func (s *Controller) HandleRemoteDeviceSettingsEvent(serverID string, ev kongrpc.SequencedEvent) bool {
@@ -255,14 +262,18 @@ func (s *Controller) RemoteServerSubmitTailnetSignIn(serverID, normHost, normTag
 		err := gw.CallServerNode(ctx, serverID, "management.settings.update", next, &updated)
 		var authURL string
 		if err == nil {
-			if authKey != "" {
-				for i := 0; i < 20 && !updated.Network.SignedIn && ctx.Err() == nil; i++ {
-					time.Sleep(150 * time.Millisecond)
+			if authKey != "" && !updated.Network.SignedIn {
+				// The auth key signs in on its own; wait briefly for it.
+				// PollUntil returns after its last check, so updated is ours
+				// again.
+				kongrpc.PollUntil(ctx, "settings.tailscale_sign_in", tailscaleSignInPoll, tailscaleSignInWait, func(ctx context.Context) (bool, error) {
 					var polled kongproto.ServerStatus
-					if pErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &polled); pErr == nil {
-						updated = polled
+					if pErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &polled); pErr != nil {
+						return false, pErr
 					}
-				}
+					updated = polled
+					return polled.Network.SignedIn, nil
+				})
 			} else if !updated.Network.SignedIn {
 				var loginOut struct {
 					URL string `json:"url"`

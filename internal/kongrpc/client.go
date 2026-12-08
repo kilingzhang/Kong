@@ -81,6 +81,10 @@ type ClientOptions struct {
 	// tries again on its schedule.
 	OnReopenError func(error)
 	OnFailure     func(ClientFailure) // May be called concurrently.
+	// OnFlood receives each flood_detected alarm: a feature put more calls
+	// on one device and method than the link takes. May be called
+	// concurrently.
+	OnFlood func(FloodRecord)
 }
 
 type cachedDataTicket struct {
@@ -100,6 +104,9 @@ type Client struct {
 
 	clientLinkState
 	nodeClientState
+	// guard holds the client's lane limits, breakers, shared calls and
+	// flood alarm.
+	guard callGuard
 
 	rpcOnce sync.Once
 	rpc     *http.Client
@@ -119,6 +126,7 @@ type Client struct {
 	welcomed       bool
 	connected      bool
 	closed         bool
+	closing        bool // Close said goodbye; the events stream ending then is no disconnect
 	stopEvents     context.CancelFunc
 	dropStream     context.CancelFunc
 	status         kongproto.ServerStatus
@@ -604,6 +612,7 @@ func (c *Client) Close(ctx context.Context) {
 		return
 	}
 	welcomed := c.welcomed
+	c.closing = true
 	c.mu.Unlock()
 	if welcomed {
 		// Tell the server now instead of leaving it to the grace period.

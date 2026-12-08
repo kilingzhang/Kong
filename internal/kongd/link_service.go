@@ -16,6 +16,7 @@ import (
 	"kong/internal/irohp2p"
 	"kong/internal/kongdb"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
 	"kong/internal/transport/p2p"
 	"kong/internal/transport/sshtunnel"
@@ -577,6 +578,23 @@ func (s *Server) recordLinkEvent(ev meshconn.LinkEvent) {
 	default:
 		s.logger.Printf("link %s %s: %s", peer, ev.Event, ev.Reason)
 	}
+}
+
+// recordFlood notes a flood_detected alarm of one of this server's clients
+// to another device.
+func (s *Server) recordFlood(rec kongrpc.FloodRecord) {
+	if s.logger == nil {
+		return
+	}
+	node := rec.Node
+	if node == "" {
+		node = "peer"
+	}
+	feature := rec.Feature
+	if feature == "" {
+		feature = "forwarded"
+	}
+	s.logger.Printf("flood_detected: %s %s from %s (%s, %d refused)", node, rec.Method, feature, rec.Reason, rec.Rejected)
 }
 
 // sshPeerLink returns the link to a server reached only by SSH.

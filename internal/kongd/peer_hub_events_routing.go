@@ -505,7 +505,7 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 	}
 
 	omitIndex := caller.supportsFeature(kongproto.FeatureAgentIndexDelta) && caller.supportsFeature(kongproto.FeatureOmitMutationIndex)
-	reply, err := cli.Forward(ctx, req.Method, req.Payload, omitIndex)
+	reply, err := cli.Forward(ctx, req.Method, req.Payload, omitIndex, req.IdempotencyKey)
 	if err != nil {
 		apiErr, ok := kongproto.AsAPIError(err)
 		if !ok {

@@ -621,7 +621,6 @@ func (a *Controller) ApplyBoundAtomicTurnStart(sv *SessionView, pv *PaneView, re
 	}
 	sv.ClearTurnError()
 	sv.Hydration.HydrateError = false
-	sv.Hydration.HydrateAttempt = 0
 	sv.Interrupted = false
 	if startedTurnID != "" {
 		hasServerUser := false

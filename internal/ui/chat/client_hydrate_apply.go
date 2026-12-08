@@ -39,7 +39,6 @@ func (a *Controller) syncSessionMetaFromHydrate(sv *SessionView, res agentproto.
 	sv.Hydration.NeedsHydrate = false
 	sv.Hydration.Hydrating = false
 	sv.Hydration.ForceRefreshing = false
-	sv.Hydration.HydrateAttempt = 0
 	sv.Hydration.HydrateError = false
 	if force {
 		sv.OlderPull.OlderPullSeq++
@@ -524,7 +523,6 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 		sv.Hydration.NeedsHydrate = false
 		sv.Hydration.Hydrating = false
 		sv.Hydration.ForceRefreshing = false
-		sv.Hydration.HydrateAttempt = 0
 		sv.Hydration.HydrateError = false
 		if len(res.SupplementalItems) > 0 && sv.mergeSupplementalHistory(res.SupplementalItems) {
 			sv.ContentSeq++

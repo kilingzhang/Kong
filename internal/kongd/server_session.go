@@ -24,7 +24,10 @@ type rpcRequest struct {
 	NodeID    string
 	Forwarded bool
 	OmitIndex bool
-	Payload   json.RawMessage
+	// IdempotencyKey is the caller's key for a request that is not
+	// idempotent by itself.
+	IdempotencyKey string
+	Payload        json.RawMessage
 	// Budget is the time the caller still waits, or zero when it sent none.
 	Budget     time.Duration
 	admittedAt time.Time
@@ -49,15 +52,26 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := rpcRequest{
-		Method:     strings.TrimPrefix(r.URL.Path, kongproto.RPCPathPrefix),
-		NodeID:     strings.TrimSpace(r.Header.Get(kongproto.HeaderNode)),
-		Forwarded:  r.Header.Get(kongproto.HeaderForwarded) == "1",
-		OmitIndex:  r.Header.Get(kongproto.HeaderOmitIndex) == "1",
-		admittedAt: time.Now(),
+		Method:         strings.TrimPrefix(r.URL.Path, kongproto.RPCPathPrefix),
+		NodeID:         strings.TrimSpace(r.Header.Get(kongproto.HeaderNode)),
+		Forwarded:      r.Header.Get(kongproto.HeaderForwarded) == "1",
+		OmitIndex:      r.Header.Get(kongproto.HeaderOmitIndex) == "1",
+		IdempotencyKey: strings.TrimSpace(r.Header.Get(kongproto.HeaderIdempotencyKey)),
+		admittedAt:     time.Now(),
 	}
 	spec, declared := kongproto.LookupMethod(req.Method)
+	callerKey := rpcCallerKey(p, r)
 	if declared {
 		meshconn.SetRequestLane(r.Context(), spec.Lane)
+		release, apiErr, logIt := s.rpcAdmission.admit(callerKey, req.NodeID, spec, req.admittedAt)
+		if apiErr != nil {
+			if logIt && s.logger != nil {
+				s.logger.Printf("rpc refused: %s from %s: %s lane full", req.Method, p.Display, spec.Lane)
+			}
+			writeAPIError(w, apiErr)
+			return
+		}
+		defer release()
 	}
 	if ms, err := strconv.ParseInt(r.Header.Get(kongproto.HeaderBudgetMs), 10, 64); err == nil && ms > 0 {
 		req.Budget = time.Duration(ms) * time.Millisecond
@@ -92,21 +106,29 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 
 	shutdownAfterResponse := false
 	ctx = context.WithValue(ctx, shutdownAfterResponseKey{}, &shutdownAfterResponse)
-	res, apiErr := s.dispatchMethod(ctx, caller, effectivePrincipalForRequest(p, req.Forwarded), req.Method, req.Payload)
-	if apiErr != nil {
-		apiErr = sessionErrorFor(ctx, apiErr)
-		s.logRequestFailure(caller, p, req, "dispatch", apiErr.Code, apiErr.Status)
-		writeAPIError(w, apiErr)
-		return
+	run := func() (int, []byte, bool) {
+		res, apiErr := s.dispatchMethod(ctx, caller, effectivePrincipalForRequest(p, req.Forwarded), req.Method, req.Payload)
+		if apiErr != nil {
+			apiErr = sessionErrorFor(ctx, apiErr)
+			s.logRequestFailure(caller, p, req, "dispatch", apiErr.Code, apiErr.Status)
+			status, body := apiErrorReply(apiErr)
+			// A request ended by its own cancel or deadline keeps nothing, so
+			// its retry runs again.
+			return status, body, ctx.Err() == nil
+		}
+		if len(res) == 0 {
+			res = json.RawMessage("{}")
+		} else {
+			res = stripRedundantIndexForDeltaConn(caller, req, res)
+		}
+		return http.StatusOK, res, true
 	}
-	if len(res) == 0 {
-		res = json.RawMessage("{}")
+	if req.IdempotencyKey != "" && !spec.Idempotent {
+		s.rpcAdmission.replyOnce(ctx, w, callerKey+"\x00"+req.IdempotencyKey, run)
 	} else {
-		res = stripRedundantIndexForDeltaConn(caller, req, res)
+		status, body, _ := run()
+		writeReply(w, status, body)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(res)
 	if shutdownAfterResponse {
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
@@ -133,13 +155,18 @@ func writeAPIError(w http.ResponseWriter, err error) {
 	if !ok {
 		apiErr = kongproto.NewAPIError(kongproto.ErrCodeInternal, http.StatusInternalServerError, err.Error())
 	}
+	status, body := apiErrorReply(apiErr)
+	writeReply(w, status, body)
+}
+
+// apiErrorReply is the status and body of an APIError reply.
+func apiErrorReply(apiErr *kongproto.APIError) (int, []byte) {
 	status := apiErr.Status
 	if status < 400 || status > 599 {
 		status = http.StatusInternalServerError
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(apiErr)
+	body, _ := json.Marshal(apiErr)
+	return status, append(body, '\n')
 }
 
 // lookupClient returns the registered client a request names, when the

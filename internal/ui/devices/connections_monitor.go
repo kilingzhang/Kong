@@ -159,7 +159,8 @@ type ConnMonitorState struct {
 	MediaLinks       []MediaLinkInfo
 	Rates            *ConnRateTracker
 	Scroll           ui.ScrollState
-	StopCh           chan struct{}
+	// Poll refreshes the monitor on the scheduler while it is open.
+	Poll *kongrpc.Scheduled
 }
 
 func (d *Controller) ensureConnRates() *ConnRateTracker {
@@ -184,47 +185,38 @@ func (d *Controller) OpenConnectionsMonitorInSettings(focusHostID string) {
 }
 
 func (d *Controller) openConnectionsMonitor(focusHostID string, inSettings uint8) {
-	if d.ConnMonitor.StopCh != nil {
-		close(d.ConnMonitor.StopCh)
-		d.ConnMonitor.StopCh = nil
-	}
+	d.ConnMonitor.Poll.Stop()
 	d.ensureConnRates()
-	stopCh := make(chan struct{})
 	d.ConnMonitor.Open = true
 	d.ConnMonitor.OpenedInSettings = inSettings
 	d.ConnMonitor.FocusHostID = strings.TrimSpace(focusHostID)
 	d.ConnMonitor.Err = ""
-	d.ConnMonitor.StopCh = stopCh
 	d.host.InvalidateAllWindows()
 	d.RefreshConnectionsMonitorOnce()
 
-	go func(ch chan struct{}) {
-		ticker := time.NewTicker(connMonitorPollInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ch:
-				return
-			case <-ticker.C:
-				d.host.RunHubUIUpdate(func() {
-					if !d.ConnMonitor.Open || d.ConnMonitor.StopCh != ch || d.ConnMonitor.Loading {
-						return
-					}
-					d.RefreshConnectionsMonitorOnce()
-				})
-			}
-		}
-	}(stopCh)
+	var job *kongrpc.Scheduled
+	job = kongrpc.Schedule(kongrpc.Job{
+		Feature: "devices.connections_monitor",
+		Every:   connMonitorPollInterval,
+		Run: func(context.Context) error {
+			d.host.RunHubUIUpdate(func() {
+				if !d.ConnMonitor.Open || d.ConnMonitor.Poll != job || d.ConnMonitor.Loading {
+					return
+				}
+				d.RefreshConnectionsMonitorOnce()
+			})
+			return nil
+		},
+	})
+	d.ConnMonitor.Poll = job
 }
 
-// CloseConnectionsMonitor closes the monitor dialog and halts its 1s polling ticker.
+// CloseConnectionsMonitor closes the monitor dialog and stops its refresh.
 func (d *Controller) CloseConnectionsMonitor() {
 	d.ConnMonitor.Open = false
 	d.ConnMonitor.Loading = false
-	if d.ConnMonitor.StopCh != nil {
-		close(d.ConnMonitor.StopCh)
-		d.ConnMonitor.StopCh = nil
-	}
+	d.ConnMonitor.Poll.Stop()
+	d.ConnMonitor.Poll = nil
 	d.host.InvalidateAllWindows()
 }
 

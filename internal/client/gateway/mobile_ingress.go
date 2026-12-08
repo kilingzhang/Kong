@@ -293,6 +293,7 @@ func (m *mobileIngress) open(ctx context.Context, gw BootstrapGateway, key strin
 			NeedLegacyDevicePreferences: needLegacyPrefs,
 		},
 		ClientKind: "app",
+		OnFlood:    g.recordFlood,
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			g.HandleGatewayClientEvent(dialed.Load(), ev)
 		},

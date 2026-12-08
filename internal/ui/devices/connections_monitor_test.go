@@ -81,7 +81,7 @@ func TestConnectionsMonitorOpenCloseLifecycle(t *testing.T) {
 
 	d := New(fh)
 	d.OpenConnectionsMonitor("rec-mac")
-	if !d.ConnMonitor.Open || d.ConnMonitor.FocusHostID != "rec-mac" || d.ConnMonitor.StopCh == nil {
+	if !d.ConnMonitor.Open || d.ConnMonitor.FocusHostID != "rec-mac" || d.ConnMonitor.Poll == nil {
 		t.Fatalf("expected OpenConnectionsMonitor to initialize state")
 	}
 
@@ -103,7 +103,7 @@ func TestConnectionsMonitorOpenCloseLifecycle(t *testing.T) {
 	}
 
 	d.CloseConnectionsMonitor()
-	if d.ConnMonitor.Open || d.ConnMonitor.StopCh != nil {
+	if d.ConnMonitor.Open || d.ConnMonitor.Poll != nil {
 		t.Fatalf("expected CloseConnectionsMonitor to stop polling and close state")
 	}
 }

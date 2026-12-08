@@ -15,6 +15,13 @@ import (
 	"kong/locales"
 )
 
+// An auth key signs in on its own: its status is checked every
+// tailscaleSignInPoll for up to tailscaleSignInWait.
+const (
+	tailscaleSignInPoll = 150 * time.Millisecond
+	tailscaleSignInWait = 3 * time.Second
+)
+
 func normalizeTailscaleTag(raw string) (string, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -538,13 +545,17 @@ func (d *Controller) SubmitTailnetSignIn() {
 		var authURL string
 		var browserErr error
 		if err == nil {
-			if authKey != "" {
-				for i := 0; i < 20 && !st.Network.SignedIn && opCtx.Err() == nil; i++ {
-					time.Sleep(150 * time.Millisecond)
-					if latest, sErr := client.GetStatus(opCtx); sErr == nil {
-						st = latest
+			if authKey != "" && !st.Network.SignedIn {
+				// The auth key signs in on its own; wait briefly for it.
+				// PollUntil returns after its last check, so st is ours again.
+				kongrpc.PollUntil(opCtx, "devices.tailscale_sign_in", tailscaleSignInPoll, tailscaleSignInWait, func(ctx context.Context) (bool, error) {
+					latest, sErr := client.GetStatus(ctx)
+					if sErr != nil {
+						return false, sErr
 					}
-				}
+					st = latest
+					return latest.Network.SignedIn, nil
+				})
 			} else if !st.Network.SignedIn {
 				authURL, err = client.Login(opCtx)
 				if err == nil && authURL != "" {

@@ -281,24 +281,51 @@ func (g *Manager) AcceptServerStatus(st kongproto.ServerStatus) {
 	g.host.NoteServerUpdateStatus(st.ServerDomain)
 }
 
+// serverStatusPollEvery is how often the status refreshes while an
+// operation runs or the last refresh failed.
+const serverStatusPollEvery = 3 * time.Second
+
+// PollServerStatus refreshes the server's status on the scheduler while
+// Tailscale or a server operation is busy, or the last refresh failed. A
+// healthy connection relies on pushed events (server_settings_changed,
+// network_changed, client_joined/left/changed) and polls nothing.
 func (g *Manager) PollServerStatus(gen uint64) {
-	g.srv.PollSeq++
-	if !g.host.IsTailscaleBusy() && !g.srv.Ops.Busy && g.srv.LastErr == "" {
-		// Healthy connected state relies on push events (server_settings_changed,
-		// network_changed, client_joined/left/changed); avoid periodic idle
-		// server.status polling.
+	if !g.statusPollWanted() {
+		g.stopStatusPoll()
 		return
 	}
-	seq := g.srv.PollSeq
-	time.AfterFunc(3*time.Second, func() {
-		mygo.RunOnMain(func() {
-			if g.srv.Gen != gen || g.srv.PollSeq != seq || !g.srv.Connected || g.host.IsAllowQuit() {
-				return
-			}
-			g.RefreshServerStatus()
-			g.PollServerStatus(gen)
-		})
+	if g.srv.StatusPoll != nil {
+		return
+	}
+	var job *kongrpc.Scheduled
+	job = kongrpc.Schedule(kongrpc.Job{
+		Feature: "gateway.server_status",
+		Every:   serverStatusPollEvery,
+		Run: func(context.Context) error {
+			mygo.RunOnMain(func() {
+				if g.srv.StatusPoll != job {
+					job.Stop()
+					return
+				}
+				if g.srv.Gen != gen || !g.srv.Connected || g.host.IsAllowQuit() || !g.statusPollWanted() {
+					g.stopStatusPoll()
+					return
+				}
+				g.RefreshServerStatus()
+			})
+			return nil
+		},
 	})
+	g.srv.StatusPoll = job
+}
+
+func (g *Manager) statusPollWanted() bool {
+	return g.host.IsTailscaleBusy() || g.srv.Ops.Busy || g.srv.LastErr != ""
+}
+
+func (g *Manager) stopStatusPoll() {
+	g.srv.StatusPoll.Stop()
+	g.srv.StatusPoll = nil
 }
 
 func (g *Manager) RefreshServerStatus() {
@@ -373,44 +400,58 @@ func (g *Manager) RecoverUnreachableServer(gen uint64) {
 	g.ConnectServerAsync()
 }
 
-// stopLocalServerSupervisor cancels any pending disconnected fallback timer.
+// localServerSuperviseEvery is how often a disconnected app tries to reach
+// its local server again.
+const localServerSuperviseEvery = 3 * time.Second
+
+// StopLocalServerSupervisor stops trying to reach the local server.
 func (g *Manager) StopLocalServerSupervisor() {
-	if g == nil || g.srv.ConnLife.SuperviseTimer == nil {
+	if g == nil {
 		return
 	}
-	g.srv.ConnLife.SuperviseTimer.Stop()
-	g.srv.ConnLife.SuperviseTimer = nil
+	g.srv.ConnLife.Supervise.Stop()
+	g.srv.ConnLife.Supervise = nil
 }
 
-// superviseLocalServer arms a disconnected fallback timer that keeps the local daemon
-// alive when disconnected and the user did not stop the server. While connected,
-// zero periodic timers run; a dropped events stream, connect failure, or unreachable recovery
-// re-arms the supervisor on demand.
+// SuperviseLocalServer keeps the local server reachable while the app is
+// disconnected and the user did not stop it: a job on the scheduler starts
+// a connection every localServerSuperviseEvery until one succeeds. While
+// connected nothing runs; a dropped events stream, a failed connection, or
+// a failed recovery starts the job again.
 func (g *Manager) SuperviseLocalServer() {
-	if !g.host.IsDesktopPlatform() || g == nil || g.host.IsAllowQuit() || g.srv.ConnLife.StopRequested || g.srv.Ops.Stopping || g.srv.Connected {
+	if g == nil || !g.localServerSuperviseWanted() {
 		g.StopLocalServerSupervisor()
 		return
 	}
-	if g.srv.ConnLife.SuperviseTimer != nil {
+	if g.srv.ConnLife.Supervise != nil {
 		return
 	}
-	const interval = 5 * time.Second
-	var timer *time.Timer
-	timer = time.AfterFunc(interval, func() {
-		mygo.RunOnMain(func() {
-			if g.srv.ConnLife.SuperviseTimer == timer {
-				g.srv.ConnLife.SuperviseTimer = nil
-			}
-			if !g.host.IsDesktopPlatform() || g.host.IsAllowQuit() || g.srv.ConnLife.StopRequested || g.srv.Ops.Stopping || g.srv.Connected {
-				return
-			}
-			if g.host.IsRuntimeReady() && !g.srv.Connecting {
-				g.ConnectServerAsync()
-			}
-			g.SuperviseLocalServer()
-		})
+	var job *kongrpc.Scheduled
+	job = kongrpc.Schedule(kongrpc.Job{
+		Feature: "gateway.local_server",
+		Every:   localServerSuperviseEvery,
+		Run: func(context.Context) error {
+			mygo.RunOnMain(func() {
+				if g.srv.ConnLife.Supervise != job {
+					job.Stop()
+					return
+				}
+				if !g.localServerSuperviseWanted() {
+					g.StopLocalServerSupervisor()
+					return
+				}
+				if g.host.IsRuntimeReady() && !g.srv.Connecting {
+					g.ConnectServerAsync()
+				}
+			})
+			return nil
+		},
 	})
-	g.srv.ConnLife.SuperviseTimer = timer
+	g.srv.ConnLife.Supervise = job
+}
+
+func (g *Manager) localServerSuperviseWanted() bool {
+	return g.host.IsDesktopPlatform() && !g.host.IsAllowQuit() && !g.srv.ConnLife.StopRequested && !g.srv.Ops.Stopping && !g.srv.Connected
 }
 
 func (g *Manager) RunServerOperation(work func(context.Context, *kongrpc.Client) error) {
