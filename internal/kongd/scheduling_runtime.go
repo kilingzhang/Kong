@@ -762,6 +762,9 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 		ClientLabel: "kongd-remote-driver",
 		ClientKind:  "agent",
 		OnEvent:     adapter.onEvent,
+		OnRequest: func(rec kongrpc.RequestRecord) {
+			s.recordRequest(peerDeviceID(*found), rec)
+		},
 	})
 	if err != nil {
 		return nil, err

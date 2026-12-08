@@ -3,7 +3,6 @@ package devices
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -141,15 +140,7 @@ func (d *Controller) renderActiveIngressGatewaySection(c *ui.Context, p kit.Pale
 		detail = tx.GatewayIngressConnectedLocal()
 	case connected:
 		dotColor = p.Success
-		routeLabel := kit.TransportBadgeText(tx, route)
-		if routeLabel == "" {
-			routeLabel = route
-		}
-		if rttMs > 0 {
-			detail = tx.GatewayIngressDetailFmt(routeLabel, strconv.FormatInt(rttMs, 10))
-		} else {
-			detail = routeLabel
-		}
+		detail = kit.FirstNonEmptyString(kit.LinkSummaryText(tx, route, rttMs, d.host.ActiveGatewayLossPermille()), route)
 	case ingressPres.State == kongproto.NodePresenceRestarting || localSnap.Ops.Connecting:
 		dotColor = p.Warning
 		pulsing = true

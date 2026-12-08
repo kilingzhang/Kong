@@ -38850,18 +38850,6 @@ func (msgs Messages) GatewayIngressTitle() string {
 	return Catalog.Format(msgs.locale, "gatewayIngressTitle", nil)
 }
 
-// GatewayIngressDetailFmt says "{route} · {rtt} ms"
-// in the language the app shows.
-func GatewayIngressDetailFmt(route string, rtt string) string {
-	return In(i18n.Locale()).GatewayIngressDetailFmt(route, rtt)
-}
-
-// GatewayIngressDetailFmt says "{route} · {rtt} ms"
-// in the language of msgs.
-func (msgs Messages) GatewayIngressDetailFmt(route string, rtt string) string {
-	return Catalog.Format(msgs.locale, "gatewayIngressDetailFmt", map[string]any{"route": route, "rtt": rtt})
-}
-
 // GatewayIngressConnectedLocal says "Local server (Unix socket)"
 // in the language the app shows.
 func GatewayIngressConnectedLocal() string { return In(i18n.Locale()).GatewayIngressConnectedLocal() }
@@ -39130,6 +39118,16 @@ func RemoteStatusRestarting() string { return In(i18n.Locale()).RemoteStatusRest
 // in the language of msgs.
 func (msgs Messages) RemoteStatusRestarting() string {
 	return Catalog.Format(msgs.locale, "remoteStatusRestarting", nil)
+}
+
+// RemoteStatusNeedsUpdate says "Needs update"
+// in the language the app shows.
+func RemoteStatusNeedsUpdate() string { return In(i18n.Locale()).RemoteStatusNeedsUpdate() }
+
+// RemoteStatusNeedsUpdate says "Needs update"
+// in the language of msgs.
+func (msgs Messages) RemoteStatusNeedsUpdate() string {
+	return Catalog.Format(msgs.locale, "remoteStatusNeedsUpdate", nil)
 }
 
 // RemoteLastSeenAtFmt says "Last seen {time}"

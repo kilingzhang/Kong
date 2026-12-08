@@ -67,7 +67,7 @@ func isCLIGroup(cmd string) bool {
 		return true
 	}
 	switch cmd {
-	case "server", "api", "mcp", "hosts", "relay", "inspect", "remote", "creation", "update", "state", "__internal":
+	case "server", "api", "mcp", "hosts", "mesh", "relay", "inspect", "remote", "creation", "update", "state", "__internal":
 		return true
 	default:
 		return false
@@ -109,6 +109,8 @@ func Run(args []string) (bool, int) {
 		return true, dispatchCapabilityDomainGroup(target, rest[0], rest[1:])
 	case "hosts":
 		return true, dispatchHostsGroup(target, rest[1:])
+	case "mesh":
+		return true, dispatchMeshGroup(target, rest[1:])
 	case "relay":
 		return true, dispatchRelayGroup(rest[1:])
 	case "update":
@@ -332,6 +334,7 @@ func printServerUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] server  <run|start|status|p2p|stop|reload|install> [flags]")
 	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] hosts   <list|add|remove|check> [flags]")
+	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] mesh    doctor [flags]")
 	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] api     <list|call|llms> [flags]")
 	fmt.Fprintln(w, "  Kong creation <pack-source|bootstrap|toolchain-setup|verify-and-build|status> [flags]")
 	fmt.Fprintln(w, "  Kong inspect  <status|config|store|logs> [flags]")

@@ -118,6 +118,25 @@ func SetClientLinkRelays(relayCSV string, disableDiscovery, disableDefaultRelays
 	})
 }
 
+// clientLinkEvents receives the client links' transitions and path changes.
+var clientLinkEvents atomic.Pointer[func(LinkEvent)]
+
+// SetClientLinkEvents sets the receiver of the client links' transitions and
+// path changes: the phone's link journal. nil removes it.
+func SetClientLinkEvents(fn func(LinkEvent)) {
+	if fn == nil {
+		clientLinkEvents.Store(nil)
+		return
+	}
+	clientLinkEvents.Store(&fn)
+}
+
+func emitClientLinkEvent(ev LinkEvent) {
+	if fn := clientLinkEvents.Load(); fn != nil {
+		(*fn)(ev)
+	}
+}
+
 // ClientLink returns the link to a server and waits until it is up or ctx
 // ends. The server stays in this client's registry until the matching
 // ReleaseClientLink. The link stays valid when the client endpoint restarts.
@@ -569,7 +588,7 @@ func (o *clientLinkOwner) manager(ctx context.Context) (*Manager, error) {
 		return nil, fmt.Errorf("start link endpoint: %w", err)
 	}
 	applyClientTailnet(ep)
-	mgr := NewManager(ManagerConfig{Endpoint: ep, LocalKey: info.EndpointID, Hello: clientHello})
+	mgr := NewManager(ManagerConfig{Endpoint: ep, LocalKey: info.EndpointID, Hello: clientHello, OnEvent: emitClientLinkEvent})
 
 	o.mu.Lock()
 	if o.gen != gen {

@@ -131,10 +131,14 @@ Root cause in one sentence: Kong has routes but no link, and a message pipe but 
 
 ### 3.10 Evidence
 
-- **Link journal**, always on, on every device: `up`, `down`, `path_changed`, `going_away`, `hello`, `update_required`, `flood_detected`, each with reason, path kind, RTT, and loss. Metadata only, bounded size.
-- **Request journal**: every failed request and every request slower than 2 s or half its deadline, with device, device kind, method, lane, duration, deadline, outcome, and path.
-- **Phone**: uploads its journals to each paired computer on the background lane whenever a link is up.
-- **Reading it**: `mesh.links.stats` (live) and `mesh.links.journal` (history) on every device; `kong mesh doctor` prints the whole mesh from any computer: every pair with state, path, delay, loss, drops, hung requests, and floods. Device cards show state, path, delay, and loss.
+- **Link journal**, always on, on every device: `up` (with the other device's build and kind from its hello), `down`, `path_changed`, `measured` (delay or loss moved noticeably), `restarting` (the other device's restart notice), `update_required`, `flood_detected` (with the method), each with reason, path kind, RTT, and loss. The start of a dial is not journaled; the `up` or `down` that ends it is.
+  - Metadata only, in memory, the last 1000 entries. The same event and reason for the same device in a row fold into one entry with a count and the last time, so a device that stays off does not push everything else out.
+- **Request journal**: every request the other device's method never answered (deadline passed, link lost, restarting, overloaded, update required) and every request slower than 2 s or half its deadline, with device, device kind, method, lane, duration, deadline, outcome, and path. A quick error of the method itself, such as `not_found`, is not a stall and is not journaled, and a bulk transfer, which takes as long as its size needs, is journaled only when it fails. The last 1000 entries.
+  - Every client a computer's server opens to another computer journals its requests there; a request routed through that computer to another one names the final device.
+- **Phone**: keeps the same two journals of its own links and requests. While its session with the computer it is connected to is open, it uploads both on the background lane: once when the session opens, then after new entries settle (5 s), at most every 30 s. Each upload carries the whole journal and replaces the previous one, so a lost upload costs only the wait for the next. Its own uploads are not journaled. The computer names the journal by the key of the link the upload came on, and keeps the latest 16 phones.
+- **Reading it**: `mesh.links.stats` (live) and `mesh.links.journal` (history, with the phones' uploads) on every computer; `mesh.links.stats` names each device by its key, as the journals do.
+  - `kong mesh doctor` starts from any computer and reads every other computer through it: every pair with state, path, delay, and loss, then drops, path changes, hung and slow requests, and floods over the window (`--since`, 1 h by default); then every request that stalled or failed, newest first, with its pair, method, lane, time against its deadline, outcome, and path. `--json` prints what each computer reported.
+  - Device cards show the link's state, path, delay, and loss, such as "Relay · 180 ms · Loss 1.3%"; loss appears once the link loses packets. A restarting computer shows "Restarting…", one running a Kong it cannot talk to "Needs update".
 
 ## 4. Method Registry
 

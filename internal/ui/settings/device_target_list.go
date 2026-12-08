@@ -27,6 +27,8 @@ type settingsTargetList struct {
 	tx            locales.Messages
 	gw            *gateway.Manager
 	ingressRoute  string
+	ingressRTT    int64
+	ingressLoss   int64
 	srvConnected  bool
 	srvConnecting bool
 	hosts         []kongproto.HostRecord
@@ -48,7 +50,7 @@ func (s *Controller) SettingsDeviceTargets(tx locales.Messages) []SettingsDevice
 			TransportKind: "local",
 		}}
 	}
-	_, _, ingressRoute, _, _ := gw.ActiveGatewaySummary()
+	_, _, ingressRoute, ingressRTT, _ := gw.ActiveGatewaySummary()
 	nodes := gw.MeshNodesSnapshot()
 	hosts := gw.RemoteHostsSnapshot()
 	list := &settingsTargetList{
@@ -56,6 +58,8 @@ func (s *Controller) SettingsDeviceTargets(tx locales.Messages) []SettingsDevice
 		tx:            tx,
 		gw:            gw,
 		ingressRoute:  ingressRoute,
+		ingressRTT:    ingressRTT,
+		ingressLoss:   gw.ActiveGatewayLossPermille(),
 		srvConnected:  srvConnected,
 		srvConnecting: srvConnecting,
 		hosts:         hosts,
@@ -104,7 +108,7 @@ func (l *settingsTargetList) ingressTarget(n kongrpc.MeshNodeSummary) SettingsDe
 	switch {
 	case l.srvConnected:
 		if !isLocal && l.ingressRoute != "" && l.ingressRoute != "local" {
-			sub = kit.TransportBadgeText(l.tx, l.ingressRoute)
+			sub = l.ingressSummary()
 		} else {
 			sub = l.tx.SettingsTargetOnlineBadge()
 		}
@@ -138,22 +142,25 @@ func (l *settingsTargetList) ingressTarget(n kongrpc.MeshNodeSummary) SettingsDe
 	}
 }
 
+// ingressSummary is the path, delay and loss of the phone's link to the
+// computer it is connected to.
+func (l *settingsTargetList) ingressSummary() string {
+	return kit.FirstNonEmptyString(kit.LinkSummaryText(l.tx, l.ingressRoute, l.ingressRTT, l.ingressLoss), l.tx.SettingsTargetOnlineBadge())
+}
+
 func (l *settingsTargetList) peerTarget(n kongrpc.MeshNodeSummary, rec kongproto.HostRecord, hasRec bool) SettingsDeviceTarget {
-	tk := n.LinkPath
+	tk, rtt, loss, state := n.LinkPath, int64(n.RTTMs), n.LinkLossPermille, n.LinkState
 	if conn, ok := l.gw.RemoteConnSnapshot(n.ID); ok && conn.LinkPath != "" {
-		tk = conn.LinkPath
+		tk, rtt, loss = conn.LinkPath, conn.RttMs, conn.LinkLossPermille
 	}
 	sub := l.tx.SettingsTargetOfflineBadge()
 	switch {
+	case kit.LinkStateText(l.tx, state) != "":
+		sub = kit.LinkStateText(l.tx, state)
 	case n.Connecting:
 		sub = l.tx.SidebarConnecting()
 	case n.Online:
-		switch {
-		case tk != "":
-			sub = kit.TransportBadgeText(l.tx, tk)
-		default:
-			sub = l.tx.SettingsTargetOnlineBadge()
-		}
+		sub = kit.FirstNonEmptyString(kit.LinkSummaryText(l.tx, tk, rtt, loss), l.tx.SettingsTargetOnlineBadge())
 	}
 	targetID := strings.TrimSpace(n.ID)
 	if hasRec && strings.TrimSpace(rec.ID) != "" {
@@ -198,7 +205,7 @@ func (l *settingsTargetList) appendLocal() {
 	switch {
 	case l.srvConnected:
 		if l.ingressRoute != "" && l.ingressRoute != "local" {
-			sub = kit.TransportBadgeText(l.tx, l.ingressRoute)
+			sub = l.ingressSummary()
 		} else {
 			sub = l.tx.SettingsTargetOnlineBadge()
 		}
@@ -232,15 +239,12 @@ func (l *settingsTargetList) appendRemote(hosts []kongproto.HostRecord) {
 		switch {
 		case h.Disabled:
 			sub = l.tx.RemoteStatusDisabled()
+		case kit.LinkStateText(l.tx, conn.LinkState) != "":
+			sub = kit.LinkStateText(l.tx, conn.LinkState)
 		case conn.Connecting:
 			sub = l.tx.SidebarConnecting()
 		case conn.Connected:
-			switch {
-			case tk != "":
-				sub = kit.TransportBadgeText(l.tx, tk)
-			default:
-				sub = l.tx.SettingsTargetOnlineBadge()
-			}
+			sub = kit.FirstNonEmptyString(kit.LinkSummaryText(l.tx, tk, conn.RttMs, conn.LinkLossPermille), l.tx.SettingsTargetOnlineBadge())
 		}
 		l.targets = append(l.targets, SettingsDeviceTarget{
 			ID:            h.ID,

@@ -704,6 +704,26 @@ func TestLegacyUbiquityAccountScopeMigratesWithoutRevokingToken(t *testing.T) {
 	}, true); err != nil {
 		t.Fatalf("seed icloud peer: %v", err)
 	}
+	// The same account's registry lists that peer under either scope, so a
+	// background sync after the upgrade keeps it rather than removing a peer
+	// the new scope seems not to know.
+	peerCard, err := json.Marshal(kongproto.NodeCard{
+		Version:  kongproto.NodeCardVersion,
+		HostID:   "hostid:peer-remote",
+		Label:    "kong-dev-remote",
+		Channels: kongproto.NodeChannelManifest{P2P: kongproto.P2PChannelInfo{EndpointID: strings.Repeat("aa", 32)}},
+	}.Normalized())
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone.mu.Lock()
+	for _, scope := range []string{"legacy-ubiq-1", "ck-acct-1"} {
+		if zone.byScope[scope] == nil {
+			zone.byScope[scope] = make(map[string]applecloud.CloudNodeEntry)
+		}
+		zone.byScope[scope]["hostid:peer-remote"] = applecloud.CloudNodeEntry{HostID: "hostid:peer-remote", NodeCardJSON: string(peerCard), AccessToken: "peer-tok-1"}
+	}
+	zone.mu.Unlock()
 
 	// Simulate upgrade to CloudKit user-record scope for the same Apple Account.
 	clientA.setStatus(applecloud.AccountStatus{

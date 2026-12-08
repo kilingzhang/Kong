@@ -54,6 +54,7 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, link meshco
 		endpoint = kongproto.FormatIrohP2PEndpoint(key)
 	}
 	sess := &peerConnectedSession{ctx: ctx, ended: make(chan error, 1)}
+	device := peerDeviceID(curRec)
 	var cliRef atomic.Pointer[kongrpc.Client]
 	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Endpoint:        endpoint,
@@ -64,7 +65,12 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, link meshco
 		ClientLabel:     "kongd-peer:" + h.server.hostID,
 		ClientKind:      "mesh_peer",
 		AgentIndexDelta: true,
-		OnFlood:         h.server.recordFlood,
+		OnFlood: func(rec kongrpc.FloodRecord) {
+			h.server.recordFlood(device, rec)
+		},
+		OnRequest: func(rec kongrpc.RequestRecord) {
+			h.server.recordRequest(device, rec)
+		},
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			h.handlePeerEvent(p, ev)
 		},

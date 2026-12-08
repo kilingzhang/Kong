@@ -18,15 +18,20 @@ import (
 )
 
 type deviceNodeView struct {
-	serverID        string
-	isIngress       bool
-	isLocalUnix     bool
-	heading         string
-	serverTitle     string
-	connected       bool
-	connecting      bool
-	stopping        bool
-	disabled        bool
+	serverID    string
+	isIngress   bool
+	isLocalUnix bool
+	heading     string
+	serverTitle string
+	connected   bool
+	connecting  bool
+	stopping    bool
+	disabled    bool
+	// linkState and linkText are where the link to another computer
+	// stands: a state shown instead of its path, and its path, delay and
+	// loss while up.
+	linkState       string
+	linkText        string
 	status          kongproto.ServerStatus
 	draft           kongproto.ServerSettings
 	lastErr         string
@@ -201,6 +206,8 @@ func (d *Controller) buildRemoteDeviceNodeView(tx locales.Messages, sid string) 
 		connecting:   conn.Connecting,
 		stopping:     false,
 		disabled:     !conn.Connected || st.Busy,
+		linkState:    kit.LinkStateText(tx, conn.LinkState),
+		linkText:     kit.LinkSummaryText(tx, conn.LinkPath, conn.RTTMs, conn.LinkLossPermille),
 		status:       st.Status,
 		draft:        st.Draft,
 		lastErr:      st.LastErr,
@@ -264,6 +271,9 @@ func (d *Controller) renderDevicesNodeHeaderRow(c *ui.Context, p kit.Palette, tx
 				if m.stopping {
 					subtitle = text("Stopping")
 					dotColor = p.Warning
+				} else if m.linkState != "" {
+					subtitle = m.linkState
+					dotColor = p.Warning
 				} else if m.connected {
 					dotColor = p.Success
 					if !m.status.StartedAt.IsZero() {
@@ -280,6 +290,9 @@ func (d *Controller) renderDevicesNodeHeaderRow(c *ui.Context, p kit.Palette, tx
 						subtitle = tx.SidebarConnecting()
 					}
 					dotColor = p.Warning
+				}
+				if m.connected && m.linkText != "" {
+					subtitle += " · " + m.linkText
 				}
 				if !m.isIngress && m.status.Version != "" {
 					subtitle += " · v" + m.status.Version

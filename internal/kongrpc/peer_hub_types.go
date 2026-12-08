@@ -107,8 +107,11 @@ type MeshLinkStats struct {
 
 // MeshPeerLinkStats summarizes the link to one peer.
 type MeshPeerLinkStats struct {
-	ID         string        `json:"id"`
-	HostID     string        `json:"host_id,omitempty"`
+	ID     string `json:"id"`
+	HostID string `json:"host_id,omitempty"`
+	// DeviceKey is the device's key, which the link and request journals
+	// name devices by.
+	DeviceKey  string        `json:"device_key,omitempty"`
 	Label      string        `json:"label"`
 	Online     bool          `json:"online"`
 	Connecting bool          `json:"connecting,omitempty"`

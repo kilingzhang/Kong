@@ -51,6 +51,47 @@ func TransportBadgeText(tx locales.Messages, kind string) string {
 	}
 }
 
+// LinkSummaryText is what a device card says about an up link: its path,
+// its delay, and its loss once it loses packets, such as "Tailscale · 45 ms"
+// or "Relay · 180 ms · Loss 1.3%". What is not known is left out.
+func LinkSummaryText(tx locales.Messages, path string, rttMs, lossPermille int64) string {
+	parts := make([]string, 0, 2)
+	if name := TransportBadgeText(tx, path); name != "" {
+		parts = append(parts, name)
+	}
+	if q := LinkQualityText(tx, rttMs, lossPermille); q != "" {
+		parts = append(parts, q)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// LinkQualityText is an up link's delay, and its loss once it loses
+// packets: "45 ms" or "45 ms · Loss 1.3%".
+func LinkQualityText(tx locales.Messages, rttMs, lossPermille int64) string {
+	parts := make([]string, 0, 2)
+	if rttMs > 0 {
+		parts = append(parts, fmt.Sprintf("%d ms", rttMs))
+	}
+	if lossPermille > 0 {
+		parts = append(parts, tx.ConnMonitorLossFmt(fmt.Sprintf("%.1f", float64(lossPermille)/10)))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// LinkStateText names the link states a device card shows instead of the
+// path: the device restarting, or running a Kong too old or too new to talk
+// to. It is empty for the others.
+func LinkStateText(tx locales.Messages, state string) string {
+	switch state {
+	case "restarting":
+		return tx.RemoteStatusRestarting()
+	case "update_required":
+		return tx.RemoteStatusNeedsUpdate()
+	default:
+		return ""
+	}
+}
+
 // IsLinkPath reports whether kind is a path of a device link, as opposed to
 // an SSH or local connection.
 func IsLinkPath(kind string) bool {

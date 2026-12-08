@@ -1,7 +1,6 @@
 package devices
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -40,10 +39,13 @@ func (d *Controller) resolveRemoteHostRowStatus(
 		dotColor = p.Warning
 		pulsing = true
 		statusLabel = tx.RemoteStatusInstalling()
-	case conn.Presence.State == kongproto.NodePresenceRestarting:
+	case conn.Presence.State == kongproto.NodePresenceRestarting || conn.LinkState == "restarting":
 		dotColor = p.Warning
 		pulsing = true
 		statusLabel = tx.RemoteStatusRestarting()
+	case conn.LinkState == "update_required":
+		dotColor = p.Warning
+		statusLabel = tx.RemoteStatusNeedsUpdate()
 	case conn.Connecting:
 		dotColor = p.Warning
 		pulsing = true
@@ -54,10 +56,8 @@ func (d *Controller) resolveRemoteHostRowStatus(
 		case conn.PingErr != "":
 			dotColor = p.Danger
 			statusLabel = tx.RemotePingFailed()
-		case conn.RTTMs > 0:
-			statusLabel = fmt.Sprintf("%d ms", conn.RTTMs)
 		default:
-			statusLabel = ""
+			statusLabel = kit.LinkQualityText(tx, conn.RTTMs, conn.LinkLossPermille)
 		}
 	case hostRec.AuthFailed || conn.AuthFailed:
 		dotColor = p.Danger

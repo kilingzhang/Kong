@@ -48,7 +48,8 @@ func ControlDiagnosticErrorCode(code string) string {
 	switch code {
 	case kongproto.ErrCodeBadRequest, kongproto.ErrCodeNotFound, kongproto.ErrCodeMethodNotFound, kongproto.ErrCodeConflict, kongproto.ErrCodeNotSupported,
 		kongproto.ErrCodeRefused, kongproto.ErrCodeClientUnavailable, kongproto.ErrCodeTooLarge, kongproto.ErrCodeTimeout, kongproto.ErrCodeInternal,
-		kongproto.ErrCodeUnsupportedByPeer, kongproto.ErrCodeUpdateRequired:
+		kongproto.ErrCodeUnsupportedByPeer, kongproto.ErrCodeUpdateRequired, kongproto.ErrCodeDeadlineExceeded, kongproto.ErrCodeCancelled,
+		kongproto.ErrCodeLinkLost, kongproto.ErrCodeRestarting, kongproto.ErrCodeOverloaded:
 		return code
 	default:
 		return "unknown"

@@ -220,6 +220,7 @@ type Server struct {
 	nodeConfig      kongproto.NodeConfig
 	creation        creationRuntime
 	lifecycle       serverLifecycleState
+	evidence        meshEvidence
 	deps            ServerDeps
 }
 

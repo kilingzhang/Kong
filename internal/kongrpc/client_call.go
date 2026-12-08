@@ -105,9 +105,11 @@ type ForwardedReply struct {
 // again. ctx carries the caller's remaining budget and cancel.
 // idempotencyKey is the caller's key for a request that is not idempotent
 // by itself, passed on so the peer answers a retry from the first result.
-func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIndex bool, idempotencyKey string) (ForwardedReply, error) {
+func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIndex bool, idempotencyKey string) (_ ForwardedReply, err error) {
 	spec := methodSpec(method)
 	o := callOptions{forwarded: true, omitIndex: omitIndex, idempotencyKey: idempotencyKey}
+	started, deadline := time.Now(), requestDeadline(ctx, spec)
+	defer func() { c.observeRequest("", spec, started, deadline, err) }()
 	if !c.peerServes("", method) {
 		return ForwardedReply{}, kongproto.ErrUnsupportedByPeer(method)
 	}
@@ -282,6 +284,8 @@ func (c *Client) call(ctx context.Context, o callOptions, method string, params 
 
 	spec := methodSpec(method)
 	node := c.target(o)
+	started, deadline := time.Now(), requestDeadline(ctx, spec)
+	defer func() { c.observeRequest(node, spec, started, deadline, err) }()
 	if !c.peerServes(node, method) {
 		stage = "unsupported"
 		return nil, kongproto.ErrUnsupportedByPeer(method)

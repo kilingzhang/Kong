@@ -221,6 +221,7 @@ type Host interface {
 	CallNodeRaw(ctx context.Context, target, method string, params any) (json.RawMessage, error)
 	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
 	ActiveGatewaySummary() (id, label, route string, rttMs int64, connected bool)
+	ActiveGatewayLossPermille() int64
 	IngressPresence() PresenceView
 	IngressGatewayDisplayLabel() string
 	IngressGatewayCandidates(tx locales.Messages) []IngressGatewayOption

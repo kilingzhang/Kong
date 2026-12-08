@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kong/internal/irohp2p"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
@@ -173,7 +174,10 @@ func (m *mobileIngress) run() {
 		}
 		attempt = 0
 		m.onConnected(sess, boot, gw, link)
+		sessCtx, endSession := context.WithCancel(ctx)
+		go m.g.uploadJournal(sessCtx, sess.RawClient(), m.label)
 		lostErr := m.waitSessionEnd(ctx, gw, link, ended)
+		endSession()
 		m.mu.Lock()
 		m.connected = false
 		m.shown = ingressNone
@@ -192,7 +196,7 @@ func (m *mobileIngress) run() {
 }
 
 // waitSessionEnd waits until the session cannot go on, keeping the shown
-// round trip time current from the link meanwhile.
+// path, round trip time and loss current from the link meanwhile.
 func (m *mobileIngress) waitSessionEnd(ctx context.Context, gw BootstrapGateway, link meshconn.Link, ended <-chan error) error {
 	t := time.NewTicker(ingressRTTRefresh)
 	defer t.Stop()
@@ -204,13 +208,24 @@ func (m *mobileIngress) waitSessionEnd(ctx context.Context, gw BootstrapGateway,
 			return err
 		case <-t.C:
 			if info, ok := meshconn.LinkPath(link); ok {
-				m.g.UpdateActiveGatewayRTT(gw.ID, info.RTTMs)
+				m.g.UpdateActiveGatewayLink(gw.ID, info.PathKind, info.RTTMs, selectedPathLoss(info))
 			}
 		}
 	}
 }
 
-// ingressRTTRefresh is how often the shown round trip time follows the link.
+// selectedPathLoss is the loss on the path a link's traffic takes.
+func selectedPathLoss(info irohp2p.ConnInfo) int64 {
+	for _, p := range info.Paths {
+		if p.Selected {
+			return p.LossPermille
+		}
+	}
+	return 0
+}
+
+// ingressRTTRefresh is how often the shown path, round trip time and loss
+// follow the link.
 const ingressRTTRefresh = 10 * time.Second
 
 // waitWake waits for a kick, for d when it is not zero, or until ctx ends.
@@ -293,7 +308,13 @@ func (m *mobileIngress) open(ctx context.Context, gw BootstrapGateway, key strin
 			NeedLegacyDevicePreferences: needLegacyPrefs,
 		},
 		ClientKind: "app",
-		OnFlood:    g.recordFlood,
+		OnFlood: func(rec kongrpc.FloodRecord) {
+			g.recordFlood(rec)
+			g.journalFlood(key, rec)
+		},
+		OnRequest: func(rec kongrpc.RequestRecord) {
+			g.recordPhoneRequest(key, rec)
+		},
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			g.HandleGatewayClientEvent(dialed.Load(), ev)
 		},

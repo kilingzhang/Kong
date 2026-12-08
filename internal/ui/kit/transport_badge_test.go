@@ -24,3 +24,25 @@ func TestTransportBadgeTextNamesLinkPaths(t *testing.T) {
 		t.Fatal("IsRelayPath must match only the relay path")
 	}
 }
+
+func TestLinkSummaryText(t *testing.T) {
+	tx := locales.In("en")
+	cases := []struct {
+		path      string
+		rtt, loss int64
+		want      string
+	}{
+		{"tailnet", 45, 0, "Tailscale · 45 ms"},
+		{"relay", 180, 13, tx.RemoteTransportRelay() + " · 180 ms · " + tx.ConnMonitorLossFmt("1.3")},
+		{"direct", 0, 0, tx.RemoteTransportDirect()},
+		{"", 12, 0, "12 ms"},
+	}
+	for _, c := range cases {
+		if got := LinkSummaryText(tx, c.path, c.rtt, c.loss); got != c.want {
+			t.Errorf("LinkSummaryText(%q, %d, %d) = %q, want %q", c.path, c.rtt, c.loss, got, c.want)
+		}
+	}
+	if LinkStateText(tx, "update_required") != tx.RemoteStatusNeedsUpdate() || LinkStateText(tx, "restarting") != tx.RemoteStatusRestarting() || LinkStateText(tx, "up") != "" {
+		t.Fatal("LinkStateText must name only restarting and update_required")
+	}
+}

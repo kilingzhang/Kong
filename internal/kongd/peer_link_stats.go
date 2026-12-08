@@ -136,6 +136,7 @@ func (s *Server) buildPeerLinkStats(p *peerEntry) kongrpc.MeshPeerLinkStats {
 	}
 	online := p.online
 	connecting := p.connecting
+	linkKey := p.linkKey
 	link := p.link
 	connectedAt := p.connectedAt
 	lastErr := p.lastError
@@ -156,6 +157,7 @@ func (s *Server) buildPeerLinkStats(p *peerEntry) kongrpc.MeshPeerLinkStats {
 	return kongrpc.MeshPeerLinkStats{
 		ID:         rec.ID,
 		HostID:     hostID,
+		DeviceKey:  linkKey,
 		Label:      pathfmt.FirstDisplayHostLabel(labelValues...),
 		Online:     online,
 		Connecting: connecting,
@@ -231,7 +233,8 @@ func (s *Server) appendInboundClients(peers []kongrpc.MeshPeerLinkStats, inbound
 			continue
 		}
 		var stat kongrpc.MeshLinkStats
-		if key, ok := kongproto.ParseP2PEndpoint(in.remoteAddr); ok {
+		key, ok := kongproto.ParseP2PEndpoint(in.remoteAddr)
+		if ok {
 			stat = linkStats(s.transports.links.Link(key))
 		} else {
 			stat = kongrpc.MeshLinkStats{Connected: true, Transport: in.transport, RemoteAddr: in.remoteAddr}
@@ -241,10 +244,11 @@ func (s *Server) appendInboundClients(peers []kongrpc.MeshPeerLinkStats, inbound
 		}
 		byKey[dedupKey] = len(peers)
 		peers = append(peers, kongrpc.MeshPeerLinkStats{
-			ID:     "client:" + dedupKey,
-			Label:  pathfmt.DisplayHostLabel(firstNonEmptyString(in.label, in.tailnetLogin, in.platform, "Remote Client")),
-			Online: true,
-			Link:   stat,
+			ID:        "client:" + dedupKey,
+			DeviceKey: key,
+			Label:     pathfmt.DisplayHostLabel(firstNonEmptyString(in.label, in.tailnetLogin, in.platform, "Remote Client")),
+			Online:    true,
+			Link:      stat,
 		})
 	}
 	return peers

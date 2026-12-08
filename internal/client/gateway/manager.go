@@ -36,11 +36,14 @@ type Runtime struct {
 	ActiveGatewayLabel string
 	ActiveGatewayRoute string
 	ActiveGatewayRTTMs int64
-	IngressPresence    HostPresenceView
-	SwitchMenuOpen     bool
-	Switching          bool
-	SwitchErr          string
-	ProfileSync        *ProfileSync
+	// ActiveGatewayLossPermille is the loss on the link to the active
+	// gateway, kept current with its route and RTT while the session lasts.
+	ActiveGatewayLossPermille int64
+	IngressPresence           HostPresenceView
+	SwitchMenuOpen            bool
+	Switching                 bool
+	SwitchErr                 string
+	ProfileSync               *ProfileSync
 	// NeedLegacyDevicePreferences asks the ingress server once for the raw
 	// pre-migration MeshProfile so this installation can adopt its own copy of
 	// the settings that moved to client-preferences.json.
@@ -158,6 +161,7 @@ func (g *Manager) SetActiveGateway(gw Client, gatewayID, label, route string, rt
 	g.rt.ActiveGatewayLabel = strings.TrimSpace(label)
 	g.rt.ActiveGatewayRoute = strings.TrimSpace(route)
 	g.rt.ActiveGatewayRTTMs = rttMs
+	g.rt.ActiveGatewayLossPermille = 0
 	g.rt.Mu.Unlock()
 	if gw != nil {
 		g.BumpIngressConnEpoch()
@@ -168,17 +172,23 @@ func (g *Manager) SetActiveGateway(gw Client, gatewayID, label, route string, rt
 	}
 }
 
-// updateActiveGatewayRTT updates the live RTT display when the active gateway
-// matches gatewayID and reports a non-negative measurement.
-func (g *Manager) UpdateActiveGatewayRTT(gatewayID string, rttMs int64) {
+// UpdateActiveGatewayLink takes the path, RTT and loss of the link to the
+// active gateway when it matches gatewayID.
+func (g *Manager) UpdateActiveGatewayLink(gatewayID, route string, rttMs, lossPermille int64) {
 	if g == nil || rttMs < 0 {
 		return
 	}
 	gid := strings.TrimSpace(gatewayID)
+	route = strings.TrimSpace(route)
 	g.rt.Mu.Lock()
-	changed := (gid == "" || strings.EqualFold(g.rt.ActiveGatewayID, gid)) && g.rt.ActiveGatewayRTTMs != rttMs
+	changed := (gid == "" || strings.EqualFold(g.rt.ActiveGatewayID, gid)) &&
+		(g.rt.ActiveGatewayRTTMs != rttMs || g.rt.ActiveGatewayLossPermille != lossPermille || (route != "" && g.rt.ActiveGatewayRoute != route))
 	if changed {
 		g.rt.ActiveGatewayRTTMs = rttMs
+		g.rt.ActiveGatewayLossPermille = lossPermille
+		if route != "" {
+			g.rt.ActiveGatewayRoute = route
+		}
 	}
 	g.rt.Mu.Unlock()
 	if changed {
@@ -484,6 +494,16 @@ func (g *Manager) MatchesIngressHostID(saved string) bool {
 }
 
 // activeGatewaySummary returns the active ingress gateway metadata for Settings UI display.
+// ActiveGatewayLossPermille is the loss on the link to the active gateway.
+func (g *Manager) ActiveGatewayLossPermille() int64 {
+	if g == nil {
+		return 0
+	}
+	g.rt.Mu.RLock()
+	defer g.rt.Mu.RUnlock()
+	return g.rt.ActiveGatewayLossPermille
+}
+
 func (g *Manager) ActiveGatewaySummary() (id, label, route string, rttMs int64, connected bool) {
 	if g == nil {
 		return "", "", "", 0, false

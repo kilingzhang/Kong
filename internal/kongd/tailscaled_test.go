@@ -19,10 +19,18 @@ func TestSmallMTUInterfacesMatch(t *testing.T) {
 		{Name: "en6", MTU: 0, Flags: net.FlagUp | net.FlagBroadcast},
 		{Name: "en7", MTU: needed, Flags: net.FlagUp | net.FlagBroadcast},
 		{Name: "en8", MTU: needed - 1, Flags: net.FlagUp | net.FlagBroadcast},
+		// Tailscale's adapter on Windows: not point-to-point, MTU 1280.
+		{Name: "Tailscale", MTU: 1280, Flags: net.FlagUp | net.FlagMulticast | net.FlagRunning},
+		{Name: "tailscale6", MTU: 1280, Flags: net.FlagUp | net.FlagMulticast | net.FlagRunning},
+	}
+	addrs := map[string][]net.Addr{
+		"eth0":       {&net.IPNet{IP: net.ParseIP("192.168.64.2"), Mask: net.CIDRMask(24, 32)}},
+		"Tailscale":  {&net.IPNet{IP: net.ParseIP("100.101.102.103"), Mask: net.CIDRMask(32, 32)}},
+		"tailscale6": {&net.IPNet{IP: net.ParseIP("fd7a:115c:a1e0::1234"), Mask: net.CIDRMask(128, 128)}},
 	}
 
 	var got []string
-	for _, iface := range smallMTUInterfaces(ifaces, needed) {
+	for _, iface := range smallMTUInterfaces(ifaces, needed, func(i net.Interface) []net.Addr { return addrs[i.Name] }) {
 		got = append(got, iface.Name)
 	}
 	want := []string{"eth0", "en8"}

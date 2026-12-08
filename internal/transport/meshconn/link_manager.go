@@ -103,6 +103,9 @@ type LinkEvent struct {
 	Addr         string
 	RTTMs        int64
 	LossPermille int64
+	// PeerBuild and PeerKind come from the other device's hello ("up").
+	PeerBuild string
+	PeerKind  string
 }
 
 // LinkStatus is a snapshot of one link.
@@ -744,11 +747,11 @@ func (l *peerLink) adopt(qc *quicConn) {
 		old.close()
 	}
 	info, _ := qc.conn.Info()
-	reason := "dialed by " + shortKey(qc.initiator)
-	if qc.peer.Build != "" {
-		reason += ", Kong " + qc.peer.Build
-	}
-	l.m.emit(LinkEvent{Peer: l.key, Event: "up", State: LinkUp, Reason: reason, Path: info.PathKind, Addr: info.SelectedAddr, RTTMs: info.RTTMs})
+	l.m.emit(LinkEvent{
+		Peer: l.key, Event: "up", State: LinkUp, Reason: "dialed by " + shortKey(qc.initiator),
+		Path: info.PathKind, Addr: info.SelectedAddr, RTTMs: info.RTTMs,
+		PeerBuild: qc.peer.Build, PeerKind: qc.peer.Kind,
+	})
 	go l.acceptLoop(qc)
 	go l.watchPath(qc)
 	if qc.controlR != nil {

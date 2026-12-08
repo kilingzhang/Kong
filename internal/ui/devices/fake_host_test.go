@@ -219,7 +219,8 @@ func (f *fakeHost) AcceptDeviceNodeCard(serverID string, card kongproto.NodeCard
 func (f *fakeHost) ActiveGatewaySummary() (string, string, string, int64, bool) {
 	return f.gatewayID, f.gatewayLabel, f.gatewayRoute, 0, f.localSnap.Ops.Connected
 }
-func (f *fakeHost) IngressPresence() PresenceView { return f.ingressPresence }
+func (f *fakeHost) ActiveGatewayLossPermille() int64 { return 0 }
+func (f *fakeHost) IngressPresence() PresenceView    { return f.ingressPresence }
 func (f *fakeHost) IngressGatewayDisplayLabel() string {
 	if f.gatewayLabel != "" {
 		return f.gatewayLabel

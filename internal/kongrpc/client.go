@@ -85,6 +85,9 @@ type ClientOptions struct {
 	// on one device and method than the link takes. May be called
 	// concurrently.
 	OnFlood func(FloodRecord)
+	// OnRequest receives each request to another device that belongs in the
+	// request journal (see RequestRecord). May be called concurrently.
+	OnRequest func(RequestRecord)
 }
 
 type cachedDataTicket struct {

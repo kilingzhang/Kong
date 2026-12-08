@@ -207,6 +207,9 @@ func (h *devicesHost) CallServerNode(ctx context.Context, serverID, method strin
 func (h *devicesHost) ActiveGatewaySummary() (id, label, route string, rttMs int64, connected bool) {
 	return h.a.gwMgr().ActiveGatewaySummary()
 }
+func (h *devicesHost) ActiveGatewayLossPermille() int64 {
+	return h.a.gwMgr().ActiveGatewayLossPermille()
+}
 func (h *devicesHost) IngressPresence() devicesui.PresenceView {
 	h.a.gw.Mu.RLock()
 	p := h.a.gw.IngressPresence

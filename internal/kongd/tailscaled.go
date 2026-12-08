@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 
@@ -57,8 +58,10 @@ const (
 // smallMTUInterfaces returns up, ordinary links whose MTU is too small for
 // Tailscale's WireGuard packets. Loopback and point-to-point interfaces are
 // skipped: tunnel devices such as utun* and PPP are point-to-point, and their
-// MTU says nothing about the path a WireGuard packet actually travels.
-func smallMTUInterfaces(ifaces []net.Interface, needed int) []net.Interface {
+// MTU says nothing about the path a WireGuard packet actually travels. So is
+// Tailscale's own adapter, which holds a tailnet address: on Windows it is not
+// point-to-point, and its 1280-byte MTU is the tunnel's, not a link's.
+func smallMTUInterfaces(ifaces []net.Interface, needed int, addrsOf func(net.Interface) []net.Addr) []net.Interface {
 	var small []net.Interface
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 {
@@ -70,9 +73,44 @@ func smallMTUInterfaces(ifaces []net.Interface, needed int) []net.Interface {
 		if iface.MTU <= 0 || iface.MTU >= needed {
 			continue
 		}
+		if holdsTailnetAddr(addrsOf(iface)) {
+			continue
+		}
 		small = append(small, iface)
 	}
 	return small
+}
+
+// tailnetPrefixes are the ranges Tailscale assigns tailnet addresses from.
+var tailnetPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("fd7a:115c:a1e0::/48"),
+}
+
+func holdsTailnetAddr(addrs []net.Addr) bool {
+	for _, a := range addrs {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip, ok := netip.AddrFromSlice(ipNet.IP)
+		if !ok {
+			continue
+		}
+		for _, p := range tailnetPrefixes {
+			if p.Contains(ip.Unmap()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// interfaceAddrs returns an interface's addresses, none when they cannot be
+// read.
+func interfaceAddrs(iface net.Interface) []net.Addr {
+	addrs, _ := iface.Addrs()
+	return addrs
 }
 
 // smallMTURecommendedMTU is the tunnel MTU to suggest when a link is too
@@ -106,7 +144,7 @@ func detectSmallMTU() ([]kongproto.SmallMTUInterface, int, int, error) {
 	// DefaultWireMTU follows TS_DEBUG_MTU, so setting it ahead of time
 	// clears the warning instead of raising it.
 	needed := int(tstun.DefaultWireMTU())
-	small := smallMTUInterfaces(ifaces, needed)
+	small := smallMTUInterfaces(ifaces, needed, interfaceAddrs)
 	if len(small) == 0 {
 		return nil, 0, 0, nil
 	}

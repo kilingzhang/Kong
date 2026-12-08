@@ -7213,17 +7213,6 @@
   "systemDebugRowTitle": "Developer & debug tools",
   "systemDebugRowHint": "Logging · Sandbox mode · Layout guides · Metal HUD",
   "gatewayIngressTitle": "Active Ingress Gateway",
-  "gatewayIngressDetailFmt": "{route} · {rtt} ms",
-  "@gatewayIngressDetailFmt": {
-    "placeholders": {
-      "route": {
-        "type": "String"
-      },
-      "rtt": {
-        "type": "String"
-      }
-    }
-  },
   "gatewayIngressConnectedLocal": "Local server (Unix socket)",
   "gatewayIngressDisconnected": "Not connected to any gateway",
   "gatewayIngressSwitch": "Switch",
@@ -7285,6 +7274,7 @@
   "remoteStatusStopped": "Stopped",
   "remoteStatusSleeping": "Sleeping",
   "remoteStatusRestarting": "Restarting…",
+  "remoteStatusNeedsUpdate": "Needs update",
   "remoteLastSeenAtFmt": "Last seen {time}",
   "@remoteLastSeenAtFmt": {
     "placeholders": {

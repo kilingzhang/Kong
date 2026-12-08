@@ -622,6 +622,7 @@ func (l *linkService) Probe(ctx context.Context, force bool) p2p.ProbeResult {
 // server's apps.
 func (s *Server) recordLinkEvent(ev meshconn.LinkEvent) {
 	s.broadcastMeshLink(ev)
+	s.journalLinkEvent(ev)
 	if s.logger == nil || ev.Event == "connecting" || ev.Event == "measured" {
 		return
 	}
@@ -630,22 +631,27 @@ func (s *Server) recordLinkEvent(ev meshconn.LinkEvent) {
 		peer = peer[:8]
 	}
 	switch ev.Event {
-	case "up", "path_changed":
-		s.logger.Printf("link %s %s: %s %s rtt=%dms loss=%d/1000 (%s)", peer, ev.Event, ev.Path, ev.Addr, ev.RTTMs, ev.LossPermille, ev.Reason)
+	case "up":
+		s.logger.Printf("link %s up: %s %s rtt=%dms (%s, %s Kong %s)", peer, ev.Path, ev.Addr, ev.RTTMs, ev.Reason, ev.PeerKind, ev.PeerBuild)
+	case "path_changed":
+		s.logger.Printf("link %s path_changed: %s %s rtt=%dms loss=%d/1000 (%s)", peer, ev.Path, ev.Addr, ev.RTTMs, ev.LossPermille, ev.Reason)
 	default:
 		s.logger.Printf("link %s %s: %s", peer, ev.Event, ev.Reason)
 	}
 }
 
 // recordFlood notes a flood_detected alarm of one of this server's clients
-// to another device.
-func (s *Server) recordFlood(rec kongrpc.FloodRecord) {
-	if s.logger == nil {
-		return
-	}
+// to device.
+func (s *Server) recordFlood(device string, rec kongrpc.FloodRecord) {
 	node := rec.Node
 	if node == "" {
-		node = "peer"
+		node = device
+	}
+	s.meshJournal().AddLink(kongproto.LinkJournalEntry{
+		AtMs: rec.At.UnixMilli(), Device: node, Event: "flood_detected", Reason: rec.Reason, Method: rec.Method,
+	})
+	if s.logger == nil {
+		return
 	}
 	feature := rec.Feature
 	if feature == "" {

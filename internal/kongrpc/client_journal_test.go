@@ -1,0 +1,82 @@
+package kongrpc
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"kong/internal/kongproto"
+	"kong/internal/testrpc"
+)
+
+// TestOnRequestRecordsStallsOnly checks which requests reach the request
+// journal: one the device never answered in time and one that took more
+// than half its deadline, but not a quick answer, even a quick error.
+func TestOnRequestRecordsStallsOnly(t *testing.T) {
+	fake := &testrpc.Server{Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
+		switch req.NodeID {
+		case "missing":
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "no such thing")
+		case "slow":
+			time.Sleep(600 * time.Millisecond)
+		case "stalled":
+			time.Sleep(800 * time.Millisecond)
+		}
+		return map[string]any{}, nil
+	}}
+	var mu sync.Mutex
+	var got []RequestRecord
+	c := newGuardTestClient(t, fake, ClientOptions{OnRequest: func(r RequestRecord) {
+		mu.Lock()
+		got = append(got, r)
+		mu.Unlock()
+	}})
+	call := func(node string, budget time.Duration) error {
+		ctx, cancel := context.WithTimeout(context.Background(), budget)
+		defer cancel()
+		return c.CallNode(ctx, node, guardSharedMethod, nil, nil)
+	}
+	if err := call("fast", 5*time.Second); err != nil {
+		t.Fatalf("fast: %v", err)
+	}
+	if err := call("missing", 5*time.Second); err == nil {
+		t.Fatal("missing: no error")
+	}
+	if err := call("slow", time.Second); err != nil {
+		t.Fatalf("slow: %v", err)
+	}
+	if err := call("stalled", 300*time.Millisecond); err == nil {
+		t.Fatal("stalled: no error")
+	}
+	// A bulk transfer takes as long as it needs.
+	bulkCtx, bulkCancel := context.WithTimeout(context.Background(), time.Second)
+	defer bulkCancel()
+	if err := c.CallNode(bulkCtx, "slow", "agent.session.wire_trace", nil, nil); err != nil {
+		t.Fatalf("bulk: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 2 {
+		t.Fatalf("recorded %d requests, want the slow and the stalled one: %+v", len(got), got)
+	}
+	slow, stalled := got[0], got[1]
+	if slow.Node != "slow" || slow.Outcome != "ok" || slow.Method != guardSharedMethod || slow.Lane != kongproto.LaneNormal ||
+		slow.Took < 500*time.Millisecond || slow.Deadline <= 0 || slow.Deadline > time.Second {
+		t.Fatalf("slow request recorded as %+v", slow)
+	}
+	if stalled.Node != "stalled" || stalled.Outcome != kongproto.ErrCodeDeadlineExceeded || stalled.Took < 250*time.Millisecond {
+		t.Fatalf("stalled request recorded as %+v", stalled)
+	}
+	e := stalled.Entry("device-key")
+	if e.Device != "stalled" || e.Lane != "normal" || e.Outcome != kongproto.ErrCodeDeadlineExceeded || e.DeadlineMs <= 0 || e.DeadlineMs > 300 {
+		t.Fatalf("journal entry %+v", e)
+	}
+	if e := slow.Entry("device-key"); e.Device != "slow" {
+		t.Fatalf("a node's request names the node: %+v", e)
+	}
+	if e := (RequestRecord{Method: "m"}).Entry("device-key"); e.Device != "device-key" {
+		t.Fatalf("a request to the server names the device: %+v", e)
+	}
+}

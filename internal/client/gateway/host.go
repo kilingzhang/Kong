@@ -14,6 +14,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/nodebridge"
+	"kong/internal/transport/meshjournal"
 	"kong/internal/transport/sshaskpass"
 	"kong/locales"
 )
@@ -221,6 +222,9 @@ type Manager struct {
 	localNameMu        sync.Mutex
 	localName          string
 	localNameCheckedAt time.Time
+	// journalOnce starts journal, the phone's link and request journal.
+	journalOnce sync.Once
+	journal     *meshjournal.Journal
 }
 
 // NewManager constructs a gateway Manager from cfg.

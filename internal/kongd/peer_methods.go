@@ -14,6 +14,7 @@ import (
 
 func (s *Server) registerPeerMethods() {
 	s.registerDeviceInventoryMethods()
+	s.registerMeshJournalMethods()
 	s.RegisterMethod("mesh.nodes.list", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing mesh nodes requires an authenticated owner or paired device.")
