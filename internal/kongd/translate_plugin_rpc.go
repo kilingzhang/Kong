@@ -14,7 +14,7 @@ import (
 )
 
 func (s *Server) registerTranslationMethods() {
-	s.RegisterMethod("plugin.translation.models", "List available models from this node's local translation backend.", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("plugin.translation.models", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing translation models requires an authenticated owner or paired device.")
 		}
@@ -39,7 +39,7 @@ func (s *Server) registerTranslationMethods() {
 		}, nil
 	})
 
-	s.RegisterMethod("plugin.translation.test", "Test connectivity to this node's local translation backend.", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("plugin.translation.test", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Testing translation backend requires an authenticated owner or paired device.")
 		}
@@ -75,7 +75,7 @@ func (s *Server) registerTranslationMethods() {
 		}, nil
 	})
 
-	s.RegisterMethod("plugin.translation.retranslate_item", "Trigger server-side retranslation for an assistant item.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("plugin.translation.retranslate_item", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Retranslating an item requires an authenticated owner or paired device.")
 		}
@@ -89,7 +89,7 @@ func (s *Server) registerTranslationMethods() {
 		return map[string]any{"queued": true}, nil
 	})
 
-	s.RegisterMethod("plugin.translation.cancel_item", "Cancel one in-flight assistant reply translation.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("plugin.translation.cancel_item", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Canceling a translation requires an authenticated owner or paired device.")
 		}
@@ -100,21 +100,21 @@ func (s *Server) registerTranslationMethods() {
 		return kongrpc.TranslationCancelOutput{Canceled: s.translator.CancelAssistantItem(in.SessionID, in.ItemID)}, nil
 	})
 
-	s.RegisterMethod("plugin.translation.cache.stats", "Return cached translation entry count for this node.", false, func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("plugin.translation.cache.stats", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading translation cache stats requires an authenticated owner or paired device.")
 		}
 		return kongrpc.TranslationCacheStatsOutput{Entries: s.translator.cacheCount()}, nil
 	})
 
-	s.RegisterMethod("plugin.translation.cache.clear", "Clear persisted translation cache entries on this node.", true, func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("plugin.translation.cache.clear", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Clearing translation cache requires an authenticated owner or paired device.")
 		}
 		return kongrpc.TranslationCacheClearOutput{Cleared: s.translator.clearCache()}, nil
 	})
 
-	s.RegisterMethod("plugin.translation.translate", "Translate or analyze text using this node's local backend, falling back to an online mesh peer.", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("plugin.translation.translate", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Translating text requires an authenticated owner or paired device.")
 		}
@@ -159,7 +159,7 @@ func (s *Server) registerTranslationMethods() {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, "no translation backend available on this node or mesh")
 	})
 
-	s.RegisterMethod("mesh.translate.invoke", "Execute a translation operation on behalf of a mesh peer using this node's local backend.", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("mesh.translate.invoke", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Mesh translation invoke requires an authenticated mesh peer.")
 		}

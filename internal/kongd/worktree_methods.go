@@ -220,14 +220,14 @@ func (s *Server) assertCheckoutIdle(ctx context.Context, path string) *kongproto
 }
 
 func (s *Server) registerWorktreeMethods() {
-	s.RegisterMethod("worktree.settings.get", "Fetch global and per-project Git worktree settings.", false, func(_ context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("worktree.settings.get", func(_ context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if s.agent == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "agent service unavailable")
 		}
 		return s.agent.WorktreeSettings(), nil
 	})
 
-	s.RegisterMethod("worktree.settings.update", "Persist global and per-project Git worktree settings.", false, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("worktree.settings.update", func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if s.agent == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "agent service unavailable")
 		}
@@ -251,7 +251,7 @@ func (s *Server) registerWorktreeMethods() {
 		return updated, nil
 	})
 
-	s.RegisterMethod("worktree.cleanup.run", "Run a Git worktree cleanup sweep according to configured retention and dirty-file rules.", true, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("worktree.cleanup.run", func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if s.agent == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "agent service unavailable")
 		}
@@ -271,7 +271,7 @@ func (s *Server) registerWorktreeMethods() {
 		}), nil
 	})
 
-	s.RegisterMethod("worktree.remove", "Remove a linked Git worktree directory safely.", true, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("worktree.remove", func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if s.agent == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "agent service unavailable")
 		}

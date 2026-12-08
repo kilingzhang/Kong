@@ -143,18 +143,18 @@ func (s *Server) registerResourceProtectionMethods() {
 	if s.protection == nil {
 		return
 	}
-	register := func(name, desc string, ordered bool, h func(context.Context, json.RawMessage) (any, *kongproto.APIError)) {
-		s.RegisterMethod("resource.protection."+name, desc, ordered, func(ctx context.Context, p kongproto.Principal, in json.RawMessage) (any, *kongproto.APIError) {
+	register := func(name string, h func(context.Context, json.RawMessage) (any, *kongproto.APIError)) {
+		s.RegisterMethod("resource.protection."+name, func(ctx context.Context, p kongproto.Principal, in json.RawMessage) (any, *kongproto.APIError) {
 			if !canManageDevice(p) {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Resource protection requires a local owner or paired device.")
 			}
 			return h(ctx, in)
 		})
 	}
-	register("get", "Read this execution host's session budgets and tool limits.", false, func(_ context.Context, _ json.RawMessage) (any, *kongproto.APIError) {
+	register("get", func(_ context.Context, _ json.RawMessage) (any, *kongproto.APIError) {
 		return s.protection.policies.snapshot(), nil
 	})
-	register("set", "Set this host's default, one session override, or one executable's kernel limits.", true, func(_ context.Context, in json.RawMessage) (any, *kongproto.APIError) {
+	register("set", func(_ context.Context, in json.RawMessage) (any, *kongproto.APIError) {
 		var edit resourcePolicyEdit
 		decoder := json.NewDecoder(bytes.NewReader(in))
 		decoder.DisallowUnknownFields()
@@ -171,7 +171,7 @@ func (s *Server) registerResourceProtectionMethods() {
 		}
 		return doc, nil
 	})
-	register("resume", "Recheck and release a manually paused session on its execution host.", true, func(ctx context.Context, in json.RawMessage) (any, *kongproto.APIError) {
+	register("resume", func(ctx context.Context, in json.RawMessage) (any, *kongproto.APIError) {
 		var req struct {
 			SessionID string `json:"session_id"`
 		}

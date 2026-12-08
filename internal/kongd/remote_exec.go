@@ -210,8 +210,8 @@ func (s *Server) authorizeRemoteExec(principal kongproto.Principal) *kongproto.A
 func (s *Server) registerRemoteExecMethods() {
 	// Both methods stay outside the per-connection ordered queue so a long
 	// command never blocks the caller's other requests on that connection.
-	s.RegisterMethod(remoteExecMethod, "Run a non-interactive command on this device and capture its output.", false, s.handleRemoteExec)
-	s.RegisterMethod(remoteTrustMethod, "Allow or revoke command execution for a Tailscale mesh peer on this device, or list trusted peers.", false, s.handleRemoteTrust)
+	s.RegisterMethod(remoteExecMethod, s.handleRemoteExec)
+	s.RegisterMethod(remoteTrustMethod, s.handleRemoteTrust)
 }
 
 func (s *Server) handleRemoteExec(ctx context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {

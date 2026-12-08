@@ -368,14 +368,14 @@ func (s *Server) WorkspaceLayoutSnapshot() kongproto.WorkspaceLayoutDocument {
 }
 
 func (s *Server) registerConfigMethods() {
-	s.RegisterMethod("config.mesh.get", "Read the mesh-wide personal MeshProfile document.", false, func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("config.mesh.get", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading mesh profile requires an authenticated owner or paired device.")
 		}
 		return s.MeshProfileSnapshot(), nil
 	})
 
-	s.RegisterMethod("config.mesh.set", "Update the mesh-wide personal MeshProfile and replicate changes across mesh peers.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("config.mesh.set", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating mesh profile requires an authenticated owner or paired device.")
 		}
@@ -411,14 +411,14 @@ func (s *Server) registerConfigMethods() {
 		return next, nil
 	})
 
-	s.RegisterMethod("config.node.get", "Read this node's machine-local NodeConfig (secrets redacted).", false, func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("config.node.get", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading node config requires an authenticated owner or paired device.")
 		}
 		return s.RedactedNodeConfig(), nil
 	})
 
-	s.RegisterMethod("config.node.set", "Update this node's machine-local NodeConfig.", true, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("config.node.set", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating node config requires an authenticated owner or paired device.")
 		}
@@ -433,14 +433,14 @@ func (s *Server) registerConfigMethods() {
 		return updated, nil
 	})
 
-	s.RegisterMethod("workspace.layout.get", "Read the persisted server-side workspace layout snapshot.", false, func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("workspace.layout.get", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading workspace layout requires an authenticated owner or paired device.")
 		}
 		return s.WorkspaceLayoutSnapshot(), nil
 	})
 
-	s.RegisterMethod("workspace.layout.put", "Persist the server-side workspace layout snapshot and notify connected clients.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("workspace.layout.put", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating workspace layout requires an authenticated owner or paired device.")
 		}

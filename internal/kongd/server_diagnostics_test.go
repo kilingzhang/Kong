@@ -33,10 +33,10 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 		clients:   make(map[string]*clientState),
 		tokens:    make(map[string]string),
 	}
-	s.RegisterMethod("test.reject", "", true, func(context.Context, kongproto.Principal, json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("remotehost.request", func(context.Context, kongproto.Principal, json.RawMessage) (any, *kongproto.APIError) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, privateError)
 	})
-	s.RegisterMethod("test.success", "", false, func(context.Context, kongproto.Principal, json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("remotehost.status", func(context.Context, kongproto.Principal, json.RawMessage) (any, *kongproto.APIError) {
 		return nil, nil
 	})
 
@@ -101,11 +101,11 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 	if welcome.Type != "welcome" || welcome.Client == nil || welcome.APIRevision != rev {
 		t.Fatal("control handshake did not negotiate current revision")
 	}
-	response := call("1", "test.reject", json.RawMessage(`{"input":"`+privateInput+`"}`))
+	response := call("1", "remotehost.request", json.RawMessage(`{"input":"`+privateInput+`"}`))
 	if response.Error == nil || response.Error.Code != kongproto.ErrCodeBadRequest || response.Error.Message != privateError {
 		t.Fatal("dispatch error changed on the wire")
 	}
-	if response = call("2", "test.success", nil); response.Error != nil {
+	if response = call("2", "remotehost.status", nil); response.Error != nil {
 		t.Fatal("successful RPC returned a wire error")
 	}
 	if err := ws.WriteText([]byte(`{"type":"request","payload":"` + privateFrame + `"`)); err != nil {
@@ -134,7 +134,7 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 	for i, want := range []struct {
 		event, stage, id, method, code string
 	}{
-		{"request_failed", "dispatch", "1", "test.reject", kongproto.ErrCodeBadRequest},
+		{"request_failed", "dispatch", "1", "remotehost.request", kongproto.ErrCodeBadRequest},
 		{"connection_failed", "request_decode", "", "", ""},
 	} {
 		raw, ok := strings.CutPrefix(lines[i], "diag ")

@@ -13,7 +13,7 @@ import (
 )
 
 func (s *Server) registerSSHMethods() {
-	s.RegisterMethod("ssh.agents.list", "Probe local and third-party SSH agent sockets on demand.", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("ssh.agents.list", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Inspecting SSH agents requires an authenticated device.")
 		}
@@ -28,7 +28,7 @@ func (s *Server) registerSSHMethods() {
 		return kongrpc.SSHAgentsListOutput{Agents: agents}, nil
 	})
 
-	s.RegisterMethod("ssh.config.hosts", "Discover concrete SSH host aliases from ~/.ssh/config and Include files.", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("ssh.config.hosts", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Inspecting ~/.ssh/config requires an authenticated device.")
 		}
@@ -46,7 +46,7 @@ func (s *Server) registerSSHMethods() {
 		return kongrpc.SSHConfigHostsOutput{Hosts: hosts}, nil
 	})
 
-	s.RegisterMethod("ssh.config.capabilities", "Detect local OpenSSH client version, SetEnv support, and TERM guard state.", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("ssh.config.capabilities", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Inspecting OpenSSH capabilities requires an authenticated device.")
 		}
@@ -58,7 +58,7 @@ func (s *Server) registerSSHMethods() {
 		return caps, nil
 	})
 
-	s.RegisterMethod("ssh.config.set_term_guard", "Enable or disable the opt-in TERM=xterm-256color guard in ~/.ssh/config.", true, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("ssh.config.set_term_guard", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Modifying ~/.ssh/config requires an authenticated device.")
 		}

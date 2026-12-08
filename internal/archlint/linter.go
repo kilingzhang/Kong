@@ -177,6 +177,9 @@ func CheckRepo(opts Options) ([]Violation, error) {
 	violations := evaluate(pkgs, filter)
 	if len(filter) == 0 {
 		checkRepoScripts(opts.RootDir, &violations)
+		if table, ok := loadMethodTable(opts.RootDir); ok {
+			checkMethodNames(pkgs, table, &violations)
+		}
 	}
 	sortViolations(violations)
 	return violations, nil

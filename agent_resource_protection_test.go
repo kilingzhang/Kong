@@ -55,7 +55,7 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 	calls := make(chan callRecord, 12)
 	observe := func(srv *kongd.Server, host string) {
 		for _, method := range []string{"resource.protection.resume", "agent.turn.start", "agent.turn.enqueue", "agent.turn.steer", "agent.turn.queue.steer"} {
-			srv.RegisterMethod(method, "Record composer RPC in tests", true, func(_ context.Context, _ kongproto.Principal, raw json.RawMessage) (any, *kongproto.APIError) {
+			srv.RegisterMethod(method, func(_ context.Context, _ kongproto.Principal, raw json.RawMessage) (any, *kongproto.APIError) {
 				var params struct {
 					SessionID string `json:"session_id"`
 				}

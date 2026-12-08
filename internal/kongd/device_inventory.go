@@ -98,7 +98,7 @@ func (s *Server) localDeviceResources(projectRoot string) kongproto.DeviceResour
 }
 
 func (s *Server) registerDeviceInventoryMethods() {
-	s.RegisterMethod("mesh.device.labels.set", "Update this device's scheduling labels.", true, func(_ context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("mesh.device.labels.set", func(_ context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(principal) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Device management requires authentication.")
 		}
@@ -114,7 +114,7 @@ func (s *Server) registerDeviceInventoryMethods() {
 		}
 		return card, nil
 	})
-	s.RegisterMethod("mesh.device.resources", "Sample current resources and workspace availability on this device.", false, func(_ context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("mesh.device.resources", func(_ context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(principal) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Device management requires authentication.")
 		}

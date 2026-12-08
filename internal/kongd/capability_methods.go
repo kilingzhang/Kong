@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Server) registerCapabilityMethods() {
-	s.RegisterMethod("capability.list", "List registered Kong MCP/CLI capabilities and schemas.", false, func(_ context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("capability.list", func(_ context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(principal) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Capability listing requires authentication.")
 		}
@@ -28,7 +28,7 @@ func (s *Server) registerCapabilityMethods() {
 		return s.sched.Gateway.ListCapabilities(req), nil
 	})
 
-	s.RegisterMethod("capability.invoke", "Invoke a registered Kong capability by name or domain+action.", true, func(ctx context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("capability.invoke", func(ctx context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(principal) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Capability invocation requires authentication.")
 		}

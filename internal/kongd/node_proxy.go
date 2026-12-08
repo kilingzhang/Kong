@@ -105,7 +105,7 @@ func (s *Server) isOwnListeningPort(port int) bool {
 }
 
 func (s *Server) registerNodeProxyMethods() {
-	s.RegisterMethod("workspace.loopback_ticket", "Issue a short-lived capability ticket to proxy HTTP/WebSocket traffic to one loopback TCP port on this host.", false, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("workspace.loopback_ticket", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Issuing a loopback preview ticket requires an authenticated owner or paired device.")
 		}

@@ -17,11 +17,11 @@ func (s *Server) registerDeviceMethods() {
 		return
 	}
 
-	s.RegisterMethod("device.state", "Return current mobile simulator/emulator device service state", false, func(_ context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("device.state", func(_ context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		return s.devices.State(), nil
 	})
 
-	s.RegisterMethod("device.configure", "Configure device hub, agent device access, and onboarding completion", true, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("device.configure", func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongproto.ConfigureInput
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
@@ -40,7 +40,7 @@ func (s *Server) registerDeviceMethods() {
 		return st, nil
 	})
 
-	s.RegisterMethod("device.list", "Refresh device list, inspect tool versions, update a tool, or retry a host", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("device.list", func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongproto.ListInput
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
@@ -54,7 +54,7 @@ func (s *Server) registerDeviceMethods() {
 		return st, nil
 	})
 
-	s.RegisterMethod("device.open", "Boot/attach a simulator or emulator and open a device session for a thread", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("device.open", func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongproto.OpenInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.open payload: " + err.Error()}
@@ -69,7 +69,7 @@ func (s *Server) registerDeviceMethods() {
 		return sess, nil
 	})
 
-	s.RegisterMethod("device.close", "Close one or all device sessions for a thread (optionally shutting down)", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("device.close", func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongproto.CloseInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.close payload: " + err.Error()}
@@ -80,7 +80,7 @@ func (s *Server) registerDeviceMethods() {
 		return map[string]any{"ok": true}, nil
 	})
 
-	s.RegisterMethod("device.shutdown", "Shut down a running simulator or emulator", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("device.shutdown", func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongproto.ShutdownInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.shutdown payload: " + err.Error()}
@@ -91,7 +91,7 @@ func (s *Server) registerDeviceMethods() {
 		return map[string]any{"ok": true}, nil
 	})
 
-	s.RegisterMethod("device.detail", "Read live device settings and foreground app", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("device.detail", func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongproto.DetailInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.detail payload: " + err.Error()}
@@ -103,7 +103,7 @@ func (s *Server) registerDeviceMethods() {
 		return out, nil
 	})
 
-	s.RegisterMethod("device.action", "Execute a typed device action and return updated device detail", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("device.action", func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongproto.ActionInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.action payload: " + err.Error()}
@@ -115,7 +115,7 @@ func (s *Server) registerDeviceMethods() {
 		return out, nil
 	})
 
-	s.RegisterMethod("device.screenshot", "Capture a PNG screenshot from a running simulator or emulator", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("device.screenshot", func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongproto.ScreenshotInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.screenshot payload: " + err.Error()}
@@ -127,7 +127,7 @@ func (s *Server) registerDeviceMethods() {
 		return out, nil
 	})
 
-	s.RegisterMethod("device.hub_ticket", "Issue a short-lived ticket for /api/device-hub/* streaming and input", false, func(_ context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("device.hub_ticket", func(_ context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if s.transports.deviceTickets == nil {
 			return nil, &kongproto.APIError{Code: "unavailable", Message: "device ticket store unavailable"}
 		}

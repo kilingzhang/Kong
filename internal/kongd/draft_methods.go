@@ -44,7 +44,7 @@ type DraftDeleteOutput struct {
 }
 
 func (s *Server) registerDraftMethods() {
-	s.RegisterMethod("draft.list", "List all persisted server-side composer drafts.", false, func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("draft.list", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading drafts requires an authenticated owner or paired device.")
 		}
@@ -54,7 +54,7 @@ func (s *Server) registerDraftMethods() {
 		return DraftListOutput{Drafts: s.agent.ListDrafts()}, nil
 	})
 
-	s.RegisterMethod("draft.get", "Read one persisted server-side composer draft by key.", false, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("draft.get", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading drafts requires an authenticated owner or paired device.")
 		}
@@ -76,7 +76,7 @@ func (s *Server) registerDraftMethods() {
 		return DraftGetOutput{Found: true, Draft: &d}, nil
 	})
 
-	s.RegisterMethod("draft.put", "Save or clear a server-side composer draft and broadcast changes.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("draft.put", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating drafts requires an authenticated owner or paired device.")
 		}
@@ -94,7 +94,7 @@ func (s *Server) registerDraftMethods() {
 		return DraftPutOutput{Saved: true, Changed: changed, Draft: saved}, nil
 	})
 
-	s.RegisterMethod("draft.delete", "Delete a persisted server-side composer draft by key.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("draft.delete", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Deleting drafts requires an authenticated owner or paired device.")
 		}

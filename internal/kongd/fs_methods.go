@@ -218,19 +218,19 @@ func parseGitStatusPorcelain(raw string) (branch string, files map[string]string
 }
 
 func (s *Server) registerFSMethods() {
-	s.RegisterMethod("fs.list", "List directory entries on this host (supports ~ expansion and max 2000 entries).", false, s.handleFSList)
-	s.RegisterMethod("fs.stat", "Inspect file or directory metadata, symlink status, and content kind.", false, s.handleFSStat)
-	s.RegisterMethod("fs.read", "Read a bounded chunk (<= 512 KiB) of a file on this host.", false, s.handleFSRead)
-	s.RegisterMethod("fs.git_info", "Query read-only Git branch and porcelain file statuses for a workspace path.", false, s.handleFSGitInfo)
-	s.RegisterMethod("fs.git_diff", "Query read-only Git diff for a workspace or single file.", false, s.handleFSGitDiff)
-	s.RegisterMethod("fs.git_summary", "Query Git branch, ahead/behind, and changed file statistics for a workspace path.", false, s.handleFSGitSummary)
-	s.RegisterMethod("fs.git_branches", "List local and remote Git branches for a workspace path.", false, s.handleFSGitBranches)
-	s.RegisterMethod("fs.git_checkout", "Switch or create a Git branch in a workspace repository.", true, s.handleFSGitCheckout)
-	s.RegisterMethod("fs.git.checkout_pr", "Fetch and check out a GitHub pull request into a reused or new worktree.", true, s.handleFSGitCheckoutPR)
-	s.RegisterMethod("fs.git_action", "Execute Git commit, push, pull, fetch, commit message generation, or PR creation in a workspace repository.", true, s.handleFSGitAction)
-	s.RegisterMethod("fs.git_prs", "List GitHub pull requests for a workspace repository and identify the active branch PR.", false, s.handleFSGitPRs)
-	s.RegisterMethod("fs.upload_attachment", "Upload a local screenshot or attachment chunk into <StateDir>/uploads/ for remote Codex sessions.", false, s.handleFSUploadAttachment)
-	s.RegisterMethod("fs.mkdir", "Create a directory (and missing parents) on the remote workspace filesystem.", true, s.handleFSMkdir)
+	s.RegisterMethod("fs.list", s.handleFSList)
+	s.RegisterMethod("fs.stat", s.handleFSStat)
+	s.RegisterMethod("fs.read", s.handleFSRead)
+	s.RegisterMethod("fs.git_info", s.handleFSGitInfo)
+	s.RegisterMethod("fs.git_diff", s.handleFSGitDiff)
+	s.RegisterMethod("fs.git_summary", s.handleFSGitSummary)
+	s.RegisterMethod("fs.git_branches", s.handleFSGitBranches)
+	s.RegisterMethod("fs.git_checkout", s.handleFSGitCheckout)
+	s.RegisterMethod("fs.git.checkout_pr", s.handleFSGitCheckoutPR)
+	s.RegisterMethod("fs.git_action", s.handleFSGitAction)
+	s.RegisterMethod("fs.git_prs", s.handleFSGitPRs)
+	s.RegisterMethod("fs.upload_attachment", s.handleFSUploadAttachment)
+	s.RegisterMethod("fs.mkdir", s.handleFSMkdir)
 }
 
 func (s *Server) handleFSList(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {

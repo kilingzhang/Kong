@@ -393,10 +393,8 @@ func (s *Server) serveControlConn(cc *controlConn) {
 }
 
 func (s *Server) isOrderedMethod(method string) bool {
-	s.mu.Lock()
-	entry, ok := s.goMethods[method]
-	s.mu.Unlock()
-	return ok && entry.ordered
+	spec, ok := kongproto.LookupMethod(method)
+	return ok && spec.Ordered
 }
 
 func (s *Server) onControlConnExit(cc *controlConn, cleanClose bool) {

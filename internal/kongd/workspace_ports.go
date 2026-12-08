@@ -21,7 +21,7 @@ import (
 )
 
 func (s *Server) registerWorkspacePortMethods() {
-	s.RegisterMethod("workspace.ports.list", "Inspect listening TCP ports whose working directory belongs to a workspace root (on demand).", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("workspace.ports.list", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing workspace ports requires an authenticated owner or paired device.")
 		}
@@ -36,7 +36,7 @@ func (s *Server) registerWorkspacePortMethods() {
 		return kongrpc.WorkspacePortsListOutput{Ports: ports}, nil
 	})
 
-	s.RegisterMethod("workspace.ports.stop", "Gracefully terminate a listening dev-server PID verified to belong to root_path.", true, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("workspace.ports.stop", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Stopping workspace processes requires an authenticated owner or paired device.")
 		}

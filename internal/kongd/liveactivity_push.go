@@ -198,7 +198,7 @@ func (p *liveActivityPusher) Close() {
 }
 
 func (s *Server) registerLiveActivityMethods() {
-	s.RegisterMethod("liveactivity.register", "Register an iOS device's ActivityKit push tokens for remote Live Activity updates.", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("liveactivity.register", func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongrpc.LiveActivityRegisterInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
@@ -212,7 +212,7 @@ func (s *Server) registerLiveActivityMethods() {
 		return map[string]bool{"ok": true}, nil
 	})
 
-	s.RegisterMethod("liveactivity.unregister", "Clear an ended Live Activity token or remove a device from APNs push updates.", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("liveactivity.unregister", func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongrpc.LiveActivityUnregisterInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
@@ -223,7 +223,7 @@ func (s *Server) registerLiveActivityMethods() {
 		return map[string]bool{"ok": true}, nil
 	})
 
-	s.RegisterMethod("liveactivity.status", "Inspect registered Live Activity push devices and APNs relay delivery status.", false, func(ctx context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("liveactivity.status", func(ctx context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if s.transports.liveActivity == nil {
 			return kongrpc.LiveActivityStatusOutput{}, nil
 		}

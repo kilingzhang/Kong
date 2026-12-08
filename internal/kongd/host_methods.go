@@ -54,7 +54,7 @@ func (s *Server) broadcastHostsChanged(listOut kongproto.HostsListOutput) {
 }
 
 func (s *Server) registerHostMethods() {
-	s.RegisterMethod("hosts.list", "List configured remote Kong hosts from the overlay directory.", false, func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("hosts.list", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		out, err := s.transports.hosts.list(sameUserManagement(p))
 		if err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
@@ -62,10 +62,10 @@ func (s *Server) registerHostMethods() {
 		out.Hosts = filterSelfHostRecords(out.Hosts, s.hostID)
 		return out, nil
 	})
-	s.RegisterMethod("hosts.put", "Add or update a remote host record in the overlay directory.", true, s.handleHostsPut)
-	s.RegisterMethod("hosts.remove", "Remove a remote host record (or tombstone a declarative entry).", true, s.handleHostsRemove)
-	s.RegisterMethod("hosts.pair", "Exchange a v2 pairing code or 6-digit LAN PIN and save the remote host record.", true, s.handleHostsPair)
-	s.RegisterMethod("hosts.discover", "Discover reachable Kong servers on the local network and same-account Tailscale tailnet.", false, s.handleHostsDiscover)
+	s.RegisterMethod("hosts.put", s.handleHostsPut)
+	s.RegisterMethod("hosts.remove", s.handleHostsRemove)
+	s.RegisterMethod("hosts.pair", s.handleHostsPair)
+	s.RegisterMethod("hosts.discover", s.handleHostsDiscover)
 }
 
 func (s *Server) saveHostRecordAndBroadcast(p kongproto.Principal, record kongproto.HostRecord) (kongproto.HostsPutOutput, *kongproto.APIError) {

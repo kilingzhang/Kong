@@ -197,7 +197,7 @@ func (s *Server) attachUsageLimitsIfRequested(ctx context.Context, rawArgs, rawR
 }
 
 func (s *Server) registerSessionProposalRPCs() {
-	s.RegisterMethod("agent.session.start_proposal", "Start a pending session proposal card and return the created session.", true, func(ctx context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("agent.session.start_proposal", func(ctx context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(principal) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Starting a session proposal requires authentication.")
 		}
@@ -223,7 +223,7 @@ func (s *Server) registerSessionProposalRPCs() {
 		}, nil
 	})
 
-	s.RegisterMethod("agent.session.dismiss_proposal", "Dismiss a pending session proposal card.", true, func(_ context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("agent.session.dismiss_proposal", func(_ context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(principal) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Dismissing a session proposal requires authentication.")
 		}

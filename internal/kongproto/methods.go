@@ -1,0 +1,142 @@
+package kongproto
+
+import (
+	"sort"
+	"time"
+)
+
+// Lane groups requests by how urgently they must reach the other device.
+// A higher lane is always sent first, and each lane has its own concurrency
+// limit per link, so background work can never delay interactive work.
+type Lane uint8
+
+const (
+	// LaneInteractive carries what a person is waiting on right now: sending a
+	// message, approvals, starting or stopping a turn, input control.
+	LaneInteractive Lane = iota + 1
+	// LaneNormal carries lists, file info and previews, opening a session.
+	LaneNormal
+	// LaneBackground carries checks, sync, presence and prefetch.
+	LaneBackground
+	// LaneBulk carries large or long transfers. A bulk request has no total
+	// time limit; it fails when no progress arrives for BulkIdleTimeout.
+	LaneBulk
+)
+
+// BulkIdleTimeout is how long a bulk request may go without progress.
+const BulkIdleTimeout = 15 * time.Second
+
+// LanePolicy is the per-link admission policy for one lane.
+type LanePolicy struct {
+	// Concurrent is the maximum number of requests in flight per link.
+	Concurrent int
+	// NewPerSecond limits how many requests may start per second per link;
+	// zero means no rate limit beyond Concurrent.
+	NewPerSecond int
+	// Deadline is the default total time budget of a request in this lane;
+	// zero means no total budget (bulk).
+	Deadline time.Duration
+	// Priority is the stream send priority; higher is sent first.
+	Priority int
+}
+
+var lanePolicies = map[Lane]LanePolicy{
+	LaneInteractive: {Concurrent: 64, Deadline: 10 * time.Second, Priority: 3},
+	LaneNormal:      {Concurrent: 32, Deadline: 15 * time.Second, Priority: 2},
+	LaneBackground:  {Concurrent: 4, NewPerSecond: 2, Deadline: 15 * time.Second, Priority: 1},
+	LaneBulk:        {Concurrent: 4, Priority: 0},
+}
+
+// Policy returns the admission policy of the lane.
+func (l Lane) Policy() LanePolicy {
+	if p, ok := lanePolicies[l]; ok {
+		return p
+	}
+	return lanePolicies[LaneNormal]
+}
+
+// String returns the lane's wire name.
+func (l Lane) String() string {
+	switch l {
+	case LaneInteractive:
+		return "interactive"
+	case LaneNormal:
+		return "normal"
+	case LaneBackground:
+		return "background"
+	case LaneBulk:
+		return "bulk"
+	default:
+		return "unknown"
+	}
+}
+
+// ParseLane reads a lane's wire name.
+func ParseLane(s string) (Lane, bool) {
+	switch s {
+	case "interactive":
+		return LaneInteractive, true
+	case "normal":
+		return LaneNormal, true
+	case "background":
+		return LaneBackground, true
+	case "bulk":
+		return LaneBulk, true
+	default:
+		return 0, false
+	}
+}
+
+// MethodSpec declares one RPC method.
+type MethodSpec struct {
+	Name string
+	Lane Lane
+	// Deadline overrides the lane's default total budget when non-zero.
+	Deadline time.Duration
+	// Idempotent methods may be retried once after the link was lost or the
+	// receiver restarted, within the original deadline.
+	Idempotent bool
+	// Shared methods let identical in-flight calls to the same device share
+	// one request and one answer.
+	Shared bool
+	// Ordered methods from one client run in the order the client sent them.
+	Ordered     bool
+	Description string
+}
+
+// Budget returns the total time budget a call gets when its caller sets no
+// earlier deadline. Zero means the method has no total budget (bulk).
+func (m MethodSpec) Budget() time.Duration {
+	if m.Deadline > 0 {
+		return m.Deadline
+	}
+	return m.Lane.Policy().Deadline
+}
+
+var methodIndex = func() map[string]MethodSpec {
+	idx := make(map[string]MethodSpec, len(methodTable))
+	for _, m := range methodTable {
+		if _, dup := idx[m.Name]; dup {
+			panic("kongproto: duplicate method " + m.Name)
+		}
+		if m.Lane == 0 {
+			panic("kongproto: method without lane " + m.Name)
+		}
+		idx[m.Name] = m
+	}
+	return idx
+}()
+
+// LookupMethod returns the declaration of a method.
+func LookupMethod(name string) (MethodSpec, bool) {
+	m, ok := methodIndex[name]
+	return m, ok
+}
+
+// Methods returns every declared method sorted by name.
+func Methods() []MethodSpec {
+	out := make([]MethodSpec, len(methodTable))
+	copy(out, methodTable)
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}

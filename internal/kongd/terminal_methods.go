@@ -33,7 +33,7 @@ func (s *Server) registerTerminalMethods() {
 }
 
 func (s *Server) registerTerminalLifecycleMethods() {
-	s.RegisterMethod("terminal.create", "Create a persistent PTY terminal session.", false, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("terminal.create", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if s.terms == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
 		}
@@ -59,7 +59,7 @@ func (s *Server) registerTerminalLifecycleMethods() {
 		return info, nil
 	})
 
-	s.RegisterMethod("terminal.list", "List active and exited persistent terminal sessions.", false, func(_ context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("terminal.list", func(_ context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if s.terms == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
 		}
@@ -70,7 +70,7 @@ func (s *Server) registerTerminalLifecycleMethods() {
 		return map[string]any{"terminals": list}, nil
 	})
 
-	s.RegisterMethod("terminal.get", "Fetch metadata for one terminal session.", false, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("terminal.get", func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if s.terms == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
 		}
@@ -85,7 +85,7 @@ func (s *Server) registerTerminalLifecycleMethods() {
 		return info, nil
 	})
 
-	s.RegisterMethod("terminal.close", "Terminate and remove a persistent terminal session.", false, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("terminal.close", func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if s.terms == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
 		}
@@ -99,7 +99,7 @@ func (s *Server) registerTerminalLifecycleMethods() {
 }
 
 func (s *Server) registerTerminalIOMethods() {
-	s.RegisterMethod("terminal.resize", "Resize a terminal session grid and cell pixel metrics.", false, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("terminal.resize", func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if s.terms == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
 		}
@@ -123,7 +123,7 @@ func (s *Server) registerTerminalIOMethods() {
 		return info, nil
 	})
 
-	s.RegisterMethod("terminal.clear", "Clear terminal scrollback and screen above the current prompt.", false, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("terminal.clear", func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if s.terms == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
 		}
@@ -138,7 +138,7 @@ func (s *Server) registerTerminalIOMethods() {
 		return map[string]any{"cleared": cleared}, nil
 	})
 
-	s.RegisterMethod("terminal.restart", "Restart the shell or command inside an existing terminal session.", false, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("terminal.restart", func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if s.terms == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
 		}
@@ -167,7 +167,7 @@ func (s *Server) registerTerminalIOMethods() {
 		return info, nil
 	})
 
-	s.RegisterMethod("terminal.bind_session", "Bind a persistent terminal session to an owning Agent Session.", false, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("terminal.bind_session", func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if s.terms == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
 		}
@@ -198,7 +198,7 @@ func (s *Server) registerTerminalIOMethods() {
 		return info, nil
 	})
 
-	s.RegisterMethod("terminal.ticket", "Issue short-lived (15s) single-use data_tickets for /api/data terminal WebSocket streams.", false, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("terminal.ticket", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if s.terms == nil || s.tickets == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
 		}

@@ -129,7 +129,7 @@ Root cause in one sentence: Kong has routes but no link, and a message pipe but 
 
 ## 4. Method Registry
 
-Every RPC method is declared once, in one table, with: lane, default deadline, `idempotent`, `shared`, and whether it is a request or a subscription topic. Admission, deadlines, retry, sharing, and the hello method list are all read from this table. A method without an entry does not compile.
+Every RPC method is declared once, in one table ([methods_table.go](../../internal/kongproto/methods_table.go)), with: lane, default deadline, `idempotent`, `shared`, and `ordered`. Admission, deadlines, retry, sharing, help output, and the hello method list are all read from this table. The server refuses a method that is not declared, `RegisterMethod` panics on one, and `internal/archlint` fails the build when code calls or dispatches a method name the table does not declare.
 
 ## 5. Intention Groups
 

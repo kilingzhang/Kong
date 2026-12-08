@@ -42,16 +42,16 @@ func TestChunkedResponseAndEventExceedingMaxMessageBytes(t *testing.T) {
 	}
 
 	largePayload := strings.Repeat("0123456789abcdef", 160*1024) // ~2.56 MiB (> 1 MiB MaxMessageBytes)
-	srv.RegisterMethod("test.large_response", "Returns a >1 MiB payload", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	srv.RegisterMethod("fs.read", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		return map[string]string{"blob": largePayload}, nil
 	})
-	srv.RegisterMethod("test.emit_large_event", "Broadcasts a >1 MiB event", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	srv.RegisterMethod("fs.stat", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		srv.mu.Lock()
 		srv.broadcastAllLocked("test_large_event", map[string]string{"blob": largePayload})
 		srv.mu.Unlock()
 		return map[string]bool{"ok": true}, nil
 	})
-	srv.RegisterMethod("test.echo_large_request", "Accepts a >1 MiB request payload", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	srv.RegisterMethod("draft.put", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in map[string]string
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
@@ -103,7 +103,7 @@ func TestChunkedResponseAndEventExceedingMaxMessageBytes(t *testing.T) {
 
 	// 1. Chunk-capable client receives >1 MiB response transparently.
 	var resp map[string]string
-	if _, err := chunkClient.Call(ctx, "test.large_response", nil, &resp); err != nil {
+	if _, err := chunkClient.Call(ctx, "fs.read", nil, &resp); err != nil {
 		t.Fatalf("chunked large response failed: %v", err)
 	}
 	if resp["blob"] != largePayload {
@@ -111,7 +111,7 @@ func TestChunkedResponseAndEventExceedingMaxMessageBytes(t *testing.T) {
 	}
 
 	// 2. Chunk-capable client receives >1 MiB broadcast event transparently without disconnect.
-	if _, err := chunkClient.Call(ctx, "test.emit_large_event", nil, nil); err != nil {
+	if _, err := chunkClient.Call(ctx, "fs.stat", nil, nil); err != nil {
 		t.Fatalf("emit large event RPC failed: %v", err)
 	}
 	select {
@@ -128,7 +128,7 @@ func TestChunkedResponseAndEventExceedingMaxMessageBytes(t *testing.T) {
 		Len    int    `json:"len"`
 		Prefix string `json:"prefix"`
 	}
-	if _, err := chunkClient.Call(ctx, "test.echo_large_request", map[string]string{"blob": largePayload}, &echoResp); err != nil {
+	if _, err := chunkClient.Call(ctx, "draft.put", map[string]string{"blob": largePayload}, &echoResp); err != nil {
 		t.Fatalf("chunked large request failed: %v", err)
 	}
 	if echoResp.Len != len(largePayload) || echoResp.Prefix != largePayload[:16] {
@@ -147,30 +147,10 @@ func TestChunkedResponseAndEventExceedingMaxMessageBytes(t *testing.T) {
 	defer legacyClient.Close(ctx)
 
 	var legacyResp map[string]string
-	_, err = legacyClient.Call(ctx, "test.large_response", nil, &legacyResp)
+	_, err = legacyClient.Call(ctx, "fs.read", nil, &legacyResp)
 	var apiErr *kongproto.APIError
 	if !errors.As(err, &apiErr) || apiErr.Code != kongproto.ErrCodeTooLarge || apiErr.Status != 413 {
 		t.Fatalf("expected legacy client to receive 413 too_large, got %v", err)
-	}
-
-	// 4. If full server.bootstrap exceeds MaxMessageBytes on a non-chunked connection,
-	// Bootstrap automatically falls back to Lite:true so the client still connects
-	// instead of looping on 413 too_large.
-	srv.RegisterMethod("test.huge_doc", strings.Repeat("x", kongproto.MaxMessageBytes+64*1024), false, func(_ context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
-		return map[string]bool{"ok": true}, nil
-	})
-
-	fallbackClient, boot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config:                 resolved,
-		AutoStart:              false,
-		DisableChunkedMessages: true,
-	})
-	if err != nil {
-		t.Fatalf("expected Connect to succeed via Lite bootstrap fallback on 413 too_large, got %v", err)
-	}
-	defer fallbackClient.Close(ctx)
-	if boot.ClientID == "" || !boot.ServerStatus.Running {
-		t.Fatalf("unexpected fallback bootstrap output: %+v", boot)
 	}
 }
 

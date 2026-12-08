@@ -225,7 +225,7 @@ func TestGoMethodRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.RegisterMethod("go.echo", "Native Go demo RPC method", false, func(_ context.Context, _ kongproto.Principal, raw json.RawMessage) (any, *kongproto.APIError) {
+	srv.RegisterMethod("capability.invoke", func(_ context.Context, _ kongproto.Principal, raw json.RawMessage) (any, *kongproto.APIError) {
 		var in map[string]any
 		_ = json.Unmarshal(raw, &in)
 		return map[string]any{"echo": in, "runtime": "go"}, nil
@@ -260,8 +260,8 @@ func TestGoMethodRegistry(t *testing.T) {
 	var echoOut struct {
 		Runtime string `json:"runtime"`
 	}
-	if _, err := c.Call(ctx, "go.echo", map[string]any{"hello": "kong"}, &echoOut); err != nil || echoOut.Runtime != "go" {
-		t.Fatalf("go.echo failed: %+v err=%v", echoOut, err)
+	if _, err := c.Call(ctx, "capability.invoke", map[string]any{"hello": "kong"}, &echoOut); err != nil || echoOut.Runtime != "go" {
+		t.Fatalf("capability.invoke failed: %+v err=%v", echoOut, err)
 	}
 
 	srvCancel()

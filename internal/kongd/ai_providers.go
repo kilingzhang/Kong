@@ -71,7 +71,7 @@ func (s *Server) resolveChatDriverForRPC(providerID, protocol, baseURL, defaultM
 }
 
 func (s *Server) registerAIProviderMethods() {
-	s.RegisterMethod("ai.provider.models", "List available models from a configured or draft AI provider.", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("ai.provider.models", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing AI provider models requires an authenticated owner or paired device.")
 		}
@@ -106,7 +106,7 @@ func (s *Server) registerAIProviderMethods() {
 		}, nil
 	})
 
-	s.RegisterMethod("ai.provider.test", "Test connectivity to a configured or draft AI provider endpoint.", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("ai.provider.test", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Testing an AI provider requires an authenticated owner or paired device.")
 		}
@@ -143,7 +143,7 @@ func (s *Server) registerAIProviderMethods() {
 		}, nil
 	})
 
-	s.RegisterMethod("ai.systemone.test", "Test connectivity to the configured or draft SystemOne endpoint.", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("ai.systemone.test", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Testing SystemOne requires an authenticated owner or paired device.")
 		}

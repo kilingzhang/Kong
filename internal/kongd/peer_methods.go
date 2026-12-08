@@ -13,7 +13,7 @@ import (
 
 func (s *Server) registerPeerMethods() {
 	s.registerDeviceInventoryMethods()
-	s.RegisterMethod("mesh.nodes.list", "Return all nodes visible across the interconnected server mesh along with live or cached session indexes.", false, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("mesh.nodes.list", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing mesh nodes requires an authenticated owner or paired device.")
 		}
@@ -27,14 +27,14 @@ func (s *Server) registerPeerMethods() {
 		}, nil
 	})
 
-	s.RegisterMethod("mesh.links.stats", "Return live outbound/inbound link path, latency, and traffic counters for all mesh peers and connected clients.", false, func(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("mesh.links.stats", func(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Inspecting mesh link stats requires an authenticated owner or paired device.")
 		}
 		return s.collectMeshLinksStats(ctx), nil
 	})
 
-	s.RegisterMethod("mesh.tailscale.bootstrap", "Exchange a scoped peer credential and full NodeCard over an already Tailscale-authenticated peer session.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("mesh.tailscale.bootstrap", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if p.Admission != kongproto.AdmissionTailscale {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Tailscale mesh bootstrap requires a Tailscale-authenticated peer session.")
 		}
@@ -69,7 +69,7 @@ func (s *Server) registerPeerMethods() {
 		}, nil
 	})
 
-	s.RegisterMethod("mesh.profile.sync", "Reconcile a MeshProfile update received from a mesh peer.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("mesh.profile.sync", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Synchronizing mesh profile requires an authenticated owner or paired device.")
 		}
@@ -91,7 +91,7 @@ func (s *Server) registerPeerMethods() {
 		return kongrpc.MeshProfileSyncOutput{Profile: merged, Changed: changed}, nil
 	})
 
-	s.RegisterMethod("mesh.peers.reconcile", "Reconcile server-to-server mesh peer connections immediately.", true, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.RegisterMethod("mesh.peers.reconcile", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reconciling mesh peers requires an authenticated owner or paired device.")
 		}

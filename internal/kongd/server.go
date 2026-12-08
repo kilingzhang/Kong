@@ -97,9 +97,7 @@ func principalFromContext(ctx context.Context) kongproto.Principal {
 type MethodHandler func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError)
 
 type goMethodEntry struct {
-	description string
-	ordered     bool
-	handler     MethodHandler
+	handler MethodHandler
 }
 
 type clientState struct {
@@ -580,13 +578,15 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 }
 
 // RegisterMethod registers a native Go RPC method directly on the server.
-func (s *Server) RegisterMethod(name, description string, ordered bool, handler MethodHandler) {
-	s.mu.Lock()
-	s.goMethods[name] = goMethodEntry{
-		description: description,
-		ordered:     ordered,
-		handler:     handler,
+// RegisterMethod binds a handler to a method declared in kongproto's method
+// table. Lane, deadline, ordering and description come from that table; a
+// method missing from it is a programming error.
+func (s *Server) RegisterMethod(name string, handler MethodHandler) {
+	if _, ok := kongproto.LookupMethod(name); !ok {
+		panic("kongd: RegisterMethod: method " + name + " is not declared in kongproto's method table")
 	}
+	s.mu.Lock()
+	s.goMethods[name] = goMethodEntry{handler: handler}
 	s.mu.Unlock()
 }
 

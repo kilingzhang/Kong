@@ -20,9 +20,9 @@ func (s *Server) registerBrowserHostMethods() {
 	if s.remoteHost == nil {
 		return
 	}
-	s.RegisterMethod("browserhost.open", "browserhost: open a page in this host's Kong app", true, s.browserHostOpen)
-	s.RegisterMethod("browserhost.command", "browserhost: navigate, place or close a hosted page", true, s.browserHostCommand)
-	s.RegisterMethod("browserhost.state", "browserhost: address bar state of a hosted page", false, s.browserHostState)
+	s.RegisterMethod("browserhost.open", s.browserHostOpen)
+	s.RegisterMethod("browserhost.command", s.browserHostCommand)
+	s.RegisterMethod("browserhost.state", s.browserHostState)
 }
 
 func (s *Server) browserHostOpen(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {

@@ -322,10 +322,90 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 	return marshalResp(out)
 }
 
-func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
-	if strings.HasPrefix(method, "management.") {
-		return s.dispatchManagement(ctx, cc, p, method, payload)
+// methodBinding runs one declared method on this server.
+type methodBinding func(ctx context.Context, cc *controlConn, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError)
+
+// builtinMethods are served by dispatchBuiltinMethod on every server.
+var builtinMethods = map[string]bool{
+	"server.status": true, "server.bootstrap": true, "server.stop": true, "server.config_reload": true,
+	"help.all": true, "client.perform": true, "client.reply": true,
+}
+
+// routerFor returns the prefix router that serves every declared method under
+// its prefix without a registered handler of its own.
+func (s *Server) routerFor(method string) methodBinding {
+	switch {
+	case strings.HasPrefix(method, "management."):
+		return s.dispatchManagement
+	case strings.HasPrefix(method, "agent."):
+		return func(ctx context.Context, cc *controlConn, _ kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchAgentMethod(ctx, cc, method, payload)
+		}
+	case strings.HasPrefix(method, "provider."):
+		return func(ctx context.Context, cc *controlConn, _ kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchProviderMethod(ctx, cc, method, payload)
+		}
+	case strings.HasPrefix(method, "kong.cli."):
+		return func(ctx context.Context, cc *controlConn, _ kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchCLIRuntimeMethod(ctx, cc, method, payload)
+		}
+	case strings.HasPrefix(method, "usage."):
+		return func(ctx context.Context, cc *controlConn, _ kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchUsageMethod(ctx, cc, method, payload)
+		}
+	case strings.HasPrefix(method, "creation."):
+		return func(ctx context.Context, _ *controlConn, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchCreationMethod(ctx, p, method, payload)
+		}
 	}
+	return nil
+}
+
+// handlerFor returns how this server serves a declared method, or nil when it
+// does not serve it (for example desktop sharing on a host without it).
+func (s *Server) handlerFor(method string) methodBinding {
+	s.mu.Lock()
+	entry, registered := s.goMethods[method]
+	s.mu.Unlock()
+	if registered {
+		return func(ctx context.Context, _ *controlConn, p kongproto.Principal, _ string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+			res, apiErr := entry.handler(ctx, p, payload)
+			if apiErr != nil {
+				return nil, apiErr
+			}
+			return marshalResp(res)
+		}
+	}
+	if builtinMethods[method] {
+		return s.dispatchBuiltinMethod
+	}
+	return s.routerFor(method)
+}
+
+// servedMethods lists the declared methods this server serves.
+func (s *Server) servedMethods() []kongproto.MethodSpec {
+	all := kongproto.Methods()
+	out := all[:0]
+	for _, m := range all {
+		if s.handlerFor(m.Name) != nil {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	if _, declared := kongproto.LookupMethod(method); !declared {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
+	}
+	h := s.handlerFor(method)
+	if h == nil {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, fmt.Sprintf("method %q is not served by this device", method))
+	}
+	return h(ctx, cc, p, method, payload)
+}
+
+func (s *Server) dispatchBuiltinMethod(ctx context.Context, cc *controlConn, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	// --- Server Lifecycle & Introspection ---
 	case "server.status":
@@ -412,37 +492,6 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongprot
 	case "client.reply":
 		return s.handleClientReply(cc, payload)
 	}
-
-	// Check custom Go methods registered via Server.RegisterMethod before
-	// legacy prefix routers so modular handlers (e.g. agent.session.*_proposal)
-	// are never shadowed by prefix catch-alls.
-	s.mu.Lock()
-	goEntry, hasGo := s.goMethods[method]
-	s.mu.Unlock()
-	if hasGo {
-		res, apiErr := goEntry.handler(ctx, p, payload)
-		if apiErr != nil {
-			return nil, apiErr
-		}
-		return marshalResp(res)
-	}
-
-	if strings.HasPrefix(method, "agent.") {
-		return s.dispatchAgentMethod(ctx, cc, method, payload)
-	}
-	if strings.HasPrefix(method, "provider.") {
-		return s.dispatchProviderMethod(ctx, cc, method, payload)
-	}
-	if strings.HasPrefix(method, "kong.cli.") {
-		return s.dispatchCLIRuntimeMethod(ctx, cc, method, payload)
-	}
-	if strings.HasPrefix(method, "usage.") {
-		return s.dispatchUsageMethod(ctx, cc, method, payload)
-	}
-	if strings.HasPrefix(method, "creation.") {
-		return s.dispatchCreationMethod(ctx, p, method, payload)
-	}
-
 	return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
 }
 
