@@ -249,9 +249,10 @@ func TestRemoteTrustUsageErrorsDoNotConnect(t *testing.T) {
 	}
 }
 
-// remoteExecTestKongd boots an isolated in-process kongd with a loopback TCP
-// listener, the way another Kong device would be reachable.
-func remoteExecTestKongd(t *testing.T) (dir string, tcpEndpoint string) {
+// remoteExecTestKongd boots an isolated in-process kongd with its device
+// link running on local addresses only, the way another Kong device is
+// reached, and returns its state dir and card.
+func remoteExecTestKongd(t *testing.T) (dir string, card kongproto.NodeCard) {
 	t.Helper()
 	t.Setenv("KONG_STATE_DIR", "")
 	t.Setenv("KONG_SERVER_SOCK", "")
@@ -262,9 +263,11 @@ func remoteExecTestKongd(t *testing.T) (dir string, tcpEndpoint string) {
 		t.Fatal(err)
 	}
 	srv, err := kongd.NewServer(daemonctl.Config{
-		StateDir:       dir,
-		DisableMCPHTTP: true,
-		ExtraListeners: []string{"tcp://127.0.0.1:0"},
+		StateDir:                dir,
+		DisableMCPHTTP:          true,
+		IrohP2PEnabled:          true,
+		IrohDisableDefaultRelay: true,
+		IrohDisableDiscovery:    true,
 	}, nil)
 	if err != nil {
 		_ = os.RemoveAll(dir)
@@ -283,10 +286,7 @@ func remoteExecTestKongd(t *testing.T) (dir string, tcpEndpoint string) {
 		_ = os.RemoveAll(dir)
 	})
 
-	var (
-		cli *kongrpc.Client
-		tcp string
-	)
+	var cli *kongrpc.Client
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		c, cErr := kongrpc.ConnectControl(runCtx, kongrpc.ClientOptions{Config: daemonctl.Config{StateDir: dir}})
@@ -300,20 +300,18 @@ func remoteExecTestKongd(t *testing.T) (dir string, tcpEndpoint string) {
 		t.Fatal("failed to connect to the isolated kongd")
 	}
 	t.Cleanup(func() { cli.Close(context.Background()) })
-	status, err := cli.GetStatus(context.Background())
-	if err != nil {
-		t.Fatalf("GetStatus: %v", err)
-	}
-	for _, listener := range status.Listeners {
-		if strings.HasPrefix(listener.Endpoint, "tcp://") {
-			tcp = listener.Endpoint
-			break
+	for time.Now().Before(deadline) {
+		status, err := cli.GetStatus(context.Background())
+		if err != nil {
+			t.Fatalf("GetStatus: %v", err)
 		}
+		if status.NodeCard != nil && status.NodeCard.DeviceKey() != "" && len(status.NodeCard.Channels.P2P.DirectAddrs) > 0 {
+			return dir, *status.NodeCard
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	if tcp == "" {
-		t.Fatal("isolated kongd did not open a tcp listener")
-	}
-	return dir, tcp
+	t.Skip("no device link with a local address on this machine")
+	return "", kongproto.NodeCard{}
 }
 
 func remoteExecRunCLI(t *testing.T, stateDir string, stdin io.Reader, args ...string) (int, string, string) {
@@ -329,8 +327,8 @@ func remoteExecRunCLI(t *testing.T, stateDir string, stdin io.Reader, args ...st
 }
 
 func TestRemoteExecCLIRunsOnAnotherKongdDevice(t *testing.T) {
-	dirA, tcpA := remoteExecTestKongd(t)
-	dirB, tcpB := remoteExecTestKongd(t)
+	dirA, cardA := remoteExecTestKongd(t)
+	dirB, cardB := remoteExecTestKongd(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	cliA, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: daemonctl.Config{StateDir: dirA}})
@@ -353,7 +351,7 @@ func TestRemoteExecCLIRunsOnAnotherKongdDevice(t *testing.T) {
 	}
 	// Pair the two devices the way the Kong mesh does: each holds a host
 	// record and a token minted by the other device.
-	pairDevices := func(local *kongrpc.Client, peerID, label, peerHostID, peerEndpoint string, mintOn *kongrpc.Client) {
+	pairDevices := func(local *kongrpc.Client, peerID, label, peerHostID string, peerCard kongproto.NodeCard, mintOn *kongrpc.Client) {
 		t.Helper()
 		token, _, err := mintOn.MintPairedClient(ctx, "Mesh Peer "+peerID)
 		if err != nil {
@@ -363,7 +361,8 @@ func TestRemoteExecCLIRunsOnAnotherKongdDevice(t *testing.T) {
 			ID:        peerID,
 			HostID:    peerHostID,
 			Label:     label,
-			Endpoints: []string{peerEndpoint},
+			Endpoints: []string{kongproto.FormatIrohP2PEndpoint(peerCard.DeviceKey())},
+			Card:      &peerCard,
 			Token:     token,
 		})
 		if err != nil {
@@ -373,8 +372,8 @@ func TestRemoteExecCLIRunsOnAnotherKongdDevice(t *testing.T) {
 			t.Fatalf("host record %s was not stored as sent: %+v", peerID, put.Host)
 		}
 	}
-	pairDevices(cliA, "host:peer-b", "kong-b", statusB.HostID, tcpB, cliB)
-	pairDevices(cliB, "host:peer-a", "kong-a", statusA.HostID, tcpA, cliA)
+	pairDevices(cliA, "host:peer-b", "kong-b", statusB.HostID, cardB, cliB)
+	pairDevices(cliB, "host:peer-a", "kong-a", statusA.HostID, cardA, cliA)
 	for _, probe := range []struct {
 		cli    *kongrpc.Client
 		peerID string

@@ -8,7 +8,6 @@ import (
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
-	"kong/internal/transport/meshconn"
 	"kong/internal/transport/sshaskpass"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -23,10 +22,11 @@ type QuickInput struct {
 
 // HostConnInfo summarizes control-plane transport state for one remote host.
 type HostConnInfo struct {
-	ActiveEndpoint string
-	IrohPathKind   string
-	Connected      bool
-	Connecting     bool
+	// LinkPath is the path the link to the computer takes: "direct",
+	// "tailnet", "relay", or "ssh".
+	LinkPath   string
+	Connected  bool
+	Connecting bool
 }
 
 // CloudHostEntry represents one iCloud Mesh peer entry used to enrich direct-dial credentials.
@@ -34,11 +34,9 @@ type CloudHostEntry struct {
 	HostID          string
 	Label           string
 	Endpoints       []string
-	TLSFingerprint  string
 	IrohRelayURL    string
 	IrohDirectAddrs []string
 	Token           string
-	RelayURL        string
 	Card            kongproto.NodeCard
 }
 
@@ -50,7 +48,6 @@ type IngressHostSnapshot struct {
 	ServerHostID   string
 	ServerLabel    string
 	ServerNodeCard *kongproto.NodeCard
-	ServerTLSFP    string
 	ServerIrohURL  string
 }
 
@@ -95,10 +92,8 @@ type HostTransportPort interface {
 	RemoteHostsSnapshot() []kongproto.HostRecord
 	HostConnSnapshot(hostID string) (HostConnInfo, bool)
 	ClientLabelLookup() func(context.Context) string
-	LocalNetSnapshot() meshconn.LocalNetSnapshot
 	FetchICloudPeerHosts(ctx context.Context)
 	AskpassHandlerForHost(hostID, label string) sshaskpass.PromptHandler
-	P2PDialFor(rec kongproto.HostRecord, ep string) func(context.Context) (meshconn.P2PDialResult, error)
 	IngressHostSnapshot() IngressHostSnapshot
 	HostEnrichmentSnapshot() HostEnrichmentSnapshot
 	PersistPairedHost(rec kongproto.HostRecord)

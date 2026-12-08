@@ -160,9 +160,9 @@ func newControlConn(ws *kongrpc.WSConn, rev int, p kongproto.Principal, cl *clie
 		features:    featMap,
 		connectedAt: time.Now(),
 		inflight:    make(map[string]struct{}),
-		outCh:     make(chan []byte, 512),
-		orderedCh: make(chan orderedWork, 128),
-		doneCh:    make(chan struct{}),
+		outCh:       make(chan []byte, 512),
+		orderedCh:   make(chan orderedWork, 128),
+		doneCh:      make(chan struct{}),
 	}
 }
 
@@ -472,7 +472,7 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 	if err != nil {
 		return nil, err
 	}
-	idRow, _, err := ensureNodeIdentity(db)
+	idRow, err := ensureNodeIdentity(db)
 	if err != nil {
 		_ = db.Close()
 		return nil, err

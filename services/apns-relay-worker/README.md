@@ -34,7 +34,7 @@ curl https://<your-worker>.workers.dev/healthz
 
 ## Option 2: Self-Hosted Go Relay (`kong relay serve`)
 
-Run alongside Kong's existing encrypted P2P relay on any VPS / Docker / Fly.io host:
+Run on any VPS / Docker / Fly.io host, for example beside your Iroh relay:
 
 ```bash
 kong relay serve \

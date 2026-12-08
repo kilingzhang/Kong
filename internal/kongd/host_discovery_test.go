@@ -17,12 +17,7 @@ func TestHostDiscoveryAllowsSlowTailscaleProbe(t *testing.T) {
 	fake.discoverPeers = func(ctx context.Context) ([]kongproto.DiscoveredHost, error) {
 		select {
 		case <-time.After(time.Second):
-			return []kongproto.DiscoveredHost{{
-				HostID:    "hostid:slow-tailscale",
-				Label:     "kong-dev-remote",
-				Endpoints: []string{"https://kong-dev-remote.ts.example"},
-				Source:    "tailscale",
-			}}, nil
+			return []kongproto.DiscoveredHost{testTailnetPeer("hostid:slow-tailscale", "kong-dev-remote", "ab", "100.64.0.9")}, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -53,10 +48,12 @@ func TestHostDiscoveryTailscaleFailureDoesNotCancelLAN(t *testing.T) {
 	}
 	defer responder.Close()
 	responder.Update(MDNSAdvertisement{
-		HostID: "hostid:lan-only",
-		Label:  "LAN only",
-		Port:   8421,
-		IPv4s:  []net.IP{net.IPv4(192, 168, 32, 28)},
+		HostID:          "hostid:lan-only",
+		Label:           "LAN only",
+		IrohEndpointID:  testDeviceKey(0x28),
+		IrohDirectAddrs: []string{"192.168.32.28:51820"},
+		Port:            51820,
+		IPv4s:           []net.IP{net.IPv4(192, 168, 32, 28)},
 	})
 	s.cfg.MDNSDiscoverAddr = responder.Addr()
 

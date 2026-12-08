@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,7 +20,6 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
-	"kong/internal/transport/meshconn"
 	"kong/internal/transport/sshaskpass"
 	"kong/locales"
 )
@@ -68,24 +68,6 @@ type stubGatewayHost struct {
 		sid string
 		lim kongproto.ProviderAccountLimits
 	}
-	policyChanges []stubPolicyChange
-	routeSwitches []stubRouteSwitch
-}
-
-type stubPolicyChange struct {
-	recordID  string
-	hostID    string
-	prevRoute kongproto.HostRoutePolicy
-	nextRoute kongproto.HostRoutePolicy
-	prevP2P   kongproto.HostP2PPolicy
-	nextP2P   kongproto.HostP2PPolicy
-}
-
-type stubRouteSwitch struct {
-	recordID       string
-	hostID         string
-	activeChannel  string
-	activeEndpoint string
 }
 
 type stubReattachCall struct {
@@ -107,60 +89,42 @@ func (h *stubGatewayHost) RelaunchForInstall()                 {}
 func (h *stubGatewayHost) HostBrowserPage(kongproto.BrowserHostRequest) (kongproto.BrowserHostPageState, error) {
 	return kongproto.BrowserHostPageState{}, nil
 }
-func (h *stubGatewayHost) OpenExternalURL(string) error                                      { return nil }
-func (h *stubGatewayHost) ConfirmServerAction(string, string, string, func())                {}
-func (h *stubGatewayHost) PreferencesChanged()                                               {}
-func (h *stubGatewayHost) IsTestProcess() bool                                               { return true }
-func (h *stubGatewayHost) IsDesktopPlatform() bool                                           { return h.desktop }
-func (h *stubGatewayHost) IsAllowQuit() bool                                                 { return false }
-func (h *stubGatewayHost) IsRuntimeReady() bool                                              { return false }
-func (h *stubGatewayHost) WithE2E() bool                                                     { return false }
-func (h *stubGatewayHost) IsPersistSettings() bool                                           { return h.persist }
-func (h *stubGatewayHost) RemoteMediaCacheDir() string                                       { return "" }
-func (h *stubGatewayHost) LocalSettingsTargetLabel(locales.Messages) string                  { return "This Mac" }
-func (h *stubGatewayHost) Msg() locales.Messages                                             { return locales.In("en") }
-func (h *stubGatewayHost) TransportBadgeText(locales.Messages, string) string                { return "TCP" }
-func (h *stubGatewayHost) InvalidateAgentCodeLinkCachesForServer(string) {}
-func (h *stubGatewayHost) NotifyRemoteDesktopNetworkOrHostReady(string)  {}
-func (h *stubGatewayHost) NotifyRemoteDesktopRoutePolicyChanged(recordID, hostID string, prevRoute, nextRoute kongproto.HostRoutePolicy, prevP2P, nextP2P kongproto.HostP2PPolicy) {
-	h.policyChanges = append(h.policyChanges, stubPolicyChange{
-		recordID:  recordID,
-		hostID:    hostID,
-		prevRoute: prevRoute,
-		nextRoute: nextRoute,
-		prevP2P:   prevP2P,
-		nextP2P:   nextP2P,
-	})
-}
-func (h *stubGatewayHost) NotifyRemoteDesktopHostRouteChanged(recordID, hostID, activeChannel, activeEndpoint string) {
-	h.routeSwitches = append(h.routeSwitches, stubRouteSwitch{
-		recordID:       recordID,
-		hostID:         hostID,
-		activeChannel:  activeChannel,
-		activeEndpoint: activeEndpoint,
-	})
-}
-func (h *stubGatewayHost) SyncTrayMenu()                                                     {}
-func (h *stubGatewayHost) SyncUIDispatchEvidence()                                           {}
-func (h *stubGatewayHost) RecordDiag(string, string, map[string]any)                         {}
-func (h *stubGatewayHost) HandleActivity(string, string, string, string)                     {}
-func (h *stubGatewayHost) ClearActivityIfPresent(string)                                     {}
-func (h *stubGatewayHost) ApplyLocalNodeOnboarding(kongproto.NodeConfig)                     {}
-func (h *stubGatewayHost) IsServerUpdatePending() bool                                       { return false }
-func (h *stubGatewayHost) IsServerUpdateRestarting() bool                                    { return false }
-func (h *stubGatewayHost) NoteServerUpdateStatus(string)                                     {}
-func (h *stubGatewayHost) MaybeApplyUpdateWhenIdle()                                         {}
-func (h *stubGatewayHost) MaybeAdvanceServerUpdate()                                         {}
-func (h *stubGatewayHost) ResetServerUpdateRestarting()                                      {}
-func (h *stubGatewayHost) UpdateDockVisibility()                                             {}
-func (h *stubGatewayHost) MaybeOpenOnboardingAfterBootstrap(bool)                            {}
-func (h *stubGatewayHost) RecordControlFailure(string, kongrpc.ClientFailure)                {}
-func (h *stubGatewayHost) OnTerminalsServerConnected([]kongproto.SessionInfo)                {}
-func (h *stubGatewayHost) OnTerminalsServerDisconnected()                                    {}
-func (h *stubGatewayHost) ApplyRemoteTerminalSessionIndex(string, []kongproto.SessionInfo)   {}
-func (h *stubGatewayHost) HandleTerminalServerEvent(string, json.RawMessage)                 {}
-func (h *stubGatewayHost) HandleTerminalEvent(kongproto.Event)                               {}
-func (h *stubGatewayHost) ApplyUsageSettingsEvent(string, kongproto.UsageSettings)           {}
+func (h *stubGatewayHost) OpenExternalURL(string) error                                    { return nil }
+func (h *stubGatewayHost) ConfirmServerAction(string, string, string, func())              {}
+func (h *stubGatewayHost) PreferencesChanged()                                             {}
+func (h *stubGatewayHost) IsTestProcess() bool                                             { return true }
+func (h *stubGatewayHost) IsDesktopPlatform() bool                                         { return h.desktop }
+func (h *stubGatewayHost) IsAllowQuit() bool                                               { return false }
+func (h *stubGatewayHost) IsRuntimeReady() bool                                            { return false }
+func (h *stubGatewayHost) WithE2E() bool                                                   { return false }
+func (h *stubGatewayHost) IsPersistSettings() bool                                         { return h.persist }
+func (h *stubGatewayHost) RemoteMediaCacheDir() string                                     { return "" }
+func (h *stubGatewayHost) LocalSettingsTargetLabel(locales.Messages) string                { return "This Mac" }
+func (h *stubGatewayHost) Msg() locales.Messages                                           { return locales.In("en") }
+func (h *stubGatewayHost) TransportBadgeText(locales.Messages, string) string              { return "TCP" }
+func (h *stubGatewayHost) InvalidateAgentCodeLinkCachesForServer(string)                   {}
+func (h *stubGatewayHost) NotifyRemoteDesktopNetworkOrHostReady(string)                    {}
+func (h *stubGatewayHost) SyncTrayMenu()                                                   {}
+func (h *stubGatewayHost) SyncUIDispatchEvidence()                                         {}
+func (h *stubGatewayHost) RecordDiag(string, string, map[string]any)                       {}
+func (h *stubGatewayHost) HandleActivity(string, string, string, string)                   {}
+func (h *stubGatewayHost) ClearActivityIfPresent(string)                                   {}
+func (h *stubGatewayHost) ApplyLocalNodeOnboarding(kongproto.NodeConfig)                   {}
+func (h *stubGatewayHost) IsServerUpdatePending() bool                                     { return false }
+func (h *stubGatewayHost) IsServerUpdateRestarting() bool                                  { return false }
+func (h *stubGatewayHost) NoteServerUpdateStatus(string)                                   {}
+func (h *stubGatewayHost) MaybeApplyUpdateWhenIdle()                                       {}
+func (h *stubGatewayHost) MaybeAdvanceServerUpdate()                                       {}
+func (h *stubGatewayHost) ResetServerUpdateRestarting()                                    {}
+func (h *stubGatewayHost) UpdateDockVisibility()                                           {}
+func (h *stubGatewayHost) MaybeOpenOnboardingAfterBootstrap(bool)                          {}
+func (h *stubGatewayHost) RecordControlFailure(string, kongrpc.ClientFailure)              {}
+func (h *stubGatewayHost) OnTerminalsServerConnected([]kongproto.SessionInfo)              {}
+func (h *stubGatewayHost) OnTerminalsServerDisconnected()                                  {}
+func (h *stubGatewayHost) ApplyRemoteTerminalSessionIndex(string, []kongproto.SessionInfo) {}
+func (h *stubGatewayHost) HandleTerminalServerEvent(string, json.RawMessage)               {}
+func (h *stubGatewayHost) HandleTerminalEvent(kongproto.Event)                             {}
+func (h *stubGatewayHost) ApplyUsageSettingsEvent(string, kongproto.UsageSettings)         {}
 func (h *stubGatewayHost) ApplyUsageRateLimitsEvent(sid string, lim kongproto.ProviderAccountLimits) {
 	h.rateLimitEvents = append(h.rateLimitEvents, struct {
 		sid string
@@ -178,9 +142,6 @@ func (h *stubGatewayHost) SSHAskpassHandler(string, string) sshaskpass.PromptHan
 func (h *stubGatewayHost) ResetLiveActivitySyncState()                                {}
 func (h *stubGatewayHost) SyncLiveActivityTokensToAllServers()                        {}
 func (h *stubGatewayHost) SyncKeepAlive()                                             {}
-func (h *stubGatewayHost) EnsureCloudMeshNetSnapshot(context.Context) (meshconn.LocalNetSnapshot, bool) {
-	return meshconn.LocalNetSnapshot{}, false
-}
 func (h *stubGatewayHost) FetchCloudMeshPeerHosts(context.Context) []applecloud.CloudNodeEntry {
 	return nil
 }
@@ -497,7 +458,7 @@ func TestMobileGatewayLabelsUseSelectedBootstrapWithoutFallingBackToLocal(t *tes
 	if got := mgr.ServerLabel(gateway.LocalServerID); got == "Local" || got == "" {
 		t.Fatalf("ServerLabel(local) on empty mobile = %q, must not fall back to Local", got)
 	}
-	if snap, ok := mgr.RemoteConnSnapshot(gateway.LocalServerID); !ok || snap.Record.Label == "Local" || snap.TransportKind == "local" {
+	if snap, ok := mgr.RemoteConnSnapshot(gateway.LocalServerID); !ok || snap.Record.Label == "Local" || snap.LinkPath == "local" {
 		t.Fatalf("empty mobile RemoteConnSnapshot(local) = (%+v, ok=%v), must not fall back to Local", snap.Record, ok)
 	}
 
@@ -506,7 +467,7 @@ func TestMobileGatewayLabelsUseSelectedBootstrapWithoutFallingBackToLocal(t *tes
 		ID:        "icloud:studio",
 		HostID:    "studio",
 		Label:     "kong-Studio Mac",
-		Endpoints: []string{"https://192.168.1.50:8421"},
+		Endpoints: []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("ab", 32))},
 		Source:    "icloud",
 	}); err != nil {
 		t.Fatal(err)
@@ -525,8 +486,8 @@ func TestMobileGatewayLabelsUseSelectedBootstrapWithoutFallingBackToLocal(t *tes
 	if got := mgr.ServerLabel(gateway.LocalServerID); got != "Studio Mac" {
 		t.Fatalf("ServerLabel(local) = %q, want Studio Mac", got)
 	}
-	if snap, ok := mgr.RemoteConnSnapshot(gateway.LocalServerID); !ok || snap.Record.Label != "Studio Mac" || snap.Record.HostID != "studio" || snap.TransportKind == "local" {
-		t.Fatalf("selected mobile RemoteConnSnapshot(local) = (%+v, route=%q, ok=%v)", snap.Record, snap.TransportKind, ok)
+	if snap, ok := mgr.RemoteConnSnapshot(gateway.LocalServerID); !ok || snap.Record.Label != "Studio Mac" || snap.Record.HostID != "studio" || snap.LinkPath == "local" {
+		t.Fatalf("selected mobile RemoteConnSnapshot(local) = (%+v, path=%q, ok=%v)", snap.Record, snap.LinkPath, ok)
 	}
 	if !mgr.HasIngressGatewayTarget() {
 		t.Fatal("expected HasIngressGatewayTarget=true when BootstrapStore has a selected gateway")
@@ -1093,63 +1054,6 @@ func TestDeviceSnapshotsAreDeterministicAndDisplaySafe(t *testing.T) {
 	}
 }
 
-func TestAcceptServerStatusReclassifiesSubnetRoutes(t *testing.T) {
-	rt := gateway.NewRuntime()
-	p := prefs.Default()
-	host := &stubGatewayHost{}
-	mgr := gateway.NewManager(gateway.ManagerConfig{
-		RT:    &rt,
-		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostID: "hostid:self"}},
-		Prefs: &p,
-		Host:  host,
-	})
-	mgr.ApplyHostsListOutput(kongproto.HostsListOutput{
-		Hosts: []kongproto.HostRecord{{
-			ID:        "host:nas",
-			Endpoints: []string{"https://192.168.50.20:8421"},
-		}},
-	})
-	rt.Mu.Lock()
-	rt.Nodes["host:nas"].Routes[0].Active = true
-	rt.Nodes["host:nas"].Routes[0].RTTMs = 18
-	rt.Mu.Unlock()
-
-	snap, ok := mgr.RemoteConnSnapshot("host:nas")
-	if !ok || len(snap.Routes) != 1 {
-		t.Fatalf("initial snapshot = (%v, %d routes), want 1 route", ok, len(snap.Routes))
-	}
-	if snap.Routes[0].Transport != "lan" || snap.Routes[0].SubnetRouted {
-		t.Fatalf("initial route = %+v, want lan without SubnetRouted", snap.Routes[0])
-	}
-
-	revBefore := mgr.StateRev()
-	invBefore := host.invalidateCt
-	mgr.AcceptServerStatus(kongproto.ServerStatus{
-		HostID: "hostid:self",
-		Network: kongproto.NetworkStatus{
-			SubnetRoutes: []string{"192.168.50.0/24"},
-		},
-	})
-
-	snap, ok = mgr.RemoteConnSnapshot("host:nas")
-	if !ok || len(snap.Routes) != 1 {
-		t.Fatalf("updated snapshot = (%v, %d routes), want 1 route", ok, len(snap.Routes))
-	}
-	r := snap.Routes[0]
-	if r.Transport != "tailscale" || !r.SubnetRouted {
-		t.Fatalf("updated route = %+v, want tailscale with SubnetRouted", r)
-	}
-	if !r.Active || r.RTTMs != 18 {
-		t.Fatalf("updated route lost live state: %+v", r)
-	}
-	if mgr.StateRev() == revBefore {
-		t.Fatal("AcceptServerStatus did not bump StateRev after SubnetRoutes changed")
-	}
-	if host.invalidateCt <= invBefore {
-		t.Fatal("AcceptServerStatus did not invalidate windows after SubnetRoutes changed")
-	}
-}
-
 func TestApplyBootstrapAndMeshNodesIngestsAccountLimits(t *testing.T) {
 	rt := gateway.NewRuntime()
 	p := prefs.Default()
@@ -1204,7 +1108,7 @@ func TestApplyBootstrapAndMeshNodesIngestsAccountLimits(t *testing.T) {
 	}
 }
 
-func TestAcceptServerStatusPreservesRelayURLAndMirrorsFixedRelay(t *testing.T) {
+func TestAcceptServerStatusMirrorsFixedRelay(t *testing.T) {
 	rt := gateway.NewRuntime()
 	p := prefs.Default()
 	host := &stubGatewayHost{desktop: true}
@@ -1218,24 +1122,17 @@ func TestAcceptServerStatusPreservesRelayURLAndMirrorsFixedRelay(t *testing.T) {
 		Host:  host,
 	})
 
-	const (
-		relaySecret = "kong-relay://tok@relay.example:8443"
-		fixedIroh   = "https://relay-a.example:7842/"
-	)
+	const fixedIroh = "https://relay-a.example:7842/"
 	mgr.AcceptServerStatus(kongproto.ServerStatus{
 		HostID: "hostid:self",
 		Settings: kongproto.ServerSettings{
 			Hostname:          "studio",
-			RelayURL:          relaySecret,
 			IrohFixedRelayURL: fixedIroh,
 		},
 	})
 
 	if p.Network.IrohFixedRelayURL != fixedIroh {
 		t.Fatalf("p.Network.IrohFixedRelayURL = %q, want %q", p.Network.IrohFixedRelayURL, fixedIroh)
-	}
-	if srv.PrefsSync.Draft.RelayURL != relaySecret {
-		t.Fatalf("Draft.RelayURL = %q, want %q", srv.PrefsSync.Draft.RelayURL, relaySecret)
 	}
 	if srv.PrefsSync.Draft.IrohFixedRelayURL != fixedIroh {
 		t.Fatalf("Draft.IrohFixedRelayURL = %q, want %q", srv.PrefsSync.Draft.IrohFixedRelayURL, fixedIroh)
@@ -1246,7 +1143,9 @@ func TestAcceptServerStatusPreservesRelayURLAndMirrorsFixedRelay(t *testing.T) {
 	}
 }
 
-func TestApplyHostsListOutputNotifiesRemoteDesktopOnPolicyChange(t *testing.T) {
+// A peer's link state and path reach its connection snapshot, and a path
+// change (direct to relay) bumps the state revision so its badge redraws.
+func TestApplyMeshNodesSnapshotCarriesLinkPath(t *testing.T) {
 	rt := gateway.NewRuntime()
 	p := prefs.Default()
 	host := &stubGatewayHost{desktop: true}
@@ -1256,106 +1155,30 @@ func TestApplyHostsListOutputNotifiesRemoteDesktopOnPolicyChange(t *testing.T) {
 		Prefs: &p,
 		Host:  host,
 	})
-
-	baseHost := kongproto.HostRecord{
+	node := kongrpc.MeshNodeSummary{
 		ID:        "host:peer-1",
 		HostID:    "hostid:peer-1",
 		Label:     "Peer 1",
-		Endpoints: []string{"https://100.64.0.3:8421"},
-		RoutePolicy: kongproto.HostRoutePolicy{
-			Mode: kongproto.HostRouteModeAuto,
-		},
-		P2PPolicy: kongproto.HostP2PPolicy{
-			Mode: kongproto.HostP2PRouteModeAuto,
-		},
+		Online:    true,
+		LinkState: "up",
+		LinkPath:  "direct",
+		RTTMs:     12,
+	}
+	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{node})
+	snap, ok := mgr.RemoteConnSnapshot("host:peer-1")
+	if !ok || !snap.Connected || snap.LinkState != "up" || snap.LinkPath != "direct" || snap.RttMs != 12 {
+		t.Fatalf("snapshot = (%+v, ok=%v), want an up direct link", snap, ok)
 	}
 
-	// Initial load must not fire change notifications.
-	mgr.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: []kongproto.HostRecord{baseHost}})
-	if len(host.policyChanges) != 0 {
-		t.Fatalf("initial ApplyHostsListOutput fired %d policy changes, want 0", len(host.policyChanges))
+	rev := mgr.StateRev()
+	node.LinkPath = "relay"
+	node.LinkLossPermille = 40
+	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{node})
+	snap, _ = mgr.RemoteConnSnapshot("host:peer-1")
+	if snap.LinkPath != "relay" || snap.LinkLossPermille != 40 {
+		t.Fatalf("snapshot after path change = %+v, want relay with loss", snap)
 	}
-
-	// Switching RoutePolicy to fixed P2P notifies Remote Desktop once.
-	fixedP2P := baseHost
-	fixedP2P.RoutePolicy = kongproto.HostRoutePolicy{Mode: kongproto.HostRouteModeFixed, Channel: kongproto.HostRouteChannelP2P}
-	mgr.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: []kongproto.HostRecord{fixedP2P}})
-	if len(host.policyChanges) != 1 {
-		t.Fatalf("expected 1 policy change after switching to fixed P2P, got %d", len(host.policyChanges))
-	}
-	ch1 := host.policyChanges[0]
-	if ch1.recordID != "host:peer-1" || ch1.hostID != "hostid:peer-1" ||
-		ch1.prevRoute.FixedChannel() != "" || ch1.nextRoute.FixedChannel() != kongproto.HostRouteChannelP2P {
-		t.Fatalf("unexpected first policy change: %+v", ch1)
-	}
-
-	// Echoed hosts_changed with identical policies must not fire duplicates.
-	mgr.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: []kongproto.HostRecord{fixedP2P}})
-	if len(host.policyChanges) != 1 {
-		t.Fatalf("identical ApplyHostsListOutput fired duplicate notification: got %d", len(host.policyChanges))
-	}
-
-	// Changing P2PPolicy while staying fixed on P2P notifies again.
-	relayOnly := fixedP2P
-	relayOnly.P2PPolicy = kongproto.HostP2PPolicy{Mode: kongproto.HostP2PRouteModeRelayOnly, RelayURL: "https://relay.example:7842"}
-	mgr.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: []kongproto.HostRecord{relayOnly}})
-	if len(host.policyChanges) != 2 {
-		t.Fatalf("expected 2 policy changes after P2PPolicy update, got %d", len(host.policyChanges))
-	}
-	if !host.policyChanges[1].nextP2P.RelayOnly() {
-		t.Fatalf("expected second policy change to record relay_only, got %+v", host.policyChanges[1])
-	}
-}
-
-func TestApplyMeshNodesSnapshotNotifiesRemoteDesktopOnActiveRouteSwitch(t *testing.T) {
-	rt := gateway.NewRuntime()
-	p := prefs.Default()
-	host := &stubGatewayHost{desktop: true}
-	mgr := gateway.NewManager(gateway.ManagerConfig{
-		RT:    &rt,
-		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostID: "hostid:self"}},
-		Prefs: &p,
-		Host:  host,
-	})
-
-	p2pEP := "p2p://" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{{
-		ID:             "host:peer-1",
-		HostID:         "hostid:peer-1",
-		Label:          "Peer 1",
-		Online:         true,
-		ActiveRoute:    "tailscale",
-		ActiveEndpoint: "https://100.64.0.3:8421",
-	}})
-	if len(host.routeSwitches) != 0 {
-		t.Fatalf("initial connect fired route switches: %+v", host.routeSwitches)
-	}
-
-	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{{
-		ID:             "host:peer-1",
-		HostID:         "hostid:peer-1",
-		Label:          "Peer 1",
-		Online:         true,
-		ActiveRoute:    "tailscale",
-		ActiveEndpoint: "https://100.64.0.3:8421",
-	}})
-	if len(host.routeSwitches) != 0 {
-		t.Fatalf("unchanged route fired route switches: %+v", host.routeSwitches)
-	}
-
-	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{{
-		ID:             "host:peer-1",
-		HostID:         "hostid:peer-1",
-		Label:          "Peer 1",
-		Online:         true,
-		ActiveRoute:    "p2p",
-		ActiveEndpoint: p2pEP,
-	}})
-	if len(host.routeSwitches) != 1 {
-		t.Fatalf("expected 1 route switch notification, got %+v", host.routeSwitches)
-	}
-	sw := host.routeSwitches[0]
-	if sw.recordID != "host:peer-1" || sw.hostID != "hostid:peer-1" || sw.activeChannel != "p2p" || sw.activeEndpoint != p2pEP {
-		t.Fatalf("unexpected route switch: %+v", sw)
+	if mgr.StateRev() == rev {
+		t.Fatal("a link path change did not bump the state revision")
 	}
 }

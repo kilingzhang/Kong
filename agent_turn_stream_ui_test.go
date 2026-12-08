@@ -1,7 +1,6 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"bytes"
 	"context"
 	"image"
@@ -10,6 +9,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
+	chat "kong/internal/ui/chat"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1075,11 +1075,11 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 	a.gw.Mu.Lock()
 	a.gw.Hosts = []kongproto.HostRecord{rec}
 	a.gw.Nodes["gpu-box"] = &meshNodeState{ServerConnState: serverConnState{
-		Record:        rec,
-		Client:        remoteClient,
-		Connected:     true,
-		TransportKind: "ssh",
-		Status:        remoteStatus,
+		Record:    rec,
+		Client:    remoteClient,
+		Connected: true,
+		LinkPath:  "ssh",
+		Status:    remoteStatus,
 	}}
 	a.gw.Mu.Unlock()
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -630,7 +631,7 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 				ID:        "mac-studio",
 				HostID:    "host:mac-studio",
 				Label:     "Mac Studio",
-				Endpoints: []string{"https://mac-studio.tail.ts.net:9480"},
+				Endpoints: []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("5a", 32))},
 				Card: &kongproto.NodeCard{
 					Platform: "macOS",
 					Hardware: &kongproto.DeviceHardware{
@@ -644,7 +645,7 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	a.gw.Mu.Lock()
 	if st := a.gw.Nodes["mac-studio"]; st != nil {
 		st.Connected = true
-		st.TransportKind = "p2p"
+		st.LinkPath = "direct"
 	}
 	a.gw.Mu.Unlock()
 	a.gwMgr().RecordServerAgentIndex("mac-studio", agentproto.IndexSnapshot{
@@ -670,7 +671,7 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	for _, expected := range []string{
 		"Mac Studio",
 		"macOS · Apple M4 Max · 64 GB",
-		kit.TransportBadgeText(tx, "p2p"),
+		kit.TransportBadgeText(tx, "direct"),
 		tx.MobileNodesRunningCountFmt(1),
 		tx.MobileNodesInPiP(),
 	} {
@@ -735,7 +736,7 @@ func TestMobileHomeTabsNewTaskSheetOpensNewSession(t *testing.T) {
 				ID:        "mac-studio",
 				HostID:    "host:mac-studio",
 				Label:     "Mac Studio",
-				Endpoints: []string{"https://mac-studio.tail.ts.net:9480"},
+				Endpoints: []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("5a", 32))},
 			},
 		},
 	})

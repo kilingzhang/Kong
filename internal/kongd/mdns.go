@@ -26,7 +26,6 @@ const (
 type MDNSAdvertisement struct {
 	HostID          string
 	Label           string
-	TLSFingerprint  string
 	IrohEndpointID  string
 	IrohDirectAddrs []string
 	Port            int
@@ -157,9 +156,6 @@ func buildMDNSResponseWithTTL(adv MDNSAdvertisement, ips []net.IP, ttl uint32) (
 	}
 	if lbl := strings.TrimSpace(adv.Label); lbl != "" {
 		txts = append(txts, "lbl="+truncateUTF8Bytes(lbl, 120))
-	}
-	if fp, ok := kongproto.NormalizeTLSFingerprint(adv.TLSFingerprint); ok {
-		txts = append(txts, "fp="+fp)
 	}
 	if iid := strings.ToLower(strings.TrimSpace(adv.IrohEndpointID)); kongproto.IsIrohEndpointID(iid) {
 		txts = append(txts, "iid="+iid)
@@ -411,10 +407,11 @@ func aggregateDiscoveredLANHosts(
 			lbl = strings.TrimSuffix(inst, "."+mdnsServiceName)
 			lbl = strings.TrimSuffix(lbl, ".")
 		}
-		fp, _ := kongproto.NormalizeTLSFingerprint(kv["fp"])
+		// A device is reached by its key; an announcement without one
+		// cannot be linked to.
 		iid := strings.ToLower(strings.TrimSpace(kv["iid"]))
 		if !kongproto.IsIrohEndpointID(iid) {
-			iid = ""
+			continue
 		}
 		var ida []string
 		if rawIDA := strings.TrimSpace(kv["ida"]); rawIDA != "" {
@@ -434,7 +431,7 @@ func aggregateDiscoveredLANHosts(
 			rec = &kongproto.DiscoveredHost{
 				HostID:          hid,
 				Label:           lbl,
-				TLSFingerprint:  fp,
+				Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(iid)},
 				IrohEndpointID:  iid,
 				IrohDirectAddrs: ida,
 				Source:          "lan",
@@ -445,23 +442,18 @@ func aggregateDiscoveredLANHosts(
 			if rec.Label == "" && lbl != "" {
 				rec.Label = lbl
 			}
-			if rec.TLSFingerprint == "" && fp != "" {
-				rec.TLSFingerprint = fp
-			}
-			if rec.IrohEndpointID == "" && iid != "" {
+			if rec.IrohEndpointID == "" {
 				rec.IrohEndpointID = iid
 			}
 			for _, addr := range ida {
 				rec.IrohDirectAddrs = kongproto.AppendUniqueString(rec.IrohDirectAddrs, addr)
 			}
 		}
+		// The announced port is the link's UDP port on each address.
 		for _, ip := range ips {
-			ep := "https://" + net.JoinHostPort(ip, strconv.Itoa(port))
-			rec.Endpoints = kongproto.AppendUniqueString(rec.Endpoints, ep)
+			rec.IrohDirectAddrs = kongproto.AppendUniqueString(rec.IrohDirectAddrs, net.JoinHostPort(ip, strconv.Itoa(port)))
 		}
-		if iid != "" {
-			rec.Endpoints = kongproto.AppendUniqueString(rec.Endpoints, kongproto.FormatIrohP2PEndpoint(iid))
-		}
+		rec.Endpoints = kongproto.AppendUniqueString(rec.Endpoints, kongproto.FormatIrohP2PEndpoint(rec.IrohEndpointID))
 	}
 
 	out := make([]kongproto.DiscoveredHost, 0, len(byKey))

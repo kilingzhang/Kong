@@ -165,7 +165,7 @@
   "contentWidthFull": "铺满",
   "connMonitorTitle": "设备连接监控",
   "connMonitorButton": "连接详情",
-  "connMonitorOpenTooltip": "查看双线路由、实时网速与累计流量",
+  "connMonitorOpenTooltip": "查看每台设备的连接、路径、实时网速与累计流量",
   "connMonitorRefresh": "刷新",
   "connMonitorOpenP2PDiag": "P2P 诊断",
   "connMonitorSummaryTopology": "连接路径",
@@ -189,12 +189,10 @@
     }
   },
   "connMonitorEmptyTitle": "暂无设备连接",
-  "connMonitorEmptyDetail": "在设置 → 设备中添加或配对其他设备后，即可在此查看直连/中继状态、实时网速与总流量。",
+  "connMonitorEmptyDetail": "在设置 → 设备中添加或配对其他设备后，即可在此查看连接路径、实时网速与总流量。",
   "connMonitorIngressTitle": "本机 → 网关",
-  "connMonitorDirOutbound": "去程控制",
-  "connMonitorDirInbound": "回程控制",
-  "connMonitorDirBidirectional": "双向复用 QUIC",
   "connMonitorDirMedia": "远程桌面",
+  "connMonitorDirLink": "连接",
   "connMonitorNotConnected": "未连接",
   "connMonitorRelayViaFmt": "经由 {relay}",
   "@connMonitorRelayViaFmt": {
@@ -214,14 +212,6 @@
   },
   "connMonitorStandbyRelayFmt": "信令中继 {relay}",
   "@connMonitorStandbyRelayFmt": {
-    "placeholders": {
-      "relay": {
-        "type": "String"
-      }
-    }
-  },
-  "connMonitorStandbyDERPFmt": "备用 DERP {relay}",
-  "@connMonitorStandbyDERPFmt": {
     "placeholders": {
       "relay": {
         "type": "String"
@@ -1939,10 +1929,8 @@
   "remoteMobileEndpointsHint": "粘贴 Kong 配对链接，或输入 HTTPS、WSS、HTTP、WS 或 TCP 地址。",
   "remoteMobileInvalidEndpoint": "请输入有效的网络地址，或只填写一个 Kong 配对链接。",
   "remoteMobilePairingRejected": "设备拒绝了配对链接。请在「设备与网络」设置中生成新链接并重试。",
-  "remoteMobileInsecureEndpointWarning": "此地址会以明文传输凭据和数据。在不受信任的网络上请使用 HTTPS 或 WSS。",
   "remoteAddEndpoint": "添加地址",
   "remoteMoveUp": "上移",
-  "remoteInsecureEndpointWarning": "当前地址在非本地网络上未加密传输，建议使用 ssh:// 或 https://（Tailscale）以保护凭据与通信数据。",
   "remoteFieldSSHAgent": "SSH 密钥代理",
   "remoteSSHAgentDefault": "系统默认",
   "remoteSSHAgentCustom": "自定义套接字路径…",
@@ -2007,14 +1995,6 @@
   "serverTailscaleWaitingApprovalDetail": "请在 Tailscale 管理后台批准此设备。",
   "serverTailscaleSigningOutTitle": "正在退出 Tailscale 登录…",
   "serverTailscaleSigningOutDetail": "正在移除此 Mac 保存的 Tailscale 登录信息。",
-  "serverAddrWaitingServer": "等待 Kong 服务器启动。",
-  "serverAddrSignInFirst": "登录 Tailscale 后即可开始提供服务。",
-  "serverAddrNotServing": "未通过 Tailscale 提供服务。",
-  "serverAddrWaitingCert": "正在等待 HTTPS 证书…",
-  "serverAddrMagicDNSDisabled": "请在 Tailnet DNS 设置中开启 MagicDNS 和 HTTPS 证书。",
-  "serverOpenDNSSettings": "打开 DNS 设置",
-  "serverRetryServe": "重试",
-  "serverRetryServeTooltip": "重试通过 Tailscale 提供服务",
   "serverRestrictAccountDetail": "仅允许你的账户访问，或允许同一 Tailnet 成员连接。",
   "serverRestrictVerifyOwner": "Kong 将校验调用方是否登录了你的 Tailscale 账户。",
   "serverRestrictVerifyLoginFmt": "Kong 将校验调用方是否以 {login} 身份登录。",
@@ -2312,6 +2292,7 @@
   "usageLimitsWindowCredit": "月度信用额度",
   "usageLimitsResetsLabel": "重置时间",
   "usageHostNeedsUpdate": "请更新该主机上的 Kong 服务以查看用量。",
+  "ingressNeedsKongUpdate": "请更新这台电脑上的 Kong 后再连接。",
   "usageLimitsPlanLabel": "订阅方案",
   "usageLimitsHostLabel": "主机",
   "usageLimitsAccountLabel": "账号",
@@ -2449,16 +2430,6 @@
   "terminalKeyColsFit": "适应",
   "terminalKeyDismissKB": "收起",
   "serverThisMacHeading": "本机服务",
-  "serverLANDirect": "局域网直连",
-  "serverLANDirectDetail": "允许同一 Wi-Fi 或有线网内的已配对设备通过指纹验证的 TLS 直连",
-  "serverLANListening": "监听地址：{addresses}",
-  "@serverLANListening": {
-    "placeholders": {
-      "addresses": {
-        "type": "String"
-      }
-    }
-  },
   "serverTailscaleModeLabel": "Tailscale 模式",
   "serverTailscaleModeAuto": "自动",
   "serverTailscaleModeOff": "关闭",
@@ -2505,26 +2476,6 @@
   "discoverConnectDirect": "直接连接",
   "discoverPairWithPIN": "输入配对码…",
   "discoverImportAction": "引入",
-  "discoverImportTitle": "引入设备",
-  "discoverImportDetail": "选择这台设备可以通过哪些方式连接 {host}。地址变化会跟随设备注册自动更新。",
-  "discoverEditMethodsTitle": "连接方式",
-  "discoverEditMethodsDetail": "选择这台设备允许通过哪些已注册线路连接 {host}。",
-  "@discoverEditMethodsDetail": {
-    "placeholders": {
-      "host": {
-        "type": "String"
-      }
-    }
-  },
-  "discoverEditMethodsAction": "保存",
-  "@discoverImportDetail": {
-    "placeholders": {
-      "host": {
-        "type": "String"
-      }
-    }
-  },
-  "discoverImportNoTransport": "至少选择一种可用的连接方式。",
   "discoverBadgeTailscale": "同账号 Tailscale",
   "discoverBadgeLAN": "局域网发现",
   "pinModalTitle": "输入 6 位配对码",
@@ -2540,20 +2491,6 @@
   "pinModalSubmit": "配对并连接",
   "myDevicesHeading": "我的设备",
   "remoteSourceICloud": "iCloud",
-  "remoteConnectionMethods": "连接方式",
-  "remoteRoutesToggle": "线路 ({count})",
-  "@remoteRoutesToggle": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "remoteRouteActive": "当前使用",
-  "remoteRouteTest": "测速",
-  "remoteRouteTesting": "测速中…",
-  "remoteRouteMoveUp": "上移",
-  "remoteRouteMoveDown": "下移",
   "agentSubagentLabel": "子代理",
   "agentSubagentsCount": "{count} 个子代理",
   "agentSubagentStatusSpawning": "启动中",
@@ -3160,32 +3097,10 @@
   },
   "remoteRetry": "重试",
   "remoteStatusWaitingKeychain": "等待 Kong 配对密钥",
-  "remoteTransportLAN": "局域网",
-  "remoteTransportLANDirect": "局域网直连",
-  "remoteTransportP2P": "P2P 直连",
-  "remoteTransportP2PDirect": "P2P 直连",
-  "remoteTransportP2PRelay": "P2P 中继",
+  "remoteTransportDirect": "直连",
   "remoteTransportRelay": "中继",
-  "remoteTransportTailscaleDERPFmt": "Tailscale 经 DERP（{relay}）",
-  "@remoteTransportTailscaleDERPFmt": {
-    "placeholders": {
-      "relay": {
-        "type": "String"
-      }
-    }
-  },
-  "remoteTransportTailscaleSubnet": "Tailscale 子网路由",
-  "remoteTransportTailscaleSubnetDERPFmt": "Tailscale 子网路由 · {relay}",
-  "@remoteTransportTailscaleSubnetDERPFmt": {
-    "placeholders": {
-      "relay": {
-        "type": "String"
-      }
-    }
-  },
-  "remoteTransportTailscaleDirect": "Tailscale 直连",
-  "serverP2PDirect": "跨网直连 (P2P)",
-  "serverP2PDetail": "通过 Iroh 跨网直连（自动由中继升级为 UDP 直连）",
+  "serverDeviceLink": "设备连接",
+  "serverDeviceLinkDetail": "与每台设备保持一条加密连接，自动选择最快的路线：直连、Tailscale 或中继",
   "serverP2PReady": "Iroh 已就绪",
   "serverP2PRelayFmt": "Iroh 已就绪 · {relay}",
   "@serverP2PRelayFmt": {
@@ -4479,40 +4394,7 @@
       }
     }
   },
-  "remoteRouteStandby": "备用",
-  "remoteRoutesTestAll": "全部测速",
-  "remoteRouteCopy": "复制地址",
-  "remoteRouteCopied": "已复制",
-  "remoteRoutePolicyTitle": "连接线路",
-  "remoteRoutePolicyAuto": "自动",
-  "remoteRoutePolicyAutoDetail": "自动选择当前可用的最快线路。",
-  "remoteRoutePolicyFixedFmt": "固定 · {channel}",
-  "@remoteRoutePolicyFixedFmt": {
-    "placeholders": {
-      "channel": {
-        "type": "String"
-      }
-    }
-  },
-  "remoteRoutePolicyFixedHint": "固定（不会自动回退）",
-  "remoteRoutePolicyFixedDetail": "只拨这条线路，关闭自动切换。",
-  "remoteRoutePolicyPin": "固定",
-  "remoteRoutePolicyPinned": "已固定",
-  "remoteRoutePolicyPinTooltip": "这台设备始终使用这条线路",
-  "remoteChannelSkipFixedOther": "已固定到其他线路",
-  "remoteP2PPolicyTitle": "P2P 路径",
-  "remoteP2PPolicyAuto": "自动（优先直连）",
-  "remoteP2PRelayPeerDetail": "对端当前中继",
-  "remoteP2PRelayNeedsPeer": "需对端同时启用此中继",
-  "remoteP2PRelayNone": "对端尚未公布中继",
   "remoteStatusAuthFailed": "认证失败，需重新配对",
-  "remoteChannelSkipDisabledOnPeer": "对端未开启",
-  "remoteChannelSkipNoLocalLAN": "无局域网连接",
-  "remoteChannelSkipLANPathCooldown": "当前网络已跳过",
-  "remoteChannelSkipLocalTailscaleOff": "本机未开启 Tailscale",
-  "remoteChannelSkipMissingRelaySecret": "缺少中继凭证",
-  "remoteChannelSkipClientUnsupported": "当前设备不支持",
-  "remoteChannelSkipNoNetwork": "无网络连接",
   "workspaceToggleChangesHiddenTooltip": "切换右侧面板（{count} 个已隐藏标签页）",
   "rpTabReopenClosed": "重新打开关闭的标签页",
   "schedTaskDeliveriesSearchLabel": "筛选投递记录",

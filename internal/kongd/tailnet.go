@@ -13,10 +13,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
@@ -26,33 +24,26 @@ import (
 
 // tailnetService owns Kong's tailnet lifecycle (auto-adopted host tailscaled or built-in tsnet).
 type tailnetService struct {
-	listen          func(*tsnet.Server) (net.Listener, error)
-	probeHTTPClient *http.Client
-	probePorts      []int
-	mu              sync.Mutex
-	owner           *Server
-	node            *tsnet.Server
-	client          *local.Client
-	settings        kongproto.ServerSettings
-	lastStatus      *ipnstate.Status
-	lastStatusAt    time.Time
-	lastMode        string
-	cancel          context.CancelFunc
-	done            chan struct{}
-	listener        net.Listener
-	httpServer      *http.Server
-	closed          bool
-	directKick      atomic.Bool
-	peerSnapKey     string
-	peerOnline      map[string]bool
+	// introClient replaces the client that reaches other devices'
+	// introduction services, in tests.
+	introClient  *http.Client
+	mu           sync.Mutex
+	owner        *Server
+	road         *tailnetRoad
+	node         *tsnet.Server
+	client       *local.Client
+	settings     kongproto.ServerSettings
+	lastStatus   *ipnstate.Status
+	lastStatusAt time.Time
+	lastMode     string
+	cancel       context.CancelFunc
+	done         chan struct{}
+	closed       bool
+	peerSnapKey  string
+	peerOnline   map[string]bool
 }
 
-const (
-	tailnetProbeAttemptTimeout = 2500 * time.Millisecond
-	tailnetProbeDialTimeout    = 2 * time.Second
-	tailnetProbeStagger        = 200 * time.Millisecond
-	smallMTUCacheTTL           = 60 * time.Second
-)
+const smallMTUCacheTTL = 60 * time.Second
 
 var (
 	smallMTUCacheMu    sync.Mutex
@@ -93,21 +84,14 @@ func hasSavedTailnetState(serverDir, controlURL string) bool {
 	return err == nil && !info.IsDir() && info.Size() > 0
 }
 
-func newTailnetService(s *Server) *tailnetService { return &tailnetService{owner: s} }
+func newTailnetService(s *Server) *tailnetService {
+	return &tailnetService{owner: s, road: newTailnetRoad(s)}
+}
 
 func tailscaleSupportedOnBuild() bool { return true }
 
 func (t *tailnetService) publish(v kongproto.NetworkStatus) {
-	directPort := 0
-	if t.owner.transports.direct != nil {
-		directPort = t.owner.transports.direct.Port()
-	}
 	t.owner.mu.Lock()
-	if t.owner.transports.direct != nil {
-		v.TLSFingerprint = t.owner.network.TLSFingerprint
-		v.LANAddresses = t.owner.network.LANAddresses
-	}
-	v.P2PEnabled = t.owner.network.P2PEnabled
 	v.P2PAddresses = t.owner.network.P2PAddresses
 	v.IrohEndpointID = t.owner.network.IrohEndpointID
 	v.IrohRelayURL = t.owner.network.IrohRelayURL
@@ -116,14 +100,7 @@ func (t *tailnetService) publish(v kongproto.NetworkStatus) {
 	v.IrohFakeIPTUN = t.owner.network.IrohFakeIPTUN
 	v.IrohRelayConnected = t.owner.network.IrohRelayConnected
 	v.IrohRelayError = t.owner.network.IrohRelayError
-	v.RelayState = t.owner.network.RelayState
-	v.RelayError = t.owner.network.RelayError
-	if v.Address == "" {
-		v.Address = primaryRemoteAddress(v)
-	}
-	needDirectKick := v.ActiveTailscaleMode == "tailscaled" && v.State == "connected" &&
-		t.owner.transports.direct != nil && directPort == 0 &&
-		(t.owner.cfg.DirectListenAddr != "" || !meshconn.IsTestBinary())
+	v.Address = primaryRemoteAddress(v)
 	prevConnected := t.owner.network.State == "connected"
 	settingsNormalized := false
 	var normalizedSettings kongproto.ServerSettings
@@ -142,24 +119,17 @@ func (t *tailnetService) publish(v kongproto.NetworkStatus) {
 	if settingsNormalized {
 		t.owner.broadcastAllLocked("server_settings_changed", t.owner.statusLocked(nil))
 	}
-	peerHubRef := t.owner.transports.peerHub
 	t.owner.mu.Unlock()
 	if settingsNormalized {
 		go func(next kongproto.ServerSettings) {
 			_, _, _ = t.owner.saveNetworkSettings(next)
 		}(normalizedSettings)
 	}
-	if prevConnected != (v.State == "connected") && peerHubRef != nil {
-		go peerHubRef.NotifyNetworkChanged()
+	if prevConnected != (v.State == "connected") {
+		go t.owner.transports.links.NetworkChanged()
 	}
 	if !prevConnected && v.State == "connected" {
 		t.owner.wakeTailscaleAutoMesh()
-	}
-	if needDirectKick && t.directKick.CompareAndSwap(false, true) {
-		go func() {
-			t.owner.reconcileDirectAndAddresses()
-			_ = t.RefreshAddresses()
-		}()
 	}
 }
 
@@ -317,15 +287,7 @@ func (t *tailnetService) EmbeddedDialFunc() func(ctx context.Context, network, a
 }
 
 func (t *tailnetService) stopServingLocked() {
-	if t.httpServer != nil {
-		_ = t.httpServer.Close()
-		t.httpServer = nil
-	}
-	// Serve may not have registered the listener when Close runs.
-	if t.listener != nil {
-		_ = t.listener.Close()
-		t.listener = nil
-	}
+	t.road.stop()
 }
 
 func (t *tailnetService) stopLocked() {
@@ -451,7 +413,6 @@ func (t *tailnetService) Apply(ctx context.Context, v kongproto.ServerSettings) 
 		if !v.Serve {
 			t.owner.mu.Lock()
 			n := t.owner.network
-			n.Address = ""
 			t.owner.mu.Unlock()
 			t.publish(n)
 			t.stopServingLocked()
@@ -491,35 +452,16 @@ func (t *tailnetService) Apply(ctx context.Context, v kongproto.ServerSettings) 
 	return nil
 }
 
-func (t *tailnetService) buildTailscaleAddresses(st *ipnstate.Status, includeDirectPortIPs bool) []string {
-	if st == nil || !t.settings.Serve || st.BackendState != "Running" {
+// serveRoadLocked puts the tailnet road on this device's tailnet addresses
+// while the tailnet runs and serving on it is on, and reports the road's
+// addresses.
+func (t *tailnetService) serveRoadLocked(st *ipnstate.Status, node *tsnet.Server) []string {
+	if st == nil || st.Self == nil || !t.settings.Serve || st.BackendState != "Running" {
+		t.road.stop()
 		return nil
 	}
-	var addrs []string
-	if includeDirectPortIPs {
-		directPort := 0
-		if t.owner != nil && t.owner.transports.direct != nil {
-			directPort = t.owner.transports.direct.Port()
-		}
-		if directPort > 0 && st.Self != nil {
-			for _, ip := range st.Self.TailscaleIPs {
-				if ip.IsValid() && ip.Is4() {
-					addrs = kongproto.AppendUniqueString(addrs, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(directPort)))
-				}
-			}
-			for _, ip := range st.Self.TailscaleIPs {
-				if ip.IsValid() && ip.Is6() {
-					addrs = kongproto.AppendUniqueString(addrs, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(directPort)))
-				}
-			}
-		}
-	}
-	for _, cd := range st.CertDomains {
-		if d := strings.TrimSpace(cd); d != "" {
-			addrs = kongproto.AppendUniqueString(addrs, "https://"+d)
-		}
-	}
-	return addrs
+	t.road.apply(node, st.Self.TailscaleIPs)
+	return tailnetLinkAddrs(st.Self.TailscaleIPs)
 }
 
 func (t *tailnetService) reconcileHostTailscaledLocked(st *ipnstate.Status, mode string) kongproto.NetworkStatus {
@@ -532,29 +474,12 @@ func (t *tailnetService) reconcileHostTailscaledLocked(st *ipnstate.Status, mode
 		n.State = "signed-out"
 		n.SignedIn = false
 		n.ActiveTailscaleMode = "auto"
+		t.road.stop()
 		return n
 	} else {
 		n.ActiveTailscaleMode = "tailscaled"
 	}
-	if !t.settings.Serve || st.BackendState != "Running" {
-		return n
-	}
-	n.TailscaleAddresses = t.buildTailscaleAddresses(st, true)
-	if len(n.TailscaleAddresses) == 0 && n.DNSName != "" && t.owner != nil {
-		t.owner.mu.Lock()
-		for _, ln := range t.owner.listeners {
-			if ln.Transport == "tailnet" && len(ln.Addresses) > 0 {
-				if _, port, err := net.SplitHostPort(ln.Addresses[0]); err == nil && port != "" {
-					n.Address = "http://" + n.DNSName + ":" + port
-					break
-				}
-			}
-		}
-		t.owner.mu.Unlock()
-	}
-	if len(n.TailscaleAddresses) > 0 {
-		n.Address = n.TailscaleAddresses[0]
-	}
+	n.TailscaleAddresses = t.serveRoadLocked(st, nil)
 	return n
 }
 

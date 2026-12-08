@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"kong/internal/kongproto"
 	"sort"
 	"strings"
@@ -228,7 +229,49 @@ func (m *tailscaleMeshSync) syncOnce(ctx context.Context) (error, bool) {
 	if changed {
 		s.broadcastHostsChanged(listOut)
 	}
+	if err := s.ensureTailnetTokens(ctx); err != nil {
+		return err, true
+	}
 	return nil, false
+}
+
+// ensureTailnetTokens asks every tailnet-introduced device this server has
+// no working token for to issue one.
+func (s *Server) ensureTailnetTokens(ctx context.Context) error {
+	out, err := s.transports.hosts.list(true)
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, rec := range out.Hosts {
+		if !isTailscaleAutoMeshRecord(rec) || (strings.TrimSpace(rec.Token) != "" && !rec.AuthFailed) {
+			continue
+		}
+		if _, err := s.refreshTailnetToken(ctx, rec); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// refreshTailnetToken asks a tailnet-introduced device for a new token over
+// its tailnet road and stores it.
+func (s *Server) refreshTailnetToken(ctx context.Context, rec kongproto.HostRecord) (string, error) {
+	if s.transports.tailnet == nil || rec.Card == nil {
+		return "", errors.New("the device has no tailnet road")
+	}
+	addrs := rec.Card.Channels.Tailscale.LinkAddrs()
+	if len(addrs) == 0 {
+		return "", errors.New("the device has no tailnet road")
+	}
+	tok, err := s.transports.tailnet.RequestToken(ctx, addrs)
+	if err != nil {
+		return "", fmt.Errorf("token from %s: %w", rec.Label, err)
+	}
+	if changed, listOut := s.transports.hosts.applyTailnetToken(rec.HostID, tok); changed {
+		s.broadcastHostsChanged(listOut)
+	}
+	return tok, nil
 }
 
 func (s *Server) startTailscaleAutoMesh(ctx context.Context) {
@@ -384,30 +427,4 @@ func (s *Server) resetTailscaleOptOuts() {
 	s.meshOptOut.tsOptOutLoaded = true
 	s.meshOptOut.tsOptOut = make(map[string]bool)
 	s.persistTailscaleOptOutsLocked()
-}
-
-func (s *Server) maybeWakeTailscaleAutoMeshForInboundPeer(p kongproto.Principal, info *kongproto.ClientSelfInfo) {
-	if s == nil || info == nil || p.Admission != kongproto.AdmissionTailscale {
-		return
-	}
-	if !strings.EqualFold(strings.TrimSpace(info.Kind), "mesh_peer") {
-		return
-	}
-	peerHostID := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(info.Label), "kongd-peer:"))
-	if peerHostID == "" || strings.EqualFold(peerHostID, strings.TrimSpace(s.hostID)) {
-		return
-	}
-	if optOut := s.tailscaleOptOutSet(); optOut[strings.ToLower(peerHostID)] {
-		return
-	}
-	if s.transports.hosts != nil {
-		if out, err := s.transports.hosts.list(false); err == nil {
-			for _, rec := range out.Hosts {
-				if strings.EqualFold(strings.TrimSpace(rec.HostID), peerHostID) {
-					return
-				}
-			}
-		}
-	}
-	s.wakeTailscaleAutoMesh()
 }

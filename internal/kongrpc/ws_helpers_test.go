@@ -241,14 +241,14 @@ func TestClientLinkStats(t *testing.T) {
 	<-done
 
 	cli := &Client{
-		endpoint: "tailnet://mac-studio",
+		endpoint: "unix:///tmp/kong.sock",
 		ws:       cWS,
 	}
 	cli.connectedAtUnix.Store(1700000123000)
 
 	// Zero socket counters fall back to WSConn wire bytes.
 	st := cli.LinkStats()
-	if st.Transport != "tailscale" || st.ConnectedAtMs != 1700000123000 {
+	if st.Transport != "local" || st.ConnectedAtMs != 1700000123000 {
 		t.Fatalf("unexpected LinkStats metadata: %+v", st)
 	}
 	if st.TxBytes != 10 { // 2 + 4 + 4

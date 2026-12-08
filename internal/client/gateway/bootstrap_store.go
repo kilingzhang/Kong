@@ -9,13 +9,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo"
 
 	"kong/internal/applecloud"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
 )
@@ -32,20 +30,18 @@ type BootstrapSecretStore interface {
 	Delete(account string) error
 }
 
-// BootstrapGateway holds minimal dial coordinates + NodeCard for one mobile ingress Kong Server.
+// BootstrapGateway is one computer the phone can use as its ingress: its
+// device endpoint (p2p://<device key>), the roads to it, and its card.
 type BootstrapGateway struct {
 	ID                string                      `json:"id"`
 	HostID            string                      `json:"host_id,omitempty"`
 	Label             string                      `json:"label,omitempty"`
 	Endpoints         []string                    `json:"endpoints,omitempty"`
-	TLSFingerprint    string                      `json:"tls_fingerprint,omitempty"`
 	IrohRelayURL      string                      `json:"iroh_relay_url,omitempty"`
 	IrohDirectAddrs   []string                    `json:"iroh_direct_addrs,omitempty"`
 	Card              *kongproto.NodeCard         `json:"card,omitempty"`
 	Source            string                      `json:"source,omitempty"` // "paired" | "icloud" | "manual"
 	Preferred         bool                        `json:"preferred,omitempty"`
-	RoutePolicy       kongproto.HostRoutePolicy   `json:"route_policy,omitempty"`
-	P2PPolicy         kongproto.HostP2PPolicy     `json:"p2p_policy,omitempty"`
 	AuthFailed        bool                        `json:"auth_failed,omitempty"`
 	AuthError         string                      `json:"auth_error,omitempty"`
 	LastConnected     int64                       `json:"last_connected_ms,omitempty"`
@@ -53,7 +49,34 @@ type BootstrapGateway struct {
 	AppleShareAddr    string                      `json:"apple_share_addr,omitempty"`
 	AppleShareUser    string                      `json:"apple_share_user,omitempty"`
 	Token             string                      `json:"-"` // stored in OS Keychain
-	RelayURL          string                      `json:"-"` // stored in OS Keychain alongside Token
+}
+
+// bootstrapGatewaysVersion is the file format: version 3 keeps only device
+// endpoints and no relay secret.
+const bootstrapGatewaysVersion = 3
+
+// bootstrapGatewayCard is the card to reach a gateway by: its own, or one
+// made from its device endpoint and roads.
+func bootstrapGatewayCard(gw BootstrapGateway) kongproto.NodeCard {
+	return kongproto.NodeCardFromHostRecord(kongproto.HostRecord{
+		Card:            gw.Card,
+		HostID:          gw.HostID,
+		Label:           gw.Label,
+		Endpoints:       gw.Endpoints,
+		IrohRelayURL:    gw.IrohRelayURL,
+		IrohDirectAddrs: gw.IrohDirectAddrs,
+	})
+}
+
+// bootstrapGatewayKey is the gateway's device key.
+func bootstrapGatewayKey(gw BootstrapGateway) (string, bool) {
+	key := bootstrapGatewayCard(gw).DeviceKey()
+	return key, key != ""
+}
+
+// bootstrapGatewayDevice is the device a gateway is reached as.
+func bootstrapGatewayDevice(gw BootstrapGateway) (meshconn.Device, bool) {
+	return meshconn.DeviceFromCard(bootstrapGatewayCard(gw))
 }
 
 type bootstrapGatewaysFile struct {
@@ -65,8 +88,8 @@ type bootstrapGatewaysFile struct {
 	Gateways            []BootstrapGateway `json:"gateways,omitempty"`
 }
 
-// BootstrapGatewayStore persists mobile ingress gateway coordinates to
-// bootstrap_gateways.json and bearer/relay secrets to the OS Keychain.
+// BootstrapGatewayStore persists mobile ingress gateways to
+// bootstrap_gateways.json and their bearer tokens to the OS Keychain.
 type BootstrapGatewayStore struct {
 	mu                  sync.Mutex
 	path                string
@@ -117,23 +140,33 @@ func (s *BootstrapGatewayStore) Load() error {
 	} else {
 		s.backgroundKeepAlive = nil
 	}
+	migrate := doc.Version < bootstrapGatewaysVersion
 	s.entries = make([]BootstrapGateway, 0, len(doc.Gateways))
 	for _, g := range doc.Gateways {
 		g.ID = strings.TrimSpace(g.ID)
 		if g.ID == "" {
 			continue
 		}
-		g.RoutePolicy = kongproto.NormalizeHostRoutePolicy(g.RoutePolicy)
-		g.P2PPolicy = kongproto.NormalizeHostP2PPolicy(g.P2PPolicy)
+		if migrate {
+			// Gateways are reached by device key alone; the Kong relay
+			// secret has nothing left to serve.
+			g.Endpoints = nil
+			if key, ok := bootstrapGatewayKey(g); ok {
+				g.Endpoints = []string{kongproto.FormatIrohP2PEndpoint(key)}
+			}
+			if s.secrets != nil {
+				_ = s.secrets.Delete(g.ID + ":relay")
+			}
+		}
 		if s.secrets != nil {
 			if tok, err := s.secrets.Get(g.ID); err == nil && len(tok) > 0 {
 				g.Token = strings.TrimSpace(string(tok))
 			}
-			if rel, err := s.secrets.Get(g.ID + ":relay"); err == nil && len(rel) > 0 {
-				g.RelayURL = strings.TrimSpace(string(rel))
-			}
 		}
 		s.entries = append(s.entries, g)
+	}
+	if migrate {
+		return s.saveLocked()
 	}
 	return nil
 }
@@ -246,36 +279,17 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 	if gw.ID == "" {
 		return errors.New("bootstrap gateway id is required")
 	}
-	// Unspecified policies inherit the stored choice; an explicit "auto"
-	// (Mode auto) replaces it. Capture this before normalization fills Mode in.
-	routeUnset := strings.TrimSpace(string(gw.RoutePolicy.Mode)) == ""
-	p2pUnset := strings.TrimSpace(string(gw.P2PPolicy.Mode)) == ""
-	gw.RoutePolicy = kongproto.NormalizeHostRoutePolicy(gw.RoutePolicy)
-	gw.P2PPolicy = kongproto.NormalizeHostP2PPolicy(gw.P2PPolicy)
-	if gw.P2PPolicy.RelayURL != "" {
-		normalized, err := meshconn.ValidateIrohRelayURL(gw.P2PPolicy.RelayURL)
-		if err != nil {
-			return err
-		}
-		gw.P2PPolicy.RelayURL = normalized
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if gw.Token != "" && s.secrets != nil {
 		_ = s.secrets.Set(gw.ID, []byte(strings.TrimSpace(gw.Token)))
 	}
-	if gw.RelayURL != "" && s.secrets != nil {
-		_ = s.secrets.Set(gw.ID+":relay", []byte(strings.TrimSpace(gw.RelayURL)))
-	}
 	replaced := false
 	for i := range s.entries {
 		if s.entries[i].ID == gw.ID || (gw.HostID != "" && strings.EqualFold(s.entries[i].HostID, gw.HostID)) {
 			if gw.Token == "" {
 				gw.Token = s.entries[i].Token
-			}
-			if gw.RelayURL == "" {
-				gw.RelayURL = s.entries[i].RelayURL
 			}
 			if gw.HostID == "" {
 				gw.HostID = s.entries[i].HostID
@@ -300,9 +314,6 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 			if gw.LastConnected == 0 {
 				gw.LastConnected = s.entries[i].LastConnected
 			}
-			if gw.TLSFingerprint == "" {
-				gw.TLSFingerprint = s.entries[i].TLSFingerprint
-			}
 			if gw.IrohRelayURL == "" {
 				gw.IrohRelayURL = s.entries[i].IrohRelayURL
 			}
@@ -311,12 +322,6 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 			}
 			if len(gw.IrohDirectAddrs) == 0 {
 				gw.IrohDirectAddrs = s.entries[i].IrohDirectAddrs
-			}
-			if routeUnset {
-				gw.RoutePolicy = s.entries[i].RoutePolicy
-			}
-			if p2pUnset {
-				gw.P2PPolicy = s.entries[i].P2PPolicy
 			}
 			if gw.RemoteDesktopMode == "" {
 				gw.RemoteDesktopMode = s.entries[i].RemoteDesktopMode
@@ -331,13 +336,8 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 				cp := *s.entries[i].Card
 				gw.Card = &cp
 			}
-			if s.entries[i].ID != gw.ID && s.secrets != nil {
-				if gw.Token != "" {
-					_ = s.secrets.Set(gw.ID, []byte(strings.TrimSpace(gw.Token)))
-				}
-				if gw.RelayURL != "" {
-					_ = s.secrets.Set(gw.ID+":relay", []byte(strings.TrimSpace(gw.RelayURL)))
-				}
+			if s.entries[i].ID != gw.ID && s.secrets != nil && gw.Token != "" {
+				_ = s.secrets.Set(gw.ID, []byte(strings.TrimSpace(gw.Token)))
 			}
 			if strings.EqualFold(s.selectedID, s.entries[i].ID) || (gw.HostID != "" && strings.EqualFold(s.selectedID, gw.HostID)) {
 				s.selectedID = gw.ID
@@ -378,7 +378,6 @@ func (s *BootstrapGatewayStore) Remove(id string) error {
 	}
 	if s.secrets != nil {
 		_ = s.secrets.Delete(id)
-		_ = s.secrets.Delete(id + ":relay")
 	}
 	return s.saveLocked()
 }
@@ -395,7 +394,6 @@ func (s *BootstrapGatewayStore) RemoveBySource(source string) {
 		if strings.ToLower(strings.TrimSpace(g.Source)) == want {
 			if s.secrets != nil {
 				_ = s.secrets.Delete(g.ID)
-				_ = s.secrets.Delete(g.ID + ":relay")
 			}
 			if s.selectedID == g.ID {
 				s.selectedID = ""
@@ -424,7 +422,7 @@ func (s *BootstrapGatewayStore) saveLocked() error {
 		keepAlivePtr = &v
 	}
 	doc := bootstrapGatewaysFile{
-		Version:             2,
+		Version:             bootstrapGatewaysVersion,
 		SelectedGatewayID:   s.selectedID,
 		OnboardingDismissed: s.onboardingDismissed,
 		BackgroundKeepAlive: keepAlivePtr,
@@ -432,7 +430,6 @@ func (s *BootstrapGatewayStore) saveLocked() error {
 	}
 	for i, g := range s.entries {
 		g.Token = ""
-		g.RelayURL = ""
 		doc.Gateways[i] = g
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
@@ -476,7 +473,8 @@ func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) 
 					continue
 				}
 				id := firstNonEmpty(h.ID, h.HostID)
-				if id == "" || len(h.Endpoints) == 0 {
+				key := kongproto.NodeCardFromHostRecord(h).DeviceKey()
+				if id == "" || key == "" {
 					continue
 				}
 				dialable++
@@ -484,11 +482,9 @@ func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) 
 					ID:              id,
 					HostID:          strings.TrimSpace(h.HostID),
 					Label:           strings.TrimSpace(h.Label),
-					Endpoints:       slices.Clone(h.Endpoints),
-					TLSFingerprint:  strings.TrimSpace(h.TLSFingerprint),
+					Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
 					IrohRelayURL:    strings.TrimSpace(h.IrohRelayURL),
 					IrohDirectAddrs: slices.Clone(h.IrohDirectAddrs),
-					RelayURL:        strings.TrimSpace(h.RelayURL),
 					Source:          "paired",
 					Token:           strings.TrimSpace(h.Token),
 				}); err == nil {
@@ -523,33 +519,6 @@ func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) 
 	return migrated, nil
 }
 
-// DialInputForBootstrapGateway builds HostDialInput for one BootstrapGateway.
-func DialInputForBootstrapGateway(gw BootstrapGateway) meshconn.HostDialInput {
-	var card kongproto.NodeCard
-	if gw.Card != nil {
-		card = gw.Card.Normalized()
-	} else {
-		card = kongproto.NodeCardFromHostRecord(kongproto.HostRecord{
-			ID:              gw.ID,
-			HostID:          gw.HostID,
-			Label:           gw.Label,
-			TLSFingerprint:  gw.TLSFingerprint,
-			Endpoints:       slices.Clone(gw.Endpoints),
-			IrohRelayURL:    gw.IrohRelayURL,
-			IrohDirectAddrs: slices.Clone(gw.IrohDirectAddrs),
-			RelayURL:        gw.RelayURL,
-		})
-	}
-	return meshconn.HostDialInput{
-		Card:         card,
-		RawEndpoints: slices.Clone(gw.Endpoints),
-		RelaySecret:  strings.TrimSpace(gw.RelayURL),
-		AllowSSH:     false, // Mobile never runs OpenSSH ControlMaster
-		RoutePolicy:  gw.RoutePolicy,
-		P2PPolicy:    gw.P2PPolicy,
-	}
-}
-
 // ResolveSelectedBootstrapGateway merges stored gateways with optional iCloud NodeCards
 // and returns ONLY the single user-selected gateway (or pins the initial default if unset).
 // It NEVER fails over or switches to a different machine on disconnect.
@@ -572,8 +541,8 @@ func ResolveSelectedBootstrapGateway(
 				card.HostID = strings.TrimSpace(entry.HostID)
 			}
 			card = card.Normalized()
-			eps := card.AllEndpoints()
-			if card.HostID == "" || len(eps) == 0 {
+			key := card.DeviceKey()
+			if card.HostID == "" || key == "" {
 				continue
 			}
 			cardCopy := card
@@ -581,14 +550,12 @@ func ResolveSelectedBootstrapGateway(
 				ID:              "icloud:" + card.HostID,
 				HostID:          card.HostID,
 				Label:           card.Label,
-				Endpoints:       eps,
-				TLSFingerprint:  card.TLSFP,
+				Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
 				IrohRelayURL:    card.Channels.P2P.RelayURL,
 				IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
 				Card:            &cardCopy,
 				Source:          "icloud",
 				Token:           tok,
-				RelayURL:        strings.TrimSpace(entry.RelaySecret),
 			}
 			if store != nil {
 				_ = store.Put(gw)
@@ -601,7 +568,7 @@ func ResolveSelectedBootstrapGateway(
 	all := store.List()
 	var valid []BootstrapGateway
 	for _, g := range all {
-		if len(g.Endpoints) == 0 {
+		if _, ok := bootstrapGatewayKey(g); !ok {
 			continue
 		}
 		if g.Source == "icloud" && strings.TrimSpace(g.Token) == "" {
@@ -632,82 +599,6 @@ func ResolveSelectedBootstrapGateway(
 	return chosen, true
 }
 
-// DialSingleBootstrapGateway dials ONLY the specified gateway across its own eligible
-// channels via HostConnector, never racing or jumping to any other host.
-func DialSingleBootstrapGateway(
-	ctx context.Context,
-	gw BootstrapGateway,
-	store *BootstrapGatewayStore,
-	localNet func(ctx context.Context) meshconn.LocalNetSnapshot,
-	dialFn func(ctx context.Context, gw BootstrapGateway, channel, endpoint string) (Client, error),
-) (Client, string, int64, error) {
-	if dialFn == nil {
-		dialFn = func(dCtx context.Context, g BootstrapGateway, _, ep string) (Client, error) {
-			cli, err := kongrpc.ConnectControl(dCtx, kongrpc.ClientOptions{
-				Endpoint:        ep,
-				BearerToken:     g.Token,
-				RelayURL:        g.RelayURL,
-				TLSFingerprint:  g.TLSFingerprint,
-				IrohRelayURL:    g.IrohRelayURL,
-				IrohDirectAddrs: slices.Clone(g.IrohDirectAddrs),
-				ClientLabel:     "Kong",
-				ClientKind:      "app",
-			})
-			if err != nil {
-				return nil, err
-			}
-			return WrapKongdClient(cli), nil
-		}
-	}
-	hc := meshconn.NewHostConnector(meshconn.HostConnectorConfig[Client]{
-		InitialInput: DialInputForBootstrapGateway(gw),
-		Source:       gw.Source,
-		LocalNet:     localNet,
-		MeasureRTT: func(c Client) (int, bool) {
-			if c == nil {
-				return 0, false
-			}
-			if raw := c.RawClient(); raw != nil {
-				return raw.LatestRTTMs(), true
-			}
-			return 0, false
-		},
-		IsRelayedConn: func(c Client) bool {
-			if c == nil {
-				return false
-			}
-			raw := c.RawClient()
-			if raw == nil {
-				return false
-			}
-			pi, ok := raw.IrohPathInfo()
-			return ok && strings.EqualFold(strings.TrimSpace(pi.PathKind), "relay")
-		},
-		DialEndpoint: func(dCtx context.Context, channel, endpoint string) (Client, error) {
-			return dialFn(dCtx, gw, channel, endpoint)
-		},
-		CloseConn: func(c Client) {
-			if c != nil {
-				_ = c.Close(context.Background())
-			}
-		},
-	})
-	out, hardAuth, err := hc.DialOnce(ctx)
-	if err != nil {
-		if hardAuth && store != nil {
-			store.SetAuthFailure(gw.ID, true, err.Error())
-		}
-		return nil, "", 0, err
-	}
-	if store != nil {
-		gw.AuthFailed = false
-		gw.AuthError = ""
-		gw.LastConnected = time.Now().UnixMilli()
-		_ = store.Put(gw)
-	}
-	return out.Conn, out.Endpoint, int64(out.RTTMs), nil
-}
-
 func bootstrapGatewayDisplayLabel(gw BootstrapGateway) string {
 	values := []string{gw.Label}
 	if gw.Card != nil {
@@ -722,7 +613,7 @@ func (g *Manager) selectedBootstrapGateway() (BootstrapGateway, bool) {
 	}
 	g.rt.Mu.RLock()
 	store := g.rt.BootstrapStore
-	connID := strings.TrimSpace(g.rt.ConnectorGatewayID)
+	connID := strings.TrimSpace(g.rt.IngressGatewayID)
 	activeID := strings.TrimSpace(g.rt.ActiveGatewayID)
 	g.rt.Mu.RUnlock()
 	if store == nil {

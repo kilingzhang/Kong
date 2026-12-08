@@ -4,8 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"net"
-	"net/url"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -93,13 +92,13 @@ func NormalizeNodePresenceState(raw NodePresenceState) NodePresenceState {
 	}
 }
 
-// NodeCard describes a Kong Server's identity, server capabilities, and per-channel reachability.
+// NodeCard describes a Kong Server's identity, server capabilities, and the
+// roads its device link is reached on.
 type NodeCard struct {
 	Version      int                 `json:"version"`
 	HostID       string              `json:"host_id"`
 	Label        string              `json:"label"`
 	Platform     string              `json:"platform"`
-	TLSFP        string              `json:"tls_fp"`
 	MachineSlot  string              `json:"machine_slot,omitempty"`
 	Hardware     *DeviceHardware     `json:"hardware,omitempty"`
 	Labels       []string            `json:"labels,omitempty"`
@@ -136,35 +135,26 @@ type NodeCapabilities struct {
 	Features                   []string `json:"features,omitempty"`
 }
 
-// NodeChannelManifest records each channel's explicit enabled switch and public connection coordinates.
+// NodeChannelManifest lists the roads a device's one link is reached on.
+// The device key (P2P.EndpointID) is the device's identity.
 type NodeChannelManifest struct {
-	LAN       LANChannelInfo       `json:"lan"`
 	Tailscale TailscaleChannelInfo `json:"tailscale"`
 	P2P       P2PChannelInfo       `json:"p2p"`
-	Relay     RelayChannelInfo     `json:"relay"`
 }
 
-type LANChannelInfo struct {
-	Enabled   bool     `json:"enabled"`
-	Endpoints []string `json:"endpoints,omitempty"`
-}
-
+// TailscaleChannelInfo is the device's tailnet road.
 type TailscaleChannelInfo struct {
-	Enabled   bool     `json:"enabled"`
-	DNSName   string   `json:"dns_name,omitempty"`
-	Endpoints []string `json:"endpoints,omitempty"`
+	DNSName string `json:"dns_name,omitempty"`
+	// Addrs are the tailnet road's addresses ("ip:7843"): the link's tailnet
+	// path and the introduction service.
+	Addrs []string `json:"addrs,omitempty"`
 }
 
+// P2PChannelInfo is the device key and the direct and relay roads to it.
 type P2PChannelInfo struct {
-	Enabled     bool     `json:"enabled"`
 	EndpointID  string   `json:"endpoint_id,omitempty"`
 	RelayURL    string   `json:"relay_url,omitempty"`
 	DirectAddrs []string `json:"direct_addrs,omitempty"`
-}
-
-type RelayChannelInfo struct {
-	Enabled  bool   `json:"enabled"`
-	Endpoint string `json:"endpoint,omitempty"`
 }
 
 func PlatformSlugForGOOS(goos string) string {
@@ -192,11 +182,6 @@ func (c NodeCard) Normalized() NodeCard {
 	if out.Platform == "" && out.Capabilities.OS != "" {
 		out.Platform = PlatformSlugForGOOS(out.Capabilities.OS)
 	}
-	if fp, ok := NormalizeTLSFingerprint(out.TLSFP); ok {
-		out.TLSFP = fp
-	} else {
-		out.TLSFP = strings.TrimSpace(out.TLSFP)
-	}
 	out.MachineSlot = strings.ToLower(strings.TrimSpace(out.MachineSlot))
 	out.Labels = NormalizeDeviceLabels(out.Labels)
 	if out.Hardware != nil {
@@ -207,36 +192,14 @@ func (c NodeCard) Normalized() NodeCard {
 		out.Capabilities.SupportsRemoteDesktop = true
 		out.Capabilities.RemoteDesktopEnabled = true
 	}
-	out.Channels.LAN.Endpoints = cleanHTTPSChannelEndpoints(out.Channels.LAN.Endpoints)
 	out.Channels.Tailscale.DNSName = trimDNSNameRoot(out.Channels.Tailscale.DNSName)
-	out.Channels.Tailscale.Endpoints = cleanHTTPSChannelEndpoints(out.Channels.Tailscale.Endpoints)
-	// Re-bucket any Tailscale/Headscale MagicDNS endpoints that were previously
-	// placed under LAN (e.g., custom Headscale *.ts.<domain> endpoints).
-	if len(out.Channels.LAN.Endpoints) > 0 {
-		var keptLAN []string
-		for _, ep := range out.Channels.LAN.Endpoints {
-			if u, uErr := url.Parse(ep); uErr == nil && IsLikelyTailscaleHost(u.Hostname()) {
-				out.Channels.Tailscale.Enabled = true
-				out.Channels.Tailscale.Endpoints = AppendUniqueString(out.Channels.Tailscale.Endpoints, ep)
-				if net.ParseIP(u.Hostname()) == nil && out.Channels.Tailscale.DNSName == "" {
-					out.Channels.Tailscale.DNSName = trimDNSNameRoot(u.Hostname())
-				}
-				continue
-			}
-			keptLAN = append(keptLAN, ep)
-		}
-		out.Channels.LAN.Endpoints = keptLAN
-		if len(keptLAN) == 0 {
-			out.Channels.LAN.Enabled = false
-		}
-	}
+	out.Channels.Tailscale.Addrs = out.Channels.Tailscale.LinkAddrs()
 	out.Channels.P2P.EndpointID = strings.ToLower(strings.TrimSpace(out.Channels.P2P.EndpointID))
+	if !IsIrohEndpointID(out.Channels.P2P.EndpointID) {
+		out.Channels.P2P.EndpointID = ""
+	}
 	out.Channels.P2P.RelayURL = strings.TrimSpace(out.Channels.P2P.RelayURL)
 	out.Channels.P2P.DirectAddrs = FilterPublishableIrohDirectAddrs(out.Channels.P2P.DirectAddrs)
-	out.Channels.Relay.Endpoint = strings.TrimSpace(out.Channels.Relay.Endpoint)
-	if out.Channels.Relay.Enabled && out.Channels.Relay.Endpoint == "" && out.HostID != "" {
-		out.Channels.Relay.Endpoint = "relay://" + out.HostID
-	}
 	out.Presence.State = NormalizeNodePresenceState(out.Presence.State)
 	out.Presence.Epoch = strings.TrimSpace(out.Presence.Epoch)
 	out.Presence.Reason = strings.TrimSpace(out.Presence.Reason)
@@ -284,43 +247,13 @@ func (c NodeCard) EffectivePresence(now time.Time) (state NodePresenceState, las
 	}
 }
 
-func cleanHTTPSChannelEndpoints(raw []string) []string {
-	var out []string
-	for _, ep := range raw {
-		ep = strings.TrimSpace(ep)
-		if ep == "" {
-			continue
-		}
-		if ValidateRemoteEndpoint(ep) == nil || strings.HasPrefix(ep, "tcp://") {
-			out = AppendUniqueString(out, ep)
-		}
+// DeviceKey is the device's key, or "" for a card that predates it.
+func (c NodeCard) DeviceKey() string {
+	key := strings.ToLower(strings.TrimSpace(c.Channels.P2P.EndpointID))
+	if !IsIrohEndpointID(key) {
+		return ""
 	}
-	return out
-}
-
-// AllEndpoints returns the ordered list of dialable endpoints across enabled channels.
-func (c NodeCard) AllEndpoints() []string {
-	norm := c.Normalized()
-	var eps []string
-	if norm.Channels.LAN.Enabled {
-		for _, ep := range norm.Channels.LAN.Endpoints {
-			eps = AppendUniqueString(eps, ep)
-		}
-	}
-	if norm.Channels.Tailscale.Enabled {
-		for _, ep := range norm.Channels.Tailscale.Endpoints {
-			eps = AppendUniqueString(eps, ep)
-		}
-	}
-	if norm.Channels.P2P.Enabled && IsIrohEndpointID(norm.Channels.P2P.EndpointID) {
-		if ep := FormatIrohP2PEndpoint(norm.Channels.P2P.EndpointID); ep != "" {
-			eps = AppendUniqueString(eps, ep)
-		}
-	}
-	if norm.Channels.Relay.Enabled && norm.Channels.Relay.Endpoint != "" {
-		eps = AppendUniqueString(eps, norm.Channels.Relay.Endpoint)
-	}
-	return SortEndpointsByPreference(eps)
+	return key
 }
 
 func (c NodeCard) ContentDigest() string {
@@ -333,92 +266,32 @@ func (c NodeCard) ContentDigest() string {
 	return hex.EncodeToString(sum[:])
 }
 
-func IsLikelyTailscaleHost(host string) bool {
-	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
-	if h == "" {
-		return false
-	}
-	if ip := net.ParseIP(h); ip != nil {
-		if ip4 := ip.To4(); ip4 != nil {
-			return ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
-		}
-		return len(ip) == net.IPv6len && ip[0] == 0xfd && ip[1] == 0x7a && ip[2] == 0x11 && ip[3] == 0x5c && ip[4] == 0xa1 && ip[5] == 0xe0
-	}
-	return h == "ts.net" ||
-		strings.HasSuffix(h, ".ts.net") ||
-		strings.Contains(h, ".ts.") ||
-		strings.HasSuffix(h, ".tailscale.net") ||
-		strings.Contains(h, ".tailnet.") ||
-		strings.Contains(h, ".tail")
-}
-
-// NodeCardFromHostRecord extracts or synthesizes a canonical NodeCard from r.
+// NodeCardFromHostRecord returns the record's card, or one made from its
+// device endpoint and roads.
 func NodeCardFromHostRecord(r HostRecord) NodeCard {
-	if r.Card != nil && (r.Card.HostID != "" || r.Card.Label != "" ||
-		len(r.Card.Channels.LAN.Endpoints) > 0 ||
-		len(r.Card.Channels.Tailscale.Endpoints) > 0 ||
-		r.Card.Channels.P2P.EndpointID != "" ||
-		r.Card.Channels.Relay.Endpoint != "") {
-		cp := *r.Card
-		if cp.HostID == "" {
-			cp.HostID = r.HostID
-		}
-		if cp.Label == "" {
-			cp.Label = r.Label
-		}
-		if cp.TLSFP == "" {
-			cp.TLSFP = r.TLSFingerprint
-		}
-		if cp.Channels.P2P.RelayURL == "" && r.IrohRelayURL != "" {
-			cp.Channels.P2P.RelayURL = r.IrohRelayURL
-		}
-		if len(cp.Channels.P2P.DirectAddrs) == 0 && len(r.IrohDirectAddrs) > 0 {
-			cp.Channels.P2P.DirectAddrs = append([]string(nil), r.IrohDirectAddrs...)
-		}
-		return cp.Normalized()
+	card := NodeCard{Version: NodeCardVersion}
+	if r.Card != nil {
+		card = *r.Card
 	}
-
-	card := NodeCard{
-		Version: NodeCardVersion,
-		HostID:  strings.TrimSpace(r.HostID),
-		Label:   strings.TrimSpace(r.Label),
-		TLSFP:   strings.TrimSpace(r.TLSFingerprint),
+	if card.HostID == "" {
+		card.HostID = strings.TrimSpace(r.HostID)
 	}
-	for _, rawEP := range r.Endpoints {
-		ep := strings.TrimSpace(rawEP)
-		if ep == "" {
-			continue
-		}
-		if irohID, _, ok := ParseP2PTarget(ep); ok && irohID != "" {
-			card.Channels.P2P.Enabled = true
-			card.Channels.P2P.EndpointID = irohID
-			card.Channels.P2P.RelayURL = strings.TrimSpace(r.IrohRelayURL)
-			card.Channels.P2P.DirectAddrs = FilterPublishableIrohDirectAddrs(r.IrohDirectAddrs)
-			continue
-		}
-		if _, ok := ParseRelayEndpoint(ep); ok {
-			card.Channels.Relay.Enabled = true
-			card.Channels.Relay.Endpoint = ep
-			continue
-		}
-		u, err := url.Parse(ep)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "wss" && u.Scheme != "ws" && u.Scheme != "tcp") {
-			continue
-		}
-		if IsLikelyTailscaleHost(u.Hostname()) {
-			card.Channels.Tailscale.Enabled = true
-			card.Channels.Tailscale.Endpoints = AppendUniqueString(card.Channels.Tailscale.Endpoints, ep)
-			if net.ParseIP(u.Hostname()) == nil && card.Channels.Tailscale.DNSName == "" {
-				card.Channels.Tailscale.DNSName = u.Hostname()
+	if card.Label == "" {
+		card.Label = strings.TrimSpace(r.Label)
+	}
+	if card.Channels.P2P.EndpointID == "" {
+		for _, ep := range r.Endpoints {
+			if key, ok := ParseP2PEndpoint(ep); ok {
+				card.Channels.P2P.EndpointID = key
+				break
 			}
-		} else {
-			card.Channels.LAN.Enabled = true
-			card.Channels.LAN.Endpoints = AppendUniqueString(card.Channels.LAN.Endpoints, ep)
 		}
 	}
-	if strings.TrimSpace(r.RelayURL) != "" && card.HostID != "" && !card.Channels.Relay.Enabled {
-		card.Channels.Relay.Enabled = true
-		card.Channels.Relay.Endpoint = "relay://" + card.HostID
+	if card.Channels.P2P.RelayURL == "" {
+		card.Channels.P2P.RelayURL = strings.TrimSpace(r.IrohRelayURL)
+	}
+	if len(card.Channels.P2P.DirectAddrs) == 0 && len(r.IrohDirectAddrs) > 0 {
+		card.Channels.P2P.DirectAddrs = append([]string(nil), r.IrohDirectAddrs...)
 	}
 	return card.Normalized()
 }
@@ -435,9 +308,6 @@ func IsSupersededSelfNodeCard(selfCard, peerCard NodeCard, peerUpdatedAtMs int64
 	if strings.EqualFold(selfNorm.HostID, peerNorm.HostID) {
 		return false
 	}
-	if selfNorm.TLSFP != "" && peerNorm.TLSFP != "" && strings.EqualFold(selfNorm.TLSFP, peerNorm.TLSFP) {
-		return true
-	}
 	if selfNorm.Channels.P2P.EndpointID != "" &&
 		peerNorm.Channels.P2P.EndpointID != "" &&
 		strings.EqualFold(selfNorm.Channels.P2P.EndpointID, peerNorm.Channels.P2P.EndpointID) {
@@ -453,7 +323,7 @@ func IsSupersededSelfNodeCard(selfCard, peerCard NodeCard, peerUpdatedAtMs int64
 		strings.EqualFold(selfNorm.MachineSlot, peerNorm.MachineSlot) {
 		return true
 	}
-	if !sharesNonLoopbackLANEndpoint(selfNorm.Channels.LAN.Endpoints, peerNorm.Channels.LAN.Endpoints) {
+	if !sharesRoadEndpoint(selfNorm, peerNorm) {
 		return false
 	}
 	if selfNorm.Platform != "" && peerNorm.Platform != "" && !strings.EqualFold(selfNorm.Platform, peerNorm.Platform) {
@@ -462,48 +332,30 @@ func IsSupersededSelfNodeCard(selfCard, peerCard NodeCard, peerUpdatedAtMs int64
 	return sameHostIdentityName(selfNorm, peerNorm)
 }
 
-func normalizedNonLoopbackLANKey(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return ""
-	}
-	host := strings.Trim(strings.TrimSpace(u.Hostname()), "[]")
-	ip := net.ParseIP(host)
-	if ip == nil || ip.IsLoopback() || ip.IsUnspecified() {
-		return ""
-	}
-	port := strings.TrimSpace(u.Port())
-	if port == "" {
-		switch strings.ToLower(u.Scheme) {
-		case "https", "wss":
-			port = "443"
-		case "http", "ws":
-			port = "80"
-		default:
-			return ""
-		}
-	}
-	return strings.ToLower(u.Scheme) + "://" + ip.String() + ":" + port
-}
-
-func sharesNonLoopbackLANEndpoint(a, b []string) bool {
-	if len(a) == 0 || len(b) == 0 {
-		return false
-	}
-	seen := make(map[string]struct{}, len(a))
-	for _, ep := range a {
-		if k := normalizedNonLoopbackLANKey(ep); k != "" {
-			seen[k] = struct{}{}
-		}
-	}
-	if len(seen) == 0 {
-		return false
-	}
-	for _, ep := range b {
-		if k := normalizedNonLoopbackLANKey(ep); k != "" {
-			if _, ok := seen[k]; ok {
-				return true
+// sharesRoadEndpoint reports whether two cards name the same private or
+// tailnet address and port among their roads: the same socket, so the same
+// installation. A shared address alone is not enough, since several Kong
+// installations can run on one machine.
+func sharesRoadEndpoint(a, b NodeCard) bool {
+	hosts := func(c NodeCard) map[string]bool {
+		out := map[string]bool{}
+		for _, raw := range append(append([]string(nil), c.Channels.P2P.DirectAddrs...), c.Channels.Tailscale.Addrs...) {
+			ap, err := netip.ParseAddrPort(strings.TrimSpace(raw))
+			if err != nil {
+				continue
 			}
+			ip := ap.Addr().Unmap()
+			if ip.IsLoopback() || ip.IsUnspecified() || !(ip.IsPrivate() || IsTailnetAddr(ip)) {
+				continue
+			}
+			out[netip.AddrPortFrom(ip, ap.Port()).String()] = true
+		}
+		return out
+	}
+	ha := hosts(a)
+	for h := range hosts(b) {
+		if ha[h] {
+			return true
 		}
 	}
 	return false

@@ -111,7 +111,6 @@ func (s *Server) SetPowerSleeping(sleeping bool) {
 			}
 		}
 	}
-	peerHubRef := s.transports.peerHub
 	reg := s.meshSync.meshRegistrar
 	s.mu.Unlock()
 
@@ -123,9 +122,6 @@ func (s *Server) SetPowerSleeping(sleeping bool) {
 			}
 			cancel()
 		}
-		if peerHubRef != nil {
-			peerHubRef.SetLocalSleeping(true)
-		}
 		if reg != nil {
 			pubCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 			_ = reg.publishNow(pubCtx)
@@ -134,9 +130,6 @@ func (s *Server) SetPowerSleeping(sleeping bool) {
 		return
 	}
 
-	if peerHubRef != nil {
-		peerHubRef.SetLocalSleeping(false)
-	}
 	if reg != nil {
 		reg.wakeNow()
 	}

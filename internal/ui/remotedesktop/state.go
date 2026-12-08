@@ -16,7 +16,6 @@ type rdConnTargetState struct {
 	embeddedRPBlockID   string
 	embeddedSurfaceID   string
 	barScroll           ui.ScrollState
-	tlsFingerprint      string
 	pairingBusy         bool
 }
 

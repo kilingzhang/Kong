@@ -99,7 +99,7 @@ func (h *propPairingHarness) mint(t *rapid.T) {
 }
 
 func (h *propPairingHarness) createChallenge(t *rapid.T) {
-	info, err := h.svc.create(kongproto.HostCard{Label: "Host", Endpoints: []string{"https://kong.tail.example"}})
+	info, err := h.svc.create(testPairingCard("Host"))
 	if err != nil {
 		t.Fatalf("create challenge: %v", err)
 	}
@@ -479,7 +479,7 @@ func TestProof_PairingChallengeDiesAfterFiveWrongSecrets(t *testing.T) {
 	var walk func(seq []int)
 	walk = func(seq []int) {
 		svc := newPairingService("")
-		info, err := svc.create(kongproto.HostCard{Label: "Host", Endpoints: []string{"https://kong.tail.example"}})
+		info, err := svc.create(testPairingCard("Host"))
 		if err != nil {
 			t.Fatal(err)
 		}

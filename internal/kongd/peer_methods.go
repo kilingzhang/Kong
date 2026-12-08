@@ -34,41 +34,6 @@ func (s *Server) registerPeerMethods() {
 		return s.collectMeshLinksStats(ctx), nil
 	})
 
-	s.RegisterMethod("mesh.tailscale.bootstrap", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if p.Admission != kongproto.AdmissionTailscale {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Tailscale mesh bootstrap requires a Tailscale-authenticated peer session.")
-		}
-		var in kongrpc.MeshTailscaleBootstrapInput
-		if len(payload) > 0 && string(payload) != "null" {
-			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
-			}
-		}
-		peerHostID := strings.TrimSpace(in.PeerHostID)
-		if peerHostID == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "peer_host_id is required.")
-		}
-		if strings.EqualFold(peerHostID, strings.TrimSpace(s.hostID)) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "Cannot bootstrap self host_id.")
-		}
-		if s.transports.pairing == nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "Pairing service is unavailable.")
-		}
-		label := firstNonEmptyString(in.PeerLabel, p.TailnetNode, p.TailnetLogin, peerHostID)
-		tok, summary, err := s.transports.pairing.ensureTailscalePeerToken(peerHostID, label)
-		if err != nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
-		}
-		s.mu.Lock()
-		card := s.currentNodeCardLocked()
-		s.broadcastAllLocked("pairing_changed", map[string]any{"paired_client": summary})
-		s.mu.Unlock()
-		return kongrpc.MeshTailscaleBootstrapOutput{
-			Token: tok,
-			Card:  card,
-		}, nil
-	})
-
 	s.RegisterMethod("mesh.profile.sync", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Synchronizing mesh profile requires an authenticated owner or paired device.")
@@ -102,7 +67,7 @@ func (s *Server) registerPeerMethods() {
 		target := strings.TrimSpace(in.HostID)
 		if in.ProbeOnce && target != "" {
 			if s.transports.peerHub != nil {
-				s.transports.peerHub.ProbePeerOnce(target)
+				s.transports.peerHub.KickPeer(target)
 			}
 			return kongrpc.MeshNodesListOutput{
 				IngressHostID: s.hostID,

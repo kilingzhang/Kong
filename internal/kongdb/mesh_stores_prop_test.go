@@ -43,9 +43,6 @@ func genNodeIdentity() *rapid.Generator[NodeIdentity] {
 		return NodeIdentity{
 			HostID:             genEdgeText().Draw(t, "host"),
 			IrohSecretHex:      genEdgeText().Draw(t, "iroh"),
-			TLSCertPEM:         genEdgeText().Draw(t, "cert"),
-			TLSKeyPEM:          genEdgeText().Draw(t, "key"),
-			TLSFP:              genEdgeText().Draw(t, "fp"),
 			ICloudAccountScope: genEdgeText().Draw(t, "scope"),
 			ICloudTokenID:      genEdgeText().Draw(t, "token"),
 			CreatedAtMs:        genStampMs().Draw(t, "created"),
@@ -159,7 +156,6 @@ func genPeerDraw() *rapid.Generator[peerDraw] {
 			SSHEndpoint:  genEdgeText().Draw(t, "ssh_endpoint"),
 			SSHAgent:     genEdgeText().Draw(t, "ssh_agent"),
 			AccessToken:  genEdgeText().Draw(t, "access_token"),
-			RelaySecret:  genEdgeText().Draw(t, "relay_secret"),
 			Disabled:     rapid.Bool().Draw(t, "disabled"),
 			AuthFailed:   rapid.Bool().Draw(t, "auth_failed"),
 			AuthError:    genEdgeText().Draw(t, "auth_error"),

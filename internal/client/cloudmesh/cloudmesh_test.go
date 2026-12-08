@@ -6,6 +6,8 @@ import (
 	"errors"
 	"iter"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -42,33 +44,37 @@ type fakeCloudHost struct {
 	store           *gateway.BootstrapGatewayStore
 }
 
-func (h *fakeCloudHost) WithE2E() bool                                { return false }
-func (h *fakeCloudHost) IsDesktopBuild() bool                         { return h.desktopBuild }
-func (h *fakeCloudHost) IsDesktopPlatform() bool                      { return h.desktopPlatform }
-func (h *fakeCloudHost) StateDir() string                             { return "" }
-func (h *fakeCloudHost) AllowQuit() bool                              { return false }
+func (h *fakeCloudHost) WithE2E() bool                                  { return false }
+func (h *fakeCloudHost) IsDesktopBuild() bool                           { return h.desktopBuild }
+func (h *fakeCloudHost) IsDesktopPlatform() bool                        { return h.desktopPlatform }
+func (h *fakeCloudHost) StateDir() string                               { return "" }
+func (h *fakeCloudHost) AllowQuit() bool                                { return false }
 func (h *fakeCloudHost) BootstrapStore() *gateway.BootstrapGatewayStore { return h.store }
 func (h *fakeCloudHost) LocalHostNodeCard() (string, *kongproto.NodeCard) {
 	return "", nil
 }
-func (h *fakeCloudHost) OnDidBecomeActive(func()) func()    { return func() {} }
-func (h *fakeCloudHost) HasLocalControlBackend() bool       { return false }
-func (h *fakeCloudHost) ActiveKongdClient() *kongrpc.Client { return nil }
-func (h *fakeCloudHost) PostUIUpdate(fn func())             { fn() }
-func (h *fakeCloudHost) OnConnectionWake(string)            {}
-func (h *fakeCloudHost) NotifyNetworkPathChanged()          {}
-func (h *fakeCloudHost) UpdateMobileConnectorFromBootstrapStore() {}
-func (h *fakeCloudHost) TriggerMobileAutoConnectIfNeeded()  {}
-func (h *fakeCloudHost) InvalidateAllWindows()              {}
+func (h *fakeCloudHost) OnDidBecomeActive(func()) func()        { return func() {} }
+func (h *fakeCloudHost) HasLocalControlBackend() bool           { return false }
+func (h *fakeCloudHost) ActiveKongdClient() *kongrpc.Client     { return nil }
+func (h *fakeCloudHost) PostUIUpdate(fn func())                 { fn() }
+func (h *fakeCloudHost) OnConnectionWake(string)                {}
+func (h *fakeCloudHost) NotifyNetworkPathChanged()              {}
+func (h *fakeCloudHost) UpdateMobileIngressFromBootstrapStore() {}
+func (h *fakeCloudHost) TriggerMobileAutoConnectIfNeeded()      {}
+func (h *fakeCloudHost) InvalidateAllWindows()                  {}
+
+var (
+	testPeerKey1 = strings.Repeat("a", 64)
+	testPeerKey2 = strings.Repeat("b", 64)
+)
 
 func TestFetchPeerHostsPopulatesRegistryAndStore(t *testing.T) {
 	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), "bootstrap.json"), nil)
 	card := kongproto.NodeCard{
 		HostID: "hostid:peer-1",
 		Label:  "Work Mac",
-		TLSFP:  "sha256:abcd",
 		Channels: kongproto.NodeChannelManifest{
-			LAN: kongproto.LANChannelInfo{Enabled: true, Endpoints: []string{"https://10.0.0.5:8421"}},
+			P2P: kongproto.P2PChannelInfo{EndpointID: testPeerKey1},
 		},
 	}.Normalized()
 	rawCard, _ := json.Marshal(card)
@@ -91,8 +97,9 @@ func TestFetchPeerHostsPopulatesRegistryAndStore(t *testing.T) {
 	if len(reg) != 1 || reg[0].HostID != "hostid:peer-1" || len(ctrl.DiscoveredHosts()) != 1 {
 		t.Fatalf("unexpected cloud registry snapshot: %+v", reg)
 	}
-	if list := store.List(); len(list) != 1 || list[0].ID != "icloud:hostid:peer-1" {
-		t.Fatalf("expected bootstrap store updated, got %+v", list)
+	if list := store.List(); len(list) != 1 || list[0].ID != "icloud:hostid:peer-1" ||
+		!slices.Equal(list[0].Endpoints, []string{kongproto.FormatIrohP2PEndpoint(testPeerKey1)}) {
+		t.Fatalf("expected bootstrap store updated with the device key, got %+v", list)
 	}
 }
 
@@ -174,20 +181,13 @@ func (b *flakyPeerBackend) callCount() int {
 	return b.calls
 }
 
-func TestNormalizeCloudEndpoints(t *testing.T) {
-	out := NormalizeCloudEndpoints([]string{" https://192.168.1.5:8421 ", "https://192.168.1.5:8421", ""})
-	if len(out) != 1 || out[0] != "https://192.168.1.5:8421" {
-		t.Fatalf("unexpected normalized endpoints: %v", out)
-	}
-}
-
 func TestFetchPeerHostsMigratesLegacyAccountScopeWithoutWipingStore(t *testing.T) {
 	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), "bootstrap.json"), nil)
 	if err := store.Put(gateway.BootstrapGateway{
 		ID:        "icloud:hostid:peer-1",
 		HostID:    "hostid:peer-1",
 		Label:     "Work Mac",
-		Endpoints: []string{"https://10.0.0.5:8421"},
+		Endpoints: []string{kongproto.FormatIrohP2PEndpoint(testPeerKey1)},
 		Source:    "icloud",
 		Token:     "tok-123",
 	}); err != nil {
@@ -225,7 +225,7 @@ func TestFetchPeerHostsSeedsRegistryFromBootstrapStoreOnError(t *testing.T) {
 		ID:        "icloud:hostid:peer-1",
 		HostID:    "hostid:peer-1",
 		Label:     "Studio Mac",
-		Endpoints: []string{"https://10.0.0.5:8421"},
+		Endpoints: []string{kongproto.FormatIrohP2PEndpoint(testPeerKey1)},
 		Source:    "icloud",
 		Token:     "tok-cached",
 	}); err != nil {
@@ -235,7 +235,7 @@ func TestFetchPeerHostsSeedsRegistryFromBootstrapStoreOnError(t *testing.T) {
 		ID:        "paired:hostid:peer-2",
 		HostID:    "hostid:peer-2",
 		Label:     "Paired Mac",
-		Endpoints: []string{"https://10.0.0.6:8421"},
+		Endpoints: []string{kongproto.FormatIrohP2PEndpoint(testPeerKey2)},
 		Source:    "paired",
 	}); err != nil {
 		t.Fatalf("seed paired gateway: %v", err)

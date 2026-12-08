@@ -3,16 +3,18 @@
 package kongd
 
 import (
+	"context"
+	"fmt"
 	"kong/internal/kongproto"
 	"sync"
 	"testing"
 	"time"
 )
 
-func TestReconcileDirectAndTailnetNoDeadlock(t *testing.T) {
+// Tailnet status publishing, card broadcasts, link statistics and status
+// reads all take Server.mu; none of them may wait on another while holding it.
+func TestTailnetPublishCardAndStatusNoDeadlock(t *testing.T) {
 	s := managementServer(t)
-	s.cfg.DirectListenAddr = "127.0.0.1:0"
-	defer s.transports.direct.Close()
 	tn := newTailnetService(s)
 
 	const workers = 4
@@ -28,12 +30,11 @@ func TestReconcileDirectAndTailnetNoDeadlock(t *testing.T) {
 				switch id {
 				case 0:
 					s.mu.Lock()
-					s.settings.LANEnabled = i%2 == 0
+					s.settings.Hostname = fmt.Sprintf("kong-%d", i%2)
+					s.broadcastNodeCardIfChangedLocked()
 					s.mu.Unlock()
-					s.reconcileDirectAndAddresses()
 				case 1:
-					_, _ = s.transports.direct.Reconcile(i%2 == 0, true, 0)
-					_, _, _ = s.transports.direct.Snapshot()
+					_ = s.collectMeshLinksStats(context.Background())
 				case 2:
 					tn.publish(kongproto.NetworkStatus{
 						State:               "connected",
@@ -62,6 +63,6 @@ func TestReconcileDirectAndTailnetNoDeadlock(t *testing.T) {
 	// never finishes. Keep the deadline generous so the proof detects hangs
 	// instead of slow scheduling.
 	case <-time.After(30 * time.Second):
-		t.Fatal("deadlock or stall across direct Reconcile, tailnet publish, and Server.mu")
+		t.Fatal("deadlock or stall across card broadcast, tailnet publish, and Server.mu")
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"context"
 	"net"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,9 +28,11 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 
 	startB := func() (*Server, context.CancelFunc, <-chan error) {
 		srvB, err := NewServer(daemonctl.Config{
-			StateDir:         dirB,
-			DirectListenAddr: "127.0.0.1:0",
-			ExtraListeners:   []string{"tcp://127.0.0.1:0"},
+			StateDir:                dirB,
+			IrohP2PEnabled:          true,
+			IrohDisableDefaultRelay: true,
+			IrohDisableDiscovery:    true,
+			ExtraListeners:          []string{"tcp://127.0.0.1:0"},
 		}, nil)
 		if err != nil {
 			t.Fatalf("NewServer B: %v", err)
@@ -56,9 +57,11 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 	}
 
 	srvA, err := NewServer(daemonctl.Config{
-		StateDir:         dirA,
-		DirectListenAddr: "127.0.0.1:0",
-		ExtraListeners:   []string{"tcp://127.0.0.1:0"},
+		StateDir:                dirA,
+		IrohP2PEnabled:          true,
+		IrohDisableDefaultRelay: true,
+		IrohDisableDiscovery:    true,
+		ExtraListeners:          []string{"tcp://127.0.0.1:0"},
 	}, nil)
 	if err != nil {
 		t.Fatalf("NewServer A: %v", err)
@@ -108,7 +111,8 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 		t.Fatalf("add project B: %v", err)
 	}
 
-	waitSummary := func(wantOnline bool, wantState kongproto.NodePresenceState, wantDormant bool) kongrpc.MeshNodeSummary {
+	// waitPeer waits for peer B's summary; anyOnline skips the online check.
+	waitPeer := func(anyOnline, wantOnline bool, wantState kongproto.NodePresenceState, wantDormant bool) kongrpc.MeshNodeSummary {
 		t.Helper()
 		deadline := time.Now().Add(6 * time.Second)
 		for time.Now().Before(deadline) {
@@ -116,7 +120,7 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 			if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &out); err == nil {
 				for _, n := range out.Nodes {
 					if n.HostID == srvB.hostID &&
-						n.Online == wantOnline &&
+						(anyOnline || n.Online == wantOnline) &&
 						n.PresenceState == wantState &&
 						n.Dormant == wantDormant {
 						return n
@@ -130,13 +134,19 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 		t.Fatalf("timed out waiting for peer B online=%v state=%q dormant=%v in %+v", wantOnline, wantState, wantDormant, out.Nodes)
 		return kongrpc.MeshNodeSummary{}
 	}
+	waitSummary := func(wantOnline bool, wantState kongproto.NodePresenceState, wantDormant bool) kongrpc.MeshNodeSummary {
+		t.Helper()
+		return waitPeer(false, wantOnline, wantState, wantDormant)
+	}
 
 	// 1. Both servers auto-mesh over iCloud and report online presence.
 	waitSummary(true, kongproto.NodePresenceOnline, false)
 
-	// 2. Host sleep marks peer B sleeping + dormant immediately with zero probes, then wake restores online.
+	// 2. Host sleep marks peer B sleeping + dormant at once, then wake restores
+	// online. The link itself stays up until the machine's network goes; the
+	// sleeping side closing it first is the going_away notice.
 	srvB.SetPowerSleeping(true)
-	waitSummary(false, kongproto.NodePresenceSleeping, true)
+	waitPeer(true, false, kongproto.NodePresenceSleeping, true)
 	srvB.SetPowerSleeping(false)
 	waitSummary(true, kongproto.NodePresenceOnline, false)
 
@@ -159,7 +169,7 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 		t.Fatalf("expected stopped state published to CloudKit on shutdown, got %s", cloudB.NodeCardJSON)
 	}
 
-	// 4. Restarting B from disk wakes dormant A via CloudKit new epoch + inbound reverse connection!
+	// 4. Restarting B from disk brings it back: B links to A again.
 	srvB, stopB, doneB = startB()
 	waitSummary(true, kongproto.NodePresenceOnline, false)
 
@@ -219,9 +229,8 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	srvA, _, _ := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, _ := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	tcpB := findTCPListenerEndpoint(t, srvB)
+	srvA, _, _ := startLinkedTestServer(t, daemonctl.Config{})
+	srvB, _, cardB := startLinkedTestServer(t, daemonctl.Config{})
 
 	connectLocal := func(srv *Server) *kongrpc.Client {
 		cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
@@ -255,9 +264,7 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 			HeartbeatAtMs:  staleTS,
 			StateChangedMs: staleTS,
 		},
-		Channels: kongproto.NodeChannelManifest{
-			LAN: kongproto.LANChannelInfo{Enabled: true, Endpoints: []string{tcpB}},
-		},
+		Channels: kongproto.NodeChannelManifest{P2P: cardB.Channels.P2P},
 	}.Normalized()
 	if eff, _, _ := staleCard.EffectivePresence(time.Now()); !kongproto.IsDormantPresenceState(eff) {
 		t.Fatalf("precondition failed: expected stale heartbeat to classify as dormant, got %q", eff)
@@ -269,7 +276,7 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 			HostID:    srvB.hostID,
 			Label:     "Paired Mac B",
 			Source:    "paired",
-			Endpoints: []string{tcpB},
+			Endpoints: []string{deviceEndpoint(cardB)},
 			Token:     tokB,
 			Card:      &staleCard,
 		},
@@ -300,26 +307,11 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 		t.Fatalf("expected non-iCloud stale-heartbeat peer to probe once and connect on cold start, got %+v", out.Nodes)
 	}
 
-	// Explicitly stopped non-iCloud peer must stay dormant with 0 dials.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen dummy tcp: %v", err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	var accepts atomic.Int32
-	go func() {
-		for {
-			c, aErr := ln.Accept()
-			if aErr != nil {
-				return
-			}
-			accepts.Add(1)
-			_ = c.Close()
-		}
-	}()
-
+	// An explicitly stopped non-iCloud peer shows as stopped and dormant; its
+	// link keeps retrying on the registry schedule.
+	stoppedKey := testDeviceKey(0x5c)
 	stoppedTS := time.Now().UnixMilli()
-	stoppedEP := "tcp://" + ln.Addr().String()
+	stoppedEP := kongproto.FormatIrohP2PEndpoint(stoppedKey)
 	stoppedCard := kongproto.NodeCard{
 		HostID:      "hostid:paired-stopped",
 		Label:       "Stopped Mac C",
@@ -329,7 +321,7 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 			StateChangedMs: stoppedTS,
 		},
 		Channels: kongproto.NodeChannelManifest{
-			LAN: kongproto.LANChannelInfo{Enabled: true, Endpoints: []string{stoppedEP}},
+			P2P: kongproto.P2PChannelInfo{EndpointID: stoppedKey},
 		},
 	}.Normalized()
 
@@ -364,10 +356,6 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
-	}
-	time.Sleep(200 * time.Millisecond)
-	if accepts.Load() != 0 {
-		t.Fatalf("expected 0 dials to stopped non-iCloud peer, got %d", accepts.Load())
 	}
 	if stoppedNode == nil || stoppedNode.Online || stoppedNode.PresenceState != kongproto.NodePresenceStopped || !stoppedNode.Dormant {
 		t.Fatalf("expected stopped non-iCloud peer to remain offline dormant, got %+v", stoppedNode)

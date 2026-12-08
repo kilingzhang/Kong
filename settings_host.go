@@ -179,7 +179,6 @@ func (h *settingsHost) RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette,
 	a.shell().RenderServerUpdateOverlay(c, p)
 	a.subsystems.devices.RenderPairingDialog(c, p)
 	a.subsystems.devices.RenderPINPairingDialog(c, p)
-	a.subsystems.devices.RenderCloudImportDialog(c, p)
 	if a.gwMgr().TargetSupportsSSHOutbound(target) {
 		a.subsystems.devices.RenderRemoteSSHImportDialog(c, p)
 	}
@@ -329,8 +328,8 @@ func (h *settingsHost) ContentMaxWidthBounds() (float64, float64, float64) {
 func (h *settingsHost) ContentWidthDisplay(tx locales.Messages) string {
 	return h.a.contentWidthDisplay(tx)
 }
-func (h *settingsHost) HasCustomTypography() bool   { return h.a.hasCustomTypography() }
-func (h *settingsHost) ResetTypography()            { h.a.resetTypography() }
+func (h *settingsHost) HasCustomTypography() bool { return h.a.hasCustomTypography() }
+func (h *settingsHost) ResetTypography()          { h.a.resetTypography() }
 func (h *settingsHost) SyncAgentExperimentalSettings() {
 	h.a.chatCtrl().SyncAgentExperimentalSettings()
 }

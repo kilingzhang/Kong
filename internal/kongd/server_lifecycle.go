@@ -78,12 +78,10 @@ func (s *Server) Run(ctx context.Context) error {
 		_ = pathfmt.WriteFileAtomic(s.cfg.RuntimePath(), append(recBytes, '\n'), 0600)
 	}
 
-	defer s.transports.direct.Close()
-	defer s.transports.relay.Close()
-	defer s.transports.p2p.Close()
+	defer s.transports.links.Close()
 	defer s.closeMDNS()
 	defer s.transports.tailnet.Close()
-	s.reconcileDirectAndAddresses()
+	s.reconcileLinksAndAddresses()
 	if s.settings.TailscaleEnabled && s.settings.TailscaleMode != "off" {
 		v := s.settings
 		go func() {
@@ -92,7 +90,7 @@ func (s *Server) Run(ctx context.Context) error {
 			if err := s.transports.tailnet.Apply(ctx, v); err != nil {
 				s.setNetworkError(err)
 			}
-			s.reconcileDirectAndAddresses()
+			s.reconcileLinksAndAddresses()
 		}()
 	}
 

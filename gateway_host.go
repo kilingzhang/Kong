@@ -14,12 +14,10 @@ import (
 	"kong/internal/applecloud"
 	"kong/internal/citation"
 	"kong/internal/client/agentchat"
-	"kong/internal/client/cloudmesh"
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
-	"kong/internal/transport/meshconn"
 	"kong/internal/transport/sshaskpass"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
@@ -182,19 +180,6 @@ func (h *gatewayHost) InvalidateAgentCodeLinkCachesForServer(sid string) {
 func (h *gatewayHost) NotifyRemoteDesktopNetworkOrHostReady(hostID string) {
 	h.a.remoteDesktop().NotifyNetworkOrHostReady(hostID)
 }
-func (h *gatewayHost) NotifyRemoteDesktopRoutePolicyChanged(recordID, hostID string, prevRoute, nextRoute kongproto.HostRoutePolicy, prevP2P, nextP2P kongproto.HostP2PPolicy) {
-	if h.a.subsystems.remoteDesktop == nil {
-		return
-	}
-	h.a.subsystems.remoteDesktop.NotifyHostRoutePolicyChanged(recordID, hostID, prevRoute, nextRoute, prevP2P, nextP2P)
-}
-func (h *gatewayHost) NotifyRemoteDesktopHostRouteChanged(recordID, hostID, activeChannel, activeEndpoint string) {
-	if h.a.subsystems.remoteDesktop == nil {
-		return
-	}
-	h.a.subsystems.remoteDesktop.NotifyHostActiveRouteChanged(recordID, hostID, activeChannel, activeEndpoint)
-}
-
 func (h *gatewayHost) SetWorkspaceSection(section string) error {
 	if section != sectionWorkspace && section != sectionAppearance {
 		return errors.New("Unknown workspace")
@@ -288,21 +273,6 @@ func (h *gatewayHost) SyncLiveActivityTokensToAllServers() {
 	h.a.mobileRuntime().SyncLiveActivityTokensToAllServers()
 }
 func (h *gatewayHost) SyncKeepAlive() { h.a.mobileRuntime().SyncKeepAlive() }
-func (h *gatewayHost) EnsureCloudMeshNetSnapshot(ctx context.Context) (meshconn.LocalNetSnapshot, bool) {
-	if svc := h.a.cloudMesh().EnsureService(); svc != nil {
-		if np, ok := svc.(cloudmesh.NetSnapshotProvider); ok {
-			if st, err := np.CurrentNetwork(ctx); err == nil {
-				return meshconn.LocalNetSnapshot{
-					HasAnyNetwork:  st.HasAnyNetwork,
-					HasLAN:         st.HasLAN,
-					TailscaleReady: st.TailscaleReady,
-					PathSignature:  st.PathSignature,
-				}, true
-			}
-		}
-	}
-	return meshconn.LocalNetSnapshot{}, false
-}
 func (h *gatewayHost) FetchCloudMeshPeerHosts(ctx context.Context) []applecloud.CloudNodeEntry {
 	return h.a.cloudMesh().FetchPeerHosts(ctx)
 }

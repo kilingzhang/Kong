@@ -72,7 +72,7 @@ func TestPairedDevicesShowsDeviceNames(t *testing.T) {
 
 	h.subpage = "network_advanced"
 	tester.Frame()
-	if !tester.HasText(tx.ServerLANDirect()) || !tester.HasText(tx.ServerP2PDirect()) {
+	if !tester.HasText(tx.ServerDeviceLink()) || tester.HasText("Local Network (LAN)") {
 		t.Fatalf("advanced network settings missing: %v", tester.Texts())
 	}
 	for _, title := range []string{"Automatic iCloud Connections", "Reset iCloud Connections", tx.RemoteHostAllowView(), tx.RemoteHostAllowControl()} {

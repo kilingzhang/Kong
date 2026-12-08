@@ -38,16 +38,11 @@ func TestClientKeepAliveDefaultsRemoteVsUnix(t *testing.T) {
 			wantTO:   DefaultRemoteKeepAliveTimeout,
 		},
 		{
-			name:     "remote p2p auto-enabled",
+			// The device link watches its own liveness.
+			name:     "device link off by default",
 			endpoint: "p2p://0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-			wantInt:  DefaultRemoteKeepAliveInterval,
-			wantTO:   DefaultRemoteKeepAliveTimeout,
-		},
-		{
-			name:     "remote relay auto-enabled",
-			endpoint: "relay://host-1",
-			wantInt:  DefaultRemoteKeepAliveInterval,
-			wantTO:   DefaultRemoteKeepAliveTimeout,
+			wantInt:  0,
+			wantTO:   0,
 		},
 		{
 			name:     "explicitly disabled",

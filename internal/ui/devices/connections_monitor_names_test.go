@@ -38,9 +38,10 @@ func TestConnectionsMonitorUsesDisplayDeviceNames(t *testing.T) {
 	d.ConnMonitor.Open = true
 	d.ConnMonitor.Snapshot.IngressLabel = "Kong-dev"
 	fh.gatewayLabel = "Kong-dev"
-	d.ConnMonitor.IngressLink = kongrpc.LinkDirectionStats{
+	d.ConnMonitor.IngressLink = kongrpc.MeshLinkStats{
 		Connected: true,
-		Transport: "lan",
+		Transport: "quic",
+		PathKind:  "direct",
 		RTTMs:     3,
 	}
 	remotePeer := kongrpc.MeshPeerLinkStats{
@@ -48,11 +49,11 @@ func TestConnectionsMonitorUsesDisplayDeviceNames(t *testing.T) {
 		HostID: "hostid:remote",
 		Label:  "Kong-dev-remote",
 		Online: true,
-		Outbound: kongrpc.LinkDirectionStats{
+		Link: kongrpc.MeshLinkStats{
 			Connected:     true,
-			Transport:     "lan",
+			Transport:     "quic",
 			PathKind:      "direct",
-			RemoteAddr:    "192.168.1.20:8421",
+			RemoteAddr:    "192.168.1.20:51820",
 			RTTMs:         4,
 			ConnectedAtMs: time.Now().Add(-time.Minute).UnixMilli(),
 		},
@@ -62,11 +63,11 @@ func TestConnectionsMonitorUsesDisplayDeviceNames(t *testing.T) {
 		HostID: "hostid:studio",
 		Label:  "Kong",
 		Online: true,
-		Outbound: kongrpc.LinkDirectionStats{
+		Link: kongrpc.MeshLinkStats{
 			Connected:     true,
-			Transport:     "lan",
+			Transport:     "quic",
 			PathKind:      "direct",
-			RemoteAddr:    "192.168.1.21:8421",
+			RemoteAddr:    "192.168.1.21:51820",
 			RTTMs:         5,
 			ConnectedAtMs: time.Now().Add(-time.Minute).UnixMilli(),
 		},
@@ -113,7 +114,7 @@ func TestConnectionsMonitorOrphanMediaCardUsesDisplayDeviceNames(t *testing.T) {
 			RecordID:      "rec-studio",
 			HostID:        "host-studio",
 			Label:         "Kong-Studio-remote",
-			TransportKind: "p2p",
+			TransportKind: "quic",
 			PathKind:      "direct",
 		})
 	}, 620, 240)
@@ -126,20 +127,26 @@ func TestConnectionsMonitorOrphanMediaCardUsesDisplayDeviceNames(t *testing.T) {
 	}
 }
 
-func TestConnDirBadgePrefersDirectPathOverStandbyRelay(t *testing.T) {
+func TestConnLinkBadgePrefersDirectPathOverStandbyRelay(t *testing.T) {
 	tx := locales.In("en")
-	label, relay := connDirBadge(tx, kongrpc.LinkDirectionStats{
+	label, relay := connLinkBadge(tx, kongrpc.MeshLinkStats{
 		Connected:  true,
-		Transport:  "tailscale",
+		Transport:  "quic",
 		PathKind:   "direct",
 		RelayNode:  "ap-east",
 		RemoteAddr: "203.0.113.67:41641",
-	}, nil)
+	})
 	if relay {
-		t.Fatalf("direct tailscale path was marked as relay: %q", label)
+		t.Fatalf("direct path was marked as relay: %q", label)
 	}
-	if label != tx.RemoteTransportTailscaleDirect() {
-		t.Fatalf("badge = %q, want %q", label, tx.RemoteTransportTailscaleDirect())
+	if label != tx.RemoteTransportDirect() {
+		t.Fatalf("badge = %q, want %q", label, tx.RemoteTransportDirect())
+	}
+	if label, relay := connLinkBadge(tx, kongrpc.MeshLinkStats{Connected: true, Transport: "quic", PathKind: "relay"}); !relay || label != tx.RemoteTransportRelay() {
+		t.Fatalf("relay path badge = %q relay=%v", label, relay)
+	}
+	if label, _ := connLinkBadge(tx, kongrpc.MeshLinkStats{Connected: true, Transport: "ssh"}); label != "SSH" {
+		t.Fatalf("SSH connection badge = %q", label)
 	}
 }
 

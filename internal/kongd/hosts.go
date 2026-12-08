@@ -8,15 +8,38 @@ import (
 	"fmt"
 	"kong/internal/kongdb"
 	"kong/internal/kongproto"
-	"kong/internal/transport/meshconn"
-	"kong/internal/transport/relay"
-	"net/url"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 )
+
+// recordDeviceKey returns the device key a record reaches its server by, or
+// "" for a server reached only by SSH.
+func recordDeviceKey(rec kongproto.HostRecord) string {
+	for _, ep := range rec.Endpoints {
+		if id, ok := kongproto.ParseP2PEndpoint(ep); ok {
+			return strings.ToLower(id)
+		}
+	}
+	if rec.Card != nil {
+		if id := strings.ToLower(strings.TrimSpace(rec.Card.Channels.P2P.EndpointID)); kongproto.IsIrohEndpointID(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+// recordSSHEndpoint returns the ssh:// endpoint of a record, or "".
+func recordSSHEndpoint(rec kongproto.HostRecord) string {
+	for _, ep := range rec.Endpoints {
+		if strings.HasPrefix(strings.TrimSpace(ep), "ssh://") {
+			return strings.TrimSpace(ep)
+		}
+	}
+	return ""
+}
 
 type hostStore struct {
 	mu       sync.Mutex
@@ -51,36 +74,40 @@ func (hs *hostStore) openDBLocked() (*kongdb.DB, func(), error) {
 	return db, func() { _ = db.Close() }, nil
 }
 
+// validateEndpointScheme accepts the endpoints a record can hold: the
+// device endpoint (p2p://<device key>) and an SSH endpoint.
 func validateEndpointScheme(ep string) error {
 	ep = strings.TrimSpace(ep)
-	if ep == "" {
+	switch {
+	case ep == "":
 		return errors.New("endpoint cannot be empty")
-	}
-	for _, prefix := range []string{"unix://", "tcp://", "ws://", "wss://", "http://", "https://", "p2p://", "relay://", "ssh://"} {
-		if strings.HasPrefix(ep, prefix) {
-			rest := strings.TrimSpace(strings.TrimPrefix(ep, prefix))
-			if rest == "" {
-				return fmt.Errorf("endpoint %q is missing target address", ep)
-			}
-			if prefix == "p2p://" || prefix == "relay://" {
-				if _, ok := kongproto.ParseP2PEndpoint(ep); !ok && prefix == "p2p://" {
-					return fmt.Errorf("invalid P2P endpoint %q", ep)
-				}
-				if _, ok := kongproto.ParseRelayEndpoint(ep); !ok && prefix == "relay://" {
-					return fmt.Errorf("invalid relay endpoint %q", ep)
-				}
-				return nil
-			}
-			if prefix == "http://" || prefix == "https://" || prefix == "ws://" || prefix == "wss://" {
-				u, err := url.Parse(ep)
-				if err != nil || u.Host == "" {
-					return fmt.Errorf("invalid URL endpoint %q", ep)
-				}
-			}
-			return nil
+	case strings.HasPrefix(ep, "p2p://"):
+		if _, ok := kongproto.ParseP2PEndpoint(ep); !ok {
+			return fmt.Errorf("invalid device endpoint %q", ep)
 		}
+		return nil
+	case strings.HasPrefix(ep, "ssh://"):
+		if strings.TrimSpace(strings.TrimPrefix(ep, "ssh://")) == "" {
+			return fmt.Errorf("endpoint %q is missing target address", ep)
+		}
+		return nil
 	}
-	return fmt.Errorf("unsupported endpoint scheme in %q (expected unix://, tcp://, ws://, wss://, http://, https://, p2p://, relay://, or ssh://)", ep)
+	return fmt.Errorf("unsupported endpoint %q (expected p2p:// or ssh://)", ep)
+}
+
+// recordEndpoints keeps the endpoints a stored record can still use: its
+// device endpoint, taken from its card when the endpoints predate it, and
+// its SSH endpoint.
+func recordEndpoints(r kongproto.HostRecord) []string {
+	var out []string
+	key := recordDeviceKey(r)
+	if key != "" {
+		out = append(out, kongproto.FormatIrohP2PEndpoint(key))
+	}
+	if ssh := sshEndpointFromRecord(r); ssh != "" {
+		out = append(out, ssh)
+	}
+	return out
 }
 
 func normalizeHostRecord(in kongproto.HostRecord, defaultSource string) (kongproto.HostRecord, error) {
@@ -149,41 +176,15 @@ func normalizeHostRecord(in kongproto.HostRecord, defaultSource string) (kongpro
 	}
 	out.Endpoints = cleanEndpoints
 	out.HostID = strings.TrimSpace(out.HostID)
-	if fp := strings.TrimSpace(out.TLSFingerprint); fp != "" {
-		normFP, ok := kongproto.NormalizeTLSFingerprint(fp)
-		if !ok {
-			return out, errors.New("invalid tls_fingerprint")
-		}
-		out.TLSFingerprint = normFP
-	} else {
-		out.TLSFingerprint = ""
-	}
 	out.Icon = strings.TrimSpace(out.Icon)
 	out.SSHAgent = strings.TrimSpace(out.SSHAgent)
 	out.Token = strings.TrimSpace(out.Token)
-	out.RelayURL = strings.TrimSpace(out.RelayURL)
 	out.IrohRelayURL = strings.TrimSpace(out.IrohRelayURL)
 	out.IrohDirectAddrs = kongproto.UniqueTrimmedStrings(out.IrohDirectAddrs)
 	out.RegistryAccount = strings.TrimSpace(out.RegistryAccount)
 	out.RegistryCredentialVersion = strings.TrimSpace(out.RegistryCredentialVersion)
 	if out.RegistryCredentialIssuedAtUnix < 0 {
 		out.RegistryCredentialIssuedAtUnix = 0
-	}
-	if out.RelayURL != "" {
-		cfg, err := relay.ParseURL(out.RelayURL)
-		if err != nil || cfg.Kind != relay.KindKongRelay {
-			return out, errors.New("relay_url must be a valid kong-relay:// URL")
-		}
-	}
-	out.TransportSelections = kongproto.NormalizeTransportSelections(out.TransportSelections)
-	out.RoutePolicy = kongproto.NormalizeHostRoutePolicy(out.RoutePolicy)
-	out.P2PPolicy = kongproto.NormalizeHostP2PPolicy(out.P2PPolicy)
-	if out.P2PPolicy.RelayURL != "" {
-		relayURL, err := meshconn.ValidateIrohRelayURL(out.P2PPolicy.RelayURL)
-		if err != nil {
-			return out, errors.New("invalid p2p relay URL")
-		}
-		out.P2PPolicy.RelayURL = relayURL
 	}
 	if out.Source == "" {
 		out.Source = defaultSource
@@ -251,8 +252,8 @@ func (hs *hostStore) loadRecordsLocked() ([]kongproto.HostRecord, error) {
 		if len(r.Endpoints) == 0 && row.SSHEndpoint != "" {
 			r.Endpoints = []string{row.SSHEndpoint}
 		}
+		r.Endpoints = recordEndpoints(r)
 		r.Token = row.AccessToken
-		r.RelayURL = row.RelaySecret
 		r.Disabled = row.Disabled
 		r.AuthFailed = row.AuthFailed
 		r.AuthError = row.AuthError
@@ -283,7 +284,6 @@ func (hs *hostStore) loadRecordsLocked() ([]kongproto.HostRecord, error) {
 func peerNodeRowFromHostRecord(r kongproto.HostRecord, nowMs int64) (kongdb.PeerNodeRow, error) {
 	publicCopy := r
 	publicCopy.Token = ""
-	publicCopy.RelayURL = ""
 	if peerSourceForHostRecord(r) != "ssh" {
 		nc := kongproto.NodeCardFromHostRecord(r)
 		publicCopy.Card = &nc
@@ -305,7 +305,6 @@ func peerNodeRowFromHostRecord(r kongproto.HostRecord, nowMs int64) (kongdb.Peer
 		SSHEndpoint:  sshEndpointFromRecord(r),
 		SSHAgent:     r.SSHAgent,
 		AccessToken:  r.Token,
-		RelaySecret:  r.RelayURL,
 		Disabled:     r.Disabled,
 		AuthFailed:   r.AuthFailed,
 		AuthError:    r.AuthError,
@@ -412,7 +411,6 @@ func redactHostsForCaller(records []kongproto.HostRecord, includeSecrets bool) [
 		r.Endpoints = slices.Clone(r.Endpoints)
 		if !includeSecrets {
 			r.Token = ""
-			r.RelayURL = ""
 		}
 		out[i] = r
 	}
@@ -483,31 +481,14 @@ func mergeMatchedHostRecord(in, ex kongproto.HostRecord, mergeEndpoints bool) ko
 	if strings.TrimSpace(in.Source) == "" && ex.Source != "" {
 		in.Source = ex.Source
 	}
-	incomingFP := ""
-	if fp := strings.TrimSpace(in.TLSFingerprint); fp != "" {
-		if normalized, ok := kongproto.NormalizeTLSFingerprint(fp); ok {
-			incomingFP = normalized
-		}
-	}
-	existingFP := ""
-	if fp := strings.TrimSpace(ex.TLSFingerprint); fp != "" {
-		if normalized, ok := kongproto.NormalizeTLSFingerprint(fp); ok {
-			existingFP = normalized
-		}
-	}
-	sameIdentity := incomingFP == "" || existingFP == "" || incomingFP == existingFP
+	inKey, exKey := recordDeviceKey(in), recordDeviceKey(ex)
+	sameIdentity := inKey == "" || exKey == "" || inKey == exKey
 	if in.Token == "" && ex.Token != "" && sameIdentity {
 		in.Token = ex.Token
-	}
-	if strings.TrimSpace(in.RelayURL) == "" && ex.RelayURL != "" && sameIdentity {
-		in.RelayURL = ex.RelayURL
 	}
 	if !sameIdentity {
 		in.RegistryCredentialVersion = ""
 		in.RegistryCredentialIssuedAtUnix = 0
-	}
-	if strings.TrimSpace(in.TLSFingerprint) == "" && ex.TLSFingerprint != "" {
-		in.TLSFingerprint = ex.TLSFingerprint
 	}
 	if sameIdentity {
 		if strings.TrimSpace(in.IrohRelayURL) == "" && strings.TrimSpace(ex.IrohRelayURL) != "" {
@@ -526,15 +507,6 @@ func mergeMatchedHostRecord(in, ex kongproto.HostRecord, mergeEndpoints bool) ko
 	}
 	if strings.TrimSpace(in.SSHAgent) == "" && ex.SSHAgent != "" {
 		in.SSHAgent = ex.SSHAgent
-	}
-	if len(in.TransportSelections) == 0 && len(ex.TransportSelections) > 0 {
-		in.TransportSelections = slices.Clone(ex.TransportSelections)
-	}
-	if in.RoutePolicy.Mode == "" {
-		in.RoutePolicy = ex.RoutePolicy
-	}
-	if in.P2PPolicy.Mode == "" {
-		in.P2PPolicy = ex.P2PPolicy
 	}
 	if strings.TrimSpace(string(in.RemoteDesktopMode)) == "" && ex.RemoteDesktopMode != "" {
 		in.RemoteDesktopMode = ex.RemoteDesktopMode
@@ -608,7 +580,7 @@ func (hs *hostStore) put(in kongproto.HostRecord, includeSecrets bool) (kongprot
 				if strings.TrimSpace(ex.Label) != "" {
 					in.Label = ex.Label
 				}
-				if in.Source == "icloud" && len(in.TransportSelections) == 0 {
+				if in.Source == "icloud" {
 					in.Disabled = ex.Disabled
 				}
 				break
@@ -670,7 +642,6 @@ func (hs *hostStore) put(in kongproto.HostRecord, includeSecrets bool) (kongprot
 	retHost := norm
 	if !includeSecrets {
 		retHost.Token = ""
-		retHost.RelayURL = ""
 	}
 	return retHost, kongproto.HostsListOutput{
 		Hosts: redactHostsForCaller(existingRecords, includeSecrets),

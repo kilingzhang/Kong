@@ -47,12 +47,24 @@ func TestParseLocalhostURL(t *testing.T) {
 	}
 }
 
-func startBridgeTestKongd(t *testing.T) (*kongd.Server, *kongrpc.Client, string) {
+// bridgeTestDevice is how another test server reaches one on its device
+// link.
+type bridgeTestDevice struct {
+	endpoint    string
+	directAddrs []string
+}
+
+// startBridgeTestKongd runs a test server. With linked, its device link is
+// up on local addresses only (no relay, no discovery), and the test is
+// skipped on a machine with no local address to link on.
+func startBridgeTestKongd(t *testing.T, linked bool) (*kongd.Server, *kongrpc.Client, bridgeTestDevice) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{
-		StateDir:       dir,
-		ExtraListeners: []string{"tcp://127.0.0.1:0"},
+		StateDir:                dir,
+		IrohP2PEnabled:          linked,
+		IrohDisableDefaultRelay: linked,
+		IrohDisableDiscovery:    linked,
 	})
 	if err != nil {
 		t.Fatalf("ResolveConfig: %v", err)
@@ -90,29 +102,31 @@ func startBridgeTestKongd(t *testing.T) (*kongd.Server, *kongrpc.Client, string)
 	}
 	t.Cleanup(func() { cli.Close(context.Background()) })
 
-	var st kongproto.ServerStatus
-	if _, err := cli.Call(context.Background(), "server.status", struct{}{}, &st); err != nil {
-		t.Fatalf("server.status: %v", err)
+	if !linked {
+		return srv, cli, bridgeTestDevice{}
 	}
-	var tcpEndpoint string
-	for _, li := range st.Listeners {
-		if li.Transport == "tcp" && len(li.Addresses) > 0 {
-			tcpEndpoint = "tcp://" + li.Addresses[0]
-			break
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		var st kongproto.ServerStatus
+		if _, err := cli.Call(context.Background(), "server.status", struct{}{}, &st); err != nil {
+			t.Fatalf("server.status: %v", err)
+		}
+		if st.Network.IrohEndpointID != "" && len(st.Network.IrohDirectAddrs) > 0 {
+			return srv, cli, bridgeTestDevice{
+				endpoint:    kongproto.FormatIrohP2PEndpoint(st.Network.IrohEndpointID),
+				directAddrs: st.Network.IrohDirectAddrs,
+			}
 		}
 	}
-	if tcpEndpoint == "" {
-		t.Fatalf("no tcp listener found on test kongd")
-	}
-	return srv, cli, tcpEndpoint
+	t.Skip("no device link with a local address on this machine")
+	return nil, nil, bridgeTestDevice{}
 }
 
 func TestNodeBridgeEndToEndLoopbackWSAndMediaCleanup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	_, cliA, _ := startBridgeTestKongd(t)
-	_, cliB, tcpB := startBridgeTestKongd(t)
+	_, cliA, _ := startBridgeTestKongd(t, true)
+	_, cliB, devB := startBridgeTestKongd(t, true)
 
 	tokBforA, _, err := cliB.MintPairedClient(ctx, "Ingress A")
 	if err != nil {
@@ -120,10 +134,11 @@ func TestNodeBridgeEndToEndLoopbackWSAndMediaCleanup(t *testing.T) {
 	}
 	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
 		Host: kongproto.HostRecord{
-			ID:        "host:target-b",
-			Label:     "Target B",
-			Endpoints: []string{tcpB},
-			Token:     tokBforA,
+			ID:              "host:target-b",
+			Label:           "Target B",
+			Endpoints:       []string{devB.endpoint},
+			IrohDirectAddrs: devB.directAddrs,
+			Token:           tokBforA,
 		},
 	}); err != nil {
 		t.Fatalf("hosts.put B on A: %v", err)
@@ -280,7 +295,7 @@ func dialBridgeWSUpgrade(t *testing.T, addr, reqPath string) (*http.Response, ne
 }
 
 func TestLoopbackPortProxyWS401InvalidatesTicket(t *testing.T) {
-	_, cli, _ := startBridgeTestKongd(t)
+	_, cli, _ := startBridgeTestKongd(t, false)
 
 	devApp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
@@ -368,7 +383,7 @@ func TestLoopbackPortProxyWS401InvalidatesTicket(t *testing.T) {
 }
 
 func TestDeviceLoopbackProxyWS401InvalidatesTicket(t *testing.T) {
-	_, cli, _ := startBridgeTestKongd(t)
+	_, cli, _ := startBridgeTestKongd(t, false)
 
 	var b nodebridge.Bridge
 	t.Cleanup(b.CloseAll)

@@ -5,7 +5,6 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/pathfmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -89,50 +88,6 @@ type peerOnlineTransition struct {
 	sameEpoch bool
 }
 
-type hostPolicyChange struct {
-	recordID  string
-	hostID    string
-	prevRoute kongproto.HostRoutePolicy
-	nextRoute kongproto.HostRoutePolicy
-	prevP2P   kongproto.HostP2PPolicy
-	nextP2P   kongproto.HostP2PPolicy
-}
-
-type peerRouteSwitch struct {
-	recordID       string
-	hostID         string
-	activeChannel  string
-	activeEndpoint string
-}
-
-func collectHostPolicyChanges(prevByID, prevByHostID map[string]kongproto.HostRecord, next []kongproto.HostRecord) []hostPolicyChange {
-	var changes []hostPolicyChange
-	for _, h := range next {
-		prev, ok := prevByID[strings.ToLower(strings.TrimSpace(h.ID))]
-		if !ok && strings.TrimSpace(h.HostID) != "" {
-			prev, ok = prevByHostID[strings.ToLower(strings.TrimSpace(h.HostID))]
-		}
-		if !ok {
-			continue
-		}
-		prevRoute := kongproto.NormalizeHostRoutePolicy(prev.RoutePolicy)
-		nextRoute := kongproto.NormalizeHostRoutePolicy(h.RoutePolicy)
-		prevP2P := kongproto.NormalizeHostP2PPolicy(prev.P2PPolicy)
-		nextP2P := kongproto.NormalizeHostP2PPolicy(h.P2PPolicy)
-		if prevRoute != nextRoute || prevP2P != nextP2P {
-			changes = append(changes, hostPolicyChange{
-				recordID:  h.ID,
-				hostID:    h.HostID,
-				prevRoute: prevRoute,
-				nextRoute: nextRoute,
-				prevP2P:   prevP2P,
-				nextP2P:   nextP2P,
-			})
-		}
-	}
-	return changes
-}
-
 func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSummary, deferAttach bool) {
 	if g == nil {
 		return
@@ -140,7 +95,6 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 	var wentOffline []string
 	var cameOnline []peerOnlineTransition
 	var deltaMismatchPeers []string
-	var routeSwitches []peerRouteSwitch
 	g.rt.Mu.Lock()
 	if g.rt.Nodes == nil {
 		g.rt.Nodes = make(map[string]*MeshNodeState, len(nodes))
@@ -164,14 +118,12 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 		st := g.rt.Nodes[id]
 		wasConnected := false
 		prevInstanceID := ""
-		prevRoute := ""
 		if st == nil {
 			st = &MeshNodeState{ServerConnState: ServerConnState{Gen: 1}}
 			g.rt.Nodes[id] = st
 		} else {
 			wasConnected = st.Connected
 			prevInstanceID = strings.TrimSpace(st.Summary.InstanceID)
-			prevRoute = strings.ToLower(strings.TrimSpace(st.TransportKind))
 		}
 		nextInstanceID := strings.TrimSpace(summary.InstanceID)
 		if nextInstanceID == "" && prevInstanceID != "" {
@@ -212,22 +164,9 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 			st.Connecting = summary.Connecting
 			st.AuthFailed = summary.AuthFailed
 			st.AuthErr = summary.AuthError
-			st.ChannelStatuses = slices.Clone(summary.ChannelStatuses)
-			nextRoute := strings.ToLower(strings.TrimSpace(summary.ActiveRoute))
-			nextEndpoint := strings.TrimSpace(summary.ActiveEndpoint)
-			st.TransportKind = summary.ActiveRoute
-			st.ActiveEndpoint = summary.ActiveEndpoint
-			if wasConnected && summary.Online && prevRoute != "" && nextRoute != "" && prevRoute != nextRoute {
-				routeSwitches = append(routeSwitches, peerRouteSwitch{
-					recordID:       id,
-					hostID:         strings.TrimSpace(summary.HostID),
-					activeChannel:  nextRoute,
-					activeEndpoint: nextEndpoint,
-				})
-			}
-			st.IrohPathKind = summary.IrohPathKind
-			st.TailscaleRelay = summary.TailscaleRelay
-			st.TailscaleDirectAddr = summary.TailscaleDirectAddr
+			st.LinkState = summary.LinkState
+			st.LinkPath = summary.LinkPath
+			st.LinkLossPermille = summary.LinkLossPermille
 			st.RttMs = int64(summary.RTTMs)
 			st.DisconnectCount = summary.DisconnectCount
 			st.LastDisconnectReason = summary.LastDisconnectReason
@@ -297,9 +236,6 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 	g.rt.Mu.Unlock()
 	g.BumpStateRev()
 	g.finalizeMeshNodesSnapshot(nodes, deltaMismatchPeers, wentOffline, cameOnline, deferAttach)
-	for _, sw := range routeSwitches {
-		g.host.NotifyRemoteDesktopHostRouteChanged(sw.recordID, sw.hostID, sw.activeChannel, sw.activeEndpoint)
-	}
 }
 
 func (g *Manager) finalizeMeshNodesSnapshot(

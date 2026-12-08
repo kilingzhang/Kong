@@ -1,10 +1,10 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
-	sidebarui "kong/internal/ui/chat/sidebar"
 	"context"
 	"kong/internal/client/gateway"
+	chat "kong/internal/ui/chat"
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"log"
 	"path/filepath"
 	"strings"
@@ -81,12 +81,14 @@ func (h *shellHost) UseTouchUI(c *ui.Context) bool           { return h.a.wsCtrl
 func (h *shellHost) TouchControlSize(c *ui.Context, b float32) float32 {
 	return h.a.wsCtrl().TouchControlSize(c, b)
 }
-func (h *shellHost) TouchHapticLight(c *ui.Context)              { h.a.wsCtrl().TouchHapticLight(c) }
-func (h *shellHost) TouchHapticMedium(c *ui.Context)             { h.a.wsCtrl().TouchHapticMedium(c) }
-func (h *shellHost) TouchHapticSelection(c *ui.Context)          { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *shellHost) GestureNavAnim(c *ui.Context) ui.Animation   { return h.a.wsCtrl().GestureNavAnim(c) }
-func (h *shellHost) GestureSheetAnim(c *ui.Context) ui.Animation { return h.a.wsCtrl().GestureSheetAnim(c) }
-func (h *shellHost) Viewport() kit.ViewportProfile               { return h.a.viewport }
+func (h *shellHost) TouchHapticLight(c *ui.Context)            { h.a.wsCtrl().TouchHapticLight(c) }
+func (h *shellHost) TouchHapticMedium(c *ui.Context)           { h.a.wsCtrl().TouchHapticMedium(c) }
+func (h *shellHost) TouchHapticSelection(c *ui.Context)        { h.a.wsCtrl().TouchHapticSelection(c) }
+func (h *shellHost) GestureNavAnim(c *ui.Context) ui.Animation { return h.a.wsCtrl().GestureNavAnim(c) }
+func (h *shellHost) GestureSheetAnim(c *ui.Context) ui.Animation {
+	return h.a.wsCtrl().GestureSheetAnim(c)
+}
+func (h *shellHost) Viewport() kit.ViewportProfile { return h.a.viewport }
 func (h *shellHost) UpdateViewportProfile(c *ui.Context) kit.ViewportProfile {
 	return h.a.wsCtrl().UpdateViewportProfile(c)
 }
@@ -373,9 +375,9 @@ func (h *shellHost) ShortcutMenuAccelerator(id string) string {
 func (h *shellHost) FlushComposerDraftsNow() {
 	h.a.chatCtrl().FlushComposerDraftsSync(1500 * time.Millisecond)
 }
-func (h *shellHost) OnPowerResumeCLICheck()  { h.a.settingsCtrl().AutoCheckCLIRuntimesAsync() }
-func (h *shellHost) UIFontFamily() string    { return h.a.uiFontFamily() }
-func (h *shellHost) MonoFontFamily() string  { return h.a.monoFontFamily() }
+func (h *shellHost) OnPowerResumeCLICheck() { h.a.settingsCtrl().AutoCheckCLIRuntimesAsync() }
+func (h *shellHost) UIFontFamily() string   { return h.a.uiFontFamily() }
+func (h *shellHost) MonoFontFamily() string { return h.a.monoFontFamily() }
 
 func (h *shellHost) SessionNotifyTarget(sessionID string) (string, bool) {
 	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
@@ -418,7 +420,7 @@ func (a *app) canPairServer() bool {
 		return false
 	}
 	n := a.server.Status.Network
-	return len(n.LANAddresses) > 0 || len(n.TailscaleAddresses) > 0 || len(n.P2PAddresses) > 0 || strings.TrimSpace(n.Address) != ""
+	return len(n.TailscaleAddresses) > 0 || len(n.P2PAddresses) > 0 || strings.TrimSpace(n.Address) != ""
 }
 
 func (a *app) showDevicesSettings() {
@@ -523,7 +525,7 @@ func (h *shellHost) OpenSettingsFromTray() {
 	h.a.shell().UpdateDockVisibility()
 	h.a.openSettings()
 }
-func (h *shellHost) QuitFromTray()                 { h.a.quitFromTray() }
+func (h *shellHost) QuitFromTray() { h.a.quitFromTray() }
 func (h *shellHost) TrayTriageItems(limit int) ([]shellui.TrayTriageItem, int) {
 	ranked := h.a.chatCtrl().RankedAttentionSessions()
 	total := len(ranked)

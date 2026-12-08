@@ -239,7 +239,7 @@ func (s *Server) applyMeshNetworkRelays(netCfg kongproto.MeshNetworkConfig) {
 	s.settings = nextNet
 	s.mu.Unlock()
 
-	s.reconcileDirectAndAddresses()
+	s.reconcileLinksAndAddresses()
 	s.mu.Lock()
 	s.broadcastAllLocked("node_config_changed", nc)
 	s.broadcastAllLocked("server_settings_changed", s.statusLocked(nil))

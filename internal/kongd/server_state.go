@@ -12,9 +12,7 @@ import (
 
 type networkTransportRuntime struct {
 	tailnet         tailnetBackend
-	direct          *directListenerService
-	p2p             *p2pListenerService
-	relay           *relayClientManager
+	links           *linkService
 	liveActivity    *liveActivityPusher
 	mdns            *mdnsResponder
 	pairing         *pairingService
@@ -41,6 +39,7 @@ type meshSyncState struct {
 	meshRegistrar           *meshRegistrar
 	tailscaleMesh           *tailscaleMeshSync
 	lastNodeCardDigest      string
+	lastSentNodeCardDigest  string
 	lastNodeCardUpdatedMs   int64
 	lastNodeCardHeartbeatMs int64
 	meshSecretMu            sync.Mutex

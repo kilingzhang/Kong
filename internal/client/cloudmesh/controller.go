@@ -11,10 +11,8 @@ import (
 
 	"kong/internal/applecloud"
 	"kong/internal/client/gateway"
-	"kong/internal/irohp2p"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
-	"kong/internal/transport/meshconn"
 )
 
 // diagnosticRecorder is optionally implemented by hosts that append structured client diagnostics.
@@ -179,25 +177,25 @@ func cloudRegistryFromBootstrapStore(store *gateway.BootstrapGatewayStore, local
 		if hid == "" || (localHID != "" && strings.EqualFold(hid, localHID)) {
 			continue
 		}
-		var card kongproto.NodeCard
-		if gw.Card != nil {
-			card = *gw.Card
-		} else {
-			card = kongproto.NodeCard{
-				HostID: hid,
-				Label:  pathfmt.DisplayHostLabel(gw.Label),
-				TLSFP:  gw.TLSFingerprint,
-			}
+		card := kongproto.NodeCardFromHostRecord(kongproto.HostRecord{
+			HostID:          hid,
+			Label:           pathfmt.DisplayHostLabel(gw.Label),
+			Endpoints:       gw.Endpoints,
+			IrohRelayURL:    gw.IrohRelayURL,
+			IrohDirectAddrs: gw.IrohDirectAddrs,
+			Card:            gw.Card,
+		})
+		key := card.DeviceKey()
+		if key == "" {
+			continue
 		}
 		out = append(out, CloudRegistryHost{
 			HostID:          hid,
 			Label:           pathfmt.DisplayHostLabel(gw.Label),
-			Endpoints:       slices.Clone(gw.Endpoints),
-			TLSFingerprint:  strings.TrimSpace(gw.TLSFingerprint),
-			IrohRelayURL:    strings.TrimSpace(gw.IrohRelayURL),
-			IrohDirectAddrs: slices.Clone(gw.IrohDirectAddrs),
+			Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
+			IrohRelayURL:    card.Channels.P2P.RelayURL,
+			IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
 			Token:           gw.Token,
-			RelayURL:        gw.RelayURL,
 			Card:            card,
 		})
 	}
@@ -218,33 +216,24 @@ func (c *Controller) ingestPeerEntries(
 			card.HostID = strings.TrimSpace(entry.HostID)
 		}
 		card = card.Normalized()
-		if card.HostID == "" || card.TLSFP == "" {
+		key := card.DeviceKey()
+		if card.HostID == "" || key == "" {
 			continue
 		}
 		if localSelfCard != nil && kongproto.IsSupersededSelfNodeCard(*localSelfCard, card, entry.UpdatedAtMs) {
 			continue
 		}
-		if card.Channels.P2P.Enabled && kongproto.IsIrohEndpointID(card.Channels.P2P.EndpointID) && len(card.Channels.P2P.DirectAddrs) > 0 {
-			meshconn.AddSharedIrohPeerAddr(irohp2p.PeerAddr{
-				EndpointID:  card.Channels.P2P.EndpointID,
-				RelayURL:    card.Channels.P2P.RelayURL,
-				DirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
-			})
-		}
-		eps := card.AllEndpoints()
+		eps := []string{kongproto.FormatIrohP2PEndpoint(key)}
 		tok := strings.TrimSpace(entry.AccessToken)
-		relaySecret := strings.TrimSpace(entry.RelaySecret)
-		if store != nil && tok != "" && len(eps) > 0 {
+		if store != nil && tok != "" {
 			cardCopy := card
 			_ = store.Put(gateway.BootstrapGateway{
 				ID:              "icloud:" + card.HostID,
 				HostID:          card.HostID,
 				Label:           pathfmt.DisplayHostLabel(card.Label),
 				Endpoints:       eps,
-				TLSFingerprint:  card.TLSFP,
 				IrohRelayURL:    card.Channels.P2P.RelayURL,
 				IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
-				RelayURL:        relaySecret,
 				Card:            &cardCopy,
 				Source:          "icloud",
 				Token:           tok,
@@ -254,11 +243,9 @@ func (c *Controller) ingestPeerEntries(
 			HostID:          card.HostID,
 			Label:           pathfmt.DisplayHostLabel(card.Label),
 			Endpoints:       eps,
-			TLSFingerprint:  card.TLSFP,
 			IrohRelayURL:    card.Channels.P2P.RelayURL,
 			IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
 			Token:           tok,
-			RelayURL:        relaySecret,
 			Card:            card,
 		})
 		validEntries = append(validEntries, entry)
@@ -491,7 +478,7 @@ func (c *Controller) triggerSync(attempt int) {
 		}
 		c.host.PostUIUpdate(func() {
 			if !desktop {
-				c.host.UpdateMobileConnectorFromBootstrapStore()
+				c.host.UpdateMobileIngressFromBootstrapStore()
 			}
 			if hasReadyPeer {
 				c.host.TriggerMobileAutoConnectIfNeeded()
@@ -567,13 +554,16 @@ func (c *Controller) DiscoveredHosts() []kongproto.DiscoveredHost {
 	reg := c.RegistrySnapshot()
 	out := make([]kongproto.DiscoveredHost, 0, len(reg))
 	for _, h := range reg {
+		card := h.Card
 		out = append(out, kongproto.DiscoveredHost{
-			Label:          pathfmt.DisplayHostLabel(h.Label),
-			HostID:         h.HostID,
-			Endpoints:      append([]string(nil), h.Endpoints...),
-			TLSFingerprint: h.TLSFingerprint,
-			IrohRelayURL:   h.IrohRelayURL,
-			Source:         "icloud",
+			Label:           pathfmt.DisplayHostLabel(h.Label),
+			HostID:          h.HostID,
+			Endpoints:       append([]string(nil), h.Endpoints...),
+			IrohEndpointID:  card.DeviceKey(),
+			IrohRelayURL:    h.IrohRelayURL,
+			IrohDirectAddrs: slices.Clone(h.IrohDirectAddrs),
+			Source:          "icloud",
+			Card:            &card,
 		})
 	}
 	return out

@@ -16630,18 +16630,6 @@ func (msgs Messages) RemoteMobilePairingRejected() string {
 	return Catalog.Format(msgs.locale, "remoteMobilePairingRejected", nil)
 }
 
-// RemoteMobileInsecureEndpointWarning says "This address sends credentials and traffic without encryption. Use HTTPS or WSS on untrusted networks."
-// in the language the app shows.
-func RemoteMobileInsecureEndpointWarning() string {
-	return In(i18n.Locale()).RemoteMobileInsecureEndpointWarning()
-}
-
-// RemoteMobileInsecureEndpointWarning says "This address sends credentials and traffic without encryption. Use HTTPS or WSS on untrusted networks."
-// in the language of msgs.
-func (msgs Messages) RemoteMobileInsecureEndpointWarning() string {
-	return Catalog.Format(msgs.locale, "remoteMobileInsecureEndpointWarning", nil)
-}
-
 // RemoteAddEndpoint says "Add Endpoint"
 // in the language the app shows.
 func RemoteAddEndpoint() string { return In(i18n.Locale()).RemoteAddEndpoint() }
@@ -16660,16 +16648,6 @@ func RemoteMoveUp() string { return In(i18n.Locale()).RemoteMoveUp() }
 // in the language of msgs.
 func (msgs Messages) RemoteMoveUp() string {
 	return Catalog.Format(msgs.locale, "remoteMoveUp", nil)
-}
-
-// RemoteInsecureEndpointWarning says "Unencrypted endpoint over a non-local network. Prefer ssh:// or https:// (Tailscale) to protect credentials and traffic."
-// in the language the app shows.
-func RemoteInsecureEndpointWarning() string { return In(i18n.Locale()).RemoteInsecureEndpointWarning() }
-
-// RemoteInsecureEndpointWarning says "Unencrypted endpoint over a non-local network. Prefer ssh:// or https:// (Tailscale) to protect credentials and traffic."
-// in the language of msgs.
-func (msgs Messages) RemoteInsecureEndpointWarning() string {
-	return Catalog.Format(msgs.locale, "remoteInsecureEndpointWarning", nil)
 }
 
 // RemoteFieldSSHAgent says "SSH Agent"
@@ -17336,86 +17314,6 @@ func ServerTailscaleSigningOutDetail() string {
 // in the language of msgs.
 func (msgs Messages) ServerTailscaleSigningOutDetail() string {
 	return Catalog.Format(msgs.locale, "serverTailscaleSigningOutDetail", nil)
-}
-
-// ServerAddrWaitingServer says "Waiting for Kong Server to start."
-// in the language the app shows.
-func ServerAddrWaitingServer() string { return In(i18n.Locale()).ServerAddrWaitingServer() }
-
-// ServerAddrWaitingServer says "Waiting for Kong Server to start."
-// in the language of msgs.
-func (msgs Messages) ServerAddrWaitingServer() string {
-	return Catalog.Format(msgs.locale, "serverAddrWaitingServer", nil)
-}
-
-// ServerAddrSignInFirst says "Sign in to Tailscale to start serving."
-// in the language the app shows.
-func ServerAddrSignInFirst() string { return In(i18n.Locale()).ServerAddrSignInFirst() }
-
-// ServerAddrSignInFirst says "Sign in to Tailscale to start serving."
-// in the language of msgs.
-func (msgs Messages) ServerAddrSignInFirst() string {
-	return Catalog.Format(msgs.locale, "serverAddrSignInFirst", nil)
-}
-
-// ServerAddrNotServing says "Not serving over Tailscale."
-// in the language the app shows.
-func ServerAddrNotServing() string { return In(i18n.Locale()).ServerAddrNotServing() }
-
-// ServerAddrNotServing says "Not serving over Tailscale."
-// in the language of msgs.
-func (msgs Messages) ServerAddrNotServing() string {
-	return Catalog.Format(msgs.locale, "serverAddrNotServing", nil)
-}
-
-// ServerAddrWaitingCert says "Waiting for an HTTPS certificate…"
-// in the language the app shows.
-func ServerAddrWaitingCert() string { return In(i18n.Locale()).ServerAddrWaitingCert() }
-
-// ServerAddrWaitingCert says "Waiting for an HTTPS certificate…"
-// in the language of msgs.
-func (msgs Messages) ServerAddrWaitingCert() string {
-	return Catalog.Format(msgs.locale, "serverAddrWaitingCert", nil)
-}
-
-// ServerAddrMagicDNSDisabled says "Enable MagicDNS and HTTPS certificates in the tailnet DNS settings."
-// in the language the app shows.
-func ServerAddrMagicDNSDisabled() string { return In(i18n.Locale()).ServerAddrMagicDNSDisabled() }
-
-// ServerAddrMagicDNSDisabled says "Enable MagicDNS and HTTPS certificates in the tailnet DNS settings."
-// in the language of msgs.
-func (msgs Messages) ServerAddrMagicDNSDisabled() string {
-	return Catalog.Format(msgs.locale, "serverAddrMagicDNSDisabled", nil)
-}
-
-// ServerOpenDNSSettings says "Open DNS Settings"
-// in the language the app shows.
-func ServerOpenDNSSettings() string { return In(i18n.Locale()).ServerOpenDNSSettings() }
-
-// ServerOpenDNSSettings says "Open DNS Settings"
-// in the language of msgs.
-func (msgs Messages) ServerOpenDNSSettings() string {
-	return Catalog.Format(msgs.locale, "serverOpenDNSSettings", nil)
-}
-
-// ServerRetryServe says "Retry"
-// in the language the app shows.
-func ServerRetryServe() string { return In(i18n.Locale()).ServerRetryServe() }
-
-// ServerRetryServe says "Retry"
-// in the language of msgs.
-func (msgs Messages) ServerRetryServe() string {
-	return Catalog.Format(msgs.locale, "serverRetryServe", nil)
-}
-
-// ServerRetryServeTooltip says "Retry serving over Tailscale"
-// in the language the app shows.
-func ServerRetryServeTooltip() string { return In(i18n.Locale()).ServerRetryServeTooltip() }
-
-// ServerRetryServeTooltip says "Retry serving over Tailscale"
-// in the language of msgs.
-func (msgs Messages) ServerRetryServeTooltip() string {
-	return Catalog.Format(msgs.locale, "serverRetryServeTooltip", nil)
 }
 
 // ServerRestrictAccountDetail says "Restrict callers to your account or allow tailnet members."
@@ -18998,6 +18896,16 @@ func (msgs Messages) UsageHostNeedsUpdate() string {
 	return Catalog.Format(msgs.locale, "usageHostNeedsUpdate", nil)
 }
 
+// IngressNeedsKongUpdate says "Update Kong on this computer to connect."
+// in the language the app shows.
+func IngressNeedsKongUpdate() string { return In(i18n.Locale()).IngressNeedsKongUpdate() }
+
+// IngressNeedsKongUpdate says "Update Kong on this computer to connect."
+// in the language of msgs.
+func (msgs Messages) IngressNeedsKongUpdate() string {
+	return Catalog.Format(msgs.locale, "ingressNeedsKongUpdate", nil)
+}
+
 // UsageLimitsPlanLabel says "Plan"
 // in the language the app shows.
 func UsageLimitsPlanLabel() string { return In(i18n.Locale()).UsageLimitsPlanLabel() }
@@ -19738,38 +19646,6 @@ func (msgs Messages) ServerThisMacHeading() string {
 	return Catalog.Format(msgs.locale, "serverThisMacHeading", nil)
 }
 
-// ServerLANDirect says "Local Network (LAN)"
-// in the language the app shows.
-func ServerLANDirect() string { return In(i18n.Locale()).ServerLANDirect() }
-
-// ServerLANDirect says "Local Network (LAN)"
-// in the language of msgs.
-func (msgs Messages) ServerLANDirect() string {
-	return Catalog.Format(msgs.locale, "serverLANDirect", nil)
-}
-
-// ServerLANDirectDetail says "Allow paired devices on the same Wi-Fi or Ethernet to connect over fingerprint-verified TLS"
-// in the language the app shows.
-func ServerLANDirectDetail() string { return In(i18n.Locale()).ServerLANDirectDetail() }
-
-// ServerLANDirectDetail says "Allow paired devices on the same Wi-Fi or Ethernet to connect over fingerprint-verified TLS"
-// in the language of msgs.
-func (msgs Messages) ServerLANDirectDetail() string {
-	return Catalog.Format(msgs.locale, "serverLANDirectDetail", nil)
-}
-
-// ServerLANListening says "Listening on {addresses}"
-// in the language the app shows.
-func ServerLANListening(addresses string) string {
-	return In(i18n.Locale()).ServerLANListening(addresses)
-}
-
-// ServerLANListening says "Listening on {addresses}"
-// in the language of msgs.
-func (msgs Messages) ServerLANListening(addresses string) string {
-	return Catalog.Format(msgs.locale, "serverLANListening", map[string]any{"addresses": addresses})
-}
-
 // ServerTailscaleModeLabel says "Tailscale Mode"
 // in the language the app shows.
 func ServerTailscaleModeLabel() string { return In(i18n.Locale()).ServerTailscaleModeLabel() }
@@ -20094,68 +19970,6 @@ func (msgs Messages) DiscoverImportAction() string {
 	return Catalog.Format(msgs.locale, "discoverImportAction", nil)
 }
 
-// DiscoverImportTitle says "Import Device"
-// in the language the app shows.
-func DiscoverImportTitle() string { return In(i18n.Locale()).DiscoverImportTitle() }
-
-// DiscoverImportTitle says "Import Device"
-// in the language of msgs.
-func (msgs Messages) DiscoverImportTitle() string {
-	return Catalog.Format(msgs.locale, "discoverImportTitle", nil)
-}
-
-// DiscoverImportDetail says "Choose how this device may connect to {host}. Address updates follow the device registry automatically."
-// in the language the app shows.
-func DiscoverImportDetail(host string) string { return In(i18n.Locale()).DiscoverImportDetail(host) }
-
-// DiscoverImportDetail says "Choose how this device may connect to {host}. Address updates follow the device registry automatically."
-// in the language of msgs.
-func (msgs Messages) DiscoverImportDetail(host string) string {
-	return Catalog.Format(msgs.locale, "discoverImportDetail", map[string]any{"host": host})
-}
-
-// DiscoverEditMethodsTitle says "Connection Methods"
-// in the language the app shows.
-func DiscoverEditMethodsTitle() string { return In(i18n.Locale()).DiscoverEditMethodsTitle() }
-
-// DiscoverEditMethodsTitle says "Connection Methods"
-// in the language of msgs.
-func (msgs Messages) DiscoverEditMethodsTitle() string {
-	return Catalog.Format(msgs.locale, "discoverEditMethodsTitle", nil)
-}
-
-// DiscoverEditMethodsDetail says "Choose which registered routes this device may use for {host}."
-// in the language the app shows.
-func DiscoverEditMethodsDetail(host string) string {
-	return In(i18n.Locale()).DiscoverEditMethodsDetail(host)
-}
-
-// DiscoverEditMethodsDetail says "Choose which registered routes this device may use for {host}."
-// in the language of msgs.
-func (msgs Messages) DiscoverEditMethodsDetail(host string) string {
-	return Catalog.Format(msgs.locale, "discoverEditMethodsDetail", map[string]any{"host": host})
-}
-
-// DiscoverEditMethodsAction says "Save"
-// in the language the app shows.
-func DiscoverEditMethodsAction() string { return In(i18n.Locale()).DiscoverEditMethodsAction() }
-
-// DiscoverEditMethodsAction says "Save"
-// in the language of msgs.
-func (msgs Messages) DiscoverEditMethodsAction() string {
-	return Catalog.Format(msgs.locale, "discoverEditMethodsAction", nil)
-}
-
-// DiscoverImportNoTransport says "Choose at least one available connection method."
-// in the language the app shows.
-func DiscoverImportNoTransport() string { return In(i18n.Locale()).DiscoverImportNoTransport() }
-
-// DiscoverImportNoTransport says "Choose at least one available connection method."
-// in the language of msgs.
-func (msgs Messages) DiscoverImportNoTransport() string {
-	return Catalog.Format(msgs.locale, "discoverImportNoTransport", nil)
-}
-
 // DiscoverBadgeTailscale says "Same Tailscale Account"
 // in the language the app shows.
 func DiscoverBadgeTailscale() string { return In(i18n.Locale()).DiscoverBadgeTailscale() }
@@ -20234,76 +20048,6 @@ func RemoteSourceICloud() string { return In(i18n.Locale()).RemoteSourceICloud()
 // in the language of msgs.
 func (msgs Messages) RemoteSourceICloud() string {
 	return Catalog.Format(msgs.locale, "remoteSourceICloud", nil)
-}
-
-// RemoteConnectionMethods says "Connection Methods"
-// in the language the app shows.
-func RemoteConnectionMethods() string { return In(i18n.Locale()).RemoteConnectionMethods() }
-
-// RemoteConnectionMethods says "Connection Methods"
-// in the language of msgs.
-func (msgs Messages) RemoteConnectionMethods() string {
-	return Catalog.Format(msgs.locale, "remoteConnectionMethods", nil)
-}
-
-// RemoteRoutesToggle says "Routes ({count})"
-// in the language the app shows.
-func RemoteRoutesToggle(count int) string { return In(i18n.Locale()).RemoteRoutesToggle(count) }
-
-// RemoteRoutesToggle says "Routes ({count})"
-// in the language of msgs.
-func (msgs Messages) RemoteRoutesToggle(count int) string {
-	return Catalog.Format(msgs.locale, "remoteRoutesToggle", map[string]any{"count": count})
-}
-
-// RemoteRouteActive says "Active"
-// in the language the app shows.
-func RemoteRouteActive() string { return In(i18n.Locale()).RemoteRouteActive() }
-
-// RemoteRouteActive says "Active"
-// in the language of msgs.
-func (msgs Messages) RemoteRouteActive() string {
-	return Catalog.Format(msgs.locale, "remoteRouteActive", nil)
-}
-
-// RemoteRouteTest says "Test"
-// in the language the app shows.
-func RemoteRouteTest() string { return In(i18n.Locale()).RemoteRouteTest() }
-
-// RemoteRouteTest says "Test"
-// in the language of msgs.
-func (msgs Messages) RemoteRouteTest() string {
-	return Catalog.Format(msgs.locale, "remoteRouteTest", nil)
-}
-
-// RemoteRouteTesting says "Testing…"
-// in the language the app shows.
-func RemoteRouteTesting() string { return In(i18n.Locale()).RemoteRouteTesting() }
-
-// RemoteRouteTesting says "Testing…"
-// in the language of msgs.
-func (msgs Messages) RemoteRouteTesting() string {
-	return Catalog.Format(msgs.locale, "remoteRouteTesting", nil)
-}
-
-// RemoteRouteMoveUp says "Move Up"
-// in the language the app shows.
-func RemoteRouteMoveUp() string { return In(i18n.Locale()).RemoteRouteMoveUp() }
-
-// RemoteRouteMoveUp says "Move Up"
-// in the language of msgs.
-func (msgs Messages) RemoteRouteMoveUp() string {
-	return Catalog.Format(msgs.locale, "remoteRouteMoveUp", nil)
-}
-
-// RemoteRouteMoveDown says "Move Down"
-// in the language the app shows.
-func RemoteRouteMoveDown() string { return In(i18n.Locale()).RemoteRouteMoveDown() }
-
-// RemoteRouteMoveDown says "Move Down"
-// in the language of msgs.
-func (msgs Messages) RemoteRouteMoveDown() string {
-	return Catalog.Format(msgs.locale, "remoteRouteMoveDown", nil)
 }
 
 // AgentSubagentLabel says "Subagent"
@@ -23142,34 +22886,14 @@ func (msgs Messages) RemoteStatusWaitingKeychain() string {
 	return Catalog.Format(msgs.locale, "remoteStatusWaitingKeychain", nil)
 }
 
-// RemoteTransportLAN says "LAN"
+// RemoteTransportDirect says "Direct"
 // in the language the app shows.
-func RemoteTransportLAN() string { return In(i18n.Locale()).RemoteTransportLAN() }
+func RemoteTransportDirect() string { return In(i18n.Locale()).RemoteTransportDirect() }
 
-// RemoteTransportLAN says "LAN"
+// RemoteTransportDirect says "Direct"
 // in the language of msgs.
-func (msgs Messages) RemoteTransportLAN() string {
-	return Catalog.Format(msgs.locale, "remoteTransportLAN", nil)
-}
-
-// RemoteTransportP2P says "P2P Direct"
-// in the language the app shows.
-func RemoteTransportP2P() string { return In(i18n.Locale()).RemoteTransportP2P() }
-
-// RemoteTransportP2P says "P2P Direct"
-// in the language of msgs.
-func (msgs Messages) RemoteTransportP2P() string {
-	return Catalog.Format(msgs.locale, "remoteTransportP2P", nil)
-}
-
-// RemoteTransportP2PRelay says "P2P Relay"
-// in the language the app shows.
-func RemoteTransportP2PRelay() string { return In(i18n.Locale()).RemoteTransportP2PRelay() }
-
-// RemoteTransportP2PRelay says "P2P Relay"
-// in the language of msgs.
-func (msgs Messages) RemoteTransportP2PRelay() string {
-	return Catalog.Format(msgs.locale, "remoteTransportP2PRelay", nil)
+func (msgs Messages) RemoteTransportDirect() string {
+	return Catalog.Format(msgs.locale, "remoteTransportDirect", nil)
 }
 
 // RemoteTransportRelay says "Relay"
@@ -23182,24 +22906,24 @@ func (msgs Messages) RemoteTransportRelay() string {
 	return Catalog.Format(msgs.locale, "remoteTransportRelay", nil)
 }
 
-// ServerP2PDirect says "Cross-Network Direct (P2P)"
+// ServerDeviceLink says "Device Link"
 // in the language the app shows.
-func ServerP2PDirect() string { return In(i18n.Locale()).ServerP2PDirect() }
+func ServerDeviceLink() string { return In(i18n.Locale()).ServerDeviceLink() }
 
-// ServerP2PDirect says "Cross-Network Direct (P2P)"
+// ServerDeviceLink says "Device Link"
 // in the language of msgs.
-func (msgs Messages) ServerP2PDirect() string {
-	return Catalog.Format(msgs.locale, "serverP2PDirect", nil)
+func (msgs Messages) ServerDeviceLink() string {
+	return Catalog.Format(msgs.locale, "serverDeviceLink", nil)
 }
 
-// ServerP2PDetail says "Connect directly across networks via Iroh (auto-upgrades from relay to direct UDP)"
+// ServerDeviceLinkDetail says "One encrypted connection to each device that picks the fastest road: direct, Tailscale, or relay"
 // in the language the app shows.
-func ServerP2PDetail() string { return In(i18n.Locale()).ServerP2PDetail() }
+func ServerDeviceLinkDetail() string { return In(i18n.Locale()).ServerDeviceLinkDetail() }
 
-// ServerP2PDetail says "Connect directly across networks via Iroh (auto-upgrades from relay to direct UDP)"
+// ServerDeviceLinkDetail says "One encrypted connection to each device that picks the fastest road: direct, Tailscale, or relay"
 // in the language of msgs.
-func (msgs Messages) ServerP2PDetail() string {
-	return Catalog.Format(msgs.locale, "serverP2PDetail", nil)
+func (msgs Messages) ServerDeviceLinkDetail() string {
+	return Catalog.Format(msgs.locale, "serverDeviceLinkDetail", nil)
 }
 
 // ServerP2PReady says "Iroh ready"
@@ -35498,198 +35222,6 @@ func (msgs Messages) ResourceDiagnosticPromptBody(at string, reading string) str
 	return Catalog.Format(msgs.locale, "resourceDiagnosticPromptBody", map[string]any{"at": at, "reading": reading})
 }
 
-// RemoteRouteStandby says "Standby"
-// in the language the app shows.
-func RemoteRouteStandby() string { return In(i18n.Locale()).RemoteRouteStandby() }
-
-// RemoteRouteStandby says "Standby"
-// in the language of msgs.
-func (msgs Messages) RemoteRouteStandby() string {
-	return Catalog.Format(msgs.locale, "remoteRouteStandby", nil)
-}
-
-// RemoteRoutesTestAll says "Test All"
-// in the language the app shows.
-func RemoteRoutesTestAll() string { return In(i18n.Locale()).RemoteRoutesTestAll() }
-
-// RemoteRoutesTestAll says "Test All"
-// in the language of msgs.
-func (msgs Messages) RemoteRoutesTestAll() string {
-	return Catalog.Format(msgs.locale, "remoteRoutesTestAll", nil)
-}
-
-// RemoteRouteCopy says "Copy Address"
-// in the language the app shows.
-func RemoteRouteCopy() string { return In(i18n.Locale()).RemoteRouteCopy() }
-
-// RemoteRouteCopy says "Copy Address"
-// in the language of msgs.
-func (msgs Messages) RemoteRouteCopy() string {
-	return Catalog.Format(msgs.locale, "remoteRouteCopy", nil)
-}
-
-// RemoteRouteCopied says "Copied"
-// in the language the app shows.
-func RemoteRouteCopied() string { return In(i18n.Locale()).RemoteRouteCopied() }
-
-// RemoteRouteCopied says "Copied"
-// in the language of msgs.
-func (msgs Messages) RemoteRouteCopied() string {
-	return Catalog.Format(msgs.locale, "remoteRouteCopied", nil)
-}
-
-// RemoteRoutePolicyTitle says "Connection route"
-// in the language the app shows.
-func RemoteRoutePolicyTitle() string { return In(i18n.Locale()).RemoteRoutePolicyTitle() }
-
-// RemoteRoutePolicyTitle says "Connection route"
-// in the language of msgs.
-func (msgs Messages) RemoteRoutePolicyTitle() string {
-	return Catalog.Format(msgs.locale, "remoteRoutePolicyTitle", nil)
-}
-
-// RemoteRoutePolicyAuto says "Auto"
-// in the language the app shows.
-func RemoteRoutePolicyAuto() string { return In(i18n.Locale()).RemoteRoutePolicyAuto() }
-
-// RemoteRoutePolicyAuto says "Auto"
-// in the language of msgs.
-func (msgs Messages) RemoteRoutePolicyAuto() string {
-	return Catalog.Format(msgs.locale, "remoteRoutePolicyAuto", nil)
-}
-
-// RemoteRoutePolicyAutoDetail says "Automatically picks the fastest available route."
-// in the language the app shows.
-func RemoteRoutePolicyAutoDetail() string { return In(i18n.Locale()).RemoteRoutePolicyAutoDetail() }
-
-// RemoteRoutePolicyAutoDetail says "Automatically picks the fastest available route."
-// in the language of msgs.
-func (msgs Messages) RemoteRoutePolicyAutoDetail() string {
-	return Catalog.Format(msgs.locale, "remoteRoutePolicyAutoDetail", nil)
-}
-
-// RemoteRoutePolicyFixedFmt says "Fixed · {channel}"
-// in the language the app shows.
-func RemoteRoutePolicyFixedFmt(channel string) string {
-	return In(i18n.Locale()).RemoteRoutePolicyFixedFmt(channel)
-}
-
-// RemoteRoutePolicyFixedFmt says "Fixed · {channel}"
-// in the language of msgs.
-func (msgs Messages) RemoteRoutePolicyFixedFmt(channel string) string {
-	return Catalog.Format(msgs.locale, "remoteRoutePolicyFixedFmt", map[string]any{"channel": channel})
-}
-
-// RemoteRoutePolicyFixedHint says "Fixed (no automatic fallback)"
-// in the language the app shows.
-func RemoteRoutePolicyFixedHint() string { return In(i18n.Locale()).RemoteRoutePolicyFixedHint() }
-
-// RemoteRoutePolicyFixedHint says "Fixed (no automatic fallback)"
-// in the language of msgs.
-func (msgs Messages) RemoteRoutePolicyFixedHint() string {
-	return Catalog.Format(msgs.locale, "remoteRoutePolicyFixedHint", nil)
-}
-
-// RemoteRoutePolicyFixedDetail says "Only the fixed route is dialed; automatic switching is off."
-// in the language the app shows.
-func RemoteRoutePolicyFixedDetail() string { return In(i18n.Locale()).RemoteRoutePolicyFixedDetail() }
-
-// RemoteRoutePolicyFixedDetail says "Only the fixed route is dialed; automatic switching is off."
-// in the language of msgs.
-func (msgs Messages) RemoteRoutePolicyFixedDetail() string {
-	return Catalog.Format(msgs.locale, "remoteRoutePolicyFixedDetail", nil)
-}
-
-// RemoteRoutePolicyPin says "Fix"
-// in the language the app shows.
-func RemoteRoutePolicyPin() string { return In(i18n.Locale()).RemoteRoutePolicyPin() }
-
-// RemoteRoutePolicyPin says "Fix"
-// in the language of msgs.
-func (msgs Messages) RemoteRoutePolicyPin() string {
-	return Catalog.Format(msgs.locale, "remoteRoutePolicyPin", nil)
-}
-
-// RemoteRoutePolicyPinned says "Fixed"
-// in the language the app shows.
-func RemoteRoutePolicyPinned() string { return In(i18n.Locale()).RemoteRoutePolicyPinned() }
-
-// RemoteRoutePolicyPinned says "Fixed"
-// in the language of msgs.
-func (msgs Messages) RemoteRoutePolicyPinned() string {
-	return Catalog.Format(msgs.locale, "remoteRoutePolicyPinned", nil)
-}
-
-// RemoteRoutePolicyPinTooltip says "Always use this route for this device"
-// in the language the app shows.
-func RemoteRoutePolicyPinTooltip() string { return In(i18n.Locale()).RemoteRoutePolicyPinTooltip() }
-
-// RemoteRoutePolicyPinTooltip says "Always use this route for this device"
-// in the language of msgs.
-func (msgs Messages) RemoteRoutePolicyPinTooltip() string {
-	return Catalog.Format(msgs.locale, "remoteRoutePolicyPinTooltip", nil)
-}
-
-// RemoteChannelSkipFixedOther says "Fixed to another route"
-// in the language the app shows.
-func RemoteChannelSkipFixedOther() string { return In(i18n.Locale()).RemoteChannelSkipFixedOther() }
-
-// RemoteChannelSkipFixedOther says "Fixed to another route"
-// in the language of msgs.
-func (msgs Messages) RemoteChannelSkipFixedOther() string {
-	return Catalog.Format(msgs.locale, "remoteChannelSkipFixedOther", nil)
-}
-
-// RemoteP2PPolicyTitle says "P2P path"
-// in the language the app shows.
-func RemoteP2PPolicyTitle() string { return In(i18n.Locale()).RemoteP2PPolicyTitle() }
-
-// RemoteP2PPolicyTitle says "P2P path"
-// in the language of msgs.
-func (msgs Messages) RemoteP2PPolicyTitle() string {
-	return Catalog.Format(msgs.locale, "remoteP2PPolicyTitle", nil)
-}
-
-// RemoteP2PPolicyAuto says "Auto (prefer direct)"
-// in the language the app shows.
-func RemoteP2PPolicyAuto() string { return In(i18n.Locale()).RemoteP2PPolicyAuto() }
-
-// RemoteP2PPolicyAuto says "Auto (prefer direct)"
-// in the language of msgs.
-func (msgs Messages) RemoteP2PPolicyAuto() string {
-	return Catalog.Format(msgs.locale, "remoteP2PPolicyAuto", nil)
-}
-
-// RemoteP2PRelayPeerDetail says "Peer's current relay"
-// in the language the app shows.
-func RemoteP2PRelayPeerDetail() string { return In(i18n.Locale()).RemoteP2PRelayPeerDetail() }
-
-// RemoteP2PRelayPeerDetail says "Peer's current relay"
-// in the language of msgs.
-func (msgs Messages) RemoteP2PRelayPeerDetail() string {
-	return Catalog.Format(msgs.locale, "remoteP2PRelayPeerDetail", nil)
-}
-
-// RemoteP2PRelayNeedsPeer says "The peer must also use this relay"
-// in the language the app shows.
-func RemoteP2PRelayNeedsPeer() string { return In(i18n.Locale()).RemoteP2PRelayNeedsPeer() }
-
-// RemoteP2PRelayNeedsPeer says "The peer must also use this relay"
-// in the language of msgs.
-func (msgs Messages) RemoteP2PRelayNeedsPeer() string {
-	return Catalog.Format(msgs.locale, "remoteP2PRelayNeedsPeer", nil)
-}
-
-// RemoteP2PRelayNone says "The peer has not advertised a relay yet"
-// in the language the app shows.
-func RemoteP2PRelayNone() string { return In(i18n.Locale()).RemoteP2PRelayNone() }
-
-// RemoteP2PRelayNone says "The peer has not advertised a relay yet"
-// in the language of msgs.
-func (msgs Messages) RemoteP2PRelayNone() string {
-	return Catalog.Format(msgs.locale, "remoteP2PRelayNone", nil)
-}
-
 // RemoteStatusAuthFailed says "Authentication failed — re-pair required"
 // in the language the app shows.
 func RemoteStatusAuthFailed() string { return In(i18n.Locale()).RemoteStatusAuthFailed() }
@@ -35698,86 +35230,6 @@ func RemoteStatusAuthFailed() string { return In(i18n.Locale()).RemoteStatusAuth
 // in the language of msgs.
 func (msgs Messages) RemoteStatusAuthFailed() string {
 	return Catalog.Format(msgs.locale, "remoteStatusAuthFailed", nil)
-}
-
-// RemoteChannelSkipDisabledOnPeer says "Disabled on host"
-// in the language the app shows.
-func RemoteChannelSkipDisabledOnPeer() string {
-	return In(i18n.Locale()).RemoteChannelSkipDisabledOnPeer()
-}
-
-// RemoteChannelSkipDisabledOnPeer says "Disabled on host"
-// in the language of msgs.
-func (msgs Messages) RemoteChannelSkipDisabledOnPeer() string {
-	return Catalog.Format(msgs.locale, "remoteChannelSkipDisabledOnPeer", nil)
-}
-
-// RemoteChannelSkipNoLocalLAN says "No local Wi-Fi or Ethernet"
-// in the language the app shows.
-func RemoteChannelSkipNoLocalLAN() string { return In(i18n.Locale()).RemoteChannelSkipNoLocalLAN() }
-
-// RemoteChannelSkipNoLocalLAN says "No local Wi-Fi or Ethernet"
-// in the language of msgs.
-func (msgs Messages) RemoteChannelSkipNoLocalLAN() string {
-	return Catalog.Format(msgs.locale, "remoteChannelSkipNoLocalLAN", nil)
-}
-
-// RemoteChannelSkipLANPathCooldown says "Paused on current network"
-// in the language the app shows.
-func RemoteChannelSkipLANPathCooldown() string {
-	return In(i18n.Locale()).RemoteChannelSkipLANPathCooldown()
-}
-
-// RemoteChannelSkipLANPathCooldown says "Paused on current network"
-// in the language of msgs.
-func (msgs Messages) RemoteChannelSkipLANPathCooldown() string {
-	return Catalog.Format(msgs.locale, "remoteChannelSkipLANPathCooldown", nil)
-}
-
-// RemoteChannelSkipLocalTailscaleOff says "Tailscale off on this device"
-// in the language the app shows.
-func RemoteChannelSkipLocalTailscaleOff() string {
-	return In(i18n.Locale()).RemoteChannelSkipLocalTailscaleOff()
-}
-
-// RemoteChannelSkipLocalTailscaleOff says "Tailscale off on this device"
-// in the language of msgs.
-func (msgs Messages) RemoteChannelSkipLocalTailscaleOff() string {
-	return Catalog.Format(msgs.locale, "remoteChannelSkipLocalTailscaleOff", nil)
-}
-
-// RemoteChannelSkipMissingRelaySecret says "Relay credential missing"
-// in the language the app shows.
-func RemoteChannelSkipMissingRelaySecret() string {
-	return In(i18n.Locale()).RemoteChannelSkipMissingRelaySecret()
-}
-
-// RemoteChannelSkipMissingRelaySecret says "Relay credential missing"
-// in the language of msgs.
-func (msgs Messages) RemoteChannelSkipMissingRelaySecret() string {
-	return Catalog.Format(msgs.locale, "remoteChannelSkipMissingRelaySecret", nil)
-}
-
-// RemoteChannelSkipClientUnsupported says "Not supported on this device"
-// in the language the app shows.
-func RemoteChannelSkipClientUnsupported() string {
-	return In(i18n.Locale()).RemoteChannelSkipClientUnsupported()
-}
-
-// RemoteChannelSkipClientUnsupported says "Not supported on this device"
-// in the language of msgs.
-func (msgs Messages) RemoteChannelSkipClientUnsupported() string {
-	return Catalog.Format(msgs.locale, "remoteChannelSkipClientUnsupported", nil)
-}
-
-// RemoteChannelSkipNoNetwork says "No network connection"
-// in the language the app shows.
-func RemoteChannelSkipNoNetwork() string { return In(i18n.Locale()).RemoteChannelSkipNoNetwork() }
-
-// RemoteChannelSkipNoNetwork says "No network connection"
-// in the language of msgs.
-func (msgs Messages) RemoteChannelSkipNoNetwork() string {
-	return Catalog.Format(msgs.locale, "remoteChannelSkipNoNetwork", nil)
 }
 
 // WorkspaceToggleChangesHiddenTooltip says "Toggle right panel ({count, plural, one {# hidden tab} other {# hidden tabs}})"
@@ -41518,74 +40970,6 @@ func (msgs Messages) MobileAppearanceMoreThemes() string {
 	return Catalog.Format(msgs.locale, "mobileAppearanceMoreThemes", nil)
 }
 
-// RemoteTransportLANDirect says "LAN Direct"
-// in the language the app shows.
-func RemoteTransportLANDirect() string { return In(i18n.Locale()).RemoteTransportLANDirect() }
-
-// RemoteTransportLANDirect says "LAN Direct"
-// in the language of msgs.
-func (msgs Messages) RemoteTransportLANDirect() string {
-	return Catalog.Format(msgs.locale, "remoteTransportLANDirect", nil)
-}
-
-// RemoteTransportP2PDirect says "P2P Direct"
-// in the language the app shows.
-func RemoteTransportP2PDirect() string { return In(i18n.Locale()).RemoteTransportP2PDirect() }
-
-// RemoteTransportP2PDirect says "P2P Direct"
-// in the language of msgs.
-func (msgs Messages) RemoteTransportP2PDirect() string {
-	return Catalog.Format(msgs.locale, "remoteTransportP2PDirect", nil)
-}
-
-// RemoteTransportTailscaleDirect says "Tailscale Direct"
-// in the language the app shows.
-func RemoteTransportTailscaleDirect() string {
-	return In(i18n.Locale()).RemoteTransportTailscaleDirect()
-}
-
-// RemoteTransportTailscaleDirect says "Tailscale Direct"
-// in the language of msgs.
-func (msgs Messages) RemoteTransportTailscaleDirect() string {
-	return Catalog.Format(msgs.locale, "remoteTransportTailscaleDirect", nil)
-}
-
-// RemoteTransportTailscaleDERPFmt says "Tailscale DERP · {relay}"
-// in the language the app shows.
-func RemoteTransportTailscaleDERPFmt(relay string) string {
-	return In(i18n.Locale()).RemoteTransportTailscaleDERPFmt(relay)
-}
-
-// RemoteTransportTailscaleDERPFmt says "Tailscale DERP · {relay}"
-// in the language of msgs.
-func (msgs Messages) RemoteTransportTailscaleDERPFmt(relay string) string {
-	return Catalog.Format(msgs.locale, "remoteTransportTailscaleDERPFmt", map[string]any{"relay": relay})
-}
-
-// RemoteTransportTailscaleSubnet says "Tailscale Subnet"
-// in the language the app shows.
-func RemoteTransportTailscaleSubnet() string {
-	return In(i18n.Locale()).RemoteTransportTailscaleSubnet()
-}
-
-// RemoteTransportTailscaleSubnet says "Tailscale Subnet"
-// in the language of msgs.
-func (msgs Messages) RemoteTransportTailscaleSubnet() string {
-	return Catalog.Format(msgs.locale, "remoteTransportTailscaleSubnet", nil)
-}
-
-// RemoteTransportTailscaleSubnetDERPFmt says "Tailscale Subnet · {relay}"
-// in the language the app shows.
-func RemoteTransportTailscaleSubnetDERPFmt(relay string) string {
-	return In(i18n.Locale()).RemoteTransportTailscaleSubnetDERPFmt(relay)
-}
-
-// RemoteTransportTailscaleSubnetDERPFmt says "Tailscale Subnet · {relay}"
-// in the language of msgs.
-func (msgs Messages) RemoteTransportTailscaleSubnetDERPFmt(relay string) string {
-	return Catalog.Format(msgs.locale, "remoteTransportTailscaleSubnetDERPFmt", map[string]any{"relay": relay})
-}
-
 // RemoteDesktopMetricTraffic says "Traffic"
 // in the language the app shows.
 func RemoteDesktopMetricTraffic() string { return In(i18n.Locale()).RemoteDesktopMetricTraffic() }
@@ -41636,11 +41020,11 @@ func (msgs Messages) ConnMonitorButton() string {
 	return Catalog.Format(msgs.locale, "connMonitorButton", nil)
 }
 
-// ConnMonitorOpenTooltip says "Inspect dual-line routes, speed, and traffic"
+// ConnMonitorOpenTooltip says "Inspect each device link, its path, speed, and traffic"
 // in the language the app shows.
 func ConnMonitorOpenTooltip() string { return In(i18n.Locale()).ConnMonitorOpenTooltip() }
 
-// ConnMonitorOpenTooltip says "Inspect dual-line routes, speed, and traffic"
+// ConnMonitorOpenTooltip says "Inspect each device link, its path, speed, and traffic"
 // in the language of msgs.
 func (msgs Messages) ConnMonitorOpenTooltip() string {
 	return Catalog.Format(msgs.locale, "connMonitorOpenTooltip", nil)
@@ -41740,36 +41124,6 @@ func (msgs Messages) ConnMonitorIngressTitle() string {
 	return Catalog.Format(msgs.locale, "connMonitorIngressTitle", nil)
 }
 
-// ConnMonitorDirOutbound says "Outbound"
-// in the language the app shows.
-func ConnMonitorDirOutbound() string { return In(i18n.Locale()).ConnMonitorDirOutbound() }
-
-// ConnMonitorDirOutbound says "Outbound"
-// in the language of msgs.
-func (msgs Messages) ConnMonitorDirOutbound() string {
-	return Catalog.Format(msgs.locale, "connMonitorDirOutbound", nil)
-}
-
-// ConnMonitorDirInbound says "Inbound"
-// in the language the app shows.
-func ConnMonitorDirInbound() string { return In(i18n.Locale()).ConnMonitorDirInbound() }
-
-// ConnMonitorDirInbound says "Inbound"
-// in the language of msgs.
-func (msgs Messages) ConnMonitorDirInbound() string {
-	return Catalog.Format(msgs.locale, "connMonitorDirInbound", nil)
-}
-
-// ConnMonitorDirBidirectional says "Shared Bidirectional QUIC"
-// in the language the app shows.
-func ConnMonitorDirBidirectional() string { return In(i18n.Locale()).ConnMonitorDirBidirectional() }
-
-// ConnMonitorDirBidirectional says "Shared Bidirectional QUIC"
-// in the language of msgs.
-func (msgs Messages) ConnMonitorDirBidirectional() string {
-	return Catalog.Format(msgs.locale, "connMonitorDirBidirectional", nil)
-}
-
 // ConnMonitorDirMedia says "Remote Desktop"
 // in the language the app shows.
 func ConnMonitorDirMedia() string { return In(i18n.Locale()).ConnMonitorDirMedia() }
@@ -41778,6 +41132,16 @@ func ConnMonitorDirMedia() string { return In(i18n.Locale()).ConnMonitorDirMedia
 // in the language of msgs.
 func (msgs Messages) ConnMonitorDirMedia() string {
 	return Catalog.Format(msgs.locale, "connMonitorDirMedia", nil)
+}
+
+// ConnMonitorDirLink says "Link"
+// in the language the app shows.
+func ConnMonitorDirLink() string { return In(i18n.Locale()).ConnMonitorDirLink() }
+
+// ConnMonitorDirLink says "Link"
+// in the language of msgs.
+func (msgs Messages) ConnMonitorDirLink() string {
+	return Catalog.Format(msgs.locale, "connMonitorDirLink", nil)
 }
 
 // ConnMonitorNotConnected says "Not connected"
@@ -41822,18 +41186,6 @@ func (msgs Messages) ConnMonitorStandbyRelayFmt(relay string) string {
 	return Catalog.Format(msgs.locale, "connMonitorStandbyRelayFmt", map[string]any{"relay": relay})
 }
 
-// ConnMonitorStandbyDERPFmt says "DERP {relay}"
-// in the language the app shows.
-func ConnMonitorStandbyDERPFmt(relay string) string {
-	return In(i18n.Locale()).ConnMonitorStandbyDERPFmt(relay)
-}
-
-// ConnMonitorStandbyDERPFmt says "DERP {relay}"
-// in the language of msgs.
-func (msgs Messages) ConnMonitorStandbyDERPFmt(relay string) string {
-	return Catalog.Format(msgs.locale, "connMonitorStandbyDERPFmt", map[string]any{"relay": relay})
-}
-
 // ConnMonitorRelayViaFmt says "Via {relay}"
 // in the language the app shows.
 func ConnMonitorRelayViaFmt(relay string) string {
@@ -41856,11 +41208,11 @@ func (msgs Messages) ConnMonitorEmptyTitle() string {
 	return Catalog.Format(msgs.locale, "connMonitorEmptyTitle", nil)
 }
 
-// ConnMonitorEmptyDetail says "Pair or add another device in Settings → Devices to inspect live routes, speed, and traffic."
+// ConnMonitorEmptyDetail says "Pair or add another device in Settings → Devices to inspect its link, speed, and traffic."
 // in the language the app shows.
 func ConnMonitorEmptyDetail() string { return In(i18n.Locale()).ConnMonitorEmptyDetail() }
 
-// ConnMonitorEmptyDetail says "Pair or add another device in Settings → Devices to inspect live routes, speed, and traffic."
+// ConnMonitorEmptyDetail says "Pair or add another device in Settings → Devices to inspect its link, speed, and traffic."
 // in the language of msgs.
 func (msgs Messages) ConnMonitorEmptyDetail() string {
 	return Catalog.Format(msgs.locale, "connMonitorEmptyDetail", nil)

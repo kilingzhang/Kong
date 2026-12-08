@@ -23,7 +23,7 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	meshconn.SetIrohStreamPriorityFromContext(r.Context(), meshconn.IrohStreamPriorityControl)
+	meshconn.SetRequestLane(r.Context(), kongproto.LaneInteractive)
 
 	ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
 		AllowedSubprotocols: []string{kongproto.ControlProtocol},
@@ -175,19 +175,13 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 
 	s.recordPairedDeviceHello(r, p.PairedClientID, hello)
 
-	s.maybeWakeTailscaleAutoMeshForInboundPeer(p, hello.ClientInfo)
-
 	if hello.ClientInfo != nil &&
 		strings.EqualFold(strings.TrimSpace(hello.ClientInfo.Kind), "mesh_peer") &&
 		s.transports.peerHub != nil {
 		peerHostID := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(hello.ClientInfo.Label), "kongd-peer:"))
 		if peerHostID != "" {
-			s.transports.peerHub.NotifyPeerInboundConnected(peerHostID)
-		}
-		if cc.supportsFeature(kongproto.FeatureP2PBidirectional) && s.transports.p2p != nil {
-			if remoteID, promoted := s.transports.p2p.PromoteInboundPeer(r.Context()); promoted {
-				s.transports.peerHub.NotifyPeerP2PReady(remoteID)
-			}
+			// It is alive: our own session to it should not wait out a retry.
+			s.transports.peerHub.KickPeer(peerHostID)
 		}
 	}
 

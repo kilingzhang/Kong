@@ -23,13 +23,11 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 	defer cancel()
 
 	// Spin up 3 isolated servers: Ingress A connected directly to Peer B and Direct Child C.
-	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvC, _, dirC := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvC, dirC, cardC := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 
 	tcpA := findTCPListenerEndpoint(t, srvA)
-	tcpB := findTCPListenerEndpoint(t, srvB)
-	tcpC := findTCPListenerEndpoint(t, srvC)
 
 	connectLocal := func(dir string, onEvent func(kongrpc.SequencedEvent)) *kongrpc.Client {
 		cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
@@ -83,7 +81,8 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 		Host: kongproto.HostRecord{
 			ID:        "host:node-b",
 			Label:     "Mac B",
-			Endpoints: []string{tcpB},
+			Endpoints: []string{deviceEndpoint(cardB)},
+			Card:      &cardB,
 			Token:     tokBforA,
 		},
 	}); err != nil {
@@ -93,7 +92,8 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 		Host: kongproto.HostRecord{
 			ID:        "host:node-c",
 			Label:     "Linux C",
-			Endpoints: []string{tcpC},
+			Endpoints: []string{deviceEndpoint(cardC)},
+			Card:      &cardC,
 			Token:     tokCforA,
 		},
 	}); err != nil {
@@ -287,9 +287,8 @@ func TestPeerHubForwardsRemoteAgentSessionEventsAndBatchReplay(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	tcpB := findTCPListenerEndpoint(t, srvB)
+	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 
 	eventsA := make(chan kongrpc.SequencedEvent, 64)
 	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
@@ -339,7 +338,8 @@ func TestPeerHubForwardsRemoteAgentSessionEventsAndBatchReplay(t *testing.T) {
 		Host: kongproto.HostRecord{
 			ID:        "host:node-b",
 			Label:     "Mac B",
-			Endpoints: []string{tcpB},
+			Endpoints: []string{deviceEndpoint(cardB)},
+			Card:      &cardB,
 			Token:     tokBforA,
 		},
 	}); err != nil {
@@ -429,9 +429,8 @@ func TestMeshProfileSyncsIrohRelaysAcrossPeersAndNodeConfig(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	tcpB := findTCPListenerEndpoint(t, srvB)
+	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 
 	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config: daemonctl.Config{StateDir: dirA, SocketPath: filepath.Join(dirA, "s.sock"), Endpoint: "unix://" + filepath.Join(dirA, "s.sock")},
@@ -454,7 +453,7 @@ func TestMeshProfileSyncsIrohRelaysAcrossPeersAndNodeConfig(t *testing.T) {
 		t.Fatalf("mint token on B: %v", err)
 	}
 	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
-		Host: kongproto.HostRecord{ID: "host:node-b", Label: "Mac B", Endpoints: []string{tcpB}, Token: tokBforA},
+		Host: kongproto.HostRecord{ID: "host:node-b", Label: "Mac B", Endpoints: []string{deviceEndpoint(cardB)}, Card: &cardB, Token: tokBforA},
 	}); err != nil {
 		t.Fatalf("A hosts.put B: %v", err)
 	}
@@ -490,10 +489,8 @@ func TestPeerHubPrunesSelfHostRecordsAndExposesEndpoints(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	tcpA := findTCPListenerEndpoint(t, srvA)
-	tcpB := findTCPListenerEndpoint(t, srvB)
+	srvA, dirA, cardA := startLinkedTestServer(t, daemonctl.Config{})
+	_, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{})
 
 	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config: daemonctl.Config{StateDir: dirA, SocketPath: filepath.Join(dirA, "s.sock"), Endpoint: "unix://" + filepath.Join(dirA, "s.sock")},
@@ -513,19 +510,19 @@ func TestPeerHubPrunesSelfHostRecordsAndExposesEndpoints(t *testing.T) {
 
 	// 1. hosts.put must refuse saving the server's own HostID.
 	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
-		Host: kongproto.HostRecord{ID: "host:self-explicit", HostID: srvA.hostID, Label: "self-explicit", Endpoints: []string{tcpA}},
+		Host: kongproto.HostRecord{ID: "host:self-explicit", HostID: srvA.hostID, Label: "self-explicit", Endpoints: []string{deviceEndpoint(cardA)}},
 	}); err == nil {
 		t.Fatalf("expected hosts.put with own HostID %q to fail", srvA.hostID)
 	}
 
-	// 2. Seed a stale self-loop record (wrong/old HostID pointing back at srvA's TCP listener)
+	// 2. Seed a stale self record (an old HostID naming srvA's own device key)
 	//    plus a real peer record for srvB.
 	tokAforSelf, _, err := cliA.MintPairedClient(ctx, "Stale Self")
 	if err != nil {
 		t.Fatalf("mint self token on A: %v", err)
 	}
 	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
-		Host: kongproto.HostRecord{ID: "host:stale-self", HostID: "hostid:stale-old-id", Label: "dev-remote", Endpoints: []string{tcpA}, Token: tokAforSelf},
+		Host: kongproto.HostRecord{ID: "host:stale-self", HostID: "hostid:stale-old-id", Label: "dev-remote", Endpoints: []string{deviceEndpoint(cardA)}, Card: &cardA, Token: tokAforSelf},
 	}); err != nil {
 		t.Fatalf("seed stale self record on A: %v", err)
 	}
@@ -534,13 +531,13 @@ func TestPeerHubPrunesSelfHostRecordsAndExposesEndpoints(t *testing.T) {
 		t.Fatalf("mint token on B: %v", err)
 	}
 	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
-		Host: kongproto.HostRecord{ID: "host:node-b", Label: "Mac B", Endpoints: []string{tcpB}, Token: tokBforA},
+		Host: kongproto.HostRecord{ID: "host:node-b", Label: "Mac B", Endpoints: []string{deviceEndpoint(cardB)}, Card: &cardB, Token: tokBforA},
 	}); err != nil {
 		t.Fatalf("A hosts.put B: %v", err)
 	}
 	waitForMeshNodeOnline(t, ctx, cliA, "host:node-b")
 
-	// 3. Wait for PeerHub to detect the loopback self-record and prune it from hosts.json & MeshNodes.
+	// 3. Wait for PeerHub to recognize the self record by its key and prune it from hosts.json & MeshNodes.
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
 		var list kongrpc.MeshNodesListOutput
@@ -559,7 +556,7 @@ func TestPeerHubPrunesSelfHostRecordsAndExposesEndpoints(t *testing.T) {
 						if n.IsIngress && n.IsLocalMachine && n.HostID == srvA.hostID {
 							sawSelf = true
 						}
-						if n.ID == "host:node-b" && n.Online && len(n.Endpoints) == 1 && n.Endpoints[0] == tcpB {
+						if n.ID == "host:node-b" && n.Online && len(n.Endpoints) == 1 && n.Endpoints[0] == deviceEndpoint(cardB) {
 							sawB = true
 						}
 					}
@@ -586,7 +583,7 @@ func TestPeerHubICloudAuthRefreshRaceAndManualRetry(t *testing.T) {
 	clientA := zone.client("apple-acct-retry")
 
 	// Start Peer B on a loopback TCP listener requiring bearer auth.
-	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	tcpB := findTCPListenerEndpoint(t, srvB)
 	cliB, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config: daemonctl.Config{StateDir: dirB, SocketPath: filepath.Join(dirB, "s.sock"), Endpoint: "unix://" + filepath.Join(dirB, "s.sock")},
@@ -602,16 +599,8 @@ func TestPeerHubICloudAuthRefreshRaceAndManualRetry(t *testing.T) {
 	}
 
 	// Publish Peer B's valid CloudKit record (carrying validTokB) in the zone.
-	cardB := kongproto.NodeCard{
-		Version:     kongproto.NodeCardVersion,
-		HostID:      srvB.hostID,
-		Label:       "Mac B",
-		TLSFP:       "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		UpdatedAtMs: time.Now().UnixMilli(),
-		Channels: kongproto.NodeChannelManifest{
-			LAN: kongproto.LANChannelInfo{Enabled: true, Endpoints: []string{tcpB}},
-		},
-	}
+	cardB.Label = "Mac B"
+	cardB.UpdatedAtMs = time.Now().UnixMilli()
 	cardBJSON, err := json.Marshal(cardB)
 	if err != nil {
 		t.Fatalf("marshal cardB: %v", err)
@@ -626,7 +615,7 @@ func TestPeerHubICloudAuthRefreshRaceAndManualRetry(t *testing.T) {
 	}
 
 	// Start Server A with a pre-seeded STALE iCloud token for Peer B before starting the registrar.
-	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config: daemonctl.Config{StateDir: dirA, SocketPath: filepath.Join(dirA, "s.sock"), Endpoint: "unix://" + filepath.Join(dirA, "s.sock")},
 	})
@@ -652,8 +641,7 @@ func TestPeerHubICloudAuthRefreshRaceAndManualRetry(t *testing.T) {
 		ID:              peerID,
 		HostID:          srvB.hostID,
 		Label:           "Mac B",
-		Endpoints:       []string{tcpB},
-		TLSFingerprint:  cardB.TLSFP,
+		Endpoints:       []string{deviceEndpoint(cardB)},
 		Token:           "stale-token-0000000000000000000000000000000000000000000000000000",
 		Card:            &staleCard,
 		Source:          "icloud",
@@ -966,9 +954,8 @@ func TestPeerHubForwardedMutationIndexStripping(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	tcpB := findTCPListenerEndpoint(t, srvB)
+	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	_, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 
 	cliB, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config: daemonctl.Config{
@@ -1007,7 +994,8 @@ func TestPeerHubForwardedMutationIndexStripping(t *testing.T) {
 		Host: kongproto.HostRecord{
 			ID:        peerID,
 			Label:     "Peer B",
-			Endpoints: []string{tcpB},
+			Endpoints: []string{deviceEndpoint(cardB)},
+			Card:      &cardB,
 			Token:     tokBforA,
 		},
 	}); err != nil {
@@ -1080,9 +1068,8 @@ func TestConfigMeshSetSidebarSessionGroupsTimestampAndPeerMerge(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	tcpB := findTCPListenerEndpoint(t, srvB)
+	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 
 	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config: daemonctl.Config{StateDir: dirA, SocketPath: filepath.Join(dirA, "s.sock"), Endpoint: "unix://" + filepath.Join(dirA, "s.sock")},
@@ -1105,7 +1092,7 @@ func TestConfigMeshSetSidebarSessionGroupsTimestampAndPeerMerge(t *testing.T) {
 		t.Fatalf("mint token on B: %v", err)
 	}
 	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
-		Host: kongproto.HostRecord{ID: "host:node-b", Label: "Mac B", Endpoints: []string{tcpB}, Token: tokBforA},
+		Host: kongproto.HostRecord{ID: "host:node-b", Label: "Mac B", Endpoints: []string{deviceEndpoint(cardB)}, Card: &cardB, Token: tokBforA},
 	}); err != nil {
 		t.Fatalf("A hosts.put B: %v", err)
 	}
@@ -1203,11 +1190,9 @@ func TestConfigMeshSetMultiHopPropagationTimestampsAndNodeAPIKey(t *testing.T) {
 	defer cancel()
 
 	// Chain topology A <-> B <-> C where A and C are NOT directly connected.
-	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvC, _, dirC := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	tcpB := findTCPListenerEndpoint(t, srvB)
-	tcpC := findTCPListenerEndpoint(t, srvC)
+	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	_, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvC, dirC, cardC := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 
 	dialLocal := func(dir string) *kongrpc.Client {
 		c, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
@@ -1233,12 +1218,12 @@ func TestConfigMeshSetMultiHopPropagationTimestampsAndNodeAPIKey(t *testing.T) {
 	}
 
 	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
-		Host: kongproto.HostRecord{ID: "host:node-b", Label: "Mac B", Endpoints: []string{tcpB}, Token: tokB},
+		Host: kongproto.HostRecord{ID: "host:node-b", Label: "Mac B", Endpoints: []string{deviceEndpoint(cardB)}, Card: &cardB, Token: tokB},
 	}); err != nil {
 		t.Fatalf("A hosts.put B: %v", err)
 	}
 	if _, err := cliB.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
-		Host: kongproto.HostRecord{ID: "host:node-c", Label: "Mac C", Endpoints: []string{tcpC}, Token: tokC},
+		Host: kongproto.HostRecord{ID: "host:node-c", Label: "Mac C", Endpoints: []string{deviceEndpoint(cardC)}, Card: &cardC, Token: tokC},
 	}); err != nil {
 		t.Fatalf("B hosts.put C: %v", err)
 	}
@@ -1299,10 +1284,9 @@ func TestPeerHubRateLimitsSyncOnConnectAndLateBootstrap(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	tcpA := findTCPListenerEndpoint(t, srvA)
-	tcpB := findTCPListenerEndpoint(t, srvB)
 
 	eventsA := make(chan kongrpc.SequencedEvent, 64)
 	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
@@ -1367,7 +1351,8 @@ func TestPeerHubRateLimitsSyncOnConnectAndLateBootstrap(t *testing.T) {
 		Host: kongproto.HostRecord{
 			ID:        "host:node-b",
 			Label:     "Mac B",
-			Endpoints: []string{tcpB},
+			Endpoints: []string{deviceEndpoint(cardB)},
+			Card:      &cardB,
 			Token:     tokBforA,
 		},
 	}); err != nil {

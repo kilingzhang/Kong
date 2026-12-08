@@ -173,7 +173,7 @@ func (s *Server) handleHostsPair(ctx context.Context, p kongproto.Principal, pay
 	defaultLabel := s.currentHostLabelLocked()
 	s.mu.Unlock()
 
-	rec, err := kongrpc.ExecuteHostsPairInput(ctx, in, defaultLabel)
+	rec, err := kongrpc.ExecuteHostsPairInput(ctx, in, defaultLabel, s.pairingLink)
 	if err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}

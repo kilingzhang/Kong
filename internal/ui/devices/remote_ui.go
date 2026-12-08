@@ -160,9 +160,8 @@ func saveMobilePairedGateway(store *gateway.BootstrapGatewayStore, rec kongproto
 	gwID := kit.FirstNonEmptyString(rec.ID, rec.HostID)
 	return gwID, store.Put(gateway.BootstrapGateway{
 		ID: gwID, HostID: rec.HostID, Label: kit.HostRecordDisplayLabel(rec), Endpoints: rec.Endpoints,
-		TLSFingerprint: rec.TLSFingerprint, IrohRelayURL: rec.IrohRelayURL,
-		IrohDirectAddrs: rec.IrohDirectAddrs, Card: rec.Card, Source: "paired", Preferred: true,
-		Token: rec.Token, RelayURL: rec.RelayURL,
+		IrohRelayURL: rec.IrohRelayURL, IrohDirectAddrs: rec.IrohDirectAddrs, Card: rec.Card,
+		Source: "paired", Preferred: true, Token: rec.Token,
 	})
 }
 
@@ -690,37 +689,6 @@ func (d *Controller) removeDiscoveredHost(item kongproto.DiscoveredHost) {
 		keptLocal = append(keptLocal, cand)
 	}
 	st.Disc.LocalDiscovered = keptLocal
-}
-
-// ConnectDiscoveredTailscaleHost saves a discovered Tailscale host record immediately.
-func (d *Controller) ConnectDiscoveredTailscaleHost(item kongproto.DiscoveredHost) {
-	store := d.host.RemoteHostStore()
-	if store == nil || len(item.Endpoints) == 0 {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		out, err := store.PutHost(ctx, kongproto.HostRecord{
-			HostID:              item.HostID,
-			Label:               kit.FirstDisplayHostLabel(item.Label),
-			Endpoints:           slices.Clone(item.Endpoints),
-			TLSFingerprint:      item.TLSFingerprint,
-			Source:              strings.ToLower(strings.TrimSpace(item.Source)),
-			RelayURL:            item.RelayURL,
-			RegistryManaged:     true,
-			TransportSelections: cloudImportTransportChoices(item, nil),
-		})
-		d.host.RunHubUIUpdate(func() {
-			if err != nil {
-				d.SetDiscoverError(err)
-				d.host.InvalidateAllWindows()
-				return
-			}
-			d.removeDiscoveredHost(item)
-			d.host.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
-		})
-	}()
 }
 
 // OpenPINPairModal opens the 6-digit PIN pairing dialog for target.

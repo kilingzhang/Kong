@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/client/cloudmesh"
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/client/previewfs"
@@ -293,34 +292,6 @@ func (h *devicesHost) ClearRemoteNodeErr(serverID string) {
 	}
 	h.a.gw.Mu.Unlock()
 }
-func (h *devicesHost) HostTransportKind(rec kongproto.HostRecord, info devicesui.RemoteConnInfo) string {
-	return h.a.gwMgr().HostTransportKind(rec, fromDevicesConnInfo(info))
-}
-func (h *devicesHost) HostTailnetSubnetRouted(rec kongproto.HostRecord, info devicesui.RemoteConnInfo) bool {
-	return h.a.gwMgr().HostTailnetSubnetRouted(rec, fromDevicesConnInfo(info))
-}
-func (h *devicesHost) IsInsecureRemoteEndpoint(ep string) bool {
-	return gateway.IsInsecureRemoteEndpoint(ep)
-}
-func (h *devicesHost) BuildInitialRouteStates(endpoints []string, localNet kongproto.NetworkStatus) []devicesui.RouteEndpointState {
-	raw := gateway.BuildInitialRouteStates(endpoints, localNet)
-	out := make([]devicesui.RouteEndpointState, len(raw))
-	for i, r := range raw {
-		out[i] = devicesui.RouteEndpointState{
-			Endpoint:      r.Endpoint,
-			Transport:     r.Transport,
-			SubnetRouted:  r.SubnetRouted,
-			IrohPathKind:  r.IrohPathKind,
-			Active:        r.Active,
-			Probing:       r.Probing,
-			RTTMs:         r.RTTMs,
-			LastErr:       r.LastErr,
-			SkippedReason: r.SkippedReason,
-			CheckedAt:     r.CheckedAt,
-		}
-	}
-	return out
-}
 func (h *devicesHost) RemoteHostStore() devicesui.RemoteHostStore {
 	return h.a.gwMgr().RemoteHostStore()
 }
@@ -345,24 +316,12 @@ func (h *devicesHost) RemoveRemoteHostAsync(rec kongproto.HostRecord) {
 func (h *devicesHost) ToggleRemoteHostDisabled(rec kongproto.HostRecord, disable bool) {
 	h.a.toggleRemoteHostDisabled(rec, disable)
 }
-func (h *devicesHost) SaveRemoteHostPolicies(rec kongproto.HostRecord, route kongproto.HostRoutePolicy, p2p kongproto.HostP2PPolicy) {
-	h.a.saveRemoteHostPolicies(rec, route, p2p)
-}
 func (h *devicesHost) PingRemoteHost(serverID string) { h.a.gwMgr().PingRemoteHost(serverID) }
-func (h *devicesHost) PingAllEndpointsAsync(serverID string) {
-	h.a.gwMgr().PingAllEndpointsAsync(serverID)
-}
-func (h *devicesHost) PingSingleEndpointAsync(serverID string, idx int) {
-	h.a.gwMgr().PingSingleEndpointAsync(serverID, idx)
-}
-func (h *devicesHost) MoveHostEndpoint(rec kongproto.HostRecord, idx, delta int) {
-	h.a.moveHostEndpoint(rec, idx, delta)
-}
 func (h *devicesHost) InstallRemoteServerOverSSH(serverID string, onDone func(error)) {
 	h.a.gwMgr().InstallRemoteServerOverSSH(serverID, onDone)
 }
-func (h *devicesHost) StartOrUpdateMobileHostConnector(force bool) {
-	h.a.gwMgr().StartOrUpdateMobileHostConnector(force)
+func (h *devicesHost) StartMobileIngress(force bool) {
+	h.a.gwMgr().StartMobileIngress(force)
 }
 func (h *devicesHost) AppleCloudStatusSnapshot() devicesui.AppleCloudSnapshot {
 	st, syncing, lastAt, lastErr := h.a.cloudMesh().StatusSnapshot()
@@ -381,11 +340,9 @@ func (h *devicesHost) CloudRegistrySnapshot() []devicesui.CloudRegistryHost {
 			HostID:          item.HostID,
 			Label:           kit.FirstDisplayHostLabel(item.Label),
 			Endpoints:       item.Endpoints,
-			TLSFingerprint:  item.TLSFingerprint,
 			IrohRelayURL:    item.IrohRelayURL,
 			IrohDirectAddrs: item.IrohDirectAddrs,
 			Token:           item.Token,
-			RelayURL:        item.RelayURL,
 			Card:            item.Card,
 		}
 	}
@@ -393,9 +350,6 @@ func (h *devicesHost) CloudRegistrySnapshot() []devicesui.CloudRegistryHost {
 }
 func (h *devicesHost) CloudRegistryDiscoveredHosts() []kongproto.DiscoveredHost {
 	return h.a.cloudMesh().DiscoveredHosts()
-}
-func (h *devicesHost) NormalizeCloudEndpoints(endpoints []string) []string {
-	return cloudmesh.NormalizeCloudEndpoints(endpoints)
 }
 func (h *devicesHost) FetchICloudPeerHosts(ctx context.Context) {
 	_ = h.a.cloudMesh().FetchPeerHosts(ctx)
@@ -501,70 +455,29 @@ func (h *devicesHost) AddRemoteProjectAndOpen(serverID, remotePath string) {
 }
 
 func toDevicesConnInfo(c serverConnState) devicesui.RemoteConnInfo {
-	routes := make([]devicesui.RouteEndpointState, len(c.Routes))
-	for i, r := range c.Routes {
-		routes[i] = devicesui.RouteEndpointState{
-			Endpoint:      r.Endpoint,
-			Transport:     r.Transport,
-			SubnetRouted:  r.SubnetRouted,
-			IrohPathKind:  r.IrohPathKind,
-			Active:        r.Active,
-			Probing:       r.Probing,
-			RTTMs:         r.RTTMs,
-			LastErr:       r.LastErr,
-			SkippedReason: r.SkippedReason,
-			CheckedAt:     r.CheckedAt,
-		}
-	}
 	return devicesui.RemoteConnInfo{
-		Record:              c.Record,
-		StatusFlags:         devicesui.RemoteConnStatusFlags{HasCapabilities: c.Status.Capabilities != nil},
-		Connecting:          c.Connecting,
-		Connected:           c.Connected,
-		Installing:          c.Installing,
-		AuthFailed:          c.AuthFailed,
-		Pinging:             c.Pinging,
-		AuthErr:             c.AuthErr,
-		ActiveEndpoint:      c.ActiveEndpoint,
-		TransportKind:       c.TransportKind,
-		IrohPathKind:        c.IrohPathKind,
-		TailscaleRelay:      c.TailscaleRelay,
-		TailscaleDirectAddr: c.TailscaleDirectAddr,
-		RTTMs:               c.RttMs,
-		PingErr:             c.PingErr,
+		Record:           c.Record,
+		StatusFlags:      devicesui.RemoteConnStatusFlags{HasCapabilities: c.Status.Capabilities != nil},
+		Connecting:       c.Connecting,
+		Connected:        c.Connected,
+		Installing:       c.Installing,
+		AuthFailed:       c.AuthFailed,
+		Pinging:          c.Pinging,
+		AuthErr:          c.AuthErr,
+		LinkState:        c.LinkState,
+		LinkPath:         c.LinkPath,
+		LinkLossPermille: c.LinkLossPermille,
+		RTTMs:            c.RttMs,
+		PingErr:          c.PingErr,
 		Presence: devicesui.PresenceView{
 			State:      c.Presence.State,
 			Reason:     c.Presence.Reason,
 			LastSeenMs: c.Presence.LastSeenMs,
 			Dormant:    c.Presence.Dormant,
 		},
-		ChannelStatuses:      c.ChannelStatuses,
-		Routes:               routes,
 		LastErr:              c.LastErr,
 		DisconnectCount:      c.DisconnectCount,
 		LastDisconnectReason: c.LastDisconnectReason,
-	}
-}
-
-func fromDevicesConnInfo(info devicesui.RemoteConnInfo) serverConnState {
-	return serverConnState{
-		Record:               info.Record,
-		Connecting:           info.Connecting,
-		Connected:            info.Connected,
-		Installing:           info.Installing,
-		AuthFailed:           info.AuthFailed,
-		Pinging:              info.Pinging,
-		AuthErr:              info.AuthErr,
-		ActiveEndpoint:       info.ActiveEndpoint,
-		TransportKind:        info.TransportKind,
-		IrohPathKind:         info.IrohPathKind,
-		TailscaleRelay:       info.TailscaleRelay,
-		TailscaleDirectAddr:  info.TailscaleDirectAddr,
-		RttMs:                info.RTTMs,
-		PingErr:              info.PingErr,
-		LastErr:              info.LastErr,
-		DisconnectCount:      info.DisconnectCount,
-		LastDisconnectReason: info.LastDisconnectReason,
 	}
 }
 
@@ -612,7 +525,7 @@ func (a *app) findAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bo
 	now := time.Now()
 	a.gw.Mu.RLock()
 	activeID := strings.TrimSpace(a.gw.ActiveGatewayID)
-	connID := strings.TrimSpace(a.gw.ConnectorGatewayID)
+	connID := strings.TrimSpace(a.gw.IngressGatewayID)
 	store := a.gw.BootstrapStore
 	a.gw.Mu.RUnlock()
 
@@ -634,7 +547,7 @@ func (a *app) findAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bo
 
 	var candidates []gateway.BootstrapGateway
 	for _, h := range a.cloudMesh().RegistrySnapshot() {
-		if strings.TrimSpace(h.Token) == "" || len(h.Endpoints) == 0 || isCurrent("icloud:"+h.HostID, h.HostID) {
+		if strings.TrimSpace(h.Token) == "" || h.Card.DeviceKey() == "" || isCurrent("icloud:"+h.HostID, h.HostID) {
 			continue
 		}
 		effState, _, _ := h.Card.EffectivePresence(now)
@@ -647,10 +560,8 @@ func (a *app) findAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bo
 			HostID:          h.HostID,
 			Label:           kit.FirstDisplayHostLabel(h.Label),
 			Endpoints:       append([]string(nil), h.Endpoints...),
-			TLSFingerprint:  h.TLSFingerprint,
 			IrohRelayURL:    h.IrohRelayURL,
 			IrohDirectAddrs: append([]string(nil), h.IrohDirectAddrs...),
-			RelayURL:        h.RelayURL,
 			Card:            &cardCopy,
 			Source:          "icloud",
 			Token:           h.Token,
@@ -707,66 +618,6 @@ func (a *app) toggleRemoteHostDisabled(rec kongproto.HostRecord, disable bool) {
 	}()
 }
 
-// saveRemoteHostPolicies persists this device's outbound route and P2P policy.
-// Mobile gateways live in the bootstrap store; desktop hosts live in the
-// connected gateway's host list.
-func (a *app) saveRemoteHostPolicies(rec kongproto.HostRecord, route kongproto.HostRoutePolicy, p2p kongproto.HostP2PPolicy) {
-	route = kongproto.NormalizeHostRoutePolicy(route)
-	p2p = kongproto.NormalizeHostP2PPolicy(p2p)
-	if store := a.gwMgr().BootstrapStore(); store != nil {
-		for _, gw := range store.List() {
-			if gw.ID != rec.ID {
-				continue
-			}
-			prevRoute := kongproto.NormalizeHostRoutePolicy(gw.RoutePolicy)
-			prevP2P := kongproto.NormalizeHostP2PPolicy(gw.P2PPolicy)
-			gw.RoutePolicy = route
-			gw.P2PPolicy = p2p
-			if err := store.Put(gw); err != nil {
-				return
-			}
-			a.gwMgr().StartOrUpdateMobileHostConnector(true)
-			if a.subsystems.remoteDesktop != nil && (prevRoute != route || prevP2P != p2p) {
-				a.subsystems.remoteDesktop.NotifyHostRoutePolicyChanged(gw.ID, gw.HostID, prevRoute, route, prevP2P, p2p)
-			}
-			a.invalidateAllWindows()
-			return
-		}
-	}
-	store := a.gwMgr().RemoteHostStore()
-	if store == nil {
-		return
-	}
-	updated := rec
-	updated.RoutePolicy = route
-	updated.P2PPolicy = p2p
-	gen := a.server.Gen
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		out, err := store.PutHost(ctx, updated)
-		apply := func() {
-			if a.server.Gen != gen {
-				return
-			}
-			if err != nil {
-				a.subsystems.devices.RemoteHosts.PageErr = err.Error()
-				a.invalidateAllWindows()
-				return
-			}
-			a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{
-				Hosts: out.Hosts,
-				Hash:  out.Hash,
-			})
-		}
-		if a.winLifecycle.runtimeReady {
-			mygo.RunOnMain(apply)
-		} else {
-			apply()
-		}
-	}()
-}
-
 func (a *app) removeRemoteHostAsync(rec kongproto.HostRecord) {
 	store := a.gwMgr().RemoteHostStore()
 	if store == nil {
@@ -796,30 +647,6 @@ func (a *app) removeRemoteHostAsync(rec kongproto.HostRecord) {
 		} else {
 			apply()
 		}
-	}()
-}
-
-func (a *app) moveHostEndpoint(rec kongproto.HostRecord, idx, delta int) {
-	store := a.gwMgr().RemoteHostStore()
-	target := idx + delta
-	if store == nil || rec.Source == "declarative" || idx < 0 || idx >= len(rec.Endpoints) || target < 0 || target >= len(rec.Endpoints) {
-		return
-	}
-	updated := rec
-	updated.Endpoints = slices.Clone(rec.Endpoints)
-	updated.Endpoints[idx], updated.Endpoints[target] = updated.Endpoints[target], updated.Endpoints[idx]
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		defer cancel()
-		out, err := store.PutHost(ctx, updated)
-		a.gwMgr().RunHubUIUpdate(func() {
-			if err != nil {
-				a.subsystems.devices.RemoteHosts.PageErr = err.Error()
-				a.invalidateAllWindows()
-				return
-			}
-			a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
-		})
 	}()
 }
 
@@ -912,7 +739,7 @@ func (h *devicesHost) ActiveMediaLinks() []devicesui.MediaLinkInfo {
 	return out
 }
 
-func (h *devicesHost) ActiveIngressLinkStats() (kongrpc.LinkDirectionStats, bool) {
+func (h *devicesHost) ActiveIngressLinkStats() (kongrpc.MeshLinkStats, bool) {
 	return h.a.gwMgr().ActiveIngressLinkStats()
 }
 

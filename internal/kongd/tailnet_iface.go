@@ -7,15 +7,6 @@ import (
 	"kong/internal/kongproto"
 )
 
-type tailnetPeerLinkInfo struct {
-	Found      bool
-	Direct     bool
-	DirectAddr string
-	Relay      string
-	RxBytes    int64
-	TxBytes    int64
-}
-
 type tailnetBackend interface {
 	Apply(context.Context, kongproto.ServerSettings) error
 	Login(context.Context) (string, error)
@@ -24,7 +15,6 @@ type tailnetBackend interface {
 	Close()
 	Authorize(context.Context, string) (kongproto.Principal, error)
 	DiscoverPeers(context.Context) ([]kongproto.DiscoveredHost, error)
+	RequestToken(ctx context.Context, addrs []string) (string, error)
 	RefreshAddresses() error
-	RefreshStatusOnce(context.Context)
-	PeerLinkInfo([]string) tailnetPeerLinkInfo
 }

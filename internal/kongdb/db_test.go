@@ -41,9 +41,6 @@ func TestOpenAndRoundTripAllTables(t *testing.T) {
 	wantID := NodeIdentity{
 		HostID:             "hostid:0123456789abcdef",
 		IrohSecretHex:      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		TLSCertPEM:         "CERT",
-		TLSKeyPEM:          "KEY",
-		TLSFP:              "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		ICloudAccountScope: "acct-1",
 		ICloudTokenID:      "tok-1",
 		CreatedAtMs:        100,

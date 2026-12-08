@@ -52,48 +52,17 @@ func (s *Server) currentNodeCardLocked() kongproto.NodeCard {
 		capVal = *caps
 	}
 
-	var tsEndpoints []string
-	for _, a := range s.network.TailscaleAddresses {
-		if clean := strings.TrimSpace(a); clean != "" {
-			tsEndpoints = kongproto.AppendUniqueString(tsEndpoints, clean)
-		}
-	}
-	if addr := strings.TrimSpace(s.network.Address); addr != "" && kongproto.IsLikelyTailscaleHost(addr) {
-		tsEndpoints = kongproto.AppendUniqueString(tsEndpoints, addr)
-	}
-	tsEnabled := s.settings.TailscaleEnabled && s.settings.TailscaleMode != "off"
-
-	var lanEndpoints []string
-	if s.settings.LANEnabled {
-		for _, a := range s.network.LANAddresses {
-			if clean := strings.TrimSpace(a); clean != "" {
-				lanEndpoints = kongproto.AppendUniqueString(lanEndpoints, clean)
-			}
-		}
-	}
-
 	irohRelay := strings.TrimSpace(s.network.IrohRelayURL)
 	if irohRelay == "" {
 		irohRelay, _ = meshconn.IrohRelayDialConfig(
 			s.settings.IrohRelays, s.settings.IrohRelayURL, s.settings.IrohFixedRelayURL, s.settings.IrohDisableDefaultRelays)
 	}
-	p2pEnabled := s.settings.P2PEnabled
 	var p2pInfo kongproto.P2PChannelInfo
-	if p2pEnabled {
+	if key := strings.ToLower(strings.TrimSpace(s.network.IrohEndpointID)); key != "" {
 		p2pInfo = kongproto.P2PChannelInfo{
-			Enabled:     true,
-			EndpointID:  strings.ToLower(strings.TrimSpace(s.network.IrohEndpointID)),
+			EndpointID:  key,
 			RelayURL:    irohRelay,
 			DirectAddrs: kongproto.FilterPublishableIrohDirectAddrs(s.network.IrohDirectAddrs),
-		}
-	}
-
-	relayConfigured := strings.TrimSpace(s.settings.RelayURL) != "" && strings.TrimSpace(s.hostID) != ""
-	var relayInfo kongproto.RelayChannelInfo
-	if relayConfigured {
-		relayInfo = kongproto.RelayChannelInfo{
-			Enabled:  true,
-			Endpoint: "relay://" + strings.TrimSpace(s.hostID),
 		}
 	}
 
@@ -133,23 +102,16 @@ func (s *Server) currentNodeCardLocked() kongproto.NodeCard {
 		HostID:       s.hostID,
 		Label:        s.currentHostLabelLocked(),
 		Platform:     kongproto.PlatformSlugForGOOS(runtime.GOOS),
-		TLSFP:        s.network.TLSFingerprint,
 		MachineSlot:  s.machineSlot,
 		Hardware:     s.meshSync.device.hardware,
 		Labels:       s.meshSync.device.labels,
 		Capabilities: capVal,
 		Channels: kongproto.NodeChannelManifest{
-			LAN: kongproto.LANChannelInfo{
-				Enabled:   s.settings.LANEnabled,
-				Endpoints: lanEndpoints,
-			},
 			Tailscale: kongproto.TailscaleChannelInfo{
-				Enabled:   tsEnabled,
-				DNSName:   strings.TrimSuffix(strings.TrimSpace(s.network.DNSName), "."),
-				Endpoints: tsEndpoints,
+				DNSName: strings.TrimSuffix(strings.TrimSpace(s.network.DNSName), "."),
+				Addrs:   append([]string(nil), s.network.TailscaleAddresses...),
 			},
-			P2P:   p2pInfo,
-			Relay: relayInfo,
+			P2P: p2pInfo,
 		},
 		WOLTargets: collectLocalWOLTargets(),
 		Presence: kongproto.NodePresence{
@@ -173,12 +135,15 @@ func (s *Server) currentNodeCardLocked() kongproto.NodeCard {
 	return card
 }
 
+// broadcastNodeCardIfChangedLocked sends the card when it differs from the
+// one last sent. Building the status also builds the card, so the last sent
+// card is tracked on its own.
 func (s *Server) broadcastNodeCardIfChangedLocked() {
-	prevDigest := s.meshSync.lastNodeCardDigest
 	card := s.currentNodeCardLocked()
-	if prevDigest != "" && s.meshSync.lastNodeCardDigest == prevDigest {
+	if s.meshSync.lastNodeCardDigest == s.meshSync.lastSentNodeCardDigest {
 		return
 	}
+	s.meshSync.lastSentNodeCardDigest = s.meshSync.lastNodeCardDigest
 	s.broadcastAllLocked("node_card_changed", card)
 }
 
@@ -250,7 +215,7 @@ func wolTargetsFromInterfaces(ifaces []wolInterfaceInfo) []kongproto.WOLTarget {
 				continue
 			}
 			if ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || ip4.IsMulticast() || ip4.IsUnspecified() ||
-				isTailscaleIP(ip4) || meshconn.IsVirtualBridgeIPv4(ip4) {
+				isTailscaleIP(ip4) || isVirtualBridgeIPv4(ip4) {
 				continue
 			}
 			ones, bits := ipnet.Mask.Size()

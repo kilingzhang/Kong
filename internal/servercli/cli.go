@@ -175,21 +175,33 @@ func buildClientOptionsForCandidate(resolvedLocal daemonctl.Config, selector str
 		askpass = cliTTYAskpassHandler()
 	}
 	opts := kongrpc.ClientOptions{
-		Config:          cfg,
-		Endpoint:        endpoint,
-		HostLabel:       selector,
-		TLSFingerprint:  cand.TLSFingerprint,
-		IrohRelayURL:    cand.IrohRelayURL,
-		IrohDirectAddrs: append([]string(nil), cand.IrohDirectAddrs...),
-		RelayURL:        cand.RelayURL,
-		SSHAgent:        cand.SSHAgent,
-		AskpassHandler:  askpass,
-		ClientLabel:     "kong-cli",
-		ClientKind:      "cli",
-		BearerToken:     cand.Token,
-		AutoStart:       isLocalUnix && endpoint == resolvedLocal.Endpoint,
+		Config:         cfg,
+		Endpoint:       endpoint,
+		HostLabel:      selector,
+		Card:           cand.Card,
+		SSHAgent:       cand.SSHAgent,
+		AskpassHandler: askpass,
+		ClientLabel:    "kong-cli",
+		ClientKind:     "cli",
+		BearerToken:    cand.Token,
+		AutoStart:      isLocalUnix && endpoint == resolvedLocal.Endpoint,
 	}
-	return configureP2PClientOptions(opts, resolvedLocal, selector, defaultP2PClientDependencies())
+	if strings.HasPrefix(endpoint, "p2p://") {
+		if _, ok := kongproto.ParseP2PEndpoint(endpoint); !ok {
+			return kongrpc.ClientOptions{}, fmt.Errorf("%q is not a device endpoint; update Kong on the target host", endpoint)
+		}
+		ensureBundledIrohLib()
+		if rec, found, err := kongd.LookupHostRecord(resolvedLocal.StateDir, selector); err == nil && found {
+			if opts.BearerToken == "" {
+				opts.BearerToken = strings.TrimSpace(rec.Token)
+			}
+			if opts.Card == nil {
+				card := kongproto.NodeCardFromHostRecord(rec)
+				opts.Card = &card
+			}
+		}
+	}
+	return opts, nil
 }
 
 func isLocalServerSelector(stateDir, selector string) bool {
@@ -266,8 +278,6 @@ func connectControlCandidates(ctx context.Context, candidates []kongrpc.ClientOp
 			perTimeout := 3 * time.Second
 			if strings.HasPrefix(opts.Endpoint, "p2p://") {
 				perTimeout = 8 * time.Second
-			} else if strings.HasPrefix(opts.Endpoint, "relay://") {
-				perTimeout = 6 * time.Second
 			}
 			attCtx, cancel = context.WithTimeout(ctx, perTimeout)
 		}

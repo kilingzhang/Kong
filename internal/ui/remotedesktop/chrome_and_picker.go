@@ -152,8 +152,8 @@ func (r *Controller) remoteDesktopTransportKindFor(st *remoteDesktopState) strin
 		if st.viewportHUD.hasRTT && st.viewportHUD.rttUs >= 120_000 {
 			return "quic_relay"
 		}
-		if conn, ok := r.host.HostConnSnapshot(st.recordID); ok && strings.Contains(strings.ToLower(conn.ActiveEndpoint), "p2p://") {
-			if conn.IrohPathKind == "relay" {
+		if conn, ok := r.host.HostConnSnapshot(st.recordID); ok && kit.IsLinkPath(conn.LinkPath) {
+			if kit.IsRelayPath(conn.LinkPath) {
 				return "quic_relay"
 			}
 			return "quic_p2p"
@@ -216,7 +216,7 @@ func (r *Controller) remoteDesktopRetryConnectSessionWithEndpoint(st *remoteDesk
 	}
 	if (pref == kongproto.RemoteDesktopModeAppleShare || pref == kongproto.RemoteDesktopModeAuto) &&
 		strings.TrimSpace(rec.AppleShareAddr) == "" && st.apple != nil {
-		// Re-derive the Apple Share address from the latest RoutePolicy and endpoints.
+		// Re-derive the Apple Share address from the latest record.
 		st.apple.addr = ""
 	}
 	oldClient := st.client
@@ -367,11 +367,14 @@ func (r *Controller) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette)
 						if label == "" {
 							label = tx.DevicesPairedUnnamed()
 						}
-						sub := ""
-						if conn.ActiveEndpoint != "" {
-							sub = conn.ActiveEndpoint
-						} else if len(hostRec.Endpoints) > 0 {
-							sub = hostRec.Endpoints[0]
+						sub := kit.TransportBadgeText(tx, conn.LinkPath)
+						if sub == "" {
+							for _, ep := range hostRec.Endpoints {
+								if strings.HasPrefix(strings.TrimSpace(ep), "ssh://") {
+									sub = strings.TrimSpace(ep)
+									break
+								}
+							}
 						}
 						btn := ui.ButtonBase(c.Key("rd-pick-host-"+hostRec.ID)).
 							FillWidth().MinHeight(rowH).Padding(8, 12).Radius(10).

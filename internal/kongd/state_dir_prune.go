@@ -96,10 +96,8 @@ func (s *Server) pruneObsoletePreSQLiteFiles() {
 		if strings.TrimSpace(idRow.IrohSecretHex) != "" {
 			_ = os.Remove(filepath.Join(serverDir, "iroh-secret.key"))
 		}
-		if strings.TrimSpace(idRow.TLSCertPEM) != "" && strings.TrimSpace(idRow.TLSKeyPEM) != "" {
-			_ = os.Remove(filepath.Join(serverDir, "mesh-tls.crt"))
-			_ = os.Remove(filepath.Join(serverDir, "mesh-tls.key"))
-		}
+		_ = os.Remove(filepath.Join(serverDir, "mesh-tls.crt"))
+		_ = os.Remove(filepath.Join(serverDir, "mesh-tls.key"))
 		if paired, pErr := s.db.ListPairedDevices(); pErr == nil && len(paired) > 0 {
 			_ = os.Remove(filepath.Join(serverDir, "paired-clients.json"))
 		}

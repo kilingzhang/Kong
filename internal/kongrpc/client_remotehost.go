@@ -39,7 +39,7 @@ type recentVideoKeyframe struct {
 type RemoteHostStream struct {
 	ws                *WSConn
 	wsWriteMu         sync.Mutex
-	hub               *meshconn.IrohDatagramHub
+	hub               *meshconn.DatagramHub
 	hubBaseTx         uint64
 	hubBaseRx         uint64
 	sessionID         string
@@ -91,7 +91,7 @@ func (c *Client) DialHostStream(ctx context.Context, sessionID, ticket string) (
 	q.Set("session_id", sessionID)
 	q.Set("ticket", ticket)
 
-	hub := c.irohDatagramHub()
+	hub := c.datagramHub()
 	var (
 		preTag   uint32
 		preUnreg func()
@@ -120,7 +120,7 @@ func (c *Client) DialHostStream(ctx context.Context, sessionID, ticket string) (
 	}
 
 	ws, err := DialWebSocketWithOptions(ctx, func(dCtx context.Context) (net.Conn, error) {
-		return c.dialTransportWithPriority(dCtx, meshconn.IrohStreamPriorityInteractive)
+		return c.dialLane(dCtx, kongproto.LaneInteractive)
 	}, "/api/host/stream?"+q.Encode(), opts)
 	if err != nil {
 		if preUnreg != nil {
@@ -141,7 +141,7 @@ func (c *Client) DialHostStream(ctx context.Context, sessionID, ticket string) (
 
 	// Re-read active hub after dialWebSocketWithOptions in case an Iroh
 	// reconnect replaced the underlying connection and closed the earlier hub.
-	liveHub := c.irohDatagramHub()
+	liveHub := c.datagramHub()
 	needsKF := false
 	if liveHub != hub {
 		if preUnreg != nil {

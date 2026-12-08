@@ -1175,8 +1175,6 @@ checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
 [[package]]
 name = "iroh"
 version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40ac5d8330439176254581b6db4bc6f1d947d7cc741fda4e04b96d758addf1db"
 dependencies = [
  "backon",
  "blake3",
@@ -1344,10 +1342,16 @@ dependencies = [
  "bytes",
  "hex",
  "iroh",
+ "iroh-base",
  "libc",
+ "n0-watcher",
+ "netwatch",
  "noq-proto",
+ "noq-udp",
+ "socket2",
  "tokio",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

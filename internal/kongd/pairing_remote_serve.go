@@ -137,37 +137,6 @@ func (s *Server) registerManagementRoutes(m *http.ServeMux) {
 	m.HandleFunc("/api/icloud/sync", s.localManagement(s.handleICloudSync))
 }
 
-func (s *Server) currentHostCardLocked() kongproto.HostCard {
-	var endpoints []string
-	for _, a := range s.network.LANAddresses {
-		if a = strings.TrimSpace(a); a != "" {
-			endpoints = kongproto.AppendUniqueString(endpoints, a)
-		}
-	}
-	for _, a := range s.network.TailscaleAddresses {
-		if a = strings.TrimSpace(a); a != "" {
-			endpoints = kongproto.AppendUniqueString(endpoints, a)
-		}
-	}
-	for _, a := range s.network.P2PAddresses {
-		if a = strings.TrimSpace(a); a != "" {
-			endpoints = kongproto.AppendUniqueString(endpoints, a)
-		}
-	}
-	if a := strings.TrimSpace(s.network.Address); a != "" {
-		endpoints = kongproto.AppendUniqueString(endpoints, a)
-	}
-	endpoints = kongproto.SortEndpointsByPreference(endpoints)
-	return kongproto.HostCard{
-		HostID:          s.hostID,
-		Label:           s.currentHostLabelLocked(),
-		Endpoints:       endpoints,
-		TLSFingerprint:  s.network.TLSFingerprint,
-		IrohRelayURL:    strings.TrimSpace(s.network.IrohRelayURL),
-		IrohDirectAddrs: kongproto.FilterPublishableIrohDirectAddrs(s.network.IrohDirectAddrs),
-	}
-}
-
 func (s *Server) handlePairing(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodDelete:
@@ -175,10 +144,9 @@ func (s *Server) handlePairing(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 	case http.MethodPost:
 		s.mu.Lock()
-		card := s.currentHostCardLocked()
 		nodeCard := s.currentNodeCardLocked()
 		s.mu.Unlock()
-		info, err := s.transports.pairing.createWithNodeCard(card, &nodeCard)
+		info, err := s.transports.pairing.create(nodeCard)
 		if err != nil {
 			writeJSON(w, 409, map[string]string{"error": err.Error()})
 			return
@@ -576,12 +544,13 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 		usedPIN = true
 	}
 	if baseP, ok := r.Context().Value(ctxKeyPrincipal{}).(kongproto.Principal); ok {
-		if baseP.Transport == "p2p" || baseP.Transport == "relay" {
-			// Disallow short 6-digit PIN redemption over public P2P/relay transports
-			// (whether passed in "pin" or smuggled in "token").
+		if baseP.Transport == "link" && baseP.Path != "lan" && baseP.Path != "tailnet" {
+			// A short 6-digit PIN is redeemed only from the local network or the
+			// tailnet, never across the internet or through a relay (whether
+			// passed in "pin" or smuggled in "token").
 			if usedPIN || len(secret) < 32 {
 				writeJSON(w, 403, map[string]string{
-					"error": "6-digit PIN pairing is restricted to local networks; use a full pairing token or iCloud Auto-Mesh over P2P/relay.",
+					"error": "6-digit PIN pairing is restricted to local networks; use a full pairing token or iCloud Auto-Mesh across the internet.",
 				})
 				return
 			}
@@ -602,24 +571,14 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 		s.deactivatePairedClient(id)
 	}
 	s.mu.Lock()
-	card := s.currentHostCardLocked()
 	nodeCard := s.currentNodeCardLocked()
-	relaySecret := strings.TrimSpace(s.settings.RelayURL)
 	s.broadcastAllLocked("pairing_changed", map[string]any{"paired_client": summary})
 	s.mu.Unlock()
 	setPairedSessionCookie(w, r, token)
 	writeJSON(w, 200, kongproto.PairExchangeResult{
 		Card:        nodeCard,
 		AccessToken: token,
-		RelaySecret: relaySecret,
 		Token:       token,
-		Host:        card,
-	})
-}
-
-func (s *Server) remoteHandler() http.Handler {
-	return s.remoteServeHandler(func(r *http.Request) (kongproto.Principal, error) {
-		return s.transports.tailnet.Authorize(r.Context(), r.RemoteAddr)
 	})
 }
 
@@ -630,8 +589,8 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 		w.Header().Set("Referrer-Policy", "no-referrer")
 
 		// Pairing exchange and same-Apple-ID CloudKit HPKE credential exchange
-		// present their own cryptographic proof and must remain reachable across
-		// Tailscale, LAN, and Iroh P2P even before a bearer token is issued.
+		// present their own cryptographic proof and must remain reachable on
+		// the device link even before a bearer token is issued.
 		if r.URL.Path == "/api/pair/exchange" && r.Method == http.MethodPost {
 			if baseP, err := authFn(r); err == nil && baseP.Transport != "" {
 				r = r.WithContext(context.WithValue(r.Context(), ctxKeyPrincipal{}, baseP))

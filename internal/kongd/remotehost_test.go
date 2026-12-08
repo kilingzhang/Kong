@@ -864,7 +864,7 @@ func TestRemoteHostDesktopCredentialLookupRequired(t *testing.T) {
 
 func TestPairedDeviceDesktopPermissionsDefaultOffAndToggle(t *testing.T) {
 	p := newPairingService(t.TempDir())
-	info, err := p.create(kongproto.HostCard{Label: "Kong", Endpoints: []string{"https://10.0.0.2:8787"}})
+	info, err := p.create(testPairingCard("Kong"))
 	if err != nil {
 		t.Fatal(err)
 	}

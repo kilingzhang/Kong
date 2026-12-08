@@ -59,10 +59,22 @@ func (p *pipeDgramConn) ReadDatagram(ctx context.Context) ([]byte, error) {
 	}
 }
 
-func (p *pipeDgramConn) MaxDatagramSize() (int, error) { return 1200, nil }
+func (p *pipeDgramConn) MaxDatagramSize() int { return 1200 }
 
-func (p *pipeDgramConn) Close() {
+func (p *pipeDgramConn) OpenStream(context.Context, kongproto.Lane) (meshconn.Stream, error) {
+	return nil, meshconn.ErrLinkDown
+}
+func (p *pipeDgramConn) AcceptStream(context.Context) (meshconn.Stream, error) {
+	return nil, meshconn.ErrLinkDown
+}
+func (p *pipeDgramConn) State() meshconn.LinkState { return meshconn.LinkUp }
+func (p *pipeDgramConn) Peer() string              { return "pipe" }
+func (p *pipeDgramConn) Kind() string              { return "quic" }
+func (p *pipeDgramConn) Done() <-chan struct{}     { return p.closed }
+
+func (p *pipeDgramConn) Close() error {
 	p.once.Do(func() { close(p.closed) })
+	return nil
 }
 
 func TestRemoteHostStreamClipboardOrderedBeforeKeyPaste(t *testing.T) {
@@ -129,8 +141,8 @@ func TestRemoteHostPointerCausalSeqWithoutHoldFreeze(t *testing.T) {
 	aConn, bConn := newPipeDgramPair(nil)
 	defer aConn.Close()
 	defer bConn.Close()
-	cliHub := meshconn.NewIrohDatagramHub(aConn)
-	srvHub := meshconn.NewIrohDatagramHub(bConn)
+	cliHub := meshconn.NewDatagramHub(aConn)
+	srvHub := meshconn.NewDatagramHub(bConn)
 	defer cliHub.Close()
 	defer srvHub.Close()
 

@@ -172,6 +172,23 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 			return fmt.Errorf("kongdb: record schema v2: %w", err)
 		}
 	}
+	if version < 3 {
+		// Devices reach each other on one link by device key: the LAN TLS
+		// identity and the Kong relay secret have nothing left to serve.
+		for _, stmt := range []string{
+			`ALTER TABLE node_identity DROP COLUMN tls_cert_pem`,
+			`ALTER TABLE node_identity DROP COLUMN tls_key_pem`,
+			`ALTER TABLE node_identity DROP COLUMN tls_fp`,
+			`ALTER TABLE peer_nodes DROP COLUMN relay_secret`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return fmt.Errorf("kongdb: apply schema v3: %w", err)
+			}
+		}
+		if _, err := tx.Exec(recordMigration, 3, now); err != nil {
+			return fmt.Errorf("kongdb: record schema v3: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("kongdb: commit schema: %w", err)
 	}

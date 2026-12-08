@@ -78,12 +78,13 @@ func (d *Controller) FormatIrohRelayDisplay(rawURL string) string {
 	return meshconn.FormatIrohRelayLabel(rawURL, relays)
 }
 
-// ApplyPersonalIrohRelaysToClient updates shared client Iroh dial options from preferences and server draft.
+// ApplyPersonalIrohRelaysToClient gives the app's link endpoint the relays
+// from preferences and the server draft.
 func (d *Controller) ApplyPersonalIrohRelaysToClient() {
 	relays, disableDef, fixed := d.personalIrohConfigSnapshot()
 	draft := d.host.LocalServerSnapshot().Draft
 	effCSV, pinDefaults := meshconn.IrohRelayDialConfig(relays, draft.IrohRelayURL, fixed, disableDef)
-	meshconn.SetSharedIrohClientOptions(effCSV, draft.IrohDisablePublicDiscovery, pinDefaults)
+	meshconn.SetClientLinkRelays(effCSV, draft.IrohDisablePublicDiscovery, pinDefaults)
 }
 
 // AdoptServerIrohRelaysIfPrefsEmpty imports server relay config into empty local preferences once.

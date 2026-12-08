@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/kongproto"
-	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
 	"runtime"
@@ -39,7 +38,7 @@ func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (e
 		}()
 	}
 	ws, err := DialWebSocketWithOptions(ctx, func(dCtx context.Context) (net.Conn, error) {
-		return c.dialTransportWithPriority(dCtx, meshconn.IrohStreamPriorityControl)
+		return c.dialLane(dCtx, kongproto.LaneInteractive)
 	}, "/api/control", c.buildWSDialOptions(kongproto.ControlProtocol))
 	if err != nil {
 		return err
@@ -53,9 +52,6 @@ func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (e
 	if opts.APIRevision != nil {
 		rev = *opts.APIRevision
 	}
-	c.mu.Lock()
-	irohBidi := c.irohBidirectional
-	c.mu.Unlock()
 	var helloFeatures []string
 	if !opts.DisableChunkedMessages {
 		helloFeatures = append(helloFeatures, kongproto.FeatureChunkedMessages)
@@ -65,9 +61,6 @@ func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (e
 	}
 	if opts.Bootstrap.OmitMutationIndex {
 		helloFeatures = append(helloFeatures, kongproto.FeatureOmitMutationIndex)
-	}
-	if irohBidi && kind == "mesh_peer" {
-		helloFeatures = append(helloFeatures, kongproto.FeatureP2PBidirectional)
 	}
 	hello := kongproto.HelloMessage{
 		Type:           "hello",
@@ -212,39 +205,10 @@ func (c *Client) keepAliveLoop(ws *WSConn, interval, timeout time.Duration) {
 // Reconnect resumes this client on the daemon using its rotated `reconnect_token`
 // and refreshes `server.bootstrap`.
 func (c *Client) Reconnect(ctx context.Context) (BootstrapOutput, error) {
-	c.closeSSH()
 	c.mu.Lock()
 	tok := c.reconnectToken
-	hasIroh := c.irohConn != nil
 	c.mu.Unlock()
-
-	if hasIroh {
-		// Reusing an existing Iroh QUIC connection is instant when only the
-		// WebSocket closed, but if the QUIC path itself is dead, OpenStream
-		// succeeds locally and blocks until timeout. Bound the reuse attempt so
-		// we fall back promptly to a fresh P2P dial.
-		reuseTimeout := 4 * time.Second
-		if hasIroh || strings.HasPrefix(c.endpoint, "p2p://") || strings.HasPrefix(c.endpoint, "relay://") {
-			reuseTimeout = 6 * time.Second
-		}
-		if dl, ok := ctx.Deadline(); ok {
-			if rem := time.Until(dl); rem > 0 && rem/2 < reuseTimeout {
-				reuseTimeout = max(rem/2, time.Second)
-			}
-		}
-		reuseCtx, cancel := context.WithTimeout(ctx, reuseTimeout)
-		err := c.dialAndHandshake(reuseCtx, tok)
-		cancel()
-		if err != nil {
-			if ctx.Err() != nil {
-				return BootstrapOutput{}, ctx.Err()
-			}
-			c.closeP2P()
-			if err := c.dialAndHandshake(ctx, tok); err != nil {
-				return BootstrapOutput{}, err
-			}
-		}
-	} else if err := c.dialAndHandshake(ctx, tok); err != nil {
+	if err := c.dialAndHandshake(ctx, tok); err != nil {
 		return BootstrapOutput{}, err
 	}
 	boot, _, err := c.Bootstrap(ctx)
@@ -625,8 +589,7 @@ func (c *Client) Close(_ context.Context) {
 	if ws != nil {
 		_ = ws.CloseWithStatus(kongproto.WSCloseNormal, "")
 	}
-	c.closeSSH()
-	c.closeP2P()
+	c.closeLink()
 }
 
 func (c *Client) SimulateAbnormalDrop() {

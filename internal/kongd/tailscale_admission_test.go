@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"kong/internal/daemonctl"
-	"kong/internal/kongproto"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
@@ -100,10 +99,7 @@ func TestPairingCookieFlowWithoutEmbeddedWebUI(t *testing.T) {
 		t.Fatalf("expected 404 on / after removing the embedded Web Workbench, got %d", respRoot.StatusCode)
 	}
 
-	srv.mu.Lock()
-	srv.network.Address = "https://kong.tail.example"
-	srv.mu.Unlock()
-	pairInfo, err := srv.transports.pairing.create(kongproto.HostCard{Label: "Host", Endpoints: []string{"https://kong.tail.example"}})
+	pairInfo, err := srv.transports.pairing.create(testPairingCard("Host"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,18 +1,20 @@
-//! Rust implementation of Kong's `internal/irohp2p` hybrid P2P transport using `iroh`.
+//! Rust implementation of Kong's `internal/irohp2p` link transport using `iroh`.
 //!
-//! Provides Ed25519-authenticated end-to-end encrypted QUIC connections with:
-//! - Instant relay connectivity (default n0 relays or a custom `iroh-relay` URL)
-//! - Automatic UDP hole punching & live relay-to-direct path upgrade
-//! - Network handoff (`network_changed`) and clean Go `net.Conn` stream bridging
+//! One Ed25519-authenticated, end-to-end encrypted QUIC connection per device
+//! pair. Its paths are chosen by `path_select` (measured cost, relay as an
+//! accelerator), the tailnet joins as a custom transport (`tailnet`), and
+//! direct sockets are pinned to the physical interface (`ifaces`).
 
+mod faults;
+mod ifaces;
 mod mygo;
+mod path_select;
+mod tailnet;
 mod tun_bypass;
 
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh::dns::{DnsResolver, NameserverConfig};
-use iroh::endpoint::{
-    presets, BindOpts, Connection, QuicTransportConfig, RecvStream, SendStream, VarInt,
-};
+use iroh::endpoint::{presets, Connection, QuicTransportConfig, RecvStream, SendStream, VarInt};
 use iroh::{
     Endpoint as IrohEndpoint, EndpointAddr, EndpointId, RelayConfig, RelayMode, RelayUrl,
     SecretKey, TransportAddr, Watcher,
@@ -20,9 +22,10 @@ use iroh::{
 use mygo::*;
 use noq_proto::congestion::Bbr3Config;
 use noq_proto::MtuDiscoveryConfig;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+use path_select::KongPathSelector;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::Duration;
 use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
@@ -31,6 +34,15 @@ const MAX_CONCURRENT_HANDSHAKES: usize = 64;
 const ACCEPT_QUEUE_CAPACITY: usize = 32;
 const INCOMING_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const ACCEPT_ENQUEUE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Every path is probed this often when idle, so loss and death are measured.
+const PATH_KEEPALIVE: Duration = Duration::from_secs(1);
+/// A path with no traffic for this long is abandoned.
+const PATH_IDLE_TIMEOUT: Duration = Duration::from_secs(6);
+/// A link with no live path for this long is down.
+const LINK_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+
+static PIN_PHYSICAL: Once = Once::new();
 
 static TOKIO_RT: OnceLock<Result<Runtime, String>> = OnceLock::new();
 
@@ -193,6 +205,36 @@ fn build_bypass_fake_ip_dns_resolver() -> DnsResolver {
         .build()
 }
 
+/// Builds the address of a peer from its roads. Tailnet and proxy addresses
+/// are never direct roads; the tailnet is reached by its own path.
+fn peer_endpoint_addr(peer: &PeerAddr) -> Result<EndpointAddr, Error> {
+    let id_str = peer.endpoint_id.trim();
+    let peer_id: EndpointId = id_str
+        .parse()
+        .map_err(|e| Error::other(format!("invalid iroh endpoint id {id_str:?}: {e}")))?;
+    let mut addr = EndpointAddr::new(peer_id);
+    let relay_raw = peer.relay_url.trim();
+    if !relay_raw.is_empty() {
+        let rurl: RelayUrl = relay_raw
+            .parse()
+            .map_err(|e| Error::other(format!("invalid peer relay URL {relay_raw:?}: {e}")))?;
+        addr = addr.with_relay_url(rurl);
+    }
+    for raw in &peer.direct_addrs {
+        if let Ok(sa) = raw.trim().parse::<SocketAddr>() {
+            if !iroh::endpoint::is_excluded_direct_ip(sa.ip()) {
+                addr = addr.with_ip_addr(sa);
+            }
+        }
+    }
+    for raw in &peer.tailnet_addrs {
+        if let Ok(sa) = raw.trim().parse::<SocketAddr>() {
+            addr = addr.with_addrs([TransportAddr::Custom(tailnet::encode_addr(sa))]);
+        }
+    }
+    Ok(addr)
+}
+
 fn endpoint_info(ep: &IrohEndpoint) -> EndpointInfo {
     let addr = ep.addr();
     let mut relay_url = addr
@@ -229,6 +271,34 @@ fn endpoint_info(ep: &IrohEndpoint) -> EndpointInfo {
     }
 }
 
+pub fn make_faults() -> Result<Arc<dyn Faults>, Error> {
+    Ok(Arc::new(NativeFaults))
+}
+
+struct NativeFaults;
+
+impl Faults for NativeFaults {
+    fn set(&self, rules: Vec<FaultRule>) -> Result<(), Error> {
+        let mut out = Vec::with_capacity(rules.len());
+        for r in rules {
+            let road = match r.road.as_str() {
+                "direct" => faults::Road::Direct,
+                "tailnet" => faults::Road::Tailnet,
+                other => return Err(Error::other(format!("unknown road {other:?}"))),
+            };
+            out.push(faults::Rule {
+                road,
+                port: u16::try_from(r.port).map_err(|_| Error::other("port out of range"))?,
+                loss_permille: r.loss_permille.clamp(0, 1000) as u32,
+                blocked: r.blocked,
+                delay: Duration::from_millis(r.delay_ms.max(0) as u64),
+            });
+        }
+        faults::set(out);
+        Ok(())
+    }
+}
+
 pub fn make_endpoint() -> Result<Arc<dyn Endpoint>, Error> {
     Ok(Arc::new(NativeEndpoint {
         inner: Mutex::new(None),
@@ -243,7 +313,8 @@ struct AcceptQueue {
 struct EndpointSlot {
     ep: IrohEndpoint,
     memory_lookup: MemoryLookup,
-    bypass_plan: Arc<Mutex<Option<tun_bypass::PhysicalBypassPlan>>>,
+    tailnet: tailnet::Tailnet,
+    selector: Arc<KongPathSelector>,
     shutdown_tx: watch::Sender<bool>,
     shutdown_rx: watch::Receiver<bool>,
     accept_queue: Option<AcceptQueue>,
@@ -334,6 +405,15 @@ impl NativeEndpoint {
             .ok_or(Error::Closed)
     }
 
+    fn selector(&self) -> Result<Arc<KongPathSelector>, Error> {
+        self.inner
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|slot| Arc::clone(&slot.selector))
+            .ok_or(Error::Closed)
+    }
+
     fn get_accept_queue(&self) -> Result<(Arc<AsyncMutex<mpsc::Receiver<Connection>>>, watch::Receiver<bool>), Error> {
         let mut guard = self.inner.lock().unwrap();
         let slot = guard.as_mut().ok_or(Error::Closed)?;
@@ -369,7 +449,14 @@ impl Endpoint for NativeEndpoint {
         let has_alpn = !cfg.alpn.trim().is_empty();
         let memory_lookup = MemoryLookup::new();
         let ml_for_builder = memory_lookup.clone();
-        let (ep, bypass_plan) = block_with_ctx(ctx, async move {
+        if cfg.pin_physical {
+            PIN_PHYSICAL.call_once(ifaces::install_physical_pinning);
+        }
+        let tailnet = tailnet::Tailnet::new();
+        let selector = Arc::new(KongPathSelector::default());
+        let tailnet_for_builder = tailnet.clone();
+        let selector_for_builder = Arc::clone(&selector);
+        let ep = block_with_ctx(ctx, async move {
             let custom_relays: Vec<(RelayUrl, Option<String>)> = cfg
                 .relay_url
                 .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
@@ -390,12 +477,12 @@ impl Endpoint for NativeEndpoint {
             if cfg.disable_discovery {
                 builder = builder.clear_address_lookup();
             }
-            if cfg.clear_ip_transports {
-                builder = builder.clear_ip_transports();
-            }
-            // Always attach in-memory lookup so LAN multicast discovery and mesh
-            // roster updates can inject direct UDP coordinates dynamically.
+            // Always attach in-memory lookup so the registry, LAN discovery and
+            // tailnet membership can inject each device's roads.
             builder = builder.address_lookup(ml_for_builder);
+            builder = builder
+                .add_custom_transport(Arc::new(tailnet_for_builder))
+                .path_selector(selector_for_builder);
 
             builder = builder.relay_mode(build_relay_mode(&custom_relays, cfg.disable_default_relays));
 
@@ -409,56 +496,12 @@ impl Endpoint for NativeEndpoint {
             // Do not auto-inherit HTTP_PROXY/ALL_PROXY into Iroh relays: local proxy
             // exits skew QAD/STUN external address detection and break direct UDP hole punching.
 
-            // On macOS with an active Fake-IP TUN (198.18.0.0/15, e.g. Clash/Mihomo/Stash/Surge),
-            // bind Iroh's IPv4 UDP sockets to real physical interfaces (pinned via IP_BOUND_IF)
-            // and resolve relays over DoH so QAD discovers the host's real NAT IP and P2P hole
-            // punching bypasses the virtual TUN interface cleanly.
-            let mut active_bypass_plan: Option<tun_bypass::PhysicalBypassPlan> = None;
+            // With a proxy's Fake-IP TUN active (198.18.0.0/15), port-53 DNS answers
+            // with fake addresses, so relay names are resolved over DoH. Direct sockets
+            // are pinned to the physical interface by the socket hook either way.
             let relays_enabled = !cfg.disable_default_relays || !custom_relays.is_empty();
-            if relays_enabled {
-                if let Some(plan) = tun_bypass::detect_fake_ip_tun_plan() {
-                    let mut b = builder.clear_ip_transports();
-                    b = b
-                        .bind_addr_with_opts(
-                            SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
-                            BindOpts::default()
-                                .set_prefix_len(8)
-                                .set_is_default_route(false)
-                                .set_is_required(false),
-                        )
-                        .map_err(|e| Error::other(format!("bind loopback iroh addr: {e}")))?;
-                    for sec in &plan.secondary {
-                        b = b
-                            .bind_addr_with_opts(
-                                SocketAddrV4::new(sec.ip, 0),
-                                BindOpts::default()
-                                    .set_prefix_len(sec.prefix_len.clamp(1, 32))
-                                    .set_is_default_route(false)
-                                    .set_is_required(false),
-                            )
-                            .map_err(|e| Error::other(format!("bind secondary iroh addr: {e}")))?;
-                    }
-                    b = b
-                        .bind_addr_with_opts(
-                            SocketAddrV4::new(plan.primary.ip, 0),
-                            BindOpts::default()
-                                .set_prefix_len(plan.primary.prefix_len.clamp(1, 32))
-                                .set_is_default_route(true)
-                                .set_is_required(true),
-                        )
-                        .map_err(|e| Error::other(format!("bind primary iroh addr: {e}")))?;
-                    b = b
-                        .bind_addr_with_opts(
-                            SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, 0, 0, 0),
-                            BindOpts::default()
-                                .set_is_default_route(true)
-                                .set_is_required(false),
-                        )
-                        .map_err(|e| Error::other(format!("bind ipv6 iroh addr: {e}")))?;
-                    b = b.dns_resolver(build_bypass_fake_ip_dns_resolver());
-                    active_bypass_plan = Some(plan);
-                    builder = b;
-                }
+            if relays_enabled && tun_bypass::fake_ip_tun_active() {
+                builder = builder.dns_resolver(build_bypass_fake_ip_dns_resolver());
             }
 
             let key_hex = cfg.secret_key_hex.trim();
@@ -483,22 +526,25 @@ impl Endpoint for NativeEndpoint {
             //   up to the local NIC ceiling (<=1452B) with 16B precision and 20s black-hole
             //   recovery so LAN 1500B, IPoE 1454B, PPPoE 1492B, and VPN/cellular 1280B
             //   each converge automatically without hardcoding a single MTU.
-            // - 8s keep-alive keeps aggressive ISP/corporate NAT UDP mappings warm even
-            //   on static screens; 20s max idle timeout detects dead peers promptly.
+            // - Liveness belongs to the link: every path is probed each second, a
+            //   silent path is abandoned after 6 s, and the link is down after 10 s
+            //   without a live path. Nothing above the link keeps a heartbeat.
             // - 4 MiB datagram send/recv buffers prevent 150 KB+ HEVC / 4:4:4 IDR
             //   keyframes from overflowing and dropping packets inside QUIC.
             // - 8 MiB stream_receive_window / 32 MiB send_window sustain full wire
             //   speed even across 300-400ms relays.
-            let local_mtu = tun_bypass::detect_local_ipv4_mtu(active_bypass_plan.as_ref());
+            let local_mtu = tun_bypass::detect_local_ipv4_mtu();
             let mtu_discovery = build_adaptive_mtu_discovery_config(local_mtu);
             let transport_cfg = QuicTransportConfig::builder()
                 .congestion_controller_factory(Arc::new(Bbr3Config::default()))
                 .initial_mtu(tun_bypass::QUIC_MIN_MTU)
                 .min_mtu(tun_bypass::QUIC_MIN_MTU)
                 .mtu_discovery_config(Some(mtu_discovery))
-                .keep_alive_interval(Duration::from_secs(8))
+                .keep_alive_interval(PATH_KEEPALIVE)
+                .default_path_keep_alive_interval(PATH_KEEPALIVE)
+                .default_path_max_idle_timeout(PATH_IDLE_TIMEOUT)
                 .max_idle_timeout(Some(
-                    Duration::from_secs(20)
+                    LINK_IDLE_TIMEOUT
                         .try_into()
                         .expect("valid idle timeout"),
                 ))
@@ -509,21 +555,10 @@ impl Endpoint for NativeEndpoint {
                 .build();
             builder = builder.transport_config(transport_cfg);
 
-            let ep = builder
+            builder
                 .bind()
                 .await
-                .map_err(|e| Error::other(format!("bind iroh endpoint: {e}")))?;
-
-            if let Some(ref plan) = active_bypass_plan {
-                let pinned = tun_bypass::pin_bound_udp_sockets(&ep.bound_sockets(), plan);
-                if pinned > 0 {
-                    // Re-trigger QAD net_report immediately over the newly IP_BOUND_IF-pinned
-                    // physical NIC socket so the real public reflexive IP is discovered right away.
-                    ep.network_change().await;
-                }
-            }
-
-            Ok((ep, active_bypass_plan))
+                .map_err(|e| Error::other(format!("bind iroh endpoint: {e}")))
         })?;
 
         let info = endpoint_info(&ep);
@@ -537,7 +572,8 @@ impl Endpoint for NativeEndpoint {
         *self.inner.lock().unwrap() = Some(EndpointSlot {
             ep,
             memory_lookup,
-            bypass_plan: Arc::new(Mutex::new(bypass_plan)),
+            tailnet,
+            selector,
             shutdown_tx,
             shutdown_rx,
             accept_queue,
@@ -578,35 +614,23 @@ impl Endpoint for NativeEndpoint {
                 res = rx_guard.recv() => res.ok_or(Error::Closed),
             }
         })?;
-        Ok(Arc::new(NativeConn { conn }))
+        Ok(Arc::new(NativeConn {
+            conn,
+            selector: self.selector()?,
+        }))
     }
 
     fn connect(&self, ctx: &Context, peer: PeerAddr, alpn: String) -> Result<Arc<dyn Conn>, Error> {
         let ep = self.get()?;
-        let id_str = peer.endpoint_id.trim();
-        let peer_id: EndpointId = id_str
-            .parse()
-            .map_err(|e| Error::other(format!("invalid iroh endpoint id {id_str:?}: {e}")))?;
-        let mut addr = EndpointAddr::new(peer_id);
-        let relay_raw = peer.relay_url.trim();
-        if !relay_raw.is_empty() {
-            let rurl: RelayUrl = relay_raw
-                .parse()
-                .map_err(|e| Error::other(format!("invalid peer relay URL {relay_raw:?}: {e}")))?;
-            addr = addr.with_relay_url(rurl);
-        }
-        for raw_ip in &peer.direct_addrs {
-            if let Ok(sa) = raw_ip.trim().parse::<SocketAddr>() {
-                addr = addr.with_ip_addr(sa);
-            }
-        }
+        let selector = self.selector()?;
+        let addr = peer_endpoint_addr(&peer)?;
         let alpn_bytes = alpn.trim().as_bytes().to_vec();
         let conn = block_with_ctx(ctx, async move {
             ep.connect(addr, &alpn_bytes)
                 .await
                 .map_err(|e| Error::other(format!("iroh connect: {e}")))
         })?;
-        Ok(Arc::new(NativeConn { conn }))
+        Ok(Arc::new(NativeConn { conn, selector }))
     }
 
     fn add_peer_addr(&self, peer: PeerAddr) -> Result<(), Error> {
@@ -617,42 +641,32 @@ impl Endpoint for NativeEndpoint {
                 .map(|slot| slot.memory_lookup.clone())
                 .ok_or(Error::Closed)?
         };
-        let id_str = peer.endpoint_id.trim();
-        let peer_id: EndpointId = id_str
-            .parse()
-            .map_err(|e| Error::other(format!("invalid iroh endpoint id {id_str:?}: {e}")))?;
-        let mut addr = EndpointAddr::new(peer_id);
-        let relay_raw = peer.relay_url.trim();
-        if !relay_raw.is_empty() {
-            if let Ok(rurl) = relay_raw.parse::<RelayUrl>() {
-                addr = addr.with_relay_url(rurl);
-            }
-        }
-        for raw_ip in &peer.direct_addrs {
-            if let Ok(sa) = raw_ip.trim().parse::<SocketAddr>() {
-                addr = addr.with_ip_addr(sa);
-            }
-        }
-        lookup.add_endpoint_info(addr);
+        lookup.add_endpoint_info(peer_endpoint_addr(&peer)?);
         Ok(())
     }
 
-    fn network_changed(&self) -> Result<(), Error> {
-        let (ep, bypass_plan) = {
+    fn set_tailnet(&self, _ctx: &Context, cfg: TailnetConfig) -> Result<TailnetInfo, Error> {
+        let tn = {
             let guard = self.inner.lock().unwrap();
-            let slot = guard.as_ref().ok_or(Error::Closed)?;
-            (slot.ep.clone(), Arc::clone(&slot.bypass_plan))
+            guard.as_ref().map(|slot| slot.tailnet.clone()).ok_or(Error::Closed)?
         };
+        let mode = tailnet::Mode::parse(&cfg.bind, &cfg.gateway, &cfg.addr).map_err(Error::other)?;
+        let (addr, local) = tn
+            .configure(tokio_rt()?, mode)
+            .map_err(|e| Error::other(format!("tailnet path: {e}")))?;
+        Ok(TailnetInfo {
+            addr: addr.map(|a| a.to_string()).unwrap_or_default(),
+            local_socket: local.map(|a| a.to_string()).unwrap_or_default(),
+        })
+    }
+
+    fn network_changed(&self) -> Result<(), Error> {
+        let ep = self.get()?;
         let rt = tokio_rt()?;
+        // iroh rebinds its sockets on a major change; the socket hook pins the
+        // new sockets to whatever physical interface is current.
         rt.spawn(async move {
-            let next_plan = tun_bypass::detect_fake_ip_tun_plan();
-            if let Ok(mut guard) = bypass_plan.lock() {
-                *guard = next_plan.clone();
-            }
             ep.network_change().await;
-            if let Some(ref plan) = next_plan {
-                let _ = tun_bypass::pin_bound_udp_sockets(&ep.bound_sockets(), plan);
-            }
         });
         Ok(())
     }
@@ -673,63 +687,54 @@ impl Endpoint for NativeEndpoint {
 
 struct NativeConn {
     conn: Connection,
+    selector: Arc<KongPathSelector>,
+}
+
+/// Kind and printable address of a path's remote end, or None for a path
+/// that may never carry the link.
+fn describe_remote(addr: &TransportAddr) -> Option<(path_select::PathKind, String)> {
+    match addr {
+        TransportAddr::Ip(sock) if !iroh::endpoint::is_excluded_direct_ip(sock.ip()) => {
+            Some((path_select::PathKind::Direct, sock.to_string()))
+        }
+        TransportAddr::Relay(url) => Some((path_select::PathKind::Relay, url.to_string())),
+        TransportAddr::Custom(c) => {
+            tailnet::decode_addr(c).map(|sa| (path_select::PathKind::Tailnet, sa.to_string()))
+        }
+        _ => None,
+    }
 }
 
 impl Conn for NativeConn {
     fn info(&self) -> Result<ConnInfo, Error> {
-        let paths = self.conn.paths();
-        let mut path_kind = "p2p".to_string();
-        let mut rtt_ms: i64 = 0;
-        let mut selected_addr = String::new();
-        let mut relay_url = String::new();
-
-        for p in paths.iter() {
-            if let TransportAddr::Relay(url) = p.remote_addr() {
-                relay_url = url.to_string();
-                break;
-            }
-        }
-
-        if let Some(sel) = paths.iter().find(|p| p.is_selected()) {
-            match sel.remote_addr() {
-                TransportAddr::Ip(sock) => {
-                    path_kind = "direct".to_string();
-                    selected_addr = sock.to_string();
-                }
-                TransportAddr::Relay(url) => {
-                    path_kind = "relay".to_string();
-                    let u = url.to_string();
-                    selected_addr = u.clone();
-                    relay_url = u;
-                }
-                other => {
-                    selected_addr = format!("{other:?}");
-                }
-            }
-            if let Some(rtt) = self.conn.rtt(sel.id()) {
-                rtt_ms = rtt.as_millis() as i64;
-            }
-        } else if let Some(ip_path) = paths.iter().find(|p| p.is_ip()) {
-            path_kind = "direct".to_string();
-            if let TransportAddr::Ip(sock) = ip_path.remote_addr() {
-                selected_addr = sock.to_string();
-            }
-        } else if let Some(relay_path) = paths.iter().find(|p| p.is_relay()) {
-            path_kind = "relay".to_string();
-            if let TransportAddr::Relay(url) = relay_path.remote_addr() {
-                let u = url.to_string();
-                selected_addr = u.clone();
-                relay_url = u;
-            }
-        }
-
-        Ok(ConnInfo {
+        let mut out = ConnInfo {
             remote_id: self.conn.remote_id().to_string(),
-            path_kind,
-            rtt_ms,
-            selected_addr,
-            relay_url,
-        })
+            ..Default::default()
+        };
+        for p in self.conn.paths().iter() {
+            let Some((kind, addr)) = describe_remote(p.remote_addr()) else {
+                continue;
+            };
+            let measured = self.selector.measured_remote(p.remote_addr());
+            let info = PathInfo {
+                kind: kind.as_str().to_string(),
+                addr: addr.clone(),
+                rtt_ms: p.rtt().as_millis() as i64,
+                loss_permille: measured.as_ref().map(|m| (m.loss * 1000.0).round() as i64).unwrap_or(0),
+                selected: p.is_selected(),
+                alive: measured.as_ref().is_none_or(|m| m.alive),
+            };
+            if kind == path_select::PathKind::Relay && out.relay_url.is_empty() {
+                out.relay_url = addr.clone();
+            }
+            if info.selected {
+                out.path_kind = info.kind.clone();
+                out.rtt_ms = info.rtt_ms;
+                out.selected_addr = addr;
+            }
+            out.paths.push(info);
+        }
+        Ok(out)
     }
 
     fn stats(&self) -> Result<ConnStats, Error> {

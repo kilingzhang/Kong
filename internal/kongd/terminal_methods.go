@@ -276,7 +276,7 @@ func (s *Server) handleDataWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	meshconn.SetIrohStreamPriorityFromContext(r.Context(), meshconn.IrohStreamPriorityInteractive)
+	meshconn.SetRequestLane(r.Context(), kongproto.LaneInteractive)
 	if terminalID == "" {
 		http.Error(w, "terminal_id is required", http.StatusBadRequest)
 		return

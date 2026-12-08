@@ -7,7 +7,6 @@ import (
 
 	"kong/internal/daemonctl"
 	"kong/internal/kongdb"
-	"kong/internal/transport/meshconn"
 )
 
 func init() {
@@ -23,14 +22,5 @@ func init() {
 			}
 		}
 		return ""
-	}
-	meshconn.ClientIrohSecretDBLookup = func(dir string) (string, bool) {
-		if db, exists, err := kongdb.OpenExistingStateDir(dir); err == nil && exists {
-			defer db.Close()
-			if row, ok, gErr := db.GetNodeIdentity(); gErr == nil && ok {
-				return row.IrohSecretHex, true
-			}
-		}
-		return "", false
 	}
 }

@@ -205,7 +205,7 @@ func (d *Controller) renderActiveIngressGatewaySection(c *ui.Context, p kit.Pale
 					kit.SettingsButton(c, "ingress-gateway-retry", p, tx.RemoteRetry()).
 						OnClick(func() {
 							d.host.TouchHapticSelection(c)
-							d.host.StartOrUpdateMobileHostConnector(true)
+							d.host.StartMobileIngress(true)
 						})
 				}
 			}
@@ -381,10 +381,10 @@ func (d *Controller) mobileDeviceStatusSection(c *ui.Context, p kit.Palette, car
 
 		kit.SettingsRule(c, p)
 		p2pDetail := tx.ServerP2PDeviceReady()
-		if info, active := meshconn.SharedIrohClientStatus(); active && info.RelayURL != "" {
+		if info, active := meshconn.ClientLinkStatus(); active && info.RelayURL != "" {
 			p2pDetail = tx.ServerP2PRelayFmt(d.FormatIrohRelayDisplay(info.RelayURL))
 		}
-		kit.SettingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
+		kit.SettingsRow(c, p, tx.ServerDeviceLink(), p2pDetail, func() {
 			kit.SettingsButton(c, "mobile-p2p-diagnose", p, tx.ServerP2PDiagnose()).
 				OnClick(d.OpenP2PDiagnosticsInSettings)
 		})

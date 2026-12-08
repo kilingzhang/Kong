@@ -152,12 +152,7 @@ func TestPortfwdHTTPTunnelUpgradeHalfCloseCapTimeoutAndAudit(t *testing.T) {
 	srv, _ := newPortfwdTestServer(t, daemonctl.Config{})
 	targetPort, _ := startEchoTCPServer(t)
 
-	sumA, err := srv.transports.pairing.create(kongproto.HostCard{
-		HostID:         srv.hostID,
-		Label:          "Host",
-		Endpoints:      []string{"https://127.0.0.1:8421"},
-		TLSFingerprint: srv.network.TLSFingerprint,
-	})
+	sumA, err := srv.transports.pairing.create(testPairingCard("Host"))
 	if err != nil {
 		t.Fatalf("create pairing: %v", err)
 	}
@@ -292,21 +287,9 @@ func TestPortfwdMeshProxyAllowlistAndSingleHopForwarding(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// Spin up two servers: Ingress A -> Target B over DirectListenAddr (uses pairing_remote_serve.go).
-	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{DirectListenAddr: "127.0.0.1:0"})
-	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{DirectListenAddr: "127.0.0.1:0"})
-
-	srvA.mu.Lock()
-	stA := srvA.statusLocked(nil)
-	srvA.mu.Unlock()
-	srvB.mu.Lock()
-	stB := srvB.statusLocked(nil)
-	srvB.mu.Unlock()
-	if len(stA.Network.LANAddresses) == 0 || len(stB.Network.LANAddresses) == 0 {
-		t.Fatalf("expected DirectListenAddr LAN endpoints: A=%+v B=%+v", stA.Network, stB.Network)
-	}
-	lanA := stA.Network.LANAddresses[0]
-	lanB := stB.Network.LANAddresses[0]
+	// Two servers: ingress A reaches target B over the device link.
+	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{})
+	_, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{})
 
 	connectUnix := func(dir string) *kongrpc.Client {
 		sock := filepath.Join(dir, "s.sock")
@@ -334,11 +317,11 @@ func TestPortfwdMeshProxyAllowlistAndSingleHopForwarding(t *testing.T) {
 
 	if _, err := unixA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
 		Host: kongproto.HostRecord{
-			ID:             "host:node-b",
-			Label:          "Node B",
-			Endpoints:      []string{lanB},
-			TLSFingerprint: stB.Network.TLSFingerprint,
-			Token:          tokBforA,
+			ID:        "host:node-b",
+			Label:     "Node B",
+			Endpoints: []string{deviceEndpoint(cardB)},
+			Card:      &cardB,
+			Token:     tokBforA,
 		},
 	}); err != nil {
 		t.Fatalf("hosts.put B on A: %v", err)
@@ -358,12 +341,11 @@ func TestPortfwdMeshProxyAllowlistAndSingleHopForwarding(t *testing.T) {
 	// Target TCP echo server running on Node B.
 	targetPort, _ := startEchoTCPServer(t)
 
-	// Connect client directly to Server A's DirectListenAddr (pairing_remote_serve.go)
-	// and forward through PeerHub single-hop (/api/mesh/node/host:node-b/api/portfwd/tunnel) to Node B!
+	// A paired device on Server A's link handler forwards through PeerHub
+	// single-hop (/api/mesh/node/host:node-b/api/portfwd/tunnel) to Node B.
 	remoteCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Endpoint:       lanA,
-		TLSFingerprint: stA.Network.TLSFingerprint,
-		BearerToken:    tokClientA,
+		Endpoint:    linkHandlerServer(t, srvA).URL,
+		BearerToken: tokClientA,
 	})
 	if err != nil {
 		t.Fatalf("connect client to A LAN: %v", err)

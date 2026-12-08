@@ -15,7 +15,6 @@ import (
 	"sync"
 
 	"kong/internal/kongproto"
-	"kong/internal/transport/meshconn"
 )
 
 // DialTerminalStream opens a binary `kong.terminal.v1` WebSocket stream for
@@ -43,7 +42,7 @@ func (c *Client) DialNodeTerminalStream(ctx context.Context, nodeID, terminalID 
 	}
 	dialOpts := c.buildWSDialOptions(kongproto.TerminalDataSubprotocol)
 	ws, err := DialWebSocketWithOptions(ctx, func(dCtx context.Context) (net.Conn, error) {
-		return c.dialTransportWithPriority(dCtx, meshconn.IrohStreamPriorityInteractive)
+		return c.dialLane(dCtx, kongproto.LaneInteractive)
 	}, path, dialOpts)
 	if err != nil {
 		return nil, err

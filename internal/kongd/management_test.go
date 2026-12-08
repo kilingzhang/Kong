@@ -26,6 +26,7 @@ type fakeTailnet struct {
 	ownerPrincipal *kongproto.Principal
 	applied        kongproto.ServerSettings
 	discoverPeers  func(context.Context) ([]kongproto.DiscoveredHost, error)
+	requestToken   func(context.Context, []string) (string, error)
 }
 
 func (f *fakeTailnet) Apply(_ context.Context, v kongproto.ServerSettings) error {
@@ -42,9 +43,13 @@ func (f *fakeTailnet) DiscoverPeers(ctx context.Context) ([]kongproto.Discovered
 	}
 	return nil, nil
 }
-func (*fakeTailnet) RefreshAddresses() error                   { return nil }
-func (*fakeTailnet) RefreshStatusOnce(context.Context)         {}
-func (*fakeTailnet) PeerLinkInfo([]string) tailnetPeerLinkInfo { return tailnetPeerLinkInfo{} }
+func (*fakeTailnet) RefreshAddresses() error { return nil }
+func (f *fakeTailnet) RequestToken(ctx context.Context, addrs []string) (string, error) {
+	if f.requestToken != nil {
+		return f.requestToken(ctx, addrs)
+	}
+	return "", errors.New("no tailnet")
+}
 func (f *fakeTailnet) Authorize(context.Context, string) (kongproto.Principal, error) {
 	if f.denied {
 		return kongproto.Principal{}, errors.New("denied")
@@ -81,7 +86,7 @@ func requestJSON(t *testing.T, h http.Handler, method, path, principal string, b
 func TestPairingSingleUseExpirationPersistence(t *testing.T) {
 	dir := t.TempDir()
 	p := newPairingService(dir)
-	card := kongproto.HostCard{Label: "Kong", Endpoints: []string{"https://kong.tail.example"}}
+	card := testPairingCard("Kong")
 	info, e := p.create(card)
 	if e != nil {
 		t.Fatal(e)
@@ -124,7 +129,7 @@ func TestPairingFailsClosedOnCorruptStore(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "kong.db"), []byte("not-a-valid-sqlite-header-at-all"), 0600)
 	p := newPairingService(dir)
-	if _, err := p.create(kongproto.HostCard{Label: "Kong", Endpoints: []string{"https://server.example"}}); err == nil {
+	if _, err := p.create(testPairingCard("Kong")); err == nil {
 		t.Fatal("corrupt store accepted")
 	}
 }
@@ -224,13 +229,13 @@ func TestSettingsValidatePersistAndControlURLGuard(t *testing.T) {
 }
 func TestRemoteRoutesDenyUnpairedAndPrivilegedAccess(t *testing.T) {
 	s := managementServer(t)
-	h := s.remoteHandler()
+	h := s.remoteServeHandler(s.authorizeLinkRequest)
 	for _, path := range []string{"/api/status", "/api/control", "/api/data"} {
 		if w := requestJSON(t, h, "GET", path, "", nil); w.Code != 401 {
 			t.Fatal(path, w.Code)
 		}
 	}
-	pair, _ := s.transports.pairing.create(kongproto.HostCard{Label: "Remote", Endpoints: []string{"https://remote.example"}})
+	pair, _ := s.transports.pairing.create(testPairingCard("Remote"))
 	token, _ := s.transports.pairing.exchange(pair.Bundle.Token, "browser")
 	for _, path := range []string{"/api/bootstrap", "/api/events", "/api/call", "/api/settings", "/api/pairing", "/api/network/login", "/api/client/preferences"} {
 		r := httptest.NewRequest("POST", path, nil)
@@ -247,10 +252,6 @@ func TestRemoteRoutesDenyUnpairedAndPrivilegedAccess(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusUpgradeRequired {
 		t.Fatalf("expected 426 on authenticated non-WS /api/control, got %d", w.Code)
-	}
-	s.transports.tailnet.(*fakeTailnet).denied = true
-	if w := requestJSON(t, h, "GET", "/", "", nil); w.Code != 403 {
-		t.Fatal("identity check bypassed")
 	}
 }
 func TestManagementHTTPRequiresSameUserUnixPeer(t *testing.T) {
@@ -336,7 +337,7 @@ func TestClientManagementAPIsOverControlRPC(t *testing.T) {
 		t.Fatal(authURL, err)
 	}
 	s.mu.Lock()
-	s.network.Address = "https://kong.tail.example"
+	s.network.IrohEndpointID = testDeviceKey(0x31)
 	s.network.AuthURL = "https://secret.example"
 	s.mu.Unlock()
 	pair, err := c.CreatePairing(ctx)

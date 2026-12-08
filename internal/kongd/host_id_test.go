@@ -16,7 +16,7 @@ func loadOrCreateHostID(stateDir string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = db.Close() }()
-	row, _, err := ensureNodeIdentity(db)
+	row, err := ensureNodeIdentity(db)
 	if err != nil {
 		return "", err
 	}
@@ -68,7 +68,7 @@ func TestLocalHostIDAndLookupHostRecordByHostID(t *testing.T) {
 		ID:        "host:peer-x",
 		Label:     "Peer X",
 		HostID:    remoteHID,
-		Endpoints: []string{"https://192.168.1.50:8421"},
+		Endpoints: []string{testDeviceEndpoint(0x50)},
 	}); err != nil {
 		t.Fatal(err)
 	}

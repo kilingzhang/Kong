@@ -18,27 +18,10 @@ import (
 	"kong/internal/transport/portfwd"
 )
 
-type priorityRecordConn struct {
-	net.Conn
-	priority *atomic.Int64
-}
-
-func (c *priorityRecordConn) SetPriority(p int) error {
-	c.priority.Store(int64(p))
-	return nil
-}
-
-func (c *priorityRecordConn) CloseWrite() error {
-	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
-		return cw.CloseWrite()
-	}
-	return nil
-}
-
 func TestOpenPortForwardTunnelDirectAndMeshRoutes(t *testing.T) {
 	var seenMu sync.Mutex
 	var seenPath, seenTicket, seenHost, seenPort, seenAuth string
-	var gotPriority atomic.Int64
+	var gotLane atomic.Int64
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenMu.Lock()
@@ -69,11 +52,8 @@ func TestOpenPortForwardTunnelDirectAndMeshRoutes(t *testing.T) {
 		opts: ClientOptions{
 			BearerToken: "secret-tok",
 			CustomDial: func(ctx context.Context) (net.Conn, error) {
-				raw, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", addr)
-				if err != nil {
-					return nil, err
-				}
-				return &priorityRecordConn{Conn: raw, priority: &gotPriority}, nil
+				gotLane.Store(int64(meshconn.LaneFrom(ctx)))
+				return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", addr)
 			},
 		},
 		status: kongproto.ServerStatus{HostID: "host-self"},
@@ -82,7 +62,7 @@ func TestOpenPortForwardTunnelDirectAndMeshRoutes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	// 1. Empty nodeID dials /api/portfwd/tunnel directly and applies interactive priority.
+	// 1. Empty nodeID dials /api/portfwd/tunnel directly on the interactive lane.
 	c1, err := OpenPortForwardTunnel(ctx, cli, "", "127.0.0.1", 5432, "tkt-1")
 	if err != nil {
 		t.Fatalf("OpenPortForwardTunnel local: %v", err)
@@ -98,8 +78,8 @@ func TestOpenPortForwardTunnelDirectAndMeshRoutes(t *testing.T) {
 	if err != nil || string(resp) != "srv:ping" {
 		t.Fatalf("tunnel roundtrip = (%q, %v), want srv:ping", string(resp), err)
 	}
-	if gotPriority.Load() != int64(meshconn.IrohStreamPriorityInteractive) {
-		t.Fatalf("stream priority = %d, want %d", gotPriority.Load(), meshconn.IrohStreamPriorityInteractive)
+	if gotLane.Load() != int64(kongproto.LaneInteractive) {
+		t.Fatalf("stream lane = %d, want %d", gotLane.Load(), kongproto.LaneInteractive)
 	}
 	seenMu.Lock()
 	if seenPath != "/api/portfwd/tunnel" || seenTicket != "tkt-1" || seenHost != "127.0.0.1" || seenPort != "5432" || seenAuth != "Bearer secret-tok" {

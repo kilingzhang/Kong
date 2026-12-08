@@ -55,10 +55,8 @@ func (r *Controller) DialHost(ctx context.Context, rec kongproto.HostRecord) (*k
 		PrimaryEndpoint: r.desktopEndpointFor(rec),
 		StateDir:        r.host.StateDir(),
 		AllowSSH:        r.host.IsDesktopPlatform(),
-		LocalNet:        r.host.LocalNetSnapshot(),
 		ClientLabel:     r.host.ClientLabelLookup()(ctx),
 		PairingDevice:   device,
 		AskpassHandler:  r.host.AskpassHandlerForHost(rec.ID, kit.DisplayHostLabel(rec.Label)),
-		P2PDialFor:      r.host.P2PDialFor,
 	})
 }

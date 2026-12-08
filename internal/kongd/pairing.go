@@ -14,7 +14,6 @@ import (
 	"kong/internal/pathfmt"
 	"math/big"
 	"net/http"
-	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -238,53 +237,29 @@ func (p *pairingService) clearChallengeLocked() {
 	p.expires = time.Time{}
 }
 
-func (p *pairingService) createWithNodeCard(card kongproto.HostCard, nodeCard *kongproto.NodeCard) (kongproto.PairingInfo, error) {
+// create starts a pairing session for this device's card: the code carries
+// the card (device key and roads) and a one-time token; the PIN is the
+// short form for the local network.
+func (p *pairingService) create(card kongproto.NodeCard) (kongproto.PairingInfo, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.loadErr != nil {
 		return kongproto.PairingInfo{}, p.loadErr
 	}
-	var clean []string
-	for _, ep := range card.Endpoints {
-		ep = strings.TrimSpace(ep)
-		if irohID, _, ok := kongproto.ParseP2PTarget(ep); ok && irohID != "" {
-			clean = kongproto.AppendUniqueString(clean, kongproto.FormatIrohP2PEndpoint(irohID))
-			continue
-		}
-		u, err := url.Parse(ep)
-		if err != nil || u.Scheme != "https" || u.Host == "" {
-			continue
-		}
-		if kongproto.ValidateRemoteEndpoint(ep) != nil {
-			continue
-		}
-		clean = kongproto.AppendUniqueString(clean, ep)
-	}
-	clean = kongproto.SortEndpointsByPreference(clean)
-	if len(clean) == 0 {
-		return kongproto.PairingInfo{}, errors.New("A secure remote address is not available yet.")
+	if card.DeviceKey() == "" {
+		return kongproto.PairingInfo{}, errors.New("Other devices can't reach this one yet. Try again in a moment.")
 	}
 	pin, err := randomPIN6()
 	if err != nil {
 		return kongproto.PairingInfo{}, err
 	}
 	nonce := randomHex(32)
-	fp, _ := kongproto.NormalizeTLSFingerprint(card.TLSFingerprint)
-	var cardCopy *kongproto.NodeCard
-	if nodeCard != nil {
-		nc := nodeCard.Normalized()
-		cardCopy = &nc
-	}
 	bundle := kongproto.PairingBundle{
-		Version:         2,
-		Card:            cardCopy,
-		HostID:          strings.TrimSpace(card.HostID),
-		Label:           strings.TrimSpace(card.Label),
-		Endpoints:       clean,
-		TLSFP:           fp,
-		Token:           nonce,
-		IrohRelayURL:    strings.TrimSpace(card.IrohRelayURL),
-		IrohDirectAddrs: kongproto.UniqueTrimmedStrings(card.IrohDirectAddrs),
+		Version: kongrpc.PairingBundleVersion,
+		Card:    &card,
+		HostID:  strings.TrimSpace(card.HostID),
+		Label:   strings.TrimSpace(card.Label),
+		Token:   nonce,
 	}
 	code, err := kongrpc.EncodePairingCode(bundle)
 	if err != nil {

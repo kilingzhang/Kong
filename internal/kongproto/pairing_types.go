@@ -5,27 +5,14 @@ import (
 	"time"
 )
 
-// HostCard describes a Kong host's identity, reachable endpoints, and pinned TLS SPKI fingerprint.
-type HostCard struct {
-	HostID          string   `json:"host_id,omitempty"`
-	Label           string   `json:"label"`
-	Endpoints       []string `json:"endpoints"`
-	TLSFingerprint  string   `json:"tls_fingerprint,omitempty"`
-	IrohRelayURL    string   `json:"iroh_relay_url,omitempty"`
-	IrohDirectAddrs []string `json:"iroh_direct_addrs,omitempty"`
-}
-
 // PairingBundle is the compact JSON payload carried inside a kong://pair?b=... code.
+// The card carries the device key and the roads to it.
 type PairingBundle struct {
-	Version         int       `json:"v"`
-	Card            *NodeCard `json:"card,omitempty"`
-	HostID          string    `json:"hid,omitempty"`
-	Label           string    `json:"lbl"`
-	Endpoints       []string  `json:"eps"`
-	TLSFP           string    `json:"fp,omitempty"`
-	IrohRelayURL    string    `json:"ir,omitempty"`
-	IrohDirectAddrs []string  `json:"ida,omitempty"`
-	Token           string    `json:"tok"`
+	Version int       `json:"v"`
+	Card    *NodeCard `json:"card,omitempty"`
+	HostID  string    `json:"hid,omitempty"`
+	Label   string    `json:"lbl"`
+	Token   string    `json:"tok"`
 	// Purpose marks the pairing invitation type (such as general or icloud).
 	// Remote-host screen view and control are controlled per paired device.
 	Purpose string `json:"pur,omitempty"`
@@ -51,25 +38,22 @@ type PairExchangeInput struct {
 type PairExchangeResult struct {
 	Card        NodeCard `json:"card"`
 	AccessToken string   `json:"access_token"`
-	RelaySecret string   `json:"relay_secret,omitempty"`
 	Token       string   `json:"token"`
-	Host        HostCard `json:"host"`
 	// DesktopDeviceID is set only for a desktop-purpose exchange.
 	DesktopDeviceID string `json:"desktop_device_id,omitempty"`
 }
 
-// HostsPairInput pairs with a remote Kong host using either a pairing code/bundle or an endpoint + 6-digit PIN.
+// HostsPairInput pairs with a remote Kong host using either a pairing
+// code/bundle or its card (device key and roads) + 6-digit PIN.
 type HostsPairInput struct {
-	Code                string              `json:"code,omitempty"`
-	Endpoint            string              `json:"endpoint,omitempty"`
-	TLSFingerprint      string              `json:"tls_fingerprint,omitempty"`
-	PIN                 string              `json:"pin,omitempty"`
-	Label               string              `json:"label,omitempty"`
-	Device              *PairingDeviceProof `json:"device,omitempty"`
-	HostID              string              `json:"host_id,omitempty"`
-	Source              string              `json:"source,omitempty"`
-	TransportSelections []string            `json:"transport_selections,omitempty"`
-	RegistryManaged     bool                `json:"registry_managed,omitempty"`
+	Code            string              `json:"code,omitempty"`
+	Card            *NodeCard           `json:"card,omitempty"`
+	PIN             string              `json:"pin,omitempty"`
+	Label           string              `json:"label,omitempty"`
+	Device          *PairingDeviceProof `json:"device,omitempty"`
+	HostID          string              `json:"host_id,omitempty"`
+	Source          string              `json:"source,omitempty"`
+	RegistryManaged bool                `json:"registry_managed,omitempty"`
 }
 
 // Pairing purposes. Paired devices share one unified identity and gain

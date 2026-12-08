@@ -147,26 +147,6 @@ func (t *ConnRateTracker) Reset() {
 	t.mu.Unlock()
 }
 
-// PeerEffectiveControlBytes computes cumulative control bytes without double-counting
-// when Iroh coalesces outbound and inbound over one shared bidirectional QUIC link.
-func PeerEffectiveControlBytes(peer kongrpc.MeshPeerLinkStats) (tx, rx uint64, sharedBidi bool) {
-	if peer.Outbound.Connected && peer.Inbound.Connected &&
-		peer.Outbound.SharedBidirectional && peer.Inbound.SharedBidirectional {
-		return max(peer.Outbound.TxBytes, peer.Inbound.TxBytes),
-			max(peer.Outbound.RxBytes, peer.Inbound.RxBytes),
-			true
-	}
-	if peer.Outbound.Connected {
-		tx += peer.Outbound.TxBytes
-		rx += peer.Outbound.RxBytes
-	}
-	if peer.Inbound.Connected {
-		tx += peer.Inbound.TxBytes
-		rx += peer.Inbound.RxBytes
-	}
-	return tx, rx, false
-}
-
 // ConnMonitorState holds state for the on-demand Connections Monitor dialog.
 type ConnMonitorState struct {
 	Open             bool
@@ -175,7 +155,7 @@ type ConnMonitorState struct {
 	FocusHostID      string
 	Err              string
 	Snapshot         kongrpc.MeshLinksStatsOutput
-	IngressLink      kongrpc.LinkDirectionStats
+	IngressLink      kongrpc.MeshLinkStats
 	MediaLinks       []MediaLinkInfo
 	Rates            *ConnRateTracker
 	Scroll           ui.ScrollState
@@ -308,20 +288,15 @@ func (d *Controller) recordConnMonitorRates(at time.Time) {
 	}
 
 	for _, peer := range d.ConnMonitor.Snapshot.Peers {
-		if peer.Outbound.Connected {
-			rates.Sample(peerDirRateKey(peer.ID, "out"), peer.Outbound.TxBytes, peer.Outbound.RxBytes, at)
+		var linkTx, linkRx uint64
+		if peer.Link.Connected {
+			linkTx, linkRx = peer.Link.TxBytes, peer.Link.RxBytes
+			rates.Sample(peerLinkRateKey(peer.ID), linkTx, linkRx, at)
 		}
-		if peer.Inbound.Connected {
-			rates.Sample(peerDirRateKey(peer.ID, "in"), peer.Inbound.TxBytes, peer.Inbound.RxBytes, at)
-		}
-		ctrlTx, ctrlRx, sharedBidi := PeerEffectiveControlBytes(peer)
-		if sharedBidi {
-			rates.Sample(peerDirRateKey(peer.ID, "bidi"), ctrlTx, ctrlRx, at)
-		}
-		totalTx += ctrlTx
-		totalRx += ctrlRx
+		totalTx += linkTx
+		totalRx += linkRx
 
-		peerTx, peerRx := ctrlTx, ctrlRx
+		peerTx, peerRx := linkTx, linkRx
 		for _, ml := range matchingPeerMediaLinks(peer, d.ConnMonitor.MediaLinks, mediaByPeer) {
 			peerTx += ml.TxBytes
 			peerRx += ml.RxBytes
@@ -387,6 +362,6 @@ func matchingPeerMediaLinks(peer kongrpc.MeshPeerLinkStats, all []MediaLinkInfo,
 	return out
 }
 
-func peerDirRateKey(peerID, dir string) string { return "peer:" + peerID + ":" + dir }
-func peerTotalRateKey(peerID string) string    { return "peer:" + peerID + ":total" }
-func mediaRateKey(ml MediaLinkInfo) string     { return "media:" + ml.Key }
+func peerLinkRateKey(peerID string) string  { return "peer:" + peerID + ":link" }
+func peerTotalRateKey(peerID string) string { return "peer:" + peerID + ":total" }
+func mediaRateKey(ml MediaLinkInfo) string  { return "media:" + ml.Key }

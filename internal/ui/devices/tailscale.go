@@ -343,32 +343,6 @@ func (d *Controller) tailscaleActiveAuthURL(s LocalServerSnapshot) string {
 	return strings.TrimSpace(d.Tailscale.PendingAuthURL)
 }
 
-func (d *Controller) serverRemoteAddressDetail(tx locales.Messages, s LocalServerSnapshot) string {
-	n := s.Status.Network
-	if n.Address != "" {
-		return n.Address
-	}
-	if !s.Ops.Connected {
-		return tx.ServerAddrWaitingServer()
-	}
-	if !n.SignedIn {
-		return tx.ServerAddrSignInFirst()
-	}
-	if !s.Draft.Serve {
-		return tx.ServerAddrNotServing()
-	}
-	if n.NeedsMachineAuth {
-		return tx.ServerTailscaleWaitingApprovalDetail()
-	}
-	if n.MagicDNSDisabled {
-		return tx.ServerAddrMagicDNSDisabled()
-	}
-	if n.Error == "" {
-		return tx.ServerAddrWaitingCert()
-	}
-	return tx.ServerNotAvailable()
-}
-
 func (d *Controller) tailscaleStatusPresentation(tx locales.Messages, s LocalServerSnapshot) (title, detail string) {
 	n := s.Status.Network
 	if d.Tailscale.SigningOut {
@@ -678,31 +652,6 @@ func (d *Controller) SignOutTailscale() {
 				d.Tailscale.SigningOut = false
 			}
 		})
-		return err
-	})
-}
-
-// RetryTailscaleServe re-submits Tailscale serve settings on the ingress server.
-func (d *Controller) RetryTailscaleServe() {
-	s := d.host.LocalServerSnapshot()
-	d.host.SetLocalServerErr(kit.ServerErrScopeServer, "")
-	submitted := s.Draft
-	submitted.TailscaleEnabled = true
-	if submitted.TailscaleMode == "" || submitted.TailscaleMode == "off" {
-		submitted.TailscaleMode = "tsnet"
-	}
-	submitted.Serve = true
-	d.host.SetLocalServerDraft(submitted, false)
-	gen := s.Gen
-	d.host.RunServerOperation(func(ctx context.Context, client *kongrpc.Client) error {
-		st, err := client.UpdateSettings(ctx, submitted)
-		if err == nil {
-			d.host.RunServerMain(func() {
-				if d.host.LocalServerSnapshot().Gen == gen {
-					d.host.AcceptServerStatus(st)
-				}
-			})
-		}
 		return err
 	})
 }

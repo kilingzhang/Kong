@@ -14,6 +14,7 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -356,10 +357,8 @@ func runFakeLoopbackAppleServer(
 func TestDeriveAppleShareMetadata(t *testing.T) {
 	rec := kongproto.HostRecord{
 		Endpoints: []string{
-			"p2p://1234abcd",
-			"relay://relay.example.com",
+			kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32)),
 			"ssh://alice@100.64.0.9:22",
-			"https://studio.ts.net:8421",
 		},
 		IrohDirectAddrs: []string{"192.168.1.50:8421"},
 	}
@@ -373,7 +372,7 @@ func TestDeriveAppleShareMetadata(t *testing.T) {
 	explicit := kongproto.HostRecord{
 		AppleShareAddr: "mac.local:5901",
 		AppleShareUser: "dev",
-		Endpoints:      []string{"https://ignored.local:8421"},
+		Endpoints:      []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
 	}
 	if got := deriveAppleShareAddr(explicit); got != "mac.local:5901" {
 		t.Fatalf("explicit addr=%q, want mac.local:5901", got)
@@ -545,10 +544,11 @@ func TestAppleShareAuthFailureReturnsToPrompt(t *testing.T) {
 func TestAppleShareModeSwitchFallbackUI(t *testing.T) {
 	r, h := newTestController(t)
 	h.hosts = []kongproto.HostRecord{{
-		ID:        "rec-fallback",
-		HostID:    "host-fallback",
-		Label:     "Fallback Mac",
-		Endpoints: []string{"https://10.0.0.5:8421"},
+		ID:              "rec-fallback",
+		HostID:          "host-fallback",
+		Label:           "Fallback Mac",
+		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
+		IrohDirectAddrs: []string{"10.0.0.5:51820"},
 	}}
 
 	st := r.remoteDesktopState()
@@ -712,7 +712,7 @@ func TestAppleShareAutoSelectPrefersReachableRFB889(t *testing.T) {
 		ID:                "rec-auto-1",
 		HostID:            "host-auto-1",
 		Label:             "Auto Mac",
-		Endpoints:         []string{"https://127.0.0.1:19999"},
+		Endpoints:         []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
 		AppleShareAddr:    ln.Addr().String(),
 		AppleShareUser:    "dev",
@@ -759,7 +759,7 @@ func TestAppleShareAutoSelectFallsBackToKongOnUnreachablePort(t *testing.T) {
 		ID:                "rec-auto-unreach",
 		HostID:            "host-auto-unreach",
 		Label:             "Unreachable Mac",
-		Endpoints:         []string{"https://127.0.0.1:19999"},
+		Endpoints:         []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
 		AppleShareAddr:    deadAddr,
 		AppleShareUser:    "dev",
@@ -801,7 +801,7 @@ func TestAppleShareAutoSelectFallsBackToKongOnAuthFailure(t *testing.T) {
 		ID:                "rec-auto-auth",
 		HostID:            "host-auto-auth",
 		Label:             "Auth Fallback Mac",
-		Endpoints:         []string{"https://127.0.0.1:19999"},
+		Endpoints:         []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
 		AppleShareAddr:    ln.Addr().String(),
 		AppleShareUser:    "dev",
@@ -853,7 +853,7 @@ func TestAppleShareAutoSelectZeroOverheadWithoutCredsAndUISwitch(t *testing.T) {
 		ID:                "rec-auto-nocred",
 		HostID:            "host-auto-nocred",
 		Label:             "No Cred Mac",
-		Endpoints:         []string{"https://127.0.0.1:19999"},
+		Endpoints:         []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
 		AppleShareAddr:    ln.Addr().String(),
 		AppleShareUser:    "dev",

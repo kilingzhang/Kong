@@ -23,24 +23,9 @@ func (r *Controller) pairRemoteDesktopPIN() {
 	st.errText = ""
 	gen := st.gen
 	recordID := st.recordID
-	fingerprint := st.connMeta.tlsFingerprint
 	label := st.label
 	pin := strings.TrimSpace(st.pin)
-	endpoint := ""
-	if conn, ok := r.host.HostConnSnapshot(recordID); ok {
-		endpoint = strings.TrimSpace(conn.ActiveEndpoint)
-	}
-	if endpoint == "" {
-		endpoint = strings.TrimSpace(r.desktopEndpointFor(r.remoteHostRecord(recordID)))
-	}
-	if endpoint == "" {
-		for _, ep := range st.endpoints {
-			if kongproto.EndpointCarriesEncryption(ep) {
-				endpoint = strings.TrimSpace(ep)
-				break
-			}
-		}
-	}
+	target := kongproto.NodeCardFromHostRecord(r.remoteHostRecord(recordID))
 	stateDir := r.host.StateDir()
 	clientLabel := r.host.ClientLabelLookup()
 	r.host.InvalidateAllWindows()
@@ -50,7 +35,7 @@ func (r *Controller) pairRemoteDesktopPIN() {
 		proof, err := gateway.PairingDeviceProof(kongproto.PairingProofExchange, pin)
 		var pairedRec, rec kongproto.HostRecord
 		if err == nil {
-			pairedRec, err = kongrpc.ExchangePairingPIN(ctx, endpoint, fingerprint, pin, clientLabel(ctx), proof)
+			pairedRec, err = kongrpc.ExchangePairingPIN(ctx, target, pin, clientLabel(ctx), proof)
 		}
 		if err == nil {
 			rec = r.remoteHostRecord(recordID)
@@ -58,11 +43,11 @@ func (r *Controller) pairRemoteDesktopPIN() {
 			if rec.HostID == "" {
 				rec.HostID = pairedRec.HostID
 			}
-			if rec.TLSFingerprint == "" {
-				rec.TLSFingerprint = kit.FirstNonEmptyString(pairedRec.TLSFingerprint, fingerprint)
+			if len(rec.Endpoints) == 0 {
+				rec.Endpoints = pairedRec.Endpoints
 			}
-			if len(rec.Endpoints) == 0 && endpoint != "" {
-				rec.Endpoints = []string{endpoint}
+			if rec.Card == nil {
+				rec.Card = pairedRec.Card
 			}
 			if rec.Label == "" {
 				rec.Label = kit.DisplayHostLabel(label)
@@ -114,11 +99,11 @@ func (r *Controller) pairRemoteDesktopCode() {
 			if rec.HostID == "" {
 				rec.HostID = pairedRec.HostID
 			}
-			if rec.TLSFingerprint == "" {
-				rec.TLSFingerprint = pairedRec.TLSFingerprint
-			}
 			if len(rec.Endpoints) == 0 {
 				rec.Endpoints = pairedRec.Endpoints
+			}
+			if rec.Card == nil {
+				rec.Card = pairedRec.Card
 			}
 			r.persistRemoteDesktopPairedHost(rec)
 		}

@@ -82,9 +82,6 @@ func (s *Server) isOwnListeningPort(port int) bool {
 	if port <= 0 {
 		return false
 	}
-	if s.transports.direct != nil && s.transports.direct.Port() == port {
-		return true
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, li := range s.listeners {

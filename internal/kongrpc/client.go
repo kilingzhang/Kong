@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/daemonctl"
-	"kong/internal/irohp2p"
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
 	"kong/internal/transport/sshaskpass"
@@ -62,28 +61,29 @@ type ClientOptions struct {
 	// DisableChunkedMessages disables advertising FeatureChunkedMessages (used in tests).
 	DisableChunkedMessages bool
 	Config                 daemonctl.Config
-	Endpoint               string // unix://, tcp://, ws://, wss://, http://, https://, ssh://
+	Endpoint               string // unix://, tcp://, ws://, wss://, http://, https://, ssh://, p2p://<device key>
 	HostLabel              string
 	SSHAgent               string
 	AskpassHandler         sshaskpass.PromptHandler
 	SSHOptions             *clientSSHOptions
 	BearerToken            string
-	RelayURL               string
-	TLSFingerprint         string
-	IrohRelayURL           string
-	IrohDirectAddrs        []string
-	Headers                http.Header
-	TLSConfig              *tls.Config
-	CustomDial             func(ctx context.Context) (net.Conn, error)
-	TailnetDial            func(ctx context.Context, network, addr string) (net.Conn, error)
-	P2PDial                func(ctx context.Context) (meshconn.P2PDialResult, error)
-	ClientLabel            string
-	PairingDevice          *kongproto.PairingDeviceProof
-	ClientKind             string // "app", "cli", "agent"
-	Actions                []string
-	APIRevision            *int
-	APIMinRevision         *int
-	AutoStart              bool
+	// Card gives the roads a p2p:// device is first dialed on when the client
+	// resolves its link itself.
+	Card      *kongproto.NodeCard
+	Headers   http.Header
+	TLSConfig *tls.Config
+	// Link carries every stream of the client: the device link owned by the
+	// server or the app. Without it, p2p:// and ssh:// endpoints resolve
+	// their own link.
+	Link           meshconn.Link
+	CustomDial     func(ctx context.Context) (net.Conn, error)
+	ClientLabel    string
+	PairingDevice  *kongproto.PairingDeviceProof
+	ClientKind     string // "app", "cli", "agent"
+	Actions        []string
+	APIRevision    *int
+	APIMinRevision *int
+	AutoStart      bool
 	// KeepAliveInterval enables client-side WebSocket Ping/Pong heartbeats.
 	// Zero auto-enables DefaultRemoteKeepAliveInterval for remote connections
 	// (leaving unix:// and CustomDial off by default). Negative disables it.
@@ -109,25 +109,24 @@ type Client struct {
 	endpoint string
 	opts     ClientOptions
 
-	clientSSHClientState
-	clientP2PState
+	clientLinkState
 
-	mu             sync.Mutex
-	ws             *WSConn
-	clientID       string
-	reconnectToken string
-	adopted        bool
-	resumed        bool
-	negotiatedRev  int
-	lastEventSeq   uint64
-	status         kongproto.ServerStatus
-	state          kongproto.StateSnapshot
-	lastInstanceID string
-	lastIndexRev   uint64
-	lastPeerRevs   map[string]kongproto.PeerIndexCursor
-	dataTickets    map[string]cachedDataTicket
-	connected      bool
-	closed         bool
+	mu              sync.Mutex
+	ws              *WSConn
+	clientID        string
+	reconnectToken  string
+	adopted         bool
+	resumed         bool
+	negotiatedRev   int
+	lastEventSeq    uint64
+	status          kongproto.ServerStatus
+	state           kongproto.StateSnapshot
+	lastInstanceID  string
+	lastIndexRev    uint64
+	lastPeerRevs    map[string]kongproto.PeerIndexCursor
+	dataTickets     map[string]cachedDataTicket
+	connected       bool
+	closed          bool
 	reqCounter      atomic.Uint64
 	handshakeRTTMs  atomic.Int64
 	liveRTTMs       atomic.Int64
@@ -138,8 +137,8 @@ type Client struct {
 	// snapshot until the client has adopted it locally.
 	needLegacyDevicePrefs atomic.Bool
 	mediaHTTP             *http.Client
-	pending        map[string]chan kongproto.ResponseMessage
-	features       []string
+	pending               map[string]chan kongproto.ResponseMessage
+	features              []string
 }
 
 // HandshakeRTTMs returns the initial hello->welcome control handshake RTT in ms.
@@ -259,14 +258,15 @@ func (c *Client) buildWSDialOptions(subprotocol string) WsDialOptions {
 func (c *Client) dialTransport(ctx context.Context) (net.Conn, error) {
 	c.mu.Lock()
 	customDial := c.opts.CustomDial
-	tailnetDial := c.opts.TailnetDial
 	tlsCfg := c.opts.TLSConfig
-	tlsFP := c.opts.TLSFingerprint
 	ep := c.endpoint
 	c.mu.Unlock()
 
 	if customDial != nil {
 		return customDial(ctx)
+	}
+	if c.usesLink() {
+		return c.dialLinkStream(ctx)
 	}
 
 	dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 15 * time.Second}
@@ -302,31 +302,24 @@ func (c *Client) dialTransport(ctx context.Context) (net.Conn, error) {
 		if _, _, sErr := net.SplitHostPort(addr); sErr != nil {
 			addr = net.JoinHostPort(addr, "443")
 		}
-		cfg := meshconn.TlsConfigForEndpoint(tlsCfg, tlsFP, u.Hostname())
-		if tailnetDial != nil {
-			rawConn, dErr := tailnetDial(ctx, "tcp", addr)
-			if dErr != nil {
-				return nil, dErr
-			}
-			tlsConn := tls.Client(rawConn, cfg)
-			if hErr := tlsConn.HandshakeContext(ctx); hErr != nil {
-				_ = rawConn.Close()
-				return nil, hErr
-			}
-			return tlsConn, nil
-		}
-		td := &tls.Dialer{NetDialer: dialer, Config: cfg}
+		td := &tls.Dialer{NetDialer: dialer, Config: tlsConfigFor(tlsCfg, u.Hostname())}
 		return td.DialContext(ctx, "tcp", addr)
-
-	case strings.HasPrefix(ep, "p2p://"), strings.HasPrefix(ep, "relay://"):
-		return c.dialP2PEndpoint(ctx)
-
-	case strings.HasPrefix(ep, "ssh://"):
-		return c.dialSSH(ctx, dialer)
 
 	default:
 		return dialer.DialContext(ctx, "tcp", ep)
 	}
+}
+
+// tlsConfigFor returns the TLS config for a https:// or wss:// endpoint.
+func tlsConfigFor(base *tls.Config, serverName string) *tls.Config {
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if base != nil {
+		cfg = base.Clone()
+	}
+	if cfg.ServerName == "" {
+		cfg.ServerName = serverName
+	}
+	return cfg
 }
 
 type countingNetConn struct {
@@ -373,18 +366,17 @@ func (c *Client) wrapCountingConn(conn net.Conn) net.Conn {
 	return &countingNetConn{Conn: conn, tx: &c.txBytes, rx: &c.rxBytes}
 }
 
-// dialTransportWithPriority opens one transport connection and applies a QUIC
-// stream send priority when the underlying transport supports it.
-func (c *Client) dialTransportWithPriority(ctx context.Context, priority int) (net.Conn, error) {
-	conn, err := c.dialTransport(ctx)
+// dialLane opens one transport connection; on a link it is a stream sent at
+// the lane's priority.
+func (c *Client) dialLane(ctx context.Context, lane kongproto.Lane) (net.Conn, error) {
+	conn, err := c.dialTransport(meshconn.WithLane(ctx, lane))
 	if err != nil {
 		return nil, err
 	}
-	meshconn.SetIrohStreamPriority(conn, priority)
 	return c.wrapCountingConn(conn), nil
 }
 
-// DialRaw opens one raw transport connection (Unix socket, SSH mux, P2P, Relay, or TLS/TCP)
+// DialRaw opens one raw transport connection (Unix socket, link stream, or TLS/TCP)
 // to the target kongd instance for client-side loopback HTTP/WebSocket bridging.
 func (c *Client) DialRaw(ctx context.Context) (net.Conn, error) {
 	conn, err := c.dialTransport(ctx)
@@ -459,6 +451,16 @@ func HTTPClientForOptions(opts ClientOptions, timeout time.Duration) (*http.Clie
 	}
 	dialer := &net.Dialer{Timeout: timeout}
 	switch {
+	case opts.Link != nil:
+		link := opts.Link
+		return &http.Client{
+			Timeout: timeout,
+			Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return link.OpenStream(ctx, meshconn.LaneFrom(ctx))
+				},
+			},
+		}, "http://localhost", nil
 	case opts.CustomDial != nil:
 		return &http.Client{
 			Timeout: timeout,
@@ -493,7 +495,7 @@ func HTTPClientForOptions(opts ClientOptions, timeout time.Duration) (*http.Clie
 		}
 		return &http.Client{
 			Timeout:   timeout,
-			Transport: &http.Transport{TLSClientConfig: meshconn.TlsConfigForEndpoint(opts.TLSConfig, opts.TLSFingerprint, hostName)},
+			Transport: &http.Transport{TLSClientConfig: tlsConfigFor(opts.TLSConfig, hostName)},
 		}, "https://" + strings.TrimPrefix(ep, "wss://"), nil
 	case strings.HasPrefix(ep, "http://"):
 		return &http.Client{Timeout: timeout}, strings.TrimRight(ep, "/"), nil
@@ -505,51 +507,29 @@ func HTTPClientForOptions(opts ClientOptions, timeout time.Duration) (*http.Clie
 		}
 		return &http.Client{
 			Timeout:   timeout,
-			Transport: &http.Transport{TLSClientConfig: meshconn.TlsConfigForEndpoint(opts.TLSConfig, opts.TLSFingerprint, hostName)},
+			Transport: &http.Transport{TLSClientConfig: tlsConfigFor(opts.TLSConfig, hostName)},
 		}, strings.TrimRight(ep, "/"), nil
 	case strings.HasPrefix(ep, "p2p://"):
-		irohID, _, ok := kongproto.ParseP2PTarget(ep)
-		if !ok || irohID == "" {
-			return nil, "", fmt.Errorf("invalid Iroh P2P endpoint %q", ep)
+		key, ok := kongproto.ParseP2PEndpoint(ep)
+		if !ok || key == "" {
+			return nil, "", fmt.Errorf("invalid device endpoint %q", ep)
 		}
-		p2pDial := opts.P2PDial
+		dev := opts.linkDevice(key)
 		return &http.Client{
 			Timeout: timeout,
 			Transport: &http.Transport{
 				DisableKeepAlives: true,
 				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					var (
-						res meshconn.P2PDialResult
-						err error
-					)
-					if p2pDial != nil {
-						res, err = p2pDial(ctx)
-					} else {
-						res, err = meshconn.DialIrohP2P(ctx, nil, meshconn.IrohDialOptions{
-							EndpointID:  irohID,
-							RelayURL:    strings.TrimSpace(opts.IrohRelayURL),
-							DirectAddrs: kongproto.FilterDialableIrohDirectAddrs(opts.IrohDirectAddrs),
-						})
-					}
+					link, err := meshconn.ClientLink(ctx, dev)
 					if err != nil {
 						return nil, err
 					}
-					if res.IrohConn != nil {
-						st, sErr := res.IrohConn.OpenStream(ctx)
-						if sErr != nil {
-							_ = res.IrohConn.Close()
-							return nil, sErr
-						}
-						sc := irohp2p.NewStreamConn(st, res.IrohLocalID, res.IrohRemoteID)
-						return &ownedStreamConn{Conn: sc, onClose: func() { _ = res.IrohConn.Close() }}, nil
+					st, err := link.OpenStream(ctx, meshconn.LaneFrom(ctx))
+					if err != nil {
+						meshconn.ReleaseClientLink(key)
+						return nil, err
 					}
-					if res.RawDial != nil {
-						return res.RawDial(ctx)
-					}
-					if res.CloseFn != nil {
-						res.CloseFn()
-					}
-					return nil, errors.New("P2P dialer returned no usable transport")
+					return &ownedStreamConn{Conn: st, onClose: func() { meshconn.ReleaseClientLink(key) }}, nil
 				},
 			},
 		}, "http://localhost", nil
@@ -581,6 +561,8 @@ func (c *Client) effectiveKeepAlive() (interval, timeout time.Duration) {
 	customDial := c.opts.CustomDial
 	ep := c.endpoint
 	c.mu.Unlock()
+	// A link watches its own liveness.
+	onLink := c.usesLink()
 
 	if kaInterval < 0 {
 		return 0, 0
@@ -588,7 +570,7 @@ func (c *Client) effectiveKeepAlive() (interval, timeout time.Duration) {
 	if kaInterval > 0 {
 		interval = kaInterval
 	} else {
-		if customDial != nil || strings.HasPrefix(ep, "unix://") {
+		if customDial != nil || onLink || strings.HasPrefix(ep, "unix://") {
 			return 0, 0
 		}
 		interval = DefaultRemoteKeepAliveInterval

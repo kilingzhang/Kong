@@ -14,7 +14,6 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/nodebridge"
-	"kong/internal/transport/meshconn"
 	"kong/internal/transport/sshaskpass"
 	"kong/locales"
 )
@@ -98,8 +97,6 @@ type Host interface {
 	TransportBadgeText(tx locales.Messages, kind string) string
 	InvalidateAgentCodeLinkCachesForServer(serverID string)
 	NotifyRemoteDesktopNetworkOrHostReady(hostID string)
-	NotifyRemoteDesktopRoutePolicyChanged(recordID, hostID string, prevRoute, nextRoute kongproto.HostRoutePolicy, prevP2P, nextP2P kongproto.HostP2PPolicy)
-	NotifyRemoteDesktopHostRouteChanged(recordID, hostID, activeChannel, activeEndpoint string)
 
 	SyncTrayMenu()
 	SyncUIDispatchEvidence()
@@ -138,7 +135,6 @@ type Host interface {
 	ResetLiveActivitySyncState()
 	SyncLiveActivityTokensToAllServers()
 	SyncKeepAlive()
-	EnsureCloudMeshNetSnapshot(ctx context.Context) (meshconn.LocalNetSnapshot, bool)
 	FetchCloudMeshPeerHosts(ctx context.Context) []applecloud.CloudNodeEntry
 	SystemDeviceNameLookup() func(context.Context) string
 	HandleScheduledTasksServerEvent(sid string, data json.RawMessage) bool

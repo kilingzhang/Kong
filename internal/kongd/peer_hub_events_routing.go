@@ -11,8 +11,6 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
-	"kong/internal/transport/meshconn"
-	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -212,7 +210,6 @@ func (h *peerHub) handlePeerPresenceEvent(p *peerEntry, ev kongrpc.SequencedEven
 	var (
 		state       kongproto.NodePresenceState
 		reason      string
-		epoch       string
 		changedMs   int64
 		shouldApply bool
 	)
@@ -229,7 +226,6 @@ func (h *peerHub) handlePeerPresenceEvent(p *peerEntry, ev kongrpc.SequencedEven
 			}
 		}
 		reason = stopEv.Reason
-		epoch = stopEv.Epoch
 		changedMs = stopEv.ChangedAtMs
 		shouldApply = true
 	case "server_presence_changed":
@@ -237,7 +233,6 @@ func (h *peerHub) handlePeerPresenceEvent(p *peerEntry, ev kongrpc.SequencedEven
 		if json.Unmarshal(ev.Data, &presEv) == nil {
 			state = kongproto.NormalizeNodePresenceState(presEv.State)
 			reason = presEv.Reason
-			epoch = presEv.Epoch
 			changedMs = presEv.ChangedAtMs
 			shouldApply = state != ""
 		}
@@ -255,14 +250,12 @@ func (h *peerHub) handlePeerPresenceEvent(p *peerEntry, ev kongrpc.SequencedEven
 		lastSeenMs: changedMs,
 		dormant:    kongproto.IsDormantPresenceState(state),
 	}
+	p.notice = peerPresenceState{}
 	if state == kongproto.NodePresenceStopped || state == kongproto.NodePresenceSleeping {
+		p.notice = p.presence
 		p.lastError = ""
 	}
-	conn := p.connector
 	p.mu.Unlock()
-	if conn != nil {
-		conn.NotifyRemotePresence(state, reason, epoch, changedMs)
-	}
 	h.scheduleMeshNodesChanged()
 }
 
@@ -273,8 +266,6 @@ func (h *peerHub) handlePeerNodeCardEvent(p *peerEntry, raw json.RawMessage) {
 	}
 	card = card.Normalized()
 	caps := card.Capabilities
-	var conn *meshconn.HostConnector[*peerConnectedSession]
-	var updatedRec kongproto.HostRecord
 	p.mu.Lock()
 	p.caps.capabilities = &caps
 	cardCopy := card
@@ -282,15 +273,10 @@ func (h *peerHub) handlePeerNodeCardEvent(p *peerEntry, raw json.RawMessage) {
 	if card.Label != "" {
 		p.label = card.Label
 	}
-	conn = p.connector
-	updatedRec = p.record
-	updatedRec.Card = &cardCopy
-	updatedRec.Endpoints = card.AllEndpoints()
-	p.record = updatedRec
+	p.record.Card = &cardCopy
 	p.mu.Unlock()
-	if conn != nil {
-		conn.UpdateInput(dialInputFromHostRecord(updatedRec), false)
-	}
+	// The stored record takes the new card; its roads reach the link
+	// registry on the next reconcile.
 	if h.server.transports.hosts != nil {
 		if changed, listOut := h.server.transports.hosts.applyNodeCard(card); changed {
 			h.server.broadcastHostsChanged(listOut)
@@ -719,7 +705,6 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 		IsLocalMachine:  includeSelfLocalFlag,
 		Online:          true,
 		Direct:          true,
-		ActiveRoute:     "ingress",
 		PresenceState:   selfCard.Presence.State,
 		PresenceReason:  selfCard.Presence.Reason,
 		LastSeenAtMs:    max(selfCard.Presence.HeartbeatAtMs, selfCard.UpdatedAtMs),
@@ -769,6 +754,11 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 			cp := *p.caps.card
 			cardPtr = &cp
 		}
+		linkState, linkPath, linkRTT, linkLoss := p.linkSnapshotLocked()
+		rtt := p.rttMs
+		if linkRTT > 0 {
+			rtt = linkRTT
+		}
 		summary := kongrpc.MeshNodeSummary{
 			ID:                   p.record.ID,
 			HostID:               p.hostID,
@@ -777,12 +767,10 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 			Online:               p.online,
 			Connecting:           p.connecting,
 			Direct:               true,
-			ActiveRoute:          p.activeRoute,
-			ActiveEndpoint:       p.activeEndpoint,
-			IrohPathKind:         p.irohPathKind,
-			TailscaleRelay:       p.tailscaleRelay,
-			TailscaleDirectAddr:  p.tailscaleDirectAddr,
-			RTTMs:                p.rttMs,
+			LinkState:            linkState,
+			LinkPath:             linkPath,
+			LinkLossPermille:     linkLoss,
+			RTTMs:                rtt,
 			DisconnectCount:      p.disconnectCount,
 			LastDisconnectReason: p.lastDisconnectReason,
 			PresenceState:        p.presence.state,
@@ -792,9 +780,7 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 			AuthFailed:           p.authFailed,
 			AuthError:            p.authError,
 			LastError:            p.lastError,
-			ChannelStatuses:      slices.Clone(p.channelStatuses),
 			Endpoints:            slices.Clone(p.record.Endpoints),
-			TLSFingerprint:       p.record.TLSFingerprint,
 			IrohRelayURL:         p.record.IrohRelayURL,
 			IrohDirectAddrs:      slices.Clone(p.record.IrohDirectAddrs),
 			Capabilities:         p.caps.capabilities,
@@ -870,16 +856,4 @@ func (s *Server) tailnetReady() bool {
 	ready := strings.EqualFold(strings.TrimSpace(s.network.State), "connected")
 	s.mu.Unlock()
 	return ready
-}
-
-func (s *Server) embeddedTailnetDialFunc() func(ctx context.Context, network, addr string) (net.Conn, error) {
-	if s == nil || s.transports.tailnet == nil {
-		return nil
-	}
-	if provider, ok := s.transports.tailnet.(interface {
-		EmbeddedDialFunc() func(ctx context.Context, network, addr string) (net.Conn, error)
-	}); ok {
-		return provider.EmbeddedDialFunc()
-	}
-	return nil
 }

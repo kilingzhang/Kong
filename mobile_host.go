@@ -279,11 +279,10 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 			continue
 		}
 		conn, _ := h.a.gwMgr().RemoteConnSnapshot(rec.ID)
-		kind := h.a.gwMgr().HostTransportKind(rec, conn)
-		transportLabel, _ := kit.TransportPathBadgeWithSubnet(
-			tx, kind, conn.IrohPathKind, conn.TailscaleRelay, conn.TailscaleDirectAddr,
-			conn.Connected, h.a.gwMgr().HostTailnetSubnetRouted(rec, conn),
-		)
+		transportLabel := ""
+		if conn.Connected {
+			transportLabel = kit.TransportBadgeText(tx, conn.LinkPath)
+		}
 		card := rec.Card
 		if card == nil {
 			card = conn.Status.NodeCard
@@ -372,26 +371,12 @@ func (h *workspaceHost) mobileBootstrapHostCards(tx locales.Messages, runningByS
 			(strings.EqualFold(strings.ToLower(strings.TrimSpace(gw.ID)), selectedKey) ||
 				(gw.HostID != "" && strings.EqualFold(strings.ToLower(strings.TrimSpace(gw.HostID)), selectedKey)))
 		hostID := kit.FirstNonEmptyString(gw.HostID, gw.ID)
-		rec := hostRecordFromBootstrapGateway(gw)
 		var conn gateway.ServerConnState
+		transportLabel := ""
 		if isSelected {
 			conn = localConn
 			conn.Connected = false
-		}
-		route := h.a.gwMgr().HostTransportKind(rec, conn)
-		subnetRouted := h.a.gwMgr().HostTailnetSubnetRouted(rec, conn)
-		if isSelected && strings.TrimSpace(gwRoute) != "" {
-			nextRoute := strings.TrimSpace(gwRoute)
-			if nextRoute == "lan" && subnetRouted {
-				route = "tailscale"
-			} else {
-				route = nextRoute
-				subnetRouted = false
-			}
-		}
-		transportLabel := kit.TransportBadgeText(tx, route)
-		if route == "tailscale" && subnetRouted {
-			transportLabel = tx.RemoteTransportTailscaleSubnet()
+			transportLabel = kit.TransportBadgeText(tx, gwRoute)
 		}
 		var cardLabel, cardHostname string
 		if gw.Card != nil {
@@ -438,10 +423,8 @@ func hostRecordFromBootstrapGateway(gw gateway.BootstrapGateway) kongproto.HostR
 		Label:           kit.FirstDisplayHostLabel(gw.Label, cardLabel, cardHostname),
 		Endpoints:       slices.Clone(gw.Endpoints),
 		Token:           gw.Token,
-		TLSFingerprint:  gw.TLSFingerprint,
 		IrohRelayURL:    gw.IrohRelayURL,
 		IrohDirectAddrs: slices.Clone(gw.IrohDirectAddrs),
-		RelayURL:        gw.RelayURL,
 		Source:          gw.Source,
 		Card:            gw.Card,
 	}

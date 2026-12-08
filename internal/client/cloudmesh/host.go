@@ -34,21 +34,14 @@ type PeerDiscoveryBackend interface {
 	WatchNetwork(ctx context.Context) iter.Seq2[string, error]
 }
 
-// NetSnapshotProvider optionally supplies local network snapshots from the native cloud backend.
-type NetSnapshotProvider interface {
-	CurrentNetwork(ctx context.Context) (applecloud.LocalNetSnapshot, error)
-}
-
 // CloudRegistryHost represents a verified peer node discovered via iCloud.
 type CloudRegistryHost struct {
 	HostID          string
 	Label           string
 	Endpoints       []string
-	TLSFingerprint  string
 	IrohRelayURL    string
 	IrohDirectAddrs []string
 	Token           string
-	RelayURL        string
 	Card            kongproto.NodeCard
 }
 
@@ -67,7 +60,7 @@ type Host interface {
 	PostUIUpdate(fn func())
 	OnConnectionWake(reason string)
 	NotifyNetworkPathChanged()
-	UpdateMobileConnectorFromBootstrapStore()
+	UpdateMobileIngressFromBootstrapStore()
 	TriggerMobileAutoConnectIfNeeded()
 	InvalidateAllWindows()
 }
@@ -103,21 +96,4 @@ func ShouldDisableRealAppleCloudFor(testBinary, e2eBuild, desktop bool, stateDir
 		return true
 	}
 	return false
-}
-
-// NormalizeCloudEndpoints deduplicates, trims, and sorts cloud endpoint candidates by preference.
-func NormalizeCloudEndpoints(endpoints []string) []string {
-	seen := make(map[string]struct{}, len(endpoints))
-	out := make([]string, 0, len(endpoints))
-	for _, ep := range endpoints {
-		clean := strings.TrimSpace(ep)
-		if clean == "" {
-			continue
-		}
-		if _, dup := seen[clean]; !dup {
-			seen[clean] = struct{}{}
-			out = append(out, clean)
-		}
-	}
-	return kongproto.SortEndpointsByPreference(out)
 }

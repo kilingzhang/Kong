@@ -6,13 +6,12 @@ import (
 	"strings"
 )
 
-// DiscoveredHost describes a reachable Kong server discovered via iCloud,
-// Tailscale, or LAN mDNS.
+// DiscoveredHost describes a Kong server found through iCloud, Tailscale,
+// or a local network announcement, reached by its device key.
 type DiscoveredHost struct {
 	HostID          string   `json:"host_id,omitempty"`
 	Label           string   `json:"label"`
 	Endpoints       []string `json:"endpoints"`
-	TLSFingerprint  string   `json:"tls_fingerprint,omitempty"`
 	IrohEndpointID  string   `json:"iroh_endpoint_id,omitempty"`
 	IrohRelayURL    string   `json:"iroh_relay_url,omitempty"`
 	IrohDirectAddrs []string `json:"iroh_direct_addrs,omitempty"`
@@ -20,7 +19,33 @@ type DiscoveredHost struct {
 	RequiresPairing bool     `json:"requires_pairing"`
 	Token           string   `json:"-"`
 	RecordID        string   `json:"-"`
-	RelayURL        string   `json:"-"`
+	// Card is the card the device introduced itself with, when it did.
+	Card *NodeCard `json:"card,omitempty"`
+}
+
+// LinkCard is the card to reach the discovered device by: the one it
+// introduced itself with, or one made from its device key and roads.
+func (d DiscoveredHost) LinkCard() NodeCard {
+	card := NodeCard{Version: NodeCardVersion}
+	if d.Card != nil {
+		card = *d.Card
+	}
+	if card.HostID == "" {
+		card.HostID = strings.TrimSpace(d.HostID)
+	}
+	if card.Label == "" {
+		card.Label = strings.TrimSpace(d.Label)
+	}
+	if card.DeviceKey() == "" {
+		card.Channels.P2P.EndpointID = strings.TrimSpace(d.IrohEndpointID)
+	}
+	if card.Channels.P2P.RelayURL == "" {
+		card.Channels.P2P.RelayURL = strings.TrimSpace(d.IrohRelayURL)
+	}
+	if len(card.Channels.P2P.DirectAddrs) == 0 {
+		card.Channels.P2P.DirectAddrs = append([]string(nil), d.IrohDirectAddrs...)
+	}
+	return card.Normalized()
 }
 
 // HostsDiscoverOutput returns discovered hosts not yet saved on this client.
@@ -53,22 +78,14 @@ func normalizeDiscoveredHost(host DiscoveredHost) DiscoveredHost {
 	host.IrohDirectAddrs = UniqueTrimmedStrings(host.IrohDirectAddrs)
 	token := strings.TrimSpace(host.Token)
 	recordID := strings.TrimSpace(host.RecordID)
-	relayURL := strings.TrimSpace(host.RelayURL)
 	host.Token = ""
 	host.RecordID = ""
-	host.RelayURL = ""
-	if host.Source != "icloud" || strings.TrimSpace(host.HostID) == "" {
+	// Only an iCloud entry with a device key carries its credential along.
+	if host.Source != "icloud" || strings.TrimSpace(host.HostID) == "" || !IsIrohEndpointID(host.IrohEndpointID) {
 		return host
-	}
-	if fp, ok := NormalizeTLSFingerprint(host.TLSFingerprint); !ok || fp == "" {
-		host.TLSFingerprint = ""
-		return host
-	} else {
-		host.TLSFingerprint = fp
 	}
 	host.Token = token
 	host.RecordID = recordID
-	host.RelayURL = relayURL
 	return host
 }
 
@@ -139,12 +156,14 @@ func MergeAndFilterDiscoveredHosts(selfHostID string, saved []HostRecord, lists 
 				if strings.TrimSpace(d.Label) != "" {
 					existing.Label = d.Label
 				}
-				existing.TLSFingerprint = d.TLSFingerprint
 				if d.IrohRelayURL != "" {
 					existing.IrohRelayURL = d.IrohRelayURL
 				}
 				if d.IrohEndpointID != "" {
 					existing.IrohEndpointID = d.IrohEndpointID
+				}
+				if d.Card != nil {
+					existing.Card = d.Card
 				}
 			} else {
 				if existing.IrohRelayURL == "" && d.IrohRelayURL != "" {
@@ -153,19 +172,20 @@ func MergeAndFilterDiscoveredHosts(selfHostID string, saved []HostRecord, lists 
 				if existing.IrohEndpointID == "" && d.IrohEndpointID != "" {
 					existing.IrohEndpointID = d.IrohEndpointID
 				}
+				if existing.Card == nil {
+					existing.Card = d.Card
+				}
 			}
 			for _, addr := range d.IrohDirectAddrs {
 				existing.IrohDirectAddrs = AppendUniqueString(existing.IrohDirectAddrs, addr)
 			}
 			if d.Source == "icloud" && incomingPriority >= existingPriority {
 				existing.Token = d.Token
-				existing.RelayURL = d.RelayURL
 				if d.RecordID != "" {
 					existing.RecordID = d.RecordID
 				}
 			} else if incomingPriority > existingPriority {
 				existing.Token = ""
-				existing.RelayURL = ""
 				existing.RecordID = ""
 			}
 			var combined []string

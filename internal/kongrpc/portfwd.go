@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"kong/internal/kongproto"
-	"kong/internal/transport/meshconn"
 	"kong/internal/transport/portfwd"
 )
 
@@ -108,7 +107,7 @@ func OpenPortForwardTunnel(
 		reqPath = "/api/mesh/node/" + url.PathEscape(trimmedNode) + reqPath
 	}
 
-	conn, err := client.dialTransportWithPriority(ctx, meshconn.IrohStreamPriorityInteractive)
+	conn, err := client.dialLane(ctx, kongproto.LaneInteractive)
 	if err != nil {
 		return nil, err
 	}

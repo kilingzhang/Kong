@@ -19,6 +19,11 @@ import (
 
 func (g *Manager) StartServerRuntime() {
 	g.EnsureLocalServerConfig()
+	dir := strings.TrimSpace(g.srv.Cfg.StateDir)
+	if dir == "" {
+		dir = strings.TrimSpace(ClientDataDir())
+	}
+	EnsureClientIrohIdentity(dir)
 	g.InitClientCache()
 	g.host.SyncUIDispatchEvidence()
 	g.ConnectServerAsync()
@@ -162,7 +167,6 @@ func (g *Manager) InstallRemoteServerOverSSH(serverID string, onDone func(error)
 	}()
 }
 
-func (*Manager) StartOrUpdateMobileHostConnector(bool)                                          {}
-func (*Manager) NotifyMobileSessionLost(error)                                                  {}
-func (*Manager) NotifyMobileIngressPresence(kongproto.NodePresenceState, string, string, int64) {}
-func (*Manager) UpdateMobileConnectorFromBootstrapStore()                                       {}
+func (*Manager) StartMobileIngress(bool)                {}
+func (*Manager) NotifyMobileSessionLost(error)          {}
+func (*Manager) UpdateMobileIngressFromBootstrapStore() {}

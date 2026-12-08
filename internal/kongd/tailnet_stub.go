@@ -29,11 +29,10 @@ func (*tailnetStub) Authorize(context.Context, string) (kongproto.Principal, err
 func (*tailnetStub) DiscoverPeers(context.Context) ([]kongproto.DiscoveredHost, error) {
 	return nil, nil
 }
-func (*tailnetStub) RefreshAddresses() error          { return nil }
-func (*tailnetStub) RefreshStatusOnce(context.Context) {}
-func (*tailnetStub) PeerLinkInfo([]string) tailnetPeerLinkInfo {
-	return tailnetPeerLinkInfo{}
+func (*tailnetStub) RequestToken(context.Context, []string) (string, error) {
+	return "", errors.New("tailnet service is only available in kong")
 }
+func (*tailnetStub) RefreshAddresses() error { return nil }
 
 func AuthorizeHostTailscaledTCP(context.Context, *Server, string) (kongproto.Principal, error) {
 	return kongproto.Principal{}, errors.New("tailnet service is only available in kong")

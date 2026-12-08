@@ -3580,10 +3580,8 @@
   "remoteMobileEndpointsHint": "Paste a Kong pairing link, or enter HTTPS, WSS, HTTP, WS, or TCP addresses.",
   "remoteMobileInvalidEndpoint": "Enter a valid network address or a single Kong pairing link.",
   "remoteMobilePairingRejected": "The device rejected the pairing link. Generate a fresh link in Devices & Network settings and try again.",
-  "remoteMobileInsecureEndpointWarning": "This address sends credentials and traffic without encryption. Use HTTPS or WSS on untrusted networks.",
   "remoteAddEndpoint": "Add Endpoint",
   "remoteMoveUp": "Move Up",
-  "remoteInsecureEndpointWarning": "Unencrypted endpoint over a non-local network. Prefer ssh:// or https:// (Tailscale) to protect credentials and traffic.",
   "remoteFieldSSHAgent": "SSH Agent",
   "remoteSSHAgentDefault": "System Default",
   "remoteSSHAgentCustom": "Custom Socket Path…",
@@ -3697,14 +3695,6 @@
   "serverTailscaleWaitingApprovalDetail": "Approve this device in the Tailscale admin console.",
   "serverTailscaleSigningOutTitle": "Signing out of Tailscale…",
   "serverTailscaleSigningOutDetail": "Removing this Mac’s saved Tailscale login.",
-  "serverAddrWaitingServer": "Waiting for Kong Server to start.",
-  "serverAddrSignInFirst": "Sign in to Tailscale to start serving.",
-  "serverAddrNotServing": "Not serving over Tailscale.",
-  "serverAddrWaitingCert": "Waiting for an HTTPS certificate…",
-  "serverAddrMagicDNSDisabled": "Enable MagicDNS and HTTPS certificates in the tailnet DNS settings.",
-  "serverOpenDNSSettings": "Open DNS Settings",
-  "serverRetryServe": "Retry",
-  "serverRetryServeTooltip": "Retry serving over Tailscale",
   "serverRestrictAccountDetail": "Restrict callers to your account or allow tailnet members.",
   "serverRestrictVerifyOwner": "Kong will verify the caller is signed in to your Tailscale account.",
   "serverRestrictVerifyLoginFmt": "Kong will verify the caller is signed in as {login}.",
@@ -4046,6 +4036,7 @@
   "usageLimitsWindowCredit": "Monthly credit limit",
   "usageLimitsResetsLabel": "Resets",
   "usageHostNeedsUpdate": "Update Kong Server on this host to view its usage.",
+  "ingressNeedsKongUpdate": "Update Kong on this computer to connect.",
   "usageLimitsPlanLabel": "Plan",
   "usageLimitsHostLabel": "Host",
   "usageLimitsAccountLabel": "Account",
@@ -4183,16 +4174,6 @@
   "terminalKeyColsFit": "Fit",
   "terminalKeyDismissKB": "Hide",
   "serverThisMacHeading": "This Mac",
-  "serverLANDirect": "Local Network (LAN)",
-  "serverLANDirectDetail": "Allow paired devices on the same Wi-Fi or Ethernet to connect over fingerprint-verified TLS",
-  "serverLANListening": "Listening on {addresses}",
-  "@serverLANListening": {
-    "placeholders": {
-      "addresses": {
-        "type": "String"
-      }
-    }
-  },
   "serverTailscaleModeLabel": "Tailscale Mode",
   "serverTailscaleModeAuto": "Auto",
   "serverTailscaleModeOff": "Off",
@@ -4239,26 +4220,6 @@
   "discoverConnectDirect": "Connect",
   "discoverPairWithPIN": "Pair with PIN…",
   "discoverImportAction": "Import",
-  "discoverImportTitle": "Import Device",
-  "discoverImportDetail": "Choose how this device may connect to {host}. Address updates follow the device registry automatically.",
-  "discoverEditMethodsTitle": "Connection Methods",
-  "discoverEditMethodsDetail": "Choose which registered routes this device may use for {host}.",
-  "@discoverEditMethodsDetail": {
-    "placeholders": {
-      "host": {
-        "type": "String"
-      }
-    }
-  },
-  "discoverEditMethodsAction": "Save",
-  "@discoverImportDetail": {
-    "placeholders": {
-      "host": {
-        "type": "String"
-      }
-    }
-  },
-  "discoverImportNoTransport": "Choose at least one available connection method.",
   "discoverBadgeTailscale": "Same Tailscale Account",
   "discoverBadgeLAN": "Local Network",
   "pinModalTitle": "Enter 6-Digit PIN",
@@ -4274,20 +4235,6 @@
   "pinModalSubmit": "Pair & Connect",
   "myDevicesHeading": "My Devices",
   "remoteSourceICloud": "iCloud",
-  "remoteConnectionMethods": "Connection Methods",
-  "remoteRoutesToggle": "Routes ({count})",
-  "@remoteRoutesToggle": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "remoteRouteActive": "Active",
-  "remoteRouteTest": "Test",
-  "remoteRouteTesting": "Testing…",
-  "remoteRouteMoveUp": "Move Up",
-  "remoteRouteMoveDown": "Move Down",
   "agentSubagentLabel": "Subagent",
   "agentSubagentsCount": "{count} subagents",
   "agentSubagentStatusSpawning": "Starting",
@@ -4936,12 +4883,10 @@
   },
   "remoteRetry": "Retry",
   "remoteStatusWaitingKeychain": "Waiting for Kong pairing credential",
-  "remoteTransportLAN": "LAN",
-  "remoteTransportP2P": "P2P Direct",
-  "remoteTransportP2PRelay": "P2P Relay",
+  "remoteTransportDirect": "Direct",
   "remoteTransportRelay": "Relay",
-  "serverP2PDirect": "Cross-Network Direct (P2P)",
-  "serverP2PDetail": "Connect directly across networks via Iroh (auto-upgrades from relay to direct UDP)",
+  "serverDeviceLink": "Device Link",
+  "serverDeviceLinkDetail": "One encrypted connection to each device that picks the fastest road: direct, Tailscale, or relay",
   "serverP2PReady": "Iroh ready",
   "serverP2PRelayFmt": "Iroh ready · {relay}",
   "@serverP2PRelayFmt": {
@@ -6827,40 +6772,7 @@
       }
     }
   },
-  "remoteRouteStandby": "Standby",
-  "remoteRoutesTestAll": "Test All",
-  "remoteRouteCopy": "Copy Address",
-  "remoteRouteCopied": "Copied",
-  "remoteRoutePolicyTitle": "Connection route",
-  "remoteRoutePolicyAuto": "Auto",
-  "remoteRoutePolicyAutoDetail": "Automatically picks the fastest available route.",
-  "remoteRoutePolicyFixedFmt": "Fixed · {channel}",
-  "@remoteRoutePolicyFixedFmt": {
-    "placeholders": {
-      "channel": {
-        "type": "String"
-      }
-    }
-  },
-  "remoteRoutePolicyFixedHint": "Fixed (no automatic fallback)",
-  "remoteRoutePolicyFixedDetail": "Only the fixed route is dialed; automatic switching is off.",
-  "remoteRoutePolicyPin": "Fix",
-  "remoteRoutePolicyPinned": "Fixed",
-  "remoteRoutePolicyPinTooltip": "Always use this route for this device",
-  "remoteChannelSkipFixedOther": "Fixed to another route",
-  "remoteP2PPolicyTitle": "P2P path",
-  "remoteP2PPolicyAuto": "Auto (prefer direct)",
-  "remoteP2PRelayPeerDetail": "Peer's current relay",
-  "remoteP2PRelayNeedsPeer": "The peer must also use this relay",
-  "remoteP2PRelayNone": "The peer has not advertised a relay yet",
   "remoteStatusAuthFailed": "Authentication failed — re-pair required",
-  "remoteChannelSkipDisabledOnPeer": "Disabled on host",
-  "remoteChannelSkipNoLocalLAN": "No local Wi-Fi or Ethernet",
-  "remoteChannelSkipLANPathCooldown": "Paused on current network",
-  "remoteChannelSkipLocalTailscaleOff": "Tailscale off on this device",
-  "remoteChannelSkipMissingRelaySecret": "Relay credential missing",
-  "remoteChannelSkipClientUnsupported": "Not supported on this device",
-  "remoteChannelSkipNoNetwork": "No network connection",
   "workspaceToggleChangesHiddenTooltip": "Toggle right panel ({count, plural, one {# hidden tab} other {# hidden tabs}})",
   "@workspaceToggleChangesHiddenTooltip": {
     "placeholders": {
@@ -7742,32 +7654,12 @@
   "mobileRDSnapshotSentToast": "Snapshot attached to active chat",
   "mobileAppearancePresetGridHeading": "Signature Themes",
   "mobileAppearanceMoreThemes": "All Themes",
-  "remoteTransportLANDirect": "LAN Direct",
-  "remoteTransportP2PDirect": "P2P Direct",
-  "remoteTransportTailscaleDirect": "Tailscale Direct",
-  "remoteTransportTailscaleDERPFmt": "Tailscale DERP · {relay}",
-  "@remoteTransportTailscaleDERPFmt": {
-    "placeholders": {
-      "relay": {
-        "type": "String"
-      }
-    }
-  },
-  "remoteTransportTailscaleSubnet": "Tailscale Subnet",
-  "remoteTransportTailscaleSubnetDERPFmt": "Tailscale Subnet · {relay}",
-  "@remoteTransportTailscaleSubnetDERPFmt": {
-    "placeholders": {
-      "relay": {
-        "type": "String"
-      }
-    }
-  },
   "remoteDesktopMetricTraffic": "Traffic",
   "remoteDesktopDebugTraffic": "Traffic",
   "sidebarOpenConnections": "Connections",
   "connMonitorTitle": "Connections",
   "connMonitorButton": "Connections",
-  "connMonitorOpenTooltip": "Inspect dual-line routes, speed, and traffic",
+  "connMonitorOpenTooltip": "Inspect each device link, its path, speed, and traffic",
   "connMonitorRefresh": "Refresh",
   "connMonitorOpenP2PDiag": "P2P Diagnostics",
   "connMonitorSummaryTopology": "Topology",
@@ -7791,10 +7683,8 @@
   },
   "connMonitorSummaryOffline": "All offline",
   "connMonitorIngressTitle": "This Device → Gateway",
-  "connMonitorDirOutbound": "Outbound",
-  "connMonitorDirInbound": "Inbound",
-  "connMonitorDirBidirectional": "Shared Bidirectional QUIC",
   "connMonitorDirMedia": "Remote Desktop",
+  "connMonitorDirLink": "Link",
   "connMonitorNotConnected": "Not connected",
   "connMonitorTotalPrefix": "Total",
   "connMonitorLossFmt": "Loss {pct}%",
@@ -7813,14 +7703,6 @@
       }
     }
   },
-  "connMonitorStandbyDERPFmt": "DERP {relay}",
-  "@connMonitorStandbyDERPFmt": {
-    "placeholders": {
-      "relay": {
-        "type": "String"
-      }
-    }
-  },
   "connMonitorRelayViaFmt": "Via {relay}",
   "@connMonitorRelayViaFmt": {
     "placeholders": {
@@ -7830,7 +7712,7 @@
     }
   },
   "connMonitorEmptyTitle": "No device links yet",
-  "connMonitorEmptyDetail": "Pair or add another device in Settings → Devices to inspect live routes, speed, and traffic.",
+  "connMonitorEmptyDetail": "Pair or add another device in Settings → Devices to inspect its link, speed, and traffic.",
   "sidebarAttentionShelf": "Needs Attention",
   "sidebarFilterAll": "All",
   "sidebarFilterAttention": "Attention",

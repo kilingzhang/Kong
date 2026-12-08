@@ -222,7 +222,11 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 		newFuncServerModule("p2p", func(srv *Server) error { srv.registerP2PMethods(); return nil }, nil),
 		newFuncServerModule("config", func(srv *Server) error { srv.registerConfigMethods(); return nil }, nil),
 		newFuncServerModule("drafts", func(srv *Server) error { srv.registerDraftMethods(); return nil }, nil),
-		newFuncServerModule("capabilities", func(srv *Server) error { srv.registerCapabilityMethods(); srv.registerSessionCapabilityHandlers(); return nil }, nil),
+		newFuncServerModule("capabilities", func(srv *Server) error {
+			srv.registerCapabilityMethods()
+			srv.registerSessionCapabilityHandlers()
+			return nil
+		}, nil),
 		newRemoteExecModule(s),
 	} {
 		_ = s.RegisterModule(mod)
@@ -313,14 +317,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 
 func (s *Server) initNetworkServices(resolved daemonctl.Config, logger *log.Logger) error {
 	s.network.State = "disabled"
-	directSvc, tlsFP, err := newDirectListenerService(s)
-	if err != nil {
-		return err
-	}
-	s.transports.direct = directSvc
-	s.transports.p2p = newP2PListenerService(s, directSvc.cert, tlsFP)
-	s.transports.relay = newRelayClientManager(s)
-	s.network.TLSFingerprint = tlsFP
+	s.transports.links = newLinkService(s)
 	s.transports.tailnet = newTailnetService(s)
 	s.transports.pairing = newPairingService(s.cfg.StateDir)
 	remoteHostEnv := kongproto.RemoteHostEnvironment{}

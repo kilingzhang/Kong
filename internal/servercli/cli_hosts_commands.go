@@ -373,20 +373,21 @@ func hostsCheckCommand(target cliTarget, args []string) int {
 			askpass = cliTTYAskpassHandler()
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		card := kongproto.NodeCardFromHostRecord(h)
+		if strings.HasPrefix(ep, "p2p://") {
+			ensureBundledIrohLib()
+		}
 		c, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-			Config:          daemonctl.Config{StateDir: resolvedLocal.StateDir},
-			Endpoint:        ep,
-			HostLabel:       h.Label,
-			SSHAgent:        h.SSHAgent,
-			AskpassHandler:  askpass,
-			ClientLabel:     "kong-hosts-check",
-			ClientKind:      "cli",
-			BearerToken:     h.Token,
-			RelayURL:        h.RelayURL,
-			TLSFingerprint:  h.TLSFingerprint,
-			IrohRelayURL:    h.IrohRelayURL,
-			IrohDirectAddrs: h.IrohDirectAddrs,
-			AutoStart:       false,
+			Config:         daemonctl.Config{StateDir: resolvedLocal.StateDir},
+			Endpoint:       ep,
+			HostLabel:      h.Label,
+			SSHAgent:       h.SSHAgent,
+			AskpassHandler: askpass,
+			ClientLabel:    "kong-hosts-check",
+			ClientKind:     "cli",
+			BearerToken:    h.Token,
+			Card:           &card,
+			AutoStart:      false,
 		})
 		if err != nil {
 			cancel()

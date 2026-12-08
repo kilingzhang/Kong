@@ -51,42 +51,7 @@ func (d *Controller) renderNodeP2PDiagnosticsNote(c *ui.Context, p kit.Palette, 
 	})
 }
 
-func (d *Controller) renderNodeIngressAddressSection(c *ui.Context, p kit.Palette, tx locales.Messages, m deviceNodeView, text func(string) string) {
-	n := m.status.Network
-	s := d.host.LocalServerSnapshot()
-	address := n.Address
-	addrDetail := d.serverRemoteAddressDetail(tx, s)
-	if address != "" && (len(n.LANAddresses) == 0 || address != n.LANAddresses[0]) {
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, text("RemoteAddress"), addrDetail, func() {
-			label, icon := text("Copy"), kit.CopyIcon
-			if time.Now().Before(d.PairModal.CopiedUntil) {
-				label, icon = text("Copied"), kit.CopiedIcon
-			}
-			services := c.Services()
-			kit.SettingsIconButton(c, "server-copy-remote-address", p, label, icon).Tooltip(label).OnClick(func() {
-				services.WriteClipboard(address)
-				d.PairModal.CopiedUntil = time.Now().Add(2 * time.Second)
-				d.host.InvalidateAllWindows()
-			})
-		})
-	} else if address == "" && len(n.LANAddresses) == 0 {
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, text("RemoteAddress"), addrDetail, func() {
-			if s.Ops.Connected && n.SignedIn && s.Draft.Serve && (n.MagicDNSDisabled || n.Error != "") {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-					if n.MagicDNSDisabled && isDefaultTailscaleControlURL(s.Draft.ControlURL) {
-						kit.SettingsButton(c, "server-open-dns-settings", p, tx.ServerOpenDNSSettings()).
-							OnClick(func() { _ = d.host.OpenServerExternalURL("https://login.tailscale.com/admin/dns") })
-					}
-					kit.SettingsButton(c, "server-retry-serve", p, tx.ServerRetryServe()).
-						Tooltip(tx.ServerRetryServeTooltip()).
-						Disabled(m.disabled).
-						OnClick(d.RetryTailscaleServe)
-				})
-			}
-		})
-	}
+func (d *Controller) renderNodeIngressRelaysSection(c *ui.Context, p kit.Palette, m deviceNodeView) {
 	kit.SettingsRule(c, p)
 	d.renderPersonalIrohRelaysSection(c, p, "server-iroh", m.disabled)
 }
@@ -216,57 +181,22 @@ func (d *Controller) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, ca
 
 	kit.SettingsHeading(c, p, tx.DevicesNetworkAdvancedHeading(), true)
 	kit.SettingsCard(c, card, func() {
-		lanVal := m.draft.LANEnabled
-		lanDetail := tx.ServerLANDirectDetail()
-		if len(n.LANAddresses) > 0 {
-			lanDetail = tx.ServerLANListening(strings.Join(n.LANAddresses, ", "))
-		}
-		kit.SettingsRow(c, p, tx.ServerLANDirect(), lanDetail, func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if len(n.LANAddresses) > 0 {
-					now := c.Now()
-					copiedUntil := ui.Local(c.Root(), "server-copy-lan-until-"+m.serverID, func() time.Time { return time.Time{} })
-					copyLabel, copyIc := text("Copy"), kit.CopyIcon
-					if rem := copiedUntil.Sub(now); rem > 0 {
-						copyLabel, copyIc = text("Copied"), kit.CopiedIcon
-						c.After(rem)
-					}
-					services := c.Services()
-					kit.SettingsIconButton(c, "server-copy-address-"+m.serverID, p, copyLabel, copyIc).Tooltip(n.LANAddresses[0]).OnClick(func() {
-						services.WriteClipboard(n.LANAddresses[0])
-						*copiedUntil = c.Now().Add(2 * time.Second)
-						d.host.InvalidateAllWindows()
-					})
-				}
-				kit.SettingsSwitchKeyed(c.Key("server-lan-enabled-"+m.serverID), &lanVal).
-					Label(tx.ServerLANDirect()).
-					Disabled(m.disabled).
-					OnChange(func() {
-						next := m.draft
-						next.LANEnabled = lanVal
-						m.onApplySettings(next)
-					})
-			})
-		})
-
-		kit.SettingsRule(c, p)
-		p2pVal := m.draft.P2PEnabled
-		p2pDetail := tx.ServerP2PDetail()
-		if p2pVal && m.connected {
+		linkDetail := tx.ServerDeviceLinkDetail()
+		if m.connected {
 			switch {
 			case n.IrohRelayError != "" && !n.IrohRelayConnected:
-				p2pDetail = tx.ServerP2PErrorFmt(n.IrohRelayError)
+				linkDetail = tx.ServerP2PErrorFmt(n.IrohRelayError)
 			case n.IrohRelayURL != "":
-				p2pDetail = tx.ServerP2PRelayFmt(d.FormatIrohRelayDisplay(n.IrohRelayURL))
+				linkDetail = tx.ServerP2PRelayFmt(d.FormatIrohRelayDisplay(n.IrohRelayURL))
 			case n.IrohEndpointID != "":
-				p2pDetail = tx.ServerP2PReady()
+				linkDetail = tx.ServerP2PReady()
 			default:
-				p2pDetail = tx.ServerP2PStarting()
+				linkDetail = tx.ServerP2PStarting()
 			}
 		}
-		kit.SettingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
+		kit.SettingsRow(c, p, tx.ServerDeviceLink(), linkDetail, func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if p2pVal && m.connected && len(n.P2PAddresses) > 0 {
+				if m.connected && len(n.P2PAddresses) > 0 {
 					now := c.Now()
 					copiedUntil := ui.Local(c.Root(), "server-copy-p2p-until-"+m.serverID, func() time.Time { return time.Time{} })
 					copyLabel, copyIc := text("Copy"), kit.CopyIcon
@@ -281,7 +211,7 @@ func (d *Controller) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, ca
 						d.host.InvalidateAllWindows()
 					})
 				}
-				if p2pVal && m.connected {
+				if m.connected {
 					if m.isIngress {
 						kit.SettingsButton(c, "server-p2p-diagnose", p, tx.ServerP2PDiagnose()).
 							Disabled(m.disabled).
@@ -295,21 +225,13 @@ func (d *Controller) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, ca
 						Disabled(m.disabled || m.tsView.p2pProbing).
 						OnClick(m.tsView.onProbeP2P)
 				}
-				kit.SettingsSwitchKeyed(c.Key("server-p2p-enabled-"+m.serverID), &p2pVal).
-					Label(tx.ServerP2PDirect()).
-					Disabled(m.disabled).
-					OnChange(func() {
-						next := m.draft
-						next.P2PEnabled = p2pVal
-						m.onApplySettings(next)
-					})
 			})
 		})
-		if p2pVal && m.connected {
+		if m.connected {
 			d.renderNodeP2PDiagnosticsNote(c, p, tx, m)
 		}
 		if m.isIngress {
-			d.renderNodeIngressAddressSection(c, p, tx, m, text)
+			d.renderNodeIngressRelaysSection(c, p, m)
 		}
 
 		kit.SettingsRule(c, p)

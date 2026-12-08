@@ -26,16 +26,7 @@ type CloudNodeEntry struct {
 	HostID       string
 	NodeCardJSON string
 	AccessToken  string
-	RelaySecret  string
 	UpdatedAtMs  int64
-}
-
-// LocalNetSnapshot summarizes local OS network interface availability from NWPathMonitor.
-type LocalNetSnapshot struct {
-	HasAnyNetwork  bool
-	HasLAN         bool
-	TailscaleReady bool
-	PathSignature  string
 }
 
 // Service manages KongMeshZone single-table NodeCard sync and NWPathMonitor transitions.
@@ -47,6 +38,5 @@ type Service interface {
 	PutNodeCard(ctx context.Context, entry CloudNodeEntry) error
 	DeleteNodeCard(ctx context.Context, hostID string) error
 	FetchNodeCards(ctx context.Context, excludeHostID string, forceRefresh bool) ([]CloudNodeEntry, error)
-	CurrentNetwork(ctx context.Context) (LocalNetSnapshot, error)
 	WatchNetwork(ctx context.Context) iter.Seq2[string, error]
 }

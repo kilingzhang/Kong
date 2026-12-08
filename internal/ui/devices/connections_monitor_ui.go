@@ -2,8 +2,6 @@ package devices
 
 import (
 	"fmt"
-	"net"
-	"net/url"
 	"strings"
 	"time"
 
@@ -25,7 +23,8 @@ type connMonitorAggregate struct {
 	rxBps        float64
 }
 
-// RenderConnectionsMonitorDialog renders the on-demand dual-line Connections Monitor dialog.
+// RenderConnectionsMonitorDialog renders the on-demand Connections Monitor
+// dialog: one link per device, its path, delay, loss, and traffic.
 func (d *Controller) RenderConnectionsMonitorDialog(c *ui.Context, p kit.Palette) {
 	if !d.ConnMonitor.Open {
 		return
@@ -203,10 +202,9 @@ func (d *Controller) renderConnIngressCard(c *ui.Context, p kit.Palette, tx loca
 
 	ui.Column(c.Key("conn-ingress-card")).FillWidth().Padding(11, 13).Radius(10).
 		Background(cardColor).Border(1, p.Border).Gap(8).Children(func() {
-		subnetRoutes := d.host.LocalServerSnapshot().Status.Network.SubnetRoutes
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			dotColor := p.Success
-			if _, isRelay := connDirBadge(tx, ing, subnetRoutes); isRelay {
+			if _, isRelay := connLinkBadge(tx, ing); isRelay {
 				dotColor = p.Warning
 			}
 			ui.Box(c).Size(7, 7).Radius(4).Background(dotColor).Shrink(0)
@@ -219,14 +217,14 @@ func (d *Controller) renderConnIngressCard(c *ui.Context, p kit.Palette, tx loca
 				ui.Text(c, up).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
 			}
 		})
-		d.renderConnDirectionRow(c, p, tx, "→", tx.ConnMonitorDirOutbound(), ing, rate)
+		d.renderConnLinkRow(c, p, tx, ing, rate)
 		renderConnCardTrafficFooter(c, p, tx, connTrafficFooterSpec{
 			Pts:       pts,
 			TxBps:     rate.TxBps,
 			RxBps:     rate.RxBps,
 			TotalTx:   ing.TxBytes,
 			TotalRx:   ing.RxBytes,
-			TechItems: connDirTechItems(tx, ing),
+			TechItems: connLinkTechItems(tx, ing),
 		})
 	})
 }
@@ -238,10 +236,12 @@ func (d *Controller) renderConnPeerCard(c *ui.Context, p kit.Palette, tx locales
 	if focused {
 		borderColor = p.Accent.Alpha(.50)
 	}
-	subnetRoutes := d.host.LocalServerSnapshot().Status.Network.SubnetRoutes
-	dotColor, maxRTT, latestConnMs := connPeerHeaderStatus(p, tx, peer, subnetRoutes)
-	ctrlTx, ctrlRx, sharedBidi := PeerEffectiveControlBytes(peer)
-	peerTx, peerRx := ctrlTx, ctrlRx
+	dotColor := connPeerDotColor(p, tx, peer)
+	link := peer.Link
+	var peerTx, peerRx uint64
+	if link.Connected {
+		peerTx, peerRx = link.TxBytes, link.RxBytes
+	}
 	for _, ml := range media {
 		peerTx += ml.TxBytes
 		peerRx += ml.RxBytes
@@ -260,30 +260,17 @@ func (d *Controller) renderConnPeerCard(c *ui.Context, p kit.Palette, tx locales
 			ui.Box(c).Size(7, 7).Radius(4).Background(dotColor).Shrink(0)
 			name := d.connMonitorPeerDisplayName(peer)
 			ui.Text(c, name).FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			if maxRTT > 0 {
-				renderConnMetaPill(c, p, fmt.Sprintf("%d ms", maxRTT), p.Text.Alpha(.06), p.Text.Alpha(.09), p.Muted)
+			if link.Connected && link.RTTMs > 0 {
+				renderConnMetaPill(c, p, fmt.Sprintf("%d ms", link.RTTMs), p.Text.Alpha(.06), p.Text.Alpha(.09), p.Muted)
 			}
-			if rec, ok := d.remoteHostRecordForPeer(peer); ok {
-				conn, _ := d.host.RemoteConnSnapshot(rec.ID)
-				d.renderRemoteRoutePolicyButton(c, p, tx, rec, conn, 20, "conn-monitor-route-policy")
-			}
-			if latestConnMs > 0 {
-				up := kit.FormatUptimeAt(time.UnixMilli(latestConnMs), time.Now())
+			if link.Connected && link.ConnectedAtMs > 0 {
+				up := kit.FormatUptimeAt(time.UnixMilli(link.ConnectedAtMs), time.Now())
 				ui.Text(c, up).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
 			}
 		})
 
 		ui.Column(c).FillWidth().Gap(5).Children(func() {
-			if sharedBidi {
-				rate := d.ConnMonitor.Rates.Latest(peerDirRateKey(peer.ID, "bidi"))
-				bidiDir := mergedSharedBidiDir(peer.Outbound, peer.Inbound, ctrlTx, ctrlRx)
-				d.renderConnDirectionRow(c, p, tx, "⇄", tx.ConnMonitorDirBidirectional(), bidiDir, rate)
-			} else {
-				outRate := d.ConnMonitor.Rates.Latest(peerDirRateKey(peer.ID, "out"))
-				inRate := d.ConnMonitor.Rates.Latest(peerDirRateKey(peer.ID, "in"))
-				d.renderConnDirectionRow(c, p, tx, "→", tx.ConnMonitorDirOutbound(), peer.Outbound, outRate)
-				d.renderConnDirectionRow(c, p, tx, "←", tx.ConnMonitorDirInbound(), peer.Inbound, inRate)
-			}
+			d.renderConnLinkRow(c, p, tx, link, d.ConnMonitor.Rates.Latest(peerLinkRateKey(peer.ID)))
 			for _, ml := range media {
 				mRate := d.ConnMonitor.Rates.Latest(mediaRateKey(ml))
 				if mRate.RxBps == 0 && ml.BitrateBps > 0 {
@@ -299,12 +286,26 @@ func (d *Controller) renderConnPeerCard(c *ui.Context, p kit.Palette, tx locales
 			RxBps:     totalRate.RxBps,
 			TotalTx:   peerTx,
 			TotalRx:   peerRx,
-			TechItems: connPeerTechItems(tx, peer, sharedBidi),
+			TechItems: connLinkTechItems(tx, link),
 		})
 		if peer.LastError != "" && !peer.Online {
 			ui.Text(c, peer.LastError).FontSize(11).TextColor(p.Warning).SingleLine().Ellipsis("…")
 		}
 	})
+}
+
+func (d *Controller) remoteHostRecordForPeer(peer kongrpc.MeshPeerLinkStats) (kongproto.HostRecord, bool) {
+	id := strings.TrimSpace(peer.ID)
+	hostID := strings.TrimSpace(peer.HostID)
+	for _, rec := range d.host.RemoteHostsSnapshot() {
+		if id != "" && strings.EqualFold(rec.ID, id) {
+			return rec, true
+		}
+		if hostID != "" && strings.EqualFold(strings.TrimSpace(rec.HostID), hostID) {
+			return rec, true
+		}
+	}
+	return kongproto.HostRecord{}, false
 }
 
 func (d *Controller) connMonitorPeerDisplayName(peer kongrpc.MeshPeerLinkStats) string {
@@ -330,7 +331,7 @@ func (d *Controller) renderConnOrphanMediaCard(c *ui.Context, p kit.Palette, tx 
 		mRate.RxBps = ml.BitrateBps
 	}
 	pts := d.ConnMonitor.Rates.History(mediaRateKey(ml))
-	_, isRelay := kit.TransportPathBadge(tx, ml.TransportKind, ml.PathKind, "", "", true)
+	_, isRelay := connMediaBadge(tx, ml)
 	dotColor := p.Success
 	if isRelay {
 		dotColor = p.Warning
@@ -359,25 +360,28 @@ func (d *Controller) renderConnOrphanMediaCard(c *ui.Context, p kit.Palette, tx 
 	})
 }
 
-func (d *Controller) renderConnDirectionRow(c *ui.Context, p kit.Palette, tx locales.Messages, arrow, label string, dir kongrpc.LinkDirectionStats, rate ConnRatePoint) {
+// renderConnLinkRow renders the one link to a device: its path, where it
+// runs, and its live speed.
+func (d *Controller) renderConnLinkRow(c *ui.Context, p kit.Palette, tx locales.Messages, link kongrpc.MeshLinkStats, rate ConnRatePoint) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
-		ui.Text(c, arrow).FontSize(11.5).FontWeight(600).TextColor(p.Muted).Width(14).Shrink(0)
-		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.Muted).Shrink(0)
+		ui.Text(c, "⇄").FontSize(11.5).FontWeight(600).TextColor(p.Muted).Width(14).Shrink(0)
+		ui.Text(c, tx.ConnMonitorDirLink()).FontSize(11.5).FontWeight(500).TextColor(p.Muted).Shrink(0)
 
-		if !dir.Connected {
+		if !link.Connected {
 			renderConnMetaPill(c, p, tx.ConnMonitorNotConnected(), p.Text.Alpha(.05), p.Text.Alpha(.08), p.Muted)
 			ui.Spacer(c)
 			return
 		}
-		subnetRoutes := d.host.LocalServerSnapshot().Status.Network.SubnetRoutes
-		badgeLbl, isRelay := connDirBadge(tx, dir, subnetRoutes)
+		badgeLbl, isRelay := connLinkBadge(tx, link)
 		bg, bd, fg := p.SuccessContainer, p.Success.Alpha(.24), p.SuccessOnContainer
 		if isRelay {
 			bg, bd, fg = p.WarningContainer, p.Warning.Alpha(.24), p.WarningOnContainer
 		}
-		renderConnMetaPill(c, p, badgeLbl, bg, bd, fg)
+		if badgeLbl != "" {
+			renderConnMetaPill(c, p, badgeLbl, bg, bd, fg)
+		}
 
-		if ep := connDirectionTargetSummary(tx, dir); ep != "" {
+		if ep := connLinkTargetSummary(tx, link); ep != "" {
 			ui.Text(c, ep).FontSize(10.5).Font(d.host.MonoFontFamily()).FontFeatures("tnum").
 				TextColor(p.Tertiary).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 		} else {
@@ -394,12 +398,14 @@ func (d *Controller) renderConnMediaRow(c *ui.Context, p kit.Palette, tx locales
 		ui.Text(c, "▣").FontSize(11).TextColor(p.Accent).Width(14).Shrink(0)
 		ui.Text(c, tx.ConnMonitorDirMedia()).FontSize(11.5).FontWeight(500).TextColor(p.Muted).Shrink(0)
 
-		badgeLbl, isRelay := kit.TransportPathBadge(tx, ml.TransportKind, ml.PathKind, "", "", true)
+		badgeLbl, isRelay := connMediaBadge(tx, ml)
 		bg, bd, fg := p.SuccessContainer, p.Success.Alpha(.24), p.SuccessOnContainer
 		if isRelay {
 			bg, bd, fg = p.WarningContainer, p.Warning.Alpha(.24), p.WarningOnContainer
 		}
-		renderConnMetaPill(c, p, badgeLbl, bg, bd, fg)
+		if badgeLbl != "" {
+			renderConnMetaPill(c, p, badgeLbl, bg, bd, fg)
+		}
 
 		meta := formatMediaMetaSummary(ml)
 		if meta != "" {
@@ -485,36 +491,22 @@ func renderConnMetaPill(c *ui.Context, _ kit.Palette, label string, bg, border, 
 
 func (d *Controller) computeConnMonitorAggregate(tx locales.Messages) connMonitorAggregate {
 	var agg connMonitorAggregate
-	subnetRoutes := d.host.LocalServerSnapshot().Status.Network.SubnetRoutes
-	if d.ConnMonitor.IngressLink.Connected {
+	count := func(link kongrpc.MeshLinkStats) {
+		if !link.Connected {
+			return
+		}
 		agg.anyOnline = true
-		if _, isRelay := connDirBadge(tx, d.ConnMonitor.IngressLink, subnetRoutes); isRelay {
+		if _, isRelay := connLinkBadge(tx, link); isRelay {
 			agg.relayedCount++
 		} else {
 			agg.directCount++
 		}
-		agg.totalTx += d.ConnMonitor.IngressLink.TxBytes
-		agg.totalRx += d.ConnMonitor.IngressLink.RxBytes
+		agg.totalTx += link.TxBytes
+		agg.totalRx += link.RxBytes
 	}
+	count(d.ConnMonitor.IngressLink)
 	for _, peer := range d.ConnMonitor.Snapshot.Peers {
-		dirs := []kongrpc.LinkDirectionStats{peer.Outbound}
-		ctrlTx, ctrlRx, sharedBidi := PeerEffectiveControlBytes(peer)
-		if !sharedBidi {
-			dirs = append(dirs, peer.Inbound)
-		}
-		for _, dir := range dirs {
-			if !dir.Connected {
-				continue
-			}
-			agg.anyOnline = true
-			if _, isRelay := connDirBadge(tx, dir, subnetRoutes); isRelay {
-				agg.relayedCount++
-			} else {
-				agg.directCount++
-			}
-		}
-		agg.totalTx += ctrlTx
-		agg.totalRx += ctrlRx
+		count(peer.Link)
 	}
 	for _, ml := range d.ConnMonitor.MediaLinks {
 		agg.anyOnline = true
@@ -527,108 +519,47 @@ func (d *Controller) computeConnMonitorAggregate(tx locales.Messages) connMonito
 	return agg
 }
 
-func remoteAddrInSubnetRoutes(raw string, subnetRoutes []string) bool {
-	if len(subnetRoutes) == 0 {
-		return false
+// connLinkBadge names the path a link runs on ("direct", "tailnet",
+// "relay"), or its transport for an SSH or local connection, and reports
+// whether it goes through a relay server.
+func connLinkBadge(tx locales.Messages, link kongrpc.MeshLinkStats) (string, bool) {
+	kind := link.PathKind
+	if kind == "" {
+		kind = link.Transport
 	}
-	addr := strings.TrimSpace(raw)
-	if addr == "" {
-		return false
-	}
-	host := addr
-	if strings.Contains(addr, "://") {
-		if u, err := url.Parse(addr); err == nil && u.Hostname() != "" {
-			host = u.Hostname()
-		}
-	} else if h, _, err := net.SplitHostPort(addr); err == nil && h != "" {
-		host = h
-	}
-	return kongproto.HostInSubnetRoutes(host, subnetRoutes)
+	return kit.TransportBadgeText(tx, kind), kit.IsRelayPath(link.PathKind)
 }
 
-func connDirBadge(tx locales.Messages, dir kongrpc.LinkDirectionStats, subnetRoutes []string) (string, bool) {
-	if strings.EqualFold(strings.TrimSpace(dir.Transport), "lan") &&
-		dir.RemoteAddr != "" &&
-		remoteAddrInSubnetRoutes(dir.RemoteAddr, subnetRoutes) {
-		return kit.TransportPathBadgeWithSubnet(tx, "tailscale", dir.PathKind, "", "", dir.Connected, true)
+func connMediaBadge(tx locales.Messages, ml MediaLinkInfo) (string, bool) {
+	kind := ml.PathKind
+	if kind == "" {
+		kind = ml.TransportKind
 	}
-	tsRelay, tsDirect := "", ""
-	if strings.EqualFold(dir.Transport, "tailscale") {
-		tsRelay = dir.RelayNode
-		if dir.PathKind == "direct" {
-			tsDirect = dir.RemoteAddr
-			if tsDirect == "" {
-				tsDirect = "tailscale"
-			}
-		}
-	}
-	return kit.TransportPathBadge(tx, dir.Transport, dir.PathKind, tsRelay, tsDirect, dir.Connected)
+	return kit.TransportBadgeText(tx, kind), kit.IsRelayPath(ml.PathKind)
 }
 
-func connPeerHeaderStatus(p kit.Palette, tx locales.Messages, peer kongrpc.MeshPeerLinkStats, subnetRoutes []string) (ui.Color, int, int64) {
-	anyOn := peer.Online || peer.Outbound.Connected || peer.Inbound.Connected
-	if !anyOn {
-		return p.Muted, 0, 0
+func connPeerDotColor(p kit.Palette, tx locales.Messages, peer kongrpc.MeshPeerLinkStats) ui.Color {
+	if !peer.Link.Connected {
+		if peer.Online {
+			return p.Success
+		}
+		return p.Muted
 	}
-	allRelay := true
-	anyConnected := false
-	maxRTT := 0
-	var earliestConn int64
-	for _, dir := range []kongrpc.LinkDirectionStats{peer.Outbound, peer.Inbound} {
-		if !dir.Connected {
-			continue
-		}
-		anyConnected = true
-		if _, isRelay := connDirBadge(tx, dir, subnetRoutes); !isRelay {
-			allRelay = false
-		}
-		if dir.RTTMs > maxRTT {
-			maxRTT = dir.RTTMs
-		}
-		if dir.ConnectedAtMs > 0 && (earliestConn == 0 || dir.ConnectedAtMs < earliestConn) {
-			earliestConn = dir.ConnectedAtMs
-		}
+	if _, isRelay := connLinkBadge(tx, peer.Link); isRelay {
+		return p.Warning
 	}
-	if anyConnected && allRelay {
-		return p.Warning, maxRTT, earliestConn
-	}
-	return p.Success, maxRTT, earliestConn
+	return p.Success
 }
 
-func mergedSharedBidiDir(out, in kongrpc.LinkDirectionStats, txB, rxB uint64) kongrpc.LinkDirectionStats {
-	merged := out
-	if merged.PathKind == "" {
-		merged.PathKind = in.PathKind
+// connLinkTargetSummary is where a link runs: the relay it goes through, or
+// the remote address of its path.
+func connLinkTargetSummary(tx locales.Messages, link kongrpc.MeshLinkStats) string {
+	if kit.IsRelayPath(link.PathKind) && strings.TrimSpace(link.RelayNode) != "" {
+		return tx.ConnMonitorRelayViaFmt(link.RelayNode)
 	}
-	if merged.RelayNode == "" {
-		merged.RelayNode = in.RelayNode
-	}
-	if merged.RemoteAddr == "" || (strings.HasPrefix(strings.ToLower(merged.RemoteAddr), "p2p://") &&
-		in.RemoteAddr != "" && !strings.HasPrefix(strings.ToLower(in.RemoteAddr), "p2p://")) {
-		merged.RemoteAddr = in.RemoteAddr
-	}
-	if merged.RTTMs == 0 {
-		merged.RTTMs = in.RTTMs
-	}
-	merged.TxBytes = txB
-	merged.RxBytes = rxB
-	return merged
-}
-
-func connDirectionTargetSummary(tx locales.Messages, dir kongrpc.LinkDirectionStats) string {
-	tr := strings.ToLower(strings.TrimSpace(dir.Transport))
-	if tr == "tailscale" && strings.EqualFold(dir.PathKind, "relay") {
-		// Badge already includes the DERP relay region.
-		return ""
-	}
-	if tr == "relay" || (tr == "p2p" && strings.EqualFold(dir.PathKind, "relay") && dir.RelayNode != "") {
-		return tx.ConnMonitorRelayViaFmt(dir.RelayNode)
-	}
-	addr := strings.TrimSpace(dir.RemoteAddr)
-	if strings.HasPrefix(strings.ToLower(addr), "p2p://") {
-		if len(addr) > 18 {
-			return addr[:18] + "…"
-		}
+	addr := strings.TrimSpace(link.RemoteAddr)
+	if strings.HasPrefix(strings.ToLower(addr), "p2p://") && len(addr) > 18 {
+		return addr[:18] + "…"
 	}
 	if kongproto.IsIrohEndpointID(addr) {
 		return addr[:10] + "…" + addr[len(addr)-6:]
@@ -636,43 +567,22 @@ func connDirectionTargetSummary(tx locales.Messages, dir kongrpc.LinkDirectionSt
 	return addr
 }
 
-func connDirTechItems(tx locales.Messages, dir kongrpc.LinkDirectionStats) []string {
+func connLinkTechItems(tx locales.Messages, link kongrpc.MeshLinkStats) []string {
 	var parts []string
-	if dir.CurrentMTU > 0 {
-		parts = append(parts, fmt.Sprintf("MTU %d", dir.CurrentMTU))
+	if link.CurrentMTU > 0 {
+		parts = append(parts, fmt.Sprintf("MTU %d", link.CurrentMTU))
 	}
-	if dir.SentPackets > 10 && dir.LostPackets > 0 {
-		pct := float64(dir.LostPackets) * 100 / float64(dir.SentPackets)
+	switch {
+	case link.LossPermille > 0:
+		parts = append(parts, tx.ConnMonitorLossFmt(fmt.Sprintf("%.1f", float64(link.LossPermille)/10)))
+	case link.SentPackets > 10 && link.LostPackets > 0:
+		pct := float64(link.LostPackets) * 100 / float64(link.SentPackets)
 		parts = append(parts, tx.ConnMonitorLossFmt(fmt.Sprintf("%.1f", pct)))
 	}
-	if dir.Connected && !strings.EqualFold(dir.PathKind, "relay") && strings.TrimSpace(dir.RelayNode) != "" {
-		tr := strings.ToLower(strings.TrimSpace(dir.Transport))
-		switch tr {
-		case "p2p":
-			parts = append(parts, tx.ConnMonitorStandbyRelayFmt(dir.RelayNode))
-		case "tailscale":
-			parts = append(parts, tx.ConnMonitorStandbyDERPFmt(dir.RelayNode))
-		}
+	if link.Connected && !kit.IsRelayPath(link.PathKind) && strings.TrimSpace(link.RelayNode) != "" {
+		parts = append(parts, tx.ConnMonitorStandbyRelayFmt(link.RelayNode))
 	}
 	return parts
-}
-
-func connPeerTechItems(tx locales.Messages, peer kongrpc.MeshPeerLinkStats, sharedBidi bool) []string {
-	items := connDirTechItems(tx, peer.Outbound)
-	if sharedBidi {
-		return items
-	}
-	seen := make(map[string]bool, len(items))
-	for _, it := range items {
-		seen[it] = true
-	}
-	for _, it := range connDirTechItems(tx, peer.Inbound) {
-		if !seen[it] {
-			seen[it] = true
-			items = append(items, it)
-		}
-	}
-	return items
 }
 
 func formatMediaMetaSummary(ml MediaLinkInfo) string {

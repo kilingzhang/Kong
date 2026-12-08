@@ -28,7 +28,7 @@ type pkgRole struct {
 }
 
 var foundationAllowedEdges = map[string]map[string]bool{
-	"internal/aiprovider":        {"internal/kongproto": true},
+	"internal/aiprovider":          {"internal/kongproto": true},
 	"internal/agentproto":          {"internal/kongproto": true, "internal/resourcediag": true},
 	"internal/citation":            {"internal/promptref": true},
 	"internal/pixelart":            {"internal/cosmos": true},
@@ -39,7 +39,7 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/transport/remotertp": {"internal/kongproto": true},
 	"internal/transport/portfwd":   {"internal/kongproto": true},
 	"internal/transport/netproxy":  {"internal/kongproto": true},
-	"internal/transport/meshconn":  {"internal/kongproto": true, "internal/pathfmt": true, "internal/irohp2p": true, "internal/transport/p2p": true, "internal/transport/netproxy": true},
+	"internal/transport/meshconn":  {"internal/kongproto": true, "internal/pathfmt": true, "internal/irohp2p": true, "internal/transport/p2p": true, "internal/transport/netproxy": true, "internal/transport/sshtunnel": true},
 	"internal/transport/sshtunnel": {"internal/transport/sshagent": true, "internal/transport/sshaskpass": true},
 	"internal/creation":            {"internal/archlint": true, "internal/creation": true, "internal/kongproto": true, "internal/workshopslot": true},
 	"internal/remoteview":          {"internal/remoteview/mfdec": true},
@@ -52,16 +52,16 @@ var foundationZeroLeaves = map[string]bool{
 }
 
 var foundationUIPkgs = map[string]bool{
-	"internal/cosmos":       true,
-	"internal/imageeditor":  true,
-	"internal/labelmotion":  true,
-	"internal/pixelart":     true,
-	"internal/previewfmt":   true,
+	"internal/cosmos":           true,
+	"internal/imageeditor":      true,
+	"internal/labelmotion":      true,
+	"internal/pixelart":         true,
+	"internal/previewfmt":       true,
 	"internal/remoteview":       true,
 	"internal/remoteview/mfdec": true,
-	"internal/testpreview":  true,
-	"internal/windowchrome": true,
-	"internal/workbench":    true,
+	"internal/testpreview":      true,
+	"internal/windowchrome":     true,
+	"internal/workbench":        true,
 }
 
 var foundationInfraPkgs = map[string]bool{
@@ -93,14 +93,14 @@ var foundationInfraPkgs = map[string]bool{
 }
 
 var domainPkgs = map[string]bool{
-	"internal/agentsvc":        true,
-	"internal/devicesvc":       true,
+	"internal/agentsvc":             true,
+	"internal/devicesvc":            true,
 	"internal/remotehost":           true,
 	"internal/remotehost/linuxhost": true,
 	"internal/remotehost/winhost":   true,
-	"internal/termsvc":         true,
-	"internal/usagesvc":        true,
-	"internal/usagesvc/limits": true,
+	"internal/termsvc":              true,
+	"internal/usagesvc":             true,
+	"internal/usagesvc/limits":      true,
 }
 
 var driverPkgs = map[string]bool{

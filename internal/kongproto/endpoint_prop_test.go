@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 
@@ -65,244 +64,70 @@ func TestProp_UnixEndpointRoundTrip(t *testing.T) {
 	})
 }
 
-// Host IDs ("hostid:" + 32 hex) and Iroh endpoint IDs (64 hex) map to p2p://
-// and relay:// endpoints and back without loss, whatever case or padding the
-// caller used, and the two identifier kinds are never confused.
-func TestProp_P2PAndRelayEndpointRoundTrip(t *testing.T) {
+// A device key maps to its p2p:// endpoint and back without loss, whatever
+// case or padding the caller used, and nothing but a device key is accepted
+// as one: a host id, a short id or a path never names a device.
+func TestProp_DeviceEndpointRoundTrip(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		hostHex := propHexGen(32).Draw(t, "hostHex")
-		hostID := "hostid:" + hostHex
+		key := propMixedCaseHexGen(64).Draw(t, "key")
+		want := strings.ToLower(key)
 		pad := propPadGen().Draw(t, "pad")
 		slash := rapid.SampledFrom([]string{"", "/", "//"}).Draw(t, "slash")
 
-		for _, form := range []string{hostID, hostHex} {
-			p2p := FormatP2PEndpoint(pad + form + pad)
-			if p2p != "p2p://"+hostHex {
-				t.Fatalf("FormatP2PEndpoint(%q) = %q", form, p2p)
-			}
-			irohID, legacy, ok := ParseP2PTarget(pad + p2p + slash + pad)
-			if !ok || irohID != "" || legacy != hostID {
-				t.Fatalf("ParseP2PTarget(%q) = (%q, %q, %v), want legacy %q", p2p, irohID, legacy, ok, hostID)
-			}
-			if got, ok := ParseP2PEndpoint(p2p); !ok || got != hostID {
-				t.Fatalf("ParseP2PEndpoint(%q) = (%q, %v)", p2p, got, ok)
-			}
-			relay := FormatRelayEndpoint(pad + form + pad)
-			if got, ok := ParseRelayEndpoint(pad + relay + slash + pad); !ok || got != hostID {
-				t.Fatalf("ParseRelayEndpoint(%q) = (%q, %v), want %q", relay, got, ok, hostID)
-			}
-			if _, ok := ParseRelayEndpoint(p2p); ok {
-				t.Fatalf("ParseRelayEndpoint accepted the p2p endpoint %q", p2p)
-			}
-			if _, ok := ParseP2PEndpoint(relay); ok {
-				t.Fatalf("ParseP2PEndpoint accepted the relay endpoint %q", relay)
-			}
+		ep := FormatIrohP2PEndpoint(pad + key + pad)
+		if ep != "p2p://"+want {
+			t.Fatalf("FormatIrohP2PEndpoint(%q) = %q", key, ep)
+		}
+		if got, ok := ParseP2PEndpoint(pad + ep + slash + pad); !ok || got != want {
+			t.Fatalf("ParseP2PEndpoint(%q) = (%q, %v), want %q", ep, got, ok, want)
+		}
+		if err := ValidateRemoteEndpoint(ep); err != nil {
+			t.Fatalf("ValidateRemoteEndpoint(%q): %v", ep, err)
 		}
 
-		iroh := propMixedCaseHexGen(64).Draw(t, "iroh")
-		want := strings.ToLower(iroh)
-		for _, ep := range []string{FormatIrohP2PEndpoint(pad + iroh + pad), FormatP2PEndpoint(pad + iroh + pad)} {
-			if ep != "p2p://"+want {
-				t.Fatalf("formatting Iroh id %q gave %q", iroh, ep)
+		hostHex := propHexGen(32).Draw(t, "hostHex")
+		for _, bad := range []string{
+			"p2p://hostid:" + hostHex, "p2p://" + hostHex, "p2p://" + want + "/x", "p2p://" + want[:63],
+			"https://10.0.0.8:8421", "relay://" + want, "ssh://" + want, "",
+		} {
+			if got, ok := ParseP2PEndpoint(bad); ok {
+				t.Fatalf("ParseP2PEndpoint(%q) accepted %q", bad, got)
 			}
-			irohID, legacy, ok := ParseP2PTarget(ep + slash)
-			if !ok || irohID != want || legacy != "" {
-				t.Fatalf("ParseP2PTarget(%q) = (%q, %q, %v), want Iroh id %q", ep, irohID, legacy, ok, want)
+			if ValidateRemoteEndpoint(bad) == nil {
+				t.Fatalf("ValidateRemoteEndpoint accepted %q", bad)
 			}
 		}
-		if FormatIrohP2PEndpoint(hostID) != "" || FormatIrohP2PEndpoint(hostHex) != "" {
-			t.Fatalf("FormatIrohP2PEndpoint accepted the host id %q", hostID)
+		if FormatIrohP2PEndpoint("hostid:"+hostHex) != "" || FormatIrohP2PEndpoint(hostHex) != "" {
+			t.Fatalf("FormatIrohP2PEndpoint accepted the host id %q", hostHex)
 		}
 	})
 }
 
-type propEndpointParts struct {
-	scheme   string
-	userinfo string
-	host     string
-	port     string
-	path     string
-	query    string
-	fragment string
-}
-
-func (p propEndpointParts) String() string {
-	var b strings.Builder
-	b.WriteString(p.scheme + "://")
-	if p.userinfo != "" {
-		b.WriteString(p.userinfo + "@")
-	}
-	b.WriteString(p.host)
-	if p.port != "" {
-		b.WriteString(":" + p.port)
-	}
-	b.WriteString(p.path)
-	if p.query != "" {
-		b.WriteString("?" + p.query)
-	}
-	if p.fragment != "" {
-		b.WriteString("#" + p.fragment)
-	}
-	return b.String()
-}
-
-// A network endpoint is accepted exactly when it is a bare origin on one of
-// the five supported schemes: no credentials, no path beyond "/", no query and
-// no fragment. Whatever is accepted is reported as encrypted only for TLS
-// schemes, so a plaintext address can never be shown or treated as secure.
-func TestProp_RemoteEndpointValidationAndEncryption(t *testing.T) {
-	rapid.Check(t, func(t *rapid.T) {
-		parts := propEndpointParts{
-			scheme:   rapid.SampledFrom([]string{"https", "wss", "http", "ws", "tcp", "https", "ftp", "file", "ssh", "unix", "javascript"}).Draw(t, "scheme"),
-			userinfo: rapid.SampledFrom([]string{"", "", "", "user", "user:pw", "trusted.example"}).Draw(t, "userinfo"),
-			host:     propHostGen().Draw(t, "host"),
-			port:     rapid.SampledFrom([]string{"", "443", "8421", "80"}).Draw(t, "port"),
-			path:     rapid.SampledFrom([]string{"", "", "/", "/api", "/a/b", "//"}).Draw(t, "path"),
-			query:    rapid.SampledFrom([]string{"", "", "", "token=1", "x"}).Draw(t, "query"),
-			fragment: rapid.SampledFrom([]string{"", "", "", "frag"}).Draw(t, "fragment"),
-		}
-		endpoint := parts.String()
-		supported := slices.Contains([]string{"https", "wss", "http", "ws", "tcp"}, parts.scheme)
-		wantValid := supported && parts.userinfo == "" && (parts.path == "" || parts.path == "/") &&
-			parts.query == "" && parts.fragment == ""
-		err := ValidateRemoteEndpoint(endpoint)
-		if (err == nil) != wantValid {
-			t.Fatalf("ValidateRemoteEndpoint(%q) = %v, want valid=%v", endpoint, err, wantValid)
-		}
-		if err != nil {
-			return
-		}
-		wantEncrypted := parts.scheme == "https" || parts.scheme == "wss"
-		for _, form := range []string{endpoint, strings.ToUpper(parts.scheme) + endpoint[len(parts.scheme):], " " + endpoint + "\n"} {
-			if got := EndpointCarriesEncryption(form); got != wantEncrypted {
-				t.Fatalf("EndpointCarriesEncryption(%q) = %v, want %v", form, got, wantEncrypted)
-			}
-		}
-		u, pErr := url.Parse(endpoint)
-		if pErr != nil || u.User != nil || u.Hostname() == "" {
-			t.Fatalf("accepted endpoint %q does not parse as a plain origin: %v", endpoint, pErr)
-		}
-	})
-}
-
-// No string is reported as encrypted unless it names an encrypted transport.
-func FuzzEndpointClassification(f *testing.F) {
+// Whatever string is parsed, a device endpoint yields exactly the 64 hex
+// digits it names and formats back to the same canonical endpoint.
+func FuzzParseDeviceEndpoint(f *testing.F) {
 	for _, seed := range []string{
-		"https://10.0.0.8:8421", "wss://mac.tail.ts.net", "http://10.0.0.8", "ws://x", "tcp://1.2.3.4:5",
-		"p2p://hostid:0123456789abcdef", "relay://hostid:abc", "unix:///tmp/kong.sock", "ssh://host",
-		"https://user@evil.example", "https://a.example/path?x#y", " HTTPS://A ", "p2p://", "relay:// x", "\x00", "",
+		"p2p://" + strings.Repeat("ab", 32), " P2P://x ", "p2p://hostid:0123456789abcdef", "relay://hostid:abc",
+		"unix:///tmp/kong.sock", "ssh://host", "https://a.example", "p2p://", "p2p:// x", "\x00", "",
 	} {
 		f.Add(seed)
 	}
-	encrypted := []string{"wss://", "https://", "p2p://", "relay://", "ssh://", "unix://", "tailscale://", "tsnet://"}
-	transports := []string{"local", "ssh", "p2p", "relay", "tailscale", "https", "lan", "tcp"}
+	key := regexp.MustCompile(`^[0-9a-f]{64}$`)
 	f.Fuzz(func(t *testing.T, endpoint string) {
-		lower := strings.ToLower(strings.TrimSpace(endpoint))
-		hasEncryptedScheme := slices.ContainsFunc(encrypted, func(prefix string) bool { return strings.HasPrefix(lower, prefix) })
-		if got := EndpointCarriesEncryption(endpoint); got != hasEncryptedScheme {
-			t.Fatalf("EndpointCarriesEncryption(%q) = %v", endpoint, got)
-		}
-		transport := TransportForEndpoint(endpoint)
-		if !slices.Contains(transports, transport) {
-			t.Fatalf("TransportForEndpoint(%q) = %q, not a known transport", endpoint, transport)
-		}
-		if got := NormalizeTransportSelections([]string{transport}); len(got) != 1 || got[0] != transport {
-			t.Fatalf("transport %q of %q is not a selectable transport: %v", transport, endpoint, got)
-		}
-		if ValidateRemoteEndpoint(endpoint) == nil {
-			_, _, isP2P := ParseP2PTarget(endpoint)
-			_, isRelay := ParseRelayEndpoint(endpoint)
-			if !isP2P && !isRelay {
-				if u, err := url.Parse(endpoint); err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Hostname() == "" {
-					t.Fatalf("accepted endpoint %q is not a bare origin", endpoint)
-				}
+		got, ok := ParseP2PEndpoint(endpoint)
+		if !ok {
+			if got != "" {
+				t.Fatalf("rejected endpoint %q still returned %q", endpoint, got)
 			}
+			return
 		}
-		_ = SortEndpointsByPreference([]string{endpoint, "https://10.0.0.1"})
-	})
-}
-
-// SortEndpointsByPreference keeps every distinct non-empty endpoint exactly
-// once, orders them by transport rank, keeps the caller's order inside one
-// rank, and is idempotent.
-func TestProp_SortEndpointsByPreferenceIsStablePermutation(t *testing.T) {
-	endpointGen := rapid.OneOf(
-		rapid.Custom(func(t *rapid.T) string {
-			scheme := rapid.SampledFrom([]string{"https", "wss", "tcp", "http"}).Draw(t, "scheme")
-			return scheme + "://" + propHostGen().Draw(t, "host") + ":8421"
-		}),
-		rapid.Map(propHexGen(8), func(h string) string { return "p2p://hostid:" + h }),
-		rapid.Map(propHexGen(8), func(h string) string { return "relay://hostid:" + h }),
-		rapid.SampledFrom([]string{"unix:///tmp/kong.sock", "ssh://build-box", "", "  ", "tailnet://node"}),
-	)
-	rapid.Check(t, func(t *rapid.T) {
-		raw := rapid.SliceOfN(endpointGen, 0, 12).Draw(t, "endpoints")
-		padded := make([]string, len(raw))
-		for i, ep := range raw {
-			padded[i] = propPadGen().Draw(t, "pad") + ep
+		if !key.MatchString(got) {
+			t.Fatalf("ParseP2PEndpoint(%q) = %q is not a device key", endpoint, got)
 		}
-		got := SortEndpointsByPreference(padded)
-
-		var want []string
-		for _, ep := range raw {
-			ep = strings.TrimSpace(ep)
-			if ep != "" && !slices.Contains(want, ep) {
-				want = append(want, ep)
-			}
-		}
-		rank := func(ep string) int {
-			return slices.Index([]string{"local", "lan", "tailscale", "p2p", "https", "tcp", "relay", "ssh"}, TransportForEndpoint(ep))
-		}
-		sort.SliceStable(want, func(i, j int) bool { return rank(want[i]) < rank(want[j]) })
-		if !slices.Equal(got, want) {
-			t.Fatalf("SortEndpointsByPreference(%q)\n got  %q\n want %q", padded, got, want)
-		}
-		if again := SortEndpointsByPreference(got); !slices.Equal(again, got) {
-			t.Fatalf("sorting twice changed the order: %q -> %q", got, again)
-		}
-		selected := EndpointsForTransports(got, []string{"lan", "p2p"})
-		for _, ep := range selected {
-			if tr := TransportForEndpoint(ep); tr != "lan" && tr != "p2p" {
-				t.Fatalf("EndpointsForTransports returned %q (%s) outside the selection", ep, tr)
-			}
-		}
-		if len(EndpointsForTransports(got, nil)) != 0 {
-			t.Fatal("an empty transport selection must select nothing")
+		if FormatIrohP2PEndpoint(got) != "p2p://"+got {
+			t.Fatalf("device key %q does not format back", got)
 		}
 	})
-}
-
-// Domain: every string accepted as a transport selection, in every casing and
-// padding the settings UI and stored profiles use (8 names x 4 spellings), plus
-// the names TransportForEndpoint can return. Selection and classification use
-// one vocabulary, and normalising is idempotent and order preserving.
-func TestProof_TransportVocabularyIsClosed(t *testing.T) {
-	names := []string{"lan", "tailscale", "p2p", "relay", "ssh", "https", "tcp", "local"}
-	var spelled []string
-	for _, name := range names {
-		spelled = append(spelled, name, strings.ToUpper(name), " "+name+" ", strings.ToUpper(name[:1])+name[1:])
-	}
-	got := NormalizeTransportSelections(spelled)
-	if !slices.Equal(got, names) {
-		t.Fatalf("NormalizeTransportSelections(%q) = %q, want %q", spelled, got, names)
-	}
-	if again := NormalizeTransportSelections(got); !slices.Equal(again, got) {
-		t.Fatalf("normalising twice changed the selection: %q", again)
-	}
-	if out := NormalizeTransportSelections([]string{"", "wifi", "tailnet", "http", "icloud"}); len(out) != 0 {
-		t.Fatalf("unknown transports survived normalisation: %q", out)
-	}
-	ranks := map[int]string{}
-	for _, name := range names {
-		r := transportPreferenceRank(name)
-		if other, dup := ranks[r]; dup || r < 0 || r > 7 {
-			t.Fatalf("transport %q has rank %d shared with %q or out of range", name, r, other)
-		}
-		ranks[r] = name
-	}
-	if transportPreferenceRank("wifi") != 8 {
-		t.Fatal("unknown transports must rank after every known one")
-	}
 }
 
 // A pairing proof names its device key only for the purpose and challenge it
@@ -386,45 +211,6 @@ func FuzzParsePairingDeviceHeader(f *testing.F) {
 			t.Fatalf("header %q re-encodes to %q", value, proof.HeaderValue())
 		}
 		_ = proof.VerifiedKey(PairingProofConnection, "challenge")
-	})
-}
-
-// A TLS fingerprint normalises to "sha256:" plus 64 lowercase hex digits or is
-// rejected; normalising is idempotent and ignores case and padding.
-func TestProp_TLSFingerprintNormalization(t *testing.T) {
-	canonical := regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	rapid.Check(t, func(t *rapid.T) {
-		raw := rapid.OneOf(
-			rapid.Map(propMixedCaseHexGen(64), func(h string) string { return "sha256:" + h }),
-			rapid.Map(propMixedCaseHexGen(64), func(h string) string { return "SHA256:" + h }),
-			rapid.Map(propMixedCaseHexGen(63), func(h string) string { return "sha256:" + h }),
-			rapid.Map(propMixedCaseHexGen(64), func(h string) string { return "sha1:" + h }),
-			rapid.Map(propMixedCaseHexGen(64), func(h string) string { return h }),
-			rapid.StringN(0, 80, -1),
-		).Draw(t, "raw")
-		padded := propPadGen().Draw(t, "pad") + raw + propPadGen().Draw(t, "pad")
-		got, ok := NormalizeTLSFingerprint(padded)
-		if !ok {
-			if got != "" {
-				t.Fatalf("rejected fingerprint %q still returned %q", padded, got)
-			}
-			return
-		}
-		if got == "" {
-			if strings.TrimSpace(padded) != "" {
-				t.Fatalf("non-empty fingerprint %q normalised to empty", padded)
-			}
-			return
-		}
-		if !canonical.MatchString(got) {
-			t.Fatalf("NormalizeTLSFingerprint(%q) = %q is not canonical", padded, got)
-		}
-		if !strings.EqualFold(got, strings.TrimSpace(padded)) {
-			t.Fatalf("NormalizeTLSFingerprint(%q) = %q changed more than case and padding", padded, got)
-		}
-		if again, ok := NormalizeTLSFingerprint(got); !ok || again != got {
-			t.Fatalf("normalising %q twice gave (%q, %v)", got, again, ok)
-		}
 	})
 }
 

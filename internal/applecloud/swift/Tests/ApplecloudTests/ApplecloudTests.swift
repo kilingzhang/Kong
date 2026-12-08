@@ -8,7 +8,6 @@ final class ApplecloudTests: XCTestCase {
             hostID: hostID,
             nodeCardJSON: #"{"version":1,"host_id":"\#(hostID)","label":"\#(label)"}"#,
             accessToken: "tok-\(hostID)",
-            relaySecret: "",
             updatedAtMs: updatedAtMs
         )
     }
@@ -162,7 +161,6 @@ final class ApplecloudTests: XCTestCase {
             hostID: "hostid:mac-studio",
             nodeCardJSON: #"{"version":1,"host_id":"hostid:mac-studio","label":"Mac Studio"}"#,
             accessToken: "secret-bearer-token",
-            relaySecret: "kong-relay://example:8443",
             updatedAtMs: 1700000000123
         )
         rec["payload"] = try JSONEncoder().encode(item) as CKRecordValue
@@ -171,7 +169,6 @@ final class ApplecloudTests: XCTestCase {
         XCTAssertNotNil(decoded)
         XCTAssertEqual(decoded?.hostID, "hostid:mac-studio")
         XCTAssertEqual(decoded?.accessToken, "secret-bearer-token")
-        XCTAssertEqual(decoded?.relaySecret, "kong-relay://example:8443")
         XCTAssertEqual(decoded?.updatedAtMs, 1700000000123)
     }
 

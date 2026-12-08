@@ -10,11 +10,9 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/client/cloudmesh"
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
-	"kong/internal/transport/meshconn"
 	"kong/internal/transport/sshaskpass"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/remotedesktop"
@@ -44,36 +42,14 @@ func (h *remoteDesktopHost) HostConnSnapshot(hostID string) (remotedesktop.HostC
 		return remotedesktop.HostConnInfo{}, false
 	}
 	return remotedesktop.HostConnInfo{
-		ActiveEndpoint: conn.ActiveEndpoint,
-		IrohPathKind:   conn.IrohPathKind,
-		Connected:      conn.Connected,
-		Connecting:     conn.Connecting,
+		LinkPath:   conn.LinkPath,
+		Connected:  conn.Connected,
+		Connecting: conn.Connecting,
 	}, true
 }
 
 func (h *remoteDesktopHost) ClientLabelLookup() func(context.Context) string {
 	return h.a.gwMgr().RemoteClientLabelLookup()
-}
-
-func (h *remoteDesktopHost) LocalNetSnapshot() meshconn.LocalNetSnapshot {
-	if h.a != nil && !h.a.wsCtrl().IsDesktopPlatform() {
-		if svc := h.a.cloudMesh().EnsureService(); svc != nil {
-			if np, ok := svc.(cloudmesh.NetSnapshotProvider); ok {
-				ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-				st, err := np.CurrentNetwork(ctx)
-				cancel()
-				if err == nil {
-					return meshconn.LocalNetSnapshot{
-						HasAnyNetwork:  st.HasAnyNetwork,
-						HasLAN:         st.HasLAN,
-						TailscaleReady: st.TailscaleReady,
-						PathSignature:  st.PathSignature,
-					}
-				}
-			}
-		}
-	}
-	return meshconn.DetectLocalNetSnapshot()
 }
 
 func (h *remoteDesktopHost) FetchICloudPeerHosts(ctx context.Context) {
@@ -82,10 +58,6 @@ func (h *remoteDesktopHost) FetchICloudPeerHosts(ctx context.Context) {
 
 func (h *remoteDesktopHost) AskpassHandlerForHost(hostID, label string) sshaskpass.PromptHandler {
 	return h.a.subsystems.devices.SSHPrompts.HandlerForHost(hostID, label)
-}
-
-func (h *remoteDesktopHost) P2PDialFor(rec kongproto.HostRecord, ep string) func(context.Context) (meshconn.P2PDialResult, error) {
-	return h.a.gwMgr().HostTransportDialer(rec, ep)
 }
 
 func (h *remoteDesktopHost) IngressHostSnapshot() remotedesktop.IngressHostSnapshot {
@@ -101,7 +73,6 @@ func (h *remoteDesktopHost) IngressHostSnapshot() remotedesktop.IngressHostSnaps
 		ServerHostID:   strings.TrimSpace(h.a.server.Status.HostID),
 		ServerLabel:    kit.FirstDisplayHostLabel(h.a.server.Status.HostLabel),
 		ServerNodeCard: h.a.server.Status.NodeCard,
-		ServerTLSFP:    h.a.server.Status.Network.TLSFingerprint,
 		ServerIrohURL:  h.a.server.Status.Network.IrohRelayURL,
 	}
 }
@@ -120,11 +91,9 @@ func (h *remoteDesktopHost) HostEnrichmentSnapshot() remotedesktop.HostEnrichmen
 			HostID:          e.HostID,
 			Label:           kit.FirstDisplayHostLabel(e.Label),
 			Endpoints:       e.Endpoints,
-			TLSFingerprint:  e.TLSFingerprint,
 			IrohRelayURL:    e.IrohRelayURL,
 			IrohDirectAddrs: e.IrohDirectAddrs,
 			Token:           e.Token,
-			RelayURL:        e.RelayURL,
 			Card:            e.Card,
 		}
 	}
@@ -146,12 +115,6 @@ func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
 		if (rec.HostID != "" && strings.EqualFold(cur.HostID, rec.HostID)) ||
 			(rec.ID != "" && strings.EqualFold(cur.ID, rec.ID)) {
 			cur.Token = strings.TrimSpace(rec.Token)
-			if strings.TrimSpace(cur.RelayURL) == "" && strings.TrimSpace(rec.RelayURL) != "" {
-				cur.RelayURL = strings.TrimSpace(rec.RelayURL)
-			}
-			if strings.TrimSpace(cur.TLSFingerprint) == "" && strings.TrimSpace(rec.TLSFingerprint) != "" {
-				cur.TLSFingerprint = strings.TrimSpace(rec.TLSFingerprint)
-			}
 		}
 	}
 	h.a.gw.Mu.Unlock()
@@ -164,13 +127,11 @@ func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
 				HostID:          strings.TrimSpace(rec.HostID),
 				Label:           kit.HostRecordDisplayLabel(rec),
 				Endpoints:       slices.Clone(rec.Endpoints),
-				TLSFingerprint:  strings.TrimSpace(rec.TLSFingerprint),
 				IrohRelayURL:    strings.TrimSpace(rec.IrohRelayURL),
 				IrohDirectAddrs: slices.Clone(rec.IrohDirectAddrs),
 				Card:            rec.Card,
 				Source:          kit.FirstNonEmptyString(strings.TrimSpace(rec.Source), "paired"),
 				Token:           strings.TrimSpace(rec.Token),
-				RelayURL:        strings.TrimSpace(rec.RelayURL),
 			})
 		}
 		return
@@ -178,8 +139,6 @@ func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
 	if gw := h.a.gateway(); gw != nil {
 		saveRec := rec
 		saveRec.Token = strings.TrimSpace(rec.Token)
-		saveRec.RelayURL = strings.TrimSpace(rec.RelayURL)
-		saveRec.TLSFingerprint = strings.TrimSpace(rec.TLSFingerprint)
 		mgr := h.a.gwMgr()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)

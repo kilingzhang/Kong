@@ -704,7 +704,7 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	meshconn.SetIrohStreamPriorityFromContext(r.Context(), meshconn.IrohStreamPriorityInteractive)
+	meshconn.SetRequestLane(r.Context(), kongproto.LaneInteractive)
 	ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
 		AllowedSubprotocols: []string{kongproto.RemoteHostProtocol},
 		AllowedOrigins:      s.cfg.WebSocketOriginPatterns,
@@ -729,7 +729,7 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 	initialRTTMs := int64(0)
 	initialBitrate := 0
 	if wantIrohRTP && kongproto.RemoteHostCodec(cfg.Codec).IsVideo() {
-		if hub := meshconn.IrohDatagramHubFromContext(r.Context()); hub != nil {
+		if hub := meshconn.RequestDatagrams(r.Context()); hub != nil {
 			if maxPayload := hub.MaxPayloadSize(); maxPayload >= remotertp.RemoteHostRTPMinDatagramMTU {
 				if pi, ok := hub.PathInfo(); ok {
 					initialRelay = pi.PathKind == "relay"

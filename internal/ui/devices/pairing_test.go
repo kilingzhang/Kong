@@ -22,7 +22,10 @@ func TestMobilePairingCodeWaitsForLocalGatewayStore(t *testing.T) {
 	h := &mobilePairingTestHost{fakeHost: newFakeHost(), t: t}
 	h.desktop = false
 	code, err := kongrpc.EncodePairingCode(kongproto.PairingBundle{
-		Version: 2, HostID: "host-1", Label: "Mac", Endpoints: []string{"https://127.0.0.1:8421"},
+		Version: 2, HostID: "host-1", Label: "Mac",
+		Card: &kongproto.NodeCard{HostID: "host-1", Label: "Mac", Channels: kongproto.NodeChannelManifest{
+			P2P: kongproto.P2PChannelInfo{EndpointID: strings.Repeat("ab", 32)},
+		}},
 		Token: strings.Repeat("a", 64),
 	})
 	if err != nil {

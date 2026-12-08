@@ -72,7 +72,6 @@ func (r *Controller) startRemoteDesktopHostSession(rec kongproto.HostRecord, inS
 	if st.recordID == "" {
 		st.recordID = st.hostID
 	}
-	st.connMeta.tlsFingerprint = rec.TLSFingerprint
 	st.label = remoteDesktopRecordDisplayLabel(rec)
 	st.endpoints = append([]string(nil), rec.Endpoints...)
 	st.phase = remoteDesktopConnecting
@@ -263,11 +262,9 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 		PrimaryEndpoint: primaryEndpoint,
 		StateDir:        stateDir,
 		AllowSSH:        r.host.IsDesktopPlatform(),
-		LocalNet:        r.host.LocalNetSnapshot(),
 		ClientLabel:     clientLabel(ctx),
 		PairingDevice:   device,
 		AskpassHandler:  r.host.AskpassHandlerForHost(rec.ID, remoteDesktopRecordDisplayLabel(rec)),
-		P2PDialFor:      r.host.P2PDialFor,
 	})
 	if errors.Is(err, errRemoteDesktopNoEncryptedRoute) {
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {

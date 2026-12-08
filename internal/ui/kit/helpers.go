@@ -31,69 +31,40 @@ const (
 	ServerErrScopeClient    = kongproto.ServerErrScopeClient
 )
 
+// TransportBadgeText names the path a connection runs on: a device link's
+// path ("direct", "tailnet", "relay"), "ssh", or "local". An unknown or empty
+// kind has no name.
 func TransportBadgeText(tx locales.Messages, kind string) string {
-	switch kind {
-	case "lan":
-		return tx.RemoteTransportLAN()
-	case "p2p":
-		return tx.RemoteTransportP2P()
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "direct":
+		return tx.RemoteTransportDirect()
+	case "tailnet":
+		return "Tailscale"
 	case "relay":
 		return tx.RemoteTransportRelay()
-	case "tailscale":
-		return "Tailscale"
 	case "ssh":
 		return "SSH"
-	case "https":
-		return "HTTPS"
 	case "local":
 		return tx.HostLocalLabel()
 	default:
-		return "TCP"
+		return ""
 	}
 }
 
-// TransportPathBadge returns the user-facing path label and whether the active
-// path currently traverses a relay or DERP server.
-func TransportPathBadge(tx locales.Messages, transport, irohPathKind, tsRelay, tsDirectAddr string, connected bool) (label string, isRelay bool) {
-	return TransportPathBadgeWithSubnet(tx, transport, irohPathKind, tsRelay, tsDirectAddr, connected, false)
-}
-
-// TransportPathBadgeWithSubnet additionally marks tailnet connections that
-// reach a private address through a subnet router.
-func TransportPathBadgeWithSubnet(tx locales.Messages, transport, irohPathKind, tsRelay, tsDirectAddr string, connected, subnetRouted bool) (label string, isRelay bool) {
-	tr := strings.ToLower(strings.TrimSpace(transport))
-	pk := strings.ToLower(strings.TrimSpace(irohPathKind))
-	relay := strings.TrimSpace(tsRelay)
-	direct := strings.TrimSpace(tsDirectAddr)
-	switch tr {
-	case "lan":
-		return tx.RemoteTransportLANDirect(), false
-	case "p2p":
-		if connected && pk == "relay" {
-			return tx.RemoteTransportP2PRelay(), true
-		}
-		return tx.RemoteTransportP2PDirect(), false
-	case "tailscale":
-		if subnetRouted {
-			if connected && direct == "" && relay != "" {
-				return tx.RemoteTransportTailscaleSubnetDERPFmt(relay), true
-			}
-			return tx.RemoteTransportTailscaleSubnet(), false
-		}
-		if connected && direct == "" && relay != "" {
-			return tx.RemoteTransportTailscaleDERPFmt(relay), true
-		}
-		if connected && direct != "" {
-			return tx.RemoteTransportTailscaleDirect(), false
-		}
-		return "Tailscale", false
-	case "relay":
-		return tx.RemoteTransportRelay(), true
-	case "ssh":
-		return "SSH", false
+// IsLinkPath reports whether kind is a path of a device link, as opposed to
+// an SSH or local connection.
+func IsLinkPath(kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "direct", "tailnet", "relay":
+		return true
 	default:
-		return TransportBadgeText(tx, transport), false
+		return false
 	}
+}
+
+// IsRelayPath reports whether a link path runs through a relay server.
+func IsRelayPath(kind string) bool {
+	return strings.EqualFold(strings.TrimSpace(kind), "relay")
 }
 
 // FormatBytesIEC formats a cumulative byte count using compact units.

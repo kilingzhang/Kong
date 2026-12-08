@@ -24,7 +24,6 @@ import (
 type (
 	meshNodeState             = gateway.MeshNodeState
 	hostPresenceView          = gateway.HostPresenceView
-	endpointRouteState        = gateway.EndpointRouteState
 	meshNodeProviderSnapshots = gateway.MeshNodeProviderSnapshots
 )
 

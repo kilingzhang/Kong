@@ -1,8 +1,8 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
+	chat "kong/internal/ui/chat"
 	"math"
 	"slices"
 	"strings"
@@ -66,8 +66,8 @@ func (h *cloudMeshHost) NotifyNetworkPathChanged() {
 	h.a.gwMgr().NotifyNetworkPathChanged()
 	h.a.remoteDesktop().NotifyNetworkOrHostReady("")
 }
-func (h *cloudMeshHost) UpdateMobileConnectorFromBootstrapStore() {
-	h.a.gwMgr().UpdateMobileConnectorFromBootstrapStore()
+func (h *cloudMeshHost) UpdateMobileIngressFromBootstrapStore() {
+	h.a.gwMgr().UpdateMobileIngressFromBootstrapStore()
 }
 func (h *cloudMeshHost) TriggerMobileAutoConnectIfNeeded() {
 	h.a.gwMgr().TriggerMobileAutoConnectIfNeeded()
@@ -859,7 +859,9 @@ func (h *worktreeHost) ActivateOrOpenTerminalByID(terminalID string) {
 		h.a.invalidateAllWindows()
 	}
 }
-func (h *worktreeHost) ArchiveSession(sessionID string) { h.a.chatCtrl().AgentArchiveSession(sessionID) }
+func (h *worktreeHost) ArchiveSession(sessionID string) {
+	h.a.chatCtrl().AgentArchiveSession(sessionID)
+}
 func (h *worktreeHost) ArchiveSessions(sessionIDs []string) {
 	h.a.chatCtrl().AgentArchiveSessions(sessionIDs)
 }

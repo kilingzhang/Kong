@@ -701,65 +701,6 @@ func (s *Server) AgentService() *agentsvc.Service {
 	return s.agent
 }
 
-type plannedHostEndpoint struct {
-	channel  string
-	endpoint string
-}
-
-func (s *Server) localNetSnapshotForDial() meshconn.LocalNetSnapshot {
-	if s != nil && s.transports.peerHub != nil {
-		s.transports.peerHub.mu.RLock()
-		fn := s.transports.peerHub.localNetFn
-		s.transports.peerHub.mu.RUnlock()
-		if fn != nil {
-			return fn(context.Background())
-		}
-	}
-	snap := meshconn.DetectLocalNetSnapshot()
-	if s != nil && s.tailnetReady() {
-		snap.TailscaleReady = true
-		snap.HasAnyNetwork = true
-	}
-	return snap
-}
-
-func planRemoteAgentHostEndpoints(rec kongproto.HostRecord, snap meshconn.LocalNetSnapshot) ([]plannedHostEndpoint, error) {
-	plan := meshconn.BuildHostDialPlan(dialInputFromHostRecord(rec), snap, "")
-	var out []plannedHostEndpoint
-	seen := make(map[string]bool)
-	for _, cand := range plan.Candidates {
-		for _, rawEP := range cand.Endpoints {
-			ep := strings.TrimSpace(rawEP)
-			if ep == "" || seen[ep] {
-				continue
-			}
-			seen[ep] = true
-			out = append(out, plannedHostEndpoint{channel: cand.Channel, endpoint: ep})
-		}
-	}
-	fixed := kongproto.NormalizeHostRoutePolicy(rec.RoutePolicy).FixedChannel()
-	if len(out) == 0 {
-		if fixed != "" {
-			return nil, fmt.Errorf("remote host %q pinned route %q is unavailable", rec.Label, fixed)
-		}
-		for _, rawEP := range kongproto.SortEndpointsByPreference(rec.Endpoints) {
-			ep := strings.TrimSpace(rawEP)
-			if ep == "" || seen[ep] {
-				continue
-			}
-			seen[ep] = true
-			out = append(out, plannedHostEndpoint{
-				channel:  kongproto.TransportForEndpoint(ep),
-				endpoint: ep,
-			})
-		}
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("remote host %q has no dialable endpoint", rec.Label)
-	}
-	return out, nil
-}
-
 // dialRemoteAgentHost connects to a configured paired remote kongd host over kong.control.v1
 // for remote.Driver cross-host child execution, preferring the server's live PeerHub connection
 // and falling back to host-policy-filtered multi-channel dialing.
@@ -798,44 +739,32 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 	if found == nil {
 		return nil, fmt.Errorf("remote host %q not found", serverID)
 	}
-	planned, pErr := planRemoteAgentHostEndpoints(*found, s.localNetSnapshotForDial())
-	if pErr != nil {
-		return nil, pErr
+	// A device is reached on its link; a server reached only by SSH gets an
+	// SSH link the client owns and closes.
+	var link meshconn.Link
+	endpoint := recordSSHEndpoint(*found)
+	if key := recordDeviceKey(*found); key != "" {
+		link = s.transports.links.Link(key)
+		endpoint = kongproto.FormatIrohP2PEndpoint(key)
 	}
-
+	if endpoint == "" {
+		return nil, fmt.Errorf("remote host %q has no device key or SSH endpoint", found.Label)
+	}
 	adapter := &remoteControlClientAdapter{
 		subs: make(map[uint64]remoteEventSub),
 	}
-	var cli *kongrpc.Client
-	var lastErr error
-	for _, cand := range planned {
-		tailnetDial, p2pDial, irohRelayURL, directAddrs := buildPeerTransportDialers(s, *found, cand.channel, cand.endpoint)
-		c, dErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-			Endpoint:        cand.endpoint,
-			HostLabel:       found.Label,
-			BearerToken:     found.Token,
-			TLSFingerprint:  found.TLSFingerprint,
-			IrohRelayURL:    irohRelayURL,
-			IrohDirectAddrs: directAddrs,
-			RelayURL:        found.RelayURL,
-			SSHAgent:        found.SSHAgent,
-			TailnetDial:     tailnetDial,
-			P2PDial:         p2pDial,
-			ClientLabel:     "kongd-remote-driver",
-			ClientKind:      "agent",
-			OnEvent:         adapter.onEvent,
-		})
-		if dErr == nil {
-			cli = c
-			break
-		}
-		lastErr = dErr
-	}
-	if cli == nil {
-		if lastErr == nil {
-			lastErr = fmt.Errorf("failed to dial remote host %q", serverID)
-		}
-		return nil, lastErr
+	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Endpoint:    endpoint,
+		Link:        link,
+		HostLabel:   found.Label,
+		BearerToken: found.Token,
+		SSHAgent:    found.SSHAgent,
+		ClientLabel: "kongd-remote-driver",
+		ClientKind:  "agent",
+		OnEvent:     adapter.onEvent,
+	})
+	if err != nil {
+		return nil, err
 	}
 	adapter.client = cli
 	return adapter, nil

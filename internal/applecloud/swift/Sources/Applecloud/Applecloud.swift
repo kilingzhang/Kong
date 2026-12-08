@@ -32,7 +32,6 @@ struct CachedMeshNodeRecord: Codable, Sendable, Equatable {
     var hostID: String
     var nodeCardJSON: String
     var accessToken: String
-    var relaySecret: String
     var updatedAtMs: Int64
 }
 
@@ -289,7 +288,6 @@ func decodeMeshNodeRecord(_ record: CKRecord) -> CachedMeshNodeRecord? {
     }
     decoded.nodeCardJSON = decoded.nodeCardJSON.trimmingCharacters(in: .whitespacesAndNewlines)
     decoded.accessToken = decoded.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
-    decoded.relaySecret = decoded.relaySecret.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !decoded.hostID.isEmpty, !decoded.nodeCardJSON.isEmpty else { return nil }
     return decoded
 }
@@ -567,7 +565,6 @@ final class AppleCloudService: Service {
             hostID: hostID,
             nodeCardJSON: cardJSON,
             accessToken: entry.accessToken.trimmingCharacters(in: .whitespacesAndNewlines),
-            relaySecret: entry.relaySecret.trimmingCharacters(in: .whitespacesAndNewlines),
             updatedAtMs: entry.updatedAtMs
         )
         try await CloudKitMeshStore.shared.putNode(item, accountScope: scope)
@@ -595,15 +592,10 @@ final class AppleCloudService: Service {
                 hostID: item.hostID,
                 nodeCardJSON: item.nodeCardJSON,
                 accessToken: item.accessToken,
-                relaySecret: item.relaySecret,
                 updatedAtMs: item.updatedAtMs
             ))
         }
         return out
-    }
-
-    func currentNetwork() async throws -> LocalNetSnapshot {
-        await readCurrentLocalNetSnapshot()
     }
 
     func watchNetwork() -> AsyncThrowingStream<String, Error> {
@@ -612,11 +604,11 @@ final class AppleCloudService: Service {
             let queue = DispatchQueue(label: "app.kong.netwatch")
             var lastSignature: String?
             monitor.pathUpdateHandler = { path in
-                let snap = snapshotFromNWPath(path)
-                if let prev = lastSignature, prev != snap.pathSignature {
-                    continuation.yield(snap.pathSignature)
+                let sig = pathSignatureFromNWPath(path)
+                if let prev = lastSignature, prev != sig {
+                    continuation.yield(sig)
                 }
-                lastSignature = snap.pathSignature
+                lastSignature = sig
             }
 
             let ckObserver: NSObjectProtocol?
@@ -719,14 +711,13 @@ func networkPathSignature(status: String, interfaces: [(String, String)], addres
     return "\(status)|\(physical)|\(addresses)"
 }
 
-private func inspectSystemInterfaceAddresses() -> (hasTailscale: Bool, lanAddresses: [String]) {
+private func systemLANAddresses() -> [String] {
     var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
     guard getifaddrs(&ifaddrPtr) == 0, let first = ifaddrPtr else {
-        return (false, [])
+        return []
     }
     defer { freeifaddrs(first) }
 
-    var hasTailscale = false
     var lanAddresses = Set<String>()
     var cur: UnsafeMutablePointer<ifaddrs>? = first
     while let entry = cur?.pointee {
@@ -744,10 +735,6 @@ private func inspectSystemInterfaceAddresses() -> (hasTailscale: Bool, lanAddres
         let b1 = UInt8((ip >> 16) & 0xff)
         let b2 = UInt8((ip >> 8) & 0xff)
         if b0 == 100 && b1 >= 64 && b1 <= 127 {
-            let lowerName = name.lowercased()
-            if lowerName.hasPrefix("utun") || lowerName.hasPrefix("tailscale") {
-                hasTailscale = true
-            }
             continue
         }
         if !isTransientVirtualInterfaceName(name) && !name.lowercased().hasPrefix("pdp_ip") {
@@ -762,49 +749,12 @@ private func inspectSystemInterfaceAddresses() -> (hasTailscale: Bool, lanAddres
             }
         }
     }
-    return (hasTailscale, Array(lanAddresses))
+    return Array(lanAddresses)
 }
 
-private func snapshotFromNWPath(_ path: NWPath) -> LocalNetSnapshot {
-    let hasAny = (path.status == .satisfied)
-    let hasLANInterface = path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet)
-    let (hasTS, lanAddresses) = inspectSystemInterfaceAddresses()
+private func pathSignatureFromNWPath(_ path: NWPath) -> String {
     let ifaces = path.availableInterfaces.map { ($0.name, "\($0.type)") }
-    let sig = networkPathSignature(status: "\(path.status)", interfaces: ifaces, addressTokens: lanAddresses)
-    return LocalNetSnapshot(
-        hasAnyNetwork: hasAny,
-        hasLAN: hasAny && (hasLANInterface || !lanAddresses.isEmpty),
-        tailscaleReady: hasAny && hasTS,
-        pathSignature: sig
-    )
-}
-
-private final class SnapshotResumeBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var done = false
-
-    func claim() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if done { return false }
-        done = true
-        return true
-    }
-}
-
-private func readCurrentLocalNetSnapshot() async -> LocalNetSnapshot {
-    await withCheckedContinuation { continuation in
-        let monitor = NWPathMonitor()
-        let queue = DispatchQueue(label: "app.kong.netprobe")
-        let gate = SnapshotResumeBox()
-        monitor.pathUpdateHandler = { path in
-            guard gate.claim() else { return }
-            let snap = snapshotFromNWPath(path)
-            monitor.cancel()
-            continuation.resume(returning: snap)
-        }
-        monitor.start(queue: queue)
-    }
+    return networkPathSignature(status: "\(path.status)", interfaces: ifaces, addressTokens: systemLANAddresses())
 }
 
 func resolveLocalDeviceName() async -> String {

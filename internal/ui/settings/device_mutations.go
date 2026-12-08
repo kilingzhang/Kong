@@ -123,30 +123,21 @@ func (s *Controller) remoteActiveTransportForGuard(serverID string) string {
 	if !ok || !conn.Connected {
 		return ""
 	}
-	return gw.HostTransportKind(conn.Record, conn)
+	return conn.LinkPath
 }
 
+// remoteSettingDisconnectRisk reports whether next turns off the road the
+// link to serverID runs on. Only the tailnet road can be turned off; the
+// direct and relay roads are always there.
 func (s *Controller) remoteSettingDisconnectRisk(serverID string, cur, next kongproto.ServerSettings) (risky bool, transport string) {
 	tk := s.remoteActiveTransportForGuard(serverID)
-	switch tk {
-	case "lan", "tcp", "https":
-		if cur.LANEnabled && !next.LANEnabled {
-			return true, tk
-		}
-	case "p2p":
-		if cur.P2PEnabled && !next.P2PEnabled {
-			return true, tk
-		}
-	case "tailscale":
-		curTS := cur.TailscaleEnabled && cur.TailscaleMode != "off"
-		nextTS := next.TailscaleEnabled && next.TailscaleMode != "off"
-		if (curTS && !nextTS) || (cur.Serve && !next.Serve) {
-			return true, tk
-		}
-	case "relay":
-		if strings.TrimSpace(cur.RelayURL) != "" && strings.TrimSpace(next.RelayURL) == "" {
-			return true, tk
-		}
+	if tk != "tailnet" {
+		return false, ""
+	}
+	curTS := cur.TailscaleEnabled && cur.TailscaleMode != "off"
+	nextTS := next.TailscaleEnabled && next.TailscaleMode != "off"
+	if (curTS && !nextTS) || (cur.Serve && !next.Serve) {
+		return true, tk
 	}
 	return false, ""
 }

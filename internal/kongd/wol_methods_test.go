@@ -153,7 +153,7 @@ func TestWOLInterfaceFilteringAndDirectedBroadcast(t *testing.T) {
 			HardwareAddr: macEN0,
 			Addrs: []net.Addr{
 				&net.IPNet{IP: net.ParseIP("192.168.10.42"), Mask: net.CIDRMask(24, 32)},
-				&net.IPNet{IP: net.ParseIP("100.64.1.5"), Mask: net.CIDRMask(32, 32)},    // Tailscale CGNAT ignored
+				&net.IPNet{IP: net.ParseIP("100.64.1.5"), Mask: net.CIDRMask(32, 32)},   // Tailscale CGNAT ignored
 				&net.IPNet{IP: net.ParseIP("169.254.4.5"), Mask: net.CIDRMask(16, 32)},  // Link-local ignored
 				&net.IPNet{IP: net.ParseIP("192.168.64.5"), Mask: net.CIDRMask(24, 32)}, // VM bridge subnet ignored
 			},
@@ -260,7 +260,7 @@ func TestWOLMagicPacketFormatAndLocalBroadcast(t *testing.T) {
 		ID:        "host:no-wol",
 		HostID:    "hid-no-wol",
 		Label:     "No WOL",
-		Endpoints: []string{"https://192.168.77.2:8421"},
+		Endpoints: []string{testDeviceEndpoint(0x72)},
 		Disabled:  true,
 	}, false); err != nil {
 		t.Fatal(err)
@@ -273,7 +273,7 @@ func TestWOLMagicPacketFormatAndLocalBroadcast(t *testing.T) {
 		ID:        "host:nas",
 		HostID:    "hid-nas",
 		Label:     "Office NAS",
-		Endpoints: []string{"https://192.168.77.50:8421"},
+		Endpoints: []string{testDeviceEndpoint(0x75)},
 		Disabled:  true,
 		Card: &kongproto.NodeCard{
 			Version: kongproto.NodeCardVersion,
@@ -339,13 +339,8 @@ func TestWOLPeerHubRelayAndInfiniteHopPrevention(t *testing.T) {
 	defer cancel()
 
 	// Ingress srvA is on subnet 10.10.0.0/24; peer srvB is on subnet 192.168.50.0/24.
-	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{DirectListenAddr: "127.0.0.1:0"})
-	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{DirectListenAddr: "127.0.0.1:0"})
-
-	srvB.mu.Lock()
-	stB := srvB.statusLocked(nil)
-	srvB.mu.Unlock()
-	lanB := stB.Network.LANAddresses[0]
+	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{})
+	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{})
 
 	connectUnix := func(dir string) *kongrpc.Client {
 		sock := filepath.Join(dir, "s.sock")
@@ -369,11 +364,11 @@ func TestWOLPeerHubRelayAndInfiniteHopPrevention(t *testing.T) {
 
 	if _, err := unixA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
 		Host: kongproto.HostRecord{
-			ID:             "host:peer-b",
-			Label:          "LAN Helper B",
-			Endpoints:      []string{lanB},
-			TLSFingerprint: stB.Network.TLSFingerprint,
-			Token:          tokBforA,
+			ID:        "host:peer-b",
+			Label:     "LAN Helper B",
+			Endpoints: []string{deviceEndpoint(cardB)},
+			Card:      &cardB,
+			Token:     tokBforA,
 		},
 	}); err != nil {
 		t.Fatalf("hosts.put B on A: %v", err)
@@ -419,7 +414,7 @@ func TestWOLPeerHubRelayAndInfiniteHopPrevention(t *testing.T) {
 	}
 	peerB.mu.Lock()
 	if peerB.caps.card == nil {
-		peerB.caps.card = &kongproto.NodeCard{HostID: stB.HostID, Label: "LAN Helper B"}
+		peerB.caps.card = &kongproto.NodeCard{HostID: srvB.hostID, Label: "LAN Helper B"}
 	}
 	peerB.caps.card.WOLTargets = []kongproto.WOLTarget{
 		{MAC: "bb:00:00:00:00:02", Broadcast: "192.168.50.255", Interface: "en0"},
@@ -431,7 +426,7 @@ func TestWOLPeerHubRelayAndInfiniteHopPrevention(t *testing.T) {
 		ID:        "host:target-t",
 		HostID:    "hid-target-t",
 		Label:     "Sleeping Mac",
-		Endpoints: []string{"https://192.168.50.99:8421"},
+		Endpoints: []string{testDeviceEndpoint(0x99)},
 		Disabled:  true,
 		Card: &kongproto.NodeCard{
 			Version: kongproto.NodeCardVersion,

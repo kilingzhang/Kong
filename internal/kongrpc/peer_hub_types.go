@@ -3,7 +3,6 @@ package kongrpc
 import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
-	"kong/internal/transport/meshconn"
 )
 
 // MeshNodeSummary describes one node visible in the mesh (either the ingress
@@ -12,20 +11,22 @@ import (
 //
 //archlint:allow ARCH-STATE flat JSON-RPC wire summary payload
 type MeshNodeSummary struct {
-	ID                   string                              `json:"id"`
-	HostID               string                              `json:"host_id,omitempty"`
-	InstanceID           string                              `json:"instance_id,omitempty"`
-	Label                string                              `json:"label"`
-	IsIngress            bool                                `json:"is_ingress,omitempty"`
-	IsLocalMachine       bool                                `json:"is_local_machine,omitempty"`
-	Online               bool                                `json:"online"`
-	Connecting           bool                                `json:"connecting,omitempty"`
-	Direct               bool                                `json:"direct,omitempty"`
-	ActiveRoute          string                              `json:"active_route,omitempty"`
-	ActiveEndpoint       string                              `json:"active_endpoint,omitempty"`
-	IrohPathKind         string                              `json:"iroh_path_kind,omitempty"`
-	TailscaleRelay       string                              `json:"tailscale_relay,omitempty"`
-	TailscaleDirectAddr  string                              `json:"tailscale_direct_addr,omitempty"`
+	ID             string `json:"id"`
+	HostID         string `json:"host_id,omitempty"`
+	InstanceID     string `json:"instance_id,omitempty"`
+	Label          string `json:"label"`
+	IsIngress      bool   `json:"is_ingress,omitempty"`
+	IsLocalMachine bool   `json:"is_local_machine,omitempty"`
+	Online         bool   `json:"online"`
+	Connecting     bool   `json:"connecting,omitempty"`
+	Direct         bool   `json:"direct,omitempty"`
+	// LinkState is the state of the link to the node: "up", "connecting",
+	// "restarting", "update_required" or "down".
+	LinkState string `json:"link_state,omitempty"`
+	// LinkPath is the path the link's traffic takes: "direct", "tailnet",
+	// "relay", or "ssh" for a server reached by plain SSH.
+	LinkPath             string                              `json:"link_path,omitempty"`
+	LinkLossPermille     int64                               `json:"link_loss_permille,omitempty"`
 	RTTMs                int                                 `json:"rtt_ms,omitempty"`
 	DisconnectCount      int                                 `json:"disconnect_count,omitempty"`
 	LastDisconnectReason string                              `json:"last_disconnect_reason,omitempty"`
@@ -36,9 +37,7 @@ type MeshNodeSummary struct {
 	AuthFailed           bool                                `json:"auth_failed,omitempty"`
 	AuthError            string                              `json:"auth_error,omitempty"`
 	LastError            string                              `json:"last_error,omitempty"`
-	ChannelStatuses      []meshconn.ChannelStatus            `json:"channel_statuses,omitempty"`
 	Endpoints            []string                            `json:"endpoints,omitempty"`
-	TLSFingerprint       string                              `json:"tls_fingerprint,omitempty"`
 	IrohRelayURL         string                              `json:"iroh_relay_url,omitempty"`
 	IrohDirectAddrs      []string                            `json:"iroh_direct_addrs,omitempty"`
 	Capabilities         *kongproto.NodeCapabilities         `json:"capabilities,omitempty"`
@@ -87,35 +86,34 @@ type MeshPeersReconcileInput struct {
 	ProbeOnce bool   `json:"probe_once,omitempty"`
 }
 
-// LinkDirectionStats reports live transport path, latency, and byte counters
-// for one direction (outbound or inbound) of a peer control link.
-type LinkDirectionStats struct {
-	Connected           bool   `json:"connected"`
-	SharedBidirectional bool   `json:"shared_bidirectional,omitempty"`
-	Transport           string `json:"transport,omitempty"`
-	PathKind            string `json:"path_kind,omitempty"`
-	RelayNode           string `json:"relay_node,omitempty"`
-	RemoteAddr          string `json:"remote_addr,omitempty"`
-	RTTMs               int    `json:"rtt_ms,omitempty"`
-	TxBytes             uint64 `json:"tx_bytes,omitempty"`
-	RxBytes             uint64 `json:"rx_bytes,omitempty"`
-	ConnectedAtMs       int64  `json:"connected_at_ms,omitempty"`
-	CurrentMTU          int64  `json:"current_mtu,omitempty"`
-	SentPackets         uint64 `json:"sent_packets,omitempty"`
-	LostPackets         uint64 `json:"lost_packets,omitempty"`
-	BandwidthEstBps     uint64 `json:"bandwidth_est_bps,omitempty"`
+// MeshLinkStats reports the live path, latency, and counters of the one link
+// to a peer.
+type MeshLinkStats struct {
+	Connected       bool   `json:"connected"`
+	Transport       string `json:"transport,omitempty"`
+	PathKind        string `json:"path_kind,omitempty"`
+	RelayNode       string `json:"relay_node,omitempty"`
+	RemoteAddr      string `json:"remote_addr,omitempty"`
+	RTTMs           int    `json:"rtt_ms,omitempty"`
+	LossPermille    int64  `json:"loss_permille,omitempty"`
+	TxBytes         uint64 `json:"tx_bytes,omitempty"`
+	RxBytes         uint64 `json:"rx_bytes,omitempty"`
+	ConnectedAtMs   int64  `json:"connected_at_ms,omitempty"`
+	CurrentMTU      int64  `json:"current_mtu,omitempty"`
+	SentPackets     uint64 `json:"sent_packets,omitempty"`
+	LostPackets     uint64 `json:"lost_packets,omitempty"`
+	BandwidthEstBps uint64 `json:"bandwidth_est_bps,omitempty"`
 }
 
-// MeshPeerLinkStats summarizes both outbound and inbound control links for one peer.
+// MeshPeerLinkStats summarizes the link to one peer.
 type MeshPeerLinkStats struct {
-	ID         string             `json:"id"`
-	HostID     string             `json:"host_id,omitempty"`
-	Label      string             `json:"label"`
-	Online     bool               `json:"online"`
-	Connecting bool               `json:"connecting,omitempty"`
-	Outbound   LinkDirectionStats `json:"outbound"`
-	Inbound    LinkDirectionStats `json:"inbound"`
-	LastError  string             `json:"last_error,omitempty"`
+	ID         string        `json:"id"`
+	HostID     string        `json:"host_id,omitempty"`
+	Label      string        `json:"label"`
+	Online     bool          `json:"online"`
+	Connecting bool          `json:"connecting,omitempty"`
+	Link       MeshLinkStats `json:"link"`
+	LastError  string        `json:"last_error,omitempty"`
 }
 
 // MeshLinksStatsOutput is returned on demand by `mesh.links.stats`.
@@ -124,18 +122,4 @@ type MeshLinksStatsOutput struct {
 	IngressHostID string              `json:"ingress_host_id,omitempty"`
 	IngressLabel  string              `json:"ingress_label,omitempty"`
 	Peers         []MeshPeerLinkStats `json:"peers"`
-}
-
-// MeshTailscaleBootstrapInput requests a peer-scoped token and full channel manifest
-// over an already Tailscale-authenticated control link.
-type MeshTailscaleBootstrapInput struct {
-	PeerHostID string `json:"peer_host_id"`
-	PeerLabel  string `json:"peer_label,omitempty"`
-}
-
-// MeshTailscaleBootstrapOutput carries a scoped peer token and full NodeCard
-// (LAN, Tailscale, P2P, Relay) for automatic multi-channel upgrade.
-type MeshTailscaleBootstrapOutput struct {
-	Token string             `json:"token"`
-	Card  kongproto.NodeCard `json:"card"`
 }

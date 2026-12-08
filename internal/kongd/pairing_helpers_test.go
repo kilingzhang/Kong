@@ -1,9 +1,19 @@
 package kongd
 
-import "kong/internal/kongproto"
+import (
+	"strings"
 
-func (p *pairingService) create(card kongproto.HostCard) (kongproto.PairingInfo, error) {
-	return p.createWithNodeCard(card, nil)
+	"kong/internal/kongproto"
+)
+
+// testPairingCard is a card a server can pair under: a label and a device
+// key.
+func testPairingCard(label string) kongproto.NodeCard {
+	return kongproto.NodeCard{
+		Version:  kongproto.NodeCardVersion,
+		Label:    label,
+		Channels: kongproto.NodeChannelManifest{P2P: kongproto.P2PChannelInfo{EndpointID: strings.Repeat("7e", 32)}},
+	}
 }
 
 func (p *pairingService) exchange(secret, label string) (string, error) {

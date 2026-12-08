@@ -139,13 +139,9 @@ func (l *settingsTargetList) ingressTarget(n kongrpc.MeshNodeSummary) SettingsDe
 }
 
 func (l *settingsTargetList) peerTarget(n kongrpc.MeshNodeSummary, rec kongproto.HostRecord, hasRec bool) SettingsDeviceTarget {
-	tk := n.ActiveRoute
-	subnetRouted := false
-	if conn, ok := l.gw.RemoteConnSnapshot(n.ID); ok {
-		if resolved := l.gw.HostTransportKind(conn.Record, conn); resolved != "" {
-			tk = resolved
-		}
-		subnetRouted = tk == "tailscale" && l.gw.HostTailnetSubnetRouted(conn.Record, conn)
+	tk := n.LinkPath
+	if conn, ok := l.gw.RemoteConnSnapshot(n.ID); ok && conn.LinkPath != "" {
+		tk = conn.LinkPath
 	}
 	sub := l.tx.SettingsTargetOfflineBadge()
 	switch {
@@ -153,8 +149,6 @@ func (l *settingsTargetList) peerTarget(n kongrpc.MeshNodeSummary, rec kongproto
 		sub = l.tx.SidebarConnecting()
 	case n.Online:
 		switch {
-		case subnetRouted:
-			sub = l.tx.RemoteTransportTailscaleSubnet()
 		case tk != "":
 			sub = kit.TransportBadgeText(l.tx, tk)
 		default:
@@ -233,7 +227,7 @@ func (l *settingsTargetList) appendRemote(hosts []kongproto.HostRecord) {
 			continue
 		}
 		conn, _ := l.gw.RemoteConnSnapshot(h.ID)
-		tk := l.gw.HostTransportKind(h, conn)
+		tk := conn.LinkPath
 		sub := l.tx.SettingsTargetOfflineBadge()
 		switch {
 		case h.Disabled:
@@ -242,8 +236,6 @@ func (l *settingsTargetList) appendRemote(hosts []kongproto.HostRecord) {
 			sub = l.tx.SidebarConnecting()
 		case conn.Connected:
 			switch {
-			case tk == "tailscale" && l.gw.HostTailnetSubnetRouted(h, conn):
-				sub = l.tx.RemoteTransportTailscaleSubnet()
 			case tk != "":
 				sub = kit.TransportBadgeText(l.tx, tk)
 			default:

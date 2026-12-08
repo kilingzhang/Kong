@@ -128,9 +128,7 @@ func TestAPNSRelayForwardingJWTCacheAndValidation(t *testing.T) {
 		t.Fatalf("NewAPNSRelay: %v", err)
 	}
 
-	srv := NewServer("ws-token", nil)
-	srv.SetAPNSRelay(apnsRelay)
-	h := srv.Handler()
+	h := NewServer(apnsRelay).Handler()
 
 	// 1. /healthz advertises apns=true
 	rec := httptest.NewRecorder()

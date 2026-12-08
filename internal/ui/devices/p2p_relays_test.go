@@ -23,20 +23,16 @@ func (stubDevicesGatewayClient) CallNodeRaw(context.Context, string, string, any
 func (stubDevicesGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error) {
 	return kongrpc.BootstrapOutput{}, nil
 }
-func (stubDevicesGatewayClient) DialRaw(context.Context) (net.Conn, error)     { return nil, nil }
-func (stubDevicesGatewayClient) PrepareNodeHTTPRequest(*http.Request)          {}
-func (stubDevicesGatewayClient) RawClient() *kongrpc.Client                    { return nil }
-func (stubDevicesGatewayClient) HostID() string                                { return "hostid:self" }
-func (stubDevicesGatewayClient) Endpoint() string                              { return "" }
-func (stubDevicesGatewayClient) Connected() bool                               { return true }
-func (stubDevicesGatewayClient) SupportsFeature(string) bool                   { return true }
-func (stubDevicesGatewayClient) Close(context.Context) error                   { return nil }
+func (stubDevicesGatewayClient) DialRaw(context.Context) (net.Conn, error) { return nil, nil }
+func (stubDevicesGatewayClient) PrepareNodeHTTPRequest(*http.Request)      {}
+func (stubDevicesGatewayClient) RawClient() *kongrpc.Client                { return nil }
+func (stubDevicesGatewayClient) HostID() string                            { return "hostid:self" }
+func (stubDevicesGatewayClient) Endpoint() string                          { return "" }
+func (stubDevicesGatewayClient) Connected() bool                           { return true }
+func (stubDevicesGatewayClient) SupportsFeature(string) bool               { return true }
+func (stubDevicesGatewayClient) Close(context.Context) error               { return nil }
 
 func TestSyncPersonalIrohRelaysToServerPreservesServerFixedRelay(t *testing.T) {
-	t.Cleanup(func() {
-		meshconn.SetSharedIrohClientOptions("", false, false)
-	})
-
 	const fixedRelay = "https://relay-a.example:7842/"
 	relayList := []kongproto.CustomIrohRelay{
 		{ID: "r1", Name: "Relay A", URL: fixedRelay, Enabled: true},
@@ -93,10 +89,6 @@ func TestSyncPersonalIrohRelaysToServerPreservesServerFixedRelay(t *testing.T) {
 }
 
 func TestSetPersonalIrohFixedRelayAppliesAndClears(t *testing.T) {
-	t.Cleanup(func() {
-		meshconn.SetSharedIrohClientOptions("", false, false)
-	})
-
 	const (
 		relayA = "https://relay-a.example:7842/"
 		relayB = "https://relay-b.example:7842/"

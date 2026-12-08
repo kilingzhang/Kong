@@ -23,9 +23,8 @@ func TestTaskDeviceSelectionAcrossPairedServers(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	cfg := daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}, IrohDisableDiscovery: true}
-	local, _, _ := startPhase1TestServer(t, cfg)
-	worker, _, _ := startPhase1TestServer(t, cfg)
+	local, _, _ := startLinkedTestServer(t, daemonctl.Config{})
+	worker, _, workerCard := startLinkedTestServer(t, daemonctl.Config{})
 	connect := func(s *Server) *kongrpc.Client {
 		t.Helper()
 		c, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{Config: s.cfg})
@@ -49,7 +48,7 @@ func TestTaskDeviceSelectionAcrossPairedServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = localClient.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{Host: kongproto.HostRecord{
-		ID: peerID, Label: "Build worker", Endpoints: []string{findTCPListenerEndpoint(t, worker)}, Token: credential,
+		ID: peerID, Label: "Build worker", Endpoints: []string{deviceEndpoint(workerCard)}, Card: &workerCard, Token: credential,
 	}})
 	if err != nil {
 		t.Fatal(err)

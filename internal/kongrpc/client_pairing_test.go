@@ -5,34 +5,67 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
+	"net"
 	"net/http"
-	"net/http/httptest"
-	"slices"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
-func TestPairingBundleEncodeParseAndMultiEndpointExchange(t *testing.T) {
+// pairingTestServer serves handler on a local socket and returns a link
+// resolver that reaches it for the device key want.
+func pairingTestServer(t *testing.T, want string, handler http.HandlerFunc) (LinkResolver, *atomic.Int32) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "kpair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: handler}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	var dials atomic.Int32
+	return func(_ context.Context, dev meshconn.Device) (meshconn.Link, func(), error) {
+		if dev.Key != want {
+			t.Errorf("link asked for device %q, want %q", dev.Key, want)
+		}
+		dials.Add(1)
+		return meshconn.LocalLink(sock), func() {}, nil
+	}, &dials
+}
+
+func pairingTestCard(key, hostID, label string) kongproto.NodeCard {
+	return kongproto.NodeCard{
+		Version: kongproto.NodeCardVersion,
+		HostID:  hostID,
+		Label:   label,
+		Channels: kongproto.NodeChannelManifest{
+			Tailscale: kongproto.TailscaleChannelInfo{Addrs: []string{"100.64.0.10:7843"}},
+			P2P:       kongproto.P2PChannelInfo{EndpointID: key, RelayURL: "https://relay.example"},
+		},
+	}
+}
+
+func TestPairingBundleEncodeParseAndExchangeOverLink(t *testing.T) {
 	nonce := strings.Repeat("a", 64)
 	credential := strings.Repeat("b", 64)
-	fp := "sha256:" + strings.Repeat("f", 64)
+	key := strings.Repeat("c4", 32)
+	card := pairingTestCard(key, "host-studio-1", "Studio Mac")
 
-	dead := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	deadURL := dead.URL
-	dead.Close()
-
-	live := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	links, dials := pairingTestServer(t, key, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.RequestURI() != "/api/pair/exchange" {
 			http.NotFound(w, r)
 			return
 		}
-		var in struct {
-			Token string `json:"token"`
-			PIN   string `json:"pin"`
-			Label string `json:"label"`
-		}
+		var in kongproto.PairExchangeInput
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
@@ -44,27 +77,10 @@ func TestPairingBundleEncodeParseAndMultiEndpointExchange(t *testing.T) {
 		if in.Label != "Kong Mobile" {
 			t.Errorf("label = %q", in.Label)
 		}
-		_ = json.NewEncoder(w).Encode(kongproto.PairExchangeResult{
-			Token: credential,
-			Host: kongproto.HostCard{
-				HostID:         "host-studio-1",
-				Label:          "Studio Mac",
-				Endpoints:      []string{"https://192.168.1.10:8421", "https://studio.tail.ts.net"},
-				TLSFingerprint: fp,
-			},
-		})
-	}))
-	defer live.Close()
+		_ = json.NewEncoder(w).Encode(kongproto.PairExchangeResult{Token: credential, Card: card})
+	})
 
-	bundle := kongproto.PairingBundle{
-		Version:   2,
-		HostID:    "host-studio-1",
-		Label:     "Studio Mac",
-		Endpoints: []string{deadURL, live.URL},
-		TLSFP:     strings.ToUpper(fp),
-		Token:     nonce,
-	}
-	code, err := EncodePairingCode(bundle)
+	code, err := EncodePairingCode(kongproto.PairingBundle{HostID: "host-studio-1", Label: "Studio Mac", Token: nonce, Card: &card})
 	if err != nil {
 		t.Fatalf("EncodePairingCode: %v", err)
 	}
@@ -75,38 +91,54 @@ func TestPairingBundleEncodeParseAndMultiEndpointExchange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParsePairingCode(deep link): %v", err)
 	}
-	if parsed.HostID != "host-studio-1" || parsed.TLSFP != fp || len(parsed.Endpoints) != 2 {
+	if parsed.HostID != "host-studio-1" || parsed.Card == nil || parsed.Card.DeviceKey() != key {
 		t.Fatalf("unexpected parsed bundle: %+v", parsed)
 	}
 	bare := strings.TrimPrefix(code, "kong://pair?b=")
-	parsedBare, err := ParsePairingCode("  " + bare + "\n")
-	if err != nil || parsedBare.Token != nonce {
+	if parsedBare, err := ParsePairingCode("  " + bare + "\n"); err != nil || parsedBare.Token != nonce {
 		t.Fatalf("ParsePairingCode(bare): parsed=%+v err=%v", parsedBare, err)
 	}
 
-	// Dead first endpoint + live second endpoint should succeed cleanly and return enriched HostRecord.
-	rec, err := exchangePairingBundleWithClient(context.Background(), parsed, "Kong Mobile", nil, live.Client())
+	rec, err := exchangePairingBundle(context.Background(), parsed, "Kong Mobile", nil, links)
 	if err != nil {
-		t.Fatalf("exchangePairingBundleWithClient: %v", err)
+		t.Fatalf("exchangePairingBundle: %v", err)
 	}
-	if rec.HostID != "host-studio-1" || rec.Label != "Studio Mac" || rec.Token != credential || rec.TLSFingerprint != fp {
+	if rec.HostID != "host-studio-1" || rec.Label != "Studio Mac" || rec.Token != credential {
 		t.Fatalf("unexpected exchanged HostRecord: %+v", rec)
 	}
-	if len(rec.Endpoints) < 2 || rec.Endpoints[0] != "https://192.168.1.10:8421" {
-		t.Fatalf("expected server HostCard endpoints preserved LAN-first, got %v", rec.Endpoints)
+	if len(rec.Endpoints) != 1 || rec.Endpoints[0] != kongproto.FormatIrohP2PEndpoint(key) || rec.Card.DeviceKey() != key {
+		t.Fatalf("paired record does not name the device by its key: %+v", rec)
 	}
 
-	// Wrong token rejects cleanly with ErrPairingRejected.
 	bad := parsed
-	bad.Token = strings.Repeat("c", 64)
-	if _, err := exchangePairingBundleWithClient(context.Background(), bad, "Kong Mobile", nil, live.Client()); !errors.Is(err, ErrPairingRejected) {
+	bad.Token = strings.Repeat("d", 64)
+	if _, err := exchangePairingBundle(context.Background(), bad, "Kong Mobile", nil, links); !errors.Is(err, ErrPairingRejected) {
 		t.Fatalf("expected ErrPairingRejected, got %v", err)
 	}
 
-	// PIN exchange succeeds as well.
-	pinRec, err := exchangePairingPINWithClient(context.Background(), live.URL, fp, "123456", "Kong Mobile", nil, live.Client())
+	pinRec, err := exchangePairingPIN(context.Background(), card, "123456", "Kong Mobile", nil, links)
 	if err != nil || pinRec.Token != credential || pinRec.HostID != "host-studio-1" {
-		t.Fatalf("exchangePairingPINWithClient: rec=%+v err=%v", pinRec, err)
+		t.Fatalf("exchangePairingPIN: rec=%+v err=%v", pinRec, err)
+	}
+	if _, err := exchangePairingPIN(context.Background(), card, "12345x", "Kong Mobile", nil, links); !errors.Is(err, ErrPairingRejected) {
+		t.Fatalf("malformed PIN error = %v, want ErrPairingRejected", err)
+	}
+	if got := dials.Load(); got != 3 {
+		t.Fatalf("link dials = %d, want one per well-formed exchange", got)
+	}
+}
+
+// The link proved the key the device was introduced by, so a card naming
+// another key in the reply cannot redirect the paired record.
+func TestPairedRecordKeepsIntroducedDeviceKey(t *testing.T) {
+	introducedKey := strings.Repeat("e5", 32)
+	otherKey := strings.Repeat("f6", 32)
+	rec := buildPairedHostRecord(kongproto.PairExchangeResult{
+		Token: strings.Repeat("b", 64),
+		Card:  pairingTestCard(otherKey, "host-x", "Other"),
+	}, pairingTestCard(introducedKey, "host-x", "Studio"))
+	if rec.Card.DeviceKey() != introducedKey || rec.Endpoints[0] != kongproto.FormatIrohP2PEndpoint(introducedKey) {
+		t.Fatalf("paired record = %+v, want the introduced key %s", rec, introducedKey)
 	}
 }
 
@@ -122,89 +154,39 @@ func TestParsePairingCodeAndValidateRemoteEndpointRejections(t *testing.T) {
 		}
 	}
 	nonce := strings.Repeat("a", 64)
-	for _, endpoint := range []string{"", "unix:///path", "ssh://host", "https://host/#pair=" + nonce} {
+	keyless := pairingTestCard("", "host-a", "A")
+	if _, err := EncodePairingCode(kongproto.PairingBundle{Token: nonce, Card: &keyless}); !errors.Is(err, ErrInvalidPairing) {
+		t.Fatalf("a card without a device key encoded: %v", err)
+	}
+	if _, err := EncodePairingCode(kongproto.PairingBundle{Token: nonce}); !errors.Is(err, ErrInvalidPairing) {
+		t.Fatalf("a bundle without a card encoded: %v", err)
+	}
+	key := strings.Repeat("ab", 32)
+	for _, endpoint := range []string{"", "unix:///path", "ssh://host", "https://host", "tcp://host:8080", "p2p://hostid:abc"} {
 		if err := kongproto.ValidateRemoteEndpoint(endpoint); !errors.Is(err, kongproto.ErrInvalidRemoteEndpoint) {
-			t.Errorf("direct endpoint %s error = %v", endpoint, err)
+			t.Errorf("endpoint %s error = %v", endpoint, err)
 		}
 	}
-	for _, endpoint := range []string{"https://host", "wss://host", "http://host", "ws://host", "tcp://host:8080"} {
-		if err := kongproto.ValidateRemoteEndpoint(endpoint); err != nil {
-			t.Errorf("direct endpoint %s error = %v", endpoint, err)
-		}
+	if err := kongproto.ValidateRemoteEndpoint(kongproto.FormatIrohP2PEndpoint(key)); err != nil {
+		t.Errorf("device endpoint rejected: %v", err)
 	}
 }
 
-func TestApplyHostsPairMetadataPinsIdentityAndFiltersEndpoints(t *testing.T) {
-	rec, err := applyHostsPairMetadata(kongproto.HostRecord{
-		HostID: "hostid:target",
-		Endpoints: []string{
-			"https://192.168.1.10:8421",
-			"https://target.tail.ts.net",
-			"p2p://target",
-		},
-	}, kongproto.HostsPairInput{
-		HostID:              "hostid:target",
-		Source:              "lan",
-		TransportSelections: []string{"lan"},
-		RegistryManaged:     true,
+func TestApplyHostsPairMetadataPinsIdentity(t *testing.T) {
+	rec, err := applyHostsPairMetadata(kongproto.HostRecord{HostID: "hostid:target"}, kongproto.HostsPairInput{
+		HostID:          "hostid:target",
+		Source:          "LAN",
+		RegistryManaged: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !rec.RegistryManaged || rec.Source != "lan" ||
-		!slices.Equal(rec.TransportSelections, []string{"lan"}) ||
-		!slices.Equal(rec.Endpoints, []string{"https://192.168.1.10:8421"}) {
+	if !rec.RegistryManaged || rec.Source != "lan" || rec.HostID != "hostid:target" {
 		t.Fatalf("paired metadata = %+v", rec)
 	}
-
 	if _, err := applyHostsPairMetadata(kongproto.HostRecord{HostID: "hostid:other"}, kongproto.HostsPairInput{
 		HostID: "hostid:target",
 	}); err == nil {
 		t.Fatal("expected mismatched paired host identity to be rejected")
-	}
-}
-
-func TestExchangePairingBundleEarlyWinSkipsSlowEndpoint(t *testing.T) {
-	nonce := strings.Repeat("d", 64)
-	credential := strings.Repeat("e", 64)
-	fp := "sha256:" + strings.Repeat("1", 64)
-
-	fast := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(kongproto.PairExchangeResult{
-			Token: credential,
-			Host: kongproto.HostCard{
-				HostID:         "host-early",
-				Label:          "Fast Host",
-				Endpoints:      []string{"https://192.168.1.50:8421"},
-				TLSFingerprint: fp,
-			},
-		})
-	}))
-	defer fast.Close()
-
-	var slowHits atomic.Int32
-	slow := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		slowHits.Add(1)
-		time.Sleep(2 * time.Second)
-	}))
-	defer slow.Close()
-
-	start := time.Now()
-	rec, err := exchangePairingBundleWithClient(context.Background(), kongproto.PairingBundle{
-		Version:   2,
-		HostID:    "host-early",
-		Label:     "Fast Host",
-		Endpoints: []string{fast.URL, slow.URL},
-		TLSFP:     fp,
-		Token:     nonce,
-	}, "Kong Mobile", nil, fast.Client())
-	if err != nil {
-		t.Fatalf("exchangePairingBundleWithClient: %v", err)
-	}
-	if time.Since(start) > 180*time.Millisecond {
-		t.Fatalf("expected early win faster than stagger, took %v", time.Since(start))
-	}
-	if rec.Token != credential || slowHits.Load() != 0 {
-		t.Fatalf("expected fast token and zero slow endpoint dials, got token=%q slowHits=%d", rec.Token, slowHits.Load())
 	}
 }

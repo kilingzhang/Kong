@@ -4,8 +4,6 @@ import (
 	"context"
 	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
-	"net"
-	"net/url"
 	"os"
 	"runtime"
 	"slices"
@@ -15,263 +13,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/transport/meshconn"
 )
-
-// qualifyServerEntityID namespaces remote project/session/terminal IDs as `@<serverID>/<rawID>`
-// while keeping `"local"` (ingress) IDs unprefixed.
-// splitServerEntityID splits `@<serverID>/<rawID>` into `(serverID, rawID)`.
-func endpointHostname(ep string) string {
-	u, err := url.Parse(strings.TrimSpace(ep))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(u.Hostname())), ".")
-}
-
-func tailnetDomainSuffix(dnsName string) string {
-	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(dnsName)), ".")
-	dot := strings.IndexByte(d, '.')
-	if dot <= 0 || dot >= len(d)-1 {
-		return ""
-	}
-	suffix := d[dot+1:]
-	if !strings.Contains(suffix, ".") {
-		return ""
-	}
-	return suffix
-}
-
-func isTailscalePrincipal(you *kongproto.Principal) bool {
-	if you == nil {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(you.Transport)) {
-	case "tsnet", "tailnet", "tailnet-serve":
-		return true
-	}
-	switch strings.ToLower(strings.TrimSpace(you.Path)) {
-	case "tailscale", "tailnet", "tailnet-serve":
-		return true
-	}
-	if strings.EqualFold(strings.TrimSpace(you.Admission), kongproto.AdmissionTailscale) {
-		return true
-	}
-	switch strings.ToLower(strings.TrimSpace(you.Kind)) {
-	case "tailscale_owner", "tailscale_identified":
-		return true
-	}
-	return false
-}
-
-func ClassifyEndpointTransport(ep string) string {
-	return kongproto.TransportForEndpoint(ep)
-}
-
-// EndpointUsesTailnetSubnet reports whether a private endpoint is reached
-// through a tailnet subnet router rather than the local LAN.
-func EndpointUsesTailnetSubnet(ep string, localNet kongproto.NetworkStatus) bool {
-	if len(localNet.SubnetRoutes) == 0 || ClassifyEndpointTransport(ep) != "lan" {
-		return false
-	}
-	return kongproto.HostInSubnetRoutes(endpointHostname(ep), localNet.SubnetRoutes)
-}
-
-func ClassifyEndpointTransportWithNetwork(ep string, localNet kongproto.NetworkStatus) string {
-	base := ClassifyEndpointTransport(ep)
-	if base != "https" && base != "lan" {
-		return base
-	}
-	host := endpointHostname(ep)
-	if host == "" {
-		return base
-	}
-	if base == "lan" {
-		if EndpointUsesTailnetSubnet(ep, localNet) {
-			return "tailscale"
-		}
-		return base
-	}
-	if suffix := tailnetDomainSuffix(localNet.DNSName); suffix != "" && strings.HasSuffix(host, "."+suffix) && len(host) > len(suffix)+1 {
-		return "tailscale"
-	}
-	if addrHost := endpointHostname(localNet.Address); addrHost != "" {
-		if suffix := tailnetDomainSuffix(addrHost); suffix != "" && strings.HasSuffix(host, "."+suffix) && len(host) > len(suffix)+1 {
-			return "tailscale"
-		}
-	}
-	return base
-}
-
-func ClassifyConnectedTransport(ep string, status kongproto.ServerStatus) string {
-	if status.You != nil {
-		switch status.You.Transport {
-		case "relay":
-			return "relay"
-		case "p2p":
-			return "p2p"
-		}
-	}
-	base := ClassifyEndpointTransport(ep)
-	if base != "https" {
-		return base
-	}
-	if isTailscalePrincipal(status.You) {
-		return "tailscale"
-	}
-	epHost := endpointHostname(ep)
-	if epHost != "" {
-		if remoteDNS := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(status.Network.DNSName)), "."); remoteDNS != "" && epHost == remoteDNS {
-			return "tailscale"
-		}
-		if addrHost := endpointHostname(status.Network.Address); addrHost != "" && epHost == addrHost {
-			return "tailscale"
-		}
-	}
-	return base
-}
-
-func (g *Manager) HostTransportKind(rec kongproto.HostRecord, conn ServerConnState) string {
-	if conn.Connected {
-		if conn.TransportKind == "relay" || conn.TransportKind == "p2p" || conn.TransportKind == "ssh" || conn.TransportKind == "tailscale" {
-			return conn.TransportKind
-		}
-		ep := conn.ActiveEndpoint
-		if ep == "" && len(rec.Endpoints) > 0 {
-			ep = rec.Endpoints[0]
-		}
-		if ep != "" {
-			kind := ClassifyConnectedTransport(ep, conn.Status)
-			if kind == "lan" && EndpointUsesTailnetSubnet(ep, g.srv.Status.Network) {
-				return "tailscale"
-			}
-			return kind
-		}
-		if conn.TransportKind == "lan" {
-			return conn.TransportKind
-		}
-	}
-	tk := conn.TransportKind
-	if tk == "" && len(rec.Endpoints) > 0 {
-		return ClassifyEndpointTransportWithNetwork(rec.Endpoints[0], g.srv.Status.Network)
-	}
-	if (tk == "https" || tk == "lan") && len(rec.Endpoints) > 0 {
-		if upgraded := ClassifyEndpointTransportWithNetwork(rec.Endpoints[0], g.srv.Status.Network); upgraded == "tailscale" {
-			return upgraded
-		}
-	}
-	return tk
-}
-
-func IsInsecureRemoteEndpoint(ep string) bool {
-	e := strings.TrimSpace(ep)
-	switch {
-	case strings.HasPrefix(e, "unix://"), strings.HasPrefix(e, "ssh://"), strings.HasPrefix(e, "https://"), strings.HasPrefix(e, "wss://"), strings.HasPrefix(e, "p2p://"), strings.HasPrefix(e, "relay://"):
-		return false
-	case strings.HasPrefix(e, "tcp://"):
-		hostPort := strings.TrimPrefix(e, "tcp://")
-		host, _, err := net.SplitHostPort(hostPort)
-		if err != nil {
-			host = hostPort
-		}
-		return !isLoopbackHost(host)
-	case strings.HasPrefix(e, "http://"), strings.HasPrefix(e, "ws://"):
-		u, err := url.Parse(e)
-		if err != nil {
-			return true
-		}
-		return !isLoopbackHost(u.Hostname())
-	default:
-		return false
-	}
-}
-
-func isLoopbackHost(host string) bool {
-	h := strings.Trim(strings.TrimSpace(host), "[]")
-	if strings.EqualFold(h, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
-}
-
-func dialableEndpoints(endpoints []string) []string {
-	out := make([]string, 0, len(endpoints))
-	for _, ep := range endpoints {
-		trimmed := strings.TrimSpace(ep)
-		if trimmed == "" {
-			continue
-		}
-		if !isDesktopOS() && strings.HasPrefix(trimmed, "ssh://") {
-			continue
-		}
-		out = append(out, trimmed)
-	}
-	return out
-}
-
-func dialableEndpointsForHost(rec kongproto.HostRecord) []string {
-	return dialableEndpoints(rec.Endpoints)
-}
-
-func BuildInitialRouteStates(endpoints []string, localNet kongproto.NetworkStatus) []EndpointRouteState {
-	routes := make([]EndpointRouteState, 0, len(endpoints))
-	for _, ep := range endpoints {
-		trimmed := strings.TrimSpace(ep)
-		if trimmed == "" {
-			continue
-		}
-		routes = append(routes, EndpointRouteState{
-			Endpoint:     trimmed,
-			Transport:    ClassifyEndpointTransportWithNetwork(trimmed, localNet),
-			SubnetRouted: EndpointUsesTailnetSubnet(trimmed, localNet),
-		})
-	}
-	return routes
-}
-
-type EndpointRouteState struct {
-	Endpoint      string
-	Transport     string
-	SubnetRouted  bool
-	IrohPathKind  string
-	Active        bool
-	Probing       bool
-	RTTMs         int64
-	LastErr       string
-	SkippedReason string
-	CheckedAt     time.Time
-}
-
-// HostTailnetSubnetRouted reports whether the active endpoint for a remote
-// host is reached through a tailnet subnet router.
-func (g *Manager) HostTailnetSubnetRouted(rec kongproto.HostRecord, conn ServerConnState) bool {
-	activeEP := strings.TrimSpace(conn.ActiveEndpoint)
-	fallbackEP := activeEP
-	if fallbackEP == "" && len(rec.Endpoints) > 0 {
-		fallbackEP = strings.TrimSpace(rec.Endpoints[0])
-	}
-	if conn.Connected {
-		switch conn.TransportKind {
-		case "relay", "p2p", "ssh":
-			return false
-		case "tailscale":
-			return EndpointUsesTailnetSubnet(activeEP, g.srv.Status.Network)
-		}
-		if fallbackEP == "" || ClassifyConnectedTransport(fallbackEP, conn.Status) != "lan" {
-			return false
-		}
-		return EndpointUsesTailnetSubnet(fallbackEP, g.srv.Status.Network)
-	}
-	switch conn.TransportKind {
-	case "", "lan", "https":
-		return EndpointUsesTailnetSubnet(fallbackEP, g.srv.Status.Network)
-	case "tailscale":
-		return EndpointUsesTailnetSubnet(activeEP, g.srv.Status.Network)
-	default:
-		return false
-	}
-}
 
 type HostPresenceView struct {
 	State      kongproto.NodePresenceState
@@ -284,20 +26,21 @@ type HostPresenceView struct {
 // by the single active ingress Kong Server's PeerHub. The client never opens
 // direct 1-to-N connections to peer nodes.
 type ServerConnState struct {
-	Record               kongproto.HostRecord
-	Client               *kongrpc.Client // unused in single-gateway mode (retained nil except in unit tests)
-	Connecting           bool
-	Connected            bool
-	Installing           bool
-	AuthFailed           bool
-	AuthErr              string
-	ChannelStatuses      []meshconn.ChannelStatus
-	ActiveEndpoint       string
-	Routes               []EndpointRouteState
-	TransportKind        string
-	IrohPathKind         string
-	TailscaleRelay       string
-	TailscaleDirectAddr  string
+	Record     kongproto.HostRecord
+	Client     *kongrpc.Client // unused in single-gateway mode (retained nil except in unit tests)
+	Connecting bool
+	Connected  bool
+	Installing bool
+	AuthFailed bool
+	AuthErr    string
+	// LinkState is the state of the link to the computer ("up",
+	// "connecting", "restarting", "update_required", "down"); LinkPath is
+	// the path its traffic takes ("direct", "tailnet", "relay", "ssh", or
+	// "local" for this machine's own server) and LinkLossPermille the loss
+	// on it.
+	LinkState            string
+	LinkPath             string
+	LinkLossPermille     int64
 	RttMs                int64
 	Pinging              bool
 	PingErr              string
@@ -448,32 +191,33 @@ func (g *Manager) RemoteConnSnapshot(serverID string) (ServerConnState, bool) {
 					rec.HostID = strings.TrimSpace(gwID)
 				}
 				rec.Endpoints = slices.Clone(gw.Endpoints)
-				rec.TLSFingerprint = gw.TLSFingerprint
 				rec.IrohRelayURL = gw.IrohRelayURL
 				rec.IrohDirectAddrs = slices.Clone(gw.IrohDirectAddrs)
 				rec.Source = gw.Source
 				rec.Card = gw.Card
-				rec.RoutePolicy = gw.RoutePolicy
-				rec.P2PPolicy = gw.P2PPolicy
 			} else if gwID != "" {
 				rec.HostID = strings.TrimSpace(gwID)
 			}
 			if g.srv.Status.NodeCard != nil {
 				rec.Card = g.srv.Status.NodeCard
 			}
-			if transport == "" && len(rec.Endpoints) > 0 {
-				transport = ClassifyEndpointTransportWithNetwork(rec.Endpoints[0], g.srv.Status.Network)
-			}
+		}
+		connected := g.HasControlBackendFor(LocalServerID)
+		linkState := ""
+		if connected {
+			linkState = "up"
+		} else if g.srv.Connecting {
+			linkState = "connecting"
 		}
 		return ServerConnState{
-			Record:         rec,
-			Client:         g.ActiveKongdClient(),
-			Connecting:     g.srv.Connecting,
-			Connected:      g.HasControlBackendFor(LocalServerID),
-			ActiveEndpoint: g.srv.Status.Endpoint,
-			TransportKind:  transport,
-			Status:         g.srv.Status,
-			LastErr:        g.srv.LastErr,
+			Record:     rec,
+			Client:     g.ActiveKongdClient(),
+			Connecting: g.srv.Connecting,
+			Connected:  connected,
+			LinkState:  linkState,
+			LinkPath:   transport,
+			Status:     g.srv.Status,
+			LastErr:    g.srv.LastErr,
 		}, true
 	}
 	g.rt.Mu.RLock()
@@ -481,8 +225,6 @@ func (g *Manager) RemoteConnSnapshot(serverID string) (ServerConnState, bool) {
 	var cp ServerConnState
 	if ok && st != nil {
 		cp = st.ServerConnState
-		cp.Routes = slices.Clone(st.Routes)
-		cp.ChannelStatuses = slices.Clone(st.ChannelStatuses)
 		if st.InMesh {
 			if cp.Record.ID == "" {
 				cp.Record.ID = st.Summary.ID
@@ -721,8 +463,8 @@ func (g *Manager) RunHubUIUpdate(fn func()) {
 
 func (g *Manager) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 	g.rt.Mu.Lock()
-	// Preserve cached secrets (Token, RelayURL) when an incoming hosts_changed
-	// broadcast redacts them so direct Remote Desktop dials keep working.
+	// Keep cached tokens when an incoming hosts_changed broadcast redacts
+	// them, so this app's own sessions with those computers keep working.
 	prevByID := make(map[string]kongproto.HostRecord, len(g.rt.Hosts))
 	prevByHostID := make(map[string]kongproto.HostRecord, len(g.rt.Hosts))
 	for _, prev := range g.rt.Hosts {
@@ -744,12 +486,8 @@ func (g *Manager) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 			if strings.TrimSpace(h.Token) == "" && strings.TrimSpace(prev.Token) != "" {
 				h.Token = prev.Token
 			}
-			if strings.TrimSpace(h.RelayURL) == "" && strings.TrimSpace(prev.RelayURL) != "" {
-				h.RelayURL = prev.RelayURL
-			}
 		}
 	}
-	policyChanges := collectHostPolicyChanges(prevByID, prevByHostID, merged)
 	g.rt.Hosts = merged
 	g.rt.HostsHash = out.Hash
 	g.rt.HostsDiags = slices.Clone(out.Diagnostics)
@@ -761,7 +499,6 @@ func (g *Manager) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 		keep[h.ID] = true
 		st := g.EnsureGatewayNodeLocked(h.ID)
 		st.Record = h
-		st.Routes = BuildInitialRouteStates(h.Endpoints, g.srv.Status.Network)
 		if h.Disabled {
 			st.Connected = false
 			st.Connecting = false
@@ -779,9 +516,6 @@ func (g *Manager) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 
 	g.RebuildMergedAgentIndex()
 	g.host.InvalidateAllWindows()
-	for _, ch := range policyChanges {
-		g.host.NotifyRemoteDesktopRoutePolicyChanged(ch.recordID, ch.hostID, ch.prevRoute, ch.nextRoute, ch.prevP2P, ch.nextP2P)
-	}
 }
 
 // Refresh and reconcile mesh peer connections through the single active ingress server.
@@ -872,12 +606,6 @@ func (g *Manager) NotifyNetworkPathChanged() {
 	if g == nil || g.host.IsAllowQuit() {
 		return
 	}
-	g.rt.Mu.RLock()
-	mc := g.rt.MobileConnector
-	g.rt.Mu.RUnlock()
-	if notifier, ok := mc.(interface{ NotifyNetworkChanged() }); ok && notifier != nil {
-		notifier.NotifyNetworkChanged()
-	}
 	g.SyncRemoteHostsFromLocalServer()
 	g.host.NotifyRemoteDesktopNetworkOrHostReady("")
 }
@@ -926,53 +654,23 @@ func (g *Manager) PingRemoteHost(serverID string) {
 	}()
 }
 
-func (g *Manager) PingAllEndpointsAsync(serverID string) {
-	g.PingRemoteHost(serverID)
-}
-
-func (g *Manager) PingSingleEndpointAsync(serverID string, _ int) {
-	g.PingRemoteHost(serverID)
-}
-
-// ActiveIngressLinkStats snapshots live link path, RTT, and cumulative bytes
-// for the client's direct connection to its active ingress gateway.
-func (g *Manager) ActiveIngressLinkStats() (kongrpc.LinkDirectionStats, bool) {
+// ActiveIngressLinkStats snapshots the path, delay and counters of this
+// app's connection to its ingress server: the phone's link to its computer,
+// or the desktop app's local connection.
+func (g *Manager) ActiveIngressLinkStats() (kongrpc.MeshLinkStats, bool) {
 	if g == nil {
-		return kongrpc.LinkDirectionStats{}, false
+		return kongrpc.MeshLinkStats{}, false
 	}
 	cli := g.ActiveKongdClient()
 	if cli == nil || !cli.Connected() {
-		return kongrpc.LinkDirectionStats{}, false
+		return kongrpc.MeshLinkStats{}, false
 	}
 	ls := cli.LinkStats()
-	_, _, gwRoute, gwRTT, _ := g.ActiveGatewaySummary()
-	tr := strings.ToLower(strings.TrimSpace(ls.Transport))
-	if tr == "" || tr == "tcp" || tr == "https" {
-		if r := strings.ToLower(strings.TrimSpace(gwRoute)); r != "" {
-			tr = r
-		}
-	}
-	if tr == "tsnet" || tr == "tailnet" || tr == "tailnet-serve" {
-		tr = "tailscale"
-	}
-	pathKind := strings.ToLower(strings.TrimSpace(ls.PathKind))
-	if pathKind == "" {
-		switch tr {
-		case "relay":
-			pathKind = "relay"
-		default:
-			pathKind = "direct"
-		}
-	}
-	rtt := ls.RTTMs
-	if rtt <= 0 && gwRTT > 0 {
-		rtt = int(gwRTT)
-	}
-	return kongrpc.LinkDirectionStats{
+	out := kongrpc.MeshLinkStats{
 		Connected:       true,
-		Transport:       tr,
-		PathKind:        pathKind,
-		RTTMs:           rtt,
+		Transport:       ls.Transport,
+		PathKind:        ls.PathKind,
+		RTTMs:           ls.RTTMs,
 		TxBytes:         ls.TxBytes,
 		RxBytes:         ls.RxBytes,
 		ConnectedAtMs:   ls.ConnectedAtMs,
@@ -980,5 +678,14 @@ func (g *Manager) ActiveIngressLinkStats() (kongrpc.LinkDirectionStats, bool) {
 		SentPackets:     ls.SentPackets,
 		LostPackets:     ls.LostPackets,
 		BandwidthEstBps: ls.BandwidthEstBps,
-	}, true
+	}
+	if ls.PathKind == "relay" {
+		out.RelayNode = ls.RelayURL
+	} else {
+		out.RemoteAddr = ls.SelectedAddr
+	}
+	if ls.SentPackets > 0 {
+		out.LossPermille = int64(ls.LostPackets * 1000 / ls.SentPackets)
+	}
+	return out, true
 }

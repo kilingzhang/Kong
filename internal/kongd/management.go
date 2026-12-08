@@ -9,12 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"kong/internal/irohp2p"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"reflect"
@@ -48,8 +48,6 @@ func defaultServerSettingsForHostname(rawHost string) kongproto.ServerSettings {
 		hostname = "kong-mac"
 	}
 	return kongproto.ServerSettings{
-		LANEnabled:       true,
-		P2PEnabled:       true,
 		TailscaleEnabled: true,
 		TailscaleMode:    "auto",
 		Serve:            true,
@@ -60,9 +58,6 @@ func defaultServerSettingsForHostname(rawHost string) kongproto.ServerSettings {
 }
 
 func validateServerSettings(v kongproto.ServerSettings) error {
-	if v.DirectPort < 0 || v.DirectPort > 65535 {
-		return errors.New("direct_port must be between 0 and 65535")
-	}
 	switch v.TailscaleMode {
 	case "", "auto", "tsnet", "tailscaled", "off":
 	default:
@@ -89,17 +84,6 @@ func validateServerSettings(v kongproto.ServerSettings) error {
 			if !isValidTailscaleTag(tag) {
 				return errors.New("advertise_tags entries must look like tag:name")
 			}
-		}
-	}
-	if v.RelayURL != "" {
-		ru, rErr := url.Parse(strings.TrimSpace(v.RelayURL))
-		if rErr != nil || ru.Hostname() == "" {
-			return errors.New("relay_url must be a valid kong-relay://, https://, or http:// URL")
-		}
-		switch strings.ToLower(ru.Scheme) {
-		case "kong-relay", "https", "http":
-		default:
-			return errors.New("relay_url scheme must be kong-relay, https, or http")
 		}
 	}
 	if v.APNSRelayURL != "" {
@@ -233,7 +217,6 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		v.ControlURL = "https://controlplane.tailscale.com"
 	}
 	v.TailscaleMode = strings.TrimSpace(v.TailscaleMode)
-	v.RelayURL = strings.TrimSpace(v.RelayURL)
 	v.APNSRelayURL = strings.TrimSpace(v.APNSRelayURL)
 	v.APNSRelayToken = strings.TrimSpace(v.APNSRelayToken)
 	v.IrohFixedRelayURL = strings.TrimSpace(v.IrohFixedRelayURL)
@@ -275,7 +258,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.settings = v
 	s.mu.Unlock()
-	s.reconcileDirectAndAddresses()
+	s.reconcileLinksAndAddresses()
 	applySettings := v
 	applySettings.AuthKey = authKey
 	if err := s.transports.tailnet.Apply(r.Context(), applySettings); err != nil {
@@ -283,9 +266,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 503, map[string]string{"error": err.Error()})
 		return
 	}
-	s.reconcileDirectAndAddresses()
+	s.reconcileLinksAndAddresses()
 	s.mu.Lock()
-	if !v.LANEnabled && len(s.network.TailscaleAddresses) == 0 && s.network.Address == "" {
+	if s.network.IrohEndpointID == "" {
 		s.transports.pairing.cancel()
 	}
 	if ncChanged {
@@ -451,91 +434,40 @@ func (s *Server) closeMDNS() {
 	}
 }
 
-func (s *Server) reconcileDirectAndAddresses() {
-	if s.transports.direct == nil {
+// reconcileLinksAndAddresses applies the relay and discovery settings to the
+// link endpoint, publishes its key and observed addresses, and keeps the
+// local-network announcement in step.
+func (s *Server) reconcileLinksAndAddresses() {
+	if s.transports.links == nil {
 		return
 	}
 	s.mu.Lock()
-	wantLAN := s.settings.LANEnabled
-	wantP2P := s.settings.P2PEnabled
-	savedPort := s.settings.DirectPort
-	irohRelayURL, irohDisableDefaultRelays := meshconn.IrohRelayDialConfig(
+	relayCSV, disableDefaultRelays := meshconn.IrohRelayDialConfig(
 		s.settings.IrohRelays, s.settings.IrohRelayURL, s.settings.IrohFixedRelayURL, s.settings.IrohDisableDefaultRelays)
-	irohDisableDiscovery := s.settings.IrohDisablePublicDiscovery
-	relayURL := strings.TrimSpace(s.settings.RelayURL)
-	wantTailscaled := s.network.ActiveTailscaleMode == "tailscaled" || (s.network.ActiveTailscaleMode == "tsnet" && s.settings.Serve)
-	explicitAddr := strings.TrimSpace(s.cfg.DirectListenAddr)
+	disableDiscovery := s.settings.IrohDisablePublicDiscovery
 	hostID := s.hostID
 	hostLabel := s.currentHostLabelLocked()
 	s.mu.Unlock()
 
-	port, err := s.transports.direct.Reconcile(wantLAN, wantTailscaled, savedPort)
-	if err != nil {
-		s.logger.Printf("reconcile direct TLS listener: %v", err)
-	}
-	_, bindHost, fp := s.transports.direct.Snapshot()
-	var lanAddrs []string
-	if wantLAN && port > 0 {
-		lanAddrs = enumerateLANAddresses(port, bindHost)
-	}
-
-	kickInitialProbe := false
-	var irohInfo irohp2p.EndpointInfo
-	if s.transports.p2p != nil {
-		if pErr := s.transports.p2p.Reconcile(wantP2P, irohRelayURL, irohDisableDiscovery, irohDisableDefaultRelays); pErr != nil {
-			s.logger.Printf("reconcile P2P Iroh listener: %v", pErr)
-		}
-		if wantP2P {
-			irohInfo = s.transports.p2p.IrohInfo()
-			if strings.TrimSpace(irohInfo.EndpointID) != "" && !meshconn.IsTestBinary() && s.transports.p2p.LastProbe().ProbedAt.IsZero() {
-				kickInitialProbe = true
-			}
+	s.transports.links.Reconcile(linkConfig{
+		relayCSV:             relayCSV,
+		disableDefaultRelays: disableDefaultRelays,
+		disableDiscovery:     disableDiscovery,
+	})
+	info := s.transports.links.Info()
+	if info.EndpointID != "" {
+		s.applyIrohEndpointInfo(info)
+		if !meshconn.IsTestBinary() && s.transports.links.LastProbe().ProbedAt.IsZero() {
+			go func() {
+				pCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+				defer cancel()
+				_ = s.transports.links.Probe(pCtx, false)
+			}()
 		}
 	}
 
-	var saveSettings *kongproto.ServerSettings
 	s.mu.Lock()
-	if port > 0 && s.settings.DirectPort == 0 && explicitAddr == "" && !meshconn.IsTestBinary() {
-		s.settings.DirectPort = port
-		cp := s.settings
-		saveSettings = &cp
-	}
-
 	next := s.network
-	next.TLSFingerprint = fp
-	next.LANAddresses = lanAddrs
-	next.P2PEnabled = wantP2P
-	if wantP2P {
-		irohID := strings.TrimSpace(irohInfo.EndpointID)
-		activeRelay := strings.TrimSpace(irohInfo.RelayURL)
-		directAddrs := kongproto.UniqueTrimmedStrings(irohInfo.DirectAddrs)
-		relayConnected := irohInfo.RelayConnected
-		relayErr := strings.TrimSpace(irohInfo.RelayError)
-		pubAddrs, fakeIPTUN := kongproto.ClassifyIrohDirectAddrs(directAddrs)
-		next.IrohEndpointID = irohID
-		next.IrohRelayURL = activeRelay
-		next.IrohDirectAddrs = kongproto.FilterPublishableIrohDirectAddrs(directAddrs)
-		next.IrohHasPublicAddr = len(pubAddrs) > 0
-		next.IrohFakeIPTUN = fakeIPTUN
-		next.IrohRelayConnected = relayConnected
-		next.IrohRelayError = relayErr
-		if irohID != "" {
-			if ep := kongproto.FormatIrohP2PEndpoint(irohID); ep != "" {
-				next.P2PAddresses = []string{ep}
-			}
-		} else {
-			next.P2PAddresses = nil
-		}
-	} else {
-		next.P2PAddresses = nil
-		next.IrohEndpointID = ""
-		next.IrohRelayURL = ""
-		next.IrohDirectAddrs = nil
-		next.IrohHasPublicAddr = false
-		next.IrohFakeIPTUN = false
-		next.IrohRelayConnected = false
-		next.IrohRelayError = ""
-	}
 	next.Address = primaryRemoteAddress(next)
 	changed := !reflect.DeepEqual(s.network, next)
 	s.network = next
@@ -543,102 +475,84 @@ func (s *Server) reconcileDirectAndAddresses() {
 		s.broadcastAllLocked("network_changed", nil)
 	}
 	mdnsCur := s.transports.mdns
-	registrar := s.meshSync.meshRegistrar
 	s.mu.Unlock()
-	if changed && registrar != nil {
-		registrar.wakeNow()
-	}
 
-	wantMDNS := wantLAN && port > 0 && (!meshconn.IsTestBinary() || strings.TrimSpace(s.cfg.MDNSListenAddr) != "")
+	port, ips := mdnsLinkAddrs(next.IrohDirectAddrs)
+	wantMDNS := port > 0 && next.IrohEndpointID != "" && (!meshconn.IsTestBinary() || strings.TrimSpace(s.cfg.MDNSListenAddr) != "")
 	if !wantMDNS {
 		if mdnsCur != nil {
 			s.closeMDNS()
 		}
-	} else {
-		if mdnsCur == nil {
-			created, mErr := newMDNSResponder(s.cfg.MDNSListenAddr)
-			if mErr != nil {
-				s.logger.Printf("start mdns responder: %v", mErr)
-			} else {
-				s.mu.Lock()
-				if s.transports.mdns == nil {
-					s.transports.mdns = created
-					mdnsCur = created
-				} else {
-					mdnsCur = s.transports.mdns
-				}
-				s.mu.Unlock()
-				if mdnsCur != created {
-					created.Close()
-				}
-			}
+		return
+	}
+	if mdnsCur == nil {
+		created, mErr := newMDNSResponder(s.cfg.MDNSListenAddr)
+		if mErr != nil {
+			s.logger.Printf("start mdns responder: %v", mErr)
+			return
 		}
-		if mdnsCur != nil {
-			var ips []net.IP
-			if bindHost != "" {
-				if ip := net.ParseIP(bindHost).To4(); ip != nil {
-					ips = []net.IP{ip}
-				}
-			}
-			mdnsCur.Update(MDNSAdvertisement{
-				HostID:          hostID,
-				Label:           hostLabel,
-				TLSFingerprint:  fp,
-				IrohEndpointID:  next.IrohEndpointID,
-				IrohDirectAddrs: append([]string(nil), next.IrohDirectAddrs...),
-				Port:            port,
-				IPv4s:           ips,
-			})
+		s.mu.Lock()
+		if s.transports.mdns == nil {
+			s.transports.mdns = created
+			mdnsCur = created
+		} else {
+			mdnsCur = s.transports.mdns
+		}
+		s.mu.Unlock()
+		if mdnsCur != created {
+			created.Close()
 		}
 	}
+	mdnsCur.Update(MDNSAdvertisement{
+		HostID:          hostID,
+		Label:           hostLabel,
+		IrohEndpointID:  next.IrohEndpointID,
+		IrohDirectAddrs: append([]string(nil), next.IrohDirectAddrs...),
+		Port:            port,
+		IPv4s:           ips,
+	})
+}
 
-	if saveSettings != nil {
-		_, _, _ = s.saveNetworkSettings(*saveSettings)
+// mdnsLinkAddrs picks what the local-network announcement carries: the
+// link's UDP port and this device's private IPv4 addresses.
+func mdnsLinkAddrs(directAddrs []string) (port int, ips []net.IP) {
+	for _, raw := range directAddrs {
+		ap, err := netip.ParseAddrPort(strings.TrimSpace(raw))
+		if err != nil {
+			continue
+		}
+		ip := ap.Addr().Unmap()
+		if !ip.Is4() || !(ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+			continue
+		}
+		if port == 0 {
+			port = int(ap.Port())
+		}
+		ips = append(ips, net.IP(ip.AsSlice()))
 	}
-	if s.transports.relay != nil {
-		s.transports.relay.Reconcile(relayURL)
-	}
-	if kickInitialProbe && s.transports.p2p != nil {
-		go func() {
-			pCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-			defer cancel()
-			_ = s.transports.p2p.Probe(pCtx, false)
-		}()
-	}
+	return port, ips
 }
 
 func (s *Server) onOSNetworkChanged() {
 	if s == nil {
 		return
 	}
-	meshconn.NotifyIrohClientNetworkChanged()
-	if s.transports.p2p != nil {
-		s.transports.p2p.NotifyNetworkChanged()
-	}
-	if s.transports.peerHub != nil {
-		s.transports.peerHub.NotifyNetworkChanged()
-	}
+	s.transports.links.NetworkChanged()
 	s.mu.Lock()
 	mdns := s.transports.mdns
 	s.mu.Unlock()
 	if mdns != nil {
 		mdns.RejoinMulticast()
 	}
-	s.reconcileDirectAndAddresses()
+	s.reconcileLinksAndAddresses()
 	s.wakeTailscaleAutoMesh()
 }
 
+// primaryRemoteAddress is the endpoint other devices reach this one by: its
+// device endpoint.
 func primaryRemoteAddress(n kongproto.NetworkStatus) string {
-	for _, a := range n.TailscaleAddresses {
-		if strings.TrimSpace(a) != "" {
-			return a
-		}
-	}
-	if strings.TrimSpace(n.Address) != "" && (len(n.LANAddresses) == 0 || n.Address != n.LANAddresses[0]) && n.ActiveTailscaleMode == "tsnet" {
-		return n.Address
-	}
-	for _, a := range n.LANAddresses {
-		if strings.TrimSpace(a) != "" {
+	for _, a := range n.P2PAddresses {
+		if a = strings.TrimSpace(a); a != "" {
 			return a
 		}
 	}
@@ -650,7 +564,6 @@ func (s *Server) setNetworkError(err error) {
 	s.network.Error = err.Error()
 	s.network.State = "error"
 	s.network.TailscaleAddresses = nil
-	s.network.Address = ""
 	s.network.Address = primaryRemoteAddress(s.network)
 	s.broadcastAllLocked("network_changed", nil)
 	s.mu.Unlock()

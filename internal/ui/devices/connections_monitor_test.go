@@ -18,7 +18,7 @@ import (
 	"kong/locales"
 )
 
-func TestConnRateTrackerAndSharedBidi(t *testing.T) {
+func TestConnRateTracker(t *testing.T) {
 	tr := NewConnRateTracker()
 	t0 := time.Unix(1_700_000_000, 0)
 
@@ -50,36 +50,6 @@ func TestConnRateTrackerAndSharedBidi(t *testing.T) {
 	if got := len(tr.History("k")); got != connRateHistoryMax {
 		t.Fatalf("expected history capped at %d, got %d", connRateHistoryMax, got)
 	}
-
-	// Shared bidirectional Iroh QUIC must not double-count UDP bytes.
-	sharedPeer := kongrpc.MeshPeerLinkStats{
-		Outbound: kongrpc.LinkDirectionStats{
-			Connected:           true,
-			SharedBidirectional: true,
-			TxBytes:             5000,
-			RxBytes:             12000,
-		},
-		Inbound: kongrpc.LinkDirectionStats{
-			Connected:           true,
-			SharedBidirectional: true,
-			TxBytes:             5000,
-			RxBytes:             11900,
-		},
-	}
-	effTx, effRx, bidi := PeerEffectiveControlBytes(sharedPeer)
-	if !bidi || effTx != 5000 || effRx != 12000 {
-		t.Fatalf("unexpected shared bidi control bytes: tx=%d rx=%d bidi=%v", effTx, effRx, bidi)
-	}
-
-	// Separate outbound + inbound links sum additively.
-	splitPeer := kongrpc.MeshPeerLinkStats{
-		Outbound: kongrpc.LinkDirectionStats{Connected: true, TxBytes: 3000, RxBytes: 4000},
-		Inbound:  kongrpc.LinkDirectionStats{Connected: true, TxBytes: 1500, RxBytes: 2500},
-	}
-	effTx, effRx, bidi = PeerEffectiveControlBytes(splitPeer)
-	if bidi || effTx != 4500 || effRx != 6500 {
-		t.Fatalf("unexpected split control bytes: tx=%d rx=%d bidi=%v", effTx, effRx, bidi)
-	}
 }
 
 func TestConnectionsMonitorOpenCloseLifecycle(t *testing.T) {
@@ -97,8 +67,8 @@ func TestConnectionsMonitorOpenCloseLifecycle(t *testing.T) {
 				ID:     "rec-mac",
 				Label:  "Mac Studio",
 				Online: true,
-				Outbound: kongrpc.LinkDirectionStats{
-					Connected: true, Transport: "lan", RemoteAddr: "192.168.1.40:7633", TxBytes: 2048, RxBytes: 4096,
+				Link: kongrpc.MeshLinkStats{
+					Connected: true, Transport: "quic", PathKind: "direct", RemoteAddr: "192.168.1.40:7633", TxBytes: 2048, RxBytes: 4096,
 				},
 			}}
 		}
@@ -198,9 +168,9 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 		fh.locale = locale
 		fh.desktop = true
 		fh.gatewayLabel = "Studio Host"
-		fh.ingressLinkStats = &kongrpc.LinkDirectionStats{
+		fh.ingressLinkStats = &kongrpc.MeshLinkStats{
 			Connected:     true,
-			Transport:     "p2p",
+			Transport:     "quic",
 			PathKind:      "direct",
 			RemoteAddr:    "203.0.113.30:4924",
 			RelayNode:     "198.51.100.20",
@@ -240,9 +210,9 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 					HostID: "host-studio",
 					Label:  "Mac Studio M4",
 					Online: true,
-					Outbound: kongrpc.LinkDirectionStats{
+					Link: kongrpc.MeshLinkStats{
 						Connected:     true,
-						Transport:     "lan",
+						Transport:     "quic",
 						PathKind:      "direct",
 						RemoteAddr:    "192.168.1.40:7633",
 						RTTMs:         4,
@@ -250,47 +220,41 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 						RxBytes:       8_900_000,
 						ConnectedAtMs: now.Add(-134 * time.Minute).UnixMilli(),
 					},
-					Inbound: kongrpc.LinkDirectionStats{
-						Connected:     true,
-						Transport:     "tailscale",
-						PathKind:      "relay",
-						RelayNode:     "sfo",
-						RTTMs:         64,
-						TxBytes:       910_000,
-						RxBytes:       1_240_000,
-						ConnectedAtMs: now.Add(-130 * time.Minute).UnixMilli(),
-					},
 				},
 				{
 					ID:     "rec-linux",
 					HostID: "host-linux",
 					Label:  "Linux Build Box",
 					Online: true,
-					Outbound: kongrpc.LinkDirectionStats{
-						Connected:           true,
-						SharedBidirectional: true,
-						Transport:           "p2p",
-						PathKind:            "direct",
-						RemoteAddr:          "203.0.113.67:50425",
-						RelayNode:           "aps1-1.relay.n0.iroh.link",
-						RTTMs:               26,
-						CurrentMTU:          1452,
-						SentPackets:         1000,
-						LostPackets:         6,
-						TxBytes:             1_200_000,
-						RxBytes:             4_800_000,
-						ConnectedAtMs:       now.Add(-55 * time.Minute).UnixMilli(),
+					Link: kongrpc.MeshLinkStats{
+						Connected:     true,
+						Transport:     "quic",
+						PathKind:      "direct",
+						RemoteAddr:    "203.0.113.67:50425",
+						RelayNode:     "aps1-1.relay.n0.iroh.link",
+						RTTMs:         26,
+						CurrentMTU:    1452,
+						SentPackets:   1000,
+						LostPackets:   6,
+						TxBytes:       1_200_000,
+						RxBytes:       4_800_000,
+						ConnectedAtMs: now.Add(-55 * time.Minute).UnixMilli(),
 					},
-					Inbound: kongrpc.LinkDirectionStats{
-						Connected:           true,
-						SharedBidirectional: true,
-						Transport:           "p2p",
-						PathKind:            "direct",
-						RemoteAddr:          "p2p://nodelinux8842",
-						RTTMs:               26,
-						TxBytes:             1_200_000,
-						RxBytes:             4_800_000,
-						ConnectedAtMs:       now.Add(-55 * time.Minute).UnixMilli(),
+				},
+				{
+					ID:     "rec-tailnet",
+					HostID: "host-tailnet",
+					Label:  "Office Mini",
+					Online: true,
+					Link: kongrpc.MeshLinkStats{
+						Connected:     true,
+						Transport:     "quic",
+						PathKind:      "tailnet",
+						RemoteAddr:    "100.101.2.3:7843",
+						RTTMs:         38,
+						TxBytes:       910_000,
+						RxBytes:       1_240_000,
+						ConnectedAtMs: now.Add(-30 * time.Minute).UnixMilli(),
 					},
 				},
 				{
@@ -298,9 +262,9 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 					HostID: "host-relay",
 					Label:  "Cloud Relay Mac",
 					Online: true,
-					Outbound: kongrpc.LinkDirectionStats{
+					Link: kongrpc.MeshLinkStats{
 						Connected:     true,
-						Transport:     "p2p",
+						Transport:     "quic",
 						PathKind:      "relay",
 						RelayNode:     "fra.iroh-relay.net",
 						RTTMs:         178,
@@ -325,12 +289,13 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 			ts := base.Add(time.Duration(step) * time.Second)
 			scale := uint64((step%5 + 1) * 48 * 1024)
 			rates.Sample("ingress", uint64(step)*18*1024, uint64(step)*62*1024, ts)
-			rates.Sample(peerDirRateKey("rec-studio", "out"), uint64(step)*120*1024, uint64(step)*290*1024, ts)
-			rates.Sample(peerDirRateKey("rec-studio", "in"), uint64(step)*32*1024, uint64(step)*54*1024, ts)
+			rates.Sample(peerLinkRateKey("rec-studio"), uint64(step)*120*1024, uint64(step)*290*1024, ts)
 			rates.Sample(peerTotalRateKey("rec-studio"), uint64(step)*160*1024, uint64(step)*640*1024+scale, ts)
-			rates.Sample(peerDirRateKey("rec-linux", "bidi"), uint64(step)*74*1024, uint64(step)*210*1024, ts)
+			rates.Sample(peerLinkRateKey("rec-linux"), uint64(step)*74*1024, uint64(step)*210*1024, ts)
 			rates.Sample(peerTotalRateKey("rec-linux"), uint64(step)*74*1024, uint64(step)*210*1024+scale/2, ts)
-			rates.Sample(peerDirRateKey("rec-relay", "out"), uint64(step)*24*1024, uint64(step)*68*1024, ts)
+			rates.Sample(peerLinkRateKey("rec-tailnet"), uint64(step)*32*1024, uint64(step)*54*1024, ts)
+			rates.Sample(peerTotalRateKey("rec-tailnet"), uint64(step)*32*1024, uint64(step)*54*1024, ts)
+			rates.Sample(peerLinkRateKey("rec-relay"), uint64(step)*24*1024, uint64(step)*68*1024, ts)
 			rates.Sample(peerTotalRateKey("rec-relay"), uint64(step)*24*1024, uint64(step)*68*1024, ts)
 			rates.Sample(mediaRateKey(fh.mediaLinks[0]), uint64(step)*14*1024, uint64(step)*480*1024, ts)
 			rates.Sample("__total__", uint64(step)*276*1024, uint64(step)*1460*1024, ts)
@@ -368,10 +333,12 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 				"MTU 1452",
 				tx.ConnMonitorLossFmt("0.6"),
 				tx.ConnMonitorStandbyRelayFmt("aps1-1.relay.n0.iroh.link"),
-				tx.RemoteTransportLANDirect(),
-				tx.RemoteTransportTailscaleDERPFmt("sfo"),
-				tx.ConnMonitorDirBidirectional(),
-				tx.RemoteTransportP2PRelay(),
+				tx.RemoteTransportDirect(),
+				"Tailscale",
+				"100.101.2.3:7843",
+				tx.RemoteTransportRelay(),
+				tx.ConnMonitorRelayViaFmt("fra.iroh-relay.net"),
+				tx.ConnMonitorDirLink(),
 				tx.ConnMonitorDirMedia(),
 				"Offline Mini",
 			} {
@@ -398,53 +365,43 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 	}
 }
 
-func TestConnPeerTechItemsAndTargetSummary(t *testing.T) {
+func TestConnLinkTechItemsAndTargetSummary(t *testing.T) {
 	tx := locales.In("zh-Hans")
 
-	peer := kongrpc.MeshPeerLinkStats{
-		Outbound: kongrpc.LinkDirectionStats{
-			Connected:   true,
-			Transport:   "p2p",
-			PathKind:    "direct",
-			RelayNode:   "aps1-1.relay.n0.iroh.link",
-			CurrentMTU:  1452,
-			SentPackets: 1000,
-			LostPackets: 6,
-		},
-		Inbound: kongrpc.LinkDirectionStats{
-			Connected:   true,
-			Transport:   "tailscale",
-			PathKind:    "direct",
-			RelayNode:   "ap-east",
-			CurrentMTU:  1452,
-			SentPackets: 1000,
-			LostPackets: 6,
-		},
+	link := kongrpc.MeshLinkStats{
+		Connected:   true,
+		Transport:   "quic",
+		PathKind:    "direct",
+		RelayNode:   "aps1-1.relay.n0.iroh.link",
+		CurrentMTU:  1452,
+		SentPackets: 1000,
+		LostPackets: 6,
 	}
 	wantItems := []string{
 		"MTU 1452",
 		tx.ConnMonitorLossFmt("0.6"),
 		tx.ConnMonitorStandbyRelayFmt("aps1-1.relay.n0.iroh.link"),
-		tx.ConnMonitorStandbyDERPFmt("ap-east"),
 	}
-	gotItems := connPeerTechItems(tx, peer, false)
-	if !slices.Equal(gotItems, wantItems) {
-		t.Fatalf("connPeerTechItems mismatch:\ngot:  %v\nwant: %v", gotItems, wantItems)
+	if got := connLinkTechItems(tx, link); !slices.Equal(got, wantItems) {
+		t.Fatalf("connLinkTechItems mismatch:\ngot:  %v\nwant: %v", got, wantItems)
 	}
-
-	sharedItems := connPeerTechItems(tx, peer, true)
-	if !slices.Equal(sharedItems, wantItems[:3]) {
-		t.Fatalf("shared connPeerTechItems mismatch:\ngot:  %v\nwant: %v", sharedItems, wantItems[:3])
+	// The path's own loss reading wins over the packet counters, and a link
+	// already on the relay has no standby relay.
+	relayed := link
+	relayed.PathKind = "relay"
+	relayed.LossPermille = 25
+	if got, want := connLinkTechItems(tx, relayed), []string{"MTU 1452", tx.ConnMonitorLossFmt("2.5")}; !slices.Equal(got, want) {
+		t.Fatalf("relayed connLinkTechItems = %v, want %v", got, want)
 	}
 
 	rawID := "22780c374b03763352249af72593a716d68fcce77ec68b8b1122334455667788"
-	if got := connDirectionTargetSummary(tx, kongrpc.LinkDirectionStats{Transport: "p2p", PathKind: "direct", RemoteAddr: rawID}); got != "22780c374b…667788" {
-		t.Fatalf("expected compacted 64-hex EndpointID, got %q", got)
+	if got := connLinkTargetSummary(tx, kongrpc.MeshLinkStats{PathKind: "direct", RemoteAddr: rawID}); got != "22780c374b…667788" {
+		t.Fatalf("expected compacted 64-hex device key, got %q", got)
 	}
-	if got := connDirectionTargetSummary(tx, kongrpc.LinkDirectionStats{Transport: "p2p", PathKind: "direct", RemoteAddr: "203.0.113.67:50425"}); got != "203.0.113.67:50425" {
+	if got := connLinkTargetSummary(tx, kongrpc.MeshLinkStats{PathKind: "direct", RemoteAddr: "203.0.113.67:50425"}); got != "203.0.113.67:50425" {
 		t.Fatalf("expected UDP IP:Port intact, got %q", got)
 	}
-	if got := connDirectionTargetSummary(tx, kongrpc.LinkDirectionStats{Transport: "lan", PathKind: "direct", RemoteAddr: "https://192.168.199.169:8421"}); got != "https://192.168.199.169:8421" {
-		t.Fatalf("expected LAN URL intact, got %q", got)
+	if got := connLinkTargetSummary(tx, kongrpc.MeshLinkStats{PathKind: "relay", RelayNode: "fra.iroh-relay.net", RemoteAddr: "203.0.113.67:50425"}); got != tx.ConnMonitorRelayViaFmt("fra.iroh-relay.net") {
+		t.Fatalf("expected the relay a relayed link goes through, got %q", got)
 	}
 }

@@ -487,7 +487,6 @@ func (g *Manager) HandleGatewayStoppingEvent(gen uint64, data json.RawMessage) {
 		g.srv.Status.PID = 0
 		g.host.OnAgentServerDisconnected()
 		g.host.OnTerminalsServerDisconnected()
-		g.NotifyMobileIngressPresence(state, stopEv.Reason, stopEv.Epoch, changedMs)
 		g.host.InvalidateAllWindows()
 		return
 	}
@@ -532,7 +531,6 @@ func (g *Manager) HandleGatewayPresenceEvent(data json.RawMessage) {
 	}
 	g.rt.SwitchErr = ""
 	g.rt.Mu.Unlock()
-	g.NotifyMobileIngressPresence(presEv.State, presEv.Reason, presEv.Epoch, changedMs)
 	g.host.InvalidateAllWindows()
 }
 

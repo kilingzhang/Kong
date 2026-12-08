@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -13,161 +14,134 @@ import (
 
 	"kong/internal/applecloud"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 )
 
-func TestReconcileTailscalePeersSurvivesICloudSyncAndPreservesNonTailscaleHosts(t *testing.T) {
-	s := managementServer(t)
-
-	// 1. Seed an existing iCloud peer so we verify Tailscale discovery never overwrites it.
-	icloudCard := kongproto.NodeCard{
+// testTailnetPeer is a device the tailnet introduced: its card carries its
+// device key and its tailnet address.
+func testTailnetPeer(hostID, label, seed, tailnetIP string) kongproto.DiscoveredHost {
+	key := strings.Repeat(seed, 32)
+	card := kongproto.NodeCard{
 		Version: kongproto.NodeCardVersion,
-		HostID:  "hostid:dev-remote",
-		Label:   "kong-dev-remote",
-		TLSFP:   "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		HostID:  hostID,
+		Label:   label,
 		Channels: kongproto.NodeChannelManifest{
-			Tailscale: kongproto.TailscaleChannelInfo{
-				Enabled:   true,
-				DNSName:   "dev-remote.ts.example.net",
-				Endpoints: []string{"https://dev-remote.ts.example.net"},
-			},
-			P2P: kongproto.P2PChannelInfo{
-				Enabled:    true,
-				EndpointID: "ac4095fd2b0cd3e7e1cf7437a01756f15ba86d772e435e4b257734908ed25b4b",
-			},
+			Tailscale: kongproto.TailscaleChannelInfo{Addrs: []string{tailnetIP}},
+			P2P:       kongproto.P2PChannelInfo{EndpointID: key},
 		},
 	}
+	return kongproto.DiscoveredHost{
+		HostID:         hostID,
+		Label:          label,
+		IrohEndpointID: key,
+		Source:         "tailscale",
+		Card:           &card,
+	}
+}
+
+func TestReconcileTailscalePeersKeepsICloudRecordsAndTakesNewCards(t *testing.T) {
+	s := managementServer(t)
+
+	// An iCloud peer is already known; the tailnet sees it too and must not
+	// take it over.
+	remoteKey := strings.Repeat("ac", 32)
+	icloudCard := kongproto.NodeCard{
+		Version:  kongproto.NodeCardVersion,
+		HostID:   "hostid:dev-remote",
+		Label:    "kong-dev-remote",
+		Channels: kongproto.NodeChannelManifest{P2P: kongproto.P2PChannelInfo{EndpointID: remoteKey}},
+	}
 	icloudCardBytes, _ := json.Marshal(icloudCard)
-	if changed, _ := s.transports.hosts.reconcileICloudPeers([]applecloud.CloudNodeEntry{{
+	entries := []applecloud.CloudNodeEntry{{
 		HostID:       icloudCard.HostID,
 		NodeCardJSON: string(icloudCardBytes),
 		AccessToken:  "icloud-secret-token",
-	}}, s.hostID, nil); !changed {
+	}}
+	if changed, _ := s.transports.hosts.reconcileICloudPeers(entries, s.hostID, nil); !changed {
 		t.Fatal("expected initial iCloud peer sync to report changed=true")
 	}
 
-	// 2. Auto-mesh a Windows Tailscale peer (dev-magic) alongside the already-known iCloud peer.
+	magic := testTailnetPeer("hostid:dev-magic", "kong-build-pc", "d9", "100.64.0.5")
 	discovered := []kongproto.DiscoveredHost{
-		{
-			HostID:         "hostid:dev-remote",
-			Label:          "dev-remote",
-			Endpoints:      []string{"https://100.64.0.3:8421"},
-			TLSFingerprint: icloudCard.TLSFP,
-			Source:         "tailscale",
-		},
-		{
-			HostID:         "hostid:dev-magic",
-			Label:          "kong-build-pc",
-			Endpoints:      []string{"https://100.64.0.5:8421", "https://dev-magic.ts.example.net"},
-			TLSFingerprint: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-			Source:         "tailscale",
-		},
+		testTailnetPeer("hostid:dev-remote", "dev-remote", "ac", "100.64.0.3"),
+		magic,
+		// A device whose card names no device key cannot be reached.
+		{HostID: "hostid:keyless", Label: "keyless", Source: "tailscale", Card: &kongproto.NodeCard{HostID: "hostid:keyless"}},
 	}
-	changed, _ := s.transports.hosts.reconcileTailscalePeers(discovered, s.hostID, nil)
-	if !changed {
+	if changed, _ := s.transports.hosts.reconcileTailscalePeers(discovered, s.hostID, nil); !changed {
 		t.Fatal("expected reconcileTailscalePeers to add dev-magic")
 	}
-
-	// 3. Running iCloud sync again must NOT delete the Tailscale auto-meshed peer.
-	if icChanged, _ := s.transports.hosts.reconcileICloudPeers([]applecloud.CloudNodeEntry{{
-		HostID:       icloudCard.HostID,
-		NodeCardJSON: string(icloudCardBytes),
-		AccessToken:  "icloud-secret-token",
-	}}, s.hostID, nil); icChanged {
-		t.Fatal("expected subsequent iCloud sync to leave Tailscale peer untouched")
+	// Another iCloud sync leaves the tailnet device alone.
+	if changed, _ := s.transports.hosts.reconcileICloudPeers(entries, s.hostID, nil); changed {
+		t.Fatal("expected a repeated iCloud sync to leave the tailnet peer untouched")
 	}
 
-	listed, err := s.transports.hosts.list(true)
-	if err != nil {
-		t.Fatalf("hosts.list: %v", err)
-	}
-	if len(listed.Hosts) != 2 {
-		t.Fatalf("expected 2 hosts (iCloud + Tailscale), got %+v", listed.Hosts)
-	}
-	var magic, remote *kongproto.HostRecord
-	for i := range listed.Hosts {
-		switch listed.Hosts[i].HostID {
-		case "hostid:dev-magic":
-			magic = &listed.Hosts[i]
-		case "hostid:dev-remote":
-			remote = &listed.Hosts[i]
+	byHost := func() map[string]kongproto.HostRecord {
+		listed, err := s.transports.hosts.list(true)
+		if err != nil {
+			t.Fatalf("hosts.list: %v", err)
 		}
-	}
-	if magic == nil || magic.Source != "tailscale" || !magic.RegistryManaged {
-		t.Fatalf("expected dev-magic as tailscale registry-managed host, got %+v", magic)
-	}
-	if !slices.Equal(magic.Endpoints, []string{"https://100.64.0.5:8421", "https://dev-magic.ts.example.net"}) {
-		t.Fatalf("unexpected dev-magic endpoints order: %v", magic.Endpoints)
-	}
-	if remote == nil || remote.Source != "icloud" || remote.Token != "icloud-secret-token" {
-		t.Fatalf("expected dev-remote iCloud record preserved, got %+v", remote)
-	}
-
-	// 4. Applying bootstrap NodeCard from a tokenless Tailscale peer must NOT inject LAN/P2P channels.
-	bootCard := kongproto.NodeCard{
-		Version:  kongproto.NodeCardVersion,
-		HostID:   "hostid:dev-magic",
-		Label:    "kong-build-pc",
-		Platform: "windows",
-		TLSFP:    magic.TLSFingerprint,
-		Capabilities: kongproto.NodeCapabilities{
-			OS:       "windows",
-			Arch:     "amd64",
-			Hostname: "build-pc",
-		},
-		Channels: kongproto.NodeChannelManifest{
-			LAN: kongproto.LANChannelInfo{
-				Enabled:   true,
-				Endpoints: []string{"https://192.168.199.169:8421"},
-			},
-			Tailscale: kongproto.TailscaleChannelInfo{
-				Enabled:   true,
-				DNSName:   "dev-magic.ts.example.net",
-				Endpoints: []string{"https://dev-magic.ts.example.net", "https://100.64.0.5:8421"},
-			},
-			P2P: kongproto.P2PChannelInfo{
-				Enabled:    true,
-				EndpointID: "d92a48bafada51aae20c327c061112582df1760722ebc16c6567cba490d17582",
-			},
-		},
-		UpdatedAtMs: time.Now().UnixMilli(),
-	}
-	if _, _ = s.transports.hosts.applyNodeCard(bootCard); err != nil {
-		t.Fatalf("applyNodeCard: %v", err)
-	}
-	listed, err = s.transports.hosts.list(true)
-	if err != nil {
-		t.Fatalf("hosts.list after applyNodeCard: %v", err)
-	}
-	magic = nil
-	for i := range listed.Hosts {
-		if listed.Hosts[i].HostID == "hostid:dev-magic" {
-			magic = &listed.Hosts[i]
+		out := map[string]kongproto.HostRecord{}
+		for _, r := range listed.Hosts {
+			out[r.HostID] = r
 		}
+		return out
 	}
-	if magic == nil || magic.Card == nil {
-		t.Fatalf("missing dev-magic after applyNodeCard")
+	hosts := byHost()
+	if len(hosts) != 2 {
+		t.Fatalf("expected the iCloud peer and dev-magic, got %+v", hosts)
 	}
-	if magic.Card.Channels.LAN.Enabled || magic.Card.Channels.P2P.Enabled {
-		t.Fatalf("tokenless Tailscale peer must not adopt LAN/P2P channels: %+v", magic.Card.Channels)
+	gotMagic := hosts["hostid:dev-magic"]
+	if gotMagic.Source != "tailscale" || !gotMagic.RegistryManaged {
+		t.Fatalf("dev-magic = %+v, want a tailnet registry-managed host", gotMagic)
 	}
-	if len(magic.Endpoints) == 0 || magic.Endpoints[0] != "https://100.64.0.5:8421" {
-		t.Fatalf("verified working Tailscale endpoint must stay first, got %v", magic.Endpoints)
+	if !slices.Equal(gotMagic.Endpoints, []string{kongproto.FormatIrohP2PEndpoint(magic.IrohEndpointID)}) {
+		t.Fatalf("dev-magic endpoints = %v, want only its device endpoint", gotMagic.Endpoints)
 	}
-	if magic.Card.Platform != "windows" || magic.Card.Capabilities.OS != "windows" {
-		t.Fatalf("expected capabilities/platform updated from NodeCard, got %+v", magic.Card)
+	if remote := hosts["hostid:dev-remote"]; remote.Source != "icloud" || remote.Token != "icloud-secret-token" {
+		t.Fatalf("the iCloud record changed: %+v", remote)
 	}
 
-	// 5. clearTailscalePeers removes only Tailscale auto-mesh entries, preserving iCloud.
+	// A newer card from the device replaces its capabilities.
+	newer := *magic.Card
+	newer.Platform = "windows"
+	newer.Capabilities = kongproto.NodeCapabilities{OS: "windows", Arch: "amd64", Hostname: "build-pc"}
+	newer.UpdatedAtMs = time.Now().UnixMilli()
+	s.transports.hosts.applyNodeCard(newer)
+	gotMagic = byHost()["hostid:dev-magic"]
+	if gotMagic.Card == nil || gotMagic.Card.Platform != "windows" || gotMagic.Card.Capabilities.OS != "windows" {
+		t.Fatalf("dev-magic card after applyNodeCard = %+v", gotMagic.Card)
+	}
+	if !slices.Equal(gotMagic.Endpoints, []string{kongproto.FormatIrohP2PEndpoint(magic.IrohEndpointID)}) {
+		t.Fatalf("dev-magic endpoints after applyNodeCard = %v", gotMagic.Endpoints)
+	}
+
+	// Clearing tailnet peers drops only tokenless tailnet records.
 	if cleared, _ := s.transports.hosts.clearTailscalePeers(); !cleared {
 		t.Fatal("expected clearTailscalePeers to remove dev-magic")
 	}
-	listed, err = s.transports.hosts.list(true)
-	if err != nil {
-		t.Fatalf("hosts.list after clearTailscalePeers: %v", err)
+	if hosts := byHost(); len(hosts) != 1 || hosts["hostid:dev-remote"].HostID == "" {
+		t.Fatalf("expected only the iCloud peer after clearTailscalePeers, got %+v", hosts)
 	}
-	if len(listed.Hosts) != 1 || listed.Hosts[0].HostID != "hostid:dev-remote" {
-		t.Fatalf("expected only iCloud dev-remote after clearTailscalePeers, got %+v", listed.Hosts)
+}
+
+// A device reinstalled on the same machine has a new key; the token the old
+// installation issued is not kept for it.
+func TestReconcileTailscalePeersDropsTokenWhenDeviceKeyChanges(t *testing.T) {
+	s := managementServer(t)
+	peer := testTailnetPeer("hostid:dev-magic", "kong-build-pc", "d9", "100.64.0.5")
+	s.transports.hosts.reconcileTailscalePeers([]kongproto.DiscoveredHost{peer}, s.hostID, nil)
+	s.transports.hosts.applyTailnetToken(peer.HostID, "tok-old")
+	// The same card again keeps the token.
+	s.transports.hosts.reconcileTailscalePeers([]kongproto.DiscoveredHost{peer}, s.hostID, nil)
+	if listed, _ := s.transports.hosts.list(true); len(listed.Hosts) != 1 || listed.Hosts[0].Token != "tok-old" {
+		t.Fatalf("after the same card = %+v, want the token kept", listed.Hosts)
+	}
+	reinstalled := testTailnetPeer("hostid:dev-magic", "kong-build-pc", "e1", "100.64.0.5")
+	s.transports.hosts.reconcileTailscalePeers([]kongproto.DiscoveredHost{reinstalled}, s.hostID, nil)
+	listed, _ := s.transports.hosts.list(true)
+	if len(listed.Hosts) != 1 || listed.Hosts[0].Token != "" ||
+		listed.Hosts[0].Endpoints[0] != kongproto.FormatIrohP2PEndpoint(reinstalled.IrohEndpointID) {
+		t.Fatalf("after a key change = %+v, want the new key and no token", listed.Hosts)
 	}
 }
 
@@ -178,16 +152,16 @@ func TestTailscaleAutoMeshSyncAndOptOutLifecycle(t *testing.T) {
 	s.mu.Unlock()
 
 	var calls atomic.Int32
+	peer := testTailnetPeer("hostid:dev-magic", "kong-build-pc", "d9", "100.64.0.5")
 	fake := s.transports.tailnet.(*fakeTailnet)
 	fake.discoverPeers = func(context.Context) ([]kongproto.DiscoveredHost, error) {
 		calls.Add(1)
-		return []kongproto.DiscoveredHost{{
-			HostID:         "hostid:dev-magic",
-			Label:          "kong-build-pc",
-			Endpoints:      []string{"https://100.64.0.5:8421"},
-			TLSFingerprint: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-			Source:         "tailscale",
-		}}, nil
+		return []kongproto.DiscoveredHost{peer}, nil
+	}
+	var asked []string
+	fake.requestToken = func(_ context.Context, addrs []string) (string, error) {
+		asked = addrs
+		return "ts-tok", nil
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -200,15 +174,19 @@ func TestTailscaleAutoMeshSyncAndOptOutLifecycle(t *testing.T) {
 	if calls.Load() == 0 {
 		t.Fatal("expected DiscoverPeers to run on tailscale auto-mesh sync")
 	}
-	listed, err := s.transports.hosts.list(false)
+	wantAddr := netip.AddrPortFrom(netip.MustParseAddr("100.64.0.5"), kongproto.TailnetLinkPort).String()
+	if !slices.Equal(asked, []string{wantAddr}) {
+		t.Fatalf("token asked at %v, want %v", asked, []string{wantAddr})
+	}
+	listed, err := s.transports.hosts.list(true)
 	if err != nil {
 		t.Fatalf("hosts.list: %v", err)
 	}
-	if len(listed.Hosts) != 1 || listed.Hosts[0].HostID != "hostid:dev-magic" {
-		t.Fatalf("expected dev-magic auto-meshed, got %+v", listed.Hosts)
+	if len(listed.Hosts) != 1 || listed.Hosts[0].HostID != "hostid:dev-magic" || listed.Hosts[0].Token != "ts-tok" {
+		t.Fatalf("expected dev-magic auto-meshed with its token, got %+v", listed.Hosts)
 	}
 
-	// Removing the Tailscale peer via hosts.remove opts it out of future auto-mesh syncs.
+	// Removing the tailnet peer via hosts.remove opts it out of future syncs.
 	s.mu.Lock()
 	removeFn := s.goMethods["hosts.remove"].handler
 	putFn := s.goMethods["hosts.put"].handler
@@ -225,11 +203,11 @@ func TestTailscaleAutoMeshSyncAndOptOutLifecycle(t *testing.T) {
 		t.Fatalf("opted-out Tailscale peer should not be silently re-added: %+v", listed.Hosts)
 	}
 
-	// Manually re-adding via hosts.put clears opt-out.
+	// Adding it again by hand clears the opt-out.
 	putPayload, _ := json.Marshal(kongproto.HostsPutInput{Host: kongproto.HostRecord{
 		HostID:          "hostid:dev-magic",
 		Label:           "kong-build-pc",
-		Endpoints:       []string{"https://100.64.0.5:8421"},
+		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(peer.IrohEndpointID)},
 		Source:          "tailscale",
 		RegistryManaged: true,
 	}})
@@ -238,194 +216,5 @@ func TestTailscaleAutoMeshSyncAndOptOutLifecycle(t *testing.T) {
 	}
 	if optOut := s.tailscaleOptOutSet(); optOut["hostid:dev-magic"] {
 		t.Fatalf("expected hosts.put to clear opt-out, got %+v", optOut)
-	}
-}
-
-func TestInboundTailscaleMeshPeerWakesAutoMesh(t *testing.T) {
-	s := managementServer(t)
-	s.mu.Lock()
-	s.network.State = "connected"
-	s.mu.Unlock()
-
-	done := make(chan struct{}, 1)
-	fake := s.transports.tailnet.(*fakeTailnet)
-	fake.discoverPeers = func(context.Context) ([]kongproto.DiscoveredHost, error) {
-		select {
-		case done <- struct{}{}:
-		default:
-		}
-		return []kongproto.DiscoveredHost{{
-			HostID:         "hostid:inbound-magic",
-			Label:          "dev-magic",
-			Endpoints:      []string{"https://100.64.0.5:8421"},
-			TLSFingerprint: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-			Source:         "tailscale",
-		}}, nil
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	sync := newTailscaleMeshSync(s)
-	sync.debounce = 5 * time.Millisecond
-	s.mu.Lock()
-	s.meshSync.tailscaleMesh = sync
-	s.mu.Unlock()
-	sync.start(ctx)
-	defer s.stopTailscaleAutoMesh()
-
-	s.maybeWakeTailscaleAutoMeshForInboundPeer(
-		kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionTailscale, Transport: "tsnet"},
-		&kongproto.ClientSelfInfo{Kind: "mesh_peer", Label: "kongd-peer:hostid:inbound-magic"},
-	)
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("expected inbound Tailscale mesh_peer to wake auto-mesh discovery")
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		listed, _ := s.transports.hosts.list(false)
-		for _, rec := range listed.Hosts {
-			if strings.EqualFold(rec.HostID, "hostid:inbound-magic") {
-				return
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("expected inbound-magic peer to be reconciled into hostStore")
-}
-
-func TestTailscaleBootstrapUpgradesToLANAndP2PAndRejectsNonTailscale(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	// Remote node B (target) advertises LAN + Tailscale + P2P capabilities.
-	srvB := managementServer(t)
-	srvB.mu.Lock()
-	srvB.hostID = "hostid:magic-b"
-	srvB.network.State = "connected"
-	srvB.network.Address = "https://magic-b.ts.example.net"
-	srvB.network.LANAddresses = []string{"https://192.168.199.169:8421"}
-	srvB.network.TailscaleAddresses = []string{"https://magic-b.ts.example.net"}
-	srvB.network.IrohEndpointID = "d92a48bafada51aae20c327c061112582df1760722ebc16c6567cba490d17582"
-	srvB.network.IrohRelayURL = "https://198.51.100.20:7842/"
-	srvB.settings.LANEnabled = true
-	srvB.settings.P2PEnabled = true
-	srvB.settings.TailscaleEnabled = true
-	srvB.settings.TailscaleMode = "tsnet"
-	srvB.mu.Unlock()
-
-	srvB.mu.Lock()
-	handler := srvB.goMethods["mesh.tailscale.bootstrap"].handler
-	srvB.mu.Unlock()
-	if handler == nil {
-		t.Fatal("mesh.tailscale.bootstrap method not registered")
-	}
-
-	reqBody, _ := json.Marshal(kongrpc.MeshTailscaleBootstrapInput{
-		PeerHostID: "hostid:dev-a",
-		PeerLabel:  "kong-dev",
-	})
-
-	// 1. Non-Tailscale callers must be rejected.
-	if _, apiErr := handler(ctx, kongproto.Principal{
-		Kind:      kongproto.PrincipalKindExternal,
-		Admission: kongproto.AdmissionPairedBearer,
-	}, reqBody); apiErr == nil || apiErr.Code != kongproto.ErrCodeRefused {
-		t.Fatalf("expected ErrCodeRefused for non-Tailscale external caller, got %+v", apiErr)
-	}
-	if _, apiErr := handler(ctx, kongproto.Principal{
-		Kind:      kongproto.PrincipalKindLocal,
-		Transport: "unix",
-	}, reqBody); apiErr == nil || apiErr.Code != kongproto.ErrCodeRefused {
-		t.Fatalf("expected ErrCodeRefused for non-Tailscale local caller, got %+v", apiErr)
-	}
-
-	// 2. Empty or self PeerHostID returns BadRequest.
-	if _, apiErr := handler(ctx, kongproto.Principal{
-		Kind:      kongproto.PrincipalKindExternal,
-		Admission: kongproto.AdmissionTailscale,
-	}, []byte(`{"peer_host_id":"hostid:magic-b"}`)); apiErr == nil || apiErr.Code != kongproto.ErrCodeBadRequest {
-		t.Fatalf("expected ErrCodeBadRequest for self peer_host_id, got %+v", apiErr)
-	}
-
-	// 3. Authenticated Tailscale peer receives token + full NodeCard, and repeat calls deduplicate to 1 credential.
-	tsPrincipal := kongproto.Principal{
-		Kind:        kongproto.PrincipalKindExternal,
-		Admission:   kongproto.AdmissionTailscale,
-		Transport:   "tsnet",
-		TailnetNode: "kong-dev.ts.example.net",
-	}
-	raw1, apiErr := handler(ctx, tsPrincipal, reqBody)
-	if apiErr != nil {
-		t.Fatalf("first bootstrap call failed: %+v", apiErr)
-	}
-	boot1 := raw1.(kongrpc.MeshTailscaleBootstrapOutput)
-	if boot1.Token == "" || !boot1.Card.Channels.LAN.Enabled || !boot1.Card.Channels.P2P.Enabled {
-		t.Fatalf("expected token and enabled LAN/P2P channels, got %+v", boot1)
-	}
-	if !slices.Equal(boot1.Card.Channels.LAN.Endpoints, []string{"https://192.168.199.169:8421"}) {
-		t.Fatalf("unexpected LAN endpoints: %v", boot1.Card.Channels.LAN.Endpoints)
-	}
-	if _, ok := srvB.transports.pairing.markAuthenticated(boot1.Token); !ok {
-		t.Fatal("expected issued token to authenticate paired_bearer/LAN requests")
-	}
-
-	raw2, apiErr := handler(ctx, tsPrincipal, reqBody)
-	if apiErr != nil {
-		t.Fatalf("second bootstrap call failed: %+v", apiErr)
-	}
-	boot2 := raw2.(kongrpc.MeshTailscaleBootstrapOutput)
-	clients, err := srvB.transports.pairing.list()
-	if err != nil {
-		t.Fatalf("pairing.list: %v", err)
-	}
-	tsCredCount := 0
-	for _, cl := range clients {
-		if cl.Kind == "tailscale" {
-			tsCredCount++
-		}
-	}
-	if tsCredCount != 1 {
-		t.Fatalf("expected 1 deduplicated tailscale credential, got %d", tsCredCount)
-	}
-
-	// 4. Local node A reconciles Tailscale peer initially (Tailscale-only), then applies bootstrap -> LAN+P2P added and survives reconcileTailscalePeers.
-	srvA := managementServer(t)
-	srvA.hostID = "hostid:dev-a"
-	discovered := []kongproto.DiscoveredHost{{
-		HostID:         "hostid:magic-b",
-		Label:          "kong-build-pc",
-		Endpoints:      []string{"https://magic-b.ts.example.net"},
-		TLSFingerprint: boot2.Card.TLSFP,
-		Source:         "tailscale",
-	}}
-	if changed, _ := srvA.transports.hosts.reconcileTailscalePeers(discovered, srvA.hostID, nil); !changed {
-		t.Fatal("expected initial reconcileTailscalePeers to add magic-b")
-	}
-	if changed, _ := srvA.transports.hosts.applyTailscaleBootstrap("hostid:magic-b", boot2.Token, boot2.Card); !changed {
-		t.Fatal("expected applyTailscaleBootstrap to upgrade magic-b record")
-	}
-	// Subsequent Tailscale sweep must keep LAN + P2P + token intact.
-	if changed, _ := srvA.transports.hosts.reconcileTailscalePeers(discovered, srvA.hostID, nil); changed {
-		t.Fatal("expected reconcileTailscalePeers to preserve bootstrapped Tailscale peer untouched")
-	}
-	listed, err := srvA.transports.hosts.list(true)
-	if err != nil {
-		t.Fatalf("hosts.list: %v", err)
-	}
-	if len(listed.Hosts) != 1 {
-		t.Fatalf("expected 1 host, got %d", len(listed.Hosts))
-	}
-	rec := listed.Hosts[0]
-	if rec.Token != boot2.Token || rec.Source != "tailscale" || !rec.RegistryManaged {
-		t.Fatalf("unexpected bootstrapped HostRecord metadata: %+v", rec)
-	}
-	if rec.Card == nil || !rec.Card.Channels.LAN.Enabled || !rec.Card.Channels.P2P.Enabled {
-		t.Fatalf("expected LAN and P2P channels enabled after bootstrap: %+v", rec.Card)
-	}
-	if len(rec.Endpoints) == 0 || rec.Endpoints[0] != "https://192.168.199.169:8421" {
-		t.Fatalf("expected LAN endpoint prioritized first after bootstrap, got %v", rec.Endpoints)
 	}
 }

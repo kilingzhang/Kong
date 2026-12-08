@@ -4,21 +4,19 @@ package kongd
 
 import (
 	"crypto/rand"
-	"crypto/tls"
 	"encoding/hex"
 	"strings"
 	"time"
 
 	"kong/internal/kongdb"
 	"kong/internal/pathfmt"
-	"kong/internal/transport/meshconn"
 )
 
-func ensureNodeIdentity(db *kongdb.DB) (kongdb.NodeIdentity, tls.Certificate, error) {
+func ensureNodeIdentity(db *kongdb.DB) (kongdb.NodeIdentity, error) {
 	nowMs := time.Now().UnixMilli()
 	row, exists, err := db.GetNodeIdentity()
 	if err != nil {
-		return kongdb.NodeIdentity{}, tls.Certificate{}, err
+		return kongdb.NodeIdentity{}, err
 	}
 	changed := !exists
 	if !isValidHostID(row.HostID) {
@@ -28,7 +26,7 @@ func ensureNodeIdentity(db *kongdb.DB) (kongdb.NodeIdentity, tls.Certificate, er
 	if decoded, dErr := hex.DecodeString(strings.ToLower(strings.TrimSpace(row.IrohSecretHex))); dErr != nil || len(decoded) != 32 {
 		var seed [32]byte
 		if _, rErr := rand.Read(seed[:]); rErr != nil {
-			return kongdb.NodeIdentity{}, tls.Certificate{}, rErr
+			return kongdb.NodeIdentity{}, rErr
 		}
 		row.IrohSecretHex = hex.EncodeToString(seed[:])
 		changed = true
@@ -36,29 +34,6 @@ func ensureNodeIdentity(db *kongdb.DB) (kongdb.NodeIdentity, tls.Certificate, er
 		row.IrohSecretHex = strings.ToLower(strings.TrimSpace(row.IrohSecretHex))
 	}
 
-	var cert tls.Certificate
-	var fp string
-	if row.TLSCertPEM != "" && row.TLSKeyPEM != "" {
-		if parsedCert, parsedFP, pErr := meshconn.ParseTLSCertificateWithFP([]byte(row.TLSCertPEM), []byte(row.TLSKeyPEM)); pErr == nil {
-			cert = parsedCert
-			fp = parsedFP
-		}
-	}
-	if fp == "" {
-		certPEM, keyPEM, newCert, newFP, gErr := meshconn.GenerateMeshTLSKeyPair()
-		if gErr != nil {
-			return kongdb.NodeIdentity{}, tls.Certificate{}, gErr
-		}
-		row.TLSCertPEM = string(certPEM)
-		row.TLSKeyPEM = string(keyPEM)
-		row.TLSFP = newFP
-		cert = newCert
-		fp = newFP
-		changed = true
-	} else if row.TLSFP != fp {
-		row.TLSFP = fp
-		changed = true
-	}
 	if row.CreatedAtMs <= 0 {
 		row.CreatedAtMs = nowMs
 		changed = true
@@ -66,23 +41,10 @@ func ensureNodeIdentity(db *kongdb.DB) (kongdb.NodeIdentity, tls.Certificate, er
 	if changed {
 		row.UpdatedAtMs = nowMs
 		if err := db.UpsertNodeIdentity(row); err != nil {
-			return kongdb.NodeIdentity{}, tls.Certificate{}, err
+			return kongdb.NodeIdentity{}, err
 		}
 	}
-	return row, cert, nil
-}
-
-func loadOrCreateMeshTLS(stateOrServerDir string) (tls.Certificate, string, error) {
-	db, err := kongdb.OpenStateDir(stateOrServerDir)
-	if err != nil {
-		return tls.Certificate{}, "", err
-	}
-	defer func() { _ = db.Close() }()
-	row, cert, err := ensureNodeIdentity(db)
-	if err != nil {
-		return tls.Certificate{}, "", err
-	}
-	return cert, row.TLSFP, nil
+	return row, nil
 }
 
 func isValidHostID(id string) bool {

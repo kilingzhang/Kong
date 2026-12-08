@@ -12,7 +12,6 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/transport/meshconn"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -23,7 +22,7 @@ func (d *Controller) SubmitPINPairing() {
 	store := d.host.RemoteHostStore()
 	desktop := d.host.IsDesktopPlatform()
 	mobileStore := d.host.BootstrapStore()
-	if st.PinCloud.PinModalSaving || len(st.PinCloud.PinModalTarget.Endpoints) == 0 ||
+	if st.PinCloud.PinModalSaving || st.PinCloud.PinModalTarget.LinkCard().DeviceKey() == "" ||
 		(desktop && store == nil) || (!desktop && mobileStore == nil) {
 		return
 	}
@@ -35,6 +34,7 @@ func (d *Controller) SubmitPINPairing() {
 	st.PinCloud.PinModalErr = ""
 	d.host.InvalidateAllWindows()
 	target := st.PinCloud.PinModalTarget
+	card := target.LinkCard()
 	source := strings.ToLower(strings.TrimSpace(target.Source))
 	registryManaged := source == "lan"
 	clientLabel := d.host.RemoteClientLabelLookup()
@@ -46,14 +46,13 @@ func (d *Controller) SubmitPINPairing() {
 		var gwID string
 		if err == nil && !desktop {
 			var rec kongproto.HostRecord
-			rec, err = kongrpc.ExchangePairingPIN(ctx, target.Endpoints[0], target.TLSFingerprint, digits, clientLabel(ctx), proof)
+			rec, err = kongrpc.ExchangePairingPIN(ctx, card, digits, clientLabel(ctx), proof)
 			if err == nil {
 				gwID, err = saveMobilePairedGateway(mobileStore, rec)
 			}
 		} else if err == nil {
 			out, err = store.PairHost(ctx, kongproto.HostsPairInput{
-				Endpoint:        target.Endpoints[0],
-				TLSFingerprint:  target.TLSFingerprint,
+				Card:            &card,
 				PIN:             digits,
 				Label:           clientLabel(ctx),
 				Device:          proof,
@@ -82,249 +81,50 @@ func (d *Controller) SubmitPINPairing() {
 	}()
 }
 
-func cloudImportTransportChoices(target kongproto.DiscoveredHost, selected []string) []string {
-	transports := make([]string, 0, len(target.Endpoints)+len(selected))
-	for _, endpoint := range target.Endpoints {
-		transport := kongproto.TransportForEndpoint(endpoint)
-		if !slices.Contains(transports, transport) {
-			transports = append(transports, transport)
-		}
-	}
-	for _, transport := range kongproto.NormalizeTransportSelections(selected) {
-		if !slices.Contains(transports, transport) {
-			transports = append(transports, transport)
-		}
-	}
-	return transports
-}
-
-// OpenCloudImportDialog opens transport method selection for importing a discovered cloud host.
-func (d *Controller) OpenCloudImportDialog(target kongproto.DiscoveredHost) {
-	st := &d.RemoteHosts
-	st.PinCloud.CloudImportTarget = target
-	st.PinCloud.CloudImportChoices = cloudImportTransportChoices(target, nil)
-	st.PinCloud.CloudImportSelections = make(map[string]bool)
-	for _, transport := range st.PinCloud.CloudImportChoices {
-		st.PinCloud.CloudImportSelections[transport] = true
-	}
-	st.PinCloud.CloudImportErr = ""
-	st.PinCloud.CloudImportSaving = false
-	st.PinCloud.CloudImportOpen = true
-	d.host.InvalidateAllWindows()
-}
-
-// OpenCloudMethodEditor opens transport method selection for an existing cloud-managed host.
-func (d *Controller) OpenCloudMethodEditor(rec kongproto.HostRecord) {
-	target := kongproto.DiscoveredHost{
-		HostID:         rec.HostID,
-		Endpoints:      slices.Clone(rec.Endpoints),
-		TLSFingerprint: rec.TLSFingerprint,
-		IrohRelayURL:   rec.IrohRelayURL,
-		Token:          rec.Token,
-		RelayURL:       rec.RelayURL,
-		Source:         "icloud",
-		RecordID:       rec.ID,
-	}
-	labelValues := hostRecordDisplayValues(rec)
-	for _, host := range d.host.CloudRegistrySnapshot() {
-		if host.HostID != rec.HostID {
-			continue
-		}
-		labelValues = append(labelValues, host.Label, host.Card.Label, host.Card.Capabilities.Hostname)
-		target.Endpoints = d.host.NormalizeCloudEndpoints(append(target.Endpoints, host.Endpoints...))
-		if target.TLSFingerprint == "" {
-			target.TLSFingerprint = host.TLSFingerprint
-		}
-		if host.IrohRelayURL != "" {
-			target.IrohRelayURL = host.IrohRelayURL
-		}
-		if target.Token == "" {
-			target.Token = host.Token
-		}
-		if target.RelayURL == "" {
-			target.RelayURL = host.RelayURL
-		}
-		break
-	}
-	unnamed := d.host.Msg().DevicesPairedUnnamed()
-	ingressTitle := d.host.Msg().GatewayIngressTitle()
-	for _, sid := range []string{rec.ID, rec.HostID} {
-		if srvLbl := strings.TrimSpace(d.host.ServerLabel(sid)); srvLbl != "" &&
-			!strings.EqualFold(srvLbl, unnamed) && !strings.EqualFold(srvLbl, ingressTitle) {
-			labelValues = append(labelValues, srvLbl)
-		}
-	}
-	target.Label = kit.FirstDisplayHostLabelOr(unnamed, labelValues...)
-	d.OpenCloudImportDialog(target)
-	d.RemoteHosts.PinCloud.CloudImportSelections = make(map[string]bool)
-	selected := kongproto.NormalizeTransportSelections(rec.TransportSelections)
-	d.RemoteHosts.PinCloud.CloudImportChoices = cloudImportTransportChoices(target, selected)
-	if len(selected) == 0 {
-		for _, transport := range d.RemoteHosts.PinCloud.CloudImportChoices {
-			d.RemoteHosts.PinCloud.CloudImportSelections[transport] = true
-		}
-	} else {
-		for _, transport := range selected {
-			d.RemoteHosts.PinCloud.CloudImportSelections[transport] = true
-		}
-	}
-}
-
-func hostRecordDisplayValues(rec kongproto.HostRecord) []string {
-	values := []string{rec.Label}
-	if rec.Card != nil {
-		values = append(values, rec.Card.Label, rec.Card.Capabilities.Hostname)
-	}
-	return values
-}
-
-// SubmitCloudImport persists selected transports for an imported or existing iCloud host.
-func (d *Controller) SubmitCloudImport() {
-	st := &d.RemoteHosts
+// SaveDiscoveredHost adds a discovered device to My Devices. It is reached by
+// its device key; an iCloud device's credential comes from the registry.
+func (d *Controller) SaveDiscoveredHost(item kongproto.DiscoveredHost) {
 	store := d.host.RemoteHostStore()
-	if store == nil || st.PinCloud.CloudImportSaving {
+	card := item.LinkCard()
+	key := card.DeviceKey()
+	if store == nil || key == "" {
 		return
 	}
-	selected := make([]string, 0, len(st.PinCloud.CloudImportSelections))
-	for transport, enabled := range st.PinCloud.CloudImportSelections {
-		if enabled {
-			selected = append(selected, transport)
-		}
-	}
-	slices.Sort(selected)
-	if len(selected) == 0 {
-		st.PinCloud.CloudImportErr = d.host.Msg().DiscoverImportNoTransport()
-		d.host.InvalidateAllWindows()
-		return
-	}
-	endpoints := kongproto.EndpointsForTransports(st.PinCloud.CloudImportTarget.Endpoints, selected)
-	editing := strings.TrimSpace(st.PinCloud.CloudImportTarget.RecordID) != ""
-	if len(endpoints) == 0 && !editing {
-		st.PinCloud.CloudImportErr = d.host.Msg().DiscoverImportNoTransport()
-		d.host.InvalidateAllWindows()
-		return
-	}
-	rec := kongproto.HostRecord{}
-	if editing {
-		for _, existing := range d.host.RemoteHostsSnapshot() {
-			if existing.ID == st.PinCloud.CloudImportTarget.RecordID {
-				rec = existing
+	source := strings.ToLower(strings.TrimSpace(item.Source))
+	token := item.Token
+	if source == "icloud" && token == "" {
+		for _, host := range d.host.CloudRegistrySnapshot() {
+			if host.HostID != "" && strings.EqualFold(host.HostID, item.HostID) {
+				token = host.Token
 				break
 			}
 		}
-		if rec.ID == "" {
-			st.PinCloud.CloudImportErr = d.host.Msg().RemoteEmptyTitle()
-			d.host.InvalidateAllWindows()
-			return
-		}
-	} else {
-		rec = kongproto.HostRecord{
-			Label:           kit.DisplayHostLabel(st.PinCloud.CloudImportTarget.Label),
-			HostID:          st.PinCloud.CloudImportTarget.HostID,
-			TLSFingerprint:  st.PinCloud.CloudImportTarget.TLSFingerprint,
-			IrohRelayURL:    st.PinCloud.CloudImportTarget.IrohRelayURL,
-			Token:           st.PinCloud.CloudImportTarget.Token,
-			RelayURL:        st.PinCloud.CloudImportTarget.RelayURL,
-			Source:          "icloud",
-			RegistryManaged: true,
-		}
 	}
-	rec.Endpoints = kongproto.SortEndpointsByPreference(endpoints)
-	rec.TransportSelections = selected
-	if rec.Source == "" {
-		rec.Source = "icloud"
+	rec := kongproto.HostRecord{
+		HostID:          item.HostID,
+		Label:           kit.FirstDisplayHostLabel(item.Label, card.Label, card.Capabilities.Hostname),
+		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
+		IrohRelayURL:    card.Channels.P2P.RelayURL,
+		IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
+		Card:            &card,
+		Token:           token,
+		Source:          source,
+		RegistryManaged: true,
 	}
-	st.PinCloud.CloudImportSaving = true
-	st.PinCloud.CloudImportErr = ""
-	d.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		out, err := store.PutHost(ctx, rec)
 		d.host.RunHubUIUpdate(func() {
-			st.PinCloud.CloudImportSaving = false
 			if err != nil {
-				st.PinCloud.CloudImportErr = err.Error()
+				d.SetDiscoverError(err)
 				d.host.InvalidateAllWindows()
 				return
 			}
-			st.PinCloud.CloudImportOpen = false
-			if !editing {
-				d.removeDiscoveredHost(st.PinCloud.CloudImportTarget)
-			}
+			d.removeDiscoveredHost(item)
 			d.host.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
 	}()
-}
-
-// RenderCloudImportDialog renders the iCloud transport selection dialog when open.
-func (d *Controller) RenderCloudImportDialog(c *ui.Context, p kit.Palette) {
-	st := &d.RemoteHosts
-	if !st.PinCloud.CloudImportOpen {
-		return
-	}
-	tx := d.host.Tx(c)
-	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	closeDialog := func() {
-		st.PinCloud.CloudImportOpen = false
-		st.PinCloud.CloudImportErr = ""
-		d.host.InvalidateAllWindows()
-	}
-	ui.DialogBase(c.Key("cloud-import-modal"), &st.PinCloud.CloudImportOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.30)
-		shadowAlpha := float32(.26)
-		borderAlpha := float32(.13)
-		if t.Dark {
-			scrimAlpha = .58
-			shadowAlpha = .54
-			borderAlpha = .18
-		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, _ := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 380)
-		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(12).Clip()
-		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 14, TopPad: 18, HorizPad: 18, BottomPad: 18})
-		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "cloud-import-modal", Sheet: sheet, Open: &st.PinCloud.CloudImportOpen, OnDismiss: closeDialog, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
-			return
-		}
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, closeDialog)
-			if st.PinCloud.CloudImportTarget.RecordID != "" {
-				ui.Text(c, tx.DiscoverEditMethodsTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.DiscoverEditMethodsDetail(kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), st.PinCloud.CloudImportTarget.Label))).FontSize(12).TextColor(p.Muted)
-			} else {
-				ui.Text(c, tx.DiscoverImportTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.DiscoverImportDetail(kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), st.PinCloud.CloudImportTarget.Label))).FontSize(12).TextColor(p.Muted)
-			}
-			for _, transport := range st.PinCloud.CloudImportChoices {
-				selected := st.PinCloud.CloudImportSelections[transport]
-				kit.SettingsRow(c, p, kit.TransportBadgeText(tx, transport), "", func() {
-					kit.SettingsSwitchKeyed(c.Key("cloud-import-"+transport), &selected).
-						Label(kit.TransportBadgeText(tx, transport)).
-						OnChange(func() {
-							st.PinCloud.CloudImportSelections[transport] = selected
-							d.host.InvalidateAllWindows()
-						})
-				})
-			}
-			if st.PinCloud.CloudImportErr != "" {
-				kit.ServerErrorRow(c, "cloud-import-error", p, tx, st.PinCloud.CloudImportErr, func() {
-					st.PinCloud.CloudImportErr = ""
-					d.host.InvalidateAllWindows()
-				})
-			}
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				kit.SettingsButton(c, "cloud-import-cancel", p, tx.ServerCancel()).OnClick(closeDialog)
-				actionLabel := tx.DiscoverImportAction()
-				if st.PinCloud.CloudImportTarget.RecordID != "" {
-					actionLabel = tx.DiscoverEditMethodsAction()
-				}
-				kit.SettingsPrimaryButton(c, "cloud-import-submit", p, actionLabel).
-					Disabled(st.PinCloud.CloudImportSaving).
-					OnClick(d.SubmitCloudImport)
-			})
-		})
-	})
 }
 
 // RenderPINPairingDialog renders the 6-digit PIN entry modal for LAN peer pairing.
@@ -429,16 +229,7 @@ func (d *Controller) discoveredHostsSection(c *ui.Context, p kit.Palette, card u
 				if i > 0 {
 					kit.SettingsRule(c, p)
 				}
-				epText := ""
-				if len(cur.Endpoints) > 0 {
-					epText = cur.Endpoints[0]
-				}
 				badgeLabel := discoverySourceBadgeText(tx, cur.Source)
-				transports := cloudImportTransportChoices(cur, nil)
-				methodLabels := make([]string, 0, len(transports))
-				for _, transport := range transports {
-					methodLabels = append(methodLabels, kit.TransportBadgeText(tx, transport))
-				}
 				keySuffix := cur.HostID
 				if keySuffix == "" {
 					keySuffix = fmt.Sprint(i)
@@ -451,13 +242,6 @@ func (d *Controller) discoveredHostsSection(c *ui.Context, p kit.Palette, card u
 								ui.Text(c, badgeLabel).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
 							})
 						})
-						if len(methodLabels) > 0 {
-							ui.Text(c, strings.Join(methodLabels, " · ")).
-								FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine().Ellipsis("…")
-						}
-						if epText != "" {
-							ui.Text(c, epText).FontSize(11.5).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
-						}
 					})
 					if cur.RequiresPairing {
 						kit.SettingsPrimaryButton(c, "discover-pair-"+keySuffix, p, tx.DiscoverPairWithPIN()).
@@ -466,11 +250,13 @@ func (d *Controller) discoveredHostsSection(c *ui.Context, p kit.Palette, card u
 					} else if cur.Source == "icloud" {
 						kit.SettingsPrimaryButton(c, "discover-import-"+keySuffix, p, tx.DiscoverImportAction()).
 							MinHeight(kit.WorkspaceControlSize(c, 28)).
-							OnClick(func() { d.OpenCloudImportDialog(cur) })
+							Disabled(cur.LinkCard().DeviceKey() == "").
+							OnClick(func() { d.SaveDiscoveredHost(cur) })
 					} else {
 						kit.SettingsPrimaryButton(c, "discover-connect-"+keySuffix, p, tx.DiscoverConnectDirect()).
 							MinHeight(kit.WorkspaceControlSize(c, 28)).
-							OnClick(func() { d.ConnectDiscoveredTailscaleHost(cur) })
+							Disabled(cur.LinkCard().DeviceKey() == "").
+							OnClick(func() { d.SaveDiscoveredHost(cur) })
 					}
 				})
 			}
@@ -629,19 +415,16 @@ func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBoot
 		statusLabel = kit.RemotePresenceShortStatusLabel(tx, kongproto.NodePresenceUnknown)
 	}
 
-	epText := ""
-	if len(gw.Endpoints) > 0 {
-		epText = gw.Endpoints[0]
-		if len(gw.Endpoints) > 1 {
-			epText = fmt.Sprintf("%s (+%d)", epText, len(gw.Endpoints)-1)
-		}
-	}
 	metaParts := make([]string, 0, 2)
 	if statusLabel != "" {
 		metaParts = append(metaParts, statusLabel)
 	}
-	if epText != "" {
-		metaParts = append(metaParts, epText)
+	if isSelected {
+		if conn, ok := d.host.RemoteConnSnapshot(gw.ID); ok && conn.Connected {
+			if path := kit.TransportBadgeText(tx, conn.LinkPath); path != "" {
+				metaParts = append(metaParts, path)
+			}
+		}
 	}
 
 	ui.Column(c.Key("bootstrap-host-row-"+gw.ID)).FillWidth().Padding(10, 0).Gap(10).AlignItems(ui.Start).Children(func() {
@@ -664,14 +447,8 @@ func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBoot
 					key: "bootstrap-status-dot-" + gw.ID, p: p, color: dotColor, size: 7,
 					pulsing: pulsing, disableMotion: d.host.MotionDisabled(c),
 				})
-				metaTxt := ui.Text(c, strings.Join(metaParts, " · ")).
+				ui.Text(c, strings.Join(metaParts, " · ")).
 					FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…")
-				if epText != "" {
-					metaTxt.Tooltip(epText)
-				}
-				rec := bootstrapGatewayHostRecord(gw)
-				conn, _ := d.host.RemoteConnSnapshot(gw.ID)
-				d.renderRemoteRoutePolicyButton(c, p, tx, rec, conn, 20, "bootstrap-route-policy")
 			})
 		})
 		ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -686,7 +463,7 @@ func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBoot
 				kit.SettingsButton(c, "bootstrap-retry-"+gw.ID, p, tx.RemoteRetry()).
 					OnClick(func() {
 						d.host.TouchHapticSelection(c)
-						d.host.StartOrUpdateMobileHostConnector(true)
+						d.host.StartMobileIngress(true)
 					})
 			}
 			if !strings.EqualFold(gw.Source, "icloud") {
@@ -698,7 +475,7 @@ func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBoot
 						d.ConfirmModal.ConfirmAction = func() {
 							_ = store.Remove(gw.ID)
 							if isSelected {
-								d.host.StartOrUpdateMobileHostConnector(false)
+								d.host.StartMobileIngress(false)
 							}
 							d.host.InvalidateAllWindows()
 						}
@@ -708,44 +485,4 @@ func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBoot
 			}
 		})
 	})
-}
-
-func remoteChannelSkipReasonText(tx locales.Messages, reason string) string {
-	switch strings.TrimSpace(reason) {
-	case meshconn.SkipDisabledOnPeer:
-		return tx.RemoteChannelSkipDisabledOnPeer()
-	case meshconn.SkipNoLocalLAN:
-		return tx.RemoteChannelSkipNoLocalLAN()
-	case meshconn.SkipLANPathCooldown:
-		return tx.RemoteChannelSkipLANPathCooldown()
-	case meshconn.SkipLocalTailscaleOff:
-		return tx.RemoteChannelSkipLocalTailscaleOff()
-	case meshconn.SkipMissingRelaySecret:
-		return tx.RemoteChannelSkipMissingRelaySecret()
-	case meshconn.SkipClientUnsupported:
-		return tx.RemoteChannelSkipClientUnsupported()
-	case meshconn.SkipNoNetwork:
-		return tx.RemoteChannelSkipNoNetwork()
-	case meshconn.SkipFixedOtherChannel:
-		return tx.RemoteChannelSkipFixedOther()
-	default:
-		return strings.TrimSpace(reason)
-	}
-}
-
-func normalizeRouteChannelKey(transport string) string {
-	switch strings.ToLower(strings.TrimSpace(transport)) {
-	case "lan", "direct":
-		return meshconn.ChannelLAN
-	case "tailscale", "tsnet":
-		return meshconn.ChannelTailscale
-	case "p2p", "iroh":
-		return meshconn.ChannelP2P
-	case "relay":
-		return meshconn.ChannelRelay
-	case "ssh":
-		return meshconn.ChannelSSH
-	default:
-		return strings.ToLower(strings.TrimSpace(transport))
-	}
 }

@@ -1,0 +1,362 @@
+package meshconn
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"kong/internal/irohp2p"
+	"kong/internal/kongproto"
+)
+
+type testDevice struct {
+	ep      irohp2p.Endpoint
+	info    irohp2p.EndpointInfo
+	tailnet string
+	mgr     *Manager
+
+	mu     sync.Mutex
+	events []LinkEvent
+}
+
+func (d *testDevice) device(direct, tailnet bool) Device {
+	dev := Device{Key: d.info.EndpointID}
+	if direct {
+		for _, a := range d.info.DirectAddrs {
+			if _, port, err := net.SplitHostPort(a); err == nil {
+				dev.DirectAddrs = []string{net.JoinHostPort("127.0.0.1", port)}
+				break
+			}
+		}
+	}
+	if tailnet {
+		dev.TailnetAddrs = []string{d.tailnet}
+	}
+	return dev
+}
+
+func (d *testDevice) eventsOf(kind string) []LinkEvent {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []LinkEvent
+	for _, e := range d.events {
+		if e.Event == kind {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func setFaults(t *testing.T, rules ...irohp2p.FaultRule) {
+	t.Helper()
+	f, err := irohp2p.NewFaults()
+	if err != nil {
+		t.Fatalf("faults: %v", err)
+	}
+	if err := f.Set(rules); err != nil {
+		t.Fatalf("set faults: %v", err)
+	}
+}
+
+func newTestDevice(t *testing.T) *testDevice {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ep, err := irohp2p.NewEndpoint()
+	if err != nil {
+		if errors.Is(err, errors.ErrUnsupported) || strings.Contains(err.Error(), "is not built") {
+			t.Skipf("irohp2p not built here: %v", err)
+		}
+		t.Fatal(err)
+	}
+	var key [32]byte
+	_, _ = rand.Read(key[:])
+	info, err := ep.Start(ctx, irohp2p.EndpointConfig{
+		SecretKeyHex:         hex.EncodeToString(key[:]),
+		ALPN:                 LinkALPN,
+		DisableDefaultRelays: true,
+		DisableDiscovery:     true,
+	})
+	if err != nil {
+		t.Fatalf("start endpoint: %v", err)
+	}
+	tn, err := ep.SetTailnet(ctx, irohp2p.TailnetConfig{Bind: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatalf("tailnet: %v", err)
+	}
+	d := &testDevice{ep: ep, info: info, tailnet: tn.Addr}
+	d.mgr = NewManager(ManagerConfig{
+		Endpoint: ep,
+		LocalKey: info.EndpointID,
+		OnStream: func(_ Link, s Stream) {
+			defer s.Close()
+			_, _ = io.Copy(s, s)
+		},
+		OnEvent: func(e LinkEvent) {
+			d.mu.Lock()
+			d.events = append(d.events, e)
+			d.mu.Unlock()
+		},
+	})
+	t.Cleanup(func() {
+		d.mgr.Close()
+		_ = ep.Close()
+	})
+	return d
+}
+
+func waitUp(t *testing.T, l Link, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for time.Now().Before(deadline) {
+		if l.State() == LinkUp {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("link to %s not up after %v (state %v)", shortKey(l.Peer()), within, l.State())
+}
+
+func echo(t *testing.T, l Link, msg string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s, err := l.OpenStream(ctx, kongproto.LaneInteractive)
+	if err != nil {
+		t.Fatalf("open stream: %v", err)
+	}
+	defer s.Close()
+	if _, err := s.Write([]byte(msg)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_ = s.CloseWrite()
+	got, err := io.ReadAll(s)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(got) != msg {
+		t.Fatalf("echo = %q, want %q", got, msg)
+	}
+}
+
+func selectedPath(l Link) string {
+	pl, ok := l.(*peerLink)
+	if !ok {
+		return ""
+	}
+	pl.mu.Lock()
+	c := pl.conn
+	pl.mu.Unlock()
+	if c == nil {
+		return ""
+	}
+	info, err := c.conn.Info()
+	if err != nil {
+		return ""
+	}
+	return info.PathKind
+}
+
+func waitPath(t *testing.T, l Link, kind string, within time.Duration) time.Duration {
+	t.Helper()
+	start := time.Now()
+	for time.Since(start) < within {
+		if selectedPath(l) == kind {
+			return time.Since(start)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("path not %s after %v (now %q); paths: %s", kind, within, selectedPath(l), describePaths(l))
+	return 0
+}
+
+func describePaths(l Link) string {
+	pl, ok := l.(*peerLink)
+	if !ok {
+		return ""
+	}
+	pl.mu.Lock()
+	c := pl.conn
+	pl.mu.Unlock()
+	if c == nil {
+		return "no connection"
+	}
+	info, err := c.conn.Info()
+	if err != nil {
+		return err.Error()
+	}
+	var b strings.Builder
+	for _, p := range info.Paths {
+		fmt.Fprintf(&b, "[%s %s rtt=%dms loss=%d‰ selected=%v alive=%v] ", p.Kind, p.Addr, p.RTTMs, p.LossPermille, p.Selected, p.Alive)
+	}
+	return b.String()
+}
+
+// keepBusy sends a small echo every 50 ms so loss is measured on real
+// traffic, until stop is closed.
+func keepBusy(l Link, stop <-chan struct{}) {
+	for {
+		select {
+		case <-stop:
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		s, err := l.OpenStream(ctx, kongproto.LaneNormal)
+		if err == nil {
+			_, _ = s.Write([]byte("x"))
+			_ = s.CloseWrite()
+			_, _ = io.ReadAll(s)
+			_ = s.Close()
+		}
+		cancel()
+	}
+}
+
+func TestLinkBothDialKeepOneConnection(t *testing.T) {
+	setFaults(t)
+	a, b := newTestDevice(t), newTestDevice(t)
+	// Both sides register each other at once, so both dial.
+	a.mgr.SetDevices([]Device{b.device(true, false)})
+	b.mgr.SetDevices([]Device{a.device(true, false)})
+	la, lb := a.mgr.Link(b.info.EndpointID), b.mgr.Link(a.info.EndpointID)
+	waitUp(t, la, 10*time.Second)
+	waitUp(t, lb, 10*time.Second)
+	time.Sleep(500 * time.Millisecond)
+
+	ca, cb := la.(*peerLink).conn, lb.(*peerLink).conn
+	if ca == nil || cb == nil {
+		t.Fatal("no connection")
+	}
+	lower := min(normalizeKey(a.info.EndpointID), normalizeKey(b.info.EndpointID))
+	if ca.initiator != cb.initiator {
+		t.Fatalf("the two sides kept different connections: %s vs %s", shortKey(ca.initiator), shortKey(cb.initiator))
+	}
+	if ups := len(a.eventsOf("up")) + len(b.eventsOf("up")); ups > 2 && ca.initiator != lower {
+		t.Fatalf("after a simultaneous dial the kept connection was dialed by %s, want the lower key %s", shortKey(ca.initiator), shortKey(lower))
+	}
+	echo(t, la, "a to b")
+	echo(t, lb, "b to a")
+}
+
+func TestLinkTailnetOnlyNetwork(t *testing.T) {
+	// Direct roads are blocked; only the tailnet gets through.
+	setFaults(t, irohp2p.FaultRule{Road: "direct", Blocked: true})
+	t.Cleanup(func() { setFaults(t) })
+	a, b := newTestDevice(t), newTestDevice(t)
+	a.mgr.SetDevices([]Device{b.device(true, true)})
+	b.mgr.SetDevices([]Device{a.device(true, true)})
+	la := a.mgr.Link(b.info.EndpointID)
+	waitUp(t, la, 15*time.Second)
+	waitPath(t, la, "tailnet", 5*time.Second)
+	echo(t, la, "over the tailnet")
+}
+
+func TestLinkPathDeathMovesWithoutDrop(t *testing.T) {
+	// Direct is the faster road; the tailnet is slower but alive.
+	setFaults(t, irohp2p.FaultRule{Road: "tailnet", DelayMs: 15})
+	t.Cleanup(func() { setFaults(t) })
+	a, b := newTestDevice(t), newTestDevice(t)
+	a.mgr.SetDevices([]Device{b.device(true, true)})
+	b.mgr.SetDevices([]Device{a.device(true, true)})
+	la := a.mgr.Link(b.info.EndpointID)
+	waitUp(t, la, 15*time.Second)
+	waitPath(t, la, "direct", 25*time.Second)
+	downsBefore := len(a.eventsOf("down"))
+
+	setFaults(t, irohp2p.FaultRule{Road: "direct", Blocked: true}, irohp2p.FaultRule{Road: "tailnet", DelayMs: 15})
+	took := waitPath(t, la, "tailnet", 6*time.Second)
+	t.Logf("traffic moved to the tailnet %v after the direct road died", took)
+	if la.State() != LinkUp || len(a.eventsOf("down")) != downsBefore {
+		t.Fatalf("the link dropped while its path moved: state %v, downs %v", la.State(), a.eventsOf("down"))
+	}
+	echo(t, la, "still here")
+}
+
+func TestLinkLossyDirectMovesToCleanRoadAndBack(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes about a minute")
+	}
+	// Clean: direct about 50 ms round trip, the tailnet about 80 ms, as a
+	// relay beside a good direct line. At 13% loss the direct road costs
+	// about 150 ms, so the tailnet is the better road while it lasts; clean
+	// again, the direct road is more than 20% cheaper and wins it back.
+	clean := []irohp2p.FaultRule{{Road: "direct", DelayMs: 25}, {Road: "tailnet", DelayMs: 40}}
+	setFaults(t, clean...)
+	t.Cleanup(func() { setFaults(t) })
+	a, b := newTestDevice(t), newTestDevice(t)
+	a.mgr.SetDevices([]Device{b.device(true, true)})
+	b.mgr.SetDevices([]Device{a.device(true, true)})
+	la := a.mgr.Link(b.info.EndpointID)
+	waitUp(t, la, 15*time.Second)
+	stop := make(chan struct{})
+	defer close(stop)
+	go keepBusy(la, stop)
+	go func() {
+		start := time.Now()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Second):
+			}
+			t.Logf("%5.1fs %s", time.Since(start).Seconds(), describePaths(la))
+		}
+	}()
+	waitPath(t, la, "direct", 30*time.Second)
+
+	// The direct road starts losing 13% of its packets.
+	setFaults(t, irohp2p.FaultRule{Road: "direct", DelayMs: 25, LossPermille: 130}, irohp2p.FaultRule{Road: "tailnet", DelayMs: 40})
+	took := waitPath(t, la, "tailnet", 20*time.Second)
+	t.Logf("moved off the lossy direct road after %v", took)
+
+	setFaults(t, clean...)
+	back := waitPath(t, la, "direct", 40*time.Second)
+	t.Logf("returned to the direct road %v after it recovered", back)
+	if la.State() != LinkUp {
+		t.Fatalf("link state %v", la.State())
+	}
+}
+
+func TestReconnectSchedule(t *testing.T) {
+	want := []time.Duration{0, time.Second, 2 * time.Second, 5 * time.Second, 15 * time.Second}
+	for i, w := range want {
+		if got := reconnectDelay(i); got != w {
+			t.Fatalf("attempt %d waits %v, want %v", i, got, w)
+		}
+	}
+	for i := 5; i < 50; i++ {
+		if got := reconnectDelay(i); got < 48*time.Second || got > 72*time.Second {
+			t.Fatalf("attempt %d waits %v, want 60 s +/- 20%%", i, got)
+		}
+	}
+}
+
+func TestKeepNewGlare(t *testing.T) {
+	lo, hi := strings.Repeat("1", 64), strings.Repeat("f", 64)
+	now := time.Now()
+	mk := func(init string, at time.Time) *quicConn { return &quicConn{initiator: init, createdAt: at} }
+	// Dialed at once: the lower key's connection stays, on both sides.
+	if keepNew(mk(lo, now), mk(hi, now.Add(time.Second)), lo, hi) {
+		t.Fatal("lower side replaced its own connection with the higher side's")
+	}
+	if !keepNew(mk(hi, now), mk(lo, now.Add(time.Second)), hi, lo) {
+		t.Fatal("higher side kept its own connection over the lower side's")
+	}
+	// Long after: the newer one wins (the old one is half-open).
+	if !keepNew(mk(lo, now), mk(hi, now.Add(time.Minute)), lo, hi) {
+		t.Fatal("a fresh connection after a restart was refused")
+	}
+	// Same dialer again: the new one replaces the old.
+	if !keepNew(mk(hi, now), mk(hi, now.Add(time.Second)), lo, hi) {
+		t.Fatal("a redial from the same side was refused")
+	}
+}

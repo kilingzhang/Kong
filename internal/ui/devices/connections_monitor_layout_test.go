@@ -25,18 +25,18 @@ func TestConnectionsMonitorCardHeightIgnoresDynamicTechItems(t *testing.T) {
 		ID:     "rec-dynamic",
 		Label:  "Dynamic Peer",
 		Online: true,
-		Outbound: kongrpc.LinkDirectionStats{
+		Link: kongrpc.MeshLinkStats{
 			Connected:     true,
-			Transport:     "p2p",
+			Transport:     "quic",
 			PathKind:      "direct",
 			ConnectedAtMs: now.Add(-time.Minute).UnixMilli(),
 		},
 	}
 	withTech := peer
-	withTech.Outbound.CurrentMTU = 1452
-	withTech.Outbound.SentPackets = 1000
-	withTech.Outbound.LostPackets = 6
-	withTech.Outbound.RelayNode = "aps1-1.relay.n0.iroh.link"
+	withTech.Link.CurrentMTU = 1452
+	withTech.Link.SentPackets = 1000
+	withTech.Link.LostPackets = 6
+	withTech.Link.RelayNode = "aps1-1.relay.n0.iroh.link"
 
 	render := func(peer kongrpc.MeshPeerLinkStats) *ui.Tester {
 		tt := ui.NewTester(func(c *ui.Context) {
@@ -71,10 +71,9 @@ func TestConnectionsMonitorScrollbarStaysOutsideCards(t *testing.T) {
 	fh.locale = "zh-Hans"
 	fh.desktop = true
 	fh.gatewayLabel = "kong-dev"
-	fh.ingressLinkStats = &kongrpc.LinkDirectionStats{
+	fh.ingressLinkStats = &kongrpc.MeshLinkStats{
 		Connected:     true,
 		Transport:     "local",
-		PathKind:      "direct",
 		RTTMs:         1,
 		TxBytes:       122 * 1024,
 		RxBytes:       33 * 1024 * 1024,
@@ -93,25 +92,15 @@ func TestConnectionsMonitorScrollbarStaysOutsideCards(t *testing.T) {
 				HostID: "host-magic",
 				Label:  "kong-build-pc",
 				Online: true,
-				Outbound: kongrpc.LinkDirectionStats{
+				Link: kongrpc.MeshLinkStats{
 					Connected:     true,
-					Transport:     "lan",
+					Transport:     "quic",
 					PathKind:      "direct",
-					RemoteAddr:    "https://192.168.199.169:8421",
+					RemoteAddr:    "192.168.199.169:51820",
+					RelayNode:     "ap-east",
 					RTTMs:         1,
 					TxBytes:       301 * 1024,
 					RxBytes:       21 * 1024,
-					ConnectedAtMs: now.Add(-45 * time.Minute).UnixMilli(),
-				},
-				Inbound: kongrpc.LinkDirectionStats{
-					Connected:     true,
-					Transport:     "tailscale",
-					PathKind:      "direct",
-					RemoteAddr:    "192.168.199.169:41641",
-					RelayNode:     "ap-east",
-					RTTMs:         1,
-					TxBytes:       4096,
-					RxBytes:       4096,
 					ConnectedAtMs: now.Add(-45 * time.Minute).UnixMilli(),
 				},
 			},
@@ -120,12 +109,11 @@ func TestConnectionsMonitorScrollbarStaysOutsideCards(t *testing.T) {
 				HostID: "host-remote",
 				Label:  "kong-dev-remote",
 				Online: true,
-				Outbound: kongrpc.LinkDirectionStats{
+				Link: kongrpc.MeshLinkStats{
 					Connected:     true,
-					Transport:     "tailscale",
-					PathKind:      "direct",
-					RemoteAddr:    "203.0.113.67:41641",
-					RelayNode:     "us-west",
+					Transport:     "quic",
+					PathKind:      "tailnet",
+					RemoteAddr:    "100.64.0.20:7843",
 					RTTMs:         73,
 					TxBytes:       3 * 1024,
 					RxBytes:       10 * 1024,
@@ -137,12 +125,11 @@ func TestConnectionsMonitorScrollbarStaysOutsideCards(t *testing.T) {
 				HostID: "host-game",
 				Label:  "kong-game",
 				Online: true,
-				Outbound: kongrpc.LinkDirectionStats{
+				Link: kongrpc.MeshLinkStats{
 					Connected:     true,
-					Transport:     "tailscale",
-					PathKind:      "direct",
-					RemoteAddr:    "198.51.100.69:52607",
-					RelayNode:     "ap-east",
+					Transport:     "quic",
+					PathKind:      "relay",
+					RelayNode:     "relay.kong.example",
 					RTTMs:         62,
 					TxBytes:       24 * 1024,
 					RxBytes:       164 * 1024,

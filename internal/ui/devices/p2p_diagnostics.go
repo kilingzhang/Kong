@@ -121,7 +121,7 @@ func (d *Controller) RunP2PDiagnosticsAsync() {
 		if !ok || !conn.Connected || conn.Pinging {
 			continue
 		}
-		if d.host.HostTransportKind(host, conn) == "p2p" {
+		if kit.IsLinkPath(conn.LinkPath) {
 			d.host.PingRemoteHost(host.ID)
 		}
 	}
@@ -142,7 +142,7 @@ func (d *Controller) RunP2PDiagnosticsAsync() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		info, _ := meshconn.SharedIrohClientStatus()
+		info, _ := meshconn.ClientLinkStatus()
 		probes := meshconn.ProbeIrohRelays(ctx, customRelay, disableDef, "")
 		pubAddrs, fakeIP := kongproto.ClassifyIrohDirectAddrs(info.DirectAddrs)
 		for _, pr := range probes {
@@ -191,11 +191,11 @@ func p2pRelayHostLabel(raw string) string {
 }
 
 func (d *Controller) hostHasP2PRoute(rec kongproto.HostRecord, conn RemoteConnInfo) bool {
-	if strings.EqualFold(conn.TransportKind, "p2p") {
+	if kit.IsLinkPath(conn.LinkPath) {
 		return true
 	}
 	for _, ep := range rec.Endpoints {
-		if _, _, ok := kongproto.ParseP2PTarget(ep); ok {
+		if _, ok := kongproto.ParseP2PEndpoint(ep); ok {
 			return true
 		}
 	}
@@ -330,12 +330,9 @@ func (d *Controller) formatP2PDiagnosticsReport(probe p2p.ProbeResult) string {
 		}
 		state := "offline"
 		if conn.Connected {
-			if conn.IrohPathKind == "direct" {
-				state = "direct"
-			} else if conn.IrohPathKind == "relay" {
-				state = "relay"
-			} else {
-				state = "connected"
+			state = "connected"
+			if kit.IsLinkPath(conn.LinkPath) {
+				state = conn.LinkPath
 			}
 		}
 		peerPub, peerFake := kongproto.ClassifyIrohDirectAddrs(rec.IrohDirectAddrs)
@@ -546,13 +543,9 @@ func (d *Controller) renderP2PDiagPeersSection(c *ui.Context, dc p2pDiagDialogCt
 				conn, _ := d.host.RemoteConnSnapshot(rec.ID)
 				pathLbl, pathColor := tx.RemoteStatusOffline(), p.Danger
 				if conn.Connected {
-					switch conn.IrohPathKind {
-					case "direct":
-						pathLbl, pathColor = tx.RemoteTransportP2P(), p.Success
-					case "relay":
-						pathLbl, pathColor = tx.RemoteTransportP2PRelay(), p.Warning
-					default:
-						pathLbl, pathColor = tx.RemoteTransportP2P(), p.Success
+					pathLbl, pathColor = kit.FirstNonEmptyString(kit.TransportBadgeText(tx, conn.LinkPath), tx.SettingsTargetOnlineBadge()), p.Success
+					if kit.IsRelayPath(conn.LinkPath) {
+						pathColor = p.Warning
 					}
 				}
 				rttStr := ""

@@ -519,9 +519,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 	if proxyChanged {
 		netproxy.ApplyConfig(incoming.Proxy)
 		meshconn.InvalidateAdaptiveIrohProxyCache()
-		if s.transports.p2p != nil {
-			s.transports.p2p.NotifyNetworkChanged()
-		}
+		s.transports.links.NetworkChanged()
 	}
 
 	// Keep Server.settings synchronized with NodeConfig.Network and apply live side effects.
@@ -534,11 +532,11 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 	s.mu.Unlock()
 
 	if netChanged {
-		s.reconcileDirectAndAddresses()
+		s.reconcileLinksAndAddresses()
 		if s.transports.tailnet != nil {
 			_ = s.transports.tailnet.Apply(ctx, incoming.Network)
 		}
-		s.reconcileDirectAndAddresses()
+		s.reconcileLinksAndAddresses()
 		if !slicesEqualRelays(oldNet.IrohRelays, incoming.Network.IrohRelays) || oldNet.IrohDisableDefaultRelays != incoming.Network.IrohDisableDefaultRelays {
 			s.syncNetworkRelaysToMeshProfile(incoming.Network.IrohRelays, incoming.Network.IrohDisableDefaultRelays)
 		}

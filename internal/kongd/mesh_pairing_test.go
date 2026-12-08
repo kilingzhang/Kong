@@ -2,105 +2,32 @@ package kongd
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/json"
-	"io"
-	"log"
-	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/transport/meshconn"
-
-	"tailscale.com/client/tailscale/apitype"
-	"tailscale.com/tailcfg"
 )
 
-func TestMeshTLSFingerprintPinningAcceptsValidAndRejectsMITM(t *testing.T) {
-	dir := t.TempDir()
-	cert, fp, err := loadOrCreateMeshTLS(dir)
-	if err != nil {
-		t.Fatalf("loadOrCreateMeshTLS: %v", err)
-	}
-	if !strings.HasPrefix(fp, "sha256:") || len(fp) != len("sha256:")+64 {
-		t.Fatalf("unexpected fingerprint format: %q", fp)
-	}
-	_, fp2, err := loadOrCreateMeshTLS(dir)
-	if err != nil || fp2 != fp {
-		t.Fatalf("reload mismatch: fp2=%q err=%v", fp2, err)
-	}
-
-	var requests atomic.Int64
-	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		_, _ = w.Write([]byte("ok"))
-	}))
-	ts.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
-	ts.StartTLS()
-	defer ts.Close()
-
-	// Matching fingerprint succeeds.
-	okClient := &http.Client{
-		Transport: &http.Transport{TLSClientConfig: meshconn.TlsConfigForEndpoint(nil, fp, "127.0.0.1")},
-	}
-	resp, err := okClient.Get(ts.URL)
-	if err != nil {
-		t.Fatalf("pinned TLS request failed: %v", err)
-	}
-	resp.Body.Close()
-	if got := requests.Load(); got != 1 {
-		t.Fatalf("matching TLS request count = %d, want 1", got)
-	}
-
-	// Mismatched fingerprint (MITM) is rejected!
-	rogueKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	tmpl := x509.Certificate{
-		SerialNumber: big.NewInt(99),
-		Subject:      pkix.Name{CommonName: "Evil"},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(time.Hour),
-	}
-	der, _ := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &rogueKey.PublicKey, rogueKey)
-	rogueLeaf, _ := x509.ParseCertificate(der)
-	wrongFP := meshconn.SPKIFingerprint(rogueLeaf)
-
-	badClient := &http.Client{
-		Transport: &http.Transport{TLSClientConfig: meshconn.TlsConfigForEndpoint(nil, wrongFP, "127.0.0.1")},
-	}
-	if _, err := badClient.Get(ts.URL); err == nil {
-		t.Fatal("expected mismatched SPKI fingerprint to be rejected")
-	}
-	if got := requests.Load(); got != 1 {
-		t.Fatalf("mismatched TLS request reached application handler: count=%d", got)
-	}
-}
-
-func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
-	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{
-		DirectListenAddr: "127.0.0.1:0",
-	})
+// A pairing code is exchanged by a caller the tailnet refuses (a stranger
+// on the account-restricted server); the token it gets admits it as a paired
+// device, a tailnet owner presenting the same token keeps its tailnet
+// admission, and both the exchange and a revoke reach the local app at once.
+func TestPairingExchangeAdmissionAndEvents(t *testing.T) {
+	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// Connect local unix client and listen for pairing_changed events.
 	pairedEv := make(chan kongrpc.SequencedEvent, 4)
 	sock := filepath.Join(dir, "s.sock")
-	localCli, boot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
+	localCli, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      daemonctl.Config{StateDir: dir, SocketPath: sock, Endpoint: "unix://" + sock},
 		Endpoint:    "unix://" + sock,
 		ClientLabel: "local-ui",
@@ -116,58 +43,23 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 	}
 	defer localCli.Close(ctx)
 
-	fp := boot.ServerStatus.Network.TLSFingerprint
-	if fp == "" || len(boot.ServerStatus.Network.LANAddresses) == 0 {
-		t.Fatalf("expected direct TLS fingerprint and LAN address, got %+v", boot.ServerStatus.Network)
-	}
-	lanEP := boot.ServerStatus.Network.LANAddresses[0]
-
-	// 1. Cross-account caller on remoteHandler when RestrictAccount=true MUST succeed on /api/pair/exchange
-	//    and then connect with paired_bearer, while tailscale_owner MUST keep tailscale_owner privileges!
-	const ownerUID = tailcfg.UserID(101)
-	const strangerUID = tailcfg.UserID(999)
-	srv.transports.tailnet = &fakeTailnet{
-		ownerPrincipal: &kongproto.Principal{
-			Kind:          kongproto.PrincipalKindExternal,
-			Admission:     kongproto.AdmissionTailscale,
-			Transport:     "tsnet",
-			Path:          "tailscale",
-			TailnetLogin:  "owner@example.com",
-			TailnetUserID: int64(ownerUID),
-		},
-	}
-	_ = apitype.WhoIsResponse{} // keep tailscale import grounded
-
 	srv.mu.Lock()
 	srv.settings.RestrictAccount = true
 	srv.settings.AllowTailnetMembers = false
 	srv.mu.Unlock()
 
-	pairInfo, err := srv.transports.pairing.create(kongproto.HostCard{
-		HostID:         boot.ServerStatus.HostID,
-		Label:          "Test Host",
-		Endpoints:      []string{lanEP},
-		TLSFingerprint: fp,
-	})
+	pairInfo, err := srv.transports.pairing.create(testPairingCard("Test Host"))
 	if err != nil {
 		t.Fatalf("create pairing: %v", err)
 	}
-	nonce := pairInfo.Bundle.Token
 
-	// Simulate stranger rejected on remoteHandler by replacing fakeTailnet with denied=true.
-	srv.transports.tailnet = &fakeTailnet{denied: true}
-	pinClient, _, err := kongrpc.HTTPClientForOptions(kongrpc.ClientOptions{
-		Endpoint:       lanEP,
-		TLSFingerprint: fp,
-	}, 4*time.Second)
+	// The stranger: a device on a link with no account standing here.
+	stranger := httptest.NewTLSServer(srv.remoteServeHandler(srv.authorizeLinkRequest))
+	defer stranger.Close()
+	exResp, err := stranger.Client().Post(stranger.URL+"/api/pair/exchange", "application/json",
+		strings.NewReader(`{"token":"`+pairInfo.Bundle.Token+`","label":"iPhone 17"}`))
 	if err != nil {
-		t.Fatalf("HTTPClientForOptions: %v", err)
-	}
-	exReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, lanEP+"/api/pair/exchange", strings.NewReader(`{"token":"`+nonce+`","label":"iPhone 17"}`))
-	exReq.Header.Set("Content-Type", "application/json")
-	exResp, err := pinClient.Do(exReq)
-	if err != nil {
-		t.Fatalf("POST /api/pair/exchange over pinned LAN TLS: %v", err)
+		t.Fatalf("POST /api/pair/exchange: %v", err)
 	}
 	var exOut struct {
 		Token string `json:"token"`
@@ -177,8 +69,6 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 	if exResp.StatusCode != http.StatusOK || exOut.Token == "" {
 		t.Fatalf("expected /api/pair/exchange 200 with token, got status=%d out=%+v", exResp.StatusCode, exOut)
 	}
-
-	// Verify pairing_changed broadcast arrived immediately on local client.
 	select {
 	case ev := <-pairedEv:
 		if !strings.Contains(string(ev.Data), "iPhone 17") {
@@ -188,65 +78,51 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 		t.Fatal("expected pairing_changed event after exchange")
 	}
 
-	// Connect over wss:// pinned LAN endpoint using the exchanged bearer token!
-	lanCli, lanBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config:         daemonctl.Config{StateDir: t.TempDir()},
-		Endpoint:       lanEP,
-		TLSFingerprint: fp,
-		BearerToken:    exOut.Token,
-		ClientLabel:    "iPhone 17",
-		ClientKind:     "ios",
+	strangerCli, strangerBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
+		Config:      daemonctl.Config{StateDir: t.TempDir()},
+		Endpoint:    stranger.URL,
+		TLSConfig:   stranger.Client().Transport.(*http.Transport).TLSClientConfig,
+		BearerToken: exOut.Token,
+		ClientLabel: "iPhone 17",
+		ClientKind:  "ios",
 	})
 	if err != nil {
-		t.Fatalf("Connect over pinned LAN TLS: %v", err)
+		t.Fatalf("Connect with the paired token: %v", err)
 	}
-	defer lanCli.Close(ctx)
-	if lanBoot.ServerStatus.You == nil || lanBoot.ServerStatus.You.Admission != kongproto.AdmissionPairedBearer {
-		t.Fatalf("expected paired_bearer over LAN TLS, got %+v", lanBoot.ServerStatus.You)
-	}
-
-	// Verify RestrictAccount=true + cross-account authFn failure STILL allows paired_bearer on remoteHandler!
-	rStatus := httptest.NewRequest(http.MethodGet, "https://kong.tail.example/api/status", nil)
-	rStatus.Header.Set("Authorization", "Bearer "+exOut.Token)
-	recStatus := httptest.NewRecorder()
-	srv.remoteHandler().ServeHTTP(recStatus, rStatus)
-	if recStatus.Code != http.StatusOK {
-		t.Fatalf("expected paired_bearer to succeed over remoteHandler even when authFn denies cross-account peer, got %d", recStatus.Code)
+	defer strangerCli.Close(ctx)
+	if strangerBoot.ServerStatus.You == nil || strangerBoot.ServerStatus.You.Admission != kongproto.AdmissionPairedBearer {
+		t.Fatalf("expected paired_bearer, got %+v", strangerBoot.ServerStatus.You)
 	}
 
-	// Verify Tailscale-admitted caller with a paired bearer token keeps Tailscale admission and receives PairedClientID!
-	ownerCtx, ownerCancel := context.WithTimeout(ctx, 4*time.Second)
-	defer ownerCancel()
-	ownerSrv := httptest.NewUnstartedServer(srv.remoteServeHandler(func(*http.Request) (kongproto.Principal, error) {
+	// A tailnet owner presenting the paired token keeps its tailnet admission.
+	owner := httptest.NewUnstartedServer(srv.remoteServeHandler(func(*http.Request) (kongproto.Principal, error) {
 		return kongproto.Principal{
 			Kind:          kongproto.PrincipalKindExternal,
 			Admission:     kongproto.AdmissionTailscale,
 			Transport:     "tsnet",
 			Path:          "tailscale",
 			TailnetLogin:  "owner@example.com",
-			TailnetUserID: int64(ownerUID),
+			TailnetUserID: 101,
 		}, nil
 	}))
-	ownerSrv.StartTLS()
-	defer ownerSrv.Close()
-	ownerCli, ownerBoot, err := kongrpc.Connect(ownerCtx, kongrpc.ClientOptions{
+	owner.StartTLS()
+	defer owner.Close()
+	ownerCli, ownerBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      daemonctl.Config{StateDir: t.TempDir()},
-		Endpoint:    ownerSrv.URL,
+		Endpoint:    owner.URL,
 		BearerToken: exOut.Token,
-		TLSConfig:   ownerSrv.Client().Transport.(*http.Transport).TLSClientConfig,
+		TLSConfig:   owner.Client().Transport.(*http.Transport).TLSClientConfig,
 		ClientLabel: "owner-mac",
 	})
 	if err != nil {
 		t.Fatalf("owner Connect with paired token: %v", err)
 	}
 	if ownerBoot.ServerStatus.You == nil || ownerBoot.ServerStatus.You.Kind != kongproto.PrincipalKindExternal || ownerBoot.ServerStatus.You.Admission != kongproto.AdmissionTailscale {
-		ownerCli.Close(ownerCtx)
+		ownerCli.Close(ctx)
 		t.Fatalf("expected external principal with tailscale admission, got %+v", ownerBoot.ServerStatus.You)
 	}
-	ownerCli.Close(ownerCtx)
-	_ = strangerUID
+	ownerCli.Close(ctx)
 
-	// Revoke paired client -> expect pairing_changed event!
 	clients, err := localCli.ListPairedClients(ctx)
 	if err != nil || len(clients) != 1 {
 		t.Fatalf("ListPairedClients: %v %+v", err, clients)
@@ -265,21 +141,17 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 }
 
 func TestMDNSDiscoverLoopback(t *testing.T) {
-	dir := t.TempDir()
-	_, fp, err := loadOrCreateMeshTLS(dir)
-	if err != nil {
-		t.Fatalf("loadOrCreateMeshTLS: %v", err)
-	}
 	resp, err := newMDNSResponder("127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("newMDNSResponder: %v", err)
 	}
 	defer resp.Close()
+	key := strings.Repeat("5a", 32)
 	resp.Update(MDNSAdvertisement{
 		HostID:         "host-mdns-1",
 		Label:          "Studio Mac",
-		TLSFingerprint: fp,
-		Port:           8421,
+		IrohEndpointID: key,
+		Port:           51820,
 		IPv4s:          []net.IP{net.IPv4(192, 168, 1, 42)},
 	})
 
@@ -293,11 +165,22 @@ func TestMDNSDiscoverLoopback(t *testing.T) {
 		t.Fatalf("expected 1 discovered LAN host, got %+v", hosts)
 	}
 	got := hosts[0]
-	if got.HostID != "host-mdns-1" || got.Label != "Studio Mac" || got.TLSFingerprint != fp || got.Source != "lan" || !got.RequiresPairing {
+	if got.HostID != "host-mdns-1" || got.Label != "Studio Mac" || got.IrohEndpointID != key || got.Source != "lan" || !got.RequiresPairing {
 		t.Fatalf("unexpected mDNS host metadata: %+v", got)
 	}
-	if len(got.Endpoints) != 1 || got.Endpoints[0] != "https://192.168.1.42:8421" {
+	if len(got.Endpoints) != 1 || got.Endpoints[0] != kongproto.FormatIrohP2PEndpoint(key) {
 		t.Fatalf("unexpected mDNS endpoints: %+v", got.Endpoints)
+	}
+	if len(got.IrohDirectAddrs) != 1 || got.IrohDirectAddrs[0] != "192.168.1.42:51820" {
+		t.Fatalf("unexpected mDNS link addresses: %+v", got.IrohDirectAddrs)
+	}
+
+	// An announcement without a device key cannot be linked to.
+	resp.Update(MDNSAdvertisement{HostID: "host-mdns-2", Label: "Old Mac", Port: 8421, IPv4s: []net.IP{net.IPv4(192, 168, 1, 43)}})
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel2()
+	if hosts, _ := DiscoverLANHosts(ctx2, resp.Addr()); len(hosts) != 0 {
+		t.Fatalf("a keyless announcement was discovered: %+v", hosts)
 	}
 }
 
@@ -333,110 +216,75 @@ func waitConnectLocal(t *testing.T, ctx context.Context, stateDir, endpoint stri
 	return nil, kongrpc.BootstrapOutput{}
 }
 
-func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
-	// Start server A (target being paired over pinned LAN TLS).
-	dirA := t.TempDir()
-	srvA, err := NewServer(daemonctl.Config{
-		StateDir:         dirA,
-		DirectListenAddr: "127.0.0.1:0",
-	}, log.New(io.Discard, "", 0))
-	if err != nil {
-		t.Fatalf("NewServer A: %v", err)
-	}
-	ctxA, cancelA := context.WithCancel(context.Background())
-	doneA := make(chan error, 1)
-	go func() { doneA <- srvA.Run(ctxA) }()
-	t.Cleanup(func() { cancelA(); <-doneA })
-	cliA, bootA := waitConnectLocal(t, ctxA, dirA, srvA.cfg.Endpoint)
-	defer cliA.Close(ctxA)
-
-	// Start server B (initiator running hosts.pair RPC).
-	dirB := t.TempDir()
-	srvB, err := NewServer(daemonctl.Config{StateDir: dirB}, log.New(io.Discard, "", 0))
-	if err != nil {
-		t.Fatalf("NewServer B: %v", err)
-	}
-	ctxB, cancelB := context.WithCancel(context.Background())
-	doneB := make(chan error, 1)
-	go func() { doneB <- srvB.Run(ctxB) }()
-	t.Cleanup(func() { cancelB(); <-doneB })
-	cliB, _ := waitConnectLocal(t, ctxB, dirB, srvB.cfg.Endpoint)
-	defer cliB.Close(ctxB)
-
-	lanEP := bootA.ServerStatus.Network.LANAddresses[0]
-	fp := bootA.ServerStatus.Network.TLSFingerprint
+// Server B pairs with server A over the device link: by PIN after four
+// misses, then again by code into the same record; five misses burn both
+// the PIN and the code.
+func TestPairingPINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
+	srvA, dirA, cardA := startLinkedTestServer(t, daemonctl.Config{})
+	srvB, dirB, _ := startLinkedTestServer(t, daemonctl.Config{})
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	cliA, _ := waitConnectLocal(t, ctx, dirA, srvA.cfg.Endpoint)
+	defer cliA.Close(ctx)
+	cliB, _ := waitConnectLocal(t, ctx, dirB, srvB.cfg.Endpoint)
+	defer cliB.Close(ctx)
 
 	rejectedCode, err := kongrpc.EncodePairingCode(kongproto.PairingBundle{
-		Version:   2,
-		HostID:    bootA.ServerStatus.HostID,
-		Label:     bootA.ServerStatus.HostLabel,
-		Endpoints: []string{lanEP},
-		TLSFP:     fp,
-		Token:     strings.Repeat("0", 64),
+		Card:   &cardA,
+		HostID: cardA.HostID,
+		Label:  cardA.Label,
+		Token:  strings.Repeat("0", 64),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cliB.PairHost(ctxB, kongproto.HostsPairInput{Code: rejectedCode, Label: "Client B"}); err == nil {
+	if _, err := cliB.PairHost(ctx, kongproto.HostsPairInput{Code: rejectedCode, Label: "Client B"}); err == nil {
 		t.Fatal("expected a validly encoded but rejected pairing code to return an error")
 	}
-	beforePairing, err := cliB.ListHosts(ctxB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(beforePairing.Hosts) != 0 {
-		t.Fatalf("rejected pairing code wrote a host record: %+v", beforePairing.Hosts)
+	if before, err := cliB.ListHosts(ctx); err != nil || len(before.Hosts) != 0 {
+		t.Fatalf("rejected pairing code wrote a host record: %+v (%v)", before.Hosts, err)
 	}
 
-	pair1, err := cliA.CreatePairing(ctxA)
+	pair1, err := cliA.CreatePairing(ctx)
 	if err != nil {
 		t.Fatalf("CreatePairing 1: %v", err)
 	}
 	if len(pair1.PIN) != 6 || !kongrpc.ValidPairingPIN(pair1.PIN) {
 		t.Fatalf("expected 6-digit PIN, got %q", pair1.PIN)
 	}
-
-	// 4 wrong PIN attempts must not lock out the 5th correct PIN!
 	wrongPIN := "000000"
-	if pair1.PIN == "000000" {
+	if pair1.PIN == wrongPIN {
 		wrongPIN = "111111"
 	}
 	for i := 0; i < 4; i++ {
-		if _, pErr := kongrpc.ExchangePairingPIN(ctxB, lanEP, fp, wrongPIN, "Client B", nil); pErr == nil {
+		if _, err := cliB.PairHost(ctx, kongproto.HostsPairInput{Card: &cardA, PIN: wrongPIN, Label: "Client B"}); err == nil {
 			t.Fatalf("attempt %d unexpectedly succeeded with wrong PIN", i+1)
 		}
 	}
-	// Correct PIN via hosts.pair RPC succeeds on attempt #5 and stores the HostRecord.
 	deviceKey := newPairingDeviceTestKey(t)
-	put1, err := cliB.PairHost(ctxB, kongproto.HostsPairInput{
-		Endpoint:            lanEP,
-		TLSFingerprint:      fp,
-		PIN:                 pair1.PIN,
-		Label:               "Client B",
-		Device:              kongproto.SignPairingDevice(deviceKey, kongproto.PairingProofExchange, pair1.PIN),
-		HostID:              bootA.ServerStatus.HostID,
-		Source:              "lan",
-		TransportSelections: []string{"lan"},
-		RegistryManaged:     true,
+	put1, err := cliB.PairHost(ctx, kongproto.HostsPairInput{
+		Card:            &cardA,
+		PIN:             pair1.PIN,
+		Label:           "Client B",
+		Device:          kongproto.SignPairingDevice(deviceKey, kongproto.PairingProofExchange, pair1.PIN),
+		HostID:          cardA.HostID,
+		Source:          "lan",
+		RegistryManaged: true,
 	})
 	if err != nil {
 		t.Fatalf("PairHost PIN failed after 4 misses: %v", err)
 	}
-	if put1.Host.HostID != bootA.ServerStatus.HostID ||
-		put1.Host.TLSFingerprint != fp ||
-		len(put1.Host.Endpoints) == 0 ||
-		put1.Host.Source != "lan" ||
-		!put1.Host.RegistryManaged ||
-		!slices.Equal(put1.Host.TransportSelections, []string{"lan"}) {
+	if put1.Host.HostID != cardA.HostID ||
+		len(put1.Host.Endpoints) != 1 || put1.Host.Endpoints[0] != kongproto.FormatIrohP2PEndpoint(cardA.DeviceKey()) ||
+		put1.Host.Source != "lan" || !put1.Host.RegistryManaged || put1.Host.Token == "" {
 		t.Fatalf("unexpected paired host from hosts.pair PIN: %+v", put1.Host)
 	}
 
-	// Second pairing via full kong://pair?b=... bundle updates the SAME host record in-place (HostID dedup).
-	pair2, err := cliA.CreatePairing(ctxA)
+	pair2, err := cliA.CreatePairing(ctx)
 	if err != nil {
 		t.Fatalf("CreatePairing 2: %v", err)
 	}
-	put2, err := cliB.PairHost(ctxB, kongproto.HostsPairInput{
+	put2, err := cliB.PairHost(ctx, kongproto.HostsPairInput{
 		Code:   pair2.Code,
 		Label:  "Client B",
 		Device: kongproto.SignPairingDevice(deviceKey, kongproto.PairingProofExchange, pair2.Bundle.Token),
@@ -447,31 +295,29 @@ func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 	if len(put2.Hosts) != 1 || put2.Host.ID != put1.Host.ID {
 		t.Fatalf("expected re-pairing same HostID to update in-place without duplicates: len=%d id1=%s id2=%s", len(put2.Hosts), put1.Host.ID, put2.Host.ID)
 	}
-
-	pairedList, err := cliA.ListPairedClients(ctxA)
+	pairedList, err := cliA.ListPairedClients(ctx)
 	if err != nil || len(pairedList) != 1 || put2.Host.Token == "" || put1.Host.Token == put2.Host.Token {
 		t.Fatalf("expected only the new manual pairing on the receiving host: rows=%d, err=%v", len(pairedList), err)
 	}
 
-	// Verify 5 wrong PIN attempts invalidate BOTH the PIN and the pairing token immediately!
-	pair3, err := cliA.CreatePairing(ctxA)
+	pair3, err := cliA.CreatePairing(ctx)
 	if err != nil {
 		t.Fatalf("CreatePairing 3: %v", err)
 	}
 	wrong3 := "000000"
-	if pair3.PIN == "000000" {
+	if pair3.PIN == wrong3 {
 		wrong3 = "111111"
 	}
 	for i := 0; i < 5; i++ {
-		if _, pErr := kongrpc.ExchangePairingPIN(ctxB, lanEP, fp, wrong3, "Attacker", nil); pErr == nil {
+		if _, err := cliB.PairHost(ctx, kongproto.HostsPairInput{Card: &cardA, PIN: wrong3, Label: "Attacker"}); err == nil {
 			t.Fatalf("miss %d unexpectedly succeeded", i+1)
 		}
 	}
-	if _, pErr := kongrpc.ExchangePairingPIN(ctxB, lanEP, fp, pair3.PIN, "Legit", nil); pErr == nil {
+	if _, err := cliB.PairHost(ctx, kongproto.HostsPairInput{Card: &cardA, PIN: pair3.PIN, Label: "Legit"}); err == nil {
 		t.Fatal("expected real PIN to be invalidated after 5 wrong attempts")
 	}
-	if _, bErr := kongrpc.ExchangePairingBundle(ctxB, pair3.Bundle, "Legit", nil); bErr == nil {
-		t.Fatal("expected bundle token to be invalidated after 5 wrong PIN attempts")
+	if _, err := cliB.PairHost(ctx, kongproto.HostsPairInput{Code: pair3.Code, Label: "Legit"}); err == nil {
+		t.Fatal("expected the pairing code to be invalidated after 5 wrong PIN attempts")
 	}
 }
 
@@ -494,12 +340,12 @@ func TestVirtualBridgeInterfacesAndSubnetsExcludedFromLAN(t *testing.T) {
 		}
 	}
 	for _, blockedIP := range []string{"192.168.64.1", "192.168.64.12", "192.168.65.1", "192.168.65.254"} {
-		if !meshconn.IsVirtualBridgeIPv4(net.ParseIP(blockedIP)) {
+		if !isVirtualBridgeIPv4(net.ParseIP(blockedIP)) {
 			t.Fatalf("expected VM/container bridge IP %s to be excluded", blockedIP)
 		}
 	}
 	for _, okIP := range []string{"192.168.199.179", "192.168.31.241", "10.0.0.231", "172.16.0.10"} {
-		if meshconn.IsVirtualBridgeIPv4(net.ParseIP(okIP)) {
+		if isVirtualBridgeIPv4(net.ParseIP(okIP)) {
 			t.Fatalf("expected normal private LAN IP %s not to be treated as virtual bridge", okIP)
 		}
 	}

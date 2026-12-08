@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,43 +27,31 @@ import (
 )
 
 func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
-	// 1. Start a remote peer Kong server over real direct TLS.
-	peerDir := t.TempDir()
-	peerSrv, err := NewServer(daemonctl.Config{
-		StateDir:         peerDir,
-		DirectListenAddr: "127.0.0.1:0",
-		AllowAnonymous:   true,
-	}, log.New(io.Discard, "", 0))
-	if err != nil {
-		t.Fatalf("NewServer peer: %v", err)
+	// 1. A tailnet device whose introduction service answers slowly with its
+	// card. Every tailnet address this test's server dials lands here.
+	peerKey := strings.Repeat("6b", 32)
+	peerCard := kongproto.NodeCard{
+		Version:  kongproto.NodeCardVersion,
+		HostID:   "hostid:peer-mac",
+		Label:    "Peer Mac",
+		Channels: kongproto.NodeChannelManifest{P2P: kongproto.P2PChannelInfo{EndpointID: peerKey}},
 	}
-	peerCtx, peerCancel := context.WithCancel(context.Background())
-	peerDone := make(chan error, 1)
-	go func() { peerDone <- peerSrv.Run(peerCtx) }()
-	t.Cleanup(func() { peerCancel(); <-peerDone })
-	peerCli, _ := waitConnectLocal(t, peerCtx, t.TempDir(), peerSrv.cfg.Endpoint)
-	defer peerCli.Close(peerCtx)
-	peerStatus, err := peerCli.ServerStatus(peerCtx)
-	if err != nil {
-		t.Fatalf("peer ServerStatus: %v", err)
-	}
-	delayedPeer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/status" {
+	var askedBy atomic.Value
+	delayedPeer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != tailnetIntroCardPath {
 			http.NotFound(w, r)
 			return
 		}
+		askedBy.Store(r.URL.Query().Get("host_id"))
 		select {
 		case <-time.After(900 * time.Millisecond):
 		case <-r.Context().Done():
 			return
 		}
-		_ = json.NewEncoder(w).Encode(peerStatus)
+		_ = json.NewEncoder(w).Encode(peerCard)
 	}))
 	defer delayedPeer.Close()
-	peerPort, ok := delayedPeer.Listener.Addr().(*net.TCPAddr)
-	if !ok || peerPort.Port <= 0 {
-		t.Fatalf("expected delayed peer listener port > 0, got %v", delayedPeer.Listener.Addr())
-	}
+	peerAddr := delayedPeer.Listener.Addr().String()
 
 	// 2. Spin up a loopback mDNS responder for a LAN host (different HostID) AND a saved host that must be filtered out.
 	lanResp, err := newMDNSResponder("127.0.0.1:0")
@@ -73,14 +62,14 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	lanResp.Update(MDNSAdvertisement{
 		HostID:         "lan-only-host",
 		Label:          "Mini Server",
-		TLSFingerprint: peerStatus.Network.TLSFingerprint,
-		Port:           8421,
+		IrohEndpointID: strings.Repeat("7c", 32),
+		Port:           51820,
 		IPv4s:          []net.IP{net.IPv4(10, 0, 0, 55)},
 	})
 
 	// 3. Spin up a fake host tailscaled Unix socket with:
 	//    - Self (UserID 1001, IP 100.64.0.10, CertDomain host-a.tailnet.ts.net)
-	//    - Same-account online peer pointing to loopback peerSrv
+	//    - Same-account online peer (its introduction service is delayedPeer)
 	//    - Cross-account online peer (UserID 9999, must be excluded)
 	//    - Same-account offline peer (Online: false, must be excluded)
 	sockDir, err := os.MkdirTemp("", "k-ts-")
@@ -122,7 +111,7 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 					HostName:     "macbook-pro",
 					DNSName:      "macbook-pro.tailnet.ts.net.",
 					Online:       true,
-					TailscaleIPs: []netip.Addr{netip.MustParseAddr("127.0.0.1")},
+					TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.20")},
 				},
 				kPeerForeign: {
 					ID:           "node-peer-foreign",
@@ -130,7 +119,7 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 					UserID:       tailcfg.UserID(9999),
 					HostName:     "colleague",
 					Online:       true,
-					TailscaleIPs: []netip.Addr{netip.MustParseAddr("127.0.0.1")},
+					TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.21")},
 				},
 				kPeerOffline: {
 					ID:           "node-peer-offline",
@@ -138,7 +127,7 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 					UserID:       tailcfg.UserID(1001),
 					HostName:     "sleeping-imac",
 					Online:       false,
-					TailscaleIPs: []netip.Addr{netip.MustParseAddr("127.0.0.1")},
+					TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.22")},
 				},
 			},
 		}
@@ -153,14 +142,17 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	srv, err := NewServer(daemonctl.Config{
 		StateDir:         localDir,
 		TailscaledSocket: sockPath,
-		DirectListenAddr: "127.0.0.1:0",
 		MDNSDiscoverAddr: lanResp.Addr(),
 	}, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatalf("NewServer local: %v", err)
 	}
 	tailnet := srv.transports.tailnet.(*tailnetService)
-	tailnet.probePorts = []int{peerPort.Port}
+	tailnet.introClient = &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, peerAddr)
+		},
+	}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- srv.Run(ctx) }()
@@ -174,7 +166,7 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		st, err = localCli.ServerStatus(ctx)
-		if err == nil && st.Network.State == "connected" && len(st.Network.TailscaleAddresses) >= 2 {
+		if err == nil && st.Network.State == "connected" && len(st.Network.TailscaleAddresses) >= 1 {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -182,20 +174,15 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	if st.Network.ActiveTailscaleMode != "tailscaled" || st.Network.State != "connected" {
 		t.Fatalf("expected auto mode to adopt running host tailscaled, got %+v", st.Network)
 	}
-	joinedTS := strings.Join(st.Network.TailscaleAddresses, ",")
-	if !strings.Contains(joinedTS, "https://host-a.tailnet.ts.net") || !strings.Contains(joinedTS, "https://100.64.0.10:") {
-		t.Fatalf("expected CertDomains and Tailscale IP direct endpoint in TailscaleAddresses, got %v", st.Network.TailscaleAddresses)
+	if len(st.Network.TailscaleAddresses) != 1 || st.Network.TailscaleAddresses[0] != "100.64.0.10:7843" {
+		t.Fatalf("expected the tailnet road on the Tailscale IP, got %v", st.Network.TailscaleAddresses)
 	}
 
-	// Discover both Tailscale same-account peer AND LAN mDNS host!
-	discoverStarted := time.Now()
+	// Discover both Tailscale same-account peer AND LAN mDNS host. The peer
+	// answers only after 900 ms, so finding it shows discovery waits for it.
 	disc, err := localCli.DiscoverHosts(ctx)
-	discoverElapsed := time.Since(discoverStarted)
 	if err != nil {
 		t.Fatalf("DiscoverHosts: %v", err)
-	}
-	if discoverElapsed < 900*time.Millisecond {
-		t.Fatalf("expected discovery to wait for the delayed peer response, took %s", discoverElapsed)
 	}
 	if len(disc.Hosts) != 2 {
 		t.Fatalf("expected 2 discovered hosts (1 tailscale + 1 lan), got %+v", disc.Hosts)
@@ -204,8 +191,11 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	for _, d := range disc.Hosts {
 		byID[d.HostID] = d
 	}
-	if tsHost, ok := byID[peerStatus.HostID]; !ok || tsHost.Source != "tailscale" || tsHost.RequiresPairing {
-		t.Fatalf("expected peerSrv via tailscale without pairing required, got %+v", byID[peerStatus.HostID])
+	if tsHost, ok := byID[peerCard.HostID]; !ok || tsHost.Source != "tailscale" || tsHost.RequiresPairing || tsHost.IrohEndpointID != peerKey {
+		t.Fatalf("expected the tailnet peer by its card without pairing required, got %+v", byID[peerCard.HostID])
+	}
+	if got, _ := askedBy.Load().(string); got != st.HostID {
+		t.Fatalf("the card request named %q, want this server (%q)", got, st.HostID)
 	}
 	if lanHost, ok := byID["lan-only-host"]; !ok || lanHost.Source != "lan" || !lanHost.RequiresPairing {
 		t.Fatalf("expected lan-only-host via mDNS with pairing required, got %+v", byID["lan-only-host"])
@@ -213,9 +203,9 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 
 	// Saving the Tailscale host filters it out from subsequent DiscoverHosts results!
 	if _, err := localCli.PutHost(ctx, kongproto.HostRecord{
-		HostID:    peerStatus.HostID,
+		HostID:    peerCard.HostID,
 		Label:     "Peer Mac",
-		Endpoints: []string{peerStatus.Network.LANAddresses[0]},
+		Endpoints: []string{kongproto.FormatIrohP2PEndpoint(peerKey)},
 	}); err != nil {
 		t.Fatalf("PutHost: %v", err)
 	}

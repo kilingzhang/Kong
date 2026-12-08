@@ -443,7 +443,7 @@ func (c *Controller) OnConnectionWake(reason string) {
 
 	c.verifyAndRecoverRemoteHosts(reason)
 	if reason == "network_changed" || reason == "power_resume" {
-		meshconn.NotifyIrohClientNetworkChanged()
+		meshconn.ClientLinksNetworkChanged()
 		c.host.NotifyNetworkPathChanged()
 	}
 	c.host.DrainMobileOutboxForAllConnected()

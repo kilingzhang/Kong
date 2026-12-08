@@ -57,7 +57,7 @@ func newPortfwdModule(s *Server) *portfwdModule {
 	return pm
 }
 
-func (m *portfwdModule) Name() string          { return "portfwd" }
+func (m *portfwdModule) Name() string           { return "portfwd" }
 func (m *portfwdModule) Register(*Server) error { return nil }
 
 func (m *portfwdModule) Close() error {
@@ -484,7 +484,7 @@ func (s *Server) handlePortfwdTunnelHTTP(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	meshconn.SetIrohStreamPriorityFromContext(r.Context(), meshconn.IrohStreamPriorityInteractive)
+	meshconn.SetRequestLane(r.Context(), kongproto.LaneInteractive)
 	clientConn, err := portfwd.ServeUpgrade(w, r)
 	if err != nil {
 		_ = targetConn.Close()
@@ -529,14 +529,13 @@ func dialPortfwdTarget(ctx context.Context, host string, port int) (net.Conn, er
 	return d.DialContext(ctx, "tcp", net.JoinHostPort(host, portStr))
 }
 
+// wrapPortfwdIrohCloseWrite lets a forwarded connection that arrived on a
+// link half-close its stream, so the far side sees EOF while replies flow.
 func wrapPortfwdIrohCloseWrite(conn net.Conn) net.Conn {
 	cur := conn
 	for cur != nil {
-		if sc, ok := cur.(*meshconn.IrohStreamConn); ok {
-			if cw, ok := sc.Conn.(interface{ CloseWrite() error }); ok {
-				return &portfwdCloseWriteConn{Conn: conn, closeWrite: cw.CloseWrite}
-			}
-			return conn
+		if lc, ok := cur.(*meshconn.LinkConn); ok {
+			return &portfwdCloseWriteConn{Conn: conn, closeWrite: lc.Stream.CloseWrite}
 		}
 		unwrapped, ok := cur.(interface{ NetConn() net.Conn })
 		if !ok {

@@ -83,11 +83,11 @@ func TestRemoteHostAudioDatagramAndJitterBuffer(t *testing.T) {
 		t.Fatalf("unexpected jitter stats: rx=%d stale=%d gaps=%d", rx, stale, gaps)
 	}
 
-	// End-to-end audio datagram delivery through irohDatagramHub -> remoteHostRTPReceiver.
+	// End-to-end audio datagram delivery through a link's datagram hub -> remoteHostRTPReceiver.
 	aToB := make(chan []byte, 32)
 	bToA := make(chan []byte, 32)
-	hubA := meshconn.NewIrohDatagramHub(&fakeAlignDgramConn{tx: aToB, rx: bToA, maxMTU: 1200})
-	hubB := meshconn.NewIrohDatagramHub(&fakeAlignDgramConn{tx: bToA, rx: aToB, maxMTU: 1200})
+	hubA := meshconn.NewDatagramHub(newFakeAlignDgramConn(aToB, bToA))
+	hubB := meshconn.NewDatagramHub(newFakeAlignDgramConn(bToA, aToB))
 	defer hubA.Close()
 	defer hubB.Close()
 
@@ -277,11 +277,29 @@ func TestBudgetControllerSustainedOveruseSuppressesFECAndAdaptsAIMDBurst(t *test
 	}
 }
 
+// fakeAlignDgramConn is a stand-in link that only carries datagrams.
 type fakeAlignDgramConn struct {
 	tx     chan []byte
 	rx     chan []byte
 	maxMTU int
+	done   chan struct{}
 }
+
+func newFakeAlignDgramConn(tx, rx chan []byte) *fakeAlignDgramConn {
+	return &fakeAlignDgramConn{tx: tx, rx: rx, maxMTU: 1200, done: make(chan struct{})}
+}
+
+func (c *fakeAlignDgramConn) OpenStream(context.Context, kongproto.Lane) (meshconn.Stream, error) {
+	return nil, meshconn.ErrLinkDown
+}
+func (c *fakeAlignDgramConn) AcceptStream(context.Context) (meshconn.Stream, error) {
+	return nil, meshconn.ErrLinkDown
+}
+func (c *fakeAlignDgramConn) State() meshconn.LinkState { return meshconn.LinkUp }
+func (c *fakeAlignDgramConn) Peer() string              { return "fake" }
+func (c *fakeAlignDgramConn) Kind() string              { return "quic" }
+func (c *fakeAlignDgramConn) Done() <-chan struct{}     { return c.done }
+func (c *fakeAlignDgramConn) Close() error              { return nil }
 
 func (c *fakeAlignDgramConn) SendDatagram(p []byte) error {
 	cp := append([]byte(nil), p...)
@@ -301,4 +319,4 @@ func (c *fakeAlignDgramConn) ReadDatagram(ctx context.Context) ([]byte, error) {
 	}
 }
 
-func (c *fakeAlignDgramConn) MaxDatagramSize() (int, error) { return c.maxMTU, nil }
+func (c *fakeAlignDgramConn) MaxDatagramSize() int { return c.maxMTU }

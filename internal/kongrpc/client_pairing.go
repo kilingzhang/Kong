@@ -10,10 +10,10 @@ import (
 	"io"
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -23,42 +23,59 @@ var (
 )
 
 const (
-	pairExchangeSingleTimeout = 4 * time.Second
-	pairExchangeStagger       = 250 * time.Millisecond
+	// PairingBundleVersion is the pairing code format: the card names the
+	// device key and the roads to it.
+	PairingBundleVersion = 3
+	// pairExchangeTimeout covers bringing up a link to a device first seen in
+	// a pairing code or discovery: endpoint start, relay connect on a slow
+	// cellular network, and the QUIC handshake.
+	pairExchangeTimeout = 25 * time.Second
 )
 
-// EncodePairingCode serializes a v2 multi-network pairing bundle as a kong://pair?b=... token.
+// LinkResolver returns the link to a device for one exchange, and a release
+// to call once the exchange is done.
+type LinkResolver func(ctx context.Context, dev meshconn.Device) (meshconn.Link, func(), error)
+
+// ClientLinkResolver resolves links on the app's client endpoint.
+func ClientLinkResolver(ctx context.Context, dev meshconn.Device) (meshconn.Link, func(), error) {
+	l, err := meshconn.ClientLink(ctx, dev)
+	if err != nil {
+		return nil, nil, err
+	}
+	return l, func() { meshconn.ReleaseClientLink(dev.Key) }, nil
+}
+
+// pairingCard is the part of a card a pairing code carries: identity and
+// roads. A card without a device key cannot be paired with.
+func pairingCard(c kongproto.NodeCard) (kongproto.NodeCard, bool) {
+	nc := c.Normalized()
+	if nc.DeviceKey() == "" {
+		return kongproto.NodeCard{}, false
+	}
+	return kongproto.NodeCard{
+		Version:  nc.Version,
+		HostID:   nc.HostID,
+		Label:    nc.Label,
+		Platform: nc.Platform,
+		Channels: nc.Channels,
+	}, true
+}
+
+// EncodePairingCode serializes a pairing bundle as a kong://pair?b=... token.
 func EncodePairingCode(b kongproto.PairingBundle) (string, error) {
-	b.Version = 2
+	b.Version = PairingBundleVersion
 	b.HostID = strings.TrimSpace(b.HostID)
 	b.Label = strings.TrimSpace(b.Label)
 	b.Token = strings.TrimSpace(b.Token)
-	b.IrohRelayURL = strings.TrimSpace(b.IrohRelayURL)
-	if !ValidPairingSecret(b.Token) {
+	b.Purpose = strings.TrimSpace(b.Purpose)
+	if !ValidPairingSecret(b.Token) || b.Card == nil {
 		return "", ErrInvalidPairing
 	}
-	if b.TLSFP != "" {
-		normFP, ok := kongproto.NormalizeTLSFingerprint(b.TLSFP)
-		if !ok {
-			return "", ErrInvalidPairing
-		}
-		b.TLSFP = normFP
-	}
-	var clean []string
-	for _, ep := range b.Endpoints {
-		ep = strings.TrimSpace(ep)
-		if ep == "" {
-			continue
-		}
-		if err := kongproto.ValidateRemoteEndpoint(ep); err != nil {
-			continue
-		}
-		clean = kongproto.AppendUniqueString(clean, ep)
-	}
-	if len(clean) == 0 {
+	card, ok := pairingCard(*b.Card)
+	if !ok {
 		return "", ErrInvalidPairing
 	}
-	b.Endpoints = clean
+	b.Card = &card
 	raw, err := json.Marshal(b)
 	if err != nil {
 		return "", err
@@ -66,7 +83,7 @@ func EncodePairingCode(b kongproto.PairingBundle) (string, error) {
 	return "kong://pair?b=" + base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-// ParsePairingCode parses either a kong://pair?b=... deep link or a bare base64url v2 bundle payload.
+// ParsePairingCode parses either a kong://pair?b=... deep link or a bare base64url bundle payload.
 func ParsePairingCode(raw string) (kongproto.PairingBundle, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -96,65 +113,28 @@ func ParsePairingCode(raw string) (kongproto.PairingBundle, error) {
 	if err := json.Unmarshal(rawJSON, &b); err != nil {
 		return kongproto.PairingBundle{}, ErrInvalidPairing
 	}
-	if (b.Version != 1 && b.Version != 2) || !ValidPairingSecret(b.Token) {
+	if b.Version != PairingBundleVersion || !ValidPairingSecret(b.Token) || b.Card == nil {
 		return kongproto.PairingBundle{}, ErrInvalidPairing
 	}
-	if b.Card != nil {
-		nc := b.Card.Normalized()
-		b.Card = &nc
-		if b.HostID == "" {
-			b.HostID = nc.HostID
-		}
-		if b.Label == "" {
-			b.Label = nc.Label
-		}
-		if b.TLSFP == "" {
-			b.TLSFP = nc.TLSFP
-		}
-		if b.IrohRelayURL == "" {
-			b.IrohRelayURL = nc.Channels.P2P.RelayURL
-		}
-		if len(b.IrohDirectAddrs) == 0 && len(nc.Channels.P2P.DirectAddrs) > 0 {
-			b.IrohDirectAddrs = append([]string(nil), nc.Channels.P2P.DirectAddrs...)
-		}
-		if len(b.Endpoints) == 0 {
-			b.Endpoints = nc.AllEndpoints()
-		}
+	card, ok := pairingCard(*b.Card)
+	if !ok {
+		return kongproto.PairingBundle{}, ErrInvalidPairing
 	}
-	b.HostID = strings.TrimSpace(b.HostID)
-	b.Label = strings.TrimSpace(b.Label)
+	b.Card = &card
+	b.HostID = firstNonEmpty(strings.TrimSpace(b.HostID), card.HostID)
+	b.Label = firstNonEmpty(strings.TrimSpace(b.Label), card.Label, "Kong Host")
 	b.Token = strings.TrimSpace(b.Token)
-	b.IrohRelayURL = strings.TrimSpace(b.IrohRelayURL)
-	if b.TLSFP != "" {
-		normFP, ok := kongproto.NormalizeTLSFingerprint(b.TLSFP)
-		if !ok {
-			return kongproto.PairingBundle{}, ErrInvalidPairing
-		}
-		b.TLSFP = normFP
-	}
-	var clean []string
-	for _, ep := range b.Endpoints {
-		ep = strings.TrimSpace(ep)
-		if ep == "" {
-			continue
-		}
-		if err := kongproto.ValidateRemoteEndpoint(ep); err != nil {
-			return kongproto.PairingBundle{}, ErrInvalidPairing
-		}
-		clean = kongproto.AppendUniqueString(clean, ep)
-	}
-	if len(clean) == 0 {
-		return kongproto.PairingBundle{}, ErrInvalidPairing
-	}
-	b.Endpoints = clean
-	if b.Label == "" {
-		if u, err := url.Parse(clean[0]); err == nil && u.Hostname() != "" {
-			b.Label = u.Hostname()
-		} else {
-			b.Label = "Kong Host"
-		}
-	}
+	b.Purpose = strings.TrimSpace(b.Purpose)
 	return b, nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func ValidPairingSecret(secret string) bool {
@@ -177,8 +157,9 @@ func ValidPairingPIN(pin string) bool {
 	return true
 }
 
-func postPairExchange(ctx context.Context, client *http.Client, endpoint string, body []byte, device *kongproto.PairingDeviceProof) (kongproto.PairExchangeResult, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/api/pair/exchange", bytes.NewReader(body))
+// postPairExchange posts the exchange over the device's link.
+func postPairExchange(ctx context.Context, link meshconn.Link, body []byte, device *kongproto.PairingDeviceProof) (kongproto.PairExchangeResult, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/api/pair/exchange", bytes.NewReader(body))
 	if err != nil {
 		return kongproto.PairExchangeResult{}, 0, err
 	}
@@ -190,9 +171,18 @@ func postPairExchange(ctx context.Context, client *http.Client, endpoint string,
 		}
 		req.Header.Set(kongproto.PairingDeviceHeader, proof)
 	}
-	pairClient := *client
-	pairClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := pairClient.Do(req)
+	tr := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return link.OpenStream(ctx, kongproto.LaneInteractive)
+		},
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{
+		Transport:     tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return kongproto.PairExchangeResult{}, 0, err
 	}
@@ -216,257 +206,95 @@ func postPairExchange(ctx context.Context, client *http.Client, endpoint string,
 	return out, resp.StatusCode, nil
 }
 
-func buildPairedHostRecord(ex kongproto.PairExchangeResult, fallbackHostID, fallbackLabel string, fallbackEPs []string, fallbackFP, fallbackIrohRelay string, fallbackIrohDirect ...string) kongproto.HostRecord {
-	var cardCopy *kongproto.NodeCard
-	if ex.Card.HostID != "" || len(ex.Card.AllEndpoints()) > 0 {
-		nc := ex.Card.Normalized()
-		cardCopy = &nc
+// exchangeWithDevice runs one pairing exchange with the device a card
+// introduces and returns the paired record.
+func exchangeWithDevice(ctx context.Context, target kongproto.NodeCard, in kongproto.PairExchangeInput, device *kongproto.PairingDeviceProof, links LinkResolver) (kongproto.HostRecord, error) {
+	dev, ok := meshconn.DeviceFromCard(target)
+	if !ok {
+		return kongproto.HostRecord{}, ErrInvalidPairing
 	}
-	hid := strings.TrimSpace(ex.Card.HostID)
-	if hid == "" {
-		hid = strings.TrimSpace(ex.Host.HostID)
+	body, err := json.Marshal(in)
+	if err != nil {
+		return kongproto.HostRecord{}, err
 	}
-	if hid == "" {
-		hid = strings.TrimSpace(fallbackHostID)
+	if links == nil {
+		links = ClientLinkResolver
 	}
-	lbl := strings.TrimSpace(ex.Card.Label)
-	if lbl == "" {
-		lbl = strings.TrimSpace(ex.Host.Label)
+	ctx, cancel := context.WithTimeout(ctx, pairExchangeTimeout)
+	defer cancel()
+	link, release, err := links(ctx, dev)
+	if err != nil {
+		return kongproto.HostRecord{}, err
 	}
-	if lbl == "" {
-		lbl = strings.TrimSpace(fallbackLabel)
-	}
-	if lbl == "" {
-		lbl = "Kong Host"
-	}
-	fp, _ := kongproto.NormalizeTLSFingerprint(ex.Card.TLSFP)
-	if fp == "" {
-		fp, _ = kongproto.NormalizeTLSFingerprint(ex.Host.TLSFingerprint)
-	}
-	if fp == "" {
-		fp, _ = kongproto.NormalizeTLSFingerprint(fallbackFP)
-	}
-	irohRelay := strings.TrimSpace(ex.Card.Channels.P2P.RelayURL)
-	if irohRelay == "" {
-		irohRelay = strings.TrimSpace(ex.Host.IrohRelayURL)
-	}
-	if irohRelay == "" {
-		irohRelay = strings.TrimSpace(fallbackIrohRelay)
-	}
-	irohDirect := kongproto.UniqueTrimmedStrings(append(append(append([]string(nil), ex.Card.Channels.P2P.DirectAddrs...), ex.Host.IrohDirectAddrs...), fallbackIrohDirect...))
-	var eps []string
-	var cardEPs []string
-	if cardCopy != nil {
-		cardEPs = cardCopy.AllEndpoints()
-	}
-	for _, rawEP := range append(append(cardEPs, ex.Host.Endpoints...), fallbackEPs...) {
-		ep := strings.TrimSpace(rawEP)
-		if ep == "" {
-			continue
+	defer release()
+	res, status, err := postPairExchange(ctx, link, body, device)
+	if err != nil {
+		if status == http.StatusForbidden {
+			return kongproto.HostRecord{}, ErrPairingRejected
 		}
-		if err := kongproto.ValidateRemoteEndpoint(ep); err != nil {
-			continue
-		}
-		eps = kongproto.AppendUniqueString(eps, ep)
+		return kongproto.HostRecord{}, err
 	}
-	tok := ex.AccessToken
-	if tok == "" {
-		tok = ex.Token
+	return buildPairedHostRecord(res, target), nil
+}
+
+// buildPairedHostRecord makes the record of a paired device from the card it
+// returned, falling back to the card it was introduced by.
+func buildPairedHostRecord(ex kongproto.PairExchangeResult, introduced kongproto.NodeCard) kongproto.HostRecord {
+	card := ex.Card.Normalized()
+	if key := introduced.DeviceKey(); card.DeviceKey() != key {
+		// The link proved the introduced key; the record keeps it.
+		card.Channels = introduced.Channels
+		card = card.Normalized()
 	}
+	card.HostID = firstNonEmpty(card.HostID, introduced.HostID)
+	card.Label = firstNonEmpty(card.Label, introduced.Label, "Kong Host")
+	tok := firstNonEmpty(ex.AccessToken, ex.Token)
 	return kongproto.HostRecord{
-		Card:            cardCopy,
-		HostID:          hid,
-		Label:           lbl,
-		Endpoints:       kongproto.SortEndpointsByPreference(eps),
-		TLSFingerprint:  fp,
-		IrohRelayURL:    irohRelay,
-		IrohDirectAddrs: irohDirect,
+		Card:            &card,
+		HostID:          card.HostID,
+		Label:           card.Label,
+		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(card.DeviceKey())},
+		IrohRelayURL:    card.Channels.P2P.RelayURL,
+		IrohDirectAddrs: append([]string(nil), card.Channels.P2P.DirectAddrs...),
 		Token:           tok,
-		RelayURL:        strings.TrimSpace(ex.RelaySecret),
 		Source:          "user",
 	}
 }
 
-// ExchangePairingBundle dials the bundle's endpoints concurrently (250ms stagger) using the pinned SPKI fingerprint
-// and exchanges the bundle token for a long-lived HostRecord containing the server's latest HostCard.
+// ExchangePairingBundle exchanges a pairing code's token with the device it
+// names, over the app's client link, for a long-lived record of that device.
 func ExchangePairingBundle(ctx context.Context, b kongproto.PairingBundle, clientLabel string, device *kongproto.PairingDeviceProof) (kongproto.HostRecord, error) {
-	return exchangePairingBundleWithClient(ctx, b, clientLabel, device, nil)
+	return exchangePairingBundle(ctx, b, clientLabel, device, ClientLinkResolver)
 }
 
-func exchangePairingBundleWithClient(ctx context.Context, b kongproto.PairingBundle, clientLabel string, device *kongproto.PairingDeviceProof, customClient *http.Client) (kongproto.HostRecord, error) {
-	if len(b.Endpoints) == 0 || !ValidPairingSecret(b.Token) {
+func exchangePairingBundle(ctx context.Context, b kongproto.PairingBundle, clientLabel string, device *kongproto.PairingDeviceProof, links LinkResolver) (kongproto.HostRecord, error) {
+	if b.Card == nil || !ValidPairingSecret(b.Token) {
 		return kongproto.HostRecord{}, ErrInvalidPairing
 	}
-	body, err := json.Marshal(kongproto.PairExchangeInput{Token: b.Token, Label: strings.TrimSpace(clientLabel)})
-	if err != nil {
-		return kongproto.HostRecord{}, err
-	}
-
-	raceCtx, cancelRace := context.WithCancel(ctx)
-	defer cancelRace()
-
-	type attemptOutcome struct {
-		res    kongproto.PairExchangeResult
-		status int
-		err    error
-	}
-	orderedEndpoints := kongproto.SortEndpointsByPreference(b.Endpoints)
-	ch := make(chan attemptOutcome, len(orderedEndpoints))
-	var wg sync.WaitGroup
-	launched := 0
-	doneCount := 0
-	var lastErr error
-
-	handleOutcome := func(out attemptOutcome) (kongproto.HostRecord, bool, error) {
-		doneCount++
-		if out.err == nil {
-			cancelRace()
-			return buildPairedHostRecord(out.res, b.HostID, b.Label, b.Endpoints, b.TLSFP, b.IrohRelayURL, b.IrohDirectAddrs...), true, nil
-		}
-		lastErr = out.err
-		if out.status == http.StatusForbidden || errors.Is(out.err, ErrPairingRejected) {
-			cancelRace()
-			return kongproto.HostRecord{}, true, ErrPairingRejected
-		}
-		return kongproto.HostRecord{}, false, nil
-	}
-
-	for i, ep := range orderedEndpoints {
-		if i > 0 {
-			timer := time.NewTimer(pairExchangeStagger)
-		waitNext:
-			for {
-				select {
-				case <-raceCtx.Done():
-					timer.Stop()
-					goto collect
-				case out := <-ch:
-					if rec, done, rErr := handleOutcome(out); done {
-						timer.Stop()
-						return rec, rErr
-					}
-					timer.Stop()
-					break waitNext
-				case <-timer.C:
-					break waitNext
-				}
-			}
-		}
-		if raceCtx.Err() != nil {
-			break
-		}
-		launched++
-		wg.Add(1)
-		go func(targetEP string) {
-			defer wg.Done()
-			timeout := pairExchangeSingleTimeout
-			if strings.HasPrefix(targetEP, "p2p://") {
-				timeout = meshconn.IrohP2PDialTimeout
-			}
-			attCtx, cancelAtt := context.WithTimeout(raceCtx, timeout)
-			defer cancelAtt()
-			hc := customClient
-			baseURL := targetEP
-			if hc == nil {
-				c, resolvedURL, cErr := HTTPClientForOptions(ClientOptions{
-					Endpoint:        targetEP,
-					TLSFingerprint:  b.TLSFP,
-					IrohRelayURL:    b.IrohRelayURL,
-					IrohDirectAddrs: b.IrohDirectAddrs,
-				}, timeout)
-				if cErr != nil {
-					ch <- attemptOutcome{err: cErr}
-					return
-				}
-				if tr, ok := c.Transport.(*http.Transport); ok && tr != nil {
-					defer tr.CloseIdleConnections()
-				}
-				hc = c
-				baseURL = resolvedURL
-			}
-			res, status, pErr := postPairExchange(attCtx, hc, baseURL, body, device)
-			ch <- attemptOutcome{res: res, status: status, err: pErr}
-		}(ep)
-	}
-
-collect:
-	for doneCount < launched {
-		select {
-		case out := <-ch:
-			if rec, done, rErr := handleOutcome(out); done {
-				return rec, rErr
-			}
-		case <-raceCtx.Done():
-			if lastErr == nil {
-				lastErr = raceCtx.Err()
-			}
-			if lastErr == nil {
-				lastErr = ErrPairingRejected
-			}
-			return kongproto.HostRecord{}, lastErr
-		}
-	}
-	wg.Wait()
-	if lastErr == nil {
-		lastErr = ErrPairingRejected
-	}
-	return kongproto.HostRecord{}, lastErr
+	target := *b.Card
+	target.HostID = firstNonEmpty(target.HostID, b.HostID)
+	target.Label = firstNonEmpty(target.Label, b.Label)
+	return exchangeWithDevice(ctx, target, kongproto.PairExchangeInput{Token: b.Token, Label: strings.TrimSpace(clientLabel)}, device, links)
 }
 
-// ExchangePairingPIN exchanges a 6-digit pairing PIN over a discovered/known endpoint with optional TLS SPKI pinning.
-func ExchangePairingPIN(ctx context.Context, endpoint, tlsFingerprint, pin, clientLabel string, device *kongproto.PairingDeviceProof) (kongproto.HostRecord, error) {
-	return exchangePairingPINWithClient(ctx, endpoint, tlsFingerprint, pin, clientLabel, device, nil)
+// ExchangePairingPIN exchanges a 6-digit pairing PIN with a discovered or
+// known device, over the app's client link.
+func ExchangePairingPIN(ctx context.Context, target kongproto.NodeCard, pin, clientLabel string, device *kongproto.PairingDeviceProof) (kongproto.HostRecord, error) {
+	return exchangePairingPIN(ctx, target, pin, clientLabel, device, ClientLinkResolver)
 }
 
-func exchangePairingPINWithClient(ctx context.Context, endpoint, tlsFingerprint, pin, clientLabel string, device *kongproto.PairingDeviceProof, customClient *http.Client) (kongproto.HostRecord, error) {
-	ep := strings.TrimSpace(endpoint)
-	if err := kongproto.ValidateRemoteEndpoint(ep); err != nil {
-		return kongproto.HostRecord{}, err
-	}
+func exchangePairingPIN(ctx context.Context, target kongproto.NodeCard, pin, clientLabel string, device *kongproto.PairingDeviceProof, links LinkResolver) (kongproto.HostRecord, error) {
 	pin = strings.TrimSpace(pin)
 	if !ValidPairingPIN(pin) {
 		return kongproto.HostRecord{}, ErrPairingRejected
 	}
-	normFP, _ := kongproto.NormalizeTLSFingerprint(tlsFingerprint)
-
-	body, err := json.Marshal(kongproto.PairExchangeInput{PIN: pin, Label: strings.TrimSpace(clientLabel)})
-	if err != nil {
-		return kongproto.HostRecord{}, err
-	}
-
-	attCtx, cancel := context.WithTimeout(ctx, pairExchangeSingleTimeout)
-	defer cancel()
-	hc := customClient
-	baseURL := ep
-	if hc == nil {
-		c, resolvedURL, cErr := HTTPClientForOptions(ClientOptions{
-			Endpoint:       ep,
-			TLSFingerprint: normFP,
-		}, pairExchangeSingleTimeout)
-		if cErr != nil {
-			return kongproto.HostRecord{}, cErr
-		}
-		if tr, ok := c.Transport.(*http.Transport); ok && tr != nil {
-			defer tr.CloseIdleConnections()
-		}
-		hc = c
-		baseURL = resolvedURL
-	}
-	res, _, err := postPairExchange(attCtx, hc, baseURL, body, device)
-	if err != nil {
-		return kongproto.HostRecord{}, err
-	}
-	return buildPairedHostRecord(res, "", "", []string{ep}, normFP, ""), nil
+	return exchangeWithDevice(ctx, target, kongproto.PairExchangeInput{PIN: pin, Label: strings.TrimSpace(clientLabel)}, device, links)
 }
 
-func ExecuteHostsPairInput(ctx context.Context, in kongproto.HostsPairInput, defaultLabel string) (kongproto.HostRecord, error) {
-	clientLabel := strings.TrimSpace(in.Label)
-	if clientLabel == "" {
-		clientLabel = strings.TrimSpace(defaultLabel)
-	}
-	if clientLabel == "" {
-		clientLabel = "Kong"
-	}
+// ExecuteHostsPairInput pairs a server with another device, reaching it on
+// links (the server's own link manager).
+func ExecuteHostsPairInput(ctx context.Context, in kongproto.HostsPairInput, defaultLabel string, links LinkResolver) (kongproto.HostRecord, error) {
+	clientLabel := firstNonEmpty(in.Label, defaultLabel, "Kong")
 	var (
 		rec kongproto.HostRecord
 		err error
@@ -476,9 +304,12 @@ func ExecuteHostsPairInput(ctx context.Context, in kongproto.HostsPairInput, def
 		if parseErr != nil {
 			return kongproto.HostRecord{}, parseErr
 		}
-		rec, err = ExchangePairingBundle(ctx, bundle, clientLabel, in.Device)
+		rec, err = exchangePairingBundle(ctx, bundle, clientLabel, in.Device, links)
 	} else {
-		rec, err = ExchangePairingPIN(ctx, in.Endpoint, in.TLSFingerprint, in.PIN, clientLabel, in.Device)
+		if in.Card == nil {
+			return kongproto.HostRecord{}, ErrInvalidPairing
+		}
+		rec, err = exchangePairingPIN(ctx, *in.Card, in.PIN, clientLabel, in.Device, links)
 	}
 	if err != nil {
 		return kongproto.HostRecord{}, err
@@ -498,10 +329,6 @@ func applyHostsPairMetadata(rec kongproto.HostRecord, in kongproto.HostsPairInpu
 	if in.RegistryManaged {
 		rec.RegistryManaged = true
 		rec.Source = kongproto.NormalizeDiscoverySource(in.Source)
-		rec.TransportSelections = kongproto.NormalizeTransportSelections(in.TransportSelections)
-		if len(rec.TransportSelections) > 0 {
-			rec.Endpoints = kongproto.EndpointsForTransports(rec.Endpoints, rec.TransportSelections)
-		}
 	}
 	return rec, nil
 }

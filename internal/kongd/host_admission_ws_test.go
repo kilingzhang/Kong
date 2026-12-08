@@ -11,7 +11,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -108,9 +107,10 @@ func TestPersistentHostID(t *testing.T) {
 }
 
 func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
-	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{
+	srv, _, dir := startPhase1TestServer(t, linkedTestConfig(daemonctl.Config{
 		ExtraListeners: []string{"tcp://127.0.0.1:0"},
-	})
+	}))
+	waitLinkedCard(t, srv)
 	tcpEP := findTCPListenerEndpoint(t, srv)
 	tcpAddr := strings.TrimPrefix(tcpEP, "tcp://")
 
@@ -165,16 +165,12 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 
 	_, err = localCli.PutHost(ctx, kongproto.HostRecord{
 		Label:     "Secret Staging",
-		Endpoints: []string{"https://staging.example.ts.net"},
+		Endpoints: []string{testDeviceEndpoint(0x51)},
 		Token:     "test-bearer-token",
 	})
 	if err != nil {
 		t.Fatalf("PutHost: %v", err)
 	}
-
-	srv.mu.Lock()
-	srv.network.Address = "https://kong.tail.example"
-	srv.mu.Unlock()
 
 	pairInfo, err := localCli.CreatePairing(ctx)
 	if err != nil {
@@ -273,7 +269,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 	}
 	putOut, err := remoteCli.PutHost(ctx, kongproto.HostRecord{
 		Label:     "Remote Added Peer",
-		Endpoints: []string{"https://peer.example.ts.net"},
+		Endpoints: []string{testDeviceEndpoint(0x52)},
 		Token:     "secret-peer-token",
 	})
 	if err != nil {
@@ -319,45 +315,6 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 		BearerToken: pairPayload.Token,
 	}); err == nil {
 		t.Fatal("expected reconnect with revoked bearer token to fail")
-	}
-
-	// 6. Verify Tailscale account access check vs admitted PrincipalExternal on remoteHandler.
-	ft := &fakeTailnet{
-		ownerPrincipal: &kongproto.Principal{
-			Kind:          kongproto.PrincipalKindExternal,
-			Admission:     kongproto.AdmissionTailscale,
-			Transport:     "tsnet",
-			TailnetLogin:  "colleague@example.com",
-			TailnetUserID: 202,
-		},
-	}
-	srv.transports.tailnet = ft
-	srv.mu.Lock()
-	srv.network.LoginName = "owner@example.com"
-	srv.settings.RestrictAccount = true
-	srv.settings.AllowTailnetMembers = false
-	srv.mu.Unlock()
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "https://kong.tail.ts.net/api/status", nil)
-	req.RemoteAddr = "100.64.0.2:12345"
-	srv.remoteHandler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected non-owner tailnet caller to be denied when RestrictAccount=true, got %d", rec.Code)
-	}
-
-	// Owner in RestrictAccount mode is admitted!
-	ft.ownerPrincipal = &kongproto.Principal{
-		Kind:          kongproto.PrincipalKindExternal,
-		Admission:     kongproto.AdmissionTailscale,
-		Transport:     "tsnet",
-		TailnetLogin:  "owner@example.com",
-		TailnetUserID: 101,
-	}
-	recOwner := httptest.NewRecorder()
-	srv.remoteHandler().ServeHTTP(recOwner, req)
-	if recOwner.Code != http.StatusOK {
-		t.Fatalf("expected owner tailscale caller to be admitted when RestrictAccount=true, got %d", recOwner.Code)
 	}
 }
 
@@ -504,10 +461,7 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 	}
 
 	// Client C: remote paired bystander/attacker connection over TCP.
-	pairInfo, err := srv.transports.pairing.create(kongproto.HostCard{
-		Label:     "Test Host",
-		Endpoints: []string{"https://kong.tail.example"},
-	})
+	pairInfo, err := srv.transports.pairing.create(testPairingCard("Test Host"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -625,7 +579,7 @@ func TestHostsOverlayStoreAndTombstones(t *testing.T) {
 	putOut, err := cli.PutHost(ctx, kongproto.HostRecord{
 		ID:        "host:gpu-rig",
 		Label:     "Renamed GPU",
-		Endpoints: []string{"https://gpu.tail.ts.net"},
+		Endpoints: []string{testDeviceEndpoint(0x53)},
 		Disabled:  true,
 	})
 	if err != nil {
@@ -644,7 +598,7 @@ func TestHostsOverlayStoreAndTombstones(t *testing.T) {
 	if _, err := cli.PutHost(ctx, kongproto.HostRecord{
 		ID:        "host:gpu-rig",
 		Label:     "Renamed GPU",
-		Endpoints: []string{"https://gpu.tail.ts.net"},
+		Endpoints: []string{testDeviceEndpoint(0x53)},
 		Disabled:  true,
 	}); err != nil {
 		t.Fatal(err)

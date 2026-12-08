@@ -734,10 +734,12 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 
 	// 4. Deep link kong://pair?b=... queuing & clipboard pairing validation.
 	deepLink, err := kongrpc.EncodePairingCode(kongproto.PairingBundle{
-		Version:   2,
-		Label:     "Mac Studio",
-		Endpoints: []string{"https://mac-studio.tail.ts.net:9480"},
-		Token:     strings.Repeat("ab", 32),
+		Version: 2,
+		Label:   "Mac Studio",
+		Card: &kongproto.NodeCard{Label: "Mac Studio", Channels: kongproto.NodeChannelManifest{
+			P2P: kongproto.P2PChannelInfo{EndpointID: strings.Repeat("5a", 32)},
+		}},
+		Token: strings.Repeat("ab", 32),
 	})
 	if err != nil {
 		t.Fatal(err)

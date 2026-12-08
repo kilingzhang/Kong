@@ -14,7 +14,6 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/mobilekeepalive"
-	"kong/internal/transport/meshconn"
 	"kong/internal/transport/p2p"
 	"kong/internal/transport/sshagent"
 	"kong/internal/transport/sshaskpass"
@@ -80,40 +79,26 @@ type PresenceView struct {
 	Dormant    bool
 }
 
-// RouteEndpointState mirrors one candidate transport route on a peer host.
-type RouteEndpointState struct {
-	Endpoint      string
-	Transport     string
-	SubnetRouted  bool
-	IrohPathKind  string
-	Active        bool
-	Probing       bool
-	RTTMs         int64
-	LastErr       string
-	SkippedReason string
-	CheckedAt     time.Time
-}
-
 // RemoteConnInfo mirrors one peer node's live connection state.
 type RemoteConnInfo struct {
-	Record               kongproto.HostRecord
-	StatusFlags          RemoteConnStatusFlags
-	Connecting           bool
-	Connected            bool
-	Installing           bool
-	AuthFailed           bool
-	Pinging              bool
-	AuthErr              string
-	ActiveEndpoint       string
-	TransportKind        string
-	IrohPathKind         string
-	TailscaleRelay       string
-	TailscaleDirectAddr  string
+	Record      kongproto.HostRecord
+	StatusFlags RemoteConnStatusFlags
+	Connecting  bool
+	Connected   bool
+	Installing  bool
+	AuthFailed  bool
+	Pinging     bool
+	AuthErr     string
+	// LinkState is the state of the link to the computer ("up",
+	// "connecting", "restarting", "update_required", "down"); LinkPath is
+	// the path its traffic takes ("direct", "tailnet", "relay", "ssh", or
+	// "local"); LinkLossPermille is the loss on it.
+	LinkState            string
+	LinkPath             string
+	LinkLossPermille     int64
 	RTTMs                int64
 	PingErr              string
 	Presence             PresenceView
-	ChannelStatuses      []meshconn.ChannelStatus
-	Routes               []RouteEndpointState
 	LastErr              string
 	DisconnectCount      int
 	LastDisconnectReason string
@@ -152,11 +137,9 @@ type CloudRegistryHost struct {
 	HostID          string
 	Label           string
 	Endpoints       []string
-	TLSFingerprint  string
 	IrohRelayURL    string
 	IrohDirectAddrs []string
 	Token           string
-	RelayURL        string
 	Card            kongproto.NodeCard
 }
 
@@ -256,10 +239,6 @@ type Host interface {
 	RemoteHostDiags() []string
 	RemoteConnSnapshot(serverID string) (RemoteConnInfo, bool)
 	ClearRemoteNodeErr(serverID string)
-	HostTransportKind(rec kongproto.HostRecord, conn RemoteConnInfo) string
-	HostTailnetSubnetRouted(rec kongproto.HostRecord, conn RemoteConnInfo) bool
-	IsInsecureRemoteEndpoint(ep string) bool
-	BuildInitialRouteStates(endpoints []string, localNet kongproto.NetworkStatus) []RouteEndpointState
 	RemoteHostStore() RemoteHostStore
 	BootstrapStore() *gateway.BootstrapGatewayStore
 	MeshProfileLoaded() bool
@@ -268,17 +247,12 @@ type Host interface {
 	RetryRemoteHostAsync(serverID string)
 	RemoveRemoteHostAsync(rec kongproto.HostRecord)
 	ToggleRemoteHostDisabled(rec kongproto.HostRecord, disable bool)
-	SaveRemoteHostPolicies(rec kongproto.HostRecord, route kongproto.HostRoutePolicy, p2p kongproto.HostP2PPolicy)
 	PingRemoteHost(serverID string)
-	PingAllEndpointsAsync(serverID string)
-	PingSingleEndpointAsync(serverID string, idx int)
-	MoveHostEndpoint(rec kongproto.HostRecord, idx, delta int)
 	InstallRemoteServerOverSSH(serverID string, onDone func(error))
-	StartOrUpdateMobileHostConnector(force bool)
+	StartMobileIngress(force bool)
 	AppleCloudStatusSnapshot() AppleCloudSnapshot
 	CloudRegistrySnapshot() []CloudRegistryHost
 	CloudRegistryDiscoveredHosts() []kongproto.DiscoveredHost
-	NormalizeCloudEndpoints(endpoints []string) []string
 	FetchICloudPeerHosts(ctx context.Context)
 	TriggerCloudMeshSync()
 	TriggerCloudMeshSyncAndPublish()
@@ -309,7 +283,7 @@ type Host interface {
 	NodeConfigFor(serverID string) (kongproto.NodeConfig, bool)
 	SaveNodeProxyConfig(serverID string, cfg kongproto.NodeProxyConfig, onError func(error))
 	ActiveMediaLinks() []MediaLinkInfo
-	ActiveIngressLinkStats() (kongrpc.LinkDirectionStats, bool)
+	ActiveIngressLinkStats() (kongrpc.MeshLinkStats, bool)
 }
 
 // ConfirmDialogState holds generic destructive action confirmation modal state.
@@ -418,7 +392,6 @@ type RemoteHostsUIState struct {
 	SSHImport        RemoteSSHImportModalState
 	Disc             RemoteDiscoveryScanState
 	PinCloud         RemotePinCloudModalState
-	RoutePolicyOpen  map[string]*bool
 }
 
 // RemoteHostAppleShareDraft holds editable Apple Screen Sharing preferences in the host modal.
@@ -449,22 +422,15 @@ type RemoteDiscoveryScanState struct {
 	Discovered       []kongproto.DiscoveredHost
 	DiscoverErr      string
 	DiscoverTimedOut bool
-	RoutesExpanded   map[string]bool
 }
 
 // RemotePinCloudModalState holds PIN pairing and iCloud transport import dialog state.
 type RemotePinCloudModalState struct {
-	PinModalOpen          bool
-	PinModalTarget        kongproto.DiscoveredHost
-	PinModalInput         string
-	PinModalSaving        bool
-	PinModalErr           string
-	CloudImportOpen       bool
-	CloudImportTarget     kongproto.DiscoveredHost
-	CloudImportChoices    []string
-	CloudImportSelections map[string]bool
-	CloudImportSaving     bool
-	CloudImportErr        string
+	PinModalOpen   bool
+	PinModalTarget kongproto.DiscoveredHost
+	PinModalInput  string
+	PinModalSaving bool
+	PinModalErr    string
 }
 
 // RemoteFolderPickerState holds remote directory browser state.

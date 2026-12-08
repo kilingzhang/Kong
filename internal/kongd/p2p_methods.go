@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"kong/internal/kongproto"
-	"kong/internal/transport/p2p"
 )
 
 func (s *Server) registerP2PMethods() {
@@ -23,19 +22,16 @@ func (s *Server) registerP2PMethods() {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
-		if s.transports.p2p == nil {
-			return p2p.ProbeResult{}, nil
-		}
 		// Remote paired peers can run diagnostics on demand, rate-limited by
-		// p2pProbeCacheTTL so remote UIs cannot flood relay probes.
+		// linkProbeCacheTTL so remote UIs cannot flood relay probes.
 		force := in.Force
 		if !isLocal && force {
-			last := s.transports.p2p.LastProbe()
-			if !last.ProbedAt.IsZero() && len(last.RelayProbes) > 0 && time.Since(last.ProbedAt) < p2pProbeCacheTTL {
+			last := s.transports.links.LastProbe()
+			if !last.ProbedAt.IsZero() && len(last.RelayProbes) > 0 && time.Since(last.ProbedAt) < linkProbeCacheTTL {
 				force = false
 			}
 		}
-		res := s.transports.p2p.Probe(ctx, force)
+		res := s.transports.links.Probe(ctx, force)
 		return res, nil
 	})
 }

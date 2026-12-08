@@ -3,17 +3,15 @@
 package kongrpc
 
 import (
-	"context"
 	"errors"
-	"net"
+
+	"kong/internal/transport/meshconn"
 )
 
 type clientSSHOptions struct{}
-type clientSSHClientState struct{}
 
-func (*Client) dialSSH(context.Context, *net.Dialer) (net.Conn, error) {
+func newSSHLink(ClientOptions, string) (meshconn.Link, error) {
 	return nil, errors.New("SSH transport is unavailable on mobile")
 }
 
-func (*Client) closeSSH()             {}
 func (*Client) SSHTunnelMode() string { return "" }

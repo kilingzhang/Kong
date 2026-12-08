@@ -25,11 +25,11 @@ func (db *DB) GetNodeIdentity() (NodeIdentity, bool, error) {
 	}
 	var out NodeIdentity
 	err := db.core.sqlDB.QueryRow(`
-		SELECT host_id, iroh_secret_hex, tls_cert_pem, tls_key_pem, tls_fp,
+		SELECT host_id, iroh_secret_hex,
 		       icloud_account_scope, icloud_token_id, created_at_ms, updated_at_ms
 		FROM node_identity WHERE singleton = 1
 	`).Scan(
-		&out.HostID, &out.IrohSecretHex, &out.TLSCertPEM, &out.TLSKeyPEM, &out.TLSFP,
+		&out.HostID, &out.IrohSecretHex,
 		&out.ICloudAccountScope, &out.ICloudTokenID, &out.CreatedAtMs, &out.UpdatedAtMs,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -52,20 +52,17 @@ func (db *DB) UpsertNodeIdentity(in NodeIdentity) error {
 	return db.withWriteTx(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`
 			INSERT INTO node_identity (
-				singleton, host_id, iroh_secret_hex, tls_cert_pem, tls_key_pem, tls_fp,
+				singleton, host_id, iroh_secret_hex,
 				icloud_account_scope, icloud_token_id, created_at_ms, updated_at_ms
-			) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (1, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(singleton) DO UPDATE SET
 				host_id = excluded.host_id,
 				iroh_secret_hex = excluded.iroh_secret_hex,
-				tls_cert_pem = excluded.tls_cert_pem,
-				tls_key_pem = excluded.tls_key_pem,
-				tls_fp = excluded.tls_fp,
 				icloud_account_scope = excluded.icloud_account_scope,
 				icloud_token_id = excluded.icloud_token_id,
 				updated_at_ms = excluded.updated_at_ms
 		`,
-			in.HostID, in.IrohSecretHex, in.TLSCertPEM, in.TLSKeyPEM, in.TLSFP,
+			in.HostID, in.IrohSecretHex,
 			in.ICloudAccountScope, in.ICloudTokenID, in.CreatedAtMs, in.UpdatedAtMs,
 		)
 		return err
@@ -93,7 +90,7 @@ func scanPeerNode(scanner interface{ Scan(dest ...any) error }) (PeerNodeRow, er
 	var disabled, authFailed int
 	err := scanner.Scan(
 		&r.ID, &r.HostID, &r.Label, &r.Source, &r.NodeCardJSON,
-		&r.SSHEndpoint, &r.SSHAgent, &r.AccessToken, &r.RelaySecret,
+		&r.SSHEndpoint, &r.SSHAgent, &r.AccessToken,
 		&disabled, &authFailed, &r.AuthError, &r.CreatedAtMs, &r.UpdatedAtMs,
 	)
 	r.Disabled = disabled != 0
@@ -107,7 +104,7 @@ func (db *DB) ListPeerNodes() ([]PeerNodeRow, error) {
 	}
 	rows, err := db.core.sqlDB.Query(`
 		SELECT id, host_id, label, source, node_card_json,
-		       ssh_endpoint, ssh_agent, access_token, relay_secret,
+		       ssh_endpoint, ssh_agent, access_token,
 		       disabled, auth_failed, auth_error, created_at_ms, updated_at_ms
 		FROM peer_nodes
 		ORDER BY created_at_ms ASC, id ASC
@@ -134,7 +131,7 @@ func (db *DB) GetPeerNode(id string) (PeerNodeRow, bool, error) {
 	}
 	row := db.core.sqlDB.QueryRow(`
 		SELECT id, host_id, label, source, node_card_json,
-		       ssh_endpoint, ssh_agent, access_token, relay_secret,
+		       ssh_endpoint, ssh_agent, access_token,
 		       disabled, auth_failed, auth_error, created_at_ms, updated_at_ms
 		FROM peer_nodes WHERE id = ?
 	`, strings.TrimSpace(id))
@@ -158,7 +155,7 @@ func (db *DB) GetPeerNodeByHostID(hostID string) (PeerNodeRow, bool, error) {
 	}
 	row := db.core.sqlDB.QueryRow(`
 		SELECT id, host_id, label, source, node_card_json,
-		       ssh_endpoint, ssh_agent, access_token, relay_secret,
+		       ssh_endpoint, ssh_agent, access_token,
 		       disabled, auth_failed, auth_error, created_at_ms, updated_at_ms
 		FROM peer_nodes WHERE host_id = ?
 	`, clean)
@@ -204,9 +201,9 @@ func upsertPeerNodeTx(tx *sql.Tx, r PeerNodeRow) error {
 	_, err := tx.Exec(`
 		INSERT INTO peer_nodes (
 			id, host_id, label, source, node_card_json,
-			ssh_endpoint, ssh_agent, access_token, relay_secret,
+			ssh_endpoint, ssh_agent, access_token,
 			disabled, auth_failed, auth_error, created_at_ms, updated_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			host_id = excluded.host_id,
 			label = excluded.label,
@@ -215,14 +212,13 @@ func upsertPeerNodeTx(tx *sql.Tx, r PeerNodeRow) error {
 			ssh_endpoint = excluded.ssh_endpoint,
 			ssh_agent = excluded.ssh_agent,
 			access_token = excluded.access_token,
-			relay_secret = excluded.relay_secret,
 			disabled = excluded.disabled,
 			auth_failed = excluded.auth_failed,
 			auth_error = excluded.auth_error,
 			updated_at_ms = excluded.updated_at_ms
 	`,
 		r.ID, strings.TrimSpace(r.HostID), r.Label, r.Source, r.NodeCardJSON,
-		r.SSHEndpoint, r.SSHAgent, r.AccessToken, r.RelaySecret,
+		r.SSHEndpoint, r.SSHAgent, r.AccessToken,
 		boolToInt(r.Disabled), boolToInt(r.AuthFailed), r.AuthError, r.CreatedAtMs, r.UpdatedAtMs,
 	)
 	return err

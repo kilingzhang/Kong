@@ -545,7 +545,6 @@ func (s *Server) buildCloudNodeEntry(ctx context.Context, accountScope string) (
 	}
 	s.mu.Lock()
 	card := s.currentNodeCardLocked()
-	relaySecret := strings.TrimSpace(s.settings.RelayURL)
 	s.mu.Unlock()
 
 	if card.Presence.State == kongproto.NodePresenceOnline {
@@ -560,10 +559,9 @@ func (s *Server) buildCloudNodeEntry(ctx context.Context, accountScope string) (
 		HostID:       s.hostID,
 		NodeCardJSON: string(cardBytes),
 		AccessToken:  token,
-		RelaySecret:  relaySecret,
 		UpdatedAtMs:  updatedMs,
 	}
-	sig := card.ContentDigest() + "|" + secretHash(token) + "|" + secretHash(relaySecret)
+	sig := card.ContentDigest() + "|" + secretHash(token)
 	return entry, sig, nil
 }
 

@@ -12,87 +12,6 @@ import (
 	"kong/locales"
 )
 
-func (d *Controller) renderRemoteHostRoutes(c *ui.Context, p kit.Palette, card ui.Color, hostRec kongproto.HostRecord, conn RemoteConnInfo) {
-	tx := d.host.Tx(c)
-	t := c.Theme()
-	st := &d.RemoteHosts
-	_, _, _, _, _, _, segmentColor, _ := kit.SettingsSurfacesFor(t)
-	disableMotion := d.host.MotionDisabled(c)
-	desktop := d.host.IsDesktopPlatform()
-	touch := kit.UsesTouchControls(c)
-
-	expanded := st.Disc.RoutesExpanded != nil && st.Disc.RoutesExpanded[hostRec.ID]
-	routeList, extraChannels := d.mergeRemoteHostRouteList(hostRec, conn)
-
-	toggleLbl := tx.RemoteRoutesToggle(len(routeList) + len(extraChannels))
-	anyProbing := false
-	allProbing := len(routeList) > 0
-	for _, r := range routeList {
-		if r.Probing {
-			anyProbing = true
-		} else {
-			allProbing = false
-		}
-	}
-	toggleH := float32(24)
-	if touch {
-		toggleH = 32
-	}
-
-	ui.Column(c.Key("remote-routes-section-" + hostRec.ID)).FillWidth().Gap(4).Children(func() {
-		d.renderRemoteRoutesToggleBar(c, remoteRoutesToggleBarArgs{
-			t: t, p: p, tx: tx, hostID: hostRec.ID, hostRec: hostRec, conn: conn, toggleLbl: toggleLbl,
-			toggleH: toggleH, routeCount: len(routeList),
-			expanded: expanded, anyProbing: anyProbing, allProbing: allProbing, disableMotion: disableMotion,
-		})
-		if !expanded {
-			return
-		}
-
-		routePanelBg := card.Mix(p.Text, .024)
-		routePanelBorder := t.Text.Alpha(.08)
-		routeDivider := t.Text.Alpha(.065)
-		activeRowWash := p.Success.Alpha(.042)
-		if t.Dark {
-			routePanelBg = card.Mix(ui.Hex("#000000"), .16)
-			routePanelBorder = t.Text.Alpha(.095)
-			routeDivider = t.Text.Alpha(.08)
-			activeRowWash = p.Success.Alpha(.065)
-		}
-		if c.Preferences().HighContrast {
-			routePanelBorder = t.Border
-			routeDivider = t.Border
-		}
-		actH := float32(24)
-		if touch {
-			actH = 34
-		}
-		rc := &remoteHostRoutesCtx{
-			t: t, p: p, tx: tx, hostRec: hostRec, conn: conn,
-			segmentColor: segmentColor, activeRowWash: activeRowWash, routeDivider: routeDivider,
-			actH: actH, routeCount: len(routeList),
-			desktop: desktop, canReorder: !hostRec.RegistryManaged && len(routeList) > 1,
-			disableMotion: disableMotion,
-		}
-
-		ui.Column(c.Key("remote-routes-list-"+hostRec.ID)).FillWidth().Radius(10).
-			Background(routePanelBg).Border(1, routePanelBorder).Clip().Children(func() {
-			for rIdx, rState := range routeList {
-				if rIdx > 0 {
-					ui.Box(c).Height(1).FillWidth().Shrink(0).Background(routeDivider)
-				}
-				d.renderRemoteRouteEndpointRow(c, rc, rIdx, rState)
-			}
-			for eIdx, cs := range extraChannels {
-				if len(routeList) > 0 || eIdx > 0 {
-					ui.Box(c).Height(1).FillWidth().Shrink(0).Background(routeDivider)
-				}
-				d.renderRemoteExtraChannelRow(c, rc, cs)
-			}
-		})
-	})
-}
-
 func (d *Controller) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palette, tx locales.Messages, st *RemoteHostsUIState) {
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
@@ -112,17 +31,10 @@ func (d *Controller) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palet
 				})
 		})
 
-		endpointExample := "https://host.ts.net"
-		if d.host.TargetSupportsSSHOutbound(d.host.EffectiveSettingsTarget()) {
-			endpointExample = "ssh://user@host or https://host.ts.net"
-		}
-		hasInsecure := false
+		endpointExample := "ssh://user@host"
 		epBtnSize := d.host.TouchControlSize(c, 24)
 		for idx := range st.DraftEndpoints {
 			epIdx := idx
-			if d.host.IsInsecureRemoteEndpoint(st.DraftEndpoints[epIdx]) {
-				hasInsecure = true
-			}
 			ui.Row(c.Key(fmt.Sprintf("remote-ep-row-%d", epIdx))).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, fmt.Sprintf("%d.", epIdx+1)).Width(18).FontSize(11.5).TextColor(p.Muted).Shrink(0)
 				kit.SettingsTextField(c, fmt.Sprintf("remote-ep-input-%d", epIdx), &st.DraftEndpoints[epIdx],
@@ -154,17 +66,6 @@ func (d *Controller) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palet
 			})
 		}
 
-		if hasInsecure {
-			ui.Row(c.Key("remote-ep-insecure-warn")).FillWidth().Padding(8, 10).Radius(8).Gap(8).
-				Background(p.Warning.Alpha(.12)).Border(1, p.Warning.Alpha(.34)).AlignItems(ui.Center).Children(func() {
-				kit.StatusErrorIcon.StandardView(c, p.Warning)
-				warning := tx.RemoteInsecureEndpointWarning()
-				if !d.host.TargetSupportsSSHOutbound(d.host.EffectiveSettingsTarget()) {
-					warning = tx.RemoteMobileInsecureEndpointWarning()
-				}
-				ui.Text(c, warning).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0).Selectable()
-			})
-		}
 	})
 }
 

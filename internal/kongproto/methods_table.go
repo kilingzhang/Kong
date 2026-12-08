@@ -177,7 +177,6 @@ var methodTable = []MethodSpec{
 	{Name: "mesh.nodes.list", Lane: LaneBackground, Idempotent: true, Shared: true, Description: "Return all nodes visible across the interconnected server mesh along with live or cached session indexes."},
 	{Name: "mesh.peers.reconcile", Lane: LaneBackground, Ordered: true, Description: "Reconcile server-to-server mesh peer connections immediately."},
 	{Name: "mesh.profile.sync", Lane: LaneBackground, Ordered: true, Description: "Reconcile a MeshProfile update received from a mesh peer."},
-	{Name: "mesh.tailscale.bootstrap", Lane: LaneBackground, Deadline: 30 * time.Second, Ordered: true, Description: "Exchange a scoped peer credential and full NodeCard over an already Tailscale-authenticated peer session."},
 	{Name: "mesh.translate.invoke", Lane: LaneBulk, Description: "Execute a translation operation on behalf of a mesh peer using this node's local backend."},
 	{Name: "mesh.wol.wake", Lane: LaneNormal, Deadline: 30 * time.Second, Ordered: true},
 	{Name: "p2p.probe", Lane: LaneBackground, Description: "Refresh the local Iroh P2P endpoint reachability and relay status."},

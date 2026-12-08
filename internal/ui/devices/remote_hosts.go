@@ -260,13 +260,8 @@ func (d *Controller) renderRemoteHostRow(
 							ui.Text(c, srcLabel).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
 						})
 					}
-					tk := d.host.HostTransportKind(hostRec, conn)
-					subnetRouted := d.host.HostTailnetSubnetRouted(hostRec, conn)
-					if tk != "" && (!strings.EqualFold(tk, hostRec.Source) || subnetRouted) {
-						tkBadge, isRelay := kit.TransportPathBadgeWithSubnet(
-							tx, tk, conn.IrohPathKind, conn.TailscaleRelay, conn.TailscaleDirectAddr,
-							conn.Connected, subnetRouted,
-						)
+					if tkBadge := kit.TransportBadgeText(tx, conn.LinkPath); tkBadge != "" {
+						isRelay := kit.IsRelayPath(conn.LinkPath)
 						bg, bd, fg := trackColor, t.Text.Alpha(.09), p.Muted
 						if conn.Connected {
 							if isRelay {
@@ -290,11 +285,11 @@ func (d *Controller) renderRemoteHostRow(
 					}
 				})
 
-				epText := conn.ActiveEndpoint
-				if epText == "" && len(hostRec.Endpoints) > 0 {
-					epText = hostRec.Endpoints[0]
-					if len(hostRec.Endpoints) > 1 {
-						epText = fmt.Sprintf("%s (+%d)", epText, len(hostRec.Endpoints)-1)
+				epText := ""
+				for _, ep := range hostRec.Endpoints {
+					if strings.HasPrefix(strings.TrimSpace(ep), "ssh://") {
+						epText = strings.TrimSpace(ep)
+						break
 					}
 				}
 				metaParts := make([]string, 0, 2)
@@ -356,10 +351,7 @@ func (d *Controller) renderRemoteHostRow(
 					kit.SettingsButton(c, "remote-retry-"+hostRec.ID, p, tx.RemoteRetry()).
 						OnClick(func() { d.host.RetryRemoteHostAsync(hostRec.ID) })
 				}
-				if hostRec.RegistryManaged {
-					kit.SettingsButton(c, "remote-methods-"+hostRec.ID, p, tx.RemoteConnectionMethods()).
-						OnClick(func() { d.OpenCloudMethodEditor(hostRec) })
-				} else {
+				if !hostRec.RegistryManaged {
 					kit.SettingsButton(c, "remote-edit-"+hostRec.ID, p, tx.RemoteEdit()).
 						OnClick(func() { d.OpenEditRemoteHostModal(hostRec) })
 				}
@@ -375,9 +367,6 @@ func (d *Controller) renderRemoteHostRow(
 			})
 		})
 
-		if len(hostRec.Endpoints) > 0 || len(conn.ChannelStatuses) > 0 {
-			d.renderRemoteHostRoutes(c, p, card, hostRec, conn)
-		}
 		if conn.LastErr != "" && !hostRec.Disabled && (hostRec.AuthFailed || conn.AuthFailed) {
 			kit.ServerErrorRow(c, "remote-host-err-"+hostRec.ID, p, tx, conn.LastErr, func() {
 				d.host.ClearRemoteNodeErr(hostRec.ID)

@@ -155,8 +155,10 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 
 	// Spin up Server A and Server B sharing the same Apple ID CloudKit zone.
 	srvA, err := NewServer(daemonctl.Config{
-		StateDir:         t.TempDir(),
-		DirectListenAddr: "127.0.0.1:0",
+		StateDir:                t.TempDir(),
+		IrohP2PEnabled:          true,
+		IrohDisableDefaultRelay: true,
+		IrohDisableDiscovery:    true,
 	}, nil)
 	if err != nil {
 		t.Fatalf("NewServer A: %v", err)
@@ -167,8 +169,10 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 	srvA.mu.Unlock()
 
 	srvB, err := NewServer(daemonctl.Config{
-		StateDir:         t.TempDir(),
-		DirectListenAddr: "127.0.0.1:0",
+		StateDir:                t.TempDir(),
+		IrohP2PEnabled:          true,
+		IrohDisableDefaultRelay: true,
+		IrohDisableDiscovery:    true,
 	}, nil)
 	if err != nil {
 		t.Fatalf("NewServer B: %v", err)
@@ -339,20 +343,15 @@ func TestIsSupersededSelfNodeCard(t *testing.T) {
 		HostID:      "hostid:d3a49483b041a1963293253f83f9bd99",
 		Label:       "kong-lab-pc-01",
 		Platform:    "macos",
-		TLSFP:       "sha256:0045f10b4c31854849de4f5b8108038fc7660b17cff82e46562291c628b2b79a",
 		MachineSlot: "slot:11112222333344445555666677778888",
 		Capabilities: kongproto.NodeCapabilities{
 			OS:       "darwin",
 			Hostname: "LAB-PC-01.local",
 		},
 		Channels: kongproto.NodeChannelManifest{
-			LAN: kongproto.LANChannelInfo{
-				Enabled:   true,
-				Endpoints: []string{"https://10.0.0.231:8421"},
-			},
 			P2P: kongproto.P2PChannelInfo{
-				Enabled:    true,
-				EndpointID: "cfdcf1fc15325baa6835637335fee7321a4e178227e50e557e5b147211b9576c",
+				EndpointID:  "cfdcf1fc15325baa6835637335fee7321a4e178227e50e557e5b147211b9576c",
+				DirectAddrs: []string{"10.0.0.231:51820"},
 			},
 		},
 		UpdatedAtMs: 2000,
@@ -363,34 +362,33 @@ func TestIsSupersededSelfNodeCard(t *testing.T) {
 		t.Fatal("exact self HostID must not be flagged as superseded")
 	}
 
-	// Legacy stale self record (no MachineSlot): same non-loopback LAN endpoint + same hostname + older timestamp.
+	// An older record of an earlier installation: same private address and
+	// port, same hostname, another key.
 	staleLegacy := kongproto.NodeCard{
 		HostID:   "hostid:0bd1e200e3f765593b7aaeae1df41dee",
 		Label:    "kong-lab-pc-01",
 		Platform: "macos",
-		TLSFP:    "sha256:9266db42543f2506d84649206ea2e729994a683782cfd125502550fa64893555",
 		Capabilities: kongproto.NodeCapabilities{
 			OS:       "darwin",
 			Hostname: "LAB-PC-01.local",
 		},
 		Channels: kongproto.NodeChannelManifest{
-			LAN: kongproto.LANChannelInfo{
-				Enabled:   true,
-				Endpoints: []string{"https://10.0.0.231:8421"},
+			P2P: kongproto.P2PChannelInfo{
+				EndpointID:  strings.Repeat("92", 32),
+				DirectAddrs: []string{"10.0.0.231:51820"},
 			},
 		},
 		UpdatedAtMs: 1500,
 	}
 	if !kongproto.IsSupersededSelfNodeCard(selfCard, staleLegacy, 1500) {
-		t.Fatal("expected legacy stale self record with matching LAN endpoint and hostname to be detected")
+		t.Fatal("expected an older self record with the same address and hostname to be detected")
 	}
 
-	// Stale self record on a different network / no LAN, matched by MachineSlot.
+	// Stale self record on a different network, matched by MachineSlot.
 	staleSlot := kongproto.NodeCard{
 		HostID:      "hostid:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		Label:       "renamed-host",
 		Platform:    "macos",
-		TLSFP:       "sha256:9266db42543f2506d84649206ea2e729994a683782cfd125502550fa64893555",
 		MachineSlot: "slot:11112222333344445555666677778888",
 		UpdatedAtMs: 1500,
 	}
@@ -401,13 +399,20 @@ func TestIsSupersededSelfNodeCard(t *testing.T) {
 		t.Fatal("newer record with matching MachineSlot must not be treated as superseded")
 	}
 
-	// Same TLSFP or same P2P endpoint ID is always self.
-	sameTLS := staleLegacy
-	sameTLS.Channels.LAN.Endpoints = nil
-	sameTLS.TLSFP = selfCard.TLSFP
-	sameTLS.UpdatedAtMs = 3000
-	if !kongproto.IsSupersededSelfNodeCard(selfCard, sameTLS, 3000) {
-		t.Fatal("expected matching TLSFP to be detected as superseded self")
+	// The same device key is always this device, whatever its age.
+	sameKey := staleLegacy
+	sameKey.Channels.P2P = kongproto.P2PChannelInfo{EndpointID: selfCard.Channels.P2P.EndpointID}
+	sameKey.UpdatedAtMs = 3000
+	if !kongproto.IsSupersededSelfNodeCard(selfCard, sameKey, 3000) {
+		t.Fatal("expected a matching device key to be detected as superseded self")
+	}
+
+	// Another installation on the same machine (same address, its own port)
+	// is a live device, not an old record of this one.
+	sideBySide := staleLegacy
+	sideBySide.Channels.P2P.DirectAddrs = []string{"10.0.0.231:50311"}
+	if kongproto.IsSupersededSelfNodeCard(selfCard, sideBySide, 1500) {
+		t.Fatal("another installation on the same machine must not be treated as superseded self")
 	}
 
 	// Different machine sharing the same private LAN IP on another network must NOT match.
@@ -418,13 +423,13 @@ func TestIsSupersededSelfNodeCard(t *testing.T) {
 		t.Fatal("different hostname on same RFC1918 IP must not be treated as superseded self")
 	}
 
-	// Loopback endpoints must never trigger legacy LAN overlap.
+	// Loopback addresses must never count as the same machine.
 	loopbackSelf := selfCard
-	loopbackSelf.Channels.LAN.Endpoints = []string{"https://127.0.0.1:8421"}
+	loopbackSelf.Channels.P2P.DirectAddrs = []string{"127.0.0.1:51820"}
 	loopbackPeer := staleLegacy
-	loopbackPeer.Channels.LAN.Endpoints = []string{"https://127.0.0.1:8421"}
+	loopbackPeer.Channels.P2P.DirectAddrs = []string{"127.0.0.1:51820"}
 	if kongproto.IsSupersededSelfNodeCard(loopbackSelf, loopbackPeer, 1500) {
-		t.Fatal("loopback endpoints must not match as superseded self")
+		t.Fatal("loopback addresses must not match as superseded self")
 	}
 }
 
@@ -448,7 +453,6 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 		HostID:      staleSelfID,
 		Label:       "kong-lab-pc-01",
 		Platform:    "macos",
-		TLSFP:       "sha256:9266db42543f2506d84649206ea2e729994a683782cfd125502550fa64893555",
 		MachineSlot: slotA,
 		UpdatedAtMs: time.Now().Add(-10 * time.Minute).UnixMilli(),
 	}
@@ -464,13 +468,9 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 		HostID:      offlinePeerID,
 		Label:       "retired-mac",
 		Platform:    "macos",
-		TLSFP:       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		MachineSlot: "slot:99998888777766665555444433332222",
 		Channels: kongproto.NodeChannelManifest{
-			LAN: kongproto.LANChannelInfo{
-				Enabled:   true,
-				Endpoints: []string{"https://127.0.0.1:1"},
-			},
+			P2P: kongproto.P2PChannelInfo{EndpointID: strings.Repeat("de", 32)},
 		},
 		UpdatedAtMs: time.Now().Add(-5 * time.Minute).UnixMilli(),
 	}
@@ -483,9 +483,11 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	})
 
 	srvA, err := NewServer(daemonctl.Config{
-		StateDir:         t.TempDir(),
-		DirectListenAddr: "127.0.0.1:0",
-		MachineSlot:      slotA,
+		StateDir:                t.TempDir(),
+		IrohP2PEnabled:          true,
+		IrohDisableDefaultRelay: true,
+		IrohDisableDiscovery:    true,
+		MachineSlot:             slotA,
 	}, nil)
 	if err != nil {
 		t.Fatalf("NewServer A: %v", err)
@@ -496,9 +498,11 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	srvA.mu.Unlock()
 
 	srvB, err := NewServer(daemonctl.Config{
-		StateDir:         t.TempDir(),
-		DirectListenAddr: "127.0.0.1:0",
-		MachineSlot:      slotB,
+		StateDir:                t.TempDir(),
+		IrohP2PEnabled:          true,
+		IrohDisableDefaultRelay: true,
+		IrohDisableDiscovery:    true,
+		MachineSlot:             slotB,
 	}, nil)
 	if err != nil {
 		t.Fatalf("NewServer B: %v", err)
@@ -609,7 +613,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 		HostID:          srvB.hostID,
 		Label:           recB.Label,
 		Endpoints:       recB.Endpoints,
-		TLSFingerprint:  recB.TLSFingerprint,
+		Card:            recB.Card,
 		Source:          "icloud",
 		RegistryManaged: true,
 	}); err != nil {
@@ -660,8 +664,10 @@ func TestLegacyUbiquityAccountScopeMigratesWithoutRevokingToken(t *testing.T) {
 	zone := newInMemoryMeshZone()
 	clientA := zone.client("legacy-ubiq-1")
 	srvA, err := NewServer(daemonctl.Config{
-		StateDir:         t.TempDir(),
-		DirectListenAddr: "127.0.0.1:0",
+		StateDir:                t.TempDir(),
+		IrohP2PEnabled:          true,
+		IrohDisableDefaultRelay: true,
+		IrohDisableDiscovery:    true,
 	}, nil)
 	if err != nil {
 		t.Fatalf("NewServer A: %v", err)
@@ -691,8 +697,7 @@ func TestLegacyUbiquityAccountScopeMigratesWithoutRevokingToken(t *testing.T) {
 	if _, _, _, err := srvA.transports.hosts.put(kongproto.HostRecord{
 		HostID:          "hostid:peer-remote",
 		Label:           "kong-dev-remote",
-		Endpoints:       []string{"https://10.0.0.9:8421"},
-		TLSFingerprint:  "sha256:" + strings.Repeat("aa", 32),
+		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("aa", 32))},
 		Token:           "peer-tok-1",
 		Source:          "icloud",
 		RegistryManaged: true,

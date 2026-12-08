@@ -3,86 +3,38 @@
 package kongrpc
 
 import (
-	"context"
-	"errors"
-	"net"
-	"sync"
-
+	"kong/internal/transport/meshconn"
 	"kong/internal/transport/sshtunnel"
 )
 
 type clientSSHOptions = sshtunnel.Options
 
-type clientSSHClientState struct {
-	sshMu     sync.Mutex
-	sshTunnel *sshtunnel.Tunnel
-}
-
-func (c *Client) dialSSH(ctx context.Context, dialer *net.Dialer) (net.Conn, error) {
-	c.sshMu.Lock()
-	defer c.sshMu.Unlock()
-
-	c.mu.Lock()
-	closed := c.closed
-	opts := c.opts
-	ep := c.endpoint
-	c.mu.Unlock()
-	if closed {
-		return nil, errors.New("kong client is closed")
-	}
-
-	if c.sshTunnel != nil {
-		if conn, err := dialer.DialContext(ctx, "unix", c.sshTunnel.LocalSocketPath()); err == nil {
-			return conn, nil
-		}
-		_ = c.sshTunnel.Close()
-		c.sshTunnel = nil
-	}
-
-	var tOpts sshtunnel.Options
+// newSSHLink returns the link to the server reached by ep (ssh://user@host):
+// one private OpenSSH session, one SSH channel per stream.
+func newSSHLink(opts ClientOptions, ep string) (meshconn.Link, error) {
+	var t sshtunnel.Options
 	if opts.SSHOptions != nil {
-		tOpts = *opts.SSHOptions
+		t = *opts.SSHOptions
 	}
-	tOpts.Endpoint = ep
-	if tOpts.HostLabel == "" {
-		tOpts.HostLabel = opts.HostLabel
+	t.Endpoint = ep
+	if t.HostLabel == "" {
+		t.HostLabel = opts.HostLabel
 	}
-	if tOpts.SSHAgent == "" {
-		tOpts.SSHAgent = opts.SSHAgent
+	if t.SSHAgent == "" {
+		t.SSHAgent = opts.SSHAgent
 	}
-	if tOpts.AskpassHandler == nil {
-		tOpts.AskpassHandler = opts.AskpassHandler
+	if t.AskpassHandler == nil {
+		t.AskpassHandler = opts.AskpassHandler
 	}
-
-	tun, err := sshtunnel.Open(ctx, tOpts)
-	if err != nil {
-		return nil, err
-	}
-	c.sshTunnel = tun
-	conn, err := dialer.DialContext(ctx, "unix", tun.LocalSocketPath())
-	if err != nil {
-		_ = tun.Close()
-		c.sshTunnel = nil
-		return nil, err
-	}
-	return conn, nil
+	return meshconn.SSHLink(t), nil
 }
 
-func (c *Client) closeSSH() {
-	c.sshMu.Lock()
-	tun := c.sshTunnel
-	c.sshTunnel = nil
-	c.sshMu.Unlock()
-	if tun != nil {
-		_ = tun.Close()
-	}
-}
-
+// SSHTunnelMode reports how the SSH link reaches the remote server's socket
+// ("forward" or "dial-stdio"), or "" while no SSH session is open.
 func (c *Client) SSHTunnelMode() string {
-	c.sshMu.Lock()
-	defer c.sshMu.Unlock()
-	if c.sshTunnel == nil {
+	l := c.currentLink()
+	if l == nil {
 		return ""
 	}
-	return c.sshTunnel.Mode()
+	return meshconn.SSHLinkMode(l)
 }

@@ -95,10 +95,9 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 
 	magpieA := newFakeTranslationGateway(t, "magpie-qwen-fast")
 
-	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvA, dirA, cardA := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, dirB, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 
-	tcpA := findTCPListenerEndpoint(t, srvA)
 	connectLocal := func(dir string) *kongrpc.Client {
 		cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 			Config: daemonctl.Config{
@@ -149,7 +148,8 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 		Host: kongproto.HostRecord{
 			ID:        "host:mac-a",
 			Label:     "Mac A",
-			Endpoints: []string{tcpA},
+			Endpoints: []string{deviceEndpoint(cardA)},
+			Card:      &cardA,
 			Token:     tokAforB,
 		},
 	}); err != nil {
@@ -359,8 +359,8 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dirA) })
 
-	srvA, stopA := startTestServerAtDir(t, dirA, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	tcpA := findTCPListenerEndpoint(t, srvA)
+	srvA, stopA := startTestServerAtDir(t, dirA, linkedTestConfig(daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}}))
+	cardA := waitLinkedCard(t, srvA)
 	connectDir := func(dir string) *kongrpc.Client {
 		cli, cErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 			Config: daemonctl.Config{
@@ -550,7 +550,7 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 		t.Fatalf("expected retry after failure to succeed cleanly, ok=%v out=%q err=%v", okRetry, outRetry, rErr)
 	}
 
-	_, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	_, dirB, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	cliB := connectDir(dirB)
 	t.Cleanup(func() { cliB.Close(context.Background()) })
 	tokAforB, _, err := cliA.MintPairedClient(ctx, "Node B")
@@ -561,7 +561,8 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 		Host: kongproto.HostRecord{
 			ID:        "host:mac-cache-a",
 			Label:     "Mac A",
-			Endpoints: []string{tcpA},
+			Endpoints: []string{deviceEndpoint(cardA)},
+			Card:      &cardA,
 			Token:     tokAforB,
 		},
 	}); err != nil {

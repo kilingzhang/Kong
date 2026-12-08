@@ -155,7 +155,7 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 				DisableMotion: disableMotion,
 				OnClick: func() {
 					if isIngress {
-						d.host.StartOrUpdateMobileHostConnector(true)
+						d.host.StartMobileIngress(true)
 					} else {
 						d.host.RetryRemoteHostAsync(ownerSID)
 					}

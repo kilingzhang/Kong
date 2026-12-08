@@ -32,11 +32,6 @@ const (
 	// delegated principal checks, and aggregated mesh views over one gateway link.
 	FeatureMeshRouting = "mesh_routing_v1"
 
-	// FeatureP2PBidirectional advertises that a mesh peer dialed this Iroh QUIC
-	// connection from its persistent listening endpoint and is actively accepting
-	// reverse control/data streams on the same QUIC connection.
-	FeatureP2PBidirectional = "p2p_bidirectional"
-
 	// MaxChunkedMessageBytes bounds a reassembled multi-chunk control message.
 	MaxChunkedMessageBytes = 16 << 20 // 16 MiB
 	// ChunkRawSliceBytes is the raw JSON byte slice carried per chunk frame

@@ -1,7 +1,7 @@
-// Package irohp2p embeds the Iroh (Rust) hybrid P2P QUIC transport via MyGo's
-// native module bridge. Iroh provides Ed25519-authenticated end-to-end encrypted
-// QUIC connections with instant relay connectivity, simultaneous UDP hole
-// punching, automatic relay-to-direct path upgrade, and network handoff.
+// Package irohp2p embeds the Iroh (Rust) QUIC transport via MyGo's native
+// module bridge. It carries the one link between two devices: an
+// Ed25519-authenticated, end-to-end encrypted QUIC connection whose paths
+// (direct, tailnet, relay) are measured and chosen inside the connection.
 package irohp2p
 
 import (
@@ -38,10 +38,43 @@ type EndpointConfig struct {
 	DisableDefaultRelays bool
 	// DisableDiscovery disables DNS/Pkarr discovery (primarily for isolated local tests).
 	DisableDiscovery bool
-	// ClearIPTransports removes direct UDP/IP transports. When true, every path
-	// on this endpoint must traverse an Iroh relay, which is used for per-peer
-	// relay-only P2P dials.
-	ClearIPTransports bool
+	// PinPhysical pins direct sockets to the physical interface, so the link
+	// never enters a VPN, a proxy's TUN, or the Tailscale interface by
+	// accident. It is off only in tests that connect over loopback.
+	PinPhysical bool
+}
+
+// TailnetConfig says how the tailnet path reaches the Tailscale network.
+// All empty turns the tailnet path off.
+type TailnetConfig struct {
+	// Bind is this device's tailnet address ("ip:port") to bind a socket to,
+	// when the system's Tailscale is used.
+	Bind string
+	// Gateway is the loopback address ("ip:port") of the embedded Tailscale
+	// node's packet gateway, when Kong's own node is used.
+	Gateway string
+	// Addr is this device's tailnet address ("ip:port") that peers send to,
+	// with Gateway.
+	Addr string
+}
+
+// TailnetInfo reports the tailnet path's local side.
+type TailnetInfo struct {
+	// Addr is this device's tailnet address that peers send to.
+	Addr string
+	// LocalSocket is the loopback address this side sends from in gateway
+	// mode; the gateway accepts packets only from it.
+	LocalSocket string
+}
+
+// PathInfo describes one path of a connection.
+type PathInfo struct {
+	Kind         string // "direct", "tailnet", or "relay"
+	Addr         string // remote socket address, tailnet address, or relay URL
+	RTTMs        int64
+	LossPermille int64 // packets lost per thousand over the last 10 s
+	Selected     bool  // carries the traffic
+	Alive        bool  // received a packet within the last 5 s
 }
 
 // EndpointInfo summarizes an active Iroh endpoint's identity and observed coordinates.
@@ -53,26 +86,28 @@ type EndpointInfo struct {
 	DirectAddrs    []string // observed UDP socket addresses (ip:port)
 }
 
-// PeerAddr identifies a remote Iroh peer plus optional direct/relay hints.
+// PeerAddr identifies a remote device plus its known roads.
 type PeerAddr struct {
-	EndpointID  string
-	RelayURL    string
-	DirectAddrs []string
+	EndpointID   string
+	RelayURL     string
+	DirectAddrs  []string
+	TailnetAddrs []string // tailnet socket addresses ("ip:port")
 }
 
 // ConnInfo reports the live path metadata of an established Iroh connection.
 type ConnInfo struct {
 	RemoteID     string
-	PathKind     string // "direct", "relay", or "mixed"
+	PathKind     string // kind of the selected path: "direct", "tailnet", or "relay"
 	RTTMs        int64
-	SelectedAddr string // selected UDP socket ip:port or relay URL
+	SelectedAddr string // selected UDP socket ip:port, tailnet address, or relay URL
 	RelayURL     string // attached Iroh relay URL on this connection
+	Paths        []PathInfo
 }
 
 // ConnStats reports live transport counters and path telemetry for blackhole
 // detection, congestion monitoring, and adaptive bitrate control.
 type ConnStats struct {
-	PathKind           string // "direct", "relay", or "p2p"
+	PathKind           string // kind of the selected path: "direct", "tailnet", or "relay"
 	RTTMs              int64
 	SelectedAddr       string
 	RelayURL           string
@@ -100,6 +135,8 @@ type Endpoint interface {
 	// endpoint's in-memory lookup so live or subsequent connections can upgrade
 	// to direct UDP without tearing down existing sessions.
 	AddPeerAddr(peer PeerAddr) error
+	// SetTailnet switches how the tailnet path reaches the Tailscale network.
+	SetTailnet(ctx context.Context, cfg TailnetConfig) (TailnetInfo, error)
 	NetworkChanged() error
 	Close() error
 }
@@ -117,6 +154,25 @@ type Conn interface {
 	// MaxDatagramSize returns the current maximum datagram payload size in bytes, or 0 if unsupported.
 	MaxDatagramSize() (int, error)
 	Close() error
+}
+
+// FaultRule changes what one road delivers. For the in-process mesh test
+// only; production never sets one.
+type FaultRule struct {
+	Road         string // "direct" or "tailnet"
+	Port         int    // destination port the rule applies to; 0 for every port
+	LossPermille int    // packets dropped per thousand, spread evenly
+	Blocked      bool   // drop every packet
+	DelayMs      int64  // added one-way delay
+}
+
+// Faults injects loss, blocking and delay into the roads of every endpoint
+// in this process, for the mesh test.
+//
+//mygo:native
+type Faults interface {
+	// Set replaces every rule; an empty list removes fault injection.
+	Set(rules []FaultRule) error
 }
 
 // BiStream is a bidirectional QUIC stream multiplexed over an Iroh Conn.

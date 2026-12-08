@@ -7,7 +7,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -32,7 +31,7 @@ import (
 
 func dispatchRelayGroup(args []string) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		fmt.Fprintln(os.Stderr, "Usage: kong relay serve [--listen :8443] [--token <secret>] [--host <public-host>] [--cert file --key file | --insecure-http] [--state-dir dir] [--apns-key AuthKey.p8 --apns-key-id KEYID --apns-team-id TEAMID]")
+		fmt.Fprintln(os.Stderr, "Usage: kong relay serve --apns-key AuthKey.p8 --apns-key-id KEYID --apns-team-id TEAMID [--listen :8443] [--host <public-host>] [--cert file --key file | --insecure-http] [--state-dir dir] [--apns-token <secret> | --apns-public]")
 		return 0
 	}
 	switch args[0] {
@@ -48,17 +47,16 @@ func runRelayServe(args []string) int {
 	fs := flag.NewFlagSet("relay serve", flag.ContinueOnError)
 	var (
 		listenAddr       = fs.String("listen", ":8443", "address to listen on (e.g. :8443 or :443)")
-		token            = fs.String("token", "", "shared relay bearer token (auto-generated and persisted if omitted)")
-		publicHost       = fs.String("host", "", "public hostname or IP used to print the ready-to-paste relay URL")
+		publicHost       = fs.String("host", "", "public hostname or IP used to print the push endpoint")
 		certFile         = fs.String("cert", "", "path to TLS certificate PEM (auto-generated self-signed cert if omitted)")
 		keyFile          = fs.String("key", "", "path to TLS private key PEM")
 		insecureHTTP     = fs.Bool("insecure-http", false, "serve plain HTTP (only use behind a TLS-terminating reverse proxy like Caddy/Nginx)")
-		stateDir         = fs.String("state-dir", "", "directory to store auto-generated relay token and TLS certificate")
+		stateDir         = fs.String("state-dir", "", "directory to store the auto-generated push token and TLS certificate")
 		apnsKeyPath      = fs.String("apns-key", strings.TrimSpace(os.Getenv("KONG_APNS_KEY_PATH")), "path to Apple APNs .p8 private key (or set KONG_APNS_PRIVATE_KEY_P8)")
 		apnsKeyID        = fs.String("apns-key-id", strings.TrimSpace(os.Getenv("KONG_APNS_KEY_ID")), "Apple APNs 10-character Key ID")
 		apnsTeamID       = fs.String("apns-team-id", strings.TrimSpace(os.Getenv("KONG_APNS_TEAM_ID")), "Apple Developer Team ID")
 		apnsBundleID     = fs.String("apns-bundle-id", strings.TrimSpace(os.Getenv("KONG_APNS_BUNDLE_ID")), "iOS app bundle identifier (default: app.kong)")
-		apnsAuthToken    = fs.String("apns-token", strings.TrimSpace(os.Getenv("KONG_APNS_RELAY_TOKEN")), "optional Bearer token required for /v1/apns/live-activity (defaults to --token unless --apns-public)")
+		apnsAuthToken    = fs.String("apns-token", strings.TrimSpace(os.Getenv("KONG_APNS_RELAY_TOKEN")), "Bearer token required for /v1/apns/live-activity (auto-generated and persisted if omitted, unless --apns-public)")
 		apnsPublic       = fs.Bool("apns-public", false, "allow rate-limited unauthenticated /v1/apns/live-activity calls (for public App Store/TestFlight relay)")
 		apnsAllowSandbox = fs.Bool("apns-allow-sandbox", true, "allow forwarding environment=sandbox pushes to api.sandbox.push.apple.com")
 	)
@@ -79,28 +77,7 @@ func runRelayServe(args []string) int {
 		return 1
 	}
 
-	tok := strings.TrimSpace(*token)
-	if tok == "" {
-		tokPath := filepath.Join(dir, "relay-token")
-		if raw, err := os.ReadFile(tokPath); err == nil {
-			tok = strings.TrimSpace(string(raw))
-		}
-		if tok == "" {
-			var b [16]byte
-			if _, err := rand.Read(b[:]); err != nil {
-				fmt.Fprintf(os.Stderr, "kong relay: generate token: %v\n", err)
-				return 1
-			}
-			tok = hex.EncodeToString(b[:])
-			if err := os.WriteFile(tokPath, []byte(tok+"\n"), 0o600); err != nil {
-				fmt.Fprintf(os.Stderr, "kong relay: save token: %v\n", err)
-				return 1
-			}
-		}
-	}
-
 	var tlsCert tls.Certificate
-	var tlsFP string
 	useTLS := !*insecureHTTP
 	if useTLS {
 		if strings.TrimSpace(*certFile) != "" || strings.TrimSpace(*keyFile) != "" {
@@ -111,19 +88,16 @@ func runRelayServe(args []string) int {
 			}
 			tlsCert = c
 		} else {
-			c, fp, err := loadOrCreateRelayCert(dir)
+			c, err := loadOrCreateRelayCert(dir)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "kong relay: prepare self-signed TLS cert: %v\n", err)
 				return 1
 			}
 			tlsCert = c
-			tlsFP = fp
 		}
 	}
 
 	logger := log.New(os.Stderr, "", log.LstdFlags)
-	rs := relay.NewServer(tok, logger)
-
 	apnsKeyPEM := []byte(strings.ReplaceAll(strings.TrimSpace(os.Getenv("KONG_APNS_PRIVATE_KEY_P8")), `\n`, "\n"))
 	if p := strings.TrimSpace(*apnsKeyPath); p != "" {
 		rawKey, rErr := os.ReadFile(p)
@@ -133,29 +107,35 @@ func runRelayServe(args []string) int {
 		}
 		apnsKeyPEM = rawKey
 	}
-	apnsEnabled := len(apnsKeyPEM) > 0 || strings.TrimSpace(*apnsKeyID) != "" || strings.TrimSpace(*apnsTeamID) != ""
-	if apnsEnabled {
-		apnsTok := strings.TrimSpace(*apnsAuthToken)
-		if *apnsPublic {
-			apnsTok = ""
-		} else if apnsTok == "" {
-			apnsTok = tok
-		}
-		apnsRelay, aErr := relay.NewAPNSRelay(relay.APNSConfig{
-			KeyID:         *apnsKeyID,
-			TeamID:        *apnsTeamID,
-			BundleID:      *apnsBundleID,
-			PrivateKeyPEM: apnsKeyPEM,
-			AllowSandbox:  *apnsAllowSandbox,
-			AuthToken:     apnsTok,
-			Logger:        logger,
-		})
-		if aErr != nil {
-			fmt.Fprintf(os.Stderr, "kong relay: configure APNs relay: %v\n", aErr)
+	if len(apnsKeyPEM) == 0 && strings.TrimSpace(*apnsKeyID) == "" && strings.TrimSpace(*apnsTeamID) == "" {
+		fmt.Fprintln(os.Stderr, "kong relay: the push relay needs --apns-key, --apns-key-id and --apns-team-id")
+		return 2
+	}
+	apnsTok := strings.TrimSpace(*apnsAuthToken)
+	if *apnsPublic {
+		apnsTok = ""
+	} else if apnsTok == "" {
+		tok, tErr := loadOrCreatePushToken(dir)
+		if tErr != nil {
+			fmt.Fprintf(os.Stderr, "kong relay: %v\n", tErr)
 			return 1
 		}
-		rs.SetAPNSRelay(apnsRelay)
+		apnsTok = tok
 	}
+	apnsRelay, aErr := relay.NewAPNSRelay(relay.APNSConfig{
+		KeyID:         *apnsKeyID,
+		TeamID:        *apnsTeamID,
+		BundleID:      *apnsBundleID,
+		PrivateKeyPEM: apnsKeyPEM,
+		AllowSandbox:  *apnsAllowSandbox,
+		AuthToken:     apnsTok,
+		Logger:        logger,
+	})
+	if aErr != nil {
+		fmt.Fprintf(os.Stderr, "kong relay: configure APNs relay: %v\n", aErr)
+		return 1
+	}
+	rs := relay.NewServer(apnsRelay)
 
 	httpSrv := &http.Server{
 		Handler:           rs.Handler(),
@@ -180,15 +160,14 @@ func runRelayServe(args []string) int {
 	if hostForURL == "" {
 		hostForURL = "<your-server-ip-or-domain>"
 	}
-	shareURL := relay.FormatKongRelayURL(net.JoinHostPort(hostForURL, port), tok, tlsFP, useTLS)
-	fmt.Printf("Kong Relay listening on %s (TLS=%v, APNs=%v)\n", ln.Addr().String(), useTLS, apnsEnabled)
-	fmt.Printf("Paste this Relay URL into Kong Settings -> Devices & Network -> Advanced:\n  %s\n", shareURL)
-	if apnsEnabled {
-		scheme := "https"
-		if !useTLS {
-			scheme = "http"
-		}
-		fmt.Printf("APNs Live Activity endpoint:\n  %s://%s/v1/apns/live-activity\n", scheme, net.JoinHostPort(hostForURL, port))
+	scheme := "https"
+	if !useTLS {
+		scheme = "http"
+	}
+	fmt.Printf("Kong push relay listening on %s (TLS=%v)\n", ln.Addr().String(), useTLS)
+	fmt.Printf("APNs Live Activity endpoint:\n  %s://%s/v1/apns/live-activity\n", scheme, net.JoinHostPort(hostForURL, port))
+	if apnsTok != "" {
+		fmt.Printf("Bearer token:\n  %s\n", apnsTok)
 	}
 
 	sigCh := make(chan os.Signal, 2)
@@ -212,25 +191,45 @@ func runRelayServe(args []string) int {
 	}
 }
 
-func loadOrCreateRelayCert(dir string) (tls.Certificate, string, error) {
+// loadOrCreatePushToken returns the push token persisted in dir, creating
+// one on first run.
+func loadOrCreatePushToken(dir string) (string, error) {
+	tokPath := filepath.Join(dir, "relay-token")
+	if raw, err := os.ReadFile(tokPath); err == nil {
+		if tok := strings.TrimSpace(string(raw)); tok != "" {
+			return tok, nil
+		}
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("generate token: %w", err)
+	}
+	tok := hex.EncodeToString(b[:])
+	if err := os.WriteFile(tokPath, []byte(tok+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("save token: %w", err)
+	}
+	return tok, nil
+}
+
+func loadOrCreateRelayCert(dir string) (tls.Certificate, error) {
 	certPath := filepath.Join(dir, "relay-tls.crt")
 	keyPath := filepath.Join(dir, "relay-tls.key")
 	if certPEM, err := os.ReadFile(certPath); err == nil {
 		if keyPEM, kErr := os.ReadFile(keyPath); kErr == nil {
-			if cert, fp, pErr := parseRelayCert(certPEM, keyPEM); pErr == nil {
-				return cert, fp, nil
+			if cert, pErr := tls.X509KeyPair(certPEM, keyPEM); pErr == nil {
+				return cert, nil
 			}
 		}
 	}
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return tls.Certificate{}, err
 	}
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	now := time.Now().Add(-time.Hour)
 	tmpl := x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "Kong Relay"},
+		Subject:      pkix.Name{CommonName: "Kong Push Relay"},
 		NotBefore:    now,
 		NotAfter:     now.Add(10 * 365 * 24 * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
@@ -239,32 +238,19 @@ func loadOrCreateRelayCert(dir string) (tls.Certificate, string, error) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return tls.Certificate{}, err
 	}
 	keyDER, err := x509.MarshalECPrivateKey(priv)
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return tls.Certificate{}, err
 	}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 	if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
-		return tls.Certificate{}, "", err
+		return tls.Certificate{}, err
 	}
 	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
-		return tls.Certificate{}, "", err
+		return tls.Certificate{}, err
 	}
-	return parseRelayCert(certPEM, keyPEM)
-}
-
-func parseRelayCert(certPEM, keyPEM []byte) (tls.Certificate, string, error) {
-	cert, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		return tls.Certificate{}, "", err
-	}
-	leaf, err := x509.ParseCertificate(cert.Certificate[0])
-	if err != nil {
-		return tls.Certificate{}, "", err
-	}
-	sum := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
-	return cert, "sha256:" + hex.EncodeToString(sum[:]), nil
+	return tls.X509KeyPair(certPEM, keyPEM)
 }

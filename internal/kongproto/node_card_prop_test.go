@@ -26,10 +26,9 @@ func propJSON(t interface{ Fatalf(string, ...any) }, v any) string {
 }
 
 func propNodeCardGen() *rapid.Generator[NodeCard] {
-	lanEndpoint := rapid.SampledFrom([]string{
-		"https://10.0.0.8:8421", " https://192.168.1.4:8421 ", "http://studio.local:8421", "tcp://10.0.0.9:9000",
-		"https://mac.tail1234.ts.net:8421", "https://mac.tail1234.ts.net.:8421", "https://MAC.Tail1234.TS.net..:8421",
-		"https://100.64.0.3:8421", "https://node.ts.corp.example:443", "ftp://10.0.0.8", "https://user@10.0.0.8", "", "not a url",
+	tailnetAddr := rapid.SampledFrom([]string{
+		"100.64.0.3:7843", " 100.64.0.3 ", "https://100.100.1.2:8421", "[fd7a:115c:a1e0::3]:7843",
+		"10.0.0.8:7843", "203.0.113.7", "mac.tail1234.ts.net", "", "garbage",
 	})
 	directAddr := rapid.SampledFrom([]string{
 		"203.0.113.7:4433", " 203.0.113.7:4433", "127.0.0.1:4433", "100.64.0.9:1", "198.18.0.1:5", "10.0.0.8:4433",
@@ -46,25 +45,14 @@ func propNodeCardGen() *rapid.Generator[NodeCard] {
 			Labels:      rapid.SliceOfN(rapid.SampledFrom([]string{"GPU", "gpu", " Build ", "", "ǅ", "straße", "STRASSE"}), 0, 4).Draw(t, "labels"),
 			UpdatedAtMs: rapid.Int64Range(-5, 5).Draw(t, "updated"),
 		}
-		card.TLSFP = rapid.OneOf(
-			rapid.Just(""),
-			rapid.Map(propMixedCaseHexGen(64), func(h string) string { return " SHA256:" + h + " " }),
-			rapid.Just(" not-a-fingerprint "),
-		).Draw(t, "tlsfp")
 		card.Capabilities.OS = rapid.SampledFrom([]string{"", "darwin", "linux"}).Draw(t, "os")
 		card.Capabilities.SupportsRemoteDesktop = rapid.Bool().Draw(t, "rdSupport")
 		card.Capabilities.RemoteDesktopEnabled = rapid.Bool().Draw(t, "rdEnabled")
-		card.Channels.LAN.Enabled = rapid.Bool().Draw(t, "lanEnabled")
-		card.Channels.LAN.Endpoints = rapid.SliceOfN(lanEndpoint, 0, 4).Draw(t, "lanEndpoints")
-		card.Channels.Tailscale.Enabled = rapid.Bool().Draw(t, "tsEnabled")
 		card.Channels.Tailscale.DNSName = rapid.SampledFrom([]string{"", "mac.tail1234.ts.net", " mac.tail1234.ts.net. ", "mac.ts.net..", "mac.ts.net .", ". ."}).Draw(t, "dnsName")
-		card.Channels.Tailscale.Endpoints = rapid.SliceOfN(lanEndpoint, 0, 3).Draw(t, "tsEndpoints")
-		card.Channels.P2P.Enabled = rapid.Bool().Draw(t, "p2pEnabled")
-		card.Channels.P2P.EndpointID = rapid.OneOf(rapid.Just(""), rapid.Map(propMixedCaseHexGen(64), func(h string) string { return " " + h })).Draw(t, "endpointID")
+		card.Channels.Tailscale.Addrs = rapid.SliceOfN(tailnetAddr, 0, 4).Draw(t, "tsAddrs")
+		card.Channels.P2P.EndpointID = rapid.OneOf(rapid.Just(""), rapid.Just("hostid:AA"), rapid.Map(propMixedCaseHexGen(64), func(h string) string { return " " + h })).Draw(t, "endpointID")
 		card.Channels.P2P.RelayURL = rapid.SampledFrom([]string{"", " https://relay.example "}).Draw(t, "relayURL")
 		card.Channels.P2P.DirectAddrs = rapid.SliceOfN(directAddr, 0, 4).Draw(t, "directAddrs")
-		card.Channels.Relay.Enabled = rapid.Bool().Draw(t, "relayEnabled")
-		card.Channels.Relay.Endpoint = rapid.SampledFrom([]string{"", " relay://hostid:abc "}).Draw(t, "relayEndpoint")
 		card.Presence = NodePresence{
 			State:          NodePresenceState(rapid.SampledFrom([]string{"", "online", " ONLINE ", "Sleeping", "stopped", "offline", "restarting", "zombie"}).Draw(t, "state")),
 			Epoch:          pad.Draw(t, "pad") + "e1",
@@ -78,7 +66,9 @@ func propNodeCardGen() *rapid.Generator[NodeCard] {
 
 // Normalising a card twice gives the same card as normalising it once, so a
 // card that went through storage or the wire keeps its content digest; the
-// digest ignores only the three liveness timestamps.
+// digest ignores only the three liveness timestamps. A normalised card names
+// a device key only when it holds one, and its tailnet road lists only
+// tailnet addresses on the link port.
 func TestProp_NodeCardNormalizedIsIdempotent(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		card := propNodeCardGen().Draw(t, "card")
@@ -100,32 +90,15 @@ func TestProp_NodeCardNormalizedIsIdempotent(t *testing.T) {
 		if once.Channels.Tailscale.DNSName != strings.TrimRight(strings.TrimSpace(once.Channels.Tailscale.DNSName), ". ") {
 			t.Fatalf("normalised DNS name %q keeps a trailing dot or space", once.Channels.Tailscale.DNSName)
 		}
-		for _, ep := range once.AllEndpoints() {
-			if ValidateRemoteEndpoint(ep) != nil && !strings.HasPrefix(ep, "tcp://") {
-				t.Fatalf("AllEndpoints returned the undialable endpoint %q", ep)
+		if key := once.Channels.P2P.EndpointID; key != "" && (key != once.DeviceKey() || key != strings.ToLower(strings.TrimSpace(card.Channels.P2P.EndpointID))) {
+			t.Fatalf("normalised device key %q from %q", key, card.Channels.P2P.EndpointID)
+		}
+		for _, addr := range once.Channels.Tailscale.Addrs {
+			if !strings.HasSuffix(addr, ":"+strconv.Itoa(TailnetLinkPort)) {
+				t.Fatalf("tailnet road %q is not on the link port", addr)
 			}
 		}
-		if got := once.AllEndpoints(); !slices.Equal(got, SortEndpointsByPreference(got)) {
-			t.Fatalf("AllEndpoints is not in preference order: %q", got)
-		}
 	})
-}
-
-// Shrunk counterexample found by TestProp_NodeCardNormalizedIsIdempotent: a
-// LAN endpoint whose MagicDNS host carries the root dot used to produce a DNS
-// name that changed again on the next normalisation, so the stored card and the
-// freshly built one had different digests.
-func TestNodeCardNormalizedTrailingDotHostIsStable(t *testing.T) {
-	card := NodeCard{HostID: "hostid:a", Channels: NodeChannelManifest{LAN: LANChannelInfo{
-		Enabled: true, Endpoints: []string{"https://mac.tail1234.ts.net.:8421"},
-	}}}
-	once := card.Normalized()
-	if once.Channels.Tailscale.DNSName != "mac.tail1234.ts.net" {
-		t.Fatalf("DNS name = %q, want it without the root dot", once.Channels.Tailscale.DNSName)
-	}
-	if card.ContentDigest() != once.ContentDigest() {
-		t.Fatal("digest changed after one normalisation")
-	}
 }
 
 // Domain: the 6 declared presence states in 3 spellings each plus 4 unknown
@@ -180,31 +153,37 @@ func TestProof_NodePresenceStates(t *testing.T) {
 }
 
 func propDiscoveredHostGen() *rapid.Generator[DiscoveredHost] {
+	keyA, keyB := strings.Repeat("0a", 32), strings.Repeat("0b", 32)
 	return rapid.Custom(func(t *rapid.T) DiscoveredHost {
+		key := rapid.SampledFrom([]string{"", keyA, keyB, " " + strings.ToUpper(keyA)}).Draw(t, "key")
+		var endpoints []string
+		if ep := FormatIrohP2PEndpoint(key); ep != "" && rapid.Bool().Draw(t, "withEndpoint") {
+			endpoints = append(endpoints, ep)
+		}
+		if rapid.Bool().Draw(t, "withSSH") {
+			endpoints = append(endpoints, rapid.SampledFrom([]string{"ssh://studio", "ssh://SAVED"}).Draw(t, "ssh"))
+		}
 		return DiscoveredHost{
 			HostID:          rapid.SampledFrom([]string{"", "", "hostid:a", "hostid:b", "hostid:c", "hostid:self", "hostid:saved"}).Draw(t, "hostID"),
 			Label:           rapid.SampledFrom([]string{"Kong", "Kong", "Studio", "", "Laptop"}).Draw(t, "label"),
-			Endpoints:       rapid.SliceOfN(rapid.SampledFrom([]string{"https://10.0.0.1:8421", "https://10.0.0.2:8421", "https://10.0.0.3:8421/", "https://a.ts.net", "https://SAVED.example:8421", "p2p://hostid:a"}), 0, 3).Draw(t, "endpoints"),
-			TLSFingerprint:  rapid.SampledFrom([]string{"", "sha256:" + strings.Repeat("ab", 32), "SHA256:" + strings.Repeat("CD", 32), "sha256:short", "garbage"}).Draw(t, "fp"),
-			IrohEndpointID:  rapid.SampledFrom([]string{"", strings.Repeat("0a", 32)}).Draw(t, "iroh"),
+			Endpoints:       endpoints,
+			IrohEndpointID:  key,
 			IrohDirectAddrs: rapid.SliceOfN(rapid.SampledFrom([]string{"203.0.113.7:1", " 203.0.113.8:1"}), 0, 2).Draw(t, "addrs"),
 			Source:          rapid.SampledFrom([]string{"icloud", "ICloud ", "tailscale", "lan", "lan", ""}).Draw(t, "source"),
 			RequiresPairing: rapid.Bool().Draw(t, "pairing"),
 			Token:           rapid.SampledFrom([]string{"", "tok-1", "tok-2"}).Draw(t, "token"),
 			RecordID:        rapid.SampledFrom([]string{"", "rec-1"}).Draw(t, "record"),
-			RelayURL:        rapid.SampledFrom([]string{"", "https://relay.example"}).Draw(t, "relay"),
 		}
 	})
 }
 
 // Merging discovery sources is a function of its inputs (the same call always
 // returns the same list in the same order), never lists this device or a saved
-// host, lists each host once, loses no endpoint, and attaches an iCloud pairing
-// credential (token or relay secret) only to a host that iCloud vouched for
-// with a valid TLS fingerprint. The CloudKit record id is an identifier, not a
-// credential, and is not part of this rule.
+// host, lists each host once, loses no endpoint, and attaches an iCloud
+// credential (token or record id) only to a host iCloud vouched for with a
+// device key.
 func TestProp_DiscoveredHostMerge(t *testing.T) {
-	saved := []HostRecord{{HostID: "hostid:saved", Endpoints: []string{"https://saved.example:8421/"}}}
+	saved := []HostRecord{{HostID: "hostid:saved", Endpoints: []string{"ssh://saved"}}}
 	rapid.Check(t, func(t *rapid.T) {
 		lists := rapid.SliceOfN(rapid.SliceOfN(propDiscoveredHostGen(), 0, 5), 1, 3).Draw(t, "lists")
 		out := MergeAndFilterDiscoveredHosts("hostid:self", saved, lists...)
@@ -212,7 +191,7 @@ func TestProp_DiscoveredHostMerge(t *testing.T) {
 		secrets := func(hosts []DiscoveredHost) []string {
 			var s []string
 			for _, h := range hosts {
-				s = append(s, h.HostID+"|"+h.Token+"|"+h.RecordID+"|"+h.RelayURL)
+				s = append(s, h.HostID+"|"+h.Token+"|"+h.RecordID)
 			}
 			return s
 		}
@@ -233,17 +212,12 @@ func TestProp_DiscoveredHostMerge(t *testing.T) {
 					t.Fatalf("host %q listed twice", h.HostID)
 				}
 				seen[h.HostID] = true
-			} else {
-				for _, ep := range h.Endpoints {
-					if strings.EqualFold(strings.TrimRight(strings.TrimSpace(ep), "/"), "https://saved.example:8421") {
-						t.Fatalf("host without an id reuses the saved endpoint %q", ep)
-					}
-				}
+			} else if slices.Contains(h.Endpoints, "ssh://saved") {
+				t.Fatalf("host without an id reuses the saved endpoint")
 			}
-			if h.Token != "" || h.RelayURL != "" {
-				fp, ok := NormalizeTLSFingerprint(h.TLSFingerprint)
-				if h.Source != "icloud" || h.HostID == "" || !ok || fp == "" || fp != h.TLSFingerprint {
-					t.Fatalf("pairing secret attached to an unvouched host: %+v", h)
+			if h.Token != "" || h.RecordID != "" {
+				if h.Source != "icloud" || h.HostID == "" || !IsIrohEndpointID(h.IrohEndpointID) {
+					t.Fatalf("iCloud credential attached to an unvouched host: %+v", h)
 				}
 			}
 			if i > 0 {
@@ -352,8 +326,8 @@ func TestProp_DeviceRequirementsMonotone(t *testing.T) {
 	})
 }
 
-// A card that is at least as recent as ours and shares neither our TLS
-// certificate nor our Iroh identity is another device, never an old record of
+// A card that is at least as recent as ours and does not share our device
+// key is another device, never an old record of
 // this installation to clean up; and no card supersedes itself.
 func TestProp_SupersededSelfCardNeverClaimsLiveForeignDevice(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
@@ -367,8 +341,7 @@ func TestProp_SupersededSelfCardNeverClaimsLiveForeignDevice(t *testing.T) {
 			t.Fatalf("card supersedes itself: %s", propJSON(t, self))
 		}
 		selfNorm, peerNorm := self.Normalized(), peer.Normalized()
-		sharesKey := (selfNorm.TLSFP != "" && strings.EqualFold(selfNorm.TLSFP, peerNorm.TLSFP)) ||
-			(selfNorm.Channels.P2P.EndpointID != "" && strings.EqualFold(selfNorm.Channels.P2P.EndpointID, peerNorm.Channels.P2P.EndpointID))
+		sharesKey := selfNorm.DeviceKey() != "" && selfNorm.DeviceKey() == peerNorm.DeviceKey()
 		got := IsSupersededSelfNodeCard(self, peer, peerRecordMs)
 		if got && (selfNorm.HostID == "" || peerNorm.HostID == "" || strings.EqualFold(selfNorm.HostID, peerNorm.HostID)) {
 			t.Fatalf("superseded without two distinct host ids: self=%q peer=%q", selfNorm.HostID, peerNorm.HostID)
@@ -380,12 +353,12 @@ func TestProp_SupersededSelfCardNeverClaimsLiveForeignDevice(t *testing.T) {
 	})
 }
 
-// Domain: the 20 fields of ServerSettings. Changing any single field makes two
+// Domain: the 16 fields of ServerSettings. Changing any single field makes two
 // otherwise equal settings unequal, so a settings change is never mistaken for
 // "nothing to save"; nil and empty relay lists stay equal.
 func TestProof_ServerSettingsEqualCoversEveryField(t *testing.T) {
 	typ := reflect.TypeOf(ServerSettings{})
-	if typ.NumField() != 20 {
+	if typ.NumField() != 16 {
 		t.Fatalf("ServerSettings has %d fields; update this proof's stated domain", typ.NumField())
 	}
 	for i := 0; i < typ.NumField(); i++ {
@@ -568,7 +541,7 @@ func TestProp_Regression_TiedDiscoveredHostsKeepOneOrder(t *testing.T) {
 		for i := range hosts {
 			hosts[i] = DiscoveredHost{
 				Label:           "Mac",
-				Endpoints:       []string{fmt.Sprintf("https://10.0.0.%d:8421", i+1)},
+				Endpoints:       []string{fmt.Sprintf("ssh://mac-%d", i+1)},
 				Source:          "lan",
 				RequiresPairing: pairing,
 			}

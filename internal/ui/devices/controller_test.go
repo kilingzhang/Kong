@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -49,26 +48,6 @@ func (s *stubRemoteHostStore) DiscoverHosts(ctx context.Context) (kongproto.Host
 	return kongproto.HostsDiscoverOutput{}, nil
 }
 
-func TestCloudImportTransportChoicesPreservesAndDeduplicates(t *testing.T) {
-	target := kongproto.DiscoveredHost{
-		Endpoints: []string{
-			"https://10.0.0.8:8421",
-			"https://100.64.0.8:8421",
-			"p2p://peer",
-			"relay://peer",
-		},
-	}
-	choices := cloudImportTransportChoices(target, []string{"tailscale", "lan", "tailscale", "relay"})
-	if !reflect.DeepEqual(choices, []string{"lan", "tailscale", "p2p", "relay"}) {
-		t.Fatalf("connection method choices = %v, want [lan tailscale p2p relay]", choices)
-	}
-	if got := cloudImportTransportChoices(kongproto.DiscoveredHost{
-		Endpoints: []string{"https://192.168.32.28:63274"},
-	}, nil); !reflect.DeepEqual(got, []string{"lan"}) {
-		t.Fatalf("single-endpoint choices = %v, want [lan]", got)
-	}
-}
-
 func TestDiscoverRemoteHostsSlowCloudKitDoesNotSurfaceDeadlineExceeded(t *testing.T) {
 	prevGrace := discoverCloudGraceTimeout
 	discoverCloudGraceTimeout = 40 * time.Millisecond
@@ -83,7 +62,7 @@ func TestDiscoverRemoteHostsSlowCloudKitDoesNotSurfaceDeadlineExceeded(t *testin
 			h.cloudDiscovered = []kongproto.DiscoveredHost{{
 				HostID:    "hostid:cloud-peer",
 				Label:     "Cloud Mac",
-				Endpoints: []string{"https://10.0.0.55:8421"},
+				Endpoints: []string{"p2p://" + strings.Repeat("55", 32)},
 				Source:    "icloud",
 			}}
 			h.mu.Unlock()
@@ -240,7 +219,6 @@ func TestControllerTailscaleValidationAndP2PDiagnosticsReport(t *testing.T) {
 		HostID:    "hostid:local",
 		HostLabel: "Studio Mac",
 		Network: kongproto.NetworkStatus{
-			P2PEnabled:         true,
 			IrohEndpointID:     strings.Repeat("ab", 32),
 			IrohRelayURL:       "https://relay.example.com/",
 			IrohRelayConnected: true,

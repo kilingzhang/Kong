@@ -23,7 +23,6 @@ type Config struct {
 	SocketPath              string
 	Endpoint                string
 	ExtraListeners          []string
-	DirectListenAddr        string
 	IrohP2PEnabled          bool `json:"-"`
 	IrohDisableDefaultRelay bool `json:"-"`
 	IrohDisableDiscovery    bool `json:"-"`
