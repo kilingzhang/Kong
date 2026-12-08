@@ -5,12 +5,17 @@
 //! one packet in eight loses most of its throughput and stalls on every
 //! retransmission, so a clean relay with up to about twice the delay is the
 //! better road.
-//! The RTT is the lowest smoothed RTT seen in that window: a path that only
-//! carries a probe a second takes about 12 s to shed one stalled sample from
-//! its smoothed RTT, and a brief stall must not count against it. The link
-//! moves to another path only when that path has been
-//! at least 20% cheaper for 10 s, and at once when the current path dies (no
-//! packet received for 3 s). Direct, tailnet and relay paths compete on the
+//! The RTT is the lowest RTT sample seen in that window. Samples only ever
+//! run late: a stall, an acknowledgement that waited behind the congestion
+//! window of a lossy path, or one lost on its way back all add delay, and a
+//! path that carries only a probe a second would take about 12 s to shed
+//! one late sample from a smoothed RTT. The lowest sample is the path's own
+//! delay; what the losses cost is counted by the loss term. The link moves
+//! to another path only when that path has been at least 20% cheaper for
+//! 10 s, and at once when the current path dies (no packet received for
+//! 3 s). A path that turns cheaper while another is already waiting does
+//! not restart the wait, nor does a lapse of up to 5 s in the waiting path's
+//! lead (see `SWITCH_GRACE`). Direct, tailnet and relay paths compete on the
 //! same terms, so a relay carries the traffic whenever it is the better road,
 //! for example beside a direct line that loses packets.
 //!
@@ -20,7 +25,8 @@
 //! instead (see `round_trip_estimate`).
 //!
 //! iroh asks the selector on every path event and, with Kong's patch, once a
-//! second; see `third_party/iroh/KONG-PATCHES.md`.
+//! second; see `third_party/iroh/KONG-PATCHES.md`. The raw RTT sample comes
+//! from Kong's patch to noq; see `third_party/noq-proto/KONG-PATCHES.md`.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -38,6 +44,11 @@ pub(crate) const WINDOW: Duration = Duration::from_secs(10);
 pub(crate) const SWITCH_HOLD: Duration = Duration::from_secs(10);
 /// A path must be at least this much cheaper (fraction of the current cost).
 pub(crate) const SWITCH_MARGIN: f64 = 0.8;
+/// A waiting path that stops being cheap enough for up to this long keeps
+/// its place. When the other side moves first, the return leg every
+/// measurement shares changes, and the paths' windows take a few seconds to
+/// agree again.
+pub(crate) const SWITCH_GRACE: Duration = Duration::from_secs(5);
 /// A path that received nothing for this long is dead. Every path is probed
 /// each second and each probe is acknowledged, so 3 s of silence is about six
 /// lost packets in a row; iroh abandons the path itself after 6 s.
@@ -89,7 +100,10 @@ pub(crate) fn classify(path: &FourTuple) -> Option<PathKind> {
 /// Counters of one path at one moment.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Sample {
+    /// The smoothed RTT: the delay the link has now, as shown to people.
     pub rtt: Duration,
+    /// The most recent raw RTT sample; zero before the first.
+    pub rtt_sample: Duration,
     pub sent: u64,
     pub lost: u64,
     pub received: u64,
@@ -99,6 +113,7 @@ impl Sample {
     fn from_stats(s: &iroh::endpoint::PathStats) -> Self {
         Sample {
             rtt: s.rtt,
+            rtt_sample: s.rtt_sample,
             sent: s.sent_packets.saturating_sub(s.sent_plpmtud_probes),
             lost: s.lost_packets.saturating_sub(s.lost_plpmtud_probes),
             received: s.udp_rx.datagrams,
@@ -113,19 +128,23 @@ struct History {
     last_received_change: Instant,
     last: Sample,
     samples: VecDeque<(Instant, Sample)>,
+    /// RTT samples of the window, rising from the front: the front is the
+    /// lowest, and a sample is dropped once a lower one comes after it.
+    rtt_floor: VecDeque<(Instant, Duration)>,
 }
 
 impl History {
     fn new(now: Instant, s: Sample) -> Self {
-        let mut samples = VecDeque::new();
-        samples.push_back((now, s));
-        History {
+        let mut h = History {
             first_seen: now,
             last_seen: now,
             last_received_change: now,
             last: s,
-            samples,
-        }
+            samples: VecDeque::from([(now, s)]),
+            rtt_floor: VecDeque::new(),
+        };
+        h.record_rtt(now, s.rtt_sample);
+        h
     }
 
     fn record(&mut self, now: Instant, s: Sample) {
@@ -134,6 +153,7 @@ impl History {
         }
         self.last = s;
         self.last_seen = now;
+        self.record_rtt(now, s.rtt_sample);
         let push = self
             .samples
             .back()
@@ -159,15 +179,29 @@ impl History {
         (lost as f64 / sent.max(MIN_LOSS_SAMPLE) as f64).min(1.0)
     }
 
-    /// The lowest smoothed RTT in the window.
+    fn record_rtt(&mut self, now: Instant, sample: Duration) {
+        if !sample.is_zero() {
+            while self.rtt_floor.back().is_some_and(|(_, r)| *r >= sample) {
+                self.rtt_floor.pop_back();
+            }
+            self.rtt_floor.push_back((now, sample));
+        }
+        while self
+            .rtt_floor
+            .front()
+            .is_some_and(|(t, _)| now.duration_since(*t) > WINDOW)
+        {
+            self.rtt_floor.pop_front();
+        }
+    }
+
+    /// The lowest RTT sample in the window. Before the first sample, and on a
+    /// path that has had none for a whole window, the smoothed RTT.
     fn rtt(&self) -> Duration {
-        self.samples
-            .iter()
-            .map(|(_, s)| s.rtt)
-            .chain([self.last.rtt])
-            .filter(|rtt| !rtt.is_zero())
-            .min()
-            .unwrap_or_default()
+        self.rtt_floor
+            .front()
+            .map(|(_, r)| *r)
+            .unwrap_or(self.last.rtt)
     }
 
     fn alive(&self, now: Instant) -> bool {
@@ -205,6 +239,8 @@ fn round_trip_estimate(measured: Duration, current: Duration) -> Duration {
 struct Pending {
     candidate: FourTuple,
     since: Instant,
+    /// The last time the candidate was cheap enough.
+    last_ok: Instant,
 }
 
 #[derive(Debug, Default)]
@@ -311,22 +347,43 @@ impl KongPathSelector {
                 return (best_path != *cur).then_some(best_path);
             }
         };
-        if best_path == *cur || best_m.cost() > cur_m.cost() * SWITCH_MARGIN {
-            st.pending.remove(cur);
+        let threshold = cur_m.cost() * SWITCH_MARGIN;
+        // The path already waiting keeps its place while it stays cheap
+        // enough, even when another turns cheaper for a moment (a path that
+        // just opened has no losses counted yet), and through a lapse of up
+        // to SWITCH_GRACE. The move happens only while it is cheap enough.
+        if let Some(p) = st.pending.get_mut(cur) {
+            let state = candidates
+                .iter()
+                .find(|(path, m)| *path == p.candidate && m.alive)
+                .map(|(_, m)| m.cost() <= threshold);
+            match state {
+                Some(true) => {
+                    p.last_ok = now;
+                    if now.duration_since(p.since) >= SWITCH_HOLD {
+                        let next = p.candidate.clone();
+                        st.pending.remove(cur);
+                        return Some(next);
+                    }
+                    return None;
+                }
+                Some(false) if now.duration_since(p.last_ok) <= SWITCH_GRACE => return None,
+                _ => {
+                    st.pending.remove(cur);
+                }
+            }
+        }
+        if best_path == *cur || best_m.cost() > threshold {
             return None;
         }
-        let pending = st.pending.entry(cur.clone()).or_insert_with(|| Pending {
-            candidate: best_path.clone(),
-            since: now,
-        });
-        if pending.candidate != best_path {
-            pending.candidate = best_path.clone();
-            pending.since = now;
-        }
-        if now.duration_since(pending.since) >= SWITCH_HOLD {
-            st.pending.remove(cur);
-            return Some(best_path);
-        }
+        st.pending.insert(
+            cur.clone(),
+            Pending {
+                candidate: best_path,
+                since: now,
+                last_ok: now,
+            },
+        );
         None
     }
 }
@@ -410,6 +467,7 @@ mod tests {
         /// the current path once both sides settled on it.
         fn tick(&mut self, return_leg_ms: Option<u64>) -> Sample {
             self.acc.rtt = Duration::from_millis(self.leg_ms + return_leg_ms.unwrap_or(self.leg_ms));
+            self.acc.rtt_sample = self.acc.rtt;
             self.acc.sent += self.pps;
             self.acc.lost += (self.pps as f64 * self.loss).round() as u64;
             if self.alive {
@@ -488,26 +546,21 @@ mod tests {
     #[test]
     fn a_stall_does_not_hold_the_link_on_a_lossy_path() {
         // Direct 40 ms busy at 13% loss; relay 60 ms clean, probed once a
-        // second. A 250 ms stall at 3 s lands in both smoothed RTTs: the busy
-        // direct path sheds it at once, the quiet relay only after about a
-        // dozen probes. The link must still leave the lossy path in time.
+        // second. A 250 ms stall at 3 s lands in both paths' samples. The
+        // link must still leave the lossy path in time.
         let sel = KongPathSelector::default();
         let start = Instant::now();
         let mut cur: Option<FourTuple> = None;
         let mut moved = None;
         let (mut d, mut r) = (Sim::new(40, 500, 0.13), Sim::new(60, 1, 0.0));
-        let mut relay_srtt_ms = 50.0_f64;
         for i in 0..20u64 {
             let back = if cur == Some(relay()) { r.leg_ms } else { d.leg_ms };
             let mut ds = d.tick(Some(back));
             let mut rs = r.tick(Some(back));
-            let stall = i == 3;
-            if stall {
-                ds.rtt = Duration::from_millis(250);
+            if i == 3 {
+                ds.rtt_sample = Duration::from_millis(250);
+                rs.rtt_sample = Duration::from_millis(250);
             }
-            let sample_ms = if stall { 250.0 } else { rs.rtt.as_secs_f64() * 1000.0 };
-            relay_srtt_ms = (7.0 * relay_srtt_ms + sample_ms) / 8.0;
-            rs.rtt = Duration::from_secs_f64(relay_srtt_ms / 1000.0);
             let observed = vec![(direct(), ds), (relay(), rs)];
             if let Some(next) = sel.decide(start + Duration::from_secs(i), cur.as_ref(), observed) {
                 if next == relay() {
@@ -517,6 +570,128 @@ mod tests {
             }
         }
         assert!(moved.is_some_and(|s| s <= 12), "left the lossy path at {moved:?}, want by 12 s");
+    }
+
+    /// Runs direct and tailnet for `secs` seconds. `late(path, second)` is how
+    /// late that second's RTT sample runs; the smoothed RTT is kept from the
+    /// samples as the stack keeps it, starting at `srtt`.
+    fn run_late(
+        sel: &KongPathSelector,
+        secs: u64,
+        cur: &mut Option<FourTuple>,
+        d: &mut Sim,
+        t: &mut Sim,
+        srtt: &mut [Duration; 2],
+        late: impl Fn(&FourTuple, u64) -> u64,
+    ) -> Vec<(u64, FourTuple)> {
+        let start = Instant::now();
+        let mut sw = Vec::new();
+        for i in 0..secs {
+            let back = if *cur == Some(tailnet_road()) { t.leg_ms } else { d.leg_ms };
+            let mut observed = vec![(direct(), d.tick(Some(back))), (tailnet_road(), t.tick(Some(back)))];
+            for (k, (p, s)) in observed.iter_mut().enumerate() {
+                s.rtt_sample += Duration::from_millis(late(p, i));
+                srtt[k] = (srtt[k] * 7 + s.rtt_sample) / 8;
+                s.rtt = srtt[k];
+            }
+            if let Some(next) = sel.decide(start + Duration::from_secs(i), cur.as_ref(), observed) {
+                sw.push((i, next.clone()));
+                *cur = Some(next);
+            }
+        }
+        sw
+    }
+
+    #[test]
+    fn late_samples_do_not_hold_the_link_on_a_lossy_road() {
+        // Direct 50 ms losing 13%, tailnet 80 ms clean. Acknowledgements of
+        // tailnet probes come back over the lossy direct road, and two in
+        // three run 45 ms late, from the first second of the loss on.
+        let sel = KongPathSelector::default();
+        let mut cur = Some(direct());
+        let (mut d, mut t) = (Sim::new(50, 100, 0.13), Sim::new(80, 1, 0.0));
+        let mut srtt = [Duration::from_millis(50), Duration::from_millis(95)];
+        let late = |p: &FourTuple, i: u64| if *p == tailnet_road() && i % 3 != 0 { 45 } else { 0 };
+        let sw = run_late(&sel, 30, &mut cur, &mut d, &mut t, &mut srtt, late);
+        let moved = sw
+            .iter()
+            .find(|(_, p)| *p == tailnet_road())
+            .unwrap_or_else(|| panic!("never left the lossy road: {sw:?}"));
+        assert!(moved.0 <= 20, "moved after {}s, want within 20s: {sw:?}", moved.0);
+    }
+
+    #[test]
+    fn late_samples_do_not_hide_a_recovered_road() {
+        // On the tailnet (80 ms) beside a clean direct road (50 ms). Three in
+        // four of direct's samples run 20 ms late, one in five of the
+        // tailnet's 15 ms late. The link must still return to direct.
+        let sel = KongPathSelector::default();
+        let mut cur = Some(tailnet_road());
+        let (mut d, mut t) = (Sim::new(50, 1, 0.0), Sim::new(80, 100, 0.0));
+        let mut srtt = [Duration::from_millis(80), Duration::from_millis(83)];
+        let late = |p: &FourTuple, i: u64| match p {
+            p if *p == direct() && i % 4 != 0 => 20,
+            p if *p == tailnet_road() && i % 5 == 0 => 15,
+            _ => 0,
+        };
+        let sw = run_late(&sel, 30, &mut cur, &mut d, &mut t, &mut srtt, late);
+        assert_eq!(cur, Some(direct()), "stayed on the slower road: {sw:?}");
+        assert_eq!(sw.len(), 1, "one switch: {sw:?}");
+        assert!(sw[0].0 <= 20, "returned after {}s, want within 20s", sw[0].0);
+    }
+
+    #[test]
+    fn a_path_that_just_opened_does_not_restart_the_wait() {
+        // Direct 50 ms at 13% loss; the tailnet 80 ms clean is waiting to
+        // take over. At 6 s a second direct path opens: no losses counted
+        // yet, it looks cheapest for its first second. The link still moves
+        // to the tailnet when its wait is over.
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let mut cur = Some(direct());
+        let mut sw = Vec::new();
+        let second = FourTuple::Ip { remote: "192.168.1.20:4433".parse().unwrap(), local: Some("192.168.1.5".parse().unwrap()) };
+        let mut paths = vec![(direct(), Sim::new(50, 100, 0.13)), (tailnet_road(), Sim::new(80, 1, 0.0))];
+        run(&sel, start, 6, &mut cur, &mut paths, &mut sw, 0);
+        let mut fresh = Sim::new(50, 100, 0.0);
+        paths.push((second.clone(), fresh));
+        run(&sel, start, 1, &mut cur, &mut paths, &mut sw, 6);
+        fresh = paths.pop().unwrap().1;
+        fresh.loss = 0.13;
+        paths.push((second, fresh));
+        run(&sel, start, 8, &mut cur, &mut paths, &mut sw, 7);
+        let moved = sw.iter().find(|(_, p)| *p == tailnet_road()).unwrap_or_else(|| panic!("never moved: {sw:?}"));
+        assert!(moved.0 <= 11, "moved at {}s, want by 11s: {sw:?}", moved.0);
+    }
+
+    #[test]
+    fn the_other_side_moving_first_does_not_restart_the_wait() {
+        // On the tailnet (80 ms) beside a clean direct road (50 ms). At 4 s
+        // the other device moves back to direct, so acknowledgements return
+        // over direct from then on: the tailnet's samples drop at once, but
+        // direct's next three run late, so for a few seconds the windows
+        // disagree. The link must still return by the end of its first wait.
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let mut cur = Some(tailnet_road());
+        let mut sw = Vec::new();
+        let (mut d, mut t) = (Sim::new(50, 1, 0.0), Sim::new(80, 100, 0.0));
+        for i in 0..20u64 {
+            // The other side's path, which acknowledgements come back on.
+            let back = if i < 4 { t.leg_ms } else { d.leg_ms };
+            let mut ds = d.tick(Some(back));
+            let ts = t.tick(Some(back));
+            if (4..7).contains(&i) {
+                ds.rtt_sample += Duration::from_millis(40);
+            }
+            let observed = vec![(direct(), ds), (tailnet_road(), ts)];
+            if let Some(next) = sel.decide(start + Duration::from_secs(i), cur.as_ref(), observed) {
+                sw.push((i, next.clone()));
+                cur = Some(next);
+            }
+        }
+        assert_eq!(cur, Some(direct()), "stayed on the tailnet: {sw:?}");
+        assert!(sw[0].0 <= 11, "returned at {}s, want by 11s: {sw:?}", sw[0].0);
     }
 
     #[test]

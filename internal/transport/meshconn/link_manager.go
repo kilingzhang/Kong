@@ -585,6 +585,11 @@ func (l *peerLink) kickNow() {
 
 func (l *peerLink) dialLoop(ctx context.Context) {
 	for {
+		// Unregistered or closed: a dial on a cancelled context fails at once
+		// without counting as an attempt, so looping on would spin.
+		if ctx.Err() != nil {
+			return
+		}
 		l.mu.Lock()
 		c := l.conn
 		ch := l.changed
@@ -663,7 +668,7 @@ func (l *peerLink) dialOnce(ctx context.Context) {
 	default:
 	}
 	l.mu.Lock()
-	if l.conn != nil && !l.conn.closed() {
+	if ctx.Err() != nil || (l.conn != nil && !l.conn.closed()) {
 		l.mu.Unlock()
 		return
 	}

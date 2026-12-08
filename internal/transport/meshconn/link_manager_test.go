@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -223,6 +224,47 @@ func keepBusy(l Link, stop <-chan struct{}) {
 		}
 		cancel()
 	}
+}
+
+// dialLoops counts the goroutines dialing a device.
+func dialLoops() int {
+	buf := make([]byte, 1<<20)
+	return strings.Count(string(buf[:runtime.Stack(buf, true)]), "(*peerLink).dialLoop(")
+}
+
+func TestLinkStopsDialingOnceRemovedOrClosed(t *testing.T) {
+	// Nothing gets through, so a dial is in flight when the device is
+	// removed or the manager closes: the cancelled dial must end the loop,
+	// not start the next dial at once.
+	setFaults(t, irohp2p.FaultRule{Road: "direct", Blocked: true})
+	t.Cleanup(func() { setFaults(t) })
+	a, b, c := newTestDevice(t), newTestDevice(t), newTestDevice(t)
+	before := dialLoops()
+	waitLoops := func(what string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for dialLoops() > before && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if n := dialLoops(); n > before {
+			t.Fatalf("%d dial loops still running after %s", n-before, what)
+		}
+	}
+
+	a.mgr.SetDevices([]Device{b.device(true, false)})
+	time.Sleep(300 * time.Millisecond)
+	a.mgr.SetDevices(nil)
+	waitLoops("the device was removed")
+	events := len(a.eventsOf("connecting"))
+	time.Sleep(300 * time.Millisecond)
+	if n := len(a.eventsOf("connecting")); n != events {
+		t.Fatalf("a removed device was dialed %d more times", n-events)
+	}
+
+	c.mgr.SetDevices([]Device{b.device(true, false)})
+	time.Sleep(300 * time.Millisecond)
+	c.mgr.Close()
+	waitLoops("the manager closed")
 }
 
 func TestLinkBothDialKeepOneConnection(t *testing.T) {

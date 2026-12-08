@@ -29,8 +29,11 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Network
 # iroh 1.5.0 with Kong's patches: path selection every second, tailnet and
 # proxy addresses never direct, and a socket hook for physical-interface
 # pinning. See third_party/iroh/KONG-PATCHES.md.
+# noq-proto 1.5.0 with each path's raw RTT sample in its stats, for the path
+# selector. See third_party/noq-proto/KONG-PATCHES.md.
 [patch.crates-io]
 iroh = { path = "../../../third_party/iroh" }
+noq-proto = { path = "../../../third_party/noq-proto" }
 
 # macOS ld_prime + strip=debuginfo strips proc-macro metadata when MACOSX_DEPLOYMENT_TARGET != 11.0.
 [profile.release]
