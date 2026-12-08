@@ -7,7 +7,8 @@
 #
 # The in-process mesh has no relay server: the tailnet road stands in for the
 # relay beside a lossy direct path (row 3), as both are a second, separately
-# measured path of the same connection.
+# measured path of the same connection. What only a relay path is subject to,
+# its weighted cost (row 12), is checked on the path selector itself.
 set -eu
 cd "$(dirname "$0")/.."
 unset KONG_SERVER_SOCK KONG_SERVER KONG_STATE_DIR KONG_SERVER_READY_PATH KONG_SERVER_APP_PATH \
@@ -51,6 +52,30 @@ row() {
   fi
 }
 
+# rust_row LABEL TEST...: passes when every named test of the irohp2p crate
+# passed.
+rust_row() {
+  label=$1
+  shift
+  n=$((n + 1))
+  log="$logs/row-$n.log"
+  status=PASS
+  started=$(date +%s)
+  cargo test --manifest-path internal/irohp2p/rust/Cargo.toml --lib -- "$@" >"$log" 2>&1 || true
+  for t in "$@"; do
+    if ! grep -q -- "^test $t \.\.\. ok\$" "$log"; then
+      status=FAIL
+    fi
+  done
+  took=$(($(date +%s) - started))
+  printf '%-4s  %-60s %4ss\n' "$status" "$label" "$took"
+  if [ "$status" = FAIL ]; then
+    failed=1
+    grep -E -- '^(test .* FAILED|thread .* panicked|error)' "$log" | tail -n 12 | sed 's/^/        /'
+    echo "        log: $log"
+  fi
+}
+
 echo "Kong mesh gate"
 row "1  One connection per device pair" \
   "./internal/transport/meshconn TestLinkBothDialKeepOneConnection"
@@ -75,7 +100,9 @@ row "10 16 requests sent together: at most 4 round trips" \
   "./internal/transport/meshconn TestLinkRequestsSentTogether"
 row "11 Two devices on one LAN: on the LAN path within 20 s" \
   "./internal/transport/meshconn TestLinkMovesToTheLANPath"
-row "12 One command explains a stall" \
+rust_row "12 Direct about as fast as the relay: on direct within 12 s" \
+  path_select::tests::a_direct_path_about_as_fast_takes_over_from_a_relay
+row "13 One command explains a stall" \
   "./internal/kongrpc TestOnRequestRecordsStallsOnly TestForwardRecordsSlowReplyBody" \
   "./internal/kongd TestMeshJournalHoldsTheEvidence" \
   "./internal/client/gateway TestPhoneUploadsItsJournal" \

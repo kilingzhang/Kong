@@ -1740,7 +1740,14 @@ impl Bbr3 {
         if largest_packet_num_acked.is_some() {
             if self.app_limited != 0 && self.delivered > self.app_limited {
                 self.app_limited = 0;
-            } else if app_limited {
+            }
+            // Kong patch: a path that is still short of data is marked again
+            // in the same batch. Upstream re-marked it only on the next ACK, so
+            // on a quiet path every other keepalive went out unmarked and its
+            // delivery rate, a packet a second, became the path's bandwidth.
+            // CheckIfApplicationLimited in the draft runs before every send;
+            // the path's app_limited flag here is its state since the last one.
+            if app_limited && self.app_limited == 0 {
                 self.app_limited = Ord::max(self.delivered + self.inflight, 1);
             }
             let round_count = self.round_count;
@@ -6991,6 +6998,73 @@ mod test {
             final_err < 0.10,
             "max_bw after subsequent probing ({max_bw_final}) should still be within 10% of the \
              simulated {BW} (rel err {final_err})"
+        );
+    }
+
+    /// Kong patch: a path that carried traffic and then only carries a
+    /// keepalive a second keeps its bandwidth estimate. Every keepalive is
+    /// application-limited, so none of their tiny delivery rates may replace
+    /// the measured bandwidth; upstream left every other one unmarked and the
+    /// estimate fell to a packet a second.
+    #[test]
+    fn quiet_path_keeps_its_bandwidth() {
+        const MSS: u64 = 1200;
+        /// 10 Mbit/s in bytes/sec
+        const BW: f64 = 1_250_000.0;
+        const RTT_NS: u64 = 40_000_000;
+        let btl_service_ns = (MSS as f64 / BW * 1e9).round() as u64;
+        let mut bbr = Bbr3::new(Arc::new(Bbr3Config::default()), MSS as u16);
+        let base = Instant::now();
+        let at = |off_ns: u64| base + Duration::from_nanos(off_ns);
+        let mut rtt_est = RttEstimator::new(Duration::from_nanos(RTT_NS));
+        let mut flight: VecDeque<(u64, u64, u64)> = VecDeque::new(); // (pn, send, ack)
+        let (mut now_ns, mut btl_free_ns, mut inflight, mut pn) = (0u64, 0u64, 0u64, 0u64);
+
+        // Three seconds of a transfer limited only by the window.
+        while now_ns < 3_000_000_000 {
+            let next_ack = flight.front().map(|p| p.2);
+            if inflight + MSS <= bbr.window() && next_ack.is_none_or(|ack| now_ns <= ack) {
+                let finish = (now_ns + RTT_NS / 2).max(btl_free_ns) + btl_service_ns;
+                btl_free_ns = finish;
+                bbr.on_packet_sent(at(now_ns), MSS as u16, pn, SpaceKind::Data);
+                inflight += MSS;
+                flight.push_back((pn, now_ns, finish + RTT_NS / 2));
+                pn += 1;
+            } else if let Some((p, sent, ack)) = flight.pop_front() {
+                now_ns = now_ns.max(ack);
+                inflight -= MSS;
+                rtt_est.update(Duration::ZERO, Duration::from_nanos(now_ns - sent));
+                bbr.on_ack(at(now_ns), at(sent), MSS, p, SpaceKind::Data, false, &rtt_est);
+                bbr.on_end_acks(at(now_ns), inflight, false, Some(p), SpaceKind::Data);
+            } else {
+                now_ns += btl_service_ns;
+            }
+        }
+        while let Some((p, sent, ack)) = flight.pop_front() {
+            now_ns = now_ns.max(ack);
+            inflight -= MSS;
+            rtt_est.update(Duration::ZERO, Duration::from_nanos(now_ns - sent));
+            bbr.on_ack(at(now_ns), at(sent), MSS, p, SpaceKind::Data, true, &rtt_est);
+            bbr.on_end_acks(at(now_ns), inflight, true, Some(p), SpaceKind::Data);
+        }
+        let measured = bbr.max_bw;
+        assert!(measured > 0.8 * BW, "the transfer measured {measured} bytes/s of {BW}");
+
+        // A minute of one keepalive a second; the path has nothing else to send.
+        for _ in 0..60 {
+            now_ns += 1_000_000_000;
+            bbr.on_packet_sent(at(now_ns), 40, pn, SpaceKind::Data);
+            let sent = now_ns;
+            now_ns += RTT_NS;
+            rtt_est.update(Duration::ZERO, Duration::from_nanos(RTT_NS));
+            bbr.on_ack(at(now_ns), at(sent), 40, pn, SpaceKind::Data, true, &rtt_est);
+            bbr.on_end_acks(at(now_ns), 0, true, Some(pn), SpaceKind::Data);
+            pn += 1;
+        }
+        assert!(
+            bbr.max_bw > 0.5 * measured,
+            "after a quiet minute the bandwidth estimate fell from {measured} to {} bytes/s",
+            bbr.max_bw
         );
     }
 }

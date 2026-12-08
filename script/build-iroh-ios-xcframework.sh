@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Kong's unified Rust iroh 1.5 crate (Cubic + 4 MiB datagram buffers +
+# Build Kong's unified Rust iroh 1.5 crate (BBRv3 + 4 MiB datagram buffers +
 # Stream Priority + MemoryLookup + ConnStats) as an iOS XCFramework targeting
 # physical devices (aarch64-apple-ios) and Apple Silicon simulators
 # (aarch64-apple-ios-sim).

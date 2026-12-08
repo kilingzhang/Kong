@@ -171,6 +171,8 @@ type FaultRule struct {
 	LossPermille int    // packets dropped per thousand, spread evenly
 	Blocked      bool   // drop every packet
 	DelayMs      int64  // added one-way delay
+	RateKbps     int64  // bottleneck rate in kbit/s, each destination with its own queue; 0 for none
+	QueueMs      int64  // longest wait in the bottleneck queue before a packet is dropped; 0 for no limit
 }
 
 // Faults injects loss, blocking and delay into the roads of every endpoint

@@ -32,9 +32,9 @@ deliberately: copy the new release over `src/`, then reapply these patches.
    holepunching.
 5. **A send filter for mesh tests** (`src/socket/kong.rs`, asked by
    `IpSender::poll_send`): when set, it can drop or delay IP packets by
-   destination, which Kong's in-process mesh test uses to inject loss and
-   delay and to block direct paths. It is never set in production, where the
-   check is one atomic load.
+   destination and size, which Kong's in-process mesh test uses to inject
+   loss, delay and a bottleneck and to block direct paths. It is never set in
+   production, where the check is one atomic load.
 
 6. **Which connection a path candidate belongs to**
    (`PathSelectionData::path_key` in `src/socket/remote_map/remote_state.rs`).

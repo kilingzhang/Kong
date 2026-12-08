@@ -1,23 +1,31 @@
 //! Kong's path selector: the link's paths are measured, not ranked.
 //!
-//! A path's cost is `RTT x (1 + 16 x loss)`, both measured over the last 10 s.
+//! A path's cost is `RTT x (1 + 16 x loss)`, both measured over the last 10 s,
+//! and a relay's cost counts 1.5 times (see `RELAY_WEIGHT`).
 //! At 13% loss a path costs about three times its delay: a line that drops
 //! one packet in eight loses most of its throughput and stalls on every
-//! retransmission, so a clean relay with up to about twice the delay is the
-//! better road.
+//! retransmission, so a clean relay with up to about 1.6 times the delay is
+//! the better road.
 //! The RTT is the lowest RTT sample seen in that window. Samples only ever
 //! run late: a stall, an acknowledgement that waited behind the congestion
 //! window of a lossy path, or one lost on its way back all add delay, and a
 //! path that carries only a probe a second would take about 12 s to shed
 //! one late sample from a smoothed RTT. The lowest sample is the path's own
-//! delay; what the losses cost is counted by the loss term. The link moves
+//! delay; what the losses cost is counted by the loss term. The current
+//! path's loss is read over at least 20 packets, so a quiet link does not
+//! leave on one lost probe; a candidate's losses count in full, so a path
+//! that carries only probes does not look cleaner than it is. The link moves
 //! to another path only when that path has been at least 20% cheaper for
 //! 10 s, and at once when the current path dies (no packet received for
 //! 3 s). A path that turns cheaper while another is already waiting does
 //! not restart the wait, nor does a lapse of up to 5 s in the waiting path's
-//! lead (see `SWITCH_GRACE`). Direct, tailnet and relay paths compete on the
-//! same terms, so a relay carries the traffic whenever it is the better road,
-//! for example beside a direct line that loses packets.
+//! lead (see `SWITCH_GRACE`). A path at least 20% cheaper than the waiting
+//! one, and seen for 5 s (see `SETTLED_AFTER`), takes its place in the same
+//! wait. A move does not restart the wait for a better road either: when the
+//! path just moved to turns out worse than a third one within 5 s, the link
+//! moves on without another hold, but never straight back. Direct, tailnet and relay paths compete on
+//! cost, so a relay carries the traffic whenever it is clearly the better
+//! road, for example beside a direct line that loses packets.
 //!
 //! A network path appears once per connection to the device, and two
 //! connections overlap while both sides dialed at once and the losing one
@@ -55,16 +63,28 @@ pub(crate) const SWITCH_MARGIN: f64 = 0.8;
 /// measurement shares changes, and the paths' windows take a few seconds to
 /// agree again.
 pub(crate) const SWITCH_GRACE: Duration = Duration::from_secs(5);
+/// A path seen for this long has enough samples to take the place of the
+/// path already waiting. One that just opened has no losses counted yet and
+/// looks cleaner than it is for its first seconds.
+pub(crate) const SETTLED_AFTER: Duration = Duration::from_secs(5);
 /// A path that received nothing for this long is dead. Every path is probed
 /// each second and each probe is acknowledged, so 3 s of silence is about six
 /// lost packets in a row; iroh abandons the path itself after 6 s.
 pub(crate) const DEAD_AFTER: Duration = Duration::from_secs(3);
-/// The loss rate is computed over at least this many packets, so a path that
-/// carries only a probe a second reads one lost probe as 5%, not 10%, and
-/// does not swing on it.
+/// The current path's loss rate is computed over at least this many packets,
+/// so a quiet link that carries only a probe a second reads one lost probe as
+/// 5%, not 10%, and does not leave on it. A candidate's losses count in full
+/// (see `History::candidate_loss`).
 const MIN_LOSS_SAMPLE: u64 = 20;
 /// How much a lost packet weighs against delay in a path's cost.
 const LOSS_WEIGHT: f64 = 16.0;
+/// How much more a relay's cost counts. A relay is a shared server with
+/// little bandwidth (Kong's carried 2 to 4 Mbit/s per link in 2026-12, a
+/// screen needs more), and it carries the link over TCP, where one lost
+/// packet holds up everything behind it while QUIC sees no loss at all. A
+/// direct or tailnet path takes over from a relay while it costs at most
+/// 1.2 times as much (this weight times `SWITCH_MARGIN`).
+const RELAY_WEIGHT: f64 = 1.5;
 /// History of a path not seen for this long is dropped.
 const FORGET_AFTER: Duration = Duration::from_secs(60);
 
@@ -176,13 +196,28 @@ impl History {
         }
     }
 
+    /// The loss rate over the window, computed over at least
+    /// `MIN_LOSS_SAMPLE` packets: the current path's, and the one shown.
     fn loss(&self) -> f64 {
+        self.loss_over(MIN_LOSS_SAMPLE)
+    }
+
+    /// A candidate's loss rate, its losses counted in full. A path that
+    /// carries only probes has about ten in the window; read over twenty, its
+    /// losses looked half as many, so a second path sharing a lossy line
+    /// (the LAN address beside the public one) looked clean until the link
+    /// moved to it, and the move to a clean road waited another hold.
+    fn candidate_loss(&self) -> f64 {
+        self.loss_over(1)
+    }
+
+    fn loss_over(&self, min_sample: u64) -> f64 {
         let Some((_, oldest)) = self.samples.front() else {
             return 0.0;
         };
         let sent = self.last.sent.saturating_sub(oldest.sent);
         let lost = self.last.lost.saturating_sub(oldest.lost);
-        (lost as f64 / sent.max(MIN_LOSS_SAMPLE) as f64).min(1.0)
+        (lost as f64 / sent.max(min_sample) as f64).min(1.0)
     }
 
     fn record_rtt(&mut self, now: Instant, sample: Duration) {
@@ -223,12 +258,15 @@ pub(crate) struct Measured {
     pub rtt: Duration,
     pub loss: f64,
     pub alive: bool,
+    /// Seen for at least `SETTLED_AFTER`.
+    pub settled: bool,
 }
 
 impl Measured {
-    /// `RTT x (1 + 16 x loss)`, in seconds.
+    /// `RTT x (1 + 16 x loss)`, in seconds, times `RELAY_WEIGHT` for a relay.
     pub(crate) fn cost(&self) -> f64 {
-        self.rtt.as_secs_f64().max(0.000_1) * (1.0 + LOSS_WEIGHT * self.loss)
+        let weight = if self.kind == PathKind::Relay { RELAY_WEIGHT } else { 1.0 };
+        weight * self.rtt.as_secs_f64().max(0.000_1) * (1.0 + LOSS_WEIGHT * self.loss)
     }
 }
 
@@ -239,6 +277,15 @@ fn round_trip_estimate(measured: Duration, current: Duration) -> Duration {
     (measured * 2)
         .saturating_sub(current)
         .max(Duration::from_millis(1))
+}
+
+#[derive(Debug)]
+struct LastMove {
+    at: Instant,
+    left: FourTuple,
+    to: FourTuple,
+    /// When the wait that ended in this move began.
+    waited_since: Instant,
 }
 
 #[derive(Debug)]
@@ -257,6 +304,8 @@ struct State {
     history: HashMap<FourTuple, History>,
     /// Keyed by the currently selected path.
     pending: HashMap<FourTuple, Pending>,
+    /// The last move made after a wait.
+    last_move: Option<LastMove>,
     /// Each network path's counters on each connection as last seen, and
     /// when.
     seen: HashMap<FourTuple, HashMap<PathKey, (Sample, Instant)>>,
@@ -285,6 +334,7 @@ impl KongPathSelector {
                 rtt: h.last.rtt,
                 loss: h.loss(),
                 alive: h.alive(now),
+                settled: now.duration_since(h.first_seen) >= SETTLED_AFTER,
             })
         })
     }
@@ -347,8 +397,9 @@ impl KongPathSelector {
             let m = Measured {
                 kind,
                 rtt: h.rtt(),
-                loss: h.loss(),
+                loss: if current == Some(&path) { h.loss() } else { h.candidate_loss() },
                 alive: h.alive(now),
+                settled: now.duration_since(h.first_seen) >= SETTLED_AFTER,
             };
             candidates.push((path, m));
         }
@@ -408,6 +459,20 @@ impl KongPathSelector {
         // just opened has no losses counted yet), and through a lapse of up
         // to SWITCH_GRACE. The move happens only while it is cheap enough.
         if let Some(p) = st.pending.get_mut(cur) {
+            // A settled path clearly cheaper than the waiting one takes its
+            // place in the same wait. Otherwise a path that was cheap enough
+            // first, such as a second address on the same lossy line whose
+            // losses had not shown yet, would carry the link before the
+            // better road and make it wait again.
+            if best_path != p.candidate && best_m.settled && best_m.cost() <= threshold {
+                let waiting = candidates
+                    .iter()
+                    .find(|(path, m)| *path == p.candidate && m.alive)
+                    .map(|(_, m)| m.cost());
+                if waiting.is_none_or(|c| best_m.cost() <= c * SWITCH_MARGIN) {
+                    p.candidate = best_path.clone();
+                }
+            }
             let state = candidates
                 .iter()
                 .find(|(path, m)| *path == p.candidate && m.alive)
@@ -416,8 +481,9 @@ impl KongPathSelector {
                 Some(true) => {
                     p.last_ok = now;
                     if now.duration_since(p.since) >= SWITCH_HOLD {
-                        let next = p.candidate.clone();
+                        let (next, waited_since) = (p.candidate.clone(), p.since);
                         st.pending.remove(cur);
+                        st.last_move = Some(LastMove { at: now, left: cur.clone(), to: next.clone(), waited_since });
                         return Some(next);
                     }
                     return None;
@@ -431,11 +497,23 @@ impl KongPathSelector {
         if best_path == *cur || best_m.cost() > threshold {
             return None;
         }
+        // A move does not restart the wait for a better road. A path with no
+        // losses while it carried only probes can lose as much as the one it
+        // replaced once it carries the traffic (a second address on the same
+        // lossy line); when it turns out worse than a third path within
+        // SWITCH_GRACE of the move, the wait that led to it counts, and the
+        // link moves on at the next decision. A move straight back waits.
+        let since = match &st.last_move {
+            Some(m) if m.to == *cur && m.left != best_path && now.duration_since(m.at) <= SWITCH_GRACE => {
+                m.waited_since
+            }
+            _ => now,
+        };
         st.pending.insert(
             cur.clone(),
             Pending {
                 candidate: best_path,
-                since: now,
+                since,
                 last_ok: now,
             },
         );
@@ -813,6 +891,90 @@ mod tests {
         let sel = KongPathSelector::default();
         let observed = vec![(tailnet_proxy(), Sim::new(1, 100, 0.0).tick(None)), (relay(), Sim::new(90, 1, 0.0).tick(None))];
         assert_eq!(sel.decide(Instant::now(), None, observed), Some(relay()));
+    }
+
+    #[test]
+    fn a_second_lossy_direct_path_does_not_delay_the_move() {
+        // On direct 55 ms, busy, losing 22%. Beside it a second direct
+        // address 57 ms on the same line, carrying only probes, and a clean
+        // tailnet road 75 ms. The second address is cheapest until its first
+        // lost probe shows at 7 s, and then still cheap enough to move to.
+        // The link moves to the tailnet within 20 s and never to the second
+        // address.
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let lan = FourTuple::Ip { remote: "192.168.1.30:4433".parse().unwrap(), local: None };
+        let mut cur = Some(direct());
+        let mut sw = Vec::new();
+        let mut paths = vec![
+            (direct(), Sim::new(55, 300, 0.22)),
+            (lan.clone(), Sim::new(57, 1, 0.0)),
+            (tailnet_road(), Sim::new(75, 1, 0.0)),
+        ];
+        for i in 0..30u64 {
+            if i % 8 == 7 {
+                paths[1].1.acc.lost += 1;
+            }
+            run(&sel, start, 1, &mut cur, &mut paths, &mut sw, i);
+        }
+        assert!(sw.iter().all(|(_, p)| *p != lan), "stopped on the second lossy path: {sw:?}");
+        let moved = sw.iter().find(|(_, p)| *p == tailnet_road()).unwrap_or_else(|| panic!("never moved: {sw:?}"));
+        assert!(moved.0 <= 20, "moved after {}s, want within 20s: {sw:?}", moved.0);
+    }
+
+    #[test]
+    fn a_move_that_turns_out_worse_does_not_restart_the_wait() {
+        // On direct 55 ms losing 22% of what it carries. A second direct
+        // address 57 ms on the same line shows no loss while it carries only
+        // probes; a clean tailnet road 75 ms. The link moves to the second
+        // address first, which loses 22% once it carries the traffic, and
+        // moves on to the tailnet within 20 s, not after another hold.
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let lan = FourTuple::Ip { remote: "192.168.1.30:4433".parse().unwrap(), local: None };
+        let mut cur = Some(direct());
+        let mut sw = Vec::new();
+        let mut paths = vec![
+            (direct(), Sim::new(55, 300, 0.22)),
+            (lan.clone(), Sim::new(57, 1, 0.0)),
+            (tailnet_road(), Sim::new(75, 1, 0.0)),
+        ];
+        for i in 0..40u64 {
+            for (p, s) in paths.iter_mut() {
+                let busy = cur.as_ref() == Some(&*p);
+                s.pps = if busy { 300 } else { 1 };
+                if *p != tailnet_road() {
+                    s.loss = if busy { 0.22 } else { 0.0 };
+                }
+            }
+            run(&sel, start, 1, &mut cur, &mut paths, &mut sw, i);
+        }
+        assert_eq!(sw.first().map(|(_, p)| p.clone()), Some(lan), "{sw:?}");
+        let moved = sw.iter().find(|(_, p)| *p == tailnet_road()).unwrap_or_else(|| panic!("never moved: {sw:?}"));
+        assert!(moved.0 <= 20, "on the tailnet after {}s, want within 20s: {sw:?}", moved.0);
+        assert_eq!(cur, Some(tailnet_road()), "{sw:?}");
+    }
+
+    #[test]
+    fn a_direct_path_about_as_fast_takes_over_from_a_relay() {
+        // On a relay 66 ms with direct 62 ms beside it, both clean: the link
+        // moves to direct after the hold and stays. A relay must be clearly
+        // faster to take the link back: at 45 ms it is not, at 30 ms it is.
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let mut cur = Some(relay());
+        let mut sw = Vec::new();
+        let mut paths = vec![(relay(), Sim::new(66, 50, 0.0)), (direct(), Sim::new(62, 1, 0.0))];
+        run(&sel, start, 40, &mut cur, &mut paths, &mut sw, 0);
+        assert_eq!(sw.len(), 1, "{sw:?}");
+        assert_eq!(cur, Some(direct()));
+        assert!(sw[0].0 <= 12, "moved after {}s, want within 12s", sw[0].0);
+        paths[0].1 = Sim::new(45, 1, 0.0);
+        run(&sel, start, 30, &mut cur, &mut paths, &mut sw, 40);
+        assert_eq!(cur, Some(direct()), "{sw:?}");
+        paths[0].1 = Sim::new(30, 1, 0.0);
+        run(&sel, start, 30, &mut cur, &mut paths, &mut sw, 70);
+        assert_eq!(cur, Some(relay()), "{sw:?}");
     }
 
     #[test]

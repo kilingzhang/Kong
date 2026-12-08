@@ -67,11 +67,13 @@ func TestLinkDeathGoesDownAndComesBack(t *testing.T) {
 }
 
 // TestLinkInteractiveDuringBulkAndFlood: while a 1 GiB transfer and a
-// background flood share the link, an interactive round trip stays within
-// 1.5 x the path's round trip + 50 ms at p95.
+// background flood share the link through a bottleneck, an interactive
+// round trip stays within 1.5 x the path's round trip + 50 ms at p95.
 func TestLinkInteractiveDuringBulkAndFlood(t *testing.T) {
 	gateOnly(t)
-	setFaults(t, irohp2p.FaultRule{Road: "direct", DelayMs: 10})
+	// An 8 Mbit/s bottleneck with a deep queue, like a relay or a home
+	// router: a sender that fills the queue makes every request wait in it.
+	setFaults(t, irohp2p.FaultRule{Road: "direct", DelayMs: 10, RateKbps: 8000, QueueMs: 1000})
 	t.Cleanup(func() { setFaults(t) })
 	a := newTestDevice(t)
 	b := newTestDevice(t, func(c *ManagerConfig) {

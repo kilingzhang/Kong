@@ -24,7 +24,11 @@ func TestMeshDoctorAttributesAStall(t *testing.T) {
 			IngressLabel:  "Studio",
 			Peers: []kongrpc.MeshPeerLinkStats{
 				{ID: "rec-mb", HostID: "host-mb", DeviceKey: "keymacbook", Label: "MacBook", Online: true,
-					Link: kongrpc.MeshLinkStats{Connected: true, PathKind: "relay", RTTMs: 180, LossPermille: 13}},
+					Link: kongrpc.MeshLinkStats{Connected: true, PathKind: "relay", RTTMs: 180, LossPermille: 13, Paths: []kongrpc.MeshPathStats{
+						{Kind: "direct", Addr: "203.0.113.7:41641", RTTMs: 150, LossPermille: 120, Alive: true},
+						{Kind: "direct", Addr: "192.168.1.20:41641", Alive: false},
+						{Kind: "relay", Addr: "relay.example.net", RTTMs: 180, LossPermille: 13, Selected: true, Alive: true},
+					}}},
 				{ID: "client:phone", DeviceKey: "keyphone", Label: "iPhone", Online: true,
 					Link: kongrpc.MeshLinkStats{Connected: true, PathKind: "tailnet", RTTMs: 45}},
 			},
@@ -64,6 +68,9 @@ func TestMeshDoctorAttributesAStall(t *testing.T) {
 		"relay",
 		"180 ms",
 		"loss  1.3%",
+		"* relay    relay.example.net",
+		"  direct   203.0.113.7:41641                    150 ms  loss 12.0%",
+		"  direct   192.168.1.20:41641                   silent",
 		"drops 2, hung 1, floods 1",
 		"Kong mesh doctor, last 1h\n",
 		"iPhone (phone, journal from 1m ago, via Studio)",
@@ -76,6 +83,9 @@ func TestMeshDoctorAttributesAStall(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor output lacks %q:\n%s", want, out)
 		}
+	}
+	if !(strings.Index(out, "* relay") < strings.Index(out, "203.0.113.7") && strings.Index(out, "203.0.113.7") < strings.Index(out, "192.168.1.20")) {
+		t.Errorf("paths are not the selected one, then live by delay, then silent:\n%s", out)
 	}
 	if strings.Index(out, "session.list") > strings.Index(out, "fs.list (normal)") {
 		t.Errorf("stalls are not newest first:\n%s", out)

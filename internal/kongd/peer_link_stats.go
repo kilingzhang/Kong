@@ -206,6 +206,14 @@ func linkStats(l meshconn.Link) kongrpc.MeshLinkStats {
 			if pi.Selected {
 				out.LossPermille = pi.LossPermille
 			}
+			addr := pi.Addr
+			if pi.Kind == "relay" {
+				addr = firstNonEmptyString(hostFromURL(addr), addr)
+			}
+			out.Paths = append(out.Paths, kongrpc.MeshPathStats{
+				Kind: pi.Kind, Addr: addr, RTTMs: pi.RTTMs, LossPermille: pi.LossPermille,
+				Selected: pi.Selected, Alive: pi.Alive,
+			})
 		}
 	}
 	if st, ok := meshconn.LinkConnStats(l); ok {

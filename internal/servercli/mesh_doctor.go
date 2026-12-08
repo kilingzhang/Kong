@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -291,6 +292,7 @@ func writeMeshDoctor(w io.Writer, reports []meshComputerReport, now time.Time, s
 			}
 			shown[name] = true
 			fmt.Fprintf(w, meshPairRow, name, meshLiveText(p), counts[name].text())
+			writeMeshPaths(w, p.Link.Paths)
 		}
 		for _, name := range sortedPairNames(counts) {
 			if !shown[name] {
@@ -369,6 +371,32 @@ func meshLiveText(p kongrpc.MeshPeerLinkStats) string {
 		return "connecting"
 	default:
 		return "down"
+	}
+}
+
+// writeMeshPaths lists a link's paths under its row: the one this side
+// sends on first and starred, then the live ones by delay, then the silent.
+func writeMeshPaths(w io.Writer, paths []kongrpc.MeshPathStats) {
+	ps := slices.Clone(paths)
+	sort.SliceStable(ps, func(i, k int) bool {
+		if ps[i].Selected != ps[k].Selected {
+			return ps[i].Selected
+		}
+		if ps[i].Alive != ps[k].Alive {
+			return ps[i].Alive
+		}
+		return ps[i].RTTMs < ps[k].RTTMs
+	})
+	for _, p := range ps {
+		mark := " "
+		if p.Selected {
+			mark = "*"
+		}
+		state := fmt.Sprintf("%6s  loss %4.1f%%", fmt.Sprintf("%d ms", p.RTTMs), float64(p.LossPermille)/10)
+		if !p.Alive {
+			state = "silent"
+		}
+		fmt.Fprintf(w, "      %s %-8s %-36s %s\n", mark, p.Kind, p.Addr, state)
 	}
 }
 

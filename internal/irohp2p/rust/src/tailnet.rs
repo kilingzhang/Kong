@@ -368,20 +368,23 @@ impl CustomSender for TailnetSender {
             return Poll::Ready(Ok(()));
         };
         if crate::faults::active(crate::faults::Road::Tailnet) {
-            match crate::faults::judge(crate::faults::Road::Tailnet, dst) {
+            match crate::faults::judge(crate::faults::Road::Tailnet, dst, transmit.contents.len()) {
                 crate::faults::Verdict::Pass => {}
                 crate::faults::Verdict::Drop => return Poll::Ready(Ok(())),
                 crate::faults::Verdict::Delay(d) => {
                     let sock = Arc::clone(&active.sock);
                     let gateway = active.gateway;
                     let payload = transmit.contents.to_vec();
+                    let seg = transmit.segment_size.unwrap_or(payload.len()).max(1);
                     if let Ok(rt) = crate::tokio_rt() {
                         rt.spawn(async move {
                             tokio::time::sleep(d).await;
-                            let _ = match gateway {
-                                None => sock.try_send_to(&payload, dst),
-                                Some(gw) => sock.try_send_to(&frame(dst, &payload), gw),
-                            };
+                            for chunk in payload.chunks(seg) {
+                                let _ = match gateway {
+                                    None => sock.try_send_to(chunk, dst),
+                                    Some(gw) => sock.try_send_to(&frame(dst, chunk), gw),
+                                };
+                            }
                         });
                     }
                     return Poll::Ready(Ok(()));

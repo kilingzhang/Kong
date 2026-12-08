@@ -28,3 +28,16 @@ the new release over `src/` and `Cargo.toml`, drop `src/tests` and the
    10 s. The connection-wide permission is now one flag, set on receive and
    cleared by the first ack-eliciting send on any path; each path's own
    idle timer still restarts per path.
+3. **A quiet path keeps its measured capacity**
+   (`Bbr3::on_end_acks` in `src/congestion/bbr3/mod.rs`, with the unit test
+   `quiet_path_keeps_its_bandwidth`). BBRv3 ignores the delivery rate of
+   packets sent while the sender had too little data to fill the path
+   (application limited). Upstream cleared that mark once the marked data
+   was delivered and set it again only on the next acknowledgement, so on a
+   path carrying only a probe a second every other probe went out unmarked,
+   its rate of a packet a second became the path's capacity within a few
+   seconds, and the first requests after a pause, or several sent together,
+   were paced at a few kbit/s and took 10 to 37 round trips. The mark is
+   now set again in the same acknowledgement batch while the path is still
+   short of data, as the draft's `CheckIfApplicationLimited` does before
+   every send.

@@ -22,7 +22,7 @@ use iroh::{
     SecretKey, TransportAddr, Watcher,
 };
 use mygo::*;
-use noq_proto::congestion::CubicConfig;
+use noq_proto::congestion::Bbr3Config;
 use noq_proto::MtuDiscoveryConfig;
 use path_select::KongPathSelector;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -304,6 +304,8 @@ impl Faults for NativeFaults {
                 loss_permille: r.loss_permille.clamp(0, 1000) as u32,
                 blocked: r.blocked,
                 delay: Duration::from_millis(r.delay_ms.max(0) as u64),
+                rate_kbps: u32::try_from(r.rate_kbps.max(0)).unwrap_or(u32::MAX),
+                queue: Duration::from_millis(r.queue_ms.max(0) as u64),
             });
         }
         faults::set(out);
@@ -532,13 +534,15 @@ impl Endpoint for NativeEndpoint {
             }
 
             // Tune QUIC for real-time desktop media + high-BDP mesh transfers + mobile/CN NATs:
-            // - Cubic congestion control. noq's BBRv3 counted the once-a-second
-            //   path probes of a quiet link as its capacity, so its pacing rate
-            //   fell to a few kbit/s and the first requests after a pause, or
-            //   several sent together, took many round trips. Measured over a
-            //   40 ms line, Cubic answers 16 requests sent together in about
-            //   2 round trips where BBRv3 took 10 to 37, and it is no worse on
-            //   a line losing 10% of its packets.
+            // - BBRv3 congestion control, with Kong's fix to noq (patch 3). It
+            //   sends at the rate the path carries instead of filling the queue
+            //   in front of it, so screen frames and small requests keep their
+            //   delay during a transfer. Through a 4 Mbit/s relay with a deep
+            //   queue, a transfer made them wait about 0.9 s under Cubic and
+            //   0.05 to 0.1 s under BBRv3. On a line losing 1 to 3% of its
+            //   packets Cubic carried under 1 Mbit/s and BBRv3 10 to 14, and
+            //   frames kept a 23 ms delay under BBRv3 where Cubic's reached
+            //   seconds.
             // - Adaptive RFC 8899 DPLPMTUD starts safely at 1200B and binary-searches
             //   up to the local NIC ceiling (<=1452B) with 16B precision and 20s black-hole
             //   recovery so LAN 1500B, IPoE 1454B, PPPoE 1492B, and VPN/cellular 1280B
@@ -556,7 +560,7 @@ impl Endpoint for NativeEndpoint {
             let local_mtu = tun_bypass::detect_local_ipv4_mtu();
             let mtu_discovery = build_adaptive_mtu_discovery_config(local_mtu);
             let transport_cfg = QuicTransportConfig::builder()
-                .congestion_controller_factory(Arc::new(CubicConfig::default()))
+                .congestion_controller_factory(Arc::new(Bbr3Config::default()))
                 .max_concurrent_multipath_paths(16)
                 .initial_mtu(tun_bypass::QUIC_MIN_MTU)
                 .min_mtu(tun_bypass::QUIC_MIN_MTU)

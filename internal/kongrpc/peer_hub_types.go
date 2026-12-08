@@ -102,6 +102,19 @@ type MeshLinkStats struct {
 	CurrentMTU    int64  `json:"current_mtu,omitempty"`
 	SentPackets   uint64 `json:"sent_packets,omitempty"`
 	LostPackets   uint64 `json:"lost_packets,omitempty"`
+	// Paths lists every path of the link as this side sees it, the one this
+	// side sends on marked Selected. The other side chooses its own.
+	Paths []MeshPathStats `json:"paths,omitempty"`
+}
+
+// MeshPathStats is one path of a link.
+type MeshPathStats struct {
+	Kind         string `json:"kind"` // "direct", "tailnet" or "relay"
+	Addr         string `json:"addr"` // remote address, or the relay's host
+	RTTMs        int64  `json:"rtt_ms,omitempty"`
+	LossPermille int64  `json:"loss_permille,omitempty"`
+	Selected     bool   `json:"selected,omitempty"`
+	Alive        bool   `json:"alive,omitempty"`
 }
 
 // MeshPeerLinkStats summarizes the link to one peer.
