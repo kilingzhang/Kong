@@ -1,0 +1,229 @@
+# Mesh Network: One Link per Device Pair
+
+- **Status**: Proposed. Replaces the current multi-route design in a single cutover. There is no bridging period and no compatibility mode.
+- **Domain**: Device identity and introduction, the device-to-device link, path selection, the request / subscription / media session protocol, admission control, restart and version handling, and network evidence across macOS, Windows, and iOS
+
+## 0. Summary
+
+Every two devices share exactly one connection. Everything between them travels on it: requests, live updates, files, and screen video. The connection picks the best road by itself and changes road without dropping. Every request has a time limit and can be cancelled. Important work has its own lane. No feature can flood the network. A restarting device says so and comes back without anyone noticing. Every drop and every slow request is written down, on every device including the phone.
+
+## 1. Why
+
+Audit of 2026-12-08: eight days of logs from four computers plus the phone's system reports.
+
+| Finding | Evidence | Missing piece |
+| :--- | :--- | :--- |
+| Features flood the network | 3.2 million failed calls in 8 hours on two computers, peak 1,389 per second; 410,000 calls from another feature two days later | No admission control anywhere in the transport |
+| Requests hang | 205 forwarded requests on one Mac waited 5 s or more and then failed; median 40 s, worst 23 min | No deadline, no cancel |
+| Restarts cut everything | 84 server restarts in 8 days; every restart dropped every link and stranded the requests in flight | No drain, no resume |
+| Routes are picked blindly | One pair runs at 13% packet loss; another flips between two paths; route order is fixed LAN, Tailscale, P2P | No measured path choice |
+| One pair, many connections | One connection per direction, per route, and per feature; only the P2P pool shares both directions | No concept of a link |
+| One pipe carries everything | One ordered stream per connection; a slow receiver is disconnected at 512 frames or 8 MiB; a dead connection is noticed after 20 to 45 s; the connector gives up after five dials | No lanes, no flow control, no liveness owner |
+| Nobody can see it | No link history; failures do not say phone or computer; the phone's log never leaves the phone | No evidence layer |
+
+Root cause in one sentence: Kong has routes but no link, and a message pipe but no session rules.
+
+## 2. Code Ownership
+
+- **Link and paths**: [irohp2p.go](../../internal/irohp2p/irohp2p.go), [lib.rs](../../internal/irohp2p/rust/src/lib.rs), [tun_bypass.rs](../../internal/irohp2p/rust/src/tun_bypass.rs), `internal/transport/meshconn/` (becomes the link manager)
+- **Session protocol**: `internal/kongrpc/` (client side), [server_control_ws.go](../../internal/kongd/server_control_ws.go) and [peer_hub_events_routing.go](../../internal/kongd/peer_hub_events_routing.go) (server side and forwarding), `internal/kongproto/` (wire types and the method registry)
+- **Device side callers**: [manager.go](../../internal/client/gateway/manager.go) (`CallServerNode`), [controller.go](../../internal/ui/usage/controller.go) and every other repeating caller, [transport.go](../../internal/ui/remotedesktop/transport.go)
+- **Lifecycle**: [server_lifecycle.go](../../internal/kongd/server_lifecycle.go), [updater.go](../../internal/ui/shell/updater.go)
+- **Evidence**: [peer_link_stats.go](../../internal/kongd/peer_link_stats.go), [server_diagnostics.go](../../internal/kongd/server_diagnostics.go), [diagnostics.go](../../internal/ui/shell/diagnostics.go)
+- **Enforcement**: `internal/archlint`
+
+## 3. Architecture
+
+### 3.1 Four layers, one owner each
+
+| Layer | Owns | Never does |
+| :--- | :--- | :--- |
+| Identity and introduction | Who a device is (its device key) and how two devices learn and trust each other's keys | Carry session traffic |
+| Link | Exactly one connection per device pair; its paths, liveness, and reconnection | Know what a request or a feature is |
+| Session | Requests, subscriptions, media; deadlines, cancel, lanes, admission, retry | Dial, pick routes, or keep its own heartbeat |
+| Lifecycle and evidence | Hello, restart notice, resume, journals | Change behavior of the layers above |
+
+### 3.2 Identity and introduction
+
+- A device is identified by its device key (the Ed25519 key that is also its Iroh endpoint ID). Host IDs derived from a route, such as a tailnet name, are retired.
+- Introduction channels exchange signed device descriptors (key, name, kind, build, relay hint) and nothing else: the iCloud registry, QR or PIN pairing, LAN discovery, and tailnet membership. Trust policy is unchanged: same iCloud account is trusted automatically, everything else as it is today.
+- Tailscale introduces devices and is also one of the roads the link can take (3.4). It is never a second connection.
+
+### 3.3 Link
+
+- One QUIC connection per device pair, used for both directions and by every feature. If both sides dial at once, the lower device key keeps its connection.
+- One link owner per device: the server on a computer, the app on a phone. The desktop app never dials another device; it reaches other devices only through its own server.
+- The session layer is written against one `Link` interface (`OpenStream`, `AcceptStream`, `SendDatagram`, `State`). It has exactly three implementations, and each provides independent, flow-controlled, cancellable streams:
+
+| Link | Used for | A stream is |
+| :--- | :--- | :--- |
+| QUIC | Every device-to-device pair, phone included | A QUIC stream |
+| Local | The app and its own server | One Unix socket connection, authenticated by peer credentials as today |
+| SSH | Hosts reached by plain SSH | One SSH channel to the remote server's socket |
+
+- Link states: `Connecting`, `Up`, `Restarting`, `UpdateRequired`, `Down`. Every transition is journaled with its reason.
+- Liveness belongs to the link and nowhere else. A path with no traffic for 6 s is abandoned. A link with no live path for 10 s is `Down`. The session layer has no ping.
+- Reconnection never stops while the device is in the registry: retry after 0, 1, 2, 5, 15 s, then every 60 s with jitter. A network change, contact from that device, a push, or a registry update retries at once.
+
+### 3.4 Paths
+
+- A path is a road for the one link. There are three kinds: `direct` (a LAN or public address, IPv4 or IPv6), `tailnet` (the same connection carried across the Tailscale network), and `relay`. Paths are interchangeable; nothing above the link knows which one is in use.
+- Reach never shrinks: any pair that can connect today by LAN, public address, tailnet, or relay can connect after the cutover. A network where only Tailscale gets through uses the tailnet path.
+- Selection is by measurement. Cost of a path is `smoothed RTT x (1 + 8 x loss rate)` with loss measured over 10 s. The link moves to another path only when it has been at least 20% cheaper for 10 s, and at once when the current path dies. The move happens inside the connection, so nothing above it is interrupted. Implemented with Iroh's `PathSelector` and `path_events`.
+- The tailnet is used only as its own declared path: through the embedded Tailscale node, or through a socket bound to the Tailscale interface when the system's Tailscale is used. It joins the connection as an Iroh custom transport, so it is measured and selected exactly like the other paths.
+- The link never enters a tunnel by accident. Direct sockets bind to the physical interface on every platform (today only macOS does), and tailnet addresses (100.64.0.0/10, fd7a:115c:a1e0::/48) or local proxy addresses (198.18.0.0/15) are never direct candidates. That accident is what made one pair flip between two paths in the audit.
+- Relays are Iroh relays reached over HTTPS: the owner's deployed relays plus the public defaults.
+- A relay accelerates; it is not only a backup. The relay path stays open and measured beside the direct path, and it carries the traffic whenever its cost is lower, for example when the direct path works but loses packets. The link returns to the direct path when that becomes cheaper again. Iroh's default selector treats the relay as backup only, which is why a lossy direct line is never left today; Kong's selector replaces that default.
+
+### 3.5 Session: requests
+
+- One request is one stream. The first frame is a header: method, remaining time budget, lane, optional idempotency key, trace ID, caller device kind. The reply is one or more frames; closing the stream ends it.
+- Every request has a deadline. If the caller sets none, the method's default applies; there is no unlimited value. The budget travels with the request and shrinks at every hop. The caller fails locally at the deadline whatever the other side does.
+- Cancel is a stream reset. It reaches the handler as a cancelled context, through every hop.
+- Forwarding joins two streams. The local server pairs the app's stream with a link stream and passes bytes, budget, cancel, and flow control straight through. It holds no queue of its own.
+- Errors from the transport are a closed set: `deadline_exceeded`, `cancelled`, `link_lost`, `restarting`, `overloaded` (with `retry_after_ms`), `unsupported_by_peer`, `update_required`.
+- Long work is never a long request. Starting a turn returns once the turn is accepted; progress arrives on a subscription.
+
+### 3.6 Session: subscriptions
+
+- One subscription is one long-lived stream, declared as a topic plus a cursor.
+- Two kinds. A state topic (session list, presence, usage, host status) keeps only the latest value per key for a slow receiver. A log topic (turn items, terminal output) is ordered and resumes from its cursor out of the store; if the cursor is older than what is kept, the stream starts with a `reset` marker and a snapshot.
+- The set of subscriptions is state owned by the subscriber's link layer. When the link comes up, every declared subscription is reopened from its cursor. One that cannot be reopened is reported to its owner as `failed` with the reason and retried on the reconnect schedule. Nothing is lost silently.
+- A slow receiver slows only its own streams. No client is ever disconnected for being slow.
+
+### 3.7 Lanes
+
+| Lane | Carries | Concurrent per link | Default deadline |
+| :--- | :--- | :--- | :--- |
+| Interactive | Send message, approvals, start or stop a turn, input control | 64 | 10 s |
+| Normal | Lists, file info and previews, opening a session, git info | 32 | 15 s |
+| Background | Usage checks, sync, presence, prefetch, journal upload | 4, and at most 2 new per second | 15 s |
+| Bulk | File content, images, update bundles, port forwards | 4 | No total limit; fails after 15 s without progress |
+
+- Lanes map to stream priority, so a higher lane is always sent first.
+- Screen video and audio travel as datagrams on the same link, and the encoder adapts to the link's own measurements. The desktop app receives them from its server over the local link.
+
+### 3.8 Admission and retry
+
+- **Admission**: the caller's link layer checks the lane limits before opening a stream and answers `overloaded` at once when they are exceeded. The receiver enforces the same limits as a second defence.
+- **Sharing**: identical in-flight calls to the same device for a method marked `shared` use one stream and one answer.
+- **Breaker**: five failures in a row for one device and method stop further calls for 5 s, doubling up to 5 min; calls in that window fail locally. One trial call reopens it.
+- **Retry has one owner**: the link layer retries a request once, only for methods marked `idempotent` or carrying an idempotency key, only after `link_lost` or `restarting`, and only inside the original deadline. The receiver remembers idempotency keys for 10 min and returns the first result. Feature code never retries a failed call in a loop.
+- **Polling has one owner**: every repeating call runs on one shared scheduler that applies interval, jitter, backoff after failure, and pauses while the link is not `Up` or the surface is not visible. `internal/archlint` rejects gateway calls driven by a private timer or loop.
+- **Alarm**: an open breaker, or more than 100 rejected calls in a minute for one device and method, writes `flood_detected` with the calling feature.
+
+### 3.9 Lifecycle
+
+- **Hello**: the first exchange on a new link states protocol number, build, device kind, and the methods the device serves. A call to a method the other side does not serve fails locally with `unsupported_by_peer`. A different protocol number closes the link as `UpdateRequired`, shown on the device card; nothing else is attempted.
+- **Restart notice**: before a planned stop the device sends `going_away` with a reason (`restart`, `shutdown`, `suspend`) and when it expects to be back. It stops accepting requests, lets requests in flight finish for up to 3 s, then closes.
+- **Other side**: the link becomes `Restarting`. New requests wait, within their own deadline, instead of failing. Redial runs every 250 ms until the expected return, then on the normal schedule. Subscriptions resume from their cursors. The app shows "Updating", not an error.
+- **Updates restart only when idle**: no running turn, no screen viewer, no held control. "Restart now" overrides.
+- **Phone**: when iOS suspends the app the link closes with `going_away(suspend)`; a push or foreground return reopens it and subscriptions resume.
+
+### 3.10 Evidence
+
+- **Link journal**, always on, on every device: `up`, `down`, `path_changed`, `going_away`, `hello`, `update_required`, `flood_detected`, each with reason, path kind, RTT, and loss. Metadata only, bounded size.
+- **Request journal**: every failed request and every request slower than 2 s or half its deadline, with device, device kind, method, lane, duration, deadline, outcome, and path.
+- **Phone**: uploads its journals to each paired computer on the background lane whenever a link is up.
+- **Reading it**: `mesh.links.stats` (live) and `mesh.links.journal` (history) on every device; `kong mesh doctor` prints the whole mesh from any computer: every pair with state, path, delay, loss, drops, hung requests, and floods. Device cards show state, path, delay, and loss.
+
+## 4. Method Registry
+
+Every RPC method is declared once, in one table, with: lane, default deadline, `idempotent`, `shared`, and whether it is a request or a subscription topic. Admission, deadlines, retry, sharing, and the hello method list are all read from this table. A method without an entry does not compile.
+
+## 5. Intention Groups
+
+All groups land on one branch as separate commits. Nothing ships until every group passes Group 7. No release contains both the old and the new protocol.
+
+1. **[Preparatory Refactor: Declare every method in one registry]**
+   - **Scope**: Replace per-call registration arguments with a registry entry per method (lane, deadline, `idempotent`, `shared`, kind).
+   - **Invariant**: Metadata only; runtime behavior and existing tests are unchanged.
+2. **[Link Layer: One connection per device pair]**
+   - **Scope**: `Link` interface with QUIC, Local, and SSH implementations; link manager with states, liveness, reconnection, and simultaneous-dial resolution; path selector, the tailnet path, excluded address ranges, and physical-interface binding on all platforms. Deletes the multi-route connector, its dial plan, stagger, rescue thresholds, LAN cooldown, and the P2P connection pool.
+   - **Invariant**: At any moment there is at most one connection between two devices; killing the active path moves traffic to another path within 6 s without a link state change; with direct paths blocked and only Tailscale reachable, the link comes up on the tailnet path; with a direct path at 13% loss beside a clean relay, traffic moves to the relay path and returns when the direct path recovers.
+3. **[Session Protocol: Streams for requests, subscriptions, and media]**
+   - **Scope**: Stream-per-request with header, budget, cancel, and lanes; subscription streams with cursors and the two topic kinds; forwarding by joining streams; media datagrams over the device's link. Deletes the WebSocket control channel between devices and inside QUIC, its keepalive loops, the outbound event queue and its overflow disconnect, and best-effort re-subscription.
+   - **Invariant**: No request outlives its deadline on the caller; a cancelled request's handler observes cancellation; a stalled receiver on one stream does not delay any other stream.
+4. **[Admission and Retry: One owner for limits, retries, and polling]**
+   - **Scope**: Lane limits, sharing, breaker, idempotency keys, the single retry rule, the shared polling scheduler, the `flood_detected` alarm, and the archlint check. Deletes every private retry loop and polling timer in feature code.
+   - **Invariant**: A caller that issues 10,000 background calls per second produces at most 2 streams per second per device and one `flood_detected` record, while interactive latency stays within its target.
+5. **[Lifecycle: Hello, restart notice, resume]**
+   - **Scope**: Hello with protocol, build, kind, and method list; `going_away` and drain; `Restarting` behavior on the other side; update-when-idle for the server; phone suspend and resume. Deletes the API revision constants and wire-level `method_not_found` handling for missing peer features.
+   - **Invariant**: A planned restart loses no subscription event and fails no idempotent request; a method the peer lacks never reaches the wire.
+6. **[Evidence: Journals, whole-mesh view, device card states]**
+   - **Scope**: Link and request journals, phone upload, `mesh.links.journal`, `kong mesh doctor`, device card state, path, delay, and loss. Deletes the split outbound and return route rows and the false small-MTU warning for the Tailscale adapter. Locale keys are kept in sync in `locales/en.json` and `locales/zh-Hans.json`.
+   - **Invariant**: Any stall longer than 2 s on any device, phone included, can be attributed to a device pair, a path, and a method from a computer without touching the other device.
+7. **[Verification Gate: Mesh test under bad conditions]**
+   - **Scope**: An automated mesh of in-process devices with injected delay, loss, path death, a Tailscale-only network, a lossy direct path beside a clean relay, link death, restart, and a flooding caller, run by the release script.
+   - **Invariant**: Every row of section 7 passes; a failing row blocks the release.
+
+## 6. Removed
+
+| Removed | Replaced by |
+| :--- | :--- |
+| Separate LAN and Tailscale connections, each with its own protocol | `direct` and `tailnet` paths of the one QUIC link |
+| The `kong relay serve` stream forwarding and its `relay` route, which no device uses (its push forwarding stays) | The deployed Iroh relays, as the `relay` path |
+| Per-direction and per-feature connections; remote desktop's own dialing | One link per pair, owned by the server or the phone app |
+| Fixed route order, 250 ms stagger, RTT rescue thresholds, LAN cooldown | Measured path cost |
+| WebSocket control channel and 15 s keepalive loops | Streams; liveness in the link |
+| 512 frame / 8 MiB outbound queue and slow-client disconnect | Per-stream flow control and state topics |
+| Park offline after five dials | Reconnection that never stops |
+| API revision check and `method_not_found` at runtime | Hello with method list |
+| Feature-level retry loops and polling timers | One retry rule, one scheduler |
+| Tailnet-derived host IDs | Device keys |
+
+## 7. Hard Invariants and Acceptance
+
+| Measure | 2026-12-08 | Required |
+| :--- | :--- | :--- |
+| Connections between two devices | One per direction, route, and feature | 1 |
+| Pairs that can connect | Whichever separate route works | Every pair reachable today stays reachable, Tailscale-only networks included |
+| Direct path at 13% loss beside a clean relay | Stays on the direct path; the relay is backup only | Traffic is on the relay within 20 s and returns when the direct path recovers |
+| Requests alive past their deadline | 205 in a week on one Mac, worst 23 min | 0 |
+| Calls one feature can put on the wire | 1,389 per second | Lane limit; `flood_detected` within 60 s |
+| Dead path noticed | 20 to 45 s | 6 s, link `Down` at 10 s |
+| Planned restart | All links cut, requests stranded | Other devices resume within 5 s of return; no lost subscription event |
+| Interactive round trip during a 1 GiB transfer plus a background flood | Queues behind both | At most 1.5 x path RTT + 50 ms at p95 |
+| Path switches on a steady network | 3 in 200 s on one pair | At most 1 per minute |
+| Explaining a stall | Manual log reading per device; phone unreadable | One command, every device |
+
+- **Zero work at rest**: with every link `Up` and no activity, the only traffic is path keepalive. A device that is not in the registry is never dialed.
+- **Nothing waits on iCloud**: it introduces devices; no link or request depends on it being reachable.
+- **No network call on the UI thread**: the client API is asynchronous and context-bound.
+
+## 8. Cutover
+
+1. The release is pushed to every device over the existing links while all devices still run the old version.
+2. Each device restarts into the new version. From that moment it speaks only the new protocol.
+3. A device that missed the push shows `UpdateRequired` on the others and updates through its own updater, which uses HTTPS and does not depend on the mesh.
+4. Rollback is the previous release on every device, pushed the same way. The two protocols never run side by side.
+
+## 9. Non-Goals
+
+- Trust policy: who may pair, and what a paired device may do, is unchanged.
+- Agent turns surviving a server restart belongs to `internal/agentsvc`.
+- App freezes, memory pressure, and low disk space are separate work; this spec only guarantees that the network does not cause them and is not blamed for them.
+- No routing through a third device. Every pair links directly or through a relay.
+- No changes to the Apple Screen Sharing protocol; its connections become bulk streams and datagrams on the link.
+- **Diff hygiene**: no unrelated renames or formatting; pure refactors stay separate from behavior changes.
+
+## 10. Decisions
+
+Taken:
+
+- QUIC is the only device-to-device transport. A second protocol stack is what made a pair have many connections.
+- Tailscale is a road, not a second connection. Some networks only get through on Tailscale, so it stays as a path of the one link. What is removed is the separate Tailscale connection with its own protocol, and the accidental use of tailnet addresses as direct paths.
+- The relay accelerates. It is chosen by measurement whenever it is the better road, not only when the direct road fails.
+- The server owns the link on a computer, media included, so control and video share one congestion view and one path choice.
+- Single cutover. A compatibility mode would keep both stacks alive, which is the problem being removed.
+
+Needs the owner:
+
+- **Relay placement**: two owned relays are deployed today. Whether they give the one pair with 13% loss a better road than its direct line is measured on the real devices before release. If they do not, a relay on a better cross-border line is the only remedy; the selector cannot choose a road that does not exist.
+- **Dependency**: Iroh's path selector and custom transports (used for the tailnet path) are behind its `unstable-custom-transports` feature in 1.5. The Iroh version is pinned and upgraded deliberately. The tailnet path is built and proven first in Group 2, because the design depends on it.
+
+## Execution and Review Contract
+
+- Implement the Intention Groups in order and verify each group's invariant before the next. One commit per group.
+- A required change outside these groups, or to a shared contract not named here, becomes a new Intention Group. It is not folded into an existing one.
+- Each group deletes what it replaces in the same commit, including fields, RPCs, locale keys, and retired tests.
