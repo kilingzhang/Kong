@@ -89,20 +89,19 @@ type MeshPeersReconcileInput struct {
 // MeshLinkStats reports the live path, latency, and counters of the one link
 // to a peer.
 type MeshLinkStats struct {
-	Connected       bool   `json:"connected"`
-	Transport       string `json:"transport,omitempty"`
-	PathKind        string `json:"path_kind,omitempty"`
-	RelayNode       string `json:"relay_node,omitempty"`
-	RemoteAddr      string `json:"remote_addr,omitempty"`
-	RTTMs           int    `json:"rtt_ms,omitempty"`
-	LossPermille    int64  `json:"loss_permille,omitempty"`
-	TxBytes         uint64 `json:"tx_bytes,omitempty"`
-	RxBytes         uint64 `json:"rx_bytes,omitempty"`
-	ConnectedAtMs   int64  `json:"connected_at_ms,omitempty"`
-	CurrentMTU      int64  `json:"current_mtu,omitempty"`
-	SentPackets     uint64 `json:"sent_packets,omitempty"`
-	LostPackets     uint64 `json:"lost_packets,omitempty"`
-	BandwidthEstBps uint64 `json:"bandwidth_est_bps,omitempty"`
+	Connected     bool   `json:"connected"`
+	Transport     string `json:"transport,omitempty"`
+	PathKind      string `json:"path_kind,omitempty"`
+	RelayNode     string `json:"relay_node,omitempty"`
+	RemoteAddr    string `json:"remote_addr,omitempty"`
+	RTTMs         int    `json:"rtt_ms,omitempty"`
+	LossPermille  int64  `json:"loss_permille,omitempty"`
+	TxBytes       uint64 `json:"tx_bytes,omitempty"`
+	RxBytes       uint64 `json:"rx_bytes,omitempty"`
+	ConnectedAtMs int64  `json:"connected_at_ms,omitempty"`
+	CurrentMTU    int64  `json:"current_mtu,omitempty"`
+	SentPackets   uint64 `json:"sent_packets,omitempty"`
+	LostPackets   uint64 `json:"lost_packets,omitempty"`
 }
 
 // MeshPeerLinkStats summarizes the link to one peer.

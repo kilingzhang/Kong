@@ -255,7 +255,6 @@ final class NativeIrohConn: Conn, @unchecked Sendable {
             udpBytesTx: 0,
             udpBytesRx: 0,
             currentMTU: Int64(conn.maxDatagramSize() ?? 0),
-            bandwidthEstimate: 0,
             blackHolesDetected: 0
         )
     }

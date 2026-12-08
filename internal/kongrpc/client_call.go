@@ -109,7 +109,14 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 	spec := methodSpec(method)
 	o := callOptions{forwarded: true, omitIndex: omitIndex, idempotencyKey: idempotencyKey}
 	started, deadline := time.Now(), requestDeadline(ctx, spec)
-	defer func() { c.observeRequest("", spec, started, deadline, err) }()
+	// An answered request ends when the caller has read and closed the
+	// reply, so a reply that arrives slowly counts toward its time.
+	answered := false
+	defer func() {
+		if !answered {
+			c.observeRequest("", spec, started, deadline, err)
+		}
+	}()
 	if !c.peerServes("", method) {
 		return ForwardedReply{}, kongproto.ErrUnsupportedByPeer(method)
 	}
@@ -125,7 +132,12 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 		}
 		resp, err := c.sessionHTTP().Do(req)
 		if err == nil {
-			release := func() { cancel(); done(nil) }
+			answered = true
+			release := func() {
+				cancel()
+				done(nil)
+				c.observeRequest("", spec, started, deadline, nil)
+			}
 			return ForwardedReply{Status: resp.StatusCode, Body: &cancelOnClose{ReadCloser: resp.Body, cancel: release}}, nil
 		}
 		err = transportError(req.Context(), err)

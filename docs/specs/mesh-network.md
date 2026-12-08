@@ -74,6 +74,8 @@ Root cause in one sentence: Kong has routes but no link, and a message pipe but 
 - The link never enters a tunnel by accident. Direct sockets bind to the physical interface on every platform (today only macOS does), and tailnet addresses (100.64.0.0/10, fd7a:115c:a1e0::/48) or local proxy addresses (198.18.0.0/15) are never direct candidates. That accident is what made one pair flip between two paths in the audit.
 - Relays are Iroh relays reached over HTTPS: the owner's deployed relays plus the public defaults.
 - A relay accelerates; it is not only a backup. The relay path stays open and measured beside the direct path, and it carries the traffic whenever its cost is lower, for example when the direct path works but loses packets. The link returns to the direct path when that becomes cheaper again. Iroh's default selector treats the relay as backup only, which is why a lossy direct line is never left today; Kong's selector replaces that default.
+- Every working direct path stays open and measured too, so two devices on one LAN find the LAN path beside the public one and move to it. Iroh closed every direct path but the selected one within a second (Kong patch 7 to iroh), so such a pair talked through its router's public address.
+- Congestion control is Cubic. The link is quiet most of the time, and noq's BBRv3 took the once-a-second path probes of a quiet link as its capacity, so it paced the first requests after a pause, or several sent together, at a few kbit/s.
 
 ### 3.5 Session: requests
 
@@ -200,6 +202,8 @@ All groups land on one branch as separate commits. Nothing ships until every gro
 | Planned restart | All links cut, requests stranded | Other devices resume within 5 s of return; no lost subscription event |
 | Interactive round trip during a 1 GiB transfer plus a background flood | Queues behind both | At most 1.5 x path RTT + 50 ms at p95 |
 | Path switches on a steady network | 3 in 200 s on one pair | At most 1 per minute |
+| 16 small requests sent together, on a quiet link or a busy one | 10 to 37 round trips | At most 4 round trips |
+| Two devices on one LAN | Talk through the router's public address | On the LAN path within 20 s |
 | Explaining a stall | Manual log reading per device; phone unreadable | One command, every device |
 
 - **Zero work at rest**: with every link `Up` and no activity, the only traffic is path keepalive. A device that is not in the registry is never dialed.

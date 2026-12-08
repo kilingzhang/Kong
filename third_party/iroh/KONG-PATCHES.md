@@ -45,6 +45,17 @@ deliberately: copy the new release over `src/`, then reapply these patches.
    switching from one connection's counters to the other's read as packets
    received on a dead path and kept it selected until iroh abandoned it.
 
+7. **Every open direct path stays open** (`apply_selected_path` in
+   `src/socket/remote_map/remote_state.rs`). Upstream kept one IP path per
+   connection and closed the others as soon as a path was selected, so a
+   second direct path, such as the LAN beside a public address, was closed
+   within a second of opening, before Kong's selector (which moves only after
+   a path has been cheaper for 10 s) could choose it. Two Macs on one LAN
+   talked through their router's public address because of it. A path that
+   stops answering is still abandoned by its own idle timeout. With more paths
+   open, Kong raises the connection's path limit from iroh's 8 to 16
+   (`max_concurrent_multipath_paths` in `internal/irohp2p/rust/src/lib.rs`).
+
 Public additions: `iroh::endpoint::set_ip_socket_configurator`,
 `iroh::endpoint::set_ip_send_filter`, `iroh::endpoint::SendVerdict`,
 `iroh::endpoint::is_excluded_direct_ip` and `PathSelectionData::path_key`.

@@ -214,7 +214,6 @@ func linkStats(l meshconn.Link) kongrpc.MeshLinkStats {
 		out.CurrentMTU = st.CurrentMTU
 		out.SentPackets = st.SentPackets
 		out.LostPackets = st.LostPackets
-		out.BandwidthEstBps = st.BandwidthEstimate
 	}
 	return out
 }

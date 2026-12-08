@@ -71,8 +71,12 @@ row "8  Interactive p95 <= 1.5 x RTT + 50 ms under bulk and flood" \
   "./internal/transport/meshconn TestLinkInteractiveDuringBulkAndFlood"
 row "9  At most 1 path switch a minute on a steady network" \
   "./internal/transport/meshconn TestLinkSteadyNetworkKeepsItsPath"
-row "10 One command explains a stall" \
-  "./internal/kongrpc TestOnRequestRecordsStallsOnly" \
+row "10 16 requests sent together: at most 4 round trips" \
+  "./internal/transport/meshconn TestLinkRequestsSentTogether"
+row "11 Two devices on one LAN: on the LAN path within 20 s" \
+  "./internal/transport/meshconn TestLinkMovesToTheLANPath"
+row "12 One command explains a stall" \
+  "./internal/kongrpc TestOnRequestRecordsStallsOnly TestForwardRecordsSlowReplyBody" \
   "./internal/kongd TestMeshJournalHoldsTheEvidence" \
   "./internal/client/gateway TestPhoneUploadsItsJournal" \
   "./internal/servercli TestMeshDoctorAttributesAStall"

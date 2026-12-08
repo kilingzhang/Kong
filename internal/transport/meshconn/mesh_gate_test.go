@@ -3,8 +3,10 @@ package meshconn
 import (
 	"context"
 	"io"
+	"net/netip"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -202,6 +204,146 @@ func TestLinkInteractiveDuringBulkAndFlood(t *testing.T) {
 	}
 	if got > limit {
 		t.Fatalf("interactive p95 %v under a transfer and a flood, want at most %v", got, limit)
+	}
+}
+
+// TestLinkRequestsSentTogether: 16 small requests sent together finish
+// within 4 of the path's round trips, on a link in use and on one that has
+// been quiet for 20 s.
+func TestLinkRequestsSentTogether(t *testing.T) {
+	gateOnly(t)
+	setFaults(t, irohp2p.FaultRule{Road: "direct", DelayMs: 20})
+	t.Cleanup(func() { setFaults(t) })
+	a := newTestDevice(t)
+	b := newTestDevice(t, func(c *ManagerConfig) {
+		c.OnStream = func(_ Link, s Stream) {
+			defer s.Close()
+			// A request is the reply's size in 4 bytes, then a body.
+			head := make([]byte, 4)
+			if _, err := io.ReadFull(s, head); err != nil {
+				return
+			}
+			_, _ = io.ReadAll(s)
+			n := int(head[0])<<24 | int(head[1])<<16 | int(head[2])<<8 | int(head[3])
+			_, _ = s.Write(make([]byte, n))
+		}
+	})
+	a.mgr.SetDevices([]Device{b.device(true, false)})
+	b.mgr.SetDevices([]Device{a.device(true, false)})
+	la := a.mgr.Link(b.info.EndpointID)
+	waitUp(t, la, 15*time.Second)
+	waitOneConnection(t, la, b.mgr.Link(a.info.EndpointID), 5*time.Second)
+
+	exchange := func(reqSize, replySize int) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		s, err := la.OpenStream(ctx, kongproto.LaneNormal)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		msg := make([]byte, reqSize)
+		msg[0], msg[1], msg[2], msg[3] = byte(replySize>>24), byte(replySize>>16), byte(replySize>>8), byte(replySize)
+		if _, err := s.Write(msg); err != nil {
+			return err
+		}
+		_ = s.CloseWrite()
+		got, err := io.ReadAll(s)
+		if err != nil {
+			return err
+		}
+		if len(got) != replySize {
+			return io.ErrUnexpectedEOF
+		}
+		return nil
+	}
+	var rtts []time.Duration
+	for range 10 {
+		start := time.Now()
+		if err := exchange(64, 64); err != nil {
+			t.Fatalf("round trip: %v", err)
+		}
+		rtts = append(rtts, time.Since(start))
+		time.Sleep(100 * time.Millisecond)
+	}
+	slices.Sort(rtts)
+	pathRTT := rtts[len(rtts)/2]
+	together := func() time.Duration {
+		var wg sync.WaitGroup
+		start := time.Now()
+		for range 16 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := exchange(1500, 300); err != nil {
+					t.Errorf("request sent together: %v", err)
+				}
+			}()
+		}
+		wg.Wait()
+		return time.Since(start)
+	}
+	limit := 4 * pathRTT
+	busy := together()
+	time.Sleep(20 * time.Second)
+	quiet := together()
+	t.Logf("path round trip %v; 16 requests together: %v in use, %v after 20 s quiet (limit %v)", pathRTT, busy, quiet, limit)
+	if busy > limit || quiet > limit {
+		t.Fatalf("16 requests sent together took %v in use and %v after a quiet spell, want at most %v", busy, quiet, limit)
+	}
+}
+
+// TestLinkMovesToTheLANPath: a link on a public address moves to the faster
+// LAN path within 20 s of learning it. This machine's own LAN address stands
+// in for the LAN, and the loopback address, 30 ms slower each way, for the
+// router's public address.
+func TestLinkMovesToTheLANPath(t *testing.T) {
+	gateOnly(t)
+	setFaults(t, irohp2p.FaultRule{Road: "direct", IP: "127.0.0.1", DelayMs: 30})
+	t.Cleanup(func() { setFaults(t) })
+	a, b := newTestDevice(t), newTestDevice(t)
+	withLAN := func(d *testDevice) Device {
+		dev := d.device(true, false)
+		for _, addr := range d.info.DirectAddrs {
+			ap, err := netip.ParseAddrPort(addr)
+			if err == nil && ap.Addr().Is4() && ap.Addr().IsPrivate() {
+				dev.DirectAddrs = append(dev.DirectAddrs, addr)
+				return dev
+			}
+		}
+		t.Skipf("no LAN address among %v", d.info.DirectAddrs)
+		return dev
+	}
+	lanA, lanB := withLAN(a), withLAN(b)
+	a.mgr.SetDevices([]Device{b.device(true, false)})
+	b.mgr.SetDevices([]Device{a.device(true, false)})
+	la := a.mgr.Link(b.info.EndpointID)
+	waitUp(t, la, 15*time.Second)
+	waitOneConnection(t, la, b.mgr.Link(a.info.EndpointID), 5*time.Second)
+	onLAN := func() bool {
+		info, ok := LinkPath(la)
+		return ok && info.PathKind == "direct" && !strings.HasPrefix(info.SelectedAddr, "127.")
+	}
+	if onLAN() {
+		t.Fatalf("link on the LAN before it knew the address: %s", describePaths(la))
+	}
+
+	a.mgr.SetDevices([]Device{lanB})
+	b.mgr.SetDevices([]Device{lanA})
+	start := time.Now()
+	for !onLAN() && time.Since(start) < 25*time.Second {
+		echo(t, la, "probe")
+		time.Sleep(250 * time.Millisecond)
+	}
+	took := time.Since(start)
+	t.Logf("%v after learning the LAN address: %s", took, describePaths(la))
+	if !onLAN() || took > 20*time.Second {
+		t.Fatalf("link not on the LAN path %v after learning it: %s", took, describePaths(la))
+	}
+	// It stays there.
+	time.Sleep(5 * time.Second)
+	if !onLAN() {
+		t.Fatalf("link left the LAN path: %s", describePaths(la))
 	}
 }
 

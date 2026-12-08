@@ -667,17 +667,16 @@ func (g *Manager) ActiveIngressLinkStats() (kongrpc.MeshLinkStats, bool) {
 	}
 	ls := cli.LinkStats()
 	out := kongrpc.MeshLinkStats{
-		Connected:       true,
-		Transport:       ls.Transport,
-		PathKind:        ls.PathKind,
-		RTTMs:           ls.RTTMs,
-		TxBytes:         ls.TxBytes,
-		RxBytes:         ls.RxBytes,
-		ConnectedAtMs:   ls.ConnectedAtMs,
-		CurrentMTU:      ls.CurrentMTU,
-		SentPackets:     ls.SentPackets,
-		LostPackets:     ls.LostPackets,
-		BandwidthEstBps: ls.BandwidthEstBps,
+		Connected:     true,
+		Transport:     ls.Transport,
+		PathKind:      ls.PathKind,
+		RTTMs:         ls.RTTMs,
+		TxBytes:       ls.TxBytes,
+		RxBytes:       ls.RxBytes,
+		ConnectedAtMs: ls.ConnectedAtMs,
+		CurrentMTU:    ls.CurrentMTU,
+		SentPackets:   ls.SentPackets,
+		LostPackets:   ls.LostPackets,
 	}
 	if ls.PathKind == "relay" {
 		out.RelayNode = ls.RelayURL

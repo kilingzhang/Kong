@@ -1,8 +1,8 @@
 //! Fault injection for Kong's in-process mesh tests: loss, blocking and delay
-//! per road and destination port. Nothing is installed until a test sets
+//! per road and destination address. Nothing is installed until a test sets
 //! rules; production never does.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -16,6 +16,8 @@ pub(crate) enum Road {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Rule {
     pub road: Road,
+    /// Destination IP the rule applies to; None applies to every IP.
+    pub ip: Option<IpAddr>,
     /// Destination port the rule applies to; 0 applies to every port.
     pub port: u16,
     pub loss_permille: u32,
@@ -57,7 +59,9 @@ pub(crate) fn judge(road: Road, dst: SocketAddr) -> Verdict {
     let rules = RULES.read().unwrap();
     let Some(rule) = rules
         .iter()
-        .find(|r| r.road == road && (r.port == 0 || r.port == dst.port()))
+        .find(|r| {
+            r.road == road && r.ip.is_none_or(|ip| ip == dst.ip()) && (r.port == 0 || r.port == dst.port())
+        })
     else {
         return Verdict::Pass;
     };
@@ -91,12 +95,16 @@ mod tests {
     #[test]
     fn loss_rate_is_exact_and_blocking_drops_all() {
         let dst: SocketAddr = "127.0.0.1:5000".parse().unwrap();
-        set(vec![Rule { road: Road::Tailnet, port: 5000, loss_permille: 130, blocked: false, delay: Duration::ZERO }]);
+        set(vec![Rule { road: Road::Tailnet, ip: None, port: 5000, loss_permille: 130, blocked: false, delay: Duration::ZERO }]);
         let dropped = (0..1000).filter(|_| judge(Road::Tailnet, dst) == Verdict::Drop).count();
         assert_eq!(dropped, 130);
         assert_eq!(judge(Road::Tailnet, "127.0.0.1:5001".parse().unwrap()), Verdict::Pass);
-        set(vec![Rule { road: Road::Tailnet, port: 0, loss_permille: 0, blocked: true, delay: Duration::ZERO }]);
+        set(vec![Rule { road: Road::Tailnet, ip: None, port: 0, loss_permille: 0, blocked: true, delay: Duration::ZERO }]);
         assert_eq!(judge(Road::Tailnet, dst), Verdict::Drop);
+        let ip = Some("127.0.0.2".parse().unwrap());
+        set(vec![Rule { road: Road::Tailnet, ip, port: 0, loss_permille: 0, blocked: true, delay: Duration::ZERO }]);
+        assert_eq!(judge(Road::Tailnet, dst), Verdict::Pass);
+        assert_eq!(judge(Road::Tailnet, "127.0.0.2:5000".parse().unwrap()), Verdict::Drop);
         set(Vec::new());
         assert_eq!(judge(Road::Tailnet, dst), Verdict::Pass);
         assert!(!active(Road::Tailnet));

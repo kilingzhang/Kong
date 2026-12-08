@@ -22,7 +22,7 @@ use iroh::{
     SecretKey, TransportAddr, Watcher,
 };
 use mygo::*;
-use noq_proto::congestion::Bbr3Config;
+use noq_proto::congestion::CubicConfig;
 use noq_proto::MtuDiscoveryConfig;
 use path_select::KongPathSelector;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -293,8 +293,13 @@ impl Faults for NativeFaults {
                 "tailnet" => faults::Road::Tailnet,
                 other => return Err(Error::other(format!("unknown road {other:?}"))),
             };
+            let ip = match r.ip.as_str() {
+                "" => None,
+                ip => Some(ip.parse().map_err(|_| Error::other(format!("bad IP {ip:?}")))?),
+            };
             out.push(faults::Rule {
                 road,
+                ip,
                 port: u16::try_from(r.port).map_err(|_| Error::other("port out of range"))?,
                 loss_permille: r.loss_permille.clamp(0, 1000) as u32,
                 blocked: r.blocked,
@@ -527,8 +532,13 @@ impl Endpoint for NativeEndpoint {
             }
 
             // Tune QUIC for real-time desktop media + high-BDP mesh transfers + mobile/CN NATs:
-            // - BBRv3 prevents single datagram losses on high-RTT links from
-            //   collapsing cwnd (unlike default loss-based Cubic).
+            // - Cubic congestion control. noq's BBRv3 counted the once-a-second
+            //   path probes of a quiet link as its capacity, so its pacing rate
+            //   fell to a few kbit/s and the first requests after a pause, or
+            //   several sent together, took many round trips. Measured over a
+            //   40 ms line, Cubic answers 16 requests sent together in about
+            //   2 round trips where BBRv3 took 10 to 37, and it is no worse on
+            //   a line losing 10% of its packets.
             // - Adaptive RFC 8899 DPLPMTUD starts safely at 1200B and binary-searches
             //   up to the local NIC ceiling (<=1452B) with 16B precision and 20s black-hole
             //   recovery so LAN 1500B, IPoE 1454B, PPPoE 1492B, and VPN/cellular 1280B
@@ -536,6 +546,9 @@ impl Endpoint for NativeEndpoint {
             // - Liveness belongs to the link: every path is probed each second, a
             //   silent path is abandoned after 6 s, and the link is down after 10 s
             //   without a live path. Nothing above the link keeps a heartbeat.
+            // - Up to 16 paths per connection: every relay, the tailnet and every
+            //   working direct address stay open and measured (iroh's default of 8
+            //   assumed all but one direct path were closed).
             // - 4 MiB datagram send/recv buffers prevent 150 KB+ HEVC / 4:4:4 IDR
             //   keyframes from overflowing and dropping packets inside QUIC.
             // - 8 MiB stream_receive_window / 32 MiB send_window sustain full wire
@@ -543,7 +556,8 @@ impl Endpoint for NativeEndpoint {
             let local_mtu = tun_bypass::detect_local_ipv4_mtu();
             let mtu_discovery = build_adaptive_mtu_discovery_config(local_mtu);
             let transport_cfg = QuicTransportConfig::builder()
-                .congestion_controller_factory(Arc::new(Bbr3Config::default()))
+                .congestion_controller_factory(Arc::new(CubicConfig::default()))
+                .max_concurrent_multipath_paths(16)
                 .initial_mtu(tun_bypass::QUIC_MIN_MTU)
                 .min_mtu(tun_bypass::QUIC_MIN_MTU)
                 .mtu_discovery_config(Some(mtu_discovery))
@@ -748,12 +762,10 @@ impl Conn for NativeConn {
         let info = self.info()?;
         let cs = self.conn.stats();
         let mut current_mtu: i64 = 0;
-        let mut bw_estimate: u64 = 0;
         let mut black_holes: u64 = 0;
         if let Some(sel) = self.conn.paths().iter().find(|p| p.is_selected()) {
             let ps = sel.stats();
             current_mtu = ps.current_mtu as i64;
-            bw_estimate = ps.bandwidth_estimate.unwrap_or(0);
             black_holes = ps.black_holes_detected;
         }
         Ok(ConnStats {
@@ -768,7 +780,6 @@ impl Conn for NativeConn {
             udp_bytes_tx: cs.udp_tx.bytes,
             udp_bytes_rx: cs.udp_rx.bytes,
             current_mtu,
-            bandwidth_estimate: bw_estimate,
             black_holes_detected: black_holes,
         })
     }

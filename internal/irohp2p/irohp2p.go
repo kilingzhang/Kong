@@ -121,7 +121,6 @@ type ConnStats struct {
 	UDPBytesTx         uint64
 	UDPBytesRx         uint64
 	CurrentMTU         int64
-	BandwidthEstimate  uint64 // bits/sec from BBRv3 when available, else 0
 	BlackHolesDetected uint64
 }
 
@@ -167,6 +166,7 @@ type Conn interface {
 // only; production never sets one.
 type FaultRule struct {
 	Road         string // "direct" or "tailnet"
+	IP           string // destination IP the rule applies to; "" for every IP
 	Port         int    // destination port the rule applies to; 0 for every port
 	LossPermille int    // packets dropped per thousand, spread evenly
 	Blocked      bool   // drop every packet

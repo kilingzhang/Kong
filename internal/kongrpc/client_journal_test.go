@@ -2,6 +2,8 @@ package kongrpc
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -78,5 +80,45 @@ func TestOnRequestRecordsStallsOnly(t *testing.T) {
 	}
 	if e := (RequestRecord{Method: "m"}).Entry("device-key"); e.Device != "device-key" {
 		t.Fatalf("a request to the server names the device: %+v", e)
+	}
+}
+
+// TestForwardRecordsSlowReplyBody checks that a forwarded request is timed
+// until its reply has been read: a reply whose headers come at once but whose
+// body takes most of the deadline is journaled as slow.
+func TestForwardRecordsSlowReplyBody(t *testing.T) {
+	var mu sync.Mutex
+	var got []RequestRecord
+	c := newGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		time.Sleep(600 * time.Millisecond)
+		_, _ = w.Write([]byte(`{}`))
+	}), ClientOptions{OnRequest: func(r RequestRecord) {
+		mu.Lock()
+		got = append(got, r)
+		mu.Unlock()
+	}})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	reply, err := c.Forward(ctx, guardSharedMethod, []byte(`{}`), false, "")
+	if err != nil {
+		t.Fatalf("forward: %v", err)
+	}
+	mu.Lock()
+	early := len(got)
+	mu.Unlock()
+	if early != 0 {
+		t.Fatal("recorded before the reply was read")
+	}
+	if _, err := io.ReadAll(reply.Body); err != nil {
+		t.Fatalf("read reply: %v", err)
+	}
+	_ = reply.Body.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0].Outcome != "ok" || got[0].Took < 500*time.Millisecond {
+		t.Fatalf("slow reply recorded as %+v", got)
 	}
 }
