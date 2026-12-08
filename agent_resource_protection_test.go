@@ -46,8 +46,8 @@ func TestSessionResourceComposerAndTimeline(t *testing.T) {
 
 func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	local, localClient, localBoot, _ := startIsolatedTestKongdWithShell(t, nil, nil)
-	owner, ownerClient, _, _ := startIsolatedTestKongdWithShell(t, []string{"tcp://127.0.0.1:0"}, nil)
+	local, localClient, localBoot, _ := startIsolatedTestKongdWithShell(t, nil)
+	owner, ownerClient, _, _ := startIsolatedTestKongdWithShell(t, nil)
 
 	type callRecord struct {
 		host, method, sessionID string

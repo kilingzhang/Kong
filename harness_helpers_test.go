@@ -423,60 +423,76 @@ func waitUntil(t *testing.T, timeout time.Duration, cond func() bool) {
 	t.Fatal("condition not met before timeout")
 }
 
-// peerTestKongdNodes pairs remoteCli into localCli's PeerHub over loopback TCP
-// and waits until localCli's mesh.nodes.list reports peerID online.
+// peerTestKongdNodes pairs two linked test servers (see
+// startIsolatedTestKongdWithShell) the way paired devices hold each other:
+// each is saved in the other's registry, reached on its device key, with a
+// token the other minted. It waits until localCli's mesh.nodes.list reports
+// peerID online.
 func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongrpc.Client, peerID, label string) (kongproto.HostRecord, kongproto.ServerStatus) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	tok, _, err := remoteCli.MintPairedClient(ctx, "Mesh Peer "+peerID)
-	if err != nil {
-		t.Fatalf("MintPairedClient(%s): %v", peerID, err)
-	}
-	st, err := remoteCli.GetStatus(ctx)
-	if err != nil {
-		t.Fatalf("GetStatus(%s): %v", peerID, err)
-	}
-	var tcpEP string
-	for _, ln := range st.Listeners {
-		if strings.HasPrefix(ln.Endpoint, "tcp://") {
-			tcpEP = ln.Endpoint
-			break
+	localSt, remoteSt := linkedTestStatus(t, ctx, localCli), linkedTestStatus(t, ctx, remoteCli)
+	save := func(on, mintOn *kongrpc.Client, id, label string, st kongproto.ServerStatus) kongproto.HostRecord {
+		tok, _, err := mintOn.MintPairedClient(ctx, "Mesh Peer "+label)
+		if err != nil {
+			t.Fatalf("MintPairedClient(%s): %v", label, err)
 		}
+		card := *st.NodeCard
+		out, err := on.PutHost(ctx, kongproto.HostRecord{
+			ID:        id,
+			HostID:    st.HostID,
+			Label:     label,
+			Endpoints: []string{kongproto.FormatIrohP2PEndpoint(card.DeviceKey())},
+			Token:     tok,
+			Card:      &card,
+		})
+		if err != nil {
+			t.Fatalf("PutHost(%s): %v", id, err)
+		}
+		return out.Host
 	}
-	if tcpEP == "" {
-		t.Fatalf("remote kongd %q missing tcp listener", peerID)
-	}
-	putOut, err := localCli.PutHost(ctx, kongproto.HostRecord{
-		ID:        peerID,
-		HostID:    st.HostID,
-		Label:     label,
-		Endpoints: []string{tcpEP},
-		Token:     tok,
-	})
-	if err != nil {
-		t.Fatalf("PutHost(%s): %v", peerID, err)
-	}
-	deadline := time.Now().Add(8 * time.Second)
+	host := save(localCli, remoteCli, peerID, label, remoteSt)
+	save(remoteCli, localCli, "host:test-local", "Test Local", localSt)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		var list kongrpc.MeshNodesListOutput
 		if err := localCli.Call(ctx, "mesh.nodes.list", struct{}{}, &list); err == nil {
 			for _, n := range list.Nodes {
-				if n.ID == putOut.Host.ID && n.Online {
-					return putOut.Host, st
+				if n.ID == host.ID && n.Online {
+					return host, remoteSt
 				}
 			}
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for peer %q to come online in PeerHub", putOut.Host.ID)
+	t.Fatalf("timed out waiting for peer %q to come online in PeerHub", host.ID)
 	return kongproto.HostRecord{}, kongproto.ServerStatus{}
+}
+
+// linkedTestStatus waits for a linked test server's device link and returns
+// its status, skipping the test on a machine with no local address to link
+// on.
+func linkedTestStatus(t *testing.T, ctx context.Context, cli *kongrpc.Client) kongproto.ServerStatus {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		st, err := cli.GetStatus(ctx)
+		if err == nil && st.NodeCard != nil && st.NodeCard.DeviceKey() != "" && len(st.NodeCard.Channels.P2P.DirectAddrs) > 0 {
+			return st
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Skip("no device link with a local address on this machine")
+	return kongproto.ServerStatus{}
 }
 
 // startIsolatedTestKongdWithShell starts an isolated kongd instance suitable for
 // PTY terminal and PeerHub mesh tests (scrubbing daily-instance env vars and
 // Claude Code without stripping /bin:/usr/bin needed by /bin/sh and /bin/zsh).
-func startIsolatedTestKongdWithShell(t *testing.T, extraListeners []string, onEvent func(kongrpc.SequencedEvent)) (*kongd.Server, *kongrpc.Client, kongrpc.BootstrapOutput, string) {
+// Its device link runs on local addresses only (no relay, no discovery), so
+// two of them can be paired with peerTestKongdNodes.
+func startIsolatedTestKongdWithShell(t *testing.T, onEvent func(kongrpc.SequencedEvent)) (*kongd.Server, *kongrpc.Client, kongrpc.BootstrapOutput, string) {
 	t.Helper()
 	t.Setenv("KONG_STATE_DIR", "")
 	t.Setenv("KONG_SERVER_SOCK", "")
@@ -490,9 +506,11 @@ func startIsolatedTestKongdWithShell(t *testing.T, extraListeners []string, onEv
 		t.Fatal(err)
 	}
 	cfg := daemonctl.Config{
-		StateDir:       stateDir,
-		DisableMCPHTTP: true,
-		ExtraListeners: extraListeners,
+		StateDir:                stateDir,
+		DisableMCPHTTP:          true,
+		IrohP2PEnabled:          true,
+		IrohDisableDefaultRelay: true,
+		IrohDisableDiscovery:    true,
 	}
 	srv, err := kongd.NewServer(cfg, log.New(io.Discard, "", 0))
 	if err != nil {
