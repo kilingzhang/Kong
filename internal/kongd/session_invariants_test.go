@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -81,6 +82,29 @@ func TestSessionRequestEndsAtCallerDeadline(t *testing.T) {
 	}
 	if err := waitHandlerEnded(t, ended, 2*time.Second); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("handler saw %v, want its budget to run out", err)
+	}
+}
+
+// Every answered request says how long its handler ran, so the caller can
+// tell the other device's time from the network's.
+func TestSessionReplyCarriesHandlerTime(t *testing.T) {
+	srv, cfg, _, _, _ := startInProcessServer(t, false, false)
+	srv.RegisterMethod("remotehost.status", func(ctx context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+		time.Sleep(150 * time.Millisecond)
+		return map[string]any{}, nil
+	})
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost"+kongproto.RPCPathPrefix+"remotehost.status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := unixHTTPClient(cfg.SocketPath).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	ms, err := strconv.ParseInt(resp.Header.Get(kongproto.HeaderHandlerMs), 10, 64)
+	if resp.StatusCode != http.StatusOK || err != nil || ms < 150 || ms > 2000 {
+		t.Fatalf("reply %d with %s %q, want the handler's 150 ms", resp.StatusCode, kongproto.HeaderHandlerMs, resp.Header.Get(kongproto.HeaderHandlerMs))
 	}
 }
 

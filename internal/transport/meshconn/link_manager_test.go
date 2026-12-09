@@ -59,6 +59,23 @@ func (d *testDevice) eventsOf(kind string) []LinkEvent {
 	return out
 }
 
+// waitMove waits for the first path_changed event after since that took the
+// link to one of paths, and returns it.
+func waitMove(t *testing.T, d *testDevice, since time.Time, timeout time.Duration, paths ...string) LinkEvent {
+	t.Helper()
+	for end := time.Now().Add(timeout); ; {
+		for _, ev := range d.eventsOf("path_changed") {
+			if ev.At.After(since) && slices.Contains(paths, ev.Path) {
+				return ev
+			}
+		}
+		if time.Now().After(end) {
+			t.Fatalf("no move to %v after %v: %+v", paths, since, d.eventsOf("path_changed"))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 func setFaults(t *testing.T, rules ...irohp2p.FaultRule) {
 	t.Helper()
 	f, err := irohp2p.NewFaults()
@@ -465,6 +482,7 @@ func TestLinkPathDeathMovesWithoutDrop(t *testing.T) {
 	waitPath(t, la, "direct", 25*time.Second)
 	downsBefore := len(a.eventsOf("down"))
 
+	died := time.Now()
 	setFaults(t, irohp2p.FaultRule{Road: "direct", Blocked: true}, irohp2p.FaultRule{Road: "tailnet", DelayMs: 15})
 	took := waitPath(t, la, "tailnet", 6*time.Second)
 	t.Logf("traffic moved to the tailnet %v after the direct road died", took)
@@ -472,6 +490,11 @@ func TestLinkPathDeathMovesWithoutDrop(t *testing.T) {
 		t.Fatalf("the link dropped while its path moved: state %v, downs %v", la.State(), a.eventsOf("down"))
 	}
 	echo(t, la, "still here")
+	// The journal says the road died, and names it.
+	ev := waitMove(t, a, died, 3*time.Second, "tailnet")
+	if ev.Reason != "dead" || ev.Move == nil || ev.Move.HoldMs != 0 || (ev.Move.From.Path != "direct" && ev.Move.From.Path != "lan") || ev.Move.To.Path != "tailnet" {
+		t.Fatalf("move off the dead road journaled as %q %+v", ev.Reason, ev.Move)
+	}
 }
 
 func TestLinkLossyDirectMovesToCleanRoadAndBack(t *testing.T) {
@@ -516,15 +539,27 @@ func TestLinkLossyDirectMovesToCleanRoadAndBack(t *testing.T) {
 	waitOnLAN(t, a, la, 30*time.Second)
 
 	// The direct road starts losing 13% of its packets.
+	lossy := time.Now()
 	setFaults(t, slices.Concat(oneLAN, []irohp2p.FaultRule{{Road: "direct", DelayMs: 25, LossPermille: 130}, {Road: "tailnet", DelayMs: 40}})...)
 	took := waitPath(t, la, "tailnet", 20*time.Second)
 	t.Logf("moved off the lossy direct road after %v", took)
+	// The journal says the tailnet was cheaper for the whole hold, and what
+	// both roads measured: the road left losing, the road taken clean.
+	ev := waitMove(t, a, lossy, 3*time.Second, "tailnet")
+	t.Logf("journaled %q %+v", ev.Reason, ev.Move)
+	if ev.Reason != "cheaper" || ev.Move == nil || ev.Move.HoldMs < 10_000 || ev.Move.From.LossPermille < 30 || ev.Move.To.Path != "tailnet" || ev.Move.To.RTTMs <= 0 {
+		t.Fatalf("move off the lossy road journaled as %q %+v", ev.Reason, ev.Move)
+	}
 
+	recovered := time.Now()
 	setFaults(t, clean...)
 	back := waitPath(t, la, "direct", 90*time.Second)
 	t.Logf("returned to the direct road %v after it recovered", back)
 	if la.State() != LinkUp {
 		t.Fatalf("link state %v", la.State())
+	}
+	if ev := waitMove(t, a, recovered, 3*time.Second, "lan", "direct"); ev.Reason != "cheaper" && ev.Reason != "lan" {
+		t.Fatalf("return to the direct road journaled as %q %+v", ev.Reason, ev.Move)
 	}
 }
 

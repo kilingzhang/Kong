@@ -93,10 +93,21 @@ func (c *Client) CallForwarded(ctx context.Context, method string, params any, o
 }
 
 // ForwardedReply is the reply to a request a server forwards for one of its
-// clients: the status and body as the peer sent them.
+// clients: the status, the headers to pass on, and the body as the peer sent
+// them.
 type ForwardedReply struct {
 	Status int
+	Header http.Header
 	Body   io.ReadCloser
+}
+
+// forwardedHeader keeps the reply headers a forwarder passes on.
+func forwardedHeader(h http.Header) http.Header {
+	out := http.Header{}
+	if v := h.Get(kongproto.HeaderHandlerMs); v != "" {
+		out.Set(kongproto.HeaderHandlerMs, v)
+	}
+	return out
 }
 
 // Forward sends a request on behalf of one of the server's own clients and
@@ -109,12 +120,13 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 	spec := methodSpec(method)
 	o := callOptions{forwarded: true, omitIndex: omitIndex, idempotencyKey: idempotencyKey}
 	started, deadline := time.Now(), requestDeadline(ctx, spec)
+	timing := &RequestTiming{}
 	// An answered request ends when the caller has read and closed the
 	// reply, so a reply that arrives slowly counts toward its time.
 	answered := false
 	defer func() {
 		if !answered {
-			c.observeRequest("", spec, started, deadline, err)
+			c.observeRequest("", spec, started, deadline, timing, err)
 		}
 	}()
 	if !c.peerServes("", method) {
@@ -124,6 +136,7 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 	if err != nil {
 		return ForwardedReply{}, err
 	}
+	timing.Queued = time.Since(started)
 	for attempt := 0; ; attempt++ {
 		req, cancel, err := c.newRPCRequest(ctx, o, method, body)
 		if err != nil {
@@ -133,12 +146,15 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 		resp, err := c.sessionHTTP().Do(req)
 		if err == nil {
 			answered = true
-			release := func() {
+			timing.replied(started, resp.Header)
+			body := &cancelOnClose{ReadCloser: resp.Body}
+			body.cancel = func() {
 				cancel()
 				done(nil)
-				c.observeRequest("", spec, started, deadline, nil)
+				timing.ReplyBytes = body.n
+				c.observeRequest("", spec, started, deadline, timing, nil)
 			}
-			return ForwardedReply{Status: resp.StatusCode, Body: &cancelOnClose{ReadCloser: resp.Body, cancel: release}}, nil
+			return ForwardedReply{Status: resp.StatusCode, Header: forwardedHeader(resp.Header), Body: body}, nil
 		}
 		err = transportError(req.Context(), err)
 		cancel()
@@ -149,9 +165,17 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 	}
 }
 
+// cancelOnClose counts a reply's bytes and calls cancel when it is closed.
 type cancelOnClose struct {
 	io.ReadCloser
 	cancel func()
+	n      int64
+}
+
+func (b *cancelOnClose) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.n += int64(n)
+	return n, err
 }
 
 func (b *cancelOnClose) Close() error {
@@ -297,7 +321,8 @@ func (c *Client) call(ctx context.Context, o callOptions, method string, params 
 	spec := methodSpec(method)
 	node := c.target(o)
 	started, deadline := time.Now(), requestDeadline(ctx, spec)
-	defer func() { c.observeRequest(node, spec, started, deadline, err) }()
+	timing := &RequestTiming{}
+	defer func() { c.observeRequest(node, spec, started, deadline, timing, err) }()
 	if !c.peerServes(node, method) {
 		stage = "unsupported"
 		return nil, kongproto.ErrUnsupportedByPeer(method)
@@ -318,12 +343,12 @@ func (c *Client) call(ctx context.Context, o callOptions, method string, params 
 	var data json.RawMessage
 	if spec.Shared {
 		stage = "shared"
-		data, err = c.shared(ctx, node+"\x00"+method+"\x00"+string(body), func(ctx context.Context) (json.RawMessage, error) {
-			data, _, err := c.guardedSend(ctx, o, node, spec, body)
+		data, err = c.shared(ctx, node+"\x00"+method+"\x00"+string(body), timing, func(ctx context.Context, t *RequestTiming) (json.RawMessage, error) {
+			data, _, err := c.guardedSend(ctx, o, node, spec, body, time.Now(), t)
 			return data, err
 		})
 	} else {
-		data, stage, err = c.guardedSend(ctx, o, node, spec, body)
+		data, stage, err = c.guardedSend(ctx, o, node, spec, body, started, timing)
 	}
 	if err != nil {
 		return nil, err
@@ -338,14 +363,16 @@ func (c *Client) call(ctx context.Context, o callOptions, method string, params 
 }
 
 // guardedSend sends one request through the client's admission, with its
-// one retry. It returns the stage it ended in.
-func (c *Client) guardedSend(ctx context.Context, o callOptions, node string, spec kongproto.MethodSpec, body []byte) (json.RawMessage, string, error) {
+// one retry, and notes its timing from started. It returns the stage it
+// ended in.
+func (c *Client) guardedSend(ctx context.Context, o callOptions, node string, spec kongproto.MethodSpec, body []byte, started time.Time, timing *RequestTiming) (json.RawMessage, string, error) {
 	done, err := c.admit(ctx, node, spec)
 	if err != nil {
 		return nil, "admission", err
 	}
+	timing.Queued = time.Since(started)
 	for attempt := 0; ; attempt++ {
-		data, stage, err := c.sendOnce(ctx, o, spec.Name, body)
+		data, stage, err := c.sendOnce(ctx, o, spec.Name, body, started, timing)
 		if err == nil || attempt > 0 || stage == "response_error" && !isRestarting(err) || !c.mayRetry(ctx, spec, o, err) {
 			done(err)
 			return data, stage, err
@@ -360,7 +387,7 @@ func isRestarting(err error) bool {
 
 // sendOnce makes one exchange on its own stream. An error reply ends in
 // stage "response_error"; any other failure is this hop's own.
-func (c *Client) sendOnce(ctx context.Context, o callOptions, method string, body []byte) (json.RawMessage, string, error) {
+func (c *Client) sendOnce(ctx context.Context, o callOptions, method string, body []byte, started time.Time, timing *RequestTiming) (json.RawMessage, string, error) {
 	req, cancel, err := c.newRPCRequest(ctx, o, method, body)
 	if err != nil {
 		return nil, "request", err
@@ -371,7 +398,9 @@ func (c *Client) sendOnce(ctx context.Context, o callOptions, method string, bod
 		return nil, "request", transportError(req.Context(), err)
 	}
 	defer resp.Body.Close()
+	timing.replied(started, resp.Header)
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReplyBytes))
+	timing.ReplyBytes = int64(len(data))
 	if err != nil {
 		return nil, "reply_read", transportError(req.Context(), err)
 	}

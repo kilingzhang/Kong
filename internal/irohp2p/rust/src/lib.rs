@@ -25,6 +25,7 @@ use iroh::{
 use mygo::*;
 use noq_proto::congestion::Bbr3Config;
 use noq_proto::MtuDiscoveryConfig;
+use iroh::endpoint::transports::FourTuple;
 use path_select::KongPathSelector;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -776,6 +777,17 @@ fn describe_remote(addr: &TransportAddr) -> Option<(path_select::PathKind, Strin
     }
 }
 
+/// Kind, address, RTT and loss of one end of a move, for the journal.
+fn move_end(path: &FourTuple, m: &path_select::Measured) -> (String, String, i64, i64) {
+    let addr = describe_remote(&TransportAddr::from(path.remote())).map(|(_, a)| a).unwrap_or_default();
+    (
+        m.kind.as_str().to_string(),
+        addr,
+        m.rtt.as_millis() as i64,
+        (m.loss * 1000.0).round() as i64,
+    )
+}
+
 impl Conn for NativeConn {
     fn info(&self) -> Result<ConnInfo, Error> {
         let mut out = ConnInfo {
@@ -804,6 +816,17 @@ impl Conn for NativeConn {
                 out.selected_addr = addr;
             }
             out.paths.push(info);
+        }
+        if let Some(m) = self.selector.last_move(&self.conn.remote_id()) {
+            out.move_reason = m.reason.as_str().to_string();
+            out.move_ago_ms = m.at.elapsed().as_millis() as i64;
+            out.move_hold_ms = m.hold.as_millis() as i64;
+            if let Some((path, measured)) = &m.left {
+                (out.move_from_kind, out.move_from_addr, out.move_from_rtt_ms, out.move_from_loss_permille) =
+                    move_end(path, measured);
+            }
+            (out.move_to_kind, out.move_to_addr, out.move_to_rtt_ms, out.move_to_loss_permille) =
+                move_end(&m.taken.0, &m.taken.1);
         }
         Ok(out)
     }

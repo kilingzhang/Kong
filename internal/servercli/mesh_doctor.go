@@ -208,8 +208,10 @@ func collectMeshNames(reports []meshComputerReport) meshNames {
 // meshPairCounts is what one device's journal says about its link to one
 // other device over the window.
 type meshPairCounts struct {
-	drops, pathChanges, unanswered, slow, floods int
-	last                                         kongproto.LinkJournalEntry
+	drops, pathChanges, unanswered, slow, pauses, floods int
+	// moves counts path changes by why the link moved.
+	moves map[string]int
+	last  kongproto.LinkJournalEntry
 }
 
 func countMeshJournal(j kongproto.MeshJournal, names meshNames, from int64) map[string]*meshPairCounts {
@@ -232,10 +234,16 @@ func countMeshJournal(j kongproto.MeshJournal, names meshNames, from int64) map[
 			pc.drops += count
 		case "path_changed":
 			pc.pathChanges += count
+			if pc.moves == nil {
+				pc.moves = map[string]int{}
+			}
+			pc.moves[firstNonEmpty(e.Reason, "unexplained")] += count
+		case "paused":
+			pc.pauses += count
 		case "flood_detected":
 			pc.floods += count
 		}
-		if e.Event != "flood_detected" {
+		if e.Event != "flood_detected" && e.Event != "paused" {
 			pc.last = e
 		}
 	}
@@ -335,8 +343,48 @@ func writeMeshDoctor(w io.Writer, reports []meshComputerReport, now time.Time, s
 		if e.DeadlineMs > 0 {
 			took += " of " + (time.Duration(e.DeadlineMs) * time.Millisecond).Round(100*time.Millisecond).String()
 		}
-		fmt.Fprintf(w, "  %s  %s → %s  %s (%s)  %s  %s  %s\n",
-			time.UnixMilli(e.AtMs).Format("15:04:05"), s.from, names.of(e.Device), e.Method, e.Lane, took, e.Outcome, firstNonEmpty(e.Path, "no path"))
+		fmt.Fprintf(w, "  %s  %s → %s  %s (%s)  %s  %s  %s%s\n",
+			time.UnixMilli(e.AtMs).Format("15:04:05"), s.from, names.of(e.Device), e.Method, e.Lane, took, e.Outcome, firstNonEmpty(e.Path, "no path"), requestTimingText(e))
+	}
+}
+
+// requestTimingText says where a request's time went: its wait for its
+// lane, when its reply started, how long the other device's handler ran,
+// and how much the reply carried.
+func requestTimingText(e kongproto.RequestJournalEntry) string {
+	ms := func(v int64) string {
+		return (time.Duration(v) * time.Millisecond).Round(100 * time.Millisecond).String()
+	}
+	var parts []string
+	if e.QueuedMs >= 100 {
+		parts = append(parts, "queued "+ms(e.QueuedMs))
+	}
+	switch {
+	case e.ReplyStartMs > 0:
+		parts = append(parts, "reply at "+ms(e.ReplyStartMs))
+	case e.Outcome != "ok":
+		parts = append(parts, "no reply")
+	}
+	if e.HandlerMs > 0 {
+		parts = append(parts, "handler "+ms(e.HandlerMs))
+	}
+	if e.ReplyBytes > 0 {
+		parts = append(parts, byteCount(e.ReplyBytes))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "  (" + strings.Join(parts, ", ") + ")"
+}
+
+func byteCount(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%d KB", n>>10)
+	default:
+		return fmt.Sprintf("%d B", n)
 	}
 }
 
@@ -429,9 +477,25 @@ func (c *meshPairCounts) text() string {
 		}
 	}
 	add(c.drops, "drops")
-	add(c.pathChanges, "path changes")
+	if c.pathChanges > 0 {
+		reasons := make([]string, 0, len(c.moves))
+		for r := range c.moves {
+			reasons = append(reasons, r)
+		}
+		sort.Slice(reasons, func(i, k int) bool {
+			if c.moves[reasons[i]] != c.moves[reasons[k]] {
+				return c.moves[reasons[i]] > c.moves[reasons[k]]
+			}
+			return reasons[i] < reasons[k]
+		})
+		for i, r := range reasons {
+			reasons[i] = fmt.Sprintf("%s %d", r, c.moves[r])
+		}
+		parts = append(parts, fmt.Sprintf("path changes %d (%s)", c.pathChanges, strings.Join(reasons, ", ")))
+	}
 	add(c.unanswered, "hung")
 	add(c.slow, "slow")
+	add(c.pauses, "paused")
 	add(c.floods, "floods")
 	return strings.Join(parts, ", ")
 }

@@ -28,17 +28,47 @@ const (
 )
 
 // FloodRecord is one flood_detected alarm: a feature put more calls on one
-// device and method than the link takes.
+// device and method than the link takes, and more than floodRejects of them
+// were refused within floodWindow.
 type FloodRecord struct {
 	At     time.Time
 	Node   string // "" is the server the client connects to
 	Method string
 	// Feature is the calling feature, from the call's context.
 	Feature string
-	// Reason is "breaker_open" or "rejected".
-	Reason string
 	// Rejected counts the calls refused in the window so far.
 	Rejected int
+}
+
+// Entry is the link journal entry of the alarm. device names the device the
+// calls were for when the record's Node is the client's server.
+func (r FloodRecord) Entry(device string) kongproto.LinkJournalEntry {
+	return kongproto.LinkJournalEntry{
+		AtMs: r.At.UnixMilli(), Device: firstNonEmpty(r.Node, device), Event: "flood_detected", Method: r.Method,
+	}
+}
+
+// PauseRecord is a breaker opening: calls to one method of one device are
+// refused for a while after repeated failures.
+type PauseRecord struct {
+	At     time.Time
+	Node   string // "" is the server the client connects to
+	Method string
+	// Feature is the calling feature of the call that failed last.
+	Feature string
+	// For is how long calls are refused.
+	For time.Duration
+	// Cause is the error code of the failure that opened the breaker.
+	Cause string
+}
+
+// Entry is the link journal entry of the pause. device names the device the
+// calls were for when the record's Node is the client's server.
+func (r PauseRecord) Entry(device string) kongproto.LinkJournalEntry {
+	return kongproto.LinkJournalEntry{
+		AtMs: r.At.UnixMilli(), Device: firstNonEmpty(r.Node, device), Event: "paused",
+		Reason: r.Cause, Method: r.Method, PausedMs: r.For.Milliseconds(),
+	}
 }
 
 type featureKey struct{}
@@ -163,7 +193,7 @@ func (c *Client) recordOutcome(ctx context.Context, key guardKey, err error) {
 		g.breakers[key] = b
 	}
 	b.failures++
-	var rec *FloodRecord
+	var rec *PauseRecord
 	if b.trial || b.failures >= breakerFailures {
 		switch {
 		case b.trial:
@@ -174,10 +204,20 @@ func (c *Client) recordOutcome(ctx context.Context, key guardKey, err error) {
 		now := g.clock()
 		b.until = now.Add(b.openFor)
 		b.trial = false
-		rec = c.noteFloodLocked(ctx, key, now, "breaker_open")
+		rec = &PauseRecord{At: now, Node: key.node, Method: key.method, Feature: FeatureFrom(ctx), For: b.openFor, Cause: errorCode(err)}
 	}
 	g.mu.Unlock()
-	c.raise(rec)
+	if rec != nil && c.opts.OnPause != nil {
+		c.opts.OnPause(*rec)
+	}
+}
+
+// errorCode is err's code, or "error" for an error without one.
+func errorCode(err error) string {
+	if apiErr, ok := kongproto.AsAPIError(err); ok {
+		return journalErrorCode(apiErr.Code)
+	}
+	return "error"
 }
 
 // breakerFailure reports whether err means the device did not serve the
@@ -204,10 +244,11 @@ func breakerFailure(err error) bool {
 func (c *Client) noteRejectLocked(ctx context.Context, key guardKey, now time.Time) *FloodRecord {
 	w := c.floodWatchLocked(key, now)
 	w.rejected++
-	if w.rejected > floodRejects {
-		return c.noteFloodLocked(ctx, key, now, "rejected")
+	if w.rejected <= floodRejects || w.raised {
+		return nil
 	}
-	return nil
+	w.raised = true
+	return &FloodRecord{At: now, Node: key.node, Method: key.method, Feature: FeatureFrom(ctx), Rejected: w.rejected}
 }
 
 func (c *Client) floodWatchLocked(key guardKey, now time.Time) *floodWatch {
@@ -223,16 +264,6 @@ func (c *Client) floodWatchLocked(key guardKey, now time.Time) *floodWatch {
 	return w
 }
 
-// noteFloodLocked returns the alarm for key unless one is already up.
-func (c *Client) noteFloodLocked(ctx context.Context, key guardKey, now time.Time, reason string) *FloodRecord {
-	w := c.floodWatchLocked(key, now)
-	if w.raised {
-		return nil
-	}
-	w.raised = true
-	return &FloodRecord{At: now, Node: key.node, Method: key.method, Feature: FeatureFrom(ctx), Reason: reason, Rejected: w.rejected}
-}
-
 func (c *Client) raise(rec *FloodRecord) {
 	if rec != nil && c.opts.OnFlood != nil {
 		c.opts.OnFlood(*rec)
@@ -242,16 +273,18 @@ func (c *Client) raise(rec *FloodRecord) {
 // flight is one shared call: identical calls in flight to the same device
 // wait for its answer instead of sending their own.
 type flight struct {
-	done    chan struct{}
-	data    json.RawMessage
-	err     error
+	done chan struct{}
+	data json.RawMessage
+	err  error
+	// timing is the shared call's, from its own start.
+	timing  RequestTiming
 	waiters int
 	cancel  context.CancelFunc
 }
 
 // shared runs send once for every identical call in flight under key. The
 // shared request ends when it is answered or when every caller gave up.
-func (c *Client) shared(ctx context.Context, key string, send func(context.Context) (json.RawMessage, error)) (json.RawMessage, error) {
+func (c *Client) shared(ctx context.Context, key string, timing *RequestTiming, send func(context.Context, *RequestTiming) (json.RawMessage, error)) (json.RawMessage, error) {
 	g := &c.guard
 	g.mu.Lock()
 	if g.flights == nil {
@@ -269,7 +302,7 @@ func (c *Client) shared(ctx context.Context, key string, send func(context.Conte
 		f = &flight{done: make(chan struct{}), cancel: cancel}
 		g.flights[key] = f
 		go func() {
-			f.data, f.err = send(fctx)
+			f.data, f.err = send(fctx, &f.timing)
 			g.mu.Lock()
 			if g.flights[key] == f {
 				delete(g.flights, key)
@@ -283,6 +316,7 @@ func (c *Client) shared(ctx context.Context, key string, send func(context.Conte
 	g.mu.Unlock()
 	select {
 	case <-f.done:
+		*timing = f.timing
 		return f.data, f.err
 	case <-ctx.Done():
 		g.mu.Lock()

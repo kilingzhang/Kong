@@ -106,6 +106,22 @@ type ConnInfo struct {
 	SelectedAddr string // selected UDP socket ip:port, tailnet address, or relay URL
 	RelayURL     string // attached Iroh relay URL on this connection
 	Paths        []PathInfo
+	// The selector's last change of path for this device: why, and what the
+	// path left and the path taken measured when it decided. MoveReason is
+	// empty before the first, else "first", "dead", "lan" or "cheaper".
+	MoveReason           string
+	MoveAgoMs            int64 // milliseconds since the move
+	MoveFromKind         string
+	MoveFromAddr         string
+	MoveFromRTTMs        int64
+	MoveFromLossPermille int64
+	MoveToKind           string
+	MoveToAddr           string
+	MoveToRTTMs          int64
+	MoveToLossPermille   int64
+	// MoveHoldMs is how long a cheaper path had to stay cheaper before the
+	// move (zero for a move that is not held).
+	MoveHoldMs int64
 }
 
 // ConnStats reports live transport counters and path telemetry for blackhole

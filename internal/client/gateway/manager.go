@@ -204,8 +204,19 @@ func (g *Manager) recordFlood(rec kongrpc.FloodRecord) {
 		"node":     rec.Node,
 		"method":   rec.Method,
 		"feature":  rec.Feature,
-		"reason":   rec.Reason,
 		"rejected": rec.Rejected,
+	})
+}
+
+// recordPause notes calls of this app to one method of a device being
+// paused after repeated failures.
+func (g *Manager) recordPause(rec kongrpc.PauseRecord) {
+	g.host.RecordDiag("mesh", "paused", map[string]any{
+		"node":    rec.Node,
+		"method":  rec.Method,
+		"feature": rec.Feature,
+		"for_ms":  rec.For.Milliseconds(),
+		"cause":   rec.Cause,
 	})
 }
 

@@ -69,8 +69,15 @@ deliberately: copy the new release over `src/`, then reapply these patches.
    open, Kong raises the connection's path limit from iroh's 8 to 16
    (`max_concurrent_multipath_paths` in `internal/irohp2p/rust/src/lib.rs`).
 
+8. **Which device the paths lead to** (`PathSelectionContext::remote_id` in
+   `src/socket/remote_map/remote_state.rs`). One selector serves every remote
+   of an endpoint. Kong's keeps per device what it needs to explain a move
+   for the link journal (why, and what the road left and the road taken
+   measured), and the hold of the next move. None for test contexts.
+
 Public additions: `iroh::endpoint::Builder::direct_interfaces`,
 `iroh::endpoint::DirectInterfaces`, `iroh::endpoint::DirectInterface`,
 `iroh::endpoint::interface_for`,
 `iroh::endpoint::set_ip_send_filter`, `iroh::endpoint::SendVerdict`,
-`iroh::endpoint::is_excluded_direct_ip` and `PathSelectionData::path_key`.
+`iroh::endpoint::is_excluded_direct_ip`, `PathSelectionData::path_key` and
+`PathSelectionContext::remote_id`.

@@ -106,7 +106,9 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	shutdownAfterResponse := false
 	ctx = context.WithValue(ctx, shutdownAfterResponseKey{}, &shutdownAfterResponse)
 	run := func() (int, []byte, bool) {
+		started := time.Now()
 		res, apiErr := s.dispatchMethod(ctx, caller, effectivePrincipalForRequest(p, req.Forwarded), req.Method, req.Payload)
+		w.Header().Set(kongproto.HeaderHandlerMs, strconv.FormatInt(time.Since(started).Milliseconds(), 10))
 		if apiErr != nil {
 			apiErr = sessionErrorFor(ctx, apiErr)
 			s.logRequestFailure(caller, p, req, "dispatch", apiErr.Code, apiErr.Status)

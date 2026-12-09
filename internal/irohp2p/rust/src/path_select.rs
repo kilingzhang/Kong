@@ -57,6 +57,7 @@ use iroh::endpoint::transports::{
     FourTuple, PathSelection, PathSelectionContext, PathSelectionData, PathSelector,
 };
 use iroh::endpoint::PathId;
+use iroh::EndpointId;
 
 use crate::tailnet::TAILNET_TRANSPORT_ID;
 
@@ -344,6 +345,53 @@ struct LastMove {
     waited_since: Instant,
 }
 
+/// Why the link moved to another path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MoveReason {
+    /// The link had no path yet.
+    First,
+    /// The current path heard nothing for `DEAD_AFTER`, or went away.
+    Dead,
+    /// A LAN path answered, and every other road counts as gone.
+    Lan,
+    /// Another path cost at least 20% less for the whole hold.
+    Cheaper,
+}
+
+impl MoveReason {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            MoveReason::First => "first",
+            MoveReason::Dead => "dead",
+            MoveReason::Lan => "lan",
+            MoveReason::Cheaper => "cheaper",
+        }
+    }
+}
+
+/// The last move of one link, for its journal: why, and what the path left
+/// and the path taken measured when the selector decided. A candidate's RTT
+/// is the round trip it would have, as compared (see `round_trip_estimate`).
+#[derive(Debug, Clone)]
+pub(crate) struct MoveRecord {
+    pub at: Instant,
+    pub reason: MoveReason,
+    pub left: Option<(FourTuple, Measured)>,
+    pub taken: (FourTuple, Measured),
+    /// How long the taken path had to stay cheaper; zero for a move that is
+    /// not held.
+    pub hold: Duration,
+}
+
+/// What the selector keeps per device.
+#[derive(Debug, Default)]
+struct LinkState {
+    /// The last move made after a wait.
+    last_move: Option<LastMove>,
+    /// The last move of any kind.
+    record: Option<MoveRecord>,
+}
+
 #[derive(Debug)]
 struct Pending {
     candidate: FourTuple,
@@ -360,8 +408,8 @@ struct State {
     history: HashMap<FourTuple, History>,
     /// Keyed by the currently selected path.
     pending: HashMap<FourTuple, Pending>,
-    /// The last move made after a wait.
-    last_move: Option<LastMove>,
+    /// Keyed by the device the paths lead to; None in tests.
+    links: HashMap<Option<EndpointId>, LinkState>,
     /// Each network path's counters on each connection as last seen, and
     /// when.
     seen: HashMap<FourTuple, HashMap<PathKey, (Sample, Instant)>>,
@@ -433,15 +481,34 @@ impl KongPathSelector {
         out
     }
 
-    /// Records samples and decides. Returns the path to select, or None to
-    /// keep the current one.
+    /// Returns the last move of the link to `link`, if it moved yet.
+    pub(crate) fn last_move(&self, link: &EndpointId) -> Option<MoveRecord> {
+        let st = self.state.lock().unwrap();
+        st.links.get(&Some(*link)).and_then(|l| l.record.clone())
+    }
+
+    /// `decide_link` for a link whose device does not matter.
+    #[cfg(test)]
     pub(crate) fn decide(
         &self,
         now: Instant,
         current: Option<&FourTuple>,
         observed: Vec<(FourTuple, Sample)>,
     ) -> Option<FourTuple> {
-        let mut st = self.state.lock().unwrap();
+        self.decide_link(now, None, current, observed)
+    }
+
+    /// Records samples and decides for the link to `link`. Returns the path
+    /// to select, or None to keep the current one.
+    pub(crate) fn decide_link(
+        &self,
+        now: Instant,
+        link: Option<EndpointId>,
+        current: Option<&FourTuple>,
+        observed: Vec<(FourTuple, Sample)>,
+    ) -> Option<FourTuple> {
+        let mut guard = self.state.lock().unwrap();
+        let st = &mut *guard;
         let mut candidates: Vec<(FourTuple, Measured)> = Vec::with_capacity(observed.len());
         for (path, sample) in observed {
             let Some(kind) = classify(&path) else { continue };
@@ -461,7 +528,7 @@ impl KongPathSelector {
         }
         st.history
             .retain(|_, h| now.duration_since(h.last_seen) < FORGET_AFTER);
-        let State { history, seen, totals, .. } = &mut *st;
+        let State { history, seen, totals, .. } = st;
         seen.retain(|path, _| history.contains_key(path));
         totals.retain(|path, _| history.contains_key(path));
 
@@ -483,6 +550,9 @@ impl KongPathSelector {
             }
         }
 
+        // What the current path measured, before the LAN rule hides it.
+        let cur_before = current.and_then(|cur| candidates.iter().find(|(p, _)| p == cur).cloned());
+
         // Two devices on one LAN keep their traffic on it (see `on_lan`). A
         // LAN path counts once it has answered for `SETTLED_AFTER`, so an
         // address on another subnet that never answers does not take the
@@ -490,7 +560,8 @@ impl KongPathSelector {
         // competes on cost like any other path. The current path, when not
         // on the LAN, then counts as gone and the link moves at once.
         let lan_ok = |p: &FourTuple, m: &Measured| on_lan(p) && m.alive && m.settled && m.loss < LAN_LOSS_LIMIT;
-        if candidates.iter().any(|(p, m)| lan_ok(p, m)) {
+        let lan = candidates.iter().any(|(p, m)| lan_ok(p, m));
+        if lan {
             candidates.retain(|(p, m)| lan_ok(p, m));
         }
 
@@ -508,7 +579,15 @@ impl KongPathSelector {
             return None;
         };
 
+        let link_state = st.links.entry(link).or_default();
         let Some(cur) = current else {
+            link_state.record = Some(MoveRecord {
+                at: now,
+                reason: MoveReason::First,
+                left: None,
+                taken: (best_path.clone(), best_m),
+                hold: Duration::ZERO,
+            });
             return Some(best_path);
         };
         let cur_m = candidates.iter().find(|(p, _)| p == cur).map(|(_, m)| m);
@@ -516,8 +595,22 @@ impl KongPathSelector {
             Some(m) if m.alive => m.clone(),
             // The current path died or is gone: move at once.
             _ => {
+                if best_path == *cur {
+                    return None;
+                }
+                let reason = match &cur_before {
+                    Some((_, m)) if lan && m.alive => MoveReason::Lan,
+                    _ => MoveReason::Dead,
+                };
+                link_state.record = Some(MoveRecord {
+                    at: now,
+                    reason,
+                    left: cur_before,
+                    taken: (best_path.clone(), best_m),
+                    hold: Duration::ZERO,
+                });
                 st.pending.remove(cur);
-                return (best_path != *cur).then_some(best_path);
+                return Some(best_path);
             }
         };
         let threshold = cur_m.cost() * SWITCH_MARGIN;
@@ -540,11 +633,11 @@ impl KongPathSelector {
                     p.candidate = best_path.clone();
                 }
             }
-            let state = candidates
+            let waiting = candidates
                 .iter()
                 .find(|(path, m)| *path == p.candidate && m.alive)
-                .map(|(_, m)| m.cost() <= threshold);
-            match state {
+                .map(|(_, m)| m.clone());
+            match waiting.as_ref().map(|m| m.cost() <= threshold) {
                 Some(true) => {
                     p.last_ok = now;
                     if now.duration_since(p.since) >= SWITCH_HOLD {
@@ -553,7 +646,15 @@ impl KongPathSelector {
                         if let Some(h) = st.history.get_mut(cur) {
                             h.left = Some((now, cur_m.loss));
                         }
-                        st.last_move = Some(LastMove { at: now, left: cur.clone(), to: next.clone(), waited_since });
+                        let link_state = st.links.entry(link).or_default();
+                        link_state.last_move = Some(LastMove { at: now, left: cur.clone(), to: next.clone(), waited_since });
+                        link_state.record = Some(MoveRecord {
+                            at: now,
+                            reason: MoveReason::Cheaper,
+                            left: Some((cur.clone(), cur_m)),
+                            taken: (next.clone(), waiting.unwrap_or(best_m)),
+                            hold: SWITCH_HOLD,
+                        });
                         return Some(next);
                     }
                     return None;
@@ -573,7 +674,7 @@ impl KongPathSelector {
         // lossy line); when it turns out worse than a third path within
         // SWITCH_GRACE of the move, the wait that led to it counts, and the
         // link moves on at the next decision. A move straight back waits.
-        let since = match &st.last_move {
+        let since = match st.links.get(&link).and_then(|l| l.last_move.as_ref()) {
             Some(m) if m.to == *cur && m.left != best_path && now.duration_since(m.at) <= SWITCH_GRACE => {
                 m.waited_since
             }
@@ -608,7 +709,7 @@ impl PathSelector for KongPathSelector {
         let now = Instant::now();
         let observed = self.combine(now, candidates);
         let mut selection = PathSelection::none();
-        if let Some(choice) = self.decide(now, ctx.current(), observed) {
+        if let Some(choice) = self.decide_link(now, ctx.remote_id(), ctx.current(), observed) {
             if let Some(p) = data.get(&choice) {
                 selection.set(p);
             }
@@ -1206,5 +1307,74 @@ mod tests {
         let (sec, next) = moved.expect("never left the dead direct path");
         assert_eq!(next, relay());
         assert!(sec <= 4 + 3, "left the dead direct path after {sec} s");
+    }
+
+    fn record(sel: &KongPathSelector) -> MoveRecord {
+        let st = sel.state.lock().unwrap();
+        st.links.get(&None).and_then(|l| l.record.clone()).expect("no move recorded")
+    }
+
+    #[test]
+    fn each_move_records_why_and_what_both_paths_measured() {
+        // First: the link had no path.
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let mut cur = None;
+        let mut sw = Vec::new();
+        let mut paths = vec![(direct(), Sim::new(40, 500, 0.13)), (relay(), Sim::new(60, 1, 0.0))];
+        run(&sel, start, 1, &mut cur, &mut paths, &mut sw, 0);
+        let r = record(&sel);
+        assert_eq!((r.reason, r.left.is_none(), r.taken.0.clone()), (MoveReason::First, true, direct()));
+
+        // Cheaper: the lossy direct path gives way to the clean relay after
+        // the hold, and the record names both.
+        run(&sel, start, 29, &mut cur, &mut paths, &mut sw, 1);
+        assert_eq!(cur, Some(relay()), "{sw:?}");
+        let r = record(&sel);
+        assert_eq!(r.reason, MoveReason::Cheaper);
+        assert_eq!(r.hold, SWITCH_HOLD);
+        let (left, lm) = r.left.clone().expect("left path");
+        assert_eq!((left, lm.kind), (direct(), PathKind::Direct));
+        assert!(lm.loss > 0.1, "left path loss {}", lm.loss);
+        assert_eq!((r.taken.0.clone(), r.taken.1.kind), (relay(), PathKind::Relay));
+        assert!(r.taken.1.cost() <= lm.cost() * SWITCH_MARGIN);
+
+        // Dead: the relay stops answering and the link moves at once.
+        paths[0].1.loss = 0.0;
+        paths[1].1.alive = false;
+        run(&sel, start, 8, &mut cur, &mut paths, &mut sw, 30);
+        assert_eq!(cur, Some(direct()), "{sw:?}");
+        let r = record(&sel);
+        assert_eq!((r.reason, r.hold), (MoveReason::Dead, Duration::ZERO));
+        let (left, lm) = r.left.expect("left path");
+        assert_eq!((left, lm.alive), (relay(), false));
+    }
+
+    #[test]
+    fn a_move_to_the_lan_records_lan() {
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let mut cur = Some(tailnet_road());
+        let mut sw = Vec::new();
+        let mut paths = vec![(tailnet_road(), Sim::new(4, 50, 0.0))];
+        run(&sel, start, 5, &mut cur, &mut paths, &mut sw, 0);
+        paths.push((lan(), Sim::new(8, 1, 0.0)));
+        run(&sel, start, 10, &mut cur, &mut paths, &mut sw, 5);
+        assert_eq!(cur, Some(lan()), "{sw:?}");
+        let r = record(&sel);
+        assert_eq!(r.reason, MoveReason::Lan);
+        let (left, lm) = r.left.expect("left path");
+        assert_eq!((left, lm.alive), (tailnet_road(), true));
+    }
+
+    #[test]
+    fn moves_are_kept_per_device() {
+        let sel = KongPathSelector::default();
+        let (a, b) = (SecretKey::from_bytes(&[1; 32]).public(), SecretKey::from_bytes(&[2; 32]).public());
+        let start = Instant::now();
+        let observed = vec![(direct(), Sim::new(20, 1, 0.0).tick(None))];
+        assert_eq!(sel.decide_link(start, Some(a), None, observed), Some(direct()));
+        assert_eq!(sel.last_move(&a).map(|r| r.reason), Some(MoveReason::First));
+        assert!(sel.last_move(&b).is_none());
     }
 }

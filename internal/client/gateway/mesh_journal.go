@@ -52,17 +52,6 @@ func (g *Manager) recordPhoneRequest(device string, rec kongrpc.RequestRecord) {
 
 const journalUploadMethod = "mesh.journal.upload"
 
-// journalFlood journals a flood_detected alarm of the phone's requests to
-// device.
-func (g *Manager) journalFlood(device string, rec kongrpc.FloodRecord) {
-	if rec.Node != "" {
-		device = rec.Node
-	}
-	g.phoneJournal().AddLink(kongproto.LinkJournalEntry{
-		AtMs: rec.At.UnixMilli(), Device: device, Event: "flood_detected", Reason: rec.Reason, Method: rec.Method,
-	})
-}
-
 // uploadJournal keeps the computer's copy of the phone's journal current
 // while the session lasts: once at the start, then after new entries
 // settle. Each upload carries the whole journal and replaces the previous

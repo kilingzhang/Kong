@@ -68,6 +68,9 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, link meshco
 		OnFlood: func(rec kongrpc.FloodRecord) {
 			h.server.recordFlood(device, rec)
 		},
+		OnPause: func(rec kongrpc.PauseRecord) {
+			h.server.recordPause(device, rec)
+		},
 		OnRequest: func(rec kongrpc.RequestRecord) {
 			h.server.recordRequest(device, rec)
 		},

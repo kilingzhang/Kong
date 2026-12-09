@@ -44,7 +44,7 @@ func (j *Journal) AddLink(e kongproto.LinkJournalEntry) {
 		}
 		last.Count++
 		last.LastAtMs = e.AtMs
-		last.State, last.RTTMs, last.LossPermille = e.State, e.RTTMs, e.LossPermille
+		last.State, last.RTTMs, last.LossPermille, last.Move, last.PausedMs = e.State, e.RTTMs, e.LossPermille, e.Move, e.PausedMs
 	} else {
 		j.links.push(e)
 	}

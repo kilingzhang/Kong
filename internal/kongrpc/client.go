@@ -85,6 +85,9 @@ type ClientOptions struct {
 	// on one device and method than the link takes. May be called
 	// concurrently.
 	OnFlood func(FloodRecord)
+	// OnPause receives each opening of a breaker: calls to one method of
+	// one device are refused for a while. May be called concurrently.
+	OnPause func(PauseRecord)
 	// OnRequest receives each request to another device that belongs in the
 	// request journal (see RequestRecord). May be called concurrently.
 	OnRequest func(RequestRecord)

@@ -310,7 +310,11 @@ func (m *mobileIngress) open(ctx context.Context, gw BootstrapGateway, key strin
 		ClientKind: "app",
 		OnFlood: func(rec kongrpc.FloodRecord) {
 			g.recordFlood(rec)
-			g.journalFlood(key, rec)
+			g.phoneJournal().AddLink(rec.Entry(key))
+		},
+		OnPause: func(rec kongrpc.PauseRecord) {
+			g.recordPause(rec)
+			g.phoneJournal().AddLink(rec.Entry(key))
 		},
 		OnRequest: func(rec kongrpc.RequestRecord) {
 			g.recordPhoneRequest(key, rec)

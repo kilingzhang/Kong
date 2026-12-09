@@ -1,6 +1,8 @@
 package kongrpc
 
 import (
+	"net/http"
+	"strconv"
 	"time"
 
 	"kong/internal/kongproto"
@@ -32,6 +34,33 @@ type RequestRecord struct {
 	// Path is the path the link took when the request ended: "lan", "direct",
 	// "tailnet", "relay", "ssh" or "local".
 	Path string
+	// Timing is where the time went.
+	Timing RequestTiming
+}
+
+// RequestTiming is where one request's time went. A request that shared
+// another's call reports that call's timing, from the call's start.
+type RequestTiming struct {
+	// Queued is how long it waited for its lane.
+	Queued time.Duration
+	// ReplyStart is when the reply began, from the start; zero when no
+	// reply came.
+	ReplyStart time.Duration
+	// Handler is how long the other device's handler ran, by its own
+	// account.
+	Handler time.Duration
+	// ReplyBytes counts the reply's bytes that arrived.
+	ReplyBytes int64
+}
+
+// replied notes the start of a reply at the time since started, and the
+// handler time the reply reports.
+func (t *RequestTiming) replied(started time.Time, h http.Header) {
+	t.ReplyStart = max(time.Since(started), time.Millisecond)
+	t.Handler = 0
+	if ms, err := strconv.ParseInt(h.Get(kongproto.HeaderHandlerMs), 10, 64); err == nil && ms >= 0 {
+		t.Handler = time.Duration(ms) * time.Millisecond
+	}
 }
 
 // Entry is the request journal entry of the record. device names the device
@@ -41,15 +70,19 @@ func (r RequestRecord) Entry(device string) kongproto.RequestJournalEntry {
 		device = r.Node
 	}
 	return kongproto.RequestJournalEntry{
-		AtMs:       r.At.UnixMilli(),
-		Device:     device,
-		DeviceKind: r.PeerKind,
-		Method:     r.Method,
-		Lane:       r.Lane.String(),
-		DurationMs: r.Took.Milliseconds(),
-		DeadlineMs: r.Deadline.Milliseconds(),
-		Outcome:    r.Outcome,
-		Path:       r.Path,
+		AtMs:         r.At.UnixMilli(),
+		Device:       device,
+		DeviceKind:   r.PeerKind,
+		Method:       r.Method,
+		Lane:         r.Lane.String(),
+		DurationMs:   r.Took.Milliseconds(),
+		DeadlineMs:   r.Deadline.Milliseconds(),
+		Outcome:      r.Outcome,
+		Path:         r.Path,
+		QueuedMs:     r.Timing.Queued.Milliseconds(),
+		ReplyStartMs: r.Timing.ReplyStart.Milliseconds(),
+		HandlerMs:    r.Timing.Handler.Milliseconds(),
+		ReplyBytes:   r.Timing.ReplyBytes,
 	}
 }
 
@@ -67,7 +100,7 @@ func requestDeadline(ctx interface{ Deadline() (time.Time, bool) }, spec kongpro
 
 // observeRequest hands a request that belongs in the request journal to
 // OnRequest.
-func (c *Client) observeRequest(node string, spec kongproto.MethodSpec, started time.Time, deadline time.Duration, err error) {
+func (c *Client) observeRequest(node string, spec kongproto.MethodSpec, started time.Time, deadline time.Duration, timing *RequestTiming, err error) {
 	observe := c.opts.OnRequest
 	if observe == nil {
 		return
@@ -100,6 +133,7 @@ func (c *Client) observeRequest(node string, spec kongproto.MethodSpec, started 
 		Deadline: deadline,
 		Outcome:  outcome,
 		Path:     c.requestPath(node),
+		Timing:   *timing,
 	})
 }
 

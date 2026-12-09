@@ -106,6 +106,8 @@ type LinkEvent struct {
 	// PeerBuild and PeerKind come from the other device's hello ("up").
 	PeerBuild string
 	PeerKind  string
+	// Move is what a "path_changed" left and took; Reason then says why.
+	Move *kongproto.PathMove
 }
 
 // LinkStatus is a snapshot of one link.

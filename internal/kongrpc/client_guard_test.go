@@ -165,8 +165,9 @@ func (f *fakeClock) Add(d time.Duration) {
 func TestBreakerOpensTrialsAndDoubles(t *testing.T) {
 	var requests atomic.Int32
 	var healthy atomic.Bool
+	var pauses []PauseRecord
 	var floods []FloodRecord
-	var floodMu sync.Mutex
+	var recMu sync.Mutex
 	c := newGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		if healthy.Load() {
@@ -174,11 +175,18 @@ func TestBreakerOpensTrialsAndDoubles(t *testing.T) {
 			return
 		}
 		writeAPIErr(w, kongproto.NewAPIError(kongproto.ErrCodeInternal, http.StatusInternalServerError, "boom"))
-	}), ClientOptions{OnFlood: func(rec FloodRecord) {
-		floodMu.Lock()
-		floods = append(floods, rec)
-		floodMu.Unlock()
-	}})
+	}), ClientOptions{
+		OnPause: func(rec PauseRecord) {
+			recMu.Lock()
+			pauses = append(pauses, rec)
+			recMu.Unlock()
+		},
+		OnFlood: func(rec FloodRecord) {
+			recMu.Lock()
+			floods = append(floods, rec)
+			recMu.Unlock()
+		},
+	})
 	clock := &fakeClock{now: time.Unix(1000, 0)}
 	c.guard.now = clock.Now
 	ctx := WithFeature(context.Background(), "test.breaker")
@@ -203,12 +211,20 @@ func TestBreakerOpensTrialsAndDoubles(t *testing.T) {
 	if requests.Load() != breakerFailures {
 		t.Fatal("an open breaker let calls through")
 	}
-	// One alarm for the episode, naming the feature.
-	floodMu.Lock()
-	if len(floods) != 1 || floods[0].Reason != "breaker_open" || floods[0].Feature != "test.breaker" || floods[0].Node != "dev1" || floods[0].Method != guardInteractiveMethod {
-		t.Fatalf("floods = %+v, want one breaker_open record for test.breaker", floods)
+	// One pause, naming the feature, the failure and how long; the 200
+	// refusals that followed raise one flood alarm.
+	recMu.Lock()
+	if len(pauses) != 1 || pauses[0].Feature != "test.breaker" || pauses[0].Node != "dev1" || pauses[0].Method != guardInteractiveMethod ||
+		pauses[0].Cause != kongproto.ErrCodeInternal || pauses[0].For != breakerOpenMin {
+		t.Fatalf("pauses = %+v, want one for test.breaker after internal errors", pauses)
 	}
-	floodMu.Unlock()
+	if e := pauses[0].Entry("ignored"); e.Event != "paused" || e.Device != "dev1" || e.Reason != kongproto.ErrCodeInternal || e.PausedMs != breakerOpenMin.Milliseconds() {
+		t.Fatalf("pause entry %+v", e)
+	}
+	if len(floods) != 1 || floods[0].Rejected != floodRejects+1 {
+		t.Fatalf("floods = %+v, want one after %d refusals", floods, floodRejects+1)
+	}
+	recMu.Unlock()
 
 	// After the window one trial goes through; it fails, so the breaker
 	// opens again for twice as long.
@@ -216,6 +232,11 @@ func TestBreakerOpensTrialsAndDoubles(t *testing.T) {
 	if err := call(); err == nil {
 		t.Fatal("failing trial succeeded")
 	}
+	recMu.Lock()
+	if len(pauses) != 2 || pauses[1].For != 2*breakerOpenMin {
+		t.Fatalf("pauses = %+v, want a second one for %v", pauses, 2*breakerOpenMin)
+	}
+	recMu.Unlock()
 	if requests.Load() != breakerFailures+1 {
 		t.Fatal("the trial call was not sent")
 	}
@@ -387,7 +408,7 @@ func TestBackgroundFloodInvariant(t *testing.T) {
 		t.Fatalf("flood records = %d, want 1", floods.Load())
 	}
 	rec := floodRec.Load().(FloodRecord)
-	if rec.Reason != "rejected" || rec.Feature != "test.flood" || rec.Node != "dev1" {
+	if rec.Feature != "test.flood" || rec.Node != "dev1" {
 		t.Fatalf("flood record %+v", rec)
 	}
 	if refused.Load() < calls-100 {

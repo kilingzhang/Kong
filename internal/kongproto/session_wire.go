@@ -49,6 +49,11 @@ const (
 	HeaderOmitIndex = "Kong-Omit-Index"
 )
 
+// HeaderHandlerMs is a reply header: how long the handler of the device that
+// answered ran, in milliseconds. Forwarders pass it on unchanged, so the
+// caller can tell the other device's time from the network's.
+const HeaderHandlerMs = "Kong-Handler-Ms"
+
 // Transport error codes. These are the only errors the session layer itself
 // produces; everything else comes from the handler.
 const (

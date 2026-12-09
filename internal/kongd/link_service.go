@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -633,30 +634,51 @@ func (s *Server) recordLinkEvent(ev meshconn.LinkEvent) {
 	case "up":
 		s.logger.Printf("link %s up: %s %s rtt=%dms (%s, %s Kong %s)", peer, ev.Path, ev.Addr, ev.RTTMs, ev.Reason, ev.PeerKind, ev.PeerBuild)
 	case "path_changed":
-		s.logger.Printf("link %s path_changed: %s %s rtt=%dms loss=%d/1000 (%s)", peer, ev.Path, ev.Addr, ev.RTTMs, ev.LossPermille, ev.Reason)
+		s.logger.Printf("link %s path_changed: %s", peer, describeMove(ev))
 	default:
 		s.logger.Printf("link %s %s: %s", peer, ev.Event, ev.Reason)
 	}
 }
 
+// describeMove prints a path change for the log: the road taken, why, and
+// the road left, each as the selector measured it.
+func describeMove(ev meshconn.LinkEvent) string {
+	road := func(r kongproto.PathRoad) string {
+		return fmt.Sprintf("%s %s rtt=%dms loss=%d/1000", r.Path, r.Addr, r.RTTMs, r.LossPermille)
+	}
+	if ev.Move == nil {
+		return fmt.Sprintf("%s %s rtt=%dms loss=%d/1000", ev.Path, ev.Addr, ev.RTTMs, ev.LossPermille)
+	}
+	out := road(ev.Move.To) + " (" + firstNonEmptyString(ev.Reason, "unexplained")
+	if ev.Move.From.Path != "" {
+		out += ", from " + road(ev.Move.From)
+	}
+	if ev.Move.HoldMs > 0 {
+		out += fmt.Sprintf(", held %s", time.Duration(ev.Move.HoldMs)*time.Millisecond)
+	}
+	return out + ")"
+}
+
 // recordFlood notes a flood_detected alarm of one of this server's clients
 // to device.
 func (s *Server) recordFlood(device string, rec kongrpc.FloodRecord) {
-	node := rec.Node
-	if node == "" {
-		node = device
-	}
-	s.meshJournal().AddLink(kongproto.LinkJournalEntry{
-		AtMs: rec.At.UnixMilli(), Device: node, Event: "flood_detected", Reason: rec.Reason, Method: rec.Method,
-	})
+	e := rec.Entry(device)
+	s.meshJournal().AddLink(e)
 	if s.logger == nil {
 		return
 	}
-	feature := rec.Feature
-	if feature == "" {
-		feature = "forwarded"
+	s.logger.Printf("flood_detected: %s %s from %s (%d refused)", e.Device, rec.Method, firstNonEmptyString(rec.Feature, "forwarded"), rec.Rejected)
+}
+
+// recordPause notes calls of one of this server's clients to one method of
+// device being paused after repeated failures.
+func (s *Server) recordPause(device string, rec kongrpc.PauseRecord) {
+	e := rec.Entry(device)
+	s.meshJournal().AddLink(e)
+	if s.logger == nil {
+		return
 	}
-	s.logger.Printf("flood_detected: %s %s from %s (%s, %d refused)", node, rec.Method, feature, rec.Reason, rec.Rejected)
+	s.logger.Printf("paused: %s %s for %s after %s (%s)", e.Device, rec.Method, rec.For, rec.Cause, firstNonEmptyString(rec.Feature, "forwarded"))
 }
 
 // sshPeerLink returns the link to a server reached only by SSH.
