@@ -24,11 +24,15 @@ func (r *Controller) renderRDAppleShareAuthStage(c *ui.Context, p kit.Palette, c
 				ui.Text(c, tx.RemoteDesktopAppleShareAuthDetail()).FontSize(12.5).TextColor(ch.fgMuted).MaxLines(3)
 			})
 
-			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, tx.RemoteDesktopAppleShareAddrLabel()).FontSize(12).FontWeight(500).TextColor(ch.fgMuted)
-				kit.SettingsTextField(c, "rd-as-addr", &as.addr, tx.RemoteDesktopAppleShareAddrLabel(), "mac-studio.local:5900", 0).
-					FillWidth()
-			})
+			// Kong on the Mac carries the session, so only a Mac without Kong needs an address.
+			viaKong := appleShareViaKong(r.remoteHostRecord(st.recordID))
+			if !viaKong {
+				ui.Column(c).FillWidth().Gap(5).Children(func() {
+					ui.Text(c, tx.RemoteDesktopAppleShareAddrLabel()).FontSize(12).FontWeight(500).TextColor(ch.fgMuted)
+					kit.SettingsTextField(c, "rd-as-addr", &as.addr, tx.RemoteDesktopAppleShareAddrLabel(), "mac-studio.local:5900", 0).
+						FillWidth()
+				})
+			}
 
 			ui.Column(c).FillWidth().Gap(5).Children(func() {
 				ui.Text(c, tx.RemoteDesktopAppleShareUserLabel()).FontSize(12).FontWeight(500).TextColor(ch.fgMuted)
@@ -79,9 +83,9 @@ func (r *Controller) renderRDAppleShareAuthStage(c *ui.Context, p kit.Palette, c
 				})
 			}
 
-			canSubmit := strings.TrimSpace(as.addr) != "" && strings.TrimSpace(as.user) != "" && as.password != "" && !as.connecting
+			canSubmit := (viaKong || strings.TrimSpace(as.addr) != "") && strings.TrimSpace(as.user) != "" && as.password != "" && !as.connecting
 			ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-				if rec := r.remoteHostRecord(st.recordID); len(rec.Endpoints) > 0 {
+				if viaKong {
 					swBtn := ui.ButtonBase(c.Key("rd-as-switch-kong")).Height(32).Padding(0, 12).Radius(8).Center().
 						Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopSwitchToKong())
 					if swBtn.Hovered() {

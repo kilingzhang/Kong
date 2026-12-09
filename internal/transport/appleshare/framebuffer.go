@@ -25,24 +25,9 @@ func setPixel(img *image.RGBA, x, y int, r, g, b byte) {
 	img.Pix[off+3] = 0xFF
 }
 
-// blitRaw copies a w x h block of 4-byte pixels to (x, y). The part of the
-// block that falls outside the framebuffer is dropped, so a rectangle the
-// server sized for a different display can never index past the pixel buffer.
-func blitRaw(img *image.RGBA, x, y, w, h int, src []byte) error {
-	if w <= 0 || h <= 0 {
-		return nil
-	}
-	if len(src) < w*h*4 {
-		return errors.New("appleshare: short raw rectangle")
-	}
-	for row := 0; row < h; row++ {
-		blitRawRow(img, x, y+row, w, src[row*w*4:(row+1)*w*4])
-	}
-	return nil
-}
-
-// blitRawRow writes one row of w 4-byte pixels at (x, y), clipped to the
-// framebuffer.
+// blitRawRow writes one row of w 4-byte pixels at (x, y). What falls outside
+// the framebuffer is dropped, so a rectangle the server sized for a different
+// display can never index past the pixel buffer.
 func blitRawRow(img *image.RGBA, x, y, w int, src []byte) {
 	if y < 0 || y >= img.Rect.Dy() {
 		return
@@ -273,41 +258,41 @@ func readZRLE(z *zlibStream, img *image.RGBA, x, y, w, h int) error {
 	return nil
 }
 
+// readZRLETile decodes one tile as RFC 6143 section 7.7.6 describes. A pixel
+// here is three bytes: rgbaPixelFormat is 32 bits wide with its 24 bits of
+// colour in the low three.
 func readZRLETile(r io.Reader, img *image.RGBA, x, y, w, h int) error {
 	var sub [1]byte
 	if _, err := io.ReadFull(r, sub[:]); err != nil {
 		return fmtShortRead("ZRLE subencoding", err)
 	}
-	switch {
+	tr := tileRect{x: x, y: y, w: w, h: h}
+	switch size := int(sub[0] & 127); {
 	case sub[0] == 0:
-		buf := make([]byte, w*h*4)
-		if _, err := io.ReadFull(r, buf); err != nil {
-			return fmtShortRead("ZRLE raw tile", err)
-		}
-		return blitRaw(img, x, y, w, h, buf)
+		return readZRLERaw(r, img, tr)
 	case sub[0] == 1:
 		p, err := readZRLEPixel(r)
 		if err != nil {
 			return err
 		}
 		return fillRect(img, x, y, w, h, p)
-	case sub[0] >= 2 && sub[0] <= 16:
-		return readZRLEPalette(r, img, tileRect{x: x, y: y, w: w, h: h}, int(sub[0]), false)
+	case sub[0] <= 16:
+		return readZRLEPacked(r, img, tr, size)
 	case sub[0] == 128:
-		return readZRLERLE(r, img, tileRect{x: x, y: y, w: w, h: h})
-	case sub[0] >= 129:
-		return readZRLEPalette(r, img, tileRect{x: x, y: y, w: w, h: h}, int(sub[0])-128, true)
+		return readZRLERLE(r, img, tr)
+	case sub[0] >= 130:
+		return readZRLEPaletteRLE(r, img, tr, size)
 	default:
 		return fmt.Errorf("appleshare: unsupported ZRLE subencoding %d", sub[0])
 	}
 }
 
 func readZRLEPixel(r io.Reader) ([3]byte, error) {
-	var b [4]byte
-	if _, err := io.ReadFull(r, b[:]); err != nil {
-		return [3]byte{}, fmtShortRead("ZRLE pixel", err)
+	var p [3]byte
+	if _, err := io.ReadFull(r, p[:]); err != nil {
+		return p, fmtShortRead("ZRLE pixel", err)
 	}
-	return [3]byte{b[0], b[1], b[2]}, nil
+	return p, nil
 }
 
 // tileRect is the destination of one decoder tile in framebuffer pixels.
@@ -315,43 +300,81 @@ type tileRect struct {
 	x, y, w, h int
 }
 
-func readZRLEPalette(r io.Reader, img *image.RGBA, tr tileRect, size int, rle bool) error {
+func readZRLERaw(r io.Reader, img *image.RGBA, tr tileRect) error {
+	row := make([]byte, tr.w*3)
+	for py := 0; py < tr.h; py++ {
+		if _, err := io.ReadFull(r, row); err != nil {
+			return fmtShortRead("ZRLE raw tile", err)
+		}
+		for px := 0; px < tr.w; px++ {
+			setPixel(img, tr.x+px, tr.y+py, row[px*3], row[px*3+1], row[px*3+2])
+		}
+	}
+	return nil
+}
+
+func readZRLEPalette(r io.Reader, size int) ([][3]byte, error) {
 	palette := make([][3]byte, size)
 	for i := range palette {
 		p, err := readZRLEPixel(r)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		palette[i] = p
 	}
-	bits := 1
-	for 1<<bits < size {
-		bits++
+	return palette, nil
+}
+
+// readZRLEPacked reads a packed palette tile: 1, 2 or 4 bit indices, leftmost
+// pixel in the high bits, every row padded to a whole byte.
+func readZRLEPacked(r io.Reader, img *image.RGBA, tr tileRect, size int) error {
+	palette, err := readZRLEPalette(r, size)
+	if err != nil {
+		return err
 	}
-	br := &zrleBitReader{r: r}
-	pos := 0
-	for pos < tr.w*tr.h {
-		value, err := br.readBits(bits)
-		if err != nil {
-			return err
+	bits := 4
+	switch {
+	case size == 2:
+		bits = 1
+	case size <= 4:
+		bits = 2
+	}
+	row := make([]byte, (tr.w*bits+7)/8)
+	for py := 0; py < tr.h; py++ {
+		if _, err := io.ReadFull(r, row); err != nil {
+			return fmtShortRead("ZRLE packed row", err)
 		}
-		if !rle {
-			if value >= len(palette) {
-				return fmt.Errorf("appleshare: ZRLE palette index %d out of range", value)
+		for px := 0; px < tr.w; px++ {
+			index := int(row[px*bits/8]>>(8-bits-px*bits%8)) & (1<<bits - 1)
+			if index >= size {
+				return fmt.Errorf("appleshare: ZRLE palette index %d out of range", index)
 			}
-			setPixel(img, tr.x+pos%tr.w, tr.y+pos/tr.w, palette[value][0], palette[value][1], palette[value][2])
-			pos++
-			continue
+			p := palette[index]
+			setPixel(img, tr.x+px, tr.y+py, p[0], p[1], p[2])
 		}
-		run := 1
-		index := value
-		if value&(1<<(bits-1)) != 0 {
-			index = value &^ (1 << (bits - 1))
-			if run, err = br.readRunLength(); err != nil {
+	}
+	return nil
+}
+
+// readZRLEPaletteRLE reads runs that start with one index byte, whose top bit
+// says a run length follows.
+func readZRLEPaletteRLE(r io.Reader, img *image.RGBA, tr tileRect, size int) error {
+	palette, err := readZRLEPalette(r, size)
+	if err != nil {
+		return err
+	}
+	var b [1]byte
+	for pos := 0; pos < tr.w*tr.h; {
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return fmtShortRead("ZRLE palette run", err)
+		}
+		index, run := int(b[0]&127), 1
+		if b[0]&128 != 0 {
+			if run, err = readZRLERunLength(r); err != nil {
 				return err
 			}
 		}
-		if index >= len(palette) {
+		if index >= size {
 			return fmt.Errorf("appleshare: ZRLE palette index %d out of range", index)
 		}
 		pos = fillRun(img, tr, pos, run, palette[index])
@@ -360,14 +383,12 @@ func readZRLEPalette(r io.Reader, img *image.RGBA, tr tileRect, size int, rle bo
 }
 
 func readZRLERLE(r io.Reader, img *image.RGBA, tr tileRect) error {
-	br := &zrleBitReader{r: r}
-	pos := 0
-	for pos < tr.w*tr.h {
-		p, err := readZRLEPixel(br)
+	for pos := 0; pos < tr.w*tr.h; {
+		p, err := readZRLEPixel(r)
 		if err != nil {
 			return err
 		}
-		run, err := br.readRunLength()
+		run, err := readZRLERunLength(r)
 		if err != nil {
 			return err
 		}
@@ -376,57 +397,28 @@ func readZRLERLE(r io.Reader, img *image.RGBA, tr tileRect) error {
 	return nil
 }
 
+// readZRLERunLength reads a run as one plus the sum of its bytes, where every
+// byte but the last is 255.
+func readZRLERunLength(r io.Reader) (int, error) {
+	total := 1
+	var b [1]byte
+	for {
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return 0, fmtShortRead("ZRLE run length", err)
+		}
+		total += int(b[0])
+		if b[0] != 255 {
+			return total, nil
+		}
+	}
+}
+
 func fillRun(img *image.RGBA, tr tileRect, pos, run int, p [3]byte) int {
 	for i := 0; i < run && pos < tr.w*tr.h; i++ {
 		setPixel(img, tr.x+pos%tr.w, tr.y+pos/tr.w, p[0], p[1], p[2])
 		pos++
 	}
 	return pos
-}
-
-// zrleBitReader reads MSB-first bit fields and RLE lengths from the ZRLE
-// stream.
-type zrleBitReader struct {
-	r    io.Reader
-	buf  [1]byte
-	left uint8
-}
-
-func (b *zrleBitReader) readBits(n int) (int, error) {
-	var v int
-	for i := 0; i < n; i++ {
-		if b.left == 0 {
-			if _, err := io.ReadFull(b.r, b.buf[:]); err != nil {
-				return 0, fmtShortRead("ZRLE bits", err)
-			}
-			b.left = 8
-		}
-		bit := (b.buf[0] >> (b.left - 1)) & 1
-		b.left--
-		v = (v << 1) | int(bit)
-	}
-	return v, nil
-}
-
-func (b *zrleBitReader) readRunLength() (int, error) {
-	total := 1
-	b.left = 0
-	for {
-		if _, err := io.ReadFull(b.r, b.buf[:]); err != nil {
-			return 0, fmtShortRead("ZRLE run length", err)
-		}
-		total += int(b.buf[0])
-		if b.buf[0] != 255 {
-			return total, nil
-		}
-	}
-}
-
-func (b *zrleBitReader) Read(p []byte) (int, error) {
-	if b.left != 0 {
-		return 0, errors.New("appleshare: ZRLE bit reader out of alignment")
-	}
-	return b.r.Read(p)
 }
 
 func fillRect(img *image.RGBA, x, y, w, h int, p [3]byte) error {

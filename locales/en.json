@@ -5394,8 +5394,17 @@
   "remoteDesktopAppleSharePasswordPlaceholder": "macOS login password",
   "remoteDesktopAppleShareSaveKeychain": "Save password in Keychain",
   "remoteDesktopAppleShareMissingCreds": "Enter the address, macOS username, and password.",
+  "remoteDesktopAppleShareMissingLogin": "Enter the macOS username and password.",
   "remoteDesktopAppleShareAuthFailed": "macOS rejected the sign-in. Check the account name (not your Apple ID), the password, and that the account may use Screen Sharing.",
   "remoteDesktopAppleShareEnded": "The Mac ended the Apple Screen Sharing session.",
+  "remoteDesktopAppleShareNoAnswer": "Screen Sharing did not answer at {address}. On that Mac, turn on Screen Sharing in System Settings > General > Sharing, and make sure it is awake and online. If Remote Management holds that switch, turn Remote Management off first.",
+  "@remoteDesktopAppleShareNoAnswer": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
   "remoteDesktopAppleShareConnect": "Connect",
   "remoteDesktopAppleShareRefresh": "Refresh Screen",
   "remoteDesktopAppleShareCredentials": "Edit Login",
@@ -5415,6 +5424,7 @@
   "remoteDesktopToastClipboardSent": "Clipboard sent to Mac",
   "remoteDesktopToastClipboardPulled": "Clipboard copied from Mac",
   "remoteDesktopToastAutoPickedApple": "Auto-selected Apple Screen Sharing",
+  "remoteDesktopToastAppleShareStandard": "High performance unavailable, using standard mode",
   "remoteDesktopToastAutoFallbackKong": "Apple Screen Sharing unavailable, switched to Kong Server",
   "remoteDesktopCollapseHUD": "Minimize controls",
   "remoteDesktopExpandHUD": "Show controls",

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/zlib"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/md5"
@@ -11,6 +12,7 @@ import (
 	"crypto/sha1"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -362,6 +364,10 @@ func TestDeriveAppleShareMetadata(t *testing.T) {
 		},
 		IrohDirectAddrs: []string{"192.168.1.50:8421"},
 	}
+	if !appleShareViaKong(rec) {
+		t.Fatal("a Mac with Kong should carry its own Screen Sharing")
+	}
+	// Used only when Kong on that Mac is down.
 	if got := deriveAppleShareAddr(rec); got != "100.64.0.9:5900" {
 		t.Fatalf("deriveAppleShareAddr=%q, want 100.64.0.9:5900", got)
 	}
@@ -372,7 +378,9 @@ func TestDeriveAppleShareMetadata(t *testing.T) {
 	explicit := kongproto.HostRecord{
 		AppleShareAddr: "mac.local:5901",
 		AppleShareUser: "dev",
-		Endpoints:      []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
+	}
+	if appleShareViaKong(explicit) {
+		t.Fatal("a Mac without Kong has nothing to carry its session")
 	}
 	if got := deriveAppleShareAddr(explicit); got != "mac.local:5901" {
 		t.Fatalf("explicit addr=%q, want mac.local:5901", got)
@@ -387,6 +395,125 @@ func TestDeriveAppleShareMetadata(t *testing.T) {
 	}
 	if got := deriveAppleShareAddr(p2pOnly); got != "10.0.0.12:5900" {
 		t.Fatalf("p2p+direct fallback=%q, want 10.0.0.12:5900", got)
+	}
+}
+
+// A Mac with Kong is reached through its Kong, which works over any route:
+// the sign-in asks no address, and the session runs over the relay.
+func TestAppleShareGoesThroughKongOnTheMac(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go runFakeLoopbackAppleServer(t, ln, "dev", "s3cr3t", nil, "")
+
+	r, h := newTestController(t)
+	rec := kongproto.HostRecord{
+		ID:        "rec-kong-mac",
+		HostID:    "host-kong-mac",
+		Label:     "Kong Mac",
+		Endpoints: []string{"p2p://deadbeef"},
+	}
+	h.hosts = []kongproto.HostRecord{rec}
+	var calls atomic.Int32
+	r.openRelay = relayTo(t, ln.Addr().String(), &calls)
+	svc := newTestAppleRemoteViewSvc()
+
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = r.allocateGen()
+	st.recordID = rec.ID
+	st.hostID = rec.HostID
+	st.decoder.newSvc = func() (remoteview.Service, error) { return svc, nil }
+	t.Cleanup(func() { st.teardownLocal() })
+
+	r.openAppleShareAuthStage(st, "")
+	tx := h.Msg()
+	tt := ui.NewTester(func(c *ui.Context) {
+		r.renderRDAppleShareAuthStage(c, kit.Colors(false), remoteDesktopChrome(kit.Colors(false)), tx, nil)
+	}, 480, 640)
+	tt.Frame()
+	if tt.HasText(tx.RemoteDesktopAppleShareAddrLabel()) {
+		t.Fatal("sign-in asks for an address the relay does not use")
+	}
+
+	as := st.ensureApple()
+	as.user = "dev"
+	as.password = "s3cr3t"
+	r.startAppleShareConnect(st, false)
+	select {
+	case <-svc.presentCh:
+	case <-time.After(4 * time.Second):
+		t.Fatalf("no frame through the relay (phase=%v err=%q)", st.phase, st.errText)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("relay opened %d times, want 1", calls.Load())
+	}
+}
+
+func TestAppleShareThroughKongNamesTheMacWhenScreenSharingIsOff(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := ln.Addr().String()
+	_ = ln.Close()
+
+	r, h := newTestController(t)
+	rec := kongproto.HostRecord{ID: "rec-off-kong", HostID: "host-off-kong", Label: "Studio", Endpoints: []string{"p2p://deadbeef"}}
+	h.hosts = []kongproto.HostRecord{rec}
+	r.openRelay = relayTo(t, dead, nil)
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = r.allocateGen()
+	st.recordID = rec.ID
+	st.hostID = rec.HostID
+	t.Cleanup(func() { st.teardownLocal() })
+
+	as := st.ensureApple()
+	as.user = "dev"
+	as.password = "s3cr3t"
+	r.startAppleShareConnect(st, false)
+	waitRDPhase(t, st, remoteDesktopError)
+	if want := h.Msg().RemoteDesktopAppleShareNoAnswer("Studio"); st.errText != want {
+		t.Fatalf("errText = %q, want %q", st.errText, want)
+	}
+}
+
+// With Kong on the Mac down, the session connects to Screen Sharing directly.
+func TestAppleShareConnectsDirectlyWhenKongIsDown(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go runFakeLoopbackAppleServer(t, ln, "dev", "s3cr3t", nil, "")
+
+	r, h := newTestController(t)
+	rec := kongproto.HostRecord{ID: "rec-kong-down", HostID: "host-kong-down", Label: "Studio", Endpoints: []string{"p2p://deadbeef"}}
+	h.hosts = []kongproto.HostRecord{rec}
+	r.openRelay = func(context.Context, kongproto.HostRecord) (net.Conn, error) {
+		return nil, errors.New("kong unreachable")
+	}
+	svc := newTestAppleRemoteViewSvc()
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = r.allocateGen()
+	st.recordID = rec.ID
+	st.hostID = rec.HostID
+	st.decoder.newSvc = func() (remoteview.Service, error) { return svc, nil }
+	t.Cleanup(func() { st.teardownLocal() })
+
+	as := st.ensureApple()
+	as.addr = ln.Addr().String()
+	as.user = "dev"
+	as.password = "s3cr3t"
+	r.startAppleShareConnect(st, false)
+	select {
+	case <-svc.presentCh:
+	case <-time.After(4 * time.Second):
+		t.Fatalf("no frame from the direct connection (phase=%v err=%q)", st.phase, st.errText)
 	}
 }
 
@@ -494,6 +621,42 @@ func TestAppleShareLoopbackConnectRenderInputAndClipboard(t *testing.T) {
 	}
 }
 
+// In the app, UI updates run later on the UI loop. The frames must still go to
+// the view that is on screen, not to the nil a too-early read returns.
+func TestAppleShareFramesReachTheVisibleViewWithAsyncUI(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go runFakeLoopbackAppleServer(t, ln, "dev", "s3cr3t", nil, "")
+
+	r, h := newAsyncTestController(t)
+	h.hosts = []kongproto.HostRecord{{ID: "rec-async", HostID: "host-async", Label: "Remote Mac"}}
+	svc := newTestAppleRemoteViewSvc()
+	var st *remoteDesktopState
+	h.syncUI(t, func() {
+		st = r.remoteDesktopState()
+		st.open = true
+		st.gen = r.allocateGen()
+		st.recordID = "rec-async"
+		st.hostID = "host-async"
+		st.decoder.newSvc = func() (remoteview.Service, error) { return svc, nil }
+		as := st.ensureApple()
+		as.addr = ln.Addr().String()
+		as.user = "dev"
+		as.password = "s3cr3t"
+		r.startAppleShareConnect(st, false)
+	})
+	t.Cleanup(func() { h.syncUI(t, func() { st.teardownLocal() }) })
+
+	select {
+	case <-svc.presentCh:
+	case <-time.After(4 * time.Second):
+		t.Fatal("no frame reached the view on screen")
+	}
+}
+
 func TestAppleShareAuthFailureReturnsToPrompt(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -538,6 +701,138 @@ func TestAppleShareAuthFailureReturnsToPrompt(t *testing.T) {
 	}
 	if got := h.AppleSharePassword("host-auth-fail:dev"); got != "" {
 		t.Fatalf("expected stale keychain password deleted, still got %q", got)
+	}
+}
+
+func TestAppleShareNoAnswerExplainsItselfAndRetries(t *testing.T) {
+	for _, lang := range []string{"en", "zh-Hans"} {
+		t.Run(lang, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			// Screen Sharing is off, seen through a proxy: accepted, then reset.
+			// Once it is turned on, the same address signs the viewer in.
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_ = conn.(*net.TCPConn).SetLinger(0)
+				_ = conn.Close()
+				runFakeLoopbackAppleServer(t, ln, "dev", "s3cr3t", nil, "")
+			}()
+
+			r, h := newTestController(t)
+			h.lang = lang
+			h.hosts = []kongproto.HostRecord{{
+				ID:        "rec-off",
+				HostID:    "host-off",
+				Label:     "Studio",
+				Endpoints: []string{"https://10.0.0.5:8421"},
+			}}
+			// Kong on that Mac is down too, so the address is tried directly.
+			r.openRelay = func(context.Context, kongproto.HostRecord) (net.Conn, error) {
+				return nil, errors.New("kong unreachable")
+			}
+			st := r.remoteDesktopState()
+			st.open = true
+			st.gen = r.allocateGen()
+			st.recordID = "rec-off"
+			st.hostID = "host-off"
+			svc := newTestAppleRemoteViewSvc()
+			st.decoder.newSvc = func() (remoteview.Service, error) { return svc, nil }
+			t.Cleanup(func() { st.teardownLocal() })
+
+			as := st.ensureApple()
+			as.addr = ln.Addr().String()
+			as.user = "dev"
+			as.password = "s3cr3t"
+			r.startAppleShareConnect(st, false)
+			waitForPhase := func(want remoteDesktopPhase) {
+				t.Helper()
+				deadline := time.Now().Add(3 * time.Second)
+				for st.phase != want && time.Now().Before(deadline) {
+					time.Sleep(15 * time.Millisecond)
+				}
+				if st.phase != want {
+					t.Fatalf("phase = %v, want %v (err=%q)", st.phase, want, st.errText)
+				}
+			}
+			waitForPhase(remoteDesktopError)
+			if want := h.Msg().RemoteDesktopAppleShareNoAnswer(ln.Addr().String()); st.errText != want {
+				t.Fatalf("errText = %q, want %q", st.errText, want)
+			}
+
+			tt := ui.NewTester(func(c *ui.Context) {
+				r.remoteDesktopDialog(c, kit.Colors(true))
+			}, 720, 460)
+			tt.Frame()
+			saveRemoteHostSnapshot(t, tt, "rd-appleshare-no-answer-"+lang)
+
+			if err := tt.Click(h.Msg().RemoteDesktopRetry()); err != nil {
+				t.Fatalf("Click Retry: %v", err)
+			}
+			waitForPhase(remoteDesktopStreaming)
+		})
+	}
+}
+
+func TestAppleShareReconnectsWithoutHighPerformance(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go runFakeLoopbackAppleServer(t, ln, "dev", "s3cr3t", nil, "")
+
+	r, h := newTestController(t)
+	h.hosts = []kongproto.HostRecord{{ID: "rec-hp", HostID: "host-hp", Label: "Studio", Endpoints: []string{"https://10.0.0.5:8421"}}}
+	r.openRelay = relayTo(t, ln.Addr().String(), nil)
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = r.allocateGen()
+	st.recordID = "rec-hp"
+	st.hostID = "host-hp"
+	svc := newTestAppleRemoteViewSvc()
+	st.decoder.newSvc = func() (remoteview.Service, error) { return svc, nil }
+	t.Cleanup(func() { st.teardownLocal() })
+
+	as := st.ensureApple()
+	as.addr = ln.Addr().String()
+	as.user = "dev"
+	as.password = "s3cr3t"
+	waitForStream := func() {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for (st.phase != remoteDesktopStreaming || as.session == nil) && time.Now().Before(deadline) {
+			time.Sleep(15 * time.Millisecond)
+		}
+		if st.phase != remoteDesktopStreaming || as.session == nil {
+			t.Fatalf("phase = %v, want streaming (err=%q)", st.phase, st.errText)
+		}
+	}
+	r.startAppleShareConnect(st, false)
+	waitForStream()
+	first := as.session
+	// The size asked for at sign-in counts as sent, or the first layout asks
+	// again and the Mac rebuilds the screen it just made.
+	if w, h := remoteDesktopVirtualDisplayLogicalSize(1440, 900); as.lastSentW != w || as.lastSentH != h {
+		t.Fatalf("sent size = %dx%d, want %dx%d", as.lastSentW, as.lastSentH, w, h)
+	}
+
+	go runFakeLoopbackAppleServer(t, ln, "dev", "s3cr3t", nil, "")
+	r.handleAppleShareRunEnded(st.gen, first, fmt.Errorf("%w: no UDP video", appleshare.ErrNoHighPerformance))
+	if !as.highPerfDisabled {
+		t.Fatal("High-Performance still on")
+	}
+	if want := h.Msg().RemoteDesktopToastAppleShareStandard(); st.softKB.toastText != want {
+		t.Fatalf("toast = %q, want %q", st.softKB.toastText, want)
+	}
+	waitForStream()
+	if as.session == first {
+		t.Fatal("kept the old connection")
 	}
 }
 
@@ -617,12 +912,11 @@ func TestAppleShareHighPerformanceUIAndFallback(t *testing.T) {
 	as := st.ensureApple()
 	as.mode = kongproto.RemoteDesktopModeAppleShare
 	as.hpStatus = appleshare.HPStatus{
-		Active:      true,
-		AudioActive: true,
-		Codec:       appleshare.HPCodecHEVC,
-		Width:       3840,
-		Height:      2160,
-		Stripes:     4,
+		Active:  true,
+		Codec:   appleshare.HPCodecHEVC,
+		Width:   3840,
+		Height:  2160,
+		Stripes: 4,
 	}
 	st.codec = kongproto.RemoteHostCodec(as.hpStatus.Codec)
 	st.decoder.transportName = "appleshare_hp"
@@ -676,15 +970,30 @@ func TestAppleShareHighPerformanceUIAndFallback(t *testing.T) {
 	}
 }
 
-func runAutoProbeThenAppleServer(t *testing.T, ln net.Listener, wantUser, wantPass string) {
+// relayTo stands in for Kong on the Mac: each call runs the real relay
+// toward target and counts itself in calls.
+func relayTo(t *testing.T, target string, calls *atomic.Int32) func(context.Context, kongproto.HostRecord) (net.Conn, error) {
 	t.Helper()
-	probeConn, err := ln.Accept()
-	if err != nil {
-		return
+	return func(context.Context, kongproto.HostRecord) (net.Conn, error) {
+		if calls != nil {
+			calls.Add(1)
+		}
+		viewer, mac := net.Pipe()
+		go func() {
+			_ = appleshare.ServeRelay(mac, appleshare.RelayPorts{Target: target, AudioPort: freeLoopbackUDPPort(t), VideoPort: freeLoopbackUDPPort(t)})
+		}()
+		return viewer, nil
 	}
-	_, _ = probeConn.Write([]byte("RFB 003.889\n"))
-	_ = probeConn.Close()
-	runFakeLoopbackAppleServer(t, ln, wantUser, wantPass, nil, "")
+}
+
+func freeLoopbackUDPPort(t *testing.T) int {
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Error(err)
+		return 0
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).Port
 }
 
 func waitRDPhase(t *testing.T, st *remoteDesktopState, want remoteDesktopPhase) {
@@ -699,13 +1008,13 @@ func waitRDPhase(t *testing.T, st *remoteDesktopState, want remoteDesktopPhase) 
 	t.Fatalf("timed out waiting for phase %v, got %v (err=%q)", want, st.phase, st.errText)
 }
 
-func TestAppleShareAutoSelectPrefersReachableRFB889(t *testing.T) {
+func TestAppleShareAutoSelectPrefersSavedSignIn(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	go runAutoProbeThenAppleServer(t, ln, "dev", "s3cr3t")
+	go runFakeLoopbackAppleServer(t, ln, "dev", "s3cr3t", nil, "")
 
 	r, h := newTestController(t)
 	rec := kongproto.HostRecord{
@@ -714,10 +1023,10 @@ func TestAppleShareAutoSelectPrefersReachableRFB889(t *testing.T) {
 		Label:             "Auto Mac",
 		Endpoints:         []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
-		AppleShareAddr:    ln.Addr().String(),
 		AppleShareUser:    "dev",
 	}
 	h.hosts = []kongproto.HostRecord{rec}
+	r.openRelay = relayTo(t, ln.Addr().String(), nil)
 	_ = h.SaveAppleSharePassword("host-auto-1:dev", "s3cr3t")
 
 	svc := newTestAppleRemoteViewSvc()
@@ -746,7 +1055,7 @@ func TestAppleShareAutoSelectPrefersReachableRFB889(t *testing.T) {
 	}
 }
 
-func TestAppleShareAutoSelectFallsBackToKongOnUnreachablePort(t *testing.T) {
+func TestAppleShareAutoSelectFallsBackToKongWhenScreenSharingIsOff(t *testing.T) {
 	deadLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -764,10 +1073,10 @@ func TestAppleShareAutoSelectFallsBackToKongOnUnreachablePort(t *testing.T) {
 		Label:             "Unreachable Mac",
 		Endpoints:         []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
-		AppleShareAddr:    deadAddr,
 		AppleShareUser:    "dev",
 	}
 	h.hosts = []kongproto.HostRecord{rec}
+	r.openRelay = relayTo(t, deadAddr, nil)
 	_ = h.SaveAppleSharePassword("host-auto-unreach:dev", "s3cr3t")
 
 	st := r.remoteDesktopState()
@@ -781,13 +1090,13 @@ func TestAppleShareAutoSelectFallsBackToKongOnUnreachablePort(t *testing.T) {
 	r.startRemoteDesktopAutoConnect(st, rec)
 	waitRDPhase(t, st, remoteDesktopNeedsPairing)
 	if st.isAppleShare() {
-		t.Fatal("expected Auto mode to fall back to Kong when RFB port is closed")
+		t.Fatal("expected Auto mode to fall back to Kong when Screen Sharing is off")
 	}
 	if got := st.applePreferredMode(); got != kongproto.RemoteDesktopModeAuto {
 		t.Fatalf("preferredMode=%q, want auto", got)
 	}
 	if got := h.AppleSharePassword("host-auto-unreach:dev"); got != "s3cr3t" {
-		t.Fatalf("unreachable port must preserve keychain password, got %q", got)
+		t.Fatalf("Screen Sharing being off must keep the keychain password, got %q", got)
 	}
 }
 
@@ -797,7 +1106,7 @@ func TestAppleShareAutoSelectFallsBackToKongOnAuthFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	go runAutoProbeThenAppleServer(t, ln, "dev", "right-pass")
+	go runFakeLoopbackAppleServer(t, ln, "dev", "right-pass", nil, "")
 
 	r, h := newTestController(t)
 	// On a phone the Kong path, lacking a token, stops at once at pairing,
@@ -809,10 +1118,10 @@ func TestAppleShareAutoSelectFallsBackToKongOnAuthFailure(t *testing.T) {
 		Label:             "Auth Fallback Mac",
 		Endpoints:         []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
-		AppleShareAddr:    ln.Addr().String(),
 		AppleShareUser:    "dev",
 	}
 	h.hosts = []kongproto.HostRecord{rec}
+	r.openRelay = relayTo(t, ln.Addr().String(), nil)
 	_ = h.SaveAppleSharePassword("host-auto-auth:dev", "wrong-pass")
 
 	st := r.remoteDesktopState()
@@ -864,10 +1173,10 @@ func TestAppleShareAutoSelectZeroOverheadWithoutCredsAndUISwitch(t *testing.T) {
 		Label:             "No Cred Mac",
 		Endpoints:         []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
-		AppleShareAddr:    ln.Addr().String(),
 		AppleShareUser:    "dev",
 	}
 	h.hosts = []kongproto.HostRecord{rec}
+	r.openRelay = relayTo(t, ln.Addr().String(), &probeHits)
 
 	st := r.remoteDesktopState()
 	st.open = true
@@ -883,7 +1192,7 @@ func TestAppleShareAutoSelectZeroOverheadWithoutCredsAndUISwitch(t *testing.T) {
 	}
 	waitRDPhase(t, st, remoteDesktopNeedsPairing)
 	if probeHits.Load() != 0 {
-		t.Fatalf("expected 0 RFB probes without saved Apple creds, got %d", probeHits.Load())
+		t.Fatalf("expected no Apple Screen Sharing attempt without saved creds, got %d", probeHits.Load())
 	}
 
 	tt := ui.NewTester(func(c *ui.Context) {

@@ -3,7 +3,6 @@ package remotedesktop
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
 	"net/url"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
 	"kong/internal/transport/appleshare"
 )
@@ -25,7 +25,8 @@ type rdAppleKeyEntry struct {
 type rdAppleShareState struct {
 	mode               kongproto.RemoteDesktopMode
 	preferredMode      kongproto.RemoteDesktopMode
-	addr               string
+	addr               string // for a Mac with Kong, only when its Kong is down
+	derivedAddr        string // what fillAddr set; a different addr was typed
 	user               string
 	password           string
 	keychainKey        string
@@ -64,7 +65,8 @@ type appleShareConnectOpts struct {
 
 func (st *remoteDesktopState) ensureApple() *rdAppleShareState {
 	if st.apple == nil {
-		st.apple = &rdAppleShareState{saveInKeychain: true}
+		// Without a virtual display some Macs send only a black screen.
+		st.apple = &rdAppleShareState{saveInKeychain: true, virtualDisplay: true}
 	}
 	return st.apple
 }
@@ -225,6 +227,53 @@ func deriveAppleShareAddr(rec kongproto.HostRecord) string {
 	return deriveAppleShareIrohDirectAddr(rec.IrohDirectAddrs)
 }
 
+// fillAddr derives the address from the host record when none is set.
+func (as *rdAppleShareState) fillAddr(rec kongproto.HostRecord) {
+	if strings.TrimSpace(as.addr) == "" {
+		as.addr = deriveAppleShareAddr(rec)
+		as.derivedAddr = as.addr
+	}
+}
+
+// appleShareViaKong reports whether Kong on that Mac carries its Apple Screen
+// Sharing. The session then works over any route Kong has, and High
+// Performance media no longer needs UDP from that Mac to reach this device.
+func appleShareViaKong(rec kongproto.HostRecord) bool {
+	return len(rec.Endpoints) > 0
+}
+
+// appleShareRelay opens the stream to Kong on rec's Mac. The control
+// connection under it closes with the stream.
+func (r *Controller) appleShareRelay(rec kongproto.HostRecord) func(context.Context) (net.Conn, error) {
+	return func(ctx context.Context) (net.Conn, error) {
+		if r.openRelay != nil {
+			return r.openRelay(ctx, rec)
+		}
+		client, err := r.DialHost(ctx, rec)
+		if err != nil {
+			return nil, err
+		}
+		conn, err := client.OpenAppleShareRelay(ctx)
+		if err != nil {
+			closeKongClientAsync(client)
+			return nil, err
+		}
+		return &relayStreamConn{Conn: conn, client: client}, nil
+	}
+}
+
+type relayStreamConn struct {
+	net.Conn
+	client *kongrpc.Client
+	once   sync.Once
+}
+
+func (c *relayStreamConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(func() { closeKongClientAsync(c.client) })
+	return err
+}
+
 func deriveAppleShareUser(rec kongproto.HostRecord) string {
 	if u := strings.TrimSpace(rec.AppleShareUser); u != "" {
 		return u
@@ -292,9 +341,7 @@ func (r *Controller) openAppleShareAuthStage(st *remoteDesktopState, errText str
 	as := st.ensureApple()
 	as.mode = kongproto.RemoteDesktopModeAppleShare
 	rec := r.resolveAppleShareRecord(st)
-	if strings.TrimSpace(as.addr) == "" {
-		as.addr = deriveAppleShareAddr(rec)
-	}
+	as.fillAddr(rec)
 	if strings.TrimSpace(as.user) == "" {
 		as.user = deriveAppleShareUser(rec)
 	}
@@ -336,9 +383,7 @@ func (r *Controller) startAppleShareConnectWithOpts(
 	as := st.ensureApple()
 	as.preferredMode = kongproto.NormalizeRemoteDesktopMode(preferredMode)
 	as.mode = kongproto.RemoteDesktopModeAppleShare
-	if strings.TrimSpace(as.addr) == "" {
-		as.addr = deriveAppleShareAddr(rec)
-	}
+	as.fillAddr(rec)
 	if strings.TrimSpace(as.user) == "" {
 		as.user = deriveAppleShareUser(rec)
 	}
@@ -355,13 +400,18 @@ func (r *Controller) startAppleShareConnectWithOpts(
 			as.loadedFromKeychain = true
 		}
 	}
-	if addr == "" || user == "" || as.password == "" {
-		if fallbackToKongOnErr && len(rec.Endpoints) > 0 {
+	viaKong := appleShareViaKong(rec)
+	if (addr == "" && !viaKong) || user == "" || as.password == "" {
+		if fallbackToKongOnErr && viaKong {
 			r.fallbackAutoToKong(st.gen, rec, "missing_creds")
 			return
 		}
 		if allowPrompt {
 			r.openAppleShareAuthStage(st, "")
+		} else if viaKong {
+			as.authErr = r.host.Msg().RemoteDesktopAppleShareMissingLogin()
+			st.phase = remoteDesktopAppleShareAuth
+			r.host.InvalidateAllWindows()
 		} else {
 			as.authErr = r.host.Msg().RemoteDesktopAppleShareMissingCreds()
 			st.phase = remoteDesktopAppleShareAuth
@@ -386,7 +436,6 @@ func (r *Controller) startAppleShareConnectWithOpts(
 	as.authErr = ""
 	as.hpStatus = appleshare.HPStatus{}
 	highPerf := !as.highPerfDisabled
-	audioEnabled := st.avDisplay.audioEnabled
 	st.codec = ""
 	st.decoder.transportName = "appleshare"
 	st.decoder.hasDecodedFrame = false
@@ -402,6 +451,10 @@ func (r *Controller) startAppleShareConnectWithOpts(
 	if hostKey == "" {
 		hostKey = st.recordID
 	}
+	var relay func(context.Context) (net.Conn, error)
+	if viaKong {
+		relay = r.appleShareRelay(rec)
+	}
 	opts := appleShareConnectOpts{
 		hostKey:       hostKey,
 		secretKey:     key,
@@ -409,13 +462,13 @@ func (r *Controller) startAppleShareConnectWithOpts(
 		preferredMode: as.preferredMode,
 		dialOpts: appleshare.Options{
 			Addr:            addr,
+			Relay:           relay,
 			Username:        user,
 			Password:        as.password,
 			ViewWidth:       viewW,
 			ViewHeight:      viewH,
 			Scale:           2,
 			HighPerformance: highPerf,
-			AudioEnabled:    audioEnabled,
 			Logger: func(msg string) {
 				r.recordRDDiag("appleshare_wire", map[string]any{"msg": msg})
 			},
@@ -459,112 +512,50 @@ func (r *Controller) startRemoteDesktopAutoConnectWithEndpoint(st *remoteDesktop
 	if st == nil || !st.open {
 		return
 	}
-	resolveEP := func() string {
-		if ep := strings.TrimSpace(preferredEndpoint); ep != "" {
-			return ep
-		}
-		return r.desktopEndpointFor(rec)
-	}
 	as := st.ensureApple()
 	as.preferredMode = kongproto.RemoteDesktopModeAuto
-	if strings.TrimSpace(as.addr) == "" {
-		as.addr = deriveAppleShareAddr(rec)
+	if !appleShareViaKong(rec) {
+		r.startAppleShareConnectWithOpts(st, true, kongproto.RemoteDesktopModeAuto, false)
+		return
 	}
 	if strings.TrimSpace(as.user) == "" {
 		as.user = deriveAppleShareUser(rec)
 	}
-	addr := appleShareHostPort(as.addr, true)
 	user := strings.TrimSpace(as.user)
 	pass := as.password
-	if pass == "" && r.host != nil && addr != "" && user != "" {
-		pass = r.host.AppleSharePassword(appleShareSecretKey(rec, addr, user))
+	if pass == "" && r.host != nil && user != "" {
+		pass = r.host.AppleSharePassword(appleShareSecretKey(rec, "", user))
 	}
-
-	if len(rec.Endpoints) == 0 {
-		r.startAppleShareConnectWithOpts(st, true, kongproto.RemoteDesktopModeAuto, false)
-		return
-	}
-
-	gen := st.gen
-	stateDir := r.host.StateDir()
-	clientLabel := r.host.ClientLabelLookup()
-	if addr == "" || user == "" || pass == "" {
+	if user == "" || pass == "" {
+		ep := strings.TrimSpace(preferredEndpoint)
+		if ep == "" {
+			ep = r.desktopEndpointFor(rec)
+		}
 		as.mode = kongproto.RemoteDesktopModeKong
 		r.recordRDDiag("rd_auto_select", map[string]any{"choice": "kong", "reason": "no_saved_apple_creds"})
 		r.host.InvalidateAllWindows()
-		go r.remoteDesktopConnectAsync(gen, resolveEP(), rec, stateDir, clientLabel)
+		go r.remoteDesktopConnectAsync(st.gen, ep, rec, r.host.StateDir(), r.host.ClientLabelLookup())
 		return
 	}
-
-	probeCtx, probeCancel := context.WithCancel(context.Background())
-	as.mode = kongproto.RemoteDesktopModeKong
-	as.cancel = probeCancel
-	as.connecting = true
-	r.host.InvalidateAllWindows()
-
-	go func() {
-		defer probeCancel()
-		rtt, ok := probeAppleShareRFB(probeCtx, addr, 450*time.Millisecond)
-		if probeCtx.Err() != nil {
-			return
-		}
-		if ok {
-			r.recordRDDiag("rd_auto_select", map[string]any{"choice": "appleshare", "addr": addr, "rtt_ms": rtt.Milliseconds()})
-			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-				if !cur.open {
-					return
-				}
-				r.startAppleShareConnectWithOpts(cur, false, kongproto.RemoteDesktopModeAuto, true)
-			})
-			return
-		}
-		r.recordRDDiag("rd_auto_select", map[string]any{"choice": "kong", "addr": addr, "reason": "rfb_unavailable"})
-		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-			if !cur.open {
-				return
-			}
-			curApple := cur.ensureApple()
-			curApple.connecting = false
-			curApple.cancel = nil
-			curApple.mode = kongproto.RemoteDesktopModeKong
-			go r.remoteDesktopConnectAsync(gen, resolveEP(), rec, stateDir, clientLabel)
-		})
-	}()
-}
-
-func probeAppleShareRFB(ctx context.Context, addr string, timeout time.Duration) (time.Duration, bool) {
-	if addr == "" {
-		return 0, false
-	}
-	if timeout <= 0 {
-		timeout = 450 * time.Millisecond
-	}
-	start := time.Now()
-	d := net.Dialer{Timeout: timeout}
-	conn, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return 0, false
-	}
-	defer conn.Close()
-	rem := timeout - time.Since(start)
-	if rem < 100*time.Millisecond {
-		rem = 100 * time.Millisecond
-	}
-	_ = conn.SetReadDeadline(time.Now().Add(rem))
-	var banner [12]byte
-	if _, err := io.ReadFull(conn, banner[:]); err != nil {
-		return 0, false
-	}
-	if !strings.HasPrefix(string(banner[:]), "RFB 003.889") {
-		return 0, false
-	}
-	return time.Since(start), true
+	// A saved sign-in tries Apple Screen Sharing through the Mac's Kong first;
+	// whatever stops it falls back to Kong's own stream.
+	r.recordRDDiag("rd_auto_select", map[string]any{"choice": "appleshare", "reason": "saved_apple_creds"})
+	r.startAppleShareConnectWithOpts(st, false, kongproto.RemoteDesktopModeAuto, true)
 }
 
 func (r *Controller) dialAndRunAppleShare(gen uint64, runCtx context.Context, opts appleShareConnectOpts) {
-	dialCtx, dialCancel := context.WithTimeout(runCtx, 15*time.Second)
-	sess, err := appleshare.Dial(dialCtx, opts.dialOpts)
-	dialCancel()
+	dial := func() (*appleshare.Session, error) {
+		dialCtx, dialCancel := context.WithTimeout(runCtx, 15*time.Second)
+		defer dialCancel()
+		return appleshare.Dial(dialCtx, opts.dialOpts)
+	}
+	sess, err := dial()
+	if errors.Is(err, appleshare.ErrRelayUnavailable) && opts.dialOpts.Addr != "" && runCtx.Err() == nil {
+		// Kong on that Mac is down; its Screen Sharing may still answer.
+		r.recordRDDiag("appleshare_wire", map[string]any{"msg": "relay unavailable, connecting directly: " + err.Error()})
+		opts.dialOpts.Relay = nil
+		sess, err = dial()
+	}
 	if err != nil {
 		if runCtx.Err() != nil {
 			return
@@ -592,7 +583,7 @@ func (r *Controller) dialAndRunAppleShare(gen uint64, runCtx context.Context, op
 		r.host.SaveHostRemoteDesktopPrefs(saved)
 	}
 
-	svc, hasSurface, err := r.attachAppleShareSession(gen, sess, opts)
+	svc, hasSurface, err := r.attachAppleShareSession(runCtx, gen, sess, opts)
 	if err != nil {
 		_ = sess.Close()
 		return
@@ -691,9 +682,17 @@ func (r *Controller) handleAppleShareDialError(gen uint64, err error, opts apple
 		if cur.apple != nil {
 			cur.apple.connecting = false
 		}
+		msg := err.Error()
+		if errors.Is(err, appleshare.ErrNoAnswer) {
+			where := opts.dialOpts.Addr
+			if opts.dialOpts.Relay != nil {
+				where = HostLabel(opts.rec)
+			}
+			msg = r.host.Msg().RemoteDesktopAppleShareNoAnswer(where)
+		}
 		cur.phase = remoteDesktopError
-		cur.errText = err.Error()
-		cur.detail = err.Error()
+		cur.errText = msg
+		cur.detail = msg
 	})
 }
 
@@ -705,6 +704,12 @@ func (r *Controller) handleAppleShareRunEnded(gen uint64, sess *appleshare.Sessi
 		}
 		cur.teardownAppleShare()
 		cur.clearVideoSurface()
+		if errors.Is(err, appleshare.ErrNoHighPerformance) {
+			cur.apple.highPerfDisabled = true
+			r.startAppleShareConnect(cur, false)
+			r.remoteDesktopShowToastSession(cur, r.host.Msg().RemoteDesktopToastAppleShareStandard())
+			return
+		}
 		msg := err.Error()
 		if errors.Is(err, appleshare.ErrEndedByHost) {
 			msg = r.host.Msg().RemoteDesktopAppleShareEnded()
@@ -715,15 +720,17 @@ func (r *Controller) handleAppleShareRunEnded(gen uint64, sess *appleshare.Sessi
 	})
 }
 
-func (r *Controller) attachAppleShareSession(gen uint64, sess *appleshare.Session, opts appleShareConnectOpts) (remoteview.Service, bool, error) {
+func (r *Controller) attachAppleShareSession(ctx context.Context, gen uint64, sess *appleshare.Session, opts appleShareConnectOpts) (remoteview.Service, bool, error) {
 	var (
 		attachedSvc remoteview.Service
 		hasSurface  bool
 		attachErr   error
 	)
-	attached := make(chan struct{})
+	// RunHubUIUpdate only queues the work, so wait for it before handing its
+	// results to the frame pumps.
+	done := make(chan struct{})
 	r.host.RunHubUIUpdate(func() {
-		defer close(attached)
+		defer close(done)
 		cur := r.sessionByGen(gen)
 		if cur == nil || !cur.open || cur.gen != gen {
 			attachErr = errors.New("session superseded")
@@ -758,6 +765,7 @@ func (r *Controller) attachAppleShareSession(gen uint64, sess *appleshare.Sessio
 		as.authErr = ""
 		as.session = sess
 		as.inputCh = inputCh
+		as.lastSentW, as.lastSentH = opts.dialOpts.ViewWidth, opts.dialOpts.ViewHeight
 		as.lastX = w / 2
 		as.lastY = h / 2
 
@@ -795,8 +803,11 @@ func (r *Controller) attachAppleShareSession(gen uint64, sess *appleshare.Sessio
 			r.invalidateRemoteDesktopWindow()
 		}
 	})
-	// The frame pumps need the view, which the queued update above makes.
-	<-attached
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	}
 	if attachErr != nil {
 		return nil, false, attachErr
 	}

@@ -2,6 +2,7 @@ package appleshare
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -39,7 +40,6 @@ type hpController struct {
 	videoPort      int
 	stripes        int
 	preferH264     bool
-	audioEnabled   bool
 	pendingReoffer bool
 	lastOfferAt    time.Time
 	lastResizeAt   time.Time
@@ -57,13 +57,12 @@ func newHPController(sess *Session) *hpController {
 		stripes = 4
 	}
 	return &hpController{
-		sess:         sess,
-		remoteIP:     resolveRemoteIP(sess),
-		audioPort:    hpDefaultAudioPort,
-		videoPort:    hpDefaultVideoPort,
-		stripes:      stripes,
-		preferH264:   sess.opts.PreferH264,
-		audioEnabled: sess.opts.AudioEnabled,
+		sess:       sess,
+		remoteIP:   resolveRemoteIP(sess),
+		audioPort:  hpDefaultAudioPort,
+		videoPort:  hpDefaultVideoPort,
+		stripes:    stripes,
+		preferH264: sess.opts.PreferH264,
 	}
 }
 
@@ -121,24 +120,6 @@ func (c *hpController) onServerOffersHP() {
 	}
 }
 
-func (c *hpController) setAudioEnabled(enabled bool) {
-	c.mu.Lock()
-	changed := c.audioEnabled != enabled
-	c.audioEnabled = enabled
-	if c.phase == hpPhaseActive {
-		c.status.AudioActive = enabled
-	}
-	st := c.status
-	shouldReoffer := changed && (c.phase == hpPhaseActive || c.phase == hpPhaseOffering)
-	c.mu.Unlock()
-	if changed {
-		c.sess.deliverHPStatus(st)
-	}
-	if shouldReoffer {
-		c.reoffer("audio toggle")
-	}
-}
-
 func (c *hpController) markDisplayLayoutChanged() {
 	c.mu.Lock()
 	c.lastResizeAt = time.Now()
@@ -182,7 +163,6 @@ func (c *hpController) sendOffer(reason string) {
 	}
 	stripes := c.stripes
 	preferH264 := c.preferH264
-	audioOn := c.audioEnabled
 	audioPort := c.audioPort
 	videoPort := c.videoPort
 	remoteIP := c.remoteIP
@@ -198,14 +178,20 @@ func (c *hpController) sendOffer(reason string) {
 		prevMedia.close()
 	}
 
-	offerState, offerMsg, err := buildMediaStreamOffer(stripes, preferH264, audioOn, now)
+	offerState, offerMsg, err := buildMediaStreamOffer(stripes, preferH264, now)
 	if err != nil {
-		c.fallbackToRFB(fmt.Sprintf("offer build: %v", err))
+		c.giveUp(fmt.Sprintf("offer build: %v", err))
 		return
 	}
-	media, err := newHPMediaSession(remoteIP, audioPort, videoPort, offerState, c)
+	path, err := c.sess.openMediaPath(remoteIP, audioPort, videoPort)
 	if err != nil {
-		c.fallbackToRFB(fmt.Sprintf("udp start: %v", err))
+		c.giveUp(fmt.Sprintf("udp start: %v", err))
+		return
+	}
+	media, err := newHPMediaSession(path, audioPort, videoPort, offerState, c)
+	if err != nil {
+		path.close()
+		c.giveUp(fmt.Sprintf("media start: %v", err))
 		return
 	}
 	media.start()
@@ -230,10 +216,10 @@ func (c *hpController) sendOffer(reason string) {
 
 	c.sess.deliverHPStatus(statusCopy)
 	if err := c.sess.w.writeMessage(offerMsg); err != nil {
-		c.fallbackToRFB(fmt.Sprintf("offer write: %v", err))
+		c.giveUp(fmt.Sprintf("offer write: %v", err))
 		return
 	}
-	c.sess.opts.log(fmt.Sprintf("appleshare hp: offer sent (%s, stripes=%d, audio=%v)", reason, stripes, audioOn))
+	c.sess.opts.log(fmt.Sprintf("appleshare hp: offer sent (%s, stripes=%d)", reason, stripes))
 }
 
 func (c *hpController) handleOfferTimeout(expected *hpMediaSession) {
@@ -243,7 +229,7 @@ func (c *hpController) handleOfferTimeout(expected *hpMediaSession) {
 		return
 	}
 	c.mu.Unlock()
-	c.fallbackToRFB("media negotiation timeout")
+	c.giveUp("media negotiation timeout")
 }
 
 func (c *hpController) handleMediaMessage(body []byte) {
@@ -300,7 +286,6 @@ func (c *hpController) handleMediaMessage(body []byte) {
 		c.status = HPStatus{
 			Active:      true,
 			Negotiating: false,
-			AudioActive: c.audioEnabled,
 			Codec:       codec,
 			Width:       msg.width,
 			Height:      msg.height,
@@ -317,7 +302,7 @@ func (c *hpController) handleMediaMessage(body []byte) {
 	}
 }
 
-func (c *hpController) fallbackToRFB(reason string) {
+func (c *hpController) giveUp(reason string) {
 	c.mu.Lock()
 	if c.phase == hpPhaseClosed || c.phase == hpPhaseFallback {
 		c.mu.Unlock()
@@ -342,8 +327,9 @@ func (c *hpController) fallbackToRFB(reason string) {
 		m.close()
 	}
 	c.sess.deliverHPStatus(statusCopy)
-	c.sess.opts.log(fmt.Sprintf("appleshare hp: fallback to RFB (%s)", reason))
-	_ = c.sess.RequestFullUpdate()
+	c.sess.opts.log(fmt.Sprintf("appleshare hp: unavailable (%s)", reason))
+	c.sess.setErr(fmt.Errorf("%w: %s", ErrNoHighPerformance, reason))
+	_ = c.sess.w.close() // ends Run with that error
 }
 
 func (c *hpController) close() {
@@ -371,19 +357,75 @@ type earlyRTPPacket struct {
 	byteSize int64
 }
 
+// mediaPath carries the two High-Performance flows: straight over UDP, or
+// through Kong on the Mac (relayMedia).
+type mediaPath interface {
+	// read blocks for the next datagram of one flow.
+	read(video bool, buf []byte) (int, error)
+	// write sends a datagram of one flow to that port on the Mac.
+	write(video bool, port int, b []byte)
+	close()
+}
+
+func (s *Session) openMediaPath(remoteIP net.IP, audioPort, videoPort int) (mediaPath, error) {
+	if s.relay != nil {
+		return s.relay.openMedia(), nil
+	}
+	return newUDPMedia(remoteIP, audioPort, videoPort)
+}
+
+// udpMedia exchanges the flows with the Mac directly. macOS sends them to
+// ports 5900 and 5901 of the address the session comes from.
+type udpMedia struct {
+	remoteIP     net.IP
+	audio, video *net.UDPConn
+}
+
+func newUDPMedia(remoteIP net.IP, audioPort, videoPort int) (*udpMedia, error) {
+	audio, err := listenPreferredUDP(audioPort == hpDefaultAudioPort, hpDefaultAudioPort)
+	if err != nil {
+		return nil, err
+	}
+	video, err := listenPreferredUDP(videoPort == hpDefaultVideoPort, hpDefaultVideoPort)
+	if err != nil {
+		_ = audio.Close()
+		return nil, err
+	}
+	return &udpMedia{remoteIP: remoteIP, audio: audio, video: video}, nil
+}
+
+func (u *udpMedia) conn(video bool) *net.UDPConn {
+	if video {
+		return u.video
+	}
+	return u.audio
+}
+
+func (u *udpMedia) read(video bool, buf []byte) (int, error) {
+	n, _, err := u.conn(video).ReadFromUDP(buf)
+	return n, err
+}
+
+func (u *udpMedia) write(video bool, port int, b []byte) {
+	_, _ = u.conn(video).WriteToUDP(b, &net.UDPAddr{IP: u.remoteIP, Port: port})
+}
+
+func (u *udpMedia) close() {
+	_ = u.audio.Close()
+	_ = u.video.Close()
+}
+
 type hpMediaSession struct {
-	ctrl       *hpController
-	offer      hpOfferState
-	remoteIP   net.IP
-	audioConn  *net.UDPConn
-	videoConn  *net.UDPConn
-	inAudio    *srtpContext
-	outAudio   *srtpContext
-	inVideo    *srtpContext
-	outVideo   *srtpContext
-	stopCh     chan struct{}
-	stopOnce   sync.Once
-	wg         sync.WaitGroup
+	ctrl     *hpController
+	offer    hpOfferState
+	path     mediaPath
+	inAudio  *srtpContext
+	outAudio *srtpContext
+	inVideo  *srtpContext
+	outVideo *srtpContext
+	stopCh   chan struct{}
+	stopOnce sync.Once
+	wg       sync.WaitGroup
 
 	mu               sync.Mutex
 	audioPort        atomic.Int32
@@ -411,7 +453,7 @@ type hpMediaSession struct {
 	audioSRAtMs      int64
 }
 
-func newHPMediaSession(remoteIP net.IP, audioPort, videoPort int, offer hpOfferState, ctrl *hpController) (*hpMediaSession, error) {
+func newHPMediaSession(path mediaPath, audioPort, videoPort int, offer hpOfferState, ctrl *hpController) (*hpMediaSession, error) {
 	outAudio, err := newSRTPContext(offer.audioKeys[:46])
 	if err != nil {
 		return nil, err
@@ -429,22 +471,10 @@ func newHPMediaSession(remoteIP net.IP, audioPort, videoPort int, offer hpOfferS
 		return nil, err
 	}
 
-	audioConn, err := listenPreferredUDP(audioPort == hpDefaultAudioPort, hpDefaultAudioPort)
-	if err != nil {
-		return nil, err
-	}
-	videoConn, err := listenPreferredUDP(videoPort == hpDefaultVideoPort, hpDefaultVideoPort)
-	if err != nil {
-		_ = audioConn.Close()
-		return nil, err
-	}
-
 	ms := &hpMediaSession{
 		ctrl:             ctrl,
 		offer:            offer,
-		remoteIP:         remoteIP,
-		audioConn:        audioConn,
-		videoConn:        videoConn,
+		path:             path,
 		inAudio:          inAudio,
 		outAudio:         outAudio,
 		inVideo:          inVideo,
@@ -477,8 +507,7 @@ func (m *hpMediaSession) start() {
 func (m *hpMediaSession) close() {
 	m.stopOnce.Do(func() {
 		close(m.stopCh)
-		_ = m.audioConn.Close()
-		_ = m.videoConn.Close()
+		m.path.close()
 		m.wg.Wait()
 	})
 }
@@ -554,20 +583,19 @@ func (m *hpMediaSession) flushEmitted(frames []HPStripeFrame, needKey bool) {
 
 func (m *hpMediaSession) readLoop(video bool) {
 	defer m.wg.Done()
-	conn := m.audioConn
-	if video {
-		conn = m.videoConn
-	}
 	buf := make([]byte, 65536)
 	for {
-		n, _, err := conn.ReadFromUDP(buf)
+		n, err := m.path.read(video, buf)
 		if err != nil {
 			select {
 			case <-m.stopCh:
 				return
 			default:
-				continue
 			}
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			continue
 		}
 		if n < 8 {
 			continue
@@ -698,7 +726,9 @@ func (m *hpMediaSession) tickStatusAndStalls() {
 	m.flushEmitted(frames, needKey)
 	m.sendVideoSRTCP(buildStatusAPP(m.offer.clientVideoSSRC, pics, sinceVideo, pkts))
 	if noVideoTooLong && m.ctrl != nil {
-		m.ctrl.fallbackToRFB("no UDP video packets received")
+		// Fallback closes this session and waits for its loops, so it cannot
+		// run on one of them.
+		go m.ctrl.giveUp("no UDP video packets received")
 	}
 }
 
@@ -761,7 +791,7 @@ func (m *hpMediaSession) sendVideoSRTCP(plain []byte) {
 		return
 	}
 	if enc, err := m.outVideo.protectRTCP(plain); err == nil {
-		_, _ = m.videoConn.WriteToUDP(enc, &net.UDPAddr{IP: m.remoteIP, Port: port})
+		m.path.write(true, port, enc)
 	}
 }
 
@@ -771,7 +801,7 @@ func (m *hpMediaSession) sendAudioSRTCP(plain []byte) {
 		return
 	}
 	if enc, err := m.outAudio.protectRTCP(plain); err == nil {
-		_, _ = m.audioConn.WriteToUDP(enc, &net.UDPAddr{IP: m.remoteIP, Port: port})
+		m.path.write(false, port, enc)
 	}
 }
 

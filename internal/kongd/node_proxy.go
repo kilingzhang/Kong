@@ -328,6 +328,7 @@ func isAllowedMeshProxyPath(p string) bool {
 	return strings.HasPrefix(p, "/api/node/loopback/") ||
 		p == "/api/host/stream" ||
 		p == "/api/portfwd/tunnel" ||
+		p == appleShareRelayPath ||
 		strings.HasPrefix(p, "/api/device-hub/") ||
 		p == "/api/data" ||
 		strings.HasPrefix(p, "/api/fs/upload") ||

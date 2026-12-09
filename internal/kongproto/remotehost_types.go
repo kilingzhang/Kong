@@ -9,6 +9,10 @@ import (
 // /api/host/stream. The control plane keeps kong.control.v1.
 const RemoteHostProtocol = "kong.remotehost.v1"
 
+// AppleShareRelayPath carries an Apple Screen Sharing session through Kong on
+// the viewed Mac to that Mac's own Screen Sharing.
+const AppleShareRelayPath = "/api/appleshare/relay"
+
 // Capability features advertised in the control welcome message.
 const (
 	FeatureRemoteHostV1            = "remotehost_v1"

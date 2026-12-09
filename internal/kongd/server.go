@@ -16,6 +16,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/resourcediag"
 	"kong/internal/termsvc"
+	"kong/internal/transport/appleshare"
 	"kong/internal/transport/netproxy"
 	"kong/internal/usagesvc"
 	"log"
@@ -184,44 +185,47 @@ type Server struct {
 	transports   networkTransportRuntime
 	// rpcAdmission enforces lane limits on incoming requests and keeps the
 	// replies of requests sent with an idempotency key.
-	rpcAdmission    rpcAdmission
-	remoteHost      *RemoteHostManager
-	overlays        *OverlayStore
-	translator      *translatePlugin
-	aiProviders     *aiprovider.Registry
-	db              *kongdb.DB
-	commandResults  map[string]kongproto.CommandResult
-	cfg             daemonctl.Config
-	hostID          string
-	machineSlot     string
-	instanceID      string
-	responsiblePath string
-	startedAt       time.Time
-	logger          *log.Logger
-	tickets         *dataTicketStore
-	meshSync        meshSyncState
-	meshOptOut      meshOptOutState
-	mu              sync.Mutex
-	configGen       uint64
-	goMethods       map[string]goMethodEntry
-	modules         []ServerModule
-	listeners       []kongproto.ListenerInfo
-	clients         map[string]*clientState
-	pendingPerforms map[string]pendingPerformEntry
-	agentSubState   agentSubscriptionState
-	agent           *agentsvc.Service
-	sched           *SchedulingRuntime
-	usage           *usagesvc.Service
-	accountLimits   []kongproto.ProviderAccountLimits
-	terms           *termsvc.Service
-	devices         *devicesvc.Service
-	docs            configDocStore
-	meshProfile     kongproto.MeshProfile
-	nodeConfig      kongproto.NodeConfig
-	creation        creationRuntime
-	lifecycle       serverLifecycleState
-	evidence        meshEvidence
-	deps            ServerDeps
+	rpcAdmission rpcAdmission
+	remoteHost   *RemoteHostManager
+	// appleShareRelayPorts points the Screen Sharing relay somewhere other
+	// than this Mac's own Screen Sharing, in tests.
+	appleShareRelayPorts appleshare.RelayPorts
+	overlays             *OverlayStore
+	translator           *translatePlugin
+	aiProviders          *aiprovider.Registry
+	db                   *kongdb.DB
+	commandResults       map[string]kongproto.CommandResult
+	cfg                  daemonctl.Config
+	hostID               string
+	machineSlot          string
+	instanceID           string
+	responsiblePath      string
+	startedAt            time.Time
+	logger               *log.Logger
+	tickets              *dataTicketStore
+	meshSync             meshSyncState
+	meshOptOut           meshOptOutState
+	mu                   sync.Mutex
+	configGen            uint64
+	goMethods            map[string]goMethodEntry
+	modules              []ServerModule
+	listeners            []kongproto.ListenerInfo
+	clients              map[string]*clientState
+	pendingPerforms      map[string]pendingPerformEntry
+	agentSubState        agentSubscriptionState
+	agent                *agentsvc.Service
+	sched                *SchedulingRuntime
+	usage                *usagesvc.Service
+	accountLimits        []kongproto.ProviderAccountLimits
+	terms                *termsvc.Service
+	devices              *devicesvc.Service
+	docs                 configDocStore
+	meshProfile          kongproto.MeshProfile
+	nodeConfig           kongproto.NodeConfig
+	creation             creationRuntime
+	lifecycle            serverLifecycleState
+	evidence             meshEvidence
+	deps                 ServerDeps
 }
 
 // ServerDeps supplies server-only provider factories and native remote-host

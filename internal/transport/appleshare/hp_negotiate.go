@@ -21,8 +21,7 @@ const (
 	hpAudioPT          = 101
 	hpVideoHEVCPT      = 100
 	hpVideoH264PT      = 123
-	hpAudioBitrateOn   = 7807
-	hpAudioBitrateOff  = 0
+	hpAudioBitrate     = 7807
 	hpMaxMediaBlobSize = 1 << 20
 )
 
@@ -68,7 +67,9 @@ type hpServerMessage struct {
 	stripes         int
 }
 
-func buildMediaStreamOffer(stripes int, preferH264, audioEnabled bool, now time.Time) (hpOfferState, []byte, error) {
+// buildMediaStreamOffer always offers system audio: macOS rejects an offer
+// without it, so a muted viewer only stops playing it.
+func buildMediaStreamOffer(stripes int, preferH264 bool, now time.Time) (hpOfferState, []byte, error) {
 	if stripes <= 0 {
 		stripes = 4
 	}
@@ -110,11 +111,7 @@ func buildMediaStreamOffer(stripes int, preferH264, audioEnabled bool, now time.
 	endpointInfo := buildEndpointInfoProto()
 	common := buildCommonMediaBlobFields(now)
 
-	audioBitrate := uint64(hpAudioBitrateOff)
-	if audioEnabled {
-		audioBitrate = hpAudioBitrateOn
-	}
-	audioProto := buildAudioOfferProto(st.clientAudioSSRC, audioBitrate, common)
+	audioProto := buildAudioOfferProto(st.clientAudioSSRC, hpAudioBitrate, common)
 	audioOffer, err := encodeOfferPlist(hpAudioMode, audioProto, endpointInfo, audioCallID)
 	if err != nil {
 		return hpOfferState{}, nil, err

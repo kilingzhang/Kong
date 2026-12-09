@@ -190,8 +190,8 @@ func TestCopyRectOverlapping(t *testing.T) {
 func TestZRLESolidTile(t *testing.T) {
 	var compressed bytes.Buffer
 	zw := zlib.NewWriter(&compressed)
-	// subencoding 1 (solid) plus one 32-bit pixel.
-	if _, err := zw.Write([]byte{1, 0xAA, 0xBB, 0xCC, 0x00}); err != nil {
+	// subencoding 1 (solid) plus one three-byte pixel.
+	if _, err := zw.Write([]byte{1, 0xAA, 0xBB, 0xCC}); err != nil {
 		t.Fatal(err)
 	}
 	if err := zw.Close(); err != nil {
@@ -222,9 +222,9 @@ func TestZRLESolidTile(t *testing.T) {
 func TestZRLEPaletteRLE(t *testing.T) {
 	var compressed bytes.Buffer
 	zw := zlib.NewWriter(&compressed)
-	// subencoding 129 = palette size 1, then one index bit with the run flag.
-	// palette[0] = red, index 0x80 (run, index 0), run length byte 0 (=> 1).
-	payload := []byte{129, 0xFF, 0x00, 0x00, 0x00, 0x80, 0x00}
+	// subencoding 130 = palette RLE with two colours, red and green. 0x80 is a
+	// run of index 0, and its length byte 0 means one pixel.
+	payload := []byte{130, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x80, 0x00}
 	if _, err := zw.Write(payload); err != nil {
 		t.Fatal(err)
 	}
@@ -250,9 +250,10 @@ func TestZRLEPaletteRLE(t *testing.T) {
 }
 
 func TestReadRawRectangle(t *testing.T) {
-	raw := []byte{1, 2, 3, 0, 4, 5, 6, 0}
+	src := bytes.NewReader([]byte{1, 2, 3, 0, 4, 5, 6, 0})
+	read := func(b []byte) error { _, err := io.ReadFull(src, b); return err }
 	img := newFrame(2, 1)
-	if err := blitRaw(img, 0, 0, 2, 1, raw); err != nil {
+	if err := readRawRows(read, img, 0, 0, 2, 1); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(img.Pix[0:4], []byte{1, 2, 3, 0xFF}) || !bytes.Equal(img.Pix[4:8], []byte{4, 5, 6, 0xFF}) {

@@ -722,6 +722,10 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 				s.handlePortfwdTunnelHTTP(w, r)
 				return
 			}
+			if r.URL.Path == appleShareRelayPath {
+				s.handleAppleShareRelayHTTP(w, r)
+				return
+			}
 			if strings.HasPrefix(r.URL.Path, "/api/mesh/node/") {
 				s.handleMeshNodeProxyHTTP(w, r)
 				return

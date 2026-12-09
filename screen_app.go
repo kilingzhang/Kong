@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/client/gateway"
 	"kong/internal/client/hostsys"
 	"kong/internal/client/screenapp"
 	"kong/internal/kongproto"
@@ -63,8 +62,7 @@ func runScreenApp() int {
 }
 
 // useScreenAppDataDir gives each computer's app a directory of its own, for its
-// window position and its network identity. Sharing the main app's identity
-// would take the relay connection away from it.
+// window position.
 func useScreenAppDataDir(rec kongproto.HostRecord) error {
 	base, err := mygo.App.Path(mygo.PathUserData)
 	if err != nil {
@@ -76,7 +74,6 @@ func useScreenAppDataDir(rec kongproto.HostRecord) error {
 		return err
 	}
 	mygo.App.SetPath(mygo.PathUserData, dir)
-	gateway.EnsureClientIrohIdentity(dir)
 	return nil
 }
 

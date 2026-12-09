@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,7 +29,11 @@ type Session struct {
 	onAudio       func(HPAudioPacket)
 	onHPStatus    func(HPStatus)
 
-	hp *hpController
+	hp    *hpController
+	relay *relayConn // set when Kong on the Mac carries the session
+
+	display  lastDisplay   // the virtual display last asked for
+	pictures atomic.Uint64 // framebuffer updates drawn
 
 	closeOnce sync.Once
 	done      chan struct{}
@@ -36,19 +42,64 @@ type Session struct {
 }
 
 // Dial connects, authenticates, negotiates the Apple prelude, and returns a
-// session ready for Run.
+// session ready for Run. ctx bounds the whole exchange.
 func Dial(ctx context.Context, opts Options) (*Session, error) {
-	w, info, wrapKey, version, err := dial(ctx, opts)
+	var conn net.Conn
+	var err error
+	if opts.Relay != nil {
+		conn, err = opts.Relay(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrRelayUnavailable, err)
+		}
+	} else if conn, err = connect(ctx, opts.Addr); err != nil {
+		return nil, err
+	}
+	// Reads do not watch ctx, so closing the connection is what ends them.
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	s, err := openOn(conn, opts)
+	if !stop() {
+		if s != nil {
+			_ = s.Close()
+		}
+		if errors.Is(err, ErrNoAnswer) {
+			return nil, fmt.Errorf("%w: %w", ErrNoAnswer, ctx.Err())
+		}
+		return nil, fmt.Errorf("appleshare: connect: %w", ctx.Err())
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// openOn waits for a relay to be ready when the session goes through one,
+// then opens the session on conn.
+func openOn(conn net.Conn, opts Options) (*Session, error) {
+	if opts.Relay == nil {
+		return open(newWire(conn), opts)
+	}
+	rc, err := openRelay(conn)
+	if err != nil {
+		return nil, err
+	}
+	return open(newWire(rc), opts)
+}
+
+// open signs in on a fresh connection and starts the screen session. The caller
+// closes the connection if it fails.
+func open(w *wire, opts Options) (*Session, error) {
+	info, wrapKey, version, err := handshake(w, opts)
 	if err != nil {
 		return nil, err
 	}
 	if len(wrapKey) == 16 {
 		if err := w.setKey(wrapKey); err != nil {
-			_ = w.close()
 			return nil, err
 		}
 	}
 	s := &Session{w: w, opts: opts, info: info, version: version, done: make(chan struct{})}
+	s.relay, _ = w.conn.(*relayConn)
 	s.fb = newFrame(info.Width, info.Height)
 	s.zr.src = w
 	if opts.HighPerformance && version >= 889 {
@@ -58,7 +109,6 @@ func Dial(ctx context.Context, opts Options) (*Session, error) {
 		if s.hp != nil {
 			s.hp.close()
 		}
-		_ = w.close()
 		return nil, err
 	}
 	return s, nil
@@ -92,6 +142,7 @@ func (s *Session) start(wrapKey []byte) error {
 		if err := s.w.writeMessage(msg); err != nil {
 			return fmt.Errorf("appleshare: SetDisplayConfiguration: %w", err)
 		}
+		s.rememberDisplay("Kong", s.opts.ViewWidth, s.opts.ViewHeight, s.opts.Scale)
 	}
 	encodings := s.opts.Encodings
 	if len(encodings) == 0 {
@@ -138,6 +189,15 @@ func (s *Session) waitForRekey(wrapKey []byte) ([]byte, []byte, error) {
 				return nil, nil, err
 			}
 			s.deliverClipboard(text)
+		case serverMsgAppleStatus:
+			cmd, err := readAppleMiscStatus(s.w)
+			if err != nil {
+				return nil, nil, err
+			}
+			if cmd == 1 {
+				return nil, nil, ErrEndedByHost
+			}
+			s.opts.log(fmt.Sprintf("status %d before rekey", cmd))
 		case serverMsgFramebufferUpdate:
 			payload, rekey, err := readRekeyUpdate(s.w)
 			if err != nil {
@@ -186,6 +246,9 @@ func readRekeyUpdate(w *wire) (payload []byte, rekey bool, err error) {
 // Run reads server messages until the connection closes. It blocks.
 func (s *Session) Run(ctx context.Context) error {
 	defer s.Close()
+	if s.opts.ViewWidth > 0 && s.opts.ViewHeight > 0 && s.version >= 889 {
+		go s.reviveBlackDisplay()
+	}
 	for {
 		if ctx != nil {
 			select {
@@ -197,6 +260,9 @@ func (s *Session) Run(ctx context.Context) error {
 		if err := s.readMessage(); err != nil {
 			if s.isClosed() {
 				return nil
+			}
+			if cause := s.Err(); cause != nil {
+				return cause // why the connection was closed
 			}
 			s.setErr(err)
 			return err
@@ -259,8 +325,17 @@ func (s *Session) readFramebufferUpdate() error {
 	if err != nil {
 		return err
 	}
-	var unionX, unionY, unionR, unionB int
-	hasUnion := false
+	// Ask for the next update before decoding this one, so the Mac captures
+	// and encodes it meanwhile. macOS serves one request at a time and pushes
+	// nothing by itself without High Performance, so this is the overlap left.
+	fw, fh := s.size()
+	streaming := s.hp == nil || !s.hp.isActive()
+	if streaming {
+		if err := s.w.writeMessage(framebufferUpdateRequest(true, 0, 0, fw, fh)); err != nil {
+			return err
+		}
+	}
+	painted := false
 	needFullRefresh := false
 	needReArmAuto := false
 	for i := 0; i < int(count); i++ {
@@ -345,27 +420,20 @@ func (s *Session) readFramebufferUpdate() error {
 		if err != nil {
 			return err
 		}
-		if !hasUnion {
-			unionX, unionY, unionR, unionB, hasUnion = x, y, x+w, y+h, true
-		} else {
-			unionX, unionY = min(unionX, x), min(unionY, y)
-			unionR, unionB = max(unionR, x+w), max(unionB, y+h)
-		}
+		painted = true
 	}
-	if hasUnion {
+	if painted {
 		s.notifyFrame()
 	}
-	fw, fh := s.size()
+	fw, fh = s.size()
 	if needReArmAuto && s.version >= 889 {
 		_ = s.w.writeMessage(autoFramebufferUpdateMessage(0, 0, fw, fh))
 	}
-	if s.hp != nil && s.hp.isActive() {
+	if !streaming || !needFullRefresh {
 		return nil
 	}
-	if needFullRefresh || !hasUnion {
-		return s.w.writeMessage(framebufferUpdateRequest(!needFullRefresh, 0, 0, fw, fh))
-	}
-	return s.w.writeMessage(framebufferUpdateRequest(true, unionX, unionY, unionR-unionX, unionB-unionY))
+	// The screen changed size, so the request sent above names the old area.
+	return s.w.writeMessage(framebufferUpdateRequest(false, 0, 0, fw, fh))
 }
 
 func (s *Session) readRect(x, y, w, h int, enc Encoding) error {
@@ -467,6 +535,7 @@ func skip(w *wire, n int) error {
 }
 
 func (s *Session) notifyFrame() {
+	s.pictures.Add(1)
 	if s.onFrame != nil {
 		s.onFrame()
 	}
@@ -507,13 +576,6 @@ func (s *Session) HPStatus() HPStatus {
 func (s *Session) RequestHPKeyframe() {
 	if s.hp != nil {
 		s.hp.requestKeyframe()
-	}
-}
-
-// SetAudioEnabled updates audio capture/delivery on an active High-Performance session.
-func (s *Session) SetAudioEnabled(enabled bool) {
-	if s.hp != nil {
-		s.hp.setAudioEnabled(enabled)
 	}
 }
 
