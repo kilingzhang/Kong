@@ -418,7 +418,8 @@ impl LinkState {
     }
 
     /// Notes a move: the next one waits twice as long, up to `MAX_HOLD`. A
-    /// move that was not held, off a dead path, counts as well.
+    /// move that was not held, off a dead path, counts as well; a move onto
+    /// the LAN does not.
     fn moved(&mut self, now: Instant) {
         self.next_hold = (self.hold(now) * 2).min(MAX_HOLD);
         self.moved_at = Some(now);
@@ -644,7 +645,13 @@ impl KongPathSelector {
                     taken: (best_path.clone(), best_m),
                     hold: Duration::ZERO,
                 });
-                link_state.moved(now);
+                // The LAN rule is not a flip-flop between roads of similar
+                // cost: it moves the link onto the LAN once and keeps it
+                // there. It does not make the next move, off a LAN that
+                // starts losing, wait longer.
+                if reason != MoveReason::Lan {
+                    link_state.moved(now);
+                }
                 st.pending.remove(cur);
                 return Some(best_path);
             }
@@ -1280,6 +1287,30 @@ mod tests {
         paths.push((lan(), Sim::new(8, 1, 0.0)));
         run(&sel, start, 40, &mut cur, &mut paths, &mut sw, 5);
         assert_eq!(sw, vec![(10, lan())], "{sw:?}");
+    }
+
+    #[test]
+    fn a_move_onto_the_lan_does_not_lengthen_the_next_hold() {
+        // The link moves from the tailnet onto the LAN, which then loses 30%
+        // beside the clean tailnet: it leaves the LAN within 20 s, on the
+        // first hold. The move onto the LAN is a rule, not a flip-flop
+        // between roads of similar cost, so it does not double the hold.
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let mut cur = Some(tailnet_road());
+        let mut sw = Vec::new();
+        let mut paths = vec![(tailnet_road(), Sim::new(6, 100, 0.0))];
+        run(&sel, start, 5, &mut cur, &mut paths, &mut sw, 0);
+        paths.push((lan(), Sim::new(4, 1, 0.0)));
+        run(&sel, start, 10, &mut cur, &mut paths, &mut sw, 5);
+        assert_eq!(cur, Some(lan()), "did not move onto the LAN: {sw:?}");
+        paths[0].1.pps = 1;
+        paths[1].1.pps = 100;
+        run(&sel, start, 5, &mut cur, &mut paths, &mut sw, 15);
+        paths[1].1.loss = 0.3;
+        run(&sel, start, 20, &mut cur, &mut paths, &mut sw, 20);
+        assert_eq!(cur, Some(tailnet_road()), "stayed on the lossy LAN: {sw:?}");
+        assert!(sw.last().is_some_and(|(t, _)| *t <= 40), "left the LAN at {sw:?}, want within 20 s of the loss");
     }
 
     #[test]
