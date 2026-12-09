@@ -97,3 +97,6 @@ func (b *Bridge) EnsureDeviceTicketForTest(ctx context.Context, cli *kongrpc.Cli
 	}
 	return inst.ensureTicket(ctx, cli)
 }
+
+// MapForwardedPorts lets one computer stand in for both ends of a Route.
+func (r *Route) MapForwardedPorts(f func(int) int) { r.remotePort = f }

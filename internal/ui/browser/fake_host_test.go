@@ -34,7 +34,9 @@ type fakeHost struct {
 	blockExists        map[string]bool
 	blockServer        map[string]string
 	rpPages            []*PageSurface
-	remotePages        *RemotePageManager
+	// computer and openTunnel stand in for sessions on another computer.
+	computer   func(serverID string) (nodeID, label string, ok bool)
+	openTunnel func(nodeID string) (RouteTunnel, error)
 }
 
 func newFakeHost() *fakeHost {
@@ -83,7 +85,14 @@ func (f *fakeHost) EnsureLoopbackPortURL(nodeID string, port int, subpath string
 	f.bridgedPorts = append(f.bridgedPorts, loopbackCall{nodeID: nodeID, port: port, subpath: subpath})
 	return fmt.Sprintf("http://127.0.0.1:%d%s", 50000+port%10000, subpath), nil
 }
-func (f *fakeHost) RemotePages() *RemotePageManager { return f.remotePages }
+func (f *fakeHost) RemoteComputer(serverID string) (string, string, bool) {
+	if f.computer == nil {
+		return "", "", false
+	}
+	return f.computer(serverID)
+}
+func (f *fakeHost) OpenRouteTunnel(nodeID string) (RouteTunnel, error) { return f.openTunnel(nodeID) }
+func (f *fakeHost) RouteEngine() RouteEngine                           { return fakeEngine{} }
 func (f *fakeHost) CloseLoopbackPort(nodeID string, port int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

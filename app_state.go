@@ -144,12 +144,12 @@ type appWorkspacePaneMaps struct {
 }
 
 type appFeatureSubsystems struct {
-	chat           *chat.Controller
-	themes         settingsui.ThemeCache
-	shortcuts      *shortcutsui.Controller
-	browser        *browserui.Controller
-	pageHost       *browserui.PageHost
-	remotePages    *browserui.RemotePageManager
+	chat      *chat.Controller
+	themes    settingsui.ThemeCache
+	shortcuts *shortcutsui.Controller
+	browser   *browserui.Controller
+	// webRoutes caches whether web views can load through another computer.
+	webRoutes      *bool
 	simDevices     *simdevices.Controller
 	translation    *translationui.Controller
 	voice          *voiceui.Controller

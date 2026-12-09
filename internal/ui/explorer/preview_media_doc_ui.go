@@ -483,14 +483,6 @@ func (ex *Controller) renderFilePreviewVideoView(c *ui.Context, args filePreview
 // ============================================================================
 
 func (ex *Controller) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
-	if fp.kind == fileKindHTML && ex.usesRemoteFilePage(fp) &&
-		ex.host.RenderRemoteFilePage(c, p, tx, blockID, remoteFilePageKey(blockID), fp.serverID, fp.path) {
-		return
-	}
-	if fp.kind == fileKindHTML && (fp.richView.docView == nil || fp.richView.docView.IsDestroyed()) && fp.richView.docErr == "" {
-		// The user chose to open a streamed file here.
-		fp.ensureDocView(ex)
-	}
 	if fp.richView.docView == nil || fp.richView.docView.IsDestroyed() {
 		if fp.kind == fileKindPDF || fp.richView.docErr != "" {
 			desc := fmt.Sprintf("%s (%s)", filepath.Base(fp.path), kit.FormatByteSize(fp.fileSize))
@@ -517,6 +509,12 @@ func (ex *Controller) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p kit
 				}
 			}
 			ex.renderEmptyCard(c, p, tx, icon, tx.FilePreviewRenderUnavailable(), desc, docActions)
+			return
+		}
+		if fp.richView.docRoute != nil {
+			ui.Column(c.Key("fp-doc-route-" + blockID)).Fill().Center().Children(func() {
+				kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, kit.MotionContextDisabled(c))
+			})
 			return
 		}
 		// No native web view in this environment: the HTML source is

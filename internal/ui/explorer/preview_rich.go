@@ -340,7 +340,6 @@ func (ex *Controller) destroyFilePreviewPane(blockID string) {
 		fp.closeVideoPlayer(ex)
 		fp.closeDocView()
 	}
-	ex.host.CloseRemoteFilePage(remoteFilePageKey(blockID))
 	delete(ex.previews, blockID)
 }
 
@@ -376,7 +375,55 @@ func (fp *filePreviewPane) closeDocView() {
 		fp.richView.docView.Destroy()
 		fp.richView.docView = nil
 	}
+	fp.releaseDocRoute()
+	fp.richView.docRouteID = ""
 	fp.richView.docErr = ""
+}
+
+func (fp *filePreviewPane) releaseDocRoute() {
+	if fp.richView.docRoute != nil {
+		fp.richView.docRoute.Release()
+	}
+	fp.richView.docRoute, fp.richView.docRoutePage = nil, nil
+}
+
+// docRouteTarget is the other computer the pane's HTML belongs to, whose
+// traffic must leave from there, "" for anything else.
+func (ex *Controller) docRouteTarget(fp *filePreviewPane) string {
+	if fp.kind != fileKindHTML || ex.host.CanOpenInLocalHostShell(fp.serverID) {
+		return ""
+	}
+	return fp.serverID
+}
+
+// awaitDocRoute reports whether the view of another computer's HTML must wait
+// for the route to it; the view is made once that is ready.
+func (ex *Controller) awaitDocRoute(fp *filePreviewPane) bool {
+	if fp.richView.docRoutePage != nil {
+		return false
+	}
+	if fp.richView.docRoute != nil {
+		return true
+	}
+	route, ok := ex.host.OpenWebRoute(fp.richView.docRouteID)
+	if !ok {
+		return false
+	}
+	fp.richView.docRoute, fp.richView.docErr = route, ""
+	route.WhenReady(func(page mygo.PageOptions, err error) {
+		if fp.richView.docRoute != route {
+			return
+		}
+		if err != nil {
+			fp.releaseDocRoute()
+			fp.richView.docErr = err.Error()
+		} else {
+			fp.richView.docRoutePage = &page
+			fp.ensureDocView(ex)
+		}
+		ex.host.InvalidateAllWindows()
+	})
+	return true
 }
 
 func (fp *filePreviewPane) ensureVideoPlayer(ex *Controller) {
@@ -416,13 +463,26 @@ func (fp *filePreviewPane) ensureDocView(ex *Controller) {
 		return
 	}
 	if fp.richView.docView == nil || fp.richView.docView.IsDestroyed() {
-		wv, err := ex.host.MainWindow().NewWebView(mygo.WebViewOptions{BackgroundColor: "#ffffff", Page: mygo.PageOptions{Untrusted: true}})
+		options := mygo.PageOptions{Untrusted: true}
+		fp.richView.docRouteID = ex.docRouteTarget(fp)
+		if fp.richView.docRouteID != "" {
+			if ex.awaitDocRoute(fp) {
+				return
+			}
+			if fp.richView.docRoutePage != nil {
+				options = *fp.richView.docRoutePage
+			}
+		}
+		wv, err := ex.host.MainWindow().NewWebView(mygo.WebViewOptions{BackgroundColor: "#ffffff", Page: options})
 		if err != nil {
 			fp.richView.docErr = err.Error()
 			return
 		}
 		fp.richView.docView = wv
 		fp.richView.docErr = ""
+		if fp.richView.docRoute != nil {
+			fp.richView.docRoute.Attach(wv)
+		}
 		wv.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
 			u, err := url.Parse(e.URL)
 			if err != nil || u.Scheme == "" || u.Scheme == "file" || u.Scheme == "about" {
@@ -453,17 +513,6 @@ func (fp *filePreviewPane) ensureDocView(ex *Controller) {
 	}
 }
 
-// remoteFilePageKey names the streamed page of file tab blockID.
-func remoteFilePageKey(blockID string) string { return "fp-remote-" + blockID }
-
-// usesRemoteFilePage reports whether fp's HTML file belongs to a session on
-// another Mac that opens it there, with the files beside it, for this device
-// to stream.
-func (ex *Controller) usesRemoteFilePage(fp *filePreviewPane) bool {
-	return fp.kind == fileKindHTML && !ex.host.CanOpenInLocalHostShell(fp.serverID) &&
-		ex.host.UsesRemoteFilePage(remoteFilePageKey(fp.blockID), fp.serverID)
-}
-
 // htmlLoadsFromDisk reports whether the web view can open fp's page as a file,
 // which keeps its relative styles and images working. Another host's path
 // means nothing here, even when a file of that name exists.
@@ -479,11 +528,11 @@ func (ex *Controller) syncFilePreviewRichMedia(fp *filePreviewPane) {
 		(fp.kind != fileKindVideo || fp.mediaView.videoPath != videoSource || !fp.mediaView.videoModTime.Equal(fp.modTime)) {
 		fp.closeVideoPlayer(ex)
 	}
-	if fp.richView.docView != nil && fp.kind != fileKindHTML && fp.kind != fileKindPDF {
-		fp.closeDocView()
-	}
-	if fp.kind != fileKindHTML {
-		ex.host.CloseRemoteFilePage(remoteFilePageKey(fp.blockID))
+	// A view made for one computer's traffic never shows another's file.
+	if fp.richView.docView != nil || fp.richView.docRoute != nil {
+		if (fp.kind != fileKindHTML && fp.kind != fileKindPDF) || fp.richView.docRouteID != ex.docRouteTarget(fp) {
+			fp.closeDocView()
+		}
 	}
 
 	switch fp.kind {
@@ -491,14 +540,7 @@ func (ex *Controller) syncFilePreviewRichMedia(fp *filePreviewPane) {
 		if fp.mediaView.videoPlayer == nil && !fp.hasPlatformVideoPlayer() && fp.mediaView.videoPath == "" && videoSource != "" {
 			fp.ensureVideoPlayer(ex)
 		}
-	case fileKindHTML:
-		if ex.usesRemoteFilePage(fp) {
-			// The file's own Mac opens it: it never runs here.
-			fp.closeDocView()
-			break
-		}
-		fp.ensureDocView(ex)
-	case fileKindPDF:
+	case fileKindHTML, fileKindPDF:
 		fp.ensureDocView(ex)
 	}
 }

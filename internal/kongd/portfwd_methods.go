@@ -37,6 +37,7 @@ type portfwdModule struct {
 	activeConns   map[io.Closer]struct{}
 	closed        bool
 	activeStreams atomic.Int64
+	browseStreams atomic.Int64
 	streamSeq     atomic.Uint64
 	idleTimeoutNs atomic.Int64
 	listeners     *portfwd.ListenerManager

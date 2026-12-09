@@ -79,9 +79,6 @@ type Host interface {
 	RefreshCreationStatus()
 	HandleCreationEvent(data json.RawMessage)
 	RelaunchForInstall()
-	// HostBrowserPage runs a browserhost request on this device's own pages
-	// for a paired device that streams them. It runs on the UI thread.
-	HostBrowserPage(req kongproto.BrowserHostRequest) (kongproto.BrowserHostPageState, error)
 	OpenExternalURL(rawURL string) error
 	ConfirmServerAction(title, detail, confirm string, onConfirm func())
 	PreferencesChanged()

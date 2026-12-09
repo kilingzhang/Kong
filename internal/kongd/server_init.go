@@ -272,6 +272,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 	_ = s.RegisterModule(newFuncServerModule("ai_providers", func(srv *Server) error { srv.registerAIProviderMethods(); return nil }, nil))
 	s.transports.loopbackTickets = newLoopbackTicketStore()
 	_ = s.RegisterModule(newFuncServerModule("workspace_ports", func(srv *Server) error { srv.registerWorkspacePortMethods(); return nil }, nil))
+	_ = s.RegisterModule(newFuncServerModule("browse", func(srv *Server) error { srv.registerBrowseMethods(); return nil }, nil))
 	_ = s.RegisterModule(newFuncServerModule("node_proxy", func(srv *Server) error { srv.registerNodeProxyMethods(); return nil }, nil))
 	s.transports.liveActivity = newLiveActivityPusher(s)
 	_ = s.RegisterModule(newFuncServerModule("live_activity", func(srv *Server) error { srv.registerLiveActivityMethods(); return nil }, func() error {
@@ -354,7 +355,6 @@ func (s *Server) initNetworkServices(resolved daemonctl.Config, logger *log.Logg
 	}
 	s.remoteHost = remoteHostMgr
 	s.registerRemoteHostMethods()
-	s.registerBrowserHostMethods()
 	if overlayStore, oErr := NewOverlayStore(resolved.StateDir, defaultOverlayMaxEntries); oErr == nil {
 		s.overlays = overlayStore
 	} else {

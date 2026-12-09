@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/portfwd"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -314,6 +315,7 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 func isAllowedMeshProxyPath(p string) bool {
 	return strings.HasPrefix(p, "/api/node/loopback/") ||
 		p == "/api/portfwd/tunnel" ||
+		p == portfwd.BrowsePath ||
 		strings.HasPrefix(p, "/api/device-hub/") ||
 		p == "/api/data" ||
 		strings.HasPrefix(p, "/api/fs/upload") ||

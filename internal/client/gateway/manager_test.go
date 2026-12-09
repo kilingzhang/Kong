@@ -93,20 +93,17 @@ type stubReattachCall struct {
 	sameEpoch bool
 }
 
-func (h *stubGatewayHost) PostHubUIUpdate(fn func())           { fn() }
-func (h *stubGatewayHost) InvalidateAllWindows()               { h.invalidateCt++ }
-func (h *stubGatewayHost) InvalidateSettingsViews()            {}
-func (h *stubGatewayHost) RefreshMain()                        { h.refreshCt++ }
-func (h *stubGatewayHost) OpenMainWindow()                     {}
-func (h *stubGatewayHost) OpenSettings()                       {}
-func (h *stubGatewayHost) ClearBackgrounded()                  {}
-func (h *stubGatewayHost) SetWorkspaceSection(string) error    { return nil }
-func (h *stubGatewayHost) RefreshCreationStatus()              {}
-func (h *stubGatewayHost) HandleCreationEvent(json.RawMessage) {}
-func (h *stubGatewayHost) RelaunchForInstall()                 {}
-func (h *stubGatewayHost) HostBrowserPage(kongproto.BrowserHostRequest) (kongproto.BrowserHostPageState, error) {
-	return kongproto.BrowserHostPageState{}, nil
-}
+func (h *stubGatewayHost) PostHubUIUpdate(fn func())                                         { fn() }
+func (h *stubGatewayHost) InvalidateAllWindows()                                             { h.invalidateCt++ }
+func (h *stubGatewayHost) InvalidateSettingsViews()                                          {}
+func (h *stubGatewayHost) RefreshMain()                                                      { h.refreshCt++ }
+func (h *stubGatewayHost) OpenMainWindow()                                                   {}
+func (h *stubGatewayHost) OpenSettings()                                                     {}
+func (h *stubGatewayHost) ClearBackgrounded()                                                {}
+func (h *stubGatewayHost) SetWorkspaceSection(string) error                                  { return nil }
+func (h *stubGatewayHost) RefreshCreationStatus()                                            {}
+func (h *stubGatewayHost) HandleCreationEvent(json.RawMessage)                               {}
+func (h *stubGatewayHost) RelaunchForInstall()                                               {}
 func (h *stubGatewayHost) OpenExternalURL(string) error                                      { return nil }
 func (h *stubGatewayHost) ConfirmServerAction(string, string, string, func())                {}
 func (h *stubGatewayHost) PreferencesChanged()                                               {}

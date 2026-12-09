@@ -7,6 +7,7 @@ import (
 	"errors"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/portfwd"
 	"net/http"
 	"slices"
 	"strings"
@@ -752,6 +753,10 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 			}
 			if r.URL.Path == "/api/portfwd/tunnel" {
 				s.handlePortfwdTunnelHTTP(w, r)
+				return
+			}
+			if r.URL.Path == portfwd.BrowsePath {
+				s.handleBrowseTunnelHTTP(w, r)
 				return
 			}
 			if strings.HasPrefix(r.URL.Path, "/api/mesh/node/") {

@@ -99,21 +99,7 @@ func OpenPortForwardTunnel(
 	q.Set("target_host", host)
 	q.Set("target_port", strconv.Itoa(targetPort))
 
-	reqPath := "/api/portfwd/tunnel?" + q.Encode()
-	trimmedNode := strings.TrimSpace(nodeID)
-	if trimmedNode != "" &&
-		!strings.EqualFold(trimmedNode, "local") &&
-		!strings.EqualFold(trimmedNode, "self") &&
-		(client.ServerHostID() == "" || !strings.EqualFold(trimmedNode, client.ServerHostID())) {
-		reqPath = "/api/mesh/node/" + url.PathEscape(trimmedNode) + reqPath
-	}
-
-	conn, err := client.dialTransportWithPriority(ctx, meshconn.IrohStreamPriorityInteractive)
-	if err != nil {
-		return nil, err
-	}
-	opts := client.buildWSDialOptions("")
-	return portfwd.ClientUpgrade(ctx, conn, reqPath, opts.Host, opts.Headers)
+	return client.dialUpgrade(ctx, nodeID, "/api/portfwd/tunnel?"+q.Encode())
 }
 
 // PortForwardDialFunc returns a portfwd.TunnelDialFunc backed by client, minting
@@ -137,4 +123,57 @@ func PortForwardDialFunc(client *Client) portfwd.TunnelDialFunc {
 		}
 		return OpenPortForwardTunnel(ctx, client, spec.NodeID, host, port, tkt.Ticket)
 	}
+}
+
+// ErrBrowseUnsupported means the node runs a Kong that cannot browse for
+// other devices.
+var ErrBrowseUnsupported = errors.New("kong on that computer is too old to browse through")
+
+// ListeningPortsOutput is the result of portfwd.listening_ports.
+type ListeningPortsOutput struct {
+	Ports []int `json:"ports"`
+}
+
+// ListeningPorts returns the ports that answer on nodeID's localhost.
+func (c *Client) ListeningPorts(ctx context.Context, nodeID string) ([]int, error) {
+	if c == nil {
+		return nil, ErrNotConnected
+	}
+	var out ListeningPortsOutput
+	_, err := c.CallNode(ctx, strings.TrimSpace(nodeID), "portfwd.listening_ports", nil, &out)
+	var apiErr *kongproto.APIError
+	if errors.As(err, &apiErr) && apiErr.Code == kongproto.ErrCodeMethodNotFound {
+		return nil, ErrBrowseUnsupported
+	}
+	return out.Ports, err
+}
+
+// DialBrowse opens a stream to host:port as nodeID reaches it, for pages
+// browsing through that computer.
+func (c *Client) DialBrowse(ctx context.Context, nodeID, host string, port int) (net.Conn, error) {
+	if c == nil {
+		return nil, ErrNotConnected
+	}
+	host = portfwd.NormalizeHost(host)
+	if err := portfwd.ValidateBrowseTarget(host, port); err != nil {
+		return nil, err
+	}
+	q := url.Values{"host": {host}, "port": {strconv.Itoa(port)}}
+	return c.dialUpgrade(ctx, nodeID, portfwd.BrowsePath+"?"+q.Encode())
+}
+
+// dialUpgrade opens a raw stream to a portfwd upgrade path on nodeID, through
+// the connected server when that is another computer.
+func (c *Client) dialUpgrade(ctx context.Context, nodeID, reqPath string) (net.Conn, error) {
+	node := strings.TrimSpace(nodeID)
+	if node != "" && !strings.EqualFold(node, "local") && !strings.EqualFold(node, "self") &&
+		(c.ServerHostID() == "" || !strings.EqualFold(node, c.ServerHostID())) {
+		reqPath = "/api/mesh/node/" + url.PathEscape(node) + reqPath
+	}
+	conn, err := c.dialTransportWithPriority(ctx, meshconn.IrohStreamPriorityInteractive)
+	if err != nil {
+		return nil, err
+	}
+	opts := c.buildWSDialOptions("")
+	return portfwd.ClientUpgrade(ctx, conn, reqPath, opts.Host, opts.Headers)
 }

@@ -5326,19 +5326,63 @@
   "rpBrowserGo": "Go",
   "rpBrowserReload": "Reload Preview",
   "rpBrowserOpenExternal": "Open in external browser",
-  "rpBrowserRemoteOpening": "Opening on {host}…",
-  "rpBrowserRemoteReconnecting": "Reconnecting to {host}…",
-  "rpBrowserRemoteHostTooltip": "Runs on {host} with its sign-ins",
-  "rpBrowserRemoteFailedTitle": "Can't show this page from {host}",
-  "rpBrowserRemoteFailUnreachable": "{host} can't be reached right now.",
-  "rpBrowserRemoteFailNeedsPairing": "Pair this device with {host} for remote desktop in Devices first.",
-  "rpBrowserRemoteFailOutdated": "Update Kong on {host} so it can open pages for this device.",
-  "rpBrowserRemoteFailAppClosed": "Open Kong on {host}, then try again.",
-  "rpBrowserRemoteFailScreenRecording": "Allow Kong to record the screen on {host}, then try again.",
-  "rpBrowserRemoteFailControl": "{host} doesn't let this device control it. Turn on remote control for this device on {host}.",
-  "rpBrowserRemoteFailOther": "Something went wrong on {host}.",
-  "rpBrowserRemoteTryAgain": "Try again",
-  "rpBrowserRemoteOpenHere": "Open on this device",
+  "rpBrowserRouteTooltip": "Pages in this tab load through {host}",
+  "@rpBrowserRouteTooltip": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserRouteConnecting": "Connecting through {host}…",
+  "@rpBrowserRouteConnecting": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserRoutePortInUse": "This Mac is already using port {port}, so localhost:{port} on {host} can't be reached. Quit what uses it here, then retry.",
+  "@rpBrowserRoutePortInUse": {
+    "placeholders": {
+      "port": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserRoutePortReserved": "This Mac doesn't let Kong open port {port}, so localhost:{port} on {host} can't be reached. Use a port from 1024 up there.",
+  "@rpBrowserRoutePortReserved": {
+    "placeholders": {
+      "port": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserRouteOutdated": "Update Kong on {host} to browse through it.",
+  "@rpBrowserRouteOutdated": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserRouteUnreachable": "Can't reach {host}. {detail}",
+  "@rpBrowserRouteUnreachable": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
   "rpBrowserEmptyTitle": "Enter a local or web URL above to preview",
   "rpPROpenInGitHub": "Open on GitHub",
   "rpPRStateOpen": "Open",

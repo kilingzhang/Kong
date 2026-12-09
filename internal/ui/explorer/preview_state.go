@@ -57,6 +57,11 @@ type fpStructuredViewState struct {
 	envUI                 envUIState
 	docView               *mygo.WebView
 	docErr                string
+	// docRouteID is the other computer whose HTML docView shows, "" else;
+	// docRoute carries its traffic and docRoutePage makes views on it.
+	docRouteID   string
+	docRoute     kit.WebRoute
+	docRoutePage *mygo.PageOptions
 }
 
 type fpMediaViewState struct {

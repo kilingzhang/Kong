@@ -12,7 +12,6 @@ import (
 	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -210,10 +209,6 @@ func (s *Server) welcomeFeatures() []string {
 		features = append(features,
 			kongproto.FeatureRemoteHostStreamV1, kongproto.FeatureRemoteHostInputV1,
 			kongproto.FeatureRemoteHostHEVCV1, kongproto.FeatureRemoteHostIrohRTPV1)
-		if runtime.GOOS == "darwin" {
-			// Only the macOS app hosts pages for other devices to stream.
-			features = append(features, kongproto.FeatureBrowserHostV1)
-		}
 	}
 	return features
 }

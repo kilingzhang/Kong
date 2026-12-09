@@ -27,6 +27,18 @@ const (
 	DefaultMaxConcurrentStreams = 128
 )
 
+const (
+	// BrowsePath upgrades to a tunnel to an address as this host sees it, for
+	// the pages another device browses through it.
+	BrowsePath = "/api/portfwd/browse"
+
+	// BrowseIdleTimeout closes browser connections nothing crossed this long.
+	BrowseIdleTimeout = 3 * time.Minute
+
+	// MaxBrowseStreams caps the open browser connections per host.
+	MaxBrowseStreams = 512
+)
+
 var (
 	// ErrInvalidTarget indicates a malformed target host or out-of-range port.
 	ErrInvalidTarget = errors.New("portfwd: invalid target")
@@ -95,6 +107,35 @@ func ValidateTarget(host string, port int, allowLAN bool) error {
 	}
 	if !addr.IsPrivate() {
 		return fmt.Errorf("%w: non-LAN host %q is forbidden", ErrPolicyDenied, h)
+	}
+	return nil
+}
+
+// ValidateBrowseTarget accepts what browsing through a host may reach: any
+// host name or IP address it can, but the addresses ValidateBrowseAddr
+// refuses. Names are checked again once they resolve.
+func ValidateBrowseTarget(host string, port int) error {
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("%w: port %d must be between 1 and 65535", ErrInvalidTarget, port)
+	}
+	h := NormalizeHost(host)
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return ValidateBrowseAddr(addr)
+	}
+	if h == "" || len(h) > 253 || strings.ContainsAny(h, " \t\r\n/?#@\\:[]%") {
+		return fmt.Errorf("%w: invalid target host %q", ErrInvalidTarget, host)
+	}
+	return nil
+}
+
+// ValidateBrowseAddr refuses the addresses no page needs and some must not
+// reach: link-local (cloud metadata among them), multicast, broadcast and
+// unspecified ones.
+func ValidateBrowseAddr(addr netip.Addr) error {
+	a := addr.Unmap()
+	if !a.IsValid() || a.IsUnspecified() || a.IsMulticast() || a.IsLinkLocalUnicast() ||
+		a.IsLinkLocalMulticast() || a.IsInterfaceLocalMulticast() || a.String() == "255.255.255.255" {
+		return fmt.Errorf("%w: address %s", ErrPolicyDenied, addr)
 	}
 	return nil
 }

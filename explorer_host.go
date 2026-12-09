@@ -177,15 +177,6 @@ func (h *explorerHost) ShowOpenFileTab(blockID, projectRoot string, target kit.F
 	return ws.ShowOpenFileTab(ws.RightPanelOwningSubBlock(blockID), projectRoot, target)
 }
 
-func (h *explorerHost) UsesRemoteFilePage(key, serverID string) bool {
-	return h.a.subsystems.browser.UsesRemoteFilePage(key, serverID)
-}
-func (h *explorerHost) RenderRemoteFilePage(c *ui.Context, p kit.Palette, tx locales.Messages, anchorBlockID, key, serverID, path string) bool {
-	return h.a.subsystems.browser.RenderRemoteFilePage(c, p, tx, anchorBlockID, key, serverID, path)
-}
-func (h *explorerHost) CloseRemoteFilePage(key string) {
-	h.a.subsystems.browser.CloseRemoteFilePage(key)
-}
 func (h *explorerHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u == nil || u.Host == "" ||
@@ -197,6 +188,13 @@ func (h *explorerHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL st
 		h.a.openInternalBrowserURL(anchorBlockID, serverID, target)
 	})
 	return true
+}
+func (h *explorerHost) OpenWebRoute(serverID string) (kit.WebRoute, bool) {
+	lease, ok := h.a.subsystems.browser.OpenRoute(serverID)
+	if !ok {
+		return nil, false
+	}
+	return lease, true
 }
 
 func (h *explorerHost) EnterPhoneThreadView() {

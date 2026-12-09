@@ -30,17 +30,14 @@ type PageSurface struct {
 	BrowserBridgedLogicalOrigin string
 	BrowserCrashRecoveries      int
 
-	// Remote is set while the page runs on the Mac the session lives on,
-	// signed in as that Mac's user, and streams here.
-	Remote *RemotePage
-	// RemoteHost names that Mac.
-	RemoteHost string
-	// LocalOnly keeps the page on this device after the user chose to open
-	// it here instead.
-	LocalOnly bool
-	// filePage marks an HTML file shown in a file tab rather than a browser
-	// tab: opening it here falls back to the file tab's own preview.
-	filePage bool
+	// route is set while the page loads through the computer its session runs on.
+	route *RouteLease
+	// routeSeq orders the navigations waiting on the route.
+	routeSeq uint64
+	// routePending is set while a navigation waits on the route.
+	routePending bool
+	// routeFailure is why the last navigation could not go through it.
+	routeFailure *routeFailure
 }
 
 // Host provides narrow shell, workspace, and loopback bridges to Controller.
@@ -65,9 +62,12 @@ type Host interface {
 	TargetNodeID(serverID string) string
 	EnsureLoopbackPortURL(nodeID string, port int, subpath string) (string, error)
 	CloseLoopbackPort(nodeID string, port int)
-	// RemotePages opens pages on the Mac a session runs on; nil when this
-	// device cannot stream them.
-	RemotePages() *RemotePageManager
+
+	// RemoteComputer names the computer serverID's sessions run on, when it is
+	// not this one and web views here can load through it.
+	RemoteComputer(serverID string) (nodeID, label string, ok bool)
+	OpenRouteTunnel(nodeID string) (RouteTunnel, error)
+	RouteEngine() RouteEngine
 }
 
 // Controller owns the phone browser stack and drives every browser page.
@@ -77,8 +77,8 @@ type Controller struct {
 	MobilePreview     *PageSurface
 	MobilePreviewBack []*PageSurface
 
-	// filePages are the streamed HTML files of file tabs, by tab key.
-	filePages map[string]*filePage
+	// routes are the paths to other computers in use, by node.
+	routes map[string]*route
 }
 
 // New constructs a browser Controller backed by host.
