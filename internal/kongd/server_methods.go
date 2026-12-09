@@ -550,11 +550,6 @@ func (s *Server) handleClientPerform(ctx context.Context, caller *clientState, p
 	if err := json.Unmarshal(payload, &in); err != nil || in.Action == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "action is required")
 	}
-	if in.Action == kongproto.BrowserHostAction {
-		// Hosted pages act with this host's sign-ins: only the browserhost
-		// methods, which check remote control permission, may ask for them.
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Use the browserhost methods to open pages.")
-	}
 
 	s.mu.Lock()
 	var target *clientState
@@ -607,12 +602,6 @@ func (s *Server) handleClientPerform(ctx context.Context, caller *clientState, p
 	} else {
 		requester = kongproto.ClientSummary{ClientID: "server", Connected: true, Principal: p}
 	}
-	return s.performOnClientLocked(ctx, target, requester, in.Action, in.Args)
-}
-
-// performOnClientLocked sends action to target's UI as a reverse RPC and waits
-// for its client.reply. The caller holds s.mu, which this releases.
-func (s *Server) performOnClientLocked(ctx context.Context, target *clientState, requester kongproto.ClientSummary, action string, args json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	reqID := "perform:" + randomHex(12)
 	replyCh := make(chan kongproto.ClientReplyInput, 1)
 	s.pendingPerforms[reqID] = pendingPerformEntry{
@@ -629,8 +618,8 @@ func (s *Server) performOnClientLocked(ctx context.Context, target *clientState,
 
 	evBytes, _ := json.Marshal(kongproto.ClientPerformEvent{
 		RequestID: reqID,
-		Action:    action,
-		Args:      args,
+		Action:    in.Action,
+		Args:      in.Args,
 		Requester: requester,
 	})
 	target.enqueueEvent("client_perform_requested", evBytes)

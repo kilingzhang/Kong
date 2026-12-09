@@ -78,7 +78,6 @@ func (ex *Controller) DetachPreviewMedia(blockID string) {
 		fp.closeVideoPlayer(ex)
 		fp.closeDocView()
 	}
-	ex.host.CloseRemoteFilePage(remoteFilePageKey(blockID))
 }
 
 func (ex *Controller) OpenFilePreviewFromBlock(sourceBlockID, projectRoot string, target kit.FilePreviewTarget) {

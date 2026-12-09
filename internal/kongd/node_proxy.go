@@ -11,6 +11,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
+	"kong/internal/transport/portfwd"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -329,6 +330,7 @@ func isAllowedMeshProxyPath(p string) bool {
 		p == "/api/host/stream" ||
 		p == "/api/portfwd/tunnel" ||
 		p == appleShareRelayPath ||
+		p == portfwd.BrowsePath ||
 		strings.HasPrefix(p, "/api/device-hub/") ||
 		p == "/api/data" ||
 		strings.HasPrefix(p, "/api/fs/upload") ||

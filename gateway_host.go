@@ -607,7 +607,3 @@ func (a *app) handleServerOverlayUpdatedEvent(sid string, raw json.RawMessage) {
 		a.invalidateAllWindows()
 	}
 }
-
-func (h *gatewayHost) HostBrowserPage(req kongproto.BrowserHostRequest) (kongproto.BrowserHostPageState, error) {
-	return h.a.hostBrowserPage(req)
-}

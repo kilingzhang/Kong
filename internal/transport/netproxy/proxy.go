@@ -59,6 +59,12 @@ func InstallDefaultTransport() {
 	}
 }
 
+// ProxyForURL returns the proxy a connection to u goes through under the
+// active policy, nil to connect directly.
+func ProxyForURL(u *url.URL) (*url.URL, error) {
+	return proxyFunc(&http.Request{URL: u})
+}
+
 // CurrentConfig returns the active normalized proxy configuration.
 func CurrentConfig() kongproto.NodeProxyConfig {
 	globalProxy.mu.RLock()

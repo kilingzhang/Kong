@@ -134,14 +134,9 @@ type WorkspacePort interface {
 	// ShowOpenFileTab switches blockID's panel to the tab already showing target.
 	ShowOpenFileTab(blockID, projectRoot string, target kit.FilePreviewTarget) bool
 	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
-	// UsesRemoteFilePage reports whether the file tab key shows an HTML file
-	// of serverID's session from that Mac, which opens it with the files
-	// beside it, rather than drawing it here.
-	UsesRemoteFilePage(key, serverID string) bool
-	// RenderRemoteFilePage draws that page, streamed from the Mac; false
-	// means the tab draws the file here.
-	RenderRemoteFilePage(c *ui.Context, p kit.Palette, tx locales.Messages, anchorBlockID, key, serverID, path string) bool
-	CloseRemoteFilePage(key string)
+	// OpenWebRoute leases the route web views of serverID's content load
+	// through; false when they load from this computer.
+	OpenWebRoute(serverID string) (kit.WebRoute, bool)
 	EnterPhoneThreadView()
 	// EnsureRightPanel opens the Right Panel that content requested by
 	// sourceBlockID lands in.

@@ -686,7 +686,7 @@ func (r *Controller) handleAppleShareDialError(gen uint64, err error, opts apple
 		if errors.Is(err, appleshare.ErrNoAnswer) {
 			where := opts.dialOpts.Addr
 			if opts.dialOpts.Relay != nil {
-				where = HostLabel(opts.rec)
+				where = remoteDesktopRecordDisplayLabel(opts.rec)
 			}
 			msg = r.host.Msg().RemoteDesktopAppleShareNoAnswer(where)
 		}

@@ -489,7 +489,15 @@ func (r *Controller) sessionRemoteDesktopHost(blockID string) (kongproto.HostRec
 	if sid == "" || sid == kit.LocalServerID {
 		return r.mobileIngressRemoteDesktopHost()
 	}
-	return r.HostForServer(sid)
+	for _, rec := range r.host.RemoteHostsSnapshot() {
+		if rec.Disabled {
+			continue
+		}
+		if rec.ID == sid || rec.HostID == sid {
+			return r.enrichRemoteDesktopHostRecord(rec), true
+		}
+	}
+	return kongproto.HostRecord{}, false
 }
 
 func (r *Controller) canQuickOpenRemoteDesktop(blockID string) bool {

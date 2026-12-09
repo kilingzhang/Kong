@@ -16,7 +16,7 @@ import (
 
 // conditionalMethodPrefixes are served only when the host has the matching
 // capability (desktop sharing backend, resource protection).
-var conditionalMethodPrefixes = []string{"remotehost.", "portfwd.", "mesh.wol.wake", "browserhost.", "resource.protection."}
+var conditionalMethodPrefixes = []string{"remotehost.", "portfwd.", "mesh.wol.wake", "resource.protection."}
 
 func TestEveryDeclaredMethodIsServed(t *testing.T) {
 	dir, sock := shortTempDir(t)

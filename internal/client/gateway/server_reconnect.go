@@ -619,7 +619,7 @@ func (g *Manager) HandleServerCommand(cmd kongproto.ClientCommand) {
 func (g *Manager) ApplyServerState(_ kongproto.StateSnapshot) {}
 
 // handleClientPerformRequest handles trusted local reverse RPC on the UI thread.
-func (g *Manager) HandleClientPerformRequest(ctx context.Context, action string, args json.RawMessage) (any, error) {
+func (g *Manager) HandleClientPerformRequest(ctx context.Context, action string, _ json.RawMessage) (any, error) {
 	type result struct {
 		value any
 		err   error
@@ -645,14 +645,6 @@ func (g *Manager) HandleClientPerformRequest(ctx context.Context, action string,
 			time.AfterFunc(300*time.Millisecond, func() {
 				mygo.RunOnMain(func() { g.host.RelaunchForInstall() })
 			})
-		case kongproto.BrowserHostAction:
-			var req kongproto.BrowserHostRequest
-			if err := json.Unmarshal(args, &req); err != nil {
-				done <- result{err: err}
-				return
-			}
-			state, err := g.host.HostBrowserPage(req)
-			done <- result{value: state, err: err}
 		default:
 			done <- result{err: fmt.Errorf("unsupported UI action %q", action)}
 		}

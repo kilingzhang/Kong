@@ -18,7 +18,7 @@ func (c *Controller) Navigate(s *PageSurface, rawURL string) {
 	norm := NormalizeURL(rawURL)
 	s.BrowserURL = norm
 	s.BrowserDraft = norm
-	s.BrowserErr = ""
+	s.BrowserErr, s.routeFailure = "", nil
 	if norm == "" {
 		return
 	}
@@ -27,7 +27,7 @@ func (c *Controller) Navigate(s *PageSurface, rawURL string) {
 		s.BrowserErr = "Only http:// and https:// URLs are supported."
 		return
 	}
-	if c.navigateRemote(s, norm) {
+	if c.navigateThroughRoute(s, norm) {
 		if u.Host != "" {
 			s.Title = u.Host
 		}
@@ -36,11 +36,7 @@ func (c *Controller) Navigate(s *PageSurface, rawURL string) {
 	window := c.host.MainWindow()
 	if c.host.RuntimeReady() && window != nil && !window.IsDestroyed() {
 		if s.BrowserView == nil || s.BrowserView.IsDestroyed() {
-			bgColor := "#ffffff"
-			if c.host.IsDarkTheme() {
-				bgColor = "#141414"
-			}
-			wv, wErr := window.NewWebView(mygo.WebViewOptions{BackgroundColor: bgColor, Page: mygo.PageOptions{Untrusted: true}})
+			wv, wErr := window.NewWebView(mygo.WebViewOptions{BackgroundColor: c.pageBackground(), Page: mygo.PageOptions{Untrusted: true}})
 			if wErr != nil {
 				s.BrowserErr = wErr.Error()
 				return
@@ -70,18 +66,25 @@ func (c *Controller) Navigate(s *PageSurface, rawURL string) {
 	}
 }
 
+func (c *Controller) pageBackground() string {
+	if c.host.IsDarkTheme() {
+		return "#141414"
+	}
+	return "#ffffff"
+}
+
 // Reload reloads s, or navigates again when its WebView is gone.
 func (c *Controller) Reload(s *PageSurface) {
 	if s == nil {
 		return
 	}
 	s.BrowserCrashRecoveries = 0
-	if s.Remote != nil {
-		s.BrowserErr = ""
-		s.Remote.Reload()
-		return
+	if s.route != nil && s.route.Err() != nil {
+		// Try the computer again from the start.
+		s.route.Release()
+		s.route = nil
 	}
-	if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
+	if s.routeFailure == nil && s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
 		s.BrowserErr = ""
 		s.BrowserView.Page().ReloadIgnoringCache()
 		return
@@ -94,15 +97,15 @@ func (c *Controller) Destroy(page *PageSurface) {
 	if c == nil || page == nil {
 		return
 	}
-	if page.Remote != nil {
-		page.Remote.Close()
-		page.Remote = nil
-	}
 	if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
 		page.BrowserView.Destroy()
 	}
 	page.BrowserView = nil
 	c.releaseLoopbackBridge(page)
+	if page.route != nil {
+		page.route.Release()
+		page.route = nil
+	}
 }
 
 func (s *PageSurface) displayURLForPageURL(pageURL string) string {
@@ -219,6 +222,20 @@ func (c *Controller) handleBrowserWillNavigate(s *PageSurface, e *mygo.NavigateE
 		}
 		return
 	}
+	if s.route != nil {
+		// A localhost port not forwarded yet would be blocked: forward it first.
+		if port, ok := loopbackPort(target); ok && !s.route.Forwards(port) {
+			e.PreventDefault()
+			origView := s.BrowserView
+			c.host.PostUIUpdate(func() {
+				if s.BrowserView == origView {
+					c.Navigate(s, target)
+					c.host.InvalidateAllWindows()
+				}
+			})
+		}
+		return
+	}
 	port, subpath, ok := nodebridge.ParseLocalhostURL(target)
 	if !ok || (s.BrowserBridgedOrigin != "" && navOrigin == s.BrowserBridgedOrigin) || !c.host.HasActiveKongdClient() {
 		return
@@ -286,7 +303,7 @@ func (c *Controller) bindBrowserPageHandlers(s *PageSurface, wv *mygo.WebView) {
 			displayURL := s.displayURLForPageURL(trimmed)
 			s.BrowserURL = displayURL
 			s.BrowserDraft = displayURL
-			s.BrowserErr = ""
+			s.BrowserErr, s.routeFailure = "", nil
 			if u, err := url.Parse(displayURL); err == nil && u.Host != "" &&
 				(s.Title == "" || strings.EqualFold(s.Title, prevHost)) {
 				s.Title = u.Host

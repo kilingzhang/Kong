@@ -74,7 +74,12 @@ func (c *Controller) RenderMobilePreview(uc *ui.Context, t *ui.Theme, p kit.Pale
 func (c *Controller) renderMobileBrowser(
 	uc *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, vp kit.ViewportProfile, tab *PageSurface,
 ) {
-	canBack, canForward := tab.navState()
+	var canBack, canForward bool
+	if tab.BrowserView != nil && !tab.BrowserView.IsDestroyed() {
+		pg := tab.BrowserView.Page()
+		canBack = pg.CanGoBack()
+		canForward = pg.CanGoForward()
+	}
 	title := strings.TrimSpace(tab.Title)
 	if title == "" {
 		title = strings.TrimSpace(tab.BrowserURL)
@@ -86,8 +91,8 @@ func (c *Controller) renderMobileBrowser(
 			renderMobileActionButton(uc, p, mobileActionOpts{
 				key: "mobile-browser-back", label: tx.NavBack(), icon: kit.BackIcon, tone: p.Text,
 				click: func() {
-					if canBack {
-						tab.goBack()
+					if canBack && tab.BrowserView != nil && !tab.BrowserView.IsDestroyed() {
+						tab.BrowserView.Page().GoBack()
 						return
 					}
 					c.CloseMobilePreview()
@@ -96,7 +101,11 @@ func (c *Controller) renderMobileBrowser(
 			if canForward {
 				renderMobileActionButton(uc, p, mobileActionOpts{
 					key: "mobile-browser-forward", label: tx.NavForward(), icon: kit.ForwardIcon, tone: p.Text,
-					click: tab.goForward,
+					click: func() {
+						if tab.BrowserView != nil && !tab.BrowserView.IsDestroyed() {
+							tab.BrowserView.Page().GoForward()
+						}
+					},
 				})
 			}
 			if canBack {

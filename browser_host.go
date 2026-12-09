@@ -1,13 +1,12 @@
 package main
 
 import (
-	"errors"
 	"runtime"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongproto"
+	"kong/internal/nodebridge"
 	browserui "kong/internal/ui/browser"
 	"kong/locales"
 )
@@ -81,17 +80,37 @@ func (h *browserHost) CloseLoopbackPort(nodeID string, port int) {
 	h.a.nodeBridge.CloseLoopbackPort(nodeID, port)
 }
 
-// RemotePages streams pages from the Mac a session runs on. Only Macs and PCs
-// do: a phone's screen is narrower than the smallest page a Mac can open.
-func (h *browserHost) RemotePages() *browserui.RemotePageManager {
-	if !h.IsDesktopPlatform() {
-		return nil
+// RemoteComputer routes the web views of sessions on other computers through
+// them, where this one's web engine can (macOS 14 and later).
+func (h *browserHost) RemoteComputer(serverID string) (nodeID, label string, ok bool) {
+	gw := h.a.gwMgr()
+	if !h.IsDesktopPlatform() || !h.RuntimeReady() || gw.IsSameLocalHost(serverID) || !h.a.canRouteWebViews() {
+		return "", "", false
 	}
-	if h.a.subsystems.remotePages == nil {
-		h.a.subsystems.remotePages = browserui.NewRemotePageManager(&remotePageHost{a: h.a})
+	nodeID = gw.TargetNodeID(serverID)
+	if g := gw.Gateway(); nodeID == "" && g != nil {
+		nodeID = g.HostID()
 	}
-	return h.a.subsystems.remotePages
+	return nodeID, gw.ServerLabel(serverID), true
 }
+
+func (a *app) canRouteWebViews() bool {
+	if a.subsystems.webRoutes == nil {
+		ok := runtime.GOOS == "darwin" && mygo.NewEphemeralSession().SetProxy(nil) == nil
+		a.subsystems.webRoutes = &ok
+	}
+	return *a.subsystems.webRoutes
+}
+
+func (h *browserHost) OpenRouteTunnel(nodeID string) (browserui.RouteTunnel, error) {
+	route, err := nodebridge.NewRoute(h.a.activeKongdClient, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	return route, nil
+}
+
+func (h *browserHost) RouteEngine() browserui.RouteEngine { return browserui.WebEngineRoutes{} }
 
 // browserPage unwraps the opaque page a right-panel surface holds.
 func browserPage(v any) *browserui.PageSurface {
@@ -104,18 +123,4 @@ func (a *app) openInternalBrowserURL(anchorBlockID, serverID, rawURL string) boo
 		return false
 	}
 	return a.subsystems.browser.Open(anchorBlockID, serverID, rawURL)
-}
-
-// hostBrowserPage runs a paired device's browserhost request on the pages
-// this Mac opens for it to stream. Only the macOS desktop app hosts pages.
-func (a *app) hostBrowserPage(req kongproto.BrowserHostRequest) (kongproto.BrowserHostPageState, error) {
-	if runtime.GOOS != "darwin" || !a.wsCtrl().IsDesktopPlatform() {
-		return kongproto.BrowserHostPageState{}, errors.New("this device cannot open pages for other devices")
-	}
-	if a.subsystems.pageHost == nil {
-		host := browserui.NewPageHost(browserui.MygoPageHostEnv{Post: a.postHubUIUpdate})
-		a.subsystems.pageHost = host
-		mygo.Screen.OnDisplaysChanged(func() { a.postHubUIUpdate(host.DisplaysChanged) })
-	}
-	return a.subsystems.pageHost.Handle(req)
 }

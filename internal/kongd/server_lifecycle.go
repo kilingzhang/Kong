@@ -12,6 +12,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
+	"kong/internal/transport/portfwd"
 	"net"
 	"net/http"
 	"os"
@@ -163,6 +164,7 @@ func (s *Server) buildServerHTTPHandler() http.Handler {
 	mux.HandleFunc(kongproto.LinkDatagramsPath, s.handleLinkDatagrams)
 	mux.HandleFunc("/api/portfwd/tunnel", s.handlePortfwdTunnelHTTP)
 	mux.HandleFunc(appleShareRelayPath, s.handleAppleShareRelayHTTP)
+	mux.HandleFunc(portfwd.BrowsePath, s.handleBrowseTunnelHTTP)
 	mux.HandleFunc("/api/status", s.handleHTTPStatus)
 	mux.HandleFunc("/api/help", s.handleHTTPHelp)
 	mux.HandleFunc("/llms.txt", s.handleHTTPLLMsTxt)
