@@ -17,10 +17,23 @@ deliberately: copy the new release over `src/`, then reapply these patches.
    (`src/socket/kong.rs`, used by `local_candidates` in `remote_state.rs`):
    100.64.0.0/10, fd7a:115c:a1e0::/48 and 198.18.0.0/15. The tailnet is Kong's
    own custom transport path.
-3. **A socket hook on every IP transport bind** (`src/socket/kong.rs`, used by
-   `IpTransport::bind` in `src/socket/transports/ip.rs`), so Kong pins direct
-   sockets to the physical interface on every platform, including after the
-   rebinds iroh does on a major network change.
+3. **One direct socket per physical interface**
+   (`Builder::direct_interfaces`, the `DirectInterfaces` trait and
+   `interface_for` in `src/socket/kong.rs`, the socket set in
+   `src/socket/transports/ip/interfaces.rs`, wired into `IpTransport`,
+   `IpSender` and `IpNetworkChangeSender` in `src/socket/transports/ip.rs`,
+   and the local addresses in `collect_local_addresses` in `src/socket.rs`).
+   An IP transport on the unspecified address pins its own socket to the
+   interface that reaches the internet and opens one more socket, on a port
+   of its own, pinned to each other physical interface. It reads all of them
+   and sends each packet on the socket of the interface holding its source
+   address, else of the interface whose network holds its destination, else
+   its own. Each interface's addresses are offered with its socket's port.
+   The interfaces are listed again at every rebind after a major network
+   change. Upstream's one socket pinned to one interface sent replies to a
+   device on the other network out the wrong interface: a Mac wired to one
+   router and on Wi-Fi of another reached phones on the Wi-Fi only through
+   the router's public address.
 4. **Every relay and custom road is a measured path** (`open_measured_roads` in
    `src/socket/remote_map/remote_state.rs`). Upstream opens a relay path beside
    a direct first path, and a custom-transport address only when it is the
@@ -56,6 +69,8 @@ deliberately: copy the new release over `src/`, then reapply these patches.
    open, Kong raises the connection's path limit from iroh's 8 to 16
    (`max_concurrent_multipath_paths` in `internal/irohp2p/rust/src/lib.rs`).
 
-Public additions: `iroh::endpoint::set_ip_socket_configurator`,
+Public additions: `iroh::endpoint::Builder::direct_interfaces`,
+`iroh::endpoint::DirectInterfaces`, `iroh::endpoint::DirectInterface`,
+`iroh::endpoint::interface_for`,
 `iroh::endpoint::set_ip_send_filter`, `iroh::endpoint::SendVerdict`,
 `iroh::endpoint::is_excluded_direct_ip` and `PathSelectionData::path_key`.

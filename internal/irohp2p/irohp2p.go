@@ -41,9 +41,10 @@ type EndpointConfig struct {
 	DisableDefaultRelays bool
 	// DisableDiscovery disables DNS/Pkarr discovery (primarily for isolated local tests).
 	DisableDiscovery bool
-	// PinPhysical pins direct sockets to the physical interface, so the link
-	// never enters a VPN, a proxy's TUN, or the Tailscale interface by
-	// accident. It is off only in tests that connect over loopback.
+	// PinPhysical keeps one direct socket on each physical interface, pinned
+	// to it, so the link never enters a VPN, a proxy's TUN, or the Tailscale
+	// interface by accident, and reaches devices on every network the
+	// computer is on. It is off only in tests that connect over loopback.
 	PinPhysical bool
 }
 

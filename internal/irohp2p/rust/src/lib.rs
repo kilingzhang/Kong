@@ -3,7 +3,8 @@
 //! One Ed25519-authenticated, end-to-end encrypted QUIC connection per device
 //! pair. Its paths are chosen by `path_select` (measured cost, relay as an
 //! accelerator), the tailnet joins as a custom transport (`tailnet`), and
-//! direct sockets are pinned to the physical interface (`ifaces`).
+//! there is one direct socket on each physical interface, pinned to it
+//! (`ifaces`).
 
 mod faults;
 mod ifaces;
@@ -27,7 +28,7 @@ use noq_proto::MtuDiscoveryConfig;
 use path_select::KongPathSelector;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Once, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
@@ -48,8 +49,6 @@ const LINK_IDLE_TIMEOUT: Duration = Duration::from_secs(9);
 /// The close code that says another connection between the same two devices
 /// takes this one's place.
 const CLOSE_REPLACED: u32 = 1;
-
-static PIN_PHYSICAL: Once = Once::new();
 
 static TOKIO_RT: OnceLock<Result<Runtime, String>> = OnceLock::new();
 
@@ -463,9 +462,6 @@ impl Endpoint for NativeEndpoint {
         let has_alpn = !cfg.alpn.trim().is_empty();
         let memory_lookup = MemoryLookup::new();
         let ml_for_builder = memory_lookup.clone();
-        if cfg.pin_physical {
-            PIN_PHYSICAL.call_once(ifaces::install_physical_pinning);
-        }
         let tailnet = tailnet::Tailnet::new();
         let selector = Arc::new(KongPathSelector::default());
         let tailnet_for_builder = tailnet.clone();
@@ -497,6 +493,12 @@ impl Endpoint for NativeEndpoint {
             builder = builder
                 .add_custom_transport(Arc::new(tailnet_for_builder))
                 .path_selector(selector_for_builder);
+            // One direct socket on each physical interface, each pinned to
+            // it, so devices on every network this computer is on are
+            // reached directly and nothing enters a VPN or proxy TUN.
+            if cfg.pin_physical {
+                builder = builder.direct_interfaces(Arc::new(ifaces::PhysicalInterfaces));
+            }
 
             builder = builder.relay_mode(build_relay_mode(&custom_relays, cfg.disable_default_relays));
 
@@ -512,7 +514,7 @@ impl Endpoint for NativeEndpoint {
 
             // With a proxy's Fake-IP TUN active (198.18.0.0/15), port-53 DNS answers
             // with fake addresses, so relay names are resolved over DoH. Direct sockets
-            // are pinned to the physical interface by the socket hook either way.
+            // are pinned to the physical interfaces either way.
             let relays_enabled = !cfg.disable_default_relays || !custom_relays.is_empty();
             if relays_enabled && tun_bypass::fake_ip_tun_active() {
                 builder = builder.dns_resolver(build_bypass_fake_ip_dns_resolver());
@@ -688,8 +690,9 @@ impl Endpoint for NativeEndpoint {
     fn network_changed(&self) -> Result<(), Error> {
         let ep = self.get()?;
         let rt = tokio_rt()?;
-        // iroh rebinds its sockets on a major change; the socket hook pins the
-        // new sockets to whatever physical interface is current.
+        // iroh rebinds its sockets on a major change, listing the physical
+        // interfaces again: a socket opens on each new one and closes on
+        // each one gone.
         rt.spawn(async move {
             ep.network_change().await;
         });

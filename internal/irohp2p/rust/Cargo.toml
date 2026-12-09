@@ -18,6 +18,7 @@ noq-udp = { version = "1.5", default-features = false }
 socket2 = { version = "0.6", features = ["all"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "io-util", "net"] }
 hex = "0.4"
+ipnet = "2"
 url = "2"
 
 [target.'cfg(unix)'.dependencies]
@@ -27,8 +28,8 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 
 # iroh 1.5.0 with Kong's patches: path selection every second, tailnet and
-# proxy addresses never direct, and a socket hook for physical-interface
-# pinning. See third_party/iroh/KONG-PATCHES.md.
+# proxy addresses never direct, and one direct socket per physical
+# interface. See third_party/iroh/KONG-PATCHES.md.
 # noq-proto 1.5.0 with each path's raw RTT sample in its stats, for the path
 # selector. See third_party/noq-proto/KONG-PATCHES.md.
 [patch.crates-io]
