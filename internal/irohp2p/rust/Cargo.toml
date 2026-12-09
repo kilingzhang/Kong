@@ -5,7 +5,11 @@ edition = "2021"
 publish = false
 
 [lib]
-crate-type = ["cdylib", "staticlib"]
+crate-type = ["cdylib"]
+
+# The iPhone app runs this crate too, as a framework mygo builds with it.
+[package.metadata.mygo]
+ios = true
 
 [dependencies]
 bytes = "1"
