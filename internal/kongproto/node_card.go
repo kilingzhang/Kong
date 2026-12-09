@@ -156,7 +156,12 @@ type P2PChannelInfo struct {
 	EndpointID string `json:"endpoint_id,omitempty"`
 	// RelayURLs are the relays the device holds, its home relay first; a link
 	// opens a path through each.
-	RelayURLs   []string `json:"relay_urls,omitempty"`
+	RelayURLs []string `json:"relay_urls,omitempty"`
+	// RelayURL is the home relay alone, the only relay a device before 0.2.61
+	// reads. Normalized keeps it equal to the first of RelayURLs, and fills
+	// RelayURLs from it for a card from such a device. Delete it once no
+	// device before 0.2.61 is left.
+	RelayURL    string   `json:"relay_url,omitempty"`
 	DirectAddrs []string `json:"direct_addrs,omitempty"`
 }
 
@@ -201,7 +206,11 @@ func (c NodeCard) Normalized() NodeCard {
 	if !IsIrohEndpointID(out.Channels.P2P.EndpointID) {
 		out.Channels.P2P.EndpointID = ""
 	}
-	out.Channels.P2P.RelayURLs = UniqueTrimmedStrings(out.Channels.P2P.RelayURLs)
+	out.Channels.P2P.RelayURLs = UniqueTrimmedStrings(slices.Concat(out.Channels.P2P.RelayURLs, []string{out.Channels.P2P.RelayURL}))
+	out.Channels.P2P.RelayURL = ""
+	if len(out.Channels.P2P.RelayURLs) > 0 {
+		out.Channels.P2P.RelayURL = out.Channels.P2P.RelayURLs[0]
+	}
 	out.Channels.P2P.DirectAddrs = FilterPublishableIrohDirectAddrs(out.Channels.P2P.DirectAddrs)
 	out.Presence.State = NormalizeNodePresenceState(out.Presence.State)
 	out.Presence.Epoch = strings.TrimSpace(out.Presence.Epoch)
