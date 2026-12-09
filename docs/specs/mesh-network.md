@@ -1,6 +1,6 @@
 # Mesh Network: One Link per Device Pair
 
-- **Status**: Proposed. Replaces the current multi-route design in a single cutover. There is no bridging period and no compatibility mode.
+- **Status**: Active. Replaced the multi-route design in a single cutover (0.2.59), with no bridging period and no compatibility mode. Since 0.2.60 the iPhone runs the same Rust network crate as the computers.
 - **Domain**: Device identity and introduction, the device-to-device link, path selection, the request / subscription / media session protocol, admission control, restart and version handling, and network evidence across macOS, Windows, and iOS
 
 ## 0. Summary
