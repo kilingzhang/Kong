@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -65,6 +67,55 @@ func setFaults(t *testing.T, rules ...irohp2p.FaultRule) {
 	if err := f.Set(rules); err != nil {
 		t.Fatalf("set faults: %v", err)
 	}
+}
+
+// extraLANBlocked returns rules that block every LAN address of this
+// machine but the first, which leaves test devices one LAN road between
+// them, as on a machine on one network. Rules match in order: put these
+// before the others.
+func extraLANBlocked(d *testDevice) []irohp2p.FaultRule {
+	ips := lanIPs(d)
+	var rules []irohp2p.FaultRule
+	for _, ip := range ips[min(1, len(ips)):] {
+		rules = append(rules, irohp2p.FaultRule{Road: "direct", IP: ip, Blocked: true})
+	}
+	return rules
+}
+
+// lanIPs returns this machine's LAN addresses among a test device's direct
+// addresses, sorted.
+func lanIPs(d *testDevice) []string {
+	var ips []string
+	for _, addr := range d.info.DirectAddrs {
+		ap, err := netip.ParseAddrPort(addr)
+		if err == nil && ap.Addr().Is4() && ap.Addr().IsPrivate() && !slices.Contains(ips, ap.Addr().String()) {
+			ips = append(ips, ap.Addr().String())
+		}
+	}
+	slices.Sort(ips)
+	return ips
+}
+
+// waitOnLAN waits until the link is on this machine's LAN address, when it
+// has one: the LAN rule moves the link there once that path has answered
+// for a few seconds. The test devices dial each other at the loopback
+// address, which stands in for the router's public address.
+func waitOnLAN(t *testing.T, d *testDevice, l Link, within time.Duration) {
+	t.Helper()
+	ips := lanIPs(d)
+	if len(ips) == 0 {
+		return
+	}
+	start := time.Now()
+	for time.Since(start) < within {
+		if info, ok := LinkPath(l); ok {
+			if ap, err := netip.ParseAddrPort(info.SelectedAddr); err == nil && slices.Contains(ips, ap.Addr().String()) {
+				return
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("link not on the LAN (%v) after %v; paths: %s", ips, within, describePaths(l))
 }
 
 func newTestDevice(t *testing.T, opts ...func(*ManagerConfig)) *testDevice {
@@ -368,10 +419,16 @@ func TestLinkLossyDirectMovesToCleanRoadAndBack(t *testing.T) {
 	// about 150 ms, so the tailnet is the better road while it lasts; clean
 	// again, the direct road is more than 20% cheaper and wins it back once
 	// the minute that shows its losses has passed.
-	clean := []irohp2p.FaultRule{{Road: "direct", DelayMs: 25}, {Road: "tailnet", DelayMs: 40}}
+	a, b := newTestDevice(t), newTestDevice(t)
+	// One LAN road, as on a machine on one network. On a machine on two
+	// (wired and Wi-Fi) both test devices share both, every road here
+	// loses at once, and the link first tries the other LAN address, which
+	// looks clean on its probes alone: right for two separate networks, not
+	// the road this test measures.
+	oneLAN := extraLANBlocked(a)
+	clean := slices.Concat(oneLAN, []irohp2p.FaultRule{{Road: "direct", DelayMs: 25}, {Road: "tailnet", DelayMs: 40}})
 	setFaults(t, clean...)
 	t.Cleanup(func() { setFaults(t) })
-	a, b := newTestDevice(t), newTestDevice(t)
 	a.mgr.SetDevices([]Device{b.device(true, true)})
 	b.mgr.SetDevices([]Device{a.device(true, true)})
 	la := a.mgr.Link(b.info.EndpointID)
@@ -391,9 +448,13 @@ func TestLinkLossyDirectMovesToCleanRoadAndBack(t *testing.T) {
 		}
 	}()
 	waitPath(t, la, "direct", 30*time.Second)
+	// The loss starts once the link has settled on the LAN, so the move
+	// measured is the one off the lossy road, not the earlier one onto the
+	// LAN.
+	waitOnLAN(t, a, la, 30*time.Second)
 
 	// The direct road starts losing 13% of its packets.
-	setFaults(t, irohp2p.FaultRule{Road: "direct", DelayMs: 25, LossPermille: 130}, irohp2p.FaultRule{Road: "tailnet", DelayMs: 40})
+	setFaults(t, slices.Concat(oneLAN, []irohp2p.FaultRule{{Road: "direct", DelayMs: 25, LossPermille: 130}, {Road: "tailnet", DelayMs: 40}})...)
 	took := waitPath(t, la, "tailnet", 20*time.Second)
 	t.Logf("moved off the lossy direct road after %v", took)
 
