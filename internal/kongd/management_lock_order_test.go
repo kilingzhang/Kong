@@ -1,4 +1,4 @@
-//go:build !ios && !android
+//go:build !kong_core && !kong_no_tailscale && !ios && !android
 
 package kongd
 
