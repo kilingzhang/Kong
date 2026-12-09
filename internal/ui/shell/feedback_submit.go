@@ -35,6 +35,7 @@ func (ctl *Controller) buildFeedbackPayload() FeedbackReportPayload {
 	}
 	if f.IncludeCrashTrace && f.Capture.PendingCrash != nil {
 		p.CrashSignature = f.Capture.PendingCrash.Signature
+		p.CrashIncidentID = f.Capture.PendingCrash.IncidentID
 		p.CrashSource = f.Capture.PendingCrash.Source
 		p.CrashTrace = f.Capture.PendingCrash.Trace
 	}

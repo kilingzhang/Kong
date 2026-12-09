@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -196,6 +197,9 @@ func TestDetectPendingCrashReportParsesLargeIPSAndFiltersOlderVersion(t *testing
 	if foundA == nil {
 		t.Fatal("expected current-version 0.2.29 .ips crash to be detected")
 	}
+	if foundA.IncidentID != "11111111-2222-3333-4444-555555555555" {
+		t.Fatalf("expected incident ID from .ips header, got %q", foundA.IncidentID)
+	}
 	for _, want := range []string{
 		"=== macOS Crash Report (.ips) ===",
 		"App: Kong 0.2.29",
@@ -253,6 +257,51 @@ func TestDetectPendingCrashReportFiltersOlderIPSAcrossReadCap(t *testing.T) {
 	}
 }
 
+func TestDetectPendingCrashReportKeepsVerifiedIPSBeyondReadCap(t *testing.T) {
+	tmp := t.TempDir()
+	crashDir := filepath.Join(tmp, "DiagnosticReports")
+	if err := os.MkdirAll(crashDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hugePad := strings.Repeat("A", int(maxIPSReadBytes)+1)
+	raw := makeSyntheticIPSReport(
+		"0.2.61",
+		"app.kong",
+		"SIGABRT",
+		"/Applications/Kong.app/Contents/MacOS/Kong",
+		hugePad,
+	)
+	if len(raw) <= maxIPSReadBytes {
+		t.Fatalf("expected synthetic .ips to exceed %d-byte read cap, got %d", maxIPSReadBytes, len(raw))
+	}
+	if err := os.WriteFile(filepath.Join(crashDir, "Kong-2026-12-09-145002.ips"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	found := detectPendingCrashReport(DetectCrashOpts{
+		CrashDir: crashDir, Home: "/Users/alice", CurrentAppVersion: "0.2.61", Now: time.Now(),
+	})
+	if found == nil {
+		t.Fatal("expected a verified Kong .ips crash beyond the read cap to be detected")
+	}
+	if found.IncidentID != "11111111-2222-3333-4444-555555555555" {
+		t.Fatalf("expected incident ID from truncated report, got %q", found.IncidentID)
+	}
+	if found.Signature == "" {
+		t.Fatal("expected a signature for the incomplete report")
+	}
+	for _, want := range []string{
+		"=== macOS Crash Report (.ips, incomplete) ===",
+		"Process: Kong",
+		"Incident: 11111111-2222-3333-4444-555555555555",
+		"read limit",
+	} {
+		if !strings.Contains(found.Trace, want) {
+			t.Fatalf("expected incomplete .ips summary to contain %q, got:\n%s", want, found.Trace)
+		}
+	}
+}
+
 func TestDetectPendingCrashReportIgnoresNonKongProcessIPS(t *testing.T) {
 	tmp := t.TempDir()
 	crashDir := filepath.Join(tmp, "DiagnosticReports")
@@ -280,6 +329,32 @@ func TestDetectPendingCrashReportIgnoresNonKongProcessIPS(t *testing.T) {
 		CrashDir: crashDir, Home: "/Users/alice", CurrentAppVersion: "0.2.61", Now: time.Now(),
 	}); found != nil {
 		t.Fatalf("expected non-Kong .ips with a Kong-like filename to be ignored, got %+v", found)
+	}
+
+	// Even with the real bundle ID, a different process name or executable
+	// path is not the Kong app.
+	for name, spoof := range map[string][]byte{
+		"Kong-2026-12-06-050308.ips": makeSyntheticIPSReportFor(
+			"Kong", "0.2.61", "app.kong", "SIGABRT",
+			"/Applications/Kong.app/Contents/MacOS/KongHelper", "",
+		),
+		"Kong-2026-12-06-050309.ips": makeSyntheticIPSReportFor(
+			"KongHelper", "0.2.61", "app.kong", "SIGABRT",
+			"/Applications/Kong.app/Contents/MacOS/Kong", "",
+		),
+		"Kong-2026-12-06-050310.ips": makeSyntheticIPSReportFor(
+			"Kong", "0.2.61", "app.kong", "SIGABRT",
+			"/Applications/KongHelper.app/Contents/MacOS/Kong", "",
+		),
+	} {
+		if err := os.WriteFile(filepath.Join(crashDir, name), spoof, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if found := detectPendingCrashReport(DetectCrashOpts{
+			CrashDir: crashDir, Home: "/Users/alice", CurrentAppVersion: "0.2.61", Now: time.Now(),
+		}); found != nil {
+			t.Fatalf("expected spoofed process identity in %s to be ignored, got %+v", name, found)
+		}
 	}
 }
 
@@ -335,6 +410,28 @@ func TestFeedbackPastedImageAndErrorText(t *testing.T) {
 	ctl.Feedback.ErrDetail = "HTTP 502"
 	if got := ctl.feedbackErrorText(ctl.host.Messages(nil)); !strings.Contains(got, "HTTP 502") {
 		t.Fatalf("unexpected error text: %q", got)
+	}
+}
+
+func TestBuildFeedbackPayloadCarriesCrashIncidentID(t *testing.T) {
+	ctl := New(newFakeHost())
+	ctl.Feedback.IncludeCrashTrace = true
+	ctl.Feedback.Capture.PendingCrash = &PendingCrashReport{
+		IncidentID: "11111111-2222-3333-4444-555555555555",
+		Signature:  "a1b2c3d4e5f6",
+		Source:     "Kong-2026-12-09-145002.ips",
+		Trace:      "panic: nil pointer dereference",
+	}
+	payload := ctl.buildFeedbackPayload()
+	if payload.CrashIncidentID != "11111111-2222-3333-4444-555555555555" {
+		t.Fatalf("unexpected crash incident ID: %q", payload.CrashIncidentID)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"crash_incident_id":"11111111-2222-3333-4444-555555555555"`) {
+		t.Fatalf("expected crash_incident_id in JSON payload, got %s", raw)
 	}
 }
 
