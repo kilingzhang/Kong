@@ -133,7 +133,7 @@ func (c *Client) datagramHub() *meshconn.DatagramHub {
 	return meshconn.LinkDatagrams(l)
 }
 
-// ResolvedTransport names the path the client's traffic takes now: "direct",
+// ResolvedTransport names the path the client's traffic takes now: "lan", "direct",
 // "tailnet" or "relay" on a device link, "ssh", or "" for a local or plain
 // connection.
 func (c *Client) ResolvedTransport() string {

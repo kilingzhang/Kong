@@ -439,3 +439,23 @@ func TestKeepNewGlare(t *testing.T) {
 		t.Fatal("a redial from the same side was refused")
 	}
 }
+
+func TestPathClassNamesHomeNetworkApartFromInternet(t *testing.T) {
+	for _, c := range []struct{ kind, addr, want string }{
+		{"direct", "192.168.1.40:7633", "lan"},
+		{"direct", "10.0.0.2:4000", "lan"},
+		{"direct", "[fe80::1]:4000", "lan"},
+		{"direct", "[fd00::2]:4000", "lan"},
+		{"direct", "127.0.0.1:4000", "lan"},
+		{"direct", "[::ffff:192.168.1.40]:7633", "lan"},
+		{"direct", "203.0.113.67:59388", "direct"},
+		{"direct", "[2001:db8::1]:4000", "direct"},
+		{"direct", "not-an-address", "direct"},
+		{"tailnet", "100.101.2.3:7843", "tailnet"},
+		{"relay", "https://relay.example/", "relay"},
+	} {
+		if got := PathClass(c.kind, c.addr); got != c.want {
+			t.Errorf("PathClass(%q, %q) = %q, want %q", c.kind, c.addr, got, c.want)
+		}
+	}
+}

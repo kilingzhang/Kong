@@ -75,7 +75,7 @@ func TestCollectMeshLinksStatsReportsOneLinkPerDevice(t *testing.T) {
 			last = out
 			if len(out.Peers) == 1 {
 				p := out.Peers[0]
-				if p.ID == "host:node-b" && p.Online && p.Link.Connected && p.Link.PathKind == "direct" &&
+				if p.ID == "host:node-b" && p.Online && p.Link.Connected && p.Link.PathKind == "lan" &&
 					p.Link.TxBytes > 0 && p.Link.RxBytes > 0 {
 					break
 				}
@@ -83,8 +83,8 @@ func TestCollectMeshLinksStatsReportsOneLinkPerDevice(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if len(last.Peers) != 1 || last.Peers[0].ID != "host:node-b" || !last.Peers[0].Link.Connected || last.Peers[0].Link.PathKind != "direct" {
-		t.Fatalf("mesh.links.stats = %+v, want B once on a direct link", last)
+	if len(last.Peers) != 1 || last.Peers[0].ID != "host:node-b" || !last.Peers[0].Link.Connected || last.Peers[0].Link.PathKind != "lan" {
+		t.Fatalf("mesh.links.stats = %+v, want B once on a LAN link", last)
 	}
 	if last.IngressHostID != srvA.hostID {
 		t.Fatalf("ingress = %q, want A (%q)", last.IngressHostID, srvA.hostID)

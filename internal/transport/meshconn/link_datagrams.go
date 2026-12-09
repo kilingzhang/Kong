@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -253,14 +254,47 @@ func WaitLinkUp(ctx context.Context, l Link) error {
 }
 
 // LinkPath reports the path a link's traffic takes now, for links that have
-// paths.
+// paths. Its kinds, and those of its Paths, are named as PathClass names
+// them.
 func LinkPath(l Link) (irohp2p.ConnInfo, bool) {
-	if p, ok := l.(interface {
+	p, ok := l.(interface {
 		livePath() (irohp2p.ConnInfo, bool)
-	}); ok {
-		return p.livePath()
+	})
+	if !ok {
+		return irohp2p.ConnInfo{}, false
 	}
-	return irohp2p.ConnInfo{}, false
+	info, ok := p.livePath()
+	if !ok {
+		return info, false
+	}
+	info.PathKind = PathClass(info.PathKind, info.SelectedAddr)
+	if len(info.Paths) > 0 {
+		paths := make([]irohp2p.PathInfo, len(info.Paths))
+		for i, pi := range info.Paths {
+			pi.Kind = PathClass(pi.Kind, pi.Addr)
+			paths[i] = pi
+		}
+		info.Paths = paths
+	}
+	return info, true
+}
+
+// PathClass names a path the way devices show and record it: "lan" for a
+// direct path to a private, link-local or loopback address, so a home
+// network reads apart from the internet, otherwise its kind ("direct",
+// "tailnet" or "relay").
+func PathClass(kind, addr string) string {
+	if kind != "direct" {
+		return kind
+	}
+	ap, err := netip.ParseAddrPort(addr)
+	if err != nil {
+		return kind
+	}
+	if ip := ap.Addr().Unmap(); ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLoopback() {
+		return "lan"
+	}
+	return kind
 }
 
 // LinkUpSince reports when a link that is up came up, or zero.

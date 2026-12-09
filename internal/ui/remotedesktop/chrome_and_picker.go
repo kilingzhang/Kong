@@ -143,7 +143,8 @@ func (r *Controller) remoteDesktopTransportKindFor(st *remoteDesktopState) strin
 }
 
 // remoteDesktopLinkPath is the path of the device link to the computer the
-// session shows: "direct", "tailnet" or "relay", or "" while it is not known.
+// session shows: "lan", "direct", "tailnet" or "relay", or "" while it is not
+// known.
 func (r *Controller) remoteDesktopLinkPath(st *remoteDesktopState) string {
 	if st == nil {
 		return ""
@@ -193,6 +194,8 @@ func (r *Controller) remoteDesktopHUDTransportLabel() string {
 		return "Apple RFB"
 	case "link":
 		switch r.remoteDesktopLinkPath(st) {
+		case "lan":
+			return "QUIC LAN"
 		case "direct":
 			return "QUIC P2P"
 		case "tailnet":

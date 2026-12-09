@@ -99,7 +99,7 @@ type LinkEvent struct {
 	// has to ask the manager back.
 	State        LinkState
 	Reason       string
-	Path         string // "direct", "tailnet", "relay"
+	Path         string // "lan", "direct", "tailnet", "relay" (see PathClass)
 	Addr         string
 	RTTMs        int64
 	LossPermille int64
@@ -722,7 +722,7 @@ func (l *peerLink) status() LinkStatus {
 		Registered: l.registered,
 		State:      l.state,
 		Since:      l.since,
-		Path:       l.path.PathKind,
+		Path:       PathClass(l.path.PathKind, l.path.SelectedAddr),
 		Addr:       l.path.SelectedAddr,
 		RTTMs:      l.path.RTTMs,
 		Paths:      append([]irohp2p.PathInfo(nil), l.path.Paths...),

@@ -23,7 +23,7 @@ type MeshNodeSummary struct {
 	// LinkState is the state of the link to the node: "up", "connecting",
 	// "restarting", "update_required" or "down".
 	LinkState string `json:"link_state,omitempty"`
-	// LinkPath is the path the link's traffic takes: "direct", "tailnet",
+	// LinkPath is the path the link's traffic takes: "lan", "direct", "tailnet",
 	// "relay", or "ssh" for a server reached by plain SSH.
 	LinkPath             string                              `json:"link_path,omitempty"`
 	LinkLossPermille     int64                               `json:"link_loss_permille,omitempty"`
@@ -109,7 +109,7 @@ type MeshLinkStats struct {
 
 // MeshPathStats is one path of a link.
 type MeshPathStats struct {
-	Kind         string `json:"kind"` // "direct", "tailnet" or "relay"
+	Kind         string `json:"kind"` // "lan", "direct", "tailnet" or "relay"
 	Addr         string `json:"addr"` // remote address, or the relay's host
 	RTTMs        int64  `json:"rtt_ms,omitempty"`
 	LossPermille int64  `json:"loss_permille,omitempty"`

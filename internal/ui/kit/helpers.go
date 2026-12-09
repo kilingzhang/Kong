@@ -32,12 +32,14 @@ const (
 )
 
 // TransportBadgeText names the path a connection runs on: a device link's
-// path ("direct", "tailnet", "relay"), "ssh", or "local". An unknown or empty
-// kind has no name.
+// path ("lan", "direct", "tailnet", "relay"), "ssh", or "local". An unknown
+// or empty kind has no name.
 func TransportBadgeText(tx locales.Messages, kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "lan":
+		return tx.RemoteTransportLANDirect()
 	case "direct":
-		return tx.RemoteTransportDirect()
+		return tx.RemoteTransportInternetDirect()
 	case "tailnet":
 		return "Tailscale"
 	case "relay":
@@ -96,7 +98,7 @@ func LinkStateText(tx locales.Messages, state string) string {
 // an SSH or local connection.
 func IsLinkPath(kind string) bool {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "direct", "tailnet", "relay":
+	case "lan", "direct", "tailnet", "relay":
 		return true
 	default:
 		return false

@@ -35,7 +35,7 @@ type ServerConnState struct {
 	AuthErr    string
 	// LinkState is the state of the link to the computer ("up",
 	// "connecting", "restarting", "update_required", "down"); LinkPath is
-	// the path its traffic takes ("direct", "tailnet", "relay", "ssh", or
+	// the path its traffic takes ("lan", "direct", "tailnet", "relay", "ssh", or
 	// "local" for this machine's own server) and LinkLossPermille the loss
 	// on it.
 	LinkState            string

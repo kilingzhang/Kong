@@ -187,7 +187,7 @@ type MeshLinkStatus struct {
 	DeviceKey string `json:"device_key"`
 	// State is "connecting", "up", "restarting", "update_required" or "down".
 	State string `json:"state"`
-	// Path is "direct", "tailnet" or "relay" while the link is up.
+	// Path is "lan", "direct", "tailnet" or "relay" while the link is up.
 	Path         string `json:"path,omitempty"`
 	RTTMs        int64  `json:"rtt_ms,omitempty"`
 	LossPermille int64  `json:"loss_permille,omitempty"`

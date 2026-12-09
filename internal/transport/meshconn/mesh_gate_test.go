@@ -327,7 +327,7 @@ func TestLinkMovesToTheLANPath(t *testing.T) {
 	waitOneConnection(t, la, b.mgr.Link(a.info.EndpointID), 5*time.Second)
 	onLAN := func() bool {
 		info, ok := LinkPath(la)
-		return ok && info.PathKind == "direct" && strings.HasPrefix(info.SelectedAddr, lanIP+":")
+		return ok && info.PathKind == "lan" && strings.HasPrefix(info.SelectedAddr, lanIP+":")
 	}
 	if onLAN() {
 		t.Fatalf("link on the LAN before it knew the address: %s", describePaths(la))

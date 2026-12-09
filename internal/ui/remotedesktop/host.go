@@ -21,7 +21,7 @@ type QuickInput struct {
 
 // HostConnInfo summarizes control-plane transport state for one remote host.
 type HostConnInfo struct {
-	// LinkPath is the path the link to the computer takes: "direct",
+	// LinkPath is the path the link to the computer takes: "lan", "direct",
 	// "tailnet", "relay", or "ssh".
 	LinkPath   string
 	Connected  bool

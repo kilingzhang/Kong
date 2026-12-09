@@ -29,7 +29,7 @@ type RequestRecord struct {
 	// Outcome is "ok" for a slow request that succeeded, otherwise the
 	// error code.
 	Outcome string
-	// Path is the path the link took when the request ended: "direct",
+	// Path is the path the link took when the request ended: "lan", "direct",
 	// "tailnet", "relay", "ssh" or "local".
 	Path string
 }

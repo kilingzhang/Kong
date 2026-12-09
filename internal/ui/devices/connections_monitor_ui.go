@@ -220,8 +220,6 @@ func (d *Controller) renderConnIngressCard(c *ui.Context, p kit.Palette, tx loca
 		d.renderConnLinkRow(c, p, tx, ing, rate)
 		renderConnCardTrafficFooter(c, p, tx, connTrafficFooterSpec{
 			Pts:       pts,
-			TxBps:     rate.TxBps,
-			RxBps:     rate.RxBps,
 			TotalTx:   ing.TxBytes,
 			TotalRx:   ing.RxBytes,
 			TechItems: connLinkTechItems(tx, ing),
@@ -246,13 +244,7 @@ func (d *Controller) renderConnPeerCard(c *ui.Context, p kit.Palette, tx locales
 		peerTx += ml.TxBytes
 		peerRx += ml.RxBytes
 	}
-	totalRate := d.ConnMonitor.Rates.Latest(peerTotalRateKey(peer.ID))
 	pts := d.ConnMonitor.Rates.History(peerTotalRateKey(peer.ID))
-	if totalRate.At.IsZero() {
-		for _, ml := range media {
-			totalRate.RxBps += ml.BitrateBps
-		}
-	}
 
 	ui.Column(c.Key("conn-peer-card-"+peer.ID)).FillWidth().Padding(11, 13).Radius(10).
 		Background(cardColor).Border(1, borderColor).Gap(8).Children(func() {
@@ -282,8 +274,6 @@ func (d *Controller) renderConnPeerCard(c *ui.Context, p kit.Palette, tx locales
 
 		renderConnCardTrafficFooter(c, p, tx, connTrafficFooterSpec{
 			Pts:       pts,
-			TxBps:     totalRate.TxBps,
-			RxBps:     totalRate.RxBps,
 			TotalTx:   peerTx,
 			TotalRx:   peerRx,
 			TechItems: connLinkTechItems(tx, link),
@@ -352,8 +342,6 @@ func (d *Controller) renderConnOrphanMediaCard(c *ui.Context, p kit.Palette, tx 
 		d.renderConnMediaRow(c, p, tx, ml, mRate)
 		renderConnCardTrafficFooter(c, p, tx, connTrafficFooterSpec{
 			Pts:     pts,
-			TxBps:   mRate.TxBps,
-			RxBps:   mRate.RxBps,
 			TotalTx: ml.TxBytes,
 			TotalRx: ml.RxBytes,
 		})
@@ -421,32 +409,30 @@ func (d *Controller) renderConnMediaRow(c *ui.Context, p kit.Palette, tx locales
 
 type connTrafficFooterSpec struct {
 	Pts       []ConnRatePoint
-	TxBps     float64
-	RxBps     float64
 	TotalTx   uint64
 	TotalRx   uint64
 	TechItems []string
 }
 
+// renderConnCardTrafficFooter draws a card's speed history, then its
+// technical details and total traffic on one line. The live speed is on the
+// rows above it and is not repeated here.
 func renderConnCardTrafficFooter(c *ui.Context, p kit.Palette, tx locales.Messages, spec connTrafficFooterSpec) {
 	ui.Column(c).FillWidth().Gap(6).Padding(4, 0, 0, 0).Children(func() {
 		renderConnSparkline(c, p, spec.Pts)
-		ui.Row(c).FillWidth().Height(15).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(12).Children(func() {
-			speedStr := fmt.Sprintf("↑ %s  ↓ %s", kit.FormatBytesRate(spec.TxBps), kit.FormatBytesRate(spec.RxBps))
-			ui.Text(c, speedStr).FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(p.Text).
-				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		// The line keeps a fixed height and clips its details instead of
+		// wrapping them: they appear and disappear as packet counters change,
+		// and a wrap would change the card height and shift every card below.
+		ui.Row(c).FillWidth().Height(21).AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).GapX(6).ClipX().Children(func() {
+				for _, item := range spec.TechItems {
+					ui.Box(c).Padding(2, 7).Radius(4).Background(p.Text.Alpha(.045)).Shrink(0).Children(func() {
+						ui.Text(c, item).FontSize(10.5).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+					})
+				}
+			})
 			totStr := fmt.Sprintf("%s ↑%s ↓%s", tx.ConnMonitorTotalPrefix(), kit.FormatBytesIEC(spec.TotalTx), kit.FormatBytesIEC(spec.TotalRx))
 			ui.Text(c, totStr).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).Shrink(0).SingleLine()
-		})
-		// Reserve one fixed-height line for technical metadata. Items appear
-		// and disappear as packet counters change; wrapping them used to
-		// change the card height and shift every card below it.
-		ui.Row(c).FillWidth().Height(21).AlignItems(ui.Center).GapX(6).ClipX().Children(func() {
-			for _, item := range spec.TechItems {
-				ui.Box(c).Padding(2, 7).Radius(4).Background(p.Text.Alpha(.045)).Shrink(0).Children(func() {
-					ui.Text(c, item).FontSize(10.5).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
-				})
-			}
 		})
 	})
 }
@@ -519,7 +505,7 @@ func (d *Controller) computeConnMonitorAggregate(tx locales.Messages) connMonito
 	return agg
 }
 
-// connLinkBadge names the path a link runs on ("direct", "tailnet",
+// connLinkBadge names the path a link runs on ("lan", "direct", "tailnet",
 // "relay"), or its transport for an SSH or local connection, and reports
 // whether it goes through a relay server.
 func connLinkBadge(tx locales.Messages, link kongrpc.MeshLinkStats) (string, bool) {

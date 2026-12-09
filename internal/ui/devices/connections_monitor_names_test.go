@@ -139,8 +139,8 @@ func TestConnLinkBadgePrefersDirectPathOverStandbyRelay(t *testing.T) {
 	if relay {
 		t.Fatalf("direct path was marked as relay: %q", label)
 	}
-	if label != tx.RemoteTransportDirect() {
-		t.Fatalf("badge = %q, want %q", label, tx.RemoteTransportDirect())
+	if label != tx.RemoteTransportInternetDirect() {
+		t.Fatalf("badge = %q, want %q", label, tx.RemoteTransportInternetDirect())
 	}
 	if label, relay := connLinkBadge(tx, kongrpc.MeshLinkStats{Connected: true, Transport: "quic", PathKind: "relay"}); !relay || label != tx.RemoteTransportRelay() {
 		t.Fatalf("relay path badge = %q relay=%v", label, relay)

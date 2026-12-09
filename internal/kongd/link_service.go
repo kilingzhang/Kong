@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -688,27 +687,10 @@ func (s *Server) authorizeLinkRequest(r *http.Request) (kongproto.Principal, err
 	}
 	p.RemoteAddr = "p2p://" + lc.Link.Peer()
 	if info, ok := meshconn.LinkPath(lc.Link); ok {
-		p.Path = linkPathClass(info)
+		p.Path = info.PathKind
 		p.Display = p.Path
 	}
 	return p, nil
-}
-
-// linkPathClass names the path a request arrived on: "lan" for a direct path
-// to a private address, otherwise "direct", "tailnet" or "relay".
-func linkPathClass(info irohp2p.ConnInfo) string {
-	if info.PathKind != "direct" {
-		return info.PathKind
-	}
-	ap, err := netip.ParseAddrPort(info.SelectedAddr)
-	if err != nil {
-		return "direct"
-	}
-	ip := ap.Addr().Unmap()
-	if ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLoopback() {
-		return "lan"
-	}
-	return "direct"
 }
 
 // applyIrohEndpointInfo publishes the endpoint's key and observed addresses

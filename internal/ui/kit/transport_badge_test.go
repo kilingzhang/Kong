@@ -9,7 +9,8 @@ import (
 func TestTransportBadgeTextNamesLinkPaths(t *testing.T) {
 	tx := locales.In("en")
 	for kind, want := range map[string]string{
-		"direct":  tx.RemoteTransportDirect(),
+		"lan":     tx.RemoteTransportLANDirect(),
+		"direct":  tx.RemoteTransportInternetDirect(),
 		"tailnet": "Tailscale",
 		"relay":   tx.RemoteTransportRelay(),
 		"ssh":     "SSH",
@@ -34,7 +35,8 @@ func TestLinkSummaryText(t *testing.T) {
 	}{
 		{"tailnet", 45, 0, "Tailscale · 45 ms"},
 		{"relay", 180, 13, tx.RemoteTransportRelay() + " · 180 ms · " + tx.ConnMonitorLossFmt("1.3")},
-		{"direct", 0, 0, tx.RemoteTransportDirect()},
+		{"direct", 0, 0, tx.RemoteTransportInternetDirect()},
+		{"lan", 3, 0, tx.RemoteTransportLANDirect() + " · 3 ms"},
 		{"", 12, 0, "12 ms"},
 	}
 	for _, c := range cases {

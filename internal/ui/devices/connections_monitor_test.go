@@ -68,7 +68,7 @@ func TestConnectionsMonitorOpenCloseLifecycle(t *testing.T) {
 				Label:  "Mac Studio",
 				Online: true,
 				Link: kongrpc.MeshLinkStats{
-					Connected: true, Transport: "quic", PathKind: "direct", RemoteAddr: "192.168.1.40:7633", TxBytes: 2048, RxBytes: 4096,
+					Connected: true, Transport: "quic", PathKind: "lan", RemoteAddr: "192.168.1.40:7633", TxBytes: 2048, RxBytes: 4096,
 				},
 			}}
 		}
@@ -185,7 +185,7 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 			HostID:        "host-studio",
 			Label:         "Mac Studio M4",
 			TransportKind: "p2p",
-			PathKind:      "direct",
+			PathKind:      "lan",
 			RTTMs:         18,
 			BitrateBps:    4_200_000,
 			TxBytes:       128 * 1024,
@@ -213,7 +213,7 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 					Link: kongrpc.MeshLinkStats{
 						Connected:     true,
 						Transport:     "quic",
-						PathKind:      "direct",
+						PathKind:      "lan",
 						RemoteAddr:    "192.168.1.40:7633",
 						RTTMs:         4,
 						TxBytes:       3_400_000,
@@ -333,7 +333,9 @@ func TestConnectionsMonitorDialogRenderLightAndDark(t *testing.T) {
 				"MTU 1452",
 				tx.ConnMonitorLossFmt("0.6"),
 				tx.ConnMonitorStandbyRelayFmt("aps1-1.relay.n0.iroh.link"),
-				tx.RemoteTransportDirect(),
+				tx.RemoteTransportInternetDirect(),
+				tx.RemoteTransportLANDirect(),
+				"192.168.1.40:7633",
 				"Tailscale",
 				"100.101.2.3:7843",
 				tx.RemoteTransportRelay(),

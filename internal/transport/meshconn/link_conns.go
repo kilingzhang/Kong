@@ -62,7 +62,7 @@ func (l *peerLink) adopt(qc *quicConn) {
 	info, _ := qc.conn.Info()
 	l.m.emit(LinkEvent{
 		Peer: l.key, Event: "up", State: LinkUp, Reason: "dialed by " + shortKey(qc.initiator),
-		Path: info.PathKind, Addr: info.SelectedAddr, RTTMs: info.RTTMs,
+		Path: PathClass(info.PathKind, info.SelectedAddr), Addr: info.SelectedAddr, RTTMs: info.RTTMs,
 		PeerBuild: qc.peer.Build, PeerKind: qc.peer.Kind,
 	})
 	go l.acceptLoop(qc)

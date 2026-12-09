@@ -22874,14 +22874,24 @@ func (msgs Messages) RemoteStatusWaitingKeychain() string {
 	return Catalog.Format(msgs.locale, "remoteStatusWaitingKeychain", nil)
 }
 
-// RemoteTransportDirect says "Direct"
+// RemoteTransportLANDirect says "LAN Direct"
 // in the language the app shows.
-func RemoteTransportDirect() string { return In(i18n.Locale()).RemoteTransportDirect() }
+func RemoteTransportLANDirect() string { return In(i18n.Locale()).RemoteTransportLANDirect() }
 
-// RemoteTransportDirect says "Direct"
+// RemoteTransportLANDirect says "LAN Direct"
 // in the language of msgs.
-func (msgs Messages) RemoteTransportDirect() string {
-	return Catalog.Format(msgs.locale, "remoteTransportDirect", nil)
+func (msgs Messages) RemoteTransportLANDirect() string {
+	return Catalog.Format(msgs.locale, "remoteTransportLANDirect", nil)
+}
+
+// RemoteTransportInternetDirect says "Internet Direct"
+// in the language the app shows.
+func RemoteTransportInternetDirect() string { return In(i18n.Locale()).RemoteTransportInternetDirect() }
+
+// RemoteTransportInternetDirect says "Internet Direct"
+// in the language of msgs.
+func (msgs Messages) RemoteTransportInternetDirect() string {
+	return Catalog.Format(msgs.locale, "remoteTransportInternetDirect", nil)
 }
 
 // RemoteTransportRelay says "Relay"

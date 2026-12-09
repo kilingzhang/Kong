@@ -91,7 +91,7 @@ type RemoteConnInfo struct {
 	AuthErr     string
 	// LinkState is the state of the link to the computer ("up",
 	// "connecting", "restarting", "update_required", "down"); LinkPath is
-	// the path its traffic takes ("direct", "tailnet", "relay", "ssh", or
+	// the path its traffic takes ("lan", "direct", "tailnet", "relay", "ssh", or
 	// "local"); LinkLossPermille is the loss on it.
 	LinkState            string
 	LinkPath             string

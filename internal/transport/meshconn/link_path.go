@@ -46,7 +46,7 @@ func (l *peerLink) watchPath(qc *quicConn) {
 		}
 		l.mu.Unlock()
 		if event != "" {
-			l.m.emit(LinkEvent{Peer: l.key, Event: event, State: LinkUp, Reason: reason, Path: info.PathKind, Addr: info.SelectedAddr, RTTMs: info.RTTMs, LossPermille: loss})
+			l.m.emit(LinkEvent{Peer: l.key, Event: event, State: LinkUp, Reason: reason, Path: PathClass(info.PathKind, info.SelectedAddr), Addr: info.SelectedAddr, RTTMs: info.RTTMs, LossPermille: loss})
 		}
 	}
 }
