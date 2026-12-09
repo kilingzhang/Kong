@@ -13,12 +13,12 @@ ios = true
 
 [dependencies]
 bytes = "1"
-iroh = { version = "1.5", features = ["unstable-custom-transports", "unstable-net-report"] }
-iroh-base = "1.5"
+iroh = { version = "1.6", features = ["unstable-custom-transports", "unstable-net-report"] }
+iroh-base = "1.6"
 n0-watcher = "1"
 netwatch = "0.20"
-noq-proto = "1.5"
-noq-udp = { version = "1.5", default-features = false }
+noq-proto = "1.6"
+noq-udp = { version = "1.6", default-features = false }
 socket2 = { version = "0.6", features = ["all"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "io-util", "net"] }
 hex = "0.4"
@@ -31,9 +31,9 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 
-# iroh and noq-proto 1.5.0 with Kong's patches, from Kong's own forks
+# iroh and noq-proto 1.6.0 with Kong's patches, from Kong's own forks
 # (github.com/kilingzhang/iroh and github.com/kilingzhang/noq, branch
-# kong-1.5). Each commit pinned here is tagged kong-1.5.N in its fork, whose
+# kong-1.6). Each commit pinned here is tagged kong-1.6.N in its fork, whose
 # KONG-PATCHES.md lists the patches and how to change or upgrade them. Push
 # a fork before pinning its commit here. For local edits, see
 # docs/specs/mesh-network.md.
@@ -41,11 +41,11 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Network
 # commit, so the build holds one copy of each, not one from crates.io and one
 # from the fork.
 [patch.crates-io]
-iroh = { git = "https://github.com/kilingzhang/iroh", rev = "1ab15a27d7167d0a474c917a1ac2ab2997258f2c" } # kong-1.5.2
-iroh-base = { git = "https://github.com/kilingzhang/iroh", rev = "1ab15a27d7167d0a474c917a1ac2ab2997258f2c" } # kong-1.5.2
-iroh-dns = { git = "https://github.com/kilingzhang/iroh", rev = "1ab15a27d7167d0a474c917a1ac2ab2997258f2c" } # kong-1.5.2
-iroh-relay = { git = "https://github.com/kilingzhang/iroh", rev = "1ab15a27d7167d0a474c917a1ac2ab2997258f2c" } # kong-1.5.2
-noq-proto = { git = "https://github.com/kilingzhang/noq", rev = "64192a5a0b6eff2f383da0ca61c4d310904853cc" } # kong-1.5.1
+iroh = { git = "https://github.com/kilingzhang/iroh", rev = "b4c278e683aa4b2782cbfeab11d2f6820ccce3c0" } # kong-1.6.1
+iroh-base = { git = "https://github.com/kilingzhang/iroh", rev = "b4c278e683aa4b2782cbfeab11d2f6820ccce3c0" } # kong-1.6.1
+iroh-dns = { git = "https://github.com/kilingzhang/iroh", rev = "b4c278e683aa4b2782cbfeab11d2f6820ccce3c0" } # kong-1.6.1
+iroh-relay = { git = "https://github.com/kilingzhang/iroh", rev = "b4c278e683aa4b2782cbfeab11d2f6820ccce3c0" } # kong-1.6.1
+noq-proto = { git = "https://github.com/kilingzhang/noq", rev = "533986b49ccd0d8f61e2cdd5567eb4c520b58fd3" } # kong-1.6.1
 
 # macOS ld_prime + strip=debuginfo strips proc-macro metadata when MACOSX_DEPLOYMENT_TARGET != 11.0.
 [profile.release]
