@@ -407,9 +407,7 @@ func (s *Service) loadOlderMultiEngineTurns(ctx context.Context, sess agentproto
 			stripConversationContextFromTurns(combined, sess)
 			CompactHistoricalTurnTraces(combined)
 			total := len(combined)
-			if total > olderTurnsTargetTurns {
-				combined = combined[total-olderTurnsTargetTurns:]
-			}
+			combined = combined[pageStart(combined, olderTurnsTargetTurns):]
 			return agentproto.OlderTurnsResult{
 				Turns:   combined,
 				HasMore: len(combined) < total,
@@ -423,7 +421,7 @@ func (s *Service) loadOlderMultiEngineTurns(ctx context.Context, sess agentproto
 		return agentproto.OlderTurnsResult{}, nil
 	}
 	olderAll := allTurns[:idx]
-	start := max(0, len(olderAll)-olderTurnsTargetTurns)
+	start := pageStart(olderAll, olderTurnsTargetTurns)
 	slice := make([]agentproto.HydrateTurn, len(olderAll[start:]))
 	for i, t := range olderAll[start:] {
 		slice[i] = cloneHydrateTurn(t)
