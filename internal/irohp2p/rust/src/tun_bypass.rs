@@ -2,7 +2,7 @@
 //! direct paths, when relay names must be resolved over DoH, and the MTU of
 //! the physical interface.
 //!
-//! Direct sockets are pinned to the physical interface by `ifaces`, and the
+//! Direct sockets are pinned to the physical interfaces by `ifaces`, and the
 //! patched iroh never offers tailnet or proxy addresses as candidates. This
 //! module covers what is published to peers and what QUIC is told about MTU.
 
@@ -25,11 +25,11 @@ pub(crate) fn filter_direct_addrs_with_ifaces(addrs: &[SocketAddr], list: &[Ifac
     let mut physical: HashSet<IpAddr> = HashSet::new();
     let mut virt: HashSet<IpAddr> = HashSet::new();
     for i in list {
-        for ip in &i.ips {
+        for net in &i.nets {
             if i.physical {
-                physical.insert(*ip);
+                physical.insert(net.addr());
             } else {
-                virt.insert(*ip);
+                virt.insert(net.addr());
             }
         }
     }
@@ -123,7 +123,7 @@ mod tests {
                 IpAddr::V4(v4) => vec![v4],
                 _ => vec![],
             },
-            ips: vec![ip],
+            nets: vec![ipnet::IpNet::from(ip)],
             physical,
             has_gateway: false,
             mtu: None,
