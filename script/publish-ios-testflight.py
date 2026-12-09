@@ -118,20 +118,32 @@ TRANSIENT_REFUSALS = (
     "Authentication credentials are missing or invalid",
     "A required agreement is missing or has expired",
 )
+# A request that timed out or lost its connection may have reached Apple, so
+# only a read is sent again after one (a TestFlight poll failed this way
+# after the upload was committed, 2026-12-09).
+TRANSIENT_NETWORK = (
+    "context deadline exceeded",
+    "i/o timeout",
+    "TLS handshake timeout",
+    "connection reset by peer",
+    "unexpected EOF",
+)
 ASC_ATTEMPTS = 4
 
 
 def asc(*args, retry=True):
     """Run an asc command and return its JSON. Pass retry=False for a command
     that does several requests in one call, which a refusal can stop halfway."""
+    read = any(word in ("view", "list") for word in args[:3])
+    transient = TRANSIENT_REFUSALS + (TRANSIENT_NETWORK if read else ())
     for attempt in range(1, ASC_ATTEMPTS + 1):
         try:
             output = run("asc", *args, "--output", "json", capture=True).stdout
             break
         except ReleaseError as error:
-            if not retry or attempt == ASC_ATTEMPTS or not any(r in str(error) for r in TRANSIENT_REFUSALS):
+            if not retry or attempt == ASC_ATTEMPTS or not any(r in str(error) for r in transient):
                 raise
-            print(f"==> App Store Connect refused asc {' '.join(args[:2])}; retrying", flush=True)
+            print(f"==> asc {' '.join(args[:2])} failed for a moment; retrying", flush=True)
             time.sleep(5 * attempt)
     try:
         return json.loads(output)
