@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -297,37 +296,47 @@ func TestLinkRequestsSentTogether(t *testing.T) {
 
 // TestLinkMovesToTheLANPath: a link moves to the LAN path within 20 s of
 // learning it and then never leaves it, though the tailnet measures faster.
-// This machine's own LAN address stands in for the LAN, 3 ms slower each way;
-// the loopback address, 30 ms slower each way, for the router's public
-// address; the tailnet road runs over loopback with no delay.
+// This machine's own LAN addresses stand in for the LAN, 3 ms slower each
+// way (a machine on two home networks has two, and either is the LAN); the
+// loopback address, 30 ms slower each way, for the router's public address;
+// the tailnet road runs over loopback with no delay.
 func TestLinkMovesToTheLANPath(t *testing.T) {
 	gateOnly(t)
 	a, b := newTestDevice(t), newTestDevice(t)
-	lanIP := ""
+	lanIPs := map[string]bool{}
 	withLAN := func(d *testDevice) Device {
 		dev := d.device(true, true)
 		for _, addr := range d.info.DirectAddrs {
 			ap, err := netip.ParseAddrPort(addr)
 			if err == nil && ap.Addr().Is4() && ap.Addr().IsPrivate() {
 				dev.DirectAddrs = append(dev.DirectAddrs, addr)
-				lanIP = ap.Addr().String()
-				return dev
+				lanIPs[ap.Addr().String()] = true
 			}
 		}
-		t.Skipf("no LAN address among %v", d.info.DirectAddrs)
+		if len(lanIPs) == 0 {
+			t.Skipf("no LAN address among %v", d.info.DirectAddrs)
+		}
 		return dev
 	}
 	lanA, lanB := withLAN(a), withLAN(b)
-	setFaults(t, irohp2p.FaultRule{Road: "direct", IP: "127.0.0.1", DelayMs: 30}, irohp2p.FaultRule{Road: "direct", IP: lanIP, DelayMs: 3})
+	faults := []irohp2p.FaultRule{{Road: "direct", IP: "127.0.0.1", DelayMs: 30}}
+	for ip := range lanIPs {
+		faults = append(faults, irohp2p.FaultRule{Road: "direct", IP: ip, DelayMs: 3})
+	}
+	setFaults(t, faults...)
 	t.Cleanup(func() { setFaults(t) })
 	a.mgr.SetDevices([]Device{b.device(true, true)})
 	b.mgr.SetDevices([]Device{a.device(true, true)})
 	la := a.mgr.Link(b.info.EndpointID)
 	waitUp(t, la, 15*time.Second)
 	waitOneConnection(t, la, b.mgr.Link(a.info.EndpointID), 5*time.Second)
+	isLAN := func(addr string) bool {
+		ap, err := netip.ParseAddrPort(addr)
+		return err == nil && lanIPs[ap.Addr().String()]
+	}
 	onLAN := func() bool {
 		info, ok := LinkPath(la)
-		return ok && info.PathKind == "lan" && strings.HasPrefix(info.SelectedAddr, lanIP+":")
+		return ok && info.PathKind == "lan" && isLAN(info.SelectedAddr)
 	}
 	if onLAN() {
 		t.Fatalf("link on the LAN before it knew the address: %s", describePaths(la))
@@ -355,7 +364,7 @@ func TestLinkMovesToTheLANPath(t *testing.T) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	for _, ev := range a.eventsOf("path_changed") {
-		if ev.At.After(start) && !strings.HasPrefix(ev.Addr, lanIP+":") {
+		if ev.At.After(start) && !isLAN(ev.Addr) {
 			t.Fatalf("link left the LAN path: %+v", ev)
 		}
 	}
