@@ -318,6 +318,8 @@ func (ctl *Controller) renderActiveVideoControls(c *ui.Context, m inlineVideoCar
 		scrubbing := kit.BindScrubberDrag(c, scrub, ready && dur > 0, func(frac float64) {
 			player.Seek(time.Duration(float64(dur) * frac))
 		})
+		// The exit transition can paint this scrubber after the element expires.
+		showThumb := scrub.Hovered() || playing || scrubbing
 		scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
 			trackH := float32(4)
 			ty := r.Y + (r.H-trackH)*0.5
@@ -329,7 +331,7 @@ func (ctl *Controller) renderActiveVideoControls(c *ui.Context, m inlineVideoCar
 			if frac > 0 {
 				pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W * frac, H: trackH}, p.Accent, 2)
 			}
-			if scrub.Hovered() || playing || scrubbing {
+			if showThumb {
 				kx := r.X + r.W*frac - 4.5
 				ky := r.Y + r.H*0.5 - 4.5
 				pt.Fill(ui.Rect{X: kx, Y: ky, W: 9, H: 9}, p.Accent, 4.5)
