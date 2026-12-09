@@ -955,8 +955,9 @@ func TestAntigravityOutOfTurnCompletedWhileBusyArmsPendingWakeupAndProjectsRunni
 	prevInspectOutcome := inspectAntigravityTurnOutcomeFn
 	agyOutOfTurnWakeupGrace = 400 * time.Millisecond
 	agyOutOfTurnWakeupPromoteProbeInterval = 25 * time.Millisecond
-	agyOutOfTurnPostAnswerSettleDelay = 25 * time.Millisecond
-	agyOutOfTurnNoAnswerSettleDelay = 40 * time.Millisecond
+	// Long enough that the test flips forceBusyOnFinalize before the monitor asks.
+	agyOutOfTurnPostAnswerSettleDelay = 500 * time.Millisecond
+	agyOutOfTurnNoAnswerSettleDelay = 500 * time.Millisecond
 	defer func() {
 		agyOutOfTurnWakeupGrace = prevWakeupGrace
 		agyOutOfTurnWakeupPromoteProbeInterval = prevWakeupProbe

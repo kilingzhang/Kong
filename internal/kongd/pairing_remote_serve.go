@@ -521,10 +521,7 @@ func (s *Server) handleNetworkRename(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 503, map[string]string{"error": err.Error()})
 		return
 	}
-	s.mu.Lock()
-	st := s.statusLocked(nil)
-	s.mu.Unlock()
-	writeJSON(w, 200, st)
+	writeJSON(w, 200, s.status(nil))
 }
 
 func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
@@ -684,8 +681,9 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 				http.Error(w, "method not allowed", 405)
 				return
 			}
+			probe := s.probeStatus()
 			s.mu.Lock()
-			st := s.statusForRequestLocked(r)
+			st := s.statusForRequestLocked(r, probe)
 			s.mu.Unlock()
 			st.Network.AuthURL = ""
 			st.SocketPath = ""

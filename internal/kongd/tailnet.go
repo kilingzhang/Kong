@@ -116,11 +116,12 @@ func (t *tailnetService) publish(v kongproto.NetworkStatus) {
 		t.owner.network = v
 		t.owner.broadcastAllLocked("network_changed", nil)
 	}
-	if settingsNormalized {
-		t.owner.broadcastAllLocked("server_settings_changed", t.owner.statusLocked(nil))
-	}
 	t.owner.mu.Unlock()
 	if settingsNormalized {
+		st := t.owner.status(nil)
+		t.owner.mu.Lock()
+		t.owner.broadcastAllLocked("server_settings_changed", st)
+		t.owner.mu.Unlock()
 		go func(next kongproto.ServerSettings) {
 			_, _, _ = t.owner.saveNetworkSettings(next)
 		}(normalizedSettings)

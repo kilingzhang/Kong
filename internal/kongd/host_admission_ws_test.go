@@ -63,9 +63,7 @@ func startPhase1TestServer(t *testing.T, extra daemonctl.Config, opts ...ServerO
 
 func findTCPListenerEndpoint(t *testing.T, srv *Server) string {
 	t.Helper()
-	srv.mu.Lock()
-	st := srv.statusLocked(nil)
-	srv.mu.Unlock()
+	st := srv.status(nil)
 	for _, ln := range st.Listeners {
 		if strings.HasPrefix(ln.Endpoint, "tcp://") {
 			return ln.Endpoint

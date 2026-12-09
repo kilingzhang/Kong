@@ -438,10 +438,17 @@ func (d *Driver) clearIdleAntigravityCycles(sessionIDs []string) {
 	}
 }
 
+// finishExpiredAntigravityWakeups settles expired wakeups on a separate goroutine.
+// It is reached from "is anything still running?" queries, whose callers hold
+// server, store and queue locks that the settling work takes again.
 func (d *Driver) finishExpiredAntigravityWakeups(sessionIDs []string) {
 	if len(sessionIDs) == 0 {
 		return
 	}
+	go d.settleExpiredAntigravityWakeups(sessionIDs)
+}
+
+func (d *Driver) settleExpiredAntigravityWakeups(sessionIDs []string) {
 	defer func() {
 		d.agy.rt.mu.Lock()
 		if d.agy.rt.wakeupFlushPending > 0 {
@@ -449,6 +456,9 @@ func (d *Driver) finishExpiredAntigravityWakeups(sessionIDs []string) {
 		}
 		d.agy.rt.mu.Unlock()
 	}()
+	if d.svc.Closed() {
+		return
+	}
 	d.clearIdleAntigravityCycles(sessionIDs)
 	flushedAll := len(sessionIDs) > 0
 	var drainIDs []string

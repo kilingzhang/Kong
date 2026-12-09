@@ -64,6 +64,7 @@ func runACPDriverReplayFixture(t *testing.T, scenario, fixturePath string) {
 		approvals []agentsvc.ApprovalRequest
 	)
 	turnDone := make(chan agentproto.SessionEvent, 8)
+	var live *Session
 
 	cfg := agentsvc.ProviderSessionConfig{
 		SessionID:          "sess-acp-replay-" + scenario,
@@ -75,6 +76,13 @@ func runACPDriverReplayFixture(t *testing.T, scenario, fixturePath string) {
 			events = append(events, ev)
 			mu.Unlock()
 			if ev.Type == "turn_completed" {
+				// A queued message can be dispatched as soon as this arrives.
+				live.mu.Lock()
+				active := live.activeTurnID
+				live.mu.Unlock()
+				if active == ev.TurnID {
+					t.Errorf("turn %s announced as completed while still active", ev.TurnID)
+				}
 				turnDone <- ev
 			}
 		},
@@ -117,6 +125,7 @@ func runACPDriverReplayFixture(t *testing.T, scenario, fixturePath string) {
 	if err != nil {
 		t.Fatalf("OpenSession(%s): %v", scenario, err)
 	}
+	live = sess.(*Session)
 
 	if scenario == "session_fork_and_dynamic_mcp" {
 		if err := sess.(*Session).AttachMCP(ctx, "http://127.0.0.1:45555/mcp", "REDACT_TOKEN"); err != nil {
@@ -138,6 +147,15 @@ func runACPDriverReplayFixture(t *testing.T, scenario, fixturePath string) {
 			case <-peer.ReadyForCancel():
 			case <-ctx.Done():
 				t.Fatalf("timed out waiting ReadyForCancel")
+			}
+			// The peer has written the compaction update; wait until it is read.
+			for compacted := false; !compacted; time.Sleep(time.Millisecond) {
+				if ctx.Err() != nil {
+					t.Fatalf("timed out waiting for the compaction update")
+				}
+				live.mu.Lock()
+				compacted = live.turnSawCompaction
+				live.mu.Unlock()
 			}
 			if err := sess.InterruptTurn(ctx, turnID); err != nil {
 				t.Fatalf("InterruptTurn: %v", err)

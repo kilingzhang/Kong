@@ -43,9 +43,7 @@ func TestNodeConfigProxyValidationStatusAndSubprocessEnv(t *testing.T) {
 		t.Fatalf("saved proxy URL = %q, want http://127.0.0.1:7890", saved.Proxy.URL)
 	}
 
-	srv.mu.Lock()
-	st := srv.statusLocked(nil)
-	srv.mu.Unlock()
+	st := srv.status(nil)
 	if st.Proxy == nil || !st.Proxy.Active || st.Proxy.Mode != kongproto.ProxyModeManual || st.Proxy.ProxyURL != "http://127.0.0.1:7890" {
 		t.Fatalf("unexpected ServerStatus.Proxy: %+v", st.Proxy)
 	}
@@ -73,9 +71,7 @@ func TestNodeConfigProxyValidationStatusAndSubprocessEnv(t *testing.T) {
 	if _, apiErr := srv.updateNodeConfig(t.Context(), off); apiErr != nil {
 		t.Fatalf("updateNodeConfig(off): %v", apiErr)
 	}
-	srv.mu.Lock()
-	st = srv.statusLocked(nil)
-	srv.mu.Unlock()
+	st = srv.status(nil)
 	if st.Proxy == nil || st.Proxy.Active || st.Proxy.Mode != kongproto.ProxyModeOff {
 		t.Fatalf("unexpected off ServerStatus.Proxy: %+v", st.Proxy)
 	}

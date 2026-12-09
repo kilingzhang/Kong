@@ -7,6 +7,8 @@ import (
 	"errors"
 	"kong/internal/kongproto"
 	"kong/internal/transport/remotertp"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -631,15 +633,16 @@ func (m *RemoteHostManager) runCapture(ctx context.Context, enc *remoteHostEncod
 		}
 		if enc.opts.Mode == kongproto.RemoteHostCaptureSnapshot {
 			if captureErr != nil {
-				m.mu.Lock()
-				for v := range enc.subs {
-					if hardErr, ok := remoteHostCaptureErrorIsHard(captureErr); ok {
-						v.SendError(hardErr)
-					} else {
-						v.SendError(kongproto.RemoteHostAPIError(kongproto.ErrCodeTargetNotFound, captureErr.Error()))
-					}
+				apiErr, hard := remoteHostCaptureErrorIsHard(captureErr)
+				if !hard {
+					apiErr = kongproto.RemoteHostAPIError(kongproto.ErrCodeTargetNotFound, captureErr.Error())
 				}
+				m.mu.Lock()
+				subs := slices.Collect(maps.Keys(enc.subs))
 				m.mu.Unlock()
+				for _, v := range subs {
+					v.SendError(apiErr)
+				}
 			}
 			return
 		}

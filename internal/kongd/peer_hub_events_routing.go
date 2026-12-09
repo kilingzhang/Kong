@@ -746,10 +746,10 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 		}
 		selfLimits = s.cachedAccountLimits()
 	}
+	selfCaps := s.nodeCapabilities()
 	s.mu.Lock()
 	selfLabel := s.currentHostLabelLocked()
-	selfCaps := s.nodeCapabilitiesLocked()
-	selfCard := s.currentNodeCardLocked()
+	selfCard := s.nodeCardLocked(*selfCaps)
 	s.mu.Unlock()
 	if selfLabel == "" {
 		selfLabel, _ = os.Hostname()

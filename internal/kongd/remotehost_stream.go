@@ -265,7 +265,9 @@ func (v *remoteHostViewer) SendControlReleased(leaseID, reason string) {
 	_ = v.writeText(payload)
 }
 
-// Close stops the viewer. Safe to call from any goroutine.
+// Close stops the viewer. Safe to call from any goroutine, including under the
+// manager lock: the goodbye is written in the background because a dead
+// connection takes many seconds to refuse it.
 func (v *remoteHostViewer) Close(reason string) {
 	v.once.Do(func() {
 		v.logStreamDetached(reason)
@@ -277,8 +279,10 @@ func (v *remoteHostViewer) Close(reason string) {
 			return
 		}
 		payload, _ := json.Marshal(map[string]string{"type": "stream.end", "session_id": v.sessionID, "reason": reason})
-		_ = v.writeText(payload)
-		_ = v.ws.CloseWithStatus(kongproto.WSCloseNormal, "session ended")
+		go func() {
+			_ = v.writeText(payload)
+			_ = v.ws.CloseWithStatus(kongproto.WSCloseNormal, "session ended")
+		}()
 	})
 }
 

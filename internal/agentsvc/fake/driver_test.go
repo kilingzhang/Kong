@@ -84,7 +84,11 @@ func TestFakeDriverTurnInterleavingApprovalSteerAndInterrupt(t *testing.T) {
 	}
 
 	// Turn 1: thought #1 -> approval + command -> thought #2 -> assistant
+	// A real model answers well after the turn start is acknowledged, which is
+	// when the service records the user message.
+	turn1Accepted := make(chan struct{})
 	client.EnqueueTurn(func(ctx context.Context, ctrl *fakeagent.TurnController) {
+		<-turn1Accepted
 		ctrl.CompleteThought("th-1", "Check workspace", "Looking at repo files", 50)
 		dec, err := ctrl.RequestInteraction(ctx, fakeagent.InteractionRequest{
 			ID:      "fake-req-cmd-1",
@@ -114,6 +118,7 @@ func TestFakeDriverTurnInterleavingApprovalSteerAndInterrupt(t *testing.T) {
 	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "inspect", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions turn 1: %v", err)
 	}
+	close(turn1Accepted)
 
 	req := <-reqOpened
 	if req.Kind != agentproto.PendingRequestCommandExecution || req.Command != "ls -la" {

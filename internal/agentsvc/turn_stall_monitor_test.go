@@ -419,7 +419,9 @@ func TestTurnStallMonitorAntigravityInTurnCommandBlindSpotRegression(t *testing.
 		},
 	}
 	svc.RegisterDriver(drv)
-	configureFastStallMonitor(svc, 15*time.Millisecond, 60*time.Millisecond, 180*time.Millisecond, 60*time.Millisecond, 180*time.Millisecond, 180*time.Millisecond)
+	// A wide gap between warning and stop, so a busy machine cannot skip past the
+	// warning before the test sees it.
+	configureFastStallMonitor(svc, 15*time.Millisecond, 60*time.Millisecond, time.Second, 60*time.Millisecond, time.Second, time.Second)
 
 	proj, _, err := svc.AddProject("AgyBlindSpot", t.TempDir())
 	if err != nil {
