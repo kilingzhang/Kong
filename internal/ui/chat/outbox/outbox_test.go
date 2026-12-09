@@ -2,6 +2,7 @@ package outbox
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -139,6 +140,93 @@ func TestOutboxGatewayHostIsolation(t *testing.T) {
 	ctrl.DrainForServer(localServerID)
 	if len(drained) != 1 || drained[0] != "msg-a" {
 		t.Fatalf("expected msg-a dispatched under gw-a, got %v", drained)
+	}
+}
+
+func TestOutboxRetryKeepsClientMessageIDAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	const clientMessageID = "cmid-outbox-retry"
+	ctrl := NewController(&fakeOutboxHost{stateDir: dir, offline: true})
+	ctrl.Enqueue(EnqueueRequest{
+		SessionID:       "sess-1",
+		BlockID:         "b-1",
+		Prompt:          "hello",
+		ClientMessageID: clientMessageID,
+	})
+
+	reloaded := NewController(&fakeOutboxHost{stateDir: dir})
+	reloaded.TestRetryDelay = time.Hour
+	t.Cleanup(reloaded.cancelRetry)
+	var seen []string
+	attempt := 0
+	reloaded.TestSendHook = func(entry Entry) error {
+		seen = append(seen, entry.ClientMessageID)
+		attempt++
+		if attempt == 1 {
+			return errors.New("connection reset by peer")
+		}
+		return nil
+	}
+	reloaded.DrainForServer(localServerID)
+	reloaded.DrainForServer(localServerID)
+
+	if len(seen) != 2 || seen[0] != clientMessageID || seen[1] != clientMessageID {
+		t.Fatalf("client message ids across retry = %v, want [%s %s]", seen, clientMessageID, clientMessageID)
+	}
+	if got := reloaded.EntriesForSession("sess-1"); len(got) != 0 {
+		t.Fatalf("expected retry to drain, got %+v", got)
+	}
+}
+
+func TestOutboxMigratesLegacyEntriesToClientMessageID(t *testing.T) {
+	dir := t.TempDir()
+	legacy := Entry{
+		ID:          "outbox-legacy",
+		SessionID:   "sess-1",
+		ServerID:    localServerID,
+		BlockID:     "b-1",
+		Prompt:      "legacy prompt",
+		CreatedAtMs: 1,
+		State:       StateQueued,
+	}
+	writeOutboxDiskSnapshot(filepath.Join(dir, OutboxFileName), []Entry{legacy})
+
+	ctrl := NewController(&fakeOutboxHost{stateDir: dir})
+	ctrl.TestRetryDelay = time.Hour
+	t.Cleanup(ctrl.cancelRetry)
+	entries := ctrl.EntriesForSession("sess-1")
+	if len(entries) != 1 || entries[0].ClientMessageID == "" {
+		t.Fatalf("legacy entry client message id = %+v, want generated id", entries)
+	}
+	generated := entries[0].ClientMessageID
+
+	var seen []string
+	attempt := 0
+	ctrl.TestSendHook = func(entry Entry) error {
+		seen = append(seen, entry.ClientMessageID)
+		attempt++
+		if attempt == 1 {
+			return errors.New("connection reset by peer")
+		}
+		return nil
+	}
+	ctrl.DrainForServer(localServerID)
+
+	reloaded := NewController(&fakeOutboxHost{stateDir: dir})
+	reloaded.TestRetryDelay = time.Hour
+	t.Cleanup(reloaded.cancelRetry)
+	var retried []string
+	reloaded.TestSendHook = func(entry Entry) error {
+		retried = append(retried, entry.ClientMessageID)
+		return nil
+	}
+	reloaded.DrainForServer(localServerID)
+
+	if len(seen) != 1 || seen[0] != generated {
+		t.Fatalf("first legacy attempt ids = %v, want [%s]", seen, generated)
+	}
+	if len(retried) != 1 || retried[0] != generated {
+		t.Fatalf("legacy retry ids = %v, want [%s]", retried, generated)
 	}
 }
 

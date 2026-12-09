@@ -1,0 +1,262 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"kong/internal/agentproto"
+)
+
+func newClientTurnTestService(t *testing.T) (*Service, *crossEngineSteerMockDriver, agentproto.Session) {
+	t.Helper()
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	driver := &crossEngineSteerMockDriver{name: agentproto.DriverClaude}
+	svc.RegisterDriver(driver)
+	project, _, err := svc.AddProject("Weak network", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: project.ID,
+		Title:     "Weak network",
+		Engine:    agentproto.EngineClaude,
+		Model:     "claude-opus-4-6",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, driver, sess
+}
+
+func clientTurnStartedPrompts(driver *crossEngineSteerMockDriver) []string {
+	driver.mu.Lock()
+	defer driver.mu.Unlock()
+	return append([]string(nil), driver.startedPrompts...)
+}
+
+func TestClientMessageIDReplayAndBusyQueue(t *testing.T) {
+	svc, driver, sess := newClientTurnTestService(t)
+	ctx := context.Background()
+	const firstClientID = "cmid-weak-network-first"
+
+	first, err := svc.StartTurnWithClientMessageID(ctx, sess.ID, "Keep working", agentproto.TurnOptions{
+		ClientMessageID: firstClientID,
+		SkipTranslation: true,
+	})
+	if err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	if first.TurnID == "" || !first.Dispatched {
+		t.Fatalf("first start did not dispatch: %+v", first)
+	}
+
+	replay, err := svc.StartTurnWithClientMessageID(ctx, sess.ID, "Keep working", agentproto.TurnOptions{
+		ClientMessageID: firstClientID,
+		SkipTranslation: true,
+	})
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if replay.TurnID != first.TurnID || !replay.Dispatched {
+		t.Fatalf("replay = %+v, want turn %q", replay, first.TurnID)
+	}
+	if prompts := clientTurnStartedPrompts(driver); len(prompts) != 1 {
+		t.Fatalf("provider starts = %v, want one turn", prompts)
+	}
+
+	const followUpClientID = "cmid-weak-network-follow-up"
+	busy, err := svc.StartTurnWithClientMessageID(ctx, sess.ID, "Follow up", agentproto.TurnOptions{
+		ClientMessageID: followUpClientID,
+		SkipTranslation: true,
+	})
+	if err != nil {
+		t.Fatalf("busy enqueue: %v", err)
+	}
+	if busy.TurnID != "" || busy.Queued == nil || busy.Dispatched {
+		t.Fatalf("busy start = %+v, want queued turn", busy)
+	}
+	queuedID := busy.Queued.ID
+
+	busyReplay, err := svc.StartTurnWithClientMessageID(ctx, sess.ID, "Follow up", agentproto.TurnOptions{
+		ClientMessageID: followUpClientID,
+		SkipTranslation: true,
+	})
+	if err != nil {
+		t.Fatalf("queued replay: %v", err)
+	}
+	if busyReplay.Queued == nil || busyReplay.Queued.ID != queuedID {
+		t.Fatalf("queued replay = %+v, want queue id %q", busyReplay, queuedID)
+	}
+	if queued := svc.QueuedTurns(sess.ID); len(queued) != 1 || queued[0].ClientMessageID != followUpClientID {
+		t.Fatalf("queued turns = %+v, want one turn with client id %q", queued, followUpClientID)
+	}
+	if prompts := clientTurnStartedPrompts(driver); len(prompts) != 1 {
+		t.Fatalf("provider starts = %v after retries, want one turn", prompts)
+	}
+}
+
+func TestClientMessageIDCoalescesConcurrentRetries(t *testing.T) {
+	svc, driver, sess := newClientTurnTestService(t)
+	ctx := context.Background()
+	const clientID = "cmid-concurrent-retry"
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	driver.mu.Lock()
+	driver.onStartHook = func() {
+		once.Do(func() { close(entered) })
+		<-release
+	}
+	driver.mu.Unlock()
+
+	type result struct {
+		res agentproto.EnqueueTurnResult
+		err error
+	}
+	results := make(chan result, 2)
+	start := func() {
+		res, err := svc.StartTurnWithClientMessageID(ctx, sess.ID, "Retry from weak network", agentproto.TurnOptions{
+			ClientMessageID: clientID,
+			SkipTranslation: true,
+		})
+		results <- result{res: res, err: err}
+	}
+
+	go start()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("provider start did not begin")
+	}
+	go start()
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+
+	var first agentproto.EnqueueTurnResult
+	for i := 0; i < 2; i++ {
+		select {
+		case got := <-results:
+			if got.err != nil {
+				t.Fatalf("concurrent retry: %v", got.err)
+			}
+			if i == 0 {
+				first = got.res
+				continue
+			}
+			if got.res.TurnID != first.TurnID {
+				t.Fatalf("concurrent retry turn = %q, want %q", got.res.TurnID, first.TurnID)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("concurrent retry did not return")
+		}
+	}
+	if first.TurnID == "" {
+		t.Fatal("concurrent retry did not return a turn")
+	}
+	if prompts := clientTurnStartedPrompts(driver); len(prompts) != 1 {
+		t.Fatalf("provider starts = %v, want one turn", prompts)
+	}
+}
+
+func TestQueuedReplayDoesNotDowngradeStartedTurn(t *testing.T) {
+	svc, _, sess := newClientTurnTestService(t)
+	const clientID = "cmid-queue-then-start"
+	key := clientTurnKey(sess.ID, clientID)
+
+	svc.turnRT.runtimeMu.Lock()
+	svc.rememberClientTurnStartLocked(sess.ID, clientID, "turn-started")
+	svc.turnRT.runtimeMu.Unlock()
+
+	svc.storeClientTurnResult(key, agentproto.EnqueueTurnResult{
+		Session: sess,
+		Queued:  &agentproto.QueuedTurn{ID: "qturn-stale", Prompt: "Stale queue replay"},
+	})
+
+	res, ok := svc.ExistingClientTurn(sess.ID, clientID)
+	if !ok {
+		t.Fatal("started turn record was lost")
+	}
+	if res.TurnID != "turn-started" || res.Queued != nil {
+		t.Fatalf("replay = %+v, want started turn without a queued fallback", res)
+	}
+}
+
+func TestActiveTurnErrorPreservesLiveTurn(t *testing.T) {
+	svc, driver, sess := newClientTurnTestService(t)
+	ctx := context.Background()
+
+	liveSess, liveTurn, err := svc.StartTurnWithOptions(ctx, sess.ID, "Long running work", agentproto.TurnOptions{SkipTranslation: true})
+	if err != nil {
+		t.Fatalf("start live turn: %v", err)
+	}
+	if liveTurn == "" || svc.activeTurn(liveSess.ID) != liveTurn {
+		t.Fatalf("live turn = %q, active = %q", liveTurn, svc.activeTurn(liveSess.ID))
+	}
+
+	driver.mu.Lock()
+	driver.startErr = errors.New("claude session already has an active turn")
+	driver.mu.Unlock()
+
+	_, _, err = svc.StartTurnWithOptions(ctx, liveSess.ID, "Retry from iOS", agentproto.TurnOptions{SkipTranslation: true})
+	if !IsTurnInProgressError(err) {
+		t.Fatalf("start error = %v, want active-turn error", err)
+	}
+	if got := svc.activeTurn(liveSess.ID); got != liveTurn {
+		t.Fatalf("active turn after rejected start = %q, want %q", got, liveTurn)
+	}
+	stored, _, ok := svc.store.FindSession(liveSess.ID)
+	if !ok {
+		t.Fatal("session disappeared")
+	}
+	if stored.Status != "running" || stored.TurnStartPending || stored.LastError != "" {
+		t.Fatalf("session after rejected start = status %q pending %v error %q", stored.Status, stored.TurnStartPending, stored.LastError)
+	}
+
+	queued, err := svc.StartTurnWithClientMessageID(ctx, liveSess.ID, "Queue this retry", agentproto.TurnOptions{
+		ClientMessageID: "cmid-after-active-turn-error",
+		SkipTranslation: true,
+	})
+	if err != nil {
+		t.Fatalf("retry after active-turn error: %v", err)
+	}
+	if queued.Queued == nil || queued.TurnID != "" {
+		t.Fatalf("retry after active-turn error = %+v, want queued", queued)
+	}
+	if got := svc.activeTurn(liveSess.ID); got != liveTurn {
+		t.Fatalf("active turn after queueing retry = %q, want %q", got, liveTurn)
+	}
+}
+
+func TestIsTurnInProgressError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "sentinel", err: ErrTurnInProgress, want: true},
+		{name: "wrapped sentinel", err: fmt.Errorf("remote start: %w", ErrTurnInProgress), want: true},
+		{name: "claude active turn", err: errors.New("claude session already has an active turn"), want: true},
+		{name: "session turn active", err: errors.New("session turn already active"), want: true},
+		{name: "turn in progress", err: errors.New("turn is already in progress"), want: true},
+		{name: "unrelated", err: errors.New("provider process exited"), want: false},
+		{name: "nil", err: nil, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsTurnInProgressError(tc.err); got != tc.want {
+				t.Fatalf("IsTurnInProgressError(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}

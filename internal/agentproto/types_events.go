@@ -71,16 +71,16 @@ type TurnItem struct {
 
 // HydrateTurn contains one turn reconstructed from provider history.
 type HydrateTurn struct {
-	TurnID         string     `json:"turn_id"`
-	Status         string     `json:"status"`
-	StartedAtMs    int64      `json:"started_at_ms,omitempty"`
-	CompletedAtMs  int64      `json:"completed_at_ms,omitempty"`
-	DurationMs     int64      `json:"duration_ms,omitempty"`
-	ErrorMessage   string     `json:"error_message,omitempty"`
-	ErrorClass     string     `json:"error_class,omitempty"`
-	ErrorResetAt   string     `json:"error_reset_at,omitempty"`
-	PromptDropped  bool       `json:"prompt_dropped,omitempty"`
-	Items          []TurnItem `json:"items"`
+	TurnID        string     `json:"turn_id"`
+	Status        string     `json:"status"`
+	StartedAtMs   int64      `json:"started_at_ms,omitempty"`
+	CompletedAtMs int64      `json:"completed_at_ms,omitempty"`
+	DurationMs    int64      `json:"duration_ms,omitempty"`
+	ErrorMessage  string     `json:"error_message,omitempty"`
+	ErrorClass    string     `json:"error_class,omitempty"`
+	ErrorResetAt  string     `json:"error_reset_at,omitempty"`
+	PromptDropped bool       `json:"prompt_dropped,omitempty"`
+	Items         []TurnItem `json:"items"`
 }
 
 // PromptSuggestion holds a predicted next user message tied to a completed turn.
@@ -181,6 +181,7 @@ type QueuedTurn struct {
 	ID              string         `json:"id"`
 	CreatedAtMs     int64          `json:"created_at_ms"`
 	Prompt          string         `json:"prompt"`
+	ClientMessageID string         `json:"client_message_id,omitempty"`
 	Engine          string         `json:"engine,omitempty"`
 	Model           string         `json:"model,omitempty"`
 	ReasoningEffort string         `json:"reasoning_effort,omitempty"`

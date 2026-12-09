@@ -1,8 +1,8 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
+	chat "kong/internal/ui/chat"
 	"math"
 	"path/filepath"
 	"strings"
@@ -531,8 +531,8 @@ type outboxHost struct {
 	a *app
 }
 
-func (h *outboxHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
-func (h *outboxHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
+func (h *outboxHost) IsDesktopPlatform() bool     { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *outboxHost) RuntimeReady() bool          { return h.a.winLifecycle.runtimeReady }
 func (h *outboxHost) AgentStateDir() string       { return h.a.chatCtrl().AgentStateDir() }
 func (h *outboxHost) ActiveGatewayHostID() string { return h.a.gwMgr().ActiveIngressHostID() }
 func (h *outboxHost) MatchesGatewayHostID(saved string) bool {
@@ -560,6 +560,7 @@ func (h *outboxHost) DispatchEntry(entry outboxui.Entry, onResult func(error)) {
 			SessionID:       entry.SessionID,
 			BlockID:         entry.BlockID,
 			Prompt:          sendPrompt,
+			ClientMessageID: entry.ClientMessageID,
 			Engine:          entry.Engine,
 			Model:           entry.Model,
 			Effort:          entry.Effort,

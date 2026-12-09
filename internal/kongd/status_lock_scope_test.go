@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
@@ -85,5 +86,66 @@ func TestStuckAgentDoesNotHoldTheServerLock(t *testing.T) {
 				t.Fatal("request did not finish once the agent answered")
 			}
 		})
+	}
+}
+
+// A status probe that waits on a wedged agent must not stop a new session from
+// being created. The 0.2.44 freeze in kong-feedback#31 followed this path: a
+// prompt suggestion wedged the agent runtime, status waited for it while
+// holding the server lock, and agent.session.create timed out behind status.
+func TestSessionCreateDoesNotWaitForAStuckStatusProbe(t *testing.T) {
+	s := managementServer(t)
+	defer s.Shutdown()
+	drv := &stuckAgentDriver{entered: make(chan struct{}), release: make(chan struct{})}
+	s.agent.RegisterDriver(drv)
+
+	proj, _, err := s.agent.AddProject("StuckStatusCreate", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	payload, err := json.Marshal(map[string]string{"project_id": proj.ID})
+	if err != nil {
+		t.Fatalf("marshal session create payload: %v", err)
+	}
+
+	ctx := context.WithValue(context.Background(), shutdownAfterResponseKey{}, new(bool))
+	caller := kongproto.Principal{Transport: "internal"}
+	cc := newTestConn("tester", caller, nil).cl
+
+	statusDone := make(chan *kongproto.APIError, 1)
+	go func() {
+		_, apiErr := s.dispatchMethod(ctx, cc, caller, "management.status", []byte("{}"))
+		statusDone <- apiErr
+	}()
+	release := sync.OnceFunc(func() { close(drv.release) })
+	defer release()
+	select {
+	case <-drv.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("status never asked the stuck agent")
+	}
+
+	createDone := make(chan *kongproto.APIError, 1)
+	go func() {
+		_, apiErr := s.dispatchMethod(ctx, cc, caller, "agent.session.create", payload)
+		createDone <- apiErr
+	}()
+	select {
+	case apiErr := <-createDone:
+		if apiErr != nil {
+			t.Fatalf("agent.session.create: %v", apiErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent.session.create waited on the stuck status probe")
+	}
+
+	release()
+	select {
+	case apiErr := <-statusDone:
+		if apiErr != nil {
+			t.Fatalf("management.status: %v", apiErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("management.status did not finish once the agent answered")
 	}
 }

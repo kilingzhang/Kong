@@ -830,6 +830,7 @@ func (s *Service) startManagedLifecycleProviderTurn(ctx context.Context, in mana
 	}
 	turnReq := ProviderTurnRequest{
 		SessionID:            sessionID,
+		ClientMessageID:      in.opts.ClientMessageID,
 		Prompt:               in.prompt,
 		RawPrompt:            in.prompt,
 		TitleSeed:            firstNonEmptyString(in.opts.TitleSeed, in.opts.FallbackTitleSeed),

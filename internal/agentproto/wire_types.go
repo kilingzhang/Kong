@@ -9,6 +9,7 @@ import (
 
 // TurnOptions configures optional per-turn execution parameters.
 type TurnOptions struct {
+	ClientMessageID      string
 	Engine               string
 	Model                string
 	ReasoningEffort      string
@@ -45,6 +46,7 @@ func (o StartTurnOptions) ToTurnOptions() TurnOptions {
 		alwaysThinking = &v
 	}
 	opts := TurnOptions{
+		ClientMessageID: o.ClientMessageID,
 		Engine:          o.Engine,
 		Model:           o.Model,
 		ReasoningEffort: o.ReasoningEffort,
@@ -67,8 +69,36 @@ func (o StartTurnOptions) ToTurnOptions() TurnOptions {
 	return opts
 }
 
+// ToStartTurnOptions converts a turn request back to the wire options used by
+// interactive enqueue/start RPCs.
+func (o TurnOptions) ToStartTurnOptions(sessionID, prompt string) StartTurnOptions {
+	extraContext := strings.TrimSpace(strings.Join(o.UserTurnContext, "\n\n"))
+	return StartTurnOptions{
+		SessionID:       sessionID,
+		Prompt:          prompt,
+		ClientMessageID: o.ClientMessageID,
+		Engine:          o.Engine,
+		Model:           o.Model,
+		ReasoningEffort: o.ReasoningEffort,
+		RuntimeMode:     o.RuntimeMode,
+		ServiceTier:     o.ServiceTier,
+		ContextWindow:   o.ContextWindow,
+		AlwaysThinking:  o.AlwaysThinking,
+		Ultracode:       o.Ultracode,
+		Attachments:     o.Attachments,
+		Media:           o.Media,
+		Skills:          o.Skills,
+		Mentions:        o.Mentions,
+		ExtraContext:    extraContext,
+		ScheduledTaskID: o.ScheduledTaskID,
+		FreshContext:    o.FreshContext,
+		SkipTranslation: o.SkipTranslation,
+	}
+}
+
 func (qt QueuedTurn) ToTurnOptions() TurnOptions {
 	opts := TurnOptions{
+		ClientMessageID: qt.ClientMessageID,
 		Engine:          qt.Engine,
 		Model:           qt.Model,
 		ReasoningEffort: qt.ReasoningEffort,
@@ -92,6 +122,7 @@ func (qt QueuedTurn) ToStartTurnOptions(sessionID string) StartTurnOptions {
 	return StartTurnOptions{
 		SessionID:       sessionID,
 		Prompt:          qt.Prompt,
+		ClientMessageID: qt.ClientMessageID,
 		Engine:          qt.Engine,
 		Model:           qt.Model,
 		ReasoningEffort: qt.ReasoningEffort,

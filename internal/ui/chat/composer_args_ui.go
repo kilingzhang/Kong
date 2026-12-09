@@ -117,6 +117,7 @@ type AgentTurnEnqueueReq struct {
 	BlockID         string
 	SessionID       string
 	Prompt          string
+	clientMessageID string
 	Engine          string
 	Model           string
 	Effort          string

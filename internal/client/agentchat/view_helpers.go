@@ -357,7 +357,7 @@ func QueuedTurnsEqual(a, b []agentproto.QueuedTurn) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].ID != b[i].ID || a[i].Prompt != b[i].Prompt ||
+		if a[i].ID != b[i].ID || a[i].ClientMessageID != b[i].ClientMessageID || a[i].Prompt != b[i].Prompt ||
 			a[i].ScheduledTaskID != b[i].ScheduledTaskID ||
 			a[i].FreshContext != b[i].FreshContext ||
 			len(a[i].Attachments) != len(b[i].Attachments) ||

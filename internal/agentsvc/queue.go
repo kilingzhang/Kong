@@ -210,6 +210,7 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts agentproto.StartTurnOpti
 	if !hasExistingQueue && !s.isSessionBusyForQueue(sessionID, sess) && s.resourceTurnAllowed(sessionID, "") {
 		s.queue.queueMu.Unlock()
 		turnOpts := agentproto.TurnOptions{
+			ClientMessageID: opts.ClientMessageID,
 			Engine:          opts.Engine,
 			Model:           opts.Model,
 			ReasoningEffort: opts.ReasoningEffort,
@@ -252,6 +253,7 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts agentproto.StartTurnOpti
 		ID:              newID("qturn"),
 		CreatedAtMs:     time.Now().UnixMilli(),
 		Prompt:          opts.Prompt,
+		ClientMessageID: strings.TrimSpace(opts.ClientMessageID),
 		Engine:          strings.TrimSpace(opts.Engine),
 		Model:           strings.TrimSpace(opts.Model),
 		ReasoningEffort: strings.TrimSpace(opts.ReasoningEffort),

@@ -1,14 +1,14 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
-	"kong/internal/ui/kit"
 	"context"
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	companionui "kong/internal/ui/chat/companion"
 	outboxui "kong/internal/ui/chat/outbox"
+	"kong/internal/ui/kit"
 	"math"
 	"path/filepath"
 	"slices"
@@ -363,7 +363,7 @@ func (a *Controller) agentSubmitOrSteerModeDispatch(blockID, prompt string, stee
 					pv.Mentions = nil
 					pv.ResetComposerTransientState()
 					a.Host.Outbox().Enqueue(outboxui.EnqueueRequest{
-						SessionID: blk.SessionID, BlockID: blockID, Prompt: prompt, Engine: effEngine,
+						SessionID: blk.SessionID, BlockID: blockID, Prompt: prompt, ClientMessageID: agentproto.NewClientMessageID(), Engine: effEngine,
 						Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: serviceTier,
 						Attachments: atts, Media: media, Skills: skills, Mentions: mentions, SkipTranslation: skipTranslation,
 					})
@@ -526,7 +526,7 @@ func (a *Controller) AgentSubmitPrompt(blockID, prompt string, skipTranslation b
 			sessSID, _ := kit.SplitServerEntityID(blk.SessionID)
 			if a.Host.Outbox().IsServerOffline(sessSID) {
 				a.Host.Outbox().Enqueue(outboxui.EnqueueRequest{
-					SessionID: blk.SessionID, BlockID: blockID, Prompt: prompt, Engine: effEngine,
+					SessionID: blk.SessionID, BlockID: blockID, Prompt: prompt, ClientMessageID: agentproto.NewClientMessageID(), Engine: effEngine,
 					Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: serviceTier,
 					Attachments: atts, Media: media, Skills: skills, Mentions: mentions, SkipTranslation: skipTranslation,
 				})
@@ -760,7 +760,10 @@ func (a *Controller) agentResumeSession(blockID, continuePrompt string) {
 			ctx := context.Background()
 			_, err := a.gwMgr.CallAgentRPC(ctx, sid, "resource.protection.resume", map[string]any{"session_id": sessionID}, nil)
 			if err != nil {
-				mygo.RunOnMain(func() { a.ShowAgentActionFailure(sessionID, a.gwMgr.FormatAppError(err)); a.Host.InvalidateAllWindows() })
+				mygo.RunOnMain(func() {
+					a.ShowAgentActionFailure(sessionID, a.gwMgr.FormatAppError(err))
+					a.Host.InvalidateAllWindows()
+				})
 			}
 		}()
 		return

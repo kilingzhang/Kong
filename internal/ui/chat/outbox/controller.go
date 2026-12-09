@@ -112,6 +112,10 @@ func parseOutboxDiskEntries(raw []byte) []Entry {
 			sid, _ := splitServerEntityID(e.SessionID)
 			e.ServerID = sid
 		}
+		e.ClientMessageID = strings.TrimSpace(e.ClientMessageID)
+		if e.ClientMessageID == "" {
+			e.ClientMessageID = agentproto.NewClientMessageID()
+		}
 		clean = append(clean, e)
 	}
 	return clean
@@ -308,6 +312,7 @@ func (c *Controller) Enqueue(req EnqueueRequest) Entry {
 		ServerID:        normalizeServerID(sid),
 		BlockID:         req.BlockID,
 		Prompt:          req.Prompt,
+		ClientMessageID: strings.TrimSpace(req.ClientMessageID),
 		Engine:          strings.TrimSpace(req.Engine),
 		Model:           req.Model,
 		Effort:          req.Effort,

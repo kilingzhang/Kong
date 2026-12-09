@@ -605,6 +605,8 @@ func mapAgentError(err error) *kongproto.APIError {
 		return kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, err.Error())
 	case errors.Is(err, agentsvc.ErrScheduledTaskRunning):
 		return kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
+	case agentsvc.IsTurnInProgressError(err):
+		return kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 	case errors.Is(err, agentsvc.ErrCreationModeDisabled),
 		errors.Is(err, ctrlmcp.ErrCapabilityDenied),
 		errors.Is(err, goal.ErrCapabilityDenied),
