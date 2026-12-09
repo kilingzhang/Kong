@@ -110,8 +110,29 @@ def run(*args, capture=False):
     return result
 
 
-def asc(*args):
-    output = run("asc", *args, "--output", "json", capture=True).stdout
+# App Store Connect now and then refuses a valid key for one request, as
+# missing credentials or a missing agreement that the next request does not
+# see (about 1 call in 40 on 2026-12-09). A refused request was not carried
+# out, so sending it again is safe.
+TRANSIENT_REFUSALS = (
+    "Authentication credentials are missing or invalid",
+    "A required agreement is missing or has expired",
+)
+ASC_ATTEMPTS = 4
+
+
+def asc(*args, retry=True):
+    """Run an asc command and return its JSON. Pass retry=False for a command
+    that does several requests in one call, which a refusal can stop halfway."""
+    for attempt in range(1, ASC_ATTEMPTS + 1):
+        try:
+            output = run("asc", *args, "--output", "json", capture=True).stdout
+            break
+        except ReleaseError as error:
+            if not retry or attempt == ASC_ATTEMPTS or not any(r in str(error) for r in TRANSIENT_REFUSALS):
+                raise
+            print(f"==> App Store Connect refused asc {' '.join(args[:2])}; retrying", flush=True)
+            time.sleep(5 * attempt)
     try:
         return json.loads(output)
     except (TypeError, ValueError) as error:
@@ -572,6 +593,7 @@ def upload_prepared(version, build_number, team, ipa, app_id, group_id):
             upload = asc(
                 "builds", "upload", "--app", app_id, "--ipa", str(upload_ipa), "--platform", "IOS",
                 "--version", version, "--build-number", build_number,
+                retry=False,
             )
         except ReleaseError as error:
             raise ReleaseError(
